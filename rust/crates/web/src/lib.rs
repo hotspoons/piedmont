@@ -23,8 +23,8 @@ fn now() -> f64 { page_now() / 1000.0 }
 #[global_allocator]
 static ALL: Counted = Counted;
 
-/// m: what is nearer has to be there before a game begins
-const AROUND: f64 = 700.0;
+/// m: what is nearer and ahead has to be there before a game begins
+const AROUND: f64 = 300.0;
 #[wasm_bindgen]
 pub struct Page { game: Game, gpu: Gpu, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, scene: Scene, dress: Dress, post: Rc<RefCell<Post>>, news: News, on: bool, auto: Option<f64>, driven: f64, /** ms each part of a picture has taken at most */ worst: std::collections::BTreeMap<&'static str, f64>, /** ms: what making all this ready took, and when the ground was ready to be begun with and when there was enough */ opened: Vec<(&'static str, f64)>, /** pictures drawn before anybody sees one */ warm: u32, sun: Sun, most: Budget, /** ms of a picture that go to making things, when it is not the usual */ slice: Option<f64>, rest: u64, program: Option<Rc<RefCell<Program>>>, fault: Arc<Mutex<Option<String>>> }
 #[wasm_bindgen]
@@ -120,8 +120,10 @@ impl Page {
     /// Before the first picture that anybody sees: the ground round the player, what grows, and a few pictures behind the
     /// curtain, so that the card has made ready whatever it draws with. True: all of it is there.
     fn load(&mut self) -> Result<bool, String> {
-        if !self.game.ready(false)? { return Ok(false) }
-        let at = self.game.world.here();
+        let up = self.game.ready(false)?;
+        // (while the first ground is on its way, what grows on it can be made)
+        if !up { self.dress.sync(&self.gpu, &mut self.scene, self.game.world.site.as_mut(), false); return Ok(false) }
+        let (at, way) = (self.game.world.here(), self.game.world.heading().0);
         let Some(site) = self.game.world.site.as_mut() else { self.on = true; return Ok(true) };
         site.stream(at[0], at[2]);
         let at_ = |v: &mut Vec<(&'static str, f64)>, what| if v.iter().all(|o| o.0 != what) { v.push((what, (now() * 1000.0).round())) };
@@ -129,7 +131,7 @@ impl Page {
         let usual = std::mem::replace(&mut self.dress.at_once, 4);
         self.dress.sync(&self.gpu, &mut self.scene, Some(site), false);
         self.dress.at_once = usual;
-        if !self.dress.ready(site, at[0], at[2], AROUND) { return Ok(false) }
+        if !self.dress.ready(site, at[0], at[2], way, AROUND) { return Ok(false) }
         at_(&mut self.opened, "at: dressed");
         self.warm += 1;
         self.on = self.warm > 3;

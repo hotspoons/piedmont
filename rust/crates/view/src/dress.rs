@@ -12,10 +12,10 @@ const AHEAD: usize = 12;
 /// a piece that was made, and of which tile; or something that grows here
 pub enum Made { Piece { key: Key, fine: bool, piece: Box<Piece> }, Plant(Box<Plant>), /** a tile of the far ground: its shape and its photograph's name, and then all of it */ Land(Id, Result<(Vec<Corner>, Option<String>), String>), Far(Id, Vec<Corner>, Photo), Bark(usize, Vec<u8>), Noise(Box<Noise>) }
 /// `files` answers under the map's `web` directory, as the engine's do
-pub struct Dress { files: Box<dyn Files<Made>>, asked: BTreeSet<(Key, bool)>, have: BTreeMap<Key, bool>, town: Option<Arc<Town>>, day: f64, /** what grows here, and how much of it is being made */ grove: Option<Arc<Grove>>, growing: usize, /** the noise clouds are cut from was asked for */ cut: bool, pub at_once: usize, /** m: how high over the ground whoever looks is */ pub up: f64, far: Fars }
+pub struct Dress { files: Box<dyn Files<Made>>, asked: BTreeSet<(Key, bool)>, have: BTreeMap<Key, bool>, town: Option<Arc<Town>>, day: f64, /** what grows here, and how much of it is being made */ grove: Option<Arc<Grove>>, growing: usize, /** the noise clouds are cut from was asked for */ cut: bool, /** and is there */ sky: bool, pub at_once: usize, /** m: how high over the ground whoever looks is */ pub up: f64, far: Fars }
 impl Dress {
     /// `day`: of the year, for what is on the trees; `at_once`: how many pieces go to the card in one picture
-    pub fn new(files: Box<dyn Files<Made>>, day: f64, at_once: usize) -> Self { Dress { files, asked: BTreeSet::new(), have: BTreeMap::new(), town: None, day, grove: None, growing: 0, cut: false, at_once, up: 0.0, far: Fars::default() } }
+    pub fn new(files: Box<dyn Files<Made>>, day: f64, at_once: usize) -> Self { Dress { files, asked: BTreeSet::new(), have: BTreeMap::new(), town: None, day, grove: None, growing: 0, cut: false, sky: false, at_once, up: 0.0, far: Fars::default() } }
     /// Brings what is on the card in line with the tiles there are; `all`: waits until it is, where one can wait.
     pub fn sync(&mut self, g: &Gpu, scene: &mut Scene, site: Option<&mut Site>, all: bool) {
         let Some(site) = site else { return };
@@ -43,7 +43,7 @@ impl Dress {
             self.files.want(Work::new(t.photo.clone().filter(|_| new), move |b| async move {
                 let (town, wet) = match (town, laid) { (Some(t), _) => (t, wet), (None, Some((parts, lo, hi))) => { doing("plan"); let (p, w) = (Plan::join(&parts, lo, hi).await, Wet::join(parts.iter().map(|p| &p.water), lo, hi)); drop(parts); (Arc::new(Town::new(Arc::new(p))), Arc::new(w)) } _ => unreachable!("there is one or the other") };
                 Made::Piece { key: t.key, fine: t.fine, piece: Box::new(piece(&t, &town, &wet, &grove, new.then_some((b, form))).await) }
-            }));
+            }).first());
         }
         self.far(scene, site, all);
         let mut put = 0;
@@ -53,7 +53,7 @@ impl Dress {
                 Made::Plant(p) => { self.growing -= 1; scene.plant(g, &p); if all { continue } break }
                 Made::Land(id, l) => { self.far.land(id, l, g.form(), &mut *self.files); continue }
                 Made::Far(id, l, p) => { self.far.put(g, scene, id, &l, &p); if all { continue } break }
-                Made::Noise(n) => { self.growing -= 1; scene.cut(g, &n); continue }
+                Made::Noise(n) => { self.growing -= 1; self.sky = true; scene.cut(g, &n); continue }
                 Made::Bark(i, b) => { self.growing -= 1; scene.bark(g, i, &b); continue }
             };
             self.asked.remove(&(key, fine));
@@ -67,8 +67,8 @@ impl Dress {
         self.far(scene, site, all);
     }
     fn far(&mut self, scene: &mut Scene, site: &mut Site, all: bool) { let up = self.up; self.far.sync(scene, site, &mut *self.files, self.have.keys().copied(), self.asked.len() + self.growing, up, all) }
-    /// is what grows here ready, and every piece within `r` of a place as it is to be seen?
-    pub fn ready(&self, site: &Site, x: f64, z: f64, r: f64) -> bool { self.growing == 0 && self.cut && site.there(x, z, r) && site.within_reach(x, z, r).all(|t| self.have.get(&t.key) == Some(&t.fine)) }
+    /// is what grows here ready, and every piece one stands on or sees before one within `r` as it is to be seen? (The clouds may come later.)
+    pub fn ready(&self, site: &Site, x: f64, z: f64, way: [f64; 2], r: f64) -> bool { self.growing <= usize::from(!self.sky) && self.cut && site.ahead(x, z, way, r).all(|k| self.have.contains_key(&k) && self.have.get(&k) == site.tiles.get(&k).map(|t| &t.fine)) }
     /// pieces that are on the card
     pub fn done(&self) -> usize { self.have.len() }
     /// tiles of the far ground that are on the card, and that are asked for
