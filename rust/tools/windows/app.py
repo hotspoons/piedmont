@@ -38,7 +38,7 @@ RUST = HERE.parents[1]
 REPO = RUST.parent
 TARGET = "x86_64-pc-windows-gnullvm"
 FEATURES = ["--no-default-features", "--features", "quickjs"]  # (there is no V8 for this target)
-MAPS = ["crofton-world", "bowie-md"]
+MAPS = ["crofton-world", "odenton-md", "gambrills-md", "bowie-md"]
 # NSIS keeps its data in one file that must stay under 2 GB
 MOST = 2_000_000_000
 # what Windows 10 and 11 have; "api-ms-win-" are names for parts of these
