@@ -23,8 +23,10 @@ fn now() -> f64 { page_now() / 1000.0 }
 #[global_allocator]
 static ALL: Counted = Counted;
 
+/// m: what is nearer has to be there before a game begins
+const AROUND: f64 = 1500.0;
 #[wasm_bindgen]
-pub struct Page { game: Game, gpu: Gpu, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, scene: Scene, dress: Dress, post: Rc<RefCell<Post>>, news: News, on: bool, auto: Option<f64>, driven: f64, /** ms each part of a picture has taken at most */ worst: std::collections::BTreeMap<&'static str, f64>, sun: Sun, most: Budget, /** ms of a picture that go to making things, when it is not the usual */ slice: Option<f64>, rest: u64, program: Option<Rc<RefCell<Program>>>, fault: Arc<Mutex<Option<String>>> }
+pub struct Page { game: Game, gpu: Gpu, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, scene: Scene, dress: Dress, post: Rc<RefCell<Post>>, news: News, on: bool, auto: Option<f64>, driven: f64, /** ms each part of a picture has taken at most */ worst: std::collections::BTreeMap<&'static str, f64>, /** pictures drawn before anybody sees one */ warm: u32, sun: Sun, most: Budget, /** ms of a picture that go to making things, when it is not the usual */ slice: Option<f64>, rest: u64, program: Option<Rc<RefCell<Program>>>, fault: Arc<Mutex<Option<String>>> }
 #[wasm_bindgen]
 impl Page {
     /// `manifest`: the map's, as text; `options`: {vehicle, handling, at: [east, north], traffic, seed, day and hour (by the sun) or date (ms, UTC), season, memory and card (MB, both of everything)}, each of them if wanted
@@ -61,7 +63,7 @@ impl Page {
         let most = Budget { here: mb("memory", 384), card: mb("card", 768) };
         let mut game = Game::new(s, Some(site))?;
         game.registry.now = now;
-        Ok(Page { scene: Scene::new(&gpu, view, &piedmont_view::stuff()), dress: Dress::new(Box::new(Fetched::new(post.clone())), sun.season.day, if n(&o["making"]).is_some() { 12 } else { 1 }), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, worst: Default::default(), sun, most, slice: n(&o["making"]), rest: 0, program: None, fault })
+        Ok(Page { scene: Scene::new(&gpu, view, &piedmont_view::stuff()), dress: Dress::new(Box::new(Fetched::new(post.clone())), sun.season.day, if n(&o["making"]).is_some() { 12 } else { 1 }), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, worst: Default::default(), warm: 0, sun, most, slice: n(&o["making"]), rest: 0, program: None, fault })
     }
     /// the bytes wanted since this was last asked: a number and a file's name to a line, the most wanted first
     pub fn wanted(&mut self) -> String { self.post.borrow_mut().wanted() }
@@ -75,10 +77,11 @@ impl Page {
     pub fn frame(&mut self, dt: f64) -> Result<bool, String> {
         if let Some(e) = self.fault.lock().unwrap().clone() { return Err(e) }
         // Ground and scenery are made a little in every picture, because all of it is done here. Nobody is watching before the first.
-        self.post.borrow_mut().until = now() + if self.on { 0.003 } else { 0.03 };
+        // (and a little more while much is missing)
+        self.post.borrow_mut().until = now() + if !self.on { 0.03 } else if self.dress.waiting() >= 12 { 0.005 } else { 0.003 };
         if let Some(ms) = self.slice { self.post.borrow_mut().until = now() + ms / 1000.0 }
         self.share();
-        if !self.on { self.on = self.game.ready(false)?; if !self.on { return Ok(false) } }
+        if !self.on && !self.load()? { return Ok(false) }
         if let Some(v) = self.auto { self.game.world.cruise(v, dt) }
         let was = self.game.world.here();
         let (mut from, was_at) = (now(), self.game.world.time);
@@ -103,6 +106,21 @@ impl Page {
         self.lap("draw", &mut from);
         self.gpu.queue.present(t);
         self.lap("present", &mut from);
+        Ok(self.on)
+    }
+    /// Before the first picture that anybody sees: the ground round the player, what grows, and a few pictures behind the
+    /// curtain, so that the card has made ready whatever it draws with. True: all of it is there.
+    fn load(&mut self) -> Result<bool, String> {
+        if !self.game.ready(false)? { return Ok(false) }
+        let at = self.game.world.here();
+        let Some(site) = self.game.world.site.as_mut() else { self.on = true; return Ok(true) };
+        site.stream(at[0], at[2]);
+        let usual = std::mem::replace(&mut self.dress.at_once, 4);
+        self.dress.sync(&self.gpu, &mut self.scene, Some(site), false);
+        self.dress.at_once = usual;
+        if !self.dress.ready(site, at[0], at[2], AROUND) { return Ok(false) }
+        self.warm += 1;
+        self.on = self.warm > 3;
         Ok(true)
     }
     /// how long a part of a picture took, if it never took longer
@@ -155,7 +173,7 @@ impl Page {
         worst.extend(self.worst.iter().map(|(k, v)| (k.to_string(), (*v).into())));
         serde_json::json!({
             "on": self.on, "time": w.time, "steps": w.steps, "at": [at[0], -at[2], at[1]], "speed": w.heading().1, "name": w.name(), "driven": self.driven, "came": w.site.as_ref().map_or(0, |s| s.changes), "pieces": w.site.as_ref().map_or(0, |s| s.tiles.len()),
-            "long": self.post.borrow().long, "waiting": w.site.as_ref().map_or(0, Site::waiting) + self.dress.waiting(), "broken": w.site.as_ref().map_or(vec![], |s| s.broken.values().cloned().collect()),
+            "dressed": self.dress.done(), "breaths": piedmont_engine::files::breaths(), "long": piedmont_engine::files::long(), "wasm": mb(core::arch::wasm32::memory_size(0) as u64 * 65_536), "waiting": w.site.as_ref().map_or(0, Site::waiting) + self.dress.waiting(), "broken": w.site.as_ref().map_or(vec![], |s| s.broken.values().cloned().collect()),
             "triangles": self.scene.triangles, "draws": self.scene.draws, "size": [self.config.width, self.config.height], "card": self.gpu.say(),
             "reach": w.site.as_ref().map(|s| s.reach),
             "mb": {"held": mb(held()), "ground": mb(w.site.as_ref().map_or(0, Site::held)), "card": mb(map + rest), "map": mb(map), "most": [mb(self.most.here), mb(self.most.card)]}, "ms": table(&|r| r.seconds * 1000.0 / r.calls.max(1) as f64), "worst": worst,

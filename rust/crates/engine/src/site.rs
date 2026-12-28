@@ -241,6 +241,9 @@ impl Site {
         v.sort_by(|a, b| a.0.total_cmp(&b.0));
         v.into_iter().map(|t| t.1).collect()
     }
+    pub fn within_reach(&self, x: f64, z: f64, r: f64) -> impl Iterator<Item = &Arc<Tile>> { self.tiles.iter().filter(move |(k, _)| Self::away(&self.entries[k], x, z) < r).map(|t| t.1) }
+    /// is all the ground here that there is to be within `r`, as far as there is room for it?
+    pub fn there(&self, x: f64, z: f64, r: f64) -> bool { let r = r.min(self.reach); self.entries.iter().all(|(k, e)| Self::away(e, x, z) >= r || self.tiles.contains_key(k) || self.broken.contains_key(k)) }
     /// is all the ground here that one could drive on in the next seconds?
     pub fn near(&self, x: f64, z: f64) -> bool { self.cells.as_ref().is_none_or(|c| c.laid && c.near.is_some_and(|(a, _)| (a[0] - x).hypot(a[1] - z) < AGAIN)) && self.entries.iter().all(|(k, e)| Self::away(e, x, z) >= FINE || self.tiles.contains_key(k) || self.broken.contains_key(k)) }
     fn away(e: &Entry, x: f64, z: f64) -> f64 { ((e.mid[0] - x).abs() - e.half).max((e.mid[1] - z).abs() - e.half).max(0.0) }

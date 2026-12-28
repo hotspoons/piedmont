@@ -11,7 +11,7 @@ const AHEAD: usize = 12;
 /// a piece that was made, and of which tile; or something that grows here
 pub enum Made { Piece { key: Key, fine: bool, piece: Box<Piece> }, Plant(Box<Plant>), Bark(usize, Vec<u8>), Noise(Box<Noise>) }
 /// `files` answers under the map's `web` directory, as the engine's do
-pub struct Dress { files: Box<dyn Files<Made>>, asked: BTreeSet<(Key, bool)>, have: BTreeMap<Key, bool>, town: Option<Arc<Town>>, day: f64, /** what grows here, and how much of it is being made */ grove: Option<Arc<Grove>>, growing: usize, /** the noise clouds are cut from was asked for */ cut: bool, at_once: usize }
+pub struct Dress { files: Box<dyn Files<Made>>, asked: BTreeSet<(Key, bool)>, have: BTreeMap<Key, bool>, town: Option<Arc<Town>>, day: f64, /** what grows here, and how much of it is being made */ grove: Option<Arc<Grove>>, growing: usize, /** the noise clouds are cut from was asked for */ cut: bool, pub at_once: usize }
 impl Dress {
     /// `day`: of the year, for what is on the trees; `at_once`: how many pieces go to the card in one picture
     pub fn new(files: Box<dyn Files<Made>>, day: f64, at_once: usize) -> Self { Dress { files, asked: BTreeSet::new(), have: BTreeMap::new(), town: None, day, grove: None, growing: 0, cut: false, at_once } }
@@ -61,6 +61,10 @@ impl Dress {
             if !all && put >= self.at_once { break }
         }
     }
+    /// is what grows here ready, and every piece within `r` of a place as it is to be seen?
+    pub fn ready(&self, site: &Site, x: f64, z: f64, r: f64) -> bool { self.growing == 0 && self.cut && site.there(x, z, r) && site.within_reach(x, z, r).all(|t| self.have.get(&t.key) == Some(&t.fine)) }
+    /// pieces that are on the card
+    pub fn done(&self) -> usize { self.have.len() }
     /// pieces that are being made, and what grows
     pub fn waiting(&self) -> usize { self.asked.len() + self.growing }
 }

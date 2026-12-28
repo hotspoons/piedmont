@@ -9,18 +9,40 @@ use std::{future::Future, pin::Pin, task::{Context, Poll, Waker}};
 pub struct Making<T>(Pin<Box<dyn Future<Output = T> + Send>>);
 impl<T> Making<T> {
     /// goes on to the next `breath`; what was made, if that was the end
-    pub fn more(&mut self) -> Option<T> { match self.0.as_mut().poll(&mut Context::from_waker(Waker::noop())) { Poll::Ready(t) => Some(t), Poll::Pending => None } }
+    pub fn more(&mut self) -> Option<T> { match self.0.as_mut().poll(&mut Context::from_waker(Waker::noop())) { Poll::Ready(t) => { note(); Some(t) } Poll::Pending => None } }
     pub fn finish(mut self) -> T { loop { if let Some(t) = self.more() { return t } } }
 }
-/// A place where whoever makes something can be told to go on another time. Long work has one every millisecond or so.
+/// A place where whoever makes something can be told to go on another time. Long work has one every millisecond or so,
+/// and thousands of them; it only stops there when its time is up (`slice`), or always, where nobody said how long it has.
 pub fn breath() -> impl Future<Output = ()> + Send {
     let mut been = false;
-    std::future::poll_fn(move |_| if std::mem::replace(&mut been, true) { Poll::Ready(()) } else { Poll::Pending })
+    std::future::poll_fn(move |_| if std::mem::replace(&mut been, true) || note() { Poll::Ready(()) } else { Poll::Pending })
 }
-thread_local! { static AT: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") }; }
+/// `clock`: seconds; `until`: when to stop; `last`: when it last could have; `long`: ms, the longest step by what was being made
+struct Slice { clock: fn() -> f64, until: f64, last: f64, all: u64, long: std::collections::BTreeMap<&'static str, f64> }
+thread_local! {
+    static AT: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
+    static SLICE: std::cell::RefCell<Option<Slice>> = const { std::cell::RefCell::new(None) };
+}
+/// notes how long it is since the last breath; true: there is time to go on
+fn note() -> bool {
+    SLICE.with_borrow_mut(|s| s.as_mut().is_some_and(|s| {
+        let now = (s.clock)();
+        let l = s.long.entry(AT.get()).or_default();
+        *l = l.max((now - s.last) * 1000.0);
+        s.last = now;
+        s.all += 1;
+        now < s.until
+    }))
+}
+/// what is made on this thread from now on has until then
+pub fn slice(clock: fn() -> f64, until: f64) { SLICE.with_borrow_mut(|s| { let (all, long) = s.take().map(|s| (s.all, s.long)).unwrap_or_default(); *s = Some(Slice { clock, until, last: clock(), all, long }) }) }
+/// how many there were in all
+pub fn breaths() -> u64 { SLICE.with_borrow(|s| s.as_ref().map_or(0, |s| s.all)) }
+/// ms: the longest that anything went on without a breath, by what was being made
+pub fn long() -> std::collections::BTreeMap<&'static str, f64> { SLICE.with_borrow(|s| s.as_ref().map(|s| s.long.clone()).unwrap_or_default()) }
 /// what is being made from here on, for whoever looks for what takes long
 pub fn doing(what: &'static str) { AT.set(what) }
-pub fn done() -> &'static str { AT.get() }
 /// Something to be made away from the game: out of a file's bytes, or out of what it holds already. It can be made
 /// on any thread, or on the only one.
 pub struct Work<T> {
@@ -48,4 +70,19 @@ pub struct Nobody;
 impl<T> Files<T> for Nobody {
     fn want(&mut self, _: Work<T>) {}
     fn arrived(&mut self, _: bool) -> Option<T> { None }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// a clock that goes on by a millisecond whenever it is looked at
+    fn clock() -> f64 { thread_local!(static T: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) }); T.set(T.get() + 0.001); T.get() }
+    #[test]
+    fn many_short_steps_go_on_until_the_time_is_up() {
+        let work = || Work::new(None, |_| async { for _ in 0..1000 { breath().await } }).make(Ok(vec![]));
+        let turns = |mut m: Making<()>, ms: Option<f64>| { let mut n = 1; loop { if let Some(ms) = ms { slice(clock, clock() + ms / 1000.0) } if m.more().is_some() { return n } n += 1 } };
+        assert_eq!(turns(work(), None), 1001);
+        let n = turns(work(), Some(101.0));
+        assert!((9..=12).contains(&n), "{n} turns");
+    }
 }
