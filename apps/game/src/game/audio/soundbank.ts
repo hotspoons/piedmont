@@ -160,9 +160,10 @@ export class SoundBank {
    */
   resolve(slot: string, scopes: (SoundOverrides | null | undefined)[] = [], depth = 0): ResolvedClip[] {
     const loop = !!this.manifest.slots[slot]?.loop
-    for (const sc of scopes) {
-      const entries = sc?.[slot as SoundSlot]
-      if (entries) return entries.flatMap((e) => this.entry(e, loop, scopes, depth))
+    for (let i = 0; i < scopes.length; i++) {
+      const entries = scopes[i]?.[slot as SoundSlot]
+      // a slot that names itself means the next one out: a truck's own horn is the world's, or the bank's
+      if (entries) return entries.flatMap((e) => this.entry(e, loop, e === `slot:${slot}` ? scopes.slice(i + 1) : scopes, depth))
     }
     const b = this.manifest.slots[slot]
     const own = b?.first ? (b.clips ?? []).slice(0, b.first) : (b?.clips ?? [])
