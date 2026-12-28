@@ -49,6 +49,8 @@ JUMP = 0.3
 SPREAD_M = 40.0
 #: earth over a tunnel's road: its headroom, and a roof
 COVER_M = 6.0
+#: a hole in the ground deeper than this and shorter than that is not what a road was built down into
+PIT_M, PIT_LONG_M = 3.0, 200.0
 #: a tunnel under one street is at least this long
 UNDERPASS_M = 25.0
 #: a tunnel longer than this with nothing over it is under the earth, whatever the earth looks like
@@ -232,9 +234,9 @@ def _tubes(l: Line) -> list[list[float]]:
     return out
 
 
-def cliffs(l: Line) -> list[tuple[int, int]]:
-    """from which point to which a line stands on something it jumped up to and drops off again: no road does"""
-    d = np.diff(l.z) / np.maximum(np.diff(l.cum), 0.5)
+def cliffs(l: Line, way: int = 1) -> list[tuple[int, int]]:
+    """from which point to which a line stands on something it jumped up to and drops off again: no road does. `way` -1: lies in a hole"""
+    d = way * np.diff(l.z) / np.maximum(np.diff(l.cum), 0.5)
     out, up = [], None
     for k, v in enumerate(d):
         if v > JUMP:
@@ -296,6 +298,12 @@ def wanted(lines: list[Line], crossings: list[Crossing], deep_in: list[np.ndarra
             lo = any(l.cum[a] - 12 <= u <= l.cum[b] + 12 for u, *_ in lows.get(i, [])) or any(u <= l.cum[b] + 12 and v >= l.cum[a] - 12 for u, v in l.under)
             hi = br[a:b + 1].any() or any(l.cum[a] - 12 <= v <= l.cum[b] + 12 for v in tops.get(i, []))
             if (lo and l.cum[b] - l.cum[a] < 250 and not br[a:b + 1].any()) or (not hi and l.cum[b] - l.cum[a] < 40):
+                bad[a:b + 1] = True
+        # fell into a hole and came out again, with no street over it and no tunnel: a building pit in the week of the survey
+        for a, b in cliffs(l, -1):
+            if a < 1 or b + 1 >= len(l.cum) or l.cum[b] - l.cum[a] > PIT_LONG_M or min(l.z[a - 1], l.z[b + 1]) - np.median(l.z[a:b + 1]) < PIT_M:
+                continue
+            if not any(l.cum[a] - 20 <= u <= l.cum[b] + 20 for u, *_ in lows.get(i, [])) and not any(u <= l.cum[b] + 20 and v >= l.cum[a] - 20 for u, v in l.under) and not (tn | br)[a:b + 1].any():
                 bad[a:b + 1] = True
         # right under a deck, at about the height of it
         for u, k, v, sin in lows.get(i, []):
