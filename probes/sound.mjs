@@ -101,6 +101,9 @@ const drive = async (inside) => {
   await stand(r)
   await p.evaluate(({ x, z, yaw, inside }) => { const a = window.piedmont; a.setDrive(true); a.drive.car?.place(x, z, yaw); a.drive.cockpit = inside; a.drive.car?.setCockpit(inside) }, { ...r, inside })
 }
+/** to be something other than a car, at a place found; keys held while it is listened to */
+const be = (id, place, keys, time = '12:00') => [at(place), async () => { await sky(time); await stand(at(place)); await p.evaluate((id) => { window.piedmont.mode(id) }, id) },
+  async () => { for (const k of keys) await p.keyboard.down(k) }, async () => { for (const k of keys) await p.keyboard.up(k); await p.evaluate(() => { window.piedmont.mode(null) }) }]
 const PLACES = {
   'wood-day': [at('wood'), async () => { await sky('10:00'); await stand(at('wood')) }],
   'wood-dawn': [at('wood'), async () => { await sky('05:45', 0, '2026-05-10'); await stand(at('wood')) }],
@@ -117,6 +120,26 @@ const PLACES = {
   }, async () => { for (const k of ['KeyW', 'KeyA', 'ShiftLeft']) await p.keyboard.up(k) }],
   storm: [at('wood'), async () => { await sky('16:00', 7); await stand(at('wood')) }],
   'rain-car': [true, async () => { await sky('15:00', 1); await drive(true) }],
+  // along the road at 26 m/s, the horn at the start, and what breaks and blows up after it
+  drive: [at('road'), async () => { await sky('12:00'); await drive(false) }, async () => {
+    await p.keyboard.press('KeyF')
+    await p.evaluate(({ yaw }) => {
+      const go = () => window.piedmont.drive.car?.vehicle?.body.setLinvel({ x: Math.cos(yaw) * 26, y: window.piedmont.drive.car.vehicle.body.linvel().y, z: Math.sin(yaw) * 26 }, true)
+      go(); window.__go = setInterval(go, 100); setTimeout(() => clearInterval(window.__go), 9000)
+    }, { yaw: 0, ...at('road') })
+  }, async () => {}],
+  blast: [at('street'), async () => { await sky('12:00'); await stand(at('street')) }, async () => {
+    for (const [ms, d] of [[2000, 30], [8000, 90], [14000, 400]]) setTimeout(() => { void p.evaluate(({ x, z, d }) => { const a = window.piedmont; a.boom({ x: x + d, y: (a.site.groundAt(x + d, z) ?? 0) + 1, z }, { radius: 12, impulse: 9000, breakAt: 1 }) }, { ...at('street'), d }) }, ms)
+  }],
+  bicycle: be('bicycle', 'road', ['KeyW']),
+  motorcycle: be('motorcycle', 'road', ['KeyW']),
+  truck: be('box-truck', 'road', ['KeyW']),
+  kei: be('kei', 'road', ['KeyW']),
+  quad: be('atv', 'road', ['KeyW']),
+  jetski: be('jetski', 'pond', ['KeyW']),
+  helicopter: be('helicopter', 'road', ['KeyR']),
+  plane: be('plane', 'road', ['KeyW']),
+  motorboat: be('motorboat', 'pond', ['KeyW']),
 }
 const wav = (chunks, rate) => {
   const n = chunks.reduce((a, c) => a + c.length / 2, 0), o = Buffer.alloc(44 + n * 4)

@@ -45,6 +45,8 @@
   "model": { "figure": "motorboat" },
   "lamps": { "head": [2.55, 0.67, 0.2], "tail": [-2.75, 0.64, 0.5], "power": 0.45, "noRed": true },
 
-  "//sounds": "The note of its engine at idle, in Hz. Leave it out and it is a boat with oars.",
-  "sounds": { "hum": 46 }
+  "//sounds": "Its engine, by its data sheet. Leave it out and it is a boat with oars.",
+  "sounds": {
+    "recipe": {"name": "inline four outboard, 2.8 l", "layout": "inline", "cylinders": 4, "bore_mm": 96, "stroke_mm": 96.2, "compression": 9, "firing_order": [1, 3, 4, 2], "idle_rpm": 650, "redline_rpm": 6000, "muffler": "quiet"}
+  }
 }

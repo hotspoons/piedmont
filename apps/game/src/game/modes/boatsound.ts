@@ -1,4 +1,4 @@
-// What a boat sounds like: its engine, the water going by it, and the blade going in.
+// What a boat sounds like that audio/ride.ts does not say: its engine, and the blade going in.
 //
 // Made here rather than recorded. The engine is one firing cycle and its harmonics, uneven from stroke to stroke as
 // a two- or four-stroke at idle is, looped and played faster as it is worked harder; the water is noise with the top
@@ -41,43 +41,22 @@ export function engineLoop(hum: number, rate: number): Samples {
   }
   return level(dull(out, 0.35), 0.8)
 }
-/** two seconds of water going past a hull */
-export function rushLoop(rate: number): Samples {
-  const n = rate * 2, low = dull(noise(n, 11), 0.05), high = dull(noise(n, 23), 0.3), out = new Float32Array(n)
-  for (let i = 0; i < n; i++) { const t = (i / n) * Math.PI * 2; out[i] = low[i] * 2.4 * (1 + 0.25 * Math.sin(t * 3)) + high[i] * 0.45 * (1 + 0.35 * Math.sin(t * 5 + 1)) }
-  return level(out, 0.7)
-}
-/** one blade into the water and out of it */
-export function dipSound(rate: number, seed: number): Samples {
-  const n = Math.round(rate * 0.55), a = noise(n, seed), out = new Float32Array(n)
-  let y = 0, z = 0
-  for (let i = 0; i < n; i++) {
-    const t = i / rate, k = 0.22 * Math.exp(-t * 7) + 0.03
-    y += (a[i] - y) * k; z += (y - z) * 0.4
-    const glug = Math.sin(2 * Math.PI * (210 + 340 * t) * t) * Math.exp(-(((t - 0.16) / 0.05) ** 2)) * 0.22
-    out[i] = (z * 1.6 * Math.min(1, t * 60) * Math.exp(-t * 7) + glug) * Math.min(1, (n - i) / (rate * 0.05))
-  }
-  return level(out, 0.6)
-}
-
 export class BoatSound {
   private readonly sfx: Sfx
   private engine: { hum: number; loop: SynthLoop } | null = null
-  private rush: SynthLoop | null = null
   private revs = 0
   private beat = 0
   constructor(sfx: Sfx) { this.sfx = sfx }
 
-  /** once a frame; null when nobody is on one, or it is paused */
-  tick(dt: number, boat: { s: ModeState; m: BoatSpec } | null): void {
+  /** once a frame; null when nobody is on one, or it is paused. `hums`: it has no engine of the simulator's */
+  tick(dt: number, boat: { s: ModeState; m: BoatSpec } | null, hums = true): void {
     if (!boat) {
       this.revs = 0
       this.engine?.loop.set(0, 1)
-      this.rush?.set(0, 1)
       return
     }
     const { s, m } = boat, fast = clamp01(Math.abs(s.speed) / m.top)
-    if (m.hum) {
+    if (m.hum && hums) {
       if (this.engine?.hum !== m.hum) {
         this.engine?.loop.stop()
         const hum = m.hum
@@ -88,12 +67,10 @@ export class BoatSound {
       this.revs += (want - this.revs) * Math.min(1, dt * 4)
       this.engine.loop.set(0.16 + 0.34 * clamp01(this.revs), 0.42 + 0.85 * this.revs, s.at)
     } else this.engine?.loop.set(0, 1)
-    this.rush ??= this.sfx.synth(rushLoop)
-    this.rush.set(s.grounded ? (m.strokes ? 0.1 : 0.55) * clamp01(Math.abs(s.speed) / (m.strokes ? m.top : 14)) : 0, 0.75 + 0.4 * fast, s.at)
     // a paddle goes in twice a cycle, once a side; two oars go in together
     if (m.strokes) {
       const beat = Math.floor(s.phase * (m.oars ? 1 : 2))
-      if (beat !== this.beat && s.effort > 0) this.sfx.sound((r) => dipSound(r, 1 + (beat & 1023)), { at: s.at, gain: 0.32, ref: 4 })
+      if (beat !== this.beat && s.effort > 0) this.sfx.play('oar.dip', { at: s.at, gain: 0.55 + 0.45 * s.effort, ref: 4, vary: 0.12 })
       this.beat = beat
     }
   }

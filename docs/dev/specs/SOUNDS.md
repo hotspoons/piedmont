@@ -84,7 +84,9 @@ thirty, rapids; water that stands is a shore, or surf where its waves are as big
 | `plane.over.loop`, `prop.over.loop`, `heli.over.loop` | the nearest of the air traffic of each kind, its pitch by how fast it nears |
 
 In a car with its windows up, seen from inside, everything outside goes through a low-pass (`sfx.muffle`), and less so in a
-house. The rain on the roof does not. `rail.bell.loop` is for overrides and programs: no train comes to a crossing yet.
+house. The rain on the roof does not.
+
+Nothing plays a railway bell: no train comes to a crossing in the game.
 
 ### Feet
 
@@ -92,8 +94,56 @@ house. The rain on the roof does not. `rail.bell.loop` is for overrides and prog
 a gallop. What it comes down on is the first of these that holds: boards (a house, a dock), snow, wet or dry pavement,
 sand by the sea, fallen leaves in autumn, gravel, bare earth under a wood, grass. An animal over 30 kg on four legs has
 hooves, a lighter one paws. `foot.land`, `step.wade`, `swim.stroke` and `splash` go by the speed of the fall and the
-depth of the water. The nearest four people within 16 m are heard too. `step.metal` and the animals' calls are for
-overrides and programs: the map does not say what is metal.
+depth of the water. The nearest four people within 16 m are heard too. There are no steps on metal: the map
+does not say what is made of it.
+
+### What one rides, what goes by, what breaks
+
+`src/game/audio/ride.ts` goes by how a thing moves, what it weighs and how fast it is, never by its name, so a vehicle of a
+world's or a program's own is heard as well. All of it can be given clips of its own (`sounds.slots`), and the horn has a
+field to itself (`sounds.horn`).
+
+| what | when |
+| --- | --- |
+| `road.asphalt.loop`, `road.wet.loop`, `road.gravel.loop`, `road.grass.loop`, `road.dirt.loop` | what is under the wheels, by the speed; a wet road takes the place of a dry one |
+| `wind.car.loop`, `air.rush.loop` | the air past a car, from 14 m/s; past wings, a glider, somebody falling |
+| `bump.light`, `bump.heavy`, `car.land` | the upward speed jumps by over 0.3 m/s or 1.5 m/s; wheels down after 0.3 s off the ground |
+| `scrape.loop` | touching the same wall again within 0.17 s, and again |
+| `brake.squeak`, `brake.air`, `reverse.beep` | now and then at the end of a stop; over 6 t as the brake is let go; over 3.4 t going back |
+| `door.car.*`, `door.truck.close`, `engine.start`, `door.house` | getting in and out; walking in and out of a building |
+| `horn.car`, `horn.truck`, `horn.boat`, `bell.bicycle` | F. An animal the player is has its own word: `horse.call`, `fox.call`, `deer.call`, `bird.call` |
+| `bike.coast.loop`, `skate.roll.loop` | a bicycle whose pedals are still; small hard wheels |
+| `heli.rotor.loop`, `drone.rotor.loop`, `hover.loop`, `wing.flap` | by the effort; once a beat |
+| `boat.wake.loop`, `boat.slap`, `boat.spray`, `oar.dip` | by the speed; down on the water again; a hard turn; a blade going in |
+| `sonic.boom` | a jet passes 340 m/s |
+
+`passing.ts` gives the six nearest driven cars within 110 m a voice each: their tyres by their speed, their engine, and a
+horn when one has to brake hard for you.
+`things.ts` says what breaks sounds like (`break.wood`, `break.glass`, `break.metal`, `break.stone`, then `debris`) and
+follows a rocket in the air (`missile.fly.loop`). `gun.far`, `gun.reload` and `gun.empty` are the other people's shots and a
+gun's own, `gun.ricochet` a round off something hard, `melee.swing` and `melee.hit` blows.
+
+Not there, because nothing in the game does it: garage doors that move, indicators on the player's car, rounds passing the ear.
+
+### Engines
+
+What the player drives, rides, sails or flies with a piston engine runs in the simulator (`@apex/enginesim`), one at a time, on
+the audio thread. A vehicle says which with `sounds.recipe`, the engine's data sheet: layout, cylinders, bore, stroke,
+compression, firing order and angles, fuel, idle and redline, exhaust. `vehicle/enginerecipe.ts` writes the script; the crank's
+pins are put where the firing angles need them. Without a recipe a car plays the engine of the tuning panel (`ENGINE_INDEX`),
+as all did before. Revs come from the gearbox in a car (`enginesound.ts`), and from `riding.ts` elsewhere: gears on a motorcycle or a quad, speed and
+throttle in a boat or a propeller plane, one governed speed in a helicopter. Whoever gets off turns the engine off.
+
+What is approximated. The simulator knows four strokes: a two-stroke's cylinder is written as two that take turns, so the pulses come
+when they should, but its ports and tuned pipe are not simulated. A diesel is high compression, a rough quick burn and a
+throttle that never shuts; the knock of its injectors and its turbo are not. A radial has its master rod and its slaves.
+
+`node pipelines/sounds/engines.mjs check` holds every recipe at three speeds and looks at the spectrum: is the pitch the one the
+rpm gives, and do the multiples of the firing rate (rpm x cylinders / 2 a minute, x 1 for a two-stroke) stand out as the firing
+angles say. It does so with all pipes alike, which shows the crank, and as it is heard, where unequal pipes blur it on purpose.
+
+The traffic has recordings of three simulated engines (a car, a truck, a motorcycle) at three speeds each, made by
+`engines.mjs bake` and `bank.py --engines`. A car that goes by is mixed from the two nearest its rpm. Which engine goes by weight.
 
 ### What was there before
 
@@ -147,7 +197,7 @@ Placed one-shots get an equal-power `PannerNode` (inverse distance, `SFX_REF_M` 
 the listener is the camera, set once a frame in three's frame — no conversion, the impacts are
 already in it.
 
-**Who is heard** is `voices.ts`. Twenty-eight one-shots and twenty loops at once. A new one-shot past that takes the place
+**Who is heard** is `voices.ts`. Twenty-eight one-shots and twenty-eight loops at once. A new one-shot past that takes the place
 of the least important (`PRIORITY`), then of the quietest at the ear, which is faded and not cut, or is not played. What is
 too far to hear is not started. Panners and gains are made once and used again, a loop's gain is only written when it has
 changed, and nothing else is made per frame. Decoded clips are held up to `SFX_MEMORY_MB`, the longest unused going first; a

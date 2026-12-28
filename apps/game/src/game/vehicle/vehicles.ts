@@ -26,6 +26,7 @@
 // says so.
 import { VEHICLES } from '../vehicles/library'
 import { DRIVE_PROFILE_NUMBER_KEYS, PROFILES, profile, type DriveProfile } from '@apex/engine/physics/profiles'
+import type { EngineRecipe } from './enginerecipe'
 import { validateSoundOverrides, type SoundOverrides } from '../audio/soundbank'
 import type { VehicleSpec } from '@apex/engine/physics/vehicle'
 
@@ -157,6 +158,8 @@ export interface VehicleAudio {
   lowpass_hz: number
   /** how much of it is heard from inside the cabin, 0…1 */
   cabin_mix: number
+  /** an engine by its data sheet, in place of `setup` */
+  recipe?: EngineRecipe
 }
 
 export interface VehicleWheels {

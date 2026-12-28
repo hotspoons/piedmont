@@ -9,6 +9,7 @@
 //
 // No THREE and no DOM: the program API, the tuning panel, the editor and the tests all read this.
 import type { Roar } from '../audio/roar'
+import type { EngineRecipe } from '../vehicle/enginerecipe'
 import type { CraftSpec } from '../move/transport'
 import type { BuiltinVehicle } from '../vehicles/def'
 import { VEHICLES } from '../vehicles/library'
@@ -186,6 +187,8 @@ export interface ModeRow {
   lamps?: LampPlace
   /** the noise it makes, where that is a jet's (audio/roar.ts) */
   roar?: Roar
+  /** its piston engine (vehicle/enginesound.ts), one of the simulator's by name or a recipe; rpm */
+  engine?: { source: string | EngineRecipe; idle: number; redline: number }
   /** clips of its own for slots of the sound bank */
   sounds?: Record<string, string[]>
   /** its own guns, where a world has them (sitetuning.ts `look.arms`) */

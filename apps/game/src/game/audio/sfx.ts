@@ -33,7 +33,7 @@ import { RoarVoice, type Roar } from './roar'
 import { atEar, giveVoice, INAUDIBLE, letGo, levelShare, PRIORITY, type Held, type VoiceState } from './voices'
 
 export const MAX_VOICES = 28
-export const MAX_LOOPS = 20
+export const MAX_LOOPS = 28
 /** Hz: the top of what is heard in the open, and through a car's body */
 const OPEN_HZ = 20000, MUFFLED_HZ = 1400
 /** voices past the limit, for the ones that are fading because another took their place */

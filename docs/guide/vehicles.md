@@ -335,16 +335,38 @@ They are in [`apps/game/src/game/vehicles/library`](../../apps/game/src/game/veh
 | Field | What goes in | Without it | What it does |
 |---|---|---|---|
 | `sounds` | group |  | What it sounds like. |
-| `sounds.engine` | text |  | The engine, one of the simulator's. For the car model; the editor has the list. |
+| `sounds.engine` | text |  | The engine, one of the simulator's own: the editor has the list. A recipe goes before it. |
+| `sounds.recipe` | group |  | A piston engine by its data sheet. The game builds it and runs it: every stroke is simulated, so what is written here is what is heard. |
+| `sounds.recipe.name` | text |  | What it is, for whoever reads the file. |
+| `sounds.recipe.layout` | `inline`, `v`, `flat`, `radial` | needed | How the cylinders stand. |
+| `sounds.recipe.cylinders` | whole number | needed | How many. A radial has an odd number; a two-stroke at most 8, the others 16. |
+| `sounds.recipe.bank_deg` | number, degrees, 10 to 180 |  | The angle between the banks of a V. Without it, 90. |
+| `sounds.recipe.banks` | list of whole numbers |  | Which bank each cylinder is in, 0 or 1. Without it the odd ones are in the first. |
+| `sounds.recipe.bore_mm` | number, mm, 20 to 220 | needed | How wide a cylinder is. |
+| `sounds.recipe.stroke_mm` | number, mm, 20 to 260 | needed | How far a piston goes. |
+| `sounds.recipe.rod_mm` | number, mm, 30 to 600 |  | The rod, centre to centre. Without it, 1.7 strokes. |
+| `sounds.recipe.compression` | number, 5 to 24 |  | How many times the mixture is squeezed. |
+| `sounds.recipe.firing_order` | list of whole numbers |  | The cylinders in the order they fire. Without it, the usual one for the layout. |
+| `sounds.recipe.firing_deg` | list of number, degrees, 0 to 720s |  | The turn of the crank at which each of them fires, in that order. Without it they fire evenly. A 45 degree V-twin on one pin is [0, 315]. |
+| `sounds.recipe.strokes` | whole number |  | 2 or 4. Without it, 4. |
+| `sounds.recipe.fuel` | `petrol`, `diesel` |  | Without it, petrol. |
+| `sounds.recipe.idle_rpm` | number, rpm, 200 to 4000 | needed | How fast it turns with no foot on it. |
+| `sounds.recipe.redline_rpm` | number, rpm, 1000 to 20000 | needed | As fast as it may turn. |
+| `sounds.recipe.cam_deg` | number, degrees, 150 to 320 |  | How long a valve is open: 190 is mild, 280 a racing engine. |
+| `sounds.recipe.exhaust` | `one`, `banks`, `each` |  | How many pipes come out: one, one for a bank or one for a cylinder. |
+| `sounds.recipe.muffler` | `open`, `sharp`, `mild`, `quiet` |  | What the exhaust goes through. |
+| `sounds.recipe.header_m` | number, m, 0.05 to 3 |  | From the valves to where the pipes meet. |
+| `sounds.recipe.rough` | number, 0 to 1 |  | How uneven its burning is from one stroke to the next. |
+| `sounds.revs` | list of number, rpm, 200 to 20000s |  | Idle and redline, for an engine of the simulator's own in what is not a car. A recipe has them. |
 | `sounds.gain` | number, 0 to 4 |  | How loud the engine is. |
 | `sounds.lowpass_hz` | number, Hz, 100 to 22000 |  | What is cut off above: lower is duller. |
 | `sounds.cabin_mix` | number, 0 to 1 |  | How much of it is heard inside. |
-| `sounds.hum` | number, Hz, 5 to 400 |  | The note of a boat's engine at idle. Without it a boat is quiet. |
+| `sounds.hum` | number, Hz, 5 to 400 |  | The note of a boat's engine at idle, for a boat with no recipe. It is a plain made-up hum. |
 | `sounds.roar` | group |  | A jet's noise. |
 | `sounds.roar.body` | number, Hz, 20 to 8000 |  | The pitch of the roar. |
 | `sounds.roar.burner` | number, Hz, 5 to 2000 |  | The pitch of the crackle on the burner. |
 | `sounds.slots` | lists of clips by name |  | Its own crashes, squeals and guns in place of the usual ones, by the name of the sound. |
-| `sounds.horn` | text |  | The clip of its horn. Kept with the vehicle; the game has no horn to sound yet. |
+| `sounds.horn` | text |  | The clip of its horn, in place of the usual one for its size. |
 
 ### Weapons and damage
 

@@ -35,7 +35,10 @@
     },
     "handling": { "base": "street" }
   },
-  "sounds": { "engine": "engines/atg-video-2/07_gm_ls.mr", "gain": 0.8, "lowpass_hz": 9000, "cabin_mix": 0.35 },
+  "sounds": {
+    "gain": 0.8, "lowpass_hz": 9000, "cabin_mix": 0.35,
+    "recipe": {"name": "inline six diesel, 6.8 l", "layout": "inline", "cylinders": 6, "bore_mm": 107, "stroke_mm": 124, "compression": 17.3, "firing_order": [1, 5, 3, 6, 2, 4], "fuel": "diesel", "idle_rpm": 700, "redline_rpm": 2600, "muffler": "mild"}
+  },
 
   "//model": "Places are [forward, up, right] in metres from the middle, on the ground. A block's size is [length, height, width]. What has no colour takes the paint.",
   "paints": ["#c9ced2"],

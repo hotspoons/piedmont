@@ -108,6 +108,7 @@ beside anything you can get into, it is the door. With nothing to get into and p
 | Steer | A / D, ← / → | left stick |
 | Handbrake | Left Shift | A |
 | Headlights | L | X |
+| Horn | F | |
 | Look round the car | drag the mouse | right stick |
 | With weapons aboard: missile, machine gun (hold) | Left Ctrl, Space | RB, LB |
 | Without: hold a gun out of the window, fire it | hold Left Ctrl or the right mouse button; Space or click | hold RB; LB |

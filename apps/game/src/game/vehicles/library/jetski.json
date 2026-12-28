@@ -32,5 +32,7 @@
     "bow": 0.17
   },
   "model": { "figure": "jetski" },
-  "sounds": { "hum": 74 }
+  "sounds": {
+    "recipe": {"name": "inline three, 1.05 l", "layout": "inline", "cylinders": 3, "bore_mm": 82, "stroke_mm": 66.2, "compression": 11, "firing_order": [1, 2, 3], "idle_rpm": 1300, "redline_rpm": 7600, "muffler": "mild"}
+  }
 }

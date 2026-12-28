@@ -89,6 +89,9 @@ export class MissileLayer {
     this.fired++
   }
 
+  /** where each one is; the same object from its launch to its end */
+  readonly eachFlying = (fn: (at: THREE.Vector3) => void): void => { for (const m of this.live) fn(m.pos) }
+
   tick(dt: number): void {
     // A hitch used to arrive here as the raw gap between frames. At 120 m/s that is a shape-cast
     // hundreds of metres long through every heightfield tile along the way, which is the one- and

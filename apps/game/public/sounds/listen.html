@@ -101,7 +101,7 @@
   function row(s) {
     const el = document.createElement('section'), h = document.createElement('h2'), p = document.createElement('p'), c = document.createElement('div')
     h.textContent = s.slot
-    p.textContent = `${s.say}. ${s.made === 'model' ? 'Made by a model' : 'Recorded'}${s.loop ? ', goes round' : ''}.`
+    p.textContent = `${s.say}. ${s.made === 'model' ? 'Made by a model' : s.made === 'simulator' ? 'Recorded from the engine simulator' : 'Recorded'}${s.loop ? ', goes round' : ''}.`
     c.className = 'clips'
     for (const k of s.clips) c.append(clip(k.file, `${k.level === undefined ? '' : `level ${k.level + 1} · `}${k.file.split('/')[1].replace(/\.ogg$/, '')} · ${k.s.toFixed(1)} s`, s.loop))
     if (!s.clips.length) c.textContent = 'Nothing has been kept for it yet.'

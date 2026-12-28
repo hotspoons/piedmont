@@ -62,5 +62,5 @@ since `motorcycle` was a way of getting about already.
 - `step` hooks and movement models of a program's own are not for the car model.
 - Hooks run for the player's vehicle, not for those standing about or in the traffic.
 - There are no trailers.
-- `sounds.horn` is kept, and the game has no horn yet.
+- `sounds.horn` is one clip that takes the place of the usual horn, whichever its size gives it. The key is F.
 - A figure of the engine's own (`model.figure`) keeps its size and paint, whatever `size` and `paints` say.

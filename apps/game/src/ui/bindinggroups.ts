@@ -6,7 +6,7 @@ export interface BindingGroup { title: string; /** one line on what the buttons 
 
 export const BINDING_GROUPS: readonly BindingGroup[] = [
   { title: 'In anything', note: 'One pad button gets you in and out when it is pressed and resets the vehicle when it is held', actions: ['enter', 'gear', 'recover', 'camera', 'pause', 'map', 'mapIn', 'mapOut', 'mapReset', 'drive', 'freefly', 'walk', 'interface'] },
-  { title: 'Driving', actions: ['throttle', 'brake', 'steerLeft', 'steerRight', 'handbrake', 'lights'] },
+  { title: 'Driving', actions: ['throttle', 'brake', 'steerLeft', 'steerRight', 'handbrake', 'lights', 'horn'] },
   { title: 'Weapons in a vehicle', note: 'With weapons aboard: the missile and the machine gun. Without: hold the first to put your own gun out of the window, aim with the right stick or the mouse, and fire with the second', actions: ['fire', 'gun'] },
   { title: 'On foot and as an animal', note: 'On a pad a click of the left stick switches running on and the next one off; it also ends when you let the stick go. On the keyboard running is held', actions: ['run', 'sprint', 'jump', 'turnLeft', 'turnRight', 'footMap'] },
   { title: 'In the air', note: 'Helicopter: the left stick tilts it, the shoulders turn it, the triggers climb and sink. Wings: the triggers are the throttle, the shoulders are only the rudder. Plane and jet: the stick over rolls for as long as you hold it and the bank stays when you let go, back pulls: into a climb, round a turn, over a loop. To turn, roll and then pull. What flaps banks with the stick and levels by itself', actions: ['rise', 'sink', 'noseUp', 'noseDown', 'rollLeft', 'rollRight', 'yawLeft', 'yawRight', 'airFire', 'airRocket', 'airLights'] },

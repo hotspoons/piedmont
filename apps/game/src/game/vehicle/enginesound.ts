@@ -28,6 +28,7 @@ import { EngineSim, Drivetrain, DEFAULT_DRIVETRAIN, ENGINES, SpatialVoice,
 import { addComponent, addEntity, query, type World } from 'bitecs'
 import { Engine, Transform, SETS } from '../actors/actors'
 import * as T from '../../tuning'
+import { engineScript, type EngineRecipe } from './enginerecipe'
 
 export type EngineSoundState =
   | 'off'          // never started; waiting for a gesture
@@ -95,9 +96,12 @@ export class EngineSound {
   placement: Placement | null = null
   private readonly options: EngineSoundOptions
   private playerEntity = 0
-  private enginePath = ''
+  private enginePath: string | EngineRecipe = ''
   private lastVoicing: Record<string, number> = {}
   private lastSimHz = 0
+  /** what it must be, over the tuning panel's choice: one of the simulator's by name, or a recipe */
+  private source: string | EngineRecipe | null = null
+  private off = false
 
   constructor(options: EngineSoundOptions = {}) {
     this.options = options
@@ -146,7 +150,7 @@ export class EngineSound {
       // Honour a saved ENGINE_INDEX if this browser has one, but fall back to the path rather than
       // to index 0 — which is a 518 cc single-cylinder quad engine, not a car.
       const chosen = ENGINES[Math.round(T.ENGINE_INDEX)]?.path
-      await this.setEngine(this.options.engine ?? chosen ?? DEFAULT_ENGINE)
+      await this.setEngine(this.source ?? this.options.engine ?? chosen ?? DEFAULT_ENGINE)
       this.applyTuning()
     } catch (error) {
       this.state = 'failed'
@@ -166,6 +170,32 @@ export class EngineSound {
     this.voice = null
     this.placement = null
     this.state = 'off'
+  }
+
+  /**
+   * The engine of what the player is in. null: whichever the tuning panel has, which is what a car without a recipe
+   * plays. Asked every frame; it is built only when it changes.
+   */
+  use(source: string | EngineRecipe | null): void {
+    if (source === this.source) return
+    this.source = source
+    if (this.state !== 'running') return
+    const wanted = source ?? ENGINES[Math.round(T.ENGINE_INDEX)]?.path ?? DEFAULT_ENGINE
+    if (wanted !== this.enginePath) void this.setEngine(wanted).catch((e: Error) => { if (!/Superseded/.test(e.message)) this.error = e.message })
+  }
+
+  /** The ignition. Off, nothing is simulated and it costs nothing. */
+  setOff(off: boolean): void {
+    if (off === this.off) return
+    this.off = off
+    this.sim?.setMuted(off)
+  }
+
+  /** The revs and the throttle of something with no gearbox of the car's (riding.ts). */
+  sync(entity: number, rpm: number, pedal: number): void {
+    Engine.rpm[entity] = rpm
+    Engine.pedal[entity] = pedal
+    Engine.gear[entity] = 1
   }
 
   /** Which entity the one simulated voice speaks for. */
@@ -343,9 +373,8 @@ export class EngineSound {
 
     if (this.state !== 'running' || !this.sim) return
 
-    const wanted = ENGINES[Math.round(T.ENGINE_INDEX)]?.path
+    const wanted = this.source ?? ENGINES[Math.round(T.ENGINE_INDEX)]?.path
     if (wanted && wanted !== this.enginePath) {
-      this.enginePath = wanted
       void this.setEngine(wanted)
       return // the load re-applies the voicing on the way out
     }
@@ -389,10 +418,15 @@ export class EngineSound {
   }
 
   /** The engine script in use; swapping it recompiles inside the audio thread. */
-  async setEngine(path: string): Promise<void> {
+  async setEngine(source: string | EngineRecipe): Promise<void> {
     if (!this.sim) return
-    this.profile = await this.sim.load(path)
-    this.enginePath = path
+    this.enginePath = source
+    try {
+      this.profile = await (typeof source === 'string' ? this.sim.load(source) : this.sim.loadSource(engineScript(source)))
+    } finally {
+      // a load lets go of the mute when it is done
+      if (this.off) this.sim?.setMuted(true)
+    }
     // A load resets the synthesizer to the new script's own voicing, so anything the panel is
     // overriding has to be put back afterwards — and the cache has to forget what it thought.
     this.lastVoicing = {}

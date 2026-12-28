@@ -65,3 +65,12 @@ Face page in `pipelines/sounds/.cache/clap/`; it runs on the processor.
 | `jump`, `attack`, `gap`, `rise`, `per` | how much a loop may change within itself, dB; how slowly a shot may rise, ms; s between events; dB one stands over what was before it; candidates a take |
 | `once` | a shot that is one blow: how many dB another one in it must be under the first, and how many it must be down by its second half |
 | `spread` | how far under the best score a take may be and still be kept (0.16) |
+
+## Engines
+
+    node pipelines/sounds/engines.mjs check [vehicle ...]   # is every recipe's note the right one? docs/dev/specs/SOUNDS.md, Engines
+    node pipelines/sounds/engines.mjs bake                  # the traffic's engines, from the simulator, into .cache/engines
+    pipelines/sounds/.venv/bin/python -I pipelines/sounds/bank.py --engines   # and from there into the bank
+
+A slot with `engine` in `slots.json` is one of them: `of` is a vehicle with a recipe or one of the simulator's scripts, with `rpm`
+and `pedal`, 0 to 1. `length` is how long the loop is, s.

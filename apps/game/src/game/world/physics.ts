@@ -120,6 +120,8 @@ export interface WorldPhysics {
    */
   readonly breakables: Breakables
   onBreak(fn: (e: BreakEvent) => void): () => void
+  /** something came off: what it was, its kg, and where */
+  onBroken(fn: (kind: string, kg: number, at: { x: number; y: number; z: number }) => void): () => void
   /** a catalogued prop, by the slot that draws it, stops being solid where it stands, or is so again */
   setPropSolid(mesh: THREE.Object3D, instance: number, on: boolean): void
   /** a building opened up (world/interiors) has walls of its own: its solid boxes go, and come back */
@@ -851,6 +853,7 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
 
     breakables,
     onBreak: (fn) => breakables.onBreak(fn),
+    onBroken: (fn) => breakables.onBreak((e) => { const r = props?.[e.spec.tag as number]; if (r) fn(r.kind, r.mass, e) }),
     setRammer(h) { rammer = h },
 
     setPropSolid(mesh, instance, on) {

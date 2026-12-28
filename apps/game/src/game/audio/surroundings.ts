@@ -9,7 +9,7 @@
 import type { SoundSlot } from './soundbank'
 
 const clamp01 = (v: number) => (v > 0 ? (v < 1 ? v : 1) : 0)
-const smooth = (v: number, lo: number, hi: number) => { const t = clamp01((v - lo) / (hi - lo)); return t * t * (3 - 2 * t) }
+export const smooth = (v: number, lo: number, hi: number) => { const t = clamp01((v - lo) / (hi - lo)); return t * t * (3 - 2 * t) }
 
 /** all about, with no place of their own */
 export const AMBIENT = [
