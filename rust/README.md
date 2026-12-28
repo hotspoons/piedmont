@@ -109,7 +109,7 @@ the console says so and the TypeScript does the work. Threads and shared memory 
 
 ## The page
 
-`#<map>` says which map, `?at=<east>,<north>` where, `?vehicle=`, `?handling=`, `?traffic=` and `?seed=` what else, `?scale=1` one dot of picture for one of the page, `?memory=` and `?card=` the MB it may take, `?weather=rain` and the like the weather, `?making=<ms>` how long a picture may be held up to make things, `?program=lamplighters` a TypeScript game. Maps are asked for at `/sites/<map>/web/`.
+`#<map>` says which map, `?at=<east>,<north>` where, `?vehicle=`, `?handling=`, `?traffic=` and `?seed=` what else, `?scale=1` one dot of picture for one of the page, `?memory=` and `?card=` the MB it may take, `?weather=rain` and the like the weather, `?making=<ms>` how long a picture may be held up to make things, `?program=lamplighters` a TypeScript game. Maps are asked for at `/sites/<map>/web/`. For a host with files and nothing else, `tools/name-files.py` names each by what is in it, so that all but one small index can be kept for ever; it says which headers to set.
 The corner shows pictures a second, what the page's thread took, what the card took by its own clock, and the memory of each. For numbers, in the console: `await piedmont.measure(10)`, or `measure(60, 22)` to have the car keep to its lane at 22 m/s meanwhile.
 
 Everything is on one thread, and ground and houses are made 3 ms at a time, 5 while much is missing. It begins to play when all within 700 m is there; `began` and `opened` in `piedmont.state()` say in ms when what was ready, `worst` what took longest.

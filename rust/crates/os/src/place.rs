@@ -3,7 +3,10 @@
 //! The manifest is asked for each time (by its tag, so that one that has not changed is not sent again), and what is
 //! kept of a map is kept under the manifest it belongs to: a map that was baked again starts anew, and its old files
 //! go. Without a network a map plays as far as it was seen before.
-use std::{fs, io::Write, path::{Path, PathBuf}, sync::Arc, time::{Duration, SystemTime}};
+//!
+//! A map whose files are named by what is in them (tools/name-files.py) has an `index.json` that says which is which. Then
+//! only that is asked for each time, and what is kept is kept for good: it is the same file in the next bake.
+use std::{collections::HashMap, fs, io::Write, path::{Path, PathBuf}, sync::Arc, time::{Duration, SystemTime}};
 
 /// bytes: what all maps together may keep on the disk
 pub const KEEP: u64 = 6 << 30;
@@ -11,38 +14,60 @@ pub const KEEP: u64 = 6 << 30;
 const LARGEST: u64 = 1 << 30;
 
 #[derive(Clone)]
-pub enum Place { Folder(PathBuf), Web(Arc<Web>) }
-pub struct Web { agent: ureq::Agent, base: String, kept: PathBuf }
+pub enum Place { Folder(PathBuf, Names), Web(Arc<Web>) }
+pub struct Web { agent: ureq::Agent, base: String, kept: PathBuf, names: Names }
+/// what the files of a map are really called, by the names the engine has for them; empty: just so
+#[derive(Clone, Default)]
+pub struct Names(Arc<HashMap<String, String>>);
+impl Names {
+    /// out of a map's index.json, if it is one
+    fn of(b: &[u8]) -> Option<Names> {
+        let v: serde_json::Value = serde_json::from_slice(b).ok()?;
+        if v["format"] != "piedmont-files-1" { return None }
+        let one = |(k, h): (&String, &serde_json::Value)| { let h = h.as_str().filter(|h| h.len() > 8 && h.bytes().all(|c| c.is_ascii_alphanumeric()))?; Some((k.clone(), format!("by/{}/{h}{}", &h[..2], k.rfind('.').map_or("", |i| &k[i..])))) };
+        Some(Names(Arc::new(v["files"].as_object()?.iter().filter_map(one).collect())))
+    }
+    fn at<'a>(&'a self, name: &'a str) -> &'a str { self.0.get(name).map_or(name, |n| n) }
+}
+const INDEX: &str = "index.json";
 
 impl Place {
     /// `map`: a baked map's directory (or the `web` one in it), its web address, or a map's name, which is looked for
     /// in `data`: a folder or an address with `sites/<name>` or `<name>` under it.
     pub fn find(map: &str, data: Option<&str>) -> Result<Place, String> {
         if web(map) { return Ok(Place::Web(Arc::new(Web::new(&format!("{}/", map.trim_end_matches('/'))))) ) }
-        if Path::new(map).is_dir() { return Ok(Place::Folder(inner(Path::new(map)))) }
+        if Path::new(map).is_dir() { return Ok(Place::Folder(inner(Path::new(map)), Names::default())) }
         let plain = plain(map);
         let Some(data) = data.filter(|d| !d.is_empty() && plain) else { return Err(format!("no map at {map}{}", if plain { format!(".\nSay where maps are: --data <folder or address>, or {{\"data\": \"<folder or address>\"}} in {}, or put them in {}", settings().display(), settings().with_file_name("sites").display()) } else { String::new() })) };
         if web(data) { return Ok(Place::Web(Arc::new(Web::new(&format!("{}/sites/{map}/web/", data.trim_end_matches('/')))))) }
-        [Path::new(data).join("sites").join(map), Path::new(data).join(map)].iter().find(|d| d.is_dir()).map(|d| Place::Folder(inner(d))).ok_or_else(|| format!("no map called {map} in {data}"))
+        [Path::new(data).join("sites").join(map), Path::new(data).join(map)].iter().find(|d| d.is_dir()).map(|d| Place::Folder(inner(d), Names::default())).ok_or_else(|| format!("no map called {map} in {data}"))
     }
     /// the manifest, and the place its files are at from now on
     pub fn open(&self) -> Result<(String, Place), String> {
         match self {
-            Place::Folder(d) => fs::read_to_string(d.join("manifest.json")).map(|t| (t, self.clone())).map_err(|e| format!("no map at {}: {e}", d.display())),
+            Place::Folder(d, _) => {
+                let names = fs::read(d.join(INDEX)).ok().and_then(|b| Names::of(&b)).unwrap_or_default();
+                fs::read_to_string(d.join(names.at("manifest.json"))).map(|t| (t, Place::Folder(d.clone(), names))).map_err(|e| format!("no map at {}: {e}", d.display()))
+            }
             Place::Web(w) => {
-                let bytes = w.manifest()?;
+                if let Some(names) = w.fresh(INDEX).ok().and_then(|b| Names::of(&b)) {
+                    let p = Place::Web(Arc::new(Web { agent: w.agent.clone(), base: w.base.clone(), kept: w.kept.clone(), names }));
+                    return String::from_utf8(p.read("manifest.json")?).map(|t| (t, p)).map_err(|_| format!("{}manifest.json is not text", w.base))
+                }
+                let bytes = w.fresh("manifest.json")?;
                 let text = String::from_utf8(bytes).map_err(|_| format!("{}manifest.json is not text", w.base))?;
                 let kept = w.kept.join(format!("{:016x}", hash(text.as_bytes())));
                 // what belongs to another manifest is of no use any more
                 for d in fs::read_dir(&w.kept).into_iter().flatten().flatten().filter(|d| d.path().is_dir() && d.path() != kept) { let _ = fs::remove_dir_all(d.path()); }
-                Ok((text, Place::Web(Arc::new(Web { agent: w.agent.clone(), base: w.base.clone(), kept }))))
+                Ok((text, Place::Web(Arc::new(Web { agent: w.agent.clone(), base: w.base.clone(), kept, names: Names::default() }))))
             }
         }
     }
     pub fn read(&self, name: &str) -> Result<Vec<u8>, String> {
         match self {
-            Place::Folder(d) => { let f = d.join(name); fs::read(&f).map_err(|e| format!("{}: {e}", f.display())) }
+            Place::Folder(d, names) => { let f = d.join(names.at(name)); fs::read(&f).map_err(|e| format!("{}: {e}", f.display())) }
             Place::Web(w) => {
+                let name = w.names.at(name);
                 // (a map says these names, and a map can be anybody's)
                 if !Path::new(name).components().all(|c| matches!(c, std::path::Component::Normal(_))) { return Err(format!("{name} is not a file of a map")) }
                 let f = w.kept.join(name);
@@ -54,7 +79,7 @@ impl Place {
         }
     }
     /// how many threads read here: a disk is quick, and an address is waited for
-    pub fn hands(&self) -> usize { let n = std::thread::available_parallelism().map_or(2, |n| n.get() / 2); match self { Place::Folder(_) => n.clamp(1, 6), Place::Web(_) => n.clamp(6, 10) } }
+    pub fn hands(&self) -> usize { let n = std::thread::available_parallelism().map_or(2, |n| n.get() / 2); match self { Place::Folder(..) => n.clamp(1, 6), Place::Web(_) => n.clamp(6, 10) } }
 }
 /// The names of the maps a folder or an address has: those this engine can read, as far as that shows. An address says it in its `sites/index.json`.
 pub fn maps(data: &str) -> Vec<String> {
@@ -65,7 +90,7 @@ pub fn maps(data: &str) -> Vec<String> {
     } else {
         let d = Path::new(data);
         let d = if d.join("sites").is_dir() { d.join("sites") } else { d.to_path_buf() };
-        fs::read_dir(d).into_iter().flatten().flatten().filter(|e| { let at = inner(&e.path()); at.join("manifest.json").is_file() && at.join("pyr").is_dir() }).map(|e| e.file_name().to_string_lossy().into()).collect()
+        fs::read_dir(d).into_iter().flatten().flatten().filter(|e| { let at = inner(&e.path()); at.join(INDEX).is_file() || at.join("manifest.json").is_file() && at.join("pyr").is_dir() }).map(|e| e.file_name().to_string_lossy().into()).collect()
     };
     v.retain(|n| plain(n));
     v.sort();
@@ -73,7 +98,7 @@ pub fn maps(data: &str) -> Vec<String> {
 }
 fn web(s: &str) -> bool { s.starts_with("https://") || s.starts_with("http://") }
 fn plain(name: &str) -> bool { !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') }
-impl std::fmt::Display for Place { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { match self { Place::Folder(d) => write!(f, "{}", d.display()), Place::Web(w) => write!(f, "{}", w.base) } } }
+impl std::fmt::Display for Place { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { match self { Place::Folder(d, _) => write!(f, "{}", d.display()), Place::Web(w) => write!(f, "{}", w.base) } } }
 
 impl Web {
     fn new(base: &str) -> Self {
@@ -81,7 +106,7 @@ impl Web {
         #[allow(deprecated)] // (it says ring has no post-quantum keys yet; what is fetched here is public)
         let _ = rustls::crypto::ring::default_provider().install_default();
         let agent = ureq::Agent::config_builder().timeout_connect(Some(Duration::from_secs(10))).timeout_global(Some(Duration::from_secs(120))).user_agent("piedmont").build().into();
-        Web { agent, base: base.into(), kept: cache().join("maps").join(format!("{:016x}", hash(base.as_bytes()))) }
+        Web { agent, base: base.into(), kept: cache().join("maps").join(format!("{:016x}", hash(base.as_bytes()))), names: Names::default() }
     }
     /// A file and its tag; none: it is still the one that has `tag`. What fails on the way is tried twice more.
     fn get(&self, name: &str, tag: Option<&str>) -> Result<Option<(Vec<u8>, String)>, String> {
@@ -107,21 +132,22 @@ impl Web {
             }
         }
     }
-    fn manifest(&self) -> Result<Vec<u8>, String> {
-        let (f, t) = (self.kept.join("manifest.json"), self.kept.join("manifest.tag"));
+    /// one of the few files that change under their names: asked for each time, by its tag
+    fn fresh(&self, name: &str) -> Result<Vec<u8>, String> {
+        let (f, t) = (self.kept.join(name), self.kept.join(name).with_extension("tag"));
         let old = fs::read(&f).ok();
         let tag = fs::read_to_string(&t).ok().filter(|t| old.is_some() && !t.is_empty());
-        match (self.get("manifest.json", tag.as_deref()), old) {
+        match (self.get(name, tag.as_deref()), old) {
             (Ok(Some((b, tag))), _) => { keep(&f, &b); keep(&t, tag.as_bytes()); Ok(b) }
             (Ok(None), Some(b)) => Ok(b),
             (Err(e), Some(b)) => { eprintln!("piedmont: {e}; the copy on this disk is used"); Ok(b) }
             (Err(e), None) => Err(e),
-            (Ok(None), None) => Err(format!("{}manifest.json did not come", self.base)),
+            (Ok(None), None) => Err(format!("{}{name} did not come", self.base)),
         }
     }
 }
 /// a map's `web` directory, given that or the directory over it (which has a manifest.json too, the bake's own)
-fn inner(at: &Path) -> PathBuf { if at.join("web/manifest.json").exists() { at.join("web") } else { at.to_path_buf() } }
+fn inner(at: &Path) -> PathBuf { if at.join("web/manifest.json").exists() || at.join("web").join(INDEX).exists() { at.join("web") } else { at.to_path_buf() } }
 /// Put there whole or not at all; a disk that is full or shut only means that it is fetched again.
 fn keep(f: &Path, b: &[u8]) {
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -188,18 +214,29 @@ mod tests {
         let (at, asked, gone) = server("{\"a\":1}");
         let (text, p) = Place::find("town", Some(&at)).unwrap().open().unwrap();
         assert_eq!((text.as_str(), p.read("p/a.pack").unwrap(), p.read("p/a.pack").unwrap()), ("{\"a\":1}", b"ground".to_vec(), b"ground".to_vec()));
-        assert_eq!(asked.load(SeqCst), 2);
+        // (its index, which it has not, its manifest and one file)
+        assert_eq!(asked.load(SeqCst), 3);
         assert!(p.read("nothing").unwrap_err().ends_with("404") && p.read("page").unwrap_err().contains("web page") && p.read("../../x").unwrap_err().contains("not a file"));
         // it has not changed, and is not sent again
         let n = asked.load(SeqCst);
         assert_eq!(Place::find("town", Some(&at)).unwrap().open().unwrap().0, "{\"a\":1}");
-        assert_eq!(asked.load(SeqCst), n + 1);
+        assert_eq!(asked.load(SeqCst), n + 2);
         gone.store(1, SeqCst);
         let (text, p) = Place::find("town", Some(&at)).unwrap().open().unwrap();
         assert_eq!((text.as_str(), p.read("p/a.pack").unwrap()), ("{\"a\":1}", b"ground".to_vec()));
         trim(&dir, 3);
         assert!(p.read("p/a.pack").is_err());
         let _ = fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn a_file_is_found_by_what_is_in_it() {
+        let d = std::env::temp_dir().join(format!("piedmont-named-{}", std::process::id()));
+        let web = d.join("web");
+        for (f, b) in [("by/aa/aa11111111.json", "{}"), ("by/bb/bb22222222.pack", "ground"), (INDEX, r#"{"format":"piedmont-files-1","files":{"manifest.json":"aa11111111","p/a.pack":"bb22222222","p/b.pack":"../../../x"}}"#)] { fs::create_dir_all(web.join(f).parent().unwrap()).unwrap(); fs::write(web.join(f), b).unwrap() }
+        let (text, p) = Place::find(&d.to_string_lossy(), None).unwrap().open().unwrap();
+        assert_eq!((text.as_str(), p.read("p/a.pack").unwrap()), ("{}", b"ground".to_vec()));
+        assert!(p.read("p/b.pack").is_err());
+        let _ = fs::remove_dir_all(d);
     }
     #[test]
     fn a_folder_says_which_maps_it_has() {

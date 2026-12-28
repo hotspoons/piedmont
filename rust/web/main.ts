@@ -15,8 +15,11 @@ const base = `${asked.get('data') ?? ''}/sites/${map}/web/`
 /** the middle, the slow and the slowest of some milliseconds */
 const spread = (v: number[]) => { const s = [...v].sort((a, b) => a - b), at = (p: number) => +(s[Math.round((s.length - 1) * p)] ?? 0).toFixed(3); return { n: s.length, mid: at(0.5), p95: at(0.95), p99: at(0.99), most: at(1) } }
 
-async function get(name: string) {
-  const r = await fetch(base + name)
+/** a map whose files are named by what is in them has an index of them (tools/name-files.py): it is asked for afresh, and all else is kept for good */
+let names: Record<string, string> = {}
+const called = (name: string) => { const h = names[name]; return /^\w{9,}$/.test(h ?? '') ? `by/${h.slice(0, 2)}/${h}${name.slice(name.lastIndexOf('.'))}` : name }
+async function get(name: string, how?: RequestInit) {
+  const r = await fetch(base + called(name), how)
   if (!r.ok) throw new Error(`${name}: ${r.status}`)
   // a server that answers every address with its front page has no such file
   if (r.headers.get('content-type')?.startsWith('text/html')) throw new Error(`${name}: not there`)
@@ -29,6 +32,7 @@ async function main() {
   /** ms since the page was opened: its first files were here, the engine stood, the first picture could be seen */
   const began: Record<string, number> = {}, note = (what: string) => { began[what] = Math.round(performance.now()) }
   // (a map may have no list of its bridges, and no ground round it)
+  await get('index.json', { cache: 'no-cache' }).then((r) => r.json()).then((x: { format?: string; files?: Record<string, string> }) => { if (x.format === 'piedmont-files-1') names = x.files ?? {} }).catch(() => {})
   const text = (name: string) => get(name).then((r) => r.text()), maybe = (name: string) => text(name).catch(() => undefined)
   const [manifest, bridges, outer, wasm] = await Promise.all([text('manifest.json'), maybe('bridges.json'), maybe('outer/index.json'), init()])
   note('files')

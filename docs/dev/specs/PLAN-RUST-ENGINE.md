@@ -178,16 +178,16 @@ Rich, 2026-12-28. Both bind every later stage, and a change that breaks one is a
 | Rule | Today |
 |---|---|
 | The page is static files: HTML, one script, one wasm | Holds. The files find each other from the page's own address |
-| A world is files read whole or by HTTP range. No query, no session, nothing a server works out | Holds. The page asks for `manifest.json`, then a `.pack` and a `.jpg` for each tile, by plain `GET` |
+| A world is files read whole or by HTTP range. No query, no session, nothing a server works out | Holds. The page asks for `manifest.json`, then a `.pack` and a `.ktx2` for each tile, by plain `GET` |
 | No server-side state the game depends on | Holds. The page has no other address to call |
-| Data never changes under its name, so it can be kept for ever | **Not yet.** Tiles are named by place (`pyr/14/x_y.pack`), and a new bake writes over them |
-| The one name that does change is small and says which files to take | **Not yet.** `manifest.json` is 10 MB for crofton-md and holds the whole map |
+| Data never changes under its name, so it can be kept for ever | Holds for a map that went through `rust/tools/name-files.py`: each file is called by a hash of its bytes. The bake does not do it by itself yet |
+| The one name that does change is small and says which files to take | Holds then: `index.json`, 200 kB for crofton-md. `manifest.json` still holds the whole map, 10 MB, and is one of the files that never change |
 | Nothing assumes our Node server | Holds for the page. `?data=` names another origin, which then has to allow it (CORS; and `Cross-Origin-Resource-Policy` once the page is isolated, §7) |
 | Small services, such as live flights, are optional: no answer, a slow one or a wrong one changes nothing else and is not an error on the screen | Nothing of the kind is in it yet. Each is asked with a time limit and has a state called "not there" |
 
-*What the bake has to do for it:* one step at the end that names each file by a hash of its bytes and writes a short index: the bake's version, the frame, and for each tile its name, size and height range. The index is read afresh, everything
-else is kept for a year. The engine takes names from the index and never builds one. Two bakes can then lie side by side, a player in the middle of a drive keeps the old one, and going back is one file.
-Small tiles can share a file and be read by range, which makes fewer objects; that is a choice of the index (`name, from, length`) and not of the engine. Cloudflare's limits on file sizes and its prices for reads were not looked up for this and have to be, before the format is fixed.
+*How it is done:* `rust/tools/name-files.py <map> <folder>` copies what the engine reads to `by/<hash>` and writes the index, `{format: "piedmont-files-1", map, files: {<name>: <hash>}}`. The index is read afresh, everything
+else is kept for a year. The engine still asks by the old names, and the host, page or native, looks up what they are called; a map without an index plays as before. Two bakes can lie side by side, a player in the middle of a drive keeps the old one, and going back is one file.
+Small tiles can share a file and be read by range, which makes fewer objects; that would be a choice of the index (`name, from, length`) and not of the engine; it is not done. Cloudflare's limits on file sizes and its prices for reads were not looked up for this and have to be, before the format is fixed.
 
 **2. A fixed budget, and 60 pictures a second.** The web game takes about 2.5 GB of JavaScript heap and 30 ms of processor a picture on dc-beltway. That is not acceptable.
 

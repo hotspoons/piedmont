@@ -71,6 +71,8 @@ impl Dress {
     pub fn ready(&self, site: &Site, x: f64, z: f64, r: f64) -> bool { self.growing == 0 && self.cut && site.there(x, z, r) && site.within_reach(x, z, r).all(|t| self.have.get(&t.key) == Some(&t.fine)) }
     /// pieces that are on the card
     pub fn done(&self) -> usize { self.have.len() }
+    /// tiles of the far ground that are on the card, and that are asked for
+    pub fn horizon(&self) -> [usize; 2] { [self.far.done(), self.far.waiting()] }
     /// pieces that are being made, and what grows
     pub fn waiting(&self) -> usize { self.asked.len() + self.growing }
 }

@@ -13,6 +13,7 @@ const BUSY: usize = 3;
 pub(crate) struct Fars { wanted: Vec<Id>, asked: BTreeSet<Id>, have: BTreeSet<Id>, /** would not load */ broken: BTreeSet<Id>, /** what is drawn is to be thought over */ stale: bool, near: BTreeSet<(u32, u32)> }
 impl Fars {
     pub fn waiting(&self) -> usize { self.asked.len() }
+    pub fn done(&self) -> usize { self.have.len() }
     /// `near`: the tiles one drives on that are on the card; `busy`: how many more are being made; `up`: how high over the ground one is, m
     #[allow(clippy::too_many_arguments)]
     pub fn sync(&mut self, scene: &mut Scene, site: &mut Site, files: &mut dyn Files<Made>, near: impl Iterator<Item = (u32, u32)>, busy: usize, up: f64, all: bool) {
