@@ -75,6 +75,8 @@ export interface BridgeRoad {
   at: (s: number) => { pos: Point; dir: Point }
   half: (s: number) => number
   off: (s: number) => number
+  /** all of it runs the way its line does; not known is no */
+  oneway?: boolean
   /** a deck by the ground's own rule: that far above the earth */
   up: (s: number) => boolean
   /** the bake's own records, for a map without `bridges.json` */
@@ -105,9 +107,20 @@ interface Live extends BuiltBridge { drawn: ReturnType<BridgeView['add']> | null
 
 const PARAPET_GAP = 0.35
 const NEAR_M = 240
+/** two decks side by side with less than this between their pavings are one: there is no room for two parapets, and a slot would be seen through */
+const ONE_DECK_M = 1.8
 /** two decks this near in height are one surface */
 const SAME = 1.5
 
+/**
+ * The edge of a deck with another beside it, `gap` metres from paving to paving. The two meet in the middle, so there is
+ * no slot between them. A wall stands there only between two ways of traffic or two heights, and only one of the two
+ * builds it. `edge` is metres out from the paving.
+ */
+export function seam(gap: number, own: number, other: number, against: boolean, first: boolean): { edge: number; open: boolean } {
+  const wall = gap > 0.3 && (against || Math.abs(own - other) > 0.5), mine = Math.abs(own - other) > 0.1 ? own > other : first
+  return wall && mine ? { edge: (gap + PARAPET_M) / 2, open: false } : { edge: gap / 2 + 0.02, open: true }
+}
 
 /** a deck of a road: from where to where, and what is at its ends */
 export interface Stretch { s0: number; s1: number; ends: [EndKind, EndKind]; rec: BridgeRecord | null }
@@ -226,6 +239,11 @@ export function createBridges(world: BridgeWorld, records: BridgeRecord[] | null
       const over = (u: number, y: number, reach: number, big: boolean) => world.levels(q.x + q.rx * u, q.z + q.rz * u, reach, Infinity).some((v) => v.who !== who && v.d < reach && Math.abs(v.y - y) < SAME && (!big || world.outranks(v.who, who)))
       q.ol = over(q.l + 0.15, q.yl, 0.3, false)
       q.or = over(q.r - 0.15, q.yr, 0.3, false)
+      const beside = (u: number, y: number) => world.levels(q.x + q.rx * u, q.z + q.rz * u, ONE_DECK_M, Infinity).filter((v) => v.who !== who && v.d > 0 && v.d < ONE_DECK_M && Math.abs(v.y - y) < SAME && Math.abs(v.dx * q.rx + v.dz * q.rz) < 0.35 * Math.hypot(v.dx, v.dz)).sort((m, n) => m.d - n.d || m.who - n.who)[0]
+      const meet = (u: number, y: number) => { const v = beside(u, y); return v && seam(v.d, y, v.y, !(road.oneway && world.road(v.who)?.oneway && v.dx * q.rz - v.dz * q.rx > 0), world.outranks(who, v.who)) }
+      const ml = wl > 0 ? null : meet(q.pl, q.yl), mr = wr > 0 ? null : meet(q.pr, q.yr)
+      if (ml) { q.l = q.pl - ml.edge; q.ol = ml.open }
+      if (mr) { q.r = q.pr + mr.edge; q.or = mr.open }
       q.il = q.ol && over(q.pl, q.yl, 0, false)
       q.ir = q.or && over(q.pr, q.yr, 0, false)
       q.held = over((q.pl + q.pr) / 2, (q.yl + q.yr) / 2, 0, true)

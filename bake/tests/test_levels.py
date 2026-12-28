@@ -92,3 +92,17 @@ def test_the_same_whatever_order_the_map_is_in(site):
     assert len(set(docs)) == 1
     n = json.loads(docs[0])["counts"]
     assert n["clearance"] == 2 and n["order"] == 1  # 9 over 6, 13 over 9; and the fifth tier under the fourth
+
+
+def test_a_node_beside_the_spine_is_not_a_node_of_the_spine():
+    from types import SimpleNamespace
+
+    from piedmont_bake.levels import _joints
+
+    # a loop ramp leaves the Beltway and ends on the avenue under it, five metres from the Beltway's line
+    off, end = {"node": 1, "x": 0.0, "y": 0.0, "s": 0.0, "with": ["Beltway"]}, {"node": 2, "x": 5.0, "y": 20.0, "s": 480.0, "with": ["Avenue"]}
+    man = {"spine": {"id": "r9", "ident": "Beltway"}, "junctions": [], "branches": [{"id": "ramp", "junctions": [off, end]}]}
+    roads = [SimpleNamespace(id="spine"), SimpleNamespace(id="ramp")]
+    assert [[j["node"] for j in js] for js in _joints(man, roads)] == [[1], [1, 2]]
+    man["junctions"] = [{**off, "node": 3, "x": 90.0}]
+    assert {j["node"] for j in _joints(man, roads)[0]} == {1, 3}

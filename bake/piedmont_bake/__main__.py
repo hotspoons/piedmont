@@ -820,8 +820,8 @@ def cmd_refresh(a: argparse.Namespace) -> None:
 
 
 def cmd_levels(a: argparse.Namespace) -> None:
-    """What is wrong with the levels of maps already baked: crossings, grades, joints, railings, tunnels. Changes nothing."""
-    from . import levels
+    """What is wrong with the levels of maps already baked: crossings, grades, joints, railings, tunnels. With --solve, of a copy with its levels put right."""
+    from . import levelfit, levels
 
     maps = sorted((DATA / "sites").glob("*")) if a.slug == "all" else [DATA / "sites" / a.slug]
     maps = [d for d in maps if (d / "web" / "manifest.json").exists()]
@@ -829,7 +829,8 @@ def cmd_levels(a: argparse.Namespace) -> None:
         raise SystemExit(f"no baked map {a.slug}")
     rows = {}
     for d in maps:
-        rows[d.name] = levels.audit(d, Path(a.out) if a.out else None)
+        web = levelfit.onto_copy(d, Path(a.solve) / d.name) if a.solve else None
+        rows[d.name] = levels.audit(d, Path(a.out) if a.out else None, web)
         if len(maps) == 1:
             for kind, found in rows[d.name]["found"].items():
                 for q in found[: a.show]:
@@ -942,6 +943,7 @@ def main() -> None:
     lv.add_argument("slug", nargs="?", default="all")
     lv.add_argument("--out", help="write everything found to DIR/<slug>.json")
     lv.add_argument("--show", type=int, default=8, help="how many of each kind to print for one map")
+    lv.add_argument("--solve", metavar="DIR", help="put the levels right first, on a copy in DIR/<slug>/, and go over that")
     lv.set_defaults(fn=cmd_levels)
     pub = sub.add_parser("publish", help="sync data/sites to an S3-compatible bucket (R2); env PIEDMONT_S3_* / AWS_*")
     pub.add_argument("slug", nargs="?", default="all")

@@ -1,3 +1,4 @@
+import { crossingsOf, saidOf } from '../src/editor/author/roadbridges'
 // Which level a road, a car or a camera is on, without a renderer.
 import { describe, expect, it } from 'vitest'
 import { bridgeSpans, doubts, isUp, onRoad, surfaceUnder, UpField, type UpStation } from '../src/world/levels'
@@ -107,5 +108,18 @@ describe('a driver', () => {
   it('goes from one road to the next through a junction without a step', () => {
     const turn = { ...car(0, 0, 100), curve: { len: 10 }, cs: 0, next: { line: 100 }, move: { arm: { road: 1, dir: 1, out: 100 } } } as unknown as Car
     expect([0, 5, 10].map((cs) => drivers.heightOf({ ...turn, cs }))).toEqual([66, 62.5, 59])
+  })
+})
+
+describe('turning a crossing round', () => {
+  const all = [{ over: 'r1', under: 'r2', at: [100, 50] as [number, number], so: 'tag', gap: 5 }, { over: 'r3', under: 'r1', at: [104, 50] as [number, number], so: 'layer', gap: 6 }, { over: 'r1', under: 'r2', at: [900, 50] as [number, number], so: 'tag', gap: 5 }]
+  it('lists what a bridge passes over and under, nearest first, and not what the road crosses elsewhere', () => {
+    expect(crossingsOf(all, 'r1', 103, 50, 40).map((c) => [c.over, c.under])).toEqual([['r3', 'r1'], ['r1', 'r2']])
+    expect(crossingsOf(all, 'r2', 100, 50, 40)).toHaveLength(1)
+  })
+  it('finds what was said of a crossing, whichever way round and only there', () => {
+    const items = [{ id: 'lo-01', name: 'Bridge', kind: 'level_order' as const, over: 'r2', under: 'r1', x: 101, y: 50 }]
+    expect(saidOf(items, all[0])?.over).toBe('r2')
+    expect(saidOf(items, all[2])).toBeUndefined()
   })
 })
