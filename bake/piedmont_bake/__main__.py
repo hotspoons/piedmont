@@ -787,6 +787,19 @@ def cmd_refresh(a: argparse.Namespace) -> None:
         raise SystemExit("could not get " + ", ".join(missed))
 
 
+def cmd_bridges(a: argparse.Namespace) -> None:
+    """What every bridge stands over, for maps already baked: writes web/bridges.json (or --out DIR/<slug>/) and nothing else."""
+    from . import bridgedoc
+
+    maps = sorted((DATA / "sites").glob("*")) if a.slug == "all" else [DATA / "sites" / a.slug]
+    maps = [d for d in maps if (d / "web" / "manifest.json").exists()]
+    if not maps:
+        raise SystemExit(f"no baked map {a.slug}")
+    for d in maps:
+        print(d.name, flush=True)
+        bridgedoc.bake(d, out=Path(a.out) / d.name / "web" if a.out else None)
+
+
 def cmd_publish(a: argparse.Namespace) -> None:
     from . import publish
 
@@ -861,6 +874,10 @@ def main() -> None:
     rf = sub.add_parser("refresh", help="add the measured layers (night sky, the year of grass and trees, climate) to maps already baked, without baking again")
     rf.add_argument("slug", nargs="?", default="all")
     rf.set_defaults(fn=cmd_refresh)
+    bg = sub.add_parser("bridges", help="list what every bridge of a baked map stands over (web/bridges.json), without baking again")
+    bg.add_argument("slug", nargs="?", default="all")
+    bg.add_argument("--out", help="write to DIR/<slug>/web/ instead of the map's own web/")
+    bg.set_defaults(fn=cmd_bridges)
     pub = sub.add_parser("publish", help="sync data/sites to an S3-compatible bucket (R2); env PIEDMONT_S3_* / AWS_*")
     pub.add_argument("slug", nargs="?", default="all")
     pub.add_argument("--prefix", default=os.environ.get("PIEDMONT_S3_PREFIX", "piedmont"))

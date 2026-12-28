@@ -1,0 +1,63 @@
+// Pictures and numbers of bridges, in a headless Chromium (software GL works).
+//
+//   node probes/bridges.mjs <address of the build>/index.html <site> <views.json> <out dir>
+//
+// `views.json`: [{ "name", "eye": [x, y, z], "at": [x, y, z], "wait": 40 }], in site metres (x east, y north, z up);
+// a z written as "+2" is that far over the ground. Prints, for each, the draw calls, the triangles and what the bridges
+// share of both. DATA=<dir> serves <dir>/<site>/<file> in place of the site's own file of that name (a staged
+// bridges.json, a structures.json); DIST=<dir> serves another build at the same address; CHROME names the browser.
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { extname, join, normalize } from 'node:path'
+import { chromium } from 'playwright'
+const [page, site, viewsFile, out] = process.argv.slice(2)
+const views = JSON.parse(readFileSync(viewsFile, 'utf8')), only = process.env.ONLY?.split(',')
+mkdirSync(out, { recursive: true })
+const TYPES = { '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm' }
+const b = await chromium.launch({ executablePath: process.env.CHROME, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--disable-dev-shm-usage'] })
+const p = await b.newPage({ viewport: { width: Number(process.env.W ?? 1120), height: Number(process.env.H ?? 630) } })
+p.on('pageerror', (e) => console.log('PAGEERROR', e.message.slice(0, 300)))
+p.on('console', (m) => { const t = m.text(); if ((m.type() === 'error' && !/Failed to load/.test(t)) || /^\[bridges\]/.test(t)) console.log(m.type(), t.slice(0, 400)) })
+if (process.env.DATA) await p.route(`**/sites/${site}/**`, (r) => {
+  const rel = new URL(r.request().url()).pathname.split(`/sites/${site}/`)[1], f = join(process.env.DATA, site, normalize(rel).replace(/^(\.\.[/\\])+/, ''))
+  return existsSync(f) ? r.fulfill({ path: f, contentType: TYPES[extname(f)] }) : r.continue()
+})
+if (process.env.DIST) await p.route(`${page.replace(/index\.html$/, '')}**`, (r) => {
+  const rel = new URL(r.request().url()).pathname.slice(new URL(page.replace(/index\.html$/, '')).pathname.length), f = join(process.env.DIST, normalize(rel))
+  return existsSync(f) ? r.fulfill({ path: f, contentType: TYPES[extname(f)] }) : r.continue()
+})
+await p.goto(`${page}?ui=dev#${site}?fresh${process.env.KNOBS ? '&knobs=' + process.env.KNOBS : ''}`, { timeout: 120000 })
+await p.waitForFunction(() => !!window.piedmont?.site, null, { timeout: 900000 })
+for (const v of views) {
+  if (only && !only.includes(v.name)) continue
+  await p.evaluate(({ v, time }) => {
+    const P = window.piedmont
+    P.time.setLocal('2026-06-18', time, 'America/New_York')
+    if (P.fly) P.fly.enabled = false
+    const to = ([x, y, z]) => [x, typeof z === 'string' ? (P.site.heightAt(x, y) ?? 0) + Number(z) : z, -y]
+    window.holdView = () => { P.camera.position.set(...to(v.eye)); P.orbit.target.set(...to(v.at)); P.orbit.update() }
+    window.holdView()
+  }, { v, time: v.time ?? '10:30' })
+  // the world arrives round the eye, frame by frame: until the pump is empty near it, or the time is up
+  const t0 = Date.now(), most = (v.wait ?? 60) * 1000
+  let idle = 0
+  while (Date.now() - t0 < most && idle < 4) {
+    await p.waitForTimeout(1500)
+    const left = await p.evaluate(() => { window.holdView(); const g = window.piedmont.site.graded?.(); return g ? (g.pendingNear + g.unfinishedHere) : 0 })
+    idle = left === 0 ? idle + 1 : 0
+  }
+  const n = await p.evaluate(async () => {
+    const P = window.piedmont, R = P.renderer, frame = () => new Promise((r) => requestAnimationFrame(() => r()))
+    const count = async () => { R.info.autoReset = false; R.info.reset(); await frame(); await frame(); const c = { calls: R.info.render.calls / 2, tris: R.info.render.triangles / 2 }; R.info.autoReset = true; return c }
+    const all = await count(), layer = P.site.layers.bridges ?? P.site.layers.structures
+    const was = layer.visible; layer.visible = false; const none = await count(); layer.visible = was
+    await frame()
+    let meshes = 0, tris = 0; layer.traverse((o) => { if (o.isMesh) { meshes++; tris += ((o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3) * (o.isInstancedMesh ? o.count : 1) } })
+    return { calls: all.calls, tris: Math.round(all.tris), bridgeCalls: all.calls - none.calls, bridgeTris: Math.round(all.tris - none.tris), built: { meshes, tris: Math.round(tris) }, stats: P.site.bridges?.stats?.() }
+  })
+  await p.evaluate(() => window.holdView())
+  await p.waitForTimeout(700)
+  await p.screenshot({ path: join(out, `${site}-${v.name}.png`), timeout: 120000 })
+  console.log(v.name, `${((Date.now() - t0) / 1000).toFixed(0)}s`, JSON.stringify(n))
+  if (v.eval) console.log('  ', JSON.stringify(await p.evaluate(v.eval)))
+}
+await b.close()
