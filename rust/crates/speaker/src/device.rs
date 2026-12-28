@@ -4,13 +4,15 @@ use crate::RATE;
 
 /// makes the next pictures of sound, left and right in turn
 pub type Fill = Box<dyn FnMut(&mut [f32]) + Send>;
-pub use here::{open, Device};
+pub use here::{first, open, Device, NAME};
 
 #[cfg(target_os = "linux")]
 mod here {
     use super::{Fill, RATE};
     use std::{ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void, CStr}, ptr::null_mut, sync::{atomic::{AtomicBool, Ordering}, Arc}, thread::JoinHandle};
 
+    pub const NAME: &str = "ALSA";
+    pub fn first() {}
     type Pcm = *mut c_void;
     /// The five things that are asked of the library. It is looked for when the game starts, so the program starts without it.
     #[derive(Clone, Copy)]
@@ -82,6 +84,10 @@ mod here {
     use super::{Fill, RATE};
     use std::{ffi::c_void, ptr::{null, null_mut}};
 
+    pub const NAME: &str = "an Audio Queue";
+    unsafe extern "C" { fn pthread_set_qos_class_self_np(class: u32, less: i32) -> i32; }
+    /// The thread this is called in makes what is heard: it goes before those that read maps, and onto a fast core.
+    pub fn first() { /* SAFETY: 0x21 is QOS_CLASS_USER_INTERACTIVE, and it is about this thread alone */ unsafe { pthread_set_qos_class_self_np(0x21, 0); } }
     type Queue = *mut c_void;
     /// AudioStreamBasicDescription
     #[repr(C)]
@@ -134,6 +140,8 @@ mod here {
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 mod here {
+    pub const NAME: &str = "nothing";
+    pub fn first() {}
     pub struct Device;
     pub fn open(_: super::Fill) -> Result<Device, String> { Err("there is no sound on this system yet".into()) }
 }

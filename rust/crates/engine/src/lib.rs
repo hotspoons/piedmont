@@ -10,6 +10,7 @@ pub mod camera;
 pub mod car;
 pub mod clock;
 pub mod files;
+pub mod fly;
 pub mod held;
 pub mod input;
 pub mod modes;
@@ -28,6 +29,7 @@ pub mod route;
 pub mod site;
 pub mod solid;
 pub mod streams;
+pub mod sun;
 pub mod tunnel;
 pub mod vehicles;
 pub mod water;
@@ -70,12 +72,18 @@ pub struct World {
     pub car: Option<Car>, pub car_def: Option<vehicles::CarDef>, was: (V, Quat), now: (V, Quat),
     /// the player in anything that is not a car; then `car` is none
     pub rider: Option<Rider>,
+    /// nobody is there and the camera flies; whoever the player was waits where they were left
+    pub fly: Option<fly::Fly>,
+    /// the car is seen from its seat
+    pub seated: bool,
+    /// what L said of the lamps, and whether it was night then: it holds until that changes
+    lamps: Option<(bool, bool)>,
     /// what stands about with nobody in it
     pub left: Vec<Left>,
     pub rules: Rules,
     /// what the player got into and out of, for whoever wants to know; a program empties it
     pub told: Vec<Told>,
-    views: HashMap<String, View>, last_foot: String, count: u32,
+    views: HashMap<String, View>, last_foot: String, before_walk: String, count: u32, /** how damaged each car was when it was last got out of by the list */ worn: HashMap<String, f64>,
     pub traffic: Option<Roads>, pub people: people::People, pub camera: Camera,
     /// over the camera
     pub weather: Weather,
@@ -104,12 +112,21 @@ pub struct Board {
     pub marks: Vec<Mark>,
     /// what the way in would do from here
     pub prompt: Option<String>,
+    /// what a key that is being held will bring, and how much of the time is over, 0 to 1
+    pub hold: Option<(&'static str, f64)>,
+    /// a menu of the game's own
+    pub menu: Option<Choices>,
+    /// what there is to do is folded up; nothing of all this is shown
+    pub folded: bool, pub hidden: bool,
 }
+/// A game's menu: its rows with a quieter word at the end of each, whether that one can be had, and which one is chosen.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Choices { pub title: String, pub rows: Vec<(String, String, bool)>, pub at: usize, /** how many are under it */ pub depth: usize }
 impl Default for World {
     fn default() -> Self {
         World {
             date: by_the_sun(20_741, 14.0, -76.7), rate: 1.0, time: 0.0, steps: 0, frames: 0, alpha: 1.0, paused: false, patient: false, seed: 1, board: Board::default(), input: Input::default(), hands: None, controls: Controls::default(), library: Default::default(), site: None, physics: Default::default(), terrain: Default::default(),
-            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, left: vec![], rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), count: 0, weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), stuck: 0.0, said: vec![],
+            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, fly: None, seated: false, lamps: None, left: vec![], rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), before_walk: "drive".into(), count: 0, worn: HashMap::new(), weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), stuck: 0.0, said: vec![],
         }
     }
 }
@@ -136,6 +153,14 @@ impl World {
     }
     /// the player's place, or the camera's when there is no car
     pub fn here(&self) -> V { if let Some(r) = &self.rider { r.state.at } else if self.car.is_some() { self.now.0 } else { self.camera.eye } }
+    /// where whoever looks is: what is about them is what is loaded
+    pub fn seen_from(&self) -> V { self.fly.as_ref().map_or_else(|| self.here(), |f| f.eye) }
+    /// the player sees with the eyes of whoever they are, and not that one
+    pub fn first(&self) -> bool { self.fly.is_none() && self.rider.as_ref().map_or(self.seated && self.car.is_some(), |r| r.view == View::First) }
+    /// 0 by day, 1 in the dark
+    pub fn night(&self) -> f64 { let at = self.site.as_ref().map_or([-76.7, 39.0], |s| s.place); let t = ((sun::sun(self.date, at[1], at[0]).0 + 6.0) / 10.0).clamp(0.0, 1.0); 1.0 - t * t * (3.0 - 2.0 * t) }
+    /// how lit the player's own lamps are: the night, or what L said while that night or day lasts
+    pub fn lit(&self) -> f64 { let n = self.night(); match self.lamps { Some((on, was)) if (n > 0.5) == was => f64::from(u8::from(on)), _ => n } }
     /// the way the player faces, on the flat, and how fast they go
     pub fn heading(&self) -> ([f64; 2], f64) {
         if let Some(r) = &self.rider { let y = if r.row.on_foot() { r.state.look[0] } else { r.state.yaw }; let v = r.state.vel; return ([y.sin(), -y.cos()], car::hypot3(v[0], v[1], v[2])) }
@@ -219,6 +244,8 @@ impl Game {
         w.people = people::People::new(s.seed);
         if let Some(d) = s.date { w.date = d }
         for f in &s.vehicles { w.library.add(f)?; }
+        // (now, and not when somebody first changes vehicles)
+        w.library.tabs();
         // (a world with no map is in Maryland)
         w.weather = Weather::new(s.weather, site.as_ref().map_or([-76.7, 39.0], |s| s.place));
         let Some(site) = site else { return Ok(g) };
@@ -289,10 +316,10 @@ fn systems(r: &mut Registry) -> Result<(), String> {
     r.add("weather.tick", 900, Rate::Frame, |w, dt| { let at = w.camera.eye; w.weather.tick(w.date, if w.paused { 0.0 } else { dt }, [at[0], at[2]], w.time); })?;
     r.add("input.read", 100, Rate::Poll, |w, dt| {
         w.keys(dt);
-        w.controls = if w.car.is_some() { w.hands.unwrap_or_else(|| w.input.drive()) } else { Controls::default() };
+        w.controls = if w.fly.is_some() { Controls { handbrake: true, ..Default::default() } } else if w.car.is_some() { w.hands.unwrap_or_else(|| w.input.drive()) } else { Controls::default() };
     })?;
     r.add("site.stream", 200, Rate::Poll, |w, _| {
-        let at = w.here();
+        let at = w.seen_from();
         let Some(s) = &mut w.site else { return };
         let bad = s.broken.len();
         if w.patient { s.settle(at[0], at[2]) } else { s.stream(at[0], at[2]); }
@@ -336,6 +363,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
     r.add("people.walk", 50, Rate::Frame, |w, dt| if !w.paused { w.stroll(dt) })?;
     r.add("camera.place", 100, Rate::Frame, |w, dt| {
         if w.camera.taken { return }
+        if let Some(f) = &w.fly { (w.camera.eye, w.camera.at, w.camera.up, w.camera.snap) = (f.eye, f.at, f.up(), true); return }
         if let Some(mut r) = w.rider.take() {
             let (mut c, a) = (w.camera.clone(), if w.paused { 1.0 } else { w.alpha });
             let around = modes::around::PhysicsAround { physics: &w.physics, land: &rides::Ground(w.site.as_ref(), r.state.at[1]), skip: [r.solid(), None] };
@@ -349,6 +377,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
         let (pos, q) = w.car_pose();
         let seen = Seen { pos, forward: turn(q, [1.0, 0.0, 0.0]), right: turn(q, [0.0, 0.0, 1.0]), back: def.back, up: def.up };
         let (mut c, look) = (w.camera.clone(), w.input.look());
+        if w.seated { c.seat(&seen, def.eye, look, dt); w.camera = c; return }
         c.follow(&seen, look, dt, &|x, z| w.level(x, z, pos[1]));
         // under a tunnel's roof, and behind the car all the same
         if let Some(y) = w.site.as_ref().and_then(|s| s.under(c.eye[0], c.eye[2], pos[1])) { c.eye[1] = c.eye[1].min(y + tunnel::ROOM_LEAST - 0.5) }

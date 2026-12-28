@@ -79,9 +79,9 @@ fn tab_goes_round_everything_and_each_of_them_moves() {
         assert!((to[0] - from[0]).hypot(to[2] - from[2]).hypot(to[1] - from[1]) > 0.5, "{id} stood still");
         been.push(id);
     }
-    // on dry land there are no boats
+    // on dry land there are no boats, and walking as one sees it oneself is a view (C) and no vehicle
     let boat = |id: &String| g.world.library.row(id).is_ok_and(|r| matches!(r.motion, Motion::Boat(_)));
-    let mut dry: Vec<_> = all.iter().filter(|i| !boat(i)).cloned().collect();
+    let mut dry: Vec<_> = all.iter().filter(|i| !boat(i) && *i != "walk").cloned().collect();
     been.sort();
     been.dedup();
     dry.sort();
@@ -91,4 +91,76 @@ fn tab_goes_round_everything_and_each_of_them_moves() {
 fn the_same_keys_are_the_same_walk() {
     let end = || { let mut g = slab(); play(&mut g, &["KeyW", "KeyE"], 2.0); play(&mut g, &["Tab"], 0.05); play(&mut g, &["KeyW", "KeyD"], 3.0); (g.world.mode().to_string(), g.world.here().map(f64::to_bits)) };
     assert_eq!(end(), end());
+}
+/// goes on with Tab until they are in this one, and keeps the last press down for so long
+fn tab_to(g: &mut Game, id: &str, seconds: f64) {
+    for _ in 0..60 {
+        g.world.input.press("Tab");
+        g.frame(1.0 / 60.0);
+        if g.world.mode() == id { break }
+        g.world.input.release("Tab");
+        g.frame(1.0 / 60.0);
+    }
+    assert_eq!(g.world.mode(), id);
+    for _ in 0..(seconds * 60.0) as usize { g.world.input.press("Tab"); g.frame(1.0 / 60.0); }
+    g.world.input.release("Tab");
+    g.frame(1.0 / 60.0);
+}
+#[test]
+fn a_tap_is_the_last_car_and_a_hold_a_new_one() {
+    let mut g = slab();
+    tab_to(&mut g, "drive", 0.0);
+    assert!(g.world.left.is_empty() && g.world.board.hold.is_none());
+    g.world.car.as_mut().unwrap().state.damage = 0.6;
+    // on foot and back: the same one, with its dents
+    play(&mut g, &["KeyB"], 0.05);
+    tab_to(&mut g, "drive", 0.2);
+    assert!(g.world.left.is_empty() && g.world.car.as_ref().unwrap().state.damage == 0.6);
+    // held, a new one stands clear of the old, which stays where it was; and the list does not go on
+    play(&mut g, &["KeyB"], 0.05);
+    tab_to(&mut g, "drive", 0.4);
+    assert!(g.world.left.is_empty());
+    play(&mut g, &["KeyB"], 0.05);
+    tab_to(&mut g, "drive", 3.0);
+    let (w, a) = (&g.world, g.world.here());
+    assert_eq!((w.mode(), w.left.len(), w.car.as_ref().unwrap().state.damage), ("drive", 1, 0.0));
+    let b = w.left[0].stood.at;
+    assert!((a[0] - b[0]).hypot(a[2] - b[2]) > 3.0, "{a:?} {b:?}");
+    let v = &w.left[0];
+    assert!(matches!(&v.what, piedmont_engine::rides::Empty::Car(c) if c.0.state.damage == 0.6));
+    play(&mut g, &["KeyW"], 2.0);
+    assert!(g.world.here()[1] < 1.5 && (g.world.here()[0] - a[0]).hypot(g.world.here()[2] - a[2]) > 5.0);
+}
+#[test]
+fn every_vehicle_there_is_comes_new_and_goes() {
+    let mut g = slab();
+    let all = g.world.offered();
+    let mut n = 0;
+    for id in all {
+        if g.world.set_mode(&id, None).is_err() || g.world.fresh(&id).is_err() { continue }
+        g.frame(1.0 / 60.0);
+        let from = g.world.here();
+        let up = matches!(g.world.input.scheme.as_str(), "rotor" | "wing" | "flap");
+        play(&mut g, if up { &["KeyW", "KeyR"] } else { &["KeyW"] }, 3.0);
+        let to = g.world.here();
+        assert!(to.iter().all(|v| v.is_finite()) && to[1] > -0.2, "{id}: {to:?}");
+        assert!((to[0] - from[0]).hypot(to[2] - from[2]).hypot(to[1] - from[1]) > 0.5, "{id} stood still");
+        n += 1;
+    }
+    assert!(n > 8, "{n}");
+    // and on foot there is nothing to have a new one of
+    g.world.set_mode("walk-third", None).unwrap();
+    assert!(g.world.fresh("walk-third").is_err());
+}
+#[test]
+fn only_so_many_old_ones_are_kept() {
+    let mut g = slab();
+    g.world.set_mode("drive", None).unwrap();
+    for _ in 0..9 { g.world.fresh("drive").unwrap(); g.frame(1.0 / 60.0); }
+    // in sight none goes
+    assert_eq!(g.world.left.len(), 9);
+    let old: Vec<u32> = g.world.left.iter().map(|l| l.n).collect();
+    g.world.place(500.0, 500.0, 0.0);
+    for _ in 0..10 { g.frame(1.0 / 60.0); }
+    assert_eq!(g.world.left.iter().map(|l| l.n).collect::<Vec<_>>(), old[3..]);
 }

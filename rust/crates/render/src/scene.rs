@@ -19,7 +19,7 @@ pub struct Scene {
 /// stretches of road that are lower than the sea and dry, at most (shaders/water.wgsl)
 pub const DRY: usize = 24;
 /// what is in a picture and is another in every one
-pub struct Shot<'a> { pub eye: Eye, pub sky: &'a Sky, pub clouds: Option<&'a Clouds>, pub weather: Weather, /** a picture on its own: what is built up over several is built up for it */ pub still: bool, pub blocks: &'a [Block], pub things: &'a [Thing], /** the lights of what drives, the most wanted first */ pub lamps: &'a [Lamp], pub rects: &'a [Rect], pub seconds: f64, /** how high the sea stands, if any can be seen, and how far it is drawn, m */ pub sea: Option<[f32; 2]>, /** where there is none, though the ground is lower: roads into a tunnel, `DRY` at most, each from where to where, and how far beside it */ pub dry: &'a [[f32; 5]], /** under a roof: all that is seen of the open is seen through these */ pub holes: Option<&'a [[[f32; 3]; 4]]>, /** how high the ground is, by metres east and south */ pub ground: &'a dyn Fn(f64, f64) -> Option<f64> }
+pub struct Shot<'a> { pub eye: Eye, pub sky: &'a Sky, pub clouds: Option<&'a Clouds>, pub weather: Weather, /** a picture on its own: what is built up over several is built up for it */ pub still: bool, pub blocks: &'a [Block], pub things: &'a [Thing], /** the lights of what drives, the most wanted first */ pub lamps: &'a [Lamp], /** how many of them have a switch of their own, and how lit those are */ pub own: (usize, f32), pub rects: &'a [Rect], pub seconds: f64, /** how high the sea stands, if any can be seen, and how far it is drawn, m */ pub sea: Option<[f32; 2]>, /** where there is none, though the ground is lower: roads into a tunnel, `DRY` at most, each from where to where, and how far beside it */ pub dry: &'a [[f32; 5]], /** under a roof: all that is seen of the open is seen through these */ pub holes: Option<&'a [[[f32; 3]; 4]]>, /** how high the ground is, by metres east and south */ pub ground: &'a dyn Fn(f64, f64) -> Option<f64> }
 /// a buffer that is made anew when it is too small
 #[derive(Default, Clone)]
 pub(crate) struct Room(pub(crate) Option<wgpu::Buffer>);
@@ -181,7 +181,7 @@ impl Scene {
         let fields = self.meadow.aim(g, &s.eye, size[1], &open, self.stamp, s.ground);
         let props: Vec<&[Thing]> = self.pieces.values().filter(|t| !t.props.is_empty() && near(&s.eye, t.round) < crate::things::PROPS).map(|t| &t.props[..]).collect();
         self.things.aim(g, s.eye.eye, &sight, s.things, &props);
-        self.lights.aim(g, &self.kit.lamps, s.eye.eye, s.sky.light.lamp[3], self.pieces.values().map(|t| &t.lamps[..]), s.lamps);
+        self.lights.aim(g, &self.kit.lamps, s.eye.eye, s.sky.light.lamp[3], self.pieces.values().map(|t| &t.lamps[..]), s.lamps, s.own);
         let to = self.target.as_ref().unwrap();
         let mut e = d.create_command_encoder(&Default::default());
         (self.triangles, self.draws) = (0, 7);

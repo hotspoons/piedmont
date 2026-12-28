@@ -13,6 +13,9 @@ struct Fall {
 }
 @group(1) @binding(0) var<uniform> fall: Fall;
 struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) uv: vec2f, @location(2) @interpolate(flat) fade: f32 }
+// How clear rain is. A drop is two millimetres across and gone past in a moment: what one sees of it is a faint thread, and
+// of many threads the greyness. So a streak has no hard middle and thin ends, it is drawn no thinner than a dot of the
+// picture and pays for that in what it covers, and those right before the eye, which would be bars, are left out.
 fn chance(n: u32) -> f32 { var x = n ^ 0x5bd1e995u; x = (x ^ (x >> 15u)) * 0x2c1b3c6du; x = (x ^ (x >> 12u)) * 0x297a2d39u; return f32((x ^ (x >> 15u)) >> 8u) / 16777216.0; }
 fn round_() -> f32 { return 1.0 - smoothstep(1.5, 4.0, fall.way.w / max(fall.gone.w, 1e-5)); }
 @vertex fn vertex(@builtin(vertex_index) i: u32, @builtin(instance_index) n: u32) -> V {
@@ -26,16 +29,18 @@ fn round_() -> f32 { return 1.0 - smoothstep(1.5, 4.0, fall.way.w / max(fall.gon
   let way = normalize(fall.way.xyz + 1e-4); let far = distance(world, eye);
   let side = normalize(cross(way, (eye - world) / max(far, 1e-3)) + vec3f(1e-5, 0, 0));
   let c = vec2f(f32((0x1au >> i) & 1u), f32((0x34u >> i) & 1u));
-  // (never thinner than a dot it would flicker in)
-  let at = world + side * (c.x - 0.5) * fall.gone.w * (1.0 + far * 0.012) + way * (0.5 - c.y) * fall.way.w * (1.0 + far * 0.012 * 0.18);
-  return V(frame.clip * vec4f(at, 1), at, c, 1.0 - smoothstep(0.75, 1.0, length(world.xz - eye.xz) / (size.x * 0.5)));
+  // never thinner than a dot, or it would flicker; what it is widened by it covers less
+  let dot_ = 2.0 * length(frame.up.xyz) * far / max(frame.size.y, 1.0); let wide = max(fall.gone.w, dot_ * 1.25);
+  let thin = fall.gone.w / wide * mix(smoothstep(1.5, 8.0, far), 1.0, round_());
+  let at = world + side * (c.x - 0.5) * wide + way * (0.5 - c.y) * fall.way.w;
+  return V(frame.clip * vec4f(at, 1), at, c, thin * (1.0 - smoothstep(0.6, 1.0, length(world.xz - eye.xz) / (size.x * 0.5))));
 }
 @fragment fn fragment(v: V) -> @location(0) vec4f {
-  // a soft-edged capsule, so a flake is round and a streak is a streak
+  // a streak is soft across and runs out to nothing at both ends; a flake is round
   let q = (v.uv - 0.5) * 2.0; let r = round_();
-  let a = mix((1.0 - smoothstep(0.35, 1.0, abs(q.x))) * (1.0 - smoothstep(0.7, 1.0, abs(q.y))), 1.0 - smoothstep(0.25, 1.0, length(q)), r) * fall.box_.w * v.fade;
-  if (a < 0.01) { discard; }
+  let a = mix((1.0 - smoothstep(0.0, 1.0, abs(q.x))) * (1.0 - smoothstep(0.1, 1.0, abs(q.y))), 1.0 - smoothstep(0.25, 1.0, length(q)), r) * fall.box_.w * v.fade;
+  if (a < 0.004) { discard; }
   // it has no light of its own. A drop is a lens and shows the bright side of the sky, a flake is a white thing
   let light = 0.5 * frame.sky.rgb + 0.5 * frame.side.rgb + 0.3 * frame.sun.rgb * cloud_lit(v.at);
-  return vec4f(hazed(fall.tint.rgb * light * mix(1.5, 1.15, r), v.at), a);
+  return vec4f(hazed(fall.tint.rgb * light * mix(1.2, 1.15, r), v.at), a);
 }

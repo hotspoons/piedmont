@@ -26,15 +26,42 @@ fn an_engine_turns() {
     let mut s = Simulator::new(&wasm, 48_000).unwrap();
     println!("{}", s.load(&Source::Named("engines/atg-video-1/06_subaru_ej25.mr".into())).unwrap());
     let mut all = vec![];
-    let from = std::time::Instant::now();
-    for i in 0..1500 { let mut b = [0.0; BLOCK]; s.block(3000.0, if i > 700 { 0.8 } else { 0.1 }, 48_000.0, &mut b).unwrap(); all.extend(b) }
+    let (from, mut pulls) = (std::time::Instant::now(), vec![]);
+    for i in 0..1500 { if i == 700 || i == 1499 { pulls.push(s.pull()) } let mut b = [0.0; BLOCK]; s.block(3000.0, if i > 700 { 0.8 } else { 0.1 }, 48_000.0, &mut b).unwrap(); all.extend(b) }
     let loud = |v: &[f32]| (v.iter().map(|v| v * v).sum::<f32>() / v.len() as f32).sqrt();
     println!("{:.0} % of a core; {} then {}", from.elapsed().as_secs_f64() / 4.0 * 100.0, loud(&all[48_000..80_000]), loud(&all[120_000..]));
+    // it breathes in with its throttle shut, and pulls with it open: turned the wrong way round it does neither
+    assert!(pulls[0][1] < 80_000.0 && pulls[1][0] > 50.0, "{pulls:?}");
     // four strokes and four cylinders: it fires a hundred times a second at 3000 turns a minute, and that is in the sound
     let x = &all[120_000..168_000];
     let at = |hz: f64| { let (mut a, mut b) = (0.0, 0.0); for (i, v) in x.iter().enumerate() { let w = i as f64 / 48_000.0 * hz * std::f64::consts::TAU; a += f64::from(*v) * w.cos(); b += f64::from(*v) * w.sin() } a.hypot(b) };
     assert!(loud(x) > 0.01 && at(100.0) > 5.0 * at(113.0), "{} {} {}", loud(x), at(100.0), at(113.0));
     assert!(s.load(&Source::Named("engines/none.mr".into())).is_err());
+}
+/// Every engine there is, the simulator's own and those written from a recipe, one after another as a player changes
+/// vehicles: it goes round the right way, so it breathes in with the throttle shut and pulls with it open.
+/// (At a speed each of them pulls at: a mower's engine has little breath at 3000 turns, and a road bike's, with a throttle
+/// that is wide for it, hardly any vacuum when it idles.)
+#[test]
+fn every_engine_runs_forwards() {
+    let from = root().join("node_modules/@apex/enginesim/wasm");
+    let Ok(wasm) = std::fs::read(from.join("enginesim.wasm")) else { eprintln!("no simulator here"); return };
+    let own: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(from.join("engines.json")).unwrap()).unwrap();
+    let own = own.as_array().or(own["engines"].as_array()).unwrap().iter().map(|e| (e["path"].as_str().unwrap().to_string(), 1500.0, Source::Named(e["path"].as_str().unwrap().into())));
+    let l = piedmont_engine::vehicles::Library::default();
+    let made = l.ids().filter_map(|i| { let r = piedmont_sound::recipe::Recipe::read(&l.resolve(i).ok()?["sounds"]["recipe"])?; Some((i.to_string(), (r.idle + r.redline) / 2.0, Source::Script(r.script().unwrap()))) });
+    let (mut s, mut n, mut bad) = (Simulator::new(&wasm, 48_000).unwrap(), 0, vec![]);
+    for (name, rpm, e) in own.chain(made.collect::<Vec<_>>()) {
+        s.load(&e).unwrap();
+        let mut b = [0.0; BLOCK];
+        // (an engine of one or two cylinders pulls and is dragged by turns: what counts is the mean of many turns)
+        let mut mean = |pedal: f64, of: usize| { let mut sum = 0.0; for i in 0..500 { s.block(rpm, pedal, 48_000.0, &mut b).unwrap(); if i >= 200 { sum += s.pull()[of] / 300.0 } } sum };
+        let (shut, pulls) = (mean(0.0, 1), mean(1.0, 0));
+        println!("{name}: {:.0} kPa, {pulls:.0} N m", shut / 1000.0);
+        if !s.right || shut > 101_300.0 || pulls <= 0.0 { bad.push(name) }
+        n += 1;
+    }
+    assert!(n > 25 && bad.is_empty(), "{n} engines, backwards: {bad:?}");
 }
 /// Through ALSA, with its own threads and in real time. A computer without a sound card can write to a file instead:
 ///   pcm.!default { type plug slave { pcm { type file slave.pcm { type null } file "/tmp/heard.raw" format "raw" } format S16_LE rate 48000 channels 2 } }

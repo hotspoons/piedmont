@@ -56,10 +56,10 @@ pub fn draw(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &World, words: Option<&Wor
     let holes = tunnels::holes(w);
     if holes.is_some() { weather.count = 0 }
     let clouds = sun.over.clouds(k, at, base, &sun.lit);
-    let (mut all, mut lamps, signals) = (things(w), lights(w), props::signals(w));
+    let (mut all, (mut lamps, own), signals) = (things(w), lights(w), props::signals(w));
     all.extend(signals.0);
     lamps.extend(signals.1);
-    s.draw(g, &Shot { eye: c, sky: &sky, clouds: Some(&clouds), weather, still: dt.is_none(), blocks: &blocks(w), things: &all, lamps: &lamps, rects: &words.map_or(vec![], |n| hud::page(w, n, size)), seconds: w.time, sea: w.site.as_ref().filter(|s| s.sea).map(|_| [SEA as f32, SEEN]), dry: &tunnels::dry(w), holes: holes.as_deref(), ground: &|x, z| w.ground(x, z) }, to, size)
+    s.draw(g, &Shot { eye: c, sky: &sky, clouds: Some(&clouds), weather, still: dt.is_none(), blocks: &blocks(w), things: &all, lamps: &lamps, own: (own, w.lit() as f32), rects: &words.map_or(vec![], |n| hud::page(w, n, size)), seconds: w.time, sea: w.site.as_ref().filter(|s| s.sea).map(|_| [SEA as f32, SEEN]), dry: &tunnels::dry(w), holes: holes.as_deref(), ground: &|x, z| w.ground(x, z) }, to, size)
 }
 
 /// the last things somebody was told, each for a few seconds

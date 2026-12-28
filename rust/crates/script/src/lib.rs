@@ -117,6 +117,7 @@ impl Door for Hands<'_> {
                 if let Some(o) = v.get("offer") { w.rules.offer = o.as_array().filter(|a| !a.is_empty()).map(|a| a.iter().map(text).collect()) }
                 if let Some(on) = v["lock"].as_bool() { w.rules.locked = on }
                 if let Some(on) = v["keys"].as_bool() { w.rules.keys = on }
+                if let Some(on) = v["cross"].as_bool() { w.rules.cross = on }
                 Value::Null
             }
             "unplace" => { w.unleave(n(&v) as u32); Value::Null }
@@ -135,6 +136,8 @@ impl Door for Hands<'_> {
                         if w.car.is_some() && w.mode() == id { if let Some(f) = from { w.place(f.at[0], f.at[2], f.yaw - std::f64::consts::FRAC_PI_2) } Ok(()) } else { w.set_mode(&id, from) }
                     }
                     "place" => { let (x, z, d) = at.ok_or("where?")?; w.leave(&id, [x, z], north(d, 0.0)).map(|n| made = json!(n)) }
+                    // a new one on the nearest road, as when the key is held
+                    "fresh" => { let id = if id.is_empty() { w.mode().to_string() } else { id.clone() }; w.fresh(&id) }
                     "enter" => w.board().then_some(()).ok_or_else(|| "nothing here to get into".into()),
                     "exit" => w.alight().map_err(String::from),
                     _ => Ok(()),
@@ -164,6 +167,13 @@ impl Door for Hands<'_> {
             "say" => { w.said.push(text(&v)); Value::Null }
             "title" => { w.board.title = text(&v); Value::Null }
             "board" => { (w.board.goal, w.board.score) = (text(&v[0]), text(&v[1])); Value::Null }
+            // what the program did nothing with
+            "spare" => { if !w.paused { w.cross(n(&v) as usize) } Value::Null }
+            "menu" => {
+                w.board.menu = v.is_object().then(|| piedmont_engine::Choices { title: text(&v["title"]), at: n(&v["at"]) as usize, depth: n(&v["depth"]) as usize, rows: v["rows"].as_array().into_iter().flatten().map(|r| (text(&r[0]), text(&r[1]), r[2] != true)).collect() });
+                w.input.claim(w.board.menu.is_some());
+                Value::Null
+            }
             "waypoint" => { w.board.waypoint = v["at"].is_array().then(|| ([n(&v["at"][0]), -n(&v["at"][1])], text(&v["text"]))); Value::Null }
             "todo" => { w.board.todo = v.as_array().into_iter().flatten().map(|i| (text(&i[0]), i[1] == true)).collect(); Value::Null }
             "end" => { w.board.end = Some(text(&v)); Value::Null }
@@ -217,7 +227,8 @@ fn show(w: &World, link: &Link) {
         (n[48], n[54], n[55], n[56], n[57], n[58]) = (r.row.body.radius, s.phase, s.effort, s.steer, s.path, s.lever);
         if r.row.on_foot() { n[3] = s.look[0].to_degrees().rem_euclid(360.0) }
     }
-    n[39] = [on("strike"), on("heavy"), w.input.held("guard"), on("dodge"), on("cast"), on("nextSpell"), on("nextWeapon"), w.input.held("strike")].iter().rev().fold(0.0, |s, b| s * 2.0 + one(*b));
+    n[39] = [on("strike"), on("heavy"), w.input.held("guard"), on("dodge"), on("cast"), on("nextSpell"), on("nextWeapon"), w.input.held("strike"), on("objPrev"), on("objNext")].iter().rev().fold(0.0, |s, b| s * 2.0 + one(*b));
+    n[60] = if w.paused { 0.0 } else { w.input.game.iter().rev().fold(0.0, |s, b| s * 2.0 + one(*b)) };
     let (e, a) = (w.camera.eye, w.camera.at);
     let d = [a[0] - e[0], a[1] - e[1], a[2] - e[2]];
     let l = piedmont_engine::car::hypot3(d[0], d[1], d[2]).max(1e-9);
@@ -236,11 +247,11 @@ impl Program {
         show(w, &self.link);
         let r = self.script.call(what, dt, &mut Hands(w));
         hear(w, &self.link);
-        match r { Ok(s) => Some(s), Err(e) => { self.dead = true; w.said.push(format!("the game's program stopped: {e}")); None } }
+        match r { Ok(s) => Some(s), Err(e) => { self.dead = true; w.rules.cross = false; w.board.menu = None; w.input.claim(false); w.said.push(format!("the game's program stopped: {e}")); None } }
     }
     /// outcome, error, score, goal and what it said, or null
     pub fn state(&mut self, w: &mut World) -> Value { self.call(w, 2, 0.0).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null) }
-    pub fn stop(&mut self, w: &mut World) { self.call(w, 3, 0.0); self.dead = true; w.board = Default::default() }
+    pub fn stop(&mut self, w: &mut World) { self.call(w, 3, 0.0); self.dead = true; w.board = Default::default(); w.rules.cross = false; w.input.claim(false) }
 }
 
 /// Hangs a game on the loop: after `input.read`, where its vehicle's hooks see the keys, and as `program.frame`, before

@@ -10,7 +10,7 @@ const canvas = el<HTMLCanvasElement>('view'), words = el('say'), cost = el('cost
 const say = (s: string) => { words.textContent = s; words.hidden = !s }
 const asked = new URLSearchParams(location.search)
 const num = (k: string) => { const v = asked.get(k); return v === null || v === '' || !Number.isFinite(+v) ? undefined : +v }
-const map = /^[\w-]+$/.exec(location.hash.slice(1))?.[0] ?? 'crofton-md'
+const map = /^[\w-]+$/.exec(location.hash.slice(1))?.[0] ?? 'crofton-world'
 const base = `${asked.get('data') ?? ''}/sites/${map}/web/`
 
 /** the middle, the slow and the slowest of some milliseconds */

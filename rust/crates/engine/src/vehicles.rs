@@ -3,7 +3,7 @@
 //! `tests/vehicles.rs` holds every file in the library to the numbers the TypeScript makes of it, bit for bit.
 use piedmont_core::jsmath::{pow, round};
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::{cell::RefCell, collections::BTreeMap};
 
 mod files { include!(concat!(env!("OUT_DIR"), "/library.rs")); }
 
@@ -11,10 +11,10 @@ type Fields = Map<String, Value>;
 const DEEP: usize = 8;
 
 /// every vehicle there is, as written
-pub struct Library { schema: Value, raw: BTreeMap<String, Value> }
+pub struct Library { schema: Value, raw: BTreeMap<String, Value>, /** those that were filled in already: it takes a third of a millisecond each, and Tab asks for all of them */ whole: RefCell<BTreeMap<String, Result<Value, String>>> }
 impl Default for Library {
     fn default() -> Self {
-        let mut l = Library { schema: serde_json::from_str(files::SCHEMA).expect("schema.json"), raw: BTreeMap::new() };
+        let mut l = Library { schema: serde_json::from_str(files::SCHEMA).expect("schema.json"), raw: BTreeMap::new(), whole: RefCell::default() };
         for f in files::LIBRARY { l.add(f).expect("a vehicle of the library") }
         l
     }
@@ -23,6 +23,7 @@ impl Library {
     /// A vehicle file: one vehicle, or a pack of them. One of the same id takes the place of the one there was.
     pub fn add(&mut self, text: &str) -> Result<(), String> {
         let v: Value = serde_json::from_str(text).map_err(|e| format!("This is not a vehicle file: {e}."))?;
+        self.whole.borrow_mut().clear();
         let all = match &v { Value::Array(a) => a.clone(), Value::Object(o) if o.get("vehicles").is_some_and(Value::is_array) => o["vehicles"].as_array().unwrap().clone(), _ => vec![v] };
         for v in all {
             let id = v["id"].as_str().ok_or("This is not a vehicle file: a vehicle in it has no id.")?.to_string();
@@ -31,6 +32,8 @@ impl Library {
         }
         Ok(())
     }
+    /// what a vehicle is built on
+    pub fn parent(&self, id: &str) -> Option<String> { self.raw.get(id)?["extends"].as_str().map(String::from) }
     /// does it move by the car model
     pub fn is_car(&self, id: &str) -> bool { self.resolve(id).is_ok_and(|d| d["movement"]["model"] == "car") }
     /// what Tab goes round
@@ -41,6 +44,12 @@ impl Library {
     pub fn model(&self, name: &str) -> &Value { &self.schema["models"][name] }
     /// a vehicle with everything it is built on filled in: `resolveVehicle`
     pub fn resolve(&self, id: &str) -> Result<Value, String> {
+        if let Some(r) = self.whole.borrow().get(id) { return r.clone() }
+        let r = self.fill_in(id);
+        self.whole.borrow_mut().insert(id.into(), r.clone());
+        r
+    }
+    fn fill_in(&self, id: &str) -> Result<Value, String> {
         let raw = self.raw.get(id).ok_or_else(|| format!("there is no vehicle called {id}"))?;
         let mut chain = vec![raw];
         while let Some(up) = chain[chain.len() - 1].get("extends").filter(|v| !v.is_null()) {
@@ -208,6 +217,20 @@ profile!(
     drift_hold "driftHold", drift_yaw "driftYaw", slide_decay "slideDecay", rolling_per_kg "rollingPerKg", drag_per_kg "dragPerKg", downforce_per_kg "downforcePerKg", fan_per_kg "fanPerKg", fan_rear_bias "fanRearBias",
     air_pitch "airPitch", air_roll "airRoll", air_yaw "airYaw", air_damping "airDamping", anti_roll_per_kg "antiRollPerKg", roll_resist "rollResist", landing_tolerance "landingTolerance",
 );
+impl Profile {
+    /// Where a car really runs out of speed, m/s: `computeVmax` in `vehicle/vehicles.ts`. The engine, or what the driven
+    /// tyres hold, against the air. `front`: the share of the weight on the front wheels.
+    pub fn vmax(&self, front: f64) -> f64 {
+        let (p, top) = (self.power_per_kg, self.top_speed);
+        if !(top > 0.0 && p > 0.0) { return 0.0 }
+        if !(self.drag_per_kg > 0.0) { return top }
+        let (share, grip) = match self.drive { Drive::Fwd => (front, self.grip_front), Drive::Awd => (1.0, self.grip_front * front + self.grip_rear * (1.0 - front)), Drive::Rwd => (1.0 - front, self.grip_rear) };
+        let left = self.drag_per_kg - grip * share * self.downforce_per_kg;
+        let held = if left > 0.0 { (grip * share * 9.81 / left).sqrt() } else { f64::INFINITY };
+        let taper = p / (self.drag_per_kg + p / (top * top));
+        held.min(if taper <= 0.85 * top * top { taper.sqrt() } else { (0.15 * p / self.drag_per_kg).sqrt() })
+    }
+}
 static PROFILES: std::sync::LazyLock<BTreeMap<String, Profile>> = std::sync::LazyLock::new(|| {
     let v: Fields = serde_json::from_str(include_str!("../data/profiles.json")).expect("profiles.json");
     v.iter().map(|(k, p)| (k.clone(), Profile::from(p))).collect()
@@ -224,7 +247,7 @@ pub const DEFAULT_SPEC: Spec = Spec { mass: 1400.0, half_length: 2.2, half_heigh
 
 /// a vehicle whose movement is `car`, ready to be built
 #[derive(Clone, Debug)]
-pub struct CarDef { pub id: String, pub name: String, pub spec: Spec, pub profile: Profile, pub back: f64, pub up: f64, pub size: [f64; 3], pub paint: [f32; 3], pub def: Value }
+pub struct CarDef { pub id: String, pub name: String, pub spec: Spec, pub profile: Profile, pub back: f64, pub up: f64, /** where the driver's eyes are: ahead of the middle, and up */ pub eye: [f64; 2], pub size: [f64; 3], /** m/s it gets to */ pub vmax: f64, pub paint: [f32; 3], pub def: Value }
 
 impl Library {
     /// `level`: the handling the level asks for, over the one the file is based on
@@ -236,8 +259,10 @@ impl Library {
         let p = drive_profile(&d, base)?;
         let paint = d["finish"]["paint"].as_str().or(d["finish"]["colour"].as_str()).or(d["paints"][0].as_str()).and_then(colour).unwrap_or([0.72, 0.09, 0.07]);
         Ok(CarDef {
-            id: id.into(), name: d["name"].as_str().unwrap_or(id).into(), spec: vehicle_spec(&d, &p), profile: p,
-            back: d["camera"]["back"].as_f64().unwrap_or(7.5), up: d["camera"]["up"].as_f64().unwrap_or(2.6), size: ["length", "width", "height"].map(|k| num(&d["size"], k)), paint, def: d,
+            id: id.into(), name: d["name"].as_str().unwrap_or(id).into(), spec: vehicle_spec(&d, &p), vmax: p.vmax(front_share(m)), profile: p,
+            back: d["camera"]["back"].as_f64().unwrap_or(7.5), up: d["camera"]["up"].as_f64().unwrap_or(2.6),
+            eye: if id == "drive" { [0.35, 1.15] } else { [(0, 0.35), (1, 1.15)].map(|(i, or)| d["camera"]["eye"][i].as_f64().unwrap_or(or)) },
+            size: ["length", "width", "height"].map(|k| num(&d["size"], k)), paint, def: d,
         })
     }
     /// the ids of the cars whose file says they suit something: "traffic", "hero-car"

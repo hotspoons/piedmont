@@ -7,10 +7,10 @@ import { PhysicsWorld } from '@apex/engine/physics/world'
 import { resolveVehicle } from '../../apps/game/src/game/vehicles/check.mjs'
 import { docOf } from '../../apps/game/src/game/vehicles/compile'
 import type { WholeVehicle } from '../../apps/game/src/game/vehicles/types'
-import { toDriveProfile, toVehicleSpec } from '../../apps/game/src/game/vehicle/vehicles'
+import { estimateVmax, toDriveProfile, toVehicleSpec } from '../../apps/game/src/game/vehicle/vehicles'
 import { standing } from '../../apps/game/src/game/vehicle/rapiercar'
 
-export { docOf, loadRapier, RAPIER, resolveVehicle, toDriveProfile, toVehicleSpec }
+export { estimateVmax, docOf, loadRapier, RAPIER, resolveVehicle, toDriveProfile, toVehicleSpec }
 
 /** hills, a flat place to start on, and a step like a kerb (`hill` in tests/car.rs) */
 export const hill = (x: number, z: number) => {

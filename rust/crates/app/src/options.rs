@@ -7,8 +7,8 @@ use std::path::PathBuf;
 
 pub const HELP: &str = "\
 piedmont [map] [options]
-  map                 a baked map's directory, such as data/sites/crofton-md, its web address, or its name in --data;
-                      none: an empty world, or crofton-md where it is known where maps are.
+  map                 a baked map's directory, such as data/sites/crofton-world, its web address, or its name in --data;
+                      none: an empty world, or crofton-world where it is known where maps are.
                       A map that came with the program is there without --data
   --data <where>      a folder or a web address with sites/<name> in it; also $PIEDMONT_DATA, or \"data\" in the settings file,
                       or that file's own folder. The file may have \"map\" too
@@ -41,7 +41,7 @@ without a window:
   --headless          the same, and draw nothing
   --sound <file.wav>  what was heard meanwhile
   --empty             no map, even where it is known where maps are
-keys: W A S D or the arrows, left shift for the handbrake or to run, space to jump, G in and out, Tab the next vehicle, B on foot, C camera, F horn, N or a pad's D-pad down the map, Escape or a pad's Start the menu, M memory and times,
+keys: W A S D or the arrows, left shift for the handbrake or to run, space to jump, G in and out, Tab the next vehicle, B on foot, C camera, F horn, N or a pad's D-pad down the map, L lights, V the free camera, M hides the display, Escape or a pad's Start the menu, ` memory and times,
 mouse to look round. On foot J K I X fight, T casts. In the air R and F are up and down, Q and E turn, the arrows are the stick, X rolls or loops
 ";
 pub struct Options {
@@ -57,9 +57,16 @@ const LETTERS: [&str; 26] = ["KeyA", "KeyB", "KeyC", "KeyD", "KeyE", "KeyF", "Ke
 fn keys(plan: &str) -> Result<Vec<(Vec<&'static str>, f64)>, String> {
     plan.split(',').map(|p| {
         let (k, s) = p.split_once(':').ok_or_else(|| format!("--keys: \"{p}\" is not keys:seconds"))?;
-        let codes = k.chars().filter(|c| *c != '-').map(|c| Ok(match c { 'W' => "KeyW", 'A' => "KeyA", 'S' => "KeyS", 'D' => "KeyD", 'R' => "KeyR", 'H' => "ShiftLeft", 'J' => "Space", 'a'..='z' => LETTERS[c as usize - 'a' as usize], _ => return Err(format!("--keys knows W A S D R, H for the left shift, J for the space bar and a small letter for its own key, not {c}")) })).collect::<Result<_, _>>()?;
+        let codes = k.chars().filter(|c| *c != '-').map(|c| Ok(match c { 'W' => "KeyW", 'A' => "KeyA", 'S' => "KeyS", 'D' => "KeyD", 'R' => "KeyR", 'H' => "ShiftLeft", 'J' => "Space", 'T' => "Tab", 'a'..='z' => LETTERS[c as usize - 'a' as usize], _ => return Err(format!("--keys knows W A S D R, H for the left shift, J for the space bar, T for Tab and a small letter for its own key, not {c}")) })).collect::<Result<_, _>>()?;
         Ok((codes, s.parse().map_err(|_| format!("--keys: {s} is not a number of seconds"))?))
     }).collect()
+}
+const HOME: &str = "crofton-world";
+/// The map nobody named on the command line. The one played last may be gone, with another version of the program: then it is one that came with it.
+fn there(name: String, data: Option<&str>) -> String {
+    let ours = packed().map(|p| place::maps(&p)).unwrap_or_default();
+    if ours.is_empty() || ours.contains(&name) || data.is_some_and(|d| Place::find(&name, Some(d)).is_ok()) { return name }
+    if ours.iter().any(|n| n == HOME) { HOME.into() } else { ours[0].clone() }
 }
 /// milliseconds since 1970 of `2026-10-15T14:00Z` or `2026-10-15`
 fn instant(s: &str) -> Option<f64> {
@@ -156,7 +163,7 @@ impl Options {
         }
         let set = |k: &str| kept[k].as_str().filter(|s| !s.is_empty()).map(String::from);
         o.data = o.data.or_else(|| std::env::var("PIEDMONT_DATA").ok().filter(|d| !d.is_empty())).or_else(|| set("data")).or_else(|| place::settings().parent().filter(|d| d.join("sites").is_dir()).map(|d| d.to_string_lossy().into())).or_else(|| option_env!("PIEDMONT_DATA_URL").filter(|d| !d.is_empty()).map(String::from));
-        if o.map.is_none() && !o.empty { o.map = if o.data.is_some() || bundled() || packed().is_some() { set("map").or(Some("crofton-md".into())) } else { None } }
+        if o.map.is_none() && !o.empty { o.map = if o.data.is_some() || bundled() || packed().is_some() { Some(there(set("map").unwrap_or_else(|| HOME.into()), o.data.as_deref())) } else { None } }
         let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |t| t.subsec_nanos());
         o.start.seed = seed.unwrap_or_else(|| if o.headless || o.shot.is_some() { 1 } else { now() });
         // a file is meant by its id from here on, the last one if there are more
@@ -165,7 +172,7 @@ impl Options {
             o.start.vehicle = serde_json::from_str::<serde_json::Value>(&t).ok().and_then(|d| d["id"].as_str().map(String::from)).ok_or_else(|| format!("{} is not a vehicle file", f.display()))?;
             o.start.vehicles.push(t);
         }
-        o.kept = Settings { map: o.map.clone(), vehicle: o.start.vehicle.clone(), weather: o.start.weather, hour: o.time.ok(), season: SEASONS.iter().position(|s| s.1.day == o.season.day).unwrap_or(2), volume: o.volumes.all, engine: o.volumes.engine, effects: o.volumes.effects };
+        o.kept = Settings { hold: Settings::read(&kept).hold, map: o.map.clone(), vehicle: o.start.vehicle.clone(), weather: o.start.weather, hour: o.time.ok(), season: SEASONS.iter().position(|s| s.1.day == o.season.day).unwrap_or(2), volume: o.volumes.all, engine: o.volumes.engine, effects: o.volumes.effects };
         Ok(Some(o))
     }
     /// when it is, on a map that many degrees east. A run without a window has the same day every time, 15 October 2026.
@@ -187,7 +194,7 @@ pub fn press(o: &Options, w: &mut World, t: f64) {
     let i = &mut w.input;
     if o.keys.is_empty() { return }
     let now = o.held(t).unwrap_or(&[]);
-    for k in LETTERS.iter().chain(&["ShiftLeft", "Space"]) { if now.contains(k) { i.press(k) } else { i.release(k) } }
+    for k in LETTERS.iter().chain(&["ShiftLeft", "Space", "Tab"]) { if now.contains(k) { i.press(k) } else { i.release(k) } }
 }
 #[cfg(test)]
 mod tests {

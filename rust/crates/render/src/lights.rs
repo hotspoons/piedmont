@@ -28,10 +28,11 @@ impl Lights {
         Lights { bulb, bulbs: Room::default(), count: 0, cells: vec![], held: vec![], rows: vec![], lit: false }
     }
     pub fn weight(&self) -> u64 { WEIGHT + self.bulbs.size() }
-    /// `standing`: those of the map; `moving`: those of what drives, the nearest and most wanted first; `night`: 0 by day, 1 in the dark
-    pub fn aim<'a>(&mut self, g: &Gpu, to: &wgpu::Buffer, eye: [f64; 3], night: f32, standing: impl Iterator<Item = &'a [Lamp]>, moving: &[Lamp]) {
+    /// `standing`: those of the map; `moving`: those of what drives, the nearest and most wanted first; `night`: 0 by day, 1 in the dark; `own`: so many of `moving` have a switch, and are so lit
+    pub fn aim<'a>(&mut self, g: &Gpu, to: &wgpu::Buffer, eye: [f64; 3], night: f32, standing: impl Iterator<Item = &'a [Lamp]>, moving: &[Lamp], own: (usize, f32)) {
         self.count = 0;
-        if night < 0.05 {
+        let dark = night >= 0.05;
+        if !dark && (own.0 == 0 || own.1 < 0.05) {
             // (once, so that nothing of the night before is left)
             if std::mem::take(&mut self.lit) { g.queue.write_buffer(to, 0, bytes(&[0f32; 4])) }
             return;
@@ -44,9 +45,11 @@ impl Lights {
         self.held.clear(); self.held.resize(SIDE * SIDE, 0);
         self.rows.clear();
         let mut bulbs = vec![];
-        let mut standing: Vec<(f32, &Lamp)> = standing.flatten().map(|l| ((0..3).map(|i| (l.at[i] - e[i]).powi(2)).sum::<f32>().sqrt(), l)).collect();
+        let mut standing: Vec<(f32, &Lamp)> = standing.filter(|_| dark).flatten().map(|l| ((0..3).map(|i| (l.at[i] - e[i]).powi(2)).sum::<f32>().sqrt(), l)).collect();
         standing.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-        for (far, l) in moving.iter().map(|l| ((0..3).map(|i| (l.at[i] - e[i]).powi(2)).sum::<f32>().sqrt(), l)).chain(standing.iter().copied()) {
+        for (i, (far, l)) in moving.iter().map(|l| ((0..3).map(|i| (l.at[i] - e[i]).powi(2)).sum::<f32>().sqrt(), l)).chain(standing.iter().copied()).enumerate() {
+            let night = if i < own.0 { own.1 } else { night };
+            if night < 0.05 { continue }
             if l.wide != 0.0 && far < 4000.0 { bulbs.push([[l.at[0], l.at[1], l.at[2], l.wide], [l.dir[0], l.dir[1], l.dir[2], if l.inner < -1.5 { 0.0 } else { 1.0 }], [l.glass[0] * night, l.glass[1] * night, l.glass[2] * night, 0.0]]) }
             let near = 1.0 - ((far - FADE[0]) / (FADE[1] - FADE[0])).clamp(0.0, 1.0);
             if near <= 0.0 || l.range <= 0.0 || self.rows.len() + 1 >= MOST { continue }

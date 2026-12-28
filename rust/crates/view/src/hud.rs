@@ -48,9 +48,10 @@ pub fn page(w: &World, words: &Words, size: [u32; 2]) -> Vec<Rect> {
     let (left, step) = (12.0 * dot, 13.0 * dot);
     let most = ((p.size[0] / (8.0 * dot)) as usize).saturating_sub(6).max(10);
     let (b, at) = (&w.board, w.here());
+    if b.hidden { menu(&mut p, w, words, size); return p.out }
     let mut y = left;
     for (s, ink) in [(&b.title, sand), (&b.goal, white), (&b.score, white)] { if !s.is_empty() { for l in wrap(s, most) { p.line(left, y, &l, ink); y += step } } }
-    for (s, done) in &b.todo { p.line(left, y, &format!("{} {s}", if *done { "x" } else { "-" }), if *done { dim } else { white }); y += step }
+    for (s, done) in b.todo.iter().filter(|_| !b.folded) { p.line(left, y, &format!("{} {s}", if *done { "x" } else { "-" }), if *done { dim } else { white }); y += step }
     if let Some((to, what)) = &b.waypoint {
         // which way to turn: 0 is straight on
         let (dx, dz) = (to[0] - at[0], to[1] - at[2]);
@@ -66,12 +67,40 @@ pub fn page(w: &World, words: &Words, size: [u32; 2]) -> Vec<Rect> {
         p.line(left + words.aside, foot, &format!("{:>3.0} mph  {}{up}{}", w.heading().1 * 2.236_936, w.name(), if w.paused { "  paused" } else { "" }), white);
         foot -= step * 1.3;
     }
+    if let Some((what, part)) = b.hold {
+        // the one ring for everything that is held
+        const N: usize = 40;
+        let (x, y, r) = (p.size[0] / 2.0, p.size[1] * 0.6, 13.0 * dot);
+        for i in 0..N {
+            let (s, c) = (i as f32 / N as f32 * std::f32::consts::TAU).sin_cos();
+            let ink = if (i as f64) < part * N as f64 { [sand[0], sand[1], sand[2], 1.0] } else { [0.02, 0.03, 0.04, 0.55] };
+            p.rect((x + s * r - 1.5 * dot).round(), (y - c * r - 1.5 * dot).round(), 3.0 * dot, 3.0 * dot, ink)
+        }
+        let t = x - p.wide(what) / 2.0;
+        p.line(t, y + r + 8.0 * dot, what, white)
+    }
     if let Some(t) = &b.prompt { let t = format!("G  {t}"); let x = (p.size[0] - p.wide(&t)) / 2.0; p.line(x, p.size[1] * 0.7, &t, sand) }
     for l in words.news.iter().rev().take(4).flat_map(|n| { let mut v = wrap(n, most.saturating_sub((words.aside / (8.0 * dot)) as usize).max(10)); v.reverse(); v }) { p.line(left + words.aside, foot, &l, white); foot -= step }
     // all lines of the box are as wide as the widest, so that it is one box
     let wide = words.panel.iter().map(|l| l.chars().count()).max().unwrap_or(0).min(most);
     let mut y = left;
     for l in words.panel { let l: String = l.chars().take(wide).collect(); p.line(p.size[0] - left - wide as f32 * 8.0 * dot, y, &format!("{l:<wide$}"), white); y += 12.0 * dot }
+    if let Some(m) = &b.menu {
+        let wide = m.rows.iter().map(|r| r.0.chars().count() + r.1.chars().count() + 4).chain([m.title.chars().count(), 24]).max().unwrap_or(24).min(most);
+        let (x, mut y) = (p.size[0] - left - wide as f32 * 8.0 * dot, p.size[1] * 0.25);
+        let at = |s: String| format!("{:<wide$}", s.chars().take(wide).collect::<String>());
+        p.line(x, y, &at(m.title.clone()), sand);
+        // (as many as there is room for, round the one that is chosen)
+        let room = ((p.size[1] * 0.6 / step) as usize).max(3);
+        let from = (m.at + 1).saturating_sub(room);
+        for (i, (l, d, can)) in m.rows.iter().enumerate().skip(from).take(room) { y += step; let gap = wide.saturating_sub(l.chars().count() + d.chars().count() + 4).max(1); p.line(x, y, &at(format!("{} {l}{}{d}", if i == m.at { ">" } else { " " }, " ".repeat(gap))), if i == m.at { sand } else if *can { white } else { dim }) }
+        p.line(x, y + step, &at(if m.depth > 0 { "A choose   B back".into() } else { "A choose   B close".into() }), dim);
+    }
+    menu(&mut p, w, words, size);
+    p.out
+}
+fn menu(p: &mut Page, w: &World, words: &Words, size: [u32; 2]) {
+    let (white, sand, dot) = ([0.95, 0.95, 0.92], [0.95, 0.72, 0.3], p.dot);
     if let Some(m) = words.menu.filter(|m| m.open) {
         p.rect(0.0, 0.0, p.size[0], p.size[1], [0.0, 0.0, 0.0, 0.35]);
         let [x, y, w_, h] = m.place(size);
@@ -82,5 +111,4 @@ pub fn page(w: &World, words: &Words, size: [u32; 2]) -> Vec<Rect> {
             p.text(x, at, l, if *on || i == 0 { sand } else { white })
         }
     }
-    p.out
 }

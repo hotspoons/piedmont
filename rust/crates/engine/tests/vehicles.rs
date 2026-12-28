@@ -28,6 +28,7 @@ fn every_file_as_the_game_reads_it() {
                 assert_eq!(n, Profile::KEYS.iter().filter(|k| p.get(k).is_some()).count());
                 cars += 1;
             }
+            "vmax" => assert_eq!(format!("{:016x}", lib.car(f[1], None).unwrap().vmax.to_bits()), f[2], "{}", f[1]),
             _ => {
                 let s = lib.car(f[1], None).unwrap().spec;
                 let ours = [s.mass, s.half_length, s.half_height, s.half_width, s.com_x, s.com_y, s.wheelbase, s.track, s.wheel_radius, s.axle_y].map(|v| format!("{:016x}", v.to_bits()));

@@ -32,7 +32,10 @@ pub enum Medium { Ground, Water, Air }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Board { pub verb: String, pub size: [f64; 3] }
 #[derive(Clone, Debug)]
-pub struct Row { pub id: String, pub name: String, /** the model it is drawn as, if it names one */ pub figure: Option<String>, pub scheme: String, pub body: Body, pub view: View, pub motion: Motion, pub medium: Medium, pub mass: f64, pub board: Option<Board>, /** a person, who can get into things */ pub person: bool, pub size: [f64; 3], pub paint: [f32; 3] }
+pub struct Row { pub id: String, pub name: String, /** the model it is drawn as, if it names one */ pub figure: Option<String>, pub scheme: String, pub body: Body, pub view: View, pub motion: Motion, pub medium: Medium, pub mass: f64, pub board: Option<Board>, /** a person, who can get into things */ pub person: bool, pub size: [f64; 3], pub paint: [f32; 3], pub lamps: Option<Lamps> }
+/// Where its lamps are: ahead, up and to either side (near the middle there is one), how bright, and whether those behind are red.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lamps { pub head: [f64; 3], pub tail: [f64; 3], pub power: f64, pub red: bool }
 impl Row {
     pub fn on_foot(&self) -> bool { self.scheme == "foot" }
     pub fn lean(&self) -> f64 { if let Motion::Wheels(w) = &self.motion { w.lean } else { 0.0 } }
@@ -81,6 +84,7 @@ impl Library {
             view: View { back: or(c, "back", 7.5), up: or(c, "up", 2.6), look: or(c, "look", 1.0), eye: [c["eye"][0].as_f64().unwrap_or(0.0), c["eye"][1].as_f64().unwrap_or(1.2)], first: c["first"] == true },
             motion, medium: match info["medium"].as_str() { Some("water") => Medium::Water, Some("air") => Medium::Air, _ => Medium::Ground }, mass: n(&d, "mass"),
             board: d["enter"].as_str().map(|v| Board { verb: v.into(), size: [size[0] / 2.0, size[1] / 2.0, size[2]] }), person: d["person"] == true, size, paint,
+            lamps: { let at = |k: &str| { let a = d["lamps"][k].as_array()?; Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?]) }; at("head").zip(at("tail")).map(|(head, tail)| Lamps { head, tail, power: d["lamps"]["power"].as_f64().unwrap_or(1.0), red: d["lamps"]["noRed"] != true }) },
         })
     }
 }

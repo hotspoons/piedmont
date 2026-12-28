@@ -110,14 +110,15 @@ impl Atlas {
     pub fn see(&mut self, w: &mut World, [x, y, scale]: [f64; 3]) { self.show(w, true); (self.want.x, self.want.y, self.want.scale) = (x, y, scale.clamp(FURTHEST, CLOSEST)) }
     /// A key by the browser's name, as it goes down, or down again by being held. True: it was the map's. Asked before the menu.
     pub fn key(&mut self, w: &mut World, code: &str, again: bool) -> bool {
-        let maps = w.input.keys.get("map").map_or(code == "KeyN", |k| k.iter().any(|k| k == code));
+        let is = |a: &str| w.input.keys.get(a).is_some_and(|k| k.iter().any(|k| k == code));
+        let (maps, nearer, further, usual) = (is("map"), is("mapIn"), is("mapOut"), is("mapReset"));
         if !self.open {
             if w.paused || w.site.is_none() { return false }
             match code {
                 _ if maps => if !again { self.hands = Hands::Keys; self.show(w, true) },
-                "Equal" | "NumpadAdd" => self.closer(STEP),
-                "Minus" | "NumpadSubtract" => self.closer(1.0 / STEP),
-                "Digit0" | "Numpad0" => self.zoom = 1.0,
+                _ if nearer => self.closer(STEP),
+                _ if further => self.closer(1.0 / STEP),
+                _ if usual => self.zoom = 1.0,
                 _ => return false,
             }
             return true
@@ -140,7 +141,7 @@ impl Atlas {
         let was = std::mem::replace(&mut self.raw, p);
         let edge = |i: usize| pressed(&p, i) && !pressed(&was, i);
         // the D-pad's down opens it, unless a game or the player has that for something else; never a trigger
-        let free = !w.input.pads.iter().any(|(a, c)| a != "map" && c.iter().any(|c| c == "b13"));
+        let free = w.board.menu.is_none() && !w.input.taken("b13");
         if !self.open {
             if edge(13) && free && !w.paused && w.site.is_some() { self.hands = Hands::Pad; self.show(w, true); self.rests = true }
             // (the button that closed it is not also a jump)
@@ -345,7 +346,7 @@ impl Atlas {
         let scale = l.scale / u;
         let mut sheets = self.squares.sync(g, s, &l, l.scale, wait);
         if !s.has_chart() { return }
-        if !self.open && (hidden || !self.shown || self.squares.index.is_none()) { s.chart(g, || (&[], [0; 2])).hide(); return }
+        if !self.open && (hidden || w.board.hidden || !self.shown || self.squares.index.is_none()) { s.chart(g, || (&[], [0; 2])).hide(); return }
         if self.squares.index.is_none() { sheets.clear() }
         let mut p = Pen { out: std::mem::take(&mut self.ink), u };
         p.out.clear();

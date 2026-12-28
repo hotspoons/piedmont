@@ -10,6 +10,19 @@ use wasmtime::{Caller, Config, Engine, Error, Extern, Instance, Linker, Memory, 
 const VOLUME: f64 = 0.25;
 /// s for the revolutions and the pedal to follow (`drive`)
 const FOLLOWS: f64 = 0.02;
+// what some of its functions are called: `wasm/enginesim.js` has all of them
+const PEDAL: &str = "A";
+const STARTER: &str = "C";
+/// holds the crank at a speed; `FREE` lets go of it
+const HOLD: &str = "F";
+const FREE: &str = "G";
+/// Pa: more than this behind a shut throttle, and the engine blows where it should breathe
+const AIR: f64 = 101_300.0;
+const SPEED: &str = "M";
+/// how many steps of physics it makes in a second
+const STEPS: &str = "W";
+const TORQUE: &str = "R";
+const PRESSURE: &str = "O";
 // (these are wasi's numbers for what went wrong)
 const NO_SUCH_FD: i32 = 8;
 const INVALID: i32 = 28;
@@ -134,7 +147,7 @@ fn system(l: &mut Linker<Files>) -> Result<()> {
     Ok(())
 }
 
-pub struct Simulator { store: Store<Files>, it: Instance, memory: Memory, render: TypedFunc<(u32, u32), i32>, to: u32, rpm: f64, pedal: f64, set: [f64; 2], pub runs: bool }
+pub struct Simulator { store: Store<Files>, it: Instance, memory: Memory, render: TypedFunc<(u32, u32), i32>, to: u32, rpm: f64, pedal: f64, set: [f64; 2], pub runs: bool, /** it breathes in with its throttle shut: it goes round the right way */ pub right: bool }
 impl Simulator {
     pub fn new(wasm: &[u8], rate: u32) -> std::result::Result<Simulator, String> { Self::make(wasm, rate).map_err(|e| format!("the engine simulator: {e:#}")) }
     fn make(wasm: &[u8], rate: u32) -> Result<Simulator> {
@@ -146,7 +159,7 @@ impl Simulator {
         it.get_typed_func::<(), ()>(&mut store, "s")?.call(&mut store, ())?;
         let memory = it.get_memory(&mut store, "r").ok_or_else(|| Error::msg("no memory"))?;
         let render = it.get_typed_func(&mut store, "z")?;
-        let mut s = Simulator { store, it, memory, render, to: 0, rpm: 0.0, pedal: 0.0, set: [-1.0; 2], runs: false };
+        let mut s = Simulator { store, it, memory, render, to: 0, rpm: 0.0, pedal: 0.0, set: [-1.0; 2], runs: false, right: false };
         s.to = s.tell("X", &[BLOCK as f64 * 4.0])? as u32;
         s.tell("t", &[f64::from(rate)])?;
         Ok(s)
@@ -165,12 +178,18 @@ impl Simulator {
         let b = self.memory.data(&self.store).get(at..).unwrap_or_default();
         Ok(String::from_utf8_lossy(&b[..b.iter().position(|b| *b == 0).unwrap_or(0)]).into())
     }
+    /// steps of its physics in a second
+    pub fn steps(&mut self) -> f64 { self.tell(STEPS, &[]).unwrap_or(0.0) }
+    /// how hard it pulls, N m, and the pressure behind its throttle, Pa: under the air's (101 000) when it is shut
+    pub fn pull(&mut self) -> [f64; 2] { [TORQUE, PRESSURE].map(|f| self.tell(f, &[]).unwrap_or(0.0)) }
     /// another engine: its name
     pub fn load(&mut self, s: &Source) -> std::result::Result<String, String> {
         self.runs = false;
-        self.set = [-1.0; 2];
+        (self.set, self.pedal) = ([-1.0; 2], 0.0);
         self.start(s).unwrap_or_else(|e| Err(format!("{e:#}")))
     }
+    /// so many blocks that nobody hears
+    fn on(&mut self, blocks: usize) -> Result<()> { for _ in 0..blocks { self.render.call(&mut self.store, (self.to, BLOCK as u32))?; } Ok(()) }
     fn start(&mut self, s: &Source) -> Result<std::result::Result<String, String>> {
         let (f, t) = match s { Source::Named(t) => ("u", t), Source::Script(t) => ("v", t) };
         let at = self.tell("X", &[t.len() as f64 + 1.0])? as u32;
@@ -179,6 +198,22 @@ impl Simulator {
         self.tell("Y", &[f64::from(at)])?;
         if !ok { return Ok(Err(self.said("x")?)) }
         self.tell("K", &[0.0, VOLUME])?;
+        // Its own starter turns it first, unheard. Held at a speed from a standstill, the crank goes round whichever way it
+        // happens to lean, and half of the engines run backwards: a pump, which sounds the same with the pedal up and down.
+        self.tell(PEDAL, &[0.0])?;
+        for blocks in [100, 30, 300] {
+            self.tell(FREE, &[0.0; 3])?;
+            self.tell(STARTER, &[1.0])?;
+            self.on(blocks)?;
+            self.tell(STARTER, &[0.0])?;
+            self.rpm = self.tell(SPEED, &[])?.max(300.0);
+            self.tell(HOLD, &[self.rpm])?;
+            self.on(100)?;
+            let mut mean = 0.0;
+            for _ in 0..50 { self.on(1)?; mean += self.pull()[1] / 50.0 }
+            self.right = mean < AIR;
+            if self.right { break }
+        }
         self.runs = true;
         Ok(Ok(self.said("y")?))
     }
@@ -193,7 +228,7 @@ impl Simulator {
         self.rpm += (rpm.max(0.0) - self.rpm) * k;
         self.pedal += (pedal.clamp(0.0, 1.0) - self.pedal) * k;
         // (following a number sets other things too: only when it is another)
-        for (i, (f, v)) in [("F", self.rpm), ("A", self.pedal)].into_iter().enumerate() { if (v - self.set[i]).abs() > [0.05, 1e-4][i] { self.tell(f, &[v])?; self.set[i] = v } }
+        for (i, (f, v)) in [(HOLD, self.rpm), (PEDAL, self.pedal)].into_iter().enumerate() { if (v - self.set[i]).abs() > [0.05, 1e-4][i] { self.tell(f, &[v])?; self.set[i] = v } }
         let n = self.render.call(&mut self.store, (self.to, BLOCK as u32))?;
         let mut b = [0; BLOCK * 4];
         self.memory.read(&self.store, self.to as usize, &mut b)?;
