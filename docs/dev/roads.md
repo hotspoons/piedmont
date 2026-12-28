@@ -164,6 +164,16 @@ length, 2.5 km at most), before its road is laid. Each bridge has two meshes. Th
 seen as far as the bridge is big. One a quarter further off than that gives back its triangles and its
 solid, and is built again, one a frame, when it is in sight again. `piedmont.site.bridges.list()` and `.stats()` say what is built.
 
+**What they cost.** The whole frame, before and after, and the bridges' own meshes and triangles (2026-12-28, software
+GL, 960 x 540, median of three). The rest of the world moves a little between two runs, so a few per cent is noise.
+
+| View | Draw calls | Triangles | Bridge meshes | Bridge triangles |
+|---|---|---|---|---|
+| dc-beltway, US 1 interchange | 1794, now 1796 | 5.83 M, now 5.60 M | 267, now 48 | 225 k, now 223 k |
+| dc-beltway, Springfield | 2636, now 2468 | 8.46 M, now 8.16 M | 287, now 82 | 380 k, now 252 k |
+| annapolis-md, Severn bridge, from the road | 364, now 379 | 3.36 M, now 3.29 M | 2, now 6 | 27 k, now 19 k |
+| annapolis-md, West Street overpass | 653, now 772 | 4.17 M, now 4.34 M | 4, now 16 | 36 k, now 31 k |
+
 **By hand.** An area with `bridge`, `bridge_rail`, `bridge_pier`, `bridge_colour` or `bridge_span_m` sets all the bridges
 whose middle is in it. An item of the kind `bridge_type` in `structures.json` sets one. `sayOf` puts the two together.
 
