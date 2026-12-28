@@ -2406,13 +2406,16 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
     # variable shipped a monolith. Unset means on. `0` / `false` / `no` / `off` is the only opt-out,
     # and the editor never sends one.
     #
+    # EVERY map has one, however small. It hung on `tiled` once, and the three maps whose rasters are single files
+    # (naip.tif, lidar/*.tif) had none: the Rust engine reads nothing else, and could not open them.
+    #
     # It runs HERE, after the branches and the intersections are in `out`, because the fine levels
     # are written with the road grading folded in (`pyramid.GRADE_MAX_PX_M`, grade.py) and the
     # grading is the viewer's: the same manifest the viewer will read is what it is built from.
     # `layers` is the dict `out["layers"]` already refers to, so the block lands in the manifest.
     pyr = os.environ.get("PIEDMONT_PYRAMID", "1").strip().lower()
     pl = None
-    if tiled and pyr not in ("0", "false", "no", "off"):
+    if pyr not in ("0", "false", "no", "off"):
         try:
             from . import pyramid as _pyr
 
@@ -2447,7 +2450,7 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
     # This runs LAST, after intersections.merge_into and walkways.merge_into have written into
     # `out` — tiling `signals` or `sidewalks` before them would hand those passes empty arrays.
     # Small sites stay inline, and the editor keeps reading `manifest.buildings`.
-    if tiled and len(enu_derived["buildings"]) >= VECTOR_TILE_MIN:
+    if len(enu_derived["buildings"]) >= VECTOR_TILE_MIN:
         arrays = _tile_arrays(out)
         out["vt"] = _vector_tiles(web, arrays)
         # --- coarse vector LODs, marking Phase 4b ------------------------------------------------
@@ -2493,6 +2496,13 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
         bridgedoc.bake(site_dir, web)
     except Exception as exc:
         print(f"  bridges SKIPPED: {exc.__class__.__name__}: {exc}", flush=True)
+    # every road as one graph, for the map and the navigation to find a way over (roadgraph.py)
+    try:
+        from . import roadgraph
+
+        roadgraph.bake(site_dir, web)
+    except Exception as exc:
+        print(f"  routes  SKIPPED: {exc.__class__.__name__}: {exc}", flush=True)
     # its nights and its seasons, measured from orbit (measured.py): asked once a place, and optional
     from . import measured
 

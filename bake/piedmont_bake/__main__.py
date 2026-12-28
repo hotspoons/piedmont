@@ -775,6 +775,23 @@ def cmd_promote(a: argparse.Namespace) -> None:
     print(f"{n} site(s) promoted")
 
 
+def cmd_rebake(a: argparse.Namespace) -> None:
+    """Export, look over against the live map, and with --promote put live what passes (rebake.py)."""
+    from . import export, rebake
+
+    def make(d: Path, into: Path) -> None:
+        cmd_export(argparse.Namespace(slug=d.name, resurface=False, staged=True, promote=False, keep_water=not a.measure_water, out=None, allow_missing=False))
+
+    sites = [d for d in _sites(a.slug)]
+    if not sites:
+        sys.exit(f"no map {a.slug}")
+    held = rebake.run(sites, make, (lambda name, live, staged: _promote(name, live, staged, a.anyway)) if a.promote else None, a.anyway, a.check)
+    if a.promote and len(held) < len(sites):
+        print(export.write_index(DATA / "sites"))
+    if held:
+        sys.exit(f"not passed: {', '.join(held)}")
+
+
 def cmd_rollback(a: argparse.Namespace) -> None:
     """Undo a promote — the swap run a second time puts the previous tree back."""
     from . import export, swap
@@ -938,6 +955,26 @@ def cmd_bridges(a: argparse.Namespace) -> None:
         bridgedoc.bake(d, out=Path(a.out) / d.name / "web" if a.out else None)
 
 
+def cmd_routes(a: argparse.Namespace) -> None:
+    """All roads as one graph to find a way over, for maps already baked: writes web/roadgraph.bin (or --out DIR/<slug>/web/) and nothing else."""
+    from . import roadgraph
+
+    maps = sorted((DATA / "sites").glob("*")) if a.slug == "all" else [DATA / "sites" / a.slug]
+    maps = [d for d in maps if (d / "web" / "manifest.json").exists()]
+    if not maps:
+        raise SystemExit(f"no baked map {a.slug}")
+    failed = []
+    for d in maps:
+        print(d.name, flush=True)
+        try:
+            roadgraph.bake(d, out=Path(a.out) / d.name / "web" if a.out else None)
+        except Exception as exc:
+            failed.append(d.name)
+            print(f"  routes  FAILED: {exc.__class__.__name__}: {exc}", flush=True)
+    if failed:
+        raise SystemExit(f"no road graph for {', '.join(failed)}")
+
+
 def cmd_publish(a: argparse.Namespace) -> None:
     from . import publish
 
@@ -1000,6 +1037,13 @@ def main() -> None:
     pr.add_argument("slug", nargs="?", default="all")
     pr.add_argument("--allow-missing", action="store_true")
     pr.set_defaults(fn=cmd_promote)
+    rk = sub.add_parser("rebake", help="make baked maps anew with today's rules: export staged, wires, compare with the live map, levels audit; --promote puts live what passes")
+    rk.add_argument("slug", help="one map, or all")
+    rk.add_argument("--promote", action="store_true", help="put it live if nothing is lost and its levels are no worse; the one before is kept, for rollback")
+    rk.add_argument("--check", action="store_true", help="do not export: look over the web.staging that is there")
+    rk.add_argument("--anyway", action="store_true", help="let it pass although something is lost or worse")
+    rk.add_argument("--measure-water", action="store_true", help="measure the water again too, instead of keeping the map's water.json")
+    rk.set_defaults(fn=cmd_rebake)
     rb = sub.add_parser("rollback", help="put the previous tree back — the promote swap, run again")
     rb.add_argument("slug", nargs="?", default="all")
     rb.set_defaults(fn=cmd_rollback)
@@ -1040,6 +1084,10 @@ def main() -> None:
     bg.add_argument("slug", nargs="?", default="all")
     bg.add_argument("--out", help="write to DIR/<slug>/web/ instead of the map's own web/")
     bg.set_defaults(fn=cmd_bridges)
+    rg = sub.add_parser("routes", help="write all roads of a baked map as one graph to find a way over (web/roadgraph.bin), without baking again")
+    rg.add_argument("slug", nargs="?", default="all")
+    rg.add_argument("--out", help="write to DIR/<slug>/web/ instead of the map's own web/")
+    rg.set_defaults(fn=cmd_routes)
     lv = sub.add_parser("levels", help="list what is wrong with the levels of a baked map: crossings without room, wrong order, steep grades, steps at joints, railings between decks, buried roads, tunnels; reads only")
     lv.add_argument("slug", nargs="?", default="all")
     lv.add_argument("--out", help="write everything found to DIR/<slug>.json")

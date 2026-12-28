@@ -6,7 +6,7 @@
 //
 // Pure: no THREE, no DOM. Site metres, x east, y north.
 export type P2 = [number, number]
-export interface Walk { pts: P2[]; /** m to either side of its middle there is to walk on */ half: number; crossing: boolean }
+export interface Walk { /** as the map has it: by this one walks meet */ pts: P2[]; /** where it lies in the world, once somebody walks there */ laid?: P2[]; /** m to either side of its middle there is to walk on */ half: number; crossing: boolean }
 /** a point of a walk, by its number and the walk's */
 export interface WalkAt { walk: number; i: number }
 
@@ -14,7 +14,30 @@ export interface WalkAt { walk: number; i: number }
 const TOUCH = 2.2
 const CELL = 24
 
+/** what is known of the road next to a point: metres to its edge, whose it is, and the way out of it */
+export interface Beside { d: number; who: number; gx?: number; gz?: number }
+/**
+ * BEHIND THE KERB. An offset walk is laid at a nominal distance from its road's centreline, and where the road is drawn
+ * wider the slab lay across the gutter. Step it out until its road edge is at the kerb's back. Only its own road counts
+ * (the one beside it most of the way), and only where it runs along it: `gx, gz` is the way out of the road, so a walk
+ * heading that way is crossing, not lining, the street. World axes; gives the steps, or null for a point that stays.
+ */
+export function behindKerb(pts: readonly { x: number; z: number }[], info: readonly Beside[], width: number): ([number, number] | null)[] {
+  const tally = new Map<number, number>()
+  for (const q of info) tally.set(q.who, (tally.get(q.who) ?? 0) + 1)
+  let own = -1, most = 0
+  for (const [who, n] of tally) if (n > most) [own, most] = [who, n]
+  return pts.map((_, i) => {
+    const e = info[i], a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], l = Math.hypot(b.x - a.x, b.z - a.z) || 1
+    const short = width / 2 + 0.2 - e.d
+    if (e.who !== own || e.gx === undefined || short <= 0 || short > 4 || Math.abs((e.gx * (b.x - a.x) + e.gz! * (b.z - a.z)) / l) >= 0.6) return null
+    return [e.gx * short, e.gz! * short]
+  })
+}
+
 export class WalkNet {
+  /** where a walk of the map lies in the world: moved behind the kerb, or onto the bridge that has built it. Asked when somebody comes to walk there */
+  lay: ((pts: readonly P2[], half: number) => P2[]) | null = null
   readonly walks: Walk[] = []
   private readonly grid = new Map<string, WalkAt[]>()
 
@@ -54,7 +77,9 @@ export class WalkNet {
 
   /** where a walker at this point is, `side` of the middle (-1…1) going `dir` along it */
   spot(w: WalkAt, dir: 1 | -1, side: number): P2 {
-    const { pts, half } = this.walks[w.walk], p = pts[w.i], a = pts[Math.max(0, w.i - 1)], b = pts[Math.min(pts.length - 1, w.i + 1)]
+    const walk = this.walks[w.walk], { half } = walk
+    if (!walk.laid) walk.laid = this.lay && !walk.crossing ? this.lay(walk.pts, half) : walk.pts
+    const pts = walk.laid, p = pts[w.i], a = pts[Math.max(0, w.i - 1)], b = pts[Math.min(pts.length - 1, w.i + 1)]
     const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, o = side * half * dir
     return [p[0] + ((b[1] - a[1]) / l) * o, p[1] - ((b[0] - a[0]) / l) * o]
   }

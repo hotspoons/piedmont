@@ -471,7 +471,7 @@ export function createBridges(world: BridgeWorld, records: BridgeRecord[] | null
   /** the decks of paths and railways, by their middles, for what is laid along them */
   const rows = loose.map((rec) => { const xs = rec.line!.map((p) => p[0]), ys = rec.line!.map((p) => p[1]), pad = (rec.width ?? 3) / 2 + 1; return { rec, box: [Math.min(...xs) - pad, Math.min(...ys) - pad, Math.max(...xs) + pad, Math.max(...ys) + pad] } })
   /** does a line that runs (ux, uy) go along a bridge and not across it? Not known is yes */
-  const along = (dx: number, dy: number, ux?: number, uy?: number) => ux === undefined || uy === undefined || Math.abs(dx * ux + dy * uy) >= 0.6 * Math.hypot(dx, dy) * Math.hypot(ux, uy)
+  const along = (dx: number, dy: number, ux?: number, uy?: number, by = 0.6) => ux === undefined || uy === undefined || Math.abs(dx * ux + dy * uy) >= by * Math.hypot(dx, dy) * Math.hypot(ux, uy)
   /** the height of a path's or a railway's deck at a point of the map (x east, y north), or null */
   function deckAt(x: number, y: number, ux?: number, uy?: number): number | null {
     let best: number | null = null
@@ -498,14 +498,37 @@ export function createBridges(world: BridgeWorld, records: BridgeRecord[] | null
   }))
   function walkAt(x: number, y: number, ux?: number, uy?: number): number | null {
     for (const r of walked) {
+      // (0.9: a walk of a road runs as the road does; a path at 45 degrees goes under it)
       if (r.walk_at) continue // it is known which walk it is, and that is not drawn (ownWalk): what else comes by here is on the ground
       if (Math.hypot(x - r.at[0], y - r.at[1]) > (r.length ?? r.s[1] - r.s[0]) / 2 + 12) continue
-      for (const q of world.levels(x, -y, 6)) if (world.road(q.who)?.id === r.road && along(q.dx, -q.dz, ux, uy) && q.y - world.earth(x, -y) > 2.5) return q.y - 0.4
+      for (const q of world.levels(x, -y, 6)) if (world.road(q.who)?.id === r.road && along(q.dx, -q.dz, ux, uy, 0.9) && q.y - world.earth(x, -y) > 2.5) return q.y - 0.4
     }
     return null
   }
   /** is this point of a mapped walk on a road's bridge? The bridge has built it, as wide as it is and at its height */
   const ownWalk = (x: number, y: number): boolean => walked.some((r) => Math.hypot(x - r.at[0], y - r.at[1]) < (r.length ?? r.s[1] - r.s[0]) / 2 + 30 && itsWalk(r, x, y))
+  const walkRows = new Map<BridgeRecord, { row: (s: number) => Row; s0: number; s1: number } | null>()
+  /** where that walk is on the bridge as built, x east and y north: the map has it where its road is not so wide */
+  const onWalk = (x: number, y: number): [number, number] | null => {
+    for (const r of walked) {
+      if (Math.hypot(x - r.at[0], y - r.at[1]) > (r.length ?? r.s[1] - r.s[0]) / 2 + 30 || !itsWalk(r, x, y)) continue
+      let to = walkRows.get(r)
+      if (to === undefined) {
+        const on = world.levels(r.at[0], -r.at[1], 6).find((q) => world.road(q.who)?.id === r.road), road = on && world.road(on.who)
+        if (!road) continue // not here yet
+        walkRows.set(r, to = { row: rowsOf(on.who, road, r), s0: Math.max(0, r.s[0]), s1: Math.min(road.len, r.s[1]) })
+      }
+      if (!to) continue
+      let best: Row | null = null, near = Infinity
+      for (let s = to.s0; s <= to.s1; s += 1) { const q = to.row(s), d = Math.abs((x - q.x) * q.rz - (-y - q.z) * q.rx); if (d < near && Math.hypot(x - q.x, -y - q.z) < 30) { near = d; best = q } }
+      if (!best || near > 1.5) return null // past its end
+      const right = (x - best.x) * best.rx + (-y - best.z) * best.rz > (best.pl + best.pr) / 2, w = right ? best.wr : best.wl
+      if (!w) return null
+      const u = right ? best.pr + 0.3 + w / 2 : best.pl - 0.3 - w / 2
+      return [best.x + best.rx * u, -(best.z + best.rz * u)]
+    }
+    return null
+  }
   /** does a line pass over such a deck? Then it needs a point every few metres */
   const touches = (pts: readonly (readonly number[])[]): boolean => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const p of pts) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]) } return rows.some(({ box }) => x0 < box[2] && x1 > box[0] && y0 < box[3] && y1 > box[1]) }
 
@@ -516,7 +539,7 @@ export function createBridges(world: BridgeWorld, records: BridgeRecord[] | null
     recordsOf: (road: string): readonly BridgeRecord[] => byRoad.get(road) ?? [],
     /** for probes: the cut across a road at `s` */
     rowOf: (who: number, s: number): Row | null => { const road = world.road(who); return road && rowsOf(who, road, byRoad.get(road.id)?.find((r) => s >= r.s[0] && s <= r.s[1]) ?? null)(s) },
-    stretchesOf, buildRoad, buildRoadSteps, buildLoose, forgetRoad, deckAt: (x: number, y: number, ux?: number, uy?: number) => deckAt(x, y, ux, uy) ?? walkAt(x, y, ux, uy), touches, ownWalk,
+    stretchesOf, buildRoad, buildRoadSteps, buildLoose, forgetRoad, deckAt: (x: number, y: number, ux?: number, uy?: number) => deckAt(x, y, ux, uy) ?? walkAt(x, y, ux, uy), touches, ownWalk, onWalk,
     /** once a frame: what is near enough to be seen, and to be seen closely */
     follow(x: number, z: number): void {
       wakeOne()

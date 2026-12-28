@@ -245,3 +245,60 @@ def test_a_cut_with_a_street_over_it_stays_a_cut():
     a, b = solve(lines, star(lines), [])
     assert mid(a) < 13 - ROOM_M["road"] and abs(mid(b) - 13) < 0.5
 
+
+def test_a_street_over_tracks_in_a_cutting_nobody_measured_stays_on_the_ground():
+    """the map has them cross and no word of a bridge; the earth beside them says two metres down, which is no train's room"""
+    street, tracks = road("a", 0.0, 10.0, 10.0), road("w", 1.5, 8.0, 8.0, kind="rail", fixed=True)
+    c = star([street, tracks])
+    a, _ = solve([street, tracks], c, [])
+    assert c[0].over == 0 and c[0].so == "cut" and np.abs(a - 10).max() < 0.05
+    # with a bridge there it is known who gives way
+    street.spans = [(270.0, 330.0, BRIDGE)]
+    c = star([street, tracks])
+    a, _ = solve([street, tracks], c, [])
+    assert c[0].so != "cut" and mid(a) >= 8 + ROOM_M["rail"] - 0.01
+
+
+def test_a_tunnel_that_runs_into_a_street_comes_up_to_it():
+    """200 m under the ground, and at its end a street on the ground, which has to stay there"""
+    s = np.arange(21) * 10.0
+    tube = Line("a", np.column_stack([s, 0 * s]), np.full(21, 10.0), np.full(21, 10.0), spans=[(0.0, 200.0, {"tunnel": True, "layer": -1})], grade=0.16)
+    street = road("b", 1.5, 10.0, 10.0, at=(200.0, 0.0))
+    a, b = solve([tube, street], [], [(0, 200.0, 1, 300.0)])
+    assert np.abs(b - 10).max() < 0.3 and a[:12].max() < 10 - COVER_M + 0.5
+    assert grades(a).max() <= 0.17
+
+
+def test_a_junction_is_where_it_is_and_not_where_the_longer_curve_had_it():
+    from piedmont_bake.bridgedoc import _roads
+    from piedmont_bake.levelfit import joint_at
+
+    line = [[0.0, 0.0, 0.0], [100.0, 0.0, 0.0], [200.0, 0.0, 0.0], [200.0, 30.0, 0.0], [100.0, 1.0, 0.0]]
+    r = _roads({"spine": {"coords": [[0, 0, 0], [1, 0, 0]]}, "branches": [{"id": "r1", "coords": line}]}, None)[1]
+    assert joint_at(r, {"x": 60, "y": 0.2, "s": 66.0}) == pytest.approx(60, abs=0.1)
+    assert joint_at(r, {"x": 60, "y": 0.2}) == pytest.approx(60, abs=0.1)
+    # it comes by the same spot again on its way back
+    assert joint_at(r, {"x": 100, "y": 0.4, "s": float(r.cum[-1]) + 3}) == pytest.approx(float(r.cum[-1]), abs=1)
+
+
+
+def test_a_streetcar_in_the_street_is_not_something_under_its_bridge():
+    """H Street: the street has the tags of its bridge, the track in it has none"""
+    street = road("a", 0.0, 12.6, 12.6, [(-100, 100, {"bridge": True, "layer": 1})])
+    track = road("t", 0.02, 12.65, 12.65, kind="rail", fixed=True)
+    c = [Crossing(0, 300.0, 1, 300.0, 0.02)]
+    z = solve([street, track], c, [])
+    assert c[0].over is None and np.abs(z[0] - 12.6).max() < 0.1
+    # a railway across it, at the same height for the survey, is still under the bridge
+    c = [Crossing(0, 300.0, 1, 300.0, 0.95)]
+    assert mid(solve([street, road("t", 1.4, 12.65, 12.65, kind="rail", fixed=True)], c, [])[0]) > 18
+    # unless the survey saw the street itself there from above: then the track curves across it
+    street = road("a", 0.0, 12.6, 12.6, [(-100, 100, {"bridge": True, "layer": 1})], seen=np.ones(61, bool))
+    c = [Crossing(0, 300.0, 1, 300.0, 0.77)]
+    assert np.abs(solve([street, road("t", 0.9, 12.65, 12.65, kind="rail", fixed=True)], c, [])[0] - 12.6).max() < 0.1
+
+
+def test_a_road_the_map_has_under_the_ground_does_not_lie_on_the_roof_over_it():
+    """the ramp under a plaza: layer -1, no tunnel said, and the survey has the plaza"""
+    ramp = road("r", 0.0, lambda s: 15.6 if -100 < s < 100 else 6.0, 6.0, [(-110, 110, {"layer": -1})])
+    assert np.abs(solve([ramp], [], [])[0] - 6.0).max() < 0.3
