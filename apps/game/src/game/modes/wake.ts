@@ -4,6 +4,7 @@
 // water. It widens with age, and the shader tears it into foam: churned water down the middle that goes in seconds,
 // and the arms along the edges that last. The spray is quads that face the eye, some hundreds at most, thrown
 // up where the hull meets the water. Both are lit by the scene like anything white, so they are dark at night.
+import { hash2 } from '../../visuals/hashes'
 import * as THREE from 'three'
 import type { ModeState } from './motion'
 import type { BoatSpec } from './registry'
@@ -16,7 +17,7 @@ const G = 9.81
 interface Mark { x: number; y: number; z: number; rx: number; rz: number; half: number; far: number; power: number; t: number }
 
 const NOISE = /* glsl */ `
-float wkHash(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
+${hash2('wkHash')}
 float wkNoise(vec2 p) { vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
   return mix(mix(wkHash(i), wkHash(i + vec2(1.0, 0.0)), u.x), mix(wkHash(i + vec2(0.0, 1.0)), wkHash(i + vec2(1.0, 1.0)), u.x), u.y); }
 `

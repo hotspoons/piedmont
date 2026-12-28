@@ -20,6 +20,7 @@
 // position would do the same today (the site group sits at the origin), but a floating origin
 // would slide the pools along the road; the facade atlas has the same rule (facadesrt.ts).
 
+import { hash2 } from './hashes'
 import { markGloss } from './gloss'
 
 /** shared by every road material: one write moves the whole world's water */
@@ -41,7 +42,7 @@ export const PUDDLE_MASK_GLSL = /* glsl */ `
 uniform float uPuddle;
 uniform float uPuddleWet;
 uniform float uPuddleScale;
-float pudHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+${hash2('pudHash')}
 float pudNoise(vec2 p) {
   vec2 i = floor(p);
   vec2 f = fract(p);

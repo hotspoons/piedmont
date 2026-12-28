@@ -23,6 +23,7 @@
 //
 // KNOWN GAP: within 0.6 m of any pavement the road-band strip sits at road height, so water under a
 // bridge we are on is hidden by the strip deck until the strip learns to open over decks (main's).
+import { hash2 } from '../visuals/hashes'
 import { breeze } from '../visuals/breeze'
 import { noSnow } from '../visuals/settled'
 import * as THREE from 'three'
@@ -67,7 +68,7 @@ export interface WaterArea { id: string; kind: string; name: string | null; area
 export interface WaterLayer { lines: WaterLine[]; areas: WaterArea[]; summary?: Record<string, unknown> }
 
 const GLSL_NOISE = /* glsl */ `
-  float wh21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  ${hash2('wh21')}
   float wnoise(vec2 p) {
     vec2 i = floor(p), f = fract(p);
     vec2 u = f * f * (3.0 - 2.0 * f);

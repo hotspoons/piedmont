@@ -22,6 +22,7 @@
 // furnished to do so, subject to the following condition: the above copyright
 // notice and this permission notice shall be included in all copies or
 // substantial portions of the Software.
+import { hash2 } from '../visuals/hashes'
 import * as THREE from 'three'
 
 /** attribute carrying (water depth in m, flow direction x, flow direction z), world frame; as long as its waves are big (`waveSize`) */
@@ -159,7 +160,7 @@ uniform float uWaveFade;
 varying vec3 vWaterPos;
 varying vec3 vWater;
 
-float wshHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+${hash2('wshHash')}
 // The waves' own noise. A boat rides these waves (waveHeight below), so the page has to come to the same numbers:
 // whole-number arithmetic, which every GPU and JavaScript do alike, where fract(sin()) is each card's own.
 float wavHash(vec2 p) {
