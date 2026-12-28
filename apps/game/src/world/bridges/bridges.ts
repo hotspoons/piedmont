@@ -24,6 +24,8 @@ export interface BridgeRecord {
   high?: number
   tags?: BridgeTags
   walk?: { left?: number; right?: number }
+  /** the lines of those walks, x east and y north; older maps do not say */
+  walk_at?: [number, number][][]
   lift?: [number, number][]
   under?: UnderRecord[]
   at: [number, number]
@@ -449,9 +451,14 @@ export function createBridges(world: BridgeWorld, records: BridgeRecord[] | null
   }
   /** the walk of a road's bridge at a point: a little under it, for the bridge has its own */
   const walked = (records ?? []).filter((r) => r.walk && r.road)
+  /** a walk on the ground may run right under the deck: only the bridge's own one goes up */
+  const itsWalk = (r: BridgeRecord, x: number, y: number) => !r.walk_at || r.walk_at.some((l) => l.some((b, i) => {
+    const a = l[Math.max(0, i - 1)], dx = b[0] - a[0], dy = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1)))
+    return Math.hypot(a[0] + dx * t - x, a[1] + dy * t - y) < 3
+  }))
   function walkAt(x: number, y: number, ux?: number, uy?: number): number | null {
     for (const r of walked) {
-      if (Math.hypot(x - r.at[0], y - r.at[1]) > (r.length ?? r.s[1] - r.s[0]) / 2 + 12) continue
+      if (Math.hypot(x - r.at[0], y - r.at[1]) > (r.length ?? r.s[1] - r.s[0]) / 2 + 12 || !itsWalk(r, x, y)) continue
       for (const q of world.levels(x, -y, 6)) if (world.road(q.who)?.id === r.road && along(q.dx, -q.dz, ux, uy) && q.y - world.earth(x, -y) > 2.5) return q.y - 0.4
     }
     return null

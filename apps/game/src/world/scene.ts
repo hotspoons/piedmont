@@ -53,7 +53,7 @@ import { FLOOR_EDGE_M, MOUTH_CUT_PARS, mouthUniform, type TubeRoad } from './tun
 import { createTunnels, type Tunnels } from './tunnelview'
 import { DryRoads } from './dryroads'
 import { bridgeView } from './bridges/bridgeview'
-import { bridgeSpans, doubts, isUp, onRoad, STEP_UP_M, surfaceUnder, UpField, type UpStation } from './levels'
+import { bridgeSpans, doubts, isUp, onRoad, SAME_ROAD_M, STEP_UP_M, surfaceUnder, UpField, type UpStation } from './levels'
 import { createBridges, liftAt, loadBridges, type BridgeItem, type Bridges, type Level } from './bridges/bridges'
 import { Budget, sliceWatch, paced } from './budget'
 import { CELL_M, ROUND, StationGrid } from './stationgrid'
@@ -2432,7 +2432,8 @@ if (uLodOn > 0.5) {
   let firstBranch = 0
   let roadInfoWorld: (x: number, z: number, exclude?: number) => { d: number; who: number; gx?: number; gz?: number } = () => ({ d: Infinity, who: -1 })
   /** the road surface under a point near a carriageway: the spline's height, which the asphalt is built from */
-  let roadHeightWorld: (x: number, z: number) => number | null = () => null
+  /** the drawn road at a point; with a height, the road that lies about there and not one over or under it */
+  let paintedRoad: (x: number, z: number, level?: number) => { d: number; y: number } | null = () => null
   let treesNearWorld: (x: number, z: number, r: number) => [number, number, number][] = () => []
   let currentSeason: Season = initialSeason
   /** the day of the year everything that grows is dressed for */
@@ -2903,7 +2904,7 @@ if (uLodOn > 0.5) {
           const d = (inBand(p, along) ? lat : Math.hypot(ux, uz)) - p.half
           if (d > T.OVERPASS_COVER_M) continue
           const had = byWho.get(p.who)
-          if (!had || d < had.d) byWho.set(p.who, { who: p.who, y: p.y, d })
+          if (!had || d < had.d) byWho.set(p.who, { who: p.who, y: roadHeightAt(p, along), d })
         }
       }
       return [...byWho.values()].sort((a, b) => a.y - b.y)
@@ -4260,7 +4261,12 @@ if (uLodOn > 0.5) {
     // keeps concrete off the carriageway has to ask about carriageways only
     firstBranch = branchWho0
     roadInfoWorld = (x, z, exclude) => edgeDistance(x, z, exclude, true)
-    roadHeightWorld = (x, z) => { const e = edgeDistance(x, z); return e.d <= T.STOPBAR_MAX_FROM_ROAD ? e.y : null }
+    paintedRoad = (x, z, level) => {
+      const e = edgeDistance(x, z), off = (y: number) => (level === undefined ? 0 : Math.abs(y - level))
+      if (off(e.y) < SAME_ROAD_M) return e.d <= T.STOPBAR_MAX_FROM_ROAD ? e : null
+      const q = edgeLevelsAt(x, z).filter((o) => off(o.y) < SAME_ROAD_M).sort((a, b) => a.d - b.d)[0]
+      return q && q.d <= T.STOPBAR_MAX_FROM_ROAD ? q : null
+    }
     status('planting…')
     const treeAdj = { ...NEUTRAL_ADJ }
     // 2 m from the tiles where they are resident, the 8 m overview beyond
@@ -5317,10 +5323,11 @@ if (uLodOn > 0.5) {
   // Poles, signs, lots, walks and the junction paint. The streamed path does the kilometre
   // around the start now; each other kilometre is a unit the pump runs when the car reaches it,
   // parented under the same layer groups so a toggle still hides the late ones.
-  const roadSurfaceAt = (x: number, z: number): number | null => {
-    const y = roadHeightWorld(x, z)
-    return y === null ? null : y + 0.02
+  const roadSurfaceAt = (x: number, z: number, level?: number): number | null => {
+    const e = paintedRoad(x, z, level)
+    return e ? e.y + 0.02 : null
   }
+  const paintedEdge = (x: number, z: number, level?: number) => (level === undefined ? edgeDistanceWorld(x, z) : paintedRoad(x, z, level)?.d ?? Infinity)
   status('junction facts…')
   const facts = await loadJunctionFacts(manifest.slug, `${DATA_BASE}/sites`)
   mark('street furniture…')
@@ -5356,7 +5363,7 @@ if (uLodOn > 0.5) {
   // instead of every branch vertex on the site. The old scan was ~2e10 ops on dc-metro and showed
   // up as 244 s of "street: crosswalks" at load — and again for every far cell the pump reached.
   const SEG_M = 250
-  type Seg = { ax: number; ay: number; dx: number; dy: number; l2: number }
+  type Seg = { ax: number; ay: number; az: number; dx: number; dy: number; dz: number; l2: number }
   const segGrid = new Map<number, Seg[]>()
   const indexedBranchSegs = new Set<string>()
   const addBranchSegments = (b: NonNullable<Manifest['branches']>[number]) => {
@@ -5375,7 +5382,7 @@ if (uLodOn > 0.5) {
       const gy0 = Math.floor(Math.min(ay, by) / SEG_M), gy1 = Math.floor(Math.max(ay, by) / SEG_M)
       for (let gx = gx0; gx <= gx1; gx++) for (let gy = gy0; gy <= gy1; gy++) {
         const kk = gx * 100000 + gy
-        const seg: Seg = { ax, ay, dx, dy, l2 }
+        const seg: Seg = { ax, ay, az: c[k - 1][2] ?? 0, dx, dy, dz: (c[k][2] ?? 0) - (c[k - 1][2] ?? 0), l2 }
         const arr = segGrid.get(kk)
         if (arr) arr.push(seg)
         else segGrid.set(kk, [seg])
@@ -5387,19 +5394,19 @@ if (uLodOn > 0.5) {
   indexBranchSegment = addBranchSegments
   if (branchTiled) { for (const b of branchRaw) addBranchSegments(b.br) }
   else { for (const b of manifest.branches ?? []) addBranchSegments(b) }
-  const nearestBranchDir = (x: number, y: number): THREE.Vector3 | null => {
+  const nearestBranchDir = (x: number, y: number): { dir: THREE.Vector3; level: number } | null => {
     const gx = Math.floor(x / SEG_M), gy = Math.floor(y / SEG_M)
-    let best = Infinity, dir: THREE.Vector3 | null = null
+    let best = Infinity, near: { dir: THREE.Vector3; level: number } | null = null
     for (let ix = gx - 1; ix <= gx + 1; ix++) for (let iy = gy - 1; iy <= gy + 1; iy++) {
       const arr = segGrid.get(ix * 100000 + iy)
       if (!arr) continue
       for (const s of arr) {
         const t = Math.max(0, Math.min(1, ((x - s.ax) * s.dx + (y - s.ay) * s.dy) / s.l2))
         const d = Math.hypot(s.ax + t * s.dx - x, s.ay + t * s.dy - y)
-        if (d < best) { best = d; dir = new THREE.Vector3(s.dx, 0, -s.dy).normalize() }
+        if (d < best) { best = d; near = { dir: new THREE.Vector3(s.dx, 0, -s.dy).normalize(), level: s.az + t * s.dz } }
       }
     }
-    return best <= 15 ? dir : null
+    return best <= 15 ? near : null
   }
   const wetExtra: THREE.Object3D[] = []
   let streetRoot: {
@@ -5479,12 +5486,12 @@ if (uLodOn > 0.5) {
     for (const p of [...(m.signals?.signs ?? []), ...(m.signals?.masts ?? []), ...(m.power?.supports ?? []), ...(m.street ?? []).filter((q) => q.kind === 'hydrant')]) strayAgain(strays.addPole(p.x, p.y))
     const barriersG = await wrap('street: barriers', () => buildBarriers(m, beneath, (x, z, y) => { const e = edgeInfoOut(x, z, undefined, true, !!bridges?.known); return e.d < -0.4 && Math.abs(e.y - y) < 2 }, (x, z, dx, dz) => !!bridges?.known && alongDeck(x, z, dx, dz)))
     const legs = new Legs(manifest, (x, z, ex) => edgeInfoOut(x, z, ex, true))
-    const crosswalksG = await wrap('street: crosswalks', () => buildCrosswalks(m, roadSurfaceAt, edgeDistanceWorld, ((onWalk) => (x: number, z: number) => onWalk(x, z) || zoneAtOut(x, z) === 'paved')(sidewalkCover(m, 1.0)), xnodes, nearestBranchDir, yieldFn, legs, facts.lanes))
+    const crosswalksG = await wrap('street: crosswalks', () => buildCrosswalks(m, roadSurfaceAt, paintedEdge, ((onWalk) => (x: number, z: number) => onWalk(x, z) || zoneAtOut(x, z) === 'paved')(sidewalkCover(m, 1.0)), xnodes, nearestBranchDir, yieldFn, legs, facts.lanes))
     const walkGround = (x: number, z: number, dx?: number, dz?: number) => bridges?.deckAt(x, -z, dx, dz === undefined ? undefined : -dz) ?? beneath(x, z)
     const sidewalksG = await wrap('street: sidewalks', () => buildSidewalks(m, walkGround, kerbDistance, kerbInfo, yieldFn, (x, z) => zoneAtOut(x, z) === 'paved', { roadAt: roadSurfaceAt, painted: crosswalksG.covers, paint: roadPaint(), overDeck: bridges?.touches }))
     await wrap('street: tree pits', () => paced(buildTreePitsSteps(m, sidewalksG.group, groundAtWorld, roadInfoWorld, (x, z) => zoneAtOut(x, z) === 'paved'), yieldFn))
     const signalsG = await wrap('street: signals', () => buildSignals(m, furnitureG.placed))
-    const stopbarsG = await wrap('street: stopbars', () => paced(buildStopBarsSteps(m, roadSurfaceAt, edgeDistanceWorld, facts.lanes, legs), yieldFn))
+    const stopbarsG = await wrap('street: stopbars', () => paced(buildStopBarsSteps(m, roadSurfaceAt, paintedEdge, facts.lanes, legs), yieldFn))
     const arrowsG = await wrap('street: arrows', () => buildLaneArrows(m, roadSurfaceAt, facts.lanes, legs))
     stopbarsG.group.add(crosswalksG.group)
     stopbarsG.group.add(arrowsG.group)

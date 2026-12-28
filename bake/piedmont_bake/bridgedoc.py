@@ -442,6 +442,8 @@ def of_map(site_dir: Path, web: Path | None = None) -> dict:
         if walk:
             _, q, side = walk
             q.setdefault("walk", {})[side] = max(q.get("walk", {}).get(side, 0), round(min(4.0, max(1.5, _num(w["t"].get("width"), 1.8))), 1))
+            # where it is: a walk on the ground may run right under the deck, and it must not be taken for this one
+            q.setdefault("walk_at", []).append([[round(float(x), 1), round(float(y), 1)] for x, y in np.asarray(w["c"])[:, :2]])
         else:
             alone.append(w)
     solved = json.loads((web / "levels.json").read_text()).get("rails", {}) if (web / "levels.json").exists() else {}

@@ -196,3 +196,13 @@ describe('two decks side by side', () => {
   })
 })
 
+
+describe('the walk of a bridge', () => {
+  it('is up only where the bridge has it, and not on the ground under the deck', () => {
+    const rec = { id: 'r@0', on: 'road', road: 'r', s: [0, 200], at: [100, 0], length: 200, walk: { right: 2 }, walk_at: [[[0, -7], [60, -7]]] } as unknown as BridgeRecord
+    const b = createBridges({ road: () => ({ id: 'r' }), earth: () => 0, levels: () => [{ who: 1, y: 9, dx: 1, dz: 0 }], lies: () => null, outranks: () => false, bank: () => null, areas: () => [], items: () => [] } as never, [rec])
+    expect(b.deckAt(40, -7, 1, 0)).toBeCloseTo(8.6)
+    expect(b.deckAt(140, -7, 1, 0)).toBeNull()
+    expect(b.deckAt(40, 6, 1, 0)).toBeNull()
+  })
+})

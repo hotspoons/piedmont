@@ -19,3 +19,21 @@ describe('an approach read off the road itself', () => {
     expect(legs.leg({ road: 'nowhere', s: 1, sgn: 1 }, 1)).toBeNull()
   })
 })
+
+describe('paint where one road passes over another', () => {
+  // a street along +x at 0 m, and over it a deck along the same line at 7 m, twice as wide
+  const roads = [{ y: 0, half: 5 }, { y: 7, half: 10 }]
+  const on = (z: number, level?: number) => (level === undefined ? roads[1] : roads.find((q) => Math.abs(q.y - level) < 2.5 && Math.abs(z) < q.half + 12))
+  const roadAt = (_x: number, z: number, level?: number) => on(z, level)?.y ?? null
+  const edge = (_x: number, z: number, level?: number) => { const q = on(z, level); return q ? Math.abs(z) - q.half : Infinity }
+  it('a ladder lies on the road it crosses, and no wider', async () => {
+    const { buildCrosswalks } = await import('../src/world/intersections')
+    const { Mesh, Vector3 } = await import('three')
+    const got = await buildCrosswalks({} as never, roadAt, edge, () => true, [{ x: 50, y: 0, marked: true }], () => ({ dir: new Vector3(1, 0, 0), level: 0.3 }))
+    const p = (got.group.children[0] as InstanceType<typeof Mesh>).geometry.getAttribute('position')
+    const ys = Array.from({ length: p.count }, (_, i) => p.getY(i)), zs = Array.from({ length: p.count }, (_, i) => p.getZ(i))
+    expect(p.count).toBeGreaterThan(16)
+    expect(Math.max(...ys)).toBeLessThan(0.2)
+    expect(Math.max(...zs.map(Math.abs))).toBeLessThanOrEqual(5)
+  })
+})

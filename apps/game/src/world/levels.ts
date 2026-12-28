@@ -110,6 +110,9 @@ export function surfaceUnder(ground: number | null, decks: readonly number[], fr
   return best
 }
 
+/** closer in height than this it is the same road, and not one that passes over or under it */
+export const SAME_ROAD_M = 2.5
+
 /** The same for what is on a road of its own, whose height there is `own`: its road's deck, or its ground, and never another road's. */
 export function onRoad(own: number, ask: (from: number) => number | null): number {
   const y = ask(own)
