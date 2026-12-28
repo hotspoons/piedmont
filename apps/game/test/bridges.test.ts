@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { buildBridge, cutsOf } from '../src/world/bridges/bridgemesh'
 import { HEADROOM, pierPoint, planBridge, type Deck, type Row, type Site } from '../src/world/bridges/bridgeplan'
-import { createBridges, liftAt, sayOf, type BridgeRecord } from '../src/world/bridges/bridges'
+import { createBridges, liftAt, sayOf, type BridgeRecord, seam } from '../src/world/bridges/bridges'
 import { depthsOf, designBridge, type BridgeFacts, type BridgeSay } from '../src/world/bridges/bridgetype'
 import type { Shape } from '../src/world/bridges/shape'
 
@@ -163,3 +163,36 @@ describe('the bridges of a world', () => {
     expect(b.list()[0].design.type).toBe('arch')
   })
 })
+
+describe('two decks side by side', () => {
+  it('meet in the middle, with no wall between two that run the same way', () => {
+    const a = seam(1, 10, 10, false, true), b = seam(1, 10, 10, false, false)
+    expect([a.open, b.open]).toEqual([true, true])
+    expect(a.edge + b.edge).toBeGreaterThanOrEqual(1)
+  })
+  it('share one wall between two ways of traffic, and the higher one builds it where they step', () => {
+    expect([seam(1.4, 10, 10, true, true).open, seam(1.4, 10, 10, true, false).open]).toEqual([false, true])
+    expect([seam(1.4, 10, 11, false, true).open, seam(1.4, 11, 10, false, false).open]).toEqual([true, false])
+  })
+  // two roads along x with a metre between their pavings, 8 m up, over one that crosses under them
+  const twin = (gap: number, oneway: boolean) => {
+    const z = [0, 10 + gap]
+    const road = (who: number) => ({ id: `r${who}`, len: 60, step: 6, highway: 'motorway', oneway, at: (s: number) => ({ pos: { x: s, y: 8, z: z[who] }, dir: { x: 1, y: 0, z: 0 } }), half: () => 5, off: () => 0, up: () => true, known: [[5, 55]] as [number, number][] })
+    const b = createBridges({ road: (w) => (w < 2 ? road(w) : null), earth: () => 0, lies: () => null, outranks: (p, q) => p < q, bank: () => null, areas: () => [], items: () => [],
+      levels: (x, y, r, below = Infinity) => z.map((c, who) => ({ who, y: 8, d: Math.max(0, Math.abs(y - c) - 5), half: 5, dx: 1, dz: 0 })).filter((q) => q.d <= r && q.y < below) }, null)
+    b.follow(30, 0)
+    b.buildRoad(0)
+    b.buildRoad(1)
+    // the walls a car can hit, by how far across they stand: what stands higher than half a metre over the road
+    const at = new Set<number>()
+    for (const q of b.solidsNear(30, 0, 80)) for (let i = 0; i < q.positions.length; i += 3) if (q.positions[i + 2] > 8.5) at.add(Math.round(-q.positions[i + 1]))
+    return [...at].sort((p, q) => p - q)
+  }
+  it('have parapets on their outer edges only', () => {
+    expect(twin(1, true).every((v) => v < -4 || v > 15)).toBe(true)
+    expect(twin(1, true).length).toBeGreaterThan(1)
+    expect(twin(1, false).some((v) => v >= 5 && v <= 6)).toBe(true)
+    expect(twin(6, true).some((v) => v >= 5 && v <= 11)).toBe(true)
+  })
+})
+
