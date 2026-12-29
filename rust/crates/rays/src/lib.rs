@@ -187,7 +187,7 @@ impl Tracer for Rays {
     fn say(&self) -> String {
         let [taken, used] = self.world.arena.weight().map(|b| b / 1_000_000);
         let lost = if self.world.lost > 0 { format!("; {} parts found no room and are not there", self.world.lost) } else { String::new() };
-        format!("rays: {}, {used} MB of corners in {taken}, {} samples in each dot{lost}", self.about(), self.gathered)
+        format!("rays: {}, {} of 511 photographs, {used} MB of corners in {taken}, {} samples in each dot{lost}", self.about(), self.world.photos.iter().flatten().count(), self.gathered)
     }
 }
 /// Runs what asks things of the card, and gives what that had against it.
