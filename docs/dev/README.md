@@ -18,6 +18,7 @@ physics, traffic, the bake and the services. Set-up, the dev servers and the tes
 | [rendering.md](rendering.md) | the renderer and reversed depth, the look pipeline (season, weather, style), materials, Detail and the tuning panel, shader traps |
 | [flora.md](flora.md) | canopy height, LANDFIRE and FIA species, ground cover; near trees, impostors, grass |
 | [roads.md](roads.md) | the road network from OSM, junction control and signals, lanes, furniture, sign conventions |
+| [world-format.md](world-format.md) | a design, not built: one world of any size in small files, its index in blocks, roads cut at the tiles, and how tiles that touch fit |
 | [roadgraph.md](roadgraph.md) | the file with every road of a map as one graph, for finding a way: its format, for the web game and the Rust engine |
 | [joining-maps.md](joining-maps.md) | notes: what it would take to run two maps that touch as one world |
 | [physics.md](physics.md) | Rapier in the shared engine, the five handling profiles, how the game binds it to a world |

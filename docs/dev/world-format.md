@@ -1,0 +1,147 @@
+# The world's files: one world, read in pieces
+
+Status: **design, not built.** Format name `piedmont-world-1`. Today's maps are `manifest.json` maps; section 9 says how both are read.
+
+**The rule everything here follows:** no file, and nothing in memory, may grow with the size of the world. What a player loads depends on what is near them. A test holds the engine to it (`rust/crates/engine/tests/no_whole_world.rs`).
+
+## 1. One grid
+
+- The world is cut by the lon/lat tree the ground already has ([frames.md](frames.md)): level z has 2^(z+1) columns and 2^z rows. The finest level is **z14**, about 0.95 x 1.22 km at latitude 39.
+- Roads, buildings, bridges and all else use the same tiles. The 1 km grid that each map had of its own goes.
+- There are no maps any more, only tiles that have been baked and tiles that have not. "Crofton" is a name for a place to start at.
+
+## 2. Positions, heights and frames
+
+**In the files, a position is a whole number on one lattice for the world.** A tile's side is 2^20 steps, about 1.2 mm. A file gives `u` (east) and `v` (south) from its own tile's north-west corner. They may be below 0 or above 2^20 where a thing reaches past the edge.
+
+- So a point on an edge is the same number for both neighbours, to the last bit. In metres about two different middles it would not be.
+- **Heights are metres over sea level, as the survey gives them**, in whole centimetres. They belong to no frame, so neighbours agree on them too.
+
+**In memory, each tile is metres in its own frame:** east, up and south about the tile's middle, with its own "up". `TileFrame::to_enu(u, v, h)` with an anchor at the tile's middle does this already. All 32-bit numbers in it stay small.
+
+**The engine has one origin near the player,** also an anchor. It places a tile by one matrix from the tile's frame to the origin's, worked out in 64 bits. **That matrix is a shift and a turn:** two frames lean against each other by 0.009 degrees per km, and leaving the turn out is wrong by 141 m over 60 km (measured, frames.md). The origin moves when the player is 4 km from it, and everything with a position moves in the same step.
+
+## 3. The index: root, middle, leaf
+
+A block describes one tile's five levels below it.
+
+| block | for each | describes | in the contiguous USA (estimated) |
+|---|---|---|---|
+| root, `world.json` | the world | z0 to z4 | 1 |
+| middle | z4 tile | z5 to z9 | some tens |
+| leaf | z9 tile, about 30 x 39 km | z10 to z14, at most 1,364 tiles | about 8,000 |
+
+- **A block says for each tile:** which files it has (kind, hash, bytes), its lowest height and height step, and flags. That is about 80 bytes a tile, so at most about 110 kB for a full block. A player needs the root, 1 to 4 middle blocks and 1 to 4 leaves: **at most nine files and 1 MB**, usually far less.
+- **Form:** `world.json` is JSON. Blocks are named tables like `roadgraph.bin` ([roadgraph.md](roadgraph.md)); a reader skips tables it does not know.
+- **Three answers, never two.** Asked for a tile, the index says *there is one*, *there is none* or *not known yet*. The third, while a block is on its way, must never be taken for the second: today a missing tile means the edge of the world, and the player would fall through ground that is only unread.
+
+## 4. Files named by what is in them
+
+- Every file but the root is `by/<2>/<24>.<ext>`: the first 24 hex digits of its SHA-256, in folders by the first two. This is the naming that `piedmont-files-1` maps have now, without the list of all files: **the blocks are the list.**
+- **The reader checks the hash of what arrives,** before it is used or kept.
+- **Only `world.json` is asked for afresh** (by its ETag). All else never changes and is kept for good.
+- **A re-baked tile changes** its own files, one leaf, one middle block and the root. Everything else in every cache stays good.
+- **The cache is one `by/` folder for all addresses.** It keeps the last root with its tag, for play without a network. Blocks count as used whenever a tile under them is, so they are not tidied away before their tiles.
+- **Publishing:** first the files, then leaves, middle blocks, and the root last. Who has the old root goes on seeing the whole old world. Only one publisher may replace the root at a time (compare the ETag). Files that no root of the last 30 days names may be swept.
+- **Servers:** plain files. A static server and R2 both do. Headers: `by/` immutable, `world.json` no-cache. No ranges are needed. If the number of files becomes a burden, a file's row can name a place in an archive instead; that is a new `needs` (section 8).
+
+## 5. What a tile has
+
+| kind | level | what |
+|---|---|---|
+| `ground` | z0 to z14 | heights, cover, graded roads: the `.pack` of today |
+| `photo` | z0 to z14 | the photograph |
+| `land` | z14 | roads, paths, walks, junctions with their paint, buildings, bridges, water, signs, places, shop logos by hash |
+| `map` | z0 to z12 | the big map's coarse drawing, at most 200 kB a tile: the coarser, the fewer kinds of thing |
+| `graph` | z12 | roads to find a way over (section 7) |
+| `over` | z10, z7, z4 | ready times between a cell's edge points, for long ways |
+| `names` | z9, z4 | place search: streets and shops of a region, towns of a large one |
+
+**Lines** (roads, walks, water, rail, power) are **cut exactly at the tile's edge.** Both neighbours have the edge point. There is no margin: whoever builds a tile already waits for what lies within 200 m, and joins the pieces by id.
+
+**Areas** (woods, ponds, lots) are cut as well. A side made by the cut is marked, so that no shore or fence is drawn there.
+
+**Things** (a building, a sign, a junction) are written whole into each tile they touch, with an id. The tile their middle is in builds them. On the line, east and south win.
+
+**Bridges** are written whole, facts and all, into each tile they touch: piers, girders and lifts are worked out from the full length. Their road's line is cut like any other. The id is the smallest OSM way id among the ways that touch and are all bridge.
+
+## 6. Roads
+
+**The unit is a stretch: a part of one OSM way between two nodes of the graph.** Not the joined chain of today: a chain has no greatest length, and its id changes when a bake sees one more way.
+
+- **Id:** (way, first node, last node), in OSM numbers. If a way passes both nodes twice in that order, a count is added.
+- **A piece in a tile has:** the stretch's id, `s` at its start, the stretch's `s` at both ends, and the facts of its way (name, number, class, lanes, one-way, speed).
+- **`s` is metres from the start of the OSM way.** Everything measured along a road uses it: profile, junctions, dead ends, bridges, what passes over and under. Dashes run on over nodes and tile edges. They may break where one OSM way ends and the next begins.
+- **What is judged over a road's whole length is baked, not worked out by the reader.** Today the engine finds out for itself whether nine tenths of a road have a pavement, which gives it kerbs, and which roads bend to meet (`meet.rs`). With a piece in hand it would answer differently in each tile. A piece also says how far its end is from the next junction, for arrows.
+- **"Runs on into"** is written at each node, by a rule that looks only at the ways at that node (name, number, class, angle). The reader joins what it has loaded.
+- **The drawn curve** at a way's end is smoothed with the next way, so a block reads that one too.
+
+## 7. The road graph
+
+- **A `graph` tile is z12,** about 4 x 5 km. From today's files (550 bytes per km of road) that is about 50 kB in a suburb and 100 kB in a city.
+- **A node** has its OSM number, position and height, and lies in one tile. Every node has a number, including dead ends and ends of short links: the fetch has to keep each way's node list, which it now drops.
+- **An edge is a stretch,** written whole into each graph tile it touches, with the tile of its far node.
+- **There are no made-up nodes.** At the edge of the baked world an edge's far node is in no tile. That means "the road goes on, and is not baked". When the neighbour is baked, the node is there.
+- **Barred turns** are (from stretch, node, to stretch), or over a way between: (from stretch, stretches, to stretch). They are in every graph tile they touch. Stretches and not ways, for a way that goes on past the node would not say from which side. The edge numbers of `turn_from`, `turn_to` and `turn_run` in today's `roadgraph.bin` hold within that one file only and are not carried over.
+- **`main` and `piece`,** which say whether a street can be reached, are worked out per z10 cell with its neighbours round it, no longer for a whole map.
+- **Races by rule** read the tiles within their 9 km.
+- **Long ways:** `over` files have the times between the points where main roads leave a cell. A search opens `graph` tiles only near its two ends, and the line between is filled in as one drives. The three levels are reserved now and built later. Until then a goal has to be within 30 km.
+
+## 8. Versions
+
+- `world.json` has `"format": "piedmont-world-1"` and `"needs": [...]`, a list of words. **A reader that does not know a word in `needs` says that the game is too old, and does not guess.** What may be ignored is not put there.
+- An unknown table, key or kind of file is skipped.
+- `1` becomes `2` only when tiles or positions mean something else. A new root beside the old one, `world-2.json`, then serves both games from one `by/`.
+
+```json
+{ "format": "piedmont-world-1", "needs": [], "grid": { "scheme": "geo-quadtree", "zmax": 14, "steps": 1048576 },
+  "heights": "NAVD88", "made": "2027-01-01T00:00:00Z",
+  "blocks": { "4/9_4": "0f3a…" }, "tiles": { "0/0_0": { "ground": "77c1…", "map": "a9d0…" } },
+  "starts": [ { "name": "Crofton", "lon": -76.683, "lat": 39.004 } ], "credits": "c41b…" }
+```
+
+## 9. Today's maps during the change
+
+- **A folder with `world.json` is read as this document says. One with only `manifest.json` is read as today.** Both answer through one interface in the engine: *what is at this tile*, with the three answers of section 3. The old reader never says "not known yet".
+- An old map keeps its one origin and its own grid. Nothing old is joined with anything new.
+- **Old maps are baked again, not converted:** they have no OSM node numbers.
+- The old reader gets no new features. It is removed when the last old map is baked again.
+
+## 10. How neighbours join
+
+Two tiles baked on different days by different machines fit because each of these is decided without asking the neighbour:
+
+| at the edge | why both have the same |
+|---|---|
+| position | whole numbers on one lattice |
+| ids | OSM numbers, whole ways read past the edge |
+| ground | the row of heights on the edge comes from the survey alone; grading round a road uses the pinned heights below |
+| road heights | **pinned** at agreed places near the edge |
+| what stands on the edge | written into both, built by the tile of its middle |
+
+**Pinning.** The bake solves all road heights of a block together. Places where a road lies on measured ground, clear of bridges, tunnels and crossings, are held at the survey's height. That depends only on the lidar near by, so the neighbour pins the same number. Where there is none near the edge, as on a long viaduct, both blocks are solved together.
+
+**A bake block is one z11 tile,** about 7.6 x 9.8 km. It reads its own square and a margin, takes in every bridge and tunnel that reaches into it whole, and writes only its own tiles, finished. **No step sees the whole world.** A small last job makes the coarser tiles and the blocks over what changed.
+
+**When the source has changed between two bakes** (a road moved in OSM, a newer survey), the edge may not fit. Each tile says the date of its sources. The publisher compares the edges of what it replaces, and asks for the neighbour to be baked again if they differ.
+
+## 11. Still to be measured
+
+1. **The margin for heights.** With 400 m, heights came out 0.1 to 0.3 m off the whole-map solve in five places. That is not good enough. 1.5 km plus pins is a guess; 0.5, 1, 2 and 4 km are to be compared.
+2. **Sidewalks** are guessed from neighbouring streets over many hops, with no limit. They need one that fits in the margin.
+3. **Sizes** of blocks and `graph` tiles are worked out from today's maps, not measured on written files.
+4. **Whole-site checks** of the bake (road levels, lidar and travel audits, medians, logos) have to be made per block.
+
+## 12. Why: what whole-map files cost
+
+Measured 2026-12-29 with the engine's own code in a native build, on a busy machine. Country figures are estimates for 8 million km2, by the density of suburb and city, so upper bounds.
+
+| | crofton-bowie-md, 505 km2 | dc-beltway, 969 km2 | contiguous USA |
+|---|---|---|---|
+| manifest.json | 1.05 MB | 4.80 MB | 17 to 40 GB |
+| the same while it is parsed | 16 MB | 77 MB | 250 to 640 GB |
+| roadgraph.bin | 1.25 MB | 4.96 MB | about 3.7 GB, by road length |
+| bridges.json | 75 kB | 1.32 MB | 0.2 to 1.0 GB, by road length |
+| roads in the 1 km squares | 52 MB; written once, 15 MB | 212 MB; written once, 56 MB | one interstate could be 22 MB in every square it crosses |
+
+A list of tiles alone does not do either: a made-up index of one million tiles took 5.5 s and 4.6 GB to open.
