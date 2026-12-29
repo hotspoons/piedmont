@@ -55,6 +55,9 @@ impl Dents {
     pub(crate) fn mend(&mut self, body: RigidBodyHandle) { self.all.remove(&body); }
     /// the same car goes by another body from now on
     pub(crate) fn hand(&mut self, was: Option<RigidBodyHandle>, now: RigidBodyHandle) { if let Some(d) = was.and_then(|b| self.all.remove(&b)) { self.all.insert(now, d); } }
+    /// Its body goes, and the car does not: how it is dented is for whoever keeps a record of it (`Loose`, `Roads`), and comes back with its next body.
+    pub(crate) fn take(&mut self, body: RigidBodyHandle) -> Option<[f32; 16]> { self.all.remove(&body) }
+    pub(crate) fn give(&mut self, body: RigidBodyHandle, d: Option<[f32; 16]>) { if let Some(d) = d { self.all.insert(body, d); } }
     /// after the world's step: what hit what
     fn step(&mut self, p: &Physics) {
         for i in p.impacts.iter().filter(|i| i.impulse >= LEAST) { self.hit(p, [i.a, i.b], i.impulse, i.spot) }
@@ -80,6 +83,9 @@ impl World {
     pub(crate) fn dent(&mut self) { let World { physics, arms, solid, .. } = self; arms.dents.much = solid.wreck.numbers.deep; arms.dents.step(physics) }
     /// how a car is dented, by its body, as the card has it; nothing: it is as it was made
     pub fn dents(&self, body: RigidBodyHandle) -> [u8; 8] { self.arms.dents.of(body).map_or([0; 8], packed) }
+    /// the same of car `i` of the traffic, and of one that was run into, also where they are too far off to be solid
+    pub fn dents_driven(&self, i: usize) -> [u8; 8] { self.traffic.as_ref().and_then(|t| match t.body(i) { Some(b) => self.arms.dents.of(b), None => t.dents.get(&i) }).map_or([0; 8], packed) }
+    pub fn dents_lying(&self, l: &crate::parked::Loose) -> [u8; 8] { match l.body() { Some(b) => self.arms.dents.of(b), None => l.dents.as_ref() }.map_or([0; 8], packed) }
 }
 
 #[cfg(test)]

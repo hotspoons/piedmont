@@ -423,9 +423,9 @@ fn systems(r: &mut Registry) -> Result<(), String> {
         let afoot = w.rider.as_ref().filter(|r| r.state.grounded && r.row.medium != modes::row::Medium::Water).map(|r| Obstacle { x: at[0], z: at[2], vx: r.state.vel[0], vz: r.state.vel[2], length: (r.row.body.radius * 2.4).max(1.0) });
         let player = w.car.as_ref().map(|c| { let v = c.velocity(&w.physics); Obstacle { x: at[0], z: at[2], vx: v[0], vz: v[2], length: c.spec.half_length * 2.0 } }).or(afoot);
         let walkers = w.in_road();
-        let World { traffic: Some(t), site: Some(site), physics, host, .. } = w else { return };
+        let World { traffic: Some(t), site: Some(site), physics, host, arms, .. } = w else { return };
         t.step(dt, player, &walkers, host.as_mut());
-        t.solid(physics, site, at[0], at[2]);
+        t.solid(physics, site, at[0], at[2], &mut arms.dents);
     })?;
     r.add("physics.step", 300, Rate::Step, |w, _| {
         // where there is no ground yet the car waits for it, and does not fall through
