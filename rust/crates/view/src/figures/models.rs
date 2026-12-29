@@ -284,9 +284,10 @@ fn muzzle(name: &str, y: Option<f64>, yaw: f64, speed: f64, phase: f64) -> [f64;
     figure(&mut out, f, &s, &matrix(([0.0, 0.0, 0.0, 1.0], [0.0; 3]), [1.0; 3]), 0.0, false, None);
     let all: Vec<V> = out.iter().flat_map(|t| { let (first, n, _) = shapes().parts[t.shape as usize]; (first..first + n).map(|i| { let p = shapes().corners[shapes().idx[i as usize] as usize].at; [0, 1, 2].map(|a| f64::from(t.m[a][0] * p[0] + t.m[a][1] * p[1] + t.m[a][2] * p[2] + t.m[a][3])) }).collect::<Vec<_>>() }).collect();
     let front = all.iter().map(|p| p[0]).fold(f64::MIN, f64::max);
+    let mid = 0.03 * Library::default().row(name).unwrap().body.height;
     let nose: Vec<&V> = all.iter().filter(|p| p[0] > front * 0.88).collect();
     let least = |v: &mut dyn Iterator<Item = f64>| v.fold(f64::MAX, f64::min);
-    [front, least(&mut nose.iter().map(|p| p[1])), least(&mut all.iter().filter(|p| p[2].abs() < 0.03 * Library::default().row(name).unwrap().body.height).map(|p| p[1])), least(&mut all.iter().map(|p| p[1])), nose.iter().map(|p| p[2]).sum::<f64>() / nose.len() as f64]
+    [front, least(&mut nose.iter().map(|p| p[1])), least(&mut all.iter().filter(|p| p[2].abs() < mid).map(|p| p[1])), least(&mut all.iter().map(|p| p[1])), nose.iter().map(|p| p[2]).sum::<f64>() / nose.len() as f64]
 }
 #[test]
 fn the_head_of_every_animal_goes_to_the_ground_and_to_what_it_bites() {
