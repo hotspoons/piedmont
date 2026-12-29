@@ -3,7 +3,13 @@
 use crate::{data::{bytes, Band, Level, Night, Star}, kit::{entry, levels, picture, How, Kit}, Gpu};
 use wgpu::{util::DeviceExt, ShaderStages};
 
-pub struct Stars { points: wgpu::RenderPipeline, band: wgpu::RenderPipeline, layout: wgpu::BindGroupLayout, told: wgpu::Buffer, group: wgpu::BindGroup, rows: wgpu::Buffer, /** how bright each is, the brightest first */ mags: Vec<f32>, /** the Milky Way's light and its colour */ plate: Option<[wgpu::TextureView; 2]>, weight: u64, /** how many are drawn, and whether the Milky Way is */ now: (u32, bool), wants: bool }
+piedmont_tune::knobs! {
+    /// what stands in the sky at night
+    pub struct Shine "stars", "Stars" in "night" {
+        stars: "Stars and Milky Way", "x", [0.0, 5.0, 0.1], 1.0, "How bright they are, against what the air and the lamps round about leave of them.";
+    }
+}
+pub struct Stars { pub shine: Shine, points: wgpu::RenderPipeline, band: wgpu::RenderPipeline, layout: wgpu::BindGroupLayout, told: wgpu::Buffer, group: wgpu::BindGroup, rows: wgpu::Buffer, /** how bright each is, the brightest first */ mags: Vec<f32>, /** the Milky Way's light and its colour */ plate: Option<[wgpu::TextureView; 2]>, weight: u64, /** how many are drawn, and whether the Milky Way is */ now: (u32, bool), wants: bool }
 impl Stars {
     pub fn new(g: &Gpu, k: &Kit, all: &[Star]) -> Self {
         let d = &g.device;
@@ -16,13 +22,14 @@ impl Stars {
         let one = [Star { at: [0.0; 3], mag: 99.0, own: [0; 4] }];
         let rows = d.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("stars"), contents: bytes(if all.is_empty() { &one } else { all }), usage: wgpu::BufferUsages::VERTEX });
         Stars {
+            shine: Shine::default(),
             points: k.pipeline(d, "stars.wgsl", How { buffers: &[Some(wgpu::VertexBufferLayout { array_stride: 20, step_mode: wgpu::VertexStepMode::Instance, attributes: &row })], ..how }),
             band: k.pipeline(d, "stars.wgsl", How { flags: &["BAND"], ..how }),
             group: group(d, &layout, &told, &none), layout, told, weight: rows.size(), rows, mags: all.iter().map(|s| s.mag).collect(), plate: None, now: (0, false), wants: false,
         }
     }
     /// with the Milky Way another has
-    pub fn like(mut self, g: &Gpu, o: &Self) -> Self { if let Some(p) = &o.plate { self.group = group(&g.device, &self.layout, &self.told, p); (self.plate, self.weight) = (Some(p.clone()), o.weight) } self }
+    pub fn like(mut self, g: &Gpu, o: &Self) -> Self { self.shine = o.shine; if let Some(p) = &o.plate { self.group = group(&g.device, &self.layout, &self.told, p); (self.plate, self.weight) = (Some(p.clone()), o.weight) } self }
     pub fn weight(&self) -> u64 { self.weight }
     /// is the Milky Way to be seen, and not here yet?
     pub fn wants(&self) -> bool { self.wants && self.plate.is_none() }
@@ -45,7 +52,7 @@ impl Stars {
         let [a, b, c] = n.turn;
         // (a star is about as many dots wide whatever the picture's size)
         let wide = (high as f32 / 900.0).max(1.0);
-        g.queue.write_buffer(&self.told, 0, bytes(&[[a[0], a[1], a[2], n.faintest], [b[0], b[1], b[2], n.stars], [c[0], c[1], c[2], n.band], [n.dip, n.air, wide, n.halo]]));
+        g.queue.write_buffer(&self.told, 0, bytes(&[[a[0], a[1], a[2], n.faintest], [b[0], b[1], b[2], n.stars * self.shine.stars as f32], [c[0], c[1], c[2], n.band * self.shine.stars as f32], [n.dip, n.air, wide, n.halo]]));
     }
     /// how many triangles, and draws
     pub fn draw(&self, r: &mut wgpu::RenderPass) -> [u32; 2] {

@@ -45,6 +45,8 @@ pub trait Tracer {
     fn weight(&self) -> u64;
     /// ms, if the card tells: tracing, what comes after it, and from one picture to the next
     fn took(&self) -> Option<[f64; 3]> { None }
+    /// what the card has not finished building yet, where that matters
+    fn waits(&self) -> Option<String> { None }
     /// what there is to say of it: names and numbers
     fn say(&self) -> String;
 }

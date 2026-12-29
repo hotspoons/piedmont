@@ -263,12 +263,16 @@ impl Page {
     pub fn tell(&mut self, s: String) { self.game.world.said.push(s) }
     /// which game is played, for the menu to say
     pub fn playing(&mut self, id: String) { self.menu.playing = id }
+    /// whether that is a level of the engine, and no game that is to be fetched
+    pub fn has_level(&self, id: &str) -> bool { piedmont_engine::level::OURS.iter().any(|o| o.0 == id) }
+    /// Plays a level of the engine; false: there is none of that name, so it is a game's.
+    pub fn level(&mut self, id: String) -> bool { let is = self.game.world.play_level(&id); if is { self.menu.playing = id } is }
     pub fn look(&mut self, x: f64, y: f64) { let d = &mut self.game.world.input.drag; d[0] += x; d[1] += y }
     pub fn let_go(&mut self) { self.menu.let_go(); self.game.world.input.let_go() }
     /// Begins a TypeScript game, once there is a world to play in (`frame` said true). `call` and `now`: `Played::open`.
     pub fn play(&mut self, call: Function, now: Float64Array) -> Result<(), String> { self.program = Some(hang(&mut self.game, |l, door| played::Played::open(call, now, l, door).map(|p| Box::new(p) as _))?); Ok(()) }
     /// ends it, and gives back what it changed
-    pub fn leave(&mut self) { self.menu.playing.clear(); if self.program.take().is_some() { piedmont_script::leave(&mut self.game.world) } }
+    pub fn leave(&mut self) { self.menu.playing.clear(); self.game.world.close_level(); if self.program.take().is_some() { piedmont_script::leave(&mut self.game.world) } }
     /// how that game stands, as JSON
     pub fn program(&mut self) -> String { self.program.as_ref().map_or_else(|| "null".into(), |p| p.borrow_mut().state(&mut self.game.world).to_string()) }
     /// nobody at the keys: the car keeps to its lane, that many metres a second; none: the player has it again
