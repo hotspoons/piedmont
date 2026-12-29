@@ -70,3 +70,55 @@ fn a_typescript_game_brings_its_car_and_its_hook_in_both_engines() {
     }
     assert_eq!(ends[0], ends[1], "V8 and QuickJS drove it to different places");
 }
+
+/// what `api.time` and its like do to the world, that a game that is left gives it back, and that another can begin after it
+#[test]
+#[ignore = "needs rust/dist, from tools/build-script.mjs"]
+fn a_game_sets_the_hour_the_weather_and_what_is_shown_and_leaves() {
+    use piedmont_engine::{looks::Knob, weather::Choice};
+    let dist = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../dist"));
+    let dir = std::env::temp_dir().join(format!("piedmont-looks-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("looks.ts");
+    std::fs::write(&file, "import { defineGame } from '@apex/program'\nexport default defineGame({ title: 'Looks', setup(api) {\n  api.time('18:30'); api.weather('wet'); api.hide('traffic'); api.hide('hud'); api.show('hud')\n  api.preset({ EXPOSURE: 0.5, SEASON: 0 }, { over: 1 }); api.waypoint({ x: 10, y: 20 }, 'there'); api.modes.lock(true)\n  api.modes.on('change', (e) => api.say(`now ${e.mode ?? 'nobody'}, was ${e.was ?? 'nobody'}`))\n  api.after(1.5, () => api.transport('fly')); api.after(2, () => api.transport('drive'))\n} })\n").unwrap();
+    for engine in ["v8", "quickjs"] {
+        let mut g = slab();
+        let day = (g.world.date / 86_400_000.0).floor();
+        live::attach(&mut g, &file, dist, engine).unwrap();
+        let w = &mut g.world;
+        // (half past six by the clocks of Maryland in October)
+        assert_eq!(((w.date / 3_600_000.0).rem_euclid(24.0), (w.date / 86_400_000.0).floor()), (22.5, day), "{engine}");
+        assert!(w.weather.choice == Choice::Overcast && w.hides("traffic") && !w.hides("hud") && w.rules.locked && w.board.pins.len() == 1 && w.board.waypoint.is_some(), "{engine}: {:?}", w.said);
+        for _ in 0..30 { g.frame(1.0 / 60.0); }
+        let half = g.world.numbers()[Knob::Exposure];
+        assert!(half < 1.0 && half > 0.8, "{engine}: {half}");
+        for _ in 0..70 { g.frame(1.0 / 60.0); }
+        assert_eq!((g.world.numbers()[Knob::Exposure], g.world.season_asked(), g.world.fly.is_some()), (0.5, Some(0), true), "{engine}");
+        for _ in 0..30 { g.frame(1.0 / 60.0); }
+        let said = g.world.said.join("; ");
+        assert!(g.world.fly.is_none() && said.contains("now nobody, was drive") && said.contains("now drive, was nobody"), "{engine}: {said}");
+        // the next one takes its place, and what this one hid is there again
+        let p = live::attach(&mut g, &dist.join("games/sprint.ts"), dist, engine).unwrap();
+        assert!(!g.world.hides("traffic") && !g.world.rules.locked && g.world.board.pins.is_empty() && g.world.board.title == "Sprint", "{engine}");
+        g.frame(1.0 / 60.0);
+        assert!(p.borrow_mut().state(&mut g.world)["error"].is_null());
+        piedmont_host::live::leave(&mut g.world);
+        g.frame(1.0 / 60.0);
+        assert!(g.world.board.title.is_empty() && g.world.board.marks.is_empty(), "{engine}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+/// every game in the menu's list begins, in both engines, and plays for ten seconds
+#[test]
+#[ignore = "needs rust/dist, from tools/build-script.mjs"]
+fn every_game_of_the_list_begins() {
+    let dist = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../dist"));
+    let list: serde_json::Value = serde_json::from_str(include_str!("../../../tools/games.json")).unwrap();
+    for one in list.as_array().unwrap() { for engine in ["v8", "quickjs"] {
+        let mut g = slab();
+        let p = live::attach(&mut g, &dist.join(format!("games/{}.ts", one["id"].as_str().unwrap())), dist, engine).unwrap();
+        for _ in 0..600 { g.frame(1.0 / 60.0); }
+        let s = p.borrow_mut().state(&mut g.world);
+        assert!(s["error"].is_null() && g.world.board.title == one["title"].as_str().unwrap(), "{engine}: {s} {:?}", g.world.said);
+    } }
+}

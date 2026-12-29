@@ -73,7 +73,7 @@ fn page(w: &World, words: &Words, size: [u32; 2], pen: &mut Pen) -> Vec<Rect> {
     let (left, step) = (14.0 * dot, STEP * dot);
     let most = (p.size[0] - 2.0 * left).min(420.0 * dot);
     let (b, at) = (&w.board, w.here());
-    if b.hidden { menu(&mut p, w, words, size); return p.out }
+    if b.hidden || w.hides("hud") { menu(&mut p, w, words, size); return p.out }
     let mut y = left;
     for (s, ink, bold) in [(&b.title, SAND, true), (&b.goal, WHITE, false), (&b.score, WHITE, false)] { if !s.is_empty() { for l in p.wrap(s, bold, most) { p.line(left, y, &l, ink, bold); y += step } } }
     for (s, done) in b.todo.iter().filter(|_| !b.folded) { p.line(left, y, &format!("{} {s}", if *done { "✓" } else { "–" }), if *done { DIM } else { WHITE }, false); y += step }

@@ -51,7 +51,9 @@ const around: Around = {
 }
 const told = new Set<string>()
 /** once for each thing */
-const missing = (what: string) => { if (!told.has(what)) { told.add(what); console.warn(`${what}: not in the native engine yet`) } }
+const missing = (what: string, where = 'the native engine') => { if (!told.has(what)) { told.add(what); console.warn(`${what}: not in ${where} yet`) } }
+/** `markers.ts` */
+const PIN: Record<string, string> = { home: '#ffd54f', start: '#4fc3f7', finish: '#ff8a65', checkpoint: '#b39ddb', pickup: '#81c784', dropoff: '#ffb74d', goal: '#fff176', spot: '#a5d6a7' }
 
 /* ---- the map ---- */
 
@@ -117,12 +119,15 @@ class Session {
   /** a program's word on fighting on foot; null: whenever there is somebody there */
   private allowed: boolean | null = null
   private state: ModeState | null = null
+  private readonly pins = new Map<string, [x: number, y: number, colour: string]>()
 
   constructor(def: GameDef) {
     this.run = new GameRun(this.host(), def)
     this.run.menus.changed = (v) => { ask('menu', v && { title: v.title, at: v.at, depth: v.depth, rows: v.items.map((i) => [i.label, i.detail ?? '', !!i.off]) }) }
     ask('rules', { cross: true })
   }
+
+  private pin(): void { ask('pins', [...this.pins.values()]) }
 
   private people(): Crowd {
     if (this.crowd) return this.crowd
@@ -163,7 +168,7 @@ class Session {
 
   private host(): ProgramHost {
     const modes: ModesApi = {
-      current: () => (this.id || null) as ModeId | null, offered: () => ask<ModeId[]>('offered'), set: (id, at) => (id === null ? (missing('the free camera'), false) : this.ride(id, at)),
+      current: () => (this.id || null) as ModeId | null, offered: () => ask<ModeId[]>('offered'), set: (id, at) => (id === null ? this.hear(this.mode('fly')) : this.ride(id, at)),
       offer: (ids) => { ask('rules', { offer: ids }) }, lock: (on) => { ask('rules', { lock: on }) }, keys: (on) => { ask('rules', { keys: on }) },
       enter: () => this.hear(this.mode('enter')), exit: () => this.hear(this.mode('exit')),
       // (more than the web's: a new vehicle on the nearest road, of this kind or the one there is, and the player in it)
@@ -174,12 +179,16 @@ class Session {
     }
     return {
       actors: this.actors, places: this.places, modes, ground,
-      hide: (what) => missing(`hiding ${what}`), preset: () => missing('looks (api.preset)'), setTime: () => missing('the time of day'), setWeather: () => missing('weather'),
-      transport: (m) => { if (m !== this.id) this.ride(m) },
+      hide: (what, hidden) => { ask('hide', [what, hidden]) },
+      preset: (to, o) => { if (!ask<boolean>('preset', { to, over: o?.over ?? 0, ease: (o as { ease?: string } | undefined)?.ease ?? 'inOut' }) && typeof to === 'string') missing(`a look called ${to}`, 'this world') },
+      setTime: (when) => { ask('time', when) }, setWeather: (w) => { ask('weather', w) },
+      upkeep: () => { missing('how well the place is kept (api.upkeep)'); return { id: 'idyllic', level: 0 } },
+      mark: (id, at, kind) => { this.pins.set(id, [at.x, at.y, PIN[kind ?? 'start'] ?? PIN.spot]); this.pin() }, unmark: (id) => { if (this.pins.delete(id)) this.pin() },
+      transport: (m) => { if (m === 'fly') this.hear(this.mode('fly')); else if (m !== this.id) this.ride(m) },
       say: (t) => { ask('say', t) },
-      waypoint: (at, text) => { ask('waypoint', at && { at: [at.x, at.y], text: text ?? '' }) },
+      waypoint: (at, text) => { if (at) this.pins.set('waypoint', [at.x, at.y, PIN.goal]); else this.pins.delete('waypoint'); this.pin(); ask('waypoint', at && { at: [at.x, at.y], text: text ?? '' }) },
       playerAt: () => ({ x: n[N.x], y: n[N.y], z: n[N.z] }), playerSpeed: () => Math.abs(n[N.speed]), playerHeading: () => n[N.heading],
-      objectives: { show: (items) => { ask('todo', items.map((i) => [i.title, !!i.done])) } },
+      objectives: { show: (items) => { for (const k of [...this.pins.keys()]) if (k.startsWith('obj:')) this.pins.delete(k); for (const i of items) if (i.at && !i.done) this.pins.set(`obj:${i.id}`, [i.at.x, i.at.y, PIN.dropoff]); this.pin(); ask('todo', items.map((i) => [i.title, !!i.done])) } },
       onFinish: (_o, r) => { ask('end', r ? [r.title, r.text, ...(r.winnings ? [`${r.winnings.currency}${r.winnings.total}`] : []), ...r.stats.map((s) => `${s.label}: ${s.value}`)].filter(Boolean).join('  ') : _o) },
       physics: {
         car: () => ({ speed: n[N.speed], slide: n[N.slide], slip: n[N.slip], wheelslip: n[N.wheelslip], grounded: n[N.grounded], airborne: !n[N.grounded], damage: n[N.damage] }),
