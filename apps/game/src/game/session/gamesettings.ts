@@ -24,7 +24,7 @@ export type Action =
   | 'drive' | 'freefly' | 'walk' | 'enter' | 'gear' | 'recover' | 'lights' | 'horn' | 'camera' | 'map' | 'fire' | 'gun' | 'interface'
   | 'sprint' | 'run' | 'jump' | 'turnLeft' | 'turnRight' | 'rise' | 'sink' | 'noseUp' | 'noseDown' | 'rollLeft' | 'rollRight'
   | 'yawLeft' | 'yawRight' | 'airFire' | 'airRocket' | 'airLights'
-  | 'strike' | 'heavy' | 'guard' | 'dodge'
+  | 'strike' | 'heavy' | 'guard' | 'dodge' | 'poop' | 'leap'
   | 'cast' | 'nextSpell' | 'nextWeapon'
   | 'objPrev' | 'objNext' | 'objList'
   | 'mapIn' | 'mapOut' | 'mapReset'
@@ -34,7 +34,7 @@ export const ACTIONS: Action[] = [
   'drive', 'freefly', 'walk', 'enter', 'gear', 'recover', 'lights', 'horn', 'camera', 'map', 'fire', 'gun', 'interface',
   'sprint', 'run', 'jump', 'turnLeft', 'turnRight', 'rise', 'sink', 'noseUp', 'noseDown', 'rollLeft', 'rollRight',
   'yawLeft', 'yawRight', 'airFire', 'airRocket', 'airLights',
-  'strike', 'heavy', 'guard', 'dodge',
+  'strike', 'heavy', 'guard', 'dodge', 'poop', 'leap',
   'cast', 'nextSpell', 'nextWeapon',
   'objPrev', 'objNext', 'objList',
   'mapIn', 'mapOut', 'mapReset',
@@ -75,10 +75,12 @@ export const ACTION_LABELS: Record<Action, string> = {
   airFire: 'In the air: guns (hold)',
   airRocket: 'In the air: a rocket',
   airLights: 'In the air: lights',
-  strike: 'Fighting on foot: strike, or fire what is in the hand (or click)',
+  strike: 'Fighting on foot: strike, or fire what is in the hand (or click). As an animal: bite, or graze where there is nothing to bite',
   heavy: 'Fighting on foot: heavy blow (or middle click)',
   guard: 'Fighting on foot: guard, hold (or right click)',
   dodge: 'Fighting on foot: dodge',
+  poop: 'As an animal: leave a heap',
+  leap: 'As an animal, in a fight: dodge',
   cast: 'Cast the spell in hand',
   nextSpell: 'Next spell',
   nextWeapon: 'Next weapon carried',
@@ -133,6 +135,9 @@ export const DEFAULT_KEYS: KeyBindings = {
   heavy: ['KeyK'],
   guard: ['KeyI'],
   dodge: ['KeyX'],
+  // for a person the same key is the dodge (ANIMAL_ACTIONS)
+  poop: ['KeyX'],
+  leap: ['ControlLeft'],
   // on foot and in anything: the same hand does it
   cast: ['KeyT'],
   nextSpell: ['KeyZ'],
@@ -148,14 +153,16 @@ export const DEFAULT_KEYS: KeyBindings = {
   confirm: ['Enter'],
 }
 /** the controls that mean something only out of the car: in it their keys are the car's */
-export const MODE_ACTIONS: readonly Action[] = ['sprint', 'run', 'jump', 'turnLeft', 'turnRight', 'rise', 'sink', 'noseUp', 'noseDown', 'rollLeft', 'rollRight', 'yawLeft', 'yawRight', 'airFire', 'airRocket', 'airLights', 'strike', 'heavy', 'guard', 'dodge']
+export const MODE_ACTIONS: readonly Action[] = ['sprint', 'run', 'jump', 'turnLeft', 'turnRight', 'rise', 'sink', 'noseUp', 'noseDown', 'rollLeft', 'rollRight', 'yawLeft', 'yawRight', 'airFire', 'airRocket', 'airLights', 'strike', 'heavy', 'guard', 'dodge', 'poop', 'leap']
+/** what an animal does instead of a person's strike and dodge (game/modes/mouth.ts): bites or grazes with the strike, leaves a heap where a person dodges, and dodges elsewhere */
+export const ANIMAL_ACTIONS: readonly Action[] = ['poop', 'leap']
 /** fighting on foot (game/npc): they mean something only while there is anybody to fight */
 export const FIGHT_ACTIONS: readonly Action[] = ['strike', 'heavy', 'guard', 'dodge']
 /** magic and weapons (game/powers): on foot or in anything, while the player has some */
 export const POWER_ACTIONS: readonly Action[] = ['cast', 'nextSpell', 'nextWeapon']
 /** whatever is on its own feet: a person, an animal, and what has wings while it stands (`ModePlayer.afoot`) */
 export const WALK_ACTIONS: readonly Action[] = ['run']
-const AIR: readonly Action[] = MODE_ACTIONS.filter((a) => !FIGHT_ACTIONS.includes(a) && !WALK_ACTIONS.includes(a) && a !== 'turnLeft' && a !== 'turnRight')
+const AIR: readonly Action[] = MODE_ACTIONS.filter((a) => !FIGHT_ACTIONS.includes(a) && !ANIMAL_ACTIONS.includes(a) && !WALK_ACTIONS.includes(a) && a !== 'turnLeft' && a !== 'turnRight')
 /**
  * Which of those each kind of mode listens to. While it does, they come before anything else on the
  * same key: Q turns a walker and pages the objectives for a driver, and the arrows are a pilot's
@@ -189,7 +196,8 @@ export const SCHEME_ACTIONS: Record<Scheme, readonly Action[]> = {
  * B is the menus' "back" and is left free on the road. Changing how you get about is NOT on the pad by
  * default (Rich: "flight modes should not be a button at all"); it can be bound, and the Escape menu
  * has the list. On foot and as an animal the sticks move and look, a click of the left one switches running
- * on and off (Rich, 2026-12-27, as GTA 6 has it), RB is the next weapon, A jumps, and the triggers do nothing. In the air the
+ * on and off (Rich, 2026-12-27, as GTA 6 has it), RB is the next weapon, A jumps, and the triggers do nothing.
+ * An animal bites or grazes with X and leaves a heap with B; in a fight it dodges with RB. In the air the
  * triggers are up and down for what hovers and the throttle for what has wings.
  */
 export const DEFAULT_PAD: PadBindings = {
@@ -235,6 +243,8 @@ export const DEFAULT_PAD: PadBindings = {
   heavy: ['b3'],
   guard: ['b4'],
   dodge: ['b1'],
+  poop: ['b1'],
+  leap: ['b5'],
   cast: ['b11'],
   nextSpell: [],
   // on foot; in a vehicle that button is the vehicle's
@@ -308,7 +318,7 @@ export interface GameSettingsData {
 
 export const SETTINGS_KEY = 'piedmont.settings.v1'
 /** bump when a NEW default key arrives: saved key lists gain it (a player's own stay) */
-const KEYS_VERSION = 10
+const KEYS_VERSION = 11
 /**
  * Bump when the default pad LAYOUT changes: the saved pad is replaced by the new defaults.
  *

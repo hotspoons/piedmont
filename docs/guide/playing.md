@@ -99,6 +99,17 @@ Y answers when you let it go; held, a ring fills and then the vehicle is reset. 
 the heavy blow. With somebody after you at arm's length it is the blow, even beside a car. Otherwise,
 beside anything you can get into, it is the door. With nothing to get into and people about it is the blow.
 
+**As an animal** (horse, deer, fox, hawk)
+
+| Action | Keyboard | Gamepad |
+|---|---|---|
+| Bite what is close in front, the nearest first: a person, a vehicle, another animal. With nothing there: graze, until you move | J, click | X |
+| Leave a heap | X | B |
+| Dodge, in a fight | Left Ctrl | RB |
+
+People are hurt and run or fight back, a car gets a dent, and a horse that stands about bolts. A heap is as big as the
+animal; it is gone after four minutes, or when there are sixty.
+
 **Driving a car**
 
 | Action | Keyboard | Gamepad |

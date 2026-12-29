@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { DoorButton, HOLD_S, doorOrBlow, inFight } from '../src/game/move/doorbutton'
 import { GameInput, MENU_CONTROLS } from '../src/game/move/gameinput'
 import { modeIds, modeRow, type ModeId } from '../src/game/modes/registry'
-import { DEFAULT_KEYS, DEFAULT_PAD, FIGHT_ACTIONS, GameSettings, MODE_ACTIONS, movePad, POWER_ACTIONS, SCHEME_ACTIONS, WALK_ACTIONS, type Action } from '../src/game/session/gamesettings'
+import { ANIMAL_ACTIONS, DEFAULT_KEYS, DEFAULT_PAD, FIGHT_ACTIONS, GameSettings, MODE_ACTIONS, movePad, POWER_ACTIONS, SCHEME_ACTIONS, WALK_ACTIONS, type Action } from '../src/game/session/gamesettings'
 
 const nav = globalThis.navigator as { getGamepads?: () => unknown[] }
 function pad(buttons: Record<number, number> = {}, axes: Record<number, number> = {}) {
@@ -168,6 +168,7 @@ const SHARED: Record<string, string> = {
   'enter heavy': 'the fight decides (doorOrBlow)', 'heavy recover': 'the fight decides, and the hold',
   'gear guard': 'held beside a car, out of a fight', 'gear gun': 'only on foot; only in a vehicle', 'gear yawLeft': 'only on foot; only in the air',
   'fire nextWeapon': 'only in a vehicle; only on foot', 'gun guard': 'only in a vehicle; only on foot',
+  'dodge poop': 'a person; an animal', 'leap nextWeapon': 'an animal in a fight has it first (main.ts beastPad)',
   'airLights run': 'in the air; standing (main.ts)',
   'confirm handbrake': 'only in a menu', 'confirm jump': 'only in a menu',
 }
@@ -176,7 +177,7 @@ describe('what a button does', () => {
   it('is one thing in each mode, unless it is said why not', () => {
     const own = new Set<string>([...MODE_ACTIONS, ...WALK_ACTIONS])
     for (const [scheme, afoot] of ways) {
-      const mine = [...SCHEME_ACTIONS[scheme], ...(afoot ? WALK_ACTIONS : [])]
+      const mine = [...SCHEME_ACTIONS[scheme], ...(afoot ? WALK_ACTIONS : []), ...(scheme === 'foot' ? ANIMAL_ACTIONS : [])]
       const taken = new Set(mine.flatMap((a) => DEFAULT_PAD[a] ?? []))
       // the scheme's own come before what is general on the same button (GameInput.padHotkey)
       const rest = (Object.keys(DEFAULT_PAD) as Action[]).filter((a) => !own.has(a) && !['throttle', 'brake', 'steerLeft', 'steerRight', 'handbrake'].includes(a))

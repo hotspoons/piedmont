@@ -179,6 +179,8 @@ export interface ModeRow {
   mass: number
   /** it can be left standing and got into again; absent, it is the player's own body */
   board?: Board
+  /** an animal: it bites, grazes and leaves heaps (mouth.ts) */
+  animal?: boolean
   /** a person, who can get into things */
   boards?: boolean
   /** worn or ridden by somebody who may get into a car with it (modes/gear.ts) */

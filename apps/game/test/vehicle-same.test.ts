@@ -103,7 +103,7 @@ describe('the vehicles of before', () => {
 
 /** a row without what a definition adds to it, and without the craft's own name and note, which nothing reads */
 function numbers(r: ModeRow): unknown {
-  const { medium: _m, icon: _i, hud: _h, fits: _f, ...rest } = plain(r) as ModeRow & { medium?: unknown; icon?: unknown; hud?: unknown; fits?: unknown }
+  const { medium: _m, icon: _i, hud: _h, fits: _f, animal: _a, ...rest } = plain(r) as ModeRow & { animal?: unknown; medium?: unknown; icon?: unknown; hud?: unknown; fits?: unknown }
   if (rest.motion?.model === 'air') { const c = rest.motion.craft as { name?: string; note?: string }; delete c.name; delete c.note }
   return rest
 }

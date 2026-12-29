@@ -50,7 +50,7 @@ const COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', '
 import { FlyControls } from './game/move/fly'
 import { Person } from './game/modes/figures'
 import { ModePlayer } from './game/modes/player'
-import { STILL, modeState, type ModeState } from './game/modes/motion'
+import { STILL, modeState, type Intent, type ModeState } from './game/modes/motion'
 import { type ModeEvent, ModeEvents, type ModePlace, type ModesApi } from './game/modes/api'
 import { StoodCars } from './game/vehicle/stoodcars'
 import { LeftVehicles, STEP_OFF, apart, besideRoom, nearestRide, overSide, type Box, type Ride, type RideSource } from './game/modes/rides'
@@ -180,6 +180,8 @@ import { STYLES } from './visuals/style'
 import { settleLook } from './game/session/looksettle'
 import { SpeedFeel } from './game/move/speedfeel'
 import { modeHint } from './ui/modehints'
+import { Heaps, Mouth, TALL, WIDE, biteForce, biteHarm, biteReach, heapSize, muzzleOf, type Aim } from './game/modes/mouth'
+import { HeapsMesh } from './game/modes/heapsmesh'
 import { FIGHT_ACTIONS, GameSettings, SCHEME_ACTIONS, MODE_ACTIONS, POWER_ACTIONS, engineGain, sfxGain, type Action } from './game/session/gamesettings'
 import { GameInput, MENU_CONTROLS } from './game/move/gameinput'
 import { chaseLook, tiltUp, upLimit, LOWEST } from './game/move/chaselook'
@@ -1238,6 +1240,9 @@ const mayPick = () => policy.transport && modeKeys
 const modeEvents = new ModeEvents()
 /** motorcycles, aircraft and animals somebody has got off (game/modes/rides.ts) */
 const left = new LeftVehicles(() => physics)
+/** what animals leave behind them */
+const heaps = new Heaps(), heapsMesh = new HeapsMesh()
+scene.add(heapsMesh.mesh)
 /** the foam behind a boat, and what it throws up */
 const wake = new Wake()
 scene.add(wake.group)
@@ -1257,7 +1262,7 @@ const moorings = new Moorings({
 let toPlace: Point[] | null = null
 let toPlaceAt = 0
 /** everything left standing about goes, and the world's own are put out again */
-function clearLeft(): void { left.clear(); moorings.clear(); toPlace = null; for (const k of kerbed.splice(0)) { k.remove(); returnParked(k.spot) } }
+function clearLeft(): void { heaps.clear(); left.clear(); moorings.clear(); toPlace = null; for (const k of kerbed.splice(0)) { k.remove(); returnParked(k.spot) } }
 
 /** the parked cars whose place a vehicle has that asks to be parked (`places.parked`), and those looked at already */
 const kerbed: { spot: ParkedSpot; remove: () => void }[] = []
@@ -6160,6 +6165,57 @@ const padTaken = (code: string) => Object.values(settings.data.pad).some((codes)
 /** the keys of a fight are its keys while there is anybody to fight, or something in the hand to fire */
 const handsUp = () => people.fighting || powers.trigger
 
+/* ---- the player as an animal (game/modes/mouth.ts) ---- */
+const mouth = new Mouth()
+/** an animal, whose strike is a bite. With a weapon in hand that shoots, the button is its trigger as everybody's */
+const beast = () => !!me?.held && !!me.row?.animal
+const bites = () => beast() && !powers.trigger
+/** the pad's buttons an animal has of its own, on top of those of its scheme */
+const beastPad = (): string[] => (beast() ? (['strike', 'poop', ...(people.fighting ? ['leap' as const] : [])] as const).flatMap((a) => input.pad[a] ?? []) : [])
+interface Bitten { d: number; aim: Aim; land: () => boolean }
+/** what is close in front, the nearest first: people, vehicles, other animals */
+function toBite(): Bitten[] {
+  if (!me?.row || !site) return []
+  const at = me.state.at, row = me.row, yaw = me.state.yaw, reach = biteReach(row), out: Bitten[] = [], kg = row.mass
+  const off = (x: number, z: number) => { const a = Math.atan2(x - at.x, at.z - z) - yaw; return Math.atan2(Math.sin(a), Math.cos(a)) }
+  const c = people.crowd
+  for (const n of c?.list ?? []) {
+    const d = Math.hypot(n.x - at.x, -n.y - at.z) - n.girth, turn = off(n.x, -n.y)
+    if (d > reach || Math.abs(turn) > WIDE || Math.abs(n.z - at.y) > TALL || n.f.act === 'out' || c!.stance(c!.me.team, n.team) === 'friend') continue
+    out.push({ d, aim: { y: Math.max(0.35, n.z - at.y + 1), yaw: turn }, land: () => { c!.hurt(n.e, biteHarm(kg), { by: c!.me.e, how: 'bite', force: biteForce(kg), from: { x: at.x, y: -at.z } }); sfx.play('crash.soft', { at: { x: n.x, y: n.z + 1, z: -n.y }, gain: 0.35, rate: 1.4, ref: 6 }); return true } })
+  }
+  if (physics) for (const turn of [0, -0.3, 0.3, -0.6, 0.6, -0.95, 0.95]) for (const h of [0.55, Math.min(0.9, Math.max(0.3, row.body.height * 0.55))]) {
+    const dir = { x: Math.sin(yaw + turn), y: 0, z: -Math.cos(yaw + turn) }, d = physics.rayHit({ x: at.x, y: at.y + h, z: at.z }, dir, reach, me.around.own)
+    if (d === null) continue
+    const p = { x: at.x + dir.x * (d + 0.05), y: at.y + h, z: at.z + dir.z * (d + 0.05) }, aim = { y: h, yaw: turn }, l = left.at(p)
+    if (l && modeRow(l.id).motion?.model === 'legs') out.push({ d, aim, land: () => { sfx.play('crash.soft', { at: p, gain: 0.35, rate: 1.4, ref: 6 }); return left.startle(l, at) || left.shoot(p, dir, 1) } })
+    else if (l || looseCars()?.has(p) || (traffic?.entityNear(p, 2.8) ?? null) !== null || stood.at(p))
+      out.push({ d, aim, land: () => { const hit = looseCars()?.shoot(p, dir, 1, 0.05, 0.15) || traffic?.shoot(p, dir, 1, 0.05, 0.15) || stood.shoot(p, dir, 1, 0.15) || left.shoot(p, dir, 1); if (hit) sfx.play('crash.light', { at: p, gain: 0.6, ref: 8 }); return !!hit } })
+  }
+  return out.sort((a, b) => a.d - b.d)
+}
+/** once a frame, before the feet: the bite, the grass and the heap */
+function tickBeast(dt: number, want: Intent): void {
+  if (!me?.row) return
+  const s = me.state, row = me.row, act = people.crowd?.me.f.act, down = act === 'down' || act === 'out' || act === 'stagger'
+  const pressed = mouseFists.strike || input.tapped('strike')
+  if (pressed && bites() && !down) {
+    const found = toBite()[0]
+    mouth.press(found?.aim ?? null, s.grounded && !s.wet && s.speed < 1.5 && Math.hypot(want.fwd, want.side) < 0.2)
+  }
+  const said = mouth.step(dt, down || !s.grounded || s.wet || want.jump || Math.hypot(want.fwd, want.side) > 0.2)
+  if (said === 'snap') { for (const b of toBite()) if (b.land()) { input.haptics.rumble(0.25, 0.2, 80); break } }
+  else if (said === 'crop') sfx.play('step.grass', { at: me.pos, gain: 0.25, rate: 1.5, ref: 4 })
+  if (mouth.act === 'bite') { want.fwd *= 0.25; want.side *= 0.25; want.boost = false }
+  s.mouth = mouth.pose()
+  if (input.tapped('poop') && !down && !s.wet) {
+    const back = muzzleOf(row) * 0.75, x = s.at.x - Math.sin(s.yaw) * back, z = s.at.z + Math.cos(s.yaw) * back, y = s.at.y + row.body.height * 0.4, floor = me.around.support(x, z, y) ?? s.at.y
+    // into the water it is gone
+    const w = site?.waterAt(x, z)
+    if (!(w && w.y > floor + 0.05)) heaps.drop({ x, y, z, floor, r: heapSize(row.mass), yaw: s.yaw + heaps.list.length * 2.4, white: row.scheme === 'flap' })
+  }
+}
+
 // THE FIRST GESTURE STARTS THE SOUND. A level that puts the player in the car at load builds the
 // engine's AudioContext before any click or key, and the browser holds it suspended until one
 // (Rich, 2026-09-30: "no sound"). Any key or pointer, anywhere, is the gesture.
@@ -6230,6 +6286,8 @@ addEventListener('keydown', (e) => {
   if (drive.on && e.ctrlKey && e.code === 'KeyW') e.preventDefault()
   if (e.repeat) return
   const action = input.actionOf(e.code, { driving: drive.on, scheme: me?.held ? me.row?.scheme : null })
+  // an animal's own keys, whatever else they are for others
+  if (beast() && !input.claimed(e.code) && (['strike', 'poop', ...(people.fighting ? ['leap' as const] : [])] as const).some((a) => settings.data.keys[a]?.includes(e.code))) { e.preventDefault(); return }
   // the fighting keys are fighting keys while there is anybody to fight; otherwise they are nothing's
   if (action && HELD_ACTIONS.includes(action) && !(FIGHT_ACTIONS.includes(action) && !handsUp()) && !(POWER_ACTIONS.includes(action) && !powers.armed)) {
     if (currentMode()) e.preventDefault()
@@ -6267,7 +6325,7 @@ addEventListener('keydown', (e) => {
  */
 const mouseFists = { strike: false, heavy: false, guard: false, down: false }
 canvas.addEventListener('pointerdown', (e) => {
-  if (!handsUp() || e.pointerType !== 'mouse' || document.pointerLockElement !== canvas) return
+  if (!(handsUp() || bites()) || e.pointerType !== 'mouse' || document.pointerLockElement !== canvas) return
   if (e.button === 0) mouseFists.strike = mouseFists.down = true
   else if (e.button === 1) { mouseFists.heavy = true; e.preventDefault() }
   else if (e.button === 2) mouseFists.guard = true
@@ -6290,10 +6348,10 @@ for (const ev of ['pointermove', 'pointerup', 'blur'] as const) addEventListener
 function fistsNow() {
   const h = {
     // with a weapon that shoots, the same key is its trigger
-    strike: !powers.trigger && (mouseFists.strike || input.tapped('strike')),
+    strike: !powers.trigger && !beast() && (mouseFists.strike || input.tapped('strike')),
     heavy: mouseFists.heavy || input.tapped('heavy'),
     guard: mouseFists.guard || input.held('guard'),
-    dodge: input.tapped('dodge'),
+    dodge: input.tapped(beast() ? 'leap' : 'dodge'),
   }
   mouseFists.strike = mouseFists.heavy = false
   return h
@@ -6566,8 +6624,8 @@ function frame() {
   handsOn()
   if (!menu.open && !finishView.open && !minimap?.open) {
     // a button that is a blow in a fight, or a helicopter's pedal, is not also the headlights or the missile
-    const scheme = me?.held ? me.row?.scheme ?? null : null, afoot = !!me?.held && me.afoot, own = input.ownPad(scheme, handsUp(), afoot)
-    for (const a of PAD_HOTKEYS) if (a === 'airLights' || a === 'airRocket' ? !!scheme && !afoot && SCHEME_ACTIONS[scheme].includes(a) && input.padHotkey(a) : input.padHotkey(a, own)) hotkey(a)
+    const scheme = me?.held ? me.row?.scheme ?? null : null, afoot = !!me?.held && me.afoot, own = new Set([...input.ownPad(scheme, handsUp(), afoot), ...beastPad()])
+    for (const a of PAD_HOTKEYS) if (a === 'airLights' || a === 'airRocket' ? !!scheme && !afoot && !(a === 'airRocket' && beast()) && SCHEME_ACTIONS[scheme].includes(a) && input.padHotkey(a) : input.padHotkey(a, own)) hotkey(a)
     tickDoor(real)
     tickGear(real)
     // the D-pad is the game's (api.ui.on); under it, what a game has whose program bound nothing
@@ -6627,7 +6685,7 @@ function frame() {
     if (powers.armed && currentMode() && !menu.open && !finishView.open) {
       const foot = !!me?.held && me.row?.scheme === 'foot'
       // a vehicle's shoulder buttons are its own, and so is the click that rolls a plane: they do not also change what is in the hand
-      const own = new Set(input.ownPad(me?.held ? me.row?.scheme : null, handsUp(), !!me?.held && me.afoot))
+      const own = new Set([...input.ownPad(me?.held ? me.row?.scheme : null, handsUp(), !!me?.held && me.afoot), ...beastPad()])
       if (!foot) for (const a of ['fire', 'gun'] as const) for (const b of input.pad[a] ?? []) own.add(b)
       powers.hands({ cast: input.tapped('cast', own), nextSpell: input.tapped('nextSpell', own), nextWeapon: input.tapped('nextWeapon', own), fire: foot && powers.trigger && (mouseFists.down || input.held('strike')) }, camera, field)
     }
@@ -6931,6 +6989,7 @@ function frame() {
     want.lift = THREE.MathUtils.clamp(want.lift + move.up, -1, 1)
     const look = input.look()
     if (look.active && !paused) me.lookBy(look.x * 2.6 * dt, -look.y * 1.9 * dt)
+    if (row.animal && !paused) tickBeast(dt, want)
     if (row.scheme === 'foot' && !paused) people.hands(dt, want, fistsNow(), me)
     me.update(dt, want, !paused && !firm.held)
     if (me.state.bump > 2 && !paused) input.haptics.rumble(Math.min(0.7, me.state.bump / 12), 0.3, 120)
@@ -6977,6 +7036,7 @@ function frame() {
     sfx.roar(paused ? null : roar, on?.state.lever ?? 0, !!on?.state.lit)
   }
   if (site && me) {
+    if (!paused) { heaps.step(dt, (h) => sfx.play('step.dirt', { at: h, gain: 0.3, rate: 0.75, ref: 4 })); heapsMesh.show(heaps.list) }
     left.tick(paused ? 0 : dt, camera.position, (l, d) => me!.pose(l, d), me.around, heavies)
     const hull = me.held ? me.row?.motion : null, boat = hull?.model === 'boat' ? { s: me.state, m: hull, line: site.waterAt(me.pos.x, me.pos.z)?.y ?? me.pos.y } : null
     wake.tick(paused ? 0 : dt, boat)
