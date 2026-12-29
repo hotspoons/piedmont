@@ -385,6 +385,7 @@ export class RunsPanel {
       readout('Centre', placed ? `${world.lat.toFixed(5)}, ${world.lon.toFixed(5)}` : 'Unknown'),
       readout('Roads', world.all_streets ? 'Every street' : n ? `${n} chosen` : 'Unknown', false),
       readout('Main road', world.primary ?? 'None', false),
+      readout('Closed roads', world.closed_roads === 'as_mapped' ? 'Left out' : 'Drawn open', false),
       readout('Runs on', this.runner === 'local' ? 'This server' : 'The cluster', false),
     )
     const anchor = world.baked?.frame?.anchor

@@ -306,8 +306,8 @@ export let TRAFFIC_ROAM_MAX = 90
 /** EVERYDAY PEOPLE on the sidewalks while no program runs: so many a kilometre of walk round you at noon, and never more than `PEOPLE_ROAM_MAX` */
 export let PEOPLE_ROAM = 14
 export let PEOPLE_ROAM_MAX = 60
-/** the share of people who jump clear of a car they see coming. Nobody who is fighting you does */
-export let PEOPLE_DODGE = 0.3
+/** the share of people who jump clear of a car they see coming: nobody, unless a game wants it. Nobody who is fighting you ever does */
+export let PEOPLE_DODGE = 0
 /** traffic cars further than this from the eye are simulated but not drawn (m) */
 export let TRAFFIC_DRAW_M = 700
 /** m from the player a car that ran off its road may come back at. Closer is a car from thin air */
@@ -1030,6 +1030,12 @@ export let WATER_PROBE_WEIGHT = 0.85
 // how long a slice of the vertex fill may run before it yields, and how long a chunk of the primary strip is
 export let STREAM_BUILD_M = 350
 export let STREAM_BUDGET_MS = 6
+/** what was built round the eye is taken down again this far from it, and from the player, metres; 0: never (world/keeping.ts) */
+export let KEEP_M = 700
+/** ... after this many seconds out there: who jumps away and straight back finds it standing */
+export let KEEP_S = 6
+/** ... for no longer than this in a frame, ms */
+export let KEEP_MS = 1
 export let STREAM_CHUNK_M = 250
 /**
  * 1 = the coast-to-coast path. Startup builds a kilometre around the level's start point (else
@@ -2514,6 +2520,9 @@ export const TUNE_TABS: TuneTab[] = [
         keys: [
           tune('STREAM_BUDGET_MS', () => STREAM_BUDGET_MS, (v) => (STREAM_BUDGET_MS = v), [1, 32], 0.5, 'ms a slice of the strip fill, the terrain sink, a branch road or a house cell may run before it yields. The next chunk picks this up'),
           tune('STREAM_CHUNK_M', () => STREAM_CHUNK_M, (v) => (STREAM_CHUNK_M = v), [50, 2000], 25, 'metres of road in one unit. Reload to apply — the chunks are listed once, when the site opens'),
+          tune('KEEP_M', () => KEEP_M, (v) => (KEEP_M = v), [0, 6000], 50, 'what was built is taken down again this far from the eye and the player (m), and built again when they come back. Well over STREAM_BUILD_M; 0 keeps everything, and the frame gets slower with every place you have been'),
+          tune('KEEP_S', () => KEEP_S, (v) => (KEEP_S = v), [0, 120], 1, 'how many seconds it is left standing out there first'),
+          tune('KEEP_MS', () => KEEP_MS, (v) => (KEEP_MS = v), [0.25, 8], 0.25, 'ms of a frame that may go into taking things down'),
           tune('STREAM_BUILD_M', () => STREAM_BUILD_M, (v) => (STREAM_BUILD_M = v), [100, 6000], 50, 'how far around the car unfinished chunks are built (m) once the travel cone has credited the ones ahead. 100 was the chunk you are on and left cross streets unbuilt at rest; 350 builds the neighbourhood'),
           tune('STREAM_LOCAL', () => STREAM_LOCAL, (v) => (STREAM_LOCAL = v), [0, 1], 1, '1 = build a kilometre around the level start, then the rest as you drive, tiles decoded in a worker. 0 = the old path, everything up front on the main thread. Reload to apply'),
         ],

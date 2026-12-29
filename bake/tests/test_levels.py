@@ -138,3 +138,11 @@ def test_the_finished_ground_is_read_from_the_pyramid(tmp_path):
     got = FinishedGround(tmp_path, Degrees()).sample([[w + (e - w) * 2.5 / 8, s + (n - s) * 5.5 / 8], [w - 1, s]])
     assert abs(got[0, 0] - 25) < 0.02
     assert got[1, 0] == -9999
+
+
+def test_a_bridge_lies_on_one_arm_of_a_street_that_comes_back():
+    from piedmont_bake.levels import stretch
+
+    assert stretch([160, 170, 180, 190, 200], 40) == (160, 200)
+    assert stretch([938, 170, 180, 190, 200], 50) == (170, 200)  # its first point is as near to the other arm
+    assert stretch([100, 160], 60) == (100, 160)

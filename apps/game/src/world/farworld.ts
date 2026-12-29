@@ -52,7 +52,7 @@ export interface Town {
 }
 
 interface Tile { l: number; x: number; y: number; mesh: THREE.Mesh | null; state: 'asked' | 'made'; /** it has been made: what it was stands while it is made again */ stood: boolean; stale: boolean; near: boolean; from: number }
-interface Cell { x: number; y: number; key: string; state: 'asked' | 'made'; mesh: THREE.Mesh | null; recolour: Recolour | null; roads: { mesh: THREE.Mesh; ribbon: Ribbon } | null }
+interface Cell { x: number; y: number; key: string; state: 'asked' | 'made'; mesh: THREE.Mesh | null; recolour: Recolour | null; roads: { mesh: THREE.Mesh; ribbon: Ribbon } | null; /** its houses are asked for again; and have come, if there are any */ asked?: boolean; plain?: boolean }
 
 /** what the worker needs of the near trees' chooser: plain, and without the flora raster, which it is sent once */
 export function plainChooser(near: { chooser: () => Chooser }): Chooser {
@@ -196,6 +196,26 @@ export class FarWorld {
     const key = unit.slice(unit.indexOf(':') + 1), c = this.cells.get(key)
     this.done.add(key)
     if (c) this.bare(c)
+  }
+  /**
+   * Its finished buildings are to go: the plain ones are made again. False until they stand, or where none are due.
+   * Asked every frame until it is true.
+   */
+  houseAgain(unit: string): boolean {
+    const key = unit.slice(unit.indexOf(':') + 1), c = this.cells.get(key), t = this.town
+    this.done.delete(key)
+    if (this.broken || !t || !c || c.mesh || c.plain) return true
+    if (c.state !== 'made') return false // it is on its way, houses and all
+    if (c.asked) return false
+    c.asked = true
+    const { list } = t.facts(key)
+    this.send({ kind: 'cell', id: ++this.seq, x: c.x, y: c.y, list, lines: [], pool: t.pool(), houses: true }, (d) => { void (async () => {
+      const mass = d.mass as MassArrays | null, mat = await this.material(mass).catch(() => null)
+      if (this.cells.get(key) === c && !this.done.has(key)) this.stand(c, mass, mat)
+      c.asked = false
+      c.plain = true
+    })() })
+    return false
   }
   /** a stretch of this road was finished, or taken away again; no id: any may have been */
   roadChanged(id?: string): void { for (const c of id === undefined ? this.cells.values() : this.roadCells.get(id) ?? []) if (c.roads) this.dirty.add(c) }
@@ -377,24 +397,9 @@ export class FarWorld {
       const lost = () => { this.failed.set(key, (this.failed.get(key) ?? 0) + 1); this.letGo(q) }
       if (!ribbon) { lost(); return }
       let mat: THREE.Material | null = null
-      if (mass?.idx.length) try {
-        const layered = mass.lay.some((l) => l >= 0)
-        let m = this.mats.get(layered)
-        if (!m) this.mats.set(layered, (m = t.material(mass)))
-        mat = await m
-      } catch { lost(); return }
+      try { mat = await this.material(mass) } catch { lost(); return }
       const t0 = performance.now()
-      if (mat && !this.done.has(key)) {
-        const m = massMesh(mass!, mat)
-        m.mesh.name = 'far-houses'
-        releaseGeometry(m.mesh.geometry, ['color', 'layer'])
-        m.mesh.receiveShadow = true
-        m.mesh.matrixAutoUpdate = false
-        q.mesh = m.mesh
-        q.recolour = m.recolour
-        if (this.paint) m.recolour(...this.paint)
-        this.housesGroup.add(m.mesh)
-      }
+      if (!this.done.has(key)) this.stand(q, mass, mat)
       if (ribbon.runs.length) {
         const g = new THREE.BufferGeometry()
         g.setAttribute('position', new THREE.BufferAttribute(ribbon.pos, 3))
@@ -419,6 +424,26 @@ export class FarWorld {
       this.wrapped(t0)
     })() })
   }
+  private async material(mass: MassArrays | null): Promise<THREE.Material | null> {
+    if (!mass?.idx.length) return null
+    const layered = mass.lay.some((l) => l >= 0)
+    let m = this.mats.get(layered)
+    if (!m) this.mats.set(layered, (m = this.town!.material(mass)))
+    return m
+  }
+  /** its plain houses */
+  private stand(q: Cell, mass: MassArrays | null, mat: THREE.Material | null): void {
+    if (!mass || !mat || q.mesh) return
+    const m = massMesh(mass, mat)
+    m.mesh.name = 'far-houses'
+    releaseGeometry(m.mesh.geometry, ['color', 'layer'])
+    m.mesh.receiveShadow = true
+    m.mesh.matrixAutoUpdate = false
+    q.mesh = m.mesh
+    q.recolour = m.recolour
+    if (this.paint) m.recolour(...this.paint)
+    this.housesGroup.add(m.mesh)
+  }
   private letGo(q: Cell): void {
     this.bare(q)
     if (q.roads) {
@@ -435,6 +460,7 @@ export class FarWorld {
     if (q.mesh) { this.housesGroup.remove(q.mesh); q.mesh.geometry.dispose() }
     q.mesh = null
     q.recolour = null
+    q.plain = false
   }
   readout() { return { ...this.stats, tiles: this.tiles.size, near: [...this.tiles.values()].filter((t) => t.near).length, cells: this.cells.size, waiting: this.wants.length, inFlight: this.pending.size } }
 }

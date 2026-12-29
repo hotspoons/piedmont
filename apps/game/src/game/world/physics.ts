@@ -37,7 +37,9 @@ import type { Site } from '../../world/scene'
 import { toDriveProfile, toVehicleSpec, type VehicleDoc } from '../vehicle/vehicles'
 import { weatherTyres } from '../vehicle/weathertyres'
 import { attachRig } from '../vehicle/rigphysics'
-import { catalogue, newSeen, solidCount, detachInstance, detachedOffset, type PropRecord } from './worldbodies'
+import { catalogue, newSeen, solidCount, detachInstance, detachedOffset, hideInstance, type PropRecord } from './worldbodies'
+import { PropList } from './proplist'
+import { FreshGround } from './freshground'
 import * as T from '../../tuning'
 import { param } from '../../url'
 
@@ -282,6 +284,7 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
   /** how far round the car the ground is re-checked against what the tiles hold, metres (see update) */
   const STALE_LOOK_M = 80
   let staleAt = 0
+  const fresh = new FreshGround(terrain)
   const parts = { rocks: 0, terrain: 0, trees: 0, props: 0, decks: 0, step: 0, detached: 0 }
 
   /*
@@ -400,7 +403,8 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
    */
   const onStuntSurface = (x: number, z: number): boolean => site.sceneryCleared(x, -z)
 
-  let props: PropRecord[] | null = null
+  const props = new PropList(hideInstance)
+  let catalogued = false
   /**
    * The props that may have colliders — everything the world placed, less whatever is standing
    * inside a stunt fixture.
@@ -415,13 +419,11 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
    */
   const PROPS_LOOK = 45 // updates between two looks at what has arrived
   const seen = newSeen()
-  const at = (p: PropRecord) => `${p.kind}|${p.x.toFixed(2)}|${p.z.toFixed(2)}`
-  /** every place that already has its record: a cell that is rebuilt brings the same things again */
-  const have = new Map<string, PropRecord>()
   /** what has arrived since it was last asked */
   const propList = (): PropRecord[] =>
     catalogue(site, { max: T.PHYS_PROP_CATALOGUE, seen }).filter((p) => !site.sceneryCleared(p.x, -p.z))
-  const firstProps = (): PropRecord[] => { const list = propList(); for (const p of list) have.set(at(p), p); return list }
+  /** what the world placed, read the first time somebody asks */
+  const known = (): PropList => { if (!catalogued) { catalogued = true; props.add(propList()) } return props }
   const standing = new Map<number, { rec: PropRecord; collider: ReturnType<typeof addStatic> }>()
   /** the soft breakables, by collider handle: what breaks them is a touch, not an impulse */
   const soft = new Map<number, { rec: PropRecord; spec: { threshold: number; mass: number; transfer: number; tag: number } }>()
@@ -434,9 +436,17 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
   let propsSeen = -1
   let brokenCount = 0
 
+  const top = (o: THREE.Object3D): THREE.Object3D => { while (o.parent) o = o.parent; return o }
+  const unstand = (i: number, collider: ReturnType<typeof addStatic>) => {
+    const body = collider.parent()
+    if (body) phys.world.removeRigidBody(body)
+    soft.delete(collider.handle)
+    standing.delete(i)
+  }
+
   function refreshProps(x: number, z: number) {
     if (T.PHYS_PROPS <= 0) return
-    props ??= firstProps()
+    known()
     const radius = T.PHYS_PROP_RADIUS_M
     /*
      * A street can also arrive round a car that stands still (after a teleport, or parked), and its
@@ -452,32 +462,31 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
     }
     if (!arrived && Math.hypot(x - propsAt.x, z - propsAt.z) < radius * 0.25) return
     propsAt = { x, z }
-    // THE WORLD ARRIVES AS YOU DRIVE, and what a street brings with it stands from then on. The list
-    // only ever GROWS, at its end: `standing` and the breakables hold indices into it.
+    // THE WORLD ARRIVES AS YOU DRIVE, and goes again behind you (world/keeping.ts). A record keeps its number
+    // for as long as it is there: `standing` and the breakables hold them.
     const count = solidCount(site)
     if (count !== propsCount) {
       if (propsCount >= 0) {
-        for (const p of propList()) {
-          const k = at(p), old = have.get(k)
-          // the same post in a new batch: what breaks off has to come out of the one that is drawn
-          if (old) { old.mesh = p.mesh; old.instance = p.instance; old.off = false } else { have.set(k, p); props.push(p) }
-        }
+        props.add(propList())
+        const here = new Set<object>(site.manifest.buildings ?? []), tops = new Set([site.group, ...Object.values(site.layers)].filter((o) => (o as THREE.Object3D | null)?.isObject3D).map((o) => top(o as THREE.Object3D)))
+        props.sweep((o) => (o as THREE.Object3D).isObject3D ? tops.has(top(o as THREE.Object3D)) : here.has(o), (i) => {
+          const s = standing.get(i)
+          if (!s) return true
+          // what has come off lies about for as long as it did before, and nobody else gets its number
+          if (breakables.isBroken(s.collider)) return false
+          unstand(i, s.collider)
+          return true
+        })
       }
       propsCount = count
     }
 
     // nearest first, and only what is in range: the budget goes where it can be hit
-    const near: { i: number; d: number }[] = []
-    for (let i = 0; i < props.length; i++) {
-      const p = props[i]
-      const d = Math.hypot(p.x - x, p.z - z)
-      if (d <= radius) near.push({ i, d })
-    }
-    near.sort((a, b) => a.d - b.d)
+    const near = props.near(x, z, radius)
     const want = new Set<number>()
     for (const { i } of near.slice(0, T.PHYS_PROP_BUDGET)) {
       want.add(i)
-      const p = props[i]
+      const p = props.at(i)!
       if (standing.has(i) || p.off || (p.of && hollowed.has(p.of))) continue
       const collider = addStatic(phys, {
         kind: 'box',
@@ -513,10 +522,7 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
       // A prop that has BROKEN is a dynamic body somebody is looking at; letting the streamer
       // reclaim it would make wreckage vanish as you drove away from it mid-tumble.
       if (breakables.isBroken(held.collider)) continue
-      const body = held.collider.parent()
-      if (body) phys.world.removeRigidBody(body)
-      soft.delete(held.collider.handle)
-      standing.delete(i)
+      unstand(i, held.collider)
     }
   }
 
@@ -655,8 +661,9 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
   breakables.onBreak((e) => {
     brokenCount++
     const i = e.spec.tag as number
-    const rec = props?.[i]
+    const rec = props.at(i)
     if (!rec) return
+    props.broke(rec)
     const mesh = detachInstance(rec)
     if (!mesh) return
     detachedOffset(rec, offset)
@@ -889,13 +896,13 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
 
     breakables,
     onBreak: (fn) => breakables.onBreak(fn),
-    onBroken: (fn) => breakables.onBreak((e) => { const r = props?.[e.spec.tag as number]; if (r) fn(r.kind, r.mass, e) }),
+    onBroken: (fn) => breakables.onBreak((e) => { const r = props.at(e.spec.tag as number); if (r) fn(r.kind, r.mass, e) }),
     setRammer(h) { rammer = h },
 
     setPropSolid(mesh, instance, on) {
-      const i = (props ?? []).findIndex((p) => p.mesh === mesh && p.instance === instance)
+      const i = props.of(mesh, instance)
       if (i < 0) return
-      props![i].off = !on
+      props.at(i)!.off = !on
       standing.get(i)?.collider.setEnabled(on)
       // one that streamed out meanwhile is looked for again
       if (on && !standing.has(i)) propsAt = { x: Infinity, z: Infinity }
@@ -917,10 +924,9 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
     },
 
     nearestProp(x, z, include = [], exclude = []) {
-      props ??= firstProps()
       let best: PropRecord | null = null
       let bestD = Infinity
-      for (const p of props) {
+      for (const p of known().all()) {
         if (include.length && !include.some((k) => p.kind.includes(k))) continue
         if (exclude.some((k) => p.kind.includes(k))) continue
         const d = Math.hypot(p.x - x, p.z - z)
@@ -970,9 +976,8 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
     },
 
     propMasses() {
-      props ??= firstProps()
       const out: Record<string, { count: number; min: number; max: number; mean: number; breakable: boolean }> = {}
-      for (const p of props) {
+      for (const p of known().all()) {
         // by the batch's own name minus its index, so `furniture:signal:2` and `:3` are one row
         const key = p.kind.replace(/:\d+[A-Za-z]*$/, '')
         const r = (out[key] ??= { count: 0, min: Infinity, max: -Infinity, mean: 0, breakable: false })
@@ -997,11 +1002,11 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
        * goes on changing: a road arrives, a finer height tile replaces a coarse one. The engine
        * re-checks a tile only under the wheels, so the car met the old ground as a step nobody could
        * see and then had it corrected beneath it. One point a frame, round and round within
-       * STALE_LOOK_M, asks the same question early; a tile that still agrees costs 25 samples.
+       * STALE_LOOK_M, asks the same question early (freshground.ts); a tile that still agrees costs 25 samples.
        */
       const look = (staleAt = (staleAt + 1) % 72)
       const lookR = 12 + (STALE_LOOK_M - 12) * Math.sqrt(look / 72), lookA = look * 2.39996
-      terrain.update(eye.x + Math.cos(lookA) * lookR, eye.z + Math.sin(lookA) * lookR, 0)
+      fresh.look(eye.x + Math.cos(lookA) * lookR, eye.z + Math.sin(lookA) * lookR)
       terrain.update(eye.x, eye.z, T.PHYS_TILE_BUDGET, T.PHYS_TILE_MS, focus)
       const t1 = performance.now()
       refreshTrees(eye.x, eye.z)
@@ -1070,9 +1075,9 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
         trees: trees.size,
         rocks: rockCols.size,
         props: standing.size,
-        catalogued: props?.length ?? 0,
+        catalogued: props.size,
         broken: brokenCount,
-        merged: (props as (PropRecord[] & { merged?: number }) | null)?.merged ?? 0,
+        merged: props.merged,
         buildMs: +buildMs.toFixed(2),
         parts: { ...parts },
       }
@@ -1088,7 +1093,7 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
       deckCols.clear()
       rockCols.clear()
       standing.clear()
-      props = null
+      props.clear()
       trees.clear()
       breakables.free()
       terrain.free()

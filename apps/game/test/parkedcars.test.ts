@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
-import { buildParkedCars, kerbSpots, tickParkedCars, type KerbRoad } from '../src/world/parkedcars'
+import { buildParkedCars, kerbSpots, parkedWithin, returnParked, takeParked, tickParkedCars, type KerbRoad, type ParkedCar } from '../src/world/parkedcars'
 
 /** a street running east for 300 m, 12 m wide */
 const road = (over: Partial<KerbRoad> = {}): KerbRoad => ({
@@ -48,8 +48,8 @@ describe('cars at the kerb', () => {
   })
   it('draws one level at a time, coarser with distance, and none out of sight', () => {
     const g = buildParkedCars(kerbSpots(road(), env, 0, 100))!
-    new THREE.Group().add(g)
-    const seen = () => { const l = g.children.filter((o) => o.visible && !o.name.includes('shade')) as THREE.InstancedMesh[]; return { names: new Set(l.map((o) => o.name.split(':').slice(0, 2).join(':'))), tris: Math.max(0, ...l.map((o) => o.geometry.index!.count / 3)) } }
+    const world = new THREE.Group().add(g)
+    const seen = () => { const l: THREE.InstancedMesh[] = []; world.traverseVisible((o) => { const m = o as THREE.InstancedMesh; if (m.isInstancedMesh && m.count && !o.name.includes('shade')) l.push(m) }); return { names: new Set(l.map((o) => o.name.split(':').slice(0, 2).join(':'))), tris: Math.max(0, ...l.map((o) => o.geometry.index!.count / 3)) } }
     const at = (x: number) => { tickParkedCars(x, 0); return seen() }
     expect(at(5000).names.size).toBe(0)
     const speck = at(400), mid = at(170), near = at(50)
@@ -59,5 +59,31 @@ describe('cars at the kerb', () => {
     expect(speck.tris).toBeLessThan(600)
     expect(mid.tris).toBeLessThan(2600)
     expect(near.tris).toBeLessThan(7000)
+  })
+  it('draws the far ones of all groups together, without who has left and without a street that is gone', () => {
+    const all = kerbSpots(road(), env, 0, 200), half = all.length >> 1, world = new THREE.Group()
+    const a = buildParkedCars(all.slice(0, half))!, b = buildParkedCars(all.slice(half))!
+    world.add(a, b)
+    const count = (what: string) => { let n = 0; world.traverseVisible((o) => { const m = o as THREE.InstancedMesh; if (m.isInstancedMesh && m.name.includes(what)) n += m.count }); return n }
+    tickParkedCars(500, 0)
+    expect(count('speck')).toBe(all.length)
+    expect(count('shade')).toBe(all.length)
+    let car: ParkedCar | null = null
+    parkedWithin(all[0].x, all[0].z, 0.1, (c) => { car = c })
+    takeParked(car!)
+    expect(count('speck')).toBe(all.length - 1)
+    returnParked(all[0])
+    expect(count('speck')).toBe(all.length)
+    world.remove(b)
+    tickParkedCars(500, 0)
+    expect(count('speck')).toBe(half)
+    expect(count('shade')).toBe(half)
+    a.visible = false
+    tickParkedCars(500, 0)
+    expect(count('shade')).toBe(0)
+    a.visible = true
+    tickParkedCars(0, 0)
+    expect(count('speck')).toBe(0)
+    expect(count('shade')).toBe(half)
   })
 })

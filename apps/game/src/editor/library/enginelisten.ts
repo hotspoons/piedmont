@@ -19,8 +19,9 @@
 // THE GESTURE IS THE BUTTON. An AudioContext created inside a click handler is allowed to start, so
 // `listen()` must be called synchronously from one — which it is, and which is why there is no
 // "enable audio" step anywhere in this file.
-import { EngineSim, ENGINES, RPM_PER_RAD, enginesByGroup, type EngineProfile } from '@apex/enginesim'
+import { type EngineSim, ENGINES, RPM_PER_RAD, enginesByGroup, type EngineProfile } from '@apex/enginesim'
 import { engineScript, type EngineRecipe } from '../../game/vehicle/enginerecipe'
+import { createEngine } from '../../game/vehicle/simengine'
 
 /**
  * An engine script's rev range, in RPM.
@@ -138,7 +139,7 @@ class Bench {
       // is how an editor ends up with a context the browser refuses to start.
       this.ctx ??= new AudioContext()
       if (this.ctx.state === 'suspended') await this.ctx.resume()
-      const sim = await EngineSim.create(this.ctx)
+      const sim = await createEngine(this.ctx)
       if (mine !== this.token) { sim.disconnect(); return }
       const profile = await (typeof o.setup === 'string' ? sim.load(o.setup) : sim.loadSource(engineScript(o.setup)))
       if (mine !== this.token) { sim.disconnect(); return }

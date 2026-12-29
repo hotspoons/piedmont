@@ -8,7 +8,9 @@ import { type CellGL, MapGL } from './mapgl'
 import { MapInk, type MapMark, type MapMe } from './mapink'
 import { footprint, type MapView } from './mapview'
 import { MapSea, type SeaManifest } from './mapsea'
-import { Follow, RoadMap, type Route } from './route'
+import { BESIDE_M, Guide } from './guide'
+import { RoadGraph, type Way } from './roadgraph'
+import { landing, type Landing, RoadMap, type Route } from './route'
 
 export interface MapIndex { size_m: number; dir: string; cells?: { x: number; y: number }[]; levels?: Record<string, { cell_m: number; tiles?: { x: number; y: number }[] }> }
 export type ToMap =
@@ -17,6 +19,8 @@ export type ToMap =
   | { type: 'marks'; marks: MapMark[] }
   /** where to find a way to, over the roads; null: nowhere */
   | { type: 'goal'; at: { x: number; y: number } | null }
+  /** where somebody would be put down who asked for this place */
+  | { type: 'land'; at: { x: number; y: number }; id: number }
   /** the sea stands at another height */
   | { type: 'sea'; level: number }
   /** where nothing need be drawn: a hidden map */
@@ -24,7 +28,11 @@ export type ToMap =
 export interface MapNav { /** metres left, by road and then across country */ left: number; turn: 'L' | 'R' | null; /** metres to that turn */ at: number; road: string }
 export type FromMap =
   | { type: 'ready'; bbox: [number, number, number, number] }
-  | { type: 'nav'; nav: MapNav | null }
+  /** `none`: no road leads there */
+  | { type: 'nav'; nav: MapNav | null; none: boolean }
+  /** the end of the way */
+  | { type: 'there' }
+  | { type: 'land'; id: number; road: Landing | null }
   | { type: 'stats'; cells: number; pending: number; draws: number; ms: number; level: string; triangles: number }
   /** the first picture at this size is there */
   | { type: 'drawn'; full: boolean }
@@ -36,6 +44,10 @@ const KEEP = 90
 const KEEP_SEA = 48
 /** squares of road read to find a way; further than that the way is found as you come nearer */
 const REACH_CELLS = 40
+/** ms of looking for a way at a time */
+const SLICE_MS = 4
+/** m the player goes before the roads round them are read again for the way's exact line */
+const SHAPE_M = 500
 
 interface Held { gl: CellGL; used: number; triangles: number }
 interface Roads { roads: MapRoad[]; junctions: NetJunction[] }
@@ -75,12 +87,16 @@ export class MapCore {
   private network: { key: string; map: RoadMap } | null = null
   private goal: { x: number; y: number } | null = null
   private goalSeq = 0
-  private follow: Follow | null = null
+  private readonly guide = new Guide()
+  private graph: Promise<RoadGraph | null> | null = null
+  private way: Way | null = null
   private finding = false
-  private foundFor: { x: number; y: number } | null = null
-  private foundAt = 0
+  /** the roads round the player as they are drawn, and where the player was when they were read */
+  private shapes: Map<string, MapRoad> = new Map()
+  private shapedAt: { x: number; y: number } | null = null
+  private shaping = false
+  private moreAt = 0
   private drawnAt = -Infinity
-  private lost = 0
   private told = ''
   private size: boolean | null = null
 
@@ -91,13 +107,16 @@ export class MapCore {
     else if (m.type === 'frame') { this.frame = m; this.wake() }
     else if (m.type === 'marks') { this.marks = m.marks; this.wake() }
     else if (m.type === 'sea') { if (m.level !== this.seaAt) { this.seaAt = m.level; this.seaTide++; for (const h of this.seaHeld.values()) this.gl?.remove(h.gl); this.seaHeld.clear(); this.seaAsked.clear(); this.seaNone.clear(); this.seaShown = []; this.wake() } }
+    else if (m.type === 'land') void this.land(m)
     else if (m.type === 'rest') { this.resting = m.on; if (!m.on) this.wake() }
     else {
       const was = this.goal
+      // another place, and not the same one moving: whatever is being looked for is not it
+      if (!m.at || !was || Math.hypot(m.at.x - was.x, m.at.y - was.y) > 60) { this.goalSeq++; this.guide.aim(null); this.way = null }
       this.goal = m.at
-      if (!m.at) { this.goalSeq++; this.setRoute(null); this.foundFor = null; this.tell() }
-      // something that moves is looked for again when it has gone some way, and not every step
-      else if (!was || !this.foundFor || Math.hypot(m.at.x - this.foundFor.x, m.at.y - this.foundFor.y) > 60) void this.find()
+      this.guide.aim(m.at)
+      if (!m.at) this.gl?.setRoute(null)
+      this.tell()
       this.wake()
     }
   }
@@ -123,7 +142,6 @@ export class MapCore {
     this.wholeRoads = { roads: branches, junctions: doc.intersections?.list ?? [] }
     this.post({ type: 'ready', bbox: doc.bbox })
     this.wake()
-    if (this.goal) void this.find()
   }
 
   // ---- pictures ------------------------------------------------------------------------------
@@ -179,12 +197,12 @@ export class MapCore {
     const list = [...new Set([...(ready ? [] : this.shown), ...want])].filter((k) => this.held.has(k))
     if (ready) this.shown = want
     const cells = [...base.filter((k) => this.held.has(k) && seen(k)), ...list].map((k) => { const h = this.held.get(k)!; h.used = this.tick; return h.gl })
-    this.guide(f)
+    this.lead(f)
     // last, so that it lies over the woods and lawns that reach into it, and under everything built
     cells.push(...this.seaCells(box, v))
     gl.draw(v, f.dpr, cells)
-    const g = this.goal, end = this.follow?.route.pts.at(-1)
-    const dash: [number, number, number, number] | null = !g ? null : this.follow && end ? (this.follow.route.short > 40 ? [end[0], end[1], g.x, g.y] : null) : f.me && this.finding ? [f.me.x, f.me.y, g.x, g.y] : null
+    const g = this.goal, w = this.guide.follow, end = w?.route.pts.at(-1)
+    const dash: [number, number, number, number] | null = !g ? null : w && end ? (w.route.short > BESIDE_M ? [end[0], end[1], g.x, g.y] : null) : f.me && (this.finding || this.guide.across || this.guide.none) ? [f.me.x, f.me.y, g.x, g.y] : null
     this.ink.draw({ view: v, me: f.me, marks: this.marks, cells: cells.map((c) => c.cell), full: f.full, dash }, f.dpr)
     if (this.size !== f.full) this.post({ type: 'drawn', full: (this.size = f.full) })
     this.ms = this.ms * 0.9 + (performance.now() - t0) * 0.1
@@ -277,64 +295,106 @@ export class MapCore {
     return { key: keys.join(' '), list: [whole, ...list] }
   }
 
+  private async land(m: Extract<ToMap, { type: 'land' }>) {
+    let road: Landing | null = null
+    try { if (this.wholeRoads) road = landing((await this.roadsFor(m.at, m.at)).list.flatMap((r) => r.roads), m.at.x, m.at.y) } catch { /* then it is the place itself */ }
+    this.post({ type: 'land', id: m.id, road })
+  }
+
+  /** the whole map's roads as one graph, asked for with the first goal: five megabytes on the largest map */
+  private wholeGraph(): Promise<RoadGraph | null> {
+    return (this.graph ??= fetch(`${this.base}/roadgraph.bin`).then(async (r) => (r.ok ? RoadGraph.read(await r.arrayBuffer()) : null)).catch(() => null))
+  }
+
   private async find() {
     const goal = this.goal, me = this.frame?.me
-    if (!goal || !me || !this.wholeRoads || this.finding) return
+    if (this.finding || !goal || !me || !this.wholeRoads) return
     const seq = this.goalSeq
     this.finding = true
-    this.foundFor = { ...goal }
-    this.foundAt = performance.now()
-    let route: Route | null = null
+    let route: Route | null = null, way: Way | null = null
     try {
-      const { key, list } = await this.roadsFor(me, goal)
-      if (this.network?.key !== key) {
-        const roads = new Map<string, MapRoad>(), junctions = new Map<string, NetJunction>()
-        for (const r of list) { for (const q of r.roads) if (q.coords?.length > 1) roads.set(q.id ?? `${q.coords[0]}`, q); for (const j of r.junctions) junctions.set(j.id, j) }
-        this.network = { key, map: new RoadMap([...roads.values()], [...junctions.values()]) }
+      const graph = await this.wholeGraph(), at = this.frame?.me ?? me, from = { x: at.x, y: at.y, heading: at.yaw, speed: at.speed }
+      if (graph) {
+        way = await this.sliced(graph.find(from, goal), () => seq === this.goalSeq)
+        if (way) route = graph.route(way, this.shapes)
+      } else {
+        // a map from before there was that file: by the squares between here and there
+        const { key, list } = await this.roadsFor(me, goal)
+        if (this.network?.key !== key) {
+          const roads = new Map<string, MapRoad>(), junctions = new Map<string, NetJunction>()
+          for (const r of list) { for (const q of r.roads) if (q.coords?.length > 1) roads.set(q.id ?? `${q.coords[0]}`, q); for (const j of r.junctions) junctions.set(j.id, j) }
+          this.network = { key, map: new RoadMap([...roads.values()], [...junctions.values()]) }
+        }
+        route = this.network.map.route(from, goal)
       }
-      const at = this.frame?.me ?? me
-      route = this.network.map.route({ x: at.x, y: at.y, heading: at.yaw }, goal)
     } catch (e) { this.post({ type: 'error', message: `no way found: ${String(e)}` }) }
     this.finding = false
-    if (seq !== this.goalSeq) { if (this.goal) void this.find(); return }
-    this.setRoute(route)
+    // they have changed their mind meanwhile
+    if (seq !== this.goalSeq) { if (this.goal) this.wake(); return }
+    this.way = way
+    this.guide.found(route)
+    this.shapedAt = null
+    this.drawnAt = -Infinity
+    if (!route) this.gl?.setRoute(null)
+    this.tell()
     this.wake()
   }
-
-  private setRoute(r: Route | null) {
-    this.follow = r ? new Follow(r) : null
-    this.drawnAt = -Infinity
-    this.lost = 0
-    if (!r) this.gl?.setRoute(null)
+  /** a search a few milliseconds at a time: where this runs on the page's own thread, a frame has other work too */
+  private async sliced<T>(work: Generator<void, T>, wanted: () => boolean): Promise<T | null> {
+    for (;;) {
+      const t0 = performance.now()
+      while (performance.now() - t0 < SLICE_MS) { const r = work.next(); if (r.done) return r.value }
+      await new Promise((r) => setTimeout(r, 0))
+      if (!wanted()) return null
+    }
   }
 
-  /** follow the player along it, take what is behind them off the map, and look again when they have left it */
-  private guide(f: NonNullable<MapCore['frame']>) {
-    const now = performance.now(), me = f.me
+  /** near the player the way lies on the roads as they are drawn, from the squares round them; far off the graph's own line will do */
+  private async reshape(me: MapMe) {
+    const way = this.way
+    if (!way || this.shaping || (this.shapedAt && Math.hypot(me.x - this.shapedAt.x, me.y - this.shapedAt.y) < SHAPE_M)) return
+    this.shaping = true
+    this.shapedAt = { x: me.x, y: me.y }
+    try {
+      const { list } = await this.roadsFor(me, me), graph = await this.wholeGraph()
+      this.shapes = new Map(list.flatMap((r) => r.roads).flatMap((r) => (r.id && r.coords?.length > 1 ? [[r.id, r] as const] : [])))
+      if (graph && way === this.way) { this.guide.redrawn(graph.route(way, this.shapes)); this.drawnAt = -Infinity; this.wake() }
+    } catch { /* then it keeps the line it has */ } finally { this.shaping = false }
+  }
+
+  /** follow the player along it, take what is behind them off the map, and look again when they have left it (guide.ts) */
+  private lead(f: NonNullable<MapCore['frame']>) {
+    const me = f.me
     if (!this.goal || !me) return
-    const w = this.follow
-    if (!w) { if (!this.finding && now - this.foundAt > 5000) void this.find(); return }
-    w.update(me.x, me.y)
-    if (w.off > 45) this.lost ||= now
-    else this.lost = 0
-    // off the way for a while, or near the end of what could be found
-    if (!this.finding && now - this.foundAt > 3000 && ((this.lost && now - this.lost > 1200) || (w.route.short > 400 && w.route.length - w.along < 2500 && now - this.foundAt > 20000))) void this.find()
-    if (Math.abs(w.along - this.drawnAt) > 2) {
-      this.drawnAt = w.along
-      const rest = simplifyRoute(w.rest()), [ox, oy] = rest[0]
-      this.gl!.setRoute(strip(rest, 2.6, 'route', ox, oy), ox, oy)
+    if (!this.finding) {
+      const todo = this.guide.step(performance.now() / 1000, { x: me.x, y: me.y, yaw: me.yaw, speed: me.speed ?? 0 })
+      if (todo === 'find') void this.find()
+      else if (todo === 'there') this.post({ type: 'there' })
+    }
+    const w = this.guide.follow
+    if (!w) { if (this.drawnAt !== -Infinity) { this.drawnAt = -Infinity; this.gl!.setRoute(null) } }
+    else {
+      void this.reshape(me)
+      // an old map's way may end short of the goal: nearer to it, more of the roads are read
+      if (!this.way && !this.finding && w.route.short > 400 && w.route.length - w.along < 2500 && performance.now() - this.moreAt > 20_000) { this.moreAt = performance.now(); void this.find() }
+      if (Math.abs(w.along - this.drawnAt) > 2) {
+        this.drawnAt = w.along
+        const rest = simplifyRoute(w.rest()), [ox, oy] = rest[0]
+        this.gl!.setRoute(strip(rest, 2.6, 'route', ox, oy), ox, oy)
+      }
     }
     this.tell()
   }
 
   private tell() {
-    const w = this.follow
+    const g = this.guide, w = g.follow, me = this.frame?.me
     let nav: MapNav | null = null
-    if (w && this.goal) { const t = w.next(); nav = { left: Math.round(w.route.length - w.along + (w.route.short > 40 ? w.route.short : 0)), turn: t?.turn ?? null, at: t ? Math.round(t.at - w.along) : 0, road: t?.road ?? '' } }
-    const said = nav ? `${Math.round(nav.left / 10)}|${nav.turn}|${Math.round(nav.at / 5)}|${nav.road}` : ''
+    if (w && this.goal) { const t = w.next(); nav = { left: Math.round(w.route.length - w.along + (w.route.short > BESIDE_M ? w.route.short : 0)), turn: t?.turn ?? null, at: t ? Math.round(t.at - w.along) : 0, road: t?.road ?? '' } }
+    else if (g.across && this.goal && me) nav = { left: Math.round(Math.hypot(this.goal.x - me.x, this.goal.y - me.y)), turn: null, at: 0, road: '' }
+    const none = !!this.goal && g.none, said = nav ? `${Math.round(nav.left / 10)}|${nav.turn}|${Math.round(nav.at / 5)}|${nav.road}` : none ? 'none' : ''
     if (said === this.told) return
     this.told = said
-    this.post({ type: 'nav', nav })
+    this.post({ type: 'nav', nav, none })
   }
 }
 

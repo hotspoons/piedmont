@@ -43,12 +43,12 @@ describe('a car leaves its place', () => {
     expect(cars).toHaveLength(12)
     expect(parkedAt(cars[3].mesh, cars[3].slot)).toBe(cars[3])
     takeParked(cars[3])
-    expect(drawn(cars[3])).toEqual([false, false, false, false])
-    for (const c of cars) if (c !== cars[3]) expect(drawn(c)).toEqual([true, true, true, true])
+    expect(drawn(cars[3])).toEqual([false, false])
+    for (const c of cars) if (c !== cars[3]) expect(drawn(c)).toEqual([true, true])
     expect(parkedNear(21, 0, 3)).toBe(false)
     expect(parkedAlong().get('r')).toHaveLength(11)
     expect(returnParked(cars[3].spot)).toBe(cars[3])
-    expect(drawn(cars[3])).toEqual([true, true, true, true])
+    expect(drawn(cars[3])).toEqual([true, true])
     expect(parkedAlong().get('r')).toHaveLength(12)
   })
   it('for good: the street built again does not bring it back until it is returned', () => {
@@ -57,7 +57,7 @@ describe('a car leaves its place', () => {
     scene.add(buildParkedCars(spots())!)
     expect(all()).toHaveLength(11)
     const car = returnParked(spots()[5])!
-    expect(drawn(car)).toEqual([true, true, true, true])
+    expect(drawn(car)).toEqual([true, true])
     expect(all()).toHaveLength(12)
   })
 })
@@ -82,7 +82,7 @@ describe('hitting one', () => {
     expect(l.stats.armed).toBe(1)
     expect(f.solid.get(`${car.mesh.id}|${car.slot}`)).toBe(false)
     // still drawn as a parked car: it has not been touched
-    expect(drawn(car)).toEqual([true, true, true, true])
+    expect(drawn(car)).toEqual([true, true])
     for (let i = 0; i < 80; i++) l.tick(0.016, EYE, [], 0)
     expect(f.solid.get(`${car.mesh.id}|${car.slot}`)).toBe(true)
     expect(f.bodies[0].alive).toBe(false)
@@ -103,12 +103,12 @@ describe('hitting one', () => {
     l.tick(0.016, EYE, [], 0)
     expect(parkedAlong().get('r')).toHaveLength(11)
     expect(l.count).toBe(1)
-    expect(drawn(car)).toEqual([false, false, false, false])
+    expect(drawn(car)).toEqual([false, false])
     const at: number[][] = []
     l.each((x, z) => at.push([x, z]))
     expect(at).toEqual([[14, -3]])
     l.dispose()
-    expect(drawn(car)).toEqual([true, true, true, true])
+    expect(drawn(car)).toEqual([true, true])
     expect(f.solid.get(`${car.mesh.id}|${car.slot}`)).toBe(true)
   })
   it('with a missile throws those in reach away from it, the nearest hardest', () => {

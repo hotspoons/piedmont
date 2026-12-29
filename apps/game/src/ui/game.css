@@ -390,10 +390,13 @@ body.chrome-off .modename, body.paused .modename { display: none; }
 .rideprompt:empty { display: none; }
 .rideprompt .btn { gap: var(--s2); white-space: nowrap; }
 body.chrome-off .rideprompt, body.paused .rideprompt { display: none; }
-.holdsign { position: fixed; left: 50%; bottom: 31%; transform: translateX(-50%); z-index: var(--z-panel); display: grid; gap: 5px; justify-items: center; font-size: var(--text-sm); font-weight: var(--weight-medium); color: var(--hud-ink); text-shadow: var(--hud-shadow); pointer-events: none; }
-.holdsign[hidden], body.paused .holdsign { display: none; }
-.holdsign-bar { width: 96px; height: 4px; border-radius: var(--r-full); background: var(--hud-track); box-shadow: 0 0 0 1px var(--hud-line); overflow: hidden; }
-.holdsign-bar i { display: block; height: 100%; background: var(--hud-ink); transform: scaleX(0); transform-origin: left; }
+.holdsign { position: fixed; left: 50%; bottom: 31%; transform: translateX(-50%); z-index: var(--z-panel); display: grid; gap: 6px; justify-items: center; font-size: var(--text-sm); font-weight: var(--weight-medium); color: var(--hud-ink); text-shadow: var(--hud-shadow); white-space: nowrap; pointer-events: none; }
+.holdsign.at { left: 0; top: 0; bottom: auto; transform: translate(-50%, -24px); z-index: calc(var(--z-modal) + 1); }
+.holdsign[hidden], body.paused .holdsign:not(.at) { display: none; }
+.holdsign-ring { width: 48px; height: 48px; filter: drop-shadow(0 0 2px rgb(0 0 0 / 70%)); }
+.holdsign-ring svg { display: block; width: 100%; height: 100%; transform: rotate(-90deg); }
+.holdsign-ring circle { fill: none; stroke: var(--hud-track); stroke-width: 4; }
+.holdsign-ring circle + circle { stroke: var(--hud-ink); }
 
 /* a game's own menu, beside the road rather than over it */
 .gamemenu-own { position: fixed; right: max(var(--s6, 32px), 9vw); top: 50%; transform: translateY(-50%); z-index: var(--z-panel); width: min(320px, 80vw); display: grid; gap: var(--s2); padding: var(--s3); color: var(--hud-ink); background: var(--hud-bg-solid); border: 1px solid var(--hud-line); border-radius: var(--r3); }

@@ -122,7 +122,7 @@ export type Freedom = 'developer' | 'teleport' | 'transport'
 export class GamePolicy {
   /** the Developer view toggle is offered, and `?ui=dev`'s stored counterpart honoured */
   developer = true
-  /** a double-click on the map drops the car there */
+  /** a long press on the map puts the player there */
   teleport = true
   /** Tab, V, B and the Fly button: the player may change how they get about */
   transport = true
