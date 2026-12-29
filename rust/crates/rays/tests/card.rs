@@ -274,10 +274,14 @@ fn more_of_everything_than_the_tables_hold() {
 /// Some cards finish a structure late and do not say so to what is made of it (works.rs). Here every one is late by three pictures, and in each picture a piece comes, one goes or a wall is broken off:
 /// there is ground everywhere in every one, what is new is shown before long although more comes all the time, and nothing ever stands still for it.
 #[test]
-fn no_hole_while_the_card_is_late() {
+fn no_hole_while_the_card_is_late() { late(usize::MAX) }
+/// The same with every whole put together beside the pictures, as it is where there are many trees.
+#[test]
+fn no_hole_while_it_is_put_together_beside() { late(0) }
+fn late(beside: usize) {
     let Some(mut l) = Lawn::new("low") else { return };
     { let mut k = l.knobs.borrow_mut(); k.set("rays", 4.0).unwrap(); k.set("scale", 1.0).unwrap(); k.set("bounces", 0.0).unwrap(); k.set("grass", 0.0).unwrap(); k.set("denoise", 0.0).unwrap(); }
-    l.s.tracer = Some(Box::new(Rays::new(&l.g, &Default::default(), l.knobs.clone(), None).with(Some(64 << 30)).late(3)));
+    l.s.tracer = Some(Box::new(Rays::new(&l.g, &Default::default(), l.knobs.clone(), None).with(Some(64 << 30)).late(3).beside(beside)));
     l.still = false;
     l.s.keep(|_| false);
     l.s.from(FINEST, [0.0, 380.0, 60.0]);

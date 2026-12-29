@@ -35,7 +35,8 @@ Each is nearly alone in its files.
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
 | Keys and pad for car, foot, wheels, boats, aircraft | `game/move/gameinput.ts`, `session/gamesettings.ts` | There. The left trigger opens no map: the D-pad's down does. The page reads pads a browser has no mapping for (Chrome on a Mac) by the web game's own rules, `web/pads.ts`; tried with made-up pads, not yet with a real one | | |
-| D-pad left and right go through vehicles, unless a game has them | `main.ts`, `session/programmenu.ts` | There |  |  |
+| D-pad left and right go through vehicles, unless a game has them | `main.ts`, `session/programmenu.ts` | There, and other than the web: they stay among those on land, in the air, on the water or by one's own strength, and D-pad up or H goes to the next of these four |  | `engine/rides.rs`, `engine/vehicles.rs` |
+| Camera up and down turned over | | Rust only: one direction everywhere, mouse and pad each with a switch | | `engine/input.rs`, `view/menu.rs` |
 | Rebinding, "put every key back" | `ui/gamemenu.ts` | Same: every key and button, more than one of each, two that ask for the same are shown; the mouse's buttons stay as they are | | `view/menu/keys.rs`, `engine/input.rs` |
 | Rumble | `@apex/engine` Haptics | Partly: blows, landings, guns, blasts, bites, and grass under the wheels, with a strength in the menu; on Windows by XInput, on Linux, and in the page where the browser shakes a pad. Not on a Mac: the library for pads has no motors there, and the menu says so. Not tried on a real pad | S | `engine/feel.rs`, `app/pad.rs`, `web/pads.ts` |
 | Look round the car and back | `session/looksettle.ts`, `move/chaselook.ts` | There | | |

@@ -17,7 +17,7 @@ const KEPT: [&str; 9] = ["Escape", "F5", "F6", "F11", "F12", "Backquote", "MetaL
 enum Is { Over(&'static str), Does(&'static str, &'static str), Fixed(&'static str, &'static str, &'static str), Back }
 use Is::*;
 const ALL: &[Is] = &[
-    Over("Everywhere"), Does("Get in or out", "enter"), Does("Back on the road", "recover"), Does("Next vehicle", "drive"), Fixed("The one before", "Shift Tab", "cross left"), Fixed("A new one of it", "the same, held", "the same, held"), Does("On foot", "walk"),
+    Over("Everywhere"), Does("Get in or out", "enter"), Does("Back on the road", "recover"), Does("Next vehicle", "drive"), Fixed("The one before", "Shift Tab", "cross left"), Does("Another kind of vehicle", "kind"), Fixed("A new one of it", "the same, held", "the same, held"), Does("On foot", "walk"),
     Does("Camera", "camera"), Fixed("Look about", "mouse", "right stick"), Does("Fly freely", "freefly"), Does("Lights", "lights"), Does("Hide the display", "interface"), Fixed("Menu", "Escape", "Menu"),
     Over("The map"), Does("Open it", "map"), Does("Nearer", "mapIn"), Does("Further", "mapOut"), Does("As it was", "mapReset"),
     Over("Driving"), Does("Drive, walk", "throttle"), Does("Brake, back", "brake"), Does("Left", "steerLeft"), Does("Right", "steerRight"), Does("Handbrake", "handbrake"), Does("Horn", "horn"), Does("Fire a rocket", "fire"), Does("Fire the gun", "gun"),
@@ -130,7 +130,7 @@ impl Page {
             let s = all.iter().map(|c| name(c)).collect::<Vec<_>>().join(", ");
             let s = match a {
                 "recover" if pad && all.iter().any(|c| i.of("enter", true).contains(c)) => s + ", held",
-                "drive" | "map" if pad && s.is_empty() => { let c = if a == "map" { "b13" } else { "b15" }; if i.taken(c) { s } else { name(c) } }
+                "drive" | "map" | "kind" if pad && s.is_empty() => { let c = match a { "map" => "b13", "kind" => "b12", _ => "b15" }; if i.taken(c) { s } else { name(c) } }
                 _ => s,
             };
             if i.clashes(a, pad).is_empty() { s } else { format!("! {s}") }
