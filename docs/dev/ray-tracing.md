@@ -93,7 +93,8 @@ and a triangle; `rows[custom_data + part]` says what the corners of that part me
 
 - *Corners and structures.* `memory` is the share of the card's memory the whole game may take while rays are on. The app asks the driver how
   much there is (Vulkan's own heap; on a Mac all of its memory; where nobody tells, 4 GB are taken for true); what the usual renderer holds and 400 MB for grass, trees and
-  the denoiser go off it, and the rest is the map's. If the card refuses room all the same, the map gets a tenth less than it had. An eighth of the arena is kept free for the coarse
+  the denoiser go off it, and the rest is the map's, but never less than 512 MB. Where that isn't free beside the game either (a fifth of the card is left
+  to others), rays stay off and the menu says "too little memory" with the numbers. `PIEDMONT_CARD_MB=3000` pretends a card of that size. If the card refuses room all the same, the map gets a tenth less than it had. An eighth of the arena is kept free for the coarse
   ground, trees and grass. When a piece finds no room, whatever is farthest makes way: first its ground, streets, water and wires, and the
   coarse ground of the horizon, which is always there, is shown in their place (`Tracer::coarse`, `view/src/far.rs`); its houses
   stay until they are three times as far off as the ground that went. Trees and what stands about always stay. When there is

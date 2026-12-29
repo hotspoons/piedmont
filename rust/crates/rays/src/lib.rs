@@ -72,7 +72,7 @@ pub struct Rays {
     none: (Buffer, Buffer, TextureView, TextureView, wgpu::Sampler),
     told: Buffer, /** for a sum there is not, which is written to */ idle: Buffer, /** what is gathered, how large that is, and how far its last rays went */ sum: Option<(Buffer, [u32; 2], TextureView)>, /** what is planted, on its way: the jobs and room for the blades */ sown: Option<[Buffer; 2]>, /** the buffers of corners, and which there were */ chunks: Option<(wgpu::BindGroup, u64)>,
     /// bytes the card has, and those the usual renderer holds of them
-    has: Option<u64>, held: u64,
+    has: Option<u64>, held: u64, /** why there is too little for a world worth looking at */ poor: Option<String>,
     /// how it was set for the last picture
     set: Option<Knobs>,
     /// what the last picture was of, and how many samples it has
@@ -87,15 +87,21 @@ fn storage_picture(format: wgpu::TextureFormat) -> BindingType { BindingType::St
 fn see(binding: u32, v: &TextureView) -> Entry<'_> { Entry { binding, resource: Res::TextureView(v) } }
 
 /// Bytes the map's pieces may take: a share of what the card has, without what the usual renderer `held` and what rays take besides
-fn share(has: Option<u64>, share: f32, held: u64) -> u64 { ((has.unwrap_or(FEW_MB) as f64 * f64::from(share) / 100.0) as u64).saturating_sub(held + BESIDES).max(LEAST) }
-/// what a card is taken to have that does not tell; what grass, trees, the pictures of the denoiser and the arena's empty end take; and what a map is given in any case
-const FEW_MB: u64 = 4 << 30;
+///
+/// Never less than a world can be shown with; an error where not even that is left beside the game.
+fn share(has: Option<u64>, share: f32, held: u64) -> Result<u64, String> {
+    let (all, mb) = (has.unwrap_or(FEW), |b: u64| b / 1_000_000);
+    if all / 5 * 4 < held + BESIDES + LEAST { return Err(format!("too little memory: {} {} MB, the usual picture holds {}, and rays need at least {} more", if has.is_some() { "the card has" } else { "the card doesn't say what it has, so it is taken to have" }, mb(all), mb(held), mb(BESIDES + LEAST))) }
+    Ok(((all as f64 * f64::from(share) / 100.0) as u64).saturating_sub(held + BESIDES).max(LEAST))
+}
+/// what a card is taken to have that does not tell; what grass, trees, the pictures of the denoiser and the arena's empty end take; and the least a map is shown with
+const FEW: u64 = 4 << 30;
 const BESIDES: u64 = 400 << 20;
-const LEAST: u64 = 192 << 20;
+const LEAST: u64 = 512 << 20;
 impl Rays {
     /// `memory`: bytes the card has, where somebody knows
     pub fn with(mut self, memory: Option<u64>) -> Rays { self.has = memory; self.allow(); self }
-    fn allow(&mut self) { let much = self.knobs.borrow().get("memory"); self.world.most = share(self.has, much, self.held) }
+    fn allow(&mut self) { let much = self.knobs.borrow().get("memory"); match share(self.has, much, self.held) { Ok(most) => { self.world.most = most; self.poor = None } Err(e) => self.poor = Some(e) } }
     /// `g`: opened with what `able` asked for; `shapes`: all that can stand about, as the scene has it; `does`: its programs, if somebody made them ready (`prepare`), or each is made when it is first asked for
     pub fn new(g: &Gpu, shapes: &Shapes, knobs: Rc<RefCell<Knobs>>, does: Option<Programs>) -> Rays {
         let d = &g.device;
@@ -103,7 +109,7 @@ impl Rays {
         let dot = d.create_texture(&wgpu::TextureDescriptor { label: Some("none"), size: Default::default(), mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba8Unorm, usage: wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[], texture_binding_view_dimension: None });
         let of = |dimension| dot.create_view(&wgpu::TextureViewDescriptor { dimension: Some(dimension), ..Default::default() });
         let none = (buffer("none", 256, wgpu::BufferUsages::STORAGE), buffer("no kinds", 4096, wgpu::BufferUsages::UNIFORM), of(Dim::D2), of(Dim::D2Array), d.create_sampler(&Default::default()));
-        Rays { knobs, world: World::new(g, shapes), grass: Grass::default(), panes: Panes::new(d), does: does.unwrap_or_else(|| Programs::new(g, None)), has: None, held: 0, set: None, none, told: buffer("rays: told", TOLD, wgpu::BufferUsages::UNIFORM), idle: buffer("no sum", 256, wgpu::BufferUsages::STORAGE), sum: None, sown: None, chunks: None, key: 0, gathered: 0, seed: 0, before: None, clock: Clock::new(d, &g.queue), size: [[0; 2]; 2] }
+        Rays { knobs, world: World::new(g, shapes), grass: Grass::default(), panes: Panes::new(d), does: does.unwrap_or_else(|| Programs::new(g, None)), has: None, held: 0, poor: None, set: None, none, told: buffer("rays: told", TOLD, wgpu::BufferUsages::UNIFORM), idle: buffer("no sum", 256, wgpu::BufferUsages::STORAGE), sum: None, sown: None, chunks: None, key: 0, gathered: 0, seed: 0, before: None, clock: Clock::new(d, &g.queue), size: [[0; 2]; 2] }
     }
     /// what a ray asks of the scene: `more` is the storage the program reads and the one it writes
     fn scene(&self, g: &Gpu, more: [&Buffer; 2], raw: [&TextureView; 4]) -> wgpu::BindGroup {
@@ -195,7 +201,7 @@ impl Tracer for Rays {
     fn keep_far(&mut self, f: &dyn Fn((u32, u32, u32)) -> bool) { self.world.keep_far(f) }
     fn show_far(&mut self, s: &[((u32, u32, u32), [bool; 4])]) { self.world.show_far(s) }
     /// What a card or its driver refuses here is not the end of the game: the usual renderer draws then.
-    fn trace(&mut self, g: &Gpu, s: &Shot, seen: &Seen, to: [&TextureView; 2], size: [u32; 2]) -> Result<(), String> { let r = careful(g, || self.follow(g, s, seen, to, size)); if let Err(e) = &r { println!("rays: off, for the card refused a picture: {e}") } r }
+    fn trace(&mut self, g: &Gpu, s: &Shot, seen: &Seen, to: [&TextureView; 2], size: [u32; 2]) -> Result<(), String> { if let Some(e) = &self.poor { println!("rays: off: {e}"); return Err(e.clone()) } let r = careful(g, || self.follow(g, s, seen, to, size)); if let Err(e) = &r { println!("rays: off, for the card refused a picture: {e}") } r }
     fn took(&self) -> Option<[f64; 3]> { self.clock.now() }
     fn weight(&self) -> u64 { self.world.arena.weight()[0] + self.sum.as_ref().map_or(0, |s| s.0.size()) + self.does.even.weight() + self.world.rows.as_ref().map_or(0, Buffer::size) + self.world.structures() + self.grass.triangles * world::TRIANGLE }
     fn say(&self) -> String {
@@ -335,8 +341,10 @@ impl Rays {
 mod tests {
     #[test]
     fn a_small_card_gives_the_map_less() {
-        let of = |gb: u64, much| super::share(Some(gb << 30), much, 1200 << 20) >> 20;
-        assert!(of(8, 25.0) == 448 && of(16, 25.0) == 2496 && of(16, 20.0) < of(16, 25.0) && of(4, 25.0) == 192);
+        let of = |gb: u64, much| super::share(Some(gb << 30), much, 1200 << 20).map(|b| b >> 20);
+        assert!(of(16, 25.0) == Ok(2496) && of(16, 20.0) < of(16, 25.0));
+        // (a small share is no reason to show next to nothing; a small card is one to say so)
+        assert!(of(8, 25.0) == Ok(512) && of(4, 25.0) == Ok(512) && of(2, 80.0).unwrap_err().starts_with("too little memory"));
         assert_eq!(super::share(None, 25.0, 0), super::share(Some(4 << 30), 25.0, 0));
     }
     #[test]

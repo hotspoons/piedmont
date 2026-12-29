@@ -50,7 +50,7 @@ impl Meter {
 }
 /// The game is played without sound where there is none.
 fn listen(o: &Options) -> Option<Speaker> {
-    if o.volumes.mute { return None }
+    if o.silent { return None }
     let mut s = Speaker::open(&sounds()).map_err(|e| eprintln!("piedmont: no sound: {e}")).ok()?;
     s.ears.sfx.volumes(o.volumes);
     Some(s)
@@ -83,6 +83,7 @@ pub fn run(mut game: Game, o: Options, again: Again) -> Result<(), String> {
     p.menu.picks.push(p.light());
     p.menu.playing = p.o.program.as_ref().and_then(|f| f.file_stem()).map_or(String::new(), |n| n.to_string_lossy().into());
     p.menu.full = Some(p.o.full);
+    p.menu.clock = Some(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1000.0));
     l.run_app(&mut p).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(trial());
     if let Some(e) = p.failed { return Err(e) }

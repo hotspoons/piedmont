@@ -67,7 +67,7 @@ fn has(a: &wgpu::Adapter) -> Option<u64> {
 }
 /// Rays draw it from now on, before it has any piece. `does`: their programs, if they are ready
 pub fn traced(g: &Gpu, s: &mut Scene, knobs: &Rc<RefCell<Knobs>>, does: Option<Programs>) {
-    let (stuff, memory) = (piedmont_view::stuff(), has(&g.adapter));
+    let (stuff, memory) = (piedmont_view::stuff(), std::env::var("PIEDMONT_CARD_MB").ok().and_then(|m| m.parse().ok()).map(|m: u64| m * 1_000_000).or_else(|| has(&g.adapter)));
     println!("rays: {}", memory.map_or("nobody tells how much memory the card has".into(), |m| format!("the card has {} MB", m / 1_000_000)));
     match piedmont_rays::careful(g, || Rays::new(g, &stuff.shapes, knobs.clone(), does).with(memory)) {
         Ok(r) => { println!("rays: on, by {}, quality {}", g.adapter.get_info().name, knobs.borrow().named().unwrap_or("of its own")); s.tracer = Some(Box::new(r)) }

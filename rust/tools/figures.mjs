@@ -98,9 +98,28 @@ for (const name of ['person', ...Object.keys(FIGURES).filter((k) => k !== 'perso
   // what a blow does to somebody (npc/poses.ts), in the order of `Pose` in engine/src/fight.rs: on their guard, reeling, flat on the ground, on a knee, ducking
   const blows = name !== 'person' ? [] : [['ready', 0, 1], ['down', 0, RULES.down], ['down', 1, RULES.down], ['up', RULES.up / 2, RULES.up], ['dodge', RULES.dodge.time / 2, RULES.dodge.time]].map(([act, at, lasts]) => { f.person.set(fightPose({ ...fighter(), act, t: at, lasts }, RULES, true).pose); return frame() })
   const far = (a, b) => a.some((v, i) => Math.abs(v - b[i]) > 2e-3)
+  // an animal with its mouth at so many heights over the ground, up to `reach`; which of its parts do that on top of how they go; and their shares of a turn to a side and of a mouthful
+  const reach = { horse: 2.4, deer: 1.6, fox: 1, bird: 0.45 }[name], HEADS = 13
+  const beast = reach && (() => {
+    // (all of them at one moment: a tail sways by itself)
+    const since = t
+    const at = (o, mouth) => { t = since; const s = state(o); s.phase = o.phase ?? 0; settle(s, 0.05, 40); if (mouth) s.mouth = { k: 1, yaw: 0, chew: 0, ...mouth }; f.pose(s, 1e-9, t); return { all: frame(), y: nodes.map((n) => n.rotation.y), z: nodes.map((n) => n.rotation.z) } }
+    const still = { lever: 0 }, goes = { speed: slow * 0.5, effort: 0.35, phase: 0.2 }, turned = (a, b, i) => new THREE.Quaternion(...a.all[i].q).invert().multiply(new THREE.Quaternion(...b.all[i].q)).toArray()
+    const bare = at(still), low = at(still, { y: 0 }), walk = at(goes), walks = at(goes, { y: 0 }), side = at(still, { y: 0, yaw: 0.5 }), chews = at(still, { y: 0, chew: 1 }), all = Array.from({ length: HEADS }, (_, k) => at(still, { y: (k / (HEADS - 1)) * reach }))
+    const off = (a, b) => a.reduce((n, v, i) => n + Math.abs(v - b[i]), 0)
+    return nodes.map((o, i) => {
+      if (!all.some((a) => far(a.all[i].q, bare.all[i].q) || far(a.all[i].p, bare.all[i].p))) return {}
+      const adds = off(turned(bare, low, i), turned(walk, walks, i)) < off(low.all[i].q, walks.all[i].q) - 1e-3
+      const n = { bite: all.map((a) => [...(adds ? turned(bare, a, i) : a.all[i].q), ...a.all[i].p]) }, aside = (low.y[i] - side.y[i]) / 0.5, chew = chews.z[i] - low.z[i]
+      if (adds) n.adds = true
+      if (Math.abs(aside) > 0.01) n.aside = +aside.toFixed(3)
+      if (Math.abs(chew) > 1e-3) n.chew = +chew.toFixed(4)
+      return n
+    })
+  })()
   const shown = nodes.map((o, i) => { if (parts[i] < 0) return true; for (let n = i; n >= 0; n = nodes.indexOf(nodes[n].parent)) if (!rest[n].v && !sets[0][0][n].v) return false; return true })
   const num = (v) => v.map((x) => +x.toFixed(4))
-  out.push({ name, by, round: +round.toFixed(4), slow, fast, tints: (name === 'person' ? plain : tints).map(num), nodes: nodes.map((o, i) => {
+  out.push({ name, by, round: +round.toFixed(4), slow, fast, ...(reach ? { reach } : {}), tints: (name === 'person' ? plain : tints).map(num), nodes: nodes.map((o, i) => {
     const n = { up: nodes.indexOf(o.parent), p: num(rest[i].p), q: num(rest[i].q) }
     if (far(rest[i].s, [1, 1, 1])) n.s = num(rest[i].s)
     if (parts[i] >= 0 && shown[i]) n.mesh = parts[i]
@@ -111,6 +130,7 @@ for (const name of ['person', ...Object.keys(FIGURES).filter((k) => k !== 'perso
     if (far(up[i].q, rest[i].q) || far(up[i].p, rest[i].p)) n.air = num([...up[i].q, ...up[i].p])
     if (blows.some((fr) => far(fr[i].q, rest[i].q) || far(fr[i].p, rest[i].p))) n.blow = blows.map((fr) => num([...fr[i].q, ...fr[i].p]))
     if (far(left[i], [0, 0, 0, 1]) || far(right[i], [0, 0, 0, 1])) n.steer = [num(left[i]), num(right[i])]
+    if (beast) { const b = beast[i]; Object.assign(n, b); if (b.bite) n.bite = b.bite.map(num) }
     return n
   }) })
 }
