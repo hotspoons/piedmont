@@ -78,6 +78,8 @@ impl Page<'_> {
 /// What the next picture has to know of this one: the words of the job in hand, and until when its list stands open.
 #[derive(Default)]
 struct Mind { words: String, until: f64 }
+/// letters about a thing to do that fit beside it
+const SHORT: usize = 14;
 /// s the list stands open when it has changed
 const OPEN: f64 = 7.0;
 /// which of the eight ways an arrow points: `by` is 0 straight on and grows to the right
@@ -88,10 +90,12 @@ fn round(v: f64, to: f64) -> String { let v = (v / to).round() * to; let n = for
 /// The job in hand, one line on `at` (its left, its foot, its width): which way, what, how far. What else there is to say of it stands over it for a few seconds when it is new.
 fn job(p: &mut Page, w: &World, mind: &mut Mind, [x, foot, wide]: [f32; 3]) {
     let (b, goal, race, d) = (&w.board, w.goal(), w.race_line(), p.dot);
-    let next = b.todo.iter().find(|t| !t.1).map(|t| t.0.as_str());
+    let pick = b.pick.filter(|i| *i < b.todo.len()).or_else(|| b.todo.iter().position(|t| !t.1));
+    let next = pick.map(|i| b.todo[i].0.as_str());
+    let hint = |i: usize| b.hints.get(i).map_or("", String::as_str);
     let of = goal.as_ref().map(|g| g.1.as_str()).filter(|s| !s.is_empty());
     let title = race.as_deref().or(next).or(of).or(Some(b.goal.as_str()).filter(|s| !s.is_empty())).unwrap_or(&b.title);
-    let words = format!("{}|{}|{of:?}|{:?}|{}", b.title, b.goal, b.todo, b.folded);
+    let words = format!("{}|{}|{of:?}|{:?}|{:?}|{}", b.title, b.goal, b.todo, b.pick, b.folded);
     if words != mind.words { (mind.words, mind.until) = (words, w.time + OPEN) }
     if title.is_empty() { return }
     let inside = wide - 2.0 * SIDE * d;
@@ -106,7 +110,14 @@ fn job(p: &mut Page, w: &World, mind: &mut Mind, [x, foot, wide]: [f32; 3]) {
     if !b.folded && w.time < mind.until && mind.until - w.time <= OPEN + 1.0 {
         for (s, ink, bold) in [(&b.title, SAND, true), (&b.goal, WHITE, false)] { if !s.is_empty() && s != title { rows.extend(p.wrap(s, bold, inside).into_iter().map(|l| (l, ink, bold))) } }
         if let Some(s) = of.filter(|s| *s != title && *s != b.goal) { rows.extend(p.wrap(s, false, inside).into_iter().map(|l| (l, WHITE, false))) }
-        if b.todo.len() > 1 { for (s, done) in &b.todo { rows.extend(p.wrap(&format!("{} {s}", if *done { "✓" } else { "–" }), false, inside).into_iter().map(|l| (l, if *done { DIM } else { WHITE }, false))) } }
+        if b.todo.len() > 1 || pick.is_some_and(|i| !hint(i).is_empty()) { for (i, (s, done)) in b.todo.iter().enumerate() {
+            // (a word or two stands beside it; a hint only under the one in hand, or the list is a page)
+            let (h, mine) = (hint(i), pick == Some(i));
+            let long = h.chars().count() > SHORT;
+            let beside = if h.is_empty() || long { String::new() } else { format!("  {h}") };
+            rows.extend(p.wrap(&format!("{} {s}{beside}", if *done { "✓" } else { "–" }), mine, inside).into_iter().map(|l| (l, if *done { DIM } else { WHITE }, mine)));
+            if long && mine { rows.extend(p.wrap(h, false, inside).into_iter().map(|l| (l, SAND, false))) }
+        } }
     }
     let end = if let Some((_, far)) = &far { far.clone() } else { String::new() };
     let score = !b.score.is_empty() && b.score != title;
