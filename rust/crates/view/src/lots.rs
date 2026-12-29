@@ -190,7 +190,7 @@ impl Streets<'_> {
     fn skirt(&mut self, a: (P, f64), b: (P, f64), h: f64, along: f64) {
         let l = (b.0[0] - a.0[0]).long(b.0[1] - a.0[1]).max(1e-6);
         let n = [-(b.0[1] - a.0[1]) / l, 0.25, (b.0[0] - a.0[0]) / l];
-        let v = [(a, -0.1, along), (a, h, along), (b, -0.1, along + l), (b, h, along + l)].map(|((p, y), h, s)| self.corner(p, y + h, n, [0.5 + h.max(0.0), s, 9.0, 9.0], [0.0, 0.4, 0.0, 1.0], [EDGE, 0, 0, 0]));
+        let v = [(a, -0.1, along), (a, h, along), (b, -0.1, along + l), (b, h, along + l)].map(|((p, y), h, s)| self.corner(p, y + h, n, [0.4 + h.max(0.0), s, 9.0, 9.0], [0.13, 0.4, 0.0, 1.0], [EDGE, 0, 0, 0]));
         self.quad(v);
     }
     fn stop(&mut self, flat: &mut Flat, b: &Bay, u: P) {
@@ -199,7 +199,7 @@ impl Streets<'_> {
         if area(&c) > 0.0 { c.reverse() }
         let Some(p) = c.iter().map(|p| Some((*p, flat.at(self, *p)?))).collect::<Option<Vec<_>>>() else { return };
         for i in 0..4 { self.skirt(p[i], p[(i + 1) % 4], 0.11, 0.0) }
-        let t = [0, 1, 3, 2].map(|i| self.corner(p[i].0, p[i].1 + 0.11, UP, [0.7, i as f64, 9.0, 9.0], [0.0, 0.4, 0.0, 1.0], [EDGE, 0, 0, 0]));
+        let t = [0, 1, 3, 2].map(|i| self.corner(p[i].0, p[i].1 + 0.11, UP, [0.56, i as f64, 9.0, 9.0], [0.11, 0.4, 0.0, 1.0], [EDGE, 0, 0, 0]));
         self.quad(t);
     }
     /// rounded at the corners: the kerb, and the bed inside it
@@ -217,7 +217,7 @@ impl Streets<'_> {
             let k = (i + 1) % n;
             self.skirt(out[i], out[k], HIGH, s);
             let l = (out[k].0[0] - out[i].0[0]).long(out[k].0[1] - out[i].0[1]);
-            let v = [(out[i], 0.65, s), (inner[i], 0.8, s), (out[k], 0.65, s + l), (inner[k], 0.8, s + l)].map(|((p, y), x, s)| self.corner(p, y + HIGH, UP, [x, s, 9.0, 9.0], [0.0, 0.4, 0.0, 1.0], [EDGE, 0, 0, 0]));
+            let v = [(out[i], 0.55, s), (inner[i], 0.7, s), (out[k], 0.55, s + l), (inner[k], 0.7, s + l)].map(|((p, y), x, s)| self.corner(p, y + HIGH, UP, [x, s, 9.0, 9.0], [HIGH, 0.4, 0.0, 1.0], [EDGE, 0, 0, 0]));
             self.quad(v);
             s += l;
         }

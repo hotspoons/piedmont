@@ -17,7 +17,7 @@ import { Pickups } from '../../apps/game/src/game/powers/pickups'
 import { NO_FIELD, Powers, type PowerEvent } from '../../apps/game/src/game/powers/powers'
 import type { PlaceRoad, PlaceRoof, PlacesHost } from '../../apps/game/src/game/session/places'
 import type { PickupTaken } from '../../apps/game/src/game/session/powersapi'
-import { type GameDef, GameRun, type ProgramHost, type TrafficCar } from '../../apps/game/src/game/session/program'
+import { type GameDef, GameRun, type ProgramHost, type TrafficCar, type TrafficHitInfo } from '../../apps/game/src/game/session/program'
 import { hooksOf, Ridden } from '../../apps/game/src/game/vehicles/hooks'
 import { VEHICLES } from '../../apps/game/src/game/vehicles/registry'
 import { urbanIndex } from '../../apps/game/src/world/streetsection'
@@ -122,6 +122,7 @@ class Session {
   private readonly cast = new Set<(e: PowerEvent) => void>()
   private readonly took = new Set<(e: PickupTaken) => void>()
   private shown = ''
+  private readonly struck = new Set<(e: TrafficHitInfo) => void>()
   private readonly fists = new Fists()
   /** a program's word on fighting on foot; null: whenever there is somebody there */
   private allowed: boolean | null = null
@@ -195,13 +196,16 @@ class Session {
       say: (t) => { ask('say', t) },
       waypoint: (at, text) => { if (at) this.pins.set('waypoint', [at.x, at.y, PIN.goal]); else this.pins.delete('waypoint'); this.pin(); ask('waypoint', at && { at: [at.x, at.y], text: text ?? '' }) },
       playerAt: () => ({ x: n[N.x], y: n[N.y], z: n[N.z] }), playerSpeed: () => Math.abs(n[N.speed]), playerHeading: () => n[N.heading],
-      objectives: { show: (items) => { for (const k of [...this.pins.keys()]) if (k.startsWith('obj:')) this.pins.delete(k); for (const i of items) if (i.at && !i.done) this.pins.set(`obj:${i.id}`, [i.at.x, i.at.y, PIN.dropoff]); this.pin(); ask('todo', items.map((i) => [i.title, !!i.done])) } },
+      objectives: { show: (items, picked) => { for (const k of [...this.pins.keys()]) if (k.startsWith('obj:')) this.pins.delete(k); for (const i of items) if (i.at && !i.done) this.pins.set(`obj:${i.id}`, [i.at.x, i.at.y, PIN.dropoff]); this.pin(); const pick = items.findIndex((i) => i.id === picked); ask('todo', { items: items.map((i) => [i.title, !!i.done, i.detail ?? '']), pick: pick < 0 ? null : pick }) } },
       onFinish: (_o, r) => { ask('end', r ? [r.title, r.text, ...(r.winnings ? [`${r.winnings.currency}${r.winnings.total}`] : []), ...r.stats.map((s) => `${s.label}: ${s.value}`)].filter(Boolean).join('  ') : _o) },
       physics: {
+        explode: (at, o) => ask<number>('explode', { ...at, ...o }), weapons: (set) => ask('weapons', set),
         car: () => ({ speed: n[N.speed], slide: n[N.slide], slip: n[N.slip], wheelslip: n[N.wheelslip], grounded: n[N.grounded], airborne: !n[N.grounded], damage: n[N.damage] }),
         setProfile: (id, over) => { const no = ask<string | null>('handling', { id, over: over ?? {} }); if (no) console.warn(no) },
       },
       layers: {
+        trafficHit: (entity, h) => ask('hit', { entity, ...h }),
+        onTrafficHit: (fn) => { if (!this.struck.size) ask('hits', true); this.struck.add(fn); return () => { this.struck.delete(fn); if (!this.struck.size) ask('hits', false) } },
         raceIds: () => ask<string[]>('races'), race: (id) => ask('race', { op: 'get', id }), startRace: (id) => ask<boolean>('race', { op: 'start', id }), abandonRace: () => { ask('race', { op: 'abandon' }) }, raceState: () => ask('race', { op: 'state' }),
         trafficCars: (near, radius, max) => ask<TrafficCar[]>('cars', { x: near?.x ?? n[N.x], y: near?.y ?? n[N.y], radius, max }) },
       people: {
@@ -345,6 +349,7 @@ class Session {
     n[N.hands] = c && (this.fighting || c.powers?.gun(c.me.e)) ? 1 : 0
     n[N.fight] = c && this.allowed !== false && inFight(c.list.map((p) => ({ gap: p.gap, foe: p.foe === c.me.e || p.grudge === c.me.e, out: p.f.act === 'out' })), c.me.f.since) ? 1 : 0
     this.was = at
+    if (this.struck.size) for (const e of ask<TrafficHitInfo[]>('hits', true)) for (const fn of this.struck) fn(e)
     r.tick(dt)
     // things and people as blocks: middle, half sizes, turn, colour, and what it is (`Kind`)
     const marks: number[][] = []

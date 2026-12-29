@@ -152,7 +152,7 @@ fn meet(r: RayIntersection, o: vec3f, d: vec3f, wide: f32) -> Met {
         s.colour = mix(old * vec3f(1.7, 1.5, 1.3), vec3f(0.21, 0.125, 0.06) * (0.5 + own.z), 0.55) * (0.75 + 0.35 * abs(own.x - 0.5)); thin = s.colour * vec3f(0.5, 0.35, 0.15);
       } else {
         // (as blade.wgsl has it, without what it says of the light between the blades)
-        s.colour = mix(grass(at.xz, own.x, own.y, 0.01) * (0.8 + 0.4 * own.y) * (1.0 - 0.25 * frame.wet.x), frame.lies.rgb, 0.6 * frame.lies.w * smoothstep(0.3, 1.0, own.x)); thin = s.colour * vec3f(1.3, 1.22, 0.42) * 0.7;
+        s.colour = mix(grass(at.xz, own.x, own.y, 0.01) * (0.8 + 0.4 * own.y) * (1.0 - 0.4 * frame.wet.x), frame.lies.rgb, 0.6 * frame.lies.w * smoothstep(0.3, 1.0, own.x)); thin = s.colour * vec3f(1.3, 1.22, 0.42) * 0.7;
       }
     }
     case PUFF_: { let c = vec3f(bitcast<f32>(t.row.b.x), bitcast<f32>(t.row.b.y), bitcast<f32>(t.row.b.z)); let own = unpack2x16float(t.row.b.w).y; s = Surface(min(c, vec3f(0.95)) * 0.5 * (1.0 - own), -d, 1.0, 0.0, 1.0); thin = s.colour; glow = c * own; ng = -d; }
@@ -197,7 +197,7 @@ fn ground_there(t: Tri, p: vec3f, bx: vec2f, by: vec2f, ax: vec3f, ay: vec3f, fa
   floor_ = mix(floor_, vec3f(dot(floor_, vec3f(0.3, 0.55, 0.15))) * vec3f(1.02, 0.96, 0.82), clamp(1.5 - 3.6 * patch_, 0.0, 0.6));
   c = mix(c, floor_, min(1.0, s.litter) * s.known);
   if (bed > 0.004) { c = mix(c, stream_bed(p, n, px, bed, kind), smoothstep(0.15, 0.6, bed + 0.25 * (noise(w * 1.7) - 0.5))); }
-  var o = rained_on(Surface(c, n, 1.0, 0.0, 1.0), p); let sea_ = step(0.75, nw) * painted_sea(shot);
+  var o = snowed(soaked(Surface(c, n, 1.0, 0.0, 1.0), frame.wet.x, 1.0), p); let sea_ = step(0.75, nw) * painted_sea(shot);
   o.colour = mix(o.colour, vec3f(0.010, 0.027, 0.042), sea_); o.rough = mix(o.rough, 0.35, sea_);
   return o;
 }
@@ -208,10 +208,8 @@ fn way_there(t: Tri, at: vec3f, bx: vec2f, by: vec2f, ax: vec3f, ay: vec3f) -> S
   let l1 = one1(t, 1u, 9u) - one1(t, 0u, 9u); let l2 = one1(t, 2u, 9u) - one1(t, 0u, 9u);
   let w = at.xz - floor(frame.eye.xz / 64.0) * 64.0;
   let d = dot_of(v.kind.x, w, ax.xz, ay.xz, r, abs(l1 * bx.x + l2 * bx.y) + abs(l1 * by.x + l2 * by.y));
-  let s = road_look(v, d); let c = s.colour; let n = s.n; let flags = v.kind.x != 0u && v.kind.x != 8u;
-  if (flags || frame.wet.x <= 0.001) { return rained_on(s, at); }
-  let pool = smoothstep(0.55, 0.75, d.m1.g * 0.6 + d.m1.b * 0.4) * frame.wet.x; let film = frame.wet.x * (0.55 + 0.45 * pool);
-  return Surface(c * (1.0 - 0.45 * film), normalize(mix(n, vec3f(0, 1, 0), pool)), mix(rough, mix(0.18, 0.04, pool), film), 0.0, 1.0);
+  let s = road_look(v, d);
+  return way_wet(s, v.kind.x, at, low, d.px);
 }
 /// `fragment` of house.wgsl, fronts and plain houses in one
 fn house_there(t: Tri, at: vec3f, ray: vec3f, bx: vec2f, by: vec2f, ax: vec3f, ay: vec3f, far: f32) -> Face {

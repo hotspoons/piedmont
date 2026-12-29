@@ -61,7 +61,7 @@ impl Squares {
     pub fn seek(&mut self, a: Ask) { (self.seek, self.seeking) = (Some(a), true) }
     /// Asks for races about a place, once for each few kilometres. The roads are read for that and let go again, unless somebody wants a way.
     pub fn race(&mut self, about: [f64; 2]) {
-        if self.stage != Stage::Ready || self.raced.is_some_and(|p| (p[0] - about[0]).hypot(p[1] - about[1]) < 5000.0) { return }
+        if self.stage != Stage::Ready && self.why.is_none() || self.raced.is_some_and(|p| (p[0] - about[0]).hypot(p[1] - about[1]) < 5000.0) { return }
         self.raced = Some(about);
         let (g, name) = match &self.graph { Some(None) => return, Some(g) => (g.clone(), None), None => (None, Some("roadgraph.bin".into())) };
         self.files.want(Work::new(name, move |b| async move {
