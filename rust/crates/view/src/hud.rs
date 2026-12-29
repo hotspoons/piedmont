@@ -233,6 +233,18 @@ fn page(w: &World, words: &Words, size: [u32; 2], pen: &mut Pen, mind: &mut Mind
     let most = (p.size[0] - 2.0 * left).min(420.0 * dot);
     let b = &w.board;
     if b.hidden || w.hides("hud") { menu(&mut p, w, words, size); return p.out }
+    let a = &w.aloft;
+    if a.left > 0.0 && !a.name.is_empty() {
+        let em = 26.0 * dot;
+        let x = (p.size[0] - p.pen.wide(&a.name, true, em)) / 2.0;
+        let y = p.size[1] * 0.3;
+        p.ink(x, y, &a.name, WHITE, true, em);
+    }
+    if a.on {
+        if !a.hint.is_empty() { p.amid(p.size[1] * 0.88, &a.hint, WHITE) }
+        menu(&mut p, w, words, size);
+        return p.out
+    }
     if let Some(e) = &b.end { p.amid(p.size[1] * 0.4, e, SAND) }
     // the small map, if there is one: the job in hand stands on top of it, and what one drives, how fast and where beside it
     let map = (words.aside > 0.0 && w.site.is_some() && !w.hides("minimap")).then(|| corner(size).map(|v| v as f32));

@@ -75,4 +75,19 @@ describe('pads of a browser', () => {
     b.connected = false
     still(pads.read([a, b]))
   })
+  it('shakes the one that is read, where there is something to shake', () => {
+    const pads = new Pads(), said: unknown[] = [], a = made('standard', 17, [0, 0, 0, 0]), b = { ...made('standard', 17, [0, 0, 0, 0], 1), vibrationActuator: { playEffect: (how: string, o: object) => { said.push([how, o]); return Promise.reject(new Error('not now')) } } }
+    pads.shake([a, b], [1, 1, 100])
+    pads.read([a, b])
+    press(b, 0, true)
+    pads.read([a, b])
+    pads.shake([a, b], [0.5, 0.25, 90])
+    expect(said).toEqual([['dual-rumble', { startDelay: 0, duration: 90, strongMagnitude: 0.5, weakMagnitude: 0.25 }]])
+    press(b, 0, false)
+    pads.read([a, b])
+    press(a, 0, true)
+    pads.read([a, b])
+    pads.shake([a, b], [1, 1, 100])
+    expect(said.length).toBe(1)
+  })
 })

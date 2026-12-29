@@ -9,30 +9,50 @@ use std::collections::BTreeSet;
 /// how many are asked for at a time, and while how much of the near ground is still being made
 const AHEAD: usize = 6;
 const BUSY: usize = 3;
+/// m round the place somebody flies to: what lies under the fine tiles there is asked for before all others
+const UNDER: f64 = 1500.0;
+/// m over the ground: from there on coarse ground is drawn over a few fine tiles rather than a hole beside them
+const ALOFT: f64 = 250.0;
 #[derive(Default)]
-pub(crate) struct Fars { wanted: Vec<Id>, asked: BTreeSet<Id>, have: BTreeSet<Id>, /** would not load */ broken: BTreeSet<Id>, /** what is drawn is to be thought over */ stale: bool, near: BTreeSet<(u32, u32)> }
+pub(crate) struct Fars { wanted: Vec<Id>, asked: BTreeSet<Id>, have: BTreeSet<Id>, /** would not load */ broken: BTreeSet<Id>, /** what is drawn is to be thought over */ stale: bool, near: BTreeSet<(u32, u32)>, /** what is wanted from where the eye is */ seen: Vec<Id>, /** somebody flies to a far place; and is high up */ aloft: bool, high: bool }
 impl Fars {
     pub fn waiting(&self) -> usize { self.asked.len() }
     pub fn done(&self) -> usize { self.have.len() }
     /// `near`: the tiles one drives on that are on the card; `busy`: how many more are being made; `up`: how high over the ground one is, m
     #[allow(clippy::too_many_arguments)]
     pub fn sync(&mut self, scene: &mut Scene, site: &mut Site, files: &mut dyn Files<Made>, near: impl Iterator<Item = (u32, u32)>, busy: usize, up: f64, all: bool) {
-        let [x, z] = site.last();
-        if let Some(w) = site.outer.wanted([x, z, up]) { self.wanted = w; self.stale = true }
-        let near: BTreeSet<_> = near.collect();
-        if near != self.near { self.near = near; self.stale = true }
+        // (whoever flies over the map to a far place sees the far ground first, and from where they are)
+        let [x, z] = site.eye.unwrap_or(site.last());
+        let off = if site.eye.is_some() { 0.0 } else { 1e6 };
+        let (near, aloft, wanted): (BTreeSet<_>, _, _) = (near.collect(), site.eye.is_some(), site.outer.wanted([x, z, up]));
+        let (moved, other) = (wanted.is_some(), near != self.near);
+        if let Some(w) = wanted { self.seen = w }
+        if other { self.near = near; self.stale = true }
+        if moved || aloft != self.aloft || aloft && other {
+            // (from high up only the coarsest are wanted, and between those and the fine tiles there would be a hole)
+            let (to, mut had) = (site.last(), BTreeSet::new());
+            let mut under: Vec<_> = if aloft { site.off(to[0], to[1], UNDER).collect() } else { vec![] };
+            under.sort_by(|a, b| a.1.total_cmp(&b.1));
+            // (the coarsest first: one of them is ground as far as one sees)
+            let mut under: Vec<_> = under.iter().map(|o| o.0).chain(self.near.iter().copied().filter(|_| aloft)).flat_map(|k| site.outer.above(k)).collect();
+            under.sort_by_key(|i| i.0);
+            self.wanted = under.into_iter().chain(self.seen.iter().copied()).filter(|i| had.insert(*i)).collect();
+            (self.aloft, self.stale) = (aloft, true)
+        }
+        let high = aloft && up > ALOFT;
+        if high != self.high { (self.high, self.stale) = (high, true) }
         for id in &self.wanted {
-            if !all && (self.asked.len() >= AHEAD || busy > BUSY) { break }
+            if !all && (self.asked.len() >= AHEAD || busy > BUSY && site.eye.is_none()) { break }
             if self.have.contains(id) || self.asked.contains(id) || self.broken.contains(id) { continue }
             self.asked.insert(*id);
             let (id, t, anchor) = (*id, site.outer.tiles[id].clone(), site.anchor);
-            files.want(Work::new(Some(t.pack.clone()), move |b| async move { doing("far ground"); Made::Land(id, land(b, id, &t, &anchor).await.map(|l| (l, t.photo))) }));
+            files.want(Work::new(Some(t.pack.clone()), move |b| async move { doing("far ground"); Made::Land(id, land(b, id, &t, &anchor).await.map(|l| (l, t.photo))) }).off(off));
         }
         if self.stale && (self.asked.is_empty() || !all) {
             self.stale = false;
             // (what is not wanted any more stays until what takes its place is there)
             if self.asked.is_empty() { let w: BTreeSet<_> = self.wanted.iter().copied().collect(); self.have.retain(|i| w.contains(i)); scene.keep_far(|i| w.contains(&i)) }
-            scene.show_far(site.outer.shown(|i| self.have.contains(&i), &self.near));
+            scene.show_far(site.outer.shown(|i| self.have.contains(&i), &self.near, !self.high));
         }
     }
     /// the shape of one is here: now its photograph is asked for
