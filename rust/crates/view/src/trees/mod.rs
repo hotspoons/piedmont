@@ -238,7 +238,7 @@ pub fn trunks(all: &[Tree], g: &Grove) -> Vec<Post> {
         let (tall, f) = (f64::from(t.tall), &s.form);
         let r = (f.trunk * tall / f.height).clamp(0.06, 0.9);
         let p = Post::new([f64::from(t.at[0]), f64::from(t.at[2])], f64::from(t.at[1]), r, 5.0);
-        Post { tree: tall, ..p.breaks(piedmont_engine::wreck::tree(r, if s.evergreen { 1.0 } else { 1.4 }) / 1000.0, 1400.0 * r * r * tall) }
+        Post { tree: tall, ..p.breaks(piedmont_engine::wreck::tree(r, if s.evergreen { 1.0 } else { 1.4 }) / 1000.0, 1400.0 * r * r * tall).of(piedmont_engine::stand::Made::Wood) }
     }).collect()
 }
 
