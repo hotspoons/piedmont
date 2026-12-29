@@ -50,7 +50,7 @@ without a window:
                       a jump to <east>:<north>:0; with commas between them
   --hand <ms>         and with one thread for all of it, that long in each picture, as a page has it
   --empty             no map, even where it is known where maps are
-keys: W A S D or the arrows, left shift for the handbrake or to run, space to jump, G in and out, Tab the next vehicle, B on foot, C camera, F horn, N or a pad's D-pad down the map, L lights, V the free camera, M hides the display, Escape or a pad's Start the menu, ` memory and times,
+keys: W A S D or the arrows, left shift for the handbrake or to run, space to jump, G in and out, Tab the next vehicle, B on foot, C camera, F horn, N or a pad's D-pad down the map, L lights, V the free camera, M hides the display, Escape or a pad's Start the menu, F6 the tuning panel, ` memory and times,
 mouse to look round. On foot J K I X fight, T casts. In the air R and F are up and down, Q and E turn, the arrows are the stick, X rolls or loops
 ";
 pub struct Options {
@@ -195,7 +195,7 @@ impl Options {
             o.start.vehicle = serde_json::from_str::<serde_json::Value>(&t).ok().and_then(|d| d["id"].as_str().map(String::from)).ok_or_else(|| format!("{} is not a vehicle file", f.display()))?;
             o.start.vehicles.push(t);
         }
-        o.kept = Settings { hold: Settings::read(&kept).hold, map: o.map.clone(), vehicle: o.start.vehicle.clone(), weather: o.start.weather, hour: o.time.ok(), season: SEASONS.iter().position(|s| s.1.day == o.season.day).unwrap_or(2), volume: o.volumes.all, engine: o.volumes.engine, effects: o.volumes.effects, full: Settings::read(&kept).full };
+        o.kept = Settings { hold: Settings::read(&kept).hold, tuning: Settings::read(&kept).tuning, map: o.map.clone(), vehicle: o.start.vehicle.clone(), weather: o.start.weather, hour: o.time.ok(), season: SEASONS.iter().position(|s| s.1.day == o.season.day).unwrap_or(2), volume: o.volumes.all, engine: o.volumes.engine, effects: o.volumes.effects, full: Settings::read(&kept).full };
         Ok(Some(o))
     }
     /// when it is, on a map that many degrees east. A run without a window has the same day every time, 15 October 2026.

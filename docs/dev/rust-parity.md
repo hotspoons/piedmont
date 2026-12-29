@@ -61,7 +61,9 @@ Each is nearly alone in its files.
 | Menu sounds | `ui/uisound.ts` | Missing | S | `sound/sfx.rs`, `view/menu.rs` |
 | Performance figures | `ui/perfhud.ts`, `session/perf.ts` | There (M, and the page's corner) | | |
 | Who made the data | `world/attribution.ts` | There, on the map: a line that unfolds to all of them, and the first of them on the small map. The menu has a fixed line | | `view/map/credits.rs` |
-| Tuning panel, presets, light report | `ui/tune.ts`, `ui/presetpanel.ts`, `ui/lightpanel.ts` | Missing. For developers | XL | |
+| Tuning panel, presets | `ui/tune.ts`, `ui/presetpanel.ts` | There: F6, or a line in the menu; keys, pad, mouse; a word finds rows, and what was moved can be seen alone. A row is made beside the number it turns (`tune`, `knobs!`) and names a scene in which `app/tests/tuning.rs` moves it to both ends and wants another game or another picture: light and picture, haze, rain and snow, clouds, grass, trees, distances, camera, free camera, people, traffic, guns and missiles, sound, gravity, how the car handles. Left: water, streets and lots, whose numbers are still constants there; names of one's own for presets; one game's presets for another | M | `view/water.rs`, `view/street.rs` |
+| The page starts itself again when the browser takes the graphics card away (a driver that was reset) | `apps/game/src/main.ts` | Missing: it says so and stops, and a reload goes on. It could open again by itself, where the player was | S | `web/main.ts`, `web/lib.rs` |
+| Light report | `ui/lightpanel.ts` | Missing. For developers | S | |
 
 ## The map
 
@@ -107,7 +109,7 @@ Each is nearly alone in its files.
 
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
-| Things that break: trees, poles, signs, fences, barriers, railings | `world/physics.ts`, `worldbodies.ts` | In, by one rule of energy, jersey and cable barriers too, and heard as wood, metal, stone or glass. A thick trunk that came down and a heavy piece that came to rest are in the way; a loose piece that still moves does not touch vehicles, and poles that carry wires do not break | S | `engine/wreck.rs`, `view/props.rs` |
+| Things that break: trees, poles, signs, fences, barriers, railings | `world/physics.ts`, `worldbodies.ts` | In, by one rule of energy, jersey and cable barriers too, and heard as wood, metal, stone or glass. A thick trunk that came down and a heavy piece that came to rest are in the way; a loose piece that still moves does not touch vehicles; the wires of a wooden pole that breaks are gone and do not fall | S | `engine/wreck.rs`, `view/props.rs` |
 | Missiles, machine gun, explosions | `game/combat/` | In, for cars, aircraft and what else has mounts; a missile passes what it is carried by until it is clear of it. Fire and smoke are not drawn with ray tracing; a missile's smoke goes when it does; houses, roads and earth take no harm | - | `engine/arms.rs`, `view/arms.rs`, `render/puffs.rs` |
 | Races: gates, countdown, times | `game/race/` | Done: `engine/race.rs`, drawn in `view/veil.rs`; a map's `courses.json` beside its `web` directory (`engine/papers.rs`). A map without one gets up to eight circuits and stages by rule from its graph of roads (`engine/route/rule.rs`, new here), made while playing so that maps already baked have them too; their rings are on the map, and they rest while a game is on. Three and more on every map but two that are a few hundred metres of motorway. Not: chosen models for gates and rings (`fixtures.json`), giving up from the menu | S | `view/menu.rs` |
 | Loops and ramps on real roads | `game/stunt/` | Missing | L | see above |

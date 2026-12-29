@@ -3,9 +3,18 @@ use crate::car::{dot, V};
 
 pub const BACK: f64 = 7.5;
 pub const UP: f64 = 2.6;
-const AHEAD: f64 = 6.0;
-const LAG: f64 = 8.0;
-const ROLL_LAG: f64 = 6.0;
+piedmont_tune::knobs! {
+    /// how a car is followed
+    pub struct Chase "camera", "Camera behind the car" in "drive" {
+        back: "Distance", "x", [0.3, 5.0, 0.05], 1.0, "How far behind the car, against what its file says.";
+        up: "Height", "x", [0.3, 5.0, 0.05], 1.0, "How far over it, against what its file says.";
+        ahead: "Looks ahead", "m", [0.0, 25.0, 0.5], 6.0, "How far in front of the car the picture's middle is.";
+        lag: "Follows", "/s", [1.0, 40.0, 0.5], 8.0, "How closely. Small is loose, large is stiff.";
+        roll: "Leans along", "/s", [0.0, 30.0, 0.5], 6.0, "How quickly it takes the car's tilt.";
+        after: "Looks round until", "m", [0.0, 80.0, 1.0], 12.0, "Driven this far after the mouse let go, the view swings home.";
+        home: "Swings home", "/s", [0.0, 10.0, 0.1], 2.6, "How fast it does. 0 stays where it was turned to.";
+    }
+}
 /// m over the wheels that it stays, whatever it is asked
 const LOWEST: f64 = 0.9;
 /// rad: the most it looks up
@@ -22,6 +31,7 @@ fn about(v: V, axis: V, by: f64) -> V {
 
 #[derive(Clone, Debug)]
 pub struct Camera {
+    pub chase: Chase,
     pub eye: V, pub at: V, pub up: V, pub fov: f64,
     /// the mouse's look, and the stick's, which comes home when let go
     pub yaw: f64, pub pitch: f64, stick: [f64; 2], /** m driven since the mouse let go of it */ run: f64,
@@ -30,7 +40,7 @@ pub struct Camera {
     /// somebody else (a program's `api.camera`) says where it is
     pub taken: bool,
 }
-impl Default for Camera { fn default() -> Self { Camera { eye: [0.0, 3.0, 0.0], at: [1.0, 3.0, 0.0], up: [0.0, 1.0, 0.0], fov: 60.0, yaw: 0.0, pitch: 0.0, stick: [0.0; 2], run: 0.0, snap: true, taken: false } } }
+impl Default for Camera { fn default() -> Self { Camera { chase: Chase::default(), eye: [0.0, 3.0, 0.0], at: [1.0, 3.0, 0.0], up: [0.0, 1.0, 0.0], fov: 60.0, yaw: 0.0, pitch: 0.0, stick: [0.0; 2], run: 0.0, snap: true, taken: false } } }
 /// what it follows
 pub struct Seen { pub pos: V, pub forward: V, pub right: V, pub back: f64, pub up: f64 }
 
@@ -47,15 +57,14 @@ impl Camera {
     pub fn look(&self) -> [f64; 2] { [self.yaw + self.stick[0], (self.pitch + self.stick[1]).clamp(-0.8, 0.8)] }
     /// Looking round the car, and back: `session/looksettle.ts`. Once it has driven on a little the view swings home.
     pub fn settle(&mut self, speed: f64, holding: bool, dt: f64) {
-        const AFTER: f64 = 12.0;
-        const RATE: f64 = 2.6;
+        let Chase { after, home, .. } = self.chase;
         if holding || (self.yaw == 0.0 && self.pitch == 0.0) { self.run = 0.0; return }
         let s = speed.abs();
         self.run += s * dt;
-        if self.run < AFTER { return }
+        if self.run < after { return }
         // the short way round, however often it was turned
         self.yaw -= (self.yaw / std::f64::consts::TAU).round() * std::f64::consts::TAU;
-        let k = 1.0 - (-RATE * (s / 9.0).min(1.0) * (0.15 + (self.run - AFTER) / 10.0).min(1.0) * dt).exp();
+        let k = 1.0 - (-home * (s / 9.0).min(1.0) * (0.15 + (self.run - after) / 10.0).min(1.0) * dt).exp();
         (self.yaw, self.pitch) = (self.yaw * (1.0 - k), self.pitch * (1.0 - k));
         if self.yaw.abs() < 1e-3 && self.pitch.abs() < 1e-3 { (self.yaw, self.pitch) = (0.0, 0.0) }
     }
@@ -78,8 +87,9 @@ impl Camera {
     }
     pub fn follow(&mut self, c: &Seen, look: [f64; 2], dt: f64, ground: &dyn Fn(f64, f64) -> Option<f64>) {
         let k = |lag: f64| 1.0 - (-lag * dt).exp();
+        let (chase, c) = (self.chase, &Seen { back: c.back * self.chase.back, up: c.up * self.chase.up, ..*c });
         // its up is the car's: on its side or in a loop it goes round with it
-        let roll = if self.snap { 1.0 } else { k(ROLL_LAG) };
+        let roll = if self.snap { 1.0 } else { k(chase.roll) };
         let want = add(self.up, add(unit(cross(c.right, c.forward)), self.up, -1.0), roll);
         if dot(want, want) > 1e-4 { self.up = unit(want) }
         let up = self.up;
@@ -88,14 +98,14 @@ impl Camera {
         let mut want = add(add(c.pos, about(c.forward, up, yaw), -c.back), up, height);
         let level = up[1] > 0.5;
         if let Some(g) = level.then(|| ground(want[0], want[2])).flatten() { want[1] = want[1].max(g + 1.2) }
-        self.eye = add(self.eye, add(want, self.eye, -1.0), if self.snap { 1.0 } else { k(LAG) });
+        self.eye = add(self.eye, add(want, self.eye, -1.0), if self.snap { 1.0 } else { k(chase.lag) });
         // never under the road, and never under the car
         let under = LOWEST.min(c.up) - dot(add(self.eye, c.pos, -1.0), up);
         if under > 0.0 { self.eye = add(self.eye, up, under) }
         if let Some(g) = level.then(|| ground(self.eye[0], self.eye[2])).flatten() { self.eye[1] = self.eye[1].max(g + 0.6) }
         self.snap = false;
         let on_car = (self.stick[0].abs() / 0.35).min(1.0);
-        self.at = add(add(c.pos, c.forward, AHEAD * (1.0 - on_car)), up, 1.0);
+        self.at = add(add(c.pos, c.forward, chase.ahead * (1.0 - on_car)), up, 1.0);
         if tilt > 0.0 {
             let d = add(self.at, self.eye, -1.0);
             let rise = dot(d, up);
@@ -115,9 +125,20 @@ mod tests {
     fn behind_and_above_and_it_lags() {
         let mut c = Camera::default();
         c.follow(&seen(0.0), [0.0; 2], 1.0 / 60.0, &|_, _| None);
-        assert!((c.eye[0] + BACK).abs() < 1e-9 && (c.eye[1] - UP).abs() < 1e-9 && c.at[0] == AHEAD);
+        assert!((c.eye[0] + BACK).abs() < 1e-9 && (c.eye[1] - UP).abs() < 1e-9 && c.at[0] == c.chase.ahead);
         c.follow(&seen(1.0), [0.0; 2], 1.0 / 60.0, &|_, _| None);
         assert!(c.eye[0] > -BACK && c.eye[0] < 1.0 - BACK);
+    }
+    #[test]
+    fn every_knob_changes_what_is_seen() {
+        let mut s = String::new();
+        assert_eq!(piedmont_tune::faults(&mut Chase::default()), Vec::<String>::new());
+        let drive = |k: &Chase| {
+            let mut c = Camera { chase: *k, yaw: 1.0, ..Camera::default() };
+            (0..200).map(|i| { let a = f64::from(i) * 0.01; c.settle(15.0, false, 1.0 / 60.0); c.follow(&Seen { right: [0.0, a.sin(), a.cos()], ..seen(f64::from(i) * 0.25) }, [0.0; 2], 1.0 / 60.0, &|_, _| None); format!("{:?}{:?}{:?}", c.eye, c.at, c.up) }).collect::<String>()
+        };
+        s.push_str(&piedmont_tune::idle(&Chase::default(), drive).join(" "));
+        assert_eq!(s, "");
     }
     #[test]
     fn a_look_round_comes_home_and_a_driver_sees_the_road() {
