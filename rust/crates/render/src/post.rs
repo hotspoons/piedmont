@@ -1,5 +1,5 @@
 //! From light to the screen: what was drawn is brought together, measured small for the local tone, and developed.
-use crate::{kit::{entry, picture, texture, How, Kit}, swell::Bands, DEPTH, HDR, SAMPLES};
+use crate::{kit::{entry, picture, texture, How, Kit}, round::Round, swell::Bands, DEPTH, HDR, SAMPLES};
 use wgpu::{ShaderStages, TextureFormat, TextureUsages, TextureView};
 
 /// how many smaller pictures the water mirrors out of
@@ -8,7 +8,8 @@ const MAP: TextureFormat = TextureFormat::Rg16Float;
 /// what a picture is drawn on before it goes to the screen: four dots for one, their depth, and one for each
 pub struct Target { pub size: [u32; 2], low: [u32; 2], pub many: TextureView, pub deep: TextureView, pub one: TextureView, small: [TextureView; 2], read: [wgpu::BindGroup; 3], film: wgpu::BindGroup, /** what a lens spreads, smaller and smaller, and each to be read */ spread: Vec<(TextureView, wgpu::BindGroup)>, wide: u64,
     /// where the water is drawn over what is drawn: that, and it with its depth to be read; made when there is first any
-    pub under: Option<(TextureView, wgpu::BindGroup)>, /** the same a quarter as wide, and smaller and smaller: where each is drawn, and what it is made of */ dim: Vec<(TextureView, wgpu::BindGroup)> }
+    /// and what the look all round is made of
+    pub under: Option<(TextureView, wgpu::BindGroup, wgpu::BindGroup)>, /** the same a quarter as wide, and smaller and smaller: where each is drawn, and what it is made of */ dim: Vec<(TextureView, wgpu::BindGroup)> }
 impl Target {
     /// bytes on the card
     pub fn weight(&self) -> u64 { let ([w, h], [a, b]) = (self.size.map(u64::from), self.low.map(u64::from)); w * h * (u64::from(SAMPLES) * (8 + 4) + if self.under.is_some() { 16 } else { 8 }) + a * b * 2 * 4 + self.wide + if self.under.is_some() { w * h * 8 / 12 } else { 0 } }
@@ -24,7 +25,7 @@ impl Post {
         Post { quarter, bloom, small: make("small", &[]), across: make("across", &[]), fit: make("down", &["FIT"]), down: make("down", &[]), film: k.pipeline(d, "film.wgsl", How { flags: &["TONE"], own: Some(&two), flat: Some(format), ..Default::default() }), one, two }
     }
     /// `water`: what the water reads, and the sea's numbers, if there is any to be drawn
-    pub fn target(&self, d: &wgpu::Device, size: [u32; 2], water: Option<(&wgpu::BindGroupLayout, &wgpu::Buffer, &Bands)>) -> Target {
+    pub fn target(&self, d: &wgpu::Device, size: [u32; 2], water: Option<(&wgpu::BindGroupLayout, &wgpu::Buffer, &(Bands, Round))>) -> Target {
         let make = |n, size, format, usage, samples| texture(d, n, size, format, TextureUsages::RENDER_ATTACHMENT | usage, samples).create_view(&Default::default());
         let (none, seen) = (TextureUsages::empty(), TextureUsages::TEXTURE_BINDING);
         let low = [256, ((256.0 * size[1] as f32 / size[0] as f32).round() as u32).max(16)];
@@ -32,7 +33,7 @@ impl Post {
         let group = |layout, views: &[&TextureView]| d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("post"), layout, entries: &views.iter().enumerate().map(|(i, v)| wgpu::BindGroupEntry { binding: i as u32, resource: wgpu::BindingResource::TextureView(v) }).collect::<Vec<_>>() });
         let deep = make("depth", size, DEPTH, if water.is_some() { seen } else { none }, SAMPLES);
         let mut dim = vec![];
-        let under = water.map(|(layout, sea, waves)| {
+        let under = water.map(|(layout, sea, (waves, round))| {
             let v = make("under", size, HDR, seen, 1);
             let whole = d.create_texture(&wgpu::TextureDescriptor { label: Some("dim"), size: wgpu::Extent3d { width: (size[0] / 4).max(8), height: (size[1] / 4).max(8), depth_or_array_layers: 1 }, mip_level_count: DIM, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: HDR, usage: TextureUsages::RENDER_ATTACHMENT | seen, view_formats: &[], texture_binding_view_dimension: None });
             for i in 0..DIM {
@@ -40,9 +41,11 @@ impl Post {
                 let g = group(&self.one, &[dim.last().map_or(&v, |l: &(TextureView, wgpu::BindGroup)| &l.0)]);
                 dim.push((one, g));
             }
+            let whole = whole.create_view(&Default::default());
             let of = |binding, resource| wgpu::BindGroupEntry { binding, resource };
-            let g = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("water"), layout, entries: &[of(0, wgpu::BindingResource::TextureView(&v)), of(1, wgpu::BindingResource::TextureView(&deep)), of(2, sea.as_entire_binding()), of(3, wgpu::BindingResource::TextureView(&waves.all)), of(4, wgpu::BindingResource::Sampler(&waves.tiled)), of(5, wgpu::BindingResource::TextureView(&waves.shore)), of(6, wgpu::BindingResource::TextureView(&whole.create_view(&Default::default())))] });
-            (v, g)
+            let g = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("water"), layout, entries: &[of(0, wgpu::BindingResource::TextureView(&v)), of(1, wgpu::BindingResource::TextureView(&deep)), of(2, sea.as_entire_binding()), of(3, wgpu::BindingResource::TextureView(&waves.all)), of(4, wgpu::BindingResource::Sampler(&waves.tiled)), of(5, wgpu::BindingResource::TextureView(&waves.shore)), of(6, wgpu::BindingResource::TextureView(&whole)), of(7, wgpu::BindingResource::TextureView(&round.all)), of(8, round.far.as_entire_binding()), of(9, round.mid.as_entire_binding())] });
+            let seen = round.group(d, &whole, &deep);
+            (v, g, seen)
         });
         let mut wide = 0;
         let spread: Vec<_> = (2..=6).map(|i| { let s = size.map(|v| (v >> i).max(1)); wide += u64::from(s[0]) * u64::from(s[1]) * 8; let v = make("bloom", s, HDR, seen, 1); let g = group(&self.one, &[&v]); (v, g) }).collect();

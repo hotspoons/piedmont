@@ -13,6 +13,7 @@ mod veils;
 mod scene;
 mod shade;
 mod swell;
+mod round;
 mod things;
 mod timer;
 pub mod wgsl;

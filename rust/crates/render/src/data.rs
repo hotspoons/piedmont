@@ -160,6 +160,13 @@ pub struct Weather { pub side: f32, pub count: u32, pub way: [f32; 3], pub gone:
 /// The waves there are now, as the engine tells them (`Waves::told`): the wind, the four bands of their lengths, and each wave (shaders/frame.wgsl); and how far the wind has blown over the sea, m, where `shore` does not say.
 #[derive(Clone, Debug)]
 pub struct Swell { pub shore: Option<Shore>, pub breeze: [f32; 4], pub band: [[f32; 4]; 4], pub row: [[f32; 4]; 64], pub fetch: f32 }
+impl Swell {
+    /// how much it leans to and fro altogether, squared, where the wind has come far
+    pub fn lean(&self) -> f32 {
+        let of = |b: &[f32; 4]| std::f32::consts::TAU * b[0].hypot(b[1]);
+        self.row.iter().enumerate().map(|(i, r)| 0.5 * (r[2] * r[0].hypot(r[1]) * of(&self.band[(i / 9).min(3)])).powi(2)).sum::<f32>() + 0.0008 + 0.0008 * self.breeze[2]
+    }
+}
 impl Default for Swell { fn default() -> Self { Swell { shore: None, breeze: [1.0, 0.0, 0.0, 1e9], band: [[1.0, 0.0, 1.0, 0.0]; 4], row: [[0.0; 4]; 64], fetch: 1.0 } } }
 /// Round the eye, `side` by `side` places `step` m apart: how far the wind has come over the sea, the sixteenth of its logarithm, and metres to the shore. `stamp` is another whenever `dots` are; before there are any it is 0.
 #[derive(Clone, Debug)]

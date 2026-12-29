@@ -3,6 +3,7 @@
 #include "shadow.wgsl"
 #include "haze.wgsl"
 #include "waterlook.wgsl"
+#include "round.wgsl"
 // Streams, ponds and the sea. The bed is seen through what water there is, by the depth of the picture drawn so far;
 // what the water mirrors is found in that picture too, and in the sky where the picture does not have it.
 @group(1) @binding(0) var under: texture_2d<f32>;
@@ -18,6 +19,22 @@ struct Sea { at: vec4f, dry: array<vec4f, 48> }
 @group(1) @binding(6) var dim_: texture_2d<f32>;
 /// how far the wind has come over the sea to a place, a sixteenth of the logarithm of the metres, and parts of 255 m to the shore
 @group(1) @binding(5) var shore_map: texture_2d<f32>;
+/// what stands all round, as it was last seen (around.wgsl), how far off it is, and from where it was seen
+@group(1) @binding(7) var around_: texture_2d<f32>;
+@group(1) @binding(8) var<storage, read> around_far: array<f32>;
+struct Mid { now: vec4f, was: vec4f }
+@group(1) @binding(9) var<uniform> seen_from: Mid;
+/// how far from a place on the water what stands that way is, as far as anybody has seen
+fn far_bank(at: vec3f, d: vec3f) -> f32 {
+  let o = at - seen_from.now.xyz; let b = dot(o, d);
+  // (first as if it stood as far off as can be, then where that says it stands)
+  var t = 3000.0;
+  for (var i = 0; i < 2; i++) {
+    let size = textureDimensions(around_); let q = vec2u(clamp(to_round(o + d * t), vec2f(0), vec2f(0.9999)) * vec2f(size)); let f = around_far[q.y * size.x + q.x];
+    if (f > 0.0) { t = max(sqrt(max(b * b - dot(o, o) + f * f, 0.0)) - b, 1.0); }
+  }
+  return t;
+}
 fn shore_there(p: vec2f) -> vec2f {
   if (frame.shore.w < 0.5) { return vec2f(frame.tide.w, 255.0); }
   // (the sampler goes round; the edge does not)
@@ -78,7 +95,7 @@ fn met(at: vec3f, d: vec3f, start: f32, s: f32) -> vec3f {
   if (there < 0.0) { there = 4000.0; }
   // (each of the five is as blurred as they are far apart, or they would be five pictures)
   let blur = log2(max(0.7 * wide * frame.size.y * 0.5 / length(frame.up.xyz) * 0.14, 1e-3));
-  var sum = vec3f(0); var all = 0.0;
+  var sum = vec3f(0); var all = 0.0; var bank = -1.0;
   for (var k = 0; k < 5; k++) {
     let o = f32(k) * 0.7 - 1.4; let much = exp(-o * o * 0.9); let up = mid + o * wide;
     // (a wave cannot throw back what comes from under the water: that part of it sees another wave's back)
@@ -92,7 +109,12 @@ fn met(at: vec3f, d: vec3f, start: f32, s: f32) -> vec3f {
       // (the sun itself is counted elsewhere)
       if (in_ > 0.0) { c = textureSampleLevel(dim_, held, uv, max(blur, 0.0)).rgb; if (blur < 0.0) { c = mix(min(textureSampleLevel(under, held, uv, 0.0).rgb, vec3f(4)), c, max(blur + 1.0, 0.0)); } }
     }
-    if (in_ < 1.0) { c = mix(mirrored(normalize(ray)), c, in_); }
+    if (in_ < 1.0) {
+      // it is not in the picture: then it was in an earlier one, or it is taken for sky
+      if (bank < 0.0) { bank = far_bank(at, normalize(level + vec3f(0, 0.02, 0))); }
+      let g = textureSampleLevel(around_, tiled, to_round(at + ray * bank - seen_from.now.xyz), max(log2(0.7 * wide / 0.0082), 0.0));
+      c = mix(mirrored(normalize(ray)) * (1.0 - g.a) + g.rgb, c, in_);
+    }
     sum += c * much; all += much;
   }
   return sum / all;
@@ -167,6 +189,9 @@ fn band_there(b: u32, p: vec2f, dx: vec2f, dy: vec2f, much: f32) -> vec3f {
   var a = select(1.0 - smoothstep(0.55, 1.0, v.uv.x + 0.25 * (wander - 0.5)), smoothstep(0.02, 0.09, v.own.x - 0.1 * wander), v.own.w < 0.5);
 #if SEA
   a = 1.0;
+  // (and on to what is only painted: no edge between them)
+  let last = smoothstep(0.5, 0.92, far / sea.at.y);
+  if (last > 0.0) { out = mix(out, far_water(see, sun), last); }
 #endif
   if (a < 0.01) { discard; }
   return vec4f(hazed(out, v.at), a);

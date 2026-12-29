@@ -1,5 +1,5 @@
 //! The pieces of a map on the card, and a picture of them.
-use crate::{chart::Chart, clouds::Clouding, data::*, grove::Grove, lights::Lights, kit::{entry, levels, photo, picture, How, Kit}, meadow::Meadow, post::{whole, Post, Target}, shade::Shade, swell::Bands, puffs::Puffs, veils::Veils, things::Things, timer::Timer, Gpu};
+use crate::{chart::Chart, clouds::Clouding, data::*, grove::Grove, lights::Lights, kit::{entry, levels, photo, picture, How, Kit}, meadow::Meadow, post::{whole, Post, Target}, shade::Shade, swell::Bands, round::Round, puffs::Puffs, veils::Veils, things::Things, timer::Timer, Gpu};
 use std::{collections::{BTreeMap, HashMap, HashSet}, sync::Arc};
 pub(crate) mod traced;
 pub(crate) mod inner;
@@ -14,7 +14,7 @@ struct Land { weight: u64, round: ([f32; 3], f32), ground: wgpu::Buffer, own: wg
 struct Lands { all: BTreeMap<(u32, u32, u32), Land>, shown: Vec<((u32, u32, u32), [bool; 4])>, idx: Option<(wgpu::Buffer, u32)> }
 pub struct Scene {
     kit: Kit, wire: wgpu::RenderPipeline, shade: Shade, post: Post, ground: wgpu::RenderPipeline, road: wgpu::RenderPipeline, house: wgpu::RenderPipeline, front: wgpu::RenderPipeline, block: wgpu::RenderPipeline, sky: wgpu::RenderPipeline, flat: wgpu::RenderPipeline,
-    own: wgpu::BindGroupLayout, pieces: BTreeMap<(u32, u32), Up>, /** the buildings that are drawn hollow, and what furniture is drawn with */ inners: BTreeMap<[u64; 2], inner::In>, stuff: wgpu::RenderPipeline, lands: Lands, blocks: Room, rects: Room, /** the sheet of letters, and which it is */ letters: (wgpu::BindGroupLayout, Option<(wgpu::Texture, wgpu::BindGroup)>, u64), grove: Option<Grove>, meadow: Meadow, things: Things, lights: Lights, puffs: Puffs, veils: Veils, clouds: Clouding, falling: (wgpu::RenderPipeline, wgpu::Buffer, wgpu::BindGroup), /** streams and ponds, the sea, what they read, and the sea's numbers */ water: (wgpu::RenderPipeline, wgpu::RenderPipeline, wgpu::BindGroupLayout, wgpu::Buffer), /** the waves, drawn once a picture */ bands: Option<Bands>, /** another whenever what lies on the ground is */ stamp: u64, target: Option<Target>, timer: Option<Timer>, fixed: u64, /** the map */ pub chart: Chart, /** what was broken off, and is in no piece any more */ gone: HashSet<[i32; 2]>, /** what is loose, by its number: its things and its tree as they stood */ pub loose: HashMap<u32, (Vec<Thing>, Option<Tree>)>, /** trees that have fallen or do */ pub fallen: Vec<Tree>,
+    own: wgpu::BindGroupLayout, pieces: BTreeMap<(u32, u32), Up>, /** the buildings that are drawn hollow, and what furniture is drawn with */ inners: BTreeMap<[u64; 2], inner::In>, stuff: wgpu::RenderPipeline, lands: Lands, blocks: Room, rects: Room, /** the sheet of letters, and which it is */ letters: (wgpu::BindGroupLayout, Option<(wgpu::Texture, wgpu::BindGroup)>, u64), grove: Option<Grove>, meadow: Meadow, things: Things, lights: Lights, puffs: Puffs, veils: Veils, clouds: Clouding, falling: (wgpu::RenderPipeline, wgpu::Buffer, wgpu::BindGroup), /** streams and ponds, the sea, what they read, and the sea's numbers */ water: (wgpu::RenderPipeline, wgpu::RenderPipeline, wgpu::BindGroupLayout, wgpu::Buffer), /** the waves, drawn once a picture */ bands: Option<(Bands, Round)>, /** another whenever what lies on the ground is */ stamp: u64, target: Option<Target>, timer: Option<Timer>, fixed: u64, /** the map */ pub chart: Chart, /** what was broken off, and is in no piece any more */ gone: HashSet<[i32; 2]>, /** what is loose, by its number: its things and its tree as they stood */ pub loose: HashMap<u32, (Vec<Thing>, Option<Tree>)>, /** trees that have fallen or do */ pub fallen: Vec<Tree>,
     /// draws in the place of all below, from the same pieces (`piedmont-rays`); none unless somebody asked for it
     pub tracer: Option<Box<dyn traced::Tracer>>,
     /// the buildings are drawn
@@ -63,7 +63,7 @@ impl Scene {
         let wave = attrs![0 => Float32x3, 1 => Float32x4, 2 => Float32x2];
         let water = {
             let (see, both) = (wgpu::ShaderStages::FRAGMENT, wgpu::ShaderStages::VERTEX_FRAGMENT);
-            let one = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("water"), entries: &[entry(0, see, picture()), entry(1, see, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: true }), entry(2, both, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }), entry(3, both, Bands::kind()), entry(4, both, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)), entry(5, both, picture()), entry(6, see, picture())] });
+            let one = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("water"), entries: &[entry(0, see, picture()), entry(1, see, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: true }), entry(2, both, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }), entry(3, both, Bands::kind()), entry(4, both, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)), entry(5, both, picture()), entry(6, see, picture()), entry(7, see, picture()), entry(8, see, Round::kind()), entry(9, see, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None })] });
             let b = d.create_buffer(&wgpu::BufferDescriptor { label: Some("sea"), size: 16 + 32 * DRY as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
             let how = How { own: Some(&one), behind: true, blend: true, ..Default::default() };
             (kit.pipeline(d, "water.wgsl", How { buffers: &of(36, Vertex, &wave), ..how }), kit.pipeline(d, "water.wgsl", How { flags: &["SEA"], ..how }), one, b)
@@ -187,7 +187,7 @@ impl Scene {
     pub fn parts(&self) -> Vec<(&'static str, [f32; 2])> { self.timer.as_ref().map_or(vec![], Timer::parts) }
     /// bytes on the card by what they are for
     pub fn holds(&self) -> [(&'static str, u64); 10] {
-        [("pieces", self.weights()[0]), ("far", self.lands.all.values().map(|l| l.weight).sum()), ("picture", self.target.as_ref().map_or(0, Target::weight)), ("shade", crate::shade::WEIGHT), ("stuff", self.fixed - crate::shade::WEIGHT), ("plants", self.grove.as_ref().map_or(0, Grove::weight)), ("meadow", self.meadow.weight()), ("clouds", self.clouds.weight()), ("things", self.things.weight() + self.lights.weight() + self.puffs.weight() + self.bands.as_ref().map_or(0, |_| crate::swell::WEIGHT) + self.blocks.size() + self.rects.size() + self.inners.values().map(|i| i.weight).sum::<u64>()), ("map", self.chart.weight())]
+        [("pieces", self.weights()[0]), ("far", self.lands.all.values().map(|l| l.weight).sum()), ("picture", self.target.as_ref().map_or(0, Target::weight)), ("shade", crate::shade::WEIGHT), ("stuff", self.fixed - crate::shade::WEIGHT), ("plants", self.grove.as_ref().map_or(0, Grove::weight)), ("meadow", self.meadow.weight()), ("clouds", self.clouds.weight()), ("things", self.things.weight() + self.lights.weight() + self.puffs.weight() + self.bands.as_ref().map_or(0, |_| crate::swell::WEIGHT + crate::round::WEIGHT) + self.blocks.size() + self.rects.size() + self.inners.values().map(|i| i.weight).sum::<u64>()), ("map", self.chart.weight())]
     }
     pub fn draw(&mut self, g: &Gpu, s: &Shot, view: &wgpu::TextureView, size: [u32; 2]) {
         let d = &g.device;
@@ -196,8 +196,8 @@ impl Scene {
         // (what water needs is made when there is first some to be seen)
         let sees = crate::scene::clip(&s.eye, size).0;
         let wet = s.sea.is_some() || self.pieces.values().any(|t| t.water.is_some() && in_view(&sees, t.round));
-        if wet && self.bands.is_none() { self.bands = Some(Bands::new(d, &self.kit)) }
-        if let Some(w) = &mut self.bands { w.tell(&g.queue, s.swell.shore.as_ref()) }
+        if wet && self.bands.is_none() { self.bands = Some((Bands::new(d, &self.kit), Round::new(d, &self.kit))) }
+        if let Some((w, r)) = &mut self.bands { w.tell(&g.queue, s.swell.shore.as_ref()); r.tell(&g.queue, s.eye.eye, s.seconds, &s.sky.light) }
         if self.target.as_ref().is_none_or(|t| t.size != size || wet && t.under.is_none()) { self.target = Some(self.post.target(d, size, (wet || self.target.as_ref().is_some_and(|t| t.under.is_some())).then_some(()).and(self.bands.as_ref()).map(|w| (&self.water.2, &self.water.3, w)))) }
         if wet {
             let [y, half] = s.sea.unwrap_or([-1e9, 1.0]);
@@ -234,7 +234,7 @@ impl Scene {
         let to = self.target.as_ref().unwrap();
         let mut e = d.create_command_encoder(&Default::default());
         (self.triangles, self.draws) = (0, 7);
-        if let Some(w) = self.bands.as_ref().filter(|_| wet) { w.draw(&mut e) }
+        if let Some((w, _)) = self.bands.as_ref().filter(|_| wet) { w.draw(&mut e) }
         for (i, mid, half) in fields {
             let mut r = self.meadow.from_above(&mut e, i, &self.kit.common);
             let on: Vec<&Up> = self.pieces.values().filter(|t| { let (at, r) = t.round; (f64::from(at[0]) - mid[0]).abs().max((f64::from(at[2]) - mid[1]).abs()) < half + f64::from(r) }).collect();
@@ -340,8 +340,9 @@ impl Scene {
             for (b, n) in seen.iter().filter_map(|t| t.wires.as_ref()) { r.set_vertex_buffer(0, b.slice(..)); r.draw(0..6, 0..*n); self.triangles += n * 2; self.draws += 1 }
             if under.is_none() { for [t, n] in [self.lights.draw(&mut r), self.veils.draw(&mut r), self.puffs.draw(&mut r)] { sum.0 += t; sum.1 += n } falling(&mut r, &mut sum) }
         }
-        if let Some((_, own)) = under {
+        if let Some((_, own, round)) = under {
             self.post.dim(&mut e, &self.kit, to);
+            if let Some((_, r)) = &self.bands { r.draw(&mut e, round) }
             let mut r = e.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("water"), timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &to.many, depth_slice: None, resolve_target: Some(&to.one), ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Discard } })],
