@@ -8,7 +8,7 @@ fn into_band(b: u32, p: vec2f) -> vec2f { let t = frame.band[b].xy; return vec2f
 /// a slope there as it is on the map
 fn out_of_band(b: u32, s: vec2f) -> vec2f { let t = normalize(frame.band[b].xy); return vec2f(t.x * s.x - t.y * s.y, t.y * s.x + t.x * s.y); }
 /// how much of each band there is where the wind has blown over `fetch` m of water
-fn grown(fetch: f32) -> vec4f {
+fn come_up(fetch: f32) -> vec4f {
   let k = frame.breeze.w * pow(max(fetch, 1.0), -1.3333);
   return exp(-k * vec4f(frame.band[0].z, frame.band[1].z, frame.band[2].z, frame.band[3].z));
 }

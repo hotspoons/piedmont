@@ -14,20 +14,20 @@ struct Water { /// how it leans, east and south
 /// The water's own colour and how clear it is. These are the rivers of a coast with clay in its fields: brown and green, and seen
 /// into for an arm's length. A brook is clearer and takes its colour from its bed; the wider the water, the more has sunk in it.
 fn water_body(kind: f32, fetch: f32) -> array<vec3f, 2> {
-  if (kind < 0.5) { return array(vec3f(0.030, 0.030, 0.017), vec3f(1.0, 0.95, 1.7)); }
+  if (kind < 0.5) { return array(vec3f(0.024, 0.024, 0.014), vec3f(1.0, 0.95, 1.7)); }
   let wide = smoothstep(4.0, 7.0, log(max(fetch, 1.0))); let open = smoothstep(7.8, 9.8, log(max(fetch, 1.0)));
-  return array(mix(mix(vec3f(0.028, 0.036, 0.016), vec3f(0.050, 0.050, 0.026), wide), vec3f(0.026, 0.040, 0.032), open), mix(mix(vec3f(1.9, 1.6, 2.8), vec3f(2.4, 2.0, 3.4), wide), vec3f(1.1, 0.8, 1.2), open));
+  return array(mix(mix(vec3f(0.019, 0.026, 0.012), vec3f(0.034, 0.037, 0.021), wide), vec3f(0.019, 0.031, 0.027), open), mix(mix(vec3f(1.9, 1.6, 2.8), vec3f(2.4, 2.0, 3.4), wide), vec3f(1.1, 0.8, 1.2), open));
 }
 /// The breath of the wind over the water: it comes in gusts, long ones along its way, and each roughens the surface where it is.
 fn gusts(p: vec2f) -> f32 {
   let w = frame.breeze; let q = p - w.xy * frame.eye.w * w.z * 0.6; let a = vec2f(dot(q, w.xy), dot(q, vec2f(-w.y, w.x)));
-  return mix(0.45, 1.5, smoothstep(0.25, 0.75, noise(a / vec2f(210, 90)) * 0.6 + noise(a / vec2f(47, 19)) * 0.4));
+  return mix(0.6, 1.35, smoothstep(0.25, 0.75, noise(a / vec2f(210, 90)) * 0.6 + noise(a / vec2f(47, 19)) * 0.4));
 }
 /// Rings of drops: how the surface leans in them. Each square of a third of a metre has a drop now and then.
 fn rain_rings(p: vec2f, hard: f32) -> vec2f {
   var lean = vec2f(0);
-  for (var k = 0; k < 2; k++) {
-    let q = p * 2.9 + f32(k) * vec2f(0.5, 0.37); let i = floor(q); let seed = hash(i + f32(k) * 17.0);
+  for (var k = 0; k < 3; k++) {
+    let q = p * 4.3 + f32(k) * vec2f(0.5, 0.37); let i = floor(q); let seed = hash(i + f32(k) * 17.0);
     let beat = frame.eye.w * 1.1 + seed; let age = fract(beat); let n = floor(beat);
     let o = hash2(i + n * 7.13 + f32(k) * 31.0);
     if (o.x * 0.7 + 0.3 * o.y > hard) { continue; }
@@ -52,7 +52,7 @@ fn glitter(n: vec3f, see: vec3f, sun: vec3f, more: f32) -> f32 {
 /// `water.surface`: how it is at a place. `band_there`, how one band leans, is the caller's own: water.wgsl reads it, the ray tracer adds it up. `dx`, `dy`: a dot of the picture on it; `far`: of the eye
 fn water_surface(p: vec2f, own: vec4f, dx: vec2f, dy: vec2f, far: f32) -> Water {
   let runs = own.w < 0.5; let fetch = select(own.y, 1.0, runs);
-  let g = grown(fetch) * vec4f(1, 1, 1, gusts(p)); let b = water_body(own.w, fetch);
+  let g = come_up(fetch) * vec4f(1, 1, 1, gusts(p)); let b = water_body(own.w, fetch);
   var sum = vec3f(0);
   if (runs) {
     // It is carried along, faster than any wave of its size runs: two looks that each go with it for a while and then begin anew, one while the other is at its best
@@ -66,10 +66,12 @@ fn water_surface(p: vec2f, own: vec4f, dx: vec2f, dy: vec2f, far: f32) -> Water 
     }
   } else {
     for (var i = 0u; i < 4u; i++) { sum += band_there(i, p, dx, dy, g[i]); }
+    // close by there are finer ones still, down to a finger's width: the ripples once more, five times as small
+    if (far < 40.0) { let t = mat2x2f(3.1, 3.9, -3.9, 3.1); let v = band_there(3u, t * p, t * dx, t * dy, 0.75 * g.w * (1.0 - smoothstep(15.0, 40.0, far))); sum += vec3f(v.xy * t / 4.98, v.z); }
   }
   let rain = frame.tide.y;
   if (rain > 0.0) { let seen = 1.0 - smoothstep(5.0, 16.0, far); if (seen > 0.0) { sum += vec3f(rain_rings(p, rain) * seen, 0.0); } sum.z += 0.012 * rain * (1.0 - seen); }
   // the finest of all, which no eye tells apart: Cox and Munk's count of the glitter
-  let fine = select(0.0012 + 0.0011 * frame.breeze.z * g.w * smoothstep(0.0, 60.0, fetch), 0.0012, runs);
+  let fine = select(0.0008 + 0.0008 * frame.breeze.z * g.w * smoothstep(0.0, 60.0, fetch), 0.0008, runs);
   return Water(sum.xy, sum.z + fine, b[0] * (1.0 + 0.35 * rain), b[1] * (1.0 + 0.5 * rain), 0.0);
 }

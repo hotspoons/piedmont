@@ -58,7 +58,7 @@ fn painted_sea(c: vec3f) -> f32 { return smoothstep(1.9, 3.2, c.b / max(c.r, 0.0
   if (v.bed > 0.004) { c = mix(c, stream_bed(p, n, px, v.bed, v.kind), smoothstep(0.15, 0.6, v.bed + 0.25 * (noise(w * 1.7) - 0.5))); }
   // the sea's own shore: mud under it, and dark as far up as it laps
   let over = p.y - tide_at(w);
-  if (over < 0.6 && v.n.w < 0.2) { let ragged = 0.1 * noise(w * 0.6) + 0.05 * noise(w * 3.0); c = mix(c, stream_bed(p, n, px, 1.0, 0.0), 1.0 - smoothstep(0.02, 0.12, over - ragged)); c *= mix(0.5, 1.0, smoothstep(0.05, 0.22, over - 2.0 * ragged)); }
+  if (over < 0.6 && v.n.w < 0.2) { let ragged = 0.1 * noise(w * 0.6) + 0.05 * noise(w * 3.0); c = mix(c, stream_bed(p, n, px, 1.0, 0.0), 1.0 - smoothstep(0.02, 0.12, over - ragged)); c *= mix(0.62, 1.0, smoothstep(0.05, 0.22, over - 2.0 * ragged)); }
   var o = rained_on(Surface(c, n, 1.0, 0.0, 1.0), p);
   // (one colour whatever the photograph's blocks made of it, in every season, with no snow on it and a little shine)
   let sea = step(0.75, v.n.w) * painted_sea(shot);

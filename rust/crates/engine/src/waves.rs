@@ -58,12 +58,12 @@ impl Waves {
         if off.abs() > TURN && self.wind > 0.5 { self.up -= dt / LIE; if self.up <= 0.0 { (self.up, self.way) = (0.0, to) } } else { self.up = (self.up + dt / LIE).min(1.0) }
     }
     /// how steep each wave of a full sea is, by the wind: a gale's are not only longer
-    fn steep(&self) -> f64 { (0.0081 * (self.wind / 5.0).clamp(0.02, 3.0)).sqrt() * self.up }
+    fn steep(&self) -> f64 { (0.016 * (self.wind / 5.0).clamp(0.02, 3.0)).sqrt() * self.up }
     /// a number that says, with how far the wind has blown over the water, which lengths have come up yet: the fourth power of the highest one's beats a second, times `fetch` to the 4/3
     fn young(&self) -> f64 { let u = self.wind.max(0.3); pow(3.5 * G / u, 4.0) * pow(G / (u * u), -4.0 / 3.0) }
     /// how late a band comes up
-    fn late(b: &Band) -> f64 { let l = (b.from * b.to).sqrt() * 1.15; let f = (G / (TAU * l)).sqrt(); 0.625 / (f * f * f * f) }
-    /// how much of a band there is where the wind has blown over `fetch` m of water (`grown` of wave.wgsl)
+    fn late(b: &Band) -> f64 { let l = (b.from * b.to).sqrt() * 0.85; let f = (G / (TAU * l)).sqrt(); 0.625 / (f * f * f * f) }
+    /// how much of a band there is where the wind has blown over `fetch` m of water (`come_up` of wave.wgsl)
     fn grown(&self, b: usize, fetch: f64) -> f64 { exp(-Self::late(&BANDS[b]) * self.young() * pow(fetch.max(1.0), -4.0 / 3.0)) }
     /// how much higher than at rest the water stands at a place, x east and z south, `t` seconds into the game
     pub fn height(&self, x: f64, z: f64, fetch: f64, t: f64) -> f64 {

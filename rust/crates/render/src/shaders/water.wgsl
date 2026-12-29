@@ -27,7 +27,7 @@ const ROUND = 224u; const RINGS = 176u;
   let r = select(near * exp(f32(q.y - 1u) * grow), 0.0, q.y == 0u); let a = f32(q.x) * 2.0 * PI / f32(ROUND);
   let p = frame.eye.xz + r * vec2f(cos(a), sin(a));
   var at = vec3f(p.x, sea_at(p), p.y);
-  let g = grown(frame.tide.w); let wide = max(r * grow, r * 2.0 * PI / f32(ROUND));
+  let g = come_up(frame.tide.w); let wide = max(r * grow, r * 2.0 * PI / f32(ROUND));
   for (var b = 0u; b < 3u; b++) { at.y += g[b] * textureSampleLevel(bands, tiled, into_band(b, p), i32(b), log2(max(wide * length(frame.band[b].xy) * 256.0, 1.0)) + 0.5).x; }
   return V(frame.clip * vec4f(at, 1), at, vec4f(60, frame.tide.w, 0, LIES), vec2f(0));
 }
@@ -37,17 +37,11 @@ const ROUND = 224u; const RINGS = 176u;
 
 /// how far off what is drawn at a dot is, along the way the camera looks; nothing there is as good as endless
 fn stands(uv: vec2f) -> f32 { let d = textureLoad(deep, vec2i(clamp(uv, vec2f(0), vec2f(0.9999)) * frame.size.xy), 0); return select(1e9, 0.2 / d, d > 0.0); }
-/// The sky a rough surface sees that way: from a little under to a good deal over it.
-fn sky_there(d: vec3f, s: f32) -> vec3f {
-  let up = vec3f(0, 1, 0) * s;
-  return (mirrored(normalize(vec3f(d.x, max(d.y, 0.02), d.z))) * 2.0 + mirrored(normalize(vec3f(d.x, max(d.y, 0.02), d.z) + up * 1.1)) + mirrored(normalize(vec3f(d.x, max(d.y - 1.1 * s, 0.02), d.z)))) * 0.25;
-}
-/// What the water sees that way: along the ray through the picture, in longer and longer steps, until it goes behind something. `s`: how rough it is: what is far behind it is drawn out upward.
-fn met(at: vec3f, d: vec3f, start: f32, s: f32) -> vec3f {
-  let sky = sky_there(d, s);
+/// how far the lowest of what the water sees that way stands: along the ray through the picture, in longer and longer steps, until it goes behind something. Less than nothing: it does not
+fn meets(at: vec3f, d: vec3f, start: f32) -> f32 {
   let a = frame.clip * vec4f(at, 1); let b = frame.clip * vec4f(d, 0);
   var was = 0.0; var t = 0.6 * start;
-  for (var i = 0; i < 26; i++) {
+  for (var i = 0; i < 24; i++) {
     let q = a + b * t;
     if (q.w < 0.25) { break; }
     let uv = q.xy / q.w * vec2f(0.5, -0.5) + 0.5;
@@ -56,19 +50,40 @@ fn met(at: vec3f, d: vec3f, start: f32, s: f32) -> vec3f {
       // it went behind something in this step: where?
       var lo = was; var hi = t;
       for (var k = 0; k < 5; k++) { let m = (lo + hi) * 0.5; let e = a + b * m; if (e.w > stands(e.xy / e.w * vec2f(0.5, -0.5) + 0.5)) { hi = m; } else { lo = m; } }
-      let e = a + b * hi; let there = e.xy / e.w * vec2f(0.5, -0.5) + 0.5;
+      let e = a + b * hi;
       // (or behind something that stands far in front of the ray, and hides what the water would see)
-      if (e.w - stands(there) > 0.5 + 0.1 * (hi + 1.0)) { was = t; t = t * 1.32 + 0.05; continue; }
-      let edge = min(min(there.x, 1.0 - there.x) * 8.0, min(there.y, 1.0 - there.y) * 14.0);
-      // what the unseen waves draw out: upward, for downward there is the bank's foot
-      let tall = s * hi / length(frame.up.xyz) / e.w * 0.5;
-      var c = textureSampleLevel(under, held, there, 0.0).rgb * 0.34;
-      for (var k = 1; k < 5; k++) { c += textureSampleLevel(under, held, vec2f(there.x, max(there.y - tall * f32(k) * 0.5, 0.0)), 0.0).rgb * array(0.0, 0.26, 0.2, 0.13, 0.07)[k]; }
-      return mix(sky, c, clamp(edge, 0.0, 1.0));
+      if (e.w - stands(e.xy / e.w * vec2f(0.5, -0.5) + 0.5) < 0.5 + 0.1 * (hi + 1.0)) { return hi; }
     }
     was = t; t = t * 1.32 + 0.05;
   }
-  return sky;
+  return -1.0;
+}
+/// What the water mirrors. Its waves lean to and fro by `s` more than is seen, and that draws the picture in it out upward and downward: so it is looked at in five places one over the other,
+/// all as far off as the lowest thing there. `d`: the way the middle of them goes
+fn met(at: vec3f, d: vec3f, start: f32, s: f32) -> vec3f {
+  let level = normalize(vec3f(d.x, 0, d.z)); let mid = d.y / max(length(d.xz), 0.05); let wide = 1.5 * s + 0.004;
+  let low = max(mid - 1.4 * wide, min(mid, 0.012));
+  var there = meets(at, normalize(level + vec3f(0, low, 0)), start) * inverseSqrt(1.0 + low * low);
+  // (nothing stands there: then it is the sky, and the picture has that too)
+  if (there < 0.0) { there = 4000.0; }
+  var sum = vec3f(0); var all = 0.0;
+  for (var k = 0; k < 5; k++) {
+    let o = f32(k) * 0.7 - 1.4; let much = exp(-o * o * 0.9); let up = mid + o * wide;
+    // (a wave cannot throw back what comes from under the water: that part of it sees another wave's back)
+    let ray = level + vec3f(0, max(up, 0.012), 0);
+    var c = vec3f(0); var in_ = 0.0;
+    let q = frame.clip * vec4f(at + ray * there, 1);
+    if (q.w > 0.1) {
+      let uv = q.xy / q.w * vec2f(0.5, -0.5) + 0.5;
+      let edge = min(min(uv.x, 1.0 - uv.x) * 8.0, min(uv.y * 14.0, (1.0 - uv.y) * 14.0));
+      in_ = clamp(edge, 0.0, 1.0);
+      // (the sun itself is counted elsewhere)
+      if (in_ > 0.0) { c = min(textureSampleLevel(under, held, uv, 0.0).rgb, vec3f(4)); }
+    }
+    if (in_ < 1.0) { c = mix(mirrored(normalize(ray)), c, in_); }
+    sum += c * much; all += much;
+  }
+  return sum / all;
 }
 
 /// one band at a place, as it leans on the map; and what of it is too small to be seen
@@ -111,12 +126,14 @@ fn band_there(b: u32, p: vec2f, dx: vec2f, dy: vec2f, much: f32) -> vec3f {
   let depth = thick * max(see.y, 0.0);
   // down with the sun and up to the eye, both bent toward the upright
   let lost = exp(-w.dim * depth * (1.15 + 1.0 / sqrt(1.0 - (1.0 - see.y * see.y) * 0.565)));
-  let bed = textureSampleLevel(under, held, there, 0.0).rgb;
-  let body = w.body * day * 1.0;
+  var bed = textureSampleLevel(under, held, there, 0.0).rgb;
+  // (what lies under a pond is no lawn: silt has settled on it)
+  if (v.own.w > 0.5) { bed = mix(bed, dot(bed, vec3f(0.3, 0.55, 0.15)) * vec3f(1.08, 0.98, 0.72), 0.85 * smoothstep(0.0, 0.12, depth)); }
+  let body = w.body * day;
   var out = mix(body, bed, lost);
   // the white line where it laps at the bank, coming and going
   let froth = noise(p * 2.7) * 0.6 + noise(p * 7.3 + frame.eye.w * 0.3) * 0.4; let lap = 0.05 + 0.03 * sin(frame.eye.w * 1.3 + noise(p * 0.4) * 9.0);
-  let white = (1.0 - smoothstep(lap * 0.5, lap * 1.6, depth)) * smoothstep(0.004, 0.02, depth) * smoothstep(0.5, 0.75, froth) * 0.5 * (1.0 - smoothstep(60.0, 200.0, far));
+  let white = (1.0 - smoothstep(lap * 0.5, lap * 1.6, depth)) * smoothstep(0.004, 0.02, depth) * smoothstep(0.5, 0.75, froth) * 0.3 * (1.0 - smoothstep(60.0, 200.0, far));
   out = mix(out, vec3f(0.62, 0.63, 0.6) * day, white);
 
   let s = sqrt(w.more * 0.5);
