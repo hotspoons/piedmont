@@ -17,6 +17,7 @@ files!(
     "bloom.wgsl",
     "bolt.wgsl",
     "bulb.wgsl",
+    "car_look.wgsl",
     "card.wgsl",
     "cast.wgsl",
     "chart.wgsl",
