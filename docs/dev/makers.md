@@ -88,7 +88,7 @@ What was made is kept under maker, version and the hash of the `Ask`. A maker sa
 
 ## Shaders
 
-Named places in WGSL that a plugin can fill: `sky`, `clouds`, `grass.blade`, `grass.sway`, `water.surface`, `ground.look`, `road.look`, `surface.look`, `post`. Each has a fixed signature and a block of the plugin's own numbers. The text is checked by naga and by building its pipeline before it is used; if that fails the built-in stays, and the message goes to the plugin. One plugin a place; the game definition wins. The ray traced renderer calls the same `*.look` places, so a look is written once. A shader from a stranger can still hang a graphics card, so in worlds from others it needs the player's yes.
+Named places in WGSL that a plugin can fill: `sky`, `clouds`, `grass.blade`, `grass.sway`, `water.surface`, `ground.look`, `road.look`, `surface.look`, `post`. Each has a fixed signature and a block of the plugin's own numbers. The text is checked by naga and by building its pipeline before it is used; if that fails the built-in stays, and the message goes to the plugin. One plugin a place; the game definition wins. The ray traced renderer calls the same `*.look` places, so a look is written once. A shader from a stranger can still hang a graphics card, so in worlds from others it needs the player's yes. `water.surface` is `water_surface(p, own, dx, dy, far) -> Water` in `rust/crates/render/src/shaders/waterlook.wgsl` (how it leans, what of that is too small to be seen, its colour, how fast light dies in it); both renderers call it, and nothing can be plugged in there yet.
 
 ## The editor
 

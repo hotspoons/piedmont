@@ -8,8 +8,8 @@ type P = [f64; 2];
 /// as the web game draws water unless a map says otherwise: its `swamp` look, how deep a stream's middle and a pond are taken to be, m
 const CROWN: f32 = 0.5;
 const POND: f32 = 0.9;
-/// where the wind blows to: `WATER_WIND_DEG`
-const WIND: f64 = 37.0;
+/// a sheet goes on under its bank so far, m, so that the ground cuts it off and not the map's line
+const PAST: f64 = 2.5;
 /// a stream is lifted to this little under the ground that a road's bank has raised over it, m, but no more than so much
 const UNDER: f64 = 0.3;
 const LIFT: f64 = 1.5;
@@ -69,10 +69,11 @@ async fn stream(t: &Tile, s: &Stream, ponds: &[&Pond], (v, idx): &mut (Vec<Wave>
             // (one whose ground is cut to it runs in under its banks a little: the ground makes the edge)
             let half = s.pts[i][3] / 2.0 * wide + if s.banks.is_some() { 0.25 } else { 0.0 };
             let crown = s.banks.as_ref().map_or(CROWN, |b| CROWN.min(mid_depth(s.pts[i][3], b.bed) as f32));
+            let fast = speed(s, i);
             let first = v.len() as u32;
             let along = (i - from) as f32 / (to - from) as f32;
             for k in [-1.0, 0.0, 1.0] {
-                v.push(Wave { at: [(p[0] - d[1] * half * k) as f32, y as f32, (p[1] + d[0] * half * k) as f32], own: [if k == 0.0 || kind == FOAM { crown } else { 0.0 }, d[0] as f32, d[1] as f32, kind], uv: [k as f32 * 0.5 + 0.5, along] });
+                v.push(Wave { at: [(p[0] - d[1] * half * k) as f32, y as f32, (p[1] + d[0] * half * k) as f32], own: [if k == 0.0 || kind == FOAM { crown } else { 0.0 }, (d[0] * fast) as f32, (d[1] * fast) as f32, kind], uv: [k as f32 * 0.5 + 0.5, along] });
             }
             if let Some(o) = last { for k in 0..2u32 { idx.extend([o + k, first + k, o + k + 1, o + k + 1, first + k, first + k + 1]) } }
             last = mine(i).then_some(first);
@@ -82,22 +83,46 @@ async fn stream(t: &Tile, s: &Stream, ponds: &[&Pond], (v, idx): &mut (Vec<Wave>
     breath().await;
     for &(a, b, falls) in &s.falls { ribbon(a, b, 0.06, if falls { 1.15 } else { 0.9 }, FOAM) }
 }
-/// How big the waves are on it, 0.12 to 1 of the open water's: by how far the wind blows over it, which is about its width.
-fn waves(p: &Pond) -> f64 {
-    let n = p.ring.len();
-    let round: f64 = (0..n).map(|i| { let (a, b) = (p.ring[i], p.ring[(i + 1) % n]); (a[0] - b[0]).long(a[1] - b[1]) }).sum();
-    (0.02 * (4.0 * p.area / round.max(1.0)).powf(0.68) / 10.5).clamp(0.12, 1.0)
+/// How fast a stream runs there, m a second, by its fall and its depth, as Manning found it.
+fn speed(s: &Stream, i: usize) -> f64 {
+    let (a, b) = (i.saturating_sub(3), (i + 3).min(s.pts.len() - 1));
+    let long: f64 = s.pts[a..=b].windows(2).map(|w| (w[1][0] - w[0][0]).long(w[1][1] - w[0][1])).sum();
+    let depth = s.banks.as_ref().map_or(0.3, |k| mid_depth(s.pts[i][3], k.bed));
+    ((s.pts[a][2] - s.pts[b][2]).max(0.0) / long.max(1.0)).sqrt().mul_add(depth.powf(2.0 / 3.0) / 0.045, 0.06).min(2.5)
 }
 async fn pond(t: &Tile, p: &Pond, (v, idx): &mut (Vec<Wave>, Vec<u32>)) {
     let ring: Vec<P> = p.ring.iter().map(|q| [q[0], -q[1]]).collect();
-    let (size, wind) = (waves(p), WIND.to_radians());
-    let own = [POND, (wind.cos() * size) as f32, (wind.sin() * size) as f32, SHEET];
+    let own = [POND, p.wide() as f32, 0.0, SHEET];
     let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(a, b)| t.spot(a, b));
+    let at = |a: P, past: f32| Wave { at: [a[0] as f32, p.at(a[0], -a[1]) as f32, a[1] as f32], own, uv: [past, 0.0] };
     slices(&ring, &corners, |q| {
         let first = v.len() as u32;
-        v.extend(q.map(|a| Wave { at: [a[0] as f32, p.at(a[0], -a[1]) as f32, a[1] as f32], own, uv: [0.5, 0.5] }));
+        v.extend(q.map(|a| at(a, 0.0)));
         idx.extend([0, 1, 2, 2, 1, 3].map(|i| first + i));
     }).await;
+    // past the line the survey drew it goes on under the bank: what the ground leaves of that is the waterline
+    let n = ring.len();
+    let turn = (0..n).map(|i| { let (a, b) = (ring[i], ring[(i + 1) % n]); a[0] * b[1] - b[0] * a[1] }).sum::<f64>().signum();
+    let out = |i: usize| -> P {
+        let (a, b, c) = (ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n]);
+        let side = |a: P, b: P| { let l = (b[0] - a[0]).long(b[1] - a[1]).max(1e-6); [(b[1] - a[1]) / l * turn, (a[0] - b[0]) / l * turn] };
+        let (p, q) = (side(a, b), side(b, c));
+        let m = [p[0] + q[0], p[1] + q[1]];
+        // (round a sharp corner no farther than twice as far)
+        let k = PAST * 2.0 / (m[0] * m[0] + m[1] * m[1]).max(1.0);
+        [b[0] + m[0] * k, b[1] + m[1] * k]
+    };
+    let (lo, hi) = ([0, 1].map(|k| corners.iter().map(|c| c[k]).fold(f64::MAX, f64::min)), [0, 1].map(|k| corners.iter().map(|c| c[k]).fold(f64::MIN, f64::max)));
+    for i in 0..n {
+        if i % 512 == 511 { breath().await }
+        let (a, b) = (ring[i], ring[(i + 1) % n]);
+        let m = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+        // (each edge is on the tile its middle is on)
+        if m[0] < lo[0] || m[0] > hi[0] || m[1] < lo[1] || m[1] > hi[1] || t.ground(m[0], m[1]).is_none() { continue }
+        let first = v.len() as u32;
+        v.extend([at(a, 0.0), at(b, 0.0), at(out(i), 1.0), at(out((i + 1) % n), 1.0)]);
+        idx.extend([0, 1, 2, 2, 1, 3].map(|i| first + i));
+    }
 }
 /// What two rings have in common, the second without a dent, in slices from north to south: north-west, north-east, south-west and south-east corner of each.
 async fn slices(ring: &[P], tile: &[P], mut put: impl FnMut([P; 4]) + Send) {
