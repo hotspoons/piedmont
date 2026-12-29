@@ -27,8 +27,8 @@ struct V {
   let w = v.at.xz - floor(frame.eye.xz / 64.0) * 64.0;
   let d = dot_of(v.kind.x, w, dpdx(w), dpdy(w), fwidth(v.road.xy), fwidth(v.lane.x));
   let flags = v.kind.x != 0u && v.kind.x != 8u;
-  kept = 0.5 + (noise(v.at.xz * 0.031) - 0.5) * 0.9;
-  let s = road_look(Lay(v.at, v.n, v.road, v.lane, v.kind), d);
+  let lay = Lay(v.at, v.n, v.road, v.lane, v.kind); kept = kept_of(lay);
+  let s = road_look(lay, d);
   let c = s.colour; let n = s.n;
   // a street is driven and ploughed, and keeps a film of water; a walk is wet as all else is, and what falls lies on it
   let sun = sunlit(v.at, vec3f(0, 1, 0));

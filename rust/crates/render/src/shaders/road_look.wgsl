@@ -5,6 +5,13 @@
 // docs/dev/makers.md: it knows neither weather nor lamps nor shadow, and the ray tracer calls the same.
 /// a dot of a street as its corners say it: `Way` of data.rs
 struct Lay { at: vec3f, n: vec3f, road: vec4f, lane: vec4f, kind: vec4u }
+/// How a place is kept, 0 spotless to 1 let go, as its corners say it: for a road and a lot in the fraction of `lane.z` (0.05 and nine tenths of it), for all else in `road.w`. A number of its own where they do not.
+fn kept_of(v: Lay) -> f32 {
+  let part = fract(v.lane.z);
+  if (v.kind.x == 0u || v.kind.x == 8u) { if (part > 0.04 && part < 0.96) { return (part - 0.05) / 0.9; } }
+  else if (v.road.w <= 1.0) { return v.road.w; }
+  return 0.5 + (noise(v.at.xz * 0.031) - 0.5) * 0.9;
+}
 const LANE = 3.66;
 var<private> tilt: vec2f = vec2f(0);
 var<private> rough: f32 = 0.94;
@@ -39,10 +46,12 @@ fn overgrown(c: vec3f, v: Lay, d: Dot, edge: f32, reach: f32) -> vec3f {
 
 fn asphalt(v: Lay, d: Dot) -> vec3f {
   let lat = v.road.x; let s = v.road.y; let seed = v.lane.y; let open = v.lane.w;
-  let code = u32(round(v.lane.z)); let two = (code & 1u) == 1u; let kerbed = code >= 2u;
+  let code = u32(floor(v.lane.z + 0.01)); let two = (code & 1u) == 1u; let kerbed = code >= 2u;
   let how = vec3f(v.kind.yzw) / 255.0;
   let age = how.x; let st = d.st; let m1 = d.m1; let m2 = d.m2; let px = d.px;
   let edge = min(v.road.z, v.road.w);
+  // across the lanes from the left, and how wide they are: `road.zw` say how far the edge is, which is not the same where a street comes in
+  let across = lat + select(0.3, v.lane.x * 0.5 + 0.3, two); let width = v.lane.x + 0.6;
   // the travelled lanes, and where in one this is
   let side = select(min(lat, v.lane.x - lat), v.lane.x * 0.5 - abs(lat), two);
   let x = lat - floor(lat / LANE) * LANE - LANE * 0.5;
@@ -104,10 +113,9 @@ fn asphalt(v: Lay, d: Dot) -> vec3f {
       let h = hash2(vec2f(cs, own + f32(k) * 13.0));
       if (h.x < how.y * select(0.4, 0.6, small) && open > 0.5) {
         let g = hash2(vec2f(cs + 7.7, own)); let f = hash2(vec2f(cs + 3.1, own + 5.0));
-        let width = v.road.z + v.road.w;
         let b = select(vec2f(1.0 + 0.7 * f.x, 3.0 + 13.0 * g.y), vec2f(0.4 + 0.7 * g.x, 0.6 + 1.9 * g.y), small);
         let at = select((floor(h.y * max(1.0, width / LANE)) + 0.5) * LANE + (f.y - 0.5) * 0.9, (h.y * 0.8 + 0.1) * width, small);
-        var q = vec2f(v.road.z - at, so - (cs + 0.5) * pitch); q.x += q.y * (f.x - 0.5) * 0.06;
+        var q = vec2f(across - at, so - (cs + 0.5) * pitch); q.x += q.y * (f.x - 0.5) * 0.06;
         let sd = box(q, b) + (m2.r - 0.5) * 0.16 + (m2.a - 0.5) * 0.06;
         let in_ = within(sd, pp);
         // its own mix: finer or coarser, new and black or as grey as the rest with only its rim to be seen
@@ -129,13 +137,13 @@ fn asphalt(v: Lay, d: Dot) -> vec3f {
       let dt = so - (ct + 0.25 + 0.5 * hc.x) * far - (n.r - 0.5) * 1.9 - (n.a - 0.5) * 0.12;
       let there = step(hc.y, how.z * (0.45 + 0.6 * age) * select(0.6, 1.0, k == 0));
       // (from one side, as far as it got)
-      let got = select(1.0, smoothstep(0.0, 0.4, (fract(hc.y * 37.0) * 1.4 + 0.2) * (v.road.z + v.road.w) - select(v.road.z, v.road.w, hc.x > 0.5)), hc.x < 0.7);
+      let got = select(1.0, smoothstep(0.0, 0.4, (fract(hc.y * 37.0) * 1.4 + 0.2) * width - select(across, width - across, hc.x > 0.5)), hc.x < 0.7);
       if (poured_ && k == 0) { tar = max(tar, there * got * line(dt, 0.022 + 0.034 * m2.a + 0.012 * n.g, d.ps) * smoothstep(0.12, 0.3, m2.r + 0.12)); }
       hole = max(hole, there * got * line(dt, 0.002 + 0.007 * n.g * age, d.ps) * select(1.0, 0.75, poured_));
     }
     // the paver's seam at every lane line, opening with age, and the one a wheel's width off the edge
     let w1 = textureSampleGrad(wear_map, repeated, vec2f(s / 23.0, seed), vec2f(d.ps / 23.0, 0), vec2f(0)); 
-    let ds = lat - floor(lat / LANE + 0.5) * LANE - 0.16 - (w1.a - 0.5) * 0.09;
+    let ds = lat - floor(lat / LANE + 0.5) * LANE - 0.27 - (w1.a - 0.5) * 0.09;
     let seam = line(ds, 0.003 + 0.012 * age * m2.a, d.pl) * step(0.4, edge) * smoothstep(0.3, 0.7, age) * open;
     hole = max(hole, seam * smoothstep(0.3, 0.6, w1.g));
     let da = edge - 0.75 - (w1.r - 0.5) * 1.1 - (m2.a - 0.5) * 0.06;
@@ -145,7 +153,7 @@ fn asphalt(v: Lay, d: Dot) -> vec3f {
     // manholes and valve boxes: a cast cover in its ring, in a collar of newer asphalt
     let cm = floor(s / 57.0); let hm = hash2(vec2f(cm, own + 73.0));
     if (hm.x < 0.62 && open > 0.5) {
-      let q = vec2f(v.road.z - (hm.y * 0.5 + 0.25) * (v.road.z + v.road.w), s - (cm + 0.5) * 57.0);
+      let q = vec2f(across - (hm.y * 0.5 + 0.25) * width, s - (cm + 0.5) * 57.0);
       let small = hm.x > 0.42; let size = select(0.31, 0.105, small);
       let r = length(q); let lid = within(r - size, pp);
       let collar = within(select(r - size * 1.7, box(q, vec2f(0.56 + 0.1 * m2.a)), hm.x < 0.2) + (m2.a - 0.5) * 0.05, pp);
@@ -163,6 +171,13 @@ fn asphalt(v: Lay, d: Dot) -> vec3f {
     hole = max(hole, line((m2.b - 0.006) * 0.55, 0.0028, px * 0.8) * net);
     // (dirt washes into a crack, and its lips crumble: it is wider and paler round than it is deep)
     c = mix(c, c * vec3f(0.72, 0.68, 0.62), clamp(net * 0.35 * (1.0 - smoothstep(0.0, 0.06, m2.b)), 0.0, 1.0));
+    // a lot is one large mat and breaks into fields, whose seams somebody went over with a tar kettle
+    if (v.lane.x == 0.0 && open == 0.0) {
+      let poured_there = smoothstep(0.35, 0.5, textureSampleGrad(wear_map, repeated, d.w / 41.0, vec2f(px / 41.0, 0), vec2f(0, px / 41.0)).r);
+      let far = (m2.b - 0.003) * 0.55;
+      tar = max(tar, line(far, 0.016 + 0.024 * m2.a, px) * poured_there);
+      hole = max(hole, line(far, 0.003 + 0.004 * m2.g, px) * 0.85);
+    }
     c = mix(c, vec3f(0.021, 0.021, 0.022) * (1.0 + 0.8 * m2.a), tar * 0.86);
     rough = mix(rough, 0.6, tar); relief *= 1.0 - 0.75 * tar;
     c = mix(c, vec3f(0.017, 0.015, 0.013), hole * 0.9);

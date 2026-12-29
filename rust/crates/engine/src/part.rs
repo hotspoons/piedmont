@@ -18,22 +18,23 @@ pub struct Part {
 /// Where people walk beside roads: a place in every eight metres of every pavement a map has.
 #[derive(Default)]
 struct Footways { at: HashMap<[i32; 2], Vec<P>>, lo: P, hi: P }
+/// m: from the middle of a street to a pavement beside it, at most
+const BESIDE: f64 = 24.0;
 impl Footways {
     fn of<'a>(walks: impl Iterator<Item = &'a Arc<Road>>) -> Self {
         let mut f = Footways { at: HashMap::new(), lo: [f64::MAX; 2], hi: [f64::MIN; 2] };
         for w in walks.filter(|w| w.name == "sidewalk") { for (p, ..) in crate::bridge::stations(&w.line, 6.0) {
-            f.at.entry(p.map(|v| (v / 16.0).floor() as i32)).or_default().push(p);
+            f.at.entry(p.map(|v| (v / BESIDE).floor() as i32)).or_default().push(p);
             for i in 0..2 { f.lo[i] = f.lo[i].min(p[i]); f.hi[i] = f.hi[i].max(p[i]) }
         } }
         f
     }
     /// A larger road is a street of a town, with kerbs and no shoulders, where a pavement goes beside it nearly all of its way. (Between towns one in ten metres has one.) Asked where this piece of the map knows of any.
     fn street(&self, b: &Value) -> bool {
-        const NEAR: f64 = 16.0;
-        if !matches!(b["highway"].as_str(), Some("primary" | "secondary" | "primary_link" | "secondary_link")) { return false }
-        let l: Vec<P> = points(&b["coords"]).into_iter().filter(|p| (0..2).all(|i| p[i] > self.lo[i] - NEAR && p[i] < self.hi[i] + NEAR)).collect();
-        let beside = |p: &&P| { let c = p.map(|v| (v / NEAR).floor() as i32); (-1..=1).any(|x| (-1..=1).any(|z| self.at.get(&[c[0] + x, c[1] + z]).is_some_and(|q| q.iter().any(|q| (q[0] - p[0]).hypot(q[1] - p[1]) < NEAR)))) };
-        l.len() > 1 && l.iter().filter(beside).count() * 20 >= l.len() * 17
+        if !matches!(b["highway"].as_str(), Some("trunk" | "primary" | "secondary" | "trunk_link" | "primary_link" | "secondary_link")) { return false }
+        let l: Vec<P> = points(&b["coords"]).into_iter().filter(|p| (0..2).all(|i| p[i] > self.lo[i] - BESIDE && p[i] < self.hi[i] + BESIDE)).collect();
+        let beside = |p: &&P| { let c = p.map(|v| (v / BESIDE).floor() as i32); (-1..=1).any(|x| (-1..=1).any(|z| self.at.get(&[c[0] + x, c[1] + z]).is_some_and(|q| q.iter().any(|q| (q[0] - p[0]).hypot(q[1] - p[1]) < BESIDE)))) };
+        l.len() > 1 && l.iter().filter(beside).count() * 10 >= l.len() * 9
     }
     fn say(&self, b: &mut Value) { if self.street(b) { b["kerb"] = Value::Bool(true) } }
 }

@@ -33,7 +33,7 @@ struct Flag { near: P, back: P, s: f64, cut: bool }
 impl Flag { fn mid(&self) -> P { [(self.near[0] + self.back[0]) / 2.0, (self.near[1] + self.back[1]) / 2.0] } }
 fn r_out(r: &Row, i: usize) -> f64 { r.side[i].out }
 #[derive(Clone, Copy)]
-struct Row { p: P, d: P, s: f64, off: f64, side: [Side; 2], open: f64, under: bool, /** may a road that counts more be over some of it? */ crossed: bool }
+struct Row { p: P, d: P, s: f64, off: f64, side: [Side; 2], open: f64, under: bool, /** may a road that counts more be over some of it? */ crossed: bool, /** m: how much further off its edges are than they lie, where another street comes in and there is none */ joined: P }
 
 /// Does a road turn by more than a right angle within a few metres, or lie beside an earlier stretch of itself?
 fn comes_back(r: &Road) -> bool {
@@ -155,13 +155,23 @@ impl<'a> Streets<'a> {
         let ramp = self.plan.walks.edge(q[0], q[1], |w| self.plan.walks[w].name == "crossing").map_or(9.0, |h| h.d);
         Side { out, tall: 0.042 + (KERB - 0.042) * drive.min(ramp).clamp(0.0, 1.0), kerb: true }
     }
+    /// Of two streets over each other, is it `w` that is seen? The one that counts more, or else always the same.
+    fn first(&self, w: usize, who: usize) -> bool { let (a, b) = (&self.plan.roads[w], &self.plan.roads[who]); w != who && (a.rank < b.rank || a.rank == b.rank && a.mark() < b.mark()) }
     fn row(&self, who: usize, r: &Road, (p, d, s): (P, P, f64)) -> Row {
         let above = |x: f64, z: f64| self.plan.roads.beside(x, z, |w| w != who && self.plan.roads[w].rank < r.rank);
         let c = [p[0] - d[1] * r.off, p[1] + d[0] * r.off];
-        let near = if self.t.fine { above(c[0], c[1]).map_or(9.0, |h| h.d) } else { 9.0 };
+        let mut near = if self.t.fine { above(c[0], c[1]).map_or(9.0, |h| h.d) } else { 9.0 };
+        // (of two that count the same one gives way, but not to the next length of the same street)
+        if self.t.fine { if let Some(h) = self.plan.roads.beside(c[0], c[1], |w| self.plan.roads[w].rank == r.rank && self.first(w, who)) { if (h.dir[0] * d[0] + h.dir[1] * d[1]).abs() < 0.8 { near = near.min(h.d) } } }
         // all of it under a road that counts more
         let under = near < 0.0 && [-1.0, 1.0].iter().all(|k| above(c[0] - d[1] * r.half * k, c[1] + d[0] * r.half * k).is_some_and(|h| h.d < -0.3));
-        Row { p, d, s, off: r.off, side: [self.side(who, r, p, d, -1.0), self.side(who, r, p, d, 1.0)], open: ((near - 0.5) / 1.5).clamp(0.0, 1.0), under, crossed: near < r.half + 1.0 }
+        let side = [self.side(who, r, p, d, -1.0), self.side(who, r, p, d, 1.0)];
+        let joined = [0, 1].map(|i| {
+            if !self.t.fine || side[i].kerb { return 0.0 }
+            let o = r.off + (side[i].out + 0.3) * if i == 0 { -1.0 } else { 1.0 };
+            self.plan.roads.beside(p[0] - d[1] * o, p[1] + d[0] * o, |w| w != who).map_or(0.0, |h| 3.0 * (-h.d / 0.5).clamp(0.0, 1.0))
+        });
+        Row { p, d, s, off: r.off, joined, side, open: ((near - 0.5) / 1.5).clamp(0.0, 1.0), under, crossed: near < r.half + 1.0 }
     }
     /// More rows between two where the edge does something: halves of the way, as often as it takes to say it well.
     fn between(&self, who: usize, r: &Road, a: &Row, b: &Row, deep: u32, out: &mut Vec<Row>) {
@@ -249,7 +259,7 @@ impl<'a> Streets<'a> {
                 let mut v = [[0.0; 4]; 3];
                 for (v, o) in v.iter_mut().zip([r.off - r_out(r, 0), r.off, r.off + r_out(r, 1)]) { let q = [r.p[0] - r.d[1] * o, r.p[1] + r.d[0] * o]; *v = [q[0], t.high(q)?, q[1], r.s] }
                 Some(v)
-            }, |a, b| a.under == b.under && a.open == b.open && a.side == b.side).await;
+            }, |a, b| a.under == b.under && a.open == b.open && a.side == b.side && a.joined == b.joined && !a.crossed && !b.crossed).await;
             // which way is out from a kerb: square to its own line, which in a corner is not the road's
             let out: Vec<[P; 2]> = (0..run.len()).map(|i| [0, 1].map(|j| {
                 let k = if j == 0 { -1.0 } else { 1.0 };
@@ -259,6 +269,15 @@ impl<'a> Streets<'a> {
                 let (v, plain) = ([b[0] - a[0], b[1] - a[1]], [-run[i].d[1] * k, run[i].d[0] * k]);
                 let l = v[0].long(v[1]);
                 let u = [-v[1] * k / l.max(1e-6), v[0] * k / l.max(1e-6)];
+                // (in a bend it is to the middle of its circle, so that the two streets' halves of it end on one line)
+                let a = run[i].side[j].out - r.half;
+                if a >= 0.02 && a < TURN {
+                    let wider = |n: Option<usize>| n.and_then(|n| run.get(n)).filter(|n| n.side[j].kerb).map(|n| n.side[j].out - run[i].side[j].out);
+                    let grows = (1..5).find_map(|n| match (wider(Some(i + n)), wider(i.checked_sub(n))) { (Some(v), _) if v.abs() > 1e-3 => Some(v), (_, Some(v)) if v.abs() > 1e-3 => Some(-v), _ => None });
+                    let (c, d) = ((TURN - a) / TURN, run[i].d);
+                    let s = -(1.0 - c * c).sqrt() * grows.map_or(0.0, f64::signum);
+                    if s != 0.0 { return [plain[0] * c + d[0] * s, plain[1] * c + d[1] * s] }
+                }
                 if l < 0.02 || u[0] * plain[0] + u[1] * plain[1] < 0.2 { plain } else { u }
             })).collect();
             let mut was: Option<(u32, Row, [Option<[u32; 8]>; 2], [Option<[P; 2]>; 2])> = None;
@@ -275,7 +294,9 @@ impl<'a> Streets<'a> {
                     let o = l + (h - l) * i as f64 / (n - 1) as f64;
                     let q = across(o);
                     let Some(y) = self.high(q) else { whole = false; break };
-                    self.corner(q, y + lift, [0.0, 1.0, 0.0], [o - zero, row.s, o - l, h - o], [wide, seed, code, row.open], kind);
+                    // (where another one is over it, it goes down a little, or the two would show through each other)
+                    let deep = if row.crossed && self.t.fine { plan.roads.beside(q[0], q[1], |w| self.first(w, who)).map_or(0.0, |h| 0.02 * (-h.d / 0.4).clamp(0.0, 1.0)) } else { 0.0 };
+                    self.corner(q, y + lift - deep, [0.0, 1.0, 0.0], [o - zero, row.s, o - l + row.joined[0], h - o + row.joined[1]], [wide, seed, code, row.open], kind);
                     self.ways.last_mut().unwrap().n[3] = (order * 32767.0) as i16;
                 }
                 if !whole { self.ways.truncate(first as usize); was = None; continue }
@@ -300,7 +321,7 @@ impl<'a> Streets<'a> {
                             // (its corners may each be under another one, and its middle under none)
                             let c = [f + i, f + i + 1, first + i, first + i + 1].map(|c| { let p = me.ways[c as usize].at; [f64::from(p[0]), f64::from(p[2])] });
                             let mid = [0, 1].map(|k| c.iter().map(|c| c[k]).sum::<f64>() / 4.0);
-                            [c[0], c[1], c[2], c[3], mid].iter().all(|p| plan.roads.beside(p[0], p[1], |w| w != who && plan.roads[w].rank < r.rank).is_some_and(|h| h.d < -0.05))
+                            [c[0], c[1], c[2], c[3], mid].iter().all(|p| plan.roads.beside(p[0], p[1], |w| me.first(w, who)).is_some_and(|h| h.d < -0.05))
                         };
                         if self.t.fine || !(a.under && row.under) { for i in 0..n as u32 - 1 { if below(&self, i) { continue } self.quad([f + i, f + i + 1, first + i, first + i + 1]) } }
                         for i in 0..2 {
@@ -463,8 +484,9 @@ impl<'a> Streets<'a> {
         let mut was: Option<(u32, P)> = None;
         for q in &d.rows {
             let first = self.ways.len() as u32;
+            // (nothing grows in from beside it)
             for o in [l, h] {
-                self.corner(q.across(o), q.y + 0.03 - 0.0012 * r.rank.min(9.0), [0.0, 1.0, 0.0], [o - zero, q.s, o - l, h - o], [wide, seed, code, 1.0], [ROAD, 150, 90, 130]);
+                self.corner(q.across(o), q.y + 0.03 - 0.0012 * r.rank.min(9.0), [0.0, 1.0, 0.0], [o - zero, q.s, o - l + 0.4, h - o + 0.4], [wide, seed, code, 1.0], [ROAD, 150, 90, 130]);
                 self.ways.last_mut().unwrap().n[3] = (order * 32767.0) as i16;
             }
             if let Some((f, p)) = was { if self.mine([(p[0] + q.p[0]) / 2.0, (p[1] + q.p[1]) / 2.0]) { self.quad([f, f + 1, first, first + 1]) } }
@@ -482,6 +504,14 @@ impl<'a> Streets<'a> {
     fn drive(&self, q: P) -> f64 { self.plan.paths.edge(q[0], q[1], |_| true).map_or(9.0, |h| h.d + 0.3).min(self.made.edge(q[0], q[1], |_| true).map_or(9.0, |h| h.d)).clamp(0.0, 1.0) }
     /// how much the lawn is raised at a place by the kerb beside it: a walk lies on that
     fn raised(&self, p: P) -> f64 { self.plan.roads.edge(p[0], p[1], |w| self.plan.roads[w].kerbed).map_or(0.0, |h| if h.d < -0.3 { 0.0 } else { KERB * (1.0 - (h.d - 0.2) / 1.0).clamp(0.0, 1.0) }) }
+    /// m from a place to the kerb that is turned round the corner of two streets, less than nothing on their side of it
+    fn bend(&self, p: P) -> f64 {
+        let roads = &self.plan.roads;
+        let Some(a) = roads.edge(p[0], p[1], |w| roads[w].kerbed).filter(|h| h.d > 0.0 && h.d < TURN) else { return 9.0 };
+        // (the next length of the same street makes no corner)
+        let other = roads.edge(p[0], p[1], |w| w != a.who && roads[w].kerbed && roads.line_of(w, a.at, 12.0).is_none_or(|d| (d[0] * a.dir[0] + d[1] * a.dir[1]).abs() < 0.9));
+        other.filter(|h| h.d > 0.0 && h.d < TURN).map_or(9.0, |b| TURN - (TURN - a.d).long(TURN - b.d))
+    }
     /// a plain ribbon that ends where a road begins
     async fn strip(&mut self, r: &Road, half: &(dyn Fn(f64) -> f64 + Sync), lift: f64, kind: u8, seed: f64) {
         let mut was: Option<([u32; 6], P)> = None;
@@ -534,7 +564,7 @@ impl<'a> Streets<'a> {
         // the road is on that side of it: 1 on its right
         let side = { let far = |k: f64| (0..4).map(|i| { let (p, d, _) = st[i * (st.len() - 1) / 3]; edge([p[0] - d[1] * 2.5 * k, p[1] + d[0] * 2.5 * k]).map_or(40.0, |h| h.d) }).sum::<f64>(); if far(1.0) < far(-1.0) { 1.0 } else { -1.0 } };
         let ring = |(p, d, s): (P, P, f64)| { let o = side * w / 2.0; Flag { near: [p[0] - d[1] * o, p[1] + d[0] * o], back: [p[0] + d[1] * o, p[1] - d[0] * o], s, cut: false } };
-        let clear = |p: P, d: P| edge(p).is_none_or(|h| h.d >= if Some(h.who) == mine && along(&h, p, d) { -0.3 } else { 0.18 }) && plan.paths.edge(p[0], p[1], |i| plan.paths[i].name != "driveway").is_none_or(|h| h.d >= -0.2);
+        let clear = |p: P, d: P| self.bend(p) >= 0.18 && edge(p).is_none_or(|h| h.d >= if Some(h.who) == mine && along(&h, p, d) { -0.3 } else { 0.18 }) && plan.paths.edge(p[0], p[1], |i| plan.paths[i].name != "driveway").is_none_or(|h| h.d >= -0.2);
         let mut runs: Vec<Vec<Flag>> = vec![];
         let mut open: Vec<Flag> = vec![];
         for k in 1..st.len() {
