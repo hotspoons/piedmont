@@ -9,10 +9,10 @@ use serde_json::{json, Value};
 type P = [f64; 2];
 /// `house`: m to the nearest one, `lot`: the same in a car park; `wide`: m from the middle of a road to its edge at least,
 /// where one lies on it, and `beside`: where one stands in the field next to it;
-/// `most`: on a square, and `apart`: m from one to the next on the same
+/// `most`: on a square, of what lies on a road or in a car park and of loops, and `apart`: m from one to the next on the same
 #[derive(Clone, Copy, Debug)]
-pub struct Rule { pub house: f64, pub lot: f64, pub wide: f64, pub beside: f64, pub most: usize, pub apart: f64 }
-impl Default for Rule { fn default() -> Self { Rule { house: 45.0, lot: 20.0, wide: 5.0, beside: 3.2, most: 2, apart: 420.0 } } }
+pub struct Rule { pub house: f64, pub lot: f64, pub wide: f64, pub beside: f64, pub most: [usize; 2], pub apart: f64 }
+impl Default for Rule { fn default() -> Self { Rule { house: 45.0, lot: 20.0, wide: 5.0, beside: 3.2, most: [1, 1], apart: 160.0 } } }
 /// Room for one. `at`: its middle, east and south; `feet`: places under it, whose ground is looked at before it is taken;
 /// `lies`: it goes along with the ground, which has only to be even, and does not stand level
 #[derive(Clone, Debug, PartialEq)]
@@ -129,7 +129,8 @@ impl Rule {
         }
     }
 }
-/// Where between two corners there is room for a stunt, the one to be tried first first.
+/// Where between two corners there is room for a stunt, the one to be tried first first: loops last, for whether one is in a wood
+/// is known only from close by.
 pub async fn spots(plan: &Plan, lo: P, hi: P, rule: Rule) -> Vec<Spot> {
     let mut out = vec![];
     for (i, r) in plan.roads.iter().enumerate().filter(|r| quiet(r.1, &rule)) {
@@ -140,7 +141,7 @@ pub async fn spots(plan: &Plan, lo: P, hi: P, rule: Rule) -> Vec<Spot> {
     // (a car park is looked at from the square its middle is on)
     for l in plan.lots.iter().filter(|l| (0..2).all(|k| { let m = (l.lo[k] + l.hi[k]) / 2.0; m >= lo[k] && m < hi[k] })) { rule.lot(plan, l, &mut out).await }
     out.retain(|s| (0..2).all(|k| s.at[k] > lo[k] + EDGE && s.at[k] < hi[k] - EDGE));
-    out.sort_by(|a, b| a.luck.total_cmp(&b.luck));
+    out.sort_by(|a, b| b.lies.cmp(&a.lies).then(a.luck.total_cmp(&b.luck)));
     let mut had = std::collections::BTreeMap::new();
     out.retain(|s| { let n = had.entry(s.made["piece"].to_string()).or_insert(0); *n += 1; *n <= KEPT });
     out
@@ -149,7 +150,7 @@ pub async fn spots(plan: &Plan, lo: P, hi: P, rule: Rule) -> Vec<Spot> {
 /// Is the ground under a spot good for it? None: it is not known yet.
 pub fn even(s: &Spot, ground: impl Fn(f64, f64) -> Option<f64>) -> Option<bool> {
     let h: Vec<f64> = s.feet.iter().map(|p| ground(p[0], p[1])).collect::<Option<_>>()?;
-    if !s.lies { return Some(h.iter().fold(f64::MIN, |a, b| a.max(*b)) - h.iter().fold(f64::MAX, |a, b| a.min(*b)) <= 3.0) }
+    if !s.lies { return Some(h.iter().fold(f64::MIN, |a, b| a.max(*b)) - h.iter().fold(f64::MAX, |a, b| a.min(*b)) <= 3.5) }
     let n = h.len() - 1;
     let far = (s.feet[n][0] - s.feet[0][0]).long(s.feet[n][1] - s.feet[0][1]);
     Some((h[n] - h[0]).abs() < far * 0.06 && h.iter().enumerate().all(|(i, v)| (h[0] + (h[n] - h[0]) * i as f64 / n as f64 - v).abs() < 0.6))
