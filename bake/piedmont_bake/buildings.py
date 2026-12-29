@@ -258,7 +258,7 @@ def derive(site_dir: Path) -> dict:
             "ring": ring, **({"holes": holes} if holes else {}), "area_m2": round(float(g.area), 1),
             "rect": {"w": round(float(w), 1), "d": round(float(d), 1), "yaw_deg": round(yaw, 1)},
             "height_m": round(float(h), 1), "height_src": src, **({"roof": roof} if roof else {}), "s": s, "lat": lat,
-            "tags": {k: v for k, v in p.items() if k in ("building", "name", "height", "building:levels", "addr:street", "roof:shape") or k in POI_KEYS},
+            "tags": {k: v for k, v in p.items() if k in ("building", "name", "height", "building:levels", "addr:street", "addr:housenumber", "roof:shape") or k in POI_KEYS},
             "_geom": g,
         })
 
