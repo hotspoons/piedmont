@@ -20,6 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import travel
 from . import turns as turn_signs
 from .bridgedoc import _roads
 from .network import DRIVABLE, MIN_CHAIN_M, site_frame
@@ -120,10 +121,17 @@ def _facts(src: Source | None, a: float, b: float, road: dict) -> dict:
                 parts.append((float(src.cum[i + 1] - src.cum[i]), *src.of[i]))
     if not parts:
         parts = [(1.0, tags0, True)]
-    fwd = back = True
-    for _, t, along in parts:
+    # one-way for a few metres, as a gate or the mouth of a junction is drawn, does not make the block one-way (travel.py)
+    runs: list = []
+    for m, t, along in parts:
         p, q = ways_allowed(t)
-        fwd, back = fwd and (p if along else q), back and (q if along else p)
+        way = (p, q) if along else (q, p)
+        if runs and runs[-1][0] == way:
+            runs[-1][1] += m
+        else:
+            runs.append([way, m])
+    long = [w for w, m in runs if m >= travel.TRAVEL_M] or [max(runs, key=lambda r: r[1])[0]]
+    fwd, back = all(w[0] for w in long), all(w[1] for w in long)
     if not fwd and not back:  # two one-way ways nose to nose: what the road says as a whole
         fwd, back = ways_allowed(tags0)
         if not fwd and not back:

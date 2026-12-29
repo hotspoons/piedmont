@@ -97,3 +97,21 @@ class Lots(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_an_overview_beside_a_raster_changes_nothing(tmp_path):
+    import rasterio
+    from rasterio.enums import Resampling
+    from rasterio.transform import from_origin
+
+    from piedmont_bake import lots
+
+    a = np.zeros((64, 64), np.float32)
+    a[1::4, 1::4] = 1
+    p = tmp_path / "building_n.tif"
+    with rasterio.open(p, "w", driver="GTiff", width=64, height=64, count=1, dtype="float32", crs="EPSG:26918", transform=from_origin(0, 64, 1, 1)) as dst:
+        dst.write(a, 1)
+    before = lots._read(p, (0, 0, 64, 64), Resampling.nearest, 2.0)
+    with rasterio.open(p, "r+") as dst:
+        dst.build_overviews([2, 4], Resampling.average)
+    assert (lots._read(p, (0, 0, 64, 64), Resampling.nearest, 2.0) == before).all()

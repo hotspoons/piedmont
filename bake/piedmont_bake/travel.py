@@ -65,6 +65,11 @@ def _runs(ways: list[dict], of, short: float) -> list[list[dict]]:
     return [r[2] for r in runs]
 
 
+def one_way_round(ways: list[dict]) -> bool:
+    """Whether they all have one way of travel, but for the few metres of how a junction was drawn."""
+    return len(_runs(ways, heading, TRAVEL_M)) == 1
+
+
 def turned(ways: list[dict]) -> list[dict]:
     """The same stretch the other way round."""
     return [{**w, "geometry": w["geometry"][::-1], "nodes": w["nodes"][::-1], "flipped": not w.get("flipped")} for w in reversed(ways)]

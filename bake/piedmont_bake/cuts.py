@@ -200,7 +200,9 @@ def _faces_for(ctx: dict, line: LineString | None, prof: dict | None, prefix: st
     d = a - p
     d /= np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-9)
     normal = np.column_stack([-d[:, 1], d[:, 0]])  # left of travel
-    road_z = np.interp(s, prof["s"], prof["road_z"])
+    # a station under a deck has no height: it is taken from those beside it
+    known = [(q, z) for q, z in zip(prof["s"], prof["road_z"]) if z is not None]
+    road_z = np.interp(s, *np.array(known, float).T)
 
     # streams beside the road, for the natural/artificial call (context, measured once per region)
     water_dist = _water_distance(ctx, p)

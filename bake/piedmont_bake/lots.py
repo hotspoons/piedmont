@@ -181,7 +181,8 @@ def _read(path: Path, bbox, resampling, cell: float = CELL):
 
     x0, y0, x1, y1 = bbox
     h, w = int(round((y1 - y0) / cell)), int(round((x1 - x0) / cell))
-    with rasterio.open(path) as src:
+    # never through an overview (`.ovr`): it is averaged, so one roof cell makes four, and whether there is one is chance
+    with rasterio.open(path, OVERVIEW_LEVEL="NONE") as src:
         win = from_bounds(x0, y0, x1, y1, src.transform)
         return src.read(window=win, out_shape=(src.count, h, w), boundless=True, fill_value=0, resampling=resampling)
 

@@ -160,6 +160,10 @@ def _pieces(c: dict, frame: Frame, lanes: bool) -> list[dict]:
     A chain as the roads it is: cut where the way of travel, the class or the number of lanes changes (travel.py), each
     one-way piece with its traffic. `part`: (from, to, turned), metres along the chain, for what was measured along the whole of it.
     """
+    # a closed line whose ways do not all go round the same way is no circle: at Dupont Circle the inner and the outer road
+    # of its south side, joined at both ends
+    if c["circle"] and not travel.one_way_round(c["ways"]):
+        c = {**c, "circle": False}
     parts = [c["ways"]] if c["circle"] else travel.split(c["ways"], lanes)
     out, s = [], 0.0
     for k, ways in enumerate(parts):

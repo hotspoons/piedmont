@@ -100,6 +100,19 @@ def test_one_way_is_that_of_the_way_and_not_of_the_road_as_drawn(make):
     assert [t["said"](t["edge_road"][e]) for e in R.way(t, p, q)[1]] == ["b"]
 
 
+def test_a_few_one_way_metres_do_not_close_the_block():
+    """Davis Avenue: 6 m at a gate are drawn one-way, the 170 m after them are not."""
+    def facts(short):
+        src = R.Source.__new__(R.Source)
+        src.cum = np.array([0.0, short, 173.0])
+        src.of = [({"highway": "residential", "oneway": "yes"}, True), ({"highway": "residential"}, True)]
+        return R._facts(src, 0.0, 173.0, {"id": "a", "highway": "residential"})
+
+    both = facts(5.6)
+    one = facts(40.0)
+    assert both != one, "a real one-way stretch still closes it"
+
+
 def test_a_ring_is_closed(make):
     ring = [[100, 0, 0], [0, 100, 0], [-100, 0, 0], [0, -100, 0], [100, 0, 0]]
     t = table(make({"ring": (ring, {"oneway": "yes"}), "in": ([[300, 0, 0], [100, 0, 0]], {}), "off": ([[0, -100, 0], [0, -400, 0]], {})}, {1: (100, 0, ["ring", "in"]), 2: (0, -100, ["ring", "off"])}))

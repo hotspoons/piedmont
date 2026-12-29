@@ -79,6 +79,21 @@ def test_a_circle_runs_with_its_traffic(monkeypatch, tmp_path):
     assert c["oneway"] == "yes" and c["lanes"] == 1 and c["name"] is None
 
 
+def test_two_roads_joined_at_both_ends_are_no_circle(monkeypatch, tmp_path):
+    """The inner and the outer half of Dupont Circle: both run from west to east, so together they go round nothing."""
+    def half(i, r, ks):
+        pts = [(-60.0, 0.0), *[(r * np.cos(a), r * np.sin(a)) for a in np.linspace(np.pi, 2 * np.pi, 9)[1:-1]], (60.0, 0.0)]
+        return {"id": i, "nodes": ks, "geometry": [{"lat": LAT + 0.05 + y * M, "lon": LON + x * M * 1.2868} for x, y in pts],
+                "tags": {"highway": "primary", "name": "Dupont Circle", "oneway": "yes", "lanes": "2"}}
+
+    ways = [half(50, 45.0, [2000, *range(2001, 2008), 2008]), half(51, 60.0, [2000, *range(2011, 2018), 2008])]
+    got = [c for c in roads(monkeypatch, [MAIN, *ways], tmp_path)["chains"] if c["id"] != "r1"]
+    assert len(got) == 2 and not any(c["circle"] for c in got) and {c["oneway"] for c in got} == {"yes"}
+    for c in got:
+        x = [p[0] for p in c["line"].coords]
+        assert x[0] < x[-1]
+
+
 def test_forward_and_backward_are_those_of_the_piece():
     w = way(1, 0, 5, back=True, **{"lanes:forward": "1", "lanes:backward": "2", "turn:lanes:forward": "left"})
     there = osm._chains([way(9, -5, 0), w])[0]
