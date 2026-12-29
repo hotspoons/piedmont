@@ -525,7 +525,9 @@ impl<'a> Streets<'a> {
         self.banks.push(if left { [b, a, d, c] } else { [a, b, c, d] });
     }
     /// 0 where a drive goes over a kerb or a walk, 1 a metre from it
-    fn drive(&self, q: P) -> f64 { self.plan.paths.edge_in(q[0], q[1], 1.0, |_| true).map_or(9.0, |h| h.d + 0.3).min(self.made.edge_in(q[0], q[1], 1.0, |_| true).map_or(9.0, |h| h.d)).clamp(0.0, 1.0) }
+    fn drive(&self, q: P) -> f64 { self.off_drive(q, 1.0).clamp(0.0, 1.0) }
+    /// m from a place to the nearest drive, less than nothing on one, and 9 if there is none within `reach`
+    fn off_drive(&self, q: P, reach: f64) -> f64 { self.plan.paths.edge_in(q[0], q[1], reach, |_| true).map_or(9.0, |h| h.d + 0.3).min(self.made.edge_in(q[0], q[1], reach, |_| true).map_or(9.0, |h| h.d)) }
     /// how much the lawn is raised at a place by the kerb beside it: a walk lies on that
     fn raised(&self, p: P) -> f64 { self.plan.roads.edge_in(p[0], p[1], 1.2, |w| self.plan.roads[w].kerbed).map_or(0.0, |h| if h.d < -0.3 { 0.0 } else { KERB * (1.0 - (h.d - 0.2) / 1.0).clamp(0.0, 1.0) }) }
     /// m from a place to the kerb that is turned round the corner of two streets, less than nothing on their side of it; none: there is no corner
@@ -544,25 +546,28 @@ impl<'a> Streets<'a> {
         let mut was: Option<([u32; 6], P)> = None;
         // (to the very edge of the street, and not to the last station before it)
         let on = |p: P| self.plan.roads.edge_in(p[0], p[1], 0.0, |_| true).is_some_and(|h| h.d < 0.0);
-        let mut st: Vec<(P, P, f64)> = vec![];
-        for (i, b) in stations(&r.line, 2.0).into_iter().enumerate() {
+        // (each with whether it is on a street; what is on other tiles is not asked)
+        let mut st: Vec<((P, P, f64), bool)> = vec![];
+        let line = stations(&r.line, 2.0);
+        for (i, &b) in line.iter().enumerate() {
             if i % 4 == 0 { breath().await }
-            if let Some(a) = st.last().copied().filter(|a| (self.mine(a.0) || self.mine(b.0)) && on(a.0) != on(b.0)) {
+            let road = line[i.saturating_sub(1)..(i + 2).min(line.len())].iter().any(|s| self.mine(s.0)) && on(b.0);
+            if let Some((a, was)) = st.last().copied().filter(|(a, was)| (self.mine(a.0) || self.mine(b.0)) && *was != road) {
                 let at = |t: f64| ([a.0[0] + (b.0[0] - a.0[0]) * t, a.0[1] + (b.0[1] - a.0[1]) * t], b.1, a.2 + (b.2 - a.2) * t);
-                let (mut free, mut under) = if on(a.0) { (1.0, 0.0) } else { (0.0, 1.0) };
+                let (mut free, mut under) = if was { (1.0, 0.0) } else { (0.0, 1.0) };
                 for _ in 0..6 { let m = (free + under) / 2.0; if on(at(m).0) { under = m } else { free = m } }
-                if free > 0.02 && free < 0.98 { st.push(at(free)) }
+                if free > 0.02 && free < 0.98 { st.push((at(free), false)) }
             }
-            st.push(b);
+            st.push((b, road));
         }
-        for (i, (p, d, s)) in st.into_iter().enumerate() {
+        for (i, ((p, d, s), road)) in st.into_iter().enumerate() {
             if i % 4 == 0 { breath().await }
             if !self.mine(p) && was.is_none() { continue }
             let half = half(s);
             // (through a car park it is the lot's own asphalt)
             if [-2.5, 0.0, 2.5].iter().all(|k| self.plan.parked(p[0] + d[0] * k, p[1] + d[1] * k)) { was = None; continue }
             // up to the gutter
-            if self.plan.roads.edge_in(p[0], p[1], 0.0, |_| true).is_some_and(|h| h.d < 0.0) { was = None; continue }
+            if road { was = None; continue }
             self.sink([p[0] - half - 1.2, p[1] - half - 1.2], [p[0] + half + 1.2, p[1] + half + 1.2], |q| { let v = [q[0] - p[0], q[1] - p[1]]; if (v[0] * d[0] + v[1] * d[1]).abs() > 1.2 { 0.0 } else { half + 0.15 - (v[1] * d[0] - v[0] * d[1]).abs() } });
             let q = [-half, 0.0, half].map(|o| [p[0] - d[1] * o, p[1] + d[0] * o]);
             let [Some(a), Some(b), Some(c)] = q.map(|q| self.high(q)) else { was = None; continue };
@@ -663,18 +668,30 @@ impl<'a> Streets<'a> {
                 let t = (at - a.s) / (b.s - a.s);
                 run.insert(i + 1, Flag { near: [0, 1].map(|k| a.near[k] + (b.near[k] - a.near[k]) * t), back: [0, 1].map(|k| a.back[k] + (b.back[k] - a.back[k]) * t), s: at, cut: true, by: 1.0 });
             }
-            let run: Vec<Flag> = run.into_iter().filter(|f| self.mine(f.mid()) || self.high(f.mid()).is_some()).map(|f| Flag { by: self.drive(f.near).min(self.drive(f.back)), ..f }).collect();
+            let run: Vec<Flag> = run.into_iter().filter(|f| self.mine(f.mid()) || self.high(f.mid()).is_some()).collect();
+            let mut run = run;
+            for part in run.chunks_mut(6) {
+                breath().await;
+                // (is there a drive anywhere near these? Most have none)
+                let (a, b) = (part[0].mid(), part[part.len() - 1].mid());
+                let (m, far) = ([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0], part.iter().map(|f| (f.s - part[0].s).abs()).fold(0.0, f64::max) / 2.0 + w + 1.5);
+                if [&self.plan.paths, &self.made].iter().all(|l| l.edge_in(m[0], m[1], far, |_| true).is_none_or(|h| h.d > far)) { continue }
+                for f in part { f.by = self.drive(f.near).min(self.drive(f.back)) }
+            }
             // (a row at either side of a drive, and one a hand further out: from there to there one slab lies against the other)
             let mut rows: Vec<Flag> = Vec::with_capacity(run.len());
-            for b in run {
+            for (i, b) in run.into_iter().enumerate() {
+                if i % 16 == 0 { breath().await }
                 if let Some(a) = rows.last().copied().filter(|a| (a.by <= 0.0) != (b.by <= 0.0)) {
-                    let part = |t: f64| { let mix = |p: P, q: P| [0, 1].map(|k| p[k] + (q[k] - p[k]) * t); let (near, back) = (mix(a.near, b.near), mix(a.back, b.back)); Flag { near, back, s: a.s + (b.s - a.s) * t, cut: false, by: self.drive(near).min(self.drive(back)) } };
-                    let (mut on, mut off) = if a.by <= 0.0 { (0.0, 1.0) } else { (1.0, 0.0) };
-                    for _ in 0..6 { let m = (on + off) / 2.0; if part(m).by <= 0.0 { on = m } else { off = m } }
-                    let out = on + (off - on).signum() * 0.25 / (b.s - a.s).max(1e-6);
-                    let mut two = [on, out];
-                    if two[0] > two[1] { two.swap(0, 1) }
-                    rows.extend(two.into_iter().filter(|t| *t > 0.01 && *t < 0.99).map(part));
+                    let part = |t: f64, by: f64| { let mix = |p: P, q: P| [0, 1].map(|k| p[k] + (q[k] - p[k]) * t); Flag { near: mix(a.near, b.near), back: mix(a.back, b.back), s: a.s + (b.s - a.s) * t, cut: false, by } };
+                    // (from the one that is off it as far as it says the drive is, and once more for a drive that comes aslant)
+                    let (mut on, to) = if a.by <= 0.0 { (1.0, -1.0) } else { (0.0, 1.0) };
+                    let len = (b.s - a.s).max(1e-6);
+                    for _ in 0..2 { let f = part(on, 0.0); on = (on + to * self.off_drive(f.near, 3.0).min(self.off_drive(f.back, 3.0)).min(3.0) / len).clamp(0.0, 1.0) }
+                    let mut two = [(on, 0.0), (on - to * 0.25 / len, 0.25)];
+                    if to > 0.0 { two.swap(0, 1) }
+                    breath().await;
+                    rows.extend(two.into_iter().filter(|t| t.0 > 0.01 && t.0 < 0.99).map(|(t, by)| part(t, by)));
                 }
                 rows.push(b);
             }
