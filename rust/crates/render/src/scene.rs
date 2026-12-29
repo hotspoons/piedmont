@@ -30,7 +30,7 @@ piedmont_tune::knobs! {
     pub struct Far "far", "Distance" in "day" {
         props: "Things by the road", "m", [50.0, 1500.0, 10.0], 420.0, "From further off none of them is drawn: signs, poles, benches, parked cars. Small ones go sooner." in "street";
         trees: "Trees become pictures", "dots/m", [2.0, 40.0, 1.0], 8.0, "A tree smaller than this is a flat picture of itself. Less is more real trees, and more work.";
-        low: "Undergrowth and crops", "x", [0.0, 1.0, 0.05], 1.0, "Shrubs, ferns, weeds and what grows on fields: fewer of them, and only nearer by. 0 is none, and the least work.";
+        low: "Undergrowth and crops", "x", [0.0, 1.0, 0.05], 1.0, "Shrubs, ferns and weeds: thin out, and are only nearer by; they and what grows on fields are flat pictures sooner. Under a quarter fields get bare as well, and 0 is none.";
         close: "Fine detail of streets", "x", [0.5, 1.0, 0.05], 1.0, "Cracks, patches, stones and what grows over an edge go this much nearer to the eye. Less is less work." in "street";
         lamps: "Lamps give light", "m", [70.0, 250.0, 5.0], 235.0, "From further off only the lamp itself is seen, and not what it lights." in "night";
     }
@@ -295,7 +295,7 @@ impl Scene {
         self.rects.fill(g, s.rects);
         let rooms = self.room_lamps();
         let at_blocks = self.blocks.fill(g, s.blocks);
-        if let Some(w) = &mut self.grove { (w.swap, w.low) = (self.far.trees as f32, self.far.low as f32); let thick = LOW * w.low; let within = w.within(&s.eye, size[1]); w.aim(g, &s.eye, size[1], &open, &self.shade, s.sky.light.lamp, s.seconds, self.pieces.values().filter_map(|t| t.trees.as_ref().map(|w| (t.round, &w.0))).filter(|t| near(&s.eye, t.0) < within).map(|t| &t.1[..]).chain([&self.fallen[..]]).chain(self.pieces.values().filter(|t| near(&s.eye, t.round) < within.min(thick)).filter_map(|t| t.low.as_ref()).flat_map(|w| w.0.chunks(HEAP).zip(w.1.iter())).filter(|(_, b)| near(&s.eye, **b) < within.min(thick)).map(|t| t.0))) }
+        if let Some(w) = &mut self.grove { (w.swap, w.low) = (self.far.trees as f32, self.far.low as f32); let thick = LOW * (4.0 * w.low).min(1.0); let within = w.within(&s.eye, size[1]); w.aim(g, &s.eye, size[1], &open, &self.shade, s.sky.light.lamp, s.seconds, self.pieces.values().filter_map(|t| t.trees.as_ref().map(|w| (t.round, &w.0))).filter(|t| near(&s.eye, t.0) < within).map(|t| &t.1[..]).chain([&self.fallen[..]]).chain(self.pieces.values().filter(|t| near(&s.eye, t.round) < within.min(thick)).filter_map(|t| t.low.as_ref()).flat_map(|w| w.0.chunks(HEAP).zip(w.1.iter())).filter(|(_, b)| near(&s.eye, **b) < within.min(thick)).map(|t| t.0))) }
         let fields = self.meadow.aim(g, &s.eye, size[1], &open, self.stamp ^ (u64::from(s.sea.is_some()) << 63), s.ground);
         let props: Vec<&[Thing]> = self.pieces.values().filter(|t| !t.props.is_empty() && near(&s.eye, t.round) < self.far.props as f32).map(|t| &t.props[..]).collect();
         let (menu, shows) = (s.weather.kept, self.kit.worn.shows as f32);
@@ -400,7 +400,7 @@ impl Scene {
                     while i < 4 { let from = i; while i < 4 && q[i] { i += 1 } if i > from { r.draw_indexed(from as u32 * n..i as u32 * n, 0, 0..1); self.triangles += (i - from) as u32 * n / 3; self.draws += 1 } else { i += 1 } }
                 }
             }
-            if let Some(w) = self.grove.as_ref().filter(|_| self.trees) { let [t, n] = w.draw(&mut r, seen.iter().filter(|t| in_view(&open, t.round)).flat_map(|t| t.trees.iter().map(|t| &t.1).chain(t.low.iter().filter(|_| near(&s.eye, t.round) < LOW * self.far.low as f32).map(|t| &t.2)))); self.triangles += t; self.draws += n }
+            if let Some(w) = self.grove.as_ref().filter(|_| self.trees) { let [t, n] = w.draw(&mut r, seen.iter().filter(|t| in_view(&open, t.round)).flat_map(|t| t.trees.iter().map(|t| &t.1).chain(t.low.iter().filter(|_| near(&s.eye, t.round) < LOW * (4.0 * self.far.low as f32).min(1.0)).map(|t| &t.2)))); self.triangles += t; self.draws += n }
             if self.grass { let [t, n] = self.meadow.draw(&mut r); self.triangles += t; self.draws += n }
             self.things.under(&mut r);
             // last, so that only what is left open is painted

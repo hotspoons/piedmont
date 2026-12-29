@@ -29,7 +29,7 @@ const LEVERS: [Lever; 15] = [
     lever("grass.clumps", "grass", [90.0, 140.0, 190.0, 205.0], 5.0, SCENE, 0.03, 1.0),
     lever("grass.blades", "grass", [20.0, 30.0, 42.0, 44.0], 1.0, SCENE, 0.04, 2.0),
     lever("far.trees", "trees", [20.0, 13.0, 8.0, 5.0], 1.0, SCENE, 0.03, 2.0),
-    lever("far.low", "undergrowth and crops", [0.0, 0.5, 1.0, 1.0], 0.05, SCENE, 0.1, 1.5),
+    lever("far.low", "undergrowth and crops", [0.25, 0.5, 1.0, 1.0], 0.05, SCENE, 0.1, 1.5),
     lever("far.props", "things by the road", [220.0, 320.0, 420.0, 700.0], 10.0, SCENE, 0.04, 1.5),
     lever("far.close", "cracks in the streets", [0.6, 0.8, 1.0, 1.0], 0.05, SCENE, 0.03, 1.5),
     Lever { night: true, ..lever("far.lamps", "lamps far off", [120.0, 180.0, 235.0, 250.0], 5.0, SCENE, 0.15, 1.5) },

@@ -177,6 +177,7 @@ impl Grove {
         self.told.eye = [at[0], at[1], at[2], (seconds % 3600.0) as f32];
         self.told.view = [px, self.swap, 0.35, self.low];
         self.told.sun = sun;
+        for i in 0..self.kinds.len() { if let Some(s) = self.kinds[i].as_ref().map(|k| k.soon) { self.told.kinds[i * 2 + 1][2] = self.soon(s) } }
         g.queue.write_buffer(&self.table, 0, bytes(&[self.told]));
         let reach = self.reach(px);
         let (mut near, mut cast): (Vec<(u32, Tree)>, [Vec<(u32, Tree)>; 2]) = Default::default();
@@ -187,14 +188,14 @@ impl Grove {
             let kind = t.set[0] as usize;
             let Some(Some(k)) = self.kinds.get(kind) else { continue };
             // (as `spared` of shaders/flora.wgsl has it for the pictures of them)
-            if k.soon > 1.0 && self.low < 1.0 { let own = f32::from(t.set[2]) / 255.0; if d > crate::scene::LOW * self.low * (0.7 + 0.3 * own) || !k.rows && own > self.low { continue } }
+            if k.soon > 1.0 && self.low < 1.0 { let own = f32::from(t.set[2]) / 255.0; let far = if k.rows { (4.0 * self.low).min(1.0) } else { self.low * (0.7 + 0.3 * own) }; if d > crate::scene::LOW * far || !k.rows && own > self.low { continue } }
             let wide = k.size[1] * t.tall / k.size[0] * f32::from(t.turn[1]) / 65535.0 * 4.0;
             let ball = ([t.at[0], t.at[1] + t.tall / 2.0, t.at[2]], t.tall / 2.0 + wide);
             // (one that has fallen lies anywhere round its foot)
             let ball = if t.lean == [0; 2] { ball } else { (t.at, t.tall + wide) };
             for (c, to) in cast.iter_mut().enumerate() { if shade.holds(c, ball) { to.push((kind as u32, *t)) } }
             if !in_view(sight, ball) { continue }
-            let dots = px / d.max(0.1) * (0.88 + 0.24 * f32::from(t.set[2]) / 255.0) / k.soon;
+            let dots = px / d.max(0.1) * (0.88 + 0.24 * f32::from(t.set[2]) / 255.0) / self.soon(k.soon);
             if dots < self.swap * 0.88 { continue }
             let of = |full: f32, thin: f32, least: f32| { let k = (least + (1.0 - least) * ((dots - thin) / (full - thin)).clamp(0.0, 1.0)) * 1.12 + 0.004; [0.13, 0.25, 0.5].iter().position(|b| k <= *b).map_or(0, |i| 3 - i) as u32 };
             near.push(((kind as u32) << 4 | of(17.0, 8.5, 0.3) << 2 | of(45.0, 10.0, 0.12), *t));
@@ -212,6 +213,8 @@ impl Grove {
         }
         self.cast_rows.fill(g, &rows);
     }
+    /// so many times nearer than a tree a kind is let go: a low plant sooner still where fewer are wanted
+    fn soon(&self, s: f32) -> f32 { if s > 1.0 { s / self.low.clamp(0.25, 1.0) } else { s } }
     /// how far a tree is a mesh, or throws its shadow as one
     fn reach(&self, px: f32) -> f32 { (px / self.swap * 1.12 / 0.88).max(130.0) }
     /// how far that is in a picture `high` dots high
