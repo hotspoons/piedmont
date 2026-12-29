@@ -11,8 +11,8 @@ const REACH = 1.6;
 const GOES = vec2f(55.0, 110.0);
 const LOOKS = 12;
 @vertex fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return cover(i); }
-/// m straight ahead; a great many where there is nothing
-fn ahead_of(p: vec2i) -> f32 { return 0.2 / max(textureLoad(deep, clamp(p, vec2i(0), vec2i(textureDimensions(deep)) - 1), 0), 1e-6); }
+/// m straight ahead; a great many where there is nothing, but no more than half a float holds, or the sky's edge is black
+fn ahead_of(p: vec2i) -> f32 { return 0.2 / max(textureLoad(deep, clamp(p, vec2i(0), vec2i(textureDimensions(deep)) - 1), 0), 4e-6); }
 /// a place from the eye
 fn place(p: vec2f, far: f32) -> vec3f { let q = p * frame.size.zw * vec2f(2, -2) + vec2f(-1, 1); return (frame.ahead.xyz + frame.right.xyz * q.x + frame.up.xyz * q.y) * far; }
 @fragment fn found(@builtin(position) at: vec4f) -> @location(0) vec4f {
