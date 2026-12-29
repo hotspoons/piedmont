@@ -203,7 +203,7 @@ impl World {
     /// the pieces that have something as near to a place as that
     pub fn windows(&self, at: [f32; 3], within: f32) -> impl Iterator<Item = ((u32, u32), &Tile)> { self.tiles.iter().filter(move |t| far(t.1.round.0, at.map(f64::from)) < t.1.round.1 + within).map(|(k, t)| (*k, t)) }
     /// what a window answered, if its piece is still the one that was asked
-    pub fn lit(&mut self, key: (u32, u32), born: u32, i: u32, glow: [f32; 3]) { if let Some(p) = self.tiles.get_mut(&key).filter(|t| t.born == born).and_then(|t| t.panes.get_mut(i as usize)) { p.says(glow) } }
+    pub fn lit(&mut self, key: (u32, u32), born: u32, i: u32, glow: [f32; 4]) { if let Some(p) = self.tiles.get_mut(&key).filter(|t| t.born == born).and_then(|t| t.panes.get_mut(i as usize)) { p.says(glow) } }
     fn drop_tile(&mut self, key: (u32, u32)) {
         let Some(t) = self.tiles.remove(&key) else { return };
         self.torn.remove(&key);

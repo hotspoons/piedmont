@@ -1,8 +1,8 @@
 //! The game in a window: a picture for each the screen takes.
 use crate::{atlas, dress, gpu::{list, name, open, scene, ways, Can}, hear, options::{keep, keep_rays, packed, press, sounds, volumes, Options}, pad::Pads, table};
-use piedmont_engine::{clock::Times, held::held, site::{Site, MB}, Game};
+use piedmont_engine::{clock::Times, held::held, settings::Setting, site::{Site, MB}, Game};
 use piedmont_os::place;
-use piedmont_rays::PRESETS;
+use piedmont_rays::{Knobs, PRESETS};
 use piedmont_render::{Gpu, Scene};
 use piedmont_speaker::Speaker;
 use piedmont_view::{light::{Sun, SEASONS}, map::{aside, Mouse}, Ask, Atlas, Dress, Menu, News, Pick, Words};
@@ -39,7 +39,7 @@ fn listen(o: &Options) -> Option<Speaker> {
     s.ears.sfx.volumes(o.volumes);
     Some(s)
 }
-struct Play<'a> { speaker: Option<Speaker>, /** nobody can see the window */ behind: bool, again: Again<'a>, menu: Menu, /** where the mouse is in the picture, 0 to 1 */ mouse: [f64; 2], maps: Vec<Map>, find: mpsc::Receiver<Vec<(Map, Option<String>)>>, /** the map to open, once a picture has said so */ next: Option<(Map, bool)>, /** rays are to be turned on, once a picture has said so */ turn: Option<bool>, meter: Meter, game: Game, o: Options, display: OwnedDisplayHandle, screen: Option<Screen>, pads: Pads, last: Instant, news: News, times: Times, dragging: bool, held: bool, /** the key beside the space bar is down */ alt: bool, failed: Option<String> }
+struct Play<'a> { speaker: Option<Speaker>, /** nobody can see the window */ behind: bool, again: Again<'a>, menu: Menu, /** where the mouse is in the picture, 0 to 1 */ mouse: [f64; 2], maps: Vec<Map>, find: mpsc::Receiver<Vec<(Map, Option<String>)>>, /** the map to open, once a picture has said so */ next: Option<(Map, bool)>, /** rays are to be turned on, once a picture has said so */ /** the ray tracer's settings as games know them */ shown: Option<Knobs>, turn: Option<bool>, meter: Meter, game: Game, o: Options, display: OwnedDisplayHandle, screen: Option<Screen>, pads: Pads, last: Instant, news: News, times: Times, dragging: bool, held: bool, /** the key beside the space bar is down */ alt: bool, failed: Option<String> }
 
 /// every map there is: those where the player says maps are, and those that came with the program
 fn maps(data: Option<String>) -> mpsc::Receiver<Vec<(Map, Option<String>)>> {
@@ -56,7 +56,7 @@ pub fn run(mut game: Game, o: Options, again: Again) -> Result<(), String> {
     game.world.said.push("Escape or Start: the menu".into());
     let l = EventLoop::new().map_err(|e| format!("no window can be opened here ({e}); --shot draws without one"))?;
     l.set_control_flow(ControlFlow::Poll);
-    let mut p = Play { speaker: None, behind: false, again, menu: Menu::new(o.kept.clone(), true), mouse: [0.0; 2], maps: vec![], find: maps(o.data.clone()), next: None, turn: None, meter: Meter::default(), game, o, display: l.owned_display_handle(), screen: None, pads: Pads::new(), last: Instant::now(), news: News::default(), times: Times::default(), dragging: false, held: false, alt: false, failed: None };
+    let mut p = Play { speaker: None, behind: false, again, menu: Menu::new(o.kept.clone(), true), mouse: [0.0; 2], maps: vec![], find: maps(o.data.clone()), next: None, shown: None, turn: None, meter: Meter::default(), game, o, display: l.owned_display_handle(), screen: None, pads: Pads::new(), last: Instant::now(), news: News::default(), times: Times::default(), dragging: false, held: false, alt: false, failed: None };
     p.menu.picks.push(p.light());
     l.run_app(&mut p).map_err(|e| e.to_string())?;
     if let Some(e) = p.failed { return Err(e) }
@@ -155,6 +155,26 @@ impl Play<'_> {
         } else { vec![format!("Ray tracing: not running. {}", s.and_then(|s| s.scene.refused.clone()).unwrap_or_default())] };
         Pick { name: "Ray tracing".into(), of, now, says }
     }
+    /// The ray tracer's settings are open to games as well (`engine.settings()` of script/native.ts). What a game sets is not kept.
+    fn settings(&mut self) {
+        let asked = self.game.world.settings_asked("rays");
+        let mut on = None;
+        { let mut k = self.o.rays.borrow_mut(); for (key, v) in asked { if key == "on" { on = Some(v >= 0.5) } else { let _ = k.set(&key, v as f32); } } }
+        if let Some(on) = on { self.o.rays.borrow_mut().on = on; self.switch() }
+        let k = *self.o.rays.borrow();
+        if self.shown != Some(k) || self.game.world.settings().is_empty() {
+            self.shown = Some(k);
+            let v = |v: f32| (f64::from(v) * 1000.0).round() / 1000.0;
+            self.game.world.offer_settings("rays", k.all().into_iter().map(|(k, now)| Setting { key: format!("rays.{}", k.key), name: k.name.into(), help: k.help.into(), least: v(k.least), most: v(k.most), step: v(k.step), now: v(now) }).collect());
+        }
+    }
+    /// brings the renderer to what the settings say: on or off
+    fn switch(&mut self) {
+        let on = self.o.rays.borrow().on;
+        let Some(s) = &mut self.screen else { return };
+        if !on { if s.scene.tracer.take().is_some() { println!("rays: off, as was asked") } s.scene.refused = None; self.turn = None }
+        else if s.scene.tracer.is_none() && self.turn.is_none() { self.turn = Some(false) }
+    }
     /// what the menu asks for
     fn asked(&mut self, l: &ActiveEventLoop) {
         for a in std::mem::take(&mut self.menu.asks) { match a {
@@ -162,9 +182,7 @@ impl Play<'_> {
             Ask::Pick(i) => {
                 let n = self.menu.picks[i].now;
                 { let mut k = self.o.rays.borrow_mut(); k.on = n > 0; if let Some(p) = n.checked_sub(1).and_then(|n| PRESETS.get(n)) { let _ = k.preset(p.0); } keep_rays(&k) }
-                let Some(s) = &mut self.screen else { continue };
-                if n == 0 { if s.scene.tracer.take().is_some() { println!("rays: off, by the menu") } s.scene.refused = None; self.turn = None }
-                else if s.scene.tracer.is_none() && self.turn.is_none() { self.turn = Some(false) }
+                self.switch()
             }
             Ask::Volumes => { self.o.volumes = volumes(&self.menu.now); if let Some(s) = &mut self.speaker { s.ears.sfx.volumes(self.o.volumes) } }
             Ask::Season => {
@@ -236,6 +254,7 @@ impl Play<'_> {
         if let Some(s) = &mut self.speaker { s.tick(w, dt, &self.o.sky(w), self.behind) }
         hear(&mut self.news, w);
         self.asked(l);
+        self.settings();
         // (after what was asked: a choice that nobody has seen yet would be lost)
         if self.menu.open && !self.menu.picks.is_empty() { self.menu.picks[0] = self.light() }
         let w = &mut self.game.world;

@@ -6,6 +6,34 @@ tracing in place of shadow maps, ambient terms, screen-space reflections and bak
 
 It lives in `rust/crates/rays`. Where the text below says *planned*, nothing of it is written yet.
 
+## What is traced and what is not
+
+*Traced*: rays meet it, and it lights, shades and is mirrored as it should. *Over*: the usual renderer's own picture of it is
+drawn over the traced one, behind what stands before it. The last column is the setting that says what it costs.
+
+| the usual renderer draws | here | what is missing | setting |
+|---|---|---|---|
+| ground, streets, paint, stream beds | traced | | `rays`, `scale`, `reach` |
+| buildings, fronts, windows with a room behind the pane | traced | the room is a picture behind the pane, not a place light goes into | |
+| trees and shrubs | traced, near ones lean in the wind | leaves do not flutter by themselves; woods far off are whole trees and not cards | `wind`, `reach` |
+| grass, clumps, fallen leaves | traced | stands still in the wind | none yet |
+| cars, people, animals, boats, aircraft, signs, masts, weapons | traced | | |
+| power lines | over, so that thin ones do not break up; their shade and their picture in mirrors are traced, 3 cm thick | | |
+| streams, ponds, foam, the sea | traced: they mirror what stands there, and one sees into them | light is not bent on its way in | `reflections`, `bounces` |
+| the sun, soft shadows, the clouds' shade | traced | | `rays` |
+| the sky's light, light from wall to wall | traced | | `bounces` |
+| what paint, glass, water and wet streets mirror | traced | | `reflections` |
+| street lamps, headlights, tail lights, signals, fires, tunnels | traced, with shadows | sixteen for each square of 8 m | `lights` |
+| their glass | over; in mirrors traced | | |
+| lit windows | traced, as lights of their size (the usual renderer has them light nothing) | from 22 m on they light nothing | `windows` |
+| fire, smoke, dust | over; mirrored and with a shade | streaks and flashes are not mirrored; over the picture no shade falls on smoke | `smoke` |
+| rain and snow in the air | over | not mirrored | |
+| wet ground, puddles, snow that lies | traced | | `reflections` |
+| clouds, stars, sun and moon | over; in mirrors the clouds round about | | |
+| haze and fog | as in the usual renderer, on what the eye sees | no beams of light in it, none in mirrors | |
+| exposure, local tone, bloom, film, map, letters | the same code | | |
+| buildings that a game hides | still there | `api.hide('buildings')` does nothing yet | |
+
 ## What wgpu 31.0.1 offers
 
 Read in the source of `wgpu`, `wgpu-hal`, `wgpu-core`, `wgpu-types` and `naga` 31.0.1, not run on every one of these.
@@ -50,13 +78,13 @@ and a triangle; `rows[custom_data + part]` says what the corners of that part me
 | grass, clumps, fallen leaves | one for a patch of 4 m or 16 m, planted on the card | no | when the eye comes near, and with each step of its density |
 | wires | a part of their piece, three sides and 3 cm thick | no | when the piece comes |
 | the sea past the map | one sheet that goes with the eye | where a road is lower than it | never |
-| rain and snow in the air | *planned* | | |
+| fire and smoke | a ball in a cube for each, met by as many rays as it covers | yes | whenever they move, which is always |
 
 - **Two wholes.** `still` has all that stays: the map's pieces, trees, what stands about. It is chosen again when the eye has gone 64 m or the map has another piece, at most twice a second. `near` has what moves, the grass and the sea, and is built again when any of that is another. A ray asks `near` first and `still` only as far as what it met there. The first rows of the table are those of `near`, so a car that moves writes a few kilobytes and not the rows of 167 000 places.
 - **How many.** Every tree is a place of its own. Round a street of crofton-world that is 67 000 places with rays going 1.5 km, 167 000 with 3 km and 572 000 with 12 km; `near` has about 1 250 there, 1 100 of them patches of grass. *Planned:* woods far off as clumps.
 - **Grass** (`grass.rs`, `plant.wgsl`). The other renderer works out every blade in every picture; here it is done once for a patch, by the same rule for where, how many, how tall and how wide. A ray from above says how high the ground is and what grows there, so streets and roofs stay bare. It stands still: wind is *planned*. In one picture at most four megabytes are planted, the nearest first.
 - **Streaming** is the scene's own. It hands each piece on as it comes and says which to keep; what a piece had in the arena is free again and joined with its neighbours.
-- **Moving parts** (wheels, limbs) are shapes of their own in the engine already, so nothing needs a refit. Wind in trees is *planned* for a few near ones, as a slow rebuild.
+- **Moving parts** (wheels, limbs) are shapes of their own in the engine already, so nothing needs a refit. The nearest trees (`wind` of them) stand with what moves and lean with the gusts, each as a whole; the rest stand still.
 - **Coplanar things.** The usual renderer draws one of two streets on the same place as if nearer to the eye. A ray cannot do that, so it is laid 2 cm higher, and 35 cm on the coarse ground far off.
 
 **Memory.** At present all geometry is on the card twice: in the usual renderer's buffers and in the arena, with the
@@ -99,14 +127,29 @@ gives what it gives. Walls in shade and the inside of a crown come out darker, a
 A crown was looked into by itself: leaves do let light through, eight bounces are no brighter than one, and of the leaves one sees from the
 side hardly any has a free way to the sun, whether a ray starts at the leaf or a metre from it.
 
-**Many lights** *(planned)*. Lamps, headlights and signs come out of the grid of lamps round the eye that is there now.
-From a square's lamps `lights` are drawn by how much each would bring unhindered, one is kept (weighted reservoir), and
-one ray asks whether it can be seen. Neighbours' and the last picture's choice are taken into account after that (ReSTIR),
-if the noise of a street at night asks for it. Signs and lit windows are found as they are hit, and as lights by their rectangle.
+**Lamps.** Every lamp, headlight, tail light and signal lies in the usual renderer's grid round the eye, at most sixteen to a
+square of 8 m. At each surface one of a square's lamps is drawn by how much it would bring unhindered (weighted reservoir),
+and one ray asks whether anything stands before it; the eye's own surface asks `lights` times. What reaches a place is so
+weighed exactly, and only what is in the way is left to chance. Neighbours' and the last picture's choice (ReSTIR) are for
+later, if a street at night asks for it.
 
-**Insides** *(planned)*. Windows are at present the usual renderer's: a room worked out behind the pane. The first step is
-light: a lit window at night becomes a lamp of the size of its pane, on by the hour, the building's kind and its own
-number, which `room.wgsl` and `front.wgsl` already decide. The second is real rooms for shops and halls near by.
+**Lit windows** (`panes.rs`, `glow.wgsl`). Every wall that can have windows is cut into stretches: a window of a house is
+one, a front goes by its storeys and 6 m at a time. When the eye first comes within 96 m by night, a small program asks the
+wall's own material at 48 places of a stretch how much light it gives, seen level and from below, and that is kept. So which rooms are lit, and in what
+colour, is said in one place, by the building's kind and the room's number, for every map. Those that are lit lie in a grid of
+their own, the sixteen that matter most to each square of 4 m. A place asks some of them (`windows`), at a place drawn anywhere on
+the pane, so a shop's light falls on the pavement with soft shadows. `tests/card.rs` holds this against rays that find
+the window by chance.
+
+What was asked for its light must not give it a second time to a ray that happens to meet it: after a rough surface, lamps' glass and
+windows near the eye count for nothing. What a mirror shows of them counts in full.
+
+**Night and closed skies.** The picture is exposed for the usual renderer's sky, which gives more light than it shows. In the sun that
+is not needed here; by night and under closed clouds, where there is no other light, the sky gives as much as it does there
+(`sky_light`), or both would be nearly black.
+
+**Insides.** Light does not go into the rooms behind the panes yet. Real rooms with doors come to the engine as walls and lamps
+like any others, and are traced as soon as the scene hands them on.
 
 ## Noise
 
@@ -131,7 +174,8 @@ For a picture that holds still there is `gather`: the sum goes on until somethin
 - The menu's row "Ray tracing" is off or one of the presets. It holds at once: if the card was opened without rays, the
   window stays and the card is opened again. The lines below say which card, how many dots, and what tracing and denoising
   cost, or why rays do not run.
-- `lights` is kept but does nothing yet.
+- **Games** read and set them as `engine.settings()` and `engine.set('rays.bounces', 3)` (`script/native.ts`); `rays.on` turns
+  rays on and off. What a game sets is not kept. The engine only passes names and numbers on (`engine/src/settings.rs`).
 
 A card that lacks something is named with what it lacks, and the usual renderer draws. It also draws if a card refuses
 something later on. The log says either way, in lines that begin with `rays:`; while they are on it says every five

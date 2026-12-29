@@ -119,6 +119,8 @@ struct Panes { mid: vec4f, cells: array<vec4u, 8192>, all: array<Pane> }
 const PANE_FAR = 22.0; const PANE_EYE = 90.0;
 /// how much of a window's light is asked for by `by_pane`, so far from it; the rest a ray finds that happens to meet it
 fn pane_share(far: f32, at: vec3f) -> f32 { let q = far / PANE_FAR; let w = max(1.0 - q * q * q * q, 0.0); return w * w * (1.0 - smoothstep(PANE_EYE - 25.0, PANE_EYE - 5.0, distance(at, frame.eye.xyz))); }
+/// how much of its `glow` is seen that way: from below one sees the ceiling and its lamps. `up`: of the way to it
+fn pane_from(p: Pane, up: f32) -> f32 { return mix(1.0, p.glow.w, clamp(up * 1.45, 0.0, 1.0)); }
 /// One of those windows, each as likely as it is bright here, and one place on it. What a smooth thing mirrors of them its own ray finds.
 fn by_pane(m: Met, v: vec3f) -> vec3f {
   let q = vec2i(floor((m.at.xz - panes.mid.xy) * panes.mid.z)); if (any(q < vec2i(0)) || any(q >= vec2i(64))) { return vec3f(0); }
@@ -129,7 +131,7 @@ fn by_pane(m: Met, v: vec3f) -> vec3f {
     // (its middle may be behind an edge and the rest of it not)
     let out_ = dot(n, m.at - p.at.xyz); if (out_ <= 0.0) { continue; }
     let nl = max(dot(m.ng, l), select(0.0, 0.7 * abs(dot(m.ng, l)), m.thin.g > 0.0)) + 0.35 * sqrt(p.at.w / (d2 + p.at.w));
-    let w = bright_of(p.glow.rgb) * p.at.w * nl * (max(-dot(n, l), 0.0) + 0.05) / (d2 + 0.25 * p.at.w) * pane_share(sqrt(d2), p.at.xyz); if (w <= 0.0) { continue; }
+    let w = bright_of(p.glow.rgb) * pane_from(p, l.y) * p.at.w * nl * (max(-dot(n, l), 0.0) + 0.05) / (d2 + 0.25 * p.at.w) * pane_share(sqrt(d2), p.at.xyz); if (w <= 0.0) { continue; }
     all += w; let s = w / all; if (u < s) { u /= s; its = w; which = k; } else { u = (u - s) / (1.0 - s); }
   }
   if (which == 0u) { return vec3f(0); }
@@ -138,13 +140,16 @@ fn by_pane(m: Met, v: vec3f) -> vec3f {
   let nl = select(dot(m.n, l), max(dot(m.n, l) * sign(flat_), 0.5 * abs(flat_)) * sign(flat_), m.thin.g > 0.0); var c = vec3f(0);
   if (flat_ > 0.0 && nl > 0.0) { c = own_of(m, v) * nl; } else if (flat_ <= 0.0) { c = m.thin * abs(nl); }
   // (no more than a window that fills half of what one sees)
-  c *= p.glow.rgb * pane_share(far, at) * min(faces * p.at.w / (PI * max(d2, 0.02)), 2.0) * all / its; if (bright_of(c) <= 1e-6) { return vec3f(0); }
+  c *= p.glow.rgb * pane_from(p, l.y) * pane_share(far, at) * min(faces * p.at.w / (PI * max(d2, 0.02)), 2.0) * all / its; if (bright_of(c) <= 1e-6) { return vec3f(0); }
   if (!free_way(off(m.at, select(-m.ng, m.ng, flat_ > 0.0)), l, max(far * 0.98 - 0.12 / max(faces, 0.2), far * 0.4))) { return vec3f(0); }
   return c;
 }
-/// the sky's light on what is met by it and mirrors nothing. By night the sky gives what the other renderer has it give: the glow of a town over all of it, and
-/// not only as much as its own dark picture would
-fn sky_light(d: vec3f) -> vec3f { return mix(mirrored(d), from_sky(d) * 1.6, 1.0 - frame.sun_dir.w); }
+/// The sky's light on what mirrors nothing. The picture is exposed for the other renderer's sky, which gives more than it shows, for all the light that goes round
+/// corners. In the sun that is not missed here, where such light is followed; by night and under a closed sky there is nothing else, and it gives what it gives there.
+fn sky_light(d: vec3f) -> vec3f {
+  let night = 1.0 - frame.sun_dir.w; let shut = 1.0 - clamp(frame.zenith.w * 4.0, 0.0, 1.0);
+  return mix(mirrored(d), from_sky(d) * mix(1.25, 1.6, night), max(night, shut));
+}
 /// what paths brought: thrown about by the first surface, and mirrored by it; and how far off that was, m
 var<private> soft: vec3f; var<private> shiny: vec3f; var<private> mirror_far: f32;
 fn bring(mirrored_: bool, c: vec3f) { if (mirrored_) { shiny += c; } else { soft += c; } }

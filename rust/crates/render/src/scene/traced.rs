@@ -51,12 +51,15 @@ impl Scene {
         let (rects, to) = (self.rects.fill(g, s.rects), self.target.as_ref().unwrap());
         let mut e = g.device.create_command_encoder(&Default::default());
         {
-            // what is no surface: the glass of lamps, what falls, fire and smoke
+            // what is no surface, or too thin for one: wires, the glass of lamps, what falls, fire and smoke
             let mut r = e.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("over"), color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &to.many, depth_slice: None, resolve_target: Some(&to.one), ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Discard } })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &to.deep, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Discard }), stencil_ops: None }), ..Default::default()
             });
             r.set_bind_group(0, &self.kit.common, &[]);
+            // (a wire far off is thinner than a dot, and most rays go past it)
+            r.set_pipeline(&self.wire);
+            for (b, n) in self.pieces.values().filter(|t| super::in_view(&sight, t.round)).filter_map(|t| t.wires.as_ref()) { r.set_vertex_buffer(0, b.slice(..)); r.draw(0..6, 0..*n) }
             self.lights.draw(&mut r);
             self.puffs.draw(&mut r);
             Self::falls(&self.falling, g, &s.weather, &mut r);

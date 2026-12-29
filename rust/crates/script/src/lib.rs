@@ -171,6 +171,9 @@ impl Door for Hands<'_> {
             "title" => { w.board.title = text(&v); Value::Null }
             "board" => { (w.board.goal, w.board.score) = (text(&v[0]), text(&v[1])); Value::Null }
             // what is not shown from now on, and what is again
+            // what the program round the engine lets one set, and one of them set: false if there is none of that name
+            "settings" => w.say_settings(),
+            "setting" => json!(w.set_setting(&text(&v[0]), n(&v[1]))),
             "hide" => { w.hide(&text(&v[0]), v[1] == true); Value::Null }
             "time" => json!(w.set_time(&text(&v))),
             "weather" => { let t = text(&v); match Choice::named(match t.as_str() { "cloud" => "cloudy", "wet" => "overcast", "real" => "simulated", t => t }) { Some(c) => { w.weather.choose(c); json!(true) } None => json!(false) } }

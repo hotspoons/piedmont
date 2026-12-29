@@ -51,6 +51,8 @@ impl Knobs {
     }
     /// `key=value` or a preset's name, as the command line has them
     pub fn say(&mut self, s: &str) -> Result<(), String> { match s.split_once('=') { Some((k, v)) => self.set(k, v.parse().map_err(|_| format!("{v} is not a number"))?), None => self.preset(s) } }
+    /// name, help, bounds and value of each, and of whether rays are on at all, for whoever shows or turns them
+    pub fn all(&self) -> Vec<(Knob, f32)> { std::iter::once((knob("on", "Ray tracing", "Light is followed by the graphics card's own ray tracing.", [0.0, 1.0, 1.0], true), f32::from(u8::from(self.on)))).chain(KNOBS.into_iter().zip(self.values)).collect() }
     /// out of a settings file; whatever in it is not what it should be is as if it were not there
     pub fn read(v: &Value) -> Knobs {
         let mut k = Knobs { on: v["on"].as_bool().unwrap_or(false), ..Knobs::default() };

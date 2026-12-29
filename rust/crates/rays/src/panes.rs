@@ -24,11 +24,11 @@ const ASKS: usize = 4096;
 
 /// A stretch of wall: its middle, half its width and height as ways, where its corners are and which part of the wall it is
 #[derive(Clone, Copy, Debug)]
-pub struct Pane { at: [f32; 3], along: [f32; 3], up: [f32; 3], first: u32, part: [f32; 4], /** none: nobody asked yet; for a night at its darkest */ glow: Option<[f32; 3]> }
+pub struct Pane { at: [f32; 3], along: [f32; 3], up: [f32; 3], first: u32, part: [f32; 4], /** none: nobody asked yet; for a night at its darkest, and how much brighter it is from below */ glow: Option<[f32; 4]> }
 impl Pane {
-    pub fn says(&mut self, glow: [f32; 3]) { self.glow = Some(glow) }
+    pub fn says(&mut self, glow: [f32; 4]) { self.glow = Some(glow) }
     /// these corners of the piece's walls are gone
-    pub fn fell(&mut self, gone: std::ops::Range<u32>) { if gone.contains(&(self.first / 16)) { self.glow = Some([0.0; 3]) } }
+    pub fn fell(&mut self, gone: std::ops::Range<u32>) { if gone.contains(&(self.first / 16)) { self.glow = Some([0.0; 4]) } }
 }
 /// `Ask` of glow.wgsl
 #[repr(C)]
@@ -106,8 +106,8 @@ impl Panes {
         let Some(a) = self.asked.take_if(|a| a.state.load(SeqCst) > 0) else { return false };
         if a.state.load(SeqCst) == 1 { if let Ok(m) = a.back.slice(..).get_mapped_range() {
             for ((k, i, born), c) in a.who.iter().zip(m.chunks_exact(16)) {
-                let v: [f32; 3] = std::array::from_fn(|k| f32::from_le_bytes(c[k * 4..k * 4 + 4].try_into().unwrap()));
-                w.lit(*k, *born, *i, v.map(|v| if v.is_finite() { v / a.night } else { 0.0 }));
+                let v: [f32; 4] = std::array::from_fn(|k| f32::from_le_bytes(c[k * 4..k * 4 + 4].try_into().unwrap()));
+                w.lit(*k, *born, *i, std::array::from_fn(|k| if !v[k].is_finite() { 0.0 } else if k < 3 { v[k] / a.night } else { v[k] }));
             }
         } }
         true
@@ -124,7 +124,7 @@ impl Panes {
         self.night = night;
         if night == 0.0 { self.count = 0; self.at = None; g.queue.write_buffer(&self.buffer, 0, bytes(&[0f32; 4])); return true }
         let from = [e[0], e[2]].map(|v| ((v / WIDE).floor() - SIDE as f32 / 2.0) * WIDE);
-        let mut all: Vec<(f32, &Pane, [f32; 3])> = w.windows(e, EYE).flat_map(|(_, t)| &t.panes).filter_map(|p| { let c = p.glow?; let far = dist(p.at, e); (far < EYE && c.iter().sum::<f32>() > 0.006).then_some((far, p, c)) }).collect();
+        let mut all: Vec<(f32, &Pane, [f32; 4])> = w.windows(e, EYE).flat_map(|(_, t)| &t.panes).filter_map(|p| { let c = p.glow?; let far = dist(p.at, e); (far < EYE && c[..3].iter().sum::<f32>() > 0.006).then_some((far, p, c)) }).collect();
         all.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
         all.truncate(MOST);
         let mut held: Vec<Vec<(f32, u16)>> = vec![vec![]; SIDE * SIDE];
@@ -133,7 +133,7 @@ impl Panes {
             let n = cross(p.along, p.up);
             let l = n.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-6);
             let (n, power) = (n.map(|v| v / l), (c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722) * l * 4.0);
-            rows.push([[p.at[0], p.at[1], p.at[2], l * 4.0], [p.along[0], p.along[1], p.along[2], 0.0], [p.up[0], p.up[1], p.up[2], 0.0], [c[0] * night, c[1] * night, c[2] * night, 0.0]]);
+            rows.push([[p.at[0], p.at[1], p.at[2], l * 4.0], [p.along[0], p.along[1], p.along[2], 0.0], [p.up[0], p.up[1], p.up[2], 0.0], [c[0] * night, c[1] * night, c[2] * night, c[3]]]);
             let id = rows.len() as u16;
             let (x, z) = ((p.at[0] - from[0]) / WIDE, (p.at[2] - from[1]) / WIDE);
             let r = FAR / WIDE;
