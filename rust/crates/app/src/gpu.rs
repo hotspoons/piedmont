@@ -1,5 +1,5 @@
 //! The graphics card, by whichever way it is reached, and a picture taken without a window.
-use piedmont_rays::{Knobs, Rays};
+use piedmont_rays::{Knobs, Programs, Rays};
 use piedmont_render::{Gpu, Scene};
 use std::{cell::RefCell, io::BufWriter, path::Path, rc::Rc};
 
@@ -42,16 +42,37 @@ pub fn open(instance: wgpu::Instance, surface: Option<&wgpu::Surface>, traced: b
 }
 /// the scene, and who draws it
 pub fn scene(g: &Gpu, format: wgpu::TextureFormat, can: &Can, knobs: &Rc<RefCell<Knobs>>) -> Scene {
-    let stuff = piedmont_view::stuff();
-    let mut s = Scene::new(g, format, &stuff);
-    s.refused = can.as_ref().err().cloned();
-    if *can == Ok(true) && knobs.borrow().on {
-        match piedmont_rays::careful(g, || Rays::new(g, &stuff.shapes, knobs.clone())) {
-            Ok(r) => { println!("rays: on, by {}, quality {}", g.adapter.get_info().name, knobs.borrow().named().unwrap_or("of its own")); s.tracer = Some(Box::new(r)) }
-            Err(e) => { println!("rays: off, for the card refused what they need: {e}; the usual renderer draws"); s.refused = Some(e) }
-        }
-    }
+    let mut s = plain(g, format, can);
+    if *can == Ok(true) && knobs.borrow().on { traced(g, &mut s, knobs, None) }
     s
+}
+/// the scene by the usual renderer, whatever else is asked for
+pub fn plain(g: &Gpu, format: wgpu::TextureFormat, can: &Can) -> Scene {
+    let mut s = Scene::new(g, format, &piedmont_view::stuff());
+    s.refused = can.as_ref().err().cloned();
+    s
+}
+/// Bytes the card has for itself, or a machine whose card has none of its own. None: nobody tells
+#[cfg(target_vendor = "apple")]
+fn has(_: &wgpu::Adapter) -> Option<u64> { let o = std::process::Command::new("/usr/sbin/sysctl").args(["-n", "hw.memsize"]).output().ok()?; String::from_utf8_lossy(&o.stdout).trim().parse().ok() }
+#[cfg(not(target_vendor = "apple"))]
+fn has(a: &wgpu::Adapter) -> Option<u64> {
+    // SAFETY: a question; nothing of the driver's is kept or changed
+    unsafe {
+        let v = a.as_hal::<wgpu::hal::api::Vulkan>()?;
+        let m = v.shared_instance().raw_instance().get_physical_device_memory_properties(v.raw_physical_device());
+        // (1: it is the card's own)
+        m.memory_heaps[..m.memory_heap_count as usize].iter().filter(|h| h.flags.as_raw() & 1 != 0).map(|h| h.size).max()
+    }
+}
+/// Rays draw it from now on, before it has any piece. `does`: their programs, if they are ready
+pub fn traced(g: &Gpu, s: &mut Scene, knobs: &Rc<RefCell<Knobs>>, does: Option<Programs>) {
+    let (stuff, memory) = (piedmont_view::stuff(), std::env::var("PIEDMONT_CARD_MB").ok().and_then(|m| m.parse().ok()).map(|m: u64| m * 1_000_000).or_else(|| has(&g.adapter)));
+    println!("rays: {}", memory.map_or("nobody tells how much memory the card has".into(), |m| format!("the card has {} MB", m / 1_000_000)));
+    match piedmont_rays::careful(g, || Rays::new(g, &stuff.shapes, knobs.clone(), does).with(memory)) {
+        Ok(r) => { println!("rays: on, by {}, quality {}", g.adapter.get_info().name, knobs.borrow().named().unwrap_or("of its own")); s.tracer = Some(Box::new(r)) }
+        Err(e) => { println!("rays: off, for the card refused what they need: {e}; the usual renderer draws"); s.refused = Some(e) }
+    }
 }
 /// stays until the card has done what it was given
 pub fn finish(g: &Gpu) -> Result<(), String> { g.device.poll(wgpu::PollType::wait_indefinitely()).map(|_| ()).map_err(|e| e.to_string()) }
