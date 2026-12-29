@@ -77,11 +77,16 @@ impl Page<'_> {
 }
 /// What the next picture has to know of this one: the words of the job in hand, and until when its list stands open.
 #[derive(Default)]
-struct Mind { words: String, until: f64 }
+struct Mind { words: String, until: f64, /** the same for health, for breath and for what is in the hand; and what that was */ health: f64, breath: f64, hand: f64, has: String }
 /// letters about a thing to do that fit beside it
 const SHORT: usize = 14;
 /// s the list stands open when it has changed
 const OPEN: f64 = 7.0;
+/// s the bars stay when they are full again, and the names of what is in the hand when nothing has come of it
+const BARS: f64 = 3.5;
+const HAND: f64 = 4.0;
+/// is it still before then? (a clock may have run past what it was set for: then it is a new world)
+fn before(w: &World, until: f64, long: f64) -> bool { w.time < until && until - w.time <= long + 1.0 }
 /// which of the eight ways an arrow points: `by` is 0 straight on and grows to the right
 fn arrow(by: f64) -> char { ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'][(by / std::f64::consts::FRAC_PI_4).round().rem_euclid(8.0) as usize] }
 fn compass(f: [f64; 2]) -> &'static str { ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][(f[0].atan2(-f[1]) / std::f64::consts::FRAC_PI_4).round().rem_euclid(8.0) as usize] }
@@ -108,8 +113,7 @@ fn job(p: &mut Page, w: &World, mind: &mut Mind, [x, foot, wide]: [f32; 3]) {
         (arrow((f[0] * dz - f[1] * dx).atan2(f[0] * dx + f[1] * dz)), crate::map::far_text(dx.long(dz), w.wishes.metric))
     });
     let mut rows: Vec<(String, Ink, bool)> = vec![];
-    // (a clock may have run past what it was opened for: then it is a new world)
-    if !b.folded && w.time < mind.until && mind.until - w.time <= OPEN + 1.0 {
+    if !b.folded && before(w, mind.until, OPEN) {
         for (s, ink, bold) in [(&b.title, SAND, true), (&b.goal, WHITE, false)] { if !s.is_empty() && s != title { rows.extend(p.wrap(s, bold, inside).into_iter().map(|l| (l, ink, bold))) } }
         if let Some(s) = of.filter(|s| *s != title && *s != b.goal) { rows.extend(p.wrap(s, false, inside).into_iter().map(|l| (l, WHITE, false))) }
         if b.todo.len() > 1 || pick.is_some_and(|i| !hint(i).is_empty()) { for (i, (s, done)) in b.todo.iter().enumerate() {
@@ -174,6 +178,54 @@ fn read(p: &mut Page, w: &World, words: &Words, x: f32, foot: f32) -> f32 {
     for (s, bold) in [(tags.join("   "), false), (place, false), (road, true)] { if !s.is_empty() { p.ink(x, y, &s, WHITE, bold, EM * d); y -= STEP * d } }
     y - STEP * d
 }
+/// Health and breath, side by side, `at`: their left, their foot and their width; nothing while there is nothing to say of them. `setHealth`, `setPowers` of the web's.
+fn bars(p: &mut Page, w: &World, mind: &mut Mind, [x, foot, wide]: [f32; 3]) {
+    let (me, d) = (&w.board.person, p.dot);
+    if me.danger || me.health.is_some_and(|k| k < 0.995) { mind.health = w.time + BARS }
+    if me.breath.is_some_and(|k| k < 0.995) { mind.breath = w.time + BARS }
+    let low = me.health.is_some_and(|k| k < 0.3);
+    let all = [(me.health.filter(|_| before(w, mind.health, BARS)), 2.0, if low { [1.0, 0.14, 0.09] } else { [0.17, 0.62, 0.24] }), (me.breath.filter(|_| before(w, mind.breath, BARS)), 1.0, [0.28, 0.57, 0.89])];
+    let (gap, high) = (4.0 * d, 4.0 * d);
+    let (sum, n) = all.iter().filter(|b| b.0.is_some()).fold((0.0, 0), |s, b| (s.0 + b.1, s.1 + 1));
+    let mut x = x;
+    for (i, (k, share, ink)) in all.into_iter().enumerate() {
+        let Some(k) = k else { continue };
+        let long = (wide - gap * (n - 1) as f32) * share / sum;
+        // it beats while there is little left
+        let beat = if i == 0 && low { 0.5 - 0.5 * (w.time * std::f64::consts::TAU / 0.9).cos() as f32 } else { 0.0 };
+        if beat > 0.0 { p.rect(x - 2.0 * d, foot - high - 2.0 * d, long + 4.0 * d, high + 4.0 * d, [ink[0], ink[1], ink[2], beat]) }
+        p.rect(x - d, foot - high - d, long + 2.0 * d, high + 2.0 * d, [0.0, 0.0, 0.0, 0.62]);
+        p.rect(x, foot - high, long * k as f32, high, [ink[0], ink[1], ink[2], 1.0]);
+        x += long + gap
+    }
+}
+/// The spells and what is in the hand, in the lower corner on the right: all of them when something has changed, and then only the one in hand.
+fn hand(p: &mut Page, w: &World, mind: &mut Mind, foot: f32) {
+    let (me, d) = (&w.board.person, p.dot);
+    let has = format!("{:?}{:?}", me.spells.iter().map(|s| (&s.name, s.picked)).collect::<Vec<_>>(), me.weapon);
+    if has != mind.has { (mind.has, mind.hand) = (has, w.time + HAND) }
+    if me.spells.iter().any(|s| s.cooling > 0.0) { mind.hand = w.time + HAND }
+    let (live, right) = (me.danger || before(w, mind.hand, HAND), p.size[0] - 14.0 * d);
+    let mut y = foot;
+    if let Some((name, rounds)) = &me.weapon {
+        let mut end = right;
+        if !rounds.is_empty() { end -= p.pen.wide(rounds, true, 17.0 * d); p.ink(end, y, rounds, WHITE, true, 17.0 * d); end -= 7.0 * d }
+        if live || rounds.is_empty() { p.ink(end - p.wide(name, false), y, name, WHITE, false, EM * d); }
+        y -= 22.0 * d
+    }
+    let wide = me.spells.iter().filter(|s| live || s.picked).map(|s| p.wide(&s.name, true)).fold(0.0, f32::max);
+    let step = (STEP + 2.0) * d;
+    for s in me.spells.iter().rev().filter(|s| live || s.picked) {
+        let (x, top, long, high) = (right - wide - 2.0 * SIDE * d, y - step + 3.0 * d, wide + 2.0 * SIDE * d, STEP * d);
+        let on = live && s.picked;
+        p.rect(x, top, long, high, if on { [SAND[0], SAND[1], SAND[2], 0.95] } else { DARK });
+        let ink = if on { [0.03, 0.025, 0.02] } else if s.dear { DIM } else { WHITE };
+        p.text(x + SIDE * d, top + 2.0 * d, &s.name, ink, s.picked);
+        // (the shade goes from it as it can be cast again)
+        if s.cooling > 0.0 { p.rect(x, top, long * s.cooling as f32, high, [0.0, 0.0, 0.0, 0.55]) }
+        y -= step
+    }
+}
 fn page(w: &World, words: &Words, size: [u32; 2], pen: &mut Pen, mind: &mut Mind) -> Vec<Rect> {
     let dot = menu::dot(size);
     let mut p = Page { out: vec![], size: size.map(|v| v as f32), dot, pen };
@@ -201,6 +253,8 @@ fn page(w: &World, words: &Words, size: [u32; 2], pen: &mut Pen, mind: &mut Mind
     let mut foot = read(&mut p, w, words, x, low);
     job(&mut p, w, mind, map.map_or([left, foot, 190.0 * dot], |m| [m[0], m[1] - 4.0 * dot, m[2].max(150.0 * dot)]));
     if map.is_none() { foot -= step * 1.5 }
+    bars(&mut p, w, mind, map.map_or([left, low + 9.0 * dot, 150.0 * dot], |m| [m[0] + 5.0 * dot, m[1] + m[3] - 4.0 * dot, m[2] - 10.0 * dot]));
+    hand(&mut p, w, mind, low);
     if let Some((what, part)) = b.hold {
         // the one ring for everything that is held
         const N: usize = 40;
@@ -295,5 +349,31 @@ mod tests {
         assert!(shut > 5 && open > shut + 10 && n(&w) > shut + 10, "{open} {shut}");
         w.board.folded = true;
         assert!(n(&w) < open);
+    }
+    #[test]
+    fn health_and_what_is_in_the_hand_are_there_while_they_matter() {
+        use piedmont_engine::{Person, Spell};
+        let (mut w, mut pen, mut mind) = (World::default(), Pen::default(), Mind::default());
+        let words = Words { news: &[], panel: &[], menu: None, aside: 0.0, gear: None };
+        let mut n = |w: &World| { let p = page(w, &words, [1280, 720], &mut pen, &mut mind); (p.len(), p.iter().filter(|r| r.ink[0] == 1.0 && r.ink[1] == 0.14).count()) };
+        let none = n(&w).0;
+        w.board.person = Person { health: Some(1.0), ..Person::default() };
+        assert_eq!(n(&w).0, none, "in full health, with nobody about");
+        w.board.person.health = Some(0.5);
+        assert_eq!(n(&w), (none + 2, 0));
+        (w.board.person.health, w.time) = (Some(0.2), 0.45);
+        assert_eq!(n(&w), (none + 3, 2), "red, and it beats");
+        (w.board.person.health, w.time) = (Some(1.0), 3.0);
+        assert_eq!(n(&w).0, none + 2);
+        w.time = 4.5;
+        assert_eq!(n(&w).0, none);
+        let spell = |name: &str, picked: bool| Spell { name: name.into(), picked, ..Spell::default() };
+        w.board.person = Person { spells: vec![spell("Spark", true), spell("Ward", false)], weapon: Some(("Pistol".into(), "15 / 30".into())), breath: Some(1.0), ..Person::default() };
+        let all = n(&w).0;
+        w.time = 9.0;
+        let few = n(&w).0;
+        assert!(all > few + 6 && few > none + 6, "{all} {few} {none}");
+        w.board.person.spells[1].cooling = 0.5;
+        assert_eq!(n(&w).0, all + 1);
     }
 }

@@ -29,7 +29,7 @@ pub fn only(l: Layer) -> InteractionGroups { InteractionGroups::new(Group::from_
 
 /// two things that hit each other hard, and how hard, N·s
 #[derive(Clone, Copy, Debug)]
-pub struct Impact { pub a: ColliderHandle, pub b: ColliderHandle, pub impulse: f64, /** the most at one point, and where */ pub peak: f64, pub at: [f64; 3] }
+pub struct Impact { pub a: ColliderHandle, pub b: ColliderHandle, pub impulse: f64, /** the most at one point, and where */ pub peak: f64, pub at: [f64; 3], /** where the two touch */ pub spot: [f64; 3] }
 #[derive(Default)]
 struct Hits(Mutex<Vec<Impact>>);
 impl EventHandler for Hits {
@@ -39,12 +39,20 @@ impl EventHandler for Hits {
         // plain ones, so its ground never does damage, and nor may ours; its houses are boxes and do, and ours are meshes.
         let ground = [pair.collider1, pair.collider2].iter().any(|c| colliders.get(*c).is_some_and(|c| c.collision_groups().memberships.bits() == 1 << Layer::Terrain as u32));
         let (mut impulse, mut peak) = (0.0, 0f64);
+        // (told by the one that is a vehicle: what it hits may be a mesh, whose contacts are put together out of many)
+        let one = [pair.collider1, pair.collider2].map(|c| colliders.get(c).filter(|c| c.collision_groups().memberships.bits() == 1 << Layer::Vehicle as u32).map(|c| *c.position()));
+        let mut sum = [0.0; 3];
         for m in if ground { pair.manifolds() } else { pair.solver_manifolds() } {
-            for p in m.points.iter().take(m.data.solver_contacts.len()) { impulse += f64::from(p.data.impulse); peak = peak.max(f64::from(p.data.impulse)) }
+            for p in m.points.iter().take(m.data.solver_contacts.len()) {
+                let j = f64::from(p.data.impulse);
+                (impulse, peak) = (impulse + j, peak.max(j));
+                let q = match one { [Some(c), _] => c * p.local_p1, [_, Some(c)] => c * p.local_p2, _ => continue };
+                for (s, v) in sum.iter_mut().zip([q.x, q.y, q.z]) { *s += f64::from(v) * j }
+            }
         }
         // (where: at the vehicle's middle, which is near enough to hear it by)
         let at = [pair.collider1, pair.collider2].iter().filter_map(|c| colliders.get(*c)).max_by_key(|c| c.collision_groups().memberships.bits() == 1 << Layer::Vehicle as u32).map_or([0.0; 3], |c| { let t = c.translation(); [t.x, t.y, t.z].map(f64::from) });
-        if peak > 0.0 { self.0.lock().unwrap().push(Impact { a: pair.collider1, b: pair.collider2, impulse, peak, at }) }
+        if peak > 0.0 { self.0.lock().unwrap().push(Impact { a: pair.collider1, b: pair.collider2, impulse, peak, at, spot: if one == [None, None] || impulse <= 0.0 { at } else { sum.map(|s| s / impulse) } }) }
     }
     fn handle_soft_body_tear_event(&self, _: &SoftBodySet, _: &SoftBodyTearEvent) {}
 }

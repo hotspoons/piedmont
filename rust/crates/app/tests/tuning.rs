@@ -17,7 +17,7 @@ use std::{path::Path, time::Instant};
 const DT: f64 = 1.0 / 60.0;
 const SIZE: [u32; 2] = [320, 180];
 const PLAYED: [&str; 6] = ["drive", "fly", "weather", "people", "arms", "heard"];
-const SEEN: [&str; 15] = ["shore", "traffic", "sky", "day", "street", "high", "sun", "evening", "night", "moon", "rain", "clouds", "meadow", "autumn", "town"];
+const SEEN: [&str; 16] = ["shore", "traffic", "sky", "storm", "day", "street", "high", "sun", "evening", "night", "moon", "rain", "clouds", "meadow", "autumn", "town"];
 
 /// sets one number wherever its owner is
 fn put(id: &'static str, key: &'static str, v: f64) -> impl FnMut(&mut dyn Tuned) { move |o: &mut dyn Tuned| if o.id() == id { o.set(key, v) } }
@@ -94,7 +94,12 @@ fn play(scene: &str, car: &str, set: &mut dyn FnMut(&mut dyn Tuned)) -> String {
                 let w = &g.world;
                 if i % 10 == 0 { s += &format!("{:?} {} {} {:?}", crates.map(|b| w.physics.bodies[b].translation()), w.solid.wreck.all.len(), w.arms.fired, w.arms.missiles.iter().map(|m| m.at).collect::<Vec<_>>()) }
             }
-            s += &g.world.people.all.iter().map(|p| format!("{:?}{:?}", p.at, p.body)).collect::<String>()
+            s += &g.world.people.all.iter().map(|p| format!("{:?}{:?}", p.at, p.body)).collect::<String>();
+            // and then what is held out of the window of a car that has no guns
+            g.world.arms.bare = g.world.car.as_ref().map(|c| c.body);
+            g.world.input.press("Space");
+            for _ in 0..40 { g.frame(DT); }
+            s += &format!("{:?}{}", g.world.arm(), g.world.arms.unheard.len())
         }
         // a car changes through its gears and brakes, and fires at a wall far off: what the mixer is told, and what the engine does
         "heard" => {
@@ -152,12 +157,16 @@ fn stage(scene: &'static str) -> Result<Stage, String> {
     println!("{scene}: {}", gpu.say());
     // 21 June 2026 is day 20,625, and the moon is full eight days on
     let (day, hour, season) = match scene { "evening" | "sun" => (20_625, 19.0, 2), "night" => (20_625 - 6, 23.0, 2), "moon" => (20_625 + 8, 23.5, 2), "autumn" => (20_752, 14.0, 3), _ => (20_625, 14.0, 2) };
-    let weather = match scene { "rain" => Choice::Rain, "clouds" | "sky" => Choice::Cloudy, _ => Choice::Clear };
+    let weather = match scene { "rain" => Choice::Rain, "clouds" | "sky" => Choice::Cloudy, "storm" => Choice::Storm, _ => Choice::Clear };
     let mut g = Game::new(Start { traffic: 0, weather, date: Some(by_the_sun(day, hour, site.place[0])), ..Start::default() }, Some(site))?;
     g.world.patient = true;
     g.ready(true)?;
     for _ in 0..30 { g.frame(DT); }
     let w = &mut g.world;
+    // the storm that it rains from hardest, not over one's head and not beyond the haze
+    let far = |c: &piedmont::engine::weather::Cell, at: [f64; 3]| (c.x - at[0]).hypot(c.z - at[2]);
+    let here = w.here();
+    let cell = w.weather.cells.iter().filter(|c| (3000.0..25_000.0).contains(&far(c, here))).max_by(|a, b| a.rain.total_cmp(&b.rain)).map(|c| [(c.x - here[0]) / far(c, here), (c.z - here[2]) / far(c, here)]);
     let (at, c) = (w.here(), &mut w.camera);
     match scene {
         "clouds" | "sky" => (c.eye, c.at) = ([at[0], at[1] + 6.0, at[2]], [at[0] + 10.0, at[1] + 11.0, at[2]]),
@@ -165,6 +174,7 @@ fn stage(scene: &'static str) -> Result<Stage, String> {
         "high" => (c.eye, c.at) = ([at[0], at[1] + 90.0, at[2]], [at[0] + 100.0, at[1] + 80.0, at[2] + 30.0]),
         // at a river, with the sun on it and houses beyond
         "shore" => (c.eye, c.at) = ([30.4, 2.1, 458.8], [30.4 - 7.55, 0.3, 458.8 + 6.56]),
+        "storm" => { let to = cell.unwrap_or_else(|| panic!("no storm in reach: {:?}", w.weather.cells.iter().map(|c| (c.x - at[0], c.z - at[2], c.rain)).collect::<Vec<_>>())); (c.eye, c.at) = ([at[0], at[1] + 60.0, at[2]], [at[0] + 100.0 * to[0], at[1] + 68.0, at[2] + 100.0 * to[1]]) }
         // to where it goes down, over the houses
         "sun" => (c.eye, c.at) = ([at[0], at[1] + 40.0, at[2]], [at[0] - 100.0, at[1] + 70.0, at[2] - 25.0]),
         // off the road, near the ground
@@ -182,14 +192,14 @@ impl Stage {
     fn shot(&mut self, set: &mut dyn FnMut(&mut dyn Tuned)) -> Vec<u8> {
         let mut sun = Sun::of(SEASONS[self.season].1);
         // (clouds go on between two pictures, or stand and are looked at for a while; everything else stands)
-        let dt = match self.scene { "clouds" => Some(0.25), "sky" => Some(1e-3), _ => None };
+        let dt = match self.scene { "clouds" => Some(0.25), "sky" | "storm" => Some(1e-3), _ => None };
         let rgb = {
             let view = self.canvas.create_view(&Default::default());
-            for _ in 0..match self.scene { "sky" => 16, "clouds" => 6, _ => 2 } {
+            for _ in 0..match self.scene { "sky" | "storm" => 16, "clouds" => 6, _ => 2 } {
                 // (a driver of software takes longest over grass, which only its own scenes are about)
                 if !matches!(self.scene, "meadow" | "autumn") { self.s.tuned(&mut |o| if o.id() == "grass" { for r in o.rows() { o.set(r.key, r.range[0]) } }) }
                 // (and a cloud is another in every picture until it has been looked at for a while)
-                if !matches!(self.scene, "clouds" | "sky" | "rain") { self.g.world.tuned(&mut |o| if o.id() == "clouds" { o.set("cover", 0.0) }) }
+                if !matches!(self.scene, "clouds" | "sky" | "storm" | "rain") { self.g.world.tuned(&mut |o| if o.id() == "clouds" { o.set("cover", 0.0) }) }
                 owners(&mut sun, &mut self.s, &mut self.g.world, set);
                 self.g.world.weather.tick(0.0, 0.0, [0.0; 2], f64::NEG_INFINITY);
                 piedmont_view::draw(&self.gpu, &mut self.s, &mut sun, &self.g.world, None, dt, &view, SIZE);
@@ -284,7 +294,8 @@ fn seen(scene: &'static str) {
         noise = off(&base, &again);
         print!("{noise:.2} ");
         base = again;
-        if noise < 0.5 { break }
+        // (a storm is never still, takes longest, and its row changes far more than that)
+        if noise < 0.5 || scene == "storm" { break }
     }
     keep(&st, "");
     println!("{scene}: {noise:.2} of a thousand squares are another by themselves; {:.0} s", from.elapsed().as_secs_f64());
@@ -314,6 +325,7 @@ fn seen(scene: &'static str) {
 #[test] fn moon() { seen("moon") }
 #[test] fn rain() { seen("rain") }
 #[test] fn sky() { seen("sky") }
+#[test] fn storm() { seen("storm") }
 #[test] fn clouds() { seen("clouds") }
 #[test] fn meadow() { seen("meadow") }
 #[test] fn autumn() { seen("autumn") }

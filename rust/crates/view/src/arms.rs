@@ -2,13 +2,13 @@
 //! an aircraft, what flies, and fire, smoke and dust. All of it is worked out from what `engine::arms` says and how old
 //! that is, so that the same moment is the same picture.
 use crate::{figures::models, kit::Shape};
-use piedmont_engine::{arms::{Hung, FIRE, FLASH, STREAK}, car::{turn, V}, clock::HZ, World};
+use piedmont_engine::{armout::FORE, arms::{Hung, FIRE, FLASH, STREAK}, car::{turn, V}, clock::HZ, World};
 use piedmont_render::{Lamp, Puff, Shapes, Thing};
 
 const STEEL: V = [0.042, 0.046, 0.054];
 const DARK: V = [0.012, 0.012, 0.014];
 /// the launcher, a gun, and a missile, each pointing east: the numbers of `builtinLauncher`, `builtinGun` and `builtinMissile`
-pub fn shapes(s: &mut Shapes) -> [u32; 3] {
+pub fn shapes(s: &mut Shapes) -> [u32; 10] {
     let launcher = { let mut o = Shape::new(s);
         o.finish = [178, 102, 0]; o.block([-0.6, 0.0, -0.35], [0.6, 0.08, 0.35], DARK);
         for z in [-0.2, 0.2] {
@@ -28,7 +28,51 @@ pub fn shapes(s: &mut Shapes) -> [u32; 3] {
         o.finish = [128, 0, 0]; o.tube([0.4, 0.0, 0.0], [0.7, 0.0, 0.0], [0.09, 0.005], 10, [0.64, 0.045, 0.013]);
         o.finish = [178, 102, 0]; for (a, b) in [([-0.42, 0.04, -0.005], [-0.22, 0.2, 0.005]), ([-0.42, -0.2, -0.005], [-0.22, -0.04, 0.005]), ([-0.42, -0.005, 0.04], [-0.22, 0.005, 0.2]), ([-0.42, -0.005, -0.2], [-0.22, 0.005, -0.04])] { o.block(a, b, DARK) }
         o.done() };
-    [launcher, gun, missile]
+    let [upper, fore] = arm(s);
+    let [a, b, c, d, e] = held(s);
+    [launcher, gun, missile, upper, fore, a, b, c, d, e]
+}
+/// where in `Kit::arms` the first thing that is held is; they are in the order of `Held`
+pub const HELD: usize = 5;
+/// An arm that hangs along -y, its thumb at +x, the one of armout.ts: the upper one is a metre long and is made as long as it is, the forearm has its hand.
+fn arm(s: &mut Shapes) -> [u32; 2] {
+    const CLOTH: V = [0.0284, 0.1095, 0.2623];
+    const SKIN: V = [0.485, 0.2307, 0.1248];
+    let upper = { let mut o = Shape::new(s); o.finish = [220, 0, 0]; o.tube([0.0; 3], [0.0, -1.0, 0.0], [0.056, 0.047], 10, CLOTH); o.done() };
+    let fore = { let mut o = Shape::new(s);
+        o.finish = [220, 0, 0]; o.tube([0.0, 0.03, 0.0], [0.0, -0.13, 0.0], [0.047, 0.04], 10, CLOTH);
+        o.finish = [150, 0, 0]; o.tube([0.0, -0.12, 0.0], [0.0, -0.25, 0.0], [0.036, 0.029], 10, SKIN);
+        // (a fist: three rounds of it)
+        o.tube([0.005, 0.045 - FORE, 0.0], [0.005, 0.02 - FORE, 0.0], [0.026, 0.035], 10, SKIN); o.tube([0.005, 0.02 - FORE, 0.0], [0.005, -0.02 - FORE, 0.0], [0.035, 0.035], 10, SKIN); o.tube([0.005, -0.02 - FORE, 0.0], [0.005, -0.045 - FORE, 0.0], [0.035, 0.018], 10, SKIN);
+        o.done() };
+    [upper, fore]
+}
+/// `HOLD` of npc/crowdmesh.ts, in the forearm's frame: a barrel lies along the arm, a club stands across it
+fn held(s: &mut Shapes) -> [u32; 5] {
+    const GREY: V = [0.033, 0.037, 0.044];
+    let slab = |o: &mut Shape, long: f64, high: f64, wide: f64, x: f64, y: f64| o.block([x - high / 2.0, y - FORE - long / 2.0, -wide / 2.0], [x + high / 2.0, y - FORE + long / 2.0, wide / 2.0], GREY);
+    let mut one = |f: &dyn Fn(&mut Shape)| { let mut o = Shape::new(s); o.finish = [115, 140, 0]; f(&mut o); o.done() };
+    [
+        one(&|o| { slab(o, 0.19, 0.035, 0.03, 0.045, -0.07); slab(o, 0.04, 0.12, 0.028, -0.02, 0.0) }),
+        one(&|o| for (l, h, w, x, y) in [(0.46, 0.055, 0.045, 0.04, -0.12), (0.34, 0.022, 0.022, 0.05, -0.5), (0.2, 0.09, 0.035, 0.015, 0.2), (0.05, 0.15, 0.03, -0.055, -0.14), (0.04, 0.1, 0.03, -0.03, 0.0)] { slab(o, l, h, w, x, y) }),
+        one(&|o| { o.tube([0.1, 0.4 - FORE, 0.0], [0.1, -0.6 - FORE, 0.0], [0.055, 0.055], 12, GREY); o.tube([0.1, 0.54 - FORE, 0.0], [0.1, 0.38 - FORE, 0.0], [0.05, 0.085], 12, GREY); slab(o, 0.04, 0.12, 0.03, 0.0, 0.0) }),
+        one(&|o| { o.tube([-0.1, 0.027 - FORE, 0.0], [0.5, -0.127 - FORE, 0.0], [0.014, 0.014], 8, GREY); o.tube([0.529, -0.223 - FORE, 0.0], [0.471, -0.117 - FORE, 0.0], [0.014, 0.014], 8, GREY) }),
+        one(&|o| { o.tube([0.03, 0.025 - FORE, 0.0], [0.03, -0.02 - FORE, 0.0], [0.025, 0.045], 10, GREY); o.tube([0.03, -0.02 - FORE, 0.0], [0.03, -0.065 - FORE, 0.0], [0.045, 0.025], 10, GREY) }),
+    ]
+}
+/// a shape at a place, with where its own x, y and z go
+fn placed(shape: u32, p: V, [x, y, z]: [V; 3]) -> Thing { Thing { shape, m: [0, 1, 2].map(|i| [x[i] as f32, y[i] as f32, z[i] as f32, p[i] as f32]), tint: [[128, 128, 128, 255]; 4] } }
+/// The arm of somebody who is not drawn, with what it holds.
+fn sleeve(out: &mut Vec<Thing>, ids: &[u32; 10], a: &piedmont_engine::armout::Arm) {
+    let off = |v: V, w: V| { let k = v[0] * w[0] + v[1] * w[1] + v[2] * w[2]; plus(v, w, -k) };
+    let laid = |way: V| { let mut x = off(a.up, way); if x.iter().map(|v| v * v).sum::<f64>() < 1e-4 { x = off([1.0, 0.0, 0.0], way) } let (x, y) = (unit(x), way.map(|v| -v)); [x, y, cross(x, y)] };
+    let d = plus(a.elbow, a.shoulder, -1.0);
+    let l = d.iter().map(|v| v * v).sum::<f64>().sqrt().max(0.01);
+    let [x, y, z] = laid(d.map(|v| v / l));
+    out.push(placed(ids[3], a.shoulder, [x, y.map(|v| v * l), z]));
+    let (p, m) = (plus(a.elbow, a.way, -a.kick), laid(a.way));
+    out.push(placed(ids[4], p, m));
+    out.push(placed(ids[HELD + a.held as usize], p, m))
 }
 fn plus(a: V, b: V, k: f64) -> V { [0, 1, 2].map(|i| a[i] + b[i] * k) }
 fn unit(a: V) -> V { let l = a.iter().map(|v| v * v).sum::<f64>().sqrt().max(1e-9); a.map(|v| v / l) }
@@ -47,6 +91,7 @@ pub fn things(w: &World) -> Vec<Thing> {
     let ids = models().kit.arms;
     let mut out = vec![];
     if !w.first() { for (what, p, q) in w.hardware() { out.push(at(ids[match what { Hung::Launcher => 0, Hung::Gun => 1, Hung::Missile => 2 }], p, turn(q, [1.0, 0.0, 0.0]), turn(q, [0.0, 1.0, 0.0]))) } }
+    if let Some(a) = w.arm() { sleeve(&mut out, &ids, &a) }
     for (p, f, _) in missiles(w) { let r = unit(cross(f, if f[1].abs() > 0.95 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] })); out.push(at(ids[2], p, f, cross(r, f))) }
     out
 }
@@ -76,6 +121,12 @@ pub fn puffs(w: &World) -> Vec<Puff> {
     }
     for (a, b, age) in &w.arms.streaks { out.push(ribbon(*a, *b, 0.03, [26.0, 17.0, 6.0], 0.85 * (1.0 - age / STREAK))) }
     for (p, size, age) in &w.arms.flashes { out.push(puff(*p, size * (0.42 + 0.2 * luck(p, 1)), [48.0, 28.0, 9.0], 1.0 - age / FLASH, 1.0, luck(p, 2))) }
+    // a round is a streak, and a spell a light with a haze of its colour
+    for g in &w.arms.glows {
+        let c = |k: f64| g.tint.map(|v| f64::from(v) * k + k * 0.08);
+        out.push(ribbon(g.tail, g.at, if g.round { g.size } else { g.size * 0.7 }, c(if g.round { 24.0 } else { 9.0 }), if g.round { 0.85 } else { 0.5 }));
+        if !g.round { out.push(puff(g.at, g.size * 1.1, c(30.0), 1.0, 1.0, 0.3)); out.push(puff(g.at, g.size * 2.6, c(5.0), 0.45, 1.0, 0.6)) }
+    }
     for (p, reach, age) in &w.arms.fires { fire(&mut out, w, p, *reach, *age) }
     out
 }

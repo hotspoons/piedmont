@@ -3,6 +3,7 @@
 //! graphics card in here: `crates/app` has both, and a test has neither.
 /// the very one the world is made with, for whoever builds on this crate
 pub use rapier3d;
+pub mod armout;
 pub mod arms;
 pub mod doors;
 pub mod bridge;
@@ -11,6 +12,7 @@ pub mod fight;
 pub mod camera;
 pub mod car;
 pub mod clock;
+pub mod dents;
 pub mod feel;
 pub mod files;
 pub mod fly;
@@ -19,6 +21,7 @@ pub mod hand;
 pub mod held;
 pub mod input;
 pub mod hits;
+pub mod knock;
 pub mod looks;
 pub mod settings;
 pub mod lots;
@@ -41,6 +44,8 @@ pub mod registry;
 pub mod rides;
 pub mod roads;
 pub mod net;
+pub mod green;
+pub mod night;
 pub mod route;
 pub mod site;
 pub mod solid;
@@ -155,9 +160,17 @@ pub struct Board {
     pub hold: Option<(&'static str, f64)>,
     /// a menu of the game's own
     pub menu: Option<Choices>,
+    /// how whoever plays is, and what they have in the hand
+    pub person: Person,
     /// what there is to do is folded up; nothing of all this is shown
     pub folded: bool, pub hidden: bool,
 }
+/// How somebody is and what they have, in a game that has fights or magic. `health` and `breath` go from 0 to 1; none: nothing here could change it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Person { pub health: Option<f64>, pub breath: Option<f64>, /** somebody means them harm just now */ pub danger: bool, pub spells: Vec<Spell>, /** what is in the hand, and what is left in it */ pub weapon: Option<(String, String)> }
+/// `cooling`: 1 when it has only just been cast, 0 when it can be again; `dear`: there is not breath enough for it
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Spell { pub name: String, pub cooling: f64, pub picked: bool, pub dear: bool }
 /// A game's menu: its rows with a quieter word at the end of each, whether that one can be had, and which one is chosen.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Choices { pub title: String, pub rows: Vec<(String, String, bool)>, pub at: usize, /** how many are under it */ pub depth: usize }
@@ -402,7 +415,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
     })?;
     r.lens("vehicle.step", Lens { sub: VEHICLE_STEP, lay: lay_car, take: take_car })?;
     r.add("wreck.ram", 140, Rate::Step, |w, dt| { w.ram(dt); w.fall(dt) })?;
-    r.add("rider.step", 150, Rate::Step, |w, dt| { w.walk(dt); w.idle(dt) })?;
+    r.add("rider.step", 150, Rate::Step, |w, dt| { w.walk(dt); w.knocked(dt); w.idle(dt) })?;
     r.add("arms.fly", 160, Rate::Step, |w, dt| w.fly_on(dt))?;
     r.add("parked.step", 190, Rate::Step, |w, _| { w.standing(); w.tell_drivers() })?;
     r.add("traffic.step", 200, Rate::Step, |w, dt| {
@@ -422,11 +435,12 @@ fn systems(r: &mut Registry) -> Result<(), String> {
         w.was = w.now;
         w.physics.step();
         if let Some(c) = &mut w.car { c.hit(&w.physics); w.now = c.pose(&w.physics) }
+        w.dent();
     })?;
     r.lens("physics.step", Lens { sub: PHYSICS_STEP, lay: |w, _, b| b.copy_from_slice(&w.physics.gravity), take: |w, _, b| if let Ok(g) = b.try_into() { w.physics.gravity = g } })?;
 
     r.add("net.catch", 40, Rate::Frame, |w, dt| w.catch(dt))?;
-    r.add("arms.fire", 45, Rate::Frame, |w, dt| if !w.paused { w.fade(dt); w.triggers(dt) })?;
+    r.add("arms.fire", 45, Rate::Frame, |w, dt| if !w.paused { w.fade(dt); w.triggers(dt); w.arm_out(dt) })?;
     r.add("heaps.fall", 48, Rate::Frame, |w, dt| if !w.paused { w.heaps.step(dt) })?;
     r.add("people.walk", 50, Rate::Frame, |w, dt| if !w.paused { w.stroll(dt) })?;
     r.add("camera.place", 100, Rate::Frame, |w, dt| {

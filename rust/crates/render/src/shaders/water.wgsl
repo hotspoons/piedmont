@@ -10,14 +10,14 @@
 @group(1) @binding(1) var deep: texture_depth_multisampled_2d;
 /// the sea: how high, half of how wide its sheet is, and 1 where the ground falls away with the earth; and how many stretches of road are lower than it
 /// and dry: from where to where each goes, and then how far beside it there is no sea
-struct Sea { at: vec4f, dry: array<vec4f, 48>, /** what boats do to it (wash.wgsl): where the two maps of that begin, one over how wide each is, and 1 while there is any */ wash: array<vec4f, 2>, /** `Wet` of round.rs: what is mirrored, 2 all of it to 0 the sky alone, how many looks at it, how many steps to it, and where the finest ripples end; how clear it is, and how bright the sun in it */ how: array<vec4f, 2> }
+struct Sea { at: vec4f, dry: array<vec4f, 48>, /** what boats do to it (wash.wgsl): where the two maps of that begin, one over how wide each is, and 1 while there is any */ wash: array<vec4f, 2>, /** `Wet` of round.rs: what is mirrored, 2 all of it to 0 the sky alone, how many looks at it, how many steps to it, and where the finest ripples end; how clear it is, and how bright the sun in it */ how: array<vec4f, 2>, /** how many piers there are near by; and of each from where to where it goes, then half of how thick it is */ piers: vec4f, pier: array<vec4f, 32> }
 @group(1) @binding(2) var<uniform> sea: Sea;
 /// each band of waves (wave.wgsl), as swell.wgsl drew it for this picture
 @group(1) @binding(3) var bands: texture_2d_array<f32>;
 @group(1) @binding(4) var tiled: sampler;
 /// `under` a quarter as wide, and smaller and smaller
 @group(1) @binding(6) var dim_: texture_2d<f32>;
-/// how far the wind has come over the sea to a place, a sixteenth of the logarithm of the metres, and parts of 255 m to the shore
+/// how far the wind has come over the sea to a place, a sixteenth of the logarithm of the metres, parts of 255 m to the shore, and the current, 128 none (engine/src/reach.rs)
 @group(1) @binding(5) var shore_map: texture_2d<f32>;
 /// what stands all round, as it was last seen (around.wgsl), how far off it is, and from where it was seen
 @group(1) @binding(7) var around_: texture_2d<f32>;
@@ -34,6 +34,38 @@ fn far_bank(at: vec3f, d: vec3f) -> f32 {
     if (f > 0.0) { t = max(sqrt(max(b * b - dot(o, o) + f * f, 0.0)) - b, 1.0); }
   }
   return t;
+}
+/// the current at a place on the sea, m/s east and south
+fn current_there(p: vec2f) -> vec2f {
+  if (frame.shore.w < 0.5) { return vec2f(0); }
+  let half_ = 0.5 / f32(textureDimensions(shore_map).x); let q = (p - frame.shore.xy) * frame.shore.z;
+  if (any(q < vec2f(half_)) || any(q > vec2f(1.0 - half_))) { return vec2f(0); }
+  let v = (textureSampleLevel(shore_map, tiled, q, 0.0).ba * 255.0 - 128.0) / 127.0 * 0.8;
+  return v * smoothstep(0.01, 0.03, length(v));
+}
+/// What a current does round the piers of a bridge: it heaps up before each, in rings that stand, and leaves two lines and a road of eddies behind it. How the water leans for that, how smooth it is there, and how much foam there is
+fn round_piers(p: vec2f, run: vec2f) -> vec4f {
+  let fast = length(run); var out = vec4f(0); if (fast < 0.04) { return out; }
+  let w = run / fast; let side = vec2f(-w.y, w.x); let much = smoothstep(0.04, 0.35, fast);
+  for (var i = 0; i < i32(sea.piers.x); i++) {
+    let e = sea.pier[i * 2]; let r = sea.pier[i * 2 + 1].x; let c = (e.xy + e.zw) * 0.5; let d = p - c;
+    let half_ = abs(dot(e.zw - e.xy, side)) * 0.5 + r; let long = abs(dot(e.zw - e.xy, w)) * 0.5 + r;
+    let behind = dot(d, w) - long; let off = dot(d, side);
+    if (behind > 24.0 * half_ + 12.0 || behind < -2.0 * long - 4.0 || abs(off) > 5.0 * half_ + 8.0) { continue; }
+    let k = clamp(dot(p - e.xy, e.zw - e.xy) / max(dot(e.zw - e.xy, e.zw - e.xy), 1e-4), 0.0, 1.0); let near = p - e.xy - (e.zw - e.xy) * k; let gap = max(length(near) - r, 0.0); let away = near / max(length(near), 1e-3);
+    // rings that stand before it
+    let front = smoothstep(0.3, -0.6, dot(away, w)); out += vec4f(away * 0.3 * cos(gap * 16.0) * exp(-gap * 1.7) * front * much, 0, 0);
+    if (behind > -long) {
+      let b = max(behind, 0.0); let fades = exp(-b / (9.0 * half_ + 3.0));
+      // the two lines that open behind it
+      let line = abs(off) - half_ - 0.22 * b; out += vec4f(side * sign(off) * 0.2 * cos(line * 7.0) * exp(-line * line * 1.4) * fades * much, 0, 0);
+      // and the eddies between them, carried off
+      let wide = half_ * 1.1 + 0.12 * b; let road = exp(-off * off / (wide * wide)) * fades * much * smoothstep(-0.5 * long, 0.4, behind);
+      let q = (p - run * frame.eye.w * 0.7) / max(half_ * 0.7, 0.35); let n = vec2f(noise(q + 7.0) - noise(q + vec2f(7.6, 7.0)), noise(q + 7.0) - noise(q + vec2f(7.0, 7.6)));
+      out += vec4f(n * 0.45 * road, road, 0.16 * road * smoothstep(0.62, 0.8, noise(q * 1.7 + 3.0)));
+    }
+  }
+  return out;
 }
 fn shore_there(p: vec2f) -> vec2f {
   if (frame.shore.w < 0.5) { return vec2f(frame.tide.w, 255.0); }
@@ -164,10 +196,13 @@ fn band_there(b: u32, p: vec2f, dx: vec2f, dy: vec2f, much: f32) -> vec3f {
 #endif
   var own = v.own;
 #if SEA
-  own = vec4f(own.x, max(shore_there(p), vec2f(1)), own.w);
+  own = vec4f(own.x, max(shore_there(p), vec2f(1)), own.w); current = current_there(p);
 #endif
   fine_to = sea.how[0].w; clearer = sea.how[1].x;
   var w = water_surface(p, own, dx, dy, far);
+#if SEA
+  if (sea.piers.x > 0.5) { let r = round_piers(p, current); let calm = 1.0 - 0.6 * clamp(r.z, 0.0, 1.0); w.lean = w.lean * calm + r.xy * (1.0 - smoothstep(0.1, 0.5, max(length(dx), length(dy)))); w.more = w.more * calm + 0.03 * clamp(r.z, 0.0, 1.0) * smoothstep(0.1, 0.5, max(length(dx), length(dy))); w.foam = max(w.foam, r.w); }
+#endif
   let wash = wash_at(p, dx, dy); var froth_ = vec3f(0.62, 0.63, 0.6);
   if (wash.w > 0.002 || any(wash.yz != vec2f(0))) {
     // where a boat has churned it the ripples are gone, and its foam is the more like lace the less there is of it

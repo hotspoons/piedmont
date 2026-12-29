@@ -5,7 +5,8 @@
 use crate::{car::{hypot3, turn, Car}, physics::{Layer, Physics}, World};
 use rapier3d::prelude::{ColliderBuilder, RigidBodyHandle, Vector};
 use serde_json::Value;
-use std::{f64::consts::{FRAC_PI_2, PI, TAU}, sync::atomic::{AtomicU64, Ordering}};
+use std::{collections::BTreeMap, f64::consts::{FRAC_PI_2, PI, TAU}, sync::{atomic::{AtomicU64, Ordering}, Arc}};
+pub mod rule;
 
 type V = [f64; 3];
 /// the side of a piece's cell, how high one level is, half of the road, and the rounds of a loop and a corkscrew, m
@@ -18,6 +19,8 @@ const CORK: f64 = 14.0;
 const TIGHT: f64 = 0.8;
 /// m: how far a joining curve keeps off the ground, and the longest flat piece of a surface
 const CLEAR: f64 = 0.05;
+/// m: how far one that lies on a road is over the ground, for the road is a little over it too
+const LAID: f64 = 0.09;
 const FACET: f64 = 0.5;
 
 fn dot(a: V, b: V) -> f64 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
@@ -74,10 +77,11 @@ impl Pose {
 }
 /// what an end of a fixture is joined to; nothing is a choice like the others
 #[derive(Clone, Debug, PartialEq)]
-pub enum End { None, Road { s: f64, chain: usize }, /** another one's way in or out */ Fixture { id: String, entry: bool } }
-/// A piece at a place. `yaw`: anticlockwise from east, degrees; `kerbs`: red and white along its edges.
+pub enum End { None, Road { s: f64, chain: usize }, /** on the ground at a place, driven that way: the web's file has none of these */ Place { at: [f64; 2], yaw: f64 }, /** another one's way in or out */ Fixture { id: String, entry: bool } }
+/// A piece at a place. `yaw`: anticlockwise from east, degrees; `kerbs`: red and white along its edges; `lies`: it goes
+/// up and down with the ground under it, as a road does, and does not stand level.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Fixture { pub id: String, pub name: String, pub piece: String, pub at: [f64; 2], pub yaw: f64, pub lift: f64, pub tight: f64, pub kerbs: bool, pub entry: End, pub exit: End }
+pub struct Fixture { pub id: String, pub name: String, pub piece: String, pub at: [f64; 2], pub yaw: f64, pub lift: f64, pub tight: f64, pub kerbs: bool, pub lies: bool, pub entry: End, pub exit: End }
 /// the roads of a map: a place so many metres along one of them
 pub type Way<'a> = &'a dyn Fn(f64, usize) -> Option<Pose>;
 pub type Ground<'a> = &'a dyn Fn(f64, f64) -> f64;
@@ -89,6 +93,7 @@ impl Fixture {
         let chain = n(&v["chain"]).unwrap_or(0.0) as usize;
         let end = |new: &Value, old: &Value, entry: bool| match new["kind"].as_str() {
             Some("road") => End::Road { s: n(&new["s"]).unwrap_or(f64::NAN), chain: n(&new["chain"]).unwrap_or(0.0) as usize },
+            Some("place") => match (n(&new["at"][0]), n(&new["at"][1]), n(&new["yaw_deg"])) { (Some(x), Some(y), Some(yaw)) => End::Place { at: [x, y], yaw }, _ => End::None },
             // one comes in from somebody's way out, and goes out to somebody's way in
             Some("fixture") => End::Fixture { id: new["id"].as_str().unwrap_or("").into(), entry: new["port"].as_str().map_or(!entry, |p| p == "entry") },
             Some(_) => End::None,
@@ -97,7 +102,7 @@ impl Fixture {
         let id: String = v["id"].as_str()?.into();
         Some(Fixture {
             name: v["name"].as_str().unwrap_or(&id).into(), id, piece: v["piece"].as_str()?.into(), at: [n(&v["at"][0])?, n(&v["at"][1])?], yaw: n(&v["yaw_deg"])?,
-            lift: n(&v["lift_m"]).unwrap_or(0.0), tight: n(&v["tightness"]).unwrap_or(TIGHT), kerbs: v["style"] == "stuntin", entry: end(&v["entry"], &v["entry_s"], true), exit: end(&v["exit"], &v["exit_s"], false),
+            lift: n(&v["lift_m"]).unwrap_or(0.0), tight: n(&v["tightness"]).unwrap_or(TIGHT), kerbs: v["style"] == "stuntin", lies: v["lies"] == true, entry: end(&v["entry"], &v["entry_s"], true), exit: end(&v["exit"], &v["exit_s"], false),
         })
     }
     fn turned(&self, x: f64, z: f64) -> [f64; 2] { let (s, c) = self.yaw.to_radians().sin_cos(); [x * c - z * s, x * s + z * c] }
@@ -118,13 +123,39 @@ impl Fixture {
             Pose { at, way: unit([d[0], d[1], b[1] - a[1]]), up: [u[0], u[1], up[1]] }
         }).collect()
     }
+    /// The way through it as it stands on this ground. One that lies goes with it, but not into every hollow of it.
+    pub fn stands(&self, n: usize, ground: Option<Ground>, base: f64) -> Vec<Pose> {
+        let Some(g) = ground.filter(|_| self.lies) else { return self.path(n, base) };
+        let mut p = self.path(n, 0.0);
+        let metres = measure(&p);
+        let real: Vec<f64> = p.iter().enumerate().map(|(i, p)| across(p, g, eased(i, n, metres))).collect();
+        let by = (n / 16).max(1);
+        for (i, p) in p.iter_mut().enumerate() { let (a, b) = (i.saturating_sub(by), (i + by).min(n)); p.at[2] += (real[a..=b].iter().sum::<f64>() / (b - a + 1) as f64).max(real[i]) + LAID }
+        let was = p.clone();
+        for i in 0..=n { let (a, b) = (was[i.saturating_sub(1)].at, was[(i + 1).min(n)].at); p[i].way = unit(less(b, a)) }
+        p
+    }
+    /// The ground its own way goes over, and a little more: nothing else stands there.
+    pub fn under(&self) -> [[f64; 2]; 4] {
+        let ([w, _], z) = (size(&self.piece).unwrap_or([0.0; 2]), (0..=32).map(|i| lane(&self.piece, f64::from(i) / 32.0).0[2]));
+        let (lo, hi) = z.fold((f64::MAX, f64::MIN), |a, z| (a.0.min(z), a.1.max(z)));
+        [[0.0, lo - HALF - 2.0], [w, lo - HALF - 2.0], [w, hi + HALF + 2.0], [0.0, hi + HALF + 2.0]].map(|c| { let p = self.place([c[0], 0.0, c[1]]); [p[0], p[1]] })
+    }
     /// its way in, or its way out
     pub fn port(&self, entry: bool, base: f64) -> Pose { let p = self.path(32, base); if entry { p[0] } else { p[32] } }
     /// how long the way through it is, m
     pub fn length(&self) -> f64 { measure(&self.path(128, 0.0)) }
     /// The height it stands on: the highest ground under the way through it, for what is under the ground is a wall to a car.
-    pub fn base(&self, ground: Ground) -> f64 { self.path(24, 0.0).iter().map(|p| ground(p.at[0], p.at[1])).fold(ground(self.at[0], self.at[1]), f64::max) }
+    pub fn base(&self, ground: Ground) -> f64 { self.path(24, 0.0).iter().map(|p| across(p, ground, 1.0)).fold(ground(self.at[0], self.at[1]), f64::max) }
 }
+/// The highest ground from one edge of a way to the other, `much` (0 to 1) of what it is higher than under the middle: a way
+/// begins and ends as high as what it comes from.
+fn across(p: &Pose, ground: Ground, much: f64) -> f64 {
+    let (a, mid) = (frame(p).0, ground(p.at[0], p.at[1]));
+    [-HALF - 1.0, -HALF * 0.5, HALF * 0.5, HALF + 1.0].iter().map(|k| mid + (ground(p.at[0] + a[0] * k, p.at[1] + a[1] * k) - mid) * much).fold(mid, f64::max)
+}
+/// how much of that, for the i-th of n places on a way that is so long
+fn eased(i: usize, n: usize, metres: f64) -> f64 { ease(0.0, 25.0, i.min(n - i) as f64 / n as f64 * metres) }
 fn measure(p: &[Pose]) -> f64 { p.windows(2).map(|w| long(less(w[1].at, w[0].at))).sum() }
 fn parts(metres: f64) -> usize { if metres > 0.0 { ((metres / FACET).ceil() as usize).clamp(48, 2048) } else { 48 } }
 
@@ -147,7 +178,8 @@ pub fn join(a: &Pose, b: &Pose, tight: f64, ground: Option<Ground>) -> Vec<Pose>
     let n = parts(long(less(b.at, a.at)));
     let mut out: Vec<Pose> = (0..=n).map(|i| curve(a, b, tight, i as f64 / n as f64)).collect();
     let Some(ground) = ground else { return out };
-    for p in &mut out[1..n] { p.at[2] = p.at[2].max(ground(p.at[0], p.at[1]) + CLEAR) }
+    let metres = measure(&out);
+    for (i, p) in out.iter_mut().enumerate().take(n).skip(1) { p.at[2] = p.at[2].max(across(p, ground, eased(i, n, metres)) + CLEAR) }
     // (where it meets the ground is a corner, and a corner is a jump)
     for _ in 0..2 { let was: Vec<f64> = out.iter().map(|p| p.at[2]).collect(); for i in 1..n { out[i].at[2] = (was[i - 1] + was[i] * 2.0 + was[i + 1]) / 4.0 } }
     let was = out.clone();
@@ -162,6 +194,7 @@ pub fn connect(f: &Fixture, all: &[Fixture], road: Way, ground: Option<Ground>) 
     let mut find = |e: &End, entry: bool| match e {
         End::None => None,
         End::Road { s, chain } => { let p = road(*s, *chain); if p.is_none() { problems.push(format!("no road at {s:.0} m to {}", if entry { "enter from" } else { "leave to" })) } p }
+        End::Place { at, yaw } => { let (s, c) = yaw.to_radians().sin_cos(); Some(Pose { at: [at[0], at[1], ground.map_or(0.0, |g| g(at[0], at[1])) + CLEAR], way: [c, s, 0.0], up: [0.0, 0.0, 1.0] }) }
         End::Fixture { id, entry: port } => {
             let o = all.iter().find(|o| o.id == *id && size(&o.piece).is_some());
             if o.is_none() { problems.push(format!("{} {id}, which is not there", if entry { "comes from" } else { "goes to" })) }
@@ -178,7 +211,7 @@ pub fn connect(f: &Fixture, all: &[Fixture], road: Way, ground: Option<Ground>) 
         let Some(first) = p.first().map(Pose::flat) else { continue };
         if p.iter().any(|q| { let w = q.flat(); w[0] * first[0] + w[1] * first[1] < -0.2 }) { problems.push(format!("the {what} doubles back: turn the fixture round, or move its {end} to the other side of it")) }
     }
-    Whole { approach, through: f.path(parts(f.length()), base), departure, problems }
+    Whole { approach, through: f.stands(parts(f.length()), ground, base), departure, problems }
 }
 /// across the way and square to its surface: the road is as wide everywhere, on its head too
 fn frame(p: &Pose) -> (V, V) { let up = unit(less(p.up, p.way.map(|v| v * dot(p.up, p.way)))); (unit(cross(p.way, up)), up) }
@@ -198,6 +231,71 @@ pub fn strip(path: &[Pose], from: f64, to: f64, over: f64) -> Vec<(V, V, f64)> {
     out
 }
 
+/// what a face of a poured way is: its top with lines at the edges, or between kerbs; a side; what is seen from below; a kerb
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum What { Lined, Top, Side, Under, Kerb }
+/// A face, four corners round. For each: how far along the way it is, how far under the upper edge, how high over what it
+/// stands on (`HUNG`: it stands on nothing), and how far right of the middle
+#[derive(Clone, Debug)]
+pub struct Face { pub what: What, pub at: [V; 4], pub way: [V; 4], pub on: [[f64; 4]; 4] }
+/// m: a way that is no higher over the ground than this is solid down to it; how thick it is elsewhere; and what `over` is there
+const SOLID: f64 = 4.0;
+const SLAB: f64 = 0.4;
+const HUNG: f64 = 9.0;
+/// a strip along a way, as `strip` has it
+fn band(path: &[Pose], from: f64, to: f64, over: f64, what: What, out: &mut Vec<Face>) {
+    let (mut run, mut last) = (0.0, None);
+    for (i, p) in path.iter().enumerate() {
+        if i > 0 { run += long(less(p.at, path[i - 1].at)) }
+        let (a, up) = frame(p);
+        let edge = |k: f64| [0, 1, 2].map(|i| p.at[i] + a[i] * k + up[i] * over);
+        let now = (edge(from), edge(to), up, run);
+        if let Some((l, r, n, s)) = last.replace(now) { out.push(Face { what, at: [l, r, now.1, now.0], way: [n, n, up, up], on: [[s, 0.0, 1.0, from], [s, 0.0, 1.0, to], [run, 0.0, 1.0, to], [run, 0.0, 1.0, from]] }) }
+    }
+}
+/// A way as it is poured: its top, its kerbs, and its sides, which go down to the ground where that is near, and are those of a
+/// slab where it is not. `ground`: metres up, east and north.
+pub fn poured(path: &[Pose], kerbs: bool, ground: Option<Ground>) -> Vec<Face> {
+    let mut out = vec![];
+    band(path, -HALF, HALF, 0.0, if kerbs { What::Top } else { What::Lined }, &mut out);
+    let (half, over) = if kerbs { (HALF + 0.8, 0.06) } else { (HALF, 0.0) };
+    if kerbs { band(path, -half, -HALF, over, What::Kerb, &mut out); band(path, HALF, half, over, What::Kerb, &mut out) }
+    // (how far along, right and up there, the two upper edges, and how high they are over the ground if it is near)
+    let mut run = 0.0;
+    let cut: Vec<_> = path.iter().enumerate().map(|(i, p)| {
+        if i > 0 { run += long(less(p.at, path[i - 1].at)) }
+        let (a, up) = frame(p);
+        let top = [-half, half].map(|k| [0, 1, 2].map(|i| p.at[i] + a[i] * k + up[i] * over));
+        let high = ground.filter(|_| up[2] > 0.5).map(|g| top.map(|t| t[2] - g(t[0], t[1]))).filter(|h| h.iter().all(|h| *h < SOLID));
+        (run, a, up, top, high)
+    }).collect();
+    let mut before = None;
+    for w in cut.windows(2) {
+        let low = w[0].4.is_some() && w[1].4.is_some();
+        // the lower edge: a little into the ground, or a slab's
+        let foot = |c: &(f64, V, V, [V; 2], Option<[f64; 2]>), k: usize, low: bool| { let t = c.3[k]; match c.4.filter(|_| low) { Some(h) => { let d = h[k].max(0.0) + 0.3; ([t[0], t[1], t[2] - d], d, 0.0) } None => ([0, 1, 2].map(|i| t[i] - c.2[i] * SLAB), SLAB, HUNG) } };
+        for (k, to) in [(0, -1.0), (1, 1.0)] {
+            let (f, g) = (foot(&w[0], k, low), foot(&w[1], k, low));
+            let x = half * to;
+            out.push(Face { what: What::Side, at: [w[0].3[k], w[1].3[k], g.0, f.0], way: [w[0].1, w[1].1, w[1].1, w[0].1].map(|a| a.map(|v| v * to)), on: [[w[0].0, 0.0, f.1 + f.2, x], [w[1].0, 0.0, g.1 + g.2, x], [w[1].0, g.1, g.2, x], [w[0].0, f.1, f.2, x]] })
+        }
+        if !low {
+            let q = [foot(&w[0], 0, false).0, foot(&w[0], 1, false).0, foot(&w[1], 1, false).0, foot(&w[1], 0, false).0];
+            let on = |s: f64, x: f64| [s, HUNG, HUNG, x];
+            out.push(Face { what: What::Under, at: q, way: [w[0].2, w[0].2, w[1].2, w[1].2].map(|u| u.map(|v| -v)), on: [on(w[0].0, -half), on(w[0].0, half), on(w[1].0, half), on(w[1].0, -half)] })
+        }
+        // where what is solid ends there is a wall across
+        if before.is_some_and(|b| b != low) && w[0].4.is_some() {
+            let c = &w[0];
+            let (l, r) = (foot(c, 0, true), foot(c, 1, true));
+            let way = cross(c.2, c.1);
+            out.push(Face { what: What::Side, at: [c.3[0], c.3[1], r.0, l.0], way: [way; 4], on: [[0.0, 0.0, l.1, 0.0], [half * 2.0, 0.0, r.1, 0.0], [half * 2.0, r.1, 0.0, 0.0], [0.0, l.1, 0.0, 0.0]] })
+        }
+        before = Some(low)
+    }
+    out
+}
+
 /// what is wrong with a document: such a one is not stood up
 fn check(all: &[Fixture], doc: &Value) -> Vec<String> {
     let mut bad = vec![];
@@ -211,8 +309,78 @@ fn check(all: &[Fixture], doc: &Value) -> Vec<String> {
     bad
 }
 
+/// a place that is laid bare; `road`: of the road as well
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bare { pub at: [[f64; 2]; 4], pub road: bool }
+/// what the names of those by rule begin with
+const RULED: &str = "rule";
+/// Those by rule: which squares of the map somebody has looked over, and what there is room for on each that nobody has chosen from yet.
+#[derive(Default)]
+struct Ruled { asked: BTreeMap<crate::site::Cell, bool>, found: Vec<(crate::site::Cell, Vec<rule::Spot>, usize)>, turn: u32 }
+/// m: how far off a square is looked over
+const LOOKED: f64 = 1200.0;
+/// m: none is put up nearer than this to who is there
+const CLEAR_OF: f64 = 120.0;
+/// Puts them on the map as somebody comes by, while the player wants them and the map has none of its own.
+fn by_rule(w: &mut World) {
+    let own = w.get::<Stunts>().is_some_and(|s| s.list.iter().any(|f| !f.id.starts_with(RULED)));
+    if !w.wishes.stunts || own || w.site.is_none() {
+        if w.take::<Ruled>().is_none() || own { return }
+        if let Some(s) = w.take::<Stunts>() { for u in s.up { w.physics.remove(u.body) } }
+        w.cleared();
+        return
+    }
+    let mut r = w.take::<Ruled>().unwrap_or_default();
+    let at = w.seen_from();
+    let Some(site) = &mut w.site else { return };
+    let wide = site.square();
+    r.found.extend(std::mem::take(&mut site.spots).into_iter().map(|(k, s)| (k, s, 0)));
+    r.turn = r.turn.wrapping_add(1);
+    // the nearest that nobody has looked over; one whose pieces are still to come is asked for again a little later
+    if r.turn % 10 == 1 {
+        let c = |v: f64| (v / wide).floor() as i32;
+        let far = |k: &crate::site::Cell| { let m = [(f64::from(k.0) + 0.5) * wide, -(f64::from(k.1) + 0.5) * wide]; ((m[0] - at[0]).abs().max((m[1] - at[2]).abs()) - wide / 2.0).max(0.0) };
+        let near = (c(at[0] - LOOKED)..=c(at[0] + LOOKED)).flat_map(|x| (c(-at[2] - LOOKED)..=c(-at[2] + LOOKED)).map(move |y| (x, y))).filter(|k| !r.asked.contains_key(k) && far(k) < LOOKED);
+        let mut near: Vec<_> = near.collect();
+        near.sort_by(|a, b| far(a).total_cmp(&far(b)).then(a.cmp(b)));
+        if let Some(k) = near.into_iter().find(|k| site.look_over(*k)) { r.asked.insert(k, true); }
+    }
+    // a few places are looked at for a picture, and one is taken
+    let rule = rule::Rule::default();
+    let mut new = None;
+    let mut looks = 6;
+    let list: Vec<[f64; 2]> = w.get::<Stunts>().map_or(vec![], |s| s.list.iter().map(|f| f.at).collect());
+    let site = w.site.as_ref().unwrap();
+    for (k, spots, next) in &mut r.found {
+        // (those of other squares do not count: whichever is looked over first, the same ones stand)
+        let here: Vec<_> = list.iter().filter(|p| ((p[0] / wide).floor() as i32, (p[1] / wide).floor() as i32) == *k).collect();
+        let had = |lies: bool| w.get::<Stunts>().map_or(0, |s| s.list.iter().filter(|f| f.lies == lies && here.iter().any(|p| **p == f.at)).count());
+        let full = [had(true) >= rule.most[0], had(false) >= rule.most[1]];
+        while let Some(s) = spots.get(*next) {
+            if full[usize::from(!s.lies)] { *next += 1; continue }
+            if looks == 0 { break }
+            looks -= 1;
+            // (what is not known yet is waited for)
+            let Some(good) = rule::even(s, |x, z| site.ground(x, z)) else { break };
+            // (nor does one rise where somebody is)
+            if !s.lies && !site.woods_known(s.at[0], s.at[1]) || (s.at[0] - at[0]).hypot(s.at[1] - at[2]) < CLEAR_OF { break }
+            *next += 1;
+            if !good || here.iter().any(|p| (p[0] - s.at[0]).hypot(p[1] + s.at[1]) < rule.apart) || s.feet.iter().any(|p| site.water(p[0], p[1]).is_some()) || !s.lies && site.wooded(s.at[0], s.at[1], 45.0) > 0.4 { continue }
+            new = Fixture::read(&s.made);
+            break
+        }
+        if new.is_some() || looks == 0 { break }
+    }
+    r.found.retain(|f| f.2 < f.1.len());
+    w.put(r);
+    let Some(f) = new else { return };
+    if w.get::<Stunts>().is_none() { w.put(Stunts::default()) }
+    w.get_mut::<Stunts>().unwrap().list.push(f);
+    w.cleared()
+}
+
 /// one that stands
-struct Stands { which: usize, lanes: Vec<Vec<Pose>>, body: RigidBodyHandle, /** lowest and highest corner of all of it */ span: [V; 2] }
+struct Stands { id: String, /** the ground under it was as fine as it gets */ fine: bool, /** what lies under the ways to it and from it */ joins: Vec<Bare>, lanes: Vec<Vec<Pose>>, faces: Vec<Face>, body: RigidBodyHandle, /** lowest and highest corner of all of it */ span: [V; 2] }
 /// the stunts of a world
 #[derive(Default)]
 pub struct Stunts { pub list: Vec<Fixture>, up: Vec<Stands>, roads: Vec<Vec<V>>, /** another number whenever something stands that did not */ pub stamp: u64 }
@@ -226,7 +394,9 @@ const ALIGN: f64 = 40.0;
 const PULL: f64 = 11.0;
 impl Stunts {
     /// every way there is a surface along, and whether it has kerbs
-    pub fn lanes(&self) -> impl Iterator<Item = (&[Pose], bool)> { self.up.iter().flat_map(|s| s.lanes.iter().map(|l| (&l[..], self.list[s.which].kerbs))) }
+    pub fn lanes(&self) -> impl Iterator<Item = (&[Pose], bool)> { self.up.iter().flat_map(|s| s.lanes.iter().map(|l| (&l[..], self.list.iter().any(|f| f.id == s.id && f.kerbs)))) }
+    /// everything of them that is seen
+    pub fn faces(&self) -> impl Iterator<Item = &Face> { self.up.iter().flat_map(|s| &s.faces) }
     /// the nearest place of any way, at most 12 m off: which way, where in it, and how far
     fn near(&self, at: V) -> Option<(&[Pose], usize, f64)> {
         let mut best: Option<(&[Pose], usize, f64)> = None;
@@ -236,6 +406,8 @@ impl Stunts {
         } } }
         best
     }
+    /// does the one of this name stand, or is it still too far off?
+    pub fn stands(&self, id: &str) -> bool { self.up.iter().any(|s| s.id == id) }
     /// is this what one is driven on?
     pub fn has(&self, body: RigidBodyHandle) -> bool { self.up.iter().any(|s| s.body == body) }
     /// is this on the surface of one?
@@ -283,13 +455,24 @@ impl World {
         let mut list: Vec<Fixture> = doc["fixtures"].as_array().into_iter().flatten().filter_map(Fixture::read).collect();
         let bad = check(&list, doc);
         list.retain(|f| size(&f.piece).is_some());
-        // (what lay there is made again without what they stand on)
-        if let Some(s) = &mut self.site { let bare: Vec<_> = list.iter().map(Fixture::footprint).collect(); if *s.bare != bare { s.bare = std::sync::Arc::new(bare); s.drawn.clear() } }
         if !list.is_empty() {
             let roads = if list.iter().any(|f| matches!(f.entry, End::Road { .. }) || matches!(f.exit, End::Road { .. })) { self.site.as_ref().map_or(vec![], |s| chains(&s.text)) } else { vec![] };
             self.put(Stunts { list, roads, ..Default::default() })
         }
+        self.take::<Ruled>();
+        self.cleared();
         bad
+    }
+    /// What nothing stands on and what the traffic goes over, after the list is another one; the ground is made again where it is not what it was.
+    fn cleared(&mut self) {
+        let bare: Vec<Bare> = self.get::<Stunts>().map_or(vec![], |s| s.list.iter().flat_map(|f| if f.id.starts_with(RULED) { let mut v = vec![Bare { at: f.under(), road: false }]; v.extend(s.up.iter().filter(|u| u.id == f.id).flat_map(|u| u.joins.iter().copied())); v } else { vec![Bare { at: f.footprint(), road: true }] }).collect());
+        let ramps = self.get::<Stunts>().map_or(vec![], |s| s.up.iter().flat_map(|u| u.lanes.iter()).filter(|l| l.iter().all(|p| p.up[2] > 0.85)).map(|l| l.iter().map(|p| p.at).collect()).collect());
+        let Some(s) = &mut self.site else { return };
+        s.ramps = Arc::new(ramps);
+        if *s.bare == bare { return }
+        let other: Vec<Bare> = bare.iter().filter(|b| !s.bare.contains(b)).chain(s.bare.iter().filter(|b| !bare.contains(b))).copied().collect();
+        s.bare = Arc::new(bare);
+        for b in other { let mid = [0, 1].map(|i| b.at.iter().map(|p| p[i]).sum::<f64>() / 4.0); let r = b.at.iter().map(|p| (p[0] - mid[0]).hypot(p[1] - mid[1])).fold(0.0, f64::max); let there: Vec<_> = s.off(mid[0], -mid[1], r).map(|k| k.0).collect(); for k in there { s.drawn.remove(&k); } }
     }
     pub fn stunts(&self) -> Option<&Stunts> { self.get() }
 }
@@ -313,26 +496,37 @@ fn along(line: &[V], s: f64) -> Option<(V, [f64; 2])> {
 }
 /// Stands up what somebody has come near to, one for a picture.
 pub(crate) fn build(w: &mut World, _: f64) {
+    by_rule(w);
+    // one that was stood up on coarse ground is set right once the ground is as it is close by
+    let fine = |w: &World, f: &Fixture| w.site.as_ref().is_none_or(|s| s.fine(f.at[0], -f.at[1]));
+    if let Some(i) = w.get::<Stunts>().and_then(|s| s.up.iter().position(|u| !u.fine && s.list.iter().any(|f| f.id == u.id && fine(w, f)))) { let u = w.get_mut::<Stunts>().unwrap().up.remove(i); w.physics.remove(u.body) }
     let Some(s) = w.get::<Stunts>().filter(|s| s.up.len() < s.list.len()) else { return };
     let at = w.seen_from();
     let gap = std::cell::Cell::new(false);
     let made = {
         let ground = |x: f64, y: f64| w.ground(x, -y).unwrap_or_else(|| { gap.set(w.site.is_some()); 0.0 });
         let road = |d: f64, chain: usize| { let (p, way) = along(s.roads.get(chain).or(s.roads.first())?, d)?; Some(Pose { at: [p[0], p[1], ground(p[0], p[1])], way: [way[0], way[1], 0.0], up: [0.0, 0.0, 1.0] }) };
-        s.list.iter().enumerate().filter(|(i, f)| s.up.iter().all(|u| u.which != *i) && (f.at[0] - at[0]).hypot(-f.at[1] - at[2]) < NEAR).find_map(|(i, f)| { gap.set(false); f.base(&ground); if gap.get() { return None } let c = connect(f, &s.list, &road, Some(&ground)); (!gap.get()).then_some((i, c)) })
+        s.list.iter().enumerate().filter(|(i, f)| s.up.iter().all(|u| u.id != f.id) && !s.list[..*i].iter().any(|o| o.id == f.id) && (f.at[0] - at[0]).hypot(-f.at[1] - at[2]) < NEAR).find_map(|(i, f)| { gap.set(false); f.base(&ground); if gap.get() { return None } let c = connect(f, &s.list, &road, Some(&ground)); (!gap.get()).then_some((i, c)) })
     };
     let Some((which, c)) = made else { return };
     let mut bad: Vec<String> = c.problems.iter().map(|p| format!("stunt {}: {p}", s.list[which].id)).collect();
+    let (id, fine) = (s.list[which].id.clone(), fine(w, &s.list[which]));
+    // (the ground under what joins it, some ten metres at a time)
+    let joins = [&c.approach, &c.departure].into_iter().flat_map(|l| { let n = (l.len() / 8).max(1); (0..l.len().saturating_sub(1)).step_by(n).map(move |i| [&l[i], &l[(i + n).min(l.len() - 1)]]) }).map(|e| { let [a, b] = e.map(|p| { let a = frame(p).0; [p.at, a] }); let side = |[p, a]: [V; 2], k: f64| [p[0] + a[0] * k, p[1] + a[1] * k]; let k = HALF + 1.5; Bare { at: [side(a, k), side(b, k), side(b, -k), side(a, -k)], road: false } }).collect();
     let lanes: Vec<Vec<Pose>> = [c.approach, c.through, c.departure].into_iter().filter(|p| p.len() > 1).collect();
     let (mut at, mut span): (Vec<Vector>, [V; 2]) = (vec![], [[f64::MAX; 3], [f64::MIN; 3]]);
     for (v, ..) in lanes.iter().flat_map(|l| strip(l, -HALF, HALF, 0.0)) { at.push(Vector::new(v[0] as f32, v[2] as f32, -v[1] as f32)); for i in 0..3 { span[0][i] = span[0][i].min(v[i]); span[1][i] = span[1][i].max(v[i]) } }
+    let faces: Vec<Face> = { let g = |x: f64, y: f64| w.ground(x, -y).unwrap_or(f64::MIN); let kerbs = s.list[which].kerbs; lanes.iter().flat_map(|l| poured(l, kerbs, Some(&g))).collect() };
+    // (what is solid is so for a car that comes from the side)
+    for f in faces.iter().filter(|f| f.what == What::Side && f.on[2][2] < HUNG) { for i in [0, 1, 2, 0, 2, 3] { let v = f.at[i]; at.push(Vector::new(v[0] as f32, v[2] as f32, -v[1] as f32)) } }
     let idx: Vec<[u32; 3]> = (0..at.len() as u32 / 3).map(|i| [i * 3, i * 3 + 1, i * 3 + 2]).collect();
     let body = match ColliderBuilder::trimesh(at, idx) { Ok(c) => w.physics.fixed([0.0; 3], Physics::describe(c.friction(1.1), Layer::Structure, false)), Err(e) => { bad.push(format!("a stunt cannot be driven on: {e}")); w.physics.fixed([0.0, -1.0e4, 0.0], ColliderBuilder::ball(0.1)) } };
     w.said.extend(bad);
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let s = w.get_mut::<Stunts>().unwrap();
-    s.up.push(Stands { which, lanes, body, span });
+    s.up.push(Stands { id, fine, joins, lanes, faces, body, span });
     s.stamp = NEXT.fetch_add(1, Ordering::Relaxed);
+    w.cleared()
 }
 /// Holds the player's car to a way it is on: nothing where the surface is level, and on its head all of it.
 pub(crate) fn hold(w: &mut World, dt: f64) {
@@ -444,6 +638,37 @@ mod tests {
     #[test]
     fn a_car_goes_round_a_loop() {
         for v in [22.0, 26.0, 30.0, 38.0, 46.0, 52.0] { let (high, head, out, slow) = round(v); assert!(high > 30.0 && head < -0.8 && out && slow > 8.0, "{v}: {high} {head} {out} {slow}") }
+    }
+    #[test]
+    fn no_edge_of_a_way_is_under_the_ground() {
+        // a field that rises to one side, and a hump in it beside the way
+        let g = |x: f64, y: f64| (y - 500.0) * 0.04 + 0.8 * (-((x - 1000.0).powi(2) + (y - 474.0).powi(2)) / 60.0).exp();
+        for piece in [json!({ "entry": { "kind": "place", "at": [860, 468], "yaw_deg": 0 } }), json!({ "piece": "jump", "lies": true })] {
+            let f = one(piece);
+            let c = connect(&f, &[], &|_, _| None, Some(&g));
+            let n = c.approach.len();
+            for (i, p) in c.approach.iter().enumerate().filter(|(i, _)| *i > n / 4).map(|(i, p)| (i, p)).chain(c.through.iter().enumerate().filter(|(i, _)| (30..c.through.len() - 30).contains(i))) {
+                let a = frame(p).0;
+                for k in [-HALF, HALF] { let q = [0, 1, 2].map(|j| p.at[j] + a[j] * k); assert!(q[2] > g(q[0], q[1]) - 0.02, "{} {i} {k}: {} under {}", f.piece, q[2], g(q[0], q[1])) }
+            }
+            // and nowhere does it go up by a step
+            for l in [&c.approach, &c.through] { assert!(l.windows(2).all(|w| (w[1].at[2] - w[0].at[2]).abs() < 0.35 + long(less(w[1].at, w[0].at)) * 0.9 || f.piece == "loop" && w[0].at[2] > 5.0)) }
+        }
+    }
+    #[test]
+    fn a_way_is_solid_where_the_ground_is_near() {
+        let f = one(json!({}));
+        let all = poured(&f.path(96, 0.0), true, Some(&|_, _| 0.0));
+        let of = |w: What| all.iter().filter(move |f| f.what == w);
+        assert!(of(What::Top).count() == 96 && of(What::Kerb).count() == 192 && of(What::Lined).count() == 0);
+        // on the ground there is a foot in it; on top a slab, which is seen from below; and a wall where the one becomes the other, there and back
+        let foot = |f: &Face| f.at[2][2].min(f.at[3][2]);
+        assert!(of(What::Side).filter(|f| f.on[2][2] < HUNG).all(|f| foot(f) < 0.0 && f.at[0][2] < SOLID + 0.1));
+        assert!(of(What::Side).any(|f| f.on[2][2] == HUNG && foot(f) > 25.0) && of(What::Under).count() > 40);
+        assert_eq!(of(What::Side).count(), 192 + 2);
+        // in the air all of it is a slab, and without kerbs there are lines
+        let all = poured(&f.path(96, 0.0), false, None);
+        assert!(all.iter().filter(|f| f.what == What::Under).count() == 96 && all.iter().filter(|f| f.what == What::Lined).count() == 96);
     }
     #[test]
     fn what_is_wrong_with_a_document() {

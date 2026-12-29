@@ -1,12 +1,13 @@
 //! Somebody else's way to draw the same pieces: the scene hands on whatever it is given, and lets them fill the picture in
 //! light. Clouds, the frame's numbers, the local tone, bloom, film and all that is written on a picture stay as they are.
 use super::{clip, Scene, Shot};
-use crate::{data::{Bud, Corner, Part, Piece, Plant}, post::whole, Gpu};
+use super::inner::Inner;
+use crate::{data::{Bud, Corner, House, Part, Piece, Plant}, post::whole, Gpu};
 use wgpu::{Buffer, Sampler, Texture, TextureView};
 
 /// What every program of the scene reads, for one that reads it by itself. `made`: sky, stone, wear, litter, sward, the sun's shadow;
 /// `clouds`: their shade, their picture, how far off they are, and all round; `flora`: the table of kinds, its sampler and the six sheets, once something grows.
-pub struct Seen<'a> { pub frame: &'a Buffer, pub samplers: &'a [Sampler; 3], pub made: &'a [TextureView; 6], pub clouds: [&'a TextureView; 4], pub lamps: &'a Buffer, pub flora: Option<(&'a Buffer, &'a Sampler, &'a [Texture; 6])>, /** trees that were broken off and lie or are on their way down */ pub fallen: &'a [crate::data::Tree] }
+pub struct Seen<'a> { pub frame: &'a Buffer, pub samplers: &'a [Sampler; 3], pub made: &'a [TextureView; 6], pub clouds: [&'a TextureView; 4], pub lamps: &'a Buffer, pub flora: Option<(&'a Buffer, &'a Sampler, &'a [Texture; 6])>, /** the letters of shop signs and the map's logos */ pub names: [&'a TextureView; 2], /** trees that were broken off and lie or are on their way down */ pub fallen: &'a [crate::data::Tree] }
 /// The first of these are called as pieces come and go, with the pictures the scene made for itself; the last once a picture.
 pub trait Tracer {
     fn bud(&mut self, g: &Gpu, b: &Bud);
@@ -15,13 +16,31 @@ pub trait Tracer {
     /// some of a piece is broken off, and is among the things of the picture from now on
     fn lose(&mut self, _key: (u32, u32), _part: &Part) {}
     fn keep(&mut self, f: &dyn Fn((u32, u32)) -> bool);
+    /// A building is hollow from now on: the piece's corners from `of.0` to `of.1` are nothing, and `n` stands there. `leaf`: its doors as they hang now
+    fn open(&mut self, _g: &Gpu, _id: [u64; 2], _key: (u32, u32), _of: [u32; 2], _n: &Inner, _leaf: &[House]) {}
+    /// its doors moved
+    fn swing(&mut self, _g: &Gpu, _id: [u64; 2], _leaf: &[House]) {}
+    /// its piece came anew, and has it as it was
+    fn again(&mut self, _id: [u64; 2], _of: [u32; 2]) {}
+    /// and it is as the piece has it
+    fn shut(&mut self, _id: [u64; 2], _whole: &[House]) {}
     /// are buildings shown? Said before every picture
     fn houses(&mut self, _g: &Gpu, _on: bool) {}
+    /// Said before pieces are given: which level of the map's tiles they are of, and from where one looks, metres east and south and how high over the ground. The pieces that are to be given once more (`held`: bytes the scene itself has on the card): they were left out for want of room, and now there is some.
+    fn from(&mut self, _finest: u32, _at: [f64; 3], _held: u64) -> Vec<(u32, u32)> { vec![] }
+    /// the pieces whose own ground is left out: the far ground is to be shown there
+    fn coarse(&self) -> Vec<(u32, u32)> { vec![] }
+    /// bytes the map's pieces take, and may
+    fn room(&self) -> Option<[u64; 2]> { None }
+    /// what is left out of the picture for want of room; none: nothing
+    fn short(&self) -> Option<String> { None }
     fn put_far(&mut self, g: &Gpu, key: (u32, u32, u32), ground: &[Corner], photo: &TextureView, cover: &TextureView);
     fn keep_far(&mut self, f: &dyn Fn((u32, u32, u32)) -> bool);
     fn show_far(&mut self, s: &[((u32, u32, u32), [bool; 4])]);
     /// Fills `to`, which is `HDR` and `DEPTH`, of `SAMPLES` and as large as `size`, with light and how far it came, as the scene's own passes would. Or why it cannot: the scene draws by itself from then on.
     fn trace(&mut self, g: &Gpu, s: &Shot, seen: &Seen, to: [&TextureView; 2], size: [u32; 2]) -> Result<(), String>;
+    /// its numbers, for a panel
+    fn tuned(&mut self, _f: &mut dyn FnMut(&mut dyn piedmont_tune::Tuned)) {}
     /// bytes on the card
     fn weight(&self) -> u64;
     /// ms, if the card tells: tracing, what comes after it, and from one picture to the next
@@ -42,13 +61,15 @@ impl Scene {
             if i < 16 { self.clouds.draw(g, &self.kit, &s.eye, sight, None) }
         }
         let sight = clip(&s.eye, size).0;
+        let rooms = self.room_lamps();
+        self.veils.aim(g, s.veils, s.built);
         self.puffs.aim(g, s.eye.eye, &sight, s.puffs);
-        self.lights.aim(g, &self.kit.lamps, s.eye.eye, s.sky.light.lamp[3], self.pieces.values().map(|t| &t.lamps[..]), s.lamps, s.own, self.far.lamps as f32);
+        self.lights.aim(g, &self.kit.lamps, s.eye.eye, s.sky.light.lamp[3], self.pieces.values().map(|t| &t.lamps[..]).chain([&rooms[..]]), s.lamps, s.own, self.far.lamps as f32);
         let to = self.target.as_ref().unwrap();
         let well = {
             let (frame, samplers, made) = self.kit.seen();
             let c = &self.clouds;
-            t.trace(g, s, &Seen { frame, samplers, made, clouds: [&c.shaded, &c.picture(), c.far(), &c.around], lamps: &self.kit.lamps, flora: self.grove.as_ref().map(crate::grove::Grove::seen), fallen: &self.fallen }, [&to.many, &to.deep], size)
+            t.trace(g, s, &Seen { frame, samplers, made, clouds: [&c.shaded, &c.picture(), c.far(), &c.around], lamps: &self.kit.lamps, flora: self.grove.as_ref().map(crate::grove::Grove::seen), names: [&self.names.1, &self.names.4], fallen: &self.fallen }, [&to.many, &to.deep], size)
         };
         self.write(g, s.letters);
         let (rects, to) = (self.rects.fill(g, s.rects), self.target.as_ref().unwrap());
@@ -64,6 +85,7 @@ impl Scene {
             r.set_pipeline(&self.wire);
             for (b, n) in self.pieces.values().filter(|t| super::in_view(&sight, t.round)).filter_map(|t| t.wires.as_ref()) { r.set_vertex_buffer(0, b.slice(..)); r.draw(0..6, 0..*n) }
             self.lights.draw(&mut r);
+            self.veils.draw(&mut r);
             self.puffs.draw(&mut r);
             Self::falls(&self.falling, g, &s.weather, &mut r);
         }
