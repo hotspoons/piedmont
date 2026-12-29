@@ -30,6 +30,7 @@ pub mod physics;
 pub mod power;
 pub mod stand;
 pub mod plan;
+pub mod reach;
 pub mod race;
 pub mod papers;
 pub mod registry;
@@ -44,6 +45,7 @@ pub mod sun;
 pub mod tunnel;
 pub mod vehicles;
 pub mod water;
+pub mod waves;
 pub mod weather;
 pub mod wreck;
 
@@ -278,7 +280,7 @@ impl Game {
         w.camera.eye = [at[0], 0.0, at[1]];
         if s.traffic > 0 {
             let net = if site.pieces() { "W 3.6\n" } else { &site.network };
-            w.traffic = Some(Roads::new(Network::read(net)?, s.seed, s.traffic, w.library.traffic(), Some(&site.plan), w.night() > 0.5));
+            w.traffic = Some(Roads::new(Network::read(net)?, s.seed, s.traffic, w.library.traffic(), Some(&site.plan.floors), w.night() > 0.5));
         }
         let papers = std::mem::take(&mut site.papers);
         w.site = Some(site);
@@ -339,7 +341,7 @@ fn beside(site: &Site, at: [f64; 2]) -> Option<([f64; 2], f64)> { site.road_at(a
 fn systems(r: &mut Registry) -> Result<(), String> {
     r.add("races", 60, Rate::Frame, race::tick)?;
     r.add("looks", 880, Rate::Frame, |w, dt| if !w.paused { w.looks_on(dt) })?;
-    r.add("weather.tick", 900, Rate::Frame, |w, dt| { let at = w.camera.eye; w.weather.tick(w.date, if w.paused { 0.0 } else { dt }, [at[0], at[2]], w.time); })?;
+    r.add("weather.tick", 900, Rate::Frame, |w, dt| { let (at, dt) = (w.camera.eye, if w.paused { 0.0 } else { dt }); w.weather.tick(w.date, dt, [at[0], at[2]], w.time); if let Some(s) = &mut w.site { s.waves.tick(weather::wind_at(&w.weather.air, 10.0), dt); s.now = w.time; s.reach_out([at[0], at[2]], w.patient) } })?;
     r.add("input.read", 100, Rate::Poll, |w, dt| {
         w.keys(dt);
         w.controls = if w.fly.is_some() { Controls { handbrake: true, ..Default::default() } } else if w.car.is_some() { w.hands.unwrap_or_else(|| w.input.drive()) } else { Controls::default() };
@@ -350,7 +352,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
         let bad = s.broken.len();
         if w.patient { s.settle(at[0], at[2]) } else { s.stream(at[0], at[2]); }
         if let (Some(t), Some(text)) = (&mut w.traffic, s.fresh.take()) { match Network::read(&text) { Ok(n) => t.streets(n), Err(e) => w.said.push(format!("the streets here cannot be read: {e}")) } }
-        if s.pieces() { if let Some(t) = &mut w.traffic { t.gather(at[0], -at[2], &s.plan, night) } }
+        if s.pieces() { if let Some(t) = &mut w.traffic { t.gather(at[0], -at[2], s.built.as_ref().unwrap_or(&s.plan.floors), night) } }
         w.said.extend(s.broken.values().skip(bad).map(|e| format!("a piece of the ground is missing: {e}")));
     })?;
     r.add("site.solid", 300, Rate::Poll, |w, _| solid::solid(w, if w.patient { usize::MAX } else { solid::STEP }))?;
