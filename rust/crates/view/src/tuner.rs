@@ -226,7 +226,8 @@ impl Tuner {
     fn lay(&self, size: [u32; 2]) -> ([f32; 4], usize) {
         let [w, h] = size.map(|v| v as f32 / unit(size));
         let wide = WIDE.min(w - 16.0);
-        let room = (((h - 24.0 - BROW - LEG) / THIN).max(3.0) as usize).min(40).min(self.items().len());
+        // (what one drives and how fast stands under it, where there is the height)
+        let room = (((h - if h < 600.0 { 24.0 } else { 122.0 } - BROW - LEG) / THIN).max(3.0) as usize).min(40).min(self.items().len());
         ([20.0f32.min((w - wide) / 2.0), 12.0, wide, BROW + room as f32 * THIN + LEG], room)
     }
     /// what it looks like: its place, and what is on it
