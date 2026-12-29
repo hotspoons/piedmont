@@ -19,12 +19,14 @@ const GROWS: &[(&str, f64)] = &[
 /// Files that are asked for by a name of their own, and not by a tile's: each is one for a whole map. Another one needs a
 /// reason, and room in the root of the world's index.
 const NAMED: &[(&str, &str)] = &[
-    ("manifest.json", "the index of a map as it was baked until now: GROWS"),
+    ("manifest.json", "the index of a map as it was baked until now: GROWS; it is read once more, for its names, when somebody looks for a place"),
     ("bridges.json", "GROWS"),
     ("outer/index.json", "GROWS"),
     ("roadgraph.bin", "GROWS; it is also read for races, without anybody asking for a way"),
     ("courses.json", "what somebody put on the map by hand; to be by place"),
     ("stunts.json", "the same"),
+    ("points.json", "the same"),
+    ("zones.json", "the same"),
     ("logos.json", "the shops of a whole map that have a logo; to be in the tiles"),
     ("greenness.json", "some hundred bytes, one place for all of a map; to be by place"),
     ("nightsky.json", "the same"),
