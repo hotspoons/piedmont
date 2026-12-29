@@ -207,6 +207,8 @@ class Session {
         trafficHit: (entity, h) => ask('hit', { entity, ...h }),
         onTrafficHit: (fn) => { if (!this.struck.size) ask('hits', true); this.struck.add(fn); return () => { this.struck.delete(fn); if (!this.struck.size) ask('hits', false) } },
         raceIds: () => ask<string[]>('races'), race: (id) => ask('race', { op: 'get', id }), startRace: (id) => ask<boolean>('race', { op: 'start', id }), abandonRace: () => { ask('race', { op: 'abandon' }) }, raceState: () => ask('race', { op: 'state' }),
+        stuntIds: () => ask<{ id: string }[]>('stunts').map((s) => s.id), showStunt: () => false, stuntVisible: (id) => (ask<{ id: string }[]>('stunts').some((s) => s.id === id) ? true : null),
+        stuntAt: (id) => { const s = ask<{ id: string; x: number; y: number }[]>('stunts').find((s) => s.id === id); return s ? { x: s.x, y: s.y, z: 0 } : null },
         trafficCars: (near, radius, max) => ask<TrafficCar[]>('cars', { x: near?.x ?? n[N.x], y: near?.y ?? n[N.y], radius, max }) },
       people: {
         crowd: () => this.people(), peek: () => this.crowd, placed: () => [], place: () => [], allow: (on) => { this.allowed = on }, rise: (s) => { this.rise = s }, weapon: weaponPresetDoc,

@@ -32,7 +32,7 @@ pub enum Medium { Ground, Water, Air }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Board { pub verb: String, pub size: [f64; 3] }
 #[derive(Clone, Debug)]
-pub struct Row { pub id: String, pub name: String, /** the model it is drawn as, if it names one */ pub figure: Option<String>, pub scheme: String, pub body: Body, pub view: View, pub motion: Motion, pub medium: Medium, pub mass: f64, pub board: Option<Board>, /** a person, who can get into things */ pub person: bool, pub size: [f64; 3], pub paint: [f32; 3], pub lamps: Option<Lamps>, /** what it can fire, and from where */ pub guns: Option<Mounts>, pub rockets: Option<Mounts> }
+pub struct Row { pub id: String, pub name: String, /** the model it is drawn as, if it names one */ pub figure: Option<String>, pub scheme: String, pub body: Body, pub view: View, pub motion: Motion, pub medium: Medium, pub mass: f64, pub board: Option<Board>, /** a person, who can get into things */ pub person: bool, /** it bites and grazes */ pub animal: bool, pub size: [f64; 3], pub paint: [f32; 3], pub lamps: Option<Lamps>, /** what it can fire, and from where */ pub guns: Option<Mounts>, pub rockets: Option<Mounts> }
 /// Where a round or a missile leaves a vehicle: ahead of its middle on the ground, up, and to the right, m. `cone`: rad off its
 /// nose that they swing; `hung`: something is to be seen there, and it is no part of the figure.
 #[derive(Clone, Debug, PartialEq)]
@@ -91,7 +91,7 @@ impl Library {
             body: Body { radius, height: (if car { 0.0 } else { radius * 2.0 }).max(or(b, "height", 1.5)), step: or(b, "step", 0.25) },
             view: View { back: or(c, "back", 7.5), up: or(c, "up", 2.6), look: or(c, "look", 1.0), eye: [c["eye"][0].as_f64().unwrap_or(0.0), c["eye"][1].as_f64().unwrap_or(1.2)], first: c["first"] == true },
             motion, medium: match info["medium"].as_str() { Some("water") => Medium::Water, Some("air") => Medium::Air, _ => Medium::Ground }, mass: n(&d, "mass"),
-            board: d["enter"].as_str().map(|v| Board { verb: v.into(), size: [size[0] / 2.0, size[1] / 2.0, size[2]] }), person: d["person"] == true, size, paint,
+            board: d["enter"].as_str().map(|v| Board { verb: v.into(), size: [size[0] / 2.0, size[1] / 2.0, size[2]] }), person: d["person"] == true, animal: d["class"] == "animal", size, paint,
             lamps: { let at = |k: &str| { let a = d["lamps"][k].as_array()?; Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?]) }; at("head").zip(at("tail")).map(|(head, tail)| Lamps { head, tail, power: d["lamps"]["power"].as_f64().unwrap_or(1.0), red: d["lamps"]["noRed"] != true }) },
             guns: mounts(&d["guns"]), rockets: mounts(&d["rockets"]),
         })

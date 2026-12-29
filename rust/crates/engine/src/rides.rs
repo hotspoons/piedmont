@@ -3,7 +3,7 @@
 //! other. What stands about with nobody in it is `World::left`.
 use crate::{
     camera::{add, unit, Camera}, car::{dot, turn, Car, V}, modes::{self, air::axes, around::{Land, PhysicsAround}, boat, clamp, ease, place::{self, apart, beside_room, flat, over_side, place, water_room, From, Stood, REACH, STEP_OFF}, row::{Medium, Motion, Row}, wrap, Around, Intent, State, Water},
-    physics::{Layer, Physics}, site::Site, vehicles::CarDef, fly::Fly, World,
+    mouth::Mouth, physics::{Layer, Physics}, site::Site, vehicles::CarDef, fly::Fly, World,
 };
 use rapier3d::prelude::*;
 use std::f64::consts::FRAC_PI_2;
@@ -40,13 +40,18 @@ pub struct Rider {
     pub time: f64,
     /// somebody's own code has moved them in this picture, and the engine is not to
     pub moved: bool,
+    pub mouth: Mouth,
 }
 /// a vehicle with nobody in it
 pub enum Empty { Car(Box<(Car, CarDef)>), Mode(Box<(Row, State)>) }
-pub struct Left { pub n: u32, pub what: Empty, pub stood: Stood, body: Option<RigidBodyHandle>, collider: ColliderHandle, /** the game's, and not one the player got off */ pub kept: bool }
+pub struct Left { pub n: u32, pub what: Empty, pub stood: Stood, body: Option<RigidBodyHandle>, collider: ColliderHandle, /** the game's, and not one the player got off */ pub kept: bool, /** s it still runs from a bite, and which way */ flee: Option<(f64, f64)> }
 impl Left {
     pub fn id(&self) -> &str { match &self.what { Empty::Car(c) => &c.1.id, Empty::Mode(m) => &m.0.id } }
     pub fn name(&self) -> &str { match &self.what { Empty::Car(c) => &c.1.name, Empty::Mode(m) => &m.0.name } }
+    pub fn solid(&self) -> ColliderHandle { self.collider }
+    /// it stands on its own
+    pub fn legs(&self) -> bool { matches!(&self.what, Empty::Mode(m) if matches!(m.0.motion, Motion::Legs(_))) }
+    pub fn runs(&self) -> bool { self.flee.is_some() }
     fn verb(&self) -> &str { match &self.what { Empty::Car(c) => c.1.def["enter"].as_str().unwrap_or("Get in"), Empty::Mode(m) => m.0.board.as_ref().map_or("Get in", |b| &b.verb) } }
 }
 /// got into something, out of something, or changed in any way at all: `ModeEvent`
@@ -62,11 +67,14 @@ const KEEP: usize = 6;
 const OUT_OF_SIGHT: f64 = 250.0;
 /// m/s: a car of the traffic that is no faster can be got into
 const TAKE: f64 = 2.0;
+/// s an animal runs from a bite, and how long before the end of that it slows down
+const FLEES: f64 = 3.5;
+const SLOWS: f64 = 0.8;
 
 impl Rider {
     fn new(row: Row, state: State) -> Self {
         let view = if row.view.first { View::First } else { View::Behind };
-        Rider { row, state, was: state, want: Intent::default(), view, body: None, collider: None, turn: [0.0; 2], cam: [0.0; 2], back: 0.0, snap: true, hung: [[0.0; 3]; 3], time: 0.0, moved: false }
+        Rider { row, state, was: state, want: Intent::default(), view, body: None, collider: None, turn: [0.0; 2], cam: [0.0; 2], back: 0.0, snap: true, hung: [[0.0; 3]; 3], time: 0.0, moved: false, mouth: Mouth::default() }
     }
     /// on its own feet: a person, an animal, and a bird that has landed
     pub fn afoot(&self) -> bool { self.row.on_foot() || (self.state.grounded && matches!(&self.row.motion, Motion::Air(a) if a.legs.is_some())) }
@@ -171,7 +179,7 @@ fn stand(p: &mut Physics, n: u32, row: Row, mut s: State, kept: bool) -> Left {
     if let Motion::Wheels(w) = &row.motion { s.roll = if w.lean > 0.0 { -0.13 } else { 0.0 } }
     let c = ColliderBuilder::cuboid(stood.half[0] as f32, (stood.height / 2.0) as f32, stood.half[1] as f32).friction(0.6).restitution(0.3);
     let (body, collider) = p.carried(Vector::new(s.at[0] as f32, (s.at[1] + stood.height / 2.0) as f32, s.at[2] as f32), Rotation::from_rotation_y((FRAC_PI_2 - s.yaw) as f32), Physics::describe(c, Layer::Vehicle, true));
-    Left { n, what: Empty::Mode(Box::new((row, s))), stood, body: Some(body), collider, kept }
+    Left { n, what: Empty::Mode(Box::new((row, s))), stood, body: Some(body), collider, kept, flee: None }
 }
 pub(crate) fn car_box(p: &Physics, car: &Car, def: &CarDef) -> Stood {
     let (at, q) = car.pose(p);
@@ -299,7 +307,7 @@ impl World {
     }
     fn park(&mut self, n: u32, car: Car, def: CarDef, kept: bool) {
         car.park(&mut self.physics, true);
-        self.left.push(Left { n, stood: car_box(&self.physics, &car, &def), collider: car.collider, what: Empty::Car(Box::new((car, def))), body: None, kept });
+        self.left.push(Left { n, stood: car_box(&self.physics, &car, &def), collider: car.collider, what: Empty::Car(Box::new((car, def))), body: None, kept, flee: None });
     }
     /// one that `leave` made goes again, if nobody has taken it
     pub fn unleave(&mut self, n: u32) { if let Some(i) = self.left.iter().position(|l| l.n == n) { let l = self.left.remove(i); self.scrap(l) } }
@@ -458,6 +466,7 @@ impl World {
         self.scheme();
         let want = self.input.intent();
         if let Some(r) = &mut self.rider { r.want = want }
+        if !self.paused { self.beast(dt) }
         let near = self.reach();
         self.input.door = near.is_some();
         self.board.prompt = near.map(|n| n.1).or_else(|| self.lift().map(|l| if l.2 { "Lift: up to the roof" } else { "Lift: down to the lobby" }.into()));
@@ -479,7 +488,7 @@ impl World {
         }
         // the switch is done, and whoever keeps the key down gets a new one besides
         if self.car.is_some() || self.rider.as_ref().is_some_and(|r| r.row.board.is_some()) {
-            let codes: Vec<String> = self.input.keys.get("drive").into_iter().flatten().cloned().chain(["b14".into(), "b15".into()]).collect();
+            let codes: Vec<String> = self.input.of("drive", false).into_iter().chain(self.input.of("drive", true)).chain(["b14".into(), "b15".into()]).collect();
             self.input.hold("fresh", &codes, self.input.patience)
         }
     }
@@ -584,6 +593,7 @@ impl World {
         let (s, a) = self.rider.as_ref().map_or(("car", false), |r| (r.row.scheme.as_str(), r.afoot()));
         if self.input.scheme != s { self.input.scheme = s.into() }
         self.input.afoot = a;
+        self.input.beast = self.fly.is_none() && self.rider.as_ref().is_some_and(|r| r.row.animal);
     }
     /// what they are in, for a person to read
     pub fn name(&self) -> &str { if self.fly.is_some() { return "Free camera: V goes back" } self.rider.as_ref().map(|r| r.row.name.as_str()).or(self.car_def.as_ref().map(|d| d.name.as_str())).unwrap_or("") }
@@ -598,10 +608,27 @@ impl World {
         if !r.moved { modes::step(&r.row, &mut r.state, &r.want, dt, &around, r.view == View::First) }
         r.carry(physics);
     }
+    /// Something that stands about on its legs runs straight away from a place. False: this one does not.
+    pub(crate) fn startle(&mut self, n: u32, from: V) -> bool {
+        let Some(l) = self.left.iter_mut().find(|l| l.n == n && l.legs()) else { return false };
+        l.flee = Some((FLEES, (l.stood.at[0] - from[0]).atan2(from[2] - l.stood.at[2])));
+        true
+    }
     /// boats lie on the water, and what was got off long ago and far away goes
     pub(crate) fn idle(&mut self, dt: f64) {
         let at = self.here();
         let World { left, physics, site, .. } = self;
+        for l in left.iter_mut() {
+            let (Some((t, yaw)), Empty::Mode(m)) = (l.flee, &mut l.what) else { continue };
+            let (row, s, t) = (&m.0, &mut m.1, t - dt);
+            s.look = [yaw, 0.0];
+            // (it slows down before it stands)
+            modes::step(row, s, &Intent { fwd: if t > SLOWS { 1.0 } else { 0.0 }, boost: true, ..Intent::default() }, dt, &PhysicsAround { physics, land: &Ground(site.as_ref(), s.at[1]), skip: [Some(l.collider), None] }, false);
+            l.flee = (t > 0.0 || !s.grounded && t > -5.0).then_some((t, yaw));
+            if l.flee.is_none() { (s.vel, s.speed, s.slide, s.effort) = ([0.0; 3], 0.0, 0.0, 0.0) }
+            (l.stood.at, l.stood.yaw) = (s.at, s.yaw);
+            if let Some(b) = l.body.and_then(|b| physics.bodies.get_mut(b)) { b.set_next_kinematic_position(Pose::from_parts(Vector::new(s.at[0] as f32, (s.at[1] + l.stood.height / 2.0) as f32, s.at[2] as f32), Rotation::from_rotation_y((FRAC_PI_2 - s.yaw) as f32))) }
+        }
         let ground = Ground(site.as_ref(), at[1]);
         for l in left.iter_mut() { if let Empty::Mode(m) = &mut l.what { if let (Motion::Boat(b), true) = (&m.0.motion, flat(l.stood.at, at) < 250.0) {
             boat::lie_afloat(b, &mut m.1, dt, &PhysicsAround { physics, land: &ground, skip: [Some(l.collider), None] });

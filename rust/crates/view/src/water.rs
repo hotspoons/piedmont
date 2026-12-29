@@ -2,7 +2,7 @@
 //! they fall, and ponds as flat sheets, both cut at the tile's edge so that they come and go with the ground they lie on.
 use piedmont_core::Long;
 use piedmont_engine::{files::breath, site::Tile, streams::mid_depth, water::{Pond, Stream, Wet, STANDS}};
-use piedmont_render::Wave;
+use piedmont_render::{Corner, Wave};
 
 type P = [f64; 2];
 /// as the web game draws water unless a map says otherwise: its `swamp` look, how deep a stream's middle and a pond are taken to be, m
@@ -26,6 +26,34 @@ pub async fn lie(t: &Tile, wet: &Wet) -> (Vec<Wave>, Vec<u32>) {
     for (i, s) in wet.streams.iter().enumerate() { if near(t, s) { stream(t, s, &here, &mut out).await; breath().await } else if i % 64 == 63 { breath().await } }
     for p in here { pond(t, p, &mut out).await; breath().await }
     out
+}
+/// How far round a pond its ground is told how high it lies over the water, m, and how far down from there it is told less; and how high and how deep that goes
+const ROUND: f64 = 7.0;
+const LESS: f64 = 6.0;
+const HIGH: f64 = 1.0;
+/// what that is at most in the fourth number of the way a corner faces (`over_pond` of shaders/spot.wgsl): 0 is dry land
+const TOLD: f64 = 0.15;
+/// Tells the posts of a tile round each pond how high they lie over it, so that whoever paints the ground and whoever plants it finds the waterline to the hand's breadth.
+/// `ground`: its posts first; what a stream's bed was told stays.
+pub async fn shores(t: &Tile, wet: &Wet, ground: &mut [Corner]) {
+    let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(a, b)| t.spot(a, b));
+    let (lo, hi) = ([0, 1].map(|k| corners.iter().map(|c| c[k]).fold(f64::MAX, f64::min) - ROUND - LESS), [0, 1].map(|k| corners.iter().map(|c| c[k]).fold(f64::MIN, f64::max) + ROUND + LESS));
+    for p in &wet.ponds {
+        let n = p.ring.len();
+        breath().await;
+        // its banks that come near, and none of them: then all of the tile may still lie in it
+        let near: Vec<[P; 2]> = (0..n).map(|i| [p.ring[i], p.ring[(i + 1) % n]].map(|q| [q[0], -q[1]])).filter(|e| (0..2).all(|k| e[0][k].min(e[1][k]) < hi[k] && e[0][k].max(e[1][k]) > lo[k])).collect();
+        if near.is_empty() { let m = t.spot(0.5, 0.5); if !p.has(m[0], -m[1]) { continue } }
+        for (i, c) in ground.iter_mut().enumerate() {
+            if i % 1024 == 1023 { breath().await }
+            let (x, y, z) = (f64::from(c.at[0]), f64::from(c.at[1]), f64::from(c.at[2]));
+            let over = y - p.at(x, -z);
+            if over >= HIGH || c.n[3] < 0 { continue }
+            let far = near.iter().map(|[a, b]| { let d = [b[0] - a[0], b[1] - a[1]]; let k = (((x - a[0]) * d[0] + (z - a[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(1e-9)).clamp(0.0, 1.0); (x - a[0] - d[0] * k).long(z - a[1] - d[1] * k) }).fold(f64::MAX, f64::min);
+            let here = if far < ROUND || p.has(x, -z) { 1.0 } else { 1.0 - (far - ROUND) / LESS };
+            if here > 0.0 { c.n[3] = c.n[3].max((((HIGH - over) / 2.0 / HIGH).min(1.0) * here * TOLD * 32767.0) as i16) }
+        }
+    }
 }
 /// may a ring have something of itself on this tile?
 fn meets(t: &Tile, ring: impl Iterator<Item = P>) -> bool {

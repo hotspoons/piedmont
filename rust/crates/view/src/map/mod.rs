@@ -19,7 +19,7 @@ pub use squares::Made;
 use card::{Act, Button};
 use ink::{Kind, Mark, Me, Pen};
 use lens::{follow, turn, Lens, FAR};
-use piedmont_engine::{files::Files, input::Pad, modes::row::Motion, race::Phase, route::Guide, World};
+use piedmont_engine::{files::Files, input::{Input, Pad}, modes::row::Motion, race::Phase, route::Guide, World};
 use piedmont_render::{Gpu, Look, Mesh, Scene};
 use squares::Squares;
 use std::{collections::HashSet, f64::consts::FRAC_PI_2};
@@ -143,15 +143,21 @@ impl Atlas {
         let edge = |i: usize| pressed(&p, i) && !pressed(&was, i);
         // the D-pad's down opens it, unless a game or the player has that for something else; never a trigger
         let free = w.board.menu.is_none() && !w.input.taken("b13");
+        let own = |a: &str| w.input.of(a, true).iter().any(|c| Input::far(&p, c) > 0.5 && Input::far(&was, c) <= 0.5);
+        let (maps, nearer, further, usual) = (own("map"), own("mapIn"), own("mapOut"), own("mapReset"));
         if !self.open {
-            if edge(13) && free && !w.paused && w.site.is_some() { self.hands = Hands::Pad; self.show(w, true); self.rests = true }
+            let here = !w.paused && w.site.is_some();
+            if here && nearer { self.closer(STEP) }
+            if here && further { self.closer(1.0 / STEP) }
+            if here && usual { self.zoom = 1.0 }
+            if (edge(13) && free || maps) && here { self.hands = Hands::Pad; self.show(w, true); self.rests = true }
             // (the button that closed it is not also a jump)
             else if self.rests && p.connected && p.buttons.iter().any(|b| *b > 0.5) { return Pad { connected: true, ..Pad::default() } }
             else { self.rests = false; return p }
         } else {
             self.rests = true;
             if (0..17).any(edge) || p.axes.iter().any(|a| p.connected && a.abs() > 0.3) { self.hands = Hands::Pad }
-            if edge(1) || edge(9) || edge(13) { self.leave(w) }
+            if edge(1) || edge(9) || edge(13) || maps { self.leave(w) }
             else {
                 for i in [0, 2] { if edge(i) { self.pressing(By::Pad(i), self.middle()) } else if !pressed(&p, i) { self.let_up(&By::Pad(i)) } }
                 if edge(3) || edge(11) { self.back(w) }
@@ -335,6 +341,8 @@ impl Atlas {
         v.extend(self.goal.map(|at| Mark { at, kind: Kind::Own, label: String::new(), held: true }));
         v
     }
+    /// can any of it be drawn, or will it never be?
+    pub fn begun(&self) -> bool { self.squares.index.is_some() || self.squares.why.is_some() }
     /// is anything of it still being made
     pub fn busy(&self) -> bool { self.squares.busy() }
     /// for whoever asks how things stand: the races there are and where each begins, metres east and north, or how far the making of them is
@@ -368,7 +376,7 @@ impl Atlas {
         // straight on from where the road ends, or all of it where there is no road
         let line = self.aim(w).and_then(|to| match &self.guide.follow { Some(f) => f.route.line.last().filter(|_| f.route.short > 40.0).map(|e| [[e[0], e[1]], to]), None => (self.goal.is_some() || self.guide.none).then_some([me.at, to]) });
         ink::write(&mut p, &l, Some(me), &marks, &self.squares.written(&sheets), line, self.open);
-        if self.open { self.buttons = card::panels(&mut p, self, w, &marks) } else { card::small(&mut p, &l, self.guide.follow.as_ref().and_then(|f| f.next()).map(|(t, far)| (t.left, far))) }
+        if self.open { self.buttons = card::panels(&mut p, self, w, &marks) } else { card::small(&mut p, &l, self.guide.follow.as_ref().and_then(|f| f.next()).map(|(t, far)| (t.left, far)), w.wishes.metric) }
         let far = l.away();
         let haze = if l.pitch > 0.3 { [far * (1.0 + (FAR - 1.0) * 0.35), far * FAR * 0.86] } else { [far * 40.0, far * 50.0] };
         let at = if self.open { [0, 0, size[0], size[1]] } else { corner(size).map(|v| v as u32) };

@@ -195,6 +195,7 @@ impl Door for Hands<'_> {
                 json!({ "gunImpulse": a.push, "gunDamage": a.dent, "missileImpulse": a.blast.push, "missileRadius": a.blast.reach, "missileLift": a.blast.lift, "missileDamage": a.blast.harm })
             }
             "races" => json!(w.races().map_or(vec![], |s| s.courses.iter().map(|c| c.id.clone()).collect())),
+            "stunts" => json!(w.stunts().map_or(vec![], |s| s.list.iter().map(|f| json!({ "id": f.id, "x": f.at[0], "y": f.at[1] })).collect())),
             "race" => {
                 let id = text(&v["id"]);
                 match v["op"].as_str().unwrap_or("") {
