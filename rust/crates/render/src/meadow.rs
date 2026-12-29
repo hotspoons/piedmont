@@ -70,6 +70,8 @@ impl Meadow {
             idx: [blades(1, 3150), blades(2, 4352), blades(3, 12_800), idx((0..1360).flat_map(|l| [0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4].map(|i| l * 6 + i)).collect())], rows: Room::default(), draws: vec![],
         }
     }
+    /// the near picture from above, for the rain, which stops at a roof: what it covers, and it
+    pub fn over(&self) -> (&wgpu::Buffer, &wgpu::TextureView) { (&self.fields[0].told, &self.fields[0].map) }
     pub fn weight(&self) -> u64 { WEIGHT + self.rows.size() }
     /// Which pictures of the ground are to be taken again: the eye has gone on, or what lies there is another (`stamp`). Gives where each is, and half of how wide.
     pub fn aim(&mut self, g: &Gpu, e: &Eye, high: u32, sight: &[f32; 16], stamp: u64, ground: &dyn Fn(f64, f64) -> Option<f64>) -> Vec<(usize, [f64; 2], f64)> {

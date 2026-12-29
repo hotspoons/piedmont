@@ -52,7 +52,7 @@ impl Shape<'_> {
     }
     /// a flat piece `n`-cornered or any other outline, looking at whoever reads it, and its bare back
     fn plate(&mut self, ring: &[P], z: f64, tint: S) { let f: Vec<S> = ring.iter().map(|p| [p[0], p[1], z]).collect(); self.face(&f, tint) }
-    fn back(&mut self, ring: &[P], z: f64) { let f: Vec<S> = ring.iter().rev().map(|p| [p[0], p[1], z]).collect(); self.face(&f, ZINC) }
+    fn back(&mut self, ring: &[P], z: f64) { let s = std::mem::take(&mut self.sheeting); let f: Vec<S> = ring.iter().rev().map(|p| [p[0], p[1], z]).collect(); self.face(&f, ZINC); self.sheeting = s }
     /// words, in the middle at `m`, `h` high
     fn words(&mut self, s: &str, m: P, h: f64, z: f64, tint: S) {
         let cut: Vec<_> = s.chars().filter_map(|c| SIGNS.with(|s| s.cut(c))).collect();
@@ -87,7 +87,7 @@ pub const LENSES: [f64; 3] = [0.33, 0.0, -0.33];
 
 fn one(s: &mut Shapes, f: impl FnOnce(&mut Shape)) -> u32 { let mut o = Shape::new(s); f(&mut o); o.done() }
 /// a sign on its post: what is on the plate, and the plate's outline
-fn sign(s: &mut Shapes, high: f64, f: impl FnOnce(&mut Shape)) -> u32 { one(s, |o| { o.finish = [120, 120, 0]; o.block([-0.025, -0.4, -0.025], [0.025, high, 0.025], ZINC); o.finish = [130, 0, 0]; f(o) }) }
+fn sign(s: &mut Shapes, high: f64, f: impl FnOnce(&mut Shape)) -> u32 { one(s, |o| { o.finish = [120, 120, 0]; o.block([-0.025, -0.4, -0.025], [0.025, high, 0.025], ZINC); (o.finish, o.sheeting) = ([130, 0, 0], true); f(o) }) }
 
 pub fn kit(s: &mut Shapes, rocks: [u32; 4]) -> Kit {
     let mut k = Kit { rocks, ..Kit::default() };
@@ -141,7 +141,7 @@ pub fn kit(s: &mut Shapes, rocks: [u32; 4]) -> Kit {
         o.tube([0.0, -0.1, 0.0], [0.0, 0.06, 0.0], [0.17, 0.17], 10, c); o.tube([0.0, 0.06, 0.0], [0.0, 0.58, 0.0], [0.11, 0.11], 10, c); o.tube([0.0, 0.56, 0.0], [0.0, 0.6, 0.0], [0.15, 0.15], 10, c); o.tube([0.0, 0.6, 0.0], [0.0, 0.74, 0.0], [0.12, 0.04], 10, c); o.tube([0.0, 0.74, 0.0], [0.0, 0.8, 0.0], [0.03, 0.03], 5, c);
         o.tube([0.0, 0.4, 0.0], [0.0, 0.4, 0.2], [0.075, 0.075], 8, c); for x in [-0.19, 0.19] { o.tube([0.0, 0.44, 0.0], [x, 0.44, 0.0], [0.055, 0.055], 8, c) }
     });
-    let pole = |o: &mut Shape| { o.finish = [120, 100, 0]; o.block([-0.03, -0.4, -0.03], [0.03, 2.75, 0.03], ZINC); o.finish = [130, 0, 0]; let r = |g: f64| rect([0.0, 2.45], 0.42 - g, 0.6 - g); o.back(&r(0.0), -0.036); o.plate(&r(0.0), 0.034, WHITE); o.plate(&r(0.03), 0.036, BLUE); o.words("BUS", [0.0, 2.52], 0.15, 0.04, WHITE); o.back(&r(0.0), 0.033) };
+    let pole = |o: &mut Shape| { o.finish = [120, 100, 0]; o.block([-0.03, -0.4, -0.03], [0.03, 2.75, 0.03], ZINC); (o.finish, o.sheeting) = ([130, 0, 0], true); let r = |g: f64| rect([0.0, 2.45], 0.42 - g, 0.6 - g); o.back(&r(0.0), -0.036); o.plate(&r(0.0), 0.034, WHITE); o.plate(&r(0.03), 0.036, BLUE); o.words("BUS", [0.0, 2.52], 0.15, 0.04, WHITE); o.back(&r(0.0), 0.033) };
     k.bus_stop = one(s, |o| pole(o));
     k.shelter = one(s, |o| {
         o.finish = [100, 60, 0];
@@ -181,11 +181,11 @@ pub fn kit(s: &mut Shapes, rocks: [u32; 4]) -> Kit {
     k.clock = one(s, |o| { o.finish = [110, 0, 0]; o.tube([0.0, -0.3, 0.0], [0.0, 3.3, 0.0], [0.12, 0.07], 10, GREEN); o.tube([0.0, 3.75, -0.13], [0.0, 3.75, 0.13], [0.45, 0.45], 20, GREEN); o.finish = [90, 0, 40]; o.plate(&round([0.0, 3.75], 0.38, 20, 0.0), 0.135, WHITE); o.plate(&rect([0.0, 3.87], 0.03, 0.26), 0.14, BLACK); o.plate(&rect([0.09, 3.75], 0.2, 0.03), 0.14, BLACK) });
     k.stone = one(s, |o| { o.finish = [190, 0, 0]; o.block([-0.7, -0.3, -0.45], [0.7, 0.25, 0.45], CONCRETE); o.block([-0.5, 0.25, -0.2], [0.5, 1.35, 0.2], [0.27, 0.26, 0.25]); o.finish = [90, 180, 0]; o.plate(&rect([0.0, 0.85], 0.7, 0.5), 0.205, [0.12, 0.08, 0.04]) });
     k.pole = one(s, |o| { o.finish = [120, 120, 0]; o.block([-0.0275, -0.4, -0.0275], [0.0275, POLE_HIGH + 0.02, 0.0275], ZINC); o.block([-0.011, POLE_HIGH, -0.011], [0.011, POLE_HIGH + 0.59, 0.011], ZINC) });
-    k.blade = one(s, |o| { (o.finish, o.slot) = ([130, 0, 0], 1); o.block([-0.5; 3], [0.5; 3], WHITE) });
+    k.blade = one(s, |o| { (o.finish, o.slot, o.sheeting) = ([130, 0, 0], 1, true); o.block([-0.5; 3], [0.5; 3], WHITE) });
     // (a space is as wide as it is, and nothing to draw)
     k.letters = (32u8..127).map(char::from).chain('\u{c0}'..='\u{ff}').chain(['\u{2019}', '\u{2013}', '\u{bd}']).filter_map(|c| {
         let (pieces, wide) = SIGNS.with(|s| s.cut(c))?;
-        Some((c, (if pieces.is_empty() { 0 } else { one(s, |o| { o.finish = [130, 0, 0]; for q in &pieces { o.plate(q, 0.0, [0.52, 0.52, 0.5]) } }) }, wide)))
+        Some((c, (if pieces.is_empty() { 0 } else { one(s, |o| { (o.finish, o.sheeting) = ([130, 0, 0], true); for q in &pieces { o.plate(q, 0.0, [0.52, 0.52, 0.5]) } }) }, wide)))
     }).collect();
     k.tie = one(s, |o| { (o.slot, o.finish) = (1, [235, 0, 0]); o.block([-0.12, -0.1, -1.3], [0.12, 0.07, 1.3], WHITE) });
     // two metres of what runs along the ground, a metre high: x from 0 to 1, drawn out to where the next begins

@@ -12,6 +12,16 @@ struct Fall {
   gone: vec4f, tint: vec4f,
 }
 @group(1) @binding(0) var<uniform> fall: Fall;
+/// The picture of the ground from above that the grass is planted on (field.wgsl): its west and north edge, dots a metre, dots
+/// a side; the height it counts from. In it is the highest there is, so what comes to be under that is under a roof
+struct Over { box: vec4f, how: vec4f }
+@group(1) @binding(1) var<uniform> over: Over;
+@group(1) @binding(2) var over_map: texture_2d<f32>;
+fn roofed(p: vec3f) -> bool {
+  let c = (p.xz - over.box.xy) * over.box.z;
+  if (over.box.z <= 0.0 || any(c < vec2f(0)) || any(c >= vec2f(over.box.w))) { return false; }
+  return p.y < textureLoad(over_map, vec2i(c), 0).r + over.how.x - 0.1;
+}
 struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) uv: vec2f, @location(2) @interpolate(flat) fade: f32 }
 // How clear rain is. A drop is two millimetres across and gone past in a moment: what one sees of it is a faint thread, and
 // of many threads the greyness. So a streak has no hard middle and thin ends, it is drawn no thinner than a dot of the
@@ -25,6 +35,7 @@ fn round_() -> f32 { return 1.0 - smoothstep(1.5, 4.0, fall.way.w / max(fall.gon
   let wander = vec3f(sin(time * 1.6 + own.w * 31.4), 0, cos(time * 1.3 + own.w * 17.7)) * fall.box_.z * 0.6;
   let q = (own.xyz * size + fall.gone.xyz + wander - origin) / size;
   let world = origin + (q - floor(q)) * size;
+  if (roofed(world)) { return V(vec4f(0, 0, 2, 1), world, vec2f(0), 0.0); }
   // a streak hangs along its own way, so rain leans with the wind
   let way = normalize(fall.way.xyz + 1e-4); let far = distance(world, eye);
   let side = normalize(cross(way, (eye - world) / max(far, 1e-3)) + vec3f(1e-5, 0, 0));

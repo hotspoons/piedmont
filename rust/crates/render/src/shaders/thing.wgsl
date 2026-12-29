@@ -50,7 +50,8 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) 
   if (dot(n, see) < -0.2) { n = -n; }
   var cut = normalize(cross(ax, ay) + vec3f(0, 1e-12, 0)); if (dot(cut, n) < 0.0) { cut = -cut; }
   kept = select(v.car.y, anyhow(v.at.xz), v.car.y > 0.999);
-  let s = rained_on(soiled(Surface(v.tint, n, v.finish.x, v.finish.y, mix(0.45, 1.0, smoothstep(-0.6, 0.5, n.y))), v.at, cut, round(v.finish.w * 255.0), max(length(ax), length(ay))), v.at);
+  let mark = round(v.finish.w * 255.0); let sheeting = mark == 3.0;
+  let s = rained_on(soiled(Surface(v.tint, n, v.finish.x, v.finish.y, mix(0.45, 1.0, smoothstep(-0.6, 0.5, n.y))), v.at, cut, select(mark, 1.0, sheeting), max(length(ax), length(ay))), v.at);
   let sun = sunlit(v.at, n);
   var c = lit(s, v.at, sun);
   // paint and glass mirror the sky and the clouds, not only their mean
@@ -59,6 +60,7 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) 
     let r = reflect(-see, n); let nv = max(dot(n, see), 1e-3); let f0 = mix(vec3f(0.04), s.colour, s.metal);
     c += (mirrored(r) - from_sky(r)) * gloss(f0, s.rough, nv) * s.open * shine;
   }
+  if (sheeting) { c += s.colour * shines_back(v.at, n, 1.0) * SENT_BACK; }
   c += v.tint * v.finish.z * (0.35 + 5.0 * frame.lamp.w);
   return vec4f(hazed(max(c, vec3f(0)), v.at), 1);
 }

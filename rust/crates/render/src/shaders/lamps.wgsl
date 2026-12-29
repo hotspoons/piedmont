@@ -5,7 +5,8 @@ struct Lamp { /// w: how far it reaches, m; less than nothing: it hangs in a roo
   dir: vec4f, /// what a white wall a metre off sends back
   colour: vec4f }
 struct Lamps { /// the corner of the grid, one over how wide a square is, and how many lamps there are
-  mid: vec4f, cells: array<vec4u, 8192>, all: array<Lamp> }
+  mid: vec4f, /// how many of the first are the headlamps and tail lamps of whoever looks, and how lit those are
+  own: vec4f, cells: array<vec4u, 8192>, all: array<Lamp> }
 /// may what is being drawn be in a room? The lamps in there have no walls round them
 var<private> indoor: bool = false;
 @group(0) @binding(14) var<storage, read> lamps: Lamps;
@@ -37,6 +38,26 @@ fn lamps_round(at: vec3f) -> vec3f {
     out += l.colour.rgb * w * w / max(d2, 5.0) * 0.55;
   }
   return out;
+}
+const SENT_BACK = 0.6;
+/// What paint with glass beads in it and the sheeting of a sign send back to whoever drives (visuals/retro.ts): the light of
+/// their own headlamps, out to where the beam is long too weak to show anything else, and wider than the beam. `facing`: 1 for
+/// a plate that stands and has to be faced, 0 for paint, whose beads are made for light that comes in flat.
+fn shines_back(at: vec3f, n: vec3f, facing: f32) -> vec3f {
+  if (lamps.mid.w < 0.5 || lamps.own.y <= 0.0) { return vec3f(0); }
+  var sum = vec3f(0); var away = 1e4;
+  for (var i = 0u; i < u32(lamps.own.x); i++) {
+    let l = lamps.all[i]; let d = at - l.at.xyz; let far = length(d);
+    // (a tail lamp is there to be seen)
+    if (far > 175.0 || l.colour.g < 0.5 * l.colour.r) { continue; }
+    let way = d / max(far, 1e-3);
+    let beam = smoothstep(0.7997, 0.9747, dot(way, l.dir.xyz)) * (1.0 - smoothstep(61.0, 175.0, far));
+    if (beam <= 0.0) { continue; }
+    sum += l.colour.rgb / max(l.colour.r, 1e-6) * beam * mix(1.0, max(-dot(n, way), 0.0), facing);
+    away = min(away, far);
+  }
+  // Far off a sign or a line is a dot or two wide: many times brighter than white there it would flicker as one drives
+  return sum * min(1.0, 1.4 / max(sum.r, 1e-4)) * min(4.0, mix(8.0, 1.1, smoothstep(12.0, 70.0, away))) * lamps.own.y;
 }
 /// what falls on something that is seen as a whole and throws it about: grass, leaves, water
 fn lamps_on(at: vec3f, n: vec3f) -> vec3f { return lamps_over(at, n, 1.0); }
