@@ -30,6 +30,7 @@ pub mod physics;
 pub mod power;
 pub mod stand;
 pub mod plan;
+pub mod reach;
 pub mod race;
 pub mod papers;
 pub mod registry;
@@ -44,6 +45,7 @@ pub mod sun;
 pub mod tunnel;
 pub mod vehicles;
 pub mod water;
+pub mod waves;
 pub mod weather;
 pub mod wreck;
 
@@ -339,7 +341,7 @@ fn beside(site: &Site, at: [f64; 2]) -> Option<([f64; 2], f64)> { site.road_at(a
 fn systems(r: &mut Registry) -> Result<(), String> {
     r.add("races", 60, Rate::Frame, race::tick)?;
     r.add("looks", 880, Rate::Frame, |w, dt| if !w.paused { w.looks_on(dt) })?;
-    r.add("weather.tick", 900, Rate::Frame, |w, dt| { let at = w.camera.eye; w.weather.tick(w.date, if w.paused { 0.0 } else { dt }, [at[0], at[2]], w.time); })?;
+    r.add("weather.tick", 900, Rate::Frame, |w, dt| { let (at, dt) = (w.camera.eye, if w.paused { 0.0 } else { dt }); w.weather.tick(w.date, dt, [at[0], at[2]], w.time); if let Some(s) = &mut w.site { s.waves.tick(weather::wind_at(&w.weather.air, 10.0), dt); s.now = w.time; s.reach_out([at[0], at[2]], w.patient) } })?;
     r.add("input.read", 100, Rate::Poll, |w, dt| {
         w.keys(dt);
         w.controls = if w.fly.is_some() { Controls { handbrake: true, ..Default::default() } } else if w.car.is_some() { w.hands.unwrap_or_else(|| w.input.drive()) } else { Controls::default() };

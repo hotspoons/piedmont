@@ -36,19 +36,21 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
     table(&g);
     if let Some(p) = program { println!("the game: {}", p.borrow_mut().state(&mut g.world)) }
     let Some(out) = &o.shot else { return Ok(()) };
-    if let Some([x, y, up, round, pitch, fov]) = o.look {
+    let stand = |g: &mut Game, ([x, y, up, round, pitch, fov], over): ([f64; 6], bool)| {
         let ((s, c), (sp, cp)) = (round.to_radians().sin_cos(), pitch.to_radians().sin_cos());
         let w = &mut g.world;
-        if let Some(s) = &mut w.site { s.settle(x, -y) }
-        let up = up + if o.over { w.site.as_ref().and_then(|s| s.ground(x, -y)).unwrap_or(0.0) } else { 0.0 };
+        if let Some(s) = &mut w.site { s.settle(x, -y); s.reach_out([x, -y], true) }
+        let up = up + if over { w.site.as_ref().and_then(|s| s.ground(x, -y)).unwrap_or(0.0) } else { 0.0 };
         (w.camera.eye, w.camera.at, w.camera.up, w.camera.fov) = ([x, up, -y], [x + s * cp, up + sp, -y - c * cp], [0.0, 1.0, 0.0], fov);
-    }
+    };
+    if let Some(l) = o.looks.first() { stand(&mut g, *l) }
     let (gpu, traced) = open(instance(backends(o.backend.as_deref())?), None, o.rays.borrow().on)?;
     println!("{}", gpu.say());
     let from = Instant::now();
     let mut s = scene(&gpu, COLOR, &traced, &o.rays);
     let made = from.elapsed().as_secs_f64();
-    dress(o).sync(&gpu, &mut s, g.world.site.as_mut(), true);
+    let mut dress = dress(o);
+    dress.sync(&gpu, &mut s, g.world.site.as_mut(), true);
     println!("made for the card in {:.2} s: {made:.2} s what everything is made of, and then all that can be seen from here", from.elapsed().as_secs_f64());
     let size = o.size.map(|v| v.min(gpu.most()));
     let canvas = gpu.canvas(size);
@@ -73,5 +75,18 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
     println!("MB on the card: {:?}", s.holds().map(|(k, b)| (k, b / 1_000_000)));
     shot(&gpu, &canvas, out)?;
     println!("{}", out.display());
+    for (n, l) in o.looks.iter().enumerate().skip(1) {
+        stand(&mut g, *l);
+        dress.sync(&gpu, &mut s, g.world.site.as_mut(), true);
+        let mut card = Times::default();
+        for _ in 0..4 {
+            piedmont_view::draw(&gpu, &mut s, &mut sun, &g.world, None, None, &view, size);
+            finish(&gpu)?;
+            for ms in s.took().into_iter().flatten() { card.add(ms / 1000.0) }
+        }
+        let out = out.with_file_name(format!("{}-{}.png", out.file_stem().unwrap_or_default().to_string_lossy(), n + 1));
+        shot(&gpu, &canvas, &out)?;
+        println!("{}: {} triangles in {} draws, {:.2} ms on the card", out.display(), s.triangles, s.draws, card.say()[0]);
+    }
     Ok(())
 }

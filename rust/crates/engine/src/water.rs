@@ -13,6 +13,8 @@ pub struct Pond { id: String, pub ring: Vec<[f64; 2]>, pub z: f64, pub area: f64
 pub fn fall(x: f64, y: f64) -> f64 { -(x * x + y * y) / (2.0 * 6_371_000.0) }
 impl Pond {
     pub fn has(&self, x: f64, y: f64) -> bool { let r = &self.ring; (0..r.len()).filter(|&i| { let ([bx, by], [ax, ay]) = (r[i], r[(i + r.len() - 1) % r.len()]); (ay > y) != (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax }).count() % 2 == 1 }
+    /// how wide it is, nearly: the width of a strip with as much shore, m
+    pub fn wide(&self) -> f64 { let n = self.ring.len(); 2.0 * self.area / (0..n).map(|i| { let (a, b) = (self.ring[i], self.ring[(i + 1) % n]); hypot(a[0] - b[0], a[1] - b[1]) }).sum::<f64>().max(1.0) }
     /// how high it stands there
     pub fn at(&self, x: f64, y: f64) -> f64 { self.z + STANDS * 0.5 + self.mid.map_or(0.0, |m| fall(x, y) - m) }
 }
@@ -88,6 +90,8 @@ impl Waters {
         for x in c(lo[0])..=c(hi[0]) { for y in c(lo[1])..=c(hi[1]) { self.grid.entry((x, y)).or_default().push(n) } }
         self.items.push(i);
     }
+    /// how high the pond there stands, and how wide it is
+    pub fn wide(&self, x: f64, y: f64) -> Option<(f64, f64)> { self.grid.get(&((x / CELL).floor() as i32, (y / CELL).floor() as i32))?.iter().find_map(|i| match &self.items[*i as usize] { Item::Area(p) if p.has(x, y) => Some((p.at(x, y), p.wide())), _ => None }) }
     /// the way the water runs there, east and north, where it is a stream's
     pub fn runs(&self, x: f64, y: f64) -> Option<[f64; 2]> {
         self.grid.get(&((x / CELL).floor() as i32, (y / CELL).floor() as i32))?.iter().find_map(|i| match &self.items[*i as usize] {
