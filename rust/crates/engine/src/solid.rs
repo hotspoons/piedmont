@@ -1,15 +1,17 @@
 //! What is solid near the player: the ground, the houses, the decks, and trunks, posts and walls. It is added a little in
 //! every picture, the nearest first and well ahead of whoever comes, and nothing walks through the whole map: posts and
 //! houses are kept by squares, and only the squares round the player are looked at. One call does `STEP` work at most.
-use crate::{bridge, physics::{self, Physics}, plan, site::Key, stand::Post, World};
+use crate::{bridge, bridgework, physics::{self, Physics}, plan, site::Key, stand::Post, wreck::{marks, Wreck}, World};
 use piedmont_core::Long;
 use rapier3d::prelude::*;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 type Cell = (i32, i32);
 /// m: how wide a square of posts is
 const WIDE: f64 = 16.0;
 fn cell(v: f64) -> i32 { (v / WIDE).floor() as i32 }
+/// what a thing that stands is known by, on any tile and however fine: where it does, to 10 cm
+pub fn foot(at: [f64; 2]) -> [i32; 2] { at.map(|v| (v * 10.0).round() as i32) }
 /// What stands on a tile, by squares. It is made with the tile's picture, off the clock.
 #[derive(Default)]
 pub struct Posts(HashMap<Cell, Vec<Post>>);
@@ -26,6 +28,8 @@ pub const STEP: usize = 24;
 const CORNERS: usize = 3;
 const FACES: usize = 8;
 const ROWS: usize = 1;
+/// so many cuts of a deck at a time
+const SOME: usize = 8;
 /// m: posts are there this far off, and are let go a little further
 const NEAR: f64 = 60.0;
 const GONE: f64 = 85.0;
@@ -34,6 +38,10 @@ const GONE: f64 = 85.0;
 pub struct Solid {
     walls: BTreeMap<[u64; 2], ([f64; 2], RigidBodyHandle)>,
     posts: BTreeMap<(Key, Cell), ([f64; 2], Vec<RigidBodyHandle>, usize)>,
+    /// the parapets and railings of a stretch of a deck
+    rails: BTreeMap<[u64; 2], Vec<RigidBodyHandle>>,
+    /// what each of the posts and railings is that can be hit now, and all that were broken: they do not come back
+    pub who: HashMap<ColliderHandle, (Post, RigidBodyHandle)>, pub gone: HashSet<[i32; 2]>, pub wreck: Wreck,
     /// houses and decks no body can be made of
     bad: BTreeSet<[u64; 2]>,
     /// where all was there, for which ground, and on how many tiles it was known what stands
@@ -46,7 +54,19 @@ impl Solid {
     pub fn posts(&self) -> usize { self.posts.values().map(|p| p.1.len()).sum() }
 }
 
+impl World {
+    /// something solid that is on no map, for as long as the game goes on
+    pub fn plant(&mut self, p: &Post) { stand(&mut self.physics, &mut self.solid.who, p); }
+}
 /// Once all is there, it is looked at again when the player has gone some metres or the ground has changed.
+fn stand(p: &mut Physics, who: &mut HashMap<ColliderHandle, (Post, RigidBodyHandle)>, post: &Post) -> RigidBodyHandle {
+    let b = p.fixed([0.0; 3], Physics::describe(post.collider().friction(if post.run == [0.0; 2] { 0.6 } else { 0.3 }).user_data(marks(post)), physics::Layer::Structure, true));
+    if let Some(c) = p.bodies[b].colliders().first() { who.insert(*c, (*post, b)); }
+    b
+}
+fn away_with(p: &mut Physics, who: &mut HashMap<ColliderHandle, (Post, RigidBodyHandle)>, all: Vec<RigidBodyHandle>) {
+    for h in all { if let Some(c) = p.bodies.get(h).and_then(|b| b.colliders().first().copied()) { who.remove(&c); p.remove(h) } }
+}
 pub fn solid(w: &mut World, budget: usize) {
     let at = w.here();
     let World { site: Some(site), terrain, physics, solid: s, .. } = w else { return };
@@ -58,7 +78,7 @@ pub fn solid(w: &mut World, budget: usize) {
     let away = |m: &[f64; 2]| (m[0] - at[0]).long(m[1] - at[2]);
 
     // the posts first: they are what one runs into
-    s.posts.retain(|_, (m, all, _)| { let keep = away(m) < GONE; if !keep { for h in all.drain(..) { physics.remove(h) } } keep });
+    s.posts.retain(|_, (m, all, _)| { let keep = away(m) < GONE; if !keep { away_with(physics, &mut s.who, std::mem::take(all)) } keep });
     let mut todo = vec![];
     for t in site.within_reach(at[0], at[2], NEAR + WIDE) {
         let Some(posts) = t.posts.get() else { continue };
@@ -73,12 +93,12 @@ pub fn solid(w: &mut World, budget: usize) {
     for (_, k, mid, all) in &todo {
         let (_, h, n) = s.posts.entry(*k).or_insert_with(|| (*mid, vec![], 0));
         // (a square with a great many goes on where it stopped)
-        while *n < all.len() && did < budget { h.push(physics.fixed([0.0; 3], Physics::describe(all[*n].collider().friction(0.6).user_data(physics::THIN), physics::Layer::Structure, true))); *n += 1; did += 1 }
+        while *n < all.len() && did < budget { if !s.gone.contains(&foot(all[*n].at)) { h.push(stand(physics, &mut s.who, &all[*n])) } *n += 1; did += 1 }
         if did >= budget { break }
     }
 
     let mut all = did < budget;
-    s.walls.retain(|_, (m, h)| { let keep = away(m) < 220.0; if !keep { physics.remove(*h) } keep });
+    s.walls.retain(|i, (m, h)| { let keep = away(m) < 220.0; if !keep { physics.remove(*h); if let Some(r) = s.rails.remove(i) { away_with(physics, &mut s.who, r) } } keep });
     // (a building is known by where it is: the list is another one when the player has gone on)
     let mut near: Vec<(f64, &plan::Building)> = if all { site.homes(at[0], at[2], 150.0).filter(|b| { let i = b.mid.map(f64::to_bits); away(&b.mid) <= 150.0 && !s.walls.contains_key(&i) && !s.bad.contains(&i) }).map(|b| (away(&b.mid), b)).collect() } else { vec![] };
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -96,19 +116,27 @@ pub fn solid(w: &mut World, budget: usize) {
         did += 1 + b.ring.len() / CORNERS;
         if let Ok(c) = ColliderBuilder::trimesh_with_flags(points, faces, TriMeshFlags::FIX_INTERNAL_EDGES) { s.walls.insert(i, (b.mid, physics.fixed([0.0; 3], Physics::describe(c.friction(0.8), physics::Layer::Structure, true)))); } else { s.bad.insert(i); }
     }
-    // and the decks round about, sixty metres or so at a time
-    'decks: for d in &site.decks.all { for from in (0..d.rows.len() - 1).step_by(12) {
+    // and the decks round about, forty metres or so at a time
+    'decks: for d in &site.decks.all { for from in (0..d.rows.len() - 1).step_by(SOME) {
         if did >= budget { all = false; break 'decks }
-        let to = (from + 12).min(d.rows.len() - 1);
+        let to = (from + SOME).min(d.rows.len() - 1);
         let (a, b) = (&d.rows[from], &d.rows[to]);
         let mid = [(a.p[0] + b.p[0]) / 2.0, (a.p[1] + b.p[1]) / 2.0];
         if away(&mid) > 170.0 { continue }
         let i = [mid[0].to_bits(), mid[1].to_bits() ^ a.y.to_bits()];
         if s.walls.contains_key(&i) || s.bad.contains(&i) { continue }
         let faces: Vec<_> = bridge::shape(site, d, &|k| k >= from && k < to, &|p| site.ground(p[0], p[1])).into_iter().filter(|f| f.solid).collect();
+        // (one that comes with its railings is more than is done at once: nothing else is done before it)
+        if did > 0 && did + 1 + faces.len() / FACES + 2 * (to - from) > budget { all = false; break 'decks }
+        let (mut sides, faces): (Vec<_>, Vec<_>) = faces.into_iter().partition(|f| f.rail.is_some());
+        sides.sort_by_key(|f| f.rail);
+        sides.dedup_by_key(|f| f.rail);
         let points: Vec<_> = faces.iter().flat_map(|f| f.at).map(|p| Vector::new(p[0] as f32, p[1] as f32, p[2] as f32).into()).collect();
         let idx = (0..faces.len() as u32).flat_map(|f| [[f * 4, f * 4 + 1, f * 4 + 2], [f * 4, f * 4 + 2, f * 4 + 3]]).collect();
-        did += 1 + faces.len() / FACES;
+        did += 1 + faces.len() / FACES + sides.len();
+        let mut rails = vec![];
+        for (k, side) in sides.iter().filter_map(|f| f.rail) { let p = bridgework::rail(d, k as usize, side); if !s.gone.contains(&foot(p.at)) { rails.push(stand(physics, &mut s.who, &p)) } }
+        s.rails.insert(i, rails);
         // (a face that is no face, where a deck is let down to nothing, would be refused with all the others)
         if let Ok(c) = ColliderBuilder::trimesh_with_flags(points, idx, TriMeshFlags::FIX_INTERNAL_EDGES | TriMeshFlags::DELETE_DEGENERATE_TRIANGLES) { s.walls.insert(i, (mid, physics.fixed([0.0; 3], Physics::describe(c.friction(0.9), physics::Layer::Structure, true)))); } else { s.bad.insert(i); }
     } }

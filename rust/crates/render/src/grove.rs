@@ -70,10 +70,10 @@ impl Grove {
         let of = |t: &wgpu::Texture| (0..t.mip_level_count()).map(|l| u64::from((t.width() >> l).max(1) * (t.height() >> l).max(1) * 4)).sum::<u64>() * u64::from(t.depth_or_array_layers());
         let weight = sheets.iter().map(of).sum();
         let own = Self::group(d, &layout, &table, &sampler, &sheets, &sheets[4..]);
-        let (corner, row) = (attrs![0 => Float32x3, 1 => Snorm8x4, 2 => Unorm16x2, 3 => Snorm16x4, 4 => Unorm8x4], attrs![5 => Float32x4, 6 => Uint8x4, 7 => Unorm16x2]);
-        let alone = attrs![0 => Float32x4, 1 => Uint8x4, 2 => Unorm16x2];
-        let mesh = [Some(Buffer { array_stride: 32, step_mode: Vertex, attributes: &corner }), Some(Buffer { array_stride: 24, step_mode: Instance, attributes: &row })];
-        let card = [Some(Buffer { array_stride: 24, step_mode: Instance, attributes: &alone })];
+        let (corner, row) = (attrs![0 => Float32x3, 1 => Snorm8x4, 2 => Unorm16x2, 3 => Snorm16x4, 4 => Unorm8x4], attrs![5 => Float32x4, 6 => Uint8x4, 7 => Unorm16x2, 8 => Snorm16x2]);
+        let alone = attrs![0 => Float32x4, 1 => Uint8x4, 2 => Unorm16x2, 3 => Snorm16x2];
+        let mesh = [Some(Buffer { array_stride: 32, step_mode: Vertex, attributes: &corner }), Some(Buffer { array_stride: 28, step_mode: Instance, attributes: &row })];
+        let card = [Some(Buffer { array_stride: 28, step_mode: Instance, attributes: &alone })];
         let own_ = Some(&layout);
         let half = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("half"), entries: &[entry(0, f, crate::kit::picture()), entry(1, f, crate::kit::picture())] });
         let two = |flags: &[&str], groups: &[Option<&wgpu::BindGroupLayout>], buffers: &[Option<Buffer>], deep: bool| {
@@ -180,11 +180,13 @@ impl Grove {
         for t in all.flatten() {
             let to = [0, 1, 2].map(|i| t.at[i] - at[i]);
             let d = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt();
-            if d > reach { continue }
+            if d > reach || t.tall <= 0.0 { continue }
             let kind = t.set[0] as usize;
             let Some(Some(k)) = self.kinds.get(kind) else { continue };
             let wide = k.size[1] * t.tall / k.size[0] * f32::from(t.turn[1]) / 65535.0 * 4.0;
             let ball = ([t.at[0], t.at[1] + t.tall / 2.0, t.at[2]], t.tall / 2.0 + wide);
+            // (one that has fallen lies anywhere round its foot)
+            let ball = if t.lean == [0; 2] { ball } else { (t.at, t.tall + wide) };
             for (c, to) in cast.iter_mut().enumerate() { if shade.holds(c, ball) { to.push((kind as u32, *t)) } }
             if !in_view(sight, ball) { continue }
             let dots = px / d.max(0.1) * (0.88 + 0.24 * f32::from(t.set[2]) / 255.0);

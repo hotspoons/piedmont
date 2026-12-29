@@ -79,11 +79,14 @@ impl Stood {
     pub fn weight(&self) -> usize { self.stands.len() * 56 + self.barriers.iter().map(|b| 60 + b.line.len() * 16).sum::<usize>() + self.names.iter().map(|b| 90 + b.corners.len() * 16 + b.blades.len() * 56).sum::<usize>() }
 }
 /// Something that stops whoever runs into it: how thick and how high it is, from the ground at `y`; `run`: half the way
-/// it goes along, if it is no post but a piece of a wall
+/// it goes along, if it is no post but a piece of a wall; `hold`: J of a vehicle that it takes to break it (`wreck.rs`), and
+/// what then comes off weighs `mass` kg; `tree`: how high it is, if it is one
 #[derive(Clone, Copy, Debug)]
-pub struct Post { pub at: P, pub y: f64, pub r: f64, pub high: f64, pub run: P }
+pub struct Post { pub at: P, pub y: f64, pub r: f64, pub high: f64, pub run: P, pub hold: f64, pub mass: f64, pub tree: f64 }
 impl Post {
-    pub fn new(at: P, y: f64, r: f64, high: f64) -> Post { Post { at, y, r, high, run: [0.0; 2] } }
+    pub fn new(at: P, y: f64, r: f64, high: f64) -> Post { Post { at, y, r, high, run: [0.0; 2], hold: f64::INFINITY, mass: 100.0, tree: 0.0 } }
+    /// one that breaks: how many kJ of a vehicle that takes, and how many kg come off
+    pub fn breaks(self, kj: f64, mass: f64) -> Post { Post { hold: kj * 1000.0, mass, ..self } }
     /// from a little under the ground
     pub(crate) fn collider(&self) -> rapier3d::prelude::ColliderBuilder {
         use rapier3d::prelude::*;

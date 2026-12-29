@@ -4,7 +4,7 @@
 /// the very one the world is made with, for whoever builds on this crate
 pub use rapier3d;
 pub mod bridge;
-mod bridgework;
+pub mod bridgework;
 pub mod fight;
 pub mod camera;
 pub mod car;
@@ -35,6 +35,7 @@ pub mod tunnel;
 pub mod vehicles;
 pub mod water;
 pub mod weather;
+pub mod wreck;
 
 use camera::{Camera, Seen};
 use car::{turn, Car, Controls, Quat, V};
@@ -340,6 +341,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
         car.tick(physics, dt, Some(&grip));
     })?;
     r.lens("vehicle.step", Lens { sub: VEHICLE_STEP, lay: lay_car, take: take_car })?;
+    r.add("wreck.ram", 140, Rate::Step, |w, dt| { w.ram(dt); w.fall(dt) })?;
     r.add("rider.step", 150, Rate::Step, |w, dt| { w.walk(dt); w.idle(dt) })?;
     r.add("traffic.step", 200, Rate::Step, |w, dt| {
         let at = w.here();

@@ -126,7 +126,7 @@ pub(crate) fn shape(plan: &Plan, d: &Deck, mine: &dyn Fn(usize) -> bool, ground:
         let (a, b) = ([0, 1, 2].map(|i| at[2][i] - at[0][i]), [0, 1, 2].map(|i| at[3][i] - at[1][i]));
         let n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
         let right = (0..3).map(|i| n[i] * (eye[i] - (at[0][i] + at[2][i]) / 2.0)).sum::<f64>() > 0.0;
-        out.push(Face { at: if right { at } else { [at[3], at[2], at[1], at[0]] }, tint, paved, seen, solid: true });
+        out.push(Face { at: if right { at } else { [at[3], at[2], at[1], at[0]] }, tint, paved, seen, solid: true, rail: None });
     };
     let (pl, pr) = (d.off - d.half, d.off + d.half);
     for k in 0..d.rows.len() - 1 {
