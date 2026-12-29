@@ -1049,7 +1049,7 @@ def _parking(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dict]:
 
 
 def _barriers(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dict]:
-    """`barrier=guard_rail|fence|wall|hedge` ways, and `barrier=gate` nodes on them.
+    """`barrier=guard_rail|jersey_barrier|cable_barrier|fence|wall|hedge` ways, and `barrier=gate` nodes on them.
 
     Guard rail is the one that matters for a rural road and it is NOT on the suburban acceptance
     site: Crofton has 178 fences, 24 walls, 3 hedges and zero guard rail, while frederick-i70 has
@@ -1067,7 +1067,7 @@ def _barriers(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dict]:
     from shapely.geometry import LineString, box
     from shapely.ops import transform as shp_transform
 
-    KIND = {"guard_rail": 0.72, "fence": 1.5, "wall": 1.8, "hedge": 1.4, "city_wall": 3.0, "retaining_wall": 1.6}
+    KIND = {"guard_rail": 0.72, "jersey_barrier": 0.81, "cable_barrier": 0.75, "fence": 1.5, "wall": 1.8, "hedge": 1.4, "city_wall": 3.0, "retaining_wall": 1.6}
     site_box = box(*bbox)
     dem_p = pads.earth(site_dir)
     src = rasterio.open(dem_p) if dem_p.exists() else None

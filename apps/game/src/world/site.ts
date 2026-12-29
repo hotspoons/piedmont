@@ -323,7 +323,7 @@ export interface Manifest {
   sidewalk_zones?: [number, number][][] | null
   /** `amenity=parking` areas, in site metres; the viewer decides which are real (parking.ts) */
   parking?: { kind: string; surface?: string | null; access?: string | null; name?: string | null; area_m2: number; z: number; ring: [number, number][]; holes: [number, number][][]; /** seen in the air photo, not mapped (bake/lots.py) */ inferred?: boolean }[] | null
-  /** `barrier=guard_rail|fence|wall|hedge` ways, with a vertex every 2 m and a grade (furniture.ts) */
+  /** `barrier=guard_rail|jersey_barrier|cable_barrier|fence|wall|hedge` ways, with a vertex every 2 m and a grade (furniture.ts) */
   barriers?: { kind: string; height_m: number; material?: string | null; coords: [number, number, number][] }[] | null
   /** the street's objects from OSM nodes — trees, lamps, benches, bins, hydrants, bollards, subway
    *  entrances, statues… (bake/export.py `_street`, a closed `kind` vocabulary; PLAN-CITY-SWARM

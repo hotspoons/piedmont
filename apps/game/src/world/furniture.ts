@@ -707,6 +707,33 @@ const PROFILE: Record<string, { profile: Profile; colour: number; postEvery: num
     postW: 0,
     postColour: 0x9e9a90,
   },
+  // concrete, for height 1: a foot, a slope that lifts a wheel, and a steep face. Real ones are 0.81 m
+  jersey_barrier: {
+    profile: [
+      { out: -0.37, y: 0 },
+      { out: -0.37, y: 0.09 },
+      { out: -0.2, y: 0.4 },
+      { out: -0.1, y: 1 },
+      { out: 0.1, y: 1 },
+      { out: 0.2, y: 0.4 },
+      { out: 0.37, y: 0.09 },
+      { out: 0.37, y: 0 },
+    ],
+    colour: 0xaaa79e,
+    postEvery: 0,
+    postW: 0,
+    postColour: 0xaaa79e,
+  },
+  cable_barrier: {
+    profile: [
+      { out: 0, y: 0.69 },
+      { out: 0, y: 0.72 },
+    ],
+    colour: 0x8f9294,
+    postEvery: 3,
+    postW: 0.08,
+    postColour: 0x7d8082,
+  },
   // a retaining wall has no posts; without its own entry it fell through to the fence profile and
   // grew 94 of them on Crofton
   retaining_wall: {
@@ -742,7 +769,7 @@ export interface BarrierResult {
 }
 
 /** how far either way a kind of barrier levels out the ground it stands on, metres */
-const LEVELS_OUT: Record<string, number> = { wall: 22, retaining_wall: 14, fence: 5, guard_rail: 5 }
+const LEVELS_OUT: Record<string, number> = { wall: 22, retaining_wall: 14, fence: 5, guard_rail: 5, jersey_barrier: 8, cable_barrier: 5 }
 /**
  * THE LINE A BARRIER IS BUILT TO. The way has a point every two metres and each stood at the measured ground
  * under it, so the top of a noise wall went up and down with every hummock. Whoever builds one sets it out to a
@@ -819,7 +846,7 @@ export function buildBarriers(
     // height: OSM's where it had one, scaled by the knob. A guard rail keeps its beam profile and
     // only its posts grow; a wall or a hedge scales bodily.
     const hScale = (run.height_m || 1) * T.BARRIER_HEIGHT_SCALE
-    const bodily = run.kind === 'wall' || run.kind === 'hedge' || run.kind === 'retaining_wall'
+    const bodily = run.kind === 'wall' || run.kind === 'hedge' || run.kind === 'retaining_wall' || run.kind === 'jersey_barrier'
     const prof = spec.profile.map((q) => ({ out: bodily ? q.out * hScale : q.out, y: bodily ? q.y * hScale : q.y * T.BARRIER_HEIGHT_SCALE }))
 
     const foot = pts.map((p) => p.y), reach = LEVELS_OUT[run.kind]
@@ -874,7 +901,7 @@ export function buildBarriers(
     const spec = PROFILE[kind] ?? PROFILE.fence
     if (!b.chunks.isEmpty) {
       const railMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: kind === 'hedge' ? 0.95 : 0.6, metalness: kind === 'guard_rail' ? 0.4 : 0, side: THREE.DoubleSide })
-      b.chunks.addTo(group, `barrier:${kind}`, kind === 'hedge' ? railMat : upkeep(railMat, /wall/.test(kind) ? 'stone' : 'thing'))
+      b.chunks.addTo(group, `barrier:${kind}`, kind === 'hedge' ? railMat : upkeep(railMat, /wall|jersey/.test(kind) ? 'stone' : 'thing'))
     }
     if (b.posts.length) {
       // the posts are chunked as well: 13 870 fence posts in one InstancedMesh is one draw call

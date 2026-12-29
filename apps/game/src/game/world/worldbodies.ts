@@ -117,6 +117,8 @@ const CLASSES: { prefix: string; material: Material; solidity: number; breakMul:
    */
   { prefix: 'power', material: 'timber', solidity: 0.02, breakMul: 0 },
   { prefix: 'barrier:guard_rail', material: 'steel', solidity: 0.25, breakMul: 0 },
+  { prefix: 'barrier:cable_barrier', material: 'steel', solidity: 0.05, breakMul: 0 },
+  { prefix: 'barrier:jersey_barrier', material: 'concrete', solidity: 0.6, breakMul: 0 },
   { prefix: 'barrier:wall', material: 'concrete', solidity: 0.9, breakMul: 0 },
   { prefix: 'barrier', material: 'timber', solidity: 0.6, breakMul: 0 },
   { prefix: 'placement', material: 'timber', solidity: 0.4, breakMul: 0 },
