@@ -45,7 +45,7 @@ async function main() {
   const text = (name: string) => get(name).then((r) => r.text()), maybe = (name: string) => text(name).catch(() => undefined)
   // what people have put beside the map (engine/src/papers.rs); most maps have nothing
   const beside = (f: string) => fetch(new URL(`../${f}`, new URL(base, location.href))).then((r) => (r.ok ? r.text() : '')).then((t): [string, string][] => (t.trimStart().startsWith('{') ? [[f, t]] : [])).catch(() => [])
-  const [manifest, bridges, outer, wasm, ...papers] = await Promise.all([text('manifest.json'), maybe('bridges.json'), maybe('outer/index.json'), init().then((w) => { prepare(); return w }), ...['courses.json', 'stunts.json'].map(beside)])
+  const [manifest, bridges, outer, wasm, ...papers] = await Promise.all([text('manifest.json'), maybe('bridges.json'), maybe('outer/index.json'), init().then((w) => { prepare(); return w }), ...['courses.json', 'stunts.json', 'points.json', 'zones.json'].map(beside)])
   note('files')
   const dots = () => {
     const by = num('scale') ?? devicePixelRatio
@@ -63,15 +63,26 @@ async function main() {
   /* ---- bytes ---- */
   let out = 0
   const queue: [number, string][] = []
-  const bytes = async (name: string) => new Uint8Array(await (await get(name)).arrayBuffer())
+  /** the files on their way: a place that was left need not come, and what has not come in a minute will not */
+  const open = new Map<number, AbortController>()
+  const bytes = async (name: string, signal: AbortSignal) => new Uint8Array(await (await get(name, { signal })).arrayBuffer())
   const next = () => {
     while (out < 12 && queue.length) {
       const [id, name] = queue.shift()!
       out++
-      bytes(name).then((b) => page.arrived(id, b, ''), (e: Error) => page.arrived(id, undefined, e.message)).finally(() => { out--; next() })
+      const stop = new AbortController(), late = setTimeout(() => stop.abort(new Error(`${name}: no answer`)), 60_000)
+      open.set(id, stop)
+      bytes(name, stop.signal).then((b) => page.arrived(id, b, ''), (e: Error) => page.arrived(id, undefined, e.message)).finally(() => { clearTimeout(late); open.delete(id); out--; next() })
     }
   }
-  const serve = () => { for (const l of page.wanted().split('\n')) { const i = l.indexOf(' '); if (i > 0) queue.push([+l.slice(0, i), l.slice(i + 1)]) } next() }
+  const serve = () => {
+    for (const id of page.unwanted()) {
+      const i = queue.findIndex((q) => q[0] === id)
+      if (i < 0) open.get(id)?.abort(new Error('left')); else { queue.splice(i, 1); page.arrived(id, undefined, 'left') }
+    }
+    for (const l of page.wanted().split('\n')) { const i = l.indexOf(' '); if (i > 0) queue.push([+l.slice(0, i), l.slice(i + 1)]) }
+    next()
+  }
 
   /* ---- a TypeScript game ---- */
   // What script/native.ts is given by any host (crates/script): numbers both sides write, a question and an ask. The
@@ -89,14 +100,14 @@ async function main() {
     }
     return () => { page.play((what: number, dt: number) => (what === 0 ? live.before(dt) : what === 1 ? live.frame(dt) : what === 2 ? live.state() : what === 3 ? live.stop() : what === 5 ? begin() : live.abi), now); page.playing(program) }
   }
-  const first = /^[\w-]+$/.exec(asked.get('program') ?? '')?.[0], play = first ? await load(first) : undefined
+  const first = /^[\w-]+$/.exec(asked.get('program') ?? '')?.[0], play = !first ? undefined : page.has_level(first) ? () => page.level(first) : await load(first)
   /** what the menu chose: the address has it too, so that another map or a reload goes on with it */
   let turn = 0
   const change = async (id: string) => {
     const mine = ++turn, u = new URL(location.href)
     if (id) u.searchParams.set('program', id); else u.searchParams.delete('program')
     history.replaceState(null, '', u)
-    if (!id) return
+    if (!id || page.level(id)) return
     try { const begin = await load(id); if (mine === turn && !stopped) begin() } catch (e) { console.error(e); if (mine === turn) page.tell(`${id} cannot be played: ${e instanceof Error ? e.message : e}`) }
   }
 
@@ -144,6 +155,8 @@ async function main() {
       on = page.frame(dt / 1000)
       serve()
       heard?.tick()
+      const shake = page.shake()
+      if (shake) pads.shake(navigator.getGamepads?.() ?? [], shake)
       const chosen = page.chosen(), to = page.goes()
       const plays = page.plays()
       if (plays !== undefined) void change(plays)

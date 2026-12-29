@@ -1,6 +1,6 @@
 //! Which squares of the map a picture needs, and how they come: a few at a time, the nearest first, made away from the
 //! game (`game/map/mapcore.ts`). Until those of a new size are all there, the last ones stay up under them.
-use super::{cells::{build, read, Box4, Cell, Name, Place}, index::{self, Index, Level}, lens::Lens, sea, shapes};
+use super::{cells::{build, read, Box4, Cell, Name, Place}, find::{self, Named}, index::{self, Index, Level}, lens::Lens, sea, shapes};
 use piedmont_engine::{files::{doing, Files, Work}, route::{look, rule::Rule, Ask, Graph, Route}};
 use piedmont_render::{Gpu, Scene, Sheet};
 use std::{collections::{HashMap, HashSet}, sync::Arc};
@@ -13,12 +13,15 @@ const KEEP_SEA: usize = 48;
 /// how many may be on their way at once, and how many that have come go to the card in one picture
 const ASKED: usize = 8;
 const TAKEN: usize = 2;
+/// how many squares are read for their names, of the finest size and of each other, the nearest first; and how many at once. (A square of a large map is most of a megabyte.)
+const NAMED: [usize; 2] = [40, 12];
+const NAMING: usize = 3;
 /// what a key begins with, where it is not the number of a size
 const WHOLE: u64 = 254;
 const SEA: u64 = 255;
 fn key(kind: u64, x: i32, y: i32) -> u64 { const M: u32 = 0x0fff_ffff; kind << 56 | u64::from(x as u32 & M) << 28 | u64::from(y as u32 & M) }
 
-pub enum Made { Index(Box<Result<Index, String>>), Shapes(Vec<u8>), Cell(u64, Option<Box<Cell>>), Graph(Option<Arc<Graph>>), Way(Ask, Option<Route>), Races(Option<serde_json::Value>) }
+pub enum Made { Index(Box<Result<Index, String>>), Shapes(Vec<u8>), Cell(u64, Option<Box<Cell>>), Graph(Option<Arc<Graph>>), Way(Ask, Option<Route>), Races(Option<serde_json::Value>), Names(Vec<Named>) }
 struct Held { cell: Cell, used: u64 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage { New, Asked, Ready }
@@ -34,6 +37,8 @@ pub struct Squares {
     pub way: Option<(Ask, Option<Route>)>,
     /// races made by rule, for whoever takes them; and where the last were asked for
     pub races: Option<serde_json::Value>, raced: Option<[f64; 2]>, racing: bool,
+    /// what has a name, as it comes, once somebody has wanted to find something; the files that are still to be read for that, the last first, and how many are on their way
+    pub names: Vec<Vec<Named>>, unread: Option<Vec<String>>, naming: usize,
 }
 fn meets(a: Box4, b: Box4) -> bool { a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1] }
 fn of(side: f64, x: i32, y: i32) -> Box4 { let (x, y) = (f64::from(x) * side, f64::from(y) * side); [x, y, x + side, y + side] }
@@ -54,7 +59,7 @@ fn choose(levels: &[Level], b: Box4, sees: &dyn Fn(Box4) -> bool, most: usize) -
 }
 
 impl Squares {
-    pub fn new(files: Box<dyn Files<Made>>) -> Self { Squares { files, stage: Stage::New, manifest: None, index: None, why: None, held: HashMap::new(), asked: HashSet::new(), shown: vec![], wet: vec![], turn: 0, graph: None, reading: false, seek: None, seeking: false, way: None, races: None, raced: None, racing: false } }
+    pub fn new(files: Box<dyn Files<Made>>) -> Self { Squares { files, stage: Stage::New, manifest: None, index: None, why: None, held: HashMap::new(), asked: HashSet::new(), shown: vec![], wet: vec![], turn: 0, graph: None, reading: false, seek: None, seeking: false, way: None, races: None, raced: None, racing: false, names: vec![], unread: None, naming: 0 } }
     /// is anything still to come for the last picture
     pub fn waiting(&self) -> bool { self.stage == Stage::Asked && self.why.is_none() || !self.asked.is_empty() || self.seeking }
     /// is anything being made, for a picture or not
@@ -74,6 +79,28 @@ impl Squares {
             let g = match (g, b) { (Some(g), _) => g, (None, Ok(b)) => match Graph::read(&b).await { Ok(g) => Arc::new(g), Err(_) => return Made::Races(None) }, _ => return Made::Races(None) };
             Made::Races(Some(g.races(Rule { about, ..Rule::default() }).await))
         }))
+    }
+    /// Reads what has a name, from here outwards; asked again it does nothing.
+    pub fn name(&mut self, about: [f64; 2]) {
+        let (Some(ix), None) = (&self.index, &self.unread) else { return };
+        let mut v = vec!["manifest.json".to_string()];
+        for (i, l) in ix.levels.iter().enumerate() {
+            let far = |k: &(i32, i32)| ((f64::from(k.0) + 0.5) * l.side - about[0]).hypot((f64::from(k.1) + 0.5) * l.side - about[1]);
+            let mut all: Vec<_> = l.there.iter().collect();
+            all.sort_by(|a, b| far(a).total_cmp(&far(b)).then(a.cmp(b)));
+            v.extend(all.into_iter().take(NAMED[i.min(1)]).map(|(x, y)| format!("{}/{x}_{y}.json", l.dir)))
+        }
+        v.reverse();
+        self.unread = Some(v)
+    }
+    /// are there names still to come?
+    pub fn reads(&self) -> bool { self.naming > 0 || self.unread.as_ref().is_some_and(|u| !u.is_empty()) }
+    fn spell(&mut self) {
+        while self.naming < NAMING {
+            let Some(file) = self.unread.as_mut().and_then(Vec::pop) else { return };
+            self.naming += 1;
+            self.files.want(Work::new(Some(file), |b| async move { doing("names"); Made::Names(match b { Ok(b) => find::read(&b).await.unwrap_or_default(), Err(_) => vec![] }) }))
+        }
     }
     fn sought(&mut self) {
         let Some(a) = self.seek else { return };
@@ -96,6 +123,7 @@ impl Squares {
         for i in 0..TAKEN {
             let Some(m) = self.files.arrived(wait && i == 0 && self.waiting()) else { break };
             match m {
+                Made::Names(v) => { self.naming -= 1; self.names.push(v) }
                 Made::Races(r) => (self.races, self.racing) = (r, false),
                 Made::Graph(g) => self.graph = Some(g),
                 Made::Way(a, r) => { self.seeking = self.seek.is_some(); self.way = Some((a, r)) }
@@ -114,6 +142,7 @@ impl Squares {
     pub fn sync(&mut self, g: &Gpu, s: &mut Scene, l: &Lens, scale: f64, wait: bool) -> Vec<(u64, [f32; 2])> {
         self.take(g, s, wait);
         self.sought();
+        self.spell();
         // (the chart alone would say yes to that of the map before this one)
         let Some(ix) = self.index.clone().filter(|_| self.stage == Stage::Ready) else { return vec![] };
         self.turn += 1;
