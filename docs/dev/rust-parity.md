@@ -2,6 +2,8 @@
 
 What `apps/game/src` has, and what of it `rust/crates` has. Written on 2026-12-28 by going through the web game's source folders: the head of every file, and the code of those that were in doubt. Change a row in the same commit that changes the fact.
 
+The order of the work, who has what, and what must land in both versions: [rust-plan.md](rust-plan.md). Ideas for afterwards: [wishlist.md](wishlist.md).
+
 **State.** There: a player would not miss it. Partly: what is left is named. Missing: nothing of it.
 **Size**, of what is left, in lines of Rust: S under 150, M to 500, L to 1500, XL more.
 **Touches**: the files that work would change, under `rust/crates`, without `src/`. Two people should not have the same file at once. The crowded ones are `view/dress.rs`, `view/lib.rs`, `view/props.rs`, `engine/lib.rs`, `engine/rides.rs`, `engine/input.rs`, `render/scene.rs`.

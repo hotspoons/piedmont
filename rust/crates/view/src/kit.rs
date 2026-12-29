@@ -56,8 +56,11 @@ impl Shape<'_> {
     /// words, in the middle at `m`, `h` high
     fn words(&mut self, s: &str, m: P, h: f64, z: f64, tint: S) {
         let cut: Vec<_> = s.chars().filter_map(|c| SIGNS.with(|s| s.cut(c))).collect();
-        let mut x = m[0] - cut.iter().map(|c| c.1).sum::<f64>() * h / 2.0;
-        for (pieces, wide) in cut { for q in pieces { self.plate(&q.map(|p| [x + p[0] * h, m[1] + (p[1] - 0.5) * h]), z, tint) } x += wide * h }
+        // (the letters of signs are narrow: no wider than three fifths of their height, taken together)
+        let long = cut.iter().map(|c| c.1).sum::<f64>();
+        let w = h * (0.62 * cut.len() as f64 / long.max(1e-6)).min(1.0);
+        let mut x = m[0] - long * w / 2.0;
+        for (pieces, wide) in cut { for q in pieces { self.plate(&q.map(|p| [x + p[0] * w, m[1] + (p[1] - 0.5) * h]), z, tint) } x += wide * w }
     }
 }
 thread_local! { static SIGNS: Signs = Signs::default() }
