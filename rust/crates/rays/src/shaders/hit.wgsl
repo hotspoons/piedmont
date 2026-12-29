@@ -133,9 +133,10 @@ fn meet(r: RayIntersection, o: vec3f, d: vec3f, wide: f32) -> Met {
       let part = u32(car_part(mark));
       if (part > 0u) {
         let p = one3(t, 0u, 0u) * t.w.x + one3(t, 1u, 0u) * t.w.y + one3(t, 2u, 0u) * t.w.z;
-        var o = car_look(Car(p, normalize(all8s(t, 3u).xyz), normalize(turn * -d), part, c0 * c0, unpack4x8unorm(t.row.b.x).w, unpack4x8unorm(t.row.b.y).x, max(wide, 1e-4)));
+        let n0 = normalize(all8s(t, 3u).xyz);
+        var o = car_look(Car(p, n0, normalize(turn * -d), part, c0 * c0, unpack4x8unorm(t.row.b.x).w, unpack4x8unorm(t.row.b.y).x, max(wide, 1e-4)));
         // (one surface has one gloss here: a coat's is what is seen of it)
-        o.n = s.n; o.rough = mix(o.rough, 0.05, coat); s = rained_on(o, at); glow = shines;
+        o.n = as_turned(s.n, -d, n0, normalize(turn * -d), o.n); o.rough = mix(o.rough, 0.05, coat); s = rained_on(o, at); glow = shines;
       }
     }
     case LEAF_, WOOD_: {

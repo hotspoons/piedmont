@@ -19,6 +19,9 @@ impl<'a> Shape<'a> {
         self.s.corners.len() as u32 - 1
     }
     pub fn three(&mut self, i: [u32; 3]) { self.s.idx.extend(i) }
+    /// how many corners there are by now, and those from one on
+    pub fn len(&self) -> usize { self.s.corners.len() }
+    pub fn corners(&mut self, from: usize) -> &mut [Point] { &mut self.s.corners[from..] }
 }
 fn unit(a: S) -> S { let l = a.iter().map(|v| v * v).sum::<f64>().sqrt().max(1e-9); a.map(|v| v / l) }
 fn cross(a: S, b: S) -> S { [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]] }
