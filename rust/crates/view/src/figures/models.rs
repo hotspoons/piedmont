@@ -1,6 +1,7 @@
 //! The web game's own people, animals, bicycles, boats and aircraft: their shapes and how they move, as `tools/figures.mjs` wrote them down out of
 //! `game/modes/figures.ts`; and the cars, which are made here (loft.rs). A figure is parts that hang on parts, and for each that moves, how it is turned at
 //! sixteen places of a round: at a walk, at a run, in the air and in water. Between those it is on its way from one to the other.
+use super::lorry::{self, Large};
 use super::loft::{body, wheel, Part, Spec, COUPE, PICKUP, SEDAN, SUV, VAN};
 use crate::props::Shape;
 use piedmont_engine::{car::{Quat, V}, fight::Pose as Blow, modes::State, vehicles::{colour, CarDef, Library}};
@@ -23,8 +24,8 @@ const STANDING: usize = 3;
 pub const LONGEST: f64 = 2.9;
 pub const SPECS: [&Spec; 5] = [&COUPE, &SEDAN, &SUV, &PICKUP, &VAN];
 /// A vehicle that is written down as simple shapes (`model.parts` of its file): all but its wheels, the same with them,
-/// and where those are, how large and how wide, and whether they steer.
-pub struct Built { body: u32, still: u32, wheels: Vec<(V, f64, f64, bool)> }
+/// and where those are, how large and how wide, and whether they steer, with the shapes of each from near by and from farther off.
+pub struct Built { body: u32, still: u32, wheels: Vec<((V, f64, f64, bool), [u32; 2])> }
 /// what a vehicle of the car model looks like: one of `SPECS`, shapes of its own, one of the figures, or a few blocks
 #[derive(Clone, Copy)]
 pub enum Body { Loft(usize), Built(&'static Built), Figure(&'static Figure), Blocks }
@@ -43,7 +44,8 @@ fn risen(all: &mut [Point], lo: f64) {
     let high = all.iter().map(|p| f64::from(p.at[1])).fold(lo + 0.1, f64::max) - lo;
     for p in all { p.finish[3] = (100.0 + 155.0 * ((f64::from(p.at[1]) - lo) / high).clamp(0.0, 1.0)).round() as u8 }
 }
-type Piece = (V, V, Option<[f32; 3]>, bool);
+/// a block of a file: where, how large, its colour if it has its own, and is it glass
+pub(super) type Piece = (V, V, Option<[f32; 3]>, bool);
 /// m: a number plate with its recess
 const PLATE: V = [0.05, 0.2, 0.42];
 /// Which part of a car (`PART` of car_look.wgsl, and ten) a block of something that rolls is: a thin red one at its tail and a thin
@@ -54,11 +56,14 @@ fn made_of(at: V, size: V, own: Option<[f32; 3]>, glass: bool, long: f64, hall: 
     if glass { if hall { HALL } else { CAB } }
     else if end && at[0] < 0.0 && r > 3.0 * g.max(b) { TAIL }
     else if end && at[0] > 0.0 && r.min(g).min(b) > 0.5 { HEAD }
+    else if hall && size[0] < 0.12 && at[0] > long - 0.2 && r > 4.0 * b { SIGN }
     else if r.max(g).max(b) < 0.06 { TRIM } else { LARGE }
 }
 /// a mirror on each side of whoever drives, on its arm: at the foremost pane, if that is a windscreen
-fn mirrors(blocks: &[Piece]) -> Vec<(V, V)> {
-    let Some((at, size, ..)) = blocks.iter().filter(|b| b.3 && b.1[0] < 0.1 && b.0[0] > 0.0).max_by(|a, b| a.0[0].total_cmp(&b.0[0])) else { return vec![] };
+fn mirrors(blocks: &[Piece], hall: bool) -> Vec<(V, V)> {
+    let Some((mut at, size, ..)) = blocks.iter().copied().filter(|b| b.3 && b.1[0] < 0.1 && b.0[0] > 0.0).max_by(|a, b| a.0[0].total_cmp(&b.0[0])) else { return vec![] };
+    // (a cab leans back from there)
+    if !hall { at[0] -= 0.2 }
     let wide = blocks.iter().filter(|b| (b.0[0] - at[0]).abs() < b.1[0] / 2.0 + 0.3 && (b.0[1] - at[1]).abs() < b.1[1] / 2.0 + 0.5).map(|b| b.0[2].abs() + b.1[2] / 2.0).fold(size[2] / 2.0, f64::max);
     [-1.0, 1.0].iter().flat_map(|z| [([at[0] - 0.02, at[1] + 0.05, z * (wide + 0.13)], [0.09, 0.42, 0.19]), ([at[0] - 0.07, at[1] + 0.2, z * (wide + 0.02)], [0.04, 0.04, 0.12])]).collect()
 }
@@ -107,7 +112,7 @@ impl Shape<'_> {
     }
 }
 /// None: there is something in it that is not made here
-fn built(s: &mut Shapes, parts: &[Value], mut turning: impl FnMut(&mut Shapes, V, f64, f64)) -> Option<Built> {
+fn built(s: &mut Shapes, parts: &[Value]) -> Option<Built> {
     let v3 = |v: &Value| Some([v[0].as_f64()?, v[1].as_f64()?, v[2].as_f64()?]);
     let (mut blocks, mut wheels) = (vec![], vec![]);
     for p in parts {
@@ -124,12 +129,14 @@ fn built(s: &mut Shapes, parts: &[Value], mut turning: impl FnMut(&mut Shapes, V
     let long = blocks.iter().map(|b| b.0[0].abs() + b.1[0] / 2.0).fold(0.0, f64::max);
     let hall = blocks.iter().filter(|b| b.3 && b.1[2] < 0.1).count() > 4;
     if rolls {
-        for (at, size) in mirrors(&blocks) { blocks.push((at, size, Some([0.012, 0.012, 0.013]), false)) }
+        for (at, size) in mirrors(&blocks, hall) { blocks.push((at, size, Some([0.012, 0.012, 0.013]), false)) }
         // a number plate at each end, as high as the lamps there
         let ends: Vec<(V, V)> = blocks.iter().filter(|b| b.0[2] > 0.0 && matches!(made_of(b.0, b.1, b.2, b.3, long, hall), HEAD | TAIL)).map(|b| ([b.0[0], b.0[1], 0.0], PLATE)).collect();
         for (at, size) in ends { blocks.push((at, size, Some([0.6; 3]), false)) }
     }
-    let boxes = |o: &mut Shape| for (at, size, own, glass) in &blocks {
+    let large = rolls.then(|| Large::of(&blocks, &wheels, hall, long));
+    let boxes = |o: &mut Shape| for (i, (at, size, own, glass)) in blocks.iter().enumerate() {
+        if large.as_ref().is_some_and(|l| l.takes(i)) { continue }
         let tint = own.map_or([1.0; 3], |c| c.map(f64::from));
         (o.slot, o.finish) = (i8::from(own.is_none()), if *glass { [18, 51, 0] } else if own.is_none() { [90, 40, 0] } else { [150, 20, 0] });
         let (a, b) = ([0, 1, 2].map(|i| at[i] - size[i] / 2.0), [0, 1, 2].map(|i| at[i] + size[i] / 2.0));
@@ -138,20 +145,25 @@ fn built(s: &mut Shapes, parts: &[Value], mut turning: impl FnMut(&mut Shapes, V
         // (where one lies on another the two are one body, and only a seam is seen)
         let meets = |y: f64, up: bool| blocks.iter().any(|(p, s, ..)| (p[1] + if up { -s[1] } else { s[1] } / 2.0 - y).abs() < 0.06 && s[1] < 1.6 && [0, 2].iter().all(|i| (p[*i] - at[*i]).abs() < (s[*i] + size[*i]) / 2.0 - 0.1));
         let from = o.block_round(a, b, tint, [!meets(a[1], false), !meets(b[1], true)]);
-        if matches!(o.mark, HEAD | TAIL | HALL | CAB) || *size == PLATE { o.placed(from, *at, *size, matches!(o.mark, HEAD | TAIL)) }
+        if matches!(o.mark, HEAD | TAIL | HALL | CAB | SIGN) || *size == PLATE { o.placed(from, *at, *size, matches!(o.mark, HEAD | TAIL)) }
     };
     let from = s.corners.len();
     let mut o = Shape::new(s);
     boxes(&mut o);
+    if let Some(l) = &large { l.draw(&mut o, LARGE, true) }
     let body = o.done();
     if !rolls { risen(&mut s.corners[from..], lo) }
     let (first, start) = (s.corners.len() as u32, s.idx.len() as u32);
     let mut o = Shape::new(s);
     boxes(&mut o);
+    if let Some(l) = &large { l.draw(&mut o, LARGE, false) }
+    for (at, r, wide, steers) in &wheels { lorry::wheel(&mut o, *at, at[2].signum(), (*r, *wide, *steers), 10, false) }
     drop(o);
     if !rolls { risen(&mut s.corners[first as usize..], lo) }
-    for (at, r, wide, _) in &wheels { turning(s, *at, *r, *wide) }
-    Some(Built { body, still: s.end(first, start), wheels })
+    let still = s.end(first, start);
+    // (a wheel's metres are its own radius)
+    let wheels = wheels.into_iter().map(|w| (w, [(28, true), (14, false)].map(|(n, fine)| { let mut o = Shape::new(s); lorry::wheel(&mut o, [0.0; 3], w.0[2].signum(), (1.0, w.2 / w.1, w.3), n, fine); o.done() }))).collect();
+    Some(Built { body, still, wheels })
 }
 pub struct Models { pub figures: BTreeMap<String, Figure>, /** by its kind and how near it is */ cars: [[u32; 5]; 5], wheels: [u32; 3], /** by the id of the vehicle */ built: BTreeMap<String, Built>, pub kit: crate::props::Kit }
 
@@ -219,19 +231,22 @@ fn read() -> (Models, Arc<Shapes>) {
     }));
     let wheels = [0, 1, 2].map(|i| { let (base, start) = (s.corners.len() as u32, s.idx.len() as u32); wheel_of(&mut s, [0.0; 3], 1.0, 0.23, LEVELS[i].0); s.end(base, start) });
     let kit = crate::props::shapes(&mut s);
-    let built = Library::default().drawn().filter_map(|(id, parts)| Some((id.to_string(), built(&mut s, parts, |s, at, r, wide| wheel_of(s, at, r, wide, LEVELS[STANDING].0))?))).collect();
+    let built = Library::default().drawn().filter_map(|(id, parts)| Some((id.to_string(), built(&mut s, parts)?))).collect();
     (Models { figures, cars, wheels, built, kit }, Arc::new(s))
 }
 /// `part`: which of a car it is, for `car_look` (car_look.wgsl): eleven more than its `Part`, and these two
-const RUBBER: u8 = 17;
-const RIM: u8 = 18;
-const TRIM: u8 = Part::Trim as u8 + 11;
+pub(super) const PAINT: u8 = Part::Paint as u8 + 11;
+pub(super) const RUBBER: u8 = 17;
+pub(super) const RIM: u8 = 18;
+pub(super) const TRIM: u8 = Part::Trim as u8 + 11;
 const HEAD: u8 = Part::Head as u8 + 11;
 const TAIL: u8 = Part::Tail as u8 + 11;
 /// a pane of a lorry's cab, one of a bus, which has a hall behind it, and paint on something large
-const CAB: u8 = 19;
-const HALL: u8 = 20;
+pub(super) const CAB: u8 = 19;
+pub(super) const HALL: u8 = 20;
 const LARGE: u8 = 21;
+/// where a bus says where it goes
+const SIGN: u8 = 22;
 /// every triangle of a box with its edges taken off looks outwards, and it is as large as was said
 #[test]
 fn a_box_without_sharp_edges_is_closed_and_as_large() {
@@ -371,7 +386,7 @@ pub fn car(out: &mut Vec<Thing>, m: &Models, what: Body, (at, q): (V, Quat), hal
             let tints = tints(l, 2.0 * h);
             out.push(thing(if level < STANDING { b.body } else { b.still }, &own, tints));
             if off < 90.0 { out.push(thing(piedmont_render::DARK, &matrix((q, at), [l / 2.4, 1.0, w / 0.95]), tints)) }
-            if level < STANDING { for (at, r, wide, steers) in &b.wheels { out.push(thing(m.wheels[level], &on(&own, &matrix((turned(*steers), *at), [*r, *r, wide / 0.23])), tints)) } }
+            if level < STANDING { for ((at, r, _, steers), shapes) in &b.wheels { out.push(thing(shapes[usize::from(level > 1)], &on(&own, &matrix((turned(*steers), *at), [*r; 3])), tints)) } }
         }
         Body::Loft(kind) => {
             let s = SPECS[kind];

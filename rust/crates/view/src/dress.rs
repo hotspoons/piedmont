@@ -57,7 +57,7 @@ impl Dress {
             let (town, laid, wet) = (self.town.clone(), site.laid(t.key), site.wet.clone());
             if town.is_none() && laid.is_none() { continue }
             self.asked.insert((t.key, t.fine));
-            let (off, left) = site.far(t.key);
+            let ((off, left), gone) = (site.far(t.key), site.far(t.key).1);
             let off = if self.need.contains(&t.key) { 0.0 } else { off };
             let (t, new, grove, form, bare) = (t.clone(), !scene.has(t.key), self.grove.clone().unwrap(), g.form(), site.bare.clone());
             self.files.want(Work::new(t.photo.clone().filter(|_| new), move |b| async move {
@@ -65,7 +65,7 @@ impl Dress {
                 let (town, wet, more) = match (town, laid) { (Some(t), _) => (t, wet, None), (None, Some((parts, lo, hi))) => { doing("plan"); let (p, w) = (Plan::join(&parts, lo, hi).await, Wet::join(parts.iter().map(|p| &p.water), lo, hi)); (Arc::new(Town::new(Arc::new(p))), Arc::new(w), Some((parts, [lo, hi]))) } _ => unreachable!("there is one or the other") };
                 let piece = Box::new(piece(&t, &town, &wet, &grove, logos.as_deref(), new.then_some((b, form)), more, Bare(&bare)).await);
                 Made::Piece { of: t, piece }
-            }).off(off));
+            }).off(off).unless(gone));
         }
         self.far(scene, site, all);
         self.rooms(g, scene, site);

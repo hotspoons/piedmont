@@ -5,7 +5,7 @@
 mod played;
 use piedmont_engine::hand::{Fetched, Post};
 use js_sys::{Float64Array, Function, Promise, Uint8Array};
-use piedmont_engine::{input::Pad, held::{held, most, Counted}, site::{Beside, Budget, Site, MB}, weather::Choice, Game, Start};
+use piedmont_engine::{feel::{Feel, Shake}, input::Pad, held::{held, most, Counted}, site::{Beside, Budget, Site, MB}, weather::Choice, Game, Start};
 use piedmont_render::{Gpu, Scene, COLOR};
 use piedmont_script::{hang, Program};
 use piedmont_sound::{bank::Bank, sfx::Volumes, Ears, Sky, Source};
@@ -34,9 +34,9 @@ thread_local! { static STUFF: RefCell<Option<piedmont_render::Stuff>> = const { 
 /// What needs no map can be made while the map's first files are on their way.
 #[wasm_bindgen]
 pub fn prepare() { STUFF.set(Some(piedmont_view::stuff())) }
-fn volumes(s: &Settings) -> Volumes { Volumes { all: s.volume, engine: s.engine, effects: s.effects, families: s.families, mute: s.mute } }
+fn volumes(s: &Settings) -> Volumes { Volumes { all: s.volume, engine: s.engine, effects: s.effects, families: s.families, menus: s.menus, mute: s.mute } }
 #[wasm_bindgen]
-pub struct Page { ears: Ears, menu: Menu, atlas: Atlas, raw: Pad, /** the map that was chosen */ goes: Option<String>, /** and the game; empty: none */ plays: Option<String>, game: Game, gpu: Gpu, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, scene: Scene, dress: Dress, post: Rc<RefCell<Post>>, news: News, on: bool, auto: Option<f64>, driven: f64, /** ms each part of a picture has taken at most */ worst: std::collections::BTreeMap<&'static str, f64>, /** ms: what making all this ready took, and when the ground was ready to be begun with and when there was enough */ opened: Vec<(&'static str, f64)>, /** pictures drawn before anybody sees one */ warm: u32, sun: Sun, most: Budget, /** ms of a picture that go to making things, when it is not the usual */ slice: Option<f64>, rest: u64, program: Option<Rc<RefCell<Program>>>, fault: Arc<Mutex<Option<String>>>, /** bytes: the most that were ever in use at once, and what was being made then */ peak: (u64, &'static str) }
+pub struct Page { ears: Ears, menu: Menu, atlas: Atlas, raw: Pad, feel: Feel, /** what a pad is to be told */ shakes: Option<Shake>, /** the map that was chosen */ goes: Option<String>, /** and the game; empty: none */ plays: Option<String>, game: Game, gpu: Gpu, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, scene: Scene, dress: Dress, post: Rc<RefCell<Post>>, news: News, on: bool, auto: Option<f64>, driven: f64, /** ms each part of a picture has taken at most */ worst: std::collections::BTreeMap<&'static str, f64>, /** ms: what making all this ready took, and when the ground was ready to be begun with and when there was enough */ opened: Vec<(&'static str, f64)>, /** pictures drawn before anybody sees one */ warm: u32, sun: Sun, most: Budget, /** ms of a picture that go to making things, when it is not the usual */ slice: Option<f64>, rest: u64, program: Option<Rc<RefCell<Program>>>, fault: Arc<Mutex<Option<String>>>, /** bytes: the most that were ever in use at once, and what was being made then */ peak: (u64, &'static str) }
 #[wasm_bindgen]
 impl Page {
     /// `manifest`: the map's, as text, and its bridges.json and outer/index.json if it has them; `options`: {vehicle, handling, at: [east, north], traffic, seed, day and hour (by the sun) or date (ms, UTC), season, memory and card (MB, both of everything)}, each of them if wanted
@@ -94,10 +94,12 @@ impl Page {
         ears.sfx.volumes(volumes(&kept));
         let mut menu = Menu::new(kept, false);
         menu.clock = Some(js_sys::Date::now);
-        Ok(Page { ears, menu, atlas: Atlas::new(Box::new(Fetched::new(post.clone(), now, false).within(250.0))), raw: Pad::default(), goes: None, plays: None, scene, opened, dress: Dress::new(Box::new(Fetched::new(post.clone(), now, false)), sun.season.day, if n(&o["making"]).is_some() { 12 } else { 1 }), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, worst: Default::default(), warm: 0, sun, most, slice: n(&o["making"]), rest: 0, program: None, fault, peak })
+        Ok(Page { ears, menu, atlas: Atlas::new(Box::new(Fetched::new(post.clone(), now, false).within(250.0))), raw: Pad::default(), feel: Feel::default(), shakes: None, goes: None, plays: None, scene, opened, dress: Dress::new(Box::new(Fetched::new(post.clone(), now, false)), sun.season.day, if n(&o["making"]).is_some() { 12 } else { 1 }), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, worst: Default::default(), warm: 0, sun, most, slice: n(&o["making"]), rest: 0, program: None, fault, peak })
     }
     /// the bytes wanted since this was last asked: a number and a file's name to a line, the most wanted first
     pub fn wanted(&mut self) -> String { self.post.borrow_mut().wanted() }
+    /// the numbers of those that need not come any more
+    pub fn unwanted(&mut self) -> Vec<u32> { self.post.borrow_mut().cut() }
     /// the bytes that were wanted by that number; none, and why not
     pub fn arrived(&mut self, id: u32, bytes: Option<Vec<u8>>, why: String) { self.post.borrow_mut().arrived(id, bytes.ok_or(why)) }
     pub fn resize(&mut self, w: u32, h: u32) {
@@ -110,10 +112,12 @@ impl Page {
         self.peak = self.peak.max((most(), piedmont_engine::files::did()));
         // Ground and scenery are made a little in every picture, because all of it is done here. Nobody is watching before the first.
         // (and a little more while much is missing)
-        self.post.borrow_mut().until = now() + if !self.on { 0.09 } else if self.dress.waiting() >= 12 { 0.005 } else { 0.003 };
+        self.post.borrow_mut().until = now() + if !self.on { 0.09 } else if self.atlas.traveling() { 0.01 } else if self.dress.waiting() >= 12 { 0.005 } else { 0.003 };
         if let Some(ms) = self.slice { self.post.borrow_mut().until = now() + ms / 1000.0 }
+        // (nobody plays while they are on their way to a far place: there is more time for making it, and its ground comes before everything)
+        self.post.borrow_mut().ground = self.atlas.wants_ground();
         let making = self.post.borrow().until - now();
-        let part = if self.on && self.atlas.busy() { MAP[usize::from(self.atlas.begun())] * making } else { 0.0 };
+        let part = if self.on && self.atlas.busy() && !self.atlas.flying() { MAP[usize::from(self.atlas.begun())] * making } else { 0.0 };
         self.post.borrow_mut().until -= part;
         self.share();
         if !self.on {
@@ -132,6 +136,8 @@ impl Page {
         self.lap("game", &mut from);
         let at = self.game.world.here();
         self.driven += (at[0] - was[0]).hypot(at[2] - was[2]);
+        if let Some(s) = self.feel.tick(&self.game.world, dt, self.menu.now.rumble) { self.shakes = Some(s) }
+        if let Some(b) = self.menu.blip.take() { self.ears.sfx.blip(b, 0.0) }
         if self.ears.sfx.bank.is_some() {
             let w = &mut self.game.world;
             let place = w.site.as_ref().map_or([-76.7, 39.0], |s| s.place);
@@ -146,7 +152,7 @@ impl Page {
         if part > 0.0 { let mut p = self.post.borrow_mut(); p.until = p.until.max(now() + part) }
         if self.on { self.atlas.draw(&self.gpu, &mut self.scene, &mut self.game.world, size, dt, self.menu.open) }
         self.lap("map", &mut from);
-        self.turn();
+        self.turn(Some(dt));
         let words = Words { news: &self.news.lines(), panel: &[], menu: Some(&self.menu), aside: if self.menu.open || !self.atlas.shown { 0.0 } else { aside(size) }, gear: self.ears.gear() };
         use wgpu::CurrentSurfaceTexture as C;
         let t = match self.surface.get_current_texture() {
@@ -163,8 +169,9 @@ impl Page {
         Ok(self.on)
     }
     /// what was moved in the tuning panel is so, for the next picture
-    fn turn(&mut self) {
+    fn turn(&mut self, dt: Option<f64>) {
         let (sun, scene, w, ears) = (&mut self.sun, &mut self.scene, &mut self.game.world, &mut self.ears);
+        if let Some(dt) = dt { self.menu.took(piedmont_view::Took { every: dt * 1000.0, card: scene.last(), night: w.night() > 0.1, traced: false }) }
         self.menu.turn(&mut |f| { piedmont_view::owners(sun, scene, w, f); ears.tuned(f) })
     }
     /// what the menu asks for
@@ -243,6 +250,8 @@ impl Page {
     /// opens the whole map, or shuts it; and a mark on it, metres east and north
     pub fn map_show(&mut self, on: bool) { self.atlas.show(&mut self.game.world, on) }
     pub fn map_goal(&mut self, at: Option<Vec<f64>>) { self.atlas.goal = at.and_then(|v| v.try_into().ok()) }
+    /// takes the player there, as a long press on the map does: metres east and north
+    pub fn map_go(&mut self, x: f64, y: f64) { self.atlas.go(&mut self.game.world, [x, y]) }
     /// the maps there are, as sites/index.json lists them
     pub fn maps(&mut self, list: &str) {
         let v: serde_json::Value = serde_json::from_str(list).unwrap_or_default();
@@ -263,12 +272,16 @@ impl Page {
     pub fn tell(&mut self, s: String) { self.game.world.said.push(s) }
     /// which game is played, for the menu to say
     pub fn playing(&mut self, id: String) { self.menu.playing = id }
+    /// whether that is a level of the engine, and no game that is to be fetched
+    pub fn has_level(&self, id: &str) -> bool { piedmont_engine::level::OURS.iter().any(|o| o.0 == id) }
+    /// Plays a level of the engine; false: there is none of that name, so it is a game's.
+    pub fn level(&mut self, id: String) -> bool { let is = self.game.world.play_level(&id); if is { self.menu.playing = id } is }
     pub fn look(&mut self, x: f64, y: f64) { let d = &mut self.game.world.input.drag; d[0] += x; d[1] += y }
     pub fn let_go(&mut self) { self.menu.let_go(); self.game.world.input.let_go() }
     /// Begins a TypeScript game, once there is a world to play in (`frame` said true). `call` and `now`: `Played::open`.
     pub fn play(&mut self, call: Function, now: Float64Array) -> Result<(), String> { self.program = Some(hang(&mut self.game, |l, door| played::Played::open(call, now, l, door).map(|p| Box::new(p) as _))?); Ok(()) }
     /// ends it, and gives back what it changed
-    pub fn leave(&mut self) { self.menu.playing.clear(); if self.program.take().is_some() { piedmont_script::leave(&mut self.game.world) } }
+    pub fn leave(&mut self) { self.menu.playing.clear(); self.game.world.close_level(); if self.program.take().is_some() { piedmont_script::leave(&mut self.game.world) } }
     /// how that game stands, as JSON
     pub fn program(&mut self) -> String { self.program.as_ref().map_or_else(|| "null".into(), |p| p.borrow_mut().state(&mut self.game.world).to_string()) }
     /// nobody at the keys: the car keeps to its lane, that many metres a second; none: the player has it again
@@ -282,6 +295,8 @@ impl Page {
         p.buttons.copy_from_slice(&v[..17]);
         p.axes.copy_from_slice(&v[17..]);
     }
+    /// how a pad is to be shaken from now on, if it is another way than before: the heavy motor and the light one, 0 to 1, and ms
+    pub fn shake(&mut self) -> Option<Vec<f64>> { self.shakes.take().map(|s| vec![s.strong, s.weak, (s.s * 1000.0).round()]) }
     /// is the player on their own feet? Then the mouse is theirs to look about with
     pub fn afoot(&self) -> bool { let w = &self.game.world; !w.paused && w.rider.as_ref().is_some_and(|r| r.row.on_foot()) }
     /// The sound bank (sounds/bank.json): somebody listens from now on.
@@ -311,7 +326,7 @@ impl Page {
             "on": self.on, "time": w.time, "steps": w.steps, "at": [at[0], -at[2], at[1]], "speed": w.heading().1, "name": w.name(), "driven": self.driven, "came": w.site.as_ref().map_or(0, |s| s.changes), "pieces": w.site.as_ref().map_or(0, |s| s.tiles.len()),
             "dressed": self.dress.done(), "far": self.dress.horizon(), "making": self.post.borrow().all, "opened": self.opened.iter().map(|(k, v)| (k.to_string(), (*v).into())).collect::<serde_json::Map<_, _>>(), "breaths": piedmont_engine::files::breaths(), "long": piedmont_engine::files::long(), "wasm": mb(core::arch::wasm32::memory_size(0) as u64 * 65_536), "waiting": w.site.as_ref().map_or(0, Site::waiting) + self.dress.waiting(), "broken": w.site.as_ref().map_or(vec![], |s| s.broken.values().cloned().collect()),
             "triangles": self.scene.triangles, "draws": self.scene.draws, "size": [self.config.width, self.config.height], "card": self.gpu.say(), "cards": self.scene.parts().iter().map(|(k, v)| (k.to_string(), v.map(|v| (v * 100.0).round() / 100.0).to_vec().into())).collect::<serde_json::Map<_, _>>(),
-            "races": self.atlas.races(w),
+            "races": self.atlas.races(w), "going": self.atlas.traveling(),
             "reach": w.site.as_ref().map(|s| s.reach),
             "mb": {"held": mb(held()), "peak": [mb(self.peak.0), self.peak.1], "ground": mb(w.site.as_ref().map_or(0, Site::held)), "card": mb(map + rest), "map": mb(map), "for": self.scene.holds().iter().map(|(k, b)| (k.to_string(), mb(*b).into())).collect::<serde_json::Map<_, _>>(), "most": [mb(self.most.here), mb(self.most.card)]}, "ms": table(&|r| r.seconds * 1000.0 / r.calls.max(1) as f64), "worst": worst,
         }).to_string()
@@ -319,7 +334,7 @@ impl Page {
     /// The last picture again on a canvas nobody sees, and its dots: red, green and blue from the top left. For tests: a
     /// browser without a screen does not give a WebGPU canvas back.
     pub fn picture(&mut self, w: u32, h: u32) -> Promise {
-        self.turn();
+        self.turn(None);
         let t = self.gpu.canvas([w, h]);
         // (the scene's pipelines are for the screen's format)
         let mut s = self.scene.like(&self.gpu, COLOR, &piedmont_view::stuff());

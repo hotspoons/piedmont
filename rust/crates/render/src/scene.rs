@@ -244,6 +244,8 @@ impl Scene {
     pub fn show_far(&mut self, s: Vec<((u32, u32, u32), [bool; 4])>) { if let Some(t) = &mut self.tracer { t.show_far(&s) } self.lands.shown = s }
     /// what the card itself took for pictures drawn a moment ago, in milliseconds; none: it does not tell
     pub fn took(&mut self) -> Option<Vec<f64>> { self.timer.as_mut().map(Timer::take) }
+    /// ms of one of the last pictures by what was drawn, each once; it comes with `took`
+    pub fn last(&mut self) -> Option<[f32; 5]> { self.timer.as_mut().and_then(Timer::last) }
     /// ms on the card of the last pictures by what was drawn: in the middle, and at 99 %
     pub fn parts(&self) -> Vec<(&'static str, [f32; 2])> { self.timer.as_ref().map_or(vec![], Timer::parts) }
     /// bytes on the card by what they are for
