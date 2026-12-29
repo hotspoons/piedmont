@@ -20,8 +20,9 @@ const PLACES: [V; 16] = [
     [0.1, 1.0, 0.0], [-0.4, 1.0, 0.0], [0.72, 0.35, 0.0], [-0.82, 0.4, 0.0],
 ];
 /// how deep each car is pressed in at each of the places, m, by its body
-#[derive(Default)]
-pub struct Dents { all: HashMap<RigidBodyHandle, [f32; 16]>, steps: u32 }
+/// `much`: `Crash::deep`
+pub struct Dents { all: HashMap<RigidBodyHandle, [f32; 16]>, steps: u32, much: f64 }
+impl Default for Dents { fn default() -> Self { Dents { all: HashMap::new(), steps: 0, much: 1.0 } } }
 
 /// a place in the world in halves of the body from its middle, no further out than its skin; and those halves, m
 fn within(p: &Physics, body: RigidBodyHandle, at: V) -> Option<(V, V)> {
@@ -41,6 +42,7 @@ fn within(p: &Physics, body: RigidBodyHandle, at: V) -> Option<(V, V)> {
 impl Dents {
     /// presses a car in at a place in the world, `deep` m where it is deepest
     pub(crate) fn press(&mut self, p: &Physics, body: RigidBodyHandle, at: V, deep: f64) {
+        let deep = deep * self.much;
         let Some((u, h)) = within(p, body, at).filter(|_| deep > 1e-3) else { return };
         let off = PLACES.map(|c| (0..3).map(|i| ((u[i] - c[i]) * h[i]).powi(2)).sum::<f64>().sqrt());
         let near = off.iter().copied().fold(f64::MAX, f64::min);
@@ -75,7 +77,7 @@ impl Dents {
 /// as the card has them: four bits each, a fifteenth of the deepest
 pub fn packed(d: &[f32; 16]) -> [u8; 8] { std::array::from_fn(|i| { let b = |v: f32| (f64::from(v) / MOST * 15.0).round().clamp(0.0, 15.0) as u8; b(d[i * 2]) | b(d[i * 2 + 1]) << 4 }) }
 impl World {
-    pub(crate) fn dent(&mut self) { let World { physics, arms, .. } = self; arms.dents.step(physics) }
+    pub(crate) fn dent(&mut self) { let World { physics, arms, solid, .. } = self; arms.dents.much = solid.wreck.numbers.deep; arms.dents.step(physics) }
     /// how a car is dented, by its body, as the card has it; nothing: it is as it was made
     pub fn dents(&self, body: RigidBodyHandle) -> [u8; 8] { self.arms.dents.of(body).map_or([0; 8], packed) }
 }
