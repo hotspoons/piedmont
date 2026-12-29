@@ -20,11 +20,10 @@ fn painted_sea(c: vec3f) -> f32 { return smoothstep(1.9, 3.2, c.b / max(c.r, 0.0
   let dx = dpdx(w); let dy = dpdy(w); let px = max(length(dx), length(dy));
   let shot = bright(textureSample(photo, held, v.uv).rgb);
   let low = bright(textureSampleBias(photo, held, v.uv, 2.5).rgb);
-  let m = paved(textureSample(cover_map, held, v.uv), low);
+  let m = paved(cared(textureSample(cover_map, held, v.uv), w), low);
   let about = textureSampleBias(cover_map, held, v.uv, 3.0).r;
   let wide = textureSample(litter_map, repeated, TURN * w * 0.115 + 0.31).rgb;
   let far = distance(frame.eye.xyz, p);
-  kept = 0.5 + (noise(w * 0.031) - 0.5) * 0.9;
   let s = spot_of(p, n, m, about, wide.g, far, px);
 
   // near by the shadows of whatever stood there are taken out of the photograph

@@ -24,6 +24,7 @@ files!(
     "cloudset.wgsl",
     "cloudshade.wgsl",
     "crown.wgsl",
+    "dirt.wgsl",
     "dome.wgsl",
     "falling.wgsl",
     "field.wgsl",

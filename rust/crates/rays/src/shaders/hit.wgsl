@@ -111,7 +111,7 @@ fn meet(r: RayIntersection, o: vec3f, d: vec3f, wide: f32) -> Met {
   let bx = vec2f(d22 * dot(ax, e1) - d12 * dot(ax, e2), d11 * dot(ax, e2) - d12 * dot(ax, e1)) / det;
   let by = vec2f(d22 * dot(ay, e1) - d12 * dot(ay, e2), d11 * dot(ay, e2) - d12 * dot(ay, e1)) / det;
   let far = distance(frame.eye.xyz, at);
-  kept = 0.5 + (noise(at.xz * 0.031) - 0.5) * 0.9;
+  kept = anyhow(at.xz);
   var s = Surface(vec3f(0.5), ng, 0.9, 0.0, 1.0); var plain = vec3f(0.04); var glow = vec3f(0); var thin = vec3f(0); var open = 1.0;
   switch (t.kind) {
     case GROUND_, FAR_: { s = ground_there(t, at, bx, by, ax, ay, far); }
@@ -122,7 +122,8 @@ fn meet(r: RayIntersection, o: vec3f, d: vec3f, wide: f32) -> Met {
     case THING_: {
       let slot = u32(round(unpack4x8snorm(word(t.chunk, t.i.x + 3u)).w * 127.0)); let fin = all8(t, 5u);
       let c0 = select(all8(t, 4u).rgb, unpack4x8unorm(t.row.b[max(slot, 1u) - 1u]).rgb, slot > 0u);
-      s = rained_on(Surface(c0 * c0, normalize(all8s(t, 3u).xyz * turn), fin.x, fin.y, 1.0), at);
+      let keep = unpack4x8unorm(t.row.b.x).a; if (keep < 0.999) { kept = keep; }
+      s = rained_on(soiled(Surface(c0 * c0, normalize(all8s(t, 3u).xyz * turn), fin.x, fin.y, 1.0), at, ng, round(fin.w * 255.0), wide), at);
       glow = c0 * c0 * fin.z * (0.35 + 5.0 * frame.lamp.w);
     }
     case LEAF_, WOOD_: {
@@ -172,7 +173,7 @@ fn ground_there(t: Tri, p: vec3f, bx: vec2f, by: vec2f, ax: vec3f, ay: vec3f, fa
   let u1 = one2(t, 1u, 5u) - one2(t, 0u, 5u); let u2 = one2(t, 2u, 5u) - one2(t, 0u, 5u); let ux = u1 * bx.x + u2 * bx.y; let uy = u1 * by.x + u2 * by.y;
   let dx = ax.xz; let dy = ay.xz; let px = max(length(dx), length(dy)); let slot = t.row.a.w * 2u;
   let shot = bright(textureSampleGrad(photos[slot], held, uv, ux, uy).rgb); let low = bright(textureSampleGrad(photos[slot], held, uv, ux * 5.66, uy * 5.66).rgb);
-  let m = paved(textureSampleGrad(photos[slot + 1u], held, uv, ux, uy), low); let about = textureSampleGrad(photos[slot + 1u], held, uv, ux * 8.0, uy * 8.0).r;
+  let m = paved(cared(textureSampleGrad(photos[slot + 1u], held, uv, ux, uy), w), low); let about = textureSampleGrad(photos[slot + 1u], held, uv, ux * 8.0, uy * 8.0).r;
   let wide = textureSampleGrad(litter_map, repeated, TURN * w * 0.115 + 0.31, TURN * dx * 0.115, TURN * dy * 0.115).rgb;
   let s = spot_of(p, n, m, about, wide.g, far, px);
   var c = mix(shot, low * (0.82 + 0.36 * wide.g), (1.0 - smoothstep(70.0, 240.0, far)) * s.known) * frame.tint.rgb;
@@ -214,7 +215,8 @@ fn way_there(t: Tri, at: vec3f, bx: vec2f, by: vec2f, ax: vec3f, ay: vec3f) -> S
 }
 /// `fragment` of house.wgsl, fronts and plain houses in one
 fn house_there(t: Tri, at: vec3f, ray: vec3f, bx: vec2f, by: vec2f, ax: vec3f, ay: vec3f, far: f32) -> Face {
-  let wall = all4(t, 6u); let kind = one4(t, 0u, 10u); let hill = all2(t, 14u); let c0 = unpack4x8unorm(word(t.chunk, t.i.x + 5u)).rgb; let tint = c0 * c0;
+  let wall = all4(t, 6u); let kind = one4(t, 0u, 10u); let hill = all2(t, 14u); let own = unpack4x8unorm(word(t.chunk, t.i.x + 5u)); let c0 = own.rgb; let tint = c0 * c0;
+  if (own.a < 0.999) { kept = own.a; }
   let w1 = one4(t, 1u, 6u) - one4(t, 0u, 6u); let w2 = one4(t, 2u, 6u) - one4(t, 0u, 6u);
   let dw = abs(w1 * bx.x + w2 * bx.y) + abs(w1 * by.x + w2 * by.y) + 1e-4; let dy = abs(ax.y) + abs(ay.y) + 1e-4;
   var n = normalize(all16(t, 3u).xyz); if (dot(n, ray) > 0.0) { n = -n; }

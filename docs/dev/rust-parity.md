@@ -161,7 +161,7 @@ Each is nearly alone in its files.
 | Names on shops, logos | `world/shopsigns.ts`, `logosigns.ts` | There, in this game's own letters. An office has a plate where the page has bare letters. A name keeps to one flat face of a row, where the page lets it run over a gable's edge. A logo is drawn only if the map's folder has it already; the Mac and Windows packages have none (`no_logos` in `tools/pack-map.py`) | | `view/signs.rs` |
 | Walls of other than houses, rooms behind windows | `visuals/facadeproc.ts`, `windows.ts` | There | | |
 | Photographed walls by class of building | `world/facades.ts`, `facadesrt.ts` | Missing | M | `render/shaders/walls.wgsl`, `view/building.rs` |
-| Upkeep: dirt, wear, weeds | `world/upkeep.ts`, `visuals/upkeep.ts` | Missing: all is as kept as the middle | M | shaders |
+| Upkeep: dirt, wear, weeds | `world/upkeep.ts`, `visuals/upkeep.ts` | Partly: how well a place is kept is the page's number (`view/kept.rs`, held to the page's own by a test), and lawns, fields, blades of grass, walls, roofs, street furniture and cars read it. Not yet: carriageways, pavements and car parks; the menu's setting; weeds at a wall's foot | M | `view/kept.rs`, `render/shaders/dirt.wgsl`, `road_look.wgsl` |
 
 ## What grows
 

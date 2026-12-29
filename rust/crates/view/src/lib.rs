@@ -14,6 +14,7 @@ mod lamps;
 mod lots;
 mod tunnels;
 pub mod veil;
+mod kept;
 mod kit;
 mod props;
 mod shops;

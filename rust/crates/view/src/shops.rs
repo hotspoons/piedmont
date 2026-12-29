@@ -96,6 +96,7 @@ impl Build {
     /// The plan's `i`th building as it stands in its town: a row of shops, or by itself. The same corners in the same order whoever asks.
     pub fn stands(&mut self, b: &Building, i: usize, town: &Town, ground: Ground, detail: Detail) -> Option<Row> {
         let row = row(b, i, town, ground);
+        let first = self.v.len();
         match &row {
             Some(Row::Village(v)) => v.build(self, detail == Detail::Whole),
             Some(Row::Plain(s)) => self.raise(b, ground, None, None, detail, Some(s.clone())),
@@ -104,7 +105,13 @@ impl Build {
                 self.building(b, ground, street, garage, detail)
             }
         }
+        self.kept(first, b, town);
         row
+    }
+    /// says of all corners from `first` on how well the building they are of is kept: in the tint's fourth number, where 255 is that nobody said
+    pub fn kept(&mut self, first: usize, b: &Building, town: &Town) {
+        let k = (town.kept.at(&town.plan, b.mid[0], b.mid[1]) * 254.0).round() as u8;
+        for v in &mut self.v[first..] { v.tint[3] = k }
     }
 }
 fn village(ring: &[P], f: Front, height: f64, ground: Ground, seed: f64) -> Option<Village> {

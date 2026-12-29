@@ -1,6 +1,6 @@
 //! A piece of what lies on a map: the whole of it, as a small map's manifest has it, or one square kilometre of a large
 //! one, which is a file of its own (`vt/0/<x>_<y>.json`, bake/vtiles.py). `Plan::join` puts pieces together again.
-use crate::{meet::meet, bridge::{Bridges, Deck}, files::breath, lots::Lot, power::Power, stand::Stood, plan::{area, guessed, network_of, road, Building, Land, Road, Zone}, water::Wet};
+use crate::{meet::meet, bridge::{Bridges, Deck}, files::breath, lots::Lot, power::Power, stand::Stood, plan::{area, guessed, UNSAID, network_of, road, Building, Land, Road, Zone}, water::Wet};
 use serde_json::{Map, Value};
 use std::{collections::HashMap, sync::Arc};
 
@@ -45,7 +45,7 @@ const KINDS: &[(&str, bool, &[&str])] = &[
 ];
 const TRAIL: &[&str] = &["kind", "width_m", "marked", "surface", "trailblazed", "coords"];
 /// what is asked of a building's tags anywhere
-const TAGS: &[&str] = &["building", "building:levels", "amenity", "shop", "office", "tourism", "name", "parking", "roof:shape"];
+const TAGS: &[&str] = &["building", "building:levels", "amenity", "shop", "office", "tourism", "name", "parking", "roof:shape", "start_date", "building:start_date"];
 
 impl Part {
     fn take(&mut self, kind: &str, b: &Value, up: &Bridges) {
@@ -136,15 +136,24 @@ fn building(b: &Value) -> Option<Building> {
     let height = if b["height_src"] == "default" { guessed(tags.get("building").map_or("yes", |s| s), area, given, ring[0][0], -ring[0][1]) } else { given };
     Some(Building { mid: [ring.iter().map(|p| p[0]).sum::<f64>() / k, ring.iter().map(|p| p[1]).sum::<f64>() / k], ring, height, area, rect: r.is_object().then(|| [n(&r["w"]), n(&r["d"]), n(&r["yaw_deg"])]), tags, roof: match b["roof"].as_str() { Some("flat") => 1, Some("pitched") => 2, Some("front") => 3, _ => 0 } })
 }
+/// how much less, or more, than elsewhere land is looked after, by its class (`USE` of world/upkeep.ts): the higher, the less
+const CARE: &[(&str, f64)] = &[
+    ("industrial", 0.24), ("railway", 0.3), ("brownfield", 0.36), ("landfill", 0.36), ("construction", 0.3), ("quarry", 0.24), ("garages", 0.18), ("depot", 0.24), ("retail", 0.13), ("commercial", 0.06),
+    ("farmyard", 0.14), ("farmland", 0.06), ("basin", 0.1), ("scrub", 0.12), ("military", -0.06), ("residential", 0.0), ("education", -0.05), ("school", -0.05), ("religious", -0.1), ("institutional", -0.08),
+    ("civic_admin", -0.12), ("cemetery", -0.16), ("grass", 0.0), ("village_green", -0.14), ("recreation_ground", -0.05), ("park", -0.08), ("garden", -0.18), ("flowerbed", -0.2), ("golf_course", -0.3), ("pitch", -0.12),
+];
 fn land(l: &Value) -> Option<Land> {
-    let zone = match l["class"].as_str()? {
-        "residential" | "commercial" | "retail" | "industrial" | "recreation_ground" | "religious" | "education" | "civic_admin" | "cemetery" | "construction" | "grass" | "flowerbed" | "military" | "garages" | "institutional" | "school" | "village_green" => Zone::Kept,
-        "farmland" | "farmyard" | "meadow" | "forest" | "orchard" | "vineyard" | "quarry" | "basin" | "greenhouse_horticulture" | "plant_nursery" | "wood" | "scrub" | "grassland" | "heath" => Zone::Rural,
-        _ => return None,
+    let class = l["class"].as_str()?;
+    let care = CARE.iter().find(|c| c.0 == class).map(|c| c.1);
+    let zone = match class {
+        "residential" | "commercial" | "retail" | "industrial" | "recreation_ground" | "religious" | "education" | "civic_admin" | "cemetery" | "construction" | "grass" | "flowerbed" | "military" | "garages" | "institutional" | "school" | "village_green" => Some(Zone::Kept),
+        "farmland" | "farmyard" | "meadow" | "forest" | "orchard" | "vineyard" | "quarry" | "basin" | "greenhouse_horticulture" | "plant_nursery" | "wood" | "scrub" | "grassland" | "heath" => Some(Zone::Rural),
+        _ if care.is_none() => return None,
+        _ => None,
     };
     let ring = ring(l)?;
     let of = |f: fn(f64, f64) -> f64| [0, 1].map(|i| ring.iter().map(|p| p[i]).reduce(f).unwrap());
-    Some(Land { zone, lo: of(f64::min), hi: of(f64::max), size: area(&ring).abs(), ring })
+    Some(Land { zone, care: care.unwrap_or(UNSAID), lo: of(f64::min), hi: of(f64::max), size: area(&ring).abs(), ring })
 }
 
 /// JSON a piece at a time: what nobody asked for is gone over and not made into anything

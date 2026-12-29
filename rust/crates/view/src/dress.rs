@@ -186,8 +186,11 @@ async fn piece(t: &Tile, town: &Town, wet: &Wet, grove: &Grove, logos: Option<&L
     props.extend(crate::props::stood(t, &town.plan, &mut posts, &mut own).await);
     // (of what can be broken off, each its own part of all this)
     feet.extend(own.into_iter().map(|f| Foot { part: match f.part { Part::Props(a, b) => Part::Props(first + a, first + b), p => p }, ..f }));
+    // (how well the place is kept where each stands, for what weather does to it)
+    let mut field = crate::kept::Field::new(&town.plan, &town.kept);
+    for (i, p) in props.iter_mut().enumerate() { p.tint[0][3] = (field.at(f64::from(p.m[0][3]), f64::from(p.m[2][3])) * 254.0).round() as u8; if i % 512 == 511 { breath().await } }
     doing("cover");
-    let cover = cover(t, &town.plan).await;
+    let cover = cover(t, town).await;
     doing("water");
     let (water, water_idx) = crate::water::lie(t, wet).await;
     doing("trees");
@@ -219,7 +222,8 @@ pub(crate) async fn photograph(b: Result<Vec<u8>, String>, form: Form) -> Photo 
     Photo { form: Form::Dots, levels: p.map_or(vec![], levels) }
 }
 /// what grows on a tile, as shaders/ground.wgsl reads it
-async fn cover(t: &Tile, plan: &Plan) -> Option<Vec<Level>> {
+async fn cover(t: &Tile, town: &Town) -> Option<Vec<Level>> {
+    let plan = &*town.plan;
     const N: u32 = 256;
     const EACH: u32 = 4;
     const REACH: f64 = 12.0;
@@ -257,9 +261,15 @@ async fn cover(t: &Tile, plan: &Plan) -> Option<Vec<Level>> {
         }
         breath().await;
     }
+    // how well each place is kept
+    let (mut field, mut kept) = (crate::kept::Field::new(plan, &town.kept), Vec::with_capacity((N * N) as usize));
+    for y in 0..N {
+        kept.extend((0..N).map(|x| { let p = [0, 1].map(|i| from[i] + (f64::from(x) + 0.5) * over[i] + (f64::from(y) + 0.5) * down[i]); (field.at(p[0], p[1]) * 255.0).round() as u8 }));
+        if y % 16 == 15 { breath().await }
+    }
     let rgba = RgbaImage::from_fn(N, N, |x, y| {
         let (i, k) = ((x as usize * 2 + 1) * c.w / (2 * N as usize), (y as usize * 2 + 1) * c.h / (2 * N as usize));
-        image::Rgba([((f32::from(c.data[k * c.w + i]) / 4.0 - 1.5) * 60.0).clamp(0.0, 255.0) as u8, 255, tall[((y / EACH) * (N / EACH) + x / EACH) as usize], edge[(y * N + x) as usize]])
+        image::Rgba([((f32::from(c.data[k * c.w + i]) / 4.0 - 1.5) * 60.0).clamp(0.0, 255.0) as u8, kept[(y * N + x) as usize], tall[((y / EACH) * (N / EACH) + x / EACH) as usize], edge[(y * N + x) as usize]])
     });
     Some(levels(rgba))
 }
@@ -288,7 +298,9 @@ async fn stands(t: &Tile, town: &Town, logos: Option<&Logos>) -> (Build, Vec<[[f
         if t.fine {
             // (its own corners, without the names on it: they stay when it is walked into)
             stood.push((b.mid.map(f64::to_bits), [first, out.v.len() as u32]));
-            sign(b, row.as_ref(), &ground, &pois, town, logos, &mut out, &mut windows)
+            let first = out.v.len();
+            sign(b, row.as_ref(), &ground, &pois, town, logos, &mut out, &mut windows);
+            out.kept(first, b, town)
         }
     }
     decks(t, town, false, &mut out, &mut feet).await;
