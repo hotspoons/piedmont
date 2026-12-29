@@ -49,7 +49,7 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) 
   let qx = abs(dpdx(v.p)); let qy = abs(dpdy(v.p)); let px = max(max(length(qx), length(qy)), 1e-4);
   if (v.car.x > 0.0) {
     let k = Car(v.p, normalize(v.pn), normalize(v.see), u32(v.car.x), v.tint, v.car.y, v.car.z, px, u32(v.car.w));
-    var o = car_look(k); o.n = n; o = rained_on(o, v.at);
+    var o = car_look(k); n = as_turned(n, see, k.n, k.see, o.n); o.n = n; o = rained_on(o, v.at);
     let sun = sunlit(v.at, n);
     return vec4f(hazed(max(coated(lit(o, v.at, sun) + shines, n, see, v.at, sun, o.open), vec3f(0)), v.at), 1);
   }
