@@ -221,7 +221,7 @@ fn asphalt(v: Lay, d: Dot) -> vec3f {
   if (each > 1.5) { white += dash * line(at - clamp(floor(at / LANE + 0.5), 1.0, each - 1.0) * LANE, 0.075, pl); }
   let ink = min(1.0, white + yellow) * open;
   if (ink > 0.0) {
-    c = laid_on(c, d, select(vec3f(0.56, 0.56, 0.535), vec3f(0.56, 0.33, 0.045), yellow > white), ink, max(wheel, oil * 0.5), max(hole, tar * 0.8));
+    c = laid_on(c, d, select(vec3f(0.56, 0.56, 0.535), vec3f(0.56, 0.33, 0.045), yellow > white), ink, max(wheel, oil * 0.5), max(hole, tar * 0.8), worse);
   }
   if (!kerbed && open > 0.0) {
     // the last of it has broken away in bites, and what lies beside it has come in over it
@@ -237,8 +237,9 @@ fn asphalt(v: Lay, d: Dot) -> vec3f {
   return c;
 }
 /// Paint on a mat: thick in its middle, thin over the stones' tops, gone where tyres cross it, broken where the road broke after it, and dirty.
-fn laid_on(c: vec3f, d: Dot, tone: vec3f, ink: f32, worn_: f32, broken: f32) -> vec3f {
-  let gone = 0.14 + 0.3 * neglect() + 0.52 * smoothstep(0.35, 0.95, d.m1.g * 0.55 + d.m2.r * 0.3 + 0.22 * worn_);
+/// `lost`: how much more of it is gone for want of care; nothing where whoever asks has worn it by that already
+fn laid_on(c: vec3f, d: Dot, tone: vec3f, ink: f32, worn_: f32, broken: f32, lost: f32) -> vec3f {
+  let gone = 0.14 + 0.3 * lost + 0.52 * smoothstep(0.35, 0.95, d.m1.g * 0.55 + d.m2.r * 0.3 + 0.22 * worn_);
   let bare = smoothstep(1.02 - gone, 1.12 - gone, d.st.g * 0.5 + d.m2.a * 0.32 + d.m2.g * 0.28);
   let much = ink * (1.0 - bare * 0.92) * (1.0 - 0.85 * broken);
   let grime = mix(vec3f(1), vec3f(0.66, 0.63, 0.57), clamp(0.25 + 0.7 * (d.m2.g - 0.3) + 0.35 * worn_, 0.0, 1.0));
@@ -415,16 +416,16 @@ fn road_look(v: Lay, d: Dot) -> Surface {
   var c: vec3f;
   switch (v.kind.x) {
     case 0u: { c = asphalt(v, d); }
-    case 4u: { c = laid_on(vec3f(0.085) * (0.5 + 0.9 * d.st.r), d, vec3f(0.42, 0.415, 0.39), 1.0, 1.1 + 0.7 * noise(v.at.xz * 0.7), line((d.m2.b - 0.006) * 0.55, 0.004, d.px) * 0.9); }
+    case 4u: { c = laid_on(vec3f(0.085) * (0.5 + 0.9 * d.st.r), d, vec3f(0.42, 0.415, 0.39), 1.0, 1.1 + 0.7 * noise(v.at.xz * 0.7), line((d.m2.b - 0.006) * 0.55, 0.004, d.px) * 0.9, 0.0); }
     case 5u: { c = laid(v, d); }
-    case 6u: { let own = vec3f(v.kind.yzw) / 255.0; c = laid_on(vec3f(0.085) * (0.5 + 0.9 * d.st.r), d, own * own, 1.0, 0.3, line((d.m2.b - 0.006) * 0.55, 0.004, d.px) * 0.9); }
+    case 6u: { let own = vec3f(v.kind.yzw) / 255.0; c = laid_on(vec3f(0.085) * (0.5 + 0.9 * d.st.r), d, own * own, 1.0, 0.3, line((d.m2.b - 0.006) * 0.55, 0.004, d.px) * 0.9, neglect()); }
     case 7u: { let top = v.lane.x < 0.01 && v.n.y > 0.5; c = select(vec3f(0.11, 0.062, 0.038) * (0.7 + 0.6 * d.m2.g), vec3f(0.42, 0.42, 0.43), top); rough = select(0.85, 0.3, top); metal = select(0.1, 0.9, top); }
     case 8u: {
       var under = v; under.lane.x = 0.0; c = asphalt(under, d);
       // (four inches wide when it was new; it goes in patches, sooner on one lot than on another)
       let years = 0.45 * hash(vec2f(floor(v.lane.y * 997.0), 53.0)) + 0.4 * kept;
       let patchy = smoothstep(0.62, 0.36, noise(v.road.xy * 0.8 + 11.0) * 0.5 + noise(v.road.xy * 3.7) * 0.3 + d.st.g * 0.2 + 0.17 - 0.4 * years);
-      c = laid_on(c, d, vec3f(0.47, 0.465, 0.44), line(v.lane.x, 0.046, d.pa) * (1.0 - 0.85 * patchy), 0.5 + 0.5 * years, low);
+      c = laid_on(c, d, vec3f(0.47, 0.465, 0.44), line(v.lane.x, 0.046, d.pa) * (1.0 - 0.85 * patchy), 0.5 + 0.5 * years, low, 0.0);
     }
     case 1u: { if (v.lane.y < 0.45) { c = sealed(v, d); } else { c = poured(v, d, 1u); } }
     default: { c = poured(v, d, v.kind.x); }
