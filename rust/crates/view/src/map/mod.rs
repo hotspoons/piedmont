@@ -7,6 +7,7 @@ mod card;
 mod cells;
 mod credits;
 mod find;
+mod flight;
 mod hop;
 mod index;
 mod ink;
@@ -114,6 +115,10 @@ impl Atlas {
     pub fn see(&mut self, w: &mut World, [x, y, scale]: [f64; 3]) { self.show(w, true); (self.want.x, self.want.y, self.want.scale) = (x, y, scale.clamp(FURTHEST, CLOSEST)) }
     /// A key by the browser's name, as it goes down, or down again by being held. True: it was the map's. Asked before the menu.
     pub fn key(&mut self, w: &mut World, code: &str, again: bool) -> bool {
+        if self.flying() {
+            if !again { match code { "Space" | "Enter" | "NumpadEnter" => self.sooner(), "Escape" => self.stay(w), _ => {} } }
+            return true
+        }
         let is = |a: &str| w.input.keys.get(a).is_some_and(|k| k.iter().any(|k| k == code));
         let (maps, nearer, further, usual) = (is("map"), is("mapIn"), is("mapOut"), is("mapReset"));
         if !self.open {
@@ -155,6 +160,11 @@ impl Atlas {
     pub fn pad(&mut self, w: &mut World, p: Pad) -> Pad {
         let was = std::mem::replace(&mut self.raw, p);
         let edge = |i: usize| pressed(&p, i) && !pressed(&was, i);
+        if self.flying() {
+            if edge(0) { self.sooner() } else if edge(1) { self.stay(w) }
+            self.rests = true;
+            return Pad { connected: p.connected, ..Pad::default() }
+        }
         // the D-pad's down opens it, unless a game or the player has that for something else; never a trigger
         let free = w.board.menu.is_none() && !w.input.taken("b13");
         let own = |a: &str| w.input.of(a, true).iter().any(|c| Input::far(&p, c) > 0.5 && Input::far(&was, c) <= 0.5);
@@ -182,6 +192,7 @@ impl Atlas {
     }
     /// The mouse, 0 to 1 across and down the picture. True: it was the map's.
     pub fn pointer(&mut self, w: &mut World, at: [f64; 2], size: [u32; 2], m: Mouse) -> bool {
+        if self.flying() { return true }
         let at = [at[0] * f64::from(size[0]), at[1] * f64::from(size[1])];
         let u = unit(size);
         if !self.open {
@@ -271,6 +282,7 @@ impl Atlas {
     // ---- every picture -----------------------------------------------------------------------------
 
     fn step(&mut self, w: &mut World, size: [u32; 2], dt: f64) {
+        self.travel(w, dt);
         let (me, speed, up) = place(w);
         if !self.open && up < 40.0 && self.goal.is_some_and(|g| (g[0] - me.at[0]).hypot(g[1] - me.at[1]) < THERE) { self.goal = None }
         self.guide(w, me, dt);
@@ -298,7 +310,6 @@ impl Atlas {
             p.t += dt;
             if p.t >= LONG && !p.spent && self.teleport { p.spent = true; let at = self.view.ground(p.at[0], p.at[1]); self.hop(w, at) }
         }
-        self.travel(w, dt);
         let (v, a, k) = (&mut self.view, self.want, 1.0 - (-13.0 * dt).exp());
         for (v, to) in [(&mut v.x, a.x), (&mut v.y, a.y), (&mut v.yaw, a.yaw), (&mut v.pitch, a.pitch), (&mut v.ax, 0.5), (&mut v.ay, 0.5)] { *v += (to - *v) * k }
         v.scale *= (a.scale * u / v.scale).powf(k);
@@ -386,7 +397,7 @@ impl Atlas {
         let scale = l.scale / u;
         let mut sheets = self.squares.sync(g, s, &l, l.scale, wait);
         if !s.chart.ready() { return }
-        if !self.open && (hidden || w.board.hidden || w.hides("minimap") || !self.shown || self.squares.index.is_none()) { s.chart.hide(); return }
+        if !self.open && (hidden || w.aloft.on || w.board.hidden || w.hides("minimap") || !self.shown || self.squares.index.is_none()) { s.chart.hide(); return }
         if self.squares.index.is_none() { sheets.clear() }
         let mut p = Pen { out: std::mem::take(&mut self.ink), u };
         p.out.clear();

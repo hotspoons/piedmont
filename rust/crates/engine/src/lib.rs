@@ -68,6 +68,10 @@ use site::Site;
 use weather::{Choice, Weather};
 use std::{any::{Any, TypeId}, collections::HashMap};
 
+/// `on`: nothing is written over the picture now but `hint`, at its foot; `name`: where they are, in large letters for as many seconds as are `left`
+#[derive(Clone, Debug, Default)]
+pub struct Aloft { pub on: bool, pub name: String, pub left: f64, pub hint: String }
+
 /// Everything the game is at one moment. Other crates keep what is theirs in `extra`.
 pub struct World {
     /// seconds the simulation has run, and how many steps and pictures
@@ -93,6 +97,8 @@ pub struct World {
     pub car: Option<Car>, pub car_def: Option<vehicles::CarDef>, was: (V, Quat), now: (V, Quat),
     /// the player in anything that is not a car; then `car` is none
     pub rider: Option<Rider>,
+    /// somebody is on their way over the map to a far place
+    pub aloft: Aloft,
     /// nobody is there and the camera flies; whoever the player was waits where they were left
     pub fly: Option<fly::Fly>, pub flying: fly::Flying,
     /// the car is seen from its seat
@@ -159,7 +165,7 @@ impl Default for World {
     fn default() -> Self {
         World {
             date: by_the_sun(20_741, 14.0, -76.7), rate: 1.0, time: 0.0, steps: 0, frames: 0, alpha: 1.0, paused: false, patient: false, seed: 1, board: Board::default(), wishes: Default::default(), input: Input::default(), hands: None, controls: Controls::default(), library: Default::default(), site: None, physics: Default::default(), terrain: Default::default(),
-            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, fly: None, flying: Default::default(), seated: false, lamps: None, lamps_of: 0, left: vec![], wake: Default::default(), rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), before_walk: "drive".into(), count: 0, worn: HashMap::new(), weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), standing: parked::Standing::default(), stuck: 0.0, arms: arms::Arms::default(), heaps: mouth::Heaps::default(), net: net::Net::default(), said: vec![],
+            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, fly: None, aloft: Aloft::default(), flying: Default::default(), seated: false, lamps: None, lamps_of: 0, left: vec![], wake: Default::default(), rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), before_walk: "drive".into(), count: 0, worn: HashMap::new(), weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), standing: parked::Standing::default(), stuck: 0.0, arms: arms::Arms::default(), heaps: mouth::Heaps::default(), net: net::Net::default(), said: vec![],
         }
     }
 }

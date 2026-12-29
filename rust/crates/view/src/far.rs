@@ -17,16 +17,18 @@ impl Fars {
     /// `near`: the tiles one drives on that are on the card; `busy`: how many more are being made; `up`: how high over the ground one is, m
     #[allow(clippy::too_many_arguments)]
     pub fn sync(&mut self, scene: &mut Scene, site: &mut Site, files: &mut dyn Files<Made>, near: impl Iterator<Item = (u32, u32)>, busy: usize, up: f64, all: bool) {
-        let [x, z] = site.last();
+        // (whoever flies over the map to a far place sees the far ground first, and from where they are)
+        let [x, z] = site.eye.unwrap_or(site.last());
+        let off = if site.eye.is_some() { 0.0 } else { 1e6 };
         if let Some(w) = site.outer.wanted([x, z, up]) { self.wanted = w; self.stale = true }
         let near: BTreeSet<_> = near.collect();
         if near != self.near { self.near = near; self.stale = true }
         for id in &self.wanted {
-            if !all && (self.asked.len() >= AHEAD || busy > BUSY) { break }
+            if !all && (self.asked.len() >= AHEAD || busy > BUSY && site.eye.is_none()) { break }
             if self.have.contains(id) || self.asked.contains(id) || self.broken.contains(id) { continue }
             self.asked.insert(*id);
             let (id, t, anchor) = (*id, site.outer.tiles[id].clone(), site.anchor);
-            files.want(Work::new(Some(t.pack.clone()), move |b| async move { doing("far ground"); Made::Land(id, land(b, id, &t, &anchor).await.map(|l| (l, t.photo))) }));
+            files.want(Work::new(Some(t.pack.clone()), move |b| async move { doing("far ground"); Made::Land(id, land(b, id, &t, &anchor).await.map(|l| (l, t.photo))) }).off(off));
         }
         if self.stale && (self.asked.is_empty() || !all) {
             self.stale = false;

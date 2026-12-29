@@ -98,6 +98,8 @@ impl Page {
     }
     /// the bytes wanted since this was last asked: a number and a file's name to a line, the most wanted first
     pub fn wanted(&mut self) -> String { self.post.borrow_mut().wanted() }
+    /// the numbers of those that need not come any more
+    pub fn unwanted(&mut self) -> Vec<u32> { self.post.borrow_mut().cut() }
     /// the bytes that were wanted by that number; none, and why not
     pub fn arrived(&mut self, id: u32, bytes: Option<Vec<u8>>, why: String) { self.post.borrow_mut().arrived(id, bytes.ok_or(why)) }
     pub fn resize(&mut self, w: u32, h: u32) {
@@ -110,10 +112,12 @@ impl Page {
         self.peak = self.peak.max((most(), piedmont_engine::files::did()));
         // Ground and scenery are made a little in every picture, because all of it is done here. Nobody is watching before the first.
         // (and a little more while much is missing)
-        self.post.borrow_mut().until = now() + if !self.on { 0.09 } else if self.dress.waiting() >= 12 { 0.005 } else { 0.003 };
+        self.post.borrow_mut().until = now() + if !self.on { 0.09 } else if self.atlas.traveling() { 0.01 } else if self.dress.waiting() >= 12 { 0.005 } else { 0.003 };
         if let Some(ms) = self.slice { self.post.borrow_mut().until = now() + ms / 1000.0 }
+        // (nobody plays while they are on their way to a far place: there is more time for making it, and its ground comes before everything)
+        self.post.borrow_mut().ground = self.atlas.wants_ground();
         let making = self.post.borrow().until - now();
-        let part = if self.on && self.atlas.busy() { MAP[usize::from(self.atlas.begun())] * making } else { 0.0 };
+        let part = if self.on && self.atlas.busy() && !self.atlas.flying() { MAP[usize::from(self.atlas.begun())] * making } else { 0.0 };
         self.post.borrow_mut().until -= part;
         self.share();
         if !self.on {

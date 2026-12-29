@@ -69,7 +69,7 @@ Each is nearly alone in its files.
 
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
-| Small map in the corner; the whole map | `game/map/` | There. Another than the web's: it can be moved past the map's edges; a long press takes the player there. Not: pictures of vehicles and people on it | S | `view/map/` |
+| Small map in the corner; the whole map | `game/map/` | There. Another than the web's: it can be moved past the map's edges; a long press takes the player there, a far way as a flight over the map that lasts as long as the ground takes to come (`map/flight.rs`, `map/hop.rs`; nobody is put back for being late). Not: that flight for a game that sets the player down far away; there the car is held until the ground is there. Not: pictures of vehicles and people on it | S | `view/map/` |
 | The way there by road | `game/map/route.ts` | There, on maps with a `roadgraph.bin`; a line straight there on others. It is looked for in the roads of the whole map, so that it also goes over the rivers | | `engine/route.rs` |
 
 ## Vehicles and driving

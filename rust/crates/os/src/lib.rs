@@ -17,9 +17,9 @@ impl<T: Send + 'static> Disk<T> {
             std::thread::Builder::new().name(name.into()).spawn(move || loop {
                 let w = {
                     let mut s = shelf.0.lock().unwrap();
-                    loop { if s.1 { return } if let Some(i) = least(s.0.iter().map(|w| w.off)) { break s.0.remove(i) } s = shelf.1.wait(s).unwrap() }
+                    loop { if s.1 { return } if let Some(i) = s.0.iter().position(Work::left).or_else(|| least(s.0.iter().map(|w| w.off))) { break s.0.remove(i) } s = shelf.1.wait(s).unwrap() }
                 };
-                let bytes = w.name.as_ref().map_or(Ok(vec![]), |n| at.read(n));
+                let bytes = w.name.as_ref().filter(|_| !w.left()).map_or(Ok(vec![]), |n| at.read(n));
                 if done.send(w.make(bytes).finish()).is_err() { return }
             }).expect("a thread");
         }
