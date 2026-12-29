@@ -14,7 +14,7 @@ mod timer;
 pub mod wgsl;
 pub use clouds::STORM;
 pub use data::{far_idx, far_rim, way, Block, Bud, Clouds, Corner, Eye, Form, Grown, House, Lamp, Level, Light, Noise, Photo, Piece, Plant, Point, Rect, Shapes, Sky, Sprig, Storm, Stuff, Thing, Tree, Wave, Way, Weather, DARK, OFF, QUADS, ROUND};
-pub use scene::{Scene, Shot, DRY};
+pub use scene::{traced::{Seen, Tracer}, Scene, Shot, DRY};
 pub use timer::Timer;
 pub use wgpu;
 
@@ -29,10 +29,18 @@ impl Gpu {
     /// The device has WebGPU's default limits everywhere, so that what draws here draws in every browser; a card that
     /// can do more is not told so. It counts its own time where it can, and
     /// takes photographs in blocks where it can: they are an eighth as large.
-    pub async fn open(instance: wgpu::Instance, surface: Option<&wgpu::Surface<'_>>) -> Result<Self, String> {
+    pub async fn open(instance: wgpu::Instance, surface: Option<&wgpu::Surface<'_>>) -> Result<Self, String> { Self::open_with(instance, surface, |_| None).await }
+    /// The same, with what `more` asks for of the card that was found: features beyond the usual ones, and limits in the place of WebGPU's. Nobody but the ray tracer asks.
+    pub async fn open_with(instance: wgpu::Instance, surface: Option<&wgpu::Surface<'_>>, more: impl FnOnce(&wgpu::Adapter) -> Option<(wgpu::Features, wgpu::Limits)>) -> Result<Self, String> {
         let options = wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, compatible_surface: surface, ..Default::default() };
         let adapter = instance.request_adapter(&options).await.map_err(|e| format!("no graphics driver this can use: {e}"))?;
-        let what = wgpu::DeviceDescriptor { label: Some("piedmont"), required_limits: wgpu::Limits::default(), required_features: adapter.features() & (wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TEXTURE_COMPRESSION_ETC2 | wgpu::Features::TEXTURE_COMPRESSION_BC), ..Default::default() };
+        let mut what = wgpu::DeviceDescriptor { label: Some("piedmont"), required_limits: wgpu::Limits::default(), required_features: adapter.features() & (wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TEXTURE_COMPRESSION_ETC2 | wgpu::Features::TEXTURE_COMPRESSION_BC), ..Default::default() };
+        if let Some((features, limits)) = more(&adapter) {
+            what.required_features |= features;
+            what.required_limits = limits;
+            // SAFETY: wgpu asks whoever turns on what it calls experimental to know that there may be mistakes in it. It is only turned on for a player who asked for ray tracing.
+            what.experimental_features = unsafe { wgpu::ExperimentalFeatures::enabled() };
+        }
         let (device, queue) = adapter.request_device(&what).await.map_err(|e| e.to_string())?;
         Ok(Gpu { instance, adapter, device, queue })
     }

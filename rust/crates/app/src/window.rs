@@ -1,5 +1,5 @@
 //! The game in a window: a picture for each the screen takes.
-use crate::{dress, gpu::{backends, open}, hear, options::{keep, packed, press, sounds, volumes, Options}, pad::Pads, table};
+use crate::{dress, gpu::{backends, open, scene}, hear, options::{keep, packed, press, sounds, volumes, Options}, pad::Pads, table};
 use piedmont_engine::{clock::Times, held::held, site::{Site, MB}, Game};
 use piedmont_os::place;
 use piedmont_render::{Gpu, Scene};
@@ -69,7 +69,7 @@ impl Screen {
         let window = Arc::new(l.create_window(Window::default_attributes().with_title("Piedmont").with_inner_size(LogicalSize::new(p.o.size[0], p.o.size[1]))).map_err(|e| e.to_string())?);
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends: backends(p.o.backend.as_deref())?, ..wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(p.display.clone())) });
         let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
-        let gpu = open(instance, Some(&surface))?;
+        let (gpu, traced) = open(instance, Some(&surface), p.o.rays.borrow().on)?;
         println!("{}", gpu.say());
         let (size, most) = (window.inner_size(), gpu.most());
         let mut config = surface.get_default_config(&gpu.adapter, size.width.clamp(1, most), size.height.clamp(1, most)).ok_or("this graphics driver cannot draw in a window")?;
@@ -78,7 +78,7 @@ impl Screen {
         let view = config.format.add_srgb_suffix();
         if view != config.format { config.view_formats.push(view) }
         surface.configure(&gpu.device, &config);
-        let (scene, dress) = (Scene::new(&gpu, view, &piedmont_view::stuff()), dress(&p.o));
+        let (scene, dress) = (scene(&gpu, view, traced, &p.o.rays), dress(&p.o));
         Ok(Screen { window, surface, config, view, gpu, scene, dress, card: Times::default(), sun: p.o.sun() })
     }
     /// how long it worked, without the wait for the screen

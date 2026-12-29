@@ -1,6 +1,7 @@
 //! The graphics card, by whichever way it is reached, and a picture taken without a window.
-use piedmont_render::Gpu;
-use std::{io::BufWriter, path::Path};
+use piedmont_rays::{Knobs, Rays};
+use piedmont_render::{Gpu, Scene};
+use std::{cell::RefCell, io::BufWriter, path::Path, rc::Rc};
 
 /// Vulkan on Linux and Windows and Metal on a Mac, unless asked: Vulkan runs on a Mac over MoltenVK, and Windows has D3D12.
 pub fn backends(asked: Option<&str>) -> Result<wgpu::Backends, String> {
@@ -14,7 +15,26 @@ pub fn backends(asked: Option<&str>) -> Result<wgpu::Backends, String> {
     }
 }
 pub fn instance(backends: wgpu::Backends) -> wgpu::Instance { wgpu::Instance::new(wgpu::InstanceDescriptor { backends, ..wgpu::InstanceDescriptor::new_without_display_handle_from_env() }) }
-pub fn open(instance: wgpu::Instance, surface: Option<&wgpu::Surface>) -> Result<Gpu, String> { pollster::block_on(Gpu::open(instance, surface)) }
+/// `traced`: with what the ray tracer needs. True: it has that; a card that cannot is told of, and draws as usual.
+pub fn open(instance: wgpu::Instance, surface: Option<&wgpu::Surface>, traced: bool) -> Result<(Gpu, bool), String> {
+    if !traced { return Ok((pollster::block_on(Gpu::open(instance, surface))?, false)) }
+    let mut can = Ok(());
+    let again = instance.clone();
+    let gpu = pollster::block_on(Gpu::open_with(instance, surface, |a| piedmont_rays::able(a).map_err(|e| can = Err(e)).ok()));
+    match (gpu, can) {
+        (Ok(g), Ok(())) => Ok((g, true)),
+        (Ok(g), Err(e)) => { eprintln!("piedmont: {e}"); Ok((g, false)) }
+        // (a driver may say it can and then not)
+        (Err(e), _) => { eprintln!("piedmont: no ray tracing: {e}; the usual renderer draws"); Ok((pollster::block_on(Gpu::open(again, surface))?, false)) }
+    }
+}
+/// the scene, and who draws it
+pub fn scene(g: &Gpu, format: wgpu::TextureFormat, traced: bool, knobs: &Rc<RefCell<Knobs>>) -> Scene {
+    let stuff = piedmont_view::stuff();
+    let mut s = Scene::new(g, format, &stuff);
+    if traced { s.tracer = Some(Box::new(Rays::new(g, &stuff.shapes, knobs.clone()))) }
+    s
+}
 /// stays until the card has done what it was given
 pub fn finish(g: &Gpu) -> Result<(), String> { g.device.poll(wgpu::PollType::wait_indefinitely()).map(|_| ()).map_err(|e| e.to_string()) }
 /// a canvas as a PNG

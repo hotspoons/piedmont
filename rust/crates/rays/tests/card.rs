@@ -1,0 +1,85 @@
+//! On whatever card there is; where none can trace rays the test says so and passes.
+use piedmont_rays::{able, Knobs, Rays};
+use piedmont_render::{way, Block, Corner, Eye, Gpu, Light, Photo, Piece, Shot, Sky, Stuff, Weather, Scene, COLOR};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
+
+fn gpu() -> Option<Gpu> {
+    let mut why = String::new();
+    let i = wgpu::Instance::new(wgpu::InstanceDescriptor { backends: wgpu::Backends::VULKAN, ..wgpu::InstanceDescriptor::new_without_display_handle_from_env() });
+    let g = pollster::block_on(Gpu::open_with(i, None, |a| able(a).map_err(|e| why = e).ok())).map_err(|e| why = e).ok();
+    if !why.is_empty() { eprintln!("not tried: {why}"); return None }
+    g
+}
+/// a piece of nothing but ground
+fn bare(ground: Vec<Corner>, idx: Vec<u32>) -> Piece { Piece { lamps: vec![], props: vec![], ground, idx, grid: 0, houses: vec![], house_idx: vec![], deep: 0, plain: 0, ways: vec![], way_idx: vec![], water: vec![], water_idx: vec![], photo: Some(Photo::default()), cover: None, trees: vec![], wires: vec![] } }
+#[test]
+fn a_block_on_a_lawn_has_a_shadow_and_a_sky() {
+    let Some(g) = gpu() else { return };
+    println!("{}", g.say());
+    let knobs = Rc::new(RefCell::new(Knobs::default()));
+    { let mut k = knobs.borrow_mut(); k.preset("still").unwrap(); k.set("rays", 32.0).unwrap(); k.set("bounces", 2.0).unwrap(); }
+    let stuff = Stuff { shapes: Arc::default(), ..Default::default() };
+    let mut s = Scene::new(&g, COLOR, &stuff);
+    s.tracer = Some(Box::new(Rays::new(&g, &stuff.shapes, knobs)));
+    // forty metres of flat ground, and a block two metres high in the middle
+    let ground: Vec<Corner> = [[-20.0, -20.0], [20.0, -20.0], [-20.0, 20.0], [20.0, 20.0]].map(|[x, z]| Corner { at: [x, 0.0, z], n: way([0.0, 1.0, 0.0]), uv: [x / 40.0 + 0.5, z / 40.0 + 0.5] }).into();
+    s.put(&g, (0, 0), &bare(ground, vec![0, 2, 1, 1, 2, 3]));
+    // (and one more that comes and goes: its room is given to the next)
+    s.put(&g, (1, 0), &bare(vec![Corner { at: [0.0, -9.0, 0.0], n: way([0.0, 1.0, 0.0]), uv: [0.0; 2] }; 3], vec![0, 1, 2]));
+    s.keep(|k| k == (0, 0));
+    let side = 0.6f32;
+    let light = Light { lamp: [side, 0.8, 0.0, 0.0], sun: [3.0, 3.0, 3.0, 0.0], sun_dir: [side, 0.8, 0.0, 1.0], haze: [0.0, 100.0, 0.0, 0.0], film: [1.0, 1.0, 1.0, 1.0], grade: [0.0, 1.0, 1.0, 0.0], tint: [1.0; 4], ..Default::default() };
+    let sky = Sky { light, table: Arc::new((0..48 * 32).flat_map(|_| [0.2, 0.4, 0.9]).collect()), stamp: 1 };
+    let block = Block { m: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0], tint: [0.8, 0.1, 0.1, 1.0] };
+    // from the south, a little up: the block's shadow lies to the left
+    let eye = Eye { eye: [0.0, 4.0, 12.0], at: [0.0, 1.0, 0.0], up: [0.0, 1.0, 0.0], fov: 50.0 };
+    let size = [96, 64];
+    let t = g.canvas(size);
+    s.draw(&g, &Shot { eye, sky: &sky, clouds: None, weather: Weather::default(), still: true, blocks: &[block], things: &[], lamps: &[], own: (0, 0.0), rects: &[], seconds: 0.0, sea: None, dry: &[], holes: None, ground: &|_, _| Some(0.0) }, &t.create_view(&Default::default()), size);
+    println!("{}", s.tracer.as_ref().unwrap().say());
+    let c = g.copy(&t, |_| ());
+    g.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let rgb = c.rgb().unwrap();
+    let mean = |x: usize, y: usize| -> [f32; 3] { std::array::from_fn(|i| (0..16).map(|k| f32::from(rgb[((y + k / 4) * 96 + x + k % 4) * 3 + i])).sum::<f32>() / 16.0) };
+    let (block, shade, open, air) = (mean(46, 30), mean(36, 35), mean(70, 35), mean(46, 2));
+    println!("block {block:?}, shade {shade:?}, lawn {open:?}, sky {air:?}");
+    assert!(air[2] > air[0] * 1.2, "the sky is blue");
+    assert!(block[0] > block[1] * 1.3, "the block is red");
+    assert!(shade[1] * 1.3 < open[1] && shade[1] > 2.0, "its shadow is darker than the lawn, and not black");
+}
+/// The least there is: rays straight down on a triangle, some of which miss. If this fails, the driver is at fault and not the renderer.
+#[test]
+fn a_ray_meets_a_triangle() {
+    let Some(g) = gpu() else { return };
+    let d = &g.device;
+    let buffer = |b: &[u8], usage| { let to = d.create_buffer(&wgpu::BufferDescriptor { label: None, size: b.len() as u64, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); g.queue.write_buffer(&to, 0, b); to };
+    let corners: Vec<u8> = [0.0f32, 0.0, 0.0, 8.0, 0.0, 0.0, 0.0, 0.0, 8.0].iter().flat_map(|v| v.to_le_bytes()).collect();
+    let corners = buffer(&corners, wgpu::BufferUsages::BLAS_INPUT);
+    let size = wgpu::BlasTriangleGeometrySizeDescriptor { vertex_format: wgpu::VertexFormat::Float32x3, vertex_count: 3, index_format: None, index_count: None, flags: wgpu::AccelerationStructureGeometryFlags::OPAQUE };
+    let (flags, update_mode) = (wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE, wgpu::AccelerationStructureUpdateMode::Build);
+    let blas = d.create_blas(&wgpu::CreateBlasDescriptor { label: None, flags, update_mode }, wgpu::BlasGeometrySizeDescriptors::Triangles { descriptors: vec![size.clone()] });
+    let mut tlas = d.create_tlas(&wgpu::CreateTlasDescriptor { label: None, max_instances: 1, flags, update_mode });
+    tlas[0] = Some(wgpu::TlasInstance::new(&blas, [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0], 7, 0xff, 0, wgpu::AccelerationStructureInstanceFlags::empty()));
+    let mut e = d.create_command_encoder(&Default::default());
+    e.build_acceleration_structures([&wgpu::BlasBuildEntry { blas: &blas, geometry: wgpu::BlasGeometries::TriangleGeometries(vec![wgpu::BlasTriangleGeometry { size: &size, vertex_buffer: &corners, first_vertex: 0, vertex_stride: 12, index_buffer: None, first_index: None, transform_buffer: None, transform_buffer_offset: None }]) }], [&tlas]);
+    g.queue.submit([e.finish()]);
+    let text = "enable wgpu_ray_query;
+@group(0) @binding(0) var all: acceleration_structure; @group(0) @binding(1) var<storage, read_write> out: array<f32>;
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
+  var q: ray_query; rayQueryInitialize(&q, all, RayDesc(0u, 0xffu, 0.0, 100.0, vec3f(f32(id.x) + 0.25, 5.0, f32(id.y) + 0.25), vec3f(0, -1, 0)));
+  while (rayQueryProceed(&q)) {}
+  let r = rayQueryGetCommittedIntersection(&q); out[id.y * 8u + id.x] = select(r.t + f32(r.instance_custom_data), -1.0, r.kind == RAY_QUERY_INTERSECTION_NONE);
+}";
+    let module = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(text.into()) });
+    let p = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: None, module: &module, entry_point: None, compilation_options: Default::default(), cache: None });
+    let (out, back) = (buffer(&[0; 256], wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC), buffer(&[0; 256], wgpu::BufferUsages::MAP_READ));
+    let b = d.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &p.get_bind_group_layout(0), entries: &[wgpu::BindGroupEntry { binding: 0, resource: tlas.as_binding() }, wgpu::BindGroupEntry { binding: 1, resource: out.as_entire_binding() }] });
+    let mut e = d.create_command_encoder(&Default::default());
+    { let mut c = e.begin_compute_pass(&Default::default()); c.set_pipeline(&p); c.set_bind_group(0, &b, &[]); c.dispatch_workgroups(1, 1, 1) }
+    e.copy_buffer_to_buffer(&out, 0, &back, 0, 256);
+    g.queue.submit([e.finish()]);
+    back.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap());
+    d.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let v: Vec<f32> = back.slice(..).get_mapped_range().unwrap().chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
+    for z in 0..8 { for x in 0..8 { let met = (x + z) as f32 + 0.5 < 8.0; assert_eq!(v[z * 8 + x], if met { 12.0 } else { -1.0 }, "{x} {z}") } }
+}

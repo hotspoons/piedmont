@@ -20,6 +20,13 @@ pub fn variant(program: &str, on: &[&str]) -> Result<String, String> {
     m.file(program, "")?;
     Ok(m.out)
 }
+/// one file by itself, without those it asks for: for a program that is put together elsewhere (`piedmont-rays`)
+pub fn alone(name: &str, on: &[&str], known: &[&str]) -> Result<String, String> {
+    let text = FILES.iter().find(|f| f.0 == name).ok_or_else(|| format!("there is no {name}"))?.1;
+    let mut m = Making { on, known, seen: FILES.iter().map(|f| f.0.into()).collect(), out: String::new() };
+    m.text(name, text)?;
+    Ok(m.out)
+}
 struct Making<'a> { on: &'a [&'a str], known: &'a [&'a str], seen: Vec<String>, out: String }
 impl Making<'_> {
     fn file(&mut self, name: &str, by: &str) -> Result<(), String> {
