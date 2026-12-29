@@ -59,6 +59,7 @@ piedmont_tune::knobs! {
         sun_glow: "Glow round the sun", "", [0.0, 1.0, 0.05], 0.25, "How far the haze lights up toward the sun." in "sun";
         low_sun: "Gold of a low sun", "", [0.0, 1.0, 0.05], 1.0, "How far evening and morning colour the picture." in "evening";
         night: "Night sky", "", [0.0, 1.0, 0.01], 0.12, "The light that is left on a night without a moon." in "night";
+        town: "Glow of towns", "x", [0.0, 4.0, 0.1], 1.0, "The light a town's lamps send up and the air and the clouds send back. More lights the streets between their lamps." in "night";
         moon: "Moonlight", "", [0.0, 1.0, 0.01], 0.06, "Light of a full moon, against the sun's." in "moon";
         sky_light: "Light from the sky", "x", [0.0, 4.0, 0.1], 1.7, "What reaches the shade, by day and by night.";
     }
@@ -151,7 +152,7 @@ impl Sun {
         let golden = (1.0 - (up - 4.0).abs() / 10.0).max(0.0) * day;
         // The light of the towns, as it was measured over the map: the air throws it back, warm and low in the sky, and a cloud
         // over it three times as much. Between two lamps it is what one sees by
-        let town = by(TOWN, self.town * (1.0 + 2.0 * w.grey) * night);
+        let town = by(TOWN, self.town * self.film.town * (1.0 + 2.0 * w.grey) * night);
         let season = hex(s.sky);
         let horizon = mix(mix(mix(season, hex(w.tint), w.grey), hex(0xe8a765), (golden * 0.45).min(0.9)), add(night_sky, by(town, 0.0075)), night * 0.985);
         let zenith = mix(mix(mix(season, hex(0x4f86d2), 0.55), hex(w.tint), w.grey), add(night_sky, by(town, 0.0022)), night * 0.99);
@@ -237,7 +238,7 @@ mod tests {
         assert_eq!(piedmont_tune::faults(&mut Film::default()), Vec::<String>::new());
         // a game's numbers and these begin alike
         assert_eq!(Film::of(&Numbers::default()), Film::default());
-        let of = |f: &Film| { let mut s = Sun { film: *f, ..Sun::default() }; [1_782_061_200_000.0, 1_782_061_200_000.0 + 45_000_000.0, /* a low sun */ 1_782_061_200_000.0 + 25_000_000.0, /* the moon is full */ 1_782_061_200_000.0 + 8.5 * 86_400_000.0].map(|ms| format!("{:?}", s.sky(ms, [-76.7, 39.0], [1.0, 0.0, 0.0], 0.0, None).light)).concat() };
+        let of = |f: &Film| { let mut s = Sun { film: *f, town: 3.0, ..Sun::default() }; [1_782_061_200_000.0, 1_782_061_200_000.0 + 45_000_000.0, /* a low sun */ 1_782_061_200_000.0 + 25_000_000.0, /* the moon is full */ 1_782_061_200_000.0 + 8.5 * 86_400_000.0].map(|ms| format!("{:?}", s.sky(ms, [-76.7, 39.0], [1.0, 0.0, 0.0], 0.0, None).light)).concat() };
         assert_eq!(piedmont_tune::idle(&Film::default(), of), Vec::<&str>::new());
     }
     #[test]

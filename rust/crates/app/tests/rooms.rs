@@ -9,7 +9,7 @@ use std::path::PathBuf;
 const SIZE: [u32; 2] = [960, 600];
 const DT: f64 = 1.0 / 60.0;
 
-/// `BOXES`: in the houses of somebody else (piedmont-make's example), put in as a plugin would; `AT`: east,north; `MOST`: how many doors; `GARAGE`: those of garages, and no others; `PICTURES`: where they go
+/// `BOXES`: in the houses of somebody else (piedmont-make's example), put in as a plugin would; `RAYS`: how the ray tracer is set, if it is to draw them; `AT`: east,north; `MOST`: how many doors; `GARAGE`: those of garages, and no others; `PICTURES`: where they go
 #[test]
 #[ignore = "needs a baked map and a card, or VK_DRIVER_FILES with one of software"]
 fn one_can_walk_in_at_the_doors() {
@@ -26,8 +26,11 @@ fn one_can_walk_in_at_the_doors() {
     g.ready(true).unwrap();
     if std::env::var("BOXES").is_ok() { g.world.makers.put(piedmont::make::Layer::Plugin, "building", "boxes", Default::default(), std::sync::Arc::new(piedmont::make::boxes::Boxes)) }
     g.world.date = piedmont::engine::by_the_sun(20_741, hour, g.world.site.as_ref().unwrap().place[0]);
-    let gpu = gpu::open(gpu::instance(gpu::backends(None).unwrap()), None, false).unwrap().0;
-    let mut s = Scene::new(&gpu, COLOR, &piedmont_view::stuff());
+    let knobs = std::rc::Rc::new(std::cell::RefCell::new(piedmont_rays::Knobs::default()));
+    if let Ok(r) = std::env::var("RAYS") { let mut k = knobs.borrow_mut(); k.on = true; for w in r.split(',') { k.say(w).unwrap() } }
+    let traced = knobs.borrow().on;
+    let (gpu, can) = gpu::open(gpu::instance(gpu::backends(None).unwrap()), None, traced).unwrap();
+    let mut s = gpu::scene(&gpu, COLOR, &can, &knobs);
     let mut dress = Dress::new(Box::new(Disk::new(&files, "scene")), 200.0, 1).with(&g.world.makers);
     let canvas = gpu.canvas(SIZE);
     let view = canvas.create_view(&Default::default());
@@ -37,7 +40,7 @@ fn one_can_walk_in_at_the_doors() {
         let c = &mut g.world.camera;
         (c.eye, c.at, c.up, c.fov) = (from, to, [0.0, 1.0, 0.0], 70.0);
         let mut sun = piedmont_view::light::Sun::default();
-        for _ in 0..8 { piedmont_view::draw(&gpu, s, &mut sun, &g.world, None, None, &view, SIZE); gpu::finish(&gpu).unwrap() }
+        for _ in 0..if traced { 20 } else { 8 } { piedmont_view::draw(&gpu, s, &mut sun, &g.world, None, None, &view, SIZE); gpu::finish(&gpu).unwrap() }
         gpu::shot(&gpu, &canvas, &d.join(name)).unwrap();
         g.world.camera = was;
     };

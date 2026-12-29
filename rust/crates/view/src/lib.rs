@@ -41,6 +41,7 @@ pub use makers::built_in;
 pub use stuff::stuff;
 pub use figures::{block, blocks, things, yaw_pose};
 use piedmont_engine::{camera::Camera, looks::Knob, World};
+pub use figures::blinks;
 use figures::lights;
 use light::Sun;
 use piedmont_render::{wgpu::TextureView, Eye, Gpu, Scene, Shore, Shot, Swell};
@@ -77,7 +78,8 @@ pub fn draw(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &World, words: Option<&Wor
     sky.night = night::over(w, up, grey, sky.light.sun_dir[3]);
     let mut weather = sun.over.falling(k, at, up, dt.unwrap_or(0.0));
     let holes = tunnels::holes(w);
-    if holes.is_some() || w.site.as_ref().is_some_and(|s| s.doors.room(c.eye).is_some()) { weather.count = 0 }
+    // (under a roof the renderer lets none fall, and what falls before the window is still seen)
+    if holes.is_some() { weather.count = 0 }
     (weather.count, weather.cover) = (((f64::from(weather.count) * sun.look[Knob::Fall]) as u32).min(60_000), weather.cover * sun.look[Knob::FallOpacity] as f32);
     weather.kept = w.wishes.upkeep as f32;
     let clouds = sun.over.clouds(k, at, base, &sun.lit, sun.look[Knob::Lightning]);
@@ -89,7 +91,7 @@ pub fn draw(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &World, words: Option<&Wor
     all.extend(arms::things(w));
     all.extend(heaps::things(w));
     lamps.splice(own..own, arms::lamps(w));
-    let swell = w.site.as_ref().map(|s| { let (breeze, band, row) = s.waves.told(w.time); Swell { wash: wake::washes(w), breeze, band, row, fetch: OPEN as f32, shore: s.sea.then(|| Shore { corner: s.lee.corner.map(|v| v as f32), step: reach::STEP as f32, side: reach::SIDE as u32, dots: s.lee.dots.clone(), stamp: s.lee.stamp }) } }).unwrap_or_default();
+    let swell = w.site.as_ref().map(|s| { let (breeze, band, row) = s.waves.told(w.time); Swell { piers: water::piers(w), wash: wake::washes(w), breeze, band, row, fetch: OPEN as f32, shore: s.sea.then(|| Shore { corner: s.lee.corner.map(|v| v as f32), step: reach::STEP as f32, side: reach::SIDE as u32, dots: s.lee.dots.clone(), stamp: s.lee.stamp }) } }).unwrap_or_default();
     veil::with_built(w, |built| hud::with(w, words, size, |rects, letters| s.draw(g, &Shot { eye: c, sky: &sky, clouds: Some(&clouds), weather, still: dt.is_none(), blocks: &blocks(w), things: &all, puffs: &arms::puffs(w).into_iter().chain(wake::spray(w)).collect::<Vec<_>>(), veils: &veil::all(w), built, lamps: &lamps, own: (own, w.lit() as f32), rects, letters, seconds: w.time, sea: w.site.as_ref().filter(|s| s.sea).map(|_| [SEA as f32, SEEN]), swell: &swell, dry: &tunnels::dry(w), holes: holes.as_deref(), ground: &|x, z| w.ground(x, z) }, to, size)))
 }
 

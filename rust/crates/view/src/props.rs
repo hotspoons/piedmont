@@ -9,7 +9,7 @@ use piedmont_render::{Foot, Gpu, Lamp, Part, Point, Scene, Shapes, Thing, Tree};
 type S = [f64; 3];
 
 /// a shape in the making: flat faces, each with its colour and its finish (how rough, how much of a metal, how much of a lamp)
-pub struct Shape<'a> { s: &'a mut Shapes, first: u32, start: u32, pub tint: S, pub finish: [u8; 3], /** 1 to 4: whoever puts it somewhere says the colour */ pub slot: i8, /** what it is made of, where that is not for its finish to say: 3 poured, 4 laid of blocks, 5 poured and beside a lane (cast_look.wgsl) */ pub mark: u8 }
+pub struct Shape<'a> { s: &'a mut Shapes, first: u32, start: u32, pub tint: S, pub finish: [u8; 3], /** 1 to 4: whoever puts it somewhere says the colour */ pub slot: i8, /** what it is made of, where that is not for its finish to say: 3 poured, 4 laid of blocks, 5 poured and beside a lane (cast_look.wgsl), 6 the sheeting of a sign, that sends a headlamp's light back */ pub mark: u8 }
 impl<'a> Shape<'a> {
     pub fn new(s: &'a mut Shapes) -> Self { let (first, start) = (s.corners.len() as u32, s.idx.len() as u32); Shape { s, first, start, tint: [0.5; 3], finish: [180, 0, 0], slot: 0, mark: 0 } }
     pub fn done(self) -> u32 { self.s.end(self.first, self.start) }
@@ -19,6 +19,9 @@ impl<'a> Shape<'a> {
         self.s.corners.len() as u32 - 1
     }
     pub fn three(&mut self, i: [u32; 3]) { self.s.idx.extend(i) }
+    /// how many corners there are by now, and those from one on
+    pub fn len(&self) -> usize { self.s.corners.len() }
+    pub fn corners(&mut self, from: usize) -> &mut [Point] { &mut self.s.corners[from..] }
 }
 fn unit(a: S) -> S { let l = a.iter().map(|v| v * v).sum::<f64>().sqrt().max(1e-9); a.map(|v| v / l) }
 fn cross(a: S, b: S) -> S { [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]] }

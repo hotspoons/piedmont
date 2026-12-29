@@ -195,6 +195,8 @@ impl Roads {
         best
     }
     /// out of the traffic: somebody has it now
+    /// what is solid of it, near the player
+    pub fn body(&self, i: usize) -> Option<RigidBodyHandle> { self.bodies.get(&i).map(|b| b.0) }
     pub fn take(&mut self, i: usize, p: &mut Physics) { self.t.d.cars[i].out = true; self.swerves.remove(&i); self.taken.insert(i); if let Some(b) = self.bodies.remove(&i) { p.remove(b.0) } }
     /// Nobody has it any more: it may be put on a road again, out of sight.
     pub fn back(&mut self, i: usize) { self.taken.remove(&i); let c = &mut self.t.d.cars[i]; (c.out, c.x, c.y) = (true, 0.0, 0.0) }

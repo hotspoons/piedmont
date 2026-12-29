@@ -49,23 +49,24 @@ fn hung(l: &Leaf, open: f64, out: &mut Vec<House>) {
 }
 impl Up {
     /// a building's corners are nothing, or what they were
-    fn hide(&self, g: &Gpu, id: Id, whole: &[House], gone: bool) -> bool {
-        let (Some((_, [a, b])), Some((v, ..))) = (self.stood.iter().find(|s| s.0 == id), &self.houses) else { return false };
-        if (b - a) as usize != whole.len() { return false }
+    fn hide(&self, g: &Gpu, id: Id, whole: &[House], gone: bool) -> Option<[u32; 2]> {
+        let (Some((_, [a, b])), Some((v, ..))) = (self.stood.iter().find(|s| s.0 == id), &self.houses) else { return None };
+        if (b - a) as usize != whole.len() { return None }
         let one = core::mem::size_of::<House>();
         if gone { g.queue.write_buffer(v, u64::from(*a) * one as u64, &vec![0; whole.len() * one]) } else { g.queue.write_buffer(v, u64::from(*a) * one as u64, bytes(whole)) }
-        true
+        Some([*a, *b])
     }
 }
 impl Scene {
     /// The building is drawn hollow from now on. False: the piece it is on has another one there.
     pub fn open(&mut self, g: &Gpu, id: Id, key: (u32, u32), n: &Inner) -> bool {
         self.shut(g, id);
-        if !self.pieces.get(&key).is_some_and(|u| u.hide(g, id, &n.whole, true)) { return false }
+        let Some(of) = self.pieces.get(&key).and_then(|u| u.hide(g, id, &n.whole, true)) else { return false };
         let buffer = |b: &[u8]| { let to = g.device.create_buffer(&wgpu::BufferDescriptor { label: Some("inner"), size: (b.len() as u64).max(16), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); if !b.is_empty() { g.queue.write_buffer(&to, 0, b) } to };
         let mut leaf = vec![];
         for l in n.leaves.iter().flatten() { hung(l, 0.0, &mut leaf) }
         let all = [bytes(&n.show), bytes(&n.rooms), bytes(&n.things), bytes(&leaf)];
+        if let Some(t) = &mut self.tracer { t.open(g, id, key, of, n, &leaf) }
         self.inners.insert(id, In {
             key, whole: Arc::new(n.whole.clone()), leaves: Arc::new(n.leaves.clone()), lamps: Arc::new(n.lamps.clone()), round: n.round, t: vec![0.0; n.leaves.len()], within: None, weight: all.iter().map(|b| b.len() as u64).sum(),
             show: (buffer(all[0]), n.plain, n.show.len() as u32), rooms: (buffer(all[1]), n.rooms.len() as u32), things: (buffer(all[2]), n.things.len() as u32), leaf: (buffer(all[3]), leaf.len() as u32),
@@ -73,7 +74,7 @@ impl Scene {
         true
     }
     /// and as the piece has it
-    pub fn shut(&mut self, g: &Gpu, id: Id) { if let Some(i) = self.inners.remove(&id) { if let Some(u) = self.pieces.get(&i.key) { u.hide(g, id, &i.whole, false); } } }
+    pub fn shut(&mut self, g: &Gpu, id: Id) { if let Some(i) = self.inners.remove(&id) { if let Some(u) = self.pieces.get(&i.key) { u.hide(g, id, &i.whole, false); } if let Some(t) = &mut self.tracer { t.shut(id, &i.whole) } } }
     /// those that are open
     pub fn opened(&self) -> impl Iterator<Item = Id> + '_ { self.inners.keys().copied() }
     /// `t`: how far each of its doors is open; `within`: the storey somebody is on
@@ -85,9 +86,18 @@ impl Scene {
         let mut leaf = Vec::with_capacity(i.leaf.1 as usize);
         for (ls, t) in i.leaves.iter().zip(t) { for l in ls { hung(l, *t, &mut leaf) } }
         if leaf.len() == i.leaf.1 as usize { g.queue.write_buffer(&i.leaf.0, 0, bytes(&leaf)) }
+        if let Some(t) = &mut self.tracer { t.swing(g, id, &leaf) }
     }
     /// a piece came that has a building that is open
-    pub(super) fn again(&mut self, g: &Gpu, key: (u32, u32)) { let up = &self.pieces[&key]; self.inners.retain(|id, i| i.key != key || up.hide(g, *id, &i.whole, true)) }
+    pub(super) fn again(&mut self, g: &Gpu, key: (u32, u32)) {
+        let (up, tracer) = (&self.pieces[&key], &mut self.tracer);
+        self.inners.retain(|id, i| {
+            if i.key != key { return true }
+            let of = up.hide(g, *id, &i.whole, true);
+            if let Some(t) = tracer { match of { Some(of) => t.again(*id, of), None => t.shut(*id, &[]) } }
+            of.is_some()
+        })
+    }
     pub(super) fn room_lamps(&self) -> Vec<Lamp> { self.inners.values().flat_map(In::storey).collect() }
     /// what keeps the sun and the grass out of them
     pub(super) fn walls<'a>(all: &'a BTreeMap<Id, In>, holds: impl Fn(([f32; 3], f32)) -> bool + 'a) -> impl Iterator<Item = (&'a wgpu::Buffer, u32)> + 'a { all.values().filter(move |i| holds(i.round)).flat_map(|i| [(&i.show.0, i.show.2), (&i.leaf.0, i.leaf.1), (&i.rooms.0, if i.seen() { i.rooms.1 } else { 0 })]).filter(|b| b.1 > 0) }

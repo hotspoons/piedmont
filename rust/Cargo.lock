@@ -2968,6 +2968,7 @@ version = "0.0.0"
 dependencies = [
  "naga",
  "piedmont-render",
+ "piedmont-tune",
  "pollster",
  "serde_json",
  "wgpu",

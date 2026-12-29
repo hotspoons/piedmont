@@ -29,6 +29,7 @@ piedmont_tune::knobs! {
     pub struct March "march", "Clouds, how finely" in "clouds" {
         steps: "Looks along a ray", "", [8.0, 160.0, 4.0], 56.0, "Fewer cost less and show bands." in "sky";
         toward: "Looks toward the sun", "", [1.0, 12.0, 1.0], 5.0, "From each of those. Fewer cost less and flatten them." in "sky";
+        shafts: "Rain under storms", "x", [0.0, 4.0, 0.1], 1.0, "How thick the rain looks that hangs under a storm far off. It changes no rain." in "storm";
     }
 }
 /// `Told` of shaders/cloudset.wgsl
@@ -146,7 +147,7 @@ impl Clouding {
             if self.storm_stamp != s.stamp { self.storm_stamp = s.stamp; g.queue.write_texture(self.storms.as_image_copy(), &s.map, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(STORM.0 * 4), rows_per_image: None }, self.storms.size()); }
             t.storm_at = [s.at[0] as f32, s.at[1] as f32, (1.0 / STORM.1) as f32, 1.0];
             t.storm = [s.base, s.top + 100.0, f32::from(u8::from(s.wet)), 0.0];
-            t.fall = s.fall;
+            t.fall = s.fall; t.fall[3] *= self.march.shafts as f32;
         }
         (self.lowest, self.floor) = (c.lowest, c.floor);
         let Some((at, wind)) = self.shown else { return Seen::default() };

@@ -14,23 +14,26 @@ drawn over the traced one, behind what stands before it. The last column is the 
 | the usual renderer draws | here | what is missing | setting |
 |---|---|---|---|
 | ground, streets, paint, stream beds | traced | | `rays`, `scale`, `reach` |
-| buildings, fronts, windows with a room behind the pane | traced | the room is a picture behind the pane, not a place light goes into | |
-| trees and shrubs | traced, near ones lean in the wind | leaves do not flutter by themselves; woods far off are whole trees and not cards | `wind`, `reach` |
-| grass, clumps, fallen leaves | traced | stands still in the wind | `grass` |
+| buildings, fronts, windows with a room behind the pane, names and logos on shops | traced | the room is a picture behind the pane, not a place light goes into; of a hollow building the panes are too | |
+| rooms of a building one can walk into, their doors, furniture and lamps | traced, always and not only while a door is open | the day in their windows is a bright pane, as in the usual renderer: no sunbeam falls through it | `lights`, `bounces` |
+| roads somebody built in the air | traced | | |
+| gates of races, the wake of a boat | over | not mirrored, no shade | |
+| trees and shrubs | traced, near ones lean in the wind | leaves do not flutter by themselves; woods far off are whole trees and not cards, with closed twigs from 300 m on | `wind`, `woods` |
+| grass, clumps, fallen leaves | traced, lean in the wind patch by patch | blades do not bend | `grass`, `sway` |
 | cars, people, animals, boats, aircraft, signs, masts, weapons | traced | | |
 | power lines | over, so that thin ones do not break up; their shade and their picture in mirrors are traced, 3 cm thick | | |
-| streams, ponds, foam, the sea | traced: they mirror what stands there, and one sees into them | light is not bent on its way in | `reflections`, `bounces` |
+| streams, ponds, foam, the sea | traced: they mirror what stands there, and one sees into them; light is bent on the way in, and the sun reaches the bed | water takes no light from the sun on its way to the bed | `reflections`, `bounces` |
 | the sun, soft shadows, the clouds' shade | traced | | `rays` |
 | the sky's light, light from wall to wall | traced | | `bounces` |
 | what paint, glass, water and wet streets mirror | traced | | `reflections` |
 | street lamps, headlights, tail lights, signals, fires, tunnels | traced, with shadows | sixteen for each square of 8 m | `lights` |
 | their glass | over; in mirrors traced | | |
 | lit windows | traced, as lights of their size (the usual renderer has them light nothing) | from 22 m on they light nothing | `windows` |
-| fire, smoke, dust | over; mirrored and with a shade | streaks and flashes are not mirrored; over the picture no shade falls on smoke | `smoke` |
-| rain and snow in the air | over | not mirrored | |
+| fire, smoke, dust, flashes, streaks | over; mirrored, and smoke has a shade | over the picture no shade falls on smoke | `smoke` |
+| rain and snow in the air | over | not mirrored: a drop is far thinner than a ray is wide there | |
 | wet ground, puddles, snow that lies | traced | | `reflections` |
 | clouds, stars, sun and moon | over; in mirrors the clouds round about | | |
-| haze and fog | as in the usual renderer, on what the eye sees | no beams of light in it, none in mirrors | |
+| haze and fog | as in the usual renderer on what the eye sees; between what is mirrored and the mirror too; lamps have cones of light in it and what shades the sun leaves it dark | in the sky's part of the picture lamps' cones are only smoothed over time | `beams` |
 | exposure, local tone, bloom, film, map, letters | the same code | | |
 
 ## What wgpu 31.0.1 offers
@@ -80,15 +83,35 @@ and a triangle; `rows[custom_data + part]` says what the corners of that part me
 | fire and smoke | a ball in a cube for each, met by as many rays as it covers | yes | whenever they move, which is always |
 
 - **Two wholes.** `still` has all that stays: the map's pieces, trees, what stands about. It is chosen again when the eye has gone 64 m or the map has another piece, at most twice a second. `near` has what moves, the grass and the sea, and is built again when any of that is another. A ray asks `near` first and `still` only as far as what it met there. The first rows of the table are those of `near`, so a car that moves writes a few kilobytes and not the rows of 167 000 places.
-- **How many.** Every tree is a place of its own. Round a street of crofton-world that is 67 000 places with rays going 1.5 km, 167 000 with 3 km and 572 000 with 12 km; `near` has about 1 250 there, 1 100 of them patches of grass. *Planned:* woods far off as clumps.
+- **How many.** Every tree is a place of its own, as far off as the map has pieces (`woods` can stop them sooner): some 570 000 round a street of crofton-world; `near` has about 1 250 there, 1 100 of them patches of grass. *Planned:* woods far off as clumps.
+- **How far.** The eye sees as far as there is land, whatever `reach` says: that is only for light, shadows and mirrors. (It was not so at first, and from the air the land ended 1.5 km off.)
 - **Grass** (`grass.rs`, `plant.wgsl`). The other renderer works out every blade in every picture; here it is done once for a patch, by the same rule for where, how many, how tall and how wide. A ray from above says how high the ground is and what grows there, so streets and roofs stay bare. It stands still: wind is *planned*. In one picture at most four megabytes are planted, the nearest first.
 - **Streaming** is the scene's own. It hands each piece on as it comes and says which to keep; what a piece had in the arena is free again and joined with its neighbours.
 - **Moving parts** (wheels, limbs) are shapes of their own in the engine already, so nothing needs a refit. The nearest trees (`wind` of them) stand with what moves and lean with the gusts, each as a whole; the rest stand still.
 - **Coplanar things.** The usual renderer draws one of two streets on the same place as if nearer to the eye. A ray cannot do that, so it is laid 2 cm higher, and 35 cm on the coarse ground far off.
 
+**What there is room for.** A map may be larger than the card, so what is given its room is chosen by how far off it is:
+
+- *Corners and structures.* `memory` is the share of the card's memory the whole game may take while rays are on. The app asks the driver how
+  much there is (Vulkan's own heap; on a Mac all of its memory; where nobody tells, 4 GB are taken for true); what the usual renderer holds and 400 MB for grass, trees and
+  the denoiser go off it, and the rest is the map's, but never less than 512 MB. Where that isn't free beside the game either (a fifth of the card is left
+  to others), rays stay off and the menu says "too little memory" with the numbers. `PIEDMONT_CARD_MB=3000` pretends a card of that size. If the card refuses room all the same, the map gets a tenth less than it had. An eighth of the arena is kept free for the coarse
+  ground, trees and grass. When a piece finds no room, whatever is farthest makes way: first its ground, streets, water and wires, and the
+  coarse ground of the horizon, which is always there, is shown in their place (`Tracer::coarse`, `view/src/far.rs`); its houses
+  stay until they are three times as far off as the ground that went. Trees and what stands about always stay. When there is
+  room again, or the eye has come nearer, the piece is asked for once more (`Tracer::from`), a few at a time.
+- *Photographs.* A program knows as many pictures as the card lets it, 4 096 at most, two to a piece. Whenever what stays is put
+  together, the pieces that are largest in the picture get their own, and the rest look at their part of the photograph of the coarse
+  ground over them (`share` in `world.rs`, `on_photo` in `hit.wgsl`).
+- *Numbers.* A place has 24 bits for the number of its first row: the nearest are counted first, and the farthest trees are left out past that.
+- What is left out is said in the menu's line and in the log ("0 parts left over" where nothing is).
+
+Tables of a fixed size and what is past their end: lamps 1 024, the nearest, 16 to a square of 8 m; lit windows 2 048, the nearest, 16 to a
+square of 4 m; dry roads below the sea 24; puffs 2 048; kinds of trees 64. `tests/card.rs` fills all of them over their edge but the last.
+
 **Memory.** At present all geometry is on the card twice: in the usual renderer's buffers and in the arena, with the
-structures on top (wgpu does not say how large those are). Turning rays on should in the end not upload the first, and
-the structures of pieces should be compacted. For crofton-world, 7.0 million triangles, the arena holds 397 MB. Until then `--card` counts only the usual renderer's share.
+structures on top (wgpu does not say how large those are; 64 bytes for a triangle are reckoned with). Turning rays on should in the end not upload the first, and
+the structures of pieces should be compacted. Until then `--card` counts only the usual renderer's share.
 
 ## What a place is made of (`shaders/hit.wgsl`, `text.rs`)
 
@@ -175,6 +198,19 @@ For a picture that holds still there is `gather`: the sum goes on until somethin
   cost, or why rays do not run.
 - **Games** read and set them as `engine.settings()` and `engine.set('rays.bounces', 3)` (`script/native.ts`); `rays.on` turns
   rays on and off. What a game sets is not kept. The engine only passes names and numbers on (`engine/src/settings.rs`).
+
+**Starting**: the programs are made beside the game (`ready.rs`), which goes on by the usual renderer; the menu says
+"preparing" and for how long. On Vulkan what the driver made is kept in the cache folder under `programs/`; Metal and D3D12
+have no such door in wgpu, and there it is left to the system.
+
+**Too slow**: if the card takes more than 100 ms a picture for four seconds, rays go down one step (ultra, high, medium,
+low, then fewer dots), and the menu and the log say so. The settings file keeps what was chosen.
+
+**A card that is lost** is opened again with rays off, and they are off in the settings file too. The same holds if the game
+ended within 20 s after rays began to draw (`rays-on-trial` in the cache folder). The menu says why.
+
+**Memory**: the menu and the log say about how much rays take on the card. Corners, pictures and rows are counted; the
+structures over them are reckoned at 64 bytes a triangle and 128 a place, since wgpu does not tell.
 
 A card that lacks something is named with what it lacks, and the usual renderer draws. It also draws if a card refuses
 something later on. The log says either way, in lines that begin with `rays:`; while they are on it says every five

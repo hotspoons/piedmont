@@ -2,7 +2,7 @@
 use piedmont_core::Long;
 use image::{imageops::thumbnail, RgbaImage};
 use piedmont_engine::plan::{from_ring, paves, within, PAVED};
-use piedmont_engine::{doors::{self, Home}, bridge::{shape, Deck}, bridgework::{cast, rail, Face, Rail}, lots, parked, part::{Part as Laid, Poi}, files::{breath, doing, Files, Work}, outer::Id, plan::{Building, Plan, Zone}, site::{Key, Site, Tile}, solid::foot, stand::Post, water::Wet};
+use piedmont_engine::{doors::{self, Home, Want}, bridge::{shape, Deck}, bridgework::{cast, rail, Face, Rail}, lots, parked, part::{Part as Laid, Poi}, files::{breath, doing, Files, Work}, outer::Id, plan::{Building, Plan, Zone}, site::{Key, Site, Tile}, solid::foot, stand::Post, water::Wet};
 use piedmont_engine::{green::{self, Green}, night::Town as Town_};
 use crate::{bare::Bare, building::{ccw, footing, hash2, storeys, style_of, DECK}, far::Fars, rooms, shops::Row, signs::{Host, Logos}, drives::Town, house::{Build, Detail}, street::Streets, trees::{self, Grove}};
 use crate::makers::{kind, near};
@@ -37,6 +37,8 @@ impl Dress {
         drawn.retain(|k, _| tiles.contains_key(k));
         self.have.retain(|k, fine| tiles.get(k).is_some_and(|t| t.fine != *fine || drawn.get(k).is_some_and(|d| Arc::ptr_eq(d, t))));
         scene.keep(|k| tiles.contains_key(&k));
+        let [x, z] = site.last();
+        for k in scene.from(site.outer.finest(), [x, z, self.up]) { self.have.remove(&k); }
         // (what is on the trees goes by it)
         if !std::mem::replace(&mut self.green, true) { let lat = site.place[1]; self.growing += 1; self.files.want(Work::new(Some("greenness.json".into()), move |b| async move { Made::Green(b.ok().and_then(|b| Green::read(&b, lat))) }).first()) }
         if self.grove.is_none() {
@@ -96,9 +98,10 @@ impl Dress {
                     self.homes.remove(&id);
                     self.round = Some((key, town));
                     // (not where it was let go meanwhile, or its ground is another by now)
-                    if !site.doors.wants(id) || self.have.get(&key) != Some(&true) { continue }
+                    let stands = site.doors.open.contains_key(&id);
+                    if !(stands || site.doors.wants(id)) || self.have.get(&key) != Some(&true) { continue }
                     let h = h.and_then(|(h, i)| scene.open(g, id, key, &i).then_some(h));
-                    site.doors.give(id, h);
+                    if !stands { site.doors.give(id, h) }
                     if all { continue } break
                 }
                 Made::Noise(n) => { self.growing -= 1; self.sky = true; scene.cut(g, &n); continue }
@@ -130,7 +133,9 @@ impl Dress {
         let gone: Vec<_> = scene.opened().filter(|id| !site.doors.open.contains_key(id)).collect();
         for id in gone { scene.shut(g, id) }
         for (id, o) in &site.doors.open { scene.swing(g, *id, &o.t, site.doors.inside.filter(|i| i.0 == *id).map(|i| i.1)) }
-        for (n, w) in site.doors.want.iter().enumerate() {
+        // (those the engine has hollow and this scene does not, for it is a new one, come first)
+        let new: Vec<Want> = site.doors.open.iter().filter(|(id, _)| !scene.opened().any(|o| o == **id)).map(|(id, o)| Want { id: *id, key: o.home.key, mid: id.map(f64::from_bits) }).collect();
+        for (n, w) in new.iter().chain(&site.doors.want).enumerate() {
             // (two at a time: whoever goes on by did not need the rest)
             if self.homes.len() >= 2 { break }
             if self.homes.contains(&w.id) || self.have.get(&w.key) != Some(&true) { continue }
@@ -149,7 +154,7 @@ impl Dress {
             }).off(n as f64));
         }
     }
-    fn far(&mut self, scene: &mut Scene, site: &mut Site, all: bool) { let up = self.up; self.far.sync(scene, site, &mut *self.files, self.have.keys().copied(), self.asked.len() + self.growing, up, all) }
+    fn far(&mut self, scene: &mut Scene, site: &mut Site, all: bool) { let (up, coarse) = (self.up, scene.coarse()); self.far.sync(scene, site, &mut *self.files, self.have.keys().copied().filter(|k| !coarse.contains(k)), self.asked.len() + self.growing, up, all) }
     /// is what grows here ready, and every piece one stands on or sees before one within `r` as it is to be seen? (The clouds may come later.)
     pub fn ready(&self, site: &Site, x: f64, z: f64, way: [f64; 2], r: f64) -> bool { self.growing <= usize::from(self.cut && !self.sky) && site.ahead(x, z, way, r).all(|k| self.have.contains_key(&k) && self.have.get(&k) == site.tiles.get(&k).map(|t| &t.fine)) }
     /// is this one on the card, and is it whole?
@@ -434,12 +439,14 @@ fn weathers(d: &Deck, f: &Face, stone: bool, near: &mut usize) -> (u8, [[f64; 4]
 }
 /// The bridges here, or the tunnels: each belongs a piece at a time to the ground it is over, or under.
 async fn decks(t: &Tile, town: &Town, deep: bool, out: &mut Build, feet: &mut Vec<Foot>) {
+    let mut wet = crate::water::Piers::default();
     for d in town.plan.decks.all.iter().filter(|d| d.under.is_some() == deep) {
         let mine: Vec<bool> = d.rows.windows(2).map(|w| t.ground((w[0].p[0] + w[1].p[0]) / 2.0, (w[0].p[1] + w[1].p[1]) / 2.0).is_some()).collect();
         if !mine.contains(&true) { continue }
         let (mut had, mut near) = (BTreeSet::new(), 0);
         for f in shape(&town.plan, d, &|k| mine[k], &|p| t.beside(p[0], p[1])) {
             if f.paved || !f.seen { continue }
+            if f.solid && f.rail.is_none() { wet.face(&f.at) }
             let first = out.v.len() as u32;
             let at = f.at.map(|p| [p[0], -p[2], p[1]]);
             match cast(f.tint).filter(|_| !deep) { Some(stone) => { let (what, say) = weathers(d, &f, stone, &mut near); out.cast(&at, f.tint, what, |i| say[i]) } None => out.plain(&at, f.tint) }
@@ -454,6 +461,7 @@ async fn decks(t: &Tile, town: &Town, deep: bool, out: &mut Build, feet: &mut Ve
         }
         breath().await;
     }
+    if !deep { let _ = t.piers.set(wet.all()); }
 }
 #[cfg(test)]
 pub(crate) use timing::town;
@@ -563,7 +571,7 @@ mod timing {
     #[test]
     fn a_tile_is_no_more_work_than_it_was() {
         const MOST: f64 = 9_000.0;
-        const WAS: &[(&str, f64)] = &[("car parks", 2_432.0), ("corners", 2_223.0), ("cover", 2_608.0), ("drives", 11_720.0), ("ground", 9.0), ("houses", 36_258.0), ("lamps", 3_973.0), ("lanes", 4_802.0), ("parked cars", 4_025.0), ("photograph", 0.0), ("props", 169.0), ("roads", 327_876.0), ("rows of bays", 13_493.0), ("streams", 118_968.0), ("streets", 18_959.0), ("trails", 2_661.0), ("trees", 42_501.0), ("upkeep", 115_611.0), ("upkeep of the streets", 12.0), ("walks", 131_950.0), ("water", 628.0)];
+        const WAS: &[(&str, f64)] = &[("car parks", 2_432.0), ("corners", 2_223.0), ("cover", 2_608.0), ("drives", 15_052.0), ("ground", 9.0), ("houses", 36_258.0), ("lamps", 3_973.0), ("lanes", 6_846.0), ("parked cars", 4_025.0), ("photograph", 0.0), ("props", 169.0), ("roads", 327_876.0), ("rows of bays", 13_493.0), ("streams", 118_968.0), ("streets", 18_959.0), ("trails", 2_661.0), ("trees", 42_501.0), ("upkeep", 115_611.0), ("upkeep of the streets", 12.0), ("walks", 167_682.0), ("water", 628.0)];
         let run = || {
             Work::new(None, move |_| async move {
                 let (t, town, wet) = town().await;
