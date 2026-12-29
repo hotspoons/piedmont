@@ -374,7 +374,8 @@ impl<'a> Streets<'a> {
                 if let Some(u) = on { arms.push(arm(u, 1.0, o, w, sharp)) }
                 if let Some(u) = back { arms.push(arm(u, -1.0, o, w, sharp)) }
             }
-            fn arm(u: P, k: f64, o: &Road, who: usize, sharp: bool) -> Arm { let (a, b) = (o.off - o.half, o.off + o.half); if k > 0.0 { Arm { u, lo: a, hi: b, who, sharp } } else { Arm { u, lo: -b, hi: -a, who, sharp } } }
+            // (the corner beside a link is seen to like that of a hairpin)
+            fn arm(u: P, k: f64, o: &Road, who: usize, sharp: bool) -> Arm { let sharp = sharp || o.link; let (a, b) = (o.off - o.half, o.off + o.half); if k > 0.0 { Arm { u, lo: a, hi: b, who, sharp } } else { Arm { u, lo: -b, hi: -a, who, sharp } } }
             if !first || arms.len() < 2 { continue }
             let turn = |a: &Arm| a.u[1].atan2(a.u[0]);
             arms.sort_by(|a, b| turn(a).total_cmp(&turn(b)));
