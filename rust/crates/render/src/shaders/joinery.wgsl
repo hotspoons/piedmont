@@ -1,25 +1,60 @@
 #include "walls.wgsl"
 // A plain house's faces: siding, foundation, shingles, and everything that is hung on its walls, each one pane of two
 // triangles (visuals/facadeproc.ts from `cover`, visuals/windows.ts from `joinery`).
-fn siding(f0: Face, m: vec2f, w: vec2f, wall: vec4f, id: f32, lift: f32, up: vec3f) -> Face {
-  var f = f0; var c = f.colour; let brown = c.r > c.b * 1.9; let n = f0.n;
-  if (brown) { c = brick(c, m, w); }
-  else {
-    // lap siding; the shade under each board is averaged over the dot, or it breaks into dashes
-    let seen = 1.0 - smoothstep(0.02, 0.09, w.y); let fy = max(w.y, 0.006);
-    let a = vec2f(m.y - 0.5 * fy, m.y + 0.5 * fy) / 0.125; let e = floor(a) + clamp((fract(a) - 0.9) / 0.1, vec2f(0), vec2f(1));
-    c *= 1.0 - 0.45 * clamp((e.y - e.x) * 0.0125 / fy, 0.0, 1.0);
-    c *= 1.0 + (pick(floor(m.y / 0.125) + floor(m.x / 3.6) * 17.0) - 0.5) * 0.07 * seen;
-    f.n = normalize(n - up * 0.1 * seen);
-    // painted boards up the corners of a wall; a gable has no height of its own
-    if (wall.z > 0.5 && wall.y > 1.4) {
-      let edge = min(wall.x, wall.y - wall.x); let board = share(edge, 0.12, w.x);
-      c = mix(c, vec3f(0.74, 0.74, 0.71), board) * (1.0 - 0.35 * share(edge - 0.13, 0.012, w.x));
-      f.n = normalize(mix(f.n, n, board));
+/// `own`: the wall's own number, 0 to 1, and before the point what it is made of (the view crate's walls.rs): 0 siding, or brick where it is that red; 1 brick, 2 vinyl siding, 3 clapboard,
+/// 4 concrete block, 5 panels of concrete, 6 corrugated metal, 7 cut stone, 8 boards and battens, 9 painted brick, 10 painted block
+fn siding(f0: Face, m: vec2f, w: vec2f, wall: vec4f, own: f32, lift: f32, up: vec3f) -> Face {
+  var f = f0; var c = f.colour; let n = f0.n; let code = u32(own); let id = fract(own); let px = max(w.x, w.y);
+  var paint = select(0.0, 1.0, code == 2u || code == 3u || code > 7u); var boards = false;
+  switch (code) {
+    case 1u: { c = brick(c, m, w); }
+    case 4u: { c = cinder(c, m, w, 1.0); }
+    case 5u: { c = precast(c, m, w); }
+    case 7u: { c = ashlar(c, m, w, vec2f(0.62, 0.3), 0.012) * (1.0 + (noise(m * 9.0) - 0.5) * 0.24 * (1.0 - smoothstep(0.02, 0.1, px))); }
+    case 9u: { let row = floor(m.y / 0.075); c *= 1.0 - 0.2 * max(joint(m.y, 0.075, 0.011, w.y), joint(m.x + odd(row) * 0.1075, 0.215, 0.011, w.x)); }
+    case 10u: { c = cinder(c, m, w, 0.25); }
+    case 6u: {
+      // ribs every twenty centimetres, a lap every metre, a screw on every rib, and rust that runs down from both
+      let t = normalize(cross(vec3f(0, 1, 0), n) + vec3f(1e-6, 0, 0)); let seen = 1.0 - smoothstep(0.03, 0.1, w.x); let turn = m.x / 0.2 * 2.0 * PI;
+      f.n = normalize(n + t * sin(turn) * 0.42 * seen); c *= 1.0 - 0.16 * seen * (0.5 - 0.5 * cos(turn));
+      c *= 1.0 - 0.3 * joint(m.x, 1.0, 0.012, w.x);
+      let old = amount(RUST); let streak_ = noise(vec2f(m.x * 5.0, m.y * 0.35) + id * 41.0) * 0.6 + noise(m * vec2f(13, 3)) * 0.4;
+      let foot = 1.0 - smoothstep(0.0, 0.5 + old, lift);
+      let r = clamp(smoothstep(0.86 - 0.5 * old, 1.0 - 0.36 * old, streak_ + 0.25 * foot), 0.0, 1.0);
+      c = mix(c, mix(vec3f(0.16, 0.062, 0.026), vec3f(0.27, 0.125, 0.055), noise(m * 17.0)), r * 0.85);
+      f.metal = 0.45 * (1.0 - r); f.rough = mix(0.5, 0.95, r);
+    }
+    case 8u: {
+      // a board's width of forty centimetres and a lath over every joint
+      let e = abs(fract(m.x / 0.4 + 0.5) - 0.5) * 0.4; let lath = share(e, 0.025, w.x); let seen = 1.0 - smoothstep(0.02, 0.1, w.x);
+      c *= (1.0 + (pick(floor(m.x / 0.4 + 0.5) + id * 50.0) - 0.5) * 0.16 * (1.0 - lath)) * (1.0 - 0.4 * share(e - 0.031, 0.007, w.x)) * (1.0 + 0.07 * lath);
+      c *= 1.0 + (noise(m * vec2f(60, 2.5)) - 0.5) * 0.24 * (1.0 - smoothstep(0.004, 0.02, w.x)) * seen; boards = true;
+    }
+    default: {
+      if (code == 0u && c.r > c.b * 1.9) { c = brick(c, m, w); }
+      else {
+        // lap siding; the shade under each board is averaged over the dot, or it breaks into dashes
+        let each = select(0.125, 0.1, code == 3u); let edge = select(0.1, 0.14, code == 3u);
+        let seen = 1.0 - smoothstep(0.02, 0.09, w.y); let fy = max(w.y, 0.006);
+        let a = vec2f(m.y - 0.5 * fy, m.y + 0.5 * fy) / each; let e = floor(a) + clamp((fract(a) - (1.0 - edge)) / edge, vec2f(0), vec2f(1));
+        c *= 1.0 - 0.45 * clamp((e.y - e.x) * edge * each / fy, 0.0, 1.0);
+        c *= 1.0 + (pick(floor(m.y / each) + floor(m.x / 3.6) * 17.0) - 0.5) * select(0.07, 0.12, code == 3u) * seen;
+        // (vinyl hangs loose and waves a little, wood is brushed)
+        if (code == 2u) { f.rough = 0.62; f.n = normalize(n + up * (noise(m * vec2f(0.9, 7.0)) - 0.5) * 0.05); }
+        if (code == 3u) { c *= 1.0 + (noise(m * vec2f(3, 160)) - 0.5) * 0.14 * (1.0 - smoothstep(0.002, 0.008, w.y)); }
+        f.n = normalize(f.n - up * 0.1 * seen); boards = true;
+      }
+      if (code == 0u) { paint = select(1.0, 0.0, c.r > c.b * 1.7); }
     }
   }
+  // painted boards up the corners of a wall; a gable has no height of its own
+  if (boards && wall.z > 0.5 && wall.y > 1.4) {
+    let edge = min(wall.x, wall.y - wall.x); let board = share(edge, 0.12, w.x);
+    c = mix(c, vec3f(0.74, 0.74, 0.71), board) * (1.0 - 0.35 * share(edge - 0.13, 0.012, w.x));
+    f.n = normalize(mix(f.n, n, board));
+  }
   c *= 1.0 - 0.14 * noise(m * vec2f(0.5, 0.3) + id * 30.0);
-  f.colour = weathered(c, m, wall.z, lift, id, w, n, select(1.0, 0.0, c.r > c.b * 1.7));
+  f.colour = weathered(c, m, wall.z, lift, id, w, n, paint);
   return f;
 }
 /// from the ground to the first floor: brick, painted block, or poured and stained
@@ -46,10 +81,25 @@ fn flat_roof(c0: vec3f, m: vec2f, px: f32) -> vec3f {
   c = mix(c, vec3f(0.2, 0.185, 0.155), pond * (1.0 - pond) * 4.0 * old * 0.4);
   return mix(c, vec3f(0.05, 0.068, 0.024), old * smoothstep(0.78 - 0.16 * old, 0.84 - 0.12 * old, stain) * smoothstep(0.4, 0.6, noise(m * 2.7)) * 0.8);
 }
-/// courses of 14 cm up the slope and tabs of 30 cm
-fn shingles(c0: vec3f, m: vec2f, w: vec2f, id: f32, n: vec3f) -> vec3f {
-  let seen = 1.0 - smoothstep(0.03, 0.12, max(w.x, w.y)); let row = floor(m.y / 0.14); let tab = vec2f(floor(m.x / 0.3 + pick(row) * 5.0), row);
-  var c = c0 * (1.0 + (pick2(tab) - 0.5) * 0.55 * seen) * (1.0 - 0.4 * seen * (1.0 - smoothstep(0.0, 0.2, fract(m.y / 0.14)))) * (0.86 + 0.28 * noise(m * vec2f(0.6, 0.25)));
+/// Sheets of metal that run up a roof: with a seam that stands every forty centimetres, or corrugated.
+fn tin(c0: vec3f, m: vec2f, w: vec2f, id: f32, waves: bool) -> vec3f {
+  let seen = 1.0 - smoothstep(0.03, 0.1, w.x); var c = c0 * (0.94 + 0.12 * noise(m * vec2f(0.5, 0.2) + id * 9.0));
+  if (waves) { c *= (1.0 + 0.2 * seen * cos(m.x / 0.2 * 2.0 * PI)) * (1.0 - 0.25 * joint(m.x, 1.0, 0.015, w.x)); }
+  else { let e = (fract(m.x / 0.42) - 0.5) * 0.42; c *= (1.0 + 0.35 * share(e, 0.012, w.x)) * (1.0 - 0.45 * share(e - 0.03, 0.018, w.x)); }
+  let old = amount(RUST); let run = noise(vec2f(m.x * 4.0, m.y * 0.3) + id * 17.0) * 0.6 + noise(m * vec2f(9, 2.5)) * 0.4;
+  return mix(c, mix(vec3f(0.15, 0.06, 0.026), vec3f(0.25, 0.115, 0.05), noise(m * 11.0)), smoothstep(0.84 - 0.5 * old, 1.0 - 0.36 * old, run) * 0.85);
+}
+/// Courses of 14 cm up the slope and tabs of 30 cm. `own`: the roof's own number, 0 to 1, and before the point what it is: 0 shingles in two layers, 1 in three tabs, 2 slate, 3 metal with standing seams, 4 corrugated
+fn shingles(c0: vec3f, m: vec2f, w: vec2f, own: f32, n: vec3f) -> vec3f {
+  let code = u32(own); let id = fract(own);
+  // from below it is the eaves: painted boards, with the shade of the joints between them
+  if (n.y < 0.0) { return vec3f(0.6, 0.595, 0.565) * (1.0 - 0.35 * joint(m.x, 0.3, 0.006, w.x)) * (1.0 - 0.3 * amount(WALLS) * noise(m * vec2f(1.1, 2.3) + id * 7.0)); }
+  if (code > 2u) { return tin(c0, m, w, id, code == 4u); }
+  let seen = 1.0 - smoothstep(0.03, 0.12, max(w.x, w.y)); let row = floor(m.y / 0.14); let u = m.x / select(0.3, 0.25, code == 2u) + select(pick(row) * 5.0, odd(row) * 0.5, code > 0u); let tab = vec2f(floor(u), row);
+  var c = c0 * (1.0 + (pick2(tab) - 0.5) * select(0.55, 0.22, code == 1u) * seen) * (1.0 - 0.4 * seen * (1.0 - smoothstep(0.0, 0.2, fract(m.y / 0.14)))) * (0.86 + 0.28 * noise(m * vec2f(0.6, 0.25)));
+  // the slots between tabs, and slates that are no two of one colour
+  if (code > 0u) { let wide = select(0.3, 0.25, code == 2u); c *= 1.0 - 0.5 * share((0.5 - abs(fract(u) - 0.5)) * wide, 0.005, w.x) * (1.0 - smoothstep(0.02, 0.08, w.x)); }
+  if (code == 2u) { c *= mix(vec3f(1), mix(vec3f(0.86, 0.92, 1.12), vec3f(1.16, 0.98, 0.94), pick2(tab + 9.0)), seen); }
   // the black streaks of every pale roof in a damp country, on the slope that dries last, and moss after them
   let old = amount(ROOFS); let north = 1.0 - smoothstep(-0.5, 0.35, n.z);
   let run = noise(vec2f(m.x * 0.9, m.y * 0.1) + id * 21.0) * 0.6 + noise(vec2f(m.x * 3.1, m.y * 0.24)) * 0.4;
