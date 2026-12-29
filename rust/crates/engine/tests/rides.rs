@@ -165,3 +165,21 @@ fn only_so_many_old_ones_are_kept() {
     for _ in 0..10 { g.frame(1.0 / 60.0); }
     assert_eq!(g.world.left.iter().map(|l| l.n).collect::<Vec<_>>(), old[3..]);
 }
+#[test]
+fn the_light_switch_goes_with_its_vehicle() {
+    let mut g = slab();
+    g.world.set_mode("drive", None).unwrap();
+    play(&mut g, &[], 1.0);
+    let by_night = g.world.lit();
+    play(&mut g, &["KeyL"], 0.1);
+    let said = g.world.lit();
+    assert!((said - by_night).abs() > 0.5, "{said} {by_night}");
+    // out of it and back in it is as it was left
+    g.world.alight().unwrap();
+    assert_eq!(g.world.lit(), said);
+    assert!(g.world.board());
+    assert_eq!((g.world.mode(), g.world.lit()), ("drive", said));
+    // and another, a new one of the same kind too, goes by the night
+    g.world.fresh("drive").unwrap();
+    assert_eq!(g.world.lit(), by_night);
+}

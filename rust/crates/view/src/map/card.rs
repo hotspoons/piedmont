@@ -59,7 +59,7 @@ pub fn panels(p: &mut Pen, a: &Atlas, w: &World, marks: &[Mark]) -> Vec<Button> 
 
     // the name of the place, and what there is to find
     let edge = Some((2.0 * u, rgba(0x1b1f22, 0.9)));
-    if let Some(s) = &w.site { p.turned(&s.name, e, e + 14.0 * u, 24.0 * u, 0.0, Side::Left, rgba(PALE, 1.0), edge) }
+    if let Some(s) = &w.site { p.turned(&crate::menu::called(&s.name), e, e + 14.0 * u, 24.0 * u, 0.0, Side::Left, rgba(PALE, 1.0), edge) }
     let you = super::place(w).0;
     let rows = std::iter::once(("You", you.at, None)).chain(marks.iter().filter(|m| !m.label.is_empty()).take(9).map(|m| (m.label.as_str(), m.at, Some(m.kind))));
     if !narrow { for (i, (s, at, kind)) in rows.enumerate() {

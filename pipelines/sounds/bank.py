@@ -3,6 +3,7 @@
     pipelines/sounds/.venv/bin/python -I pipelines/sounds/bank.py [slot ...]   # judge, choose, write
     pipelines/sounds/.venv/bin/python -I pipelines/sounds/bank.py --look       # a sheet of spectrograms per slot in .cache/look
     pipelines/sounds/.venv/bin/python -I pipelines/sounds/bank.py --engines    # the traffic's engines, after `node engines.mjs bake`
+    pipelines/sounds/.venv/bin/python -I pipelines/sounds/bank.py --trains     # does a tire of the bank sound like a train?
     pipelines/sounds/.venv/bin/python -I pipelines/sounds/bank.py --page       # listen.json, slots.ts and the credits only
 
 For every slot in slots.json that has prompts: cut the candidates out of the takes (every event of a take for a
@@ -34,6 +35,8 @@ ROOT = HERE.parent.parent
 OUT = ROOT / 'apps' / 'game' / 'public' / 'sounds'
 CACHE = HERE / '.cache'
 REPORT = HERE / 'report.json'
+# what somebody listening threw out: file -> what they said. It outranks every figure
+MARKS = HERE / 'marks.json'
 CEILING = 10 ** (-1.5 / 20)
 
 
@@ -92,6 +95,23 @@ def faults(m: dict, s: dict) -> list[str]:
         bad.append(f'CLAP {m["clap"]}')
     if m['other'] > m['clap'] and m['nearest_other'] not in s.get('near', []):
         bad.append(f'nearer to "{m["nearest_other"]}"')
+    return bad
+
+
+# the tires that sing. What is wet or thrown up may hiss evenly
+SINGING = {'tire.squeal.loop', 'tire.howl.loop', 'tire.lock.loop', 'tire.spin.loop', 'tire.truck.loop'}
+
+
+def trains(m: dict, slot: str) -> list[str]:
+    """A tire that sounds like a train, by measure.train. The bounds lie beside the owner's recordings, and are met by
+    eight of the ten takes he marked."""
+    bad, loop = [], slot.endswith('.loop')
+    if m['hold'] > 0.35:
+        bad.append(f'like a train: holds one note for {m["hold"]} s')
+    if slot in SINGING and m['swing'] < 2.5:
+        bad.append(f'like a train: drones, its level moves by {m["swing"]} dB only')
+    elif loop and m['rumble'] > 0.4 and m['swing'] < 3:
+        bad.append(f'like a train: {round(m["rumble"] * 100)} % of it under 700 Hz, and its level moves by {m["swing"]} dB only')
     return bad
 
 
@@ -162,20 +182,28 @@ def put(path: Path, y: np.ndarray, sr: int, kind: dict, was: bytes | None) -> No
         path.write_bytes(was)
 
 
+def heard(z: np.ndarray, sr: int) -> np.ndarray:
+    """What comes back from the encoder"""
+    f = io.BytesIO()
+    sf.write(f, z, sr, format='OGG', subtype='VORBIS', compression_level=0.6)
+    f.seek(0)
+    return sf.read(f, dtype='float32')[0]
+
+
+def tick(z: np.ndarray, sr: int) -> float:
+    """How far it is heard to go round, M.seam's join_sd"""
+    return M.seam(heard(z, sr), sr, int(0.05 * sr))['join_sd']
+
+
 def turned(y: np.ndarray, sr: int) -> np.ndarray:
     """A loop begun where the encoder leaves no tick at its ends. It has no beginning of its own, so any will do;
     the first, unless what comes back from the encoder is heard to go round."""
-    def tick(z: np.ndarray) -> float:
-        f = io.BytesIO()
-        sf.write(f, z, sr, format='OGG', subtype='VORBIS', compression_level=0.6)
-        f.seek(0)
-        return M.seam(sf.read(f, dtype='float32')[0], sr, int(0.05 * sr))['join_sd']
-    best = (tick(y), 0)
-    for k in range(1, 16):
+    best = (tick(y, sr), 0)
+    for k in [*range(4, 64, 4), *(k for k in range(1, 64) if k % 4)]:
         if best[0] < 3:
             break
-        by = k * len(y) // 16
-        best = min(best, (tick(np.roll(y, -by)), by))
+        by = k * len(y) // 64
+        best = min(best, (tick(np.roll(y, -by), sr), by))
     return np.roll(y, -best[1])
 
 
@@ -209,6 +237,7 @@ def series(x: np.ndarray, sr: int, s: dict) -> np.ndarray:
 def run(names: list[str], all_slots: dict) -> int:
     from judge import Clap
     clap = Clap()
+    marks = json.loads(MARKS.read_text())
     report = json.loads(REPORT.read_text()) if REPORT.exists() else {}
     path = OUT / 'bank.json'
     bank = json.loads(path.read_text())
@@ -221,6 +250,12 @@ def run(names: list[str], all_slots: dict) -> int:
                 c['m'].update(r)
         for c in got:
             c['faults'] = faults(c['m'], s)
+            if slot.startswith('tire.'):
+                c['m'].update(M.train(c['x'], c['sr'], s['kind'] == 'loop'))
+                c['faults'] += trains(c['m'], slot)
+            name = f'{folder(slot).name}/' + (f'l{c["level"]}-' if c['level'] is not None else '') + c['id']
+            if name in marks:
+                c['faults'].append(f'marked by ear: {marks[name]}')
             c['worth'] = round(worth(c['m'], s), 3)
         keep = choose(got, s)
         kept = {id(c) for c in keep}
@@ -278,10 +313,11 @@ def page(all_slots: dict) -> None:
     bank = json.loads((OUT / 'bank.json').read_text())['slots']
     old = OUT / 'old'
     report = json.loads(REPORT.read_text()) if REPORT.exists() else {}
-    slots = [{'slot': k, 'family': s['family'], 'say': s['say'], 'made': 'model' if 'prompts' in s else 'simulator' if 'engine' in s else 'recording', 'loop': bool(bank.get(k, {}).get('loop')),
+    marks = json.loads(MARKS.read_text())
+    slots = [{'slot': k, 'family': s['family'], 'say': s['say'], 'made': 'model' if 'prompts' in s else 'simulator' if 'engine' in s else 'own' if s.get('own') else 'recording', 'loop': bool(bank.get(k, {}).get('loop')),
               **note(report.get(k), bank.get(k, {}).get('clips', [])),
               'clips': bank.get(k, {}).get('clips', []), 'old': [f'old/{f.parent.name}/{f.name}' for f in sorted((old / k.replace('.', '-')).glob('*.ogg'))]} for k, s in all_slots.items()]
-    (OUT / 'listen.json').write_text(json.dumps({'slots': slots}, ensure_ascii=False, separators=(',', ':')) + '\n')
+    (OUT / 'listen.json').write_text(json.dumps({'slots': slots, 'bad': marks}, ensure_ascii=False, separators=(',', ':')) + '\n')
     q = lambda t: "'" + t.replace('\\', '\\\\').replace("'", "\\'") + "'"
     ts = ['// Generated by pipelines/sounds/bank.py --page from pipelines/sounds/slots.json. Change it there.', '',
           '/** slot → the family whose slider it is under, and what it is for */', 'export const SLOTS = {']
@@ -294,6 +330,20 @@ def page(all_slots: dict) -> None:
     ts += [f'  {k}: [{", ".join(v)}],' for k, v in kinds.items()]
     ts += ['} as const', '']
     (ROOT / 'apps/game/src/game/audio/slots.ts').write_text('\n'.join(ts))
+
+
+def check(all_slots: dict) -> int:
+    """--trains: every tire clip of the bank as it is shipped, against the rule for trains"""
+    n = 0
+    for slot in all_slots:
+        if slot.startswith('tire.'):
+            for f in sorted(folder(slot).glob('*.ogg')):
+                x, sr = sf.read(str(f), dtype='float32')
+                m = M.train(x, sr, slot.endswith('.loop'))
+                bad = trains(m, slot)
+                n += bool(bad)
+                print(f'{slot:18s} {f.stem:22s} hold {m["hold"]:4.2f} s  under 700 Hz {m["rumble"]:4.2f}  swing {m["swing"]:4.1f} dB  {"; ".join(bad) or "ok"}')
+    return n
 
 
 def look(names: list[str], all_slots: dict) -> None:
@@ -334,6 +384,8 @@ if __name__ == '__main__':
         engines(slots)
         page(slots)
         sys.exit(0)
+    if '--trains' in sys.argv:
+        sys.exit(1 if check(slots) else 0)
     if '--look' in sys.argv:
         look(names, slots)
         sys.exit(0)

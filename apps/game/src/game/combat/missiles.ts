@@ -29,6 +29,8 @@ interface Missile {
   age: number
   /** it is spent after so many metres */
   range: number
+  /** the collider of what fired it, which it never meets: a rail hangs inside or against its own vehicle's body */
+  own: number | undefined
 }
 
 interface Flash {
@@ -53,7 +55,7 @@ export class MissileLayer {
   private live: Missile[] = []
   private flashes: Flash[] = []
   /** the first solid thing along a segment, or null: the app supplies it from the physics world */
-  private hitTest: (from: THREE.Vector3, to: THREE.Vector3) => THREE.Vector3 | null
+  private hitTest: (from: THREE.Vector3, to: THREE.Vector3, own?: number) => THREE.Vector3 | null
   private groundAt: (x: number, z: number) => number | null
   /** the ground UNDER a deck at a crossing (`site.physGroundAt`); absent, `groundAt` is all there is */
   private lowerAt: ((x: number, z: number) => number | null) | null
@@ -74,8 +76,8 @@ export class MissileLayer {
     this.onHit = o.onHit
   }
 
-  /** Away it goes: from a point, along a direction, at the missile speed plus whatever `carry` is; from the air it goes further. */
-  fire(from: THREE.Vector3, dir: THREE.Vector3, carry = 0, range = 500): void {
+  /** Away it goes: from a point, along a direction, at the missile speed plus whatever `carry` is; from the air it goes further. `own`: the collider of what it is fired from */
+  fire(from: THREE.Vector3, dir: THREE.Vector3, carry = 0, range = 500, own?: number): void {
     const d = dir.clone().normalize()
     const custom = this.model?.() ?? null
     // the plain cone shares one geometry and material: a landed missile is dropped, not disposed
@@ -85,7 +87,7 @@ export class MissileLayer {
     mesh.quaternion.setFromUnitVectors(axis, d)
     mesh.position.copy(from)
     this.group.add(mesh)
-    this.live.push({ mesh, axis, pos: from.clone(), vel: d.multiplyScalar(T.MISSILE_SPEED + Math.max(0, carry)), flown: 0, age: 0, range })
+    this.live.push({ mesh, axis, pos: from.clone(), vel: d.multiplyScalar(T.MISSILE_SPEED + Math.max(0, carry)), flown: 0, age: 0, range, own })
     this.fired++
   }
 
@@ -121,7 +123,7 @@ export class MissileLayer {
       m.vel.y -= 2.5 * dt
       m.age += dt
       m.flown += m.vel.length() * dt
-      let at: THREE.Vector3 | null = this.hitTest(m.pos, next)
+      let at: THREE.Vector3 | null = this.hitTest(m.pos, next, m.own)
       if (!at) {
         // the deck over a crossing is a slab, not the ground: under it the road goes on (surface.ts)
         const g = surfaceCrossing(m.pos.y, next, this.groundAt, this.lowerAt, 0.2)

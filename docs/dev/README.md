@@ -22,7 +22,9 @@ physics, traffic, the bake and the services. Set-up, the dev servers and the tes
 | [joining-maps.md](joining-maps.md) | notes: what it would take to run two maps that touch as one world |
 | [physics.md](physics.md) | Rapier in the shared engine, the five handling profiles, how the game binds it to a world |
 | [modes.md](modes.md) | the ways of getting about: the table, the motion models, adding one, getting in and out, the programs' API |
+| [controls-port.md](controls-port.md) | the exact rules of the map, the held buttons, a new vehicle and the animals, with every range and time, for the Rust engine |
 | [vehicles.md](vehicles.md) | what a vehicle definition goes through: the format's one table, the registry, bodies, hooks |
+| [makers.md](makers.md) | everything is a prop: how a plugin or a game replaces what the engine makes, and how the editor will use the engine |
 | [interiors.md](interiors.md) | doors that open, the rooms and stairs behind them, and how they are furnished |
 | [people.md](people.md) | people on foot, hand-to-hand fighting, `api.npcs`, `people.json` |
 | [powers.md](powers.md) | spells, weapons in the hand, pick-ups, places by rule: `api.magic`, `api.weapons`, `api.pickups`, `api.places` |

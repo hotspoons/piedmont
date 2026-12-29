@@ -8,7 +8,8 @@ overrides, what plays when — is [docs/dev/specs/SOUNDS.md](../../docs/dev/spec
 - **`generate.py`** asks a sound-effect model for the takes that list wants and keeps them in `.cache/model/`.
 - **`bank.py`** cuts, measures and chooses among them, and writes the clips, the manifest, `report.json` (the figures of
   every candidate that passed, and why each of the others did not), `listen.json` and the game's `audio/slots.ts`.
-- **`build.py`** cuts the rest from CC0 recordings listed in `sources.json`.
+- **`build.py`** cuts the rest from recordings listed in `sources.json`: CC0 ones, and for the tires on dry road the owner's.
+- **`marks.json`** is what somebody listening threw out. `bank.py` never keeps it again.
 - **`apps/game/public/sounds/listen.html`** plays every take of every slot, and keeps a list of the bad ones. Numbers
   choose; ears have the last word.
 
@@ -19,6 +20,7 @@ P="pipelines/sounds/.venv/bin/python -I"
 $P pipelines/sounds/generate.py                 # the takes that are not here yet
 $P pipelines/sounds/bank.py                     # judge, choose, write: everything a model makes
 $P pipelines/sounds/bank.py step.gravel         # one slot
+$P pipelines/sounds/bank.py --trains            # does a tire of the bank sound like a train? SOUNDS.md, The tyres
 $P pipelines/sounds/bank.py --look              # spectrograms of what was kept, in .cache/look
 $P pipelines/sounds/build.py gun.fire           # the slots cut from recordings; --list has them
 ```

@@ -4,6 +4,7 @@
 /// the very one the world is made with, for whoever builds on this crate
 pub use rapier3d;
 pub mod arms;
+pub mod doors;
 pub mod bridge;
 pub mod bridgework;
 pub mod fight;
@@ -84,6 +85,8 @@ pub struct World {
     pub seated: bool,
     /// what L said of the lamps, and whether it was night then: it holds until that changes
     lamps: Option<(bool, bool)>,
+    /// the vehicle that was said of, once they are out of it: its number
+    lamps_of: u32,
     /// what stands about with nobody in it
     pub left: Vec<Left>,
     pub rules: Rules,
@@ -134,7 +137,7 @@ impl Default for World {
     fn default() -> Self {
         World {
             date: by_the_sun(20_741, 14.0, -76.7), rate: 1.0, time: 0.0, steps: 0, frames: 0, alpha: 1.0, paused: false, patient: false, seed: 1, board: Board::default(), input: Input::default(), hands: None, controls: Controls::default(), library: Default::default(), site: None, physics: Default::default(), terrain: Default::default(),
-            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, fly: None, seated: false, lamps: None, left: vec![], rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), before_walk: "drive".into(), count: 0, worn: HashMap::new(), weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), standing: parked::Standing::default(), stuck: 0.0, arms: arms::Arms::default(), net: net::Net::default(), said: vec![],
+            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, fly: None, seated: false, lamps: None, lamps_of: 0, left: vec![], rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), before_walk: "drive".into(), count: 0, worn: HashMap::new(), weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), standing: parked::Standing::default(), stuck: 0.0, arms: arms::Arms::default(), net: net::Net::default(), said: vec![],
         }
     }
 }
@@ -338,6 +341,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
     })?;
     r.add("site.solid", 300, Rate::Poll, |w, _| solid::solid(w, if w.patient { usize::MAX } else { solid::STEP }))?;
 
+    r.add("site.doors", 310, Rate::Poll, doors::doors)?;
     r.add("vehicle.step", 100, Rate::Step, |w, dt| {
         let World { car: Some(car), physics, site, controls, weather, .. } = w else { return };
         car.control(*controls);

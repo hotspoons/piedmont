@@ -64,7 +64,8 @@ export function mixTyres(f: TyreFacts, k: TyreKnobs, out: TyreMix): TyreMix {
   const spin = smooth(f.spin, 0.12, 0.7)
   const much = Math.max(side, lock, spin) * clamp01(f.down)
   out.much = much
-  out.rate = 0.94 + 0.12 * clamp01(going / 40) - 0.08 * smooth(f.tonnes, 2.5, 12)
+  // harder and faster it rises, under a load it falls
+  out.rate = 0.92 + 0.07 * much + 0.07 * clamp01(going / 40) - 0.1 * smooth(f.tonnes, 2, 12)
   if (much < 0.01) { out.much = 0; return out }
   if (f.ground !== 'asphalt') {
     // loose ground goes by how fast things are thrown as much as by how much it slips

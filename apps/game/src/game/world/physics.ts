@@ -243,6 +243,12 @@ export interface PhysicsStats {
 
 const DOWN = { x: 0, y: -1, z: 0 }
 
+/** the first solid thing a ball meets on its way, as a distance, or null; `exclude` is a collider to look past */
+export function sweepBall(phys: WorldPhysics['phys'], from: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, maxM: number, radius: number, exclude?: number): number | null {
+  const hit = phys.world.castShape(from, { x: 0, y: 0, z: 0, w: 1 }, dir, new (rapier().Ball)(radius), 0, maxM, true, undefined, QUERY.solid, undefined, undefined, exclude === undefined ? undefined : (c) => c.handle !== exclude)
+  return hit ? hit.time_of_impact : null
+}
+
 /**
  * Build the physics world for a site.
  *
@@ -885,8 +891,7 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
     onImpact: (fn) => phys.onImpact(fn),
 
     sweepHit(from, dir, maxM, radius, exclude) {
-      const hit = phys.world.castShape(from, { x: 0, y: 0, z: 0, w: 1 }, dir, new R.Ball(radius), 0, maxM, true, undefined, QUERY.solid, undefined, undefined, exclude === undefined ? undefined : (c) => c.handle !== exclude)
-      return hit ? hit.time_of_impact : null
+      return sweepBall(phys, from, dir, maxM, radius, exclude)
     },
 
     rayHit(from, dir, maxM, exclude) {

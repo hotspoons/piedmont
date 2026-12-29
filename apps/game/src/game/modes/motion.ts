@@ -88,7 +88,12 @@ export interface ModeState extends CraftState {
   bump: number
   /** upward speed the last step on the ground had: what a crest throws it into the air with */
   climb: number
+  /** an animal's head on its way to what it bites or grazes */
+  mouth?: Mouthing
 }
+/** how far the muzzle is on its way, 0…1; to what height above the feet, m, and how far to the right, rad; and its chewing, -1…1 */
+export interface Mouthing { k: number; y: number; yaw: number; chew: number }
+export const STILL_MOUTH: Mouthing = Object.freeze({ k: 0, y: 0, yaw: 0, chew: 0 })
 
 export function modeState(at: Vec3, yaw: number): ModeState {
   return {

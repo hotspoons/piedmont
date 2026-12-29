@@ -50,7 +50,7 @@ test('weather, season, transport, hideable, hud parts and point kinds match the 
 test('the ways of getting about come from the game’s own definitions', () => {
   assert.equal(V.TRANSPORT[0], 'fly')
   assert.equal(V.TRANSPORT[1], 'drive')
-  for (const id of ['atv', 'jetski', 'walk', 'horse', 'helicopter', 'ufo']) assert.ok(V.TRANSPORT.includes(id), id)
+  for (const id of ['atv', 'jetski', 'walk-third', 'horse', 'helicopter', 'ufo']) assert.ok(V.TRANSPORT.includes(id), id)
   for (const id of ['drive', 'horse', 'kayak', 'taxi', 'city-bus']) assert.ok(V.VEHICLES.includes(id), id)
   // nobody gets into a pair of legs, and what is only there to be extended is not a vehicle
   for (const id of ['walk', 'fox', 'everyday-car']) assert.ok(!V.VEHICLES.includes(id), id)

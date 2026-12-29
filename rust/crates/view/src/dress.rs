@@ -124,7 +124,7 @@ async fn piece(t: &Tile, town: &Town, wet: &Wet, grove: &Grove, photo: Option<(R
     doing("streams");
     let mut props = crate::brook::cut(t, &town.plan, &s.sunk, &mut ground, &mut idx).await;
     doing("houses");
-    let (Build { v: houses, idx: mut house_idx, deep, fronts }, wires, lamps, mut feet) = stands(t, town).await;
+    let (Build { v: houses, idx: mut house_idx, deep, fronts, .. }, wires, lamps, mut feet) = stands(t, town).await;
     let plain = house_idx.len() as u32;
     house_idx.extend(fronts);
     for b in s.banks { let f = ground.len() as u32; ground.extend(b); idx.extend([f, f + 2, f + 1, f + 1, f + 2, f + 3]) }

@@ -29,7 +29,8 @@ pub fn tyres(f: &Tyres) -> ([f64; 9], f64, f64) {
     // wheels spin at a standstill too: that is what a burnout is
     let spin = smooth(f.spin, 0.12, 0.7);
     let much = side.max(lock).max(spin) * unit(f.down);
-    let rate = 0.94 + 0.12 * unit(going / 40.0) - 0.08 * smooth(f.tonnes, 2.5, 12.0);
+    // harder and faster it rises, under a load it falls
+    let rate = 0.92 + 0.07 * much + 0.07 * unit(going / 40.0) - 0.1 * smooth(f.tonnes, 2.0, 12.0);
     if much < 0.01 { return (g, 0.0, rate) }
     if f.ground != Ground::Asphalt {
         g[match f.ground { Ground::Gravel => 6, Ground::Grass => 7, _ => 8 }] = much * (0.45 + 0.55 * unit(going.max(spin * 14.0) / 18.0));
@@ -256,4 +257,14 @@ pub fn doors(k: Kind, tonnes: f64, bike: bool) -> Option<[&'static str; 2]> { (k
 /// the horn, the bell, or what the animal has to say
 pub fn horn(id: &str, k: Kind, tonnes: f64) -> Option<&'static str> {
     Some(match (id, k) { ("horse", _) => "horse.call", ("fox", _) => "fox.call", ("deer", _) => "deer.call", ("bird", _) => "bird.call", (_, Kind::Car) => if tonnes > 6.0 { "horn.truck" } else { "horn.car" }, (_, Kind::Pedal | Kind::Board) => "bell.bicycle", (_, Kind::Boat) => "horn.boat", _ => return None })
+}
+#[cfg(test)]
+mod tyre_tests {
+    use super::*;
+    #[test]
+    fn tyres_are_higher_the_harder_and_faster_they_slide_and_lower_under_a_load() {
+        let rate = |slip: f64, speed: f64, tonnes: f64| tyres(&Tyres { slip, speed, tonnes, down: 1.0, ..Tyres::default() }).2;
+        assert!(rate(0.8, 25.0, 1.4) > rate(0.3, 25.0, 1.4) + 0.03 && rate(0.8, 40.0, 1.4) > rate(0.8, 10.0, 1.4) + 0.03 && rate(0.8, 25.0, 12.0) < rate(0.8, 25.0, 1.4) - 0.05);
+        for slip in [0.0, 1.0] { for speed in [0.0, 80.0] { for tonnes in [0.2, 40.0] { assert!((rate(slip, speed, tonnes) - 0.94).abs() < 0.13) } } }
+    }
 }
