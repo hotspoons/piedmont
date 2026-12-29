@@ -1,0 +1,65 @@
+# From two versions to one: the plan
+
+The Rust engine becomes the only version: as an app on macOS and Windows, later Linux, and as a page in the browser (WebAssembly and WebGPU, from the same source). The web game in `apps/game` is the model until then.
+
+- **What is there and what is missing**, feature by feature, with sizes and files: [rust-parity.md](rust-parity.md). That table is the tracker. This file says in what order, by whom, and what must land twice.
+- **Ideas for afterwards**: [wishlist.md](wishlist.md).
+
+## Rules
+
+1. New engine work goes into Rust. The web game gets only fixes and what was already begun there.
+2. Whatever changes how the web game behaves is written into the table "Must land in both" below, in the same commit. It is done when both columns say so.
+3. A row in rust-parity.md changes in the same commit as the fact.
+4. A feature is ported when the same place, hour and weather look and behave the same in both, side by side, or better in Rust; when it holds on every map by rule; and when its cost in time and memory is known.
+5. Games in TypeScript run in both without a change. What a game can touch in the web version it can touch in Rust.
+6. 60 pictures a second on the reference Mac, and no step of loading that holds up a picture.
+
+## Must land in both
+
+| What | Web | Rust |
+|---|---|---|
+| Rain as thin, faint threads | live | in |
+| Nobody jumps clear of a car unless a game asks | live | in |
+| Engines that start forwards, new traffic engine sounds | live | in |
+| Small ring that fills on every long press | live | in |
+| Route over the whole road graph, over bridges, found again on the way | live | finished on look/rust-people, not merged |
+| Map without walls; tap marks, hold teleports | live | finished on look/rust-people, not merged |
+| Held after a jump until the finest ground is solid; safety net for whoever is under the ground (`game/world/firmground.ts`) | live | to do, with the teleport |
+| Map names from `sites/index.json` | live | to check |
+| Hold "next vehicle" for a new one | in work | in |
+| Left trigger opens no map on an animal | in work | in; to check with the map merged |
+| No separate first person mode; the view key does it | in work | to do, with first person in the car |
+| Animals: X bites what is near or grazes, B does its business | in work | to do, from the note the web work leaves |
+| Signals, car parks and all else keep up with the ground as it loads | queued | to check, then as in the web |
+| Missiles leave the helicopter's tube every time | queued | with the weapons; the test comes along |
+| A jump to a pin on a bridge ends on the bridge | later | later |
+| Trees, poles, barriers and railings that break by one rule | not planned | next on look/rust-people |
+
+## Order
+
+Each wave ends with a Mac and a Windows build from one commit, measured on a real card.
+
+**1. What the player meets in the first minute.** Letters of the HUD; ends of streets and junctions; the map; steps, doors, rooms and stairs; macOS menus and full screen; HUD; parked cars and car parks; signals and lots that keep up; first person in the car; choosing a game in the menu.
+
+**2. The place looks lived in.** Rows of shops, their names, photographed walls, upkeep; undergrowth, shrubs, crops, litter; trails and railways; rocks, retaining walls, guard rails, masts, road signs; surveyed trees and measured species; stars, Milky Way; puddles and settled snow; lightning.
+
+**3. Things to do.** Weapons in the hand and on vehicles, explosions, dents; things that break; people who fight and call for help; spells; pick-ups; levels and goals; races; stunts; boats at the shores, wake; the finish screen; rumble; the remaining sounds and volumes by family.
+
+**4. What makes it whole.** Vehicles from `.glb` files; assets placed and corrections drawn in the editor; tuning panel; detail levels and the governor of the frame rate; rebinding; search; bounced light and reflections of the street; real weather; air traffic, off unless chosen; styles; captured places.
+
+**5. The switch.** The browser page of the Rust engine takes the web game's address when no row in rust-parity.md of waves 1 to 4 says "Missing", every "Partly" was accepted by the owner, and every built-in game was played through in both. The old page stays reachable for a while. The editor stays a web tool and is packaged with the app later.
+
+Beside the waves, never in their way: the ray traced renderer (opt in), worlds from Piedmont servers, sign-in.
+
+## Who has what
+
+| Part | Branch |
+|---|---|
+| Letters, ends of streets and junctions, steps, doors and rooms, macOS menus, HUD, tuning panel; merging; builds | look/rust |
+| Map and routes; then things that break; then weapons and explosions | look/rust-people |
+| Places: wave 1's parked cars and car parks, then wave 2 | look/rust-places |
+| Ray traced renderer | look/rust-rays |
+| Fixes in the web game | look/animals |
+| Maps and their data | look/bridges |
+
+Not given away yet: sky, puddles, snow and lightning; levels, races and stunts; `.glb` vehicles and placed assets; real weather and air traffic; dents, wake, rumble, sounds; rebinding, search, detail levels.
