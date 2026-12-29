@@ -181,11 +181,11 @@ fn blocks(t: &furnish::Thing) -> Vec<piedmont_render::Block> {
 /// Its lamps hang under the ceiling and shine down, so that the ceiling beside one is not burnt out.
 fn lit(r: &Room) -> Vec<Lamp> {
     // what falls on the floor under one; a street lamp's pool is about 4
-    let lux = match r.usage { Use::Home => 0.7, Use::Garage => 0.4, Use::Hall => 0.5, Use::Shop => 1.2, Use::Lobby => 0.8, Use::Upstairs => 0.6, Use::Office => 1.0 };
+    let lux = match r.usage { Use::Home => 1.6, Use::Garage => 1.1, Use::Hall => 1.3, Use::Shop => 2.4, Use::Lobby => 1.9, Use::Upstairs => 1.4, Use::Office => 2.2 };
     let z = (r.ceiling - 0.25).max(r.floor + 1.8);
     let h = z - r.floor;
-    let k = (lux * h * h).min(45.0);
-    plan::lamps(r).into_iter().take(24).map(|p| Lamp { at: [p[0] as f32, z as f32, -p[1] as f32], range: (h * 2.6).max(7.0) as f32, dir: [0.0, -1.0, 0.0], inner: 0.8, colour: [k, k * 0.86, k * 0.66].map(|v| v as f32), outer: 0.04, glass: [0.0; 3], wide: 0.0 }).collect()
+    let k = (lux * h * h).min(90.0);
+    plan::lamps(r).into_iter().take(24).map(|p| Lamp { at: [p[0] as f32, z as f32, -p[1] as f32], range: -(h * 2.6).max(7.0) as f32, dir: [0.0, -1.0, 0.0], inner: 0.8, colour: [k, k * 0.86, k * 0.66].map(|v| v as f32), outer: 0.04, glass: [0.0; 3], wide: 0.0 }).collect()
 }
 /// sections to a door that lifts
 const SECTIONS: usize = 4;

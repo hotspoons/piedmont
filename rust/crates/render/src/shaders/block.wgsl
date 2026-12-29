@@ -24,6 +24,7 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) 
 #else
   // the inside of a car: the sky through its windows, and no sun on what is dull and dark
   if (v.tint.a < 0.5) { let n = normalize(v.n); return vec4f(v.tint.rgb * (0.9 * from_sky(n) + 0.02), 1); }
+  indoor = true;
   return vec4f(hazed(lit(Surface(v.tint.rgb, normalize(v.n), 0.5, 0.0, 1.0), v.at, sunlit(v.at, normalize(v.n))), v.at), 1);
 #endif
 }

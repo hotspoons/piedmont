@@ -51,7 +51,7 @@ pub struct Way { pub at: [f32; 3], pub n: [i16; 4], pub road: [f32; 4], pub lane
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Wave { pub at: [f32; 3], pub own: [f32; 4], pub uv: [f32; 2] }
-/// What gives light of its own at night. `range`: how far it reaches, m; `inner`, `outer`: the cosines between which its beam goes out, less than -1.5 for one that shines all round;
+/// What gives light of its own at night. `range`: how far it reaches, m, less than nothing for one that hangs in a room and lights nothing that is always outside; `inner`, `outer`: the cosines between which its beam goes out, less than -1.5 for one that shines all round;
 /// `colour`: what falls on a place a metre off; `glass`: how bright it is to look at, and `wide` across, m: less than nothing where a glass is drawn already, and 0 for none.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]

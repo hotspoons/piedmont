@@ -48,7 +48,9 @@ fn by_lamps(s: Surface, own: vec3f, f0: vec3f, v: vec3f, nv: f32, at: vec3f) -> 
   for (var i = 0; i < 16; i++) {
     let k = lamp_of(c, i);
     if (k == 0u) { break; }
-    let l = lamps.all[k - 1u]; let w = lamp_way(l, at); let nl = dot(s.n, w.xyz);
+    let l = lamps.all[k - 1u];
+    if (l.at.w < 0.0 && !indoor) { continue; }
+    let w = lamp_way(l, at); let nl = dot(s.n, w.xyz);
     if (w.w <= 0.0 || nl <= 0.0) { continue; }
     // (a lamp is no point: near by its glare is as wide as it is)
     let r2 = min(1.0, s.rough * s.rough + 0.06 / max(distance(l.at.xyz, at), 0.5)); let a = max(r2, 0.0028);
