@@ -258,3 +258,14 @@ def test_the_audit_finds(baked, rid, change, what):
     assert web(spoil) == {(rid, what)}
     with pytest.raises(BakeFault, match="do not go the way"):
         travel.check(d)
+
+
+def test_a_bulb_osm_marks_is_one_at_the_edge_of_the_map_too(monkeypatch, tmp_path):
+    from shapely.geometry import LineString, box
+
+    f = Frame.at(LON, LAT)
+    ox, oy = f.origin
+    chains = [{"id": f"r{k}", "ways": [{"id": k, "nodes": [2 * k, 2 * k + 1]}], "line": LineString([(ox, oy + 50 * k), (ox + 499, oy + 50 * k)]), "highway": "residential"} for k in (1, 2)]
+    monkeypatch.setattr(network.osm, "overpass", lambda q, cache: {"elements": [{"type": "node", "id": 3, "tags": {"highway": "turning_loop"}}]})
+    network.dead_ends(chains, f, tmp_path, 9000, LAT, LON, clip=box(ox - 300, oy - 300, ox + 500, oy + 300))
+    assert [(d["node"], d["source"], d.get("osm")) for c in chains for d in c["dead_ends"]] == [(2, "assumed", None), (3, "osm", "turning_loop"), (4, "assumed", None)]

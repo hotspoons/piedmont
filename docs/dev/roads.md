@@ -33,6 +33,12 @@ drawn network rather than transcribed, because suburban OSM records almost none 
   and tapers.
 - **The audit:** every export ends by holding each road against its ways and against `roadgraph.bin`, and stops with an
   error if one goes another way or has another class. `piedmont_bake travel <slug|all>` does the same for a baked map and changes nothing.
+- **The heights:** the same place then holds every road against the lidar (`heights.py`): a deck against the measured surface,
+  the ground against the bare earth; a tunnel cannot be measured and is only listed. Where a road moved by more than 0.5 m
+  from the map before, the lidar says which is right. More than five places that got worse, by 1 m or by 0.5 m over 12 m of road, are a fault:
+  the export says so, and `rebake` does not put the map live.
+  `piedmont_bake heights <slug> [--old DIR]` lists them. A bridge is worked out whole, also where the road is cut in the
+  middle of it (`bridges.across`), and a sample within a metre of a bridge's end is the bridge's.
 
 ## Junction control (`bake/piedmont_bake/intersections.py`)
 

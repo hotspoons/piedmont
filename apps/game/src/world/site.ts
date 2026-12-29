@@ -180,6 +180,8 @@ export interface DeadEnd {
   kind: 'cul_de_sac' | 'dead_end'
   radius_m?: number
   source?: string
+  /** what OpenStreetMap calls it, where it marks it: a round of paving, or a road round an island (maps baked after 2026-12-29) */
+  osm?: 'turning_circle' | 'turning_loop'
   x?: number
   y?: number
 }

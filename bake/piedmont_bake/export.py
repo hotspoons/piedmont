@@ -2526,6 +2526,11 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
         from . import travel
 
         travel.check(site_dir, web)
+    # ... and lies as high as the lidar says, or no worse than in the map before (heights.py)
+    from . import heights
+
+    live = site_dir / "web"
+    heights.check(site_dir, web, live if live.resolve() != Path(web).resolve() and (live / "manifest.json").exists() else None)
     # its nights and its seasons, measured from orbit (measured.py): asked once a place, and optional
     from . import measured
 

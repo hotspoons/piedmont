@@ -24,6 +24,12 @@ something else. A shift is spread along the road so that it stays as smooth as i
 passes over, no steeper than the class of road is built, one height where roads share a node, and a tunnel under its
 ground. A condition weighs thousands of times more than a pull, and where they cannot all be met the least is missed.
 
+WHOLE ROADS. A road is cut where its lanes, its class or its way of travel change, and that is nothing the ground knows of.
+So the pieces that run on into each other are one line (`whole`) when it is told who is above whom and what is a tunnel:
+judged one by one, a tunnel cut in two was no longer long enough to be one, and came up to the street. For the heights they
+are one line only where the survey gave both the same height at their joint (`EVEN_M`): where the two are metres apart, a line
+as stiff as a road made waves of the step.
+
 The same map gives the same answer: lines and crossings are put in the order of their names first, and the smallest sum of
 squares is one point. It asks for no tiles: it is run on the whole map, so there is no edge for an answer to differ at.
 """
@@ -55,6 +61,10 @@ COVER_M = 6.0
 PIT_M, PIT_LONG_M = 3.0, 200.0
 #: a tunnel under one street is at least this long
 UNDERPASS_M = 25.0
+#: two ends on one spot are one road when it turns by no more than this there, degrees; the second: where more than two end
+RUNS_ON_DEG, RUNS_ON_AMONG_DEG = 60.0, 30.0
+#: two pieces no farther apart than this where they meet bend as one line
+EVEN_M = 0.3
 #: a tunnel longer than this with nothing over it is under the earth, whatever the earth looks like
 TUBE_M = 150.0
 
@@ -228,6 +238,121 @@ def _leads(at, start, goal) -> bool:
     return False
 
 
+def _heads(l: Line, end: int) -> np.ndarray:
+    """which way a line leaves from its first point (0) or its last (-1), inward, over ten metres or so"""
+    long = float(l.cum[-1])
+    at = (0.0, min(10.0, long)) if end == 0 else (long, max(0.0, long - 10.0))
+    p, q = (np.array([np.interp(s, l.cum, l.xy[:, k]) for k in (0, 1)]) for s in at)
+    return (q - p) / max(1e-9, float(np.hypot(*(q - p))))
+
+
+def whole(lines: list[Line], crossings: list[Crossing], ties, step: float = np.inf) -> tuple[list[Line], list[tuple[int, np.ndarray]]]:
+    """
+    The lines with those that run on into each other put together, and for each old one which new one it is in and which
+    of that one's points are its own, in its own order. Two that cross each other are left apart: a line has no order with itself.
+    `step`: put together only where the heights of the two are no farther apart.
+    """
+    lead: dict = {}  # an end of a line -> another on the same spot, down to the first of them
+
+    def first(e):
+        while lead.setdefault(e, e) != e:
+            e = lead[e]
+        return e
+
+    def end_at(n: int, v: float):
+        l = lines[n]
+        return None if l.fixed or l.kind != "road" or len(l.cum) < 2 else (n, 0) if v < 0.5 else (n, -1) if v > l.cum[-1] - 0.5 else None
+
+    for i, s, k, t in ties:
+        p, q = end_at(i, s), end_at(k, t)
+        if p and q and p[0] != q[0]:
+            lead[max(first(p), first(q))] = min(first(p), first(q))
+    spots: dict = {}
+    for e in lead:
+        spots.setdefault(first(e), []).append(e)
+    pairs = []
+    for ends in spots.values():
+        for x, a in enumerate(ends := sorted(ends, key=lambda e: (lines[e[0]].id, e[1]))):
+            for b in ends[x + 1:]:
+                if a[0] == b[0] or abs(lines[a[0]].z[a[1]] - lines[b[0]].z[b[1]]) > step or np.hypot(*(lines[a[0]].xy[a[1], :2] - lines[b[0]].xy[b[1], :2])) > 1.0:
+                    continue
+                turn = float(np.degrees(np.arccos(np.clip(-_heads(lines[a[0]], a[1]) @ _heads(lines[b[0]], b[1]), -1, 1))))
+                if turn <= (RUNS_ON_DEG if len(ends) == 2 else RUNS_ON_AMONG_DEG):
+                    pairs.append((round(turn + (15.0 if lines[a[0]].grade != lines[b[0]].grade else 0.0), 3), lines[a[0]].id, lines[b[0]].id, a, b))
+    group = list(range(len(lines)))
+    meets: dict[int, set] = {}
+    for c in crossings:
+        meets.setdefault(c.a, set()).add(c.b)
+        meets.setdefault(c.b, set()).add(c.a)
+    members = {i: [i] for i in group}
+    on: dict = {}
+    for *_, a, b in sorted(pairs):
+        g, h = group[a[0]], group[b[0]]
+        if a in on or b in on or g == h or any(q in meets.get(p, ()) for p in members[g] for q in members[h]):
+            continue
+        on[a], on[b] = b, a
+        for q in members.pop(h):
+            group[q] = g
+            members[g].append(q)
+    out: list[Line] = []
+    to: list = [None] * len(lines)
+    for i, l in enumerate(lines):
+        if to[i] is not None:
+            continue
+        if len(members[group[i]]) == 1:
+            to[i] = (len(out), np.arange(len(l.cum)))
+            out.append(l)
+            continue
+        run = min((q for q in members[group[i]] if (q, 0) not in on or (q, -1) not in on), key=lambda q: lines[q].id)
+        chain, end = [], 0 if (run, 0) not in on else -1
+        while run is not None:
+            chain.append((run, end))
+            run, end = on.get((run, -1 if end == 0 else 0), (None, 0))
+        n, at = 0, []
+        for q, e in chain:  # each one's first point is the last of the one before
+            m = len(lines[q].cum)
+            at.append(np.arange(m) + n if e == 0 else np.arange(m)[::-1] + n)
+            n += m - 1
+        col = lambda f, fill: np.concatenate([(v if e == 0 else v[::-1])[0 if k == 0 else 1:] for k, (q, e) in enumerate(chain) for v in [np.full(len(lines[q].cum), fill) if f(lines[q]) is None else f(lines[q])]])  # noqa: E731
+        ls = [lines[q] for q, _ in chain]
+        w = Line(min(q.id for q in ls), col(lambda q: q.xy, 0.0), col(lambda q: q.z, 0.0), col(lambda q: q.earth, np.nan), "road", max(q.half for q in ls), max(q.grade for q in ls),
+                 seen=None if all(q.seen is None for q in ls) else col(lambda q: q.seen, False), cover=None if all(q.cover is None for q in ls) else col(lambda q: q.cover, COVER_M))
+        for (q, _), k in zip(chain, at):
+            to[q] = (len(out), k)
+            for a, b, *t in lines[q].spans:
+                w.spans.append((*sorted(_onto(lines[q], w, k, v) for v in (a, b)), *t))
+            for a, b in lines[q].under:
+                w.under.append(tuple(sorted(_onto(lines[q], w, k, v) for v in (a, b))))
+        w.spans.sort(key=lambda v: v[:2])
+        w.under.sort()
+        out.append(w)
+    return out, to
+
+
+def _onto(part: Line, w: Line, k: np.ndarray, s: float) -> float:
+    """metres along the whole line of what is `s` metres along a part of it"""
+    return float(np.interp(s, part.cum, w.cum[k]))
+
+
+def _on_whole(lines, crossings, ties, step: float = np.inf):
+    """(the whole lines, `to` of `whole`, the crossings told in them)"""
+    ls, to = whole(lines, crossings, ties, step)
+    at = lambda i, s: (to[i][0], _onto(lines[i], ls[to[i][0]], to[i][1], s))  # noqa: E731
+    cs = []
+    for c in crossings:
+        (a, s), (b, t) = at(c.a, c.s), at(c.b, c.t)
+        say = ls[a].id if c.say == lines[c.a].id else ls[b].id if c.say == lines[c.b].id else None
+        cs.append(Crossing(a, s, b, t, c.sin, say, None if c.over is None else a if c.over == c.a else b, c.so))
+    return ls, to, cs, at
+
+
+def under_earth(lines: list[Line], crossings: list[Crossing], ties) -> list[np.ndarray]:
+    """`buried`, of whole roads, told for each piece"""
+    ls, to, cs, _ = _on_whole(lines, crossings, ties)
+    deep = buried(ls, cs)
+    return [deep[w][k] for w, k in to]
+
+
 def buried(lines: list[Line], crossings: list[Crossing]) -> list[np.ndarray]:
     """
     Which points lie under the earth. Not all that is tagged a tunnel does: a road on the ground under a wide deck, or
@@ -369,14 +494,14 @@ def _runs(on: np.ndarray) -> list[tuple[int, int]]:
     return [(int(a), int(b) - 1) for a, b in zip(e[::2], e[1::2])]
 
 
-def heights(lines: list[Line], crossings: list[Crossing], ties: list[tuple[int, float, int, float]]) -> list[np.ndarray]:
-    """The height of every point of every line. `ties`: (line, metres along, line, metres along) of one node."""
+def heights(lines: list[Line], crossings: list[Crossing], ties: list[tuple[int, float, int, float]], deep_in: list[np.ndarray] | None = None) -> list[np.ndarray]:
+    """The height of every point of every line. `ties`: (line, metres along, line, metres along) of one node; `deep_in`: `buried`, if known."""
     from scipy.sparse import coo_matrix, diags
     from scipy.sparse.linalg import splu
 
     if not lines:
         return []
-    deep_in = buried(lines, crossings)
+    deep_in = deep_in or buried(lines, crossings)
     pull, hard = wanted(lines, crossings, deep_in)
     n0 = np.concatenate([[0], np.cumsum([len(l.cum) for l in lines])])
     m, w = np.concatenate(pull), np.concatenate(hard)
@@ -530,7 +655,7 @@ def bed(s: np.ndarray, earth: np.ndarray) -> np.ndarray:
 
 
 def solve(lines: list[Line], crossings: list[Crossing], ties: list[tuple[int, float, int, float]]) -> list[np.ndarray]:
-    """Order, then heights. The lines are put in the order of their ids first; the answer comes back in the order given."""
+    """Order, of whole roads, then heights. The lines are put in the order of their ids first; the answer comes back in the order given."""
     by = sorted(range(len(lines)), key=lambda i: lines[i].id)
     to = {old: new for new, old in enumerate(by)}
     ls = [lines[i] for i in by]
@@ -539,9 +664,19 @@ def solve(lines: list[Line], crossings: list[Crossing], ties: list[tuple[int, fl
         if c.a > c.b:
             c.a, c.s, c.b, c.t = c.b, c.t, c.a, c.s
     cs = sorted(crossings, key=lambda c: (c.a, c.b, c.s, c.t))
-    order(ls, cs)
     ts = sorted((to[i], s, to[k], t) if to[i] < to[k] else (to[k], t, to[i], s) for i, s, k, t in ties)
-    z = heights(ls, cs, ts)
+    ws, part, wc, _ = _on_whole(ls, cs, ts)
+    order(ws, wc)
+    for c, w in zip(cs, wc):
+        c.over, c.so = None if w.over is None else c.a if w.over == part[c.a][0] else c.b, w.so
+    deep = buried(ws, wc)
+    hs, bit, hc, at = _on_whole(ls, cs, ts, EVEN_M)
+    deep_in = [np.zeros(len(h.cum), bool) for h in hs]
+    for (w, k), (h, m) in zip(part, bit):
+        deep_in[h][m] |= deep[w][k]
+    ht = [(*p, *q) for i, s, k, t in ts for p, q in [(at(i, s), at(k, t))] if p[0] != q[0] or abs(p[1] - q[1]) > 1.0]
+    z = heights(hs, hc, ht, deep_in)
+    z = [z[h][m].copy() for h, m in bit]
     for c in crossings:
         c.a, c.b, c.over = by[c.a], by[c.b], None if c.over is None else by[c.over]
     out: list = [None] * len(lines)

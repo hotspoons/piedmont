@@ -450,8 +450,11 @@ def dead_ends(chains: list[dict], frame: Frame, cache: Path, radius_m: float, si
                 continue
             p = c["line"].interpolate(s_at)
             # clipped by the selection, or by the radius square when there is no selection: the
-            # road continues and our world does not, so it is not a cul-de-sac
-            if clip is not None:
+            # road continues and our world does not, so it is not a cul-de-sac. Where OSM marks the bulb
+            # the road ends there, however near the edge (68 of them on crofton-bowie-md had none)
+            if osm_bulb:
+                pass
+            elif clip is not None:
                 if p.distance(clip.boundary) < BOUNDARY_M or not clip.covers(p):
                     continue
             elif min(abs(p.x - (ox - radius_m)), abs(p.x - (ox + radius_m)), abs(p.y - (oy - radius_m)), abs(p.y - (oy + radius_m))) < BOUNDARY_M:
@@ -459,7 +462,7 @@ def dead_ends(chains: list[dict], frame: Frame, cache: Path, radius_m: float, si
             rad = DEAD_END_RADIUS.get(c["highway"] or "", DEAD_END_DEFAULT)
             c["dead_ends"].append({
                 "s": round(s_at, 1), "kind": "cul_de_sac", "radius_m": round(rad, 1),
-                "source": "osm" if osm_bulb else "assumed", "node": node,
+                "source": "osm" if osm_bulb else "assumed", **({"osm": t["highway"]} if osm_bulb else {}), "node": node,
                 "x": round(float(frame.to_enu(p.x, p.y)[0]), 1), "y": round(float(frame.to_enu(p.x, p.y)[1]), 1),
             })
             if osm_bulb:
@@ -1441,11 +1444,13 @@ def export_branches(site_dir: Path, frame) -> list[dict] | None:
     sibs = spine.get("siblings", [])
     # how high the roads are where they meet, from those that are on the ground there: a road can end on a bridge
     ground_at: dict = {}
+    profiles: list = [None] * len(sibs)  # each road's own line and profile
     for si, sib in enumerate(sibs) if spans.ways else []:
         q = (by_id.get(sib.get("id")) or (by_pos[si] if not by_id and si < len(by_pos) else None) or {}).get("profile")
         c = _sib_coords(sib)
         if q and q.get("s") and len(c) > 1:
-            for (x, y), zz in spans.grounded_ends(LineString([v[:2] for v in c]), q["s"], [np.nan if v is None else v for v in q["road_z"]]):
+            profiles[si] = (LineString([v[:2] for v in c]), q["s"], np.array([np.nan if v is None else v for v in q["road_z"]], dtype=float))
+            for (x, y), zz in spans.grounded_ends(*profiles[si]):
                 ground_at.setdefault((round(x, 1), round(y, 1)), []).append(zz)
     joints = end_joints(sibs)
     split = forks(sibs)
@@ -1509,8 +1514,12 @@ def export_branches(site_dir: Path, frame) -> list[dict] | None:
         pts = np.array([ln2.interpolate(v).coords[0] for v in s_d])
         prof, decks = b.get("profile"), []
         if prof and prof.get("s"):
-            pz, decks = spans.lift(ln, prof["s"], np.array([np.nan if v is None else v for v in prof["road_z"]], dtype=float),
-                                   [float(np.median(g)) if (g := ground_at.get((round(c[0], 1), round(c[1], 1)))) else None for c in (ln.coords[0], ln.coords[-1])])
+            pz, decks = np.array([np.nan if v is None else v for v in prof["road_z"]], dtype=float), []
+            if profiles[si]:  # a bridge that goes on in the next road is worked out whole, and each takes its part
+                whole, ws, wz, off = spans.across(si, profiles, joints)
+                wz, decks = spans.lift(whole, ws, wz, [float(np.median(g)) if (g := ground_at.get((round(c[0], 1), round(c[1], 1)))) else None for c in (whole.coords[0], whole.coords[-1])], (off, off + ln.length))
+                pz = wz[(k0 := int(np.searchsorted(ws, off - 0.25))) : k0 + len(pz)]
+                decks = [{**d, "s_start": round(d["s_start"] - off, 1), "s_end": round(d["s_end"] - off, 1)} for d in decks]
             good = np.isfinite(pz)
             zs = np.interp(track.to_raw(s_d), np.asarray(prof["s"], dtype=float)[good], pz[good]) if good.any() else np.zeros(len(s_d))
         else:

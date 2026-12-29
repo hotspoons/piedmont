@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from piedmont_bake import compare, levels, powerdoc, rebake, swap, travel
+from piedmont_bake import compare, heights, levels, powerdoc, rebake, swap, travel
 
 NONE = {k: 0 for k in levels.KINDS}
 
@@ -19,6 +19,8 @@ def site(tmp_path, monkeypatch):
     monkeypatch.setattr(powerdoc, "again", lambda web, write=True: (0, 0))
     monkeypatch.setattr(compare, "compare", lambda a, b: said["found"])
     monkeypatch.setattr(travel, "audit", lambda s, web: {"roads": 1, "unknown_m": 0, "wrong": said.get("travel", [])})
+    q = {"m": 0, "seen_m": 0, "moved_m": 0, "off": None, "off_before": None, "worse": 0}
+    monkeypatch.setattr(heights, "audit", lambda s, web, old=None: {"measured": True, "kinds": {k: q for k in heights.KINDS}, "worse": said.get("heights", []), "slight": [], "neither": [], "unseen": [], "sunk": [], "sunk_before": 0, "better": 0})
     monkeypatch.setattr(levels, "audit", lambda s, out, web: {"roads": 1, "km": 1, "crossings": 1, "counts": said["live" if web.name == "web" else "staged"]})
     return d, said
 
@@ -49,13 +51,15 @@ def test_what_passes_goes_live_and_the_one_before_is_kept(site):
     assert (now(d), now(d, "web.staging")) == ("new", "old")
 
 
-@pytest.mark.parametrize("what", ["lost", "levels", "travel"])
+@pytest.mark.parametrize("what", ["lost", "levels", "travel", "heights"])
 def test_what_is_worse_is_held_back_unless_told(site, what):
     d, said = site
     if what == "lost":
         said["found"] = [{"how": "LOST", "what": "water.areas", "was": 3, "now": 0, "of": ["p1"]}]
     elif what == "travel":
         said["travel"] = [{"id": "r1", "name": "Oak Lane", "what": "two-way, called one-way", "m": 900}]
+    elif what == "heights":
+        said["heights"] = [{"id": "r1", "name": None, "highway": "motorway_link", "kind": "deck", "m": 168, "at": [0, 0], "old": 51.2, "new": 42.4, "lidar": 51.2, "earth": 31.6}] * 6
     else:
         said["staged"] = {**NONE, "clearance": 2}
     assert rebake.run([d], make, put) == ["m"]

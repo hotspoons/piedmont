@@ -26,7 +26,7 @@ import numpy as np
 
 from .bridgedoc import NO_RAIL, NOT_A_DECK, _at, _cum, _Ground, _merge, _normals, _num, _roads, chains, deck_of
 from .levels import _along, _enu, _joints, _points, _spans_of, grade_of, met
-from .tiers import COVER_M, Crossing, Line, _runs, bed, buried, no_underpass, solve
+from .tiers import COVER_M, Crossing, Line, _runs, bed, no_underpass, solve, under_earth
 
 VERSION = 1
 EDITS = "structures.json"
@@ -221,7 +221,7 @@ def fit(man: dict, site_dir: Path, frame, web: Path) -> dict:
                 spans[c.over].append((max(0.0, u - reach), min(float(lines[c.over].cum[-1]), u + reach)))
                 wide = lines[c.over].half / max(0.3, c.sin)
                 beneath[lo].append((v - wide, v + wide))
-    deep = buried(lines, crossings)
+    deep = under_earth(lines, crossings, ties)
     for i, r in enumerate(roads):
         for k in ("over_s", "under_s"):
             r.src.pop(k, None)

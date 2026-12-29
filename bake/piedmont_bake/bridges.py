@@ -33,6 +33,8 @@ SAG = 0.02
 JOIN_M = 14.0
 #: how much of the road past each end takes part, so that the deck meets it without a step
 LEAD_M = 40.0
+#: this near a bridge's end is still the bridge
+END_M = 1.0
 #: a deck this near the profile is there already
 SAME_M = 0.6
 
@@ -224,15 +226,57 @@ class Bridges:
 
         spans, z, out = self.spans(line), np.asarray(z, float), []
         for at, k in ((0.0, 0), (line.length, -1)):
-            if np.isfinite(z[k]) and not any(a - 1 <= at <= b + 1 for a, b in spans):
+            if np.isfinite(z[k]) and not any(a - END_M <= at <= b + END_M for a, b in spans):
                 xy = line.coords[k][:2]
                 out.append((xy, float(lift_to_dem(np.array([z[k]]), np.array([xy]), self.dir / "dem_1m.tif")[0])))
         return out
 
-    def lift(self, line, s, z, ends=(None, None)) -> tuple[np.ndarray, list[dict]]:
+    def across(self, i: int, roads: list, joints: dict):
+        """
+        (line, s, z, where road `i` starts on it) of road `i` together with as much of the roads that carry it on as
+        its bridges need. A road is cut where its lanes or its class change, and that can be in the middle of a deck:
+        the two halves of H Street's bridge in Washington each knew one abutment and were up to 12 m apart.
+        `roads`: (line, s, z) of each, or None; `joints`: {(road, end): (road, end)}, an end is 0 or -1.
+        """
+        from shapely.geometry import LineString
+
+        line, s, z = roads[i]
+        c, s, z, off = np.asarray(line.coords, float)[:, :2], np.asarray(s, float), np.asarray(z, float), 0.0
+        for e in (0, -1):
+            at, seen = (i, e), {i}
+            while at in joints and joints[at][0] not in seen:
+                own = roads[at[0]][0]
+                if not any(a <= END_M if at[1] == 0 else b >= own.length - END_M for a, b in self.spans(own)):
+                    break  # it is on the ground where they meet
+                k, g = joints[at]
+                if roads[k] is None:
+                    break
+                seen.add(k)
+                nl, ns, nz = roads[k]
+                nc, ns, nz, long = np.asarray(nl.coords, float)[:, :2], np.asarray(ns, float), np.asarray(nz, float), nl.length
+                if g == -1:  # as it runs away from where they meet
+                    nl, nc, ns, nz = LineString(nc[::-1]), nc[::-1], long - ns[::-1], nz[::-1]
+                far = max([b for a, b in self.spans(nl) if a <= END_M], default=0.0) + LEAD_M + 2.0
+                if far < long:
+                    d = np.r_[0.0, np.cumsum(np.hypot(*np.diff(nc, axis=0).T))]
+                    nc = np.vstack([nc[d < far], nl.interpolate(far).coords[0][:2]])
+                    ns, nz, long = ns[ns <= far], nz[ns <= far], far
+                on = ns > 0.5
+                ns, nz = ns[on], nz[on]
+                if e == 0:
+                    c, s, z, off = np.vstack([nc[::-1], c[1:]]), np.r_[long - ns[::-1], s + long], np.r_[nz[::-1], z], off + long
+                else:
+                    c, s, z = np.vstack([c, nc[1:]]), np.r_[s, ns + LineString(c).length], np.r_[z, nz]
+                if far <= long:
+                    break
+                at = (k, -1 if g == 0 else 0)
+        return LineString(c), s, z, off
+
+    def lift(self, line, s, z, ends=(None, None), part=(-np.inf, np.inf)) -> tuple[np.ndarray, list[dict]]:
         """
         A road's profile (`z` at `s` along `line`) with its bridges put up, and a record of each. `ends`: how high
         the road's own first and last points are known to be from the roads that go on from there, or None.
+        `part`: only what of the bridges is between these two metres goes into the records.
         """
         from .export import lift_to_dem
 
@@ -242,11 +286,15 @@ class Bridges:
             return z, records
         # some of a road can have no profile, or a flat one, past the edge of what was surveyed with it: it is on the ground there
         z = lift_to_dem(z, np.array([line.interpolate(v).coords[0][:2] for v in s]), self.dir / "dem_1m.tif")
+        # A sample right at a bridge's end is the bridge's. The last one of a road lies at its length rounded to a
+        # centimetre, so it can be a hair PAST the bridge: taken for solid road beyond it, the ground under a flyover
+        # pulled the whole deck down (125 places on the Beltway's map, up to 9 m).
+        reach = [(-np.inf if a <= END_M else a - END_M, np.inf if b >= line.length - END_M else b + END_M) for a, b in spans]
         solid = np.isfinite(z)
-        for a, b in spans:
+        for a, b in reach:
             solid &= (s < a) | (s > b)
-        for a, b in spans:
-            on = (s >= a) & (s <= b)
+        for (a, b), (lo, hi) in zip(spans, reach):
+            on = (s >= lo) & (s <= hi)
             if on.sum() < 2:
                 continue
             lead, tail = solid & (s < a) & (s >= a - LEAD_M), solid & (s > b) & (s <= b + LEAD_M)
@@ -263,6 +311,11 @@ class Bridges:
                 continue
             if not np.max(np.abs(deck - z[on])) <= SAME_M:
                 z[on] = deck
+            mine = (s[on] >= part[0]) & (s[on] <= part[1])
+            a, b = max(a, part[0]), min(b, part[1])
+            if mine.sum() < 2 or b - a <= 2:
+                continue
+            deck, xy = deck[mine], xy[mine]
             records.append({
                 "kind": "bridge", "source": "osm+surface", "s_start": round(float(a), 1), "s_end": round(float(b), 1), "length_m": round(float(b - a), 1),
                 "deck_z_min": round(float(deck.min()), 2), "deck_z_max": round(float(deck.max()), 2), "clearance_m": None,

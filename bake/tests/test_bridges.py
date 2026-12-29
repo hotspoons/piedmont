@@ -77,6 +77,49 @@ def test_a_road_ending_on_a_bridge_goes_by_the_road_that_goes_on(tmp_path):
     assert [r["kind"] for r in rec] == ["bridge"] and (rec[0]["s_start"], rec[0]["s_end"]) == (100.0, 200.0)
 
 
+def test_the_ground_under_a_roads_last_metre_is_not_the_road_beyond_the_bridge(tmp_path):
+    """the last sample is the length rounded to a centimetre: 166.71 of 166.706 m, and the flyover came down to it"""
+    from shapely.geometry import LineString
+
+    b, line = site(tmp_path, [("yes", [[0, 0], [166.706, 0]])]), LineString([(0, 0), (166.706, 0)])
+    b.surface = lambda xy, normal: np.full(len(xy), 75.0)
+    s = np.r_[np.arange(0.0, 166.0, 2.0), 166.71]
+    up, rec = b.lift(line, s, np.full(len(s), 57.0))
+    assert up == pytest.approx(np.full(len(s), 75.0), abs=0.1) and len(rec) == 1
+
+
+def test_a_bridge_cut_in_two_is_worked_out_whole(tmp_path):
+    from shapely.geometry import LineString
+
+    b = site(tmp_path, [("yes", [[100, 0], [250, 0]]), ("yes", [[250, 0], [400, 0]])])
+    arch = lambda x: 20 + 9 * np.sin(np.pi * (np.asarray(x, float) - 100) / 300).clip(0)  # noqa: E731
+    b.surface = lambda xy, normal: arch(xy[:, 0])
+    s1, s2 = np.r_[np.arange(0.0, 250.0, 2.0), 250.0], np.r_[np.arange(0.0, 250.0, 2.0), 250.0]
+    earth = lambda x: np.where((x < 100) | (x > 400), 20.0, 5.0)  # noqa: E731
+    # the second runs the other way, to the same joint
+    roads = [(LineString([(0, 0), (250, 0)]), s1, earth(s1)), (LineString([(500, 0), (250, 0)]), s2, earth(500 - s2))]
+    joints = {(0, -1): (1, -1), (1, -1): (0, -1)}
+    got = []
+    for i, (ln, s, z) in enumerate(roads):
+        whole, ws, wz, off = b.across(i, roads, joints)
+        assert off == 0 and whole.length == pytest.approx(442) and np.all(np.diff(ws) > 0)
+        up, rec = b.lift(whole, ws, wz, part=(off, off + ln.length))
+        assert [(r["s_start"], r["s_end"]) for r in rec] == [(100.0, 250.0)]
+        got.append(up[: len(s)])
+        x = s if i == 0 else 500 - s
+        assert np.max(np.abs(got[i] - np.where((x < 100) | (x > 400), 20.0, arch(x)))) < 0.8
+    assert got[0][-1] == pytest.approx(got[1][-1], abs=0.02)
+
+
+def test_a_road_on_the_ground_where_it_ends_needs_no_other(tmp_path):
+    from shapely.geometry import LineString
+
+    b, s = site(tmp_path, [("yes", [[100, 0], [150, 0]])]), np.arange(0.0, 251.0, 2.0)
+    roads = [(LineString([(0, 0), (250, 0)]), s, s * 0), (LineString([(250, 0), (500, 0)]), s, s * 0)]
+    joints = {(0, -1): (1, 0), (1, 0): (0, -1)}
+    assert b.across(0, roads, joints)[0].length == 250 and b.across(1, roads, joints)[3] == 0.0
+
+
 def test_its_own_deck_does_not_cross_over_it():
     mine = [{"kind": "bridge", "s_start": 100.0, "s_end": 300.0, "deck_z_max": 30.0}]
     old = [{"kind": "gantry", "s_start": 150.0, "s_end": 150.0, "deck_z_min": 29.0}, {"kind": "overpass", "s_start": 200.0, "s_end": 210.0, "deck_z_min": 36.0}, {"kind": "overpass", "s_start": 400.0, "s_end": 410.0, "deck_z_min": 29.0}]

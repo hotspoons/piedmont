@@ -6,7 +6,7 @@ import random
 import numpy as np
 import pytest
 
-from piedmont_bake.tiers import COVER_M, ROOM_M, Crossing, Line, solve
+from piedmont_bake.tiers import COVER_M, ROOM_M, Crossing, Line, solve, under_earth, whole
 
 BRIDGE = {"bridge": True}
 
@@ -302,3 +302,54 @@ def test_a_road_the_map_has_under_the_ground_does_not_lie_on_the_roof_over_it():
     """the ramp under a plaza: layer -1, no tunnel said, and the survey has the plaza"""
     ramp = road("r", 0.0, lambda s: 15.6 if -100 < s < 100 else 6.0, 6.0, [(-110, 110, {"layer": -1})])
     assert np.abs(solve([ramp], [], [])[0] - 6.0).max() < 0.3
+
+
+def cut(l, k, turned=False):
+    """a line as two, the second from point `k` on, and from its far end if `turned`"""
+    s = float(l.cum[k])
+    part = lambda q, a, b: [(max(u, a) - a, min(v, b) - a, *t) for u, v, *t in q if min(v, b) - max(u, a) > 0]  # noqa: E731
+    one = Line(l.id + "1", l.xy[: k + 1], l.z[: k + 1], l.earth[: k + 1], l.kind, l.half, l.grade, part(l.spans, 0.0, s))
+    two = Line(l.id + "2", l.xy[k:], l.z[k:], l.earth[k:], l.kind, l.half, l.grade, part(l.spans, s, float(l.cum[-1])))
+    if turned:
+        long = float(two.cum[-1])
+        two = Line(two.id, two.xy[::-1], two.z[::-1], two.earth[::-1], two.kind, two.half, two.grade, [(long - b, long - a, t) for a, b, t in two.spans])
+    return one, two
+
+
+@pytest.mark.parametrize("turned", [False, True])
+def test_a_tunnel_cut_in_two_lies_as_deep_as_whole(turned):
+    """200 m with nothing over it is a tunnel, and so are its two halves, though each is short enough to be none"""
+    all_ = road("a", 0.0, 10.0, 10.0, [(-100, 100, {"tunnel": True})])
+    deep, = solve([all_], [], [])
+    one, two = cut(all_, 30, turned)
+    tie = (0, float(one.cum[-1]), 1, float(two.cum[-1]) if turned else 0.0)
+    a, b = solve([one, two], [], [tie])
+    assert deep.min() < 10 - COVER_M + 0.5
+    assert np.allclose(np.concatenate([a, (b[::-1] if turned else b)[1:]]), deep, atol=0.01)
+    u, v = under_earth([one, two], [], [tie])
+    assert u.sum() == v.sum() == 11
+
+
+def test_a_step_between_two_pieces_makes_no_waves():
+    """Tecumseh Drive came to its corner at 33.3 m and Onondaga Drive left it at 30.1: the ground there is right, and stays"""
+    a, b = road("a", 0.0, 30.0, 30.0, n=31), road("b", 0.0, 30.0, 30.0, n=31, at=(300.0, 0.0))
+    a.z[-5:] = 33.3
+    y, z = solve([a, b], [], [(0, 300.0, 1, 0.0)])
+    assert len(whole([a, b], [], [(0, 300.0, 1, 0.0)])[0]) == 1 and len(whole([a, b], [], [(0, 300.0, 1, 0.0)], 0.3)[0]) == 2
+    assert z.min() > 29.5 and y[-1] == pytest.approx(z[0], abs=0.05)
+
+
+def test_a_crossing_is_told_in_the_pieces_it_is_on():
+    deck = road("d", 0.0, 26.0, lambda s: 18.0 if abs(s) < 25 else 26.0, [(-25, 25, {"bridge": True, "layer": 1})])
+    one, two = cut(deck, 20)
+    low = road("b", 1.5, lambda s: 26.0 if abs(s) < 12 else 18.0, 18.0)
+    c = [Crossing(1, 100.0, 2, 300.0)]
+    z = solve([one, two, low], c, [(0, 200.0, 1, 0.0)])
+    assert c[0].over == 1 and c[0].so == "tag" and len(z[0]) == 21 and np.abs(z[2] - 18).max() < 0.2
+
+
+def test_what_turns_a_corner_or_crosses_itself_is_not_one_road():
+    a, b, c = road("a", 0.0, n=11), road("b", 0.0, n=11, at=(100.0, 0.0)), road("c", 1.6, n=11, at=(150.0, 50.0))
+    ls, to = whole([a, b, c], [], [(0, 100.0, 1, 0.0), (1, 100.0, 2, 0.0)])
+    assert len(ls) == 2 and to[0][0] == to[1][0] != to[2][0] and len(ls[to[0][0]].cum) == 21
+    assert len(whole([a, b, c], [Crossing(0, 50.0, 1, 50.0)], [(0, 100.0, 1, 0.0)])[0]) == 3

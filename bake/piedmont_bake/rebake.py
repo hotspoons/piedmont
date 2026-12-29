@@ -24,7 +24,7 @@ def worse(was: dict, now: dict) -> list[str]:
 
 def look_over(site: Path, staged: Path, live: Path) -> list[str]:
     """Print what the staged map has against the live one, and give back why it should not go live."""
-    from . import compare, levels, powerdoc, travel
+    from . import compare, heights, levels, powerdoc, travel
 
     if powerdoc.again(staged, write=False)[0]:
         was, now = powerdoc.again(staged)
@@ -41,6 +41,10 @@ def look_over(site: Path, staged: Path, live: Path) -> list[str]:
     print(travel.table(site.name, ways), flush=True)
     if ways["wrong"]:
         why.append(f"{len(ways['wrong'])} roads do not go the way their ways go")
+    lidar = heights.audit(site, staged, live if (live / "manifest.json").exists() else None)
+    print(heights.table(site.name, lidar), flush=True)
+    if bad := heights.fault(lidar):
+        why.append(bad)
     rows["staged"] = levels.audit(site, None, staged)
     print(levels.table(rows), flush=True)
     if "live" in rows:
