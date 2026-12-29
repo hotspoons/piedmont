@@ -12,7 +12,7 @@ pub struct Support { pub at: [f64; 2], pub z: f64, pub high: f64, pub kind: Kind
 /// `three`: it has three wires and not two times three
 #[derive(Clone, Debug)]
 pub struct Span { pub ends: [Support; 2], pub three: bool }
-#[derive(Clone, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Power { pub supports: Vec<Arc<Support>>, pub spans: Vec<Arc<Span>> }
 
 /// the bake writes this where the map has no height; a line's voltage says more
