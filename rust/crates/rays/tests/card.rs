@@ -1,6 +1,6 @@
 //! On whatever card there is; where none can trace rays the test says so and passes.
 use piedmont_rays::{able, Knobs, Rays};
-use piedmont_render::{way, Block, Corner, Eye, Gpu, Light, Photo, Piece, Shot, Sky, Stuff, Weather, Scene, COLOR};
+use piedmont_render::{way, Block, Foot, House, Part, Corner, Eye, Gpu, Light, Photo, Piece, Shot, Sky, Stuff, Weather, Scene, COLOR};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 fn gpu() -> Option<Gpu> {
@@ -12,40 +12,68 @@ fn gpu() -> Option<Gpu> {
 }
 /// a piece of nothing but ground
 fn bare(ground: Vec<Corner>, idx: Vec<u32>) -> Piece { Piece { feet: vec![], lamps: vec![], props: vec![], ground, idx, grid: 0, houses: vec![], house_idx: vec![], deep: 0, plain: 0, ways: vec![], way_idx: vec![], water: vec![], water_idx: vec![], photo: Some(Photo::default()), cover: None, trees: vec![], wires: vec![] } }
+/// forty metres of flat ground, the block two metres high that stands on it, and the light of a clear day
+struct Lawn { g: Gpu, s: Scene, knobs: Rc<RefCell<Knobs>>, sky: Sky }
+const SIZE: [u32; 2] = [96, 64];
+impl Lawn {
+    fn new(preset: &str) -> Option<Lawn> {
+        let g = gpu()?;
+        println!("{}", g.say());
+        let knobs = Rc::new(RefCell::new(Knobs::default()));
+        knobs.borrow_mut().preset(preset).unwrap();
+        let stuff = Stuff { shapes: Arc::default(), ..Default::default() };
+        let mut s = Scene::new(&g, COLOR, &stuff);
+        s.tracer = Some(Box::new(Rays::new(&g, &stuff.shapes, knobs.clone())));
+        let ground: Vec<Corner> = [[-20.0, -20.0], [20.0, -20.0], [-20.0, 20.0], [20.0, 20.0]].map(|[x, z]| Corner { at: [x, 0.0, z], n: way([0.0, 1.0, 0.0]), uv: [x / 40.0 + 0.5, z / 40.0 + 0.5] }).into();
+        s.put(&g, (0, 0), &bare(ground, vec![0, 2, 1, 1, 2, 3]));
+        // (and one more that comes and goes: its room is given to the next)
+        s.put(&g, (1, 0), &bare(vec![Corner { at: [0.0, -9.0, 0.0], n: way([0.0, 1.0, 0.0]), uv: [0.0; 2] }; 3], vec![0, 1, 2]));
+        s.keep(|k| k == (0, 0));
+        let side = 0.6f32;
+        let light = Light { lamp: [side, 0.8, 0.0, 0.0], sun: [3.0, 3.0, 3.0, 0.0], sun_dir: [side, 0.8, 0.0, 1.0], haze: [0.0, 100.0, 0.0, 0.0], film: [1.0, 1.0, 1.0, 1.0], grade: [0.0, 1.0, 1.0, 0.0], tint: [1.0; 4], rule: [0.07, 0.5, 1.0, 1.0], blade: [0.05, 0.1, 0.02, 0.0], tip: [0.1, 0.15, 0.04, 0.0], sward: [0.05, 0.1, 0.02, 1.0], ..Default::default() };
+        Some(Lawn { g, s, knobs, sky: Sky { light, table: Arc::new((0..48 * 32).flat_map(|_| [0.2, 0.4, 0.9]).collect()), stamp: 1 } })
+    }
+    /// From the south, a little up: the block's shadow lies to the left. The mean colour of four by four dots at each place.
+    fn see<const N: usize>(&mut self, x: f32, sea: Option<[f32; 2]>, at: [[usize; 2]; N]) -> [[f32; 3]; N] {
+        let block = Block { m: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, x, 1.0, 0.0, 1.0], tint: [0.8, 0.1, 0.1, 1.0] };
+        let eye = Eye { eye: [0.0, 4.0, 12.0], at: [0.0, 1.0, 0.0], up: [0.0, 1.0, 0.0], fov: 50.0 };
+        let t = self.g.canvas(SIZE);
+        self.s.draw(&self.g, &Shot { eye, sky: &self.sky, clouds: None, weather: Weather::default(), still: true, blocks: &[block], things: &[], puffs: &[], lamps: &[], own: (0, 0.0), rects: &[], letters: None, seconds: 0.0, sea, dry: &[], holes: None, ground: &|_, _| Some(0.0) }, &t.create_view(&Default::default()), SIZE);
+        let c = self.g.copy(&t, |_| ());
+        self.g.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let rgb = c.rgb().unwrap();
+        at.map(|[x, y]| std::array::from_fn(|i| (0..16).map(|k| f32::from(rgb[((y + k / 4) * 96 + x + k % 4) * 3 + i])).sum::<f32>() / 16.0))
+    }
+}
 #[test]
 fn a_block_on_a_lawn_has_a_shadow_and_a_sky() {
-    let Some(g) = gpu() else { return };
-    println!("{}", g.say());
-    let knobs = Rc::new(RefCell::new(Knobs::default()));
-    { let mut k = knobs.borrow_mut(); k.preset("still").unwrap(); k.set("rays", 32.0).unwrap(); k.set("bounces", 2.0).unwrap(); }
-    let stuff = Stuff { shapes: Arc::default(), ..Default::default() };
-    let mut s = Scene::new(&g, COLOR, &stuff);
-    s.tracer = Some(Box::new(Rays::new(&g, &stuff.shapes, knobs)));
-    // forty metres of flat ground, and a block two metres high in the middle
-    let ground: Vec<Corner> = [[-20.0, -20.0], [20.0, -20.0], [-20.0, 20.0], [20.0, 20.0]].map(|[x, z]| Corner { at: [x, 0.0, z], n: way([0.0, 1.0, 0.0]), uv: [x / 40.0 + 0.5, z / 40.0 + 0.5] }).into();
-    s.put(&g, (0, 0), &bare(ground, vec![0, 2, 1, 1, 2, 3]));
-    // (and one more that comes and goes: its room is given to the next)
-    s.put(&g, (1, 0), &bare(vec![Corner { at: [0.0, -9.0, 0.0], n: way([0.0, 1.0, 0.0]), uv: [0.0; 2] }; 3], vec![0, 1, 2]));
-    s.keep(|k| k == (0, 0));
-    let side = 0.6f32;
-    let light = Light { lamp: [side, 0.8, 0.0, 0.0], sun: [3.0, 3.0, 3.0, 0.0], sun_dir: [side, 0.8, 0.0, 1.0], haze: [0.0, 100.0, 0.0, 0.0], film: [1.0, 1.0, 1.0, 1.0], grade: [0.0, 1.0, 1.0, 0.0], tint: [1.0; 4], ..Default::default() };
-    let sky = Sky { light, table: Arc::new((0..48 * 32).flat_map(|_| [0.2, 0.4, 0.9]).collect()), stamp: 1 };
-    let block = Block { m: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0], tint: [0.8, 0.1, 0.1, 1.0] };
-    // from the south, a little up: the block's shadow lies to the left
-    let eye = Eye { eye: [0.0, 4.0, 12.0], at: [0.0, 1.0, 0.0], up: [0.0, 1.0, 0.0], fov: 50.0 };
-    let size = [96, 64];
-    let t = g.canvas(size);
-    s.draw(&g, &Shot { eye, sky: &sky, clouds: None, weather: Weather::default(), still: true, blocks: &[block], things: &[], puffs: &[], lamps: &[], own: (0, 0.0), rects: &[], letters: None, seconds: 0.0, sea: None, dry: &[], holes: None, ground: &|_, _| Some(0.0) }, &t.create_view(&Default::default()), size);
-    println!("{}", s.tracer.as_ref().unwrap().say());
-    let c = g.copy(&t, |_| ());
-    g.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-    let rgb = c.rgb().unwrap();
-    let mean = |x: usize, y: usize| -> [f32; 3] { std::array::from_fn(|i| (0..16).map(|k| f32::from(rgb[((y + k / 4) * 96 + x + k % 4) * 3 + i])).sum::<f32>() / 16.0) };
-    let (block, shade, open, air) = (mean(46, 30), mean(36, 35), mean(70, 35), mean(46, 2));
-    println!("block {block:?}, shade {shade:?}, lawn {open:?}, sky {air:?}");
+    let Some(mut l) = Lawn::new("still") else { return };
+    { let mut k = l.knobs.borrow_mut(); k.set("rays", 16.0).unwrap(); k.set("bounces", 2.0).unwrap(); }
+    let places = [[46, 30], [36, 35], [70, 35], [46, 2]];
+    let sum @ [block, shade, open, air] = l.see(0.0, None, places);
+    println!("{}\nblock {block:?}, shade {shade:?}, lawn {open:?}, sky {air:?}", l.s.tracer.as_ref().unwrap().say());
     assert!(air[2] > air[0] * 1.2, "the sky is blue");
     assert!(block[0] > block[1] * 1.3, "the block is red");
     assert!(shade[1] * 1.3 < open[1] && shade[1] > 2.0, "its shadow is darker than the lawn, and not black");
+    // a wall to the right shades the lawn, until it is broken off
+    let wall = [[8.0, 0.0, -6.0], [8.0, 0.0, 6.0], [8.0, 6.0, 6.0], [8.0, 6.0, -6.0]].map(|at| House { at, n: way([-1.0, 0.0, 0.0]), tint: [200; 4], wall: [at[2], 0.0, 6.0, 0.0], kind: [9.0, 0.0, 0.0, 0.0], hill: [0.0, -9000.0] });
+    l.s.put(&l.g, (2, 0), &Piece { houses: wall.into(), house_idx: vec![0, 1, 2, 0, 2, 3], plain: 6, feet: vec![Foot { at: [8, 0], part: Part::Walls(0, 4, None) }], ..bare(vec![Corner { at: [8.0, -9.0, 0.0], n: way([0.0, 1.0, 0.0]), uv: [0.0; 2] }; 3], vec![0, 1, 2]) });
+    let [dark] = l.see(0.0, None, [places[2]]);
+    l.s.lose(&l.g, [8, 0]);
+    let [free] = l.see(0.0, None, [places[2]]);
+    println!("behind a wall {dark:?}, without it {free:?}");
+    assert!(dark[1] * 1.2 < open[1] && (free[1] - open[1]).abs() < 6.0);
+    // the same, from one path to a dot of each of many pictures: the block came from the side, and left nothing where it was
+    { let mut k = l.knobs.borrow_mut(); k.preset("ultra").unwrap(); k.set("rays", 2.0).unwrap(); k.set("bounces", 2.0).unwrap(); }
+    for i in 0..10 { l.see(-3.0 + 0.3 * i as f32, None, []); }
+    for _ in 0..14 { l.see(0.0, None, []); }
+    let many = l.see(0.0, None, places);
+    println!("played: {many:?}\n{}", l.s.tracer.as_ref().unwrap().say());
+    for (a, b) in sum.iter().zip(&many) { for i in 0..3 { assert!((a[i] - b[i]).abs() < 12.0 + 0.1 * a[i], "{a:?} is played as {b:?}") } }
+    // the sea over all of it: blue, and the block still stands out of it
+    let [block, sea] = l.see(0.0, Some([1.0, 4000.0]), [[46, 28], [70, 40]]);
+    println!("block {block:?}, sea {sea:?}");
+    assert!(sea[2] > sea[0] * 1.3 && block[0] > block[1] * 1.3);
 }
 /// The least there is: rays straight down on a triangle, some of which miss. If this fails, the driver is at fault and not the renderer.
 #[test]

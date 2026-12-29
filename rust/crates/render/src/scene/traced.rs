@@ -6,7 +6,7 @@ use wgpu::{Buffer, Sampler, Texture, TextureView};
 
 /// What every program of the scene reads, for one that reads it by itself. `made`: sky, stone, wear, litter, sward, the sun's shadow;
 /// `clouds`: their shade, their picture, how far off they are, and all round; `flora`: the table of kinds, its sampler and the six sheets, once something grows.
-pub struct Seen<'a> { pub frame: &'a Buffer, pub samplers: &'a [Sampler; 3], pub made: &'a [TextureView; 6], pub clouds: [&'a TextureView; 4], pub lamps: &'a Buffer, pub flora: Option<(&'a Buffer, &'a Sampler, &'a [Texture; 6])> }
+pub struct Seen<'a> { pub frame: &'a Buffer, pub samplers: &'a [Sampler; 3], pub made: &'a [TextureView; 6], pub clouds: [&'a TextureView; 4], pub lamps: &'a Buffer, pub flora: Option<(&'a Buffer, &'a Sampler, &'a [Texture; 6])>, /** trees that were broken off and lie or are on their way down */ pub fallen: &'a [crate::data::Tree] }
 /// The first of these are called as pieces come and go, with the pictures the scene made for itself; the last once a picture.
 pub trait Tracer {
     fn bud(&mut self, g: &Gpu, b: &Bud);
@@ -18,8 +18,8 @@ pub trait Tracer {
     fn put_far(&mut self, g: &Gpu, key: (u32, u32, u32), ground: &[Corner], photo: &TextureView, cover: &TextureView);
     fn keep_far(&mut self, f: &dyn Fn((u32, u32, u32)) -> bool);
     fn show_far(&mut self, s: &[((u32, u32, u32), [bool; 4])]);
-    /// fills `to`, which is `HDR` and as large as `size`, with light, as the scene's own passes would
-    fn trace(&mut self, g: &Gpu, s: &Shot, seen: &Seen, to: &TextureView, size: [u32; 2]);
+    /// Fills `to`, which is `HDR` and as large as `size`, with light, as the scene's own passes would. False: it cannot, and the scene is to draw by itself from now on.
+    fn trace(&mut self, g: &Gpu, s: &Shot, seen: &Seen, to: &TextureView, size: [u32; 2]) -> bool;
     /// bytes on the card
     fn weight(&self) -> u64;
     /// what there is to say of it: names and numbers
@@ -38,11 +38,11 @@ impl Scene {
         }
         self.lights.aim(g, &self.kit.lamps, s.eye.eye, s.sky.light.lamp[3], self.pieces.values().map(|t| &t.lamps[..]), s.lamps, s.own);
         let to = self.target.as_ref().unwrap();
-        {
+        let well = {
             let (frame, samplers, made) = self.kit.seen();
             let c = &self.clouds;
-            t.trace(g, s, &Seen { frame, samplers, made, clouds: [&c.shaded, &c.picture(), c.far(), &c.around], lamps: &self.kit.lamps, flora: self.grove.as_ref().map(crate::grove::Grove::seen) }, &to.one, size);
-        }
+            t.trace(g, s, &Seen { frame, samplers, made, clouds: [&c.shaded, &c.picture(), c.far(), &c.around], lamps: &self.kit.lamps, flora: self.grove.as_ref().map(crate::grove::Grove::seen), fallen: &self.fallen }, &to.one, size)
+        };
         self.write(g, s.letters);
         let (rects, to) = (self.rects.fill(g, s.rects), self.target.as_ref().unwrap());
         let mut e = g.device.create_command_encoder(&Default::default());
@@ -58,6 +58,6 @@ impl Scene {
         g.queue.submit([e.finish()]);
         let _ = g.device.poll(wgpu::PollType::Poll);
         (self.triangles, self.draws) = (0, 0);
-        self.tracer = Some(t);
+        self.tracer = well.then_some(t);
     }
 }

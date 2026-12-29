@@ -27,22 +27,27 @@ pub fn list(i: &wgpu::Instance, b: wgpu::Backends) {
 pub fn instance(backends: wgpu::Backends) -> wgpu::Instance { wgpu::Instance::new(wgpu::InstanceDescriptor { backends, ..wgpu::InstanceDescriptor::new_without_display_handle_from_env() }) }
 /// `traced`: with what the ray tracer needs. True: it has that; a card that cannot is told of, and draws as usual.
 pub fn open(instance: wgpu::Instance, surface: Option<&wgpu::Surface>, traced: bool) -> Result<(Gpu, bool), String> {
-    if !traced { return Ok((pollster::block_on(Gpu::open(instance, surface))?, false)) }
+    if !traced { println!("rays: off, nobody asked for them (--rays medium, or \"rays\" in the settings)"); return Ok((pollster::block_on(Gpu::open(instance, surface))?, false)) }
     let mut can = Ok(());
     let again = instance.clone();
     let gpu = pollster::block_on(Gpu::open_with(instance, surface, |a| piedmont_rays::able(a).map_err(|e| can = Err(e)).ok()));
     match (gpu, can) {
         (Ok(g), Ok(())) => Ok((g, true)),
-        (Ok(g), Err(e)) => { eprintln!("piedmont: {e}"); Ok((g, false)) }
+        (Ok(g), Err(e)) => { println!("rays: off: {e}"); Ok((g, false)) }
         // (a driver may say it can and then not)
-        (Err(e), _) => { eprintln!("piedmont: no ray tracing: {e}; the usual renderer draws"); Ok((pollster::block_on(Gpu::open(again, surface))?, false)) }
+        (Err(e), _) => { println!("rays: off, for the card could not be opened with them: {e}; the usual renderer draws"); Ok((pollster::block_on(Gpu::open(again, surface))?, false)) }
     }
 }
 /// the scene, and who draws it
 pub fn scene(g: &Gpu, format: wgpu::TextureFormat, traced: bool, knobs: &Rc<RefCell<Knobs>>) -> Scene {
     let stuff = piedmont_view::stuff();
     let mut s = Scene::new(g, format, &stuff);
-    if traced { s.tracer = Some(Box::new(Rays::new(g, &stuff.shapes, knobs.clone()))) }
+    if traced {
+        match piedmont_rays::careful(g, || Rays::new(g, &stuff.shapes, knobs.clone())) {
+            Ok(r) => { println!("rays: on, by {}, quality {}", g.adapter.get_info().name, knobs.borrow().named().unwrap_or("of its own")); s.tracer = Some(Box::new(r)) }
+            Err(e) => println!("rays: off, for the card refused what they need: {e}; the usual renderer draws"),
+        }
+    }
     s
 }
 /// stays until the card has done what it was given

@@ -36,8 +36,13 @@ impl Arena {
     pub fn new(d: &wgpu::Device) -> Self { let l = d.limits(); Arena { chunks: vec![], size: SIZE.min(l.max_buffer_size).min(l.max_storage_buffer_binding_size) & !3, used: 0, stamp: 0 } }
     /// Puts something there, its first word at a multiple of `step`: a corner's length, for whoever builds from it counts in corners. None: there is no room left.
     pub fn put(&mut self, g: &Gpu, data: &[u8], step: u32) -> Option<Span> {
-        let len = (data.len() / 4) as u32;
-        if data.is_empty() || data.len() as u64 > self.size { return None }
+        let s = self.room(g, (data.len() / 4) as u32, step)?;
+        g.queue.write_buffer(self.buffer(s), u64::from(s.from) * 4, data);
+        Some(s)
+    }
+    /// room for as many words, for what the card itself will write there
+    pub fn room(&mut self, g: &Gpu, len: u32, step: u32) -> Option<Span> {
+        if len == 0 || u64::from(len) * 4 > self.size { return None }
         let mut at = self.chunks.iter_mut().enumerate().find_map(|(i, c)| Some((i, c.1.take(len, step)?)));
         if at.is_none() && self.chunks.len() < CHUNKS {
             let b = g.device.create_buffer(&wgpu::BufferDescriptor { label: Some("rays: corners"), size: self.size, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::BLAS_INPUT, mapped_at_creation: false });
@@ -47,7 +52,6 @@ impl Arena {
             at = self.chunks[i].1.take(len, step).map(|from| (i, from));
         }
         let (chunk, from) = at?;
-        g.queue.write_buffer(&self.chunks[chunk].0, u64::from(from) * 4, data);
         self.used += u64::from(len) * 4;
         Some(Span { chunk: chunk as u32, from, len })
     }
