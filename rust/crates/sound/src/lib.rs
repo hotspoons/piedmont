@@ -53,7 +53,7 @@ fn ground(s: &Site, at: At) -> Ground {
     let Some(d) = s.edge(at[0], at[2]) else { return Ground::Grass };
     if d <= 0.0 { return Ground::Asphalt }
     // a country road has a shoulder of loose stone before the grass begins
-    if d < 1.4 && s.zone(at[0], at[2]) == Some(Zone::Rural) { Ground::Gravel } else if s.lots.iter().any(|l| piedmont_engine::plan::within(l, at[0], at[2])) { Ground::Asphalt } else { Ground::Grass }
+    if d < 1.4 && s.zone(at[0], at[2]) == Some(Zone::Rural) { Ground::Gravel } else if s.parked(at[0], at[2]) { Ground::Asphalt } else { Ground::Grass }
 }
 struct Map<'a>(&'a Site);
 impl place::Land for Map<'_> {

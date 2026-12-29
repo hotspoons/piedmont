@@ -4,7 +4,7 @@
 //! tiles agree about what stands between them.
 use crate::{house::Build, street::own};
 use piedmont_core::Long;
-use piedmont_engine::{files::breath, plan::{from_ring, within, area, Plan, Road, Zone}, site::Tile, stand::Post};
+use piedmont_engine::{files::breath, plan::{from_ring, Plan, Road, Zone}, site::Tile, stand::Post};
 use crate::props::{put, Shape};
 use piedmont_engine::solid::foot;
 use piedmont_render::{Foot as Of, Lamp, Part, Shapes};
@@ -117,23 +117,8 @@ async fn beside(plan: &Plan, lo: P, hi: P) -> Vec<May> {
         all.push(May { at: s.at, arm, road: s.at, kind, apart: 9.0, first: (-2.0, (s.at[0] * 10.0) as i64 as usize, (s.at[1] * 10.0) as i64) });
     }
     for l in &plan.lots {
-        // (rows of cars run along its longest side; the poles stand between them)
-        if area(l).abs() < 900.0 || !l.iter().any(|p| near(p, 200.0)) { continue }
-        let n = l.len();
-        let Some((o, d)) = (0..n).map(|i| (l[i], l[(i + 1) % n])).map(|(a, b)| (a, [b[0] - a[0], b[1] - a[1]])).max_by(|a, b| a.1[0].long(a.1[1]).total_cmp(&b.1[0].long(b.1[1]))) else { continue };
-        let w = d[0].long(d[1]).max(1e-9);
-        let d = [d[0] / w, d[1] / w];
-        let of = |p: &P| { let q = [p[0] - o[0], p[1] - o[1]]; [q[0] * d[0] + q[1] * d[1], q[1] * d[0] - q[0] * d[1]] };
-        let (mut a, mut b) = ([f64::MAX; 2], [f64::MIN; 2]);
-        for p in l.iter() { let q = of(p); for i in 0..2 { a[i] = a[i].min(q[i]); b[i] = b[i].max(q[i]) } }
-        const EACH: f64 = 34.0;
-        let rows = [0, 1].map(|i| ((b[i] - a[i]) / EACH).round().clamp(1.0, 40.0));
-        for i in 0..rows[0] as i64 { for k in 0..rows[1] as i64 {
-            let q = [a[0] + (i as f64 + 0.5) * (b[0] - a[0]) / rows[0], a[1] + (k as f64 + 0.5) * (b[1] - a[1]) / rows[1]];
-            let at = [o[0] + d[0] * q[0] - d[1] * q[1], o[1] + d[1] * q[0] + d[0] * q[1]];
-            if !near(&at, 40.0) || !within(l, at[0], at[1]) || from_ring(l, at[0], at[1]) < 1.0 || plan.kerb(at[0], at[1]).is_some_and(|e| e < 1.0) || plan.inside(at[0], at[1], 1.5) { continue }
-            all.push(May { at, arm: d, road: at, kind: Kind::Lot, apart: 22.0, first: (-1.0, (at[0] * 10.0) as i64 as usize, (at[1] * 10.0) as i64) });
-        } breath().await }
+        let Some(how) = l.laid().filter(|_| l.near(lo, hi, 40.0)) else { continue };
+        for (at, arm) in how.poles.iter().filter(|p| near(&p.0, 40.0)) { all.push(May { at: *at, arm: *arm, road: *at, kind: Kind::Lot, apart: 14.0, first: (-1.0, (at[0] * 10.0) as i64 as usize, (at[1] * 10.0) as i64) }) }
     }
     all.sort_by(|a, b| a.first.0.total_cmp(&b.first.0).then(a.first.1.cmp(&b.first.1)).then(a.first.2.cmp(&b.first.2)));
     let mut out: Vec<May> = vec![];

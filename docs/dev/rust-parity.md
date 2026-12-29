@@ -14,7 +14,7 @@ The order of the work, who has what, and what must land in both versions: [rust-
 |---|---|
 | Steps, doors, rooms and stairs; then macOS menus and full screen, the HUD, first person in the car, choosing a game in the menu; then loading and memory of large maps | `look/rust` |
 | The map and routes; then things that break; then weapons | `look/rust-people` |
-| Parked cars, car parks, and what stands about a place | `look/rust-places` |
+| What stands about a place: rows of shops and their names, photographed walls, upkeep; then undergrowth, shrubs, crops, litter; then rocks, retaining walls, guard rails, masts, more road signs | `look/rust-places` |
 | Ray traced renderer, off unless chosen | `look/rust-rays` |
 
 ## Parts that can be given away
@@ -24,7 +24,6 @@ Each is nearly alone in its files.
 | | Size | Touches |
 |---|---|---|
 | A weapon in the hand, a gun out of the window, dents | L | `engine/arms.rs`, `view/arms.rs`, `view/figures/` |
-| Parked cars, and cars that come loose | M | new `engine/parked.rs`, `view/figures/`, `engine/solid.rs` |
 | Undergrowth, tufts, shrubs at houses, crops, strays | L | new `view/under.rs`, `render/grove.rs`, `view/trees/species.rs` |
 | Air traffic | L | new `engine/flights.rs`, new `view/flights.rs`, `render/things.rs` |
 | Real weather | M | new `engine/weather/real.rs`, `engine/weather/mod.rs`; needs a rule for asking outside services |
@@ -34,13 +33,13 @@ Each is nearly alone in its files.
 | Stunts | L | new `engine/stunts.rs`, `engine/car.rs`, new `view/stunts.rs` |
 | Races | M | new `engine/race.rs`, `view/hud.rs` |
 | Shop signs and logos | M | new `view/shops.rs`, `engine/part.rs` (names), `view/dress.rs` (one call) |
-| Trails, railways, masts, guard rails by rule | M | `view/street.rs`, `view/pylon.rs`, `view/kit.rs` |
+| Masts, guard rails by rule | S | `view/pylon.rs`, `view/props.rs` |
 
 ## Input and the player's own settings
 
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
-| Keys and pad for car, foot, wheels, boats, aircraft | `game/move/gameinput.ts`, `session/gamesettings.ts` | There. The left trigger opens no map: the D-pad's down does | | |
+| Keys and pad for car, foot, wheels, boats, aircraft | `game/move/gameinput.ts`, `session/gamesettings.ts` | There. The left trigger opens no map: the D-pad's down does. The page reads pads a browser has no mapping for (Chrome on a Mac) by the web game's own rules, `web/pads.ts`; tried with made-up pads, not yet with a real one | | |
 | D-pad left and right go through vehicles, unless a game has them | `main.ts`, `session/programmenu.ts` | There |  |  |
 | Rebinding, "put every key back" | `ui/gamemenu.ts` | Missing | M | `view/menu.rs`, `engine/input.rs`, `app/window.rs` |
 | Rumble | `@apex/engine` Haptics | Missing. The library for pads has none on a Mac | S | `app/pad.rs`, `web/main.ts` |
@@ -123,18 +122,18 @@ Each is nearly alone in its files.
 | Drivers, junctions, signals, turns | `traffic/drivers.ts`, `network.ts`, `signalclock.ts` | There: the same bits | | |
 | Traffic stops for a crossing where people wait | `traffic/network.ts` | Partly: they keep to the signals | S | `core/drivers.rs` |
 | Hit cars go flying, with their mass | `traffic/contact.ts` | Partly: a hit car becomes loose | S | `engine/roads.rs` |
-| Parked cars, and loose ones | `world/parkedcars.ts`, `traffic/loosecars.ts` | Missing | M | see above |
+| Parked cars, and loose ones | `world/parkedcars.ts`, `traffic/loosecars.ts` | There: in bays, at kerbs and on drives, and they come loose. Not: a sign that forbids parking keeps none away; none at kerbs of larger city roads, which have no kerb here | S | `engine/parked.rs` |
 | Zones and sets of traffic of a level | `traffic/trafficplan.ts`, `trafficsets.ts`, `world/zones.ts` | Missing | M | `engine/roads.rs` |
 
 ## Ground, roads, bridges
 
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
-| Streamed ground, photographs, far ground to the horizon | `lod/`, `world/outerground.ts` | There | | |
+| Streamed ground, photographs, far ground to the horizon | `lod/`, `world/outerground.ts` | There. What is nearest is made first, ground or scenery, and lit signals and parked cars belong to the tile that is drawn. `--pace` measures what is late. On one thread, downtown Washington at 150 m/s is still more than it can do | | `engine/hand.rs`, `engine/site.rs`, `app/pace.rs` |
 | Asphalt, wear, kerbs, gutters, walks, ramps, paint, stop bars | `visuals/pavement.ts`, `flags.ts`, `world/kerbs.ts`, `strip.ts` | There | | |
 | Ends of streets: bulbs of a cul-de-sac | `world/scene.ts`, `kerbs.ts` | There, and the asphalt goes on between a street and a road that was baked short of its crossing. Left: kerbs are uneven where two roads meet at a sharp angle | S | `view/street.rs`, `engine/plan.rs` |
-| Car parks with bays and islands | `world/parking.ts`, `parkinglayout.ts` | Partly: asphalt and lamps. No islands, few bays | M | `view/street.rs` |
-| Trails, tracks, railways | `world/trail.ts` | Missing | M | see above |
+| Car parks with bays and islands | `world/parking.ts`, `parkinglayout.ts` | There. Islands and wheel stops are not solid. A service road of another tone shows a patch where it runs in | S | `engine/lots.rs`, `view/lots.rs` |
+| Trails, tracks, railways | `world/trail.ts` | There | | |
 | Bridges, tunnels, streams | `world/bridges/`, `tunnels.ts`, `streambed.ts`, `streammesh.ts` | There | | |
 | Rock on cut faces, outcrops | `world/rocks.ts` | Missing | M | new `view/rocks.rs`, `engine/site.rs` |
 | Retaining wall behind a row of shops | `world/retaining.ts` | Missing | S | `view/building.rs` |

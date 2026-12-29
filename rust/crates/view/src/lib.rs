@@ -10,6 +10,7 @@ mod far;
 mod figures;
 mod house;
 mod lamps;
+mod lots;
 mod tunnels;
 mod kit;
 mod props;

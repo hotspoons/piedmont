@@ -276,15 +276,16 @@ impl World {
         let at = r.state.at;
         let left = self.left.iter().enumerate().filter(|(_, l)| self.may(l.id())).map(|(i, l)| (apart(at, &l.stood), Near::Left(i))).filter(|n| n.0 <= REACH).min_by(|a, b| a.0.total_cmp(&b.0));
         let road = self.traffic.as_ref().zip(self.site.as_ref()).filter(|_| self.may("drive")).and_then(|(t, s)| t.within(s, at, REACH, TAKE)).map(|(i, d)| (d, Near::Traffic(i)));
-        let best = match (left, road) { (Some(a), Some(b)) => if a.0 <= b.0 { a } else { b }, (a, b) => a.or(b)? };
-        let text = match best.1 { Near::Left(i) => format!("{}: the {}", self.left[i].verb(), self.left[i].name().to_lowercase()), Near::Traffic(_) => "Get in: this car".into() };
+        let stood = self.car_at(at, REACH).filter(|_| self.may("drive")).map(|(d, k)| (d, Near::Parked(k)));
+        let best = left.into_iter().chain(road).chain(stood).min_by(|a, b| a.0.total_cmp(&b.0))?;
+        let text = match best.1 { Near::Left(i) => format!("{}: the {}", self.left[i].verb(), self.left[i].name().to_lowercase()), _ => "Get in: this car".into() };
         Some((best.1, text))
     }
     /// into the nearest thing within reach, as the key does
     pub fn board(&mut self) -> bool {
         let Some((near, _)) = self.reach() else { return false };
         let was = self.mode().to_string();
-        let road = matches!(near, Near::Traffic(_));
+        let road = !matches!(near, Near::Left(_));
         match near {
             Near::Left(i) => {
                 let l = self.left.remove(i);
@@ -305,6 +306,19 @@ impl World {
                 self.arms.bare = Some(car.body);
                 self.shed();
                 self.wheel((car, CarDef { id: "drive".into(), ..def }));
+            }
+            Near::Parked(k) => {
+                // the one of the traffic's that is most like it, in its paint
+                let Some(half) = self.standing_half(k) else { return false };
+                let off = |d: &CarDef| (d.size[0] / 2.0 - half[0]).abs() + (d.size[1] / 2.0 - half[2]).abs() + (d.size[2] / 2.0 - half[1]).abs();
+                let all: Vec<CarDef> = self.library.suited("traffic").iter().filter_map(|id| self.library.car(id, None).ok()).collect();
+                let Some(def) = all.into_iter().min_by(|a, b| off(a).total_cmp(&off(b))).or_else(|| self.library.car("drive", None).ok()) else { return false };
+                let Ok(mut car) = Car::new(&mut self.physics, def.spec.clone(), def.profile.clone()) else { return false };
+                let Some((at, yaw, _, paint)) = self.take_car(k) else { car.free(&mut self.physics); return false };
+                car.place(&mut self.physics, [at[0], at[1] + car.contact_drop() + 0.03, at[2]], yaw);
+                self.shed();
+                let paint = crate::vehicles::colour(&format!("#{paint:06x}")).unwrap_or(def.paint);
+                self.wheel((car, CarDef { id: "drive".into(), paint, ..def }));
             }
         }
         let now = self.mode().to_string();
@@ -550,7 +564,7 @@ impl World {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Near { Left(usize), Traffic(usize) }
+pub enum Near { Left(usize), Traffic(usize), Parked(crate::parked::Key) }
 
 /// the nearest standing room to a place, for people who are not the player
 pub fn room(w: &World, at: V) -> Option<V> { let row = w.library.row("walk").ok()?; w.around(None, |a| place::standing_room(&row, at, a, &|x, z| w.inside(x, z), 25.0)) }

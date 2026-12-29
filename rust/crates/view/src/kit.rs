@@ -73,7 +73,7 @@ pub struct Kit {
     pub rocks: [u32; 4], pub stop: u32, pub give_way: u32, pub school: u32, pub school_end: u32, pub exit: u32, pub limits: Vec<(u8, u32)>, pub mast: u32, pub arm: u32, pub head: u32, pub lens: u32,
     pub bench: u32, pub bin: u32, pub hydrant: u32, pub bus_stop: u32, pub shelter: u32, pub bollard: u32, pub rack: u32, pub table: u32, pub flagpole: u32, pub fountain: u32, pub post_box: u32, pub machine: u32, pub clock: u32, pub stone: u32,
     /** a street sign's post, its plate a metre each way, and its letters: capitals a metre high, with how wide each is; no shape: nothing to draw */ pub pole: u32, pub blade: u32, pub letters: HashMap<char, (u32, f64)>,
-    /** two metres of each kind of `Run` */ pub runs: [u32; 8],
+    /** two metres of each kind of `Run` */ pub runs: [u32; 8], /** a sleeper, across x */ pub tie: u32,
     /** each kind of street lamp, for when it has been run down */ pub lamps: [u32; 4],
     /** a launcher, a gun and a missile */ pub arms: [u32; 3],
 }
@@ -187,6 +187,7 @@ pub fn kit(s: &mut Shapes, rocks: [u32; 4]) -> Kit {
         let (pieces, wide) = SIGNS.with(|s| s.cut(c))?;
         Some((c, (if pieces.is_empty() { 0 } else { one(s, |o| { o.finish = [130, 0, 0]; for q in &pieces { o.plate(q, 0.0, [0.52, 0.52, 0.5]) } }) }, wide)))
     }).collect();
+    k.tie = one(s, |o| { (o.slot, o.finish) = (1, [235, 0, 0]); o.block([-0.12, -0.1, -1.3], [0.12, 0.07, 1.3], WHITE) });
     // two metres of what runs along the ground, a metre high: x from 0 to 1, drawn out to where the next begins
     let run = |s: &mut Shapes, f: &dyn Fn(&mut Shape)| one(s, |o| { o.finish = [190, 0, 0]; f(o) });
     let post = |o: &mut Shape, x: f64, r: f64, t: S| o.block([x - r / 2.0, -0.4, -r], [x + r / 2.0, 1.02, r], t);
