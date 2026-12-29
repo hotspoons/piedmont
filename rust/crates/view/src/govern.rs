@@ -22,7 +22,7 @@ const WATER: usize = 3;
 // The shares are guesses. `what_it_saves` of app/tests/tuning.rs measures them, and has only run on a driver that computes the
 // picture, among others at work: there the grass's quality saved 7 to 8 % of the scene, and all else less than the times
 // swing by themselves. No card has been asked yet. They only say what goes first; whether it helped is seen by the clock.
-const LEVERS: [Lever; 13] = [
+const LEVERS: [Lever; 14] = [
     lever("march.steps", "clouds", [28.0, 40.0, 56.0, 80.0], 4.0, CLOUDS, 0.4, 1.0),
     lever("march.toward", "clouds", [3.0, 4.0, 5.0, 6.0], 1.0, CLOUDS, 0.2, 1.0),
     lever("grass.quality", "grass", [0.2, 0.35, 0.5, 0.5], 0.025, SCENE, 0.08, 1.0),
@@ -30,6 +30,7 @@ const LEVERS: [Lever; 13] = [
     lever("grass.blades", "grass", [20.0, 30.0, 42.0, 44.0], 1.0, SCENE, 0.04, 2.0),
     lever("far.trees", "trees", [20.0, 13.0, 8.0, 5.0], 1.0, SCENE, 0.03, 2.0),
     lever("far.props", "things by the road", [220.0, 320.0, 420.0, 700.0], 10.0, SCENE, 0.04, 1.5),
+    lever("far.close", "cracks in the streets", [0.6, 0.8, 1.0, 1.0], 0.05, SCENE, 0.03, 1.5),
     Lever { night: true, ..lever("far.lamps", "lamps far off", [120.0, 180.0, 235.0, 250.0], 5.0, SCENE, 0.15, 1.5) },
     lever(EVERY, "reflections", [4.0, 2.0, 1.0, 1.0], 1.0, WATER, 0.2, 0.3),
     lever("water.fine", "ripples", [15.0, 25.0, 40.0, 40.0], 1.0, WATER, 0.1, 0.5),

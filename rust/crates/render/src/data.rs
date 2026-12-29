@@ -85,8 +85,8 @@ pub struct Plant { pub row: usize, pub bark: usize, pub leaf: Vec<u8>, pub thin:
 pub struct Bud { pub leaves: usize, pub barks: usize, pub kinds: usize, pub leaf: u32, pub bark: u32, pub colours: Level }
 /// what every ground and street is made of: shaders/stuff.wgsl
 #[derive(Default)]
-pub struct Stuff { pub stone: Vec<Level>, pub wear: Vec<Level>, pub litter: Vec<Level>, pub sward: Vec<Level>, /** the letters of shop signs, a byte a dot */ pub letters: Vec<Level>, /** all that can stand about and move */ pub shapes: Arc<Shapes> }
-/// A corner of something that moves. The fourth of `n`: 0, or which of its thing's own colours it has, 1 to 4; `tint`: the root of the light it sends back; `finish`: how rough, how much of a metal, how much of a lamp, and how it gets dirty: `mark` of shaders/dirt.wgsl.
+pub struct Stuff { /** the brightest first */ pub stars: Vec<Star>, pub stone: Vec<Level>, pub wear: Vec<Level>, pub litter: Vec<Level>, pub sward: Vec<Level>, /** the letters of shop signs, a byte a dot */ pub letters: Vec<Level>, /** all that can stand about and move */ pub shapes: Arc<Shapes> }
+/// A corner of something that moves. The fourth of `n`: 0, or which of its thing's own colours it has, 1 to 4; `tint`: the root of the light it sends back; `finish`: how rough, how much of a metal, how much of a lamp, and how it gets dirty: `mark` of shaders/dirt.wgsl, or 6 for the sheeting of a sign.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Point { pub at: [f32; 3], pub n: [i8; 4], pub tint: [u8; 4], pub finish: [u8; 4] }
@@ -146,14 +146,24 @@ pub struct Light {
 }
 /// the light, and the sky as `SKY` colours: round from the sun, and up; `stamp` is another when the table is
 #[derive(Clone, Debug)]
-pub struct Sky { pub light: Light, pub table: Arc<Vec<f32>>, pub stamp: u64 }
+pub struct Sky { pub light: Light, pub table: Arc<Vec<f32>>, pub stamp: u64, /** none by day */ pub night: Option<Night> }
+/// A star: which way among the others (x to where the sun stands when spring begins, z to the pole), its magnitude, its colour and a number of its own
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Star { pub at: [f32; 3], pub mag: f32, pub own: [u8; 4] }
+/// The stars over a place. `turn`: from their own frame to the scene's, by rows; `faintest`: the magnitude nobody sees any more; how bright `stars` and the Milky Way, `band`, are, and `halo`, what
+/// the sky's grey leaves of the ring round each; `dip`: how far the horizon has sunk; `air`: how much of it is over the eye.
+#[derive(Clone, Copy, Debug)]
+pub struct Night { pub turn: [[f32; 3]; 3], pub faintest: f32, pub stars: f32, pub halo: f32, pub band: f32, pub dip: f32, pub air: f32 }
+/// The Milky Way, all of the sky from the pole down: the root of its light, a byte a dot, and its colour against that, half of it.
+pub struct Band { pub size: [u32; 2], pub light: Vec<u8>, pub hue_size: [u32; 2], pub hue: Vec<u8> }
 /// What clouds are cut from (`weather/noise.ts`): two blocks and a map that repeat; and how far inside a heap the map must say, for a cover of so many sixty-fourths.
 pub struct Noise { pub shape: Vec<u8>, pub detail: Vec<u8>, pub field: Vec<f32>, pub levels: Vec<f32> }
 /// The clouds there are now. `layers`: heaps, the low sheet, the middle and the highest: base and top in metres above `floor`, cover, and light lost a metre; `broken`: of the last three;
 /// `speed`: of the air at the low ones', the middle's and the highest's height, metres a second east and south; `lean`: metres downwind a heap's top has gone, a metre up; `under`: the share of
 /// the sun that comes through the highest; `lowest`: base of all; then the lamp and the light on them; lightning: where, above the floor, and how bright.
 #[derive(Clone, Debug, Default)]
-pub struct Clouds { pub layers: [[f32; 4]; 4], pub broken: [f32; 3], pub speed: [[f64; 2]; 3], pub lean: [f32; 2], pub under: f32, pub lowest: f64, pub floor: f64, pub lamp: [f32; 4], pub sun: [f32; 4], pub sky: [f32; 4], pub bounce: [f32; 4], pub flash: [f32; 4], pub storm: Option<Storm> }
+pub struct Clouds { pub layers: [[f32; 4]; 4], pub broken: [f32; 3], pub speed: [[f64; 2]; 3], pub lean: [f32; 2], pub under: f32, pub lowest: f64, pub floor: f64, pub lamp: [f32; 4], pub sun: [f32; 4], pub sky: [f32; 4], pub bounce: [f32; 4], pub flash: [f32; 4], /** the bolt of it that comes down, piece by piece: from and to, the fourths how strong it is there and how bright now */ pub bolt: Vec<[[f32; 4]; 2]>, pub storm: Option<Storm> }
 /// What is in the air and on the ground. `side`: of the box round the eye that `count` of them are in; `way`: metres a second, and `gone`: how far they have come at that; `long` and `wide`: of one, m.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Weather { pub side: f32, pub count: u32, pub way: [f32; 3], pub gone: [f32; 3], pub long: f32, pub wide: f32, pub wander: f32, pub cover: f32, pub tint: [f32; 3], /** what has settled: its colour, and how much of it, 0 to 1; and how wet all is, and how much water stands */ pub lies: [f32; 4], pub wet: [f32; 2], /** how hard it rains, 0 to 1 */ pub rain: f32, /** how well all is kept: -1 spotless, 0 as it came, more is let go */ pub kept: f32 }
@@ -167,7 +177,7 @@ pub struct Wash { pub at: [f32; 2], pub right: [f32; 2], pub on: [f32; 4], pub b
 pub struct Washes { pub corners: Vec<Wash>, pub mid: [f64; 2] }
 /// The waves there are now, as the engine tells them (`Waves::told`): the wind, the four bands of their lengths, and each wave (shaders/frame.wgsl); and how far the wind has blown over the sea, m, where `shore` does not say.
 #[derive(Clone, Debug)]
-pub struct Swell { /** what boats do to it */ pub wash: Washes, pub shore: Option<Shore>, pub breeze: [f32; 4], pub band: [[f32; 4]; 4], pub row: [[f32; 4]; 64], pub fetch: f32 }
+pub struct Swell { /** what boats do to it */ pub wash: Washes, /** what stands in it, the nearest first and `PIERS` at most: from where to where, east and south, and half of how thick it is */ pub piers: Vec<[f32; 5]>, pub shore: Option<Shore>, pub breeze: [f32; 4], pub band: [[f32; 4]; 4], pub row: [[f32; 4]; 64], pub fetch: f32 }
 impl Swell {
     /// how much it leans to and fro altogether, squared, where the wind has come far
     pub fn lean(&self) -> f32 {
@@ -175,13 +185,13 @@ impl Swell {
         self.row.iter().enumerate().map(|(i, r)| 0.5 * (r[2] * r[0].hypot(r[1]) * of(&self.band[(i / 9).min(3)])).powi(2)).sum::<f32>() + 0.0008 + 0.0008 * self.breeze[2]
     }
 }
-impl Default for Swell { fn default() -> Self { Swell { wash: Washes::default(), shore: None, breeze: [1.0, 0.0, 0.0, 1e9], band: [[1.0, 0.0, 1.0, 0.0]; 4], row: [[0.0; 4]; 64], fetch: 1.0 } } }
-/// Round the eye, `side` by `side` places `step` m apart: how far the wind has come over the sea, the sixteenth of its logarithm, and metres to the shore. `stamp` is another whenever `dots` are; before there are any it is 0.
+impl Default for Swell { fn default() -> Self { Swell { wash: Washes::default(), piers: vec![], shore: None, breeze: [1.0, 0.0, 0.0, 1e9], band: [[1.0, 0.0, 1.0, 0.0]; 4], row: [[0.0; 4]; 64], fetch: 1.0 } } }
+/// Round the eye, `side` by `side` places `step` m apart: how far the wind has come over the sea, the sixteenth of its logarithm, metres to the shore, and the current (engine/src/reach.rs). `stamp` is another whenever `dots` are; before there are any it is 0.
 #[derive(Clone, Debug)]
 pub struct Shore { pub corner: [f32; 2], pub step: f32, pub side: u32, pub dots: Arc<Vec<u8>>, pub stamp: u64 }
 /// Storms on a map of their own, `STORM` dots and metres wide: how much tower, its top in parts of 18 km, how much anvil, and rain. `stamp` is another when the map is.
 #[derive(Clone, Debug)]
-pub struct Storm { pub map: Arc<Vec<u8>>, pub at: [f64; 2], pub base: f32, pub top: f32, pub wet: bool, pub stamp: u64 }
+pub struct Storm { pub map: Arc<Vec<u8>>, pub at: [f64; 2], pub base: f32, pub top: f32, pub wet: bool, /** of what falls: metres downwind for each up, east and south; mm an hour that dry air takes of it by the ground; and how much more light it takes than rain */ pub fall: [f32; 4], pub stamp: u64 }
 pub const SKY: [u32; 2] = [48, 32];
 pub(crate) fn bytes<T: Copy>(v: &[T]) -> &[u8] { unsafe { core::slice::from_raw_parts(v.as_ptr().cast(), core::mem::size_of_val(v)) } }
 /// half as many bits, for textures

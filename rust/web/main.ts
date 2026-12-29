@@ -45,7 +45,7 @@ async function main() {
   const text = (name: string) => get(name).then((r) => r.text()), maybe = (name: string) => text(name).catch(() => undefined)
   // what people have put beside the map (engine/src/papers.rs); most maps have nothing
   const beside = (f: string) => fetch(new URL(`../${f}`, new URL(base, location.href))).then((r) => (r.ok ? r.text() : '')).then((t): [string, string][] => (t.trimStart().startsWith('{') ? [[f, t]] : [])).catch(() => [])
-  const [manifest, bridges, outer, wasm, ...papers] = await Promise.all([text('manifest.json'), maybe('bridges.json'), maybe('outer/index.json'), init().then((w) => { prepare(); return w }), ...['courses.json', 'stunts.json'].map(beside)])
+  const [manifest, bridges, outer, wasm, ...papers] = await Promise.all([text('manifest.json'), maybe('bridges.json'), maybe('outer/index.json'), init().then((w) => { prepare(); return w }), ...['courses.json', 'stunts.json', 'points.json', 'zones.json'].map(beside)])
   note('files')
   const dots = () => {
     const by = num('scale') ?? devicePixelRatio
@@ -100,14 +100,14 @@ async function main() {
     }
     return () => { page.play((what: number, dt: number) => (what === 0 ? live.before(dt) : what === 1 ? live.frame(dt) : what === 2 ? live.state() : what === 3 ? live.stop() : what === 5 ? begin() : live.abi), now); page.playing(program) }
   }
-  const first = /^[\w-]+$/.exec(asked.get('program') ?? '')?.[0], play = first ? await load(first) : undefined
+  const first = /^[\w-]+$/.exec(asked.get('program') ?? '')?.[0], play = !first ? undefined : page.has_level(first) ? () => page.level(first) : await load(first)
   /** what the menu chose: the address has it too, so that another map or a reload goes on with it */
   let turn = 0
   const change = async (id: string) => {
     const mine = ++turn, u = new URL(location.href)
     if (id) u.searchParams.set('program', id); else u.searchParams.delete('program')
     history.replaceState(null, '', u)
-    if (!id) return
+    if (!id || page.level(id)) return
     try { const begin = await load(id); if (mine === turn && !stopped) begin() } catch (e) { console.error(e); if (mine === turn) page.tell(`${id} cannot be played: ${e instanceof Error ? e.message : e}`) }
   }
 

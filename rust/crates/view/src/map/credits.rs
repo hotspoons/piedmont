@@ -23,6 +23,10 @@ pub fn credits(m: &Value, any: bool) -> Vec<Credit> {
     if used("glo") { say("Far elevation", "Copernicus DEM © DLR, Airbus DS, ESA", "", true) }
     if used("dem") { say("Far elevation", "USGS 3DEP", "", false) }
     if used("naip") { say("Far imagery", "USDA NAIP", "", false) }
+    say("Stars", "Yale Bright Star Catalogue, 5th edition", "", false);
+    say("Milky Way", "NASA/Goddard SVS (Ernie Wright), Gaia DR2: ESA/Gaia/DPAC", "", false);
+    say("Night sky glow", "NASA Black Marble (GIBS) and NASA POWER", "", false);
+    say("Seasons", "NASA MODIS MOD13Q1 (LP DAAC), by the land cover of © ESA WorldCover 2021, with modified Copernicus Sentinel data", "CC BY 4.0", true);
     say("Icons of the map and the menu", "game-icons.net, by Lorc, Delapouite and contributors", "CC BY 3.0", true);
     out
 }

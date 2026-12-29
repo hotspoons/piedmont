@@ -1,9 +1,15 @@
 //! Every corner and every triangle of the scene in a few large buffers, so that a shader gets at whatever a ray met by a
 //! number. A buffer for each piece would need as many bindings as there are pieces, which D3D12 has not in wgpu.
+use crate::works::Works;
 use piedmont_render::Gpu;
 
-/// how many buffers the shader knows (`word` of hit.wgsl)
+/// how many buffers a shader knows (`text::corners`) where one can be large, and where a card has only small ones
 pub const CHUNKS: usize = 8;
+pub const MANY: usize = 16;
+/// and the place after them, of what a program is told
+pub const TOLD_AT: u32 = 16;
+/// how many this card has, by what it was opened with: beside them the programs read five more
+pub fn chunks(d: &wgpu::Device) -> usize { (d.limits().max_storage_buffers_per_shader_stage as usize).saturating_sub(5).min(if d.limits().max_storage_buffer_binding_size >= SIZE { CHUNKS } else { MANY }) }
 /// how large one is, where the card allows it
 const SIZE: u64 = 256 << 20;
 
@@ -31,9 +37,9 @@ impl Free {
         if i > 0 && self.0[i - 1].0 + self.0[i - 1].1 == self.0[i].0 { self.0[i - 1].1 += self.0[i].1; self.0.remove(i); }
     }
 }
-pub struct Arena { chunks: Vec<(wgpu::Buffer, Free)>, size: u64, used: u64, /** another whenever there is another buffer */ pub stamp: u64 }
+pub struct Arena { /** which structures over what lies here are finished */ pub works: Works, chunks: Vec<(wgpu::Buffer, Free)>, most: usize, size: u64, used: u64, /** another whenever there is another buffer */ pub stamp: u64 }
 impl Arena {
-    pub fn new(d: &wgpu::Device) -> Self { let l = d.limits(); Arena { chunks: vec![], size: SIZE.min(l.max_buffer_size).min(l.max_storage_buffer_binding_size) & !3, used: 0, stamp: 0 } }
+    pub fn new(d: &wgpu::Device, works: Works) -> Self { let l = d.limits(); Arena { works, chunks: vec![], most: chunks(d), size: SIZE.min(l.max_buffer_size).min(l.max_storage_buffer_binding_size) & !3, used: 0, stamp: 0 } }
     /// Puts something there, its first word at a multiple of `step`: a corner's length, for whoever builds from it counts in corners. None: there is no room left.
     pub fn put(&mut self, g: &Gpu, data: &[u8], step: u32) -> Option<Span> {
         let s = self.room(g, (data.len() / 4) as u32, step)?;
@@ -44,8 +50,10 @@ impl Arena {
     pub fn room(&mut self, g: &Gpu, len: u32, step: u32) -> Option<Span> {
         if len == 0 || u64::from(len) * 4 > self.size { return None }
         let mut at = self.chunks.iter_mut().enumerate().find_map(|(i, c)| Some((i, c.1.take(len, step)?)));
-        if at.is_none() && self.chunks.len() < CHUNKS {
-            let b = g.device.create_buffer(&wgpu::BufferDescriptor { label: Some("rays: corners"), size: self.size, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::BLAS_INPUT, mapped_at_creation: false });
+        if at.is_none() && self.chunks.len() < self.most {
+            let (b, full) = crate::full(&g.device, || g.device.create_buffer(&wgpu::BufferDescriptor { label: Some("rays: corners"), size: self.size, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::BLAS_INPUT, mapped_at_creation: false }));
+            // (the card has no more: what is there has to do)
+            if full { self.most = self.chunks.len(); println!("rays: the card gave no more than {} MB for the map", self.holds() / 1_000_000); return None }
             self.chunks.push((b, Free(vec![(0, (self.size / 4) as u32)])));
             self.stamp += 1;
             let i = self.chunks.len() - 1;
@@ -58,6 +66,8 @@ impl Arena {
     pub fn free(&mut self, s: Span) { self.used -= u64::from(s.len) * 4; self.chunks[s.chunk as usize].1.give(s.from, s.len) }
     pub fn buffer(&self, s: Span) -> &wgpu::Buffer { &self.chunks[s.chunk as usize].0 }
     pub fn buffers(&self) -> impl Iterator<Item = &wgpu::Buffer> { self.chunks.iter().map(|c| &c.0) }
+    /// how many bytes there can be in all
+    pub fn holds(&self) -> u64 { self.most as u64 * self.size }
     /// bytes that are taken on the card, and how many of them are in use
     pub fn weight(&self) -> [u64; 2] { [self.chunks.len() as u64 * self.size, self.used] }
 }

@@ -9,16 +9,19 @@ use piedmont_render::{Foot, Gpu, Lamp, Part, Point, Scene, Shapes, Thing, Tree};
 type S = [f64; 3];
 
 /// a shape in the making: flat faces, each with its colour and its finish (how rough, how much of a metal, how much of a lamp)
-pub struct Shape<'a> { s: &'a mut Shapes, first: u32, start: u32, pub tint: S, pub finish: [u8; 3], /** 1 to 4: whoever puts it somewhere says the colour */ pub slot: i8 }
+pub struct Shape<'a> { s: &'a mut Shapes, first: u32, start: u32, pub tint: S, pub finish: [u8; 3], /** 1 to 4: whoever puts it somewhere says the colour */ pub slot: i8, /** what it is made of, where that is not for its finish to say: 3 poured, 4 laid of blocks, 5 poured and beside a lane (cast_look.wgsl), 6 the sheeting of a sign, that sends a headlamp's light back */ pub mark: u8 }
 impl<'a> Shape<'a> {
-    pub fn new(s: &'a mut Shapes) -> Self { let (first, start) = (s.corners.len() as u32, s.idx.len() as u32); Shape { s, first, start, tint: [0.5; 3], finish: [180, 0, 0], slot: 0 } }
+    pub fn new(s: &'a mut Shapes) -> Self { let (first, start) = (s.corners.len() as u32, s.idx.len() as u32); Shape { s, first, start, tint: [0.5; 3], finish: [180, 0, 0], slot: 0, mark: 0 } }
     pub fn done(self) -> u32 { self.s.end(self.first, self.start) }
     pub fn point(&mut self, at: S, n: S) -> u32 {
         let b = |v: f64| (v * 127.0) as i8;
-        self.s.corners.push(Point { at: at.map(|v| v as f32), n: [b(n[0]), b(n[1]), b(n[2]), self.slot], tint: root(self.tint), finish: [self.finish[0], self.finish[1], self.finish[2], 0] });
+        self.s.corners.push(Point { at: at.map(|v| v as f32), n: [b(n[0]), b(n[1]), b(n[2]), self.slot], tint: root(self.tint), finish: [self.finish[0], self.finish[1], self.finish[2], self.mark] });
         self.s.corners.len() as u32 - 1
     }
     pub fn three(&mut self, i: [u32; 3]) { self.s.idx.extend(i) }
+    /// how many corners there are by now, and those from one on
+    pub fn len(&self) -> usize { self.s.corners.len() }
+    pub fn corners(&mut self, from: usize) -> &mut [Point] { &mut self.s.corners[from..] }
 }
 fn unit(a: S) -> S { let l = a.iter().map(|v| v * v).sum::<f64>().sqrt().max(1e-9); a.map(|v| v / l) }
 fn cross(a: S, b: S) -> S { [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]] }
@@ -63,7 +66,7 @@ pub fn shapes(s: &mut Shapes) -> Kit {
     let first = s.corners.len();
     let kit = Kit { lamps, arms, utility, heap, ..crate::kit::kit(s, rocks) };
     // What gives light, glass and water stay clean, and so does a hedge; what is rough and no metal is concrete or wood, which does not rust.
-    for p in &mut s.corners[first..] { let [rough, metal, lamp, _] = p.finish; p.finish[3] = if lamp > 0 || !(40..240).contains(&rough) { 0 } else if metal == 0 && rough >= 180 { 2 } else { 1 } }
+    for p in &mut s.corners[first..] { let [rough, metal, lamp, mark] = p.finish; p.finish[3] = if mark > 0 { mark } else if lamp > 0 || !(40..240).contains(&rough) { 0 } else if metal == 0 && rough >= 180 { 2 } else { 1 } }
     kit
 }
 
@@ -229,6 +232,7 @@ pub async fn stood(t: &Tile, plan: &Plan, solid: &mut Vec<Post>, feet: &mut Vec<
     for b in &plan.stood.barriers {
         breath().await;
         let shape = k.runs[b.run as usize];
+        let held = if b.run == Run::Holds { held(&b.line, &ground, &|p| plan.edge_in(p[0], p[1], 0.5).is_none_or(|e| e > 0.3)).await } else { vec![] };
         for (i, w) in b.line.windows(2).enumerate() {
             let m = [(w[0][0] + w[1][0]) / 2.0, (w[0][1] + w[1][1]) / 2.0];
             // (none across a road or a drive: the map's line goes on where there is a gate)
@@ -242,17 +246,29 @@ pub async fn stood(t: &Tile, plan: &Plan, solid: &mut Vec<Post>, feet: &mut Vec<
             let mut high = b.high;
             let n = [-dz / l, dx / l];
             let mut flip = false;
-            if b.run == Run::Holds {
-                // it stands from the lower ground to a little over the higher
-                let side = |k: f64| ground([m[0] + n[0] * k, m[1] + n[1] * k]).unwrap_or(y0);
-                let (a, c) = (side(1.6), side(-1.6));
-                let up = (a.max(c) + 0.15 - (y0 + y1) / 2.0).max(0.25);
-                (y0, y1, high) = (y0.min(a.min(c)), y1.min(a.min(c)), up.max(b.high.min(1.0)));
+            let (mut w, mut m, mut deep) = ([w[0], w[1]], m, 1.0);
+            let (mut dx, mut dz, mut l, mut n) = (dx, dz, l, n);
+            if let Some([a, c]) = held.get(i..i + 2) {
+                // from under the lower ground to one line along the top, and as thick as it is to the bank behind it
+                let thick = a.thick.max(c.thick);
+                let on = |h: &Held, p: [f64; 2]| [0, 1].map(|k| p[k] + h.to[k] * (h.front + thick / 2.0));
+                w = [on(a, w[0]), on(c, w[1])];
+                (dx, dz, m) = (w[1][0] - w[0][0], w[1][1] - w[0][1], [0, 1].map(|k| (w[0][k] + w[1][k]) / 2.0));
+                l = dx.long(dz);
+                if l < 0.05 { continue }
+                n = [-dz / l, dx / l];
+                high = (a.top - a.foot).max(c.top - c.foot) + 0.1;
+                (y0, y1, deep) = (a.top - high, c.top - high, thick / 0.36);
+                // (where it turns, each length goes on until it meets the face of the other)
+                let more = |h: &Held| { let c = (h.to[0] * n[0] + h.to[1] * n[1]).abs().clamp(0.7, 1.0); thick / 2.0 * (1.0 - c * c).sqrt() / c / l };
+                let (e, g) = (more(a), more(c));
+                (w[0], y0) = ([w[0][0] - dx * e, w[0][1] - dz * e], y0 - (y1 - y0) * e);
+                (dx, dz, l) = (dx * (1.0 + e + g), dz * (1.0 + e + g), l * (1.0 + e + g));
             } else if b.run == Run::Guard { high = 0.8; flip = plan.road_at(m[0], m[1], 40.0).is_some_and(|(_, _, q, _)| (q[0] - m[0]) * n[0] + (q[1] - m[1]) * n[1] < 0.0) }
             let (from, dx, dz, y, dy, n) = if flip { (w[1], -dx, -dz, y1, y0 - y1, [-n[0], -n[1]]) } else { (w[0], dx, dz, y0, y1 - y0, n) };
-            out.push(Thing { shape, m: [[dx as f32, 0.0, n[0] as f32, from[0] as f32], [dy as f32, high as f32, 0.0, y as f32], [dz as f32, 0.0, n[1] as f32, from[1] as f32]], tint: [root([0.5; 3]); 4] });
+            out.push(Thing { shape, m: [[dx as f32, 0.0, (n[0] * deep) as f32, from[0] as f32], [dy as f32, high as f32, 0.0, y as f32], [dz as f32, 0.0, (n[1] * deep) as f32, from[1] as f32]], tint: [root([0.5; 3]); 4] });
             if b.run != Run::Hedge {
-                let p = Post { run: [dx / 2.0, dz / 2.0], ..Post::new(m, y0.min(y1), match b.run { Run::Wall | Run::Holds => 0.18, Run::Jersey => 0.2, _ => 0.08 }, high + (y1 - y0).abs()) };
+                let p = Post { run: [dx / 2.0, dz / 2.0], ..Post::new(m, y0.min(y1), match b.run { Run::Wall => 0.18, Run::Holds => 0.18 * deep, Run::Jersey => 0.2, _ => 0.08 }, high + (y1 - y0).abs()) };
                 let (kj, kg) = match b.run { Run::Boards => (4.0, 14.0), Run::Mesh => (8.0, 9.0), Run::Bars => (18.0, 16.0), Run::Rails => (5.0, 12.0), Run::Wall => (65.0 * high.max(0.5), 700.0 * high), Run::Jersey => (600.0, 600.0), Run::Cable => (100.0, 8.0), _ => (140.0, 14.0) };
                 feet.push(Foot { at: foot(m), part: Part::Props(out.len() as u32 - 1, out.len() as u32) });
                 // (what holds a bank up has the bank behind it)
@@ -260,6 +276,38 @@ pub async fn stood(t: &Tile, plan: &Plan, solid: &mut Vec<Post>, feet: &mut Vec<
                 solid.push(if b.run == Run::Holds { p } else { p.breaks(kj * l / 2.0, kg * l) })
             }
         }
+    }
+    out
+}
+/// What holds a bank up, at a point of its line: the way to the bank, how far that way its face is, the ground at its foot, its upper edge, and how thick it is
+struct Held { to: [f64; 2], front: f64, foot: f64, top: f64, thick: f64 }
+/// The map draws such a wall somewhere on the slope, and the ground, which has a post every few metres, takes some of them to
+/// climb what is one step: a wall on its line is under the grass. So it stands where the slope begins, and is as thick as it
+/// takes to meet the slope behind it, or as high as a thick one does. `free`: is a place beside the road
+async fn held(line: &[[f64; 2]], ground: &impl Fn([f64; 2]) -> Option<f64>, free: &impl Fn([f64; 2]) -> bool) -> Vec<Held> {
+    const STEP: f64 = 0.3;
+    let side = |i: usize| { let (a, b) = (line[i.saturating_sub(1)], line[(i + 1).min(line.len() - 1)]); let l = (b[0] - a[0]).long(b[1] - a[1]).max(1e-6); [-(b[1] - a[1]) / l, (b[0] - a[0]) / l] };
+    let at = |p: [f64; 2], n: [f64; 2], k: f64| [p[0] + n[0] * k, p[1] + n[1] * k];
+    // (one side of all of it is the bank)
+    let mut sum = 0.0;
+    for (i, p) in line.iter().enumerate() { if i % 8 == 0 { breath().await } let n = side(i); if let (Some(a), Some(b)) = (ground(at(*p, n, 3.0)), ground(at(*p, n, -3.0))) { sum += a - b } }
+    let sign = if sum < 0.0 { -1.0 } else { 1.0 };
+    let mut out = vec![];
+    for (i, p) in line.iter().enumerate() {
+        if i % 4 == 0 { breath().await }
+        let to = side(i).map(|v| v * sign);
+        let here = ground(*p).unwrap_or(0.0);
+        let high = |k: f64| ground(at(*p, to, k)).unwrap_or(here);
+        let (mut front, mut foot) = (0.0, here);
+        while front > -5.0 { let q = high(front - 2.0 * STEP); if foot - q < 0.14 || !free(at(*p, to, front - 2.0 * STEP)) { break } front -= STEP; foot = high(front) }
+        let (mut thick, mut top) = (STEP, high(front + STEP));
+        while thick < 1.25 { let q = high(front + thick + STEP); if q - top < 0.05 { break } thick += STEP; top = q }
+        // (where there is no bank to speak of it is a low wall)
+        out.push(Held { to, front, foot, top: (top + 0.1).max(foot + 0.45), thick: thick.max(0.36) });
+    }
+    for _ in 0..3 {
+        let was: Vec<[f64; 2]> = out.iter().map(|h| [h.front, h.top]).collect();
+        for i in 1..out.len().max(1) - 1 { let v = [0, 1].map(|k| (was[i - 1][k] + 2.0 * was[i][k] + was[i + 1][k]) / 4.0); (out[i].front, out[i].top) = (v[0], v[1].max(out[i].foot + 0.3)) }
     }
     out
 }

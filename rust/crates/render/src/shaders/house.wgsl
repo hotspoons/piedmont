@@ -6,6 +6,7 @@
 #include "front.wgsl"
 #else
 #include "joinery.wgsl"
+#include "cast_look.wgsl"
 #include "indoors.wgsl"
 #endif
 // Buildings (world/massing.ts, world/dressing.ts). What a corner's numbers mean goes by the first of `kind`:
@@ -14,6 +15,7 @@
 //   10       shingles: metres along the ridge; kind.z: how much longer the slope is than high
 //   9        a flat roof: metres east and north in wall.x and wall.z
 //   12       plain painted wood or stone
+//   13       concrete or cut stone of a bridge (cast_look.wgsl)                 wall: `along`, `below`, `over` and `each` of `Cast`; kind.y: its `what`
 //   28, 29   a letter and a logo, on what they lie on: wall is that of the siding behind it, or nothing; kind: its ink, how it gives light, the siding's own number or less than 0; hill: where on its sheet
 //   21 to 27 a pane, a window, a door, a garage door, a shutter, a lamp and one that is out (joinery.wgsl): wall is where on it, 0 to 1, and its size
 //   30       in a room; kind.y: what the floor is (indoors.wgsl) or 0, and wall.xy metres on it; kind.z: 1 the day outside a window, 2 a lamp
@@ -50,6 +52,7 @@ struct V {
     case 9u: { f.colour = flat_roof(v.tint, v.wall.xz, max(dw.x, dw.z)); }
     case 10u: { f.colour = shingles(v.tint, vec2f(v.wall.x, v.at.y * v.kind.z), vec2f(dw.x, dy * v.kind.z), v.kind.y, n); }
     case 11u: { f.colour = footing(v.tint, m, w, v.wall.z, lift, v.kind.y); }
+    case 13u: { let s = cast_look(v.tint, n, Cast(v.wall.x, v.wall.y, v.wall.z, v.wall.w, u32(v.kind.y + 0.5), vec2f(dw.x, dy), v.at.xz)); f.colour = s.colour * mix(0.6, 1.0, s.open); f.n = s.n; f.rough = s.rough; }
     case 28u, 29u: { f = lettered(f, v.kind, v.hill, gx, gy, m, w, v.wall, b); }
     default: { f = joinery(f, u32(v.kind.x + 0.5), v.wall, dw.xy * max(v.wall.zw, vec2f(1e-3)), v.kind.y, v.at, max(length(dw.xy * v.wall.zw), dy), d, far, t, b); }
   }

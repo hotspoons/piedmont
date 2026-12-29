@@ -7,11 +7,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// a number of the light, by its place in `KNOBS`
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Knob { Exposure, Contrast, Saturation, SkyBlue, WhiteBalance, LocalLight, LocalDetail, FogHeight, SunGlow, LowSun, NightAmbient, MoonLight, SkyLight, Ambient, Fall, FallOpacity }
+pub enum Knob { Exposure, Contrast, Saturation, SkyBlue, WhiteBalance, LocalLight, LocalDetail, FogHeight, SunGlow, LowSun, NightAmbient, MoonLight, SkyLight, Ambient, Fall, FallOpacity, Stars, MilkyWay, Lightning }
 /// its name, what it is where nobody said anything, and from where to where it goes
-const KNOBS: [(&str, f64, f64, f64); 16] = [
+const KNOBS: [(&str, f64, f64, f64); 19] = [
     ("EXPOSURE", 1.35, 0.2, 4.0), ("CONTRAST", 1.4, 0.8, 1.8), ("SATURATION", 1.2, 0.0, 2.0), ("SKY_BLUE", 0.1, 0.0, 1.0), ("WHITE_BALANCE", 0.7, 0.0, 1.0), ("LOCAL_LIGHT", 0.2, 0.0, 0.8), ("LOCAL_DETAIL", 0.4, 0.0, 1.0), ("FOG_HEIGHT_M", 900.0, 50.0, 5000.0), ("AERIAL_SUN_GLOW", 0.25, 0.0, 1.0), ("LOW_SUN_GRADE", 1.0, 0.0, 1.0),
-    ("NIGHT_AMBIENT", 0.12, 0.0, 1.0), ("MOON_LIGHT", 0.06, 0.0, 0.3), ("SKY_LIGHT", 1.7, 0.0, 3.0), ("AMBIENT_GAIN", 1.0, 0.1, 5.0), ("WEATHER_RATE", 1.0, 0.0, 4.0), ("WEATHER_OPACITY", 1.0, 0.0, 2.0),
+    ("NIGHT_AMBIENT", 0.12, 0.0, 1.0), ("MOON_LIGHT", 0.06, 0.0, 0.3), ("SKY_LIGHT", 1.7, 0.0, 3.0), ("AMBIENT_GAIN", 1.0, 0.1, 5.0), ("WEATHER_RATE", 1.0, 0.0, 4.0), ("WEATHER_OPACITY", 1.0, 0.0, 2.0), ("SKY_STARS", 26.0, 0.0, 48.0), ("SKY_MILKYWAY", 0.07, 0.0, 0.5), ("LIGHTNING", 1.0, 0.0, 2.0),
 ];
 /// and those that are the world's own and no number of the light; the first two are one thing or another, with nothing between
 const WORLDS: [(&str, f64, f64); 3] = [("WEATHER", 0.0, 9.0), ("SEASON", -1.0, 3.0), ("TIME_RATE", 0.0, 3600.0)];
@@ -24,7 +24,7 @@ impl std::ops::Index<Knob> for Numbers { type Output = f64; fn index(&self, k: K
 
 /// What the player has chosen of how things are shown, in the menu. A game has its own (`hide`), and neither undoes the other's.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Wishes { /** metres and km/h */ pub metric: bool, /** by the names of `hides` */ pub hidden: BTreeSet<String>, /** how well all is kept: -1 spotless, 0 as it came, more is let go */ pub upkeep: f64 }
+pub struct Wishes { /** metres and km/h */ pub metric: bool, /** by the names of `hides` */ pub hidden: BTreeSet<String>, /** how well all is kept: -1 spotless, 0 as it came, more is let go */ pub upkeep: f64, /** loops and ramps by rule, where a map has none of its own */ pub stunts: bool }
 
 /// how a change begins and ends
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -42,6 +42,8 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
         if let Some(s) = &mut w.site { s.settle(x, -y); s.reach_out([x, -y], true) }
         let up = up + if over { w.site.as_ref().and_then(|s| s.ground(x, -y)).unwrap_or(0.0) } else { 0.0 };
         (w.camera.eye, w.camera.at, w.camera.up, w.camera.fov) = ([x, up, -y], [x + s * cp, up + sp, -y - c * cp], [0.0, 1.0, 0.0], fov);
+        // (it may rain here and not there)
+        w.weather.tick(w.date, 0.0, [x, -y], w.time + 1.0);
     };
     if let Some(l) = o.looks.first() { stand(&mut g, *l) }
     let (gpu, traced) = open(instance(backends(o.backend.as_deref())?), None, o.rays.borrow().on)?;
@@ -59,11 +61,18 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
     let mut map = atlas(o);
     if let Some(at) = o.whole { map.see(&mut g.world, at) }
     if o.look.is_none() || map.open { let t = Instant::now(); map.settle(&gpu, &mut s, &mut g.world, size); println!("the map: {:.2} s", t.elapsed().as_secs_f64()) }
+    for (k, v) in &o.set {
+        let mut done = false;
+        piedmont_view::owners(&mut sun, &mut s, &mut g.world, &mut |t| if let Some(r) = k.strip_prefix(t.id()).and_then(|k| k.strip_prefix('.')).and_then(|k| t.rows().iter().find(|r| r.key == k)) { if let Some(v) = r.fit(*v) { t.set(r.key, v); done = true } });
+        if !done { return Err(format!("--set: nobody has a number called {k}")) }
+    }
     let aside = piedmont_view::map::aside(size);
     for i in 0..11 {
         let t = Instant::now();
         piedmont_view::draw(&gpu, &mut s, &mut sun, &g.world, (o.look.is_none() && !map.open).then_some(&Words { news: &news.lines(), panel: &[], menu: None, aside, gear: None }), None, &view, size);
         finish(&gpu)?;
+        // (only a picture tells that it takes the Milky Way)
+        if i == 0 && s.wants_band() { dress.sync(&gpu, &mut s, g.world.site.as_mut(), true) }
         for ms in s.took().into_iter().flatten() { card.add(ms / 1000.0) }
         // (the first one makes things)
         if i > 0 { times.add(t.elapsed().as_secs_f64()) }

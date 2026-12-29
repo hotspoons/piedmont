@@ -60,13 +60,16 @@ pub fn body(s: &Spec, detail: f64) -> Loft {
     let flare = |x: f64| s.axles.iter().map(|a| (-((x - a) / 0.42).powi(2)).exp()).fold(0f64, f64::max);
 
     // the skin. How far up from the lower edge to the belt; the share of the half width there, and of the length
-    let profile: &[(f64, f64, f64)] = if fine { &[(0.0, 0.955, 0.962), (0.06, 0.985, 0.985), (0.2, 0.993, 1.0), (0.34, 0.985, 0.998), (0.38, 0.978, 0.99), (0.55, 0.99, 0.985), (0.7, 1.0, 0.98), (0.82, 0.994, 0.97), (0.92, 0.972, 0.95), (0.975, 0.945, 0.925), (1.0, 0.915, 0.9)] }
+    let profile: &[(f64, f64, f64)] = if fine { &[(0.0, 0.955, 0.962), (0.05, 0.985, 0.985), (0.18, 0.994, 1.0), (0.34, 0.986, 0.999), (0.362, 0.982, 0.992), (0.376, 0.981, 0.978), (0.4, 0.982, 0.982), (0.55, 0.988, 0.985), (0.7, 0.997, 0.98), (0.775, 1.003, 0.976), (0.8, 0.991, 0.97), (0.9, 0.974, 0.955), (0.975, 0.945, 0.925), (1.0, 0.915, 0.9)] }
         else if speck { &[(0.0, 0.97, 0.975), (0.6, 0.99, 0.99), (1.0, 0.915, 0.9)] }
         else if far { &[(0.0, 0.97, 0.975), (0.45, 0.99, 0.99), (0.86, 0.985, 0.965), (1.0, 0.915, 0.9)] }
         else { &[(0.0, 0.96, 0.965), (0.18, 0.993, 1.0), (0.5, 0.985, 0.985), (0.8, 0.995, 0.97), (0.94, 0.965, 0.945), (1.0, 0.915, 0.9)] };
     let seam = 0.005;
     let mut xs: Vec<f64> = if fine { s.seams.iter().flat_map(|x| [x - seam, x + seam]).collect() } else { vec![] };
     let round: &[f64] = if fine { &[-1.0, -0.97, -0.88, -0.7, -0.5, -0.25, 0.0, 0.25, 0.5, 0.7, 0.88, 0.97, 1.0] } else if speck { &[-1.0, 0.0, 1.0] } else if far { &[-1.0, -0.6, 0.6, 1.0] } else { &[-1.0, -0.8, -0.4, 0.0, 0.4, 0.8, 1.0] };
+    // where the bumpers end on the flanks
+    let bumpers = [s.long - 0.47, 0.39 - s.long];
+    if fine { xs.extend(bumpers.iter().flat_map(|x| [x - seam, x + seam])) }
     for a in s.axles { xs.extend(round.iter().map(|k| a + hole * k)) }
     let ring = outline(s.long, -s.long, s.wide, 0.42, 0.34, step, &xs);
     let n = ring.len();
@@ -74,7 +77,10 @@ pub fn body(s: &Spec, detail: f64) -> Loft {
     for &(v, w, l) in profile { for p in &ring {
         let lower = (s.sill + if p.x.abs() > s.long - 0.5 { 0.05 } else { 0.0 }).max(if flank(p) { arch(p.x) } else { 0.0 });
         let bulge = 1.0 + 0.018 * flare(p.x) * (std::f64::consts::PI * (v * 1.05).clamp(0.0, 1.0)).sin();
-        o.at.push([p.x * l, lerp(lower, belt(p.x), v), p.z * w * bulge]);
+        // (only the ends lean in, or the arches would leave their wheels; and an arch has a lip that stands out)
+        let x = p.x - p.x.signum() * s.long * (1.0 - l) * smooth(s.long - 0.75, s.long - 0.3, p.x.abs());
+        let lip = if flank(p) { s.axles.iter().map(|a| 1.0 - smooth(hole, hole + 0.12, (p.x - a).abs())).fold(0.0, f64::max) * (1.0 - smooth(0.05, 0.4, v)) } else { 0.0 };
+        o.at.push([x, lerp(lower, belt(p.x), v), p.z * lerp(w * bulge, 1.012, lip)]);
     } }
     let at = |j: usize, i: usize| j * n + i % n;
     for j in 0..profile.len() - 1 {
@@ -87,11 +93,13 @@ pub fn body(s: &Spec, detail: f64) -> Loft {
             let mut p = Part::Paint;
             if fine && (a.x - b.x).abs() < seam * 2.2 && nx == 0.0 && v < 0.97 && s.seams.iter().any(|q| (q - x).abs() < seam * 1.5) { p = Part::Trim }
             if v < 0.05 && flank(&a) { p = Part::Trim }
+            if fine && v < 0.37 && nx == 0.0 && (a.x - b.x).abs() < seam * 2.2 && bumpers.iter().any(|q| (q - x).abs() < seam * 1.5) { p = Part::Trim }
+            if fine && v > 0.363 && v < 0.375 && (x > bumpers[0] || x < bumpers[1]) { p = Part::Trim }
             // the nose: a lower intake, a slim grille, lamps that wrap the corner
             if nx > 0.5 && (v > 0.06 && v < 0.33 && z < w * 0.62 || v > 0.56 && v < 0.8 && z < w * 0.3) { p = Part::Trim }
             if nx > 0.12 && v > 0.69 && v < 0.9 && z > w * 0.5 && x > l - 0.4 { p = Part::Head }
-            // a black panel across the tail, with the lamps and the plate in it
-            if nx < -0.05 && v > 0.56 && v < 0.93 && x < -l + 0.32 { p = Part::Trim }
+            // a dark panel round the plate, and a lamp at either corner
+            if nx < -0.5 && v > 0.56 && v < 0.84 && z < w * 0.36 { p = Part::Trim }
             if nx < -0.12 && v > 0.69 && v < 0.88 && z > w * 0.4 && x < -l + 0.3 { p = Part::Tail }
             if nx < -0.5 && v > 0.56 && v < 0.82 && z < w * 0.27 && y > 0.3 { p = Part::Plate }
             if nx < -0.5 && v < 0.2 && z < w * 0.72 { p = Part::Trim }
@@ -160,6 +168,16 @@ pub fn body(s: &Spec, detail: f64) -> Loft {
         let id = |j: usize, i: usize| first + j * b + i % b;
         for j in 0..a { for i in 0..b { quad(&mut o, Part::Paint, id(j, i), id(j, i + 1), id(j + 1, i + 1), id(j + 1, i)) } }
     } }
+    // a handle before the end of every door
+    if fine { for x in &s.seams[1..] { for side in [-1.0, 1.0] {
+        let (c, r) = ([x + 0.14, lerp(s.sill, belt(x + 0.14), 0.84), side * s.wide * 0.992], [0.085, 0.013, 0.022]);
+        let first = o.at.len();
+        for (i, j) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] { for (k, out) in [(1.0, 0.0), (0.86, 1.0)] { o.at.push([c[0] + i * r[0] * k, c[1] + j * r[1] * k, c[2] + side * r[2] * out]) } }
+        let id = |i: usize, k: usize| first + (i % 4) * 2 + k;
+        for i in 0..4 { let q = [id(i, 0), id(i + 1, 0), id(i + 1, 1), id(i, 1)]; if side > 0.0 { quad(&mut o, Part::Paint, q[0], q[1], q[2], q[3]) } else { quad(&mut o, Part::Paint, q[3], q[2], q[1], q[0]) } }
+        let q = [id(0, 1), id(1, 1), id(2, 1), id(3, 1)];
+        if side > 0.0 { quad(&mut o, Part::Paint, q[0], q[1], q[2], q[3]) } else { quad(&mut o, Part::Paint, q[3], q[2], q[1], q[0]) }
+    } } }
     // smooth over the whole skin, whatever part a face belongs to
     o.n = vec![[0.0; 3]; o.at.len()];
     for (_, f) in &o.faces {
@@ -174,7 +192,25 @@ pub fn body(s: &Spec, detail: f64) -> Loft {
         let l = n.iter().map(|v| v * v).sum::<f64>().sqrt().max(1e-12);
         *n = n.map(|v| v / l);
     }
+    if fine { proud(&mut o) }
     o
+}
+/// The cover of a lamp stands a finger's width out of the skin, with a dark joint round it.
+fn proud(o: &mut Loft) {
+    use std::collections::{BTreeMap, BTreeSet};
+    const OUT: f64 = 0.009;
+    let mut own: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut edges: BTreeSet<(usize, usize)> = BTreeSet::new();
+    for k in 0..o.faces.len() {
+        let (part, f) = o.faces[k];
+        if !matches!(part, Part::Head | Part::Tail) { continue }
+        for i in 0..3 { let (a, b) = (f[i], f[(i + 1) % 3]); if !edges.remove(&(b, a)) { edges.insert((a, b)); } }
+        let mut mine = f;
+        for v in &mut mine { *v = *own.entry(*v).or_insert_with_key(|v| { let (p, n) = (o.at[*v], o.n[*v]); o.at.push([0, 1, 2].map(|i| p[i] + n[i] * OUT)); o.n.push(n); o.at.len() - 1 }) }
+        o.faces[k].1 = mine;
+    }
+    // (what is left of the edges has a lamp on one side only)
+    for (a, b) in edges { let (c, d) = (own[&a], own[&b]); o.faces.push((Part::Trim, [a, b, d])); o.faces.push((Part::Trim, [a, d, c])) }
 }
 
 /// Tyre and alloy, the axle along z, a face at either end: corners with their way and colour, light, and faces.

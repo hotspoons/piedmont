@@ -128,6 +128,8 @@ impl Outer {
     }
     /// the finest of them that a tile of the finest level lies on
     pub fn over(&self, (x, y): (u32, u32)) -> Option<Id> { (1..=self.finest).map(|up| (self.finest - up, x >> up, y >> up)).find(|i| self.tiles.contains_key(i)) }
+    /// the level of the tiles one drives on
+    pub fn finest(&self) -> u32 { self.finest }
     /// `own`: the map's own index and `past`: the one of what lies round it. Where both have a tile, the second has it whole.
     pub fn read(own: &Value, past: Option<&Value>, anchor: &Anchor) -> Outer {
         let finest = own["zmax"].as_u64().unwrap_or(14) as u32;
@@ -166,21 +168,25 @@ impl Outer {
         all.sort_by(|a, b| a.0.total_cmp(&b.0));
         Some(all.into_iter().map(|a| a.1).collect())
     }
+    /// all the coarser ones that a tile of the finest level lies on, the finest first
+    pub fn above(&self, (x, y): (u32, u32)) -> impl Iterator<Item = Id> + '_ { (1..=self.finest).map(move |up| (self.finest - up, x >> up, y >> up)).filter(|i| self.tiles.contains_key(i)) }
     /// Which quarters of which tiles are drawn, north-west, north-east, south-west, south-east. `have`: is it on the card?
     /// `near`: the finest ones that are. A quarter is left to the four below it as soon as they are all there.
-    pub fn shown(&self, have: impl Fn(Id) -> bool, near: &BTreeSet<(u32, u32)>) -> Vec<(Id, [bool; 4])> {
+    /// `bare`: rather nothing is drawn beside the finest than coarse ground over it; from high up that would be a hole kilometres wide.
+    pub fn shown(&self, have: impl Fn(Id) -> bool, near: &BTreeSet<(u32, u32)>, bare: bool) -> Vec<(Id, [bool; 4])> {
         let mut over = BTreeSet::new();
         for (x, y) in near { for up in 0..=self.finest { if !over.insert((self.finest - up, x >> up, y >> up)) { break } } }
-        self.roots.iter().flat_map(|r| self.cover(*r, &have, &over).1).collect()
+        self.roots.iter().flat_map(|r| self.cover(*r, &have, &over, bare).1).collect()
     }
     /// is all of a tile's ground drawn, and by which?
-    fn cover(&self, id: Id, have: &impl Fn(Id) -> bool, over: &BTreeSet<Id>) -> (bool, Vec<(Id, [bool; 4])>) {
+    fn cover(&self, id: Id, have: &impl Fn(Id) -> bool, over: &BTreeSet<Id>, bare: bool) -> (bool, Vec<(Id, [bool; 4])>) {
         if id.0 == self.finest { return (over.contains(&id), vec![]) }
         let (mut out, mut mine, mut whole, here) = (vec![], [false; 4], true, have(id));
         for (i, k) in kids(id).into_iter().enumerate() {
-            let (all, by) = if k.0 == self.finest || self.tiles.contains_key(&k) && (self.split.contains(&id) || over.contains(&k)) { self.cover(k, have, over) } else { (false, vec![]) };
-            // (what one drives on is never drawn over: rather nothing, until all that lies beside it is there)
-            if all || !here || over.contains(&k) { out.extend(by); whole &= all } else { mine[i] = true }
+            let (all, by) = if over.contains(&k) || k.0 == self.finest || self.tiles.contains_key(&k) && self.split.contains(&id) { self.cover(k, have, over, bare) } else { (false, vec![]) };
+            // (what one drives on is never drawn over: rather nothing, until all that lies beside it is there. A level may be missing
+            // altogether: there too it counts whether all four of the finest are there)
+            if all || !here || over.contains(&k) && (bare || have(k)) { out.extend(by); whole &= all } else { mine[i] = true }
         }
         if mine.contains(&true) { out.push((id, mine)) }
         (here || whole, out)
@@ -252,18 +258,26 @@ mod tests {
         assert!(o.wanted([10.0; 3]).is_none());
         let none = BTreeSet::new();
         let top = (12, 1000, 1500);
-        assert_eq!(o.shown(|_| false, &none), []);
+        assert_eq!(o.shown(|_| false, &none, true), []);
         // the coarse one alone, then with one of its four, then not at all
-        assert_eq!(o.shown(|i| i == top, &none), [(top, [true; 4])]);
-        assert_eq!(o.shown(|i| i == top || i == (13, 2001, 3000), &none), [((13, 2001, 3000), [true; 4]), (top, [true, false, true, true])]);
-        assert_eq!(o.shown(|_| true, &none).len(), 4);
+        assert_eq!(o.shown(|i| i == top, &none, true), [(top, [true; 4])]);
+        assert_eq!(o.shown(|i| i == top || i == (13, 2001, 3000), &none, true), [((13, 2001, 3000), [true; 4]), (top, [true, false, true, true])]);
+        assert_eq!(o.shown(|_| true, &none, true).len(), 4);
         // a tile one drives on takes its quarter from the one over it, and nothing coarser is drawn there
         let near = BTreeSet::from([(4000, 6001)]);
-        let s = o.shown(|_| true, &near);
+        let s = o.shown(|_| true, &near, true);
         assert!(s.contains(&((13, 2000, 3000), [true, true, false, true])) && s.len() == 4);
-        assert_eq!(o.shown(|i| i == top, &near), [(top, [false, true, true, true])]);
+        assert_eq!(o.shown(|i| i == top, &near, true), [(top, [false, true, true, true])]);
+        // (and where the one between is not there: nothing, or the coarse one over it)
+        let deep = BTreeSet::from([(4000, 6001), (4002, 6000)]);
+        assert_eq!(o.shown(|i| i == top, &deep, true), [(top, [false, false, true, true])]);
+        assert_eq!(o.shown(|i| i == top, &deep, false), [(top, [true; 4])]);
+        assert_eq!(o.above((4000, 6001)).collect::<Vec<_>>(), [(13, 2000, 3000), top]);
+        // (all of the finest there, and the one between not)
+        let four = BTreeSet::from(kids((13, 2000, 3000)).map(|k| (k.1, k.2)));
+        assert_eq!(o.shown(|i| i == top, &four, false), [(top, [false, true, true, true])]);
         // from far off nothing is taken apart
         assert_eq!(o.wanted([5e5, 0.0, 0.0]).unwrap(), [top]);
-        assert_eq!(o.shown(|_| true, &none), [(top, [true; 4])]);
+        assert_eq!(o.shown(|_| true, &none, true), [(top, [true; 4])]);
     }
 }

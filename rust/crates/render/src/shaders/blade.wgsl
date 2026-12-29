@@ -26,6 +26,21 @@ fn field_at(p: vec2f) -> vec4f {
 fn quarter(v: vec2f, h: f32) -> vec2f { let k = floor(h * 4.0); if (k < 1.0) { return v; } if (k < 2.0) { return vec2f(1.0 - v.y, v.x); } if (k < 3.0) { return 1.0 - v; } return vec2f(v.y, 1.0 - v.x); }
 /// the i-th of a row of places in a square metre, any first part of which is an even scatter
 fn scatter(i: u32) -> vec2f { return fract(vec2f(0.5) + f32(i) * vec2f(0.7548777, 0.5698403)); }
+/// of a fallen leaf by its own number: 0 an oak's, with round lobes, 1 a maple's, with five points, 2 a plain one with teeth
+fn leaf_kind(own: f32) -> u32 { return select(select(2u, 1u, own < 0.6), 0u, own < 0.34); }
+/// How far inside a leaf's edge a place is, less than nothing outside; `p`: across from -0.5 to 0.5 and up from its foot, 0 to 1. `fine`: how much is seen of lobes and teeth
+fn leaf_edge(kind: u32, p: vec2f, fine: f32) -> f32 {
+  let x = abs(p.x); let y = clamp(p.y, 0.0, 1.0); let stalk = 0.022 - x - 0.03 * step(0.3, y);
+  if (kind == 1u) {
+    let q = vec2f(x, y - 0.4); let a = atan2(q.x, q.y); let l = length(q);
+    let points = pow(abs(cos(a * 2.5 * (1.0 - 0.06 * a))), 0.8);
+    return max(stalk, mix(0.4, 0.22 + 0.34 * points * (1.0 - 0.13 * a), fine) + 0.02 * fine * sin(a * 31.0) - l);
+  }
+  let t = (y - 0.12) / 0.88; if (t < 0.0) { return stalk; }
+  let bow = 0.48 * pow(max(sin(3.14159 * pow(t, select(0.72, 1.2, kind == 0u))), 0.0), 0.8);
+  let edge = select(1.0 - 0.05 * fine * fract(t * 13.0), 1.0 - fine * (0.24 - 0.24 * cos(t * 26.0 + x * 5.0)), kind == 0u);
+  return max(stalk, bow * edge - x);
+}
 const NOWHERE = V(vec4f(0, 0, -1, 1), vec3f(0), vec3f(0, 1, 0), vec4f(0));
 /// from its rank and the ground under it: how much of it stands, and how many of the rest it stands for
 @vertex fn vertex(@builtin(vertex_index) index: u32, @location(0) cell_: vec3f) -> V {
@@ -62,19 +77,22 @@ const NOWHERE = V(vec4f(0, 0, -1, 1), vec3f(0), vec3f(0, 1, 0), vec4f(0));
   let stay = (1.0 - smoothstep(keep * 0.75, keep, rank)) * smoothstep(0.0, 0.1, g.w - rnd2) * (1.0 - smoothstep(reach * 0.6, reach, far)) * (1.0 - smoothstep(0.1, 0.5, frame.lies.w));
   if (stay <= 0.0) { return NOWHERE; }
   let up = normalize(vec3f(field_at(root2 - vec2f(0.5, 0)).x - field_at(root2 + vec2f(0.5, 0)).x, 1, field_at(root2 - vec2f(0, 0.5)).x - field_at(root2 + vec2f(0, 0.5)).x));
-  let yaw = rnd3 * 6.2831853; let size = (0.055 + 0.065 * rnd) * stay * pow(max(keep, 0.05), -0.3);
+  let yaw = rnd3 * 6.2831853; let kind = leaf_kind(rnd);
+  // (five to eleven centimetres, and most of them small; farther off fewer and larger ones stand for all)
+  let size = (0.05 + 0.06 * rnd2 * rnd2 + select(0.0, 0.015, kind == 1u)) * stay * min(pow(max(keep / max(field.how.y, 0.01), 0.05), -0.3), 1.8);
   var along = vec3f(cos(yaw), 0, sin(yaw)); along = normalize(along - up * dot(along, up));
   // most lie nearly flat, a few stand on edge against the others; all are curled
   let roll = (rnd2 - 0.5) * abs(rnd2 - 0.5) * 3.4;
-  let across = normalize(cross(up, along) * cos(roll) + up * sin(roll)); let face = normalize(cross(along, across));
-  let curl = 0.15 + 0.95 * rnd * rnd;
-  // foot, two on each side of the middle, tip: a leaf's outline out of six corners
-  let q = array(vec2f(0, -0.5), vec2f(-0.3, -0.12), vec2f(0.3, -0.12), vec2f(-0.24, 0.22), vec2f(0.24, 0.22), vec2f(0, 0.5))[k];
+  // three pairs of corners from its foot to its tip, each turned a little further than the one before: dry leaves twist (its outline is `leaf_edge`)
+  let q = vec2f(f32(k % 2u) - 0.5, f32(k / 2u) * 0.5 - 0.5) * vec2f(array(0.62, 1.0, 0.56)[kind], 1.0);
+  let own_roll = roll + q.y * (fract(rnd * 31.7) - 0.5) * 2.6;
+  let across = normalize(cross(up, along) * cos(own_roll) + up * sin(own_roll)); let face = normalize(cross(along, across));
+  let curl = 0.2 + 1.1 * rnd3 * rnd3;
   let p = along * q.y * size + across * q.x * size + face * size * curl * (q.y * q.y + 1.6 * q.x * q.x);
   let at = vec3f(root2.x, g.x + 0.008 + size * 0.12 * abs(roll) + 0.012 * rnd3, root2.y) + p;
   var n = normalize(face - along * q.y * 2.0 * curl - across * q.x * 3.0 * curl);
   if (n.y < 0.0) { n = -n; }
-  return V(frame.clip * vec4f(at, 1), at, n, vec4f(q.y + 0.5, rnd2, rnd, clamp((at.y - g.x) / 0.05, 0.0, 1.0)));
+  return V(frame.clip * vec4f(at, 1), at, n, vec4f(q.y + 0.5, f32(k % 2u) - 0.5, rnd, clamp((at.y - g.x) / 0.05, 0.0, 1.0)));
 #else
   // tall grass has fewer and bigger blades than a lawn
   let wild = smoothstep(0.12, 0.4, g.z);
@@ -96,16 +114,26 @@ const NOWHERE = V(vec4f(0, 0, -1, 1), vec3f(0), vec3f(0, 1, 0), vec4f(0));
   let ends = reach * mix(0.62, 1.0, wild);
   stay *= 1.0 - smoothstep(ends * 0.45, ends, far * (0.8 + 0.2 * rnd3));
   if (stay <= 0.0) { return NOWHERE; }
+  // Where a lawn ends its blades are short and lean out over the edge: nothing stands beside them that would hold them up. (The picture of the ground is coarse: they stand as far as it says a third of a dot is grass.)
+  var over = vec3f(0); var low = 1.0; var cover = g.y;
+  if (g.y < 0.97 && far < 16.0) {
+    let s = vec2f(field_at(root2 + vec2f(0.15, 0)).y - field_at(root2 - vec2f(0.15, 0)).y, field_at(root2 + vec2f(0, 0.15)).y - field_at(root2 - vec2f(0, 0.15)).y);
+    let steep = smoothstep(0.25, 0.8, length(s)) * (1.0 - wild) * (1.0 - smoothstep(10.0, 16.0, far));
+    if (steep > 0.0) { over = -vec3f(s.x, 0, s.y) / length(s) * steep * (0.5 + 1.3 * rnd3); low = 1.0 - steep * (0.2 + 0.35 * rnd2); cover = mix(cover, smoothstep(0.12, 0.5, cover), steep); }
+  }
   // where the cover is thin, the blades that are left stand together
-  stay *= smoothstep(0.0, 0.18, g.y - 0.92 * mix(smoothstep(0.18, 0.82, noise(root2 * 1.7 + 5.0)) * 0.8 + 0.2 * rnd2, rnd2, smoothstep(0.3, 0.9, g.y)));
+  stay *= smoothstep(0.0, 0.18, cover - 0.92 * mix(smoothstep(0.18, 0.82, noise(root2 * 1.7 + 5.0)) * 0.8 + 0.2 * rnd2, rnd2, smoothstep(0.3, 0.9, cover)));
   if (stay <= 0.0) { return NOWHERE; }
   // neighbours share a height and a way to lean
   // (short where it runs out: shoes, the mower's wheel and salt keep it down along a walk)
-  stay *= mix(mix(0.4, 0.85, rnd2), 1.0, smoothstep(0.35, 0.95, g.y));
+  stay *= mix(mix(0.4, 0.85, rnd2), 1.0, smoothstep(0.35, 0.95, cover));
   let tuft = noise(root2 * mix(9.0, 3.1, wild)); let broad = noise(root2 * 0.45 + 31.0);
   let h = g.z * stay * mix(0.72 + 0.4 * rnd, (0.3 + 0.75 * rnd) * (0.55 + 0.9 * tuft) * (0.7 + 0.6 * broad), wild);
   let yaw = 6.2831853 * mix(rnd3, noise(root2 * mix(6.0, 2.3, wild) + 9.0) * 2.0 + 0.22 * rnd3, 0.62);
   let lean = mix(0.2 + 1.1 * rnd2, 0.12 + 0.75 * rnd2 * rnd2 + 0.25 * tuft, wild);
+#endif
+#if TUFT
+  let over = vec3f(0); let low = 1.0;
 #endif
   let face = vec3f(cos(yaw), 0, sin(yaw)); let side = vec3f(-face.z, 0, face.x);
   // gusts run downwind over the field; a mown blade hardly moves
@@ -116,8 +144,8 @@ const NOWHERE = V(vec4f(0, 0, -1, 1), vec3f(0), vec3f(0, 1, 0), vec4f(0));
   let t = f32(k / 2u) / f32(segs); let it = 1.0 - t;
   let root = vec3f(root2.x, g.x - 0.012, root2.y);
   // a blade keeps its length: what it leans it loses in height
-  let tip = face * lean + push; let high = inverseSqrt(1.0 + dot(tip, tip));
-  let p2 = (vec3f(0, 1, 0) + tip) * high * h; let p1 = vec3f(0, 0.62 * h * mix(1.0, high, 0.5), 0) + tip * h * 0.12;
+  let tip = face * lean + push + over; let high = inverseSqrt(1.0 + dot(tip, tip));
+  let p2 = (vec3f(0, 1, 0) + tip) * high * h * low; let p1 = (vec3f(0, 0.62 * h * mix(1.0, high, 0.5), 0) + tip * h * 0.12) * low;
   let curve = 2.0 * it * t * p1 + t * t * p2;
   let tangent = normalize(2.0 * it * p1 + 2.0 * t * (p2 - p1) + vec3f(0, 1e-5, 0));
   let n = normalize(cross(side, tangent));
@@ -141,8 +169,15 @@ const NOWHERE = V(vec4f(0, 0, -1, 1), vec3f(0), vec3f(0, 1, 0), vec4f(0));
   if (dot(n, e) < 0.0) { n = -n; }
   let seen = sunlit_once(v.at, 0.1);
 #if FALLEN
-  let old = textureSampleLevel(litter_map, repeated, vec2f(v.own.z * 7.3, v.own.y * 3.7), 5.0).rgb;
-  let c = mix(old * vec3f(1.7, 1.5, 1.3), vec3f(0.21, 0.125, 0.06) * (0.5 + v.own.z), 0.55) * (0.75 + 0.35 * abs(v.own.x - 0.5)) * (0.55 + 0.6 * v.own.w);
+  let fine = 1.0 - smoothstep(4.0, 11.0, off); let kind = leaf_kind(v.own.z); let p = vec2f(v.own.y, v.own.x);
+  let edge = leaf_edge(kind, p, fine);
+  if (edge < 0.0) { discard; }
+  // brown, straw, rust or still yellow, browner toward its edge, with ribs and the spots of what eats it
+  let own = fract(v.own.z * 23.7); let old = textureSampleLevel(litter_map, repeated, vec2f(v.own.z * 7.3, 0.37), 5.0).rgb;
+  let hue = select(select(select(vec3f(0.27, 0.19, 0.055), vec3f(0.17, 0.072, 0.038), own < 0.9), vec3f(0.25, 0.18, 0.105), own < 0.65), vec3f(0.155, 0.1, 0.056), own < 0.4);
+  let spots = noise(p * 9.0 + v.own.z * 91.0); let x = abs(p.x);
+  let rib = max(1.0 - smoothstep(0.008, 0.02, x), 0.6 * (1.0 - smoothstep(0.05, 0.16, abs(fract((p.y - x * 0.75) * 7.0) - 0.5)))) * (1.0 - smoothstep(1.5, 4.0, off));
+  let c = mix(old * vec3f(1.6, 1.45, 1.3), hue, 0.65) * (0.72 + 0.5 * spots) * mix(0.62, 1.0, smoothstep(0.0, 0.09, edge)) * (1.0 + 0.28 * rib) * (0.55 + 0.6 * v.own.w);
   return vec4f(hazed(c * (frame.sun.rgb * max(dot(n, sun), 0.0) * seen + from_sky(n) * (0.5 + 0.5 * v.own.w) + lamps_over(v.at, n, 0.2)), v.at), 1);
 #else
   // from some way off one dot is many blades: what each does by itself goes over into what they do together

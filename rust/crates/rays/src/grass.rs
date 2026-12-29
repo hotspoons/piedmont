@@ -1,7 +1,7 @@
 //! Grass, clumps and fallen leaves as triangles: a square patch of each is planted on the card (plant.wgsl) when the eye
 //! comes near it, thinner the farther off it is, and planted again when it is to be another. What is counted here is which
 //! patches there are; how many blades each has and how wide they are is the other renderer's rule (render/src/meadow.rs).
-use crate::{arena::Span, world::{row, World, GRASS}, Row};
+use crate::{arena::Span, works::Works, world::{row, World, GRASS}, Row};
 use piedmont_render::Gpu;
 use std::{collections::BTreeMap, rc::Rc};
 use wgpu::{AccelerationStructureFlags as Flags, AccelerationStructureUpdateMode as Mode};
@@ -24,7 +24,7 @@ const AT_ONCE: [u32; 2] = [1 << 20, 24 << 20];
 #[derive(Clone, Copy, Debug)]
 pub struct Job { at: [f32; 2], kind: u32, joints: u32, count: u32, to: u32, reach: f32, spare: u32 }
 type Key = (usize, i64, i64);
-struct Patch { which: usize, span: Rc<Span>, blas: wgpu::Blas, row: Row, /** the ground under it is another */ old: bool }
+struct Patch { which: usize, span: Rc<Span>, blas: wgpu::Blas, /** its number (works.rs), and what stood here until that is finished */ made: u64, was: Option<Box<Patch>>, row: Row, /** its middle, how high the ground is there and how it rises east and south */ at: [f32; 5], /** the ground under it is another */ old: bool }
 /// what is to be planted now
 pub struct Batch { pub jobs: Vec<Job>, news: Vec<(Key, Patch)>, pub words: u32 }
 #[derive(Default)]
@@ -35,13 +35,19 @@ fn count(kind: usize, which: usize) -> (u32, u32, u32) {
     let (s, j) = of(kind)[which];
     match kind { 0 => ((1600.0 * s).round() as u32 * 16, j * 2 + 1, j * 2 - 1), 1 => ((900.0 * s) as u32 * 7, 3, 1), _ => ((170.0 * s) as u32 * 16, 6, 4) }
 }
+/// a patch's middle, how high the ground is there, and how it rises
+fn lies(x: f64, z: f64, r: f64, ground: &dyn Fn(f64, f64) -> Option<f64>) -> [f32; 5] {
+    let y = ground(x, z).unwrap_or(0.0);
+    let at = |x: f64, z: f64| ground(x, z).unwrap_or(y);
+    [x as f32, z as f32, y as f32, ((at(x + r, z) - at(x - r, z)) / (2.0 * r)) as f32, ((at(x, z + r) - at(x, z - r)) / (2.0 * r)) as f32]
+}
 /// the share that is to stand at a distance
 fn need(kind: usize, near: f64) -> f64 { QUALITY * match kind { 0 => (6.0 / near.max(0.01)).powf(1.6), 1 => (near.max(1.0) / (REACH[1] * 0.2083)).powf(-1.2), _ => (5.0 / near.max(0.01)).powf(1.3) }.min(1.0) }
 impl Grass {
     /// another share of all grass: what stands is looked over with the next picture
     pub fn much(&mut self, v: f64) { self.much = v }
     /// what is not there yet and ought to be, the nearest first; none: all is
-    pub fn wants(&mut self, g: &Gpu, w: &mut World, eye: [f64; 3], still: bool) -> Option<Batch> {
+    pub fn wants(&mut self, g: &Gpu, w: &mut World, eye: [f64; 3], still: bool, ground: &dyn Fn(f64, f64) -> Option<f64>) -> Option<Batch> {
         if self.idx.is_empty() {
             let blades = |segs: u32, n: u32| -> Vec<u32> { (0..n).flat_map(|b| { let o = b * (segs * 2 + 1); (0..segs - 1).flat_map(move |k| [0, 1, 2, 1, 3, 2].map(|i| o + k * 2 + i)).chain([0, 1, 2].map(move |i| o + segs * 2 - 2 + i)) }).collect() };
             let leaves = (0..1360).flat_map(|l| [0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4].map(|i| l * 6 + i)).collect();
@@ -71,14 +77,14 @@ impl Grass {
             let (n, corners, triangles) = count(key.0, which);
             let words = n * corners * STRIDE;
             if b.words + words > AT_ONCE[usize::from(still)] { break }
-            let Some(span) = w.arena.room(g, words, STRIDE).map(Rc::new) else { w.lost += 1; break };
+            let Some(span) = w.arena.room(g, words, STRIDE).map(Rc::new) else { w.tight = true; break };
             let joints = of(key.0)[which].1;
             let idx = &self.idx[if key.0 == 2 { 3 } else { joints as usize - 1 }];
             let size = wgpu::BlasTriangleGeometrySizeDescriptor { vertex_format: wgpu::VertexFormat::Float32x3, vertex_count: n * corners, index_format: Some(wgpu::IndexFormat::Uint32), index_count: Some(n * triangles * 3), flags: wgpu::AccelerationStructureGeometryFlags::OPAQUE };
             let blas = g.device.create_blas(&wgpu::CreateBlasDescriptor { label: Some("grass"), flags: Flags::PREFER_FAST_BUILD, update_mode: Mode::Build }, wgpu::BlasGeometrySizeDescriptors::Triangles { descriptors: vec![size] });
             let m = PATCH[key.0];
             b.jobs.push(Job { at: [(key.1 as f64 * m) as f32, (key.2 as f64 * m) as f32], kind: key.0 as u32, joints, count: n, to: b.words, reach: REACH[key.0] as f32, spare: 0 });
-            b.news.push((key, Patch { which, row: row(GRASS, *span, **idx, 0, 0), span, blas, old: false }));
+            b.news.push((key, Patch { which, row: row(GRASS, *span, **idx, 0, 0), span, blas, made: u64::MAX, was: None, at: lies(key.1 as f64 * m + m / 2.0, key.2 as f64 * m + m / 2.0, m / 2.0, ground), old: false }));
             b.words += words;
         }
         (!b.jobs.is_empty()).then_some(b)
@@ -86,7 +92,7 @@ impl Grass {
     /// how many of a batch's largest patch go into a dispatch, by 64
     pub fn groups(b: &Batch) -> [u32; 2] { [b.jobs.iter().map(|j| j.count.div_ceil(64)).max().unwrap_or(0), b.jobs.len() as u32] }
     /// after they were planted into `from`: brings them to where rays find them
-    pub fn grown(&mut self, w: &mut World, e: &mut wgpu::CommandEncoder, from: &wgpu::Buffer, b: Batch) {
+    pub fn grown(&mut self, g: &Gpu, w: &mut World, mut e: wgpu::CommandEncoder, from: &wgpu::Buffer, b: Batch) {
         for (j, (_, p)) in b.jobs.iter().zip(&b.news) { e.copy_buffer_to_buffer(from, u64::from(j.to) * 4, w.arena.buffer(*p.span), u64::from(p.span.from) * 4, u64::from(p.span.len) * 4) }
         let sizes: Vec<_> = b.news.iter().map(|(k, p)| { let (n, corners, triangles) = count(k.0, p.which); wgpu::BlasTriangleGeometrySizeDescriptor { vertex_format: wgpu::VertexFormat::Float32x3, vertex_count: n * corners, index_format: Some(wgpu::IndexFormat::Uint32), index_count: Some(n * triangles * 3), flags: wgpu::AccelerationStructureGeometryFlags::OPAQUE } }).collect();
         let entries: Vec<_> = b.news.iter().zip(&sizes).zip(&b.jobs).map(|(((k, p), size), j)| {
@@ -94,9 +100,30 @@ impl Grass {
             wgpu::BlasBuildEntry { blas: &p.blas, geometry: wgpu::BlasGeometries::TriangleGeometries(vec![wgpu::BlasTriangleGeometry { size, vertex_buffer: w.arena.buffer(*p.span), first_vertex: p.span.from / STRIDE, vertex_stride: u64::from(STRIDE) * 4, index_buffer: Some(w.arena.buffer(**idx)), first_index: Some(idx.from), transform_buffer: None, transform_buffer_offset: None }]) }
         }).collect();
         e.build_acceleration_structures(&entries, []);
-        for (k, p) in b.news { let (n, _, t) = count(k.0, p.which); self.triangles += u64::from(n * t); if let Some(old) = self.patches.insert(k, p) { self.drop(w, old) } }
+        let i = g.queue.submit([e.finish()]);
+        let made = w.arena.works.began(&g.queue, i);
+        for (k, mut p) in b.news {
+            let (n, _, t) = count(k.0, p.which);
+            self.triangles += u64::from(n * t);
+            p.made = made;
+            if let Some(mut old) = self.patches.remove(&k) {
+                if w.arena.works.has(made) { self.drop(w, old) } else if w.arena.works.has(old.made) { if let Some(o) = old.was.take() { self.drop(w, *o) } p.was = Some(Box::new(old)) } else { p.was = old.was.take(); self.drop(w, old) }
+            }
+            self.patches.insert(k, p);
+        }
         self.stamp += 1;
     }
-    fn drop(&mut self, w: &mut World, p: Patch) { self.triangles -= u64::from(p.span.len / STRIDE); w.free_now(p.span) }
-    pub fn all(&self) -> impl Iterator<Item = (&wgpu::Blas, Row)> { self.patches.values().map(|p| (&p.blas, p.row)) }
+    /// what the card has finished since is there from now on, and what stood in its place is not
+    pub fn settle(&mut self, w: &mut World) {
+        if !w.arena.works.apart { return }
+        let new: Vec<Key> = self.patches.iter().filter(|(_, p)| p.made > 0 && w.arena.works.has(p.made)).map(|p| *p.0).collect();
+        for k in &new { let Some(p) = self.patches.get_mut(k) else { continue }; p.made = 0; if let Some(o) = p.was.take() { self.drop(w, *o) } }
+        self.stamp += u64::from(!new.is_empty());
+    }
+    fn drop(&mut self, w: &mut World, mut p: Patch) {
+        if let Some(o) = p.was.take() { self.drop(w, *o) }
+        self.triangles -= u64::from(p.span.len / STRIDE); w.free_now(p.span)
+    }
+    /// and where each is, and how far wind moves the top of one a metre high
+    pub fn all<'a>(&'a self, w: &'a Works) -> impl Iterator<Item = (&'a wgpu::Blas, Row, [f32; 5], f32)> { self.patches.iter().filter_map(|(k, p)| Some((k, if w.has(p.made) { p } else { p.was.as_deref().filter(|o| w.has(o.made))? }))).map(|(k, p)| (&p.blas, p.row, p.at, [0.3, 0.22, 0.0][k.0])) }
 }

@@ -20,9 +20,23 @@ const GRAVEL: [f64; 3] = [0.3, 0.27, 0.225];
 const BALLAST: [f64; 3] = [0.159, 0.144, 0.125];
 
 /// a lot's own surface
-struct Flat { knots: HashMap<(i32, i32), Option<f64>> }
-impl Flat {
-    fn knot(&mut self, s: &Streets, i: i32, k: i32) -> Option<f64> { *self.knots.entry((i, k)).or_insert_with(|| s.high([f64::from(i) * CELL, f64::from(k) * CELL])) }
+struct Flat<'a> { lot: &'a Lot, bare: HashMap<(i32, i32), Option<f64>>, knots: HashMap<(i32, i32), Option<f64>> }
+impl Flat<'_> {
+    fn bare(&mut self, s: &Streets, i: i32, k: i32) -> Option<f64> { *self.bare.entry((i, k)).or_insert_with(|| s.high([f64::from(i) * CELL, f64::from(k) * CELL])) }
+    /// Whoever laid it graded it: where the ground breaks from one plane to the next the lot goes round, and with it every line on it. No further from the ground than a tyre gives, and not at its rims.
+    fn knot(&mut self, s: &Streets, i: i32, k: i32) -> Option<f64> {
+        const GIVE: f64 = 0.045;
+        if let Some(y) = self.knots.get(&(i, k)) { return *y }
+        let mut y = self.bare(s, i, k);
+        if let Some(own) = y.filter(|_| [(2, 0), (-2, 0), (0, 2), (0, -2)].iter().all(|(a, b)| self.lot.has(f64::from(i + a) * CELL, f64::from(k + b) * CELL))) {
+            let part = [1.0, 6.0, 15.0, 20.0, 15.0, 6.0, 1.0];
+            let (mut sum, mut all) = (0.0, 0.0);
+            for a in 0..7 { for b in 0..7 { if let Some(v) = self.bare(s, i + a - 3, k + b - 3) { let w = part[a as usize] * part[b as usize]; sum += v * w; all += w } } }
+            y = Some(own + (sum / all - own).clamp(-GIVE, GIVE));
+        }
+        self.knots.insert((i, k), y);
+        y
+    }
     fn at(&mut self, s: &Streets, p: P) -> Option<f64> {
         let (u, v) = (p[0] / CELL, p[1] / CELL);
         let (i, k) = (u.floor(), v.floor());
@@ -94,7 +108,7 @@ impl Streets<'_> {
         let whole = joined(l);
         let tris: Vec<[P; 3]> = ears(&whole).iter().map(|t| t.map(|i| whole[i])).collect();
         breath().await;
-        let mut flat = Flat { knots: HashMap::new() };
+        let mut flat = Flat { lot: l, bare: HashMap::new(), knots: HashMap::new() };
         let mut had: HashMap<(i32, i32), u32> = HashMap::new();
         let how = if l.poured { [235, 40, 90] } else { [170, 60, 140] };
         let (kind, lane) = ([ROAD, how[0], how[1], how[2]], [0.0, l.own(), 2.0, 0.0]);

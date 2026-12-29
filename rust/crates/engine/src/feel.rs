@@ -72,7 +72,7 @@ mod tests {
         for _ in 0..3 { g.frame(DT); }
         let w = &mut g.world;
         let (c, mass) = { let c = w.car.as_ref().unwrap(); (c.collider, c.spec.mass) };
-        let blow = |d: f64| Impact { a: c, b: ColliderHandle::invalid(), impulse: d * mass * 40.0, peak: 0.0, at: [0.0; 3] };
+        let blow = |d: f64| Impact { a: c, b: ColliderHandle::invalid(), impulse: d * mass * 40.0, peak: 0.0, at: [0.0; 3], spot: [0.0; 3] };
         let mut f = Feel::default();
         w.physics.unheard.clear();
         assert_eq!(f.tick(w, DT, 1.0), None);
