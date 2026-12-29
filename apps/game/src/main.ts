@@ -57,7 +57,7 @@ import { LeftVehicles, STEP_OFF, apart, besideRoom, nearestRide, overSide, type 
 import { LampRig } from './game/vehicle/lamprig'
 import { driveStreetCar, isStreetCar, streetCarKey, streetCarOf } from './game/traffic/streetcar'
 import type { Visitor } from './world/interiors/interiors'
-import { isMode, modeIds, modeRow, nextMode, offeredModes, type LampPlace, type ModeId } from './game/modes/registry'
+import { isMode, modeIds, modeNow, modeRow, nextMode, offeredModes, wasFirst, type LampPlace, type ModeId } from './game/modes/registry'
 import { keyLabel, padBindingLabel } from '@apex/engine/input/bindings'
 import { Passersby } from './game/npc/passersby'
 import { PeopleLayer, type PlayerBody } from './game/npc/npclayer'
@@ -4167,9 +4167,9 @@ function fillInfo(m: Manifest) {
 function currentMode(): ModeId | null {
   return drive.on ? carId : me?.held ? me.id : null
 }
-const modesOffered = (): ModeId[] => (programModes?.length ? modeIds().filter((id) => programModes!.includes(id)) : offeredModes(worldModes, T.modeOverride))
+const modesOffered = (): ModeId[] => (programModes?.length ? modeIds().filter((id) => programModes!.some((p) => modeNow(p) === id)) : offeredModes(worldModes, T.modeOverride))
 /** may the player get into this where it stands, or pick it in the menu? Also what is not in Tab's round */
-const mayRide = (id: ModeId): boolean => (programModes?.length ? programModes.includes(id) : T.modeOverride(id) ? T.modeOverride(id) > 0 : worldModes?.[id] !== false)
+const mayRide = (id: ModeId): boolean => (programModes?.length ? programModes.some((p) => modeNow(p) === modeNow(id)) : T.modeOverride(id) ? T.modeOverride(id) > 0 : worldModes?.[id] !== false)
 /** on the car model, with a body in the physics; everything else is the figure's (game/modes/player.ts) */
 const isCar = (id: ModeId): boolean => modeRow(id).motion === null
 /** where the player is: the car, the body they are in, or the free camera */
@@ -4198,6 +4198,9 @@ function whereFrom(): From {
 function setMode(id: ModeId | null, from: From = whereFrom(), tell = true): void {
   if (!site || !me) return
   const was = currentMode()
+  // the old name of walking in first person, or a game that knows no other
+  if (id && wasFirst(id)) { id = modeNow(id); me.seeFrom(id, 'first') }
+  else if (id && programModes?.some((p) => p !== id && modeNow(p) === id && wasFirst(p)) && !programModes.includes(id)) me.seeFrom(id, 'first', true)
   changeMode(id, from, tell)
   const now = currentMode()
   if (now !== was) modeEvents.tell('change', { mode: now, was, ...sitePos() })
@@ -4756,7 +4759,7 @@ const modesApi: ModesApi = {
     const from = at ? { at: { x: at.x, y: Math.max(site.groundAt(at.x, -at.y) ?? 0, site.interiors.floorAt(at.x, at.y) ?? -Infinity) + 0.5, z: -at.y }, yaw: Math.PI / 2 - ((at.yaw_deg ?? 0) * Math.PI) / 180, vel: { x: 0, y: 0, z: 0 } } : undefined
     setMode(id, from, false)
     if (id && isCar(id) && at) drive.car?.place(at.x, -at.y, (-(at.yaw_deg ?? 0) * Math.PI) / 180)
-    return currentMode() === id
+    return currentMode() === (id && modeNow(id))
   },
   offer: (ids) => { programModes = ids },
   lock: (on) => policy.allow('transport', !on),
@@ -5847,7 +5850,7 @@ function captureStance(): Stance | null {
   if (drive.on && drive.car) st.car = { ...(carId === 'drive' ? {} : { id: carId }), p: r3(drive.car.pos), yaw: +drive.car.yaw.toFixed(4), speed: +drive.car.speed.toFixed(2), look: [+drive.yaw.toFixed(3), +drive.pitch.toFixed(3)] }
   else {
     st.cam = { p: r3(camera.position), t: r3(orbit.target) }
-    if (me?.held && me.id) st.on = { id: me.id, p: r3(me.pos), yaw: +me.from().yaw.toFixed(4), pitch: +me.state.look.pitch.toFixed(3) }
+    if (me?.held && me.id) st.on = { id: me.id === modeNow('walk') && me.firstPerson ? 'walk' : me.id, p: r3(me.pos), yaw: +me.from().yaw.toFixed(4), pitch: +me.state.look.pitch.toFixed(3) }
   }
   return st
 }

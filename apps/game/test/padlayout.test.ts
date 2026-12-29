@@ -210,7 +210,7 @@ describe('running on the pad, on foot and as an animal', () => {
     return { inp, hold, boost: (id: ModeId = 'walk-third') => inp.intent(modeRow(id).scheme).boost }
   }
   it('is one click on and one click off, for a person and every animal', () => {
-    for (const id of ['walk', 'walk-third', 'horse', 'deer', 'fox'] as const) expect(feet).toContain(id)
+    for (const id of ['walk-third', 'horse', 'deer', 'fox'] as const) expect(feet).toContain(id)
     for (const id of feet) {
       const { hold, boost } = at()
       hold({}, -1, 0.5); expect(boost(id), id).toBe(false)

@@ -79,7 +79,7 @@ Escape menu (tap a key to set it, hold it to add a second).
 | Get in, on or out | G | Y |
 | Beside a car: put on what is in it | U | hold LB |
 | Reset the vehicle (put it back on the road), or get unstuck | R | hold Y |
-| Next view: from behind, first person; in the air also locked to the aircraft | C | View (left centre button) |
+| Next view: from behind, first person (on foot too: there is no separate way of getting about for it); in the air also locked to the aircraft | C | View (left centre button) |
 | Pause menu | Escape | Start |
 | The whole map (holds the game still) | N | D-pad ▼, unless the game uses it |
 | Small map: closer / further out / its own zoom again | = / − / 0 | can be bound |
@@ -171,7 +171,7 @@ offer only some of them, and a level can stop you changing.
   stop at deep water; back out of it.
 - **On water**: jet ski, motor boat, rowing boat, kayak. They are put on the nearest water; where there is none
   near, Tab passes over them. They have no brakes to speak of: let go early.
-- **On legs**: on foot (first or third person), horse, deer, fox. They swim, and climb out on a bank or a low pier.
+- **On legs**: on foot, horse, deer, fox. They swim, and climb out on a bank or a low pier.
 - **In the air**: hawk, winged person, ornithopter, helicopter, prop plane, jet, drone, UFO. The hawk
   and the winged person also walk: Space takes off, and they land on their feet.
 

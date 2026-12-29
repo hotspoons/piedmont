@@ -80,7 +80,7 @@ describe('the vehicles of before', () => {
   })
   it('are all there, in the order Tab goes through them', () => {
     expect(Object.keys(is.rows)).toEqual(Object.keys(was.rows))
-    expect(Object.keys(was.rows)).toHaveLength(25)
+    expect(Object.keys(was.rows)).toHaveLength(24)
   })
   it('have the numbers they had', () => {
     for (const [id, r] of Object.entries(was.rows)) {
