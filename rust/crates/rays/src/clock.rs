@@ -7,7 +7,7 @@ pub const MARKS: u32 = 3;
 const EVERY: f64 = 5.0;
 struct Card { set: wgpu::QuerySet, sum: wgpu::Buffer, back: wgpu::Buffer, state: Arc<AtomicU8>, unit: f64 }
 #[derive(Default)]
-pub struct Clock { card: Option<Card>, /** of each picture since the last line: tracing, and all else, ms */ took: Vec<[f64; 2]>, /** from one picture to the next, ms */ apart: Vec<f64>, last: Option<Instant>, said: Option<Instant>, /** the last middle of all three */ pub now: Option<[f64; 3]> }
+pub struct Clock { card: Option<Card>, /** of each picture since the last line: tracing, and all else, ms */ took: Vec<[f64; 2]>, /** from one picture to the next, ms */ apart: Vec<f64>, last: Option<Instant>, said: Option<Instant>, /** the middle of all three when the last line was due */ was: Option<[f64; 3]> }
 fn mid(mut v: Vec<f64>) -> f64 { v.sort_by(f64::total_cmp); v.get(v.len() / 2).copied().unwrap_or(0.0) }
 impl Clock {
     pub fn new(d: &wgpu::Device, q: &wgpu::Queue) -> Clock {
@@ -38,6 +38,12 @@ impl Clock {
         let s = c.state.clone();
         c.back.slice(..).map_async(wgpu::MapMode::Read, move |r| s.store(if r.is_ok() { 2 } else { 0 }, SeqCst));
     }
+    /// ms in the middle of all three: tracing, what comes after it, from one picture to the next
+    pub fn now(&self) -> Option<[f64; 3]> {
+        if self.took.len() < 5 { return self.was }
+        let [traced, rest] = [0, 1].map(|i| mid(self.took.iter().map(|t| t[i]).collect()));
+        Some([traced, rest, mid(self.apart.clone())])
+    }
     /// ms in the middle of what came since the last time, when a line is due
     pub fn due(&mut self) -> Option<String> {
         let now = Instant::now();
@@ -47,7 +53,7 @@ impl Clock {
         let [traced, rest] = [0, 1].map(|i| mid(self.took.iter().map(|t| t[i]).collect()));
         let (apart, n) = (mid(std::mem::take(&mut self.apart)), self.took.len());
         self.took.clear();
-        let card = if n > 0 { self.now = Some([traced, rest, apart]); format!("{:.1} ms a picture on the card (tracing {traced:.1}, denoising {rest:.1})", traced + rest) } else { "the card does not tell how long it takes".into() };
+        let card = if n > 0 { self.was = Some([traced, rest, apart]); format!("{:.1} ms a picture on the card (tracing {traced:.1}, denoising {rest:.1})", traced + rest) } else { "the card does not tell how long it takes".into() };
         Some(format!("{card}, {apart:.1} ms from one picture to the next"))
     }
 }

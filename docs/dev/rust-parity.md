@@ -31,7 +31,6 @@ Each is nearly alone in its files.
 | Stars, Milky Way, sky glow | M | `render/shaders/sky.wgsl`, `view/light/`, a file of stars |
 | Lightning | S | `render/shaders/trace.wgsl`, new `engine/weather/strike.rs`, `view/light/` |
 | Stunts | L | new `engine/stunts.rs`, `engine/car.rs`, new `view/stunts.rs` |
-| Races | M | new `engine/race.rs`, `view/hud.rs` |
 | Shop signs and logos | M | new `view/shops.rs`, `engine/part.rs` (names), `view/dress.rs` (one call) |
 | Masts, guard rails by rule | S | `view/pylon.rs`, `view/props.rs` |
 
@@ -112,7 +111,7 @@ Each is nearly alone in its files.
 |---|---|---|---|---|
 | Things that break: trees, poles, signs, fences, barriers, railings | `world/physics.ts`, `worldbodies.ts` | In, by one rule of energy; a loose piece does not touch vehicles; it is not heard as what it is | - | `engine/wreck.rs`, `view/props.rs` |
 | Missiles, machine gun, explosions | `game/combat/` | In, for cars, aircraft and what else has mounts; a missile passes what it is carried by until it is clear of it. Fire and smoke are not drawn with ray tracing; a missile's smoke goes when it does; houses, roads and earth take no harm | - | `engine/arms.rs`, `view/arms.rs`, `render/puffs.rs` |
-| Races: gates, countdown, times | `game/race/` | Missing | M | see above |
+| Races: gates, countdown, times | `game/race/` | Done: `engine/race.rs`, drawn in `view/veil.rs`; a map's `courses.json` beside its `web` directory (`engine/papers.rs`). Not: chosen models for gates and rings (`fixtures.json`), giving up from the menu | S | `view/menu.rs` |
 | Loops and ramps on real roads | `game/stunt/` | Missing | L | see above |
 
 ## Traffic
@@ -207,7 +206,7 @@ Each is nearly alone in its files.
 
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
-| Games in TypeScript, unchanged | `session/program.ts` | Partly: the whole API answers. Looks, time, weather, hiding and the free camera do nothing | M | `script/lib.rs`, `rust/script/native.ts` |
+| Games in TypeScript, unchanged | `session/program.ts` | Partly: the API answers, and looks, hour, weather, hiding and the free camera do what they do in the page. A look changes the 16 numbers of the light this engine has, weather, season and the clock's speed; its other knobs are left alone. The clocks of the United States have their summer time, elsewhere it is the hour by the sun. Not: `api.upkeep`, `audio`, `models`, `placed`, blasts and hits on traffic from a program; `ui.mode`, `ui.settings` and `ui.hud` | M | `engine/looks.rs`, `script/lib.rs`, `rust/script/native.ts` |
 | Choosing a game from the menu | `session/builtin.ts` | Missing: by the command line or the address | S | `view/menu.rs`, `app/lib.rs`, `web/lib.rs` |
 | Levels: start points, goals, zones, people, pick-ups, looks | `game/world/level.ts`, `points.ts`, `session/ecsconfig.ts`, `objectives.ts` | Missing | L | new `engine/level.rs`, `script/lib.rs` |
 | Detail levels, and a governor that holds the frame rate | `session/detail.ts`, `governor.ts` | Missing: one level | M | `view/lib.rs`, `render/scene.rs` |

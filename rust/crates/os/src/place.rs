@@ -6,6 +6,7 @@
 //!
 //! A map whose files are named by what is in them (tools/name-files.py) has an `index.json` that says which is which. Then
 //! only that is asked for each time, and what is kept is kept for good: it is the same file in the next bake.
+use piedmont_engine::papers::PAPERS;
 use std::{collections::HashMap, fs, io::Write, path::{Path, PathBuf}, sync::Arc, time::{Duration, SystemTime}};
 
 /// bytes: what all maps together may keep on the disk
@@ -77,6 +78,15 @@ impl Place {
                 Ok(b)
             }
         }
+    }
+    /// what people have put beside the map (`piedmont_engine::papers`), as much of it as there is
+    pub fn papers(&self) -> Vec<(String, String)> {
+        let one = |name: &str| match self {
+            Place::Folder(d, _) => fs::read(d.parent()?.join(name)).ok(),
+            Place::Web(w) => { let up = Web { agent: w.agent.clone(), base: w.base.strip_suffix("web/")?.into(), kept: w.kept.clone(), names: Names::default() }; Some(up.get(name, None).ok()??.0) }
+        };
+        let read = |name: &'static str| one(name).and_then(|b| String::from_utf8(b).ok()).map(|t| (name.to_string(), t));
+        std::thread::scope(|s| PAPERS.map(|n| s.spawn(move || read(n))).into_iter().filter_map(|t| t.join().ok().flatten()).collect())
     }
     /// how many threads read here: a disk is quick, and an address is waited for
     pub fn hands(&self) -> usize { let n = std::thread::available_parallelism().map_or(2, |n| n.get() / 2); match self { Place::Folder(..) => n.clamp(1, 6), Place::Web(_) => n.clamp(6, 10) } }

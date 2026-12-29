@@ -110,6 +110,12 @@ pub const DARK: u32 = u32::MAX;
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Puff { pub at: [f32; 3], pub size: f32, pub colour: [f32; 3], pub alpha: f32, pub axis: [f32; 4], pub own: f32, pub seed: f32, pub more: [f32; 2] }
+/// A corner of a triangle that is made for one picture, seen through (`veil.wgsl`): where, its light and how much it covers, and
+/// `more`: nothing, or for the water behind a boat how far across, how old, how strong and how wide it is there. Of a road that
+/// somebody built it is the way its face looks.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Veil { pub at: [f32; 3], pub ink: [f32; 4], pub more: [f32; 4] }
 /// a block to be drawn: a cube of 1 m each way from its middle, turned and stretched (columns), and its colour
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]

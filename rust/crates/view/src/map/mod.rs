@@ -278,7 +278,7 @@ impl Atlas {
         v.scale *= (a.scale * u / v.scale).powf(k);
     }
     /// where the player wants to go, or else where the game wants them
-    fn aim(&self, w: &World) -> Option<[f64; 2]> { self.goal.or(w.board.waypoint.as_ref().map(|(at, _)| [at[0], -at[1]])) }
+    fn aim(&self, w: &World) -> Option<[f64; 2]> { self.goal.or(w.goal().map(|(at, _)| [at[0], -at[1]])) }
     /// keeps the way there; it is for whoever goes by road, and for whoever looks at the whole map to plan
     fn guide(&mut self, w: &mut World, me: Me, dt: f64) {
         let road = w.rider.as_ref().map_or(w.car.is_some(), |r| r.row.on_foot() || matches!(r.row.motion, Motion::Wheels(_)));
@@ -329,7 +329,7 @@ impl Atlas {
     fn marks(&self, w: &World) -> Vec<Mark> {
         let mut v: Vec<Mark> = w.board.marks.iter().map(|m| Mark { at: [m.at[0], -m.at[2]], kind: Kind::Thing, label: String::new(), held: false }).collect();
         v.extend(w.left.iter().map(|l| Mark { at: [l.stood.at[0], -l.stood.at[2]], kind: Kind::Yours, label: l.name().into(), held: false }));
-        v.extend(w.board.waypoint.iter().map(|(at, what)| Mark { at: [at[0], -at[1]], kind: Kind::Goal, label: what.clone(), held: true }));
+        v.extend(w.goal().iter().map(|(at, what)| Mark { at: [at[0], -at[1]], kind: Kind::Goal, label: what.clone(), held: true }));
         v.extend(self.goal.map(|at| Mark { at, kind: Kind::Own, label: String::new(), held: true }));
         v
     }
@@ -346,7 +346,7 @@ impl Atlas {
         let scale = l.scale / u;
         let mut sheets = self.squares.sync(g, s, &l, l.scale, wait);
         if !s.chart.ready() { return }
-        if !self.open && (hidden || w.board.hidden || !self.shown || self.squares.index.is_none()) { s.chart.hide(); return }
+        if !self.open && (hidden || w.board.hidden || w.hides("minimap") || !self.shown || self.squares.index.is_none()) { s.chart.hide(); return }
         if self.squares.index.is_none() { sheets.clear() }
         let mut p = Pen { out: std::mem::take(&mut self.ink), u };
         p.out.clear();

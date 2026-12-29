@@ -105,10 +105,13 @@ fn beside(what: &str) -> Option<PathBuf> {
 /// how loud the settings have it
 pub fn volumes(s: &Settings) -> Volumes { Volumes { all: s.volume, engine: s.engine, effects: s.effects, ..Volumes::default() } }
 /// Keeps what was chosen in the menu, beside whatever else the file says.
-pub fn keep(s: &Settings) {
+pub fn keep(s: &Settings) { kept(|v| s.write(v)) }
+/// the same for the ray tracer
+pub fn keep_rays(k: &Knobs) { kept(|v| { if !v.is_object() { *v = serde_json::json!({}) } v["rays"] = k.write() }) }
+fn kept(write: impl FnOnce(&mut serde_json::Value)) {
     let f = place::settings();
     let mut v = std::fs::read_to_string(&f).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-    s.write(&mut v);
+    write(&mut v);
     let done = f.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&f, format!("{v:#}\n")));
     if let Err(e) = done { eprintln!("piedmont: the settings are not kept: {}: {e}", f.display()) }
 }

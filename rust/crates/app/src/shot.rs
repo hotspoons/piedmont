@@ -47,7 +47,7 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
     let (gpu, traced) = open(instance(backends(o.backend.as_deref())?), None, o.rays.borrow().on)?;
     println!("{}", gpu.say());
     let from = Instant::now();
-    let mut s = scene(&gpu, COLOR, traced, &o.rays);
+    let mut s = scene(&gpu, COLOR, &traced, &o.rays);
     let made = from.elapsed().as_secs_f64();
     let mut dress = dress(o);
     dress.sync(&gpu, &mut s, g.world.site.as_mut(), true);

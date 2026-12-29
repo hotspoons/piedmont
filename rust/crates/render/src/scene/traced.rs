@@ -18,10 +18,12 @@ pub trait Tracer {
     fn put_far(&mut self, g: &Gpu, key: (u32, u32, u32), ground: &[Corner], photo: &TextureView, cover: &TextureView);
     fn keep_far(&mut self, f: &dyn Fn((u32, u32, u32)) -> bool);
     fn show_far(&mut self, s: &[((u32, u32, u32), [bool; 4])]);
-    /// Fills `to`, which is `HDR` and as large as `size`, with light, as the scene's own passes would. False: it cannot, and the scene is to draw by itself from now on.
-    fn trace(&mut self, g: &Gpu, s: &Shot, seen: &Seen, to: &TextureView, size: [u32; 2]) -> bool;
+    /// Fills `to`, which is `HDR` and as large as `size`, with light, as the scene's own passes would. Or why it cannot: the scene draws by itself from then on.
+    fn trace(&mut self, g: &Gpu, s: &Shot, seen: &Seen, to: &TextureView, size: [u32; 2]) -> Result<(), String>;
     /// bytes on the card
     fn weight(&self) -> u64;
+    /// ms, if the card tells: tracing, what comes after it, and from one picture to the next
+    fn took(&self) -> Option<[f64; 3]> { None }
     /// what there is to say of it: names and numbers
     fn say(&self) -> String;
 }
@@ -58,6 +60,6 @@ impl Scene {
         g.queue.submit([e.finish()]);
         let _ = g.device.poll(wgpu::PollType::Poll);
         (self.triangles, self.draws) = (0, 0);
-        self.tracer = well.then_some(t);
+        match well { Ok(()) => self.tracer = Some(t), Err(e) => self.refused = Some(e) }
     }
 }
