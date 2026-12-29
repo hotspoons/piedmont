@@ -38,7 +38,8 @@ fn overgrown(c: vec3f, v: Lay, d: Dot, edge: f32, reach: f32) -> vec3f {
   // in tongues, long ones and short ones, frayed by every tuft
   let q = textureSampleGrad(wear_map, repeated, d.w * 0.83, vec2f(d.px * 0.83, 0), vec2f(0, d.px * 0.83));
   let far = reach * clamp(0.05 + 0.75 * smoothstep(0.38, 0.95, d.m2.g * 0.6 + d.m2.r * 0.4) + 0.5 * (q.g - 0.42) + 0.35 * (q.a - 0.5), 0.0, 1.0);
-  let in_ = within(edge - far, max(d.px, 0.03)) * there;
+  // (and where it reaches nowhere there is not even a seam of it)
+  let in_ = within(edge - far, max(d.px, 0.03)) * there * smoothstep(0.0, 0.08, reach);
   if (in_ <= 0.0) { return c; }
   let earth = mix(vec3f(0.115, 0.094, 0.068), vec3f(0.17, 0.15, 0.12), d.st.g) * (0.55 + 0.9 * d.st.r);
   let turf = painted(v.at, vec2f(d.px, 0), vec2f(0, d.px), 0.07);

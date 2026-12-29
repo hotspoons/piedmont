@@ -664,6 +664,21 @@ impl<'a> Streets<'a> {
                 run.insert(i + 1, Flag { near: [0, 1].map(|k| a.near[k] + (b.near[k] - a.near[k]) * t), back: [0, 1].map(|k| a.back[k] + (b.back[k] - a.back[k]) * t), s: at, cut: true, by: 1.0 });
             }
             let run: Vec<Flag> = run.into_iter().filter(|f| self.mine(f.mid()) || self.high(f.mid()).is_some()).map(|f| Flag { by: self.drive(f.near).min(self.drive(f.back)), ..f }).collect();
+            // (a row at either side of a drive, and one a hand further out: from there to there one slab lies against the other)
+            let mut rows: Vec<Flag> = Vec::with_capacity(run.len());
+            for b in run {
+                if let Some(a) = rows.last().copied().filter(|a| (a.by <= 0.0) != (b.by <= 0.0)) {
+                    let part = |t: f64| { let mix = |p: P, q: P| [0, 1].map(|k| p[k] + (q[k] - p[k]) * t); let (near, back) = (mix(a.near, b.near), mix(a.back, b.back)); Flag { near, back, s: a.s + (b.s - a.s) * t, cut: false, by: self.drive(near).min(self.drive(back)) } };
+                    let (mut on, mut off) = if a.by <= 0.0 { (0.0, 1.0) } else { (1.0, 0.0) };
+                    for _ in 0..6 { let m = (on + off) / 2.0; if part(m).by <= 0.0 { on = m } else { off = m } }
+                    let out = on + (off - on).signum() * 0.25 / (b.s - a.s).max(1e-6);
+                    let mut two = [on, out];
+                    if two[0] > two[1] { two.swap(0, 1) }
+                    rows.extend(two.into_iter().filter(|t| *t > 0.01 && *t < 0.99).map(part));
+                }
+                rows.push(b);
+            }
+            let run = rows;
             let up = |me: &Self, f: &Flag| { let down = ends.iter().flatten().map(|e| (f.s - e).abs() / 1.3).fold(1.0, f64::min); 0.036 + (0.024 + me.raised(f.near) * f.by) * down };
             let run = self.thin(run, |t, f| { let up = up(t, f); let mut v = [[0.0; 4]; 3]; for (v, p) in v.iter_mut().zip([f.near, f.mid(), f.back]) { *v = [p[0], t.high(p)? + up, p[1], f.s] } Some(v) }, |a, b| !a.cut && !b.cut && a.by == b.by).await;
             let town = run.first().is_some_and(|f| self.plan.density(f.mid()[0], f.mid()[1]) >= piedmont_engine::plan::PAVED[0] * 0.8);
@@ -682,7 +697,7 @@ impl<'a> Streets<'a> {
                 // (nor where all beside it is paved)
                 let ramp = if town && self.plan.floored(f.mid()[0], f.mid()[1]) { 1.0 } else { 1.0 - ends.iter().flatten().map(|e| (f.s - e).abs() / 1.3).fold(1.0, f64::min) };
                 // (and where a drive meets it one slab lies against the other)
-                let ramp = ramp.max(1.0 - f.by);
+                let ramp = ramp.max(1.0 - f.by * 4.0);
                 let (lane, kinds, n) = ([l, seed, ramp, 1.0], [WALK, 0, 0, 0], [0.0, 1.0, 0.0]);
                 let (l_, r_) = ([-out[0] * 0.62, SLOPE, -out[1] * 0.62], [out[0] * 0.62, SLOPE, out[1] * 0.62]);
                 let low = [[q[0][0] - out[0] * SIDE, q[0][1] - out[1] * SIDE], [q[2][0] + out[0] * SIDE, q[2][1] + out[1] * SIDE]];
