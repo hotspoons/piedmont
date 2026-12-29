@@ -6,7 +6,7 @@
 struct V { @builtin(position) clip: vec4f, @location(0) across: f32, @location(1) part: f32, @location(2) far: f32 }
 /// `a`, `b`: from where to where; a.w: how strong it is there; b.w: how bright all of it is at this moment
 @vertex fn vertex(@builtin(vertex_index) i: u32, @location(0) a: vec4f, @location(1) b: vec4f) -> V {
-  let q = vec2f(f32((i & 1u) ^ (i / 3u & 1u)) * 2.0 - 1.0, f32((i + 1u) / 3u & 1u));
+  let q = vec2f(f32((i & 1u) ^ ((i / 3u) & 1u)) * 2.0 - 1.0, f32(((i + 1u) / 3u) & 1u));
   let away = mix(a.xyz, b.xyz, q.y) - frame.eye.xyz; let far = length(away);
   // Metres of glow round the channel. From far off it is never less than a dot and a half, and dimmer for it
   let real = 2.2 * a.w; let wide = max(real, far * 3.0 * length(frame.up.xyz) * frame.size.w);

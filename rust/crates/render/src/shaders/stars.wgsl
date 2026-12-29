@@ -46,7 +46,7 @@ fn plate_at(uv: vec2f) -> f32 { let v = textureSampleLevel(plate, repeated, uv, 
 struct V { @builtin(position) clip: vec4f, @location(0) q: vec2f, @location(1) @interpolate(flat) core: vec3f, @location(2) @interpolate(flat) halo: vec3f }
 /// `star`: where it stands among the others, and its magnitude; `own`: its colour, and a number of its own
 @vertex fn vertex(@builtin(vertex_index) i: u32, @location(0) star: vec4f, @location(1) own: vec4f) -> V {
-  let q = vec2f(f32((i & 1u) ^ (i / 3u & 1u)), f32((i + 1u) / 3u & 1u)) * 2.0 - 1.0;
+  let q = vec2f(f32((i & 1u) ^ ((i / 3u) & 1u)), f32(((i + 1u) / 3u) & 1u)) * 2.0 - 1.0;
   let d = vec3f(dot(space.east.xyz, star.xyz), dot(space.up.xyz, star.xyz), dot(space.south.xyz, star.xyz));
   let high = d.y + space.more.x; let air = space.more.y;
   // five magnitudes are a hundred times the light, and the faintest that is seen is nothing
