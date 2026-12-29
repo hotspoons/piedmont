@@ -27,7 +27,7 @@ impl Hand {
 /// the middle one, the one nine of ten are under, and the last
 fn say(v: &mut [f64]) -> String { v.sort_by(f64::total_cmp); if v.is_empty() { return "-".into() } format!("{:.2} / {:.2} / {:.2}", v[v.len() / 2], v[v.len() * 9 / 10], v[v.len() - 1]) }
 pub fn run(mut g: Game, o: &Options) -> Result<(), String> {
-    let gpu = open(instance(backends(o.backend.as_deref())?), None)?;
+    let (gpu, _) = open(instance(backends(o.backend.as_deref())?), None, false)?;
     let mut s = Scene::new(&gpu, COLOR, &piedmont_view::stuff());
     let from = g.world.here();
     let place = o.files.as_ref().ok_or("--pace wants a map")?;

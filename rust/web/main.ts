@@ -98,15 +98,19 @@ async function main() {
   canvas.addEventListener('contextmenu', (e) => e.preventDefault())
   /** the menu has the mouse while it is open */
   const over = (e: PointerEvent, pressed: boolean) => page.point(e.offsetX / canvas.clientWidth, e.offsetY / canvas.clientHeight, pressed)
+  /** and so does the map: the small one under it, or the whole one */
+  const onMap = (e: MouseEvent, what: number, n = e.button) => { const r = canvas.getBoundingClientRect(); return !held() && page.map_mouse((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height, what, n, e.shiftKey) }
   // on foot the first click takes the mouse; in everything else it looks about while it is dragged
   canvas.addEventListener('pointerdown', (e) => {
     canvas.focus()
     if (over(e, e.button === 0)) return
+    if (onMap(e, 1)) { canvas.setPointerCapture(e.pointerId); return }
     if (held()) page.key(`Mouse${e.button}`, true, false)
     else if (e.button === 0) { dragging = true; canvas.setPointerCapture(e.pointerId); if (page.afoot()) void Promise.resolve(canvas.requestPointerLock()).catch(() => {}) }
   })
-  addEventListener('pointerup', (e) => { dragging = false; page.key(`Mouse${e.button}`, false, false) })
-  canvas.addEventListener('pointermove', (e) => { if (!over(e, false) && (dragging || held())) page.look(e.movementX, e.movementY) })
+  addEventListener('pointerup', (e) => { dragging = false; if (onMap(e, 2)) return; page.key(`Mouse${e.button}`, false, false) })
+  canvas.addEventListener('pointermove', (e) => { if (!over(e, false) && !onMap(e, 0) && (dragging || held())) page.look(e.movementX, e.movementY) })
+  canvas.addEventListener('wheel', (e) => { e.preventDefault(); onMap(e, 3, e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY) }, { passive: false })
   const pad = () => {
     const p = navigator.getGamepads?.().find((p) => p?.connected && p.mapping === 'standard')
     page.pad(p ? Float64Array.from([...Array.from({ length: 17 }, (_, i) => p.buttons[i]?.value ?? 0), ...Array.from({ length: 4 }, (_, i) => p.axes[i] ?? 0)]) : undefined)

@@ -9,7 +9,7 @@ import { FAR, eyeDistance, focal, type MapView, type OnScreen, project, toEdge, 
 /** a thing worth finding. `pin`: held at the edge of the picture while it is outside it */
 export interface MapMark { id: string; x: number; y: number; kind: MarkKind; icon?: GameIconName; label?: string; pin?: boolean }
 export type MarkKind = 'objective' | 'other' | 'waypoint' | 'race' | 'thing' | 'yours'
-export interface MapMe { x: number; y: number; yaw: number }
+export interface MapMe { x: number; y: number; yaw: number; /** m/s */ speed?: number }
 
 const COLOUR: Record<MarkKind, string> = { objective: '#ffc533', other: '#ffc533', waypoint: '#ff6f91', race: '#ffffff', thing: '#7fd6a2', yours: '#ffffff' }
 const INK = '#0f1215'

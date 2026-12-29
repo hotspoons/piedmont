@@ -28,7 +28,12 @@ describe('what the world builder does next', () => {
     expect(on).toBeLessThan(back)
   })
   it('gives the road the most of a frame after a jump', () => {
-    expect(landingSlice(true)).toBeGreaterThan(landingSlice(false))
+    expect(landingSlice(true, 100)).toBeGreaterThan(landingSlice(false, 100))
+    expect(landingSlice(true, 5000)).toBeGreaterThan(landingSlice(false, 5000))
+  })
+  it('lets one look round once the road stands and two seconds are over', () => {
+    for (const due of [true, false]) expect(landingSlice(due, 2500)).toBeLessThan(landingSlice(due, 500))
+    expect(landingSlice(false, 2500)).toBeGreaterThan(sliceFor(0, 100, false))
   })
 })
 

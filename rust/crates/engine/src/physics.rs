@@ -158,6 +158,8 @@ impl Half {
 impl Terrain {
     pub fn len(&self) -> usize { self.tiles.len() }
     pub fn is_empty(&self) -> bool { self.tiles.is_empty() }
+    /// all of it is made again: what is solid stays as it was made, also when finer ground has come since
+    pub fn clear(&mut self, p: &mut Physics) { for t in std::mem::take(&mut self.tiles).into_values() { p.remove(t.body) } (self.half, self.none) = (None, BTreeSet::new()) }
     pub fn has(&self, x: f64, z: f64) -> bool { self.tiles.contains_key(&((x / TILE).floor() as i32, (z / TILE).floor() as i32)) }
     /// builds what is missing round a place, nearest first, `budget` at a time, and drops what is far behind
     pub fn update(&mut self, p: &mut Physics, x: f64, z: f64, budget: usize, height: &dyn Fn(f64, f64) -> Option<f64>, mouths: &[Mouth]) -> usize {

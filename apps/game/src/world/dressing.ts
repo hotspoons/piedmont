@@ -588,7 +588,8 @@ export function planDressing(b: Footprint, kit: DressingPart[], opts: PlanOpts =
  * in no cell at all — every house along it would face its far end.
  */
 export class RoadIndex {
-  private cells = new Map<number, [number, number][]>()
+  /** x, y, x, y ...: a point of its own each was fifty megabytes after a few towns */
+  private cells = new Map<number, number[]>()
   private cell: number
   private step = 8
 
@@ -623,13 +624,13 @@ export class RoadIndex {
   private add(p: [number, number]) {
     const k = this.key(Math.floor(p[0] / this.cell), Math.floor(p[1] / this.cell))
     const list = this.cells.get(k)
-    if (list) list.push(p)
-    else this.cells.set(k, [p])
+    if (list) list.push(p[0], p[1])
+    else this.cells.set(k, [p[0], p[1]])
   }
 
   get size() {
     let n = 0
-    for (const list of this.cells.values()) n += list.length
+    for (const list of this.cells.values()) n += list.length / 2
     return n
   }
 
@@ -637,7 +638,7 @@ export class RoadIndex {
   nearest(x: number, y: number, maxM = 80): [number, number] | null {
     const cx = Math.floor(x / this.cell)
     const cy = Math.floor(y / this.cell)
-    let best: [number, number] | null = null
+    let bx = NaN, by = NaN
     let bestD = maxM * maxM
     const rings = Math.ceil(maxM / this.cell)
     for (let r = 0; r <= rings; r += 1) {
@@ -645,14 +646,16 @@ export class RoadIndex {
       for (let gx = cx - r; gx <= cx + r; gx += 1) {
         for (let gy = cy - r; gy <= cy + r; gy += 1) {
           if (r > 0 && Math.abs(gx - cx) !== r && Math.abs(gy - cy) !== r) continue
-          for (const p of this.cells.get(this.key(gx, gy)) ?? []) {
-            const d = (p[0] - x) ** 2 + (p[1] - y) ** 2
-            if (d < bestD) { bestD = d; best = p }
+          const at = this.cells.get(this.key(gx, gy))
+          if (!at) continue
+          for (let i = 0; i < at.length; i += 2) {
+            const d = (at[i] - x) ** 2 + (at[i + 1] - y) ** 2
+            if (d < bestD) { bestD = d; bx = at[i]; by = at[i + 1] }
           }
         }
       }
-      if (best && (r - 1) * this.cell > Math.sqrt(bestD)) break
+      if (!Number.isNaN(bx) && (r - 1) * this.cell > Math.sqrt(bestD)) break
     }
-    return best
+    return Number.isNaN(bx) ? null : [bx, by]
   }
 }

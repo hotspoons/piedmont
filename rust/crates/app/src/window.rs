@@ -1,14 +1,14 @@
 //! The game in a window: a picture for each the screen takes.
-use crate::{dress, gpu::{list, name, open, ways}, hear, options::{keep, packed, press, sounds, volumes, Options}, pad::Pads, table};
+use crate::{atlas, dress, gpu::{list, name, open, scene, ways}, hear, options::{keep, packed, press, sounds, volumes, Options}, pad::Pads, table};
 use piedmont_engine::{clock::Times, held::held, site::{Site, MB}, Game};
 use piedmont_os::place;
 use piedmont_render::{Gpu, Scene};
 use piedmont_speaker::Speaker;
-use piedmont_view::{light::{Sun, SEASONS}, Ask, Dress, Menu, News, Words};
+use piedmont_view::{light::{Sun, SEASONS}, map::{aside, Mouse}, Ask, Atlas, Dress, Menu, News, Words};
 use std::{collections::VecDeque, sync::{mpsc, Arc}, time::Instant};
-use winit::{application::ApplicationHandler, dpi::LogicalSize, event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent}, event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle}, keyboard::PhysicalKey, window::{CursorGrabMode, Fullscreen, Window, WindowId}};
+use winit::{application::ApplicationHandler, dpi::LogicalSize, event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent}, event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle}, keyboard::PhysicalKey, window::{CursorGrabMode, Fullscreen, Window, WindowId}};
 
-struct Screen { window: Arc<Window>, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, gpu: Gpu, scene: Scene, dress: Dress, card: Times, sun: Sun }
+struct Screen { window: Arc<Window>, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, gpu: Gpu, scene: Scene, dress: Dress, atlas: Atlas, card: Times, sun: Sun }
 /// makes a game on the map the options name
 type Again<'a> = &'a dyn Fn(&mut Options) -> Result<Game, String>;
 /// a map one can open: its name, and the folder or address that has it
@@ -38,15 +38,15 @@ fn listen(o: &Options) -> Option<Speaker> {
     s.ears.sfx.volumes(o.volumes);
     Some(s)
 }
-struct Play<'a> { speaker: Option<Speaker>, /** nobody can see the window */ behind: bool, again: Again<'a>, menu: Menu, /** where the mouse is in the picture, 0 to 1 */ mouse: [f64; 2], maps: Vec<Map>, find: mpsc::Receiver<Vec<Map>>, /** the map to open, once a picture has said so */ next: Option<(Map, bool)>, meter: Meter, game: Game, o: Options, display: OwnedDisplayHandle, screen: Option<Screen>, pads: Pads, last: Instant, news: News, times: Times, dragging: bool, held: bool, /** the key beside the space bar is down */ alt: bool, failed: Option<String> }
+struct Play<'a> { speaker: Option<Speaker>, /** nobody can see the window */ behind: bool, again: Again<'a>, menu: Menu, /** where the mouse is in the picture, 0 to 1 */ mouse: [f64; 2], maps: Vec<Map>, find: mpsc::Receiver<Vec<(Map, Option<String>)>>, /** the map to open, once a picture has said so */ next: Option<(Map, bool)>, meter: Meter, game: Game, o: Options, display: OwnedDisplayHandle, screen: Option<Screen>, pads: Pads, last: Instant, news: News, times: Times, dragging: bool, held: bool, /** the key beside the space bar is down */ alt: bool, failed: Option<String> }
 
 /// every map there is: those where the player says maps are, and those that came with the program
-fn maps(data: Option<String>) -> mpsc::Receiver<Vec<Map>> {
+fn maps(data: Option<String>) -> mpsc::Receiver<Vec<(Map, Option<String>)>> {
     let (tell, hear) = mpsc::channel();
     // (an address may take its time)
     std::thread::spawn(move || {
-        let mut v: Vec<Map> = vec![];
-        for d in [data, packed()].into_iter().flatten() { for n in place::maps(&d) { if v.iter().all(|m| m.0 != n) { v.push((n, Some(d.clone()))) } } }
+        let mut v: Vec<(Map, Option<String>)> = vec![];
+        for d in [data, packed()].into_iter().flatten() { for (n, called) in place::maps(&d) { if v.iter().all(|m| m.0.0 != n) { v.push(((n, Some(d.clone())), called)) } } }
         let _ = tell.send(v);
     });
     hear
@@ -70,22 +70,22 @@ impl Screen {
         #[cfg(windows)] // (the picture that tools/windows/app.py puts into the program under this number)
         let look = { use winit::platform::windows::IconExtWindows; look.with_window_icon(winit::window::Icon::from_resource(1, None).ok()) };
         let window = Arc::new(l.create_window(look).map_err(|e| e.to_string())?);
-        let one = |backends| -> Result<(wgpu::Surface<'static>, Gpu), String> {
+        let one = |backends| -> Result<(wgpu::Surface<'static>, (Gpu, bool)), String> {
             let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends, ..wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(p.display.clone())) });
             if cfg!(windows) { list(&instance, backends) }
             let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
-            let gpu = open(instance, Some(&surface))?;
+            let gpu = open(instance, Some(&surface), p.o.rays.borrow().on)?;
             Ok((surface, gpu))
         };
         // the first way to a graphics card; a driver that only computes the picture is taken when there is none
         let (mut has, mut why) = (None, String::new());
         for b in ways(p.o.backend.as_deref())? {
             match one(b) {
-                Ok(g) => { let card = g.1.adapter.get_info().device_type != wgpu::DeviceType::Cpu; if card || has.is_none() { has = Some(g) } if card { break } }
+                Ok(g) => { let card = g.1.0.adapter.get_info().device_type != wgpu::DeviceType::Cpu; if card || has.is_none() { has = Some(g) } if card { break } }
                 Err(e) => { println!("not by {}: {e}", name(b)); why += &format!("\n{}: {e}", name(b)) }
             }
         }
-        let (surface, gpu) = has.ok_or_else(|| format!("No graphics card could be used. A newer driver for it may help.{why}"))?;
+        let (surface, (gpu, traced)) = has.ok_or_else(|| format!("No graphics card could be used. A newer driver for it may help.{why}"))?;
         println!("{}", gpu.say());
         let (size, most) = (window.inner_size(), gpu.most());
         let mut config = surface.get_default_config(&gpu.adapter, size.width.clamp(1, most), size.height.clamp(1, most)).ok_or("this graphics driver cannot draw in a window")?;
@@ -94,8 +94,8 @@ impl Screen {
         let view = config.format.add_srgb_suffix();
         if view != config.format { config.view_formats.push(view) }
         surface.configure(&gpu.device, &config);
-        let (scene, dress) = (Scene::new(&gpu, view, &piedmont_view::stuff()), dress(&p.o));
-        Ok(Screen { window, surface, config, view, gpu, scene, dress, card: Times::default(), sun: p.o.sun() })
+        let (scene, dress) = (scene(&gpu, view, traced, &p.o.rays), dress(&p.o));
+        Ok(Screen { window, surface, config, view, gpu, scene, dress, atlas: atlas(&p.o), card: Times::default(), sun: p.o.sun() })
     }
     /// how long it worked, without the wait for the screen
     fn draw(&mut self, g: &mut Game, words: &Words, dt: f64, card: &mut VecDeque<f64>) -> Result<f64, String> {
@@ -111,7 +111,10 @@ impl Screen {
         self.dress.up = g.world.height();
         self.dress.sync(&self.gpu, &mut self.scene, g.world.site.as_mut(), false);
         let view = t.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(self.view), ..Default::default() });
-        piedmont_view::draw(&self.gpu, &mut self.scene, &mut self.sun, &g.world, Some(words), Some(dt), &view, size);
+        let hidden = words.menu.is_some_and(|m| m.open);
+        self.atlas.draw(&self.gpu, &mut self.scene, &mut g.world, size, dt, hidden);
+        let words = Words { aside: if hidden || !self.atlas.shown { 0.0 } else { aside(size) }, ..*words };
+        piedmont_view::draw(&self.gpu, &mut self.scene, &mut self.sun, &g.world, (!self.atlas.open).then_some(&words), Some(dt), &view, size);
         for ms in self.scene.took().into_iter().flatten() { self.card.add(ms / 1000.0); card.push_back(ms); if card.len() > 120 { card.pop_front(); } }
         self.gpu.queue.present(t);
         Ok(from.elapsed().as_secs_f64())
@@ -152,7 +155,7 @@ impl Play<'_> {
                 self.speaker = None;
                 self.speaker = listen(&self.o);
                 self.news = News::default();
-                if let Some(s) = &mut self.screen { s.scene.keep(|_| false); s.scene.keep_far(|_| false); s.dress = dress(&self.o); s.dress.sync(&s.gpu, &mut s.scene, self.game.world.site.as_mut(), true) }
+                if let Some(s) = &mut self.screen { s.scene.keep(|_| false); s.scene.keep_far(|_| false); (s.dress, s.atlas) = (dress(&self.o), atlas(&self.o)); s.dress.sync(&s.gpu, &mut s.scene, self.game.world.site.as_mut(), true) }
             }
             Err(e) => { eprintln!("piedmont: {e}"); self.game.world.said.push(e); self.menu.now.map = old.0.clone(); keep(&self.menu.now); (self.o.map, self.o.data, self.o.start.at, self.o.files) = old }
         }
@@ -169,15 +172,17 @@ impl Play<'_> {
         if !on { for b in ["Mouse0", "Mouse1", "Mouse2"] { self.game.world.input.release(b) } }
     }
     fn picture(&mut self, l: &ActiveEventLoop) {
-        if let Ok(v) = self.find.try_recv() { self.menu.know(v.iter().map(|m| m.0.clone()).collect()); self.maps = v }
+        if let Ok(v) = self.find.try_recv() { self.menu.know(v.iter().map(|m| (m.0.0.clone(), m.1.clone())).collect()); self.maps = v.into_iter().map(|m| m.0).collect() }
         if self.next.as_ref().is_some_and(|n| n.1) { let m = self.next.take().unwrap().0; self.open(m) }
         let panel = self.next.as_mut().map(|n| { n.1 = true; vec![format!("opening {} ...", n.0 .0)] }).unwrap_or_else(|| self.panel());
         let (now, w) = (Instant::now(), &mut self.game.world);
         let dt = (now - self.last).as_secs_f64();
         self.last = now;
         self.times.add(dt);
-        w.input.pad = self.menu.pad(w, self.pads.read(), dt);
-        if self.menu.open { w.input.drag = [0.0; 2] }
+        let pad = self.pads.read();
+        let pad = self.screen.as_mut().map_or(pad, |s| s.atlas.pad(w, pad));
+        w.input.pad = self.menu.pad(w, pad, dt);
+        if self.menu.open || self.screen.as_ref().is_some_and(|s| s.atlas.open) { w.input.drag = [0.0; 2] }
         let t = w.time;
         press(&self.o, w, t);
         self.game.frame(dt);
@@ -191,7 +196,7 @@ impl Play<'_> {
         if self.o.end().is_some_and(|e| w.time >= e) { l.exit() }
         let Some(s) = &mut self.screen else { return };
         let work = now.elapsed().as_secs_f64();
-        match s.draw(&mut self.game, &Words { news: &self.news.lines(), panel: &panel, menu: Some(&self.menu) }, dt, &mut self.meter.card) { Ok(more) => self.meter.add(dt, work + more), Err(e) => { self.failed = Some(e); l.exit() } }
+        match s.draw(&mut self.game, &Words { news: &self.news.lines(), panel: &panel, menu: Some(&self.menu), aside: 0.0 }, dt, &mut self.meter.card) { Ok(more) => self.meter.add(dt, work + more), Err(e) => { self.failed = Some(e); l.exit() } }
         s.window.request_redraw();
     }
 }
@@ -214,26 +219,33 @@ impl ApplicationHandler for Play<'_> {
             // winit's names for the keys are the browser's
             WindowEvent::KeyboardInput { event, .. } => if let PhysicalKey::Code(c) = event.physical_key {
                 let c = format!("{c:?}");
-                if event.state == ElementState::Released { w.input.release(&c); return }
+                if event.state == ElementState::Released { w.input.release(&c); if let Some(s) = &mut self.screen { s.atlas.key_up(&c) } return }
                 if c == "F11" || c == "Enter" && self.alt {
                     if let (Some(s), false) = (&self.screen, event.repeat) { s.window.set_fullscreen(s.window.fullscreen().is_none().then_some(Fullscreen::Borderless(None))) }
                     return
                 }
+                if self.screen.as_mut().is_some_and(|s| s.atlas.key(w, &c, event.repeat)) { return }
                 if self.menu.key(w, &c, event.repeat) { return }
                 w.input.press(&c);
                 if c == "Backquote" && !event.repeat { self.meter.on = !self.meter.on }
             },
-            WindowEvent::CursorMoved { position, .. } => if let Some(s) = &self.screen {
+            WindowEvent::CursorMoved { position, .. } => if let Some(s) = &mut self.screen {
                 let size = [s.config.width, s.config.height];
                 self.mouse = [position.x / f64::from(size[0]), position.y / f64::from(size[1])];
+                if !self.held { s.atlas.pointer(w, self.mouse, size, Mouse::Move); }
                 self.menu.point(w, self.mouse, size, false)
             },
+            WindowEvent::MouseWheel { delta, .. } => if let Some(s) = self.screen.as_mut().filter(|_| !self.held) { s.atlas.pointer(w, self.mouse, [s.config.width, s.config.height], Mouse::Wheel(match delta { MouseScrollDelta::LineDelta(_, y) => -100.0 * f64::from(y), MouseScrollDelta::PixelDelta(p) => -p.y })); },
             // on foot the first click takes the mouse, and from then on it looks about and its buttons are blows; Escape
             // gives it back. In everything else it looks about while it is dragged.
             WindowEvent::MouseInput { state, button, .. } => {
                 let down = state == ElementState::Pressed;
                 if self.menu.open { if let (true, MouseButton::Left, Some(s)) = (down, button, &self.screen) { self.menu.point(w, self.mouse, [s.config.width, s.config.height], true) } return }
                 let name = match button { MouseButton::Left => "Mouse0", MouseButton::Middle => "Mouse1", MouseButton::Right => "Mouse2", _ => return };
+                if let Some(s) = self.screen.as_mut().filter(|_| !self.held) {
+                    let b = match button { MouseButton::Left => 0, MouseButton::Middle => 1, _ => 2 };
+                    if s.atlas.pointer(w, self.mouse, [s.config.width, s.config.height], if down { Mouse::Down(b, false) } else { Mouse::Up(b) }) { self.dragging = false; return }
+                }
                 if self.held { if down { w.input.press(name) } else { w.input.release(name) } }
                 else if name == "Mouse0" {
                     self.dragging = down;

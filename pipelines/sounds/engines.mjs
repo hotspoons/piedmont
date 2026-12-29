@@ -13,12 +13,13 @@
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
+import { crank } from '../../apps/game/src/game/vehicle/crank.js'
 import { engineScript, firingAt, recipeFaults, roundDeg } from '../../apps/game/src/game/vehicle/enginerecipe.ts'
 
 const ROOT = path.resolve(import.meta.dirname, '../..'), LIB = path.join(ROOT, 'apps/game/src/game/vehicles/library'), OUT = path.join(import.meta.dirname, '.cache/engines')
 const mod = await createRequire(import.meta.url)(path.join(ROOT, 'vendor/arcade/packages/enginesim/wasm/enginesim.cjs'))()
 const w = (n, r, a) => mod.cwrap(n, r, a)
-const es = { init: w('es_init', 'number', ['number']), load: w('es_load', 'number', ['string']), source: w('es_load_source', 'number', ['string']), error: w('es_error', 'string', []), render: w('es_render', 'number', ['number', 'number']), pedal: w('es_set_pedal', null, ['number']), follow: w('es_set_follow_rpm', null, ['number']), rpm: w('es_rpm', 'number', []), param: w('es_set_audio_param', null, ['number', 'number']) }
+const es = { init: w('es_init', 'number', ['number']), load: w('es_load', 'number', ['string']), source: w('es_load_source', 'number', ['string']), error: w('es_error', 'string', []), render: w('es_render', 'number', ['number', 'number']), pedal: w('es_set_pedal', null, ['number']), follow: w('es_set_follow_rpm', null, ['number']), rpm: w('es_rpm', 'number', []), followRpm: w('es_set_follow_rpm', null, ['number']), setFree: w('es_set_free', null, ['number', 'number', 'number']), setStarter: w('es_set_starter', null, ['number']), param: w('es_set_audio_param', null, ['number', 'number']) }
 const SR = 48000, Q = 128, buf = mod._malloc(Q * 4)
 es.init(SR)
 export function render(n) {
@@ -29,6 +30,7 @@ export function render(n) {
 export function build(source, alike = false) {
   if (typeof source !== 'string') { const bad = recipeFaults(source); if (bad.length) throw new Error(bad.join('; ')) }
   if ((typeof source === 'string' ? es.load(source) : es.source(engineScript(source, alike))) !== 1) throw new Error(es.error().slice(0, 400))
+  crank(es, () => es.render(buf, Q))
   es.param(0, 0.25) // the volume the game runs it at
 }
 /** hold it at a speed, let it settle, and take `n` samples */

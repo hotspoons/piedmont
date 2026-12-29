@@ -5,6 +5,8 @@ use std::collections::HashMap;
 type P = [f64; 2];
 /// dots each way of the sheet
 pub const SHEET: u32 = 1024;
+/// the heavier one, whose outlines the map's names are made of too
+pub(crate) const SEMI: &[u8] = include_bytes!("../fonts/IBMPlexSans-SemiBold.ttf");
 /// how many places between two dots a letter can begin at: small letters stand unevenly without
 const PARTS: f32 = 4.0;
 
@@ -15,7 +17,7 @@ pub struct Cut { pub from: [u16; 2], pub size: [u16; 2], pub off: [f32; 2] }
 pub struct Pen { fonts: [FontRef<'static>; 2], cuts: HashMap<(char, bool, u32, u8), Option<Cut>>, at: [u32; 3], full: bool, pub sheet: Vec<u8>, /** another whenever the sheet is */ pub stamp: u64 }
 impl Default for Pen {
     fn default() -> Self {
-        let fonts = [&include_bytes!("../fonts/IBMPlexSans-Regular.ttf")[..], include_bytes!("../fonts/IBMPlexSans-SemiBold.ttf")].map(|b| FontRef::try_from_slice(b).expect("a font of ours"));
+        let fonts = [&include_bytes!("../fonts/IBMPlexSans-Regular.ttf")[..], SEMI].map(|b| FontRef::try_from_slice(b).expect("a font of ours"));
         Pen { fonts, cuts: HashMap::new(), at: [0; 3], full: false, sheet: vec![0; (SHEET * SHEET) as usize], stamp: 1 }
     }
 }

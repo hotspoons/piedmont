@@ -93,6 +93,7 @@ fn page(w: &World, words: &Words, size: [u32; 2], pen: &mut Pen) -> Vec<Rect> {
         let (speed, rest) = (format!("{:.0}", w.heading().1 * 2.236_936), format!("mph   {}{up}{}", w.name(), if w.paused { "   paused" } else { "" }));
         let (room, gap) = (p.wide("000", true), 4.0 * dot);
         let wide = room + gap + p.wide(&rest, false);
+        let left = left + words.aside;
         p.strip(left, foot, wide);
         let x = left + room - p.wide(&speed, true).min(room);
         p.text(x, foot, &speed, WHITE, true);
@@ -111,7 +112,7 @@ fn page(w: &World, words: &Words, size: [u32; 2], pen: &mut Pen) -> Vec<Rect> {
         p.amid(y + r + 8.0 * dot, what, WHITE)
     }
     if let Some(t) = &b.prompt { p.amid(p.size[1] * 0.7, &format!("G   {t}"), SAND) }
-    for l in words.news.iter().rev().take(4).flat_map(|n| { let mut v = p.wrap(n, false, most); v.reverse(); v }).collect::<Vec<_>>() { p.line(left, foot, &l, WHITE, false); foot -= step }
+    for l in words.news.iter().rev().take(4).flat_map(|n| { let mut v = p.wrap(n, false, (most - words.aside).max(120.0 * dot)); v.reverse(); v }).collect::<Vec<_>>() { p.line(left + words.aside, foot, &l, WHITE, false); foot -= step }
     // all lines of the box are as wide as the widest, so that it is one box
     let wide = words.panel.iter().map(|l| p.wide(l, false)).fold(0.0, f32::max).min(most).ceil();
     let mut y = left;

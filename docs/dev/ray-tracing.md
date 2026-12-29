@@ -1,0 +1,138 @@
+# The ray traced renderer
+
+A second renderer for the Rust engine, off unless somebody asks for it. It follows light by a graphics card's own ray
+tracing in place of shadow maps, ambient terms, screen-space reflections and baked shade. The usual renderer
+(`rust/crates/render`) stays the default and does not change.
+
+It lives in `rust/crates/rays`. Where the text below says *planned*, nothing of it is written yet.
+
+## What wgpu 31.0.1 offers
+
+Read in the source of `wgpu`, `wgpu-hal`, `wgpu-core`, `wgpu-types` and `naga` 31.0.1, not run on every one of these.
+
+| | Vulkan | D3D12 | Metal | browser |
+|---|---|---|---|---|
+| ray queries (`EXPERIMENTAL_RAY_QUERY`) | with `VK_KHR_acceleration_structure`, `ray_query`, `buffer_device_address`, `deferred_host_operations` | ray tracing tier 1.1 and shader model 6.5, so DXC and not FXC | macOS 15 or iOS 18, and a GPU of family Apple 6 or later, or one that says it can | no |
+| ray tracing pipelines (`EXPERIMENTAL_RAY_TRACING_PIPELINES`) | yes | `unimplemented!` | `unimplemented!` | no |
+| corners of the triangle given back (`EXPERIMENTAL_RAY_HIT_VERTEX_RETURN`) | yes | no | `unimplemented!` | no |
+| corners in 16 bits (`EXTENDED_ACCELERATION_STRUCTURE_VERTEX_FORMATS`) | yes | yes | no | no |
+| array of storage buffers | yes | not found in the adapter | yes | no |
+
+- All of it is marked experimental: the device has to be opened with `ExperimentalFeatures::enabled()`, which is `unsafe`,
+  and a shader has to say `enable wgpu_ray_query;`.
+- **Building:** triangles or boxes; corners as three 32-bit floats everywhere; indices of 16 or 32 bits; opaque or not for each part of a structure.
+- **Refitting is not there.** `PreferUpdate` is taken, and `wgpu-core` builds anew every time. A body that bends costs a whole build for each picture.
+- **Compaction** is there (`ALLOW_COMPACTION`, `prepare_compaction_async`). Not used yet.
+- **Limits** asked for: 2^24 - 1 instances, 2^24 - 1 parts, 2^28 triangles. `custom_data` of an instance has 24 bits.
+- **Cut-outs:** a part without the `OPAQUE` flag is handed to the shader triangle by triangle, which looks at the leaf's picture and takes it or lets the ray go on.
+- A bind group with an array in it may hold no uniform buffer.
+
+**What follows.** Ray queries in a compute shader are the one way that all three have, so that is what is written. Ray
+tracing pipelines, and the reordering of rays that comes with them, are something for Vulkan alone and for later, if
+measurements on a real card ask for them. A native hook past wgpu is not needed. There is no compute fallback for cards
+without the hardware, nor for the browser: they get the usual renderer and a line that says why.
+
+**On Windows** Vulkan is what the game uses unless asked, and needs nothing more. With `--backend dx12`, wgpu needs
+`dxcompiler.dll` on the path, or its `static-dxc` feature; without either it falls back to FXC, which has no ray queries.
+
+## The scene as rays meet it (`world.rs`, `arena.rs`)
+
+Every corner and triangle lies in at most eight large storage buffers (`Arena`, 256 MB each where the card allows it). A
+buffer for each piece would need an array of buffers, which D3D12 has not. A ray gives back an instance's number, a part
+and a triangle; `rows[custom_data + part]` says what the corners of that part mean and where they begin.
+
+| | structure | cut out | made again |
+|---|---|---|---|
+| ground, streets, buildings, water of a piece | one for a piece, a part for each | no | when the piece comes |
+| ground far off | one for each quarter of a tile, because pieces near by take the place of a quarter | no | when it comes |
+| trees | one for a kind, leaves and wood as parts | leaves | when the kind has grown |
+| cars, people, animals, signs, masts | one for a shape | no | never: they move as a whole |
+| grass | *planned*: patches of blades round the eye, one structure used many times | no | never |
+| wires, rain, the sea past the map | *planned* | | |
+
+- **All that stands somewhere** is one structure over the others, built again whenever something moved, and otherwise kept. What stands still is chosen again only when the eye has gone 24 m.
+- **How many.** Every tree is a place of its own. Round a street of crofton-world that is 67 000 places with rays going 1.5 km and 572 000 with 12 km, and all of them are put together anew whenever a car has moved. *Planned:* two halves, what stands and what moves, asked one after the other; and woods far off as clumps.
+- **Streaming** is the scene's own. It hands each piece on as it comes and says which to keep; what a piece had in the arena is free again and joined with its neighbours.
+- **Moving parts** (wheels, limbs) are shapes of their own in the engine already, so nothing needs a refit. Wind in trees is *planned* for a few near ones, as a slow rebuild.
+- **Coplanar things.** The usual renderer draws one of two streets on the same place as if nearer to the eye. A ray cannot do that, so it is laid 2 cm higher, and 35 cm on the coarse ground far off.
+
+**Memory.** At present all geometry is on the card twice: in the usual renderer's buffers and in the arena, with the
+structures on top (wgpu does not say how large those are). Turning rays on should in the end not upload the first, and
+the structures of pieces should be compacted. For crofton-world, 7.0 million triangles, the arena holds 397 MB. Until then `--card` counts only the usual renderer's share.
+
+## What a place is made of (`shaders/hit.wgsl`, `text.rs`)
+
+There is one description of every material. `text.rs` takes the usual renderer's WGSL apart into functions and brings
+along those that the tracer's two files ask for: siding, brick, fronts, shingles, asphalt, paint, concrete, lawn, stream
+beds, leaves. Only the short tops of the fragment programs are written a second time, because a ray has no neighbours to
+take slopes from. In their place a ray is a cone, and its footprint on the triangle gives the slopes for textures and for
+whatever the procedural materials fade out. A name that means two things fails a test, and so does a material that one of
+the three back ends cannot write.
+
+What is *not* taken along is everything that stood in for light: `from_sky`, the crown's shade, a kerb's borrowed light,
+the darkness under cars.
+
+## Following light (`shaders/path.wgsl`)
+
+From the eye through a dot, jittered over a tent; at every surface
+
+1. what glows is added;
+2. a ray goes to a chance place on the sun's disc (the moon's by night), so shadows are soft by as much as they should be; the clouds' shade counts;
+3. it goes on: mirrored (GGX by its visible normals), thrown about (by the cosine), or through a leaf, by chance in proportion to what each brings;
+4. whoever meets nothing gets the sky, with its clouds.
+
+The first 32 chance numbers of a path go in even steps from one picture to the next (the parts after the point of the
+roots of the first primes, from another beginning in each dot), the rest are plain chance.
+
+After the third surface paths that bring little are given up by chance and the rest count for them. What one path brings
+after the first surface is capped at 12, about four times a white wall in the sun: a little light is lost for fewer white dots.
+
+Light is in the engine's own unit, what a white wall sends back, so exposure, local tone, bloom, film, sky, clouds and
+haze are the same code and the same numbers in both renderers.
+
+**Many lights** *(planned)*. Lamps, headlights and signs come out of the grid of lamps round the eye that is there now.
+From a square's lamps `lights` are drawn by how much each would bring unhindered, one is kept (weighted reservoir), and
+one ray asks whether it can be seen. Neighbours' and the last picture's choice are taken into account after that (ReSTIR),
+if the noise of a street at night asks for it. Signs and lit windows are found as they are hit, and as lights by their rectangle.
+
+**Insides** *(planned)*. Windows are at present the usual renderer's: a room worked out behind the pane. The first step is
+light: a lit window at night becomes a lamp of the size of its pane, on by the hour, the building's kind and its own
+number, which `room.wgsl` and `front.wgsl` already decide. The second is real rooms for shops and halls near by.
+
+## Noise
+
+A dot gets a few paths for each picture. What makes that a picture is *planned*, in this order:
+
+1. **Accumulation over time.** For every dot where it was in the last picture: by the depth and the movement of the instance that was met. History is dropped where depth, facing or instance do not agree. Light and colour are kept apart, so that paint and leaves stay sharp.
+2. **Filtering** of light alone: edge-stopping à-trous by depth and facing, steered by how much a dot varies (SVGF, Schied and others 2017), diffuse and mirrored light apart. It is all compute, so it runs on every back end; a vendor's denoiser would be a hook past wgpu.
+3. **Upscaling.** `scale` traces fewer dots; at present they are spread evenly over the picture. With 1. in place jittered dots are put together over time at full size.
+
+For a picture that holds still there is `gather`: the sum goes on until something in the picture changes. That needs no filter and is the reference for all of the above.
+
+## Settings (`knobs.rs`)
+
+`KNOBS` is a table: key, name, a line of help, least, most, step, and whether it does anything yet. `PRESETS` are `low`,
+`medium`, `high`, `ultra` and `still`. A panel needs nothing else.
+
+- `--rays high`, `--rays off`, and `--ray bounces=5` for one setting, as often as wanted.
+- `"rays": { "on": true, "bounces": 3 }` in the settings file. Runs without a window do not read it.
+- Settings hold from the next picture on. Turning rays on or off needs the card opened again: at present, a restart.
+- `lights` and `denoise` are kept but do nothing yet. The menu and TypeScript are *planned*.
+
+A card that lacks something is named with what it lacks, and the usual renderer draws.
+
+## How it is joined to the usual renderer
+
+`Scene::tracer` holds nothing or something that is a `Tracer` (`render/src/scene/traced.rs`). If there is one, the scene
+tells it of every piece that comes and goes, and `Scene::draw` lets it fill the picture with light; clouds before and
+tone, bloom and film after are the scene's own. With none, the usual renderer does what it did, but for one look at an
+empty field.
+
+`cargo test -p piedmont-rays` checks the program and has naga write it for Vulkan, Metal and D3D12. That is not yet a
+proof that Apple's or Microsoft's compiler takes it. `tests/card.rs` traces a triangle and a block on a lawn on whatever
+card there is, and says so and passes where none can.
+
+**Without a card.** Mesa's software driver has ray queries, but not every version of it works. On 64-bit Arm, 25.2.8 as
+Ubuntu has it crashes while it builds any structure at all, `a_ray_meets_a_triangle` too; 24.0.5 has no ray queries;
+25.0.7 from Debian's bookworm-backports is right, and is what the pictures so far were made with. None of them says
+anything about speed.

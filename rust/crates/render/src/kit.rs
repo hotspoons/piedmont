@@ -70,6 +70,8 @@ impl Kit {
     }
     /// the clouds are drawn on something else from now on: their shade, their picture, how far off they are, and all round
     pub fn clouds(&mut self, d: &wgpu::Device, v: [&wgpu::TextureView; 4]) { self.common = group(d, &self.layout, &self.frame, &self.samplers, &self.made, Some((v, &self.lamps))) }
+    /// what `common` is made of, for somebody who reads it by another way than a fragment shader (`Tracer`): the frame, the three samplers, sky, stone, wear, litter, sward and shadow
+    pub(crate) fn seen(&self) -> (&wgpu::Buffer, &[wgpu::Sampler; 3], &[wgpu::TextureView; 6]) { (&self.frame, &self.samplers, &self.made) }
     /// draws all over pictures of these kinds, and reads only what `plain` has
     pub fn flat(&self, d: &wgpu::Device, program: &str, h: How, onto: &[wgpu::TextureFormat]) -> wgpu::RenderPipeline {
         let module = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(program), source: wgpu::ShaderSource::Wgsl(wgsl::variant(program, h.flags).unwrap_or_else(|e| panic!("{e}")).into()) });

@@ -14,16 +14,22 @@ import { farText } from '../../ui/gamehud'
 import { button, el } from '../../ui/shell'
 import type { GameInput } from '../move/gameinput'
 import { DATA_BASE, type Manifest } from '../../world/site'
+import { DoorButton } from '../move/doorbutton'
 import type { FromMap, MapNav, ToMap } from './mapcore'
 import { FILLS, LINES, PLACE_WORDS, type PlaceIcon } from './mapcells'
 import type { MapMark } from './mapink'
-import { followScale, hold, type MapView, roam, turn, unproject } from './mapview'
+import { isPlace, type Landing } from './route'
+import { clampScale, drift, handsOf, keepIn, type Limits, MOST_LEAN, roamBox, within, zoomAt } from './mapeye'
+import { followScale, hold, type MapView, turn, unproject } from './mapview'
 
 export type MapSize = 'small' | 'medium' | 'large'
 const SIZES: Record<MapSize, [number, number]> = { small: [230, 144], medium: [292, 180], large: [372, 230] }
 const PHONE = '(max-width: 700px), (max-height: 480px), (pointer: coarse) and (max-width: 950px)'
 const ZOOM_STEP = 1.4
-const MOST_LEAN = 1.08
+/** s a press on the opened map lasts before it is a jump there and no mark */
+export const MAP_HOLD_S = 0.7
+/** what marks a place, held or tapped, for a hand without a pointer: A and X, Enter and Space */
+const MARK_WITH = ['b0', 'b2', 'Enter', 'NumpadEnter', 'Space']
 /** the corner map when it is opened: close enough to read, wide enough to plan */
 const OPEN_SCALE = 0.28
 
@@ -35,15 +41,22 @@ const KEY: PlaceIcon[] = ['p-fuel', 'p-repair', 'p-food', 'p-cafe', 'p-shop', 'p
 
 export class GameMap {
   readonly el = el('div', '')
-  /** drop the player here, where the game allows it */
-  onTeleport: ((x: number, y: number) => void) | null = null
+  /** put the player here, where the game allows it: on the road beside it, or on the spot where there is none */
+  onTeleport: ((x: number, y: number, road: Landing | null) => void) | null = null
   teleportAllowed: () => boolean = () => true
+  /** a long press is being counted, 0…1, at this point of the page */
+  onHold: ((k: number, at: { x: number; y: number }) => void) | null = null
   /** the map wants the whole screen, or has done with it: the game holds still in between */
   onWant: ((open: boolean) => void) | null = null
   /** the player's own mark on the map moved or went */
   onWaypoint: ((at: { x: number; y: number } | null) => void) | null = null
   /** where the way goes next, for the HUD; null with no way */
   nav: MapNav | null = null
+  /** no road leads to where they want to go */
+  noWay = false
+  onNoWay: (() => void) | null = null
+  /** they are where their own mark was */
+  onArrive: (() => void) | null = null
   waypoint: { x: number; y: number } | null = null
 
   private readonly manifest: Manifest
@@ -106,7 +119,7 @@ export class GameMap {
     tools.append(compass, tool({ icon: 'plus', title: 'Closer', onClick: () => this.zoom(1) }), tool({ icon: 'minus', title: 'Further out', onClick: () => this.zoom(-1) }), tool({ icon: 'viewfinder-circle', title: 'Back to you', onClick: () => this.reset() }))
     const close = tool({ icon: 'x-mark', title: 'Close the map', onClick: () => this.onWant?.(false) })
     close.classList.add('mapfull-close')
-    this.goBtn = button({ label: 'Move there', title: 'Puts you on the nearest road to it', onClick: () => { const w = this.waypoint; if (w && this.onTeleport) { this.setWaypoint(null); this.onWant?.(false); this.onTeleport(w.x, w.y) } } })
+    this.goBtn = button({ label: 'Move there', title: 'Puts you on the nearest road to it', onClick: () => { const w = this.waypoint; if (w) { this.setWaypoint(null); this.goTo(w) } } })
     this.card.append(icon('p-pin', 18), this.cardText, this.goBtn, button({ label: 'Remove', variant: 'ghost', onClick: () => this.setWaypoint(null) }))
     const key = el('div', 'mapfull-key')
     const line = (word: string, colour: string, px: number) => { const s = el('span'), i = el('i'); i.style.cssText = `height:${px}px;background:${colour}`; s.append(i, word); return s }
@@ -149,9 +162,11 @@ export class GameMap {
     else this.waiting.push(m)
   }
   private hear(m: FromMap) {
-    if (m.type === 'nav') { this.nav = m.nav; this.sayTurn(); this.sayCard() }
+    if (m.type === 'nav') { const lost = m.none && !this.noWay; this.nav = m.nav; this.noWay = m.none; this.sayTurn(); this.sayCard(); if (lost) this.onNoWay?.() }
+    else if (m.type === 'there') this.arrive()
     else if (m.type === 'drawn') { if (m.full === this.full) this.el.classList.remove('turning') }
     else if (m.type === 'ready') this.bbox = m.bbox
+    else if (m.type === 'land') this.landed?.(m.id, m.road)
     else if (m.type === 'stats') this.last = m
     else if (m.type === 'error') console.warn('map:', m.message)
   }
@@ -187,6 +202,8 @@ export class GameMap {
   /** what the game wants found when the player has marked nothing themselves */
   setGoal(at: { x: number; y: number } | null): void { this.goal = at }
   setWaypoint(at: { x: number; y: number } | null): void {
+    // a game may hand in anything
+    if (at && !isPlace(at)) return
     this.waypoint = at
     const m = this.marks
     this.marksKey = ''
@@ -194,6 +211,11 @@ export class GameMap {
     this.sayCard()
     this.onWaypoint?.(at)
     this.aim()
+  }
+  private arrive(): void {
+    if (!this.waypoint || this.full) return
+    this.setWaypoint(null)
+    this.onArrive?.()
   }
   private aim() {
     const to = this.waypoint ?? this.goal, go = to && (this.player.road || (this.full && this.waypoint)) ? to : null
@@ -207,7 +229,7 @@ export class GameMap {
   update(p: MapPlayer, dt: number): void {
     const t0 = performance.now()
     this.player = p
-    if (this.waypoint && !this.full && Math.hypot(this.waypoint.x - p.x, this.waypoint.y - p.y) < 28 && p.up < 40) this.setWaypoint(null)
+    if (this.waypoint && !this.full && Math.hypot(this.waypoint.x - p.x, this.waypoint.y - p.y) < 28 && p.up < 40) this.arrive()
     this.aim()
     if (this.full) this.glide(dt)
     else if (this.visible) this.chase(p, dt)
@@ -247,7 +269,7 @@ export class GameMap {
     if (s && s.full === this.full && s.dpr === dpr && s.w === v.w && s.h === v.h && Math.abs(s.x - v.x) < px && Math.abs(s.y - v.y) < px && Math.abs(s.yaw - v.yaw) < 6e-4 && Math.abs(s.pitch - v.pitch) < 6e-4 && Math.abs(s.ay - v.ay) < 1e-3 &&
       Math.abs(s.scale / v.scale - 1) < 6e-4 && Math.abs(s.mx - p.x) < px && Math.abs(s.my - p.y) < px && Math.abs(turn(s.myaw, p.yaw)) < 3e-3) return
     this.sent = { ...v, dpr, full: this.full, mx: p.x, my: p.y, myaw: p.yaw }
-    this.send({ type: 'frame', view: { ...v }, dpr, full: this.full, me: { x: p.x, y: p.y, yaw: p.yaw } })
+    this.send({ type: 'frame', view: { ...v }, dpr, full: this.full, me: { x: p.x, y: p.y, yaw: p.yaw, speed: p.speed } })
   }
 
   private resize() {
@@ -270,6 +292,8 @@ export class GameMap {
     if (on === this.full) return
     this.full = on
     this.eased = false
+    this.press.drop()
+    this.onHold?.(0, this.pressAt)
     // the last picture was drawn for the other size: nothing until the next one is there
     this.el.classList.add('turning')
     this.over.hidden = !on
@@ -291,61 +315,77 @@ export class GameMap {
 
   zoom(way: number): void {
     const k = ZOOM_STEP ** way
-    if (this.full) this.want.scale = this.clampScale(this.want.scale * k)
+    if (this.full) this.want.scale = clampScale(this.limits(), this.want.scale * k)
     else this.zoomBy = Math.min(4, Math.max(0.12, this.zoomBy * k))
   }
   reset(): void {
     if (this.full) this.want = { ...this.want, x: this.player.x, y: this.player.y, yaw: this.want.yaw + turn(this.want.yaw, Math.PI / 2), pitch: this.opt.tilted ? 0.62 : 0, scale: OPEN_SCALE }
     else this.zoomBy = 1
   }
-  private clampScale(s: number): number {
-    const [x0, y0, x1, y1] = this.bbox
-    return Math.min(6, Math.max(Math.min(this.view.w / (x1 - x0), this.view.h / (y1 - y0)) * 0.75, s))
-  }
-  private keepIn() {
-    const [x0, y0, x1, y1] = this.bbox, w = this.want
-    w.pitch = Math.max(0, Math.min(MOST_LEAN, w.pitch))
-    w.scale = this.clampScale(w.scale)
-    w.x = roam(x0, x1, this.view.w / w.scale, w.x)
-    w.y = roam(y0, y1, this.view.h / w.scale, w.y)
-  }
+  private limits(): Limits { return { box: this.bbox, me: this.player, w: this.view.w, h: this.view.h } }
 
   /** every frame while it is open: the keys and the pad. The mouse and fingers come by event */
   private eased = false
   handle(input: GameInput, dt: number): void {
-    const kb = input.keyboard, gp = input.gamepad, pad = input.padConnected, w = this.want
-    const key = (...codes: string[]) => (codes.some((c) => kb.isDown(c)) ? 1 : 0), axis = (a: string) => (pad ? gp.value(a) : 0)
-    let x = key('KeyD', 'ArrowRight') - key('KeyA', 'ArrowLeft') + axis('a0+') - axis('a0-')
-    let y = key('KeyW', 'ArrowUp') - key('KeyS', 'ArrowDown') + axis('a1-') - axis('a1+')
-    const spin = key('KeyE') - key('KeyQ') + axis('a2+') - axis('a2-'), lean = key('KeyF') - key('KeyR') + axis('a3+') - axis('a3-')
-    const zoom = key('Equal', 'NumpadAdd', 'PageUp') - key('Minus', 'NumpadSubtract', 'PageDown') + (this.eased ? axis('b7') - axis('b6') : 0)
-    // a trigger that opened it does not zoom until it has been let go
-    this.eased ||= axis('b7') < 0.1 && axis('b6') < 0.1
-    if (pad && (gp.lastPressed || Math.abs(axis('a0+') - axis('a0-')) + Math.abs(axis('a1+') - axis('a1-')) > 0.3)) this.hands = 'pad'
+    const kb = input.keyboard, gp = input.gamepad, pad = input.padConnected, h = handsOf(input, this.eased)
+    // a trigger that was down when it opened does not zoom until it has been let go
+    this.eased ||= !pad || (gp.value('b7') < 0.1 && gp.value('b6') < 0.1)
+    if (pad && (gp.lastPressed || Math.hypot(gp.value('a0+') - gp.value('a0-'), gp.value('a1+') - gp.value('a1-')) > 0.3)) this.hands = 'pad'
     else if (kb.anyEdge) this.hands = 'keys'
-    const l = Math.hypot(x, y)
-    if (l > 1) { x /= l; y /= l }
-    if (x || y) {
-      const step = (Math.min(this.view.w, this.view.h) * 0.95 * dt) / this.view.scale, c = Math.cos(w.yaw), s = Math.sin(w.yaw)
-      w.x += (c * y + s * x) * step
-      w.y += (s * y - c * x) * step
-    }
-    w.yaw -= spin * 1.7 * dt
-    w.pitch -= lean * 1.1 * dt
-    if (zoom) w.scale *= Math.exp(zoom * 1.9 * dt)
-    this.keepIn()
+    drift(this.want, h, this.limits(), dt)
     if (input.ui.back || input.ui.pause) { this.onWant?.(false); return }
-    if (input.ui.confirm) this.markAt(this.view.w / 2, this.view.h / 2)
+    this.pressed(input, dt)
+    if (!this.full) return
     if (pad && (gp.pressed('b3') || gp.pressed('b11'))) this.reset()
     if (kb.wasPressed('Digit0') || kb.wasPressed('Numpad0') || kb.wasPressed('Home')) this.reset()
     this.el.classList.toggle('by-hand', this.hands !== 'mouse')
     this.sayHints()
   }
 
+  /**
+   * SHORT AND LONG. A short press marks the place, and on the mark takes it away; a long one goes there. Under a
+   * pad or the keys the place is the middle of the picture, under a mouse or a finger what it is on.
+   */
+  private readonly press = new DoorButton(MAP_HOLD_S)
+  private pressAt = { x: 0, y: 0 }
+  private touching = false
+  private pressed(input: GameInput, dt: number) {
+    const p = this.press, may = !!this.onTeleport && this.teleportAllowed()
+    if (!p.button) for (const c of MARK_WITH) if (input.wentDown(c)) { p.press(c); this.pressAt = { x: this.view.w / 2, y: this.view.h / 2 }; break }
+    const by = p.button, { x, y } = this.pressAt
+    if (!by) return
+    const what = p.step(dt, by === 'touch' ? this.touching : input.isDown(by))
+    this.onHold?.(may ? p.progress : 0, this.pressAt)
+    if (what === 'press' || (what === 'hold' && !may)) this.markAt(x, y)
+    else if (what === 'hold') {
+      const at = unproject(this.view, x, y)
+      if (!within(roamBox(this.limits()), at.x, at.y)) return
+      // the button is still down, and in the game it is something else
+      if (by !== 'touch') { input.claim('map', [by]); input.claim('map', null) }
+      this.goTo(at)
+    }
+  }
+  private landId = 0
+  private landed: ((id: number, road: Landing | null) => void) | null = null
+  /** the worker knows the roads of the whole map, and the game only those about the player: it is asked first */
+  private goTo(at: { x: number; y: number }) {
+    const id = ++this.landId
+    const go = (of: number, road: Landing | null) => {
+      if (of !== id || this.landed !== go) return
+      this.landed = null
+      clearTimeout(late)
+      this.onWant?.(false)
+      this.onTeleport?.(at.x, at.y, road)
+    }
+    const late = window.setTimeout(() => go(id, null), 2500)
+    this.landed = go
+    this.send({ type: 'land', at, id })
+  }
+
   /** a mark where it is pointed at; on the mark itself, it goes */
   private markAt(sx: number, sy: number) {
-    const at = unproject(this.view, sx, sy), [x0, y0, x1, y1] = this.bbox
-    if (at.x < x0 || at.x > x1 || at.y < y0 || at.y > y1) return
+    const at = unproject(this.view, sx, sy)
+    if (!within(roamBox(this.limits()), at.x, at.y)) return
     if (this.waypoint && Math.hypot(at.x - this.waypoint.x, at.y - this.waypoint.y) * this.view.scale < 18) this.setWaypoint(null)
     else this.setWaypoint({ x: Math.round(at.x), y: Math.round(at.y) })
   }
@@ -358,12 +398,7 @@ export class GameMap {
       e.preventDefault()
       const k = Math.exp(-Math.sign(e.deltaY) * Math.min(0.35, Math.abs(e.deltaY) * (e.ctrlKey ? 0.012 : 0.0022)))
       if (!this.full) { this.zoomBy = Math.min(4, Math.max(0.12, this.zoomBy * k)); return }
-      // about the pointer: the ground under it stays under it
-      const to: MapView = { ...this.view, ...this.want, ax: 0.5, ay: 0.5 }, was = unproject(to, e.clientX, e.clientY)
-      to.scale = this.clampScale(to.scale * k)
-      hold(to, was, e.clientX, e.clientY)
-      Object.assign(this.want, { x: to.x, y: to.y, scale: to.scale })
-      this.keepIn()
+      zoomAt(this.want, this.view, k, e.clientX, e.clientY, this.limits())
     }, { passive: false, ...o })
     this.el.addEventListener('contextmenu', (e) => e.preventDefault(), o)
     this.el.addEventListener('pointerdown', (e) => {
@@ -372,7 +407,8 @@ export class GameMap {
       this.hands = 'mouse'
       down.set(e.pointerId, { x: e.clientX, y: e.clientY })
       if (down.size === 1) { moved = 0; turning = e.button !== 0 || e.shiftKey }
-      else moved = 99
+      else { moved = 99; this.press.drop(); this.onHold?.(0, this.pressAt) }
+      if (this.full && down.size === 1 && e.button === 0) { this.press.press('touch'); this.touching = true; this.pressAt = { x: e.clientX, y: e.clientY } }
       if (this.full) this.el.setPointerCapture(e.pointerId)
     }, o)
     this.el.addEventListener('pointermove', (e) => {
@@ -382,13 +418,14 @@ export class GameMap {
       const now = { x: e.clientX, y: e.clientY }, dx = now.x - was.x, dy = now.y - was.y
       moved += Math.abs(dx) + Math.abs(dy)
       if (down.size === 1 && moved < 5) return
+      if (this.press.button === 'touch') { this.press.drop(); this.onHold?.(0, this.pressAt) }
       const v: MapView = { ...this.view, ...this.want, ax: 0.5, ay: 0.5 }
       if (down.size === 2) {
         // two fingers: the ground stays under both
         const other = [...down].find(([id]) => id !== e.pointerId)![1]
         const g = unproject(v, (was.x + other.x) / 2, (was.y + other.y) / 2)
         const a0 = Math.atan2(was.y - other.y, was.x - other.x), a1 = Math.atan2(now.y - other.y, now.x - other.x)
-        v.scale = this.clampScale((v.scale * Math.hypot(now.x - other.x, now.y - other.y)) / Math.max(20, Math.hypot(was.x - other.x, was.y - other.y)))
+        v.scale = clampScale(this.limits(), (v.scale * Math.hypot(now.x - other.x, now.y - other.y)) / Math.max(20, Math.hypot(was.x - other.x, was.y - other.y)))
         v.yaw += turn(a0, a1)
         hold(v, g, (now.x + other.x) / 2, (now.y + other.y) / 2)
       } else if (turning) {
@@ -396,15 +433,16 @@ export class GameMap {
         v.pitch = Math.max(0, Math.min(MOST_LEAN, v.pitch + dy * -0.005))
       } else hold(v, unproject(v, was.x, was.y), now.x, now.y)
       Object.assign(this.want, { x: v.x, y: v.y, yaw: v.yaw, pitch: v.pitch, scale: v.scale })
-      this.keepIn()
+      keepIn(this.want, this.limits())
       // under the hand it does not lag behind
       Object.assign(this.view, this.want, { ax: 0.5, ay: 0.5 })
       down.set(e.pointerId, now)
     }, o)
     const up = (e: PointerEvent) => {
-      if (!down.delete(e.pointerId) || moved >= 5 || e.type === 'pointercancel') return
-      if (!this.full) this.onWant?.(true)
-      else if (e.button === 0) this.markAt(e.clientX, e.clientY)
+      if (!down.delete(e.pointerId)) return
+      this.touching = false
+      if (e.type === 'pointercancel') this.press.drop()
+      else if (!this.full && moved < 5) this.onWant?.(true)
     }
     addEventListener('pointerup', up, o)
     addEventListener('pointercancel', up, o)
@@ -425,7 +463,7 @@ export class GameMap {
     this.card.hidden = !w
     if (!w || !this.full) return
     const d = Math.hypot(w.x - this.player.x, w.y - this.player.y)
-    this.cardText.textContent = this.nav ? `${farText(this.nav.left, this.opt.units)} by road` : `${farText(d, this.opt.units)} away`
+    this.cardText.textContent = this.nav ? `${farText(this.nav.left, this.opt.units)} by road` : `${this.noWay ? 'No way there by road · ' : ''}${farText(d, this.opt.units)} away`
     this.goBtn.hidden = !this.onTeleport || !this.teleportAllowed()
   }
   /** what there is to find: each takes the map to it */
@@ -447,11 +485,12 @@ export class GameMap {
     )
   }
   private sayHints() {
-    if (this.hinted === this.hands) return
-    this.hinted = this.hands
-    const rows: [string, string][] = this.hands === 'pad' ? [['L', 'Move'], ['R', 'Turn, lean'], ['LT RT', 'Zoom'], ['A', 'Mark a place'], ['Y', 'Back to you'], ['B', 'Close']]
-      : this.hands === 'keys' ? [['WASD', 'Move'], ['Q E', 'Turn'], ['R F', 'Lean'], ['+ −', 'Zoom'], ['Enter', 'Mark a place'], ['0', 'Back to you'], ['Esc', 'Close']]
-        : [['Drag', 'Move'], ['Right drag', 'Turn, lean'], ['Wheel', 'Zoom'], ['Click', 'Mark a place'], ['Esc', 'Close']]
+    const may = !!this.onTeleport && this.teleportAllowed(), now = `${this.hands}${may}`, mark = may ? 'Mark, hold: go there' : 'Mark a place'
+    if (this.hinted === now) return
+    this.hinted = now
+    const rows: [string, string][] = this.hands === 'pad' ? [['L', 'Move'], ['R', 'Turn, lean'], ['LT RT', 'Zoom'], ['A X', mark], ['Y', 'Back to you'], ['B', 'Close']]
+      : this.hands === 'keys' ? [['WASD', 'Move'], ['Q E', 'Turn'], ['R F', 'Lean'], ['+ −', 'Zoom'], ['Enter', mark], ['0', 'Back to you'], ['Esc', 'Close']]
+        : [['Drag', 'Move'], ['Right drag', 'Turn, lean'], ['Wheel', 'Zoom'], ['Click', mark], ['Esc', 'Close']]
     this.hints.replaceChildren(...rows.map(([k, what]) => { const s = el('span'); s.append(el('kbd', '', k), what); return s }))
   }
 

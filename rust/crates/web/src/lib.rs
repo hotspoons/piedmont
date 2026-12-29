@@ -9,7 +9,7 @@ use piedmont_engine::{input::Pad, held::{held, most, Counted}, site::{Beside, Bu
 use piedmont_render::{Gpu, Scene, COLOR};
 use piedmont_script::{hang, Program};
 use piedmont_sound::{bank::Bank, sfx::Volumes, Ears, Sky, Source};
-use piedmont_view::{light::{Sun, SEASONS}, Ask, Dress, Menu, News, Settings, Words};
+use piedmont_view::{light::{Sun, SEASONS}, map::{aside, Mouse}, Ask, Atlas, Dress, Menu, News, Settings, Words};
 use std::{cell::RefCell, rc::Rc, sync::{Arc, Mutex}};
 use wasm_bindgen::prelude::*;
 
@@ -31,7 +31,7 @@ thread_local! { static STUFF: RefCell<Option<piedmont_render::Stuff>> = const { 
 pub fn prepare() { STUFF.set(Some(piedmont_view::stuff())) }
 fn volumes(s: &Settings) -> Volumes { Volumes { all: s.volume, engine: s.engine, effects: s.effects, ..Volumes::default() } }
 #[wasm_bindgen]
-pub struct Page { ears: Ears, menu: Menu, raw: Pad, /** the map that was chosen */ goes: Option<String>, game: Game, gpu: Gpu, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, scene: Scene, dress: Dress, post: Rc<RefCell<Post>>, news: News, on: bool, auto: Option<f64>, driven: f64, /** ms each part of a picture has taken at most */ worst: std::collections::BTreeMap<&'static str, f64>, /** ms: what making all this ready took, and when the ground was ready to be begun with and when there was enough */ opened: Vec<(&'static str, f64)>, /** pictures drawn before anybody sees one */ warm: u32, sun: Sun, most: Budget, /** ms of a picture that go to making things, when it is not the usual */ slice: Option<f64>, rest: u64, program: Option<Rc<RefCell<Program>>>, fault: Arc<Mutex<Option<String>>>, /** bytes: the most that were ever in use at once, and what was being made then */ peak: (u64, &'static str) }
+pub struct Page { ears: Ears, menu: Menu, atlas: Atlas, raw: Pad, /** the map that was chosen */ goes: Option<String>, game: Game, gpu: Gpu, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, scene: Scene, dress: Dress, post: Rc<RefCell<Post>>, news: News, on: bool, auto: Option<f64>, driven: f64, /** ms each part of a picture has taken at most */ worst: std::collections::BTreeMap<&'static str, f64>, /** ms: what making all this ready took, and when the ground was ready to be begun with and when there was enough */ opened: Vec<(&'static str, f64)>, /** pictures drawn before anybody sees one */ warm: u32, sun: Sun, most: Budget, /** ms of a picture that go to making things, when it is not the usual */ slice: Option<f64>, rest: u64, program: Option<Rc<RefCell<Program>>>, fault: Arc<Mutex<Option<String>>>, /** bytes: the most that were ever in use at once, and what was being made then */ peak: (u64, &'static str) }
 #[wasm_bindgen]
 impl Page {
     /// `manifest`: the map's, as text, and its bridges.json and outer/index.json if it has them; `options`: {vehicle, handling, at: [east, north], traffic, seed, day and hour (by the sun) or date (ms, UTC), season, memory and card (MB, both of everything)}, each of them if wanted
@@ -86,7 +86,7 @@ impl Page {
         let mut ears = Ears::default();
         ears.sfx.volumes(volumes(&kept));
         let menu = Menu::new(kept, false);
-        Ok(Page { ears, menu, raw: Pad::default(), goes: None, scene, opened, dress: Dress::new(Box::new(Fetched::new(post.clone(), now, false)), sun.season.day, if n(&o["making"]).is_some() { 12 } else { 1 }), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, worst: Default::default(), warm: 0, sun, most, slice: n(&o["making"]), rest: 0, program: None, fault, peak })
+        Ok(Page { ears, menu, atlas: Atlas::new(Box::new(Fetched::new(post.clone(), now, false).within(250.0))), raw: Pad::default(), goes: None, scene, opened, dress: Dress::new(Box::new(Fetched::new(post.clone(), now, false)), sun.season.day, if n(&o["making"]).is_some() { 12 } else { 1 }), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, worst: Default::default(), warm: 0, sun, most, slice: n(&o["making"]), rest: 0, program: None, fault, peak })
     }
     /// the bytes wanted since this was last asked: a number and a file's name to a line, the most wanted first
     pub fn wanted(&mut self) -> String { self.post.borrow_mut().wanted() }
@@ -107,8 +107,9 @@ impl Page {
         self.share();
         if !self.on && !self.load()? { return Ok(false) }
         if let Some(v) = self.auto { self.game.world.cruise(v, dt) }
-        self.game.world.input.pad = self.menu.pad(&mut self.game.world, self.raw, dt);
-        if self.menu.open { self.game.world.input.drag = [0.0; 2] }
+        let raw = self.atlas.pad(&mut self.game.world, self.raw);
+        self.game.world.input.pad = self.menu.pad(&mut self.game.world, raw, dt);
+        if self.menu.open || self.atlas.open { self.game.world.input.drag = [0.0; 2] }
         self.asked();
         let was = self.game.world.here();
         let (mut from, was_at) = (now(), self.game.world.time);
@@ -128,6 +129,10 @@ impl Page {
         self.dress.up = self.game.world.height();
         self.dress.sync(&self.gpu, &mut self.scene, self.game.world.site.as_mut(), false);
         self.lap("dress", &mut from);
+        let size = [self.config.width, self.config.height];
+        if self.on { self.atlas.draw(&self.gpu, &mut self.scene, &mut self.game.world, size, dt, self.menu.open) }
+        self.lap("map", &mut from);
+        let words = Words { news: &self.news.lines(), panel: &[], menu: Some(&self.menu), aside: if self.menu.open || !self.atlas.shown { 0.0 } else { aside(size) } };
         use wgpu::CurrentSurfaceTexture as C;
         let t = match self.surface.get_current_texture() {
             C::Success(t) | C::Suboptimal(t) => t,
@@ -136,7 +141,7 @@ impl Page {
             C::Validation => return Err("the browser refused a picture".into()),
         };
         let view = t.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(self.view), ..Default::default() });
-        piedmont_view::draw(&self.gpu, &mut self.scene, &mut self.sun, &self.game.world, Some(&Words { news: &self.news.lines(), panel: &[], menu: Some(&self.menu) }), Some(dt), &view, [self.config.width, self.config.height]);
+        piedmont_view::draw(&self.gpu, &mut self.scene, &mut self.sun, &self.game.world, (!self.atlas.open).then_some(&words), Some(dt), &view, size);
         self.lap("draw", &mut from);
         self.gpu.queue.present(t);
         self.lap("present", &mut from);
@@ -202,13 +207,21 @@ impl Page {
     pub fn made(&mut self) -> Vec<f64> { std::mem::take(&mut self.post.borrow_mut().made) }
     /// a key or a mouse's button by the browser's name for it, or `Mouse0` to `Mouse2`
     /// `again`: it goes down only because it is held
-    pub fn key(&mut self, code: &str, down: bool, again: bool) { let w = &mut self.game.world; if !down { w.input.release(code) } else if !self.menu.key(w, code, again) { w.input.press(code) } }
+    pub fn key(&mut self, code: &str, down: bool, again: bool) { let w = &mut self.game.world; if !down { w.input.release(code); self.atlas.key_up(code) } else if !self.atlas.key(w, code, again) && !self.menu.key(w, code, again) { w.input.press(code) } }
     /// Where the mouse is in the picture, 0 to 1 across and down, and whether it was pressed just now. True: the menu has it.
     pub fn point(&mut self, x: f64, y: f64, pressed: bool) -> bool { let open = self.menu.open; self.menu.point(&mut self.game.world, [x, y], [self.config.width, self.config.height], pressed); open }
+    /// The mouse on the map: where it is, 0 to 1; `what`: 0 it moved, 1 a button went down, 2 it came up, 3 its wheel turned by `n`; `n`: which button, as a browser counts them. True: the map has it.
+    pub fn map_mouse(&mut self, x: f64, y: f64, what: u8, n: f64, shift: bool) -> bool {
+        if self.menu.open || !self.on { return false }
+        self.atlas.pointer(&mut self.game.world, [x, y], [self.config.width, self.config.height], match what { 0 => Mouse::Move, 1 => Mouse::Down(n as u8, shift), 2 => Mouse::Up(n as u8), _ => Mouse::Wheel(n) })
+    }
+    /// opens the whole map, or shuts it; and a mark on it, metres east and north
+    pub fn map_show(&mut self, on: bool) { self.atlas.show(&mut self.game.world, on) }
+    pub fn map_goal(&mut self, at: Option<Vec<f64>>) { self.atlas.goal = at.and_then(|v| v.try_into().ok()) }
     /// the maps there are, as sites/index.json lists them
     pub fn maps(&mut self, list: &str) {
         let v: serde_json::Value = serde_json::from_str(list).unwrap_or_default();
-        let one = |s: &serde_json::Value| s["layers"].as_array().is_none_or(|l| l.iter().any(|l| l == "pyramid")).then(|| s["slug"].as_str().map(String::from)).flatten();
+        let one = |s: &serde_json::Value| s["layers"].as_array().is_none_or(|l| l.iter().any(|l| l == "pyramid")).then(|| Some((s["slug"].as_str()?.to_string(), s["name"].as_str().map(String::from)))).flatten();
         let mut all: Vec<_> = v["sites"].as_array().into_iter().flatten().filter_map(one).collect();
         all.sort();
         self.menu.know(all);
@@ -273,7 +286,7 @@ impl Page {
         let t = self.gpu.canvas([w, h]);
         // (the scene's pipelines are for the screen's format)
         let mut s = self.scene.like(&self.gpu, COLOR, &piedmont_view::stuff());
-        piedmont_view::draw(&self.gpu, &mut s, &mut self.sun, &self.game.world, Some(&Words { news: &self.news.lines(), panel: &[], menu: Some(&self.menu) }), None, &t.create_view(&Default::default()), [w, h]);
+        piedmont_view::draw(&self.gpu, &mut s, &mut self.sun, &self.game.world, (!self.atlas.open).then_some(&Words { news: &self.news.lines(), panel: &[], menu: Some(&self.menu), aside: aside([self.config.width, self.config.height]) }), None, &t.create_view(&Default::default()), [w, h]);
         let mut go = None;
         let done = Promise::new(&mut |yes, _| go = Some(yes));
         let go = go.unwrap();

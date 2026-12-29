@@ -10,6 +10,7 @@ Why, and what comes next: [PLAN-RUST-ENGINE.md](../docs/dev/specs/PLAN-RUST-ENGI
 | `crates/app` | **the native game**, `piedmont`: a window or a PNG, keys, pads |
 | `crates/web`, `web` | **the page**: engine and renderer in one wasm, and a small script with the canvas, the keys and `fetch` |
 | `crates/render` | the renderer: a device, something to draw on and plain data in. No window, files, threads or clock |
+| `crates/rays` | a second renderer for the same data, off unless asked for: light followed by the card's own ray tracing ([docs/dev/ray-tracing.md](../docs/dev/ray-tracing.md)) |
 | `crates/view` | what the world looks like as that data: light, ground, streets, bridges, houses, trees, grass, water, clouds, power lines, people and cars, the ground out to the horizon, a plain HUD |
 | `crates/sound` | what a world sounds like: which clip plays, where, how loud and how fast. It opens no file and no device |
 | `crates/mixer` | clips and one simulated engine in, two channels out: the native sound thread and the page's audio worklet |
@@ -44,7 +45,7 @@ target/play/piedmont --help
 
 F is the horn. `--volume 0.5` and `--mute` say how loud it is; `--keys W:4,f:0.3 --sound out.wav` writes down what was heard.
 
-The keys and the pad's buttons are the web game's. W A S D or the arrows drive and walk, G gets in and out, left shift is the handbrake or a run, R puts a car back on the road and takes an aircraft up, C changes the camera, L is the lamps, V flies the camera freely, Tab and Shift Tab or the pad's left and right change the vehicle, and kept down they bring a new one of it (`"hold"` in the settings file: seconds, 0.5), M hides the display. Escape or a pad's Start opens the **menu**: map, vehicle, weather, hour, season, how loud, and a list of what every key and button does. The keys, a pad or the mouse work it. What is chosen is there again the next time; the command line goes before it, and a run without a window does not look at it.
+The keys and the pad's buttons are the web game's. W A S D or the arrows drive and walk, G gets in and out, left shift is the handbrake or a run, R puts a car back on the road and takes an aircraft up, C changes the camera, L is the lamps, V flies the camera freely, Tab and Shift Tab or the pad's left and right change the vehicle, and kept down they bring a new one of it (`"hold"` in the settings file: seconds, 0.5), M hides the display. N or the pad's down opens the **map**, which also stands small in the corner: drag, wheel, keys or sticks move it, also past its edges. A click or X marks where to go, and again takes the mark away; half a second's press takes you there with what you are in. The way there is shown by road and follows you. `--to <east>,<north>` begins with such a mark, and `--whole <east>,<north>,<dots to a metre>` with the whole map. Escape or a pad's Start opens the **menu**: map, vehicle, weather, hour, season, how loud, and a list of what every key and button does. The keys, a pad or the mouse work it. What is chosen is there again the next time; the command line goes before it, and a run without a window does not look at it.
 On foot a click takes the mouse and Escape gives it back. **No pad was ever tried by those who wrote this**: the layout is tested with made-up ones. The mouse was not tried by hand either.
 
 `cargo run --profile play -p piedmont --example lamplighter -- $W --program ../apps/game/programs/lamplighters.ts --headless --seconds 480 --seed 4` watches somebody win a whole game with nothing but keys and the mouse.
@@ -63,6 +64,7 @@ cd rust
 cargo test                                   # core and car against the TypeScript's own answers, the loop, what a module may not do
 cargo test -p piedmont-host -- --ignored     # a TypeScript game in both engines; needs build-script.mjs
 cargo test -p piedmont-engine -- --ignored   # a real map against the web game's page; needs data/sites/crofton-md
+CARGO_PROFILE_PLAY_PANIC=unwind cargo test --profile play -p piedmont --test map -- --ignored --nocapture --test-threads 1   # what the map takes of each picture on a drive, and going there by a long press; needs data/sites/dc-beltway
 rustup target add wasm32-unknown-unknown
 sh tools/build-web.sh                        # the page, into dist/web; needs a wasm-bindgen of the version in Cargo.lock
 sh tools/build-wasm.sh --no-threads          # plain, simd, and the sample modules
@@ -113,6 +115,7 @@ the console says so and the TypeScript does the work. Threads and shared memory 
 - **Streams** run in the channels that were measured (`engine/src/streams.rs`), with stones where the bed has them.
 - **What stands about**: signs, signals that show the traffic's own lights, benches, bins, hydrants, shelters, fences and walls, where the map has them (`engine/src/stand.rs`, `view/src/kit.rs`). Trees, poles, masts, walls and fences are solid near the player. Signs, benches and hedges are not. A program that draws nothing has no trees or poles to hit.
 - **At night** street lamps, windows, signals and headlamps give light, and what is bright glows. The ground throws a shadow.
+- **The map** (`view/src/map`) is drawn by the engine from the web game's own files for it, so it is sharp at any size. The way there (`engine/src/route.rs`) is searched in the roads of the whole map, `roadgraph.bin`, a millisecond at a time.
 - **What is not done**: bounced light, lightning. Rain falls through roofs.
 - **Of buildings** these are left out: small shops in a row under one walk, shop signs, fire escapes, ridge vents, photographed walls, courtyards. A drive of pavers or gravel is drawn as concrete.
 - **Sound** follows the web game's recipes and plays its files. Tyres, places, rides, gears and the text of a simulated engine are held to the TypeScript's own numbers by a sheet (`sound/tests/sheet.rs`). **An engine is started by its own starter** before it is held at a speed: held from a standstill, most of them turn backwards and are a pump, which sounds the same whatever the pedal does. `every_engine_runs_forwards` goes through all 35. Over one drive of 26 seconds the sound is within 0.1 dB of the web game's own path in Chromium, second by second (`tools/engine-ab.mjs`, `speaker/examples/course.rs`). **Nobody has listened to it.** The log says every time whether the simulator started, how fast it runs, and what came too late.
@@ -210,7 +213,7 @@ Ours is the repository's, Apache-2.0. The rules the drivers follow are from slop
 
 | Licence | Crates |
 |---|---|
-| MIT or Apache-2.0 | `evdev`, `gilrs`, `wgpu`, `png`, `image`, `rayon`, `serde_json`, `pollster` |
+| MIT or Apache-2.0 | `earcut`, `evdev`, `gilrs`, `wgpu`, `png`, `image`, `rayon`, `serde_json`, `pollster` |
 | Apache-2.0 | `rapier3d`, `winit` |
 | Apache-2.0 with the LLVM exception | `wasmtime`; `wat`, for tests |
 | Apache-2.0 | `ab_glyph` |

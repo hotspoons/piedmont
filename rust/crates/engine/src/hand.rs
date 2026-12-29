@@ -20,8 +20,11 @@ impl Post {
 /// which is the least, the first of those that are alike
 pub fn least(v: impl Iterator<Item = f64>) -> Option<usize> { v.enumerate().min_by(|a, b| a.1.total_cmp(&b.1)).map(|m| m.0) }
 /// `ground`: this one is asked first in each picture, and leaves the time to the scenery when that has something nearer to make
-pub struct Fetched<T> { post: Rc<RefCell<Post>>, clock: fn() -> f64, ground: bool, out: VecDeque<(u32, Work<T>)>, now: Option<(u32, f64, Making<T>)> }
-impl<T> Fetched<T> { pub fn new(post: Rc<RefCell<Post>>, clock: fn() -> f64, ground: bool) -> Self { Fetched { post, clock, ground, out: VecDeque::new(), now: None } } }
+pub struct Fetched<T> { post: Rc<RefCell<Post>>, clock: fn() -> f64, ground: bool, most: f64, out: VecDeque<(u32, Work<T>)>, now: Option<(u32, f64, Making<T>)> }
+impl<T> Fetched<T> { pub fn new(post: Rc<RefCell<Post>>, clock: fn() -> f64, ground: bool) -> Self { Fetched { post, clock, ground, most: f64::INFINITY, out: VecDeque::new(), now: None } }
+    /// nothing that is asked for here counts as further off than this: somebody is looking at an open map, say
+    pub fn within(mut self, most: f64) -> Self { self.most = most; self }
+}
 impl<T> Drop for Fetched<T> {
     /// what it still waited for is nobody's: what was not fetched yet is not, and the rest makes room as it comes
     fn drop(&mut self) {
@@ -38,6 +41,8 @@ impl<T> Drop for Fetched<T> {
 }
 impl<T> Files<T> for Fetched<T> {
     fn want(&mut self, w: Work<T>) {
+        let off = w.off.min(self.most);
+        let w = w.off(off);
         let p = &mut *self.post.borrow_mut();
         p.next += 1;
         match &w.name { Some(n) => p.asked.push((w.off, p.next, n.clone())), None => { p.got.insert(p.next, Ok(vec![])); } }

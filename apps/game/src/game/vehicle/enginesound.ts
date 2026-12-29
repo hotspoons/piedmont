@@ -22,13 +22,14 @@
 // real click or keypress; `state` says which of the several ways this can be not-running applies,
 // so the UI can say so rather than shrug.
 
-import { EngineSim, Drivetrain, DEFAULT_DRIVETRAIN, ENGINES, SpatialVoice,
+import { type EngineSim, Drivetrain, DEFAULT_DRIVETRAIN, ENGINES, SpatialVoice,
   type DrivetrainSpec, type EngineProfile, type Listener, type Placement, type VoiceOptions }
   from '@apex/enginesim'
 import { addComponent, addEntity, query, type World } from 'bitecs'
 import { Engine, Transform, SETS } from '../actors/actors'
 import * as T from '../../tuning'
 import { engineScript, type EngineRecipe } from './enginerecipe'
+import { createEngine } from './simengine'
 import type { VehicleDoc } from './vehicles'
 
 export type EngineSoundState =
@@ -152,7 +153,7 @@ export class EngineSound {
       const voice = new SpatialVoice(context, voiceOptions())
       voice.out.connect(master)
 
-      const sim = await EngineSim.create(context, {
+      const sim = await createEngine(context, {
         onError: (message) => { this.error = message },
       })
       voice.connectFrom(sim.output)

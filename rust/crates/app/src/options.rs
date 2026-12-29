@@ -1,9 +1,10 @@
 //! The command line.
 use piedmont_engine::{site::{Budget, MB}, weather::Choice, Start, World};
 use piedmont_os::{place, Place};
+use piedmont_rays::Knobs;
 use piedmont_sound::{sfx::Volumes, Sky};
 use piedmont_view::{light::{Season, Sun, SEASONS}, Settings};
-use std::path::PathBuf;
+use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 pub const HELP: &str = "\
 piedmont [map] [options]
@@ -17,6 +18,7 @@ piedmont [map] [options]
   --vehicle <id>      a vehicle of the library or walk-third, or a vehicle file (drive)
   --handling <id>     stunts, street ... over the vehicle's own
   --at <east,north>   where to begin: the nearest road to it, metres (0,0)
+  --to <east,north>   where to go: a mark on the map
   --time <hour or date>  14.5 is half past two by the sun there, today; 2026-10-15T14:00Z is that instant (two in the afternoon)
   --season <name>     winter, spring, summer or autumn (summer)
   --weather <name>    clear, rain, sleet, snow, ice, cloudy, overcast, storm, or simulated: made up from the place's
@@ -34,16 +36,20 @@ piedmont [map] [options]
   --keys <plan>       somebody at the keys, for so many seconds each: W:4,WA:1.5,S:2,-:1 (small letters: g for G)
   --auto <m/s>        nobody at the keys: it keeps to its lane, that fast
   --seconds <n>       stop after that many
+  --rays <quality>    light followed by the card's ray tracing: low, medium, high, ultra or still; off for not (off).
+                      A card that cannot draws as usual, and says so
+  --ray <key=value>   one of its settings: rays, bounces, scale, reflections, reach, lights, denoise, gather
 without a window:
   --shot <file.png>   play to the end of --keys or --seconds, and draw the last picture
   --look <east,north,up,heading,pitch,fov>  the camera stands there, in metres (+2 up is 2 m over the ground) and degrees, and nothing is written on the picture
+  --whole <east,north,points>  the whole map, open there, and so many points of the screen to a metre (0.3)
   --headless          the same, and draw nothing
   --sound <file.wav>  what was heard meanwhile
   --pace <legs>       when things are there against their ground, by the clock: each leg is <m/s>:<bearing>, for --seconds, or
                       a jump to <east>:<north>:0; with commas between them
   --hand <ms>         and with one thread for all of it, that long in each picture, as a page has it
   --empty             no map, even where it is known where maps are
-keys: W A S D or the arrows, left shift for the handbrake or to run, space to jump, G in and out, Tab the next vehicle, B on foot, C camera, F horn, L lights, V the free camera, M hides the display, Escape or a pad's Start the menu, ` memory and times,
+keys: W A S D or the arrows, left shift for the handbrake or to run, space to jump, G in and out, Tab the next vehicle, B on foot, C camera, F horn, N or a pad's D-pad down the map, L lights, V the free camera, M hides the display, Escape or a pad's Start the menu, ` memory and times,
 mouse to look round. On foot J K I X fight, T casts. In the air R and F are up and down, Q and E turn, the arrows are the stick, X rolls or loops
 ";
 pub struct Options {
@@ -54,7 +60,9 @@ pub struct Options {
     /// legs to be gone over the map while it is watched what is late: a speed and a bearing, or a place and 0
     pub pace: Vec<Vec<f64>>, pub hand: Option<f64>,
     /// an hour by the sun, or an instant
-    pub time: Result<f64, f64>, pub season: Season, pub look: Option<[f64; 6]>, /** its height is over the ground */ pub over: bool,
+    pub time: Result<f64, f64>, pub season: Season, pub look: Option<[f64; 6]>, /** its height is over the ground */ pub over: bool, /** the ray tracer's settings, which it reads for every picture */ pub rays: Rc<RefCell<Knobs>>,
+    /// metres east and north: a mark on the map; and what of the whole map a picture shows
+    pub to: Option<[f64; 2]>, pub whole: Option<[f64; 3]>,
 }
 const LETTERS: [&str; 26] = ["KeyA", "KeyB", "KeyC", "KeyD", "KeyE", "KeyF", "KeyG", "KeyH", "KeyI", "KeyJ", "KeyK", "KeyL", "KeyM", "KeyN", "KeyO", "KeyP", "KeyQ", "KeyR", "KeyS", "KeyT", "KeyU", "KeyV", "KeyW", "KeyX", "KeyY", "KeyZ"];
 fn keys(plan: &str) -> Result<Vec<(Vec<&'static str>, f64)>, String> {
@@ -68,8 +76,8 @@ fn home() -> String { piedmont_view::ours().swap_remove(0).0 }
 /// The map nobody named on the command line. The one played last may be gone, with another version of the program: then it is one that came with it.
 fn there(name: String, data: Option<&str>) -> String {
     let ours = packed().map(|p| place::maps(&p)).unwrap_or_default();
-    if ours.is_empty() || ours.contains(&name) || data.is_some_and(|d| Place::find(&name, Some(d)).is_ok()) { return name }
-    if ours.contains(&home()) { home() } else { ours[0].clone() }
+    if ours.is_empty() || ours.iter().any(|m| m.0 == name) || data.is_some_and(|d| Place::find(&name, Some(d)).is_ok()) { return name }
+    if ours.iter().any(|m| m.0 == home()) { home() } else { ours[0].0.clone() }
 }
 /// milliseconds since 1970 of `2026-10-15T14:00Z` or `2026-10-15`
 fn instant(s: &str) -> Option<f64> {
@@ -112,7 +120,7 @@ pub fn bundled() -> bool { cfg!(windows) && option_env!("PIEDMONT_PACKED").is_so
 impl Options {
     /// none: only help was asked for
     pub fn read(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> {
-        let mut o = Options { kept: Settings::default(), volumes: Volumes::default(), sound: None, start: Start::default(), map: None, data: None, files: None, budget: Budget { here: 512 * MB, card: 1536 * MB }, vehicles: vec![], modules: vec![], program: None, dist: dist(), engine: if cfg!(feature = "v8") { "v8" } else { "quickjs" }.into(), size: [1280, 720], full: cfg!(windows) && bundled(), backend: None, keys: vec![], auto: None, seconds: None, shot: None, headless: false, empty: false, pace: vec![], hand: None, time: Ok(14.0), season: SEASONS[2].1, look: None, over: false };
+        let mut o = Options { kept: Settings::default(), volumes: Volumes::default(), sound: None, start: Start::default(), map: None, data: None, files: None, budget: Budget { here: 512 * MB, card: 1536 * MB }, vehicles: vec![], modules: vec![], program: None, dist: dist(), engine: if cfg!(feature = "v8") { "v8" } else { "quickjs" }.into(), size: [1280, 720], full: cfg!(windows) && bundled(), backend: None, keys: vec![], auto: None, seconds: None, shot: None, headless: false, empty: false, pace: vec![], hand: None, time: Ok(14.0), season: SEASONS[2].1, look: None, over: false, rays: Default::default(), to: None, whole: None };
         let kept: serde_json::Value = std::fs::read_to_string(place::settings()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         // (a run without a window is the same every time, whatever somebody chose in the menu)
         let args: Vec<String> = args.collect();
@@ -121,6 +129,7 @@ impl Options {
             (o.start.vehicle, o.start.weather, o.season) = (k.vehicle.clone(), k.weather, SEASONS[k.season].1);
             if let Some(h) = k.hour { o.time = Ok(h) }
             o.volumes = volumes(&k);
+            *o.rays.borrow_mut() = Knobs::read(&kept["rays"]);
         }
         let mut a = args.into_iter();
         let mut seed = None;
@@ -132,9 +141,13 @@ impl Options {
                 "--vehicle" => { let id = v()?; if id.ends_with(".json") { o.vehicles.push(id.into()) } else { o.start.vehicle = id } }
                 "--handling" => o.start.handling = Some(v()?),
                 "--at" => { let s = v()?; let (x, y) = s.split_once(',').ok_or("--at wants east,north")?; o.start.at = Some([num(x.into())?, -num(y.into())?]) }
+                "--to" => { let s = v()?; let (x, y) = s.split_once(',').ok_or("--to wants east,north")?; o.to = Some([num(x.into())?, num(y.into())?]) }
+                "--whole" => o.whole = Some(v()?.split(',').map(|v| num(v.into())).collect::<Result<Vec<_>, _>>()?.try_into().map_err(|_| "--whole wants three numbers")?),
                 "--seed" => seed = Some(num(v()?)? as u32),
                 "--time" => { let s = v()?; o.time = match s.parse() { Ok(h) => Ok(h), Err(_) => Err(instant(&s).ok_or_else(|| format!("--time: {s} is neither an hour nor a date as 2026-10-15T14:00Z"))?) } }
                 "--look" => { let s = v()?; o.over = s.split(',').nth(2).is_some_and(|h| h.starts_with('+')); let n = s.split(',').map(|v| num(v.into())).collect::<Result<Vec<_>, _>>()?; o.look = Some(n.try_into().map_err(|_| "--look wants six numbers")?) }
+                "--rays" => { let s = v()?; let mut r = o.rays.borrow_mut(); r.on = s != "off"; if r.on { r.preset(&s)? } }
+                "--ray" => o.rays.borrow_mut().say(&v()?)?,
                 "--season" => { let s = v()?; o.season = SEASONS.iter().find(|x| x.0 == s).ok_or_else(|| format!("no season is called {s}"))?.1 }
                 "--weather" => { let s = v()?; o.start.weather = Choice::named(&s).ok_or_else(|| format!("no weather is called {s}"))? }
                 "--traffic" => o.start.traffic = num(v()?)? as usize,
@@ -217,6 +230,8 @@ mod tests {
     fn a_wrong_line_says_so() {
         assert!(read("--nothing").err().unwrap().contains("--help"));
         assert!(read("--keys Q:1").err().unwrap().contains("not Q"));
+        assert!(read("--rays best").is_err() && read("--ray bounces").is_err());
+        assert!(!read("map").unwrap().unwrap().rays.borrow().on && read("map --headless --rays high --ray bounces=5").unwrap().unwrap().rays.borrow().get("bounces") == 5.0);
         assert!(read("--at here").is_err() && read("--size").is_err());
     }
 }

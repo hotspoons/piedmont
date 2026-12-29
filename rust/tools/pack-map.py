@@ -20,20 +20,24 @@ import sys
 from pathlib import Path
 
 # crates/engine/src: part.rs (KINDS), site.rs, bridge.rs, meet.rs; crates/script/src/lib.rs, "map"
-READ = ["slug", "frame", "bbox", "spine", "branches", "buildings", "driveways", "stubs", "sidewalks", "parking", "landuse", "intersections", "water", "power", "street", "barriers", "signals", "vt"]
+READ = ["slug", "frame", "bbox", "spine", "branches", "buildings", "driveways", "stubs", "sidewalks", "parking", "landuse", "intersections", "water", "power", "street", "barriers", "signals", "vt",
+        # the map on the screen and who made its data: crates/view/src/map, index.rs and credits.rs
+        "trails", "rail", "pois", "lidar"]
 FILES = ["dem.png", "chm.png"]
+# m: where the ground goes lower than this, the map on the screen looks for the sea in it, and under its bridges too (view/src/map/sea.rs)
+SEA = 0.25
 # as they are: the bridges, and the road graph a way is looked for in
 WHOLE = ["bridges.json", "roadgraph.bin"]
 # a tile is taken apart when it is nearer than so many of its sides (outer.rs, NEAR), and a little more
 NEAR = 1.3 * 1.15 * 1.05
 
 
-def pack(b: bytes) -> bytes:
+def pack(b: bytes, wanted: list[str]) -> bytes:
     """rust/crates/engine/src: a length, a JSON header with each file's offset and length, and the files"""
     n = struct.unpack_from("<I", b)[0]
     head = json.loads(b[4 : 4 + n])
     files, body = {}, b""
-    for name in FILES:
+    for name in wanted:
         if at := head["files"].get(name):
             files[name] = [len(body), at[1]]
             body += b[4 + n + at[0] : 4 + n + at[0] + at[1]]
@@ -67,11 +71,15 @@ def copy(web: Path, out: Path, index: dict, tiles: list[dict]) -> dict:
     for t in tiles:
         at = f"{index['dir']}/{t['z']}/{t['x']}_{t['y']}"
         (out / at).parent.mkdir(parents=True, exist_ok=True)
-        (out / f"{at}.pack").write_bytes(pack((web / f"{at}.pack").read_bytes()))
+        (out / f"{at}.pack").write_bytes(pack((web / f"{at}.pack").read_bytes(), FILES + (["bare.png"] if (t.get("bare") or {}).get("zmin", SEA) < SEA else [])))
         photo = next((f"{at}.{k}" for k in kinds if (web / f"{at}.{k}").exists()), None)
         if photo:
             shutil.copyfile(web / photo, out / photo)
     return {**index, "list": tiles}
+
+
+def part(of: dict, keys: list[str]) -> dict:
+    return {k: of[k] for k in keys if k in of}
 
 
 def trim(site: Path, to: Path) -> Path:
@@ -92,7 +100,8 @@ def trim(site: Path, to: Path) -> Path:
         (out / "outer").mkdir()
         (out / "outer" / "index.json").write_text(json.dumps(copy(web, out, o, list_), separators=(",", ":")))
     own = copy(web, out, p, [t for t in p["list"] if t.get("dem") and (t["z"], t["x"], t["y"]) not in theirs])
-    small = {k: m[k] for k in READ if k in m} | {"layers": {"pyramid": own}}
+    small = {k: m[k] for k in READ if k in m} | {"layers": {"pyramid": own, **{k: part(m["layers"].get(k), v) for k, v in {"naip": ["source"], "outer": ["sources"]}.items() if m["layers"].get(k)}}}
+    small |= {k: part(m[k], v) for k, v in {"geology": ["units"], "flora": ["canopy"]}.items() if m.get(k)}
     (out / "manifest.json").write_text(json.dumps(small, separators=(",", ":"), ensure_ascii=False))
     for f in WHOLE:
         if (web / f).exists():
@@ -103,6 +112,11 @@ def trim(site: Path, to: Path) -> Path:
         (out / at).mkdir(parents=True)
         for x, y in sorted({(c["x"], c["y"]) for k in ("cells", "buildings", "branch") for c in vt.get(k) or []}):
             (out / at / f"{x}_{y}.json").write_bytes(cell((web / at / f"{x}_{y}.json").read_bytes()))
+        # and what of it is seen on the map from further off (map/index.rs, Level)
+        for z, level in (vt.get("levels") or {}).items():
+            (out / "vt" / z).mkdir(parents=True, exist_ok=True)
+            for c in level.get("tiles") or []:
+                shutil.copyfile(web / "vt" / z / f"{c['x']}_{c['y']}.json", out / "vt" / z / f"{c['x']}_{c['y']}.json")
     return out
 
 

@@ -458,17 +458,21 @@ export class Grass {
   private get reach() { return Math.min(112, T.GRASS_RADIUS * (this.lite ? 0.5 : 1)) }
   private get tuftReach() { return Math.min(this.lite ? 200 : 320, T.GRASS_SPRITE_RADIUS) }
 
+  /** where there is no fine ground yet: asked again twice a second, and not every frame */
+  private readonly none = new Set<number>()
+  private noneAt = 0
   /** the ground under a patch's middle, remembered: it only says whether the patch is in view */
   private readonly heightAt = (x: number, z: number): number => {
     const k = Math.round(x) * 1048583 + Math.round(z), had = this.heights.get(k)
     if (had !== undefined) return had
+    if (this.none.has(k)) return NaN
     const y = this.ground(x, z)
-    if (y === y) this.heights.set(k, y)
+    if (y === y) this.heights.set(k, y); else this.none.add(k)
     return y
   }
 
   /** something under the grass changed */
-  invalidate() { this.dress(); this.heights.clear(); this.maps.invalidate() }
+  invalidate() { this.dress(); this.heights.clear(); this.none.clear(); this.maps.invalidate() }
   invalidateWithin(_x0: number, _z0: number, _x1: number, _z1: number) { this.maps.invalidate() }
 
   /** Called every frame: the maps, when they are due, and which patches are in view. */
@@ -481,6 +485,7 @@ export class Grass {
     this.was.copy(eye)
     this.wasAt = t0
     if (this.heights.size > 60_000) this.heights.clear()
+    if (t0 - this.noneAt > 500) { this.none.clear(); this.noneAt = t0 }
     let scene: THREE.Object3D = this.mesh
     while (scene.parent) scene = scene.parent
     if (renderer && (scene as THREE.Scene).isScene) this.maps.update(renderer, scene as THREE.Scene, eye, this.ahead.copy(eye).add(this.lead), t0)

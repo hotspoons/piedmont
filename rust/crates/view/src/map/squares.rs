@@ -1,0 +1,186 @@
+//! Which squares of the map a picture needs, and how they come: a few at a time, the nearest first, made away from the
+//! game (`game/map/mapcore.ts`). Until those of a new size are all there, the last ones stay up under them.
+use super::{cells::{build, read, Box4, Cell, Name, Place}, index::{self, Index, Level}, lens::Lens, sea, shapes};
+use piedmont_engine::{files::{doing, Files, Work}, route::{look, Ask, Graph, Route}};
+use piedmont_render::{Gpu, Scene, Sheet};
+use std::{collections::{HashMap, HashSet}, sync::Arc};
+
+/// no more squares than this for one picture of the usual shape: past it, the next coarser size
+const MOST: f64 = 64.0;
+/// so many are kept that are in no picture, and so many tiles of the sea
+const KEEP: usize = 90;
+const KEEP_SEA: usize = 48;
+/// how many may be on their way at once, and how many that have come go to the card in one picture
+const ASKED: usize = 8;
+const TAKEN: usize = 2;
+/// what a key begins with, where it is not the number of a size
+const WHOLE: u64 = 254;
+const SEA: u64 = 255;
+fn key(kind: u64, x: i32, y: i32) -> u64 { const M: u32 = 0x0fff_ffff; kind << 56 | u64::from(x as u32 & M) << 28 | u64::from(y as u32 & M) }
+
+pub enum Made { Index(Box<Result<Index, String>>), Shapes(Vec<u8>), Cell(u64, Option<Box<Cell>>), Graph(Option<Arc<Graph>>), Way(Ask, Option<Route>) }
+struct Held { cell: Cell, used: u64 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage { New, Asked, Ready }
+pub struct Squares {
+    files: Box<dyn Files<Made>>, stage: Stage, pub index: Option<Arc<Index>>,
+    /// why there is no map
+    pub why: Option<String>,
+    /// none: there is nothing in that one
+    held: HashMap<u64, Option<Held>>, asked: HashSet<u64>, shown: Vec<u64>, wet: Vec<u64>, turn: u64,
+    /// the roads of the whole map, once somebody has wanted to go somewhere; none in it: it has none
+    graph: Option<Option<Arc<Graph>>>, reading: bool, seek: Option<Ask>, seeking: bool,
+    /// a way that was looked for
+    pub way: Option<(Ask, Option<Route>)>,
+}
+fn meets(a: Box4, b: Box4) -> bool { a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1] }
+fn of(side: f64, x: i32, y: i32) -> Box4 { let (x, y) = (f64::from(x) * side, f64::from(y) * side); [x, y, x + side, y + side] }
+/// the squares there are of one size that a box touches; none: more than `most`
+fn across(l: &Level, b: Box4, sees: &dyn Fn(Box4) -> bool, most: usize) -> Option<Vec<(i32, i32)>> {
+    let [x0, y0, x1, y1] = b.map(|v| (v / l.side).floor() as i64);
+    let all = (x1 - x0 + 1).saturating_mul(y1 - y0 + 1);
+    let mut v = vec![];
+    if all <= 4 * l.there.len() as i64 {
+        for x in x0..=x1 { for y in y0..=y1 { let k = (x as i32, y as i32); if l.there.contains(&k) && sees(of(l.side, k.0, k.1)) { v.push(k); if v.len() > most { return None } } } }
+    } else { for k in &l.there { if (x0..=x1).contains(&i64::from(k.0)) && (y0..=y1).contains(&i64::from(k.1)) && sees(of(l.side, k.0, k.1)) { v.push(*k); if v.len() > most { return None } } } }
+    Some(v)
+}
+/// the finest size of which few enough are in sight, and which those are
+fn choose(levels: &[Level], b: Box4, sees: &dyn Fn(Box4) -> bool, most: usize) -> (usize, Vec<(i32, i32)>) {
+    let last = levels.len().saturating_sub(1);
+    levels.iter().enumerate().find_map(|(i, l)| Some((i, across(l, b, sees, if i == last { usize::MAX } else { most })?))).unwrap_or_default()
+}
+
+impl Squares {
+    pub fn new(files: Box<dyn Files<Made>>) -> Self { Squares { files, stage: Stage::New, index: None, why: None, held: HashMap::new(), asked: HashSet::new(), shown: vec![], wet: vec![], turn: 0, graph: None, reading: false, seek: None, seeking: false, way: None } }
+    /// is anything still to come for the last picture
+    pub fn waiting(&self) -> bool { self.stage == Stage::Asked && self.why.is_none() || !self.asked.is_empty() || self.seeking }
+    /// looks for a way; it is in `way` once it is there
+    pub fn seek(&mut self, a: Ask) { (self.seek, self.seeking) = (Some(a), true) }
+    fn sought(&mut self) {
+        let Some(a) = self.seek else { return };
+        let Some(g) = self.graph.clone() else {
+            if !std::mem::replace(&mut self.reading, true) { self.files.want(Work::new(Some("roadgraph.bin".into()), |b| async move { doing("roads"); Made::Graph(match b { Ok(b) => Graph::read(&b).await.ok().map(Arc::new), Err(_) => None }) }).first()) }
+            return
+        };
+        self.seek = None;
+        self.files.want(Work::new(None, move |_| async move { doing("way"); Made::Way(a, look(g, a).await) }).first())
+    }
+    /// What there is to draw for this picture, in the order it is drawn in, and how far each is from what is looked at.
+    /// `wait`: somebody who waits for one more piece that is on its way.
+    pub fn sync(&mut self, g: &Gpu, s: &mut Scene, l: &Lens, scale: f64, wait: bool) -> Vec<(u64, [f32; 2])> {
+        if self.stage == Stage::New {
+            self.files.want(Work::new(None, |_| async { doing("map"); Made::Shapes(shapes::make().await) }));
+            self.files.want(Work::new(Some("manifest.json".into()), |b| async move { doing("map"); Made::Index(Box::new(match b { Ok(b) => index::read(&b).await, Err(e) => Err(e) })) }));
+            self.stage = Stage::Asked;
+        }
+        for i in 0..TAKEN {
+            let Some(m) = self.files.arrived(wait && i == 0 && self.waiting()) else { break };
+            match m {
+                Made::Graph(g) => self.graph = Some(g),
+                Made::Way(a, r) => { self.seeking = self.seek.is_some(); self.way = Some((a, r)) }
+                Made::Shapes(v) => { s.chart.shapes(g, &v, shapes::SIZE); s.chart.clear(); if self.index.is_some() { self.stage = Stage::Ready } }
+                Made::Index(i) => match *i { Ok(i) => { self.index = Some(Arc::new(i)); if s.chart.ready() { self.stage = Stage::Ready } } Err(e) => self.why = Some(e) },
+                Made::Cell(k, c) => {
+                    self.asked.remove(&k);
+                    let held = c.map(|mut c| { let sheet = std::mem::take(&mut c.sheet); if sheet_there(&sheet) { s.chart.put(g, k, &sheet) } Held { cell: *c, used: self.turn } });
+                    self.held.insert(k, held);
+                }
+            }
+        }
+        self.sought();
+        // (the chart alone would say yes to that of the map before this one)
+        let Some(ix) = self.index.clone().filter(|_| self.stage == Stage::Ready) else { return vec![] };
+        self.turn += 1;
+        let b = l.sees();
+        let most = (MOST * (l.w / l.h / 1.78).max(1.0)) as usize;
+        let (level, want) = choose(&ix.levels, b, &|b| l.has(b), most);
+        let mut want: Vec<(u64, [f64; 2])> = want.into_iter().map(|(x, y)| { let q = of(ix.levels[level].side, x, y); (key(level as u64, x, y), [(q[0] + q[2]) / 2.0, (q[1] + q[3]) / 2.0]) }).collect();
+        let near = |p: [f64; 2]| (p[0] - l.x).hypot(p[1] - l.y);
+        let mut base: Vec<(u64, (i32, i32), f64)> = ix.whole.keys().filter_map(|k| {
+            let (id, q) = (key(WHOLE, k.0, k.1), of(ix.side, k.0, k.1));
+            let q = match self.held.get(&id) { Some(None) => return None, Some(Some(h)) => h.cell.reach, None => q };
+            meets(q, b).then(|| (id, *k, near([(q[0] + q[2]) / 2.0, (q[1] + q[3]) / 2.0])))
+        }).collect();
+        base.sort_by(|a, b| a.2.total_cmp(&b.2));
+        want.sort_by(|a, b| near(a.1).total_cmp(&near(b.1)));
+        for (id, k, _) in &base {
+            if self.asked.len() >= ASKED { break }
+            if self.held.contains_key(id) || !self.asked.insert(*id) { continue }
+            let (id, items, b) = (*id, ix.whole[k].clone(), of(ix.side, k.0, k.1));
+            self.files.want(Work::new(None, move |_| async move { doing("map"); Made::Cell(id, Some(Box::new(build(&items, b, false).await))) }));
+        }
+        for (id, mid) in &want {
+            if self.asked.len() >= ASKED { break }
+            if self.held.contains_key(id) || !self.asked.insert(*id) { continue }
+            let l = &ix.levels[level];
+            let (id, coarse, (x, y)) = (*id, l.coarse, ((mid[0] / l.side).floor() as i32, (mid[1] / l.side).floor() as i32));
+            let b = of(l.side, x, y);
+            self.files.want(Work::new(Some(format!("{}/{x}_{y}.json", l.dir)), move |bytes| async move {
+                doing("map");
+                let Ok(bytes) = bytes else { return Made::Cell(id, None) };
+                let Ok(items) = read(&bytes).await else { return Made::Cell(id, None) };
+                Made::Cell(id, Some(Box::new(build(&items, b, coarse).await)))
+            }));
+        }
+        let mut list: Vec<u64> = base.iter().map(|b| b.0).collect();
+        list.extend(Self::over(&self.held, &mut self.shown, want.iter().map(|w| w.0).collect()));
+        // last, so that it lies over the woods and lawns that reach into it, and under everything built
+        let wet = ix.sea.want(b, scale);
+        for i in &wet {
+            let id = key(SEA, *i as i32, 0);
+            if self.asked.iter().filter(|k| **k >> 56 == SEA).count() >= 3 { break }
+            if self.held.contains_key(&id) || !self.asked.insert(id) { continue }
+            let (ix, i) = (ix.clone(), *i);
+            self.files.want(Work::new(Some(ix.sea.file(i)), move |bytes| async move {
+                doing("map");
+                let c = match bytes { Ok(b) => sea::build(&b, &ix.sea.tiles[i], ix.anchor, ix.bbox).await.ok(), Err(_) => None };
+                Made::Cell(id, c.map(Box::new))
+            }));
+        }
+        list.extend(Self::over(&self.held, &mut self.wet, wet.into_iter().map(|i| key(SEA, i as i32, 0)).collect()));
+        let mut out = vec![];
+        for k in list {
+            let Some(Some(h)) = self.held.get_mut(&k) else { continue };
+            h.used = self.turn;
+            if meets(h.cell.reach, b) { out.push((k, [(h.cell.mid[0] - l.x) as f32, (h.cell.mid[1] - l.y) as f32])) }
+        }
+        self.trim(s);
+        out
+    }
+    /// what is drawn of the wanted ones: they alone once all of them are there, else the last ones too, under them
+    fn over(held: &HashMap<u64, Option<Held>>, shown: &mut Vec<u64>, want: Vec<u64>) -> Vec<u64> {
+        if want.iter().all(|k| held.contains_key(k)) { shown.clone_from(&want); return want }
+        let mut v: Vec<u64> = shown.iter().filter(|k| !want.contains(k)).copied().collect();
+        v.extend(want);
+        v
+    }
+    fn trim(&mut self, s: &mut Scene) {
+        for (sea, keep) in [(false, KEEP), (true, KEEP_SEA)] {
+            let mut v: Vec<(u64, u64)> = self.held.iter().filter(|(k, _)| **k >> 56 != WHOLE && (**k >> 56 == SEA) == sea).filter_map(|(k, h)| Some((h.as_ref()?.used, *k))).collect();
+            if v.len() <= keep { continue }
+            v.sort_unstable();
+            for (used, k) in &v[..v.len() - keep] { if *used < self.turn { self.held.remove(k); s.chart.drop(*k) } }
+        }
+    }
+    /// what is written on the squares that were given back
+    pub fn written(&self, list: &[(u64, [f32; 2])]) -> Vec<(&[Name], &[Place])> { list.iter().filter_map(|(k, _)| self.held.get(k)?.as_ref()).map(|h| (&h.cell.names[..], &h.cell.places[..])).collect() }
+}
+fn sheet_there(s: &Sheet) -> bool { !(s.fills.i.is_empty() && s.blocks.i.is_empty() && s.under.i.is_empty() && s.roads.i.is_empty() && s.decks.i.is_empty()) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn the_finest_squares_that_are_few_enough() {
+        let level = |side: f64, n: i32| Level { dir: String::new(), side, there: (-n..n).flat_map(|x| (-n..n).map(move |y| (x, y))).collect(), coarse: side > 1000.0 };
+        let l = [level(1000.0, 20), level(8000.0, 3), level(64_000.0, 1)];
+        let at = |half: f64| { let (i, v) = choose(&l, [-half, -half, half, half], &|_| true, 42); (i, v.len()) };
+        assert_eq!((at(900.0), at(2900.0), at(9000.0)), ((0, 4), (0, 36), (1, 16)));
+        // far outside there is nothing, and it takes no time to say so; and the last size is taken however many there are
+        assert_eq!(choose(&l, [9e8, 9e8, 9.1e8, 9.1e8], &|_| true, 42).1.len(), 0);
+        assert_eq!(choose(&l[..1], [-3e4, -3e4, 3e4, 3e4], &|_| true, 42).1.len(), 1600);
+        assert_ne!(key(0, -1, 0), key(0, 0, -1));
+        assert_ne!(key(0, 5, 5), key(1, 5, 5));
+    }
+}

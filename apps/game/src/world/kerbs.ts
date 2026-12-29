@@ -73,6 +73,8 @@ export interface KerbOpts {
   reach?: [number, number]
   /** where the wheels learn of it (climb.ts) */
   climbs?: Climbs
+  /** whose the climbs are, to take them away again; the road's, unless said */
+  owner?: string
 }
 
 type P2 = [number, number]
@@ -81,13 +83,16 @@ export class CornerCover {
   private cells = new Map<string, { p: P2; a: P2; b: P2; c: P2; r: number }[]>()
   add(p: P2, a: P2, b: P2, c: P2, r: number) {
     const k = `${Math.floor(p[0] / 16)},${Math.floor(p[1] / 16)}`
-    this.cells.set(k, [...(this.cells.get(k) ?? []), { p, a, b, c, r }])
+    // a stretch that is built again turns the same corners again
+    const had = (this.cells.get(k) ?? []).filter((q) => Math.hypot(q.p[0] - p[0], q.p[1] - p[1]) > 0.01 || Math.hypot(q.a[0] - a[0], q.a[1] - a[1]) > 0.01)
+    this.cells.set(k, [...had, { p, a, b, c, r }])
   }
   private pads = new Map<string, P2[][]>()
   /** a flat piece of concrete, its corners in order: the wing beside a driveway's mouth. No grass, but a walk goes over it */
   pad(ring: P2[]) {
     const k = `${Math.floor(ring[0][0] / 16)},${Math.floor(ring[0][1] / 16)}`
     const at = this.pads.get(k)
+    if (at?.some((q) => q.length === ring.length && q.every((v, i) => Math.hypot(v[0] - ring[i][0], v[1] - ring[i][1]) < 0.01))) return
     if (at) at.push(ring)
     else this.pads.set(k, [ring])
   }
@@ -198,7 +203,7 @@ export async function kerbRun(pour: Pour, at: (s: number) => { pos: THREE.Vector
       const f = k === 4 ? FLAG.turf : FLAG.kerb
       pour.face([a[k], b[k], b[k + 1], a[k + 1]], [[w[k], sa, f], [w[k], sb, f], [w[k + 1], sb, f], [w[k + 1], sa, f]])
     }
-    if (o.climbs && stands && !hangs(a) && !hangs(b)) o.climbs.strip(o.id, climb(a), climb(b))
+    if (o.climbs && stands && !hangs(a) && !hangs(b)) o.climbs.strip(o.owner ?? o.id, climb(a), climb(b))
   }
   for (const side of [-1, 1]) {
     const halfAt = typeof half === 'number' ? () => half : half

@@ -195,7 +195,7 @@ function materials() {
   guy.customProgramCacheKey = () => 'mast-guy'
   mats = {
     steel: upkeep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.2 }), 'thing'),
-    net: new THREE.MeshStandardMaterial({ color: 0x8b8f90, roughness: 0.8, transparent: true, opacity: 0.24, depthWrite: false, side: THREE.DoubleSide }),
+    net: new THREE.MeshStandardMaterial({ color: 0x8b8f90, roughness: 0.8, transparent: true, opacity: 0.24, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }),
     guy,
     lamp,
   }

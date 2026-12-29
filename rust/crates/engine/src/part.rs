@@ -133,12 +133,12 @@ fn land(l: &Value) -> Option<Land> {
 }
 
 /// JSON a piece at a time: what nobody asked for is gone over and not made into anything
-struct Json<'a> { b: &'a [u8], i: usize }
+pub struct Json<'a> { pub b: &'a [u8], pub i: usize }
 impl<'a> Json<'a> {
-    fn peek(&mut self) -> Option<u8> { while self.b.get(self.i).is_some_and(|c| matches!(c, b' ' | b'\n' | b'\r' | b'\t')) { self.i += 1 } self.b.get(self.i).copied() }
-    fn want(&mut self, c: u8) -> Result<(), String> { if self.peek() == Some(c) { self.i += 1; Ok(()) } else { Err(format!("{:?} was expected at {}", c as char, self.i)) } }
+    pub fn peek(&mut self) -> Option<u8> { while self.b.get(self.i).is_some_and(|c| matches!(c, b' ' | b'\n' | b'\r' | b'\t')) { self.i += 1 } self.b.get(self.i).copied() }
+    pub fn want(&mut self, c: u8) -> Result<(), String> { if self.peek() == Some(c) { self.i += 1; Ok(()) } else { Err(format!("{:?} was expected at {}", c as char, self.i)) } }
     /// the next key of an object that is open; none: it ends here
-    fn key(&mut self) -> Result<Option<String>, String> {
+    pub fn key(&mut self) -> Result<Option<String>, String> {
         if self.peek() == Some(b',') { self.i += 1 }
         if self.peek() == Some(b'}') { self.i += 1; return Ok(None) }
         let from = self.i;
@@ -151,11 +151,11 @@ impl<'a> Json<'a> {
         Ok(Some(k))
     }
     /// is there another thing in the list that is open?
-    fn item(&mut self) -> Result<bool, String> {
+    pub fn item(&mut self) -> Result<bool, String> {
         if self.peek() == Some(b',') { self.i += 1 }
         match self.peek() { Some(b']') => { self.i += 1; Ok(false) } Some(_) => Ok(true), None => Err("it ends in the middle".into()) }
     }
-    fn skip(&mut self) -> Result<(), String> {
+    pub fn skip(&mut self) -> Result<(), String> {
         let mut deep = 0;
         self.peek();
         while let Some(&c) = self.b.get(self.i) {
@@ -170,9 +170,9 @@ impl<'a> Json<'a> {
         }
         if deep == 0 { Ok(()) } else { Err("it ends in the middle".into()) }
     }
-    fn value(&mut self) -> Result<Value, String> { self.peek(); let from = self.i; self.skip()?; serde_json::from_slice(self.b.get(from..self.i).ok_or("it ends in the middle")?).map_err(|e| e.to_string()) }
+    pub fn value(&mut self) -> Result<Value, String> { self.peek(); let from = self.i; self.skip()?; serde_json::from_slice(self.b.get(from..self.i).ok_or("it ends in the middle")?).map_err(|e| e.to_string()) }
     /// an object with those of its keys that are wanted
-    fn pick(&mut self, keys: &[&str]) -> Result<Value, String> {
+    pub fn pick(&mut self, keys: &[&str]) -> Result<Value, String> {
         if self.peek() != Some(b'{') { self.skip()?; return Ok(Value::Null) }
         self.i += 1;
         let mut m = Map::new();

@@ -226,6 +226,19 @@ export class Interiors {
     }
     this.looked.x = Infinity
   }
+  /** the cell goes: whatever is open in it is shut first, its triangles back in the mesh they came from */
+  removeCell(cell: THREE.Group): void {
+    const mine = new Set<Entry>()
+    for (const [k, l] of this.grid) {
+      if (!l.some((e) => e.cell === cell)) continue
+      const left = l.filter((e) => e.cell !== cell || !mine.add(e))
+      if (left.length) this.grid.set(k, left); else this.grid.delete(k)
+    }
+    for (const e of mine) { if (e.up) this.close(e); this.plans.delete(e) }
+    this.stats.known -= mine.size
+    this.near = this.near.filter((q) => !mine.has(q.e))
+    this.looked.x = Infinity
+  }
 
   /** the building a point is in, if it is one that can be walked into: site metres */
   at(x: number, y: number): Interior | null {

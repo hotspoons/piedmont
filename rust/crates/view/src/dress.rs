@@ -261,7 +261,7 @@ mod timing {
             let (t, town, laid, grove, wet) = (t.clone(), town.clone(), s.laid(t.key), grove.clone(), s.wet.clone());
             let photo = std::fs::read(format!("{map}/web/{}", t.photo.clone().unwrap_or_default())).map_err(|e| e.to_string());
             let (key, fine) = (t.key, t.fine);
-            let run = |w: &mut dyn FnMut() -> bool| { let (mut all, mut worst, mut n) = (0.0, (0.0, 0), 0); loop { let at = Instant::now(); let done = w(); let ms = at.elapsed().as_secs_f64() * 1e3; all += ms; if ms > worst.0 { worst = (ms, n) } n += 1; if done { break (all, worst, n) } } };
+            let run = |w: &mut dyn FnMut() -> bool| { let (mut all, mut worst, mut n) = (0.0, (0.0, 0, ""), 0); loop { let at = Instant::now(); let done = w(); let ms = at.elapsed().as_secs_f64() * 1e3; all += ms; if ms > worst.0 { worst = (ms, n, piedmont_engine::files::did()) } n += 1; if done { break (all, worst, n) } } };
             let mut out = None;
             let mut w = Work::new(None, move |_| async move { match (town, laid) { (Some(t), _) => Some(t), (_, Some((parts, lo, hi))) => Some(Arc::new(Town::new(Arc::new(Plan::join(&parts, lo, hi).await)))), _ => None } }).make(Ok(vec![]));
             let first = run(&mut || { out = w.more(); out.is_some() });
@@ -273,7 +273,7 @@ mod timing {
             let size = |l: &[Level]| l.iter().map(|l| l.rgba.len()).sum::<usize>();
             for (k, n) in [("ground", p.ground.len() * 28 + p.idx.len() * 4), ("ways", p.ways.len() * 56 + p.way_idx.len() * 4), ("houses", p.houses.len() * 64 + p.house_idx.len() * 4), ("trees", p.trees.len() * 24), ("water", p.water.len() * 36), ("photo", p.photo.as_ref().map_or(0, |p| size(&p.levels))), ("cover", p.cover.as_deref().map_or(0, size))] { *card.entry(k).or_insert(0) += n }
             let sum = &mut sums[usize::from(fine)]; *sum = (sum.0 + 1, sum.1 + first.0, sum.2 + all);
-            if fine || worst.0 > 4.0 || first.1.0 > 4.0 { println!("{key:?} {} plan {:.1} ms, the longest {:.1}; {all:.1} ms in {n} breaths, the longest {:.1} (the {}th); {} corners of streets, {} of houses, {} trees", if fine { "fine" } else { "coarse" }, first.0, first.1.0, worst.0, worst.1, p.ways.len(), p.houses.len(), p.trees.len()) }
+            if fine || worst.0 > 4.0 || first.1.0 > 4.0 { println!("{key:?} {} plan {:.1} ms, the longest {:.1}; {all:.1} ms in {n} breaths, the longest {:.1} (the {}th, {}); {} corners of streets, {} of houses, {} trees", if fine { "fine" } else { "coarse" }, first.0, first.1.0, worst.0, worst.1, worst.2, p.ways.len(), p.houses.len(), p.trees.len()) }
             most = most.max(worst.0).max(first.1.0);
         }
         // (once more without a stop, for what the time goes into)

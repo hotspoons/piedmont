@@ -183,7 +183,7 @@ export function paintMaterial(u: RetroUniforms, opts: { vertexColors?: boolean; 
   // grid and the wet from the same chunks as the asphalt under it. The beads (the retro term) go on top, exactly as a sign's sheeting does.
   const m = new THREE.MeshStandardMaterial({
     color: opts.vertexColors ? 0xffffff : new THREE.Color(opts.color ?? 0xffffff).multiplyScalar(0.66),
-    vertexColors: !!opts.vertexColors, roughness: 0.62, metalness: 0, side: THREE.DoubleSide,
+    vertexColors: !!opts.vertexColors, roughness: 0.62, metalness: 0, side: THREE.DoubleSide, forceSinglePass: true,
     transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   })
   makeRetroreflective(m, u, 0)

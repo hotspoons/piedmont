@@ -2,6 +2,8 @@
 
 What `apps/game/src` has, and what of it `rust/crates` has. Written on 2026-12-28 by going through the web game's source folders: the head of every file, and the code of those that were in doubt. Change a row in the same commit that changes the fact.
 
+The order of the work, who has what, and what must land in both versions: [rust-plan.md](rust-plan.md). Ideas for afterwards: [wishlist.md](wishlist.md).
+
 **State.** There: a player would not miss it. Partly: what is left is named. Missing: nothing of it.
 **Size**, of what is left, in lines of Rust: S under 150, M to 500, L to 1500, XL more.
 **Touches**: the files that work would change, under `rust/crates`, without `src/`. Two people should not have the same file at once. The crowded ones are `view/dress.rs`, `view/lib.rs`, `view/props.rs`, `engine/lib.rs`, `engine/rides.rs`, `engine/input.rs`, `render/scene.rs`.
@@ -10,8 +12,10 @@ What `apps/game/src` has, and what of it `rust/crates` has. Written on 2026-12-2
 
 | | By |
 |---|---|
-| HUD font, controls, ends of streets, steps and doors and rooms, macOS menu bar; then loading and memory of large maps, and the card's time | the Rust helper on `look/rust` |
-| Windows: packaging, installer, platform code | the main agent on `look/rust-windows` |
+| Steps, doors, rooms and stairs; then macOS menus and full screen, the HUD, first person in the car, choosing a game in the menu; then loading and memory of large maps | `look/rust` |
+| The map and routes; then things that break; then weapons | `look/rust-people` |
+| What stands about a place: rows of shops and their names, photographed walls, upkeep; then undergrowth, shrubs, crops, litter; then rocks, retaining walls, guard rails, masts, more road signs | `look/rust-places` |
+| Ray traced renderer, off unless chosen | `look/rust-rays` |
 
 ## Parts that can be given away
 
@@ -20,8 +24,6 @@ Each is nearly alone in its files.
 | | Size | Touches |
 |---|---|---|
 | Weapons on vehicles, and what they hit | L | new `engine/arms.rs`, `view/figures/`, `engine/lib.rs` (one system), `sound/sfx.rs` |
-| Small map, whole map, the way there | L | new `view/map/`, `view/lib.rs`, `render/post.rs` (one more picture) |
-| Parked cars, and cars that come loose | M | new `engine/parked.rs`, `view/figures/`, `engine/solid.rs` |
 | Undergrowth, tufts, shrubs at houses, crops, strays | L | new `view/under.rs`, `render/grove.rs`, `view/trees/species.rs` |
 | Air traffic | L | new `engine/flights.rs`, new `view/flights.rs`, `render/things.rs` |
 | Real weather | M | new `engine/weather/real.rs`, `engine/weather/mod.rs`; needs a rule for asking outside services |
@@ -31,13 +33,13 @@ Each is nearly alone in its files.
 | Stunts | L | new `engine/stunts.rs`, `engine/car.rs`, new `view/stunts.rs` |
 | Races | M | new `engine/race.rs`, `view/hud.rs` |
 | Shop signs and logos | M | new `view/shops.rs`, `engine/part.rs` (names), `view/dress.rs` (one call) |
-| Trails, railways, masts, guard rails by rule | M | `view/street.rs`, `view/pylon.rs`, `view/kit.rs` |
+| Masts, guard rails by rule | S | `view/pylon.rs`, `view/props.rs` |
 
 ## Input and the player's own settings
 
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
-| Keys and pad for car, foot, wheels, boats, aircraft | `game/move/gameinput.ts`, `session/gamesettings.ts` | There, without a map to look at: its keys are passed on, and nothing is drawn yet. The left trigger opens no map | S | `engine/input.rs`, `view/map/` |
+| Keys and pad for car, foot, wheels, boats, aircraft | `game/move/gameinput.ts`, `session/gamesettings.ts` | There. The left trigger opens no map: the D-pad's down does | | |
 | D-pad left and right go through vehicles, unless a game has them | `main.ts`, `session/programmenu.ts` | There |  |  |
 | Rebinding, "put every key back" | `ui/gamemenu.ts` | Missing | M | `view/menu.rs`, `engine/input.rs`, `app/window.rs` |
 | Rumble | `@apex/engine` Haptics | Missing. The library for pads has none on a Mac | S | `app/pad.rs`, `web/main.ts` |
@@ -51,7 +53,7 @@ Each is nearly alone in its files.
 
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
-| Letters of the HUD | page fonts | Partly: 8 by 8 dots | M | `render/post.rs`, `render/shaders/rect.wgsl`, `view/hud.rs`, `view/menu.rs` |
+| Letters of the HUD | page fonts | There: IBM Plex Sans, drawn dot for dot; no kerning | | `view/letters.rs`, `view/hud.rs`, `view/menu.rs` |
 | Escape menu | `ui/gamemenu.ts`, `ui/menuview.ts` | Partly: map, vehicle, weather, hour, season, sound, keys. Not: restart, games, levels, date and year, real clock, detail, reflections, upkeep, style, hills, layers, units, volumes by family, mute, HUD rows, full screen | L | `view/menu.rs`, `app/window.rs`, `web/lib.rs` |
 | HUD: speed, gear, street, height, heading, health, goals, waypoint | `ui/gamehud.ts` | Partly: speed, street, prompt, a program's lines | M | `view/hud.rs` |
 | Pictures for modes, spells, weapons | `ui/gamepics.ts`, `ui/gameicons.ts` | Missing | M | `view/hud.rs`, `render/post.rs` |
@@ -61,15 +63,15 @@ Each is nearly alone in its files.
 | Menu bar on macOS, About | none | Missing | M | `app/mac.rs`, `app/window.rs`, `rust/tools/macos/` |
 | Menu sounds | `ui/uisound.ts` | Missing | S | `sound/sfx.rs`, `view/menu.rs` |
 | Performance figures | `ui/perfhud.ts`, `session/perf.ts` | There (M, and the page's corner) | | |
-| Who made the data | `world/attribution.ts` | Partly: a fixed line in the menu | S | `view/menu.rs`, `engine/site.rs` |
+| Who made the data | `world/attribution.ts` | There, on the map: a line that unfolds to all of them, and the first of them on the small map. The menu has a fixed line | | `view/map/credits.rs` |
 | Tuning panel, presets, light report | `ui/tune.ts`, `ui/presetpanel.ts`, `ui/lightpanel.ts` | Missing. For developers | XL | |
 
 ## The map
 
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
-| Small map in the corner; the whole map | `game/map/` | Missing | L | new `view/map/` |
-| The way there by road | `game/map/route.ts` | Missing | M | new `engine/route.rs` |
+| Small map in the corner; the whole map | `game/map/` | There. Another than the web's: it can be moved past the map's edges; a long press takes the player there. Not: pictures of vehicles and people on it | S | `view/map/` |
+| The way there by road | `game/map/route.ts` | There, on maps with a `roadgraph.bin`; a line straight there on others. It is looked for in the roads of the whole map, so that it also goes over the rivers | | `engine/route.rs` |
 
 ## Vehicles and driving
 
@@ -119,18 +121,18 @@ Each is nearly alone in its files.
 | Drivers, junctions, signals, turns | `traffic/drivers.ts`, `network.ts`, `signalclock.ts` | There: the same bits | | |
 | Traffic stops for a crossing where people wait | `traffic/network.ts` | Partly: they keep to the signals | S | `core/drivers.rs` |
 | Hit cars go flying, with their mass | `traffic/contact.ts` | Partly: a hit car becomes loose | S | `engine/roads.rs` |
-| Parked cars, and loose ones | `world/parkedcars.ts`, `traffic/loosecars.ts` | Missing | M | see above |
+| Parked cars, and loose ones | `world/parkedcars.ts`, `traffic/loosecars.ts` | There: in bays, at kerbs and on drives, and they come loose. Not: a sign that forbids parking keeps none away; none at kerbs of larger city roads, which have no kerb here | S | `engine/parked.rs` |
 | Zones and sets of traffic of a level | `traffic/trafficplan.ts`, `trafficsets.ts`, `world/zones.ts` | Missing | M | `engine/roads.rs` |
 
 ## Ground, roads, bridges
 
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
-| Streamed ground, photographs, far ground to the horizon | `lod/`, `world/outerground.ts` | There | | |
+| Streamed ground, photographs, far ground to the horizon | `lod/`, `world/outerground.ts` | There. What is nearest is made first, ground or scenery, and lit signals and parked cars belong to the tile that is drawn. `--pace` measures what is late. On one thread, downtown Washington at 150 m/s is still more than it can do | | `engine/hand.rs`, `engine/site.rs`, `app/pace.rs` |
 | Asphalt, wear, kerbs, gutters, walks, ramps, paint, stop bars | `visuals/pavement.ts`, `flags.ts`, `world/kerbs.ts`, `strip.ts` | There | | |
-| Ends of streets: bulbs of a cul-de-sac | `world/scene.ts`, `kerbs.ts` | Partly: wrong shape (reported by the player) | M | `view/street.rs`, `engine/plan.rs` |
-| Car parks with bays and islands | `world/parking.ts`, `parkinglayout.ts` | Partly: asphalt and lamps. No islands, few bays | M | `view/street.rs` |
-| Trails, tracks, railways | `world/trail.ts` | Missing | M | see above |
+| Ends of streets: bulbs of a cul-de-sac | `world/scene.ts`, `kerbs.ts` | There, and the asphalt goes on between a street and a road that was baked short of its crossing. Left: kerbs are uneven where two roads meet at a sharp angle | S | `view/street.rs`, `engine/plan.rs` |
+| Car parks with bays and islands | `world/parking.ts`, `parkinglayout.ts` | There. Islands and wheel stops are not solid. A service road of another tone shows a patch where it runs in | S | `engine/lots.rs`, `view/lots.rs` |
+| Trails, tracks, railways | `world/trail.ts` | There | | |
 | Bridges, tunnels, streams | `world/bridges/`, `tunnels.ts`, `streambed.ts`, `streammesh.ts` | There | | |
 | Rock on cut faces, outcrops | `world/rocks.ts` | Missing | M | new `view/rocks.rs`, `engine/site.rs` |
 | Retaining wall behind a row of shops | `world/retaining.ts` | Missing | S | `view/building.rs` |

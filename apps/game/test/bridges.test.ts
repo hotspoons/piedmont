@@ -230,6 +230,16 @@ describe('the walk of a bridge', () => {
     expect([b.ownWalk(40, -7), b.ownWalk(140, -7), b.ownWalk(40, 6), b.ownWalk(40, -5)]).toEqual([true, false, false, false])
     expect(b.deckAt(40, -5, 1, 0)).toBeNull()
   })
+  it('is walked on where the bridge has built it', () => {
+    const at = (s: number) => ({ pos: { x: s, y: 9, z: 0 }, dir: { x: 1, y: 0, z: 0 } })
+    const w = { ...(world as object), road: () => ({ id: 'r', len: 200, step: 5, highway: null, at, half: () => 9, off: () => 0, up: () => true, known: [] }) } as never
+    // the map has the walk seven metres off the middle, the road is drawn nine wide to each side
+    const b = createBridges(w, [{ ...rec, walk_at: [[[0, -7], [200, -7]]] } as unknown as BridgeRecord])
+    const p = b.onWalk(40, -7)!
+    expect(p[0]).toBeCloseTo(40)
+    expect(p[1]).toBeCloseTo(-10.3)
+    expect(b.onWalk(40, 7)).toBeNull()
+  })
   it('goes up to the deck where an older map does not say which one it is', () => {
     const b = createBridges(world, [rec as unknown as BridgeRecord])
     expect(b.deckAt(40, -7, 1, 0)).toBeCloseTo(8.6)

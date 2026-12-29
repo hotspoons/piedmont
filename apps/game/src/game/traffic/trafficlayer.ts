@@ -124,6 +124,8 @@ interface Shown {
   sounds?: SoundOverrides
   /** W12 (contact.ts): seconds since this car was SHUNTED — a body with mass, stopping, hazards on — or undefined/-1 on rails */
   shuntT?: number
+  /** the ground under it over its road's own height, m, as last asked */
+  lift?: number
   /** how long this shunt holds before the driver tries to drive off */
   shuntHold?: number
   /** hazard lamps on (a shunted car); the lamp set reads it */
@@ -1492,13 +1494,15 @@ export class TrafficLayer {
         continue
       }
       // the height of its own road, whatever passes over or under it (world/levels.ts)
-      const own = this.drivers!.heightOf(s.car), over = (from: number) => this.site.groundAt(x, -y, from), g = onRoad(own, over)
+      // (a far one asks the ground now and then: how much that differs from its road's own height changes slowly)
+      const dist2 = eye ? (eye.x - x) ** 2 + (eye.z + y) ** 2 : 0, own = this.drivers!.heightOf(s.car)
+      if (all || s.lift === undefined || dist2 < 90 * 90 || (this.placeCalls + e) % 8 === 0) s.lift = onRoad(own, (from) => this.site.groundAt(x, -y, from)) - own
+      const g = own + s.lift
       Transform.z[e] = g
       this.attach(s, true)
       s.mesh.visible = true
       s.mesh.position.set(x, g, -y)
       // the model's nose is +X; three's rotation about +Y takes +X toward -Z, which is NORTH here
-      const dist2 = eye ? (eye.x - x) ** 2 + (eye.z + y) ** 2 : 0
       // and it lies on the hill it is on
       let tip = 0
       if (dist2 < 90 * 90) {

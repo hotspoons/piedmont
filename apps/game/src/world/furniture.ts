@@ -24,6 +24,7 @@
 // The geometry faces −Z, because the repo renders a placement bearing as `rotation.y =
 // -(yaw_deg · π / 180)` (placements.ts), and under that a model's −Z is what ends up pointing
 // along the bearing.
+import { behindKerb } from './walks'
 import * as THREE from 'three'
 import { upkeep } from '../visuals/upkeep'
 import { signName, wrongWay } from './streetfacts'
@@ -35,7 +36,7 @@ import { FLAG } from '../visuals/flags'
 import { Pour } from './pour'
 import * as T from '../tuning'
 import { BoundsIndex } from './strip'
-import { buildTrailsAndRail, offBridge, trailKind, type TrailRun } from './trail'
+import { buildTrailsAndRail, offBridge, ontoBridge, trailKind, type TrailRun } from './trail'
 
 const toWorld = (x: number, y: number) => new THREE.Vector3(x, 0, -y)
 
@@ -567,7 +568,6 @@ export async function buildFurniture(
       mesh.setMatrixAt(i, mat4)
     })
     mesh.instanceMatrix.needsUpdate = true
-    mesh.frustumCulled = false
     mesh.userData.src = b.at.map((a) => a.src)
     mesh.userData.arm = b.arm * b.side
     for (const a of b.at) placed.push({ pos: a.pos, yaw: a.yaw, arm: b.arm, side: b.side, lanes, src: a.src })
@@ -643,8 +643,6 @@ export async function buildFurniture(
     })
     mesh.instanceMatrix.needsUpdate = true
     faces.instanceMatrix.needsUpdate = true
-    mesh.frustumCulled = false
-    faces.frustumCulled = false
     // the source record per instance, in instance order — so a probe can ask whether a sign faces
     // the traffic it stops, which is the one thing about a sign that a screenshot cannot show
     mesh.userData.src = at.map((a) => a.src)
@@ -926,15 +924,20 @@ export function buildBarriers(
 export function sidewalkCover(manifest: Manifest, margin = 0.35): (x: number, z: number) => boolean {
   const runs = (manifest.sidewalks ?? []).filter((r) => r.kind === 'sidewalk' && r.coords.length > 1)
   if (!runs.length) return () => false
+  // every tile that ever came has one of these: numbers in a row, and nothing at all to do for a point of another tile
+  const all: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity]
   const items = runs.map((r) => {
-    const pts = r.coords.map(([x, y]) => [x, -y] as [number, number])
+    const pts = new Float64Array(r.coords.length * 2)
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity
-    for (const [x, z] of pts) {
+    r.coords.forEach((c, i) => {
+      const x = (pts[i * 2] = c[0]), z = (pts[i * 2 + 1] = -c[1])
       if (x < x0) x0 = x
       if (x > x1) x1 = x
       if (z < z0) z0 = z
       if (z > z1) z1 = z
-    }
+    })
+    const reach = (r.width_m || 1.5) / 2 + margin
+    all[0] = Math.min(all[0], x0 - reach); all[1] = Math.min(all[1], z0 - reach); all[2] = Math.max(all[2], x1 + reach); all[3] = Math.max(all[3], z1 + reach)
     const half = (r.width_m || 1.5) / 2 + margin
     return { pts, half, bounds: [x0 - half, z0 - half, x1 + half, z1 + half] as [number, number, number, number] }
   })
@@ -942,9 +945,9 @@ export function sidewalkCover(manifest: Manifest, margin = 0.35): (x: number, z:
   const near = (it: (typeof items)[number], x: number, z: number): true | null => {
     const h2 = it.half * it.half
     const p = it.pts
-    for (let i = 1; i < p.length; i++) {
-      const [ax, az] = p[i - 1], [bx, bz] = p[i]
-      const dx = bx - ax, dz = bz - az
+    for (let i = 2; i < p.length; i += 2) {
+      const ax = p[i - 2], az = p[i - 1]
+      const dx = p[i] - ax, dz = p[i + 1] - az
       const len2 = dx * dx + dz * dz
       const u = len2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / len2)) : 0
       const qx = ax + u * dx - x, qz = az + u * dz - z
@@ -952,7 +955,7 @@ export function sidewalkCover(manifest: Manifest, margin = 0.35): (x: number, z:
     }
     return null
   }
-  return (x, z) => index.firstAt(x, z, (it) => near(it, x, z)) === true
+  return (x, z) => x >= all[0] && x <= all[2] && z >= all[1] && z <= all[3] && index.firstAt(x, z, (it) => near(it, x, z)) === true
 }
 //
 // Crofton maps 626 `footway=sidewalk` ways and 446 `footway=crossing` ways explicitly, and another
@@ -1143,7 +1146,7 @@ export async function buildSidewalks(
   /** a city street's paving: its walks are the wide square flags, tagged or not */
   cityAt: (x: number, z: number) => boolean = () => false,
   /** crossings: the drawn asphalt's height (null off it), and where a junction's own ladder is down already */
-  crossing: { roadAt?: (x: number, z: number, level?: number) => number | null; /** how far off the asphalt AT THIS HEIGHT: under a viaduct everything is on a road to `edgeDistance`, and stripes lay on the lawn */ edgeAt?: (x: number, z: number, level: number) => number; painted?: (x: number, z: number) => boolean; paint?: THREE.Material; overDeck?: (pts: readonly (readonly number[])[]) => boolean; ofBridge?: (x: number, y: number) => boolean; /** what the parts of a tile know of each other (streetparts.ts) */ survey?: { sidewalks: NonNullable<Manifest['sidewalks']>; walkEnds: unknown[] } } = {},
+  crossing: { roadAt?: (x: number, z: number, level?: number) => number | null; /** how far off the asphalt AT THIS HEIGHT: under a viaduct everything is on a road to `edgeDistance`, and stripes lay on the lawn */ edgeAt?: (x: number, z: number, level: number) => number; painted?: (x: number, z: number) => boolean; paint?: THREE.Material; overDeck?: (pts: readonly (readonly number[])[]) => boolean; ofBridge?: (x: number, y: number) => boolean; /** the height of a path's or a railway's own bridge */ deckAt?: (x: number, z: number, dx: number, dz: number) => number | null; /** what the parts of a tile know of each other (streetparts.ts) */ survey?: { sidewalks: NonNullable<Manifest['sidewalks']>; walkEnds: unknown[] } } = {},
 ): Promise<SidewalkResult> {
   const group = new THREE.Group()
   group.name = 'sidewalks'
@@ -1187,7 +1190,7 @@ export async function buildSidewalks(
   for (const r of runs) {
     await yieldFn?.()
     if (trailKind(r.kind)) {
-      trailRuns.push({ kind: r.kind, width_m: r.width_m, coords: r.coords, surface: r.surface, trailblazed: r.trailblazed, id: r.id })
+      trailRuns.push({ kind: r.kind, width_m: r.width_m, coords: r.coords, surface: r.surface, trailblazed: r.trailblazed, id: r.id, onto: (r as TrailRun).onto })
       continue
     }
     /*
@@ -1282,28 +1285,17 @@ export async function buildSidewalks(
     let own = -1
     let ownN = 0
     for (const [who, n] of tally) if (n > ownN) [own, ownN] = [who, n]
-    /*
-     * BEHIND THE KERB. An offset walk is laid at a nominal distance from its road's centreline, and
-     * where the road is drawn wider the slab lay across the gutter. Step it out until its road edge
-     * is at the kerb's back. Only its own road counts, and only where it runs along it: `gx, gz` is
-     * the way out of the road, so a walk heading that way is crossing, not lining, the street.
-     */
     const lines = (e: { gx?: number; gz?: number }, dx: number, dz: number) => e.gx === undefined || Math.abs(e.gx * dx + e.gz! * dz) < 0.6
     if (T.STREET_KERBS >= 0.5) {
-      const heading = pts.map((_, i) => {
-        const a = pts[Math.max(0, i - 1)], d = pts[Math.min(pts.length - 1, i + 1)]
-        const l = Math.hypot(d.x - a.x, d.z - a.z) || 1
-        return [(d.x - a.x) / l, (d.z - a.z) / l]
-      })
-      pts.forEach((p, i) => {
-        const e = info[i] as { d: number; who: number; gx?: number; gz?: number }
-        const short = w / 2 + 0.2 - e.d
-        if (e.who !== own || e.gx === undefined || short <= 0 || short > 4 || !lines(e, heading[i][0], heading[i][1])) return
-        p.x += e.gx * short
-        p.z += e.gz! * short
+      behindKerb(pts, info, w).forEach((by, i) => {
+        if (!by) return
+        const p = pts[i]
+        p.x += by[0]
+        p.z += by[1]
         p.y = groundAt(p.x, p.z) ?? p.y
       })
     }
+    ontoBridge(pts, dense, raw, (r as TrailRun).onto)
     let ring: number[][] | null = null
     // the joints start somewhere else on every walk, or two walks side by side show one pattern
     let along = 1.524 * Math.floor(hash01(`${raw[0][0]},${raw[0][1]}`) * 400)
@@ -1485,7 +1477,7 @@ export async function buildSidewalks(
   bars.addTo(group, 'sidewalk:crossingbars', crossing.paint ?? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0 }))
   // paths and railways ride this stream but are not walks: sweep them as ribbons
   if (trailRuns.length) {
-    const t = buildTrailsAndRail(trailRuns, groundAt, manifest.slug, crossing.overDeck)
+    const t = buildTrailsAndRail(trailRuns, groundAt, manifest.slug, crossing.overDeck, crossing.deckAt)
     group.add(t.group)
     counts.trails = t.counts.trails
     counts.rail = t.counts.rail
