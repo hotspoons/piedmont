@@ -47,11 +47,14 @@ and a triangle; `rows[custom_data + part]` says what the corners of that part me
 | ground far off | one for each quarter of a tile, because pieces near by take the place of a quarter | no | when it comes |
 | trees | one for a kind, leaves and wood as parts | leaves | when the kind has grown |
 | cars, people, animals, signs, masts | one for a shape | no | never: they move as a whole |
-| grass | *planned*: patches of blades round the eye, one structure used many times | no | never |
-| wires, rain, the sea past the map | *planned* | | |
+| grass, clumps, fallen leaves | one for a patch of 4 m or 16 m, planted on the card | no | when the eye comes near, and with each step of its density |
+| wires | a part of their piece, three sides and 3 cm thick | no | when the piece comes |
+| the sea past the map | one sheet that goes with the eye | where a road is lower than it | never |
+| rain and snow in the air | *planned* | | |
 
-- **All that stands somewhere** is one structure over the others, built again whenever something moved, and otherwise kept. What stands still is chosen again only when the eye has gone 24 m.
-- **How many.** Every tree is a place of its own. Round a street of crofton-world that is 67 000 places with rays going 1.5 km and 572 000 with 12 km, and all of them are put together anew whenever a car has moved. *Planned:* two halves, what stands and what moves, asked one after the other; and woods far off as clumps.
+- **Two wholes.** `still` has all that stays: the map's pieces, trees, what stands about. It is chosen again when the eye has gone 64 m or the map has another piece, at most twice a second. `near` has what moves, the grass and the sea, and is built again when any of that is another. A ray asks `near` first and `still` only as far as what it met there. The first rows of the table are those of `near`, so a car that moves writes a few kilobytes and not the rows of 167 000 places.
+- **How many.** Every tree is a place of its own. Round a street of crofton-world that is 67 000 places with rays going 1.5 km, 167 000 with 3 km and 572 000 with 12 km; `near` has about 1 250 there, 1 100 of them patches of grass. *Planned:* woods far off as clumps.
+- **Grass** (`grass.rs`, `plant.wgsl`). The other renderer works out every blade in every picture; here it is done once for a patch, by the same rule for where, how many, how tall and how wide. A ray from above says how high the ground is and what grows there, so streets and roofs stay bare. It stands still: wind is *planned*. In one picture at most four megabytes are planted, the nearest first.
 - **Streaming** is the scene's own. It hands each piece on as it comes and says which to keep; what a piece had in the arena is free again and joined with its neighbours.
 - **Moving parts** (wheels, limbs) are shapes of their own in the engine already, so nothing needs a refit. Wind in trees is *planned* for a few near ones, as a slow rebuild.
 - **Coplanar things.** The usual renderer draws one of two streets on the same place as if nearer to the eye. A ray cannot do that, so it is laid 2 cm higher, and 35 cm on the coarse ground far off.
@@ -63,7 +66,7 @@ the structures of pieces should be compacted. For crofton-world, 7.0 million tri
 ## What a place is made of (`shaders/hit.wgsl`, `text.rs`)
 
 There is one description of every material. `text.rs` takes the usual renderer's WGSL apart into functions and brings
-along those that the tracer's two files ask for: siding, brick, fronts, shingles, asphalt, paint, concrete, lawn, stream
+along those that the tracer's files ask for: siding, brick, fronts, shingles, asphalt, paint, concrete, lawn, stream
 beds, leaves. Only the short tops of the fragment programs are written a second time, because a ray has no neighbours to
 take slopes from. In their place a ray is a cone, and its footprint on the triangle gives the slopes for textures and for
 whatever the procedural materials fade out. A name that means two things fails a test, and so does a material that one of
@@ -90,6 +93,12 @@ after the first surface is capped at 12, about four times a white wall in the su
 Light is in the engine's own unit, what a white wall sends back, so exposure, local tone, bloom, film, sky, clouds and
 haze are the same code and the same numbers in both renderers.
 
+**Shade is darker here, and that is meant.** The usual renderer raises the sky's light to some 2.6 times what its sky
+sends, for all the light that goes round corners and that it does not follow. Here that light is followed, so the sky
+gives what it gives. Walls in shade and the inside of a crown come out darker, and what is near a sunlit wall lighter.
+A crown was looked into by itself: leaves do let light through, eight bounces are no brighter than one, and of the leaves one sees from the
+side hardly any has a free way to the sun, whether a ray starts at the leaf or a metre from it.
+
 **Many lights** *(planned)*. Lamps, headlights and signs come out of the grid of lamps round the eye that is there now.
 From a square's lamps `lights` are drawn by how much each would bring unhindered, one is kept (weighted reservoir), and
 one ray asks whether it can be seen. Neighbours' and the last picture's choice are taken into account after that (ReSTIR),
@@ -101,11 +110,14 @@ number, which `room.wgsl` and `front.wgsl` already decide. The second is real ro
 
 ## Noise
 
-A dot gets a few paths for each picture. What makes that a picture is *planned*, in this order:
+A dot gets a few paths for each picture (`play` in `path.wgsl`), all through the same place in the dot, and another place
+in the next picture. What makes that a picture is `denoise.wgsl` (`even.rs`), all of it compute:
 
-1. **Accumulation over time.** For every dot where it was in the last picture: by the depth and the movement of the instance that was met. History is dropped where depth, facing or instance do not agree. Light and colour are kept apart, so that paint and leaves stay sharp.
-2. **Filtering** of light alone: edge-stopping à-trous by depth and facing, steered by how much a dot varies (SVGF, Schied and others 2017), diffuse and mirrored light apart. It is all compute, so it runs on every back end; a vendor's denoiser would be a hook past wgpu.
-3. **Upscaling.** `scale` traces fewer dots; at present they are spread evenly over the picture. With 1. in place jittered dots are put together over time at full size.
+1. **`gather`: over time.** Every dot knows where its surface was in the picture before, by the eye's movement and by the thing's own (`was`). What was found there is taken along if distance and facing agree, up to 32 pictures, and brought to within what the neighbours have now, so that light which has changed does not hang about. What is mirrored is looked for where the thing behind the mirror was.
+2. **`smooth_`: among neighbours.** Five wider and wider looks about (à trous), by plane, facing and how uneven a dot has been (SVGF, Schied and others 2017). What a surface throws about and what it mirrors go apart, and its own colour is not in it, so paint stays sharp. Leaves and blades have no neighbours to speak of: they keep their colour and get only the two nearest looks.
+3. **`settle`: a larger picture.** Dots of pictures that each looked at another part of the dot are put together at the full size (Karis 2014), so `scale` 0.65 is not a blurred picture but one that takes a few pictures longer to be sharp.
+
+The edge of a shadow is softened by this for the first pictures. If that is too much on a real card, whether the sun is seen is to be kept by itself.
 
 For a picture that holds still there is `gather`: the sum goes on until something in the picture changes. That needs no filter and is the reference for all of the above.
 
@@ -117,9 +129,11 @@ For a picture that holds still there is `gather`: the sum goes on until somethin
 - `--rays high`, `--rays off`, and `--ray bounces=5` for one setting, as often as wanted.
 - `"rays": { "on": true, "bounces": 3 }` in the settings file. Runs without a window do not read it.
 - Settings hold from the next picture on. Turning rays on or off needs the card opened again: at present, a restart.
-- `lights` and `denoise` are kept but do nothing yet. The menu and TypeScript are *planned*.
+- `lights` is kept but does nothing yet.
 
-A card that lacks something is named with what it lacks, and the usual renderer draws.
+A card that lacks something is named with what it lacks, and the usual renderer draws. It also draws if a card refuses
+something later on. The log says either way, in lines that begin with `rays:`; while they are on it says every five
+seconds how long the card takes for tracing and for denoising, by its own clock, and how far pictures are apart.
 
 ## How it is joined to the usual renderer
 

@@ -12,7 +12,7 @@ pub const KNOBS: [Knob; 8] = [
     knob("reflections", "Reflection quality", "How rough a surface may be and still have what it mirrors traced.", [0.0, 1.0, 0.05], true),
     knob("reach", "Trace distance", "How far a ray goes before it is said to have met the sky, metres.", [200.0, 12_000.0, 100.0], true),
     knob("lights", "Lights looked at", "How many lamps are weighed for each place that is lit.", [1.0, 64.0, 1.0], false),
-    knob("denoise", "Denoise strength", "How hard noise is smoothed away; 0 leaves it.", [0.0, 1.0, 0.05], false),
+    knob("denoise", "Denoise strength", "How hard noise is smoothed away; 0 only takes along what earlier pictures found.", [0.0, 1.0, 0.05], true),
     knob("gather", "Still picture", "Goes on gathering light for as long as nothing in the picture changes.", [0.0, 1.0, 1.0], true),
 ];
 /// each a value for every one of `KNOBS`, in their order
