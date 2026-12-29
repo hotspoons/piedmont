@@ -1,29 +1,31 @@
 //! On whatever card there is; where none can trace rays the test says so and passes.
 use piedmont_rays::{able, Knobs, Rays};
-use piedmont_render::{way, Block, Foot, House, Part, Corner, Eye, Gpu, Light, Photo, Piece, Shot, Sky, Stuff, Weather, Lamp, Puff, Scene, COLOR};
+use piedmont_render::{far_rim, way, Level, Form, QUADS, Block, Foot, House, Part, Corner, Eye, Gpu, Light, Photo, Piece, Shot, Sky, Stuff, Weather, Lamp, Puff, Scene, COLOR};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
-fn gpu() -> Option<Gpu> {
+fn gpu() -> Option<Gpu> { gpu_with(|_| {}) }
+/// one that is said to have less than it has
+fn gpu_with(less: fn(&mut wgpu::Limits)) -> Option<Gpu> {
     let mut why = String::new();
     let i = wgpu::Instance::new(wgpu::InstanceDescriptor { backends: wgpu::Backends::VULKAN, ..wgpu::InstanceDescriptor::new_without_display_handle_from_env() });
-    let g = pollster::block_on(Gpu::open_with(i, None, |a| able(a).map_err(|e| why = e).ok())).map_err(|e| why = e).ok();
+    let g = pollster::block_on(Gpu::open_with(i, None, |a| able(a).map(|(f, mut l)| { less(&mut l); (f, l) }).map_err(|e| why = e).ok())).map_err(|e| why = e).ok();
     if !why.is_empty() { eprintln!("not tried: {why}"); return None }
     g
 }
 /// a piece of nothing but ground
 fn bare(ground: Vec<Corner>, idx: Vec<u32>) -> Piece { Piece { ground, idx, photo: Some(Photo::default()), ..Default::default() } }
 /// forty metres of flat ground, the block two metres high that stands on it, and the light of a clear day
-struct Lawn { g: Gpu, s: Scene, knobs: Rc<RefCell<Knobs>>, sky: Sky, lamps: Vec<Lamp>, puffs: Vec<Puff> }
+struct Lawn { g: Gpu, s: Scene, knobs: Rc<RefCell<Knobs>>, sky: Sky, lamps: Vec<Lamp>, puffs: Vec<Puff>, dry: Vec<[f32; 5]>, eye: Option<Eye> }
 const SIZE: [u32; 2] = [96, 64];
 impl Lawn {
-    fn new(preset: &str) -> Option<Lawn> {
-        let g = gpu()?;
+    fn new(preset: &str) -> Option<Lawn> { Lawn::on(gpu()?, preset) }
+    fn on(g: Gpu, preset: &str) -> Option<Lawn> {
         println!("{}", g.say());
         let knobs = Rc::new(RefCell::new(Knobs::default()));
         knobs.borrow_mut().preset(preset).unwrap();
         let stuff = Stuff { shapes: Arc::default(), ..Default::default() };
         let mut s = Scene::new(&g, COLOR, &stuff);
-        s.tracer = Some(Box::new(Rays::new(&g, &stuff.shapes, knobs.clone())));
+        s.tracer = Some(Box::new(Rays::new(&g, &stuff.shapes, knobs.clone(), None).with(Some(64 << 30))));
         let ground: Vec<Corner> = [[-20.0, -20.0], [20.0, -20.0], [-20.0, 20.0], [20.0, 20.0]].map(|[x, z]| Corner { at: [x, 0.0, z], n: way([0.0, 1.0, 0.0]), uv: [x / 40.0 + 0.5, z / 40.0 + 0.5] }).into();
         s.put(&g, (0, 0), &bare(ground, vec![0, 2, 1, 1, 2, 3]));
         // (and one more that comes and goes: its room is given to the next)
@@ -31,14 +33,15 @@ impl Lawn {
         s.keep(|k| k == (0, 0));
         let side = 0.6f32;
         let light = Light { lamp: [side, 0.8, 0.0, 0.0], sun: [3.0, 3.0, 3.0, 0.0], sun_dir: [side, 0.8, 0.0, 1.0], haze: [0.0, 100.0, 0.0, 0.0], film: [1.0, 1.0, 1.0, 1.0], grade: [0.0, 1.0, 1.0, 0.0], zenith: [0.0, 0.0, 0.0, 0.25], tint: [1.0; 4], rule: [0.07, 0.5, 1.0, 1.0], blade: [0.05, 0.1, 0.02, 0.0], tip: [0.1, 0.15, 0.04, 0.0], sward: [0.05, 0.1, 0.02, 1.0], ..Default::default() };
-        Some(Lawn { g, s, knobs, sky: Sky { light, table: Arc::new((0..48 * 32).flat_map(|_| [0.2, 0.4, 0.9]).collect()), stamp: 1, night: None }, lamps: vec![], puffs: vec![] })
+        Some(Lawn { g, s, knobs, sky: Sky { light, table: Arc::new((0..48 * 32).flat_map(|_| [0.2, 0.4, 0.9]).collect()), stamp: 1, night: None }, lamps: vec![], puffs: vec![], dry: vec![], eye: None })
     }
     /// From the south, a little up: the block's shadow lies to the left. The mean colour of four by four dots at each place.
     fn see<const N: usize>(&mut self, x: f32, sea: Option<[f32; 2]>, at: [[usize; 2]; N]) -> [[f32; 3]; N] {
         let block = Block { m: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, x, 1.0, 0.0, 1.0], tint: [0.8, 0.1, 0.1, 1.0] };
         let eye = Eye { eye: [0.0, 4.0, 12.0], at: [0.0, 1.0, 0.0], up: [0.0, 1.0, 0.0], fov: 50.0 };
+        let eye = self.eye.unwrap_or(eye);
         let t = self.g.canvas(SIZE);
-        self.s.draw(&self.g, &Shot { eye, sky: &self.sky, clouds: None, weather: Weather::default(), still: true, blocks: &[block], things: &[], puffs: &self.puffs, veils: &[], built: (0, &[]), lamps: &self.lamps, own: (0, 0.0), rects: &[], letters: None, seconds: 0.0, sea, swell: &Default::default(), dry: &[], holes: None, ground: &|_, _| Some(0.0) }, &t.create_view(&Default::default()), SIZE);
+        self.s.draw(&self.g, &Shot { eye, sky: &self.sky, clouds: None, weather: Weather::default(), still: true, blocks: &[block], things: &[], puffs: &self.puffs, veils: &[], built: (0, &[]), lamps: &self.lamps, own: (0, 0.0), rects: &[], letters: None, seconds: 0.0, sea, swell: &Default::default(), dry: &self.dry, holes: None, ground: &|_, _| Some(0.0) }, &t.create_view(&Default::default()), SIZE);
         let c = self.g.copy(&t, |_| ());
         self.g.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         let rgb = c.rgb().unwrap();
@@ -150,4 +153,116 @@ fn a_ray_meets_a_triangle() {
     d.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     let v: Vec<f32> = back.slice(..).get_mapped_range().unwrap().chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
     for z in 0..8 { for x in 0..8 { let met = (x + z) as f32 + 0.5 < 8.0; assert_eq!(v[z * 8 + x], if met { 12.0 } else { -1.0 }, "{x} {z}") } }
+}
+
+/// a photograph of one colour, and of another in the quarter that is north and west
+fn plain(c: [u8; 3], first: [u8; 3]) -> Photo {
+    const N: u32 = 32;
+    let rgba = (0..N * N).flat_map(|i| { let c = if i % N < N / 2 && i / N < N / 2 { first } else { c }; [c[0], c[1], c[2], 255] }).collect();
+    Photo { form: Form::Dots, levels: vec![Level { size: [N, N], rgba }] }
+}
+/// how many pieces lie each way, m to a side, and how fine one is
+const EACH: u32 = 16;
+const WIDE: f32 = 50.0;
+const FINE: u32 = 60;
+const FINEST: u32 = 8;
+/// A piece of a flat land of sixteen by sixteen: fine ground, and a tower in its middle
+fn field(x: u32, y: u32, photo: Option<Photo>) -> Piece {
+    let (x0, z0) = ((x as f32 - EACH as f32 / 2.0) * WIDE, (y as f32 - EACH as f32 / 2.0) * WIDE);
+    let ground = (0..=FINE).flat_map(|r| (0..=FINE).map(move |c| { let uv = [c as f32 / FINE as f32, r as f32 / FINE as f32]; Corner { at: [x0 + uv[0] * WIDE, 0.0, z0 + uv[1] * WIDE], n: way([0.0, 1.0, 0.0]), uv } })).collect();
+    let idx = (0..FINE).flat_map(|r| (0..FINE).flat_map(move |c| { let a = r * (FINE + 1) + c; let b = a + FINE + 1; [a, b, a + 1, a + 1, b, b + 1] })).collect();
+    let (x, z) = (x0 + WIDE / 2.0, z0 + WIDE / 2.0 - 4.0);
+    // (seen from the south)
+    let wall = [[x - 4.0, 0.0, z], [x + 4.0, 0.0, z], [x + 4.0, 9.0, z], [x - 4.0, 9.0, z]].map(|at| House { at, n: way([0.0, 0.0, 1.0]), tint: [200; 4], wall: [at[0] - x, at[1], 9.0, 0.0], kind: [9.0, 0.0, 0.0, 0.0], hill: [0.0, -9000.0] });
+    Piece { ground, idx, grid: 1, houses: wall.into(), house_idx: vec![0, 1, 2, 0, 2, 3], plain: 6, photo, ..Default::default() }
+}
+/// the coarse ground under all of it, half a metre lower
+fn under() -> Vec<Corner> {
+    let half = EACH as f32 / 2.0 * WIDE;
+    let mut out: Vec<Corner> = (0..=QUADS).flat_map(|r| (0..=QUADS).map(move |c| { let uv = [c as f32 / QUADS as f32, r as f32 / QUADS as f32]; Corner { at: [(uv[0] * 2.0 - 1.0) * half, -0.5, (uv[1] * 2.0 - 1.0) * half], n: way([0.0, 1.0, 0.0]), uv } })).collect();
+    for q in 0..4 { for i in far_rim(q) { let mut c = out[i as usize]; c.at[1] -= 5.0; out.push(c) } }
+    out
+}
+const LAND: (u32, u32, u32) = (FINEST - 4, 1, 1);
+/// Shows the coarse ground where pieces have none of their own: a sixteenth of its side is a piece, so a quarter of it is hidden only while all in it are whole.
+fn lay(l: &mut Lawn) { let coarse = l.s.coarse(); l.s.show_far(vec![(LAND, std::array::from_fn(|q| coarse.iter().any(|(x, y)| (x - EACH >= EACH / 2) == (q % 2 == 1) && (y - EACH >= EACH / 2) == (q > 1))))]) }
+/// More pieces than the program can tell photographs apart: the near ones have their own, and the far ones look at their part of the coarse ground's.
+#[test]
+fn more_pieces_than_pictures() {
+    let Some(g) = gpu_with(|l| l.max_binding_array_elements_per_shader_stage = 64) else { return };
+    let Some(mut l) = Lawn::on(g, "still") else { return };
+    { let mut k = l.knobs.borrow_mut(); k.set("rays", 16.0).unwrap(); k.set("bounces", 0.0).unwrap(); k.set("grass", 0.0).unwrap(); }
+    l.s.keep(|_| false);
+    l.s.from(FINEST, [0.0, 380.0, 60.0]);
+    let (red, green, blue) = ([200, 40, 40], [40, 160, 40], [40, 40, 200]);
+    // (pieces are red; the ground under them is green, and blue north and west)
+    l.s.put_far(&l.g, LAND, &under(), &plain(green, blue));
+    for y in 0..EACH { for x in 0..EACH { l.s.put(&l.g, (EACH + x, EACH + y), &Piece { houses: vec![], house_idx: vec![], plain: 0, ..field(x, y, Some(plain(red, red))) }) } }
+    lay(&mut l);
+    // from the south over all of it: the nearest pieces, and two far ones to either side of the middle
+    l.eye = Some(Eye { eye: [0.0, 60.0, 440.0], at: [0.0, 0.0, 200.0], up: [0.0, 1.0, 0.0], fov: 60.0 });
+    let [near, west, east] = l.see(0.0, None, [[46, 56], [34, 22], [58, 22]]);
+    println!("{}\nnear {near:?}, far off and west {west:?}, and east {east:?}", l.s.tracer.as_ref().unwrap().say());
+    assert!(near[0] > near[1] * 1.3 && near[0] > near[2] * 1.3, "it has its own photograph");
+    // (the pieces are as red as the near one; so far off the air pales what they show)
+    assert!(west[2] > west[0] * 1.3 && west[2] > west[1] * 1.1, "it looks at the west of the coarse one");
+    assert!(east[1] > east[0] * 1.15 && east[1] > east[2] * 1.1, "it looks at the east of the coarse one");
+}
+/// More of a map than there is room for: what is near is whole, what is far off is coarse, its houses go last, and nowhere is there a hole.
+#[test]
+fn more_map_than_room() {
+    let all = |g: Option<Gpu>, name: &str| -> Option<([[f32; 3]; 5], Vec<(u32, u32)>, Vec<(u32, u32)>)> {
+        let mut l = Lawn::on(g?, "still")?;
+        { let mut k = l.knobs.borrow_mut(); k.set("rays", 16.0).unwrap(); k.set("bounces", 0.0).unwrap(); k.set("grass", 0.0).unwrap(); }
+        l.s.keep(|_| false);
+        let grey = || plain([110, 110, 110], [110, 110, 110]);
+        l.s.from(FINEST, [0.0, 380.0, 60.0]);
+        l.s.put_far(&l.g, LAND, &under(), &grey());
+        // (the farthest first: they have to make way)
+        for y in 0..EACH { for x in 0..EACH { l.s.put(&l.g, (EACH + x, EACH + y), &field(x, y, Some(grey()))) } }
+        lay(&mut l);
+        l.eye = Some(Eye { eye: [0.0, 60.0, 440.0], at: [0.0, 0.0, 200.0], up: [0.0, 1.0, 0.0], fov: 60.0 });
+        let seen = l.see(0.0, None, [[46, 56], [30, 30], [64, 22], [34, 22], [20, 24]]);
+        let first = l.s.coarse();
+        println!("{name}: {}\n{seen:?}", l.s.tracer.as_ref().unwrap().say());
+        // and now from the other end: what is asked for again is put again, until nothing is
+        for i in 0.. {
+            let again = l.s.from(FINEST, [0.0, -380.0, 60.0]);
+            if again.is_empty() { break }
+            assert!(i < 400, "it never ends");
+            for (x, y) in again { l.s.put(&l.g, (x, y), &field(x - EACH, y - EACH, None)) }
+        }
+        lay(&mut l);
+        l.see::<1>(0.0, None, [[46, 56]]);
+        println!("{name}: {}", l.s.tracer.as_ref().unwrap().say());
+        Some((seen, first, l.s.coarse()))
+    };
+    let Some((whole, none, _)) = all(gpu(), "with room") else { return };
+    assert!(none.is_empty());
+    let (seen, first, then) = all(gpu_with(|l| l.max_storage_buffer_binding_size = 1 << 20), "without").unwrap();
+    assert!(first.len() > 40 && first.len() < 250 && then.len() > 40, "{} and {}", first.len(), then.len());
+    for (a, b) in whole.iter().zip(&seen) { for i in 0..3 { assert!((a[i] - b[i]).abs() < 10.0 + 0.1 * a[i], "{a:?} became {b:?}") } }
+    let row = |v: &[(u32, u32)], y: u32| v.iter().filter(|k| k.1 == EACH + y).count();
+    assert!(row(&first, EACH - 1) < 10 && row(&first, 0) == 16, "the near ones are whole, and not the far ones");
+    assert!(row(&then, EACH - 1) == 16 && row(&then, 0) < 10, "and the other way round from the other end");
+}
+/// More lamps, puffs, dry roads and lit windows than any table holds: the picture is there, and the nearest of each count.
+#[test]
+fn more_of_everything_than_the_tables_hold() {
+    let Some(mut l) = Lawn::new("medium") else { return };
+    let light = &mut l.sky.light;
+    (light.sun, light.sun_dir[3], light.lamp[3], light.film[3]) = ([0.0; 4], 0.0, 1.0, 14.0);
+    let lamp = |x: f32, z: f32| Lamp { at: [x, 4.0, z], range: 20.0, dir: [0.0, -1.0, 0.0], inner: -2.0, colour: [30.0; 3], outer: -3.0, glass: [0.0; 3], wide: 0.0 };
+    // (the one that is near is the last)
+    let lamps = (0..3000).map(|i| lamp(200.0 + (i % 60) as f32 * 4.0, (i / 60) as f32 * 4.0)).chain([lamp(5.0, 0.0)]).collect();
+    l.puffs = (0..5000).map(|i| Puff { at: [(i % 100) as f32 - 50.0, 30.0, -(i / 100) as f32], size: 0.3, colour: [0.2; 3], alpha: 0.5, axis: [0.0; 4], own: 0.0, seed: 0.0, more: [0.0; 2] }).collect();
+    l.dry = vec![[300.0, 0.0, 310.0, 0.0, 5.0]; 100];
+    let id = (1..999).map(|i| i as f32).find(|i| { let v = ((i * 0.7 + 63.2) * 12.9898 + 78.233f32).sin() * 43758.547; (0.8..0.95).contains(&(v - v.floor())) }).unwrap();
+    let panes: Vec<House> = (0..6000).flat_map(|i| { let (x, y) = (i % 100, i / 100); [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]].map(|[s, u]| House { at: [x as f32 * 0.7 - 35.0 + s * 0.6, y as f32 * 0.7 + 1.0 + u * 0.6, -15.0], n: way([0.0, 0.0, 1.0]), tint: [90; 4], wall: [s * 0.6, u * 0.6, 0.6, 0.6], kind: [21.0, id, 0.0, 0.0], hill: [-9999.0, 0.0] }) }).collect();
+    let idx: Vec<u32> = (0..6000).flat_map(|i| [0, 1, 2, 0, 2, 3].map(|k| i * 4 + k)).collect();
+    l.s.put(&l.g, (2, 0), &Piece { lamps, plain: idx.len() as u32, houses: panes, house_idx: idx, ..bare(vec![Corner { at: [8.0, -9.0, 0.0], n: way([0.0, 1.0, 0.0]), uv: [0.0; 2] }; 3], vec![0, 1, 2]) });
+    let mut lit = [[0.0; 3]; 2];
+    for _ in 0..4 { lit = l.see(-6.0, Some([-30.0, 4000.0]), [[60, 35], [60, 10]]); }
+    println!("{}\nunder the last of 3001 lamps {:?}, one of 6000 windows {:?}", l.s.tracer.as_ref().expect("the card refused it").say(), lit[0], lit[1]);
+    assert!(lit[0][1] > 20.0 && lit[1].iter().sum::<f32>() > 10.0);
 }

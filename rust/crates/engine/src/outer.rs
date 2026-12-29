@@ -128,6 +128,8 @@ impl Outer {
     }
     /// the finest of them that a tile of the finest level lies on
     pub fn over(&self, (x, y): (u32, u32)) -> Option<Id> { (1..=self.finest).map(|up| (self.finest - up, x >> up, y >> up)).find(|i| self.tiles.contains_key(i)) }
+    /// the level of the tiles one drives on
+    pub fn finest(&self) -> u32 { self.finest }
     /// `own`: the map's own index and `past`: the one of what lies round it. Where both have a tile, the second has it whole.
     pub fn read(own: &Value, past: Option<&Value>, anchor: &Anchor) -> Outer {
         let finest = own["zmax"].as_u64().unwrap_or(14) as u32;

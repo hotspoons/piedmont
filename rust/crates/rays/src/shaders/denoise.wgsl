@@ -4,7 +4,7 @@
 // (`settle`). After Schied and others 2017 (SVGF) and Karis 2014 (temporal antialiasing).
 //
 // A surface's colour is never smoothed: only the light on it is, and what it mirrors by itself.
-struct Told { size: vec2u, before: u32, seed: u32, bounces: u32, reach: f32, mirrors: f32, spread: f32, jitter: vec2f, moving: u32, rays: u32, was_clip: mat4x4f, was_eye: vec4f, whole: vec2u, smooth_: f32, lights: u32 }
+struct Told { size: vec2u, before: u32, seed: u32, bounces: u32, reach: f32, mirrors: f32, spread: f32, jitter: vec2f, moving: u32, rays: u32, was_clip: mat4x4f, was_eye: vec4f, whole: vec2u, smooth_: f32, lights: u32, lens: vec4f, panes: u32, beams: u32 }
 @group(1) @binding(0) var<uniform> told: Told;
 /// x: how many dots apart those lie that are looked at
 @group(1) @binding(1) var<uniform> turn: vec4u;
@@ -107,11 +107,23 @@ fn old_at(uv: vec2f, want: f32, n: vec3f, ragged: bool, loose: bool, slant: f32)
   } }
   textureStore(out_a, p, sum_a / vec4f(wa, wa, wa, wa * wa)); textureStore(out_b, p, sum_b / vec4f(wb, wb, wb, wb * wb));
 }
+/// the sun in the air as `hazed` has it near by
+fn sun_in_air_(at: vec3f) -> vec3f {
+  let to = at - frame.eye.xyz; let far = length(to); let high = frame.haze.y; let a = max(at.y - frame.haze.z, 0.0); let b = max(frame.eye.y - frame.haze.z, 0.0); let ea = exp(-a / high);
+  let thick = frame.haze.x * far * select(ea, (ea - exp(-b / high)) * high / (b - a), abs(b - a) > 1.0); let through = exp(-thick); let toward = dot(to / max(far, 1e-3), frame.sun_dir.xyz);
+  return frame.glow.rgb * frame.horizon.w * pow(0.09 / (1.49 - 1.4 * toward), 1.5) * (1.0 - exp(-14.0 * thick)) * through * through * (0.5 + 0.5 * through);
+}
 /// c: light that nobody has to smooth: the sky, and what glows
 @compute @workgroup_size(8, 8) fn bring_(@builtin(global_invocation_id) id: vec3u) {
   if (any(id.xy >= told.size)) { return; }
   let p = vec2i(id.xy); let s = textureLoad(surface, p, 0); let far = far_of(s); var v = textureLoad(c, p, 0).rgb;
-  if (far < NOTHING) { let own = unpack4x8unorm(s.z).rgb; v = hazed(v + textureLoad(a, p, 0).rgb * own * own + textureLoad(b, p, 0).rgb, frame.eye.xyz + way_at(vec2f(p)) * far); }
+  if (far < NOTHING) { let own = unpack4x8unorm(s.z).rgb; v = hazed(v + textureLoad(a, p, 0).rgb * own * own + textureLoad(b, p, 0).rgb, frame.eye.xyz + way_at(vec2f(p)) * far);
+    if (told.beams > 0u) {
+      // where the sun does not get into the air: a mean of what the dots round about found
+      var shut = 0.0; for (var y = -3; y <= 3; y++) { for (var x = -3; x <= 3; x++) { shut += textureLoad(c, clamp(p + vec2i(x, y) * 2, vec2i(0), vec2i(told.size) - 1), 0).a / 49.0; } }
+      if (shut > 0.0) { v = max(v - sun_in_air_(frame.eye.xyz + way_at(vec2f(p)) * far) * shut, vec3f(0)); }
+    }
+  }
   textureStore(out_a, p, vec4f(v, 1));
 }
 /// (what is very bright would else be all there is to see of a dot it is only a part of)

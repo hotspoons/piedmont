@@ -29,10 +29,13 @@ fn cast_ray(o: vec3f, d: vec3f, reach: f32, wide: f32, spread: f32, mask: u32) -
 }
 /// does nothing stand between?
 fn free_way(o: vec3f, d: vec3f, reach: f32) -> bool {
-  var a: ray_query; rayQueryInitialize(&a, near_, RayDesc(RAY_FLAG_TERMINATE_ON_FIRST_HIT, 0xffu, 0.0, reach, o, d));
+  to_light = true; let r = free_way_(o, d, reach); to_light = false; return r;
+}
+fn free_way_(o: vec3f, d: vec3f, reach: f32) -> bool {
+  var a: ray_query; rayQueryInitialize(&a, near_, RayDesc(RAY_FLAG_TERMINATE_ON_FIRST_HIT, 0xf7u, 0.0, reach, o, d));
   while (rayQueryProceed(&a)) { let c = rayQueryGetCandidateIntersection(&a); if (is_there(tri_of(c.instance_custom_data + c.geometry_index, c.primitive_index, c.barycentrics), o + d * c.t, d, 0.004)) { rayQueryConfirmIntersection(&a); } }
   if (rayQueryGetCommittedIntersection(&a).kind != RAY_QUERY_INTERSECTION_NONE) { return false; }
-  var q: ray_query; rayQueryInitialize(&q, still_, RayDesc(RAY_FLAG_TERMINATE_ON_FIRST_HIT, 0xffu, 0.0, reach, o, d));
+  var q: ray_query; rayQueryInitialize(&q, still_, RayDesc(RAY_FLAG_TERMINATE_ON_FIRST_HIT, 0xf7u, 0.0, reach, o, d));
   while (rayQueryProceed(&q)) { let c = rayQueryGetCandidateIntersection(&q); if (is_there(tri_of(c.instance_custom_data + c.geometry_index, c.primitive_index, c.barycentrics), o + d * c.t, d, 0.004)) { rayQueryConfirmIntersection(&q); } }
   return rayQueryGetCommittedIntersection(&q).kind == RAY_QUERY_INTERSECTION_NONE;
 }
@@ -166,28 +169,67 @@ fn sky_light(d: vec3f) -> vec3f {
   let night = 1.0 - frame.sun_dir.w; let shut = 1.0 - clamp(frame.zenith.w * 4.0, 0.0, 1.0);
   return mix(mirrored(d), from_sky(d) * mix(1.25, 1.6, night), max(night, shut));
 }
+/// The air from one place to another: its light where it is thick, and how much comes through (`hazed` of haze.wgsl, whose ways all begin at the eye)
+fn air(o: vec3f, at: vec3f) -> vec4f {
+  let to = at - o; let far = length(to); if (far * frame.haze.x < 1e-3) { return vec4f(0, 0, 0, 1); } let d = to / far;
+  let a = max(at.y - frame.haze.z, 0.0); let b = max(o.y - frame.haze.z, 0.0); let ea = exp(-a / frame.haze.y);
+  let mean = select(ea, (ea - exp(-b / frame.haze.y)) * frame.haze.y / (b - a), abs(b - a) > 1.0);
+  let side = pow(clamp(dot(normalize(d.xz + vec2f(1e-6, 0)), normalize(frame.sun_dir.xz + vec2f(1e-6, 0))) * 0.5 + 0.5, 0.0, 1.0), 2.5);
+  return vec4f(mix(mix(frame.horizon.rgb, frame.toward.rgb, side), frame.zenith.rgb, sqrt(max(d.y, 0.0))), exp(-frame.haze.x * far * mean));
+}
+/// Beams in the air before a dot, which only are where it is thick. rgb: what lamps light of it on the way; w: how much of the sun that `hazed` has in it does not get there
+fn beams(d: vec3f, far: f32) -> vec4f {
+  var out = vec4f(0); if (told.beams == 0u || frame.haze.x < 1e-4) { return out; }
+  let night = lamps.mid.w >= 0.5; let day = frame.horizon.w * bright_of(frame.glow.rgb) > 1e-3 && frame.sun_dir.y > 0.0; if (!night && !day) { return out; }
+  let long = min(far, select(260.0, 90.0, night)); let begins = fract(f32(mixed(dot_id) >> 8u) / 16777216.0 + f32(told.seed & 0xffffu) * 0.61803399);
+  for (var i = 0u; i < told.beams; i++) {
+    let s = (f32(i) + fract(begins + f32(i) * 0.38)) / f32(told.beams); let t = long * s; let at = frame.eye.xyz + d * t; let thick = frame.haze.x * exp(-max(at.y - frame.haze.z, 0.0) / frame.haze.y);
+    if (day) { if (!free_way(at, normalize(frame.sun_dir.xyz), told.reach)) { out.w += 1.0 / f32(told.beams); } }
+    if (night) {
+      let c = lamp_cell(at); if (c < 0) { continue; } var u = chance_(); var all = 0.0; var its = 0.0; var best = vec3f(0); var to = vec3f(0);
+      for (var k = 0; k < 16; k++) {
+        let n = lamp_of(c, k); if (n == 0u) { break; } let l = lamps.all[n - 1u]; let w = lamp_way(l, at); if (w.w <= 0.0) { continue; }
+        // (drops and dust throw light on ahead more than back)
+        let on = dot(d, w.xyz); let e = l.colour.rgb * min(w.w, 1.5) * 0.25 * 0.64 / pow(1.36 - 1.2 * on, 1.5); let b = bright_of(e); all += b; let p = b / max(all, 1e-9);
+        if (u < p) { u /= p; best = e; its = b; to = l.at.xyz; } else { u = (u - p) / max(1.0 - p, 1e-6); }
+      }
+      if (its <= 1e-7) { continue; } let way = to - at; let r = length(way); if (r > 0.5 && !free_way(at, way / r, max(r - 0.3, r * 0.5))) { continue; }
+      out += vec4f(best * (all / its * thick * long / f32(told.beams) * exp(-thick * t)), 0);
+    }
+  }
+  return vec4f(min(out.rgb, vec3f(4.0)), out.w);
+}
+/// the sun in the air as `hazed` has it near by
+fn sun_in_air(at: vec3f) -> vec3f {
+  let to = at - frame.eye.xyz; let far = length(to); let through = air(frame.eye.xyz, at).w; let toward = dot(to / max(far, 1e-3), frame.sun_dir.xyz);
+  let near = frame.horizon.w * pow(0.09 / (1.49 - 1.4 * toward), 1.5) * (1.0 - pow(through, 14.0)) * through * through; return frame.glow.rgb * near * (0.5 + 0.5 * through);
+}
 /// what paths brought: thrown about by the first surface, and mirrored by it; and how far off that was, m
 var<private> soft: vec3f; var<private> shiny: vec3f; var<private> mirror_far: f32;
 fn bring(mirrored_: bool, c: vec3f) { if (mirrored_) { shiny += c; } else { soft += c; } }
 /// what the eye's own ray met
+/// m the eye sees: as far as there is land
+const SIGHT = 200000.0;
 struct First { met: bool, m: Met, r: RayIntersection }
 /// The eye's ray, and `paths` of them on from what it met. (Each thing asked of the scene stands here once: whoever makes a program for a card of this writes out
 /// every call, and what a place is made of is long.)
 fn follow(way: vec3f, paths: u32) -> First {
   var f: First; f.met = false; var o = frame.eye.xyz; var d = way; var m: Met; var left = vec3f(1); var wide = 0.0; var spread = told.spread; var b = 0u; var passed = 0u; var turned = false; var by_mirror = false; var path = 0u; var thrown = false;
   loop {
-    let r = cast_ray(o, d, told.reach, wide, spread, select(3u, 7u, b > 0u)); let none = r.kind == RAY_QUERY_INTERSECTION_NONE; var on = !none;
+    let r = cast_ray(o, d, select(told.reach, SIGHT, b == 0u), wide, spread, select(11u, 7u, b > 0u)); let none = r.kind == RAY_QUERY_INTERSECTION_NONE; var on = !none;
     if (f.met) {
       if (by_mirror && !turned) { mirror_far += select(r.t, 5000.0, none); }
       turned = turned || b > 0u;
       if (none) { bring(by_mirror, min(left * select(mirrored(d), sky_light(d), thrown), vec3f(12.0))); } else if (b > told.bounces) { on = false; }
     } else if (none) { return f; }
     if (on) { wide += r.t * spread; m = meet(r, o, d, wide);
+      // the air on a way that is not the eye's own
+      if (f.met) { let a = air(o, m.at); if (a.w < 0.998) { bring(by_mirror, min(left * a.rgb * (1.0 - a.w), vec3f(12.0))); left *= a.w; } }
       // What was asked for its light is not to give it twice: a lamp's glass, and a window near the eye. (Those too far off to be asked are left out as well: they are so
       // small from there that one ray in thousands meets one, which is a white dot and no light)
+      if (m.asked == 3u && !thrown) { m.glow = vec3f(0); }
       if (thrown && dot(m.glow, vec3f(1)) > 0.0) {
-        let kind = rows[r.instance_custom_data + r.geometry_index].a.x & 0xffu;
-        if (kind == THING_ && lamps.mid.w >= 0.5) { m.glow = vec3f(0); } else if (kind == HOUSE_ && told.panes > 0u) { m.glow *= smoothstep(PANE_EYE - 25.0, PANE_EYE - 5.0, distance(m.at, frame.eye.xyz)); }
+        if (m.asked == 1u && lamps.mid.w >= 0.5) { m.glow = vec3f(0); } else if (m.asked == 2u && told.panes > 0u) { m.glow *= smoothstep(PANE_EYE - 25.0, PANE_EYE - 5.0, distance(m.at, frame.eye.xyz)); }
       }
       if (!f.met) { f.met = true; f.m = m; f.r = r; } }
     // what is met is lit, and where a path ends the next one begins with what the eye saw
@@ -197,7 +239,9 @@ fn follow(way: vec3f, paths: u32) -> First {
         m = f.m; d = way; left = vec3f(1); wide = f.r.t * told.spread; spread = told.spread; b = 0u; passed = 0u; turned = false; by_mirror = false; thrown = false;
       }
       let v = -d;
-      if (m.open < 1.0 && roll() >= m.open && passed < 6u) { passed++; o = off(m.at, -m.ng); break; }
+      if (m.open < 1.0 && roll() >= m.open && passed < 6u) { passed++; o = off(m.at, -m.ng);
+        // (into water steeper than it came, and out of it flatter)
+        if (m.bends) { let q = refract(d, m.n, select(1.33, 0.75, d.y < 0.0)); if (dot(q, q) > 0.5) { d = q; } } break; }
       let mirrors = mirrors_(m); var sun = by_sun(m, v, mirrors);
       if (lamps.mid.w >= 0.5) { let n = select(1u, told.lights, b == 0u); for (var i = 0u; i < n; i++) { let l = by_lamp(m, v, mirrors); sun.soft += l.soft / f32(n); sun.shiny += l.shiny / f32(n); } }
       if (told.panes > 0u) { let n = select(1u, told.panes, b == 0u); for (var i = 0u; i < n; i++) { sun.soft += by_pane(m, v) / f32(n); } }
@@ -233,7 +277,8 @@ fn sound(c: vec3f, most: f32) -> vec3f { return select(vec3f(0), clamp(c, vec3f(
   let i = id.y * told.size.x + id.x; dot_id = mixed(i); dice = mixed(dot_id ^ mixed(told.seed));
   // anywhere in the dot, and a little into its neighbours: a tent
   let j = vec2f(roll() + roll(), roll() + roll()) - 0.5; let uv = (vec2f(id.xy) + j) / vec2f(told.size); let d = way_of(uv);
-  let f = follow(d, 1u); var c: vec3f; textureStore(to_surface, vec2i(id.xy), vec4u(bitcast<u32>(select(1e9, f.r.t, f.met)), 0u, 0u, 0u)); if (f.met) { c = hazed(soft + shiny + f.m.glow * f.m.open, f.m.at); } else { c = sky_seen(d, uv); }
+  let f = follow(d, 1u); var c: vec3f; textureStore(to_surface, vec2i(id.xy), vec4u(bitcast<u32>(select(1e9, f.r.t, f.met)), 0u, 0u, 0u)); let in_air = beams(d, select(1e4, f.r.t, f.met));
+  if (f.met) { c = max(hazed(soft + shiny + f.m.glow * f.m.open, f.m.at) - sun_in_air(f.m.at) * in_air.w, vec3f(0)) + in_air.rgb; } else { c = sky_seen(d, uv) + in_air.rgb; }
   sum[i] = select(sum[i], vec4f(0), told.before == 0u) + vec4f(sound(c, 1000.0), 1);
 }
 fn folded(n: vec3f) -> vec2f { let p = n.xz / (abs(n.x) + abs(n.y) + abs(n.z)); return select((1.0 - abs(p.yx)) * select(vec2f(-1), vec2f(1), p >= vec2f(0)), p, n.y >= 0.0); }
@@ -244,9 +289,9 @@ fn uv_was(at: vec4f) -> vec2f { let q = told.was_clip * at; return q.xy / max(q.
   let i = id.y * told.size.x + id.x; dot_id = mixed(i); dice = mixed(dot_id ^ mixed(told.seed));
   // the same place in every dot of a picture, and another in the next: `settle` puts them together
   let uv = (vec2f(id.xy) + 0.5 + told.jitter) / vec2f(told.size); let d = way_of(uv); let p = vec2i(id.xy);
-  let f = follow(d, told.rays); let m = f.m; let r = f.r;
+  let f = follow(d, told.rays); let m = f.m; let r = f.r; let in_air = beams(d, select(1e4, r.t, f.met));
   if (!f.met) {
-    textureStore(to_plain, p, vec4f(sound(sky_seen(d, uv), 1000.0), 0)); textureStore(to_soft, p, vec4f(0)); textureStore(to_shiny, p, vec4f(0));
+    textureStore(to_plain, p, vec4f(sound(sky_seen(d, uv) + in_air.rgb, 1000.0), 0)); textureStore(to_soft, p, vec4f(0)); textureStore(to_shiny, p, vec4f(0));
     textureStore(to_surface, p, vec4u(bitcast<u32>(1e9), 0u, 0u, pack2x16float(uv_was(vec4f(d, 0)) - uv))); return;
   }
   // (What is no plane has no neighbours to be compared with by the way it faces. And a blade that is dark at its foot also has little light there: colour and light
@@ -255,8 +300,8 @@ fn uv_was(at: vec4f) -> vec2f { let q = told.was_clip * at; return q.xy / max(q.
   let n = 1.0 / f32(told.rays); let own = select(clamp(own_of(m, -d) + m.thin, vec3f(0.01), vec3f(0.98)), vec3f(1), ragged);
   var before = m.at; let which = r.instance_custom_data;
   if (which < told.moving) { let q = vec4f(r.world_to_object * vec4f(m.at, 1), 1); before = vec3f(dot(was[which * 3u], q), dot(was[which * 3u + 1u], q), dot(was[which * 3u + 2u], q)); }
-  textureStore(to_plain, p, vec4f(sound(m.glow * m.open, 200.0), 1));
+  textureStore(to_plain, p, vec4f(sound(m.glow * m.open, 200.0), in_air.w));
   textureStore(to_soft, p, vec4f(sound(soft * n / own, 200.0), distance(before, told.was_eye.xyz)));
-  textureStore(to_shiny, p, vec4f(sound(shiny * n, 60.0), mirror_far * n));
+  textureStore(to_shiny, p, vec4f(sound(shiny * n + in_air.rgb, 60.0), mirror_far * n));
   textureStore(to_surface, p, vec4u(bitcast<u32>(r.t), pack2x16snorm(folded(m.n)), pack4x8unorm(vec4f(sqrt(own), m.rough)), pack2x16float(uv_was(vec4f(before, 1)) - uv)));
 }
