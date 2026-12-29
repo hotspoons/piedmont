@@ -1,9 +1,16 @@
 {
   "vehicle": 1,
   "id": "walk-third",
-  "name": "On foot, third person",
-  "note": "the same person, seen from behind",
-  "extends": "walk",
-  "order": 140,
-  "camera": { "first": false }
+  "name": "On foot",
+  "note": "first person or from behind: the view key",
+  "class": "person",
+  "order": 130,
+  "icon": "m-walk",
+  "mass": 80,
+  "size": { "length": 0.6, "width": 0.6, "height": 1.8 },
+  "body": { "radius": 0.3, "height": 1.8, "step": 0.45 },
+  "person": true,
+  "camera": { "back": 3.4, "up": 0.7, "look": 1.45, "eye": [0.08, 1.66] },
+  "movement": { "model": "legs", "walk": 2.2, "run": 6.4, "accel": 14, "turn": 10, "jump": 3.6, "stride": [1.5, 2.9] },
+  "model": { "figure": "person" }
 }

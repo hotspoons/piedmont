@@ -57,8 +57,8 @@ export default defineGame({
   setup(api) {
     // ---- 1 · how the player gets about -----------------------------------------------------
     //
-    // Each of these is a controller, not a setting. 'drive' is the car; 'walk' and 'walk-third'
-    // are on foot; the rest fly, with real masses and thrusts (see @apex/program TRANSPORT).
+    // Each of these is a controller, not a setting. 'drive' is the car; 'walk-third' is
+    // on foot, and the view key goes to first person; the rest fly, with real masses and thrusts (see @apex/program TRANSPORT).
     api.transport('drive')
     api.goal('Drive. Press F to fly, G to get out and walk.')
 

@@ -179,6 +179,8 @@ export interface ModeRow {
   mass: number
   /** it can be left standing and got into again; absent, it is the player's own body */
   board?: Board
+  /** an animal: it bites, grazes and leaves heaps (mouth.ts) */
+  animal?: boolean
   /** a person, who can get into things */
   boards?: boolean
   /** worn or ridden by somebody who may get into a car with it (modes/gear.ts) */
@@ -206,8 +208,18 @@ export interface Guns { at: readonly (readonly [number, number, number])[]; cone
 export type ModeId = BuiltinVehicle | (string & {})
 /** the engine's own that Tab goes through, in its order: the tuning panel has a knob for each */
 export const MODE_IDS: readonly BuiltinVehicle[] = VEHICLES.list().filter((v) => v.def.tab).map((v) => v.id as BuiltinVehicle)
+/**
+ * Names a way of getting about used to have, and the view that went with it. Walking in first person was one of its own
+ * until the view key could do it (Rich, 2026-12-28). A world that defines a vehicle of that name has its own.
+ */
+const WAS: Record<string, { id: ModeId; first: boolean }> = { walk: { id: 'walk-third', first: true } }
+const was = (id: string) => (Object.hasOwn(WAS, id) && VEHICLES.get(id)?.def.abstract ? WAS[id] : null)
+/** the name it goes by now */
+export const modeNow = (id: ModeId): ModeId => was(id)?.id ?? id
+/** does the name mean the view through its own eyes? */
+export const wasFirst = (id: ModeId): boolean => !!was(id)?.first
 /** can it be driven? */
-export const isMode = (id: string): id is ModeId => !!VEHICLES.get(id) && !VEHICLES.get(id)!.def.abstract
+export const isMode = (id: string): id is ModeId => !!VEHICLES.get(id) && (!!was(id) || !VEHICLES.get(id)!.def.abstract)
 /** what the game asks about it; for a name nobody has defined, the cart that stands in. Look it up, do not keep it */
 export const modeRow = (id: ModeId): ModeRow => VEHICLES.use(id).row
 /** everything there is to get about in now, in order */
@@ -223,8 +235,10 @@ export type Override = -1 | 0 | 1
  */
 export function offeredModes(world: Partial<Record<string, boolean>> | null | undefined, override: (id: ModeId) => number = () => 0): ModeId[] {
   const out = VEHICLES.list().filter(({ id, def }) => {
-    const o = Math.round(override(id))
-    return o ? o > 0 : world?.[id] ?? def.tab
+    const o = Math.round(override(id)), old = Object.keys(WAS).find((k) => was(k)?.id === id)
+    // a world that offered it by its old name offers it
+    const says = old && world?.[old] !== undefined ? world[old] || world[id] : world?.[id]
+    return o ? o > 0 : says ?? def.tab
   }).map((v) => v.id)
   return out.length ? out : ['drive']
 }

@@ -284,6 +284,12 @@ export class LooseCars {
     return best
   }
 
+  /** is there one here, parked or knocked loose? */
+  has(at: V3): boolean {
+    let any = this.list.some((l) => !!l.mesh && Math.hypot(l.mesh.position.x - at.x, l.mesh.position.y + 0.7 - at.y, l.mesh.position.z - at.z) < 2.6)
+    if (!any) parkedWithin(at.x, at.z, 4, (c) => { any ||= meets(c, at.x, at.y, at.z, at.x, at.y, at.z, 0.3) !== null })
+    return any
+  }
   /** the car a shot landed on */
   private struck(at: V3): Loose | null {
     let best: Loose | null = null, bd = 2.6

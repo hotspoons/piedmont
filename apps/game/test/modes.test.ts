@@ -1,7 +1,8 @@
 // The ways of getting about: the table, the order Tab takes, and that each mode moves through a
 // world of walls, kerbs, slopes and water the way it should.
+import { VEHICLES } from '../src/game/vehicles/library'
 import { describe, expect, it } from 'vitest'
-import { MODE_IDS, modeKnob, modeRow, nextMode, offeredModes, type ModeId } from '../src/game/modes/registry'
+import { isMode, MODE_IDS, type ModeId, modeIds, modeKnob, modeNow, modeRow, nextMode, offeredModes, wasFirst } from '../src/game/modes/registry'
 import { STILL, modeState, stepMode, waterOver, type Around, type Intent, type ModeState } from '../src/game/modes/motion'
 import { placeMode } from '../src/game/modes/place'
 import { FIGURES } from '../src/game/modes/figures'
@@ -38,6 +39,25 @@ const run = (id: ModeId, s: ModeState, c: Partial<Intent>, secs: number, w: Arou
 }
 const origin = { x: 0, y: 0, z: 0 }
 const finite = (s: ModeState) => [s.at.x, s.at.y, s.at.z, s.vel.x, s.vel.y, s.vel.z, s.yaw, s.pitch, s.roll].every(Number.isFinite)
+
+describe('walking in first person, which was a mode of its own', () => {
+  it('is in no list any more, and its name still means it', () => {
+    expect(modeIds()).not.toContain('walk'); expect(MODE_IDS).not.toContain('walk'); expect(modeIds()).toContain('walk-third')
+    expect([isMode('walk'), modeNow('walk'), wasFirst('walk'), wasFirst('walk-third'), modeNow('horse')]).toEqual([true, 'walk-third', true, false, 'horse'])
+    expect(modeRow('walk').camera.first).toBe(true); expect(modeRow('walk-third').camera.first).toBeFalsy()
+    expect(modeRow('walk').motion).toEqual(modeRow('walk-third').motion)
+  })
+  it('is offered by a world that asks for it by either name', () => {
+    // `walk: false` took away the view from inside and never the walking
+    const off = (w: Record<string, boolean>) => offeredModes(w).includes('walk-third')
+    expect([off({}), off({ walk: true, 'walk-third': false }), off({ walk: false }), off({ 'walk-third': false }), off({ walk: false, 'walk-third': true })]).toEqual([true, true, true, false, true])
+  })
+  it('leaves the name to a world that has a vehicle called that', () => {
+    VEHICLES.define({ vehicle: 1, id: 'walk', name: 'Stilts', extends: 'walk-third' }, 'world')
+    try { expect([modeNow('walk'), wasFirst('walk'), modeIds().includes('walk')]).toEqual(['walk', false, true]) } finally { VEHICLES.remove('world') }
+    expect(modeNow('walk')).toBe('walk-third')
+  })
+})
 
 describe('the table', () => {
   it('has a figure, a set of keys and a size for every mode', () => {

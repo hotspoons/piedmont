@@ -105,13 +105,15 @@ describe('what can be left standing', () => {
 describe('a program', () => {
   const api = () => {
     const events = new ModeEvents()
-    const m = { current: () => 'walk', offered: () => ['walk'], set: vi.fn(() => true), offer: vi.fn(), lock: vi.fn(), keys: vi.fn(), enter: () => true, exit: () => true, place: vi.fn(() => 7), remove: vi.fn(), on: (k, f) => events.on(k, f) } as unknown as ModesApi
+    const m = { current: () => 'walk-third', offered: () => ['walk-third'], set: vi.fn(() => true), offer: vi.fn(), lock: vi.fn(), keys: vi.fn(), enter: () => true, exit: () => true, place: vi.fn(() => 7), remove: vi.fn(), on: (k, f) => events.on(k, f) } as unknown as ModesApi
     return { m, events }
   }
   it('gives back what it took, puts away what it put down, and stops listening', () => {
     const { m, events } = api(), undo: (() => void)[] = [], heard = vi.fn()
     const p = programModes(m, undo, (fn) => fn())
     p.offer(['walk', 'nonsense' as never])
+    // written before first person was a view: it hears the name it knows
+    expect([p.current(), p.offered()]).toEqual(['walk', ['walk']])
     p.lock(true)
     p.place('motorcycle', { x: 1, y: 2 })
     p.on('enter', heard)

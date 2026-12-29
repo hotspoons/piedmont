@@ -101,6 +101,13 @@ export class ModePlayer {
   get seenFrom(): View { return this.id ? this.views.get(this.id) ?? firstView(modeRow(this.id)) : 'behind' }
   get firstPerson(): boolean { return this.seenFrom === 'first' }
 
+  /** how one is to be seen from now on; `unless` they have already chosen for themselves */
+  seeFrom(id: ModeId, view: View, unless = false): void {
+    if (unless && this.views.has(id)) return
+    this.views.set(id, view)
+    if (this.id === id && this.held) this.take()
+  }
+
   /** turn the view: the walker's head, or the camera round everything else */
   lookBy(yaw: number, pitch: number): void {
     if (this.row?.scheme === 'foot') {

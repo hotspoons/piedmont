@@ -79,13 +79,14 @@ Escape menu (tap a key to set it, hold it to add a second).
 | Get in, on or out | G | Y |
 | Beside a car: put on what is in it | U | hold LB |
 | Reset the vehicle (put it back on the road), or get unstuck | R | hold Y |
-| Next view: from behind, first person; in the air also locked to the aircraft | C | View (left centre button) |
+| Next view: from behind, first person (on foot too: there is no separate way of getting about for it); in the air also locked to the aircraft | C | View (left centre button) |
 | Pause menu | Escape | Start |
-| The whole map (holds the game still) | N | D-pad ▼, unless the game uses it; on foot or as an animal, left trigger too |
+| The whole map (holds the game still) | N | D-pad ▼, unless the game uses it |
 | Small map: closer / further out / its own zoom again | = / − / 0 | can be bound |
 | Open or fold the list of objectives | O | can be bound |
 | Hide the interface | M | |
-| Next way of getting about (Shift+Tab: the one before) | Tab | |
+| Next way of getting about (Shift+Tab: the one before) | Tab | D-pad right, left |
+| A new one of the vehicle the switch lands on | hold Tab, half a second | hold D-pad right or left |
 | Free camera / back to where you were | V | |
 | On foot / back | B | |
 
@@ -98,6 +99,17 @@ In a fight LB is still the guard.
 Y answers when you let it go; held, a ring fills and then the vehicle is reset. On foot Y is also
 the heavy blow. With somebody after you at arm's length it is the blow, even beside a car. Otherwise,
 beside anything you can get into, it is the door. With nothing to get into and people about it is the blow.
+
+**As an animal** (horse, deer, fox, hawk)
+
+| Action | Keyboard | Gamepad |
+|---|---|---|
+| Bite what is close in front, the nearest first: a person, a vehicle, another animal. With nothing there: graze, until you move | J, click | X |
+| Leave a heap | X | B |
+| Dodge, in a fight | Left Ctrl | RB |
+
+People are hurt and run or fight back, a car gets a dent, and a horse that stands about bolts. A heap is as big as the
+animal; it is gone after four minutes, or when there are sixty.
 
 **Driving a car**
 
@@ -122,7 +134,9 @@ nothing to hold out, unless the world or the game gives drivers one. People run 
 **The D-pad** belongs to the game you are playing, which says what it does. In a game's own menu it moves, A
 chooses and B leaves. Where a game has a list of objectives and says nothing else, ◀ and ▶ go through it (Q / E),
 and on foot with more than one spell ▼ is the next spell. Otherwise ▼ opens the whole map and shuts it again. While nothing has a use for ◀ and ▶ they change what you get about in: the one before and the
-next, as Shift+Tab and Tab do. A game that keeps you in one vehicle, or a button you have bound yourself, comes first.
+next, as Shift+Tab and Tab do. Held for half a second as
+it lands on a vehicle, there is a new one without a scratch on the nearest road and you are in it; the old one stays
+parked, and the last six of those are kept. A game that keeps you in one vehicle, or a button you have bound yourself, comes first.
 
 The gamepad's B button is "back" in menus and is left free on the road.
 
@@ -132,7 +146,7 @@ objective is the thick yellow line, with the distance to the next turn in the co
 Things out of its sight are held at its edge. **Playing** in the Escape menu has its size, whether it
 turns with you and whether it leans.
 
-**The whole map** opens with N, a click of the left stick (on foot the left trigger, since the click there is running), or a click on the small one. The game stands
+**The whole map** opens with N, D-pad ▼ or a click on the small one, whatever you are. The game stands
 still while it is up.
 
 | On the whole map | Mouse or touch | Keyboard | Gamepad |
@@ -171,7 +185,7 @@ offer only some of them, and a level can stop you changing.
   stop at deep water; back out of it.
 - **On water**: jet ski, motor boat, rowing boat, kayak. They are put on the nearest water; where there is none
   near, Tab passes over them. They have no brakes to speak of: let go early.
-- **On legs**: on foot (first or third person), horse, deer, fox. They swim, and climb out on a bank or a low pier.
+- **On legs**: on foot, horse, deer, fox. They swim, and climb out on a bank or a low pier.
 - **In the air**: hawk, winged person, ornithopter, helicopter, prop plane, jet, drone, UFO. The hawk
   and the winged person also walk: Space takes off, and they land on their feet.
 
