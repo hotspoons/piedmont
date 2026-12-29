@@ -14,7 +14,7 @@ The order of the work, who has what, and what must land in both versions: [rust-
 |---|---|
 | Rooms by night and on other maps; then makers, step 1 ([makers.md](makers.md)): houses and rooms through the table; then loading and memory of large maps | `look/rust` |
 | The map and routes; then things that break; then weapons | `look/rust-people` |
-| What stands about a place: walls by class of building, upkeep; then undergrowth, shrubs, crops, litter; then rocks, retaining walls, guard rails, masts, more road signs | `look/rust-places` |
+| What stands about a place: surveyed street trees; then rocks, retaining walls, guard rails, masts, more road signs | `look/rust-places` |
 | Ray traced renderer, off unless chosen: reflections, lamps, insides (`ray-tracing.md`) | `look/rust-rays` |
 
 ## Parts that can be given away
@@ -24,7 +24,7 @@ Each is nearly alone in its files.
 | | Size | Touches |
 |---|---|---|
 | A weapon in the hand, a gun out of the window, dents | L | `engine/arms.rs`, `view/arms.rs`, `view/figures/` |
-| Undergrowth, tufts, shrubs at houses, crops, strays | L | new `view/under.rs`, `render/grove.rs`, `view/trees/species.rs` |
+| Low plants and litter in the ray tracer (`Piece.low`, `Piece.litter`): it draws neither | M | `rays/world.rs` |
 | Air traffic | L | new `engine/flights.rs`, new `view/flights.rs`, `render/things.rs` |
 | Real weather | M | new `engine/weather/real.rs`, `engine/weather/mod.rs`; needs a rule for asking outside services |
 | Stunts | L | new `engine/stunts.rs`, `engine/car.rs`, new `view/stunts.rs` |
@@ -150,7 +150,7 @@ Each is nearly alone in its files.
 | Street lamps, lamps of car parks | `world/roadside.ts`, `lotlamps.ts` | There | | |
 | Power lines | `world/power.ts` | There | | |
 | Radio masts | `world/masts.ts` | Missing | S | `view/pylon.rs` |
-| Litter, weeds at a wall's foot | `world/litter.ts`, `strays.ts` | Missing | M | see undergrowth |
+| Litter, weeds at the foot of walls, fences, rails and poles and round car parks | `world/litter.ts`, `strays.ts` | There. The menu's upkeep changes how much litter lies, at once; not how many weeds stand | | `view/litter.rs`, `view/under.rs` |
 | Assets the editor placed, fixtures | `world/placements.ts`, `game/world/fixtures.ts` | Missing | L | needs `.glb` |
 
 ## Houses
@@ -173,7 +173,7 @@ Each is nearly alone in its files.
 | Trees that were surveyed, pits in the paving | `world/streettrees.ts`, `treepits.ts` | Missing: from the canopy only | S | `view/trees/mod.rs`, `engine/stand.rs` |
 | When it is green there | `flora/greenness.ts` | There: a map's `greenness.json` moves the grass, the ground's tint and the days its trees come into leaf and drop it, each by how the place differs from the one they were drawn for. Not: the leaves on the ground | | `engine/green.rs`, `view/light/mod.rs`, `view/trees/`. Read once; no cost after |
 | Grass blades, fallen leaves | `flora/sward.ts`, `turf.ts` | There | | |
-| Tufts, undergrowth, shrubs at houses, crops | `flora/tufts.ts`, `undergrowth.ts`, `world/beds.ts`, `crops.ts` | Missing | L | see above |
+| Tufts, undergrowth, shrubs at houses, crops | `flora/tufts.ts`, `undergrowth.ts`, `world/beds.ts`, `crops.ts` | There. Corn and soy stand plant by plant and by the day of the year (sown, high, dry, stubble); wheat and hay are long grass; a pumpkin field is a soy field. Not yet: orchards, nurseries, asters, bramble | S | `view/under.rs`, `view/trees/small.rs` |
 
 ## Sky, light, weather, picture
 

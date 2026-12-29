@@ -17,7 +17,7 @@ const PLAIN: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 #[derive(Clone, Copy)]
 struct Flora { eye: [f32; 4], view: [f32; 4], sun: [f32; 4], kinds: [[f32; 4]; KINDS * 2] }
 #[derive(Clone)]
-struct Up { corners: wgpu::Buffer, idx: wgpu::Buffer, small: bool, leaf_to: [u32; 4], bark: u32, bark_to: [u32; 4], coarse: u32, coarse_to: [u32; 4], size: [f32; 2] }
+struct Up { corners: wgpu::Buffer, idx: wgpu::Buffer, small: bool, leaf_to: [u32; 4], bark: u32, bark_to: [u32; 4], coarse: u32, coarse_to: [u32; 4], size: [f32; 2], soon: f32 }
 impl Up {
     fn leaf(&self, share: usize) -> std::ops::Range<u32> { 0..self.leaf_to[share] }
     /// a branch a dot or two wide needs no roundness
@@ -96,7 +96,7 @@ impl Grove {
             card: kit.pipeline(d, "card.wgsl", How { own: own_, buffers: &card, soft: true, ..Default::default() }),
             cast: [shade.pipe(d, "treecast.wgsl", &["LEAF"], Some(&layout), &mesh, true), shade.pipe(d, "treecast.wgsl", &[], Some(&layout), &mesh, true), shade.pipe(d, "treecast.wgsl", &["CARD"], Some(&layout), &card, true)],
             bake: [two(&["LEAF"], &baking, &mesh[..1], true), two(&[], &baking, &mesh[..1], true)], half: (two(&["HALF"], &[Some(&half)], &[], false), half),
-            told: Flora { eye: [0.0; 4], view: [1000.0, 8.0, 0.35, 0.0], sun: [0.0, 1.0, 0.0, 0.0], kinds: [[0.0; 4]; KINDS * 2] },
+            told: Flora { eye: [0.0; 4], view: [1000.0, 8.0, 0.35, 0.0], sun: [0.0, 1.0, 0.0, 0.0], kinds: std::array::from_fn(|i| if i % 2 == 1 { [0.0, 0.0, 1.0, 0.0] } else { [0.0; 4] }) },
             layout, own, table, sampler, sheets, kinds: vec![None; b.kinds.min(KINDS)], weight, rows: Room::default(), cast_rows: Room::default(), near: vec![], casts: Default::default(),
         }
     }
@@ -125,8 +125,8 @@ impl Grove {
             if short.len() % 2 == 1 { short.push(0) }
             let idx = if small { bytes(&short) } else { bytes(&t.idx) };
             self.weight += (idx.len() + core::mem::size_of_val(&t.corners[..])) as u64;
-            self.kinds[*k] = Some(Up { corners: buffer(bytes::<Sprig>(&t.corners), wgpu::BufferUsages::VERTEX), idx: buffer(idx, wgpu::BufferUsages::INDEX), small, leaf_to: t.leaf_to, bark: t.bark, bark_to: t.bark_to, coarse: t.coarse, coarse_to: t.coarse_to, size: [t.height, t.radius] });
-            (self.told.kinds[k * 2], self.told.kinds[k * 2 + 1]) = ([t.height, t.radius, p.row as f32, p.bark as f32], [p.share, 1.0, 0.0, 0.0]);
+            self.kinds[*k] = Some(Up { corners: buffer(bytes::<Sprig>(&t.corners), wgpu::BufferUsages::VERTEX), idx: buffer(idx, wgpu::BufferUsages::INDEX), small, leaf_to: t.leaf_to, bark: t.bark, bark_to: t.bark_to, coarse: t.coarse, coarse_to: t.coarse_to, size: [t.height, t.radius], soon: p.soon });
+            (self.told.kinds[k * 2], self.told.kinds[k * 2 + 1]) = ([t.height, t.radius, p.row as f32, p.bark as f32], [p.share, 1.0, p.soon, f32::from(u8::from(p.rows))]);
         }
         g.queue.write_buffer(&self.table, 0, bytes(&[self.told]));
         self.photograph(g, p);
@@ -192,7 +192,7 @@ impl Grove {
             let ball = if t.lean == [0; 2] { ball } else { (t.at, t.tall + wide) };
             for (c, to) in cast.iter_mut().enumerate() { if shade.holds(c, ball) { to.push((kind as u32, *t)) } }
             if !in_view(sight, ball) { continue }
-            let dots = px / d.max(0.1) * (0.88 + 0.24 * f32::from(t.set[2]) / 255.0);
+            let dots = px / d.max(0.1) * (0.88 + 0.24 * f32::from(t.set[2]) / 255.0) / k.soon;
             if dots < self.swap * 0.88 { continue }
             let of = |full: f32, thin: f32, least: f32| { let k = (least + (1.0 - least) * ((dots - thin) / (full - thin)).clamp(0.0, 1.0)) * 1.12 + 0.004; [0.13, 0.25, 0.5].iter().position(|b| k <= *b).map_or(0, |i| 3 - i) as u32 };
             near.push(((kind as u32) << 4 | of(17.0, 8.5, 0.3) << 2 | of(45.0, 10.0, 0.12), *t));

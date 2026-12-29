@@ -6,7 +6,18 @@ pub(crate) mod traced;
 pub(crate) mod inner;
 
 #[derive(Clone)]
-struct Up { feet: Arc<Vec<Foot>>, /** which corners each building is */ stood: Arc<Vec<([u64; 2], [u32; 2])>>, lamps: Arc<Vec<Lamp>>, props: Arc<Vec<Thing>>, /** wires, and how many pieces of them */ wires: Option<(wgpu::Buffer, u32)>, weight: u64, photo_weight: u64, round: ([f32; 3], f32), ground: wgpu::Buffer, idx: wgpu::Buffer, grid: u64, count: u32, photo: wgpu::TextureView, own: wgpu::BindGroup, houses: Option<(wgpu::Buffer, wgpu::Buffer, u32, u32)>, deep: u32, ways: Option<(wgpu::Buffer, wgpu::Buffer, u32)>, water: Option<(wgpu::Buffer, wgpu::Buffer, u32)>, /** the trees here too: only near by is each looked at */ trees: Option<(Arc<Vec<Tree>>, (wgpu::Buffer, u32))> }
+struct Up { feet: Arc<Vec<Foot>>, /** which corners each building is */ stood: Arc<Vec<([u64; 2], [u32; 2])>>, lamps: Arc<Vec<Lamp>>, props: Arc<Vec<Thing>>, /** wires, and how many pieces of them */ wires: Option<(wgpu::Buffer, u32)>, weight: u64, photo_weight: u64, round: ([f32; 3], f32), ground: wgpu::Buffer, idx: wgpu::Buffer, grid: u64, count: u32, photo: wgpu::TextureView, own: wgpu::BindGroup, houses: Option<(wgpu::Buffer, wgpu::Buffer, u32, u32)>, deep: u32, ways: Option<(wgpu::Buffer, wgpu::Buffer, u32)>, water: Option<(wgpu::Buffer, wgpu::Buffer, u32)>, /** the trees here too: only near by is each looked at */ trees: Option<(Arc<Vec<Tree>>, (wgpu::Buffer, u32))>, /** the low plants, and a ball round each `HEAP` of them */ low: Option<(Arc<Vec<Tree>>, Arc<Vec<([f32; 3], f32)>>, (wgpu::Buffer, u32))>, /** what may lie about, and a ball round each `HEAP` of it */ litter: Arc<(Vec<Thing>, Vec<([f32; 3], f32)>)> }
+/// low plants that are looked at together, and how far off the last of them is drawn, m
+const HEAP: usize = 64;
+/// m: from how far off a cup in the gutter is drawn, and how near it has a shadow of its own
+const LITTER: f32 = 60.0;
+const SHADED: f32 = 14.0;
+/// How much lies about at a place kept so well (`amount` of shaders/stuff.wgsl, by `litter` of `lived-in` in world/upkeep.ts); `menu`: the upkeep asked for.
+fn lies(kept: f32, menu: f32, shows: f32) -> f32 {
+    let a = (0.26 * (1.0 + menu).min(1.0) + menu.max(0.0)).min(1.0);
+    (a + ((kept - 0.5) * 0.6 + (kept - 0.44).max(0.0) * (shows - 0.6)) * (a * 3.0).min(1.0)).clamp(0.0, 0.85)
+}
+const LOW: f32 = 260.0;
 /// a tile of the far ground
 #[derive(Clone)]
 struct Land { weight: u64, round: ([f32; 3], f32), ground: wgpu::Buffer, own: wgpu::BindGroup }
@@ -175,13 +186,23 @@ impl Scene {
         let size = |b: &[u8]| b.len() as u64;
         self.pieces.insert(key, Up {
             feet: Arc::new(p.feet.clone()), stood: Arc::new(p.stood.clone()), lamps: Arc::new(p.lamps.clone()), props: Arc::new(p.props.clone()),
-            photo_weight, weight: photo_weight + p.cover.as_deref().map_or(4, weight) + size(bytes(&p.ground)) + if same.is_some() { 0 } else { size(bytes(&p.idx)) } + size(bytes(&p.ways)) + size(bytes(&p.way_idx)) + size(bytes(&p.water)) + size(bytes(&p.water_idx)) + size(bytes(&p.houses)) + size(bytes(&p.house_idx)) + size(bytes(&p.trees)),
+            photo_weight, weight: photo_weight + p.cover.as_deref().map_or(4, weight) + size(bytes(&p.ground)) + if same.is_some() { 0 } else { size(bytes(&p.idx)) } + size(bytes(&p.ways)) + size(bytes(&p.way_idx)) + size(bytes(&p.water)) + size(bytes(&p.water_idx)) + size(bytes(&p.houses)) + size(bytes(&p.house_idx)) + size(bytes(&p.trees)) + size(bytes(&p.low)) + std::mem::size_of_val(&p.litter[..]) as u64,
             wires: (!p.wires.is_empty()).then(|| (buffer(bytes(&p.wires), v), p.wires.len() as u32)),
             deep: p.deep, round, ground: buffer(bytes(&p.ground), v), idx: same.unwrap_or_else(|| buffer(bytes(&p.idx), wgpu::BufferUsages::INDEX)), grid: p.grid, count: p.idx.len() as u32, photo, own,
             ways: (!p.ways.is_empty()).then(|| (buffer(bytes(&p.ways), v), buffer(bytes(&p.way_idx), wgpu::BufferUsages::INDEX), p.way_idx.len() as u32)),
             water: (!p.water_idx.is_empty()).then(|| (buffer(bytes(&p.water), v), buffer(bytes(&p.water_idx), wgpu::BufferUsages::INDEX), p.water_idx.len() as u32)),
             houses: (!p.houses.is_empty()).then(|| (buffer(bytes(&p.houses), v), buffer(bytes(&p.house_idx), wgpu::BufferUsages::INDEX), p.plain, p.house_idx.len() as u32)),
             trees: (!p.trees.is_empty()).then(|| (Arc::new(p.trees.clone()), (buffer(bytes(&p.trees), v), p.trees.len() as u32))),
+            litter: Arc::new((p.litter.clone(), p.litter.chunks(HEAP).map(|c| {
+                let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+                for t in c { for i in 0..3 { lo[i] = lo[i].min(t.m[i][3]); hi[i] = hi[i].max(t.m[i][3]) } }
+                ([0, 1, 2].map(|i| (lo[i] + hi[i]) / 2.0), (0..3).map(|i| (hi[i] - lo[i]).powi(2)).sum::<f32>().sqrt() / 2.0 + 0.6)
+            }).collect())),
+            low: (!p.low.is_empty()).then(|| (Arc::new(p.low.clone()), Arc::new(p.low.chunks(HEAP).map(|c| {
+                let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+                for t in c { for i in 0..3 { lo[i] = lo[i].min(t.at[i]); hi[i] = hi[i].max(t.at[i] + if i == 1 { t.tall } else { 0.0 }) } }
+                ([0, 1, 2].map(|i| (lo[i] + hi[i]) / 2.0), (0..3).map(|i| (hi[i] - lo[i]).powi(2)).sum::<f32>().sqrt() / 2.0 + 2.5)
+            }).collect()), (buffer(bytes(&p.low), v), p.low.len() as u32))),
         });
         // (what was broken off stays off, also where a finer piece comes)
         if !self.gone.is_empty() { let up = self.pieces.get_mut(&key).unwrap(); for at in p.feet.iter().map(|f| f.at).filter(|f| self.gone.contains(f)).collect::<HashSet<_>>() { up.lose(g, at); tell(&mut self.tracer, key, &p.feet, at) } }
@@ -259,10 +280,13 @@ impl Scene {
         self.rects.fill(g, s.rects);
         let rooms = self.room_lamps();
         let at_blocks = self.blocks.fill(g, s.blocks);
-        if let Some(w) = &mut self.grove { w.swap = self.far.trees as f32; let within = w.within(&s.eye, size[1]); w.aim(g, &s.eye, size[1], &open, &self.shade, s.sky.light.lamp, s.seconds, self.pieces.values().filter_map(|t| t.trees.as_ref().map(|w| (t.round, &w.0))).filter(|t| near(&s.eye, t.0) < within).map(|t| &t.1[..]).chain([&self.fallen[..]])) }
+        if let Some(w) = &mut self.grove { w.swap = self.far.trees as f32; let within = w.within(&s.eye, size[1]); w.aim(g, &s.eye, size[1], &open, &self.shade, s.sky.light.lamp, s.seconds, self.pieces.values().filter_map(|t| t.trees.as_ref().map(|w| (t.round, &w.0))).filter(|t| near(&s.eye, t.0) < within).map(|t| &t.1[..]).chain([&self.fallen[..]]).chain(self.pieces.values().filter(|t| near(&s.eye, t.round) < within).filter_map(|t| t.low.as_ref()).flat_map(|w| w.0.chunks(HEAP).zip(w.1.iter())).filter(|(_, b)| near(&s.eye, **b) < within).map(|t| t.0))) }
         let fields = self.meadow.aim(g, &s.eye, size[1], &open, self.stamp ^ (u64::from(s.sea.is_some()) << 63), s.ground);
         let props: Vec<&[Thing]> = self.pieces.values().filter(|t| !t.props.is_empty() && near(&s.eye, t.round) < self.far.props as f32).map(|t| &t.props[..]).collect();
-        self.things.aim(g, s.eye.eye, &sight, s.things, &props, self.far.props as f32);
+        let (menu, shows) = (s.weather.kept, self.kit.worn.shows as f32);
+        let litter: Vec<Thing> = if menu <= -1.0 { vec![] } else { self.pieces.values().filter(|t| !t.litter.0.is_empty() && near(&s.eye, t.round) < LITTER).flat_map(|t| t.litter.0.chunks(HEAP).zip(&t.litter.1)).filter(|(_, b)| near(&s.eye, **b) < LITTER).flat_map(|t| t.0)
+            .filter(|t| f32::from(t.tint[1][3]) / 255.0 <= lies(f32::from(t.tint[0][3]) / 255.0, menu, shows)).copied().collect() };
+        self.things.aim(g, s.eye.eye, &sight, s.things, &props, &litter, [self.far.props as f32, LITTER, SHADED]);
         self.lights.aim(g, &self.kit.lamps, s.eye.eye, s.sky.light.lamp[3], self.pieces.values().map(|t| &t.lamps[..]).chain([&rooms[..]]), s.lamps, s.own, self.far.lamps as f32);
         self.puffs.aim(g, s.eye.eye, &sight, s.puffs);
         self.veils.aim(g, s.veils, s.built);
@@ -361,7 +385,7 @@ impl Scene {
                     while i < 4 { let from = i; while i < 4 && q[i] { i += 1 } if i > from { r.draw_indexed(from as u32 * n..i as u32 * n, 0, 0..1); self.triangles += (i - from) as u32 * n / 3; self.draws += 1 } else { i += 1 } }
                 }
             }
-            if let Some(w) = self.grove.as_ref().filter(|_| self.trees) { let [t, n] = w.draw(&mut r, seen.iter().filter(|t| in_view(&open, t.round)).filter_map(|t| t.trees.as_ref()).map(|t| &t.1)); self.triangles += t; self.draws += n }
+            if let Some(w) = self.grove.as_ref().filter(|_| self.trees) { let [t, n] = w.draw(&mut r, seen.iter().filter(|t| in_view(&open, t.round)).flat_map(|t| t.trees.iter().map(|t| &t.1).chain(t.low.iter().filter(|_| near(&s.eye, t.round) < LOW).map(|t| &t.2)))); self.triangles += t; self.draws += n }
             if self.grass { let [t, n] = self.meadow.draw(&mut r); self.triangles += t; self.draws += n }
             self.things.under(&mut r);
             // last, so that only what is left open is painted

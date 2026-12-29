@@ -15,6 +15,8 @@ mod rooms;
 mod lamps;
 mod lots;
 mod tunnels;
+mod litter;
+mod under;
 pub mod veil;
 pub mod wake;
 mod kept;

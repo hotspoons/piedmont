@@ -6,7 +6,7 @@ struct Flora {
   view: vec4f,
   /// toward the sun
   sun: vec4f,
-  /// two to a kind: how high it is, how far its crown reaches, its row of leaves and its bark; the share of its leaves it has, and 1 once it is there
+  /// two to a kind: how high it is, how far its crown reaches, its row of leaves and its bark; the share of its leaves it has, 1 once it is there, how many times nearer than a tree it is let go, and 1 for a piece of a field
   kinds: array<vec4f, 128>,
 }
 @group(1) @binding(0) var<uniform> flora: Flora;
@@ -34,8 +34,12 @@ fn fallen(p: vec3f, lean: vec2f) -> vec3f {
   return p + to * (on * (c - 1.0) + p.y * s) + vec3f(0, p.y * (c - 1.0) - on * s, 0);
 }
 
-/// how many dots a metre of a tree covers; no two trees change at the same distance
-fn dots(at: vec3f, own: f32) -> f32 { return flora.view.x / max(distance(at, flora.eye.xyz), 0.1) * (0.88 + 0.24 * own); }
+/// how many dots a metre of a tree covers, a low plant as if it were so much further off; no two change at the same distance
+fn dots(t: Tree) -> f32 { return flora.view.x / max(distance(t.at, flora.eye.xyz), 0.1) * (0.88 + 0.24 * t.own) / flora.kinds[t.kind * 2u + 1u].z; }
+/// How far from where it is its light is asked for, toward the sun. A piece of a field stands among others of its kind, each of which throws a shadow like a board: far off those are left out, and what shades it is a tree or a cloud.
+fn clear_of(kind: u32, d: f32) -> vec3f { return flora.sun.xyz * (3.2 / max(flora.sun.y, 0.2) * flora.kinds[kind * 2u + 1u].w * (1.0 - smoothstep(25.0, 70.0, d))); }
+/// how far from its kind's colour one is, by its own number: from piece to piece of a field next to nothing
+fn apart(kind: u32, own: f32) -> f32 { return (own - 0.62) * mix(0.7, 0.12, flora.kinds[kind * 2u + 1u].w); }
 /// how much of the tree is a mesh, 1 near by and 0 where the card has taken over
 fn meshed(d: f32) -> f32 { return smoothstep(flora.view.y * 0.88, flora.view.y * 1.12, d); }
 fn dither(px: vec2f) -> f32 { return fract(52.9829189 * fract(dot(floor(px), vec2f(0.06711056, 0.00583715)))); }

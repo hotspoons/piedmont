@@ -289,9 +289,12 @@ pub struct Stop { pub at: P, pub dir: P, pub lights: bool }
 pub enum Zone { Kept, Rural }
 /// how land is looked after of which nobody says what it is (`placeOf` of world/upkeep.ts)
 pub(crate) const UNSAID: f64 = 0.02;
-/// `zone`: none where it only says how it is looked after, which is `care`: the higher, the less
+/// what a field grows
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Crop { Corn, Soy, Wheat, Hay }
+/// `zone`: none where it only says how it is looked after, which is `care`: the higher, the less; `crop`: what is in rows on it, none where it is no field
 #[derive(Debug)]
-pub struct Land { pub(crate) zone: Option<Zone>, pub(crate) care: f64, pub(crate) ring: Vec<P>, pub(crate) lo: P, pub(crate) hi: P, pub(crate) size: f64 }
+pub struct Land { pub(crate) zone: Option<Zone>, pub(crate) care: f64, pub crop: Option<Crop>, pub ring: Vec<P>, pub lo: P, pub hi: P, pub(crate) size: f64 }
 
 #[derive(Default)]
 pub struct Plan {
@@ -377,6 +380,8 @@ impl Plan {
         let near = |l: &&Arc<Land>, by: f64| x >= l.lo[0] - by && x <= l.hi[0] + by && z >= l.lo[1] - by && z <= l.hi[1] + by;
         self.land.iter().filter(|l| l.zone.is_some() && near(l, 0.0)).find(|l| within(&l.ring, x, z)).or_else(|| self.land.iter().filter(|l| l.zone == Some(Zone::Kept) && near(l, 40.0)).find(|l| from_ring(&l.ring, x, z) < 40.0)).and_then(|l| l.zone)
     }
+    /// the fields there are, the smaller first
+    pub fn fields(&self) -> impl Iterator<Item = (&Land, Crop)> { self.land.iter().filter_map(|l| Some((&**l, l.crop?))) }
     /// how the land there is looked after, from -0.3, a golf course, to 0.36, a dump: what is said of the smallest that is there
     pub fn care(&self, x: f64, z: f64) -> f64 { self.land.iter().find(|l| (0..2).all(|i| [x, z][i] >= l.lo[i] && [x, z][i] <= l.hi[i]) && within(&l.ring, x, z)).map_or(UNSAID, |l| l.care) }
     /// the nearest road within `reach`: which, how far from its middle, the point on it and the way it runs there

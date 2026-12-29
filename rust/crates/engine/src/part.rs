@@ -1,6 +1,6 @@
 //! A piece of what lies on a map: the whole of it, as a small map's manifest has it, or one square kilometre of a large
 //! one, which is a file of its own (`vt/0/<x>_<y>.json`, bake/vtiles.py). `Plan::join` puts pieces together again.
-use crate::{meet::meet, bridge::{Bridges, Deck}, files::breath, lots::Lot, power::Power, stand::Stood, plan::{area, guessed, UNSAID, network_of, road, Building, Land, Road, Stop, Zone}, water::Wet};
+use crate::{meet::meet, bridge::{Bridges, Deck}, files::breath, lots::Lot, power::Power, stand::Stood, plan::{area, guessed, UNSAID, network_of, road, Building, Crop, Land, Road, Stop, Zone}, water::Wet};
 use serde_json::{Map, Value};
 use std::{collections::HashMap, sync::Arc};
 
@@ -74,7 +74,7 @@ const KINDS: &[(&str, bool, &[&str])] = &[
     ("buildings", false, &["ring", "tags", "rect", "area_m2", "height_m", "height_src", "roof"]),
     ("intersections", false, &["list"]),
     ("driveways", true, &["service", "width_m", "coords"]), ("stubs", true, &["service", "width_m", "coords"]), ("sidewalks", true, TRAIL),
-    ("landuse", true, &["class", "ring"]), ("parking", true, &["kind", "surface", "ring", "holes"]), ("trails", true, TRAIL), ("rail", true, TRAIL), ("water", false, &["lines", "areas"]), ("power", false, &["lines", "supports"]),
+    ("landuse", true, &["class", "crop", "ring"]), ("parking", true, &["kind", "surface", "ring", "holes"]), ("trails", true, TRAIL), ("rail", true, TRAIL), ("water", false, &["lines", "areas"]), ("power", false, &["lines", "supports"]),
     ("pois", true, &["kind", "name", "x", "y"]), ("street", true, &["kind", "x", "y", "tags"]), ("barriers", true, &["kind", "height_m", "material", "coords"]), ("signals", true, &["masts", "signs"]),
 ];
 const TRAIL: &[&str] = &["kind", "width_m", "marked", "surface", "trailblazed", "coords"];
@@ -181,6 +181,20 @@ const CARE: &[(&str, f64)] = &[
     ("farmyard", 0.14), ("farmland", 0.06), ("basin", 0.1), ("scrub", 0.12), ("military", -0.06), ("residential", 0.0), ("education", -0.05), ("school", -0.05), ("religious", -0.1), ("institutional", -0.08),
     ("civic_admin", -0.12), ("cemetery", -0.16), ("grass", 0.0), ("village_green", -0.14), ("recreation_ground", -0.05), ("park", -0.08), ("garden", -0.18), ("flowerbed", -0.2), ("golf_course", -0.3), ("pitch", -0.12),
 ];
+/// What grows on a field: what the map says, and where it says nothing corn or beans, by where the field lies, so that a run of them is not one (scene.ts of the web game).
+fn crop(l: &Value, ring: &[P]) -> Option<Crop> {
+    if l["class"] != "farmland" { return None }
+    let said = l["crop"].as_str().or_else(|| l["crop"].as_array()?.first()?.as_str()).unwrap_or("").to_lowercase();
+    let any = |all: &[&str]| all.iter().any(|a| said.contains(a));
+    if any(&["corn", "maize"]) { return Some(Crop::Corn) }
+    if any(&["soy", "bean", "pumpkin", "potato", "vegetable", "tomato", "cabbage", "melon", "strawberr"]) { return Some(Crop::Soy) }
+    if any(&["wheat", "barley", "rye", "oat", "grain", "cereal"]) { return Some(Crop::Wheat) }
+    if any(&["hay", "grass", "alfalfa", "clover", "pasture"]) { return Some(Crop::Hay) }
+    let k = ring.len() as f64;
+    let m = [0, 1].map(|i| (ring.iter().map(|p| p[i]).sum::<f64>() / k * 7.3).round() as i64);
+    let h = (m[0].wrapping_mul(374_761_393) ^ m[1].wrapping_mul(668_265_263)) as u32;
+    Some(if (h ^ h >> 13).wrapping_mul(1_274_126_177) >> 31 == 0 { Crop::Corn } else { Crop::Soy })
+}
 fn land(l: &Value) -> Option<Land> {
     let class = l["class"].as_str()?;
     let care = CARE.iter().find(|c| c.0 == class).map(|c| c.1);
@@ -192,7 +206,7 @@ fn land(l: &Value) -> Option<Land> {
     };
     let ring = ring(l)?;
     let of = |f: fn(f64, f64) -> f64| [0, 1].map(|i| ring.iter().map(|p| p[i]).reduce(f).unwrap());
-    Some(Land { zone, care: care.unwrap_or(UNSAID), lo: of(f64::min), hi: of(f64::max), size: area(&ring).abs(), ring })
+    Some(Land { zone, care: care.unwrap_or(UNSAID), crop: crop(l, &ring), lo: of(f64::min), hi: of(f64::max), size: area(&ring).abs(), ring })
 }
 
 /// JSON a piece at a time: what nobody asked for is gone over and not made into anything
@@ -265,7 +279,7 @@ mod tests {
         ]),
         ("read elsewhere: site.rs, meet.rs, bridge.rs, the map and its credits", &["spine", "layers", "world", "vt", "frame", "bbox", "lidar", "photos", "geology", "junctions", "structures", "branches.structures", "surface"]),
         ("the game in the browser has a use for it, and this engine has none so far (docs/dev/rust-parity.md)", &[
-            "branches.end_lanes", "branches.fork_lanes", "branches.over_s", "branches.surface", "buildings.holes", "driveways.surface", "landuse.crop", "landuse_area", "parking.access", "street.h_m", "signals.bars", "intersections.paint", "sidewalk_zones",
+            "branches.end_lanes", "branches.fork_lanes", "branches.over_s", "branches.surface", "buildings.holes", "driveways.surface", "landuse_area", "parking.access", "street.h_m", "signals.bars", "intersections.paint", "sidewalk_zones",
             "stubs.highway", "stubs.lanes", "stubs.name", "stubs.oneway", "crossings", "masts", "walls", "rock", "cuts", "flora",
         ]),
     ];
