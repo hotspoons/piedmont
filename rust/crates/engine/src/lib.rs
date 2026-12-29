@@ -364,7 +364,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
     r.add("physics.step", 300, Rate::Step, |w, _| {
         // where there is no ground yet the car waits for it, and does not fall through
         let at = w.here();
-        let hold = w.car.is_some() && w.site.is_some() && (w.net.holds() || !w.terrain.has(at[0], at[2]));
+        let hold = w.car.is_some() && w.site.is_some() && (w.net.holds() || !w.terrain.has(at[0], at[2]) && !w.site.as_ref().is_some_and(|s| s.nothing(at[0], at[2])));
         if hold { if let Some(c) = &w.car { let v = c.velocity(&w.physics); c.shove(&mut w.physics, v.map(|v| -v), [0.0; 3]) } }
         w.was = w.now;
         w.physics.step();

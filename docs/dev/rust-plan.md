@@ -25,6 +25,7 @@ The Rust engine becomes the only version: as an app on macOS and Windows, later 
 | Route over the whole road graph, over bridges, found again on the way | live | in |
 | Map without walls; tap marks, hold teleports | live | in |
 | Held after a jump until the finest ground is solid; safety net for whoever is under the ground (`game/world/firmground.ts`) | live | in (`engine/net.rs`) |
+| No edge of the world: what flies is never put back, one drives on over the ground round the map, and only a game that sets `bounds` has an edge | live | in (`engine/net.rs`, `engine/outer.rs`; `app/tests/edge.rs` flies 30 km out over each side) |
 | Map names from `sites/index.json` | live | in |
 | Hold "next vehicle" for a new one | in work | in |
 | Left trigger opens no map on an animal | in work | in; to check with the map merged |

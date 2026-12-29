@@ -1,7 +1,9 @@
 //! The ground past where the finest tiles are drawn, out to the haze (world/outerground.ts, lod/pyramidstream.ts): the
-//! coarser levels of the map's own tiles, joined with those that were baked round the map. It is only looked at. Here is
-//! which of them are wanted from a place, and which quarters of which are drawn, so that there is never a hole and never two on one place.
-use piedmont_core::geo::{tile_bounds, Anchor};
+//! coarser levels of the map's own tiles, joined with those that were baked round the map. Here is which of them are wanted
+//! from a place, and which quarters of which are drawn, so that there is never a hole and never two on one place; and, for
+//! whoever goes on past the map's own ground, how high it lies (`Lie`): the world has no edge there.
+use crate::files::breath;
+use piedmont_core::{geo::{tile_bounds, Anchor}, pack, terrain::heights_slowly};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -9,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub type Id = (u32, u32, u32);
 /// `past`: it is not the map's own, and its open water is painted
 #[derive(Clone, Debug)]
-pub struct Far { pub zmin: f64, pub zscale: f64, pub pack: String, pub photo: Option<String>, pub past: bool, mid: [f64; 2], half: f64 }
+pub struct Far { pub zmin: f64, pub zscale: f64, pub pack: String, pub photo: Option<String>, pub past: bool, pub mid: [f64; 2], pub half: f64 }
 /// `finest`: the level that is not here, for it is what one drives on (site.rs)
 #[derive(Default)]
 pub struct Outer { pub tiles: BTreeMap<Id, Far>, roots: Vec<Id>, finest: u32, /** those that are drawn by their quarters at present */ split: BTreeSet<Id>, at: Option<[f64; 3]> }
@@ -24,7 +26,61 @@ pub fn files(index: &Value, e: &Value) -> (String, Option<String>) {
     let kind = index["texture_ktx2"].as_str().or(index["texture"].as_str()).unwrap_or("jpg");
     (format!("{stem}.pack"), (e["naip"] != Value::Bool(false)).then(|| format!("{stem}.{kind}")))
 }
+/// squares along a side of a tile of it, as it is drawn and as it is stood on
+pub const QUADS: usize = 48;
+/// Where the posts of a tile are, metres east, up and south, row by row from its north-west corner, and one more all round, for the slopes at the edge.
+pub async fn posts(b: &[u8], (z, x, y): Id, zmin: f64, zscale: f64, anchor: &Anchor) -> Result<Vec<[f64; 3]>, String> {
+    let dem = heights_slowly(pack::file(b, "dem.png").ok_or("no dem.png")?, zmin, zscale, breath).await?;
+    breath().await;
+    let [w, s, e, n] = tile_bounds(z, x, y);
+    // between the four dots round it
+    let height = |u: f64, v: f64| {
+        let of = |t: f64, n: usize| { let p = (t * n as f64 - 0.5).clamp(0.0, (n - 1) as f64); let i = (p as usize).min(n.max(2) - 2); (i, p - i as f64) };
+        let ((i, a), (k, b)) = (of(u, dem.w), of(v, dem.h));
+        let h = |i: usize, k: usize| f64::from(dem.data[k.min(dem.h - 1) * dem.w + i.min(dem.w - 1)]);
+        (h(i, k) * (1.0 - a) + h(i + 1, k) * a) * (1.0 - b) + (h(i, k + 1) * (1.0 - a) + h(i + 1, k + 1) * a) * b
+    };
+    const N: usize = QUADS;
+    let mut at: Vec<[f64; 3]> = Vec::with_capacity((N + 3) * (N + 3));
+    for r in 0..N + 3 { for c in 0..N + 3 {
+        let (u, v) = ((c as f64 - 1.0) / N as f64, (r as f64 - 1.0) / N as f64);
+        let p = anchor.to_local(w + (e - w) * u, n + (s - n) * v, height(u.clamp(0.0, 1.0), v.clamp(0.0, 1.0)));
+        at.push([p[0], p[2], -p[1]]);
+    } if r % 8 == 7 { breath().await } }
+    Ok(at)
+}
+/// How one of them lies, for whoever stands on it: the triangles that are drawn.
+pub struct Lie { at: Vec<[f32; 3]> }
+impl Lie {
+    pub async fn read(b: Result<Vec<u8>, String>, id: Id, t: &Far, anchor: &Anchor) -> Result<Lie, String> { Ok(Lie { at: posts(&b?, id, t.zmin, t.zscale, anchor).await?.into_iter().map(|p| p.map(|v| v as f32)).collect() }) }
+    /// how high it is at a place, if that is on this tile
+    pub fn height(&self, x: f64, z: f64) -> Option<f64> {
+        let p = |i: usize, k: usize| self.at[(k + 1) * (QUADS + 3) + i + 1].map(f64::from);
+        // how many steps from a post, by the steps to the next one east and the next one south
+        let steps = |q: [f64; 3], e: [f64; 3], s: [f64; 3], n: f64| {
+            let (a, b, d) = ([(e[0] - q[0]) / n, (e[2] - q[2]) / n], [(s[0] - q[0]) / n, (s[2] - q[2]) / n], [x - q[0], z - q[2]]);
+            let det = a[0] * b[1] - a[1] * b[0];
+            [(d[0] * b[1] - d[1] * b[0]) / det, (a[0] * d[1] - a[1] * d[0]) / det]
+        };
+        let [mut u, mut v] = steps(p(0, 0), p(QUADS, 0), p(0, QUADS), QUADS as f64);
+        let post = |v: f64| (v.max(0.0) as usize).min(QUADS - 1);
+        for _ in 0..2 { let (i, k) = (post(u), post(v)); let d = steps(p(i, k), p(i + 1, k), p(i, k + 1), 1.0); (u, v) = (i as f64 + d[0], k as f64 + d[1]) }
+        // (two tiles do not quite meet)
+        const EDGE: f64 = 0.01;
+        let most = QUADS as f64 + EDGE;
+        if !(u >= -EDGE && v >= -EDGE && u <= most && v <= most) { return None }
+        let (i, k) = (post(u), post(v));
+        let (a, b, h) = (u - i as f64, v - k as f64, |i: usize, k: usize| p(i, k)[1]);
+        Some(if a + b <= 1.0 { h(i, k) + (h(i + 1, k) - h(i, k)) * a + (h(i, k + 1) - h(i, k)) * b } else { let o = h(i + 1, k + 1); o + (h(i, k + 1) - o) * (1.0 - a) + (h(i + 1, k) - o) * (1.0 - b) })
+    }
+}
 impl Outer {
+    /// The tiles that are the finest there are of some of their ground, which is not the map's own (`own`: has it that one?): one goes on over these.
+    pub fn rim(&self, own: impl Fn((u32, u32)) -> bool) -> Vec<Id> {
+        let mut v: Vec<Id> = self.tiles.keys().filter(|id| kids(**id).iter().any(|k| if k.0 == self.finest { !own((k.1, k.2)) } else { !self.tiles.contains_key(k) })).copied().collect();
+        v.sort_by_key(|id| std::cmp::Reverse(id.0));
+        v
+    }
     /// `own`: the map's own index and `past`: the one of what lies round it. Where both have a tile, the second has it whole.
     pub fn read(own: &Value, past: Option<&Value>, anchor: &Anchor) -> Outer {
         let finest = own["zmax"].as_u64().unwrap_or(14) as u32;
@@ -87,6 +143,27 @@ impl Outer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn it_is_as_high_as_its_triangles() {
+        // twenty metres a square, a little askew, on a slope that is bent in every square
+        let q = 20.0;
+        let at = (0..(QUADS + 3) * (QUADS + 3)).map(|n| { let (c, r) = ((n % (QUADS + 3)) as f32 - 1.0, (n / (QUADS + 3)) as f32 - 1.0); [c * q + r * 0.1, c * 2.0 + (n % 2) as f32, r * q - c * 0.1] }).collect();
+        let l = Lie { at };
+        let p = |c: usize, r: usize| l.at[(r + 1) * (QUADS + 3) + c + 1].map(f64::from);
+        for (c, r) in [(0, 0), (7, 11), (47, 3), (48, 48)] { let a = p(c, r); assert!((l.height(a[0], a[2]).unwrap() - a[1]).abs() < 1e-3) }
+        let (a, b, c) = (p(5, 5), p(6, 5), p(5, 6));
+        let m = [0, 1, 2].map(|i| (a[i] + b[i] + c[i]) / 3.0);
+        assert!((l.height(m[0], m[2]).unwrap() - m[1]).abs() < 1e-3);
+        assert!(l.height(-5.0, 100.0).is_none() && l.height(100.0, 48.0 * 20.0 + 5.0).is_none());
+    }
+    #[test]
+    fn one_goes_on_over_the_finest_there_is() {
+        let o = small();
+        // its four quarters are there, and nothing under them
+        assert_eq!(o.rim(|_| false).len(), 4);
+        // and under one of them all that the map has itself
+        assert_eq!(o.rim(|k| k.0 / 2 == 2000 && k.1 / 2 == 3000).len(), 3);
+    }
     /// two levels round a map whose finest is the third
     fn small() -> Outer {
         let e = |z: u32, x: u32, y: u32| serde_json::json!({"z": z, "x": x, "y": y, "dem": {"zmin": 0, "zscale": 1}});

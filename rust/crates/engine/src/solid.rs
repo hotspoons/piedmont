@@ -143,7 +143,7 @@ pub fn solid(w: &mut World, budget: usize) {
 
     // The ground always has some of it: it is what one would fall through. What one stands on comes whole.
     let rows = budget.saturating_sub(did).max(STEP / 3).saturating_mul(ROWS);
-    let (made, whole) = terrain.step(physics, at[0], at[2], rows, &|x, z| site.ground(x, z), &site.decks.mouths, now);
+    let (made, whole) = terrain.step(physics, at[0], at[2], rows, &|x, z| site.ground(x, z).or_else(|| site.nothing(x, z).then_some(f64::NAN)), &site.decks.mouths, now);
     s.did = did + made / ROWS;
     s.done = (all && whole).then_some(([at[0], at[2]], now, told));
 }
