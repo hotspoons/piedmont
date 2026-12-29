@@ -424,6 +424,7 @@ impl Up {
                     g.queue.write_buffer(rows, u64::from(i) * core::mem::size_of::<Tree>() as u64, bytes(&[*t]));
                 },
                 Part::Lamp(i) => { let l = &mut Arc::make_mut(&mut self.lamps)[i as usize]; (l.range, l.colour, l.glass, l.wide) = (0.0, [0.0; 3], [0.0; 3], 0.0) }
+                Part::Wires(a, b) => if let Some((v, _)) = &self.wires { let one = core::mem::size_of::<[[f32; 3]; 2]>(); g.queue.write_buffer(v, u64::from(a) * one as u64, &vec![0; (b - a) as usize * one]) },
             }
         }
         (out, tree)
