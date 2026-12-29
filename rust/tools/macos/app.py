@@ -137,9 +137,10 @@ MAPS = [slug for slug, _ in json.loads((RUST / "tools" / "maps.json").read_text(
 
 
 def sounds(to: Path) -> None:
-    """the clips that are played. Those under old/ are only for the page where they are compared: they stay out, and so do their credits"""
-    shutil.copytree(RUST.parent / "apps/game/public/sounds", to, ignore=shutil.ignore_patterns("*.mp3", "old"))
+    """the clips that are played. Those under old/ are only for the page where they are compared (listen.html): they stay out, and so do their credits"""
+    shutil.copytree(RUST.parent / "apps/game/public/sounds", to, ignore=shutil.ignore_patterns("*.mp3", "old", "listen.*"))
     text = re.sub(r" The clips under `old/`.*", "", (to / "CREDITS.md").read_text())
+    text = text.replace("recordings Rich Siomporas made, and he is glad to share them", "recordings by the maker of this program")
     (to / "CREDITS.md").write_text("\n".join(l for l in text.split("\n") if "pipelines/sounds/own/" not in l))
 
 

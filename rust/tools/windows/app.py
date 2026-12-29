@@ -267,7 +267,8 @@ def ours() -> set[str]:
         host, _, path = re.sub(r"^\w+://([^@/]*@)?", "", url).partition("/")
         out |= {host, ".".join(host.split(".")[1:])} if host != "github.com" else {path.split("/")[0]}
     out |= {str(REPO).lower(), str(Path.home()).lower(), os.uname().nodename.lower()}
-    return {w for w in out if len(w) > 4 and w not in ("github.com",)}
+    # (a program commits as piedmont@localhost: the game's own name, and no machine. An address of that host is found by `private`)
+    return {w for w in out if len(w) > 4 and w not in ("github.com", "piedmont", "localhost")}
 
 
 ADDRESS = re.compile(rb"https?://(?:[^\s/@\"'<>]*@)?([A-Za-z0-9.-]+)")
