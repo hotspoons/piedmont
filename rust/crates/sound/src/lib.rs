@@ -284,7 +284,7 @@ impl Ears {
     }
     fn cars(&mut self, w: &World, dt: f64, eye: At) {
         let (Some(t), Some(s)) = (&w.traffic, &w.site) else { return };
-        if self.kg.is_empty() { self.kg = w.library.suited("traffic").iter().filter_map(|id| w.library.car(id, None).ok()).map(|c| c.spec.mass).collect(); if self.kg.is_empty() { self.kg.push(1400.0) } }
+        if self.kg.is_empty() { self.kg = w.library.traffic().iter().map(|c| c.0.spec.mass).collect(); if self.kg.is_empty() { self.kg.push(1400.0) } }
         let near = &mut self.near;
         near.clear();
         for (i, c) in t.t.d.cars.iter().enumerate() {
