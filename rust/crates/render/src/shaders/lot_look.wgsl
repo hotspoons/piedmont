@@ -33,8 +33,9 @@ fn lot_worn(c0: vec3f, v: Lay, d: Dot) -> vec3f {
     let arc = smoothstep(-0.2, 0.7, sin(atan2(q.y, q.x) + th.y * 6.28));
     c = mix(c, vec3f(0.017), max(line(far, 0.1, px), line(far - 1.5, 0.1, px)) * arc * (0.55 + 0.45 * d.m2.g) * 0.5 * spill);
   }
-  // green where there is a crack to root in
-  let root = line((d.m2.b - 0.012) * 0.55, 0.014 + 0.026 * sprout, px * 0.8) * smoothstep(0.8 - 0.42 * sprout, 0.96 - 0.34 * sprout, d.m1.g + 0.25 * d.m2.a);
+  // green where there is a crack to root in: tufts along it, frayed, with bare lengths between
+  let tuft = smoothstep(0.42, 0.62, noise(at * 9.0) * 0.6 + n2 * 0.4);
+  let root = tuft * line((d.m2.b - 0.012) * 0.55, (0.006 + 0.026 * sprout) * (0.3 + 1.1 * n2), px * 0.8) * smoothstep(0.8 - 0.42 * sprout, 0.96 - 0.34 * sprout, d.m1.g + 0.25 * d.m2.a);
   c = mix(c, mix(vec3f(0.036, 0.062, 0.015), vec3f(0.085, 0.1, 0.034), d.m2.a) * (0.6 + 0.8 * st.r), root * 0.85); rough = mix(rough, 1.0, root);
   return c;
 }

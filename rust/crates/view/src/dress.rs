@@ -261,15 +261,15 @@ async fn cover(t: &Tile, town: &Town) -> Option<Vec<Level>> {
         }
         breath().await;
     }
-    // how well each place is kept
-    let (mut field, mut kept) = (crate::kept::Field::new(plan, &town.kept), Vec::with_capacity((N * N) as usize));
-    for y in 0..N {
-        kept.extend((0..N).map(|x| { let p = [0, 1].map(|i| from[i] + (f64::from(x) + 0.5) * over[i] + (f64::from(y) + 0.5) * down[i]); (field.at(p[0], p[1]) * 255.0).round() as u8 }));
-        if y % 16 == 15 { breath().await }
+    // how well each place is kept, for two dots by two at once
+    let (mut field, mut kept) = (crate::kept::Field::new(plan, &town.kept), Vec::with_capacity((N * N / 4) as usize));
+    for y in 0..N / 2 {
+        kept.extend((0..N / 2).map(|x| { let p = [0, 1].map(|i| from[i] + f64::from(2 * x + 1) * over[i] + f64::from(2 * y + 1) * down[i]); (field.at(p[0], p[1]) * 255.0).round() as u8 }));
+        if y % 8 == 7 { breath().await }
     }
     let rgba = RgbaImage::from_fn(N, N, |x, y| {
         let (i, k) = ((x as usize * 2 + 1) * c.w / (2 * N as usize), (y as usize * 2 + 1) * c.h / (2 * N as usize));
-        image::Rgba([((f32::from(c.data[k * c.w + i]) / 4.0 - 1.5) * 60.0).clamp(0.0, 255.0) as u8, kept[(y * N + x) as usize], tall[((y / EACH) * (N / EACH) + x / EACH) as usize], edge[(y * N + x) as usize]])
+        image::Rgba([((f32::from(c.data[k * c.w + i]) / 4.0 - 1.5) * 60.0).clamp(0.0, 255.0) as u8, kept[(y / 2 * (N / 2) + x / 2) as usize], tall[((y / EACH) * (N / EACH) + x / EACH) as usize], edge[(y * N + x) as usize]])
     });
     Some(levels(rgba))
 }
@@ -324,7 +324,7 @@ fn sign(b: &Building, row: Option<&Row>, ground: crate::building::Ground, pois: 
         Some(Row::Village(v)) => Host { b, ring: [(0.0, 0.0), (0.0, -v.f.d), (v.f.l, -v.f.d), (v.f.l, 0.0)].map(|(s, o)| v.f.at(s, o)).to_vec(), over: v.eave - 0.6, row: true, village: Some(v), key },
         _ => {
             let own = if row.is_none() { footing(&ring, ground, b.height.max(2.4), false) } else { None };
-            let Some((base, high)) = own.as_ref().or(match row { Some(Row::Plain(s)) => Some(s), _ => None }).map(|s| (s.base, s.height)) else { return };
+            let Some((base, high)) = own.as_ref().or(match row { Some(Row::Plain(s) | Row::Town(s)) => Some(s), _ => None }).map(|s| (s.base, s.height)) else { return };
             // the band over the shop window, as shaders/front.wgsl has it
             let band = (storeys(style, high, b.tag("building:levels").parse().unwrap_or(0.0))[0] - 1.05).min(3.4) + 0.47;
             if band < 2.4 { return }
