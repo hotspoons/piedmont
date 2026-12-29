@@ -9,11 +9,25 @@ type P = [f64; 2];
 #[derive(Default)]
 pub struct Part {
     pub whole: bool,
-    pub roads: Vec<Arc<Road>>, pub paths: Vec<Arc<Road>>, pub walks: Vec<Arc<Road>>, /** trails and railways, by `trail` */ pub trails: Vec<Arc<Road>>, pub lots: Vec<Arc<Lot>>, pub buildings: Vec<Arc<Building>>, pub land: Vec<Arc<Land>>,
+    pub roads: Vec<Arc<Road>>, pub paths: Vec<Arc<Road>>, pub walks: Vec<Arc<Road>>, /** trails and railways, by `trail` */ pub trails: Vec<Arc<Road>>, pub lots: Vec<Arc<Lot>>, pub buildings: Vec<Arc<Building>>, pub pois: Vec<Arc<Poi>>, pub land: Vec<Arc<Land>>,
     /// the junctions as the traffic's network reads them, and its water
     pub junctions: String, pub water: Wet,
     /// bridges that no road is on
     pub loose: Vec<Arc<Deck>>, pub power: Power, pub stood: Stood,
+}
+/// A shop or an office that has a name, by the point the map has it at. In the web game's frame: east and NORTH. `trade`: whoever passes is meant to come in
+#[derive(Clone, Debug)]
+pub struct Poi { pub at: P, pub name: String, pub trade: bool }
+/// is this kind of place one with a board over its window?
+pub fn trade(kind: &str) -> bool {
+    const TRADES: [&str; 18] = ["restaurant", "cafe", "fast_food", "bar", "pub", "bank", "pharmacy", "ice_cream", "cinema", "theatre", "clinic", "dentist", "doctors", "post_office", "library", "nightclub", "veterinary", "childcare"];
+    let of = |key: &str, all: &[&str]| kind.strip_prefix(key).is_some_and(|k| all.iter().any(|a| k.starts_with(a)));
+    kind.starts_with("shop=") || of("tourism=", &["hotel", "hostel", "museum", "gallery"]) || of("amenity=", &TRADES)
+}
+fn poi(b: &Value) -> Option<Poi> {
+    let (kind, name) = (b["kind"].as_str()?, b["name"].as_str().filter(|n| !n.is_empty())?);
+    let office = kind.starts_with("office=") || ["school", "college", "university", "courthouse", "townhall", "police", "fire_station"].iter().any(|k| kind.strip_prefix("amenity=").is_some_and(|a| a.starts_with(k)));
+    (trade(kind) || office).then(|| Poi { at: [n(&b["x"]), n(&b["y"])], name: name.into(), trade: trade(kind) })
 }
 fn n(v: &Value) -> f64 { v.as_f64().unwrap_or(0.0) }
 fn points(v: &Value) -> Vec<P> { v.as_array().into_iter().flatten().map(|c| [n(&c[0]), -n(&c[1])]).collect() }
@@ -23,15 +37,15 @@ fn ring(b: &Value) -> Option<Vec<P>> { Some(points(&b["ring"])).filter(|l| l.len
 /// what is read of each kind of thing, and nothing else is even looked at
 const KINDS: &[(&str, bool, &[&str])] = &[
     ("branches", false, &["id", "name", "ref", "ident", "highway", "lanes", "oneway", "circle", "length_m", "coords", "segments", "elev_s", "under_s", "junctions"]),
-    ("buildings", false, &["ring", "tags", "rect", "area_m2", "height_m", "height_src"]),
+    ("buildings", false, &["ring", "tags", "rect", "area_m2", "height_m", "height_src", "roof"]),
     ("intersections", false, &["list"]),
     ("driveways", true, &["service", "width_m", "coords"]), ("stubs", true, &["service", "width_m", "coords"]), ("sidewalks", true, TRAIL),
     ("landuse", true, &["class", "ring"]), ("parking", true, &["kind", "surface", "ring", "holes"]), ("trails", true, TRAIL), ("rail", true, TRAIL), ("water", false, &["lines", "areas"]), ("power", false, &["lines", "supports"]),
-    ("street", true, &["kind", "x", "y", "tags"]), ("barriers", true, &["kind", "height_m", "material", "coords"]), ("signals", true, &["masts", "signs"]),
+    ("pois", true, &["kind", "name", "x", "y"]), ("street", true, &["kind", "x", "y", "tags"]), ("barriers", true, &["kind", "height_m", "material", "coords"]), ("signals", true, &["masts", "signs"]),
 ];
 const TRAIL: &[&str] = &["kind", "width_m", "marked", "surface", "trailblazed", "coords"];
 /// what is asked of a building's tags anywhere
-const TAGS: &[&str] = &["building", "building:levels", "amenity", "shop", "office", "tourism", "name", "parking"];
+const TAGS: &[&str] = &["building", "building:levels", "amenity", "shop", "office", "tourism", "name", "parking", "roof:shape"];
 
 impl Part {
     fn take(&mut self, kind: &str, b: &Value, up: &Bridges) {
@@ -44,6 +58,7 @@ impl Part {
             "parking" => self.lots.extend(ring(b).and_then(|r| Lot::new(r, b["holes"].as_array().into_iter().flatten().map(points).collect(), b["kind"].as_str().unwrap_or(""), b["surface"].as_str().unwrap_or(""))).map(Arc::new)),
             "landuse" => self.land.extend(land(b).map(Arc::new)),
             "buildings" => self.buildings.extend(building(b).map(Arc::new)),
+            "pois" => self.pois.extend(poi(b).map(Arc::new)),
             "intersections" => { if self.whole { self.stood.take("names", b) } self.junctions += network_of(&serde_json::json!({ "intersections": b })).trim_start_matches("W 3.6\n") }
             "power" => self.power = Power::read(b),
             "water" => self.water = Wet::read(b),
@@ -90,7 +105,7 @@ impl Part {
     pub fn weight(&self) -> u64 {
         let ways: usize = [&self.roads, &self.paths, &self.walks, &self.trails].iter().flat_map(|w| w.iter()).map(|r| 200 + r.line.len() * 16).sum();
         let houses: usize = self.buildings.iter().map(|b| 220 + b.ring.len() * 16 + b.tags.len() * 90).sum();
-        (ways + houses + self.land.iter().map(|l| 100 + l.ring.len() * 16).sum::<usize>() + self.lots.iter().map(|l| l.weight()).sum::<usize>() + self.junctions.len() + self.water.weight() + self.stood.weight()) as u64
+        (ways + houses + self.land.iter().map(|l| 100 + l.ring.len() * 16).sum::<usize>() + self.lots.iter().map(|l| l.weight()).sum::<usize>() + self.pois.iter().map(|p| 80 + p.name.len()).sum::<usize>() + self.junctions.len() + self.water.weight() + self.stood.weight()) as u64
     }
 }
 /// bytes that are read between two breaths: a millisecond of a slow machine
@@ -119,7 +134,7 @@ fn building(b: &Value) -> Option<Building> {
     let tags: HashMap<String, String> = b["tags"].as_object().into_iter().flatten().filter(|(k, _)| TAGS.contains(&k.as_str())).filter_map(|(k, v)| Some((k.clone(), v.as_str().map(String::from).or_else(|| v.as_f64().map(|n| n.to_string()))?))).collect();
     let (r, area, given) = (&b["rect"], b["area_m2"].as_f64().unwrap_or(100.0), b["height_m"].as_f64().unwrap_or(6.0));
     let height = if b["height_src"] == "default" { guessed(tags.get("building").map_or("yes", |s| s), area, given, ring[0][0], -ring[0][1]) } else { given };
-    Some(Building { mid: [ring.iter().map(|p| p[0]).sum::<f64>() / k, ring.iter().map(|p| p[1]).sum::<f64>() / k], ring, height, area, rect: r.is_object().then(|| [n(&r["w"]), n(&r["d"]), n(&r["yaw_deg"])]), tags })
+    Some(Building { mid: [ring.iter().map(|p| p[0]).sum::<f64>() / k, ring.iter().map(|p| p[1]).sum::<f64>() / k], ring, height, area, rect: r.is_object().then(|| [n(&r["w"]), n(&r["d"]), n(&r["yaw_deg"])]), tags, roof: match b["roof"].as_str() { Some("flat") => 1, Some("pitched") => 2, Some("front") => 3, _ => 0 } })
 }
 fn land(l: &Value) -> Option<Land> {
     let zone = match l["class"].as_str()? {
@@ -188,7 +203,7 @@ mod tests {
     fn read(t: &str, whole: bool) -> Result<Part, String> { let b = t.as_bytes().to_vec(); Work::new(None, move |_| async move { Part::read(&b, whole, &Bridges::default()).await }).make(Ok(vec![])).finish() }
     #[test]
     fn a_file_says_the_same_as_a_manifest() {
-        let t = r#"{ "pois": [{"name": "a \"]} b", "x": [1, {"y": []}]}], "branches": [{"id": "r1", "name": "Main \u00c4 Street", "highway": "residential", "lanes": 2, "profile": [[1, 2], [3, 4]], "length_m": 100, "coords": [[0, 0, 1], [100, 0, 1]]}, {"id": "r2", "highway": "primary", "coords": [[0, 5, 1]]}],
+        let t = r#"{ "pois": [{"name": "a \"]} b", "x": [1, {"y": []}]}, {"name": "Tea", "kind": "amenity=cafe", "x": 3, "y": 4}], "branches": [{"id": "r1", "name": "Main \u00c4 Street", "highway": "residential", "lanes": 2, "profile": [[1, 2], [3, 4]], "length_m": 100, "coords": [[0, 0, 1], [100, 0, 1]]}, {"id": "r2", "highway": "primary", "coords": [[0, 5, 1]]}],
             "sidewalks": [{"kind": "crossing", "width_m": 2, "marked": true, "coords": [[1, 1, 0], [2, 2, 0]]}], "trails": [{"kind": "path", "surface": "fine_gravel", "coords": [[1, 1, 0], [2, 2, 0]]}, {"kind": "footway", "coords": [[1, 1, 0], [2, 2, 0]]}], "rail": [{"kind": "rail", "coords": [[1, 1, 0], [2, 2, 0]]}], "parking": [{"kind": "surface", "ring": [[0, 0], [9, 0], [9, 9], [0, 0]], "holes": [[[1, 1], [2, 1], [2, 2]]]}], "buildings": [{"ring": [[0, 0], [10, 0], [10, 10]], "height_m": 7, "area_m2": 50, "tags": {"building": "house", "addr:street": "x", "building:levels": 2}}],
             "landuse": [{"class": "farmland", "ring": [[0, 0], [1, 0], [1, 1]]}, {"class": "beach", "ring": [[0, 0], [1, 0], [1, 1]]}], "intersections": {"list": [{"x": 1, "y": 2, "control": "stop", "approaches": [{"road": "r1", "s": 3, "sgn": 1}]}]}, "water": {"areas": []}, "last": -1.5e3 }"#;
         let (a, b) = (read(t, true).unwrap(), Part::of(&serde_json::from_str(t).unwrap(), &Bridges::default()));
@@ -196,6 +211,7 @@ mod tests {
             assert_eq!((p.roads.len(), p.walks.len(), p.buildings.len(), p.land.len()), (1, 1, 1, 1));
             assert_eq!((p.roads[0].name.as_str(), p.roads[0].line.clone(), p.walks[0].marked), ("Main \u{c4} Street", vec![[0.0, 0.0], [100.0, 0.0]], true));
             assert_eq!(p.trails.iter().map(|t| (t.name.as_str(), t.half)).collect::<Vec<_>>(), [("gravel", 0.7), ("dirt", 0.7), ("rail", 1.7)]);
+            assert_eq!(p.pois.iter().map(|p| (p.name.as_str(), p.at, p.trade)).collect::<Vec<_>>(), [("Tea", [3.0, 4.0], true)]);
             assert_eq!((p.lots.len(), p.lots[0].len(), p.lots[0].holes.len()), (1, 3, 1));
             assert_eq!((p.buildings[0].tag("building"), p.buildings[0].tag("building:levels"), p.buildings[0].tag("addr:street")), ("house", "2", ""));
         }

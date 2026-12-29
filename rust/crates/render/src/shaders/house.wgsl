@@ -14,8 +14,9 @@
 //   10       shingles: metres along the ridge; kind.z: how much longer the slope is than high
 //   9        a flat roof: metres east and north in wall.x and wall.z
 //   12       plain painted wood or stone
+//   28, 29   a letter and a logo, on what they lie on: wall is that of the siding behind it, or nothing; kind: its ink, how it gives light, the siding's own number or less than 0; hill: where on its sheet
+//   21 to 27 a pane, a window, a door, a garage door, a shutter, a lamp and one that is out (joinery.wgsl): wall is where on it, 0 to 1, and its size
 //   30       in a room; kind.y: what the floor is (indoors.wgsl) or 0, and wall.xy metres on it; kind.z: 1 the day outside a window, 2 a lamp
-//   21 on    a pane, a window, a door, a garage door, a shutter, a lamp and one that is out (joinery.wgsl): wall is where on it, 0 to 1, and its size
 struct V {
   @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) n: vec3f, @location(2) wall: vec4f, @location(3) @interpolate(flat) kind: vec4f,
   /// how high the ground is outside, less than -5000 where nobody asked, and how it rises along the wall
@@ -34,6 +35,10 @@ struct V {
   let d = vec3f(dot(ray, t), dot(ray, b), max(-dot(ray, n), 0.04));
   let m = vec2f(v.wall.x, v.at.y - v.wall.w); let w = vec2f(dw.x, dy);
   let lift = select(m.y, v.at.y - v.hill.x, v.hill.x > -5000.0);
+#if FRONT
+#else
+  let gx = dpdx(v.hill); let gy = dpdy(v.hill);
+#endif
   var f = Face(v.tint, n, 0.92, 0.0, 0.0, vec3f(0));
 #if FRONT
   f = front(v.tint, v.wall, v.kind, v.hill, v.at.y, m, w, d, far, n, t, b);
@@ -43,6 +48,7 @@ struct V {
     case 9u: { f.colour = flat_roof(v.tint, v.wall.xz, max(dw.x, dw.z)); }
     case 10u: { f.colour = shingles(v.tint, vec2f(v.wall.x, v.at.y * v.kind.z), vec2f(dw.x, dy * v.kind.z), v.kind.y, n); }
     case 11u: { f.colour = footing(v.tint, m, w, v.wall.z, lift, v.kind.y); }
+    case 28u, 29u: { f = lettered(f, v.kind, v.hill, gx, gy, m, w, v.wall, b); }
     default: { f = joinery(f, u32(v.kind.x + 0.5), v.wall, dw.xy * max(v.wall.zw, vec2f(1e-3)), v.kind.y, v.at, max(length(dw.xy * v.wall.zw), dy), d, far, t, b); }
   }
 #endif

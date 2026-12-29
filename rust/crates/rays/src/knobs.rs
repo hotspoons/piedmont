@@ -5,28 +5,32 @@ use serde_json::{json, Value};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Knob { pub key: &'static str, pub name: &'static str, pub help: &'static str, pub least: f32, pub most: f32, pub step: f32, pub works: bool }
 const fn knob(key: &'static str, name: &'static str, help: &'static str, [least, most, step]: [f32; 3], works: bool) -> Knob { Knob { key, name, help, least, most, step, works } }
-pub const KNOBS: [Knob; 8] = [
+pub const KNOBS: [Knob; 12] = [
     knob("rays", "Rays per pixel", "Paths followed for each dot of every picture. Twice as many cost twice the time and leave seven tenths of the noise.", [1.0, 64.0, 1.0], true),
     knob("bounces", "Bounces", "How often light is followed from one surface to the next. 0 is sun and sky alone.", [0.0, 12.0, 1.0], true),
     knob("scale", "Render scale", "How much of the picture's width and height is traced; the rest is filled in.", [0.25, 1.0, 0.05], true),
     knob("reflections", "Reflection quality", "How rough a surface may be and still have what it mirrors traced.", [0.0, 1.0, 0.05], true),
     knob("reach", "Trace distance", "How far a ray goes before it is said to have met the sky, metres.", [200.0, 12_000.0, 100.0], true),
-    knob("lights", "Lights looked at", "How many lamps are weighed for each place that is lit.", [1.0, 64.0, 1.0], false),
+    knob("lights", "Lamps asked", "At night, how many of the lamps that reach a place are asked whether anything stands before them. More of them have less noise.", [1.0, 8.0, 1.0], true),
+    knob("windows", "Lit windows asked", "At night, how many of the lit windows round a place are asked for their light. 0: they light nothing but by chance.", [0.0, 8.0, 1.0], true),
+    knob("smoke", "Smoke in mirrors", "Smoke and fire are mirrored, and throw a shade.", [0.0, 1.0, 1.0], true),
+    knob("grass", "Grass", "How much of the grass, clumps and fallen leaves near by rays can meet, and how far off it ends. 0: bare ground.", [0.0, 1.0, 0.1], true),
+    knob("wind", "Trees in the wind", "How many of the nearest trees move. All that move are put in their places again for every picture.", [0.0, 400.0, 10.0], true),
     knob("denoise", "Denoise strength", "How hard noise is smoothed away; 0 only takes along what earlier pictures found.", [0.0, 1.0, 0.05], true),
     knob("gather", "Still picture", "Goes on gathering light for as long as nothing in the picture changes.", [0.0, 1.0, 1.0], true),
 ];
 /// each a value for every one of `KNOBS`, in their order
-pub const PRESETS: [(&str, [f32; 8]); 5] = [
-    ("low", [1.0, 1.0, 0.5, 0.3, 1500.0, 4.0, 1.0, 0.0]),
-    ("medium", [1.0, 2.0, 0.65, 0.5, 3000.0, 8.0, 0.8, 0.0]),
-    ("high", [2.0, 3.0, 0.75, 0.7, 6000.0, 16.0, 0.6, 0.0]),
-    ("ultra", [4.0, 5.0, 1.0, 1.0, 12_000.0, 32.0, 0.4, 0.0]),
-    ("still", [8.0, 8.0, 1.0, 1.0, 12_000.0, 64.0, 0.0, 1.0]),
+pub const PRESETS: [(&str, [f32; 12]); 5] = [
+    ("low", [1.0, 1.0, 0.5, 0.3, 1500.0, 1.0, 1.0, 0.0, 0.5, 0.0, 1.0, 0.0]),
+    ("medium", [1.0, 2.0, 0.65, 0.5, 3000.0, 1.0, 1.0, 1.0, 1.0, 50.0, 0.8, 0.0]),
+    ("high", [2.0, 3.0, 0.75, 0.7, 6000.0, 2.0, 1.0, 1.0, 1.0, 100.0, 0.6, 0.0]),
+    ("ultra", [4.0, 5.0, 1.0, 1.0, 12_000.0, 4.0, 2.0, 1.0, 1.0, 200.0, 0.4, 0.0]),
+    ("still", [8.0, 8.0, 1.0, 1.0, 12_000.0, 2.0, 2.0, 1.0, 1.0, 0.0, 0.0, 1.0]),
 ];
 
 /// What was chosen. It is off until somebody turns it on.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Knobs { pub on: bool, values: [f32; 8] }
+pub struct Knobs { pub on: bool, values: [f32; 12] }
 impl Default for Knobs { fn default() -> Self { Knobs { on: false, values: PRESETS[1].1 } } }
 impl Knobs {
     pub fn preset(&mut self, name: &str) -> Result<(), String> {
@@ -48,6 +52,8 @@ impl Knobs {
     }
     /// `key=value` or a preset's name, as the command line has them
     pub fn say(&mut self, s: &str) -> Result<(), String> { match s.split_once('=') { Some((k, v)) => self.set(k, v.parse().map_err(|_| format!("{v} is not a number"))?), None => self.preset(s) } }
+    /// name, help, bounds and value of each, and of whether rays are on at all, for whoever shows or turns them
+    pub fn all(&self) -> Vec<(Knob, f32)> { std::iter::once((knob("on", "Ray tracing", "Light is followed by the graphics card's own ray tracing.", [0.0, 1.0, 1.0], true), f32::from(u8::from(self.on)))).chain(KNOBS.into_iter().zip(self.values)).collect() }
     /// out of a settings file; whatever in it is not what it should be is as if it were not there
     pub fn read(v: &Value) -> Knobs {
         let mut k = Knobs { on: v["on"].as_bool().unwrap_or(false), ..Knobs::default() };

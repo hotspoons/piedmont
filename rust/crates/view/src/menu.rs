@@ -7,6 +7,16 @@ use serde_json::{json, Value};
 
 /// the maps that come with the program, by the name of their folder and as people call them; the first is where one begins
 pub fn ours() -> Vec<(String, String)> { serde_json::from_str(include_str!("../../../tools/maps.json")).expect("tools/maps.json") }
+/// a TypeScript game that comes with the program: the name of its file, and what people read
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Played { pub id: String, pub title: String, pub about: String }
+/// all of them; the first is none
+fn games() -> Vec<Played> {
+    let mut v = vec![Played { id: String::new(), title: "Free driving".into(), about: "The map and everything on it, and nobody who wants anything of you.".into() }];
+    let all: Vec<Value> = serde_json::from_str(include_str!("../../../tools/games.json")).expect("tools/games.json");
+    v.extend(all.iter().map(|g| { let s = |k: &str| g[k].as_str().unwrap_or_default().to_string(); Played { id: s("id"), title: s("title"), about: s("about") } }));
+    v
+}
 /// what people call a map, by the name of its folder or by the name it has already
 pub fn called(name: &str) -> String { if name.contains(|c: char| c.is_uppercase() || c == ' ') { name.into() } else { ours().into_iter().find(|o| o.0 == name).map_or_else(|| words(name), |o| o.1) } }
 /// a map's folder as people would write it: odenton-md is Odenton, MD
@@ -18,8 +28,8 @@ fn words(slug: &str) -> String {
 }
 /// what is kept between runs
 #[derive(Clone, Debug, PartialEq)]
-pub struct Settings { pub map: Option<String>, pub vehicle: String, pub weather: Choice, /** by the sun; none: never chosen */ pub hour: Option<f64>, /** which of SEASONS */ pub season: usize, /** 0 to 1 each */ pub volume: f64, pub engine: f64, pub effects: f64, /** s the press that got into a vehicle is held for a new one */ pub hold: f64 }
-impl Default for Settings { fn default() -> Self { Settings { map: None, vehicle: "drive".into(), weather: Choice::Clear, hour: None, season: 2, volume: 0.8, engine: 1.0, effects: 0.7, hold: 0.5 } } }
+pub struct Settings { pub map: Option<String>, pub vehicle: String, pub weather: Choice, /** by the sun; none: never chosen */ pub hour: Option<f64>, /** which of SEASONS */ pub season: usize, /** 0 to 1 each */ pub volume: f64, pub engine: f64, pub effects: f64, /** s the press that got into a vehicle is held for a new one */ pub hold: f64, /** the whole screen; none: never chosen */ pub full: Option<bool> }
+impl Default for Settings { fn default() -> Self { Settings { map: None, vehicle: "drive".into(), weather: Choice::Clear, hour: None, season: 2, volume: 0.8, engine: 1.0, effects: 0.7, hold: 0.5, full: None } } }
 impl Settings {
     /// whatever in it is not what it should be is as if it were not there
     pub fn read(v: &Value) -> Settings {
@@ -28,7 +38,7 @@ impl Settings {
         Settings {
             map: v["map"].as_str().filter(|s| !s.is_empty()).map(String::from), vehicle: v["vehicle"].as_str().filter(|s| !s.is_empty()).map_or(d.vehicle, String::from),
             weather: v["weather"].as_str().and_then(Choice::named).unwrap_or(d.weather), hour: v["hour"].as_f64().filter(|h| (0.0..24.0).contains(h)),
-            season: v["season"].as_str().and_then(|s| SEASONS.iter().position(|x| x.0 == s)).unwrap_or(d.season), volume: of("volume", d.volume), engine: of("engine", d.engine), effects: of("effects", d.effects), hold: v["hold"].as_f64().filter(|s| (0.2..=3.0).contains(s)).unwrap_or(d.hold),
+            season: v["season"].as_str().and_then(|s| SEASONS.iter().position(|x| x.0 == s)).unwrap_or(d.season), volume: of("volume", d.volume), engine: of("engine", d.engine), effects: of("effects", d.effects), hold: v["hold"].as_f64().filter(|s| (0.2..=3.0).contains(s)).unwrap_or(d.hold), full: v["full"].as_bool(),
         }
     }
     /// writes them into what is kept already, and leaves the rest of that alone
@@ -37,6 +47,7 @@ impl Settings {
         for (k, x) in [("vehicle", json!(self.vehicle)), ("weather", json!(self.weather.name())), ("season", json!(SEASONS[self.season].0)), ("volume", json!(self.volume)), ("engine", json!(self.engine)), ("effects", json!(self.effects)), ("hold", json!(self.hold))] { v[k] = x }
         if let Some(m) = &self.map { v["map"] = json!(m) }
         if let Some(h) = self.hour { v["hour"] = json!(h) }
+        if let Some(f) = self.full { v["full"] = json!(f) }
     }
 }
 /// A choice of the host's own among a few, and what there is to say of how it goes: the menu shows it and knows nothing of it.
@@ -44,9 +55,9 @@ impl Settings {
 pub struct Pick { pub name: String, pub of: Vec<String>, pub now: usize, pub says: Vec<String> }
 /// what only the host can do
 #[derive(Clone, Debug, PartialEq)]
-pub enum Ask { Map(String), Season, Volumes, /** another of `Menu::picks` was chosen */ Pick(usize), Quit }
+pub enum Ask { Map(String), /** a game by the name of its file, from its beginning; empty: none */ Game(String), /** the whole screen, or a window */ Full(bool), Season, Volumes, /** another of `Menu::picks` was chosen */ Pick(usize), Quit }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Row { On, Map, Vehicle, Weather, Hour, Season, Volume, Engine, Effects, Pick(usize), Keys, Quit }
+enum Row { On, Race, Map, Game, Vehicle, Weather, Hour, Season, Volume, Engine, Effects, Pick(usize), Full, Keys, Quit }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Act { Up, Down, Left, Right, Take, Back }
 /// s until a button that is held goes on by itself, and from one time to the next
@@ -70,17 +81,21 @@ pub struct Menu {
     pub open: bool, pub now: Settings, pub asks: Vec<Ask>, /** something of `now` is another since the host last looked */ pub changed: bool,
     /// the maps one can open: the name it is asked for by, and the one that is shown
     pub maps: Vec<(String, String)>,
+    /// the game that is played, by the name of its file; empty: none. The host says it
+    pub playing: String,
+    /// is it on the whole screen? None: the host cannot say, and it is not asked for
+    pub full: Option<bool>,
     /// what else the host has to choose from
     pub picks: Vec<Pick>,
     /// has it a way out of the game? A page has not
     pub quits: bool,
-    vehicles: Vec<(String, String)>, map: usize, vehicle: usize, row: usize, keys: bool, table: Vec<[String; 3]>, was: Pad, held: Option<(Act, f64)>, /** a pad's button that closed it is still down */ rests: bool, why: String,
+    games: Vec<Played>, game: usize, /** a race is on */ race: bool, vehicles: Vec<(String, String)>, map: usize, vehicle: usize, row: usize, keys: bool, table: Vec<[String; 3]>, was: Pad, held: Option<(Act, f64)>, /** a pad's button that closed it is still down */ rests: bool, why: String,
 }
 impl Menu {
-    pub fn new(now: Settings, quits: bool) -> Menu { Menu { open: false, now, asks: vec![], changed: false, maps: vec![], picks: vec![], quits, vehicles: vec![], map: 0, vehicle: 0, row: 0, keys: false, table: vec![], was: Pad::default(), held: None, rests: false, why: String::new() } }
+    pub fn new(now: Settings, quits: bool) -> Menu { Menu { open: false, now, asks: vec![], changed: false, maps: vec![], playing: String::new(), full: None, picks: vec![], quits, games: games(), game: 0, race: false, vehicles: vec![], map: 0, vehicle: 0, row: 0, keys: false, table: vec![], was: Pad::default(), held: None, rests: false, why: String::new() } }
     fn rows(&self) -> Vec<Row> {
         use Row::*;
-        [On, Map, Vehicle, Weather, Hour, Season, Volume, Engine, Effects].into_iter().chain((0..self.picks.len()).map(Pick)).chain([Keys, Quit]).filter(|r| match r { Quit => self.quits, Map => !self.maps.is_empty(), Vehicle => !self.vehicles.is_empty(), _ => true }).collect()
+        [On, Race, Map, Game, Vehicle, Weather, Hour, Season, Volume, Engine, Effects].into_iter().chain((0..self.picks.len()).map(Pick)).chain([Full, Keys, Quit]).filter(|r| match r { Quit => self.quits, Race => self.race, Full => self.full.is_some(), Map => !self.maps.is_empty(), Vehicle => !self.vehicles.is_empty(), _ => true }).collect()
     }
     pub fn show(&mut self, w: &mut World, on: bool) {
         (self.open, w.paused, self.keys, self.held) = (on, on, false, None);
@@ -90,6 +105,8 @@ impl Menu {
         self.vehicles = w.offered().into_iter().filter_map(|i| { let n = w.library.resolve(&i).ok()?["name"].as_str().map_or(i.clone(), String::from); Some((i, n)) }).collect();
         self.vehicle = self.vehicles.iter().position(|v| v.0 == w.mode()).unwrap_or(0);
         self.here();
+        self.game = self.games.iter().position(|g| g.id == self.playing).unwrap_or(0);
+        self.race = w.races().is_some_and(|r| r.on());
         self.now.weather = w.weather.choice;
         self.table = table(w);
     }
@@ -152,7 +169,7 @@ impl Menu {
         self.act(w, if x < AT || !self.steps() { Act::Take } else if x < AT + 1.5 * ARROW { Act::Left } else if x > WIDE - 1.5 * ARROW { Act::Right } else { Act::Take })
     }
     fn row(&self) -> Row { self.rows()[self.row.min(self.rows().len() - 1)] }
-    fn steps(&self) -> bool { !matches!(self.row(), Row::On | Row::Keys | Row::Quit) }
+    fn steps(&self) -> bool { !matches!(self.row(), Row::On | Row::Race | Row::Keys | Row::Quit) }
     fn act(&mut self, w: &mut World, a: Act) {
         let n = self.rows().len();
         if self.keys { if matches!(a, Act::Take | Act::Back) { self.keys = false } return }
@@ -166,6 +183,8 @@ impl Menu {
                 Row::On => self.show(w, false),
                 Row::Keys => self.keys = true,
                 Row::Quit => self.asks.push(Ask::Quit),
+                Row::Race => { self.show(w, false); if let Some(r) = w.races_mut() { r.abandon() } }
+                Row::Game => { let id = self.games[self.game].id.clone(); self.show(w, false); if !(id.is_empty() && self.playing.is_empty()) { self.asks.push(Ask::Game(id)) } }
                 Row::Map => { let m = self.maps[self.map].0.clone(); self.show(w, false); if self.now.map.as_ref() != Some(&m) { self.now.map = Some(m.clone()); self.changed = true; self.asks.push(Ask::Map(m)) } }
                 Row::Vehicle => {
                     let id = self.vehicles[self.vehicle].0.clone();
@@ -181,6 +200,8 @@ impl Menu {
         let part = |v: f64| ((v * 10.0).round() + by as f64).clamp(0.0, 10.0) / 10.0;
         match row {
             Row::Map => { self.map = on(self.map, self.maps.len()); return }
+            Row::Game => { self.game = on(self.game, self.games.len()); return }
+            Row::Full => { let f = !self.full.unwrap_or(false); (self.full, self.now.full) = (Some(f), Some(f)); self.asks.push(Ask::Full(f)) }
             Row::Vehicle => { self.vehicle = on(self.vehicle, self.vehicles.len()); self.why.clear(); return }
             Row::Weather => { let i = Choice::ALL.iter().position(|c| c.1 == self.now.weather).unwrap_or(0); self.now.weather = Choice::ALL[on(i, Choice::ALL.len())].1; w.weather.choose(self.now.weather) }
             Row::Hour => {
@@ -195,7 +216,7 @@ impl Menu {
             Row::Engine => { self.now.engine = part(self.now.engine); self.asks.push(Ask::Volumes) }
             Row::Effects => { self.now.effects = part(self.now.effects); self.asks.push(Ask::Volumes) }
             Row::Pick(i) => { let p = &mut self.picks[i]; p.now = on(p.now, p.of.len().max(1)); self.asks.push(Ask::Pick(i)); return }
-            Row::On | Row::Keys | Row::Quit => return,
+            Row::On | Row::Race | Row::Keys | Row::Quit => return,
         }
         self.changed = true;
     }
@@ -210,8 +231,10 @@ impl Menu {
         for (i, r) in self.rows().into_iter().enumerate() {
             let volume = |v: f64| format!("{:.0} %", v * 100.0);
             let (name, is) = match r {
-                Row::On => ("Go on", String::new()), Row::Keys => ("Keys and pad", String::new()), Row::Quit => ("Leave the game", String::new()),
+                Row::On => ("Go on", String::new()), Row::Race => ("Give up the race", String::new()), Row::Keys => ("Keys and pad", String::new()), Row::Quit => ("Leave the game", String::new()),
                 Row::Map => { let m = &self.maps[self.map]; ("Map", format!("{}{}", m.1, if Some(&m.0) == self.now.map.as_ref() { "  (here)" } else { "" })) }
+                Row::Game => { let g = &self.games[self.game]; ("Game", format!("{}{}", g.title, if g.id == self.playing { "  (this)" } else { "" })) }
+                Row::Full => ("Full screen", if self.full == Some(true) { "on" } else { "off" }.into()),
                 Row::Vehicle => { let m = &self.vehicles[self.vehicle]; ("Vehicle", format!("{}{}", m.1, if m.0 == w.mode() { "  (this)" } else { "" })) }
                 Row::Weather => ("Weather", w.weather.choice.name().into()),
                 Row::Hour => { let h = hour(w).1; ("Time", format!("{:02}:{:02} by the sun", h as u32, (h.fract() * 60.0) as u32)) }
@@ -224,8 +247,12 @@ impl Menu {
             let from = AT + ARROW + if bar.is_some() { 128.0 } else { 0.0 };
             v.push(Line { cells: if is.is_empty() { vec![(0.0, name.into())] } else { vec![(0.0, name.into()), (AT, "‹".into()), (from, is), (WIDE - ARROW * 0.6, "›".into())] }, on: i == self.row, bar, ..Line::default() });
         }
-        let help = match self.row() { Row::Map => "Enter, A: go there", Row::Vehicle => "Enter, A: get into it", _ if self.steps() => "left and right change it", _ => "Enter, A: choose" };
-        v.extend([line(""), line(if self.why.is_empty() { help } else { &self.why })]);
+        let help = match self.row() { Row::Map => "Enter, A: go there", Row::Vehicle => "Enter, A: get into it", Row::Race => "Enter, A: leave it here and now", _ if self.steps() => "left and right change it", _ => "Enter, A: choose" };
+        // (always two lines, so that the box is as high on every row)
+        let mut help = wrapped(match self.row() { Row::Game => &self.games[self.game].about, _ if self.why.is_empty() => help, _ => &self.why });
+        help.resize(2, String::new());
+        v.push(line(""));
+        v.extend(help.into_iter().map(line));
         let says = self.says();
         if !says.is_empty() { v.push(line("")); v.extend(says.into_iter().map(line)) }
         if w.site.is_some() { v.extend([line(""), line("Map data: OpenStreetMap contributors, USGS, USDA, Meta and WRI")]) }
@@ -233,20 +260,21 @@ impl Menu {
     }
     /// what the host has to say, in lines that are no longer than there is room for
     fn says(&self) -> Vec<String> {
-        let mut v: Vec<String> = vec![];
-        for s in self.picks.iter().flat_map(|p| &p.says) {
-            let mut l = String::new();
-            for w in s.split_whitespace() { if !l.is_empty() && l.chars().count() + 1 + w.chars().count() > LONG { v.push(std::mem::take(&mut l)) } if !l.is_empty() { l.push(' ') } l += w }
-            v.push(l)
-        }
-        v
+        self.picks.iter().flat_map(|p| &p.says).flat_map(|s| wrapped(s)).collect()
     }
     /// its top left corner and its size, in dots of the picture
     pub(crate) fn place(&self, size: [u32; 2]) -> [f32; 4] {
-        let (d, n) = (dot(size), if self.keys { self.table.len() + 4 } else { let s = self.says().len(); self.rows().len() + 6 + if s > 0 { s + 1 } else { 0 } });
+        let (d, n) = (dot(size), if self.keys { self.table.len() + 4 } else { let s = self.says().len(); self.rows().len() + 7 + if s > 0 { s + 1 } else { 0 } });
         let (w, h) = (WIDE * d, n as f32 * STEP * d);
         [((size[0] as f32 - w) / 2.0).max(8.0 * d).floor(), ((size[1] as f32 - h) / 2.0).max(4.0 * d).floor(), w, h]
     }
+}
+/// in lines that are no longer than there is room for
+fn wrapped(s: &str) -> Vec<String> {
+    let (mut v, mut l) = (vec![], String::new());
+    for w in s.split_whitespace() { if !l.is_empty() && l.chars().count() + 1 + w.chars().count() > LONG { v.push(std::mem::take(&mut l)) } if !l.is_empty() { l.push(' ') } l += w }
+    v.push(l);
+    v
 }
 /// The unit all that is written on the picture is measured in, in dots of the picture: a 480th of its height, or less where it is narrow.
 pub(crate) fn dot(size: [u32; 2]) -> f32 { (size[1] as f32 / 480.0).min(size[0] as f32 / (WIDE + 24.0)).max(1.0) }
@@ -356,8 +384,32 @@ mod tests {
         assert_eq!(m.picks[0].now, 0);
     }
     #[test]
+    fn a_game_is_begun_and_left_and_the_whole_screen_is_kept() {
+        let (mut w, mut m) = (world(), Menu::new(Settings::default(), true));
+        let to = |m: &mut Menu, w: &mut World, r: Row| while m.row() != r { press(m, w, 13) };
+        assert!(m.games.len() > 1 && m.games.iter().all(|g| wrapped(&g.about).len() <= 2), "a line of games.json is too long for the box");
+        press(&mut m, &mut w, 9);
+        assert!(!m.rows().contains(&Row::Full) && !m.rows().contains(&Row::Race));
+        to(&mut m, &mut w, Row::Game);
+        // none is played, and none is what stands there: nothing to ask for
+        press(&mut m, &mut w, 0);
+        assert!(!m.open && m.asks.is_empty());
+        m.full = Some(false);
+        press(&mut m, &mut w, 9); to(&mut m, &mut w, Row::Game); press(&mut m, &mut w, 15); press(&mut m, &mut w, 0);
+        let id = m.games[1].id.clone();
+        assert!(!m.open && m.asks == [Ask::Game(id.clone())]);
+        (m.playing, m.asks) = (id, vec![]);
+        press(&mut m, &mut w, 9); to(&mut m, &mut w, Row::Game);
+        assert!(m.lines(&w).iter().any(|l| l.on && l.cells[2].1.ends_with("(this)")));
+        press(&mut m, &mut w, 14); press(&mut m, &mut w, 0);
+        assert_eq!(m.asks, [Ask::Game(String::new())]);
+        m.asks.clear();
+        press(&mut m, &mut w, 9); to(&mut m, &mut w, Row::Full); press(&mut m, &mut w, 15);
+        assert!(m.asks == [Ask::Full(true)] && m.now.full == Some(true) && m.changed);
+    }
+    #[test]
     fn settings_come_back() {
-        let s = Settings { hold: 0.8, map: Some("x-md".into()), vehicle: "boat".into(), weather: Choice::Snow, hour: Some(21.0), season: 0, volume: 0.3, engine: 0.5, effects: 0.0 };
+        let s = Settings { full: Some(true), hold: 0.8, map: Some("x-md".into()), vehicle: "boat".into(), weather: Choice::Snow, hour: Some(21.0), season: 0, volume: 0.3, engine: 0.5, effects: 0.0 };
         let mut v = json!({ "data": "/maps" });
         s.write(&mut v);
         assert!(v["data"] == "/maps" && Settings::read(&v) == s);

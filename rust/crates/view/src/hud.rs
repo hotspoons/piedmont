@@ -1,17 +1,18 @@
-//! What is written over the picture. The web game's interface is a page and is not here (PLAN-RUST-ENGINE.md, "Not solved: the HUD").
-use crate::{letters::{Pen, SHEET}, menu, Words};
+//! What is written over the picture. The frame of it is the web game's (`ui/gamehud.ts`): everything stands round the small map, and nothing
+//! else is there until it matters.
+use crate::{letters::{Pen, SHEET}, map::corner, menu, Words};
 use piedmont_core::Long;
-use piedmont_engine::World;
+use piedmont_engine::{modes::row::Medium, World};
 use piedmont_render::{Letters, Rect};
 use std::cell::RefCell;
 
-thread_local! { static PEN: RefCell<Pen> = RefCell::default() }
+thread_local! { static PEN: RefCell<(Pen, Mind)> = RefCell::default() }
 /// Draws with what is on the picture, and with the sheet its letters are on.
 pub fn with<T>(w: &World, words: Option<&Words>, size: [u32; 2], f: impl FnOnce(&[Rect], Option<Letters>) -> T) -> T {
     let Some(words) = words else { return f(&[], None) };
-    PEN.with_borrow_mut(|pen| {
+    PEN.with_borrow_mut(|(pen, mind)| {
         pen.begin();
-        let r = page(w, words, size, pen);
+        let r = page(w, words, size, pen, mind);
         f(&r, Some(Letters { side: SHEET, ink: &pen.sheet, stamp: pen.stamp }))
     })
 }
@@ -35,14 +36,21 @@ impl Page<'_> {
     }
     fn wide(&self, s: &str, bold: bool) -> f32 { self.pen.wide(s, bold, EM * self.dot) }
     /// `y`: the top of the line; gives back where it ends
-    fn text(&mut self, mut x: f32, y: f32, s: &str, ink: Ink, bold: bool) -> f32 {
-        let (em, foot, [sx, sy]) = (EM * self.dot, (y + FOOT * self.dot).round(), self.size);
+    fn text(&mut self, x: f32, y: f32, s: &str, ink: Ink, bold: bool) -> f32 { let d = self.dot; self.at(x, y + FOOT * d, s, [ink[0], ink[1], ink[2], 1.0], bold, EM * d) }
+    fn at(&mut self, mut x: f32, foot: f32, s: &str, ink: [f32; 4], bold: bool, em: f32) -> f32 {
+        let (foot, [sx, sy]) = (foot.round(), self.size);
         for c in s.chars() {
             let (cut, next) = self.pen.put(c, bold, em, x);
-            if let Some((c, at)) = cut { let [w, h] = c.size.map(f32::from); self.out.push(Rect { at: [(at + c.off[0]) / sx, (foot + c.off[1]) / sy, w / sx, h / sy], ink: [ink[0], ink[1], ink[2], 1.0], uv: [f32::from(c.from[0]), f32::from(c.from[1]), w, h] }) }
+            if let Some((c, at)) = cut { let [w, h] = c.size.map(f32::from); self.out.push(Rect { at: [(at + c.off[0]) / sx, (foot + c.off[1]) / sy, w / sx, h / sy], ink, uv: [f32::from(c.from[0]), f32::from(c.from[1]), w, h] }) }
             x = next
         }
         x
+    }
+    /// The same on nothing at all, with a dark edge round every letter; `foot`: where they stand.
+    fn ink(&mut self, x: f32, foot: f32, s: &str, ink: Ink, bold: bool, em: f32) -> f32 {
+        let by = (0.55 * self.dot).round().max(1.0);
+        for (i, j) in [(by, 0.0), (-by, 0.0), (0.0, by), (0.0, -by)] { self.at(x + i, foot + j, s, [0.0, 0.0, 0.0, 0.5], bold, em); }
+        self.at(x, foot, s, [ink[0], ink[1], ink[2], 1.0], bold, em)
     }
     /// a dark strip behind a line that is so wide
     fn strip(&mut self, x: f32, y: f32, wide: f32) { let d = self.dot; self.rect(x - SIDE * d, y - 2.0 * d, wide + 2.0 * SIDE * d, STEP * d, DARK) }
@@ -67,40 +75,99 @@ impl Page<'_> {
         out
     }
 }
-fn page(w: &World, words: &Words, size: [u32; 2], pen: &mut Pen) -> Vec<Rect> {
+/// What the next picture has to know of this one: the words of the job in hand, and until when its list stands open.
+#[derive(Default)]
+struct Mind { words: String, until: f64 }
+/// s the list stands open when it has changed
+const OPEN: f64 = 7.0;
+/// which of the eight ways an arrow points: `by` is 0 straight on and grows to the right
+fn arrow(by: f64) -> char { ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'][(by / std::f64::consts::FRAC_PI_4).round().rem_euclid(8.0) as usize] }
+fn compass(f: [f64; 2]) -> &'static str { ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][(f[0].atan2(-f[1]) / std::f64::consts::FRAC_PI_4).round().rem_euclid(8.0) as usize] }
+/// 1234 is 1,234
+fn round(v: f64, to: f64) -> String { let v = (v / to).round() * to; let n = format!("{:.0}", v.abs()); let mut s = String::new(); for (i, c) in n.chars().enumerate() { if i > 0 && (n.len() - i) % 3 == 0 { s.push(',') } s.push(c) } if v < 0.0 { s.insert(0, '-') } s }
+/// The job in hand, one line on `at` (its left, its foot, its width): which way, what, how far. What else there is to say of it stands over it for a few seconds when it is new.
+fn job(p: &mut Page, w: &World, mind: &mut Mind, [x, foot, wide]: [f32; 3]) {
+    let (b, goal, race, d) = (&w.board, w.goal(), w.race_line(), p.dot);
+    let next = b.todo.iter().find(|t| !t.1).map(|t| t.0.as_str());
+    let of = goal.as_ref().map(|g| g.1.as_str()).filter(|s| !s.is_empty());
+    let title = race.as_deref().or(next).or(of).or(Some(b.goal.as_str()).filter(|s| !s.is_empty())).unwrap_or(&b.title);
+    let words = format!("{}|{}|{of:?}|{:?}|{}", b.title, b.goal, b.todo, b.folded);
+    if words != mind.words { (mind.words, mind.until) = (words, w.time + OPEN) }
+    if title.is_empty() { return }
+    let inside = wide - 2.0 * SIDE * d;
+    let far = goal.as_ref().map(|(to, _)| {
+        let (at, c) = (w.here(), &w.camera);
+        // the camera's way and not the car's: it is read on the screen
+        let (dx, dz, f) = (to[0] - at[0], to[1] - at[2], [c.at[0] - c.eye[0], c.at[2] - c.eye[2]]);
+        (arrow((f[0] * dz - f[1] * dx).atan2(f[0] * dx + f[1] * dz)), crate::map::far_text(dx.long(dz)))
+    });
+    let mut rows: Vec<(String, Ink, bool)> = vec![];
+    // (a clock may have run past what it was opened for: then it is a new world)
+    if !b.folded && w.time < mind.until && mind.until - w.time <= OPEN + 1.0 {
+        for (s, ink, bold) in [(&b.title, SAND, true), (&b.goal, WHITE, false)] { if !s.is_empty() && s != title { rows.extend(p.wrap(s, bold, inside).into_iter().map(|l| (l, ink, bold))) } }
+        if let Some(s) = of.filter(|s| *s != title && *s != b.goal) { rows.extend(p.wrap(s, false, inside).into_iter().map(|l| (l, WHITE, false))) }
+        if b.todo.len() > 1 { for (s, done) in &b.todo { rows.extend(p.wrap(&format!("{} {s}", if *done { "✓" } else { "–" }), false, inside).into_iter().map(|l| (l, if *done { DIM } else { WHITE }, false))) } }
+    }
+    let end = if let Some((_, far)) = &far { far.clone() } else { String::new() };
+    let score = !b.score.is_empty() && b.score != title;
+    if score && (!rows.is_empty() || far.is_some()) { rows.push((b.score.clone(), SAND, false)) }
+    let end = if score && end.is_empty() && rows.is_empty() { b.score.clone() } else { end };
+    let (high, step) = (15.0 * d, STEP * d);
+    let more = if rows.is_empty() { 0.0 } else { rows.len() as f32 * step + 4.0 * d };
+    let top = foot - high - more;
+    p.rect(x, top, wide, foot - top, [DARK[0], DARK[1], DARK[2], 0.72]);
+    for (i, (l, ink, bold)) in rows.iter().enumerate() { let l = p.cut(l, *bold, inside); p.text(x + SIDE * d, top + 4.0 * d + i as f32 * step, &l, *ink, *bold); }
+    let (y, mut at) = (foot - high + 3.0 * d, x + SIDE * d);
+    if let Some((way, _)) = &far { at = p.text(at, y, &way.to_string(), SAND, true) + 4.0 * d }
+    let w = p.wide(&end, false);
+    let l = p.cut(title, true, x + wide - SIDE * d - w - 4.0 * d - at);
+    p.text(at, y, &l, WHITE, true);
+    p.text(x + wide - SIDE * d - w, y, &end, DIM, false);
+}
+/// Beside the map, on its lower edge: the street, how high and which way, on what, how fast and in what gear. Gives back the top of the next line over it.
+fn read(p: &mut Page, w: &World, words: &Words, x: f32, foot: f32) -> f32 {
+    let d = p.dot;
+    if w.fly.is_some() || w.name().is_empty() { return foot - STEP * d }
+    let (r, c, at) = (w.rider.as_ref(), w.car.as_ref().filter(|_| w.rider.is_none()), w.here());
+    let foot_ = r.is_some_and(|r| r.row.on_foot());
+    let (f, speed) = w.heading();
+    let flies = r.is_some_and(|r| r.row.medium == Medium::Air && !r.state.grounded);
+    const BIG: f32 = 25.0;
+    let mut y = foot;
+    if !foot_ {
+        let (n, em) = (format!("{:.0}", speed * 2.236_936), BIG * d);
+        let end = p.ink(x, y, &n, WHITE, true, em);
+        let end = p.ink(end + 3.0 * d, y, "mph", WHITE, false, EM * d);
+        if let Some((gear, hot)) = words.gear.filter(|_| c.is_some()) {
+            let g = if c.is_some_and(|c| c.state.speed < -0.3) { "R".into() } else if gear > 0 { gear.to_string() } else { "N".into() };
+            p.ink(end + 5.0 * d, y, &g, if hot > 0.93 { [1.0, 0.25, 0.16] } else { WHITE }, true, EM * d);
+        }
+        y -= BIG * 0.86 * d
+    }
+    let mut tags: Vec<String> = if foot_ { vec![] } else { vec![w.name().into()] };
+    if let Some(c) = c { if c.state.slide.abs() > 1.0 { tags.push("sliding".into()) } if c.state.airborne { tags.push("in the air".into()) } }
+    if flies { if let Some(g) = w.level(at[0], at[2], at[1]) { tags.push(format!("{} ft up", round((at[1] - g) * 3.280_84, 10.0))) } }
+    if w.paused { tags.push("paused".into()) }
+    let road = w.site.as_ref().filter(|_| !flies && !w.hides("street-names")).and_then(|s| s.road_at(at[0], at[2], 20.0).map(|(r, off, ..)| (&s.roads[r], off))).filter(|(r, off)| *off < r.half + 3.0).map_or(String::new(), |(r, _)| r.name.clone());
+    let place = if w.site.is_some() { format!("{} ft   {}", round(at[1] * 3.280_84, if flies { 10.0 } else { 1.0 }), compass(f)) } else { compass(f).into() };
+    for (s, bold) in [(tags.join("   "), false), (place, false), (road, true)] { if !s.is_empty() { p.ink(x, y, &s, WHITE, bold, EM * d); y -= STEP * d } }
+    y - STEP * d
+}
+fn page(w: &World, words: &Words, size: [u32; 2], pen: &mut Pen, mind: &mut Mind) -> Vec<Rect> {
     let dot = menu::dot(size);
     let mut p = Page { out: vec![], size: size.map(|v| v as f32), dot, pen };
     let (left, step) = (14.0 * dot, STEP * dot);
     let most = (p.size[0] - 2.0 * left).min(420.0 * dot);
-    let (b, at) = (&w.board, w.here());
+    let b = &w.board;
     if b.hidden || w.hides("hud") { menu(&mut p, w, words, size); return p.out }
-    let mut y = left;
-    for (s, ink, bold) in [(&b.title, SAND, true), (&b.goal, WHITE, false), (&b.score, WHITE, false)] { if !s.is_empty() { for l in p.wrap(s, bold, most) { p.line(left, y, &l, ink, bold); y += step } } }
-    for (s, done) in b.todo.iter().filter(|_| !b.folded) { p.line(left, y, &format!("{} {s}", if *done { "✓" } else { "–" }), if *done { DIM } else { WHITE }, false); y += step }
-    if let Some(s) = w.race_line() { p.line(left, y, &s, WHITE, true); y += step }
-    if let Some((to, what)) = &w.goal() {
-        // which way to turn: 0 is straight on
-        let (dx, dz) = (to[0] - at[0], to[1] - at[2]);
-        let (f, _) = w.heading();
-        let by = (f[0] * dz - f[1] * dx).atan2(f[0] * dx + f[1] * dz);
-        let way = if by.abs() < 0.35 { "ahead" } else if by.abs() > 2.6 { "behind" } else if by > 0.0 { "right" } else { "left" };
-        p.line(left, y, &format!("{what}: {:.0} m, {way}", dx.long(dz)), SAND, false);
-    }
     if let Some(e) = &b.end { p.amid(p.size[1] * 0.4, e, SAND) }
-    let mut foot = p.size[1] - 22.0 * dot;
-    if !w.name().is_empty() {
-        let up = w.rider.as_ref().filter(|r| !r.state.grounded).and_then(|r| Some(r.state.at[1] - w.level(r.state.at[0], r.state.at[2], r.state.at[1])?)).map_or(String::new(), |h| format!("   {h:.0} m up"));
-        // (the speed is as wide with one figure as with three, so that nothing beside it moves)
-        let (speed, rest) = (format!("{:.0}", w.heading().1 * 2.236_936), format!("mph   {}{up}{}", w.name(), if w.paused { "   paused" } else { "" }));
-        let (room, gap) = (p.wide("000", true), 4.0 * dot);
-        let wide = room + gap + p.wide(&rest, false);
-        let left = left + words.aside;
-        p.strip(left, foot, wide);
-        let x = left + room - p.wide(&speed, true).min(room);
-        p.text(x, foot, &speed, WHITE, true);
-        p.text(left + room + gap, foot, &rest, WHITE, false);
-        foot -= step * 1.3;
-    }
+    // the small map, if there is one: the job in hand stands on top of it, and what one drives, how fast and where beside it
+    let map = (words.aside > 0.0 && w.site.is_some() && !w.hides("minimap")).then(|| corner(size).map(|v| v as f32));
+    let aside = map.map_or(0.0, |m| m[0] + m[2]);
+    let (x, low) = map.map_or((left, p.size[1] - 14.0 * dot), |m| (aside + 9.0 * dot, m[1] + m[3]));
+    let mut foot = read(&mut p, w, words, x, low);
+    job(&mut p, w, mind, map.map_or([left, foot, 190.0 * dot], |m| [m[0], m[1] - 4.0 * dot, m[2].max(150.0 * dot)]));
+    if map.is_none() { foot -= step * 1.5 }
     if let Some((what, part)) = b.hold {
         // the one ring for everything that is held
         const N: usize = 40;
@@ -113,7 +180,7 @@ fn page(w: &World, words: &Words, size: [u32; 2], pen: &mut Pen) -> Vec<Rect> {
         p.amid(y + r + 8.0 * dot, what, WHITE)
     }
     if let Some(t) = &b.prompt { p.amid(p.size[1] * 0.7, &format!("G   {t}"), SAND) }
-    for l in words.news.iter().rev().take(4).flat_map(|n| { let mut v = p.wrap(n, false, (most - words.aside).max(120.0 * dot)); v.reverse(); v }).collect::<Vec<_>>() { p.line(left + words.aside, foot, &l, WHITE, false); foot -= step }
+    for l in words.news.iter().rev().take(4).flat_map(|n| { let mut v = p.wrap(n, false, (most - aside).max(120.0 * dot)); v.reverse(); v }).collect::<Vec<_>>() { p.line(x + SIDE * dot, foot, &l, WHITE, false); foot -= step }
     // all lines of the box are as wide as the widest, so that it is one box
     let wide = words.panel.iter().map(|l| p.wide(l, false)).fold(0.0, f32::max).min(most).ceil();
     let mut y = left;
@@ -164,5 +231,32 @@ fn menu(p: &mut Page, w: &World, words: &Words, size: [u32; 2]) {
             const LONG: f32 = 120.0;
             for (part, ink) in [(1.0, [1.0, 1.0, 1.0, 0.14]), (part, [ink[0], ink[1], ink[2], 1.0])] { p.rect(x + from * dot, at + 3.0 * dot, LONG * part * dot, 3.0 * dot, ink) }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn which_way_and_how_much() {
+        assert_eq!([0.0, 0.8, 1.6, 3.1, -3.1, -1.5].map(arrow), ['↑', '↗', '→', '↓', '↓', '←']);
+        assert_eq!([[0.0, -1.0], [1.0, 0.0], [0.0, 1.0], [-1.0, -1.0]].map(compass), ["N", "E", "S", "NW"]);
+        assert_eq!([7.0, 1234.4, -1_234_567.0].map(|v| round(v, 1.0)), ["7", "1,234", "-1,234,567"]);
+    }
+    #[test]
+    fn the_font_has_what_is_written() { let pen = Pen::default(); for c in "↑↗→↘↓↙←↖✓–…".chars() { for bold in [false, true] { assert!(pen.has(c, bold), "{c}") } } }
+    #[test]
+    fn a_new_job_opens_and_folds_again() {
+        let (mut w, mut pen, mut mind) = (World::default(), Pen::default(), Mind::default());
+        w.board.todo = vec![("light the lamp".into(), false), ("go home".into(), false)];
+        let words = Words { news: &[], panel: &[], menu: None, aside: 0.0, gear: None };
+        let mut n = |w: &World| page(w, &words, [1280, 720], &mut pen, &mut mind).len();
+        let open = n(&w);
+        w.time = 10.0;
+        let shut = n(&w);
+        w.board.todo[0].1 = true;
+        assert!(shut > 5 && open > shut + 10 && n(&w) > shut + 10, "{open} {shut}");
+        w.board.folded = true;
+        assert!(n(&w) < open);
     }
 }

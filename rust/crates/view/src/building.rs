@@ -67,6 +67,7 @@ pub fn class(h: f64, area: f64) -> Class {
 
 /* ---- how it stands on a slope ---- */
 /// its lowest floor, the bottom of its foundation, from the floor to the top, and the ground at each corner
+#[derive(Clone)]
 pub struct Stand { pub base: f64, pub foot: f64, pub height: f64, pub grounds: Vec<f64> }
 pub const STOREY: f64 = 3.0;
 pub fn footing(ring: &[P], ground: Ground, height: f64, house: bool) -> Option<Stand> {

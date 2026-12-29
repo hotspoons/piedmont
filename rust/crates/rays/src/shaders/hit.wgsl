@@ -25,7 +25,11 @@ struct Told {
   /// the picture before: `clip` of its frame, and where its eye was; w: 1 if there was one
   was_clip: mat4x4f, was_eye: vec4f,
   /// how many dots the whole picture has, how hard noise is smoothed away
-  whole: vec2u, smooth_: f32, spare: f32,
+  whole: vec2u, smooth_: f32, lights: u32,
+  /// half the picture's width and height a metre ahead; `x + y / m` is the depth of what is so far ahead
+  lens: vec4f,
+  /// how many lit windows are asked for their light; none: they are met by chance
+  panes: u32, spare: vec3u,
   /// how many stretches of road are lower than the sea and dry; from where to where each goes, and then how far beside it there is none
   dry: vec4u, dry_at: array<vec4f, 48>,
 }
@@ -36,9 +40,9 @@ fn word(chunk: u32, i: u32) -> u32 {
     case 4u: { return chunk4[i]; } case 5u: { return chunk5[i]; } case 6u: { return chunk6[i]; } default: { return chunk7[i]; }
   }
 }
-const GROUND_ = 0u; const WAY_ = 1u; const HOUSE_ = 2u; const WATER_ = 3u; const THING_ = 4u; const LEAF_ = 5u; const WOOD_ = 6u; const FAR_ = 7u; const BLOCK_ = 8u; const GRASS_ = 9u; const WIRE_ = 10u; const SEA_ = 11u;
+const GROUND_ = 0u; const WAY_ = 1u; const HOUSE_ = 2u; const WATER_ = 3u; const THING_ = 4u; const LEAF_ = 5u; const WOOD_ = 6u; const FAR_ = 7u; const BLOCK_ = 8u; const GRASS_ = 9u; const WIRE_ = 10u; const SEA_ = 11u; const PUFF_ = 12u;
 /// words to a corner, by kind
-var<private> strides: array<u32, 12> = array(7u, 14u, 16u, 9u, 6u, 8u, 8u, 7u, 3u, 6u, 3u, 3u);
+var<private> strides: array<u32, 13> = array(7u, 14u, 16u, 9u, 6u, 8u, 8u, 7u, 3u, 6u, 3u, 3u, 3u);
 
 /// a triangle that was met: where its three corners begin, and how much of each there is
 struct Tri { row: Row, kind: u32, chunk: u32, i: vec3u, w: vec3f }
@@ -68,8 +72,16 @@ fn leaf_there(t: Tri, wide: f32) -> bool {
   return textureSampleLevel(leaf_sheet, around, all_uv(t), i32(kind.z), clamp(log2(max(wide * 200.0, 1.0)), 0.0, 4.0)).a > 0.5;
 }
 
+/// Smoke and fire: a ball of it in a cube, met by as many rays as it covers (puff.wgsl). `c` of its row: where, and half its size; `b`: its colour, and how much it covers with how much is its own light
+fn puff_there(t: Tri, at: vec3f, d: vec3f) -> bool {
+  let to = at - t.row.c.xyz; if (dot(to, d) > 0.0) { return false; }
+  let past = to - d * dot(to, d); let r = length(past) / t.row.c.w; if (r > 1.0) { return false; }
+  let q = past / t.row.c.w * 1.7 + t.row.c.xyz * 0.37; let n = noise(q.xy + q.z) * 0.65 + noise(q.zy * 2.3 + q.x) * 0.35;
+  return chance_() < unpack2x16float(t.row.b.w).x * smoothstep(1.0, 0.25, r + (n - 0.5) * 1.1) * smoothstep(1.0, 0.8, r);
+}
 /// is a triangle there that has to be asked? `at`: where the ray goes through it
-fn is_there(t: Tri, at: vec3f, wide: f32) -> bool {
+fn is_there(t: Tri, at: vec3f, d: vec3f, wide: f32) -> bool {
+  if (t.kind == PUFF_) { return puff_there(t, at, d); }
   if (t.kind == LEAF_) { return leaf_there(t, wide); }
   if (t.kind == SEA_) { for (var i = 0u; i < told.dry.x; i++) {
     let r = told.dry_at[i * 2u]; let d = r.zw - r.xy; let q = at.xz - r.xy;
@@ -142,6 +154,7 @@ fn meet(r: RayIntersection, o: vec3f, d: vec3f, wide: f32) -> Met {
         s.colour = mix(grass(at.xz, own.x, own.y, 0.01) * (0.8 + 0.4 * own.y) * (1.0 - 0.25 * frame.wet.x), frame.lies.rgb, 0.6 * frame.lies.w * smoothstep(0.3, 1.0, own.x)); thin = s.colour * vec3f(1.3, 1.22, 0.42) * 0.7;
       }
     }
+    case PUFF_: { let c = vec3f(bitcast<f32>(t.row.b.x), bitcast<f32>(t.row.b.y), bitcast<f32>(t.row.b.z)); let own = unpack2x16float(t.row.b.w).y; s = Surface(min(c, vec3f(0.95)) * 0.5 * (1.0 - own), -d, 1.0, 0.0, 1.0); thin = s.colour; glow = c * own; ng = -d; }
     case WIRE_: { s = Surface(vec3f(0.012), ng, 0.6, 0.0, 1.0); }
     default: { s = Surface(t.row.c.rgb, ng, 0.5, 0.0, 1.0); }
   }
@@ -215,6 +228,8 @@ fn house_there(t: Tri, at: vec3f, ray: vec3f, bx: vec2f, by: vec2f, ax: vec3f, a
     case 9u: { f.colour = flat_roof(tint, wall.xz, max(dw.x, dw.z)); }
     case 10u: { f.colour = shingles(tint, vec2f(wall.x, at.y * kind.z), vec2f(dw.x, dy * kind.z), kind.y, n); }
     case 11u: { f.colour = footing(tint, m, w, wall.z, lift, kind.y); }
+    // (names on shops: what they lie on, for no ray reads the letters yet)
+    case 28u, 29u: { if (kind.w >= 0.0) { f = siding(f, m, w, wall, kind.w, m.y, b); } }
     default: { f = joinery(f, code, wall, dw.xy * max(wall.zw, vec2f(1e-3)), kind.y, at, max(length(dw.xy * wall.zw), dy), d, far, along, b); }
   }
   return f;
