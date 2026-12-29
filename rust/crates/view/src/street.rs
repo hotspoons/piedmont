@@ -3,7 +3,7 @@
 use piedmont_core::Long;
 use piedmont_engine::{bridge::{stations, Deck, On}, files::{breath, doing}, plan::{Plan, Road, Ways}, site::Tile};
 use piedmont_render::{way, Corner, Thing, Way};
-use crate::drives::Town;
+use crate::{drives::Town, kept::{Field, Kept}};
 
 type P = [f64; 2];
 /// `KERB_CORNER_R` and `KERB_H` of tuning.ts
@@ -23,7 +23,7 @@ pub const LINE: u8 = 8;
 
 /// a stable 0 to 1 out of a number
 pub fn own(i: usize) -> f64 { let mut h = (i as u32).wrapping_mul(0x9e37_79b1); h ^= h >> 15; h = h.wrapping_mul(0x85eb_ca6b); h ^= h >> 13; f64::from(h) / 4_294_967_296.0 }
-pub struct Streets<'a> { pub(crate) t: &'a Tile, pub(crate) plan: &'a Plan, /** the drives no map has, each with its width along it and what it is laid in */ pub made: Ways, wide: Vec<(Vec<f64>, f64)>, pub ways: Vec<Way>, pub idx: Vec<u32>, /** the banks behind the kerbs, for the ground's own mesh */ pub banks: Vec<[Corner; 4]>, /** m: how far each post of the ground is let down, so that it does not come up through what lies on it */ pub sunk: Vec<f32>, /** the sleepers of its tracks */ pub ties: Vec<Thing>, pub(crate) lo: P, pub(crate) hi: P, /** the road at hand turns about somewhere, or comes back beside itself */ back: bool }
+pub struct Streets<'a> { pub(crate) t: &'a Tile, pub(crate) plan: &'a Plan, kept: &'a Kept, /** the drives no map has, each with its width along it and what it is laid in */ pub made: Ways, wide: Vec<(Vec<f64>, f64)>, pub ways: Vec<Way>, pub idx: Vec<u32>, /** the banks behind the kerbs, for the ground's own mesh */ pub banks: Vec<[Corner; 4]>, /** m: how far each post of the ground is let down, so that it does not come up through what lies on it */ pub sunk: Vec<f32>, /** the sleepers of its tracks */ pub ties: Vec<Thing>, pub(crate) lo: P, pub(crate) hi: P, /** the road at hand turns about somewhere, or comes back beside itself */ back: bool }
 /// one side of a road at a place: how far out its asphalt goes, how high its kerb stands, and whether it has one at all
 #[derive(Clone, Copy, Default, PartialEq)]
 struct Side { out: f64, tall: f64, kerb: bool }
@@ -61,7 +61,7 @@ impl<'a> Streets<'a> {
             breath().await;
             if let Some(d) = &town.house(i).drive { made.push(Road { line: d.line.iter().map(|p| [p[0], -p[1]]).collect(), half: d.half[0], ..Road::default() }); wide.push((d.half.clone(), d.tone)) }
         }
-        Streets { t, plan, made: Ways::new(made), wide, ways: vec![], idx: vec![], banks: vec![], sunk: vec![0.0; t.mesh.cols * t.mesh.rows], ties: vec![], lo, hi, back: false }
+        Streets { t, plan, kept: &town.kept, made: Ways::new(made), wide, ways: vec![], idx: vec![], banks: vec![], sunk: vec![0.0; t.mesh.cols * t.mesh.rows], ties: vec![], lo, hi, back: false }
     }
     /// The ground is straight between its posts, some metres apart, and a street between other points of the same hill: so
     /// one shows through the other where the hill bends. The posts well inside a street go down a little, and those at its
@@ -92,7 +92,7 @@ impl<'a> Streets<'a> {
         if self.t.fine { doing("corners"); for (i, r) in plan.roads.iter().enumerate() { if !r.round && self.over(r) { self.corners(i, r); breath().await } } }
         doing("bridges");
         for d in &plan.decks.all { if d.on == On::Road && d.rows.iter().any(|r| self.mine(r.p)) { self.deck(d); breath().await } }
-        if !self.t.fine { return self }
+        if !self.t.fine { self.keep().await; return self }
         doing("lanes");
         for r in plan.paths.iter() { if self.over(r) { let own = own(r.mark() ^ 9); self.strip(r, &|_| r.half - 0.4, 0.035, DRIVE, if matches!(r.name.as_str(), "driveway" | "") { own } else { own * 0.44 }).await } }
         doing("walks");
@@ -110,7 +110,20 @@ impl<'a> Streets<'a> {
         for l in &plan.lots { self.lot(l).await; breath().await }
         doing("trails");
         for r in plan.trails.iter() { if self.over(r) { self.trail(r).await } }
+        self.keep().await;
         self
+    }
+    /// Writes into every corner how well its place is kept, as `kept_of` of road_look.wgsl reads it: on a road and a lot in the fraction of `lane[2]`, on all else in `road[3]`.
+    async fn keep(&mut self) {
+        doing("upkeep of the streets");
+        let mut field = Field::new(self.plan, self.kept);
+        for some in self.ways.chunks_mut(512) {
+            for w in some {
+                let k = field.at(f64::from(w.at[0]), f64::from(w.at[2])) as f32;
+                if matches!(w.kind[0], ROAD | LINE) { w.lane[2] = w.lane[2].floor() + 0.05 + 0.9 * k } else { w.road[3] = k }
+            }
+            breath().await;
+        }
     }
     /// how the edge of a road is at a place, `out` to its right or, less than nothing, to its left
     fn side(&self, who: usize, r: &Road, p: P, d: P, right: f64) -> Side {

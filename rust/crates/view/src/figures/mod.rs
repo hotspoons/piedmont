@@ -39,10 +39,10 @@ pub fn things(w: &World) -> Vec<Thing> {
     let off = |p: V| (0..3).map(|i| (p[i] - w.camera.eye[i]).powi(2)).sum::<f64>().sqrt();
     let half = |d: &CarDef| [d.size[0] / 2.0, d.size[2] / 2.0, d.size[1] / 2.0];
     let paint = |c: [f32; 3]| root(c.map(f64::from));
-    if let (Some(c), Some(d)) = (&w.car, &w.car_def) { if !w.first() { let p = w.car_pose(); car(&mut out, m, Body::of(d), p, half(d), Look { paint: paint(d.paint), radius: c.spec.wheel_radius, steer: c.state.steer, spin: c.state.wheel_spin, speed: c.state.speed, aboard: true }, off(p.0)); } }
+    if let (Some(c), Some(d)) = (&w.car, &w.car_def) { if !w.first() { let p = w.car_pose(); car(&mut out, m, Body::of(d), p, half(d), Look { paint: driven(paint(d.paint), 0.5), radius: c.spec.wheel_radius, steer: c.state.steer, spin: c.state.wheel_spin, speed: c.state.speed, aboard: true }, off(p.0)); } }
     if let Some(r) = &w.rider { if !w.first() { stand(&mut out, &r.row, &r.seen(w.alpha), w.time, true) } }
     for l in &w.left { match &l.what {
-        Empty::Car(c) => { let (p, q) = c.0.pose(&w.physics); let d = turn(q, [0.0, -c.0.contact_drop(), 0.0]); let at = [p[0] + d[0], p[1] + d[1], p[2] + d[2]]; car(&mut out, m, Body::of(&c.1), (at, q), half(&c.1), Look { radius: c.0.spec.wheel_radius, ..still(paint(c.1.paint)) }, off(at)); }
+        Empty::Car(c) => { let (p, q) = c.0.pose(&w.physics); let d = turn(q, [0.0, -c.0.contact_drop(), 0.0]); let at = [p[0] + d[0], p[1] + d[1], p[2] + d[2]]; car(&mut out, m, Body::of(&c.1), (at, q), half(&c.1), Look { radius: c.0.spec.wheel_radius, ..still(driven(paint(c.1.paint), 0.5)) }, off(at)); }
         Empty::Mode(m) => stand(&mut out, &m.0, &m.1, w.time, false),
     } }
     // Those that are parked: from further off they are plainer than what drives, for there are hundreds.
@@ -53,9 +53,9 @@ pub fn things(w: &World) -> Vec<Thing> {
         let far = (v[0] * v[0] + v[1] * v[1]).sqrt() - g.r;
         // (behind whoever looks nothing is wanted but what throws a shadow)
         if far > PARKED || far > 250.0 && v[0] * ahead[0] + v[1] * ahead[2] < -g.r { continue }
-        for c in &g.cars { if !w.standing.left(&c.key()) { let far = off(c.at); if far < PARKED { car(&mut out, m, Body::Loft(c.kind.into()), (c.at, c.turn), c.half(), still(hex(c.paint)), far * PLAIN) } } }
+        for c in &g.cars { if !w.standing.left(&c.key()) { let far = off(c.at); if far < PARKED { car(&mut out, m, Body::Loft(c.kind.into()), (c.at, c.turn), c.half(), still(driven(hex(c.paint), at_random(c.at))), far * PLAIN) } } }
     }
-    for l in w.standing.loose.values() { let far = off(l.at); if far < PARKED { car(&mut out, m, Body::Loft(l.car.kind.into()), ([l.at[0], l.at[1] + 0.02, l.at[2]], l.turn), l.car.half(), still(hex(l.car.paint)), far * PLAIN) } }
+    for l in w.standing.loose.values() { let far = off(l.at); if far < PARKED { car(&mut out, m, Body::Loft(l.car.kind.into()), ([l.at[0], l.at[1] + 0.02, l.at[2]], l.turn), l.car.half(), still(driven(hex(l.car.paint), at_random(l.car.at))), far * PLAIN) } }
     if let Some(t) = w.traffic.as_ref().filter(|_| !w.hides("traffic")) {
         for s in w.seats() {
             let far = off(s.at);
@@ -64,7 +64,7 @@ pub fn things(w: &World) -> Vec<Thing> {
             // (so far along the way it points: that turns the wheels as it goes)
             let gone = s.at[0] * s.yaw.cos() + s.at[2] * s.yaw.sin();
             let r = d.spec.wheel_radius;
-            car(&mut out, m, Body::of(d), yaw_pose(s.at, s.yaw, s.pitch), half(d), Look { paint: paint(t.paint(s.who, s.model)), radius: r, steer: 0.0, spin: gone / r, speed: t.t.d.cars[s.who].v, aboard: true }, far);
+            car(&mut out, m, Body::of(d), yaw_pose(s.at, s.yaw, s.pitch), half(d), Look { paint: driven(paint(t.paint(s.who, s.model)), who(s.who)), radius: r, steer: 0.0, spin: gone / r, speed: t.t.d.cars[s.who].v, aboard: true }, far);
         }
     }
     // what was thrown lies about as it fell
@@ -75,7 +75,7 @@ pub fn things(w: &World) -> Vec<Thing> {
         let (d, dark) = (turn(q, [0.0, -f.half[1], 0.0]), 1.0 - 0.6 * f.harm);
         let at = [f64::from(p.x) + d[0], f64::from(p.y) + d[1], f64::from(p.z) + d[2]];
         let Some((t, d)) = w.traffic.as_ref().and_then(|t| Some((t, t.cars.get(f.model)?))) else { continue };
-        car(&mut out, m, Body::of(d), (at, q), f.half, Look { radius: d.spec.wheel_radius, ..still(paint(t.paint(f.i, f.model)).map(|v| (f64::from(v) * dark) as u8)) }, off(at));
+        car(&mut out, m, Body::of(d), (at, q), f.half, Look { radius: d.spec.wheel_radius, ..still(driven(paint(t.paint(f.i, f.model)).map(|v| (f64::from(v) * dark) as u8), who(f.i))) }, off(at));
     }
     if let Some(f) = m.figures.get("person") { for p in &w.people.all {
         let Some(y) = w.footing(p.at) else { continue };
@@ -94,6 +94,11 @@ pub fn things(w: &World) -> Vec<Thing> {
     out
 }
 /// one that stands
+/// a car is as clean as whoever drives it keeps it, wherever it goes: `u`, 0 washed to 1, goes in its paint's fourth number
+fn driven([r, g, b, _]: [u8; 4], u: f64) -> [u8; 4] { [r, g, b, (u * 254.0).round() as u8] }
+/// a number out of a hat, the same for the same place, and for the same driver
+fn at_random(p: V) -> f64 { let v = ((p[0] * 2.0).floor() * 12.9898 + (p[2] * 2.0).floor() * 78.233).sin() * 43758.5453; v - v.floor() }
+fn who(i: usize) -> f64 { let v = i as f64 * 0.618_033_988_7 + 0.31; v - v.floor() }
 fn still(paint: [u8; 4]) -> Look { Look { paint, radius: 0.33, steer: 0.0, spin: 0.0, speed: 0.0, aboard: false } }
 /// The lamps of a car (`Retro` of visuals/retro.ts): two beams before it and two that are there to be seen behind.
 /// `own`: the one somebody drives, whose beams reach further.
