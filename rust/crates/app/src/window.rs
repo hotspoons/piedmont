@@ -1,6 +1,6 @@
 //! The game in a window: a picture for each the screen takes.
 use crate::{atlas, dress, gpu::{list, name, open, plain, traced, ways, Can}, hear, options::{keep, keep_rays, packed, press, sounds, volumes, Options}, pad::Pads, table};
-use piedmont_engine::{clock::Times, held::held, settings::Setting, site::{Site, MB}, Game};
+use piedmont_engine::{clock::Times, feel::Feel, held::held, settings::Setting, site::{Site, MB}, Game};
 use piedmont_os::place;
 use piedmont_rays::{prepare, Knobs, Preparing, Programs, PRESETS};
 use piedmont_render::{Gpu, Scene};
@@ -55,7 +55,7 @@ fn listen(o: &Options) -> Option<Speaker> {
     s.ears.sfx.volumes(o.volumes);
     Some(s)
 }
-struct Play<'a> { speaker: Option<Speaker>, /** nobody can see the window */ behind: bool, again: Again<'a>, menu: Menu, /** where the mouse is in the picture, 0 to 1 */ mouse: [f64; 2], maps: Vec<Map>, find: mpsc::Receiver<Vec<(Map, Option<String>)>>, /** the map to open, once a picture has said so */ next: Option<(Map, bool)>, /** the ray tracer's settings as games know them */ shown: Option<Knobs>, turn: Option<Turn>, /** since when pictures take too long, and since when rays draw */ slow: Option<Instant>, begun: Option<Instant>, /** what was done about it, for the menu */ went: Option<String>, meter: Meter, game: Game, o: Options, display: OwnedDisplayHandle, screen: Option<Screen>, pads: Pads, last: Instant, news: News, times: Times, dragging: bool, held: bool, /** the key beside the space bar is down */ alt: bool, failed: Option<String> }
+struct Play<'a> { speaker: Option<Speaker>, /** nobody can see the window */ behind: bool, again: Again<'a>, menu: Menu, /** where the mouse is in the picture, 0 to 1 */ mouse: [f64; 2], maps: Vec<Map>, find: mpsc::Receiver<Vec<(Map, Option<String>)>>, /** the map to open, once a picture has said so */ next: Option<(Map, bool)>, /** the ray tracer's settings as games know them */ shown: Option<Knobs>, turn: Option<Turn>, /** since when pictures take too long, and since when rays draw */ slow: Option<Instant>, begun: Option<Instant>, /** what was done about it, for the menu */ went: Option<String>, meter: Meter, game: Game, o: Options, display: OwnedDisplayHandle, screen: Option<Screen>, pads: Pads, feel: Feel, last: Instant, news: News, times: Times, dragging: bool, held: bool, /** the key beside the space bar is down */ alt: bool, failed: Option<String> }
 
 /// every map there is: those where the player says maps are, and those that came with the program
 fn maps(data: Option<String>) -> mpsc::Receiver<Vec<(Map, Option<String>)>> {
@@ -72,7 +72,7 @@ pub fn run(mut game: Game, o: Options, again: Again) -> Result<(), String> {
     game.world.said.push("Escape or Start: the menu".into());
     let l = EventLoop::new().map_err(|e| format!("no window can be opened here ({e}); --shot draws without one"))?;
     l.set_control_flow(ControlFlow::Poll);
-    let mut p = Play { speaker: None, behind: false, again, menu: Menu::new(o.kept.clone(), true), mouse: [0.0; 2], maps: vec![], find: maps(o.data.clone()), next: None, shown: None, turn: None, slow: None, begun: None, went: None, meter: Meter::default(), game, o, display: l.owned_display_handle(), screen: None, pads: Pads::new(), last: Instant::now(), news: News::default(), times: Times::default(), dragging: false, held: false, alt: false, failed: None };
+    let mut p = Play { speaker: None, behind: false, again, menu: Menu::new(o.kept.clone(), true), mouse: [0.0; 2], maps: vec![], find: maps(o.data.clone()), next: None, shown: None, turn: None, slow: None, begun: None, went: None, meter: Meter::default(), game, o, display: l.owned_display_handle(), screen: None, pads: Pads::new(), feel: Feel::default(), last: Instant::now(), news: News::default(), times: Times::default(), dragging: false, held: false, alt: false, failed: None };
     if p.o.rays.borrow().on && trial().exists() {
         p.o.rays.borrow_mut().on = false;
         keep_rays(&p.o.rays.borrow());
@@ -83,6 +83,7 @@ pub fn run(mut game: Game, o: Options, again: Again) -> Result<(), String> {
     p.menu.picks.push(p.light());
     p.menu.playing = p.o.program.as_ref().and_then(|f| f.file_stem()).map_or(String::new(), |n| n.to_string_lossy().into());
     p.menu.full = Some(p.o.full);
+    p.menu.still = p.pads.still();
     p.menu.clock = Some(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1000.0));
     l.run_app(&mut p).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(trial());
@@ -350,6 +351,8 @@ impl Play<'_> {
         press(&self.o, w, t);
         self.game.frame(dt);
         let w = &mut self.game.world;
+        if let Some(s) = self.feel.tick(w, dt, self.menu.now.rumble) { self.pads.shake(s) }
+        if let (Some(b), Some(s)) = (self.menu.blip.take(), &mut self.speaker) { s.ears.sfx.blip(b, 0.0) }
         if let Some(s) = &mut self.speaker { s.tick(w, dt, &self.o.sky(w), self.behind) }
         hear(&mut self.news, w);
         self.asked(l);
@@ -363,6 +366,7 @@ impl Play<'_> {
         let w = &mut self.game.world;
         if self.o.end().is_some_and(|e| w.time >= e) { l.exit() }
         let Some(s) = &mut self.screen else { return };
+        self.menu.took(piedmont_view::Took { every: dt * 1000.0, card: s.scene.last(), night: w.night() > 0.1, traced: s.scene.tracer.is_some() });
         let ears = &mut self.speaker;
         self.menu.turn(&mut |f| { piedmont_view::owners(&mut s.sun, &mut s.scene, w, f); if let Some(s) = ears { s.ears.tuned(f) } });
         let work = now.elapsed().as_secs_f64();
