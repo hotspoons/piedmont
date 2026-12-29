@@ -26,6 +26,7 @@ mod pylon;
 pub mod hud;
 mod letters;
 mod menu;
+mod night;
 mod tuner;
 pub mod light;
 pub mod map;
@@ -67,13 +68,17 @@ pub fn draw(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &World, words: Option<&Wor
     sun.told(w.numbers());
     (s.houses, s.trees, s.grass) = (!w.hides("buildings"), !w.hides("trees"), !w.hides("grass"));
     sun.weather = light::Weather { grey, tint: k.look.tint, fog: k.look.fog };
-    let sky = sun.sky(w.date, w.site.as_ref().map_or([-76.7, 39.0], |s| s.place), d.map(|v| v / l), floor, dt);
+    sun.town = w.site.as_ref().and_then(|s| s.night).map_or(0.0, |t| t.glow) * piedmont_engine::night::air_above(up);
+    sun.moved = w.site.as_ref().and_then(|s| s.green).map_or(0.0, |g| g.grass(sun.season.day));
+    sun.flash = clouds::lit_by(k, at, sun.look[Knob::Lightning]);
+    let mut sky = sun.sky(w.date, w.site.as_ref().map_or([-76.7, 39.0], |s| s.place), d.map(|v| v / l), floor, dt);
+    sky.night = night::over(w, up, grey, sky.light.sun_dir[3]);
     let mut weather = sun.over.falling(k, at, up, dt.unwrap_or(0.0));
     let holes = tunnels::holes(w);
     if holes.is_some() || w.site.as_ref().is_some_and(|s| s.doors.room(c.eye).is_some()) { weather.count = 0 }
     (weather.count, weather.cover) = (((f64::from(weather.count) * sun.look[Knob::Fall]) as u32).min(60_000), weather.cover * sun.look[Knob::FallOpacity] as f32);
     weather.kept = w.wishes.upkeep as f32;
-    let clouds = sun.over.clouds(k, at, base, &sun.lit);
+    let clouds = sun.over.clouds(k, at, base, &sun.lit, sun.look[Knob::Lightning]);
     let (mut all, (mut lamps, own), signals) = (things(w), lights(w), if w.hides("signals") { Default::default() } else { props::signals(w) });
     all.extend(signals.0);
     all.extend(props::fallen(g, s, w));

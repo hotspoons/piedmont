@@ -16,7 +16,7 @@ fn anyhow(at: vec2f) -> f32 { return 0.5 + (noise(at * 0.031) - 0.5) * 0.9; }
 /// Then by the place: what nobody looks after shows more than what is well kept hides. Past the ordinary it goes up faster, and stops before stains over stains are one black
 fn amount(lived: f32) -> f32 {
   let a = min(lived * min(1.0, 1.0 + frame.wet.z) + max(0.0, frame.wet.z), 1.0);
-  return clamp(a + ((kept - 0.5) * 0.6 + max(0.0, kept - ORDINARY) * (frame.wet.w - 0.6)) * min(1.0, a * 3.0), 0.0, 0.85);
+  return clamp(a + ((kept - 0.5) * 0.6 + max(0.0, kept - ORDINARY) * (frame.worn.x - 0.6)) * min(1.0, a * 3.0), 0.0, 0.85);
 }
 /// how most places are kept
 const ORDINARY = 0.44;

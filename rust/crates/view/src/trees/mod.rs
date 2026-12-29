@@ -75,7 +75,7 @@ impl Grove {
         Grove { region, kinds, leaves, barks }
     }
     /// how many sheets of leaves and of bark it takes, and how many kinds
-    pub fn bud(&self, day: f64, lat: f64) -> Bud { Bud { leaves: self.leaves.len(), barks: self.barks.len(), kinds: self.kinds.len(), leaf: sheet::LEAF as u32, bark: sheet::BARK as u32, colours: self.colours(day, lat) } }
+    pub fn bud(&self, day: f64, shift: [f64; 2]) -> Bud { Bud { leaves: self.leaves.len(), barks: self.barks.len(), kinds: self.kinds.len(), leaf: sheet::LEAF as u32, bark: sheet::BARK as u32, colours: self.colours(day, shift) } }
     /// which tree a place grows, by how high it is and whether others crowd it
     fn choose(&self, x: f64, z: f64, tall: f64, stand: bool) -> usize {
         let (u, u2) = (own(x + 31.7, z - 12.3), own(z + 5.1, x));
@@ -84,11 +84,11 @@ impl Grove {
         self.kinds.iter().position(|k| k.species == species && k.wood == stand).or_else(|| self.kinds.iter().position(|k| k.species == species)).unwrap_or(0)
     }
     /// a row of 64 colours to a species, sRGB: 32 of its leaves, 16 of its flowers, 8 of its wood from dark to light and 8 toward the wood's other colour (palette.ts)
-    fn colours(&self, day: f64, lat: f64) -> Level {
+    fn colours(&self, day: f64, shift: [f64; 2]) -> Level {
         let mut rgba = vec![];
         for &i in &self.leaves {
             let s = &SPECIES[i];
-            let ramp = leaves_on(s, day, lat).1.map(rgb);
+            let ramp = leaves_on(s, day, shift).1.map(rgb);
             let wood = s.wood.map(rgb);
             let flower = s.flower.map_or_else(|| mix(tone(ramp[1]), wood[1], 0.4), rgb);
             let mut put = |c: [f64; 3]| { rgba.extend(c.map(|v| (v + 0.5) as u8)); rgba.push(255) };
@@ -99,10 +99,10 @@ impl Grove {
         Level { size: [64, self.leaves.len() as u32], rgba }
     }
     /// Makes one species: its sheet of leaves, and it as it grows in the open and in a wood, whichever there is.
-    pub async fn grow(row: usize, species: usize, kinds: Vec<(usize, Kind)>, bark: usize, day: f64, lat: f64) -> Plant {
+    pub async fn grow(row: usize, species: usize, kinds: Vec<(usize, Kind)>, bark: usize, day: f64, shift: [f64; 2]) -> Plant {
         let s = &SPECIES[species];
         let sheet = sheet::leaves(&s.twig).await;
-        let mut out = Plant { row, bark, leaf: sheet.main, thin: sheet.aux, share: leaves_on(s, day, lat).0 as f32, grown: vec![] };
+        let mut out = Plant { row, bark, leaf: sheet.main, thin: sheet.aux, share: leaves_on(s, day, shift).0 as f32, grown: vec![] };
         for (at, k) in kinds {
             breath().await;
             let p = grow::grow(&if k.wood { grow::forest(&s.form) } else { s.form }, s.twig.card, 1 + at as u32, 1.0, sheet.cover).await;
@@ -257,15 +257,14 @@ fn year(id: &str) -> [f64; 5] {
 fn rgb(h: u32) -> [f64; 3] { [16, 8, 0].map(|s| f64::from(h >> s & 255)) }
 fn mix(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] { [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t) }
 fn hex(a: u32, b: u32, t: f64) -> u32 { mix(rgb(a), rgb(b), t).iter().fold(0, |h, v| h << 8 | v.round() as u32) }
-/// the share of its leaves a species has on a day, and their colours
-fn leaves_on(s: &Species, day: f64, lat: f64) -> (f64, [u32; 4]) {
+/// the share of its leaves a species has on a day, and their colours; `shift`: by how many days this place is ahead in autumn and behind in spring
+fn leaves_on(s: &Species, day: f64, shift: [f64; 2]) -> (f64, [u32; 4]) {
     if s.evergreen { return (1.0, s.ramp) }
     const WINTER: [u32; 4] = [0x5c4636, 0x6e4e36, 0x7a5638, 0x4e3c30];
     const BROWN: u32 = 0x745638;
     let [turn, peak, bare, keep, out] = year(s.id);
     let blend = |a: [u32; 4], b: [u32; 4], t: f64| if t <= 0.0 { a } else if t >= 1.0 { b } else { [0, 1, 2, 3].map(|i| hex(a[i], b[i], t)) };
-    let shift = ((lat.abs() - 39.0) * 4.0).clamp(-45.0, 45.0);
-    let (late, early) = (day + shift, day - shift);
+    let (late, early) = (day + shift[0], day - shift[1]);
     let held = if day < 200.0 { keep * (1.0 - 0.9 * smooth((day - 20.0) / 65.0)) } else { keep };
     if late >= bare + 20.0 || early < out { return (held, WINTER) }
     if day < 200.0 {
