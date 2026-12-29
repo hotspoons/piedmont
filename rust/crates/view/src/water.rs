@@ -1,7 +1,7 @@
 //! The water on one tile of ground (`world/water.ts`): streams as ribbons as wide as they were measured, with foam where
 //! they fall, and ponds as flat sheets, both cut at the tile's edge so that they come and go with the ground they lie on.
 use piedmont_core::Long;
-use piedmont_engine::{files::breath, site::Tile, streams::mid_depth, water::{Pond, Stream, Wet, STANDS}};
+use piedmont_engine::{files::breath, site::Tile, streams::mid_depth, site::SEA, water::{fall, Pond, Stream, Wet, STANDS}};
 use piedmont_render::{Corner, Wave};
 
 type P = [f64; 2];
@@ -26,6 +26,38 @@ pub async fn lie(t: &Tile, wet: &Wet) -> (Vec<Wave>, Vec<u32>) {
     for (i, s) in wet.streams.iter().enumerate() { if near(t, s) { stream(t, s, &here, &mut out).await; breath().await } else if i % 64 == 63 { breath().await } }
     for p in here { pond(t, p, &mut out).await; breath().await }
     out
+}
+/// Finds the piers that stand in the sea among the faces of a bridge: those of one follow each other, and each has a corner of the one before.
+#[derive(Default)]
+pub struct Piers(Vec<Vec<P>>);
+impl Piers {
+    pub fn face(&mut self, at: &[[f64; 3]; 4]) {
+        let (lo, hi) = at.iter().fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p[1]), b.max(p[1])));
+        let line = fall(at[0][0], at[0][2]) + SEA;
+        if lo > line - 0.2 || hi < line + 0.3 { return }
+        let all = at.map(|p| [p[0], p[2]]);
+        let mine = self.0.last().is_some_and(|l| l.iter().any(|a| all.iter().any(|b| (a[0] - b[0]).long(a[1] - b[1]) < 0.05)));
+        if mine { self.0.last_mut().unwrap().extend(all) } else { self.0.push(all.to_vec()) }
+    }
+    pub fn all(self) -> Vec<[f64; 5]> {
+        self.0.into_iter().map(|p| {
+            let (mut a, mut b, mut l) = (p[0], p[0], 0.0);
+            for (i, u) in p.iter().enumerate() { for v in &p[i + 1..] { let d = (u[0] - v[0]).long(u[1] - v[1]); if d > l { (a, b, l) = (*u, *v, d) } } }
+            let l = l.max(0.1);
+            let d = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+            // (from corner to corner it is a little longer and thinner than it is)
+            let r = p.iter().map(|q| ((q[0] - a[0]) * d[1] - (q[1] - a[1]) * d[0]).abs()).fold(0.15, f64::max).min(l / 2.0);
+            [a[0] + d[0] * r, a[1] + d[1] * r, b[0] - d[0] * r, b[1] - d[1] * r, r]
+        }).collect()
+    }
+}
+/// the piers in the water nearest to the eye, as the renderer takes them
+pub fn piers(w: &piedmont_engine::World) -> Vec<[f32; 5]> {
+    let Some(s) = w.site.as_ref().filter(|s| s.sea) else { return vec![] };
+    let e = w.camera.eye;
+    let mut near: Vec<(f64, [f64; 5])> = s.within_reach(e[0], e[2], 300.0).filter_map(|t| t.piers.get()).flatten().map(|p| (((p[0] + p[2]) / 2.0 - e[0]).long((p[1] + p[3]) / 2.0 - e[2]), *p)).filter(|p| p.0 < 400.0).collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0));
+    near.iter().take(piedmont_render::PIERS).map(|p| p.1.map(|v| v as f32)).collect()
 }
 /// How far round a pond its ground is told how high it lies over the water, m, and how far down from there it is told less; and how high and how deep that goes
 const ROUND: f64 = 7.0;
@@ -198,4 +230,19 @@ fn a_pond_is_cut_at_the_edge_of_its_tile() {
     assert!((sum(&[[-50.0, -50.0], [50.0, -50.0], [50.0, 50.0], [-50.0, 50.0]]) - 700.0).abs() < 1e-6);
     let (west, east) = (sum(&[[-50.0, -50.0], [13.0, -50.0], [17.0, 50.0], [-50.0, 50.0]]), sum(&[[13.0, -50.0], [50.0, -50.0], [50.0, 50.0], [17.0, 50.0]]));
     assert!((west + east - 700.0).abs() < 0.1 && west > 300.0 && east > 300.0, "{west} {east}");
+}
+#[cfg(test)]
+mod piers {
+    use super::*;
+    #[test]
+    fn each_is_found_once() {
+        let mut p = Piers::default();
+        // a wall six metres long and one thick, and a post beside it; and one that stands on land
+        for (x, half, low) in [(0.0, [0.5, 3.0], -4.0), (20.0, [0.4, 0.4], -4.0), (40.0, [0.4, 0.4], 2.0)] {
+            let c = [[-half[0], -half[1]], [half[0], -half[1]], [half[0], half[1]], [-half[0], half[1]]].map(|q| [x + q[0], q[1]]);
+            for i in 0..4 { let (a, b) = (c[i], c[(i + 1) % 4]); p.face(&[[a[0], low, a[1]], [b[0], low, b[1]], [b[0], 9.0, b[1]], [a[0], 9.0, a[1]]]) }
+        }
+        let all = p.all();
+        assert!(all.len() == 2 && (all[0][3] - all[0][1]).abs() > 3.0 && all[0][4] < 1.1 && (all[1][0] - 20.0).abs() < 0.6, "{all:?}");
+    }
 }

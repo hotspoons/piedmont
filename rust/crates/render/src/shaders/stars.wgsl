@@ -72,6 +72,8 @@ struct V { @builtin(position) clip: vec4f, @location(0) q: vec2f, @location(1) @
   // A point, and round a bright one a faint shine; no ball. It is as wide as the dots need it to be, so that it burns
   // alike wherever among them it stands, and does not flicker when the view turns
   let r = dot(v.q, v.q);
-  return vec4f((v.core * max(exp(-0.5 * r) - 0.011, 0.0) + v.halo * max(exp(-0.06 * r) - 0.008, 0.0)) * through(v.clip.xy), 0);
+  let c = (v.core * max(exp(-0.5 * r) - 0.011, 0.0) + v.halo * max(exp(-0.06 * r) - 0.008, 0.0)) * through(v.clip.xy);
+  // (more than 1 in the fourth says that it is a star, to what mirrors the picture)
+  return vec4f(c, min(20.0 * max(c.r, max(c.g, c.b)), 1.0));
 }
 #endif
