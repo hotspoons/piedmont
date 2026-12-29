@@ -147,9 +147,17 @@ pub struct Board {
     pub hold: Option<(&'static str, f64)>,
     /// a menu of the game's own
     pub menu: Option<Choices>,
+    /// how whoever plays is, and what they have in the hand
+    pub person: Person,
     /// what there is to do is folded up; nothing of all this is shown
     pub folded: bool, pub hidden: bool,
 }
+/// How somebody is and what they have, in a game that has fights or magic. `health` and `breath` go from 0 to 1; none: nothing here could change it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Person { pub health: Option<f64>, pub breath: Option<f64>, /** somebody means them harm just now */ pub danger: bool, pub spells: Vec<Spell>, /** what is in the hand, and what is left in it */ pub weapon: Option<(String, String)> }
+/// `cooling`: 1 when it has only just been cast, 0 when it can be again; `dear`: there is not breath enough for it
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Spell { pub name: String, pub cooling: f64, pub picked: bool, pub dear: bool }
 /// A game's menu: its rows with a quieter word at the end of each, whether that one can be had, and which one is chosen.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Choices { pub title: String, pub rows: Vec<(String, String, bool)>, pub at: usize, /** how many are under it */ pub depth: usize }

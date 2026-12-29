@@ -4,7 +4,7 @@
 //!
 //! Three things go between them: `NOW` numbers both can read and write, so that a frame costs no call for each; `num`,
 //! a question with a number for an answer; and `ask`, anything rarer, as JSON. `ABI` there and here is their version.
-use piedmont_engine::{arms::{Blast, Numbers}, car::{turn, Controls}, looks::Ease, modes::{place::From, row::Body, Intent}, physics::{only, Layer}, registry::Rate, rides, Board, vehicles::colour, weather::Choice, Game, Kind, Mark, World};
+use piedmont_engine::{arms::{Blast, Numbers}, car::{turn, Controls}, looks::Ease, modes::{place::From, row::Body, Intent}, physics::{only, Layer}, registry::Rate, rides, Board, Person, Spell, vehicles::colour, weather::Choice, Game, Kind, Mark, World};
 use serde_json::{json, Value};
 use std::{cell::{Cell, RefCell}, ptr::NonNull, rc::Rc};
 
@@ -208,6 +208,15 @@ impl Door for Hands<'_> {
             "say" => { w.said.push(text(&v)); Value::Null }
             "title" => { w.board.title = text(&v); Value::Null }
             "board" => { (w.board.goal, w.board.score) = (text(&v[0]), text(&v[1])); Value::Null }
+            "person" => {
+                let part = |v: &Value| v.as_f64().map(|v| v.clamp(0.0, 1.0));
+                w.board.person = Person {
+                    health: part(&v["health"]), breath: part(&v["breath"]), danger: v["danger"] == true,
+                    spells: v["spells"].as_array().into_iter().flatten().map(|s| Spell { name: text(&s[0]), cooling: part(&s[1]).unwrap_or(0.0), picked: s[2] == true, dear: s[3] == true }).collect(),
+                    weapon: v["weapon"].is_array().then(|| (text(&v["weapon"][0]), text(&v["weapon"][1]))),
+                };
+                Value::Null
+            }
             // what is not shown from now on, and what is again
             // what the program round the engine lets one set, and one of them set: false if there is none of that name
             "settings" => w.say_settings(),

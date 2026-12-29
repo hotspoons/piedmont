@@ -52,7 +52,7 @@ Each is nearly alone in its files.
 |---|---|---|---|---|
 | Letters of the HUD | page fonts | There: IBM Plex Sans, drawn dot for dot; no kerning | | `view/letters.rs`, `view/hud.rs`, `view/menu.rs` |
 | Escape menu | `ui/gamemenu.ts`, `ui/menuview.ts` | Partly: map, game, vehicle, weather, hour, season, sound, full screen (native), giving up a race, keys. Not: restart, levels, date and year, real clock, detail, reflections, upkeep, style, hills, layers, units, volumes by family, mute, HUD rows | L | `view/menu.rs`, `app/window.rs`, `web/lib.rs` |
-| HUD: speed, gear, street, height, heading, health, goals, waypoint | `ui/gamehud.ts` | Partly: all but health and breath, and what is in the hand; the name of the vehicle stands where the web has its picture; feet and miles only | S | `view/hud.rs` |
+| HUD: speed, gear, street, height, heading, health, goals, waypoint | `ui/gamehud.ts` | Partly: health and breath on the lower edge of the small map, spells and what is in the hand in words and not as pictures; the name of the vehicle stands where the web has its picture; feet and miles only | S | `view/hud.rs` |
 | Pictures for modes, spells, weapons | `ui/gamepics.ts`, `ui/gameicons.ts` | Missing | M | `view/hud.rs`, `render/post.rs` |
 | Name of the vehicle and the ones next to it; one line of help | `ui/modename.ts`, `ui/modehints.ts` | Partly: its name | S | `view/hud.rs`, `engine/rides.rs` |
 | A game's own menu | `ui/programmenuview.ts` | Partly: it is worked with keys, pad and mouse; the drawing is lines of text | S | `view/hud.rs` |

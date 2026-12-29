@@ -49,6 +49,8 @@ const around: Around = {
   soft: (x, z) => __num(Q.soft, x, z),
   water: (x, z) => { const depth = num(__num(Q.wet, x, z)); return depth === null ? null : { y: n[N.at], depth } },
 }
+/** `nameOf` in powerslayer.ts */
+const named = (id: string) => id.replace(/[-_]/g, ' ').replace(/^./, (c) => c.toUpperCase())
 const told = new Set<string>()
 /** once for each thing */
 const missing = (what: string, where = 'the native engine') => { if (!told.has(what)) { told.add(what); console.warn(`${what}: not in ${where} yet`) } }
@@ -122,6 +124,7 @@ class Session {
   private readonly cast = new Set<(e: PowerEvent) => void>()
   private readonly took = new Set<(e: PickupTaken) => void>()
   private shown = ''
+  private felt = 'null'
   private readonly struck = new Set<(e: TrafficHitInfo) => void>()
   private readonly fists = new Fists()
   /** a program's word on fighting on foot; null: whenever there is somebody there */
@@ -234,7 +237,7 @@ class Session {
     const h = p.peek(c.me.e)
     if (!h || !(h.spells.length || h.arms.length)) return
     if (taps & TAP.nextSpell) { const s = p.next(c.me.e); if (s) ask('say', s.name) }
-    if (taps & TAP.nextWeapon) { const id = p.swap(c.me.e); if (h.arms.length) ask('say', id ?? 'Bare hands') }
+    if (taps & TAP.nextWeapon) { const id = p.swap(c.me.e); if (h.arms.length) ask('say', id ? named(id) : 'Bare hands') }
     const fire = (taps & TAP.fire) !== 0 && n[N.foot] > 0 && !!p.gun(c.me.e)
     if (!(taps & TAP.cast) && !fire) return
     const to = this.aim(p)
@@ -323,10 +326,17 @@ class Session {
     }
     return out
   }
-  /** health, breath and the spell in hand, while there are any */
-  private vitals(): string[] {
-    const c = this.crowd, h = c?.powers?.peek(c.me.e)
-    return c ? [...(this.fighting ? [`Health ${Math.round(c.me.f.hp)}`] : []), ...(h?.spells.length ? [`Breath ${Math.round(h.breath)}`, h.spells[h.picked]?.name ?? ''] : [])] : []
+  /** health, breath, the spells and what is in the hand: `health` and `danger` in npclayer.ts, `hud` in powerslayer.ts */
+  private person() {
+    const c = this.crowd
+    if (!c) return null
+    const { me } = c, p = c.powers, h = p?.peek(me.e), a = h?.arms[h.held], part = (v: number) => Math.round(v * 100) / 100
+    const trouble = me.f.since < 12 || me.f.hp < me.f.max || c.list.some((o) => !o.extra || o.foe === me.e)
+    return {
+      health: this.allowed ?? trouble ? part(me.f.hp / me.f.max) : null, danger: me.f.since < 8 || c.list.some((o) => o.foe === me.e && o.gap < 40),
+      breath: h?.spells.length ? part(h.breath / h.max) : null, spells: h?.spells.map((s, i) => [s.name, part(p!.cooling(me.e, s.id)), i === h.picked, h.breath < s.cost]) ?? [],
+      weapon: a ? [named(a.id), a.doc.kind === 'melee' || a.doc.magazine <= 0 ? '' : a.reloadAt ? 'reloading' : a.spare === Infinity ? `${a.rounds}` : `${a.rounds} / ${a.spare}`] : null,
+    }
   }
 
   /** time passes for everybody, and then the program has its frame */
@@ -362,9 +372,11 @@ class Session {
     }
     for (const s of c?.list ?? []) if (s.f.act !== 'out') { const foe = s.team === 'hush' || s.foe === c!.me.e; marks.push([s.x, s.y, s.z + 0.75, 0.16, 0.24, 0.75, s.yaw, ...(foe ? [92, 70, 120, 3] : [205, 150, 60, 2])], [s.x, s.y, s.z + 1.62, 0.12, 0.11, 0.13, s.yaw, 205, 160, 130, 0]) }
     const gauges = this.ridden?.gauges().map((g) => `${g.label} ${g.value}`) ?? []
-    const board = [r.goalText, [r.score ? `${r.currency ?? ''}${Math.round(r.score)}` : '', ...this.vitals(), ...gauges].filter(Boolean).join(' | ')]
+    const board = [r.goalText, [r.score ? `${r.currency ?? ''}${Math.round(r.score)}` : '', ...gauges].filter(Boolean).join(' | ')]
     ask('marks', marks)
     if (board.join('\n') !== this.shown) { this.shown = board.join('\n'); ask('board', board) }
+    const me = this.person(), felt = JSON.stringify(me)
+    if (felt !== this.felt) { this.felt = felt; ask('person', me) }
   }
 }
 

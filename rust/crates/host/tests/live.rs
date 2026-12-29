@@ -109,6 +109,29 @@ fn a_game_sets_the_hour_the_weather_and_what_is_shown_and_leaves() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+/// how the player is and what is in the hand comes over as it is, and goes with the game
+#[test]
+#[ignore = "needs rust/dist, from tools/build-script.mjs"]
+fn a_games_health_breath_and_weapon_are_known_to_the_engine() {
+    let dist = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../dist"));
+    let file = std::env::temp_dir().join(format!("piedmont-person-{}.ts", std::process::id()));
+    std::fs::write(&file, "import { defineGame } from '@apex/program'\nexport default defineGame({ title: 'Person', setup(api) {\n  api.transport('walk-third'); api.fight.allow(true); api.magic.teach('spark'); api.magic.teach('ward'); api.weapons.give('pistol', 30)\n  api.after(1, () => { api.magic.tune({ now: 5, regen: 0 }); api.health.set(35) })\n} })\n").unwrap();
+    for engine in ["v8", "quickjs"] {
+        let mut g = slab();
+        let p = live::attach(&mut g, &file, dist, engine).unwrap();
+        for _ in 0..30 { g.frame(1.0 / 60.0); }
+        let s = p.borrow_mut().state(&mut g.world);
+        let b = g.world.board.person.clone();
+        assert!(s["error"].is_null() && b.health == Some(1.0) && b.breath == Some(1.0) && !b.danger, "{engine}: {s} {b:?}");
+        assert_eq!((b.weapon, b.spells.iter().map(|s| (s.name.as_str(), s.picked, s.dear)).collect::<Vec<_>>()), (Some(("Pistol".into(), "15 / 30".into())), vec![("Spark", true, false), ("Ward", false, false)]), "{engine}");
+        for _ in 0..60 { g.frame(1.0 / 60.0); }
+        let b = &g.world.board.person;
+        assert!(b.health == Some(0.25) && b.breath == Some(0.05) && b.spells.iter().all(|s| s.dear), "{engine}: {b:?}");
+        piedmont_host::live::leave(&mut g.world);
+        assert_eq!(g.world.board.person, Default::default());
+    }
+    std::fs::remove_file(file).unwrap();
+}
 /// every game in the menu's list begins, in both engines, and plays for ten seconds
 #[test]
 #[ignore = "needs rust/dist, from tools/build-script.mjs"]
