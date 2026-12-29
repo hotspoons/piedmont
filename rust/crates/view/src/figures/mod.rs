@@ -58,7 +58,7 @@ pub fn things(w: &World) -> Vec<Thing> {
         if far > PARKED || far > 250.0 && v[0] * ahead[0] + v[1] * ahead[2] < -g.r { continue }
         for c in &g.cars { if !w.standing.left(&c.key()) { let far = off(c.at); if far < PARKED { car(&mut out, m, Body::Loft(c.kind.into()), (c.at, c.turn), c.half(), still(driven(hex(c.paint), at_random(c.at))), far * PLAIN) } } }
     }
-    for l in w.standing.loose.values() { let far = off(l.at); if far < PARKED { car(&mut out, m, Body::Loft(l.car.kind.into()), ([l.at[0], l.at[1] + 0.02, l.at[2]], l.turn), l.car.half(), Look { dents: l.body().map_or([0; 8], |b| w.dents(b)), ..still(driven(hex(l.car.paint), at_random(l.car.at))) }, far * PLAIN) } }
+    for l in w.standing.loose.values() { let far = off(l.at); if far < PARKED { car(&mut out, m, Body::Loft(l.car.kind.into()), ([l.at[0], l.at[1] + 0.02, l.at[2]], l.turn), l.car.half(), Look { dents: w.dents_lying(l), ..still(driven(hex(l.car.paint), at_random(l.car.at))) }, far * PLAIN) } }
     if let Some(t) = w.traffic.as_ref().filter(|_| !w.hides("traffic")) {
         for s in w.seats() {
             let far = off(s.at);
@@ -67,7 +67,7 @@ pub fn things(w: &World) -> Vec<Thing> {
             // (so far along the way it points: that turns the wheels as it goes)
             let gone = s.at[0] * s.yaw.cos() + s.at[2] * s.yaw.sin();
             let r = d.spec.wheel_radius;
-            car(&mut out, m, Body::of(d), yaw_pose(s.at, s.yaw, s.pitch), half(d), Look { paint: driven(paint(t.paint(s.who, s.model)), who(s.who)), radius: r, steer: 0.0, spin: gone / r, speed: t.t.d.cars[s.who].v, aboard: true, says: said(&t.t.d.cars[s.who], w.time, s.who), dents: t.body(s.who).map_or([0; 8], |b| w.dents(b)) }, far);
+            car(&mut out, m, Body::of(d), yaw_pose(s.at, s.yaw, s.pitch), half(d), Look { paint: driven(paint(t.paint(s.who, s.model)), who(s.who)), radius: r, steer: 0.0, spin: gone / r, speed: t.t.d.cars[s.who].v, aboard: true, says: said(&t.t.d.cars[s.who], w.time, s.who), dents: w.dents_driven(s.who) }, far);
         }
     }
     // what was thrown lies about as it fell

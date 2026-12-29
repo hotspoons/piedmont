@@ -99,7 +99,17 @@ fn play(scene: &str, car: &str, set: &mut dyn FnMut(&mut dyn Tuned)) -> String {
             g.world.arms.bare = g.world.car.as_ref().map(|c| c.body);
             g.world.input.press("Space");
             for _ in 0..40 { g.frame(DT); }
-            s += &format!("{:?}{}", g.world.arm(), g.world.arms.unheard.len())
+            s += &format!("{:?}{}", g.world.arm(), g.world.arms.unheard.len());
+            // and at a wall that stands fast
+            g.world.input.let_go();
+            let w = &mut g.world;
+            w.physics.fixed([20.0, 1.0, 200.0], Physics::describe(rapier3d::prelude::ColliderBuilder::cuboid(0.5, 2.0, 9.0), Layer::Structure, false));
+            w.place(0.0, 200.0, 0.0);
+            let c = w.car.as_ref().unwrap();
+            let b = c.body;
+            c.shove(&mut w.physics, [24.0, 0.0, 0.0], [0.0; 3]);
+            for _ in 0..90 { g.frame(DT); }
+            s += &format!("{:?}{:?}", g.world.here(), g.world.dents(b))
         }
         // a car changes through its gears and brakes, and fires at a wall far off: what the mixer is told, and what the engine does
         "heard" => {
