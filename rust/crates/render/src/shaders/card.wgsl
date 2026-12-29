@@ -9,7 +9,7 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, /// -1 to 1 o
   let t = tree(place, marks, turn);
   let kind = flora.kinds[t.kind * 2u];
   // (a low plant is gone before it is a dot high)
-  let d = dots(t); let part = (1.0 - meshed(d)) * select(1.0, smoothstep(1.5, 4.0, d * flora.kinds[t.kind * 2u + 1u].z * t.tall), flora.kinds[t.kind * 2u + 1u].z > 1.0);
+  let d = dots(t); let part = select(0.0, 1.0 - meshed(d), spared(t)) * select(1.0, smoothstep(1.5, 4.0, d * flora.kinds[t.kind * 2u + 1u].z * t.tall), flora.kinds[t.kind * 2u + 1u].z > 1.0);
   let y = t.tall / kind.x; let wide = y * t.wide;
   let mid = t.at + vec3f(0, t.tall * 0.5, 0);
   let to = frame.eye.xyz - mid;
