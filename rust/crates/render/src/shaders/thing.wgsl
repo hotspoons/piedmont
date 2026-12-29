@@ -36,8 +36,10 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) 
 @fragment fn fragment(v: V, @builtin(front_facing) front: bool) -> @location(0) vec4f {
   let see = normalize(frame.eye.xyz - v.at);
   var n = normalize(v.n);
+  // (how large a dot is: asked outside the branch, a browser takes it only there)
+  let px = max(max(length(dpdx(v.p)), length(dpdy(v.p))), 1e-4);
   if (v.car.x > 0.0) {
-    let k = Car(v.p, normalize(v.pn), normalize(v.see), u32(v.car.x), v.tint, v.car.y, v.car.z, max(max(length(dpdx(v.p)), length(dpdy(v.p))), 1e-4));
+    let k = Car(v.p, normalize(v.pn), normalize(v.see), u32(v.car.x), v.tint, v.car.y, v.car.z, px);
     var o = car_look(k); o.n = n; o = rained_on(o, v.at);
     let sun = sunlit(v.at, n);
     return vec4f(hazed(max(coated(lit(o, v.at, sun) + shines, n, see, v.at, sun, o.open), vec3f(0)), v.at), 1);
