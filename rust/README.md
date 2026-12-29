@@ -10,6 +10,7 @@ Why, and what comes next: [PLAN-RUST-ENGINE.md](../docs/dev/specs/PLAN-RUST-ENGI
 | `crates/app` | **the native game**, `piedmont`: a window or a PNG, keys, pads |
 | `crates/web`, `web` | **the page**: engine and renderer in one wasm, and a small script with the canvas, the keys and `fetch` |
 | `crates/render` | the renderer: a device, something to draw on and plain data in. No window, files, threads or clock |
+| `crates/rays` | a second renderer for the same data, off unless asked for: light followed by the card's own ray tracing ([docs/dev/ray-tracing.md](../docs/dev/ray-tracing.md)) |
 | `crates/view` | what the world looks like as that data: light, ground, streets, bridges, houses, trees, grass, water, clouds, power lines, people and cars, the ground out to the horizon, a plain HUD |
 | `crates/sound` | what a world sounds like: which clip plays, where, how loud and how fast. It opens no file and no device |
 | `crates/mixer` | clips and one simulated engine in, two channels out: the native sound thread and the page's audio worklet |

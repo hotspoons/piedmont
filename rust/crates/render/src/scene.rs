@@ -103,7 +103,10 @@ impl Scene {
     /// makes room for all that grows on a map
     pub fn bud(&mut self, g: &Gpu, b: &Bud) { self.grove = Some(Grove::new(g, &self.kit, &self.shade, b)); if let Some(t) = &mut self.tracer { t.bud(g, b) } }
     pub fn bark(&self, g: &Gpu, i: usize, rgba: &[u8]) { if let Some(w) = &self.grove { w.bark(g, i, rgba) } }
-    pub fn plant(&mut self, g: &Gpu, p: &Plant) { if let Some(w) = &mut self.grove { w.plant(g, p) } if let Some(t) = &mut self.tracer { t.plant(g, p) } }
+    pub fn plant(&mut self, g: &Gpu, p: &Plant) {
+        if let Some(w) = &mut self.grove { w.plant(g, p) }
+        if let Some(t) = &mut self.tracer { t.plant(g, p) }
+    }
     pub fn has(&self, key: (u32, u32)) -> bool { self.pieces.contains_key(&key) }
     pub fn keep(&mut self, f: impl Fn((u32, u32)) -> bool) { self.pieces.retain(|k, _| f(*k)); if let Some(t) = &mut self.tracer { t.keep(&f) } }
     /// Puts a piece in its place, in the stead of the one that was there. One without a photograph is grass.

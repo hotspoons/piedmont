@@ -44,20 +44,21 @@ and a triangle; `rows[custom_data + part]` says what the corners of that part me
 | | structure | cut out | made again |
 |---|---|---|---|
 | ground, streets, buildings, water of a piece | one for a piece, a part for each | no | when the piece comes |
-| ground far off | one for each quarter of a tile, for pieces take a quarter's place | no | when it comes |
+| ground far off | one for each quarter of a tile, because pieces near by take the place of a quarter | no | when it comes |
 | trees | one for a kind, leaves and wood as parts | leaves | when the kind has grown |
 | cars, people, animals, signs, masts | one for a shape | no | never: they move as a whole |
 | grass | *planned*: patches of blades round the eye, one structure used many times | no | never |
 | wires, rain, the sea past the map | *planned* | | |
 
 - **All that stands somewhere** is one structure over the others, built again whenever something moved, and otherwise kept. What stands still is chosen again only when the eye has gone 24 m.
+- **How many.** Every tree is a place of its own. Round a street of crofton-world that is 67 000 places with rays going 1.5 km and 572 000 with 12 km, and all of them are put together anew whenever a car has moved. *Planned:* two halves, what stands and what moves, asked one after the other; and woods far off as clumps.
 - **Streaming** is the scene's own. It hands each piece on as it comes and says which to keep; what a piece had in the arena is free again and joined with its neighbours.
 - **Moving parts** (wheels, limbs) are shapes of their own in the engine already, so nothing needs a refit. Wind in trees is *planned* for a few near ones, as a slow rebuild.
 - **Coplanar things.** The usual renderer draws one of two streets on the same place as if nearer to the eye. A ray cannot do that, so it is laid 2 cm higher, and 35 cm on the coarse ground far off.
 
 **Memory.** At present all geometry is on the card twice: in the usual renderer's buffers and in the arena, with the
 structures on top (wgpu does not say how large those are). Turning rays on should in the end not upload the first, and
-the structures of pieces should be compacted. Until then `--card` counts only the usual renderer's share.
+the structures of pieces should be compacted. For crofton-world, 7.0 million triangles, the arena holds 397 MB. Until then `--card` counts only the usual renderer's share.
 
 ## What a place is made of (`shaders/hit.wgsl`, `text.rs`)
 
@@ -79,6 +80,9 @@ From the eye through a dot, jittered over a tent; at every surface
 2. a ray goes to a chance place on the sun's disc (the moon's by night), so shadows are soft by as much as they should be; the clouds' shade counts;
 3. it goes on: mirrored (GGX by its visible normals), thrown about (by the cosine), or through a leaf, by chance in proportion to what each brings;
 4. whoever meets nothing gets the sky, with its clouds.
+
+The first 32 chance numbers of a path go in even steps from one picture to the next (the parts after the point of the
+roots of the first primes, from another beginning in each dot), the rest are plain chance.
 
 After the third surface paths that bring little are given up by chance and the rest count for them. What one path brings
 after the first surface is capped at 12, about four times a white wall in the sun: a little light is lost for fewer white dots.
@@ -125,4 +129,10 @@ tone, bloom and film after are the scene's own. With none, the usual renderer do
 empty field.
 
 `cargo test -p piedmont-rays` checks the program and has naga write it for Vulkan, Metal and D3D12. That is not yet a
-proof that Apple's or Microsoft's compiler takes it.
+proof that Apple's or Microsoft's compiler takes it. `tests/card.rs` traces a triangle and a block on a lawn on whatever
+card there is, and says so and passes where none can.
+
+**Without a card.** Mesa's software driver has ray queries, but not every version of it works. On 64-bit Arm, 25.2.8 as
+Ubuntu has it crashes while it builds any structure at all, `a_ray_meets_a_triangle` too; 24.0.5 has no ray queries;
+25.0.7 from Debian's bookworm-backports is right, and is what the pictures so far were made with. None of them says
+anything about speed.
