@@ -23,8 +23,9 @@ both zones and line all roads with sidewalks?"
 So a street without an answer of its own takes that of the streets like it that it connects to, along streets and not
 across a main road (walkguess.py). It was one polygon round every built-up area once, kept or dropped as a whole for
 one mapped sidewalk in it: that guessed a hundred streets from one, and moved with every road that cut the area. Held
-against streets whose answer was known and hidden from it, on seven maps, it was right for 64 % of the metres, and this
-for 81 %; of the streets tagged as having none it left 36 % alone, and this 77 %.
+against streets whose answer was known and hidden from it, a tenth at a time, on ten maps, the area was right for 63 %
+of the metres and this for 79 %; it finds 88 % of the sidewalks (70), and leaves alone 45 % of the streets tagged as
+having none (41).
 
 `sidewalk_zones.json` says what the map does not know: areas by name, with `sidewalks` true or false, for the streets in
 them that nobody mapped. It adds to the rest. There is one beside the code for all maps, and a map may have its own.

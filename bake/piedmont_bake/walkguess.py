@@ -19,7 +19,8 @@ LANE_M, VERGE_M, WALK_M = 3.66, 2.0, 1.5
 KIND = {"residential": 0, "living_street": 0, "unclassified": 0, "tertiary": 1, "secondary": 2, "primary": 2}
 #: what is not crossed
 MAIN = {"motorway", "trunk", "primary", "secondary"}
-#: (by the hold-out of tests over seven maps: at 400 m it is right as often of what it finds, and finds less)
+#: (chosen by the test in walkways.py: at 400 m it finds less and is right less often. Asking for more than one short
+#: piece of evidence made it worse as well)
 REACH_M = 1500.0
 #: an answer this far off counts half
 HALF_M = 300.0
