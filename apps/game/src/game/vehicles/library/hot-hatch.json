@@ -5,11 +5,12 @@
   "note": "Light, front drive, eager. Lifts a rear wheel if you provoke it.",
   "order": 320,
   "suits": ["hero-car", "traffic"],
+  "places": { "traffic": 3 },
   "tab": false,
   "icon": "m-car",
   "mass": 1240,
   "size": { "length": 4.1, "width": 1.79, "height": 1.44 },
-  "paints": ["#2467a8", "#d8dadb", "#23272b"],
+  "paints": ["#2467a8", "#d8dadb", "#23272b", "#e4e5e4", "#55595e"],
   "movement": {
     "model": "car",
     "wheelbase": 2.6,
