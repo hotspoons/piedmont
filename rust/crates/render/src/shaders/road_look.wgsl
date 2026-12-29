@@ -1,6 +1,7 @@
 #include "stuff.wgsl"
 #include "sward.wgsl"
 #include "light.wgsl"
+#include "lot_look.wgsl"
 // What a street is made of: `road_look`, from what is known of a dot to a surface. It is the shader place `road.look` of
 // docs/dev/makers.md: it knows neither weather nor lamps nor shadow, and the ray tracer calls the same.
 /// a dot of a street as its corners say it: `Way` of data.rs
@@ -213,6 +214,8 @@ fn asphalt(v: Lay, d: Dot) -> vec3f {
     inked *= 1.0 - gone;
     c = overgrown(c, v, d, edge, 0.34 * open);
   }
+  // a lot, whose corners give no width and no lanes
+  if (v.lane.x == 0.0 && v.lane.w == 0.0) { c = lot_worn(c, v, d); }
   return c;
 }
 /// Paint on a mat: thick in its middle, thin over the stones' tops, gone where tyres cross it, broken where the road broke after it, and dirty.

@@ -50,7 +50,22 @@ fn rock(s: &mut Shapes, own: f64) -> u32 {
     for t in &f { o.three(t.map(|i| ids[i])) }
     o.done()
 }
-pub fn shapes(s: &mut Shapes) -> Kit { let rocks = [0.1, 0.4, 0.65, 0.95].map(|o| rock(s, o)); let (lamps, arms, utility) = (crate::lamps::shapes(s), crate::arms::shapes(s), crate::pylon::shape(s)); Kit { lamps, arms, utility, ..crate::kit::kit(s, rocks) } }
+pub fn shapes(s: &mut Shapes) -> Kit {
+    let rocks = [0.1, 0.4, 0.65, 0.95].map(|o| rock(s, o));
+    let first = s.corners.len();
+    let lamps = crate::lamps::shapes(s);
+    for p in &mut s.corners[first..] { p.finish[3] = if p.finish[2] > 0 { 0 } else { 1 } }
+    let arms = crate::arms::shapes(s);
+    // (a pole of wood)
+    let first = s.corners.len();
+    let utility = crate::pylon::shape(s);
+    for p in &mut s.corners[first..] { p.finish[3] = 2 }
+    let first = s.corners.len();
+    let kit = Kit { lamps, arms, utility, ..crate::kit::kit(s, rocks) };
+    // What gives light, glass and water stay clean, and so does a hedge; what is rough and no metal is concrete or wood, which does not rust.
+    for p in &mut s.corners[first..] { let [rough, metal, lamp, _] = p.finish; p.finish[3] = if lamp > 0 || !(40..240).contains(&rough) { 0 } else if metal == 0 && rough >= 180 { 2 } else { 1 } }
+    kit
+}
 
 /// one of a shape at a place, turned from east to north, so much larger each way
 pub fn put(shape: u32, at: S, yaw: f64, size: S, tint: S) -> Thing {

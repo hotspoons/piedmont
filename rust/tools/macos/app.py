@@ -48,6 +48,9 @@ spec.loader.exec_module(pack_map)
 spec = importlib.util.spec_from_file_location("licences", Path(__file__).resolve().parents[1] / "licences.py")
 licences = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(licences)
+spec = importlib.util.spec_from_file_location("private", Path(__file__).resolve().parents[1] / "private.py")
+private = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(private)
 
 RUST = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
@@ -55,8 +58,7 @@ README = HERE / "README.txt"
 # (a Mac knows an app by this, its settings and its permissions with it: choose it before the first release and keep it)
 ID = os.environ.get("APP_ID", "game.piedmont.engine")
 TARGET = "aarch64-apple-darwin"
-# who makes it, in these words, here and on Windows: what a system shows as the publisher and in the "About" of the program
-MAKER = "Richard Siomporas and patapsco.ai"
+MAKER = private.MAKER
 RIGHTS = f"Copyright 2026 {MAKER}. Apache License 2.0"
 # V8 and wasmtime write machine code as they run, which the hardened runtime forbids to whoever does not ask
 MAY = {"com.apple.security.cs.allow-jit": True, "com.apple.security.cs.allow-unsigned-executable-memory": True}
@@ -137,9 +139,10 @@ MAPS = [slug for slug, _ in json.loads((RUST / "tools" / "maps.json").read_text(
 
 
 def sounds(to: Path) -> None:
-    """the clips that are played. Those under old/ are only for the page where they are compared: they stay out, and so do their credits"""
-    shutil.copytree(RUST.parent / "apps/game/public/sounds", to, ignore=shutil.ignore_patterns("*.mp3", "old"))
+    """the clips that are played. Those under old/ are only for the page where they are compared (listen.html): they stay out, and so do their credits"""
+    shutil.copytree(RUST.parent / "apps/game/public/sounds", to, ignore=shutil.ignore_patterns("*.mp3", "old", "listen.*"))
     text = re.sub(r" The clips under `old/`.*", "", (to / "CREDITS.md").read_text())
+    text = text.replace("recordings Rich Siomporas made, and he is glad to share them", "recordings by the maker of this program")
     (to / "CREDITS.md").write_text("\n".join(l for l in text.split("\n") if "pipelines/sounds/own/" not in l))
 
 
@@ -162,8 +165,8 @@ def bundle(exe: Path, app: Path, version: str, sites: list[Path]) -> None:
         run(sys.executable, "-I", RUST / "tools" / "pack-map.py", site, inside / "Resources")
     if sites:
         (inside / "Resources" / "sites" / "CREDITS.txt").write_text(CREDITS)
-    for f in ("LICENSE", "NOTICE"):
-        shutil.copy(RUST.parent / f, inside / "Resources" / f)
+    (inside / "Resources" / "LICENSE").write_text(licences.own(MAKER))
+    shutil.copy(RUST.parent / "NOTICE", inside / "Resources" / "NOTICE")
     (inside / "Resources" / "THIRD-PARTY.txt").write_text(licences.third(TARGET, [], [], "sites/CREDITS.txt", "sounds/CREDITS.md"))
     shutil.copy(README, inside / "Resources" / README.name)
     plist = {
@@ -360,6 +363,7 @@ def main() -> None:
     app, name = o.out / "Piedmont.app", "Piedmont-macos-arm64"
     examine(target / TARGET / o.profile / "piedmont")
     bundle(target / TARGET / o.profile / "piedmont", app, os.environ.get("VERSION", "0.1.0"), [Path(m) for m in (o.map or [RUST.parent / "data" / "sites" / n for n in MAPS]) if m])
+    private.search(app)
     with tempfile.TemporaryDirectory() as tmp:
         s = Signer(Path(tmp), o.sign)
         s.app(app)
