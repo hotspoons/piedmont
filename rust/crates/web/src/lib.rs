@@ -5,7 +5,7 @@
 mod played;
 use piedmont_engine::hand::{Fetched, Post};
 use js_sys::{Float64Array, Function, Promise, Uint8Array};
-use piedmont_engine::{input::Pad, held::{held, most, Counted}, site::{Beside, Budget, Site, MB}, weather::Choice, Game, Start};
+use piedmont_engine::{feel::{Feel, Shake}, input::Pad, held::{held, most, Counted}, site::{Beside, Budget, Site, MB}, weather::Choice, Game, Start};
 use piedmont_render::{Gpu, Scene, COLOR};
 use piedmont_script::{hang, Program};
 use piedmont_sound::{bank::Bank, sfx::Volumes, Ears, Sky, Source};
@@ -34,9 +34,9 @@ thread_local! { static STUFF: RefCell<Option<piedmont_render::Stuff>> = const { 
 /// What needs no map can be made while the map's first files are on their way.
 #[wasm_bindgen]
 pub fn prepare() { STUFF.set(Some(piedmont_view::stuff())) }
-fn volumes(s: &Settings) -> Volumes { Volumes { all: s.volume, engine: s.engine, effects: s.effects, families: s.families, mute: s.mute } }
+fn volumes(s: &Settings) -> Volumes { Volumes { all: s.volume, engine: s.engine, effects: s.effects, families: s.families, menus: s.menus, mute: s.mute } }
 #[wasm_bindgen]
-pub struct Page { ears: Ears, menu: Menu, atlas: Atlas, raw: Pad, /** the map that was chosen */ goes: Option<String>, /** and the game; empty: none */ plays: Option<String>, game: Game, gpu: Gpu, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, scene: Scene, dress: Dress, post: Rc<RefCell<Post>>, news: News, on: bool, auto: Option<f64>, driven: f64, /** ms each part of a picture has taken at most */ worst: std::collections::BTreeMap<&'static str, f64>, /** ms: what making all this ready took, and when the ground was ready to be begun with and when there was enough */ opened: Vec<(&'static str, f64)>, /** pictures drawn before anybody sees one */ warm: u32, sun: Sun, most: Budget, /** ms of a picture that go to making things, when it is not the usual */ slice: Option<f64>, rest: u64, program: Option<Rc<RefCell<Program>>>, fault: Arc<Mutex<Option<String>>>, /** bytes: the most that were ever in use at once, and what was being made then */ peak: (u64, &'static str) }
+pub struct Page { ears: Ears, menu: Menu, atlas: Atlas, raw: Pad, feel: Feel, /** what a pad is to be told */ shakes: Option<Shake>, /** the map that was chosen */ goes: Option<String>, /** and the game; empty: none */ plays: Option<String>, game: Game, gpu: Gpu, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, scene: Scene, dress: Dress, post: Rc<RefCell<Post>>, news: News, on: bool, auto: Option<f64>, driven: f64, /** ms each part of a picture has taken at most */ worst: std::collections::BTreeMap<&'static str, f64>, /** ms: what making all this ready took, and when the ground was ready to be begun with and when there was enough */ opened: Vec<(&'static str, f64)>, /** pictures drawn before anybody sees one */ warm: u32, sun: Sun, most: Budget, /** ms of a picture that go to making things, when it is not the usual */ slice: Option<f64>, rest: u64, program: Option<Rc<RefCell<Program>>>, fault: Arc<Mutex<Option<String>>>, /** bytes: the most that were ever in use at once, and what was being made then */ peak: (u64, &'static str) }
 #[wasm_bindgen]
 impl Page {
     /// `manifest`: the map's, as text, and its bridges.json and outer/index.json if it has them; `options`: {vehicle, handling, at: [east, north], traffic, seed, day and hour (by the sun) or date (ms, UTC), season, memory and card (MB, both of everything)}, each of them if wanted
@@ -94,7 +94,7 @@ impl Page {
         ears.sfx.volumes(volumes(&kept));
         let mut menu = Menu::new(kept, false);
         menu.clock = Some(js_sys::Date::now);
-        Ok(Page { ears, menu, atlas: Atlas::new(Box::new(Fetched::new(post.clone(), now, false).within(250.0))), raw: Pad::default(), goes: None, plays: None, scene, opened, dress: Dress::new(Box::new(Fetched::new(post.clone(), now, false)), sun.season.day, if n(&o["making"]).is_some() { 12 } else { 1 }), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, worst: Default::default(), warm: 0, sun, most, slice: n(&o["making"]), rest: 0, program: None, fault, peak })
+        Ok(Page { ears, menu, atlas: Atlas::new(Box::new(Fetched::new(post.clone(), now, false).within(250.0))), raw: Pad::default(), feel: Feel::default(), shakes: None, goes: None, plays: None, scene, opened, dress: Dress::new(Box::new(Fetched::new(post.clone(), now, false)), sun.season.day, if n(&o["making"]).is_some() { 12 } else { 1 }), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, worst: Default::default(), warm: 0, sun, most, slice: n(&o["making"]), rest: 0, program: None, fault, peak })
     }
     /// the bytes wanted since this was last asked: a number and a file's name to a line, the most wanted first
     pub fn wanted(&mut self) -> String { self.post.borrow_mut().wanted() }
@@ -132,6 +132,8 @@ impl Page {
         self.lap("game", &mut from);
         let at = self.game.world.here();
         self.driven += (at[0] - was[0]).hypot(at[2] - was[2]);
+        if let Some(s) = self.feel.tick(&self.game.world, dt, self.menu.now.rumble) { self.shakes = Some(s) }
+        if let Some(b) = self.menu.blip.take() { self.ears.sfx.blip(b, 0.0) }
         if self.ears.sfx.bank.is_some() {
             let w = &mut self.game.world;
             let place = w.site.as_ref().map_or([-76.7, 39.0], |s| s.place);
@@ -283,6 +285,8 @@ impl Page {
         p.buttons.copy_from_slice(&v[..17]);
         p.axes.copy_from_slice(&v[17..]);
     }
+    /// how a pad is to be shaken from now on, if it is another way than before: the heavy motor and the light one, 0 to 1, and ms
+    pub fn shake(&mut self) -> Option<Vec<f64>> { self.shakes.take().map(|s| vec![s.strong, s.weak, (s.s * 1000.0).round()]) }
     /// is the player on their own feet? Then the mouse is theirs to look about with
     pub fn afoot(&self) -> bool { let w = &self.game.world; !w.paused && w.rider.as_ref().is_some_and(|r| r.row.on_foot()) }
     /// The sound bank (sounds/bank.json): somebody listens from now on.

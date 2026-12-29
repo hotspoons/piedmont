@@ -144,6 +144,8 @@ async function main() {
       on = page.frame(dt / 1000)
       serve()
       heard?.tick()
+      const shake = page.shake()
+      if (shake) pads.shake(navigator.getGamepads?.() ?? [], shake)
       const chosen = page.chosen(), to = page.goes()
       const plays = page.plays()
       if (plays !== undefined) void change(plays)

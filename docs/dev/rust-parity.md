@@ -39,7 +39,7 @@ Each is nearly alone in its files.
 | Keys and pad for car, foot, wheels, boats, aircraft | `game/move/gameinput.ts`, `session/gamesettings.ts` | There. The left trigger opens no map: the D-pad's down does. The page reads pads a browser has no mapping for (Chrome on a Mac) by the web game's own rules, `web/pads.ts`; tried with made-up pads, not yet with a real one | | |
 | D-pad left and right go through vehicles, unless a game has them | `main.ts`, `session/programmenu.ts` | There |  |  |
 | Rebinding, "put every key back" | `ui/gamemenu.ts` | Same: every key and button, more than one of each, two that ask for the same are shown; the mouse's buttons stay as they are | | `view/menu/keys.rs`, `engine/input.rs` |
-| Rumble | `@apex/engine` Haptics | Missing. The library for pads has none on a Mac | S | `app/pad.rs`, `web/main.ts` |
+| Rumble | `@apex/engine` Haptics | Partly: blows, landings, guns, blasts, bites, and grass under the wheels, with a strength in the menu; on Windows by XInput, on Linux, and in the page where the browser shakes a pad. Not on a Mac: the library for pads has no motors there, and the menu says so. Not tried on a real pad | S | `engine/feel.rs`, `app/pad.rs`, `web/pads.ts` |
 | Look round the car and back | `session/looksettle.ts`, `move/chaselook.ts` | There | | |
 | View widens with speed, trembles | `move/speedfeel.ts` | Partly: no trembling | S | `engine/camera.rs` |
 | Free camera, and the beacon over your car | `move/fly.ts`, `world/beacon.ts` | Partly: the free camera; no beacon | S | `engine/rides.rs` |
@@ -51,14 +51,14 @@ Each is nearly alone in its files.
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
 | Letters of the HUD | page fonts | There: IBM Plex Sans, drawn dot for dot; no kerning | | `view/letters.rs`, `view/hud.rs`, `view/menu.rs` |
-| Escape menu | `ui/gamemenu.ts`, `ui/menuview.ts` | Partly, on five pages: map, game and beginning it again, vehicle, giving up a race; weather, puddles, hour, real clock, season, day, month and year; detail, the rate to hold, reflections of water, upkeep, five layers; sound by family, mute; full screen (native), units, what stands round the small map; keys. Not: levels, style, hills, the page's other layers; reflections in glass and paint are not a choice | L | `view/menu.rs`, `app/window.rs`, `web/lib.rs` |
+| Escape menu | `ui/gamemenu.ts`, `ui/menuview.ts` | Partly, on five pages: map, game and beginning it again, vehicle, giving up a race; weather, puddles, hour, real clock, season, day, month and year; detail, the rate to hold, reflections of water, upkeep, five layers; sound by family and of the menus, mute; rumble; full screen (native), units, what stands round the small map; keys. Not: levels, style, hills, the page's other layers; reflections in glass and paint are not a choice | L | `view/menu.rs`, `app/window.rs`, `web/lib.rs` |
 | HUD: speed, gear, street, height, heading, health, goals, waypoint | `ui/gamehud.ts` | Partly: all but health and breath, and what is in the hand; the name of the vehicle stands where the web has its picture; feet and miles only | S | `view/hud.rs` |
 | Pictures for modes, spells, weapons | `ui/gamepics.ts`, `ui/gameicons.ts` | Missing | M | `view/hud.rs`, `render/post.rs` |
 | Name of the vehicle and the ones next to it; one line of help | `ui/modename.ts`, `ui/modehints.ts` | Partly: its name | S | `view/hud.rs`, `engine/rides.rs` |
 | A game's own menu | `ui/programmenuview.ts` | Partly: it is worked with keys, pad and mouse; the drawing is lines of text | S | `view/hud.rs` |
 | Finish screen on a turntable | `ui/finishscreen.ts` | Missing | M | new `view/finish.rs` |
 | Menu bar on macOS, About | none | There: about, hide, quit; full screen; minimize, zoom, close. Nobody has seen it on a Mac yet | | `app/mac.rs` |
-| Menu sounds | `ui/uisound.ts` | Missing | S | `sound/sfx.rs`, `view/menu.rs` |
+| Menu sounds | `ui/uisound.ts` | Partly: another row, a choice, the menu opened and shut, the end of a game or a race, with a volume of their own. How a game ended is only told in words, so there are no other notes for a lost one | S | `sound/sfx.rs`, `view/menu.rs`, `mixer/lib.rs` |
 | Performance figures | `ui/perfhud.ts`, `session/perf.ts` | There (M, and the page's corner) | | |
 | Who made the data | `world/attribution.ts` | There, on the map: a line that unfolds to all of them, and the first of them on the small map. The menu has a fixed line | | `view/map/credits.rs` |
 | Tuning panel, presets | `ui/tune.ts`, `ui/presetpanel.ts` | There: F6, or a line in the menu; keys, pad, mouse; a word finds rows, and what was moved can be seen alone. A row is made beside the number it turns (`tune`, `knobs!`) and names a scene in which `app/tests/tuning.rs` moves it to both ends and wants another game or another picture: light and picture, haze, rain and snow, clouds, grass, trees, distances, camera, free camera, people, traffic, guns and missiles, sound, gravity, how the car handles. Left: water, streets and lots, whose numbers are still constants there; names of one's own for presets; one game's presets for another | M | `view/water.rs`, `view/street.rs` |

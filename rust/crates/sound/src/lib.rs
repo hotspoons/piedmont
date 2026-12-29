@@ -12,7 +12,7 @@ pub mod sfx;
 use bank::{crash, own, Own};
 use gears::{Drivetrain, Gears, How, Load, Riding};
 use piedmont_core::Long;
-use piedmont_engine::{arms::Noise, car::Event, modes::row::Motion, mouth::Heard, plan::Zone, rides::{Empty, Rider}, site::Site, stand::Made, wreck::Broke, weather::{relations::falling_at, wind_at, Kind as Falls}, World};
+use piedmont_engine::{arms::Noise, car::Event, modes::row::Motion, mouth::Heard, plan::Zone, race::Phase, rides::{Empty, Rider}, site::Site, stand::Made, wreck::Broke, weather::{relations::falling_at, wind_at, Kind as Falls}, World};
 use piedmont_mixer::order;
 use recipe::Recipe;
 use ride::{Ground, Kind};
@@ -43,7 +43,7 @@ pub struct Ears {
     pub sfx: Sfx, pub motor: Motor, pub changes: gears::Changes,
     /** the engine of the car one got out of, which goes on turning where it stands: its idle */ parked: Option<(Source, f64)>,
     seat: Option<Seat>, car: ride::Car, ride: ride::Ride, place: place::Place, passing: others::Passing, feet: others::Feet, riding: Riding, last: Option<At>, landed: bool, struck: f64, wrecks: f64, horned: f64, beat: f64, boom: bool, roars: bool, later: Vec<(f64, &'static str, Play)>,
-    near: Vec<others::Passer>, highway: (f64, f64), flash: f64,
+    near: Vec<others::Passer>, highway: (f64, f64), flash: f64, /** a game's end has been heard, and a race's */ ended: [bool; 2],
 }
 
 /// what is underfoot or under a wheel, as far as a sound cares
@@ -80,6 +80,7 @@ impl Ears {
         let shots = std::mem::take(&mut w.arms.unheard);
         let broke = std::mem::take(&mut w.solid.wreck.unheard);
         let beasts = std::mem::take(&mut w.heaps.unheard);
+        self.ends(w);
         if quiet { self.stop(); return }
         self.sit(w);
         if w.input.tapped("horn") { self.horn(w) }
@@ -120,6 +121,13 @@ impl Ears {
         self.walk(w, eye, sky);
         self.cars(w, dt, eye);
         self.round(w, dt, eye, sky);
+    }
+    /// A game that is over, and a race that is run (`sting` in uisound.ts). How a game ended is only told in words, so it has the notes that fall for nobody.
+    fn ends(&mut self, w: &World) {
+        let now = [w.board.end.is_some(), w.races().is_some_and(|r| r.phase == Phase::Finished)];
+        let new = (0..2).any(|i| now[i] && !self.ended[i]);
+        self.ended = now;
+        if new { for (i, hz) in [523.25, 659.25, 783.99, 1046.5].into_iter().enumerate() { self.sfx.blip([hz, if i == 3 { 0.52 } else { 0.16 }, 0.2], i as f64 * 0.09) } }
     }
     fn stop(&mut self) {
         self.car.tick(&mut self.sfx, 0.0, None, &None);

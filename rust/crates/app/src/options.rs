@@ -103,7 +103,7 @@ fn beside(what: &str) -> Option<PathBuf> {
     ["", "../Resources"].iter().map(|d| exe.parent().unwrap_or(&exe).join(d).join(what)).find(|d| d.exists())
 }
 /// how loud the settings have it
-pub fn volumes(s: &Settings) -> Volumes { Volumes { all: s.volume, engine: s.engine, effects: s.effects, families: s.families, mute: s.mute } }
+pub fn volumes(s: &Settings) -> Volumes { Volumes { all: s.volume, engine: s.engine, effects: s.effects, families: s.families, menus: s.menus, mute: s.mute } }
 /// Keeps what was chosen in the menu, beside whatever else the file says.
 pub fn keep(s: &Settings) { kept(|v| s.write(v)) }
 /// the same for the ray tracer

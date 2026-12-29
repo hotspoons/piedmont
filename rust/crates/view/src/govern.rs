@@ -19,8 +19,9 @@ const fn lever(key: &'static str, word: &'static str, at: [f64; 4], step: f64, p
 const CLOUDS: usize = 0;
 const SCENE: usize = 2;
 const WATER: usize = 3;
-// The shares of the scene are what a driver that computes the picture saved (`what_it_saves` of app/tests/tuning.rs), and those of
-// clouds, lamps and water are guesses, as it said too little of them. No card has been asked yet. They only say what goes first.
+// The shares are guesses. `what_it_saves` of app/tests/tuning.rs measures them, and has only run on a driver that computes the
+// picture, among others at work: there the grass's quality saved 7 to 8 % of the scene, and all else less than the times
+// swing by themselves. No card has been asked yet. They only say what goes first; whether it helped is seen by the clock.
 const LEVERS: [Lever; 13] = [
     lever("march.steps", "clouds", [28.0, 40.0, 56.0, 80.0], 4.0, CLOUDS, 0.4, 1.0),
     lever("march.toward", "clouds", [3.0, 4.0, 5.0, 6.0], 1.0, CLOUDS, 0.2, 1.0),

@@ -11,6 +11,7 @@ pub mod fight;
 pub mod camera;
 pub mod car;
 pub mod clock;
+pub mod feel;
 pub mod files;
 pub mod fly;
 pub mod handling;

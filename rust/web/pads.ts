@@ -4,12 +4,15 @@
 import { AXIS_SWEEP, hatDirection, layoutFor } from '@apex/engine/input/GamepadSource'
 
 export type Raw = Pick<Gamepad, 'index' | 'id' | 'mapping' | 'connected'> & { buttons: readonly { value: number; pressed: boolean }[]; axes: readonly number[] }
+type Shaken = { index: number; vibrationActuator?: { playEffect?: (how: 'dual-rumble', o: { startDelay: number; duration: number; strongMagnitude: number; weakMagnitude: number }) => Promise<unknown> } | null }
 /** `low`, `high`: how far each stick has been; `told`: a trigger's axis has said something; `was`: its numbers when it was last used */
 type Known = { low: number[]; high: number[]; told: boolean[]; was: number[]; used: number }
 
 export class Pads {
   private known = new Map<string, Known>()
   private turn = 0
+  /** the browser's number of the pad that is read, for whoever shakes it */
+  index = -1
   /** the pad that was used last, or the first there is; none: undefined */
   read(all: readonly (Raw | null)[]): Float64Array<ArrayBuffer> | undefined {
     const there = all.filter((p): p is Raw => !!p?.connected).map((p) => ({ p, key: `${p.index}:${p.id}` }))
@@ -27,7 +30,13 @@ export class Pads {
     }
     // every pad's sticks are followed, so that one that is taken up again is known at once
     const read = there.map(({ p, key }) => [p, one(p, this.known.get(key)!)] as const)
+    this.index = best?.p.index ?? -1
     return read.find((r) => r[0] === best?.p)?.[1]
+  }
+  /** Shakes it for `ms`: the heavy motor and the light one, 0 to 1. Not every browser can, nor every pad: then nothing happens. */
+  shake(all: readonly (Shaken | null)[], [strongMagnitude, weakMagnitude, duration]: ArrayLike<number> & Iterable<number>) {
+    const a = all.find((p) => p?.index === this.index)?.vibrationActuator
+    try { void a?.playEffect?.('dual-rumble', { startDelay: 0, duration, strongMagnitude, weakMagnitude })?.catch(() => {}) } catch { /* then not */ }
   }
 }
 function one(p: Raw, k: Known): Float64Array<ArrayBuffer> {
