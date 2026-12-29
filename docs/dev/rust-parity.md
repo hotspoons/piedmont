@@ -38,7 +38,7 @@ Each is nearly alone in its files.
 |---|---|---|---|---|
 | Keys and pad for car, foot, wheels, boats, aircraft | `game/move/gameinput.ts`, `session/gamesettings.ts` | There. The left trigger opens no map: the D-pad's down does. The page reads pads a browser has no mapping for (Chrome on a Mac) by the web game's own rules, `web/pads.ts`; tried with made-up pads, not yet with a real one | | |
 | D-pad left and right go through vehicles, unless a game has them | `main.ts`, `session/programmenu.ts` | There |  |  |
-| Rebinding, "put every key back" | `ui/gamemenu.ts` | Missing | M | `view/menu.rs`, `engine/input.rs`, `app/window.rs` |
+| Rebinding, "put every key back" | `ui/gamemenu.ts` | Same: every key and button, more than one of each, two that ask for the same are shown; the mouse's buttons stay as they are | | `view/menu/keys.rs`, `engine/input.rs` |
 | Rumble | `@apex/engine` Haptics | Missing. The library for pads has none on a Mac | S | `app/pad.rs`, `web/main.ts` |
 | Look round the car and back | `session/looksettle.ts`, `move/chaselook.ts` | There | | |
 | View widens with speed, trembles | `move/speedfeel.ts` | Partly: no trembling | S | `engine/camera.rs` |
