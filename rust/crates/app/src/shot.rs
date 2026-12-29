@@ -1,10 +1,10 @@
 //! The game with no window: sixty pictures' worth of play a second, as fast as it goes, and the last one drawn. The
 //! ground is waited for, so the same command ends in the same place every time.
-use crate::{atlas, dress, gpu::{backends, finish, instance, open, shot}, hear, options::{press, sounds, Options}, table};
+use crate::{atlas, dress, gpu::{backends, finish, instance, open, scene, shot}, hear, options::{press, sounds, Options}, table};
 use piedmont_engine::{clock::Times, Game};
 use piedmont_host::live::Program;
 use piedmont_speaker::Tape;
-use piedmont_render::{Scene, COLOR};
+use piedmont_render::COLOR;
 use piedmont_view::{News, Words};
 use std::{cell::RefCell, rc::Rc, time::Instant};
 
@@ -43,10 +43,10 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
         let up = up + if o.over { w.site.as_ref().and_then(|s| s.ground(x, -y)).unwrap_or(0.0) } else { 0.0 };
         (w.camera.eye, w.camera.at, w.camera.up, w.camera.fov) = ([x, up, -y], [x + s * cp, up + sp, -y - c * cp], [0.0, 1.0, 0.0], fov);
     }
-    let gpu = open(instance(backends(o.backend.as_deref())?), None)?;
+    let (gpu, traced) = open(instance(backends(o.backend.as_deref())?), None, o.rays.borrow().on)?;
     println!("{}", gpu.say());
     let from = Instant::now();
-    let mut s = Scene::new(&gpu, COLOR, &piedmont_view::stuff());
+    let mut s = scene(&gpu, COLOR, traced, &o.rays);
     let made = from.elapsed().as_secs_f64();
     dress(o).sync(&gpu, &mut s, g.world.site.as_mut(), true);
     println!("made for the card in {:.2} s: {made:.2} s what everything is made of, and then all that can be seen from here", from.elapsed().as_secs_f64());
@@ -68,6 +68,7 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
     }
     let [mid, .., most] = times.say();
     println!("{} triangles in {} draws at {}x{}: {mid:.1} ms a picture, {most:.1} at most", s.triangles, s.draws, size[0], size[1]);
+    if let Some(t) = &s.tracer { println!("{}", t.say()) }
     if !card.is_empty() { println!("{:.2} ms of it on the card, by its own clock: {:.2?}", card.say()[0], s.parts()) }
     println!("MB on the card: {:?}", s.holds().map(|(k, b)| (k, b / 1_000_000)));
     shot(&gpu, &canvas, out)?;

@@ -1,0 +1,61 @@
+//! Somebody else's way to draw the same pieces: the scene hands on whatever it is given, and lets them fill the picture in
+//! light. Clouds, the frame's numbers, the local tone, bloom, film and all that is written on a picture stay as they are.
+use super::{Scene, Shot};
+use crate::{data::{Bud, Corner, Piece, Plant}, post::whole, Gpu};
+use wgpu::{Buffer, Sampler, Texture, TextureView};
+
+/// What every program of the scene reads, for one that reads it by itself. `made`: sky, stone, wear, litter, sward, the sun's shadow;
+/// `clouds`: their shade, their picture, how far off they are, and all round; `flora`: the table of kinds, its sampler and the six sheets, once something grows.
+pub struct Seen<'a> { pub frame: &'a Buffer, pub samplers: &'a [Sampler; 3], pub made: &'a [TextureView; 6], pub clouds: [&'a TextureView; 4], pub lamps: &'a Buffer, pub flora: Option<(&'a Buffer, &'a Sampler, &'a [Texture; 6])> }
+/// The first of these are called as pieces come and go, with the pictures the scene made for itself; the last once a picture.
+pub trait Tracer {
+    fn bud(&mut self, g: &Gpu, b: &Bud);
+    fn plant(&mut self, g: &Gpu, p: &Plant);
+    fn put(&mut self, g: &Gpu, key: (u32, u32), p: &Piece, photo: &TextureView, cover: &TextureView);
+    fn keep(&mut self, f: &dyn Fn((u32, u32)) -> bool);
+    fn put_far(&mut self, g: &Gpu, key: (u32, u32, u32), ground: &[Corner], photo: &TextureView, cover: &TextureView);
+    fn keep_far(&mut self, f: &dyn Fn((u32, u32, u32)) -> bool);
+    fn show_far(&mut self, s: &[((u32, u32, u32), [bool; 4])]);
+    /// fills `to`, which is `HDR` and as large as `size`, with light, as the scene's own passes would
+    fn trace(&mut self, g: &Gpu, s: &Shot, seen: &Seen, to: &TextureView, size: [u32; 2]);
+    /// bytes on the card
+    fn weight(&self) -> u64;
+    /// what there is to say of it: names and numbers
+    fn say(&self) -> String;
+}
+impl Scene {
+    pub(super) fn draw_traced(&mut self, g: &Gpu, s: &Shot, view: &TextureView, size: [u32; 2]) {
+        let Some(mut t) = self.tracer.take() else { return };
+        if self.target.as_ref().is_none_or(|t| t.size != size) { self.target = Some(self.post.target(&g.device, size, None)) }
+        if self.clouds.size(g, size) { let c = &self.clouds; self.kit.clouds(&g.device, [&c.shaded, &c.picture(), c.far(), &c.around]) }
+        // (a picture on its own is the sixteenth of a row of them, as in `draw`)
+        for i in 0..if s.still && s.clouds.is_some() { 17 } else { 1 } {
+            let seen = self.clouds.tick(g, s.clouds, &s.eye, s.seconds);
+            let sight = self.kit.tell(&g.queue, &s.eye, s.sky, self.shade.now, seen, &s.weather, size, s.seconds);
+            if i < 16 { self.clouds.draw(g, &self.kit, &s.eye, sight, None) }
+        }
+        self.lights.aim(g, &self.kit.lamps, s.eye.eye, s.sky.light.lamp[3], self.pieces.values().map(|t| &t.lamps[..]), s.lamps, s.own);
+        let to = self.target.as_ref().unwrap();
+        {
+            let (frame, samplers, made) = self.kit.seen();
+            let c = &self.clouds;
+            t.trace(g, s, &Seen { frame, samplers, made, clouds: [&c.shaded, &c.picture(), c.far(), &c.around], lamps: &self.kit.lamps, flora: self.grove.as_ref().map(crate::grove::Grove::seen) }, &to.one, size);
+        }
+        self.write(g, s.letters);
+        let (rects, to) = (self.rects.fill(g, s.rects), self.target.as_ref().unwrap());
+        let mut e = g.device.create_command_encoder(&Default::default());
+        self.post.measure(&mut e, &self.kit, to, None);
+        self.post.bloom(&mut e, &self.kit, to);
+        self.chart.draw(&mut e);
+        {
+            let mut r = e.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("film"), color_attachments: &[Some(whole(view))], ..Default::default() });
+            self.post.develop(&mut r, &self.kit, to);
+            self.chart.lay(&mut r);
+            if !s.rects.is_empty() { r.set_pipeline(&self.flat); r.set_bind_group(0, &self.kit.common, &[]); r.set_bind_group(1, &self.letters.1.as_ref().unwrap().1, &[]); r.set_vertex_buffer(0, rects.slice(..)); r.draw(0..6, 0..s.rects.len() as u32) }
+        }
+        g.queue.submit([e.finish()]);
+        let _ = g.device.poll(wgpu::PollType::Poll);
+        (self.triangles, self.draws) = (0, 0);
+        self.tracer = Some(t);
+    }
+}

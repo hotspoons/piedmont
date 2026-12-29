@@ -15,6 +15,7 @@ quickjs = ["piedmont-host/quickjs"]
 piedmont-engine = { path = "../engine" }
 piedmont-os = { path = "../os" }
 piedmont-render = { path = "../render" }
+piedmont-rays = { path = "../rays" }
 piedmont-view = { path = "../view" }
 piedmont-sound = { path = "../sound" }
 piedmont-speaker = { path = "../speaker" }

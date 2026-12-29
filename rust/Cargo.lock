@@ -2846,6 +2846,7 @@ dependencies = [
  "piedmont-engine",
  "piedmont-host",
  "piedmont-os",
+ "piedmont-rays",
  "piedmont-render",
  "piedmont-sound",
  "piedmont-speaker",
@@ -2936,6 +2937,17 @@ dependencies = [
  "rustls",
  "serde_json",
  "ureq",
+]
+
+[[package]]
+name = "piedmont-rays"
+version = "0.0.0"
+dependencies = [
+ "naga",
+ "piedmont-render",
+ "pollster",
+ "serde_json",
+ "wgpu",
 ]
 
 [[package]]
