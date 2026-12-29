@@ -1122,12 +1122,17 @@ let fly: FlyControls | null = null
 let me: ModePlayer | null = null
 /** what speed does to the view, in whatever the player is in */
 const feel = new SpeedFeel()
+/**
+ * The collider of what the player is in, a car's or that of anything flown or ridden: nothing they fire meets it.
+ * Only the car's was left out once, and every other rocket of the helicopter went off on its rail (2026-12-29).
+ */
+const ownBody = (): number | undefined => (drive.on ? (drive.car instanceof RapierCar ? drive.car.colliderHandle : undefined) : me?.held ? me.around.own : undefined)
 /** what a spell or a round meets that is not a person (game/powers); site metres in, three's frame out */
 const field: Field = {
   block: (x, y, z, dx, dy, dz, by) => {
     const len = Math.hypot(dx, dy, dz)
     if (len < 1e-4 || !site) return null
-    const mine = drive.on && by === people.crowd?.me.e && drive.car instanceof RapierCar ? drive.car.colliderHandle : undefined
+    const mine = by === people.crowd?.me.e ? ownBody() : undefined
     const hit = physics?.sweepHit({ x, y: z, z: -y }, { x: dx / len, y: dz / len, z: -dy / len }, len, 0.08, mine) ?? null
     let k = hit === null ? 1 : hit / len
     // past the ground's own colliders, which are only near the player, the ground is still there
@@ -2968,8 +2973,7 @@ function gunLayer(): GunLayer | null {
         const len = d.length()
         if (len < 1e-4) return null
         d.divideScalar(len)
-        const mine = drive.on && drive.car instanceof RapierCar ? drive.car.colliderHandle : undefined
-        const toi = physics!.sweepHit(from, d, len, 0.12, mine)
+        const toi = physics!.sweepHit(from, d, len, 0.12, ownBody())
         const who = people.crowd?.along(from.x, -from.z, from.y, d.x, -d.z, d.y, toi ?? len, 0.12)
         return who ? from.clone().addScaledVector(d, who.t) : toi === null ? null : from.clone().addScaledVector(d, toi)
       },
@@ -3101,7 +3105,7 @@ function fireRocket(): boolean {
   armNow.sight = now + 1500
   on.updateWorldMatrix(true, false)
   const from = on.localToWorld(new THREE.Vector3(...r.at[rail++ % r.at.length])), dir = airAim(from, r.cone)
-  layer.fire(from, dir, Math.max(0, dir.dot(me.vel)), 3000)
+  layer.fire(from, dir, Math.max(0, dir.dot(me.vel)), 3000, ownBody())
   sfx.play('missile.launch', {})
   input.haptics.rumble(0.3, 0.5, 90)
   gunfire()
@@ -3191,16 +3195,14 @@ function ensureMissiles(): MissileLayer | null {
   if (!physics || !site) return null
   if (!missiles) {
     missiles = new MissileLayer({
-      hitTest: (from, to) => {
+      hitTest: (from, to, own) => {
         const d = to.clone().sub(from)
         const len = d.length()
         if (len < 1e-4) return null
         d.divideScalar(len)
-        // not the car they sit in; standing empty it is as good a target as any
-        const mine = drive.on && drive.car instanceof RapierCar ? drive.car.colliderHandle : undefined
         // a 0.45 m ball: fat enough to catch a car it grazes, thin enough to clear the road it
         // is launched 0.7 m above — a 0.9 m one touched the ground at the muzzle and landed there
-        const toi = physics!.sweepHit(from, d, len, 0.45, mine)
+        const toi = physics!.sweepHit(from, d, len, 0.45, own)
         // a parked car has a box only near the player, and a missile goes further than that
         const t = looseCars()?.along(from, to, 0.45) ?? null, far = t === null ? null : t * len
         const who = people.crowd?.along(from.x, -from.z, from.y, d.x, -d.z, d.y, len, 0.45)?.t ?? Infinity
@@ -3258,7 +3260,7 @@ function fireMissile(aim?: THREE.Vector3): boolean {
   let from: THREE.Vector3
   if (launcher) { launcher.updateWorldMatrix(true, false); from = launcher.getWorldPosition(new THREE.Vector3()).addScaledVector(dir, 1.0) }
   else from = car.pos.clone().add(car.forward.clone().multiplyScalar(2.6)).add(new THREE.Vector3(0, 0.15, 0))
-  layer.fire(from, dir, Math.max(0, car.speed))
+  layer.fire(from, dir, Math.max(0, car.speed), undefined, ownBody())
   sfx.play('missile.launch', { scopes: [playerVehicle?.sounds] })
   return true
 }
