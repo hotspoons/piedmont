@@ -12,8 +12,10 @@ The order of the work, who has what, and what must land in both versions: [rust-
 
 | | By |
 |---|---|
-| HUD font, controls, ends of streets, steps and doors and rooms, macOS menu bar; then loading and memory of large maps, and the card's time | the Rust helper on `look/rust` |
-| Windows: packaging, installer, platform code | the main agent on `look/rust-windows` |
+| Steps, doors, rooms and stairs; then macOS menus and full screen, the HUD, first person in the car, choosing a game in the menu; then loading and memory of large maps | `look/rust` |
+| The map and routes; then things that break; then weapons | `look/rust-people` |
+| Parked cars, car parks, and what stands about a place | `look/rust-places` |
+| Ray traced renderer, off unless chosen | `look/rust-rays` |
 
 ## Parts that can be given away
 
@@ -53,7 +55,7 @@ Each is nearly alone in its files.
 
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
-| Letters of the HUD | page fonts | Partly: 8 by 8 dots | M | `render/post.rs`, `render/shaders/rect.wgsl`, `view/hud.rs`, `view/menu.rs` |
+| Letters of the HUD | page fonts | There: IBM Plex Sans, drawn dot for dot; no kerning | | `view/letters.rs`, `view/hud.rs`, `view/menu.rs` |
 | Escape menu | `ui/gamemenu.ts`, `ui/menuview.ts` | Partly: map, vehicle, weather, hour, season, sound, keys. Not: restart, games, levels, date and year, real clock, detail, reflections, upkeep, style, hills, layers, units, volumes by family, mute, HUD rows, full screen | L | `view/menu.rs`, `app/window.rs`, `web/lib.rs` |
 | HUD: speed, gear, street, height, heading, health, goals, waypoint | `ui/gamehud.ts` | Partly: speed, street, prompt, a program's lines | M | `view/hud.rs` |
 | Pictures for modes, spells, weapons | `ui/gamepics.ts`, `ui/gameicons.ts` | Missing | M | `view/hud.rs`, `render/post.rs` |
@@ -130,7 +132,7 @@ Each is nearly alone in its files.
 |---|---|---|---|---|
 | Streamed ground, photographs, far ground to the horizon | `lod/`, `world/outerground.ts` | There | | |
 | Asphalt, wear, kerbs, gutters, walks, ramps, paint, stop bars | `visuals/pavement.ts`, `flags.ts`, `world/kerbs.ts`, `strip.ts` | There | | |
-| Ends of streets: bulbs of a cul-de-sac | `world/scene.ts`, `kerbs.ts` | Partly: wrong shape (reported by the player) | M | `view/street.rs`, `engine/plan.rs` |
+| Ends of streets: bulbs of a cul-de-sac | `world/scene.ts`, `kerbs.ts` | There, and the asphalt goes on between a street and a road that was baked short of its crossing. Left: kerbs are uneven where two roads meet at a sharp angle | S | `view/street.rs`, `engine/plan.rs` |
 | Car parks with bays and islands | `world/parking.ts`, `parkinglayout.ts` | Partly: asphalt and lamps. No islands, few bays | M | `view/street.rs` |
 | Trails, tracks, railways | `world/trail.ts` | Missing | M | see above |
 | Bridges, tunnels, streams | `world/bridges/`, `tunnels.ts`, `streambed.ts`, `streammesh.ts` | There | | |

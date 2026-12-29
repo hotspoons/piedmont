@@ -11,6 +11,9 @@ physics, traffic, the bake and the services. Set-up, the dev servers and the tes
 | [architecture.md](architecture.md) | what lives where and how the pieces talk; the checks |
 | [frames.md](frames.md) | coordinate frames: WGS84 authority, ENU about a geodetic anchor, three.js axes, rebasing, what was measured |
 | [terrain.md](terrain.md) | road-band, network and world bakes; the LOD pyramid and how it streams; the graded ground; "one surface, one height function"; budgets and the frame governor |
+| [rust-plan.md](rust-plan.md) | the Rust engine: from two versions to one, in what order and who has what |
+| [rust-parity.md](rust-parity.md) | the web game and the Rust engine, feature by feature: what is there and what is missing |
+| [wishlist.md](wishlist.md) | ideas for after that |
 | [rendering.md](rendering.md) | the renderer and reversed depth, the look pipeline (season, weather, style), materials, Detail and the tuning panel, shader traps |
 | [flora.md](flora.md) | canopy height, LANDFIRE and FIA species, ground cover; near trees, impostors, grass |
 | [roads.md](roads.md) | the road network from OSM, junction control and signals, lanes, furniture, sign conventions |

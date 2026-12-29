@@ -25,7 +25,7 @@ The Rust engine becomes the only version: as an app on macOS and Windows, later 
 | Route over the whole road graph, over bridges, found again on the way | live | finished on look/rust-people, not merged |
 | Map without walls; tap marks, hold teleports | live | finished on look/rust-people, not merged |
 | Held after a jump until the finest ground is solid; safety net for whoever is under the ground (`game/world/firmground.ts`) | live | to do, with the teleport |
-| Map names from `sites/index.json` | live | to check |
+| Map names from `sites/index.json` | live | in |
 | Hold "next vehicle" for a new one | in work | in |
 | Left trigger opens no map on an animal | in work | in; to check with the map merged |
 | No separate first person mode; the view key does it | in work | to do, with first person in the car |

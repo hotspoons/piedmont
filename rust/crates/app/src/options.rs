@@ -63,8 +63,8 @@ fn home() -> String { piedmont_view::ours().swap_remove(0).0 }
 /// The map nobody named on the command line. The one played last may be gone, with another version of the program: then it is one that came with it.
 fn there(name: String, data: Option<&str>) -> String {
     let ours = packed().map(|p| place::maps(&p)).unwrap_or_default();
-    if ours.is_empty() || ours.contains(&name) || data.is_some_and(|d| Place::find(&name, Some(d)).is_ok()) { return name }
-    if ours.contains(&home()) { home() } else { ours[0].clone() }
+    if ours.is_empty() || ours.iter().any(|m| m.0 == name) || data.is_some_and(|d| Place::find(&name, Some(d)).is_ok()) { return name }
+    if ours.iter().any(|m| m.0 == home()) { home() } else { ours[0].0.clone() }
 }
 /// milliseconds since 1970 of `2026-10-15T14:00Z` or `2026-10-15`
 fn instant(s: &str) -> Option<f64> {
