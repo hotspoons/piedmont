@@ -1,6 +1,6 @@
 # Rich's own recordings
 
-Cut from Rich Siomporas's videos (he holds all rights; used here with his permission, 2026-10-09),
+Cut from Rich Siomporas's videos (his own, and he is glad to share them),
 mono 48 kHz, each with half a second of run-in. The engine is isolated out of them by
 `build.py` (`isolate_squeal`): a high-pass above the boxer's fundamentals, a spectral gate learned
 from the clip's own run-in, and a tilt to put the squeal where the game wants it.

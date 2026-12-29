@@ -55,3 +55,9 @@ OTHER MAPS
   and choose one in the menu. Or say where they are:
 
      open /Applications/Piedmont.app --args --data <folder or address>
+
+WHO MADE IT
+  Richard Siomporas and patapsco.ai. The program is under the Apache License
+  2.0. Map data (c) OpenStreetMap contributors; the maps' other sources and
+  the sounds' are named in the app (Show Package Contents > Contents >
+  Resources: sites/CREDITS.txt, sounds/CREDITS.md, NOTICE).
