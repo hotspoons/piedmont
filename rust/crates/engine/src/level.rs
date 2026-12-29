@@ -8,7 +8,10 @@ use std::f64::consts::FRAC_PI_2;
 
 /// what the papers and the level say of places and of how busy it is
 #[derive(Default)]
-struct Places { points: Points, /** the vehicles that stand at points: which point, and its number; none: there is no room for it */ out: Vec<(String, Option<u32>)>, own: Vec<Zone>, /** how busy it is everywhere */ floor: f64, zones: Option<Zones>, /** the streets and the zones the cars were put on the roads for */ laid: Option<(u32, u32)>, finish: Option<Point>, /** s the last word is still to be read */ word: f64, /** what the map itself says, while a level is played: points, zones, how busy it is */ before: Option<(Points, Vec<Zone>, f64)>, /** the cars are to be as many as there were again */ back: bool }
+struct Places { points: Points, /** the vehicles that stand at points: which point, and its number; none: there is no room for it */ out: Vec<(String, Option<u32>)>, own: Vec<Zone>, /** how busy it is everywhere */ floor: f64, zones: Option<Zones>, /** the streets and the zones the cars were put on the roads for */ laid: Option<(u32, u32)>, finish: Option<Point>, /** s the last word is still to be read */ word: f64, /** how it was before the level that is played */ before: Option<Before>, /** the cars are to be as many as there were again */ back: bool, /** s each car has stood */ stood: Vec<f64> }
+/// what is put back when a level is left: what the map itself says, and the player's own hour, weather and light. `date`: ms, none once
+/// the player has turned the clock; `last`: what the clock was a picture ago; `rains`: the weather the level began with
+struct Before { points: Points, own: Vec<Zone>, floor: f64, date: Option<f64>, last: f64, weather: Choice, rains: Choice, looks: (crate::looks::Numbers, i32, f64) }
 /// what came of a level
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Done { pub ok: bool, pub applied: Vec<String>, /** a part of it, and why not */ pub skipped: Vec<(String, String)>, /** what is to be run next, by whoever runs programs */ pub program: Option<String> }
@@ -23,6 +26,12 @@ const THERE: f64 = 12.0;
 const WORD: f64 = 8.0;
 /// the levels that come with the engine, each made by rule on whatever map is open: id, title, and what people read of it
 pub const OURS: &[(&str, &str, &str)] = &[("evening", "Home through the rush hour", "Rain, an hour before dark, and everybody is on the road. Drive home.")];
+/// Junctions that are full on every side never empty by themselves, and then a jam stands for good. So a car that has stood for so many
+/// s, longer than any light is red, goes home if the player is so many m away.
+const STUCK: f64 = 80.0;
+const UNSEEN: f64 = 150.0;
+/// ms the clock goes in a picture at most by itself
+const LEAP: f64 = 120_000.0;
 const SEASONS: [&str; 4] = ["winter", "spring", "summer", "autumn"];
 
 impl World {
@@ -85,13 +94,17 @@ impl World {
         }
         true
     }
-    /// The map's own points, zones and cars again. The hour and the weather stay, as in the web game.
+    /// The map's own points, zones and cars again, and the player's hour, weather and light, but for what they have chosen since. (In the
+    /// web game the hour and the weather of a level stay.)
     pub fn close_level(&mut self) {
-        let Some((points, own, floor)) = self.places().before.take() else { return };
+        let Some(b) = self.places().before.take() else { return };
+        if let Some(d) = b.date.filter(|_| (self.date - b.last).abs() < LEAP) { self.date = d }
+        if self.weather.choice == b.rains { self.weather.choose(b.weather) }
+        self.looks_back(b.looks);
         let out = std::mem::take(&mut self.places().out);
         for n in out.into_iter().filter_map(|o| o.1) { self.unleave(n) }
         let p = self.places();
-        (p.points, p.own, p.floor, p.finish, p.word, p.back) = (points, own, floor, None, 0.0, true);
+        (p.points, p.own, p.floor, p.finish, p.word, p.back) = (b.points, b.own, b.floor, None, 0.0, true);
         self.roll_zones();
         let b = &self.board;
         self.board = crate::Board { hidden: b.hidden, folded: b.folded, ..Default::default() };
@@ -104,8 +117,9 @@ impl World {
         // (a level by rule is for whatever map it was made on, and says none)
         if let Some(world) = text(&level["world"]).filter(|w| *w != here) { return Done { skipped: vec![("world".into(), format!("this level is for \"{world}\" and \"{here}\" is loaded"))], ..Done::default() } }
         self.close_level();
+        let (date, weather, looks) = (self.date, self.weather.choice, self.looks_now());
         let p = self.places();
-        p.before = Some((p.points.clone(), p.own.clone(), p.floor));
+        p.before = Some(Before { points: p.points.clone(), own: p.own.clone(), floor: p.floor, date: Some(date), last: date, weather, rains: weather, looks });
         let mut skip = |part: &str, why: String| d.skipped.push((part.into(), why));
         // the vehicle first: where one begins is where it is put
         if let Some(v) = text(&level["player"]["vehicle"]) { match self.set_mode(&v, None) { Ok(()) => d.applied.push(format!("vehicle {v}")), Err(e) => skip("vehicle", e) } }
@@ -129,6 +143,8 @@ impl World {
         }
         if !level["scenario"].is_null() { skip("scenario", "goals and scores are a program's".into()) }
         self.set_traffic(busy);
+        let (date, rains) = (self.date, self.weather.choice);
+        if let Some(b) = &mut self.places().before { (b.last, b.rains) = (date, rains) }
         self.left.iter().filter(|l| !l.kept).map(|l| l.n).collect::<Vec<_>>().into_iter().for_each(|n| self.unleave(n));
         // where one begins: the level's point, the map's, or where one is
         let (start, mode) = (text(&level["start"]), text(&level["mode"]));
@@ -146,6 +162,7 @@ impl World {
 /// Vehicles at their points as somebody comes near, zones that become busier, their cars on the roads, and the finish.
 pub(crate) fn tick(w: &mut World, dt: f64) {
     let Some(mut p) = w.take::<Places>() else { return };
+    if let Some(b) = &mut p.before { if (w.date - b.last).abs() > LEAP { b.date = None } b.last = w.date }
     let at = w.seen_from();
     let next = p.points.list.iter().find(|q| q.kind == "vehicle" && (q.at[0] - at[0]).long(q.at[1] + at[2]) < NEAR && p.out.iter().all(|o| o.0 != q.id) && w.ground(q.at[0], -q.at[1]).is_some()).cloned();
     if let Some(q) = next {
@@ -157,6 +174,11 @@ pub(crate) fn tick(w: &mut World, dt: f64) {
     if let Some(z) = &mut p.zones {
         if !w.paused { z.step(dt) }
         if let (Some(t), Some(s)) = (&mut w.traffic, &w.site) {
+            p.stood.resize(t.len(), 0.0);
+            if !w.paused { for (c, s) in t.t.d.cars.iter_mut().zip(&mut p.stood) {
+                *s = if c.out || c.v > 0.3 { 0.0 } else { *s + dt };
+                if *s > STUCK && (c.x - at[0]).long(c.y + at[2]) > UNSEEN { (c.out, *s) = (true, 0.0) }
+            } }
             // (on a large map they are put about the player, a few for every picture: `Roads::gather`)
             if s.pieces() { t.busy = Some(z.clone()).filter(|_| p.laid.is_none_or(|l| l.1 != z.stamp)).or(t.busy.take()); p.laid = Some((0, z.stamp)) }
             else if p.laid.is_none_or(|l| l.0 != t.streets) { t.lay(z, seed, crate::roads::MOST, &s.plan.floors, night); p.laid = Some((t.streets, z.stamp)) }
@@ -198,12 +220,19 @@ pub fn evening(plan: &Plan, about: [f64; 2], far: f64) -> Option<Value> {
     [(5.0, 0.5), (5.0, 0.2), (2.0, 0.5), (2.0, 0.2)].into_iter().find_map(|(rank, least)| {
     let streets: Vec<_> = plan.roads.iter().filter(|r| (rank..=7.5).contains(&r.rank) && !r.link && named(&r.name) && !r.round && r.decks.is_empty() && r.low.is_empty() && len(&r.line) > 80.0).filter_map(|r| mid(r).map(|m| (r, m))).collect();
     let off = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).long(a[1] - b[1]);
-    let from = streets.iter().min_by(|a, b| off(a.1 .0, about).total_cmp(&off(b.1 .0, about)))?;
-    let to = streets.iter().filter(|s| s.0.name != from.0.name && off(s.1 .0, from.1 .0) > far * least).min_by(|a, b| (off(a.1 .0, from.1 .0) - far).abs().total_cmp(&(off(b.1 .0, from.1 .0) - far).abs()))?;
+    // (a street that is shut to cars at both ends, or that leads nowhere on this map, is no place to begin or to end)
+    let joined = |r: &crate::plan::Road| [r.line[0], r.line[r.line.len() - 1]].iter().any(|e| plan.roads.iter().any(|o| o.id != r.id && o.rank <= 7.5 && o.line.windows(2).any(|w| {
+        let (d, p) = ([w[1][0] - w[0][0], w[1][1] - w[0][1]], [e[0] - w[0][0], e[1] - w[0][1]]);
+        let t = ((p[0] * d[0] + p[1] * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(1e-9)).clamp(0.0, 1.0);
+        (p[0] - d[0] * t).long(p[1] - d[1] * t) < o.half + 3.0
+    })));
+    let first = |mut v: Vec<(f64, usize)>| { v.sort_by(|a, b| a.0.total_cmp(&b.0)); v.into_iter().find(|s| joined(streets[s.1].0)).map(|s| &streets[s.1]) };
+    let from = first(streets.iter().enumerate().map(|(i, s)| (off(s.1 .0, about), i)).collect())?;
+    let to = first(streets.iter().enumerate().filter(|(_, s)| s.0.name != from.0.name && off(s.1 .0, from.1 .0) > far * least).map(|(i, s)| ((off(s.1 .0, from.1 .0) - far).abs(), i)).collect())?;
     let half = [0, 1].map(|k| (from.1 .0[k] + to.1 .0[k]) / 2.0);
-    // the largest road near the way there; of as large ones the longest
-    let main = plan.roads.iter().filter(|r| (1.0..4.6).contains(&r.rank) && !r.link && len(&r.line) > 150.0).filter_map(|r| mid(r).map(|m| (r, m.0))).filter(|m| off(m.1, half) < far).min_by(|a, b| a.0.rank.total_cmp(&b.0.rank).then(len(&b.0.line).total_cmp(&len(&a.0.line))));
-    let zones: Vec<Value> = main.iter().map(|(r, m)| { let [x, y] = m.map(f64::round); let s = 250.0; json!({ "id": "rush", "name": if !named(&r.name) { "Rush hour".into() } else { format!("Rush hour on {}", r.name) }, "kind": "traffic", "polygon": [[x - s, y - s], [x + s, y - s], [x + s, y + s], [x - s, y + s]], "traffic": { "density": 0.55, "densityMax": 0.8, "obeyRate": 0.95 } }) }).collect();
+    // a large road where it comes nearest to the middle of the way: a somewhat smaller one that is nearer goes before it
+    let main = plan.roads.iter().filter(|r| (1.0..4.6).contains(&r.rank) && !r.link && len(&r.line) > 150.0).filter_map(|r| r.line.windows(2).flat_map(|w| { let n = ((w[1][0] - w[0][0]).long(w[1][1] - w[0][1]) / 40.0).ceil().max(1.0); (0..=n as usize).map(move |i| { let t = i as f64 / n; [w[0][0] + (w[1][0] - w[0][0]) * t, -(w[0][1] + (w[1][1] - w[0][1]) * t)] }) }).min_by(|a, b| off(*a, half).total_cmp(&off(*b, half))).map(|p| (r, p))).filter(|m| off(m.1, half) < far).min_by(|a, b| { let of = |m: &(_, [f64; 2])| { let (r, p): (&std::sync::Arc<crate::plan::Road>, _) = *m; r.rank + off(p, half) / far * 8.0 }; of(a).total_cmp(&of(b)) });
+    let zones: Vec<Value> = main.iter().map(|(r, m)| { let [x, y] = m.map(f64::round); let s = 250.0; json!({ "id": "rush", "name": if !named(&r.name) { "Rush hour".into() } else { format!("Rush hour on {}", r.name) }, "kind": "traffic", "polygon": [[x - s, y - s], [x + s, y - s], [x + s, y + s], [x - s, y + s]], "traffic": { "density": 0.4, "densityMax": 0.55, "obeyRate": 0.95 } }) }).collect();
     let point = |id: &str, kind: &str, name: &str, m: ([f64; 2], f64)| json!({ "id": id, "kind": kind, "name": name, "mode": "drive", "at": m.0.map(|v| (v * 10.0).round() / 10.0), "yaw_deg": m.1.round() });
     Some(json!({
         "id": "evening", "name": "Home through the rush hour", "mode": "drive", "start": "work", "finish": "home",
@@ -269,17 +298,39 @@ mod tests {
         assert!(g.world.play_level("evening"));
     }
     #[test]
+    fn the_player_has_their_own_hour_and_weather_again() {
+        let mut g = world();
+        g.world.weather.choose(Choice::Clear);
+        let (date, light) = (g.world.date, g.world.numbers());
+        let rainy = doc(json!({ "preset": { "exposure": 0.2, "TIME_RATE": 60 }, "defaults": { "time": "03:00", "weather": "rain", "season": "winter" } }));
+        g.world.open_level(&rainy);
+        assert!(g.world.date != date && g.world.season_asked() == Some(0));
+        for _ in 0..50 { g.frame(0.1); }
+        g.world.close_level();
+        assert!(g.world.date == date && g.world.weather.choice == Choice::Clear && g.world.numbers() == light && g.world.season_asked().is_some());
+        // but what they chose while it was played stays
+        g.world.open_level(&rainy);
+        g.frame(0.1);
+        g.world.weather.choose(Choice::Snow);
+        g.world.set_time("12:00");
+        let noon = g.world.date;
+        g.frame(0.1);
+        g.world.close_level();
+        assert!((g.world.date - noon).abs() < 60_000.0 && g.world.weather.choice == Choice::Snow);
+    }
+    #[test]
     fn an_evening_is_made_of_the_streets_there_are() {
         let road = |id: &str, class: &str, x: f64, y: f64| json!({ "id": id, "name": id, "highway": class, "lanes": 2, "coords": [[x, y, 30], [x + 300.0, y, 30]], "length_m": 300 });
         let of = |r: Vec<Value>| evening(&Plan::read(&json!({ "branches": r })), [0.0, 0.0], 1500.0);
-        let all = || vec![road("First", "residential", 0.0, 0.0), road("Second", "residential", 1400.0, 0.0), road("Third", "residential", 5000.0, 0.0), road("Pike", "primary", 700.0, 300.0)];
+        // (a lane that joins them, or none of them led anywhere)
+        let all = || vec![json!({ "id": "join", "name": "", "highway": "tertiary", "lanes": 2, "coords": [[0, 0, 30], [6000, 0, 30]], "length_m": 6000 }), road("Shut", "residential", 0.0, 60.0), road("First", "residential", 0.0, 0.0), road("Second", "residential", 1400.0, 0.0), road("Third", "residential", 5000.0, 0.0), road("Pike", "primary", 700.0, 300.0)];
         let l = of(all()).unwrap();
         assert_eq!((l["points"]["points"][0]["name"].as_str(), l["points"]["points"][1]["name"].as_str(), l["zones"]["zones"][0]["name"].as_str()), (Some("First"), Some("Second"), Some("Rush hour on Pike")));
         assert_eq!(l, of(all()).unwrap());
         let mut g = world();
         let d = g.world.open_level(&l);
         assert!(d.ok && d.skipped.is_empty() && d.applied.iter().any(|a| a == "start work"), "{d:?}");
-        assert!(g.world.zones().unwrap().density([850.0, 300.0]) >= 0.55);
+        assert!(g.world.zones().unwrap().density([850.0, 300.0]) >= 0.4);
         assert!(of(vec![road("Only", "residential", 0.0, 0.0)]).is_none());
     }
 }

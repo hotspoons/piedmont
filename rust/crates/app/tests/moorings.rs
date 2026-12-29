@@ -25,7 +25,7 @@ fn boats_lie_where_there_is_water() {
         let mut slow = 0.0f64;
         for i in 0..2400 { let t = std::time::Instant::now(); g.frame(DT); if i > 60 { slow = slow.max(t.elapsed().as_secs_f64() * 1000.0) } }
         let boats: Vec<_> = g.world.left.iter().map(|l| (l.id().to_string(), l.stood.at)).collect();
-        println!("{name}: {} boats, {:?}, the slowest picture {slow:.1} ms {:?}", boats.len(), boats.iter().fold(std::collections::BTreeMap::new(), |mut m, b| { *m.entry(&b.0).or_insert(0) += 1; m }), g.world.said);
+        println!("{name}: {} boats, {:?}, the first ones {:?} east and north, the slowest picture {slow:.1} ms {:?}", boats.len(), boats.iter().fold(std::collections::BTreeMap::new(), |mut m, b| { *m.entry(&b.0).or_insert(0) += 1; m }), boats.iter().take(4).map(|b| (b.1[0].round(), -b.1[2].round())).collect::<Vec<_>>(), g.world.said);
         for (id, p) in &boats { assert!(g.world.site.as_ref().unwrap().water(p[0], p[2]).is_some(), "{name}: {id} at {p:?} is not on water") }
         if boats.is_empty() { continue }
         with += 1;
