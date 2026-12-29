@@ -11,7 +11,7 @@ use std::{collections::BTreeMap, sync::{Arc, OnceLock}};
 type Pose = (Quat, V);
 /// three rows
 pub type M = [[f64; 4]; 3];
-struct Node { up: Option<usize>, rest: Pose, size: V, mesh: Option<u32>, /** it goes when nobody is on it */ rider: bool, roll: f64, turn: Option<(usize, f64, f64)>, go: Vec<Pose>, run: Vec<Pose>, swim: Vec<Pose>, air: Option<Pose>, steer: Option<[Quat; 2]>, /** by `engine::fight::Pose` */ blow: Vec<Pose>, /** with the mouth at so many heights, from the ground to `Figure::reach` */ bite: Vec<Pose>, /** that comes on top of how it goes */ adds: bool, /** its share of a turn to a side, and of a mouthful, rad */ aside: f64, chew: f64 }
+struct Node { up: Option<usize>, rest: Pose, size: V, mesh: Option<u32>, /** it goes when nobody is on it */ rider: bool, roll: f64, turn: Option<(usize, f64, f64)>, go: Vec<Pose>, run: Vec<Pose>, swim: Vec<Pose>, air: Option<Pose>, steer: Option<[Quat; 2]>, /** by `engine::fight::Pose` */ blow: Vec<Pose>, /** with the mouth at so many heights, from the ground to `Figure::reach` */ bite: Vec<Pose>, /** that comes on top of how it goes */ adds: bool, /** its share of a turn to a side, and of a mouthful, rad */ aside: f64, chew: f64, /** 1 and 2: the left arm and its forearm; 3 and 4: the right */ arm: u8 }
 #[derive(Clone, Copy, PartialEq)]
 enum By { Phase, Metres, Seconds }
 pub struct Figure { by: By, /** m: how high the last of `Node::bite` is */ reach: f64, round: f64, slow: f64, fast: f64, pub tints: [[u8; 4]; 4], nodes: Vec<Node> }
@@ -108,7 +108,7 @@ fn read() -> (Models, Arc<Shapes>) {
             let list = |k: &str| o[k].as_array().into_iter().flatten().map(both).collect::<Vec<_>>();
             Node {
                 up: (n(&o["up"]) >= 0.0).then(|| n(&o["up"]) as usize), rest: (v4(&o["q"]), v3(&o["p"])), size: if o["s"].is_array() { v3(&o["s"]) } else { [1.0; 3] }, mesh: o["mesh"].as_f64().map(|m| m as u32), rider: o["rider"] == true, roll: n(&o["roll"]),
-                turn: o["turn"].is_array().then(|| (n(&o["turn"][0]) as usize, n(&o["turn"][1]), n(&o["turn"][2]))), go: list("go"), run: list("run"), swim: list("swim"), air: o["air"].is_array().then(|| both(&o["air"])), steer: o["steer"].is_array().then(|| [v4(&o["steer"][0]), v4(&o["steer"][1])]), blow: list("blow"), bite: list("bite"), adds: o["adds"] == true, aside: n(&o["aside"]), chew: n(&o["chew"]),
+                turn: o["turn"].is_array().then(|| (n(&o["turn"][0]) as usize, n(&o["turn"][1]), n(&o["turn"][2]))), go: list("go"), run: list("run"), swim: list("swim"), air: o["air"].is_array().then(|| both(&o["air"])), steer: o["steer"].is_array().then(|| [v4(&o["steer"][0]), v4(&o["steer"][1])]), blow: list("blow"), bite: list("bite"), adds: o["adds"] == true, aside: n(&o["aside"]), chew: n(&o["chew"]), arm: n(&o["arm"]) as u8,
             }
         }).collect();
         let by = match f["by"].as_str() { Some("phase") => By::Phase, Some("metres") => By::Metres, _ => By::Seconds };
@@ -199,6 +199,19 @@ fn bitten(f: &Figure, n: &Node, p: Pose, s: &State, flies: bool) -> Pose {
     if n.adds { return (times(p.0, blend([0.0, 0.0, 0.0, 1.0], q, m.k)), p.1) }
     mix(p, (times(about(1, -m.yaw * n.aside), times(q, about(2, m.chew * n.chew))), at), m.k)
 }
+/// The turn of an arm that hangs along -y of `up`, laid along a way in the world with its thumb up (`Person.point`).
+fn pointed(up: &M, way: V) -> Quat {
+    let axis = |i: usize| { let v = [up[0][i], up[1][i], up[2][i]]; let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-9); v.map(|c| c / l) };
+    let dot = |a: V, b: V| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let off = |v: V| { let k = dot(v, way); [0, 1, 2].map(|i| v[i] - way[i] * k) };
+    let mut x = off(axis(1));
+    if dot(x, x) < 1e-4 { x = off([1.0, 0.0, 0.0]) }
+    let l = dot(x, x).sqrt().max(1e-9);
+    let (x, y) = (x.map(|v| v / l), way.map(|v| -v));
+    let z = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];
+    let into = |v: V| [dot(axis(0), v), dot(axis(1), v), dot(axis(2), v)];
+    piedmont_engine::arms::basis(into(x), into(y), into(z))
+}
 /// One of them as it stands at a moment. `base`: where, how it is turned and how large; `time`: s, for what turns by itself; `tints`: somebody's own shirt, trousers, skin and hair.
 pub fn figure(out: &mut Vec<Thing>, f: &Figure, s: &State, base: &M, time: f64, aboard: bool, tints: Option<[[u8; 4]; 4]>) {
     let speed = s.speed.abs();
@@ -214,12 +227,15 @@ pub fn figure(out: &mut Vec<Thing>, f: &Figure, s: &State, base: &M, time: f64, 
         else if let (Some(a), false, false) = (n.air, s.grounded, flies || s.wet) { p = a }
         if let Some(q) = &n.steer { p.0 = times(p.0, blend([0.0, 0.0, 0.0, 1.0], q[usize::from(s.steer > 0.0)], (s.steer.abs() / 0.5).min(1.4))) }
         if s.mouth.k > 0.0 && !n.bite.is_empty() { p = bitten(f, n, p, s, flies) }
+        let hand = s.grip.what.filter(|_| n.arm == if s.grip.left { 2 } else { 4 });
+        if s.grip.k > 0.0 && n.arm > 0 && (n.arm < 3) == s.grip.left { p.0 = blend(p.0, if hand.is_some() { [0.0, 0.0, 0.0, 1.0] } else { pointed(n.up.map_or(base, |u| &all[u].0), s.grip.way) }, s.grip.k) }
         if n.roll != 0.0 { p.0 = times(p.0, about(2, (n.roll * s.phase).rem_euclid(std::f64::consts::TAU))) }
         if let Some((k, idle, busy)) = n.turn { p.0 = times(p.0, about(k, (if s.grounded && s.effort < 0.05 { if aboard { idle } else { 0.0 } } else { busy } * time).rem_euclid(std::f64::consts::TAU))) }
         let own = matrix(p, n.size);
         let (up, shown) = n.up.map_or((base, true), |u| (&all[u].0, all[u].1));
         let (m, shown) = (on(up, &own), shown && (aboard || !n.rider));
         if let (Some(k), true) = (n.mesh, shown) { out.push(thing(k, &m, tints.unwrap_or(f.tints))) }
+        if let (Some(h), true) = (hand, shown) { out.push(thing(models().kit.arms[crate::arms::HELD + h as usize], &m, [[128, 128, 128, 255]; 4])) }
         all.push((m, shown));
     }
 }
@@ -227,12 +243,15 @@ pub fn times(a: Quat, b: Quat) -> Quat { let ([x, y, z, w], [i, j, k, r]) = (a, 
 
 /// how a car goes: its paint, with a number of its own in the fourth, by which it is kept and which its plate says, the radius of its wheels, how they are steered and how far they have turned; and whether somebody is on it, if it is a motorcycle
 #[derive(Clone, Copy)]
-pub struct Look { pub paint: [u8; 4], pub radius: f64, pub steer: f64, pub spin: f64, pub speed: f64, pub aboard: bool }
+pub struct Look { pub paint: [u8; 4], pub radius: f64, pub steer: f64, pub spin: f64, pub speed: f64, pub aboard: bool, /** `says` */ pub says: u8, /** where it was pressed in: `World::dents` */ pub dents: [u8; 8] }
+/// What the lamps of a car say, as car_look.wgsl reads it: it brakes, its left or its right indicator is bright just now (-1, 1), and it goes back.
+pub fn says(brakes: bool, turns: i32, back: bool) -> u8 { u8::from(brakes) | match turns { -1 => 2, 1 => 4, _ => 0 } | u8::from(back) << 3 }
 /// A car: `half` its length, height and width; `off`: how far the eye is. What is only blocks is not drawn here.
 pub fn car(out: &mut Vec<Thing>, m: &Models, what: Body, (at, q): (V, Quat), half: V, k: Look, off: f64) {
     let ([l, h, w], paint) = (half, k.paint);
     // (its lamps are lit while somebody drives it)
-    let tints = [paint, [if k.aboard { 255 } else { 0 }, 0, 0, 0], paint, paint];
+    // (the last three places have no colour of their own on a car: dent.wgsl reads them. `l`, `h`: half its length and its height, as its shape has them)
+    let tints = |l: f64, h: f64| { let b = |v: f64| (v * 50.0).round().clamp(0.0, 255.0) as u8; let d = k.dents; [paint, [if k.aboard { 255 } else { 0 }, k.says, b(l), b(h)], [d[0], d[1], d[2], d[3]], [d[4], d[5], d[6], d[7]]] };
     let level = LEVELS.iter().position(|v| off < v.1).unwrap_or(4);
     let own = matrix((q, at), [1.0; 3]);
     let turned = |steers: bool| times(about(1, if steers { -k.steer } else { 0.0 }), about(2, -k.spin.rem_euclid(std::f64::consts::TAU)));
@@ -243,6 +262,7 @@ pub fn car(out: &mut Vec<Thing>, m: &Models, what: Body, (at, q): (V, Quat), hal
             figure(out, f, &s, &own, 0.0, k.aboard, None);
         }
         Body::Built(b) => {
+            let tints = tints(l, 2.0 * h);
             out.push(thing(if level < STANDING { b.body } else { b.still }, &own, tints));
             if off < 90.0 { out.push(thing(piedmont_render::DARK, &matrix((q, at), [l / 2.4, 1.0, w / 0.95]), tints)) }
             if level < STANDING { for (at, r, wide, steers) in &b.wheels { out.push(thing(m.wheels[level], &on(&own, &matrix((turned(*steers), *at), [*r, *r, wide / 0.23])), tints)) } }
@@ -251,6 +271,7 @@ pub fn car(out: &mut Vec<Thing>, m: &Models, what: Body, (at, q): (V, Quat), hal
             let s = SPECS[kind];
             let size = [l / s.long, 2.0 * h / s.top, w / s.wide];
             let whole = matrix((q, at), size);
+            let tints = tints(s.long, s.top);
             out.push(thing(m.cars[kind][level], &whole, tints));
             if off < 90.0 { out.push(thing(piedmont_render::DARK, &whole, tints)) }
             if level < STANDING { for (i, x) in s.axles.iter().enumerate() { for z in [-1.0, 1.0] { out.push(thing(m.wheels[level], &on(&own, &matrix((turned(i == 0), [x * size[0], k.radius, z * (s.wide - 0.15) * size[2]]), [k.radius, k.radius, 1.0])), tints)) } } }
@@ -263,7 +284,7 @@ fn whatever_drives_here_is_drawn_in_its_size() {
     for (d, _) in Library::default().traffic() {
         let (what, mut out) = (Body::of(&d), vec![]);
         let half = [d.size[0] / 2.0, d.size[2] / 2.0, d.size[1] / 2.0];
-        let k = Look { paint: [255; 4], radius: d.spec.wheel_radius, steer: 0.0, spin: 0.0, speed: 0.0, aboard: true };
+        let k = Look { paint: [255; 4], radius: d.spec.wheel_radius, steer: 0.0, spin: 0.0, speed: 0.0, aboard: true, says: 0, dents: [0; 8] };
         for off in [15.0, 100.0] {
             out.clear();
             car(&mut out, models(), what, ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), half, k, off);

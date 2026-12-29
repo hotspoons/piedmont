@@ -125,6 +125,9 @@ for (const name of ['person', ...Object.keys(FIGURES).filter((k) => k !== 'perso
     if (parts[i] >= 0 && shown[i]) n.mesh = parts[i]
     if (!empty[i].v && rest[i].v) n.rider = true
     if (roll[i]) n.roll = +roll[i].toFixed(4)
+    // (an arm of whoever is on it, and the forearm: left, right)
+    const who = f.person ?? f.aboard
+    if (who) { const a = [who.arm[0], who.fore[0], who.arm[1], who.fore[1]].indexOf(o); if (a >= 0) n.arm = a + 1 }
     if (turn[i]) n.turn = [turn[i][0], +turn[i][1].toFixed(2), +turn[i][2].toFixed(2)]
     sets.concat([wet]).forEach((s, k) => { if (s.some((fr) => far(fr[i].q, rest[i].q) || far(fr[i].p, rest[i].p))) n[['go', 'run', 'swim'][k]] = s.map((fr) => num([...fr[i].q, ...fr[i].p])) })
     if (far(up[i].q, rest[i].q) || far(up[i].p, rest[i].p)) n.air = num([...up[i].q, ...up[i].p])

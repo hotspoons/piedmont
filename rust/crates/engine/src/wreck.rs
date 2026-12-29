@@ -124,7 +124,8 @@ impl World {
             let left = (into * into - 2.0 * post.hold / mass).max(0.0).sqrt() * mass / (mass + post.mass * 0.25);
             if self.knock(c, 0.5 * mass * into * into, plus([0.0; 3], n, -into)).is_none() { stopped = Some((c, n, into, post.y + post.high)); break }
             v = plus(v, n, into - left);
-            self.felt(mass, into - left, collider, c, of(at.translation));
+            let mid = of(at.translation);
+            self.felt(mass, into - left, collider, c, [mid, crate::arms::beside(&post, mid)]);
         }
         if self.rider.is_some() {
             // (what does not break is in its way by itself)
@@ -153,7 +154,10 @@ impl World {
             let spin = (lift / f64::from(shape.compute_local_aabb().half_extents().x).max(0.8) * 1.15).min(7.0);
             turn = [-n[2] * spin, 0.0, n[0] * spin];
             self.solid.wreck.over = Some(turn);
-            self.felt(mass, into * (1.0 - on.max(0.0)), collider, c, of(at.translation));
+            let mid = of(at.translation);
+            // (where it met that nobody says: on the side of it that went there)
+            let spot = self.solid.who.get(&c).map_or(plus(mid, n, -3.0), |w| crate::arms::beside(&w.0, mid));
+            self.felt(mass, into * (1.0 - on.max(0.0)), collider, c, [mid, spot]);
         }
         if v != was { if let Some(c) = &self.car {
             c.shove(&mut self.physics, plus(v, was, -1.0), [0.0; 3]);
@@ -161,9 +165,11 @@ impl World {
         } }
     }
     /// the vehicle lost so much of its speed on something: heard, and counted as `Car::hit` counts it
-    fn felt(&mut self, mass: f64, lost: f64, a: ColliderHandle, b: ColliderHandle, at: V) {
+    fn felt(&mut self, mass: f64, lost: f64, a: ColliderHandle, b: ColliderHandle, [at, spot]: [V; 2]) {
         let j = mass * lost;
-        self.physics.unheard.push(Impact { a, b, impulse: j, peak: j.max(1300.0), at });
+        let World { physics, arms, .. } = self;
+        arms.dents.hit(physics, [a, b], j, spot);
+        self.physics.unheard.push(Impact { a, b, impulse: j, peak: j.max(1300.0), at, spot });
         let Some(s) = self.car.as_mut().map(|c| &mut c.state) else { return };
         let d = lost / 40.0;
         s.damage = (s.damage + d).min(1.0);
