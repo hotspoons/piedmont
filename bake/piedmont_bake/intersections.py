@@ -494,6 +494,17 @@ def _cluster_nodes(nodes: list[dict], radius: float = CLUSTER_R) -> list[list[in
     return clusters
 
 
+def _stretch(at: list[float], s: float) -> list[float]:
+    """Those of the places `at` on a road that belong to one pass over the crossing with `s`: a loop may come back to it."""
+    at = sorted(at)
+    i = j = at.index(s)
+    while i and at[i] - at[i - 1] <= 2 * CLUSTER_R:
+        i -= 1
+    while j + 1 < len(at) and at[j + 1] - at[j] <= 2 * CLUSTER_R:
+        j += 1
+    return at[i : j + 1]
+
+
 def build(site_dir: Path, frame, max_chars: int = 17) -> dict:
     """Every intersection on this site, with control, phases, stop bars and name blades."""
     roads = _roads(site_dir, frame)
@@ -534,17 +545,26 @@ def build(site_dir: Path, frame, max_chars: int = 17) -> dict:
         # the node, taken a short way back down the arm rather than at the node itself, because at
         # the node the two arms of a smooth curve are nearly parallel and the pair would read as
         # opposed when they are the same road bending.
+        #
+        # A road can meet several nodes of one crossing. You arrive at the first of them, so an arm is measured
+        # from there; and a link that lies whole inside the crossing (8 m between two halves of a road) is no arm:
+        # nobody arrives on it. It had a mast of its own on nearly the same spot as its neighbour's.
         approaches = []
         seen = set()
+        inside: dict[str, list[float]] = {}
         for m in members:
             for r, j in m["recs"]:
-                s = float(j.get("s") or 0.0)
+                inside.setdefault(r["id"], []).append(float(j.get("s") or 0.0))
+        for m in members:
+            for r, j in m["recs"]:
+                at = [float(j.get("s") or 0.0)] if r.get("circle") else _stretch(inside[r["id"]], float(j.get("s") or 0.0))
                 L = r["cum"][-1]
                 oneway = r["oneway"] in ("yes", "true", "1")
                 rev = r["oneway"] in ("-1", "reverse")
                 for sgn in (+1, -1):
                     # sgn = +1: traffic arrives travelling in the direction of increasing s, so the
                     # arm it comes down is the stretch BEFORE the node.
+                    s = min(at) if sgn > 0 else max(at)
                     back_s = s - sgn * 25.0
                     if sgn > 0 and s < 5.0:
                         continue      # nothing behind it: the road starts here
@@ -554,7 +574,7 @@ def build(site_dir: Path, frame, max_chars: int = 17) -> dict:
                         continue
                     if rev and sgn > 0:
                         continue
-                    key = (r["id"], sgn)
+                    key = (r["id"], sgn) if r.get("circle") else (r["id"], sgn, min(at))
                     if key in seen:
                         continue
                     seen.add(key)
@@ -571,7 +591,7 @@ def build(site_dir: Path, frame, max_chars: int = 17) -> dict:
                         # does this road CONTINUE past the node, or does it end here? That is the
                         # difference between a through street and the stem of a T, and it decides
                         # who stops when neither road outranks the other.
-                        "through": 5.0 < s < L - 5.0,
+                        "through": min(at) > 5.0 and max(at) < L - 5.0,
                     })
         if len(approaches) < 3:
             # two approaches is not an intersection: it is one road continuing through a node where
@@ -846,6 +866,19 @@ def _blades(approaches: list[dict], best: dict, cx: float, cy: float, max_chars:
 # --- what actually gets built -------------------------------------------------------------------
 
 
+#: two masts of one crossing this near each other, facing this nearly the same way, are one: metres, degrees
+TWIN_M, TWIN_DEG = 3.0, 30.0
+
+
+def _one_mast_each(masts: list[dict]) -> list[dict]:
+    """Of masts that would stand in one another the one with the longer arm: two roads that come in side by side share it."""
+    kept: list[dict] = []
+    for m in sorted(masts, key=lambda m: -m["arm_m"]):
+        if not any(math.hypot(m["x"] - k["x"], m["y"] - k["y"]) < TWIN_M and _ang_diff(m["yaw_deg"], k["yaw_deg"]) < TWIN_DEG for k in kept):
+            kept.append(m)
+    return sorted(kept, key=lambda m: m["arm"])
+
+
 def furniture(built: dict, roads_by_id: dict) -> dict:
     """Turn the intersection model into the records the viewer already knows how to place.
 
@@ -861,6 +894,7 @@ def furniture(built: dict, roads_by_id: dict) -> dict:
     """
     masts, signs, bars = [], [], []
     for X in built["list"]:
+        here: list[dict] = []
         for ai, a in enumerate(X["approaches"]):
             road = roads_by_id.get(a["road"]) or {}
             z = round(_road_z(road, a["s"]), 2) if road else 0.0
@@ -890,7 +924,7 @@ def furniture(built: dict, roads_by_id: dict) -> dict:
                 else:
                     far = max((o["lanes"] * LANE_W / 2 for o in X["approaches"] if o is not a), default=LANE_W) + 1.5
                 mx, my = X["x"] + tx * far, X["y"] + ty * far
-                masts.append({
+                here.append({
                     "x": round(mx, 2), "y": round(my, 2), "z": z, "far_side": True,
                     "yaw_deg": round(heads, 1), "travel_deg": round(travel, 1),
                     # the arm reaches over this approach's lanes, and carries one head per lane
@@ -914,6 +948,7 @@ def furniture(built: dict, roads_by_id: dict) -> dict:
                     "travel_deg": round(travel, 1), "width_m": a["width_m"],
                     "x_id": X["id"], "arm": ai,
                 })
+        masts += _one_mast_each(here)
     return {"masts": masts, "signs": signs, "bars": bars}
 
 
@@ -924,6 +959,7 @@ def build_all(site_dir: Path, frame, max_chars: int = 17) -> dict | None:
         return None
     built = build(site_dir, frame, max_chars)
     f = furniture(built, {r["id"]: r for r in roads})
+    built["counts"]["masts"] = len(f["masts"])
     return {
         "list": built["list"],
         "counts": {**built["counts"], "bars": len(f["bars"])},
