@@ -134,9 +134,9 @@ fn cell(i: i64, j: i64, best: f64, keeps: impl Fn(f64, f64) -> f64) -> Vec<Bit> 
 pub async fn lie(t: &Tile, town: &Town, kept: &Map, ways: &[Way], idx: &[u32]) -> Vec<Thing> {
     if !t.fine { return vec![] }
     let plan = &town.plan;
-    let paved = |x: f64, z: f64| plan.parked(x, z) || plan.floored(x, z);
-    // `mid`: how far it is from the edge in the middle of its square, and how far off that middle is: mostly that is answer enough
-    let keeps = |x: f64, z: f64, [mid, off]: [f64; 2]| {
+    // `mid`: how far it is from the edge in the middle of its square, and how far off that middle is: mostly that is answer enough; `dense`: the town there
+    let keeps = |x: f64, z: f64, [mid, off]: [f64; 2], dense: f64| {
+        let paved = |x: f64, z: f64| plan.parked(x, z) || plan.floored_at(x, z, dense);
         let d = if mid - off > 4.0 { 5.0 } else if mid + off < -0.75 { return 0.0 } else { plan.edge_in(x, z, 4.0).unwrap_or(5.0) };
         // (the wheels blow it out of the lanes, and the kerb stops it)
         if d < -0.75 || t.beds.get().and_then(|b| b.near(x, z)).is_some_and(|n| n.d < 0.4) || plan.inside(x, z, 0.05) { return 0.0 }
@@ -156,7 +156,8 @@ pub async fn lie(t: &Tile, town: &Town, kept: &Map, ways: &[Way], idx: &[u32]) -
         // (far from any road and paving next to nothing stays, and most of that is known before anybody looks)
         let mid = plan.edge_in(x, z, 9.0).unwrap_or(9.0);
         let near = mid < 8.3 || [[0.0, 0.0], [-3.0, -3.0], [3.0, -3.0], [-3.0, 3.0], [3.0, 3.0]].iter().any(|o| plan.parked(x + o[0], z + o[1]));
-        for b in cell(i, j, if near { 1.0 } else { 0.04 }, |px, pz| { looked(1); keeps(px, pz, [mid, (px - x).long(pz - z)]) }) { if let Some(y) = t.ground(b.x, b.z) { bits.push((b, y)) } }
+        let dense = plan.density(x, z);
+        for b in cell(i, j, if near { 1.0 } else { 0.04 }, |px, pz| { looked(1); keeps(px, pz, [mid, (px - x).long(pz - z)], dense) }) { if let Some(y) = t.ground(b.x, b.z) { bits.push((b, y)) } }
     } }
     // onto what lies over the ground there (a street's triangles are small, so the squares they are found by are too)
     let at = |v: f64| (v / 1.5).floor() as i64;
