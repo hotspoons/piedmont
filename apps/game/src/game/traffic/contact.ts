@@ -1,7 +1,7 @@
 // Car-to-car contact with mass (PLAN-CITY-SWARM W12).
 //
 // Rich, 2026-12-07: "the driving physics are nice; smashing cars feels very 1994." Why: a traffic
-// car was a kinematic box — infinite mass — until a hit over TRAFFIC_WAKE_NS (8 000 N·s, about
+// car was a kinematic box — infinite mass — until a hit over 8 000 N·s (about
 // 12 mph into a 1.5 t car), and then it was a WRECK for good: driver gone, body thrown with a lift.
 // Every ordinary shunt bounced the player off a wall; anything harder flew. There was no middle,
 // and the middle is every crash a player actually has.

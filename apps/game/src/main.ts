@@ -4891,25 +4891,12 @@ function setDrive(on: boolean) {
       /*
        * WHICH MODEL IS DRIVING.
        *
-       * `PHYS_CAR` picks, and it only has a choice when there is a physics world at all (`?phys=1`).
-       * Both models stay: the Stunts profile is a port of the kinematic one and the only real test
-       * of the port is driving them back to back. Everything downstream talks to `DrivableCar` and
-       * cannot tell which it has.
+       * The physics car, wherever there is a physics world. `?car=arcade` asks for the kinematic one:
+       * the Stunts profile is a port of it and the only real test of the port is driving them back to
+       * back. Everything downstream talks to `DrivableCar` and cannot tell which it has.
        */
-      // `?car=rapier` beats the knob, for the same reason `?phys=1` does: this is read once, when
-      // drive mode is first entered, and `tune.set` persists nothing across a reload.
       const carParam = url.param('car')
-      /*
-       * AND A WORLD WITH STUNTS DRIVES THE PHYSICS CAR, for the same reason it starts the physics
-       * at all: the kinematic car samples the terrain height under itself, so it drives THROUGH a
-       * loop rather than round it. Nobody who has just placed a loop wants to be told to set a
-       * knob, and `?car=` still wins.
-       */
-      // …and so does a level with traffic in it: the kinematic car cannot touch a traffic car, and a
-      // jam you drive through as if it were fog is not the game anybody authored
-      const wantRapier = carParam
-        ? /^(rapier|physics|1)$/i.test(carParam)
-        : T.PHYS_CAR > 0 || (stuntWorld?.count ?? 0) > 0 || (traffic?.count ?? 0) > 0
+      const wantRapier = !carParam || /^(rapier|physics|1)$/i.test(carParam)
       if (physics && wantRapier) {
         // Spawned at the photo station, which is where `place` below puts it anyway — a car that
         // exists half a kilometre away for one frame is a heightfield tile built somewhere nobody

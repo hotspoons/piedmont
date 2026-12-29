@@ -6029,8 +6029,7 @@ if (uLodOn > 0.5) {
         // load after the ones ahead of it. The pump takes the whole lead (gradeNear).
         focus.copy(eye).addScaledVector(velocity, Math.max(0, Math.min(2, T.STREAM_LEAD_S)))
       }
-      // THE TRAVEL CONE for this frame (lod/travelcone.ts): the pump, the tiles and (through
-      // T.lodDistance) the near trees all rank by it from here on
+      // THE TRAVEL CONE for this frame (lod/travelcone.ts): the pump and the tiles rank by it from here on
       const cone = T.setTravelCone(velocity.x, velocity.z, fwd?.x ?? 1, fwd?.z ?? 0)
       // the pyramid walks in the site frame (x east, z north): the cone's axis flips with it
       const pyrCone: TravelCone = { ...cone, dirZ: -cone.dirZ }
