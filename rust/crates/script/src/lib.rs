@@ -117,6 +117,7 @@ impl Door for Hands<'_> {
                 if let Some(o) = v.get("offer") { w.rules.offer = o.as_array().filter(|a| !a.is_empty()).map(|a| a.iter().map(text).collect()) }
                 if let Some(on) = v["lock"].as_bool() { w.rules.locked = on }
                 if let Some(on) = v["keys"].as_bool() { w.rules.keys = on }
+                if let Some(b) = v.get("bounds") { w.rules.bounds = b.as_array().and_then(|b| <[f64; 4]>::try_from(b.iter().filter_map(Value::as_f64).collect::<Vec<_>>()).ok()).filter(|b| b.iter().all(|v| v.is_finite()) && b[0] < b[2] && b[1] < b[3]) }
                 if let Some(on) = v["cross"].as_bool() { w.rules.cross = on }
                 Value::Null
             }
@@ -251,7 +252,7 @@ impl Program {
     }
     /// outcome, error, score, goal and what it said, or null
     pub fn state(&mut self, w: &mut World) -> Value { self.call(w, 2, 0.0).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null) }
-    pub fn stop(&mut self, w: &mut World) { self.call(w, 3, 0.0); self.dead = true; w.board = Default::default(); w.rules.cross = false; w.input.claim(false) }
+    pub fn stop(&mut self, w: &mut World) { self.call(w, 3, 0.0); self.dead = true; w.board = Default::default(); w.rules.cross = false; w.rules.bounds = None; w.input.claim(false) }
 }
 
 /// Hangs a game on the loop: after `input.read`, where its vehicle's hooks see the keys, and as `program.frame`, before

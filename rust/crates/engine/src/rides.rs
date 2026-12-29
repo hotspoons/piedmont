@@ -16,6 +16,13 @@ impl Land for Ground<'_> {
     fn edge(&self, x: f64, z: f64) -> f64 { self.0.map_or(0.0, |s| s.edge(x, z).unwrap_or(f64::INFINITY)) }
     fn water(&self, x: f64, z: f64) -> Option<Water> { let s = self.0?; if s.under(x, z, self.1).is_some() { None } else { s.water(x, z) } }
 }
+/// The same for somebody who moves about on it: where there is no ground at all it is so far down that they fall, and do not stand on nothing.
+struct Bottomless<'a>(Ground<'a>);
+impl Land for Bottomless<'_> {
+    fn height(&self, x: f64, z: f64) -> Option<f64> { self.0.height(x, z).or_else(|| self.0.0.filter(|s| s.nothing(x, z)).map(|_| -1e6)) }
+    fn edge(&self, x: f64, z: f64) -> f64 { self.0.edge(x, z) }
+    fn water(&self, x: f64, z: f64) -> Option<Water> { self.0.water(x, z) }
+}
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum View { #[default] Behind, /** bolted to what flies: it is the world that rolls */ Locked, First }
 /// the player in anything but a car
@@ -45,8 +52,8 @@ impl Left {
 pub struct Told { pub kind: &'static str, pub mode: String, pub was: String, pub vehicle: Option<String>, pub traffic: bool, pub at: V }
 /// what the player may do about how they get about
 #[derive(Clone, Debug)]
-pub struct Rules { /** these and no others; none: whatever the library offers */ pub offer: Option<Vec<String>>, pub locked: bool, /** Tab and B change it */ pub keys: bool, /** a program hears the pad's cross first, and says what it leaves */ pub cross: bool }
-impl Default for Rules { fn default() -> Self { Rules { offer: None, locked: false, keys: true, cross: false } } }
+pub struct Rules { /** these and no others; none: whatever the library offers */ pub offer: Option<Vec<String>>, pub locked: bool, /** Tab and B change it */ pub keys: bool, /** a program hears the pad's cross first, and says what it leaves */ pub cross: bool, /** west, south, east and north, m: who has been in there does not get out of it. None: the world has no edge */ pub bounds: Option<[f64; 4]> }
+impl Default for Rules { fn default() -> Self { Rules { offer: None, locked: false, keys: true, cross: false, bounds: None } } }
 
 /// more than this many got off and the oldest goes, once it is out of sight
 const KEEP: usize = 6;
@@ -62,6 +69,8 @@ impl Rider {
     /// on its own feet: a person, an animal, and a bird that has landed
     pub fn afoot(&self) -> bool { self.row.on_foot() || (self.state.grounded && matches!(&self.row.motion, Motion::Air(a) if a.legs.is_some())) }
     pub fn body(&self) -> Option<RigidBodyHandle> { self.body }
+    /// they are somewhere else now, and were never between
+    pub(crate) fn jump(&mut self, s: State) { (self.state, self.was, self.snap) = (s, s, true) }
     pub fn solid(&self) -> Option<ColliderHandle> { self.collider }
     /// between the last two steps, for drawing
     pub fn seen(&self, k: f64) -> State {
@@ -162,7 +171,7 @@ fn stand(p: &mut Physics, n: u32, row: Row, mut s: State, kept: bool) -> Left {
     let (body, collider) = p.carried(Vector::new(s.at[0] as f32, (s.at[1] + stood.height / 2.0) as f32, s.at[2] as f32), Rotation::from_rotation_y((FRAC_PI_2 - s.yaw) as f32), Physics::describe(c, Layer::Vehicle, true));
     Left { n, what: Empty::Mode(Box::new((row, s))), stood, body: Some(body), collider, kept }
 }
-fn car_box(p: &Physics, car: &Car, def: &CarDef) -> Stood {
+pub(crate) fn car_box(p: &Physics, car: &Car, def: &CarDef) -> Stood {
     let (at, q) = car.pose(p);
     let (f, d) = (turn(q, [1.0, 0.0, 0.0]), turn(q, [0.0, -car.contact_drop(), 0.0]));
     Stood { at: add(at, d, 1.0), yaw: f[2].atan2(f[0]) + FRAC_PI_2, half: [def.size[0] / 2.0, def.size[1] / 2.0], height: def.size[2] }
@@ -316,6 +325,7 @@ impl World {
                 let Ok(mut car) = Car::new(&mut self.physics, def.spec.clone(), def.profile.clone()) else { return false };
                 t.take(i, &mut self.physics);
                 car.place(&mut self.physics, [s.at[0], s.at[1] + car.contact_drop() + 0.03, s.at[2]], s.yaw);
+                self.arms.bare = Some(car.body);
                 self.shed();
                 self.wheel((car, CarDef { id: "drive".into(), ..def }));
             }
@@ -559,8 +569,8 @@ impl World {
         let World { rider: Some(r), physics, site, .. } = self else { return };
         r.was = r.state;
         // where there is no ground yet they wait for it
-        if site.as_ref().is_some_and(|s| s.ground(r.state.at[0], r.state.at[2]).is_none()) && r.row.medium != Medium::Air { return }
-        let around = PhysicsAround { physics, land: &Ground(site.as_ref(), r.state.at[1]), skip: [r.collider, None] };
+        if r.row.medium != Medium::Air && site.as_ref().is_some_and(|s| { let [x, _, z] = r.state.at; s.ground(x, z).is_none() && !s.nothing(x, z) }) { return }
+        let around = PhysicsAround { physics, land: &Bottomless(Ground(site.as_ref(), r.state.at[1])), skip: [r.collider, None] };
         if !r.moved { modes::step(&r.row, &mut r.state, &r.want, dt, &around, r.view == View::First) }
         r.carry(physics);
     }

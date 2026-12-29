@@ -1,8 +1,8 @@
 //! The ground past the tiles one drives on, out to the haze: which of it is asked for, and how a tile of it is made. What
 //! is chosen is chosen in the engine (outer.rs).
 use crate::dress::{photograph, Made};
-use piedmont_core::{geo::{tile_bounds, Anchor}, ktx2, pack, terrain::heights_slowly};
-use piedmont_engine::{files::{breath, doing, Files, Work}, outer::{Far, Id}, site::Site};
+use piedmont_core::{geo::Anchor, ktx2};
+use piedmont_engine::{files::{breath, doing, Files, Work}, outer::{posts, Far, Id}, site::Site};
 use piedmont_render::{way, Corner, Form, Gpu, Photo, Scene, QUADS};
 use std::collections::BTreeSet;
 
@@ -45,29 +45,15 @@ impl Fars {
     pub fn put(&mut self, g: &Gpu, scene: &mut Scene, id: Id, ground: &[Corner], photo: &Photo) { self.asked.remove(&id); scene.put_far(g, id, ground, photo); self.have.insert(id); self.stale = true }
 }
 
+const _: () = assert!(QUADS as usize == piedmont_engine::outer::QUADS, "what is drawn is what is stood on");
 /// Its corners: the posts of all four quarters row by row, and then for each quarter the foot of the wall that hangs
 /// from its edge, as `piedmont_render` counts them (`far_idx`).
 async fn land(b: Result<Vec<u8>, String>, (z, x, y): Id, t: &Far, anchor: &Anchor) -> Result<Vec<Corner>, String> {
     let b = b?;
-    let dem = heights_slowly(pack::file(&b, "dem.png").ok_or("no dem.png")?, t.zmin, t.zscale, breath).await?;
+    const N: usize = QUADS as usize;
+    let at = posts(&b, (z, x, y), t.zmin, t.zscale, anchor).await?;
     drop(b);
     breath().await;
-    let [w, s, e, n] = tile_bounds(z, x, y);
-    // between the four dots round it
-    let height = |u: f64, v: f64| {
-        let of = |t: f64, n: usize| { let p = (t * n as f64 - 0.5).clamp(0.0, (n - 1) as f64); let i = (p as usize).min(n.max(2) - 2); (i, p - i as f64) };
-        let ((i, a), (k, b)) = (of(u, dem.w), of(v, dem.h));
-        let h = |i: usize, k: usize| f64::from(dem.data[k.min(dem.h - 1) * dem.w + i.min(dem.w - 1)]);
-        (h(i, k) * (1.0 - a) + h(i + 1, k) * a) * (1.0 - b) + (h(i, k + 1) * (1.0 - a) + h(i + 1, k + 1) * a) * b
-    };
-    const N: usize = QUADS as usize;
-    let mut at: Vec<[f64; 3]> = Vec::with_capacity((N + 3) * (N + 3));
-    // (one more all round, for the slopes at the edge)
-    for r in 0..N + 3 { for c in 0..N + 3 {
-        let (u, v) = ((c as f64 - 1.0) / N as f64, (r as f64 - 1.0) / N as f64);
-        let p = anchor.to_local(w + (e - w) * u, n + (s - n) * v, height(u.clamp(0.0, 1.0), v.clamp(0.0, 1.0)));
-        at.push([p[0], p[2], -p[1]]);
-    } if r % 8 == 7 { breath().await } }
     let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     let mut out: Vec<Corner> = Vec::with_capacity((N + 1) * (N + 1) + 8 * N);
     for r in 0..=N { for c in 0..=N {

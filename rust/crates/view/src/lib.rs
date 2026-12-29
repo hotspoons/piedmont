@@ -1,5 +1,6 @@
 //! What a `World` looks like, as the plain data the renderer takes. Between the two, and the same in a window and in a
 //! page: no window, files, threads or clock here either.
+mod arms;
 mod brook;
 mod building;
 pub mod clouds;
@@ -62,7 +63,10 @@ pub fn draw(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &World, words: Option<&Wor
     all.extend(signals.0);
     all.extend(props::fallen(g, s, w));
     lamps.extend(signals.1);
-    hud::with(w, words, size, |rects, letters| s.draw(g, &Shot { eye: c, sky: &sky, clouds: Some(&clouds), weather, still: dt.is_none(), blocks: &blocks(w), things: &all, lamps: &lamps, own: (own, w.lit() as f32), rects, letters, seconds: w.time, sea: w.site.as_ref().filter(|s| s.sea).map(|_| [SEA as f32, SEEN]), dry: &tunnels::dry(w), holes: holes.as_deref(), ground: &|x, z| w.ground(x, z) }, to, size))
+    // (a blast lights what is round it before any car does)
+    all.extend(arms::things(w));
+    lamps.splice(own..own, arms::lamps(w));
+    hud::with(w, words, size, |rects, letters| s.draw(g, &Shot { eye: c, sky: &sky, clouds: Some(&clouds), weather, still: dt.is_none(), blocks: &blocks(w), things: &all, puffs: &arms::puffs(w), lamps: &lamps, own: (own, w.lit() as f32), rects, letters, seconds: w.time, sea: w.site.as_ref().filter(|s| s.sea).map(|_| [SEA as f32, SEEN]), dry: &tunnels::dry(w), holes: holes.as_deref(), ground: &|x, z| w.ground(x, z) }, to, size))
 }
 
 /// the last things somebody was told, each for a few seconds

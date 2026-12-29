@@ -23,7 +23,7 @@ Each is nearly alone in its files.
 
 | | Size | Touches |
 |---|---|---|
-| Weapons on vehicles, and what they hit | L | new `engine/arms.rs`, `view/figures/`, `engine/lib.rs` (one system), `sound/sfx.rs` |
+| A weapon in the hand, a gun out of the window, dents | L | `engine/arms.rs`, `view/arms.rs`, `view/figures/` |
 | Undergrowth, tufts, shrubs at houses, crops, strays | L | new `view/under.rs`, `render/grove.rs`, `view/trees/species.rs` |
 | Air traffic | L | new `engine/flights.rs`, new `view/flights.rs`, `render/things.rs` |
 | Real weather | M | new `engine/weather/real.rs`, `engine/weather/mod.rs`; needs a rule for asking outside services |
@@ -111,7 +111,7 @@ Each is nearly alone in its files.
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
 | Things that break: trees, poles, signs, fences, barriers, railings | `world/physics.ts`, `worldbodies.ts` | In, by one rule of energy; a loose piece does not touch vehicles; it is not heard as what it is | - | `engine/wreck.rs`, `view/props.rs` |
-| Missiles, machine gun, explosions | `game/combat/` | Missing | L | see above |
+| Missiles, machine gun, explosions | `game/combat/` | In, for cars, aircraft and what else has mounts; a missile passes what it is carried by until it is clear of it. Fire and smoke are not drawn with ray tracing; a missile's smoke goes when it does; houses, roads and earth take no harm | - | `engine/arms.rs`, `view/arms.rs`, `render/puffs.rs` |
 | Races: gates, countdown, times | `game/race/` | Missing | M | see above |
 | Loops and ramps on real roads | `game/stunt/` | Missing | L | see above |
 
@@ -200,7 +200,7 @@ Each is nearly alone in its files.
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
 | Engine simulator, tyres, wind, surroundings, steps, horn, thunder, passing cars | `game/audio/`, `vehicle/enginesound.ts` | There. Within 0.1 dB of the web game's own path over one drive. Nobody has judged it by ear for certain |  |  |
-| Flags, crossing signals, aircraft overhead, trains, weapons, things that break | `audio/worldsounds.ts`, `things.ts`, `roar.ts` | Missing | M | `sound/place.rs`, `sound/others.rs` |
+| Flags, crossing signals, aircraft overhead, trains, things that break | `audio/worldsounds.ts`, `things.ts`, `roar.ts` | Missing. Weapons are heard | M | `sound/place.rs`, `sound/others.rs` |
 | Volumes by family | `session/gamesettings.ts` | Missing | S | `sound/sfx.rs`, `view/menu.rs` |
 
 ## Levels and games

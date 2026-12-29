@@ -32,7 +32,11 @@ pub enum Medium { Ground, Water, Air }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Board { pub verb: String, pub size: [f64; 3] }
 #[derive(Clone, Debug)]
-pub struct Row { pub id: String, pub name: String, /** the model it is drawn as, if it names one */ pub figure: Option<String>, pub scheme: String, pub body: Body, pub view: View, pub motion: Motion, pub medium: Medium, pub mass: f64, pub board: Option<Board>, /** a person, who can get into things */ pub person: bool, pub size: [f64; 3], pub paint: [f32; 3], pub lamps: Option<Lamps> }
+pub struct Row { pub id: String, pub name: String, /** the model it is drawn as, if it names one */ pub figure: Option<String>, pub scheme: String, pub body: Body, pub view: View, pub motion: Motion, pub medium: Medium, pub mass: f64, pub board: Option<Board>, /** a person, who can get into things */ pub person: bool, pub size: [f64; 3], pub paint: [f32; 3], pub lamps: Option<Lamps>, /** what it can fire, and from where */ pub guns: Option<Mounts>, pub rockets: Option<Mounts> }
+/// Where a round or a missile leaves a vehicle: ahead of its middle on the ground, up, and to the right, m. `cone`: rad off its
+/// nose that they swing; `hung`: something is to be seen there, and it is no part of the figure.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mounts { pub at: Vec<[f64; 3]>, pub cone: f64, pub hung: bool }
 /// Where its lamps are: ahead, up and to either side (near the middle there is one), how bright, and whether those behind are red.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Lamps { pub head: [f64; 3], pub tail: [f64; 3], pub power: f64, pub red: bool }
@@ -43,6 +47,10 @@ impl Row {
 
 fn n(v: &Value, k: &str) -> f64 { v[k].as_f64().unwrap_or(0.0) }
 fn leg(m: &Value) -> Leg { Leg { walk: n(m, "walk"), run: n(m, "run"), accel: n(m, "accel"), turn: n(m, "turn"), jump: n(m, "jump"), stride: [0, 1].map(|i| m["stride"][i].as_f64().unwrap_or(1.0)), base: n(m, "base") } }
+fn mounts(v: &Value) -> Option<Mounts> {
+    let at: Vec<_> = v["at"].as_array()?.iter().map(|p| [0, 1, 2].map(|i| p[i].as_f64().unwrap_or(0.0))).collect();
+    (!at.is_empty()).then(|| Mounts { at, cone: v["cone"].as_f64().unwrap_or(0.2), hung: v["hung"] == true })
+}
 impl Library {
     pub fn row(&self, id: &str) -> Result<Row, String> {
         let d = self.resolve(id)?;
@@ -85,6 +93,7 @@ impl Library {
             motion, medium: match info["medium"].as_str() { Some("water") => Medium::Water, Some("air") => Medium::Air, _ => Medium::Ground }, mass: n(&d, "mass"),
             board: d["enter"].as_str().map(|v| Board { verb: v.into(), size: [size[0] / 2.0, size[1] / 2.0, size[2]] }), person: d["person"] == true, size, paint,
             lamps: { let at = |k: &str| { let a = d["lamps"][k].as_array()?; Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?]) }; at("head").zip(at("tail")).map(|(head, tail)| Lamps { head, tail, power: d["lamps"]["power"].as_f64().unwrap_or(1.0), red: d["lamps"]["noRed"] != true }) },
+            guns: mounts(&d["guns"]), rockets: mounts(&d["rockets"]),
         })
     }
 }

@@ -26,6 +26,7 @@ The Rust engine becomes the only version: as an app on macOS and Windows, later 
 | Route over the whole road graph, over bridges, found again on the way | live | in |
 | Map without walls; tap marks, hold teleports | live | in |
 | Held after a jump until the finest ground is solid; safety net for whoever is under the ground (`game/world/firmground.ts`) | live | in (`engine/net.rs`) |
+| No edge of the world: what flies is never put back, one drives on over the ground round the map, and only a game that sets `bounds` has an edge | live | in (`engine/net.rs`, `engine/outer.rs`; `app/tests/edge.rs` flies 30 km out over each side) |
 | Map names from `sites/index.json` | live | in |
 | Hold "next vehicle" for a new one | live | in, with the web's distances; what is free is judged by the vehicles' own boxes |
 | Left trigger opens no map | live | in |
@@ -34,7 +35,7 @@ The Rust engine becomes the only version: as an app on macOS and Windows, later 
 | The headlight switch goes with the vehicle it was pressed in; another or a new one follows the night | live | in |
 | Tires on dry road from recordings; their pitch by slip, speed and load | live | in |
 | Signals, car parks and all else keep up with the ground as it loads | queued | to check, then as in the web |
-| What is fired never meets the body it comes from | live | with the weapons, on look/rust-people; the test comes along |
+| What is fired never meets the body it comes from | live | in: `engine/arms.rs`; `engine/tests/arms.rs` fires every rail of every armed craft, standing, fast and turning |
 | A jump to a pin on a bridge ends on the bridge | later | later |
 | Trees, poles, barriers and railings that break by one rule | in | `engine/wreck.rs`; what cannot move sends a vehicle over end over end |
 

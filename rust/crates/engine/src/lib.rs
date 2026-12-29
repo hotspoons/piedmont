@@ -3,6 +3,7 @@
 //! graphics card in here: `crates/app` has both, and a test has neither.
 /// the very one the world is made with, for whoever builds on this crate
 pub use rapier3d;
+pub mod arms;
 pub mod doors;
 pub mod bridge;
 pub mod bridgework;
@@ -99,6 +100,8 @@ pub struct World {
     pub host: Box<dyn Host>,
     extra: HashMap<TypeId, Box<dyn Any>>,
     /** what of the map is solid near by */ pub solid: solid::Solid, /** the parked cars that are, and those that are not where they were */ pub standing: parked::Standing, stuck: f64, /** holds after a jump, and catches who is under the ground */ pub net: net::Net,
+    /// guns and missiles, and what they did
+    pub arms: arms::Arms,
     /// what somebody should know, oldest first; whoever has a screen or a terminal empties it
     pub said: Vec<String>,
 }
@@ -134,7 +137,7 @@ impl Default for World {
     fn default() -> Self {
         World {
             date: by_the_sun(20_741, 14.0, -76.7), rate: 1.0, time: 0.0, steps: 0, frames: 0, alpha: 1.0, paused: false, patient: false, seed: 1, board: Board::default(), input: Input::default(), hands: None, controls: Controls::default(), library: Default::default(), site: None, physics: Default::default(), terrain: Default::default(),
-            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, fly: None, seated: false, lamps: None, lamps_of: 0, left: vec![], rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), before_walk: "drive".into(), count: 0, worn: HashMap::new(), weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), standing: parked::Standing::default(), stuck: 0.0, net: net::Net::default(), said: vec![],
+            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, fly: None, seated: false, lamps: None, lamps_of: 0, left: vec![], rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), before_walk: "drive".into(), count: 0, worn: HashMap::new(), weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), standing: parked::Standing::default(), stuck: 0.0, arms: arms::Arms::default(), net: net::Net::default(), said: vec![],
         }
     }
 }
@@ -351,6 +354,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
     r.lens("vehicle.step", Lens { sub: VEHICLE_STEP, lay: lay_car, take: take_car })?;
     r.add("wreck.ram", 140, Rate::Step, |w, dt| { w.ram(dt); w.fall(dt) })?;
     r.add("rider.step", 150, Rate::Step, |w, dt| { w.walk(dt); w.idle(dt) })?;
+    r.add("arms.fly", 160, Rate::Step, |w, dt| w.fly_on(dt))?;
     r.add("parked.step", 190, Rate::Step, |w, _| { w.standing(); w.tell_drivers() })?;
     r.add("traffic.step", 200, Rate::Step, |w, dt| {
         let at = w.here();
@@ -364,7 +368,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
     r.add("physics.step", 300, Rate::Step, |w, _| {
         // where there is no ground yet the car waits for it, and does not fall through
         let at = w.here();
-        let hold = w.car.is_some() && w.site.is_some() && (w.net.holds() || !w.terrain.has(at[0], at[2]));
+        let hold = w.car.is_some() && w.site.is_some() && (w.net.holds() || !w.terrain.has(at[0], at[2]) && !w.site.as_ref().is_some_and(|s| s.nothing(at[0], at[2])));
         if hold { if let Some(c) = &w.car { let v = c.velocity(&w.physics); c.shove(&mut w.physics, v.map(|v| -v), [0.0; 3]) } }
         w.was = w.now;
         w.physics.step();
@@ -373,6 +377,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
     r.lens("physics.step", Lens { sub: PHYSICS_STEP, lay: |w, _, b| b.copy_from_slice(&w.physics.gravity), take: |w, _, b| if let Ok(g) = b.try_into() { w.physics.gravity = g } })?;
 
     r.add("net.catch", 40, Rate::Frame, |w, dt| w.catch(dt))?;
+    r.add("arms.fire", 45, Rate::Frame, |w, dt| if !w.paused { w.fade(dt); w.triggers(dt) })?;
     r.add("people.walk", 50, Rate::Frame, |w, dt| if !w.paused { w.stroll(dt) })?;
     r.add("camera.place", 100, Rate::Frame, |w, dt| {
         if w.camera.taken { return }
