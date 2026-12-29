@@ -24,3 +24,7 @@ For after the port ([rust-plan.md](rust-plan.md)), unless it says otherwise. Not
 - **Damage by explosions** to buildings, and perhaps to roads and earth: holes in walls, craters, rubble. The rule for things that break (trees, poles, barriers) comes first and is the ground for this.
 - **Trains** that run on the railways.
 - **Neighbouring worlds joined at their edges** while the game runs, with nothing baked again (see "Worlds that touch" in rust-parity.md).
+
+## High quality models
+
+- **A test with really good vehicle models** (`.glb`), once vehicle files with their own models load in Rust (wave 4 of the plan). Two, three and four wheels are found and rigged by themselves, with a suspension that moves as that kind does: fork and swing arm, single front or rear wheel, wishbone, strut, solid axle; steering, brakes and doors where the model has them. The web game's tool for it is the start ([specs/PLAN-RIGGING.md](specs/PLAN-RIGGING.md)). Passed when a model from outside drives without anybody touching it by hand, or says plainly what it could not find.
