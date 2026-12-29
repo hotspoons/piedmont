@@ -48,6 +48,7 @@ struct W { @builtin(position) clip: vec4f, @location(0) uv: vec2f, @location(1) 
 @fragment fn written(w: W) -> @location(0) vec4f {
   let d = textureSample(shapes, held, w.uv).r - 0.5 + w.grow;
   let soft = max(fwidth(d) * 0.7, 1e-4);
-  let a = w.ink.a * select(smoothstep(-soft, soft, d), 1.0, w.uv.x < 0);
+  // (at the edge of a shape in the first column it is a hair under nothing too; a plain corner has -1)
+  let a = w.ink.a * select(smoothstep(-soft, soft, d), 1.0, w.uv.x < -0.5);
   return vec4f(w.ink.rgb * a, a);
 }

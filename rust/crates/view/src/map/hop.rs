@@ -43,7 +43,7 @@ impl Atlas {
         g.t += dt;
         let ([x, z], late) = (g.spot.map_or(g.to, |s| [s.0[0], s.0[2]]), g.t > PATIENCE);
         // (all of the ground that a road may be on, and the finest there is of it)
-        let here = w.site.as_ref().is_some_and(|s| s.near(x, z) && !s.laying() && (g.t > COARSE || s.within_reach(x, z, ROAD).all(|t| t.fine)));
+        let here = w.finest(x, z) || g.t > COARSE && w.site.as_ref().is_some_and(|s| s.near(x, z) && !s.laying());
         let none = here && w.ground(x, z).is_none();
         if !here || none || g.spot.is_some() && !w.terrain.has(x, z) {
             if let Some(s) = &mut g.spot { s.2 = 0.0 }
@@ -60,10 +60,7 @@ impl Atlas {
         *still += dt;
         if *still < STILL { return }
         let (at, yaw, up) = (*at, *yaw, g.up);
-        let done = if w.rider.is_none() { w.set_down(at, yaw); Ok(()) } else {
-            let id = w.mode().to_string();
-            w.set_mode(&id, Some(From { at: [at[0], at[1] + up.unwrap_or(0.1), at[2]], yaw: yaw + FRAC_PI_2, vel: [0.0; 3], exact: false }))
-        };
+        let done = w.put_down([at[0], at[1] + up.unwrap_or(0.0), at[2]], yaw);
         if let Err(e) = done { self.stay(w); return self.say(w, &e) }
         self.going = None;
         self.show(w, false);
@@ -75,18 +72,6 @@ fn put(w: &mut World, at: [f64; 3], yaw: f64) { if let Some(r) = &mut w.rider { 
 fn spot(w: &World, g: &Going) -> ([f64; 3], f64) {
     let [x, z] = g.to;
     let reach = match &w.rider { None => ROAD, Some(_) if g.up.is_some() => 0.0, Some(r) if r.row.medium == Medium::Water => 0.0, Some(r) if matches!(r.row.motion, Motion::Wheels(_)) => ROAD, _ => PATH };
-    // on the right of the road, the way that is nearer to the one they looked; a road on a bridge or in a tunnel says itself how high it is
-    let side = |p: [f64; 2], d: [f64; 2], two: bool, half: f64, y: Option<f64>| {
-        let way = if two && d[0] * g.from.yaw.sin() - d[1] * g.from.yaw.cos() < 0.0 { -1.0 } else { 1.0 };
-        let (d, o) = (d.map(|v| v * way), if two { half / 2.0 } else { 0.0 });
-        ([p[0] - d[1] * o, p[1] + d[0] * o], d[1].atan2(d[0]), y)
-    };
-    let road = w.site.as_ref().filter(|_| reach > 0.0).and_then(|s| {
-        let land = s.road_at(x, z, reach);
-        let deck = s.decks.nearest(x, z, land.map_or(reach, |l| l.1));
-        deck.map(|(d, r, _)| side(r.across(d.off), r.d, s.roads.iter().any(|r| r.id == d.road && r.two_way), d.half, Some(r.y))).or_else(|| land.map(|(r, _, p, d)| side(p, d, s.roads[r].two_way, s.roads[r].half, None)))
-    }).filter(|(p, ..)| w.ground(p[0], p[1]).is_some());
-    let ([x, z], yaw, y) = road.unwrap_or((g.to, g.from.yaw - FRAC_PI_2, None));
-    let y = y.or_else(|| w.ground(x, z)).unwrap_or(0.0);
-    ([x, y, z], yaw)
+    if let Some(r) = (reach > 0.0).then(|| w.roadside(x, z, reach, g.from.yaw - FRAC_PI_2)).flatten() { return r }
+    ([x, w.ground(x, z).unwrap_or(0.0), z], g.from.yaw - FRAC_PI_2)
 }

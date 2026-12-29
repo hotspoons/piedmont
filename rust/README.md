@@ -212,7 +212,7 @@ Ours is the repository's, Apache-2.0. The rules the drivers follow are from slop
 
 | Licence | Crates |
 |---|---|
-| MIT or Apache-2.0 | `evdev`, `gilrs`, `wgpu`, `png`, `image`, `rayon`, `serde_json`, `pollster` |
+| MIT or Apache-2.0 | `earcut`, `evdev`, `gilrs`, `wgpu`, `png`, `image`, `rayon`, `serde_json`, `pollster` |
 | Apache-2.0 | `rapier3d`, `winit` |
 | Apache-2.0 with the LLVM exception | `wasmtime`; `wat`, for tests |
 | Apache-2.0 | `ab_glyph` |

@@ -25,6 +25,7 @@ pub mod plan;
 pub mod registry;
 pub mod rides;
 pub mod roads;
+pub mod net;
 pub mod route;
 pub mod site;
 pub mod solid;
@@ -90,7 +91,7 @@ pub struct World {
     /// the WebAssembly modules and the scripts
     pub host: Box<dyn Host>,
     extra: HashMap<TypeId, Box<dyn Any>>,
-    /** what of the map is solid near by */ pub solid: solid::Solid, stuck: f64,
+    /** what of the map is solid near by */ pub solid: solid::Solid, stuck: f64, /** holds after a jump, and catches who is under the ground */ pub net: net::Net,
     /// what somebody should know, oldest first; whoever has a screen or a terminal empties it
     pub said: Vec<String>,
 }
@@ -126,7 +127,7 @@ impl Default for World {
     fn default() -> Self {
         World {
             date: by_the_sun(20_741, 14.0, -76.7), rate: 1.0, time: 0.0, steps: 0, frames: 0, alpha: 1.0, paused: false, patient: false, seed: 1, board: Board::default(), input: Input::default(), hands: None, controls: Controls::default(), library: Default::default(), site: None, physics: Default::default(), terrain: Default::default(),
-            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, fly: None, seated: false, lamps: None, left: vec![], rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), before_walk: "drive".into(), count: 0, worn: HashMap::new(), weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), stuck: 0.0, said: vec![],
+            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, fly: None, seated: false, lamps: None, left: vec![], rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), before_walk: "drive".into(), count: 0, worn: HashMap::new(), weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), stuck: 0.0, net: net::Net::default(), said: vec![],
         }
     }
 }
@@ -352,7 +353,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
     r.add("physics.step", 300, Rate::Step, |w, _| {
         // where there is no ground yet the car waits for it, and does not fall through
         let at = w.here();
-        let hold = w.car.is_some() && w.site.is_some() && !w.terrain.has(at[0], at[2]);
+        let hold = w.car.is_some() && w.site.is_some() && (w.net.holds() || !w.terrain.has(at[0], at[2]));
         if hold { if let Some(c) = &w.car { let v = c.velocity(&w.physics); c.shove(&mut w.physics, v.map(|v| -v), [0.0; 3]) } }
         w.was = w.now;
         w.physics.step();
@@ -360,6 +361,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
     })?;
     r.lens("physics.step", Lens { sub: PHYSICS_STEP, lay: |w, _, b| b.copy_from_slice(&w.physics.gravity), take: |w, _, b| if let Ok(g) = b.try_into() { w.physics.gravity = g } })?;
 
+    r.add("net.catch", 40, Rate::Frame, |w, dt| w.catch(dt))?;
     r.add("people.walk", 50, Rate::Frame, |w, dt| if !w.paused { w.stroll(dt) })?;
     r.add("camera.place", 100, Rate::Frame, |w, dt| {
         if w.camera.taken { return }

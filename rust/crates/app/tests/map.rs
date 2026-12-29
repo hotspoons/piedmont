@@ -64,6 +64,31 @@ fn a_drive_with_the_map_has_no_picture_that_takes_long() {
 
 #[test]
 #[ignore = "needs data/sites/dc-beltway and a card, or VK_DRIVER_FILES with one of software"]
+fn after_a_jump_they_stand_on_the_finest_ground_and_under_it_they_do_not_stay() {
+    let (mut g, ..) = open([-1322.0, -1604.0]);
+    let run = |g: &mut Game, n: usize| for _ in 0..n { g.frame(DT); std::thread::sleep(Duration::from_millis(5)) };
+    let over = |g: &Game| { let at = g.world.car_pose().0; at[1] - g.world.level(at[0], at[2], at[1] + 1.0).unwrap() };
+    run(&mut g, 60);
+    // a game sends them two kilometres on and to where only coarse ground may be yet, without the map
+    for (x, z) in [(-3300.0, -900.0), (-2900.0, 200.0), (2500.0, 1500.0)] {
+        g.world.place(x, z, 0.0);
+        let mut n = 0;
+        loop { run(&mut g, 1); n += 1; if !g.world.net.holds() { break } assert!(n < 900) }
+        assert!(g.world.finest(x, z));
+        run(&mut g, 240);
+        println!("held for {n} pictures; {:.2} m over the ground", over(&g));
+        assert!(over(&g).abs() < 0.6);
+    }
+    // and one who is far below it is back on a road
+    let at = g.world.here();
+    g.world.set_down([at[0], at[1] - 30.0, at[2]], 0.0);
+    run(&mut g, 200);
+    let now = g.world.here();
+    println!("30 m below at {at:.0?}, then at {now:.0?}, {:.2} m over the ground", over(&g));
+    assert!(over(&g).abs() < 0.6 && (now[0] - at[0]).hypot(now[2] - at[2]) < 420.0);
+}
+#[test]
+#[ignore = "needs data/sites/dc-beltway and a card, or VK_DRIVER_FILES with one of software"]
 fn a_long_press_takes_the_player_there_with_what_they_are_in() {
     let (mut g, mut a, gpu, mut s) = open([-1322.0, -1604.0]);
     // frames until the key's long press is over and they have arrived, or were told that they cannot
