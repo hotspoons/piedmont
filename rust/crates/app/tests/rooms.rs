@@ -1,0 +1,88 @@
+//! Into real houses on a real map: somebody walks up to a door, it opens, they go in, and there is a floor under them and a
+//! wall round them; and pictures of it for whoever wants to look.
+use piedmont::{engine::{site::Site, Game, Start}, gpu};
+use piedmont_os::{Disk, Place};
+use piedmont_render::{Scene, COLOR};
+use piedmont_view::Dress;
+use std::path::PathBuf;
+
+const SIZE: [u32; 2] = [960, 600];
+const DT: f64 = 1.0 / 60.0;
+
+/// `AT`: east,north; `MOST`: how many doors; `PICTURES`: where they go
+#[test]
+#[ignore = "needs a baked map and a card, or VK_DRIVER_FILES with one of software"]
+fn one_can_walk_in_at_the_doors() {
+    let map = std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/crofton-md".into());
+    let at: Vec<f64> = std::env::var("AT").map_or(vec![0.0, 0.0], |a| a.split(',').map(|v| v.parse().unwrap()).collect());
+    let most: usize = std::env::var("MOST").ok().and_then(|m| m.parse().ok()).unwrap_or(12);
+    let hour: f64 = std::env::var("HOUR").ok().and_then(|m| m.parse().ok()).unwrap_or(14.0);
+    let out = std::env::var("PICTURES").ok().map(PathBuf::from);
+    let (site, files): (Site, Place) = piedmont_os::map(&Place::find(&map, None).unwrap()).unwrap();
+    let mut g = Game::new(Start { traffic: 0, at: Some([at[0], -at[1]]), vehicle: "walk-third".into(), ..Start::default() }, Some(site)).unwrap();
+    g.registry.now = piedmont_os::now;
+    g.world.patient = true;
+    g.ready(true).unwrap();
+    g.world.date = piedmont::engine::by_the_sun(20_741, hour, g.world.site.as_ref().unwrap().place[0]);
+    let gpu = gpu::open(gpu::instance(gpu::backends(None).unwrap()), None, false).unwrap().0;
+    let mut s = Scene::new(&gpu, COLOR, &piedmont_view::stuff());
+    let mut dress = Dress::new(Box::new(Disk::new(&files, "scene")), 200.0, 1);
+    let canvas = gpu.canvas(SIZE);
+    let view = canvas.create_view(&Default::default());
+    let look = |g: &mut Game, s: &mut Scene, name: String, from: [f64; 3], to: [f64; 3]| {
+        let Some(d) = &out else { return };
+        let was = g.world.camera.clone();
+        let c = &mut g.world.camera;
+        (c.eye, c.at, c.up, c.fov) = (from, to, [0.0, 1.0, 0.0], 70.0);
+        let mut sun = piedmont_view::light::Sun::default();
+        for _ in 0..8 { piedmont_view::draw(&gpu, s, &mut sun, &g.world, None, None, &view, SIZE); gpu::finish(&gpu).unwrap() }
+        gpu::shot(&gpu, &canvas, &d.join(name)).unwrap();
+        g.world.camera = was;
+    };
+    for _ in 0..30 { g.frame(DT); dress.sync(&gpu, &mut s, g.world.site.as_mut(), true) }
+    let (mut tried, mut inside, mut stuck) = (0, 0, vec![]);
+    let here = g.world.here();
+    let mut homes: Vec<[f64; 2]> = g.world.site.as_ref().unwrap().homes(here[0], here[2], 300.0).map(|b| b.mid).collect();
+    homes.sort_by(|a, b| (a[0] - here[0]).hypot(a[1] - here[2]).total_cmp(&(b[0] - here[0]).hypot(b[1] - here[2])));
+    'next: for mid in homes {
+        if tried >= most { break }
+        let id = mid.map(f64::to_bits);
+        // beside it, until it is hollow
+        let up = g.world.ground(mid[0] + 14.0, mid[1]).unwrap_or(0.0);
+        if let Some(r) = &mut g.world.rider { r.state.at = [mid[0] + 14.0, up + 0.1, mid[1]]; r.state.vel = [0.0; 3] }
+        for i in 0.. { g.frame(DT); dress.sync(&gpu, &mut s, g.world.site.as_mut(), true); if g.world.site.as_ref().unwrap().doors.hollow(id) { break } if i > 90 { continue 'next } }
+        let mut first = true;
+        let home = g.world.site.as_ref().unwrap().doors.open[&id].home.clone();
+        for (k, d) in home.doors.iter().enumerate().filter(|d| !d.1.garage) {
+            tried += 1;
+            let spot = |out: f64| [d.at[0] + d.out[0] * out, d.at[1] + 0.05, d.at[2] + d.out[1] * out];
+            let from = spot(3.2);
+            let from = [from[0], g.world.level(from[0], from[2], from[1] + 2.0).unwrap_or(from[1]) + 0.05, from[2]];
+            let yaw = (-d.out[0]).atan2(d.out[1]);
+            if let Some(r) = &mut g.world.rider { r.state.at = from; r.state.vel = [0.0; 3]; r.state.look = [yaw, 0.0]; r.state.yaw = yaw }
+            if first { look(&mut g, &mut s, format!("{tried:02}-shut.png"), [spot(6.0)[0], d.at[1] + 1.8, spot(6.0)[2]], [d.at[0], d.at[1] + 1.2, d.at[2]]) }
+            let mut got = false;
+            for i in 0..240 {
+                g.world.input.press("KeyW");
+                if let Some(r) = &mut g.world.rider { r.state.look = [yaw, 0.0] }
+                g.frame(DT);
+                dress.sync(&gpu, &mut s, g.world.site.as_mut(), true);
+                if i == 60 && first { look(&mut g, &mut s, format!("{tried:02}-open.png"), [spot(6.0)[0], d.at[1] + 1.8, spot(6.0)[2]], [d.at[0], d.at[1] + 1.2, d.at[2]]) }
+                let p = g.world.here();
+                if g.world.site.as_ref().unwrap().doors.room(p).is_some() && (p[0] - d.at[0]) * d.out[0] + (p[2] - d.at[2]) * d.out[1] < -0.8 { got = true; break }
+            }
+            if got {
+                inside += 1;
+                // (whoever went in goes out of the picture)
+                if let Some(r) = &mut g.world.rider { r.state.at = spot(-0.3) }
+                g.world.input.release("KeyW");
+                for _ in 0..2 { g.frame(DT); }
+                let (a, b) = (spot(-1.1), spot(-6.0));
+                look(&mut g, &mut s, format!("{tried:02}-in.png"), [a[0], d.at[1] + 1.65, a[2]], [b[0], d.at[1] + 1.2, b[2]]);
+                first = false;
+            } else { stuck.push((mid.map(f64::round), k, g.world.here().map(|v| (v * 10.0).round() / 10.0), d.at.map(|v| (v * 10.0).round() / 10.0), d.kind)) }
+        }
+    }
+    println!("{inside} of {tried} doors let somebody in; not: {stuck:?}");
+    assert!(tried > 0 && inside * 10 >= tried * 9);
+}

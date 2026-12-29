@@ -79,6 +79,8 @@ pub fn carve(tris: Vec<Tri>, holes: &[Hole]) -> (Vec<Tri>, Vec<Vec<Tri>>) {
     }
     (rest, taken)
 }
+/// its size, twice
+fn twice(t: &Tri) -> f64 { let (u, v) = ([0, 1, 2].map(|k| t.v[1].at[k] - t.v[0].at[k]), [0, 1, 2].map(|k| t.v[2].at[k] - t.v[0].at[k])); let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]; dot(n, n).sqrt() }
 fn key(p: S) -> [i64; 3] { p.map(|v| (v * 1e4).round() as i64) }
 /// A corner halfway along a neighbour's edge leaves a crack that light comes through in specks. Wherever one of these has
 /// a corner on the edge of another, that other gets a corner there too. `was`: before they were cut; those corners need no looking at.
@@ -88,7 +90,12 @@ pub fn sew(tris: Vec<Tri>, was: &HashSet<[i64; 3]>) -> Vec<Tri> {
     let mut all: Vec<S> = points.into_values().collect();
     all.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])).then(a[2].total_cmp(&b[2])));
     let (mut out, mut todo) = (vec![], tris);
+    // (a wall gets a few corners more; whatever is wrong with one, it ends)
+    let mut left = 64 * (todo.len() + all.len());
     'next: while let Some(t) = todo.pop() {
+        // One as thin as a hair is on both sides of every corner by it: cut, it would be cut again for ever.
+        let long = [0, 1, 2].map(|i| { let (a, b) = (t.v[i].at, t.v[(i + 1) % 3].at); [0, 1, 2].map(|k| (b[k] - a[k]).powi(2)).iter().sum::<f64>() }).into_iter().fold(0.0, f64::max);
+        if twice(&t).powi(2) < 1e-6 * long || left == 0 { out.push(t); continue }
         for i in 0..3 {
             let (a, b, c) = (t.v[i], t.v[(i + 1) % 3], t.v[(i + 2) % 3]);
             let u = [0, 1, 2].map(|k| b.at[k] - a.at[k]);
@@ -101,7 +108,8 @@ pub fn sew(tris: Vec<Tri>, was: &HashSet<[i64; 3]>) -> Vec<Tri> {
                 let s = dot(d, u) / l2;
                 if !(s > near && s < 1.0 - near) { continue }
                 let e = [0, 1, 2].map(|k| d[k] - u[k] * s);
-                if dot(e, e) > 9e-8 { continue }
+                if dot(e, e) > 9e-8 || p.iter().zip(&c.at).all(|(a, b)| (a - b).abs() < 1e-3) { continue }
+                left = left.saturating_sub(1);
                 let m = Vert { at: *p, ..mix(&a, &b, s) };
                 todo.push(Tri { v: [a, m, c], ..t });
                 todo.push(Tri { v: [m, b, c], ..t });
@@ -118,7 +126,7 @@ pub fn corners(t: &[Tri]) -> HashSet<[i64; 3]> { t.iter().flat_map(|t| t.v).map(
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn size(t: &[Tri]) -> f64 { t.iter().map(|t| { let (u, v) = ([0, 1, 2].map(|k| t.v[1].at[k] - t.v[0].at[k]), [0, 1, 2].map(|k| t.v[2].at[k] - t.v[0].at[k])); let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]; dot(n, n).sqrt() / 2.0 }).sum() }
+    fn size(t: &[Tri]) -> f64 { t.iter().map(|t| twice(t) / 2.0).sum() }
     #[test]
     fn a_doorway_is_as_big_as_the_door_that_was_in_it() {
         let v = |x: f64, z: f64| Vert { at: [x, 0.0, z], say: [x, 0.0, 0.0, z, 0.0, 0.0] };
@@ -133,5 +141,14 @@ mod tests {
         // and no corner is on an edge that does not know of it
         let all = corners(&rest);
         assert_eq!(sew(rest.clone(), &HashSet::new()).len(), rest.len(), "{all:?}");
+    }
+    #[test]
+    fn a_sliver_is_not_cut_for_ever() {
+        let v = |x: f64, z: f64| Vert { at: [x, 0.0, z], say: [0.0; 6] };
+        let t = |a, b, c| Tri { v: [a, b, c], n: [0; 4], tint: [0; 4], kind: [0.0; 4] };
+        for h in [1e-4, 2.9e-4, 5e-4, 2e-3] {
+            let all = vec![t(v(0.0, 0.0), v(2.0, 0.0), v(1.0, h)), t(v(1.002, 0.0), v(1.5, -1.0), v(0.998, -h)), t(v(1.004, h), v(3.0, 1.0), v(1.0, 1.0))];
+            assert!(sew(all, &HashSet::new()).len() < 40, "{h}");
+        }
     }
 }

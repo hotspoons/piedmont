@@ -27,11 +27,9 @@ Each is nearly alone in its files.
 | Undergrowth, tufts, shrubs at houses, crops, strays | L | new `view/under.rs`, `render/grove.rs`, `view/trees/species.rs` |
 | Air traffic | L | new `engine/flights.rs`, new `view/flights.rs`, `render/things.rs` |
 | Real weather | M | new `engine/weather/real.rs`, `engine/weather/mod.rs`; needs a rule for asking outside services |
-| Puddles, settled snow, wet film | M | `render/shaders/road.wgsl`, `ground.wgsl`, `walls.wgsl`, `light.wgsl` |
 | Stars, Milky Way, sky glow | M | `render/shaders/sky.wgsl`, `view/light/`, a file of stars |
 | Lightning | S | `render/shaders/trace.wgsl`, new `engine/weather/strike.rs`, `view/light/` |
 | Stunts | L | new `engine/stunts.rs`, `engine/car.rs`, new `view/stunts.rs` |
-| Races | M | new `engine/race.rs`, `view/hud.rs` |
 | Shop signs and logos | M | new `view/shops.rs`, `engine/part.rs` (names), `view/dress.rs` (one call) |
 | Masts, guard rails by rule | S | `view/pylon.rs`, `view/props.rs` |
 
@@ -112,7 +110,7 @@ Each is nearly alone in its files.
 |---|---|---|---|---|
 | Things that break: trees, poles, signs, fences, barriers, railings | `world/physics.ts`, `worldbodies.ts` | In, by one rule of energy; a loose piece does not touch vehicles; it is not heard as what it is | - | `engine/wreck.rs`, `view/props.rs` |
 | Missiles, machine gun, explosions | `game/combat/` | In, for cars, aircraft and what else has mounts; a missile passes what it is carried by until it is clear of it. Fire and smoke are not drawn with ray tracing; a missile's smoke goes when it does; houses, roads and earth take no harm | - | `engine/arms.rs`, `view/arms.rs`, `render/puffs.rs` |
-| Races: gates, countdown, times | `game/race/` | Missing | M | see above |
+| Races: gates, countdown, times | `game/race/` | Done: `engine/race.rs`, drawn in `view/veil.rs`; a map's `courses.json` beside its `web` directory (`engine/papers.rs`). Not: chosen models for gates and rings (`fixtures.json`), giving up from the menu | S | `view/menu.rs` |
 | Loops and ramps on real roads | `game/stunt/` | Missing | L | see above |
 
 ## Traffic
@@ -187,7 +185,7 @@ Each is nearly alone in its files.
 | Bounced light and contact shade | `visuals/ssgi.ts` | Missing | L | `render/post.rs`, new shaders. Costs the card |
 | Reflections of the street | `visuals/ssr.ts`, `carProbe.ts`, `waterProbes.ts`, `waterReflect.ts` | Partly: the sky alone | L | `render/`. Costs the card |
 | Rain, sleet, snow in the air | `visuals/weather.ts` | There | | |
-| Snow lying, puddles, wet film | `settled.ts`, `puddles.ts` | Partly: snow on the ground, dark wet roads. No puddles, none on roofs | M | see above |
+| Snow lying, puddles, wet film | `settled.ts`, `puddles.ts` | There: snow on ground, walks, roofs, trees and cars and none on a street; a film of water while it rains; pools where the web game has them, which stand on for some ten minutes after. They mirror the sky and the lamps, and no houses yet ("Reflections of the street"). Not: "Puddles all the time" in the menu | | `render/shaders/puddles.wgsl`. No pass and no memory of its own; nothing is worked out when it is dry |
 | Lightning | `visuals/lightning.ts`, `weather/lightning.ts` | Partly: thunder is heard | S | see above |
 | Weather made up from the climate | `weather/simulated.ts` | There | | |
 | Weather there really is or was, radar | `weather/real.ts`, `reports.ts`, `radar.ts` | Missing | M | see above |
