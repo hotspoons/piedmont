@@ -11,17 +11,17 @@ pub const KNOBS: [Knob; 8] = [
     knob("scale", "Render scale", "How much of the picture's width and height is traced; the rest is filled in.", [0.25, 1.0, 0.05], true),
     knob("reflections", "Reflection quality", "How rough a surface may be and still have what it mirrors traced.", [0.0, 1.0, 0.05], true),
     knob("reach", "Trace distance", "How far a ray goes before it is said to have met the sky, metres.", [200.0, 12_000.0, 100.0], true),
-    knob("lights", "Lights looked at", "How many lamps are weighed for each place that is lit.", [1.0, 64.0, 1.0], false),
+    knob("lights", "Lamps asked", "At night, how many of the lamps that reach a place are asked whether anything stands before them. More of them have less noise.", [1.0, 8.0, 1.0], true),
     knob("denoise", "Denoise strength", "How hard noise is smoothed away; 0 only takes along what earlier pictures found.", [0.0, 1.0, 0.05], true),
     knob("gather", "Still picture", "Goes on gathering light for as long as nothing in the picture changes.", [0.0, 1.0, 1.0], true),
 ];
 /// each a value for every one of `KNOBS`, in their order
 pub const PRESETS: [(&str, [f32; 8]); 5] = [
-    ("low", [1.0, 1.0, 0.5, 0.3, 1500.0, 4.0, 1.0, 0.0]),
-    ("medium", [1.0, 2.0, 0.65, 0.5, 3000.0, 8.0, 0.8, 0.0]),
-    ("high", [2.0, 3.0, 0.75, 0.7, 6000.0, 16.0, 0.6, 0.0]),
-    ("ultra", [4.0, 5.0, 1.0, 1.0, 12_000.0, 32.0, 0.4, 0.0]),
-    ("still", [8.0, 8.0, 1.0, 1.0, 12_000.0, 64.0, 0.0, 1.0]),
+    ("low", [1.0, 1.0, 0.5, 0.3, 1500.0, 1.0, 1.0, 0.0]),
+    ("medium", [1.0, 2.0, 0.65, 0.5, 3000.0, 1.0, 0.8, 0.0]),
+    ("high", [2.0, 3.0, 0.75, 0.7, 6000.0, 2.0, 0.6, 0.0]),
+    ("ultra", [4.0, 5.0, 1.0, 1.0, 12_000.0, 4.0, 0.4, 0.0]),
+    ("still", [8.0, 8.0, 1.0, 1.0, 12_000.0, 2.0, 0.0, 1.0]),
 ];
 
 /// What was chosen. It is off until somebody turns it on.

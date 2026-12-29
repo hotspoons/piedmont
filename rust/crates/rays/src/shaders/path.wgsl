@@ -87,6 +87,31 @@ fn by_sun(m: Met, v: vec3f, mirrors: bool) -> Lit {
   let lit_ = cloud_lit(m.at); if (lit_ <= 0.001 || !free_way(off(m.at, select(-m.ng, m.ng, front_)), l, told.reach)) { return none; }
   return Lit(r.soft * frame.sun.rgb * lit_, r.shiny * frame.sun.rgb * lit_);
 }
+/// One of the lamps that reach a place, each as likely as it is bright there, and whether anything stands before it. Whatever reaches a place is so weighed, and only
+/// what is in the way is left to chance.
+fn by_lamp(m: Met, v: vec3f, mirrors: bool) -> Lit {
+  let none = Lit(vec3f(0), vec3f(0)); let c = lamp_cell(m.at); if (c < 0) { return none; }
+  let nv = max(dot(m.n, v), 1e-3); let dull = gloss(m.f0, m.rough, nv); var u = roll(); var all = 0.0; var its = 0.0; var best = none; var to = vec3f(0);
+  for (var i = 0; i < 16; i++) {
+    let k = lamp_of(c, i); if (k == 0u) { break; }
+    let l = lamps.all[k - 1u]; let w = lamp_way(l, m.at); if (w.w <= 0.0) { continue; }
+    let flat_ = dot(m.ng, w.xyz); let nl = select(dot(m.n, w.xyz), max(dot(m.n, w.xyz) * sign(flat_), 0.5 * abs(flat_)) * sign(flat_), m.thin.g > 0.0); var r = none;
+    if (flat_ > 0.0 && nl > 0.0) {
+      if (mirrors) {
+        // (a lamp is no point: near by its glare is as wide as it is)
+        let a = max(min(1.0, m.rough * m.rough + 0.06 / max(distance(l.at.xyz, m.at), 0.5)), 0.0028); let h = normalize(v + w.xyz); let nh = max(dot(m.n, h), 0.0); let e = nh * nh * (a * a - 1.0) + 1.0; let f = sheen(m, max(dot(v, h), 0.0));
+        r.soft = m.colour * (1.0 - f) * nl; r.shiny = f * nl * a * a / (e * e) * 0.5 / max(nl * sqrt(a * a + (1.0 - a * a) * nv * nv) + nv * sqrt(a * a + (1.0 - a * a) * nl * nl), 1e-5);
+      } else { r.soft = (m.colour * (1.0 - dull) + dull) * nl; }
+    } else if (flat_ <= 0.0) { r.soft = m.thin * abs(nl); }
+    r.soft *= l.colour.rgb * w.w; r.shiny *= l.colour.rgb * w.w; let b = bright_of(r.soft + r.shiny); if (b <= 0.0) { continue; }
+    all += b; let p = b / all; if (u < p) { u /= p; best = r; its = b; to = l.at.xyz; } else { u = (u - p) / (1.0 - p); }
+  }
+  if (its <= 1e-7) { return none; }
+  // (somewhere on its glass, and not into what holds it)
+  let at = to + (vec3f(roll(), roll(), roll()) - 0.5) * 0.16; let o = off(m.at, select(-m.ng, m.ng, dot(m.ng, at - m.at) > 0.0)); let far = distance(at, o);
+  if (!free_way(o, (at - o) / max(far, 1e-3), max(far - 0.3, far * 0.5))) { return none; }
+  return Lit(best.soft * all / its, best.shiny * all / its);
+}
 /// what paths brought: thrown about by the first surface, and mirrored by it; and how far off that was, m
 var<private> soft: vec3f; var<private> shiny: vec3f; var<private> mirror_far: f32;
 fn bring(mirrored_: bool, c: vec3f) { if (mirrored_) { shiny += c; } else { soft += c; } }
@@ -112,7 +137,8 @@ fn follow(way: vec3f, paths: u32) -> First {
       }
       let v = -d;
       if (m.open < 1.0 && roll() >= m.open && passed < 6u) { passed++; o = off(m.at, -m.ng); break; }
-      let mirrors = mirrors_(m); let sun = by_sun(m, v, mirrors);
+      let mirrors = mirrors_(m); var sun = by_sun(m, v, mirrors);
+      if (lamps.mid.w >= 0.5) { let n = select(1u, told.lights, b == 0u); for (var i = 0u; i < n; i++) { let l = by_lamp(m, v, mirrors); sun.soft += l.soft / f32(n); sun.shiny += l.shiny / f32(n); } }
       // (one path in thousands would otherwise be a white dot that stays)
       if (b == 0u) { soft += left * sun.soft; if (passed == 0u) { shiny += sun.shiny; } else { soft += left * (sun.shiny + m.glow); } }
       else { bring(by_mirror, left * min(m.glow + sun.soft + sun.shiny, vec3f(12.0) / max(left, vec3f(1e-3)))); }
@@ -145,7 +171,7 @@ fn sound(c: vec3f, most: f32) -> vec3f { return select(vec3f(0), clamp(c, vec3f(
   let i = id.y * told.size.x + id.x; dot_id = mixed(i); dice = mixed(dot_id ^ mixed(told.seed));
   // anywhere in the dot, and a little into its neighbours: a tent
   let j = vec2f(roll() + roll(), roll() + roll()) - 0.5; let uv = (vec2f(id.xy) + j) / vec2f(told.size); let d = way_of(uv);
-  let f = follow(d, 1u); var c: vec3f; if (f.met) { c = hazed(soft + shiny + f.m.glow * f.m.open, f.m.at); } else { c = sky_seen(d, uv); }
+  let f = follow(d, 1u); var c: vec3f; textureStore(to_surface, vec2i(id.xy), vec4u(bitcast<u32>(select(1e9, f.r.t, f.met)), 0u, 0u, 0u)); if (f.met) { c = hazed(soft + shiny + f.m.glow * f.m.open, f.m.at); } else { c = sky_seen(d, uv); }
   sum[i] = select(sum[i], vec4f(0), told.before == 0u) + vec4f(sound(c, 1000.0), 1);
 }
 fn folded(n: vec3f) -> vec2f { let p = n.xz / (abs(n.x) + abs(n.y) + abs(n.z)); return select((1.0 - abs(p.yx)) * select(vec2f(-1), vec2f(1), p >= vec2f(0)), p, n.y >= 0.0); }

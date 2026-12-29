@@ -25,7 +25,9 @@ struct Told {
   /// the picture before: `clip` of its frame, and where its eye was; w: 1 if there was one
   was_clip: mat4x4f, was_eye: vec4f,
   /// how many dots the whole picture has, how hard noise is smoothed away
-  whole: vec2u, smooth_: f32, spare: f32,
+  whole: vec2u, smooth_: f32, lights: u32,
+  /// half the picture's width and height a metre ahead; `x + y / m` is the depth of what is so far ahead
+  lens: vec4f,
   /// how many stretches of road are lower than the sea and dry; from where to where each goes, and then how far beside it there is none
   dry: vec4u, dry_at: array<vec4f, 48>,
 }
