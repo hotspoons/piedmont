@@ -4,6 +4,7 @@
 #include "haze.wgsl"
 #include "dirt.wgsl"
 #include "car_look.wgsl"
+#include "dent.wgsl"
 // Cars, people, animals, boats and aircraft: a shape, and the place, turn and size of each that stands somewhere, as three rows.
 fn put(a: vec4f, b: vec4f, c: vec4f, p: vec4f) -> vec3f { return vec3f(dot(a, p), dot(b, p), dot(c, p)); }
 #if DARK
@@ -24,7 +25,10 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) 
   /// of a car: where on it, how that faces and the way to the eye, in its own metres; which part (0: it is none), its own number, which is how whoever drives it keeps it, are its lamps lit, and what they say
   @location(4) p: vec3f, @location(5) pn: vec3f, @location(6) see: vec3f, @location(7) @interpolate(flat) car: vec4f }
 @vertex fn vertex(@location(0) p: vec3f, @location(1) n: vec4f, @location(2) tint: vec4f, @location(3) finish: vec4f, @location(4) a: vec4f, @location(5) b: vec4f, @location(6) c: vec4f, @location(7) own: vec4u) -> V {
-  let at = put(a, b, c, vec4f(p, 1));
+  // (what is painted on it stays where it was on the panel)
+  var q = p; var faces = n.xyz;
+  if (gives(finish.w, own)) { q = p + dent_at(p, own); faces = dent_faces(p, n.xyz, own); }
+  let at = put(a, b, c, vec4f(q, 1));
   // the way it faces, for one that is stretched as well
   let long = vec3f(dot(vec3f(a.x, b.x, c.x), vec3f(a.x, b.x, c.x)), dot(vec3f(a.y, b.y, c.y), vec3f(a.y, b.y, c.y)), dot(vec3f(a.z, b.z, c.z), vec3f(a.z, b.z, c.z)));
   // (eight bits are the root of the light; a place for somebody's own colour takes that)
@@ -32,7 +36,7 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) 
   let c0 = select(tint.rgb, unpack4x8unorm(own[max(slot, 1u) - 1u]).rgb, slot > 0u);
   let e = frame.eye.xyz - at; let see = (a.xyz * e.x + b.xyz * e.y + c.xyz * e.z) / long;
   let car = vec4f(car_part(u32(round(finish.w * 255.0))), unpack4x8unorm(own.x).w, unpack4x8unorm(own.y).x, f32((own.y >> 8u) & 255u));
-  return V(frame.clip * vec4f(at, 1), at, put(a, b, c, vec4f(n.xyz / long, 0)), c0 * c0, finish, p, n.xyz, see, car);
+  return V(frame.clip * vec4f(at, 1), at, put(a, b, c, vec4f(faces / long, 0)), c0 * c0, finish, p, faces, see, car);
 }
 @fragment fn fragment(v: V, @builtin(front_facing) front: bool) -> @location(0) vec4f {
   let see = normalize(frame.eye.xyz - v.at);

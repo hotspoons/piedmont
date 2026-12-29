@@ -68,6 +68,9 @@ const GONE: f64 = 220.0;
 pub const FLASH: f64 = 0.06;
 pub const STREAK: f64 = 0.09;
 pub const FIRE: f64 = 5.0;
+/// m that something which does all the harm there is presses a car in: a round, and a blast
+const HOLE: f64 = 0.2;
+const CAVE: f64 = 0.3;
 /// rad/s that the launcher and the guns of a car turn, as they are drawn
 const SLEW: f64 = 9.0;
 
@@ -101,6 +104,8 @@ pub struct Arms {
     pub glows: Vec<Glow>,
     /// a car somebody stopped in the street has no guns on it
     pub bare: Option<RigidBodyHandle>,
+    /// what every car was pressed in
+    pub dents: crate::dents::Dents,
     pub missiles: Vec<Missile>, pub flung: Vec<Flung>,
     /// what is to be seen: rounds, from where to where; flashes, how large; and blasts, how far they reach. The last number is how old each is, s
     pub streaks: Vec<(V, V, f64)>, pub flashes: Vec<(V, f64, f64)>, pub fires: Vec<(V, f64, f64)>,
@@ -114,7 +119,7 @@ pub struct Arms {
     /// parked cars that were thrown, and s they have been still
     rolling: Vec<(u32, f64)>, heat: Vec<(usize, f64)>, turn: [usize; 2], wait: [f64; 2], count: u32, luck: Rng, alarm: f64,
 }
-impl Default for Arms { fn default() -> Self { Arms { numbers: Numbers::default(), on: true, craft: true, out: ArmOut::default(), glows: vec![], bare: None, missiles: vec![], flung: vec![], streaks: vec![], flashes: vec![], fires: vec![], unheard: vec![], by: "blast", fired: 0, landed: 0, last: None, turned: [0.0; 2], rolling: vec![], heat: vec![], turn: [0; 2], wait: [0.0; 2], count: 0, luck: Rng::new(0x3a75), alarm: 0.0 } } }
+impl Default for Arms { fn default() -> Self { Arms { numbers: Numbers::default(), on: true, craft: true, out: ArmOut::default(), glows: vec![], dents: Default::default(), bare: None, missiles: vec![], flung: vec![], streaks: vec![], flashes: vec![], fires: vec![], unheard: vec![], by: "blast", fired: 0, landed: 0, last: None, turned: [0.0; 2], rolling: vec![], heat: vec![], turn: [0; 2], wait: [0.0; 2], count: 0, luck: Rng::new(0x3a75), alarm: 0.0 } } }
 
 fn vec(v: V) -> Vector { Vector::new(v[0] as f32, v[1] as f32, v[2] as f32) }
 fn of(v: Vector) -> V { [v.x, v.y, v.z].map(f64::from) }
@@ -272,10 +277,16 @@ impl World {
         self.arms.flashes.push((end, 0.5, 0.0));
         match (what, who) {
             (What::Person, Who::Person(i)) => self.people.shot(i, dir, 100.0 * dent, end),
-            (What::Car, Who::Traffic(i)) => self.warm(i, dir, push, dent),
+            (What::Car, Who::Traffic(i)) => {
+                // (it is pressed in first: a burst gives it another body, which takes that over)
+                let World { traffic, physics, arms, .. } = self;
+                if let Some(b) = traffic.as_ref().and_then(|t| t.body(i)) { arms.dents.press(physics, b, end, dent * HOLE) }
+                self.warm(i, dir, push, dent)
+            }
             (_, Who::Solid(c)) => {
                 if self.solid.who.contains_key(&c) { self.knock(c, 5000.0, dir.map(|v| v * 4.0)); }
                 else if let Some(b) = self.physics.colliders.get(c).and_then(|c| c.parent()) {
+                    if what == What::Car { self.arms.dents.press(&self.physics, b, end, dent * HOLE) }
                     let b = &mut self.physics.bodies[b];
                     // (its weight in a fair part: a wreck is pushed along by a burst)
                     if b.is_dynamic() { let p = b.mass() * push as f32 * 0.35; b.apply_impulse_at_point(vec(dir) * p, vec(end), true) }
@@ -389,7 +400,7 @@ impl World {
         for (i, v, k) in thrown { self.tell_thrown(i, v, b.push * k); if let Some(h) = self.fling(i, v, b.harm * k) { done.push(h) } }
         // parked ones are let go
         let parked: Vec<_> = self.left.iter().filter_map(|l| if let Empty::Car(c) = &l.what { let (k, d) = part(c.0.pose(&self.physics).0); (k > 0.05).then_some((l.n, way(d, k, b.push), k)) } else { None }).collect();
-        for (i, v, k) in parked { if let Some(h) = self.roll(i, v, b.harm * k) { done.push(h) } }
+        for (i, v, k) in parked { if let Some(h) = self.roll(i, v, b.harm * k) { self.arms.dents.press(&self.physics, h, at, b.harm * k * CAVE); done.push(h) } }
         n += done.len();
         // everything that is loose already, the player's own car as well
         let mine = self.car.as_ref().map(|c| c.body);
@@ -406,7 +417,7 @@ impl World {
             if mine == Some(h) { own = k }
             n += 1
         }
-        if own > 0.0 { if let Some(c) = &mut self.car { c.state.damage = (c.state.damage + b.harm * own * 0.5).min(1.0) } }
+        if own > 0.0 { if let Some(c) = &mut self.car { c.state.damage = (c.state.damage + b.harm * own * 0.5).min(1.0); self.arms.dents.press(&self.physics, c.body, at, b.harm * own * CAVE) } }
         // and what stands about and can break, as near as it comes
         let mut near: Vec<_> = self.solid.who.iter().filter(|(_, w)| w.0.hold.is_finite()).filter_map(|(c, w)| { let q = beside(&w.0, at); let (k, d) = part(q); (k > 0.0 && b.energy * k * k >= w.0.hold).then_some((foot_of(&w.0), *c, b.energy * k * k, way(d, k, b.push * 0.6))) }).collect();
         near.sort_by_key(|n| n.0);
@@ -419,6 +430,7 @@ impl World {
         let (seat, c) = (t.seat(i, s), &t.t.d.cars[i]);
         let (fast, yaw) = (c.v, seat.yaw);
         let half = t.models.get(seat.model).copied().unwrap_or([2.2, 0.7, 0.9]);
+        let was = t.body(i);
         t.take(i, p);
         if a.flung.len() >= WRECKS { let f = a.flung.remove(0); p.remove(f.body); t.back(f.i) }
         let l = &mut a.luck;
@@ -428,6 +440,10 @@ impl World {
             .linvel(vec([v[0] + yaw.cos() * fast, v[1], v[2] + yaw.sin() * fast])).angvel(vec(spin)).angular_damping(0.4));
         let c = p.colliders.insert_with_parent(Physics::describe(ColliderBuilder::cuboid(half[0] as f32, half[1] as f32, half[2] as f32).mass((half[0] * half[1] * half[2] * 1010.0) as f32).friction(0.55).restitution(0.2), Layer::Vehicle, true), b, &mut p.bodies);
         p.show(c);
+        a.dents.hand(was, b);
+        // (pressed in on the side that whatever threw it came from)
+        let far = long(v).max(1e-6);
+        a.dents.press(p, b, [0, 1, 2].map(|k| seat.at[k] - v[k] / far * 4.0 + if k == 1 { half[1] } else { 0.0 }), harm.min(1.0) * CAVE);
         a.flung.push(Flung { i, model: seat.model, body: b, half, harm: harm.min(1.0), age: 0.0 });
         Some(b)
     }
@@ -498,7 +514,7 @@ pub(crate) enum Who { Solid(ColliderHandle), Person(usize), Traffic(usize) }
 
 fn foot_of(p: &Post) -> [i32; 2] { crate::solid::foot(p.at) }
 /// the place of a post, or of a piece of a wall, that is nearest to another
-fn beside(p: &Post, at: V) -> V {
+pub(crate) fn beside(p: &Post, at: V) -> V {
     let l = p.run[0] * p.run[0] + p.run[1] * p.run[1];
     let t = if l > 0.0 { (((at[0] - p.at[0]) * p.run[0] + (at[2] - p.at[1]) * p.run[1]) / l).clamp(-1.0, 1.0) } else { 0.0 };
     [p.at[0] + p.run[0] * t, at[1].clamp(p.y, p.y + p.high), p.at[1] + p.run[1] * t]

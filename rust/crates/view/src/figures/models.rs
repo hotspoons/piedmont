@@ -243,14 +243,15 @@ pub fn times(a: Quat, b: Quat) -> Quat { let ([x, y, z, w], [i, j, k, r]) = (a, 
 
 /// how a car goes: its paint, with a number of its own in the fourth, by which it is kept and which its plate says, the radius of its wheels, how they are steered and how far they have turned; and whether somebody is on it, if it is a motorcycle
 #[derive(Clone, Copy)]
-pub struct Look { pub paint: [u8; 4], pub radius: f64, pub steer: f64, pub spin: f64, pub speed: f64, pub aboard: bool, /** `says` */ pub says: u8 }
+pub struct Look { pub paint: [u8; 4], pub radius: f64, pub steer: f64, pub spin: f64, pub speed: f64, pub aboard: bool, /** `says` */ pub says: u8, /** where it was pressed in: `World::dents` */ pub dents: [u8; 8] }
 /// What the lamps of a car say, as car_look.wgsl reads it: it brakes, its left or its right indicator is bright just now (-1, 1), and it goes back.
 pub fn says(brakes: bool, turns: i32, back: bool) -> u8 { u8::from(brakes) | match turns { -1 => 2, 1 => 4, _ => 0 } | u8::from(back) << 3 }
 /// A car: `half` its length, height and width; `off`: how far the eye is. What is only blocks is not drawn here.
 pub fn car(out: &mut Vec<Thing>, m: &Models, what: Body, (at, q): (V, Quat), half: V, k: Look, off: f64) {
     let ([l, h, w], paint) = (half, k.paint);
     // (its lamps are lit while somebody drives it)
-    let tints = [paint, [if k.aboard { 255 } else { 0 }, k.says, 0, 0], paint, paint];
+    // (the last three places have no colour of their own on a car: dent.wgsl reads them. `l`, `h`: half its length and its height, as its shape has them)
+    let tints = |l: f64, h: f64| { let b = |v: f64| (v * 50.0).round().clamp(0.0, 255.0) as u8; let d = k.dents; [paint, [if k.aboard { 255 } else { 0 }, k.says, b(l), b(h)], [d[0], d[1], d[2], d[3]], [d[4], d[5], d[6], d[7]]] };
     let level = LEVELS.iter().position(|v| off < v.1).unwrap_or(4);
     let own = matrix((q, at), [1.0; 3]);
     let turned = |steers: bool| times(about(1, if steers { -k.steer } else { 0.0 }), about(2, -k.spin.rem_euclid(std::f64::consts::TAU)));
@@ -261,6 +262,7 @@ pub fn car(out: &mut Vec<Thing>, m: &Models, what: Body, (at, q): (V, Quat), hal
             figure(out, f, &s, &own, 0.0, k.aboard, None);
         }
         Body::Built(b) => {
+            let tints = tints(l, 2.0 * h);
             out.push(thing(if level < STANDING { b.body } else { b.still }, &own, tints));
             if off < 90.0 { out.push(thing(piedmont_render::DARK, &matrix((q, at), [l / 2.4, 1.0, w / 0.95]), tints)) }
             if level < STANDING { for (at, r, wide, steers) in &b.wheels { out.push(thing(m.wheels[level], &on(&own, &matrix((turned(*steers), *at), [*r, *r, wide / 0.23])), tints)) } }
@@ -269,6 +271,7 @@ pub fn car(out: &mut Vec<Thing>, m: &Models, what: Body, (at, q): (V, Quat), hal
             let s = SPECS[kind];
             let size = [l / s.long, 2.0 * h / s.top, w / s.wide];
             let whole = matrix((q, at), size);
+            let tints = tints(s.long, s.top);
             out.push(thing(m.cars[kind][level], &whole, tints));
             if off < 90.0 { out.push(thing(piedmont_render::DARK, &whole, tints)) }
             if level < STANDING { for (i, x) in s.axles.iter().enumerate() { for z in [-1.0, 1.0] { out.push(thing(m.wheels[level], &on(&own, &matrix((turned(i == 0), [x * size[0], k.radius, z * (s.wide - 0.15) * size[2]]), [k.radius, k.radius, 1.0])), tints)) } } }
@@ -281,7 +284,7 @@ fn whatever_drives_here_is_drawn_in_its_size() {
     for (d, _) in Library::default().traffic() {
         let (what, mut out) = (Body::of(&d), vec![]);
         let half = [d.size[0] / 2.0, d.size[2] / 2.0, d.size[1] / 2.0];
-        let k = Look { paint: [255; 4], radius: d.spec.wheel_radius, steer: 0.0, spin: 0.0, speed: 0.0, aboard: true, says: 0 };
+        let k = Look { paint: [255; 4], radius: d.spec.wheel_radius, steer: 0.0, spin: 0.0, speed: 0.0, aboard: true, says: 0, dents: [0; 8] };
         for off in [15.0, 100.0] {
             out.clear();
             car(&mut out, models(), what, ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), half, k, off);

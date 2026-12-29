@@ -355,6 +355,7 @@ impl World {
                     self.ride(row, state);
                 } else {
                 let Ok(mut car) = Car::new(&mut self.physics, def.spec.clone(), def.profile.clone()) else { return false };
+                self.arms.dents.hand(t.body(i), car.body);
                 t.take(i, &mut self.physics);
                 car.place(&mut self.physics, [s.at[0], s.at[1] + car.contact_drop() + 0.03, s.at[2]], s.yaw);
                 self.arms.bare = Some(car.body);
@@ -368,9 +369,11 @@ impl World {
                 let off = |d: &CarDef| (d.size[0] / 2.0 - half[0]).abs() + (d.size[1] / 2.0 - half[2]).abs() + (d.size[2] / 2.0 - half[1]).abs();
                 let Some(def) = self.library.everyday().into_iter().min_by(|a, b| off(a).total_cmp(&off(b))) else { return false };
                 let Ok(mut car) = Car::new(&mut self.physics, def.spec.clone(), def.profile.clone()) else { return false };
+                let was = self.standing.body(k);
                 let Some((at, yaw, _, paint)) = self.take_car(k) else { car.free(&mut self.physics); return false };
                 car.place(&mut self.physics, [at[0], at[1] + car.contact_drop() + 0.03, at[2]], yaw);
                 self.shed();
+                self.arms.dents.hand(was, car.body);
                 let paint = crate::vehicles::colour(&format!("#{paint:06x}")).unwrap_or(def.paint);
                 self.wheel((car, CarDef { id: "drive".into(), paint, ..def }));
             }
@@ -420,7 +423,7 @@ impl World {
     }
     /// back onto its feet or its wheels, near where it is
     fn recover(&mut self) {
-        if self.car.is_some() { let (p, q) = self.car_pose(); let f = turn(q, [1.0, 0.0, 0.0]); self.place(p[0] - f[0] * 4.0, p[2] - f[2] * 4.0, f[2].atan2(f[0])); return }
+        if self.car.is_some() { let (p, q) = self.car_pose(); let f = turn(q, [1.0, 0.0, 0.0]); if let Some(c) = &self.car { self.arms.dents.mend(c.body) } self.place(p[0] - f[0] * 4.0, p[2] - f[2] * 4.0, f[2].atan2(f[0])); return }
         let Some(r) = &self.rider else { return };
         let (s, row) = (&r.state, r.row.clone());
         let from = From { at: [s.at[0] - s.yaw.sin() * 3.0, s.at[1] + 1.0, s.at[2] + s.yaw.cos() * 3.0], yaw: s.yaw, vel: [0.0; 3], exact: false };

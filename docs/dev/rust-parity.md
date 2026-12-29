@@ -23,7 +23,7 @@ Each is nearly alone in its files.
 
 | | Size | Touches |
 |---|---|---|
-| Dents; the picture of a fist or a blow of one's own on foot | L | `engine/arms.rs`, `view/figures/` |
+| The picture of a fist or a blow of one's own on foot | L | `engine/arms.rs`, `view/figures/` |
 | Undergrowth, tufts, shrubs at houses, crops, strays | L | new `view/under.rs`, `render/grove.rs`, `view/trees/species.rs` |
 | Air traffic | L | new `engine/flights.rs`, new `view/flights.rs`, `render/things.rs` |
 | Real weather | M | new `engine/weather/real.rs`, `engine/weather/mod.rs`; needs a rule for asking outside services |
@@ -83,7 +83,7 @@ Each is nearly alone in its files.
 | Kerbs felt by a wheel | `world/climb.ts` | Partly: checked for ramps only | S | `engine/roads.rs`, `engine/car.rs` |
 | Tyres and weather | `vehicle/weathertyres.ts` | There | | |
 | Lamps: beams, tail, brake, indicators | `vehicle/lamprig.ts` | There: beams and tail by a key or by themselves at dusk; brake lamps on the player's car and the traffic, indicators on the traffic before it turns, a white lamp for going back. The player's own car has no indicators, as on the web; vehicles drawn as plain blocks and motorcycles have none of the three | - | `view/figures/`, `render/shaders/car_look.wgsl` |
-| Dents | `vehicle/dents.ts` | Missing: damage is a number | M | `view/figures/`, `render/things.rs` |
+| Dents | `vehicle/dents.ts` | There: every car, driven, left, parked or thrown, is pressed in where it was hit, deeper each time, by what it runs into, by other cars, by rounds and by blasts; R straightens the player's. The card does it, and a car costs eight bytes. Not in the ray traced picture; one that is far off is straight again once nobody keeps it solid | - | `engine/dents.rs`, `render/shaders/dent.wgsl` |
 | Get in and out, horses, motorcycles, aircraft; traffic cars | `modes/rides.ts` | There | | |
 | Put the driver out, their gear stays in the car | `modes/gear.ts` | Missing | M | `engine/rides.rs`, `engine/people.rs` |
 | Things left standing can be knocked over | `modes/knock.ts`, `vehicle/stoodcars.ts` | Missing | M | `engine/rides.rs`, `engine/physics.rs` |

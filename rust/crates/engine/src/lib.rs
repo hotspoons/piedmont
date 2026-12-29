@@ -12,6 +12,7 @@ pub mod fight;
 pub mod camera;
 pub mod car;
 pub mod clock;
+pub mod dents;
 pub mod files;
 pub mod fly;
 pub mod handling;
@@ -423,6 +424,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
         w.was = w.now;
         w.physics.step();
         if let Some(c) = &mut w.car { c.hit(&w.physics); w.now = c.pose(&w.physics) }
+        w.dent();
     })?;
     r.lens("physics.step", Lens { sub: PHYSICS_STEP, lay: |w, _, b| b.copy_from_slice(&w.physics.gravity), take: |w, _, b| if let Ok(g) = b.try_into() { w.physics.gravity = g } })?;
 
