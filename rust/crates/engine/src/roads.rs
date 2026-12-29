@@ -119,6 +119,8 @@ impl Roads {
     }
     /// out of the traffic: somebody has it now
     pub fn take(&mut self, i: usize, p: &mut Physics) { self.t.d.cars[i].out = true; self.taken.insert(i); if let Some(b) = self.bodies.remove(&i) { p.remove(b) } }
+    /// Nobody has it any more: it may be put on a road again, out of sight.
+    pub fn back(&mut self, i: usize) { self.taken.remove(&i); let c = &mut self.t.d.cars[i]; (c.out, c.x, c.y) = (true, 0.0, 0.0) }
     /// the cars near the player as things that can be hit: they push, and nothing pushes them
     pub fn solid(&mut self, p: &mut Physics, site: &Site, x: f64, z: f64) {
         for i in 0..self.len() {

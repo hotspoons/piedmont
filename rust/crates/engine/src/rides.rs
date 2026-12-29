@@ -162,7 +162,7 @@ fn stand(p: &mut Physics, n: u32, row: Row, mut s: State, kept: bool) -> Left {
     let (body, collider) = p.carried(Vector::new(s.at[0] as f32, (s.at[1] + stood.height / 2.0) as f32, s.at[2] as f32), Rotation::from_rotation_y((FRAC_PI_2 - s.yaw) as f32), Physics::describe(c, Layer::Vehicle, true));
     Left { n, what: Empty::Mode(Box::new((row, s))), stood, body: Some(body), collider, kept }
 }
-fn car_box(p: &Physics, car: &Car, def: &CarDef) -> Stood {
+pub(crate) fn car_box(p: &Physics, car: &Car, def: &CarDef) -> Stood {
     let (at, q) = car.pose(p);
     let (f, d) = (turn(q, [1.0, 0.0, 0.0]), turn(q, [0.0, -car.contact_drop(), 0.0]));
     Stood { at: add(at, d, 1.0), yaw: f[2].atan2(f[0]) + FRAC_PI_2, half: [def.size[0] / 2.0, def.size[1] / 2.0], height: def.size[2] }
@@ -302,6 +302,7 @@ impl World {
                 let Ok(mut car) = Car::new(&mut self.physics, def.spec.clone(), def.profile.clone()) else { return false };
                 t.take(i, &mut self.physics);
                 car.place(&mut self.physics, [s.at[0], s.at[1] + car.contact_drop() + 0.03, s.at[2]], s.yaw);
+                self.arms.bare = Some(car.body);
                 self.shed();
                 self.wheel((car, CarDef { id: "drive".into(), ..def }));
             }

@@ -50,7 +50,7 @@ fn rock(s: &mut Shapes, own: f64) -> u32 {
     for t in &f { o.three(t.map(|i| ids[i])) }
     o.done()
 }
-pub fn shapes(s: &mut Shapes) -> Kit { let rocks = [0.1, 0.4, 0.65, 0.95].map(|o| rock(s, o)); let lamps = crate::lamps::shapes(s); Kit { lamps, ..crate::kit::kit(s, rocks) } }
+pub fn shapes(s: &mut Shapes) -> Kit { let rocks = [0.1, 0.4, 0.65, 0.95].map(|o| rock(s, o)); let (lamps, arms) = (crate::lamps::shapes(s), crate::arms::shapes(s)); Kit { lamps, arms, ..crate::kit::kit(s, rocks) } }
 
 /// one of a shape at a place, turned from east to north, so much larger each way
 pub fn put(shape: u32, at: S, yaw: f64, size: S, tint: S) -> Thing {

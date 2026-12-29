@@ -53,6 +53,15 @@ pub fn things(w: &World) -> Vec<Thing> {
             car(&mut out, m, yaw_pose(s.at, s.yaw, s.pitch), half, painted(i), 0.33, 0.0, gone / 0.33, far);
         }
     }
+    // what was thrown lies about as it fell
+    for f in &w.arms.flung {
+        let Some(b) = w.physics.bodies.get(f.body) else { continue };
+        let (p, r) = (b.translation(), b.rotation());
+        let q = [r.x, r.y, r.z, r.w].map(f64::from);
+        let (d, dark) = (turn(q, [0.0, -f.half[1], 0.0]), 1.0 - 0.6 * f.harm);
+        let at = [f64::from(p.x) + d[0], f64::from(p.y) + d[1], f64::from(p.z) + d[2]];
+        car(&mut out, m, (at, q), f.half, painted(f.i).map(|v| (f64::from(v) * dark) as u8), 0.33, 0.0, 0.0, off(at));
+    }
     if let Some(f) = m.figures.get("person") { for p in &w.people.all {
         let Some(y) = w.footing(p.at) else { continue };
         if let Some(pose) = p.body.pose() {

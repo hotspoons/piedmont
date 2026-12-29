@@ -31,7 +31,7 @@ The Rust engine becomes the only version: as an app on macOS and Windows, later 
 | No separate first person mode; the view key does it | in work | to do, with first person in the car |
 | Animals: X bites what is near or grazes, B does its business | in work | to do, from the note the web work leaves |
 | Signals, car parks and all else keep up with the ground as it loads | queued | to check, then as in the web |
-| Missiles leave the helicopter's tube every time | queued | with the weapons; the test comes along |
+| Missiles leave the helicopter's tube every time | in | `engine/arms.rs`; `engine/tests/arms.rs` fires every rail of every armed craft, standing, fast and turning |
 | A jump to a pin on a bridge ends on the bridge | later | later |
 | Trees, poles, barriers and railings that break by one rule | in | `engine/wreck.rs`; what cannot move sends a vehicle over end over end |
 

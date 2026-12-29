@@ -3,6 +3,7 @@
 //! graphics card in here: `crates/app` has both, and a test has neither.
 /// the very one the world is made with, for whoever builds on this crate
 pub use rapier3d;
+pub mod arms;
 pub mod bridge;
 pub mod bridgework;
 pub mod fight;
@@ -93,6 +94,8 @@ pub struct World {
     pub host: Box<dyn Host>,
     extra: HashMap<TypeId, Box<dyn Any>>,
     /** what of the map is solid near by */ pub solid: solid::Solid, stuck: f64, /** holds after a jump, and catches who is under the ground */ pub net: net::Net,
+    /// guns and missiles, and what they did
+    pub arms: arms::Arms,
     /// what somebody should know, oldest first; whoever has a screen or a terminal empties it
     pub said: Vec<String>,
 }
@@ -128,7 +131,7 @@ impl Default for World {
     fn default() -> Self {
         World {
             date: by_the_sun(20_741, 14.0, -76.7), rate: 1.0, time: 0.0, steps: 0, frames: 0, alpha: 1.0, paused: false, patient: false, seed: 1, board: Board::default(), input: Input::default(), hands: None, controls: Controls::default(), library: Default::default(), site: None, physics: Default::default(), terrain: Default::default(),
-            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, fly: None, seated: false, lamps: None, left: vec![], rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), before_walk: "drive".into(), count: 0, worn: HashMap::new(), weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), stuck: 0.0, net: net::Net::default(), said: vec![],
+            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, fly: None, seated: false, lamps: None, left: vec![], rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), before_walk: "drive".into(), count: 0, worn: HashMap::new(), weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), stuck: 0.0, net: net::Net::default(), arms: arms::Arms::default(), said: vec![],
         }
     }
 }
@@ -343,6 +346,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
     r.lens("vehicle.step", Lens { sub: VEHICLE_STEP, lay: lay_car, take: take_car })?;
     r.add("wreck.ram", 140, Rate::Step, |w, dt| { w.ram(dt); w.fall(dt) })?;
     r.add("rider.step", 150, Rate::Step, |w, dt| { w.walk(dt); w.idle(dt) })?;
+    r.add("arms.fly", 160, Rate::Step, |w, dt| w.fly_on(dt))?;
     r.add("traffic.step", 200, Rate::Step, |w, dt| {
         let at = w.here();
         let afoot = w.rider.as_ref().filter(|r| r.state.grounded && r.row.medium != modes::row::Medium::Water).map(|r| Obstacle { x: at[0], z: at[2], vx: r.state.vel[0], vz: r.state.vel[2], length: (r.row.body.radius * 2.4).max(1.0) });
@@ -364,6 +368,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
     r.lens("physics.step", Lens { sub: PHYSICS_STEP, lay: |w, _, b| b.copy_from_slice(&w.physics.gravity), take: |w, _, b| if let Ok(g) = b.try_into() { w.physics.gravity = g } })?;
 
     r.add("net.catch", 40, Rate::Frame, |w, dt| w.catch(dt))?;
+    r.add("arms.fire", 45, Rate::Frame, |w, dt| if !w.paused { w.fade(dt); w.triggers(dt) })?;
     r.add("people.walk", 50, Rate::Frame, |w, dt| if !w.paused { w.stroll(dt) })?;
     r.add("camera.place", 100, Rate::Frame, |w, dt| {
         if w.camera.taken { return }

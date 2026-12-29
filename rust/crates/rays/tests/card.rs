@@ -35,7 +35,7 @@ fn a_block_on_a_lawn_has_a_shadow_and_a_sky() {
     let eye = Eye { eye: [0.0, 4.0, 12.0], at: [0.0, 1.0, 0.0], up: [0.0, 1.0, 0.0], fov: 50.0 };
     let size = [96, 64];
     let t = g.canvas(size);
-    s.draw(&g, &Shot { eye, sky: &sky, clouds: None, weather: Weather::default(), still: true, blocks: &[block], things: &[], lamps: &[], own: (0, 0.0), rects: &[], letters: None, seconds: 0.0, sea: None, dry: &[], holes: None, ground: &|_, _| Some(0.0) }, &t.create_view(&Default::default()), size);
+    s.draw(&g, &Shot { eye, sky: &sky, clouds: None, weather: Weather::default(), still: true, blocks: &[block], things: &[], puffs: &[], lamps: &[], own: (0, 0.0), rects: &[], letters: None, seconds: 0.0, sea: None, dry: &[], holes: None, ground: &|_, _| Some(0.0) }, &t.create_view(&Default::default()), size);
     println!("{}", s.tracer.as_ref().unwrap().say());
     let c = g.copy(&t, |_| ());
     g.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();

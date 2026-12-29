@@ -114,6 +114,7 @@ the console says so and the TypeScript does the work. Threads and shared memory 
 - **Tunnels** (`engine/src/tunnel.rs`): a road's `under_s`. The hill stays whole and solid, and is cut open only where the road goes in. A car drove through one (`a_car_goes_through_a_tunnel`, by hand, with a map that has one). Rain falls in there, and the light of the day is only painted dark.
 - **Streams** run in the channels that were measured (`engine/src/streams.rs`), with stones where the bed has them.
 - **What stands about**: signs, signals that show the traffic's own lights, benches, bins, hydrants, shelters, fences and walls, where the map has them (`engine/src/stand.rs`, `view/src/kit.rs`). Near the player they are solid, hedges aside, and break by one rule (`engine/src/wreck.rs`): when the energy a vehicle brings straight at one is more than it holds. A tree holds by its thickness; signs, lamps, signals, fences, walls, parapets and railings by what they are made of. The broken piece falls and lies there, and the vehicle goes on with the rest of its speed. Whoever comes fast at what does not break goes over end over end. `World::knock` breaks things for anything else. Poles that carry wires, retaining walls and houses do not break; a loose piece does not touch vehicles, and a trunk that lies there is not solid. A program that draws nothing has no trees or poles to hit.
+- **Weapons and explosions** (`engine/src/arms.rs`, `view/src/arms.rs`, `render/src/puffs.rs`): a row of the game list says what a vehicle carries. Missiles and rounds are lines through the world, a step at a time, so nothing is too thin for them. What a missile is carried by is no target until the missile is clear of it. `World::blast` is the one call for an explosion, for games too: it throws cars, people and loose things by distance, and breaks what stands by the same rule of energy as a car does.
 - **At night** street lamps, windows, signals and headlamps give light, and what is bright glows. The ground throws a shadow.
 - **The map** (`view/src/map`) is drawn by the engine from the web game's own files for it, so it is sharp at any size. The way there (`engine/src/route.rs`) is searched in the roads of the whole map, `roadgraph.bin`, a millisecond at a time.
 - **What is not done**: bounced light, lightning. Rain falls through roofs.
@@ -134,9 +135,9 @@ It is heard from the first key or click on; browsers do not allow it before, and
 
 | | |
 |---|---|
-| Vehicles | movement models that a program brings itself; weapons on vehicles; boats at their moorings, parked cars; what stands about does not fall over when it is hit |
+| Vehicles | movement models that a program brings itself; dents; boats at their moorings, parked cars; what stands about does not fall over when it is hit |
 | World | route shields, one-way and parking signs. A speed limit sign says what is usual for such a road, not what the map says |
-| Sound | flags, crossing signals, aircraft overhead, a train's horn, weapons, things that break, a cockpit's own sound. Thunder is heard, and no lightning seen. An unpaved track sounds as asphalt. A vehicle's own uploaded clips are silent |
+| Sound | flags, crossing signals, aircraft overhead, a train's horn, things that break, a cockpit's own sound. Thunder is heard, and no lightning seen. An unpaved track sounds as asphalt. A vehicle's own uploaded clips are silent |
 | TypeScript games | the unchanged `GameRun`, so the whole API is there to call. What the native world has not got says so once and does nothing: looks, time, weather, hiding. Spells do not throw things about. `lamplighters.ts` can be won |
 | A game's vehicle | its file and its hooks work |
 | Player | no saves, no VR, a pad does not rumble; nobody is put out of a car that is taken |
