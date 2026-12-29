@@ -2,7 +2,7 @@
 use piedmont_core::Long;
 use image::{imageops::thumbnail, RgbaImage};
 use piedmont_engine::plan::{from_ring, paves, within, PAVED};
-use piedmont_engine::{doors::{self, Home}, bridge::{shape, Deck}, bridgework::{cast, rail, Face, Rail}, lots, parked, part::{Part as Laid, Poi}, files::{breath, doing, Files, Work}, outer::Id, plan::{Building, Plan, Zone}, site::{Key, Site, Tile}, solid::foot, stand::Post, water::Wet};
+use piedmont_engine::{doors::{self, Home, Want}, bridge::{shape, Deck}, bridgework::{cast, rail, Face, Rail}, lots, parked, part::{Part as Laid, Poi}, files::{breath, doing, Files, Work}, outer::Id, plan::{Building, Plan, Zone}, site::{Key, Site, Tile}, solid::foot, stand::Post, water::Wet};
 use piedmont_engine::{green::{self, Green}, night::Town as Town_};
 use crate::{bare::Bare, building::{ccw, footing, hash2, storeys, style_of, DECK}, far::Fars, rooms, shops::Row, signs::{Host, Logos}, drives::Town, house::{Build, Detail}, street::Streets, trees::{self, Grove}};
 use piedmont_core::terrain::rim;
@@ -30,6 +30,8 @@ impl Dress {
         drawn.retain(|k, _| tiles.contains_key(k));
         self.have.retain(|k, fine| tiles.get(k).is_some_and(|t| t.fine != *fine || drawn.get(k).is_some_and(|d| Arc::ptr_eq(d, t))));
         scene.keep(|k| tiles.contains_key(&k));
+        let [x, z] = site.last();
+        for k in scene.from(site.outer.finest(), [x, z, self.up]) { self.have.remove(&k); }
         // (what is on the trees goes by it)
         if !std::mem::replace(&mut self.green, true) { let lat = site.place[1]; self.growing += 1; self.files.want(Work::new(Some("greenness.json".into()), move |b| async move { Made::Green(b.ok().and_then(|b| Green::read(&b, lat))) }).first()) }
         if self.grove.is_none() {
@@ -89,9 +91,10 @@ impl Dress {
                     self.homes.remove(&id);
                     self.round = Some((key, town));
                     // (not where it was let go meanwhile, or its ground is another by now)
-                    if !site.doors.wants(id) || self.have.get(&key) != Some(&true) { continue }
+                    let stands = site.doors.open.contains_key(&id);
+                    if !(stands || site.doors.wants(id)) || self.have.get(&key) != Some(&true) { continue }
                     let h = h.and_then(|(h, i)| scene.open(g, id, key, &i).then_some(h));
-                    site.doors.give(id, h);
+                    if !stands { site.doors.give(id, h) }
                     if all { continue } break
                 }
                 Made::Noise(n) => { self.growing -= 1; self.sky = true; scene.cut(g, &n); continue }
@@ -123,7 +126,9 @@ impl Dress {
         let gone: Vec<_> = scene.opened().filter(|id| !site.doors.open.contains_key(id)).collect();
         for id in gone { scene.shut(g, id) }
         for (id, o) in &site.doors.open { scene.swing(g, *id, &o.t, site.doors.inside.filter(|i| i.0 == *id).map(|i| i.1)) }
-        for (n, w) in site.doors.want.iter().enumerate() {
+        // (those the engine has hollow and this scene does not, for it is a new one, come first)
+        let new: Vec<Want> = site.doors.open.iter().filter(|(id, _)| !scene.opened().any(|o| o == **id)).map(|(id, o)| Want { id: *id, key: o.home.key, mid: id.map(f64::from_bits) }).collect();
+        for (n, w) in new.iter().chain(&site.doors.want).enumerate() {
             // (two at a time: whoever goes on by did not need the rest)
             if self.homes.len() >= 2 { break }
             if self.homes.contains(&w.id) || self.have.get(&w.key) != Some(&true) { continue }
@@ -142,7 +147,7 @@ impl Dress {
             }).off(n as f64));
         }
     }
-    fn far(&mut self, scene: &mut Scene, site: &mut Site, all: bool) { let up = self.up; self.far.sync(scene, site, &mut *self.files, self.have.keys().copied(), self.asked.len() + self.growing, up, all) }
+    fn far(&mut self, scene: &mut Scene, site: &mut Site, all: bool) { let (up, coarse) = (self.up, scene.coarse()); self.far.sync(scene, site, &mut *self.files, self.have.keys().copied().filter(|k| !coarse.contains(k)), self.asked.len() + self.growing, up, all) }
     /// is what grows here ready, and every piece one stands on or sees before one within `r` as it is to be seen? (The clouds may come later.)
     pub fn ready(&self, site: &Site, x: f64, z: f64, way: [f64; 2], r: f64) -> bool { self.growing <= usize::from(self.cut && !self.sky) && site.ahead(x, z, way, r).all(|k| self.have.contains_key(&k) && self.have.get(&k) == site.tiles.get(&k).map(|t| &t.fine)) }
     /// is this one on the card, and is it whole?
