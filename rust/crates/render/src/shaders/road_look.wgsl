@@ -53,6 +53,8 @@ fn asphalt(v: Lay, d: Dot) -> vec3f {
   let how = vec3f(v.kind.yzw) / 255.0;
   let age = how.x; let st = d.st; let m1 = d.m1; let m2 = d.m2; let px = d.px;
   let edge = min(v.road.z, v.road.w);
+  // where it opens into another street, how far the joint with that one's asphalt is: 64 m are added to it there
+  let mouth = min(select(9.0, v.road.z - 64.0, v.road.z > 63.5), select(9.0, v.road.w - 64.0, v.road.w > 63.5));
   // across the lanes from the left, and how wide they are: `road.zw` say how far the edge is, which is not the same where a street comes in
   let across = lat + select(0.3, v.lane.x * 0.5 + 0.3, two); let width = v.lane.x + 0.6;
   // the travelled lanes, and where in one this is
@@ -162,6 +164,12 @@ fn asphalt(v: Lay, d: Dot) -> vec3f {
     let along = line(da, 0.003 + 0.009 * m2.g, d.pl) * open * smoothstep(0.45, 0.62, w1.g + 0.3 * (how.z - 0.5));
     if (poured_) { tar = max(tar, line(da, 0.009 + 0.016 * m2.a, d.pl) * open * smoothstep(0.55, 0.62, w1.g + 0.25 * (how.z - 0.5))); }
     hole = max(hole, along);
+    // One street was paved after the other: the joint was cut by eye and sealed, and has opened here and there since; along it the mat is loose and dirt stays.
+    if (mouth < 1.0) {
+      let dm = mouth - 0.16 - (m2.r - 0.5) * 0.2 - (m2.a - 0.5) * 0.05;
+      c *= 1.0 - 0.2 * (1.0 - smoothstep(0.0, 0.3, abs(dm + 0.05))) * (0.4 + 0.9 * m2.g);
+      tar = max(tar, line(dm, 0.02 + 0.035 * m2.a, pp) * smoothstep(0.3, 0.45, m2.g + 0.15 * st.r)); hole = max(hole, line(dm - 0.012, 0.003 + 0.006 * m2.g, pp) * smoothstep(0.45, 0.6, m2.r));
+    }
     // manholes and valve boxes: a cast cover in its ring, in a collar of newer asphalt
     let cm = floor(s / 57.0); let hm = hash2(vec2f(cm, own + 73.0));
     if (hm.x < 0.62 && open > 0.5) {
@@ -403,7 +411,12 @@ fn road_look(v: Lay, d: Dot) -> Surface {
   var c: vec3f;
   switch (v.kind.x) {
     case 0u: { c = asphalt(v, d); }
-    case 4u: { c = laid_on(vec3f(0.085) * (0.5 + 0.9 * d.st.r), d, vec3f(0.42, 0.415, 0.39), 1.0, 1.1 + 0.7 * noise(v.at.xz * 0.7), line((d.m2.b - 0.006) * 0.55, 0.004, d.px) * 0.9); }
+    case 4u: {
+      // the bars of a crossing: `road.y` goes across the street, so some lie where wheels go and wear, and the others keep their paint; one was done over since. (0: a line, which has no such place.)
+      let bar = floor(v.road.y / 1.2 + 0.5); let track = exp(-pow((abs(fract(v.road.y / LANE) - 0.5) * LANE - 0.86) / 0.34, 2.0));
+      let worn_ = select(1.1 + 0.7 * noise(v.at.xz * 0.7), -0.3 + 1.7 * track + 0.9 * hash(vec2f(bar, 3.0)) + 0.7 * noise(v.at.xz * 0.7), v.road.y > 0.0) - select(0.0, 1.4, v.road.y > 0.0 && hash(vec2f(bar, 17.0)) > 0.86);
+      c = laid_on(vec3f(0.085) * (0.5 + 0.9 * d.st.r), d, vec3f(0.42, 0.415, 0.39), 1.0, worn_, line((d.m2.b - 0.006) * 0.55, 0.004, d.px) * 0.9);
+    }
     case 5u: { c = laid(v, d); }
     case 6u: { let own = vec3f(v.kind.yzw) / 255.0; c = laid_on(vec3f(0.085) * (0.5 + 0.9 * d.st.r), d, own * own, 1.0, 0.3, line((d.m2.b - 0.006) * 0.55, 0.004, d.px) * 0.9); }
     case 7u: { let top = v.lane.x < 0.01 && v.n.y > 0.5; c = select(vec3f(0.11, 0.062, 0.038) * (0.7 + 0.6 * d.m2.g), vec3f(0.42, 0.42, 0.43), top); rough = select(0.85, 0.3, top); metal = select(0.1, 0.9, top); }

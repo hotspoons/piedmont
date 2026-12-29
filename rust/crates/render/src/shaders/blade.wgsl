@@ -107,6 +107,17 @@ const NOWHERE = V(vec4f(0, 0, -1, 1), vec3f(0), vec3f(0, 1, 0), vec4f(0));
   let yaw = 6.2831853 * mix(rnd3, noise(root2 * mix(6.0, 2.3, wild) + 9.0) * 2.0 + 0.22 * rnd3, 0.62);
   let lean = mix(0.2 + 1.1 * rnd2, 0.12 + 0.75 * rnd2 * rnd2 + 0.25 * tuft, wild);
 #endif
+#if TUFT
+  let over = vec3f(0); let low = 1.0;
+#else
+  // Where the sward ends its blades are short and lean out over the edge: nothing stands beside them that would hold them up.
+  var over = vec3f(0); var low = 1.0;
+  if (g.y < 0.97 && far < 16.0) {
+    let s = vec2f(field_at(root2 + vec2f(0.15, 0)).y - field_at(root2 - vec2f(0.15, 0)).y, field_at(root2 + vec2f(0, 0.15)).y - field_at(root2 - vec2f(0, 0.15)).y);
+    let steep = smoothstep(0.25, 0.8, length(s)) * (1.0 - wild) * (1.0 - smoothstep(10.0, 16.0, far));
+    if (steep > 0.0) { over = -vec3f(s.x, 0, s.y) / length(s) * steep * (0.5 + 1.3 * rnd3); low = 1.0 - steep * (0.2 + 0.35 * rnd2); }
+  }
+#endif
   let face = vec3f(cos(yaw), 0, sin(yaw)); let side = vec3f(-face.z, 0, face.x);
   // gusts run downwind over the field; a mown blade hardly moves
   let wd = vec2f(0.848, 0.53); let time = frame.eye.w;
@@ -116,8 +127,8 @@ const NOWHERE = V(vec4f(0, 0, -1, 1), vec3f(0), vec3f(0, 1, 0), vec4f(0));
   let t = f32(k / 2u) / f32(segs); let it = 1.0 - t;
   let root = vec3f(root2.x, g.x - 0.012, root2.y);
   // a blade keeps its length: what it leans it loses in height
-  let tip = face * lean + push; let high = inverseSqrt(1.0 + dot(tip, tip));
-  let p2 = (vec3f(0, 1, 0) + tip) * high * h; let p1 = vec3f(0, 0.62 * h * mix(1.0, high, 0.5), 0) + tip * h * 0.12;
+  let tip = face * lean + push + over; let high = inverseSqrt(1.0 + dot(tip, tip));
+  let p2 = (vec3f(0, 1, 0) + tip) * high * h * low; let p1 = (vec3f(0, 0.62 * h * mix(1.0, high, 0.5), 0) + tip * h * 0.12) * low;
   let curve = 2.0 * it * t * p1 + t * t * p2;
   let tangent = normalize(2.0 * it * p1 + 2.0 * t * (p2 - p1) + vec3f(0, 1e-5, 0));
   let n = normalize(cross(side, tangent));
