@@ -6,7 +6,8 @@ pub mod sheet;
 mod species;
 use piedmont_core::Long;
 use piedmont_engine::{files::{breath, looked}, plan::{from_ring, within, Plan}, site::Tile, stand::Post};
-use piedmont_render::{Bud, Level, Plant, Tree};
+use piedmont_render::{Bud, Level, Plant, Tree, Way};
+use crate::street::{DRIVE, LAID, ROAD, WALK};
 use species::{BARKS, REGIONS, SPECIES};
 use std::collections::HashMap;
 
@@ -30,6 +31,8 @@ pub struct Region { pub forest: Mix, pub street: Mix, pub small: Mix }
 
 /// where one tree can stand, m
 const CELL: f64 = 6.0;
+/// m: a trunk is put so far aside at most to be off what is laid
+const ASIDE: f64 = 2.0;
 /// lower than this is no tree
 const LOW: f32 = 3.0;
 
@@ -138,9 +141,54 @@ async fn packed(p: grow::Plant) -> piedmont_render::Grown {
     piedmont_render::Grown { corners, idx, leaf_to: to(p.leaf_to), bark, bark_to: to(p.bark_to), coarse: bark + p.coarse as u32, coarse_to: to(p.coarse_to), height: p.height as f32, radius: p.radius as f32 }
 }
 
-/// Every tree of a tile. Far off one stands for the four squares it is the tallest of, and is wider for it.
-pub async fn stand(t: &Tile, plan: &Plan, g: &Grove) -> Vec<Tree> {
-    let Some(c) = &t.crowns else { return vec![] };
+/// the place `by` outside of a ring that is nearest to one in it, or too near to it
+fn off_ring(r: &[[f64; 2]], p: [f64; 2], inside: bool, by: f64) -> [f64; 2] {
+    let mut best = (f64::MAX, p);
+    for (i, a) in r.iter().enumerate() {
+        let b = r[(i + 1) % r.len()];
+        let v = [b[0] - a[0], b[1] - a[1]];
+        let u = (((p[0] - a[0]) * v[0] + (p[1] - a[1]) * v[1]) / (v[0] * v[0] + v[1] * v[1]).max(1e-9)).clamp(0.0, 1.0);
+        let q = [a[0] + v[0] * u, a[1] + v[1] * u];
+        let d = (p[0] - q[0]).long(p[1] - q[1]);
+        if d < best.0 { best = (d, q) }
+    }
+    let (d, q) = best;
+    if d < 1e-6 { return [f64::MAX; 2] }
+    let k = if inside { -by } else { by } / d;
+    [q[0] + (p[0] - q[0]) * k, q[1] + (p[1] - q[1]) * k]
+}
+/// Leaves out every tree whose trunk comes up through what is drawn on the ground: a walk is laid beside a kerb and not where the map has it.
+pub async fn off_what_is_laid(trees: &mut Vec<Tree>, ways: &[Way], idx: &[u32]) {
+    let cell = |v: f32| (f64::from(v) / CELL).floor() as i32;
+    let mut at: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
+    for (i, t) in trees.iter().enumerate() { at.entry((cell(t.at[0]), cell(t.at[2]))).or_default().push(i as u32) }
+    let mut gone = vec![false; trees.len()];
+    for some in idx.chunks(3 * 1024) {
+        for i in some.chunks_exact(3) {
+            let c = [0, 1, 2].map(|k| &ways[i[k] as usize]);
+            if !matches!(c[0].kind[0], ROAD | DRIVE | WALK | LAID) { continue }
+            let of = |k: usize, f: fn(f32, f32) -> f32| f(f(c[0].at[k], c[1].at[k]), c[2].at[k]);
+            for x in cell(of(0, f32::min))..=cell(of(0, f32::max)) { for z in cell(of(2, f32::min))..=cell(of(2, f32::max)) {
+                let Some(near) = at.get(&(x, z)) else { continue };
+                looked(near.len());
+                for n in near {
+                    let p = trees[*n as usize].at;
+                    let side = |a: usize, b: usize| (c[b].at[0] - c[a].at[0]) * (p[2] - c[a].at[2]) - (c[b].at[2] - c[a].at[2]) * (p[0] - c[a].at[0]);
+                    let d = [side(0, 1), side(1, 2), side(2, 0)];
+                    // (not under a bridge)
+                    if (d.iter().all(|v| *v >= 0.0) || d.iter().all(|v| *v <= 0.0)) && (c[0].at[1] - p[1]).abs() < 1.2 { gone[*n as usize] = true }
+                }
+            } }
+        }
+        breath().await;
+    }
+    let mut gone = gone.into_iter();
+    trees.retain(|_| !gone.next().unwrap());
+}
+/// Every tree of a tile, and those that were planted on the islands of its car parks. Far off one stands for the four squares it is the tallest of, and is wider for it.
+pub async fn stand(t: &Tile, town: &crate::drives::Town, g: &Grove) -> (Vec<Tree>, Vec<Tree>) {
+    let plan: &Plan = &town.plan;
+    let Some(c) = &t.crowns else { return Default::default() };
     let high = |x: f64, z: f64| t.over(x, z).map_or(0.0, |[u, v]| c.at(u, v));
     let ends = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)].map(|(u, v)| t.spot(u, v));
     let cell = |i: usize| { let v = ends.map(|p| p[i]); ((v.iter().copied().fold(f64::MAX, f64::min) / CELL).floor() as i64 - 3, (v.iter().copied().fold(f64::MIN, f64::max) / CELL).floor() as i64 + 3) };
@@ -157,44 +205,80 @@ pub async fn stand(t: &Tile, plan: &Plan, g: &Grove) -> Vec<Tree> {
         }
         if (k - k0) % 4 == 3 { breath().await }
     }
+    // None in a house, nor on what is laid: a road and a metre or so beside it, a drive, a walk, a car park. A crown is measured
+    // and its trunk is not, so one that would stand there stands beside it, if that is no further than `ASIDE`; or there is none.
+    let mut gone = vec![false; all.len()];
+    let mut to_go: Vec<Option<[f64; 2]>> = vec![None; all.len()];
+    let (from, to) = ([i0, k0].map(|v| v as f64 * CELL), [i1 + 1, k1 + 1].map(|v| v as f64 * CELL));
+    let ring = |r: &[[f64; 2]]| r.iter().fold(([f64::MAX; 2], [f64::MIN; 2]), |(a, b), p| ([a[0].min(p[0]), a[1].min(p[1])], [b[0].max(p[0]), b[1].max(p[1])]));
+    // (the drives that no map has: they are laid on fine tiles alone)
+    let mut drives: Vec<(Vec<[f64; 2]>, &[f64])> = vec![];
+    if t.fine {
+        for (i, _) in plan.buildings.iter().enumerate().filter(|(_, b)| (0..2).all(|i| b.mid[i] > from[i] - 80.0 && b.mid[i] < to[i] + 80.0)) {
+            breath().await;
+            if let Some(d) = &town.house(i).drive { drives.push((d.line.iter().map(|p| [p[0], -p[1]]).collect(), &d.half)) }
+        }
+    }
+    // the first time over says where each is to go, and the second, whether it may stay where it went
+    for again in [false, true] {
+        let mut clear = |lo: [f64; 2], hi: [f64; 2], hit: &dyn Fn(f64, f64) -> Option<[f64; 2]>| {
+            if (0..2).any(|i| hi[i] + CELL < from[i] || lo[i] - CELL > to[i]) { return }
+            let n = |v: f64, a: i64, b: i64| ((v / CELL).floor() as i64).clamp(a, b);
+            for k in n(lo[1] - CELL, k0, k1)..=n(hi[1] + CELL, k0, k1) { for i in n(lo[0] - CELL, i0, i1)..=n(hi[0] + CELL, i0, i1) {
+                let at = (k - k0) as usize * wide + (i - i0) as usize;
+                if again && to_go[at].is_none() { continue }
+                looked(1);
+                let (false, Some(o)) = (gone[at], &all[at]) else { continue };
+                let Some(p) = hit(o.x, o.z) else { continue };
+                if again || (p[0] - o.x).long(p[1] - o.z) > ASIDE { gone[at] = true } else if to_go[at].is_none() { to_go[at] = Some(p) }
+            } }
+        };
+        for (n, b) in plan.buildings.iter().enumerate() {
+            if n % 16 == 15 { breath().await }
+            let (lo, hi) = ring(&b.ring);
+            clear(lo, hi, &|x, z| { let inside = within(&b.ring, x, z); (inside || from_ring(&b.ring, x, z) < 1.5).then(|| off_ring(&b.ring, [x, z], inside, 1.55)) });
+        }
+        breath().await;
+        for l in &plan.lots {
+            let (lo, hi) = ring(l);
+            clear(lo, hi, &|x, z| l.has(x, z).then(|| {
+                let near = (0..32).map(|i| { let (a, r) = (f64::from(i % 8) * std::f64::consts::FRAC_PI_4, 0.5 * f64::from(i / 8 + 1)); [x + a.cos() * r, z + a.sin() * r] });
+                near.into_iter().find(|p| !l.has(p[0], p[1])).unwrap_or([f64::MAX; 2])
+            }));
+            breath().await
+        }
+        breath().await;
+        // `half`: how far from its middle line it is to be clear of
+        let mut along = |w: &[[f64; 2]], off: f64, half: f64| {
+            let reach = half + off.abs();
+            // (most of them are nowhere near this tile)
+            if (0..2).any(|i| w[0][i].max(w[1][i]) + reach < from[i] || w[0][i].min(w[1][i]) - reach > to[i]) { return }
+            let len = (w[1][0] - w[0][0]).long(w[1][1] - w[0][1]).max(1e-9);
+            let d = [(w[1][0] - w[0][0]) / len, (w[1][1] - w[0][1]) / len];
+            clear([0, 1].map(|i| w[0][i].min(w[1][i]) - reach), [0, 1].map(|i| w[0][i].max(w[1][i]) + reach), &|x, z| {
+                let p = [x - w[0][0], z - w[0][1]];
+                let (a, s) = (p[0] * d[0] + p[1] * d[1], p[1] * d[0] - p[0] * d[1] - off);
+                let far = s.long(a - a.clamp(0.0, len));
+                if far >= half { return None }
+                // (straight out to the side it stands on)
+                let go = (half * half - (a - a.clamp(0.0, len)).powi(2)).max(0.0).sqrt() + 0.02 - s.abs();
+                let go = if s < 0.0 { -go } else { go };
+                Some([x - d[1] * go, z + d[0] * go])
+            });
+        };
+        for (ways, by) in [(&plan.roads, 1.6), (&plan.paths, 0.6), (&plan.walks, 0.4), (&plan.trails, 0.7)] {
+            for (n, r) in ways.iter().enumerate() { for w in r.line.windows(2) { along(w, r.off, r.half + by) } if n % 4 == 3 { breath().await } }
+        }
+        for (n, (line, half)) in drives.iter().enumerate() { for (w, h) in line.windows(2).zip(half.windows(2)) { along(w, 0.0, h[0].max(h[1]) + 0.6) } if n % 4 == 3 { breath().await } }
+        if !again { for (o, p) in all.iter_mut().zip(&to_go) { if let (Some(o), Some(p)) = (o, p) { (o.x, o.z) = (p[0], p[1]) } } }
+        breath().await;
+    }
     // a tree among seven others within 14 m grew up in a wood
     let crowd = |n: usize, o: &One| {
         let (i, k, mut near) = (n % wide, n / wide, 0);
         for b in k.saturating_sub(3)..=(k + 3).min(all.len() / wide - 1) { for p in all[b * wide + i.saturating_sub(3)..=b * wide + (i + 3).min(wide - 1)].iter().flatten() { near += usize::from((p.x - o.x).powi(2) + (p.z - o.z).powi(2) < 196.0) } if near > 7 { return true } }
         false
     };
-    // none in a house, nor on what lies open: a road and a metre or so beside it, a drive, a walk, a car park
-    let mut gone = vec![false; all.len()];
-    let (from, to) = ([i0, k0].map(|v| v as f64 * CELL), [i1 + 1, k1 + 1].map(|v| v as f64 * CELL));
-    let mut clear = |lo: [f64; 2], hi: [f64; 2], hit: &dyn Fn(f64, f64) -> bool| {
-        if (0..2).any(|i| hi[i] + CELL < from[i] || lo[i] - CELL > to[i]) { return }
-        let n = |v: f64, a: i64, b: i64| ((v / CELL).floor() as i64).clamp(a, b);
-        for k in n(lo[1] - CELL, k0, k1)..=n(hi[1] + CELL, k0, k1) { for i in n(lo[0] - CELL, i0, i1)..=n(hi[0] + CELL, i0, i1) {
-            let at = (k - k0) as usize * wide + (i - i0) as usize;
-            looked(1);
-            if let (false, Some(o)) = (gone[at], &all[at]) { gone[at] = hit(o.x, o.z) }
-        } }
-    };
-    let ring = |r: &[[f64; 2]]| r.iter().fold(([f64::MAX; 2], [f64::MIN; 2]), |(a, b), p| ([a[0].min(p[0]), a[1].min(p[1])], [b[0].max(p[0]), b[1].max(p[1])]));
-    for (n, b) in plan.buildings.iter().enumerate() { if n % 16 == 15 { breath().await } let (lo, hi) = ring(&b.ring); clear(lo, hi, &|x, z| within(&b.ring, x, z) || from_ring(&b.ring, x, z) < 1.5) }
-    breath().await;
-    for l in &plan.lots { let (lo, hi) = ring(l); clear(lo, hi, &|x, z| l.has(x, z)); breath().await }
-    breath().await;
-    for (ways, by) in [(&plan.roads, 1.6), (&plan.paths, 0.6), (&plan.walks, 0.4), (&plan.trails, 0.7)] {
-        for (n, r) in ways.iter().enumerate() {
-            for w in r.line.windows(2) {
-                let reach = r.half + r.off.abs() + by;
-                // (most of them are nowhere near this tile)
-                if (0..2).any(|i| w[0][i].max(w[1][i]) + reach < from[i] || w[0][i].min(w[1][i]) - reach > to[i]) { continue }
-                let len = (w[1][0] - w[0][0]).long(w[1][1] - w[0][1]).max(1e-9);
-                let d = [(w[1][0] - w[0][0]) / len, (w[1][1] - w[0][1]) / len];
-                let lo = [0, 1].map(|i| w[0][i].min(w[1][i]) - reach);
-                let hi = [0, 1].map(|i| w[0][i].max(w[1][i]) + reach);
-                clear(lo, hi, &|x, z| { let p = [x - w[0][0], z - w[0][1]]; let (a, s) = (p[0] * d[0] + p[1] * d[1], p[1] * d[0] - p[0] * d[1] - r.off); s.long(a - a.clamp(0.0, len)) < r.half + by });
-            }
-            if n % 4 == 3 { breath().await }
-        }
-    }
     let mut out = vec![];
     let step = if t.fine { 1 } else { 2 };
     for k in (0..all.len() / wide).step_by(step) {
@@ -215,9 +299,9 @@ pub async fn stand(t: &Tile, plan: &Plan, g: &Grove) -> Vec<Tree> {
             out.push(one(g, [o.x, y, o.z], o.tall, crowd(n, o), round, t.fine));
         }
     }
-    // and those that were planted on the islands of a car park
-    if t.fine { for l in &plan.lots { for s in l.laid().iter().flat_map(|h| &h.isles) { if let (Some(tall), Some(y)) = (s.tree, t.ground(s.at[0], s.at[1])) { out.push(one(g, [s.at[0], y + 0.12, s.at[1]], tall, false, 0.0, true)) } } breath().await } }
-    out
+    let mut planted = vec![];
+    if t.fine { for l in &plan.lots { for s in l.laid().iter().flat_map(|h| &h.isles) { if let (Some(tall), Some(y)) = (s.tree, t.ground(s.at[0], s.at[1])) { planted.push(one(g, [s.at[0], y + 0.12, s.at[1]], tall, false, 0.0, true)) } } breath().await } }
+    (out, planted)
 }
 /// `stand`: it grew up among others; `round`: of ten places round it, over how many there are crowns
 fn one(g: &Grove, [x, y, z]: [f64; 3], tall: f64, stand: bool, round: f64, fine: bool) -> Tree {

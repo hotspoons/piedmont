@@ -18,7 +18,14 @@ piedmont_tune::knobs! {
     pub struct Far "far", "Distance" in "day" {
         props: "Things by the road", "m", [50.0, 1500.0, 10.0], 420.0, "From further off none of them is drawn: signs, poles, benches, parked cars. Small ones go sooner." in "street";
         trees: "Trees become pictures", "dots/m", [2.0, 40.0, 1.0], 8.0, "A tree smaller than this is a flat picture of itself. Less is more real trees, and more work.";
+        close: "Fine detail of streets", "x", [0.5, 1.0, 0.05], 1.0, "Cracks, patches, stones and what grows over an edge go this much nearer to the eye. Less is less work." in "street";
         lamps: "Lamps give light", "m", [70.0, 250.0, 5.0], 235.0, "From further off only the lamp itself is seen, and not what it lights." in "night";
+    }
+}
+piedmont_tune::knobs! {
+    /// how well places are kept
+    pub struct Worn "worn", "Upkeep" in "street" {
+        shows: "Neglect shows", "x", [0.6, 2.5, 0.1], 1.1, "How much faster what is worse kept than most gets dirty. What is kept as most places are, or better, stays as it is.";
     }
 }
 pub struct Scene {
@@ -109,7 +116,7 @@ impl Scene {
         self.letters.2 = l.stamp
     }
     /// the same pieces, to be drawn on another format
-    pub fn like(&self, g: &Gpu, format: wgpu::TextureFormat, stuff: &Stuff) -> Self { let new = Scene::new(g, format, stuff); Scene { far: self.far, sees: self.sees, meadow: { let mut m = new.meadow; m.sward = self.meadow.sward; m }, pieces: self.pieces.clone(), inners: self.inners.clone(), lands: self.lands.clone(), grove: self.grove.clone(), names: (new.names.0.clone(), new.names.1.clone(), self.names.2.clone(), self.names.3), clouds: new.clouds.like(&g.device, &self.clouds), stars: new.stars.like(g, &self.stars), chart: self.chart.like(g, format), gone: self.gone.clone(), loose: self.loose.clone(), fallen: self.fallen.clone(), ..new } }
+    pub fn like(&self, g: &Gpu, format: wgpu::TextureFormat, stuff: &Stuff) -> Self { let mut new = Scene::new(g, format, stuff); new.kit.worn = self.kit.worn; Scene { far: self.far, sees: self.sees, meadow: { let mut m = new.meadow; m.sward = self.meadow.sward; m }, pieces: self.pieces.clone(), inners: self.inners.clone(), lands: self.lands.clone(), grove: self.grove.clone(), names: (new.names.0.clone(), new.names.1.clone(), self.names.2.clone(), self.names.3), clouds: new.clouds.like(&g.device, &self.clouds), stars: new.stars.like(g, &self.stars), chart: self.chart.like(g, format), gone: self.gone.clone(), loose: self.loose.clone(), fallen: self.fallen.clone(), ..new } }
     /// bytes on the card for one piece
     pub fn weight(&self, key: (u32, u32)) -> u64 { self.pieces.get(&key).map_or(0, |u| u.weight) }
     /// bytes on the card: the pieces of the map, and all the rest, the pictures in the making with it
@@ -118,9 +125,9 @@ impl Scene {
         [self.pieces.values().map(|u| u.weight).sum(), self.fixed + self.names.3 + rooms + self.lands.all.values().map(|l| l.weight).sum::<u64>() + self.target.as_ref().map_or(0, Target::weight)]
     }
     /// everybody in here with numbers to be turned
-    pub fn tuned(&mut self, f: &mut dyn FnMut(&mut dyn piedmont_tune::Tuned)) { f(&mut self.far); f(&mut self.sees.wet); f(&mut self.meadow.sward); f(&mut self.clouds.march) }
+    pub fn tuned(&mut self, f: &mut dyn FnMut(&mut dyn piedmont_tune::Tuned)) { f(&mut self.far); f(&mut self.sees.wet); f(&mut self.kit.worn); f(&mut self.meadow.sward); f(&mut self.clouds.march) }
     /// the same as they come, for whoever has no card
-    pub fn tuned_ones(f: &mut dyn FnMut(&mut dyn piedmont_tune::Tuned)) { f(&mut Far::default()); f(&mut Wet::default()); f(&mut crate::meadow::Sward::default()); f(&mut crate::clouds::March::default()) }
+    pub fn tuned_ones(f: &mut dyn FnMut(&mut dyn piedmont_tune::Tuned)) { f(&mut Far::default()); f(&mut Wet::default()); f(&mut Worn::default()); f(&mut crate::meadow::Sward::default()); f(&mut crate::clouds::March::default()) }
     /// what clouds are cut from; until it is there none are drawn
     pub fn cut(&mut self, g: &Gpu, n: &Noise) { self.clouds.cut(g, n) }
     /// is the Milky Way to be seen, and nobody has brought it?
@@ -217,6 +224,7 @@ impl Scene {
     pub fn draw(&mut self, g: &Gpu, s: &Shot, view: &wgpu::TextureView, size: [u32; 2]) {
         let d = &g.device;
         if self.chart.whole() { return self.only_chart(g, s, view) }
+        self.kit.close = self.far.close as f32;
         if self.tracer.is_some() { return self.draw_traced(g, s, view, size) }
         // (what water needs is made when there is first some to be seen)
         let sees = crate::scene::clip(&s.eye, size).0;

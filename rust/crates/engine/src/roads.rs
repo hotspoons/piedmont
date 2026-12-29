@@ -176,7 +176,7 @@ impl Roads {
         let (dx, dz) = (yaw.cos() * half, yaw.sin() * half);
         // (whoever is on a road that is up in the air there is on its deck, and nobody else is)
         let road = self.t.d.net.roads.get(c.road).map_or("", |r| r.id.as_str());
-        let on = |x: f64, z: f64| site.decks.of(road, x, z).or_else(|| site.ground(x, z));
+        let on = |x: f64, z: f64| site.decks.of(road, x, z).or_else(|| { let g = site.ground(x, z)?; Some(site.ramp(x, z).map_or(g, |r| r.max(g))) });
         let (Some(a), Some(b)) = (on(x + dx, z + dz), on(x - dx, z - dz)) else { return Seat::default() };
         Seat { at: [x, (a + b) / 2.0, z], yaw, pitch: ((a - b) / (2.0 * half)).atan(), model, who: i, seen: !c.out }
     }
