@@ -1,6 +1,6 @@
 //! What is written over the picture. The frame of it is the web game's (`ui/gamehud.ts`): everything stands round the small map, and nothing
 //! else is there until it matters.
-use crate::{letters::{Pen, SHEET}, map::corner, menu, style::Brush, Words};
+use crate::{letters::{Pen, SHEET}, map::corner, menu, style::{self, Brush}, Words};
 use piedmont_core::Long;
 use piedmont_engine::{modes::row::Medium, World};
 use piedmont_render::{Letters, Rect};
@@ -19,7 +19,8 @@ pub fn with<T>(w: &World, words: Option<&Words>, size: [u32; 2], f: impl FnOnce(
 
 type Ink = [f32; 3];
 const WHITE: Ink = [0.95, 0.95, 0.92];
-const SAND: Ink = [0.95, 0.72, 0.3];
+/// (the one bright colour of `style`)
+const SAND: Ink = [1.0, 0.558, 0.033];
 const DIM: Ink = [0.55, 0.6, 0.62];
 const DARK: [f32; 4] = [0.01, 0.015, 0.02, 0.6];
 /// in units of `dot`: a letter's size, from a line's top to where its letters stand, from one line to the next, and how much of the strip is beside the letters
@@ -56,8 +57,8 @@ impl Page<'_> {
     fn strip(&mut self, x: f32, y: f32, wide: f32) { let d = self.dot; self.rect(x - SIDE * d, y - 2.0 * d, wide + 2.0 * SIDE * d, STEP * d, DARK) }
     /// a line on a strip of its own
     fn line(&mut self, x: f32, y: f32, s: &str, ink: Ink, bold: bool) { let w = self.wide(s, bold); self.strip(x, y, w); self.text(x, y, s, ink, bold); }
-    /// the same, in the middle of the picture
-    fn amid(&mut self, y: f32, s: &str, ink: Ink) { let x = (self.size[0] - self.wide(s, true)) / 2.0; self.line(x, y, s, ink, true) }
+    /// a board with a line in the middle of the picture, that far down
+    fn amid(&mut self, part: f32, key: &str, s: &str, tone: style::Tone, great: bool) { style::pill(&mut Brush::new(&mut self.out, self.size, self.pen), part, key, s, tone, great) }
     /// as much of a line as there is room for
     fn cut(&self, s: &str, bold: bool, most: f32) -> String {
         if self.wide(s, bold) <= most { return s.into() }
@@ -242,11 +243,11 @@ fn page(w: &World, words: &Words, size: [u32; 2], pen: &mut Pen, mind: &mut Mind
         p.ink(x, y, &a.name, WHITE, true, em);
     }
     if a.on {
-        if !a.hint.is_empty() { p.amid(p.size[1] * 0.88, &a.hint, WHITE) }
+        if !a.hint.is_empty() { p.amid(0.88, "", &a.hint, style::INK, false) }
         menu(&mut p, w, words);
         return p.out
     }
-    if let Some(e) = &b.end { p.amid(p.size[1] * 0.4, e, SAND) }
+    if let Some(e) = &b.end { p.amid(0.4, "", e, style::ACCENT, true) }
     // the small map, if there is one: the job in hand stands on top of it, and what one drives, how fast and where beside it
     let map = (words.aside > 0.0 && w.site.is_some() && !w.hides("minimap")).then(|| corner(size).map(|v| v as f32));
     let aside = map.map_or(0.0, |m| m[0] + m[2]);
@@ -265,64 +266,24 @@ fn page(w: &World, words: &Words, size: [u32; 2], pen: &mut Pen, mind: &mut Mind
             let ink = if (i as f64) < part * N as f64 { [SAND[0], SAND[1], SAND[2], 1.0] } else { [0.02, 0.03, 0.04, 0.55] };
             p.rect((x + s * r - 1.5 * dot).round(), (y - c * r - 1.5 * dot).round(), 3.0 * dot, 3.0 * dot, ink)
         }
-        p.amid(y + r + 8.0 * dot, what, WHITE)
+        p.amid((y + r + 8.0 * dot) / p.size[1], "", what, style::INK, false)
     }
-    if let Some(t) = &b.prompt { p.amid(p.size[1] * 0.7, &format!("{}   {t}", menu::key_of(w, "enter")), SAND) }
+    if let Some(t) = &b.prompt { p.amid(0.7, &menu::key_of(w, "enter"), t, style::INK, false) }
     for l in words.news.iter().rev().take(4).flat_map(|n| { let mut v = p.wrap(n, false, (most - aside).max(120.0 * dot)); v.reverse(); v }).collect::<Vec<_>>() { p.line(x + SIDE * dot, foot, &l, WHITE, false); foot -= step }
     // all lines of the box are as wide as the widest, so that it is one box
     let wide = words.panel.iter().map(|l| p.wide(l, false)).fold(0.0, f32::max).min(most).ceil();
     let mut y = left;
     for l in words.panel { let (x, l) = (p.size[0] - left - wide, p.cut(l, false, most)); p.strip(x, y, wide); p.text(x, y, &l, WHITE, false); y += step }
     if let Some(m) = &b.menu {
-        let gap = 14.0 * dot;
-        let wide = m.rows.iter().map(|r| p.wide(&r.0, false) + p.wide(&r.1, false) + gap).chain([p.wide(&m.title, true), 150.0 * dot]).fold(0.0, f32::max).min(most).ceil();
-        let (x, mut y) = (p.size[0] - left - wide, p.size[1] * 0.25);
-        p.strip(x, y, wide);
-        let t = p.cut(&m.title, true, wide);
-        p.text(x, y, &t, SAND, true);
-        // (as many as there is room for, round the one that is chosen)
-        let room = ((p.size[1] * 0.6 / step) as usize).max(3);
-        let from = (m.at + 1).saturating_sub(room);
-        for (i, (l, d, can)) in m.rows.iter().enumerate().skip(from).take(room) {
-            y += step;
-            let ink = if i == m.at { SAND } else if *can { WHITE } else { DIM };
-            p.strip(x, y, wide);
-            if i == m.at { p.rect(x - SIDE * dot, y - 2.0 * dot, wide + 2.0 * SIDE * dot, step, [SAND[0], SAND[1], SAND[2], 0.1]) }
-            let (l, at) = (p.cut(l, false, wide - p.wide(d, false) - gap / 2.0), x + wide - p.wide(d, false));
-            p.text(x, y, &l, ink, false);
-            p.text(at, y, d, ink, false);
-        }
-        y += step;
-        p.strip(x, y, wide);
-        p.text(x, y, if m.depth > 0 { "A  choose     B  back" } else { "A  choose     B  close" }, DIM, false);
+        style::choices(&mut Brush::new(&mut p.out, p.size, p.pen), &m.title, &m.rows, m.at, m.depth > 0)
     }
     menu(&mut p, w, words);
-    if let Some(m) = words.menu.filter(|m| m.turns()) { let (at, lines) = m.tuner.sheet(&m.now.tuning, size); sheet(&mut p, at, &lines) }
+    if let Some(m) = words.menu.filter(|m| m.turns()) { let (at, s) = m.tuner.sheet(&m.now.tuning, size); style::sheet(&mut Brush::new(&mut p.out, p.size, p.pen), at, &s) }
     p.out
 }
 fn menu(p: &mut Page, w: &World, words: &Words) {
     let Some(m) = words.menu.filter(|m| m.open) else { return };
     m.draw(&mut Brush::new(&mut p.out, p.size, p.pen), w)
-}
-/// lines on a dark sheet: a place and a size in dots of the picture
-fn sheet(p: &mut Page, [x, y, wide, h]: [f32; 4], lines: &[menu::Line]) {
-    let dot = p.dot;
-    p.rect(x - 12.0 * dot, y - 10.0 * dot, wide + 24.0 * dot, h + 16.0 * dot, [0.008, 0.012, 0.016, 0.93]);
-    for (i, l) in lines.iter().enumerate() {
-        let at = y + i as f32 * menu::STEP * dot;
-        if l.on { p.rect(x - 6.0 * dot, at - 2.0 * dot, wide + 12.0 * dot, menu::STEP * dot, [SAND[0], SAND[1], SAND[2], 0.1]) }
-        let ink = if l.on || l.head { SAND } else { WHITE };
-        for (k, (from, s)) in l.cells.iter().enumerate() {
-            let from = x + from * dot;
-            // (up to the next one, or to the end)
-            let s = p.cut(s, l.head, x + l.cells.get(k + 1).map_or(wide, |n| n.0 * dot) - from);
-            p.text(from, at, &s, ink, l.head);
-        }
-        if let Some((from, part)) = l.bar {
-            const LONG: f32 = 120.0;
-            for (part, ink) in [(1.0, [1.0, 1.0, 1.0, 0.14]), (part, [ink[0], ink[1], ink[2], 1.0])] { p.rect(x + from * dot, at + 3.0 * dot, LONG * part * dot, 3.0 * dot, ink) }
-        }
-    }
 }
 
 #[cfg(test)]

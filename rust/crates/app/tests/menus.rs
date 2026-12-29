@@ -2,7 +2,7 @@
 //!   VK_DRIVER_FILES=<lvp_icd.json> PIEDMONT_MAP=<a folder> PIEDMONT_SHOTS=<another> PIEDMONT_SIZES=1280x720,3840x2160 \
 //!     sh rust/tools/test.sh app -- --run-ignored only -E 'binary(menus)' --no-capture
 //! That all of it fits at every size is held to by `view/menu.rs`, which needs no card.
-use piedmont::{engine::{input::Pad, Game, Start}, gpu};
+use piedmont::{engine::{input::Pad, Choices, Game, Start}, gpu};
 use piedmont_os::{Disk, Place};
 use piedmont_render::{Scene, COLOR};
 use piedmont_view::{light::{Sun, SEASONS}, Dress, Menu, Pick, Settings, Words};
@@ -49,10 +49,10 @@ fn every_page() {
         let key = |g: &mut Game, m: &mut Menu, code: &str, n: usize| for _ in 0..n { m.key(&mut g.world, code, false); };
         key(&mut g, &mut m, "Escape", 1);
         look(&mut g, &mut m, "00-paused");
-        // the list as it stands: on, map, game, vehicle, sky, picture, sound, keys, screen, tuning, leave
-        for (i, (page, down)) in [("01-maps", 1), ("02-games", 1), ("03-vehicles", 2), ("04-sky", 2), ("05-picture", 4), ("06-sound", 2), ("07-keys", 4), ("08-screen", 1)].into_iter().enumerate() {
-            key(&mut g, &mut m, "ArrowDown", 1);
-            if i == 4 { look(&mut g, &mut m, "05-picture-seen-from-the-list") }
+        // how far down the list from the one before, and how far down on the page; between vehicles and sky are the stunts, which have no page
+        for (page, next, down) in [("01-maps", 1, 1), ("02-games", 1, 1), ("03-vehicles", 1, 2), ("04-sky", 2, 2), ("05-picture", 1, 4), ("06-sound", 1, 2), ("07-keys", 1, 4), ("08-screen", 1, 1)] {
+            key(&mut g, &mut m, "ArrowDown", next);
+            if page == "05-picture" { look(&mut g, &mut m, "05-picture-seen-from-the-list") }
             key(&mut g, &mut m, "Enter", 1);
             key(&mut g, &mut m, "ArrowDown", down - 1);
             look(&mut g, &mut m, page);
@@ -65,6 +65,15 @@ fn every_page() {
         look(&mut g, &mut m, "10-tuning");
         key(&mut g, &mut m, "ArrowDown", 7); key(&mut g, &mut m, "Enter", 1); key(&mut g, &mut m, "ArrowDown", 2);
         look(&mut g, &mut m, "11-tuning-open");
-        key(&mut g, &mut m, "F6", 1)
+        key(&mut g, &mut m, "F6", 1);
+        assert!(!m.now.stunts);
+        // what a game has over the picture
+        let rows = [("A lamp that is not lit", "3 sparks", true), ("Something with a name that goes on for longer than there is room for it", "12 sparks", true), ("What nobody can pay", "900 sparks", false)];
+        g.world.board.menu = Some(Choices { title: "The lamplighter's shop".into(), rows: rows.map(|r| (r.0.into(), r.1.into(), r.2)).into(), at: 1, depth: 0 });
+        g.world.board.prompt = Some("Get into the car".into());
+        look(&mut g, &mut m, "12-a-games-menu");
+        (g.world.board.menu, g.world.board.prompt, g.world.board.end) = (None, None, Some("Every lamp is lit".into()));
+        look(&mut g, &mut m, "13-the-end");
+        g.world.board.end = None
     }
 }

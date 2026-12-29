@@ -25,12 +25,12 @@ pub(crate) const DANGER: Tone = Tone(0xf0786f, 1.0);
 /// what lies under it all, a well, a board, what is raised on it, a row under the hand, the way of a slider; and lines round them
 const NIGHT: Tone = Tone(0x080a0d, 1.0);
 const WELL: Tone = Tone(0x0e1013, 1.0);
-const BOARD: Tone = Tone(0x15181c, 1.0);
-const RAISED: Tone = Tone(0x1d2126, 1.0);
+pub(crate) const BOARD: Tone = Tone(0x15181c, 1.0);
+pub(crate) const RAISED: Tone = Tone(0x1d2126, 1.0);
 const LIFT: Tone = Tone(0x2b3037, 1.0);
 const TRACK: Tone = Tone(0x3c434d, 1.0);
 const LINE: Tone = Tone(0x262b31, 1.0);
-const EDGE: Tone = Tone(0x3d4550, 1.0);
+pub(crate) const EDGE: Tone = Tone(0x3d4550, 1.0);
 const WHITE: Tone = Tone(0xffffff, 1.0);
 /// letters: units and caps, hints, what one reads, a page's title, the menu's own
 const TINY: f32 = 12.0;
@@ -75,11 +75,15 @@ pub(crate) enum Kind {
     Step(String),
     Slide { part: f32, says: String },
     Keys([Caps; 2]),
+    /// a word is typed here, and somebody is at it
+    Field { says: String, typing: bool },
+    /// rows are folded under it, or shown
+    Fold(bool),
     /// it cannot be chosen: a title over some rows, or something to know
     Head, Info(String),
 }
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Item { pub icon: &'static str, pub name: String, /** a word at its end */ pub value: String, /** what there is to say of it */ pub hint: String, /** and that is that something went wrong */ pub wrong: bool, pub kind: Kind, pub danger: bool, /** a new block begins with it */ pub gap: bool }
+pub(crate) struct Item { pub icon: &'static str, pub name: String, /** a word at its end */ pub value: String, /** what there is to say of it */ pub hint: String, /** and that is that something went wrong */ pub wrong: bool, pub kind: Kind, pub danger: bool, /** a new block begins with it */ pub gap: bool, /** it is not as it came */ pub moved: bool }
 /// one page
 #[derive(Debug, Default)]
 pub(crate) struct Pane { pub title: String, pub note: String, pub rows: Vec<Item>, /** what is to be said of the row in hand, where the rows are too low for it */ pub help: Option<String> }
@@ -219,7 +223,7 @@ impl<'a> Brush<'a> {
     }
     /// how far down the list is
     fn bar(&mut self, x: f32, top: f32, room: f32, far: f32, most: f32) {
-        if most <= 0.0 { return }
+        if most <= 0.0 || room <= 0.0 { return }
         let long = (room * room / (room + most)).max(24.0);
         self.fill([x, top + (room - long) * far / most, 4.0, long], 2.0, EDGE)
     }
@@ -233,7 +237,7 @@ impl<'a> Brush<'a> {
             Kind::Choice { .. } | Kind::Step(_) => STEPPER,
             Kind::Slide { .. } => SLIDER + 52.0,
             Kind::Keys(_) => 0.0,
-            Kind::Head => 0.0,
+            Kind::Head | Kind::Field { .. } | Kind::Fold(_) => 0.0,
             Kind::Info(s) => self.wide(s, false, BODY).min(260.0),
         }
     }
@@ -323,7 +327,7 @@ impl<'a> Brush<'a> {
                 if live { m.zones.push(([from - 9.0, mid - 14.0, wide + 18.0, 28.0], Hit::Slide(n, [from, from + wide]))) }
             }
             Kind::Info(s) => { let s = self.fit(s, false, BODY, 260.0f32.min(most)); let long = self.wide(&s, false, BODY); self.text(right - long, mid, &s, BODY, false, INK); }
-            Kind::Keys(_) | Kind::Head => {}
+            Kind::Keys(_) | Kind::Head | Kind::Field { .. } | Kind::Fold(_) => {}
         }
     }
 }
@@ -465,6 +469,139 @@ fn card(b: &mut Brush, c: &Card, fade: f32) {
     let mut mid = y + 34.0;
     for (s, em, bold, tone, step) in [(&c.title, TITLE, true, INK, 34.0), (&c.ask, BODY, false, ACCENT, 30.0)] { let s = b.fit(s, bold, em, wide - 48.0); let long = b.wide(&s, bold, em); b.text((w - long) / 2.0, mid, &s, em, bold, tone); mid += step }
     for s in &help { let long = b.wide(s, false, SMALL); b.text((w - long) / 2.0, mid, s, SMALL, false, SOFT); mid += LEAD }
+}
+
+/// A board beside the game, which goes on: low rows with their name, a slider or a choice, and a number. What is seen of them, which of these is in hand, how many are over them, and how many there are.
+#[derive(Default)]
+pub(crate) struct Sheet { pub title: String, pub value: String, pub rows: Vec<Item>, pub on: Option<usize>, pub over: usize, pub all: usize, pub help: [String; 2] }
+/// its rows, what is over them, what is under them, and what is beside them
+pub(crate) const THIN: f32 = 28.0;
+pub(crate) const BROW: f32 = 54.0;
+pub(crate) const LEG: f32 = 84.0;
+pub(crate) const BESIDE: f32 = 16.0;
+/// where its sliders and choices begin, and how long a slider is
+pub(crate) fn thin(wide: f32) -> (f32, f32) { let w = wide - 2.0 * BESIDE; (BESIDE + w * 0.45, w * 0.3) }
+pub(crate) fn sheet(b: &mut Brush, at: Box4, s: &Sheet) {
+    let ([x, y, w, h], (from, long)) = (at, thin(at[2]));
+    let (left, right) = (x + BESIDE, x + w - BESIDE);
+    b.board(at);
+    b.icon(left, y + 27.0, "tuning", 18.0, SOFT);
+    b.text(left + 28.0, y + 27.0, &s.title, TITLE, true, INK);
+    let wide = b.wide(&s.value, false, SMALL);
+    b.text(right - wide, y + 27.0, &s.value, SMALL, false, FAINT);
+    for (n, i) in s.rows.iter().enumerate() {
+        let (top, on) = (y + BROW + n as f32 * THIN, s.on == Some(n));
+        let mid = top + THIN / 2.0;
+        if on { b.fill([x + 6.0, top, w - 12.0, THIN], R1, LIFT); b.fill([x + 6.0, top + 6.0, 3.0, THIN - 12.0], 1.5, ACCENT) }
+        let bright = if on { INK } else { SOFT };
+        let end = match &i.kind {
+            Kind::Field { says, typing } => {
+                let b4 = [x + from, mid - 11.0, w - from - BESIDE, 22.0];
+                b.fill(b4, R1, WELL);
+                b.edge(b4, R1, if *typing { ACCENT } else { EDGE });
+                let none = says.is_empty() && !typing;
+                let t = b.fit(if none { "Any word" } else { says }, false, SMALL, b4[2] - 22.0);
+                let to = b.text(b4[0] + 8.0, mid, &t, SMALL, false, if none { FAINT } else { INK });
+                if *typing { b.fill([to + 1.0, mid - 7.0, 1.5, 14.0], 0.0, ACCENT) }
+                b4[0]
+            }
+            Kind::Choice { of, at } => {
+                let mut at_x = x + from;
+                b.fill([at_x, mid - 11.0, w - from - BESIDE, 22.0], R1, WELL);
+                let each = (w - from - BESIDE) / of.len() as f32;
+                for (k, s) in of.iter().enumerate() {
+                    if k == *at { b.fill([at_x + 2.0, mid - 9.0, each - 4.0, 18.0], R1 - 1.0, if on { ACCENT } else { TRACK }) }
+                    let t = b.fit(s, k == *at, TINY, each - 8.0);
+                    let long = b.wide(&t, k == *at, TINY);
+                    b.text(at_x + (each - long) / 2.0, mid, &t, TINY, k == *at, if k != *at { FAINT } else if on { ON_ACCENT } else { INK });
+                    at_x += each
+                }
+                x + from
+            }
+            Kind::Step(s) => {
+                b.fill([x + from, mid - 11.0, w - from - BESIDE, 22.0], R1, WELL);
+                for (c, at) in [("‹", x + from + 8.0), ("›", right - 14.0)] { b.text(at, mid - 1.0, c, 17.0, false, if on { ACCENT } else { FAINT }); }
+                let t = b.fit(s, false, SMALL, w - from - BESIDE - 48.0);
+                let long = b.wide(&t, false, SMALL);
+                b.text(x + from + (w - from - BESIDE - long) / 2.0, mid, &t, SMALL, false, INK);
+                x + from
+            }
+            Kind::Slide { part, says } => {
+                let part = part.clamp(0.0, 1.0);
+                b.fill([x + from, mid - 1.5, long, 3.0], 1.5, TRACK);
+                b.fill([x + from, mid - 1.5, long * part, 3.0], 1.5, ACCENT);
+                b.fill([x + from + long * part - 5.0, mid - 5.0, 10.0, 10.0], 5.0, WHITE);
+                let t = b.fit(says, i.moved, SMALL, w - from - long - BESIDE - 12.0);
+                let wide = b.wide(&t, i.moved, SMALL);
+                b.text(right - wide, mid, &t, SMALL, i.moved, if i.moved { ACCENT } else { bright });
+                x + from
+            }
+            Kind::Switch(is) => {
+                b.fill([right - 28.0, mid - 8.0, 28.0, 16.0], 8.0, if *is { ACCENT } else { TRACK });
+                b.fill([if *is { right - 14.0 } else { right - 26.0 }, mid - 6.0, 12.0, 12.0], 6.0, WHITE);
+                right - 28.0
+            }
+            Kind::Fold(open) => {
+                b.text(left, mid, if *open { "–" } else { "+" }, BODY, true, ACCENT);
+                let t = b.wide(&i.value, false, SMALL);
+                b.text(right - t, mid, &i.value, SMALL, false, ACCENT);
+                right - t
+            }
+            _ => right,
+        };
+        let fold = matches!(i.kind, Kind::Fold(_));
+        if i.moved { b.fill([left, mid - 2.5, 5.0, 5.0], 2.5, ACCENT) }
+        let name = if fold { left + 16.0 } else if matches!(i.kind, Kind::Slide { .. } | Kind::Switch(_) | Kind::Info(_)) || i.moved { left + 12.0 } else { left };
+        let t = b.fit(&i.name, fold, SMALL, end - name - 10.0);
+        b.text(name, mid, &t, SMALL, fold, if fold { INK } else if matches!(i.kind, Kind::Info(_)) { FAINT } else { bright });
+    }
+    let room = s.rows.len() as f32 * THIN;
+    b.bar(x + w - 6.0, y + BROW, room, s.over as f32 * THIN, s.all.saturating_sub(s.rows.len()) as f32 * THIN);
+    let foot = y + h - LEG;
+    b.fill([left, foot + 8.0, w - 2.0 * BESIDE, 1.0], 0.0, LINE);
+    let mut mid = foot + 24.0;
+    for (s, lines, tone) in [(&s.help[0], 2, SOFT), (&s.help[1], 1, FAINT)] { for l in b.wrap(s, false, SMALL, w - 2.0 * BESIDE, lines) { b.text(left, mid, &l, SMALL, false, tone); mid += LEAD } }
+}
+/// A line in the middle over the game, that far down the picture: what may be done, by which key, or how it ended.
+pub(crate) fn pill(b: &mut Brush, part: f32, key: &str, s: &str, tone: Tone, great: bool) {
+    let ([w, h], em) = (b.room(), if great { TITLE } else { BODY });
+    let k = if key.is_empty() { 0.0 } else { b.cap_wide(key) + 10.0 };
+    let s = b.fit(s, true, em, w - 64.0 - k);
+    let (long, high) = (b.wide(&s, true, em) + k, em + 21.0);
+    let (x, mid) = ((w - long) / 2.0, h * part + high / 2.0);
+    let at = [x - 16.0, mid - high / 2.0, long + 32.0, high];
+    b.fill(at, R3, BOARD.of(0.92));
+    b.edge(at, R3, EDGE);
+    if k > 0.0 { b.cap(x, mid, key, false); }
+    b.text(x + k, mid, &s, em, true, tone);
+}
+/// A game's own list on the right, over the game: what each is and what it costs, whether it can be had, and which is in hand.
+pub(crate) fn choices(b: &mut Brush, title: &str, rows: &[(String, String, bool)], at: usize, deep: bool) {
+    let [w, h] = b.room();
+    let wide = rows.iter().map(|r| b.wide(&r.0, false, BODY) + b.wide(&r.1, false, SMALL) + 60.0).chain([b.wide(title, true, TITLE) + 32.0]).fold(260.0, f32::max).min(460.0).min(w - 32.0).ceil();
+    // (as many as there is room for, round the one that is chosen)
+    const HIGH: f32 = 32.0;
+    let room = (((h * 0.6) / HIGH) as usize).max(3);
+    let from = (at + 1).saturating_sub(room);
+    let seen = rows.len().saturating_sub(from).min(room);
+    let (x, y) = (w - 20.0 - wide, (h * 0.2).max(20.0));
+    b.board([x, y, wide, BROW + seen as f32 * HIGH + 50.0]);
+    let t = b.fit(title, true, TITLE, wide - 32.0);
+    b.text(x + 16.0, y + 27.0, &t, TITLE, true, INK);
+    for (n, (name, end, can)) in rows.iter().enumerate().skip(from).take(room) {
+        let (top, on) = (y + BROW + (n - from) as f32 * HIGH, n == at);
+        let mid = top + HIGH / 2.0;
+        if on { b.fill([x + 8.0, top + 1.0, wide - 16.0, HIGH - 2.0], R1, if *can { ACCENT } else { LIFT }) }
+        let ink = if on && *can { ON_ACCENT } else if *can { INK } else { FAINT };
+        let e = b.fit(end, false, SMALL, wide * 0.4);
+        let long = b.wide(&e, false, SMALL);
+        b.text(x + wide - 18.0 - long, mid, &e, SMALL, false, if on || !can { ink } else { SOFT });
+        let s = b.fit(name, on, BODY, wide - 48.0 - long);
+        b.text(x + 18.0, mid, &s, BODY, on, ink);
+    }
+    b.bar(x + wide - 6.0, y + BROW, seen as f32 * HIGH, from as f32 * HIGH, rows.len().saturating_sub(seen) as f32 * HIGH);
+    let (mut to, mid) = (x + 16.0, y + BROW + seen as f32 * HIGH + 26.0);
+    for (k, what) in [("A", "Choose"), ("B", if deep { "Back" } else { "Close" })] { to = b.cap(to, mid, k, true) + 8.0; to = b.text(to, mid, what, SMALL, false, FAINT) + 18.0 }
 }
 
 #[cfg(test)]

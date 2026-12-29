@@ -109,17 +109,12 @@ pub(crate) enum Act { Up, Down, Left, Right, Take, Back }
 /// s until a button that is held goes on by itself, and from one time to the next
 const WAITS: f64 = 0.4;
 const AGAIN: f64 = 0.11;
-/// In units of `dot`: how wide what is written over the picture may be, and the arrows on either side of a choice.
+/// In units of `dot`: how wide what is written over the picture may be.
 const WIDE: f32 = 372.0;
-pub(crate) const ARROW: f32 = 12.0;
 /// what it sounds like (`ui/uisound.ts`): Hz, s, how loud; another row, something chosen, and the menu opened or shut
 const MOVED: [f64; 3] = [880.0, 0.035, 0.18];
 const TAKEN: [f64; 3] = [1320.0, 0.07, 0.22];
 const SHOWS: [f64; 3] = [660.0, 0.06, 0.2];
-/// what is written from where in a line; whether it is the one chosen, whether it is over the others; and a bar, from where, and how much of it is full
-#[derive(Default)]
-pub(crate) struct Line { pub cells: Vec<(f32, String)>, pub on: bool, pub head: bool, pub bar: Option<(f32, f32)> }
-pub(crate) fn line(s: impl Into<String>) -> Line { Line { cells: vec![(0.0, s.into())], ..Line::default() } }
 
 pub struct Menu {
     pub open: bool, pub now: Settings, pub asks: Vec<Ask>, /** something of `now` is another since the host last looked */ pub changed: bool,
@@ -480,8 +475,6 @@ impl Menu {
 pub(crate) fn key_of(w: &World, action: &str) -> String { w.input.of(action, false).first().or(w.input.of(action, true).first()).map_or(String::new(), |c| keys::name(c)) }
 /// The unit all that is written on the picture is measured in, in dots of the picture: a 480th of its height, or less where it is narrow.
 pub(crate) fn dot(size: [u32; 2]) -> f32 { (size[1] as f32 / 480.0).min(size[0] as f32 / (WIDE + 24.0)).max(1.0) }
-/// from one line to the next, in the same unit
-pub(crate) const STEP: f32 = 13.0;
 fn east(w: &World) -> f64 { w.site.as_ref().map_or(-76.7, |s| s.place[0]) }
 /// the day and the hour by the sun there
 fn hour(w: &World) -> (i64, f64) { let h = w.date / 3_600_000.0 + east(w) / 15.0; ((h / 24.0).floor() as i64, h.rem_euclid(24.0)) }
