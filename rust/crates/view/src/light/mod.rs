@@ -7,6 +7,7 @@ pub mod air;
 pub use piedmont_engine::sun;
 use air::{luminance, Model, Rgb};
 use piedmont_engine::{looks::{Knob, Numbers}, weather::shut_off};
+use piedmont_tune::{Row, Tuned};
 use piedmont_render::{Light, Sky};
 use std::{f64::consts::PI, sync::Arc};
 
@@ -32,6 +33,41 @@ pub const SEASONS: [(&str, Season); 4] = [
 pub struct Weather { pub grey: f64, pub tint: u32, pub fog: f64 }
 impl Default for Weather { fn default() -> Self { Weather { grey: 0.0, tint: 0xffffff, fog: 1.0 } } }
 
+piedmont_tune::knobs! {
+    /// how the light is made and the picture developed. A game may say otherwise (`engine/looks.rs`), and over that is what somebody turned.
+    pub struct Film "light", "Light and picture" in "day" {
+        exposure: "Exposure", "x", [0.2, 4.0, 0.05], 1.35, "How bright the picture is developed, by day and by night.";
+        contrast: "Contrast", "x", [0.5, 2.5, 0.05], 1.4, "How far light and dark are apart. A night takes less of it.";
+        saturation: "Colour", "x", [0.0, 2.5, 0.05], 1.2, "How strong colours are; 0 is grey.";
+        sky_blue: "Blue of the sky", "", [0.0, 1.0, 0.05], 0.1, "Deepens the blue overhead and leaves the ground alone.";
+        white_balance: "White balance", "", [0.0, 1.0, 0.05], 0.7, "How far the colour of the light is taken out of the picture by day. 0 keeps it all.";
+        local_light: "Lift the shade", "", [0.0, 1.0, 0.05], 0.2, "Brightens large dark parts of the picture, by day.";
+        local_detail: "Local contrast", "", [0.0, 1.5, 0.05], 0.4, "How clearly a thing stands out from what is round it.";
+        haze: "Haze", "x", [0.0, 10.0, 0.1], 1.0, "How thick the air is, against what the season and the weather make of it. This is how far one sees.";
+        haze_high: "Haze reaches up", "m", [50.0, 5000.0, 50.0], 900.0, "How high the layer of haze is." in "high";
+        sun_glow: "Glow round the sun", "", [0.0, 1.0, 0.05], 0.25, "How far the haze lights up toward the sun." in "sun";
+        low_sun: "Gold of a low sun", "", [0.0, 1.0, 0.05], 1.0, "How far evening and morning colour the picture." in "evening";
+        night: "Night sky", "", [0.0, 1.0, 0.01], 0.12, "The light that is left on a night without a moon." in "night";
+        moon: "Moonlight", "", [0.0, 1.0, 0.01], 0.06, "Light of a full moon, against the sun's." in "moon";
+        sky_light: "Light from the sky", "x", [0.0, 4.0, 0.1], 1.7, "What reaches the shade, by day and by night.";
+    }
+}
+impl Film {
+    fn of(n: &Numbers) -> Film {
+        use Knob::*;
+        Film { exposure: n[Exposure], contrast: n[Contrast], saturation: n[Saturation], sky_blue: n[SkyBlue], white_balance: n[WhiteBalance], local_light: n[LocalLight], local_detail: n[LocalDetail], haze_high: n[FogHeight], sun_glow: n[SunGlow], low_sun: n[LowSun], night: n[NightAmbient], moon: n[MoonLight], sky_light: n[SkyLight], ..Film::default() }
+    }
+}
+/// the same, as somebody turns it: what a row comes with is what the game says just now
+struct Turned<'a> { film: &'a mut Film, game: Film }
+impl Tuned for Turned<'_> {
+    fn id(&self) -> &'static str { self.film.id() }
+    fn title(&self) -> &'static str { self.film.title() }
+    fn rows(&self) -> &'static [Row] { Film::ROWS }
+    fn get(&self, key: &str) -> Option<f64> { self.film.get(key) }
+    fn set(&mut self, key: &str, v: f64) { self.film.set(key, v) }
+    fn base(&self, r: &Row) -> f64 { self.game.get(r.key).unwrap_or(r.base) }
+}
 /// how much of what falls on level ground goes back up
 const BOUNCE: Rgb = [0.13, 0.125, 0.085];
 
@@ -76,15 +112,19 @@ fn daylight(m: &Model, up: f64, grey: f64, tint: Rgb) -> Daylight {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Lit { pub lamp: [f32; 4], pub sun: [f32; 4], pub sky: [f32; 4], pub ground: [f32; 4] }
 /// The light, kept from picture to picture: the air is worked out again when the sun has moved enough to see.
-pub struct Sun { pub season: Season, /** what a game may change (`engine/looks.rs`) */ pub look: Numbers, pub weather: Weather, /** what the last sky gave the clouds, and their storms */ pub lit: Lit, pub over: crate::clouds::Sky, model: Option<(f64, f64, Model)>, shut: f64, table: (f64, Arc<Vec<f32>>), stamp: u64, iris: f64 }
-impl Default for Sun { fn default() -> Self { Sun { season: SEASONS[2].1, look: Numbers::default(), weather: Weather::default(), lit: Lit::default(), over: Default::default(), model: None, shut: f64::NAN, table: (f64::NAN, Arc::new(vec![])), stamp: 0, iris: 1.0 } } }
+pub struct Sun { pub season: Season, /** what a game may change (`engine/looks.rs`) */ pub look: Numbers, pub weather: Weather, pub film: Film, /** somebody has had `film` since the last picture */ turned: bool, /** what the last sky gave the clouds, and their storms */ pub lit: Lit, pub over: crate::clouds::Sky, model: Option<(f64, f64, Model)>, shut: f64, table: (f64, Arc<Vec<f32>>), stamp: u64, iris: f64 }
+impl Default for Sun { fn default() -> Self { Sun { season: SEASONS[2].1, look: Numbers::default(), weather: Weather::default(), film: Film::default(), turned: false, lit: Lit::default(), over: Default::default(), model: None, shut: f64::NAN, table: (f64::NAN, Arc::new(vec![])), stamp: 0, iris: 1.0 } } }
 impl Sun {
     pub fn of(season: Season) -> Self { Sun { season, ..Default::default() } }
+    /// its numbers, for whoever turns them before a picture; they are the game's again after it
+    pub fn tuned(&mut self, game: &Numbers, f: &mut dyn FnMut(&mut dyn Tuned)) { let game = Film::of(game); (self.film, self.turned) = (game, true); f(&mut Turned { film: &mut self.film, game }) }
+    /// what the game says of them, before a picture
+    pub(crate) fn told(&mut self, game: Numbers) { self.look = game; if !std::mem::take(&mut self.turned) { self.film = Film::of(&game) } }
     /// `ms`: the time, UTC; `at`: degrees east and north; `look`: which way the picture is taken; `floor`: how high the ground is; `dt`: seconds since the last, or none for a picture on its own
     pub fn sky(&mut self, ms: f64, at: [f64; 2], look: Rgb, floor: f64, dt: Option<f64>) -> Sky {
         let (up, round) = sun::sun(ms, at[1], at[0]);
         let (dir, (moon, phase)) = (sun::way(up, round), sun::moon(ms, at[1], at[0]));
-        let (w, s, k) = (self.weather, self.season, self.look);
+        let (w, s, k) = (self.weather, self.season, self.film);
         let mie = 3.6 + 1.6 * w.grey;
         if self.model.as_ref().is_none_or(|(u, m, _)| (u - up).abs() > if up < 12.0 { 0.08 } else { 0.25 } || (m - mie).abs() > 0.04) { self.model = Some((up, mie, air::sky(up, mie))); self.stamp += 1 }
         // (as is its greyness)
@@ -106,16 +146,16 @@ impl Sun {
         lamp[1] = lamp[1].max(0.02);
         let long = (lamp[0] * lamp[0] + lamp[1] * lamp[1] + lamp[2] * lamp[2]).sqrt();
         let lamp = lamp.map(|v| v / long);
-        let moonlight = k[Knob::MoonLight] * phase * step(moon[1], -0.05, 0.25);
+        let moonlight = k.moon * phase * step(moon[1], -0.05, 0.25);
         let lamp_colour = mix(mix(hex(s.sun.0), hex(0xff8a3d), (golden * 0.85).min(0.95)), hex(0x9fb4de), night);
         // (the lamp is the sun above the clouds: they throw their own shadow)
         let sun = add(by(l.top, day), by(lamp_colour, s.sun.1 * night * moonlight));
         // no night outdoors is black: there is the air's own glow
-        let around = s.ambient.2 * (1.0 + 0.5 * w.grey) * night * (k[Knob::NightAmbient] * 5.2 + 1.2 * moonlight) / PI;
-        let over = by(add(by(l.sky, day * 1.15 / PI), by(mix(hex(s.ambient.0), hex(0x3d4f76), night), around)), k[Knob::SkyLight] * k[Knob::Ambient]);
-        let under = by(add(by(l.ground, day), by(mix(hex(s.ambient.1), hex(0x141b2b), night), around)), k[Knob::SkyLight] * k[Knob::Ambient]);
+        let around = s.ambient.2 * (1.0 + 0.5 * w.grey) * night * (k.night * 5.2 + 1.2 * moonlight) / PI;
+        let over = by(add(by(l.sky, day * 1.15 / PI), by(mix(hex(s.ambient.0), hex(0x3d4f76), night), around)), k.sky_light * self.look[Knob::Ambient]);
+        let under = by(add(by(l.ground, day), by(mix(hex(s.ambient.1), hex(0x141b2b), night), around)), k.sky_light * self.look[Knob::Ambient]);
         // open ground under this sun and sky is the camera's grey; an evening keeps its gold and a night its lamps
-        let (seen, white) = (add(by(l.sun, dir[1].max(0.0)), l.sky), k[Knob::WhiteBalance] * day * (1.0 - 0.75 * low));
+        let (seen, white) = (add(by(l.sun, dir[1].max(0.0)), l.sky), k.white_balance * day * (1.0 - 0.75 * low));
         let lum = luminance(seen);
         let balance = seen.map(|c| (lum / c.max(lum * 0.2)).powf(white));
         let balance = by(balance, 1.0 / luminance(balance));
@@ -131,11 +171,11 @@ impl Sun {
         self.lit = Lit { lamp: v4(lamp, 0.0), sun: v4(by(sun, 1.0 / PI), 0.0), sky: v4(add(by(l.dome, day), by(night_sky, night)), 0.0), ground: v4(by(l.ground, day), 0.0) };
         let light = Light {
             lamp: v4(lamp, night), sun: v4(by(sun, 1.0 / PI), 0.0), sky: v4(over, 0.0), side: v4(by(add(over, under), 0.5), 0.0), ground: v4(under, 0.0),
-            zenith: v4(mix(zenith, l.zenith, day), k[Knob::SunGlow] * open), horizon: v4(mix(horizon, l.away, day), low * open), toward: v4(mix(horizon, l.toward, day), 0.0),
+            zenith: v4(mix(zenith, l.zenith, day), k.sun_glow * open), horizon: v4(mix(horizon, l.away, day), low * open), toward: v4(mix(horizon, l.toward, day), 0.0),
             glow: v4(by(l.sun, day / PI), 0.0), sun_dir: v4(dir, day), disc: v4(disc, 1.0), moon: v4(moon, phase),
-            haze: [(s.fog * w.fog * 2.2) as f32, k[Knob::FogHeight] as f32, floor as f32, 0.0],
-            film: v4(balance, k[Knob::Exposure] * self.iris), grade: [(k[Knob::LowSun] * low * open) as f32, (1.0 + (k[Knob::Contrast] - 1.0) * (1.0 - 0.7 * night)) as f32, k[Knob::Saturation] as f32, k[Knob::SkyBlue] as f32],
-            tone: [(k[Knob::LocalLight] * day) as f32, k[Knob::LocalDetail] as f32, 0.0, 0.0], tint: v4(hex(s.ground), 0.0),
+            haze: [(s.fog * w.fog * 2.2 * k.haze) as f32, k.haze_high as f32, floor as f32, 0.0],
+            film: v4(balance, k.exposure * self.iris), grade: [(k.low_sun * low * open) as f32, (1.0 + (k.contrast - 1.0) * (1.0 - 0.7 * night)) as f32, k.saturation as f32, k.sky_blue as f32],
+            tone: [(k.local_light * day) as f32, k.local_detail as f32, 0.0, 0.0], tint: v4(hex(s.ground), 0.0),
             blade: v4(grade(hex(foot)), dry), tip: v4(grade(hex(tip)), dead), sward: v4(mean, 1.35 + 0.24 / lamp[1].max(0.16)), rule: [0.0756, (tall * 1.05 * 1.3 * 1.5) as f32, 1.0, 0.7],
         };
         Sky { light, table: self.table.1.clone(), stamp: self.stamp }
@@ -161,6 +201,14 @@ mod tests {
                 for (i, v) in m.sun.iter().chain(&m.sky).chain(&m.zenith).chain(&m.toward).chain(&m.away).chain([&sum]).enumerate() { near(*v, n[2 + i], 1e-6, &format!("sky {} number {i}", n[0])) }
             }
         }
+    }
+    #[test]
+    fn every_knob_changes_the_light() {
+        assert_eq!(piedmont_tune::faults(&mut Film::default()), Vec::<String>::new());
+        // a game's numbers and these begin alike
+        assert_eq!(Film::of(&Numbers::default()), Film::default());
+        let of = |f: &Film| { let mut s = Sun { film: *f, ..Sun::default() }; [1_782_061_200_000.0, 1_782_061_200_000.0 + 45_000_000.0, /* a low sun */ 1_782_061_200_000.0 + 25_000_000.0, /* the moon is full */ 1_782_061_200_000.0 + 8.5 * 86_400_000.0].map(|ms| format!("{:?}", s.sky(ms, [-76.7, 39.0], [1.0, 0.0, 0.0], 0.0, None).light)).concat() };
+        assert_eq!(piedmont_tune::idle(&Film::default(), of), Vec::<&str>::new());
     }
     #[test]
     fn a_noon_is_bright_and_a_night_is_not() {

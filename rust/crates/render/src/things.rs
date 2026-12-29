@@ -2,9 +2,6 @@
 use crate::{data::{bytes, Shapes, Thing, DARK}, kit::{How, Kit}, scene::{in_view, Room}, shade::Shade, Gpu};
 use wgpu::{vertex_attr_array as attrs, VertexBufferLayout as Buffer, VertexStepMode::{Instance, Vertex}};
 
-/// m: from further off nothing that only stands about is drawn, and a small thing sooner
-pub const PROPS: f32 = 420.0;
-
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Row { m: [[f32; 4]; 3], tint: [[u8; 4]; 4] }
@@ -26,9 +23,9 @@ impl Things {
     }
     pub fn weight(&self) -> u64 { self.corners.size() + self.idx.size() + self.rows.size() }
     /// puts them in order: those of a shape are drawn at once
-    pub fn aim(&mut self, g: &Gpu, eye: [f64; 3], sight: &[f32; 16], things: &[Thing], props: &[&[Thing]]) {
+    pub fn aim(&mut self, g: &Gpu, eye: [f64; 3], sight: &[f32; 16], things: &[Thing], props: &[&[Thing]], most: f32) {
         // (as far off as 300 times its size, a thing is some three dots)
-        let props: Vec<&Thing> = props.iter().flat_map(|p| p.iter()).filter(|t| { let far = [0, 1, 2].map(|i| t.m[i][3] - eye[i] as f32).iter().map(|v| v * v).sum::<f32>(); let up = if t.m[1][1] > 0.0 { t.m[1][1] } else { (0..3).map(|k| (0..3).map(|i| t.m[i][k] * t.m[i][k]).sum::<f32>()).fold(0.0, f32::max).sqrt() }; far < (self.parts[t.shape as usize].2 * up * 300.0).min(PROPS).powi(2) }).collect();
+        let props: Vec<&Thing> = props.iter().flat_map(|p| p.iter()).filter(|t| { let far = [0, 1, 2].map(|i| t.m[i][3] - eye[i] as f32).iter().map(|v| v * v).sum::<f32>(); let up = if t.m[1][1] > 0.0 { t.m[1][1] } else { (0..3).map(|k| (0..3).map(|i| t.m[i][k] * t.m[i][k]).sum::<f32>()).fold(0.0, f32::max).sqrt() }; far < (self.parts[t.shape as usize].2 * up * 300.0).min(most).powi(2) }).collect();
         (self.seen, self.thrown) = (vec![], vec![]);
         let mut rows: Vec<Row> = Vec::with_capacity(things.len() * 2);
         for all in [false, true] {

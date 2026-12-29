@@ -64,7 +64,7 @@ pub struct Piece { /** each building on it by its middle's bits, and which of `h
 #[derive(Clone, Copy, Debug)]
 pub struct Foot { pub at: [i32; 2], pub part: Part }
 #[derive(Clone, Copy, Debug)]
-pub enum Part { /** from which of `props` to which */ Props(u32, u32), /** of the corners in `houses`, and what it is once it is loose */ Walls(u32, u32, Option<Thing>), Tree(u32), Lamp(u32) }
+pub enum Part { /** from which of `props` to which */ Props(u32, u32), /** of the corners in `houses`, and what it is once it is loose */ Walls(u32, u32, Option<Thing>), Tree(u32), Lamp(u32), /** from which of `wires` to which */ Wires(u32, u32) }
 /// One tree: its foot and how high it is; which kind, how deep in a wood it stands and a number of its own; how far it is turned round, and a quarter of how wide it is against its height; `lean`: how far it has fallen, east and south, 32767 for half a turn.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -111,7 +111,7 @@ pub const DARK: u32 = u32::MAX;
 #[derive(Clone, Copy, Debug)]
 pub struct Puff { pub at: [f32; 3], pub size: f32, pub colour: [f32; 3], pub alpha: f32, pub axis: [f32; 4], pub own: f32, pub seed: f32, pub more: [f32; 2] }
 /// A corner of a triangle that is made for one picture, seen through (`veil.wgsl`): where, its light and how much it covers, and
-/// `more`: nothing, or for the water behind a boat how far across, how old, how strong and how wide it is there. Of a road that
+/// `more`: nothing. Of a road that
 /// somebody built it is the way its face looks.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -157,9 +157,17 @@ pub struct Clouds { pub layers: [[f32; 4]; 4], pub broken: [f32; 3], pub speed: 
 /// What is in the air and on the ground. `side`: of the box round the eye that `count` of them are in; `way`: metres a second, and `gone`: how far they have come at that; `long` and `wide`: of one, m.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Weather { pub side: f32, pub count: u32, pub way: [f32; 3], pub gone: [f32; 3], pub long: f32, pub wide: f32, pub wander: f32, pub cover: f32, pub tint: [f32; 3], /** what has settled: its colour, and how much of it, 0 to 1; and how wet all is, and how much water stands */ pub lies: [f32; 4], pub wet: [f32; 2], /** how hard it rains, 0 to 1 */ pub rain: f32 }
+/// A corner of the strip behind a boat (shaders/wash.wgsl): where it is, east and south, and the way to the boat's right there; how far to that side of its
+/// way it is, m, how old, how far back, m, and how fast the boat was; and half of how wide and how long the boat is, how hard it worked, and how wide its waves open for each metre back
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Wash { pub at: [f32; 2], pub right: [f32; 2], pub on: [f32; 4], pub boat: [f32; 4] }
+/// `mid`: what the maps of it are drawn round
+#[derive(Clone, Debug, Default)]
+pub struct Washes { pub corners: Vec<Wash>, pub mid: [f64; 2] }
 /// The waves there are now, as the engine tells them (`Waves::told`): the wind, the four bands of their lengths, and each wave (shaders/frame.wgsl); and how far the wind has blown over the sea, m, where `shore` does not say.
 #[derive(Clone, Debug)]
-pub struct Swell { pub shore: Option<Shore>, pub breeze: [f32; 4], pub band: [[f32; 4]; 4], pub row: [[f32; 4]; 64], pub fetch: f32 }
+pub struct Swell { /** what boats do to it */ pub wash: Washes, pub shore: Option<Shore>, pub breeze: [f32; 4], pub band: [[f32; 4]; 4], pub row: [[f32; 4]; 64], pub fetch: f32 }
 impl Swell {
     /// how much it leans to and fro altogether, squared, where the wind has come far
     pub fn lean(&self) -> f32 {
@@ -167,7 +175,7 @@ impl Swell {
         self.row.iter().enumerate().map(|(i, r)| 0.5 * (r[2] * r[0].hypot(r[1]) * of(&self.band[(i / 9).min(3)])).powi(2)).sum::<f32>() + 0.0008 + 0.0008 * self.breeze[2]
     }
 }
-impl Default for Swell { fn default() -> Self { Swell { shore: None, breeze: [1.0, 0.0, 0.0, 1e9], band: [[1.0, 0.0, 1.0, 0.0]; 4], row: [[0.0; 4]; 64], fetch: 1.0 } } }
+impl Default for Swell { fn default() -> Self { Swell { wash: Washes::default(), shore: None, breeze: [1.0, 0.0, 0.0, 1e9], band: [[1.0, 0.0, 1.0, 0.0]; 4], row: [[0.0; 4]; 64], fetch: 1.0 } } }
 /// Round the eye, `side` by `side` places `step` m apart: how far the wind has come over the sea, the sixteenth of its logarithm, and metres to the shore. `stamp` is another whenever `dots` are; before there are any it is 0.
 #[derive(Clone, Debug)]
 pub struct Shore { pub corner: [f32; 2], pub step: f32, pub side: u32, pub dots: Arc<Vec<u8>>, pub stamp: u64 }

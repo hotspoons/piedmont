@@ -25,6 +25,9 @@ static ALL: Counted = Counted;
 
 /// m: what is nearer and ahead has to be there before a game begins
 const AROUND: f64 = 300.0;
+/// How much of a picture's time for making things is the map's while some of it is missing. Ground and scenery would take
+/// all of it for minutes, and there would be no small map, no way to anywhere and no races until then.
+const MAP: f64 = 0.3;
 thread_local! { static STUFF: RefCell<Option<piedmont_render::Stuff>> = const { RefCell::new(None) }; }
 /// What needs no map can be made while the map's first files are on their way.
 #[wasm_bindgen]
@@ -105,10 +108,13 @@ impl Page {
         // (and a little more while much is missing)
         self.post.borrow_mut().until = now() + if !self.on { 0.09 } else if self.dress.waiting() >= 12 { 0.005 } else { 0.003 };
         if let Some(ms) = self.slice { self.post.borrow_mut().until = now() + ms / 1000.0 }
+        let making = self.post.borrow().until - now();
+        let part = if self.on && self.atlas.busy() { MAP * making } else { 0.0 };
+        self.post.borrow_mut().until -= part;
         self.share();
         if !self.on && !self.load()? { return Ok(false) }
         if let Some(v) = self.auto { self.game.world.cruise(v, dt) }
-        let raw = self.atlas.pad(&mut self.game.world, self.raw);
+        let raw = if self.menu.turns() { self.raw } else { self.atlas.pad(&mut self.game.world, self.raw) };
         self.game.world.input.pad = self.menu.pad(&mut self.game.world, raw, dt);
         if self.menu.open || self.atlas.open { self.game.world.input.drag = [0.0; 2] }
         self.asked();
@@ -131,8 +137,10 @@ impl Page {
         self.dress.sync(&self.gpu, &mut self.scene, self.game.world.site.as_mut(), false);
         self.lap("dress", &mut from);
         let size = [self.config.width, self.config.height];
+        if part > 0.0 { let mut p = self.post.borrow_mut(); p.until = p.until.max(now() + part) }
         if self.on { self.atlas.draw(&self.gpu, &mut self.scene, &mut self.game.world, size, dt, self.menu.open) }
         self.lap("map", &mut from);
+        self.turn();
         let words = Words { news: &self.news.lines(), panel: &[], menu: Some(&self.menu), aside: if self.menu.open || !self.atlas.shown { 0.0 } else { aside(size) }, gear: self.ears.gear() };
         use wgpu::CurrentSurfaceTexture as C;
         let t = match self.surface.get_current_texture() {
@@ -147,6 +155,11 @@ impl Page {
         self.gpu.queue.present(t);
         self.lap("present", &mut from);
         Ok(self.on)
+    }
+    /// what was moved in the tuning panel is so, for the next picture
+    fn turn(&mut self) {
+        let (sun, scene, w, ears) = (&mut self.sun, &mut self.scene, &mut self.game.world, &mut self.ears);
+        self.menu.turn(&mut |f| { piedmont_view::owners(sun, scene, w, f); ears.tuned(f) })
     }
     /// what the menu asks for
     fn asked(&mut self) {
@@ -210,12 +223,14 @@ impl Page {
     pub fn made(&mut self) -> Vec<f64> { std::mem::take(&mut self.post.borrow_mut().made) }
     /// a key or a mouse's button by the browser's name for it, or `Mouse0` to `Mouse2`
     /// `again`: it goes down only because it is held
-    pub fn key(&mut self, code: &str, down: bool, again: bool) { let w = &mut self.game.world; if !down { w.input.release(code); self.atlas.key_up(code) } else if !self.atlas.key(w, code, again) && !self.menu.key(w, code, again) { w.input.press(code) } }
-    /// Where the mouse is in the picture, 0 to 1 across and down, and whether it was pressed just now. True: the menu has it.
-    pub fn point(&mut self, x: f64, y: f64, pressed: bool) -> bool { let open = self.menu.open; self.menu.point(&mut self.game.world, [x, y], [self.config.width, self.config.height], pressed); open }
+    pub fn key(&mut self, code: &str, down: bool, again: bool) { let w = &mut self.game.world; if !down { if code == "Mouse0" { self.menu.let_go() } w.input.release(code); self.atlas.key_up(code) } else if !self.atlas.key(w, code, again) && !self.menu.key(w, code, again) { w.input.press(code) } }
+    /// Where the mouse is in the picture, 0 to 1 across and down, and whether it was pressed just now. True: the menu or the tuning panel has it.
+    pub fn point(&mut self, x: f64, y: f64, pressed: bool) -> bool { self.menu.point(&mut self.game.world, [x, y], [self.config.width, self.config.height], pressed) }
     /// The mouse on the map: where it is, 0 to 1; `what`: 0 it moved, 1 a button went down, 2 it came up, 3 its wheel turned by `n`; `n`: which button, as a browser counts them. True: the map has it.
     pub fn map_mouse(&mut self, x: f64, y: f64, what: u8, n: f64, shift: bool) -> bool {
         if self.menu.open || !self.on { return false }
+        if what == 2 { self.menu.let_go() }
+        if self.menu.turns() && what == 3 { self.menu.wheel(n); return true }
         self.atlas.pointer(&mut self.game.world, [x, y], [self.config.width, self.config.height], match what { 0 => Mouse::Move, 1 => Mouse::Down(n as u8, shift), 2 => Mouse::Up(n as u8), _ => Mouse::Wheel(n) })
     }
     /// opens the whole map, or shuts it; and a mark on it, metres east and north
@@ -242,7 +257,7 @@ impl Page {
     /// which game is played, for the menu to say
     pub fn playing(&mut self, id: String) { self.menu.playing = id }
     pub fn look(&mut self, x: f64, y: f64) { let d = &mut self.game.world.input.drag; d[0] += x; d[1] += y }
-    pub fn let_go(&mut self) { self.game.world.input.let_go() }
+    pub fn let_go(&mut self) { self.menu.let_go(); self.game.world.input.let_go() }
     /// Begins a TypeScript game, once there is a world to play in (`frame` said true). `call` and `now`: `Played::open`.
     pub fn play(&mut self, call: Function, now: Float64Array) -> Result<(), String> { self.program = Some(hang(&mut self.game, |l, door| played::Played::open(call, now, l, door).map(|p| Box::new(p) as _))?); Ok(()) }
     /// ends it, and gives back what it changed
@@ -289,6 +304,7 @@ impl Page {
             "on": self.on, "time": w.time, "steps": w.steps, "at": [at[0], -at[2], at[1]], "speed": w.heading().1, "name": w.name(), "driven": self.driven, "came": w.site.as_ref().map_or(0, |s| s.changes), "pieces": w.site.as_ref().map_or(0, |s| s.tiles.len()),
             "dressed": self.dress.done(), "far": self.dress.horizon(), "making": self.post.borrow().all, "opened": self.opened.iter().map(|(k, v)| (k.to_string(), (*v).into())).collect::<serde_json::Map<_, _>>(), "breaths": piedmont_engine::files::breaths(), "long": piedmont_engine::files::long(), "wasm": mb(core::arch::wasm32::memory_size(0) as u64 * 65_536), "waiting": w.site.as_ref().map_or(0, Site::waiting) + self.dress.waiting(), "broken": w.site.as_ref().map_or(vec![], |s| s.broken.values().cloned().collect()),
             "triangles": self.scene.triangles, "draws": self.scene.draws, "size": [self.config.width, self.config.height], "card": self.gpu.say(), "cards": self.scene.parts().iter().map(|(k, v)| (k.to_string(), v.map(|v| (v * 100.0).round() / 100.0).to_vec().into())).collect::<serde_json::Map<_, _>>(),
+            "races": self.atlas.races(w),
             "reach": w.site.as_ref().map(|s| s.reach),
             "mb": {"held": mb(held()), "peak": [mb(self.peak.0), self.peak.1], "ground": mb(w.site.as_ref().map_or(0, Site::held)), "card": mb(map + rest), "map": mb(map), "for": self.scene.holds().iter().map(|(k, b)| (k.to_string(), mb(*b).into())).collect::<serde_json::Map<_, _>>(), "most": [mb(self.most.here), mb(self.most.card)]}, "ms": table(&|r| r.seconds * 1000.0 / r.calls.max(1) as f64), "worst": worst,
         }).to_string()
@@ -296,6 +312,7 @@ impl Page {
     /// The last picture again on a canvas nobody sees, and its dots: red, green and blue from the top left. For tests: a
     /// browser without a screen does not give a WebGPU canvas back.
     pub fn picture(&mut self, w: u32, h: u32) -> Promise {
+        self.turn();
         let t = self.gpu.canvas([w, h]);
         // (the scene's pipelines are for the screen's format)
         let mut s = self.scene.like(&self.gpu, COLOR, &piedmont_view::stuff());
