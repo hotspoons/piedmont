@@ -32,6 +32,9 @@ const GREEN: S = [0.31, 0.43, 0.36];
 const GREY: S = [0.52, 0.55, 0.56];
 const RUST: S = [0.4, 0.28, 0.21];
 
+/// is a face of that colour concrete or cut stone? Which of them: true for stone
+pub fn cast(tint: S) -> Option<bool> { if tint == STONE { Some(true) } else { [CONCRETE, PALE, SHADE].contains(&tint).then_some(false) } }
+
 /// what is asked of a bridge. `need`: the longest stretch of road or railway below, where no pier can stand; `water`: of water
 pub struct Facts<'a> { pub on: On, pub class: &'a str, pub long: f64, pub wide: f64, pub high: f64, pub need: f64, pub water: f64, pub radius: f64, pub room: f64, pub tags: &'a Value }
 impl Facts<'_> {

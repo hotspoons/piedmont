@@ -1,10 +1,12 @@
 //! The ground, the roads and the houses of a map as the renderer's pieces, made as the engine's tiles come and go.
 use piedmont_core::Long;
 use image::{imageops::thumbnail, RgbaImage};
-use piedmont_engine::{doors::{self, Home}, bridge::shape, bridgework::rail, lots, parked, part::{Part as Laid, Poi}, files::{breath, doing, Files, Work}, outer::Id, plan::{Building, Plan, Zone}, site::{Key, Site, Tile}, solid::foot, stand::Post, water::Wet};
+use piedmont_engine::plan::{from_ring, paves, within, PAVED};
+use piedmont_engine::{doors::{self, Home}, bridge::{shape, Deck}, bridgework::{cast, rail, Face, Rail}, lots, parked, part::{Part as Laid, Poi}, files::{breath, doing, Files, Work}, outer::Id, plan::{Building, Plan, Zone}, site::{Key, Site, Tile}, solid::foot, stand::Post, water::Wet};
+use piedmont_engine::{green::{self, Green}, night::Town as Town_};
 use crate::{bare::Bare, building::{ccw, footing, hash2, storeys, style_of, DECK}, far::Fars, rooms, shops::Row, signs::{Host, Logos}, drives::Town, house::{Build, Detail}, street::Streets, trees::{self, Grove}};
 use piedmont_core::terrain::rim;
-use piedmont_render::{way, Corner, Foot, Form, Gpu, Level, Noise, Part, Inner, Photo, Piece, Plant, Scene};
+use piedmont_render::{way, Corner, Foot, Form, Gpu, Level, Band, Noise, Part, Inner, Photo, Piece, Plant, Scene};
 use std::{collections::{BTreeMap, BTreeSet}, sync::Arc};
 
 /// how many pieces are asked for before the first of them is there
@@ -12,12 +14,12 @@ const AHEAD: usize = 12;
 /// m: what grows here is made before a piece that is further off
 const SOON: f64 = 300.0;
 /// a piece that was made, and of which tile; or something that grows here
-pub enum Made { Piece { of: Arc<Tile>, piece: Box<Piece> }, /** by the time its turn came it was far behind */ Left(Key, bool), Plant(Box<Plant>), /** a tile of the far ground: its shape and its photograph's name, and then all of it */ Land(Id, Result<(Vec<Corner>, Option<String>), String>), Far(Id, Vec<Corner>, Photo), Bark(usize, Vec<u8>), /** the map's logos, and the sheet they are on */ Logos(Option<Box<Logos>>), Brands(Photo), Noise(Box<Noise>), /** a building's rooms, none where there is no way in, and what lay round it */ Home(doors::Id, Key, Arc<Town>, Option<(Arc<Home>, Box<Inner>)>) }
+pub enum Made { Piece { of: Arc<Tile>, piece: Box<Piece> }, /** by the time its turn came it was far behind */ Left(Key, bool), Plant(Box<Plant>), /** a tile of the far ground: its shape and its photograph's name, and then all of it */ Land(Id, Result<(Vec<Corner>, Option<String>), String>), Far(Id, Vec<Corner>, Photo), Bark(usize, Vec<u8>), /** the map's logos, and the sheet they are on */ Logos(Option<Box<Logos>>), Brands(Photo), Noise(Box<Noise>), /** what towns leave of the stars, and the Milky Way */ Night(Option<Town_>), /** when it is green here */ Green(Option<Green>), Band(Box<Band>), /** a building's rooms, none where there is no way in, and what lay round it */ Home(doors::Id, Key, Arc<Town>, Option<(Arc<Home>, Box<Inner>)>) }
 /// `files` answers under the map's `web` directory, as the engine's do
-pub struct Dress { files: Box<dyn Files<Made>>, asked: BTreeSet<(Key, bool)>, have: BTreeMap<Key, bool>, town: Option<Arc<Town>>, day: f64, /** what grows here, and how much of it is being made */ grove: Option<Arc<Grove>>, /** none: nobody has said yet whether there are any */ logos: Option<Option<Arc<Logos>>>, growing: usize, /** the noise clouds are cut from was asked for */ cut: bool, /** and is there */ sky: bool, pub at_once: usize, /** m: how high over the ground whoever looks is */ pub up: f64, /** made before all others, near or not */ pub need: Vec<Key>, far: Fars, /** buildings whose rooms are being made, and the town of the last on a large map */ homes: BTreeSet<doors::Id>, round: Option<(Key, Arc<Town>)> }
+pub struct Dress { files: Box<dyn Files<Made>>, asked: BTreeSet<(Key, bool)>, have: BTreeMap<Key, bool>, town: Option<Arc<Town>>, day: f64, /** when it is green here was asked for */ green: bool, /** what grows here, and how much of it is being made */ grove: Option<Arc<Grove>>, /** none: nobody has said yet whether there are any */ logos: Option<Option<Arc<Logos>>>, growing: usize, /** the noise clouds are cut from was asked for */ cut: bool, /** and is there */ sky: bool, /** so were the towns' light, and the Milky Way */ night: [bool; 2], pub at_once: usize, /** m: how high over the ground whoever looks is */ pub up: f64, /** made before all others, near or not */ pub need: Vec<Key>, far: Fars, /** buildings whose rooms are being made, and the town of the last on a large map */ homes: BTreeSet<doors::Id>, round: Option<(Key, Arc<Town>)> }
 impl Dress {
     /// `day`: of the year, for what is on the trees; `at_once`: how many pieces go to the card in one picture
-    pub fn new(files: Box<dyn Files<Made>>, day: f64, at_once: usize) -> Self { Dress { files, asked: BTreeSet::new(), have: BTreeMap::new(), town: None, day, grove: None, logos: None, growing: 0, cut: false, sky: false, at_once, up: 0.0, need: vec![], far: Fars::default(), homes: BTreeSet::new(), round: None } }
+    pub fn new(files: Box<dyn Files<Made>>, day: f64, at_once: usize) -> Self { Dress { files, asked: BTreeSet::new(), have: BTreeMap::new(), town: None, day, green: false, grove: None, logos: None, growing: 0, cut: false, sky: false, night: [false; 2], at_once, up: 0.0, need: vec![], far: Fars::default(), homes: BTreeSet::new(), round: None } }
     /// Brings what is on the card in line with the tiles there are; `all`: waits until it is, where one can wait.
     pub fn sync(&mut self, g: &Gpu, scene: &mut Scene, site: Option<&mut Site>, all: bool) {
         let Some(site) = site else { return };
@@ -28,17 +30,20 @@ impl Dress {
         drawn.retain(|k, _| tiles.contains_key(k));
         self.have.retain(|k, fine| tiles.get(k).is_some_and(|t| t.fine != *fine || drawn.get(k).is_some_and(|d| Arc::ptr_eq(d, t))));
         scene.keep(|k| tiles.contains_key(&k));
+        // (what is on the trees goes by it)
+        if !std::mem::replace(&mut self.green, true) { let lat = site.place[1]; self.growing += 1; self.files.want(Work::new(Some("greenness.json".into()), move |b| async move { Made::Green(b.ok().and_then(|b| Green::read(&b, lat))) }).first()) }
         if self.grove.is_none() {
-            let (w, [_, lat], day) = (Arc::new(Grove::of(site.place)), site.place, self.day);
-            scene.bud(g, &w.bud(day, lat));
+            let w = Arc::new(Grove::of(site.place));
             for (i, b) in w.barks().iter().enumerate() { let b = *b; self.growing += 1; self.files.want(Work::new(None, move |_| async move { doing("bark"); Made::Bark(i, trees::sheet::bark(b).await) }).off(SOON)) }
-            for (row, species, kinds, bark) in w.all() { self.growing += 1; self.files.want(Work::new(None, move |_| async move { doing("plant"); Made::Plant(Box::new(Grove::grow(row, species, kinds, bark, day, lat).await)) }).off(SOON)) }
             self.grove = Some(w);
             self.growing += 1;
             self.files.want(Work::new(Some("logos.json".into()), |b| async move { Made::Logos(b.ok().and_then(|b| Logos::read(&b)).map(Box::new)) }).first());
         }
         // (when what is seen first is there: the ground matters more than the sky)
         if !self.cut && (all || self.need.is_empty() && !self.have.is_empty()) { self.cut = true; self.growing += 1; self.files.want(Work::new(None, |_| async { doing("clouds"); Made::Noise(Box::new(crate::clouds::noise().await)) }).first()) }
+        if !std::mem::replace(&mut self.night[0], true) { self.growing += 1; self.files.want(Work::new(Some("nightsky.json".into()), |b| async move { Made::Night(b.ok().and_then(|b| Town_::read(&b))) }).off(SOON)) }
+        // (few places are dark enough, or high enough over the towns)
+        if scene.wants_band() && !std::mem::replace(&mut self.night[1], true) { self.growing += 1; self.files.want(Work::new(None, |_| async { doing("milky way"); Made::Band(Box::new(crate::night::band().await)) })) }
         // (not all at once: by the time the last one is made, something else may be nearer)
         let mut next = site.nearest();
         next.sort_by_key(|t| !self.need.contains(&t.key));
@@ -90,6 +95,16 @@ impl Dress {
                     if all { continue } break
                 }
                 Made::Noise(n) => { self.growing -= 1; self.sky = true; scene.cut(g, &n); continue }
+                Made::Green(w) => {
+                    self.growing -= 1;
+                    site.green = w;
+                    let (grove, day, shift) = (self.grove.clone().expect("it was asked for with the rest"), self.day, green::shift(w.as_ref(), site.place[1]));
+                    scene.bud(g, &grove.bud(day, shift));
+                    for (row, species, kinds, bark) in grove.all() { self.growing += 1; self.files.want(Work::new(None, move |_| async move { doing("plant"); Made::Plant(Box::new(Grove::grow(row, species, kinds, bark, day, shift).await)) }).off(SOON)) }
+                    continue
+                }
+                Made::Night(t) => { self.growing -= 1; site.night = t; continue }
+                Made::Band(b) => { self.growing -= 1; scene.unroll(g, &b); if all { continue } break }
                 Made::Bark(i, b) => { self.growing -= 1; scene.bark(g, i, &b); continue }
             };
             let (key, fine) = (of.key, of.fine);
@@ -252,6 +267,12 @@ async fn cover(t: &Tile, plan: &Plan, kept: &crate::kept::Map) -> Option<Vec<Lev
     // (a tile lies a little askew: some metres from one end to the other)
     let (step, askew) = ([over[0], down[1]], f64::from(N) * over[1].abs().max(down[0].abs()));
     let mut edge = vec![255u8; (N * N) as usize];
+    // where the town is dense, how far each dot is from a kerb and from a wall as well, and how the street there runs
+    const ALL: usize = (N * N) as usize;
+    let mut dense: Vec<f64> = vec![];
+    for i in 0..=8 { for k in 0..=8 { let p = t.spot(f64::from(k) / 8.0, f64::from(i) / 8.0); dense.push(plan.density(p[0], p[1])) } breath().await }
+    let urban = dense.iter().any(|d| *d >= PAVED[0]);
+    let (mut kerb, mut wall) = if urban { (vec![(99f32, 0u8); ALL], vec![99f32; ALL]) } else { (vec![], vec![]) };
     for r in plan.roads.iter() {
         let reach = r.half + r.off.abs() + REACH + askew;
         for (n, w) in r.line.windows(2).enumerate() {
@@ -267,13 +288,40 @@ async fn cover(t: &Tile, plan: &Plan, kept: &crate::kept::Map) -> Option<Vec<Lev
                 let far = right.long(along - along.clamp(0.0, len)) - r.half;
                 let e = &mut edge[y * N as usize + x];
                 *e = (*e).min((64.0 + 191.0 * (far / REACH).clamp(0.0, 1.0)) as u8);
+                if urban && r.kerbed && (far as f32) < kerb[y * N as usize + x].0 { kerb[y * N as usize + x] = (far as f32, (d[1].atan2(d[0]).rem_euclid(std::f64::consts::FRAC_PI_2) / std::f64::consts::FRAC_PI_2 * 128.0) as u8 & 127) }
             } }
         }
         breath().await;
     }
+    if urban { for b in &plan.buildings {
+        let span = |i: usize| { let (a, c) = b.ring.iter().fold((f64::MAX, f64::MIN), |v, p| (v.0.min(p[i]), v.1.max(p[i]))); let reach = PAVED[1] + askew; let (a, c) = ((a - reach - from[i]) / step[i], (c + reach - from[i]) / step[i]); (a.min(c).max(0.0) as usize)..(a.max(c).clamp(-1.0, f64::from(N) - 1.0) + 1.0) as usize };
+        let (xs, ys) = (span(0), span(1));
+        if xs.is_empty() || ys.is_empty() { continue }
+        for y in ys { for x in xs.clone() {
+            let i = y * N as usize + x;
+            if f64::from(kerb[i].0) > PAVED[1] || wall[i] <= 0.0 { continue }
+            piedmont_engine::files::looked(b.ring.len());
+            let p = [0, 1].map(|i| from[i] + (x as f64 + 0.5) * over[i] + (y as f64 + 0.5) * down[i]);
+            wall[i] = wall[i].min(if within(&b.ring, p[0], p[1]) { 0.0 } else { from_ring(&b.ring, p[0], p[1]) as f32 });
+        } }
+        breath().await;
+    } }
+    let floor = |x: u32, y: u32| {
+        let i = (y * N + x) as usize;
+        if !urban || f64::from(kerb[i].0) > PAVED[1] { return false }
+        let (u, v) = ((f64::from(x) + 0.5) / 32.0, (f64::from(y) + 0.5) / 32.0);
+        let (c, r) = ((u as usize).min(7), (v as usize).min(7));
+        let at = |r: usize, c: usize| dense[r * 9 + c];
+        let row = |r: usize| at(r, c) + (at(r, c + 1) - at(r, c)) * (u - c as f64);
+        paves(row(r) + (row(r + 1) - row(r)) * (v - r as f64), f64::from(kerb[i].0.max(0.0)), f64::from(wall[i]))
+    };
     let rgba = RgbaImage::from_fn(N, N, |x, y| {
         let (i, k) = ((x as usize * 2 + 1) * c.w / (2 * N as usize), (y as usize * 2 + 1) * c.h / (2 * N as usize));
-        image::Rgba([((f32::from(c.data[k * c.w + i]) / 4.0 - 1.5) * 60.0).clamp(0.0, 255.0) as u8, (kept.all[(y / 2 * (N / 2) + x / 2) as usize] * 255.0).round() as u8, tall[((y / EACH) * (N / EACH) + x / EACH) as usize], edge[(y * N + x) as usize]])
+        let (mut red, mut green) = (((f32::from(c.data[k * c.w + i]) / 4.0 - 1.5) * 60.0).clamp(0.0, 255.0) as u8, (kept.all[(y / 2 * (N / 2) + x / 2) as usize] * 255.0).round() as u8);
+        // (how the street runs goes into their last bits, where a town may be paved)
+        if urban { let a = kerb[(y * N + x) as usize]; if a.0 < 20.0 { (red, green) = (red & 0xf0 | a.1 >> 3, green & 0xf8 | a.1 & 7) } }
+        let high = tall[((y / EACH) * (N / EACH) + x / EACH) as usize];
+        image::Rgba([red, green, if floor(x, y) { 0 } else { 64 + (u32::from(high) * 191 / 255) as u8 }, edge[(y * N + x) as usize]])
     });
     Some(levels(rgba))
 }
@@ -337,16 +385,50 @@ fn sign(b: &Building, row: Option<&Row>, ground: crate::building::Ground, pois: 
     };
     out.names(&host, &here, town, logos, lamps);
 }
+/// How rain and wheels come at a concrete face of a deck: what it is and the numbers of each of its corners, for `cast_look`. `near`: the cut the last one was at.
+fn weathers(d: &Deck, f: &Face, stone: bool, near: &mut usize) -> (u8, [[f64; 4]; 4]) {
+    let far = |k: usize, p: &[f64; 3]| (d.rows[k].p[0] - p[0]).long(d.rows[k].p[1] - p[2]);
+    // (its faces come one cut after the other)
+    let mut at = |p: &[f64; 3]| {
+        let mut k = (*near).min(d.rows.len() - 1);
+        while k + 1 < d.rows.len() && far(k + 1, p) < far(k, p) { k += 1 }
+        while k > 0 && far(k - 1, p) < far(k, p) { k -= 1 }
+        *near = k;
+        let r = &d.rows[k];
+        (r.s + (p[0] - r.p[0]) * r.d[0] + (p[2] - r.p[1]) * r.d[1], [p[0] - r.p[0], p[2] - r.p[1]])
+    };
+    let s = [0, 1, 2, 3].map(|i| at(&f.at[i]));
+    let long = |a: usize, b: usize| (f.at[b][0] - f.at[a][0]).long(f.at[b][2] - f.at[a][2]);
+    let runs = (s[0].0 - s[2].0).abs() > 0.8 * long(0, 3).max(long(1, 2)) && (s[0].0 - s[1].0).abs() < 0.3;
+    // what stands across the deck is measured along itself
+    let (a, b) = if long(0, 1) > long(1, 2) { (0, 1) } else { (1, 2) };
+    let l = long(a, b).max(1e-6);
+    let way = [(f.at[b][0] - f.at[a][0]) / l, (f.at[b][2] - f.at[a][2]) / l];
+    let (lo, hi) = f.at.iter().fold((f64::MAX, f64::MIN), |v, p| (v.0.min(p[1]), v.1.max(p[1])));
+    let parapet = matches!(d.work.rail, Rail::Barrier | Rail::Balustrade);
+    let u = [0, 1, 2].map(|i| f.at[1][i] - f.at[0][i]);
+    let v = [0, 1, 2].map(|i| f.at[2][i] - f.at[1][i]);
+    let (nx, nz) = (u[1] * v[2] - u[2] * v[1], u[0] * v[1] - u[1] * v[0]);
+    let inward = nx * s[0].1[0] + nz * s[0].1[1] < 0.0;
+    // under a parapet the rain comes from the top of that
+    let from = if f.rail.is_none() && runs && parapet && hi - lo > 0.05 { 0.85 } else { 0.0 };
+    let stands = f.rail.is_some() && inward;
+    let what = if stone { 2 } else { u8::from(stands) };
+    let each = if stone || !runs { 0.0 } else { 6.0 };
+    let foot = if stands { 0.0 } else { 9.6 };
+    (what, [0, 1, 2, 3].map(|i| { let p = f.at[i]; [if runs { s[i].0 } else { p[0] * way[0] + p[2] * way[1] }, hi - p[1] + from, p[1] - lo + foot, each] }))
+}
 /// The bridges here, or the tunnels: each belongs a piece at a time to the ground it is over, or under.
 async fn decks(t: &Tile, town: &Town, deep: bool, out: &mut Build, feet: &mut Vec<Foot>) {
     for d in town.plan.decks.all.iter().filter(|d| d.under.is_some() == deep) {
         let mine: Vec<bool> = d.rows.windows(2).map(|w| t.ground((w[0].p[0] + w[1].p[0]) / 2.0, (w[0].p[1] + w[1].p[1]) / 2.0).is_some()).collect();
         if !mine.contains(&true) { continue }
-        let mut had = BTreeSet::new();
+        let (mut had, mut near) = (BTreeSet::new(), 0);
         for f in shape(&town.plan, d, &|k| mine[k], &|p| t.beside(p[0], p[1])) {
             if f.paved || !f.seen { continue }
             let first = out.v.len() as u32;
-            out.plain(&f.at.map(|p| [p[0], -p[2], p[1]]), f.tint);
+            let at = f.at.map(|p| [p[0], -p[2], p[1]]);
+            match cast(f.tint).filter(|_| !deep) { Some(stone) => { let (what, say) = weathers(d, &f, stone, &mut near); out.cast(&at, f.tint, what, |i| say[i]) } None => out.plain(&at, f.tint) }
             let Some((k, side)) = f.rail else { continue };
             let to = out.v.len() as u32;
             // (its faces follow each other for the most part)

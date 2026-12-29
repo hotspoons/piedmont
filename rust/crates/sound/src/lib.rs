@@ -43,7 +43,7 @@ pub struct Ears {
     pub sfx: Sfx, pub motor: Motor, pub changes: gears::Changes,
     /** the engine of the car one got out of, which goes on turning where it stands: its idle */ parked: Option<(Source, f64)>,
     seat: Option<Seat>, car: ride::Car, ride: ride::Ride, place: place::Place, passing: others::Passing, feet: others::Feet, riding: Riding, last: Option<At>, landed: bool, struck: f64, wrecks: f64, horned: f64, beat: f64, boom: bool, roars: bool, later: Vec<(f64, &'static str, Play)>,
-    near: Vec<others::Passer>, highway: (f64, f64), flash: f64,
+    near: Vec<others::Passer>, highway: (f64, f64), /** how many strokes of lightning have been heard, or will be */ strokes: u64,
 }
 
 /// what is underfoot or under a wheel, as far as a sound cares
@@ -345,19 +345,14 @@ impl Ears {
         f.highway = self.highway.1;
         f.people = w.people.all.iter().filter(|p| (p.at[0] - eye[0]).abs() < 40.0 && (p.at[1] - eye[2]).abs() < 40.0).count() as f64;
         self.place.tick(&mut self.sfx, Some(&Map(s)), eye);
-        // thunder, as often as the towers about flash, and as late as it is far (the light itself is not drawn yet)
-        let rate: f64 = w.weather.cells.iter().map(|c| c.flashes).sum();
-        self.flash -= rate / 60.0 * 0.1;
-        if rate > 0.0 && self.flash <= 0.0 {
-            self.flash = -(1.0 - self.sfx.chance() * 0.999).ln();
-            let mut at = self.sfx.chance() * rate;
-            if let Some(c) = w.weather.cells.iter().find(|c| { at -= c.flashes; at <= 0.0 }) {
-                let (a, r) = (self.sfx.chance() * std::f64::consts::TAU, c.radius * self.sfx.chance());
-                let p = [c.x + a.cos() * r, floor + 800.0, c.z + a.sin() * r];
-                let d = (p[0] - eye[0]).long(p[2] - eye[2]);
-                if d < 14_000.0 { self.later.push((self.sfx.now + d / 343.0, if d < 1400.0 { "thunder.near" } else { "thunder.far" }, Play { near: (d * 0.5).clamp(80.0, 4000.0), rank: Some(Rank::Loud), ..Play::at([p[0], p[1], p[2]], (1.0 - d / 15_000.0).max(0.1)) })) }
-            }
-        } else if rate == 0.0 { self.flash = 1.0 }
+        // thunder, of the strokes that are seen, and as late as each is far
+        let l = &w.weather.lightning;
+        if let Some(s) = l.last.filter(|_| l.count != self.strokes) {
+            let p = [s.x, floor + 800.0, s.z];
+            let d = (p[0] - eye[0]).long(p[2] - eye[2]).long(if s.ground { 0.0 } else { s.height });
+            if d < 14_000.0 { self.later.push((self.sfx.now + (d / 343.0 - l.age).max(0.0), if d < 1400.0 { "thunder.near" } else { "thunder.far" }, Play { near: (d * 0.5).clamp(80.0, 4000.0), rank: Some(Rank::Loud), ..Play::at(p, (1.0 - d / 15_000.0).max(0.1)) })) }
+        }
+        self.strokes = l.count;
     }
     /// everything about it as JSON, for whoever measures
     pub fn state(&self) -> serde_json::Value {
