@@ -85,7 +85,8 @@ Escape menu (tap a key to set it, hold it to add a second).
 | Small map: closer / further out / its own zoom again | = / − / 0 | can be bound |
 | Open or fold the list of objectives | O | can be bound |
 | Hide the interface | M | |
-| Next way of getting about (Shift+Tab: the one before) | Tab | |
+| Next way of getting about (Shift+Tab: the one before) | Tab | D-pad right, left |
+| A new one of the vehicle the switch lands on | hold Tab, half a second | hold D-pad right or left |
 | Free camera / back to where you were | V | |
 | On foot / back | B | |
 
@@ -133,7 +134,9 @@ nothing to hold out, unless the world or the game gives drivers one. People run 
 **The D-pad** belongs to the game you are playing, which says what it does. In a game's own menu it moves, A
 chooses and B leaves. Where a game has a list of objectives and says nothing else, ◀ and ▶ go through it (Q / E),
 and on foot with more than one spell ▼ is the next spell. Otherwise ▼ opens the whole map and shuts it again. While nothing has a use for ◀ and ▶ they change what you get about in: the one before and the
-next, as Shift+Tab and Tab do. A game that keeps you in one vehicle, or a button you have bound yourself, comes first.
+next, as Shift+Tab and Tab do. Held for half a second as
+it lands on a vehicle, there is a new one without a scratch on the nearest road and you are in it; the old one stays
+parked, and the last six of those are kept. A game that keeps you in one vehicle, or a button you have bound yourself, comes first.
 
 The gamepad's B button is "back" in menus and is left free on the road.
 

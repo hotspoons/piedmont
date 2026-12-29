@@ -188,6 +188,7 @@ import { chaseLook, tiltUp, upLimit, LOWEST } from './game/move/chaselook'
 import { ArmOut, sidearm, type WorldArms } from './game/powers/armout'
 import { heldOf } from './game/npc/held'
 import { DoorButton, doorOrBlow, inFight } from './game/move/doorbutton'
+import { NEW_HOLD_S, Spares, newSpot, type Spot } from './game/move/newcar'
 import { BARE, CarGear, GEAR_HOLD_S, GEAR_REACH, gearRows } from './game/modes/gear'
 import { ProgramMenus } from './game/session/programmenu'
 import { GamePolicy, resolveUiMode, type HudPart, type UiMode } from './game/session/gamepolicy'
@@ -1262,7 +1263,7 @@ const moorings = new Moorings({
 let toPlace: Point[] | null = null
 let toPlaceAt = 0
 /** everything left standing about goes, and the world's own are put out again */
-function clearLeft(): void { heaps.clear(); left.clear(); moorings.clear(); toPlace = null; for (const k of kerbed.splice(0)) { k.remove(); returnParked(k.spot) } }
+function clearLeft(): void { heaps.clear(); spares.clear(); left.clear(); moorings.clear(); toPlace = null; for (const k of kerbed.splice(0)) { k.remove(); returnParked(k.spot) } }
 
 /** the parked cars whose place a vehicle has that asks to be parked (`places.parked`), and those looked at already */
 const kerbed: { spot: ParkedSpot; remove: () => void }[] = []
@@ -1347,6 +1348,8 @@ document.body.append(ridePrompt.root)
 /** the pad's button that is the door pressed and the reset held (move/doorbutton.ts) */
 const door = new DoorButton()
 const holdSign = new HoldSign()
+/** the switch between vehicles, held for a new one (move/newcar.ts) */
+const swap = new DoorButton(NEW_HOLD_S), spares = new Spares()
 /** a game's own menu (api.ui.menu) */
 const programMenu = new ProgramMenuView((i) => (ownMenu.open ? ownMenu : game?.menus)?.choose(i), () => (input.onPad ? { pick: 'A', back: 'B' } : { pick: 'Enter', back: 'Esc' }))
 document.body.append(holdSign.root, programMenu.root)
@@ -2625,6 +2628,7 @@ async function openLevel(id: string) {
     else toast(`${lvl.player.vehicle} has no usable model — driving the default body`, 'warn', 5000)
   }
   levelCar = { vehicle: playerVehicle, model: playerModel }
+  levelBody = playerModel?.object.clone(true) ?? null
   const report = await applyLevel(lvl, {
     world: site?.manifest.slug ?? '',
     setTimeLocal: (date, time) => {
@@ -4296,6 +4300,8 @@ let carRolled = 0
 let carRidden: Ridden | null = null
 /** the car the level gave the player, for when they come back to it from another */
 let levelCar: { vehicle: VehicleDoc | null; model: CarModel | null } = { vehicle: null, model: null }
+/** its body as it came, without a dent: what a new one is copied from */
+let levelBody: THREE.Object3D | null = null
 /** the ones that are not being driven, standing where they were left */
 const garage: OwnCar[] = []
 /** more of them than this and the furthest goes, once it is out of sight */
@@ -4380,6 +4386,65 @@ function useCar(o: OwnCar): void {
   if (garage.length <= GARAGE) return
   const p = playerPos(), far = [...garage].sort((a, b) => b.car.pos.distanceToSquared(p) - a.car.pos.distanceToSquared(p))[0]
   if (far.car.pos.distanceTo(p) > 250) dropCar(far)
+}
+/** in something there can be another of: not on foot, not an animal, and not up in the air */
+function inVehicle(): boolean {
+  if (drive.on) return drive.car instanceof RapierCar
+  const row = me?.held ? me.row : null
+  return !!row?.board && !row.animal && !row.boards && (row.medium === 'water' || me!.state.grounded)
+}
+/** the switch has gone down: what it landed on may be held for a new one */
+function swapPress(code: string): void { if (mayPick() && inVehicle()) swap.press(code); else swap.drop() }
+function tickSwap(dt: number): void {
+  if (swap.button && !inVehicle()) swap.drop()
+  if (swap.button && swap.step(dt, input.isDown(swap.button)) === 'hold') freshOne()
+}
+/** a new one of what the player is in, on the nearest road with them in it; the old one stays where it stands */
+function freshOne(): boolean {
+  const id = currentMode()
+  if (!id || !site || !me || !inVehicle()) return false
+  const from = whereFrom(), row = modeRow(id), at: Spot = { x: from.at.x, z: from.at.z, yaw: from.yaw - Math.PI / 2 }, need = Math.max(6, 2 * (row.board?.size[0] ?? 2) + 2)
+  const standing = [{ x: at.x, z: at.z }, ...garage.map((o) => o.car.pos), ...left.list.map((l) => l.box.at)]
+  const free = (x: number, z: number) => {
+    const y = site!.groundAt(x, z)
+    return y !== null && standing.every((p) => Math.hypot(p.x - x, p.z - z) >= need) && !site!.insideBuilding(x, z) && !site!.treesNear(x, z, 2).length && !parkedNear(x, z, 4.5) && (traffic?.entityNear({ x, y: y + 0.6, z }, 5) ?? null) === null
+  }
+  let to: Spot | null
+  if (row.medium === 'water') {
+    // clear of the old one, on whichever side there is water
+    const side = [1, -1].map((k) => waterRoom(row, { x: at.x - Math.sin(at.yaw) * need * k, z: at.z + Math.cos(at.yaw) * need * k }, me!.around, 60)).find((p) => p && Math.hypot(p.x - at.x, p.z - at.z) >= need * 0.7)
+    to = side ? { x: side.x, z: side.z, yaw: at.yaw } : null
+  } else to = newSpot(at, (x, z) => besideRoad(x, z, 400), free)
+  if (!to) { toast('no room for a new one here', 'info', 1600); return false }
+  if (drive.on) {
+    const old = drive.car!, o = id === 'drive' ? null : definedCar(id, to, to.yaw)
+    if (id !== 'drive' && !o) return false
+    setDrive(false)
+    if (o) useCar(o)
+    else {
+      // the level's own is built as it is first driven (setDrive)
+      standCarDown()
+      drive.car = null
+      carMove = undefined
+      mounted = null
+      playerVehicle = levelCar.vehicle
+      playerModel = levelCar.model && levelBody ? { ...levelCar.model, object: levelBody.clone(true) } : levelCar.model
+    }
+    setDrive(true)
+    drive.car!.place(to.x, to.z, to.yaw)
+    if (o?.vehicle?.mounts?.length) { bare.delete(o.car); void armCar(o.car) }
+    drive.snapCam = true
+    spares.add(() => { const g = garage.find((x) => x.car === old); if (g) dropCar(g) })
+  } else {
+    const l = me.getOff()
+    if (!l) return false
+    const s = left.add(l)
+    me.enter(id, { at: { x: to.x, y: (site.groundAt(to.x, to.z) ?? from.at.y) + 0.5, z: to.z }, yaw: to.yaw + Math.PI / 2, vel: { x: 0, y: 0, z: 0 } })
+    embody()
+    spares.add(() => { if (left.list.includes(s)) left.remove(s) })
+  }
+  modeName.show(row.name, 'a new one; the old one stays where it is', '', '', modeIcon(id, row))
+  return true
 }
 function dropCar(o: OwnCar): void {
   if (garage.includes(o)) garage.splice(garage.indexOf(o), 1)
@@ -4708,7 +4773,8 @@ function tickDoor(dt: number): void {
   const what = door.button ? door.step(dt, input.isDown(door.button)) : null
   if (!door.button) input.claim('door', null)
   if (what) hotkey(what === 'press' ? 'enter' : 'recover')
-  holdSign.show(door.progress, me?.held && me.row?.boards ? 'Hold: set free' : 'Hold: reset')
+  if (swap.progress > 0) holdSign.show(swap.progress, 'Hold: a new one')
+  else holdSign.show(door.progress, me?.held && me.row?.boards ? 'Hold: set free' : 'Hold: reset')
 }
 /** the G key: into what is nearest, or out of what you are in */
 function inOrOut(): boolean {
@@ -6199,6 +6265,7 @@ function tickBeast(dt: number, want: Intent): void {
   if (!me?.row) return
   const s = me.state, row = me.row, act = people.crowd?.me.f.act, down = act === 'down' || act === 'out' || act === 'stagger'
   const pressed = mouseFists.strike || input.tapped('strike')
+  if (bites()) mouseFists.strike = false
   if (pressed && bites() && !down) {
     const found = toBite()[0]
     mouth.press(found?.aim ?? null, s.grounded && !s.wet && s.speed < 1.5 && Math.hypot(want.fwd, want.side) < 0.2)
@@ -6293,7 +6360,7 @@ addEventListener('keydown', (e) => {
     if (currentMode()) e.preventDefault()
     return
   }
-  if (action && hotkey(action, e.shiftKey)) { e.preventDefault(); return }
+  if (action && hotkey(action, e.shiftKey)) { if (action === 'drive') swapPress(e.code); e.preventDefault(); return }
   // a menu of the game's has these to itself, and a key a program named is its own where the player has bound nothing
   if (input.claimed(e.code)) { e.preventDefault(); return }
   if ((!action || action === 'gear') && game?.menus.key(e.code)) { e.preventDefault(); return }
@@ -6625,7 +6692,8 @@ function frame() {
   if (!menu.open && !finishView.open && !minimap?.open) {
     // a button that is a blow in a fight, or a helicopter's pedal, is not also the headlights or the missile
     const scheme = me?.held ? me.row?.scheme ?? null : null, afoot = !!me?.held && me.afoot, own = new Set([...input.ownPad(scheme, handsUp(), afoot), ...beastPad()])
-    for (const a of PAD_HOTKEYS) if (a === 'airLights' || a === 'airRocket' ? !!scheme && !afoot && !(a === 'airRocket' && beast()) && SCHEME_ACTIONS[scheme].includes(a) && input.padHotkey(a) : input.padHotkey(a, own)) hotkey(a)
+    for (const a of PAD_HOTKEYS) if (a === 'airLights' || a === 'airRocket' ? !!scheme && !afoot && !(a === 'airRocket' && beast()) && SCHEME_ACTIONS[scheme].includes(a) && input.padHotkey(a) : input.padHotkey(a, own)) { hotkey(a); if (a === 'drive') swapPress((settings.data.pad.drive ?? []).find((b) => input.isDown(b)) ?? '') }
+    tickSwap(real)
     tickDoor(real)
     tickGear(real)
     // the D-pad is the game's (api.ui.on); under it, what a game has whose program bound nothing
@@ -6635,9 +6703,9 @@ function frame() {
       if (b === 'down' && game && me?.afoot && powers.choosesSpell) powers.hands({ cast: false, nextSpell: true, nextWeapon: false, fire: false }, camera, field)
       // and under that, down is the whole map, left and right the vehicle before and the next, as Tab does (Rich, 2026-12-28)
       else if (b === 'down' && !padTaken('b13')) { if (minimap) { openMap(true); break } }
-      else if ((b === 'left' || b === 'right') && mayPick() && !padTaken(b === 'left' ? 'b14' : 'b15')) hotkey('drive', b === 'left')
+      else if ((b === 'left' || b === 'right') && mayPick() && !padTaken(b === 'left' ? 'b14' : 'b15')) { hotkey('drive', b === 'left'); swapPress(b === 'left' ? 'b14' : 'b15') }
     }
-  } else { door.drop(); gearHold.drop(); input.claim('door', null); input.claim('gear', null); if (!minimap?.open) holdSign.show(0, '') }
+  } else { door.drop(); swap.drop(); gearHold.drop(); input.claim('door', null); input.claim('gear', null); if (!minimap?.open) holdSign.show(0, '') }
   // the frame's own clock, for the performance panel: `real` is the gap between frames, and the
   // work we do inside this function is measured separately so the two can be compared
   const cpu0 = performance.now()

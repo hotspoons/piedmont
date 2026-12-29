@@ -46,7 +46,7 @@ export const ACTION_LABELS: Record<Action, string> = {
   steerLeft: 'Steer left',
   steerRight: 'Steer right',
   handbrake: 'Handbrake',
-  drive: 'Next way of getting about (Shift: previous)',
+  drive: 'Next way of getting about (Shift: previous); held on a vehicle: a new one',
   freefly: 'Fly free of the body / back to it',
   walk: 'On foot / back',
   enter: 'Get in, on or out',
