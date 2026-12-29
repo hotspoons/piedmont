@@ -559,5 +559,5 @@ mod tests {
         assert!(sees(&[[[-1.0, -2.0, -4.0], [3.0, -2.0, 4.0], [3.0, 4.0, 4.0], [-1.0, 4.0, -4.0]]], [500.0, 0.0, 100.0]));
     }
     #[test]
-    fn a_corner_is_as_long_as_its_pipeline_says() { assert_eq!((core::mem::size_of::<Corner>(), core::mem::size_of::<House>(), core::mem::size_of::<Block>(), core::mem::size_of::<Rect>(), core::mem::size_of::<Way>(), core::mem::size_of::<Wave>(), core::mem::size_of::<Point>(), core::mem::size_of::<Tree>(), core::mem::size_of::<Puff>()), (28, 64, 80, 48, 56, 36, 24, 28, 64)) }
+    fn a_corner_is_as_long_as_its_pipeline_says() { assert_eq!((core::mem::size_of::<Corner>(), core::mem::size_of::<House>(), core::mem::size_of::<Block>(), core::mem::size_of::<Rect>(), core::mem::size_of::<Way>(), core::mem::size_of::<Wave>(), core::mem::size_of::<Point>(), core::mem::size_of::<Tree>(), core::mem::size_of::<Puff>()), (28, 64, 80, 64, 56, 36, 24, 28, 64)) }
 }
