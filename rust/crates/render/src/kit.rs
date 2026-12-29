@@ -30,6 +30,7 @@ pub fn photo(d: &wgpu::Device, q: &wgpu::Queue, p: Option<&Photo>) -> wgpu::Text
 }
 /// `common`: what every program of the scene reads; `plain`: the least of it, for what draws what the others read
 pub struct Kit { pub common: wgpu::BindGroup, pub layout: wgpu::BindGroupLayout, pub plain: wgpu::BindGroup, least: wgpu::BindGroupLayout, pub(crate) frame: wgpu::Buffer, /** the lamps round the eye */ pub lamps: wgpu::Buffer, table: wgpu::Texture, samplers: [wgpu::Sampler; 3], made: [wgpu::TextureView; 6], stamp: u64 }
+const ADDS: wgpu::BlendState = { let c = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add }; wgpu::BlendState { color: c, alpha: c } };
 /// how a pipeline is unlike the others
 #[derive(Clone, Copy, Default)]
 pub struct How<'a> {
@@ -38,6 +39,8 @@ pub struct How<'a> {
     pub behind: bool, pub bias: i32,
     /// straight onto a picture of this kind, with no depth
     pub flat: Option<wgpu::TextureFormat>, pub blend: bool,
+    /// its light comes to what is there
+    pub adds: bool,
     /// how much it covers of a dot is said by how many of its samples it takes
     pub soft: bool,
 }
@@ -98,7 +101,7 @@ impl Kit {
             // depth is 1 at the eye and 0 as far as can be
             depth_stencil: h.flat.is_none().then(|| wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: Some(!h.behind), depth_compare: Some(if h.behind { wgpu::CompareFunction::GreaterEqual } else { wgpu::CompareFunction::Greater }), stencil: Default::default(), bias: wgpu::DepthBiasState { constant: h.bias, slope_scale: h.bias as f32 / 4.0, clamp: 0.0 } }),
             multisample: wgpu::MultisampleState { count: if h.flat.is_some() { 1 } else { SAMPLES }, alpha_to_coverage_enabled: h.soft, ..Default::default() },
-            fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some(&fs), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format: h.flat.unwrap_or(HDR), blend: h.blend.then_some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })] }),
+            fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some(&fs), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format: h.flat.unwrap_or(HDR), blend: if h.adds { Some(ADDS) } else { h.blend.then_some(wgpu::BlendState::ALPHA_BLENDING) }, write_mask: wgpu::ColorWrites::ALL })] }),
         })
     }
     /// what the shaders are told of this picture; gives back what is seen in it

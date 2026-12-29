@@ -1,5 +1,6 @@
 //! The renderer, the same in a window and in a page: a device, something to draw on and plain scene data come in. It
 //! knows no window, file, thread or clock, and nothing of the game.
+mod bolt;
 mod chart;
 mod clouds;
 mod data;
@@ -12,6 +13,7 @@ mod puffs;
 mod veils;
 mod scene;
 mod shade;
+mod stars;
 mod swell;
 mod round;
 mod things;
@@ -19,6 +21,7 @@ mod timer;
 pub mod wgsl;
 pub use chart::{Chart, Ink, Look, Mesh, Patch, Sheet, Stroke, RUNS};
 pub use clouds::STORM;
+pub use data::{Band, Night, Star};
 pub use data::{Foot, Wash, Washes, Part, far_idx, far_rim, way, Block, Bud, Clouds, Corner, Eye, Form, Grown, House, Lamp, Level, Light, Noise, Photo, Piece, Plant, Point, Puff, Veil, Letters, Rect, Shapes, Sky, Sprig, Storm, Stuff, Thing, Tree, Wave, Way, Weather, Shore, Swell, DARK, OFF, QUADS, ROUND};
 pub use round::{Sees, Wet};
 pub use scene::{clip, inner::{Inner, Leaf}, traced::{Seen, Tracer}, Scene, Shot, DRY};

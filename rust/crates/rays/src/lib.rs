@@ -90,12 +90,12 @@ fn see(binding: u32, v: &TextureView) -> Entry<'_> { Entry { binding, resource: 
 ///
 /// Never less than a world can be shown with; an error where not even that is left beside the game.
 fn share(has: Option<u64>, share: f32, held: u64) -> Result<u64, String> {
-    let (all, mb) = (has.unwrap_or(FEW), |b: u64| b / 1_000_000);
+    let (all, mb) = (has.unwrap_or(UNSAID), |b: u64| b / 1_000_000);
     if all / 5 * 4 < held + BESIDES + LEAST { return Err(format!("too little memory: {} {} MB, the usual picture holds {}, and rays need at least {} more", if has.is_some() { "the card has" } else { "the card doesn't say what it has, so it is taken to have" }, mb(all), mb(held), mb(BESIDES + LEAST))) }
     Ok(((all as f64 * f64::from(share) / 100.0) as u64).saturating_sub(held + BESIDES).max(LEAST))
 }
 /// what a card is taken to have that does not tell; what grass, trees, the pictures of the denoiser and the arena's empty end take; and the least a map is shown with
-const FEW: u64 = 4 << 30;
+const UNSAID: u64 = 4 << 30;
 const BESIDES: u64 = 400 << 20;
 const LEAST: u64 = 512 << 20;
 impl Rays {

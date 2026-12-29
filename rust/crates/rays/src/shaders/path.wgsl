@@ -39,6 +39,22 @@ fn free_way_(o: vec3f, d: vec3f, reach: f32) -> bool {
   while (rayQueryProceed(&q)) { let c = rayQueryGetCandidateIntersection(&q); if (is_there(tri_of(c.instance_custom_data + c.geometry_index, c.primitive_index, c.barycentrics), o + d * c.t, d, 0.004)) { rayQueryConfirmIntersection(&q); } }
   return rayQueryGetCommittedIntersection(&q).kind == RAY_QUERY_INTERSECTION_NONE;
 }
+fn star_hash(p: vec3f) -> f32 { let q = fract(p * 0.3183099 + vec3f(0.71, 0.113, 0.419)) * 17.0; return fract(q.x * q.y * q.z * (q.x + q.y + q.z)); }
+/// points on a grid round the eye, three sizes of it; a stand-in for the real ones (stars.wgsl), which are a list that no ray meets
+fn stars(d: vec3f) -> vec3f {
+  var sum = vec3f(0);
+  for (var k = 0; k < 3; k++) {
+    let q = d * (130.0 + f32(k) * 85.0);
+    let cell = floor(q);
+    let h = star_hash(cell);
+    if (h < 0.98) { continue; }
+    let to = distance(q, cell + 0.5 + 0.7 * (vec3f(star_hash(cell + 1.7), star_hash(cell + 3.3), star_hash(cell + 5.9)) - 0.5));
+    let core = pow(1.0 - smoothstep(0.0, 0.19, to), 2.0) + pow(1.0 - smoothstep(0.0, 0.45, to), 6.0) * 0.28;
+    let twinkle = 0.72 + 0.28 * sin(frame.eye.w * (1.3 + 2.0 * h) + h * 31.4);
+    sum += mix(vec3f(1, 0.92, 0.82), vec3f(0.78, 0.86, 1), star_hash(cell + 11.0)) * core * twinkle * smoothstep(-0.02, 0.3, d.y) * (0.35 + 0.65 * pow(h, 6.0)) * (1.0 - f32(k) * 0.22);
+  }
+  return sum;
+}
 /// the sky as the eye has it: with the sun, the moon, the stars and the clouds (sky.wgsl)
 fn sky_seen(d: vec3f, uv: vec2f) -> vec3f {
   let night = 1.0 - frame.sun_dir.w; var c = dome(d);

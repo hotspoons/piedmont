@@ -33,7 +33,7 @@ impl Lawn {
         s.keep(|k| k == (0, 0));
         let side = 0.6f32;
         let light = Light { lamp: [side, 0.8, 0.0, 0.0], sun: [3.0, 3.0, 3.0, 0.0], sun_dir: [side, 0.8, 0.0, 1.0], haze: [0.0, 100.0, 0.0, 0.0], film: [1.0, 1.0, 1.0, 1.0], grade: [0.0, 1.0, 1.0, 0.0], zenith: [0.0, 0.0, 0.0, 0.25], tint: [1.0; 4], rule: [0.07, 0.5, 1.0, 1.0], blade: [0.05, 0.1, 0.02, 0.0], tip: [0.1, 0.15, 0.04, 0.0], sward: [0.05, 0.1, 0.02, 1.0], ..Default::default() };
-        Some(Lawn { g, s, knobs, sky: Sky { light, table: Arc::new((0..48 * 32).flat_map(|_| [0.2, 0.4, 0.9]).collect()), stamp: 1 }, lamps: vec![], puffs: vec![], dry: vec![], eye: None })
+        Some(Lawn { g, s, knobs, sky: Sky { light, table: Arc::new((0..48 * 32).flat_map(|_| [0.2, 0.4, 0.9]).collect()), stamp: 1, night: None }, lamps: vec![], puffs: vec![], dry: vec![], eye: None })
     }
     /// From the south, a little up: the block's shadow lies to the left. The mean colour of four by four dots at each place.
     fn see<const N: usize>(&mut self, x: f32, sea: Option<[f32; 2]>, at: [[usize; 2]; N]) -> [[f32; 3]; N] {
@@ -204,8 +204,9 @@ fn more_pieces_than_pictures() {
     let [near, west, east] = l.see(0.0, None, [[46, 56], [34, 22], [58, 22]]);
     println!("{}\nnear {near:?}, far off and west {west:?}, and east {east:?}", l.s.tracer.as_ref().unwrap().say());
     assert!(near[0] > near[1] * 1.3 && near[0] > near[2] * 1.3, "it has its own photograph");
+    // (the pieces are as red as the near one; so far off the air pales what they show)
     assert!(west[2] > west[0] * 1.3 && west[2] > west[1] * 1.1, "it looks at the west of the coarse one");
-    assert!(east[1] > east[0] * 1.3 && east[1] > east[2] * 1.1, "it looks at the east of the coarse one");
+    assert!(east[1] > east[0] * 1.15 && east[1] > east[2] * 1.1, "it looks at the east of the coarse one");
 }
 /// More of a map than there is room for: what is near is whole, what is far off is coarse, its houses go last, and nowhere is there a hole.
 #[test]

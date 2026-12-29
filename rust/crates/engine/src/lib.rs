@@ -40,6 +40,8 @@ pub mod registry;
 pub mod rides;
 pub mod roads;
 pub mod net;
+pub mod green;
+pub mod night;
 pub mod route;
 pub mod site;
 pub mod solid;
