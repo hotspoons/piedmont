@@ -1,7 +1,7 @@
 //! A baked map: its manifest, its ground streamed round the player, and what lies on it (plan.rs).
 //! `x` is metres east of the map's anchor, `z` metres south, `y` up.
 use piedmont_core::Long;
-use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, pack, terrain::{bytes_slowly, grid_slowly, heights_slowly, stride_for, wall, Grid}};
+use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, pack, terrain::{bytes_slowly, grid_slowly, heights_slowly, rim, stride_for, wall, Grid}};
 use crate::{doors::Doors, bridge::Bridges, files::{breath, Files, Work}, outer::{self, Id, Lie, Outer}, parked::Group, part::Part, plan::{network_of, Plan}, solid::Posts, streams::Beds, water::{fall, Waters, Wet}};
 use serde_json::Value;
 use std::{collections::{BTreeMap, BTreeSet, VecDeque}, ops::Deref, sync::{atomic::{AtomicI32, Ordering::Relaxed}, Arc, OnceLock}};
@@ -38,6 +38,7 @@ impl Tile {
         let per = |p: [f64; 2], n: usize| [(p[0] - o[0]) / (n - 1) as f64, (p[1] - o[1]) / (n - 1) as f64];
         let (along, down) = (per(a, cols), per(b, rows));
         wall(&mut mesh);
+        hang(&mut mesh);
         breath().await;
         let crowns = match pack::file(&bytes, "chm.png") { Some(b) => bytes_slowly(b, breath).await.ok().map(|(w, h, data)| Crowns { w, h, data }), None => None };
         Ok(Tile { beds: OnceLock::new(), posts: OnceLock::new(), heads: OnceLock::new(), cars: OnceLock::new(), key, fine, mesh, photo: e.photo.clone(), crowns, cols, rows, from: o, along, down })
@@ -76,6 +77,31 @@ impl Tile {
         let h = |i: usize, k: usize| p(i, k)[1];
         Some((u, v, (h(i, k) * (1.0 - fu) + h(i + 1, k) * fu) * (1.0 - fv) + (h(i, k + 1) * (1.0 - fu) + h(i + 1, k + 1) * fu) * fv))
     }
+}
+
+/// m: how far along its edge the ground is looked at for how much a tile beside it may differ; a little more than its widest squares
+const SPAN: f64 = 24.0;
+/// m: what the wall hangs down where the ground is flat, and at most
+const HANGS: [f64; 2] = [0.6, 14.0];
+/// Lets the wall round a tile down. Two tiles never have quite the same edge: each has its outermost posts from its own
+/// heights, half a dot in, and a coarse one leaves out most of them. The one beside it comes and goes and changes its
+/// level, so it is not asked: the higher of the two reaches as far down as its own ground does within some metres.
+fn hang(m: &mut Grid) {
+    let (edge, n) = (rim(m.cols, m.rows), m.cols * m.rows);
+    let at = |i: usize| [m.pos[i * 3], m.pos[i * 3 + 1], m.pos[i * 3 + 2]].map(f64::from);
+    // (inwards as well: the slope across the edge is what it is not measured at)
+    let step = |r: usize| { let (c, k) = (r % m.cols, r / m.cols); [if c == 0 { r + 1 } else if c == m.cols - 1 { r - 1 } else { r }, if k == 0 { r + m.cols } else if k == m.rows - 1 { r - m.cols } else { r }] };
+    let low: Vec<([f64; 3], f64)> = edge.iter().map(|r| { let p = at(*r); (p, step(*r).iter().map(|i| { let q = at(*i); p[1] - (q[1] - p[1]).abs() }).fold(p[1], f64::min)) }).collect();
+    let down: Vec<f64> = (0..edge.len()).map(|k| {
+        let p = low[k].0;
+        let mut least = low[k].1;
+        for way in [1, edge.len() - 2] {
+            let mut j = k;
+            for _ in 0..edge.len() { j = (j + way) % (edge.len() - 1); let q = low[j]; least = least.min(q.1); if (q.0[0] - p[0]).long(q.0[2] - p[2]) > SPAN { break } }
+        }
+        ((p[1] - least) * 1.25 + HANGS[0]).min(HANGS[1])
+    }).collect();
+    for (k, d) in down.iter().enumerate() { m.pos[(n + edge.len() + k) * 3 + 1] -= *d as f32 }
 }
 
 /// Bytes the map's ground may take: `here`, in this program's memory, and on the `card`, with all that stands on it.
@@ -553,3 +579,41 @@ impl Site {
     }
 }
 
+
+#[cfg(test)]
+mod seams {
+    use super::*;
+    use piedmont_core::terrain::{grid, Raster};
+    /// Two tiles beside each other on rough ground, of every pair of levels: all along their border the wall of the higher one reaches the lower one.
+    #[test]
+    fn the_wall_of_a_tile_reaches_the_ground_beside_it() {
+        const N: usize = 128;
+        let (z, x, y) = (16u32, 18800, 25060);
+        let bounds = [0, 1].map(|i| tile_bounds(z, x + i, y));
+        let anchor = Anchor::new(bounds[0][0], bounds[0][1], 0.0);
+        for rough in [0.0, 0.3, 2.0] {
+            // hills, and a bank as steep as a road's cutting that runs across the border and along it
+            let hill = |u: f64, v: f64| 40.0 + rough * ((u * 9.0).sin() * 6.0 + (v * 23.0).cos() * 3.0 + (v * 61.0 + u * 17.0).sin()) + if v > 0.4 && v < 0.43 { rough * 2.0 } else { 0.0 } + if u > 1.0 { rough * 0.5 } else { 0.0 };
+            let make = |i: usize, stride: usize| {
+                let data = (0..N * N).map(|k| hill(i as f64 + ((k % N) as f64 + 0.5) / N as f64, ((k / N) as f64 + 0.5) / N as f64) as f32).collect();
+                let mut m = grid(&Raster { w: N, h: N, data }, &TileFrame { bounds: bounds[i], anchor }, stride);
+                wall(&mut m);
+                hang(&mut m);
+                m
+            };
+            for (a, b) in [(1, 1), (1, 4), (4, 1), (4, 4)] {
+                let (a, b) = (make(0, a), make(1, b));
+                // its edge there, from the north: how high it is and how low its wall goes
+                let side = |m: &Grid, c: usize| { let all = rim(m.cols, m.rows); let n = m.cols * m.rows + all.len(); (0..m.rows).map(|r| { let i = r * m.cols + c; let k = all.iter().position(|e| *e == i).unwrap(); [f64::from(m.pos[i * 3 + 2]), f64::from(m.pos[i * 3 + 1]), f64::from(m.pos[(n + k) * 3 + 1])] }).collect::<Vec<_>>() };
+                let (p, q) = (side(&a, a.cols - 1), side(&b, 0));
+                let at = |l: &[[f64; 3]], z: f64| { let k = l.partition_point(|v| v[0] < z).clamp(1, l.len() - 1); let (a, b) = (l[k - 1], l[k]); let t = (z - a[0]) / (b[0] - a[0]); [1, 2].map(|i| a[i] + (b[i] - a[i]) * t) };
+                let (from, to) = (p[0][0].max(q[0][0]), p[p.len() - 1][0].min(q[q.len() - 1][0]));
+                for i in 0..=2000 {
+                    let z = from + (to - from) * f64::from(i) / 2000.0;
+                    let ([h, low], [h2, low2]) = (at(&p, z), at(&q, z));
+                    assert!(if h > h2 { low < h2 } else { low2 < h } || (h - h2).abs() < 1e-6, "{rough} {i}: {h} to {low}, {h2} to {low2}");
+                }
+            }
+        }
+    }
+}

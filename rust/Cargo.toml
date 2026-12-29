@@ -27,6 +27,8 @@ incremental = true
 # tests simulate minutes of physics
 [profile.dev]
 opt-level = 1
+# (where a panic was, and no more: a debugger wants `CARGO_PROFILE_DEV_DEBUG=full`)
+debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 3
 debug = false
