@@ -50,6 +50,9 @@ it. Start only at a node with bit 2, and aim only for a node with bit 1, unless 
 
 Roads that only cross at different heights share no node.
 
+A node has the height of the drawn roads that meet there. Where none does, only ways nobody draws, it has the height of the
+bare earth.
+
 ## Edges
 
 An edge is a stretch of one road between two nodes. It runs the way the road's line is drawn, so `edge_s0` is less than `edge_s1`.
