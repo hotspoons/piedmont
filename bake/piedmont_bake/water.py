@@ -54,6 +54,8 @@ KINDS = tuple(WIDTHS)
 RUNNING = ("river", "stream", "canal", "ditch", "tidal_channel")
 #: m across: a wider river is a body of water with its own shores and not a ribbon along a line
 WIDE_M = 90.0
+#: a mapped river is left out where its ribbons lie over this much of it
+COVERED = 0.8
 #: m: how far off the line its polygon may still be, and the side of a reach of a wide river that falls
 OFF_BANK_M = 12.0
 REACH_M = 400.0
@@ -122,6 +124,17 @@ def _banks(P: np.ndarray, nrm: np.ndarray, tree, polys: list, width: float) -> t
     left, right = np.where(have, left, -width / 2), np.where(have, right, width / 2)
     left, right = _soft(_median(left, 3), 1.5), _soft(_median(right, 3), 1.5)
     return (left + right) / 2, np.maximum(right - left, 1.0), used
+
+
+def _covered(body, ribbons: list[tuple[np.ndarray, np.ndarray]]) -> float:
+    """What part of a mapped river its ribbons (points, widths) lie over. A river wider than `WIDE_M` holds the line for a few
+    stations only, and the ribbon there is no wider than a brook: then the polygon is the river."""
+    strips = []
+    for P, wide in ribbons:
+        for k in range(len(P) - 1):
+            if not np.array_equal(P[k], P[k + 1]):
+                strips.append(LineString([P[k], P[k + 1]]).buffer(max(wide[k], wide[k + 1]) / 2 + 1.0, quad_segs=2))
+    return body.intersection(shapely.union_all(strips)).area / body.area if strips else 0.0
 
 
 def _whole(g) -> list:
@@ -303,7 +316,7 @@ def measure(site_dir: Path, cache: Path | None = None, out_dir: Path | None = No
     for g in polys:
         shapely.prepare(g)
     tree = shapely.STRtree(polys) if polys else None
-    banked: dict[int, float] = {}  # body -> metres of line that has its banks from it
+    banked: dict[int, list[int]] = {}  # body -> the lines that have their banks from it
 
     lines, rows = [], []
     for f in feats:
@@ -339,7 +352,7 @@ def measure(site_dir: Path, cache: Path | None = None, out_dir: Path | None = No
         if banks:
             shift, wide, used = banks
             for k in used:
-                banked[running[k]] = banked.get(running[k], 0.0) + ln.length
+                banked.setdefault(running[k], []).append(len(rows))
             P = P + nrm * shift[:, None]
             if len(P) > 4:
                 ends = P[[0, -1]].copy()
@@ -404,7 +417,7 @@ def measure(site_dir: Path, cache: Path | None = None, out_dir: Path | None = No
     areas = []
     for n, (p, kind, body) in enumerate(bodies):
         # the ribbons are this river already
-        if n in banked and body.area < WIDE_M * banked[n]:
+        if n in banked and _covered(body, [(rows[k]["P"], rows[k]["wide"]) for k in banked[n]]) >= COVERED:
             continue
         whole = _whole(body)
         if kind in RUNNING:
