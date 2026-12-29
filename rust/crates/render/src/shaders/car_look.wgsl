@@ -4,8 +4,9 @@
 // What a car is made of: `car_look`, from what is known of a dot to a surface, as `road_look` does it for streets. It is the
 // shader place `car.look` of docs/dev/makers.md: it knows neither weather nor lamps nor shadow, and the ray tracer calls the same.
 /// A dot of a car. `at`, `n`: in its own metres, nose +x, up +y, right +z; `see`: the way to the eye there; `part`: 1 paint, 2 glass, 3 trim, 4 a head lamp, 5 a tail lamp, 6 the plate, 7 rubber, 8 a rim (`PART` of view/figures/models.rs);
-/// `tint`: its colour, or on lamps and plates the place on them, 0 to 1 across and up; `own`: a number of this car's, 0 to 1; `on`: are its lamps lit; `px`: m a dot
-struct Car { at: vec3f, n: vec3f, see: vec3f, part: u32, tint: vec3f, own: f32, on: f32, px: f32 }
+/// `tint`: its colour, or on lamps and plates the place on them, 0 to 1 across and up; `own`: a number of this car's, 0 to 1; `on`: are its lamps lit; `px`: m a dot;
+/// `says`: 1 it brakes, 2 and 4 its left and its right indicator are bright just now, 8 it goes back
+struct Car { at: vec3f, n: vec3f, see: vec3f, part: u32, tint: vec3f, own: f32, on: f32, px: f32, says: u32 }
 /// how much of a clear coat lies over it, 0 to 1, and what shines by itself
 var<private> coat: f32 = 0.0;
 var<private> shines: vec3f = vec3f(0);
@@ -58,6 +59,9 @@ fn car_look(k: Car) -> Surface {
       coat = 1.0 - dust; let head = k.part == 4u;
       let lean = clamp(vec2f(k.see.z * sign(p.z), k.see.y) / max(abs(k.see.x), 0.35), vec2f(-1.2), vec2f(1.2));
       let q = clamp(k.tint.xy - lean * vec2f(0.10, 0.16), vec2f(0), vec2f(1)); let soft = max(k.px * 4.0, 0.02);
+      // the outer end of each is the indicator, amber when it is bright
+      let turns = select(0.0, 1.0, (k.says & select(2u, 4u, p.z > 0.0)) != 0u) * within(abs(q.x - 0.88) - 0.09, soft) * (1.0 - 0.7 * dust);
+      let amber = turns * (2.2 + 5.0 * night) * vec3f(1.0, 0.27, 0.008);
       let rim = 1.0 - smoothstep(0.0, 0.10, min(min(q.x, 1.0 - q.x), min(q.y, 1.0 - q.y)));
       if (head) {
         // two bowls beside each other, a lens in each, and a strip under them that burns by day too
@@ -67,7 +71,7 @@ fn car_look(k: Car) -> Surface {
         var c = mix(vec3f(0.022), vec3f(0.55, 0.57, 0.6) * facet * (0.35 + 1.6 * r), bowl);
         c = mix(c, vec3f(0.10, 0.11, 0.125) + 0.4 * smoothstep(0.16, 0.0, length(b - vec2f(-0.06, 0.07))), lens);
         c = mix(c, vec3f(0.5), strip); c *= 1.0 - 0.75 * rim;
-        shines = k.on * (1.0 - 0.8 * dust) * vec3f(1.0, 0.95, 0.86) * (night * (26.0 * within(r - 0.15, 0.12) + 2.2 * bowl) + (0.55 + 3.0 * night) * strip);
+        shines = k.on * (1.0 - 0.8 * dust) * vec3f(1.0, 0.95, 0.86) * (night * (26.0 * within(r - 0.15, 0.12) + 2.2 * bowl) + (0.55 + 3.0 * night) * strip) + amber;
         return Surface(mix(c, earth, dust), k.n, 0.25, 0.45 * bowl, open);
       }
       // a red cover with ribs in it: a guide of light that runs round near its frame, a darker chamber within, and near the middle of the car the white one for going back
@@ -75,7 +79,10 @@ fn car_look(k: Car) -> Surface {
       let white = within(abs(q.x - 0.12) - 0.09, soft) * within(abs(q.y - 0.5) - 0.3, soft);
       let b = q - vec2f(0.61, 0.5); let r = length(b * vec2f(1.6, 2.6)); let round_ = length(max(abs(b) - vec2f(0.24, 0.2), vec2f(0))) + min(max(abs(b.x) - 0.24, abs(b.y) - 0.2), 0.0); let ring = within(abs(round_ - 0.07) - 0.035, soft);
       var c = mix(vec3f(0.13, 0.004, 0.005) * (0.6 + 0.8 * q.y), vec3f(0.36, 0.014, 0.013), ring) * ribs; c = mix(c, vec3f(0.34, 0.33, 0.33) * ribs, white); c *= 1.0 - 0.8 * rim;
-      shines = k.on * night * (1.0 - white) * (1.0 - 0.7 * rim) * ribs * vec3f(1.0, 0.035, 0.022) * (0.4 + 3.4 * ring + 1.4 * exp(-r * r * 5.0)) * (1.0 - 0.7 * dust);
+      shines = k.on * night * (1.0 - white) * (1.0 - 0.7 * rim) * ribs * vec3f(1.0, 0.035, 0.022) * (0.4 + 3.4 * ring + 1.4 * exp(-r * r * 5.0)) * (1.0 - 0.7 * dust) + amber;
+      // braking shows by day too, and so does the white one
+      if ((k.says & 1u) != 0u) { shines += (1.0 - white) * (1.0 - 0.6 * rim) * (1.0 - turns) * ribs * vec3f(1.0, 0.03, 0.018) * (1.1 + 4.0 * night) * (0.8 + 1.8 * ring + 1.2 * exp(-r * r * 5.0)) * (1.0 - 0.6 * dust); }
+      if ((k.says & 8u) != 0u) { shines += white * ribs * vec3f(1.0, 0.95, 0.88) * (1.3 + 5.0 * night) * (1.0 - 0.6 * dust); }
       return Surface(mix(c, earth, dust), k.n, 0.3, 0.0, open);
     }
     case 6u: {

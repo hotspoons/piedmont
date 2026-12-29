@@ -11,6 +11,8 @@ type V = [f64; 3];
 struct Player { t: f64, held: Vec<&'static str>, tap_at: f64, was: Option<(V, f64)>, chased: V, stuck: f64, stuck_at: V, side_until: f64, side: bool, landed: bool, ward_at: f64, camp: Option<V>, looked: bool, way: Vec<[f64; 2]>, way_to: V, way_at: f64, said: String }
 
 fn flat(a: V, b: V) -> f64 { (a[0] - b[0]).hypot(a[2] - b[2]) }
+/// the spell in hand
+fn picked(w: &World) -> &str { w.board.person.spells.iter().find(|s| s.picked).map_or("", |s| &s.name) }
 /// a way on foot past the houses, as places 2 m apart; none: straight there
 fn route(w: &World, from: V, to: V) -> Vec<[f64; 2]> {
     use std::collections::{BTreeMap, BinaryHeap};
@@ -54,8 +56,7 @@ impl Player {
     }
     fn think(&mut self, w: &mut World) {
         let me = w.here();
-        let read = |name: &str| w.board.score.split(" | ").find_map(|s| s.strip_prefix(name)?.trim().parse::<f64>().ok());
-        let (health, breath) = (read("Health").unwrap_or(140.0), read("Breath").unwrap_or(0.0));
+        let (health, breath) = (w.board.person.health.unwrap_or(1.0) * 140.0, w.board.person.breath.unwrap_or(0.0) * 100.0);
         if health <= 0.0 { return }
         let foe = w.board.marks.iter().filter(|m| m.kind == Kind::Foe).map(|m| m.at).filter(|a| (a[1] - me[1]).abs() < 4.0).min_by(|a, b| flat(*a, me).total_cmp(&flat(*b, me)));
         let Some((mut to, mut what)) = w.board.waypoint.clone() else { return };
@@ -122,7 +123,7 @@ impl Player {
         let me = w.here();
         let d = flat(foe, me);
         let off = self.look(w, [foe[0], foe[1] + 0.25, foe[2]]);
-        if !w.board.score.ends_with("Spark") { self.tap(w, "KeyZ", 0.1) }
+        if picked(w) != "Spark" { self.tap(w, "KeyZ", 0.1) }
         else if breath >= 12.0 && off < 0.09 && d < 45.0 { self.tap(w, "KeyT", 0.36) }
         else if d < 1.9 { if health < 60.0 && (self.t * 0.7).fract() < 0.5 { self.hold("KeyI") } else { self.tap(w, "KeyJ", 0.25) } }
         // out of breath: away from them, backwards, until there is some again
@@ -139,7 +140,7 @@ impl Player {
         let post = [foe[0] + (me[0] - foe[0]) / l * 49.0, foe[1] + 16.0, foe[2] + (me[2] - foe[2]) / l * 49.0];
         self.fly(w, post, 0.0);
         let off = self.look(w, [foe[0], foe[1] + 0.25, foe[2]]);
-        let hand = w.board.score.rsplit(" | ").next().unwrap_or("").to_string();
+        let hand = picked(w).to_string();
         if health < 70.0 && self.t > self.ward_at && breath >= 42.0 {
             if hand == "Ward" { let at = self.tap_at; self.tap(w, "KeyT", 0.15); if self.tap_at != at { self.ward_at = self.t + 9.5 } } else { self.tap(w, "KeyZ", 0.1) }
         } else if hand != "Spark" { self.tap(w, "KeyZ", 0.1) }

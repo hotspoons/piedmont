@@ -166,12 +166,14 @@ async fn kerb(t: &Tile, plan: &Plan, made: &Ways, who: usize, clear: &[(P, f64)]
 
 /// One that was moved: where it stood, and where it is now.
 pub struct Loose { pub car: Parked, pub at: V, pub turn: Quat, body: Option<RigidBodyHandle> }
+impl Loose { pub fn body(&self) -> Option<RigidBodyHandle> { self.body } }
 /// Which of them are more than a picture.
 #[derive(Default)]
 pub struct Standing { armed: BTreeMap<Key, (Parked, RigidBodyHandle)>, pub loose: BTreeMap<Key, Loose>, /** driven off by somebody: nobody else parks there */ taken: BTreeSet<Key>, looked: Option<([f64; 2], u64, usize)>, told: Option<(u64, usize, u32, u64)>, changes: u64 }
 impl Standing {
     /// is its place empty?
     pub fn left(&self, k: &Key) -> bool { self.loose.contains_key(k) || self.taken.contains(k) }
+    pub(crate) fn body(&self, k: Key) -> Option<RigidBodyHandle> { self.loose.get(&k).and_then(|l| l.body) }
     pub fn solid(&self) -> usize { self.armed.len() + self.loose.values().filter(|l| l.body.is_some()).count() }
 }
 fn body(p: &mut Physics, at: V, q: Quat, half: V) -> RigidBodyHandle {

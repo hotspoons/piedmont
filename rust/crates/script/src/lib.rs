@@ -4,7 +4,7 @@
 //!
 //! Three things go between them: `NOW` numbers both can read and write, so that a frame costs no call for each; `num`,
 //! a question with a number for an answer; and `ask`, anything rarer, as JSON. `ABI` there and here is their version.
-use piedmont_engine::{arms::{Blast, Numbers}, car::{turn, Controls}, looks::Ease, modes::{place::From, row::Body, Intent}, physics::{only, Layer}, registry::Rate, rides, Board, vehicles::colour, weather::Choice, Game, Kind, Mark, World};
+use piedmont_engine::{armout::{ArmOut, Held, IDS}, arms::{Blast, Glow, Noise, Numbers}, car::{turn, Controls}, looks::Ease, modes::{place::From, row::Body, Intent}, physics::{only, Layer}, registry::Rate, rides, Board, Person, Spell, vehicles::colour, weather::Choice, Game, Kind, Mark, World};
 use serde_json::{json, Value};
 use std::{cell::{Cell, RefCell}, ptr::NonNull, rc::Rc};
 
@@ -208,6 +208,39 @@ impl Door for Hands<'_> {
             "say" => { w.said.push(text(&v)); Value::Null }
             "title" => { w.board.title = text(&v); Value::Null }
             "board" => { (w.board.goal, w.board.score) = (text(&v[0]), text(&v[1])); Value::Null }
+            // a gun that is held out, or in a hand on foot: what it is and whether it is aimed; what a driver is lent; and what came of the trigger
+            "gun" => { let o = &mut w.arms.out; (o.game, o.given) = (true, v[0].as_str().and_then(Held::named).map(|h| (h, v[1] == true))); Value::Null }
+            "lent" => json!((w.arms.numbers.hand as usize).checked_sub(1).and_then(|i| IDS.get(i))),
+            "fired" => { w.arms.out.fired(n(&v)); Value::Null }
+            "aircraft" => { w.arms.craft = v != false; Value::Null }
+            "shot" => { let at = [n(&v[0]), n(&v[2]), -n(&v[1])]; w.arms.flashes.push((at, 0.9, 0.0)); w.arms.unheard.push((Noise::Gun, at)); Value::Null }
+            // spells and rounds as they fly, and what they do to all that is no person: `field` in main.ts
+            "glows" => {
+                w.arms.glows = v.as_array().into_iter().flatten().take(160).map(|g| { let p = |i: usize| [n(&g[i]), n(&g[i + 2]), -n(&g[i + 1])]; Glow { at: p(0), tail: p(3), tint: colour(g[6].as_str().unwrap_or("")).unwrap_or([1.0; 3]), size: n(&g[7]), round: g[8] == true } }).collect();
+                Value::Null
+            }
+            "knock" => {
+                let (at, d) = ([n(&v[0]), n(&v[2]), -n(&v[1])], [n(&v[3]), n(&v[5]), -n(&v[4])]);
+                let l = piedmont_engine::car::hypot3(d[0], d[1], d[2]);
+                if l > 1e-6 && at.iter().chain(&d).all(|v| v.is_finite()) { w.struck(at, d.map(|v| v / l), n(&v[6]).clamp(0.0, 9.0) * 3.0, n(&v[7]).clamp(0.0, 1.0)); }
+                Value::Null
+            }
+            // (what does the harm of a grenade burns and is heard; a spell only shoves)
+            "bang" => {
+                let (at, reach, push, harm) = ([n(&v[0]), n(&v[2]), -n(&v[1])], n(&v[3]), n(&v[4]), n(&v[5]).clamp(0.0, 1.0));
+                let b = Blast { reach, push, lift: v[6].as_f64().unwrap_or(0.55), harm, energy: 1e5 * push };
+                if reach > 0.0 && at.iter().all(|v| v.is_finite()) { if harm > 0.95 { w.blast(at, b); } else { w.gust(at, b); } }
+                Value::Null
+            }
+            "person" => {
+                let part = |v: &Value| v.as_f64().map(|v| v.clamp(0.0, 1.0));
+                w.board.person = Person {
+                    health: part(&v["health"]), breath: part(&v["breath"]), danger: v["danger"] == true,
+                    spells: v["spells"].as_array().into_iter().flatten().map(|s| Spell { name: text(&s[0]), cooling: part(&s[1]).unwrap_or(0.0), picked: s[2] == true, dear: s[3] == true }).collect(),
+                    weapon: v["weapon"].is_array().then(|| (text(&v["weapon"][0]), text(&v["weapon"][1]))),
+                };
+                Value::Null
+            }
             // what is not shown from now on, and what is again
             // what the program round the engine lets one set, and one of them set: false if there is none of that name
             "settings" => w.say_settings(),
@@ -286,8 +319,9 @@ fn show(w: &World, link: &Link) {
         (n[48], n[54], n[55], n[56], n[57], n[58]) = (r.row.body.radius, s.phase, s.effort, s.steer, s.path, s.lever);
         if r.row.on_foot() { n[3] = s.look[0].to_degrees().rem_euclid(360.0) }
     }
-    n[39] = [on("strike"), on("heavy"), w.input.held("guard"), on("dodge"), on("cast"), on("nextSpell"), on("nextWeapon"), w.input.held("strike"), on("objPrev"), on("objNext")].iter().rev().fold(0.0, |s, b| s * 2.0 + one(*b));
+    n[39] = [on("strike"), on("heavy"), w.input.held("guard"), on("dodge"), on("cast"), on("nextSpell"), on("nextWeapon"), w.input.held("strike"), on("objPrev"), on("objNext"), w.arms.out.seat, w.arms.out.wanted, w.arms.out.pulled.is_some()].iter().rev().fold(0.0, |s, b| s * 2.0 + one(*b));
     n[60] = if w.paused { 0.0 } else { w.input.game.iter().rev().fold(0.0, |s, b| s * 2.0 + one(*b)) };
+    if let Some(p) = w.arms.out.pulled { n[61..64].copy_from_slice(&p) }
     let (e, a) = (w.camera.eye, w.camera.at);
     let d = [a[0] - e[0], a[1] - e[1], a[2] - e[2]];
     let l = piedmont_engine::car::hypot3(d[0], d[1], d[2]).max(1e-9);
@@ -314,7 +348,7 @@ impl Program {
     }
     /// outcome, error, score, goal and what it said, or null
     pub fn state(&mut self, w: &mut World) -> Value { self.call(w, 2, 0.0).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null) }
-    pub fn stop(&mut self, w: &mut World) { self.call(w, 3, 0.0); self.dead = true; let b = &w.board; w.board = Board { hidden: b.hidden, folded: b.folded, ..Board::default() }; w.rules = Default::default(); w.people.each = self.each; w.show_all(); w.fly_free(false); w.told.clear(); w.input.claim(false); (w.input.hands, w.input.fight) = (false, false) }
+    pub fn stop(&mut self, w: &mut World) { self.call(w, 3, 0.0); self.dead = true; let b = &w.board; w.board = Board { hidden: b.hidden, folded: b.folded, ..Board::default() }; w.rules = Default::default(); w.arms.out = ArmOut::default(); w.arms.craft = true; w.arms.glows.clear(); w.people.each = self.each; w.show_all(); w.fly_free(false); w.told.clear(); w.input.claim(false); (w.input.hands, w.input.fight) = (false, false) }
 }
 
 /// Hangs a game on the loop: after `input.read`, where its vehicle's hooks see the keys, and as `program.frame`, before

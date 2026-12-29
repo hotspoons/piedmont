@@ -94,7 +94,12 @@ fn play(scene: &str, car: &str, set: &mut dyn FnMut(&mut dyn Tuned)) -> String {
                 let w = &g.world;
                 if i % 10 == 0 { s += &format!("{:?} {} {} {:?}", crates.map(|b| w.physics.bodies[b].translation()), w.solid.wreck.all.len(), w.arms.fired, w.arms.missiles.iter().map(|m| m.at).collect::<Vec<_>>()) }
             }
-            s += &g.world.people.all.iter().map(|p| format!("{:?}{:?}", p.at, p.body)).collect::<String>()
+            s += &g.world.people.all.iter().map(|p| format!("{:?}{:?}", p.at, p.body)).collect::<String>();
+            // and then what is held out of the window of a car that has no guns
+            g.world.arms.bare = g.world.car.as_ref().map(|c| c.body);
+            g.world.input.press("Space");
+            for _ in 0..40 { g.frame(DT); }
+            s += &format!("{:?}{}", g.world.arm(), g.world.arms.unheard.len())
         }
         // a car changes through its gears and brakes, and fires at a wall far off: what the mixer is told, and what the engine does
         "heard" => {
