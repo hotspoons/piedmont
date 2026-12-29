@@ -181,7 +181,7 @@ impl Play<'_> {
         let says = if !k.on { vec!["Ray tracing: off".into()] } else if let Some(t) = &self.turn { vec![format!("Ray tracing: preparing, {:.0} s. The first time may take minutes; the usual renderer draws until then", if let Turn::Preparing(p) = t { p.secs() } else { 0.0 })] } else if let Some((t, s)) = s.and_then(|s| Some((s.scene.tracer.as_ref()?, s))) {
             let took = t.took().map_or("How long the card takes is not known yet".into(), |[a, b, c]| format!("Tracing {a:.1} ms, denoising {b:.1} ms, {c:.1} ms from picture to picture"));
             let (by, dots) = (s.gpu.adapter.get_info().name, (k.get("scale") * s.config.width as f32).round());
-            vec![format!("Ray tracing: on, by {by}, {dots} of {} dots wide", s.config.width), format!("{took}. About {} MB on the card for it{}", t.weight() / 1_000_000, t.room().map_or(String::new(), |[has, may]| format!(", {} for the map of {} it may have", has / 1_000_000, may / 1_000_000)))].into_iter().chain(t.short()).collect()
+            vec![format!("Ray tracing: on, by {by}, {dots} of {} dots wide", s.config.width), format!("{took}. About {} MB on the card for it{}", t.weight() / 1_000_000, t.room().map_or(String::new(), |[has, may]| format!(", {} for the map of {} it may have", has / 1_000_000, may / 1_000_000)))].into_iter().chain(t.short()).chain(t.waits().map(|w| format!("Structures: {w}"))).collect()
         } else { vec![format!("Ray tracing: not running. {}", s.and_then(|s| s.scene.refused.clone()).unwrap_or_default())] };
         let says = says.into_iter().chain(self.went.clone()).collect();
         Pick { name: "Ray tracing".into(), of, now, says }
@@ -281,7 +281,8 @@ impl Play<'_> {
                 self.o.program = (!id.is_empty()).then(|| self.o.dist.join("games").join(format!("{id}.ts")));
                 piedmont_host::live::leave(&mut self.game.world);
                 self.menu.playing = String::new();
-                if let Some(f) = &self.o.program { match piedmont_host::live::attach(&mut self.game, f, &self.o.dist, &self.o.engine) { Ok(_) => self.menu.playing = id, Err(e) => { eprintln!("piedmont: {e}"); self.game.world.said.push(e); self.o.program = None } } }
+                if self.game.world.play_level(&id) { self.o.program = None; self.menu.playing = id }
+                else if let Some(f) = &self.o.program { match piedmont_host::live::attach(&mut self.game, f, &self.o.dist, &self.o.engine) { Ok(_) => self.menu.playing = id, Err(e) => { eprintln!("piedmont: {e}"); self.game.world.said.push(e); self.o.program = None } } }
                 self.last = Instant::now()
             }
             Ask::Pick(i) => {
@@ -313,6 +314,8 @@ impl Play<'_> {
                 self.speaker = listen(&self.o);
                 self.news = News::default();
                 if let Some(s) = &mut self.screen { s.scene.keep(|_| false); s.scene.keep_far(|_| false); (s.dress, s.atlas) = (dress(&self.o), atlas(&self.o)); s.dress.sync(&s.gpu, &mut s.scene, self.game.world.site.as_mut(), true) }
+                // (a level goes on with the map, as a program does)
+                self.game.world.play_level(&self.menu.playing);
             }
             Err(e) => { eprintln!("piedmont: {e}"); self.game.world.said.push(e); self.menu.now.map = old.0.clone(); keep(&self.menu.now); (self.o.map, self.o.data, self.o.start.at, self.o.files) = old }
         }

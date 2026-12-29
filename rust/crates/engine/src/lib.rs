@@ -3,6 +3,9 @@
 //! graphics card in here: `crates/app` has both, and a test has neither.
 /// the very one the world is made with, for whoever builds on this crate
 pub use rapier3d;
+pub mod zones;
+pub mod points;
+pub mod level;
 pub mod armout;
 pub mod arms;
 pub mod doors;
@@ -310,7 +313,9 @@ impl Game {
         // (a world with no map is in Maryland)
         w.weather = Weather::new(s.weather, site.as_ref().map_or([-76.7, 39.0], |s| s.place));
         let Some(mut site) = site else { return Ok(g) };
-        let at = s.at.unwrap_or([0.0, 0.0]);
+        // (a map opens at its home, if it has one and nobody said where)
+        let home = site.papers.iter().find(|p| p.0 == "points.json").and_then(|p| serde_json::from_str(&p.1).ok()).and_then(|d| points::Points::read(&d, |_| true).0.home().map(|h| [h.at[0], -h.at[1]]));
+        let at = s.at.or(home).unwrap_or([0.0, 0.0]);
         // (on a large map the roads there are only read once somebody is there)
         // (and a boat is looked for from the place itself)
         let afloat = w.library.row(&s.vehicle).is_ok_and(|r| r.medium == Medium::Water);
@@ -350,6 +355,7 @@ impl Game {
             let y = w.ground(at[0], at[1]).unwrap_or(0.0);
             w.set_mode(&s.vehicle, Some(modes::place::From { at: [at[0], y + 0.1, at[1]], yaw: yaw + std::f64::consts::FRAC_PI_2, vel: [0.0; 3], exact: false }))?;
         }
+        if s.at.is_none() { if let Some(h) = w.points().and_then(|p| p.home()).cloned() { w.go_to(&h, None)? } }
         w.told.clear();
         Ok(true)
     }
@@ -383,6 +389,7 @@ fn beside(site: &Site, at: [f64; 2]) -> Option<([f64; 2], f64)> { site.road_at(a
 fn systems(r: &mut Registry) -> Result<(), String> {
     r.add("races", 60, Rate::Frame, race::tick)?;
     r.add("stunts.build", 61, Rate::Frame, stunts::build)?;
+    r.add("level", 62, Rate::Frame, level::tick)?;
     r.add("looks", 880, Rate::Frame, |w, dt| if !w.paused { w.looks_on(dt) })?;
     r.add("wake", 890, Rate::Frame, |w, dt| if !w.paused { wake::tick(w, dt) })?;
     r.add("weather.tick", 900, Rate::Frame, |w, dt| { let (at, dt) = (w.camera.eye, if w.paused { 0.0 } else { dt }); w.weather.tick(w.date, dt, [at[0], at[2]], w.time); if let Some(s) = &mut w.site { s.waves.tick(weather::wind_at(&w.weather.air, 10.0), dt); s.now = w.time; s.reach_out([at[0], at[2]], w.patient) } })?;

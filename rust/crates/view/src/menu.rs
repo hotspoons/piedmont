@@ -13,11 +13,12 @@ pub fn ours() -> Vec<(String, String)> { serde_json::from_str(include_str!("../.
 /// a TypeScript game that comes with the program: the name of its file, and what people read
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Played { pub id: String, pub title: String, pub about: String }
-/// all of them; the first is none
+/// all of them, and the levels of the engine; the first is none
 fn games() -> Vec<Played> {
     let mut v = vec![Played { id: String::new(), title: "Free driving".into(), about: "The map and everything on it, and nobody who wants anything of you.".into() }];
     let all: Vec<Value> = serde_json::from_str(include_str!("../../../tools/games.json")).expect("tools/games.json");
     v.extend(all.iter().map(|g| { let s = |k: &str| g[k].as_str().unwrap_or_default().to_string(); Played { id: s("id"), title: s("title"), about: s("about") } }));
+    v.extend(piedmont_engine::level::OURS.iter().map(|o| Played { id: o.0.into(), title: o.1.into(), about: o.2.into() }));
     v
 }
 /// what people call a map, by the name of its folder or by the name it has already
