@@ -43,8 +43,7 @@ pub struct Ears {
     pub sfx: Sfx, pub motor: Motor,
     /** the engine of the car one got out of, which goes on turning where it stands: its idle */ parked: Option<(Source, f64)>,
     seat: Option<Seat>, car: ride::Car, ride: ride::Ride, place: place::Place, passing: others::Passing, feet: others::Feet, riding: Riding, last: Option<At>, landed: bool, struck: f64, wrecks: f64, horned: f64, beat: f64, boom: bool, roars: bool, later: Vec<(f64, &'static str, Play)>,
-    /// kg of each model of the traffic
-    kg: Vec<f64>, near: Vec<others::Passer>, highway: (f64, f64), flash: f64,
+    near: Vec<others::Passer>, highway: (f64, f64), flash: f64,
 }
 
 /// what is underfoot or under a wheel, as far as a sound cares
@@ -286,13 +285,12 @@ impl Ears {
     }
     fn cars(&mut self, w: &World, dt: f64, eye: At) {
         let (Some(t), Some(s)) = (&w.traffic, &w.site) else { return };
-        if self.kg.is_empty() { self.kg = w.library.traffic().iter().map(|c| c.0.spec.mass).collect(); if self.kg.is_empty() { self.kg.push(1400.0) } }
         let near = &mut self.near;
         near.clear();
         for (i, c) in t.t.d.cars.iter().enumerate() {
             if c.out || (c.x - eye[0]).abs() > others::REACH || (-c.y - eye[2]).abs() > others::REACH || (c.x - eye[0]).long(-c.y - eye[2]) > others::REACH { continue }
             let q = t.seat(i, s);
-            if q.seen { near.push(others::Passer { who: i, at: q.at, kg: self.kg.get(q.model).copied().unwrap_or(1400.0), speed: c.v.abs() }) }
+            if q.seen { near.push(others::Passer { who: i, at: q.at, kg: t.cars.get(q.model).map_or(1400.0, |c| c.spec.mass), speed: c.v.abs() }) }
         }
         let far = |p: &others::Passer| (p.at[0] - eye[0]).long(p.at[2] - eye[2]);
         near.sort_by(|a, b| far(a).total_cmp(&far(b)));
