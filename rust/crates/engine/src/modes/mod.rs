@@ -39,6 +39,9 @@ pub trait Around {
     /// m the waves stand over that; none where nobody draws waves
     fn wave(&self, _x: f64, _z: f64) -> Option<f64> { None }
 }
+/// Where an animal has its mouth: `k` of the way, 0 to 1, to `y` m above its feet and `yaw` rad to the right; `chew`: -1 to 1
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Mouthing { pub k: f64, pub y: f64, pub yaw: f64, pub chew: f64 }
 /// `ModeState`
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct State {
@@ -50,10 +53,11 @@ pub struct State {
     /// how hard it met something in this step, m/s
     pub bump: f64,
     pub climb: f64,
+    pub mouth: Mouthing,
 }
 impl State {
     pub fn new(at: V, yaw: f64) -> Self {
-        State { at, vel: [0.0; 3], yaw, pitch: 0.0, roll: 0.0, phase: 0.0, stalled: false, grounded: false, speed: 0.0, slide: 0.0, look: [yaw, 0.0], steer: 0.0, effort: 0.0, lever: 0.75, parked: false, path: 0.0, spin: 0.0, rolling: 0.0, heading: yaw, back: 0.0, lit: false, wet: false, bump: 0.0, climb: 0.0 }
+        State { at, vel: [0.0; 3], yaw, pitch: 0.0, roll: 0.0, phase: 0.0, stalled: false, grounded: false, speed: 0.0, slide: 0.0, look: [yaw, 0.0], steer: 0.0, effort: 0.0, lever: 0.75, parked: false, path: 0.0, spin: 0.0, rolling: 0.0, heading: yaw, back: 0.0, lit: false, wet: false, bump: 0.0, climb: 0.0, mouth: Mouthing::default() }
     }
 }
 

@@ -38,7 +38,7 @@ Each is nearly alone in its files.
 |---|---|---|---|---|
 | Keys and pad for car, foot, wheels, boats, aircraft | `game/move/gameinput.ts`, `session/gamesettings.ts` | There. The left trigger opens no map: the D-pad's down does. The page reads pads a browser has no mapping for (Chrome on a Mac) by the web game's own rules, `web/pads.ts`; tried with made-up pads, not yet with a real one | | |
 | D-pad left and right go through vehicles, unless a game has them | `main.ts`, `session/programmenu.ts` | There |  |  |
-| Rebinding, "put every key back" | `ui/gamemenu.ts` | Missing | M | `view/menu.rs`, `engine/input.rs`, `app/window.rs` |
+| Rebinding, "put every key back" | `ui/gamemenu.ts` | Same: every key and button, more than one of each, two that ask for the same are shown; the mouse's buttons stay as they are | | `view/menu/keys.rs`, `engine/input.rs` |
 | Rumble | `@apex/engine` Haptics | Missing. The library for pads has none on a Mac | S | `app/pad.rs`, `web/main.ts` |
 | Look round the car and back | `session/looksettle.ts`, `move/chaselook.ts` | There | | |
 | View widens with speed, trembles | `move/speedfeel.ts` | Partly: no trembling | S | `engine/camera.rs` |
@@ -51,7 +51,7 @@ Each is nearly alone in its files.
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
 | Letters of the HUD | page fonts | There: IBM Plex Sans, drawn dot for dot; no kerning | | `view/letters.rs`, `view/hud.rs`, `view/menu.rs` |
-| Escape menu | `ui/gamemenu.ts`, `ui/menuview.ts` | Partly: map, game, vehicle, weather, hour, season, sound, full screen (native), giving up a race, keys. Not: restart, levels, date and year, real clock, detail, reflections, upkeep, style, hills, layers, units, volumes by family, mute, HUD rows | L | `view/menu.rs`, `app/window.rs`, `web/lib.rs` |
+| Escape menu | `ui/gamemenu.ts`, `ui/menuview.ts` | Partly, on five pages: map, game and beginning it again, vehicle, giving up a race; weather, puddles, hour, real clock, season, day, month and year; reflections of water, upkeep, five layers; sound by family, mute; full screen (native), units, what stands round the small map; keys. Not: levels, detail, style, hills, the page's other layers; reflections in glass and paint are not a choice | L | `view/menu.rs`, `app/window.rs`, `web/lib.rs` |
 | HUD: speed, gear, street, height, heading, health, goals, waypoint | `ui/gamehud.ts` | Partly: all but health and breath, and what is in the hand; the name of the vehicle stands where the web has its picture; feet and miles only | S | `view/hud.rs` |
 | Pictures for modes, spells, weapons | `ui/gamepics.ts`, `ui/gameicons.ts` | Missing | M | `view/hud.rs`, `render/post.rs` |
 | Name of the vehicle and the ones next to it; one line of help | `ui/modename.ts`, `ui/modehints.ts` | Partly: its name | S | `view/hud.rs`, `engine/rides.rs` |
@@ -163,7 +163,7 @@ Each is nearly alone in its files.
 | Names on shops, logos | `world/shopsigns.ts`, `logosigns.ts` | There, in this game's own letters. An office has a plate where the page has bare letters. A name keeps to one flat face of a row, where the page lets it run over a gable's edge. A logo is drawn only if the map's folder has it already; the Mac and Windows packages have none (`no_logos` in `tools/pack-map.py`) | | `view/signs.rs` |
 | Walls of other than houses, rooms behind windows | `visuals/facadeproc.ts`, `windows.ts` | There | | |
 | Photographed walls by class of building | `world/facades.ts`, `facadesrt.ts` | Missing | M | `render/shaders/walls.wgsl`, `view/building.rs` |
-| Upkeep: dirt, wear, weeds | `world/upkeep.ts`, `visuals/upkeep.ts` | Partly: how well a place is kept is the page's number (`view/kept.rs`, held to the page's own by a test), and lawns, fields, blades of grass, walls, roofs, street furniture, cars, streets, pavements and car parks read it; a car park has oil, bits, tyre marks and green in its cracks. Not yet: the menu's setting; weeds at a wall's foot | M | `view/kept.rs`, `render/shaders/dirt.wgsl`, `lot_look.wgsl`, `road_look.wgsl` |
+| Upkeep: dirt, wear, weeds | `world/upkeep.ts`, `visuals/upkeep.ts` | Partly: how well a place is kept is the page's number (`view/kept.rs`, held to the page's own by a test), and lawns, fields, blades of grass, walls, roofs, street furniture, cars, streets, pavements and car parks read it; a car park has oil, bits, tyre marks and green in its cracks. The menu's setting moves all amounts by one number and not each by its own. Not yet: weeds at a wall's foot | M | `view/kept.rs`, `render/shaders/dirt.wgsl`, `lot_look.wgsl`, `road_look.wgsl` |
 
 ## What grows
 
@@ -190,7 +190,7 @@ Each is nearly alone in its files.
 | Water: colour by depth and mud, waves by the wind and how far it has blown, glitter, white caps, the bed in the shallows, rain rings | `world/water.ts`, `world/waterShader.ts` | There, and more than the web has. The current of a tidal river, and what it does round piers, is a guess by its width (`engine/reach.rs`): nobody measured it. Not yet: nothing that floats is carried by it | | `render/shaders/waterlook.wgsl`, `water.wgsl` |
 | The shore of ponds and rivers above the tide: mud, pebbles, drift lines, reeds and rushes by rule, the lawn thins out toward it | | There (the web has a clean cut) | | `view/water.rs` (`shores`), `render/shaders/spot.wgsl` (`banked`) |
 | Rain, sleet, snow in the air | `visuals/weather.ts` | There | | |
-| Snow lying, puddles, wet film | `settled.ts`, `puddles.ts` | There: snow on ground, walks, roofs, trees and cars and none on a street; a film of water while it rains; pools where the web game has them, which stand on for some ten minutes after. They mirror the sky and the lamps, and no houses yet ("Reflections of the street"). Not: "Puddles all the time" in the menu | | `render/shaders/puddles.wgsl`. No pass and no memory of its own; nothing is worked out when it is dry |
+| Snow lying, puddles, wet film | `settled.ts`, `puddles.ts` | There: snow on ground, walks, roofs, trees and cars and none on a street; a film of water while it rains; pools where the web game has them, which stand on for some ten minutes after. They mirror the sky and the lamps, and no houses yet ("Reflections of the street"). "Puddles all the time" is in the menu | | `render/shaders/puddles.wgsl`. No pass and no memory of its own; nothing is worked out when it is dry |
 | Lightning | `visuals/lightning.ts`, `weather/lightning.ts` | Partly: thunder is heard | S | see above |
 | Weather made up from the climate | `weather/simulated.ts` | There | | |
 | Weather there really is or was, radar | `weather/real.ts`, `reports.ts`, `radar.ts` | Missing | M | see above |

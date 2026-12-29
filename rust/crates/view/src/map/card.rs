@@ -17,8 +17,9 @@ const EDGE: f64 = 20.0;
 const KEY: [(&str, &str); 12] = [("fuel", "Fuel"), ("repair", "Repairs"), ("food", "Food"), ("cafe", "Coffee"), ("shop", "Shop"), ("hotel", "Hotel"), ("park", "Park"), ("school", "School"), ("health", "Health"), ("police", "Police"), ("library", "Library"), ("theatre", "Theatre")];
 const ROADS: [(&str, u8, f64); 5] = [("Highway", HIGHWAY, 6.0), ("Main road", AVENUE, 4.0), ("Street", STREET, 3.0), ("Railway", RAIL, 2.0), ("Your way", WAY, 5.0)];
 
-/// how far, for a person: "350 ft", "1.2 mi"
-pub fn far_text(m: f64) -> String {
+/// how far, for a person: "350 ft", "1.2 mi", or "110 m", "1.9 km"
+pub fn far_text(m: f64, metric: bool) -> String {
+    if metric { return if m < 1000.0 { format!("{:.0} m", (m / 5.0).round() * 5.0) } else if m < 16_000.0 { format!("{:.1} km", m / 1000.0) } else { format!("{:.0} km", m / 1000.0) } }
     let ft = m * 3.28084;
     if ft < 1000.0 { format!("{:.0} ft", (ft / 10.0).round() * 10.0) } else if m < 16_000.0 { format!("{:.1} mi", m / 1609.34) } else { format!("{:.0} mi", m / 1609.34) }
 }
@@ -33,10 +34,10 @@ fn hints(h: Hands, teleport: bool) -> Vec<(&'static str, &'static str)> {
     v
 }
 /// over the small one: whose drawing it is
-pub fn small(p: &mut Pen, l: &Lens, next: Option<(bool, f64)>) {
+pub fn small(p: &mut Pen, l: &Lens, next: Option<(bool, f64)>, metric: bool) {
     let u = p.u;
     if let Some((left, far)) = next {
-        let s = far_text(far);
+        let s = far_text(far, metric);
         let (x, y, h) = (7.0 * u, 7.0 * u, 24.0 * u);
         p.panel(x, y, Pen::wide(&s, 13.0 * u) + 36.0 * u, h, rgba(SAND, 1.0));
         // an arrow that comes from below and goes that way
@@ -139,8 +140,8 @@ pub fn panels(p: &mut Pen, a: &Atlas, w: &World, marks: &[Mark]) -> Vec<Button> 
     // where one is going
     let mut y = y - 54.0 * u;
     if let Some(g) = a.goal {
-        let far = far_text((g[0] - you.at[0]).hypot(g[1] - you.at[1]));
-        let s = match &a.guide.follow { Some(f) => format!("{} by road", far_text(f.left())), None if a.guide.none => format!("{far} away, and no road goes there"), None => format!("{far} away") };
+        let far = far_text((g[0] - you.at[0]).hypot(g[1] - you.at[1]), w.wishes.metric);
+        let s = match &a.guide.follow { Some(f) => format!("{} by road", far_text(f.left(), w.wishes.metric)), None if a.guide.none => format!("{far} away, and no road goes there"), None => format!("{far} away") };
         let (t, go, no) = (Pen::wide(&s, 14.0 * u), if a.teleport { Pen::wide("Move there", 13.0 * u) + 24.0 * u } else { 0.0 }, Pen::wide("Remove", 13.0 * u) + 24.0 * u);
         let w_ = 38.0 * u + t + 14.0 * u + go + no + 6.0 * u;
         let x = (wide - w_) / 2.0;
@@ -197,5 +198,5 @@ fn p_low(a: &Atlas, u: f64, narrow: bool) -> f64 { a.view.h - EDGE * u - if narr
 mod tests {
     use super::*;
     #[test]
-    fn how_far_as_people_say_it() { assert_eq!([30.0, 304.0, 3218.7, 48_280.0].map(far_text), ["100 ft", "1000 ft", "2.0 mi", "30 mi"]) }
+    fn how_far_as_people_say_it() { assert_eq!([30.0, 304.0, 3218.7, 48_280.0].map(|m| far_text(m, false)), ["100 ft", "1000 ft", "2.0 mi", "30 mi"]); assert_eq!([31.0, 1_240.0, 48_280.0].map(|m| far_text(m, true)), ["30 m", "1.2 km", "48 km"]) }
 }

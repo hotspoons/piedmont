@@ -57,7 +57,7 @@ pub struct Options {
     /** the whole screen */ pub full: bool,
     pub start: Start, pub map: Option<String>, pub data: Option<String>, /** where the map's files turned out to be */ pub files: Option<Place>, pub budget: Budget, pub vehicles: Vec<PathBuf>, pub modules: Vec<(PathBuf, i32)>, pub program: Option<PathBuf>, pub dist: PathBuf, pub engine: String, pub size: [u32; 2], pub backend: Option<String>,
     pub keys: Vec<(Vec<&'static str>, f64)>, pub auto: Option<f64>, pub seconds: Option<f64>, pub shot: Option<PathBuf>, pub headless: bool, /** no map, whatever else is known */ pub empty: bool,
-    /** what is kept between runs, and with what the command line says instead */ pub kept: Settings, pub volumes: Volumes, /** where to write what was heard */ pub sound: Option<PathBuf>,
+    /** what is kept between runs, and with what the command line says instead */ pub kept: Settings, pub volumes: Volumes, /** no sound at all, not even a device */ pub silent: bool, /** where to write what was heard */ pub sound: Option<PathBuf>,
     /// legs to be gone over the map while it is watched what is late: a speed and a bearing, or a place and 0
     pub pace: Vec<Vec<f64>>, pub hand: Option<f64>,
     /// an hour by the sun, or an instant
@@ -103,7 +103,7 @@ fn beside(what: &str) -> Option<PathBuf> {
     ["", "../Resources"].iter().map(|d| exe.parent().unwrap_or(&exe).join(d).join(what)).find(|d| d.exists())
 }
 /// how loud the settings have it
-pub fn volumes(s: &Settings) -> Volumes { Volumes { all: s.volume, engine: s.engine, effects: s.effects, ..Volumes::default() } }
+pub fn volumes(s: &Settings) -> Volumes { Volumes { all: s.volume, engine: s.engine, effects: s.effects, families: s.families, mute: s.mute } }
 /// Keeps what was chosen in the menu, beside whatever else the file says.
 pub fn keep(s: &Settings) { kept(|v| s.write(v)) }
 /// the same for the ray tracer
@@ -124,7 +124,7 @@ pub fn bundled() -> bool { cfg!(windows) && option_env!("PIEDMONT_PACKED").is_so
 impl Options {
     /// none: only help was asked for
     pub fn read(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> {
-        let mut o = Options { kept: Settings::default(), volumes: Volumes::default(), sound: None, start: Start::default(), map: None, data: None, files: None, budget: Budget { here: 512 * MB, card: 1536 * MB }, vehicles: vec![], modules: vec![], program: None, dist: dist(), engine: if cfg!(feature = "v8") { "v8" } else { "quickjs" }.into(), size: [1280, 720], full: cfg!(windows) && bundled(), backend: None, keys: vec![], auto: None, seconds: None, shot: None, headless: false, empty: false, pace: vec![], hand: None, time: Ok(14.0), season: SEASONS[2].1, look: None, over: false, looks: vec![], rays: Default::default(), to: None, whole: None };
+        let mut o = Options { kept: Settings::default(), volumes: Volumes::default(), silent: false, sound: None, start: Start::default(), map: None, data: None, files: None, budget: Budget { here: 512 * MB, card: 1536 * MB }, vehicles: vec![], modules: vec![], program: None, dist: dist(), engine: if cfg!(feature = "v8") { "v8" } else { "quickjs" }.into(), size: [1280, 720], full: cfg!(windows) && bundled(), backend: None, keys: vec![], auto: None, seconds: None, shot: None, headless: false, empty: false, pace: vec![], hand: None, time: Ok(14.0), season: SEASONS[2].1, look: None, over: false, looks: vec![], rays: Default::default(), to: None, whole: None };
         let kept: serde_json::Value = std::fs::read_to_string(place::settings()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         // (a run without a window is the same every time, whatever somebody chose in the menu)
         let args: Vec<String> = args.collect();
@@ -173,7 +173,7 @@ impl Options {
                 "--auto" => o.auto = Some(num(v()?)?),
                 "--seconds" => o.seconds = Some(num(v()?)?),
                 "--volume" => o.volumes.all = num(v()?)?.clamp(0.0, 1.0),
-                "--mute" => o.volumes.mute = true,
+                "--mute" => o.silent = true,
                 "--sound" => { o.sound = Some(v()?.into()); o.headless = true }
                 "--shot" => o.shot = Some(v()?.into()),
                 "--pace" => { o.pace = v()?.split(',').map(|l| l.split(':').map(|n| num(n.into())).collect::<Result<Vec<_>, _>>()).collect::<Result<_, _>>()?; if o.pace.iter().any(|l| !(2..=3).contains(&l.len())) { return Err("--pace wants <m/s>:<bearing> or <east>:<north>:0".into()) } o.headless = true }
@@ -195,7 +195,9 @@ impl Options {
             o.start.vehicle = serde_json::from_str::<serde_json::Value>(&t).ok().and_then(|d| d["id"].as_str().map(String::from)).ok_or_else(|| format!("{} is not a vehicle file", f.display()))?;
             o.start.vehicles.push(t);
         }
-        o.kept = Settings { hold: Settings::read(&kept).hold, tuning: Settings::read(&kept).tuning, map: o.map.clone(), vehicle: o.start.vehicle.clone(), weather: o.start.weather, hour: o.time.ok(), season: SEASONS.iter().position(|s| s.1.day == o.season.day).unwrap_or(2), volume: o.volumes.all, engine: o.volumes.engine, effects: o.volumes.effects, full: Settings::read(&kept).full };
+        o.kept = Settings { map: o.map.clone(), vehicle: o.start.vehicle.clone(), weather: o.start.weather, hour: o.time.ok(), season: SEASONS.iter().position(|s| s.1.day == o.season.day).unwrap_or(2), volume: o.volumes.all, engine: o.volumes.engine, effects: o.volumes.effects, full: Settings::read(&kept).full, ..Settings::read(&kept) };
+        // (what the command line says of the time goes before what the menu kept)
+        if std::env::args().any(|a| a == "--time") { (o.kept.clock, o.kept.day) = (false, None) }
         Ok(Some(o))
     }
     /// when it is, on a map that many degrees east. A run without a window has the same day every time, 15 October 2026.

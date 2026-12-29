@@ -22,6 +22,10 @@ pub struct Numbers([f64; KNOBS.len()]);
 impl Default for Numbers { fn default() -> Self { Numbers(KNOBS.map(|k| k.1)) } }
 impl std::ops::Index<Knob> for Numbers { type Output = f64; fn index(&self, k: Knob) -> &f64 { &self.0[k as usize] } }
 
+/// What the player has chosen of how things are shown, in the menu. A game has its own (`hide`), and neither undoes the other's.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Wishes { /** metres and km/h */ pub metric: bool, /** by the names of `hides` */ pub hidden: BTreeSet<String>, /** how well all is kept: -1 spotless, 0 as it came, more is let go */ pub upkeep: f64 }
+
 /// how a change begins and ends
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Ease { Linear, In, Out, #[default] InOut }
@@ -49,8 +53,8 @@ impl World {
     fn has_looks(&mut self) -> &mut Looks { if self.get::<Looks>().is_none() { self.put(Looks { asked: -2, ..Looks::default() }) } self.get_mut().unwrap() }
     /// the light's numbers as they are now
     pub fn numbers(&self) -> Numbers { self.get::<Looks>().map_or_else(Numbers::default, |l| l.now) }
-    /// has a game hidden it? `hud`, `minimap`, `street-names`, `traffic`, `signals`, `buildings`
-    pub fn hides(&self, what: &str) -> bool { self.get::<Looks>().is_some_and(|l| l.hidden.contains(what)) }
+    /// has a game hidden it, or the player? `hud`, `minimap`, `street-names`, `height`, `heading`, `speed`, `gear`, `goals`, `way`, `traffic`, `signals`, `buildings`, `trees`, `grass`
+    pub fn hides(&self, what: &str) -> bool { self.wishes.hidden.contains(what) || self.get::<Looks>().is_some_and(|l| l.hidden.contains(what)) }
     pub fn hide(&mut self, what: &str, on: bool) { let l = self.has_looks(); if on { l.hidden.insert(what.into()); } else { l.hidden.remove(what); } }
     pub fn show_all(&mut self) { if let Some(l) = self.get_mut::<Looks>() { l.hidden.clear() } }
     /// the season somebody asked for since this was last asked, 0 to 3 from winter
@@ -132,7 +136,7 @@ pub fn sun_moment(when: &str, ms: f64, north: f64, east: f64) -> Option<f64> {
     Some(a + by * 60_000.0)
 }
 /// year, month from 1 and day of a day counted from 1970
-fn civil(day: i64) -> (i64, i64, i64) {
+pub fn civil(day: i64) -> (i64, i64, i64) {
     let z = day + 719_468;
     let e = z.rem_euclid(146_097);
     let y = (e - e / 1460 + e / 36_524 - e / 146_096) / 365;
@@ -140,6 +144,12 @@ fn civil(day: i64) -> (i64, i64, i64) {
     let m = (5 * d + 2) / 153;
     let month = if m < 10 { m + 3 } else { m - 9 };
     (y + z.div_euclid(146_097) * 400 + i64::from(month <= 2), month, d - (153 * m + 2) / 5 + 1)
+}
+/// the day counted from 1970 of a year, a month from 1 and a day; one the month has not got is its last
+pub fn day_of(year: i64, month: i64, day: i64) -> i64 {
+    let long = match month { 2 => if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) { 29 } else { 28 }, 4 | 6 | 9 | 11 => 30, _ => 31 };
+    let (y, m) = if month > 2 { (year, month - 3) } else { (year - 1, month + 9) };
+    y * 365 + y.div_euclid(4) - y.div_euclid(100) + y.div_euclid(400) + (153 * m + 2) / 5 + day.clamp(1, long) - 1 - 719_468
 }
 /// Hours the clocks of a place are ahead of Greenwich at a moment: in the United States by its rules, elsewhere by the hour the sun gives.
 pub fn hours_ahead(ms: f64, north: f64, east: f64) -> f64 {
@@ -218,11 +228,18 @@ mod tests {
         assert_eq!(w.numbers()[Knob::Contrast], 1.0);
     }
     #[test]
+    fn a_day_there_and_back() {
+        for d in [-719_000, -1, 0, 59, 11_016, 20_741, 60_000] { let (y, m, n) = civil(d); assert_eq!(day_of(y, m, n), d) }
+        assert_eq!((civil(day_of(2027, 2, 31)), civil(day_of(2028, 2, 31))), ((2027, 2, 28), (2028, 2, 29)));
+    }
+    #[test]
     fn hidden_until_shown() {
         let mut w = World::default();
         w.hide("hud", true); w.hide("traffic", true); w.hide("hud", false);
         assert!(w.hides("traffic") && !w.hides("hud"));
+        // (what the player does not want to see is not a game's to show)
+        w.wishes.hidden.insert("speed".into());
         w.show_all();
-        assert!(!w.hides("traffic"));
+        assert!(!w.hides("traffic") && w.hides("speed"));
     }
 }

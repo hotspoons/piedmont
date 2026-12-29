@@ -76,24 +76,14 @@ pub struct Sfx {
 pub struct Volumes { pub all: f64, pub effects: f64, pub families: [f64; 4], pub engine: f64, pub mute: bool }
 impl Default for Volumes { fn default() -> Self { Volumes { all: 0.8, effects: 0.7, families: [1.0; 4], engine: 1.0, mute: false } } }
 
-const fn row(key: &'static str, name: &'static str, help: &'static str) -> Row { Row { key, name, unit: "x", range: [0.0, 3.0, 0.05], base: 1.0, help, scene: "heard" } }
-/// (all, the engine and the effects are in the menu)
-const ROWS: &[Row] = &[
-    row("world", "Loudness: the world", "Steps, animals, doors, water, a town."),
-    row("weather", "Loudness: the weather", "Rain, wind and thunder."),
-    row("vehicles", "Loudness: vehicles", "Tyres, crashes, horns and cars that pass. The engine has its own in the menu."),
-    row("weapons", "Loudness: weapons", "Guns, missiles and what they hit."),
-    Row { range: [0.2, 4.0, 0.1], ..row("carry", "How far sounds carry", "Against how far each should. One that goes on all the time has it from when it next begins.") },
-];
-impl Sfx {
-    fn number(&mut self, key: &str) -> Option<&mut f64> { let f = &mut self.volumes.families; Some(match key { "world" => &mut f[0], "weather" => &mut f[1], "vehicles" => &mut f[2], "weapons" => &mut f[3], "carry" => &mut self.carry, _ => return None }) }
-}
+/// (how loud everything is, is in the menu)
+const ROWS: &[Row] = &[Row { key: "carry", name: "How far sounds carry", unit: "x", range: [0.2, 4.0, 0.1], base: 1.0, help: "Against how far each should. One that goes on all the time has it from when it next begins.", scene: "heard" }];
 impl Tuned for Sfx {
     fn id(&self) -> &'static str { "sound" }
     fn title(&self) -> &'static str { "Sound" }
     fn rows(&self) -> &'static [Row] { ROWS }
-    fn get(&self, key: &str) -> Option<f64> { let f = &self.volumes.families; Some(match key { "world" => f[0], "weather" => f[1], "vehicles" => f[2], "weapons" => f[3], "carry" => self.carry, _ => return None }) }
-    fn set(&mut self, key: &str, v: f64) { if let Some(n) = self.number(key) { *n = v; if key != "carry" { self.volumes(self.volumes) } } }
+    fn get(&self, key: &str) -> Option<f64> { (key == "carry").then_some(self.carry) }
+    fn set(&mut self, key: &str, v: f64) { if key == "carry" { self.carry = v } }
 }
 
 impl Default for Sfx { fn default() -> Self { Self::new() } }

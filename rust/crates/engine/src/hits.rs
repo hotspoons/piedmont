@@ -19,7 +19,7 @@ const DAMP: f64 = 0.55;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect { Swerve, Loose, Launched }
 impl Effect { pub fn name(self) -> &'static str { match self { Effect::Swerve => "swerve", Effect::Loose => "loose", Effect::Launched => "launched" } } }
-/// `car`: its number in the traffic; `by`: gun, missile, blast or program; `at`: where it was
+/// `car`: its number in the traffic; `by`: gun, missile, blast, bite or program; `at`: where it was
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hit { pub car: usize, pub effect: Effect, pub force: f64, pub by: &'static str, pub at: V }
 /// kept only while somebody asks for them

@@ -21,6 +21,8 @@ pub struct Input {
     pub afoot: bool,
     /// there is somebody to hit; somebody is at arm's length; there is something to get into. The pad's Y goes by these
     pub hands: bool, pub fight: bool, pub door: bool,
+    /// an animal: what it bites with means nothing else then, and neither does what it leaves a heap with
+    pub beast: bool,
     /// running goes on until the stick has rested (a click of it switches it)
     pub running: bool, rested: f64,
     held: Option<Held>, claimed: Option<String>, answer: Option<&'static str>,
@@ -32,7 +34,28 @@ pub struct Input {
     pub map: bool,
     /// s the press that got into a vehicle is held before it brings a new one
     pub patience: f64,
+    /// which of the player's own keys these are, for whoever has them to count (`bind`)
+    pub bound: u32,
 }
+/// The player's own keys and buttons: what is not here is as it came, so that whatever is new comes to everybody.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Binds { pub keys: BTreeMap<String, Vec<String>>, pub pads: BTreeMap<String, Vec<String>> }
+impl Binds {
+    pub fn set(&mut self, action: &str, pad: bool, codes: Vec<String>) {
+        let t = if pad { &mut self.pads } else { &mut self.keys };
+        if usual(action, pad).as_ref() == Some(&codes) { t.remove(action); } else { t.insert(action.into(), codes); }
+    }
+}
+/// what an action has when nobody has changed it; none: there is no such action
+pub fn usual(action: &str, pad: bool) -> Option<Vec<String>> {
+    let of = |t: Table| t.iter().find(|t| t.0 == action).map(|t| t.1.iter().map(|c| c.to_string()).collect());
+    let (k, p) = (of(KEYS), of(PADS));
+    if k.is_none() && p.is_none() { return None }
+    Some(if pad { p } else { k }.unwrap_or_default())
+}
+pub fn actions() -> Vec<&'static str> { let mut v: Vec<_> = KEYS.iter().chain(PADS).map(|t| t.0).collect(); v.sort_unstable(); v.dedup(); v }
+/// is it a pad's button or stick, and not a key?
+pub fn is_pad(code: &str) -> bool { Input::is_pad(code) }
 /// the cross of a pad, A and B, and the keys that stand for them in a game's menu
 const GAME: [[&str; 2]; 6] = [["b12", "ArrowUp"], ["b13", "ArrowDown"], ["b14", "ArrowLeft"], ["b15", "ArrowRight"], ["b0", "Enter"], ["b1", "Backspace"]];
 /// A key or button that is kept down, and what comes of it once it has been for `need` seconds. There is one at a time.
@@ -48,15 +71,17 @@ const KEYS: Table = &[
     ("throttle", &["KeyW", "ArrowUp"]), ("brake", &["KeyS", "ArrowDown"]), ("steerLeft", &["KeyA", "ArrowLeft"]), ("steerRight", &["KeyD", "ArrowRight"]), ("handbrake", &["ShiftLeft"]),
     ("drive", &["Tab"]), ("freefly", &["KeyV"]), ("lights", &["KeyL"]), ("map", &["KeyN"]), ("interface", &["KeyM"]), ("walk", &["KeyB"]), ("enter", &["KeyG"]), ("recover", &["KeyR"]), ("camera", &["KeyC"]), ("horn", &["KeyF"]), ("fire", &["ControlLeft"]), ("gun", &["Space"]), ("sprint", &["ShiftLeft"]), ("run", &[]), ("jump", &["Space"]),
     ("turnLeft", &["KeyQ"]), ("turnRight", &["KeyE"]), ("rise", &["KeyR"]), ("sink", &["KeyF"]), ("noseUp", &["ArrowDown"]), ("noseDown", &["ArrowUp"]), ("rollLeft", &["ArrowLeft"]), ("rollRight", &["ArrowRight"]),
-    ("yawLeft", &["KeyQ"]), ("yawRight", &["KeyE"]), ("airFire", &["ControlLeft"]), ("airRocket", &["KeyX"]), ("strike", &["KeyJ", "Mouse0"]), ("heavy", &["KeyK", "Mouse1"]), ("guard", &["KeyI", "Mouse2"]), ("dodge", &["KeyX"]),
+    ("yawLeft", &["KeyQ"]), ("yawRight", &["KeyE"]), ("airFire", &["ControlLeft"]), ("airRocket", &["KeyX"]), ("strike", &["KeyJ", "Mouse0"]), ("heavy", &["KeyK", "Mouse1"]), ("guard", &["KeyI", "Mouse2"]), ("dodge", &["KeyX"]), ("bite", &["KeyJ", "Mouse0"]), ("poop", &["KeyX"]),
     ("cast", &["KeyT"]), ("nextSpell", &["KeyZ"]), ("nextWeapon", &["KeyY"]), ("objPrev", &["KeyQ"]), ("objNext", &["KeyE"]), ("objList", &["KeyO"]),
     ("mapIn", &["Equal", "NumpadAdd"]), ("mapOut", &["Minus", "NumpadSubtract"]), ("mapReset", &["Digit0", "Numpad0"]), ("pause", &["Escape"]), ("confirm", &["Enter"]),
 ];
 const PADS: Table = &[
     ("throttle", &["b7"]), ("brake", &["b6"]), ("steerLeft", &["a0-"]), ("steerRight", &["a0+"]), ("handbrake", &["b0"]), ("enter", &["b3"]), ("recover", &["b3"]), ("camera", &["b8"]), ("lights", &["b2"]), ("horn", &[]), ("fire", &["b5"]), ("gun", &["b4"]), ("run", &["b10"]), ("jump", &["b0"]),
-    ("yawLeft", &["b4"]), ("yawRight", &["b5"]), ("airFire", &["b2"]), ("airRocket", &["b1"]), ("airLights", &["b10"]), ("strike", &["b2"]), ("heavy", &["b3"]), ("guard", &["b4"]), ("dodge", &["b1"]), ("cast", &["b11"]), ("nextWeapon", &["b5"]), ("pause", &["b9"]), ("confirm", &["b0"]),
+    ("yawLeft", &["b4"]), ("yawRight", &["b5"]), ("airFire", &["b2"]), ("airRocket", &["b1"]), ("airLights", &["b10"]), ("strike", &["b2"]), ("heavy", &["b3"]), ("guard", &["b4"]), ("dodge", &["b1"]), ("bite", &["b2"]), ("poop", &["b1"]), ("cast", &["b11"]), ("nextWeapon", &["b5"]), ("pause", &["b9"]), ("confirm", &["b0"]),
 ];
+const SCHEMES: [&str; 7] = ["car", "foot", "ground", "boat", "rotor", "wing", "flap"];
 const FIGHT: &[&str] = &["strike", "heavy", "guard", "dodge"];
+const BEAST: [&str; 2] = ["bite", "poop"];
 const AIR: &[&str] = &["sprint", "jump", "rise", "sink", "noseUp", "noseDown", "rollLeft", "rollRight", "yawLeft", "yawRight", "airFire", "airRocket", "airLights"];
 /// the controls that mean something only out of the car, and only to the schemes that have them
 fn special(a: &str) -> bool { AIR.contains(&a) || FIGHT.contains(&a) || matches!(a, "run" | "turnLeft" | "turnRight") }
@@ -69,12 +94,21 @@ fn own(scheme: &str, a: &str) -> bool {
         _ => false,
     }
 }
+/// Is this of any use to somebody who gets about so? What both of two are of use for, they cannot both have a key for.
+fn used(scheme: &str, a: &str) -> bool {
+    match a {
+        "handbrake" | "horn" | "fire" | "gun" => matches!(scheme, "car" | "ground" | "boat"),
+        "cast" | "nextSpell" | "nextWeapon" => scheme == "foot",
+        "bite" | "poop" => matches!(scheme, "foot" | "flap"),
+        _ => own(scheme, a) || !special(a),
+    }
+}
+fn table(t: Table) -> BTreeMap<String, Vec<String>> { t.iter().map(|(a, c)| (a.to_string(), c.iter().map(|c| c.to_string()).collect())).collect() }
 impl Default for Input {
     fn default() -> Self {
-        let table = |t: Table| t.iter().map(|(a, c)| (a.to_string(), c.iter().map(|c| c.to_string()).collect())).collect();
         Input {
-            down: HashSet::new(), edges: HashSet::new(), now: HashSet::new(), pad: Pad::default(), was: Pad::default(), keys: table(KEYS), pads: table(PADS), drag: [0.0; 2], scheme: "car".into(), afoot: false, hands: false, fight: false, door: false,
-            running: false, rested: 0.0, held: None, claimed: None, answer: None, game: [false; 6], again: None, menu: false, spent: HashSet::new(), map: false, patience: 0.5,
+            down: HashSet::new(), edges: HashSet::new(), now: HashSet::new(), pad: Pad::default(), was: Pad::default(), keys: table(KEYS), pads: table(PADS), drag: [0.0; 2], scheme: "car".into(), afoot: false, hands: false, fight: false, door: false, beast: false,
+            running: false, rested: 0.0, held: None, claimed: None, answer: None, game: [false; 6], again: None, menu: false, spent: HashSet::new(), map: false, patience: 0.5, bound: 0,
         }
     }
 }
@@ -118,6 +152,30 @@ impl Input {
         self.menu = on;
     }
     fn free(&self, code: &str) -> bool { !(self.menu && GAME.iter().flatten().any(|c| *c == code)) && !self.spent.contains(code) }
+    /// all of it as it came, but for what the player has changed
+    pub fn bind(&mut self, b: &Binds) {
+        (self.keys, self.pads) = (table(KEYS), table(PADS));
+        self.keys.extend(b.keys.clone());
+        self.pads.extend(b.pads.clone());
+    }
+    /// the keys of an action, or its buttons
+    pub fn of(&self, action: &str, pad: bool) -> Vec<String> { Self::codes(if pad { &self.pads } else { &self.keys }, action).cloned().collect() }
+    /// What else a code of this action does at the same time. Two that share one as they came are meant to, and are none.
+    pub fn clashes(&self, action: &str, pad: bool) -> Vec<(String, &'static str)> {
+        let came = usual(action, pad).unwrap_or_default();
+        let mut v = vec![];
+        for c in self.of(action, pad) {
+            for a in actions() {
+                if a == action || matches!(a, "pause" | "confirm") || !self.of(a, pad).contains(&c) || usual(a, pad).is_some_and(|u| u.iter().any(|c| came.contains(c))) { continue }
+                // (no animal has fists)
+                if [(a, action), (action, a)].iter().any(|(a, b)| BEAST.contains(a) && FIGHT.contains(b)) { continue }
+                if SCHEMES.iter().any(|s| used(s, action) && used(s, a)) { v.push((c.clone(), a)) }
+            }
+        }
+        v
+    }
+    /// how far a pad has this down, 0 to 1
+    pub fn far(p: &Pad, code: &str) -> f64 { Self::button(p, code) }
     /// is this button of the pad some action's?
     pub fn taken(&self, code: &str) -> bool { self.pads.values().flatten().any(|c| c == code) }
     /// the left stick to the right and up, and the triggers, right over left: how the free camera is moved
@@ -166,6 +224,8 @@ impl Input {
     /// Is this control's to hear: not one of another scheme's, and not a code that the scheme has for something of its own.
     fn hears(&self, t: &BTreeMap<String, Vec<String>>, action: &str, code: &str) -> bool {
         if self.claimed.as_deref() == Some(code) || !self.free(code) { return false }
+        if BEAST.contains(&action) { return self.beast }
+        if self.beast && BEAST.iter().any(|a| Self::codes(t, a).any(|c| c == code)) { return false }
         if own(&self.scheme, action) || (action == "run" && self.afoot) { return self.hands || !FIGHT.contains(&action) }
         !special(action) && !t.iter().any(|(a, c)| c.iter().any(|c| c == code) && own(&self.scheme, a) && (self.hands || !FIGHT.contains(&a.as_str())))
     }
@@ -343,6 +403,51 @@ mod tests {
         hold(&mut i, 1, &[], |_| ());
         (i.scheme, i.afoot, i.hands) = ("foot".into(), true, true);
         hold(&mut i, 1, &[(2, 1.0), (6, 1.0)], |i| assert!(!i.tapped("lights") && !i.tapped("map") && i.tapped("strike")));
+    }
+    #[test]
+    fn an_animals_mouth_has_its_buttons_to_itself() {
+        let mut i = Input::default();
+        let set = [(1, 1.0), (2, 1.0)];
+        for (scheme, afoot) in [("foot", true), ("flap", false), ("flap", true)] {
+            (i.scheme, i.afoot, i.beast) = (scheme.into(), afoot, true);
+            hold(&mut i, 1, &set, |i| assert!(i.tapped("bite") && i.tapped("poop") && !["lights", "airFire", "airRocket", "dodge", "strike"].iter().any(|a| i.tapped(a))));
+            hold(&mut i, 1, &[], |_| ());
+            i.press("KeyX");
+            hold(&mut i, 1, &[], |i| assert!(i.tapped("poop") && !i.tapped("airRocket")));
+            i.release("KeyX");
+        }
+        // and nobody else has one
+        (i.scheme, i.beast) = ("car".into(), false);
+        hold(&mut i, 1, &set, |i| assert!(!i.tapped("bite") && !i.tapped("poop") && i.tapped("lights")));
+    }
+    #[test]
+    fn a_player_has_keys_of_their_own() {
+        let (mut i, mut b) = (Input::default(), Binds::default());
+        for a in actions() { for pad in [false, true] { assert_eq!(i.clashes(a, pad), [], "{a}, as it came") } }
+        b.set("horn", false, vec!["KeyP".into()]);
+        b.set("horn", true, vec!["b11".into()]);
+        i.bind(&b);
+        i.press("KeyF");
+        i.begin(0.01);
+        assert!(!i.tapped("horn") && i.tapped("lights") == false);
+        i.end();
+        i.press("KeyP");
+        hold(&mut i, 1, &[], |i| assert!(i.tapped("horn")));
+        i.let_go();
+        hold(&mut i, 1, &[(11, 1.0)], |i| assert!(i.tapped("horn")));
+        assert_eq!(i.clashes("horn", true), []);
+        // two at once in a car; a jump is for those on foot, who then cannot get in; and a blow is no trouble to a driver
+        for (a, code, other) in [("horn", "KeyL", Some("lights")), ("jump", "KeyG", Some("enter")), ("strike", "ShiftLeft", Some("sprint")), ("heavy", "ControlLeft", None)] {
+            let mut b = Binds::default();
+            b.set(a, false, vec![code.into()]);
+            i.bind(&b);
+            assert_eq!(i.clashes(a, false).iter().map(|c| c.1).collect::<Vec<_>>(), other.into_iter().collect::<Vec<_>>(), "{a}");
+            if let Some(o) = other { assert!(i.clashes(o, false).iter().any(|c| c.1 == a)) }
+        }
+        // back to what it was is no change
+        b.set("horn", false, vec!["KeyF".into()]);
+        b.set("horn", true, vec![]);
+        assert_eq!(b, Binds::default());
     }
     #[test]
     fn one_key_is_two_things() {
