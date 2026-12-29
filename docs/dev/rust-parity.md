@@ -12,7 +12,7 @@ The order of the work, who has what, and what must land in both versions: [rust-
 
 | | By |
 |---|---|
-| Steps, doors, rooms and stairs; then macOS menus and full screen, the HUD, first person in the car, choosing a game in the menu; then loading and memory of large maps | `look/rust` |
+| Rooms by night and on other maps; then makers, step 1 ([makers.md](makers.md)): houses and rooms through the table; then loading and memory of large maps | `look/rust` |
 | The map and routes; then things that break; then weapons | `look/rust-people` |
 | What stands about a place: rows of shops and their names, photographed walls, upkeep; then undergrowth, shrubs, crops, litter; then rocks, retaining walls, guard rails, masts, more road signs | `look/rust-places` |
 | Ray traced renderer, off unless chosen: reflections, lamps, insides (`ray-tracing.md`) | `look/rust-rays` |
@@ -45,7 +45,7 @@ Each is nearly alone in its files.
 | Look round the car and back | `session/looksettle.ts`, `move/chaselook.ts` | There | | |
 | View widens with speed, trembles | `move/speedfeel.ts` | Partly: no trembling | S | `engine/camera.rs` |
 | Free camera, and the beacon over your car | `move/fly.ts`, `world/beacon.ts` | Partly: the free camera; no beacon | S | `engine/rides.rs` |
-| First person in the car | `game/vehicle/car.ts` | Missing: the car has one camera | S | `engine/camera.rs`, `engine/rides.rs` |
+| First person in the car | `game/vehicle/car.ts` | There: dash, pillars, edge of the roof, a wheel that turns, on the left at the height the web has. Not: hands, mirrors | | `engine/camera.rs`, `view/figures/` |
 | Search for an address | `move/search.ts` | Missing | M | `engine/part.rs`, `view/menu.rs` |
 
 ## Menu, HUD, windows
@@ -53,13 +53,13 @@ Each is nearly alone in its files.
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
 | Letters of the HUD | page fonts | There: IBM Plex Sans, drawn dot for dot; no kerning | | `view/letters.rs`, `view/hud.rs`, `view/menu.rs` |
-| Escape menu | `ui/gamemenu.ts`, `ui/menuview.ts` | Partly: map, vehicle, weather, hour, season, sound, keys. Not: restart, games, levels, date and year, real clock, detail, reflections, upkeep, style, hills, layers, units, volumes by family, mute, HUD rows, full screen | L | `view/menu.rs`, `app/window.rs`, `web/lib.rs` |
-| HUD: speed, gear, street, height, heading, health, goals, waypoint | `ui/gamehud.ts` | Partly: speed, street, prompt, a program's lines | M | `view/hud.rs` |
+| Escape menu | `ui/gamemenu.ts`, `ui/menuview.ts` | Partly: map, game, vehicle, weather, hour, season, sound, full screen (native), giving up a race, keys. Not: restart, levels, date and year, real clock, detail, reflections, upkeep, style, hills, layers, units, volumes by family, mute, HUD rows | L | `view/menu.rs`, `app/window.rs`, `web/lib.rs` |
+| HUD: speed, gear, street, height, heading, health, goals, waypoint | `ui/gamehud.ts` | Partly: all but health and breath, and what is in the hand; the name of the vehicle stands where the web has its picture; feet and miles only | S | `view/hud.rs` |
 | Pictures for modes, spells, weapons | `ui/gamepics.ts`, `ui/gameicons.ts` | Missing | M | `view/hud.rs`, `render/post.rs` |
 | Name of the vehicle and the ones next to it; one line of help | `ui/modename.ts`, `ui/modehints.ts` | Partly: its name | S | `view/hud.rs`, `engine/rides.rs` |
 | A game's own menu | `ui/programmenuview.ts` | Partly: it is worked with keys, pad and mouse; the drawing is lines of text | S | `view/hud.rs` |
 | Finish screen on a turntable | `ui/finishscreen.ts` | Missing | M | new `view/finish.rs` |
-| Menu bar on macOS, About | none | Missing | M | `app/mac.rs`, `app/window.rs`, `rust/tools/macos/` |
+| Menu bar on macOS, About | none | There: about, hide, quit; full screen; minimize, zoom, close. Nobody has seen it on a Mac yet | | `app/mac.rs` |
 | Menu sounds | `ui/uisound.ts` | Missing | S | `sound/sfx.rs`, `view/menu.rs` |
 | Performance figures | `ui/perfhud.ts`, `session/perf.ts` | There (M, and the page's corner) | | |
 | Who made the data | `world/attribution.ts` | There, on the map: a line that unfolds to all of them, and the first of them on the small map. The menu has a fixed line | | `view/map/credits.rs` |
@@ -207,7 +207,7 @@ Each is nearly alone in its files.
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
 | Games in TypeScript, unchanged | `session/program.ts` | Partly: the API answers, and looks, hour, weather, hiding and the free camera do what they do in the page. A look changes the 16 numbers of the light this engine has, weather, season and the clock's speed; its other knobs are left alone. The clocks of the United States have their summer time, elsewhere it is the hour by the sun. Not: `api.upkeep`, `audio`, `models`, `placed`, blasts and hits on traffic from a program; `ui.mode`, `ui.settings` and `ui.hud` | M | `engine/looks.rs`, `script/lib.rs`, `rust/script/native.ts` |
-| Choosing a game from the menu | `session/builtin.ts` | Missing: by the command line or the address | S | `view/menu.rs`, `app/lib.rs`, `web/lib.rs` |
+| Choosing a game from the menu | `session/builtin.ts` | There: `rust/tools/games.json`; the page keeps it in its address | | `view/menu.rs`, `app/window.rs`, `web/main.ts` |
 | Levels: start points, goals, zones, people, pick-ups, looks | `game/world/level.ts`, `points.ts`, `session/ecsconfig.ts`, `objectives.ts` | Missing | L | new `engine/level.rs`, `script/lib.rs` |
 | Detail levels, and a governor that holds the frame rate | `session/detail.ts`, `governor.ts` | Missing: one level | M | `view/lib.rs`, `render/scene.rs` |
 
