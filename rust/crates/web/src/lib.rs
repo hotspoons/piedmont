@@ -71,7 +71,8 @@ impl Page {
         surface.configure(&gpu.device, &config);
         lap("card");
         let post = Rc::new(RefCell::new(Post::default()));
-        let site = Site::read(manifest, Beside { bridges: bridges.as_deref(), outer: outer.as_deref() }, Box::new(Fetched::new(post.clone(), now, true)))?;
+        let mut site = Site::read(manifest, Beside { bridges: bridges.as_deref(), outer: outer.as_deref() }, Box::new(Fetched::new(post.clone(), now, true)))?;
+        site.papers = o["papers"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect();
         s.date = n(&o["date"]).or(Some(piedmont_engine::by_the_sun(n(&o["day"]).unwrap_or(20_741.0) as i64, kept.hour.unwrap_or(14.0), site.place[0])));
         let sun = Sun::of(SEASONS[kept.season].1);
         let mb = |k: &str, or: u64| n(&o[k]).map_or(or, |v| v.max(0.0) as u64) * MB;
