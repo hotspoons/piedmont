@@ -23,7 +23,12 @@ fn maps_have_some_by_rule() {
             let mut g = begin()?;
             g.world.wishes.stunts = stunts;
             let mut slow = 0.0f64;
-            for _ in 0..600 { let t = std::time::Instant::now(); g.frame(DT); slow = slow.max(t.elapsed().as_secs_f64() * 1000.0) }
+            // about the map: whether a loop is in a wood is known only from close by
+            let [w, s, e, n] = g.world.site.as_ref().unwrap().bbox;
+            for i in 0..3600 {
+                if i % 400 == 0 { let k = i / 400; let at = [(w + e) / 2.0 + f64::from(k % 3 - 1) * 1000.0, (s + n) / 2.0 + f64::from(k / 3 - 1) * 1000.0]; if at[0] > w && at[0] < e && at[1] > s && at[1] < n { g.world.place(at[0], -at[1], 0.0) } }
+                let t = std::time::Instant::now(); g.frame(DT); slow = slow.max(t.elapsed().as_secs_f64() * 1000.0)
+            }
             Ok::<_, String>((g, slow))
         };
         let (g, slow) = match run(true) { Ok(r) => r, Err(e) => { println!("{name}: {e}"); continue } };
@@ -32,6 +37,8 @@ fn maps_have_some_by_rule() {
         let s = g.world.site.as_ref().unwrap();
         for f in &list {
             println!("    {} at {:.0} {:.0}, {} known", f.name, f.at[0], f.at[1], if g.world.stunts().unwrap().stands(&f.id) { "stands," } else { "not up," });
+            let b = s.bbox;
+            assert!(f.at[0] > b[0] && f.at[0] < b[2] && f.at[1] > b[1] && f.at[1] < b[3], "{} is off the map", f.name);
             assert!(!s.inside(f.at[0], -f.at[1], 15.0), "{} is before a house", f.name);
         }
         // the same ones again, as far as each of the two has come by now
@@ -93,10 +100,10 @@ fn one_by_rule_is_driven_over() {
     g.world.patient = true;
     g.world.wishes.stunts = true;
     g.ready(true).unwrap();
-    g.world.place(about[0], -about[1], 0.0);
     let far = |f: &piedmont::engine::stunts::Fixture| (f.at[0] - about[0]).hypot(f.at[1] - about[1]);
     let mut f = None;
-    for _ in 0..1200 { g.frame(DT); f = g.world.stunts().and_then(|s| s.list.iter().find(|f| far(f) < 60.0 && s.stands(&f.id)).cloned()); if f.is_some() { break } }
+    // (from some way off, and from more than one side: which of a square's loops it is has to do with the woods at all of them)
+    for i in 0..2400 { if i % 300 == 0 { let (y, x) = (f64::from(i / 300) * std::f64::consts::FRAC_PI_4).sin_cos(); g.world.place(about[0] + x * 450.0, -about[1] - y * 450.0, 0.0) } g.frame(DT); f = g.world.stunts().and_then(|s| s.list.iter().find(|f| far(f) < 60.0 && s.stands(&f.id)).cloned()); if f.is_some() { break } }
     let f = f.expect("nothing stands there");
     let (s, c) = f.yaw.to_radians().sin_cos();
     let on = |d: f64, side: f64| [f.at[0] + c * d + s * side, f.at[1] + s * d - c * side];
@@ -122,6 +129,29 @@ fn one_by_rule_is_driven_over() {
         g.world.hands = None;
         g.world.place(start[0], -start[1], -f.yaw.to_radians());
         for _ in 0..120 { g.frame(DT); }
+    } else {
+        // round a loop, from the road it is entered from and back to it
+        let way: Vec<_> = g.world.stunts().unwrap().lanes().flat_map(|(l, _)| l.to_vec()).filter(|p| (p.at[0] - f.at[0]).hypot(p.at[1] - f.at[1]) < 260.0).collect();
+        g.world.place(way[0].at[0], -way[0].at[1], (-way[0].way[1]).atan2(way[0].way[0]));
+        let (mut high, mut head, mut next) = (f64::MIN, 1.0f64, 0);
+        for i in 0..1500 {
+            let (p, q) = g.world.car_pose();
+            let p = [p[0], -p[2], p[1]];
+            let off = |k: usize| (0..3).map(|i| (way[k].at[i] - p[i]).powi(2)).sum::<f64>();
+            next = (next..(next + 40).min(way.len())).min_by(|a, b| off(*a).total_cmp(&off(*b))).unwrap();
+            if next + 2 > way.len() { break }
+            let t = way[(next + 14).min(way.len() - 1)].at;
+            let d = piedmont::engine::car::turn([-q[0], -q[1], -q[2], q[3]], [t[0] - p[0], t[2] - p[2], p[1] - t[1]]);
+            let v = g.world.car.as_ref().unwrap().state.speed;
+            g.world.hands = Some(piedmont::engine::car::Controls { throttle: if v < 34.0 { 1.0 } else { 0.0 }, steer: (d[2].atan2(d[0].max(1.0)) * 2.5).clamp(-1.0, 1.0), ..Default::default() });
+            g.frame(DT);
+            high = high.max(p[2] - base);
+            head = head.min(piedmont::engine::car::turn(q, [0.0, 1.0, 0.0])[1]);
+            if i % 60 == 0 { println!("  {} s: place {next} of {}, {:.0} m up, {:.0} km/h", i / 60, way.len(), p[2] - base, v * 3.6) }
+        }
+        println!("  highest {high:.0} m, upright {head:.2}, came to {next} of {}", way.len());
+        assert!(high > 28.0 && head < -0.8 && next + 3 > way.len());
+        g.world.hands = None;
     }
     let (gpu, _) = gpu::open(gpu::instance(gpu::backends(None).unwrap()), None, false).unwrap();
     let mut sc = Scene::new(&gpu, COLOR, &piedmont_view::stuff());

@@ -377,10 +377,12 @@ impl Site {
         let (lo, hi) = ([f64::from(k.0) * s, -f64::from(k.1 + 1) * s], [f64::from(k.0 + 1) * s, -f64::from(k.1) * s]);
         // (what is a hair inside is on no other)
         let parts = match &self.cells { Some(c) if !c.there.contains(&k) => return false, Some(c) => match c.parts(lo.map(|v| v + 0.01), hi.map(|v| v - 0.01), true) { Some(p) => Some(p), None => return false }, None => None };
-        let whole = self.plan.clone();
+        let (whole, edge) = (self.plan.clone(), self.bbox);
         self.files.want(Work::new(None, move |_| async move {
             crate::files::doing("stunts");
             let plan = match parts { Some(p) => Arc::new(Plan::join(&p, lo, hi).await), None => whole };
+            // (roads go on past the edge of the map, and nothing is put up there)
+            let (lo, hi) = ([lo[0].max(edge[0]), lo[1].max(-edge[3])], [hi[0].min(edge[2]), hi[1].min(-edge[1])]);
             Ground::Spots(k, crate::stunts::rule::spots(&plan, lo, hi, Default::default()).await)
         }).off(FAR));
         true
@@ -629,7 +631,9 @@ impl Site {
     pub fn wave(&self, x: f64, z: f64) -> Option<f64> { self.fetch(x, z).map(|f| self.waves.height(x, z, f, self.now) * if self.sea { { let q = (self.lee.at(x, z)[1] / 40.0).min(1.0); q * q * (3.0 - 2.0 * q) } } else { 1.0 }) }
     /// the way the water runs at a place, x and z, if it does; and how high the waves on it are, 0 to 1
     pub fn runs(&self, x: f64, z: f64) -> (Option<[f64; 2]>, f64) { let f = self.water.runs(x, -z).map(|f| [f[0], -f[1]]); (f, if f.is_none() && self.water.at(x, -z).is_none() { 0.8 } else { 0.0 }) }
-    /// 0 to 1: how much of the ground within `r` of a place is under trees
+    /// is it known by now whether trees stand there?
+    pub fn woods_known(&self, x: f64, z: f64) -> bool { self.tiles.values().any(|t| t.fine && t.crowns.is_some() && t.over(x, z).is_some()) }
+    /// 0 to 1: how much of the ground within `r` of a place is under trees, as far as that is known
     pub fn wooded(&self, x: f64, z: f64, r: f64) -> f64 {
         let under = |x: f64, z: f64| self.tiles.values().filter(|t| t.fine).find_map(|t| t.crowns.as_ref().zip(t.over(x, z))).is_some_and(|(c, [u, v])| c.at(u, v) > 3.0);
         let n = (0..9).filter(|i| { let (a, d) = (f64::from(*i) * 2.4, r * (f64::from(*i) / 9.0).sqrt()); under(x + a.cos() * d, z + a.sin() * d) }).count();
