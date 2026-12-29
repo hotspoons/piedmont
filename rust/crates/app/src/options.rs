@@ -41,7 +41,8 @@ piedmont [map] [options]
   --ray <key=value>   one of its settings: rays, bounces, scale, reflections, reach, lights, denoise, gather
 without a window:
   --shot <file.png>   play to the end of --keys or --seconds, and draw the last picture
-  --look <east,north,up,heading,pitch,fov>  the camera stands there, in metres (+2 up is 2 m over the ground) and degrees, and nothing is written on the picture
+  --look <east,north,up,heading,pitch,fov>  the camera stands there, in metres (+2 up is 2 m over the ground) and degrees, and nothing is written on the picture.
+                      As often as you like: the second picture is <file>-2.png
   --whole <east,north,points>  the whole map, open there, and so many points of the screen to a metre (0.3)
   --headless          the same, and draw nothing
   --sound <file.wav>  what was heard meanwhile
@@ -60,7 +61,7 @@ pub struct Options {
     /// legs to be gone over the map while it is watched what is late: a speed and a bearing, or a place and 0
     pub pace: Vec<Vec<f64>>, pub hand: Option<f64>,
     /// an hour by the sun, or an instant
-    pub time: Result<f64, f64>, pub season: Season, pub look: Option<[f64; 6]>, /** its height is over the ground */ pub over: bool, /** the ray tracer's settings, which it reads for every picture */ pub rays: Rc<RefCell<Knobs>>,
+    pub time: Result<f64, f64>, pub season: Season, pub look: Option<[f64; 6]>, /** its height is over the ground */ pub over: bool, /** all of them, where a picture of each is wanted */ pub looks: Vec<([f64; 6], bool)>, /** the ray tracer's settings, which it reads for every picture */ pub rays: Rc<RefCell<Knobs>>,
     /// metres east and north: a mark on the map; and what of the whole map a picture shows
     pub to: Option<[f64; 2]>, pub whole: Option<[f64; 3]>,
 }
@@ -120,7 +121,7 @@ pub fn bundled() -> bool { cfg!(windows) && option_env!("PIEDMONT_PACKED").is_so
 impl Options {
     /// none: only help was asked for
     pub fn read(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> {
-        let mut o = Options { kept: Settings::default(), volumes: Volumes::default(), sound: None, start: Start::default(), map: None, data: None, files: None, budget: Budget { here: 512 * MB, card: 1536 * MB }, vehicles: vec![], modules: vec![], program: None, dist: dist(), engine: if cfg!(feature = "v8") { "v8" } else { "quickjs" }.into(), size: [1280, 720], full: cfg!(windows) && bundled(), backend: None, keys: vec![], auto: None, seconds: None, shot: None, headless: false, empty: false, pace: vec![], hand: None, time: Ok(14.0), season: SEASONS[2].1, look: None, over: false, rays: Default::default(), to: None, whole: None };
+        let mut o = Options { kept: Settings::default(), volumes: Volumes::default(), sound: None, start: Start::default(), map: None, data: None, files: None, budget: Budget { here: 512 * MB, card: 1536 * MB }, vehicles: vec![], modules: vec![], program: None, dist: dist(), engine: if cfg!(feature = "v8") { "v8" } else { "quickjs" }.into(), size: [1280, 720], full: cfg!(windows) && bundled(), backend: None, keys: vec![], auto: None, seconds: None, shot: None, headless: false, empty: false, pace: vec![], hand: None, time: Ok(14.0), season: SEASONS[2].1, look: None, over: false, looks: vec![], rays: Default::default(), to: None, whole: None };
         let kept: serde_json::Value = std::fs::read_to_string(place::settings()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         // (a run without a window is the same every time, whatever somebody chose in the menu)
         let args: Vec<String> = args.collect();
@@ -145,7 +146,7 @@ impl Options {
                 "--whole" => o.whole = Some(v()?.split(',').map(|v| num(v.into())).collect::<Result<Vec<_>, _>>()?.try_into().map_err(|_| "--whole wants three numbers")?),
                 "--seed" => seed = Some(num(v()?)? as u32),
                 "--time" => { let s = v()?; o.time = match s.parse() { Ok(h) => Ok(h), Err(_) => Err(instant(&s).ok_or_else(|| format!("--time: {s} is neither an hour nor a date as 2026-10-15T14:00Z"))?) } }
-                "--look" => { let s = v()?; o.over = s.split(',').nth(2).is_some_and(|h| h.starts_with('+')); let n = s.split(',').map(|v| num(v.into())).collect::<Result<Vec<_>, _>>()?; o.look = Some(n.try_into().map_err(|_| "--look wants six numbers")?) }
+                "--look" => { let s = v()?; o.over = s.split(',').nth(2).is_some_and(|h| h.starts_with('+')); let n = s.split(',').map(|v| num(v.into())).collect::<Result<Vec<_>, _>>()?; o.look = Some(n.try_into().map_err(|_| "--look wants six numbers")?); o.looks.extend(o.look.map(|l| (l, o.over))) }
                 "--rays" => { let s = v()?; let mut r = o.rays.borrow_mut(); r.on = s != "off"; if r.on { r.preset(&s)? } }
                 "--ray" => o.rays.borrow_mut().say(&v()?)?,
                 "--season" => { let s = v()?; o.season = SEASONS.iter().find(|x| x.0 == s).ok_or_else(|| format!("no season is called {s}"))?.1 }
