@@ -207,17 +207,17 @@ pub fn blocks(w: &World) -> Vec<Block> {
 fn cabin(out: &mut Vec<Block>, (at, q): (V, Quat), d: &CarDef, steer: f64) {
     const DARK: [f32; 3] = [0.0070, 0.0080, 0.0103];
     let ([x, y, z], half) = (d.head(), d.size[1] / 2.0);
-    let mut put = |p: V, lean: f64, h: V, tint: [f32; 3]| { let o = turn(q, p); out.push(block(([at[0] + o[0], at[1] + o[1], at[2] + o[2]], times(q, about(2, lean))), [0.0; 3], h, tint)) };
+    let mut put = |p: V, lean: f64, h: V, tint: [f32; 3]| { let o = turn(q, p); let mut b = block(([at[0] + o[0], at[1] + o[1], at[2] + o[2]], times(q, about(2, lean))), [0.0; 3], h, tint); b.tint[3] = 0.0; out.push(b) };
     let reach = (d.size[0] / 2.0 - x - 0.3).clamp(1.1, 1.6);
     put([x + reach - 0.6, y - 0.77, 0.0], 0.0, [0.39, 0.6, half * 1.02], DARK);
     put([x + reach, y - 0.2, 0.0], -0.09, [0.3, 0.03, half * 1.02], DARK);
-    put([x + 0.65, y + 0.28, 0.0], 0.0, [0.09, 0.05, half * 0.9], DARK);
-    for s in [-1.0, 1.0] { put([x + 0.67, y, s * half * 0.9], 0.26, [0.06, 0.3, 0.07], DARK) }
+    put([x + 0.6, y + 0.36, 0.0], 0.0, [0.09, 0.03, half * 0.95], DARK);
+    for s in [-1.0, 1.0] { put([x + 0.72, y + 0.04, s * half * 0.95], 0.3, [0.035, 0.36, 0.045], DARK) }
     // the wheel: a ring that leans away from the driver, with three spokes that show how far it is turned
     let (hub, r) = (turn(q, [x + 0.62, y - 0.28, z]), 0.19);
     let hub = [at[0] + hub[0], at[1] + hub[1], at[2] + hub[2]];
     let flat = times(q, about(2, -0.42));
-    let mut ring = |a: f64, o: V, h: V| out.push(block((hub, times(flat, about(0, steer * 2.6 + a))), o, h, [0.012, 0.0125, 0.014]));
+    let mut ring = |a: f64, o: V, h: V| { let mut b = block((hub, times(flat, about(0, steer * 2.6 + a))), o, h, [0.022, 0.0225, 0.024]); b.tint[3] = 0.0; out.push(b) };
     const N: u32 = 24;
     for i in 0..N { ring(f64::from(i) / f64::from(N) * std::f64::consts::TAU, [0.0, r, 0.0], [0.014, 0.014, r * 0.14]) }
     for a in [0.5, 1.0, 1.5] { ring(a * std::f64::consts::PI, [0.012, r / 2.0, 0.0], [0.007, r / 2.0, 0.016]) }

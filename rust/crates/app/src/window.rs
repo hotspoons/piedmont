@@ -58,6 +58,8 @@ pub fn run(mut game: Game, o: Options, again: Again) -> Result<(), String> {
     l.set_control_flow(ControlFlow::Poll);
     let mut p = Play { speaker: None, behind: false, again, menu: Menu::new(o.kept.clone(), true), mouse: [0.0; 2], maps: vec![], find: maps(o.data.clone()), next: None, turn: None, meter: Meter::default(), game, o, display: l.owned_display_handle(), screen: None, pads: Pads::new(), last: Instant::now(), news: News::default(), times: Times::default(), dragging: false, held: false, alt: false, failed: None };
     p.menu.picks.push(p.light());
+    p.menu.playing = p.o.program.as_ref().and_then(|f| f.file_stem()).map_or(String::new(), |n| n.to_string_lossy().into());
+    p.menu.full = Some(p.o.full);
     l.run_app(&mut p).map_err(|e| e.to_string())?;
     if let Some(e) = p.failed { return Err(e) }
     let [mid, slow, slower, most] = p.times.say();
@@ -159,6 +161,15 @@ impl Play<'_> {
     fn asked(&mut self, l: &ActiveEventLoop) {
         for a in std::mem::take(&mut self.menu.asks) { match a {
             Ask::Quit => l.exit(),
+            Ask::Full(on) => if let Some(s) = &self.screen { s.window.set_fullscreen(on.then_some(Fullscreen::Borderless(None))) },
+            Ask::Game(id) => {
+                // (the map that is opened after this has the same game on it)
+                self.o.program = (!id.is_empty()).then(|| self.o.dist.join("games").join(format!("{id}.ts")));
+                piedmont_host::live::leave(&mut self.game.world);
+                self.menu.playing = String::new();
+                if let Some(f) = &self.o.program { match piedmont_host::live::attach(&mut self.game, f, &self.o.dist, &self.o.engine) { Ok(_) => self.menu.playing = id, Err(e) => { eprintln!("piedmont: {e}"); self.game.world.said.push(e); self.o.program = None } } }
+                self.last = Instant::now()
+            }
             Ask::Pick(i) => {
                 let n = self.menu.picks[i].now;
                 { let mut k = self.o.rays.borrow_mut(); k.on = n > 0; if let Some(p) = n.checked_sub(1).and_then(|n| PRESETS.get(n)) { let _ = k.preset(p.0); } keep_rays(&k) }
@@ -237,6 +248,8 @@ impl Play<'_> {
         hear(&mut self.news, w);
         self.asked(l);
         // (after what was asked: a choice that nobody has seen yet would be lost)
+        // (the system has ways of its own to change it: a key, a button of the window, a menu)
+        if let Some(on) = self.screen.as_ref().map(|s| s.window.fullscreen().is_some()) { if self.menu.full != Some(on) { self.menu.full = Some(on); self.menu.now.full = Some(on); keep(&self.menu.now) } }
         if self.menu.open && !self.menu.picks.is_empty() { self.menu.picks[0] = self.light() }
         let w = &mut self.game.world;
         if w.paused || w.board.end.is_some() || !w.rider.as_ref().is_some_and(|r| r.row.on_foot()) { self.hold(false) }
@@ -252,7 +265,7 @@ impl ApplicationHandler for Play<'_> {
     fn resumed(&mut self, l: &ActiveEventLoop) {
         if self.screen.is_some() { return }
         match Screen::open(l, self) {
-            Ok(mut s) => { s.dress.sync(&s.gpu, &mut s.scene, self.game.world.site.as_mut(), true); s.window.request_redraw(); self.screen = Some(s); self.speaker = listen(&self.o); self.last = Instant::now() }
+            Ok(mut s) => { #[cfg(target_os = "macos")] crate::mac::menus(); s.dress.sync(&s.gpu, &mut s.scene, self.game.world.site.as_mut(), true); s.window.request_redraw(); self.screen = Some(s); self.speaker = listen(&self.o); self.last = Instant::now() }
             Err(e) => { self.failed = Some(e); l.exit() }
         }
     }

@@ -31,7 +31,7 @@ thread_local! { static STUFF: RefCell<Option<piedmont_render::Stuff>> = const { 
 pub fn prepare() { STUFF.set(Some(piedmont_view::stuff())) }
 fn volumes(s: &Settings) -> Volumes { Volumes { all: s.volume, engine: s.engine, effects: s.effects, ..Volumes::default() } }
 #[wasm_bindgen]
-pub struct Page { ears: Ears, menu: Menu, atlas: Atlas, raw: Pad, /** the map that was chosen */ goes: Option<String>, game: Game, gpu: Gpu, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, scene: Scene, dress: Dress, post: Rc<RefCell<Post>>, news: News, on: bool, auto: Option<f64>, driven: f64, /** ms each part of a picture has taken at most */ worst: std::collections::BTreeMap<&'static str, f64>, /** ms: what making all this ready took, and when the ground was ready to be begun with and when there was enough */ opened: Vec<(&'static str, f64)>, /** pictures drawn before anybody sees one */ warm: u32, sun: Sun, most: Budget, /** ms of a picture that go to making things, when it is not the usual */ slice: Option<f64>, rest: u64, program: Option<Rc<RefCell<Program>>>, fault: Arc<Mutex<Option<String>>>, /** bytes: the most that were ever in use at once, and what was being made then */ peak: (u64, &'static str) }
+pub struct Page { ears: Ears, menu: Menu, atlas: Atlas, raw: Pad, /** the map that was chosen */ goes: Option<String>, /** and the game; empty: none */ plays: Option<String>, game: Game, gpu: Gpu, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, scene: Scene, dress: Dress, post: Rc<RefCell<Post>>, news: News, on: bool, auto: Option<f64>, driven: f64, /** ms each part of a picture has taken at most */ worst: std::collections::BTreeMap<&'static str, f64>, /** ms: what making all this ready took, and when the ground was ready to be begun with and when there was enough */ opened: Vec<(&'static str, f64)>, /** pictures drawn before anybody sees one */ warm: u32, sun: Sun, most: Budget, /** ms of a picture that go to making things, when it is not the usual */ slice: Option<f64>, rest: u64, program: Option<Rc<RefCell<Program>>>, fault: Arc<Mutex<Option<String>>>, /** bytes: the most that were ever in use at once, and what was being made then */ peak: (u64, &'static str) }
 #[wasm_bindgen]
 impl Page {
     /// `manifest`: the map's, as text, and its bridges.json and outer/index.json if it has them; `options`: {vehicle, handling, at: [east, north], traffic, seed, day and hour (by the sun) or date (ms, UTC), season, memory and card (MB, both of everything)}, each of them if wanted
@@ -87,7 +87,7 @@ impl Page {
         let mut ears = Ears::default();
         ears.sfx.volumes(volumes(&kept));
         let menu = Menu::new(kept, false);
-        Ok(Page { ears, menu, atlas: Atlas::new(Box::new(Fetched::new(post.clone(), now, false).within(250.0))), raw: Pad::default(), goes: None, scene, opened, dress: Dress::new(Box::new(Fetched::new(post.clone(), now, false)), sun.season.day, if n(&o["making"]).is_some() { 12 } else { 1 }), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, worst: Default::default(), warm: 0, sun, most, slice: n(&o["making"]), rest: 0, program: None, fault, peak })
+        Ok(Page { ears, menu, atlas: Atlas::new(Box::new(Fetched::new(post.clone(), now, false).within(250.0))), raw: Pad::default(), goes: None, plays: None, scene, opened, dress: Dress::new(Box::new(Fetched::new(post.clone(), now, false)), sun.season.day, if n(&o["making"]).is_some() { 12 } else { 1 }), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, worst: Default::default(), warm: 0, sun, most, slice: n(&o["making"]), rest: 0, program: None, fault, peak })
     }
     /// the bytes wanted since this was last asked: a number and a file's name to a line, the most wanted first
     pub fn wanted(&mut self) -> String { self.post.borrow_mut().wanted() }
@@ -152,6 +152,7 @@ impl Page {
     fn asked(&mut self) {
         for a in std::mem::take(&mut self.menu.asks) { match a {
             Ask::Map(m) => self.goes = Some(m),
+            Ask::Game(id) => { self.leave(); self.plays = Some(id) }
             Ask::Volumes => self.ears.sfx.volumes(volumes(&self.menu.now)),
             Ask::Season => {
                 self.sun = Sun::of(SEASONS[self.menu.now.season].1);
@@ -159,7 +160,7 @@ impl Page {
                 self.dress = Dress::new(Box::new(Fetched::new(self.post.clone(), now, false)), self.sun.season.day, 1);
             }
             // (a page has no rows of its own in the menu: rays want a native card)
-            Ask::Pick(_) | Ask::Quit => {}
+            Ask::Pick(_) | Ask::Full(_) | Ask::Quit => {}
         } }
     }
     /// Before the first picture that anybody sees: the ground round the player, what grows, and a few pictures behind the
@@ -234,12 +235,18 @@ impl Page {
     pub fn chosen(&mut self) -> Option<String> { std::mem::take(&mut self.menu.changed).then(|| { let mut v = serde_json::Value::Null; self.menu.now.write(&mut v); v.to_string() }) }
     /// the map somebody wants to go to
     pub fn goes(&mut self) -> Option<String> { self.goes.take() }
+    /// the game the menu has chosen since this was last asked, by the name of its file; empty: none, and the one there was has been left
+    pub fn plays(&mut self) -> Option<String> { self.plays.take() }
+    /// a line of news
+    pub fn tell(&mut self, s: String) { self.game.world.said.push(s) }
+    /// which game is played, for the menu to say
+    pub fn playing(&mut self, id: String) { self.menu.playing = id }
     pub fn look(&mut self, x: f64, y: f64) { let d = &mut self.game.world.input.drag; d[0] += x; d[1] += y }
     pub fn let_go(&mut self) { self.game.world.input.let_go() }
     /// Begins a TypeScript game, once there is a world to play in (`frame` said true). `call` and `now`: `Played::open`.
     pub fn play(&mut self, call: Function, now: Float64Array) -> Result<(), String> { self.program = Some(hang(&mut self.game, |l, door| played::Played::open(call, now, l, door).map(|p| Box::new(p) as _))?); Ok(()) }
     /// ends it, and gives back what it changed
-    pub fn leave(&mut self) { if self.program.take().is_some() { piedmont_script::leave(&mut self.game.world) } }
+    pub fn leave(&mut self) { self.menu.playing.clear(); if self.program.take().is_some() { piedmont_script::leave(&mut self.game.world) } }
     /// how that game stands, as JSON
     pub fn program(&mut self) -> String { self.program.as_ref().map_or_else(|| "null".into(), |p| p.borrow_mut().state(&mut self.game.world).to_string()) }
     /// nobody at the keys: the car keeps to its lane, that many metres a second; none: the player has it again

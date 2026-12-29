@@ -119,7 +119,7 @@ pub struct Veil { pub at: [f32; 3], pub ink: [f32; 4], pub more: [f32; 4] }
 /// a block to be drawn: a cube of 1 m each way from its middle, turned and stretched (columns), and its colour
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct Block { pub m: [f32; 16], pub tint: [f32; 4] }
+pub struct Block { /* tint's fourth: 0 is the inside of what one sits in, which throws no shadow; such come last */ pub m: [f32; 16], pub tint: [f32; 4] }
 /// Left, top, width and height in parts of the picture, and a colour with its cover. `uv`: what of the sheet of letters says how much of it there is, left, top, width and height in dots; no width: all of it.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]

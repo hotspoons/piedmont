@@ -247,10 +247,11 @@ impl Scene {
         for c in due {
             let mut r = self.shade.begin(&mut e, c, if std::mem::replace(&mut shaded, true) { None } else { mark(Some(1), None) });
             // (a car's own shadow from a quarter of a mile is nothing)
-            if !s.blocks.is_empty() && c < 3 {
+            let shut = s.blocks.iter().rposition(|b| b.tint[3] > 0.5).map_or(0, |i| i as u32 + 1);
+            if shut > 0 && c < 3 {
                 r.set_pipeline(&self.shade.block);
                 r.set_vertex_buffer(0, at_blocks.slice(..));
-                r.draw(0..36, 0..s.blocks.len() as u32);
+                r.draw(0..36, 0..shut);
                 self.draws += 1;
             }
             if c < 3 { self.draws += self.things.throw(&mut r) }
