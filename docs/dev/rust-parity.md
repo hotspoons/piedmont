@@ -44,7 +44,7 @@ Each is nearly alone in its files.
 | View widens with speed, trembles | `move/speedfeel.ts` | Partly: no trembling | S | `engine/camera.rs` |
 | Free camera, and the beacon over your car | `move/fly.ts`, `world/beacon.ts` | Partly: the free camera; no beacon | S | `engine/rides.rs` |
 | First person in the car | `game/vehicle/car.ts` | There: dash, pillars, edge of the roof, a wheel that turns, on the left at the height the web has. Not: hands, mirrors | | `engine/camera.rs`, `view/figures/` |
-| Search for an address | `move/search.ts` | Missing | M | `engine/part.rs`, `view/menu.rs` |
+| Search for an address | `move/search.ts` | Partly, on the whole map (`/`): streets, places, water and houses by name, out of the map's own files; the mark goes there, and one can be there at once. A house's number is found where a map has it, and the bake leaves it out so far. Of a large map only the squares round the player are read, and of the rest the greater roads. Not with a pad | M | `view/map/find.rs`, `view/map/card.rs` |
 
 ## Menu, HUD, windows
 

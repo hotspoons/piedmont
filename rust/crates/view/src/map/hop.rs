@@ -32,6 +32,8 @@ impl Atlas {
         w.fly = None;
         put(w, [to[0], from.at[1], to[1]], from.yaw);
     }
+    /// the same for whoever is no hand on the map: metres east and north
+    pub fn go(&mut self, w: &mut World, at: [f64; 2]) { self.show(w, true); self.hop(w, at) }
     /// they do not go after all
     pub(super) fn stay(&mut self, w: &mut World) {
         let Some(g) = self.going.take() else { return };
