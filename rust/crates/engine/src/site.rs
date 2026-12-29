@@ -666,6 +666,8 @@ impl Site {
             deep.then_some(crate::modes::Water { y: top, depth: 3.0, under: false }).or(lake)
         })
     }
+    /// the way the sea or a tidal river carries what floats there, m/s east and south (`Reach::current`: a guess)
+    pub fn drift(&self, x: f64, z: f64) -> [f64; 2] { if self.sea && self.water(x, z).is_some_and(|w| w.y == fall(x, z) + SEA) { self.lee.current(x, z) } else { [0.0; 2] } }
     /// Is it a marsh there, and the sea not over it?
     pub fn mire(&self, x: f64, z: f64) -> bool { self.water.mire(x, -z) && self.water(x, z).is_none() }
     /// how far the wind has blown over the water at a place, m; none: it runs, or there is none

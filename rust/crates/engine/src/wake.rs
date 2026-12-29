@@ -14,9 +14,38 @@ pub struct Mark { pub at: [f64; 2], pub right: [f64; 2], pub line: f64, pub spee
 /// a drop or a puff of spray: how old, how long it lives, how wide it is, m, and how high the water stands it falls into
 #[derive(Clone, Copy, Debug)]
 pub struct Drop { pub at: V, pub vel: V, pub age: f64, pub lives: f64, pub size: f64, pub line: f64, pub seed: f64 }
+/// How wide the arms of a wake open, for each metre back: as Kelvin found for whatever goes slowly, and narrower the faster it skims
+pub fn opens(m: &Mark) -> f64 { let fast = m.speed / (9.81 * m.long).sqrt(); 0.354 * (1.3 / fast.max(1.3)) }
 #[derive(Default)]
 pub struct Wake { /** one way for each boat that is or was under way, the newest last */ pub ways: Vec<VecDeque<Mark>>, pub drops: Vec<Drop>, owed: f64, air: bool, beat: f64, luck: u32 }
 impl Wake {
+    /// How high its waves stand at a place: the same as the card draws (shaders/wash.wgsl), without the foam
+    pub fn height(&self, x: f64, z: f64, now: f64) -> f64 {
+        let mut high = 0.0;
+        for w in &self.ways { for (a, b) in w.iter().zip(w.iter().skip(1)) {
+            if a.power + b.power <= 0.0 { continue }
+            // between which of its marks: behind the later and before the earlier
+            let on = |m: &Mark| { let d = [x - m.at[0], z - m.at[1]]; (d[0] * m.right[1] - d[1] * m.right[0], d[0] * m.right[0] + d[1] * m.right[1]) };
+            let ((p, u), (q, v)) = (on(a), on(b));
+            if u.abs().min(v.abs()) > 60.0 || p < 0.0 || q >= 0.0 { continue }
+            let t = p / (p - q);
+            let of = |f: &dyn Fn(&Mark) -> f64| f(a) + (f(b) - f(a)) * t;
+            let (age, fast, half, long) = (now - of(&|m| m.t), of(&|m| m.speed).max(0.3), of(&|m| m.half), of(&|m| m.long));
+            let (off, back, open) = ((u + (v - u) * t).abs(), of(&|m| m.speed * (now - m.t).max(0.0)), of(&opens));
+            let hard = of(&|m| m.power * ((LIFE - (now - m.t)) / 3.0).clamp(0.0, 1.0));
+            let soft = |from: f64, to: f64, v: f64| { let k = ((v - from) / (to - from)).clamp(0.0, 1.0); k * k * (3.0 - 2.0 * k) };
+            let edge = half + (back * open).min(45.0);
+            let own = std::f64::consts::TAU * fast * fast / 9.81;
+            let l = (0.67 * own).min(1.5 * long);
+            let k = std::f64::consts::TAU / l;
+            let turn = { let v = [0.816, 0.577 * open / 0.354]; let n = v[0].hypot(v[1]); v.map(|c| c / n) };
+            let there = (off - edge * 0.94) / (0.3 * l + 0.07 * back);
+            let arms = hard * 0.19 * half * (-there * there - age * 0.11).exp() / (1.0 + back / (4.0 * long)).sqrt() * soft(0.0, 0.5 * long, back);
+            let across = hard * 0.06 * half * (1.0 - soft(0.5 * edge, edge, off)) * (-age * 0.25).exp() * soft(long, 1.6 * long, back) * (1.0 - soft(30.0, 60.0, own));
+            high += arms * (k * (off * turn[0] - back * turn[1])).cos() + across * (std::f64::consts::TAU / own * back).cos();
+        } }
+        high
+    }
     fn luck(&mut self) -> f64 { let mut h = self.luck.wrapping_add(0x9e37_79b9); self.luck = h; h = (h ^ h >> 16).wrapping_mul(0x85eb_ca6b); h = (h ^ h >> 13).wrapping_mul(0xc2b2_ae35); f64::from(h ^ h >> 16) / f64::from(u32::MAX) }
     fn throw(&mut self, at: V, vel: V, size: f64, lives: f64, line: f64) { if self.drops.len() < DROPS { let seed = self.luck(); self.drops.push(Drop { at, vel, age: 0.0, lives, size, line, seed }) } }
     /// a splash where something meets the water at so many m/s; `n` drops
@@ -103,6 +132,10 @@ mod tests {
         let far = w.ways[0].front().unwrap().at[1] - w.ways[0].back().unwrap().at[1];
         assert!(w.ways.len() == 1 && (40.0..61.0).contains(&far), "{far}");
         assert!(w.drops.len() > 20 && w.drops.iter().all(|d| d.at[1] > -0.2 && d.at[1] < 4.0));
+        // beside its way the water goes up and down, before it and far off it does not
+        let at = |x: f64, z: f64| (0..40).map(|i| w.height(x, z, 5.0 + f64::from(i) * 0.05).abs()).fold(0.0, f64::max);
+        let (near, ahead, off) = (at(5.0, -30.0), at(5.0, -80.0), at(55.0, -30.0));
+        assert!((0.02..0.4).contains(&near) && ahead == 0.0 && off < 0.01, "{near} {ahead} {off}");
         // put down far away it begins anew, and with nobody in it all of it goes
         s.at[0] = 500.0;
         w.tick(5.01, 0.01, Some((&s, &m, 0.0)));

@@ -37,6 +37,8 @@ pub trait Around {
     fn soft(&self, x: f64, z: f64) -> f64;
     /// ground that whoever walks sinks into
     fn mire(&self, _x: f64, _z: f64) -> bool { false }
+    /// the way the water carries what floats, m/s east and south
+    fn drift(&self, _x: f64, _z: f64) -> [f64; 2] { [0.0; 2] }
     fn water(&self, _x: f64, _z: f64) -> Option<Water> { None }
     /// m the waves stand over that; none where nobody draws waves
     fn wave(&self, _x: f64, _z: f64) -> Option<f64> { None }

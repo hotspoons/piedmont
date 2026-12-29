@@ -17,6 +17,15 @@ impl Land for Ground<'_> {
     fn water(&self, x: f64, z: f64) -> Option<Water> { let s = self.0?; if s.under(x, z, self.1).is_some() { None } else { s.water(x, z) } }
     fn wave(&self, x: f64, z: f64) -> Option<f64> { self.0?.wave(x, z) }
     fn mire(&self, x: f64, z: f64) -> bool { self.0.is_some_and(|s| s.mire(x, z)) }
+    fn drift(&self, x: f64, z: f64) -> [f64; 2] { self.0.map_or([0.0; 2], |s| s.drift(x, z)) }
+}
+/// The same for a boat that lies about: the wakes of others rock it too.
+struct Rocked<'a>(Ground<'a>, &'a crate::wake::Wake, f64);
+impl Land for Rocked<'_> {
+    fn height(&self, x: f64, z: f64) -> Option<f64> { self.0.height(x, z) }
+    fn edge(&self, x: f64, z: f64) -> f64 { self.0.edge(x, z) }
+    fn water(&self, x: f64, z: f64) -> Option<Water> { self.0.water(x, z) }
+    fn wave(&self, x: f64, z: f64) -> Option<f64> { self.0.wave(x, z).map(|h| h + self.1.height(x, z, self.2)) }
 }
 /// The same for somebody who moves about on it: where there is no ground at all it is so far down that they fall, and do not stand on nothing.
 struct Bottomless<'a>(Ground<'a>);
@@ -26,6 +35,7 @@ impl Land for Bottomless<'_> {
     fn water(&self, x: f64, z: f64) -> Option<Water> { self.0.water(x, z) }
     fn wave(&self, x: f64, z: f64) -> Option<f64> { self.0.wave(x, z) }
     fn mire(&self, x: f64, z: f64) -> bool { self.0.mire(x, z) }
+    fn drift(&self, x: f64, z: f64) -> [f64; 2] { self.0.drift(x, z) }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum View { #[default] Behind, /** bolted to what flies: it is the world that rolls */ Locked, First }
@@ -623,7 +633,7 @@ impl World {
     /// boats lie on the water, and what was got off long ago and far away goes
     pub(crate) fn idle(&mut self, dt: f64) {
         let at = self.here();
-        let World { left, physics, site, .. } = self;
+        let World { left, physics, site, wake, time, .. } = self;
         for l in left.iter_mut() {
             let (Some((t, yaw)), Empty::Mode(m)) = (l.flee, &mut l.what) else { continue };
             let (row, s, t) = (&m.0, &mut m.1, t - dt);
@@ -635,7 +645,7 @@ impl World {
             (l.stood.at, l.stood.yaw) = (s.at, s.yaw);
             if let Some(b) = l.body.and_then(|b| physics.bodies.get_mut(b)) { b.set_next_kinematic_position(Pose::from_parts(Vector::new(s.at[0] as f32, (s.at[1] + l.stood.height / 2.0) as f32, s.at[2] as f32), Rotation::from_rotation_y((FRAC_PI_2 - s.yaw) as f32))) }
         }
-        let ground = Ground(site.as_ref(), at[1]);
+        let ground = Rocked(Ground(site.as_ref(), at[1]), wake, *time);
         for l in left.iter_mut().filter(|l| !l.busy()) { if let Empty::Mode(m) = &mut l.what { if let (Motion::Boat(b), true) = (&m.0.motion, flat(l.stood.at, at) < 250.0) {
             boat::lie_afloat(b, &mut m.1, dt, &PhysicsAround { physics, land: &ground, skip: [Some(l.collider), None] });
         } } }
