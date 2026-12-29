@@ -74,9 +74,11 @@ impl Scene {
         let of = |array_stride, step_mode, attributes| [Some(Buffer { array_stride, step_mode, attributes })];
         let meadow = Meadow::new(g, &kit, &own);
         let falling = {
-            let one = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("falling"), entries: &[entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None })] });
+            let told = wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None };
+            let (box_, map) = meadow.over();
+            let one = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("falling"), entries: &[entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT, told), entry(1, wgpu::ShaderStages::VERTEX, told), entry(2, wgpu::ShaderStages::VERTEX, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false })] });
             let b = d.create_buffer(&wgpu::BufferDescriptor { label: Some("falling"), size: 64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-            let group = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("falling"), layout: &one, entries: &[wgpu::BindGroupEntry { binding: 0, resource: b.as_entire_binding() }] });
+            let group = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("falling"), layout: &one, entries: &[wgpu::BindGroupEntry { binding: 0, resource: b.as_entire_binding() }, wgpu::BindGroupEntry { binding: 1, resource: box_.as_entire_binding() }, wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(map) }] });
             (kit.pipeline(d, "falling.wgsl", How { own: Some(&one), behind: true, blend: true, ..Default::default() }), b, group)
         };
         let wave = attrs![0 => Float32x3, 1 => Float32x4, 2 => Float32x2];
