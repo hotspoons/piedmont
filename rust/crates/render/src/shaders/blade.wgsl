@@ -100,6 +100,8 @@ const NOWHERE = V(vec4f(0, 0, -1, 1), vec3f(0), vec3f(0, 1, 0), vec4f(0));
   stay *= smoothstep(0.0, 0.18, g.y - 0.92 * mix(smoothstep(0.18, 0.82, noise(root2 * 1.7 + 5.0)) * 0.8 + 0.2 * rnd2, rnd2, smoothstep(0.3, 0.9, g.y)));
   if (stay <= 0.0) { return NOWHERE; }
   // neighbours share a height and a way to lean
+  // (short where it runs out: shoes, the mower's wheel and salt keep it down along a walk)
+  stay *= mix(mix(0.4, 0.85, rnd2), 1.0, smoothstep(0.35, 0.95, g.y));
   let tuft = noise(root2 * mix(9.0, 3.1, wild)); let broad = noise(root2 * 0.45 + 31.0);
   let h = g.z * stay * mix(0.72 + 0.4 * rnd, (0.3 + 0.75 * rnd) * (0.55 + 0.9 * tuft) * (0.7 + 0.6 * broad), wild);
   let yaw = 6.2831853 * mix(rnd3, noise(root2 * mix(6.0, 2.3, wild) + 9.0) * 2.0 + 0.22 * rnd3, 0.62);
@@ -141,7 +143,7 @@ const NOWHERE = V(vec4f(0, 0, -1, 1), vec3f(0), vec3f(0, 1, 0), vec4f(0));
 #if FALLEN
   let old = textureSampleLevel(litter_map, repeated, vec2f(v.own.z * 7.3, v.own.y * 3.7), 5.0).rgb;
   let c = mix(old * vec3f(1.7, 1.5, 1.3), vec3f(0.21, 0.125, 0.06) * (0.5 + v.own.z), 0.55) * (0.75 + 0.35 * abs(v.own.x - 0.5)) * (0.55 + 0.6 * v.own.w);
-  return vec4f(hazed(c * (frame.sun.rgb * max(dot(n, sun), 0.0) * seen + from_sky(n) * (0.5 + 0.5 * v.own.w) + lamps_on(v.at, n)), v.at), 1);
+  return vec4f(hazed(c * (frame.sun.rgb * max(dot(n, sun), 0.0) * seen + from_sky(n) * (0.5 + 0.5 * v.own.w) + lamps_round(v.at, n, 0.2)), v.at), 1);
 #else
   // from some way off one dot is many blades: what each does by itself goes over into what they do together
   let many = smoothstep(6.0, 26.0, off); let own = mix(v.own.y, 0.45, many * 0.8); let t = mix(v.own.x, 0.5, many * 0.75);
@@ -154,12 +156,12 @@ const NOWHERE = V(vec4f(0, 0, -1, 1), vec3f(0), vec3f(0, 1, 0), vec4f(0));
   let lamp = frame.sun.rgb * seen;
   var out = c * lamp * down * (0.62 * mix(max(nl, 0.0), side, many) + 0.5 * max(sun.y, 0.0));
   // through it: a blade passes about as much light as it throws back, yellower and purer than it went in
-  let through = c * vec3f(1.3, 1.22, 0.42); let ahead = max(dot(e, -sun), 0.0);
+  let through = c * vec3f(1.08, 1.12, 0.46); let ahead = max(dot(e, -sun), 0.0);
   out += through * lamp * mix(down, 1.0, 0.4) * (1.05 * mix(max(-nl, 0.0), side, many) + (1.3 * pow(ahead, 4.0) + 2.2 * pow(ahead, 20.0)) * (0.3 + 0.7 * t));
   let hv = normalize(sun + e);
   out += lamp * down * pow(max(dot(n, hv), 0.0), 36.0) * (0.05 + 0.6 * pow(1.0 - max(dot(e, hv), 0.0), 5.0)) * 1.5 * (1.0 - smoothstep(3.0, 12.0, off));
   let around = from_sky(normalize(mix(vec3f(0, 1, 0), n, 0.35)));
   out += (c + through * 0.18) * around * sky;
-  return vec4f(hazed(min(out, (frame.sun.rgb + around) * 0.6) + c * lamps_on(v.at, normalize(mix(vec3f(0, 1, 0), n, 0.5))) * sky, v.at), 1);
+  return vec4f(hazed(min(out, (frame.sun.rgb + around) * 0.6) + c * lamps_round(v.at, normalize(mix(vec3f(0, 1, 0), n, 0.3)), 0.06) * sky, v.at), 1);
 #endif
 }

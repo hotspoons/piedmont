@@ -23,14 +23,16 @@ fn lamp_way(l: Lamp, at: vec3f) -> vec4f {
   return vec4f(way, w * w / max(d2, 0.25) * smoothstep(l.colour.w, l.dir.w, -dot(way, l.dir.xyz)));
 }
 /// what falls on something that is seen as a whole and throws it about: grass, leaves, water
-fn lamps_on(at: vec3f, n: vec3f) -> vec3f {
+fn lamps_on(at: vec3f, n: vec3f) -> vec3f { return lamps_round(at, n, 1.0); }
+/// `round`: how far round it a lamp still reaches, 0 not past its edge, 1 to its very back
+fn lamps_round(at: vec3f, n: vec3f, round: f32) -> vec3f {
   let c = lamp_cell(at); var out = vec3f(0);
   if (c < 0) { return out; }
   for (var i = 0; i < 16; i++) {
     let k = lamp_of(c, i);
     if (k == 0u) { break; }
     let l = lamps.all[k - 1u]; let w = lamp_way(l, at);
-    out += l.colour.rgb * w.w * (dot(n, w.xyz) * 0.5 + 0.5);
+    out += l.colour.rgb * w.w * max((dot(n, w.xyz) + round) / (1.0 + round), 0.0);
   }
   return out;
 }

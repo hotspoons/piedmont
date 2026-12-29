@@ -1,0 +1,120 @@
+#include "stuff.wgsl"
+#include "light.wgsl"
+#include "dome.wgsl"
+// What a car is made of: `car_look`, from what is known of a dot to a surface, as `road_look` does it for streets. It is the
+// shader place `car.look` of docs/dev/makers.md: it knows neither weather nor lamps nor shadow, and the ray tracer calls the same.
+/// A dot of a car. `at`, `n`: in its own metres, nose +x, up +y, right +z; `see`: the way to the eye there; `part`: 1 paint, 2 glass, 3 trim, 4 a head lamp, 5 a tail lamp, 6 the plate, 7 rubber, 8 a rim (`PART` of view/figures/models.rs);
+/// `tint`: its colour, or on lamps and plates the place on them, 0 to 1 across and up; `own`: a number of this car's, 0 to 1; `on`: are its lamps lit; `px`: m a dot
+struct Car { at: vec3f, n: vec3f, see: vec3f, part: u32, tint: vec3f, own: f32, on: f32, px: f32 }
+/// how much of a clear coat lies over it, 0 to 1, and what shines by itself
+var<private> coat: f32 = 0.0;
+var<private> shines: vec3f = vec3f(0);
+
+fn car_look(k: Car) -> Surface {
+  coat = 0.0; shines = vec3f(0);
+  let p = k.at; let night = frame.lamp.w;
+  // dirt has its causes: the road throws it at the sills, wheels behind themselves, and dust falls on what is flat
+  let flank = abs(k.n.z) > max(abs(k.n.x), abs(k.n.y)); let top = abs(k.n.y) > max(abs(k.n.x), abs(k.n.z));
+  let uv = select(select(p.zy, p.xz, top), p.xy, flank) + k.own * 7.3;
+  let w = textureSampleGrad(wear_map, repeated, uv * 0.45, vec2f(k.px * 0.45, 0), vec2f(0, k.px * 0.45));
+  let f = textureSampleGrad(wear_map, repeated, uv * 1.9, vec2f(k.px * 1.9, 0), vec2f(0, k.px * 1.9));
+  // (most are washed now and then; some never)
+  let care = 0.25 + 0.75 * k.own * k.own;
+  let thrown = exp(-pow((p.x - 0.86) / 0.26, 2.0)) + exp(-pow((p.x + 1.92) / 0.24, 2.0));
+  let low_ = 1.0 - smoothstep(0.12, 0.66, p.y + (w.r - 0.5) * 0.3 - 0.16 * thrown);
+  let runs = textureSampleGrad(wear_map, repeated, vec2f(uv.x * 2.7, uv.y * 0.22), vec2f(k.px * 2.7, 0), vec2f(0, k.px * 0.22)).g;
+  let dust = clamp(care * (0.8 * low_ * (0.55 + 0.7 * f.g) + 0.2 * smoothstep(0.55, 0.95, k.n.y) * (0.4 + w.g) + 0.10 * smoothstep(0.5, 0.8, runs) * (1.0 - abs(k.n.y))), 0.0, 0.85);
+  let earth = vec3f(0.155, 0.132, 0.102) * (0.75 + 0.5 * f.r);
+  // down there the car and the road keep the sky from each other
+  let open = mix(0.35, 1.0, smoothstep(0.08, 0.62, p.y + 0.12 * k.n.y)) * mix(0.55, 1.0, smoothstep(-0.7, 0.35, k.n.y));
+  switch (k.part) {
+    case 1u: {
+      coat = 1.0 - min(1.0, 1.35 * dust);
+      return Surface(mix(k.tint * 0.94, earth, dust), k.n, mix(0.42, 0.9, dust), 0.25 * (1.0 - dust), open);
+    }
+    case 2u: {
+      coat = 1.0 - 0.6 * dust;
+      // through it: whoever looks in sees the seats, or out again on the other side
+      let d = -k.see; let room = vec3f(1.0, 0.34, 0.72); let mid = vec3f(-0.35, 1.28, 0.0);
+      let t3 = (sign(d) * room - (p - mid)) / select(d, vec3f(1e-4), abs(d) < vec3f(1e-4)); let t = max(0.0, min(t3.x, min(t3.y, t3.z)));
+      let q = p + d * t;
+      var in_ = vec3f(0.012, 0.0125, 0.014) * (0.6 + 0.8 * f.r) * (frame.sky.r + frame.side.r) * 0.5;
+      let out_ = smoothstep(1.02, 1.1, q.y) * (1.0 - smoothstep(1.32, 1.42, q.y)) * step(t, t3.y - 1e-4);
+      var clear = out_ * (1.0 - smoothstep(0.62, 0.72, abs(q.z) * step(abs(t - t3.x), 1e-3)));
+      for (var i = 0; i < 2; i++) {
+        let s = (select(-0.28, -1.12, i == 1) - p.x) / select(d.x, 1e-4, abs(d.x) < 1e-4); let h = p + d * s;
+        if (s > 0.0 && s < t) {
+          let z = abs(abs(h.z) - 0.37); let seat = max(within(max(z - 0.21, h.y - 1.0), 0.03), within(length(max(vec2f(z - 0.07, abs(h.y - 1.12) - 0.05), vec2f(0))) - 0.05, 0.02));
+          clear *= 1.0 - seat; in_ = mix(in_, in_ * 1.9, seat);
+        }
+      }
+      shines = in_ + clear * from_sky(vec3f(0, 0.25, 0)) * 0.23;
+      return Surface(mix(vec3f(0.006), earth, 0.5 * dust), k.n, mix(0.12, 0.8, dust), 0.0, open);
+    }
+    case 4u, 5u: {
+      // behind a clear cover, a hand deep: what is there moves against its frame as one goes by
+      coat = 1.0 - dust; let head = k.part == 4u;
+      let lean = clamp(vec2f(k.see.z * sign(p.z), k.see.y) / max(abs(k.see.x), 0.35), vec2f(-1.2), vec2f(1.2));
+      let q = clamp(k.tint.xy - lean * vec2f(0.10, 0.16), vec2f(0), vec2f(1)); let soft = max(k.px * 4.0, 0.02);
+      let rim = 1.0 - smoothstep(0.0, 0.10, min(min(q.x, 1.0 - q.x), min(q.y, 1.0 - q.y)));
+      if (head) {
+        // two bowls beside each other, a lens in each, and a strip under them that burns by day too
+        let b = vec2f(fract(q.x * 2.0) - 0.5, (q.y - 0.56) * 1.15); let r = length(b);
+        let bowl = within(r - 0.40, soft); let lens = within(r - 0.19, soft); let strip = within(abs(q.y - 0.11) - 0.055, soft);
+        let facet = 0.75 + 0.25 * sin(atan2(b.y, b.x) * 14.0) * (1.0 - smoothstep(0.003, 0.012, k.px));
+        var c = mix(vec3f(0.022), vec3f(0.55, 0.57, 0.6) * facet * (0.35 + 1.6 * r), bowl);
+        c = mix(c, vec3f(0.10, 0.11, 0.125) + 0.4 * smoothstep(0.16, 0.0, length(b - vec2f(-0.06, 0.07))), lens);
+        c = mix(c, vec3f(0.5), strip); c *= 1.0 - 0.75 * rim;
+        shines = k.on * (1.0 - 0.8 * dust) * vec3f(1.0, 0.95, 0.86) * (night * (26.0 * within(r - 0.15, 0.12) + 2.2 * bowl) + (0.55 + 3.0 * night) * strip);
+        return Surface(mix(c, earth, dust), k.n, 0.25, 0.45 * bowl, open);
+      }
+      // a red cover with ribs in it; a brighter ring and its middle; and near the middle of the car the white one for going back
+      let ribs = 1.0 - 0.3 * (1.0 - smoothstep(0.002, 0.008, k.px)) * step(0.5, fract(q.x * 26.0));
+      let white = within(abs(q.x - 0.12) - 0.09, soft) * within(abs(q.y - 0.5) - 0.3, soft);
+      let b = vec2f((q.x - 0.62) * 1.5, (q.y - 0.5) * 1.1); let r = length(b); let ring = within(abs(r - 0.36) - 0.06, soft);
+      var c = mix(vec3f(0.17, 0.006, 0.007), vec3f(0.34, 0.013, 0.012), ring) * ribs; c = mix(c, vec3f(0.34, 0.33, 0.33) * ribs, white); c *= 1.0 - 0.8 * rim;
+      shines = k.on * night * (1.0 - white) * (1.0 - 0.7 * rim) * ribs * vec3f(1.0, 0.035, 0.022) * (0.5 + 3.2 * ring + 1.5 * exp(-r * r * 14.0)) * (1.0 - 0.7 * dust);
+      return Surface(mix(c, earth, dust), k.n, 0.3, 0.0, open);
+    }
+    case 6u: {
+      // a plate in its recess: a white field, a coloured band over it, and letters nobody can read
+      let q = (k.tint.xy - vec2f(0.5, 0.48)) * vec2f(1.0, 0.72); let soft = max(k.px * 2.5, 0.006);
+      let on_it = within(box(q, vec2f(0.31, 0.28)), soft); let field = within(box(q, vec2f(0.298, 0.262)), soft);
+      let i = floor((q.x + 0.24) / 0.0686); let g = vec2f(fract((q.x + 0.24) / 0.0686), (q.y + 0.13) / 0.27);
+      let bit = floor(g * vec2f(4.0, 5.0)); let ink = step(0.42, hash(vec2f(i * 5.0 + bit.x, bit.y + floor(k.own * 991.0)))) * step(g.x, 0.76) * step(0.0, g.y) * step(g.y, 1.0) * step(0.0, i) * step(i, 6.0);
+      var c = mix(vec3f(0.015), vec3f(0.3), on_it); c = mix(c, vec3f(0.58, 0.59, 0.57), field);
+      c = mix(c, vec3f(0.06, 0.11, 0.3), field * within(abs(q.y - 0.215) - 0.035, soft));
+      c = mix(c, vec3f(0.035, 0.05, 0.13), field * mix(ink, 0.5 * step(0.0, g.y) * step(g.y, 1.0) * step(abs(q.x), 0.24), smoothstep(0.004, 0.011, k.px)) * 0.9);
+      shines = c * k.on * night * vec3f(0.5, 0.47, 0.4) * on_it;
+      return Surface(mix(c, earth, 0.6 * dust), k.n, 0.55, 0.0, open);
+    }
+    case 7u: {
+      // (a wheel's metres are its own radius) rubber: grey where it has dried, brown where it rolled
+      let r = length(p.xy); let sand = 0.16 + 0.34 * care * smoothstep(0.3, 0.75, w.g + 0.2 * f.r);
+      let tread = step(0.985, r) * (1.0 - smoothstep(0.004, 0.012, k.px)) * step(0.55, fract(atan2(p.y, p.x) * 11.0 + abs(p.z) * 5.0));
+      return Surface(mix(vec3f(0.017, 0.017, 0.018), vec3f(0.085, 0.074, 0.06), sand) * (1.0 - 0.6 * tread), k.n, 0.93, 0.0, 0.62);
+    }
+    case 8u: {
+      // the dust of its brake on the rim, most of it deep in
+      let black = clamp(care * (0.35 + 0.6 * f.g) * (1.25 - length(p.xy)), 0.0, 0.8);
+      return Surface(mix(k.tint, vec3f(0.045, 0.038, 0.032), black), k.n, mix(0.28, 0.85, black), 0.75 * (1.0 - black), 0.6);
+    }
+    default: { return Surface(mix(k.tint, earth, dust * 0.8), k.n, 0.82, 0.0, open); }
+  }
+}
+/// What a coat or a pane mirrors in a street: the sky, but low down what stands about, a dark band with a ragged top, and the road.
+fn street_round(r: vec3f, at: vec3f) -> vec3f {
+  let a = atan2(r.z, r.x) * 5.0 + dot(floor(at.xz / 9.0), vec2f(1.7, 2.3));
+  let high = 0.05 + 0.16 * noise(vec2f(a, 3.0)) + 0.05 * noise(vec2f(a * 4.0, 7.0));
+  let stands = (1.0 - smoothstep(high - 0.02, high + 0.025, r.y)) * smoothstep(-0.05, 0.0, r.y);
+  return mix(mirrored(r), frame.side.rgb * 0.16 + frame.ground.rgb * 0.12, stands * 0.85);
+}
+/// what the clear coat adds to the light `c` that comes from under it
+fn coated(c: vec3f, n: vec3f, see: vec3f, at: vec3f, sun: f32, open: f32) -> vec3f {
+  if (coat <= 0.0) { return c; }
+  let nv = max(dot(n, see), 1e-3); let part = (0.04 + 0.96 * pow(1.0 - nv, 5.0)) * coat; let r = reflect(-see, n);
+  // the sun in it, as small as it is
+  let h = normalize(see + frame.lamp.xyz); let nh = max(dot(n, h), 0.0); let nl = max(dot(n, frame.lamp.xyz), 0.0); let d = nh * nh * (0.0036 * 0.0036 - 1.0) + 1.0;
+  let spot = min(0.0036 * 0.0036 / (PI * d * d) * 0.25 / max(nl * nv, 0.05), 60.0) * nl * (0.04 + 0.96 * pow(1.0 - max(dot(see, h), 0.0), 5.0));
+  return c * (1.0 - part) + street_round(r, at) * part * mix(0.5, 1.0, open) + frame.sun.rgb * spot * sun * coat;
+}
