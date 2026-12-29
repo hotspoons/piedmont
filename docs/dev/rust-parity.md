@@ -167,7 +167,7 @@ Each is nearly alone in its files.
 | Trees near and far, bark, leaves, seasons | `flora/`, `world/trees.ts`, `farwoods.ts` | There. Not: bare winter twigs | S | `view/trees/` |
 | The species that were measured there | `flora/mix.ts`, `world/flora.ts` | Partly: a general mix | S | `view/trees/species.rs`, `engine/site.rs` |
 | Trees that were surveyed, pits in the paving | `world/streettrees.ts`, `treepits.ts` | Missing: from the canopy only | S | `view/trees/mod.rs`, `engine/stand.rs` |
-| When it is green there | `flora/greenness.ts` | Missing | S | `view/light/mod.rs` |
+| When it is green there | `flora/greenness.ts` | There: a map's `greenness.json` moves the grass, the ground's tint and the days its trees come into leaf and drop it, each by how the place differs from the one they were drawn for. Not: the leaves on the ground | | `engine/green.rs`, `view/light/mod.rs`, `view/trees/`. Read once; no cost after |
 | Grass blades, fallen leaves | `flora/sward.ts`, `turf.ts` | There | | |
 | Tufts, undergrowth, shrubs at houses, crops | `flora/tufts.ts`, `undergrowth.ts`, `world/beds.ts`, `crops.ts` | Missing | L | see above |
 

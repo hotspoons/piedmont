@@ -1,7 +1,7 @@
 //! The ground, the roads and the houses of a map as the renderer's pieces, made as the engine's tiles come and go.
 use piedmont_core::Long;
 use image::{imageops::thumbnail, RgbaImage};
-use piedmont_engine::{doors::{self, Home}, bridge::shape, bridgework::rail, lots, night::Town as Town_, parked, part::{Part as Laid, Poi}, files::{breath, doing, Files, Work}, outer::Id, plan::{Building, Plan, Zone}, site::{Key, Site, Tile}, solid::foot, stand::Post, water::Wet};
+use piedmont_engine::{doors::{self, Home}, bridge::shape, bridgework::rail, lots, green::{self, Green}, night::Town as Town_, parked, part::{Part as Laid, Poi}, files::{breath, doing, Files, Work}, outer::Id, plan::{Building, Plan, Zone}, site::{Key, Site, Tile}, solid::foot, stand::Post, water::Wet};
 use crate::{building::{ccw, footing, hash2, storeys, style_of, DECK}, far::Fars, rooms, shops::Row, signs::{Host, Logos}, drives::Town, house::{Build, Detail}, street::Streets, trees::{self, Grove}};
 use piedmont_core::terrain::rim;
 use piedmont_render::{way, Corner, Foot, Form, Gpu, Level, Band, Noise, Part, Inner, Photo, Piece, Plant, Scene};
@@ -12,12 +12,12 @@ const AHEAD: usize = 12;
 /// m: what grows here is made before a piece that is further off
 const SOON: f64 = 300.0;
 /// a piece that was made, and of which tile; or something that grows here
-pub enum Made { Piece { of: Arc<Tile>, piece: Box<Piece> }, /** by the time its turn came it was far behind */ Left(Key, bool), Plant(Box<Plant>), /** a tile of the far ground: its shape and its photograph's name, and then all of it */ Land(Id, Result<(Vec<Corner>, Option<String>), String>), Far(Id, Vec<Corner>, Photo), Bark(usize, Vec<u8>), /** the map's logos, and the sheet they are on */ Logos(Option<Box<Logos>>), Brands(Photo), Noise(Box<Noise>), /** what towns leave of the stars, and the Milky Way */ Night(Option<Town_>), Band(Box<Band>), /** a building's rooms, none where there is no way in, and what lay round it */ Home(doors::Id, Key, Arc<Town>, Option<(Arc<Home>, Box<Inner>)>) }
+pub enum Made { Piece { of: Arc<Tile>, piece: Box<Piece> }, /** by the time its turn came it was far behind */ Left(Key, bool), Plant(Box<Plant>), /** a tile of the far ground: its shape and its photograph's name, and then all of it */ Land(Id, Result<(Vec<Corner>, Option<String>), String>), Far(Id, Vec<Corner>, Photo), Bark(usize, Vec<u8>), /** the map's logos, and the sheet they are on */ Logos(Option<Box<Logos>>), Brands(Photo), Noise(Box<Noise>), /** what towns leave of the stars, and the Milky Way */ Night(Option<Town_>), /** when it is green here */ Green(Option<Green>), Band(Box<Band>), /** a building's rooms, none where there is no way in, and what lay round it */ Home(doors::Id, Key, Arc<Town>, Option<(Arc<Home>, Box<Inner>)>) }
 /// `files` answers under the map's `web` directory, as the engine's do
-pub struct Dress { files: Box<dyn Files<Made>>, asked: BTreeSet<(Key, bool)>, have: BTreeMap<Key, bool>, town: Option<Arc<Town>>, day: f64, /** what grows here, and how much of it is being made */ grove: Option<Arc<Grove>>, /** none: nobody has said yet whether there are any */ logos: Option<Option<Arc<Logos>>>, growing: usize, /** the noise clouds are cut from was asked for */ cut: bool, /** and is there */ sky: bool, /** so were the towns' light, and the Milky Way */ night: [bool; 2], pub at_once: usize, /** m: how high over the ground whoever looks is */ pub up: f64, /** made before all others, near or not */ pub need: Vec<Key>, far: Fars, /** buildings whose rooms are being made, and the town of the last on a large map */ homes: BTreeSet<doors::Id>, round: Option<(Key, Arc<Town>)> }
+pub struct Dress { files: Box<dyn Files<Made>>, asked: BTreeSet<(Key, bool)>, have: BTreeMap<Key, bool>, town: Option<Arc<Town>>, day: f64, /** when it is green here was asked for */ green: bool, /** what grows here, and how much of it is being made */ grove: Option<Arc<Grove>>, /** none: nobody has said yet whether there are any */ logos: Option<Option<Arc<Logos>>>, growing: usize, /** the noise clouds are cut from was asked for */ cut: bool, /** and is there */ sky: bool, /** so were the towns' light, and the Milky Way */ night: [bool; 2], pub at_once: usize, /** m: how high over the ground whoever looks is */ pub up: f64, /** made before all others, near or not */ pub need: Vec<Key>, far: Fars, /** buildings whose rooms are being made, and the town of the last on a large map */ homes: BTreeSet<doors::Id>, round: Option<(Key, Arc<Town>)> }
 impl Dress {
     /// `day`: of the year, for what is on the trees; `at_once`: how many pieces go to the card in one picture
-    pub fn new(files: Box<dyn Files<Made>>, day: f64, at_once: usize) -> Self { Dress { files, asked: BTreeSet::new(), have: BTreeMap::new(), town: None, day, grove: None, logos: None, growing: 0, cut: false, sky: false, night: [false; 2], at_once, up: 0.0, need: vec![], far: Fars::default(), homes: BTreeSet::new(), round: None } }
+    pub fn new(files: Box<dyn Files<Made>>, day: f64, at_once: usize) -> Self { Dress { files, asked: BTreeSet::new(), have: BTreeMap::new(), town: None, day, green: false, grove: None, logos: None, growing: 0, cut: false, sky: false, night: [false; 2], at_once, up: 0.0, need: vec![], far: Fars::default(), homes: BTreeSet::new(), round: None } }
     /// Brings what is on the card in line with the tiles there are; `all`: waits until it is, where one can wait.
     pub fn sync(&mut self, g: &Gpu, scene: &mut Scene, site: Option<&mut Site>, all: bool) {
         let Some(site) = site else { return };
@@ -28,11 +28,11 @@ impl Dress {
         drawn.retain(|k, _| tiles.contains_key(k));
         self.have.retain(|k, fine| tiles.get(k).is_some_and(|t| t.fine != *fine || drawn.get(k).is_some_and(|d| Arc::ptr_eq(d, t))));
         scene.keep(|k| tiles.contains_key(&k));
+        // (what is on the trees goes by it)
+        if !std::mem::replace(&mut self.green, true) { let lat = site.place[1]; self.growing += 1; self.files.want(Work::new(Some("greenness.json".into()), move |b| async move { Made::Green(b.ok().and_then(|b| Green::read(&b, lat))) }).first()) }
         if self.grove.is_none() {
-            let (w, [_, lat], day) = (Arc::new(Grove::of(site.place)), site.place, self.day);
-            scene.bud(g, &w.bud(day, lat));
+            let w = Arc::new(Grove::of(site.place));
             for (i, b) in w.barks().iter().enumerate() { let b = *b; self.growing += 1; self.files.want(Work::new(None, move |_| async move { doing("bark"); Made::Bark(i, trees::sheet::bark(b).await) }).off(SOON)) }
-            for (row, species, kinds, bark) in w.all() { self.growing += 1; self.files.want(Work::new(None, move |_| async move { doing("plant"); Made::Plant(Box::new(Grove::grow(row, species, kinds, bark, day, lat).await)) }).off(SOON)) }
             self.grove = Some(w);
             self.growing += 1;
             self.files.want(Work::new(Some("logos.json".into()), |b| async move { Made::Logos(b.ok().and_then(|b| Logos::read(&b)).map(Box::new)) }).first());
@@ -93,6 +93,14 @@ impl Dress {
                     if all { continue } break
                 }
                 Made::Noise(n) => { self.growing -= 1; self.sky = true; scene.cut(g, &n); continue }
+                Made::Green(w) => {
+                    self.growing -= 1;
+                    site.green = w;
+                    let (grove, day, shift) = (self.grove.clone().expect("it was asked for with the rest"), self.day, green::shift(w.as_ref(), site.place[1]));
+                    scene.bud(g, &grove.bud(day, shift));
+                    for (row, species, kinds, bark) in grove.all() { self.growing += 1; self.files.want(Work::new(None, move |_| async move { doing("plant"); Made::Plant(Box::new(Grove::grow(row, species, kinds, bark, day, shift).await)) }).off(SOON)) }
+                    continue
+                }
                 Made::Night(t) => { self.growing -= 1; site.night = t; continue }
                 Made::Band(b) => { self.growing -= 1; scene.unroll(g, &b); if all { continue } break }
                 Made::Bark(i, b) => { self.growing -= 1; scene.bark(g, i, &b); continue }
