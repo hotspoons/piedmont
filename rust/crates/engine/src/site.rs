@@ -666,6 +666,8 @@ impl Site {
             deep.then_some(crate::modes::Water { y: top, depth: 3.0, under: false }).or(lake)
         })
     }
+    /// Is it a marsh there, and the sea not over it?
+    pub fn mire(&self, x: f64, z: f64) -> bool { self.water.mire(x, -z) && self.water(x, z).is_none() }
     /// how far the wind has blown over the water at a place, m; none: it runs, or there is none
     pub fn fetch(&self, x: f64, z: f64) -> Option<f64> {
         let top = fall(x, z) + SEA;

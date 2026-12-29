@@ -23,10 +23,63 @@ pub async fn lie(t: &Tile, wet: &Wet) -> (Vec<Wave>, Vec<u32>) {
     // (a great lake's shore has thousands of points: only those that come here are looked at again)
     let (mut here, mut seen): (Vec<&Pond>, usize) = (vec![], 0);
     for p in &wet.ponds { if meets(t, p.ring.iter().map(|q| [q[0], -q[1]])) { here.push(p) } seen += p.ring.len(); if seen > 4000 { seen = 0; breath().await } }
+    let (marsh, here): (Vec<&Pond>, Vec<&Pond>) = here.into_iter().partition(|p| p.wetland);
     for (i, s) in wet.streams.iter().enumerate() { if near(t, s) { stream(t, s, &here, &mut out).await; breath().await } else if i % 64 == 63 { breath().await } }
     for p in here { pond(t, p, &mut out).await; breath().await }
+    // (from far off a marsh is what its photograph shows)
+    if t.fine { for p in marsh { pools(t, p, &mut out).await; breath().await } }
     out
 }
+/// Half of how far a tussock is from the next pool, about, m; how much the water there stands over the ground's mean and under it, and over how much of its edge a marsh begins
+const TUFT: f64 = 4.8;
+const ROLL: f64 = 0.2;
+const BRINK: f64 = 6.0;
+/// a smooth number from 0 to 1 for every place, as wide as 1
+fn even(x: f64, y: f64) -> f64 {
+    let (i, j) = (x.floor(), y.floor());
+    let ease = |v: f64| v * v * (3.0 - 2.0 * v);
+    let (a, b) = (ease(x - i), ease(y - j));
+    let own = |i: f64, j: f64| crate::street::own(((i as i64).wrapping_mul(73_856_093) ^ (j as i64).wrapping_mul(19_349_663)) as u32 as usize);
+    let mix = |a: f64, b: f64, t: f64| a + (b - a) * t;
+    mix(mix(own(i, j), own(i + 1.0, j), a), mix(own(i, j + 1.0), own(i + 1.0, j + 1.0), a), b)
+}
+/// How high the water stands in a marsh: it has no level of its own, as a pond has, but lies in the hollows of its ground, a hand deep, and the ground between is tussocks.
+/// Where the survey found the ground flat, for it saw the water, they are made. `off`: how far inside its edge that is, m
+fn bog(t: &Tile, x: f64, z: f64, off: f64) -> Option<f64> {
+    let (mut sum, mut n) = (0.0, 0.0);
+    for k in 0..9 { let (a, r) = (f64::from(k) * 0.785, if k == 8 { 0.0 } else { 8.0 }); if let Some(y) = t.beside(x + a.cos() * r, z + a.sin() * r) { sum += y; n += 1.0 } }
+    let roll = 0.65 * even(x / TUFT, z / TUFT) + 0.35 * even(x / TUFT * 2.7 + 9.0, z / TUFT * 2.7);
+    (n > 0.0).then(|| sum / n + (roll - 0.6) * 2.0 * ROLL - 0.45 * (1.0 - (off / BRINK).clamp(0.0, 1.0)))
+}
+/// how far a place is from the nearest of some edges, m
+fn off(edges: &[[P; 2]], x: f64, z: f64) -> f64 { edges.iter().map(|[a, b]| { let d = [b[0] - a[0], b[1] - a[1]]; let k = (((x - a[0]) * d[0] + (z - a[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(1e-9)).clamp(0.0, 1.0); (x - a[0] - d[0] * k).long(z - a[1] - d[1] * k) }).fold(f64::MAX, f64::min) }
+/// the water of a marsh, square by square
+async fn pools(t: &Tile, p: &Pond, (v, idx): &mut (Vec<Wave>, Vec<u32>)) {
+    /// a square's side, m
+    const SIDE: f64 = 3.0;
+    let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(a, b)| t.spot(a, b));
+    let (lo, hi) = ([0, 1].map(|k| corners.iter().map(|c| c[k]).fold(f64::MAX, f64::min)), [0, 1].map(|k| corners.iter().map(|c| c[k]).fold(f64::MIN, f64::max)));
+    let edges = around(p, lo, hi, BRINK);
+    let mut had = std::collections::HashMap::new();
+    let [i0, k0, i1, k1] = [lo[0], lo[1], hi[0], hi[1]].map(|v| (v / SIDE).floor() as i64);
+    for k in k0..=k1 {
+        breath().await;
+        for i in i0..=i1 {
+            let m = [(i as f64 + 0.5) * SIDE, (k as f64 + 0.5) * SIDE];
+            if t.ground(m[0], m[1]).is_none() || !p.has(m[0], -m[1]) || t.beds.get().and_then(|b| b.near(m[0], m[1])).is_some_and(|n| n.d < 1.0) { continue }
+            let at = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(a, b)| *had.entry((i + a, k + b)).or_insert_with(|| {
+                let (x, z) = ((i + a) as f64 * SIDE, (k + b) as f64 * SIDE);
+                let y = bog(t, x, z, if p.has(x, -z) { off(&edges, x, z) } else { 0.0 })?;
+                v.push(Wave { at: [x as f32, y as f32, z as f32], own: [POND, 2.0, 0.0, SHEET], uv: [0.0, 0.0] });
+                Some(v.len() as u32 - 1)
+            }));
+            let [Some(a), Some(b), Some(c), Some(d)] = at else { continue };
+            idx.extend([a, c, b, b, c, d]);
+        }
+    }
+}
+/// the edges of a pond that come so near to a square, east and SOUTH
+fn around(p: &Pond, lo: P, hi: P, by: f64) -> Vec<[P; 2]> { let n = p.ring.len(); (0..n).map(|i| [p.ring[i], p.ring[(i + 1) % n]].map(|q| [q[0], -q[1]])).filter(|e| (0..2).all(|k| e[0][k].min(e[1][k]) < hi[k] + by && e[0][k].max(e[1][k]) > lo[k] - by)).collect() }
 /// Finds the piers that stand in the sea among the faces of a bridge: those of one follow each other, and each has a corner of the one before.
 #[derive(Default)]
 pub struct Piers(Vec<Vec<P>>);
@@ -79,9 +132,18 @@ pub async fn shores(t: &Tile, wet: &Wet, ground: &mut [Corner]) {
         for (i, c) in ground.iter_mut().enumerate() {
             if i % 1024 == 1023 { breath().await }
             let (x, y, z) = (f64::from(c.at[0]), f64::from(c.at[1]), f64::from(c.at[2]));
+            if c.n[3] < 0 { continue }
+            if p.wetland {
+                if !p.has(x, -z) { continue }
+                let Some(level) = bog(t, x, z, off(&near, x, z)) else { continue };
+                // (sedge grows down to the water there, so its bank is told steeper than it is: little mud, and tall grass from a hand up)
+                let over = if y > level { 4.0 * (y - level) } else { y - level };
+                c.n[3] = c.n[3].max((((HIGH - over) / 2.0 / HIGH).clamp(0.0, 1.0) * TOLD * 32767.0) as i16);
+                continue
+            }
             let over = y - p.at(x, -z);
-            if over >= HIGH || c.n[3] < 0 { continue }
-            let far = near.iter().map(|[a, b]| { let d = [b[0] - a[0], b[1] - a[1]]; let k = (((x - a[0]) * d[0] + (z - a[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(1e-9)).clamp(0.0, 1.0); (x - a[0] - d[0] * k).long(z - a[1] - d[1] * k) }).fold(f64::MAX, f64::min);
+            if over >= HIGH { continue }
+            let far = off(&near, x, z);
             let here = if far < ROUND || p.has(x, -z) { 1.0 } else { 1.0 - (far - ROUND) / LESS };
             if here > 0.0 { c.n[3] = c.n[3].max((((HIGH - over) / 2.0 / HIGH).min(1.0) * here * TOLD * 32767.0) as i16) }
         }
