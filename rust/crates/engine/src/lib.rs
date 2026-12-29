@@ -3,6 +3,7 @@
 //! graphics card in here: `crates/app` has both, and a test has neither.
 /// the very one the world is made with, for whoever builds on this crate
 pub use rapier3d;
+pub mod doors;
 pub mod bridge;
 mod bridgework;
 pub mod fight;
@@ -330,6 +331,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
     })?;
     r.add("site.solid", 300, Rate::Poll, |w, _| solid::solid(w, if w.patient { usize::MAX } else { solid::STEP }))?;
 
+    r.add("site.doors", 310, Rate::Poll, doors::doors)?;
     r.add("vehicle.step", 100, Rate::Step, |w, dt| {
         let World { car: Some(car), physics, site, controls, weather, .. } = w else { return };
         car.control(*controls);

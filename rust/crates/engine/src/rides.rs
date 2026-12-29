@@ -187,7 +187,16 @@ impl World {
     pub fn around<T>(&self, skip: Option<ColliderHandle>, f: impl FnOnce(&dyn Around) -> T) -> T {
         f(&PhysicsAround { physics: &self.physics, land: &Ground(self.site.as_ref(), self.here()[1]), skip: [self.rider.as_ref().and_then(|r| r.collider), skip] })
     }
-    pub fn inside(&self, x: f64, z: f64) -> bool { self.site.as_ref().is_some_and(|s| s.inside(x, z, 0.0)) }
+    pub fn inside(&self, x: f64, z: f64) -> bool { self.site.as_ref().is_some_and(|s| s.inside(x, z, 0.0) && !s.doors.roomy(x, z)) }
+    /// the lift somebody on foot stands at, if there is nothing to get into
+    fn lift(&self) -> Option<(V, f64, bool)> { let r = self.rider.as_ref().filter(|r| self.fly.is_none() && r.row.person && r.state.grounded)?; self.site.as_ref()?.doors.lift(r.state.at) }
+    fn lifted(&mut self) -> bool {
+        if self.reach().is_some() { return false }
+        let Some((at, yaw, _)) = self.lift() else { return false };
+        if let Some(r) = &mut self.rider { (r.state.at, r.state.vel, r.state.yaw) = (at, [0.0; 3], yaw); r.state.look[0] = yaw }
+        self.camera.snap = true;
+        true
+    }
     /// where a mode starts from
     pub fn whence(&self) -> From {
         if let Some(f) = &self.fly { return From { at: f.eye, yaw: f.yaw(), vel: [0.0; 3], exact: false } }
@@ -371,7 +380,7 @@ impl World {
             self.board.prompt = None;
             return
         }
-        if self.input.tapped("enter") { self.in_or_out() }
+        if self.input.tapped("enter") { if !self.lifted() { self.in_or_out() } }
         else if self.input.tapped("recover") { self.recover() }
         else if self.input.tapped("drive") { self.next(self.input.is_down("ShiftLeft") || self.input.is_down("ShiftRight")) }
         else if self.input.tapped("walk") && self.may_pick() {
@@ -397,7 +406,7 @@ impl World {
         if let Some(r) = &mut self.rider { r.want = want }
         let near = self.reach();
         self.input.door = near.is_some();
-        self.board.prompt = near.map(|n| n.1);
+        self.board.prompt = near.map(|n| n.1).or_else(|| self.lift().map(|l| if l.2 { "Lift: up to the roof" } else { "Lift: down to the lobby" }.into()));
     }
     fn may_pick(&mut self) -> bool {
         let may = self.rules.keys && !self.rules.locked;

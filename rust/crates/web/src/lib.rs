@@ -225,6 +225,8 @@ impl Page {
         let one = |s: &serde_json::Value| s["layers"].as_array().is_none_or(|l| l.iter().any(|l| l == "pyramid")).then(|| Some((s["slug"].as_str()?.to_string(), s["name"].as_str().map(String::from)))).flatten();
         let mut all: Vec<_> = v["sites"].as_array().into_iter().flatten().filter_map(one).collect();
         all.sort();
+        // (the map is headed by the name its list has)
+        if let Some(s) = &mut self.game.world.site { if let Some(n) = all.iter().find(|a| a.0 == s.name).and_then(|a| a.1.clone()) { s.name = n } }
         self.menu.know(all);
     }
     /// what was chosen in the menu since this was last asked, for the page to keep: JSON

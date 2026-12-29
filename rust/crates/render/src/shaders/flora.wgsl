@@ -72,6 +72,9 @@ const YAW = 0.78539816;
 fn colour(row: f32, t: f32, kind: f32, shade: f32, other: f32) -> vec3f {
   let r = i32(row + 0.5);
   if (kind > 0.6) { return textureLoad(colours, vec2i(i32(clamp(t, 0.0, 1.0) * 31.0 + 0.5), r), 0).rgb * (0.55 + 0.85 * shade); }
-  let s = i32(clamp(shade, 0.0, 1.0) * 7.0 + 0.5);
-  return mix(textureLoad(colours, vec2i(48 + s, r), 0).rgb, textureLoad(colours, vec2i(56 + s, r), 0).rgb, other) * 0.8;
+  // (between two of its eight steps, or a trunk has the edges of steps drawn all over it)
+  let at = clamp(shade, 0.0, 1.0) * 7.0; let s = min(i32(at), 6); let f = at - f32(s);
+  let one = mix(textureLoad(colours, vec2i(48 + s, r), 0).rgb, textureLoad(colours, vec2i(49 + s, r), 0).rgb, f);
+  let two = mix(textureLoad(colours, vec2i(56 + s, r), 0).rgb, textureLoad(colours, vec2i(57 + s, r), 0).rgb, f);
+  return mix(one, two, other) * 0.8;
 }

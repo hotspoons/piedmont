@@ -194,7 +194,8 @@ async fn needles(p: &mut Painter, s: &Twig, rnd: &mut Rng) {
         shoots.push(one);
     }
     for t in &shoots { let own = rnd.next(); p.line(t, 0.008, 0.005, 0.45, own, false, 0.0) }
-    let per = (s.count * if short { 5.5 } else { 2.6 } / shoots.len() as f64).round().max(1.0);
+    // (as many long ones as the web game has run together into one flat leaf at half its size)
+    let per = (s.count * if short { 4.0 } else { 1.0 } / shoots.len() as f64).round().max(1.0);
     let spread = s.spread * PI / 180.0;
     for layer in 0..3 { for t in &shoots {
         breath().await;
@@ -404,7 +405,7 @@ fn skin(k: Bark, u: f64, v: f64) -> (f64, f64) {
             let (e, id) = cells(u + wob * 0.12, v + wob * 0.12, 6, 4, 2);
             // each plate is a stack of flakes
             let flake = (fbm(u + id, v, 9, 9, 6) * 7.0).floor() / 7.0;
-            (ss(0.03, 0.17, e) * (0.55 + 0.35 * flake) + grain * 0.12, (flake * 0.8 + id * 0.3).min(1.0))
+            (0.1 + ss(0.02, 0.24, e) * (0.4 + 0.32 * flake) + grain * 0.18, (flake * 0.8 + id * 0.3).min(1.0))
         }
         Bark::Stringy => { let (e, id) = cells(u + wob * 0.05, v + wob * 0.3, 20, 2, 4); (ss(0.0, 0.4, e) * (0.55 + 0.3 * id) + noise(u + wob * 0.04, v, 90, 5, 12) * 0.25, id) }
         Bark::Mottled => { let a = fbm(u + wob * 0.2, v + wob * 0.2, 5, 4, 14); let step = ss(0.44, 0.46, a) * 0.45 + ss(0.56, 0.575, a) * 0.4; (0.4 + step * 0.35 + grain * 0.12, 1.0 - step) }

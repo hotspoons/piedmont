@@ -44,6 +44,10 @@ pub struct Solid {
 impl Solid {
     /// posts that are solid now
     pub fn posts(&self) -> usize { self.posts.values().map(|p| p.1.len()).sum() }
+    /// looks again at what is to be solid
+    pub fn fill(&mut self) { self.done = None }
+    /// a building's solid box goes: it has walls and rooms of its own now
+    pub fn hollow(&mut self, physics: &mut Physics, id: [u64; 2]) { if let Some((_, h)) = self.walls.remove(&id) { physics.remove(h) } }
 }
 
 /// Once all is there, it is looked at again when the player has gone some metres or the ground has changed.
@@ -80,7 +84,7 @@ pub fn solid(w: &mut World, budget: usize) {
     let mut all = did < budget;
     s.walls.retain(|_, (m, h)| { let keep = away(m) < 220.0; if !keep { physics.remove(*h) } keep });
     // (a building is known by where it is: the list is another one when the player has gone on)
-    let mut near: Vec<(f64, &plan::Building)> = if all { site.homes(at[0], at[2], 150.0).filter(|b| { let i = b.mid.map(f64::to_bits); away(&b.mid) <= 150.0 && !s.walls.contains_key(&i) && !s.bad.contains(&i) }).map(|b| (away(&b.mid), b)).collect() } else { vec![] };
+    let mut near: Vec<(f64, &plan::Building)> = if all { site.homes(at[0], at[2], 150.0).filter(|b| { let i = b.mid.map(f64::to_bits); away(&b.mid) <= 150.0 && !s.walls.contains_key(&i) && !s.bad.contains(&i) && !site.doors.hollow(i) }).map(|b| (away(&b.mid), b)).collect() } else { vec![] };
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
     for (_, b) in near {
         if did >= budget { all = false; break }

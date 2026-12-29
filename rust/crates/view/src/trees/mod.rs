@@ -205,6 +205,8 @@ pub async fn stand(t: &Tile, plan: &Plan, g: &Grove) -> Vec<Tree> {
             let Some(n) = best else { continue };
             let o = all[n].as_ref().unwrap();
             let Some(y) = t.ground(o.x, o.z) else { continue };
+            // (on a bank its foot goes down to the lowest of the ground round it, or it hangs in the air on that side)
+            let y = if t.fine { let r = 0.02 * o.tall + 0.1; [[r, 0.0], [-r, 0.0], [0.0, r], [0.0, -r]].iter().filter_map(|d| t.ground(o.x + d[0], o.z + d[1])).fold(y, f64::min).max(y - 0.9) } else { y };
             // (a crown measured over a stream has its foot on the bank)
             if t.beds.get().and_then(|b| b.near(o.x, o.z)).is_some_and(|n| n.d < 0.4) { continue }
             let kind = g.choose(o.x, o.z, o.tall, crowd(n, o));
