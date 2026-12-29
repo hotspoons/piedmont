@@ -156,7 +156,7 @@ mod tests {
     fn clouds_can_be_held() {
         let mut w = Weather::new(Choice::Clear, [-76.7, 39.0]);
         w.tick(0.0, 0.0, [0.0; 2], 0.0);
-        let mut of = |v: f64| { w.clouds.speed = v; Sky::default().clouds(&w, [0.0; 2], 40.0, &crate::light::Lit::default()).speed };
+        let mut of = |v: f64| { w.clouds.speed = v; Sky::default().clouds(&w, [0.0; 2], 40.0, &crate::light::Lit::default(), 1.0).speed };
         assert!(of(0.0) == [[0.0; 2]; 3] && of(1.0)[0][0] != 0.0 && of(2.0)[0][0] == 2.0 * of(1.0)[0][0]);
     }
     #[test]
