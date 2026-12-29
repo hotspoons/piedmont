@@ -269,3 +269,16 @@ def test_a_bulb_osm_marks_is_one_at_the_edge_of_the_map_too(monkeypatch, tmp_pat
     monkeypatch.setattr(network.osm, "overpass", lambda q, cache: {"elements": [{"type": "node", "id": 3, "tags": {"highway": "turning_loop"}}]})
     network.dead_ends(chains, f, tmp_path, 9000, LAT, LON, clip=box(ox - 300, oy - 300, ox + 500, oy + 300))
     assert [(d["node"], d["source"], d.get("osm")) for c in chains for d in c["dead_ends"]] == [(2, "assumed", None), (3, "osm", "turning_loop"), (4, "assumed", None)]
+
+
+def test_two_halves_of_one_way_are_two_names():
+    """way 2 was cut: the rest of it is a road of its own, and what it was cut from has other ways to be called by"""
+    from piedmont_bake.network import name_roads
+
+    way = lambda i, *nodes: {"id": i, "nodes": list(nodes)}  # noqa: E731
+    a, b, c = {"ways": [way(3, 1, 2), way(5, 2, 4), way(2, 4, 6)]}, {"ways": [way(2, 6, 7, 8, 9)]}, {"ways": [way(1, 20, 21)]}
+    name_roads([a, b, c])
+    assert [q["id"] for q in (a, b, c)] == ["r3", "r2", "r1"]
+    a, b = {"ways": [way(2, 4, 6)]}, {"ways": [way(2, 6, 7, 8, 9)]}
+    name_roads([b, a])
+    assert (a["id"], b["id"]) == ("r2_1", "r2")

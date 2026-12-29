@@ -238,6 +238,24 @@ def selection_polygon(site: dict, frame: Frame):
     return poly
 
 
+def name_roads(chains: list[dict]) -> None:
+    """
+    Give each road its id, that of its smallest way. A way can be cut in two (travel.py moves a cut out of a corner), and then
+    both roads would have the same one, and one of them the other's junctions and heights: nine pairs on the Beltway's map.
+    The road with the most of that way keeps it, and the other is called by its next way, or by the place of the cut.
+    """
+    want: dict[int, list[dict]] = {}
+    for c in chains:
+        want.setdefault(min(w["id"] for w in c["ways"]), []).append(c)
+    used = set(want)
+    for way, cs in sorted(want.items()):
+        much = lambda c: (-sum(len(w["nodes"]) for w in c["ways"] if w["id"] == way), min(c["ways"][0]["nodes"][0], c["ways"][-1]["nodes"][-1]), len(c["ways"]))  # noqa: B023, E731
+        for k, c in enumerate(sorted(cs, key=much) if len(cs) > 1 else cs):
+            i = way if k == 0 else next((i for i in sorted({w["id"] for w in c["ways"]}) if i not in used), None)
+            c["id"] = f"r{i}" if i is not None else f"r{way}_{k}"
+            used.add(i)
+
+
 def roads(site: dict, frame: Frame, cache: Path) -> dict:
     """Every chain of every road we want, with junctions, the primary picked out.
 
@@ -327,8 +345,7 @@ def roads(site: dict, frame: Frame, cache: Path) -> dict:
     # OSM way id survives any change to the chain SET, and changes only when that chain's own ways
     # change — in which case the stale profile fails to match and is recomputed, which is the safe
     # failure rather than the silent one.
-    for c in chains:
-        c["id"] = f"r{min(w['id'] for w in c['ways'])}"
+    name_roads(chains)
     # junctions: nodes shared between chains; position from any way's geometry that carries the node
     node_xy: dict[int, tuple[float, float]] = {}
     node_ll: dict[int, tuple[float, float]] = {}
