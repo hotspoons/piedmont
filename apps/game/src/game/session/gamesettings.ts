@@ -22,7 +22,7 @@ import type { Scheme } from '../modes/registry'
 export type Action =
   | 'throttle' | 'brake' | 'steerLeft' | 'steerRight' | 'handbrake'
   | 'drive' | 'freefly' | 'walk' | 'enter' | 'gear' | 'recover' | 'lights' | 'horn' | 'camera' | 'map' | 'fire' | 'gun' | 'interface'
-  | 'sprint' | 'run' | 'footMap' | 'jump' | 'turnLeft' | 'turnRight' | 'rise' | 'sink' | 'noseUp' | 'noseDown' | 'rollLeft' | 'rollRight'
+  | 'sprint' | 'run' | 'jump' | 'turnLeft' | 'turnRight' | 'rise' | 'sink' | 'noseUp' | 'noseDown' | 'rollLeft' | 'rollRight'
   | 'yawLeft' | 'yawRight' | 'airFire' | 'airRocket' | 'airLights'
   | 'strike' | 'heavy' | 'guard' | 'dodge'
   | 'cast' | 'nextSpell' | 'nextWeapon'
@@ -32,7 +32,7 @@ export type Action =
 export const ACTIONS: Action[] = [
   'throttle', 'brake', 'steerLeft', 'steerRight', 'handbrake',
   'drive', 'freefly', 'walk', 'enter', 'gear', 'recover', 'lights', 'horn', 'camera', 'map', 'fire', 'gun', 'interface',
-  'sprint', 'run', 'footMap', 'jump', 'turnLeft', 'turnRight', 'rise', 'sink', 'noseUp', 'noseDown', 'rollLeft', 'rollRight',
+  'sprint', 'run', 'jump', 'turnLeft', 'turnRight', 'rise', 'sink', 'noseUp', 'noseDown', 'rollLeft', 'rollRight',
   'yawLeft', 'yawRight', 'airFire', 'airRocket', 'airLights',
   'strike', 'heavy', 'guard', 'dodge',
   'cast', 'nextSpell', 'nextWeapon',
@@ -61,7 +61,6 @@ export const ACTION_LABELS: Record<Action, string> = {
   interface: 'Hide the interface',
   sprint: 'Hold: run; out of the car, full throttle and the afterburner',
   run: 'On foot and as an animal: running on, and off again',
-  footMap: 'On foot and as an animal: the whole map',
   jump: 'Out of the car: jump, brake, air brake',
   turnLeft: 'On foot: turn left',
   turnRight: 'On foot: turn right',
@@ -115,7 +114,6 @@ export const DEFAULT_KEYS: KeyBindings = {
   sprint: ['ShiftLeft'],
   // on the keyboard running is held; a key given to this switches it, as the pad's click does
   run: [],
-  footMap: [],
   jump: ['Space'],
   turnLeft: ['KeyQ'],
   turnRight: ['KeyE'],
@@ -150,13 +148,13 @@ export const DEFAULT_KEYS: KeyBindings = {
   confirm: ['Enter'],
 }
 /** the controls that mean something only out of the car: in it their keys are the car's */
-export const MODE_ACTIONS: readonly Action[] = ['sprint', 'run', 'footMap', 'jump', 'turnLeft', 'turnRight', 'rise', 'sink', 'noseUp', 'noseDown', 'rollLeft', 'rollRight', 'yawLeft', 'yawRight', 'airFire', 'airRocket', 'airLights', 'strike', 'heavy', 'guard', 'dodge']
+export const MODE_ACTIONS: readonly Action[] = ['sprint', 'run', 'jump', 'turnLeft', 'turnRight', 'rise', 'sink', 'noseUp', 'noseDown', 'rollLeft', 'rollRight', 'yawLeft', 'yawRight', 'airFire', 'airRocket', 'airLights', 'strike', 'heavy', 'guard', 'dodge']
 /** fighting on foot (game/npc): they mean something only while there is anybody to fight */
 export const FIGHT_ACTIONS: readonly Action[] = ['strike', 'heavy', 'guard', 'dodge']
 /** magic and weapons (game/powers): on foot or in anything, while the player has some */
 export const POWER_ACTIONS: readonly Action[] = ['cast', 'nextSpell', 'nextWeapon']
 /** whatever is on its own feet: a person, an animal, and what has wings while it stands (`ModePlayer.afoot`) */
-export const WALK_ACTIONS: readonly Action[] = ['run', 'footMap']
+export const WALK_ACTIONS: readonly Action[] = ['run']
 const AIR: readonly Action[] = MODE_ACTIONS.filter((a) => !FIGHT_ACTIONS.includes(a) && !WALK_ACTIONS.includes(a) && a !== 'turnLeft' && a !== 'turnRight')
 /**
  * Which of those each kind of mode listens to. While it does, they come before anything else on the
@@ -191,7 +189,7 @@ export const SCHEME_ACTIONS: Record<Scheme, readonly Action[]> = {
  * B is the menus' "back" and is left free on the road. Changing how you get about is NOT on the pad by
  * default (Rich: "flight modes should not be a button at all"); it can be bound, and the Escape menu
  * has the list. On foot and as an animal the sticks move and look, a click of the left one switches running
- * on and off (Rich, 2026-12-27, as GTA 6 has it), RB is the next weapon, LT the map, A jumps. In the air the
+ * on and off (Rich, 2026-12-27, as GTA 6 has it), RB is the next weapon, A jumps, and the triggers do nothing. In the air the
  * triggers are up and down for what hovers and the throttle for what has wings.
  */
 export const DEFAULT_PAD: PadBindings = {
@@ -211,14 +209,14 @@ export const DEFAULT_PAD: PadBindings = {
   // not on the pad until somebody puts it there: every button of it is spoken for
   horn: [],
   camera: ['b8'],
-  // not a click of the stick you steer with: it opened in every hard turn (Rich, 2026-12-28). D-pad down (main.ts)
+  // D-pad down and nothing else, in every mode (main.ts; Rich, 2026-12-28): a click of the stick you steer with opened
+  // it in every hard turn, and the left trigger did on foot and as an animal
   map: [],
   fire: ['b5'],
   gun: ['b4'],
   interface: [],
   sprint: [],
   run: ['b10'],
-  footMap: ['b6'],
   jump: ['b0'],
   turnLeft: [],
   turnRight: [],
@@ -310,7 +308,7 @@ export interface GameSettingsData {
 
 export const SETTINGS_KEY = 'piedmont.settings.v1'
 /** bump when a NEW default key arrives: saved key lists gain it (a player's own stay) */
-const KEYS_VERSION = 9
+const KEYS_VERSION = 10
 /**
  * Bump when the default pad LAYOUT changes: the saved pad is replaced by the new defaults.
  *
@@ -322,13 +320,15 @@ const KEYS_VERSION = 9
  *
  * From 3 on only what is still the old default moves (`movePad`): a button the player chose stays.
  */
-const PAD_VERSION = 7
+const PAD_VERSION = 8
 /** what versions 3 and 4 had where version 5 has something else */
 const PAD_WAS: PadBindings = { enter: ['b12'], nextSpell: ['b13'], objPrev: ['b14'], objNext: ['b15'], sprint: ['b5'], nextWeapon: ['b10'] }
 
 const same = (a: string[] | undefined, b: string[]) => !!a && a.length === b.length && a.every((k, i) => k === b[i])
 
 export function movePad(pad: PadBindings, from = 3): void {
+  // 8: the map on foot had a button of its own, the left trigger
+  delete (pad as Record<string, string[]>).footMap
   // 7: B is the rockets in the air (Rich, 2026-12-28), so the lights move
   if (from < 7 && same(pad.airLights, ['b1'])) pad.airLights = [...DEFAULT_PAD.airLights]
   // 6: the map leaves the left stick
@@ -371,6 +371,10 @@ export class GameSettings extends SettingsStore<GameSettingsData> {
       // v5: V went through the aircraft, and now leaves the body to fly free; Tab goes through everything
       delete (this.data.keys as Record<string, string[]>).craft
       delete (this.data.pad as Record<string, string[]>).craft
+      // v10: the map has one key everywhere. One they had put on it for walking opens it still
+      const footMap = (this.data.keys as Record<string, string[]>).footMap
+      delete (this.data.keys as Record<string, string[]>).footMap
+      if (footMap?.length && this.data.keys.map) this.data.keys.map = [...new Set([...this.data.keys.map, ...footMap])]
       mergeMissingKeys(this.data.keys, DEFAULT_KEYS)
       // v4 moves the missile to Ctrl, the gun to Space, and the handbrake to Shift — but only
       // where the saved binding is still the old default. A key the player chose stays.

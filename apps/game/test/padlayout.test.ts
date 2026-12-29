@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { DoorButton, HOLD_S, doorOrBlow, inFight } from '../src/game/move/doorbutton'
 import { GameInput, MENU_CONTROLS } from '../src/game/move/gameinput'
 import { modeIds, modeRow, type ModeId } from '../src/game/modes/registry'
-import { DEFAULT_KEYS, DEFAULT_PAD, movePad } from '../src/game/session/gamesettings'
+import { DEFAULT_KEYS, DEFAULT_PAD, FIGHT_ACTIONS, GameSettings, MODE_ACTIONS, movePad, POWER_ACTIONS, SCHEME_ACTIONS, WALK_ACTIONS, type Action } from '../src/game/session/gamesettings'
 
 const nav = globalThis.navigator as { getGamepads?: () => unknown[] }
 function pad(buttons: Record<number, number> = {}, axes: Record<number, number> = {}) {
@@ -162,6 +162,44 @@ describe('the pad by scheme', () => {
   })
 })
 
+/** pairs that share a button on purpose, and what tells them apart */
+const SHARED: Record<string, string> = {
+  'enter recover': 'let go soon, or held',
+  'enter heavy': 'the fight decides (doorOrBlow)', 'heavy recover': 'the fight decides, and the hold',
+  'gear guard': 'held beside a car, out of a fight', 'gear gun': 'only on foot; only in a vehicle', 'gear yawLeft': 'only on foot; only in the air',
+  'fire nextWeapon': 'only in a vehicle; only on foot', 'gun guard': 'only in a vehicle; only on foot',
+  'airLights run': 'in the air; standing (main.ts)',
+  'confirm handbrake': 'only in a menu', 'confirm jump': 'only in a menu',
+}
+describe('what a button does', () => {
+  const ways = [...new Set(modeIds().map((id) => modeRow(id).scheme)), 'car' as const].flatMap((s) => [[s, false], [s, true]] as const)
+  it('is one thing in each mode, unless it is said why not', () => {
+    const own = new Set<string>([...MODE_ACTIONS, ...WALK_ACTIONS])
+    for (const [scheme, afoot] of ways) {
+      const mine = [...SCHEME_ACTIONS[scheme], ...(afoot ? WALK_ACTIONS : [])]
+      const taken = new Set(mine.flatMap((a) => DEFAULT_PAD[a] ?? []))
+      // the scheme's own come before what is general on the same button (GameInput.padHotkey)
+      const rest = (Object.keys(DEFAULT_PAD) as Action[]).filter((a) => !own.has(a) && !['throttle', 'brake', 'steerLeft', 'steerRight', 'handbrake'].includes(a))
+      const live = [...new Set([...mine, ...rest.filter((a) => !['lights', 'fire', 'gun', 'camera'].includes(a) || !DEFAULT_PAD[a].some((b) => taken.has(b))), ...(scheme === 'car' ? ['handbrake' as const] : [])])]
+      for (const [i, a] of live.entries()) for (const b of live.slice(i + 1)) {
+        const both = DEFAULT_PAD[a].filter((k) => DEFAULT_PAD[b].includes(k)), why = [a, b].sort().join(' ')
+        if (both.length) expect(SHARED[why] ?? (POWER_ACTIONS.includes(a) || POWER_ACTIONS.includes(b) ? (scheme === 'foot' && !why.includes('fire') ? undefined : 'on foot only') : undefined), `${scheme}: ${why} on ${both}`).toBeDefined()
+      }
+    }
+  })
+  it('is the map nowhere: that is the D-pad, for everybody', () => {
+    expect(DEFAULT_PAD.map).toEqual([])
+    expect(Object.keys(DEFAULT_PAD)).not.toContain('footMap')
+    // the triggers belong to the pedals and to nothing that walks
+    for (const a of [...WALK_ACTIONS, ...FIGHT_ACTIONS, 'jump', 'camera', 'enter', 'gear', 'recover'] as Action[]) for (const b of ['b6', 'b7']) expect(DEFAULT_PAD[a], a).not.toContain(b)
+    for (const id of modeIds().filter((m) => modeRow(m).scheme === 'foot')) {
+      const inp = make()
+      pad(); inp.poll(F); pad({ 6: 1 }); inp.poll(F)
+      for (const a of Object.keys(DEFAULT_PAD) as Action[]) if (a !== 'brake') expect(inp.padHotkey(a, inp.ownPad(modeRow(id).scheme, false, true)), `${id} ${a}`).toBe(false)
+    }
+  })
+})
+
 describe('running on the pad, on foot and as an animal', () => {
   const feet = modeIds().filter((id) => modeRow(id).scheme === 'foot')
   /** a pad with its stick already believed, and so many seconds of it held one way */
@@ -235,6 +273,16 @@ describe('a saved layout', () => {
     expect(p.airLights).toEqual(['b10'])
     const q = { ...structuredClone(DEFAULT_PAD), airLights: ['b11'] }; movePad(q, 6)
     expect(q.airLights).toEqual(['b11'])
+  })
+  it('loses the map on the left trigger, and keeps a key somebody gave it', () => {
+    const p = { ...structuredClone(DEFAULT_PAD), footMap: ['b6'] }; movePad(p, 7)
+    expect(p).toEqual(DEFAULT_PAD)
+    const had = globalThis.localStorage, store = new Map([['t', JSON.stringify({ keysV: 9, padV: 7, keys: { ...DEFAULT_KEYS, footMap: ['KeyH'] }, pad: { ...DEFAULT_PAD, footMap: ['b6'] } })]])
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, writable: true, value: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) } })
+    try {
+      const s = new GameSettings('t').data
+      expect(s.keys.map).toEqual(['KeyN', 'KeyH']); expect(s.keys).not.toHaveProperty('footMap'); expect(s.pad).not.toHaveProperty('footMap')
+    } finally { Object.defineProperty(globalThis, 'localStorage', { configurable: true, writable: true, value: had }) }
   })
   it('keeps what the player chose', () => {
     const p = { ...v3(), objNext: ['b11'], fire: ['b1'] }; movePad(p)

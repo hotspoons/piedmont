@@ -81,7 +81,7 @@ Escape menu (tap a key to set it, hold it to add a second).
 | Reset the vehicle (put it back on the road), or get unstuck | R | hold Y |
 | Next view: from behind, first person; in the air also locked to the aircraft | C | View (left centre button) |
 | Pause menu | Escape | Start |
-| The whole map (holds the game still) | N | D-pad ▼, unless the game uses it; on foot or as an animal, left trigger too |
+| The whole map (holds the game still) | N | D-pad ▼, unless the game uses it |
 | Small map: closer / further out / its own zoom again | = / − / 0 | can be bound |
 | Open or fold the list of objectives | O | can be bound |
 | Hide the interface | M | |
@@ -132,7 +132,7 @@ objective is the thick yellow line, with the distance to the next turn in the co
 Things out of its sight are held at its edge. **Playing** in the Escape menu has its size, whether it
 turns with you and whether it leans.
 
-**The whole map** opens with N, a click of the left stick (on foot the left trigger, since the click there is running), or a click on the small one. The game stands
+**The whole map** opens with N, D-pad ▼ or a click on the small one, whatever you are. The game stands
 still while it is up.
 
 | On the whole map | Mouse or touch | Keyboard | Gamepad |

@@ -6121,8 +6121,6 @@ function hotkey(action: Action, shift = false): boolean {
       return true
     case 'airLights':
       return hotkey('lights')
-    case 'footMap':
-      return hotkey('map')
     case 'pause':
       pause()
       return true
@@ -6152,8 +6150,8 @@ function handsOn(on?: boolean) {
 addEventListener('pointermove', (e) => { if (handsNow && (Math.abs(e.movementX) + Math.abs(e.movementY) > 2) && !input.keyboard.down.size && !document.pointerLockElement) handsOn(false) }, { passive: true })
 addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') handsOn(false) }, { passive: true })
 /** the pad buttons that are hotkeys; the frame loop polls these */
-const PAD_HOTKEYS: Action[] = ['drive', 'lights', 'horn', 'airLights', 'airRocket', 'camera', 'map', 'footMap', 'fire', 'freefly', 'walk', 'interface', 'objPrev', 'objNext', 'objList', 'mapIn', 'mapOut', 'mapReset']
-const HELD_ACTIONS: Action[] = ['throttle', 'brake', 'steerLeft', 'steerRight', 'handbrake', 'gun', ...MODE_ACTIONS.filter((a) => a !== 'footMap' && a !== 'airLights' && a !== 'airRocket'), ...POWER_ACTIONS]
+const PAD_HOTKEYS: Action[] = ['drive', 'lights', 'horn', 'airLights', 'airRocket', 'camera', 'map', 'fire', 'freefly', 'walk', 'interface', 'objPrev', 'objNext', 'objList', 'mapIn', 'mapOut', 'mapReset']
+const HELD_ACTIONS: Action[] = ['throttle', 'brake', 'steerLeft', 'steerRight', 'handbrake', 'gun', ...MODE_ACTIONS.filter((a) => a !== 'airLights' && a !== 'airRocket'), ...POWER_ACTIONS]
 /** somebody has put an action of their own on this pad button */
 const padTaken = (code: string) => Object.values(settings.data.pad).some((codes) => codes?.includes(code))
 /** the keys of a fight are its keys while there is anybody to fight, or something in the hand to fire */
@@ -6566,7 +6564,7 @@ function frame() {
   if (!menu.open && !finishView.open && !minimap?.open) {
     // a button that is a blow in a fight, or a helicopter's pedal, is not also the headlights or the missile
     const scheme = me?.held ? me.row?.scheme ?? null : null, afoot = !!me?.held && me.afoot, own = input.ownPad(scheme, handsUp(), afoot)
-    for (const a of PAD_HOTKEYS) if (a === 'footMap' ? afoot && input.padHotkey(a) : a === 'airLights' || a === 'airRocket' ? !!scheme && !afoot && SCHEME_ACTIONS[scheme].includes(a) && input.padHotkey(a) : input.padHotkey(a, own)) hotkey(a)
+    for (const a of PAD_HOTKEYS) if (a === 'airLights' || a === 'airRocket' ? !!scheme && !afoot && SCHEME_ACTIONS[scheme].includes(a) && input.padHotkey(a) : input.padHotkey(a, own)) hotkey(a)
     tickDoor(real)
     tickGear(real)
     // the D-pad is the game's (api.ui.on); under it, what a game has whose program bound nothing
