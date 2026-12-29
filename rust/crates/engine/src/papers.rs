@@ -5,14 +5,14 @@ use crate::World;
 use serde_json::Value;
 
 /// the ones that are read
-pub const PAPERS: [&str; 1] = ["courses.json"];
+pub const PAPERS: [&str; 2] = ["courses.json", "stunts.json"];
 impl World {
     /// Takes one of `PAPERS` in place of the one before; what is wrong with it is told.
     pub fn paper(&mut self, name: &str, text: &str) {
         // (a server that answers every address with a page of its own has no such file)
         if !text.trim_start().starts_with('{') { return }
         let doc: Value = match serde_json::from_str(text) { Ok(v) => v, Err(e) => { self.said.push(format!("{name}: {e}")); return } };
-        let bad = match name { "courses.json" => self.set_races(&doc), _ => vec![] };
+        let bad = match name { "courses.json" => self.set_races(&doc), "stunts.json" => self.set_stunts(&doc), _ => vec![] };
         self.said.extend(bad);
     }
 }

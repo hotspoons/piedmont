@@ -45,7 +45,7 @@ async function main() {
   const text = (name: string) => get(name).then((r) => r.text()), maybe = (name: string) => text(name).catch(() => undefined)
   // what people have put beside the map (engine/src/papers.rs); most maps have nothing
   const beside = (f: string) => fetch(new URL(`../${f}`, new URL(base, location.href))).then((r) => (r.ok ? r.text() : '')).then((t): [string, string][] => (t.trimStart().startsWith('{') ? [[f, t]] : [])).catch(() => [])
-  const [manifest, bridges, outer, wasm, ...papers] = await Promise.all([text('manifest.json'), maybe('bridges.json'), maybe('outer/index.json'), init().then((w) => { prepare(); return w }), ...['courses.json'].map(beside)])
+  const [manifest, bridges, outer, wasm, ...papers] = await Promise.all([text('manifest.json'), maybe('bridges.json'), maybe('outer/index.json'), init().then((w) => { prepare(); return w }), ...['courses.json', 'stunts.json'].map(beside)])
   note('files')
   const dots = () => {
     const by = num('scale') ?? devicePixelRatio
