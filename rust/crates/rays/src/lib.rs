@@ -1,6 +1,7 @@
 //! The second renderer (docs/dev/ray-tracing.md): the scene of piedmont-render with its light followed by the graphics
 //! card's own ray tracing. `able` says whether a card can, `Rays` is put into `Scene::tracer`, and from then on the
 //! scene hands it every piece and has it fill each picture. Off unless somebody asks for it.
+mod panes;
 mod arena;
 mod clock;
 mod even;
@@ -16,6 +17,7 @@ use grass::Grass;
 use piedmont_render::{clip, DRY, Bud, Corner, Gpu, Piece, Plant, Seen, Shapes, Shot, Tracer, DEPTH, HDR, SAMPLES};
 use std::{cell::{OnceCell, RefCell}, num::NonZeroU32, rc::Rc};
 use wgpu::{BindGroupEntry as Entry, BindGroupLayoutEntry, BindingResource as Res, BindingType, Buffer, Features, Limits, ShaderStages, TextureView, TextureViewDimension as Dim};
+use panes::Panes;
 use world::{Row, World};
 
 pub(crate) fn bytes<T: Copy>(v: &[T]) -> &[u8] { unsafe { core::slice::from_raw_parts(v.as_ptr().cast(), core::mem::size_of_val(v)) } }
@@ -30,7 +32,7 @@ pub fn able(a: &wgpu::Adapter) -> Result<(Features, Limits), String> {
     if !lacks.is_empty() { return no(lacks.join(", ")) }
     let least = Limits::default().using_minimum_supported_acceleration_structure_values();
     let l = Limits {
-        max_storage_buffers_per_shader_stage: CHUNKS as u32 + 4, max_acceleration_structures_per_shader_stage: 2, max_binding_array_elements_per_shader_stage: PHOTOS,
+        max_storage_buffers_per_shader_stage: CHUNKS as u32 + 5, max_acceleration_structures_per_shader_stage: 2, max_binding_array_elements_per_shader_stage: PHOTOS,
         max_storage_buffer_binding_size: can.max_storage_buffer_binding_size.min(1 << 30), max_buffer_size: can.max_buffer_size.min(1 << 30),
         max_tlas_instance_count: least.max_tlas_instance_count.min(can.max_tlas_instance_count), max_blas_primitive_count: least.max_blas_primitive_count.min(can.max_blas_primitive_count), max_blas_geometry_count: least.max_blas_geometry_count.min(can.max_blas_geometry_count),
         ..least
@@ -44,11 +46,11 @@ pub fn able(a: &wgpu::Adapter) -> Result<(Features, Limits), String> {
 /// `Told` of hit.wgsl, of which denoise.wgsl and show.wgsl know the beginning
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Told { size: [u32; 2], before: u32, seed: u32, bounces: u32, reach: f32, mirrors: f32, spread: f32, jitter: [f32; 2], moving: u32, rays: u32, was_clip: [f32; 16], was_eye: [f32; 4], whole: [u32; 2], smooth: f32, lights: u32, lens: [f32; 4], dry: [u32; 4], dry_at: [[f32; 8]; DRY] }
+struct Told { size: [u32; 2], before: u32, seed: u32, bounces: u32, reach: f32, mirrors: f32, spread: f32, jitter: [f32; 2], moving: u32, rays: u32, was_clip: [f32; 16], was_eye: [f32; 4], whole: [u32; 2], smooth: f32, lights: u32, lens: [f32; 4], panes: u32, spare: [u32; 7], dry: [u32; 4], dry_at: [[f32; 8]; DRY] }
 const TOLD: u64 = std::mem::size_of::<Told>() as u64;
 /// what stays the same while a map is played, and the settings, which somebody else may hold too
 pub struct Rays {
-    pub knobs: Rc<RefCell<Knobs>>, world: World, grass: Grass, /** Gathers for as long as nothing changes; one picture of many; and plants. Each is made when it is first asked for, which may take a while */ pipes: [OnceCell<wgpu::ComputePipeline>; 3], whole: wgpu::PipelineLayout, even: Even, show: ([wgpu::RenderPipeline; 2], wgpu::BindGroupLayout), layouts: [wgpu::BindGroupLayout; 4],
+    pub knobs: Rc<RefCell<Knobs>>, world: World, grass: Grass, panes: Panes, /** Gathers for as long as nothing changes; one picture of many; plants; and asks windows for their light. Each is made when it is first asked for, which may take a while */ pipes: [OnceCell<wgpu::ComputePipeline>; 4], whole: wgpu::PipelineLayout, even: Even, show: ([wgpu::RenderPipeline; 2], wgpu::BindGroupLayout), layouts: [wgpu::BindGroupLayout; 4],
     /// for what is not there: a buffer, a table of kinds, a picture and a row of them
     none: (Buffer, Buffer, TextureView, TextureView, wgpu::Sampler),
     told: Buffer, /** for a sum there is not, which is written to */ idle: Buffer, /** what is gathered, how large that is, and how far its last rays went */ sum: Option<(Buffer, [u32; 2], TextureView)>, /** what is planted, on its way: the jobs and room for the blades */ sown: Option<[Buffer; 2]>, /** the buffers of corners, and which there were */ chunks: Option<(wgpu::BindGroup, u64)>,
@@ -70,7 +72,7 @@ impl Rays {
         let layout = |entries: &[BindGroupLayoutEntry]| d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("rays"), entries });
         let mut frame = vec![entry(0, UNIFORM), entry(1, SAMPLER), entry(2, SAMPLER)];
         frame.extend([3, 4, 5, 6, 7, 10, 11, 12, 13].map(|i| entry(i, picture(Dim::D2))));
-        frame.push(entry(14, storage(true)));
+        frame.extend([entry(14, storage(true)), entry(15, storage(true))]);
         let flora = [entry(0, UNIFORM), entry(1, SAMPLER), entry(2, picture(Dim::D2Array)), entry(3, picture(Dim::D2Array)), entry(4, picture(Dim::D2Array)), entry(5, picture(Dim::D2))];
         let whole = BindingType::AccelerationStructure { vertex_return: false };
         let scene = [entry(0, whole), entry(1, storage(true)), entry(2, storage(true)), entry(3, storage(false)), BindGroupLayoutEntry { count: NonZeroU32::new(PHOTOS), ..entry(4, picture(Dim::D2)) }, entry(5, whole), entry(6, storage_picture(LIGHT)), entry(7, storage_picture(LIGHT)), entry(8, storage_picture(LIGHT)), entry(9, storage_picture(SURFACE))];
@@ -91,7 +93,7 @@ impl Rays {
         let dot = d.create_texture(&wgpu::TextureDescriptor { label: Some("none"), size: Default::default(), mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba8Unorm, usage: wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[], texture_binding_view_dimension: None });
         let of = |dimension| dot.create_view(&wgpu::TextureViewDescriptor { dimension: Some(dimension), ..Default::default() });
         let none = (buffer("none", 256, wgpu::BufferUsages::STORAGE), buffer("no kinds", 4096, wgpu::BufferUsages::UNIFORM), of(Dim::D2), of(Dim::D2Array), d.create_sampler(&Default::default()));
-        Rays { knobs, world: World::new(g, shapes), grass: Grass::default(), pipes: Default::default(), whole, even: Even::new(g), show: (show, seen), layouts, none, told: buffer("rays: told", TOLD, wgpu::BufferUsages::UNIFORM), idle: buffer("no sum", 256, wgpu::BufferUsages::STORAGE), sum: None, sown: None, chunks: None, key: 0, gathered: 0, seed: 0, before: None, clock: Clock::new(d, &g.queue), size: [[0; 2]; 2] }
+        Rays { knobs, world: World::new(g, shapes), grass: Grass::default(), panes: Panes::new(d), pipes: Default::default(), whole, even: Even::new(g), show: (show, seen), layouts, none, told: buffer("rays: told", TOLD, wgpu::BufferUsages::UNIFORM), idle: buffer("no sum", 256, wgpu::BufferUsages::STORAGE), sum: None, sown: None, chunks: None, key: 0, gathered: 0, seed: 0, before: None, clock: Clock::new(d, &g.queue), size: [[0; 2]; 2] }
     }
     /// what a ray asks of the scene: `more` is the storage the program reads and the one it writes
     fn scene(&self, g: &Gpu, more: [&Buffer; 2], raw: [&TextureView; 4]) -> wgpu::BindGroup {
@@ -104,7 +106,7 @@ impl Rays {
     }
     fn pipe(&self, d: &wgpu::Device, i: usize) -> &wgpu::ComputePipeline {
         self.pipes[i].get_or_init(|| {
-            let (name, own) = [("trace", text::TRACE), ("play", text::TRACE), ("plant", text::PLANT)][i];
+            let (name, own) = [("trace", text::TRACE), ("play", text::TRACE), ("plant", text::PLANT), ("glow", text::GLOW)][i];
             let module = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(text::program(own).unwrap_or_else(|e| panic!("{e}")).into()) });
             d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(name), layout: Some(&self.whole), module: &module, entry_point: Some(name), compilation_options: Default::default(), cache: None })
         })
@@ -118,6 +120,19 @@ impl Rays {
             self.chunks = Some((g.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("corners"), layout: &self.layouts[3], entries: &v }), stamp));
         }
         self.chunks.as_ref().unwrap().0.clone()
+    }
+    fn ask(&self, g: &Gpu, b: &panes::Batch, frame: &wgpu::BindGroup, flora: &wgpu::BindGroup) {
+        let (scene, corners) = (self.scene(g, [&b.asks, &b.out], self.even.none()), self.chunks.as_ref().unwrap().0.clone());
+        let mut e = g.device.create_command_encoder(&Default::default());
+        {
+            let mut c = e.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("glow"), timestamp_writes: None });
+            c.set_pipeline(self.pipe(&g.device, 3));
+            for (i, b) in [frame, flora, &scene, &corners].into_iter().enumerate() { c.set_bind_group(i as u32, b, &[]) }
+            c.dispatch_workgroups(b.count.div_ceil(16), 1, 1);
+        }
+        self.panes.close(&mut e, b);
+        g.queue.submit([e.finish()]);
+        self.panes.send();
     }
     /// Plants what the eye has come near to; `all`: until nothing is wanting, and else as much as one picture may take.
     fn plant(&mut self, g: &Gpu, eye: [f64; 3], all: bool, frame: &wgpu::BindGroup, flora: &wgpu::BindGroup) {
@@ -192,7 +207,7 @@ impl Rays {
         let mut frame = vec![Entry { binding: 0, resource: seen.frame.as_entire_binding() }, sampler(1, &seen.samplers[0]), sampler(2, &seen.samplers[1])];
         frame.extend((3..).zip(&seen.made[..5]).map(|(i, v)| see(i, v)));
         frame.extend((10..).zip(seen.clouds).map(|(i, v)| see(i, v)));
-        frame.push(Entry { binding: 14, resource: seen.lamps.as_entire_binding() });
+        frame.extend([Entry { binding: 14, resource: seen.lamps.as_entire_binding() }, Entry { binding: 15, resource: self.panes.buffer.as_entire_binding() }]);
         let frame = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("frame"), layout: &self.layouts[0], entries: &frame });
         let sheets: Vec<TextureView> = seen.flora.map_or_else(Vec::new, |f| (0..4).map(|i| f.2[i].create_view(&wgpu::TextureViewDescriptor { dimension: Some(if i == 3 { Dim::D2 } else { Dim::D2Array }), ..Default::default() })).collect());
         let (table, around) = seen.flora.map_or((&self.none.1, &self.none.4), |f| (f.0, f.1));
@@ -201,9 +216,21 @@ impl Rays {
         let flora = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("flora"), layout: &self.layouts[1], entries: &flora });
         // what stands where; what grows is planted on what stays, and stands with what moves
         let marks = self.clock.begin();
+        // (a picture that gathers light stands still)
+        let wind = (!gathers && !s.still).then_some(s.seconds);
+        self.world.sways(k.get("wind") as usize);
         let mut moved = self.world.stay(g, s.eye.eye, reach, s.still);
         self.plant(g, s.eye.eye, s.still, &frame, &flora);
-        for _ in 0..3 { moved |= self.world.go(g, s.eye.eye, s.things, s.blocks, seen.fallen, &self.grass, s.sea); if self.world.settled() { break } moved |= self.world.stay(g, s.eye.eye, reach, s.still) }
+        for _ in 0..3 { moved |= self.world.go(g, s.eye.eye, s.things, s.blocks, seen.fallen, if k.get("smoke") >= 0.5 { s.puffs } else { &[] }, &self.grass, s.sea, wind); if self.world.settled() { break } moved |= self.world.stay(g, s.eye.eye, reach, s.still) }
+        // the windows: who is new is asked, and who has answered gives light. A picture on its own waits for them
+        let night = if k.get("windows") >= 0.5 { s.sky.light.lamp[3] } else { 0.0 };
+        loop {
+            self.corners(g);
+            if let Some(b) = self.panes.wants(g, &self.world, s.eye.eye, night) { self.ask(g, &b, &frame, &flora) }
+            if s.still && self.panes.waits() { let _ = d.poll(wgpu::PollType::wait_indefinitely()); }
+            moved |= self.panes.aim(g, &mut self.world, s.eye.eye, night);
+            if !s.still || night < 0.05 || self.panes.whole() { break }
+        }
         let now = key(s, &k, small);
         if moved || now != self.key || !gathers { self.gathered = 0 }
         self.key = now;
@@ -215,7 +242,7 @@ impl Rays {
             let (x, tan) = (on(&z, &w[..3]) / on(&w, &w[..3]), (s.eye.fov.to_radians() / 2.0).tan());
             [(tan * f64::from(size[0]) / f64::from(size[1])) as f32, tan as f32, x as f32, (on(&z, &s.eye.eye) + z[3] - x * (on(&w, &s.eye.eye) + w[3])) as f32]
         };
-        let mut told = Told { size: small, before: 0, seed: 0, bounces: k.get("bounces") as u32, reach, mirrors: k.get("reflections"), spread: (2.0 * (s.eye.fov.to_radians() / 2.0).tan()) as f32 / small[1] as f32, jitter: [0.0; 2], moving: self.world.movers, rays, was_clip: sight, was_eye: [0.0; 4], whole: size, smooth: k.get("denoise"), lights: k.get("lights") as u32, lens, dry: [s.dry.len().min(DRY) as u32, 0, 0, 0], dry_at: [[0.0; 8]; DRY] };
+        let mut told = Told { size: small, before: 0, seed: 0, bounces: k.get("bounces") as u32, reach, mirrors: k.get("reflections"), spread: (2.0 * (s.eye.fov.to_radians() / 2.0).tan()) as f32 / small[1] as f32, jitter: [0.0; 2], moving: self.world.movers, rays, was_clip: sight, was_eye: [0.0; 4], whole: size, smooth: k.get("denoise"), lights: k.get("lights") as u32, lens, panes: if self.panes.count > 0 { k.get("windows") as u32 } else { 0 }, spare: [0; 7], dry: [s.dry.len().min(DRY) as u32, 0, 0, 0], dry_at: [[0.0; 8]; DRY] };
         for (to, d) in told.dry_at.iter_mut().zip(s.dry) { to[..5].copy_from_slice(d) }
         // a sum needs its own buffer, and pictures of many the ones that are handed from one to the next
         if gathers {

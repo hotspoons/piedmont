@@ -8,6 +8,7 @@ const HIT: [&str; 2] = [include_str!("shaders/hit.wgsl"), include_str!("shaders/
 /// one that follows light, one that plants grass, and one that makes a picture of what the first found
 pub const TRACE: &[&str] = &[HIT[0], HIT[1], include_str!("shaders/path.wgsl")];
 pub const PLANT: &[&str] = &[HIT[0], HIT[1], include_str!("shaders/plant.wgsl")];
+pub const GLOW: &[&str] = &[HIT[0], HIT[1], include_str!("shaders/glow.wgsl")];
 pub const DENOISE: &[&str] = &[include_str!("shaders/denoise.wgsl")];
 pub const SHOW: &str = include_str!("shaders/show.wgsl");
 /// a file and the names in it that mean something else elsewhere
@@ -65,7 +66,7 @@ mod tests {
     /// The program is sound, and can be written for each of the three ways that have ray queries. (Whether their own compilers take it only they can say.)
     #[test]
     fn it_is_sound_and_can_be_written_for_every_card() {
-        for own in [TRACE, PLANT, DENOISE] { sound(&program(own).unwrap()) }
+        for own in [TRACE, PLANT, GLOW, DENOISE] { sound(&program(own).unwrap()) }
     }
     fn sound(text: &str) {
         let m = read::parse_str(text).unwrap_or_else(|e| panic!("{}", e.emit_to_string(text)));
