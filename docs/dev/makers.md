@@ -1,0 +1,123 @@
+# Everything is a prop: makers
+
+A basic rule of the Rust engine, from its owner (2026-12-29): the built-in vehicles, houses and rooms are props. Whatever the engine makes, a plugin or a game definition can make instead, completely, from any of three places: native Rust, a WebAssembly module, TypeScript in the hosted runtime. Grass, clouds and other things that are shaders have hooks too; that they combine well matters less there.
+
+State: a design. Nothing of it is built unless the table at the end says so.
+
+## The rule
+
+1. **The engine has no private way to make a thing.** What stands or moves in the world comes from a *maker*, looked up by name in one table. The built-in house is a row in that table like anybody else's.
+2. **A maker is a function from plain data to plain data.** What it is given and what it answers can be written down as bytes. No GPU handles, no references into the world, no files, no clock, no chance: a seed is in what it is given. The same input gives the same output.
+3. **The engine does the rest**: when it is asked for, on which thread, keeping, uploading, culling, taking away, budgets. A maker cannot hold up a picture.
+4. **One schema.** Rust types are its source. The byte layout, the TypeScript types and the module bindings are written from them by the script that writes `def.ts` today, and a test fails when they differ.
+
+## Two kinds of extension, and what each is for
+
+| | Subsystems (`engine/registry.rs`, `core/hooks.rs`, there today) | Makers (new) |
+|---|---|---|
+| Question | what happens in a step | what a thing is |
+| When | every step or picture | once a thing, a tile or a level of detail |
+| Data | a few columns of numbers | meshes, materials, solids, lamps, doors |
+| Ways in | before, instead, after | before, instead, after |
+
+A vehicle needs both: its maker says what it looks like and what is solid; `vehicle.step` says how it moves.
+
+## What a maker is asked and what it answers
+
+```
+Ask   { maker, version, id, seed, at, detail, facts, near }
+Made  { meshes, solids, lamps, doors, seats, sounds, parts, breaks, children, notes }
+```
+
+| In `Ask` | |
+|---|---|
+| `id` | holds across loads and across maps: map name with the thing's id. Damage and saved changes hang on it |
+| `at` | place and turn. A maker works in the thing's own frame: metres, x right, y up, z towards who looks at it |
+| `detail` | far, near, inside. A maker that knows only one answers with it for all |
+| `facts` | what the map or the definition says: outline, height, levels, class, name, year, the `VehicleDef`; tags it does not know are handed on, not dropped |
+| `near` | what a thing may know of its surroundings, already looked up: the ground under it as a grid, the street in front, the drive. A maker does not ask the world: it could not from another thread |
+
+| In `Made` | |
+|---|---|
+| `meshes` | positions, normals, uv, indices, a named material each. Or `model`: the name of a `.glb` in the plugin |
+| materials | a named built-in with its numbers (brick, siding, glass, paint), or colour, roughness, metal and textures of the plugin's own |
+| `solids` | boxes, hulls, triangles; the class that says what breaks it and at what energy |
+| `parts` | what moves on its own: wheels, doors, rotors, turrets, with their axis and what drives them |
+| `doors`, `seats`, `lamps`, `sounds` | where one gets in, sits, what shines, what is heard |
+| `children` | other makers to be asked, with their `Ask`: a house asks for `room`, a room for `furniture.sofa`, a street for `sign.stop`. So one can change the sofa and keep the house |
+| `notes` | free data for the plugin's own code later |
+
+An answer is checked before use: finite numbers, indices in range, sizes within the budget of its kind. One that fails is reported by name, and the built-in thing is made instead. After three failures a maker is not asked again in that session, as with modules today.
+
+## Names
+
+By kind, finest last: `vehicle`, `vehicle.car`, `building.house`, `building.shop`, `room`, `room.kitchen`, `furniture.*`, `door`, `tree.<species>`, `sign.*`, `signal`, `pole`, `fence`, `road.surface`, `road.kerb`, `bridge`, `tunnel`, `lot`, `person`, `animal.*`, `ground.tile`, `water`.
+The finest name that has a maker is asked; without one, the next coarser. `piedmont makers` lists them, who made each, and what they cost.
+
+A claim can be narrowed by data: by map, by area, by class, or by one `id`. That is how "this one house is my castle" and "all houses are castles" are the same call.
+
+Order, from the outside in: the game definition, then plugins by their order, then the built-in. `instead` is handed the inner answer as a function: it can call it and change what comes back, or leave it out.
+
+## The three places
+
+| | Native Rust | WebAssembly | TypeScript |
+|---|---|---|---|
+| How | trait `Maker` in a crate, linked in | exports `pm_make(ptr, len)` beside today's `pm_hook` | `piedmont.makers.instead("building.house", ask => made)` |
+| What crosses | the types themselves, nothing is copied to bytes | bytes of the schema; meshes as flat arrays | objects; meshes as typed arrays that are handed over, not copied number by number |
+| Thread | the pool that makes tiles | the pool, one instance a thread | the script's own; asked ahead of time, in small shares between pictures |
+| Limits | none: it is part of the program | fuel and memory, nothing imported | time and memory; a share that is too long is reported |
+| Where | app; in the page only when built in | app and page | app and page |
+
+Rust plugins are linked in at build time. Rust has no stable binary interface for loading them later; whoever wants to load a plugin without building the engine uses WebAssembly.
+
+While an answer is on its way the coarser detail stays. A TypeScript maker that has not answered never leaves a hole.
+
+What was made is kept under maker, version and the hash of the `Ask`. A maker says its version, and that empties its share.
+
+## Shaders
+
+Named places in WGSL that a plugin can fill: `sky`, `clouds`, `grass.blade`, `grass.sway`, `water.surface`, `ground.look`, `road.look`, `surface.look`, `post`. Each has a fixed signature and a block of the plugin's own numbers. The text is checked by naga and by building its pipeline before it is used; if that fails the built-in stays, and the message goes to the plugin. One plugin a place; the game definition wins. The ray traced renderer calls the same `*.look` places, so a look is written once. A shader from a stranger can still hang a graphics card, so in worlds from others it needs the player's yes.
+
+## The editor
+
+Aim, also from the owner: the Rust engine draws every view of the editor, and the editor is TypeScript that extends it. The editor gets no private door: what it needs, a game can have.
+
+| The editor needs | It is |
+|---|---|
+| several views from one engine: world, track, vehicle, asset | a view: camera, what is in it, target. An asset view is a world with one `Ask` in it |
+| what is under the pointer | `pick(view, x, y)`: id, maker, part, place, normal |
+| handles, outlines, lines, grids | drawn things of a view, without solids or shadows |
+| changes that can be undone | an edit is data: id, what, before, after. The world is the map with its edits on top, and the list is what is saved |
+| to see a change at once | an edit empties the kept answers of the ids and tiles it touches |
+| placing, drawing a track, areas, relief | TypeScript modules made of the four rows above |
+| a maker's own numbers | a maker may give a schema of its options; the inspector is made from that, as is a tuning panel |
+
+The editor stays on the web engine until its views have moved one at a time: asset viewer first (smallest), then vehicle, track, world.
+
+## How we know it holds
+
+1. The built-ins are asked through the table and nothing else. A test looks for calls past it.
+2. One example, a house of plain boxes, written three times: Rust, WebAssembly, TypeScript. The three answers are the same bytes, and each replaces every house on a map, near, far and inside.
+3. The same for a vehicle, driven: other body, other solids, other wheels, `vehicle.step` replaced.
+4. `Made` to bytes and back is the same, for every kind.
+5. A maker that crashes, never ends, or answers nonsense: the built-in stands there, and the picture does not stop.
+6. Through the table, the built-in makers cost no more than before, within what a repeated measurement varies by.
+
+## In what order
+
+| | State |
+|---|---|
+| 1. Types `Ask` and `Made`, the table, the built-in house and its rooms through it, native Rust only | to do |
+| 2. Vehicles, then trees, signs, poles and the rest of the street | to do |
+| 3. Bytes, WebAssembly, the example house | to do |
+| 4. TypeScript, written types, the example house and vehicle | to do |
+| 5. Roads, bridges, ground, water | to do |
+| 6. Shader places | to do |
+| 7. Picking, views, edits; the asset viewer on the Rust engine | to do |
+
+From today on, whoever ports a generator writes it as a function from data to data in this sense, even before the table exists: no reach into `World`, `Site` or the GPU from inside it. That costs nothing now and much later.
+
+## Not decided
+
+- Whether the bytes are a layout of our own, as the hooks have, or a format such as FlatBuffers. To be settled by measuring one house and one vehicle in step 3.
+- What the ground may be replaced by: a whole tile is clear, a part of one needs a rule for its edges.
