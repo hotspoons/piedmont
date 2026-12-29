@@ -13,6 +13,7 @@ The Rust engine becomes the only version: as an app on macOS and Windows, later 
 4. A feature is ported when the same place, hour and weather look and behave the same in both, side by side, or better in Rust; when it holds on every map by rule; and when its cost in time and memory is known.
 5. Games in TypeScript run in both without a change. What a game can touch in the web version it can touch in Rust.
 6. 60 pictures a second on the reference Mac, and no step of loading that holds up a picture.
+7. Everything is a prop: vehicles, houses, rooms, trees, signs, roads come from makers that a plugin or a game can replace, in Rust, WebAssembly or TypeScript ([makers.md](makers.md)). A generator is a function from data to data and reaches into nothing.
 
 ## Must land in both
 
@@ -49,7 +50,7 @@ Each wave ends with a Mac and a Windows build from one commit, measured on a rea
 
 **4. What makes it whole.** Vehicles from `.glb` files; assets placed and corrections drawn in the editor; tuning panel; detail levels and the governor of the frame rate; rebinding; search; bounced light and reflections of the street; real weather; air traffic, off unless chosen; styles; captured places.
 
-**5. The switch.** The browser page of the Rust engine takes the web game's address when no row in rust-parity.md of waves 1 to 4 says "Missing", every "Partly" was accepted by the owner, and every built-in game was played through in both. The old page stays reachable for a while. The editor stays a web tool and is packaged with the app later.
+**5. The switch.** The browser page of the Rust engine takes the web game's address when no row in rust-parity.md of waves 1 to 4 says "Missing", every "Partly" was accepted by the owner, and every built-in game was played through in both. The old page stays reachable for a while. The editor stays on the web engine until its views have moved to the Rust engine one at a time ([makers.md](makers.md), "The editor").
 
 Beside the waves, never in their way: the ray traced renderer (opt in), worlds from Piedmont servers, sign-in.
 
@@ -57,11 +58,14 @@ Beside the waves, never in their way: the ray traced renderer (opt in), worlds f
 
 | Part | Branch |
 |---|---|
-| Letters, ends of streets and junctions, steps, doors and rooms, macOS menus, HUD, tuning panel; merging; builds | look/rust |
+| Letters, ends of streets and junctions, steps, doors and rooms, macOS menus, HUD; makers; merging; builds | look/rust |
 | Map and routes; then things that break; then weapons and explosions | look/rust-people |
 | Places: wave 1's parked cars and car parks, then wave 2 | look/rust-places |
 | Ray traced renderer | look/rust-rays |
+| Tuning panel: dead values out, live ones in Rust | look/rust-tune |
+| Stars, Milky Way, lightning, puddles, settled snow, wet film | look/rust-sky |
+| Levels, choosing a game, races, stunts | look/rust-games |
 | Fixes in the web game | look/animals |
 | Maps and their data | look/bridges |
 
-Not given away yet: sky, puddles, snow and lightning; levels, races and stunts; `.glb` vehicles and placed assets; real weather and air traffic; dents, wake, rumble, sounds; rebinding, search, detail levels.
+Not given away yet: `.glb` vehicles and placed assets; real weather and air traffic; dents, wake, rumble, sounds; rebinding, search, detail levels.
