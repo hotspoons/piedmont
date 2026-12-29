@@ -10,10 +10,30 @@ type P = [f64; 2];
 /// `rank`: the less, the more a road counts; where two meet, the one that counts more keeps its shape. A drive or a walk
 /// has the line and the width and nothing else.
 #[derive(Clone, Default, Debug)]
-pub struct Road { pub name: String, pub line: Vec<P>, pub half: f64, pub off: f64, pub rank: f64, pub lanes: f64, pub two_way: bool, pub kerbed: bool, /** a crossing with bars painted on it */ pub marked: bool, /** what the map calls it, and for the traffic its lanes, whether it is driven both ways, and how fast, m/s */ pub id: String, pub law: [f64; 3], /** where it is up in the air: none of that is on the ground, and `Ways` does not find it there */ pub decks: Vec<Arc<Deck>>, /** where it lies lower than the sea */ pub low: Vec<Dry> }
+pub struct Road { pub name: String, pub line: Vec<P>, pub half: f64, pub off: f64, pub rank: f64, pub lanes: f64, pub two_way: bool, pub kerbed: bool, /** a crossing with bars painted on it */ pub marked: bool, /** what the map calls it, and for the traffic its lanes, whether it is driven both ways, and how fast, m/s */ pub id: String, pub law: [f64; 3], /** where it is up in the air: none of that is on the ground, and `Ways` does not find it there */ pub decks: Vec<Arc<Deck>>, /** where it lies lower than the sea */ pub low: Vec<Dry>, /** the turning circles at its ends: their middle, the way one comes in, and how far round it is paved */ pub ends: Vec<(P, P, f64)>, /** it is such a circle itself, and its line only says where the middle is */ pub round: bool, /** it is what is missing between the end of a street and the road that runs past it (`links`) */ pub link: bool, /** crossings the map says it goes through and its line cuts short of: where they are, and the nearest point of the line */ pub missed: Vec<(P, P)> }
 impl Road {
     /// a number of its own, the same whichever piece of a map it came from
     pub fn mark(&self) -> usize { self.line.first().map_or(0, |p| ((p[0] * 10.0) as i64 as u32).wrapping_mul(73_856_093) ^ ((p[1] * 10.0) as i64 as u32).wrapping_mul(19_349_663)) as usize }
+    /// The turning circles at its ends, each as a road of its own: whoever asks for the nearest pavement finds it there. The street counts more.
+    fn circles(&self) -> impl Iterator<Item = Road> + '_ {
+        self.ends.iter().map(|(m, d, r)| Road { line: [-0.05, 0.05].map(|k| [m[0] + d[0] * k, m[1] + d[1] * k]).to_vec(), half: *r, off: 0.0, rank: self.rank + 0.02, round: true, decks: vec![], low: vec![], ends: vec![], missed: vec![], ..self.clone() })
+    }
+    /// The bake rounds a sharp bend off, and a street that ends at the corner then ends some metres beside the road: as wide as it is, it goes on up to it.
+    fn links(all: &[Arc<Road>]) -> Vec<Arc<Road>> {
+        if all.iter().all(|r| r.missed.is_empty()) { return vec![] }
+        let cell = |p: &P| [p[0], p[1]].map(|v| v.round() as i64);
+        let mut ends: HashMap<[i64; 2], Vec<(P, usize)>> = HashMap::new();
+        for (i, r) in all.iter().enumerate() { for p in [r.line[0], r.line[r.line.len() - 1]] { ends.entry(cell(&p)).or_default().push((p, i)) } }
+        let mut out = vec![];
+        for (k, (at, near)) in all.iter().enumerate().flat_map(|(k, r)| r.missed.iter().map(move |m| (k, m))) {
+            let c = cell(at);
+            let here = (-1..=1).flat_map(|x| (-1..=1).map(move |z| [c[0] + x, c[1] + z])).filter_map(|c| ends.get(&c)).flatten();
+            // (the widest of those that end there, whatever order they are in)
+            let widest = here.filter(|e| e.1 != k && (e.0[0] - at[0]).long(e.0[1] - at[1]) < 0.8).map(|e| &all[e.1]).max_by(|a, b| a.half.total_cmp(&b.half).then(b.rank.total_cmp(&a.rank)));
+            if let Some(r) = widest { out.push(Arc::new(Road { line: vec![*at, *near], rank: r.rank + 0.03, decks: vec![], low: vec![], ends: vec![], missed: vec![], link: true, ..(**r).clone() })) }
+        }
+        out
+    }
     /// as the traffic's network reads it
     pub fn say(&self, out: &mut String) {
         let _ = write!(out, "R {} {} {} {} 3.6", self.id, self.law[0], self.law[1], self.law[2]);
@@ -37,7 +57,27 @@ pub(crate) fn road(b: &Value, line: Vec<P>) -> Road {
     let class = ["motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "service"].iter().position(|c| *c == highway.trim_end_matches("_link")).unwrap_or(9);
     let name = ["name", "ref", "ident"].iter().find_map(|k| b[*k].as_str()).unwrap_or("").into();
     let (id, law) = law(b);
-    let r = Road { name, line, half, off, lanes, two_way, kerbed, id, law, ..Road::default() };
+    // (`placeBulbs` of world/scene.ts: a little past the last metre; an end nobody has spoken of is none)
+    let ends = b["dead_ends"].as_array().into_iter().flatten().filter(|e| e["kind"] == "cul_de_sac" && line.len() > 1).map(|e| {
+        let (s, all) = (e["s"].as_f64().unwrap_or(0.0), line.windows(2).map(|w| (w[1][0] - w[0][0]).long(w[1][1] - w[0][1])).sum::<f64>());
+        let (at, from) = if s > all / 2.0 { (line[line.len() - 1], line[line.len() - 2]) } else { (line[0], line[1]) };
+        let (d, r) = ([at[0] - from[0], at[1] - from[1]], e["radius_m"].as_f64().filter(|r| (3.0..40.0).contains(r)).unwrap_or(9.0));
+        let l = d[0].long(d[1]).max(1e-6);
+        let d = [d[0] / l, d[1] / l];
+        ([at[0] + d[0] * r * 0.6, at[1] + d[1] * r * 0.6], d, r)
+    }).collect();
+    let n = |v: &Value| v.as_f64().unwrap_or(f64::NAN);
+    let missed = b["junctions"].as_array().into_iter().flatten().filter_map(|j| {
+        let p = [n(&j["x"]), -n(&j["y"])];
+        let (to, at) = line.windows(2).map(|w| {
+            let d = [w[1][0] - w[0][0], w[1][1] - w[0][1]];
+            let t = (((p[0] - w[0][0]) * d[0] + (p[1] - w[0][1]) * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(1e-9)).clamp(0.0, 1.0);
+            let q = [w[0][0] + d[0] * t, w[0][1] + d[1] * t];
+            ((q[0] - p[0]).long(q[1] - p[1]), q)
+        }).min_by(|a, b| a.0.total_cmp(&b.0))?;
+        (0.8..8.0).contains(&to).then_some((p, at))
+    }).collect();
+    let r = Road { name, line, half, off, lanes, two_way, kerbed, id, law, ends, missed, ..Road::default() };
     let length = b["length_m"].as_f64().unwrap_or_else(|| r.length());
     Road { rank: class as f64 + if highway.ends_with("_link") { 0.5 } else { 0.0 } - (length / 1e6).min(0.4), ..r }
 }
@@ -83,7 +123,7 @@ impl Ways {
             if (0..2).any(|k| w[0][k].max(w[1][k]) < from[k] || w[0][k].min(w[1][k]) > to[k]) { continue }
             let (lo, hi) = (|k: usize| cell(w[0][k].min(w[1][k])), |k: usize| cell(w[0][k].max(w[1][k])));
             let len = (w[1][0] - w[0][0]).long(w[1][1] - w[0][1]).max(1e-9);
-            let one = Stretch { who: r as u32, ends: [w[0] == road.line[0], w[1] == road.line[road.line.len() - 1]], a: w[0], dir: [(w[1][0] - w[0][0]) / len, (w[1][1] - w[0][1]) / len], len, half: road.half, off: road.off };
+            let one = Stretch { who: r as u32, ends: [!road.round && w[0] == road.line[0], !road.round && w[1] == road.line[road.line.len() - 1]], a: w[0], dir: [(w[1][0] - w[0][0]) / len, (w[1][1] - w[0][1]) / len], len, half: road.half, off: road.off };
             for x in lo(0)..=hi(0) { for z in lo(1)..=hi(1) { let q: &mut Square = near.entry((x, z)).or_default(); q.wide = q.wide.max(road.half + road.off.abs()); q.all.push(one) } }
         } }
         Ways { all, near }
@@ -118,6 +158,16 @@ impl Ways {
             }
         }
         best
+    }
+    /// the way one of them runs where its line is nearest to a place, if that is within `reach`
+    pub fn line_of(&self, who: usize, p: P, reach: f64) -> Option<P> {
+        self.all[who].line.windows(2).filter_map(|w| {
+            let (d, l) = ([w[1][0] - w[0][0], w[1][1] - w[0][1]], (w[1][0] - w[0][0]).long(w[1][1] - w[0][1]).max(1e-9));
+            let d = [d[0] / l, d[1] / l];
+            let on = ((p[0] - w[0][0]) * d[0] + (p[1] - w[0][1]) * d[1]).clamp(0.0, l);
+            let to = (w[0][0] + d[0] * on - p[0]).long(w[0][1] + d[1] * on - p[1]);
+            (to <= reach).then_some((to, d))
+        }).min_by(|a, b| a.0.total_cmp(&b.0)).map(|h| h.1)
     }
     /// the one whose line is nearest, within `reach` of it
     pub fn line(&self, x: f64, z: f64, reach: f64) -> Option<Hit> {
@@ -230,7 +280,11 @@ impl Plan {
         }
         // the smaller first: a lawn in a quarter says more of itself than the quarter does
         land.sort_by(|a: &Arc<Land>, b| a.size.total_cmp(&b.size));
-        let [roads, paths, walks] = ways;
+        let [mut roads, paths, walks] = ways;
+        let circles: Vec<_> = roads.iter().flat_map(|r: &Arc<Road>| r.circles().map(Arc::new)).collect();
+        let links = Road::links(&roads);
+        roads.extend(circles);
+        roads.extend(links);
         let mut up: Vec<Arc<Deck>> = roads.iter().flat_map(|r: &Arc<Road>| r.decks.iter().cloned()).collect();
         up.extend(parts.iter().flat_map(|p| p.loose.iter().cloned()));
         up.retain(|d| d.rows.iter().any(|r| (0..2).all(|i| r.p[i] >= lo[i] && r.p[i] <= hi[i])));
