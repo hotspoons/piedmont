@@ -2236,7 +2236,7 @@ export function physCarSections(): GameSection[] {
     title: 'physics car — gravity',
     when: () => CAR_MODEL === 'physics',
     keys: [
-      tune('PHYS_GRAVITY', () => PHYS_GRAVITY, (v) => (PHYS_GRAVITY = v), [0, 30], 0.01, 'm/s² down, the Rapier world. Applied live; 9.81 is Earth. This is the physics car pane, not the hand-written car’s CAR_GRAVITY'),
+      tune('PHYS_GRAVITY', () => PHYS_GRAVITY, (v) => (PHYS_GRAVITY = v), [0, 30], 0.01, 'm/s² down, the Rapier world. Applied live; 9.81 is Earth.'),
     ],
   })
   return out
