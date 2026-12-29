@@ -40,6 +40,7 @@ files!(
     "joinery.wgsl",
     "lamps.wgsl",
     "light.wgsl",
+    "lot_look.wgsl",
     "puff.wgsl",
     "rect.wgsl",
     "resolve.wgsl",

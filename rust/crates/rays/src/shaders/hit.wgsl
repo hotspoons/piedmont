@@ -208,6 +208,7 @@ fn way_there(t: Tri, at: vec3f, bx: vec2f, by: vec2f, ax: vec3f, ay: vec3f) -> S
   let l1 = one1(t, 1u, 9u) - one1(t, 0u, 9u); let l2 = one1(t, 2u, 9u) - one1(t, 0u, 9u);
   let w = at.xz - floor(frame.eye.xz / 64.0) * 64.0;
   let d = dot_of(v.kind.x, w, ax.xz, ay.xz, r, abs(l1 * bx.x + l2 * bx.y) + abs(l1 * by.x + l2 * by.y));
+  kept = kept_of(v);
   let s = road_look(v, d);
   return way_wet(s, v.kind.x, at, low, d.px);
 }
