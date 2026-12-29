@@ -31,7 +31,7 @@ impl Lawn {
         s.keep(|k| k == (0, 0));
         let side = 0.6f32;
         let light = Light { lamp: [side, 0.8, 0.0, 0.0], sun: [3.0, 3.0, 3.0, 0.0], sun_dir: [side, 0.8, 0.0, 1.0], haze: [0.0, 100.0, 0.0, 0.0], film: [1.0, 1.0, 1.0, 1.0], grade: [0.0, 1.0, 1.0, 0.0], zenith: [0.0, 0.0, 0.0, 0.25], tint: [1.0; 4], rule: [0.07, 0.5, 1.0, 1.0], blade: [0.05, 0.1, 0.02, 0.0], tip: [0.1, 0.15, 0.04, 0.0], sward: [0.05, 0.1, 0.02, 1.0], ..Default::default() };
-        Some(Lawn { g, s, knobs, sky: Sky { light, table: Arc::new((0..48 * 32).flat_map(|_| [0.2, 0.4, 0.9]).collect()), stamp: 1 }, lamps: vec![], puffs: vec![] })
+        Some(Lawn { g, s, knobs, sky: Sky { light, table: Arc::new((0..48 * 32).flat_map(|_| [0.2, 0.4, 0.9]).collect()), stamp: 1, night: None }, lamps: vec![], puffs: vec![] })
     }
     /// From the south, a little up: the block's shadow lies to the left. The mean colour of four by four dots at each place.
     fn see<const N: usize>(&mut self, x: f32, sea: Option<[f32; 2]>, at: [[usize; 2]; N]) -> [[f32; 3]; N] {

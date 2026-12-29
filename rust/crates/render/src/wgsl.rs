@@ -15,6 +15,7 @@ files!(
     "blade.wgsl",
     "block.wgsl",
     "bloom.wgsl",
+    "bolt.wgsl",
     "bulb.wgsl",
     "car_look.wgsl",
     "card.wgsl",
@@ -57,6 +58,7 @@ files!(
     "sky.wgsl",
     "soften.wgsl",
     "spot.wgsl",
+    "stars.wgsl",
     "stops.wgsl",
     "stuff.wgsl",
     "sward.wgsl",
@@ -74,7 +76,9 @@ files!(
 
 pub const PROGRAMS: &[(&str, &[&str])] = &[
     ("sky.wgsl", &[]),
+    ("stars.wgsl", &["BAND"]),
     ("bloom.wgsl", &[]),
+    ("bolt.wgsl", &[]),
     ("bulb.wgsl", &[]),
     ("ground.wgsl", &[]),
     ("road.wgsl", &[]),
