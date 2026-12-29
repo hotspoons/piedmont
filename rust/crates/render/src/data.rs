@@ -51,15 +51,15 @@ pub struct Way { pub at: [f32; 3], pub n: [i16; 4], pub road: [f32; 4], pub lane
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Wave { pub at: [f32; 3], pub own: [f32; 4], pub uv: [f32; 2] }
-/// A piece of the ground and what stands on it. `photo`: none keeps the one it has; `cover`: what
-/// grows there (shaders/ground.wgsl), none where nobody knows, which is right for what is never seen near by.
-#[derive(Default)]
 /// What gives light of its own at night. `range`: how far it reaches, m; `inner`, `outer`: the cosines between which its beam goes out, less than -1.5 for one that shines all round;
 /// `colour`: what falls on a place a metre off; `glass`: how bright it is to look at, and `wide` across, m: less than nothing where a glass is drawn already, and 0 for none.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Lamp { pub at: [f32; 3], pub range: f32, pub dir: [f32; 3], pub inner: f32, pub colour: [f32; 3], pub outer: f32, pub glass: [f32; 3], pub wide: f32 }
-pub struct Piece { pub lamps: Vec<Lamp>, /** what stands about and is drawn near by */ pub props: Vec<Thing>, pub ground: Vec<Corner>, pub idx: Vec<u32>, /** the same number for the same `idx`: most of the ground is one grid */ pub grid: u64, pub houses: Vec<House>, pub house_idx: Vec<u32>, /** how many of those are of tunnels, and come first */ pub deep: u32, /** how many of those are of plain houses; the rest are the fronts of larger buildings */ pub plain: u32, pub ways: Vec<Way>, pub way_idx: Vec<u32>, pub water: Vec<Wave>, pub water_idx: Vec<u32>, pub photo: Option<Photo>, pub cover: Option<Vec<Level>>, pub trees: Vec<Tree>, /** each piece of a wire from here to there */ pub wires: Vec<[[f32; 3]; 2]>, /** which of all this is which of the things that stand there and can be broken off */ pub feet: Vec<Foot> }
+/// A piece of the ground and what stands on it. `photo`: none keeps the one it has; `cover`: what
+/// grows there (shaders/ground.wgsl), none where nobody knows, which is right for what is never seen near by.
+#[derive(Default)]
+pub struct Piece { /** each building on it by its middle's bits, and which of `houses` are its corners */ pub stood: Vec<([u64; 2], [u32; 2])>, pub lamps: Vec<Lamp>, /** what stands about and is drawn near by */ pub props: Vec<Thing>, pub ground: Vec<Corner>, pub idx: Vec<u32>, /** the same number for the same `idx`: most of the ground is one grid */ pub grid: u64, pub houses: Vec<House>, pub house_idx: Vec<u32>, /** how many of those are of tunnels, and come first */ pub deep: u32, /** how many of those are of plain houses; the rest are the fronts of larger buildings */ pub plain: u32, pub ways: Vec<Way>, pub way_idx: Vec<u32>, pub water: Vec<Wave>, pub water_idx: Vec<u32>, pub photo: Option<Photo>, pub cover: Option<Vec<Level>>, pub trees: Vec<Tree>, /** each piece of a wire from here to there */ pub wires: Vec<[[f32; 3]; 2]>, /** which of all this is which of the things that stand there and can be broken off */ pub feet: Vec<Foot> }
 /// A part of a piece that belongs to what stands at a place, as `foot` of the engine has it: when that is broken it goes.
 #[derive(Clone, Copy, Debug)]
 pub struct Foot { pub at: [i32; 2], pub part: Part }
@@ -110,6 +110,12 @@ pub const DARK: u32 = u32::MAX;
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Puff { pub at: [f32; 3], pub size: f32, pub colour: [f32; 3], pub alpha: f32, pub axis: [f32; 4], pub own: f32, pub seed: f32, pub more: [f32; 2] }
+/// A corner of a triangle that is made for one picture, seen through (`veil.wgsl`): where, its light and how much it covers, and
+/// `more`: nothing, or for the water behind a boat how far across, how old, how strong and how wide it is there. Of a road that
+/// somebody built it is the way its face looks.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Veil { pub at: [f32; 3], pub ink: [f32; 4], pub more: [f32; 4] }
 /// a block to be drawn: a cube of 1 m each way from its middle, turned and stretched (columns), and its colour
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]

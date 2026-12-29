@@ -166,6 +166,7 @@ fn stand(out: &mut Vec<Thing>, row: &Row, s: &State, time: f64, aboard: bool) {
 /// What has no shape, as blocks: what a game marks, a vehicle that is drawn as none of ours, and whatever is longer than a car.
 pub fn blocks(w: &World) -> Vec<Block> {
     let mut out: Vec<Block> = w.board.marks.iter().map(|m| block(yaw_pose(m.at, m.yaw, 0.0), [0.0; 3], m.half, m.tint)).collect();
+    for at in crate::veil::posts(w) { out.push(block(yaw_pose(at, 0.0, 0.0), [0.0, crate::veil::GATE / 2.0, 0.0], [0.14, crate::veil::GATE / 2.0, 0.14], [0.85; 3])) }
     // a post in a ring with a ball on it (`markers.ts`)
     for (p, tint) in &w.board.pins {
         let y = w.ground(p[0], p[1]).unwrap_or(0.0);

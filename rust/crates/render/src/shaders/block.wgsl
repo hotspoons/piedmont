@@ -1,6 +1,9 @@
 #include "light.wgsl"
 #include "shadow.wgsl"
 #include "haze.wgsl"
+#if ROOM
+#include "indoors.wgsl"
+#endif
 struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) n: vec3f, @location(2) tint: vec3f }
 /// a cube from -1 to 1, by an instance's matrix
 @vertex fn vertex(@builtin(vertex_index) i: u32, @location(0) a: vec4f, @location(1) b: vec4f, @location(2) c: vec4f, @location(3) d: vec4f, @location(4) tint: vec4f) -> V {
@@ -14,4 +17,11 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) 
   let p = (m * vec4f(o, 1)).xyz;
   return V(frame.clip * vec4f(p, 1), p, (m * vec4f(n, 0)).xyz, tint.rgb);
 }
-@fragment fn fragment(v: V) -> @location(0) vec4f { return vec4f(hazed(lit(Surface(v.tint, normalize(v.n), 0.5, 0.0, 1.0), v.at, sunlit(v.at, normalize(v.n))), v.at), 1); }
+@fragment fn fragment(v: V) -> @location(0) vec4f {
+#if ROOM
+  let n = normalize(v.n);
+  return vec4f(hazed(indoors(v.tint, n, 0.7, v.at, sunlit(v.at, n)), v.at), 1);
+#else
+  return vec4f(hazed(lit(Surface(v.tint, normalize(v.n), 0.5, 0.0, 1.0), v.at, sunlit(v.at, normalize(v.n))), v.at), 1);
+#endif
+}

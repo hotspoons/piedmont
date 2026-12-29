@@ -1,6 +1,7 @@
 #!/bin/sh
 # The page of the Rust engine (rust/web, crates/web) into $OUT (default rust/dist/web, which git ignores).
 #   sh rust/tools/build-web.sh
+#   QUICK=1 sh rust/tools/build-web.sh   while working: without the slow last step; a little larger and slower, not to be measured
 # It needs `rustup target add wasm32-unknown-unknown` and a wasm-bindgen of the version in rust/Cargo.lock: on the PATH,
 # or its place in $WASM_BINDGEN. The files are found from the page itself, so it can be served under any path; the maps
 # are asked for at /sites/<map>/web/ as the web game does.
@@ -8,10 +9,12 @@ set -e
 cd "$(dirname "$0")/.."
 OUT=${OUT:-$PWD/dist/web}
 T=${CARGO_TARGET_DIR:-$PWD/target}/web
-RUSTFLAGS="-C strip=debuginfo -C target-feature=+simd128" cargo build --release -p piedmont-web --target wasm32-unknown-unknown --target-dir "$T" -j "${JOBS:-16}"
+P=release
+[ -z "$QUICK" ] || P=play
+RUSTFLAGS="-C strip=debuginfo -C target-feature=+simd128" cargo build --profile $P -p piedmont-web --target wasm32-unknown-unknown --target-dir "$T" -j "${JOBS:-16}"
 mkdir -p "$OUT"
-"${WASM_BINDGEN:-wasm-bindgen}" --target web --no-typescript --remove-name-section --remove-producers-section --out-dir "$OUT" "$T/wasm32-unknown-unknown/release/piedmont_web.wasm"
-"${WASM_BINDGEN:-wasm-bindgen}" --target web --out-dir "$T/types" "$T/wasm32-unknown-unknown/release/piedmont_web.wasm"
+"${WASM_BINDGEN:-wasm-bindgen}" --target web --no-typescript --remove-name-section --remove-producers-section --out-dir "$OUT" "$T/wasm32-unknown-unknown/$P/piedmont_web.wasm"
+"${WASM_BINDGEN:-wasm-bindgen}" --target web --out-dir "$T/types" "$T/wasm32-unknown-unknown/$P/piedmont_web.wasm"
 ../node_modules/.bin/esbuild web/main.ts --bundle --external:./piedmont_web.js --format=esm --target=es2022 --minify --outfile="$OUT/main.js" --log-level=warning
 # the TypeScript games and what they import (web/index.html says where that is)
 node tools/build-script.mjs
@@ -22,10 +25,10 @@ cp dist/lib/@apex/*.js "$OUT/lib/@apex/"
 for g in dist/games/*.ts; do ../node_modules/.bin/esbuild "$g" --format=esm --target=es2022 --outfile="$OUT/games/$(basename "$g" .ts).js" --log-level=warning; done
 cp web/index.html "$OUT/index.html"
 # what is heard: the web game's clips, the mixer, and the engine simulator with its licence
-RUSTFLAGS="-C strip=debuginfo -C target-feature=+simd128" cargo rustc --release -p piedmont-mixer --features worklet --crate-type cdylib --target wasm32-unknown-unknown --target-dir "$T" -j "${JOBS:-16}"
+RUSTFLAGS="-C strip=debuginfo -C target-feature=+simd128" cargo rustc --profile $P -p piedmont-mixer --features worklet --crate-type cdylib --target wasm32-unknown-unknown --target-dir "$T" -j "${JOBS:-16}"
 rm -rf "$OUT/sounds"
 cp -r ../apps/game/public/sounds "$OUT/sounds"
-cp "$T/wasm32-unknown-unknown/release/piedmont_mixer.wasm" "$OUT/sounds/mixer.wasm"
+cp "$T/wasm32-unknown-unknown/$P/piedmont_mixer.wasm" "$OUT/sounds/mixer.wasm"
 cp web/ears.js "$OUT/sounds/ears.js"
 E=../node_modules/@apex/enginesim/wasm
 cp "$E/enginesim.wasm" "$E/LICENSE-engine-sim.txt" "$OUT/sounds/"

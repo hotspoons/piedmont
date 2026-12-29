@@ -30,6 +30,7 @@ pub mod power;
 pub mod stand;
 pub mod plan;
 pub mod race;
+pub mod papers;
 pub mod registry;
 pub mod rides;
 pub mod roads;
@@ -173,6 +174,8 @@ impl World {
     pub fn seen_from(&self) -> V { self.fly.as_ref().map_or_else(|| self.here(), |f| f.eye) }
     /// the player sees with the eyes of whoever they are, and not that one
     pub fn first(&self) -> bool { self.fly.is_none() && self.rider.as_ref().map_or(self.seated && self.car.is_some(), |r| r.view == View::First) }
+    /// where to go and what is there, metres east and south: what a game says, or else what the races do
+    pub fn goal(&self) -> Option<([f64; 2], String)> { self.board.waypoint.clone().or_else(|| self.race_goal()) }
     /// 0 by day, 1 in the dark
     pub fn night(&self) -> f64 { let at = self.site.as_ref().map_or([-76.7, 39.0], |s| s.place); let t = ((sun::sun(self.date, at[1], at[0]).0 + 6.0) / 10.0).clamp(0.0, 1.0); 1.0 - t * t * (3.0 - 2.0 * t) }
     /// how lit the player's own lamps are: the night, or what L said while that night or day lasts
@@ -265,7 +268,7 @@ impl Game {
         w.library.tabs();
         // (a world with no map is in Maryland)
         w.weather = Weather::new(s.weather, site.as_ref().map_or([-76.7, 39.0], |s| s.place));
-        let Some(site) = site else { return Ok(g) };
+        let Some(mut site) = site else { return Ok(g) };
         let at = s.at.unwrap_or([0.0, 0.0]);
         // (on a large map the roads there are only read once somebody is there)
         let (at, yaw) = if site.pieces() { (at, f64::NAN) } else { beside(&site, at).unwrap_or((at, 0.0)) };
@@ -275,7 +278,9 @@ impl Game {
             let net = if site.pieces() { "W 3.6\n" } else { &site.network };
             w.traffic = Some(Roads::new(Network::read(net)?, s.seed, s.traffic, models));
         }
+        let papers = std::mem::take(&mut site.papers);
         w.site = Some(site);
+        for (name, text) in papers { w.paper(&name, &text) }
         g.begin = Some((s, at, yaw));
         Ok(g)
     }
@@ -330,6 +335,7 @@ fn beside(site: &Site, at: [f64; 2]) -> Option<([f64; 2], f64)> { site.road_at(a
 
 /// The built-in subsystems, by name and order. This list is the game loop.
 fn systems(r: &mut Registry) -> Result<(), String> {
+    r.add("races", 60, Rate::Frame, race::tick)?;
     r.add("looks", 880, Rate::Frame, |w, dt| if !w.paused { w.looks_on(dt) })?;
     r.add("weather.tick", 900, Rate::Frame, |w, dt| { let at = w.camera.eye; w.weather.tick(w.date, if w.paused { 0.0 } else { dt }, [at[0], at[2]], w.time); })?;
     r.add("input.read", 100, Rate::Poll, |w, dt| {

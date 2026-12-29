@@ -11,7 +11,7 @@ fn gpu() -> Option<Gpu> {
     g
 }
 /// a piece of nothing but ground
-fn bare(ground: Vec<Corner>, idx: Vec<u32>) -> Piece { Piece { feet: vec![], lamps: vec![], props: vec![], ground, idx, grid: 0, houses: vec![], house_idx: vec![], deep: 0, plain: 0, ways: vec![], way_idx: vec![], water: vec![], water_idx: vec![], photo: Some(Photo::default()), cover: None, trees: vec![], wires: vec![] } }
+fn bare(ground: Vec<Corner>, idx: Vec<u32>) -> Piece { Piece { ground, idx, photo: Some(Photo::default()), ..Default::default() } }
 /// forty metres of flat ground, the block two metres high that stands on it, and the light of a clear day
 struct Lawn { g: Gpu, s: Scene, knobs: Rc<RefCell<Knobs>>, sky: Sky, lamps: Vec<Lamp>, puffs: Vec<Puff> }
 const SIZE: [u32; 2] = [96, 64];
@@ -38,7 +38,7 @@ impl Lawn {
         let block = Block { m: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, x, 1.0, 0.0, 1.0], tint: [0.8, 0.1, 0.1, 1.0] };
         let eye = Eye { eye: [0.0, 4.0, 12.0], at: [0.0, 1.0, 0.0], up: [0.0, 1.0, 0.0], fov: 50.0 };
         let t = self.g.canvas(SIZE);
-        self.s.draw(&self.g, &Shot { eye, sky: &self.sky, clouds: None, weather: Weather::default(), still: true, blocks: &[block], things: &[], puffs: &self.puffs, lamps: &self.lamps, own: (0, 0.0), rects: &[], letters: None, seconds: 0.0, sea, dry: &[], holes: None, ground: &|_, _| Some(0.0) }, &t.create_view(&Default::default()), SIZE);
+        self.s.draw(&self.g, &Shot { eye, sky: &self.sky, clouds: None, weather: Weather::default(), still: true, blocks: &[block], things: &[], puffs: &self.puffs, veils: &[], built: (0, &[]), lamps: &self.lamps, own: (0, 0.0), rects: &[], letters: None, seconds: 0.0, sea, dry: &[], holes: None, ground: &|_, _| Some(0.0) }, &t.create_view(&Default::default()), SIZE);
         let c = self.g.copy(&t, |_| ());
         self.g.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         let rgb = c.rgb().unwrap();

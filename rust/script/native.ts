@@ -201,7 +201,9 @@ class Session {
         car: () => ({ speed: n[N.speed], slide: n[N.slide], slip: n[N.slip], wheelslip: n[N.wheelslip], grounded: n[N.grounded], airborne: !n[N.grounded], damage: n[N.damage] }),
         setProfile: (id, over) => { const no = ask<string | null>('handling', { id, over: over ?? {} }); if (no) console.warn(no) },
       },
-      layers: { trafficCars: (near, radius, max) => ask<TrafficCar[]>('cars', { x: near?.x ?? n[N.x], y: near?.y ?? n[N.y], radius, max }) },
+      layers: {
+        raceIds: () => ask<string[]>('races'), race: (id) => ask('race', { op: 'get', id }), startRace: (id) => ask<boolean>('race', { op: 'start', id }), abandonRace: () => { ask('race', { op: 'abandon' }) }, raceState: () => ask('race', { op: 'state' }),
+        trafficCars: (near, radius, max) => ask<TrafficCar[]>('cars', { x: near?.x ?? n[N.x], y: near?.y ?? n[N.y], radius, max }) },
       people: {
         crowd: () => this.people(), peek: () => this.crowd, placed: () => [], place: () => [], allow: (on) => { this.allowed = on }, rise: (s) => { this.rise = s }, weapon: weaponPresetDoc,
         listen: (fn) => { this.heard.add(fn); return () => this.heard.delete(fn) }, reset: () => { this.allowed = null; this.crowd?.clear(); this.crowd?.restore() },

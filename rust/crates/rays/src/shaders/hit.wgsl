@@ -202,23 +202,12 @@ fn ground_there(t: Tri, p: vec3f, bx: vec2f, by: vec2f, ax: vec3f, ay: vec3f, fa
 }
 /// `fragment` of road.wgsl
 fn way_there(t: Tri, at: vec3f, bx: vec2f, by: vec2f, ax: vec3f, ay: vec3f) -> Surface {
-  let v = RoadV(vec4f(0), at, all16(t, 3u).xyz, all4(t, 5u), all4(t, 9u), unpack4xU8(word(t.chunk, t.i.x + 13u)));
+  let v = Lay(at, all16(t, 3u).xyz, all4(t, 5u), all4(t, 9u), unpack4xU8(word(t.chunk, t.i.x + 13u)));
   let r1 = one2(t, 1u, 5u) - one2(t, 0u, 5u); let r2 = one2(t, 2u, 5u) - one2(t, 0u, 5u); let r = abs(r1 * bx.x + r2 * bx.y) + abs(r1 * by.x + r2 * by.y);
-  let w = at.xz - floor(frame.eye.xz / 64.0) * 64.0; let dx = ax.xz; let dy = ay.xz;
-  var d: Dot;
-  d.w = w; d.px = max(1e-4, max(length(dx), length(dy))); d.pl = max(r.x, 1e-4); d.ps = max(r.y, 1e-4);
-  let flags = v.kind.x != 0u; let far = select(64.0, 32.0, flags); let near = select(16.0, 4.0, flags);
-  d.m1 = textureSampleGrad(wear_map, repeated, w / far, dx / far, dy / far); d.m2 = textureSampleGrad(wear_map, repeated, w / near, dx / near, dy / near);
-  d.near = 1.0 - smoothstep(0.012, 0.03, d.px); d.st = vec4f(0.5, 0.42, 0.5, 0.5);
-  if (d.near > 0.0) { d.st = mix(d.st, stone(w * 2.0, dx * 2.0, dy * 2.0, d.m2.r), d.near); }
-  tilt = vec2f(0); rough = 0.94; var c: vec3f;
-  switch (v.kind.x) {
-    case 0u: { c = asphalt(v, d); }
-    case 4u: { c = mix(vec3f(0.62, 0.62, 0.6), vec3f(0.1), smoothstep(0.75, 0.95, d.st.g * 0.6 + d.m2.a * 0.45)); }
-    case 1u: { if (v.lane.y < 0.45) { c = sealed(v, d); } else { c = poured(v, d, 1u); } }
-    default: { c = poured(v, d, v.kind.x); }
-  }
-  let n = normalize(normalize(v.n) + vec3f(tilt.x, 0, tilt.y)); let s = Surface(c, n, rough, 0.0, 1.0);
+  let l1 = one1(t, 1u, 9u) - one1(t, 0u, 9u); let l2 = one1(t, 2u, 9u) - one1(t, 0u, 9u);
+  let w = at.xz - floor(frame.eye.xz / 64.0) * 64.0;
+  let d = dot_of(v.kind.x, w, ax.xz, ay.xz, r, abs(l1 * bx.x + l2 * bx.y) + abs(l1 * by.x + l2 * by.y));
+  let s = road_look(v, d); let c = s.colour; let n = s.n; let flags = v.kind.x != 0u && v.kind.x != 8u;
   if (flags || frame.wet.x <= 0.001) { return rained_on(s, at); }
   let pool = smoothstep(0.55, 0.75, d.m1.g * 0.6 + d.m1.b * 0.4) * frame.wet.x; let film = frame.wet.x * (0.55 + 0.45 * pool);
   return Surface(c * (1.0 - 0.45 * film), normalize(mix(n, vec3f(0, 1, 0), pool)), mix(rough, mix(0.18, 0.04, pool), film), 0.0, 1.0);
