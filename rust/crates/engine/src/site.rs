@@ -2,7 +2,7 @@
 //! `x` is metres east of the map's anchor, `z` metres south, `y` up.
 use piedmont_core::Long;
 use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, pack, terrain::{bytes_slowly, grid_slowly, heights_slowly, rim, stride_for, wall, Grid}};
-use crate::{doors::Doors, bridge::Bridges, files::{breath, Files, Work}, outer::{self, Id, Lie, Outer}, parked::Group, part::Part, plan::{network_of, Plan}, solid::Posts, streams::Beds, water::{fall, Waters, Wet}};
+use crate::{doors::Doors, bridge::Bridges, files::{breath, Files, Work}, outer::{self, Id, Lie, Outer}, parked::Group, part::Part, reach::Reach, plan::{network_of, Floors, Plan}, solid::Posts, streams::Beds, water::{fall, Waters, Wet}};
 use serde_json::Value;
 use std::{collections::{BTreeMap, BTreeSet, VecDeque}, ops::Deref, sync::{atomic::{AtomicI32, Ordering::Relaxed}, Arc, OnceLock}};
 use wide::{f32x4, f64x2};
@@ -130,7 +130,7 @@ impl Scale {
 
 type Job = (Key, bool);
 /// what was made for the map: a tile of its bytes, or why it was not; what lies on a square kilometre; all that lies near a place; the streets round it as the traffic reads them
-pub enum Ground { Tile(Job, Result<Tile, String>), Cell(Cell, bool, Result<Part, String>), Near(Arc<Plan>, Waters, Beds), Net(String), /** how far ground lies that is not the map's own */ Lie(Id, Result<Lie, String>), /** by the time its turn came nobody was near it any more: a tile, or what lies on a cell */ Left(Option<Job>, Option<Cell>) }
+pub enum Ground { Tile(Job, Result<Tile, String>), Cell(Cell, bool, Result<Part, String>), Near(Arc<Plan>, Waters, Beds), Net(String, Floors), /** how far ground lies that is not the map's own */ Lie(Id, Result<Lie, String>), /** by the time its turn came nobody was near it any more: a tile, or what lies on a cell */ Left(Option<Job>, Option<Cell>) }
 /// something to be asked for: a tile, or what lies on a cell (all of it?); and how far off it is
 enum Ask { Tile(Job, f64), Cell(Cell, bool, f64), Lie(Id, f64) }
 /// how much of the ground is asked for at a time. The rest waits here, where the nearest is still known when somebody has gone on.
@@ -192,7 +192,7 @@ pub struct Site {
     pub night: Option<crate::night::Town>,
     /// when it is green here, once that is read
     pub green: Option<crate::green::Green>,
-    water: Waters,
+    water: Waters, /** the waves on it, how far the wind has come over the sea, and when it is, s */ pub waves: crate::waves::Waves, pub lee: Reach, pub now: f64,
     /// the same as it is drawn, but on a large map (`laid`); and whether the sea can be seen from here
     pub wet: Arc<Wet>, pub sea: bool, sea_at: Option<[f64; 2]>,
     /// `place`: how many degrees east and north the map's middle is
@@ -223,6 +223,8 @@ pub struct Site {
     budget: Budget, scale: Scale, cells: Option<Cells>,
     /// the streets round the player, when others have been read than there were; the traffic takes it
     pub fresh: Option<String>,
+    /// how much is built round the streets of `fresh`; none: `plan` knows all of the map
+    pub built: Option<Floors>,
     /// m: how far ground is drawn at present, which is less than `FAR` where the budget is short
     pub reach: f64,
 }
@@ -280,7 +282,7 @@ impl Site {
         let cells = (!there.is_empty()).then(|| Cells { size: vt["size_m"].as_f64().unwrap_or(1000.0), dir: vt["dir"].as_str().unwrap_or("vt/0").into(), base: base.clone(), up: up.clone(), there, have: BTreeMap::new(), out: BTreeSet::new(), near: None, making: false, laid: false, net: None, netting: false });
         let wet = Arc::new(Wet::read(&m["water"]));
         let plan = Arc::new(Plan::of(vec![base]));
-        Ok(Site { water: Waters::of(&wet), beds: Beds::of(&wet, &plan), doors: Doors::default(), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan, network: network_of(&m), text, papers: vec![], night: None, green: None, tiles: BTreeMap::new(), drawn: BTreeMap::new(), broken: BTreeMap::new(), outer, anchor, past, files, out: BTreeSet::new(), todo: VecDeque::new(), here: Here::default(), quiet: None, last: [0.0; 2], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, reach: FAR, entries })
+        Ok(Site { waves: Default::default(), lee: Reach::default(), now: 0.0, water: Waters::of(&wet), beds: Beds::of(&wet, &plan), doors: Doors::default(), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan, network: network_of(&m), text, papers: vec![], night: None, green: None, tiles: BTreeMap::new(), drawn: BTreeMap::new(), broken: BTreeMap::new(), outer, anchor, past, files, out: BTreeSet::new(), todo: VecDeque::new(), here: Here::default(), quiet: None, last: [0.0; 2], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, built: None, reach: FAR, entries })
     }
     /// where the ground was last asked for
     pub fn last(&self) -> [f64; 2] { self.last }
@@ -492,13 +494,13 @@ impl Site {
             if let Some(parts) = c.parts(lo, hi, false) {
                 (c.netting, c.net) = (true, Some(([x, z], c.mark(lo, hi))));
                 self.files.want(Work::new(None, move |_| async move {
-                    let roads = Plan::join(&parts, lo, hi).await.roads;
+                    let Plan { roads, floors, .. } = Plan::join(&parts, lo, hi).await;
                     let mut text = String::from("W 3.6\n");
                     for (i, r) in roads.iter().enumerate() { r.say(&mut text); if i % 16 == 15 { breath().await } }
                     // (one that belongs to a street in two pieces is in both)
                     let mut seen = std::collections::HashSet::new();
                     for p in &parts { for j in p.junctions.split_inclusive("\n").collect::<Vec<_>>().chunk_by(|_, b| !b.starts_with("J ")) { if seen.insert(j[0]) { text.extend(j.iter().copied()) } } breath().await }
-                    Ground::Net(text)
+                    Ground::Net(text, floors)
                 }).first());
             }
         }
@@ -516,7 +518,7 @@ impl Site {
             (Ground::Near(p, w, b), Some(c)) => { (c.making, c.laid) = (false, true); (self.plan, self.water, self.beds) = (p, w, b); return true }
             (Ground::Left(t, k), c) => { if let Some(t) = t { self.out.remove(&t); } if let (Some(c), Some(k)) = (c, k) { c.out.remove(&k); } self.dirty = true; return false }
             (Ground::Lie(i, l), _) => { self.past.out.remove(&i); if let Err(e) = &l { self.broken.insert((i.1, i.2), format!("past the map: {e}")); } self.past.here.insert(i, l.ok().map(Arc::new)); self.changes += 1; self.near_again(); return true }
-            (Ground::Net(t), Some(c)) => { c.netting = false; self.fresh = Some(t); return false }
+            (Ground::Net(t, f), Some(c)) => { c.netting = false; (self.fresh, self.built) = (Some(t), Some(f)); return false }
             _ => return false,
         };
         self.out.remove(&job);
@@ -558,14 +560,30 @@ impl Site {
     /// What is underfoot for whoever is that high: the highest deck that is not above them, or else the ground.
     pub fn level(&self, x: f64, z: f64, from: f64) -> Option<f64> { if let Some(y) = self.under(x, z, from) { return Some(y) } let (a, b) = (self.ground(x, z), self.decks.under(x, z, from)); match (a, b) { (Some(a), Some(b)) => Some(a.max(b)), (a, b) => a.or(b) } }
     pub fn water(&self, x: f64, z: f64) -> Option<crate::modes::Water> {
-        self.water.at(x, -z).or_else(|| {
+        let lake = self.water.at(x, -z);
+        let top = fall(x, z) + SEA;
+        // (a tidal river lies in the map as low as it was on the day of the survey: where the sea is over it, it is the sea)
+        lake.filter(|w| !self.sea || w.y > top).or_else(|| {
             if !self.sea { return None }
-            let top = fall(x, z) + SEA;
             // (where there is no ground at all the sea goes on)
             let deep = match self.ground(x, z) { Some(g) => g < top - SHORE && !self.decks.dry.iter().any(|d| d.off(x, z) < 0.0), None => self.nothing(x, z) };
-            deep.then_some(crate::modes::Water { y: top, depth: 3.0, under: false })
+            deep.then_some(crate::modes::Water { y: top, depth: 3.0, under: false }).or(lake)
         })
     }
+    /// how far the wind has blown over the water at a place, m; none: it runs, or there is none
+    pub fn fetch(&self, x: f64, z: f64) -> Option<f64> {
+        let top = fall(x, z) + SEA;
+        match self.water.wide(x, -z) { Some((y, f)) if !self.sea || y > top => Some(f), Some(_) => Some(self.lee.at(x, z)[0]), None => (self.sea && self.water(x, z).is_some_and(|w| w.y == top)).then(|| self.lee.at(x, z)[0]) }
+    }
+    /// looks a little farther over the sea; `all`: as far as it goes
+    pub fn reach_out(&mut self, eye: [f64; 2], all: bool) {
+        if !self.sea { return }
+        let mut r = std::mem::take(&mut self.lee);
+        r.tick(eye, self.waves.way, self.tiles.len(), all, |x, z| self.ground(x, z).map(|g| g < fall(x, z) + SEA - SHORE).or_else(|| self.nothing(x, z).then_some(true)));
+        self.lee = r;
+    }
+    /// how much higher than at rest the water stands there now: the waves that are drawn
+    pub fn wave(&self, x: f64, z: f64) -> Option<f64> { self.fetch(x, z).map(|f| self.waves.height(x, z, f, self.now) * if self.sea { { let q = (self.lee.at(x, z)[1] / 40.0).min(1.0); q * q * (3.0 - 2.0 * q) } } else { 1.0 }) }
     /// the way the water runs at a place, x and z, if it does; and how high the waves on it are, 0 to 1
     pub fn runs(&self, x: f64, z: f64) -> (Option<[f64; 2]>, f64) { let f = self.water.runs(x, -z).map(|f| [f[0], -f[1]]); (f, if f.is_none() && self.water.at(x, -z).is_none() { 0.8 } else { 0.0 }) }
     /// 0 to 1: how much of the ground within `r` of a place is under trees

@@ -332,7 +332,7 @@ pub fn rail(d: &Deck, k: usize, side: u8) -> Post {
     let (p, q) = (a.across(o), b.across(o));
     let l = (q[0] - p[0]).long(q[1] - p[1]);
     let (kj, high, kg) = match d.work.rail { Rail::Barrier => (600.0, 0.85, 500.0), Rail::Balustrade => (300.0, 1.14, 450.0), Rail::Guard => (140.0, 1.1, 25.0), Rail::Railing => (35.0, 1.1, 30.0) };
-    Post { run: [(q[0] - p[0]) / 2.0, (q[1] - p[1]) / 2.0], ..Post::new([(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0], a.y.min(b.y) + up, 0.15, high + (a.y - b.y).abs()).breaks(kj, kg * l) }
+    Post { run: [(q[0] - p[0]) / 2.0, (q[1] - p[1]) / 2.0], ..Post::new([(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0], a.y.min(b.y) + up, 0.15, high + (a.y - b.y).abs()).breaks(kj, kg * l).of(if kg > 100.0 { crate::stand::Made::Stone } else { crate::stand::Made::Metal }) }
 }
 type At<'a> = &'a dyn Fn(f64) -> (usize, Row);
 /// the cables of a bridge that hangs from two towers

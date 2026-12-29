@@ -10,6 +10,8 @@
 
 /// how well a place is kept, 0 to 1 (visuals/upkeep.ts): what is said of a thing is less of it where it is kept better
 var<private> kept: f32 = 0.5;
+/// what it is where nobody worked it out: anything, over some thirty metres
+fn anyhow(at: vec2f) -> f32 { return 0.5 + (noise(at * 0.031) - 0.5) * 0.9; }
 fn amount(a: f32) -> f32 { return clamp(a + (kept - 0.5) * 0.6 * min(1.0, a * 3.0), 0.0, 1.0); }
 // world/upkeep.ts, `lived-in`
 const LAWN = 0.3; const MOWING = 0.26; const WEEDS = 0.42; const JOINTS = 0.4; const GRIT = 0.4; const STAINS = 0.42;

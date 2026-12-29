@@ -3,7 +3,7 @@
 //! with what is left of that. What does not break stops it, and whoever comes fast at something that stops them goes over
 //! it end over end. How much a thing takes stands in its `Post`: trees by how thick they are, a pole or a barrier by what
 //! it is made of. Whoever else breaks things, such as an explosion, asks `World::knock`.
-use crate::{car::{dot, Event, V}, modes::row::Medium, physics::{only, Impact, Layer, Physics, THIN}, solid::foot, stand::Post, World};
+use crate::{car::{dot, Event, V}, modes::row::Medium, physics::{groups, only, Impact, Layer, Physics, THIN}, solid::foot, stand::{Made, Post}, World};
 use rapier3d::{parry::query::ShapeCastOptions, prelude::*};
 
 /// How much of a vehicle's energy gets into what it hits; the rest goes into its own metal. The numbers here are of the
@@ -20,12 +20,23 @@ const MANY: usize = 60;
 const FAR: f64 = 200.0;
 /// what is loose: neither a wheel nor a car meets it
 const LOOSE: u32 = 7;
+/// m: a trunk so thick stays in the way when it has come down, so much of its length and of its thickness: the rest is twigs
+const LOG: f64 = 0.12;
+const BARE: f64 = 0.6;
+const THICK: f64 = 0.8;
+/// kg: a piece so heavy is in the way as well, once it has come to rest
+const HEAVY: f64 = 300.0;
 
 /// Something that broke off. `from`: the middle of it and its turn when it did; a tree has no body and leans over instead,
 /// so many radians towards `way`.
-pub struct Fallen { pub n: u32, pub post: Post, pub from: Pose, pub body: Option<RigidBodyHandle>, pub lean: f64, pub way: [f64; 2], spin: f64, end: f64 }
+pub struct Fallen { pub n: u32, pub post: Post, pub from: Pose, pub body: Option<RigidBodyHandle>, pub lean: f64, pub way: [f64; 2], spin: f64, end: f64, /** the trunk as something to run into, once it lies */ log: Option<RigidBodyHandle>, /** nothing more becomes of it */ done: bool }
+/// Something to be heard: what it is made of and how much it took to break. `lands`: it is a tree, and this is when it comes down.
+#[derive(Clone, Copy, Debug)]
+pub struct Broke { pub made: Made, pub at: V, pub hold: f64, pub lands: bool }
+/// so many wait to be heard at most
+const TOLD: usize = 32;
 #[derive(Default)]
-pub struct Wreck { pub all: Vec<Fallen>, count: u32, /** s until one can go over again */ calm: f64, /** how whoever goes over turns, until it touches something */ over: Option<V> }
+pub struct Wreck { pub all: Vec<Fallen>, /** what broke since somebody listened last */ pub unheard: Vec<Broke>, count: u32, /** s until one can go over again */ calm: f64, /** how whoever goes over turns, until it touches something */ over: Option<V> }
 
 fn vec(v: V) -> Vector { Vector::new(v[0] as f32, v[1] as f32, v[2] as f32) }
 fn of(v: Vector) -> V { [v.x, v.y, v.z].map(f64::from) }
@@ -36,6 +47,10 @@ fn meets(p: &Physics, shape: &dyn Shape, at: &Pose, v: V, dt: f64, breaks: bool,
     let q = p.broad.as_query_pipeline(p.narrow.query_dispatcher(), &p.bodies, &p.colliders, QueryFilter { groups: Some(only(Layer::Structure)), predicate: Some(&mine), exclude_rigid_body: me, ..Default::default() });
     let how = ShapeCastOptions { max_time_of_impact: (dt * 1.5) as f32, target_distance: 0.03, stop_at_penetration: false, compute_impact_geometry_on_penetration: true };
     q.cast_shape(at, vec(v), shape, how).map(|(c, h)| (c, of(h.normal1)))
+}
+/// is nobody and nothing there that this would be put into?
+fn clear(p: &Physics, shape: &dyn Shape, at: Pose) -> bool {
+    [Layer::Vehicle, Layer::Character].into_iter().all(|l| p.broad.as_query_pipeline(p.narrow.query_dispatcher(), &p.bodies, &p.colliders, QueryFilter { groups: Some(only(l)), ..Default::default() }).intersect_shape(at, shape).next().is_none())
 }
 /// what a collider says that can be broken, besides being `THIN`
 pub const BREAKS: u128 = 2;
@@ -55,7 +70,8 @@ impl World {
         let from = Pose::from_parts(vec([post.at[0], post.y + half, post.at[1]]), turn);
         let wreck = &mut self.solid.wreck;
         wreck.count += 1;
-        let mut f = Fallen { n: wreck.count, post, from, body: None, lean: 0.0, way: d, spin: 0.0, end: 0.0 };
+        if wreck.unheard.len() < TOLD { wreck.unheard.push(Broke { made: post.made, at: of(from.translation), hold: post.hold, lands: false }) }
+        let mut f = Fallen { n: wreck.count, post, from, body: None, lean: 0.0, way: d, spin: 0.0, end: 0.0, log: None, done: false };
         if post.tree > 0.0 {
             // over the ground it comes down on, a little up on its own crown
             let l = post.tree;
@@ -155,11 +171,36 @@ impl World {
     pub(crate) fn fall(&mut self, dt: f64) {
         let at = self.here();
         let World { solid, physics, .. } = self;
-        let w = &mut solid.wreck.all;
+        let Wreck { all: w, unheard, .. } = &mut solid.wreck;
         for f in w.iter_mut().filter(|f| f.post.tree > 0.0 && (f.spin != 0.0 || f.lean < f.end)) {
             f.spin += 1.5 * crate::physics::GRAVITY / f.post.tree * f.lean.max(0.02).sin() * dt;
             f.lean += f.spin * dt;
-            if f.lean >= f.end { f.lean = f.end; f.spin = if f.spin > 0.25 { f.spin * -0.12 } else { 0.0 } }
+            if f.lean >= f.end {
+                if f.spin > 0.3 && unheard.len() < TOLD { let l = f.post.tree * 0.5; unheard.push(Broke { made: Made::Wood, at: [f.post.at[0] + f.way[0] * l, f.post.y, f.post.at[1] + f.way[1] * l], hold: f.post.hold, lands: true }) }
+                f.lean = f.end; f.spin = if f.spin > 0.25 { f.spin * -0.12 } else { 0.0 }
+            }
+        }
+        // what is large is in the way from then on, unless somebody is just there
+        for f in w.iter_mut().filter(|f| !f.done) {
+            if f.post.tree > 0.0 {
+                if f.post.r < LOG { f.done = true; continue }
+                if f.spin != 0.0 || f.lean < f.end { continue }
+                let (half, r, (up, flat)) = (f.post.tree * BARE / 2.0, f.post.r * THICK, (f.lean.cos(), f.lean.sin()));
+                let along = [f.way[0] * flat, up, f.way[1] * flat];
+                let at = Pose::from_parts(vec(plus([f.post.at[0], f.post.y, f.post.at[1]], along, half)), Rotation::from_rotation_arc(Vector::Y, vec(along)));
+                let c = ColliderBuilder::cylinder(half as f32, r as f32);
+                if !clear(physics, &*c.shape, at) { continue }
+                f.log = Some(physics.fixed([0.0; 3], Physics::describe(c.position(at).friction(0.8).user_data(THIN), Layer::Prop, true)));
+                f.done = true;
+            } else if let Some(b) = f.body.and_then(|b| physics.bodies.get(b)) {
+                if f.post.mass < HEAVY { f.done = true; continue }
+                if !b.is_sleeping() { continue }
+                let (all, at) = (b.colliders().to_vec(), *b.position());
+                let free = all.iter().filter_map(|c| physics.colliders.get(*c)).all(|c| clear(physics, c.shape(), at * c.position_wrt_parent().copied().unwrap_or(Pose::IDENTITY)));
+                if !free { continue }
+                for c in all { if let Some(c) = physics.colliders.get_mut(c) { c.set_collision_groups(groups(Layer::Prop)); c.set_solver_groups(groups(Layer::Prop)) } }
+                f.done = true;
+            }
         }
         let over = w.len().saturating_sub(MANY);
         let mut i = 0;
@@ -167,7 +208,7 @@ impl World {
             i += 1;
             let p = f.body.and_then(|b| physics.bodies.get(b)).map_or([f.post.at[0], f.post.y, f.post.at[1]], |b| of(b.translation()));
             let keep = i > over && (p[0] - at[0]).hypot(p[2] - at[2]) < FAR && p[1] > f.post.y - 80.0;
-            if let (false, Some(b)) = (keep, f.body) { physics.remove(b) }
+            if !keep { for b in f.body.into_iter().chain(f.log) { physics.remove(b) } }
             keep
         });
     }

@@ -38,6 +38,11 @@ impl Body {
         if l / 2.0 > LONGEST { Body::Blocks } else { Body::Loft(if h > 1.6 { 2 } else if h < 1.36 { 0 } else { 1 }) }
     }
 }
+/// Says of each corner how far up its car it is, for what the road throws at it (`mark` of shaders/dirt.wgsl); `lo`: how high the road is
+fn risen(all: &mut [Point], lo: f64) {
+    let high = all.iter().map(|p| f64::from(p.at[1])).fold(lo + 0.1, f64::max) - lo;
+    for p in all { p.finish[3] = (100.0 + 155.0 * ((f64::from(p.at[1]) - lo) / high).clamp(0.0, 1.0)).round() as u8 }
+}
 /// None: there is something in it that is not made here
 fn built(s: &mut Shapes, parts: &[Value], mut turning: impl FnMut(&mut Shapes, V, f64, f64)) -> Option<Built> {
     let v3 = |v: &Value| Some([v[0].as_f64()?, v[1].as_f64()?, v[2].as_f64()?]);
@@ -54,14 +59,18 @@ fn built(s: &mut Shapes, parts: &[Value], mut turning: impl FnMut(&mut Shapes, V
         (o.slot, o.finish) = (i8::from(own.is_none()), if *glass { [18, 51, 0] } else if own.is_none() { [90, 40, 0] } else { [150, 20, 0] });
         o.block([0, 1, 2].map(|i| at[i] - size[i] / 2.0), [0, 1, 2].map(|i| at[i] + size[i] / 2.0), own.map_or([1.0; 3], |c| c.map(f64::from)));
     };
+    let lo = wheels.iter().map(|w| w.0[1] - w.1).reduce(f64::min).unwrap_or(0.0);
+    let from = s.corners.len();
     let mut o = Shape::new(s);
     boxes(&mut o);
     let body = o.done();
+    risen(&mut s.corners[from..], lo);
     let (first, start) = (s.corners.len() as u32, s.idx.len() as u32);
     let mut o = Shape::new(s);
     boxes(&mut o);
     drop(o);
     for (at, r, wide, _) in &wheels { turning(s, *at, *r, *wide) }
+    risen(&mut s.corners[first as usize..], lo);
     Some(Built { body, still: s.end(first, start), wheels })
 }
 pub struct Models { pub figures: BTreeMap<String, Figure>, /** by its kind and how near it is */ cars: [[u32; 5]; 5], wheels: [u32; 3], /** by the id of the vehicle */ built: BTreeMap<String, Built>, pub kit: crate::props::Kit }
@@ -118,9 +127,10 @@ fn read() -> (Models, Arc<Shapes>) {
             s.idx.push(i);
         } }
         if detail <= LEVELS[STANDING].0 { for x in spec.axles { for z in [-1.0, 1.0] { wheel_of(&mut s, [x, spec.wheel, z * (spec.wide - 0.15)], spec.wheel, 0.23, detail) } } }
+        risen(&mut s.corners[base as usize..], 0.0);
         s.end(base, start)
     }));
-    let wheels = [0, 1, 2].map(|i| { let (base, start) = (s.corners.len() as u32, s.idx.len() as u32); wheel_of(&mut s, [0.0; 3], 1.0, 0.23, LEVELS[i].0); s.end(base, start) });
+    let wheels = [0, 1, 2].map(|i| { let (base, start) = (s.corners.len() as u32, s.idx.len() as u32); wheel_of(&mut s, [0.0; 3], 1.0, 0.23, LEVELS[i].0); /* (as high as its middle is on a car) */ for p in &mut s.corners[base as usize..] { p.finish[3] = 134 } s.end(base, start) });
     let kit = crate::props::shapes(&mut s);
     let built = Library::default().drawn().filter_map(|(id, parts)| Some((id.to_string(), built(&mut s, parts, |s, at, r, wide| wheel_of(s, at, r, wide, LEVELS[STANDING].0))?))).collect();
     (Models { figures, cars, wheels, built, kit }, Arc::new(s))

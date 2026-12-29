@@ -47,11 +47,11 @@ pub fn far_idx() -> Vec<u16> {
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Way { pub at: [f32; 3], pub n: [i16; 4], pub road: [f32; 4], pub lane: [f32; 4], pub kind: [u8; 4] }
-/// A corner of water; `own`: how deep it is taken to be, m, which way it goes, as long as its waves are big, and what it is (shaders/water.wgsl); `uv`: across and along
+/// A corner of water; `own`: how deep it is taken to be, m, which way and how fast it runs, or how far the wind blows over it, m, and what it is (shaders/water.wgsl); `uv`: across and along, and of a sheet how far past its edge, 0 to 1
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Wave { pub at: [f32; 3], pub own: [f32; 4], pub uv: [f32; 2] }
-/// What gives light of its own at night. `range`: how far it reaches, m; `inner`, `outer`: the cosines between which its beam goes out, less than -1.5 for one that shines all round;
+/// What gives light of its own at night. `range`: how far it reaches, m, less than nothing for one that hangs in a room and lights nothing that is always outside; `inner`, `outer`: the cosines between which its beam goes out, less than -1.5 for one that shines all round;
 /// `colour`: what falls on a place a metre off; `glass`: how bright it is to look at, and `wide` across, m: less than nothing where a glass is drawn already, and 0 for none.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -86,7 +86,7 @@ pub struct Bud { pub leaves: usize, pub barks: usize, pub kinds: usize, pub leaf
 /// what every ground and street is made of: shaders/stuff.wgsl
 #[derive(Default)]
 pub struct Stuff { /** the brightest first */ pub stars: Vec<Star>, pub stone: Vec<Level>, pub wear: Vec<Level>, pub litter: Vec<Level>, pub sward: Vec<Level>, /** the letters of shop signs, a byte a dot */ pub letters: Vec<Level>, /** all that can stand about and move */ pub shapes: Arc<Shapes> }
-/// A corner of something that moves. The fourth of `n`: 0, or which of its thing's own colours it has, 1 to 4; `tint`: the root of the light it sends back; `finish`: how rough, how much of a metal, how much of a lamp.
+/// A corner of something that moves. The fourth of `n`: 0, or which of its thing's own colours it has, 1 to 4; `tint`: the root of the light it sends back; `finish`: how rough, how much of a metal, how much of a lamp, and how it gets dirty: `mark` of shaders/dirt.wgsl.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Point { pub at: [f32; 3], pub n: [i8; 4], pub tint: [u8; 4], pub finish: [u8; 4] }
@@ -166,7 +166,21 @@ pub struct Noise { pub shape: Vec<u8>, pub detail: Vec<u8>, pub field: Vec<f32>,
 pub struct Clouds { pub layers: [[f32; 4]; 4], pub broken: [f32; 3], pub speed: [[f64; 2]; 3], pub lean: [f32; 2], pub under: f32, pub lowest: f64, pub floor: f64, pub lamp: [f32; 4], pub sun: [f32; 4], pub sky: [f32; 4], pub bounce: [f32; 4], pub flash: [f32; 4], /** the bolt of it that comes down, piece by piece: from and to, the fourths how strong it is there and how bright now */ pub bolt: Vec<[[f32; 4]; 2]>, pub storm: Option<Storm> }
 /// What is in the air and on the ground. `side`: of the box round the eye that `count` of them are in; `way`: metres a second, and `gone`: how far they have come at that; `long` and `wide`: of one, m.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Weather { pub side: f32, pub count: u32, pub way: [f32; 3], pub gone: [f32; 3], pub long: f32, pub wide: f32, pub wander: f32, pub cover: f32, pub tint: [f32; 3], /** what has settled: its colour, and how much of it, 0 to 1; and how wet all is, and how much water stands */ pub lies: [f32; 4], pub wet: [f32; 2] }
+pub struct Weather { pub side: f32, pub count: u32, pub way: [f32; 3], pub gone: [f32; 3], pub long: f32, pub wide: f32, pub wander: f32, pub cover: f32, pub tint: [f32; 3], /** what has settled: its colour, and how much of it, 0 to 1; and how wet all is, and how much water stands */ pub lies: [f32; 4], pub wet: [f32; 2], /** how hard it rains, 0 to 1 */ pub rain: f32 }
+/// The waves there are now, as the engine tells them (`Waves::told`): the wind, the four bands of their lengths, and each wave (shaders/frame.wgsl); and how far the wind has blown over the sea, m, where `shore` does not say.
+#[derive(Clone, Debug)]
+pub struct Swell { pub shore: Option<Shore>, pub breeze: [f32; 4], pub band: [[f32; 4]; 4], pub row: [[f32; 4]; 64], pub fetch: f32 }
+impl Swell {
+    /// how much it leans to and fro altogether, squared, where the wind has come far
+    pub fn lean(&self) -> f32 {
+        let of = |b: &[f32; 4]| std::f32::consts::TAU * b[0].hypot(b[1]);
+        self.row.iter().enumerate().map(|(i, r)| 0.5 * (r[2] * r[0].hypot(r[1]) * of(&self.band[(i / 9).min(3)])).powi(2)).sum::<f32>() + 0.0008 + 0.0008 * self.breeze[2]
+    }
+}
+impl Default for Swell { fn default() -> Self { Swell { shore: None, breeze: [1.0, 0.0, 0.0, 1e9], band: [[1.0, 0.0, 1.0, 0.0]; 4], row: [[0.0; 4]; 64], fetch: 1.0 } } }
+/// Round the eye, `side` by `side` places `step` m apart: how far the wind has come over the sea, the sixteenth of its logarithm, and metres to the shore. `stamp` is another whenever `dots` are; before there are any it is 0.
+#[derive(Clone, Debug)]
+pub struct Shore { pub corner: [f32; 2], pub step: f32, pub side: u32, pub dots: Arc<Vec<u8>>, pub stamp: u64 }
 /// Storms on a map of their own, `STORM` dots and metres wide: how much tower, its top in parts of 18 km, how much anvil, and rain. `stamp` is another when the map is.
 #[derive(Clone, Debug)]
 pub struct Storm { pub map: Arc<Vec<u8>>, pub at: [f64; 2], pub base: f32, pub top: f32, pub wet: bool, /** of what falls: metres downwind for each up, east and south; mm an hour that dry air takes of it by the ground; and how much more light it takes than rain */ pub fall: [f32; 4], pub stamp: u64 }

@@ -33,7 +33,7 @@ pub struct Squares {
     /// a way that was looked for
     pub way: Option<(Ask, Option<Route>)>,
     /// races made by rule, for whoever takes them; and where the last were asked for
-    pub races: Option<serde_json::Value>, raced: Option<[f64; 2]>,
+    pub races: Option<serde_json::Value>, raced: Option<[f64; 2]>, racing: bool,
 }
 fn meets(a: Box4, b: Box4) -> bool { a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1] }
 fn of(side: f64, x: i32, y: i32) -> Box4 { let (x, y) = (f64::from(x) * side, f64::from(y) * side); [x, y, x + side, y + side] }
@@ -54,15 +54,20 @@ fn choose(levels: &[Level], b: Box4, sees: &dyn Fn(Box4) -> bool, most: usize) -
 }
 
 impl Squares {
-    pub fn new(files: Box<dyn Files<Made>>) -> Self { Squares { files, stage: Stage::New, index: None, why: None, held: HashMap::new(), asked: HashSet::new(), shown: vec![], wet: vec![], turn: 0, graph: None, reading: false, seek: None, seeking: false, way: None, races: None, raced: None } }
+    pub fn new(files: Box<dyn Files<Made>>) -> Self { Squares { files, stage: Stage::New, index: None, why: None, held: HashMap::new(), asked: HashSet::new(), shown: vec![], wet: vec![], turn: 0, graph: None, reading: false, seek: None, seeking: false, way: None, races: None, raced: None, racing: false } }
     /// is anything still to come for the last picture
     pub fn waiting(&self) -> bool { self.stage == Stage::Asked && self.why.is_none() || !self.asked.is_empty() || self.seeking }
+    /// is anything being made, for a picture or not
+    pub fn busy(&self) -> bool { self.waiting() || self.racing }
+    /// how far the map is, and where races were asked for
+    pub fn stands(&self) -> (&'static str, Option<[f64; 2]>) { (match self.stage { Stage::New => "new", Stage::Asked if self.why.is_some() => "none", Stage::Asked => "asked", Stage::Ready => "ready" }, self.raced) }
     /// looks for a way; it is in `way` once it is there
     pub fn seek(&mut self, a: Ask) { (self.seek, self.seeking) = (Some(a), true) }
     /// Asks for races about a place, once for each few kilometres. The roads are read for that and let go again, unless somebody wants a way.
     pub fn race(&mut self, about: [f64; 2]) {
-        if self.stage != Stage::Ready || self.raced.is_some_and(|p| (p[0] - about[0]).hypot(p[1] - about[1]) < 5000.0) { return }
+        if self.stage != Stage::Ready && self.why.is_none() || self.raced.is_some_and(|p| (p[0] - about[0]).hypot(p[1] - about[1]) < 5000.0) { return }
         self.raced = Some(about);
+        self.racing = !matches!(self.graph, Some(None));
         let (g, name) = match &self.graph { Some(None) => return, Some(g) => (g.clone(), None), None => (None, Some("roadgraph.bin".into())) };
         self.files.want(Work::new(name, move |b| async move {
             doing("races");
@@ -90,7 +95,7 @@ impl Squares {
         for i in 0..TAKEN {
             let Some(m) = self.files.arrived(wait && i == 0 && self.waiting()) else { break };
             match m {
-                Made::Races(r) => self.races = r,
+                Made::Races(r) => (self.races, self.racing) = (r, false),
                 Made::Graph(g) => self.graph = Some(g),
                 Made::Way(a, r) => { self.seeking = self.seek.is_some(); self.way = Some((a, r)) }
                 Made::Shapes(v) => { s.chart.shapes(g, &v, shapes::SIZE); s.chart.clear(); if self.index.is_some() { self.stage = Stage::Ready } }

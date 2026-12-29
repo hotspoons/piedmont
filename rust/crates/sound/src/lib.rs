@@ -12,7 +12,7 @@ pub mod sfx;
 use bank::{crash, own, Own};
 use gears::{Drivetrain, Gears, How, Load, Riding};
 use piedmont_core::Long;
-use piedmont_engine::{arms::Noise, car::Event, modes::row::Motion, plan::Zone, rides::{Empty, Rider}, site::Site, weather::{relations::falling_at, wind_at, Kind as Falls}, World};
+use piedmont_engine::{arms::Noise, car::Event, modes::row::Motion, plan::Zone, rides::{Empty, Rider}, site::Site, stand::Made, wreck::Broke, weather::{relations::falling_at, wind_at, Kind as Falls}, World};
 use piedmont_mixer::order;
 use recipe::Recipe;
 use ride::{Ground, Kind};
@@ -76,6 +76,7 @@ impl Ears {
         let news = std::mem::take(&mut w.physics.unheard);
         let blows = std::mem::take(&mut w.people.unheard);
         let shots = std::mem::take(&mut w.arms.unheard);
+        let broke = std::mem::take(&mut w.solid.wreck.unheard);
         if quiet { self.stop(); return }
         self.sit(w);
         if w.input.tapped("horn") { self.horn(w) }
@@ -101,6 +102,7 @@ impl Ears {
                 }
             }
         }
+        self.breaks(broke, eye, now);
         let facts = self.facts(w, dt);
         self.own_car(w, dt, facts);
         let kind = self.seat.as_ref().map_or(Kind::Body, |s| s.kind);
@@ -166,6 +168,19 @@ impl Ears {
         self.horned = self.sfx.now + 0.45;
         let p = Play { near: if slot.starts_with("horn") { 16.0 } else { 8.0 }, vary: 0.01, rate: if w.car.is_some() && s.tonnes < 0.9 { 1.15 } else { 1.0 }, own: s.own.clone(), ..Play::at(w.here(), 1.0) };
         self.sfx.play(slot, p);
+    }
+    /// What broke since the last picture, the nearest four: how much it took says how loud, how low and how far. A large thing of
+    /// stone comes down in pieces, and a tree some time after it cracked.
+    fn breaks(&mut self, mut all: Vec<Broke>, eye: At, now: f64) {
+        let far = |b: &Broke| (0..3).map(|i| (b.at[i] - eye[i]).powi(2)).sum::<f64>();
+        all.sort_by(|a, b| far(a).total_cmp(&far(b)));
+        for b in all.iter().take(4) {
+            let big = ((b.hold / 2000.0).max(1.0).log10() / 2.4).min(1.0);
+            let p = Play { near: 6.0 + 24.0 * big, rate: 1.15 - 0.35 * big, vary: 0.06, rank: Some(Rank::Normal), ..Play::at(b.at, 0.25 + 0.75 * big) };
+            if b.lands { self.sfx.play("crash.soft", Play { rate: 0.8 - 0.25 * big, ..p }); continue }
+            self.sfx.play(match b.made { Made::Wood => "break.wood", Made::Metal => "break.metal", Made::Stone => "break.stone", Made::Glass => "break.glass" }, p.clone());
+            if b.made == Made::Stone && big > 0.6 { self.later.push((now + 0.4, "debris", Play { gain: 0.5 * big, rate: 1.0, ..p })) }
+        }
     }
     /// what hit what since the last picture
     fn hits(&mut self, w: &World, news: &[piedmont_engine::physics::Impact]) {

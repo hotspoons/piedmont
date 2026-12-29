@@ -53,6 +53,7 @@ def load(name: str, at: Path):
 
 
 mac = load("macos_app", RUST / "tools" / "macos" / "app.py")  # the icon's picture, the maps and their credits
+licences = load("licences", RUST / "tools" / "licences.py")
 run, MAPS, MAKER, RIGHTS = mac.run, mac.MAPS, mac.MAKER, mac.RIGHTS
 
 
@@ -218,55 +219,6 @@ def examine(exe: Path) -> None:
 # ---- the folder that is installed
 
 
-def crates() -> list[dict]:
-    """what is compiled into the program, by cargo's own account"""
-    tree = said("cargo", "tree", "-p", "piedmont", *FEATURES, "--target", TARGET, "-e", "normal", "--prefix", "none", "--format", "{p}", "--locked", cwd=RUST)
-    named = {tuple(l.split()[:2]) for l in tree.splitlines() if l.strip()}
-    all_ = json.loads(said("cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", TARGET, cwd=RUST))["packages"]
-    return sorted((p for p in all_ if (p["name"], f"v{p['version']}") in named and p["source"]), key=lambda p: (p["name"], p["version"]))
-
-
-LICENCE = re.compile(r"(licen[cs]e|copying|notice|copyright|unlicense)", re.I)
-
-
-def third(to: Path) -> None:
-    """the licences of all that others made, each text once, with the names of what it is for"""
-    texts: dict[str, list[str]] = collections.defaultdict(list)
-    listed, bare = [], []
-
-    def add(what: str, files: list[Path]) -> None:
-        for f in files:
-            texts["\n".join(l.rstrip() for l in f.read_text("utf-8", "replace").strip().splitlines())].append(what)
-
-    for p in crates():
-        at, what = Path(p["manifest_path"]).parent, f"{p['name']} {p['version']}"
-        files = sorted(f for f in at.rglob("*") if f.is_file() and LICENCE.match(f.name) and f.suffix.lower() in ("", ".txt", ".md", ".apache", ".mit", ".zlib") and "test" not in str(f.relative_to(at)).lower())
-        listed.append(f"  {what}  ({p['license'] or 'see its licence below'})")
-        add(what, files)
-        if not files:
-            bare.append(f"  {what}: {p['license']}, {p['repository'] or 'crates.io'}")
-    sysroot, m = Path(said("rustc", "--print", "sysroot", cwd=RUST).strip()), tool("MINGW")
-    add("Rust's standard library", [sysroot / "share/doc/rust/licenses" / f for f in ("Apache-2.0.txt", "MIT.txt", "LLVM-exception.txt", "Unicode-3.0.txt")])
-    add("LLVM's compiler-rt and libunwind, by llvm-mingw", [m / "LICENSE.TXT"])
-    add("mingw-w64's start-up code", [m / "x86_64-w64-mingw32/share/mingw32" / f for f in ("COPYING.MinGW-w64-runtime.txt",)])
-    add("the installer (NSIS)", [tool("NSIS", "COPYING")])
-    add("Engine Simulator", [REPO / "node_modules/@apex/enginesim/wasm/LICENSE-engine-sim.txt"])
-    add("the way traffic drives (slop-newyork)", [RUST / "crates/core/src/LICENSE-slop-newyork"])
-    # what the TypeScript games' modules were bundled from
-    for n in sorted({n for f in (RUST / "dist" / "lib").rglob("*.js") for n in re.findall(r"node_modules/((?:@[\w.-]+/)?[\w.-]+)/", f.read_text())}):
-        if not n.startswith("@apex/"):
-            add(n, [f for f in (REPO / "node_modules" / n).iterdir() if LICENCE.match(f.name)])
-            p = json.loads((REPO / "node_modules" / n / "package.json").read_text())
-            source = p.get("repository") or p.get("homepage")
-            # (bitECS is under the MPL, which wants it said where its source is)
-            listed.append(f"  {n} {p['version']}  ({p.get('license')}), unchanged, in the TypeScript games' modules; its source: {source['url'] if isinstance(source, dict) else source}")
-    rule = "\n\n" + "=" * 100 + "\n"
-    out = "What others made and is in this program, and the licences they gave it under.\nThe maps' data is in sites\\CREDITS.txt, and the sounds are in sounds\\CREDITS.md.\n\n" + "\n".join(listed)
-    out += "\n\nThe packages of these came without a text of the licence, which is one of those below or its standard text:\n" + "\n".join(bare) if bare else ""
-    out += "".join(f"{rule}{', '.join(dict.fromkeys(w))}\n\n{t}" for t, w in sorted(texts.items(), key=lambda x: x[1][0].lower()))
-    crlf(to, out + "\n")
-
-
 def crlf(to: Path, text: str) -> None:
     to.write_text(text.replace("\r\n", "\n"), encoding="utf-8", newline="\r\n")
 
@@ -289,7 +241,13 @@ def bundle(exe: Path, to: Path, sites: list[Path]) -> None:
     (to / "licenses").mkdir()
     crlf(to / "licenses" / "LICENSE.txt", f"Piedmont, by {MAKER}, is under this licence.\n\n" + (REPO / "LICENSE").read_text().split("   APPENDIX: How to apply")[0].rstrip() + "\n")
     crlf(to / "licenses" / "NOTICE.txt", (REPO / "NOTICE").read_text())
-    third(to / "licenses" / "THIRD-PARTY.txt")
+    m = tool("MINGW")
+    more = [
+        ("LLVM's compiler-rt and libunwind, by llvm-mingw", [m / "LICENSE.TXT"]),
+        ("mingw-w64's start-up code", [m / "x86_64-w64-mingw32/share/mingw32/COPYING.MinGW-w64-runtime.txt"]),
+        ("the installer (NSIS)", [tool("NSIS", "COPYING")]),
+    ]
+    crlf(to / "licenses" / "THIRD-PARTY.txt", licences.third(TARGET, FEATURES, more, "sites\\CREDITS.txt", "sounds\\CREDITS.md"))
     crlf(to / "README.txt", (HERE / "README.txt").read_text())
     for f in to.rglob("*"):
         f.chmod(0o755 if f.is_dir() or f.suffix == ".exe" else 0o644)

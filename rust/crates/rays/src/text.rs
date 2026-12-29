@@ -12,7 +12,7 @@ pub const GLOW: &[&str] = &[HIT[0], HIT[1], include_str!("shaders/glow.wgsl")];
 pub const DENOISE: &[&str] = &[include_str!("shaders/denoise.wgsl")];
 pub const SHOW: &str = include_str!("shaders/show.wgsl");
 /// a file and the names in it that mean something else elsewhere
-const THEIRS: &[(&str, &[(&str, &str)])] = &[("frame", &[]), ("lamps", &[]), ("light", &[]), ("dome", &[]), ("sky", &[("V", "SkyV")]), ("haze", &[]), ("shadow", &[]), ("stuff", &[]), ("sward", &[]), ("spot", &[]), ("bed", &[]), ("room", &[]), ("walls", &[]), ("joinery", &[]), ("front", &[]), ("puddles", &[]), ("road_look", &[]), ("flora", &[]), ("ground", &[("V", "GroundV")]), ("water", &[("V", "WaterV")])];
+const THEIRS: &[(&str, &[(&str, &str)])] = &[("frame", &[]), ("lamps", &[]), ("light", &[]), ("dirt", &[]), ("dome", &[]), ("sky", &[("V", "SkyV")]), ("haze", &[]), ("shadow", &[]), ("stuff", &[]), ("sward", &[]), ("spot", &[]), ("bed", &[]), ("room", &[]), ("walls", &[]), ("joinery", &[]), ("front", &[]), ("puddles", &[]), ("lot_look", &[]), ("road_look", &[]), ("flora", &[]), ("ground", &[("V", "GroundV")]), ("wave", &[]), ("round", &[]), ("deep", &[]), ("waterlook", &[]), ("water", &[("V", "WaterV"), ("band_there", "band_drawn")])];
 
 fn is_word(c: char) -> bool { c.is_alphanumeric() || c == '_' }
 /// the words of a text, and what is between them

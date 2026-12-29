@@ -1,6 +1,6 @@
 //! A piece of what lies on a map: the whole of it, as a small map's manifest has it, or one square kilometre of a large
 //! one, which is a file of its own (`vt/0/<x>_<y>.json`, bake/vtiles.py). `Plan::join` puts pieces together again.
-use crate::{meet::meet, bridge::{Bridges, Deck}, files::breath, lots::Lot, power::Power, stand::Stood, plan::{area, guessed, network_of, road, Building, Land, Road, Zone}, water::Wet};
+use crate::{meet::meet, bridge::{Bridges, Deck}, files::breath, lots::Lot, power::Power, stand::Stood, plan::{area, guessed, UNSAID, network_of, road, Building, Land, Road, Zone}, water::Wet};
 use serde_json::{Map, Value};
 use std::{collections::HashMap, sync::Arc};
 
@@ -14,6 +14,29 @@ pub struct Part {
     pub junctions: String, pub water: Wet,
     /// bridges that no road is on
     pub loose: Vec<Arc<Deck>>, pub power: Power, pub stood: Stood,
+}
+/// Where people walk beside roads: a place in every eight metres of every pavement a map has.
+#[derive(Default)]
+struct Footways { at: HashMap<[i32; 2], Vec<P>>, lo: P, hi: P }
+/// m: from the middle of a street to a pavement beside it, at most
+const BESIDE: f64 = 24.0;
+impl Footways {
+    fn of<'a>(walks: impl Iterator<Item = &'a Arc<Road>>) -> Self {
+        let mut f = Footways { at: HashMap::new(), lo: [f64::MAX; 2], hi: [f64::MIN; 2] };
+        for w in walks.filter(|w| w.name == "sidewalk") { for (p, ..) in crate::bridge::stations(&w.line, 6.0) {
+            f.at.entry(p.map(|v| (v / BESIDE).floor() as i32)).or_default().push(p);
+            for i in 0..2 { f.lo[i] = f.lo[i].min(p[i]); f.hi[i] = f.hi[i].max(p[i]) }
+        } }
+        f
+    }
+    /// A larger road is a street of a town, with kerbs and no shoulders, where a pavement goes beside it nearly all of its way. (Between towns one in ten metres has one.) Asked where this piece of the map knows of any.
+    fn street(&self, b: &Value) -> bool {
+        if !matches!(b["highway"].as_str(), Some("trunk" | "primary" | "secondary" | "trunk_link" | "primary_link" | "secondary_link")) { return false }
+        let l: Vec<P> = points(&b["coords"]).into_iter().filter(|p| (0..2).all(|i| p[i] > self.lo[i] - BESIDE && p[i] < self.hi[i] + BESIDE)).collect();
+        let beside = |p: &&P| { let c = p.map(|v| (v / BESIDE).floor() as i32); (-1..=1).any(|x| (-1..=1).any(|z| self.at.get(&[c[0] + x, c[1] + z]).is_some_and(|q| q.iter().any(|q| (q[0] - p[0]).hypot(q[1] - p[1]) < BESIDE)))) };
+        l.len() > 1 && l.iter().filter(beside).count() * 10 >= l.len() * 9
+    }
+    fn say(&self, b: &mut Value) { if self.street(b) { b["kerb"] = Value::Bool(true) } }
 }
 /// A shop or an office that has a name, by the point the map has it at. In the web game's frame: east and NORTH. `trade`: whoever passes is meant to come in
 #[derive(Clone, Debug)]
@@ -45,7 +68,7 @@ const KINDS: &[(&str, bool, &[&str])] = &[
 ];
 const TRAIL: &[&str] = &["kind", "width_m", "marked", "surface", "trailblazed", "coords"];
 /// what is asked of a building's tags anywhere
-const TAGS: &[&str] = &["building", "building:levels", "amenity", "shop", "office", "tourism", "name", "parking", "roof:shape"];
+const TAGS: &[&str] = &["building", "building:levels", "amenity", "shop", "office", "tourism", "name", "parking", "roof:shape", "start_date", "building:start_date"];
 
 impl Part {
     fn take(&mut self, kind: &str, b: &Value, up: &Bridges) {
@@ -69,11 +92,13 @@ impl Part {
     pub fn of(m: &Value, up: &Bridges) -> Part {
         let mut p = Part { whole: true, loose: up.loose.clone(), ..Part::default() };
         // the road the map was baked along is kept apart from the others
+        for b in m["sidewalks"].as_array().into_iter().flatten() { p.take("sidewalks", b, up) }
+        let feet = Footways::of(p.walks.iter());
         p.take("branches", &m["spine"], up);
         let mut roads = m["branches"].as_array().cloned().unwrap_or_default();
         meet(&mut roads, &m["intersections"]["list"], &up.main);
-        for b in &roads { p.take("branches", b, up) }
-        for (k, ..) in &KINDS[1..] { match &m[*k] { Value::Array(a) => for b in a { p.take(k, b, up) }, Value::Null => {} o if *k != "intersections" => p.take(k, o, up), _ => {} } }
+        for b in &mut roads { feet.say(b); p.take("branches", b, up) }
+        for (k, ..) in KINDS[1..].iter().filter(|k| k.0 != "sidewalks") { match &m[*k] { Value::Array(a) => for b in a { p.take(k, b, up) }, Value::Null => {} o if *k != "intersections" => p.take(k, o, up), _ => {} } }
         p.stood.take("names", &m["intersections"]);
         p
     }
@@ -98,7 +123,9 @@ impl Part {
         }
         meet(&mut roads, &crossings, &up.main);
         breath().await;
-        for (i, b) in roads.iter().enumerate() { p.take("branches", b, up); if i % 16 == 15 { breath().await } }
+        let feet = Footways::of(p.walks.iter());
+        breath().await;
+        for (i, b) in roads.iter_mut().enumerate() { feet.say(b); p.take("branches", b, up); if i % 16 == 15 { breath().await } }
         Ok(p)
     }
     /// bytes it holds, nearly
@@ -136,15 +163,24 @@ fn building(b: &Value) -> Option<Building> {
     let height = if b["height_src"] == "default" { guessed(tags.get("building").map_or("yes", |s| s), area, given, ring[0][0], -ring[0][1]) } else { given };
     Some(Building { mid: [ring.iter().map(|p| p[0]).sum::<f64>() / k, ring.iter().map(|p| p[1]).sum::<f64>() / k], ring, height, area, rect: r.is_object().then(|| [n(&r["w"]), n(&r["d"]), n(&r["yaw_deg"])]), tags, roof: match b["roof"].as_str() { Some("flat") => 1, Some("pitched") => 2, Some("front") => 3, _ => 0 } })
 }
+/// how much less, or more, than elsewhere land is looked after, by its class (`USE` of world/upkeep.ts): the higher, the less
+const CARE: &[(&str, f64)] = &[
+    ("industrial", 0.24), ("railway", 0.3), ("brownfield", 0.36), ("landfill", 0.36), ("construction", 0.3), ("quarry", 0.24), ("garages", 0.18), ("depot", 0.24), ("retail", 0.13), ("commercial", 0.06),
+    ("farmyard", 0.14), ("farmland", 0.06), ("basin", 0.1), ("scrub", 0.12), ("military", -0.06), ("residential", 0.0), ("education", -0.05), ("school", -0.05), ("religious", -0.1), ("institutional", -0.08),
+    ("civic_admin", -0.12), ("cemetery", -0.16), ("grass", 0.0), ("village_green", -0.14), ("recreation_ground", -0.05), ("park", -0.08), ("garden", -0.18), ("flowerbed", -0.2), ("golf_course", -0.3), ("pitch", -0.12),
+];
 fn land(l: &Value) -> Option<Land> {
-    let zone = match l["class"].as_str()? {
-        "residential" | "commercial" | "retail" | "industrial" | "recreation_ground" | "religious" | "education" | "civic_admin" | "cemetery" | "construction" | "grass" | "flowerbed" | "military" | "garages" | "institutional" | "school" | "village_green" => Zone::Kept,
-        "farmland" | "farmyard" | "meadow" | "forest" | "orchard" | "vineyard" | "quarry" | "basin" | "greenhouse_horticulture" | "plant_nursery" | "wood" | "scrub" | "grassland" | "heath" => Zone::Rural,
-        _ => return None,
+    let class = l["class"].as_str()?;
+    let care = CARE.iter().find(|c| c.0 == class).map(|c| c.1);
+    let zone = match class {
+        "residential" | "commercial" | "retail" | "industrial" | "recreation_ground" | "religious" | "education" | "civic_admin" | "cemetery" | "construction" | "grass" | "flowerbed" | "military" | "garages" | "institutional" | "school" | "village_green" => Some(Zone::Kept),
+        "farmland" | "farmyard" | "meadow" | "forest" | "orchard" | "vineyard" | "quarry" | "basin" | "greenhouse_horticulture" | "plant_nursery" | "wood" | "scrub" | "grassland" | "heath" => Some(Zone::Rural),
+        _ if care.is_none() => return None,
+        _ => None,
     };
     let ring = ring(l)?;
     let of = |f: fn(f64, f64) -> f64| [0, 1].map(|i| ring.iter().map(|p| p[i]).reduce(f).unwrap());
-    Some(Land { zone, lo: of(f64::min), hi: of(f64::max), size: area(&ring).abs(), ring })
+    Some(Land { zone, care: care.unwrap_or(UNSAID), lo: of(f64::min), hi: of(f64::max), size: area(&ring).abs(), ring })
 }
 
 /// JSON a piece at a time: what nobody asked for is gone over and not made into anything
@@ -201,6 +237,13 @@ mod tests {
     use super::*;
     use crate::files::Work;
     fn read(t: &str, whole: bool) -> Result<Part, String> { let b = t.as_bytes().to_vec(); Work::new(None, move |_| async move { Part::read(&b, whole, &Bridges::default()).await }).make(Ok(vec![])).finish() }
+    #[test]
+    fn a_street_of_a_town_has_kerbs() {
+        let t = |walk: f64| format!(r#"{{ "sidewalks": [{{"kind": "sidewalk", "width_m": 2, "coords": [[0, 9, 0], [{walk}, 9, 0]]}}, {{"kind": "sidewalk", "coords": [[0, 500, 0], [100, 500, 0]]}}], "branches": [{{"id": "r1", "highway": "secondary", "lanes": 2, "coords": [[0, 0, 1], [20, 0, 1], [40, 0, 1], [60, 0, 1], [80, 0, 1], [100, 0, 1]]}}] }}"#);
+        for (walk, town) in [(100.0, true), (30.0, false)] { for p in [read(&t(walk), true).unwrap(), Part::of(&serde_json::from_str(&t(walk)).unwrap(), &Bridges::default())] {
+            assert_eq!((p.roads[0].kerbed, p.roads[0].half < 4.5, p.walks.len()), (town, town, 2));
+        } }
+    }
     #[test]
     fn a_file_says_the_same_as_a_manifest() {
         let t = r#"{ "pois": [{"name": "a \"]} b", "x": [1, {"y": []}]}, {"name": "Tea", "kind": "amenity=cafe", "x": 3, "y": 4}], "branches": [{"id": "r1", "name": "Main \u00c4 Street", "highway": "residential", "lanes": 2, "profile": [[1, 2], [3, 4]], "length_m": 100, "coords": [[0, 0, 1], [100, 0, 1]]}, {"id": "r2", "highway": "primary", "coords": [[0, 5, 1]]}],

@@ -179,7 +179,7 @@ impl Build {
         self.plant(r, style, seed, area, tall, deck, wall, roof, 16);
     }
     /// a moulding round the building, proud of the wall; its underside slopes out
-    fn band(&mut self, r: &[P], out: f64, [z0, z1]: P, tint: S) {
+    pub(crate) fn band(&mut self, r: &[P], out: f64, [z0, z1]: P, tint: S) {
         let Some(q) = offset(r, out).filter(|q| sound(r, q)) else { return };
         let m = z0 + (z1 - z0) * 0.45;
         for i in 0..r.len() {

@@ -282,8 +282,8 @@ impl Library {
             self.filled(&id, &raw).and_then(|d| Self::car_of(&id, d, None)).expect("everyday-car is in the library")
         }).collect::<Vec<_>>().try_into().expect("three")
     }
-    /// What the traffic is made of, and the share of each: on an ordinary road, on a fast one, and between the tall
-    /// buildings of a city. First the everyday cars, which together are 100; then whatever has a share in its `places`.
+    /// What the traffic is made of, and the share of each: on an ordinary road, on a fast one, and in the middle
+    /// of a large city. First the everyday cars, which together are 100; then whatever has a share in its `places`.
     pub fn traffic(&self) -> Vec<(CarDef, [f64; 3])> {
         let says = |id: &str, k: &str| self.raw[id]["places"][k].as_f64().map(|v| v.max(0.0));
         let own = self.ids().filter_map(|id| {
