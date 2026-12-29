@@ -76,15 +76,28 @@ cached, and it does not touch the live map:
 .venv/bin/python -m piedmont_bake rollback <slug>           # undo: the map before comes back
 ```
 
+**When the rule is about the roads themselves** (where a road is cut, which way it goes, dead ends), make the roads anew first:
+
+```bash
+.venv/bin/python -m piedmont_bake.network <slug>            # spine_utm.json, branches.json and what goes with them
+.venv/bin/python -m piedmont_bake.network <slug> --into DIR # the same in a copy of the site's directory
+```
+
+It takes the ways from the cache and asks nobody. A road keeps the heights that were read along it, and a piece of a road its part of them, so
+no lidar is read again. It writes into the site's directory, so work on a copy (without `web`) and swap the files in together with
+the new `web`: `spine_utm.json`, `spine.geojson`, `branches.json`, `profile.json`, `crossings.json`, `surface.json` and what the export writes there.
+**Maps baked before 2026-12-29 need this once**; their export stops with an error until it is done.
+
 It does these steps, each of which is also a command of its own:
 
 1. `export <slug> --staged --keep-water` writes the new map to `web.staging`. The water stays as it was measured
    (`water.json`); `--measure-water` measures it again.
 2. `wires <slug> --web <staging>` hangs power lines on their own towers, if any hang on another line's.
 3. `compare <slug>` names what the live map holds and the new one has not.
-4. `levels` counts what is wrong with the heights of the roads, live and staged, side by side.
+4. `travel <slug>` holds every road against its ways: one-way or not, which way, and its class.
+5. `levels` counts what is wrong with the heights of the roads, live and staged, side by side.
 
-A map is held back, and the exit status is 1, when something is lost, or when there are more crossings without room,
+A map is held back, and the exit status is 1, when something is lost, when a road goes another way than its ways, or when there are more crossings without room,
 in the wrong order or undecided, more steps at joints, or more buried roads than before. `--anyway` lets it pass.
 `rebake all` goes on with the next map when one fails.
 

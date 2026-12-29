@@ -22,9 +22,15 @@ drawn network rather than transcribed, because suburban OSM records almost none 
 - **Dead ends** are cul-de-sacs by default (a turning bulb sized by road class) unless OSM says
   `turning_circle`, or an author marks a true dead end (`dead_ends.json`). Driveways do not make a
   junction.
-- **Lanes:** OSM `lanes` per way; a chain whose ways disagree keeps the set, and the viewer takes
-  the smallest member (the through count) for a branch. The spine has per-station lane counts and
-  tapers.
+- **One way of travel, one class** (`travel.py`): a chain is cut where its ways change between one-way and two-way, where
+  the class changes (over 30 m or more) and, except on the spine, where the number of lanes does (over 200 m or more). A
+  one-way piece always runs with its traffic, so `oneway` is `yes` or `no`, never `-1`. Up to 2026-12-29 a road took all
+  of this from its first way, and 12 km of MD 197 were one-way. Two pieces of one street that meet end to end, with nothing else there, are
+  still smoothed as one line. Where a divided road closes up they fork (`fork_lanes`). A cut is no dead end and no crossing.
+- **Lanes:** OSM `lanes` per way; a road has the number that most of its length has. The spine has per-station lane counts
+  and tapers.
+- **The audit:** every export ends by holding each road against its ways and against `roadgraph.bin`, and stops with an
+  error if one goes another way or has another class. `piedmont_bake travel <slug|all>` does the same for a baked map and changes nothing.
 
 ## Junction control (`bake/piedmont_bake/intersections.py`)
 

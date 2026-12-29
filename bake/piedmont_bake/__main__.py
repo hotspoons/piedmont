@@ -921,6 +921,23 @@ def cmd_refresh(a: argparse.Namespace) -> None:
         raise SystemExit("could not get " + ", ".join(missed))
 
 
+def cmd_travel(a: argparse.Namespace) -> None:
+    """Every road of a baked map against the ways it is made of: which way its traffic goes, its class, and what the road graph says. Reads only."""
+    from . import travel
+
+    maps = sorted((DATA / "sites").glob("*")) if a.slug == "all" else [DATA / "sites" / a.slug]
+    maps = [d for d in maps if (d / "web" / "manifest.json").exists() and (d / "spine_utm.json").exists()]
+    if not maps:
+        raise SystemExit(f"no baked map {a.slug}")
+    bad = []
+    for d in maps:
+        found = travel.audit(d, Path(a.web) if a.web else None)
+        print(travel.table(d.name, found), flush=True)
+        bad += [d.name] if found["wrong"] else []
+    if bad:
+        raise SystemExit(f"with faults: {', '.join(bad)}")
+
+
 def cmd_levels(a: argparse.Namespace) -> None:
     """What is wrong with the levels of maps already baked: crossings, grades, joints, railings, tunnels. With --solve, of a copy with its levels put right."""
     from . import levelfit, levels
@@ -1088,6 +1105,10 @@ def main() -> None:
     rg.add_argument("slug", nargs="?", default="all")
     rg.add_argument("--out", help="write to DIR/<slug>/web/ instead of the map's own web/")
     rg.set_defaults(fn=cmd_routes)
+    tv = sub.add_parser("travel", help="hold the roads of a baked map against the ways they are made of: one-way or not and which way, class, and the road graph; reads only")
+    tv.add_argument("slug", nargs="?", default="all")
+    tv.add_argument("--web", help="another web directory of that map, e.g. its web.staging")
+    tv.set_defaults(fn=cmd_travel)
     lv = sub.add_parser("levels", help="list what is wrong with the levels of a baked map: crossings without room, wrong order, steep grades, steps at joints, railings between decks, buried roads, tunnels; reads only")
     lv.add_argument("slug", nargs="?", default="all")
     lv.add_argument("--out", help="write everything found to DIR/<slug>.json")

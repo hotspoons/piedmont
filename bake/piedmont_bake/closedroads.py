@@ -204,7 +204,7 @@ def apply(site_dir: Path, setting: str | None = None, ground=None) -> dict | Non
     """Open the closed roads of a network site, or take them out again. {opened, refused}, or None where there is nothing to do."""
     from shapely.geometry import LineString, Point, mapping
 
-    from . import network, osm
+    from . import network, osm, travel
 
     site_dir = Path(site_dir)
     paths = [site_dir / n for n in ("osm.geojson", "spine_utm.json", "branches.json")]
@@ -273,8 +273,8 @@ def apply(site_dir: Path, setting: str | None = None, ground=None) -> dict | Non
         nodes = [node.setdefault(_k(p), -(i * 10000 + n)) for n, p in enumerate(c)]
         groups[(t["highway"], t.get("oneway"), t.get("name"))].append({"id": i, "nodes": nodes, "geometry": [{"lon": p[0], "lat": p[1]} for p in c], "tags": {k: v for k, v in t.items() if k not in ("osm_type", "osm_id")}})
     for ws in groups.values():
-        for c in osm._chains(ws):
-            t = c[0]["tags"]
+        for c in (travel.turned(p) if travel.most(p, travel.heading) < 0 else p for chain in osm._chains(ws) for p in travel.split(chain, False)):
+            t = travel.tags(c)
             ln = network._chain_line(c, frame)
             chains.append({"id": f"r{min(w['id'] for w in c)}", "ways": c, "line": ln, "length_m": round(float(ln.length), 1), "name": t.get("name"), "ref": t.get("ref"),
                            "ident": t.get("name") or (str(t["ref"]).split(";")[0].strip() if t.get("ref") else None) or network.UNNAMED,

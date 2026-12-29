@@ -22,6 +22,7 @@ bridge-deck returns; the two are joined in report.py.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import json
@@ -203,6 +204,24 @@ def _cache_hit(hit: Path, query: str):
     return json.loads(hit.read_text())
 
 
+class NotCached(RuntimeError):
+    """An answer that is not in the cache, while nobody is to be asked (`nothing_new`)."""
+
+
+_quiet = False
+
+
+@contextlib.contextmanager
+def nothing_new():
+    """Within it only cached answers are given: a baked map is made again from what it was baked from, not from today's map."""
+    global _quiet
+    was, _quiet = _quiet, True
+    try:
+        yield
+    finally:
+        _quiet = was
+
+
 def overpass(query: str, cache_dir: Path) -> dict:
     cache_dir.mkdir(parents=True, exist_ok=True)
     key = hashlib.sha1(query.encode()).hexdigest()[:16]
@@ -210,6 +229,8 @@ def overpass(query: str, cache_dir: Path) -> dict:
     cached = _cache_hit(hit, query)
     if cached is not None:
         return cached
+    if _quiet:
+        raise NotCached(f"{hit} is not there: {query[:90]}")
     # ours that hold the area, then the public mirrors (which hold everywhere) for an error fallback
     mirrors = route(query) + OVERPASS[len(_OURS):]
     last = None
@@ -359,7 +380,7 @@ def _chains(ways: list[dict]) -> list[list[dict]]:
             used.add(wid)
             w = dict(by_id[wid])
             if flipped:
-                w = {**w, "geometry": list(reversed(w["geometry"])), "nodes": list(reversed(w["nodes"]))}
+                w = {**w, "geometry": list(reversed(w["geometry"])), "nodes": list(reversed(w["nodes"])), "flipped": True}
             chain.append(w)
             out_node = w["nodes"][-1]
             nxt = others_at(out_node, wid)

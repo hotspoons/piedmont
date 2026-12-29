@@ -42,7 +42,7 @@ import shapely
 from shapely.geometry import LineString, MultiLineString, Point, Polygon, box as shp_box, mapping
 from shapely.ops import linemerge, unary_union
 
-from . import BakeFault, netsets, osm
+from . import BakeFault, netsets, osm, travel, write_atomic
 from . import progress
 from .geo import Frame, snap_bbox
 
@@ -138,6 +138,38 @@ def _chain_line(chain: list[dict], frame: Frame) -> LineString:
     lat = np.array([c[1] for c in coords])
     x, y = frame.from_wgs(lon, lat)
     return LineString(np.column_stack([x, y]))
+
+
+def _road(ways: list[dict], ident: str, ring: bool, frame: Frame) -> dict:
+    """The record of a road made of these ways, which have one way of travel and run with it."""
+    ln, t = _chain_line(ways, frame), travel.tags(ways)
+    one = ring or travel.most(ways, travel.heading) != 0
+    return {
+        "ident": ident, "circle": ring, "ways": ways, "line": ln, "length_m": round(float(ln.length), 1),
+        "name": None if ring else travel.most(ways, lambda w: w.get("tags", {}).get("name")), "ref": travel.most(ways, lambda w: w.get("tags", {}).get("ref")),
+        "highway": travel.most(ways, lambda w: w.get("tags", {}).get("highway")), "tags": t,
+        # a circle and a one-way link are one lane where nobody says otherwise, not a street's two
+        "lanes": _chain_lanes(ways, frame) or (1 if ring or (ln.length < MIN_CHAIN_M and one) else None),
+        "oneway": "yes" if one else "no",
+        "nodes": {nid for w in ways for nid in w["nodes"]},
+    }
+
+
+def _pieces(c: dict, frame: Frame, lanes: bool) -> list[dict]:
+    """
+    A chain as the roads it is: cut where the way of travel, the class or the number of lanes changes (travel.py), each
+    one-way piece with its traffic. `part`: (from, to, turned), metres along the chain, for what was measured along the whole of it.
+    """
+    parts = [c["ways"]] if c["circle"] else travel.split(c["ways"], lanes)
+    out, s = [], 0.0
+    for k, ways in enumerate(parts):
+        turn = travel.most(ways, travel.heading) < 0
+        p = _road(travel.turned(ways) if turn else ways, c["ident"], c["circle"], frame)
+        # the ends the cut made are no ends of a street
+        cut = (k > 0, k < len(parts) - 1)
+        out.append({**p, "of": c, "part": (s, s + p["line"].length, turn), "cut": cut[::-1] if turn else cut})
+        s += p["line"].length
+    return out
 
 
 def split_hairpins(chain: list[dict], uses: dict[int, int]) -> list[list[dict]]:
@@ -270,15 +302,7 @@ def roads(site: dict, frame: Frame, cache: Path) -> dict:
             ln = _chain_line(c, frame)
             if ln.length < MIN_CHAIN_M and not (ln.length >= 6 and (ring or _links(c, uses))):
                 continue
-            tags0 = c[0].get("tags", {})
-            chains.append({
-                "ident": ident, "circle": ring, "ways": c, "line": ln, "length_m": round(float(ln.length), 1),
-                "name": None if ring else tags0.get("name"), "ref": tags0.get("ref"), "highway": tags0.get("highway"),
-                # a circle and a one-way link are one lane where nobody says otherwise, not a street's two
-                "lanes": _chain_lanes(c, frame) or (1 if ring or (ln.length < MIN_CHAIN_M and tags0.get("oneway") == "yes") else None),
-                "oneway": tags0.get("oneway") or ("yes" if ring else None),
-                "nodes": {nid for w2 in c for nid in w2["nodes"]},
-            })
+            chains.append(_road(c, ident, ring, frame))
     if sel is not None:
         chains = [c for c in chains if c["line"].intersects(sel)]
     if not chains:
@@ -287,6 +311,11 @@ def roads(site: dict, frame: Frame, cache: Path) -> dict:
     prim_id = site.get("primary")
     prim_cands = [c for c in chains if c["ident"] == prim_id] or chains
     primary = max(prim_cands, key=lambda c: c["length_m"])
+    # one way of travel and one class to a road (travel.py); the primary is the longest piece of what was the longest road
+    whole, chains = primary, [p for c in chains for p in _pieces(c, frame, c is not primary)]
+    primary = max((p for p in chains if p["of"] is whole), key=lambda p: p["length_m"])
+    for c in chains:
+        c["of"], c["of_m"] = f"r{min(w['id'] for w in c['of']['ways'])}", c["of"]["line"].length
     # STABLE IDS, not positional. Chain ids key the branch profiles in branches.json, and numbering
     # them by enumeration meant that lowering MIN_CHAIN_M from 120 m to 50 m — two extra chains,
     # inserted in the middle — renumbered everything after them: 21 of Crofton's 39 branches ended
@@ -365,7 +394,9 @@ def dead_ends(chains: list[dict], frame: Frame, cache: Path, radius_m: float, si
     ends: dict[int, list[tuple[dict, float]]] = {}
     for c in chains:
         ways = c["ways"]
-        for node, s_at in ((ways[0]["nodes"][0], 0.0), (ways[-1]["nodes"][-1], float(c["line"].length))):
+        for node, s_at, cut in zip((ways[0]["nodes"][0], ways[-1]["nodes"][-1]), (0.0, float(c["line"].length)), c.get("cut") or (False, False)):
+            if cut:
+                continue  # the road goes on under another number: a cut made here, not an end
             ends.setdefault(node, []).append((c, s_at))
     node_tags: dict[int, dict] = {}
     node_routable: dict[int, set[int]] = {}
@@ -391,6 +422,8 @@ def dead_ends(chains: list[dict], frame: Frame, cache: Path, radius_m: float, si
                     for nid in el.get("nodes", []) or []:
                         if nid in ends:
                             node_routable.setdefault(nid, set()).add(el["id"])
+        except osm.NotCached:
+            raise
         except Exception as exc:  # a dead end we cannot confirm is better than a failed bake
             print(f"  ends    overpass failed ({exc}); assuming every unshared end is a cul-de-sac")
     ox, oy = frame.origin
@@ -432,25 +465,23 @@ def dead_ends(chains: list[dict], frame: Frame, cache: Path, radius_m: float, si
     print(f"  ends    {n_osm + n_assumed} dead ends ({n_osm} marked by OSM, {n_assumed} assumed cul-de-sacs)", flush=True)
 
 
-def write_vectors(site: dict, frame: Frame, R: dict, out: Path, half_width: float, cache: Path) -> dict:
-    """spine_utm.json / spine.geojson / site.json / osm.geojson / crossings.json for a network."""
-    ox, oy = frame.origin
+def write_spine(R: dict, frame: Frame, out: Path) -> list[dict]:
+    """spine_utm.json and spine.geojson, and nothing else; gives back the primary's segments."""
     prim = R["primary"]
     line: LineString = prim["line"]
-    site_pt = Point(*frame.origin)
-    photo_s = float(line.project(site_pt))
+    photo_s = float(line.project(Point(*frame.origin)))
     segs = []
     acc = 0.0
     for wy in prim["ways"]:
         ln = osm._way_line(wy, frame)
-        segs.append({"osm_id": wy["id"], "s_start": round(acc, 1), "s_end": round(acc + ln.length, 1), "tags": wy.get("tags", {})})
+        segs.append({"osm_id": wy["id"], "s_start": round(acc, 1), "s_end": round(acc + ln.length, 1), "tags": travel.tags([wy])})
         acc += ln.length
     siblings = []
     for c in R["chains"]:
         if c is prim:
             continue
         siblings.append({
-            "osm_ids": [wy["id"] for wy in c["ways"]], "tags": c["ways"][0].get("tags", {}), "geometry": mapping(c["line"]),
+            "osm_ids": [wy["id"] for wy in c["ways"]], "tags": c["tags"], "geometry": mapping(c["line"]),
             "id": c["id"], "name": c["name"], "ref": c["ref"], "ident": c["ident"], "highway": c["highway"], "lanes": c["lanes"], "oneway": c["oneway"],
             "length_m": c["length_m"], "junctions": c["junctions"], "dead_ends": c.get("dead_ends", []),
             **({"circle": True} if c.get("circle") else {}),
@@ -462,6 +493,17 @@ def write_vectors(site: dict, frame: Frame, R: dict, out: Path, half_width: floa
     xs, ys = np.array(line.coords)[:, 0], np.array(line.coords)[:, 1]
     lon, lat = frame.to_wgs(xs, ys)
     (out / "spine.geojson").write_text(json.dumps({"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {"name": prim["ident"], "photo_s": round(photo_s, 1)}, "geometry": {"type": "LineString", "coordinates": np.column_stack([lon, lat]).round(7).tolist()}}]}))
+    return segs
+
+
+def write_vectors(site: dict, frame: Frame, R: dict, out: Path, half_width: float, cache: Path) -> dict:
+    """spine_utm.json / spine.geojson / site.json / osm.geojson / crossings.json for a network."""
+    ox, oy = frame.origin
+    prim = R["primary"]
+    line: LineString = prim["line"]
+    site_pt = Point(*frame.origin)
+    photo_s = float(line.project(site_pt))
+    segs = write_spine(R, frame, out)
     road_band = unary_union([c["line"].buffer(half_width, cap_style="flat") for c in R["chains"]])
     #
     # THE ROAD BAND IS NOT THE WORLD.
@@ -1311,6 +1353,8 @@ def end_joints(sibs: list[dict]) -> dict[tuple[int, int], tuple[int, int]]:
     when each is the other's straightest continuation, they are the same class and both one-way or
     both not (a divided road closing into one is a fork, not a joint), and a one-way runs on.
     """
+    # one street cut where its class or its way of travel changes (travel.py), and nothing else there
+    goes_on = lambda a, b: a.get("ident") not in (None, UNNAMED) and a.get("ident") == b.get("ident")  # noqa: E731
     ends = _way_ends(sibs)
     one = [str(sib.get("oneway")) in ("yes", "1", "-1", "True") for sib in sibs]
     out: dict = {}
@@ -1319,7 +1363,8 @@ def end_joints(sibs: list[dict]) -> dict[tuple[int, int], tuple[int, int]]:
         best = {}
         for a in at:
             fits = [(a[2] * b[2] + a[3] * b[3], b[:2]) for b in at
-                    if b[0] != a[0] and sibs[a[0]].get("highway") == sibs[b[0]].get("highway") and one[a[0]] == one[b[0]] and not (one[a[0]] and a[1] == b[1])]
+                    if b[0] != a[0] and sibs[a[0]].get("highway") == sibs[b[0]].get("highway") and one[a[0]] == one[b[0]] and not (one[a[0]] and a[1] == b[1])
+                    or b[0] != a[0] and len(at) == 2 and goes_on(sibs[a[0]], sibs[b[0]])]
             if fits and min(fits)[0] < limit:
                 best[a[:2]] = min(fits)[1]
         out.update({a: b for a, b in best.items() if best.get(b) == a})
@@ -1533,88 +1578,122 @@ def dem_profile(line, dem_path: Path, step: float = 2.0) -> dict:
     return {"step_m": step, "s": s.round(1).tolist(), "road_z": z.round(2).tolist()}
 
 
-def revector(site: dict, data: Path, cache: Path) -> dict:
-    """Re-run only the OSM stage of a network site and patch the vectors in place.
+def read_along(c: dict, lines: dict, owner: dict) -> tuple[str, float, float, bool] | None:
+    """
+    (road, from, to, turned): which stretch of a road there was before is the road `c`. `lines`: {road: its line then},
+    `owner`: {way: the road it was in}. The cut says it, when the chain is the one there was. When the answer in the cache is
+    not the one the map was baked from, a chain can have the same number and another beginning: then its line is looked for on theirs.
+    """
+    was = lines.get(c["of"])
+    if was is not None and abs(was.length - c["of_m"]) <= 1.0 and was.distance(Point(c["line"].coords[0])) < 0.5:
+        return (c["of"], *c["part"])
+    for rid in dict.fromkeys(owner.get(w["id"]) for w in c["ways"]):
+        ln = lines.get(rid)
+        if ln is None or any(ln.distance(Point(p)) > 0.5 for p in c["line"].coords):
+            continue
+        a, b = ln.project(Point(c["line"].coords[0])), ln.project(Point(c["line"].coords[-1]))
+        if abs(abs(b - a) - c["line"].length) <= 2.0:
+            return rid, min(a, b), max(a, b), b < a
+    return None
 
-    A rule that lives before the rasters — dead ends, a junction change, a road added to the list —
-    must not cost a re-bake: Crofton's was 8.7 hours, and every Overpass answer it used is cached,
-    so this is seconds. Rewrites `spine_utm.json` (and the manifest's spine block) and leaves every
-    raster, profile and branch profile exactly where it is; `branches.json` keeps its profiles and
-    gains the new per-chain keys. Follow it with `python -m piedmont_bake export <slug>`.
+
+def revector(site: dict, data: Path, cache: Path, into: Path | None = None) -> dict:
+    """
+    The roads of a baked network site made again from the ways it was baked from, by today's rules.
+
+    A rule that lives before the rasters (dead ends, where a road is cut, a road added to the list) must not cost a new bake:
+    Crofton's was 8.7 hours. Every answer it used is cached, so this is seconds, and it asks nobody: an answer that is not
+    there any more stops it. Rewrites `spine_utm.json`, `spine.geojson`, `branches.json`, and where the primary changed what
+    was read along it (`profile.json`, `crossings.json`; `surface.json` goes, the export measures it again). Rasters stay
+    as they are. A road keeps the profile that was read along it, a piece of a road its part of that. `into`: the site
+    directory to write, when it is not the one in `data`. Follow it with `piedmont_bake export <slug>`.
     """
     slug = site["slug"]
-    out = data / "sites" / slug
+    out = Path(into or data / "sites" / slug)
     # the site's STORED frame, the one export_site reads under — not one re-derived from the
     # sites.json centre, which is where crofton-triangle's two origins came from (place_junctions)
     try:
         frame = site_frame(out)
     except FrameFault:
         frame = Frame.at(site["lon"], site["lat"])
-    old_spine = json.loads((out / "spine_utm.json").read_text()) if (out / "spine_utm.json").exists() else {}
-    R = roads(site, frame, cache / "overpass")
-    print(f"  roads   {summary(R)}", flush=True)
-    dead_ends(R["chains"], frame, cache / "overpass", float(site.get("radius_m", 9000)), site["lat"], site["lon"], clip=selection_polygon(site, frame))
-    if old_spine.get("coords") and len(R["primary"]["line"].coords) != len(old_spine["coords"]):
-        print(f"  WARNING the primary changed shape ({len(old_spine['coords'])} -> {len(R['primary']['line'].coords)} points): profiles are keyed to the OLD line, re-bake instead", flush=True)
-    half_width = float((json.loads((out / "manifest.json").read_text()).get("params") or {}).get("half_width_m", 150.0))
-    write_vectors(site, frame, R, out, half_width, cache / "overpass")
-    # branches keep their profiles; the per-chain keys are refreshed from the new chains
-    br_p = out / "branches.json"
-    if br_p.exists():
-        # branches.json written before chains carried ids has neither `id` nor a name to match on.
-        # Its order is the NON-PRIMARY chain order — `fetch_site` appends `for c in chains: if c is
-        # prim: continue` — so position must be matched against that list, not against every chain;
-        # matching against all of them shifts every entry after the primary onto the wrong road,
-        # which is the same mis-attribution intrinsic ids were introduced to stop. And it is only
-        # ever safe when the counts agree: if they do not, the chain SET changed too, and the only
-        # honest answer is to recompute rather than guess.
-        by_id = {c["id"]: c for c in R["chains"]}
-        branches = json.loads(br_p.read_text())["branches"]
-        if branches and "id" not in branches[0]:
-            others = [c for c in R["chains"] if c is not R["primary"]]
-            if len(others) == len(branches):
-                print(f"  note    branches.json predates chain ids; matching {len(branches)} branches by position", flush=True)
-                for i, b in enumerate(branches):
-                    b["id"] = others[i]["id"]
-            else:
-                print(f"  WARNING branches.json predates chain ids and holds {len(branches)} records for {len(others)} roads — cannot match them safely. Run `python -m piedmont_bake.network_tiles {slug}` to recompute the profiles.", flush=True)
-        # A road that is new, or runs further or less far than the one its profile was read along,
-        # takes its grade from the site's 1 m DEM; the bake's own lidar profile replaces it next time.
-        kept = {b["id"]: b for b in branches}
-        branches, fresh = [], 0
-        for c in R["chains"]:
-            if c is R["primary"]:
-                continue
-            b = kept.get(c["id"])
-            if b is None or abs(float(b.get("length_m") or 0) - c["length_m"]) > 1.0:
-                b, fresh = branch_record(c, R["primary"], {**dem_profile(c["line"], out / "dem_1m.tif"), "structures": []}), fresh + 1
-            branches.append(b)
-        print(f"  branches {len(branches)} ({fresh} with a grade from the DEM)", flush=True)
-        for b in branches:
-            c = by_id.get(b["id"])
-            if c:
-                b["junctions"] = c["junctions"]
-                b["dead_ends"] = c.get("dead_ends", [])
-                b.update({k: c[k] for k in ("ident", "name", "ref", "highway", "lanes", "oneway")})
-        br_p.write_text(branches_doc(branches, frame))
+    old = json.loads((out / "spine_utm.json").read_text())
+    drawn = [s for s in old.get("siblings", []) if s.get("id") and not s.get("closed") and s["geometry"]["type"] == "LineString"]
+    lines = {s["id"]: LineString(s["geometry"]["coordinates"]) for s in drawn}
+    owner = {i: s["id"] for s in drawn for i in s.get("osm_ids") or []}
+    if (old.get("primary") or {}).get("id"):
+        lines[old["primary"]["id"]] = LineString(old["coords"])
+        owner |= {g["osm_id"]: old["primary"]["id"] for g in old.get("segments") or []}
+    with osm.nothing_new():
+        R = roads(site, frame, cache / "overpass")
+        print(f"  roads   {len(R['chains'])} roads, there were {len(old.get('siblings', [])) + 1}", flush=True)
+        try:
+            dead_ends(R["chains"], frame, cache / "overpass", float(site.get("radius_m", 9000)), site["lat"], site["lon"], clip=selection_polygon(site, frame))
+        except osm.NotCached:
+            print("  ends    what stands at the ends of the roads is not cached: they stay as they were", flush=True)
+            ends = {r.get("id"): r.get("dead_ends_mapped") or r.get("dead_ends") for r in (old.get("primary") or {}, *old.get("siblings", []))}
+            for c in R["chains"]:
+                at = read_along(c, lines, owner)
+                c["dead_ends"] = travel.part_of_points(ends.get(at[0]), *at[1:]) if at else []
+    prim, was = R["primary"], old.get("primary") or {}
+    on = read_along(prim, lines, owner)
+    if was.get("id") and (on is None or on[0] != was["id"]):
+        raise BakeFault(f"{slug}: the primary was {was['id']}, and {prim['id']} is no piece of it: what was measured along it does not fit, bake the map again")
+
+    had = {b["id"]: b for b in json.loads((out / "branches.json").read_text())["branches"] if b.get("id") and not b.get("closed")}
+    prof = json.loads((out / "profile.json").read_text()) if (out / "profile.json").exists() else None
+    if was.get("id") and prof:
+        had[was["id"]] = {"length_m": was["length_m"], "profile": {k: prof[k] for k in ("step_m", "s", "road_z")}, "structures": prof.get("structures") or []}
+    branches, fresh, cut = [], 0, 0
+    for c in R["chains"]:
+        if c is prim:
+            continue
+        at = read_along(c, lines, owner)
+        b = had.get(at[0]) if at else None
+        if b and b.get("profile"):
+            _, s0, s1, turn = at
+            whole = s0 < 0.05 and not turn and s1 > float(b["length_m"]) - 1.0
+            bp = {**(b["profile"] if whole else travel.part_of_profile(b["profile"], s0, s1, turn)), "structures": (b.get("structures") or []) if whole else travel.part_of_spans(b.get("structures"), s0, s1, turn)}
+            cut += s0 > 0 or turn
+        else:
+            # a road that is new takes its grade from the 1 m elevation model; the next bake reads its own
+            bp, fresh = {**dem_profile(c["line"], out / "dem_1m.tif"), "structures": []}, fresh + 1
+        branches.append(branch_record(c, prim, bp))
+    s0, s1, turn = on[1:] if on else (0.0, prim["line"].length, False)
+    if (s0, turn) != (0.0, False) or abs(s1 - float(was.get("length_m") or s1)) > 1.0:
+        print(f"  primary {s0:.0f} to {s1:.0f} m of what it was{', turned' if turn else ''}", flush=True)
+        if prof:
+            write_atomic(out / "profile.json", json.dumps(travel.part_of_profile(prof, s0, s1, turn)))
+        if (out / "crossings.json").exists():
+            write_atomic(out / "crossings.json", json.dumps(travel.part_of_points(json.loads((out / "crossings.json").read_text()), s0, s1, turn), indent=1))
+        (out / "surface.json").unlink(missing_ok=True)
+    write_spine(R, frame, out)
+    write_atomic(out / "branches.json", branches_doc(branches, frame))
+    print(f"  roads   {cut} are a later or a turned piece of one there was, {fresh} have their grade from the elevation model", flush=True)
     m_p = out / "manifest.json"
     if m_p.exists():
         m = json.loads(m_p.read_text())
-        m["spine"] = {**m.get("spine", {}), "roads": R["found"], "roads_missing": R["missing"], "chains": len(R["chains"]), "dead_ends": sum(len(c.get("dead_ends", [])) for c in R["chains"])}
+        m["spine"] = {**m.get("spine", {}), "length_m": prim["length_m"], "roads": R["found"], "roads_missing": R["missing"], "chains": len(R["chains"]), "dead_ends": sum(len(c.get("dead_ends", [])) for c in R["chains"])}
         m["revectored"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        m_p.write_text(json.dumps(m, indent=1, default=str))
-    return {"chains": len(R["chains"]), "dead_ends": sum(len(c.get("dead_ends", [])) for c in R["chains"])}
+        write_atomic(m_p, json.dumps(m, indent=1, default=str))
+    return {"roads": len(R["chains"]), "were": len(had), "cut": cut, "fresh": fresh}
 
 
 def main() -> None:
-    import sys
+    """python -m piedmont_bake.network <slug>... [--into DIR]: `revector`, for one site into another directory"""
+    import argparse
 
     from .__main__ import DATA, SITES, CACHE
 
+    p = argparse.ArgumentParser(description=revector.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("slug", nargs="+")
+    p.add_argument("--into", help="the site directory to write (one slug only)")
+    a = p.parse_args()
+    if a.into and len(a.slug) > 1:
+        p.error("--into takes one slug")
     sites = {s["slug"]: s for s in json.loads(SITES.read_text())}
-    for slug in sys.argv[1:]:
+    for slug in a.slug:
         print(f"=== {slug} revector")
-        print(" ", revector(sites[slug], DATA, CACHE))
+        print(" ", revector(sites[slug], DATA, CACHE, a.into))
 
 
 if __name__ == "__main__":
