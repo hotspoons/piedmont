@@ -226,15 +226,19 @@ fn page(w: &World, words: &Words, size: [u32; 2], pen: &mut Pen, mind: &mut Mind
         p.text(x, y, if m.depth > 0 { "A  choose     B  back" } else { "A  choose     B  close" }, DIM, false);
     }
     menu(&mut p, w, words, size);
+    if let Some(m) = words.menu.filter(|m| m.turns()) { let (at, lines) = m.tuner.sheet(&m.now.tuning, size); sheet(&mut p, at, &lines) }
     p.out
 }
 fn menu(p: &mut Page, w: &World, words: &Words, size: [u32; 2]) {
     let Some(m) = words.menu.filter(|m| m.open) else { return };
-    let dot = p.dot;
     p.rect(0.0, 0.0, p.size[0], p.size[1], [0.0, 0.0, 0.0, 0.35]);
-    let [x, y, wide, h] = m.place(size);
+    sheet(p, m.place(size), &m.lines(w))
+}
+/// lines on a dark sheet: a place and a size in dots of the picture
+fn sheet(p: &mut Page, [x, y, wide, h]: [f32; 4], lines: &[menu::Line]) {
+    let dot = p.dot;
     p.rect(x - 12.0 * dot, y - 10.0 * dot, wide + 24.0 * dot, h + 16.0 * dot, [0.008, 0.012, 0.016, 0.93]);
-    for (i, l) in m.lines(w).iter().enumerate() {
+    for (i, l) in lines.iter().enumerate() {
         let at = y + i as f32 * menu::STEP * dot;
         if l.on { p.rect(x - 6.0 * dot, at - 2.0 * dot, wide + 12.0 * dot, menu::STEP * dot, [SAND[0], SAND[1], SAND[2], 0.1]) }
         let ink = if l.on || l.head { SAND } else { WHITE };

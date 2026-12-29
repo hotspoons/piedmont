@@ -13,11 +13,16 @@ fn water_body(own: vec4f) -> array<vec3f, 2> {
 fn throws_back(c: f32, s: f32) -> f32 { return 0.02 + 0.98 * pow(1.0 - c, 5.0 * exp(-2.69 * s)) / (1.0 + 22.7 * pow(s, 1.5)); }
 /// How the part of a rough surface leans that is seen at a slant: the backs of the waves are hidden, so more than nothing toward the eye. `see`: the way to the eye
 fn turned_to(see: vec3f, s: f32) -> vec2f { let t = length(see.xz) / max(see.y, 0.01); return see.xz / max(length(see.xz), 1e-4) * (s * s * t / (1.0 + 1.2 * s * t)); }
-/// How bright the sun or the moon glitters in waves that lean by `more`, squared: the share of them that throw it to the eye (Cox and Munk). `n`: how the surface leans as far as it is seen
-fn glitter(n: vec3f, see: vec3f, sun: vec3f, more: f32) -> f32 {
+/// Of waves that lean by `more`, squared, how many lean so that they throw the sun to the eye, for each step of lean both ways (Cox and Munk). `n`: how the surface leans as far as it is seen
+fn leaning_so(n: vec3f, see: vec3f, sun: vec3f, more: f32) -> f32 {
   let h = normalize(see + sun); if (h.y <= 0.0 || sun.y <= 0.0) { return 0.0; }
   let lean = -h.xz / h.y + n.xz / n.y;
-  let share = exp(-dot(lean, lean) / more) / (PI * more);
+  return exp(-dot(lean, lean) / more) / (PI * more);
+}
+/// How bright the sun or the moon glitters in them
+fn glitter(n: vec3f, see: vec3f, sun: vec3f, more: f32) -> f32 {
+  let share = leaning_so(n, see, sun, more); if (share <= 0.0) { return 0.0; }
+  let h = normalize(see + sun);
   let f = 0.02 + 0.98 * pow(1.0 - max(dot(see, h), 0.0), 5.0);
   // (waves stand in each other's way)
   return PI * f * share / (4.0 * h.y * h.y * h.y * h.y * max(see.y, 0.0) + 0.35 * sqrt(more) + 0.01);

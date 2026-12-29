@@ -40,7 +40,7 @@ const USUAL: &str = "engines/atg-video-1/06_subaru_ej25.mr";
 struct Seat { id: String, own: Own, tonnes: f64, kind: Kind, /** and not a machine one sits on */ car: bool, bike: bool, source: Option<Source>, gears: Drivetrain, revs: [f64; 2], roar: Option<[f64; 2]>, strokes: Option<bool>, legs: Option<f64>, person: bool }
 #[derive(Default)]
 pub struct Ears {
-    pub sfx: Sfx, pub motor: Motor,
+    pub sfx: Sfx, pub motor: Motor, pub changes: gears::Changes,
     /** the engine of the car one got out of, which goes on turning where it stands: its idle */ parked: Option<(Source, f64)>,
     seat: Option<Seat>, car: ride::Car, ride: ride::Ride, place: place::Place, passing: others::Passing, feet: others::Feet, riding: Riding, last: Option<At>, landed: bool, struck: f64, wrecks: f64, horned: f64, beat: f64, boom: bool, roars: bool, later: Vec<(f64, &'static str, Play)>,
     near: Vec<others::Passer>, highway: (f64, f64), flash: f64,
@@ -67,6 +67,8 @@ impl place::Land for Map<'_> {
 }
 
 impl Ears {
+    /// calls `f` with everybody here who has numbers to be turned
+    pub fn tuned(&mut self, f: &mut dyn FnMut(&mut dyn piedmont_tune::Tuned)) { f(&mut self.sfx); f(&mut self.changes) }
     /// Once a picture, after the camera has been placed. `up`: the camera's own; `alone`: nobody is to hear anything (the window is behind another).
     pub fn tick(&mut self, w: &mut World, dt: f64, sky: &Sky, alone: bool) {
         let quiet = w.paused || alone;
@@ -242,6 +244,7 @@ impl Ears {
     fn engine(&mut self, w: &World, dt: f64, f: Option<ride::Facts>) {
         let (Some(f), Some(seat)) = (f, &mut self.seat) else { return };
         if let Some(c) = &w.car {
+            seat.gears.changes = self.changes;
             seat.gears.update(c.state.speed, w.controls.throttle, dt);
             (self.motor.rpm, self.motor.pedal) = (seat.gears.rpm, seat.gears.pedal);
         } else if let (Some(r), Some(_)) = (&w.rider, &seat.source) {

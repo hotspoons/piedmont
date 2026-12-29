@@ -81,7 +81,7 @@ pub struct World {
     chosen: Option<([f64; 3], f32)>, /** when that was, how long it took, ms, and how often it has been done */ built: Option<Instant>, pub took: f64, pub times: u32, /** what `near` was made of, as one number */ moving: u64, pub count: [usize; 2],
     /// Where the first rows' things are, which shape each has, and the same of the picture before: how a thing moved is asked by its number.
     placed: Vec<(u32, [f32; 12])>, /** trees that are near enough to be seen moving in the wind, by their piece */ sway: Vec<((u32, u32), u32)>, /** how many of them there may be */ pub swaying: usize, pub was: wgpu::Buffer, /** they have not moved since `was` was written */ rests: bool, pub movers: u32,
-    sea: Option<Mesh>, /** pieces of the ground that are new: at, and how far from there */ pub turned: Vec<([f32; 3], f32)>, /** its numbers are elsewhere now, and it cannot wait */ must: bool, /** corners of walls that were broken off, by their tile */ torn: BTreeMap<(u32, u32), Vec<(u32, u32)>>, /** room of what is gone from the map, and may still be met by a ray until what stays is put together again */ given: Vec<Span>, /** and the same of pairs of pictures */ idle: Vec<u32>,
+    sea: Option<Mesh>, /** pieces of the ground that are new: at, and how far from there */ pub turned: Vec<([f32; 3], f32)>, /** its numbers are elsewhere now, and it cannot wait */ must: bool, /** corners of walls and wires that were broken off, by their tile, and which of the two */ torn: BTreeMap<(u32, u32), Vec<(u32, u32, u32)>>, /** room of what is gone from the map, and may still be met by a ray until what stays is put together again */ given: Vec<Span>, /** and the same of pairs of pictures */ idle: Vec<u32>,
     pub triangles: u64, /** what found no room */ pub lost: u32,
 }
 fn blas(g: &Gpu, a: &Arena, parts: &[Part]) -> wgpu::Blas {
@@ -102,6 +102,9 @@ fn whole(g: &Gpu, a: &Arena, m: &Mesh, none: Option<&Rc<Span>>) -> wgpu::Blas {
     }).collect();
     blas(g, a, &parts)
 }
+const PAIRS: usize = crate::PHOTOS as usize / 2;
+/// the first place of `most` where nothing is, but for the last
+fn place_for<T>(all: &[Option<T>], most: usize) -> Option<usize> { Some(all.iter().position(Option::is_none).unwrap_or(all.len())).filter(|i| i + 1 < most) }
 pub fn row(kind: u32, corners: Span, idx: Span, from: u32, photo: u32) -> Row { Row { a: [kind | corners.chunk << 8 | idx.chunk << 16, corners.from, idx.from + from, photo], ..Row::default() } }
 /// the three rows of a place that is only somewhere
 const HERE: [f32; 12] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
@@ -137,10 +140,12 @@ impl World {
     fn free(&mut self, spans: Vec<Rc<Span>>) { for s in spans { if let Ok(s) = Rc::try_unwrap(s) { self.given.push(s) } } }
     /// the same for what only `near` had, which is another with every picture
     pub fn free_now(&mut self, s: Rc<Span>) { if let Ok(s) = Rc::try_unwrap(s) { self.arena.free(s) } }
-    /// a place for a pair of pictures
+    /// A place for a pair of pictures. The program has room for so many, and no card looks whether a number is one of them: whoever finds no room
+    /// gets the last place, which is always empty, and is drawn without its photograph.
     fn slot(&mut self, pair: [wgpu::TextureView; 2]) -> u32 {
         self.stamp += 1;
-        let i = self.photos.iter().position(Option::is_none).unwrap_or_else(|| { self.photos.push(None); self.photos.len() - 1 });
+        let Some(i) = place_for(&self.photos, PAIRS) else { self.lost += 1; return PAIRS as u32 - 1 };
+        if i == self.photos.len() { self.photos.push(None) }
         self.photos[i] = Some(pair);
         i as u32
     }
@@ -226,7 +231,7 @@ impl World {
     /// What was broken off is not here any more. A wall is a part of its tile's one structure, which is made anew without it before the next picture.
     pub fn lose(&mut self, key: (u32, u32), part: &Loss) {
         let Some(t) = self.tiles.get_mut(&key) else { return };
-        match *part { Loss::Props(a, b) => for p in &mut t.props[a as usize..b as usize] { p.shape = DARK }, Loss::Tree(i) => t.trees[i as usize].tall = 0.0, Loss::Walls(a, b, _) => { self.torn.entry(key).or_default().push((a, b)); for p in &mut t.panes { p.fell(a..b) } self.walls += 1 } Loss::Lamp(_) => return }
+        match *part { Loss::Props(a, b) => for p in &mut t.props[a as usize..b as usize] { p.shape = DARK }, Loss::Tree(i) => t.trees[i as usize].tall = 0.0, Loss::Walls(a, b, _) => { self.torn.entry(key).or_default().push((kind::HOUSE, a, b)); for p in &mut t.panes { p.fell(a..b) } self.walls += 1 } Loss::Wires(a, b) => self.torn.entry(key).or_default().push((kind::WIRE, a * 6, b * 6)), Loss::Lamp(_) => return }
         (self.chosen, self.must) = (None, true)
     }
     /// The corners of walls that are gone all lie in one place, and what is of no size is met by no ray.
@@ -234,11 +239,13 @@ impl World {
         for (key, all) in std::mem::take(&mut self.torn) {
             let Some(t) = self.tiles.get_mut(&key) else { continue };
             let Some(m) = &mut t.mesh else { continue };
-            let Some(i) = m.rows.iter().position(|r| r.a[0] & 0xff == kind::HOUSE) else { continue };
             // (in the middle of the tile, so that the structure is no larger for it)
-            let gone: Vec<[f32; 16]> = all.iter().flat_map(|(a, b)| *a..*b).map(|_| std::array::from_fn(|k| t.round.0.get(k).copied().unwrap_or(0.0))).collect();
-            let mut from = 0;
-            for (a, b) in all { let n = (b - a) as usize; g.queue.write_buffer(self.arena.buffer(*m.spans[i * 2]), (u64::from(m.spans[i * 2].from) + u64::from(a) * 16) * 4, bytes(&gone[from..from + n])); from += n }
+            for (what, a, b) in all {
+                let Some(i) = m.rows.iter().position(|r| r.a[0] & 0xff == what) else { continue };
+                let one = if what == kind::HOUSE { 16 } else { 3 };
+                let gone: Vec<f32> = (a..b).flat_map(|_| 0..one).map(|k| t.round.0.get(k).copied().unwrap_or(0.0)).collect();
+                g.queue.write_buffer(self.arena.buffer(*m.spans[i * 2]), (u64::from(m.spans[i * 2].from) + u64::from(a) * one as u64) * 4, bytes(&gone));
+            }
             m.blas = whole(g, &self.arena, m, self.none.as_ref());
         }
     }
@@ -314,7 +321,7 @@ impl World {
         self.must = false;
         for s in std::mem::take(&mut self.given) { self.arena.free(s) }
         if !self.idle.is_empty() { self.stamp += 1 }
-        for i in std::mem::take(&mut self.idle) { self.photos[i as usize] = None }
+        for i in std::mem::take(&mut self.idle) { if let Some(p) = self.photos.get_mut(i as usize) { *p = None } }
         (self.built, self.took, self.times) = (Some(from), from.elapsed().as_secs_f64() * 1000.0, self.times + 1);
         true
     }
@@ -426,6 +433,14 @@ fn bytes_of(things: &[Thing], blocks: &[Block], fallen: &[Tree], puffs: &[Puff],
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn there_is_no_more_room_than_the_program_has() {
+        let mut all: Vec<Option<()>> = vec![];
+        while let Some(i) = super::place_for(&all, 4) { assert_eq!(i, all.len()); all.push(Some(())) }
+        assert_eq!(all.len(), 3);
+        all[1] = None;
+        assert_eq!(super::place_for(&all, 4), Some(1));
+    }
     #[test]
     fn a_tree_falls_with_its_top_ahead() {
         let near = |a: [f32; 3], b: [f32; 3]| assert!((0..3).all(|i| (a[i] - b[i]).abs() < 1e-5), "{a:?} {b:?}");

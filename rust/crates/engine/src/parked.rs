@@ -139,7 +139,7 @@ async fn kerb(t: &Tile, plan: &Plan, made: &Ways, who: usize, clear: &[(P, f64)]
             let town = [e, e + 1].iter().all(|e| *towns.entry(*e).or_insert_with(|| { let q = on((*e as f64 * EACH).clamp(from, at)); city(plan, q, d, r.half) }));
             if !town && (class == 4.0 || through) || town && r.half < 5.0 { continue }
             let full = if town { 0.66 } else { 0.07 } * if r.half < 5.0 { 2.0 } else { 1.0 };
-            if plan.roads.edge(p[0], p[1], |w| w != who).is_some_and(|h| h.d < 11.0) { continue }
+            if plan.roads.edge_in(p[0], p[1], 11.0, |w| w != who).is_some_and(|h| h.d < 11.0) { continue }
             for (side, seed) in [-1.0, 1.0].into_iter().zip(seeds) {
                 if seed > full || r.half < 5.0 && side != sole { continue }
                 let u = (seed * 91.7).fract();
@@ -149,7 +149,7 @@ async fn kerb(t: &Tile, plan: &Plan, made: &Ways, who: usize, clear: &[(P, f64)]
                 if t.ground(q[0], q[1]).is_none() { continue }
                 // a drive or a side street crosses the walk here: it would be blocked
                 let b = [0, 1].map(|i| p[i] + right[i] * (r.off + side * (r.half + 1.6)));
-                if [-3.6, -1.8, 0.0, 1.8, 3.6].iter().any(|k| { let c = [b[0] + d[0] * k, b[1] + d[1] * k]; plan.edge(c[0], c[1]).is_some_and(|e| e < 0.4) || made.edge(c[0], c[1], |_| true).is_some_and(|h| h.d < 0.4) }) { continue }
+                if [-3.6, -1.8, 0.0, 1.8, 3.6].iter().any(|k| { let c = [b[0] + d[0] * k, b[1] + d[1] * k]; plan.edge_in(c[0], c[1], 0.4).is_some_and(|e| e < 0.4) || made.edge_in(c[0], c[1], 0.4, |_| true).is_some_and(|h| h.d < 0.4) }) { continue }
                 if clear.iter().any(|(c, m)| (c[0] - b[0]).long(c[1] - b[1]) < *m) { continue }
                 // keep right: the nose points the way that side drives
                 let n = d.map(|v| v * side);

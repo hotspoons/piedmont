@@ -1,7 +1,7 @@
 //! The menu, which the native game and the page have in common: it is drawn with the picture (`hud.rs`), and played with
 //! the keys, a pad or the mouse. What is of the world it does itself, at once: vehicle, weather, the hour. For the rest,
 //! which are the host's, it asks (`asks`). What was chosen is `now`, for the host to keep between runs.
-use crate::light::SEASONS;
+use crate::{light::SEASONS, tuner::{Tuner, Tuning}};
 use piedmont_engine::{by_the_sun, input::Pad, weather::Choice, World};
 use serde_json::{json, Value};
 
@@ -28,8 +28,8 @@ fn words(slug: &str) -> String {
 }
 /// what is kept between runs
 #[derive(Clone, Debug, PartialEq)]
-pub struct Settings { pub map: Option<String>, pub vehicle: String, pub weather: Choice, /** by the sun; none: never chosen */ pub hour: Option<f64>, /** which of SEASONS */ pub season: usize, /** 0 to 1 each */ pub volume: f64, pub engine: f64, pub effects: f64, /** s the press that got into a vehicle is held for a new one */ pub hold: f64, /** the whole screen; none: never chosen */ pub full: Option<bool> }
-impl Default for Settings { fn default() -> Self { Settings { map: None, vehicle: "drive".into(), weather: Choice::Clear, hour: None, season: 2, volume: 0.8, engine: 1.0, effects: 0.7, hold: 0.5, full: None } } }
+pub struct Settings { pub map: Option<String>, pub vehicle: String, pub weather: Choice, /** by the sun; none: never chosen */ pub hour: Option<f64>, /** which of SEASONS */ pub season: usize, /** 0 to 1 each */ pub volume: f64, pub engine: f64, pub effects: f64, /** s the press that got into a vehicle is held for a new one */ pub hold: f64, /** the whole screen; none: never chosen */ pub full: Option<bool>, /** what was turned in the tuning panel */ pub tuning: Tuning }
+impl Default for Settings { fn default() -> Self { Settings { map: None, vehicle: "drive".into(), weather: Choice::Clear, hour: None, season: 2, volume: 0.8, engine: 1.0, effects: 0.7, hold: 0.5, full: None, tuning: Tuning::default() } } }
 impl Settings {
     /// whatever in it is not what it should be is as if it were not there
     pub fn read(v: &Value) -> Settings {
@@ -39,12 +39,14 @@ impl Settings {
             map: v["map"].as_str().filter(|s| !s.is_empty()).map(String::from), vehicle: v["vehicle"].as_str().filter(|s| !s.is_empty()).map_or(d.vehicle, String::from),
             weather: v["weather"].as_str().and_then(Choice::named).unwrap_or(d.weather), hour: v["hour"].as_f64().filter(|h| (0.0..24.0).contains(h)),
             season: v["season"].as_str().and_then(|s| SEASONS.iter().position(|x| x.0 == s)).unwrap_or(d.season), volume: of("volume", d.volume), engine: of("engine", d.engine), effects: of("effects", d.effects), hold: v["hold"].as_f64().filter(|s| (0.2..=3.0).contains(s)).unwrap_or(d.hold), full: v["full"].as_bool(),
+            tuning: Tuning::read(v),
         }
     }
     /// writes them into what is kept already, and leaves the rest of that alone
     pub fn write(&self, v: &mut Value) {
         if !v.is_object() { *v = json!({}) }
         for (k, x) in [("vehicle", json!(self.vehicle)), ("weather", json!(self.weather.name())), ("season", json!(SEASONS[self.season].0)), ("volume", json!(self.volume)), ("engine", json!(self.engine)), ("effects", json!(self.effects)), ("hold", json!(self.hold))] { v[k] = x }
+        self.tuning.write(v);
         if let Some(m) = &self.map { v["map"] = json!(m) }
         if let Some(h) = self.hour { v["hour"] = json!(h) }
         if let Some(f) = self.full { v["full"] = json!(f) }
@@ -57,16 +59,16 @@ pub struct Pick { pub name: String, pub of: Vec<String>, pub now: usize, pub say
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ask { Map(String), /** a game by the name of its file, from its beginning; empty: none */ Game(String), /** the whole screen, or a window */ Full(bool), Season, Volumes, /** another of `Menu::picks` was chosen */ Pick(usize), Quit }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Row { On, Race, Map, Game, Vehicle, Weather, Hour, Season, Volume, Engine, Effects, Pick(usize), Full, Keys, Quit }
+enum Row { On, Race, Map, Game, Vehicle, Weather, Hour, Season, Volume, Engine, Effects, Pick(usize), Full, Tuning, Keys, Quit }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Act { Up, Down, Left, Right, Take, Back }
+pub(crate) enum Act { Up, Down, Left, Right, Take, Back }
 /// s until a button that is held goes on by itself, and from one time to the next
 const WAITS: f64 = 0.4;
 const AGAIN: f64 = 0.11;
 /// In units of `dot`: how wide it is, where in a line the choice begins, and how wide the arrows on either side of that are.
 const WIDE: f32 = 372.0;
 const AT: f32 = 84.0;
-const ARROW: f32 = 12.0;
+pub(crate) const ARROW: f32 = 12.0;
 /// how many letters of what the host says go in a line
 const LONG: usize = 60;
 /// where in the table of keys the keys begin, and where the pad's buttons
@@ -75,7 +77,7 @@ const PADS: f32 = 210.0;
 /// what is written from where in a line; whether it is the one chosen, whether it is over the others; and a bar, from where, and how much of it is full
 #[derive(Default)]
 pub(crate) struct Line { pub cells: Vec<(f32, String)>, pub on: bool, pub head: bool, pub bar: Option<(f32, f32)> }
-fn line(s: impl Into<String>) -> Line { Line { cells: vec![(0.0, s.into())], ..Line::default() } }
+pub(crate) fn line(s: impl Into<String>) -> Line { Line { cells: vec![(0.0, s.into())], ..Line::default() } }
 
 pub struct Menu {
     pub open: bool, pub now: Settings, pub asks: Vec<Ask>, /** something of `now` is another since the host last looked */ pub changed: bool,
@@ -89,13 +91,15 @@ pub struct Menu {
     pub picks: Vec<Pick>,
     /// has it a way out of the game? A page has not
     pub quits: bool,
+    /// the tuning panel; open while the menu is not
+    pub(crate) tuner: Tuner,
     games: Vec<Played>, game: usize, /** a race is on */ race: bool, vehicles: Vec<(String, String)>, map: usize, vehicle: usize, row: usize, keys: bool, table: Vec<[String; 3]>, was: Pad, held: Option<(Act, f64)>, /** a pad's button that closed it is still down */ rests: bool, why: String,
 }
 impl Menu {
-    pub fn new(now: Settings, quits: bool) -> Menu { Menu { open: false, now, asks: vec![], changed: false, maps: vec![], playing: String::new(), full: None, picks: vec![], quits, games: games(), game: 0, race: false, vehicles: vec![], map: 0, vehicle: 0, row: 0, keys: false, table: vec![], was: Pad::default(), held: None, rests: false, why: String::new() } }
+    pub fn new(now: Settings, quits: bool) -> Menu { Menu { open: false, now, asks: vec![], changed: false, maps: vec![], playing: String::new(), full: None, picks: vec![], quits, tuner: Tuner::default(), games: games(), game: 0, race: false, vehicles: vec![], map: 0, vehicle: 0, row: 0, keys: false, table: vec![], was: Pad::default(), held: None, rests: false, why: String::new() } }
     fn rows(&self) -> Vec<Row> {
         use Row::*;
-        [On, Race, Map, Game, Vehicle, Weather, Hour, Season, Volume, Engine, Effects].into_iter().chain((0..self.picks.len()).map(Pick)).chain([Full, Keys, Quit]).filter(|r| match r { Quit => self.quits, Race => self.race, Full => self.full.is_some(), Map => !self.maps.is_empty(), Vehicle => !self.vehicles.is_empty(), _ => true }).collect()
+        [On, Race, Map, Game, Vehicle, Weather, Hour, Season, Volume, Engine, Effects].into_iter().chain((0..self.picks.len()).map(Pick)).chain([Full, Tuning, Keys, Quit]).filter(|r| match r { Quit => self.quits, Race => self.race, Full => self.full.is_some(), Map => !self.maps.is_empty(), Vehicle => !self.vehicles.is_empty(), _ => true }).collect()
     }
     pub fn show(&mut self, w: &mut World, on: bool) {
         (self.open, w.paused, self.keys, self.held) = (on, on, false, None);
@@ -119,6 +123,7 @@ impl Menu {
     }
     /// A key by the browser's name for it, as it goes down, or down again by being held. True: it was the menu's, and nobody else is to have it.
     pub fn key(&mut self, w: &mut World, code: &str, again: bool) -> bool {
+        if !self.open { let (mine, keep) = self.tuner.key(&mut self.now.tuning, code, again); self.changed |= keep; if mine { return true } }
         if code == "Escape" { if !again { if self.keys { self.keys = false } else { self.show(w, !self.open) } } return true }
         if !self.open { return false }
         let act = match code { "ArrowUp" | "KeyW" => Act::Up, "ArrowDown" | "KeyS" => Act::Down, "ArrowLeft" | "KeyA" => Act::Left, "ArrowRight" | "KeyD" => Act::Right, "Enter" | "NumpadEnter" | "Space" if !again => Act::Take, _ => return true };
@@ -137,26 +142,43 @@ impl Menu {
             Act::Take => p.buttons[0] > 0.5, Act::Back => p.buttons[1] > 0.5,
         };
         if p.connected && p.buttons[9] > 0.5 && was.buttons[9] <= 0.5 { self.show(w, !self.open); self.rests = true }
-        else if self.open {
-            for a in [Act::Up, Act::Down, Act::Left, Act::Right, Act::Take, Act::Back] { if down(&p, a) && !down(&was, a) { self.act(w, a); self.held = Some((a, WAITS)) } }
+        else if self.open || self.tuner.open {
+            // (over the panel only the cross chooses: the sticks still drive)
+            let open = self.open;
+            let down = |p: &Pad, a: Act| if open { down(p, a) } else { down(&Pad { axes: [0.0; 4], ..*p }, a) };
+            for a in [Act::Up, Act::Down, Act::Left, Act::Right, Act::Take, Act::Back] { if down(&p, a) && !down(&was, a) { self.tuner.again(false); self.press(w, a); self.held = Some((a, WAITS)) } }
             if let Some((a, t)) = self.held {
                 if !down(&p, a) { self.held = None } else if !matches!(a, Act::Take | Act::Back) {
                     // (a slow picture is not a long press)
                     let left = t - dt.min(0.05);
-                    self.held = Some((a, if left <= 0.0 { self.act(w, a); AGAIN } else { left }));
+                    self.held = Some((a, if left <= 0.0 { self.tuner.again(true); self.press(w, a); AGAIN } else { left }));
                 }
             }
-            self.rests = true;
+            if open { self.rests = true }
         }
+        let p = self.tuner.rest(p);
         if self.open { return Pad { connected: p.connected, ..Pad::default() } }
         // (the button that closed it is not also a jump)
         if self.rests && p.connected && p.buttons.iter().any(|b| *b > 0.5) { return Pad { connected: true, ..Pad::default() } }
         self.rests = false;
         p
     }
-    /// The mouse over it, 0 to 1 across and down the picture, and whether it was pressed just now.
-    pub fn point(&mut self, w: &mut World, [x, y]: [f64; 2], size: [u32; 2], pressed: bool) {
-        if !self.open { return }
+    fn press(&mut self, w: &mut World, a: Act) { if self.open { self.act(w, a) } else if self.tuner.open { self.changed |= self.tuner.act(&mut self.now.tuning, a) } }
+    /// Once a picture, before it is drawn: `all` calls what it is given with everybody who has numbers to be turned.
+    pub fn turn(&mut self, all: &mut dyn FnMut(&mut dyn FnMut(&mut dyn piedmont_tune::Tuned))) { self.tuner.turn(&self.now.tuning, all) }
+    /// the tuning panel is there, and has a pad's cross
+    pub fn turns(&self) -> bool { self.tuner.open && !self.open }
+    /// the mouse's button came up
+    pub fn let_go(&mut self) { self.changed |= self.tuner.let_go() }
+    pub fn wheel(&mut self, by: f64) { self.tuner.wheel(by) }
+    /// The mouse over it, 0 to 1 across and down the picture, and whether it was pressed just now. True: it is not the game's.
+    pub fn point(&mut self, w: &mut World, at: [f64; 2], size: [u32; 2], pressed: bool) -> bool {
+        if self.open { self.over(w, at, size, pressed); return true }
+        let (mine, keep) = self.tuner.point(&mut self.now.tuning, at, size, pressed);
+        self.changed |= keep;
+        mine
+    }
+    fn over(&mut self, w: &mut World, [x, y]: [f64; 2], size: [u32; 2], pressed: bool) {
         if self.keys { if pressed { self.keys = false } return }
         let (b, d) = (self.place(size), f64::from(dot(size)));
         let (x, y) = (x * f64::from(size[0]) - f64::from(b[0]), y * f64::from(size[1]) - f64::from(b[1]));
@@ -169,7 +191,7 @@ impl Menu {
         self.act(w, if x < AT || !self.steps() { Act::Take } else if x < AT + 1.5 * ARROW { Act::Left } else if x > WIDE - 1.5 * ARROW { Act::Right } else { Act::Take })
     }
     fn row(&self) -> Row { self.rows()[self.row.min(self.rows().len() - 1)] }
-    fn steps(&self) -> bool { !matches!(self.row(), Row::On | Row::Race | Row::Keys | Row::Quit) }
+    fn steps(&self) -> bool { !matches!(self.row(), Row::On | Row::Race | Row::Tuning | Row::Keys | Row::Quit) }
     fn act(&mut self, w: &mut World, a: Act) {
         let n = self.rows().len();
         if self.keys { if matches!(a, Act::Take | Act::Back) { self.keys = false } return }
@@ -181,6 +203,7 @@ impl Menu {
             Act::Left | Act::Right => self.step(w, row, if a == Act::Left { -1 } else { 1 }),
             Act::Take => match row {
                 Row::On => self.show(w, false),
+                Row::Tuning => { self.show(w, false); self.tuner.show(true) }
                 Row::Keys => self.keys = true,
                 Row::Quit => self.asks.push(Ask::Quit),
                 Row::Race => { self.show(w, false); if let Some(r) = w.races_mut() { r.abandon() } }
@@ -216,7 +239,7 @@ impl Menu {
             Row::Engine => { self.now.engine = part(self.now.engine); self.asks.push(Ask::Volumes) }
             Row::Effects => { self.now.effects = part(self.now.effects); self.asks.push(Ask::Volumes) }
             Row::Pick(i) => { let p = &mut self.picks[i]; p.now = on(p.now, p.of.len().max(1)); self.asks.push(Ask::Pick(i)); return }
-            Row::On | Row::Race | Row::Keys | Row::Quit => return,
+            Row::On | Row::Race | Row::Tuning | Row::Keys | Row::Quit => return,
         }
         self.changed = true;
     }
@@ -231,7 +254,7 @@ impl Menu {
         for (i, r) in self.rows().into_iter().enumerate() {
             let volume = |v: f64| format!("{:.0} %", v * 100.0);
             let (name, is) = match r {
-                Row::On => ("Go on", String::new()), Row::Race => ("Give up the race", String::new()), Row::Keys => ("Keys and pad", String::new()), Row::Quit => ("Leave the game", String::new()),
+                Row::On => ("Go on", String::new()), Row::Race => ("Give up the race", String::new()), Row::Tuning => ("Tuning", String::new()), Row::Keys => ("Keys and pad", String::new()), Row::Quit => ("Leave the game", String::new()),
                 Row::Map => { let m = &self.maps[self.map]; ("Map", format!("{}{}", m.1, if Some(&m.0) == self.now.map.as_ref() { "  (here)" } else { "" })) }
                 Row::Game => { let g = &self.games[self.game]; ("Game", format!("{}{}", g.title, if g.id == self.playing { "  (this)" } else { "" })) }
                 Row::Full => ("Full screen", if self.full == Some(true) { "on" } else { "off" }.into()),
@@ -409,7 +432,7 @@ mod tests {
     }
     #[test]
     fn settings_come_back() {
-        let s = Settings { full: Some(true), hold: 0.8, map: Some("x-md".into()), vehicle: "boat".into(), weather: Choice::Snow, hour: Some(21.0), season: 0, volume: 0.3, engine: 0.5, effects: 0.0 };
+        let s = Settings { full: Some(true), tuning: Tuning { moved: [("rain.much".to_string(), 2.0)].into(), presets: [("Wet".to_string(), [("rain.much".to_string(), 3.0)].into())].into() }, hold: 0.8, map: Some("x-md".into()), vehicle: "boat".into(), weather: Choice::Snow, hour: Some(21.0), season: 0, volume: 0.3, engine: 0.5, effects: 0.0 };
         let mut v = json!({ "data": "/maps" });
         s.write(&mut v);
         assert!(v["data"] == "/maps" && Settings::read(&v) == s);

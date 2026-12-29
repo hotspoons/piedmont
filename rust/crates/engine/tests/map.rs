@@ -206,3 +206,22 @@ fn on_the_same_ground_the_jet_ski_goes_the_same_way() {
     println!("off by {off:e} m in 24 s; {} places the web game did not ask for", t.lost.get());
     assert!(got.len() == want.len() && off < 1e-6 && t.lost.get() == 0);
 }
+
+/// Whoever starts in a boat while the map is still coming, as in a page, waits for the water and lies on it; where there is none they stand there and are told.
+#[test]
+#[ignore = "reads a baked map"]
+fn a_boat_waits_for_its_water() {
+    use piedmont_engine::{Game, Start};
+    for (map, at, boat, wet) in [("annapolis-md", [30.0, 420.0], "rowboat", true), ("annapolis-md", [8.3, 557.7], "motorboat", true), ("crofton-world", [0.0, 0.0], "motorboat", true), ("dc-beltway", [-9000.0, -9000.0], "motorboat", false)] {
+        let s = piedmont_os::site(std::path::Path::new("/workspace/piedmont/data/sites").join(map).as_path()).unwrap();
+        let mut g = Game::new(Start { at: Some(at), vehicle: boat.into(), traffic: 0, ..Start::default() }, Some(s)).unwrap();
+        let mut n = 0;
+        while !g.ready(false).unwrap() { n += 1; assert!(n < 6000, "{map}: it waits for ever"); std::thread::sleep(std::time::Duration::from_millis(5)) }
+        let here = g.world.here();
+        println!("{map}: {n} pictures, {} at {here:.0?}, {:?}", g.world.mode(), g.world.said);
+        assert_eq!(g.world.mode() == boat, wet);
+        assert_eq!(g.world.said.iter().any(|s| s.starts_with("no water")), !wet);
+        for _ in 0..120 { g.frame(1.0 / 60.0); }
+        assert!((g.world.here()[1] - here[1]).abs() < 1.5);
+    }
+}
