@@ -186,3 +186,49 @@ def test_a_baked_map_is_made_again_with_the_heights_it_had(monkeypatch, tmp_path
     assert again == got
     _, later = made([MAIN, *MD197[1:]])
     assert {k: later[k]["profile"] for k in later} == {k: got[k]["profile"] for k in ("r11", "r12", "r13")}
+
+
+@pytest.fixture
+def baked(tmp_path):
+    """A small baked map: MD 197 as four roads, right; `web(roads)` writes its manifest."""
+    import json
+
+    frame, d = Frame.at(LON, LAT), tmp_path / "m"
+    (d / "web").mkdir(parents=True)
+    (d / "site.json").write_text(json.dumps({"frame": {"epsg": frame.epsg, "origin": list(frame.origin)}, "lat": LAT, "lon": LON}))
+    R = {f"r{w['id']}": network._road(p := travel.turned([w]) if travel.heading(w) < 0 else [w], "x", False, frame) for w in [dict(w) for w in osm._chains(MD197)[0]]}
+    main = network._road([MAIN], "Main Street", False, frame)
+    (d / "osm.geojson").write_text(json.dumps({"features": [{"properties": {"osm_id": w["id"], **w["tags"]}, "geometry": {"type": "LineString", "coordinates": [[g["lon"], g["lat"]] for g in w["geometry"]]}} for w in [MAIN, *MD197]]}))
+    geo = lambda c: {"type": "LineString", "coordinates": [list(p) for p in c["line"].coords]}  # noqa: E731
+    (d / "spine_utm.json").write_text(json.dumps({"epsg": frame.epsg, "network": True, "coords": geo(main)["coordinates"], "segments": [{"osm_id": 1}], "siblings": [{"id": k, "osm_ids": [int(k[1:])], "geometry": geo(c)} for k, c in R.items()]}))
+    enu = lambda c: [[*map(float, frame.to_enu(*p)), 0.0] for p in c["line"].coords]  # noqa: E731
+
+    def web(change=lambda b: b):
+        br = [q for k, c in R.items() if (q := change({"id": k, "name": "Laurel Bowie Road", "highway": c["highway"], "oneway": c["oneway"], "lanes": 2, "coords": enu(c)}))]
+        (d / "web" / "manifest.json").write_text(json.dumps({"spine": {"coords": enu(main), "segments": [{"tags": {"highway": "primary", "oneway": "no"}}]}, "branches": br}))
+        return {(w["id"], w["what"]) for w in travel.audit(d)["wrong"]}
+
+    return d, web
+
+
+def test_the_audit_passes_a_map_that_is_right(baked):
+    d, web = baked
+    assert web() == set() and travel.audit(d)["roads"] == 5
+
+
+@pytest.mark.parametrize("rid,change,what", [
+    ("r11", {"oneway": "yes"}, "two-way, called one-way"),
+    ("r12", {"oneway": "no"}, "one-way, called two-way"),
+    ("r12", {"oneway": "-1"}, "one-way, the other way round"),
+    ("r13", {"highway": "residential"}, "class"),
+    ("r12", "turn", "drawn from its other end"),
+    ("r13", "drop", "not in the map"),
+])
+def test_the_audit_finds(baked, rid, change, what):
+    from piedmont_bake import BakeFault
+
+    d, web = baked
+    spoil = lambda b: b if b["id"] != rid else None if change == "drop" else {**b, "coords": b["coords"][::-1]} if change == "turn" else {**b, **change}  # noqa: E731
+    assert web(spoil) == {(rid, what)}
+    with pytest.raises(BakeFault, match="do not go the way"):
+        travel.check(d)

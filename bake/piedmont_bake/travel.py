@@ -172,6 +172,7 @@ def audit(site_dir: Path, web: Path | None = None) -> dict:
     line runs) and `roadgraph.bin`, which the navigation and the traffic go by.
     """
     from . import roadgraph
+    from .bridgedoc import _roads
     from .network import site_frame
 
     site_dir = Path(site_dir)
@@ -180,8 +181,12 @@ def audit(site_dir: Path, web: Path | None = None) -> dict:
     frame = site_frame(site_dir)
     src, _ = roadgraph._sources(site_dir, frame)
     seg = ((man.get("spine") or {}).get("segments") or [{}])[0].get("tags") or {}
-    roads = [("spine", {**seg, "coords": (man.get("spine") or {}).get("coords") or []}), *((b.get("id"), b) for b in man.get("branches") or [])]
-    wrong, unknown = [], 0.0
+    # of a large map they are in its vector tiles, and not in the manifest
+    roads = [("spine" if r.id == "spine" else r.id, {**seg, "coords": r.c.tolist()} if r.id == "spine" else r.src) for r in _roads(man, web)]
+    there_are = {rid for rid, _ in roads}
+    # a road that nobody looked at has not passed
+    wrong = [{"id": rid, "name": None, "what": "not in the map", "m": round(float(s.cum[-1]))} for rid, s in src.items() if rid not in there_are and s.cum[-1] > 50]
+    unknown = 0.0
     drawn: dict = {}
     for rid, r in roads:
         s, c = src.get(rid), r.get("coords") or []

@@ -494,6 +494,32 @@ def _cluster_nodes(nodes: list[dict], radius: float = CLUSTER_R) -> list[list[in
     return clusters
 
 
+#: how far a street may bend at a crossing where it is cut in two and still run through
+ONWARD_DEG = 50.0
+
+
+def _onward(roads: list[dict], inside: dict[str, list[float]], cx: float, cy: float) -> dict[str, set[str]]:
+    """
+    {road that ends at this crossing: the roads that are the same street on its other side}.
+
+    A street is cut where its way of travel, its class or its lanes change (travel.py), often in the middle of a crossing. To who is
+    driving on it, it runs through: it is no stem of a T, and it is not told to stop for the lane that ends on it.
+    """
+    out_at = []
+    for r in {r["id"]: r for r in roads}.values():
+        L, s = r["cum"][-1], inside[r["id"]]
+        if r.get("circle") or r["route"] == r["id"] or (min(s) > 5.0 and max(s) < L - 5.0):
+            continue
+        x, y = _point_at(r, min(L, max(s) + 25.0) if min(s) <= 5.0 else max(0.0, min(s) - 25.0))
+        out_at.append((r, _bearing(x - cx, y - cy)))
+    out: dict[str, set[str]] = {}
+    for a, u in out_at:
+        for b, v in out_at:
+            if a is not b and a["route"] == b["route"] and _ang_diff(u, v) > 180.0 - ONWARD_DEG:
+                out.setdefault(a["id"], set()).add(b["id"])
+    return out
+
+
 def _stretch(at: list[float], s: float) -> list[float]:
     """Those of the places `at` on a road that belong to one pass over the crossing with `s`: a loop may come back to it."""
     at = sorted(at)
@@ -555,6 +581,7 @@ def build(site_dir: Path, frame, max_chars: int = 17) -> dict:
         for m in members:
             for r, j in m["recs"]:
                 inside.setdefault(r["id"], []).append(float(j.get("s") or 0.0))
+        onward = _onward([r for m in members for r, _ in m["recs"]], inside, cx, cy)
         for m in members:
             for r, j in m["recs"]:
                 at = [float(j.get("s") or 0.0)] if r.get("circle") else _stretch(inside[r["id"]], float(j.get("s") or 0.0))
@@ -591,7 +618,7 @@ def build(site_dir: Path, frame, max_chars: int = 17) -> dict:
                         # does this road CONTINUE past the node, or does it end here? That is the
                         # difference between a through street and the stem of a T, and it decides
                         # who stops when neither road outranks the other.
-                        "through": min(at) > 5.0 and max(at) < L - 5.0,
+                        "through": min(at) > 5.0 and max(at) < L - 5.0 or r["id"] in onward,
                     })
         if len(approaches) < 3:
             # two approaches is not an intersection: it is one road continuing through a node where
@@ -650,7 +677,7 @@ def build(site_dir: Path, frame, max_chars: int = 17) -> dict:
         pool = [a for a in approaches if a["route"] in main] or approaches
         best = max(pool, key=superiority)
         for a in approaches:
-            a["superior"] = a["road"] == best["road"]
+            a["superior"] = a["road"] == best["road"] or a["road"] in onward.get(best["road"], ())
             a["stop"] = False
         if control == "all_way_stop":
             for a in approaches:

@@ -2517,7 +2517,7 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
     except Exception as exc:
         print(f"  routes  SKIPPED: {exc.__class__.__name__}: {exc}", flush=True)
     # every road goes the way its ways go, or there is no map (travel.py)
-    if out.get("branches"):
+    if spine.get("network"):
         from . import travel
 
         travel.check(site_dir, web)
