@@ -428,7 +428,7 @@ impl World {
         }
         if own > 0.0 { if let Some(c) = &mut self.car { c.state.damage = (c.state.damage + b.harm * own * 0.5).min(1.0); self.arms.dents.press(&self.physics, c.body, at, b.harm * own * CAVE) } }
         // and what stands about and can break, as near as it comes
-        let mut near: Vec<_> = self.solid.who.iter().filter(|(_, w)| w.0.hold.is_finite()).filter_map(|(c, w)| { let q = beside(&w.0, at); let (k, d) = part(q); (k > 0.0 && b.energy * k * k >= w.0.hold).then_some((foot_of(&w.0), *c, b.energy * k * k, way(d, k, b.push * 0.6))) }).collect();
+        let mut near: Vec<_> = self.solid.who.iter().filter(|(_, w)| w.0.hold.is_finite()).filter_map(|(c, w)| { let q = beside(&w.0, at); let (k, d) = part(q); (k > 0.0 && b.energy * k * k >= w.0.hold * self.solid.wreck.numbers.strong).then_some((foot_of(&w.0), *c, b.energy * k * k, way(d, k, b.push * 0.6))) }).collect();
         near.sort_by_key(|n| n.0);
         for (_, c, j, v) in near { if self.knock(c, j, v).is_some() { n += 1 } }
         n
