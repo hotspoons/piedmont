@@ -134,7 +134,7 @@ impl Graph {
             if small && out.len() >= FEW { break }
             let side = if small { rule.side / 4.0 } else { rule.side };
             let mut squares: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
-            for e in (0..self.from.len() as u32).filter(|e| self.straight(*e, small)) {
+            for e in self.about(rule.about, rule.far).into_iter().filter(|e| self.straight(*e, small)) {
                 let p = self.node[self.from[e as usize] as usize];
                 if (p[0] - rule.about[0]).hypot(p[1] - rule.about[1]) < rule.far { squares.entry([p[0], p[1]].map(|v| (v / side).floor() as i32).into()).or_default().push(e) }
             }

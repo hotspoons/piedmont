@@ -159,6 +159,15 @@ impl Graph {
         }
         best
     }
+    /// the edges that begin, end or go by within `r` of a place, by their numbers, and some a little further off
+    fn about(&self, at: [f64; 2], r: f64) -> Vec<u32> {
+        let [x, y] = at.map(|v| ((v - r) / SIDE).floor() as i32..=((v + r) / SIDE).floor() as i32);
+        let mut v: Vec<u32> = x.flat_map(|x| y.clone().map(move |y| (x, y))).filter_map(|k| self.near.get(&k)).flatten().copied().collect();
+        v.sort_unstable();
+        v.dedup();
+        crate::files::looked(v.len());
+        v
+    }
     /// the way one goes at an end of a driven edge, over its first or last dozen metres
     fn way(&self, d: u32, last: bool) -> f64 {
         let mut l = self.driven(d);

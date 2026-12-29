@@ -2,7 +2,7 @@
 //! `x` is metres east of the map's anchor, `z` metres south, `y` up.
 use piedmont_core::Long;
 use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, pack, terrain::{bytes_slowly, grid_slowly, heights_slowly, rim, stride_for, wall, Grid, Raster}};
-use crate::{doors::Doors, bridge::Bridges, files::{breath, Files, Work}, outer::{self, Id, Lie, Outer}, parked::Group, part::Part, reach::Reach, plan::{network_of, Floors, Plan}, solid::Posts, streams::Beds, water::{fall, Waters, Wet}};
+use crate::{doors::Doors, bridge::Bridges, files::{breath, Files, Work}, outer::{self, Id, Lie, Outer}, parked::Group, part::Part, reach::Reach, plan::{network_of, Building, Floors, Plan, Road}, round::Round, solid::Posts, streams::Beds, water::{fall, Waters, Wet}};
 use serde_json::Value;
 use std::{collections::{BTreeMap, BTreeSet, VecDeque}, ops::Deref, sync::{atomic::{AtomicI32, Ordering::Relaxed}, Arc, OnceLock}};
 use wide::{f32x4, f64x2};
@@ -189,8 +189,10 @@ pub struct Beside<'a> { pub bridges: Option<&'a str>, pub outer: Option<&'a str>
 pub const OUTER: &str = "outer/index.json";
 
 pub struct Site {
-    /// the manifest as it came
-    pub text: String,
+    /// The manifest as it came, for whoever makes the map of the map, who takes it: it is as long as the map is large, and nobody keeps it.
+    pub manifest: Option<String>,
+    /// the roads of a map in one piece, its spine first, and the spine alone of any other: a stunt says which it joins by its number
+    pub(crate) chains: Vec<Vec<[f64; 2]>>,
     /// what lies beside the map (`papers.rs`): name and text of each, until a world has taken them
     pub papers: Vec<(String, String)>,
     /// what the towns round about leave of the stars, once whoever draws has read it
@@ -226,7 +228,7 @@ pub struct Site {
     pub outer: Outer, pub anchor: Anchor,
     /// what one goes on over past the map's own ground
     past: Past,
-    entries: BTreeMap<Key, Entry>, files: Box<dyn Files<Ground>>, out: BTreeSet<Job>, todo: VecDeque<Ask>, here: Here, quiet: Option<[f64; 2]>, last: [f64; 2],
+    entries: BTreeMap<Key, Entry>, /** them by where they are */ round: Round<Key>, files: Box<dyn Files<Ground>>, out: BTreeSet<Job>, todo: VecDeque<Ask>, here: Here, quiet: Option<[f64; 2]>, last: [f64; 2],
     /// `tiles` again, the fine ones first and with where they are: what is asked for the ground, some hundred times a picture
     flat: Vec<([f64; 2], f64, Arc<Tile>)>,
     /// has anything come since all was last gone through, and how often it was asked since
@@ -242,7 +244,7 @@ pub struct Site {
 /// The ground that is not the map's own, as far as somebody may stand on it. `rim`: all of it, the finest first; `here`: how
 /// it lies, none: it cannot be read; `near`: that of it which is near the player; `own`: the map's own tiles near there that are still to come.
 #[derive(Default)]
-struct Past { rim: Vec<Id>, here: BTreeMap<Id, Option<Arc<Lie>>>, out: BTreeSet<Id>, near: Vec<([f64; 2], f64, Option<Option<Arc<Lie>>>)>, own: Vec<([f64; 2], f64)> }
+struct Past { /** by level, the finest first */ rim: Vec<Round<Id>>, here: BTreeMap<Id, Option<Arc<Lie>>>, out: BTreeSet<Id>, near: Vec<([f64; 2], f64, Option<Option<Arc<Lie>>>)>, own: Vec<([f64; 2], f64)> }
 /// what is under a place that no tile of the map's own is under: ground, some that is on its way, or nothing at all
 enum Under { Ground(f64), Coming, Nothing }
 /// m: how near it is asked for, and how much further off before it is let go
@@ -262,6 +264,12 @@ pub const SEEN: f64 = 1700.0;
 
 /// how far a place is from a square, by the longer way
 fn square(mid: [f64; 2], half: f64, x: f64, z: f64) -> f64 { ((mid[0] - x).abs() - half).max((mid[1] - z).abs() - half).max(0.0) }
+
+/// the roads of a manifest in the web's order: its spine, then its branches
+fn chains(m: &Value) -> Vec<Vec<[f64; 2]>> {
+    let line = |b: &Value| -> Vec<[f64; 2]> { b["coords"].as_array().into_iter().flatten().filter_map(|c| Some([c[0].as_f64()?, c[1].as_f64()?])).collect() };
+    std::iter::once(line(&m["spine"])).chain(m["branches"].as_array().into_iter().flatten().map(line)).collect()
+}
 
 /// what lies on it is asked of the map itself
 impl Deref for Site { type Target = Plan; fn deref(&self) -> &Plan { &self.plan } }
@@ -285,7 +293,8 @@ impl Site {
         let outer = Outer::read(p, past.as_ref(), &anchor);
         let seams: Vec<_> = entries.keys().map(|k| (-1..=1).flat_map(|y| (-1..=1).map(move |x| (x, y))).filter_map(|(x, y)| { let o = (k.0.wrapping_add_signed(x), k.1.wrapping_add_signed(y)); if entries.contains_key(&o) { None } else { Some(((x, y), outer.over(o)?)) } }).collect()).collect();
         for (e, s) in entries.values_mut().zip(seams) { e.seam = s }
-        let past = Past { rim: outer.rim(|k| entries.contains_key(&k)), ..Past::default() };
+        let round = Round::new(entries.iter().map(|(k, e)| (*k, e.mid, e.half)));
+        let past = Past { rim: outer.rim(|k| entries.contains_key(&k)).chunk_by(|a, b| a.0 == b.0).map(|l| Round::new(l.iter().map(|i| { let t = &outer.tiles[i]; (*i, t.mid, t.half) }))).collect(), ..Past::default() };
         if entries.is_empty() { return Err("this map has no ground in its finest tiles".into()) }
         let bbox = [0, 1, 2, 3].map(|i| n(&m["bbox"][i]));
         let vt = &m["vt"];
@@ -295,7 +304,7 @@ impl Site {
         let cells = (!there.is_empty()).then(|| Cells { size: vt["size_m"].as_f64().unwrap_or(1000.0), dir: vt["dir"].as_str().unwrap_or("vt/0").into(), base: base.clone(), up: up.clone(), there, have: BTreeMap::new(), out: BTreeSet::new(), near: None, making: false, laid: false, net: None, netting: false });
         let wet = Arc::new(Wet::read(&m["water"]));
         let plan = Arc::new(Plan::of(vec![base]));
-        Ok(Site { waves: Default::default(), lee: Reach::default(), now: 0.0, water: Waters::of(&wet), beds: Beds::of(&wet, &plan), doors: Doors::default(), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan, network: network_of(&m), text, papers: vec![], night: None, green: None, bare: Arc::default(), ramps: Arc::default(), spots: vec![], tiles: BTreeMap::new(), drawn: BTreeMap::new(), broken: BTreeMap::new(), outer, anchor, past, files, out: BTreeSet::new(), todo: VecDeque::new(), here: Here::default(), quiet: None, last: [0.0; 2], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, built: None, reach: FAR, entries })
+        Ok(Site { waves: Default::default(), lee: Reach::default(), now: 0.0, water: Waters::of(&wet), beds: Beds::of(&wet, &plan), doors: Doors::default(), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan, network: network_of(&m), chains: chains(&m), manifest: Some(text), papers: vec![], night: None, green: None, bare: Arc::default(), ramps: Arc::default(), spots: vec![], tiles: BTreeMap::new(), drawn: BTreeMap::new(), broken: BTreeMap::new(), outer, anchor, past, files, out: BTreeSet::new(), todo: VecDeque::new(), here: Here::default(), quiet: None, last: [0.0; 2], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, built: None, reach: FAR, entries, round })
     }
     /// where the ground was last asked for
     pub fn last(&self) -> [f64; 2] { self.last }
@@ -313,6 +322,17 @@ impl Site {
     fn lying(&self) -> u64 { self.cells.as_ref().map_or(0, |c| c.have.values().map(|p| p.weight()).sum()) }
     /// does this map read what lies on it a piece at a time? Then `plan` is only what is near, and `laid` has the rest
     pub fn pieces(&self) -> bool { self.cells.is_some() }
+    /// The roads and the buildings there are to choose places from: all of them on a map in one piece, and on any other
+    /// those within `r` of a place that have been read by now. A road that is in several squares is given once.
+    pub fn round_about(&self, x: f64, z: f64, r: f64) -> (Vec<Arc<Road>>, Vec<Arc<Building>>) {
+        let Some(c) = &self.cells else { return (self.roads.iter().filter(|r| !r.link).cloned().collect(), self.buildings.clone()) };
+        let (lo, hi) = ([x - r, z - r], [x + r, z + r]);
+        let on = |p: &[f64; 2]| (0..2).all(|i| p[i] >= lo[i] && p[i] <= hi[i]);
+        let parts: Vec<_> = std::iter::once(&c.base).chain(c.over(lo, hi).filter_map(|k| c.have.get(&k))).collect();
+        let mut seen = std::collections::HashSet::new();
+        let roads = parts.iter().flat_map(|p| &p.roads).filter(|r| r.line.iter().any(on) && seen.insert((r.id.as_str(), r.mark(), r.line.len()))).cloned().collect();
+        (roads, parts.iter().flat_map(|p| &p.buildings).filter(|b| on(&b.mid)).cloned().collect())
+    }
     /// what lies on a tile and round it, for whoever builds it; none: it is still being read
     pub fn laid(&self, k: Key) -> Option<(Vec<Arc<Part>>, [f64; 2], [f64; 2])> {
         let (c, fine) = (self.cells.as_ref()?, self.tiles.get(&k)?.fine);
@@ -355,18 +375,22 @@ impl Site {
         v.into_iter().map(|t| t.1).collect()
     }
     /// the pieces of ground the map has within `r`, here or not, and how far off each is
-    pub fn off(&self, x: f64, z: f64, r: f64) -> impl Iterator<Item = (Key, f64)> + '_ { self.entries.iter().map(move |(k, e)| (*k, Self::away(e, x, z))).filter(move |o| o.1 < r && !self.broken.contains_key(&o.0)) }
+    pub fn off(&self, x: f64, z: f64, r: f64) -> impl Iterator<Item = (Key, f64)> + '_ { self.about(x, z, r).map(move |(k, e)| (k, Self::away(e, x, z))).filter(move |o| o.1 < r && !self.broken.contains_key(&o.0)) }
     pub fn within_reach(&self, x: f64, z: f64, r: f64) -> impl Iterator<Item = &Arc<Tile>> { self.tiles.iter().filter(move |(k, _)| Self::away(&self.entries[k], x, z) < r).map(|t| t.1) }
     /// is all the ground here that there is to be within `r`, as far as there is room for it?
-    pub fn there(&self, x: f64, z: f64, r: f64) -> bool { let r = r.min(self.reach); self.entries.iter().all(|(k, e)| Self::away(e, x, z) >= r || self.tiles.contains_key(k) || self.broken.contains_key(k)) }
+    pub fn there(&self, x: f64, z: f64, r: f64) -> bool { let r = r.min(self.reach); self.about(x, z, r).all(|(k, e)| Self::away(e, x, z) >= r || self.tiles.contains_key(&k) || self.broken.contains_key(&k)) }
     /// is it here within `r`, and has the sea been looked for since it came?
     pub fn known(&self, x: f64, z: f64, r: f64) -> bool { !self.dirty && self.there(x, z, r) }
     /// the ground one stands on, and what of it is ahead within `r`; `way`: where one looks
     pub fn ahead(&self, x: f64, z: f64, way: [f64; 2], r: f64) -> impl Iterator<Item = Key> + '_ {
-        self.entries.iter().filter(move |(_, e)| { let d = Self::away(e, x, z); d < 60.0 || d < r && (e.mid[0] - x) * way[0] + (e.mid[1] - z) * way[1] > -e.half * 0.7 }).map(|(k, _)| *k).filter(|k| !self.broken.contains_key(k))
+        self.about(x, z, r.max(60.0)).filter(move |(_, e)| { let d = Self::away(e, x, z); d < 60.0 || d < r && (e.mid[0] - x) * way[0] + (e.mid[1] - z) * way[1] > -e.half * 0.7 }).map(|(k, _)| k).filter(|k| !self.broken.contains_key(k))
     }
+    /// what the map has near a place, here or not, and a little more
+    fn about(&self, x: f64, z: f64, r: f64) -> impl Iterator<Item = (Key, &Entry)> { self.round.near(x, z, r).into_iter().map(|k| (k, &self.entries[&k])) }
+    /// the same of the ground past the map's own, the finest first
+    fn beyond(&self, x: f64, z: f64, r: f64) -> impl Iterator<Item = (Id, &outer::Far)> { self.past.rim.iter().flat_map(move |l| l.near(x, z, r)).map(|i| (i, &self.outer.tiles[&i])) }
     /// is all the ground here that one could drive on in the next seconds?
-    pub fn near(&self, x: f64, z: f64) -> bool { self.cells.as_ref().is_none_or(|c| c.laid && c.near.is_some_and(|(a, _)| (a[0] - x).long(a[1] - z) < AGAIN)) && self.entries.iter().all(|(k, e)| Self::away(e, x, z) >= FINE || self.tiles.contains_key(k) || self.broken.contains_key(k)) && self.past.rim.iter().all(|i| self.past.here.contains_key(i) || { let t = &self.outer.tiles[i]; square(t.mid, t.half, x, z) >= FINE }) }
+    pub fn near(&self, x: f64, z: f64) -> bool { self.cells.as_ref().is_none_or(|c| c.laid && c.near.is_some_and(|(a, _)| (a[0] - x).long(a[1] - z) < AGAIN)) && self.about(x, z, FINE).all(|(k, e)| Self::away(e, x, z) >= FINE || self.tiles.contains_key(&k) || self.broken.contains_key(&k)) && self.beyond(x, z, FINE).all(|(i, t)| self.past.here.contains_key(&i) || square(t.mid, t.half, x, z) >= FINE) }
     /// is the ground there as fine as it gets?
     pub fn fine(&self, x: f64, z: f64) -> bool { self.flat.iter().take_while(|t| t.2.fine).any(|t| (t.0[0] - x).abs() <= t.1 && (t.0[1] - z).abs() <= t.1) }
     /// m: how wide the squares are the map is looked over by
@@ -413,7 +437,7 @@ impl Site {
         if self.dirty { self.sea_at = None }
         self.look_for_sea(x, z);
         (self.quiet, self.last, self.dirty, self.asked) = (Some([x, z]), [x, z], false, 0);
-        let mut order: Vec<(f64, Key)> = self.entries.iter().map(|(k, e)| (Self::away(e, x, z), *k)).filter(|o| o.0 < FAR + SLACK).collect();
+        let mut order: Vec<(f64, Key)> = self.about(x, z, FAR + SLACK).map(|(k, e)| (Self::away(e, x, z), k)).filter(|o| o.0 < FAR + SLACK).collect();
         order.sort_by(|a, b| a.0.total_cmp(&b.0));
         // (more is kept than is asked for, so that nothing at the edge comes and goes)
         let (keep, reach) = (self.within(&order, 1.0).min(FAR + SLACK), self.within(&order, 0.88).min(FAR));
@@ -468,7 +492,7 @@ impl Site {
         // (a tile at the edge of the map waits for what lies past it: it is made to meet that)
         let mut first: BTreeMap<Id, f64> = BTreeMap::new();
         todo.retain(|a| { let Ask::Tile((k, _), d) = a else { return true }; let mut all = true; for (_, i) in &entries[k].seam { if !p.here.contains_key(i) { all = false; let o = first.entry(*i).or_insert(*d); *o = o.min(*d) } } all });
-        let near: Vec<(Id, f64)> = p.rim.iter().map(|i| { let t = &outer.tiles[i]; (*i, square(t.mid, t.half, x, z)) }).filter(|o| o.1 < ON).collect();
+        let near: Vec<(Id, f64)> = p.rim.iter().flat_map(|l| l.near(x, z, ON)).map(|i| { let t = &outer.tiles[&i]; (i, square(t.mid, t.half, x, z)) }).filter(|o| o.1 < ON).collect();
         p.here.retain(|i, _| { let t = &outer.tiles[i]; square(t.mid, t.half, x, z) < FAR * 1.3 });
         p.near = near.iter().map(|(i, _)| { let t = &outer.tiles[i]; (t.mid, t.half, p.here.get(i).cloned()) }).collect();
         p.own = order.iter().filter(|(d, k)| *d < ON && !tiles.contains_key(k) && !broken.contains_key(k)).map(|(_, k)| (entries[k].mid, entries[k].half)).collect();
@@ -487,7 +511,7 @@ impl Site {
         Under::Nothing
     }
     /// is there any ground at a place, the map's own or past it, here or not?
-    pub fn land(&self, x: f64, z: f64) -> bool { let on = |mid: [f64; 2], half: f64| square(mid, half + askew(half), x, z) == 0.0; self.entries.iter().any(|(k, e)| on(e.mid, e.half) && !self.broken.contains_key(k)) || self.past.rim.iter().any(|i| { let t = &self.outer.tiles[i]; on(t.mid, t.half) && !matches!(self.past.here.get(i), Some(None)) }) }
+    pub fn land(&self, x: f64, z: f64) -> bool { let on = |mid: [f64; 2], half: f64| square(mid, half + askew(half), x, z) == 0.0; self.about(x, z, 0.0).any(|(k, e)| on(e.mid, e.half) && !self.broken.contains_key(&k)) || self.beyond(x, z, 0.0).any(|(i, t)| on(t.mid, t.half) && !matches!(self.past.here.get(&i), Some(None))) }
     /// Is there nothing under a place, and nothing on its way? One can fly on for ever over it, and only fall into it.
     pub fn nothing(&self, x: f64, z: f64) -> bool { self.bare(x, z).is_none() && matches!(self.beneath(x, z), Under::Nothing) }
     /// What is to be asked for of what lies on the ground there is to be, as far off as the nearest tile that wants it; lets go of what lies on none.

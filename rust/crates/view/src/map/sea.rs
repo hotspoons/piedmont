@@ -3,7 +3,7 @@
 //! the picture. Each tile says how low its ground goes, and one that stays above the sea is never asked for.
 use super::cells::{Box4, Cell, WATER};
 use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, pack, terrain::{heights_slowly, Raster}};
-use piedmont_engine::files::breath;
+use piedmont_engine::{files::breath, round::Round};
 use piedmont_render::{Mesh, Patch, Sheet};
 use serde_json::Value;
 
@@ -20,7 +20,7 @@ const RUN: usize = 32;
 #[derive(Clone, Debug)]
 pub struct Tile { pub id: (u32, u32, u32), code: [f64; 2], bare: Option<[f64; 2]>, pub seen: Box4 }
 #[derive(Clone, Debug, Default)]
-pub struct Sea { pub dir: String, pub tiles: Vec<Tile>, /** how far apart a level's samples are, m */ step: Vec<(u32, f64)> }
+pub struct Sea { pub dir: String, pub tiles: Vec<Tile>, /** how far apart a level's samples are, m, and its tiles by where they are */ step: Vec<(u32, f64, Round<usize>)> }
 impl Sea {
     pub fn read(dir: &str, list: &[Value], anchor: &Anchor) -> Sea {
         let code = |v: &Value| Some([v["zmin"].as_f64()?, v["zscale"].as_f64()?]);
@@ -33,18 +33,19 @@ impl Sea {
             let p = [[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]].map(|[lon, lat]| anchor.to_local(lon, lat, 0.0));
             let of = |i: usize, f: fn(f64, f64) -> f64| p.iter().map(|p| p[i]).reduce(f).unwrap();
             let seen = [of(0, f64::min), of(1, f64::min), of(0, f64::max), of(1, f64::max)];
-            if !s.step.iter().any(|l| l.0 == z) { s.step.push((z, (seen[3] - seen[1]) / 512.0)) }
+            if !s.step.iter().any(|l| l.0 == z) { s.step.push((z, (seen[3] - seen[1]) / 512.0, Round::default())) }
             if dem[0].min(bare.map_or(f64::INFINITY, |b| b[0])) < LINE { s.tiles.push(Tile { id, code: dem, bare, seen }) }
         }
         s.step.sort_unstable_by_key(|l| l.0);
+        for l in &mut s.step { l.2 = Round::new(s.tiles.iter().enumerate().filter(|t| t.1.id.0 == l.0).map(|(i, t)| { let b = t.seen; (i, [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0], (b[2] - b[0]).max(b[3] - b[1]) / 2.0) })) }
         s
     }
     /// the tiles with sea in them for a picture that has so many dots to a metre: the coarsest whose sample is no more than two dots, and coarser still if that is too many
     pub fn want(&self, b: Box4, scale: f64) -> Vec<usize> {
         let mut k = self.step.iter().position(|l| l.1 * scale <= 2.0).unwrap_or(self.step.len().saturating_sub(1));
         loop {
-            let Some((z, _)) = self.step.get(k) else { return vec![] };
-            let v: Vec<usize> = self.tiles.iter().enumerate().filter(|(_, t)| t.id.0 == *z && t.seen[0] < b[2] && t.seen[2] > b[0] && t.seen[1] < b[3] && t.seen[3] > b[1]).map(|t| t.0).collect();
+            let Some((_, _, near)) = self.step.get(k) else { return vec![] };
+            let v: Vec<usize> = near.touch([b[0], b[1]], [b[2], b[3]]).into_iter().map(|i| (i, &self.tiles[i])).filter(|(_, t)| t.seen[0] < b[2] && t.seen[2] > b[0] && t.seen[1] < b[3] && t.seen[3] > b[1]).map(|t| t.0).collect();
             if v.len() <= MOST || k == 0 { return v }
             k -= 1;
         }

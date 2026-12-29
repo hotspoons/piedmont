@@ -74,7 +74,8 @@ interface Manifest { bbox: [number, number, number, number]; spine?: Baked; bran
 /** `siteplaces.ts`, on the Rust map. */
 function placesOf(): PlacesHost {
   let made: Manifest | null = null, roads: PlaceRoad[] | null = null, roofs: PlaceRoof[] | null = null
-  const map = () => (made ??= ask<Manifest>('map'))
+  // (on a map that comes in squares there is nothing until those round the player have)
+  const map = () => (made = made?.branches?.length ? made : ask<Manifest>('map'))
   const road = (b: Baked, urban: boolean): PlaceRoad => {
     const c = b.coords!, along = [0]
     for (let i = 1; i < c.length; i++) along.push(along[i - 1] + Math.hypot(c[i][0] - c[i - 1][0], c[i][1] - c[i - 1][1]))

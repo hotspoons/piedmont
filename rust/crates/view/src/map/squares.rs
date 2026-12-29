@@ -23,7 +23,7 @@ struct Held { cell: Cell, used: u64 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage { New, Asked, Ready }
 pub struct Squares {
-    files: Box<dyn Files<Made>>, stage: Stage, pub index: Option<Arc<Index>>,
+    files: Box<dyn Files<Made>>, stage: Stage, /** the manifest, where somebody has it already */ pub manifest: Option<String>, pub index: Option<Arc<Index>>,
     /// why there is no map
     pub why: Option<String>,
     /// none: there is nothing in that one
@@ -54,7 +54,7 @@ fn choose(levels: &[Level], b: Box4, sees: &dyn Fn(Box4) -> bool, most: usize) -
 }
 
 impl Squares {
-    pub fn new(files: Box<dyn Files<Made>>) -> Self { Squares { files, stage: Stage::New, index: None, why: None, held: HashMap::new(), asked: HashSet::new(), shown: vec![], wet: vec![], turn: 0, graph: None, reading: false, seek: None, seeking: false, way: None, races: None, raced: None, racing: false } }
+    pub fn new(files: Box<dyn Files<Made>>) -> Self { Squares { files, stage: Stage::New, manifest: None, index: None, why: None, held: HashMap::new(), asked: HashSet::new(), shown: vec![], wet: vec![], turn: 0, graph: None, reading: false, seek: None, seeking: false, way: None, races: None, raced: None, racing: false } }
     /// is anything still to come for the last picture
     pub fn waiting(&self) -> bool { self.stage == Stage::Asked && self.why.is_none() || !self.asked.is_empty() || self.seeking }
     /// is anything being made, for a picture or not
@@ -88,7 +88,9 @@ impl Squares {
     fn take(&mut self, g: &Gpu, s: &mut Scene, wait: bool) {
         if self.stage == Stage::New {
             self.files.want(Work::new(None, |_| async { doing("map"); Made::Shapes(shapes::make().await) }));
-            self.files.want(Work::new(Some("manifest.json".into()), |b| async move { doing("map"); Made::Index(Box::new(match b { Ok(b) => index::read(&b).await, Err(e) => Err(e) })) }));
+            // (it is not read a second time where the ground's own copy is still here)
+            let has = self.manifest.take();
+            self.files.want(Work::new(has.is_none().then(|| "manifest.json".into()), |b| async move { doing("map"); Made::Index(Box::new(match has.map_or(b, |t| Ok(t.into_bytes())) { Ok(b) => index::read(&b).await, Err(e) => Err(e) })) }));
             self.stage = Stage::Asked;
         }
         for i in 0..TAKEN {

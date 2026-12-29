@@ -19,6 +19,9 @@ pub const MAIN: &str = "import live from 'native'\nimport game from 'game:main'\
     let s = __num(10) >>> 0\nMath.random = () => { s = (s + 0x6d2b79f5) >>> 0; let t = Math.imul(s ^ (s >>> 15), s | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }\n\
     globalThis.__call = (what, dt) => what === 0 ? live.before(dt) : what === 1 ? live.frame(dt) : what === 2 ? live.state() : what === 3 ? live.stop() : live.abi\nlive.begin(game)";
 
+/// m: how far round the player a game chooses its places, on a map that is not read at once
+const ABOUT: f64 = 1500.0;
+
 pub trait Door {
     /// `a[0]` is which question
     fn num(&mut self, a: &[f64; 6], now: &mut [f64; NOW]) -> f64;
@@ -107,7 +110,13 @@ impl Door for Hands<'_> {
         let told = |r: Result<(), String>| r.map_or_else(Value::String, |()| Value::Null);
         match what {
             "map" => match &w.site {
-                Some(s) => serde_json::from_str::<Value>(&s.text).ok().map_or(Value::Null, |mut m| json!({ "bbox": m["bbox"].take(), "spine": m["spine"].take(), "branches": m["branches"].take(), "buildings": m["buildings"].take() })),
+                Some(s) => {
+                    let (at, ring) = (w.here(), |l: &[[f64; 2]]| l.iter().map(|p| json!([p[0], -p[1]])).collect::<Value>());
+                    let (roads, houses) = s.round_about(at[0], at[2], ABOUT);
+                    let roads: Value = roads.iter().map(|r| json!({ "coords": ring(&r.line), "name": Some(&r.name).filter(|n| !n.is_empty()), "ident": r.id, "lanes": r.lanes })).collect();
+                    let houses: Value = houses.iter().map(|b| json!({ "ring": ring(&b.ring), "area_m2": b.area, "height_m": b.height, "roof": (["", "flat", "pitched", "front"][usize::from(b.roof.min(3))]), "rect": b.rect.map(|r| json!({ "yaw_deg": r[2] })) })).collect();
+                    json!({ "bbox": s.bbox, "branches": roads, "buildings": houses })
+                }
                 None => json!({ "bbox": [-1000, -1000, 1000, 1000] }),
             },
             "vehicle" => json!(mode(w)),
@@ -387,4 +396,43 @@ pub fn hang(g: &mut Game, open: impl FnOnce(Rc<Link>, &mut dyn Door) -> Result<B
     })?;
     g.registry.add("program.frame", 50, Rate::Frame, move |w, dt| if !w.paused { b.borrow_mut().call(w, 1, dt); let n = b.borrow().link.now.get(); (w.input.hands, w.input.fight) = (n[40] > 0.5, n[41] > 0.5) })?;
     Ok(p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use piedmont_engine::{files::{Files, Work}, site::{Beside, Ground, Site}};
+    use std::collections::VecDeque;
+    const STREET: &str = r#"{"id": "r1", "name": "Main Street", "highway": "residential", "lanes": 2, "coords": [[100, 200, 5], [1300, 200, 5]]}"#;
+    const LANE: &str = r#"{"id": "r2", "highway": "residential", "coords": [[300, 200, 5], [300, 500, 5]]}"#;
+    const HALL: &str = r#"{"ring": [[400, 300], [430, 300], [430, 320], [400, 320]], "area_m2": 600, "height_m": 9, "roof": "flat", "rect": {"w": 30, "d": 20, "yaw_deg": 15}}"#;
+    /// two squares, and a street that goes through both and is written in both
+    #[derive(Default)]
+    struct Two(VecDeque<Ground>);
+    impl Files<Ground> for Two {
+        fn want(&mut self, w: Work<Ground>) {
+            let b = match w.name.as_deref() { None => Ok(String::new()), Some("vt/0/0_0.json") => Ok(format!(r#"{{"branches": [{STREET}, {LANE}], "buildings": [{HALL}]}}"#)), Some("vt/0/1_0.json") => Ok(format!(r#"{{"branches": [{STREET}]}}"#)), Some(n) => Err(format!("no {n}")) };
+            self.0.push_back(w.make(b.map(String::into_bytes)).finish())
+        }
+        fn arrived(&mut self, _: bool) -> Option<Ground> { self.0.pop_front() }
+    }
+    fn map(more: &str) -> Value {
+        let mut g = Game::bare();
+        let text = format!(r#"{{"slug": "x", "bbox": [-1000, -1000, 2000, 1000], "frame": {{"anchor": {{"lon": -76.7, "lat": 39, "h": 0}}}}, "layers": {{"pyramid": {{"dir": "pyr", "zmax": 14, "zmin": 14, "list": [{{"z": 14, "x": 9402, "y": 4642, "dem": {{"zmin": 0, "zscale": 1}}}}]}}}}, {more}}}"#);
+        let mut s = Site::read(text, Beside::default(), Box::<Two>::default()).unwrap();
+        s.settle(0.0, 0.0);
+        g.world.site = Some(s);
+        Hands(&mut g.world).ask("map", Value::Null)
+    }
+    #[test]
+    fn a_game_has_the_same_roads_and_roofs_whether_a_map_comes_whole_or_in_squares() {
+        let whole = map(&format!(r#""branches": [{STREET}, {LANE}], "buildings": [{HALL}]"#));
+        let cut = map(r#""branches": [], "buildings": [], "vt": {"size_m": 1000, "dir": "vt/0", "cells": [{"x": 0, "y": 0}, {"x": 1, "y": 0}]}"#);
+        let sorted = |m: &Value| { let mut v: Vec<String> = m["branches"].as_array().unwrap().iter().map(Value::to_string).collect(); v.sort(); v };
+        assert_eq!((sorted(&whole).len(), sorted(&whole)), (2, sorted(&cut)));
+        assert_eq!((&whole["bbox"], &whole["buildings"]), (&cut["bbox"], &cut["buildings"]));
+        let (road, roof) = (&whole["branches"][0], &whole["buildings"][0]);
+        assert_eq!((&road["name"], &road["coords"][1], &road["lanes"]), (&json!("Main Street"), &json!([1300.0, 200.0]), &json!(2.0)));
+        assert_eq!((&roof["roof"], &roof["height_m"], &roof["area_m2"], &roof["rect"]["yaw_deg"], &roof["ring"][2]), (&json!("flat"), &json!(9.0), &json!(600.0), &json!(15.0), &json!([430.0, 320.0])));
+    }
 }

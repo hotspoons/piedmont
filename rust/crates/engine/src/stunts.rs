@@ -383,7 +383,7 @@ fn by_rule(w: &mut World) {
 struct Stands { id: String, /** the ground under it was as fine as it gets */ fine: bool, /** what lies under the ways to it and from it */ joins: Vec<Bare>, lanes: Vec<Vec<Pose>>, faces: Vec<Face>, body: RigidBodyHandle, /** lowest and highest corner of all of it */ span: [V; 2] }
 /// the stunts of a world
 #[derive(Default)]
-pub struct Stunts { pub list: Vec<Fixture>, up: Vec<Stands>, roads: Vec<Vec<V>>, /** another number whenever something stands that did not */ pub stamp: u64 }
+pub struct Stunts { pub list: Vec<Fixture>, up: Vec<Stands>, roads: Vec<Vec<[f64; 2]>>, /** another number whenever something stands that did not */ pub stamp: u64 }
 /// m: one is stood up when somebody is this near, and there is ground under all of it
 const NEAR: f64 = 900.0;
 /// m from the way: where a car is held to it with all of the force, and where no more; and how far ahead it looks, s and m
@@ -456,7 +456,7 @@ impl World {
         let bad = check(&list, doc);
         list.retain(|f| size(&f.piece).is_some());
         if !list.is_empty() {
-            let roads = if list.iter().any(|f| matches!(f.entry, End::Road { .. }) || matches!(f.exit, End::Road { .. })) { self.site.as_ref().map_or(vec![], |s| chains(&s.text)) } else { vec![] };
+            let roads = if list.iter().any(|f| matches!(f.entry, End::Road { .. }) || matches!(f.exit, End::Road { .. })) { self.site.as_ref().map_or(vec![], |s| s.chains.clone()) } else { vec![] };
             self.put(Stunts { list, roads, ..Default::default() })
         }
         self.take::<Ruled>();
@@ -476,20 +476,14 @@ impl World {
     }
     pub fn stunts(&self) -> Option<&Stunts> { self.get() }
 }
-/// the roads of a manifest in the web's order: its spine, then its branches
-fn chains(manifest: &str) -> Vec<Vec<V>> {
-    let m: Value = serde_json::from_str(manifest).unwrap_or_default();
-    let line = |b: &Value| -> Vec<V> { b["coords"].as_array().into_iter().flatten().filter_map(|c| Some([c[0].as_f64()?, c[1].as_f64()?, c[2].as_f64().unwrap_or(0.0)])).collect() };
-    std::iter::once(line(&m["spine"])).chain(m["branches"].as_array().into_iter().flatten().map(line)).collect()
-}
 /// a place so far along a line, and the way it goes there
-fn along(line: &[V], s: f64) -> Option<(V, [f64; 2])> {
+fn along(line: &[[f64; 2]], s: f64) -> Option<([f64; 2], [f64; 2])> {
     if s < 0.0 { return None }
     let mut run = 0.0;
     for w in line.windows(2) {
         let (dx, dy) = (w[1][0] - w[0][0], w[1][1] - w[0][1]);
         let l = dx.hypot(dy);
-        if l > 0.0 && s <= run + l { let k = (s - run) / l; return Some(([w[0][0] + dx * k, w[0][1] + dy * k, w[0][2] + (w[1][2] - w[0][2]) * k], [dx / l, dy / l])) }
+        if l > 0.0 && s <= run + l { let k = (s - run) / l; return Some(([w[0][0] + dx * k, w[0][1] + dy * k], [dx / l, dy / l])) }
         run += l
     }
     None
