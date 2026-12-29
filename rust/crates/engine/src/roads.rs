@@ -20,6 +20,8 @@ pub struct Roads {
     /// half length, height and width of each model, m
     pub models: Vec<[f64; 3]>,
     bodies: std::collections::BTreeMap<usize, RigidBodyHandle>,
+    /// how often its streets were others
+    pub streets: u32,
 }
 impl Roads {
     pub fn new(net: Network, seed: u32, n: usize, models: Vec<[f64; 3]>) -> Self {
@@ -28,10 +30,11 @@ impl Roads {
         // (on a large map the streets come later)
         if empty { for _ in 0..n { t.d.add(2.3, true); } }
         let was = t.d.cars.iter().map(|c| (c.x, c.y, c.yaw)).collect();
-        Roads { t, was, left: 0.0, turn: 0, luck: Rng::new(seed ^ 0x5bd1), taken: BTreeSet::new(), models, bodies: Default::default() }
+        Roads { t, was, left: 0.0, turn: 0, luck: Rng::new(seed ^ 0x5bd1), taken: BTreeSet::new(), models, bodies: Default::default(), streets: 0 }
     }
     /// Other streets, those of another part of a large map. Whoever drives on one that is still there drives on.
     pub fn streets(&mut self, net: Network) {
+        self.streets += 1;
         let old = std::mem::replace(&mut self.t.d, Drivers::new(net, Rng::new(1)));
         let ids: HashMap<&str, usize> = self.t.d.net.roads.iter().enumerate().map(|(i, r)| (r.id.as_str(), i)).collect();
         let put: Vec<_> = old.cars.iter().map(|c| ids.get(old.net.roads.get(c.road).map_or("", |r| r.id.as_str())).copied().filter(|_| !c.out && c.curve.is_none())).collect();

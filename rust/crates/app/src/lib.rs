@@ -8,6 +8,7 @@ mod mac;
 mod win;
 pub mod options;
 pub mod pad;
+mod pace;
 mod shot;
 mod window;
 
@@ -38,6 +39,7 @@ pub fn main(extend: impl Fn(&mut Game) -> Result<(), String>) -> ExitCode {
 fn play(mut o: Options, extend: Extend) -> Result<(), String> {
     place::tidy(place::KEEP);
     let (g, program) = begin(&mut o, extend)?;
+    if !o.pace.is_empty() { return pace::run(g, &o) }
     if o.shot.is_some() || o.headless { shot::run(g, &o, program) } else { window::run(g, o, &|o| begin(o, extend).map(|g| g.0)) }
 }
 /// The map that is asked for, or the one of that name that came with the program where the other cannot be had.

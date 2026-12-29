@@ -1,29 +1,34 @@
 //! What an operating system gives the engine: files read on threads, a clock, and a wait for the next picture.
 pub mod place;
 pub use place::Place;
-use piedmont_engine::{files::{Files, Work}, site::{Beside, Site, OUTER}};
-use std::{path::Path, sync::{mpsc, Arc, Mutex, OnceLock}, time::{Duration, Instant}};
+use piedmont_engine::{files::{Files, Work}, hand::least, site::{Beside, Site, OUTER}};
+use std::{path::Path, sync::{mpsc, Arc, Condvar, Mutex, OnceLock}, time::{Duration, Instant}};
 
-/// files of one place, each read and made into something on one of a few threads
-pub struct Disk<T> { ask: mpsc::Sender<Work<T>>, got: mpsc::Receiver<T>, out: usize }
+/// what is to be made, and whether nobody wants it any more
+type Shelf<T> = (Mutex<(Vec<Work<T>>, bool)>, Condvar);
+/// files of one place, each read and made into something on one of a few threads, the nearest first
+pub struct Disk<T> { shelf: Arc<Shelf<T>>, got: mpsc::Receiver<T>, out: usize }
 impl<T: Send + 'static> Disk<T> {
     pub fn new(at: &Place, name: &str) -> Self {
-        let (ask, jobs) = mpsc::channel::<Work<T>>();
+        let shelf: Arc<Shelf<T>> = Arc::new((Mutex::new((vec![], false)), Condvar::new()));
         let (done, got) = mpsc::channel();
-        let jobs = Arc::new(Mutex::new(jobs));
         for _ in 0..at.hands() {
-            let (jobs, done, at) = (jobs.clone(), done.clone(), at.clone());
+            let (shelf, done, at) = (shelf.clone(), done.clone(), at.clone());
             std::thread::Builder::new().name(name.into()).spawn(move || loop {
-                let Ok(w) = jobs.lock().unwrap().recv() else { return };
+                let w = {
+                    let mut s = shelf.0.lock().unwrap();
+                    loop { if s.1 { return } if let Some(i) = least(s.0.iter().map(|w| w.off)) { break s.0.remove(i) } s = shelf.1.wait(s).unwrap() }
+                };
                 let bytes = w.name.as_ref().map_or(Ok(vec![]), |n| at.read(n));
                 if done.send(w.make(bytes).finish()).is_err() { return }
             }).expect("a thread");
         }
-        Disk { ask, got, out: 0 }
+        Disk { shelf, got, out: 0 }
     }
 }
+impl<T> Drop for Disk<T> { fn drop(&mut self) { if let Ok(mut s) = self.shelf.0.lock() { *s = (vec![], true) } self.shelf.1.notify_all() } }
 impl<T: Send + 'static> Files<T> for Disk<T> {
-    fn want(&mut self, w: Work<T>) { if self.ask.send(w).is_ok() { self.out += 1 } }
+    fn want(&mut self, w: Work<T>) { self.shelf.0.lock().unwrap().0.push(w); self.shelf.1.notify_one(); self.out += 1 }
     fn arrived(&mut self, wait: bool) -> Option<T> {
         let t = if wait && self.out > 0 { self.got.recv().ok() } else { self.got.try_recv().ok() };
         self.out -= usize::from(t.is_some());

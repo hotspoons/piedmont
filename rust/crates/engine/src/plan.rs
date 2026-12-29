@@ -1,7 +1,7 @@
 //! What lies on a map's ground and does not change: its roads, drives, walks, houses and what the land is used for.
 //! `x` is metres east, `z` metres south. It is read once and shared by whoever stands on it and whoever draws it.
 use piedmont_core::Long;
-use crate::{bridge::{Bridges, Deck, Decks}, files::{breath, Work}, part::Part, power::Power, stand::Stood, tunnel::Dry};
+use crate::{bridge::{Bridges, Deck, Decks}, files::{breath, Work}, lots::{Lot, Paved}, part::Part, power::Power, stand::Stood, tunnel::Dry};
 use serde_json::Value;
 use std::{collections::{HashMap, HashSet}, fmt::Write, ops::Deref, sync::Arc};
 
@@ -195,7 +195,7 @@ pub fn ears(ring: &[P]) -> Vec<[usize; 3]> {
         let m = left.len();
         let ear = (0..m).find(|&i| {
             let (a, b, c) = (ring[left[(i + m - 1) % m]], ring[left[i]], ring[left[(i + 1) % m]]);
-            cross(a, b, c) > 0.0 && !left.iter().enumerate().any(|(k, &p)| k != i && k != (i + 1) % m && k != (i + m - 1) % m && { let p = ring[p]; cross(a, b, p) >= 0.0 && cross(b, c, p) >= 0.0 && cross(c, a, p) >= 0.0 })
+            cross(a, b, c) > 0.0 && !left.iter().enumerate().any(|(k, &p)| k != i && k != (i + 1) % m && k != (i + m - 1) % m && { let p = ring[p]; /* (where a hole is joined to its ring, corners lie on one another) */ p != a && p != b && p != c && cross(a, b, p) >= 0.0 && cross(b, c, p) >= 0.0 && cross(c, a, p) >= 0.0 })
         });
         let i = ear.unwrap_or(0);
         out.push([left[(i + m - 1) % m], left[i], left[(i + 1) % m]]);
@@ -253,8 +253,10 @@ pub struct Plan {
     pub paths: Ways,
     pub walks: Ways,
     pub decks: Decks, pub power: Power, pub stood: Stood,
+    /// what is walked on and railways, each with what it is made of as its name
+    pub trails: Ways,
     /// open ground that is paved
-    pub lots: Vec<Arc<Vec<P>>>,
+    pub lots: Vec<Arc<Lot>>, paved: Paved,
     pub buildings: Vec<Arc<Building>>, /** which of them stand where, by squares */ homes: HashMap<(i32, i32), Vec<u32>>, land: Vec<Arc<Land>>,
 }
 /// is the same way in two files? Then one of them is enough
@@ -266,21 +268,21 @@ impl Plan {
     /// What pieces of a map have between two corners, west and north first. Lines that go on past them are whole, and are only found within them.
     pub async fn join(parts: &[Arc<Part>], lo: P, hi: P) -> Plan {
         let over = |l: &[P]| { let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN]; for p in l { b = [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])] } b[0] <= hi[0] && b[1] <= hi[1] && b[2] >= lo[0] && b[3] >= lo[1] };
-        let mut ways = [const { vec![] }; 3];
+        let mut ways = [const { vec![] }; 4];
         for (k, to) in ways.iter_mut().enumerate() {
             let mut seen = HashSet::new();
-            for p in parts { for r in [&p.roads, &p.paths, &p.walks][k] { if over(&r.line) && (parts.len() == 1 || seen.insert(who(r))) { to.push(r.clone()) } } breath().await }
+            for p in parts { for r in [&p.roads, &p.paths, &p.walks, &p.trails][k] { if over(&r.line) && (parts.len() == 1 || seen.insert(who(r))) { to.push(r.clone()) } } breath().await }
         }
         let (mut lots, mut buildings, mut land) = (vec![], vec![], vec![]);
         for p in parts {
-            lots.extend(p.lots.iter().filter(|l| over(l)).cloned());
+            lots.extend(p.lots.iter().filter(|l| l.near(lo, hi, 0.0)).cloned());
             buildings.extend(p.buildings.iter().filter(|b| (0..2).all(|i| b.mid[i] >= lo[i] && b.mid[i] <= hi[i])).cloned());
             land.extend(p.land.iter().filter(|l| (0..2).all(|i| l.lo[i] - 40.0 <= hi[i] && l.hi[i] + 40.0 >= lo[i])).cloned());
             breath().await;
         }
         // the smaller first: a lawn in a quarter says more of itself than the quarter does
         land.sort_by(|a: &Arc<Land>, b| a.size.total_cmp(&b.size));
-        let [mut roads, paths, walks] = ways;
+        let [mut roads, paths, walks, trails] = ways;
         let circles: Vec<_> = roads.iter().flat_map(|r: &Arc<Road>| r.circles().map(Arc::new)).collect();
         let links = Road::links(&roads);
         roads.extend(circles);
@@ -310,8 +312,8 @@ impl Plan {
         breath().await;
         let mut decks = Decks::new(up);
         decks.dry = roads.iter().flat_map(|r| r.low.iter().copied()).collect();
-        let mut out = Plan { lots, buildings, homes, land, power, stood, decks, ..Plan::default() };
-        for (to, from) in [(&mut out.roads, roads), (&mut out.paths, paths), (&mut out.walks, walks)] { *to = Ways::between(from, lo, hi); breath().await }
+        let mut out = Plan { paved: Paved::of(&lots, lo, hi), lots, buildings, homes, land, power, stood, decks, ..Plan::default() };
+        for (to, from) in [(&mut out.roads, roads), (&mut out.paths, paths), (&mut out.walks, walks), (&mut out.trails, trails)] { *to = Ways::between(from, lo, hi); breath().await }
         out
     }
     /// How the land is kept there; none: nobody says. Town goes on for 40 m past the last house plot.
@@ -327,6 +329,8 @@ impl Plan {
     pub fn inside(&self, x: f64, z: f64, pad: f64) -> bool { self.homes(x, z, 250.0).filter(|b| (b.mid[0] - x).abs() < 250.0 && (b.mid[1] - z).abs() < 250.0).any(|b| within(&b.ring, x, z) || (pad > 0.0 && from_ring(&b.ring, x, z) < pad)) }
     /// metres past the edge of the nearest pavement, less than nothing on it; none: nowhere near one
     pub fn edge(&self, x: f64, z: f64) -> Option<f64> { match (self.kerb(x, z), self.paths.edge(x, z, |_| true).map(|h| h.d)) { (Some(a), Some(b)) => Some(a.min(b)), (a, b) => a.or(b) } }
+    /// is it a car park there?
+    pub fn parked(&self, x: f64, z: f64) -> bool { self.paved.has(x, z) }
     /// the same of roads alone, whatever drives and alleys there are
     pub fn kerb(&self, x: f64, z: f64) -> Option<f64> { self.roads.edge(x, z, |_| true).map(|h| h.d) }
 }
