@@ -32,6 +32,8 @@ pub const SEASONS: [(&str, Season); 4] = [
 pub struct Weather { pub grey: f64, pub tint: u32, pub fog: f64 }
 impl Default for Weather { fn default() -> Self { Weather { grey: 0.0, tint: 0xffffff, fog: 1.0 } } }
 
+/// the colour of a town's lamps together, some of them white by now and most not yet; as bright as 0.15
+const TOWN: Rgb = [0.21, 0.144, 0.09];
 /// how much of what falls on level ground goes back up
 const BOUNCE: Rgb = [0.13, 0.125, 0.085];
 
@@ -76,8 +78,8 @@ fn daylight(m: &Model, up: f64, grey: f64, tint: Rgb) -> Daylight {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Lit { pub lamp: [f32; 4], pub sun: [f32; 4], pub sky: [f32; 4], pub ground: [f32; 4] }
 /// The light, kept from picture to picture: the air is worked out again when the sun has moved enough to see.
-pub struct Sun { pub season: Season, /** what a game may change (`engine/looks.rs`) */ pub look: Numbers, pub weather: Weather, /** what the last sky gave the clouds, and their storms */ pub lit: Lit, pub over: crate::clouds::Sky, model: Option<(f64, f64, Model)>, shut: f64, table: (f64, Arc<Vec<f32>>), stamp: u64, iris: f64 }
-impl Default for Sun { fn default() -> Self { Sun { season: SEASONS[2].1, look: Numbers::default(), weather: Weather::default(), lit: Lit::default(), over: Default::default(), model: None, shut: f64::NAN, table: (f64::NAN, Arc::new(vec![])), stamp: 0, iris: 1.0 } } }
+pub struct Sun { pub season: Season, /** what a game may change (`engine/looks.rs`) */ pub look: Numbers, pub weather: Weather, /** how many times the sky's own light the towns round about add to it, as high as the eye is */ pub town: f64, /** what a stroke of lightning adds at this moment */ pub flash: f64, /** what the last sky gave the clouds, and their storms */ pub lit: Lit, pub over: crate::clouds::Sky, model: Option<(f64, f64, Model)>, shut: f64, table: (f64, Arc<Vec<f32>>), stamp: u64, iris: f64 }
+impl Default for Sun { fn default() -> Self { Sun { season: SEASONS[2].1, look: Numbers::default(), weather: Weather::default(), town: 0.0, flash: 0.0, lit: Lit::default(), over: Default::default(), model: None, shut: f64::NAN, table: (f64::NAN, Arc::new(vec![])), stamp: 0, iris: 1.0 } } }
 impl Sun {
     pub fn of(season: Season) -> Self { Sun { season, ..Default::default() } }
     /// `ms`: the time, UTC; `at`: degrees east and north; `look`: which way the picture is taken; `floor`: how high the ground is; `dt`: seconds since the last, or none for a picture on its own
@@ -98,9 +100,12 @@ impl Sun {
         // 0x05080f with its colour raised by 1.44
         let night_sky = [0.0000835, 0.0013948, 0.004777];
         let golden = (1.0 - (up - 4.0).abs() / 10.0).max(0.0) * day;
+        // The light of the towns, as it was measured over the map: the air throws it back, warm and low in the sky, and a cloud
+        // over it three times as much. Between two lamps it is what one sees by
+        let town = by(TOWN, self.town * (1.0 + 2.0 * w.grey) * night);
         let season = hex(s.sky);
-        let horizon = mix(mix(mix(season, hex(w.tint), w.grey), hex(0xe8a765), (golden * 0.45).min(0.9)), night_sky, night * 0.985);
-        let zenith = mix(mix(mix(season, hex(0x4f86d2), 0.55), hex(w.tint), w.grey), night_sky, night * 0.99);
+        let horizon = mix(mix(mix(season, hex(w.tint), w.grey), hex(0xe8a765), (golden * 0.45).min(0.9)), add(night_sky, by(town, 0.0075)), night * 0.985);
+        let zenith = mix(mix(mix(season, hex(0x4f86d2), 0.55), hex(w.tint), w.grey), add(night_sky, by(town, 0.0022)), night * 0.99);
         // the lamp is the sun, and the moon once that is well down
         let mut lamp = if up < -4.0 && moon[1] > 0.05 { moon } else { dir };
         lamp[1] = lamp[1].max(0.02);
@@ -111,9 +116,10 @@ impl Sun {
         // (the lamp is the sun above the clouds: they throw their own shadow)
         let sun = add(by(l.top, day), by(lamp_colour, s.sun.1 * night * moonlight));
         // no night outdoors is black: there is the air's own glow
-        let around = s.ambient.2 * (1.0 + 0.5 * w.grey) * night * (k[Knob::NightAmbient] * 5.2 + 1.2 * moonlight) / PI;
-        let over = by(add(by(l.sky, day * 1.15 / PI), by(mix(hex(s.ambient.0), hex(0x3d4f76), night), around)), k[Knob::SkyLight] * k[Knob::Ambient]);
-        let under = by(add(by(l.ground, day), by(mix(hex(s.ambient.1), hex(0x141b2b), night), around)), k[Knob::SkyLight] * k[Knob::Ambient]);
+        let own = s.ambient.2 * k[Knob::NightAmbient] * 5.2 / PI;
+        let around = s.ambient.2 * (1.0 + 0.5 * w.grey) * night * (k[Knob::NightAmbient] * 5.2 + 1.2 * moonlight) / PI + self.flash / PI;
+        let over = by(add(add(by(l.sky, day * 1.15 / PI), by(mix(hex(s.ambient.0), hex(0x3d4f76), night), around)), by(town, own * 0.09)), k[Knob::SkyLight] * k[Knob::Ambient]);
+        let under = by(add(add(by(l.ground, day), by(mix(hex(s.ambient.1), hex(0x141b2b), night), around)), by(town, own * 0.02)), k[Knob::SkyLight] * k[Knob::Ambient]);
         // open ground under this sun and sky is the camera's grey; an evening keeps its gold and a night its lamps
         let (seen, white) = (add(by(l.sun, dir[1].max(0.0)), l.sky), k[Knob::WhiteBalance] * day * (1.0 - 0.75 * low));
         let lum = luminance(seen);
@@ -128,7 +134,7 @@ impl Sun {
         let (foot, tip, tall, dry, dead) = s.grass;
         let grade = |c: Rgb| { let y = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]; c.map(|v| (y + (v - y) * 0.9).max(0.0)) };
         let mean = by(mix(mix(hex(foot), hex(tip), 0.3 * dry), hex(0xa39677), dead * 0.8), 0.72);
-        self.lit = Lit { lamp: v4(lamp, 0.0), sun: v4(by(sun, 1.0 / PI), 0.0), sky: v4(add(by(l.dome, day), by(night_sky, night)), 0.0), ground: v4(by(l.ground, day), 0.0) };
+        self.lit = Lit { lamp: v4(lamp, 0.0), sun: v4(by(sun, 1.0 / PI), 0.0), sky: v4(add(by(l.dome, day), by(night_sky, night)), 0.0), ground: v4(add(by(l.ground, day), by(town, 0.012)), 0.0) };
         let light = Light {
             lamp: v4(lamp, night), sun: v4(by(sun, 1.0 / PI), 0.0), sky: v4(over, 0.0), side: v4(by(add(over, under), 0.5), 0.0), ground: v4(under, 0.0),
             zenith: v4(mix(zenith, l.zenith, day), k[Knob::SunGlow] * open), horizon: v4(mix(horizon, l.away, day), low * open), toward: v4(mix(horizon, l.toward, day), 0.0),
@@ -161,6 +167,14 @@ mod tests {
                 for (i, v) in m.sun.iter().chain(&m.sky).chain(&m.zenith).chain(&m.toward).chain(&m.away).chain([&sum]).enumerate() { near(*v, n[2 + i], 1e-6, &format!("sky {} number {i}", n[0])) }
             }
         }
+    }
+    #[test]
+    fn a_town_lights_its_night_and_a_cloud_more() {
+        let night = 1_782_061_200_000.0 + 43_200_000.0;
+        let lum = |town, grey, hours: f64| { let mut s = Sun { town, weather: Weather { grey, ..Default::default() }, ..Default::default() }; let l = s.sky(night + hours * 3_600_000.0, [-76.7, 39.0], [1.0, 0.0, 0.0], 0.0, None).light; [l.sky, l.horizon].map(|c| luminance([0, 1, 2].map(|i| f64::from(c[i])))) };
+        let (wood, town, shut) = (lum(0.0, 0.0, 0.0), lum(9.0, 0.0, 0.0), lum(9.0, 1.0, 0.0));
+        assert!((0..2).all(|i| town[i] > 1.3 * wood[i] && shut[i] > 1.5 * town[i]) && town[0] < 4.0 * wood[0], "{wood:?} {town:?} {shut:?}");
+        assert_eq!(lum(0.0, 0.0, 12.0), lum(9.0, 0.0, 12.0));
     }
     #[test]
     fn a_noon_is_bright_and_a_night_is_not() {

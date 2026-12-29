@@ -1,5 +1,6 @@
 //! The renderer, the same in a window and in a page: a device, something to draw on and plain scene data come in. It
 //! knows no window, file, thread or clock, and nothing of the game.
+mod bolt;
 mod chart;
 mod clouds;
 mod data;

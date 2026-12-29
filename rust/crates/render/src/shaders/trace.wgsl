@@ -165,32 +165,38 @@ fn shafts(d: vec3f, y0: f32, h2: f32, dither: f32) -> Deck {
   // (from among it the near is haze; from the dry it stands there however near)
   let among = select(0.0, smoothstep(0.02, 0.12, rain_at(frame.eye.xz, max(y0, 0.0))), y0 < told.storm.x);
   let near = mix(vec2f(300, 900), vec2f(1500, 4500), among);
-  let grow = pow(r1 / r0, 1.0 / 26.0); let toward = dot(d, told.lamp.xyz);
+  let grow = pow(r1 / r0, 1.0 / 18.0) - 1.0; let toward = dot(d, told.lamp.xyz);
   // the drops throw most of the light on, and a wide glow stands round a low sun
-  let sun = told.sun.rgb * told.way.z * (1.0 - 0.95 * told.sheet.z) * 0.25 * mix(1.0, min(lobe(toward, 0.72), 9.0), 0.7);
-  var t = r0; var tau = 0.0; var far = 0.0; var thick = 0.0; var glow = vec3f(0);
-  for (var i = 0; i < 26; i++) {
-    let dt = t * (grow - 1.0); let m = t + dt * dither;
+  let sun = told.sun.rgb * told.way.z * (1.0 - 0.95 * told.sheet.z) * 0.16 * mix(1.0, min(lobe(toward, 0.72), 4.0), 0.7);
+  var t = r0; var tau = 0.0; var far = 0.0; var thick = 0.0; var glow = vec3f(0); var creep = 0;
+  for (var i = 0; i < 60; i++) {
+    if (t >= r1) { break; }
+    // long strides through dry air, short ones in the rain: a shaft is some hundreds of metres across
+    let dt = min(select(t * grow, max(160.0, t * 0.03), creep > 0), r1 - t); let m = t + dt * dither;
     let p = frame.eye.xz + d.xz * m; let y = max(y0 + d.y * m + h2 * m * m, 0.0);
     let a = rain_at(p, y);
-    if (a > 0.004) {
-      // it falls in bundles a kilometre or so across, and in finer strands; both slant as it does
-      let q = p - told.fall.xy * y - wind;
-      let bundle = field(q / 21000.0).g * 0.7 + field(q.yx / 6100.0 + 0.4).g * 0.3;
-      let s = 0.0052 * told.fall.w * a * (0.2 + 1.6 * smoothstep(0.3, 0.7, bundle)) * smoothstep(near.x, near.y, m) * dt;
-      let w = exp(-tau) * (1.0 - exp(-s));
-      tau += s; far += m * w; thick += a * w;
-      if (w > 0.002 && told.lamp.y > 0.0) { glow += w * sun * sun_in_rain(p, y); }
-      if (told.flash.w > 0.0) { let f = (vec3f(p.x, y, p.y) - told.flash.xyz) * 0.001; glow += w * FLASH * told.flash.w * 2.0 / (1.0 + 1.3 * dot(f, f)); }
-      if (tau > 5.0) { break; }
-    }
+    if (a <= 0.004) { creep = max(creep - 1, 0); t += dt; continue; }
+    // (the long one that found it goes back to where it set out)
+    if (creep == 0) { creep = 10; continue; }
+    creep = max(creep, 3);
+    // It falls in bundles a kilometre or so across, and in finer strands; both slant as it does. Nearly all of it comes
+    // down in a few of them: light falls between, and each stands before the others
+    let q = p - told.fall.xy * y - wind;
+    let bundle = smoothstep(0.36, 0.7, field(q / 11000.0).g) * (0.35 + 1.3 * smoothstep(0.3, 0.7, field(q.yx / 3100.0 + 0.4).g));
+    let much = a * (0.08 + 1.3 * bundle);
+    let s = 0.0024 * told.fall.w * much * smoothstep(near.x, near.y, m) * dt;
+    let w = exp(-tau) * (1.0 - exp(-s));
+    tau += s; far += m * w; thick += much * w;
+    if (w > 0.004 && told.lamp.y > 0.0) { glow += w * sun * sun_in_rain(p, y); }
+    if (told.flash.w > 0.0) { let f = (vec3f(p.x, y, p.y) - told.flash.xyz) * 0.001; glow += w * FLASH * told.flash.w * 2.0 / (1.0 + 1.3 * dot(f, f)); }
+    if (tau > 4.0) { break; }
     t += dt;
   }
   let hide = 1.0 - exp(-tau);
   if (hide < 0.004) { return none; }
   let at = far / hide;
   // day comes to it from the side only: the more falls, the more cloud stands over it
-  let c = told.sky.rgb * mix(0.62, 0.3, thick / hide) + told.bounce.rgb * 0.12;
+  let c = told.sky.rgb * mix(0.55, 0.12, smoothstep(0.0, 0.55, thick / hide)) + told.bounce.rgb * 0.1;
   let keep = 1.0 - smoothstep(REACH * 0.7, REACH, at);
   return Deck(vec4f((c * hide + glow) * keep, hide * keep), at);
 }
@@ -271,11 +277,13 @@ fn lay(s: ptr<function, Sum>, k: ptr<function, Deck>, now: f32) {
     var dt = (t + 400.0) * grow;
     let p = vec3f(frame.eye.x + d.x * t, y0 + d.y * t + h2 * t * t, frame.eye.z + d.z * t);
     let aloft = p.y > low_top;
-    if (aloft) { dt = max(dt, 160.0 + t * 0.011); }
+    // (from up there too: what `steps` gives over the whole way would cut a tower ten kilometres off into bands)
+    if (aloft) { let own = 160.0 + t * 0.011; dt = select(max(dt, own), own, y0 >= low_top); }
+    else if (stormy && y0 >= low_top) { dt = min(dt, 250.0 + t * 0.018); }
     let b = body(p);
     if (b.x + b.y + b.w <= 0.0) {
       if (creep > 0) { creep--; t += dt * 0.5; continue; }
-      leapt = select(0.0, dt * 1.9, aloft);
+      leapt = select(0.0, dt * 1.9, aloft || (stormy && y0 >= low_top));
       t += dt * 1.8;
       continue;
     }

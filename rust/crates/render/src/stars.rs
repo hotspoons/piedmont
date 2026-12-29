@@ -44,7 +44,7 @@ impl Stars {
         self.now = (self.mags.partition_point(|m| *m < n.faintest) as u32, self.wants && self.plate.is_some());
         let [a, b, c] = n.turn;
         // (a star is about as many dots wide whatever the picture's size)
-        let wide = (5.9 * high as f32 / 900.0).max(1.25);
+        let wide = (high as f32 / 900.0).max(1.0);
         g.queue.write_buffer(&self.told, 0, bytes(&[[a[0], a[1], a[2], n.faintest], [b[0], b[1], b[2], n.stars], [c[0], c[1], c[2], n.band], [n.dip, n.air, wide, n.halo]]));
     }
     /// how many triangles, and draws

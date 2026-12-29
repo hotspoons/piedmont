@@ -27,8 +27,6 @@ Each is nearly alone in its files.
 | Undergrowth, tufts, shrubs at houses, crops, strays | L | new `view/under.rs`, `render/grove.rs`, `view/trees/species.rs` |
 | Air traffic | L | new `engine/flights.rs`, new `view/flights.rs`, `render/things.rs` |
 | Real weather | M | new `engine/weather/real.rs`, `engine/weather/mod.rs`; needs a rule for asking outside services |
-| Stars, Milky Way, sky glow | M | `render/shaders/sky.wgsl`, `view/light/`, a file of stars |
-| Lightning | S | `render/shaders/trace.wgsl`, new `engine/weather/strike.rs`, `view/light/` |
 | Stunts | L | new `engine/stunts.rs`, `engine/car.rs`, new `view/stunts.rs` |
 | Masts, guard rails by rule | S | `view/pylon.rs`, `view/props.rs` |
 
@@ -178,15 +176,16 @@ Each is nearly alone in its files.
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
 | Sun and moon where they are, sky, haze, film curve, local tone, bloom | `visuals/sun.ts`, `sky.ts`, `filmcurve.ts`, `localtone.ts` | There | | |
-| Real stars, Milky Way, sky glow | `visuals/stars.ts`, `milkyway.ts`, `skyglow.ts` | Missing | M | see above |
+| Real stars, Milky Way, sky glow | `visuals/stars.ts`, `milkyway.ts`, `skyglow.ts` | There: the same nine thousand stars, turned as they stand at that hour; a town and its haze take the faint ones first, by the map's `nightsky.json`. More than the web has: the towns' light also lies on the ground, on the clouds and low in the sky. Not: stars by day from great height (`starsByDay`), the Bortle knob | S | `engine/night.rs`, `view/night.rs`, `render/shaders/stars.wgsl`. One draw at night, none by day; the Milky Way is unpacked (5 MB) only where it can be seen, on the maps of today from high up |
 | Clouds with height | `visuals/clouds.ts` | There | | |
 | Shadows in cascades | `visuals/csm.ts` | There | | |
 | Many lamps at night, windows lit, signs that shine back | `lightgrid.ts`, `windows.ts`, `retro.ts` | Partly: signs and paint do not shine back | S | `render/shaders/thing.wgsl`, `road.wgsl` |
 | Bounced light and contact shade | `visuals/ssgi.ts` | Missing | L | `render/post.rs`, new shaders. Costs the card |
 | Reflections of the street | `visuals/ssr.ts`, `carProbe.ts`, `waterProbes.ts`, `waterReflect.ts` | Partly: the sky alone | L | `render/`. Costs the card |
 | Rain, sleet, snow in the air | `visuals/weather.ts` | There | | |
+| Rain seen from afar under a storm | none | There, in Rust only: shafts that hang under each storm where it rains, lean with the wind, thin out where the air is dry, and are lit by a low sun and by lightning | | `render/shaders/trace.wgsl` (`shafts`), `view/clouds.rs`. Inside the clouds' pass; nothing without a storm |
 | Snow lying, puddles, wet film | `settled.ts`, `puddles.ts` | There: snow on ground, walks, roofs, trees and cars and none on a street; a film of water while it rains; pools where the web game has them, which stand on for some ten minutes after. They mirror the sky and the lamps, and no houses yet ("Reflections of the street"). Not: "Puddles all the time" in the menu | | `render/shaders/puddles.wgsl`. No pass and no memory of its own; nothing is worked out when it is dry |
-| Lightning | `visuals/lightning.ts`, `weather/lightning.ts` | Partly: thunder is heard | S | see above |
+| Lightning | `visuals/lightning.ts`, `weather/lightning.ts` | There: bolts with branches, light in the clouds, in the rain and on the ground, and the thunder of that same stroke, as late as it is far. Never two flashes within 0.7 s. The ray tracer draws no bolt | | `engine/weather/strike.rs`, `render/shaders/bolt.wgsl` |
 | Weather made up from the climate | `weather/simulated.ts` | There | | |
 | Weather there really is or was, radar | `weather/real.ts`, `reports.ts`, `radar.ts` | Missing | M | see above |
 | Air traffic | `flights/`, `visuals/flights.ts` | Missing | L | see above |

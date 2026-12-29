@@ -6,7 +6,7 @@ struct Space {
   /// from where a star stands among the others to where it stands over this place: east, up, south.
   /// w: the faintest that is seen, how bright they burn, how bright the Milky Way is
   east: vec4f, up: vec4f, south: vec4f,
-  /// how far the horizon has sunk, how much air is over the eye, how many dots wide a star is, and what a grey sky leaves
+  /// how far the horizon has sunk, how much air is over the eye, how large a star is, in half dots, and what a grey sky leaves
   more: vec4f,
 }
 @group(1) @binding(0) var<uniform> space: Space;
@@ -60,15 +60,18 @@ struct V { @builtin(position) clip: vec4f, @location(0) q: vec2f, @location(1) @
   if (left * bright <= 0.0) { out.clip = vec4f(0, 0, 2, 1); return out; }
   // as far off as can be, and so many dots wide
   let p = frame.clip * vec4f(d, 0);
-  out.clip = vec4f(p.xy + q * space.more.z * frame.size.zw * p.w, 0, p.w);
-  out.q = q;
-  out.core = own.rgb * left * bright * space.up.w;
-  out.halo = own.rgb * left * min(bright, 1.5) * 0.05 * space.more.w;
+  let wide = select(3.0, 9.0, bright > 0.7);
+  out.clip = vec4f(p.xy + q * wide * space.more.z * frame.size.zw * p.w, 0, p.w);
+  out.q = q * wide;
+  // (0.39: the same light as a star of the web game sends, there a needle that is bright or not by where in a dot it falls)
+  out.core = own.rgb * left * bright * space.up.w * 0.39;
+  out.halo = own.rgb * left * max(bright - 0.7, 0.0) * 0.03 * space.more.w;
   return out;
 }
 @fragment fn fragment(v: V) -> @location(0) vec4f {
-  // a point with a faint ring of light, not a ball: a bright one is a brighter dot and no larger one
-  let r = max(1.0 - length(v.q), 0.0); let r4 = r * r * r * r;
-  return vec4f((v.core * r4 * r4 + v.halo * r4) * through(v.clip.xy), 0);
+  // A point, and round a bright one a faint shine; no ball. It is as wide as the dots need it to be, so that it burns
+  // alike wherever among them it stands, and does not flicker when the view turns
+  let r = dot(v.q, v.q);
+  return vec4f((v.core * max(exp(-0.5 * r) - 0.011, 0.0) + v.halo * max(exp(-0.06 * r) - 0.008, 0.0)) * through(v.clip.xy), 0);
 }
 #endif
