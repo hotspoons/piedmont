@@ -1,0 +1,7 @@
+# for `cargo nextest` (rust/tools/test.sh)
+[profile.default]
+fail-fast = false
+status-level = "fail"
+final-status-level = "slow"
+# one that never ends is ended after four minutes
+slow-timeout = { period = "30s", terminate-after = 8 }

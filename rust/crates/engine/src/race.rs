@@ -293,6 +293,18 @@ impl World {
     }
     pub fn races(&self) -> Option<&Session> { self.get() }
     pub fn races_mut(&mut self) -> Option<&mut Session> { self.get_mut() }
+    /// the arrow's place, metres east and south, and its words, while no game has any
+    pub fn race_goal(&self) -> Option<([f64; 2], String)> {
+        let s = self.races()?;
+        let at = self.here();
+        let road = |p: P| self.site.as_ref().and_then(|s| s.road_at(p[0], -p[1], 40.0).map(|r| s.roads[r.0].name.clone())).filter(|n| !n.is_empty());
+        s.waypoint([at[0], -at[2]], &road).map(|(p, t)| ([p[0], -p[1]], t))
+    }
+    /// the race one is in, for a line on the screen
+    pub fn race_line(&self) -> Option<String> {
+        let s = self.races().filter(|s| matches!(s.phase, Phase::Countdown | Phase::Running))?;
+        Some(format!("{} · {:.1} s{}", s.course().map_or("race", |c| &c.name), s.time(), if s.laps() > 1.0 { format!(" · lap {}/{}", s.lap(), s.laps()) } else { String::new() }))
+    }
     /// how the race stands, for a program
     pub fn race_state(&self) -> Value { self.races().map_or(Value::Null, |s| json!({ "phase": s.phase.name(), "course": s.course().map(|c| &c.id), "time": s.time(), "penalties": s.penalties(), "lap": s.lap(), "laps": s.laps() })) }
 }
