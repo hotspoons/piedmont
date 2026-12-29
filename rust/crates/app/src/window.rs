@@ -81,6 +81,8 @@ pub fn run(mut game: Game, o: Options, again: Again) -> Result<(), String> {
     }
     let _ = std::fs::remove_file(trial());
     p.menu.picks.push(p.light());
+    p.menu.playing = p.o.program.as_ref().and_then(|f| f.file_stem()).map_or(String::new(), |n| n.to_string_lossy().into());
+    p.menu.full = Some(p.o.full);
     l.run_app(&mut p).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(trial());
     if let Some(e) = p.failed { return Err(e) }
@@ -271,6 +273,15 @@ impl Play<'_> {
     fn asked(&mut self, l: &ActiveEventLoop) {
         for a in std::mem::take(&mut self.menu.asks) { match a {
             Ask::Quit => l.exit(),
+            Ask::Full(on) => if let Some(s) = &self.screen { s.window.set_fullscreen(on.then_some(Fullscreen::Borderless(None))) },
+            Ask::Game(id) => {
+                // (the map that is opened after this has the same game on it)
+                self.o.program = (!id.is_empty()).then(|| self.o.dist.join("games").join(format!("{id}.ts")));
+                piedmont_host::live::leave(&mut self.game.world);
+                self.menu.playing = String::new();
+                if let Some(f) = &self.o.program { match piedmont_host::live::attach(&mut self.game, f, &self.o.dist, &self.o.engine) { Ok(_) => self.menu.playing = id, Err(e) => { eprintln!("piedmont: {e}"); self.game.world.said.push(e); self.o.program = None } } }
+                self.last = Instant::now()
+            }
             Ask::Pick(i) => {
                 let n = self.menu.picks[i].now;
                 { let mut k = self.o.rays.borrow_mut(); k.on = n > 0; if let Some(p) = n.checked_sub(1).and_then(|n| PRESETS.get(n)) { let _ = k.preset(p.0); } keep_rays(&k) }
@@ -340,6 +351,8 @@ impl Play<'_> {
         self.asked(l);
         self.settings();
         // (after what was asked: a choice that nobody has seen yet would be lost)
+        // (the system has ways of its own to change it: a key, a button of the window, a menu)
+        if let Some(on) = self.screen.as_ref().map(|s| s.window.fullscreen().is_some()) { if self.menu.full != Some(on) { self.menu.full = Some(on); self.menu.now.full = Some(on); keep(&self.menu.now) } }
         if self.menu.open && !self.menu.picks.is_empty() { self.menu.picks[0] = self.light() }
         let w = &mut self.game.world;
         if w.paused || w.board.end.is_some() || !w.rider.as_ref().is_some_and(|r| r.row.on_foot()) { self.hold(false) }
@@ -347,7 +360,7 @@ impl Play<'_> {
         if self.o.end().is_some_and(|e| w.time >= e) { l.exit() }
         let Some(s) = &mut self.screen else { return };
         let work = now.elapsed().as_secs_f64();
-        match s.draw(&mut self.game, &Words { news: &self.news.lines(), panel: &panel, menu: Some(&self.menu), aside: 0.0 }, dt, &mut self.meter.card) { Ok(more) => self.meter.add(dt, work + more), /* (a card that is lost gives no picture; the next one begins with another) */ Err(_) if s.lost.load(SeqCst) => {} Err(e) => { self.failed = Some(e); l.exit() } }
+        match s.draw(&mut self.game, &Words { news: &self.news.lines(), panel: &panel, menu: Some(&self.menu), aside: 0.0, gear: self.speaker.as_ref().and_then(|s| s.ears.gear()) }, dt, &mut self.meter.card) { Ok(more) => self.meter.add(dt, work + more), /* (a card that is lost gives no picture; the next one begins with another) */ Err(_) if s.lost.load(SeqCst) => {} Err(e) => { self.failed = Some(e); l.exit() } }
         s.window.request_redraw();
     }
 }
@@ -355,7 +368,7 @@ impl ApplicationHandler for Play<'_> {
     fn resumed(&mut self, l: &ActiveEventLoop) {
         if self.screen.is_some() { return }
         match Screen::open(l, self) {
-            Ok(mut s) => { s.dress.sync(&s.gpu, &mut s.scene, self.game.world.site.as_mut(), true); s.window.request_redraw(); self.screen = Some(s); self.speaker = listen(&self.o); self.last = Instant::now(); self.switch() }
+            Ok(mut s) => { #[cfg(target_os = "macos")] crate::mac::menus(); s.dress.sync(&s.gpu, &mut s.scene, self.game.world.site.as_mut(), true); s.window.request_redraw(); self.screen = Some(s); self.speaker = listen(&self.o); self.last = Instant::now(); self.switch() }
             Err(e) => { self.failed = Some(e); l.exit() }
         }
     }

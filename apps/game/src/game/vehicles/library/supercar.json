@@ -5,6 +5,7 @@
   "note": "All-wheel drive, enormous power, glued down. The one that makes a straight feel short.",
   "order": 360,
   "suits": ["hero-car"],
+  "places": { "traffic": 0.25 },
   "tab": false,
   "icon": "m-car",
   "mass": 1480,

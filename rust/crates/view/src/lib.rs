@@ -43,7 +43,7 @@ const SEEN: f32 = 5200.0;
 pub fn eye(c: &Camera) -> Eye { Eye { eye: c.eye, at: c.at, up: c.up, fov: c.fov } }
 /// what is written on a picture besides what the world itself says: what somebody was told, oldest first, and a box of lines on the right
 #[derive(Clone, Copy, Default)]
-pub struct Words<'a> { pub news: &'a [String], pub panel: &'a [String], pub menu: Option<&'a Menu>, /** dots at the left of the last lines that are somebody else's: the small map's */ pub aside: f32 }
+pub struct Words<'a> { pub news: &'a [String], pub panel: &'a [String], pub menu: Option<&'a Menu>, /** dots at the left of the last lines that are somebody else's: the small map's */ pub aside: f32, /** the gear a car is in, and how near its engine is to the most it may turn */ pub gear: Option<(usize, f64)> }
 pub use menu::{ours, Ask, Menu, Settings, Pick};
 pub use map::Atlas;
 /// One picture of the world, with words on it; none: nothing at all is written. `dt`: seconds since the last; none: this one stands alone.

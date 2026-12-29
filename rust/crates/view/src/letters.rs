@@ -28,6 +28,8 @@ impl Pen {
     fn scale(&self, bold: bool, em: f32) -> PxScale { let f = &self.fonts[usize::from(bold)]; PxScale::from(em * f.height_unscaled() / f.units_per_em().unwrap_or(1000.0)) }
     /// what a font has not is a question mark
     fn known(&self, c: char, bold: bool) -> char { if self.fonts[usize::from(bold)].glyph_id(c).0 == 0 { '?' } else { c } }
+    #[cfg(test)]
+    pub(crate) fn has(&self, c: char, bold: bool) -> bool { self.fonts[usize::from(bold)].glyph_id(c).0 != 0 }
     pub fn wide(&self, s: &str, bold: bool, em: f32) -> f32 { let f = self.fonts[usize::from(bold)].as_scaled(self.scale(bold, em)); s.chars().map(|c| f.h_advance(f.glyph_id(self.known(c, bold)))).sum() }
     /// a letter written from `x`: what of the sheet goes where across the picture, and where the next one begins
     pub fn put(&mut self, c: char, bold: bool, em: f32, x: f32) -> (Option<(Cut, f32)>, f32) {

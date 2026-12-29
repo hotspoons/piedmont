@@ -21,6 +21,8 @@ const MAP: u8 = 1;
 const REST: u8 = 2;
 /// smoke, which the eye's own rays go past
 const AIR: u8 = 4;
+/// the inside of what one sits in, which only the eye's own rays meet
+const INSIDE: u8 = 8;
 /// `a`: kind and the chunks of corners and of triangles, where both begin, which photograph; `b`: a thing's own four colours, or a tree's marks
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -413,7 +415,7 @@ impl World {
         }
         let (mut all, mut rows, mut placed) = (vec![], vec![], vec![]);
         for t in things { if t.shape != DARK { if let Some(Some(m)) = self.shapes.get(t.shape as usize) { let at = flat(&t.m); add(&mut all, &mut rows, 0, &m.blas, at, &[thing(m, t)], REST); placed.push((t.shape, at)) } } }
-        if let Some(cube) = &self.cube { for b in blocks { let at = stood(b); add(&mut all, &mut rows, 0, &cube.blas, at, &[Row { c: b.tint, ..cube.rows[0] }], REST); placed.push((DARK, at)) } }
+        if let Some(cube) = &self.cube { for b in blocks { let at = stood(b); add(&mut all, &mut rows, 0, &cube.blas, at, &[Row { c: b.tint, ..cube.rows[0] }], if b.tint[3] < 0.5 { INSIDE } else { REST }); placed.push((DARK, at)) } }
         for t in fallen.iter().filter(|t| t.tall > 0.0) { if let Some(Some(k)) = self.kinds.get(t.set[0] as usize) { let (at, own) = k.stands(t); add(&mut all, &mut rows, 0, &k.mesh.blas, at, &own, REST); placed.extend(own.iter().map(|_| (DARK, at))) } }
         for (key, i) in &self.sway {
             let Some(t) = self.tiles.get(key).and_then(|p| p.trees.get(*i as usize)).filter(|t| t.tall > 0.0) else { continue };

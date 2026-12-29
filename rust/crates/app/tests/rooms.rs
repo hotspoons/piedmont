@@ -9,13 +9,14 @@ use std::path::PathBuf;
 const SIZE: [u32; 2] = [960, 600];
 const DT: f64 = 1.0 / 60.0;
 
-/// `RAYS`: how the ray tracer is set, if it is to draw them; `AT`: east,north; `MOST`: how many doors; `PICTURES`: where they go
+/// `RAYS`: how the ray tracer is set, if it is to draw them; `AT`: east,north; `MOST`: how many doors; `GARAGE`: those of garages, and no others; `PICTURES`: where they go
 #[test]
 #[ignore = "needs a baked map and a card, or VK_DRIVER_FILES with one of software"]
 fn one_can_walk_in_at_the_doors() {
     let map = std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/crofton-md".into());
     let at: Vec<f64> = std::env::var("AT").map_or(vec![0.0, 0.0], |a| a.split(',').map(|v| v.parse().unwrap()).collect());
     let most: usize = std::env::var("MOST").ok().and_then(|m| m.parse().ok()).unwrap_or(12);
+    let garage = std::env::var("GARAGE").is_ok();
     let hour: f64 = std::env::var("HOUR").ok().and_then(|m| m.parse().ok()).unwrap_or(14.0);
     let out = std::env::var("PICTURES").ok().map(PathBuf::from);
     let (site, files): (Site, Place) = piedmont_os::map(&Place::find(&map, None).unwrap()).unwrap();
@@ -56,7 +57,7 @@ fn one_can_walk_in_at_the_doors() {
         for i in 0.. { g.frame(DT); dress.sync(&gpu, &mut s, g.world.site.as_mut(), true); if g.world.site.as_ref().unwrap().doors.hollow(id) { break } if i > 90 { continue 'next } }
         let mut first = true;
         let home = g.world.site.as_ref().unwrap().doors.open[&id].home.clone();
-        for (k, d) in home.doors.iter().enumerate().filter(|d| !d.1.garage) {
+        for (k, d) in home.doors.iter().enumerate().filter(|d| d.1.garage == garage) {
             tried += 1;
             let spot = |out: f64| [d.at[0] + d.out[0] * out, d.at[1] + 0.05, d.at[2] + d.out[1] * out];
             let from = spot(3.2);

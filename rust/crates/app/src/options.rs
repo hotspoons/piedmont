@@ -31,7 +31,7 @@ piedmont [map] [options]
   --engine v8|quickjs which engine runs it (v8 where the build has it)
   --volume <0 to 1>   how loud all of it is (0.8); --mute for nothing
   --size <w>x<h>      1280x720, and then in a window
-  --full, --window    the whole screen (so in an installed game on Windows), or a window; F11 or Alt and Enter change it
+  --full, --window    the whole screen (so in an installed game on Windows), or a window; F11, Alt and Enter or the menu change it
   --backend <name>    vulkan, metal or dx12
   --keys <plan>       somebody at the keys, for so many seconds each: W:4,WA:1.5,S:2,-:1 (small letters: g for G)
   --auto <m/s>        nobody at the keys: it keeps to its lane, that fast
@@ -132,6 +132,7 @@ impl Options {
             (o.start.vehicle, o.start.weather, o.season) = (k.vehicle.clone(), k.weather, SEASONS[k.season].1);
             if let Some(h) = k.hour { o.time = Ok(h) }
             o.volumes = volumes(&k);
+            if let Some(f) = k.full { o.full = f }
             *o.rays.borrow_mut() = Knobs::read(&kept["rays"]);
         }
         let mut a = args.into_iter();
@@ -193,7 +194,7 @@ impl Options {
             o.start.vehicle = serde_json::from_str::<serde_json::Value>(&t).ok().and_then(|d| d["id"].as_str().map(String::from)).ok_or_else(|| format!("{} is not a vehicle file", f.display()))?;
             o.start.vehicles.push(t);
         }
-        o.kept = Settings { hold: Settings::read(&kept).hold, map: o.map.clone(), vehicle: o.start.vehicle.clone(), weather: o.start.weather, hour: o.time.ok(), season: SEASONS.iter().position(|s| s.1.day == o.season.day).unwrap_or(2), volume: o.volumes.all, engine: o.volumes.engine, effects: o.volumes.effects };
+        o.kept = Settings { hold: Settings::read(&kept).hold, map: o.map.clone(), vehicle: o.start.vehicle.clone(), weather: o.start.weather, hour: o.time.ok(), season: SEASONS.iter().position(|s| s.1.day == o.season.day).unwrap_or(2), volume: o.volumes.all, engine: o.volumes.engine, effects: o.volumes.effects, full: Settings::read(&kept).full };
         Ok(Some(o))
     }
     /// when it is, on a map that many degrees east. A run without a window has the same day every time, 15 October 2026.

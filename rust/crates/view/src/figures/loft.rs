@@ -8,10 +8,12 @@ type V = [f64; 3];
 pub enum Part { Paint, Glass, Trim, Head, Tail, Plate }
 /// half its length and width; the wheels' places and radius; the sill; the belt line at the nose, the cowl, the rear deck and the tail; where the glasshouse meets the body and
 /// where its roof runs, front and rear; how high that is; its half width at the belt and the roof; the middle pillar, and the shut lines
-pub struct Spec { pub long: f64, pub wide: f64, pub axles: [f64; 2], pub wheel: f64, pub sill: f64, pub belt: [f64; 4], pub cabin: [f64; 2], pub roof: [f64; 2], pub top: f64, pub waist: f64, pub crown: f64, pub pillar: f64, pub seams: &'static [f64] }
-pub const COUPE: Spec = Spec { long: 2.22, wide: 0.95, axles: [1.4, -1.4], wheel: 0.34, sill: 0.2, belt: [0.68, 0.88, 0.95, 0.9], cabin: [0.98, -1.75], roof: [0.18, -0.72], top: 1.3, waist: 0.8, crown: 0.58, pillar: -0.62, seams: &[0.86, -0.6] };
-pub const SEDAN: Spec = Spec { long: 2.38, wide: 0.92, axles: [1.42, -1.38], wheel: 0.34, sill: 0.22, belt: [0.72, 0.95, 1.0, 0.98], cabin: [1.02, -1.62], roof: [0.2, -0.98], top: 1.47, waist: 0.79, crown: 0.6, pillar: -0.32, seams: &[0.92, -0.3, -1.12] };
-pub const SUV: Spec = Spec { long: 2.34, wide: 0.96, axles: [1.4, -1.38], wheel: 0.38, sill: 0.3, belt: [0.92, 1.1, 1.14, 1.14], cabin: [1.12, -2.2], roof: [0.36, -1.88], top: 1.72, waist: 0.84, crown: 0.68, pillar: -0.26, seams: &[0.95, -0.26, -1.2] };
+pub struct Spec { pub long: f64, pub wide: f64, pub axles: [f64; 2], pub wheel: f64, pub sill: f64, pub belt: [f64; 4], pub cabin: [f64; 2], pub roof: [f64; 2], pub top: f64, pub waist: f64, pub crown: f64, pub pillar: f64, pub seams: &'static [f64], /** a dark cover over the bed behind the cab */ pub cover: bool, /** no windows behind the middle pillar */ pub blind: bool }
+pub const COUPE: Spec = Spec { long: 2.22, wide: 0.95, axles: [1.4, -1.4], wheel: 0.34, sill: 0.2, belt: [0.68, 0.88, 0.95, 0.9], cabin: [0.98, -1.75], roof: [0.18, -0.72], top: 1.3, waist: 0.8, crown: 0.58, pillar: -0.62, seams: &[0.86, -0.6], cover: false, blind: false };
+pub const SEDAN: Spec = Spec { long: 2.38, wide: 0.92, axles: [1.42, -1.38], wheel: 0.34, sill: 0.22, belt: [0.72, 0.95, 1.0, 0.98], cabin: [1.02, -1.62], roof: [0.2, -0.98], top: 1.47, waist: 0.79, crown: 0.6, pillar: -0.32, seams: &[0.92, -0.3, -1.12], cover: false, blind: false };
+pub const SUV: Spec = Spec { long: 2.34, wide: 0.96, axles: [1.4, -1.38], wheel: 0.38, sill: 0.3, belt: [0.92, 1.1, 1.14, 1.14], cabin: [1.12, -2.2], roof: [0.36, -1.88], top: 1.72, waist: 0.84, crown: 0.68, pillar: -0.26, seams: &[0.95, -0.26, -1.2], cover: false, blind: false };
+pub const PICKUP: Spec = Spec { long: 2.95, wide: 1.015, axles: [2.0, -1.65], wheel: 0.38, sill: 0.42, belt: [1.08, 1.2, 1.24, 1.24], cabin: [1.2, -0.95], roof: [0.45, -0.75], top: 1.95, waist: 0.88, crown: 0.72, pillar: 0.0, seams: &[1.05, 0.0, -0.98], cover: true, blind: false };
+pub const VAN: Spec = Spec { long: 2.75, wide: 0.98, axles: [1.75, -1.55], wheel: 0.36, sill: 0.32, belt: [0.95, 1.25, 1.3, 1.3], cabin: [1.95, -2.66], roof: [1.1, -2.6], top: 2.45, waist: 0.92, crown: 0.8, pillar: 0.35, seams: &[1.35, 0.35, -0.9], cover: false, blind: true };
 
 #[derive(Default)]
 pub struct Loft { pub at: Vec<V>, pub n: Vec<V>, pub faces: Vec<(Part, [usize; 3])> }
@@ -102,7 +104,7 @@ pub fn body(s: &Spec, detail: f64) -> Loft {
         let first = o.at.len();
         for r in &rows[1..] { for i in 0..n { let p = o.at[rim + i]; o.at.push([p[0], height(p[0], *r) + if up { p[1] } else { 0.0 }, p[2] * r]) } }
         let id = |r: usize, i: usize| if r == 0 { rim + i % n } else { first + (r - 1) * n + i % n };
-        for r in 0..rows.len() - 1 { for i in 0..n { let [a, b, c, d] = [id(r, i), id(r + 1, i), id(r + 1, i + 1), id(r, i + 1)]; if up { quad(o, part, a, b, c, d) } else { quad(o, part, a, d, c, b) } } }
+        for r in 0..rows.len() - 1 { for i in 0..n { let [a, b, c, d] = [id(r, i), id(r + 1, i), id(r + 1, i + 1), id(r, i + 1)]; let x = (o.at[a][0] + o.at[d][0]) / 2.0; let part = if up && s.cover && (r > 0 || !fine) && x < s.cabin[1] - 0.03 && x > -s.long * 0.9 + 0.06 { Part::Trim } else { part }; if up { quad(o, part, a, b, c, d) } else { quad(o, part, a, d, c, b) } } }
     };
     lid(&mut o, at(profile.len() - 1, 0), &|x, t| 0.045 * (1.0 - t * t) + 0.014 * (-((t - 0.62) / 0.1).powi(2)).exp() * smooth(s.cabin[0] - 0.1, s.cabin[0] + 0.3, x), Part::Paint, true);
     if !speck {
@@ -137,6 +139,7 @@ pub fn body(s: &Spec, detail: f64) -> Loft {
             let (x, nx, v) = ((a.x + b.x) / 2.0, (a.nx + b.nx) / 2.0, (rows[j] + rows[j + 1]) / 2.0);
             let mut p = if nx.abs() > 0.1 && nx.abs() < 0.86 { Part::Paint } else { Part::Glass };
             if nx == 0.0 && (x - s.pillar).abs() < 0.046 { p = Part::Trim }
+            if s.blind && x < s.pillar - 0.046 { p = Part::Paint }
             if v > 0.88 { p = Part::Paint }
             if v < 0.07 { p = Part::Trim }
             quad(&mut o, p, g(j, i), g(j + 1, i), g(j + 1, i + 1), g(j, i + 1));
@@ -222,7 +225,7 @@ pub fn wheel(r: f64, width: f64, detail: f64) -> (Vec<(V, V, V)>, Vec<u32>) {
 }
 #[test]
 fn a_car_is_closed_and_the_same_on_both_sides() {
-    for (s, d, n) in [(&COUPE, 1.0, 6000), (&SEDAN, 0.35, 900), (&SUV, 0.05, 100)] {
+    for (s, d, n) in [(&COUPE, 1.0, 6000), (&SEDAN, 0.35, 900), (&SUV, 0.05, 100), (&PICKUP, 0.65, 2500), (&VAN, 0.35, 900)] {
         let b = body(s, d);
         let (lo, hi) = b.at.iter().fold(([9.0f64; 3], [-9.0f64; 3]), |(a, c), p| ([0, 1, 2].map(|i| a[i].min(p[i])), [0, 1, 2].map(|i| c[i].max(p[i]))));
         assert!((lo[2] + hi[2]).abs() < 1e-9 && (hi[1] - s.top).abs() < 0.03 && b.faces.len() > n, "{lo:?} {hi:?} {}", b.faces.len());

@@ -50,7 +50,9 @@ impl Library {
         r
     }
     fn fill_in(&self, id: &str) -> Result<Value, String> {
-        let raw = self.raw.get(id).ok_or_else(|| format!("there is no vehicle called {id}"))?;
+        self.filled(id, self.raw.get(id).ok_or_else(|| format!("there is no vehicle called {id}"))?)
+    }
+    fn filled(&self, id: &str, raw: &Value) -> Result<Value, String> {
         let mut chain = vec![raw];
         while let Some(up) = chain[chain.len() - 1].get("extends").filter(|v| !v.is_null()) {
             let name = up.as_str().unwrap_or("");
@@ -249,10 +251,17 @@ pub const DEFAULT_SPEC: Spec = Spec { mass: 1400.0, half_length: 2.2, half_heigh
 #[derive(Clone, Debug)]
 pub struct CarDef { pub id: String, pub name: String, pub spec: Spec, pub profile: Profile, pub back: f64, pub up: f64, /** where the driver's eyes are: ahead of the middle, and up */ pub eye: [f64; 2], pub size: [f64; 3], /** m/s it gets to */ pub vmax: f64, pub paint: [f32; 3], pub def: Value }
 
+impl CarDef {
+    /// Where the driver's eyes are, from the ground under the middle of the car: ahead, up, and to the right. The file says it from
+    /// the middle of the body as the web game has it, which rides that much over the ground; the seat is on the left.
+    pub fn head(&self) -> [f64; 3] { [self.eye[0], (self.eye[1] + 0.35).min(self.size[2] - 0.08).max(0.6), -0.2 * self.size[1]] }
+}
 impl Library {
     /// `level`: the handling the level asks for, over the one the file is based on
     pub fn car(&self, id: &str, level: Option<&str>) -> Result<CarDef, String> {
-        let d = self.resolve(id)?;
+        Self::car_of(id, self.resolve(id)?, level)
+    }
+    fn car_of(id: &str, d: Value, level: Option<&str>) -> Result<CarDef, String> {
         let m = &d["movement"];
         if m["model"] != "car" { return Err(format!("{id} moves by \"{}\"; the native engine drives the car model only so far", m["model"].as_str().unwrap_or("?"))) }
         let base = level.filter(|l| profile(l).is_some()).or(m["handling"]["base"].as_str()).unwrap_or("street");
@@ -265,26 +274,33 @@ impl Library {
             size: ["length", "width", "height"].map(|k| num(&d["size"], k)), paint, def: d,
         })
     }
-    /// the ids of the cars whose file says they suit something: "traffic", "hero-car"
-    pub fn suited(&self, what: &str) -> Vec<String> {
-        self.ids().filter(|id| self.resolve(id).is_ok_and(|d| d["movement"]["model"] == "car" && d["abstract"] != true && self.raw[*id]["suits"].as_array().is_some_and(|a| a.iter().any(|s| s == what)))).map(String::from).collect()
+    /// The three cars most people drive, which no file describes (`parked::SIZES`): a coupe, a sedan, and something higher.
+    pub fn everyday(&self) -> [CarDef; 3] {
+        [("coupe", 1450.0, 0.52, 0.34), ("sedan", 1500.0, 0.57, 0.34), ("suv", 1820.0, 0.68, 0.38)].into_iter().zip(crate::parked::SIZES).map(|((loft, mass, cg, wheel), [l, h, w])| {
+            let id = format!("everyday-{loft}");
+            let raw = serde_json::json!({ "id": id, "name": "Car", "extends": "everyday-car", "mass": mass, "size": { "length": l * 2.0, "width": w * 2.0, "height": h * 2.0 }, "movement": { "wheelbase": 2.8, "cgHeight": cg, "wheelRadius": wheel }, "model": { "loft": loft } });
+            self.filled(&id, &raw).and_then(|d| Self::car_of(&id, d, None)).expect("everyday-car is in the library")
+        }).collect::<Vec<_>>().try_into().expect("three")
     }
-    /// What the traffic is made of, and the share of each on an ordinary road and on a fast one. A file says so in
-    /// `places`, where the everyday cars together are 100: those that suit the traffic and say no number.
-    pub fn traffic(&self) -> Vec<(CarDef, [f64; 2])> {
+    /// What the traffic is made of, and the share of each: on an ordinary road, on a fast one, and between the tall
+    /// buildings of a city. First the everyday cars, which together are 100; then whatever has a share in its `places`.
+    pub fn traffic(&self) -> Vec<(CarDef, [f64; 3])> {
         let says = |id: &str, k: &str| self.raw[id]["places"][k].as_f64().map(|v| v.max(0.0));
-        let suited = self.suited("traffic");
-        let all: Vec<(CarDef, Option<f64>)> = self.ids().filter(|id| if let Some(s) = says(id, "traffic") { s > 0.0 } else { suited.iter().any(|s| s == id) })
-            .filter_map(|id| self.car(id, None).ok().filter(|c| c.def["abstract"] != true).map(|c| (c, says(id, "traffic")))).collect();
-        let everyday = all.iter().filter(|c| c.1.is_none()).count().max(1) as f64;
-        all.into_iter().map(|(c, s)| { let (s, fast) = (s.unwrap_or(100.0 / everyday), says(&c.id, "fast").unwrap_or(1.0)); (c, [s, s * fast]) }).collect()
+        let own = self.ids().filter_map(|id| {
+            let s = says(id, "traffic").filter(|s| *s > 0.0)?;
+            let c = self.car(id, None).ok().filter(|c| c.def["abstract"] != true)?;
+            Some((c, [s, s * says(id, "fast").unwrap_or(1.0), s * says(id, "city").unwrap_or(1.0)]))
+        });
+        self.everyday().into_iter().zip([6.0, 44.0, 50.0]).map(|(c, s)| (c, [s; 3])).chain(own).collect()
     }
+    /// the vehicles whose file draws them from simple shapes, and those shapes
+    pub fn drawn(&self) -> impl Iterator<Item = (&str, &Vec<Value>)> { self.raw.iter().filter_map(|(id, v)| Some((id.as_str(), v["model"]["parts"].as_array()?))) }
 }
 /// "#rrggbb" as light, not as it is written
 pub fn colour(s: &str) -> Option<[f32; 3]> {
-    let n = u32::from_str_radix(s.strip_prefix('#').filter(|s| s.len() == 6)?, 16).ok()?;
-    Some([16, 8, 0].map(|b| { let v = ((n >> b) & 255) as f32 / 255.0; if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } }))
+    Some(light(u32::from_str_radix(s.strip_prefix('#').filter(|s| s.len() == 6)?, 16).ok()?))
 }
+pub fn light(n: u32) -> [f32; 3] { [16, 8, 0].map(|b| { let v = ((n >> b) & 255) as f32 / 255.0; if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } }) }
 
 const TYRE_MM: f64 = 225.0;
 fn front_share(m: &Value) -> f64 { m["weightFront"].as_f64().map_or(0.5, |f| 0.2f64.max(0.8f64.min(f))) }

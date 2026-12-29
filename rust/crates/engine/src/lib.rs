@@ -274,9 +274,8 @@ impl Game {
         let (at, yaw) = if site.pieces() { (at, f64::NAN) } else { beside(&site, at).unwrap_or((at, 0.0)) };
         w.camera.eye = [at[0], 0.0, at[1]];
         if s.traffic > 0 {
-            let models = w.library.traffic().into_iter().map(|(c, share)| ([c.size[0] / 2.0, c.size[2] / 2.0, c.size[1] / 2.0], share)).collect();
             let net = if site.pieces() { "W 3.6\n" } else { &site.network };
-            w.traffic = Some(Roads::new(Network::read(net)?, s.seed, s.traffic, models));
+            w.traffic = Some(Roads::new(Network::read(net)?, s.seed, s.traffic, w.library.traffic(), Some(&site.plan), w.night() > 0.5));
         }
         let papers = std::mem::take(&mut site.papers);
         w.site = Some(site);
@@ -343,12 +342,12 @@ fn systems(r: &mut Registry) -> Result<(), String> {
         w.controls = if w.fly.is_some() { Controls { handbrake: true, ..Default::default() } } else if w.car.is_some() { w.hands.unwrap_or_else(|| w.input.drive()) } else { Controls::default() };
     })?;
     r.add("site.stream", 200, Rate::Poll, |w, _| {
-        let at = w.seen_from();
+        let (at, night) = (w.seen_from(), w.night() > 0.5);
         let Some(s) = &mut w.site else { return };
         let bad = s.broken.len();
         if w.patient { s.settle(at[0], at[2]) } else { s.stream(at[0], at[2]); }
         if let (Some(t), Some(text)) = (&mut w.traffic, s.fresh.take()) { match Network::read(&text) { Ok(n) => t.streets(n), Err(e) => w.said.push(format!("the streets here cannot be read: {e}")) } }
-        if s.pieces() { if let Some(t) = &mut w.traffic { t.gather(at[0], -at[2]) } }
+        if s.pieces() { if let Some(t) = &mut w.traffic { t.gather(at[0], -at[2], &s.plan, night) } }
         w.said.extend(s.broken.values().skip(bad).map(|e| format!("a piece of the ground is missing: {e}")));
     })?;
     r.add("site.solid", 300, Rate::Poll, |w, _| solid::solid(w, if w.patient { usize::MAX } else { solid::STEP }))?;
@@ -407,7 +406,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
         let (pos, q) = w.car_pose();
         let seen = Seen { pos, forward: turn(q, [1.0, 0.0, 0.0]), right: turn(q, [0.0, 0.0, 1.0]), back: def.back, up: def.up };
         let (mut c, look) = (w.camera.clone(), w.input.look());
-        if w.seated { c.seat(&seen, def.eye, look, dt); w.camera = c; return }
+        if w.seated { c.seat(&seen, def.head(), look, dt); w.camera = c; return }
         c.follow(&seen, look, dt, &|x, z| w.level(x, z, pos[1]));
         // under a tunnel's roof, and behind the car all the same
         if let Some(y) = w.site.as_ref().and_then(|s| s.under(c.eye[0], c.eye[2], pos[1])) { c.eye[1] = c.eye[1].min(y + tunnel::ROOM_LEAST - 0.5) }

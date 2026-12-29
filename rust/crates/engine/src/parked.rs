@@ -92,7 +92,7 @@ pub async fn all(t: &Tile, plan: &Plan, made: &Ways) -> Vec<Group> {
 }
 /// Is it a city's street there? Large buildings close to both sides of it, or towers all round. The web game asks this of
 /// a whole road; here it is asked of a stretch, or two tiles that know different ends of one would not agree.
-fn city(plan: &Plan, p: P, d: P, half: f64) -> bool {
+pub(crate) fn city(plan: &Plan, p: P, d: P, half: f64) -> bool {
     let (mut side, mut towers) = ([false; 2], 0);
     for b in plan.homes(p[0], p[1], 120.0) {
         let near = || crate::plan::from_ring(&b.ring, p[0], p[1]);

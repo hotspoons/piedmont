@@ -5,6 +5,7 @@
   "note": "A tired saloon with soft springs and a lot of miles on it.",
   "order": 380,
   "suits": ["traffic", "hero-car"],
+  "places": { "traffic": 1.3, "city": 8 },
   "tab": false,
   "icon": "m-car",
   "mass": 1680,

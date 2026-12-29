@@ -169,7 +169,9 @@ fn meet(r: RayIntersection, o: vec3f, d: vec3f, wide: f32) -> Met {
     case PUFF_: { let c = vec3f(bitcast<f32>(t.row.b.x), bitcast<f32>(t.row.b.y), bitcast<f32>(t.row.b.z)); let own = unpack2x16float(t.row.b.w).y; s = Surface(min(c, vec3f(0.95)) * 0.5 * (1.0 - own), -d, 1.0, 0.0, 1.0); thin = s.colour; glow = c * own; ng = -d; }
     case VEIL_: { let ink = one3(t, 0u, 3u); s = Surface(ink * (0.9 + 0.2 * noise(at.xz * 9.0 + at.y * 5.0)), normalize(one3(t, 0u, 7u) * t.w.x + one3(t, 1u, 7u) * t.w.y + one3(t, 2u, 7u) * t.w.z), 0.9, 0.0, 1.0); }
     case WIRE_: { s = Surface(vec3f(0.012), ng, 0.6, 0.0, 1.0); }
-    default: { s = Surface(t.row.c.rgb, ng, 0.5, 0.0, 1.0); if (t.row.b.x == 1u) { asked = 3u; glow = in_room(s.colour); } }
+    default: { s = Surface(t.row.c.rgb, ng, 0.5, 0.0, 1.0); if (t.row.b.x == 1u) { asked = 3u; glow = in_room(s.colour); }
+      // (the inside of a car, as block.wgsl has it)
+      else if (t.row.c.w < 0.5) { glow = s.colour * (0.9 * from_sky(ng) + 0.02); s.colour = vec3f(0); plain = vec3f(0); } }
   }
   // whichever side is looked at is the front of it
   if (dot(s.n, ng) < 0.0) { s.n = -s.n; }

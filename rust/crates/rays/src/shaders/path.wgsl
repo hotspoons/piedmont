@@ -32,10 +32,10 @@ fn free_way(o: vec3f, d: vec3f, reach: f32) -> bool {
   to_light = true; let r = free_way_(o, d, reach); to_light = false; return r;
 }
 fn free_way_(o: vec3f, d: vec3f, reach: f32) -> bool {
-  var a: ray_query; rayQueryInitialize(&a, near_, RayDesc(RAY_FLAG_TERMINATE_ON_FIRST_HIT, 0xffu, 0.0, reach, o, d));
+  var a: ray_query; rayQueryInitialize(&a, near_, RayDesc(RAY_FLAG_TERMINATE_ON_FIRST_HIT, 0xf7u, 0.0, reach, o, d));
   while (rayQueryProceed(&a)) { let c = rayQueryGetCandidateIntersection(&a); if (is_there(tri_of(c.instance_custom_data + c.geometry_index, c.primitive_index, c.barycentrics), o + d * c.t, d, 0.004)) { rayQueryConfirmIntersection(&a); } }
   if (rayQueryGetCommittedIntersection(&a).kind != RAY_QUERY_INTERSECTION_NONE) { return false; }
-  var q: ray_query; rayQueryInitialize(&q, still_, RayDesc(RAY_FLAG_TERMINATE_ON_FIRST_HIT, 0xffu, 0.0, reach, o, d));
+  var q: ray_query; rayQueryInitialize(&q, still_, RayDesc(RAY_FLAG_TERMINATE_ON_FIRST_HIT, 0xf7u, 0.0, reach, o, d));
   while (rayQueryProceed(&q)) { let c = rayQueryGetCandidateIntersection(&q); if (is_there(tri_of(c.instance_custom_data + c.geometry_index, c.primitive_index, c.barycentrics), o + d * c.t, d, 0.004)) { rayQueryConfirmIntersection(&q); } }
   return rayQueryGetCommittedIntersection(&q).kind == RAY_QUERY_INTERSECTION_NONE;
 }
@@ -198,7 +198,7 @@ struct First { met: bool, m: Met, r: RayIntersection }
 fn follow(way: vec3f, paths: u32) -> First {
   var f: First; f.met = false; var o = frame.eye.xyz; var d = way; var m: Met; var left = vec3f(1); var wide = 0.0; var spread = told.spread; var b = 0u; var passed = 0u; var turned = false; var by_mirror = false; var path = 0u; var thrown = false;
   loop {
-    let r = cast_ray(o, d, told.reach, wide, spread, select(3u, 7u, b > 0u)); let none = r.kind == RAY_QUERY_INTERSECTION_NONE; var on = !none;
+    let r = cast_ray(o, d, told.reach, wide, spread, select(11u, 7u, b > 0u)); let none = r.kind == RAY_QUERY_INTERSECTION_NONE; var on = !none;
     if (f.met) {
       if (by_mirror && !turned) { mirror_far += select(r.t, 5000.0, none); }
       turned = turned || b > 0u;
