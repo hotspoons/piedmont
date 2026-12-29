@@ -376,7 +376,7 @@ impl Atlas {
         // straight on from where the road ends, or all of it where there is no road
         let line = self.aim(w).and_then(|to| match &self.guide.follow { Some(f) => f.route.line.last().filter(|_| f.route.short > 40.0).map(|e| [[e[0], e[1]], to]), None => (self.goal.is_some() || self.guide.none).then_some([me.at, to]) });
         ink::write(&mut p, &l, Some(me), &marks, &self.squares.written(&sheets), line, self.open);
-        if self.open { self.buttons = card::panels(&mut p, self, w, &marks) } else { card::small(&mut p, &l, self.guide.follow.as_ref().and_then(|f| f.next()).map(|(t, far)| (t.left, far))) }
+        if self.open { self.buttons = card::panels(&mut p, self, w, &marks) } else { card::small(&mut p, &l, self.guide.follow.as_ref().and_then(|f| f.next()).map(|(t, far)| (t.left, far)), w.wishes.metric) }
         let far = l.away();
         let haze = if l.pitch > 0.3 { [far * (1.0 + (FAR - 1.0) * 0.35), far * FAR * 0.86] } else { [far * 40.0, far * 50.0] };
         let at = if self.open { [0, 0, size[0], size[1]] } else { corner(size).map(|v| v as u32) };
