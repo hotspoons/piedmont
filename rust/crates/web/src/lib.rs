@@ -25,6 +25,9 @@ static ALL: Counted = Counted;
 
 /// m: what is nearer and ahead has to be there before a game begins
 const AROUND: f64 = 300.0;
+/// How much of a picture's time for making things is the map's while some of it is missing. Ground and scenery would take
+/// all of it for minutes, and there would be no small map, no way to anywhere and no races until then.
+const MAP: f64 = 0.3;
 thread_local! { static STUFF: RefCell<Option<piedmont_render::Stuff>> = const { RefCell::new(None) }; }
 /// What needs no map can be made while the map's first files are on their way.
 #[wasm_bindgen]
@@ -105,6 +108,9 @@ impl Page {
         // (and a little more while much is missing)
         self.post.borrow_mut().until = now() + if !self.on { 0.09 } else if self.dress.waiting() >= 12 { 0.005 } else { 0.003 };
         if let Some(ms) = self.slice { self.post.borrow_mut().until = now() + ms / 1000.0 }
+        let making = self.post.borrow().until - now();
+        let part = if self.on && self.atlas.busy() { MAP * making } else { 0.0 };
+        self.post.borrow_mut().until -= part;
         self.share();
         if !self.on && !self.load()? { return Ok(false) }
         if let Some(v) = self.auto { self.game.world.cruise(v, dt) }
@@ -131,6 +137,7 @@ impl Page {
         self.dress.sync(&self.gpu, &mut self.scene, self.game.world.site.as_mut(), false);
         self.lap("dress", &mut from);
         let size = [self.config.width, self.config.height];
+        if part > 0.0 { let mut p = self.post.borrow_mut(); p.until = p.until.max(now() + part) }
         if self.on { self.atlas.draw(&self.gpu, &mut self.scene, &mut self.game.world, size, dt, self.menu.open) }
         self.lap("map", &mut from);
         let words = Words { news: &self.news.lines(), panel: &[], menu: Some(&self.menu), aside: if self.menu.open || !self.atlas.shown { 0.0 } else { aside(size) }, gear: self.ears.gear() };
@@ -289,6 +296,7 @@ impl Page {
             "on": self.on, "time": w.time, "steps": w.steps, "at": [at[0], -at[2], at[1]], "speed": w.heading().1, "name": w.name(), "driven": self.driven, "came": w.site.as_ref().map_or(0, |s| s.changes), "pieces": w.site.as_ref().map_or(0, |s| s.tiles.len()),
             "dressed": self.dress.done(), "far": self.dress.horizon(), "making": self.post.borrow().all, "opened": self.opened.iter().map(|(k, v)| (k.to_string(), (*v).into())).collect::<serde_json::Map<_, _>>(), "breaths": piedmont_engine::files::breaths(), "long": piedmont_engine::files::long(), "wasm": mb(core::arch::wasm32::memory_size(0) as u64 * 65_536), "waiting": w.site.as_ref().map_or(0, Site::waiting) + self.dress.waiting(), "broken": w.site.as_ref().map_or(vec![], |s| s.broken.values().cloned().collect()),
             "triangles": self.scene.triangles, "draws": self.scene.draws, "size": [self.config.width, self.config.height], "card": self.gpu.say(), "cards": self.scene.parts().iter().map(|(k, v)| (k.to_string(), v.map(|v| (v * 100.0).round() / 100.0).to_vec().into())).collect::<serde_json::Map<_, _>>(),
+            "races": self.atlas.races(w),
             "reach": w.site.as_ref().map(|s| s.reach),
             "mb": {"held": mb(held()), "peak": [mb(self.peak.0), self.peak.1], "ground": mb(w.site.as_ref().map_or(0, Site::held)), "card": mb(map + rest), "map": mb(map), "for": self.scene.holds().iter().map(|(k, b)| (k.to_string(), mb(*b).into())).collect::<serde_json::Map<_, _>>(), "most": [mb(self.most.here), mb(self.most.card)]}, "ms": table(&|r| r.seconds * 1000.0 / r.calls.max(1) as f64), "worst": worst,
         }).to_string()

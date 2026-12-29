@@ -10,6 +10,8 @@ struct Car { at: vec3f, n: vec3f, see: vec3f, part: u32, tint: vec3f, own: f32, 
 var<private> coat: f32 = 0.0;
 var<private> shines: vec3f = vec3f(0);
 
+/// which part a corner's mark means (`mark` of dirt.wgsl): 11 to 18 are those of a car, and all else is none
+fn car_part(mark: u32) -> f32 { return select(0.0, f32(mark) - 10.0, mark > 10u && mark < 19u); }
 fn car_look(k: Car) -> Surface {
   coat = 0.0; shines = vec3f(0);
   let p = k.at; let night = frame.lamp.w;

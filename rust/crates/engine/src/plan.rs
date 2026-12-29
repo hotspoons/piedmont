@@ -266,7 +266,10 @@ impl Floors {
 /// how the ground beside a road looks (world/zoning.ts)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Zone { Kept, Rural }
-pub struct Land { pub(crate) zone: Zone, pub(crate) ring: Vec<P>, pub(crate) lo: P, pub(crate) hi: P, pub(crate) size: f64 }
+/// how land is looked after of which nobody says what it is (`placeOf` of world/upkeep.ts)
+pub(crate) const UNSAID: f64 = 0.02;
+/// `zone`: none where it only says how it is looked after, which is `care`: the higher, the less
+pub struct Land { pub(crate) zone: Option<Zone>, pub(crate) care: f64, pub(crate) ring: Vec<P>, pub(crate) lo: P, pub(crate) hi: P, pub(crate) size: f64 }
 
 #[derive(Default)]
 pub struct Plan {
@@ -347,8 +350,10 @@ impl Plan {
     /// How the land is kept there; none: nobody says. Town goes on for 40 m past the last house plot.
     pub fn zone(&self, x: f64, z: f64) -> Option<Zone> {
         let near = |l: &&Arc<Land>, by: f64| x >= l.lo[0] - by && x <= l.hi[0] + by && z >= l.lo[1] - by && z <= l.hi[1] + by;
-        self.land.iter().filter(|l| near(l, 0.0)).find(|l| within(&l.ring, x, z)).or_else(|| self.land.iter().filter(|l| l.zone == Zone::Kept && near(l, 40.0)).find(|l| from_ring(&l.ring, x, z) < 40.0)).map(|l| l.zone)
+        self.land.iter().filter(|l| l.zone.is_some() && near(l, 0.0)).find(|l| within(&l.ring, x, z)).or_else(|| self.land.iter().filter(|l| l.zone == Some(Zone::Kept) && near(l, 40.0)).find(|l| from_ring(&l.ring, x, z) < 40.0)).and_then(|l| l.zone)
     }
+    /// how the land there is looked after, from -0.3, a golf course, to 0.36, a dump: what is said of the smallest that is there
+    pub fn care(&self, x: f64, z: f64) -> f64 { self.land.iter().find(|l| (0..2).all(|i| [x, z][i] >= l.lo[i] && [x, z][i] <= l.hi[i]) && within(&l.ring, x, z)).map_or(UNSAID, |l| l.care) }
     /// the nearest road within `reach`: which, how far from its middle, the point on it and the way it runs there
     pub fn road_at(&self, x: f64, z: f64, reach: f64) -> Option<(usize, f64, P, P)> { self.roads.line(x, z, reach).map(|h| (h.who, h.to, h.at, h.dir)) }
     /// the buildings whose middle is within `r` of a place, or a little further

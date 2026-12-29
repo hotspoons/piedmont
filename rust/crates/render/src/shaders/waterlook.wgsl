@@ -30,6 +30,25 @@ fn rain_rings(p: vec2f, hard: f32) -> vec2f {
   }
   return lean;
 }
+/// The sun on water close by is no sheen but sparks: each is one small face of a ripple that leans just so for a moment. How much brighter than
+/// their mean a dot of the picture is: mostly nothing, and here and there very much; from farther off a dot has many of them in it, and is as bright as their mean.
+/// `share`: `leaning_so`; `px`: how much water a dot of the picture has on it, across and along, m
+fn sparks(p: vec2f, share: f32, px: vec2f) -> f32 {
+  let size = log2(max(px.x * 2.2, 0.007)); let whole = floor(size); let on = size - whole;
+  var sum = 0.0;
+  for (var k = 0; k < 2; k++) {
+    let c = exp2(whole + f32(k)); let q = p / c; let i = floor(q) + (whole + f32(k)) * 37.0; let who = hash2(i);
+    // it lights up and goes out, and then it is another one
+    let beat = frame.eye.w * (2.0 + 2.5 * who.x) + who.y * 9.0; let n = floor(beat); let o = hash2(i + 7.7 * (n - 64.0 * floor(n / 64.0)) + 3.3); let luck = hash2(i - 5.1 * (n - 61.0 * floor(n / 61.0)));
+    let mean = share * 7.0 * c * max(px.y, c) + 1e-5;
+    let much = max(mean + sqrt(mean) * 2.4 * (luck.x - 0.5) * smoothstep(0.4, 3.0, mean) * 1.4, 0.0); let count = floor(much + luck.y);
+    let d = (q - floor(q) - 0.3 - 0.4 * o) / 0.24; let s = sin(PI * fract(beat));
+    // (few of them are dots, as round as they are; many are not)
+    let dot_ = mix(5.5 * exp(-dot(d, d)) * 2.0 * s * s, 1.0, max(smoothstep(0.7, 5.0, mean), smoothstep(2.0, 6.0, px.y / c)));
+    sum += select(1.0 - on, on, k == 1) * min(count / mean, 60.0) * dot_;
+  }
+  return sum;
+}
 /// White caps: how much of the water is white where waves break in the wind (as much as Monahan and O'Muircheartaigh counted from ships, 1980), in patches as long
 /// as a crest that come up and are left behind. `lean`: how the water leans there; `px`: how wide a dot of the picture is on it, m
 fn white_caps(p: vec2f, fetch: f32, lean: vec2f, px: f32) -> f32 {
@@ -66,5 +85,5 @@ fn water_surface(p: vec2f, own: vec4f, dx: vec2f, dy: vec2f, far: f32) -> Water 
   if (rain > 0.0) { let seen = 1.0 - smoothstep(0.007, 0.022, max(length(dx), length(dy))); if (seen > 0.0) { sum += vec3f(rain_rings(p, rain) * seen, 0.0); } sum.z += 0.012 * rain * (1.0 - seen); }
   // the finest of all, which no eye tells apart: Cox and Munk's count of the glitter
   let fine = select(0.0008 + 0.0008 * frame.breeze.z * g.w * smoothstep(0.0, 60.0, fetch), 0.0008, runs);
-  return Water(sum.xy, sum.z + fine, b[0] * (1.0 + 0.35 * rain), b[1] * (1.0 + 0.5 * rain), select(white_caps(p, fetch, sum.xy, max(length(dx), length(dy))), 0.0, runs));
+  return Water(sum.xy, sum.z + fine, mix(b[0], vec3f(dot(b[0], vec3f(0.3, 0.55, 0.15))), 0.35 * rain) * (1.0 - 0.5 * rain), b[1] * (1.0 + 0.5 * rain), select(white_caps(p, fetch, sum.xy, max(length(dx), length(dy))), 0.0, runs));
 }

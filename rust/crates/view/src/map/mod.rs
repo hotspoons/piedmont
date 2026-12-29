@@ -335,6 +335,14 @@ impl Atlas {
         v.extend(self.goal.map(|at| Mark { at, kind: Kind::Own, label: String::new(), held: true }));
         v
     }
+    /// is anything of it still being made
+    pub fn busy(&self) -> bool { self.squares.busy() }
+    /// for whoever asks how things stand: the races there are and where each begins, metres east and north, or how far the making of them is
+    pub fn races(&self, w: &World) -> serde_json::Value {
+        let (map, asked) = self.squares.stands();
+        let starts: Vec<_> = w.races().into_iter().flat_map(|s| &s.courses).map(|c| serde_json::json!([c.name, c.entry.map(|e| e.at)])).collect();
+        serde_json::json!({ "there": starts.len(), "starts": starts, "rests": w.race_rests(), "wanted": w.wants_races(), "map": map, "asked": asked })
+    }
     /// Once a picture, after the world has moved and before it is drawn. `hidden`: something else is in front of the small one.
     pub fn draw(&mut self, g: &Gpu, s: &mut Scene, w: &mut World, size: [u32; 2], dt: f64, hidden: bool) { self.picture(g, s, w, size, dt, hidden, false) }
     /// the same with all that belongs to it: for a picture that nobody waits for

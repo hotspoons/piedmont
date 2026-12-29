@@ -95,7 +95,7 @@ Each is nearly alone in its files.
 |---|---|---|---|---|
 | Walk, run, jump, swim's edge, wings, animals | `modes/motion.ts`, `animals.ts` | There: the same bits | | |
 | Steps at a front door that can be climbed | `world/physics.ts`, `footprintboxes.ts`, `dressing.ts` | Missing: drawn, not solid | S | `engine/solid.rs`, `view/house.rs`, `view/dress.rs` |
-| Doors that open, rooms, stairs, furniture | `world/interiors/` (2,800 lines) | Missing | XL | new `view/rooms/`, new `engine/doors.rs`, `view/house.rs`, `view/building.rs`, `engine/physics.rs`, `engine/rides.rs` |
+| Doors that open, rooms, stairs, furniture | `world/interiors/` (2,800 lines) | Partly: doors, garages, rooms, stairs, lifts, furniture and lamps are there, looked at on three maps by day and by night. A shingled row of shops has no rooms, the ray tracer sees no rooms | M | `view/rooms/`, `engine/doors.rs`, `view/house.rs`, `view/building.rs`, `engine/physics.rs`, `engine/rides.rs` |
 | Rain stops under a roof | `visuals/dry.ts` | Partly: in tunnels | S | `view/lib.rs`, `render/shaders/falling.wgsl` |
 | People on the pavements | `npc/passersby.ts`, `world/walks.ts` | There | | |
 | Passers-by are hit by vehicles, thrown or knocked down, get up; those who saw it run | `npc/crowd.ts`, `fight.ts`, `brain.ts` | There. Nobody jumps clear unless a game sets `People::dodge` (0 here; the web game's `PEOPLE_DODGE` is 0.3) | | `engine/fight.rs`, `engine/people.rs` |
@@ -157,11 +157,11 @@ Each is nearly alone in its files.
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
 | Shapes, roofs, windows, doors, garages, drives, steps | `world/massing.ts`, `dressing.ts`, `drives.ts` | There, by tests against the web's numbers. Not: fire escapes, ridge vents, courtyards | S | `view/house.rs`, `view/building.rs` |
-| Rows of shops with one floor and one roof line | `world/stripmall.ts` | There. The covered walk and its piers are drawn, not solid, and a row under shingles cannot be walked into yet (`rooms::open` gives none; a flat one can) | M | `view/shops.rs` |
+| Rows of shops with one floor and one roof line | `world/stripmall.ts` | There, and beyond the page: where the town round it is dense (`Plan::density` from 0.9) a row has a flat roof, a parapet and a cornice and never shingles. The covered walk and its piers are drawn, not solid, and a row under shingles cannot be walked into yet (`rooms::open` gives none; a flat one can) | M | `view/shops.rs` |
 | Names on shops, logos | `world/shopsigns.ts`, `logosigns.ts` | There, in this game's own letters. An office has a plate where the page has bare letters. A name keeps to one flat face of a row, where the page lets it run over a gable's edge. A logo is drawn only if the map's folder has it already; the Mac and Windows packages have none (`no_logos` in `tools/pack-map.py`) | | `view/signs.rs` |
 | Walls of other than houses, rooms behind windows | `visuals/facadeproc.ts`, `windows.ts` | There | | |
 | Photographed walls by class of building | `world/facades.ts`, `facadesrt.ts` | Missing | M | `render/shaders/walls.wgsl`, `view/building.rs` |
-| Upkeep: dirt, wear, weeds | `world/upkeep.ts`, `visuals/upkeep.ts` | Missing: all is as kept as the middle | M | shaders |
+| Upkeep: dirt, wear, weeds | `world/upkeep.ts`, `visuals/upkeep.ts` | Partly: how well a place is kept is the page's number (`view/kept.rs`, held to the page's own by a test), and lawns, fields, blades of grass, walls, roofs, street furniture, cars, streets, pavements and car parks read it; a car park has oil, bits, tyre marks and green in its cracks. Not yet: the menu's setting; weeds at a wall's foot | M | `view/kept.rs`, `render/shaders/dirt.wgsl`, `lot_look.wgsl`, `road_look.wgsl` |
 
 ## What grows
 

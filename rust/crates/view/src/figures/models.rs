@@ -38,6 +38,11 @@ impl Body {
         if l / 2.0 > LONGEST { Body::Blocks } else { Body::Loft(if h > 1.6 { 2 } else if h < 1.36 { 0 } else { 1 }) }
     }
 }
+/// Says of each corner how far up its car it is, for what the road throws at it (`mark` of shaders/dirt.wgsl); `lo`: how high the road is
+fn risen(all: &mut [Point], lo: f64) {
+    let high = all.iter().map(|p| f64::from(p.at[1])).fold(lo + 0.1, f64::max) - lo;
+    for p in all { p.finish[3] = (100.0 + 155.0 * ((f64::from(p.at[1]) - lo) / high).clamp(0.0, 1.0)).round() as u8 }
+}
 /// None: there is something in it that is not made here
 fn built(s: &mut Shapes, parts: &[Value], mut turning: impl FnMut(&mut Shapes, V, f64, f64)) -> Option<Built> {
     let v3 = |v: &Value| Some([v[0].as_f64()?, v[1].as_f64()?, v[2].as_f64()?]);
@@ -54,13 +59,17 @@ fn built(s: &mut Shapes, parts: &[Value], mut turning: impl FnMut(&mut Shapes, V
         (o.slot, o.finish) = (i8::from(own.is_none()), if *glass { [18, 51, 0] } else if own.is_none() { [90, 40, 0] } else { [150, 20, 0] });
         o.block([0, 1, 2].map(|i| at[i] - size[i] / 2.0), [0, 1, 2].map(|i| at[i] + size[i] / 2.0), own.map_or([1.0; 3], |c| c.map(f64::from)));
     };
+    let lo = wheels.iter().map(|w| w.0[1] - w.1).reduce(f64::min).unwrap_or(0.0);
+    let from = s.corners.len();
     let mut o = Shape::new(s);
     boxes(&mut o);
     let body = o.done();
+    risen(&mut s.corners[from..], lo);
     let (first, start) = (s.corners.len() as u32, s.idx.len() as u32);
     let mut o = Shape::new(s);
     boxes(&mut o);
     drop(o);
+    risen(&mut s.corners[first as usize..], lo);
     for (at, r, wide, _) in &wheels { turning(s, *at, *r, *wide) }
     Some(Built { body, still: s.end(first, start), wheels })
 }
@@ -122,7 +131,7 @@ fn read() -> (Models, Arc<Shapes>) {
         for (part, face) in &b.faces { for v in face {
             let next = s.corners.len() as u32;
             let i = *seen.entry((*v, *part as u8)).or_insert(next);
-            if i == next { let (slot, tint, finish) = look(*part); let tint = match part { Part::Head => head(b.at[*v]), Part::Tail => tail(b.at[*v]), Part::Plate => plate(b.at[*v]), _ => tint }; s.corners.push(point(b.at[*v], b.n[*v], slot, tint, finish, *part as u8 + 1)) }
+            if i == next { let (slot, tint, finish) = look(*part); let tint = match part { Part::Head => head(b.at[*v]), Part::Tail => tail(b.at[*v]), Part::Plate => plate(b.at[*v]), _ => tint }; s.corners.push(point(b.at[*v], b.n[*v], slot, tint, finish, *part as u8 + 11)) }
             s.idx.push(i);
         } }
         if detail <= LEVELS[STANDING].0 { for x in spec.axles { for z in [-1.0, 1.0] { wheel_of(&mut s, [x, spec.wheel, z * (spec.wide - 0.15)], spec.wheel, 0.23, detail) } } }
@@ -133,9 +142,9 @@ fn read() -> (Models, Arc<Shapes>) {
     let built = Library::default().drawn().filter_map(|(id, parts)| Some((id.to_string(), built(&mut s, parts, |s, at, r, wide| wheel_of(s, at, r, wide, LEVELS[STANDING].0))?))).collect();
     (Models { figures, cars, wheels, built, kit }, Arc::new(s))
 }
-/// `part`: which of a car it is, for `car_look` (car_look.wgsl): one more than its `Part`, and these two
-const RUBBER: u8 = 7;
-const RIM: u8 = 8;
+/// `part`: which of a car it is, for `car_look` (car_look.wgsl): eleven more than its `Part`, and these two
+const RUBBER: u8 = 17;
+const RIM: u8 = 18;
 fn point(at: V, n: V, slot: i8, tint: V, finish: V, part: u8) -> Point { let b = |v: f64| (v * 255.0).round() as u8; Point { at: at.map(|v| v as f32), n: [(n[0] * 127.0) as i8, (n[1] * 127.0) as i8, (n[2] * 127.0) as i8, slot], tint: root(tint), finish: [b(finish[0]), b(finish[1]), b(finish[2]), part] } }
 /// a place for paint or not, its colour as light, and how rough, how much of a metal and how much of a lamp it is: `PART` of world/parkedcars.ts
 fn look(p: Part) -> (i8, V, V) {
@@ -204,12 +213,12 @@ pub fn figure(out: &mut Vec<Thing>, f: &Figure, s: &State, base: &M, time: f64, 
 }
 pub fn times(a: Quat, b: Quat) -> Quat { let ([x, y, z, w], [i, j, k, r]) = (a, b); [w * i + x * r + y * k - z * j, w * j - x * k + y * r + z * i, w * k + x * j - y * i + z * r, w * r - x * i - y * j - z * k] }
 
-/// how a car goes: its paint, the radius of its wheels, how they are steered and how far they have turned; and whether somebody is on it, if it is a motorcycle
+/// how a car goes: its paint, with a number of its own in the fourth, by which it is kept and which its plate says, the radius of its wheels, how they are steered and how far they have turned; and whether somebody is on it, if it is a motorcycle
 #[derive(Clone, Copy)]
-pub struct Look { pub paint: [u8; 4], pub radius: f64, pub steer: f64, pub spin: f64, pub speed: f64, pub aboard: bool, /** a number of its own: how it is kept, what its plate says */ pub own: u8 }
+pub struct Look { pub paint: [u8; 4], pub radius: f64, pub steer: f64, pub spin: f64, pub speed: f64, pub aboard: bool }
 /// A car: `half` its length, height and width; `off`: how far the eye is. What is only blocks is not drawn here.
 pub fn car(out: &mut Vec<Thing>, m: &Models, what: Body, (at, q): (V, Quat), half: V, k: Look, off: f64) {
-    let ([l, h, w], paint) = (half, [k.paint[0], k.paint[1], k.paint[2], k.own]);
+    let ([l, h, w], paint) = (half, k.paint);
     // (its lamps are lit while somebody drives it)
     let tints = [paint, [if k.aboard { 255 } else { 0 }, 0, 0, 0], paint, paint];
     let level = LEVELS.iter().position(|v| off < v.1).unwrap_or(4);
@@ -242,7 +251,7 @@ fn whatever_drives_here_is_drawn_in_its_size() {
     for (d, _) in Library::default().traffic() {
         let (what, mut out) = (Body::of(&d), vec![]);
         let half = [d.size[0] / 2.0, d.size[2] / 2.0, d.size[1] / 2.0];
-        let k = Look { paint: [255; 4], radius: d.spec.wheel_radius, steer: 0.0, spin: 0.0, speed: 0.0, aboard: true, own: 0 };
+        let k = Look { paint: [255; 4], radius: d.spec.wheel_radius, steer: 0.0, spin: 0.0, speed: 0.0, aboard: true };
         for off in [15.0, 100.0] {
             out.clear();
             car(&mut out, models(), what, ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), half, k, off);

@@ -147,7 +147,7 @@ const NOWHERE = V(vec4f(0, 0, -1, 1), vec3f(0), vec3f(0, 1, 0), vec4f(0));
 #else
   // from some way off one dot is many blades: what each does by itself goes over into what they do together
   let many = smoothstep(6.0, 26.0, off); let own = mix(v.own.y, 0.45, many * 0.8); let t = mix(v.own.x, 0.5, many * 0.75);
-  kept = 0.5 + (noise(v.at.xz * 0.031) - 0.5) * 0.9;
+  kept = anyhow(v.at.xz);
   let c = mix(grass(v.at.xz, t, own, 0.01) * (0.8 + 0.4 * own) * (1.0 - 0.4 * frame.wet.x), frame.lies.rgb, 0.6 * frame.lies.w * smoothstep(0.3, 1.0, t));
   // light comes down through the blades above, and a low sun through more of them
   let path = mix(v.own.w, 0.45, many * 0.6) * mix(1.5, 0.75, v.own.z);
