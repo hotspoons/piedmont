@@ -3,6 +3,7 @@
 #include "puddles.wgsl"
 #include "shadow.wgsl"
 #include "haze.wgsl"
+#include "deep.wgsl"
 // The ground (terrainMaterial of world/scene.ts, FLOOR_PARS of flora/undergrowth.ts). From far off it is its
 // photograph; near by the photograph only says what it is, and grass, litter and earth are painted.
 struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) n: vec4f, @location(2) uv: vec2f, /// how much of it is a stream's bed, and which kind
@@ -56,10 +57,14 @@ fn painted_sea(c: vec3f) -> f32 { return smoothstep(1.9, 3.2, c.b / max(c.r, 0.0
   floor_ = mix(floor_, vec3f(dot(floor_, vec3f(0.3, 0.55, 0.15))) * vec3f(1.02, 0.96, 0.82), clamp(1.5 - 3.6 * patch_, 0.0, 0.6));
   c = mix(c, floor_, min(1.0, s.litter) * s.known);
   if (v.bed > 0.004) { c = mix(c, stream_bed(p, n, px, v.bed, v.kind), smoothstep(0.15, 0.6, v.bed + 0.25 * (noise(w * 1.7) - 0.5))); }
+  // the sea's own shore: mud under it, and dark as far up as it laps
+  let over = p.y - tide_at(w);
+  if (over < 0.6 && v.n.w < 0.2) { let ragged = 0.1 * noise(w * 0.6) + 0.05 * noise(w * 3.0); c = mix(c, stream_bed(p, n, px, 1.0, 0.0), 1.0 - smoothstep(0.02, 0.12, over - ragged)); c *= mix(0.62, 1.0, smoothstep(0.05, 0.22, over - 2.0 * ragged)); }
   // (earth drinks what falls: it is darker and does not shine)
   var o = snowed(soaked(Surface(c, n, 1.0, 0.0, 1.0), frame.wet.x, 1.0), p);
-  // (one colour whatever the photograph's blocks made of it, in every season, with no snow on it and a little shine)
+  // (the same water as the sea near by is, whatever the photograph's blocks made of it, in every season)
   let sea = step(0.75, v.n.w) * painted_sea(shot);
-  o.colour = mix(o.colour, vec3f(0.010, 0.027, 0.042), sea); o.rough = mix(o.rough, 0.35, sea);
-  return vec4f(hazed(lit(o, p, sunlit(p, n)), p), 1);
+  let sun = sunlit(p, n); var out = lit(o, p, sun);
+  if (sea > 0.0) { out = mix(out, far_water(normalize(frame.eye.xyz - p), sun), sea); }
+  return vec4f(hazed(out, p), 1);
 }

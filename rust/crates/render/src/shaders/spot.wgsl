@@ -3,6 +3,8 @@
 @group(1) @binding(0) var photo: texture_2d<f32>;
 /// red: how closed the crowns are overhead; green: how much of it may be grass; blue: how tall, 0 a lawn; alpha: 0 where nobody knows, else how far past a road's edge, a quarter at the edge and 1 at 12 m
 @group(1) @binding(1) var cover_map: texture_2d<f32>;
+/// how high the sea stands there: the ground falls away with the earth, and so does it
+fn tide_at(p: vec2f) -> f32 { return frame.tide.x - dot(p, p) / 12742000.0; }
 struct Spot { grass: f32, tall: f32, litter: f32, known: f32, earth: f32 }
 fn spot_of(p: vec3f, n: vec3f, m: vec4f, about: f32, wide: f32, far: f32, px: f32) -> Spot {
   // a wood has a ragged edge

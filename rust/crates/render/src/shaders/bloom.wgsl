@@ -15,6 +15,8 @@ fn four(uv: vec2f, by: f32) -> vec3f {
   let soft = clamp(most - 1.2 + 0.9, 0.0, 1.8);
   return vec4f(c * max(soft * soft / 3.6, most - 1.2) / max(most, 1e-4), 1);
 }
+/// all of it a quarter as wide, for what mirrors it roughly (water.wgsl)
+@fragment fn quarter(@builtin(position) p: vec4f) -> @location(0) vec4f { return vec4f(min(four(p.xy * 4.0 / vec2f(textureDimensions(source)), 1.0), vec3f(4)), 1); }
 @fragment fn less(@builtin(position) p: vec4f) -> @location(0) vec4f { return vec4f(four(p.xy * 2.0 / vec2f(textureDimensions(source)), 1.0), 1); }
 /// nine dots of the smaller one, the near ones more; laid over what is there
 @fragment fn more(@builtin(position) p: vec4f) -> @location(0) vec4f {

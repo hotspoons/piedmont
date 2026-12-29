@@ -117,8 +117,8 @@ fn meet(r: RayIntersection, o: vec3f, d: vec3f, wide: f32) -> Met {
     case GROUND_, FAR_: { s = ground_there(t, at, bx, by, ax, ay, far); }
     case WAY_: { s = way_there(t, at, bx, by, ax, ay); }
     case HOUSE_: { let f = house_there(t, at, d, bx, by, ax, ay, far); s = rained_on(Surface(f.colour, normalize(f.n), f.rough, f.metal, 1.0), at); plain = mix(vec3f(0.04), vec3f(0.12), f.glass); glow = f.glow; }
-    case WATER_: { let c = all4(t, 3u); s = water_there(at, d, c, all2(t, 7u), far, false); plain = vec3f(0.02); open = s.open; }
-    case SEA_: { s = water_there(at, d, vec4f(deep_at(at), 0.7986, 0.6018, 1), vec2f(0.5), far, true); plain = vec3f(0.02); open = s.open; }
+    case WATER_: { let c = all4(t, 3u); s = water_there(at, d, c, all2(t, 7u), wide / slant, far, false); plain = vec3f(0.02); open = s.open; }
+    case SEA_: { s = water_there(at, d, vec4f(deep_at(at), frame.tide.w, 200, LIES), vec2f(0), wide / slant, far, true); plain = vec3f(0.02); open = s.open; }
     case THING_: {
       let slot = u32(round(unpack4x8snorm(word(t.chunk, t.i.x + 3u)).w * 127.0)); let fin = all8(t, 5u);
       let c0 = select(all8(t, 4u).rgb, unpack4x8unorm(t.row.b[max(slot, 1u) - 1u]).rgb, slot > 0u);
@@ -239,20 +239,17 @@ fn house_there(t: Tri, at: vec3f, ray: vec3f, bx: vec2f, by: vec2f, ax: vec3f, a
   }
   return f;
 }
+/// one band of waves at a place, added up here where water.wgsl reads what was drawn before
+fn band_there(b: u32, p: vec2f, dx: vec2f, dy: vec2f, much: f32) -> vec3f { let v = band_at(b, into_band(b, p), max(length(dx), length(dy)) * length(frame.band[b].xy)); return vec3f(out_of_band(b, v.yz) * much, v.w * much * much); }
 /// `fragment` of water.wgsl without what it mirrors; `open`: how much of it covers what is under it
-fn water_there(at: vec3f, d: vec3f, own: vec4f, uv: vec2f, far: f32, sea_: bool) -> Surface {
+fn water_there(at: vec3f, d: vec3f, own: vec4f, uv: vec2f, wide: f32, far: f32, sea_: bool) -> Surface {
   let up = vec3f(0, 1, 0);
   if (own.w > 1.5) {
     let along = uv.y * 6.0 - frame.eye.w * 2.2; let n = noise(vec2f(uv.x * 9.0, along)) * 0.7 + noise(vec2f(uv.x * 23.0, along * 2.0)) * 0.3;
-    return Surface(vec3f(0.85, 0.89, 0.91), up, 0.9, 0.0, 0.85 * clamp(n * 1.6 - 0.35, 0.0, 1.0) * smoothstep(0.0, 0.25, uv.x) * (1.0 - smoothstep(0.75, 1.0, uv.x)));
+    return Surface(vec3f(0.8, 0.83, 0.84), up, 0.9, 0.0, 0.85 * clamp(n * 1.6 - 0.35, 0.0, 1.0) * smoothstep(0.0, 0.25, uv.x) * (1.0 - smoothstep(0.75, 1.0, uv.x)));
   }
-  let ribbon = own.w < 0.5; let long = length(own.yz); let size = select(clamp(long, 0.12, 1.0), 1.0, long < 1e-3 || ribbon); let flow = select(vec2f(1, 0), own.yz / max(long, 1e-3), long > 1e-3);
-  let calm = mix(0.35, 1.0, 1.0 - smoothstep(300.0 * size, 2600.0 * size, far));
-  let n = normalize(mix(up, waves(at.xz, flow, size), WAVE * select(1.0, 0.35, ribbon) * calm)); let depth = max(own.x, 0.0);
-  let c = select(select(vec3f(0.0612, 0.162, 0.1946), vec3f(0.045, 0.062, 0.045), ribbon), vec3f(0.0284, 0.1095, 0.147), sea_); let band = select(1.5, 0.3, ribbon);
-  var body = mix(mix(c, vec3f(0.738, 0.8148, 0.738), select(0.5, 0.2, ribbon)), mix(c, c * vec3f(0.3, 0.52, 0.74), 1.0 - exp(-depth / EXTINCT.g)), smoothstep(0.0, 0.55 * band, depth));
-  let froth = noise(at.xz * 2.7 + flow * frame.eye.w * 0.6) * 0.6 + noise(at.xz * 7.3 - flow * frame.eye.w * 0.9) * 0.4;
-  body = mix(body, vec3f(0.847, 0.913, 0.913), (1.0 - smoothstep(0.06, max(0.5 * band, 0.07), depth)) * smoothstep(0.42, 0.8, froth) * FOAM * (1.0 - smoothstep(140.0, 420.0, far)));
-  let wander = noise(at.xz * 0.9) * 0.6 + noise(at.xz * 3.1) * 0.4;
-  return Surface(body, n, 0.06, 0.0, select(select(0.87, 0.7, ribbon), 0.9, sea_) * smoothstep(0.02, 0.09, depth - 0.1 * wander));
+  if (!sea_ && own.w > 0.5 && at.y < tide_at(at.xz) + 0.02) { return Surface(vec3f(0), up, 0.06, 0.0, 0.0); }
+  let w = water_surface(at.xz, own, vec2f(wide, 0), vec2f(0, wide), far);
+  let wander = noise(at.xz * 0.9) * 0.6 + noise(at.xz * 3.1) * 0.4; let edge = select(1.0 - smoothstep(0.55, 1.0, uv.x + 0.25 * (wander - 0.5)), smoothstep(0.02, 0.09, own.x - 0.1 * wander), own.w < 0.5);
+  return Surface(w.body, normalize(vec3f(-w.lean.x, 1.0, -w.lean.y)), clamp(pow(w.more, 0.25), 0.06, 0.6), 0.0, (1.0 - exp(-w.dim.g * max(own.x, 0.0) * 2.2)) * select(edge, 1.0, sea_));
 }

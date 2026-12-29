@@ -73,7 +73,7 @@ pub struct Kit {
     pub rocks: [u32; 4], pub stop: u32, pub give_way: u32, pub school: u32, pub school_end: u32, pub exit: u32, pub limits: Vec<(u8, u32)>, pub mast: u32, pub arm: u32, pub head: u32, pub lens: u32,
     pub bench: u32, pub bin: u32, pub hydrant: u32, pub bus_stop: u32, pub shelter: u32, pub bollard: u32, pub rack: u32, pub table: u32, pub flagpole: u32, pub fountain: u32, pub post_box: u32, pub machine: u32, pub clock: u32, pub stone: u32,
     /** a street sign's post, its plate a metre each way, and its letters: capitals a metre high, with how wide each is; no shape: nothing to draw */ pub pole: u32, pub blade: u32, pub letters: HashMap<char, (u32, f64)>,
-    /** two metres of each kind of `Run` */ pub runs: [u32; 8], /** a sleeper, across x */ pub tie: u32,
+    /** two metres of each kind of `Run` */ pub runs: [u32; 10], /** a sleeper, across x */ pub tie: u32,
     /** each kind of street lamp, for when it has been run down */ pub lamps: [u32; 4],
     /** a launcher, a gun and a missile */ pub arms: [u32; 3],
 }
@@ -201,6 +201,16 @@ pub fn kit(s: &mut Shapes, rocks: [u32; 4]) -> Kit {
         run(s, &|o| { o.finish = [250, 0, 0]; let lump = |x: f64, y: f64| 0.03 * ((x * 37.0).sin() + (y * 23.0 + x * 11.0).sin()); let t = |i: f64| [0.025, 0.06, 0.012].map(|v| v * (0.75 + 0.5 * ((i * 7.7).sin() * 0.5 + 0.5)));
             for i in 0..8 { let (a, b) = (f64::from(i) / 8.0, f64::from(i + 1) / 8.0); let edge = |x: f64| if x == 0.0 || x == 1.0 { 0.0 } else { lump(x, 0.0) }; for (z, k) in [(1.0, 0), (-1.0, 1)] { let c = |x: f64, y: f64, w: f64| [x, y + edge(x), z * (w + edge(x))]; let mut put = |f: [S; 4], i: f64| { let f = if k == 0 { f } else { [f[1], f[0], f[3], f[2]] }; o.face(&f, t(i)) }; put([c(a, -0.2, 0.32), c(b, -0.2, 0.32), c(b, 0.5, 0.42), c(a, 0.5, 0.42)], f64::from(i)); put([c(a, 0.5, 0.42), c(b, 0.5, 0.42), c(b, 0.93, 0.3), c(a, 0.93, 0.3)], f64::from(i) + 3.0); put([c(a, 0.93, 0.3), c(b, 0.93, 0.3), [b, 1.0 + edge(b), 0.0], [a, 1.0 + edge(a), 0.0]], f64::from(i) + 5.0) } } }),
         run(s, &|o| { o.finish = [110, 140, 0]; post(o, 0.0, 0.06, ZINC); for (y0, y1, z0, z1) in [(0.55, 0.66, 0.06, 0.1), (0.66, 0.72, 0.1, 0.07), (0.72, 0.78, 0.07, 0.1), (0.78, 0.9, 0.1, 0.06)] { o.face(&[[0.0, y0, z0], [1.0, y0, z0], [1.0, y1, z1], [0.0, y1, z1]], ZINC); o.face(&[[1.0, y0, z0 - 0.005], [0.0, y0, z0 - 0.005], [0.0, y1, z1 - 0.005], [1.0, y1, z1 - 0.005]], ZINC) } }),
+        // concrete, wide at its foot and thin at its head; and three cables on posts that give way
+        run(s, &|o| {
+            const SIDE: [P; 4] = [[-0.4, 0.3], [0.1, 0.3], [0.36, 0.19], [1.0, 0.08]];
+            for w in SIDE.windows(2) {
+                let ([y0, z0], [y1, z1]) = (w[0], w[1]);
+                for f in [[[0.0, y0, z0], [1.0, y0, z0], [1.0, y1, z1], [0.0, y1, z1]], [[1.0, y0, -z0], [0.0, y0, -z0], [0.0, y1, -z1], [1.0, y1, -z1]], [[1.0, y0, z0], [1.0, y0, -z0], [1.0, y1, -z1], [1.0, y1, z1]], [[0.0, y0, -z0], [0.0, y0, z0], [0.0, y1, z1], [0.0, y1, -z1]]] { o.face(&f, CONCRETE) }
+            }
+            o.face(&[[0.0, 1.0, 0.08], [1.0, 1.0, 0.08], [1.0, 1.0, -0.08], [0.0, 1.0, -0.08]], CONCRETE)
+        }),
+        run(s, &|o| { o.finish = [120, 130, 0]; post(o, 0.0, 0.035, ZINC); for y in [0.6, 0.77, 0.94] { o.tube([0.0, y, 0.045], [1.0, y, 0.045], [0.012, 0.012], 4, ZINC) } }),
     ];
     k
 }

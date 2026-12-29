@@ -2,146 +2,197 @@
 #include "dome.wgsl"
 #include "shadow.wgsl"
 #include "haze.wgsl"
-#include "stuff.wgsl"
-// Streams, ponds and the sea (world/water.ts, world/waterShader.ts). The waves' slopes, the way colour goes with depth and
-// the foam at the bank are ported from tuxalin/water-shader, https://github.com/tuxalin/water-shader, MIT License,
-// Copyright (c) 2017 tuxalin; the whole text of that licence is in NOTICE. What it mirrors is found in the picture drawn so
-// far, and in the sky where the picture does not have it.
+#include "waterlook.wgsl"
+#include "round.wgsl"
+// Streams, ponds and the sea. The bed is seen through what water there is, by the depth of the picture drawn so far;
+// what the water mirrors is found in that picture too, and in the sky where the picture does not have it.
 @group(1) @binding(0) var under: texture_2d<f32>;
 @group(1) @binding(1) var deep: texture_depth_multisampled_2d;
 /// the sea: how high, half of how wide its sheet is, and 1 where the ground falls away with the earth; and how many stretches of road are lower than it
 /// and dry: from where to where each goes, and then how far beside it there is no sea
 struct Sea { at: vec4f, dry: array<vec4f, 48> }
 @group(1) @binding(2) var<uniform> sea: Sea;
-/// `own`: how deep it is taken to be, m; which way it goes, as long as its waves are big; and what it is: a stream, a sheet, or foam
+/// each band of waves (wave.wgsl), as swell.wgsl drew it for this picture
+@group(1) @binding(3) var bands: texture_2d_array<f32>;
+@group(1) @binding(4) var tiled: sampler;
+/// `under` a quarter as wide, and smaller and smaller
+@group(1) @binding(6) var dim_: texture_2d<f32>;
+/// how far the wind has come over the sea to a place, a sixteenth of the logarithm of the metres, and parts of 255 m to the shore
+@group(1) @binding(5) var shore_map: texture_2d<f32>;
+/// what stands all round, as it was last seen (around.wgsl), how far off it is, and from where it was seen
+@group(1) @binding(7) var around_: texture_2d<f32>;
+@group(1) @binding(8) var<storage, read> around_far: array<f32>;
+struct Mid { now: vec4f, was: vec4f }
+@group(1) @binding(9) var<uniform> seen_from: Mid;
+/// how far from a place on the water what stands that way is, as far as anybody has seen
+fn far_bank(at: vec3f, d: vec3f) -> f32 {
+  let o = at - seen_from.now.xyz; let b = dot(o, d);
+  // (first as if it stood as far off as can be, then where that says it stands)
+  var t = 3000.0;
+  for (var i = 0; i < 2; i++) {
+    let size = textureDimensions(around_); let q = vec2u(clamp(to_round(o + d * t), vec2f(0), vec2f(0.9999)) * vec2f(size)); let f = around_far[q.y * size.x + q.x];
+    if (f > 0.0) { t = max(sqrt(max(b * b - dot(o, o) + f * f, 0.0)) - b, 1.0); }
+  }
+  return t;
+}
+fn shore_there(p: vec2f) -> vec2f {
+  if (frame.shore.w < 0.5) { return vec2f(frame.tide.w, 255.0); }
+  // (the sampler goes round; the edge does not)
+  let half_ = 0.5 / f32(textureDimensions(shore_map).x); let d = textureSampleLevel(shore_map, tiled, clamp((p - frame.shore.xy) * frame.shore.z, vec2f(half_), vec2f(1.0 - half_)), 0.0).rg;
+  return vec2f(exp2(d.r * 16.0), d.g * 255.0);
+}
+/// `own`: how deep it is taken to be, m; which way and how fast it runs, or how far the wind blows over it; and its kind
 struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) own: vec4f, @location(2) uv: vec2f }
 
+fn sea_at(p: vec2f) -> f32 { return sea.at.x - sea.at.z * dot(p, p) / 12742000.0; }
 #if SEA
-const N = 128u;
+const ROUND = 224u; const RINGS = 176u;
 @vertex fn vertex(@builtin(vertex_index) i: u32) -> V {
-  let q = array(vec2u(0, 0), vec2u(0, 1), vec2u(1, 0), vec2u(1, 0), vec2u(0, 1), vec2u(1, 1))[i % 6u] + vec2u(i / 6u % N, i / 6u / N);
-  // close together round the eye and wide apart at the edge
-  let g = vec2f(q) / f32(N) * 2.0 - 1.0;
-  let step = sea.at.y * 0.0005;
-  let p = floor(frame.eye.xz / step) * step + g * abs(g) * sea.at.y;
-  let at = vec3f(p.x, sea.at.x - sea.at.z * dot(p, p) / 12742000.0, p.y);
-  return V(frame.clip * vec4f(at, 1), at, vec4f(60, 0.7986, 0.6018, 1), vec2f(0.5));
+  let q = array(vec2u(0, 0), vec2u(0, 1), vec2u(1, 0), vec2u(1, 0), vec2u(0, 1), vec2u(1, 1))[i % 6u] + vec2u(i / 6u % ROUND, i / 6u / ROUND);
+  // rings round the eye, each wider than the last by the same share: a wave is drawn as well as it can be seen
+  let near = max(0.4, 0.25 * (frame.eye.y - sea.at.x)); let grow = log(sea.at.y / near) / f32(RINGS - 1u);
+  let r = select(near * exp(f32(q.y - 1u) * grow), 0.0, q.y == 0u); let a = f32(q.x) * 2.0 * PI / f32(ROUND);
+  let p = frame.eye.xz + r * vec2f(cos(a), sin(a));
+  var at = vec3f(p.x, sea_at(p), p.y);
+  let shore = shore_there(p); let g = come_up(shore.x) * smoothstep(0.0, 40.0, shore.y); let wide = max(r * grow, r * 2.0 * PI / f32(ROUND));
+  for (var b = 0u; b < 3u; b++) { at.y += g[b] * textureSampleLevel(bands, tiled, into_band(b, p), i32(b), log2(max(wide * length(frame.band[b].xy) * 256.0, 1.0)) + 0.5).x; }
+  return V(frame.clip * vec4f(at, 1), at, vec4f(60, shore, LIES), vec2f(0));
 }
 #else
 @vertex fn vertex(@location(0) at: vec3f, @location(1) own: vec4f, @location(2) uv: vec2f) -> V { return V(frame.clip * vec4f(at, 1), at, own, uv); }
 #endif
 
-// the web game's `swamp` look, which is what it draws unless a map says otherwise, and `natural` colours
-const WAVE = 0.5; const HIGH = 0.55; const LONG = 1.5; const STEEP = 0.7; const FOAM = 0.45; const SKY = 0.245;
-const EXTINCT = vec3f(2.5, 5.5, 10);
-
-fn whole(p: vec2f) -> f32 {
-  let q = vec2u(vec2i(p));
-  var h = q.x * 374761393u + q.y * 668265263u;
-  h = (h ^ (h >> 13u)) * 1274126177u;
-  return f32((h ^ (h >> 16u)) & 0xffffu) / 65535.0;
-}
-fn drift(p: vec2f) -> f32 {
-  let i = floor(p); let f = p - i; let u = f * f * (3.0 - 2.0 * f);
-  return mix(mix(whole(i), whole(i + vec2f(1, 0)), u.x), mix(whole(i + vec2f(0, 1)), whole(i + 1.0), u.x), u.y);
-}
-/// one row of waves: how the surface leans under it. `d`: the way it goes, `a`: how high, `l`: how long, `q`: how steep, `s`: how fast it wanders
-fn row(p: vec2f, size: f32, tilt: f32, d: vec2f, a: f32, l: f32, q: f32, s: f32) -> vec3f {
-  let w = 2.0 * PI / (l * LONG * size);
-  let v = w * dot(p, d) - sqrt(9.81 * w) * frame.eye.w + drift(p * s / size + l) * 2.0 * PI;
-  let wa = w * a * size * tilt;
-  return vec3f(d.x * wa * cos(v), q * STEEP * wa * sin(v), d.y * wa * cos(v));
-}
-fn waves(p: vec2f, flow: vec2f, size: f32) -> vec3f {
-  let tilt = HIGH * pow(size, 0.4);
-  let a = normalize(vec2f(flow.x * 0.88 - flow.y * 0.47, flow.x * 0.47 + flow.y * 0.88));
-  let b = normalize(vec2f(flow.x * 0.88 + flow.y * 0.47, -flow.x * 0.47 + flow.y * 0.88));
-  return normalize(vec3f(0, 1, 0) - row(p, size, tilt, flow, 0.3, 19.0, 0.75, 0.05) - row(p, size, tilt, a, 0.17, 10.5, 0.65, 0.09) - row(p, size, tilt, b, 0.1, 5.6, 0.55, 0.16)
-    - row(p, size, tilt, normalize(flow + a), 0.055, 3.1, 0.5, 0.3) - row(p, size, tilt, normalize(a - b), 0.03, 1.7, 0.45, 0.55));
-}
-
 /// how far off what is drawn at a dot is, along the way the camera looks; nothing there is as good as endless
-fn stands(uv: vec2f) -> f32 { let d = textureLoad(deep, vec2i(uv * frame.size.xy), 0); return select(1e9, 0.2 / d, d > 0.0); }
-/// What the water sees that way; `near`: how much of it is looked for in the picture, for from far off that would be nothing but specks: along the ray through the picture, in longer and longer steps, until it goes behind something.
-fn met(at: vec3f, d: vec3f, start: f32, near: f32) -> vec3f {
-  let sky = mirrored(normalize(vec3f(d.x, max(d.y, 0.02), d.z)));
-  if (near <= 0.0) { return sky; }
+fn stands(uv: vec2f) -> f32 { let d = textureLoad(deep, vec2i(clamp(uv, vec2f(0), vec2f(0.9999)) * frame.size.xy), 0); return select(1e9, 0.2 / d, d > 0.0); }
+/// how far the lowest of what the water sees that way stands: along the ray through the picture, in longer and longer steps, until it goes behind something. Less than nothing: it does not
+fn meets(at: vec3f, d: vec3f, start: f32) -> f32 {
   let a = frame.clip * vec4f(at, 1); let b = frame.clip * vec4f(d, 0);
   var was = 0.0; var t = 0.6 * start;
-  for (var i = 0; i < 26; i++) {
+  for (var i = 0; i < 24; i++) {
     let q = a + b * t;
     if (q.w < 0.25) { break; }
     let uv = q.xy / q.w * vec2f(0.5, -0.5) + 0.5;
     if (any(uv <= vec2f(0)) || any(uv >= vec2f(1))) { break; }
-    let far = stands(uv);
-    if (q.w > far) {
+    if (q.w > stands(uv)) {
       // it went behind something in this step: where?
       var lo = was; var hi = t;
       for (var k = 0; k < 5; k++) { let m = (lo + hi) * 0.5; let e = a + b * m; if (e.w > stands(e.xy / e.w * vec2f(0.5, -0.5) + 0.5)) { hi = m; } else { lo = m; } }
-      let e = a + b * hi; let at_ = e.xy / e.w * vec2f(0.5, -0.5) + 0.5;
+      let e = a + b * hi;
       // (or behind something that stands far in front of the ray, and hides what the water would see)
-      if (e.w - stands(at_) > 0.5 + 0.1 * (hi + 1.0)) { was = t; t = t * 1.32 + 0.05; continue; }
-      let edge = min(min(at_.x, 1.0 - at_.x) * 8.0, min(at_.y, 1.0 - at_.y) * 14.0);
-      return mix(sky, textureSampleLevel(under, held, at_, 0.0).rgb, near * clamp(edge, 0.0, 1.0));
+      if (e.w - stands(e.xy / e.w * vec2f(0.5, -0.5) + 0.5) < 0.5 + 0.1 * (hi + 1.0)) { return hi; }
     }
     was = t; t = t * 1.32 + 0.05;
   }
-  return sky;
+  return -1.0;
+}
+/// What the water mirrors. Its waves lean to and fro by `s` more than is seen, and that draws the picture in it out upward and downward: so it is looked at in five places one over the other,
+/// all as far off as the lowest thing there. `d`: the way the middle of them goes
+fn met(at: vec3f, d: vec3f, start: f32, s: f32) -> vec3f {
+  let level = normalize(vec3f(d.x, 0, d.z)); let mid = d.y / max(length(d.xz), 0.05); let wide = 1.5 * s + 0.004;
+  let low = max(mid - 1.4 * wide, min(mid, 0.012));
+  var there = meets(at, normalize(level + vec3f(0, low, 0)), start) * inverseSqrt(1.0 + low * low);
+  // (nothing stands there: then it is the sky, and the picture has that too)
+  if (there < 0.0) { there = 4000.0; }
+  // (each of the five is as blurred as they are far apart, or they would be five pictures)
+  let blur = log2(max(0.7 * wide * frame.size.y * 0.5 / length(frame.up.xyz) * 0.14, 1e-3));
+  var sum = vec3f(0); var all = 0.0; var bank = -1.0;
+  for (var k = 0; k < 5; k++) {
+    let o = f32(k) * 0.7 - 1.4; let much = exp(-o * o * 0.9); let up = mid + o * wide;
+    // (a wave cannot throw back what comes from under the water: that part of it sees another wave's back)
+    let ray = level + vec3f(0, max(up, 0.012), 0);
+    var c = vec3f(0); var in_ = 0.0;
+    let q = frame.clip * vec4f(at + ray * there, 1);
+    if (q.w > 0.1) {
+      let uv = q.xy / q.w * vec2f(0.5, -0.5) + 0.5;
+      let edge = min(min(uv.x, 1.0 - uv.x) * 8.0, min(uv.y * 14.0, (1.0 - uv.y) * 14.0));
+      in_ = clamp(edge, 0.0, 1.0);
+      // (the sun itself is counted elsewhere)
+      if (in_ > 0.0) { c = textureSampleLevel(dim_, held, uv, max(blur, 0.0)).rgb; if (blur < 0.0) { c = mix(min(textureSampleLevel(under, held, uv, 0.0).rgb, vec3f(4)), c, max(blur + 1.0, 0.0)); } }
+    }
+    if (in_ < 1.0) {
+      // it is not in the picture: then it was in an earlier one, or it is taken for sky
+      if (bank < 0.0) { bank = far_bank(at, normalize(level + vec3f(0, 0.02, 0))); }
+      let g = textureSampleLevel(around_, tiled, to_round(at + ray * bank - seen_from.now.xyz), max(log2(0.7 * wide / 0.0082), 0.0));
+      c = mix(mirrored(normalize(ray)) * (1.0 - g.a) + g.rgb, c, in_);
+    }
+    sum += c * much; all += much;
+  }
+  return sum / all;
 }
 
+/// one band at a place, as it leans on the map; and what of it is too small to be seen
+fn band_there(b: u32, p: vec2f, dx: vec2f, dy: vec2f, much: f32) -> vec3f {
+  let v = textureSampleGrad(bands, tiled, into_band(b, p), i32(b), into_band(b, dx), into_band(b, dy));
+  return vec3f(out_of_band(b, v.yz) * much, v.w * much * much);
+}
 @fragment fn fragment(v: V) -> @location(0) vec4f {
+  let p = v.at.xz; let dx = dpdx(p); let dy = dpdy(p);
   let to = frame.eye.xyz - v.at; let far = length(to); let see = to / max(far, 1e-3);
 #if SEA
   for (var i = 0u; i < u32(sea.at.w); i++) {
-    let r = sea.dry[i * 2u]; let d = r.zw - r.xy; let q = v.at.xz - r.xy;
+    let r = sea.dry[i * 2u]; let d = r.zw - r.xy; let q = p - r.xy;
     if (length(q - d * clamp(dot(q, d) / max(dot(d, d), 0.01), 0.0, 1.0)) < sea.dry[i * 2u + 1u].x) { discard; }
   }
+#else
+  // (where the sea stands over it there is one water and not two)
+  if (v.own.w > 0.5 && v.own.w < 1.5 && v.at.y < sea_at(p) + 0.02 && distance(p, frame.eye.xz) < sea.at.y * 0.99) { discard; }
 #endif
-  let sun = sunlit(v.at, vec3f(0, 1, 0));
+  let up = vec3f(0, 1, 0);
+  let sun = sunlit(v.at, up);
+  let day = frame.sun.rgb * max(frame.lamp.y, 0.0) * sun + from_sky(up) + lamps_on(v.at, up);
 #if !SEA
   if (v.own.w > 1.5) {
     // foam racing down a fall, thinner at its edges
     let along = v.uv.y * 6.0 - frame.eye.w * 2.2;
     let n = noise(vec2f(v.uv.x * 9.0, along)) * 0.7 + noise(vec2f(v.uv.x * 23.0, along * 2.0)) * 0.3;
     let edge = smoothstep(0.0, 0.25, v.uv.x) * (1.0 - smoothstep(0.75, 1.0, v.uv.x));
-    let a = 0.85 * clamp(n * 1.6 - 0.35, 0.0, 1.0) * edge;
-    let c = vec3f(0.9, 0.94, 0.96) * (frame.sun.rgb * max(frame.lamp.y, 0.0) * sun + from_sky(vec3f(0, 1, 0)) + lamps_on(v.at, vec3f(0, 1, 0)));
-    return vec4f(hazed(c, v.at), a);
+    return vec4f(hazed(vec3f(0.8, 0.83, 0.84) * day, v.at), 0.85 * clamp(n * 1.6 - 0.35, 0.0, 1.0) * edge);
   }
 #endif
-  let line = v.own.w < 0.5;
-  let long = length(v.own.yz); let size = select(clamp(long, 0.12, 1.0), 1.0, long < 1e-3 || line); let flow = v.own.yz / max(long, 1e-3);
-  // an analytic slope has no smaller copies of itself: it is taken back with distance, the short waves' sooner
-  let calm = mix(0.35, 1.0, 1.0 - smoothstep(300.0 * size, 2600.0 * size, far));
-  let n = normalize(mix(vec3f(0, 1, 0), waves(v.at.xz, flow, size), WAVE * select(1.0, 0.35, line) * calm));
-  let depth = max(v.own.x, 0.0);
+  var own = v.own;
 #if SEA
-  var c = vec3f(0.0284, 0.1095, 0.147); var cover = 0.9;
-#else
-  var c = select(vec3f(0.0612, 0.162, 0.1946), vec3f(0.045, 0.062, 0.045), line); var cover = select(0.87, 0.7, line);
+  own = vec4f(own.x, max(shore_there(p), vec2f(1)), own.w);
 #endif
-  let shore = mix(c, vec3f(0.738, 0.8148, 0.738), select(0.5, 0.2, line));
-  let band = select(1.5, 0.3, line);
-  // deeper is darker, red first; only the last of it at the bank is pale
-  var body = mix(c, c * vec3f(0.3, 0.52, 0.74), 1.0 - exp(-depth / EXTINCT.g));
-  body = mix(shore, body, smoothstep(0.0, 0.55 * band, depth));
-  let fn_ = noise(v.at.xz * 2.7 + flow * frame.eye.w * 0.6) * 0.6 + noise(v.at.xz * 7.3 - flow * frame.eye.w * 0.9) * 0.4;
-  let foam = (1.0 - smoothstep(0.06, max(0.5 * band, 0.07), depth)) * smoothstep(0.42, 0.8, fn_) * FOAM * (1.0 - smoothstep(140.0, 420.0, far));
-  body = mix(body, vec3f(0.847, 0.913, 0.913), foam);
-  // a ribbon's cut edge does not show: it thins out, and wanders as a bank does
-  let wander = noise(v.at.xz * 0.9) * 0.6 + noise(v.at.xz * 3.1) * 0.4;
-  cover *= smoothstep(0.02, 0.09, depth - 0.1 * wander);
-  if (cover < 0.01) { discard; }
-  let slant = pow(1.0 - clamp(dot(n, see), 0.0, 1.0), 3.0);
-  body *= mix(vec3f(1), vec3f(1.55, 1.7, 1.75), slant * 0.65);
-  // its own light: what it is made of, and the sun's glint
-  let s = Surface(body, n, select(0.26, 0.14, line), 0.05, 1.0);
-  var out = body * (frame.sun.rgb * max(dot(n, frame.lamp.xyz), 0.0) * sun + from_sky(vec3f(0, 1, 0))) + by_lamps(s, body, vec3f(0.02), see, max(dot(n, see), 1e-3), v.at);
-  let h = normalize(see + frame.lamp.xyz); let nh = max(dot(n, h), 0.0); let a2 = pow(s.rough, 4.0); let dd = nh * nh * (a2 - 1.0) + 1.0;
-  out += frame.sun.rgb * sun * max(dot(n, frame.lamp.xyz), 0.0) * (0.02 + 0.98 * pow(1.0 - max(dot(see, h), 0.0), 5.0)) * a2 / (dd * dd) * 0.25 / max(0.1, dot(n, see));
-  // and what it mirrors. Ripples throw the picture about less than they would, or it would be torn to dots
-  let r = reflect(-see, normalize(mix(vec3f(0, 1, 0), n, 0.45)));
-  let share = 1.0 - (1.0 - SKY * (0.08 + 0.92 * slant) * smoothstep(0.0, 0.8, depth)) * (1.0 - 0.9 * slant * smoothstep(0.3, 1.0, depth));
-  if (share > 0.004) { out = mix(out, met(v.at, r, 1.0 + 0.3 * drift(v.at.xz * 7.0), 1.0 - smoothstep(300.0, 700.0, far)), share); }
-  return vec4f(hazed(out, v.at), max(cover, share * smoothstep(0.02, 0.09, depth)));
+  let w = water_surface(p, own, dx, dy, far);
+  let n = normalize(vec3f(-w.lean.x, 1.0, -w.lean.y));
+  // the bed: how much water there is over it, and where it is seen, for light bends on its way out
+  let uv = v.clip.xy * frame.size.zw; let mine = max(dot(frame.ahead.xyz, v.at - frame.eye.xyz), 0.05);
+  var there = uv; var thick = max(stands(uv) / mine - 1.0, 0.0) * far;
+  let bent = frame.clip * vec4f(v.at - see * thick + vec3f(w.lean.x, 0, w.lean.y) * min(thick, 1.5) * 0.35, 1);
+  let uv2 = bent.xy / max(bent.w, 0.05) * vec2f(0.5, -0.5) + 0.5; let past = stands(uv2);
+  if (past > mine && past < 1e8) { there = uv2; thick = mix(thick, (past / mine - 1.0) * far, 0.5); }
+  let depth = thick * max(see.y, 0.0);
+  // down with the sun and up to the eye, both bent toward the upright
+  let lost = exp(-w.dim * depth * (1.15 + 1.0 / sqrt(1.0 - (1.0 - see.y * see.y) * 0.565)));
+  var bed = textureSampleLevel(under, held, there, 0.0).rgb;
+  // (what lies under a pond is no lawn: silt has settled on it)
+  if (v.own.w > 0.5) { bed = mix(bed, dot(bed, vec3f(0.3, 0.55, 0.15)) * vec3f(1.08, 0.98, 0.72), 0.85 * smoothstep(0.0, 0.12, depth)); }
+  let body = w.body * day;
+  var out = mix(body, bed, lost);
+  // the white line where it laps at the bank, coming and going
+  let froth = noise(p * 2.7) * 0.6 + noise(p * 7.3 + frame.eye.w * 0.3) * 0.4; let lap = 0.05 + 0.03 * sin(frame.eye.w * 1.3 + noise(p * 0.4) * 9.0);
+  let white = max((1.0 - smoothstep(lap * 0.5, lap * 1.6, depth)) * smoothstep(0.004, 0.02, depth) * smoothstep(0.5, 0.75, froth) * 0.5 * smoothstep(150.0, 2500.0, own.y) * (1.0 - smoothstep(60.0, 200.0, far)), w.foam);
+  out = mix(out, vec3f(0.62, 0.63, 0.6) * day, white);
+
+  let s = sqrt(w.more * 0.5);
+  let faces = normalize(vec3f(-w.lean.x, 1.0, -w.lean.y) + vec3f(turned_to(see, s), 0.0).xzy);
+  let c = max(dot(faces, see), 0.02);
+  // (a skin of water over the ground is no mirror yet)
+  let share = throws_back(max(dot(n, see), 0.02), s) * smoothstep(0.0, 0.025, depth) * (1.0 - white);
+  // what comes at the eye from under the surface was not thrown back
+  var r = reflect(-see, faces); r.y = max(r.y, 0.004);
+  let glare = frame.sun.rgb * sun * glitter(n, see, frame.lamp.xyz, w.more);
+  let lamps_ = by_lamps(Surface(vec3f(0), n, clamp(pow(w.more, 0.25), 0.14, 0.6), 0.0, 1.0), vec3f(0), vec3f(0.02), see, max(dot(n, see), 1e-3), v.at);
+  out = out * (1.0 - share) + (glare + lamps_) * smoothstep(0.0, 0.03, depth) + share * met(v.at, normalize(r), max(1.0, far * 0.02), s);
+  // a stream nobody measured lies on the ground as a ribbon, and thins out at its cut edge; a pond's skirt lies under the bank, and where there is none it ends
+  let wander = noise(p * 0.9) * 0.6 + noise(p * 3.1) * 0.4;
+  var a = select(1.0 - smoothstep(0.55, 1.0, v.uv.x + 0.25 * (wander - 0.5)), smoothstep(0.02, 0.09, v.own.x - 0.1 * wander), v.own.w < 0.5);
+#if SEA
+  a = 1.0;
+  // (and on to what is only painted: no edge between them)
+  let last = smoothstep(0.5, 0.92, far / sea.at.y);
+  if (last > 0.0) { out = mix(out, far_water(see, sun), last); }
+#endif
+  if (a < 0.01) { discard; }
+  return vec4f(hazed(out, v.at), a);
 }

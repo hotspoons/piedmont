@@ -336,7 +336,7 @@ export interface VehicleDef {
     traffic?: number
     /** How much of its share of the traffic there is on roads of 80 km/h and faster: 0 is none, 2 is twice as much. Left out: as much as on any other road. */
     fast?: number
-    /** How much of its share there is on streets between the tall buildings of a city: 8 is eight times as much. The native engine goes by it; the web game takes the usual share everywhere. Left out: as much as on any other road. */
+    /** How much of its share there is in the middle of a large city, where the streets are full of tall buildings (a small town has none): 8 is eight times as much. The native engine goes by it; the web game takes the usual share everywhere. Left out: as much as on any other road. */
     city?: number
     /** Its share of the cars parked at the kerb and in lots, where the everyday cars together are 100. For what goes on the ground. */
     parked?: number

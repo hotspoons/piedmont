@@ -194,7 +194,7 @@ anything from elsewhere, and a web address is not taken: put the file in the lib
   the editor's Points mode, with the kind *vehicle*. Set `enter` to `null` for something that is not got into.
 - **In a level.** *What you drive* offers it, and a [traffic set](editor.md) can have it when it is on the `car` model.
 - **By itself.** `places` puts it into the world without anybody placing it, by share:
-  `"places": { "traffic": 5 }` is five of these to a hundred everyday cars; `fast` says how much of that is left on roads of 80 km/h and faster (`"fast": 0.3`), and `city` how many times that there is between tall buildings, in the native engine only (`"city": 8`); `parked` is the same among the parked cars;
+  `"places": { "traffic": 5 }` is five of these to a hundred everyday cars; `fast` says how much of that is left on roads of 80 km/h and faster (`"fast": 0.3`), and `city` how many times that there is in the middle of a large city, in the native engine only (`"city": 8`); `parked` is the same among the parked cars;
   `moored` puts boats at the shores, where the game's own are 7 together. A copy does not take these over.
 
 ## Doing what no number can say
@@ -461,7 +461,7 @@ They are in [`apps/game/src/game/vehicles/library`](../../apps/game/src/game/veh
 | `places` | group |  | Where the world puts it by itself. Never inherited: a copy of a boat does not double the boats. |
 | `places.traffic` | number, 0 to 1000 | `0` | Its share of the traffic, where the everyday cars together are 100. For the car model. |
 | `places.fast` | number, 0 to 10 |  | How much of its share of the traffic there is on roads of 80 km/h and faster: 0 is none, 2 is twice as much. Left out: as much as on any other road. |
-| `places.city` | number, 0 to 100 |  | How much of its share there is on streets between the tall buildings of a city: 8 is eight times as much. The native engine goes by it; the web game takes the usual share everywhere. Left out: as much as on any other road. |
+| `places.city` | number, 0 to 100 |  | How much of its share there is in the middle of a large city, where the streets are full of tall buildings (a small town has none): 8 is eight times as much. The native engine goes by it; the web game takes the usual share everywhere. Left out: as much as on any other road. |
 | `places.parked` | number, 0 to 1000 | `0` | Its share of the cars parked at the kerb and in lots, where the everyday cars together are 100. For what goes on the ground. |
 | `places.moored` | number, 0 to 1000 | `0` | Its share of the boats at the shores. The built-in boats together are 7. |
 

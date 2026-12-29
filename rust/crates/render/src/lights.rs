@@ -52,7 +52,7 @@ impl Lights {
             if night < 0.05 { continue }
             if l.wide != 0.0 && far < 4000.0 { bulbs.push([[l.at[0], l.at[1], l.at[2], l.wide], [l.dir[0], l.dir[1], l.dir[2], if l.inner < -1.5 { 0.0 } else { 1.0 }], [l.glass[0] * night, l.glass[1] * night, l.glass[2] * night, 0.0]]) }
             let near = 1.0 - ((far - FADE[0]) / (FADE[1] - FADE[0])).clamp(0.0, 1.0);
-            if near <= 0.0 || l.range <= 0.0 || self.rows.len() + 1 >= MOST { continue }
+            if near <= 0.0 || l.range == 0.0 || self.rows.len() + 1 >= MOST { continue }
             let id = self.rows.len() as u16 + 1;
             if self.spread(l, from, id) {
                 let k = night * near / std::f32::consts::PI;
@@ -68,7 +68,7 @@ impl Lights {
     /// puts a lamp down in every square it can reach; false: in none
     fn spread(&mut self, l: &Lamp, from: [f32; 2], id: u16) -> bool {
         let (x, z) = ((l.at[0] - from[0]) / WIDE, (l.at[2] - from[1]) / WIDE);
-        let r = l.range / WIDE;
+        let r = l.range.abs() / WIDE;
         let of = |v: f32| ((v - r).floor().max(0.0) as usize, ((v + r).floor() + 1.0).clamp(0.0, SIDE as f32) as usize);
         let ((x0, x1), (z0, z1)) = (of(x), of(z));
         let flat = (l.dir[0] * l.dir[0] + l.dir[2] * l.dir[2]).sqrt();
