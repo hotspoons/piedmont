@@ -86,7 +86,7 @@ Each is nearly alone in its files.
 | Put the driver out, their gear stays in the car | `modes/gear.ts` | Missing | M | `engine/rides.rs`, `engine/people.rs` |
 | Things left standing can be knocked over | `modes/knock.ts`, `vehicle/stoodcars.ts` | Missing | M | `engine/rides.rs`, `engine/physics.rs` |
 | Boats at the shores | `modes/moorings.ts` | Missing | S | `engine/rides.rs`, `engine/water.rs` |
-| Wake and spray | `modes/wake.ts` | Missing | M | new `view/wake.rs` |
+| Wake and spray | `modes/wake.ts` | There | – | `engine/wake.rs` (where the boat was, and its drops), `view/wake.rs`, `shaders/wash.wgsl`: the waves and the foam are part of the water, not a strip over it. Not yet: other boats do not rock in it, and it does not turn back from a bank |
 | Boats ride the drawn waves | `visuals/waterReflect.ts` | There: one list of waves (`engine/waves.rs`) for what is drawn and what floats | | |
 
 ## On foot, buildings, people

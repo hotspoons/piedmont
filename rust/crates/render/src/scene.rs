@@ -75,7 +75,7 @@ impl Scene {
         let water = {
             let (see, both) = (wgpu::ShaderStages::FRAGMENT, wgpu::ShaderStages::VERTEX_FRAGMENT);
             let one = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("water"), entries: &[entry(0, see, picture()), entry(1, see, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: true }), entry(2, both, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }), entry(3, both, Bands::kind()), entry(4, both, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)), entry(5, both, picture()), entry(6, see, picture()), entry(7, see, picture()), entry(8, see, Round::kind()), entry(9, see, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None })] });
-            let b = d.create_buffer(&wgpu::BufferDescriptor { label: Some("sea"), size: 16 + 32 * DRY as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+            let b = d.create_buffer(&wgpu::BufferDescriptor { label: Some("sea"), size: 48 + 32 * DRY as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
             let how = How { own: Some(&one), behind: true, blend: true, ..Default::default() };
             (kit.pipeline(d, "water.wgsl", How { buffers: &of(36, Vertex, &wave), ..how }), kit.pipeline(d, "water.wgsl", How { flags: &["SEA"], ..how }), one, b)
         };
@@ -225,8 +225,9 @@ impl Scene {
         if self.target.as_ref().is_none_or(|t| t.size != size || wet && t.under.is_none()) { self.target = Some(self.post.target(d, size, (wet || self.target.as_ref().is_some_and(|t| t.under.is_some())).then_some(()).and(self.bands.as_ref()).map(|w| (&self.water.2, &self.water.3, w)))) }
         if wet {
             let [y, half] = s.sea.unwrap_or([-1e9, 1.0]);
-            let mut b = [0f32; 4 + 8 * DRY];
+            let mut b = [0f32; 4 + 8 * DRY + 8];
             b[..4].copy_from_slice(&[y, half, 1.0, s.dry.len().min(DRY) as f32]);
+            if let Some((w, _)) = &mut self.bands { b[4 + 8 * DRY..].copy_from_slice(w.wash(g, &s.swell.wash).as_flattened()) }
             for (to, d) in b[4..].chunks_exact_mut(8).zip(s.dry) { to[..5].copy_from_slice(d) }
             g.queue.write_buffer(&self.water.3, 0, bytes(&b))
         }
