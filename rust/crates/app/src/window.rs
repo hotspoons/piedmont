@@ -98,17 +98,17 @@ impl Screen {
         let view = config.format.add_srgb_suffix();
         if view != config.format { config.view_formats.push(view) }
         surface.configure(&gpu.device, &config);
-        let (scene, dress) = (scene(&gpu, view, &can, &p.o.rays), dress(&p.o));
+        let (scene, dress) = (scene(&gpu, view, &can, &p.o.rays), dress(&p.o, &p.game));
         Ok(Screen { instance, can, window, surface, config, view, gpu, scene, dress, atlas: atlas(&p.o), card: Times::default(), sun: p.o.sun() })
     }
     /// The same window with rays in it: they need every piece told to them, and of the card things that nobody asked it for before. If it cannot, all stays as it is.
-    fn trace(&mut self, o: &Options) -> Result<(), String> {
+    fn trace(&mut self, o: &Options, g: &Game) -> Result<(), String> {
         if self.can != Ok(true) {
             if let Err(e) = piedmont_rays::able(&self.gpu.adapter) { println!("rays: off: {e}"); self.scene.refused = Some(e); return Ok(()) }
             (self.gpu, self.can) = open(self.instance.clone(), Some(&self.surface), true)?;
             self.surface.configure(&self.gpu.device, &self.config);
         }
-        (self.scene, self.dress, self.atlas, self.sun, self.card) = (scene(&self.gpu, self.view, &self.can, &o.rays).after(&self.scene), dress(o), atlas(o), o.sun(), Times::default());
+        (self.scene, self.dress, self.atlas, self.sun, self.card) = (scene(&self.gpu, self.view, &self.can, &o.rays).after(&self.scene), dress(o, g), atlas(o), o.sun(), Times::default());
         Ok(())
     }
     /// how long it worked, without the wait for the screen
@@ -198,7 +198,7 @@ impl Play<'_> {
             Ask::Volumes => { self.o.volumes = volumes(&self.menu.now); if let Some(s) = &mut self.speaker { s.ears.sfx.volumes(self.o.volumes) } }
             Ask::Season => {
                 self.o.season = SEASONS[self.menu.now.season].1;
-                if let Some(s) = &mut self.screen { s.sun = self.o.sun(); s.scene.keep(|_| false); s.scene.keep_far(|_| false); s.dress = dress(&self.o) }
+                if let Some(s) = &mut self.screen { s.sun = self.o.sun(); s.scene.keep(|_| false); s.scene.keep_far(|_| false); s.dress = dress(&self.o, &self.game) }
             }
             Ask::Map(n) => {
                 let k = &self.menu.now;
@@ -217,7 +217,7 @@ impl Play<'_> {
                 self.speaker = None;
                 self.speaker = listen(&self.o);
                 self.news = News::default();
-                if let Some(s) = &mut self.screen { s.scene.keep(|_| false); s.scene.keep_far(|_| false); (s.dress, s.atlas) = (dress(&self.o), atlas(&self.o)); s.dress.sync(&s.gpu, &mut s.scene, self.game.world.site.as_mut(), true) }
+                if let Some(s) = &mut self.screen { s.scene.keep(|_| false); s.scene.keep_far(|_| false); (s.dress, s.atlas) = (dress(&self.o, &self.game), atlas(&self.o)); s.dress.sync(&s.gpu, &mut s.scene, self.game.world.site.as_mut(), true) }
             }
             Err(e) => { eprintln!("piedmont: {e}"); self.game.world.said.push(e); self.menu.now.map = old.0.clone(); keep(&self.menu.now); (self.o.map, self.o.data, self.o.start.at, self.o.files) = old }
         }
@@ -242,7 +242,7 @@ impl Play<'_> {
                 self.turn = None;
                 if let Some(s) = &mut self.screen {
                     let from = Instant::now();
-                    if let Err(e) = s.trace(&self.o) { self.failed = Some(e); l.exit(); return }
+                    if let Err(e) = s.trace(&self.o, &self.game) { self.failed = Some(e); l.exit(); return }
                     if s.scene.tracer.is_some() { s.dress.sync(&s.gpu, &mut s.scene, self.game.world.site.as_mut(), true); println!("rays: started in {:.1} s", from.elapsed().as_secs_f64()) }
                 }
                 self.last = Instant::now()
@@ -316,7 +316,7 @@ impl ApplicationHandler for Play<'_> {
                 self.mouse = [position.x / f64::from(size[0]), position.y / f64::from(size[1])];
                 if !self.held && !self.menu.point(w, self.mouse, size, false) { s.atlas.pointer(w, self.mouse, size, Mouse::Move); }
             },
-            WindowEvent::MouseWheel { delta, .. } if self.menu.turns() => self.menu.wheel(match delta { MouseScrollDelta::LineDelta(_, y) => -f64::from(y), MouseScrollDelta::PixelDelta(p) => -p.y }),
+            WindowEvent::MouseWheel { delta, .. } if self.menu.rolls() => self.menu.wheel(match delta { MouseScrollDelta::LineDelta(_, y) => -f64::from(y), MouseScrollDelta::PixelDelta(p) => -p.y }),
             WindowEvent::MouseWheel { delta, .. } => if let Some(s) = self.screen.as_mut().filter(|_| !self.held) { s.atlas.pointer(w, self.mouse, [s.config.width, s.config.height], Mouse::Wheel(match delta { MouseScrollDelta::LineDelta(_, y) => -100.0 * f64::from(y), MouseScrollDelta::PixelDelta(p) => -p.y })); },
             // on foot the first click takes the mouse, and from then on it looks about and its buttons are blows; Escape
             // gives it back. In everything else it looks about while it is dragged.

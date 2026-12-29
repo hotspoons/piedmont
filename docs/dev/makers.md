@@ -68,7 +68,7 @@ The finest name that has a maker is asked; without one, the next coarser. `piedm
 
 A claim can be narrowed by data: by map, by area, by class, or by one `id`. That is how "this one house is my castle" and "all houses are castles" are the same call.
 
-Order, from the outside in: the game definition, then plugins by their order, then the built-in. `instead` is handed the inner answer as a function: it can call it and change what comes back, or leave it out.
+Order, from the outside in: the game definition, then plugins by their order, then the built-in. The layer comes before the name: a plugin's `building` is asked before the engine's `building.house`. Inside a layer the finest name is asked first, and of the same name whoever came last. `instead` is handed the inner answer as a function: it can call it and change what comes back, or leave it out.
 
 ## The three places
 
@@ -119,7 +119,7 @@ The editor stays on the web engine until its views have moved one at a time: ass
 
 | | State |
 |---|---|
-| 1. Types `Ask` and `Made`, the table, the built-in house and its rooms through it, native Rust only | to do. The house takes plan data and a function for the ground, and its rooms take the whole tile: both become `facts` and `near` |
+| 1. Types `Ask` and `Made`, the table, the built-in house and its rooms through it, native Rust only | there: see the next section. Not yet: materials and models of the plugin's own, `variant` and `seed`, `children`, `breaks`, keeping what was made |
 | 2. Vehicles, then trees, signs, poles and the rest of the street, each as form and layout | to do. They are apart in the code already: `Grove::grow` and `trees::stand`, the shapes and `props::stood` |
 | 3. Bytes, WebAssembly, the example house | to do |
 | 4. TypeScript, written types, the example house and vehicle | to do |
@@ -128,6 +128,30 @@ The editor stays on the web engine until its views have moved one at a time: ass
 | 7. Picking, views, edits; the asset viewer on the Rust engine | to do |
 
 From today on, whoever ports a generator writes it as a function from data to data in this sense, even before the table exists: no reach into `World`, `Site` or the GPU from inside it. That costs nothing now and much later.
+
+## What is there after step 1
+
+`rust/crates/make` has the types, the trait `Maker` and the `Table`, and depends on nothing. `rust/crates/view/src/makers.rs` puts the engine's own makers in it.
+
+```rust
+piedmont::main(|game| {
+    game.world.makers.put(Layer::Plugin, "building", "boxes", Claim::default(), Arc::new(Boxes));
+    Ok(())
+})
+```
+
+- Names asked today: `building.house`, `building.shop`, `building.parking`, `building.block`, and `rooms` for all rooms of one building. Rooms by name (`room.kitchen`) and furniture come with `children`.
+- What a building's maker answers for `inside` is its corners again, and either `inside` (rooms, doors, what is solid) or `shell` and `openings`: then `rooms` is asked and makes rooms to fit them. With neither, nobody can go in.
+- What is used once is made where it stands: metres east, up and south on the map, not turned. Its own frame is for forms.
+- `near.ground` is a function in Rust. `Patch` is the same ground as a grid of numbers, for makers that are not in the same memory.
+- `near.lane`, `near.attached` and `near.density` are looked up only for what is wide and low (`wide`). They take a while, and only rows of shops ask for them.
+- Names over shops are put up only where the engine made the building. On another's house nobody here knows where they go.
+- The engine's makers write straight into the tile's mesh and are not checked. All others write on a sheet of their own, which is checked and then added.
+- What fails is told by name in `World::said`, and the next maker in line makes the thing.
+- The table is read when a map is opened. Who is put in later is asked on the next map.
+
+Three tests hold it: a plugin that makes every house, far, near and inside, on a made-up town; one that looks through the source for buildings made past the table; and those of the table itself. On two maps every corner of every house and room is the same as before.
+Time, in a build as it is shipped, over six runs each: fine tiles 858 ms before and after, coarse ones 1,403 before and 1,388 after.
 
 ## Not decided
 

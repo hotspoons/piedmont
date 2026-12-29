@@ -3032,6 +3032,7 @@ dependencies = [
  "ab_glyph",
  "earcut",
  "image",
+ "libc",
  "piedmont-core",
  "piedmont-engine",
  "piedmont-make",

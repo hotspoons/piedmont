@@ -98,9 +98,15 @@ pub async fn open(makers: &Table, t: &Tile, town: &Town, i: usize) -> Option<(Ar
     let (mut shell, mut made) = (Made::default(), Made::default());
     makers.make(&ask, &mut shell).await?;
     breath().await;
+    // (whoever makes the house may make its rooms in the same go; else they are made to fit what it says of itself)
+    let whole = shell.inside.take();
+    if whole.is_none() {
     let street = shell.shell.as_ref()?.street.map(turned).or_else(|| town.plan.road_at(b.mid[0], b.mid[1], 90.0).map(|r| r.2));
     makers.make(&Ask { kind: "rooms", near: piedmont_make::Near { street, ..ask.near }, shell: Some(&shell), ..ask }, &mut made).await?;
-    let (r, mass) = (made.inside.take()?, shell.shell.as_ref()?);
+    }
+    let r = whole.or_else(|| made.inside.take())?;
+    // (from its foot to over its top)
+    let tall = shell.shell.as_ref().map_or_else(|| r.show.iter().chain(&shell.corners).fold([f64::MAX, f64::MIN], |[lo, hi], c| [lo.min(c.at[1].into()), hi.max(c.at[1].into())]), |m| [m.foot, m.base + m.height]);
     breath().await;
     let mut walls: Vec<SharedShape> = cuboids(&r.solids).into_iter().collect();
     for s in &r.solids { if let Some(s) = sheet(s) { breath().await; walls.push(s) } }
@@ -113,7 +119,7 @@ pub async fn open(makers: &Table, t: &Tile, town: &Town, i: usize) -> Option<(Ar
     walls.extend(floors);
     let of = |i: usize, f: fn(f64, f64) -> f64| b.ring.iter().map(|p| p[i]).reduce(f).unwrap_or(0.0);
     let (lo, hi) = ([of(0, f64::min), of(1, f64::min)], [of(0, f64::max), of(1, f64::max)]);
-    let round = { let (m, z) = ([(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0], (mass.foot + mass.base + mass.height) / 2.0); ([m[0] as f32, z as f32, m[1] as f32], ((hi[0] - lo[0]).long(hi[1] - lo[1]) / 2.0).long(mass.height / 2.0 + 3.0) as f32) };
+    let round = { let (m, z) = ([(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0], (tall[0] + tall[1]) / 2.0); ([m[0] as f32, z as f32, m[1] as f32], ((hi[0] - lo[0]).long(hi[1] - lo[1]) / 2.0).long(shell.shell.as_ref().map_or((tall[1] - tall[0]) / 2.0, |m| m.height / 2.0) + 3.0) as f32) };
     let home = Home { id, key: t.key, lo, hi, doors: r.doors, rooms: r.rooms, walls, floor, lift: r.lift };
     Some((Arc::new(home), Box::new(Inner { show: r.show, plain: r.plain as u32, rooms: r.faces, leaves: r.leaves, things: r.things, lamps: r.lamps, round, whole: shell.corners })))
 }

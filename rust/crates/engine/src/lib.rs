@@ -33,6 +33,7 @@ pub mod stand;
 pub mod plan;
 pub mod reach;
 pub mod race;
+pub mod stunts;
 pub mod papers;
 pub mod registry;
 pub mod rides;
@@ -46,6 +47,7 @@ pub mod sun;
 pub mod tunnel;
 pub mod vehicles;
 pub mod water;
+pub mod wake;
 pub mod waves;
 pub mod weather;
 pub mod wreck;
@@ -98,6 +100,8 @@ pub struct World {
     lamps_of: u32,
     /// what stands about with nobody in it
     pub left: Vec<Left>,
+    /// what boats did to the water
+    pub wake: wake::Wake,
     pub rules: Rules,
     /// what the player got into and out of, for whoever wants to know; a program empties it
     pub told: Vec<Told>,
@@ -105,6 +109,8 @@ pub struct World {
     pub traffic: Option<Roads>, pub people: people::People, pub camera: Camera,
     /// over the camera
     pub weather: Weather,
+    /// Who makes houses and rooms instead of the engine (docs/dev/makers.md). It is looked at when a map is opened: who comes later is asked on the next one.
+    pub makers: piedmont_make::Table,
     /// the WebAssembly modules and the scripts
     pub host: Box<dyn Host>,
     extra: HashMap<TypeId, Box<dyn Any>>,
@@ -149,8 +155,8 @@ pub struct Choices { pub title: String, pub rows: Vec<(String, String, bool)>, p
 impl Default for World {
     fn default() -> Self {
         World {
-            date: by_the_sun(20_741, 14.0, -76.7), rate: 1.0, time: 0.0, steps: 0, frames: 0, alpha: 1.0, paused: false, patient: false, seed: 1, board: Board::default(), input: Input::default(), hands: None, controls: Controls::default(), library: Default::default(), site: None, physics: Default::default(), terrain: Default::default(),
-            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, fly: None, flying: Default::default(), seated: false, lamps: None, lamps_of: 0, left: vec![], rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), before_walk: "drive".into(), count: 0, worn: HashMap::new(), weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), standing: parked::Standing::default(), stuck: 0.0, arms: arms::Arms::default(), net: net::Net::default(), said: vec![],
+            date: by_the_sun(20_741, 14.0, -76.7), rate: 1.0, time: 0.0, steps: 0, frames: 0, alpha: 1.0, paused: false, patient: false, seed: 1, board: Board::default(), makers: Default::default(), input: Input::default(), hands: None, controls: Controls::default(), library: Default::default(), site: None, physics: Default::default(), terrain: Default::default(),
+            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, fly: None, flying: Default::default(), seated: false, lamps: None, lamps_of: 0, left: vec![], wake: Default::default(), rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), before_walk: "drive".into(), count: 0, worn: HashMap::new(), weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), standing: parked::Standing::default(), stuck: 0.0, arms: arms::Arms::default(), net: net::Net::default(), said: vec![],
         }
     }
 }
@@ -342,6 +348,8 @@ impl Game {
         r.run(w, Rate::Frame, dt);
         let faults = w.host.faults();
         w.said.extend(faults);
+        let wrong = w.makers.wrong();
+        w.said.extend(wrong);
         w.frames += 1;
         w.input.end();
         n
@@ -354,7 +362,9 @@ fn beside(site: &Site, at: [f64; 2]) -> Option<([f64; 2], f64)> { site.road_at(a
 /// The built-in subsystems, by name and order. This list is the game loop.
 fn systems(r: &mut Registry) -> Result<(), String> {
     r.add("races", 60, Rate::Frame, race::tick)?;
+    r.add("stunts.build", 61, Rate::Frame, stunts::build)?;
     r.add("looks", 880, Rate::Frame, |w, dt| if !w.paused { w.looks_on(dt) })?;
+    r.add("wake", 890, Rate::Frame, |w, dt| if !w.paused { wake::tick(w, dt) })?;
     r.add("weather.tick", 900, Rate::Frame, |w, dt| { let (at, dt) = (w.camera.eye, if w.paused { 0.0 } else { dt }); w.weather.tick(w.date, dt, [at[0], at[2]], w.time); if let Some(s) = &mut w.site { s.waves.tick(weather::wind_at(&w.weather.air, 10.0), dt); s.now = w.time; s.reach_out([at[0], at[2]], w.patient) } })?;
     r.add("input.read", 100, Rate::Poll, |w, dt| {
         w.keys(dt);
@@ -372,13 +382,15 @@ fn systems(r: &mut Registry) -> Result<(), String> {
     r.add("site.solid", 300, Rate::Poll, |w, _| solid::solid(w, if w.patient { usize::MAX } else { solid::STEP }))?;
 
     r.add("site.doors", 310, Rate::Poll, doors::doors)?;
+    r.add("stunts.hold", 95, Rate::Step, stunts::hold)?;
     r.add("vehicle.step", 100, Rate::Step, |w, dt| {
-        let World { car: Some(car), physics, site, controls, weather, .. } = w else { return };
+        let World { car: Some(car), physics, site, controls, weather, extra, .. } = w else { return };
+        let stunts = extra.get(&TypeId::of::<stunts::Stunts>()).and_then(|s| s.downcast_ref::<stunts::Stunts>());
         car.control(*controls);
         car.weather = weather.look.grip;
         let site = site.as_ref();
         // a ramp a metre wide at the edge of the road, 0.3 m past it
-        let grip = |x: f64, y: f64, z: f64| site.and_then(|s| s.edge(x, z)).map_or(if site.is_some() { 0.0 } else { 1.0 }, |d| 1.0 - (d - 0.3).clamp(0.0, 1.0)).max(if site.is_some_and(|s| s.parked(x, z)) { 1.0 } else { 0.0 }).max(if site.is_some_and(|s| s.decks.over(x, z, 0.6).any(|d| (d.1 - y).abs() < 1.0)) { 1.0 } else { 0.0 });
+        let grip = |x: f64, y: f64, z: f64| site.and_then(|s| s.edge(x, z)).map_or(if site.is_some() { 0.0 } else { 1.0 }, |d| 1.0 - (d - 0.3).clamp(0.0, 1.0)).max(if site.is_some_and(|s| s.parked(x, z)) { 1.0 } else { 0.0 }).max(if site.is_some_and(|s| s.decks.over(x, z, 0.6).any(|d| (d.1 - y).abs() < 1.0)) || stunts.is_some_and(|s| s.on([x, -z, y])) { 1.0 } else { 0.0 });
         car.tick(physics, dt, Some(&grip));
     })?;
     r.lens("vehicle.step", Lens { sub: VEHICLE_STEP, lay: lay_car, take: take_car })?;

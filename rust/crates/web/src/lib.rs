@@ -27,7 +27,9 @@ static ALL: Counted = Counted;
 const AROUND: f64 = 300.0;
 /// How much of a picture's time for making things is the map's while some of it is missing. Ground and scenery would take
 /// all of it for minutes, and there would be no small map, no way to anywhere and no races until then.
-const MAP: f64 = 0.3;
+/// Until any of it can be drawn it has the larger part, for about a second. (Before the first picture it would keep
+/// everybody waiting: the page opened 0.4 s later.)
+const MAP: [f64; 2] = [0.8, 0.3];
 thread_local! { static STUFF: RefCell<Option<piedmont_render::Stuff>> = const { RefCell::new(None) }; }
 /// What needs no map can be made while the map's first files are on their way.
 #[wasm_bindgen]
@@ -90,7 +92,7 @@ impl Page {
         let mut ears = Ears::default();
         ears.sfx.volumes(volumes(&kept));
         let menu = Menu::new(kept, false);
-        Ok(Page { ears, menu, atlas: Atlas::new(Box::new(Fetched::new(post.clone(), now, false).within(250.0))), raw: Pad::default(), goes: None, plays: None, scene, opened, dress: Dress::new(Box::new(Fetched::new(post.clone(), now, false)), sun.season.day, if n(&o["making"]).is_some() { 12 } else { 1 }), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, worst: Default::default(), warm: 0, sun, most, slice: n(&o["making"]), rest: 0, program: None, fault, peak })
+        Ok(Page { ears, menu, atlas: Atlas::new(Box::new(Fetched::new(post.clone(), now, false).within(250.0))), raw: Pad::default(), goes: None, plays: None, scene, opened, dress: Dress::new(Box::new(Fetched::new(post.clone(), now, false)), sun.season.day, if n(&o["making"]).is_some() { 12 } else { 1 }).with(&game.world.makers), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, worst: Default::default(), warm: 0, sun, most, slice: n(&o["making"]), rest: 0, program: None, fault, peak })
     }
     /// the bytes wanted since this was last asked: a number and a file's name to a line, the most wanted first
     pub fn wanted(&mut self) -> String { self.post.borrow_mut().wanted() }
@@ -109,10 +111,12 @@ impl Page {
         self.post.borrow_mut().until = now() + if !self.on { 0.09 } else if self.dress.waiting() >= 12 { 0.005 } else { 0.003 };
         if let Some(ms) = self.slice { self.post.borrow_mut().until = now() + ms / 1000.0 }
         let making = self.post.borrow().until - now();
-        let part = if self.on && self.atlas.busy() { MAP * making } else { 0.0 };
+        let part = if self.on && self.atlas.busy() { MAP[usize::from(self.atlas.begun())] * making } else { 0.0 };
         self.post.borrow_mut().until -= part;
         self.share();
-        if !self.on && !self.load()? { return Ok(false) }
+        if !self.on {
+            if !self.load()? { return Ok(false) }
+        }
         if let Some(v) = self.auto { self.game.world.cruise(v, dt) }
         let raw = if self.menu.turns() { self.raw } else { self.atlas.pad(&mut self.game.world, self.raw) };
         self.game.world.input.pad = self.menu.pad(&mut self.game.world, raw, dt);
@@ -170,7 +174,7 @@ impl Page {
             Ask::Season => {
                 self.sun = Sun::of(SEASONS[self.menu.now.season].1);
                 self.scene.keep(|_| false); self.scene.keep_far(|_| false);
-                self.dress = Dress::new(Box::new(Fetched::new(self.post.clone(), now, false)), self.sun.season.day, 1);
+                self.dress = Dress::new(Box::new(Fetched::new(self.post.clone(), now, false)), self.sun.season.day, 1).with(&self.game.world.makers);
             }
             // (a page has no rows of its own in the menu: rays want a native card)
             Ask::Pick(_) | Ask::Full(_) | Ask::Quit => {}
@@ -228,6 +232,7 @@ impl Page {
     pub fn point(&mut self, x: f64, y: f64, pressed: bool) -> bool { self.menu.point(&mut self.game.world, [x, y], [self.config.width, self.config.height], pressed) }
     /// The mouse on the map: where it is, 0 to 1; `what`: 0 it moved, 1 a button went down, 2 it came up, 3 its wheel turned by `n`; `n`: which button, as a browser counts them. True: the map has it.
     pub fn map_mouse(&mut self, x: f64, y: f64, what: u8, n: f64, shift: bool) -> bool {
+        if self.menu.open && what == 3 { self.menu.wheel(n); return true }
         if self.menu.open || !self.on { return false }
         if what == 2 { self.menu.let_go() }
         if self.menu.turns() && what == 3 { self.menu.wheel(n); return true }

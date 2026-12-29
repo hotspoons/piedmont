@@ -3,6 +3,34 @@
 use crate::{data::Light, kit::{entry, picture, texture, Kit}, wgsl, HDR};
 use wgpu::{BindGroupEntry, BindingResource::TextureView as Seen, BindingType, ShaderStages, TextureUsages, TextureView, TextureViewDimension::D2};
 
+piedmont_tune::knobs! {
+    /// how the water looks, and what it may cost
+    pub struct Wet "water", "Water" in "shore" {
+        mirror: "Reflections", "", [0.0, 2.0, 1.0], 2.0, "2: all that is seen, and what was seen before; 1: only what was seen before, and the sky; 0: only the sky.";
+        steps: "Steps to what is mirrored", "", [12.0, 24.0, 1.0], 24.0, "With fewer of them thin things go missing in the water.";
+        taps: "Looks at what is mirrored", "", [3.0, 5.0, 1.0], 5.0, "How many of them, one over the other, make up what rough water mirrors.";
+        fine: "Finest ripples", "m", [5.0, 40.0, 1.0], 40.0, "Farther off than this there are none of a finger's width.";
+        clear: "How far one sees into it", "x", [0.2, 4.0, 0.1], 1.0, "More is clear water, less is mud.";
+        spark: "The sun on the ripples", "x", [0.0, 3.0, 0.1], 1.0, "How bright the sun and the moon glitter in it.";
+    }
+}
+/// `Wet` as the water is told it. What it mirrors comes and goes in a second, not at once; `every`: in one of how many pictures the banks all round are looked
+/// at again, which is kept for so long that it is hardly seen (so it is no row of the panel).
+#[derive(Clone, Copy, Debug)]
+pub struct Sees { pub wet: Wet, pub every: u32, mirror: Option<f32> }
+impl Default for Sees { fn default() -> Self { Sees { wet: Wet::default(), every: 1, mirror: None } } }
+impl Sees {
+    /// for the next picture; `still`: it is one on its own
+    pub fn told(&mut self, still: bool) -> [f32; 8] {
+        let to = self.wet.mirror as f32;
+        let m = self.mirror.filter(|_| !still).map_or(to, |m| m + (to - m).clamp(-1.0 / 60.0, 1.0 / 60.0));
+        self.mirror = Some(m);
+        let w = &self.wet;
+        [m, w.taps as f32, w.steps as f32, w.fine as f32, w.clear as f32, w.spark as f32, 0.0, 0.0]
+    }
+    /// is what stands all round looked at in the next picture?
+    fn due(&self, n: u32) -> bool { self.mirror.is_none_or(|m| m > 0.0) && n % self.every.max(1) == 0 }
+}
 const SIZE: [u32; 2] = [768, 112];
 const LEVELS: u32 = 5;
 /// m: so far the eye goes before what is round it is moved along; and so far that nothing of it holds any more
@@ -17,6 +45,8 @@ pub struct Round {
     now: wgpu::Texture, was: (wgpu::Texture, wgpu::Buffer), seen: [TextureView; 2], frame: wgpu::BindGroup, layout: wgpu::BindGroupLayout, pipe: wgpu::ComputePipeline, less: wgpu::ComputePipeline, levels: Vec<wgpu::BindGroup>,
     /// from where it was last seen, when, and how light it was
     last: Option<([f64; 3], f64, f32)>,
+    /// the pictures so far, and whether it is made in this one
+    count: u32, due: bool,
 }
 impl Round {
     pub fn new(d: &wgpu::Device, kit: &Kit) -> Round {
@@ -44,7 +74,7 @@ impl Round {
             levels: one.windows(2).map(|w| d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("less"), layout: &half, entries: &[BindGroupEntry { binding: 0, resource: Seen(&w[0]) }, BindGroupEntry { binding: 1, resource: Seen(&w[1]) }] })).collect(),
             frame: d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("frame"), layout: &frame, entries: &[BindGroupEntry { binding: 0, resource: numbers.as_entire_binding() }, BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&samplers[1]) }] }),
             mid: d.create_buffer(&wgpu::BufferDescriptor { label: Some("around"), size: 32, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
-            all: view(&all), far: far("around, how far", wgpu::BufferUsages::COPY_SRC), seen: [view(&was.0), one.into_iter().next().unwrap()], now: all, was, layout: own, last: None,
+            all: view(&all), far: far("around, how far", wgpu::BufferUsages::COPY_SRC), seen: [view(&was.0), one.into_iter().next().unwrap()], now: all, was, layout: own, last: None, count: 0, due: true,
         }
     }
     /// how far off it is, for whoever reads it: a number for each dot, m
@@ -55,7 +85,10 @@ impl Round {
         d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("around"), layout: &self.layout, entries: &e })
     }
     /// before anything of the picture is drawn
-    pub fn tell(&mut self, q: &wgpu::Queue, eye: [f64; 3], seconds: f64, l: &Light) {
+    pub fn tell(&mut self, q: &wgpu::Queue, eye: [f64; 3], seconds: f64, l: &Light, how: &Sees) {
+        self.due = self.last.is_none() || how.due(self.count);
+        self.count = self.count.wrapping_add(1);
+        if !self.due { return }
         let light = (0..3).map(|i| l.sun[i] * l.lamp[1].max(0.0) + l.sky[i]).sum::<f32>().max(1e-5);
         let (was, then, dark) = self.last.unwrap_or((eye, seconds, light));
         let off = (0..3).map(|i| (eye[i] - was[i]).powi(2)).sum::<f64>().sqrt();
@@ -66,6 +99,7 @@ impl Round {
         self.last = Some((now, seconds, light));
     }
     pub fn draw(&self, e: &mut wgpu::CommandEncoder, group: &wgpu::BindGroup) {
+        if !self.due { return }
         e.copy_texture_to_texture(self.now.as_image_copy(), self.was.0.as_image_copy(), self.was.0.size());
         e.copy_buffer_to_buffer(&self.far, 0, &self.was.1, 0, self.far.size());
         let mut p = e.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("around"), timestamp_writes: None });

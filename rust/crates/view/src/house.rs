@@ -12,7 +12,7 @@ const SIDING: f64 = 8.0;
 const ROOF: f64 = 9.0;
 const SHINGLE: f64 = 10.0;
 const FOUNDATION: f64 = 11.0;
-const PLAIN: f64 = 12.0;
+const PLAIN: f64 = piedmont_make::PLAIN as f64;
 const WINDOW: f64 = 22.0;
 const DOOR: f64 = 23.0;
 const GARAGE: f64 = 24.0;
@@ -40,6 +40,7 @@ impl Build {
     fn note(&mut self, what: What, at: P, n: P, w: f64, z: P, out: P, tint: S) { if let Some(t) = &mut self.told { t.notes.push(Note { what, at, n, w, z, out, tint }) } }
     /// a flat face, its corners in turn as seen from outside
     pub(crate) fn face(&mut self, p: &[S], tint: S, say: impl Fn(usize) -> Say) {
+        piedmont_engine::files::looked(p.len());
         // the first corner of it that is one says which way it looks
         let n = (2..p.len()).map(|i| { let (a, b) = ([0, 1, 2].map(|k| p[i - 1][k] - p[0][k]), [0, 1, 2].map(|k| p[i][k] - p[0][k])); [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]] }).find(|n| n.iter().map(|v| v * v).sum::<f64>() > 1e-9);
         let Some(n) = n else { return };

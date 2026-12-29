@@ -22,14 +22,15 @@ pub struct Said { pub name: String, pub by: String, pub version: u32, pub asked:
 /// so many times somebody may fail before nobody asks them any more
 const PATIENCE: u32 = 3;
 
-#[derive(Default)]
-pub struct Table { /** the one that is asked first comes first */ rows: Vec<Row>, wrong: Mutex<Vec<String>> }
+/// A copy asks the same makers, and what they did and what went wrong is told by either.
+#[derive(Clone, Default)]
+pub struct Table { /** the one that is asked first comes first */ rows: Vec<Arc<Row>>, wrong: Arc<Mutex<Vec<String>>> }
 impl Table {
     /// `name`: `building.house`, or `building` for all of them; `by`: whose it is, for the report
     pub fn put(&mut self, layer: Layer, name: &str, by: &str, claim: Claim, maker: Arc<dyn Maker>) {
         let fine = |n: &str| n.split('.').count();
         let at = self.rows.iter().position(|r| (layer, fine(name)) >= (r.layer, fine(&r.name))).unwrap_or(self.rows.len());
-        self.rows.insert(at, Row { name: name.into(), by: by.into(), layer, claim, maker, asked: 0.into(), corners: 0.into(), failed: 0.into() });
+        self.rows.insert(at, Arc::new(Row { name: name.into(), by: by.into(), layer, claim, maker, asked: 0.into(), corners: 0.into(), failed: 0.into() }));
     }
     /// The layer whose maker is asked for such a thing; none: nobody makes it.
     pub fn whose(&self, ask: &Ask) -> Option<Layer> { self.next(0, ask).map(|i| self.rows[i].layer) }

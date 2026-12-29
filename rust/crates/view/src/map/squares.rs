@@ -84,9 +84,8 @@ impl Squares {
         self.seek = None;
         self.files.want(Work::new(None, move |_| async move { doing("way"); Made::Way(a, look(g, a).await) }).first())
     }
-    /// What there is to draw for this picture, in the order it is drawn in, and how far each is from what is looked at.
-    /// `wait`: somebody who waits for one more piece that is on its way.
-    pub fn sync(&mut self, g: &Gpu, s: &mut Scene, l: &Lens, scale: f64, wait: bool) -> Vec<(u64, [f32; 2])> {
+    /// asks for what every picture of the map needs, and takes in what has come
+    fn take(&mut self, g: &Gpu, s: &mut Scene, wait: bool) {
         if self.stage == Stage::New {
             self.files.want(Work::new(None, |_| async { doing("map"); Made::Shapes(shapes::make().await) }));
             self.files.want(Work::new(Some("manifest.json".into()), |b| async move { doing("map"); Made::Index(Box::new(match b { Ok(b) => index::read(&b).await, Err(e) => Err(e) })) }));
@@ -107,6 +106,11 @@ impl Squares {
                 }
             }
         }
+    }
+    /// What there is to draw for this picture, in the order it is drawn in, and how far each is from what is looked at.
+    /// `wait`: somebody who waits for one more piece that is on its way.
+    pub fn sync(&mut self, g: &Gpu, s: &mut Scene, l: &Lens, scale: f64, wait: bool) -> Vec<(u64, [f32; 2])> {
+        self.take(g, s, wait);
         self.sought();
         // (the chart alone would say yes to that of the map before this one)
         let Some(ix) = self.index.clone().filter(|_| self.stage == Stage::Ready) else { return vec![] };

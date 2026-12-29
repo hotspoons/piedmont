@@ -65,6 +65,8 @@ pub struct Near<'a> {
 }
 /// Is it wide and low, as a row of shops is? For these alone `Near::lane`, `Near::attached` and `Near::density` are looked up: that takes a while, and nothing else has a use for it.
 pub fn wide(b: &Building) -> bool { b.area >= 380.0 && b.height < 9.5 }
+/// the first number of a corner's `kind` that is nothing but its colour; the other built-in materials are in shaders/house.wgsl
+pub const PLAIN: f32 = 12.0;
 
 /// `kind`: the name it is asked under; `id`: holds from one time to the next, here the bits of a building's middle; `shell`: for rooms, the building they are in, as its maker made it
 #[derive(Clone, Copy)]
