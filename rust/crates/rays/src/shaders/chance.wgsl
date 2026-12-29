@@ -13,6 +13,8 @@ fn roll() -> f32 {
   if (k < 32u) { return f32((mixed(dot_id ^ mixed(k)) + told.seed * steps[k]) >> 8u) / 16777216.0; }
   dice = dice * 747796405u + 2891336453u; let w = ((dice >> ((dice >> 28u) + 4u)) ^ dice) * 277803737u; return f32(((w >> 22u) ^ w) >> 8u) / 16777216.0;
 }
+/// one nobody could have guessed, that takes none of the even ones: for what is asked now more and now less often
+fn chance_() -> f32 { dice = dice * 747796405u + 2891336453u; let w = ((dice >> ((dice >> 28u) + 4u)) ^ dice) * 277803737u; return f32(((w >> 22u) ^ w) >> 8u) / 16777216.0; }
 /// two directions beside `n`, at right angles (Duff and others 2017)
 fn beside(n: vec3f) -> mat3x3f { let s = select(-1.0, 1.0, n.z >= 0.0); let a = -1.0 / (s + n.z); let b = n.x * n.y * a; return mat3x3f(vec3f(1.0 + s * n.x * n.x * a, s * b, -s * n.x), vec3f(b, s + n.y * n.y * a, -n.y), n); }
 fn round_disc() -> vec2f { let r = sqrt(roll()); let a = 2.0 * PI * roll(); return r * vec2f(cos(a), sin(a)); }

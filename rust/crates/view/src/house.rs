@@ -1,6 +1,6 @@
 //! A building as the renderer's corners: `massing.ts`, `dressing.ts` and `dressingdraw.ts` of the web game, in their
-//! frame (x east, y NORTH, z up); only `Build::face` turns that into the renderer's. Not here: rows of small shops with
-//! a covered walk, their signs, fire escapes, and the vent along a ridge, which there floats over every roof that is lower than it is thought to be.
+//! frame (x east, y NORTH, z up); only `Build::face` turns that into the renderer's. A row of shops is in
+//! shops.rs. Not here: fire escapes, and the vent along a ridge, which there floats over every roof that is lower than it is thought to be.
 use piedmont_core::Long;
 use crate::building::*;
 use crate::drives::Garage;
@@ -41,7 +41,7 @@ pub struct Told { pub mass: Option<Mass>, pub notes: Vec<Note> }
 impl Build {
     fn note(&mut self, what: What, at: P, n: P, w: f64, z: P, out: P, tint: S) { if let Some(t) = &mut self.told { t.notes.push(Note { what, at, n, w, z, out, tint }) } }
     /// a flat face, its corners in turn as seen from outside
-    fn face(&mut self, p: &[S], tint: S, say: impl Fn(usize) -> Say) {
+    pub(crate) fn face(&mut self, p: &[S], tint: S, say: impl Fn(usize) -> Say) {
         // the first corner of it that is one says which way it looks
         let n = (2..p.len()).map(|i| { let (a, b) = ([0, 1, 2].map(|k| p[i - 1][k] - p[0][k]), [0, 1, 2].map(|k| p[i][k] - p[0][k])); [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]] }).find(|n| n.iter().map(|v| v * v).sum::<f64>() > 1e-9);
         let Some(n) = n else { return };
@@ -66,7 +66,7 @@ impl Build {
         let g = hill.map_or([NOWHERE; 2], |[g, h]| [g, h].map(|v| [v, (h - g) / w.max(1e-6)]));
         self.face(&[[a[0], a[1], z0], [b[0], b[1], z0], [b[0], b[1], z1], [a[0], a[1], z1]], tint, |i| ([[0.0, w, w, 0.0][i], w, z1 - z0, z0], kind, g[usize::from(i == 1 || i == 2)]));
     }
-    fn deck(&mut self, ring: &[P], z: f64, tint: S) {
+    pub(crate) fn deck(&mut self, ring: &[P], z: f64, tint: S) {
         // (one corner to a corner, whatever triangles meet there: `face` would go round it as a fan)
         let (first, was) = (self.v.len() as u32, self.idx.len());
         self.face(&ring.iter().map(|p| [p[0], p[1], z]).collect::<Vec<_>>(), tint, |i| ([ring[i][0], 1.0, ring[i][1], 0.0], [ROOF, 0.5, 1.0, 0.0], NOWHERE));
@@ -94,14 +94,16 @@ impl Build {
     }
 
     /// `street`: the point of a road it looks at; `garage`: where its drive meets it; `detail`: how much of it is made
-    pub fn building(&mut self, b: &Building, ground: Ground, street: Option<P>, garage: Option<Garage>, detail: Detail) {
+    pub fn building(&mut self, b: &Building, ground: Ground, street: Option<P>, garage: Option<Garage>, detail: Detail) { self.raise(b, ground, street, garage, detail, None) }
+    /// `stand`: how it stands, where that is not for the hill alone to say
+    pub fn raise(&mut self, b: &Building, ground: Ground, street: Option<P>, garage: Option<Garage>, detail: Detail, stand: Option<Stand>) {
         let whole = detail != Detail::Far;
         let mut r = ccw(&b.ring.iter().map(|p| [p[0], -p[1]]).collect::<Vec<_>>());
         if r.len() < 3 { return }
         let (key, area) = (r[0], b.area);
         let seed = hash2(key[0], key[1]);
         let style = style_of(b, seed);
-        let Some(s) = footing(&r, ground, b.height.max(2.4), style < 0) else { return };
+        let Some(s) = stand.or_else(|| footing(&r, ground, b.height.max(2.4), style < 0)) else { return };
         let (base, h) = (s.base, s.height.max(2.4));
         let (wall, roof) = (wall_colour(style, h, area, seed), roof_colour(h, area, hash2(key[1], key[0])));
         let rect = b.rect.filter(|r| style < 0 && area > 25.0 && area < 500.0 && h < 12.0 && r[2 - 1] > 3.0);

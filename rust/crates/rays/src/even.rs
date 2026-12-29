@@ -10,16 +10,16 @@ const PASSES: [&str; 4] = ["gather", "smooth_", "bring_", "settle"];
 pub struct Even { layouts: [wgpu::BindGroupLayout; 2], pipes: Vec<wgpu::ComputePipeline>, turns: Vec<wgpu::Buffer>, /** for what a pass does not read or write */ none: (TextureView, TextureView, [TextureView; 3]), has: Option<Has> }
 /// what one size of picture needs. The pairs: the last picture's and this one's, whose turn is whose by `Even::which`
 struct Has { sizes: [[u32; 2]; 2], raw: [TextureView; 3], surface: [TextureView; 2], light: [TextureView; 2], mirror: [TextureView; 2], sums: [TextureView; 2], work: [[TextureView; 2]; 2], lit: TextureView, whole: [TextureView; 2] }
-fn canvas(d: &wgpu::Device, label: &str, [width, height]: [u32; 2], format: Format) -> TextureView { d.create_texture(&wgpu::TextureDescriptor { label: Some(label), size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format, usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING, view_formats: &[], texture_binding_view_dimension: None }).create_view(&Default::default()) }
+pub fn canvas(d: &wgpu::Device, label: &str, [width, height]: [u32; 2], format: Format) -> TextureView { d.create_texture(&wgpu::TextureDescriptor { label: Some(label), size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format, usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING, view_formats: &[], texture_binding_view_dimension: None }).create_view(&Default::default()) }
 pub const LIGHT: Format = Format::Rgba16Float;
+pub const WHOLE: BindingType = BindingType::Texture { sample_type: wgpu::TextureSampleType::Uint, view_dimension: Dim::D2, multisampled: false };
 pub const SURFACE: Format = Format::Rgba32Uint;
 impl Even {
     pub fn new(g: &Gpu) -> Even {
         let d = &g.device;
-        let whole = BindingType::Texture { sample_type: wgpu::TextureSampleType::Uint, view_dimension: Dim::D2, multisampled: false };
         let mut entries = vec![entry(0, UNIFORM), entry(1, UNIFORM)];
         entries.extend((2..8).map(|i| entry(i, picture(Dim::D2))));
-        entries.extend([entry(8, whole), entry(9, whole)]);
+        entries.extend([entry(8, WHOLE), entry(9, WHOLE)]);
         entries.extend((10..13).map(|i| entry(i, storage_picture(LIGHT))));
         // (of what every program reads only what the haze asks for: a stage may see sixteen pictures and no more)
         let frame = [entry(0, UNIFORM), entry(1, SAMPLER), entry(2, SAMPLER), entry(11, picture(Dim::D2)), entry(12, picture(Dim::D2))];

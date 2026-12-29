@@ -17,6 +17,7 @@ pub mod hand;
 pub mod held;
 pub mod input;
 pub mod looks;
+pub mod settings;
 pub mod lots;
 pub mod modes;
 pub mod meet;

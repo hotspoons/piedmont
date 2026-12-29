@@ -4,7 +4,7 @@
 // (`settle`). After Schied and others 2017 (SVGF) and Karis 2014 (temporal antialiasing).
 //
 // A surface's colour is never smoothed: only the light on it is, and what it mirrors by itself.
-struct Told { size: vec2u, before: u32, seed: u32, bounces: u32, reach: f32, mirrors: f32, spread: f32, jitter: vec2f, moving: u32, rays: u32, was_clip: mat4x4f, was_eye: vec4f, whole: vec2u, smooth_: f32, spare: f32 }
+struct Told { size: vec2u, before: u32, seed: u32, bounces: u32, reach: f32, mirrors: f32, spread: f32, jitter: vec2f, moving: u32, rays: u32, was_clip: mat4x4f, was_eye: vec4f, whole: vec2u, smooth_: f32, lights: u32 }
 @group(1) @binding(0) var<uniform> told: Told;
 /// x: how many dots apart those lie that are looked at
 @group(1) @binding(1) var<uniform> turn: vec4u;
