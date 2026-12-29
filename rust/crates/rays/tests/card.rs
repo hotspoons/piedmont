@@ -41,7 +41,7 @@ impl Lawn {
         let eye = Eye { eye: [0.0, 4.0, 12.0], at: [0.0, 1.0, 0.0], up: [0.0, 1.0, 0.0], fov: 50.0 };
         let eye = self.eye.unwrap_or(eye);
         let t = self.g.canvas(SIZE);
-        self.s.draw(&self.g, &Shot { eye, sky: &self.sky, clouds: None, weather: Weather::default(), still: self.still, blocks: &[block], things: &[], puffs: &self.puffs, veils: &[], built: (0, &[]), lamps: &self.lamps, own: (0, 0.0), rects: &[], letters: None, seconds: 0.0, sea, swell: &Default::default(), dry: &self.dry, holes: None, ground: &|_, _| Some(0.0) }, &t.create_view(&Default::default()), SIZE);
+        self.s.draw(&self.g, &Shot { eye, sky: &self.sky, clouds: None, weather: Weather::default(), still: self.still, blocks: &[block], things: &[], bodies: &[], puffs: &self.puffs, veils: &[], built: (0, &[]), lamps: &self.lamps, own: (0, 0.0), rects: &[], letters: None, seconds: 0.0, sea, swell: &Default::default(), dry: &self.dry, holes: None, ground: &|_, _| Some(0.0) }, &t.create_view(&Default::default()), SIZE);
         let c = self.g.copy(&t, |_| ());
         self.g.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         let rgb = c.rgb().unwrap();

@@ -17,6 +17,10 @@
   var q = vec4f(p, 1); if (gives(finish.w, own)) { q = vec4f(p + dent_at(p, own), 1); }
   return sight * vec4f(dot(a, q), dot(b, q), dot(c, q), 1); }
 #else
+#if PLACED
+@vertex fn vertex(@location(0) p: vec3f, @location(4) a: vec4f, @location(5) b: vec4f, @location(6) c: vec4f) -> @builtin(position) vec4f { let q = vec4f(p, 1); return sight * vec4f(dot(a, q), dot(b, q), dot(c, q), 1); }
+#else
 @vertex fn vertex(@location(0) p: vec3f) -> @builtin(position) vec4f { return sight * vec4f(p, 1); }
+#endif
 #endif
 #endif

@@ -147,6 +147,12 @@ impl Car {
         (c, w.raycast_info().is_in_contact)
     }
 
+    /// how far each wheel is up from where it is when the car stands, m
+    pub fn travel(&self) -> [f32; 8] {
+        let rest = self.spec.axle_y - (self.profile.suspension_rest - sag(&self.profile));
+        std::array::from_fn(|i| if i < self.controller.wheels().len() { (self.wheel(i).0[1] - rest) as f32 } else { 0.0 })
+    }
+
     /// one step of the car, before the world's own
     pub fn tick(&mut self, phys: &mut Physics, dt: f64, surface: Option<Surface>) {
         let (p, s, st, input) = (&self.profile, &self.spec, &mut self.state, self.input);

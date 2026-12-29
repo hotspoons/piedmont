@@ -10,6 +10,7 @@ description = "What the engine's world looks like, as the renderer's plain data.
 piedmont-tune = { path = "../tune" }
 piedmont-core = { path = "../core" }
 piedmont-engine = { path = "../engine" }
+piedmont-model = { path = "../model" }
 piedmont-render = { path = "../render" }
 ab_glyph = "0.2.33"
 earcut = "0.4"

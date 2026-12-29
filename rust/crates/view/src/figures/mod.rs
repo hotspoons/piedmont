@@ -1,4 +1,5 @@
 //! What moves: cars, people, animals, boats and whatever flies.
+pub mod given;
 mod loft;
 mod lorry;
 pub mod models;
@@ -40,10 +41,10 @@ pub fn things(w: &World) -> Vec<Thing> {
     let off = |p: V| (0..3).map(|i| (p[i] - w.camera.eye[i]).powi(2)).sum::<f64>().sqrt();
     let half = |d: &CarDef| [d.size[0] / 2.0, d.size[2] / 2.0, d.size[1] / 2.0];
     let paint = |c: [f32; 3]| root(c.map(f64::from));
-    if let (Some(c), Some(d)) = (&w.car, &w.car_def) { if !w.first() { let p = w.car_pose(); car(&mut out, m, Body::of(d), p, half(d), Look { paint: driven(paint(d.paint), 0.5), radius: c.spec.wheel_radius, steer: c.state.steer, spin: c.state.wheel_spin, speed: c.state.speed, aboard: true, says: says(braked(w), 0, c.state.speed < -0.3), dents: w.dents(c.body) }, off(p.0)); } }
+    if let (Some(c), Some(d)) = (&w.car, &w.car_def) { if !w.first() { let p = w.car_pose(); car(&mut out, m, Body::of(d), p, half(d), Look { paint: driven(paint(d.paint), 0.5), radius: c.spec.wheel_radius, steer: c.state.steer, spin: c.state.wheel_spin, speed: c.state.speed, aboard: true, says: says(braked(w), 0, c.state.speed < -0.3), dents: w.dents(c.body), up: c.travel() }, off(p.0)); } }
     if let Some(r) = &w.rider { if !w.first() { stand(&mut out, &r.row, &State { grip: w.grip(), ..r.seen(w.alpha) }, w.time, true) } }
     for l in &w.left { match &l.what {
-        Empty::Car(c) => { let (p, q) = c.0.pose(&w.physics); let d = turn(q, [0.0, -c.0.contact_drop(), 0.0]); let at = [p[0] + d[0], p[1] + d[1], p[2] + d[2]]; car(&mut out, m, Body::of(&c.1), (at, q), half(&c.1), Look { radius: c.0.spec.wheel_radius, dents: w.dents(c.0.body), ..still(driven(paint(c.1.paint), 0.5)) }, off(at)); }
+        Empty::Car(c) => { let (p, q) = c.0.pose(&w.physics); let d = turn(q, [0.0, -c.0.contact_drop(), 0.0]); let at = [p[0] + d[0], p[1] + d[1], p[2] + d[2]]; car(&mut out, m, Body::of(&c.1), (at, q), half(&c.1), Look { radius: c.0.spec.wheel_radius, up: c.0.travel(), dents: w.dents(c.0.body), ..still(driven(paint(c.1.paint), 0.5)) }, off(at)); }
         // (one that runs from a bite is between two steps, like the player)
         Empty::Mode(m) if l.runs() => { let late = (1.0 - w.alpha) / HZ; stand(&mut out, &m.0, &State { at: [0, 1, 2].map(|i| m.1.at[i] - m.1.vel[i] * late), ..m.1 }, w.time, false) }
         Empty::Mode(m) => stand(&mut out, &m.0, &m.1, w.time, false),
@@ -67,7 +68,7 @@ pub fn things(w: &World) -> Vec<Thing> {
             // (so far along the way it points: that turns the wheels as it goes)
             let gone = s.at[0] * s.yaw.cos() + s.at[2] * s.yaw.sin();
             let r = d.spec.wheel_radius;
-            car(&mut out, m, Body::of(d), yaw_pose(s.at, s.yaw, s.pitch), half(d), Look { paint: driven(paint(t.paint(s.who, s.model)), who(s.who)), radius: r, steer: 0.0, spin: gone / r, speed: t.t.d.cars[s.who].v, aboard: true, says: said(&t.t.d.cars[s.who], w.time, s.who), dents: w.dents_driven(s.who) }, far);
+            car(&mut out, m, Body::of(d), yaw_pose(s.at, s.yaw, s.pitch), half(d), Look { paint: driven(paint(t.paint(s.who, s.model)), who(s.who)), radius: r, steer: 0.0, spin: gone / r, speed: t.t.d.cars[s.who].v, aboard: true, says: said(&t.t.d.cars[s.who], w.time, s.who), dents: w.dents_driven(s.who), up: [0.0; 8] }, far);
         }
     }
     // what was thrown lies about as it fell
@@ -102,7 +103,7 @@ fn driven([r, g, b, _]: [u8; 4], u: f64) -> [u8; 4] { [r, g, b, (u * 254.0).roun
 /// a number out of a hat, the same for the same place, and for the same driver
 fn at_random(p: V) -> f64 { let v = ((p[0] * 2.0).floor() * 12.9898 + (p[2] * 2.0).floor() * 78.233).sin() * 43758.5453; v - v.floor() }
 fn who(i: usize) -> f64 { let v = i as f64 * 0.618_033_988_7 + 0.31; v - v.floor() }
-fn still(paint: [u8; 4]) -> Look { Look { paint, radius: 0.33, steer: 0.0, spin: 0.0, speed: 0.0, aboard: false, says: 0, dents: [0; 8] } }
+fn still(paint: [u8; 4]) -> Look { Look { paint, radius: 0.33, steer: 0.0, spin: 0.0, speed: 0.0, aboard: false, says: 0, dents: [0; 8], up: [0.0; 8] } }
 /// is the player's car being held back by its brake? (backwards that pedal drives it)
 fn braked(w: &World) -> bool { w.controls.brake > 0.05 && w.car.as_ref().is_some_and(|c| c.state.speed > 0.3) && w.rider.is_none() }
 /// 1 while the indicators of a car of the traffic are bright, else 0: each has a beat of its own

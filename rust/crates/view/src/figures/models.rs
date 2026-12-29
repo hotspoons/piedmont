@@ -28,9 +28,10 @@ pub const SPECS: [&Spec; 5] = [&COUPE, &SEDAN, &SUV, &PICKUP, &VAN];
 pub struct Built { body: u32, still: u32, wheels: Vec<((V, f64, f64, bool), [u32; 2])> }
 /// what a vehicle of the car model looks like: one of `SPECS`, shapes of its own, one of the figures, or a few blocks
 #[derive(Clone, Copy)]
-pub enum Body { Loft(usize), Built(&'static Built), Figure(&'static Figure), Blocks }
+pub enum Body { Loft(usize), Built(&'static Built), Figure(&'static Figure), Given(&'static super::given::Given), Blocks }
 impl Body {
     pub fn of(d: &CarDef) -> Body {
+        if let Some(g) = super::given::given(&d.id) { return Body::Given(g) }
         let (m, model) = (models(), &d.def["model"]);
         if let Some(f) = model["figure"].as_str().and_then(|f| m.figures.get(f)) { return Body::Figure(f) }
         if model["parts"].is_array() { return d.def["id"].as_str().and_then(|id| m.built.get(id)).map_or(Body::Blocks, Body::Built) }
@@ -364,7 +365,7 @@ pub fn times(a: Quat, b: Quat) -> Quat { let ([x, y, z, w], [i, j, k, r]) = (a, 
 
 /// how a car goes: its paint, with a number of its own in the fourth, by which it is kept and which its plate says, the radius of its wheels, how they are steered and how far they have turned; and whether somebody is on it, if it is a motorcycle
 #[derive(Clone, Copy)]
-pub struct Look { pub paint: [u8; 4], pub radius: f64, pub steer: f64, pub spin: f64, pub speed: f64, pub aboard: bool, /** `says` */ pub says: u8, /** where it was pressed in: `World::dents` */ pub dents: [u8; 8] }
+pub struct Look { pub paint: [u8; 4], pub radius: f64, pub steer: f64, pub spin: f64, pub speed: f64, pub aboard: bool, /** `says` */ pub says: u8, /** where it was pressed in: `World::dents` */ pub dents: [u8; 8], /** how far each wheel is up from where it stands at rest, m: front to back, left to right */ pub up: [f32; 8] }
 /// What the lamps of a car say, as car_look.wgsl reads it: it brakes, its left or its right indicator is bright just now (-1, 1), and it goes back.
 pub fn says(brakes: bool, turns: i32, back: bool) -> u8 { u8::from(brakes) | match turns { -1 => 2, 1 => 4, _ => 0 } | u8::from(back) << 3 }
 /// A car: `half` its length, height and width; `off`: how far the eye is. What is only blocks is not drawn here.
@@ -378,6 +379,7 @@ pub fn car(out: &mut Vec<Thing>, m: &Models, what: Body, (at, q): (V, Quat), hal
     let turned = |steers: bool| times(about(1, if steers { -k.steer } else { 0.0 }), about(2, -k.spin.rem_euclid(std::f64::consts::TAU)));
     match what {
         Body::Blocks => {}
+        Body::Given(g) => g.stand(out, (at, q), k, off),
         Body::Figure(f) => {
             let s = State { speed: k.speed, phase: k.spin * k.radius, steer: k.steer, grounded: true, ..State::new(at, 0.0) };
             figure(out, f, &s, &own, 0.0, k.aboard, None);
@@ -405,7 +407,7 @@ fn whatever_drives_here_is_drawn_in_its_size() {
     for (d, _) in Library::default().traffic() {
         let (what, mut out) = (Body::of(&d), vec![]);
         let half = [d.size[0] / 2.0, d.size[2] / 2.0, d.size[1] / 2.0];
-        let k = Look { paint: [255; 4], radius: d.spec.wheel_radius, steer: 0.0, spin: 0.0, speed: 0.0, aboard: true, says: 0, dents: [0; 8] };
+        let k = Look { paint: [255; 4], radius: d.spec.wheel_radius, steer: 0.0, spin: 0.0, speed: 0.0, aboard: true, says: 0, dents: [0; 8], up: [0.0; 8] };
         for off in [15.0, 100.0] {
             out.clear();
             car(&mut out, models(), what, ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), half, k, off);
