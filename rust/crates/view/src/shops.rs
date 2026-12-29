@@ -172,6 +172,14 @@ impl Village {
             None => (0.0, [s, self.f.l, FASCIA, self.foot]),
         }
     }
+    /// where along the front the siding is one flat face: each gable, and what is between them clear of their roofs
+    pub fn faces(&self) -> Vec<P> {
+        let (mut all, mut from) = (vec![], 0.0);
+        for g in &self.gables { all.extend([[from, g - self.half - 0.35], [g - self.half, g + self.half]]); from = g + self.half + 0.35 }
+        all.push([from, self.f.l]);
+        all.retain(|f| f[1] - f[0] > 1.0);
+        all
+    }
     /// `whole`: with its rails, its arches and the windows in its gables
     pub fn build(&self, b: &mut Build, whole: bool) {
         let mut d = Hand { b, v: self };

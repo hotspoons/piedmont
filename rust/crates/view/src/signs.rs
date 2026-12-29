@@ -110,6 +110,15 @@ fn short(name: &str) -> Option<String> {
     (2..=44).contains(&t.chars().count()).then_some(t)
 }
 struct Side { a: P, len: f64, e: P, far: f64, taken: Vec<P> }
+/// Where a name goes on a wall that is not all one face: the middle and the width of its place, wholly on one of `faces` and clear of
+/// what is `taken`, near where it wanted to be. It moves before it shrinks, and shrinks to no less than half.
+fn spot(faces: &[P], taken: &[P], at: f64, want: f64) -> Option<P> {
+    let mut free: Vec<P> = faces.iter().map(|f| [f[0] + 0.4, f[1] - 0.4]).collect();
+    for t in taken { free = free.iter().flat_map(|f| [[f[0], f[1].min(t[0] - 0.5)], [f[0].max(t[1] + 0.5), f[1]]]).filter(|f| f[1] > f[0]).collect() }
+    let fits = free.iter().filter_map(|f| { let room = want.min(f[1] - f[0]); (room >= want * 0.5).then(|| [at.clamp(f[0] + room / 2.0, (f[1] - room / 2.0).max(f[0] + room / 2.0)), room]) });
+    let cost = |p: &P| (p[0] - at).abs() + (want - p[1]) * 3.0;
+    fits.min_by(|a, b| cost(a).total_cmp(&cost(b)))
+}
 fn plan<'a>(h: &Host, pois: &[&Poi], town: &Town, logos: Option<&'a Logos>) -> Vec<Sign<'a>> {
     let r = ccw(&h.ring);
     let reach = if h.row { 160.0 } else { 60.0 };
@@ -122,6 +131,8 @@ fn plan<'a>(h: &Host, pois: &[&Poi], town: &Town, logos: Option<&'a Logos>) -> V
         let far = (len > 3.0).then(|| town.lane(m, reach)).flatten().map_or(f64::INFINITY, |s| { let d = (s[0] - m[0]).long(s[1] - m[1]); if ((s[0] - m[0]) * e[1] - (s[1] - m[1]) * e[0]) / d.max(1e-6) > 0.25 { d } else { f64::INFINITY } });
         Side { a, len, e, far, taken: vec![] }
     }).collect();
+    // (a village has one front, before whatever steps its footprint has, and gables stand out of it)
+    let faces = h.village.map(|v| { sides = vec![Side { a: v.f.o, len: v.f.l, e: v.f.u, far: 0.0, taken: vec![] }]; v.faces() });
     let id = f64::from(key(&r) % 9973);
     let mut out: Vec<(usize, Sign)> = vec![];
     let mut place = |text: &str, p: P, trade: bool, logo: Option<&'a Face>| -> bool {
@@ -131,6 +142,13 @@ fn plan<'a>(h: &Host, pois: &[&Poi], town: &Town, logos: Option<&'a Logos>) -> V
         let letter = if trade { 0.42 } else { 0.5 };
         let want = (w.len - 1.2).min(logo.map_or(text.chars().count() as f64 * letter * 0.62 + 0.8, |l| fit(l.aspect, LOGO, f64::INFINITY)[0] + 0.6).max(2.2));
         let at = ((p[0] - w.a[0]) * w.e[0] + (p[1] - w.a[1]) * w.e[1]).max(want / 2.0 + 0.5).min(w.len - want / 2.0 - 0.5);
+        if let Some(faces) = &faces {
+            let Some([s, room]) = spot(faces, &w.taken, at, want) else { return false };
+            w.taken.push([s - room / 2.0, s + room / 2.0]);
+            let seed = frac((id + s * 12.9898).sin() * 43758.5453);
+            out.push((i, Sign { text: text.into(), board: trade, at: [w.a[0] + w.e[0] * s, w.a[1] + w.e[1] * s, h.over], n: [w.e[1], -w.e[0]], along: s, room, letter, seed, row: h.row, band: None, logo }));
+            return true;
+        }
         // along the wall from where it wanted to be, to the first gap that takes it
         for k in 0..14 {
             let s = at + if k % 2 == 1 { 1.0 } else { -1.0 } * f64::from((k + 1) / 2) * 2.4;
@@ -308,6 +326,21 @@ mod tests {
     fn a_name_is_what_goes_over_a_door() {
         for (a, b) in [("Blue Dolphin", Some("Blue Dolphin")), ("Giant - Crofton (Pharmacy)", Some("Giant")), ("7-Eleven", Some("7-Eleven")), ("Hall(way)", Some("Hall")), ("X", None), ("  A   B ", Some("A B"))] { assert_eq!(short(a).as_deref(), b, "{a}") }
         assert_eq!(short(&"long ".repeat(12)), None);
+    }
+    #[test]
+    fn a_name_stands_on_one_face() {
+        let faces = [[0.0, 8.0], [8.4, 20.0], [20.4, 28.0]];
+        // over an edge: moved off it; no wider than what is left: drawn in; nothing left: none
+        let mut taken = vec![];
+        for (at, want) in [(8.0, 5.0), (19.0, 6.0), (24.0, 9.0), (14.0, 12.0), (10.0, 4.0), (3.0, 7.0)] {
+            let Some([s, w]) = spot(&faces, &taken, at, want) else { continue };
+            assert!(w <= want && w >= want * 0.5);
+            assert!(faces.iter().any(|f| s - w / 2.0 >= f[0] + 0.399 && s + w / 2.0 <= f[1] - 0.399), "{s} {w}");
+            assert!(taken.iter().all(|t: &P| s + w / 2.0 <= t[0] - 0.499 || s - w / 2.0 >= t[1] + 0.499), "{s} {w} {taken:?}");
+            taken.push([s - w / 2.0, s + w / 2.0]);
+        }
+        assert!(taken.len() >= 3, "{taken:?}");
+        assert!(spot(&faces, &[[0.0, 28.0]], 5.0, 3.0).is_none() && spot(&faces, &[], 5.0, 40.0).is_none());
     }
     #[test]
     fn every_letter_is_on_the_sheet() {
