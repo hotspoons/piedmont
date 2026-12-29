@@ -62,7 +62,7 @@ PIT_M, PIT_LONG_M = 3.0, 200.0
 #: a tunnel under one street is at least this long
 UNDERPASS_M = 25.0
 #: two ends on one spot are one road when it turns by no more than this there, degrees; the second: where more than two end
-RUNS_ON_DEG, RUNS_ON_AMONG_DEG = 60.0, 30.0
+RUNS_ON_DEG, RUNS_ON_AMONG_DEG = 120.0, 30.0
 #: two pieces no farther apart than this where they meet bend as one line
 EVEN_M = 0.3
 #: a tunnel longer than this with nothing over it is under the earth, whatever the earth looks like
@@ -356,14 +356,14 @@ def under_earth(lines: list[Line], crossings: list[Crossing], ties) -> list[np.n
 def buried(lines: list[Line], crossings: list[Crossing]) -> list[np.ndarray]:
     """
     Which points lie under the earth. Not all that is tagged a tunnel does: a road on the ground under a wide deck, or
-    under a building, is called one too. It does if a street on the ground passes over it, if the earth stands over its
+    under a building, is called one too. It does if a street on the ground passes over it (a bridge is none, over a short one), if the earth stands over its
     mouths, or if it is long and nothing up in the air explains it.
     """
     over: dict[int, list] = {}
     for c in crossings:
         if c.over is not None:
             lo, u, v = (c.a, c.s, c.t) if c.low == c.a else (c.b, c.t, c.s)
-            over.setdefault(lo, []).append((u, lines[c.over].at(v) - lines[lo].at(u, lines[lo].earth)))
+            over.setdefault(lo, []).append((u, lines[c.over].at(v) - lines[lo].at(u, lines[lo].earth), lines[c.over].says(v)["bridge"]))
     out = []
     for i, l in enumerate(lines):
         yes = np.zeros(len(l.cum), bool)
@@ -371,7 +371,7 @@ def buried(lines: list[Line], crossings: list[Crossing]) -> list[np.ndarray]:
             on = (l.cum >= a - 0.5) & (l.cum <= b + 0.5) & np.isfinite(l.earth)
             if not on.any():
                 continue
-            up = [h for u, h in over.get(i, []) if a - 5 <= u <= b + 5]
+            up = [np.inf if deck and b - a <= TUBE_M else h for u, h, deck in over.get(i, []) if a - 5 <= u <= b + 5]
             hill = float(np.max(l.earth[on] - np.interp(l.cum[on], [a, b], [l.at(max(0.0, a - 10), l.earth), l.at(min(l.cum[-1], b + 10), l.earth)])))
             if hill > 3.0 or any(h < 3.0 for h in up) or (not up and b - a > TUBE_M):
                 yes |= on
@@ -465,11 +465,11 @@ def wanted(lines: list[Line], crossings: list[Crossing], deep_in: list[np.ndarra
             hi = br[a:b + 1].any() or any(l.cum[a] - 12 <= v <= l.cum[b] + 12 for v in tops.get(i, []))
             if (lo and l.cum[b] - l.cum[a] < 250 and not br[a:b + 1].any()) or (not hi and l.cum[b] - l.cum[a] < 40):
                 bad[a:b + 1] = True
-        # fell into a hole and came out again, with no street over it and no tunnel: a building pit in the week of the survey
+        # fell into a hole and came out again, with no street over it and no tunnel, nor one that opens into it: a building pit in the week of the survey
         for a, b in cliffs(l, -1):
             if a < 1 or b + 1 >= len(l.cum) or l.cum[b] - l.cum[a] > PIT_LONG_M or min(l.z[a - 1], l.z[b + 1]) - np.median(l.z[a:b + 1]) < PIT_M:
                 continue
-            if not any(l.cum[a] - 20 <= u <= l.cum[b] + 20 for u, *_ in lows.get(i, [])) and not any(u <= l.cum[b] + 20 and v >= l.cum[a] - 20 for u, v in l.under) and not (tn | br)[a:b + 1].any():
+            if not any(l.cum[a] - 20 <= u <= l.cum[b] + 20 for u, *_ in lows.get(i, [])) and not any(u <= l.cum[b] + 20 and v >= l.cum[a] - 20 for u, v in l.under) and not (tn | br)[a - 1:b + 2].any():
                 bad[a:b + 1] = True
         # right under a deck, at about the height of it
         for u, k, v, sin in lows.get(i, []):

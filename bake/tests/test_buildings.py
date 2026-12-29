@@ -65,6 +65,15 @@ class DerivePoiTest(unittest.TestCase):
             out = buildings.derive(_make_site(Path(d)))
             self.assertIn("amenity", out["buildings"][0]["tags"])
 
+    def test_a_building_keeps_its_whole_address(self):
+        with tempfile.TemporaryDirectory() as d:
+            site = _make_site(Path(d))
+            osm = json.loads((site / "osm.geojson").read_text())
+            osm["features"][0]["properties"] |= {"addr:street": "Main Street", "addr:housenumber": "12A"}
+            (site / "osm.geojson").write_text(json.dumps(osm))
+            tags = buildings.derive(site)["buildings"][0]["tags"]
+            self.assertEqual((tags["addr:street"], tags["addr:housenumber"]), ("Main Street", "12A"))
+
 
 if __name__ == "__main__":
     unittest.main()

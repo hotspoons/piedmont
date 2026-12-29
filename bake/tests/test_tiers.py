@@ -239,6 +239,32 @@ def test_a_building_pit_is_not_what_a_road_was_built_down_into():
     assert np.abs(a - 13).max() < 0.3 and np.abs(b - 13).max() < 0.1
 
 
+def test_a_building_pit_with_a_corner_in_it_is_one_pit():
+    """20th Street goes into the hole, turns the corner in it as South Bell Street, and comes out of it"""
+    a, b = road("a", 0.0, 13.0, 13.0, n=31), road("b", 1.5, 13.0, 13.0, n=31)
+    a.z[-5:], b.z[:6] = 4.0, 4.0
+    y, z = solve([a, b], [], [(0, 300.0, 1, 0.0)])
+    assert min(y.min(), z.min()) > 12.7
+
+
+def test_a_trench_between_two_tunnels_is_no_building_pit():
+    """Connecticut Avenue comes up for 70 m between its two tunnels under Dupont Circle"""
+    tube = {"tunnel": True, "layer": -1}
+    low = lambda s: 22.0 if abs(s) < 36 or abs(s) > 175 else 27.0  # noqa: E731
+    a, = solve([road("a", 0.0, low, low, [(-170, -40, tube), (40, 170, tube)])], [], [])
+    assert np.abs(a[27:34] - 22).max() < 1.0
+
+
+def test_ground_heaped_up_between_bridges_over_a_road_buries_nothing():
+    """Ohio Drive under four decks is called a tunnel, and the earth guessed between them is two metres too high"""
+    deck = road("a", 1.5, 6.6, 3.5, [(-30, 30, {"bridge": True, "layer": 1})])
+    low = lambda s: 3.8 if abs(s) < 15 else 1.8  # noqa: E731
+    street = road("b", 0.0, low, low, [(-24, 24, {"tunnel": True, "layer": -1})])
+    c = star([deck, street])
+    a, b = solve([deck, street], c, [])
+    assert c[0].over == 0 and np.abs(b - 1.8).max() < 0.4 and mid(a) - mid(b) >= ROOM_M["road"] - 0.01
+
+
 def test_a_cut_with_a_street_over_it_stays_a_cut():
     cut = lambda s: 4.0 if abs(s) < 45 else 13.0  # noqa: E731
     lines = [road("a", 0.0, cut, cut), road("b", 1.5, 13.0, 4.0, [(-60, 60, BRIDGE)])]
@@ -348,8 +374,8 @@ def test_a_crossing_is_told_in_the_pieces_it_is_on():
     assert c[0].over == 1 and c[0].so == "tag" and len(z[0]) == 21 and np.abs(z[2] - 18).max() < 0.2
 
 
-def test_what_turns_a_corner_or_crosses_itself_is_not_one_road():
-    a, b, c = road("a", 0.0, n=11), road("b", 0.0, n=11, at=(100.0, 0.0)), road("c", 1.6, n=11, at=(150.0, 50.0))
+def test_what_turns_back_or_crosses_itself_is_not_one_road():
+    a, b, c = road("a", 0.0, n=11), road("b", 0.0, n=11, at=(100.0, 0.0)), road("c", 2.6, n=11, at=(107.0, 26.0))
     ls, to = whole([a, b, c], [], [(0, 100.0, 1, 0.0), (1, 100.0, 2, 0.0)])
     assert len(ls) == 2 and to[0][0] == to[1][0] != to[2][0] and len(ls[to[0][0]].cum) == 21
     assert len(whole([a, b, c], [Crossing(0, 50.0, 1, 50.0)], [(0, 100.0, 1, 0.0)])[0]) == 3
