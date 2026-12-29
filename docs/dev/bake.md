@@ -93,6 +93,7 @@ It does these steps, each of which is also a command of its own:
 1. `export <slug> --staged --keep-water` writes the new map to `web.staging`. The water stays as it was measured
    (`water.json`); `--measure-water` measures it again.
 2. `wires <slug> --web <staging>` hangs power lines on their own towers, if any hang on another line's.
+   `walks <slug> --web <staging>` guesses the sidewalks nobody mapped anew, and touches nothing else.
 3. `compare <slug>` names what the live map holds and the new one has not.
 4. `travel <slug>` holds every road against its ways: one-way or not, which way, and its class.
 5. `levels` counts what is wrong with the heights of the roads, live and staged, side by side.

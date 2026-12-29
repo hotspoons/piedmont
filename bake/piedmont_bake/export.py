@@ -2377,15 +2377,15 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
     except Exception as exc:
         print(f"  cross   failed: {exc}", flush=True)
     # sidewalks where OSM has none: 93 % of crofton-triangle's drivable ways carry no sidewalk tag
-    # and the whole road band holds 47 mapped sidewalk ways. Zones are derived from the residential
-    # network, not typed; an authored sidewalk_zones.json overrides. See walkways.py.
+    # and the whole road band holds 47 mapped sidewalk ways. Such a street is told by the ones like it
+    # that it connects to, and by sidewalk_zones.json. See walkways.py.
     try:
         from . import walkways as _walkways
 
         _wc = _walkways.merge_into(out, site_dir, frame)
         if _wc and _wc.get("sides"):
-            print(f"  walks   {_wc['zones']} zones / {_wc['zone_area_km2']} km²: {_wc['sides']} sides on {_wc['roads_in_zone']} roads, "
-                  f"{_wc['metres'] / 1000:.1f} km ({_wc['sides_already_mapped']} skipped, OSM has them)", flush=True)
+            print(f"  walks   {_wc['metres'] / 1000:.1f} km on {_wc['streets']} streets nobody mapped them on: {_wc['known_km']:.0f} km by the street's own word, "
+                  f"{_wc['guessed_km']:.0f} by its neighbours', {_wc['named_km']:.0f} in named areas", flush=True)
     except Exception as exc:
         print(f"  walks   failed: {exc}", flush=True)
     # network sites (cadre §6): every other road as a first-class branch — coords with lidar grade,

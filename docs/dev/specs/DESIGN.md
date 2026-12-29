@@ -274,14 +274,10 @@ be anything. Direction words abbreviate BEFORE the suffix test — "Bancroft Lan
 last, so a suffix test run first finds nothing to abbreviate and eats the part that names the
 street. Consecutive leading directions collapse ("North West Crain Highway" -> "NW Crain Hwy").
 
-### 5.y Sidewalks from zones (`walkways.py`)
+### 5.y Sidewalks nobody mapped (`walkways.py`, `walkguess.py`)
 
-Zones are polygons inside which every street is assumed to have a sidewalk, and they are DERIVED,
-not typed: buffer the residential network by 110 m (half a Crofton block), union, drop anything
-under 0.25 km². A subdivision is a dense mesh so the buffer closes over it; a rural road stays a
-ribbon and falls out. crofton-triangle: 7 zones, 13.19 km², which found the Crofton triangle and
-the north Crofton pocket without anyone typing a coordinate. An authored `sidewalk_zones.json`
-(lon/lat rings) overrides the derivation entirely.
+A street without an answer of its own takes that of the streets like it that connect to it
+([../roads.md](../roads.md)). Before December 2026 whole areas were given sidewalks for one mapped inside.
 
 Emitted with `source: "zone"` into the existing `sidewalks` list, so the kerb, dropped-kerb and
 crossing logic in `furniture.buildSidewalks` is unchanged. OSM wins where it has an answer:

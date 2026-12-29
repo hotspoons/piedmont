@@ -1,0 +1,71 @@
+{
+ "about": "What the map does not know of its sidewalks: see bake/piedmont_bake/walkways.py. Every area counts on every map it lies in.",
+ "zones": [
+  {
+   "name": "Crofton, between Crain Highway, Defense Highway and Davidsonville Road",
+   "sidewalks": true,
+   "polygon": [
+    [
+     -76.7014,
+     38.99592
+    ],
+    [
+     -76.69585,
+     39.01896
+    ],
+    [
+     -76.69548,
+     39.0192
+    ],
+    [
+     -76.6859,
+     39.01458
+    ],
+    [
+     -76.68391,
+     39.01336
+    ],
+    [
+     -76.68246,
+     39.01188
+    ],
+    [
+     -76.67431,
+     39.00221
+    ],
+    [
+     -76.67216,
+     38.99689
+    ],
+    [
+     -76.67076,
+     38.99287
+    ],
+    [
+     -76.67087,
+     38.99257
+    ],
+    [
+     -76.68023,
+     38.99201
+    ],
+    [
+     -76.69314,
+     38.99204
+    ],
+    [
+     -76.70306,
+     38.99171
+    ],
+    [
+     -76.70315,
+     38.99201
+    ],
+    [
+     -76.70221,
+     38.99376
+    ]
+   ]
+  }
+ ]
+}

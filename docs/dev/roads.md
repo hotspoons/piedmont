@@ -56,9 +56,12 @@ phase groups round-robin. Every approach gets a mast, not every OSM signal node.
 **Street-name blades** go on one corner, chosen from four candidates in preference order, because
 only the viewer knows where the asphalt ends. Truncation keeps the suffix ("Thistle Brooke Ct").
 
-**Sidewalks** come from zones derived by buffering the residential network (`walkways.py`): a
-subdivision closes into a zone, a rural road falls out. OSM wins where it has an answer
-(`sidewalk=no`, a mapped footway nearby). An authored `sidewalk_zones.json` replaces the derivation.
+**Sidewalks** that nobody mapped are guessed street by street (`walkguess.py`, `walkways.py`). Each side of a street
+between two crossings has its own answer where one is mapped or tagged. A side without one takes the answer of the
+streets of its kind that connect to it within 1,500 m, the nearer counting more, and not across a main road. Where no
+such street has an answer there is no sidewalk. `bake/piedmont_bake/sidewalk_zones.json` names areas the map does not
+know about, with or without sidewalks; it adds to the rest, and never overrules what is mapped. `walks <slug>` does this
+step alone on an exported map.
 
 ## Drawing it (viewer)
 
