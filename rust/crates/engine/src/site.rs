@@ -13,7 +13,7 @@ pub type Key = (u32, u32);
 struct Entry { z: u32, zmin: f64, zscale: f64, pack: String, photo: Option<String>, mid: [f64; 2], half: f64, /** which of the eight round it are not the map's own, east and south, and what lies there instead */ seam: Vec<((i32, i32), Id)> }
 /// the ground of one tile, ready to be drawn (`mesh`, with a wall round its edge; `photo` is a file's name, if there is one) and to be
 /// stood on; `crowns`: how high the trees stand over it, m
-pub struct Tile { pub key: Key, pub fine: bool, pub mesh: Grid, pub photo: Option<String>, pub crowns: Option<Crowns>, /** the streams that run through it, once somebody has laid them */ pub beds: OnceLock<Beds>, /** what stands on it that stops a car, once somebody has put it there */ pub posts: OnceLock<Posts>, /** the heads of its traffic signals: the middle of each, and the way it looks, clockwise from north and last where its pole stands */ pub heads: OnceLock<Vec<([f64; 3], f64, [f64; 2])>>, /** who is parked on it */ pub cars: OnceLock<Vec<Group>>, cols: usize, rows: usize, from: [f64; 2], along: [f64; 2], down: [f64; 2] }
+pub struct Tile { pub key: Key, pub fine: bool, pub mesh: Grid, pub photo: Option<String>, pub crowns: Option<Crowns>, /** the streams that run through it, once somebody has laid them */ pub beds: OnceLock<Beds>, /** what stands on it that stops a car, once somebody has put it there */ pub posts: OnceLock<Posts>, /** the heads of its traffic signals: the middle of each, and the way it looks, clockwise from north and last where its pole stands */ pub heads: OnceLock<Vec<([f64; 3], f64, [f64; 2])>>, /** who is parked on it */ pub cars: OnceLock<Vec<Group>>, /** the piers in it that go down through the sea: from where to where each goes, east and south, and half of how thick it is */ pub piers: OnceLock<Vec<[f64; 5]>>, cols: usize, rows: usize, from: [f64; 2], along: [f64; 2], down: [f64; 2] }
 /// heights in quarters of a metre, from the tile's north-west corner
 pub struct Crowns { pub w: usize, pub h: usize, pub data: Vec<u8> }
 impl Crowns {
@@ -45,7 +45,7 @@ impl Tile {
         wall(&mut mesh);
         hang(&mut mesh);
         breath().await;
-        Tile { beds: OnceLock::new(), posts: OnceLock::new(), heads: OnceLock::new(), cars: OnceLock::new(), key, fine, mesh, photo, crowns, cols, rows, from: o, along, down }
+        Tile { beds: OnceLock::new(), posts: OnceLock::new(), heads: OnceLock::new(), cars: OnceLock::new(), piers: OnceLock::new(), key, fine, mesh, photo, crowns, cols, rows, from: o, along, down }
     }
     /// The height at a place, if it is this tile's. A tile is almost a parallelogram in metres; what it is not is
     /// taken up by looking where the post next to the first guess really stands.

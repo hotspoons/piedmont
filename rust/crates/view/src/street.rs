@@ -1,7 +1,7 @@
 //! The streets of one tile of ground as the renderer's corners: ribbons of asphalt that lie on the ground, a gutter and
 //! a kerb along those that have one, turned round the corners, walks, drives, and the lawn banked up behind a kerb.
 use piedmont_core::Long;
-use piedmont_engine::{bridge::{stations, Deck, On}, files::{breath, doing, looked}, plan::{Hit, Plan, Road, Ways}, site::Tile};
+use piedmont_engine::{bridge::{stations, Deck, On}, files::{breath, doing, looked}, plan::{Hit, Plan, Road, Ways}, site::{Tile, SEA}, water::fall};
 use piedmont_render::{way, Corner, Thing, Way};
 use crate::{drives::Town, kept::Map};
 
@@ -648,6 +648,8 @@ impl<'a> Streets<'a> {
                 // from its left to its right
                 let q = if side > 0.0 { [f.back, f.mid(), f.near] } else { [f.near, f.mid(), f.back] };
                 let [Some(a), Some(b), Some(c)] = q.map(|q| self.high(q)) else { was = None; continue };
+                // (where a bridge takes it over the sea it is the bridge that has it, and none lies on the bed)
+                if b < fall(q[1][0], q[1][1]) + SEA - 0.3 { was = None; continue }
                 let up = up(self, &f);
                 let y = [a, b, c].map(|v| v + up);
                 let (o, l) = ([q[2][0] - q[0][0], q[2][1] - q[0][1]], w / 2.0);

@@ -167,7 +167,7 @@ pub struct Wash { pub at: [f32; 2], pub right: [f32; 2], pub on: [f32; 4], pub b
 pub struct Washes { pub corners: Vec<Wash>, pub mid: [f64; 2] }
 /// The waves there are now, as the engine tells them (`Waves::told`): the wind, the four bands of their lengths, and each wave (shaders/frame.wgsl); and how far the wind has blown over the sea, m, where `shore` does not say.
 #[derive(Clone, Debug)]
-pub struct Swell { /** what boats do to it */ pub wash: Washes, pub shore: Option<Shore>, pub breeze: [f32; 4], pub band: [[f32; 4]; 4], pub row: [[f32; 4]; 64], pub fetch: f32 }
+pub struct Swell { /** what boats do to it */ pub wash: Washes, /** what stands in it, the nearest first and `PIERS` at most: from where to where, east and south, and half of how thick it is */ pub piers: Vec<[f32; 5]>, pub shore: Option<Shore>, pub breeze: [f32; 4], pub band: [[f32; 4]; 4], pub row: [[f32; 4]; 64], pub fetch: f32 }
 impl Swell {
     /// how much it leans to and fro altogether, squared, where the wind has come far
     pub fn lean(&self) -> f32 {
@@ -175,8 +175,8 @@ impl Swell {
         self.row.iter().enumerate().map(|(i, r)| 0.5 * (r[2] * r[0].hypot(r[1]) * of(&self.band[(i / 9).min(3)])).powi(2)).sum::<f32>() + 0.0008 + 0.0008 * self.breeze[2]
     }
 }
-impl Default for Swell { fn default() -> Self { Swell { wash: Washes::default(), shore: None, breeze: [1.0, 0.0, 0.0, 1e9], band: [[1.0, 0.0, 1.0, 0.0]; 4], row: [[0.0; 4]; 64], fetch: 1.0 } } }
-/// Round the eye, `side` by `side` places `step` m apart: how far the wind has come over the sea, the sixteenth of its logarithm, and metres to the shore. `stamp` is another whenever `dots` are; before there are any it is 0.
+impl Default for Swell { fn default() -> Self { Swell { wash: Washes::default(), piers: vec![], shore: None, breeze: [1.0, 0.0, 0.0, 1e9], band: [[1.0, 0.0, 1.0, 0.0]; 4], row: [[0.0; 4]; 64], fetch: 1.0 } } }
+/// Round the eye, `side` by `side` places `step` m apart: how far the wind has come over the sea, the sixteenth of its logarithm, metres to the shore, and the current (engine/src/reach.rs). `stamp` is another whenever `dots` are; before there are any it is 0.
 #[derive(Clone, Debug)]
 pub struct Shore { pub corner: [f32; 2], pub step: f32, pub side: u32, pub dots: Arc<Vec<u8>>, pub stamp: u64 }
 /// Storms on a map of their own, `STORM` dots and metres wide: how much tower, its top in parts of 18 km, how much anvil, and rain. `stamp` is another when the map is.

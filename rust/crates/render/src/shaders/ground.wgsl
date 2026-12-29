@@ -61,7 +61,8 @@ fn painted_sea(c: vec3f) -> f32 { return smoothstep(1.9, 3.2, c.b / max(c.r, 0.0
     var mud = stream_bed(p, n, px, 0.6, 0.0); let near_ = 1.0 - smoothstep(0.02, 0.12, px);
     // what the water left on it: lines of twigs and leaves along its edge, pebbles, and hollows that stay dark
     let drift = smoothstep(0.5, 0.72, noise(w * 1.3 + 6.0) * 0.45 + noise(vec2f(over_water(p, v.n.w) * 22.0, noise(w * 0.4) * 5.0)) * 0.55);
-    mud = mix(mud, floor_ * 0.8, 0.6 * drift);
+    // (only as far up and down as it laps)
+    let stood = over_water(p, v.n.w); mud = mix(mud, floor_ * 0.8, 0.6 * drift * smoothstep(-0.3, -0.05, stood) * (1.0 - smoothstep(0.5, 0.8, stood)));
     let hollow = noise(w * 4.3) * 0.5 + noise(w * 11.0) * 0.3 + noise(w * 27.0) * 0.2; mud *= mix(1.0, 0.62 + 0.76 * smoothstep(0.25, 0.7, hollow), near_);
     // (in some places many, of every size, and in others none)
     let many = smoothstep(0.42, 0.75, noise(w * 0.21 + 77.0) * 0.6 + noise(w * 0.8 + 13.0) * 0.4);

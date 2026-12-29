@@ -339,12 +339,14 @@ fn sign(b: &Building, row: Option<&Row>, ground: crate::building::Ground, pois: 
 }
 /// The bridges here, or the tunnels: each belongs a piece at a time to the ground it is over, or under.
 async fn decks(t: &Tile, town: &Town, deep: bool, out: &mut Build, feet: &mut Vec<Foot>) {
+    let mut wet = crate::water::Piers::default();
     for d in town.plan.decks.all.iter().filter(|d| d.under.is_some() == deep) {
         let mine: Vec<bool> = d.rows.windows(2).map(|w| t.ground((w[0].p[0] + w[1].p[0]) / 2.0, (w[0].p[1] + w[1].p[1]) / 2.0).is_some()).collect();
         if !mine.contains(&true) { continue }
         let mut had = BTreeSet::new();
         for f in shape(&town.plan, d, &|k| mine[k], &|p| t.beside(p[0], p[1])) {
             if f.paved || !f.seen { continue }
+            if f.solid && f.rail.is_none() { wet.face(&f.at) }
             let first = out.v.len() as u32;
             out.plain(&f.at.map(|p| [p[0], -p[2], p[1]]), f.tint);
             let Some((k, side)) = f.rail else { continue };
@@ -358,6 +360,7 @@ async fn decks(t: &Tile, town: &Town, deep: bool, out: &mut Build, feet: &mut Ve
         }
         breath().await;
     }
+    if !deep { let _ = t.piers.set(wet.all()); }
 }
 #[cfg(test)]
 mod timing {
