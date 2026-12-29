@@ -101,13 +101,13 @@ const TURN: f64 = 7.0;
 /// What the weather is over the eye, and how one turns into another.
 pub struct Weather {
     pub choice: Choice, /** with the rain of whatever cell stands there in it */ pub air: Air, pub cells: Vec<Cell>, /** 0 to 1, how grey a day it is here */ pub grey: f64,
-    /// how it looks; how wet the ground is and how much lies on it, 0 to 1, and the colour of that
-    pub look: Look, pub wet: f64, pub lain: f64, pub lies: u32,
+    /// how it looks; how wet the ground is, how much water stands on it and how much lies on it, 0 to 1, and the colour of that
+    pub look: Look, pub wet: f64, pub pool: f64, pub lain: f64, pub lies: u32,
     simulated: Option<Simulated>, place: [f64; 2], before: Option<(Air, Vec<Cell>)>, turned: f64, last: f64, started: bool,
 }
 impl Weather {
     /// `place`: degrees east and north
-    pub fn new(choice: Choice, place: [f64; 2]) -> Self { let air = preset(choice); Weather { choice, air, cells: vec![], grey: 0.0, look: look(&air, 0.0), wet: 0.0, lain: 0.0, lies: 0xffffff, simulated: (choice == Choice::Simulated).then(|| Simulated::new(place, None)), place, before: None, turned: 1.0, last: f64::NEG_INFINITY, started: false } }
+    pub fn new(choice: Choice, place: [f64; 2]) -> Self { let air = preset(choice); Weather { choice, air, cells: vec![], grey: 0.0, look: look(&air, 0.0), wet: 0.0, pool: 0.0, lain: 0.0, lies: 0xffffff, simulated: (choice == Choice::Simulated).then(|| Simulated::new(place, None)), place, before: None, turned: 1.0, last: f64::NEG_INFINITY, started: false } }
     pub fn choose(&mut self, choice: Choice) {
         if choice == self.choice { return }
         // from what is up there now, not from what was chosen before: one may change one's mind half way
@@ -195,7 +195,12 @@ mod tests {
         w.tick(0.0, 3.6, [0.0; 2], 2.0);
         assert!(!w.turning() && w.air == preset(Choice::Rain) && w.grey > 0.8, "{}", w.grey);
         w.tick(0.0, 2.0, [0.0; 2], 2.1);
-        assert!(w.wet == 1.0 && w.look.falls.density > 0.1 && w.look.grip < 0.9);
+        assert!(w.wet == 1.0 && w.pool == 1.0 && w.look.falls.density > 0.1 && w.look.grip < 0.9);
+        // the street is dry again long before its pools are gone
+        w.choose(Choice::Clear);
+        w.tick(0.0, 9.0, [0.0; 2], 2.7);
+        w.tick(0.0, 200.0, [0.0; 2], 2.8);
+        assert!(w.wet < 0.1 && w.pool > 0.6, "{} {}", w.wet, w.pool);
         assert!(Weather::new(Choice::Snow, [0.0, 45.0]).tick(0.0, 0.0, [0.0; 2], 0.0));
         w.choose(Choice::Storm);
         w.tick(0.0, 9.0, [1500.0, 1000.0], 3.0);

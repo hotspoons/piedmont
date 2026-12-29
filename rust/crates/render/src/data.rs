@@ -150,7 +150,7 @@ pub struct Noise { pub shape: Vec<u8>, pub detail: Vec<u8>, pub field: Vec<f32>,
 pub struct Clouds { pub layers: [[f32; 4]; 4], pub broken: [f32; 3], pub speed: [[f64; 2]; 3], pub lean: [f32; 2], pub under: f32, pub lowest: f64, pub floor: f64, pub lamp: [f32; 4], pub sun: [f32; 4], pub sky: [f32; 4], pub bounce: [f32; 4], pub flash: [f32; 4], pub storm: Option<Storm> }
 /// What is in the air and on the ground. `side`: of the box round the eye that `count` of them are in; `way`: metres a second, and `gone`: how far they have come at that; `long` and `wide`: of one, m.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Weather { pub side: f32, pub count: u32, pub way: [f32; 3], pub gone: [f32; 3], pub long: f32, pub wide: f32, pub wander: f32, pub cover: f32, pub tint: [f32; 3], /** what has settled: its colour, and how much of it, 0 to 1; and how wet all is */ pub lies: [f32; 4], pub wet: f32 }
+pub struct Weather { pub side: f32, pub count: u32, pub way: [f32; 3], pub gone: [f32; 3], pub long: f32, pub wide: f32, pub wander: f32, pub cover: f32, pub tint: [f32; 3], /** what has settled: its colour, and how much of it, 0 to 1; and how wet all is, and how much water stands */ pub lies: [f32; 4], pub wet: [f32; 2] }
 /// Storms on a map of their own, `STORM` dots and metres wide: how much tower, its top in parts of 18 km, how much anvil, and rain. `stamp` is another when the map is.
 #[derive(Clone, Debug)]
 pub struct Storm { pub map: Arc<Vec<u8>>, pub at: [f64; 2], pub base: f32, pub top: f32, pub wet: bool, pub stamp: u64 }

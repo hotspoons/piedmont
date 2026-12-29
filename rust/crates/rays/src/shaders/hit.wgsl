@@ -183,7 +183,7 @@ fn ground_there(t: Tri, p: vec3f, bx: vec2f, by: vec2f, ax: vec3f, ay: vec3f, fa
   floor_ = mix(floor_, vec3f(dot(floor_, vec3f(0.3, 0.55, 0.15))) * vec3f(1.02, 0.96, 0.82), clamp(1.5 - 3.6 * patch_, 0.0, 0.6));
   c = mix(c, floor_, min(1.0, s.litter) * s.known);
   if (bed > 0.004) { c = mix(c, stream_bed(p, n, px, bed, kind), smoothstep(0.15, 0.6, bed + 0.25 * (noise(w * 1.7) - 0.5))); }
-  var o = rained_on(Surface(c, n, 1.0, 0.0, 1.0), p); let sea_ = step(0.75, nw) * painted_sea(shot);
+  var o = snowed(soaked(Surface(c, n, 1.0, 0.0, 1.0), 0.8 * frame.wet.x, 1.0), p); let sea_ = step(0.75, nw) * painted_sea(shot);
   o.colour = mix(o.colour, vec3f(0.010, 0.027, 0.042), sea_); o.rough = mix(o.rough, 0.35, sea_);
   return o;
 }
@@ -206,9 +206,7 @@ fn way_there(t: Tri, at: vec3f, bx: vec2f, by: vec2f, ax: vec3f, ay: vec3f) -> S
     default: { c = poured(v, d, v.kind.x); }
   }
   let n = normalize(normalize(v.n) + vec3f(tilt.x, 0, tilt.y)); let s = Surface(c, n, rough, 0.0, 1.0);
-  if (flags || frame.wet.x <= 0.001) { return rained_on(s, at); }
-  let pool = smoothstep(0.55, 0.75, d.m1.g * 0.6 + d.m1.b * 0.4) * frame.wet.x; let film = frame.wet.x * (0.55 + 0.45 * pool);
-  return Surface(c * (1.0 - 0.45 * film), normalize(mix(n, vec3f(0, 1, 0), pool)), mix(rough, mix(0.18, 0.04, pool), film), 0.0, 1.0);
+  return way_wet(s, v.kind.x, at, 0.0, d.px);
 }
 /// `fragment` of house.wgsl, fronts and plain houses in one
 fn house_there(t: Tri, at: vec3f, ray: vec3f, bx: vec2f, by: vec2f, ax: vec3f, ay: vec3f, far: f32) -> Face {
