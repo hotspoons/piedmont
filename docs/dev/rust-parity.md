@@ -107,7 +107,7 @@ Each is nearly alone in its files.
 
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
-| Things that break: trees, poles, signs, fences, barriers, railings | `world/physics.ts`, `worldbodies.ts` | In, by one rule of energy; a loose piece does not touch vehicles; it is not heard as what it is | - | `engine/wreck.rs`, `view/props.rs` |
+| Things that break: trees, poles, signs, fences, barriers, railings | `world/physics.ts`, `worldbodies.ts` | In, by one rule of energy, jersey and cable barriers too, and heard as wood, metal, stone or glass. A thick trunk that came down and a heavy piece that came to rest are in the way; a loose piece that still moves does not touch vehicles, and poles that carry wires do not break | S | `engine/wreck.rs`, `view/props.rs` |
 | Missiles, machine gun, explosions | `game/combat/` | In, for cars, aircraft and what else has mounts; a missile passes what it is carried by until it is clear of it. Fire and smoke are not drawn with ray tracing; a missile's smoke goes when it does; houses, roads and earth take no harm | - | `engine/arms.rs`, `view/arms.rs`, `render/puffs.rs` |
 | Races: gates, countdown, times | `game/race/` | Done: `engine/race.rs`, drawn in `view/veil.rs`; a map's `courses.json` beside its `web` directory (`engine/papers.rs`). A map without one gets up to eight circuits and stages by rule from its graph of roads (`engine/route/rule.rs`, new here), made while playing so that maps already baked have them too; their rings are on the map, and they rest while a game is on. Three and more on every map but two that are a few hundred metres of motorway. Not: chosen models for gates and rings (`fixtures.json`), giving up from the menu | S | `view/menu.rs` |
 | Loops and ramps on real roads | `game/stunt/` | Missing | L | see above |
@@ -117,7 +117,7 @@ Each is nearly alone in its files.
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
 | Drivers, junctions, signals, turns | `traffic/drivers.ts`, `network.ts`, `signalclock.ts` | There: the same bits | | |
-| What drives: which vehicles, how many of each, their colours | `traffic/trafficlayer.ts`, `places` of the vehicle files | There: the three everyday cars are 100 together, and each file's `places.traffic`, `fast` and `city` say the rest (pickups 20, vans 4, trucks 2.5, tiny cars 3.5, taxis 1.3 and eight times that between tall buildings). A truck or a bus is put on roads with more than 47 km/h only and turns into others where nothing else is left; its rear axle cuts the corner; motorcycles set out by day. Left out: the police car, which has no markings, and the rally car. Web: `city` is not read there, long ones go everywhere, and their rear follows the road | | `engine/vehicles.rs`, `engine/roads.rs` |
+| What drives: which vehicles, how many of each, their colours | `traffic/trafficlayer.ts`, `places` of the vehicle files | There: the three everyday cars are 100 together, and each file's `places.traffic`, `fast` and `city` say the rest (pickups 20, vans 4, trucks 2.5, tiny cars 3.5, taxis 1.3 and eight times that in the middle of a large city: `Plan::density`, m2 of floor to one of ground within 180 m, 2.5 and more; downtown Washington has 4 to 7, Annapolis nowhere more than 1.6). A truck or a bus is put on roads with more than 47 km/h only and turns into others where nothing else is left; its rear axle cuts the corner; motorcycles set out by day. Left out: the police car, which has no markings, and the rally car. Web: `city` is not read there, long ones go everywhere, and their rear follows the road | | `engine/vehicles.rs`, `engine/roads.rs` |
 | Traffic stops for a crossing where people wait | `traffic/network.ts` | Partly: they keep to the signals | S | `core/drivers.rs` |
 | Hit cars go flying, with their mass | `traffic/contact.ts` | Partly: a hit car becomes loose | S | `engine/roads.rs` |
 | Parked cars, and loose ones | `world/parkedcars.ts`, `traffic/loosecars.ts` | There: in bays, at kerbs and on drives, and they come loose. Not: a sign that forbids parking keeps none away; none at kerbs of larger city roads, which have no kerb here | S | `engine/parked.rs` |
@@ -198,7 +198,7 @@ Each is nearly alone in its files.
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
 | Engine simulator, tyres, wind, surroundings, steps, horn, thunder, passing cars | `game/audio/`, `vehicle/enginesound.ts` | There. Within 0.1 dB of the web game's own path over one drive. Nobody has judged it by ear for certain |  |  |
-| Flags, crossing signals, aircraft overhead, trains, things that break | `audio/worldsounds.ts`, `things.ts`, `roar.ts` | Missing. Weapons are heard | M | `sound/place.rs`, `sound/others.rs` |
+| Flags, crossing signals, aircraft overhead, trains | `audio/worldsounds.ts`, `things.ts`, `roar.ts` | Missing. Weapons and what breaks are heard | M | `sound/place.rs`, `sound/others.rs` |
 | Volumes by family | `session/gamesettings.ts` | Missing | S | `sound/sfx.rs`, `view/menu.rs` |
 
 ## Levels and games

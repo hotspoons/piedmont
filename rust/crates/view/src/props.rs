@@ -3,7 +3,7 @@ use crate::figures::{models, root};
 pub use crate::kit::Kit;
 use crate::kit::{HEAD, LENSES, POLE_HIGH};
 use piedmont_core::{net::{Light, Node}, Long};
-use piedmont_engine::{World, files::breath, plan::Plan, rapier3d::math::Pose, site::Tile, solid::foot, stand::{Named, Post, Run, What}, streams::Beds, wreck::Fallen};
+use piedmont_engine::{World, files::breath, plan::Plan, rapier3d::math::Pose, site::Tile, solid::foot, stand::{Made, Named, Post, Run, What}, streams::Beds, wreck::Fallen};
 use piedmont_render::{Foot, Gpu, Lamp, Part, Point, Scene, Shapes, Thing, Tree};
 
 type S = [f64; 3];
@@ -213,7 +213,7 @@ pub async fn stood(t: &Tile, plan: &Plan, solid: &mut Vec<Post>, feet: &mut Vec<
         let it = match s.what {
             What::Hydrant => post(0.17, 0.8).breaks(45.0, 70.0), What::Bollard => post(0.1, 0.96).breaks(110.0, 60.0), What::Flagpole => post(0.1, 9.0).breaks(40.0, 90.0),
             What::PostBox => post(0.3, 1.2).breaks(12.0, 60.0), What::Machine => post(0.4, 1.7).breaks(15.0, 250.0), What::Clock => post(0.15, 3.8).breaks(60.0, 200.0),
-            What::Bench => long(0.85, 0.25, 0.85).breaks(6.0, 60.0), What::Table => long(0.9, 0.75, 0.75).breaks(6.0, 70.0), What::Rack => post(0.4, 0.85).breaks(6.0, 40.0), What::Shelter => long(1.7, 0.6, 2.4).breaks(25.0, 350.0),
+            What::Bench => long(0.85, 0.25, 0.85).breaks(6.0, 60.0).of(Made::Wood), What::Table => long(0.9, 0.75, 0.75).breaks(6.0, 70.0).of(Made::Wood), What::Rack => post(0.4, 0.85).breaks(6.0, 40.0), What::Shelter => long(1.7, 0.6, 2.4).breaks(25.0, 350.0).of(Made::Glass),
             What::Bin => post(0.28, 1.0).breaks(1.5, 25.0), What::BusStop => post(0.035, 2.7).breaks(2.0, 18.0), What::Fountain => post(2.0, 0.5), _ => post(0.55, 1.3),
         };
         stands(solid, feet, out.len(), 1, it);
@@ -225,14 +225,16 @@ pub async fn stood(t: &Tile, plan: &Plan, solid: &mut Vec<Post>, feet: &mut Vec<
     for b in &plan.stood.barriers {
         breath().await;
         let shape = k.runs[b.run as usize];
-        for w in b.line.windows(2) {
+        for (i, w) in b.line.windows(2).enumerate() {
             let m = [(w[0][0] + w[1][0]) / 2.0, (w[0][1] + w[1][1]) / 2.0];
             // (none across a road or a drive: the map's line goes on where there is a gate)
-            if t.ground(m[0], m[1]).is_none() || plan.edge(m[0], m[1]).is_some_and(|e| e < if b.run == Run::Guard { 0.2 } else { 0.05 }) { continue }
+            if t.ground(m[0], m[1]).is_none() || plan.edge(m[0], m[1]).is_some_and(|e| e < match b.run { Run::Guard => 0.2, Run::Jersey | Run::Cable => -1.2, _ => 0.05 }) { continue }
             let (dx, dz) = (w[1][0] - w[0][0], w[1][1] - w[0][1]);
             let l = dx.long(dz);
             if !(0.2..=12.0).contains(&l) { continue }
             let (Some(mut y0), Some(mut y1)) = (ground(w[0]), ground(w[1])) else { continue };
+            // (one that is well over the ground is on a deck, and the map says how high)
+            if let Some([a, c]) = b.up.get(i..i + 2) { if a - y0 > 1.5 && c - y1 > 1.5 { (y0, y1) = (*a, *c) } }
             let mut high = b.high;
             let n = [-dz / l, dx / l];
             let mut flip = false;
@@ -246,10 +248,11 @@ pub async fn stood(t: &Tile, plan: &Plan, solid: &mut Vec<Post>, feet: &mut Vec<
             let (from, dx, dz, y, dy, n) = if flip { (w[1], -dx, -dz, y1, y0 - y1, [-n[0], -n[1]]) } else { (w[0], dx, dz, y0, y1 - y0, n) };
             out.push(Thing { shape, m: [[dx as f32, 0.0, n[0] as f32, from[0] as f32], [dy as f32, high as f32, 0.0, y as f32], [dz as f32, 0.0, n[1] as f32, from[1] as f32]], tint: [root([0.5; 3]); 4] });
             if b.run != Run::Hedge {
-                let p = Post { run: [dx / 2.0, dz / 2.0], ..Post::new(m, y0.min(y1), if matches!(b.run, Run::Wall | Run::Holds) { 0.18 } else { 0.08 }, high + (y1 - y0).abs()) };
-                let (kj, kg) = match b.run { Run::Boards => (4.0, 14.0), Run::Mesh => (8.0, 9.0), Run::Bars => (18.0, 16.0), Run::Rails => (5.0, 12.0), Run::Wall => (65.0 * high.max(0.5), 700.0 * high), _ => (140.0, 14.0) };
+                let p = Post { run: [dx / 2.0, dz / 2.0], ..Post::new(m, y0.min(y1), match b.run { Run::Wall | Run::Holds => 0.18, Run::Jersey => 0.2, _ => 0.08 }, high + (y1 - y0).abs()) };
+                let (kj, kg) = match b.run { Run::Boards => (4.0, 14.0), Run::Mesh => (8.0, 9.0), Run::Bars => (18.0, 16.0), Run::Rails => (5.0, 12.0), Run::Wall => (65.0 * high.max(0.5), 700.0 * high), Run::Jersey => (600.0, 600.0), Run::Cable => (100.0, 8.0), _ => (140.0, 14.0) };
                 feet.push(Foot { at: foot(m), part: Part::Props(out.len() as u32 - 1, out.len() as u32) });
                 // (what holds a bank up has the bank behind it)
+                let p = p.of(match b.run { Run::Boards | Run::Rails => Made::Wood, Run::Wall | Run::Holds | Run::Jersey => Made::Stone, _ => Made::Metal });
                 solid.push(if b.run == Run::Holds { p } else { p.breaks(kj * l / 2.0, kg * l) })
             }
         }

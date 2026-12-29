@@ -241,6 +241,28 @@ pub(crate) fn guessed(kind: &str, area: f64, given: f64, x: f64, y: f64) -> f64 
     if kind == "terrace" { 8.2 + v * 0.8 } else if u < 0.22 { 4.6 + v * 0.7 } else if u < 0.45 { 6.0 + v * 0.7 } else { 7.6 + v * 1.2 }
 }
 
+/// m: how far round a place `Floors::density` looks. A tile's plan goes 200 m past the tile, so whichever tile asks is told the same.
+const ROUND: f64 = 180.0;
+/// m: a storey, with what is between it and the next
+const STOREY: f64 = 3.5;
+/// How much is built where: the middle of every building and the floor area of all its storeys, m2, by squares.
+#[derive(Default, Clone)]
+pub struct Floors(HashMap<(i32, i32), Vec<[f64; 3]>>);
+impl Floors {
+    pub fn of<'a>(all: impl Iterator<Item = &'a Building>) -> Floors {
+        let mut to: HashMap<_, Vec<[f64; 3]>> = HashMap::new();
+        for b in all { to.entry((square(b.mid[0]), square(b.mid[1]))).or_default().push([b.mid[0], b.mid[1], b.area * (b.height / STOREY).max(1.0)]) }
+        Floors(to)
+    }
+    /// How dense the town is round a place: m2 of floor to one of ground, streets and all, what is near counting most.
+    /// One tower or mast makes no city: it is a small share of all that ground.
+    pub fn density(&self, x: f64, z: f64) -> f64 {
+        let on = |v: f64| square(v - ROUND)..=square(v + ROUND);
+        let near = on(x).flat_map(|i| on(z).map(move |k| (i, k))).filter_map(|k| self.0.get(&k)).flatten();
+        near.map(|b| b[2] * (1.0 - ((b[0] - x).powi(2) + (b[1] - z).powi(2)) / (ROUND * ROUND)).max(0.0)).sum::<f64>() / (std::f64::consts::PI * ROUND * ROUND / 2.0)
+    }
+}
+
 /// how the ground beside a road looks (world/zoning.ts)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Zone { Kept, Rural }
@@ -262,7 +284,7 @@ pub struct Plan {
     pub lots: Vec<Arc<Lot>>, paved: Paved,
     /// who is in the buildings
     pub pois: Vec<Arc<Poi>>,
-    pub buildings: Vec<Arc<Building>>, /** which of them stand where, by squares */ homes: HashMap<(i32, i32), Vec<u32>>, land: Vec<Arc<Land>>,
+    pub buildings: Vec<Arc<Building>>, /** which of them stand where, by squares */ homes: HashMap<(i32, i32), Vec<u32>>, pub floors: Floors, land: Vec<Arc<Land>>,
 }
 /// is the same way in two files? Then one of them is enough
 fn who(r: &Road) -> (u64, u64, usize) { let k = |p: &P| (p[0].to_bits().rotate_left(17) ^ p[1].to_bits()).wrapping_mul(0x9e37_79b9_7f4a_7c15); (k(&r.line[0]), k(&r.line[r.line.len() - 1]), r.line.len()) }
@@ -319,7 +341,9 @@ impl Plan {
         breath().await;
         let mut decks = Decks::new(up);
         decks.dry = roads.iter().flat_map(|r| r.low.iter().copied()).collect();
-        let mut out = Plan { paved: Paved::of(&lots, lo, hi), lots, pois, buildings, homes, land, power, stood, decks, ..Plan::default() };
+        let floors = Floors::of(buildings.iter().map(|b| &**b));
+        breath().await;
+        let mut out = Plan { paved: Paved::of(&lots, lo, hi), lots, pois, buildings, homes, floors, land, power, stood, decks, ..Plan::default() };
         for (to, from) in [(&mut out.roads, roads), (&mut out.paths, paths), (&mut out.walks, walks), (&mut out.trails, trails)] { *to = Ways::between(from, lo, hi); breath().await }
         out
     }
@@ -334,6 +358,8 @@ impl Plan {
     pub fn road_at(&self, x: f64, z: f64, reach: f64) -> Option<(usize, f64, P, P)> { self.roads.line(x, z, reach).map(|h| (h.who, h.to, h.at, h.dir)) }
     /// the buildings whose middle is within `r` of a place, or a little further
     pub fn homes(&self, x: f64, z: f64, r: f64) -> impl Iterator<Item = &Building> { (square(x - r)..=square(x + r)).flat_map(move |i| (square(z - r)..=square(z + r)).map(move |k| (i, k))).filter_map(|k| self.homes.get(&k)).flatten().map(|i| &*self.buildings[*i as usize]) }
+    /// how dense the town is round a place: `Floors::density`
+    pub fn density(&self, x: f64, z: f64) -> f64 { self.floors.density(x, z) }
     /// in a house, or within `pad` of its walls
     pub fn inside(&self, x: f64, z: f64, pad: f64) -> bool { self.homes(x, z, 250.0).filter(|b| (b.mid[0] - x).abs() < 250.0 && (b.mid[1] - z).abs() < 250.0).any(|b| within(&b.ring, x, z) || (pad > 0.0 && from_ring(&b.ring, x, z) < pad)) }
     /// metres past the edge of the nearest pavement, less than nothing on it; none: nowhere near one
@@ -375,6 +401,18 @@ pub fn network_of(m: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_town_is_as_dense_as_all_that_is_built_there() {
+        let b = |x: f64, z: f64, area: f64, height: f64| Building { mid: [x, z], area, height, ..Building::default() };
+        let of = |all: &[Building]| Floors::of(all.iter()).density(0.0, 0.0);
+        let rows = |step: i32, area: f64, high: f64| (-10..=10).flat_map(|i| (-10..=10).map(move |k| (i, k))).map(|(i, k)| b(f64::from(i * step), f64::from(k * step), area, high)).collect::<Vec<_>>();
+        // half of the ground is built on, six storeys high: three; houses in gardens; a mast, and a tower by itself
+        let (city, homes) = (of(&rows(40, 800.0, 21.0)), of(&rows(40, 120.0, 7.0)));
+        assert!((city - 3.0).abs() < 0.1 && (homes - 0.15).abs() < 0.01, "{city} {homes}");
+        assert!(of(&[b(20.0, 0.0, 30.0, 150.0)]) < 0.05 && of(&[b(20.0, 0.0, 900.0, 60.0)]) < 0.4);
+        // what is further off than a tile's plan reaches does not count, or two tiles would not agree
+        assert_eq!(of(&[b(181.0, 0.0, 9e5, 90.0)]), 0.0);
+    }
     #[test]
     fn an_l_shaped_roof_is_whole() {
         let r = [[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [2.0, 2.0], [2.0, 4.0], [0.0, 4.0]];
