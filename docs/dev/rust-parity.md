@@ -128,7 +128,7 @@ Each is nearly alone in its files.
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
 | Streamed ground, photographs, far ground to the horizon | `lod/`, `world/outerground.ts` | There. What is nearest is made first, ground or scenery, and lit signals and parked cars belong to the tile that is drawn. `--pace` measures what is late. On one thread, downtown Washington at 150 m/s is still more than it can do | | `engine/hand.rs`, `engine/site.rs`, `app/pace.rs` |
-| Asphalt, wear, kerbs, gutters, walks, ramps, paint, stop bars | `visuals/pavement.ts`, `flags.ts`, `world/kerbs.ts`, `strip.ts` | There | | |
+| Asphalt, wear, kerbs, gutters, walks, ramps, paint, stop bars | `visuals/pavement.ts`, `flags.ts`, `world/kerbs.ts`, `strip.ts` | There, and more of it: kerbs with a round nose, chips and tyre marks, silt in the gutter, oil, patches, ragged edges where there is no kerb. A larger road with pavements along it is a street with kerbs. No drains in the gutter | S | `view/street.rs`, `render/shaders/road_look.wgsl` |
 | Ends of streets: bulbs of a cul-de-sac | `world/scene.ts`, `kerbs.ts` | There, and the asphalt goes on between a street and a road that was baked short of its crossing. Left: kerbs are uneven where two roads meet at a sharp angle | S | `view/street.rs`, `engine/plan.rs` |
 | Car parks with bays and islands | `world/parking.ts`, `parkinglayout.ts` | There. Islands and wheel stops are not solid. A service road of another tone shows a patch where it runs in | S | `engine/lots.rs`, `view/lots.rs` |
 | Trails, tracks, railways | `world/trail.ts` | There | | |
@@ -182,7 +182,7 @@ Each is nearly alone in its files.
 | Clouds with height | `visuals/clouds.ts` | There | | |
 | Shadows in cascades | `visuals/csm.ts` | There | | |
 | Many lamps at night, windows lit, signs that shine back | `lightgrid.ts`, `windows.ts`, `retro.ts` | Partly: signs and paint do not shine back | S | `render/shaders/thing.wgsl`, `road.wgsl` |
-| Bounced light and contact shade | `visuals/ssgi.ts` | Missing | L | `render/post.rs`, new shaders. Costs the card |
+| Bounced light and contact shade | `visuals/ssgi.ts` | Partly: contact shade, from the picture's depth (`contact.wgsl`). No bounced light but with ray tracing | L | `render/post.rs`, new shaders. Costs the card |
 | Reflections of the street | `visuals/ssr.ts`, `carProbe.ts`, `waterProbes.ts`, `waterReflect.ts` | Partly: water mirrors its banks, houses and lamps, also those out of the picture if they were seen before (`render/round.rs`); streets and cars mirror the sky alone | L | `render/`. Costs the card |
 | Water: colour by depth and mud, waves by the wind and how far it has blown, glitter, white caps, the bed in the shallows, rain rings | `world/water.ts`, `world/waterShader.ts` | There, and more than the web has. Not yet: currents in tidal rivers and round piers | | `render/shaders/waterlook.wgsl`, `water.wgsl` |
 | Rain, sleet, snow in the air | `visuals/weather.ts` | There | | |
@@ -206,7 +206,7 @@ Each is nearly alone in its files.
 
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
-| Games in TypeScript, unchanged | `session/program.ts` | Partly: the API answers, and looks, hour, weather, hiding and the free camera do what they do in the page. A look changes the 16 numbers of the light this engine has, weather, season and the clock's speed; its other knobs are left alone. The clocks of the United States have their summer time, elsewhere it is the hour by the sun. Lamplighters, scuffle and sprint, played to the end by one hand in both (`rust/tools/play-games.mjs`, `played_to_the_end`), say the same and end with the same score. Not: `api.upkeep`, `audio`, `models`, `placed`, blasts and hits on traffic from a program; `ui.mode`, `ui.settings` and `ui.hud` | M | `engine/looks.rs`, `script/lib.rs`, `rust/script/native.ts` |
+| Games in TypeScript, unchanged | `session/program.ts` | Partly: the API answers, and looks, hour, weather, hiding and the free camera do what they do in the page. A look changes the 16 numbers of the light this engine has, weather, season and the clock's speed; its other knobs are left alone. The clocks of the United States have their summer time, elsewhere it is the hour by the sun. Blasts, the weapons' numbers and hits on the traffic do what they do there (`engine/hits.rs`: a swerve, a knock, a launch), and a game hears of each. Lamplighters, scuffle and sprint, played to the end by one hand in both (`rust/tools/play-games.mjs`, `played_to_the_end`), say the same and end with the same score. Not: `api.upkeep`, `audio`, `models`, `placed`, `ui.mode`, `ui.settings` and `ui.hud` | M | `engine/looks.rs`, `script/lib.rs`, `rust/script/native.ts` |
 | Choosing a game from the menu | `session/builtin.ts` | There: `rust/tools/games.json`; the page keeps it in its address | | `view/menu.rs`, `app/window.rs`, `web/main.ts` |
 | Levels: start points, goals, zones, people, pick-ups, looks | `game/world/level.ts`, `points.ts`, `session/ecsconfig.ts`, `objectives.ts` | Missing | L | new `engine/level.rs`, `script/lib.rs` |
 | Detail levels, and a governor that holds the frame rate | `session/detail.ts`, `governor.ts` | Missing: one level | M | `view/lib.rs`, `render/scene.rs` |

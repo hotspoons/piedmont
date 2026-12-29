@@ -73,3 +73,28 @@ fn a_race_is_seen_by_day_and_at_night() {
     assert!(!g.world.looks_change());
     look(&mut g, "look-whole", on(mid, -22.0), mid, 3.0);
 }
+/// the map of a world makes races for it while somebody plays, and shows where they are
+#[test]
+#[ignore = "needs a map in PIEDMONT_MAP and a card, or VK_DRIVER_FILES with one of software"]
+fn a_map_without_races_gets_some_while_playing() {
+    let map = std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/crofton-world".into());
+    let (site, files) = piedmont_os::map(&Place::find(&map, None).unwrap()).unwrap();
+    let (gpu, _) = gpu::open(gpu::instance(gpu::backends(None).unwrap()), None, false).unwrap();
+    let mut s = Scene::new(&gpu, COLOR, &piedmont_view::stuff());
+    let mut atlas = piedmont_view::Atlas::new(Box::new(Disk::new(&files, "map")));
+    let mut g = Game::new(Start::default(), Some(site)).unwrap();
+    g.world.patient = true;
+    g.ready(true).unwrap();
+    let size = [960, 540];
+    let mut n = 0;
+    while g.world.races().is_none() && n < 1200 { g.frame(DT); atlas.draw(&gpu, &mut s, &mut g.world, size, DT, false); std::thread::sleep(std::time::Duration::from_millis(2)); n += 1 }
+    let r = g.world.races().expect("no races came");
+    println!("{} races after {n} pictures", r.courses.len());
+    assert!(r.rule && r.courses.len() >= 3 && n > 300 && !g.world.wants_races());
+    atlas.show(&mut g.world, true);
+    atlas.settle(&gpu, &mut s, &mut g.world, size);
+    let canvas = gpu.canvas(size);
+    piedmont_view::draw(&gpu, &mut s, &mut Sun::default(), &g.world, None, None, &canvas.create_view(&Default::default()), size);
+    gpu::finish(&gpu).unwrap();
+    gpu::shot(&gpu, &canvas, Path::new(&format!("{}/race-map.png", std::env::var("PIEDMONT_SHOTS").unwrap_or(std::env::temp_dir().display().to_string())))).unwrap();
+}

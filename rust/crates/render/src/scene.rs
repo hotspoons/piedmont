@@ -286,7 +286,7 @@ impl Scene {
             let mut r = e.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("scene"), timestamp_writes: mark(Some(2), Some(3)), occlusion_query_set: None, multiview_mask: None,
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &to.many, depth_slice: None, resolve_target: Some(under.map_or(&to.one, |u| &u.0)), ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store } })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &to.deep, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store }), stencil_ops: None }),
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &to.deep, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }), stencil_ops: None }),
             });
             r.set_bind_group(0, &self.kit.common, &[]);
             if !s.blocks.is_empty() {
@@ -359,7 +359,8 @@ impl Scene {
             falling(&mut r, &mut sum);
         }
         self.triangles += sum.0; self.draws += sum.1;
-        self.post.measure(&mut e, &self.kit, to, mark(Some(4), None));
+        self.post.meet(&mut e, &self.kit, to, mark(Some(4), None));
+        self.post.measure(&mut e, &self.kit, to, None);
         self.post.bloom(&mut e, &self.kit, to);
         self.chart.draw(&mut e);
         self.draws += self.chart.draws;
