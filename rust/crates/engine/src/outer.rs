@@ -3,9 +3,9 @@
 //! from a place, and which quarters of which are drawn, so that there is never a hole and never two on one place; and, for
 //! whoever goes on past the map's own ground, how high it lies (`Lie`): the world has no edge there.
 use crate::files::breath;
-use piedmont_core::{geo::{tile_bounds, Anchor}, pack, terrain::heights_slowly};
+use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, pack, terrain::{heights_slowly, Raster}};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{collections::{BTreeMap, BTreeSet}, sync::Arc};
 
 /// level, column and row
 pub type Id = (u32, u32, u32);
@@ -74,6 +74,51 @@ impl Lie {
         Some(if a + b <= 1.0 { h(i, k) + (h(i + 1, k) - h(i, k)) * a + (h(i, k + 1) - h(i, k)) * b } else { let o = h(i + 1, k + 1); o + (h(i, k + 1) - o) * (1.0 - a) + (h(i + 1, k) - o) * (1.0 - b) })
     }
 }
+/// m from its edge that the map's own ground is bent to meet what lies past it
+const MEET: f64 = 60.0;
+/// The map's own tile at its edge is let down or raised over its last metres to where the ground past it is drawn: that has
+/// a post every fifty metres and could not follow. `seam`: which of the eight tiles round it are not the map's own, east and south, and how it lies there.
+pub(crate) async fn meet(dem: &mut Raster, f: &TileFrame, seam: &[((i32, i32), Arc<Lie>)]) {
+    if seam.is_empty() { return }
+    let (w, h) = (dem.w, dem.h);
+    let of = |i: usize, n: usize| if i == 0 { 0.0 } else if i == n - 1 { 1.0 } else { (i as f64 + 0.5) / n as f64 };
+    let size = { let (a, b, c) = (f.to_enu(0.0, 0.0, 0.0), f.to_enu(1.0, 0.0, 0.0), f.to_enu(0.0, 1.0, 0.0)); [(b[0] - a[0]).hypot(b[1] - a[1]), (c[0] - a[0]).hypot(c[1] - a[1])] };
+    let end = |d: i32, n: usize| if d < 0 { 0 } else { n - 1 };
+    // how much higher the other one is, all along where they meet
+    let mut off: Vec<((i32, i32), Vec<f64>)> = vec![];
+    for (d, l) in seam {
+        let n = match d { (0, _) => w, (_, 0) => h, _ => 1 };
+        let by = (0..n).map(|i| {
+            let (c, r) = match d { (0, y) => (i, end(*y, h)), (x, 0) => (end(*x, w), i), (x, y) => (end(*x, w), end(*y, h)) };
+            let p = f.to_enu(of(c, w), of(r, h), f64::from(dem.data[r * w + c]));
+            l.height(p[0], -p[1]).map_or(0.0, |y| y - p[2])
+        }).collect();
+        off.push((*d, by));
+        breath().await;
+    }
+    let far = |d: i32, i: usize, n: usize, m: f64| match d { 0 => 0.0, d if d < 0 => of(i, n) * m, _ => (1.0 - of(i, n)) * m };
+    let band = [0, 1].map(|k| (MEET / size[k] * [w, h][k] as f64) as usize + 2);
+    for r in 0..h {
+        let edge = r < band[1] || r + band[1] >= h;
+        for c in 0..w {
+            if !edge && c >= band[0] && c + band[0] < w { continue }
+            // (where two of them are near, the nearer one counts more)
+            let (mut near, mut sum, mut all) = (MEET, 0.0, 0.0);
+            for ((x, y), by) in &off {
+                let d = far(*x, c, w, size[0]).hypot(far(*y, r, h, size[1]));
+                if d >= MEET { continue }
+                let k = 1.0 / (d * d + 1e-6);
+                near = near.min(d);
+                sum += k * by[match (x, y) { (0, _) => c, (_, 0) => r, _ => 0 }];
+                all += k;
+            }
+            if all == 0.0 { continue }
+            let t = 1.0 - near / MEET;
+            dem.data[r * w + c] += (sum / all * t * t * (3.0 - 2.0 * t)) as f32;
+        }
+        breath().await;
+    }
+}
 impl Outer {
     /// The tiles that are the finest there are of some of their ground, which is not the map's own (`own`: has it that one?): one goes on over these.
     pub fn rim(&self, own: impl Fn((u32, u32)) -> bool) -> Vec<Id> {
@@ -81,6 +126,8 @@ impl Outer {
         v.sort_by_key(|id| std::cmp::Reverse(id.0));
         v
     }
+    /// the finest of them that a tile of the finest level lies on
+    pub fn over(&self, (x, y): (u32, u32)) -> Option<Id> { (1..=self.finest).map(|up| (self.finest - up, x >> up, y >> up)).find(|i| self.tiles.contains_key(i)) }
     /// `own`: the map's own index and `past`: the one of what lies round it. Where both have a tile, the second has it whole.
     pub fn read(own: &Value, past: Option<&Value>, anchor: &Anchor) -> Outer {
         let finest = own["zmax"].as_u64().unwrap_or(14) as u32;
@@ -155,6 +202,31 @@ mod tests {
         let m = [0, 1, 2].map(|i| (a[i] + b[i] + c[i]) / 3.0);
         assert!((l.height(m[0], m[2]).unwrap() - m[1]).abs() < 1e-3);
         assert!(l.height(-5.0, 100.0).is_none() && l.height(100.0, 48.0 * 20.0 + 5.0).is_none());
+    }
+    #[test]
+    fn the_maps_own_ground_ends_as_high_as_what_is_past_it() {
+        // a flat tile ten metres up, with ground four metres lower to the north of it, and nothing to the south
+        let b = tile_bounds(14, 4000, 6000);
+        let anchor = Anchor::new(b[0], b[3], 0.0);
+        let f = TileFrame { bounds: b, anchor };
+        const D: usize = 512;
+        let mut dem = Raster { w: D, h: D, data: vec![10.0; D * D] };
+        let n = tile_bounds(14, 4000, 5999);
+        let g = TileFrame { bounds: n, anchor };
+        let at = (0..(QUADS + 3) * (QUADS + 3)).map(|i| {
+            // (`to_enu` holds what is outside at its edge, and the ring round it is not asked for here)
+            let (c, r) = (((i % (QUADS + 3)) as f64 - 1.0) / QUADS as f64, ((i / (QUADS + 3)) as f64 - 1.0) / QUADS as f64);
+            let p = g.to_enu(c, r, 6.0);
+            [p[0] as f32, p[2] as f32, -p[1] as f32]
+        }).collect();
+        let seam = [((0, -1), Arc::new(Lie { at }))];
+        let mut m = Box::pin(meet(&mut dem, &f, &seam));
+        while std::future::Future::poll(m.as_mut(), &mut std::task::Context::from_waker(std::task::Waker::noop())).is_pending() {}
+        drop(m);
+        let row = |r: usize| dem.data[r * D + 100];
+        assert!((row(0) - 6.0).abs() < 0.02, "{}", row(0));
+        assert!((1..40).all(|r| row(r) >= row(r - 1) - 1e-3 && row(r) - row(r - 1) < 0.7), "a step");
+        assert!(row(40) == 10.0 && row(D - 1) == 10.0);
     }
     #[test]
     fn one_goes_on_over_the_finest_there_is() {

@@ -19,18 +19,31 @@ pub struct Roads {
     pub t: Traffic, was: Vec<(f64, f64, f64)>, left: f64, /** whose turn it is in `gather`, its dice, and who has been taken by somebody */ turn: usize, luck: Rng, taken: BTreeSet<usize>,
     /// half length, height and width of each model, m
     pub models: Vec<[f64; 3]>,
-    bodies: std::collections::BTreeMap<usize, RigidBodyHandle>,
+    /// the share of each on an ordinary road and on a fast one, which model each car is, and the dice for that
+    shares: Vec<[f64; 2]>, model: Vec<usize>, dice: Rng,
+    /// (and as which model it is solid)
+    bodies: std::collections::BTreeMap<usize, (RigidBodyHandle, usize)>,
     /// how often its streets were others
     pub streets: u32,
 }
 impl Roads {
-    pub fn new(net: Network, seed: u32, n: usize, models: Vec<[f64; 3]>) -> Self {
+    /// `models`: the half sizes of each, and its shares (`Library::traffic`)
+    pub fn new(net: Network, seed: u32, n: usize, models: Vec<([f64; 3], [f64; 2])>) -> Self {
         let empty = net.roads.is_empty();
         let mut t = Traffic::new(net, seed, n);
         // (on a large map the streets come later)
         if empty { for _ in 0..n { t.d.add(2.3, true); } }
         let was = t.d.cars.iter().map(|c| (c.x, c.y, c.yaw)).collect();
-        Roads { t, was, left: 0.0, turn: 0, luck: Rng::new(seed ^ 0x5bd1), taken: BTreeSet::new(), models, bodies: Default::default(), streets: 0 }
+        let (models, shares) = models.into_iter().unzip();
+        let mut r = Roads { t, was, left: 0.0, turn: 0, luck: Rng::new(seed ^ 0x5bd1), taken: BTreeSet::new(), models, shares, model: vec![0; n], dice: Rng::new(seed ^ 0x3e1), bodies: Default::default(), streets: 0 };
+        r.model.resize(r.len(), 0);
+        for i in 0..r.len() { r.choose(i) }
+        r
+    }
+    /// which model a car is, for the road it was put on; as that it drives on wherever it goes
+    fn choose(&mut self, i: usize) {
+        let limit = self.t.d.net.roads.get(self.t.d.cars[i].road).map_or(0.0, |r| r.limit);
+        self.model[i] = draw(&self.shares, limit, self.dice.next());
     }
     /// Other streets, those of another part of a large map. Whoever drives on one that is still there drives on.
     pub fn streets(&mut self, net: Network) {
@@ -66,6 +79,7 @@ impl Roads {
                 self.t.d.place(i, road, dir, lane, s, None);
                 let c = &self.t.d.cars[i];
                 self.was[i] = (c.x, c.y, c.yaw);
+                self.choose(i);
                 break;
             }
         }
@@ -97,7 +111,7 @@ impl Roads {
         d -= (d / std::f64::consts::TAU).round() * std::f64::consts::TAU;
         // one that was put somewhere else did not drive there
         let k = if (c.x - w.0).long(c.y - w.1) > 8.0 { 1.0 } else { k };
-        let (x, z, yaw, model) = (w.0 + (c.x - w.0) * k, -(w.1 + (c.y - w.1) * k), -(w.2 + d * k), i % self.models.len().max(1));
+        let (x, z, yaw, model) = (w.0 + (c.x - w.0) * k, -(w.1 + (c.y - w.1) * k), -(w.2 + d * k), self.model.get(i).copied().unwrap_or(0));
         let half = self.models.get(model).map_or(2.2, |m| m[0]) * 0.6;
         let (dx, dz) = (yaw.cos() * half, yaw.sin() * half);
         // (whoever is on a road that is up in the air there is on its deck, and nobody else is)
@@ -121,7 +135,7 @@ impl Roads {
         best
     }
     /// out of the traffic: somebody has it now
-    pub fn take(&mut self, i: usize, p: &mut Physics) { self.t.d.cars[i].out = true; self.taken.insert(i); if let Some(b) = self.bodies.remove(&i) { p.remove(b) } }
+    pub fn take(&mut self, i: usize, p: &mut Physics) { self.t.d.cars[i].out = true; self.taken.insert(i); if let Some(b) = self.bodies.remove(&i) { p.remove(b.0) } }
     /// Nobody has it any more: it may be put on a road again, out of sight.
     pub fn back(&mut self, i: usize) { self.taken.remove(&i); let c = &mut self.t.d.cars[i]; (c.out, c.x, c.y) = (true, 0.0, 0.0) }
     /// the cars near the player as things that can be hit: they push, and nothing pushes them
@@ -129,15 +143,50 @@ impl Roads {
         for i in 0..self.len() {
             let c = &self.t.d.cars[i];
             let near = !c.out && (c.x - x).long(-c.y - z) < SOLID;
-            if !near { if let Some(b) = self.bodies.remove(&i) { p.remove(b) } continue }
+            // (one that was put somewhere else may be another car by now)
+            if !near || self.bodies.get(&i).is_some_and(|b| b.1 != self.model[i]) { if let Some(b) = self.bodies.remove(&i) { p.remove(b.0) } }
+            if !near { continue }
             let s = self.seat(i, site);
             if !s.seen { continue }
             let m = self.models.get(s.model).copied().unwrap_or([2.2, 0.7, 0.9]);
             let at = Pose::from_parts(Vector::new(s.at[0] as f32, (s.at[1] + m[1] + 0.15) as f32, s.at[2] as f32), Rotation::from_rotation_y(-s.yaw as f32) * Rotation::from_rotation_z(s.pitch as f32));
-            if let Some(b) = self.bodies.get(&i) { p.bodies[*b].set_next_kinematic_position(at); continue }
+            if let Some(b) = self.bodies.get(&i) { p.bodies[b.0].set_next_kinematic_position(at); continue }
             let b = p.bodies.insert(RigidBodyBuilder::kinematic_position_based().pose(at).ccd_enabled(true));
             p.colliders.insert_with_parent(Physics::describe(ColliderBuilder::cuboid(m[0] as f32, m[1] as f32, m[2] as f32).friction(0.6).restitution(0.3), Layer::Vehicle, true), b, &mut p.bodies);
-            self.bodies.insert(i, b);
+            self.bodies.insert(i, (b, s.model));
         }
     }
+}
+/// m/s: from here on a road is a fast one (`places.fast` of a vehicle file)
+const FAST: f64 = 22.0;
+/// which of them it is, by their shares: `r` from 0 to 1
+fn draw(shares: &[[f64; 2]], limit: f64, r: f64) -> usize {
+    let of = |s: &[f64; 2]| s[usize::from(limit >= FAST)];
+    let mut left = r * shares.iter().map(of).sum::<f64>();
+    shares.iter().position(|s| { left -= of(s); left < 0.0 }).unwrap_or(0)
+}
+
+#[test]
+fn a_car_is_as_common_as_its_file_says() {
+    let mut l = crate::vehicles::Library::default();
+    let of = |l: &crate::vehicles::Library, limit: f64| {
+        let all = l.traffic();
+        let shares: Vec<_> = all.iter().map(|c| c.1).collect();
+        let mut n = std::collections::BTreeMap::new();
+        for i in 0..100_000 { *n.entry(all[draw(&shares, limit, f64::from(i) / 100_000.0)].0.id.clone()).or_insert(0i32) += 1 }
+        n
+    };
+    // the tiny ones: about one in forty in a town, and fewer on a motorway; the everyday cars as many of each
+    let (town, fast) = (of(&l, 13.4), of(&l, 29.0));
+    assert!((2300..2700).contains(&town["kei"]) && (600..900).contains(&fast["kei"]), "{town:?} {fast:?}");
+    assert!((town["taxi"] - town["hot-hatch"]).abs() < 3, "{town:?}");
+    // one that says a number is there though it says nothing of what it suits; one that says none of it is not
+    l.add(r#"{"vehicle":1,"id":"a","name":"A","extends":"kei","suits":[],"places":{"traffic":100}}"#).unwrap();
+    l.add(r#"{"vehicle":1,"id":"b","name":"B","extends":"taxi","places":{"traffic":0}}"#).unwrap();
+    let n = of(&l, 13.4);
+    assert!((48_000..50_000).contains(&n["a"]) && !n.contains_key("b"), "{n:?}");
+    // and what is put on the road is what was drawn
+    let r = Roads::new(Network::read("W 3.6\n").unwrap(), 1, 4000, l.traffic().into_iter().map(|c| (c.0.size, c.1)).collect());
+    let kei = l.traffic().iter().position(|c| c.0.id == "kei").unwrap();
+    assert!((25..80).contains(&r.model.iter().filter(|m| **m == kei).count()), "{}", r.model.iter().filter(|m| **m == kei).count());
 }
