@@ -6517,6 +6517,7 @@ const groundHere: GroundHere = {
 function keepFirm(dt: number): void {
   const car = drive.on && drive.car instanceof RapierCar ? drive.car : null
   if (!site || !physics || !(car || (me?.held && me.row))) { firm.reset(); return }
+  firm.bounds = level?.bounds ?? null
   if (car) { if (firm.car(dt, car, groundHere) === 'lost') putBack(car.pos.x, car.pos.z); return }
   const s = me!.state, row = me!.row!
   const say = firm.step(dt, { x: s.at.x, foot: s.at.y, z: s.at.z, speed: Math.hypot(s.vel.x, s.vel.y, s.vel.z), flying: row.medium === 'air' && !s.grounded }, groundHere)
@@ -6528,6 +6529,14 @@ function keepFirm(dt: number): void {
 }
 function putBack(x: number, z: number): void {
   if (!Number.isFinite(x + z) || site!.groundAt(x, z) === null) { const g = firm.good ?? startPose(); x = g.x; z = g.z }
+  // out of a level's bounds in the air: back over the last place inside, as high and as fast, and facing the other way
+  const b = firm.bounds, g = firm.good, s = me?.state
+  if (b && g && s && me?.id && !drive.on && me.row?.medium === 'air' && !s.grounded && Number.isFinite(s.at.x + s.at.y + s.at.z)) {
+    const yaw = Math.atan2((b[0] + b[2]) / 2 - g.x, (b[1] + b[3]) / 2 + g.z), v = Math.hypot(s.vel.x, s.vel.z)
+    setMode(me.id, { at: { x: g.x, y: s.at.y, z: g.z }, yaw, vel: { x: Math.sin(yaw) * v, y: 0, z: -Math.cos(yaw) * v } }, false)
+    return
+  }
+  if (b && g && (x < b[0] || x > b[2] || -z < b[1] || -z > b[3])) { x = g.x; z = g.z }
   const boat = me?.held && me.row?.medium === 'water', to = (boat ? null : besideRoad(x, z, 400)) ?? { x, z, yaw: drive.car?.yaw || 0 }
   if (drive.on && drive.car) { drive.car.place(to.x, to.z, to.yaw); drive.snapCam = true }
   else if (me?.id) setMode(me.id, { at: { x: to.x, y: (site!.groundAt(to.x, to.z) ?? 0) + 1, z: to.z }, yaw: to.yaw + Math.PI / 2, vel: { x: 0, y: 0, z: 0 } }, false)
@@ -6541,7 +6550,8 @@ function putBack(x: number, z: number): void {
 function teleportTo(sx: number, sy: number, road: Landing | null = null): boolean {
   if (!site || !isPlace({ x: sx, y: sy }) || (road && !isPlace(road))) return false
   const x = sx, z = -sy
-  if (site.groundAt(x, z) === null) { toast('That is off the edge of the world', 'warn', 1800); return false }
+  const aloft = !!me?.held && me.row?.medium === 'air' && !me.state.grounded
+  if (!aloft && site.groundAt(x, z) === null) { toast('There is no ground there', 'warn', 1800); return false }
   if (me?.held && me.id) {
     const from = me.from(), medium = me.row?.medium, up = me.pos.y - (site.groundAt(me.pos.x, me.pos.z) ?? me.pos.y)
     const flying = medium === 'air' && !me.state.grounded && up > 2, on = road && medium !== 'water' && !flying ? road : null
