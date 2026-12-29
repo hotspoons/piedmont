@@ -250,9 +250,17 @@ impl World {
             self.shed();
             self.ride(row, state);
         }
-        self.fly = None;
-        if was != id { self.tell("change", &was, None, false) }
+        let flew = self.fly.take().is_some();
+        if flew || was != id { self.tell("change", if flew { "" } else { &was }, None, false) }
         Ok(())
+    }
+    /// Nobody's eyes, or somebody's again. Whoever the player was waits where they were left.
+    pub fn fly_free(&mut self, on: bool) {
+        if self.fly.is_some() == on { return }
+        let was = self.mode().to_string();
+        if on { self.fly = Some(Fly::from(self.camera.eye, self.camera.at)) } else { self.fly = None; self.camera.snap = true }
+        self.tell("change", if on { &was } else { "" }, None, false);
+        if on { if let Some(t) = self.told.last_mut() { t.mode.clear() } }
     }
     fn ride(&mut self, row: Row, mut state: State) {
         state.look = [state.yaw, 0.0];
@@ -320,8 +328,7 @@ impl World {
             Near::Traffic(i) => {
                 let (Some(t), Some(site)) = (&mut self.traffic, &self.site) else { return false };
                 let s = t.seat(i, site);
-                let id = self.library.suited("traffic").get(s.model).cloned().unwrap_or("drive".into());
-                let Ok(def) = self.library.car(&id, None).or_else(|_| self.library.car("drive", None)) else { return false };
+                let Some(def) = self.library.traffic().into_iter().nth(s.model).map(|c| c.0).or_else(|| self.library.car("drive", None).ok()) else { return false };
                 let Ok(mut car) = Car::new(&mut self.physics, def.spec.clone(), def.profile.clone()) else { return false };
                 t.take(i, &mut self.physics);
                 car.place(&mut self.physics, [s.at[0], s.at[1] + car.contact_drop() + 0.03, s.at[2]], s.yaw);
@@ -401,7 +408,7 @@ impl World {
         self.say_and_show();
         self.board.hold = self.input.holding().map(|(what, part)| (if what == "fresh" { "a new one" } else { "back on the road" }, part));
         if self.input.tapped("fresh") && !self.paused && self.may_pick() { let id = self.mode().to_string(); match self.fresh(&id) { Ok(()) => { let s = format!("New: {}", self.name()); self.said.push(s) } Err(e) => self.said.push(e) } return }
-        if self.input.tapped("freefly") && self.may_pick() { self.fly = if self.fly.is_some() { self.camera.snap = true; None } else { Some(Fly::from(self.camera.eye, self.camera.at)) } }
+        if self.input.tapped("freefly") && self.may_pick() { self.fly_free(self.fly.is_none()) }
         if !self.rules.cross && !self.paused { for i in 1..4 { if self.input.game[i] { self.cross(i) } } }
         if self.fly.is_some() {
             if self.input.tapped("drive") { let id = self.mode().to_string(); self.pick(&id) } else if self.input.tapped("walk") { let id = self.last_foot.clone(); self.pick(&id) }

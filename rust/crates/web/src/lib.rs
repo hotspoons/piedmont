@@ -236,6 +236,8 @@ impl Page {
     pub fn let_go(&mut self) { self.game.world.input.let_go() }
     /// Begins a TypeScript game, once there is a world to play in (`frame` said true). `call` and `now`: `Played::open`.
     pub fn play(&mut self, call: Function, now: Float64Array) -> Result<(), String> { self.program = Some(hang(&mut self.game, |l, door| played::Played::open(call, now, l, door).map(|p| Box::new(p) as _))?); Ok(()) }
+    /// ends it, and gives back what it changed
+    pub fn leave(&mut self) { if self.program.take().is_some() { piedmont_script::leave(&mut self.game.world) } }
     /// how that game stands, as JSON
     pub fn program(&mut self) -> String { self.program.as_ref().map_or_else(|| "null".into(), |p| p.borrow_mut().state(&mut self.game.world).to_string()) }
     /// nobody at the keys: the car keeps to its lane, that many metres a second; none: the player has it again

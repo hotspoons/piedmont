@@ -27,7 +27,7 @@ pub mod trees;
 pub use dress::{Dress, Made};
 pub use stuff::stuff;
 pub use figures::{block, blocks, things, yaw_pose};
-use piedmont_engine::{camera::Camera, World};
+use piedmont_engine::{camera::Camera, looks::Knob, World};
 use figures::lights;
 use light::Sun;
 use piedmont_render::{wgpu::TextureView, Eye, Gpu, Scene, Shot};
@@ -53,13 +53,16 @@ pub fn draw(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &World, words: Option<&Wor
     // an aircraft climbs out of a grey day into the blue: only what is over it shuts the sky
     let (k, up) = (&w.weather, c.eye[1] - base);
     let grey = if up < 150.0 || k.grey < 0.02 { k.grey } else { k.grey * (overcast(&k.air, &k.cells, at[0], at[1], up) / overcast(&k.air, &k.cells, at[0], at[1], 0.0).max(1e-3)).min(1.0) };
+    sun.look = w.numbers();
+    s.houses = !w.hides("buildings");
     sun.weather = light::Weather { grey, tint: k.look.tint, fog: k.look.fog };
     let sky = sun.sky(w.date, w.site.as_ref().map_or([-76.7, 39.0], |s| s.place), d.map(|v| v / l), floor, dt);
     let mut weather = sun.over.falling(k, at, up, dt.unwrap_or(0.0));
     let holes = tunnels::holes(w);
     if holes.is_some() { weather.count = 0 }
+    (weather.count, weather.cover) = (((f64::from(weather.count) * sun.look[Knob::Fall]) as u32).min(60_000), weather.cover * sun.look[Knob::FallOpacity] as f32);
     let clouds = sun.over.clouds(k, at, base, &sun.lit);
-    let (mut all, (mut lamps, own), signals) = (things(w), lights(w), props::signals(w));
+    let (mut all, (mut lamps, own), signals) = (things(w), lights(w), if w.hides("signals") { Default::default() } else { props::signals(w) });
     all.extend(signals.0);
     all.extend(props::fallen(g, s, w));
     lamps.extend(signals.1);
