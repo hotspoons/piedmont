@@ -55,6 +55,7 @@ import { type ModeEvent, ModeEvents, type ModePlace, type ModesApi } from './gam
 import { StoodCars } from './game/vehicle/stoodcars'
 import { LeftVehicles, STEP_OFF, apart, besideRoom, nearestRide, overSide, type Box, type Ride, type RideSource } from './game/modes/rides'
 import { LampRig } from './game/vehicle/lamprig'
+import { LightSwitch } from './game/vehicle/lightswitch'
 import { driveStreetCar, isStreetCar, streetCarKey, streetCarOf } from './game/traffic/streetcar'
 import type { Visitor } from './world/interiors/interiors'
 import { isMode, modeIds, modeNow, modeRow, nextMode, offeredModes, wasFirst, type LampPlace, type ModeId } from './game/modes/registry'
@@ -4441,6 +4442,8 @@ function freshOne(): boolean {
     const l = me.getOff()
     if (!l) return false
     const s = left.add(l)
+    // the new one may wear the same model, and nobody has worked its switch
+    lightSwitch.forget()
     me.enter(id, { at: { x: to.x, y: (site.groundAt(to.x, to.z) ?? from.at.y) + 0.5, z: to.z }, yaw: to.yaw + Math.PI / 2, vel: { x: 0, y: 0, z: 0 } })
     embody()
     spares.add(() => { if (left.list.includes(s)) left.remove(s) })
@@ -5659,15 +5662,15 @@ function applySky(s: Season, env = true) {
   tuneKey('WEATHER_GRIP_SCALE')?.set(w.grip)
 }
 
-/** the L key's say over the player's own headlights, and nobody else's: null follows the night; 0/1 holds until the night changes */
-let lightsOverride: { on: 0 | 1; wasNight: boolean } | null = null
+/** the L key's say over the lamps of the vehicle it was pressed in, and nobody else's (vehicle/lightswitch.ts) */
+const lightSwitch = new LightSwitch()
+/** whose lamps are the player's now: the machine they are on, else their car */
+const lampsOf = (): object | null => (me?.id && me.row?.lamps && me.model) || drive.car
 /** how lit everybody else's are, 0…1. The player's switch has no say over them */
 const streetLights = (): number => skyNight * (drive.on || (me?.held && me.row?.lamps) ? 1 : 0.6)
 /** how lit the player's headlamps should be, 0…1: the night, or the L key while the night it was pressed in lasts */
 function lightsLevel(): number {
-  if (lightsOverride && (skyNight > 0.5) !== lightsOverride.wasNight) lightsOverride = null
-  if (lightsOverride) return lightsOverride.on
-  return streetLights()
+  return lightSwitch.level(lampsOf(), skyNight > 0.5, streetLights())
 }
 function applyLights() {
   traffic?.setNight(streetLights())
@@ -6173,7 +6176,7 @@ function hotkey(action: Action, shift = false): boolean {
       // on foot or as a fox they are not the player's to work, whatever is parked near by (Rich, 2026-12-28)
       if (!litLamps() || (me?.held && !modeLamps?.root.parent)) return false
       const lit = lightsLevel() > 0.05
-      lightsOverride = { on: lit ? 0 : 1, wasNight: skyNight > 0.5 }
+      lightSwitch.say(lampsOf(), skyNight > 0.5, lit ? 0 : 1)
       applyLights()
       toast(lit ? 'Lights off' : 'Lights on', 'info', 1000)
       return true

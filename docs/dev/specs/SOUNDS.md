@@ -19,7 +19,7 @@ mono `.ogg` with an `.mp3` twin for browsers that cannot decode Vorbis (Safari);
 fetches a clip when it is first wanted.
 
 **`/sounds/listen.html`** plays every slot with every take that was kept, loops going round, and beside the tyres the
-recordings they replaced. A *bad* mark stays in the browser, and a button copies the list of them.
+takes that were taken out. A *bad* mark stays in the browser, and a button copies the list of them.
 
 ### The slots
 
@@ -42,9 +42,24 @@ that a clip is good. The page does, with somebody listening.
 
 ### The tyres
 
-The bank first had a parking squeak ("a mouse"), then Rich's own recordings, which on 2026-12-28 he said "kind of suck".
-They are in `old/` and on the page, and the game does not play them. Now `src/game/audio/tyres.ts` mixes the tyres from
-what the physics says, and `carsounds.ts` plays it:
+The bank first had a parking squeak ("a mouse"), then Rich's own recordings, which on 2026-12-28 he said "kind of suck",
+then a model's takes, of which he said the day after that most "sound like trains for some reason". On dry road the game
+plays his recordings again, as loops of seven seconds: `walk` in `build.py` strings them together out of the second or so that
+each recording has, because one second going round is a beat of its own. The model's takes for those slots are in `old/` and
+on the page. The other surfaces, the truck and the chirps are still the model's.
+
+**Why they sounded like trains.** `measure.train` gives three figures. *hold*: how long the strongest line stays on one
+note. *rumble*: the share of the energy under 700 Hz. *swing*: how far the level moves within the loop. His recordings
+hold a note for 0.3 s at most, have under 5 % down there, and their loops swing by 4 dB and more. Of the ten takes he marked,
+three hold a note for 0.7 s, like a horn; five drone, swinging by 1 to 2.3 dB, because `bank.py` evens a take out to close it;
+four carry 43 to 62 % of their weight below 700 Hz, like wheels on rails. The level does not beat with the loop. `bank.py`
+refuses a tire that holds a note over 0.35 s, a singing loop that swings by less than 2.5 dB, and a loop with over 40 %
+rumble that swings by less than 3 dB; `bank.py --trains` puts the bank as it is to the same test. Eight of the ten fail
+it, and two of the six takes of those loops he did not mark. What is thrown out by ear is in `pipelines/sounds/marks.json`, and never
+comes back.
+
+`src/game/audio/tyres.ts` mixes the tyres from what the physics says, and `carsounds.ts` plays it. The pitch rises with how
+hard and how fast they slide and falls with the weight: 0.92 + 0.07 × much + 0.07 × speed / 40 − 0.1 × (2 to 12 t).
 
 | what lets go | slot |
 | --- | --- |

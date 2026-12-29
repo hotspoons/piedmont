@@ -8,7 +8,7 @@ The slots whose `made` is `model` were made with [MOSS-SoundEffect](https://hugg
 
 ## Recordings
 
-These are cut by `pipelines/sounds/build.py` from CC0 (public domain) recordings. The cuts are CC0 too, and attribution is given because it is deserved. The clips under `old/` are cut from recordings Rich Siomporas made and holds the rights to. They are there to compare with, the game does not play them, and they are not free for anything else.
+These are cut by `pipelines/sounds/build.py` from CC0 (public domain) recordings. The cuts are CC0 too, and attribution is given because it is deserved. The tires on dry road, whose `made` is `own`, are cut from recordings Rich Siomporas made, and he is glad to share them. The clips under `old/` were made by the model for the same slots; they are there to compare with; the game does not play them.
 
 - **Impact Sounds** — Kenney, CC0 1.0. <https://kenney.nl/assets/impact-sounds>
 - **Sci-fi Sounds** — Kenney, CC0 1.0. <https://kenney.nl/assets/sci-fi-sounds>
@@ -31,6 +31,6 @@ These are cut by `pipelines/sounds/build.py` from CC0 (public domain) recordings
 - **Rocket launch (made in Audacity from noise — the only CC0 launch that sounds like one)** — qubodup, CC0 1.0. <https://opengameart.org/content/rocket-launch>
 - **SSE Library: SWOOSHES (archive.org item SSE_Library_SWOOSHES)** — Sound Studio Effects / USC Optical Sound Effects Library, uploaded to the Internet Archive, CC0 1.0 (the item's licenseurl). <https://archive.org/details/SSE_Library_SWOOSHES>
   - #fireworks-launch WHSH-FIREWORKS Fireworks launching swooshes <https://archive.org/download/SSE_Library_SWOOSHES/WHOOSH/WHSH-FIREWORKS_Fireworks%20launching%20swooshes_CS_USC.wav>
-- **Rich's own recordings (pipelines/sounds/own/README.md): the Lotus pirouette at an autocross, the Subaru's speed scrub and squeal** — Rich Siomporas, all rights held by the author; used in this project with his permission (not CC0 — do not lift these for anything else). <https://www.youtube.com/watch?v=qUrz6KlLzkc>
+- **Rich's own recordings (pipelines/sounds/own/README.md): the Lotus pirouette at an autocross, the Subaru's speed scrub and squeal** — Rich Siomporas, his own, free to share. <https://www.youtube.com/watch?v=qUrz6KlLzkc>
 
 The slot each clip serves is in `bank.json`; a world, vehicle or actor may replace any slot with its own clips (see docs/dev/specs/SOUNDS.md).

@@ -38,6 +38,15 @@ Code: `game/move/newcar.ts`, `freshOne` in `main.ts`.
    A boat: the nearest water with room beside the old one, within 60.
 5. No damage, standing still, the player in it. The old one is parked where it was. The last 6 left this way stay; the
    oldest goes when there is a seventh, unless the player is in it.
+6. Its headlights follow the night.
+
+## The headlight switch
+
+Code: `game/vehicle/lightswitch.ts`; test `apps/game/test/lightswitch.test.ts`.
+
+L (X on a pad) sets the lamps of the vehicle the player is in, against what the night asks for. That holds until night turns
+to day or day to night, or until the player is in another vehicle, a new one of the same kind too. Then the lamps follow the
+night again. On foot the vehicle is still the player's car, so its lamps stay as they were set.
 
 ## Animals
 

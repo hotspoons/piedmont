@@ -124,6 +124,30 @@ def common(x: np.ndarray, sr: int) -> dict:
     }
 
 
+def train(x: np.ndarray, sr: int, loop: bool = False) -> dict:
+    """What made tires sound like trains: a note held still (a horn), most of the weight low down under a level that
+    does not move (wheels on rails). `hold`: s the strongest line stays within a third of a semitone; `rumble`: the share
+    of the energy under 700 Hz; `swing`: dB from the quietest twentieth of the 50 ms levels to the loudest."""
+    if loop:
+        # a note may be held over the place where it goes round
+        x = np.concatenate([x, x[:sr]])
+    n = int(sr * 0.064) // 2 * 2
+    n = min(n, len(x))
+    f, _, z = signal.stft(x, sr, nperseg=n, noverlap=max(0, n - int(sr * 0.016)), nfft=4 * n, boundary=None, padded=False)
+    p = np.abs(z) ** 2
+    lo, hi = np.searchsorted(f, 200), np.searchsorted(f, min(6000, sr * 0.45))
+    q = p[lo:hi]
+    top, all_ = f[lo:hi][q.argmax(axis=0)], q.sum(axis=0)
+    top = top[all_ > all_.max() * 0.02]
+    run = best = 1
+    for a, b in zip(top, top[1:]):
+        run = run + 1 if abs(12 * np.log2(b / a)) < 0.35 else 1
+        best = max(best, run)
+    g, w = signal.welch(x, sr, nperseg=min(2048, len(x)))
+    e = db(frames(x, sr, 0.05))
+    return {'hold': round(best * 0.016, 2), 'rumble': round(float(w[g < 700].sum() / (w.sum() + 1e-20)), 2), 'swing': round(float(np.percentile(e, 95) - np.percentile(e, 5)), 1)}
+
+
 # ---------------------------------------------------------------- shots
 
 def events(x: np.ndarray, sr: int, gap: float, rise_db: float = 9.0) -> list[tuple[int, int]]:
