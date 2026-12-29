@@ -196,7 +196,7 @@ fn page(w: &World, words: &Words, size: [u32; 2], pen: &mut Pen, mind: &mut Mind
         }
         p.amid(y + r + 8.0 * dot, what, WHITE)
     }
-    if let Some(t) = &b.prompt { p.amid(p.size[1] * 0.7, &format!("G   {t}"), SAND) }
+    if let Some(t) = &b.prompt { p.amid(p.size[1] * 0.7, &format!("{}   {t}", menu::key_of(w, "enter")), SAND) }
     for l in words.news.iter().rev().take(4).flat_map(|n| { let mut v = p.wrap(n, false, (most - aside).max(120.0 * dot)); v.reverse(); v }).collect::<Vec<_>>() { p.line(x + SIDE * dot, foot, &l, WHITE, false); foot -= step }
     // all lines of the box are as wide as the widest, so that it is one box
     let wide = words.panel.iter().map(|l| p.wide(l, false)).fold(0.0, f32::max).min(most).ceil();

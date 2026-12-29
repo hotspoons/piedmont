@@ -232,6 +232,7 @@ impl Page {
     pub fn point(&mut self, x: f64, y: f64, pressed: bool) -> bool { self.menu.point(&mut self.game.world, [x, y], [self.config.width, self.config.height], pressed) }
     /// The mouse on the map: where it is, 0 to 1; `what`: 0 it moved, 1 a button went down, 2 it came up, 3 its wheel turned by `n`; `n`: which button, as a browser counts them. True: the map has it.
     pub fn map_mouse(&mut self, x: f64, y: f64, what: u8, n: f64, shift: bool) -> bool {
+        if self.menu.open && what == 3 { self.menu.wheel(n); return true }
         if self.menu.open || !self.on { return false }
         if what == 2 { self.menu.let_go() }
         if self.menu.turns() && what == 3 { self.menu.wheel(n); return true }

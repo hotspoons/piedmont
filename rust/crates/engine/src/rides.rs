@@ -488,7 +488,7 @@ impl World {
         }
         // the switch is done, and whoever keeps the key down gets a new one besides
         if self.car.is_some() || self.rider.as_ref().is_some_and(|r| r.row.board.is_some()) {
-            let codes: Vec<String> = self.input.keys.get("drive").into_iter().flatten().cloned().chain(["b14".into(), "b15".into()]).collect();
+            let codes: Vec<String> = self.input.of("drive", false).into_iter().chain(self.input.of("drive", true)).chain(["b14".into(), "b15".into()]).collect();
             self.input.hold("fresh", &codes, self.input.patience)
         }
     }
