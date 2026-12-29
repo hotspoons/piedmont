@@ -47,6 +47,9 @@ README = HERE / "README.txt"
 # (a Mac knows an app by this, its settings and its permissions with it: choose it before the first release and keep it)
 ID = os.environ.get("APP_ID", "game.piedmont.engine")
 TARGET = "aarch64-apple-darwin"
+# who makes it, in these words, here and on Windows: what a system shows as the publisher and in the "About" of the program
+MAKER = "Richard Siomporas and patapsco.ai"
+RIGHTS = f"Copyright 2026 {MAKER}. Apache License 2.0"
 # V8 and wasmtime write machine code as they run, which the hardened runtime forbids to whoever does not ask
 MAY = {"com.apple.security.cs.allow-jit": True, "com.apple.security.cs.allow-unsigned-executable-memory": True}
 
@@ -125,6 +128,13 @@ The ground round the map         Photographs: ESA WorldCover Sentinel-2 composit
 MAPS = [slug for slug, _ in json.loads((RUST / "tools" / "maps.json").read_text())]
 
 
+def sounds(to: Path) -> None:
+    """the clips that are played. Those under old/ are only for the page where they are compared: they stay out, and so do their credits"""
+    shutil.copytree(RUST.parent / "apps/game/public/sounds", to, ignore=shutil.ignore_patterns("*.mp3", "old"))
+    text = re.sub(r" The clips under `old/`.*", "", (to / "CREDITS.md").read_text())
+    (to / "CREDITS.md").write_text("\n".join(l for l in text.split("\n") if "pipelines/sounds/own/" not in l))
+
+
 def bundle(exe: Path, app: Path, version: str, sites: list[Path]) -> None:
     shutil.rmtree(app, ignore_errors=True)
     inside = app / "Contents"
@@ -137,7 +147,7 @@ def bundle(exe: Path, app: Path, version: str, sites: list[Path]) -> None:
     for d in ("lib", "games"):
         shutil.copytree(RUST / "dist" / d, inside / "Resources" / "dist" / d)
     # what is heard: the clips (this program reads Ogg only) with their credits, and the engine simulator with its licence
-    shutil.copytree(RUST.parent / "apps/game/public/sounds", inside / "Resources" / "sounds", ignore=shutil.ignore_patterns("*.mp3"))
+    sounds(inside / "Resources" / "sounds")
     for f in ("enginesim.wasm", "LICENSE-engine-sim.txt"):
         shutil.copy(RUST.parent / "node_modules/@apex/enginesim/wasm" / f, inside / "Resources" / "sounds" / f)
     for site in sites:
@@ -152,6 +162,7 @@ def bundle(exe: Path, app: Path, version: str, sites: list[Path]) -> None:
     plist = {
         "CFBundleName": "Piedmont", "CFBundleDisplayName": "Piedmont", "CFBundleIdentifier": ID, "CFBundleExecutable": "piedmont", "CFBundleIconFile": "Piedmont",
         "CFBundlePackageType": "APPL", "CFBundleInfoDictionaryVersion": "6.0", "CFBundleShortVersionString": version, "CFBundleVersion": version,
+        "NSHumanReadableCopyright": RIGHTS,
         "LSMinimumSystemVersion": link.OLDEST, "LSApplicationCategoryType": "public.app-category.simulation-games", "NSHighResolutionCapable": True, "NSSupportsAutomaticGraphicsSwitching": False,
         # maps may be on somebody's own machine, without a certificate; nothing else is fetched
         "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
