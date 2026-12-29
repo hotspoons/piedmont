@@ -20,8 +20,8 @@ struct V {
   // The ground far off is coarser than the road was laid on and stands over it here and there. Drawn as if nearer by a
   // share of its distance, the same dots win over the ground without moving.
   var clip = frame.clip * vec4f(p, 1);
-  // (a drive lies behind the walk and the kerb it goes over, by about a hand: their edge is seen, and not where two uneven things cut each other)
-  clip.z *= 1.0 + 0.006 * smoothstep(60.0, 700.0, clip.w) + select(0.002 * select(1.0, n.w, kind.x == 0u), -0.012, kind.x == 1u && clip.w < 60.0);
+  // (a drive lies an inch under the walk and the kerb it goes over, from wherever one looks: their edge is seen, and not where two uneven things cut each other)
+  clip.z *= 1.0 + 0.006 * smoothstep(60.0, 700.0, clip.w) + select(0.002 * select(1.0, n.w, kind.x == 0u), -0.025 / max(abs(frame.eye.y - p.y), 1.0), kind.x == 1u && clip.w < 60.0);
   return V(clip, p, n.xyz, road, lane, kind);
 }
 @fragment fn fragment(v: V) -> @location(0) vec4f {

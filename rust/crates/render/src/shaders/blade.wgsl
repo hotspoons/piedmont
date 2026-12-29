@@ -96,12 +96,19 @@ const NOWHERE = V(vec4f(0, 0, -1, 1), vec3f(0), vec3f(0, 1, 0), vec4f(0));
   let ends = reach * mix(0.62, 1.0, wild);
   stay *= 1.0 - smoothstep(ends * 0.45, ends, far * (0.8 + 0.2 * rnd3));
   if (stay <= 0.0) { return NOWHERE; }
+  // Where a lawn ends its blades are short and lean out over the edge: nothing stands beside them that would hold them up. (The picture of the ground is coarse: they stand as far as it says a third of a dot is grass.)
+  var over = vec3f(0); var low = 1.0; var cover = g.y;
+  if (g.y < 0.97 && far < 16.0) {
+    let s = vec2f(field_at(root2 + vec2f(0.15, 0)).y - field_at(root2 - vec2f(0.15, 0)).y, field_at(root2 + vec2f(0, 0.15)).y - field_at(root2 - vec2f(0, 0.15)).y);
+    let steep = smoothstep(0.25, 0.8, length(s)) * (1.0 - wild) * (1.0 - smoothstep(10.0, 16.0, far));
+    if (steep > 0.0) { over = -vec3f(s.x, 0, s.y) / length(s) * steep * (0.5 + 1.3 * rnd3); low = 1.0 - steep * (0.2 + 0.35 * rnd2); cover = mix(cover, smoothstep(0.12, 0.5, cover), steep); }
+  }
   // where the cover is thin, the blades that are left stand together
-  stay *= smoothstep(0.0, 0.18, g.y - 0.92 * mix(smoothstep(0.18, 0.82, noise(root2 * 1.7 + 5.0)) * 0.8 + 0.2 * rnd2, rnd2, smoothstep(0.3, 0.9, g.y)));
+  stay *= smoothstep(0.0, 0.18, cover - 0.92 * mix(smoothstep(0.18, 0.82, noise(root2 * 1.7 + 5.0)) * 0.8 + 0.2 * rnd2, rnd2, smoothstep(0.3, 0.9, cover)));
   if (stay <= 0.0) { return NOWHERE; }
   // neighbours share a height and a way to lean
   // (short where it runs out: shoes, the mower's wheel and salt keep it down along a walk)
-  stay *= mix(mix(0.4, 0.85, rnd2), 1.0, smoothstep(0.35, 0.95, g.y));
+  stay *= mix(mix(0.4, 0.85, rnd2), 1.0, smoothstep(0.35, 0.95, cover));
   let tuft = noise(root2 * mix(9.0, 3.1, wild)); let broad = noise(root2 * 0.45 + 31.0);
   let h = g.z * stay * mix(0.72 + 0.4 * rnd, (0.3 + 0.75 * rnd) * (0.55 + 0.9 * tuft) * (0.7 + 0.6 * broad), wild);
   let yaw = 6.2831853 * mix(rnd3, noise(root2 * mix(6.0, 2.3, wild) + 9.0) * 2.0 + 0.22 * rnd3, 0.62);
@@ -109,14 +116,6 @@ const NOWHERE = V(vec4f(0, 0, -1, 1), vec3f(0), vec3f(0, 1, 0), vec4f(0));
 #endif
 #if TUFT
   let over = vec3f(0); let low = 1.0;
-#else
-  // Where the sward ends its blades are short and lean out over the edge: nothing stands beside them that would hold them up.
-  var over = vec3f(0); var low = 1.0;
-  if (g.y < 0.97 && far < 16.0) {
-    let s = vec2f(field_at(root2 + vec2f(0.15, 0)).y - field_at(root2 - vec2f(0.15, 0)).y, field_at(root2 + vec2f(0, 0.15)).y - field_at(root2 - vec2f(0, 0.15)).y);
-    let steep = smoothstep(0.25, 0.8, length(s)) * (1.0 - wild) * (1.0 - smoothstep(10.0, 16.0, far));
-    if (steep > 0.0) { over = -vec3f(s.x, 0, s.y) / length(s) * steep * (0.5 + 1.3 * rnd3); low = 1.0 - steep * (0.2 + 0.35 * rnd2); }
-  }
 #endif
   let face = vec3f(cos(yaw), 0, sin(yaw)); let side = vec3f(-face.z, 0, face.x);
   // gusts run downwind over the field; a mown blade hardly moves

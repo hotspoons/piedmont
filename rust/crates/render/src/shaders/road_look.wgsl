@@ -248,6 +248,13 @@ fn laid_on(c: vec3f, d: Dot, tone: vec3f, ink: f32, worn_: f32, broken: f32) -> 
   inked = much; rough = mix(rough, 0.72, much); low *= 1.0 - much;
   return mix(c, tone * grime * (0.78 + 0.2 * d.m1.r + 0.14 * (d.st.r - 0.5)), much);
 }
+/// The earth at the side of a walk, which stands a little over its lawn: bare and crumbled against the slab, and grown over from the lawn's side, here all the way up and there not at all. `t`: 0 at the slab to 1 deep in the ground, of which the upper third is seen
+fn shoulder(v: Lay, d: Dot, t: f32, fine: vec4f) -> vec3f {
+  let earth = mix(vec3f(0.092, 0.073, 0.05), vec3f(0.14, 0.118, 0.088), d.st.g) * (0.5 + 0.8 * d.st.r) * (0.6 + 0.4 * smoothstep(0.0, 0.2, t));
+  let turf = painted(v.at, vec2f(d.px, 0), vec2f(0, d.px), 0.05);
+  let green = smoothstep(0.34, 0.5, t * 1.8 + 0.6 * d.m2.g + 0.5 * (fine.r - 0.5) - 0.1);
+  rough = 0.97; return mix(earth, mix(frame.sward.rgb * (0.45 + 0.5 * fine.g), turf.rgb, smoothstep(0.1, 0.5, turf.a)) * 0.9, green);
+}
 /// Concrete that was poured: a walk's flags, five feet long, a kerb with its gutter in ten foot lengths, or a drive. Every one of them was floated, broomed and cured on another day, and has sunk or been heaved a little since.
 fn poured(v: Lay, d: Dot, what: u32) -> vec3f {
   let uv = v.road.xy; let m1 = d.m1; let m2 = d.m2; let kerb = what == 3u;
@@ -317,7 +324,7 @@ fn poured(v: Lay, d: Dot, what: u32) -> vec3f {
   }
   rough = mix(0.92, 0.8, border * 0.5);
   // (its side is in the earth; and at a ramp there is no verge: `lane.z`)
-  if (!kerb && !up) { c = mix(vec3f(0.1, 0.082, 0.058), vec3f(0.05, 0.07, 0.025), m2.g) * (0.6 + 0.7 * d.st.r); }
+  if (!kerb && !up) { c = mix(shoulder(v, d, (abs(uv.x) - v.lane.x) / 0.1, fine), c * 0.55, step(0.5, v.lane.z)); }
   else if (!kerb && v.lane.x > 0.3) { c = overgrown(c, v, d, v.lane.x - abs(uv.x), select(0.15, 0.12, what == 1u) * (1.0 - v.lane.z)); }
   return c;
 }

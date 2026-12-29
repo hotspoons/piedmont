@@ -69,13 +69,13 @@ fn car_look(k: Car) -> Surface {
       // backs of seats, a row on this side of the aisle and one beyond it
       for (var i = 0; i < 2; i++) {
         let s = select(0.45, 1.55, i == 1) / g; let h = vec2f(k.tint.x * wide, k.tint.y * tall) + vec2f(select(d.z, d.x, flank), d.y) * s;
-        let c = vec2f((fract(h.x / 0.78) - 0.5) * 0.78, h.y - select(0.0, 0.05, hall)); let seat = within(length(max(abs(c) - vec2f(0.13, 0.32), vec2f(0))) - 0.07, 0.02 + k.px) * select(select(step(abs(h.x - 0.5 * wide), 0.6), 1.0, hall), step(0.95, f32(i)) * 0.8, front);
+        let c = vec2f((fract(h.x / 0.78) - 0.5) * 0.78, h.y - select(0.0, 0.05, hall)); let seat = within(length(max(abs(c) - vec2f(0.13, 0.32), vec2f(0))) - 0.07, 0.02 + k.px) * select(select(step(abs(h.x - 0.5 * wide), 0.6), 1.0, hall), step(0.95, f32(i)) * 0.3, front);
         clear *= 1.0 - seat; in_ = mix(in_, in_ * vec3f(1.7, 1.9, 2.5), seat);
       }
       // a windscreen has the dashboard behind its lower edge, pale with dust and the light from above
       if (front) { in_ = mix(in_, in_ * 2.2, 1.0 - smoothstep(0.10, 0.16, k.tint.y * tall + d.y * 0.3 / g)); clear *= 0.4; }
       // (whoever rides a bus at night is seen from the street)
-      if (hall) { in_ += k.on * night * (vec3f(0.17, 0.18, 0.17) * (0.35 + 0.65 * smoothstep(-0.3, 1.0, q.y)) * (1.0 - 0.8 * clear) + vec3f(1.5, 1.55, 1.45) * within(abs(q.y - tall - 0.05) - 0.05, 0.05)); }
+      if (hall) { in_ += select(1.0, 0.3, front) * k.on * night * (vec3f(0.17, 0.18, 0.17) * (0.35 + 0.65 * smoothstep(-0.3, 1.0, q.y)) * (1.0 - 0.8 * clear) + vec3f(1.5, 1.55, 1.45) * within(abs(q.y - tall - 0.05) - 0.05, 0.05)); }
       shines = (in_ + clear * from_sky(vec3f(0, 0.25, 0)) * 0.13) * (1.0 - rubber);
       coat *= 1.0 - rubber;
       // no pane is quite flat
