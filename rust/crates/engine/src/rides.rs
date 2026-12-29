@@ -206,7 +206,7 @@ impl World {
         let first = |i: &str| self.library.row(i).is_ok_and(|r| r.person && r.view.first);
         v.iter().filter(|i| !(first(i) && v.iter().any(|o| o != *i && !first(o) && (up(o).as_ref() == Some(i) || up(i).as_ref() == Some(o))))).cloned().collect()
     }
-    fn may(&self, id: &str) -> bool { self.rules.offer.as_ref().is_none_or(|o| o.iter().any(|x| x == id)) }
+    pub(crate) fn may(&self, id: &str) -> bool { self.rules.offer.as_ref().is_none_or(|o| o.iter().any(|x| x == id)) }
     /// `f` with the world as the modes ask it; `skip` a collider it is not to see besides the player's own
     pub fn around<T>(&self, skip: Option<ColliderHandle>, f: impl FnOnce(&dyn Around) -> T) -> T {
         f(&PhysicsAround { physics: &self.physics, land: &Ground(self.site.as_ref(), self.here()[1]), skip: [self.rider.as_ref().and_then(|r| r.collider), skip] })
