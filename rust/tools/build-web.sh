@@ -32,5 +32,9 @@ cp "$T/wasm32-unknown-unknown/$P/piedmont_mixer.wasm" "$OUT/sounds/mixer.wasm"
 cp web/ears.js "$OUT/sounds/ears.js"
 E=../node_modules/@apex/enginesim/wasm
 cp "$E/enginesim.wasm" "$E/LICENSE-engine-sim.txt" "$OUT/sounds/"
+# (and those of what else others made)
+cp crates/view/fonts/LICENSE-*.txt "$OUT/"
+cp crates/core/src/LICENSE-slop-newyork "$OUT/LICENSE-slop-newyork.txt"
+cp crates/view/src/trees/LICENSE-ez-tree "$OUT/LICENSE-ez-tree.txt"
 cat web/starter.js "$E/worklet.js" > "$OUT/sounds/enginesim.js"
 ls -l "$OUT"

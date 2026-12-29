@@ -45,6 +45,9 @@ import link  # noqa: E402
 spec = importlib.util.spec_from_file_location("pack_map", Path(__file__).resolve().parents[1] / "pack-map.py")
 pack_map = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pack_map)
+spec = importlib.util.spec_from_file_location("licences", Path(__file__).resolve().parents[1] / "licences.py")
+licences = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(licences)
 
 RUST = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
@@ -161,8 +164,7 @@ def bundle(exe: Path, app: Path, version: str, sites: list[Path]) -> None:
         (inside / "Resources" / "sites" / "CREDITS.txt").write_text(CREDITS)
     for f in ("LICENSE", "NOTICE"):
         shutil.copy(RUST.parent / f, inside / "Resources" / f)
-    for f in (RUST / "crates" / "view" / "fonts").glob("LICENSE-*.txt"):
-        shutil.copy(f, inside / "Resources" / f.name)
+    (inside / "Resources" / "THIRD-PARTY.txt").write_text(licences.third(TARGET, [], [], "sites/CREDITS.txt", "sounds/CREDITS.md"))
     shutil.copy(README, inside / "Resources" / README.name)
     plist = {
         "CFBundleName": "Piedmont", "CFBundleDisplayName": "Piedmont", "CFBundleIdentifier": ID, "CFBundleExecutable": "piedmont", "CFBundleIconFile": "Piedmont",

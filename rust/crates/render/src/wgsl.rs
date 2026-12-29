@@ -26,6 +26,10 @@ files!(
     "contact.wgsl",
     "crown.wgsl",
     "dirt.wgsl",
+    "deep.wgsl",
+    "around.wgsl",
+    "round.wgsl",
+    "less.wgsl",
     "dome.wgsl",
     "falling.wgsl",
     "field.wgsl",
@@ -63,7 +67,7 @@ files!(
     "veil.wgsl",
     "walls.wgsl",
     "water.wgsl",
-    "wire.wgsl",
+    "wave.wgsl", "waterlook.wgsl", "swell.wgsl", "wire.wgsl",
 );
 
 pub const PROGRAMS: &[(&str, &[&str])] = &[
@@ -93,7 +97,7 @@ pub const PROGRAMS: &[(&str, &[&str])] = &[
     ("puff.wgsl", &[]),
     ("veil.wgsl", &["SOLID"]),
     ("water.wgsl", &["SEA"]),
-    ("thing.wgsl", &["DARK"]),
+    ("swell.wgsl", &[]), ("around.wgsl", &[]), ("less.wgsl", &[]), ("thing.wgsl", &["DARK"]),
     ("wire.wgsl", &[]),
     ("chart.wgsl", &[]),
     ("chartlay.wgsl", &[]),

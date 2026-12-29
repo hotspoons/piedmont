@@ -13,7 +13,7 @@ fn above(p: vec3f) -> vec4f { return vec4f((p.x - box_.x) / box_.z, (box_.y - p.
   let about = textureSampleBias(cover_map, held, v.uv, 3.0).r;
   let wide = textureSample(litter_map, repeated, TURN * v.at.xz * 0.115 + 0.31).g;
   let s = spot_of(v.at, normalize(v.n.xyz), paved(m, low), about, wide, 0.0, 0.02);
-  let dry = 1.0 - smoothstep(0.1, 0.4, v.n.w);
+  let dry = (1.0 - smoothstep(0.1, 0.4, v.n.w)) * smoothstep(0.02, 0.12, v.at.y - tide_at(v.at.xz));
   return vec4f(v.at.y - box_.w, s.grass * s.known * dry, s.tall, clamp(s.litter, 0.0, 1.0) * s.known * dry);
 }
 #else

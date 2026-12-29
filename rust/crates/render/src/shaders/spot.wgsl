@@ -5,6 +5,8 @@
 @group(1) @binding(1) var cover_map: texture_2d<f32>;
 /// Reads that second number, where the tile is fine enough to have one, and makes room in it for how much may be grass.
 fn cared(m: vec4f, at: vec2f) -> vec4f { kept = mix(anyhow(at), m.g, smoothstep(0.05, 0.2, m.a)); return vec4f(m.r, 1.0, m.ba); }
+/// how high the sea stands there: the ground falls away with the earth, and so does it
+fn tide_at(p: vec2f) -> f32 { return frame.tide.x - dot(p, p) / 12742000.0; }
 struct Spot { grass: f32, tall: f32, litter: f32, known: f32, earth: f32 }
 fn spot_of(p: vec3f, n: vec3f, m: vec4f, about: f32, wide: f32, far: f32, px: f32) -> Spot {
   // a wood has a ragged edge
