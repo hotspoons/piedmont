@@ -3,7 +3,7 @@
 mod look;
 pub mod relations;
 mod simulated;
-pub use look::{look, Falls, Look};
+pub use look::{look, Falling, Falls, Look};
 pub use relations::*;
 pub use simulated::{Climate, Simulated};
 
@@ -96,6 +96,21 @@ fn storm() -> Vec<Cell> {
         .map(|[x, z, radius, anvil, rain]| Cell { x, z, radius, base: condensation(30.0, 23.0), top: 12_600.0, tower: 1.0, anvil, rain, flashes: rain / 8.0 }).to_vec()
 }
 
+piedmont_tune::knobs! {
+    /// the clouds, against what the weather itself has
+    pub struct Cover "clouds", "Clouds" in "clouds" {
+        cover: "How much sky they cover", "x", [0.0, 3.0, 0.05], 1.0, "Each layer that is there, more or less of it. The light follows.";
+        thick: "How dense they are", "x", [0.1, 5.0, 0.1], 1.0, "Thin ones let the sun through.";
+        lift: "Higher or lower", "m", [-300.0, 4000.0, 50.0], 0.0, "Moves all layers up or down.";
+        speed: "How fast they go", "x", [0.0, 30.0, 0.5], 1.0, "Against the wind up there. 0 holds them.";
+    }
+}
+impl Cover {
+    fn on(&self, air: Air) -> Air {
+        let l = |l: Layer| Layer { cover: (l.cover * self.cover).min(1.0), base: (l.base + self.lift).max(60.0), top: (l.top + self.lift).max(110.0), extinction: l.extinction * self.thick, ..l };
+        Air { heaps: l(air.heaps), low: l(air.low), mid: l(air.mid), high: l(air.high), ..air }
+    }
+}
 /// seconds one choice takes to turn into the next
 const TURN: f64 = 7.0;
 /// What the weather is over the eye, and how one turns into another.
@@ -103,11 +118,13 @@ pub struct Weather {
     pub choice: Choice, /** with the rain of whatever cell stands there in it */ pub air: Air, pub cells: Vec<Cell>, /** 0 to 1, how grey a day it is here */ pub grey: f64,
     /// how it looks; how wet the ground is, how much water stands on it and how much lies on it, 0 to 1, and the colour of that
     pub look: Look, pub wet: f64, pub pool: f64, pub lain: f64, pub lies: u32,
+    /// what somebody has turned
+    pub falling: Falling, pub clouds: Cover,
     simulated: Option<Simulated>, place: [f64; 2], before: Option<(Air, Vec<Cell>)>, turned: f64, last: f64, started: bool,
 }
 impl Weather {
     /// `place`: degrees east and north
-    pub fn new(choice: Choice, place: [f64; 2]) -> Self { let air = preset(choice); Weather { choice, air, cells: vec![], grey: 0.0, look: look(&air, 0.0), wet: 0.0, pool: 0.0, lain: 0.0, lies: 0xffffff, simulated: (choice == Choice::Simulated).then(|| Simulated::new(place, None)), place, before: None, turned: 1.0, last: f64::NEG_INFINITY, started: false } }
+    pub fn new(choice: Choice, place: [f64; 2]) -> Self { let air = preset(choice); Weather { falling: Falling::default(), clouds: Cover::default(), choice, air, cells: vec![], grey: 0.0, look: look(&air, 0.0), wet: 0.0, pool: 0.0, lain: 0.0, lies: 0xffffff, simulated: (choice == Choice::Simulated).then(|| Simulated::new(place, None)), place, before: None, turned: 1.0, last: f64::NEG_INFINITY, started: false } }
     pub fn choose(&mut self, choice: Choice) {
         if choice == self.choice { return }
         // from what is up there now, not from what was chosen before: one may change one's mind half way
@@ -124,6 +141,7 @@ impl Weather {
         if clock - self.last < 0.5 && clock >= self.last { return false }
         self.last = clock;
         let (mut air, mut cells) = match &mut self.simulated { Some(s) => (s.at(x, z, ms), s.cells(x, z, ms)), None => (preset(self.choice), if self.choice == Choice::Storm { storm() } else { vec![] }) };
+        air = self.clouds.on(air);
         match &self.before {
             Some((a, c)) if self.turned < 1.0 => {
                 let t = smooth(0.0, 1.0, self.turned);
@@ -184,6 +202,22 @@ mod tests {
             n += 1;
         }
         assert!(n > 20, "{n}");
+    }
+    #[test]
+    fn every_knob_changes_the_weather() {
+        assert_eq!([piedmont_tune::faults(&mut Falling::default()), piedmont_tune::faults(&mut Cover::default())], [vec![], Vec::<String>::new()]);
+        let play = |falling: Falling, clouds: Cover| {
+            let mut w = Weather { falling, clouds, ..Weather::new(Choice::Clear, [-76.7, 39.0]) };
+            let mut s = String::new();
+            for (i, c) in [Choice::Clear, Choice::Snow, Choice::Clear].into_iter().enumerate() {
+                w.choose(c);
+                for k in 0..40 { w.tick(0.0, 0.4, [0.0; 2], (i * 40 + k) as f64 * 0.4); s += &format!("{:?} {:?} {} {} {}", w.air, w.look, w.wet, w.pool, w.lain) }
+            }
+            s
+        };
+        assert_eq!(piedmont_tune::idle(&Falling::default(), |f| play(*f, Cover::default())), Vec::<&str>::new());
+        // (how fast they go is the picture's: view/clouds.rs)
+        assert_eq!(piedmont_tune::idle(&Cover::default(), |c| play(Falling::default(), *c)), ["speed"]);
     }
     #[test]
     fn one_turns_into_the_next() {

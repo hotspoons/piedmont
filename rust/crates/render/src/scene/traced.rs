@@ -43,7 +43,7 @@ impl Scene {
         }
         let sight = clip(&s.eye, size).0;
         self.puffs.aim(g, s.eye.eye, &sight, s.puffs);
-        self.lights.aim(g, &self.kit.lamps, s.eye.eye, s.sky.light.lamp[3], self.pieces.values().map(|t| &t.lamps[..]), s.lamps, s.own);
+        self.lights.aim(g, &self.kit.lamps, s.eye.eye, s.sky.light.lamp[3], self.pieces.values().map(|t| &t.lamps[..]), s.lamps, s.own, self.far.lamps as f32);
         let to = self.target.as_ref().unwrap();
         let well = {
             let (frame, samplers, made) = self.kit.seen();

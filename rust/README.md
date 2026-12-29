@@ -8,6 +8,7 @@ Why, and what comes next: [PLAN-RUST-ENGINE.md](../docs/dev/specs/PLAN-RUST-ENGI
 | | |
 |---|---|
 | `crates/app` | **the native game**, `piedmont`: a window or a PNG, keys, pads |
+| `crates/tune` | numbers that can be turned while the game runs, each described beside the code that owns it |
 | `crates/web`, `web` | **the page**: engine and renderer in one wasm, and a small script with the canvas, the keys and `fetch` |
 | `crates/render` | the renderer: a device, something to draw on and plain data in. No window, files, threads or clock |
 | `crates/rays` | a second renderer for the same data, off unless asked for: light followed by the card's own ray tracing ([docs/dev/ray-tracing.md](../docs/dev/ray-tracing.md)) |
@@ -133,6 +134,7 @@ The corner shows pictures a second, what the page's thread took, what the card t
 
 Everything is on one thread, and ground and houses are made 3 ms at a time, 5 while much is missing. It begins to play when all within 300 m and ahead is there; `began` and `opened` in `piedmont.state()` say in ms when what was ready, `worst` what took longest.
 Photographs are ETC1S in KTX2. They are read here (`core/src/ktx2.rs`) and go to the card as ETC2 or BC1 blocks, or as dots where it has neither. The bake writes their lowest row first, as three.js wants it, and they are turned over as they are read (`packed` in `view/src/far.rs`). The device has WebGPU's default limits, natively too.
+`node tools/browser.mjs dist/web ../data '?weather=rain#dc-core' a.png` opens it in a headless Chromium on a software card, within limits of memory and time; a script of one's own gets the page from its `open`.
 A TypeScript game runs in the page's own engine, unchanged; `build-web.sh` takes its types off. Nothing but the browser stops one that never returns. If it sends the player to ground that is not there yet, the page cannot wait for it as the native game does. Modules are not in the page yet.
 It is heard from the first key or click on; browsers do not allow it before, and a pad's button may not count. `?mute` is without sound. The menu is the native game's; what is chosen in it is kept in the browser, and the address goes before it. The maps in it are those of `sites/index.json`. `piedmont.state().sound` says how it stands, and what went wrong if it did.
 
@@ -165,7 +167,7 @@ that each function wanted is said to be in a library that has it, that no direct
 Other maps are looked for in this order: `--data`, `$PIEDMONT_DATA`, `"data"` in `~/Library/Application Support/Piedmont/settings.json`, a folder `sites` beside that file, and the address the build was given in `$PIEDMONT_DATA_URL` (none by default). `"map"` in the same file says which map, else the first of `tools/maps.json`. If that map cannot be had there and the app has it, the app's is used.
 From a terminal: `open Piedmont.app --args --data <folder or address>`. What it fetches is kept in `~/Library/Caches/Piedmont`.
 
-The menu lists the maps there are. The key left of 1 shows memory and times.
+The menu lists the maps there are. The key left of 1 shows memory and times. F6 opens the tuning panel: numbers of the light, the weather, the grass, the traffic, the sound, the camera and the car, turned with the arrows, a pad's cross or the mouse while the game goes on. `/` looks for a word. What is moved is kept; the panel puts it back.
 
 Opened by a double click, it writes what it says to `~/Library/Logs/Piedmont/piedmont.log`, and keeps the log of the time before as `piedmont.old.log`. If it cannot go on, a box says why. `tools/macos/README.txt` goes with the app and says how to open it and what to send back.
 

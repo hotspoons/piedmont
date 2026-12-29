@@ -23,6 +23,7 @@ mod pylon;
 pub mod hud;
 mod letters;
 mod menu;
+mod tuner;
 pub mod light;
 pub mod map;
 mod street;
@@ -45,6 +46,7 @@ pub fn eye(c: &Camera) -> Eye { Eye { eye: c.eye, at: c.at, up: c.up, fov: c.fov
 /// what is written on a picture besides what the world itself says: what somebody was told, oldest first, and a box of lines on the right
 #[derive(Clone, Copy, Default)]
 pub struct Words<'a> { pub news: &'a [String], pub panel: &'a [String], pub menu: Option<&'a Menu>, /** dots at the left of the last lines that are somebody else's: the small map's */ pub aside: f32, /** the gear a car is in, and how near its engine is to the most it may turn */ pub gear: Option<(usize, f64)> }
+pub use tuner::Tuning;
 pub use menu::{ours, Ask, Menu, Settings, Pick};
 pub use map::Atlas;
 /// One picture of the world, with words on it; none: nothing at all is written. `dt`: seconds since the last; none: this one stands alone.
@@ -58,7 +60,7 @@ pub fn draw(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &World, words: Option<&Wor
     // an aircraft climbs out of a grey day into the blue: only what is over it shuts the sky
     let (k, up) = (&w.weather, c.eye[1] - base);
     let grey = if up < 150.0 || k.grey < 0.02 { k.grey } else { k.grey * (overcast(&k.air, &k.cells, at[0], at[1], up) / overcast(&k.air, &k.cells, at[0], at[1], 0.0).max(1e-3)).min(1.0) };
-    sun.look = w.numbers();
+    sun.told(w.numbers());
     s.houses = !w.hides("buildings");
     sun.weather = light::Weather { grey, tint: k.look.tint, fog: k.look.fog };
     let sky = sun.sky(w.date, w.site.as_ref().map_or([-76.7, 39.0], |s| s.place), d.map(|v| v / l), floor, dt);
@@ -77,6 +79,9 @@ pub fn draw(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &World, words: Option<&Wor
     let swell = w.site.as_ref().map(|s| { let (breeze, band, row) = s.waves.told(w.time); Swell { breeze, band, row, fetch: OPEN as f32, shore: s.sea.then(|| Shore { corner: s.lee.corner.map(|v| v as f32), step: reach::STEP as f32, side: reach::SIDE as u32, dots: s.lee.dots.clone(), stamp: s.lee.stamp }) } }).unwrap_or_default();
     hud::with(w, words, size, |rects, letters| s.draw(g, &Shot { eye: c, sky: &sky, clouds: Some(&clouds), weather, still: dt.is_none(), blocks: &blocks(w), things: &all, puffs: &arms::puffs(w), veils: &veil::all(w), built: (0, &[]), lamps: &lamps, own: (own, w.lit() as f32), rects, letters, seconds: w.time, sea: w.site.as_ref().filter(|s| s.sea).map(|_| [SEA as f32, SEEN]), swell: &swell, dry: &tunnels::dry(w), holes: holes.as_deref(), ground: &|x, z| w.ground(x, z) }, to, size))
 }
+
+/// Everybody who has numbers to be turned (`piedmont_tune`): a host hands this to `Menu::turn`, and the test of the rows goes through it.
+pub fn owners(sun: &mut Sun, s: &mut Scene, w: &mut World, f: &mut dyn FnMut(&mut dyn piedmont_tune::Tuned)) { sun.tuned(&w.numbers(), f); s.tuned(f); w.tuned(f) }
 
 /// the last things somebody was told, each for a few seconds
 #[derive(Default)]
