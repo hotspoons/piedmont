@@ -113,6 +113,14 @@ Code: `world/firmground.ts`. A jump is a move in one frame of more than 40 + 3 Ã
 - 3 below every floor for 0.4, or 60 below the ground: back on the nearest road within 400, else at the last good place.
 - A place that is not a number is refused wherever one comes in.
 
+## Nothing fired meets what fired it
+
+Code: `game/world/physics.ts` (`sweepBall`), the missile layer; test `test/tubes.test.ts`.
+
+- A missile, a mounted gun's shot and a shot from the hand leave out the collider of the body they come from, for their
+  whole flight: the car driven, the aircraft flown or the player on foot. The muzzle may lie inside that body.
+- Everything else is met from the first metre on.
+
 ## Sound
 
 After every load the engine sound is run through once before it is heard: free of load, starter on, 100 blocks of 128 at
