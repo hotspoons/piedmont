@@ -49,9 +49,15 @@ struct View { clip: [f32; 16], size: [f32; 4], haze: [f32; 4], line: [[f32; 4]; 
 struct Paper { size: [u32; 2], many: wgpu::TextureView, deep: wgpu::TextureView, one: wgpu::TextureView, lay: wgpu::BindGroup }
 /// what there is to draw in this picture
 struct Plan { sheets: Vec<u64>, runs: [bool; RUNS], blocks: bool, shadow: bool, way: bool, ink: u32, ground: [f32; 3], whole: bool }
-pub struct Chart { fill: wgpu::RenderPipeline, line: wgpu::RenderPipeline, block: wgpu::RenderPipeline, ink: wgpu::RenderPipeline, lay: wgpu::RenderPipeline, view: wgpu::Buffer, place: wgpu::Buffer, shapes: Shapes, group: wgpu::BindGroup, layouts: [wgpu::BindGroupLayout; 2], sheets: BTreeMap<u64, Up>, way: Option<Part>, spots: Room, written: Room, paper: Option<Paper>, plan: Option<Plan>, /** how many draws the last one had */ pub draws: u32 }
+pub struct Chart { fill: wgpu::RenderPipeline, line: wgpu::RenderPipeline, block: wgpu::RenderPipeline, ink: wgpu::RenderPipeline, lay: wgpu::RenderPipeline, view: wgpu::Buffer, place: wgpu::Buffer, shapes: Shapes, ready: bool, group: wgpu::BindGroup, layouts: [wgpu::BindGroupLayout; 2], sheets: BTreeMap<u64, Up>, way: Option<Part>, spots: Room, written: Room, paper: Option<Paper>, plan: Option<Plan>, /** how many draws the last one had */ pub draws: u32 }
 #[derive(Clone)]
 struct Shapes(wgpu::TextureView);
+impl Shapes {
+    fn of(g: &Gpu, b: &[u8], [width, height]: [u32; 2]) -> Shapes {
+        let t = g.device.create_texture_with_data(&g.queue, &wgpu::TextureDescriptor { label: Some("shapes"), size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: TextureFormat::R8Unorm, usage: TextureUsages::TEXTURE_BINDING, view_formats: &[], texture_binding_view_dimension: None }, Default::default(), b);
+        Shapes(t.create_view(&Default::default()))
+    }
+}
 
 const FORM: TextureFormat = TextureFormat::Rgba8Unorm;
 const DEEP: TextureFormat = TextureFormat::Depth32Float;
@@ -59,11 +65,16 @@ const DEEP: TextureFormat = TextureFormat::Depth32Float;
 const HOWS: [[f32; 4]; 5] = [[0.0, 0.0, 1.0, 0.0], [1.1, 0.0, 1.0, 0.0], [2.0, 1.0, 0.4, 0.0], [1.4, 0.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.0]];
 
 impl Chart {
-    /// `shapes`: one number for each dot, how far it is from the edge of what is drawn there, the edge being in the middle
-    pub fn new(g: &Gpu, format: TextureFormat, shapes: (&[u8], [u32; 2])) -> Chart {
-        let d = &g.device;
-        let t = d.create_texture_with_data(&g.queue, &wgpu::TextureDescriptor { label: Some("shapes"), size: wgpu::Extent3d { width: shapes.1[0], height: shapes.1[1], depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: TextureFormat::R8Unorm, usage: TextureUsages::TEXTURE_BINDING, view_formats: &[], texture_binding_view_dimension: None }, Default::default(), shapes.0);
-        Chart::with(g, format, Shapes(t.create_view(&Default::default())))
+    /// all but the shapes that its words are made of, which take a while and come later
+    pub fn new(g: &Gpu, format: TextureFormat) -> Chart { Chart::with(g, format, Shapes::of(g, &[0], [1; 2])) }
+    /// `b`: one number for each dot, how far it is from the edge of what is drawn there, the edge being in the middle
+    pub fn shapes(&mut self, g: &Gpu, b: &[u8], size: [u32; 2]) { (self.shapes, self.ready) = (Shapes::of(g, b, size), true); self.group = Self::group(g, &self.layouts[0], &self.view, &self.shapes) }
+    /// has it its shapes?
+    pub fn ready(&self) -> bool { self.ready }
+    fn group(g: &Gpu, layout: &wgpu::BindGroupLayout, view: &wgpu::Buffer, shapes: &Shapes) -> wgpu::BindGroup {
+        let l = wgpu::FilterMode::Linear;
+        let held = g.device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: l, min_filter: l, ..Default::default() });
+        g.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("chart"), layout, entries: &[wgpu::BindGroupEntry { binding: 0, resource: view.as_entire_binding() }, wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&shapes.0) }, wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&held) }] })
     }
     fn with(g: &Gpu, format: TextureFormat, shapes: Shapes) -> Chart {
         let d = &g.device;
@@ -73,9 +84,7 @@ impl Chart {
         let two = layout(&[entry(0, ShaderStages::VERTEX_FRAGMENT, uniform), entry(1, ShaderStages::FRAGMENT, picture())]);
         let buffer = |size, label| d.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST, mapped_at_creation: false });
         let (view, place) = (buffer(core::mem::size_of::<View>() as u64, "chart"), buffer(48, "chart's place"));
-        let l = wgpu::FilterMode::Linear;
-        let held = d.create_sampler(&wgpu::SamplerDescriptor { mag_filter: l, min_filter: l, ..Default::default() });
-        let group = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("chart"), layout: &one, entries: &[wgpu::BindGroupEntry { binding: 0, resource: view.as_entire_binding() }, wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&shapes.0) }, wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&held) }] });
+        let group = Self::group(g, &one, &view, &shapes);
         let module = |p: &str| d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("chart"), source: wgpu::ShaderSource::Wgsl(wgsl::variant(p, &[]).unwrap_or_else(|e| panic!("{e}")).into()) });
         let (drawing, laying) = (module("chart.wgsl"), module("chartlay.wgsl"));
         let make = |module: &wgpu::ShaderModule, layout: &wgpu::BindGroupLayout, vs: &str, fs: &str, buffers: &[Option<wgpu::VertexBufferLayout>], depth: Option<bool>, onto: TextureFormat| {
@@ -98,11 +107,11 @@ impl Chart {
         Chart {
             fill: make(&drawing, &one, "fill", "drawn", &[of(12, &patch), spot()], Some(false), FORM), line: make(&drawing, &one, "line", "drawn", &[of(20, &stroke), spot()], Some(false), FORM), block: make(&drawing, &one, "block", "drawn", &[of(8, &block), spot()], Some(true), FORM),
             ink: make(&drawing, &one, "ink", "written", &[of(24, &ink)], Some(false), FORM), lay: make(&laying, &two, "vertex", "fragment", &[], None, format),
-            view, place, shapes, group, layouts: [one, two], sheets: BTreeMap::new(), way: None, spots: Room::default(), written: Room::default(), paper: None, plan: None, draws: 0,
+            view, place, shapes, ready: false, group, layouts: [one, two], sheets: BTreeMap::new(), way: None, spots: Room::default(), written: Room::default(), paper: None, plan: None, draws: 0,
         }
     }
     /// one that has the same squares and draws on something of another format, as the last one was told to
-    pub(crate) fn like(&self, g: &Gpu, format: TextureFormat) -> Chart { Chart { sheets: self.sheets.clone(), way: self.way.clone(), ..Chart::with(g, format, self.shapes.clone()) } }
+    pub(crate) fn like(&self, g: &Gpu, format: TextureFormat) -> Chart { Chart { sheets: self.sheets.clone(), way: self.way.clone(), ready: self.ready, ..Chart::with(g, format, self.shapes.clone()) } }
     fn part<T: Copy>(g: &Gpu, m: &Mesh<T>) -> Option<Part> {
         if m.i.is_empty() { return None }
         // (written and not mapped: a browser may refuse to map several megabytes at once)

@@ -3,7 +3,7 @@
 use super::{cells::{Name, Of, Place}, lens::{to_edge, Lens, Spot, FAR}, shapes};
 use font8x8::{UnicodeFonts, BASIC_FONTS, LATIN_FONTS};
 use piedmont_render::Ink;
-use std::collections::{HashMap, HashSet};
+use std::{collections::HashMap, sync::OnceLock};
 
 /// colours as a page has them, and how much of it
 pub fn rgba(c: u32, a: f32) -> [u8; 4] { [(c >> 16) as u8, (c >> 8) as u8, c as u8, (a * 255.0) as u8] }
@@ -72,6 +72,11 @@ impl Pen {
 const DOT: f64 = 0.108;
 /// a letter's first column, and how many there are to the next letter
 fn columns(c: char) -> (f64, f64) {
+    // (a map full of names asks this ten thousand times a picture)
+    static KNOWN: OnceLock<[(f64, f64); 256]> = OnceLock::new();
+    KNOWN.get_or_init(|| std::array::from_fn(|i| measure(char::from(i as u8)))).get(c as usize).copied().unwrap_or_else(|| measure(c))
+}
+fn measure(c: char) -> (f64, f64) {
     let Some(rows) = BASIC_FONTS.get(c).or_else(|| LATIN_FONTS.get(c)) else { return (0.0, 6.0) };
     let all = rows.iter().fold(0, |a, b| a | b);
     if all == 0 { (0.0, 4.0) } else { (f64::from(all.trailing_zeros()), f64::from(8 - all.leading_zeros() - all.trailing_zeros()) + 1.2) }
@@ -87,25 +92,37 @@ pub struct Mark { pub at: [f64; 2], pub kind: Kind, pub label: String, pub held:
 pub struct Me { pub at: [f64; 2], pub yaw: f64 }
 
 /// a page of taken squares, so that names do not lie over each other
-#[derive(Default)]
-pub struct Room(HashSet<(i32, i32)>);
+pub struct Room { side: f64, wide: i32, high: i32, taken: Vec<bool>, mine: Vec<usize> }
 impl Room {
+    fn new(l: &Lens, u: f64) -> Room { let side = 14.0 * u; let [wide, high] = [l.w, l.h].map(|v| (v / side).ceil() as i32 + 2 * BESIDE); Room { side, wide, high, taken: vec![false; (wide * high).max(0) as usize], mine: vec![] } }
     /// takes a box about a place, turned by `a`; false when somebody is there
-    fn claim(&mut self, x: f64, y: f64, w: f64, h: f64, a: f64, u: f64) -> bool {
-        let (side, (s, c)) = (14.0 * u, a.sin_cos());
+    fn claim(&mut self, x: f64, y: f64, w: f64, h: f64, a: f64) -> bool {
+        let (side, (s, c)) = (self.side, a.sin_cos());
         let steps = |l: f64| { let n = (l / (side * 0.8)).ceil().max(1.0); (0..=n as usize).map(move |i| -l / 2.0 + l * i as f64 / n) };
-        let mut mine = vec![];
-        for p in steps(w) { for q in steps(h) { let k = (((x + p * c - q * s) / side).floor() as i32, ((y + p * s + q * c) / side).floor() as i32); if self.0.contains(&k) { return false } mine.push(k) } }
-        self.0.extend(mine);
+        self.mine.clear();
+        for p in steps(w) {
+            for q in steps(h) {
+                let (i, j) = (((x + p * c - q * s) / side).floor() as i32 + BESIDE, ((y + p * s + q * c) / side).floor() as i32 + BESIDE);
+                // (far outside of the picture there is room for all)
+                if i < 0 || j < 0 || i >= self.wide || j >= self.high { continue }
+                let k = (j * self.wide + i) as usize;
+                if self.taken[k] { return false }
+                self.mine.push(k)
+            }
+        }
+        for k in &self.mine { self.taken[*k] = true }
         true
     }
 }
+/// squares that are kept of beside the picture, where names reach in from
+const BESIDE: i32 = 6;
 const EDGE: [u8; 4] = [20, 23, 26, 224];
 
 /// everything on the drawing itself; `line`: from the end of the road straight to where to go
 pub fn write(p: &mut Pen, l: &Lens, me: Option<Me>, marks: &[Mark], cells: &[(&[Name], &[Place])], line: Option<[[f64; 2]; 2]>, whole: bool) {
-    let (mut room, u) = (Room::default(), p.u);
-    for m in marks { let at = l.project(m.at[0], m.at[1]); if at.deep > 0.0 { room.claim(at.x, at.y - 8.0 * u, 26.0 * u, 30.0 * u, 0.0, u); } }
+    let u = p.u;
+    let mut room = Room::new(l, u);
+    for m in marks { let at = l.project(m.at[0], m.at[1]); if at.deep > 0.0 { room.claim(at.x, at.y - 8.0 * u, 26.0 * u, 30.0 * u, 0.0); } }
     if let Some(s) = line { dashes(p, l, s) }
     if whole { names(p, l, cells, &mut room) }
     places(p, l, cells, &mut room, whole);
@@ -150,7 +167,7 @@ fn names(p: &mut Pen, l: &Lens, cells: &[(&[Name], &[Place])], room: &mut Room) 
             a = (g.y - e.y).atan2(g.x - e.x);
             if a > std::f64::consts::FRAC_PI_2 { a -= std::f64::consts::PI } else if a < -std::f64::consts::FRAC_PI_2 { a += std::f64::consts::PI }
         } else if n.room * k < w * 0.8 { continue }
-        if !room.claim(q.x, q.y, w + 8.0 * u, size + 5.0 * u, a, u) { continue }
+        if !room.claim(q.x, q.y, w + 8.0 * u, size + 5.0 * u, a) { continue }
         let ink = match n.kind { Of::Water => 0x7fb3cf, Of::Area => 0x86917f, Of::Road if n.rank >= 8 => 0xfbfaf5, Of::Road => 0xdadcd8 };
         p.turned(&n.text, q.x, q.y, size, a, Side::Middle, rgba(ink, 1.0), Some((1.5 * u, EDGE)));
         said.entry(&n.text).or_default().push([q.x, q.y]);
@@ -171,13 +188,13 @@ fn places(p: &mut Pen, l: &Lens, cells: &[(&[Name], &[Place])], room: &mut Room,
     found.sort_by(|a, b| b.0.rank.cmp(&a.0.rank).then(a.0.at[0].total_cmp(&b.0.at[0])));
     let size = u * if whole { 15.0 } else { 11.0 };
     for (o, q) in found.into_iter().take(if whole { 400 } else { 14 }) {
-        if !room.claim(q.x, q.y, size + 6.0 * u, size + 6.0 * u, 0.0, u) { continue }
+        if !room.claim(q.x, q.y, size + 6.0 * u, size + 6.0 * u, 0.0) { continue }
         if whole { p.disc(q.x, q.y, size * 0.72, rgba(0x14171a, 0.8)) }
         p.icon(o.icon, q.x, q.y, size * if whole { 0.86 } else { 1.0 }, if whole { rgba(0xc9d2cc, 1.0) } else { rgba(0xd6ded8, 0.72) }, None);
         if let Some(n) = o.name.as_ref().filter(|_| whole && scale > 0.9) {
             let (small, y) = (10.5 * u, q.y + size * 0.75 + 7.0 * u);
             let n: String = if n.chars().count() > 26 { n.chars().take(25).chain(['.']).collect() } else { n.to_string() };
-            if room.claim(q.x, y, Pen::wide(&n, small), 12.0 * u, 0.0, u) { p.turned(&n, q.x, y, small, 0.0, Side::Middle, rgba(0xb8c1bb, 1.0), Some((1.5 * u, EDGE))) }
+            if room.claim(q.x, y, Pen::wide(&n, small), 12.0 * u, 0.0) { p.turned(&n, q.x, y, small, 0.0, Side::Middle, rgba(0xb8c1bb, 1.0), Some((1.5 * u, EDGE))) }
         }
     }
 }
@@ -243,7 +260,7 @@ mod tests {
     fn names_leave_each_other_room() {
         let l = Lens { x: 0.0, y: 0.0, yaw: std::f64::consts::FRAC_PI_2, pitch: 0.0, scale: 1.0, ax: 0.5, ay: 0.5, w: 800.0, h: 600.0 };
         let n = |text: &str, x: f64, y: f64, rank: u8| Name { text: text.into(), at: [x, y], turn: 0.0, room: 400.0, rank, kind: Of::Road };
-        let letters = |v: &[Name]| { let mut p = Pen { out: vec![], u: 1.0 }; names(&mut p, &l, &[(v, &[])], &mut Room::default()); p.out.len() };
+        let letters = |v: &[Name]| { let mut p = Pen { out: vec![], u: 1.0 }; names(&mut p, &l, &[(v, &[])], &mut Room::new(&l, 1.0)); p.out.len() };
         let one = letters(&[n("Main St", 0.0, 0.0, 9)]);
         assert!(one > 0);
         // another in the same place is not written, one beside it is, and the same name again only far off

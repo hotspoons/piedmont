@@ -24,16 +24,18 @@ READ = ["slug", "frame", "bbox", "spine", "branches", "buildings", "driveways", 
         # the map on the screen and who made its data: crates/view/src/map, index.rs and credits.rs
         "trails", "rail", "pois", "lidar"]
 FILES = ["dem.png", "chm.png"]
+# m: where the ground goes lower than this, the map on the screen looks for the sea in it, and under its bridges too (view/src/map/sea.rs)
+SEA = 0.25
 # a tile is taken apart when it is nearer than so many of its sides (outer.rs, NEAR), and a little more
 NEAR = 1.3 * 1.15 * 1.05
 
 
-def pack(b: bytes) -> bytes:
+def pack(b: bytes, wanted: list[str]) -> bytes:
     """rust/crates/engine/src: a length, a JSON header with each file's offset and length, and the files"""
     n = struct.unpack_from("<I", b)[0]
     head = json.loads(b[4 : 4 + n])
     files, body = {}, b""
-    for name in FILES:
+    for name in wanted:
         if at := head["files"].get(name):
             files[name] = [len(body), at[1]]
             body += b[4 + n + at[0] : 4 + n + at[0] + at[1]]
@@ -67,7 +69,7 @@ def copy(web: Path, out: Path, index: dict, tiles: list[dict]) -> dict:
     for t in tiles:
         at = f"{index['dir']}/{t['z']}/{t['x']}_{t['y']}"
         (out / at).parent.mkdir(parents=True, exist_ok=True)
-        (out / f"{at}.pack").write_bytes(pack((web / f"{at}.pack").read_bytes()))
+        (out / f"{at}.pack").write_bytes(pack((web / f"{at}.pack").read_bytes(), FILES + (["bare.png"] if (t.get("bare") or {}).get("zmin", SEA) < SEA else [])))
         photo = next((f"{at}.{k}" for k in kinds if (web / f"{at}.{k}").exists()), None)
         if photo:
             shutil.copyfile(web / photo, out / photo)

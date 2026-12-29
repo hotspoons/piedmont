@@ -271,6 +271,8 @@ impl Site {
     }
     /// is all the ground here that one could drive on in the next seconds?
     pub fn near(&self, x: f64, z: f64) -> bool { self.cells.as_ref().is_none_or(|c| c.laid && c.near.is_some_and(|(a, _)| (a[0] - x).long(a[1] - z) < AGAIN)) && self.entries.iter().all(|(k, e)| Self::away(e, x, z) >= FINE || self.tiles.contains_key(k) || self.broken.contains_key(k)) }
+    /// is what lies there still being put together? Until it is, the roads are those of the place before
+    pub fn laying(&self) -> bool { self.cells.as_ref().is_some_and(|c| c.making) }
     fn away(e: &Entry, x: f64, z: f64) -> f64 { ((e.mid[0] - x).abs() - e.half).max((e.mid[1] - z).abs() - e.half).max(0.0) }
     /// Takes in what has arrived, asks for what is missing round a place, nearest first, and lets go of
     /// what is far. True if the tiles changed.

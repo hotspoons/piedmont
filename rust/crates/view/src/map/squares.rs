@@ -79,17 +79,17 @@ impl Squares {
             match m {
                 Made::Graph(g) => self.graph = Some(g),
                 Made::Way(a, r) => { self.seeking = self.seek.is_some(); self.way = Some((a, r)) }
-                Made::Shapes(v) => { s.chart(g, || (&v, shapes::SIZE)).clear(); if self.index.is_some() { self.stage = Stage::Ready } }
-                Made::Index(i) => match *i { Ok(i) => { self.index = Some(Arc::new(i)); if s.has_chart() { self.stage = Stage::Ready } } Err(e) => self.why = Some(e) },
+                Made::Shapes(v) => { s.chart.shapes(g, &v, shapes::SIZE); s.chart.clear(); if self.index.is_some() { self.stage = Stage::Ready } }
+                Made::Index(i) => match *i { Ok(i) => { self.index = Some(Arc::new(i)); if s.chart.ready() { self.stage = Stage::Ready } } Err(e) => self.why = Some(e) },
                 Made::Cell(k, c) => {
                     self.asked.remove(&k);
-                    let held = c.map(|mut c| { let sheet = std::mem::take(&mut c.sheet); if sheet_there(&sheet) { s.chart(g, || (&[], [0; 2])).put(g, k, &sheet) } Held { cell: *c, used: self.turn } });
+                    let held = c.map(|mut c| { let sheet = std::mem::take(&mut c.sheet); if sheet_there(&sheet) { s.chart.put(g, k, &sheet) } Held { cell: *c, used: self.turn } });
                     self.held.insert(k, held);
                 }
             }
         }
         self.sought();
-        // (`has_chart` alone says yes to that of the map before this one)
+        // (the chart alone would say yes to that of the map before this one)
         let Some(ix) = self.index.clone().filter(|_| self.stage == Stage::Ready) else { return vec![] };
         self.turn += 1;
         let b = l.sees();
@@ -145,7 +145,7 @@ impl Squares {
             h.used = self.turn;
             if meets(h.cell.reach, b) { out.push((k, [(h.cell.mid[0] - l.x) as f32, (h.cell.mid[1] - l.y) as f32])) }
         }
-        self.trim(s, g);
+        self.trim(s);
         out
     }
     /// what is drawn of the wanted ones: they alone once all of them are there, else the last ones too, under them
@@ -155,12 +155,12 @@ impl Squares {
         v.extend(want);
         v
     }
-    fn trim(&mut self, s: &mut Scene, g: &Gpu) {
+    fn trim(&mut self, s: &mut Scene) {
         for (sea, keep) in [(false, KEEP), (true, KEEP_SEA)] {
             let mut v: Vec<(u64, u64)> = self.held.iter().filter(|(k, _)| **k >> 56 != WHOLE && (**k >> 56 == SEA) == sea).filter_map(|(k, h)| Some((h.as_ref()?.used, *k))).collect();
             if v.len() <= keep { continue }
             v.sort_unstable();
-            for (used, k) in &v[..v.len() - keep] { if *used < self.turn { self.held.remove(k); s.chart(g, || (&[], [0; 2])).drop(*k) } }
+            for (used, k) in &v[..v.len() - keep] { if *used < self.turn { self.held.remove(k); s.chart.drop(*k) } }
         }
     }
     /// what is written on the squares that were given back

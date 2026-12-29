@@ -250,6 +250,10 @@ impl Decks {
         let far = |r: &&Row| (r.p[0] - x).long(r.p[1] - z);
         d.rows.iter().min_by(|a, b| far(a).total_cmp(&far(b))).map(|r| (*r, d.half))
     }
+    /// the nearest cut across a road's deck within `reach`, and how far off it is; `Plan::road_at` knows only roads on the ground
+    pub fn nearest(&self, x: f64, z: f64, reach: f64) -> Option<(&Arc<Deck>, Row, f64)> {
+        self.all.iter().filter(|d| d.on == On::Road).flat_map(|d| d.rows.iter().map(move |r| (d, *r, (r.p[0] - x).long(r.p[1] - z)))).filter(|r| r.2 <= reach).min_by(|a, b| a.2.total_cmp(&b.2))
+    }
     /// the deck of a road of that name, for what drives on it
     pub fn of(&self, road: &str, x: f64, z: f64) -> Option<f64> { self.over(x, z, EDGE).find(|d| d.0.road == road).map(|d| d.1) }
 }

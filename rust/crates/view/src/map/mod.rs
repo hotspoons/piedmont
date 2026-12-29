@@ -300,7 +300,7 @@ impl Atlas {
             self.from = [r[0], r[1]];
             cells::ribbon(&mut m, &line, 2.6, cells::WAY, self.from, None, false, true, false);
         } else { self.from = me.at }
-        s.chart(g, || (&[], [0; 2])).way(g, &m)
+        s.chart.way(g, &m)
     }
     /// the keys and the sticks that are held
     fn hold(&mut self, size: [u32; 2], dt: f64) {
@@ -339,14 +339,14 @@ impl Atlas {
     pub fn settle(&mut self, g: &Gpu, s: &mut Scene, w: &mut World, size: [u32; 2]) { for _ in 0..4000 { self.picture(g, s, w, size, 1.0, false, true); if !self.squares.waiting() { break } } self.picture(g, s, w, size, 0.0, false, true) }
     #[allow(clippy::too_many_arguments)]
     fn picture(&mut self, g: &Gpu, s: &mut Scene, w: &mut World, size: [u32; 2], dt: f64, hidden: bool, wait: bool) {
-        if w.site.is_none() { if s.has_chart() { s.chart(g, || (&[], [0; 2])).hide() } return }
+        if w.site.is_none() { if s.chart.ready() { s.chart.hide() } return }
         self.step(w, size, dt);
         let l = self.view;
         let u = unit(size);
         let scale = l.scale / u;
         let mut sheets = self.squares.sync(g, s, &l, l.scale, wait);
-        if !s.has_chart() { return }
-        if !self.open && (hidden || w.board.hidden || !self.shown || self.squares.index.is_none()) { s.chart(g, || (&[], [0; 2])).hide(); return }
+        if !s.chart.ready() { return }
+        if !self.open && (hidden || w.board.hidden || !self.shown || self.squares.index.is_none()) { s.chart.hide(); return }
         if self.squares.index.is_none() { sheets.clear() }
         let mut p = Pen { out: std::mem::take(&mut self.ink), u };
         p.out.clear();
@@ -360,7 +360,7 @@ impl Atlas {
         let haze = if l.pitch > 0.3 { [far * (1.0 + (FAR - 1.0) * 0.35), far * FAR * 0.86] } else { [far * 40.0, far * 50.0] };
         let at = if self.open { [0, 0, size[0], size[1]] } else { corner(size).map(|v| v as u32) };
         let with = |c: u32, a: f32| { let [r, g, b] = rgb(c); [r, g, b, a] };
-        s.chart(g, || (&[], [0; 2])).look(g, &Look {
+        s.chart.look(g, &Look {
             clip: l.clip(), at, round: if self.open { 0.0 } else { (7.0 * u) as f32 }, dot: u as f32, focal: l.focal() as f32, haze: [haze[0], haze[1], haze[1], haze[1] * 1.6].map(|v| v as f32),
             lines: cells::LINES.map(|(c, _, from)| with(c, seen(scale, from))), least: cells::LINES.map(|l| l.1), fills: cells::FILLS.map(|c| with(c, 1.0)), roof: with(0x343a40, seen(scale, 0.16)), casing: rgb(0x14171a), ground: rgb(0x1b1f22),
             sheets: &sheets, runs: cells::ORDER.map(|k| k.iter().any(|k| seen(scale, cells::LINES[*k as usize].2) > 0.0)), shadow: scale > 0.08, way: self.guide.follow.is_some().then(|| [(self.from[0] - l.x) as f32, (self.from[1] - l.y) as f32]), ink: &p.out, whole: self.open, veil: !self.open,

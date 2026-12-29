@@ -20,7 +20,6 @@ Each is nearly alone in its files.
 | | Size | Touches |
 |---|---|---|
 | Weapons on vehicles, and what they hit | L | new `engine/arms.rs`, `view/figures/`, `engine/lib.rs` (one system), `sound/sfx.rs` |
-| Small map, whole map, the way there | L | new `view/map/`, `view/lib.rs`, `render/post.rs` (one more picture) |
 | Parked cars, and cars that come loose | M | new `engine/parked.rs`, `view/figures/`, `engine/solid.rs` |
 | Undergrowth, tufts, shrubs at houses, crops, strays | L | new `view/under.rs`, `render/grove.rs`, `view/trees/species.rs` |
 | Air traffic | L | new `engine/flights.rs`, new `view/flights.rs`, `render/things.rs` |
@@ -37,7 +36,7 @@ Each is nearly alone in its files.
 
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
-| Keys and pad for car, foot, wheels, boats, aircraft | `game/move/gameinput.ts`, `session/gamesettings.ts` | There, without a map to look at: its keys are passed on, and nothing is drawn yet. The left trigger opens no map | S | `engine/input.rs`, `view/map/` |
+| Keys and pad for car, foot, wheels, boats, aircraft | `game/move/gameinput.ts`, `session/gamesettings.ts` | There. The left trigger opens no map: the D-pad's down does | | |
 | D-pad left and right go through vehicles, unless a game has them | `main.ts`, `session/programmenu.ts` | There |  |  |
 | Rebinding, "put every key back" | `ui/gamemenu.ts` | Missing | M | `view/menu.rs`, `engine/input.rs`, `app/window.rs` |
 | Rumble | `@apex/engine` Haptics | Missing. The library for pads has none on a Mac | S | `app/pad.rs`, `web/main.ts` |
@@ -61,15 +60,15 @@ Each is nearly alone in its files.
 | Menu bar on macOS, About | none | Missing | M | `app/mac.rs`, `app/window.rs`, `rust/tools/macos/` |
 | Menu sounds | `ui/uisound.ts` | Missing | S | `sound/sfx.rs`, `view/menu.rs` |
 | Performance figures | `ui/perfhud.ts`, `session/perf.ts` | There (M, and the page's corner) | | |
-| Who made the data | `world/attribution.ts` | Partly: a fixed line in the menu | S | `view/menu.rs`, `engine/site.rs` |
+| Who made the data | `world/attribution.ts` | There, on the map: a line that unfolds to all of them, and the first of them on the small map. The menu has a fixed line | | `view/map/credits.rs` |
 | Tuning panel, presets, light report | `ui/tune.ts`, `ui/presetpanel.ts`, `ui/lightpanel.ts` | Missing. For developers | XL | |
 
 ## The map
 
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
-| Small map in the corner; the whole map | `game/map/` | Missing | L | new `view/map/` |
-| The way there by road | `game/map/route.ts` | Missing | M | new `engine/route.rs` |
+| Small map in the corner; the whole map | `game/map/` | There. Another than the web's: it can be moved past the map's edges; a long press takes the player there. Not: pictures of vehicles and people on it | S | `view/map/` |
+| The way there by road | `game/map/route.ts` | There, on maps with a `roadgraph.bin`; a line straight there on others. It is looked for in the roads of the whole map, so that it also goes over the rivers | | `engine/route.rs` |
 
 ## Vehicles and driving
 
