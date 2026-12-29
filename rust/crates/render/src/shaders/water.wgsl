@@ -14,6 +14,16 @@ struct Sea { at: vec4f, dry: array<vec4f, 48> }
 /// each band of waves (wave.wgsl), as swell.wgsl drew it for this picture
 @group(1) @binding(3) var bands: texture_2d_array<f32>;
 @group(1) @binding(4) var tiled: sampler;
+/// `under` a quarter as wide, and smaller and smaller
+@group(1) @binding(6) var dim_: texture_2d<f32>;
+/// how far the wind has come over the sea to a place, a sixteenth of the logarithm of the metres, and parts of 255 m to the shore
+@group(1) @binding(5) var shore_map: texture_2d<f32>;
+fn shore_there(p: vec2f) -> vec2f {
+  if (frame.shore.w < 0.5) { return vec2f(frame.tide.w, 255.0); }
+  // (the sampler goes round; the edge does not)
+  let half_ = 0.5 / f32(textureDimensions(shore_map).x); let d = textureSampleLevel(shore_map, tiled, clamp((p - frame.shore.xy) * frame.shore.z, vec2f(half_), vec2f(1.0 - half_)), 0.0).rg;
+  return vec2f(exp2(d.r * 16.0), d.g * 255.0);
+}
 /// `own`: how deep it is taken to be, m; which way and how fast it runs, or how far the wind blows over it; and its kind
 struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) own: vec4f, @location(2) uv: vec2f }
 
@@ -27,9 +37,9 @@ const ROUND = 224u; const RINGS = 176u;
   let r = select(near * exp(f32(q.y - 1u) * grow), 0.0, q.y == 0u); let a = f32(q.x) * 2.0 * PI / f32(ROUND);
   let p = frame.eye.xz + r * vec2f(cos(a), sin(a));
   var at = vec3f(p.x, sea_at(p), p.y);
-  let g = come_up(frame.tide.w); let wide = max(r * grow, r * 2.0 * PI / f32(ROUND));
+  let shore = shore_there(p); let g = come_up(shore.x) * smoothstep(0.0, 40.0, shore.y); let wide = max(r * grow, r * 2.0 * PI / f32(ROUND));
   for (var b = 0u; b < 3u; b++) { at.y += g[b] * textureSampleLevel(bands, tiled, into_band(b, p), i32(b), log2(max(wide * length(frame.band[b].xy) * 256.0, 1.0)) + 0.5).x; }
-  return V(frame.clip * vec4f(at, 1), at, vec4f(60, frame.tide.w, 0, LIES), vec2f(0));
+  return V(frame.clip * vec4f(at, 1), at, vec4f(60, shore, LIES), vec2f(0));
 }
 #else
 @vertex fn vertex(@location(0) at: vec3f, @location(1) own: vec4f, @location(2) uv: vec2f) -> V { return V(frame.clip * vec4f(at, 1), at, own, uv); }
@@ -66,6 +76,8 @@ fn met(at: vec3f, d: vec3f, start: f32, s: f32) -> vec3f {
   var there = meets(at, normalize(level + vec3f(0, low, 0)), start) * inverseSqrt(1.0 + low * low);
   // (nothing stands there: then it is the sky, and the picture has that too)
   if (there < 0.0) { there = 4000.0; }
+  // (each of the five is as blurred as they are far apart, or they would be five pictures)
+  let blur = log2(max(0.7 * wide * frame.size.y * 0.5 / length(frame.up.xyz) * 0.14, 1e-3));
   var sum = vec3f(0); var all = 0.0;
   for (var k = 0; k < 5; k++) {
     let o = f32(k) * 0.7 - 1.4; let much = exp(-o * o * 0.9); let up = mid + o * wide;
@@ -78,7 +90,7 @@ fn met(at: vec3f, d: vec3f, start: f32, s: f32) -> vec3f {
       let edge = min(min(uv.x, 1.0 - uv.x) * 8.0, min(uv.y * 14.0, (1.0 - uv.y) * 14.0));
       in_ = clamp(edge, 0.0, 1.0);
       // (the sun itself is counted elsewhere)
-      if (in_ > 0.0) { c = min(textureSampleLevel(under, held, uv, 0.0).rgb, vec3f(4)); }
+      if (in_ > 0.0) { c = textureSampleLevel(dim_, held, uv, max(blur, 0.0)).rgb; if (blur < 0.0) { c = mix(min(textureSampleLevel(under, held, uv, 0.0).rgb, vec3f(4)), c, max(blur + 1.0, 0.0)); } }
     }
     if (in_ < 1.0) { c = mix(mirrored(normalize(ray)), c, in_); }
     sum += c * much; all += much;
@@ -115,7 +127,11 @@ fn band_there(b: u32, p: vec2f, dx: vec2f, dy: vec2f, much: f32) -> vec3f {
     return vec4f(hazed(vec3f(0.8, 0.83, 0.84) * day, v.at), 0.85 * clamp(n * 1.6 - 0.35, 0.0, 1.0) * edge);
   }
 #endif
-  let w = water_surface(p, v.own, dx, dy, far);
+  var own = v.own;
+#if SEA
+  own = vec4f(own.x, shore_there(p), own.w);
+#endif
+  let w = water_surface(p, own, dx, dy, far);
   let n = normalize(vec3f(-w.lean.x, 1.0, -w.lean.y));
   // the bed: how much water there is over it, and where it is seen, for light bends on its way out
   let uv = v.clip.xy * frame.size.zw; let mine = max(dot(frame.ahead.xyz, v.at - frame.eye.xyz), 0.05);
@@ -133,7 +149,7 @@ fn band_there(b: u32, p: vec2f, dx: vec2f, dy: vec2f, much: f32) -> vec3f {
   var out = mix(body, bed, lost);
   // the white line where it laps at the bank, coming and going
   let froth = noise(p * 2.7) * 0.6 + noise(p * 7.3 + frame.eye.w * 0.3) * 0.4; let lap = 0.05 + 0.03 * sin(frame.eye.w * 1.3 + noise(p * 0.4) * 9.0);
-  let white = (1.0 - smoothstep(lap * 0.5, lap * 1.6, depth)) * smoothstep(0.004, 0.02, depth) * smoothstep(0.5, 0.75, froth) * 0.3 * (1.0 - smoothstep(60.0, 200.0, far));
+  let white = (1.0 - smoothstep(lap * 0.5, lap * 1.6, depth)) * smoothstep(0.004, 0.02, depth) * smoothstep(0.5, 0.75, froth) * 0.5 * smoothstep(150.0, 2500.0, own.y) * (1.0 - smoothstep(60.0, 200.0, far));
   out = mix(out, vec3f(0.62, 0.63, 0.6) * day, white);
 
   let s = sqrt(w.more * 0.5);

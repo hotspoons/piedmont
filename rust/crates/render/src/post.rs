@@ -2,23 +2,26 @@
 use crate::{kit::{entry, picture, texture, How, Kit}, swell::Bands, DEPTH, HDR, SAMPLES};
 use wgpu::{ShaderStages, TextureFormat, TextureUsages, TextureView};
 
+/// how many smaller pictures the water mirrors out of
+const DIM: u32 = 4;
 const MAP: TextureFormat = TextureFormat::Rg16Float;
 /// what a picture is drawn on before it goes to the screen: four dots for one, their depth, and one for each
 pub struct Target { pub size: [u32; 2], low: [u32; 2], pub many: TextureView, pub deep: TextureView, pub one: TextureView, small: [TextureView; 2], read: [wgpu::BindGroup; 3], film: wgpu::BindGroup, /** what a lens spreads, smaller and smaller, and each to be read */ spread: Vec<(TextureView, wgpu::BindGroup)>, wide: u64,
     /// where the water is drawn over what is drawn: that, and it with its depth to be read; made when there is first any
-    pub under: Option<(TextureView, wgpu::BindGroup)> }
+    pub under: Option<(TextureView, wgpu::BindGroup)>, /** the same a quarter as wide, and smaller and smaller: where each is drawn, and what it is made of */ dim: Vec<(TextureView, wgpu::BindGroup)> }
 impl Target {
     /// bytes on the card
-    pub fn weight(&self) -> u64 { let ([w, h], [a, b]) = (self.size.map(u64::from), self.low.map(u64::from)); w * h * (u64::from(SAMPLES) * (8 + 4) + if self.under.is_some() { 16 } else { 8 }) + a * b * 2 * 4 + self.wide }
+    pub fn weight(&self) -> u64 { let ([w, h], [a, b]) = (self.size.map(u64::from), self.low.map(u64::from)); w * h * (u64::from(SAMPLES) * (8 + 4) + if self.under.is_some() { 16 } else { 8 }) + a * b * 2 * 4 + self.wide + if self.under.is_some() { w * h * 8 / 12 } else { 0 } }
 }
-pub struct Post { one: wgpu::BindGroupLayout, two: wgpu::BindGroupLayout, small: wgpu::RenderPipeline, across: wgpu::RenderPipeline, fit: wgpu::RenderPipeline, down: wgpu::RenderPipeline, film: wgpu::RenderPipeline, /** taken out, made less, laid over */ bloom: [wgpu::RenderPipeline; 3] }
+pub struct Post { one: wgpu::BindGroupLayout, two: wgpu::BindGroupLayout, small: wgpu::RenderPipeline, across: wgpu::RenderPipeline, fit: wgpu::RenderPipeline, down: wgpu::RenderPipeline, film: wgpu::RenderPipeline, /** taken out, made less, laid over */ bloom: [wgpu::RenderPipeline; 3], quarter: wgpu::RenderPipeline }
 impl Post {
     pub fn new(d: &wgpu::Device, k: &Kit, format: TextureFormat) -> Self {
         let layout = |n: u32| d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("post"), entries: &(0..n).map(|i| entry(i, ShaderStages::FRAGMENT, picture())).collect::<Vec<_>>() });
         let (one, two) = (layout(1), layout(3));
         let make = |fragment, flags| k.pipeline(d, "tone.wgsl", How { fragment, flags, own: Some(&one), flat: Some(MAP), ..Default::default() });
         let bloom = [("first", false), ("less", false), ("more", true)].map(|(fragment, blend)| k.pipeline(d, "bloom.wgsl", How { fragment, own: Some(&one), flat: Some(HDR), blend, ..Default::default() }));
-        Post { bloom, small: make("small", &[]), across: make("across", &[]), fit: make("down", &["FIT"]), down: make("down", &[]), film: k.pipeline(d, "film.wgsl", How { flags: &["TONE"], own: Some(&two), flat: Some(format), ..Default::default() }), one, two }
+        let quarter = k.pipeline(d, "bloom.wgsl", How { fragment: "quarter", own: Some(&one), flat: Some(HDR), ..Default::default() });
+        Post { quarter, bloom, small: make("small", &[]), across: make("across", &[]), fit: make("down", &["FIT"]), down: make("down", &[]), film: k.pipeline(d, "film.wgsl", How { flags: &["TONE"], own: Some(&two), flat: Some(format), ..Default::default() }), one, two }
     }
     /// `water`: what the water reads, and the sea's numbers, if there is any to be drawn
     pub fn target(&self, d: &wgpu::Device, size: [u32; 2], water: Option<(&wgpu::BindGroupLayout, &wgpu::Buffer, &Bands)>) -> Target {
@@ -28,15 +31,22 @@ impl Post {
         let (one, small) = (make("light", size, HDR, seen, 1), [0, 1].map(|_| make("tone", low, MAP, seen, 1)));
         let group = |layout, views: &[&TextureView]| d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("post"), layout, entries: &views.iter().enumerate().map(|(i, v)| wgpu::BindGroupEntry { binding: i as u32, resource: wgpu::BindingResource::TextureView(v) }).collect::<Vec<_>>() });
         let deep = make("depth", size, DEPTH, if water.is_some() { seen } else { none }, SAMPLES);
+        let mut dim = vec![];
         let under = water.map(|(layout, sea, waves)| {
             let v = make("under", size, HDR, seen, 1);
+            let whole = d.create_texture(&wgpu::TextureDescriptor { label: Some("dim"), size: wgpu::Extent3d { width: (size[0] / 4).max(8), height: (size[1] / 4).max(8), depth_or_array_layers: 1 }, mip_level_count: DIM, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: HDR, usage: TextureUsages::RENDER_ATTACHMENT | seen, view_formats: &[], texture_binding_view_dimension: None });
+            for i in 0..DIM {
+                let one = whole.create_view(&wgpu::TextureViewDescriptor { base_mip_level: i, mip_level_count: Some(1), ..Default::default() });
+                let g = group(&self.one, &[dim.last().map_or(&v, |l: &(TextureView, wgpu::BindGroup)| &l.0)]);
+                dim.push((one, g));
+            }
             let of = |binding, resource| wgpu::BindGroupEntry { binding, resource };
-            let g = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("water"), layout, entries: &[of(0, wgpu::BindingResource::TextureView(&v)), of(1, wgpu::BindingResource::TextureView(&deep)), of(2, sea.as_entire_binding()), of(3, wgpu::BindingResource::TextureView(&waves.all)), of(4, wgpu::BindingResource::Sampler(&waves.tiled))] });
+            let g = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("water"), layout, entries: &[of(0, wgpu::BindingResource::TextureView(&v)), of(1, wgpu::BindingResource::TextureView(&deep)), of(2, sea.as_entire_binding()), of(3, wgpu::BindingResource::TextureView(&waves.all)), of(4, wgpu::BindingResource::Sampler(&waves.tiled)), of(5, wgpu::BindingResource::TextureView(&waves.shore)), of(6, wgpu::BindingResource::TextureView(&whole.create_view(&Default::default())))] });
             (v, g)
         });
         let mut wide = 0;
         let spread: Vec<_> = (2..=6).map(|i| { let s = size.map(|v| (v >> i).max(1)); wide += u64::from(s[0]) * u64::from(s[1]) * 8; let v = make("bloom", s, HDR, seen, 1); let g = group(&self.one, &[&v]); (v, g) }).collect();
-        Target { under, size, low, many: make("many", size, HDR, none, SAMPLES), deep, read: [group(&self.one, &[&one]), group(&self.one, &[&small[0]]), group(&self.one, &[&small[1]])], film: group(&self.two, &[&one, &small[0], &spread[0].0]), spread, wide, one, small }
+        Target { under, dim, size, low, many: make("many", size, HDR, none, SAMPLES), deep, read: [group(&self.one, &[&one]), group(&self.one, &[&small[0]]), group(&self.one, &[&small[1]])], film: group(&self.two, &[&one, &small[0], &spread[0].0]), spread, wide, one, small }
     }
     pub fn measure(&self, e: &mut wgpu::CommandEncoder, k: &Kit, t: &Target, mut mark: Option<wgpu::RenderPassTimestampWrites>) {
         for (p, from, to) in [(&self.small, 0, 0), (&self.across, 1, 1), (&self.fit, 2, 0), (&self.across, 1, 1), (&self.down, 2, 0)] {
@@ -44,6 +54,16 @@ impl Post {
             r.set_bind_group(0, &k.common, &[]);
             r.set_bind_group(1, &t.read[from], &[]);
             r.set_pipeline(p);
+            r.draw(0..3, 0..1);
+        }
+    }
+    /// what is there before the water, smaller and smaller: rough water mirrors no more of it
+    pub fn dim(&self, e: &mut wgpu::CommandEncoder, k: &Kit, t: &Target) {
+        for (i, (to, from)) in t.dim.iter().enumerate() {
+            let mut r = e.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("dim"), color_attachments: &[Some(whole(to))], ..Default::default() });
+            r.set_bind_group(0, &k.common, &[]);
+            r.set_bind_group(1, from, &[]);
+            r.set_pipeline(if i == 0 { &self.quarter } else { &self.bloom[1] });
             r.draw(0..3, 0..1);
         }
     }

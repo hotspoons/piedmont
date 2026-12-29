@@ -8,11 +8,12 @@ use piedmont_core::jsmath::{cos, exp, pow, sin};
 use std::f64::consts::{PI, TAU};
 
 const G: f64 = 9.81;
+/// `full`: how high it is against what is measured of young seas, for long waves come up in old ones, which are less steep.
 /// of a band: its shortest and longest wave, m; the side of its square, m; how it is turned against the wind; how many waves
-struct Band { from: f64, to: f64, side: f64, turn: f64, n: usize }
+struct Band { from: f64, to: f64, side: f64, turn: f64, n: usize, full: f64 }
 const BANDS: [Band; 4] = [
-    Band { from: 13.0, to: 32.0, side: 157.0, turn: 0.0, n: 9 }, Band { from: 5.0, to: 13.0, side: 89.0, turn: 0.31, n: 9 },
-    Band { from: 1.8, to: 5.0, side: 37.0, turn: -0.42, n: 9 }, Band { from: 0.14, to: 1.8, side: 9.0, turn: 0.17, n: 36 },
+    Band { from: 13.0, to: 32.0, side: 157.0, turn: 0.0, n: 9, full: 0.55 }, Band { from: 5.0, to: 13.0, side: 89.0, turn: 0.31, n: 9, full: 0.7 },
+    Band { from: 1.8, to: 5.0, side: 37.0, turn: -0.42, n: 9, full: 1.0 }, Band { from: 0.14, to: 1.8, side: 9.0, turn: 0.17, n: 36, full: 1.0 },
 ];
 /// those a boat feels: all but the ripples
 const FELT: usize = 3;
@@ -23,7 +24,7 @@ const LIE: f64 = 25.0;
 
 /// `rows`: how often each wave fits into its square, east and south of the wind's own way; how high it is, m; how fast it runs, rad/s
 #[derive(Clone)]
-pub struct Waves { rows: Vec<[f64; 4]>, /** the way they run, rad from east to south; how much of them there is while they turn */ way: f64, up: f64, /** m/s */ pub wind: f64, begun: bool }
+pub struct Waves { rows: Vec<[f64; 4]>, /** the way they run, rad from east to south; how much of them there is while they turn */ pub way: f64, up: f64, /** m/s */ pub wind: f64, begun: bool }
 impl Default for Waves { fn default() -> Self { Self::new() } }
 /// a number of its own for each, 0 to 1
 fn own(i: usize) -> f64 { let v = (i as f64 + 1.0) * 0.618_033_988_749_895; v - v.floor() }
@@ -42,7 +43,7 @@ impl Waves {
                 let l = b.side / (x * x + z * z).sqrt();
                 // how steep a full sea is does not go by the length: each band has a share of it by how many octaves it holds
                 let share = 0.5 * (b.to / b.from).ln() / b.n as f64;
-                rows.push([x, z, l / TAU * (2.0 * share).sqrt(), (G * TAU / l).sqrt()]);
+                rows.push([x, z, l / TAU * (2.0 * share).sqrt() * b.full, (G * TAU / l).sqrt()]);
             }
         }
         rows.resize(ROWS, [0.0; 4]);
@@ -58,7 +59,7 @@ impl Waves {
         if off.abs() > TURN && self.wind > 0.5 { self.up -= dt / LIE; if self.up <= 0.0 { (self.up, self.way) = (0.0, to) } } else { self.up = (self.up + dt / LIE).min(1.0) }
     }
     /// how steep each wave of a full sea is, by the wind: a gale's are not only longer
-    fn steep(&self) -> f64 { (0.016 * (self.wind / 5.0).clamp(0.02, 3.0)).sqrt() * self.up }
+    fn steep(&self) -> f64 { (0.016 * (self.wind / 5.0).min(3.0)).sqrt() * self.up * ((self.wind - 0.3) / 1.2).clamp(0.0, 1.0) }
     /// a number that says, with how far the wind has blown over the water, which lengths have come up yet: the fourth power of the highest one's beats a second, times `fetch` to the 4/3
     fn young(&self) -> f64 { let u = self.wind.max(0.3); pow(3.5 * G / u, 4.0) * pow(G / (u * u), -4.0 / 3.0) }
     /// how late a band comes up

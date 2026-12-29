@@ -58,7 +58,7 @@ impl Scene {
         let wave = attrs![0 => Float32x3, 1 => Float32x4, 2 => Float32x2];
         let water = {
             let (see, both) = (wgpu::ShaderStages::FRAGMENT, wgpu::ShaderStages::VERTEX_FRAGMENT);
-            let one = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("water"), entries: &[entry(0, see, picture()), entry(1, see, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: true }), entry(2, both, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }), entry(3, both, Bands::kind()), entry(4, both, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering))] });
+            let one = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("water"), entries: &[entry(0, see, picture()), entry(1, see, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: true }), entry(2, both, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }), entry(3, both, Bands::kind()), entry(4, both, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)), entry(5, both, picture()), entry(6, see, picture())] });
             let b = d.create_buffer(&wgpu::BufferDescriptor { label: Some("sea"), size: 16 + 32 * DRY as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
             let how = How { own: Some(&one), behind: true, blend: true, ..Default::default() };
             (kit.pipeline(d, "water.wgsl", How { buffers: &of(36, Vertex, &wave), ..how }), kit.pipeline(d, "water.wgsl", How { flags: &["SEA"], ..how }), one, b)
@@ -188,6 +188,7 @@ impl Scene {
         let sees = crate::scene::clip(&s.eye, size).0;
         let wet = s.sea.is_some() || self.pieces.values().any(|t| t.water.is_some() && in_view(&sees, t.round));
         if wet && self.bands.is_none() { self.bands = Some(Bands::new(d, &self.kit)) }
+        if let Some(w) = &mut self.bands { w.tell(&g.queue, s.swell.shore.as_ref()) }
         if self.target.as_ref().is_none_or(|t| t.size != size || wet && t.under.is_none()) { self.target = Some(self.post.target(d, size, (wet || self.target.as_ref().is_some_and(|t| t.under.is_some())).then_some(()).and(self.bands.as_ref()).map(|w| (&self.water.2, &self.water.3, w)))) }
         if wet {
             let [y, half] = s.sea.unwrap_or([-1e9, 1.0]);
@@ -325,6 +326,7 @@ impl Scene {
             if under.is_none() { for [t, n] in [self.lights.draw(&mut r), self.puffs.draw(&mut r)] { sum.0 += t; sum.1 += n } falling(&mut r, &mut sum) }
         }
         if let Some((_, own)) = under {
+            self.post.dim(&mut e, &self.kit, to);
             let mut r = e.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("water"), timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &to.many, depth_slice: None, resolve_target: Some(&to.one), ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Discard } })],

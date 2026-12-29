@@ -151,11 +151,13 @@ pub struct Clouds { pub layers: [[f32; 4]; 4], pub broken: [f32; 3], pub speed: 
 /// What is in the air and on the ground. `side`: of the box round the eye that `count` of them are in; `way`: metres a second, and `gone`: how far they have come at that; `long` and `wide`: of one, m.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Weather { pub side: f32, pub count: u32, pub way: [f32; 3], pub gone: [f32; 3], pub long: f32, pub wide: f32, pub wander: f32, pub cover: f32, pub tint: [f32; 3], /** what has settled: its colour, and how much of it, 0 to 1; and how wet all is */ pub lies: [f32; 4], pub wet: f32, /** how hard it rains, 0 to 1 */ pub rain: f32 }
-/// The waves there are now, as the engine tells them (`Waves::told`): the wind, the four bands of their lengths, and each wave (shaders/frame.wgsl); and how far the wind has blown over the sea, m.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct Swell { pub breeze: [f32; 4], pub band: [[f32; 4]; 4], pub row: [[f32; 4]; 64], pub fetch: f32 }
-impl Default for Swell { fn default() -> Self { Swell { breeze: [1.0, 0.0, 0.0, 1e9], band: [[1.0, 0.0, 1.0, 0.0]; 4], row: [[0.0; 4]; 64], fetch: 1.0 } } }
+/// The waves there are now, as the engine tells them (`Waves::told`): the wind, the four bands of their lengths, and each wave (shaders/frame.wgsl); and how far the wind has blown over the sea, m, where `shore` does not say.
+#[derive(Clone, Debug)]
+pub struct Swell { pub shore: Option<Shore>, pub breeze: [f32; 4], pub band: [[f32; 4]; 4], pub row: [[f32; 4]; 64], pub fetch: f32 }
+impl Default for Swell { fn default() -> Self { Swell { shore: None, breeze: [1.0, 0.0, 0.0, 1e9], band: [[1.0, 0.0, 1.0, 0.0]; 4], row: [[0.0; 4]; 64], fetch: 1.0 } } }
+/// Round the eye, `side` by `side` places `step` m apart: how far the wind has come over the sea, the sixteenth of its logarithm, and metres to the shore. `stamp` is another whenever `dots` are; before there are any it is 0.
+#[derive(Clone, Debug)]
+pub struct Shore { pub corner: [f32; 2], pub step: f32, pub side: u32, pub dots: Arc<Vec<u8>>, pub stamp: u64 }
 /// Storms on a map of their own, `STORM` dots and metres wide: how much tower, its top in parts of 18 km, how much anvil, and rain. `stamp` is another when the map is.
 #[derive(Clone, Debug)]
 pub struct Storm { pub map: Arc<Vec<u8>>, pub at: [f64; 2], pub base: f32, pub top: f32, pub wet: bool, pub stamp: u64 }

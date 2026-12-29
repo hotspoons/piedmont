@@ -2,7 +2,7 @@
 //! `x` is metres east of the map's anchor, `z` metres south, `y` up.
 use piedmont_core::Long;
 use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, pack, terrain::{bytes_slowly, grid_slowly, heights_slowly, stride_for, wall, Grid}};
-use crate::{doors::Doors, bridge::Bridges, files::{breath, Files, Work}, outer::{self, Id, Lie, Outer}, parked::Group, part::Part, plan::{network_of, Plan}, solid::Posts, streams::Beds, water::{fall, Waters, Wet}};
+use crate::{doors::Doors, bridge::Bridges, files::{breath, Files, Work}, outer::{self, Id, Lie, Outer}, parked::Group, part::Part, reach::Reach, plan::{network_of, Plan}, solid::Posts, streams::Beds, water::{fall, Waters, Wet}};
 use serde_json::Value;
 use std::{collections::{BTreeMap, BTreeSet, VecDeque}, ops::Deref, sync::{atomic::{AtomicI32, Ordering::Relaxed}, Arc, OnceLock}};
 use wide::{f32x4, f64x2};
@@ -159,7 +159,7 @@ pub const OUTER: &str = "outer/index.json";
 pub struct Site {
     /// the manifest as it came
     pub text: String,
-    water: Waters, /** the waves on it, and when it is, s */ pub waves: crate::waves::Waves, pub now: f64,
+    water: Waters, /** the waves on it, how far the wind has come over the sea, and when it is, s */ pub waves: crate::waves::Waves, pub lee: Reach, pub now: f64,
     /// the same as it is drawn, but on a large map (`laid`); and whether the sea can be seen from here
     pub wet: Arc<Wet>, pub sea: bool, sea_at: Option<[f64; 2]>,
     /// `place`: how many degrees east and north the map's middle is
@@ -210,8 +210,6 @@ const SLACK: f64 = 400.0;
 
 /// m over its level: how high the sea is drawn, for a survey lays it flat at about the tide it was flown at; and how little of it still is its shore
 pub const SEA: f64 = 0.35;
-/// how far the wind has blown over the sea, m
-pub const OPEN: f64 = 2500.0;
 const SHORE: f64 = 0.1;
 
 /// how far a place is from a square, by the longer way
@@ -247,7 +245,7 @@ impl Site {
         let cells = (!there.is_empty()).then(|| Cells { size: vt["size_m"].as_f64().unwrap_or(1000.0), dir: vt["dir"].as_str().unwrap_or("vt/0").into(), base: base.clone(), up: up.clone(), there, have: BTreeMap::new(), out: BTreeSet::new(), near: None, making: false, laid: false, net: None, netting: false });
         let wet = Arc::new(Wet::read(&m["water"]));
         let plan = Arc::new(Plan::of(vec![base]));
-        Ok(Site { waves: Default::default(), now: 0.0, water: Waters::of(&wet), beds: Beds::of(&wet, &plan), doors: Doors::default(), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan, network: network_of(&m), text, tiles: BTreeMap::new(), drawn: BTreeMap::new(), broken: BTreeMap::new(), outer, anchor, past, files, out: BTreeSet::new(), todo: VecDeque::new(), here: Here::default(), quiet: None, last: [0.0; 2], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, reach: FAR, entries })
+        Ok(Site { waves: Default::default(), lee: Reach::default(), now: 0.0, water: Waters::of(&wet), beds: Beds::of(&wet, &plan), doors: Doors::default(), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan, network: network_of(&m), text, tiles: BTreeMap::new(), drawn: BTreeMap::new(), broken: BTreeMap::new(), outer, anchor, past, files, out: BTreeSet::new(), todo: VecDeque::new(), here: Here::default(), quiet: None, last: [0.0; 2], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, reach: FAR, entries })
     }
     /// where the ground was last asked for
     pub fn last(&self) -> [f64; 2] { self.last }
@@ -533,10 +531,17 @@ impl Site {
     /// how far the wind has blown over the water at a place, m; none: it runs, or there is none
     pub fn fetch(&self, x: f64, z: f64) -> Option<f64> {
         let top = fall(x, z) + SEA;
-        match self.water.wide(x, -z) { Some((y, f)) if !self.sea || y > top => Some(f), Some(_) => Some(OPEN), None => (self.sea && self.water(x, z).is_some_and(|w| w.y == top)).then_some(OPEN) }
+        match self.water.wide(x, -z) { Some((y, f)) if !self.sea || y > top => Some(f), Some(_) => Some(self.lee.at(x, z)[0]), None => (self.sea && self.water(x, z).is_some_and(|w| w.y == top)).then(|| self.lee.at(x, z)[0]) }
+    }
+    /// looks a little farther over the sea; `all`: as far as it goes
+    pub fn reach_out(&mut self, eye: [f64; 2], all: bool) {
+        if !self.sea { return }
+        let mut r = std::mem::take(&mut self.lee);
+        r.tick(eye, self.waves.way, self.tiles.len(), all, |x, z| self.ground(x, z).map(|g| g < fall(x, z) + SEA - SHORE).or_else(|| self.nothing(x, z).then_some(true)));
+        self.lee = r;
     }
     /// how much higher than at rest the water stands there now: the waves that are drawn
-    pub fn wave(&self, x: f64, z: f64) -> Option<f64> { self.fetch(x, z).map(|f| self.waves.height(x, z, f, self.now)) }
+    pub fn wave(&self, x: f64, z: f64) -> Option<f64> { self.fetch(x, z).map(|f| self.waves.height(x, z, f, self.now) * if self.sea { { let q = (self.lee.at(x, z)[1] / 40.0).min(1.0); q * q * (3.0 - 2.0 * q) } } else { 1.0 }) }
     /// the way the water runs at a place, x and z, if it does; and how high the waves on it are, 0 to 1
     pub fn runs(&self, x: f64, z: f64) -> (Option<[f64; 2]>, f64) { let f = self.water.runs(x, -z).map(|f| [f[0], -f[1]]); (f, if f.is_none() && self.water.at(x, -z).is_none() { 0.8 } else { 0.0 }) }
     /// 0 to 1: how much of the ground within `r` of a place is under trees
