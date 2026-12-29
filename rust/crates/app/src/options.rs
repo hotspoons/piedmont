@@ -195,7 +195,7 @@ impl Options {
             o.start.vehicle = serde_json::from_str::<serde_json::Value>(&t).ok().and_then(|d| d["id"].as_str().map(String::from)).ok_or_else(|| format!("{} is not a vehicle file", f.display()))?;
             o.start.vehicles.push(t);
         }
-        o.kept = Settings { hold: Settings::read(&kept).hold, tuning: Settings::read(&kept).tuning, map: o.map.clone(), vehicle: o.start.vehicle.clone(), weather: o.start.weather, hour: o.time.ok(), season: SEASONS.iter().position(|s| s.1.day == o.season.day).unwrap_or(2), volume: o.volumes.all, engine: o.volumes.engine, effects: o.volumes.effects, full: Settings::read(&kept).full };
+        o.kept = Settings { map: o.map.clone(), vehicle: o.start.vehicle.clone(), weather: o.start.weather, hour: o.time.ok(), season: SEASONS.iter().position(|s| s.1.day == o.season.day).unwrap_or(2), volume: o.volumes.all, engine: o.volumes.engine, effects: o.volumes.effects, full: Settings::read(&kept).full, ..Settings::read(&kept) };
         Ok(Some(o))
     }
     /// when it is, on a map that many degrees east. A run without a window has the same day every time, 15 October 2026.

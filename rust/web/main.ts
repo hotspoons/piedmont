@@ -103,7 +103,7 @@ async function main() {
   /* ---- hands ---- */
   const held = () => document.pointerLockElement === canvas
   let dragging = false
-  addEventListener('keydown', (e) => { if (e.metaKey || e.ctrlKey || e.altKey) return; if (e.code !== 'F5' && e.code !== 'F11' && e.code !== 'F12') e.preventDefault(); page.key(e.code, true, e.repeat) })
+  addEventListener('keydown', (e) => { if (!/^(Control|Alt)/.test(e.code) && (e.metaKey || e.ctrlKey || e.altKey)) return; if (e.code !== 'F5' && e.code !== 'F11' && e.code !== 'F12') e.preventDefault(); page.key(e.code, true, e.repeat) })
   addEventListener('keyup', (e) => page.key(e.code, false, false))
   addEventListener('blur', () => { page.let_go(); dragging = false })
   canvas.addEventListener('contextmenu', (e) => e.preventDefault())

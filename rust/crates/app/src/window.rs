@@ -316,7 +316,7 @@ impl ApplicationHandler for Play<'_> {
                 self.mouse = [position.x / f64::from(size[0]), position.y / f64::from(size[1])];
                 if !self.held && !self.menu.point(w, self.mouse, size, false) { s.atlas.pointer(w, self.mouse, size, Mouse::Move); }
             },
-            WindowEvent::MouseWheel { delta, .. } if self.menu.turns() => self.menu.wheel(match delta { MouseScrollDelta::LineDelta(_, y) => -f64::from(y), MouseScrollDelta::PixelDelta(p) => -p.y }),
+            WindowEvent::MouseWheel { delta, .. } if self.menu.rolls() => self.menu.wheel(match delta { MouseScrollDelta::LineDelta(_, y) => -f64::from(y), MouseScrollDelta::PixelDelta(p) => -p.y }),
             WindowEvent::MouseWheel { delta, .. } => if let Some(s) = self.screen.as_mut().filter(|_| !self.held) { s.atlas.pointer(w, self.mouse, [s.config.width, s.config.height], Mouse::Wheel(match delta { MouseScrollDelta::LineDelta(_, y) => -100.0 * f64::from(y), MouseScrollDelta::PixelDelta(p) => -p.y })); },
             // on foot the first click takes the mouse, and from then on it looks about and its buttons are blows; Escape
             // gives it back. In everything else it looks about while it is dragged.
