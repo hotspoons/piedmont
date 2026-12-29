@@ -51,18 +51,19 @@ pub fn doing(what: &'static str) { AT.set(what) }
 pub struct Work<T> {
     /// the file, under the map's `web` directory; none: it needs no bytes and is handed none
     pub name: Option<String>,
-    /// before all else that is asked for
-    pub first: bool,
+    /// m: how far off is what it is for; the nearest is made first
+    pub off: f64,
     make: Box<dyn FnOnce(Result<Vec<u8>, String>) -> Making<T> + Send>,
 }
 impl<T> Work<T> {
-    pub fn new<F: Future<Output = T> + Send + 'static>(name: Option<String>, make: impl FnOnce(Result<Vec<u8>, String>) -> F + Send + 'static) -> Self { Work { name, first: false, make: Box::new(move |b| Making(Box::pin(make(b)))) } }
-    pub fn first(self) -> Self { Work { first: true, ..self } }
+    pub fn new<F: Future<Output = T> + Send + 'static>(name: Option<String>, make: impl FnOnce(Result<Vec<u8>, String>) -> F + Send + 'static) -> Self { Work { name, off: 1e6, make: Box::new(move |b| Making(Box::pin(make(b)))) } }
+    pub fn first(self) -> Self { self.off(0.0) }
+    pub fn off(self, off: f64) -> Self { Work { off, ..self } }
     /// `bytes`: the file, or why there is none
     pub fn make(self, bytes: Result<Vec<u8>, String>) -> Making<T> { (self.make)(bytes) }
 }
 pub trait Files<T> {
-    /// bytes wanted; what is asked for first is wanted most
+    /// bytes wanted; what is nearest is wanted most, and of two that are as near the one that was asked for first
     fn want(&mut self, w: Work<T>);
     /// Something made of bytes that arrived; none: nothing more for now. `wait`: stay until there is something, where
     /// one can wait. A page cannot.

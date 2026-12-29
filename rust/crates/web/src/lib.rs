@@ -2,9 +2,8 @@
 //! has the canvas, the keys and `fetch`, and calls `frame` for every picture. Everything runs on that one thread.
 //! On another platform this crate is empty.
 #![cfg(target_arch = "wasm32")]
-mod fetched;
 mod played;
-use fetched::{Fetched, Post};
+use piedmont_engine::hand::{Fetched, Post};
 use js_sys::{Float64Array, Function, Promise, Uint8Array};
 use piedmont_engine::{input::Pad, held::{held, most, Counted}, site::{Beside, Budget, Site, MB}, weather::Choice, Game, Start};
 use piedmont_render::{Gpu, Scene, COLOR};
@@ -72,7 +71,7 @@ impl Page {
         surface.configure(&gpu.device, &config);
         lap("card");
         let post = Rc::new(RefCell::new(Post::default()));
-        let site = Site::read(manifest, Beside { bridges: bridges.as_deref(), outer: outer.as_deref() }, Box::new(Fetched::new(post.clone())))?;
+        let site = Site::read(manifest, Beside { bridges: bridges.as_deref(), outer: outer.as_deref() }, Box::new(Fetched::new(post.clone(), now, true)))?;
         s.date = n(&o["date"]).or(Some(piedmont_engine::by_the_sun(n(&o["day"]).unwrap_or(20_741.0) as i64, kept.hour.unwrap_or(14.0), site.place[0])));
         let sun = Sun::of(SEASONS[kept.season].1);
         let mb = |k: &str, or: u64| n(&o[k]).map_or(or, |v| v.max(0.0) as u64) * MB;
@@ -87,7 +86,7 @@ impl Page {
         let mut ears = Ears::default();
         ears.sfx.volumes(volumes(&kept));
         let menu = Menu::new(kept, false);
-        Ok(Page { ears, menu, atlas: Atlas::new(Box::new(Fetched::new(post.clone()))), raw: Pad::default(), goes: None, scene, opened, dress: Dress::new(Box::new(Fetched::new(post.clone())), sun.season.day, if n(&o["making"]).is_some() { 12 } else { 1 }), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, worst: Default::default(), warm: 0, sun, most, slice: n(&o["making"]), rest: 0, program: None, fault, peak })
+        Ok(Page { ears, menu, atlas: Atlas::new(Box::new(Fetched::new(post.clone(), now, false).within(250.0))), raw: Pad::default(), goes: None, scene, opened, dress: Dress::new(Box::new(Fetched::new(post.clone(), now, false)), sun.season.day, if n(&o["making"]).is_some() { 12 } else { 1 }), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, worst: Default::default(), warm: 0, sun, most, slice: n(&o["making"]), rest: 0, program: None, fault, peak })
     }
     /// the bytes wanted since this was last asked: a number and a file's name to a line, the most wanted first
     pub fn wanted(&mut self) -> String { self.post.borrow_mut().wanted() }
@@ -156,7 +155,7 @@ impl Page {
             Ask::Season => {
                 self.sun = Sun::of(SEASONS[self.menu.now.season].1);
                 self.scene.keep(|_| false); self.scene.keep_far(|_| false);
-                self.dress = Dress::new(Box::new(Fetched::new(self.post.clone())), self.sun.season.day, 1);
+                self.dress = Dress::new(Box::new(Fetched::new(self.post.clone(), now, false)), self.sun.season.day, 1);
             }
             Ask::Quit => {}
         } }

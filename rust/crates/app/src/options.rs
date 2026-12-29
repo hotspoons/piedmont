@@ -45,6 +45,9 @@ without a window:
   --whole <east,north,points>  the whole map, open there, and so many points of the screen to a metre (0.3)
   --headless          the same, and draw nothing
   --sound <file.wav>  what was heard meanwhile
+  --pace <legs>       when things are there against their ground, by the clock: each leg is <m/s>:<bearing>, for --seconds, or
+                      a jump to <east>:<north>:0; with commas between them
+  --hand <ms>         and with one thread for all of it, that long in each picture, as a page has it
   --empty             no map, even where it is known where maps are
 keys: W A S D or the arrows, left shift for the handbrake or to run, space to jump, G in and out, Tab the next vehicle, B on foot, C camera, F horn, N or a pad's D-pad down the map, L lights, V the free camera, M hides the display, Escape or a pad's Start the menu, ` memory and times,
 mouse to look round. On foot J K I X fight, T casts. In the air R and F are up and down, Q and E turn, the arrows are the stick, X rolls or loops
@@ -54,6 +57,8 @@ pub struct Options {
     pub start: Start, pub map: Option<String>, pub data: Option<String>, /** where the map's files turned out to be */ pub files: Option<Place>, pub budget: Budget, pub vehicles: Vec<PathBuf>, pub modules: Vec<(PathBuf, i32)>, pub program: Option<PathBuf>, pub dist: PathBuf, pub engine: String, pub size: [u32; 2], pub backend: Option<String>,
     pub keys: Vec<(Vec<&'static str>, f64)>, pub auto: Option<f64>, pub seconds: Option<f64>, pub shot: Option<PathBuf>, pub headless: bool, /** no map, whatever else is known */ pub empty: bool,
     /** what is kept between runs, and with what the command line says instead */ pub kept: Settings, pub volumes: Volumes, /** where to write what was heard */ pub sound: Option<PathBuf>,
+    /// legs to be gone over the map while it is watched what is late: a speed and a bearing, or a place and 0
+    pub pace: Vec<Vec<f64>>, pub hand: Option<f64>,
     /// an hour by the sun, or an instant
     pub time: Result<f64, f64>, pub season: Season, pub look: Option<[f64; 6]>, /** its height is over the ground */ pub over: bool, /** the ray tracer's settings, which it reads for every picture */ pub rays: Rc<RefCell<Knobs>>,
     /// metres east and north: a mark on the map; and what of the whole map a picture shows
@@ -115,7 +120,7 @@ pub fn bundled() -> bool { cfg!(windows) && option_env!("PIEDMONT_PACKED").is_so
 impl Options {
     /// none: only help was asked for
     pub fn read(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> {
-        let mut o = Options { kept: Settings::default(), volumes: Volumes::default(), sound: None, start: Start::default(), map: None, data: None, files: None, budget: Budget { here: 512 * MB, card: 1536 * MB }, vehicles: vec![], modules: vec![], program: None, dist: dist(), engine: if cfg!(feature = "v8") { "v8" } else { "quickjs" }.into(), size: [1280, 720], full: cfg!(windows) && bundled(), backend: None, keys: vec![], auto: None, seconds: None, shot: None, headless: false, empty: false, time: Ok(14.0), season: SEASONS[2].1, look: None, over: false, rays: Default::default(), to: None, whole: None };
+        let mut o = Options { kept: Settings::default(), volumes: Volumes::default(), sound: None, start: Start::default(), map: None, data: None, files: None, budget: Budget { here: 512 * MB, card: 1536 * MB }, vehicles: vec![], modules: vec![], program: None, dist: dist(), engine: if cfg!(feature = "v8") { "v8" } else { "quickjs" }.into(), size: [1280, 720], full: cfg!(windows) && bundled(), backend: None, keys: vec![], auto: None, seconds: None, shot: None, headless: false, empty: false, pace: vec![], hand: None, time: Ok(14.0), season: SEASONS[2].1, look: None, over: false, rays: Default::default(), to: None, whole: None };
         let kept: serde_json::Value = std::fs::read_to_string(place::settings()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         // (a run without a window is the same every time, whatever somebody chose in the menu)
         let args: Vec<String> = args.collect();
@@ -166,6 +171,8 @@ impl Options {
                 "--mute" => o.volumes.mute = true,
                 "--sound" => { o.sound = Some(v()?.into()); o.headless = true }
                 "--shot" => o.shot = Some(v()?.into()),
+                "--pace" => { o.pace = v()?.split(',').map(|l| l.split(':').map(|n| num(n.into())).collect::<Result<Vec<_>, _>>()).collect::<Result<_, _>>()?; if o.pace.iter().any(|l| !(2..=3).contains(&l.len())) { return Err("--pace wants <m/s>:<bearing> or <east>:<north>:0".into()) } o.headless = true }
+                "--hand" => o.hand = Some(num(v()?)?),
                 "--empty" => o.empty = true,
                 "--headless" => o.headless = true,
                 _ if k.starts_with('-') => return Err(format!("no option {k}; --help lists them")),

@@ -1,6 +1,6 @@
 //! A piece of what lies on a map: the whole of it, as a small map's manifest has it, or one square kilometre of a large
 //! one, which is a file of its own (`vt/0/<x>_<y>.json`, bake/vtiles.py). `Plan::join` puts pieces together again.
-use crate::{meet::meet, bridge::{Bridges, Deck}, files::breath, power::Power, stand::Stood, plan::{area, guessed, network_of, road, Building, Land, Road, Zone}, water::Wet};
+use crate::{meet::meet, bridge::{Bridges, Deck}, files::breath, lots::Lot, power::Power, stand::Stood, plan::{area, guessed, network_of, road, Building, Land, Road, Zone}, water::Wet};
 use serde_json::{Map, Value};
 use std::{collections::HashMap, sync::Arc};
 
@@ -9,7 +9,7 @@ type P = [f64; 2];
 #[derive(Default)]
 pub struct Part {
     pub whole: bool,
-    pub roads: Vec<Arc<Road>>, pub paths: Vec<Arc<Road>>, pub walks: Vec<Arc<Road>>, pub lots: Vec<Arc<Vec<P>>>, pub buildings: Vec<Arc<Building>>, pub land: Vec<Arc<Land>>,
+    pub roads: Vec<Arc<Road>>, pub paths: Vec<Arc<Road>>, pub walks: Vec<Arc<Road>>, /** trails and railways, by `trail` */ pub trails: Vec<Arc<Road>>, pub lots: Vec<Arc<Lot>>, pub buildings: Vec<Arc<Building>>, pub land: Vec<Arc<Land>>,
     /// the junctions as the traffic's network reads them, and its water
     pub junctions: String, pub water: Wet,
     /// bridges that no road is on
@@ -25,10 +25,11 @@ const KINDS: &[(&str, bool, &[&str])] = &[
     ("branches", false, &["id", "name", "ref", "ident", "highway", "lanes", "oneway", "circle", "length_m", "coords", "segments", "elev_s", "under_s", "junctions"]),
     ("buildings", false, &["ring", "tags", "rect", "area_m2", "height_m", "height_src"]),
     ("intersections", false, &["list"]),
-    ("driveways", true, &["service", "width_m", "coords"]), ("stubs", true, &["service", "width_m", "coords"]), ("sidewalks", true, &["kind", "width_m", "marked", "coords"]),
-    ("landuse", true, &["class", "ring"]), ("parking", true, &["ring"]), ("water", false, &["lines", "areas"]), ("power", false, &["lines", "supports"]),
+    ("driveways", true, &["service", "width_m", "coords"]), ("stubs", true, &["service", "width_m", "coords"]), ("sidewalks", true, TRAIL),
+    ("landuse", true, &["class", "ring"]), ("parking", true, &["kind", "surface", "ring", "holes"]), ("trails", true, TRAIL), ("rail", true, TRAIL), ("water", false, &["lines", "areas"]), ("power", false, &["lines", "supports"]),
     ("street", true, &["kind", "x", "y", "tags"]), ("barriers", true, &["kind", "height_m", "material", "coords"]), ("signals", true, &["masts", "signs"]),
 ];
+const TRAIL: &[&str] = &["kind", "width_m", "marked", "surface", "trailblazed", "coords"];
 /// what is asked of a building's tags anywhere
 const TAGS: &[&str] = &["building", "building:levels", "amenity", "shop", "office", "tourism", "name", "parking"];
 
@@ -38,8 +39,9 @@ impl Part {
         match kind {
             "branches" => self.roads.extend(line(b).map(|l| { let mut r = road(b, l); up.of(b, &mut r); Arc::new(r) })),
             "driveways" | "stubs" => self.paths.extend(way(b["service"].as_str().unwrap_or(""), b["width_m"].as_f64().unwrap_or(3.6) / 2.0 + 0.4, false)),
-            "sidewalks" => self.walks.extend(way(b["kind"].as_str().unwrap_or(""), b["width_m"].as_f64().unwrap_or(1.5) / 2.0, b["marked"] == true)),
-            "parking" => self.lots.extend(ring(b).map(Arc::new)),
+            "sidewalks" if matches!(b["kind"].as_str(), Some("sidewalk" | "crossing") | None) => self.walks.extend(way(b["kind"].as_str().unwrap_or(""), b["width_m"].as_f64().unwrap_or(1.5) / 2.0, b["marked"] == true)),
+            "sidewalks" | "trails" | "rail" => self.trails.extend(trail(b, kind == "rail").map(Arc::new)),
+            "parking" => self.lots.extend(ring(b).and_then(|r| Lot::new(r, b["holes"].as_array().into_iter().flatten().map(points).collect(), b["kind"].as_str().unwrap_or(""), b["surface"].as_str().unwrap_or(""))).map(Arc::new)),
             "landuse" => self.land.extend(land(b).map(Arc::new)),
             "buildings" => self.buildings.extend(building(b).map(Arc::new)),
             "intersections" => { if self.whole { self.stood.take("names", b) } self.junctions += network_of(&serde_json::json!({ "intersections": b })).trim_start_matches("W 3.6\n") }
@@ -86,14 +88,31 @@ impl Part {
     }
     /// bytes it holds, nearly
     pub fn weight(&self) -> u64 {
-        let ways: usize = [&self.roads, &self.paths, &self.walks].iter().flat_map(|w| w.iter()).map(|r| 200 + r.line.len() * 16).sum();
+        let ways: usize = [&self.roads, &self.paths, &self.walks, &self.trails].iter().flat_map(|w| w.iter()).map(|r| 200 + r.line.len() * 16).sum();
         let houses: usize = self.buildings.iter().map(|b| 220 + b.ring.len() * 16 + b.tags.len() * 90).sum();
-        (ways + houses + self.land.iter().map(|l| 100 + l.ring.len() * 16).sum::<usize>() + self.lots.iter().map(|l| 40 + l.len() * 16).sum::<usize>() + self.junctions.len() + self.water.weight() + self.stood.weight()) as u64
+        (ways + houses + self.land.iter().map(|l| 100 + l.ring.len() * 16).sum::<usize>() + self.lots.iter().map(|l| l.weight()).sum::<usize>() + self.junctions.len() + self.water.weight() + self.stood.weight()) as u64
     }
 }
 /// bytes that are read between two breaths: a millisecond of a slow machine
 const READ: usize = 40_000;
 
+/// what a trail is made of (`trailPaving` of world/trail.ts), or a railway: that is its `name`. What nobody has said anything of is earth: it is nearly always the wild one.
+fn trail(b: &Value, rail: bool) -> Option<Road> {
+    let line = line(b)?;
+    let kind = b["kind"].as_str().unwrap_or("");
+    if rail || kind == "rail" { return Some(Road { name: "rail".into(), line, half: 1.7, ..Road::default() }) }
+    let word = |k: &str| b[k].as_str().unwrap_or("").split(';').next().unwrap_or("").trim().to_lowercase();
+    let name = match word("surface").as_str() {
+        "" => if matches!(word("trailblazed").as_str(), "paved" | "sealed") { "paved" } else { "dirt" },
+        "asphalt" | "concrete" | "paved" | "paving_stones" | "concrete:plates" | "metal" | "wood" | "chipseal" | "sealed" => "paved",
+        "gravel" | "fine_gravel" | "pebblestone" | "compacted" | "unpaved" | "cobblestone" | "sett" => "gravel",
+        s if s.contains("asphalt") || s.contains("concrete") || (s.contains("pav") && s != "grass_paver") => "paved",
+        s if s.contains("gravel") || s.contains("compact") => "gravel",
+        _ => "dirt",
+    };
+    let wide = b["width_m"].as_f64().filter(|w| *w > 0.0).unwrap_or(match kind { "cycleway" => 2.0, "bridleway" => 1.6, "pedestrian" => 3.0, _ => 1.4 });
+    Some(Road { name: name.into(), line, half: wide.clamp(0.6, 6.0) / 2.0, ..Road::default() })
+}
 fn building(b: &Value) -> Option<Building> {
     let ring = ring(b)?;
     let k = ring.len() as f64;
@@ -170,12 +189,14 @@ mod tests {
     #[test]
     fn a_file_says_the_same_as_a_manifest() {
         let t = r#"{ "pois": [{"name": "a \"]} b", "x": [1, {"y": []}]}], "branches": [{"id": "r1", "name": "Main \u00c4 Street", "highway": "residential", "lanes": 2, "profile": [[1, 2], [3, 4]], "length_m": 100, "coords": [[0, 0, 1], [100, 0, 1]]}, {"id": "r2", "highway": "primary", "coords": [[0, 5, 1]]}],
-            "sidewalks": [{"kind": "crossing", "width_m": 2, "marked": true, "coords": [[1, 1, 0], [2, 2, 0]]}], "buildings": [{"ring": [[0, 0], [10, 0], [10, 10]], "height_m": 7, "area_m2": 50, "tags": {"building": "house", "addr:street": "x", "building:levels": 2}}],
+            "sidewalks": [{"kind": "crossing", "width_m": 2, "marked": true, "coords": [[1, 1, 0], [2, 2, 0]]}], "trails": [{"kind": "path", "surface": "fine_gravel", "coords": [[1, 1, 0], [2, 2, 0]]}, {"kind": "footway", "coords": [[1, 1, 0], [2, 2, 0]]}], "rail": [{"kind": "rail", "coords": [[1, 1, 0], [2, 2, 0]]}], "parking": [{"kind": "surface", "ring": [[0, 0], [9, 0], [9, 9], [0, 0]], "holes": [[[1, 1], [2, 1], [2, 2]]]}], "buildings": [{"ring": [[0, 0], [10, 0], [10, 10]], "height_m": 7, "area_m2": 50, "tags": {"building": "house", "addr:street": "x", "building:levels": 2}}],
             "landuse": [{"class": "farmland", "ring": [[0, 0], [1, 0], [1, 1]]}, {"class": "beach", "ring": [[0, 0], [1, 0], [1, 1]]}], "intersections": {"list": [{"x": 1, "y": 2, "control": "stop", "approaches": [{"road": "r1", "s": 3, "sgn": 1}]}]}, "water": {"areas": []}, "last": -1.5e3 }"#;
         let (a, b) = (read(t, true).unwrap(), Part::of(&serde_json::from_str(t).unwrap(), &Bridges::default()));
         for p in [&a, &b] {
             assert_eq!((p.roads.len(), p.walks.len(), p.buildings.len(), p.land.len()), (1, 1, 1, 1));
             assert_eq!((p.roads[0].name.as_str(), p.roads[0].line.clone(), p.walks[0].marked), ("Main \u{c4} Street", vec![[0.0, 0.0], [100.0, 0.0]], true));
+            assert_eq!(p.trails.iter().map(|t| (t.name.as_str(), t.half)).collect::<Vec<_>>(), [("gravel", 0.7), ("dirt", 0.7), ("rail", 1.7)]);
+            assert_eq!((p.lots.len(), p.lots[0].len(), p.lots[0].holes.len()), (1, 3, 1));
             assert_eq!((p.buildings[0].tag("building"), p.buildings[0].tag("building:levels"), p.buildings[0].tag("addr:street")), ("house", "2", ""));
         }
         assert!(a.junctions.contains("J 1 2 stop") && a.water.ponds.is_empty());
