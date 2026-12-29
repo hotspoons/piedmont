@@ -2,7 +2,8 @@
 //! (`bridgemesh.ts`, abridged: piers stand square to the deck, and a bridge is not made like the one it runs into).
 //! Every piece of a map must build the same bridge, so what a tile cannot know of the ground elsewhere decides nothing
 //! but how far down a pier goes.
-use crate::{bridge::{Deck, On, Row}, plan::Plan};
+use crate::{bridge::{Deck, On, Row}, plan::Plan, stand::Post};
+use piedmont_core::Long;
 use serde_json::Value;
 
 type P = [f64; 2];
@@ -91,16 +92,20 @@ fn depths(kind: Kind, l: f64, on: On) -> P {
 }
 
 /// A flat piece of a bridge, its corners in turn as seen from outside. `paved`: what is driven on, which is drawn as a
-/// road; not `seen`: only there to be hit; not `solid`: only to be seen
-pub struct Face { pub at: [S; 4], pub tint: S, pub paved: bool, pub seen: bool, pub solid: bool }
+/// road; not `seen`: only there to be hit; not `solid`: only to be seen; `rail`: it is
+/// of the parapet or railing after that cut of the deck, on its left (0) or its right (1), and goes when that breaks
+#[derive(Clone)]
+pub struct Face { pub at: [S; 4], pub tint: S, pub paved: bool, pub seen: bool, pub solid: bool, pub rail: Option<(u32, u8)> }
 fn less(a: S, b: S) -> S { [a[0] - b[0], a[1] - b[1], a[2] - b[2]] }
 fn plus(a: S, b: S, t: f64) -> S { [a[0] + b[0] * t, a[1] + b[1] * t, a[2] + b[2] * t] }
 fn cross(a: S, b: S) -> S { [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]] }
 fn unit(a: S) -> S { let l = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt().max(1e-9); a.map(|v| v / l) }
 struct Out(Vec<Face>);
 impl Out {
-    fn face(&mut self, at: [S; 4], tint: S, solid: bool) { self.0.push(Face { at, tint, paved: false, seen: true, solid }) }
-    fn hit(&mut self, at: [S; 4]) { self.0.push(Face { at, tint: SHADE, paved: false, seen: false, solid: true }) }
+    fn face(&mut self, at: [S; 4], tint: S, solid: bool) { self.0.push(Face { at, tint, paved: false, seen: true, solid, rail: None }) }
+    /// all since `n` is a parapet or a railing
+    fn rail(&mut self, n: usize, k: usize, side: usize) { for f in &mut self.0[n..] { f.rail = Some((k as u32, side as u8)) } }
+    fn hit(&mut self, at: [S; 4]) { self.0.push(Face { at, tint: SHADE, paved: false, seen: false, solid: true, rail: None }) }
     /// a bar from a to b, `w` wide and `h` high; its ends stay open
     fn bar(&mut self, a: S, b: S, w: f64, h: f64, tint: S) {
         let way = unit(less(b, a));
@@ -186,13 +191,14 @@ pub fn shape(plan: &Plan, d: &Deck, mine: &dyn Fn(usize) -> bool, ground: &dyn F
             let rim = edge + side * PARAPET;
             let wall = shut && matches!(work.rail, Rail::Barrier | Rail::Balustrade);
             let top = if wall { up + if work.rail == Rail::Balustrade { 1.0 } else { 0.85 } } else { up };
+            let first = out.0.len();
             if wall {
                 out.face(both([v(a, edge, up), v(a, edge + side * 0.06, top), v(b, edge + side * 0.06, top), v(b, edge, up)]), light, true);
                 out.face(both([v(a, edge + side * 0.06, top), v(a, rim, top), v(b, rim, top), v(b, edge + side * 0.06, top)]), light, true);
                 if work.rail == Rail::Balustrade { out.bar(v(a, edge + side * 0.17, top + 0.05), v(b, edge + side * 0.17, top + 0.05), 0.42, 0.14, light) }
-            } else {
-                out.face(both([v(a, edge, up), v(a, rim, up), v(b, rim, up), v(b, edge, up)]), light, true);
-                if shut {
+                out.face(both([v(a, rim, top), v(a, rim, up), v(b, rim, up), v(b, rim, top)]), light, true);
+            } else if shut {
+                {
                     out.hit(both([v(a, edge, up), v(a, edge, 1.1), v(b, edge, 1.1), v(b, edge, up)]));
                     out.hit(both([v(a, edge, 1.1), v(a, rim, 1.1), v(b, rim, 1.1), v(b, edge, 1.1)]));
                     let mut line = |y: f64, w: f64, h: f64, tint: S| out.bar(v(a, edge + side * 0.15, up + y), v(b, edge + side * 0.15, up + y), w, h, tint);
@@ -201,7 +207,10 @@ pub fn shape(plan: &Plan, d: &Deck, mine: &dyn Fn(usize) -> bool, ground: &dyn F
                     else { line(0.58, 0.05, 0.31, ZINC) }
                 }
             }
-            out.face(both([v(a, rim, top), v(a, rim, -slab), v(b, rim, -slab), v(b, rim, top)]), light, true);
+            out.rail(first, k, i);
+            // (what is under a parapet is seen once that is gone)
+            out.face(both([v(a, edge, up), v(a, rim, up), v(b, rim, up), v(b, edge, up)]), light, true);
+            out.face(both([v(a, rim, up), v(a, rim, -slab), v(b, rim, -slab), v(b, rim, up)]), light, true);
         }
         // the posts of its rails
         if work.rail != Rail::Barrier {
@@ -212,8 +221,10 @@ pub fn shape(plan: &Plan, d: &Deck, mine: &dyn Fn(usize) -> bool, ground: &dyn F
                     if !shuts[i] { continue }
                     let up = if walk > 0.0 { 0.15 } else { 0.0 };
                     let (w, h, t) = match work.rail { Rail::Balustrade => (0.46, 1.16, light), Rail::Railing => (0.06, 1.1, if work.paint == CONCRETE { ZINC } else { work.paint }), _ if kind == Timber => (0.14, 1.0, WOOD), _ => (0.11, 0.72, ZINC) };
+                    let first = out.0.len();
                     out.bar(v(&q, edge + side * 0.15, up), v(&q, edge + side * 0.15, up + h), w, w, t);
                     if work.rail == Rail::Balustrade { let c = |x: f64, z: f64| { let p = v(&q, edge + side * 0.15 + x * 0.23, up + h); [p[0] + q.d[0] * z * 0.23, p[1], p[2] + q.d[1] * z * 0.23] }; out.face([c(-1.0, -1.0), c(1.0, -1.0), c(1.0, 1.0), c(-1.0, 1.0)], light, false) }
+                    out.rail(first, k, i);
                 }
             }
         }
@@ -313,6 +324,16 @@ pub fn shape(plan: &Plan, d: &Deck, mine: &dyn Fn(usize) -> bool, ground: &dyn F
     out.0
 }
 
+/// The parapet or railing of a deck from one cut to the next, as something to be hit. What each takes is what such things are
+/// tested for: a concrete one holds a lorry, a guard rail a car that comes at a slant, a railing somebody who leans on it.
+pub fn rail(d: &Deck, k: usize, side: u8) -> Post {
+    let (s, i) = (if side > 0 { 1.0 } else { -1.0 }, usize::from(side));
+    let (a, b, o, up) = (&d.rows[k], &d.rows[k + 1], d.out()[i] + s * 0.15, if d.walk[i] > 0.0 { 0.15 } else { 0.0 });
+    let (p, q) = (a.across(o), b.across(o));
+    let l = (q[0] - p[0]).long(q[1] - p[1]);
+    let (kj, high, kg) = match d.work.rail { Rail::Barrier => (600.0, 0.85, 500.0), Rail::Balustrade => (300.0, 1.14, 450.0), Rail::Guard => (140.0, 1.1, 25.0), Rail::Railing => (35.0, 1.1, 30.0) };
+    Post { run: [(q[0] - p[0]) / 2.0, (q[1] - p[1]) / 2.0], ..Post::new([(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0], a.y.min(b.y) + up, 0.15, high + (a.y - b.y).abs()).breaks(kj, kg * l) }
+}
 type At<'a> = &'a dyn Fn(f64) -> (usize, Row);
 /// the cables of a bridge that hangs from two towers
 #[allow(clippy::too_many_arguments)]

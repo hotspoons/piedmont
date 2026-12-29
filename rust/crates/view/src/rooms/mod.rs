@@ -1,0 +1,221 @@
+//! The rooms of a building that somebody comes near (`world/interiors/` of the web game). `open` makes, in many short
+//! steps and off the clock, what the engine needs of it (its doors, its walls and floors: `piedmont_engine::doors`) and
+//! what the renderer needs: the building itself with its doorways cut open, the leaves of its doors, the rooms, their
+//! furniture and their lamps. x east, y NORTH, z up in here, as in building.rs; only the last step turns it round.
+//!
+//! doorplan and rooms: plan.rs, shell.rs. cut: cut.rs. partitions, stairs, furnish, things: the files of that name.
+mod cut;
+mod furnish;
+mod partitions;
+mod plan;
+mod shell;
+mod stairs;
+mod things;
+use crate::{building::*, drives::{floor, Garage, Town}, house::{offset, sound, Build, Detail, Mass, Told, What}};
+use cut::{carve, corners, sew, Hole, Tri, Vert};
+use piedmont_core::Long;
+use piedmont_engine::{doors::{self, Home, Id, Kind}, files::breath, plan::ears, site::Tile};
+use piedmont_render::{way, House, Inner, Lamp, Leaf};
+use plan::{Laid, Room, Rooms, Use};
+use rapier::prelude::*;
+use piedmont_engine::rapier3d as rapier;
+use std::sync::Arc;
+
+/// what a face is, as shaders/house.wgsl has it: something in a room, or plain paint
+const ROOM: f32 = 30.0;
+const PLAIN: f32 = 12.0;
+
+/// an upright box: its middle, the way `half[0]` goes, its half sizes, and from how high to how high
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Boxed { pub c: P, pub u: P, pub half: P, pub z: P }
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Doorway { pub w: f64, pub h: f64 }
+/// A flat face and the way it looks. `glow`: 0 nothing, 1 the day outside a window, 2 a lamp; `laid`: what a floor is, and
+/// the way it runs; `inside`: lit as a room is.
+#[derive(Clone, Debug)]
+pub(crate) struct Face { pub v: Vec<S>, pub n: S, pub tint: S, pub glow: f64, pub laid: Option<(Laid, P)>, pub inside: bool }
+impl Face {
+    pub fn new(v: &[S], n: S, tint: S) -> Face { Face { v: v.to_vec(), n, tint, glow: 0.0, laid: None, inside: true } }
+    pub fn cut_up(self, out: &mut Vec<Tri>) {
+        let l = self.n.iter().map(|v| v * v).sum::<f64>().sqrt().max(1e-9);
+        let n = way([self.n[0] / l, self.n[2] / l, -self.n[1] / l].map(|v| v as f32));
+        let tint = paint(self.tint);
+        let kind = if self.inside { [ROOM, self.laid.map_or(0.0, |l| l.0 as u8 as f32), self.glow as f32, 0.0] } else { [PLAIN, 0.0, 0.0, 0.0] };
+        let vert = |p: &S| { let u = self.laid.map_or([1.0, 0.0], |l| l.1); Vert { at: *p, say: [p[0] * u[0] + p[1] * u[1], p[1] * u[0] - p[0] * u[1], 0.0, 0.0, -1e4, 0.0] } };
+        for i in 1..self.v.len().saturating_sub(1) { out.push(Tri { v: [vert(&self.v[0]), vert(&self.v[i]), vert(&self.v[i + 1])], n, tint, kind }) }
+    }
+}
+/// a colour as a corner has it, out of one a screen shows
+fn paint(c: S) -> [u8; 4] { let light = |c: f64| (if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }).min(0.86); let t = c.map(|c| (light(c).sqrt() * 255.0).round() as u8); [t[0], t[1], t[2], 255] }
+
+/// what of an outline is where `f` is not over 0, for an `f` that is straight
+fn clip(ring: &[P], f: impl Fn(P) -> f64) -> Vec<P> {
+    let mut out = vec![];
+    for i in 0..ring.len() {
+        let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+        let (da, db) = (f(a), f(b));
+        if da <= 0.0 { out.push(a) }
+        if (da < 0.0 && db > 0.0) || (da > 0.0 && db < 0.0) { let t = da / (da - db); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]) }
+    }
+    out
+}
+/// an outline `d` metres further in, or out where that is less than nothing; none where nothing sound is left of it
+fn inset(ring: &[P], d: f64) -> Option<Vec<P>> { offset(ring, -d).filter(|q| sound(ring, q) && piedmont_engine::plan::area(q) > 1.0) }
+
+/// Which corners and faces of a piece one building is: so many of its plain faces' indices, and of its fronts'.
+fn tris(b: &Build) -> (Vec<Tri>, Vec<Tri>) { let of = |idx: &[u32]| idx.chunks_exact(3).map(|t| Tri::of([&b.v[t[0] as usize], &b.v[t[1] as usize], &b.v[t[2] as usize]])).collect(); (of(&b.idx), of(&b.fronts)) }
+fn flat(t: &[Tri]) -> Vec<House> { t.iter().flat_map(Tri::corners).collect() }
+/// the middle and half as long as it is, of a box's shape
+fn cuboid(b: &Boxed) -> (Pose, SharedShape) { (Pose::from_parts(Vector::new(b.c[0] as f32, ((b.z[0] + b.z[1]) / 2.0) as f32, -b.c[1] as f32), Rotation::from_rotation_y(b.u[1].atan2(b.u[0]) as f32)), SharedShape::cuboid(b.half[0] as f32, ((b.z[1] - b.z[0]) / 2.0) as f32, b.half[1] as f32)) }
+fn mesh(t: impl Iterator<Item = [S; 3]>) -> Option<SharedShape> {
+    let v: Vec<_> = t.flatten().map(|p| Vector::new(p[0] as f32, p[2] as f32, -p[1] as f32)).collect();
+    let idx: Vec<[u32; 3]> = (0..v.len() as u32 / 3).map(|i| [i * 3, i * 3 + 1, i * 3 + 2]).collect();
+    if idx.is_empty() { return None }
+    SharedShape::trimesh_with_flags(v, idx, TriMeshFlags::DELETE_DEGENERATE_TRIANGLES).ok()
+}
+/// all that is over the rooms, as solid as it was
+fn roof(ring: &[P], [lo, hi]: P) -> Option<SharedShape> {
+    let n = ring.len();
+    let sides = (0..n).flat_map(|i| { let (a, b) = (ring[i], ring[(i + 1) % n]); let p = |q: P, z: f64| [q[0], q[1], z]; [[p(a, lo), p(b, lo), p(b, hi)], [p(a, lo), p(b, hi), p(a, hi)]] });
+    let e = ears(ring);
+    mesh(sides.chain(e.iter().map(|t| t.map(|i| [ring[i][0], ring[i][1], hi]))).chain(e.iter().map(|t| [t[0], t[2], t[1]].map(|i| [ring[i][0], ring[i][1], lo]))).collect::<Vec<_>>().into_iter())
+}
+
+/// Building `i` of a town, hollow; none where there is no way into it.
+pub async fn open(t: &Tile, town: &Town, i: usize) -> Option<(Arc<Home>, Box<Inner>)> {
+    let b = &town.plan.buildings[i];
+    let ground = |x: f64, y: f64| t.beside(x, -y);
+    let h = town.house(i);
+    let garage = h.garage.map(|g| Garage { z: floor(&b.ring.iter().map(|p| [p[0], -p[1]]).collect::<Vec<_>>(), &g, &ground), ..g });
+    breath().await;
+    // the very faces that are drawn, and what they are
+    let mut out = Build { told: Some(Told::default()), ..Build::default() };
+    out.building(b, &ground, h.street, garage, Detail::Whole);
+    let Told { mass: Some(mut mass), notes } = out.told.take()? else { return None };
+    if mass.street.is_none() { let c = [b.mid[0], b.mid[1]]; mass.street = town.plan.road_at(c[0], c[1], 90.0).map(|r| [r.2[0], -r.2[1]]) }
+    breath().await;
+    // (its own outline is no obstacle: what is asked for is in front of a wall)
+    let near: Vec<Vec<P>> = town.plan.homes(b.mid[0], b.mid[1], 80.0).filter(|o| o.mid != b.mid).map(|o| o.ring.iter().map(|p| [p[0], -p[1]]).collect()).collect();
+    let blocked = |x: f64, y: f64| piedmont_engine::plan::within(&mass.ring, x, y) || near.iter().any(|r| piedmont_engine::plan::within(r, x, y));
+    let it = plan::rooms(&mass, &notes, &ground, &blocked)?;
+    breath().await;
+    let shell = shell::shell(&it, &ground);
+    breath().await;
+
+    /* ---- what is drawn ---- */
+    let (mut plain, fronts) = tris(&out);
+    // the wall gives way behind every door; the door that is drawn in front of it is lifted off whole
+    let wall: Vec<Hole> = it.doors.iter().map(|d| shell::hole(d, 0.3, 0.3)).collect();
+    let square = |t: &Tri, h: &Hole| (f64::from(t.n[0]) * h.n[0] - f64::from(t.n[2]) * h.n[1]).abs() > 0.9 * 32767.0;
+    let is = |t: &Tri, k: [f32; 2]| t.kind[0] == k[0] || t.kind[0] == k[1];
+    let mut leaves: Vec<Vec<Tri>> = vec![vec![]; it.doors.len()];
+    plain.retain(|t| !is(t, [23.0, 24.0]) || { let m = t.mid(); let d = it.doors.iter().position(|d| d.drawn && (d.at[0] - m[0]).long(d.at[1] - m[1]) < d.w / 2.0 + 0.3); if let Some(d) = d { leaves[d].push(*t) } d.is_none() });
+    let mut cut = |all: Vec<Tri>| -> Vec<Tri> {
+        // only the wall it is in: not the walk in front of it, nor a neighbour's roof
+        let (hit, rest): (Vec<Tri>, Vec<Tri>) = all.into_iter().partition(|t| is(t, [8.0, 11.0]) || t.kind[0] < 7.5);
+        let was = corners(&hit);
+        let mut hit = hit;
+        for (i, h) in wall.iter().enumerate() {
+            let (mine, other): (Vec<Tri>, Vec<Tri>) = hit.into_iter().partition(|t| square(t, h) && h.meets(t));
+            let (left, taken) = carve(mine, &[*h]);
+            hit = other;
+            hit.extend(left);
+            if leaves[i].is_empty() || !it.doors[i].drawn { leaves[i].extend(taken.into_iter().flatten()) }
+        }
+        let mut out = sew(hit, &was);
+        out.extend(rest);
+        out
+    };
+    let plain = cut(plain);
+    let front = cut(fronts);
+    breath().await;
+    let mut show = flat(&plain);
+    show.extend(flat(&shell.front));
+    let ground_floor = show.len() as u32;
+    show.extend(flat(&front));
+    let rooms = flat(&[&shell.faces[..], &shell.floors[..]].concat());
+    breath().await;
+    let trade = furnish::trade(["shop", "amenity", "office"].iter().map(|k| (*k, b.tag(k))).filter(|k| !k.1.is_empty()).map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().iter().map(String::as_str));
+    let seed = (mass.ring[0][0] * 0.731 + mass.ring[0][1] * 1.377).abs() % 1000.0;
+    let stuff = furnish::furnish(&it, seed, trade, mass.height <= 5.2).await;
+    breath().await;
+    let mut boxes = vec![];
+    for (n, s) in stuff.iter().enumerate() { boxes.extend(blocks(s)); if n % 24 == 23 { breath().await } }
+
+    /* ---- and what is solid ---- */
+    let (mut solid, over) = shell::solids(&mass, &notes, &it);
+    solid.extend(stuff.iter().filter(|s| s.solid).map(|s| Boxed { c: [s.at[0] + s.f[0] * s.size[1] / 2.0, s.at[1] + s.f[1] * s.size[1] / 2.0], u: [s.f[1], -s.f[0]], half: [s.size[0] / 2.0, s.size[1] / 2.0], z: [s.z, s.z + s.size[2]] }));
+    breath().await;
+    let mut walls = vec![SharedShape::compound(solid.iter().map(cuboid).collect())];
+    walls.extend(roof(&mass.ring, over));
+    breath().await;
+    let floor = mesh(shell.floors.iter().map(|t| t.v.map(|v| v.at)).chain(shell.slopes.iter().copied()));
+    breath().await;
+    let turn = |r: &[P]| r.iter().map(|p| [p[0], -p[1]]).collect::<Vec<_>>();
+    let of = |i: usize, f: fn(f64, f64) -> f64| b.ring.iter().map(|p| p[i]).reduce(f).unwrap_or(0.0);
+    let id: Id = b.mid.map(f64::to_bits);
+    let stand = |at: P, n: P, z: f64| ([at[0] + n[0] * 1.3, z, -(at[1] + n[1] * 1.3)], n[0].atan2(n[1]));
+    let home = Home {
+        id, key: t.key, lo: [of(0, f64::min), of(1, f64::min)], hi: [of(0, f64::max), of(1, f64::max)],
+        doors: it.doors.iter().map(|d| doors::Door { kind: d.kind, at: [d.at[0], d.z, -d.at[1]], out: [d.n[0], -d.n[1]], wide: d.w, high: d.h, garage: d.garage, room: d.room }).collect(),
+        rooms: it.rooms.iter().map(|r| doors::Room { ring: turn(&r.ring), holes: r.holes.iter().map(|h| turn(h)).collect(), floor: r.floor, ceiling: r.ceiling, level: r.level }).collect(),
+        walls, floor, lift: it.lift.as_ref().and_then(|l| Some(doors::Lift { low: stand(l.at, l.n, it.rooms.iter().find(|r| r.level == 0 && !r.holes.is_empty())?.floor), roof: stand(l.roof.0, l.roof.1, l.roof.2) })),
+    };
+    let lamps = it.rooms.iter().map(|r| (r.level, lit(r))).collect::<Vec<_>>();
+    let round = { let (m, z) = ([(home.lo[0] + home.hi[0]) / 2.0, (home.lo[1] + home.hi[1]) / 2.0], (mass.foot + mass.base + mass.height) / 2.0); ([m[0] as f32, z as f32, m[1] as f32], ((home.hi[0] - home.lo[0]).long(home.hi[1] - home.lo[1]) / 2.0).long(mass.height / 2.0 + 3.0) as f32) };
+    let inner = Inner { show, plain: ground_floor, rooms, leaves: it.doors.iter().zip(leaves).map(|(d, l)| hang(&it, d, l)).collect(), things: boxes, lamps, round };
+    Some((Arc::new(home), Box::new(inner)))
+}
+/// a thing's boxes, as the renderer has them: a cube by its matrix, and its colour in linear light
+fn blocks(t: &furnish::Thing) -> Vec<piedmont_render::Block> {
+    let a = [t.f[1], -t.f[0]];
+    things::bits(t.what, t.size, t.seed).iter().map(|b| {
+        let (h, m) = ([0, 1, 2].map(|i| (b.hi[i] - b.lo[i]) / 2.0), [0, 1, 2].map(|i| (b.hi[i] + b.lo[i]) / 2.0));
+        let at = [t.at[0] + a[0] * m[0] + t.f[0] * m[1], t.at[1] + a[1] * m[0] + t.f[1] * m[1], t.z + m[2]];
+        let v = |x: f64, y: f64, z: f64, w: f64| [x as f32, z as f32, -y as f32, w as f32];
+        let p = paint(b.tint).map(|c| (f32::from(c) / 255.0).powi(2));
+        let m = [v(a[0] * h[0], a[1] * h[0], 0.0, 0.0), v(0.0, 0.0, h[2], 0.0), v(t.f[0] * h[1], t.f[1] * h[1], 0.0, 0.0), v(at[0], at[1], at[2], 1.0)];
+        piedmont_render::Block { m: std::array::from_fn(|i| m[i / 4][i % 4]), tint: [p[0], p[1], p[2], 1.0] }
+    }).collect()
+}
+/// Its lamps hang under the ceiling and shine down, so that the ceiling beside one is not burnt out.
+fn lit(r: &Room) -> Vec<Lamp> {
+    // what falls on the floor under one; a street lamp's pool is about 4
+    let lux = match r.usage { Use::Home => 0.7, Use::Garage => 0.4, Use::Hall => 0.5, Use::Shop => 1.2, Use::Lobby => 0.8, Use::Upstairs => 0.6, Use::Office => 1.0 };
+    let z = (r.ceiling - 0.25).max(r.floor + 1.8);
+    let h = z - r.floor;
+    let k = (lux * h * h).min(45.0);
+    plan::lamps(r).into_iter().take(24).map(|p| Lamp { at: [p[0] as f32, z as f32, -p[1] as f32], range: (h * 2.6).max(7.0) as f32, dir: [0.0, -1.0, 0.0], inner: 0.8, colour: [k, k * 0.86, k * 0.66].map(|v| v as f32), outer: 0.04, glass: [0.0; 3], wide: 0.0 }).collect()
+}
+/// sections to a door that lifts
+const SECTIONS: usize = 4;
+/// The leaf of a door, or its halves or its sections: the front of it is what was cut out, over a plain slab. Each knows how it moves.
+fn hang(it: &Rooms, d: &plan::Door, front: Vec<Tri>) -> Vec<Leaf> {
+    let whole = shell::hole(d, 0.3, 0.3);
+    let along = [-d.n[1], d.n[0]];
+    let parts: Vec<(f64, Hole)> = match d.kind {
+        Kind::Hinge => vec![(0.0, whole)],
+        Kind::Slide => [-1.0, 1.0].map(|s| { let h = whole.half[0] / 2.0; (s, Hole { c: [whole.c[0] + along[0] * s * h, whole.c[1] + along[1] * s * h, whole.c[2]], half: [h, whole.half[1], whole.half[2]], ..whole }) }).to_vec(),
+        Kind::Lift => (0..SECTIONS).map(|i| { let hh = whole.half[1] / SECTIONS as f64; let mid = (2 * i + 1) as f64 * hh; (mid, Hole { c: [whole.c[0], whole.c[1], d.z + mid], half: [whole.half[0], hh, whole.half[2]], ..whole }) }).collect(),
+    };
+    let head = it.rooms[d.room].ceiling - d.z - d.h - 0.05;
+    parts.into_iter().map(|(part, h)| {
+        let mut v = vec![];
+        slab(&h, d, [-0.05, if d.drawn { 0.02 } else { -0.006 }], &mut v);
+        // (what was drawn is a little wider than the hole: a frame, which goes with the door)
+        let wide = Hole { half: [h.half[0] + if d.kind == Kind::Slide { 0.0 } else { 0.15 }, h.half[1] + if d.kind == Kind::Lift { 0.0 } else { 0.15 }, h.half[2]], ..h };
+        v.extend(carve(front.clone(), &[wide]).1.into_iter().flatten());
+        Leaf { v: flat(&v), kind: match d.kind { Kind::Hinge => 0, Kind::Slide => 1, Kind::Lift => 2 }, part: part as f32, at: [d.at[0] as f32, d.z as f32, -d.at[1] as f32], out: [d.n[0] as f32, -d.n[1] as f32], size: [d.w as f32, d.h as f32], head: head.clamp(0.08, 0.24) as f32 }
+    }).collect()
+}
+fn slab(h: &Hole, d: &plan::Door, z: P, out: &mut Vec<Tri>) {
+    let a = [-d.n[1], d.n[0]];
+    let p = |u: f64, up: f64, o: f64| { let c = [d.at[0], d.at[1]]; let mid = (h.c[0] - c[0]) * a[0] + (h.c[1] - c[1]) * a[1]; let u = mid + u * h.half[0]; [c[0] + a[0] * u + d.n[0] * o, c[1] + a[1] * u + d.n[1] * o, h.c[2] + up * h.half[1]] };
+    let (n, m) = ([d.n[0], d.n[1], 0.0], [a[0], a[1], 0.0]);
+    let back = |v: S| v.map(|v| -v);
+    let mut put = |v: [S; 4], n: S, inside: bool| Face { inside, ..Face::new(&v, n, d.tint) }.cut_up(out);
+    put([p(-1.0, -1.0, z[1]), p(1.0, -1.0, z[1]), p(1.0, 1.0, z[1]), p(-1.0, 1.0, z[1])], n, false);
+    put([p(-1.0, -1.0, z[0]), p(1.0, -1.0, z[0]), p(1.0, 1.0, z[0]), p(-1.0, 1.0, z[0])], back(n), true);
+    for s in [-1.0, 1.0] { put([p(s, -1.0, z[0]), p(s, -1.0, z[1]), p(s, 1.0, z[1]), p(s, 1.0, z[0])], if s > 0.0 { m } else { back(m) }, false) }
+    for s in [-1.0, 1.0] { put([p(-1.0, s, z[0]), p(1.0, s, z[0]), p(1.0, s, z[1]), p(-1.0, s, z[1])], [0.0, 0.0, s], false) }
+}

@@ -18,8 +18,8 @@ struct V { @builtin(position) clip: vec4f, @location(0) uv: vec2f, @location(1) 
 }
 @fragment fn fragment(v: V) { if (textureSample(card_sheet, around, v.uv, i32(v.kind)).a * 1.2 < dither(v.clip.xy) * 0.8 + 0.15) { discard; } }
 #else
-@vertex fn vertex(@location(0) p: vec3f, @location(1) n: vec4f, @location(2) uv: vec2f, @location(3) off: vec4f, @location(4) own: vec4f, @location(5) place: vec4f, @location(6) marks: vec4u, @location(7) turn: vec2f) -> V {
-  let t = tree(place, marks, turn);
+@vertex fn vertex(@location(0) p: vec3f, @location(1) n: vec4f, @location(2) uv: vec2f, @location(3) off: vec4f, @location(4) own: vec4f, @location(5) place: vec4f, @location(6) marks: vec4u, @location(7) turn: vec2f, @location(8) lean: vec2f) -> V {
+  var t = tree(place, marks, turn); t.lean = lean;
 #if LEAF
   let k = keep(dots(t.at, t.own), 90.0, 20.0, 0.12);
   return V(sight * vec4f(sprig(t, p, off, own, k, true, sqrt(max(k, 0.4))), 1), uv, t.kind);

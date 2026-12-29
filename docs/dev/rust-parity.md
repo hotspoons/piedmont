@@ -38,7 +38,7 @@ Each is nearly alone in its files.
 
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
-| Keys and pad for car, foot, wheels, boats, aircraft | `game/move/gameinput.ts`, `session/gamesettings.ts` | There. The left trigger opens no map: the D-pad's down does | | |
+| Keys and pad for car, foot, wheels, boats, aircraft | `game/move/gameinput.ts`, `session/gamesettings.ts` | There. The left trigger opens no map: the D-pad's down does. The page reads pads a browser has no mapping for (Chrome on a Mac) by the web game's own rules, `web/pads.ts`; tried with made-up pads, not yet with a real one | | |
 | D-pad left and right go through vehicles, unless a game has them | `main.ts`, `session/programmenu.ts` | There |  |  |
 | Rebinding, "put every key back" | `ui/gamemenu.ts` | Missing | M | `view/menu.rs`, `engine/input.rs`, `app/window.rs` |
 | Rumble | `@apex/engine` Haptics | Missing. The library for pads has none on a Mac | S | `app/pad.rs`, `web/main.ts` |
@@ -109,6 +109,7 @@ Each is nearly alone in its files.
 
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
+| Things that break: trees, poles, signs, fences, barriers, railings | `world/physics.ts`, `worldbodies.ts` | In, by one rule of energy; a loose piece does not touch vehicles; it is not heard as what it is | - | `engine/wreck.rs`, `view/props.rs` |
 | Missiles, machine gun, explosions | `game/combat/` | Missing | L | see above |
 | Races: gates, countdown, times | `game/race/` | Missing | M | see above |
 | Loops and ramps on real roads | `game/stunt/` | Missing | L | see above |

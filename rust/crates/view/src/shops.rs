@@ -2,7 +2,7 @@
 //! the ground falls away under the low end the walk stays level and ends in a low wall. Many of them have a shingled roof
 //! along the front with gables in it, siding over a white band with shallow arches, brick piers, and a covered walk with
 //! the glass set back behind it. In the web game's frame: x east, y NORTH, z up. All that varies comes from where it stands.
-use crate::{building::*, drives::Town, house::Build};
+use crate::{building::*, drives::{floor, Garage, Town}, house::{Build, Detail}};
 use piedmont_core::Long;
 use piedmont_engine::plan::{area as signed, Building};
 
@@ -91,6 +91,21 @@ pub fn row(b: &Building, i: usize, town: &Town, ground: Ground) -> Option<Row> {
     if hi - lo > FALL { return None }
     let base = hi + 0.1;
     Some(Row::Plain(Stand { base, foot: s.foot.min(base - 0.6), height: (s.base + s.height - base).max(3.0), grounds: s.grounds }))
+}
+impl Build {
+    /// The plan's `i`th building as it stands in its town: a row of shops, or by itself. The same corners in the same order whoever asks.
+    pub fn stands(&mut self, b: &Building, i: usize, town: &Town, ground: Ground, detail: Detail) -> Option<Row> {
+        let row = row(b, i, town, ground);
+        match &row {
+            Some(Row::Village(v)) => v.build(self, detail == Detail::Whole),
+            Some(Row::Plain(s)) => self.raise(b, ground, None, None, detail, Some(s.clone())),
+            None => {
+                let (street, garage) = if detail == Detail::Whole { let h = town.house(i); (h.street, h.garage.map(|g| Garage { z: floor(&b.ring.iter().map(|p| [p[0], -p[1]]).collect::<Vec<_>>(), &g, ground), ..g })) } else { (None, None) };
+                self.building(b, ground, street, garage, detail)
+            }
+        }
+        row
+    }
 }
 fn village(ring: &[P], f: Front, height: f64, ground: Ground, seed: f64) -> Option<Village> {
     let [hi, lo] = f.ground(ground, &[WALK_OUT, 0.4, -1.0, -WALK_IN])?;

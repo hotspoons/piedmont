@@ -128,7 +128,8 @@ fn a_tap_is_the_last_car_and_a_hold_a_new_one() {
     assert!((a[0] - b[0]).hypot(a[2] - b[2]) > 3.0, "{a:?} {b:?}");
     let v = &w.left[0];
     assert!(matches!(&v.what, piedmont_engine::rides::Empty::Car(c) if c.0.state.damage == 0.6));
-    play(&mut g, &["KeyW"], 2.0);
+    // (not as far as the wall: at that speed it would go over)
+    play(&mut g, &["KeyW"], 1.3);
     assert!(g.world.here()[1] < 1.5 && (g.world.here()[0] - a[0]).hypot(g.world.here()[2] - a[2]) > 5.0);
 }
 #[test]
@@ -163,4 +164,22 @@ fn only_so_many_old_ones_are_kept() {
     g.world.place(500.0, 500.0, 0.0);
     for _ in 0..10 { g.frame(1.0 / 60.0); }
     assert_eq!(g.world.left.iter().map(|l| l.n).collect::<Vec<_>>(), old[3..]);
+}
+#[test]
+fn the_light_switch_goes_with_its_vehicle() {
+    let mut g = slab();
+    g.world.set_mode("drive", None).unwrap();
+    play(&mut g, &[], 1.0);
+    let by_night = g.world.lit();
+    play(&mut g, &["KeyL"], 0.1);
+    let said = g.world.lit();
+    assert!((said - by_night).abs() > 0.5, "{said} {by_night}");
+    // out of it and back in it is as it was left
+    g.world.alight().unwrap();
+    assert_eq!(g.world.lit(), said);
+    assert!(g.world.board());
+    assert_eq!((g.world.mode(), g.world.lit()), ("drive", said));
+    // and another, a new one of the same kind too, goes by the night
+    g.world.fresh("drive").unwrap();
+    assert_eq!(g.world.lit(), by_night);
 }

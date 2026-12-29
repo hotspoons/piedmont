@@ -207,12 +207,12 @@ fresh clock, Escape lands on the menu's root with Levels, and `'character'` (ask
 default on foot) puts the figure up. From a console or a bridge: `piedmont.finish` — `open`,
 `result`, `buttons`, `choose(id)`, `draws`.
 
-## The map's double-click
+## Going somewhere from the map
 
-Double-clicking the inset map (or the full-screen map) drops the car on the nearest road to that
-spot, facing along it — the same gradient step the search box and "drive here" take. If you were
-flying you are driving now; the full-screen map closes so you can see where you landed. The
-button, N and Escape still grow and shrink the map. `api.ui.teleport(false)` turns it off.
+A tap on the whole map sets a mark there or takes it away; held for 0.7 s, with a ring that fills, it
+takes the player there. What drives or walks lands on the nearest road, along it; what flies stays in
+the air. `api.ui.teleport(false)` turns it off. The numbers are in
+[controls-port.md](../controls-port.md).
 
 ## Keys, the gamepad, rumble
 

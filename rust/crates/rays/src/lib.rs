@@ -94,6 +94,7 @@ impl Tracer for Rays {
     fn bud(&mut self, _: &Gpu, b: &Bud) { self.world.bud(b.kinds) }
     fn plant(&mut self, g: &Gpu, p: &Plant) { self.world.plant(g, p) }
     fn put(&mut self, g: &Gpu, key: (u32, u32), p: &Piece, photo: &TextureView, cover: &TextureView) { self.world.tile(g, key, p, [photo.clone(), cover.clone()]) }
+    fn lose(&mut self, key: (u32, u32), part: &piedmont_render::Part) { self.world.lose(key, part) }
     fn keep(&mut self, f: &dyn Fn((u32, u32)) -> bool) { self.world.keep(f) }
     fn put_far(&mut self, g: &Gpu, key: (u32, u32, u32), ground: &[Corner], photo: &TextureView, cover: &TextureView) { self.world.land(g, key, ground, [photo.clone(), cover.clone()]) }
     fn keep_far(&mut self, f: &dyn Fn((u32, u32, u32)) -> bool) { self.world.keep_far(f) }

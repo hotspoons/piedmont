@@ -59,11 +59,16 @@ pub struct Wave { pub at: [f32; 3], pub own: [f32; 4], pub uv: [f32; 2] }
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Lamp { pub at: [f32; 3], pub range: f32, pub dir: [f32; 3], pub inner: f32, pub colour: [f32; 3], pub outer: f32, pub glass: [f32; 3], pub wide: f32 }
-pub struct Piece { pub lamps: Vec<Lamp>, /** what stands about and is drawn near by */ pub props: Vec<Thing>, pub ground: Vec<Corner>, pub idx: Vec<u32>, /** the same number for the same `idx`: most of the ground is one grid */ pub grid: u64, pub houses: Vec<House>, pub house_idx: Vec<u32>, /** how many of those are of tunnels, and come first */ pub deep: u32, /** how many of those are of plain houses; the rest are the fronts of larger buildings */ pub plain: u32, pub ways: Vec<Way>, pub way_idx: Vec<u32>, pub water: Vec<Wave>, pub water_idx: Vec<u32>, pub photo: Option<Photo>, pub cover: Option<Vec<Level>>, pub trees: Vec<Tree>, /** each piece of a wire from here to there */ pub wires: Vec<[[f32; 3]; 2]> }
-/// One tree: its foot and how high it is; which kind, how deep in a wood it stands and a number of its own; how far it is turned round, and a quarter of how wide it is against its height.
+pub struct Piece { pub lamps: Vec<Lamp>, /** what stands about and is drawn near by */ pub props: Vec<Thing>, pub ground: Vec<Corner>, pub idx: Vec<u32>, /** the same number for the same `idx`: most of the ground is one grid */ pub grid: u64, pub houses: Vec<House>, pub house_idx: Vec<u32>, /** how many of those are of tunnels, and come first */ pub deep: u32, /** how many of those are of plain houses; the rest are the fronts of larger buildings */ pub plain: u32, pub ways: Vec<Way>, pub way_idx: Vec<u32>, pub water: Vec<Wave>, pub water_idx: Vec<u32>, pub photo: Option<Photo>, pub cover: Option<Vec<Level>>, pub trees: Vec<Tree>, /** each piece of a wire from here to there */ pub wires: Vec<[[f32; 3]; 2]>, /** which of all this is which of the things that stand there and can be broken off */ pub feet: Vec<Foot> }
+/// A part of a piece that belongs to what stands at a place, as `foot` of the engine has it: when that is broken it goes.
+#[derive(Clone, Copy, Debug)]
+pub struct Foot { pub at: [i32; 2], pub part: Part }
+#[derive(Clone, Copy, Debug)]
+pub enum Part { /** from which of `props` to which */ Props(u32, u32), /** of the corners in `houses`, and what it is once it is loose */ Walls(u32, u32, Option<Thing>), Tree(u32), Lamp(u32) }
+/// One tree: its foot and how high it is; which kind, how deep in a wood it stands and a number of its own; how far it is turned round, and a quarter of how wide it is against its height; `lean`: how far it has fallen, east and south, 32767 for half a turn.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct Tree { pub at: [f32; 3], pub tall: f32, pub set: [u8; 4], pub turn: [u16; 2] }
+pub struct Tree { pub at: [f32; 3], pub tall: f32, pub set: [u8; 4], pub turn: [u16; 2], pub lean: [i16; 2] }
 /// A corner of a plant's leaves or wood. `uv`: on its sheet, in parts of 1 for leaves and of `ROUND` for wood; `off`: from the middle of its card or
 /// ring, in parts of `OFF` metres, and its rank; `own`: how much sky it sees, how far wind moves it, and a number of its own.
 #[repr(C)]

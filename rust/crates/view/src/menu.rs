@@ -7,6 +7,8 @@ use serde_json::{json, Value};
 
 /// the maps that come with the program, by the name of their folder and as people call them; the first is where one begins
 pub fn ours() -> Vec<(String, String)> { serde_json::from_str(include_str!("../../../tools/maps.json")).expect("tools/maps.json") }
+/// what people call a map, by the name of its folder or by the name it has already
+pub fn called(name: &str) -> String { if name.contains(|c: char| c.is_uppercase() || c == ' ') { name.into() } else { ours().into_iter().find(|o| o.0 == name).map_or_else(|| words(name), |o| o.1) } }
 /// a map's folder as people would write it: odenton-md is Odenton, MD
 fn words(slug: &str) -> String {
     let mut w: Vec<String> = slug.split(['-', '_']).filter(|w| !w.is_empty()).map(String::from).collect();

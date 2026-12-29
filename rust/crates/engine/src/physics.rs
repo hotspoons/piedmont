@@ -108,7 +108,7 @@ impl Physics {
     /// How much of the way to a place can be seen along, 0 to 1, for a camera: walls and roofs are in its way, and a trunk or a post is not.
     pub fn sight(&self, from: [f64; 3], way: [f64; 3]) -> Option<f64> {
         let v = |a: [f64; 3]| Vector::new(a[0] as f32, a[1] as f32, a[2] as f32);
-        let wide = |_: ColliderHandle, c: &Collider| c.user_data != THIN;
+        let wide = |_: ColliderHandle, c: &Collider| c.user_data & THIN == 0;
         let q = self.broad.as_query_pipeline(self.narrow.query_dispatcher(), &self.bodies, &self.colliders, QueryFilter { groups: Some(only(Layer::Structure)), predicate: Some(&wide), ..Default::default() });
         q.cast_ray(&Ray::new(v(from), v(way)), 1.0, true).map(|h| f64::from(h.1))
     }

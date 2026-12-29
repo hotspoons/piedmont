@@ -205,6 +205,8 @@ pub async fn stand(t: &Tile, plan: &Plan, g: &Grove) -> Vec<Tree> {
             let Some(n) = best else { continue };
             let o = all[n].as_ref().unwrap();
             let Some(y) = t.ground(o.x, o.z) else { continue };
+            // (on a bank its foot goes down to the lowest of the ground round it, or it hangs in the air on that side)
+            let y = if t.fine { let r = 0.02 * o.tall + 0.1; [[r, 0.0], [-r, 0.0], [0.0, r], [0.0, -r]].iter().filter_map(|d| t.ground(o.x + d[0], o.z + d[1])).fold(y, f64::min).max(y - 0.9) } else { y };
             // (a crown measured over a stream has its foot on the bank)
             if t.beds.get().and_then(|b| b.near(o.x, o.z)).is_some_and(|n| n.d < 0.4) { continue }
             // how deep in a wood it stands: crowns all round it
@@ -226,12 +228,18 @@ fn one(g: &Grove, [x, y, z]: [f64; 3], tall: f64, stand: bool, round: f64, fine:
     let young = (tall / native).clamp(0.3, 1.6).powf(-0.3).clamp(0.85, 1.35);
     let two = |v: f64| (v.clamp(0.0, 1.0) * 65535.0) as u16;
     let wide = (0.86 + 0.28 * own(z - 1.3, x + 9.1)) * young * if fine { 1.0 } else { 1.7 };
-    Tree { at: [x as f32, y as f32, z as f32], tall: tall as f32, set: [kind as u8, (smooth((round - 5.0) / 5.0) * 255.0) as u8, (own(x, z) * 255.0) as u8, 0], turn: [two(own(x - 7.7, z + 3.9)), two(wide / 4.0)] }
+    Tree { at: [x as f32, y as f32, z as f32], tall: tall as f32, set: [kind as u8, (smooth((round - 5.0) / 5.0) * 255.0) as u8, (own(x, z) * 255.0) as u8, 0], turn: [two(own(x - 7.7, z + 3.9)), two(wide / 4.0)], lean: [0; 2] }
 }
 
-/// what of them stops a car
+/// What of them stops a car, by how thick each is: a leafy tree is of harder wood than one with needles. The heaviest weigh some tonnes.
 pub fn trunks(all: &[Tree], g: &Grove) -> Vec<Post> {
-    all.iter().map(|t| { let k = g.kinds[usize::from(t.set[0])]; let f = &SPECIES[k.species].form; Post::new([f64::from(t.at[0]), f64::from(t.at[2])], f64::from(t.at[1]), (f.trunk * f64::from(t.tall) / f.height).clamp(0.06, 0.9), 5.0) }).collect()
+    all.iter().map(|t| {
+        let s = &SPECIES[g.kinds[usize::from(t.set[0])].species];
+        let (tall, f) = (f64::from(t.tall), &s.form);
+        let r = (f.trunk * tall / f.height).clamp(0.06, 0.9);
+        let p = Post::new([f64::from(t.at[0]), f64::from(t.at[2])], f64::from(t.at[1]), r, 5.0);
+        Post { tree: tall, ..p.breaks(piedmont_engine::wreck::tree(r, if s.evergreen { 1.0 } else { 1.4 }) / 1000.0, 1400.0 * r * r * tall) }
+    }).collect()
 }
 
 /// days of the year on which a species begins to turn, is at its height and is bare; the share of leaves it keeps; when it leafs out (phenology.ts)

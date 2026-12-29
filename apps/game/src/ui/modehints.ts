@@ -5,6 +5,7 @@ import type { ModeRow } from '../game/modes/registry'
 
 export function modeHint(row: ModeRow, o: { onPad: boolean; keys: KeyBindings; pad: PadBindings }): string {
   const m = row.motion, k = (a: string) => keyLabel(o.keys[a]?.[0] ?? ''), p = (a: string) => padBindingLabel(o.pad[a]?.[0] ?? '')
+  if (row.animal) return `${o.onPad ? p('strike') : k('strike')}: bite or graze · ${o.onPad ? p('poop') : k('poop')}: leave a heap`
   if (m?.model !== 'air') return ''
   const say: string[] = []
   if (row.roar) say.push(o.onPad ? `${p('throttle')} to the floor: afterburner` : `hold ${k('sprint')}: afterburner`)

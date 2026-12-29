@@ -1,7 +1,7 @@
 //! Somebody else's way to draw the same pieces: the scene hands on whatever it is given, and lets them fill the picture in
 //! light. Clouds, the frame's numbers, the local tone, bloom, film and all that is written on a picture stay as they are.
 use super::{Scene, Shot};
-use crate::{data::{Bud, Corner, Piece, Plant}, post::whole, Gpu};
+use crate::{data::{Bud, Corner, Part, Piece, Plant}, post::whole, Gpu};
 use wgpu::{Buffer, Sampler, Texture, TextureView};
 
 /// What every program of the scene reads, for one that reads it by itself. `made`: sky, stone, wear, litter, sward, the sun's shadow;
@@ -12,6 +12,8 @@ pub trait Tracer {
     fn bud(&mut self, g: &Gpu, b: &Bud);
     fn plant(&mut self, g: &Gpu, p: &Plant);
     fn put(&mut self, g: &Gpu, key: (u32, u32), p: &Piece, photo: &TextureView, cover: &TextureView);
+    /// some of a piece is broken off, and is among the things of the picture from now on
+    fn lose(&mut self, _key: (u32, u32), _part: &Part) {}
     fn keep(&mut self, f: &dyn Fn((u32, u32)) -> bool);
     fn put_far(&mut self, g: &Gpu, key: (u32, u32, u32), ground: &[Corner], photo: &TextureView, cover: &TextureView);
     fn keep_far(&mut self, f: &dyn Fn((u32, u32, u32)) -> bool);

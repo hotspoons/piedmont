@@ -68,6 +68,13 @@ describe('tyres', () => {
     expect(damp['tire.squeal.loop']).toBeGreaterThan(0.1)
     expect(damp['tire.wet.loop']).toBeGreaterThan(0.1)
   })
+  it('is higher the harder and the faster it slides, and lower under a load', () => {
+    const rate = (o: Partial<TyreFacts>) => mixTyres(facts(o), knobs, tyreMix()).rate
+    expect(rate({ slip: 0.8 })).toBeGreaterThan(rate({ slip: 0.3 }) + 0.03)
+    expect(rate({ slip: 0.8, speed: 40 })).toBeGreaterThan(rate({ slip: 0.8, speed: 10 }) + 0.03)
+    expect(rate({ slip: 0.8, tonnes: 12 })).toBeLessThan(rate({ slip: 0.8 }) - 0.05)
+    for (const slip of [0, 1]) for (const speed of [0, 80]) for (const tonnes of [0.2, 40]) expect(Math.abs(rate({ slip, speed, tonnes }) - 0.94)).toBeLessThan(0.13)
+  })
   it('is never louder than one voice at full, whatever comes together', () => {
     for (const slip of [0.3, 1]) for (const lock of [0, 0.8]) for (const spin of [0, 1]) for (const wet of [0, 0.4, 1]) for (const tonnes of [1, 6, 20]) {
       const p = Object.values(heard({ slip, lock, spin, wet, tonnes, slide: 6, held: 1.5 })).reduce((n, v) => n + v * v, 0)
