@@ -5,6 +5,7 @@
   "note": "Tiny, light, barely any power. Everything feels fast at 30 mph.",
   "order": 310,
   "suits": ["traffic", "hero-car"],
+  "places": { "traffic": 2.6, "fast": 0.3 },
   "tab": false,
   "icon": "m-car",
   "mass": 720,

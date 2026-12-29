@@ -1,7 +1,8 @@
 #include "light.wgsl"
 #include "shadow.wgsl"
 #include "haze.wgsl"
-// Triangles somebody makes anew for a picture (`Veil`): plain light that is seen through, as a race's rings and banners;
+// Triangles somebody makes anew for a picture (`Veil`): plain colour that is seen through and has no shade,
+// as a race's rings and banners;
 // or the white water behind a boat, where `more.w` is over 0: across -1 to 1, seconds old, how hard it was made, and
 // metres from its middle to its edge. SOLID: a made road, lit like one, and `more` is the way its face looks.
 struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) ink: vec4f, @location(2) more: vec4f }
@@ -33,7 +34,7 @@ fn foam(at: vec2f, wash: vec4f) -> f32 {
   let grain = 0.9 + 0.2 * noise(v.at.xz * 9.0 + v.at.y * 5.0);
   return vec4f(hazed(lit(Surface(v.ink.rgb * grain, n, 0.9, 0.0, 1.0), v.at, sunlit(v.at, n)), v.at), 1);
 #else
-  if (v.more.w <= 0.0) { return vec4f(hazed(v.ink.rgb, v.at), v.ink.a); }
+  if (v.more.w <= 0.0) { let about = mix(frame.side.rgb, frame.sky.rgb, 0.85) * 0.5 + frame.sun.rgb * 0.3; return vec4f(hazed(v.ink.rgb * (about + 0.2), v.at), v.ink.a); }
   let a = v.ink.a * foam(v.at.xz, v.more);
   if (a < 0.004) { discard; }
   let day = mix(frame.side.rgb, frame.sky.rgb, 0.85) + frame.sun.rgb * cloud_lit(v.at) * 0.42;

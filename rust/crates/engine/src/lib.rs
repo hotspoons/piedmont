@@ -273,7 +273,7 @@ impl Game {
         let (at, yaw) = if site.pieces() { (at, f64::NAN) } else { beside(&site, at).unwrap_or((at, 0.0)) };
         w.camera.eye = [at[0], 0.0, at[1]];
         if s.traffic > 0 {
-            let models: Vec<_> = w.library.suited("traffic").iter().filter_map(|id| w.library.car(id, None).ok()).map(|c| [c.size[0] / 2.0, c.size[2] / 2.0, c.size[1] / 2.0]).collect();
+            let models = w.library.traffic().into_iter().map(|(c, share)| ([c.size[0] / 2.0, c.size[2] / 2.0, c.size[1] / 2.0], share)).collect();
             let net = if site.pieces() { "W 3.6\n" } else { &site.network };
             w.traffic = Some(Roads::new(Network::read(net)?, s.seed, s.traffic, models));
         }

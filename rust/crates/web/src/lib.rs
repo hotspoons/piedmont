@@ -158,7 +158,8 @@ impl Page {
                 self.scene.keep(|_| false); self.scene.keep_far(|_| false);
                 self.dress = Dress::new(Box::new(Fetched::new(self.post.clone(), now, false)), self.sun.season.day, 1);
             }
-            Ask::Quit => {}
+            // (a page has no rows of its own in the menu: rays want a native card)
+            Ask::Pick(_) | Ask::Quit => {}
         } }
     }
     /// Before the first picture that anybody sees: the ground round the player, what grows, and a few pictures behind the

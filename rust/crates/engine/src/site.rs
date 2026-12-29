@@ -10,7 +10,7 @@ use wide::{f32x4, f64x2};
 /// a tile of the finest level, by its column and row
 pub type Key = (u32, u32);
 #[derive(Clone)]
-struct Entry { z: u32, zmin: f64, zscale: f64, pack: String, photo: Option<String>, mid: [f64; 2], half: f64 }
+struct Entry { z: u32, zmin: f64, zscale: f64, pack: String, photo: Option<String>, mid: [f64; 2], half: f64, /** which of the eight round it are not the map's own, east and south, and what lies there instead */ seam: Vec<((i32, i32), Id)> }
 /// the ground of one tile, ready to be drawn (`mesh`, with a wall round its edge; `photo` is a file's name, if there is one) and to be
 /// stood on; `crowns`: how high the trees stand over it, m
 pub struct Tile { pub key: Key, pub fine: bool, pub mesh: Grid, pub photo: Option<String>, pub crowns: Option<Crowns>, /** the streams that run through it, once somebody has laid them */ pub beds: OnceLock<Beds>, /** what stands on it that stops a car, once somebody has put it there */ pub posts: OnceLock<Posts>, /** the heads of its traffic signals: the middle of each, and the way it looks, clockwise from north and last where its pole stands */ pub heads: OnceLock<Vec<([f64; 3], f64, [f64; 2])>>, /** who is parked on it */ pub cars: OnceLock<Vec<Group>>, cols: usize, rows: usize, from: [f64; 2], along: [f64; 2], down: [f64; 2] }
@@ -23,10 +23,11 @@ impl Crowns {
 impl Tile {
     /// bytes it holds
     pub fn weight(&self) -> u64 { let m = &self.mesh; (4 * (m.pos.len() + m.uv.len() + m.norm.len() + m.idx.len()) + self.crowns.as_ref().map_or(0, |c| c.data.len())) as u64 }
-    async fn read(bytes: Result<Vec<u8>, String>, key: Key, e: &Entry, anchor: Anchor, fine: bool) -> Result<Tile, String> {
+    async fn read(bytes: Result<Vec<u8>, String>, key: Key, e: &Entry, seam: &[((i32, i32), Arc<Lie>)], anchor: Anchor, fine: bool) -> Result<Tile, String> {
         let bytes = bytes?;
-        let dem = heights_slowly(pack::file(&bytes, "dem.png").ok_or_else(|| format!("{} has no dem.png", e.pack))?, e.zmin, e.zscale, breath).await?;
+        let mut dem = heights_slowly(pack::file(&bytes, "dem.png").ok_or_else(|| format!("{} has no dem.png", e.pack))?, e.zmin, e.zscale, breath).await?;
         breath().await;
+        outer::meet(&mut dem, &TileFrame { bounds: tile_bounds(e.z, key.0, key.1), anchor }, seam).await;
         let stride = if fine { 1 } else { stride_for(dem.w, dem.h, 14_000) };
         let mut mesh = grid_slowly::<f64x2, f32x4, _>(&dem, &TileFrame { bounds: tile_bounds(e.z, key.0, key.1), anchor }, stride, breath).await;
         drop(dem);
@@ -229,14 +230,16 @@ impl Site {
         if p["dir"].as_str().is_none() { return Err("this map was baked without a pyramid of tiles, which this engine needs: bake it again".into()) }
         let past: Option<Value> = beside.outer.and_then(|t| serde_json::from_str(t).ok()).filter(|o: &Value| o["scheme"] == "geo-quadtree" && o["format"] == "pack-1");
         // (a tile at the map's edge is in both, and only the second goes on past what was surveyed)
-        let entries: BTreeMap<Key, Entry> = [Some((p, false)), past.as_ref().map(|o| (o, true))].into_iter().flatten().flat_map(|(ix, past)| ix["list"].as_array().into_iter().flatten().map(move |e| (ix, past, e))).filter(|(_, past, e)| e["z"] == p["zmax"] && e["dem"].is_object() && (!past || e["edge"] == true)).map(|(ix, _, e)| {
+        let mut entries: BTreeMap<Key, Entry> = [Some((p, false)), past.as_ref().map(|o| (o, true))].into_iter().flatten().flat_map(|(ix, past)| ix["list"].as_array().into_iter().flatten().map(move |e| (ix, past, e))).filter(|(_, past, e)| e["z"] == p["zmax"] && e["dem"].is_object() && (!past || e["edge"] == true)).map(|(ix, _, e)| {
             let (z, x, y) = (n(&e["z"]) as u32, n(&e["x"]) as u32, n(&e["y"]) as u32);
             let b = tile_bounds(z, x, y);
             let (c, k) = (anchor.to_local((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0, 0.0), anchor.to_local(b[2], b[3], 0.0));
             let (pack, photo) = outer::files(ix, e);
-            ((x, y), Entry { z, zmin: n(&e["dem"]["zmin"]), zscale: n(&e["dem"]["zscale"]), pack, photo, mid: [c[0], -c[1]], half: (k[0] - c[0]).abs().max((k[1] - c[1]).abs()) })
+            ((x, y), Entry { z, zmin: n(&e["dem"]["zmin"]), zscale: n(&e["dem"]["zscale"]), pack, photo, mid: [c[0], -c[1]], half: (k[0] - c[0]).abs().max((k[1] - c[1]).abs()), seam: vec![] })
         }).collect();
         let outer = Outer::read(p, past.as_ref(), &anchor);
+        let seams: Vec<_> = entries.keys().map(|k| (-1..=1).flat_map(|y| (-1..=1).map(move |x| (x, y))).filter_map(|(x, y)| { let o = (k.0.wrapping_add_signed(x), k.1.wrapping_add_signed(y)); if entries.contains_key(&o) { None } else { Some(((x, y), outer.over(o)?)) } }).collect()).collect();
+        for (e, s) in entries.values_mut().zip(seams) { e.seam = s }
         let past = Past { rim: outer.rim(|k| entries.contains_key(&k)), ..Past::default() };
         if entries.is_empty() { return Err("this map has no ground in its finest tiles".into()) }
         let bbox = [0, 1, 2, 3].map(|i| n(&m["bbox"][i]));
@@ -363,8 +366,9 @@ impl Site {
                 Ask::Tile(job, d) => {
                     let (e, anchor) = (self.entries[&job.0].clone(), self.anchor);
                     let left = self.here.left(e.mid, e.half);
+                    let seam: Vec<_> = e.seam.iter().filter_map(|(d, i)| Some((*d, self.past.here.get(i)?.clone()?))).collect();
                     self.out.insert(job);
-                    self.files.want(Work::new(Some(e.pack.clone()), move |b| async move { if left() { return Ground::Left(Some(job), None) } Ground::Tile(job, Tile::read(b, job.0, &e, anchor, job.1).await) }).off(d));
+                    self.files.want(Work::new(Some(e.pack.clone()), move |b| async move { if left() { return Ground::Left(Some(job), None) } Ground::Tile(job, Tile::read(b, job.0, &e, &seam, anchor, job.1).await) }).off(d));
                 }
                 Ask::Lie(id, d) => {
                     let (t, anchor) = (self.outer.tiles[&id].clone(), self.anchor);
@@ -385,11 +389,15 @@ impl Site {
     /// Which of the ground past the map's own is near, and what of it is to be asked for.
     fn go_on(&mut self, order: &[(f64, Key)], x: f64, z: f64, todo: &mut Vec<Ask>) {
         let Site { past: p, outer, entries, tiles, broken, .. } = self;
+        // (a tile at the edge of the map waits for what lies past it: it is made to meet that)
+        let mut first: BTreeMap<Id, f64> = BTreeMap::new();
+        todo.retain(|a| { let Ask::Tile((k, _), d) = a else { return true }; let mut all = true; for (_, i) in &entries[k].seam { if !p.here.contains_key(i) { all = false; let o = first.entry(*i).or_insert(*d); *o = o.min(*d) } } all });
         let near: Vec<(Id, f64)> = p.rim.iter().map(|i| { let t = &outer.tiles[i]; (*i, square(t.mid, t.half, x, z)) }).filter(|o| o.1 < ON).collect();
-        p.here.retain(|i, _| { let t = &outer.tiles[i]; square(t.mid, t.half, x, z) < ON * 1.3 });
+        p.here.retain(|i, _| { let t = &outer.tiles[i]; square(t.mid, t.half, x, z) < FAR * 1.3 });
         p.near = near.iter().map(|(i, _)| { let t = &outer.tiles[i]; (t.mid, t.half, p.here.get(i).cloned()) }).collect();
         p.own = order.iter().filter(|(d, k)| *d < ON && !tiles.contains_key(k) && !broken.contains_key(k)).map(|(_, k)| (entries[k].mid, entries[k].half)).collect();
-        todo.extend(near.into_iter().filter(|(i, _)| !p.here.contains_key(i) && !p.out.contains(i)).map(|(i, d)| Ask::Lie(i, d)));
+        for (i, d) in near { if !p.here.contains_key(&i) { first.entry(i).or_insert(d); } }
+        todo.extend(first.into_iter().filter(|(i, _)| !p.out.contains(i)).map(|(i, d)| Ask::Lie(i, d)));
     }
     fn beneath(&self, x: f64, z: f64) -> Under {
         let on = |mid: [f64; 2], half: f64| square(mid, half + askew(half), x, z) == 0.0;
