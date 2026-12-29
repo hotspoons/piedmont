@@ -244,7 +244,7 @@ impl Play<'_> {
         if self.o.end().is_some_and(|e| w.time >= e) { l.exit() }
         let Some(s) = &mut self.screen else { return };
         let work = now.elapsed().as_secs_f64();
-        match s.draw(&mut self.game, &Words { news: &self.news.lines(), panel: &panel, menu: Some(&self.menu), aside: 0.0 }, dt, &mut self.meter.card) { Ok(more) => self.meter.add(dt, work + more), Err(e) => { self.failed = Some(e); l.exit() } }
+        match s.draw(&mut self.game, &Words { news: &self.news.lines(), panel: &panel, menu: Some(&self.menu), aside: 0.0, gear: self.speaker.as_ref().and_then(|s| s.ears.gear()) }, dt, &mut self.meter.card) { Ok(more) => self.meter.add(dt, work + more), Err(e) => { self.failed = Some(e); l.exit() } }
         s.window.request_redraw();
     }
 }

@@ -133,7 +133,7 @@ impl Page {
         let size = [self.config.width, self.config.height];
         if self.on { self.atlas.draw(&self.gpu, &mut self.scene, &mut self.game.world, size, dt, self.menu.open) }
         self.lap("map", &mut from);
-        let words = Words { news: &self.news.lines(), panel: &[], menu: Some(&self.menu), aside: if self.menu.open || !self.atlas.shown { 0.0 } else { aside(size) } };
+        let words = Words { news: &self.news.lines(), panel: &[], menu: Some(&self.menu), aside: if self.menu.open || !self.atlas.shown { 0.0 } else { aside(size) }, gear: self.ears.gear() };
         use wgpu::CurrentSurfaceTexture as C;
         let t = match self.surface.get_current_texture() {
             C::Success(t) | C::Suboptimal(t) => t,
@@ -292,7 +292,7 @@ impl Page {
         let t = self.gpu.canvas([w, h]);
         // (the scene's pipelines are for the screen's format)
         let mut s = self.scene.like(&self.gpu, COLOR, &piedmont_view::stuff());
-        piedmont_view::draw(&self.gpu, &mut s, &mut self.sun, &self.game.world, (!self.atlas.open).then_some(&Words { news: &self.news.lines(), panel: &[], menu: Some(&self.menu), aside: aside([self.config.width, self.config.height]) }), None, &t.create_view(&Default::default()), [w, h]);
+        piedmont_view::draw(&self.gpu, &mut s, &mut self.sun, &self.game.world, (!self.atlas.open).then_some(&Words { news: &self.news.lines(), panel: &[], menu: Some(&self.menu), aside: aside([self.config.width, self.config.height]), gear: self.ears.gear() }), None, &t.create_view(&Default::default()), [w, h]);
         let mut go = None;
         let done = Promise::new(&mut |yes, _| go = Some(yes));
         let go = go.unwrap();

@@ -105,7 +105,7 @@ fn blend(a: Quat, b: Quat, t: f64) -> Quat {
 fn mix(a: Pose, b: Pose, t: f64) -> Pose { (blend(a.0, b.0, t), [0, 1, 2].map(|i| a.1[i] + (b.1[i] - a.1[i]) * t)) }
 /// at a place of the round, 0 to 1
 fn round(f: &[Pose], c: f64, or: Pose) -> Pose { if f.is_empty() { return or } let x = c.rem_euclid(1.0) * f.len() as f64; let i = x as usize % f.len(); mix(f[i], f[(i + 1) % f.len()], x.fract()) }
-fn about(axis: usize, a: f64) -> Quat { let mut q = [0.0, 0.0, 0.0, (a / 2.0).cos()]; q[axis] = (a / 2.0).sin(); q }
+pub fn about(axis: usize, a: f64) -> Quat { let mut q = [0.0, 0.0, 0.0, (a / 2.0).cos()]; q[axis] = (a / 2.0).sin(); q }
 pub fn matrix((q, p): Pose, s: V) -> M {
     let [x, y, z, w] = q;
     let r = [[1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w)], [2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w)], [2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y)]];

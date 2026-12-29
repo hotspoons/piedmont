@@ -406,7 +406,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
         let (pos, q) = w.car_pose();
         let seen = Seen { pos, forward: turn(q, [1.0, 0.0, 0.0]), right: turn(q, [0.0, 0.0, 1.0]), back: def.back, up: def.up };
         let (mut c, look) = (w.camera.clone(), w.input.look());
-        if w.seated { c.seat(&seen, def.eye, look, dt); w.camera = c; return }
+        if w.seated { c.seat(&seen, def.head(), look, dt); w.camera = c; return }
         c.follow(&seen, look, dt, &|x, z| w.level(x, z, pos[1]));
         // under a tunnel's roof, and behind the car all the same
         if let Some(y) = w.site.as_ref().and_then(|s| s.under(c.eye[0], c.eye[2], pos[1])) { c.eye[1] = c.eye[1].min(y + tunnel::ROOM_LEAST - 0.5) }
