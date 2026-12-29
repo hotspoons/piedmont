@@ -20,6 +20,8 @@ pub struct Seat { pub at: [f64; 3], pub yaw: f64, pub pitch: f64, pub model: usi
 pub struct Obstacle { pub x: f64, pub z: f64, pub vx: f64, pub vz: f64, pub length: f64 }
 
 pub struct Roads {
+    /// who was hit lightly and is out of their lane for a moment
+    pub swerves: std::collections::BTreeMap<usize, crate::hits::Swerve>,
     pub t: Traffic, /** where each lay before its last step, and after it: the drivers know a point on the road, and a long one hangs on it by its front axle */ was: Vec<(f64, f64, f64)>, now: Vec<(f64, f64, f64)>, /** where the rear axle of each is */ rear: Vec<[f64; 2]>, left: f64, /** whose turn it is in `gather`, its dice, and who has been taken by somebody */ turn: usize, luck: Rng, taken: BTreeSet<usize>,
     /// the vehicles there are here, the everyday ones first; and half the length, height and width of each, m
     pub cars: Vec<CarDef>, pub models: Vec<[f64; 3]>,
@@ -40,7 +42,7 @@ impl Roads {
         let was: Vec<_> = t.d.cars.iter().map(|c| (c.x, c.y, c.yaw)).collect();
         let (cars, shares): (Vec<CarDef>, _) = cars.into_iter().unzip();
         let models = cars.iter().map(|c| [c.size[0] / 2.0, c.size[2] / 2.0, c.size[1] / 2.0]).collect();
-        let mut r = Roads { now: was.clone(), rear: vec![[f64::NAN; 2]; was.len()], t, was, left: 0.0, turn: 0, luck: Rng::new(seed ^ 0x5bd1), taken: BTreeSet::new(), cars, models, shares, model: vec![0; n], dice: Rng::new(seed ^ 0x3e1), bodies: Default::default(), streets: 0 };
+        let mut r = Roads { swerves: Default::default(), now: was.clone(), rear: vec![[f64::NAN; 2]; was.len()], t, was, left: 0.0, turn: 0, luck: Rng::new(seed ^ 0x5bd1), taken: BTreeSet::new(), cars, models, shares, model: vec![0; n], dice: Rng::new(seed ^ 0x3e1), bodies: Default::default(), streets: 0 };
         r.model.resize(r.len(), 0);
         for i in 0..r.len() { r.choose(i, built, night) }
         r
@@ -140,6 +142,7 @@ impl Roads {
                 if along <= 0.0 || (-dx * s + dy * c).abs() > 3.6 * 0.75 { return None }
                 Some(((along - p.length / 2.0 - 2.2).max(0.0), speed - (p.vx * c - p.vz * s)))
             };
+            self.swerves.retain(|_, s| s.step(DT));
             self.t.step(DT, &StepOpts { in_range: None, obstacle: Some(&see), people, blind: false }, host);
             for i in 0..self.now.len() { self.now[i] = self.lie(i) }
         }
@@ -153,6 +156,8 @@ impl Roads {
         // one that was put somewhere else did not drive there
         let k = if (n.0 - w.0).long(n.1 - w.1) > 8.0 { 1.0 } else { k };
         let (x, z, yaw, model) = (w.0 + (n.0 - w.0) * k, -(w.1 + (n.1 - w.1) * k), -(w.2 + d * k), self.model.get(i).copied().unwrap_or(0));
+        let off = self.swerves.get(&i).map_or(0.0, |s| s.off);
+        let (x, z) = (x - yaw.sin() * off, z + yaw.cos() * off);
         let half = self.models.get(model).map_or(2.2, |m| m[0]) * 0.6;
         let (dx, dz) = (yaw.cos() * half, yaw.sin() * half);
         // (whoever is on a road that is up in the air there is on its deck, and nobody else is)
@@ -176,7 +181,7 @@ impl Roads {
         best
     }
     /// out of the traffic: somebody has it now
-    pub fn take(&mut self, i: usize, p: &mut Physics) { self.t.d.cars[i].out = true; self.taken.insert(i); if let Some(b) = self.bodies.remove(&i) { p.remove(b.0) } }
+    pub fn take(&mut self, i: usize, p: &mut Physics) { self.t.d.cars[i].out = true; self.swerves.remove(&i); self.taken.insert(i); if let Some(b) = self.bodies.remove(&i) { p.remove(b.0) } }
     /// Nobody has it any more: it may be put on a road again, out of sight.
     pub fn back(&mut self, i: usize) { self.taken.remove(&i); let c = &mut self.t.d.cars[i]; (c.out, c.x, c.y) = (true, 0.0, 0.0) }
     /// the cars near the player as things that can be hit: they push, and nothing pushes them

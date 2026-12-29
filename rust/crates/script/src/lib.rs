@@ -4,7 +4,7 @@
 //!
 //! Three things go between them: `NOW` numbers both can read and write, so that a frame costs no call for each; `num`,
 //! a question with a number for an answer; and `ask`, anything rarer, as JSON. `ABI` there and here is their version.
-use piedmont_engine::{car::{turn, Controls}, looks::Ease, modes::{place::From, row::Body, Intent}, physics::{only, Layer}, registry::Rate, rides, Board, vehicles::colour, weather::Choice, Game, Kind, Mark, World};
+use piedmont_engine::{arms::{Blast, Numbers}, car::{turn, Controls}, looks::Ease, modes::{place::From, row::Body, Intent}, physics::{only, Layer}, registry::Rate, rides, Board, vehicles::colour, weather::Choice, Game, Kind, Mark, World};
 use serde_json::{json, Value};
 use std::{cell::{Cell, RefCell}, ptr::NonNull, rc::Rc};
 
@@ -161,11 +161,38 @@ impl Door for Hands<'_> {
                 let (Some(t), Some(site)) = (&w.traffic, &w.site) else { return json!([]) };
                 let (x, z, r) = (n(&v["x"]), -n(&v["y"]), n(&v["radius"]));
                 let mut near: Vec<(f64, usize)> = t.t.d.cars.iter().enumerate().filter(|(_, c)| !c.out).map(|(i, c)| ((c.x - x).hypot(-c.y - z), i)).filter(|c| c.0 <= r).collect();
+                near.extend(w.arms.flung.iter().filter_map(|f| { let p = w.physics.bodies.get(f.body)?.translation(); Some(((f64::from(p.x) - x).hypot(f64::from(p.z) - z), f.i)) }).filter(|c| c.0 <= r));
                 near.sort_by(|a, b| a.0.total_cmp(&b.0));
                 Value::Array(near.iter().take(n(&v["max"]) as usize).map(|(_, i)| {
+                    if let Some(b) = w.arms.flung.iter().find(|f| f.i == *i).and_then(|f| w.physics.bodies.get(f.body)) {
+                        let (p, way) = (b.translation(), b.rotation() * piedmont_engine::rapier3d::prelude::Vector::X);
+                        return json!({ "entity": i, "x": p.x, "y": -p.z, "z": p.y, "heading_deg": (90.0 + f64::from(way.z).atan2(f64::from(way.x)).to_degrees()).rem_euclid(360.0), "speed": 0, "loose": true })
+                    }
                     let (c, s) = (&t.t.d.cars[*i], t.seat(*i, site));
                     json!({ "entity": i, "x": c.x, "y": c.y, "z": s.at[1], "heading_deg": (90.0 - c.yaw.to_degrees()).rem_euclid(360.0), "speed": c.v, "loose": c.held })
                 }).collect())
+            }
+            "hit" => {
+                let v3 = |v: &Value| [n(&v["x"]), n(&v["z"]), -n(&v["y"])];
+                let car = n(&v["entity"]) as usize;
+                let dir = if v["dir"].is_object() { v3(&v["dir"]) } else {
+                    let here = w.here();
+                    let from = if v["from"].is_object() { let f = v3(&v["from"]); [f[0], if v["from"]["z"].is_number() { f[1] } else { here[1] }, f[2]] } else { here };
+                    let at = w.traffic.as_ref().zip(w.site.as_ref()).filter(|(t, _)| car < t.len()).map_or(from, |(t, s)| t.seat(car, s).at);
+                    [at[0] - from[0], at[1] - from[1], at[2] - from[2]]
+                };
+                let l = piedmont_engine::car::hypot3(dir[0], dir[1], dir[2]).max(1e-6);
+                json!(w.hit_car(car, dir.map(|d| d / l), n(&v["force"]), v["lift"].as_f64().unwrap_or(0.55), v["damage"].as_f64(), "program").map(|e| e.name()))
+            }
+            // the hits since the last time; null: nobody listens any more
+            "hits" => if v == false { w.deaf(); Value::Null } else { Value::Array(w.hits().into_iter().map(|h| json!({ "entity": h.car, "effect": h.effect.name(), "force": h.force, "weapon": h.by, "at": { "x": h.at[0], "y": -h.at[2], "z": h.at[1] } })).collect()) },
+            // (what a blast brings to bear on what can break is said in the web's as `breakAt`, a share of what the physics take)
+            "explode" => { let push = n(&v["impulse"]); json!(w.blast([n(&v["x"]), n(&v["z"]), -n(&v["y"])], Blast { reach: n(&v["radius"]), push, lift: v["lift"].as_f64().unwrap_or(0.55), harm: v["damage"].as_f64().unwrap_or(0.6), energy: 1e5 * push / v["breakAt"].as_f64().filter(|b| *b > 0.0).unwrap_or(1.0) })) }
+            "weapons" => {
+                let a = &mut w.arms.numbers;
+                if v.is_null() { let d = Numbers::default(); (a.push, a.dent, a.blast) = (d.push, d.dent, d.blast) }
+                for (k, to) in [("gunImpulse", &mut a.push), ("gunDamage", &mut a.dent), ("missileImpulse", &mut a.blast.push), ("missileRadius", &mut a.blast.reach), ("missileLift", &mut a.blast.lift), ("missileDamage", &mut a.blast.harm)] { if let Some(v) = v[k].as_f64() { *to = v } }
+                json!({ "gunImpulse": a.push, "gunDamage": a.dent, "missileImpulse": a.blast.push, "missileRadius": a.blast.reach, "missileLift": a.blast.lift, "missileDamage": a.blast.harm })
             }
             "races" => json!(w.races().map_or(vec![], |s| s.courses.iter().map(|c| c.id.clone()).collect())),
             "race" => {
@@ -198,7 +225,13 @@ impl Door for Hands<'_> {
                 Value::Null
             }
             "waypoint" => { w.board.waypoint = v["at"].is_array().then(|| ([n(&v["at"][0]), -n(&v["at"][1])], text(&v["text"]))); Value::Null }
-            "todo" => { w.board.todo = v.as_array().into_iter().flatten().map(|i| (text(&i[0]), i[1] == true)).collect(); Value::Null }
+            "todo" => {
+                let all = v["items"].as_array().map_or(&[][..], Vec::as_slice);
+                w.board.todo = all.iter().map(|i| (text(&i[0]), i[1] == true)).collect();
+                w.board.hints = all.iter().map(|i| text(&i[2])).collect();
+                w.board.pick = v["pick"].as_u64().map(|i| i as usize).filter(|i| *i < all.len());
+                Value::Null
+            }
             "end" => { w.board.end = Some(text(&v)); Value::Null }
             "failed" => { w.said.push(format!("the game's setup failed: {}", text(&v))); Value::Null }
             "marks" => {

@@ -17,3 +17,8 @@ mkdirSync(join(DIST, 'games'), { recursive: true })
 for (const g of ['lamplighters', 'scuffle', 'skeleton', 'springer']) cpSync(at(`../../apps/game/programs/${g}.ts`), join(DIST, `games/${g}.ts`))
 cpSync(at('../script/sprint.ts'), join(DIST, 'games/sprint.ts'))
 cpSync(at('../script/learners.ts'), join(DIST, 'games/learners.ts'))
+// the same games with a player that is no person (`script/played.ts`), for the tests
+for (const g of ['lamplighters', 'scuffle', 'sprint']) {
+  const from = g === 'sprint' ? at('../script/sprint.ts') : at(`../../apps/game/programs/${g}.ts`)
+  await build({ stdin: { contents: `import g from ${JSON.stringify(from)}\nimport { played } from ${JSON.stringify(at('../script/played.ts'))}\nexport default played(g)\n`, resolveDir: at('.'), loader: 'ts' }, bundle: true, format: 'esm', platform: 'neutral', external: ['@apex/*'], outfile: join(DIST, `played/${g}.ts`), allowOverwrite: true, logLevel: 'error' })
+}

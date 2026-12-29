@@ -51,7 +51,7 @@ pub(crate) fn road(b: &Value, line: Vec<P>) -> Road {
     let n = match &t["lanes"] { Value::Array(a) => a.iter().filter_map(num).reduce(f64::min), v => num(v) }.unwrap_or(2.0);
     let lanes = if n == 1.0 && !matches!(b["circle"], Value::Null | Value::Bool(false)) { 1.4 } else { n };
     let two_way = match t["oneway"].as_str().unwrap_or("") { "yes" | "-1" => false, "no" => true, _ => !["motorway", "motorway_link", "trunk_link", "primary_link"].contains(&highway) };
-    let kerbed = ["residential", "living_street", "unclassified", "service", "tertiary", "tertiary_link"].contains(&highway);
+    let kerbed = ["residential", "living_street", "unclassified", "service", "tertiary", "tertiary_link"].contains(&highway) || b["kerb"] == true;
     let (half, off) = if kerbed { (lanes * 3.66 / 2.0 + 0.3, 0.0) } else if two_way { (lanes * 3.66 / 2.0 + 3.0, 0.0) } else { ((lanes * 3.66 + 3.0 + 1.2) / 2.0, 0.9) };
     // `precedenceOf` of world/roadsurface.ts: its class, a slip road half a place under it, then its length
     let class = ["motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "service"].iter().position(|c| *c == highway.trim_end_matches("_link")).unwrap_or(9);

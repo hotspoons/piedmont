@@ -1,7 +1,7 @@
 //! Which squares of the map a picture needs, and how they come: a few at a time, the nearest first, made away from the
 //! game (`game/map/mapcore.ts`). Until those of a new size are all there, the last ones stay up under them.
 use super::{cells::{build, read, Box4, Cell, Name, Place}, index::{self, Index, Level}, lens::Lens, sea, shapes};
-use piedmont_engine::{files::{doing, Files, Work}, route::{look, Ask, Graph, Route}};
+use piedmont_engine::{files::{doing, Files, Work}, route::{look, rule::Rule, Ask, Graph, Route}};
 use piedmont_render::{Gpu, Scene, Sheet};
 use std::{collections::{HashMap, HashSet}, sync::Arc};
 
@@ -18,7 +18,7 @@ const WHOLE: u64 = 254;
 const SEA: u64 = 255;
 fn key(kind: u64, x: i32, y: i32) -> u64 { const M: u32 = 0x0fff_ffff; kind << 56 | u64::from(x as u32 & M) << 28 | u64::from(y as u32 & M) }
 
-pub enum Made { Index(Box<Result<Index, String>>), Shapes(Vec<u8>), Cell(u64, Option<Box<Cell>>), Graph(Option<Arc<Graph>>), Way(Ask, Option<Route>) }
+pub enum Made { Index(Box<Result<Index, String>>), Shapes(Vec<u8>), Cell(u64, Option<Box<Cell>>), Graph(Option<Arc<Graph>>), Way(Ask, Option<Route>), Races(Option<serde_json::Value>) }
 struct Held { cell: Cell, used: u64 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage { New, Asked, Ready }
@@ -32,6 +32,8 @@ pub struct Squares {
     graph: Option<Option<Arc<Graph>>>, reading: bool, seek: Option<Ask>, seeking: bool,
     /// a way that was looked for
     pub way: Option<(Ask, Option<Route>)>,
+    /// races made by rule, for whoever takes them; and where the last were asked for
+    pub races: Option<serde_json::Value>, raced: Option<[f64; 2]>,
 }
 fn meets(a: Box4, b: Box4) -> bool { a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1] }
 fn of(side: f64, x: i32, y: i32) -> Box4 { let (x, y) = (f64::from(x) * side, f64::from(y) * side); [x, y, x + side, y + side] }
@@ -52,11 +54,22 @@ fn choose(levels: &[Level], b: Box4, sees: &dyn Fn(Box4) -> bool, most: usize) -
 }
 
 impl Squares {
-    pub fn new(files: Box<dyn Files<Made>>) -> Self { Squares { files, stage: Stage::New, index: None, why: None, held: HashMap::new(), asked: HashSet::new(), shown: vec![], wet: vec![], turn: 0, graph: None, reading: false, seek: None, seeking: false, way: None } }
+    pub fn new(files: Box<dyn Files<Made>>) -> Self { Squares { files, stage: Stage::New, index: None, why: None, held: HashMap::new(), asked: HashSet::new(), shown: vec![], wet: vec![], turn: 0, graph: None, reading: false, seek: None, seeking: false, way: None, races: None, raced: None } }
     /// is anything still to come for the last picture
     pub fn waiting(&self) -> bool { self.stage == Stage::Asked && self.why.is_none() || !self.asked.is_empty() || self.seeking }
     /// looks for a way; it is in `way` once it is there
     pub fn seek(&mut self, a: Ask) { (self.seek, self.seeking) = (Some(a), true) }
+    /// Asks for races about a place, once for each few kilometres. The roads are read for that and let go again, unless somebody wants a way.
+    pub fn race(&mut self, about: [f64; 2]) {
+        if self.stage != Stage::Ready && self.why.is_none() || self.raced.is_some_and(|p| (p[0] - about[0]).hypot(p[1] - about[1]) < 5000.0) { return }
+        self.raced = Some(about);
+        let (g, name) = match &self.graph { Some(None) => return, Some(g) => (g.clone(), None), None => (None, Some("roadgraph.bin".into())) };
+        self.files.want(Work::new(name, move |b| async move {
+            doing("races");
+            let g = match (g, b) { (Some(g), _) => g, (None, Ok(b)) => match Graph::read(&b).await { Ok(g) => Arc::new(g), Err(_) => return Made::Races(None) }, _ => return Made::Races(None) };
+            Made::Races(Some(g.races(Rule { about, ..Rule::default() }).await))
+        }))
+    }
     fn sought(&mut self) {
         let Some(a) = self.seek else { return };
         let Some(g) = self.graph.clone() else {
@@ -77,6 +90,7 @@ impl Squares {
         for i in 0..TAKEN {
             let Some(m) = self.files.arrived(wait && i == 0 && self.waiting()) else { break };
             match m {
+                Made::Races(r) => self.races = r,
                 Made::Graph(g) => self.graph = Some(g),
                 Made::Way(a, r) => { self.seeking = self.seek.is_some(); self.way = Some((a, r)) }
                 Made::Shapes(v) => { s.chart.shapes(g, &v, shapes::SIZE); s.chart.clear(); if self.index.is_some() { self.stage = Stage::Ready } }
