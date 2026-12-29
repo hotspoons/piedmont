@@ -4,7 +4,7 @@ import { loadRapier } from '@apex/engine/physics/rapier'
 import { PhysicsWorld } from '@apex/engine/physics/world'
 import { Terrain } from '@apex/engine/physics/terrain'
 import { Vehicle } from '@apex/engine/physics/vehicle'
-import { FirmGround, floorBelow, type GroundHere, type Stander } from '../src/game/world/firmground'
+import { FirmGround, floorBelow, type Bounds, type GroundHere, type Stander } from '../src/game/world/firmground'
 import { RapierCar } from '../src/game/vehicle/rapiercar'
 import { defaultVehicle, toDriveProfile, toVehicleSpec } from '../src/game/vehicle/vehicles'
 
@@ -71,12 +71,20 @@ describe('who counts as lost', () => {
     for (let i = 0; i < n; i++) say.push(f.step(DT, { x: 0, foot, z: 0, speed: 5, flying: false, ...who }, { ...flat, ...w }))
     return { f, say }
   }
-  it('well below the ground, on foot or in the air, and not at once', () => {
-    for (const flying of [false, true]) { const { say } = run(16.5, {}, { flying }); expect(say.indexOf('lost')).toBeGreaterThan(20); expect(say.indexOf('lost')).toBeLessThan(30) }
+  it('well below the ground, and not at once', () => {
+    const { say } = run(16.5); expect(say.indexOf('lost')).toBeGreaterThan(20); expect(say.indexOf('lost')).toBeLessThan(30)
+  })
+  it('nobody who flies, below the ground or where there is none', () => {
+    for (const w of [{}, { low: () => null, floor: () => null }]) expect(run(-5000, w, { flying: true }, 600).say).not.toContain('lost')
   })
   it('not a swimmer, nor somebody in a cutting', () => { expect(run(18.6).say).not.toContain('lost') })
   it('not in a tunnel or under a bridge, where the lowest ground is the road there', () => { expect(run(5, { low: () => 5 }).say).not.toContain('lost') })
-  it('off the edge of the ground, once the fall is a long one', () => { expect(run(-30, { low: () => null }).say).not.toContain('lost'); expect(run(-50, { low: () => null }).say).toContain('lost') })
+  it('off the last of the ground, after three seconds of falling', () => {
+    const none = { low: () => null, floor: () => null }, { say } = run(-30, none, {}, 240)
+    expect(say.indexOf('lost') / 60).toBeGreaterThan(2.9); expect(say.indexOf('lost') / 60).toBeLessThan(3.2)
+    // and not on a bridge or a ramp out there
+    expect(run(-30, { ...none, floor: () => -30 }, {}, 240).say).not.toContain('lost')
+  })
   it('where the numbers have gone, with the last good place kept', () => { const { f, say } = run(NaN); expect(say[0]).toBe('lost'); expect(f.good).toEqual({ x: 0, y: 20, z: 0 }) })
   it('does not take a hitch for waiting: five-second frames are frames', () => {
     const f = new FirmGround(), w = { ...flat, fine: () => false }, who = { foot: 20, z: 0, speed: 0, flying: false }
@@ -90,5 +98,36 @@ describe('who counts as lost', () => {
     expect(f.step(0.1, { x: 65, foot: 20, z: 0, speed: 600, flying: false }, w)).toBe('go')
     expect(f.step(DT, { x: 900, foot: 20, z: 0, speed: 0, flying: true }, w)).toBe('go')
     expect(f.step(DT, { x: 3000, foot: 20, z: 0, speed: 0, flying: false }, w)).toBe('hold')
+  })
+})
+
+describe('the edge of the world', () => {
+  const MAP = 5000
+  /** ground on the map, and nothing past it */
+  const map: GroundHere = { low: (x, z) => (Math.max(Math.abs(x), Math.abs(z)) < MAP ? 20 : null), top: (x, z) => (Math.max(Math.abs(x), Math.abs(z)) < MAP ? 20 : null), floor: (x, _y, z) => (Math.max(Math.abs(x), Math.abs(z)) < MAP ? 20 : null), fine: () => true }
+  /** 30 km out, up to 6 km, down to 100 m, on out and back at 300 m/s */
+  const flight = (dx: number, dz: number, bounds: Bounds | null = null) => {
+    const f = new FirmGround(), say: string[] = []
+    f.bounds = bounds
+    let d = 0, y = 500, t = 0
+    const go = (to: number, height: number) => { while (Math.abs(d - to) > 5 || Math.abs(y - height) > 5) { d += Math.sign(to - d) * Math.min(5, Math.abs(to - d)); y += Math.sign(height - y) * Math.min(2, Math.abs(height - y)); say.push(f.step(DT, { x: dx * d, foot: y, z: dz * d, speed: 320, flying: true }, map)); if (++t > 1e5) throw new Error('stuck') } }
+    go(15_000, 6000); go(30_000, 100); go(35_000, 100); go(35_000, -4000); go(0, 500)
+    return { say, f }
+  }
+  const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const
+  it('is not there for what flies: out over every side, up, down and back', () => {
+    for (const [x, z] of SIDES) expect(new Set(flight(x, z).say)).toEqual(new Set(['go']))
+  })
+  it('is where a level has set it', () => {
+    for (const [x, z] of SIDES) {
+      const { say, f } = flight(x, z, [-2000, -2000, 2000, 2000])
+      expect(say).toContain('lost')
+      expect(Math.abs(f.good!.x)).toBeLessThanOrEqual(2000); expect(Math.abs(f.good!.z)).toBeLessThanOrEqual(2000)
+    }
+  })
+  it('does not take hold of who was never inside the bounds', () => {
+    const f = new FirmGround()
+    f.bounds = [100, 100, 200, 200]
+    for (let i = 0; i < 60; i++) expect(f.step(DT, { x: 0, foot: 20, z: 0, speed: 0, flying: false }, map)).toBe('go')
   })
 })

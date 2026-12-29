@@ -49,6 +49,7 @@ meets whom.
 
 A level document is defined and validated by `services/worldeditor/levels.mjs` (`LEVEL_KEYS`, `validate`)
 and loaded by `game/world/level.ts`. Its keys: `id`, `world`, `name`, `mode`, `start` (a point id),
+`bounds` (`[west, south, east, north]` in site metres: the players stay in there; without it the world has no edge),
 `player` (`{ vehicle, profile }`), `recoverRepairs`, `program`, `preset`, `defaults` (time,
 weather, season), `order`, `home`, `launch`, `next`, `onFail`, `placements`, `splats`,
 `simulations`, `scenario`. An unknown key is a warning, not an error.
