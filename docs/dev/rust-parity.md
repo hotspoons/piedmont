@@ -117,6 +117,7 @@ Each is nearly alone in its files.
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
 | Drivers, junctions, signals, turns | `traffic/drivers.ts`, `network.ts`, `signalclock.ts` | There: the same bits | | |
+| What drives: which vehicles, how many of each, their colours | `traffic/trafficlayer.ts`, `places` of the vehicle files | There: the three everyday cars are 100 together, and each file's `places.traffic`, `fast` and `city` say the rest (pickups 20, vans 4, trucks 2.5, tiny cars 3.5, taxis 1.3 and eight times that between tall buildings). A truck or a bus is put on roads with more than 47 km/h only and turns into others where nothing else is left; its rear axle cuts the corner; motorcycles set out by day. Left out: the police car, which has no markings, and the rally car. Web: `city` is not read there, long ones go everywhere, and their rear follows the road | | `engine/vehicles.rs`, `engine/roads.rs` |
 | Traffic stops for a crossing where people wait | `traffic/network.ts` | Partly: they keep to the signals | S | `core/drivers.rs` |
 | Hit cars go flying, with their mass | `traffic/contact.ts` | Partly: a hit car becomes loose | S | `engine/roads.rs` |
 | Parked cars, and loose ones | `world/parkedcars.ts`, `traffic/loosecars.ts` | There: in bays, at kerbs and on drives, and they come loose. Not: a sign that forbids parking keeps none away; none at kerbs of larger city roads, which have no kerb here | S | `engine/parked.rs` |

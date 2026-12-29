@@ -36,6 +36,10 @@ export interface CarSpec {
   /** the middle pillar and the shut lines, as x */
   pillar: number
   seams: number[]
+  /** a dark cover over the bed behind the cab */
+  cover?: boolean
+  /** no windows behind the middle pillar */
+  blind?: boolean
 }
 
 export const COUPE: CarSpec = {
@@ -49,6 +53,14 @@ export const SEDAN: CarSpec = {
 export const SUV: CarSpec = {
   halfL: 2.34, halfW: 0.96, axleF: 1.4, axleR: -1.38, wheelR: 0.38, sill: 0.3,
   belt: [0.92, 1.1, 1.14, 1.14], cabin: [1.12, -2.2], roof: [0.36, -1.88], roofY: 1.72, cabinW: 0.84, roofW: 0.68, pillar: -0.26, seams: [0.95, -0.26, -1.2],
+}
+export const PICKUP: CarSpec = {
+  halfL: 2.95, halfW: 1.015, axleF: 2.0, axleR: -1.65, wheelR: 0.38, sill: 0.42,
+  belt: [1.08, 1.2, 1.24, 1.24], cabin: [1.2, -0.95], roof: [0.45, -0.75], roofY: 1.95, cabinW: 0.88, roofW: 0.72, pillar: 0, seams: [1.05, 0, -0.98], cover: true,
+}
+export const VAN: CarSpec = {
+  halfL: 2.75, halfW: 0.98, axleF: 1.75, axleR: -1.55, wheelR: 0.36, sill: 0.32,
+  belt: [0.95, 1.25, 1.3, 1.3], cabin: [1.95, -2.66], roof: [1.1, -2.6], roofY: 2.45, cabinW: 0.92, roofW: 0.8, pillar: 0.35, seams: [1.35, 0.35, -0.9], blind: true,
 }
 
 export interface CarMesh {
@@ -188,7 +200,8 @@ export function buildCar(s: CarSpec, detail = 1): CarMesh {
     const id = (r: number, i: number) => (r === 0 ? rim + (i % N) : first + (r - 1) * N + (i % N))
     for (let r = 0; r + 1 < rows.length; r++) for (let i = 0; i < N; i++) {
       const [a, b, c, d] = [id(r, i), id(r + 1, i), id(r + 1, i + 1), id(r, i + 1)]
-      if (up) quad(part, a, b, c, d); else quad(part, a, d, c, b)
+      const x = (pos[a * 3] + pos[d * 3]) / 2, bed = up && s.cover && (r > 0 || !fine) && x < s.cabin[1] - 0.03 && x > -s.halfL * 0.9 + 0.06
+      if (up) quad(bed ? 'trim' : part, a, b, c, d); else quad(part, a, d, c, b)
     }
   }
   // two power lines and a crown on the bonnet
@@ -235,6 +248,7 @@ export function buildCar(s: CarSpec, detail = 1): CarMesh {
       const corner = Math.abs(nx) > 0.1 && Math.abs(nx) < 0.86
       if (corner) part = 'paint'
       if (nx === 0 && Math.abs(x - s.pillar) < 0.046) part = 'trim'
+      if (s.blind && x < s.pillar - 0.046) part = 'paint'
       if (v > 0.88) part = 'paint'
       if (v < 0.07) part = 'trim'
       quad(part, g(j, i), g(j + 1, i), g(j + 1, i + 1), g(j, i + 1))
