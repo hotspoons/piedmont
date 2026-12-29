@@ -112,16 +112,16 @@ check('  and nothing is said about a rig', player({ vehicle: 'a-car-with-no-skel
 
 /* A key no loader reads is warned about by name, with the keys a level has. */
 {
-  const v = validate({ id: 'x', world: 'w', physics: true, ui: 'game' })
+  const v = validate({ id: 'edge-01', world: 'crofton-world', physics: true, ui: 'game' })
   check('a level with keys nobody reads is still a level', v.errors.length, 0)
   check('  "physics" is warned about', v.warnings.some((w) => w.startsWith('"physics" is not something a level says')), true)
   check('  and "ui"', v.warnings.some((w) => w.startsWith('"ui" is not')), true)
-  check('  and a name, a description and a program are not', validate({ id: 'x', world: 'w', name: 'n', description: 'd', program: 'a.ts' }).warnings.length, 0)
+  check('  and a name, a description and a program are not', validate({ id: 'edge-01', world: 'crofton-world', name: 'n', description: 'd', program: 'a.ts' }).warnings.length, 0)
 }
 
 /* A level may keep its players in, and says so in site metres. */
 {
-  const at = (bounds) => validate({ id: 'a', world: 'b', bounds })
+  const at = (bounds) => validate({ id: 'edge-01', world: 'crofton-world', bounds })
   check('bounds: west, south, east, north', at([-2000, -1000, 2000, 1000]).errors.length, 0)
   check('  no warning for them', at([-2000, -1000, 2000, 1000]).warnings.length, 0)
   check('  none is no edge', at(null).errors.length, 0)
