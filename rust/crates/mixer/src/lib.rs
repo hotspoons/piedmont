@@ -33,7 +33,9 @@ pub mod order {
     pub const ROAR: u32 = 8;
     /// a clip nobody wants any more
     pub const DROP: u32 = 9;
-    pub const fn takes(o: u32) -> usize { match o { EAR => 9, LOUD => 3, MUFFLE => 1, START => 13, SET => 9, STOP => 2, ENGINE => 4, ROAR => 6, DROP => 1, _ => 0 } }
+    /// a tone of a menu's: Hz, s until it begins, s it lasts, how loud. It is under nobody's volume
+    pub const BLIP: u32 = 10;
+    pub const fn takes(o: u32) -> usize { match o { EAR => 9, LOUD => 3, MUFFLE => 1, START => 13, SET => 9, STOP => 2, ENGINE => 4, ROAR => 6, DROP => 1, BLIP => 4, _ => 0 } }
 }
 
 /// a number on its way to another
@@ -124,7 +126,22 @@ struct Engine { place: Option<Place>, body: Low, inner: Eased, outer: Eased, sid
 /// A jet (`game/audio/roar.ts`): noise through a filter that opens with the engine, and under it a rumble for the burner.
 struct Roar { body: Low, deep: Low, loud: [Eased; 2], dice: u32, on: bool }
 
+/// what a menu says (`ui/uisound.ts`): a triangle that is there within 4 ms and dies away; `t`: s since it began, and less than nothing before that
+struct Blip { hz: f32, t: f32, s: f32, loud: f32 }
+/// that many at once
+const BLIPS: usize = 12;
+impl Blip {
+    fn at(&self, t: f32) -> f32 {
+        const UP: f32 = 0.004;
+        if t <= 0.0 || t >= self.s || self.loud <= 0.0 { return 0.0 }
+        let env = if t < UP { self.loud * t / UP } else { self.loud * (0.001 / self.loud).min(1.0).powf((t - UP) / (self.s - UP)) };
+        let x = (t * self.hz + 0.25).fract();
+        env * (1.0 - 4.0 * (x - 0.5).abs())
+    }
+}
+
 pub struct Mixer {
+    blips: Vec<Blip>,
     rate: f32, clips: HashMap<u32, Clip>, voices: Vec<(u32, Voice)>, ear: Ear, loud: [Eased; FAMILIES + 2], outside: [Low; FAMILIES], engine: Engine, roar: Roar,
     /// the loudest sample there has been, before it was held under 1, for whoever measures
     pub peak: f32,
@@ -132,7 +149,7 @@ pub struct Mixer {
 impl Mixer {
     pub fn new(rate: f32) -> Self {
         Mixer {
-            rate, clips: HashMap::new(), voices: vec![], ear: Ear { at: Place::at([0.0; 3]), ahead: Place::at([0.0, 0.0, -1.0]), up: Place::at([0.0, 1.0, 0.0]), now: [[0.0; 3], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]] },
+            blips: vec![], rate, clips: HashMap::new(), voices: vec![], ear: Ear { at: Place::at([0.0; 3]), ahead: Place::at([0.0, 0.0, -1.0]), up: Place::at([0.0, 1.0, 0.0]), now: [[0.0; 3], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]] },
             loud: [Eased::at(1.0); FAMILIES + 2], outside: [0; FAMILIES].map(|_| Low::new(OPEN, 0.3)),
             engine: Engine { place: None, body: Low::new(OPEN, 1.0), inner: Eased::at(0.0), outer: Eased::at(0.0), sides: None },
             roar: Roar { body: Low::new(400.0, 0.8), deep: Low::new(75.0, 2.5), loud: [Eased::at(0.0); 2], dice: 0x9e37_79b9, on: false }, peak: 0.0,
@@ -187,6 +204,7 @@ impl Mixer {
                 r.body.hz.go(a[1], 0.2); r.deep.hz.go(a[2], 0.2);
                 r.loud[0].go(a[3], 0.15); r.loud[1].go(a[4], a[5]);
             }
+            order::BLIP => if self.blips.len() < BLIPS { self.blips.push(Blip { hz: a[0].clamp(20.0, 8000.0), t: -a[1].max(0.0), s: a[2].clamp(0.01, 2.0), loud: a[3].clamp(0.0, 1.0) }) },
             order::DROP => { let c = a[0] as u32; self.clips.remove(&c); self.voices.retain(|v| v.1.clip != c) }
             _ => {}
         }
@@ -213,6 +231,11 @@ impl Mixer {
         let (a, b) = all[0];
         for x in &mut sum { for (i, v) in x.iter_mut().enumerate() { *v *= a + (b - a) * i as f32 / BLOCK as f32 } }
         if let Some(e) = engine { self.engine(e, &mut sum, all[FAMILIES + 1], dt) }
+        for b in &mut self.blips {
+            for i in 0..BLOCK { let v = b.at(b.t + i as f32 / self.rate); sum[0][i] += v; sum[1][i] += v }
+            b.t += dt
+        }
+        self.blips.retain(|b| b.t < b.s);
         for c in 0..2 { for i in 0..BLOCK { let v = sum[c][i]; self.peak = self.peak.max(v.abs()); out[c][i] = held(v) } }
     }
     fn engine(&mut self, x: &[f32; BLOCK], out: &mut Pair, (a, b): (f32, f32), dt: f32) {
@@ -330,6 +353,25 @@ mod tests {
         loud(&mut m, 400);
         let shut = loud(&mut m, 40)[0];
         assert!(shut < open * 0.1, "{open} {shut}");
+    }
+    #[test]
+    fn a_blip_is_heard_though_all_else_is_hushed() {
+        let mut m = Mixer::new(48_000.0);
+        m.take(&[order::LOUD as f32, 0.0, 0.0, 0.0, order::BLIP as f32, 880.0, 0.0, 0.035, 0.2]);
+        let [l, r] = loud(&mut m, 5);
+        assert!(l == r && l > 0.02 && m.peak <= 0.2 && m.peak > 0.1, "{l} {}", m.peak);
+        assert_eq!(loud(&mut m, 40)[0] > 0.0, true);
+        assert_eq!((loud(&mut m, 10)[0], m.blips.len()), (0.0, 0));
+        // one that is to come later is not there yet
+        m.take(&[order::BLIP as f32, 440.0, 0.1, 0.1, 0.2]);
+        assert!(loud(&mut m, 30)[0] == 0.0 && loud(&mut m, 20)[0] > 0.01);
+        // 880 Hz: as many times through nothing as a tone of that has
+        let (mut o, mut v) = (NONE, vec![]);
+        m.blips.clear();
+        m.take(&[order::BLIP as f32, 880.0, 0.0, 1.0, 0.5]);
+        for _ in 0..75 { m.block(None, &mut o); v.extend_from_slice(&o[0]) }
+        let n = v.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
+        assert!((174..=177).contains(&n), "{n}");
     }
     #[test]
     fn an_order_cut_short_is_no_order() { let mut m = Mixer::new(48_000.0); m.take(&[4.0, 1.0]); m.take(&[99.0, 1.0]); assert_eq!(m.voices(), 0); assert!(held(9.0) <= 1.0) }

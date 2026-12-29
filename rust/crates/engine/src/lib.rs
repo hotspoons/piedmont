@@ -4,6 +4,9 @@
 /// the very one the world is made with, for whoever builds on this crate
 pub use rapier3d;
 pub use piedmont_make as make;
+pub mod zones;
+pub mod points;
+pub mod level;
 pub mod armout;
 pub mod arms;
 pub mod doors;
@@ -14,6 +17,7 @@ pub mod camera;
 pub mod car;
 pub mod clock;
 pub mod dents;
+pub mod feel;
 pub mod files;
 pub mod fly;
 pub mod handling;
@@ -74,6 +78,10 @@ use site::Site;
 use weather::{Choice, Weather};
 use std::{any::{Any, TypeId}, collections::HashMap};
 
+/// `on`: nothing is written over the picture now but `hint`, at its foot; `name`: where they are, in large letters for as many seconds as are `left`
+#[derive(Clone, Debug, Default)]
+pub struct Aloft { pub on: bool, pub name: String, pub left: f64, pub hint: String }
+
 /// Everything the game is at one moment. Other crates keep what is theirs in `extra`.
 pub struct World {
     /// seconds the simulation has run, and how many steps and pictures
@@ -99,6 +107,8 @@ pub struct World {
     pub car: Option<Car>, pub car_def: Option<vehicles::CarDef>, was: (V, Quat), now: (V, Quat),
     /// the player in anything that is not a car; then `car` is none
     pub rider: Option<Rider>,
+    /// somebody is on their way over the map to a far place
+    pub aloft: Aloft,
     /// nobody is there and the camera flies; whoever the player was waits where they were left
     pub fly: Option<fly::Fly>, pub flying: fly::Flying,
     /// the car is seen from its seat
@@ -176,7 +186,7 @@ impl Default for World {
         World {
             makers: Default::default(),
             date: by_the_sun(20_741, 14.0, -76.7), rate: 1.0, time: 0.0, steps: 0, frames: 0, alpha: 1.0, paused: false, patient: false, seed: 1, board: Board::default(), wishes: Default::default(), input: Input::default(), hands: None, controls: Controls::default(), library: Default::default(), site: None, physics: Default::default(), terrain: Default::default(),
-            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, fly: None, flying: Default::default(), seated: false, lamps: None, lamps_of: 0, left: vec![], wake: Default::default(), rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), before_walk: "drive".into(), count: 0, worn: HashMap::new(), weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), standing: parked::Standing::default(), stuck: 0.0, arms: arms::Arms::default(), heaps: mouth::Heaps::default(), net: net::Net::default(), said: vec![],
+            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, fly: None, aloft: Aloft::default(), flying: Default::default(), seated: false, lamps: None, lamps_of: 0, left: vec![], wake: Default::default(), rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), before_walk: "drive".into(), count: 0, worn: HashMap::new(), weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), standing: parked::Standing::default(), stuck: 0.0, arms: arms::Arms::default(), heaps: mouth::Heaps::default(), net: net::Net::default(), said: vec![],
         }
     }
 }
@@ -188,7 +198,7 @@ impl World {
 
     /// everybody in here with numbers to be turned
     pub fn tuned(&mut self, f: &mut dyn FnMut(&mut dyn piedmont_tune::Tuned)) {
-        f(&mut self.weather.falling); f(&mut self.weather.clouds); f(&mut self.camera.chase); f(&mut self.flying); f(&mut self.people); f(&mut self.arms); f(&mut self.physics);
+        f(&mut self.weather.falling); f(&mut self.weather.clouds); f(&mut self.camera.chase); f(&mut self.flying); f(&mut self.people); f(&mut self.arms); f(&mut self.solid.wreck.numbers); f(&mut self.physics);
         if let Some(t) = &mut self.traffic { f(&mut t.driving) }
         if let (Some(car), Some(def)) = (&mut self.car, &self.car_def) { f(&mut handling::Handling { car, physics: &mut self.physics, own: &def.profile }) }
     }
@@ -308,7 +318,9 @@ impl Game {
         // (a world with no map is in Maryland)
         w.weather = Weather::new(s.weather, site.as_ref().map_or([-76.7, 39.0], |s| s.place));
         let Some(mut site) = site else { return Ok(g) };
-        let at = s.at.unwrap_or([0.0, 0.0]);
+        // (a map opens at its home, if it has one and nobody said where)
+        let home = site.papers.iter().find(|p| p.0 == "points.json").and_then(|p| serde_json::from_str(&p.1).ok()).and_then(|d| points::Points::read(&d, |_| true).0.home().map(|h| [h.at[0], -h.at[1]]));
+        let at = s.at.or(home).unwrap_or([0.0, 0.0]);
         // (on a large map the roads there are only read once somebody is there)
         // (and a boat is looked for from the place itself)
         let afloat = w.library.row(&s.vehicle).is_ok_and(|r| r.medium == Medium::Water);
@@ -348,6 +360,7 @@ impl Game {
             let y = w.ground(at[0], at[1]).unwrap_or(0.0);
             w.set_mode(&s.vehicle, Some(modes::place::From { at: [at[0], y + 0.1, at[1]], yaw: yaw + std::f64::consts::FRAC_PI_2, vel: [0.0; 3], exact: false }))?;
         }
+        if s.at.is_none() { if let Some(h) = w.points().and_then(|p| p.home()).cloned() { w.go_to(&h, None)? } }
         w.told.clear();
         Ok(true)
     }
@@ -383,6 +396,7 @@ fn beside(site: &Site, at: [f64; 2]) -> Option<([f64; 2], f64)> { site.road_at(a
 fn systems(r: &mut Registry) -> Result<(), String> {
     r.add("races", 60, Rate::Frame, race::tick)?;
     r.add("stunts.build", 61, Rate::Frame, stunts::build)?;
+    r.add("level", 62, Rate::Frame, level::tick)?;
     r.add("looks", 880, Rate::Frame, |w, dt| if !w.paused { w.looks_on(dt) })?;
     r.add("wake", 890, Rate::Frame, |w, dt| if !w.paused { wake::tick(w, dt) })?;
     r.add("weather.tick", 900, Rate::Frame, |w, dt| { let (at, dt) = (w.camera.eye, if w.paused { 0.0 } else { dt }); w.weather.tick(w.date, dt, [at[0], at[2]], w.time); if let Some(s) = &mut w.site { s.waves.tick(weather::wind_at(&w.weather.air, 10.0), dt); s.now = w.time; s.reach_out([at[0], at[2]], w.patient) } })?;
@@ -423,9 +437,9 @@ fn systems(r: &mut Registry) -> Result<(), String> {
         let afoot = w.rider.as_ref().filter(|r| r.state.grounded && r.row.medium != modes::row::Medium::Water).map(|r| Obstacle { x: at[0], z: at[2], vx: r.state.vel[0], vz: r.state.vel[2], length: (r.row.body.radius * 2.4).max(1.0) });
         let player = w.car.as_ref().map(|c| { let v = c.velocity(&w.physics); Obstacle { x: at[0], z: at[2], vx: v[0], vz: v[2], length: c.spec.half_length * 2.0 } }).or(afoot);
         let walkers = w.in_road();
-        let World { traffic: Some(t), site: Some(site), physics, host, .. } = w else { return };
+        let World { traffic: Some(t), site: Some(site), physics, host, arms, .. } = w else { return };
         t.step(dt, player, &walkers, host.as_mut());
-        t.solid(physics, site, at[0], at[2]);
+        t.solid(physics, site, at[0], at[2], &mut arms.dents);
     })?;
     r.add("physics.step", 300, Rate::Step, |w, _| {
         // where there is no ground yet the car waits for it, and does not fall through

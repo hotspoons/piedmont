@@ -1438,6 +1438,7 @@ dependencies = [
  "image-webp",
  "moxcms",
  "num-traits",
+ "png",
  "zune-core",
  "zune-jpeg",
 ]
@@ -2937,6 +2938,14 @@ version = "0.0.0"
 [[package]]
 name = "piedmont-mixer"
 version = "0.0.0"
+
+[[package]]
+name = "piedmont-model"
+version = "0.0.0"
+dependencies = [
+ "image",
+ "serde_json",
+]
 
 [[package]]
 name = "piedmont-native"

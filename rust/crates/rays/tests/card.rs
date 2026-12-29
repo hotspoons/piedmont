@@ -15,7 +15,7 @@ fn gpu_with(less: fn(&mut wgpu::Limits)) -> Option<Gpu> {
 /// a piece of nothing but ground
 fn bare(ground: Vec<Corner>, idx: Vec<u32>) -> Piece { Piece { ground, idx, photo: Some(Photo::default()), ..Default::default() } }
 /// forty metres of flat ground, the block two metres high that stands on it, and the light of a clear day
-struct Lawn { g: Gpu, s: Scene, knobs: Rc<RefCell<Knobs>>, sky: Sky, lamps: Vec<Lamp>, puffs: Vec<Puff>, dry: Vec<[f32; 5]>, eye: Option<Eye> }
+struct Lawn { g: Gpu, s: Scene, knobs: Rc<RefCell<Knobs>>, sky: Sky, lamps: Vec<Lamp>, puffs: Vec<Puff>, dry: Vec<[f32; 5]>, eye: Option<Eye>, /** each picture on its own, or one of a row */ still: bool }
 const SIZE: [u32; 2] = [96, 64];
 impl Lawn {
     fn new(preset: &str) -> Option<Lawn> { Lawn::on(gpu()?, preset) }
@@ -33,7 +33,7 @@ impl Lawn {
         s.keep(|k| k == (0, 0));
         let side = 0.6f32;
         let light = Light { lamp: [side, 0.8, 0.0, 0.0], sun: [3.0, 3.0, 3.0, 0.0], sun_dir: [side, 0.8, 0.0, 1.0], haze: [0.0, 100.0, 0.0, 0.0], film: [1.0, 1.0, 1.0, 1.0], grade: [0.0, 1.0, 1.0, 0.0], zenith: [0.0, 0.0, 0.0, 0.25], tint: [1.0; 4], rule: [0.07, 0.5, 1.0, 1.0], blade: [0.05, 0.1, 0.02, 0.0], tip: [0.1, 0.15, 0.04, 0.0], sward: [0.05, 0.1, 0.02, 1.0], ..Default::default() };
-        Some(Lawn { g, s, knobs, sky: Sky { light, table: Arc::new((0..48 * 32).flat_map(|_| [0.2, 0.4, 0.9]).collect()), stamp: 1, night: None }, lamps: vec![], puffs: vec![], dry: vec![], eye: None })
+        Some(Lawn { g, s, knobs, sky: Sky { light, table: Arc::new((0..48 * 32).flat_map(|_| [0.2, 0.4, 0.9]).collect()), stamp: 1, night: None }, lamps: vec![], puffs: vec![], dry: vec![], eye: None, still: true })
     }
     /// From the south, a little up: the block's shadow lies to the left. The mean colour of four by four dots at each place.
     fn see<const N: usize>(&mut self, x: f32, sea: Option<[f32; 2]>, at: [[usize; 2]; N]) -> [[f32; 3]; N] {
@@ -41,7 +41,7 @@ impl Lawn {
         let eye = Eye { eye: [0.0, 4.0, 12.0], at: [0.0, 1.0, 0.0], up: [0.0, 1.0, 0.0], fov: 50.0 };
         let eye = self.eye.unwrap_or(eye);
         let t = self.g.canvas(SIZE);
-        self.s.draw(&self.g, &Shot { eye, sky: &self.sky, clouds: None, weather: Weather::default(), still: true, blocks: &[block], things: &[], puffs: &self.puffs, veils: &[], built: (0, &[]), lamps: &self.lamps, own: (0, 0.0), rects: &[], letters: None, seconds: 0.0, sea, swell: &Default::default(), dry: &self.dry, holes: None, ground: &|_, _| Some(0.0) }, &t.create_view(&Default::default()), SIZE);
+        self.s.draw(&self.g, &Shot { eye, sky: &self.sky, clouds: None, weather: Weather::default(), still: self.still, blocks: &[block], things: &[], puffs: &self.puffs, veils: &[], built: (0, &[]), lamps: &self.lamps, own: (0, 0.0), rects: &[], letters: None, seconds: 0.0, sea, swell: &Default::default(), dry: &self.dry, holes: None, ground: &|_, _| Some(0.0) }, &t.create_view(&Default::default()), SIZE);
         let c = self.g.copy(&t, |_| ());
         self.g.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         let rgb = c.rgb().unwrap();
@@ -232,6 +232,11 @@ fn more_map_than_room() {
             assert!(i < 400, "it never ends");
             for (x, y) in again { l.s.put(&l.g, (x, y), &field(x - EACH, y - EACH, None)) }
         }
+        // (whoever shows the coarse ground has not heard of it yet: there is no hole meanwhile)
+        l.s.show_far(vec![(LAND, [false; 4])]);
+        let early = l.see(0.0, None, [[46, 56], [30, 30], [64, 22], [34, 22], [20, 24]]);
+        println!("{name}, before anybody knows: {early:?}");
+        for (a, b) in seen.iter().zip(&early) { for i in 0..3 { assert!((a[i] - b[i]).abs() < 10.0 + 0.1 * a[i], "{a:?} became {b:?}") } }
         lay(&mut l);
         l.see::<1>(0.0, None, [[46, 56]]);
         println!("{name}: {}", l.s.tracer.as_ref().unwrap().say());
@@ -265,4 +270,51 @@ fn more_of_everything_than_the_tables_hold() {
     for _ in 0..4 { lit = l.see(-6.0, Some([-30.0, 4000.0]), [[60, 35], [60, 10]]); }
     println!("{}\nunder the last of 3001 lamps {:?}, one of 6000 windows {:?}", l.s.tracer.as_ref().expect("the card refused it").say(), lit[0], lit[1]);
     assert!(lit[0][1] > 20.0 && lit[1].iter().sum::<f32>() > 10.0);
+}
+/// Some cards finish a structure late and do not say so to what is made of it (works.rs). Here every one is late by three pictures, and in each picture a piece comes, one goes or a wall is broken off:
+/// there is ground everywhere in every one, what is new is shown before long although more comes all the time, and nothing ever stands still for it.
+#[test]
+fn no_hole_while_the_card_is_late() {
+    let Some(mut l) = Lawn::new("low") else { return };
+    { let mut k = l.knobs.borrow_mut(); k.set("rays", 4.0).unwrap(); k.set("scale", 1.0).unwrap(); k.set("bounces", 0.0).unwrap(); k.set("grass", 0.0).unwrap(); k.set("denoise", 0.0).unwrap(); }
+    l.s.tracer = Some(Box::new(Rays::new(&l.g, &Default::default(), l.knobs.clone(), None).with(Some(64 << 30)).late(3)));
+    l.still = false;
+    l.s.keep(|_| false);
+    l.s.from(FINEST, [0.0, 380.0, 60.0]);
+    // (pieces are red, and the coarse ground is green: a tile of it lies under two by two)
+    let (red, green) = ([200, 40, 40], [40, 160, 40]);
+    for y in 0..EACH / 2 { for x in 0..EACH / 2 {
+        let at = |v: u32| (v as f32 * 2.0 - EACH as f32 / 2.0 + 1.0) * WIDE;
+        let ground: Vec<Corner> = under().into_iter().map(|c| Corner { at: [at(x) + c.at[0] / (EACH / 2) as f32, c.at[1], at(y) + c.at[2] / (EACH / 2) as f32], ..c }).collect();
+        l.s.put_far(&l.g, (FINEST - 1, (EACH + x * 2) / 2, (EACH + y * 2) / 2), &ground, &plain(green, green));
+    } }
+    let piece = |x: u32, y: u32, photo: bool| Piece { feet: vec![Foot { at: [x as i32, y as i32], part: Part::Walls(0, 4, None) }], ..field(x, y, photo.then(|| plain(red, red))) };
+    let mut have = std::collections::BTreeSet::new();
+    let stops = |l: &Lawn| { let w = l.s.tracer.as_ref().unwrap().waits().unwrap(); println!("{w}"); w.split("and ").nth(1).unwrap().split(' ').next().unwrap().parse::<u32>().unwrap() };
+    let (mut before, mut fine, mut holes) = (0, vec![], vec![]);
+    for i in 0..90u32 {
+        // north over the pieces, some six metres in a picture, and a look ahead and down
+        let z = 330.0 - 6.0 * i as f32;
+        let here = [EACH / 2, ((z / WIDE) + EACH as f32 / 2.0).floor() as u32];
+        let mut near: Vec<(u32, u32)> = (0..EACH).flat_map(|y| (0..EACH).map(move |x| (x, y))).filter(|(x, y)| x.abs_diff(here[0]) <= 2 && y.abs_diff(here[1]) <= 3).collect();
+        near.sort_by_key(|(x, y)| x.abs_diff(here[0]) + y.abs_diff(here[1]));
+        l.s.keep(|(x, y)| near.contains(&(x - EACH, y - EACH)));
+        have.retain(|k| near.contains(k));
+        // a new one, or where all are there one comes once more
+        let all: Vec<_> = near.iter().filter(|k| !have.contains(*k)).take(if i == 0 { 99 } else { 2 }).copied().collect();
+        for (x, y) in all.iter().copied().chain([near[i as usize % 3]]) { let new = have.insert((x, y)); l.s.put(&l.g, (EACH + x, EACH + y), &piece(x, y, new)) }
+        if i % 20 == 10 { l.s.lose(&l.g, [near[0].0 as i32, near[0].1 as i32]); }
+        // (as the game has it: the coarse ground goes as soon as the piece is given)
+        l.s.show_far((0..EACH / 2).flat_map(|y| (0..EACH / 2).map(move |x| (x, y))).map(|(x, y)| ((FINEST - 1, EACH / 2 + x, EACH / 2 + y), std::array::from_fn(|q| !have.contains(&(x * 2 + q as u32 % 2, y * 2 + q as u32 / 2))))).collect());
+        l.eye = Some(Eye { eye: [20.0, 14.0, f64::from(z)], at: [20.0, 0.0, f64::from(z) - 30.0], up: [0.0, 1.0, 0.0], fov: 60.0 });
+        let seen = l.see(-300.0, None, [[46, 56], [20, 44], [76, 44], [46, 34]]);
+        if i == 0 { before = stops(&l) }
+        for (n, c) in seen.iter().enumerate() { /* (the sky is light and blue; the back of a tower is only blue) */ if c[2] > c[0].max(c[1]) && c[2] > 170.0 { holes.push((i, n, *c)) } }
+        fine.push(seen.iter().filter(|c| c[0] > c[1] * 1.3).count());
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+    println!("of four places so many are fine: {fine:?}\nholes: {holes:?}");
+    assert!(holes.is_empty(), "{} holes, the first in picture {}", holes.len(), holes[0].0);
+    assert!(fine[10..].iter().sum::<usize>() * 2 > fine[10..].len() * 4, "what is new is shown before long");
+    assert_eq!(stops(&l), before, "nothing stood still for it");
 }

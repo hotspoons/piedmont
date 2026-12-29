@@ -24,6 +24,7 @@ mod props;
 mod shops;
 mod signs;
 mod pylon;
+mod govern;
 pub mod hud;
 mod letters;
 mod menu;
@@ -54,6 +55,7 @@ pub fn eye(c: &Camera) -> Eye { Eye { eye: c.eye, at: c.at, up: c.up, fov: c.fov
 /// what is written on a picture besides what the world itself says: what somebody was told, oldest first, and a box of lines on the right
 #[derive(Clone, Copy, Default)]
 pub struct Words<'a> { pub news: &'a [String], pub panel: &'a [String], pub menu: Option<&'a Menu>, /** dots at the left of the last lines that are somebody else's: the small map's */ pub aside: f32, /** the gear a car is in, and how near its engine is to the most it may turn */ pub gear: Option<(usize, f64)> }
+pub use govern::{levers, Took};
 pub use tuner::Tuning;
 pub use menu::{ours, Ask, Menu, Settings, Pick};
 pub use map::Atlas;
@@ -82,6 +84,7 @@ pub fn draw(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &World, words: Option<&Wor
     if holes.is_some() { weather.count = 0 }
     (weather.count, weather.cover) = (((f64::from(weather.count) * sun.look[Knob::Fall]) as u32).min(60_000), weather.cover * sun.look[Knob::FallOpacity] as f32);
     weather.kept = w.wishes.upkeep as f32;
+    if let Some(m) = words.and_then(|w| w.menu) { s.sees.every = m.every() }
     let clouds = sun.over.clouds(k, at, base, &sun.lit, sun.look[Knob::Lightning]);
     let (mut all, (mut lamps, own), signals) = (things(w), lights(w), if w.hides("signals") { Default::default() } else { props::signals(w) });
     all.extend(signals.0);

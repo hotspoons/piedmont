@@ -41,8 +41,14 @@ pub struct Roads {
     shares: Vec<[f64; 3]>, model: Vec<usize>, dice: Rng,
     /// (and as which model it is solid)
     bodies: std::collections::BTreeMap<usize, (RigidBodyHandle, usize)>,
+    /// how those are dented that have no body just now
+    pub(crate) dents: std::collections::BTreeMap<usize, [f32; 16]>,
     /// how often its streets were others
     pub streets: u32,
+    /// how busy it is where, on a large map: `gather` puts them there
+    pub busy: Option<crate::zones::Zones>,
+    /// how many cars it began with
+    pub begun: usize,
 }
 impl Roads {
     /// `cars`: `Library::traffic`; `built`: how dense the town is where; `night`: is it dark?
@@ -54,7 +60,7 @@ impl Roads {
         let was: Vec<_> = t.d.cars.iter().map(|c| (c.x, c.y, c.yaw)).collect();
         let (cars, shares): (Vec<CarDef>, _) = cars.into_iter().unzip();
         let models = cars.iter().map(|c| [c.size[0] / 2.0, c.size[2] / 2.0, c.size[1] / 2.0]).collect();
-        let mut r = Roads { driving: Driving::default(), swerves: Default::default(), now: was.clone(), rear: vec![[f64::NAN; 2]; was.len()], t, was, left: 0.0, turn: 0, luck: Rng::new(seed ^ 0x5bd1), taken: BTreeSet::new(), cars, models, shares, model: vec![0; n], dice: Rng::new(seed ^ 0x3e1), bodies: Default::default(), streets: 0 };
+        let mut r = Roads { driving: Driving::default(), swerves: Default::default(), now: was.clone(), rear: vec![[f64::NAN; 2]; was.len()], t, was, left: 0.0, turn: 0, luck: Rng::new(seed ^ 0x5bd1), taken: BTreeSet::new(), cars, models, shares, model: vec![0; n], dice: Rng::new(seed ^ 0x3e1), bodies: Default::default(), dents: Default::default(), streets: 0, busy: None, begun: n };
         r.model.resize(r.len(), 0);
         for i in 0..r.len() { r.choose(i, built, night) }
         r
@@ -77,6 +83,7 @@ impl Roads {
         let c = &mut self.t.d.cars[i];
         (c.half, c.a) = (own.unwrap_or(half), c.a * quick);
         self.model[i] = new;
+        self.dents.remove(&i);
         self.rear[i] = [f64::NAN; 2];
         self.now[i] = self.lie(i);
         self.was[i] = self.now[i];
@@ -132,10 +139,39 @@ impl Roads {
                 let p = r.line.at(if dir == 1 { r.length - s } else { s });
                 let far = (p[0] - x).long(p[1] - y);
                 if r.length < 60.0 || s < 15.0 || s > r.length - 15.0 || far > 900.0 || far < if new { 60.0 } else { 350.0 } || !self.t.d.free(road, dir, lane, s, 8.0) { continue }
+                // (where zones say how busy it is, nowhere else, and more where it is busier)
+                if self.busy.as_ref().is_some_and(|z| { let d = z.density([p[0], p[1]]); d <= 0.0 || self.luck.next() > crate::zones::per_km(d) / crate::zones::JAM }) { continue }
                 self.t.d.place(i, road, dir, lane, s, None);
+                if let Some(z) = &self.busy { let [obey, speed] = z.drivers([p[0], p[1]]); let c = &mut self.t.d.cars[i]; (c.obeys, c.pace) = (self.luck.next() < obey, speed) }
                 self.choose(i, Some(built), night);
                 break;
             }
+        }
+    }
+    /// Puts the cars where the zones say, as many as they say, and at most `most`, the busiest places first; whoever the player has taken stays theirs. Where the
+    /// zones put none all stay where they are.
+    pub fn lay(&mut self, zones: &crate::zones::Zones, seed: u32, most: usize, built: &Floors, night: bool) {
+        use crate::zones::{densest, plan, Chain, Plan};
+        let mut r = Rng::new(seed.wrapping_mul(2_654_435_761).wrapping_add(11));
+        let slots = {
+            let roads = &self.t.d.net.roads;
+            let at: Vec<_> = roads.iter().map(|r| move |s: f64| { let p = r.line.at(s); [p[0], p[1]] }).collect();
+            let chains: Vec<Chain> = roads.iter().zip(&at).map(|(r, at)| Chain { length: r.length, lanes: if r.lanes.is_finite() && r.lanes > 0.0 { r.lanes } else { 2.0 }, two_way: r.two_way, at }).collect();
+            densest(plan(&chains, zones, &mut || r.next(), Plan { most: usize::MAX, ..Plan::default() }), most)
+        };
+        if slots.is_empty() && most > 0 { return }
+        while self.len() - self.taken.len() < slots.len() { self.t.d.add(2.3, true); self.was.push((0.0, 0.0, 0.0)); self.now.push((0.0, 0.0, 0.0)); self.rear.push([f64::NAN; 2]); self.model.push(0) }
+        let mut slots = slots.into_iter();
+        for i in 0..self.len() {
+            if self.taken.contains(&i) { continue }
+            let Some(s) = slots.next() else { self.t.d.cars[i].out = true; continue };
+            let road = &self.t.d.net.roads[s.chain];
+            let (length, limit, p) = (road.length, road.limit, road.line.at(s.s));
+            let [obey, speed] = zones.drivers([p[0], p[1]]);
+            self.t.d.place(i, s.chain, usize::from(s.back), s.lane as i32, if s.back { length - s.s } else { s.s }, Some(limit * (1.0 - s.density) * 0.8));
+            let c = &mut self.t.d.cars[i];
+            (c.obeys, c.pace) = (r.next() < obey, speed);
+            self.choose(i, Some(built), night);
         }
     }
     pub fn len(&self) -> usize { self.t.d.cars.len() }
@@ -197,16 +233,17 @@ impl Roads {
     /// out of the traffic: somebody has it now
     /// what is solid of it, near the player
     pub fn body(&self, i: usize) -> Option<RigidBodyHandle> { self.bodies.get(&i).map(|b| b.0) }
-    pub fn take(&mut self, i: usize, p: &mut Physics) { self.t.d.cars[i].out = true; self.swerves.remove(&i); self.taken.insert(i); if let Some(b) = self.bodies.remove(&i) { p.remove(b.0) } }
+    pub fn take(&mut self, i: usize, p: &mut Physics) { self.t.d.cars[i].out = true; self.swerves.remove(&i); self.taken.insert(i); self.dents.remove(&i); if let Some(b) = self.bodies.remove(&i) { p.remove(b.0) } }
     /// Nobody has it any more: it may be put on a road again, out of sight.
     pub fn back(&mut self, i: usize) { self.taken.remove(&i); let c = &mut self.t.d.cars[i]; (c.out, c.x, c.y) = (true, 0.0, 0.0) }
     /// the cars near the player as things that can be hit: they push, and nothing pushes them
-    pub fn solid(&mut self, p: &mut Physics, site: &Site, x: f64, z: f64) {
+    pub fn solid(&mut self, p: &mut Physics, site: &Site, x: f64, z: f64, dents: &mut crate::dents::Dents) {
         for i in 0..self.len() {
             let c = &self.t.d.cars[i];
             let near = !c.out && (c.x - x).long(-c.y - z) < SOLID;
             // (one that was put somewhere else may be another car by now)
-            if !near || self.bodies.get(&i).is_some_and(|b| b.1 != self.model[i]) { if let Some(b) = self.bodies.remove(&i) { p.remove(b.0) } }
+            let other = self.bodies.get(&i).is_some_and(|b| b.1 != self.model[i]);
+            if !near || other { if let Some(b) = self.bodies.remove(&i) { if let Some(d) = dents.take(b.0).filter(|_| !other) { self.dents.insert(i, d); } p.remove(b.0) } }
             if !near { continue }
             let s = self.seat(i, site);
             if !s.seen { continue }
@@ -215,10 +252,13 @@ impl Roads {
             if let Some(b) = self.bodies.get(&i) { p.bodies[b.0].set_next_kinematic_position(at); continue }
             let b = p.bodies.insert(RigidBodyBuilder::kinematic_position_based().pose(at).ccd_enabled(true));
             p.colliders.insert_with_parent(Physics::describe(ColliderBuilder::cuboid(m[0] as f32, m[1] as f32, m[2] as f32).friction(0.6).restitution(0.3), Layer::Vehicle, true), b, &mut p.bodies);
+            dents.give(b, self.dents.remove(&i));
             self.bodies.insert(i, (b, s.model));
         }
     }
 }
+/// no more cars than these are put on the roads by zones
+pub(crate) const MOST: usize = 600;
 /// m/s: from here on a road is a fast one (`places.fast` of a vehicle file)
 const FAST: f64 = 22.0;
 /// m2 of floor to one of ground: from here on it is the middle of a large city (`places.city`).
