@@ -55,6 +55,13 @@ const missing = (what: string, where = 'the native engine') => { if (!told.has(w
 /** `markers.ts` */
 const PIN: Record<string, string> = { home: '#ffd54f', start: '#4fc3f7', finish: '#ff8a65', checkpoint: '#b39ddb', pickup: '#81c784', dropoff: '#ffb74d', goal: '#fff176', spot: '#a5d6a7' }
 
+/* ---- what the program round the engine lets one set: `rays.on`, `rays.bounces` ... ---- */
+
+export interface Setting { name: string; help: string; least: number; most: number; step: number; now: number }
+/** For a game in the native engine: `globalThis.engine?.settings()`, `globalThis.engine?.set('rays.bounces', 3)`; false: there is none of that name. A page has none. */
+const engine = { settings: () => ask<Record<string, Setting>>('settings'), set: (key: string, v: number | boolean) => ask<boolean>('setting', [key, Number(v)]) }
+;(globalThis as { engine?: typeof engine }).engine = engine
+
 /* ---- the map ---- */
 
 interface Baked { coords?: number[][]; name?: string | null; ref?: string | null; ident?: string; lanes?: number | null }

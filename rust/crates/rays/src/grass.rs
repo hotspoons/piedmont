@@ -28,7 +28,7 @@ struct Patch { which: usize, span: Rc<Span>, blas: wgpu::Blas, row: Row, /** the
 /// what is to be planted now
 pub struct Batch { pub jobs: Vec<Job>, news: Vec<(Key, Patch)>, pub words: u32 }
 #[derive(Default)]
-pub struct Grass { patches: BTreeMap<Key, Patch>, /** the triangles of blades of one, two and three joints, and of leaves */ idx: Vec<Rc<Span>>, /** another whenever a patch is */ pub stamp: u64, pub triangles: u64 }
+pub struct Grass { patches: BTreeMap<Key, Patch>, /** the triangles of blades of one, two and three joints, and of leaves */ idx: Vec<Rc<Span>>, /** another whenever a patch is */ pub stamp: u64, pub triangles: u64, /** how much of it is wanted: 1 is as much as the other renderer has */ much: f64 }
 fn of(kind: usize) -> &'static [(f64, u32)] { match kind { 0 => &BLADES, 1 => &TUFTS, _ => &LEAVES } }
 /// how many are in a patch, the corners of one, and its triangles
 fn count(kind: usize, which: usize) -> (u32, u32, u32) {
@@ -38,6 +38,8 @@ fn count(kind: usize, which: usize) -> (u32, u32, u32) {
 /// the share that is to stand at a distance
 fn need(kind: usize, near: f64) -> f64 { QUALITY * match kind { 0 => (6.0 / near.max(0.01)).powf(1.6), 1 => (near.max(1.0) / (REACH[1] * 0.2083)).powf(-1.2), _ => (5.0 / near.max(0.01)).powf(1.3) }.min(1.0) }
 impl Grass {
+    /// another share of all grass: what stands is looked over with the next picture
+    pub fn much(&mut self, v: f64) { self.much = v }
     /// what is not there yet and ought to be, the nearest first; none: all is
     pub fn wants(&mut self, g: &Gpu, w: &mut World, eye: [f64; 3], still: bool) -> Option<Batch> {
         if self.idx.is_empty() {
@@ -47,7 +49,7 @@ impl Grass {
         }
         for (at, r) in w.turned.drain(..) { for (k, p) in &mut self.patches { let m = PATCH[k.0]; if (0..2).all(|i| ([k.1, k.2][i] as f64 * m + m / 2.0 - f64::from(at[i * 2])).abs() < f64::from(r) + m) { p.old = true } } }
         let far = |k: &Key| { let m = PATCH[k.0]; let past = |v: f64, a: f64| (a - v).max(v - a - m).max(0.0); past(eye[0], k.1 as f64 * m).hypot(past(eye[2], k.2 as f64 * m)) };
-        let gone: Vec<Key> = self.patches.keys().filter(|k| far(k) > REACH[k.0] + PATCH[k.0]).copied().collect();
+        let gone: Vec<Key> = self.patches.keys().filter(|k| self.much <= 0.0 || far(k) > REACH[k.0] * self.much.sqrt() + PATCH[k.0]).copied().collect();
         for k in gone { if let Some(p) = self.patches.remove(&k) { self.drop(w, p); self.stamp += 1 } }
         let mut due: Vec<(f64, Key, usize)> = vec![];
         for (kind, (reach, m)) in REACH.into_iter().zip(PATCH).enumerate() {
@@ -55,8 +57,8 @@ impl Grass {
             for z in -n..=n { for x in -n..=n {
                 let key = (kind, c[0] + x, c[1] + z);
                 let near = far(&key);
-                if near > reach { continue }
-                let need = need(kind, near);
+                if near > reach * self.much.sqrt() || self.much <= 0.0 { continue }
+                let need = need(kind, near) * self.much;
                 let which = of(kind).iter().rposition(|s| s.0 >= need).unwrap_or(0);
                 // (one that has a little too many is left as it is)
                 if self.patches.get(&key).is_none_or(|p| p.old || which < p.which || which > p.which + 1) { due.push((near, key, which)) }
