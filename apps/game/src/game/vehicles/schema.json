@@ -259,7 +259,7 @@
       "fields": {
         "traffic": { "type": "number", "min": 0, "max": 1000, "default": 0, "says": "Its share of the traffic, where the everyday cars together are 100. For the car model." },
         "fast": { "type": "number", "min": 0, "max": 10, "says": "How much of its share of the traffic there is on roads of 80 km/h and faster: 0 is none, 2 is twice as much. Left out: as much as on any other road." },
-        "city": { "type": "number", "min": 0, "max": 100, "says": "How much of its share there is on streets between the tall buildings of a city: 8 is eight times as much. The native engine goes by it; the web game takes the usual share everywhere. Left out: as much as on any other road." },
+        "city": { "type": "number", "min": 0, "max": 100, "says": "How much of its share there is in the middle of a large city, where the streets are full of tall buildings (a small town has none): 8 is eight times as much. The native engine goes by it; the web game takes the usual share everywhere. Left out: as much as on any other road." },
         "parked": { "type": "number", "min": 0, "max": 1000, "default": 0, "says": "Its share of the cars parked at the kerb and in lots, where the everyday cars together are 100. For what goes on the ground." },
         "moored": { "type": "number", "min": 0, "max": 1000, "default": 0, "says": "Its share of the boats at the shores. The built-in boats together are 7." }
       }
