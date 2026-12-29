@@ -21,8 +21,8 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) 
 }
 #else
 struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) n: vec3f, @location(2) tint: vec3f, @location(3) finish: vec4f,
-  /// of a car: where on it, how that faces and the way to the eye, in its own metres; which part (0: it is none), its own number, which is how whoever drives it keeps it, and are its lamps lit
-  @location(4) p: vec3f, @location(5) pn: vec3f, @location(6) see: vec3f, @location(7) @interpolate(flat) car: vec3f }
+  /// of a car: where on it, how that faces and the way to the eye, in its own metres; which part (0: it is none), its own number, which is how whoever drives it keeps it, are its lamps lit, and what they say
+  @location(4) p: vec3f, @location(5) pn: vec3f, @location(6) see: vec3f, @location(7) @interpolate(flat) car: vec4f }
 @vertex fn vertex(@location(0) p: vec3f, @location(1) n: vec4f, @location(2) tint: vec4f, @location(3) finish: vec4f, @location(4) a: vec4f, @location(5) b: vec4f, @location(6) c: vec4f, @location(7) own: vec4u) -> V {
   let at = put(a, b, c, vec4f(p, 1));
   // the way it faces, for one that is stretched as well
@@ -31,7 +31,7 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) 
   let slot = u32(round(n.w * 127.0));
   let c0 = select(tint.rgb, unpack4x8unorm(own[max(slot, 1u) - 1u]).rgb, slot > 0u);
   let e = frame.eye.xyz - at; let see = (a.xyz * e.x + b.xyz * e.y + c.xyz * e.z) / long;
-  let car = vec3f(car_part(u32(round(finish.w * 255.0))), unpack4x8unorm(own.x).w, unpack4x8unorm(own.y).x);
+  let car = vec4f(car_part(u32(round(finish.w * 255.0))), unpack4x8unorm(own.x).w, unpack4x8unorm(own.y).x, f32((own.y >> 8u) & 255u));
   return V(frame.clip * vec4f(at, 1), at, put(a, b, c, vec4f(n.xyz / long, 0)), c0 * c0, finish, p, n.xyz, see, car);
 }
 @fragment fn fragment(v: V, @builtin(front_facing) front: bool) -> @location(0) vec4f {
@@ -41,7 +41,7 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) 
   let ax = dpdx(v.at); let ay = dpdy(v.at);
   let px = max(max(length(dpdx(v.p)), length(dpdy(v.p))), 1e-4);
   if (v.car.x > 0.0) {
-    let k = Car(v.p, normalize(v.pn), normalize(v.see), u32(v.car.x), v.tint, v.car.y, v.car.z, px);
+    let k = Car(v.p, normalize(v.pn), normalize(v.see), u32(v.car.x), v.tint, v.car.y, v.car.z, px, u32(v.car.w));
     var o = car_look(k); o.n = n; o = rained_on(o, v.at);
     let sun = sunlit(v.at, n);
     return vec4f(hazed(max(coated(lit(o, v.at, sun) + shines, n, see, v.at, sun, o.open), vec3f(0)), v.at), 1);

@@ -82,7 +82,7 @@ Each is nearly alone in its files.
 | Movement models a program brings | `vehicles/hooks.ts` | Partly: hooks run, models do not | S | `script/lib.rs`, `rust/script/native.ts` |
 | Kerbs felt by a wheel | `world/climb.ts` | Partly: checked for ramps only | S | `engine/roads.rs`, `engine/car.rs` |
 | Tyres and weather | `vehicle/weathertyres.ts` | There | | |
-| Lamps: beams, tail, brake, indicators | `vehicle/lamprig.ts` | Partly: beams and tail, by a key or by themselves at dusk; no brake light of its own, no indicators | S | `view/figures/mod.rs` |
+| Lamps: beams, tail, brake, indicators | `vehicle/lamprig.ts` | There: beams and tail by a key or by themselves at dusk; brake lamps on the player's car and the traffic, indicators on the traffic before it turns, a white lamp for going back. The player's own car has no indicators, as on the web; vehicles drawn as plain blocks and motorcycles have none of the three | - | `view/figures/`, `render/shaders/car_look.wgsl` |
 | Dents | `vehicle/dents.ts` | Missing: damage is a number | M | `view/figures/`, `render/things.rs` |
 | Get in and out, horses, motorcycles, aircraft; traffic cars | `modes/rides.ts` | There | | |
 | Put the driver out, their gear stays in the car | `modes/gear.ts` | Missing | M | `engine/rides.rs`, `engine/people.rs` |

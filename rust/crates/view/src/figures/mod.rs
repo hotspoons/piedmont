@@ -1,7 +1,7 @@
 //! What moves: cars, people, animals, boats and whatever flies.
 mod loft;
 pub mod models;
-use models::{about, car, figure, matrix, struck, times, Body, Figure, Look};
+use models::{about, car, figure, matrix, says, struck, times, Body, Figure, Look};
 pub use models::{models, root};
 pub use models::shapes;
 use piedmont_engine::{car::{turn, Quat, V}, clock::HZ, modes::{air::axes, row::{Medium, Row}, State}, people::SPARK, rides::Empty, vehicles::CarDef, World};
@@ -39,7 +39,7 @@ pub fn things(w: &World) -> Vec<Thing> {
     let off = |p: V| (0..3).map(|i| (p[i] - w.camera.eye[i]).powi(2)).sum::<f64>().sqrt();
     let half = |d: &CarDef| [d.size[0] / 2.0, d.size[2] / 2.0, d.size[1] / 2.0];
     let paint = |c: [f32; 3]| root(c.map(f64::from));
-    if let (Some(c), Some(d)) = (&w.car, &w.car_def) { if !w.first() { let p = w.car_pose(); car(&mut out, m, Body::of(d), p, half(d), Look { paint: driven(paint(d.paint), 0.5), radius: c.spec.wheel_radius, steer: c.state.steer, spin: c.state.wheel_spin, speed: c.state.speed, aboard: true }, off(p.0)); } }
+    if let (Some(c), Some(d)) = (&w.car, &w.car_def) { if !w.first() { let p = w.car_pose(); car(&mut out, m, Body::of(d), p, half(d), Look { paint: driven(paint(d.paint), 0.5), radius: c.spec.wheel_radius, steer: c.state.steer, spin: c.state.wheel_spin, speed: c.state.speed, aboard: true, says: says(braked(w), 0, c.state.speed < -0.3) }, off(p.0)); } }
     if let Some(r) = &w.rider { if !w.first() { stand(&mut out, &r.row, &State { grip: w.grip(), ..r.seen(w.alpha) }, w.time, true) } }
     for l in &w.left { match &l.what {
         Empty::Car(c) => { let (p, q) = c.0.pose(&w.physics); let d = turn(q, [0.0, -c.0.contact_drop(), 0.0]); let at = [p[0] + d[0], p[1] + d[1], p[2] + d[2]]; car(&mut out, m, Body::of(&c.1), (at, q), half(&c.1), Look { radius: c.0.spec.wheel_radius, ..still(driven(paint(c.1.paint), 0.5)) }, off(at)); }
@@ -66,7 +66,7 @@ pub fn things(w: &World) -> Vec<Thing> {
             // (so far along the way it points: that turns the wheels as it goes)
             let gone = s.at[0] * s.yaw.cos() + s.at[2] * s.yaw.sin();
             let r = d.spec.wheel_radius;
-            car(&mut out, m, Body::of(d), yaw_pose(s.at, s.yaw, s.pitch), half(d), Look { paint: driven(paint(t.paint(s.who, s.model)), who(s.who)), radius: r, steer: 0.0, spin: gone / r, speed: t.t.d.cars[s.who].v, aboard: true }, far);
+            car(&mut out, m, Body::of(d), yaw_pose(s.at, s.yaw, s.pitch), half(d), Look { paint: driven(paint(t.paint(s.who, s.model)), who(s.who)), radius: r, steer: 0.0, spin: gone / r, speed: t.t.d.cars[s.who].v, aboard: true, says: said(&t.t.d.cars[s.who], w.time, s.who) }, far);
         }
     }
     // what was thrown lies about as it fell
@@ -101,10 +101,16 @@ fn driven([r, g, b, _]: [u8; 4], u: f64) -> [u8; 4] { [r, g, b, (u * 254.0).roun
 /// a number out of a hat, the same for the same place, and for the same driver
 fn at_random(p: V) -> f64 { let v = ((p[0] * 2.0).floor() * 12.9898 + (p[2] * 2.0).floor() * 78.233).sin() * 43758.5453; v - v.floor() }
 fn who(i: usize) -> f64 { let v = i as f64 * 0.618_033_988_7 + 0.31; v - v.floor() }
-fn still(paint: [u8; 4]) -> Look { Look { paint, radius: 0.33, steer: 0.0, spin: 0.0, speed: 0.0, aboard: false } }
+fn still(paint: [u8; 4]) -> Look { Look { paint, radius: 0.33, steer: 0.0, spin: 0.0, speed: 0.0, aboard: false, says: 0 } }
+/// is the player's car being held back by its brake? (backwards that pedal drives it)
+fn braked(w: &World) -> bool { w.controls.brake > 0.05 && w.car.as_ref().is_some_and(|c| c.state.speed > 0.3) && w.rider.is_none() }
+/// 1 while the indicators of a car of the traffic are bright, else 0: each has a beat of its own
+pub fn blinks(time: f64, who: usize) -> f64 { f64::from(u8::from((time * 1.45 + who as f64 * 0.618_034).fract() < 0.5)) }
+fn said(c: &piedmont_core::drivers::Car, time: f64, who: usize) -> u8 { says(c.braking, if blinks(time, who) > 0.0 { c.signal } else { 0 }, false) }
 /// The lamps of a car (`Retro` of visuals/retro.ts): two beams before it and two that are there to be seen behind.
-/// `own`: the one somebody drives, whose beams reach further.
-fn beams(out: &mut Vec<Lamp>, pose: (V, Quat), [l, h, w]: V, own: bool) {
+/// `own`: the one somebody drives, whose beams reach further; `brakes`: the red ones are brighter.
+fn beams(out: &mut Vec<Lamp>, pose: (V, Quat), [l, h, w]: V, own: bool, brakes: bool) {
+    let red = if brakes { 2.0 } else { 1.0 };
     let ahead = turn(pose.1, [1.0, 0.0, 0.0]);
     let flat = (ahead[0] * ahead[0] + ahead[2] * ahead[2]).sqrt().max(1e-6);
     // (a dipped beam: a little down from level, whatever the road does; and up a hill it goes with the car)
@@ -115,18 +121,18 @@ fn beams(out: &mut Vec<Lamp>, pose: (V, Quat), [l, h, w]: V, own: bool) {
     if own { lamp(1.0, 0.0, [2000.0, 1920.0, 1740.0], 140.0, 0.11, [0.0; 3]); }
     for z in [-0.6, 0.6] {
         if own { lamp(1.0, z, [300.0, 288.0, 261.0], 175.0, 0.644, [9.0, 8.6, 7.8]) } else { lamp(1.0, z, [700.0, 651.0, 504.0], 70.0, 0.55, [9.0, 8.4, 6.6]) }
-        lamp(-1.0, z * 1.08, [7.0, 0.42, 0.21], 2.5, 1.4, [2.6, 0.12, 0.08]);
+        lamp(-1.0, z * 1.08, [7.0, 0.42, 0.21].map(|c| c * red), if brakes { 3.2 } else { 2.5 }, 1.4, [2.6, 0.12, 0.08].map(|c| c * red));
     }
 }
 /// The lights of all that drives, the most wanted first, and how many of them are the player's, which have a switch.
 /// How lit they are is the renderer's business.
 pub fn lights(w: &World) -> (Vec<Lamp>, usize) {
     let mut out = vec![];
-    if let (Some(_), Some(d)) = (&w.car, &w.car_def) { beams(&mut out, w.car_pose(), [d.size[0] / 2.0, d.size[2] / 2.0, d.size[1] / 2.0], true) }
+    if let (Some(_), Some(d)) = (&w.car, &w.car_def) { beams(&mut out, w.car_pose(), [d.size[0] / 2.0, d.size[2] / 2.0, d.size[1] / 2.0], true, braked(w)) }
     if let Some((r, l)) = w.rider.as_ref().and_then(|r| Some((r, r.row.lamps?))) {
         let (p, q) = pose(&r.row, &r.seen(w.alpha));
         let (mut two, k) = (vec![], l.power as f32);
-        beams(&mut two, (p, q), [1.0; 3], true);
+        beams(&mut two, (p, q), [1.0; 3], true, false);
         let put = |a: V, side: f64| { let o = turn(q, [a[0], a[1], a[2] * side]); [0, 1, 2].map(|i| (p[i] + o[i]) as f32) };
         let by = |c: [f32; 3], k: f32| c.map(|c| c * k);
         out.push(Lamp { at: put([l.head[0], l.head[1], 0.0], 0.0), colour: by(two[0].colour, k), ..two[0] });
@@ -141,7 +147,7 @@ pub fn lights(w: &World) -> (Vec<Lamp>, usize) {
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         for (far, s) in near {
             let n = out.len();
-            beams(&mut out, yaw_pose(s.at, s.yaw, s.pitch), t.models.get(s.model).copied().unwrap_or([2.2, 0.72, 0.9]), false);
+            beams(&mut out, yaw_pose(s.at, s.yaw, s.pitch), t.models.get(s.model).copied().unwrap_or([2.2, 0.72, 0.9]), false, t.t.d.cars[s.who].braking);
             // (from further off they are only seen)
             if far > 300.0 { for l in &mut out[n..] { l.range = 0.0 } }
         }
@@ -254,6 +260,14 @@ mod tests {
             let q = basis(f, u, r);
             for (a, b) in [([1.0, 0.0, 0.0], f), ([0.0, 1.0, 0.0], u), ([0.0, 0.0, 1.0], r)] { let t = turn(q, a); for i in 0..3 { assert!((t[i] - b[i]).abs() < 1e-9, "{t:?} {b:?}") } }
         }
+    }
+    #[test]
+    fn an_indicator_goes_on_and_off_and_a_brake_stays() {
+        let all: Vec<u8> = (0..200).map(|i| says(true, if blinks(f64::from(i) / 60.0, 3) > 0.0 { 1 } else { 0 }, false)).collect();
+        assert!(all.iter().all(|v| *v & 1 == 1 && *v & 2 == 0));
+        let turns = all.windows(2).filter(|w| w[0] != w[1]).count();
+        assert!((8..=11).contains(&turns), "{turns}");
+        assert_eq!((says(false, -1, false), says(false, 1, true)), (2, 12));
     }
     #[test]
     fn a_nose_points_where_the_yaw_says() {
