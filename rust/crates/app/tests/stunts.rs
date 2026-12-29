@@ -6,6 +6,46 @@ use piedmont_view::{light::{Sun, SEASONS}, Dress};
 use serde_json::json;
 use std::path::Path;
 const DT: f64 = 1.0 / 60.0;
+/// Stunts by rule on every map there is, about where one begins: how many, which, and how long looking for them took. They are
+/// sound, none is before a house, the same ones come again, and without the wish there are none.
+#[test]
+#[ignore = "needs maps in PIEDMONT_SITES"]
+fn maps_have_some_by_rule() {
+    let dir = std::env::var("PIEDMONT_SITES").unwrap_or("/workspace/piedmont/data/sites".into());
+    let mut maps: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|d| d.path()).filter(|d| d.join("web/manifest.json").is_file()).collect();
+    maps.sort();
+    if let Ok(one) = std::env::var("PIEDMONT_ONLY") { maps.retain(|m| m.ends_with(&one)) }
+    let mut all = 0;
+    for m in maps {
+        let name = m.file_name().unwrap().to_string_lossy().into_owned();
+        let begin = || { let (site, _) = piedmont_os::map(&Place::find(m.to_str().unwrap(), None).unwrap())?; let mut g = Game::new(Start { traffic: 40, ..Start::default() }, Some(site))?; g.world.patient = true; g.ready(true)?; Ok::<_, String>(g) };
+        let run = |stunts: bool| {
+            let mut g = begin()?;
+            g.world.wishes.stunts = stunts;
+            let mut slow = 0.0f64;
+            for _ in 0..600 { let t = std::time::Instant::now(); g.frame(DT); slow = slow.max(t.elapsed().as_secs_f64() * 1000.0) }
+            Ok::<_, String>((g, slow))
+        };
+        let (g, slow) = match run(true) { Ok(r) => r, Err(e) => { println!("{name}: {e}"); continue } };
+        let list = g.world.stunts().map_or(vec![], |s| s.list.clone());
+        println!("{name}: {} (the slowest picture {slow:.0} ms) {:?}", list.len(), g.world.said);
+        let s = g.world.site.as_ref().unwrap();
+        for f in &list {
+            println!("    {} at {:.0} {:.0}, {} known", f.name, f.at[0], f.at[1], if g.world.stunts().unwrap().stands(&f.id) { "stands," } else { "not up," });
+            assert!(!s.inside(f.at[0], -f.at[1], 15.0), "{} is before a house", f.name);
+        }
+        // the same ones again, as far as each of the two has come by now
+        let again = run(true).unwrap().0.world.stunts().map_or(vec![], |s| s.list.clone());
+        let (few, many) = if list.len() < again.len() { (&list, &again) } else { (&again, &list) };
+        assert!(few.iter().filter(|f| !many.contains(f)).count() <= many.len() - few.len(), "{name}: {few:?} {many:?}");
+        all += list.len();
+        let mut g = g;
+        g.world.wishes.stunts = false;
+        for _ in 0..3 { g.frame(DT); }
+        assert!(g.world.stunts().is_none() && g.world.site.as_ref().unwrap().bare.is_empty() && g.world.site.as_ref().unwrap().ramps.is_empty());
+    }
+    assert!(all > 0);
+}
 /// `PIEDMONT_SHOTS`: a folder for the pictures
 #[test]
 #[ignore = "needs a map in PIEDMONT_MAP and a card, or VK_DRIVER_FILES with one of software"]
