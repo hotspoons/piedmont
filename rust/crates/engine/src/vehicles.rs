@@ -249,6 +249,11 @@ pub const DEFAULT_SPEC: Spec = Spec { mass: 1400.0, half_length: 2.2, half_heigh
 #[derive(Clone, Debug)]
 pub struct CarDef { pub id: String, pub name: String, pub spec: Spec, pub profile: Profile, pub back: f64, pub up: f64, /** where the driver's eyes are: ahead of the middle, and up */ pub eye: [f64; 2], pub size: [f64; 3], /** m/s it gets to */ pub vmax: f64, pub paint: [f32; 3], pub def: Value }
 
+impl CarDef {
+    /// Where the driver's eyes are, from the ground under the middle of the car: ahead, up, and to the right. The file says it from
+    /// the middle of the body as the web game has it, which rides that much over the ground; the seat is on the left.
+    pub fn head(&self) -> [f64; 3] { [self.eye[0], (self.eye[1] + 0.35).min(self.size[2] - 0.08).max(0.6), -0.2 * self.size[1]] }
+}
 impl Library {
     /// `level`: the handling the level asks for, over the one the file is based on
     pub fn car(&self, id: &str, level: Option<&str>) -> Result<CarDef, String> {

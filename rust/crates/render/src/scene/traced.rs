@@ -1,6 +1,6 @@
 //! Somebody else's way to draw the same pieces: the scene hands on whatever it is given, and lets them fill the picture in
 //! light. Clouds, the frame's numbers, the local tone, bloom, film and all that is written on a picture stay as they are.
-use super::{Scene, Shot};
+use super::{clip, Scene, Shot};
 use crate::{data::{Bud, Corner, Part, Piece, Plant}, post::whole, Gpu};
 use wgpu::{Buffer, Sampler, Texture, TextureView};
 
@@ -15,11 +15,13 @@ pub trait Tracer {
     /// some of a piece is broken off, and is among the things of the picture from now on
     fn lose(&mut self, _key: (u32, u32), _part: &Part) {}
     fn keep(&mut self, f: &dyn Fn((u32, u32)) -> bool);
+    /// are buildings shown? Said before every picture
+    fn houses(&mut self, _g: &Gpu, _on: bool) {}
     fn put_far(&mut self, g: &Gpu, key: (u32, u32, u32), ground: &[Corner], photo: &TextureView, cover: &TextureView);
     fn keep_far(&mut self, f: &dyn Fn((u32, u32, u32)) -> bool);
     fn show_far(&mut self, s: &[((u32, u32, u32), [bool; 4])]);
-    /// Fills `to`, which is `HDR` and as large as `size`, with light, as the scene's own passes would. Or why it cannot: the scene draws by itself from then on.
-    fn trace(&mut self, g: &Gpu, s: &Shot, seen: &Seen, to: &TextureView, size: [u32; 2]) -> Result<(), String>;
+    /// Fills `to`, which is `HDR` and `DEPTH`, of `SAMPLES` and as large as `size`, with light and how far it came, as the scene's own passes would. Or why it cannot: the scene draws by itself from then on.
+    fn trace(&mut self, g: &Gpu, s: &Shot, seen: &Seen, to: [&TextureView; 2], size: [u32; 2]) -> Result<(), String>;
     /// bytes on the card
     fn weight(&self) -> u64;
     /// ms, if the card tells: tracing, what comes after it, and from one picture to the next
@@ -30,6 +32,7 @@ pub trait Tracer {
 impl Scene {
     pub(super) fn draw_traced(&mut self, g: &Gpu, s: &Shot, view: &TextureView, size: [u32; 2]) {
         let Some(mut t) = self.tracer.take() else { return };
+        t.houses(g, self.houses);
         if self.target.as_ref().is_none_or(|t| t.size != size) { self.target = Some(self.post.target(&g.device, size, None)) }
         if self.clouds.size(g, size) { let c = &self.clouds; self.kit.clouds(&g.device, [&c.shaded, &c.picture(), c.far(), &c.around]) }
         // (a picture on its own is the sixteenth of a row of them, as in `draw`)
@@ -38,16 +41,32 @@ impl Scene {
             let sight = self.kit.tell(&g.queue, &s.eye, s.sky, self.shade.now, seen, &s.weather, size, s.seconds);
             if i < 16 { self.clouds.draw(g, &self.kit, &s.eye, sight, None) }
         }
+        let sight = clip(&s.eye, size).0;
+        self.puffs.aim(g, s.eye.eye, &sight, s.puffs);
         self.lights.aim(g, &self.kit.lamps, s.eye.eye, s.sky.light.lamp[3], self.pieces.values().map(|t| &t.lamps[..]), s.lamps, s.own);
         let to = self.target.as_ref().unwrap();
         let well = {
             let (frame, samplers, made) = self.kit.seen();
             let c = &self.clouds;
-            t.trace(g, s, &Seen { frame, samplers, made, clouds: [&c.shaded, &c.picture(), c.far(), &c.around], lamps: &self.kit.lamps, flora: self.grove.as_ref().map(crate::grove::Grove::seen), fallen: &self.fallen }, &to.one, size)
+            t.trace(g, s, &Seen { frame, samplers, made, clouds: [&c.shaded, &c.picture(), c.far(), &c.around], lamps: &self.kit.lamps, flora: self.grove.as_ref().map(crate::grove::Grove::seen), fallen: &self.fallen }, [&to.many, &to.deep], size)
         };
         self.write(g, s.letters);
         let (rects, to) = (self.rects.fill(g, s.rects), self.target.as_ref().unwrap());
         let mut e = g.device.create_command_encoder(&Default::default());
+        {
+            // what is no surface, or too thin for one: wires, the glass of lamps, what falls, fire and smoke
+            let mut r = e.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("over"), color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &to.many, depth_slice: None, resolve_target: Some(&to.one), ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Discard } })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &to.deep, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Discard }), stencil_ops: None }), ..Default::default()
+            });
+            r.set_bind_group(0, &self.kit.common, &[]);
+            // (a wire far off is thinner than a dot, and most rays go past it)
+            r.set_pipeline(&self.wire);
+            for (b, n) in self.pieces.values().filter(|t| super::in_view(&sight, t.round)).filter_map(|t| t.wires.as_ref()) { r.set_vertex_buffer(0, b.slice(..)); r.draw(0..6, 0..*n) }
+            self.lights.draw(&mut r);
+            self.puffs.draw(&mut r);
+            Self::falls(&self.falling, g, &s.weather, &mut r);
+        }
         self.post.measure(&mut e, &self.kit, to, None);
         self.post.bloom(&mut e, &self.kit, to);
         self.chart.draw(&mut e);

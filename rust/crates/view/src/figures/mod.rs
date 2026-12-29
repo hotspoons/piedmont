@@ -1,7 +1,7 @@
 //! What moves: cars, people, animals, boats and whatever flies.
 mod loft;
 pub mod models;
-use models::{car, figure, matrix, struck, Figure, LONGEST};
+use models::{about, car, figure, matrix, struck, times, Figure, LONGEST};
 pub use models::{models, root};
 pub use models::shapes;
 use piedmont_engine::{car::{turn, Quat, V}, modes::{air::axes, row::{Medium, Row}, State}, parked::PAINTS, people::SPARK, rides::Empty, vehicles::CarDef, World};
@@ -199,7 +199,29 @@ pub fn blocks(w: &World) -> Vec<Block> {
     let mut long = |p: (V, Quat), d: &CarDef, wheel: f64| { let [l, w, h] = d.size.map(|v| v / 2.0); if l > LONGEST { truck(&mut out, p, [l, h, w], d.paint, wheel) } };
     if let (Some(c), Some(d), false) = (&w.car, &w.car_def, w.first()) { long(w.car_pose(), d, c.spec.wheel_radius) }
     for l in &w.left { if let Empty::Car(c) = &l.what { let (p, q) = c.0.pose(&w.physics); let d = turn(q, [0.0, -c.0.contact_drop(), 0.0]); long(([p[0] + d[0], p[1] + d[1], p[2] + d[2]], q), &c.1, c.0.spec.wheel_radius) } }
+    if let (Some(c), Some(d), true, None) = (&w.car, &w.car_def, w.first(), &w.rider) { cabin(&mut out, w.car_pose(), d, c.state.steer) }
     out
+}
+/// What a driver sees of their own car (`car.ts`): the dash, the scuttle under the windscreen, the pillars, the edge of the roof and the wheel, round
+/// where their eyes are. `steer`: how far the wheels are turned, + right.
+fn cabin(out: &mut Vec<Block>, (at, q): (V, Quat), d: &CarDef, steer: f64) {
+    const DARK: [f32; 3] = [0.040, 0.043, 0.050];
+    let ([x, y, z], half) = (d.head(), d.size[1] / 2.0);
+    let mut put = |p: V, lean: f64, h: V, tint: [f32; 3]| { let o = turn(q, p); let mut b = block(([at[0] + o[0], at[1] + o[1], at[2] + o[2]], times(q, about(2, lean))), [0.0; 3], h, tint); b.tint[3] = 0.0; out.push(b) };
+    let reach = (d.size[0] / 2.0 - x - 0.3).clamp(1.1, 1.6);
+    put([x + reach - 0.6, y - 0.77, 0.0], 0.0, [0.39, 0.6, half * 1.02], DARK);
+    put([x + reach, y - 0.2, 0.0], -0.09, [0.3, 0.03, half * 1.02], DARK);
+    put([x + 0.6, y + 0.36, 0.0], 0.0, [0.09, 0.03, half * 0.95], DARK);
+    for s in [-1.0, 1.0] { put([x + 0.72, y + 0.04, s * half * 0.95], 0.3, [0.035, 0.36, 0.045], DARK) }
+    // the wheel: a ring that leans away from the driver, with three spokes that show how far it is turned
+    let (hub, r) = (turn(q, [x + 0.62, y - 0.28, z]), 0.19);
+    let hub = [at[0] + hub[0], at[1] + hub[1], at[2] + hub[2]];
+    let flat = times(q, about(2, -0.42));
+    let mut ring = |a: f64, o: V, h: V| { let mut b = block((hub, times(flat, about(0, steer * 2.6 + a))), o, h, [0.085, 0.087, 0.092]); b.tint[3] = 0.0; out.push(b) };
+    const N: u32 = 24;
+    for i in 0..N { ring(f64::from(i) / f64::from(N) * std::f64::consts::TAU, [0.0, r, 0.0], [0.014, 0.014, r * 0.14]) }
+    for a in [0.5, 1.0, 1.5] { ring(a * std::f64::consts::PI, [0.012, r / 2.0, 0.0], [0.007, r / 2.0, 0.016]) }
+    ring(0.0, [0.02, 0.0, 0.0], [0.022, 0.045, 0.055]);
 }
 /// a truck or a bus: a cab with a windscreen, a box behind it, lamps and wheels
 fn truck(out: &mut Vec<Block>, p: (V, Quat), [l, h, w]: V, paint: [f32; 3], wheel: f64) {

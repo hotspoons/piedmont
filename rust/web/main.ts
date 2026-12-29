@@ -76,9 +76,8 @@ async function main() {
   /* ---- a TypeScript game ---- */
   // What script/native.ts is given by any host (crates/script): numbers both sides write, a question and an ask. The
   // page's own engine runs the game, so nothing stops one that never returns but the browser.
-  const program = /^[\w-]+$/.exec(asked.get('program') ?? '')?.[0]
   type Live = { begin(g: unknown): void; before(dt: number): void; frame(dt: number): void; state(): string; stop(): void; abi: number }
-  const load = async () => {
+  const load = async (program: string) => {
     const now = new Float64Array(64), q = (n: number, a = NaN, b = NaN, c = NaN, d = NaN, e = NaN) => number(now, n, a, b, c, d, e)
     Object.assign(globalThis, { __now: now, __num: q, __ask: ask })
     const from = (f: string) => import(new URL(f, document.baseURI).href) as Promise<{ default: unknown }>
@@ -88,9 +87,18 @@ async function main() {
       Math.random = () => { s = (s + 0x6d2b79f5) >>> 0; let t = Math.imul(s ^ (s >>> 15), s | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
       live.begin(game)
     }
-    return () => page.play((what: number, dt: number) => (what === 0 ? live.before(dt) : what === 1 ? live.frame(dt) : what === 2 ? live.state() : what === 3 ? live.stop() : what === 5 ? begin() : live.abi), now)
+    return () => { page.play((what: number, dt: number) => (what === 0 ? live.before(dt) : what === 1 ? live.frame(dt) : what === 2 ? live.state() : what === 3 ? live.stop() : what === 5 ? begin() : live.abi), now); page.playing(program) }
   }
-  const play = program ? await load() : undefined
+  const first = /^[\w-]+$/.exec(asked.get('program') ?? '')?.[0], play = first ? await load(first) : undefined
+  /** what the menu chose: the address has it too, so that another map or a reload goes on with it */
+  let turn = 0
+  const change = async (id: string) => {
+    const mine = ++turn, u = new URL(location.href)
+    if (id) u.searchParams.set('program', id); else u.searchParams.delete('program')
+    history.replaceState(null, '', u)
+    if (!id) return
+    try { const begin = await load(id); if (mine === turn && !stopped) begin() } catch (e) { console.error(e); if (mine === turn) page.tell(`${id} cannot be played: ${e instanceof Error ? e.message : e}`) }
+  }
 
   /* ---- hands ---- */
   const held = () => document.pointerLockElement === canvas
@@ -137,6 +145,8 @@ async function main() {
       serve()
       heard?.tick()
       const chosen = page.chosen(), to = page.goes()
+      const plays = page.plays()
+      if (plays !== undefined) void change(plays)
       if (chosen) try { localStorage.setItem(KEPT, chosen) } catch { /* then it is not kept */ }
       if (to) { stopped = true; say(`Opening ${to}`); go(to); return }
       if (on && !was) { note('seen'); say(''); play?.() }

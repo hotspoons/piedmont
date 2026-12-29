@@ -254,10 +254,11 @@ impl Scene {
         for c in due {
             let mut r = self.shade.begin(&mut e, c, if std::mem::replace(&mut shaded, true) { None } else { mark(Some(1), None) });
             // (a car's own shadow from a quarter of a mile is nothing)
-            if !s.blocks.is_empty() && c < 3 {
+            let shut = s.blocks.iter().rposition(|b| b.tint[3] > 0.5).map_or(0, |i| i as u32 + 1);
+            if shut > 0 && c < 3 {
                 r.set_pipeline(&self.shade.block);
                 r.set_vertex_buffer(0, at_blocks.slice(..));
-                r.draw(0..36, 0..s.blocks.len() as u32);
+                r.draw(0..36, 0..shut);
                 self.draws += 1;
             }
             if c < 3 { self.draws += self.things.throw(&mut r) }
@@ -275,15 +276,7 @@ impl Scene {
         // where there is water, all else is drawn first, brought together and kept: the water mirrors it
         let under = to.under.as_ref().filter(|_| wet);
         let store = if under.is_some() { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard };
-        let falling = |r: &mut wgpu::RenderPass, sum: &mut (u32, u32)| if s.weather.count > 0 {
-            let w = &s.weather;
-            let four = |a: [f32; 3], b: f32| [a[0], a[1], a[2], b];
-            g.queue.write_buffer(&self.falling.1, 0, bytes(&[[w.side, w.count as f32, w.wander, w.cover], four(w.way, w.long), four(w.gone, w.wide), four(w.tint, 0.0)]));
-            r.set_pipeline(&self.falling.0);
-            r.set_bind_group(1, &self.falling.2, &[]);
-            r.draw(0..6, 0..w.count);
-            sum.0 += w.count * 2; sum.1 += 1;
-        };
+        let falling = |r: &mut wgpu::RenderPass, sum: &mut (u32, u32)| { let [t, n] = Self::falls(&self.falling, g, &s.weather, r); sum.0 += t; sum.1 += n };
         let mut sum = (0, 0);
         {
             let mut r = e.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -376,6 +369,16 @@ impl Scene {
         if let Some(t) = &mut self.timer { t.send() }
         // (a page does this by itself)
         let _ = d.poll(wgpu::PollType::Poll);
+    }
+    /// rain and snow; how many triangles, and draws
+    fn falls(own: &(wgpu::RenderPipeline, wgpu::Buffer, wgpu::BindGroup), g: &Gpu, w: &Weather, r: &mut wgpu::RenderPass) -> [u32; 2] {
+        if w.count == 0 { return [0; 2] }
+        let four = |a: [f32; 3], b: f32| [a[0], a[1], a[2], b];
+        g.queue.write_buffer(&own.1, 0, bytes(&[[w.side, w.count as f32, w.wander, w.cover], four(w.way, w.long), four(w.gone, w.wide), four(w.tint, 0.0)]));
+        r.set_pipeline(&own.0);
+        r.set_bind_group(1, &own.2, &[]);
+        r.draw(0..6, 0..w.count);
+        [w.count * 2, 1]
     }
     fn words(&self, r: &mut wgpu::RenderPass, n: u32) {
         let Some(b) = self.rects.0.as_ref().filter(|_| n > 0) else { return };
