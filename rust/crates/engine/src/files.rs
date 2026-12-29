@@ -61,12 +61,17 @@ pub struct Work<T> {
     pub name: Option<String>,
     /// m: how far off is what it is for; the nearest is made first
     pub off: f64,
+    /// says whether whoever wanted it has gone far away: then it is made at once and without its bytes, and says so itself
+    left: Option<Box<dyn Fn() -> bool + Send>>,
     make: Box<dyn FnOnce(Result<Vec<u8>, String>) -> Making<T> + Send>,
 }
 impl<T> Work<T> {
-    pub fn new<F: Future<Output = T> + Send + 'static>(name: Option<String>, make: impl FnOnce(Result<Vec<u8>, String>) -> F + Send + 'static) -> Self { Work { name, off: 1e6, make: Box::new(move |b| Making(Box::pin(make(b)))) } }
+    pub fn new<F: Future<Output = T> + Send + 'static>(name: Option<String>, make: impl FnOnce(Result<Vec<u8>, String>) -> F + Send + 'static) -> Self { Work { name, off: 1e6, left: None, make: Box::new(move |b| Making(Box::pin(make(b)))) } }
     pub fn first(self) -> Self { self.off(0.0) }
     pub fn off(self, off: f64) -> Self { Work { off, ..self } }
+    pub fn unless(self, left: impl Fn() -> bool + Send + 'static) -> Self { Work { left: Some(Box::new(left)), ..self } }
+    /// is it of no use any more?
+    pub fn left(&self) -> bool { self.left.as_ref().is_some_and(|l| l()) }
     /// `bytes`: the file, or why there is none
     pub fn make(self, bytes: Result<Vec<u8>, String>) -> Making<T> { (self.make)(bytes) }
 }

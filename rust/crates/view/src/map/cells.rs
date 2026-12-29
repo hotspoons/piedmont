@@ -261,7 +261,7 @@ fn clean(r: &[P]) -> Vec<P> {
     out
 }
 /// "Robert Crain Highway" on a map is "Robert Crain Hwy"
-fn short(name: &str) -> Arc<str> {
+pub fn short(name: &str) -> Arc<str> {
     const SHORT: [(&str, &str); 17] = [("Street", "St"), ("Avenue", "Ave"), ("Road", "Rd"), ("Drive", "Dr"), ("Lane", "Ln"), ("Court", "Ct"), ("Boulevard", "Blvd"), ("Highway", "Hwy"), ("Parkway", "Pkwy"), ("Place", "Pl"), ("Circle", "Cir"), ("Terrace", "Ter"), ("Expressway", "Expy"), ("Northwest", "NW"), ("Northeast", "NE"), ("Southwest", "SW"), ("Southeast", "SE")];
     name.split(' ').enumerate().map(|(i, w)| if i > 0 { SHORT.iter().find(|s| s.0 == w).map_or(w, |s| s.1) } else { w }).collect::<Vec<_>>().join(" ").into()
 }

@@ -16,7 +16,8 @@ fn game(id: &str, up: f64) -> Game {
     let mut g = Game::bare();
     let text = r#"{"slug": "x", "bbox": [-1000, -1000, 1000, 1000], "frame": {"anchor": {"lon": -76.7, "lat": 39, "h": 0}}, "layers": {"pyramid": {"dir": "pyr", "zmax": 14, "zmin": 14, "list": [{"z": 14, "x": 4701, "y": 6284, "dem": {"zmin": 0, "zscale": 1}}]}}}"#;
     g.world.site = Some(Site::read(text.into(), Beside { bridges: None, outer: None }, Box::new(None_::default())).unwrap());
-    for _ in 0..3 { g.frame(F); }
+    // (each piece is asked for a few times before it is given up)
+    for _ in 0..700 { g.frame(F); }
     g.world.set_mode(id, Some(From { at: [0.0, up, 0.0], yaw: 0.0, vel: [0.0; 3], exact: true })).unwrap();
     g.world.said.clear();
     g

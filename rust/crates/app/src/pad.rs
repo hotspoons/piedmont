@@ -1,17 +1,31 @@
 //! A pad, put in the browser's standard order (`piedmont_engine::input::Pad`). Not tried on a real one yet: the machine
 //! this was written on has none.
-use piedmont_engine::input::Pad;
+use piedmont_engine::{feel::Shake, input::Pad};
+
+/// a motor's strength as the drivers count it
+#[cfg(any(target_os = "linux", windows, test))]
+fn hard(v: f64) -> u16 { (v.clamp(0.0, 1.0) * 65_535.0).round() as u16 }
 
 #[cfg(target_os = "linux")]
-pub struct Pads { dev: Option<evdev::Device>, look: std::time::Instant }
+pub struct Pads { dev: Option<evdev::Device>, look: std::time::Instant, /** what it does now; it stops when this is let go */ effect: Option<evdev::FFEffect> }
 #[cfg(target_os = "linux")]
 impl Pads {
-    pub fn new() -> Self { Pads { dev: find(), look: std::time::Instant::now() } }
+    pub fn new() -> Self { Pads { dev: find(), look: std::time::Instant::now(), effect: None } }
     pub fn read(&mut self) -> Pad {
         // one that is plugged in later is found within a few seconds
         if self.dev.is_none() && self.look.elapsed().as_secs() >= 3 { self.look = std::time::Instant::now(); self.dev = find() }
         let Some(d) = &self.dev else { return Pad::default() };
-        match state(d) { Ok(p) => p, Err(_) => { self.dev = None; Pad::default() } }
+        match state(d) { Ok(p) => p, Err(_) => { (self.dev, self.effect) = (None, None); Pad::default() } }
+    }
+    /// why no pad can be shaken
+    pub fn still(&self) -> Option<&'static str> { None }
+    /// (one that has no motors, or that this user may only read, stays still)
+    pub fn shake(&mut self, s: Shake) {
+        let Some(d) = self.dev.as_mut().filter(|d| d.supported_ff().is_some_and(|f| f.contains(evdev::FFEffectCode::FF_RUMBLE))) else { return };
+        self.effect = None;
+        let kind = evdev::FFEffectKind::Rumble { strong_magnitude: hard(s.strong), weak_magnitude: hard(s.weak) };
+        let what = evdev::FFEffectData { direction: 0, trigger: Default::default(), replay: evdev::FFReplay { length: (s.s * 1000.0) as u16, delay: 0 }, kind };
+        if let Ok(mut e) = d.upload_ff_effect(what) { if e.play(1).is_ok() { self.effect = Some(e) } }
     }
 }
 #[cfg(target_os = "linux")]
@@ -43,10 +57,10 @@ fn arrange(vendor: u16, down: &dyn Fn(u16) -> bool, axis: &dyn Fn(u16) -> Option
 }
 
 #[cfg(any(windows, target_vendor = "apple"))]
-pub struct Pads { all: Option<gilrs::Gilrs>, /** the cross of each pad, by what is told of it: up, down, left, right */ cross: std::collections::HashMap<gilrs::GamepadId, [bool; 4]> }
+pub struct Pads { all: Option<gilrs::Gilrs>, /** the cross of each pad, by what is told of it: up, down, left, right */ cross: std::collections::HashMap<gilrs::GamepadId, [bool; 4]>, /** what the motors do now */ #[cfg(windows)] effect: Option<gilrs::ff::Effect> }
 #[cfg(any(windows, target_vendor = "apple"))]
 impl Pads {
-    pub fn new() -> Self { Pads { all: gilrs::Gilrs::new().map_err(|e| eprintln!("piedmont: no pads: {e}")).ok(), cross: Default::default() } }
+    pub fn new() -> Self { Pads { all: gilrs::Gilrs::new().map_err(|e| eprintln!("piedmont: no pads: {e}")).ok(), cross: Default::default(), #[cfg(windows)] effect: None } }
     pub fn read(&mut self) -> Pad {
         use gilrs::{Axis as A, Button as B, EventType as E};
         let Some(all) = &mut self.all else { return Pad::default() };
@@ -63,11 +77,28 @@ impl Pads {
         p.axes = [f64::from(g.value(A::LeftStickX)), -f64::from(g.value(A::LeftStickY)), f64::from(g.value(A::RightStickX)), -f64::from(g.value(A::RightStickY))];
         p
     }
+    #[cfg(windows)]
+    pub fn still(&self) -> Option<&'static str> { None }
+    /// (gilrs has force feedback for Linux and for Windows by XInput, and none for a Mac)
+    #[cfg(not(windows))]
+    pub fn still(&self) -> Option<&'static str> { Some("On a Mac this program can read a pad and not shake it. The page can, where the browser does") }
+    #[cfg(not(windows))]
+    pub fn shake(&mut self, _: Shake) {}
+    /// The same pad that is read, by XInput. It counts time in pieces of 50 ms.
+    #[cfg(windows)]
+    pub fn shake(&mut self, s: Shake) {
+        use gilrs::ff::{BaseEffect, BaseEffectType as K, EffectBuilder, Replay, Ticks};
+        let Some(all) = &mut self.all else { return };
+        let Some(id) = all.gamepads().next().filter(|g| g.1.is_ff_supported()).map(|g| g.0) else { return };
+        let one = |kind| BaseEffect { kind, scheduling: Replay { play_for: Ticks::from_ms((s.s * 1000.0) as u32), ..Default::default() }, envelope: Default::default() };
+        self.effect = EffectBuilder::new().add_effect(one(K::Strong { magnitude: hard(s.strong) })).add_effect(one(K::Weak { magnitude: hard(s.weak) })).repeat(gilrs::ff::Repeat::For(Ticks::from_ms((s.s * 1000.0) as u32))).gamepads(&[id]).finish(all).ok();
+        if let Some(e) = &self.effect { let _ = e.play(); }
+    }
 }
 #[cfg(not(any(target_os = "linux", windows, target_vendor = "apple")))]
 pub struct Pads;
 #[cfg(not(any(target_os = "linux", windows, target_vendor = "apple")))]
-impl Pads { pub fn new() -> Self { Pads } pub fn read(&mut self) -> Pad { Pad::default() } }
+impl Pads { pub fn new() -> Self { Pads } pub fn read(&mut self) -> Pad { Pad::default() } pub fn still(&self) -> Option<&'static str> { Some("Pads are not read here") } pub fn shake(&mut self, _: Shake) {} }
 
 #[cfg(test)]
 mod tests {
@@ -81,6 +112,8 @@ mod tests {
         arrange(vendor, &|k| keys.contains(&k), &|a| axes.get(&a).copied())
     }
     const STICK: [i32; 3] = [0, -32768, 32767];
+    #[test]
+    fn a_motor_at_its_most() { assert_eq!([0.0, 0.5, 1.0, 7.0].map(hard), [0, 32_768, 65_535, 65_535]) }
     #[test]
     fn a_made_up_xbox_pad_drives() {
         // right trigger half in, left stick to the right, by a cable
