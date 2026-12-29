@@ -4,7 +4,7 @@ pub mod models;
 use models::{about, car, figure, matrix, struck, times, Body, Figure, Look};
 pub use models::{models, root};
 pub use models::shapes;
-use piedmont_engine::{car::{turn, Quat, V}, modes::{air::axes, row::{Medium, Row}, State}, people::SPARK, rides::Empty, vehicles::CarDef, World};
+use piedmont_engine::{car::{turn, Quat, V}, clock::HZ, modes::{air::axes, row::{Medium, Row}, State}, people::SPARK, rides::Empty, vehicles::CarDef, World};
 use piedmont_render::{Block, Lamp, Thing};
 
 /// `at` in the frame of `pose`, `half` its half sizes
@@ -43,6 +43,8 @@ pub fn things(w: &World) -> Vec<Thing> {
     if let Some(r) = &w.rider { if !w.first() { stand(&mut out, &r.row, &r.seen(w.alpha), w.time, true) } }
     for l in &w.left { match &l.what {
         Empty::Car(c) => { let (p, q) = c.0.pose(&w.physics); let d = turn(q, [0.0, -c.0.contact_drop(), 0.0]); let at = [p[0] + d[0], p[1] + d[1], p[2] + d[2]]; car(&mut out, m, Body::of(&c.1), (at, q), half(&c.1), Look { radius: c.0.spec.wheel_radius, ..still(driven(paint(c.1.paint), 0.5)) }, off(at)); }
+        // (one that runs from a bite is between two steps, like the player)
+        Empty::Mode(m) if l.runs() => { let late = (1.0 - w.alpha) / HZ; stand(&mut out, &m.0, &State { at: [0, 1, 2].map(|i| m.1.at[i] - m.1.vel[i] * late), ..m.1 }, w.time, false) }
         Empty::Mode(m) => stand(&mut out, &m.0, &m.1, w.time, false),
     } }
     // Those that are parked: from further off they are plainer than what drives, for there are hundreds.

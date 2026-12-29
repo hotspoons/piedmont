@@ -14,6 +14,7 @@ mod window;
 
 /// so that a game of its own needs only this crate
 pub use piedmont_engine as engine;
+pub use piedmont_engine::make;
 use options::Options;
 use piedmont_engine::{files::Nobody, registry::Rate, site::Site, Game, World};
 use piedmont_host::{live::Program, modules::{All, Modules}};

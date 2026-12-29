@@ -131,9 +131,10 @@ From today on, whoever ports a generator writes it as a function from data to da
 
 ## What is there after step 1
 
-`rust/crates/make` has the types, the trait `Maker` and the `Table`, and depends on nothing. `rust/crates/view/src/makers.rs` puts the engine's own makers in it.
+`rust/crates/make` has the types, the trait `Maker` and the `Table`, and depends on nothing. `src/boxes.rs` there is the example: a house of plain boxes with a room and a door. `rust/crates/view/src/makers.rs` puts the engine's own makers in the table.
 
 ```rust
+use piedmont::make::*;
 piedmont::main(|game| {
     game.world.makers.put(Layer::Plugin, "building", "boxes", Claim::default(), Arc::new(Boxes));
     Ok(())

@@ -1,6 +1,7 @@
 //! Everything is a prop (docs/dev/makers.md): what a maker is asked, what it answers, and the table it is looked up in.
 //! Plain data in, plain data out: nothing here knows the world, the map's files, the clock or the card.
 //! The frame of what is made once, such as a building, is the map's own: x east, y up, z south, metres.
+pub mod boxes;
 mod made;
 mod table;
 pub use made::*;

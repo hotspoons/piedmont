@@ -9,7 +9,7 @@ use std::path::PathBuf;
 const SIZE: [u32; 2] = [960, 600];
 const DT: f64 = 1.0 / 60.0;
 
-/// `AT`: east,north; `MOST`: how many doors; `GARAGE`: those of garages, and no others; `PICTURES`: where they go
+/// `BOXES`: in the houses of somebody else (piedmont-make's example), put in as a plugin would; `AT`: east,north; `MOST`: how many doors; `GARAGE`: those of garages, and no others; `PICTURES`: where they go
 #[test]
 #[ignore = "needs a baked map and a card, or VK_DRIVER_FILES with one of software"]
 fn one_can_walk_in_at_the_doors() {
@@ -24,10 +24,11 @@ fn one_can_walk_in_at_the_doors() {
     g.registry.now = piedmont_os::now;
     g.world.patient = true;
     g.ready(true).unwrap();
+    if std::env::var("BOXES").is_ok() { g.world.makers.put(piedmont::make::Layer::Plugin, "building", "boxes", Default::default(), std::sync::Arc::new(piedmont::make::boxes::Boxes)) }
     g.world.date = piedmont::engine::by_the_sun(20_741, hour, g.world.site.as_ref().unwrap().place[0]);
     let gpu = gpu::open(gpu::instance(gpu::backends(None).unwrap()), None, false).unwrap().0;
     let mut s = Scene::new(&gpu, COLOR, &piedmont_view::stuff());
-    let mut dress = Dress::new(Box::new(Disk::new(&files, "scene")), 200.0, 1);
+    let mut dress = Dress::new(Box::new(Disk::new(&files, "scene")), 200.0, 1).with(&g.world.makers);
     let canvas = gpu.canvas(SIZE);
     let view = canvas.create_view(&Default::default());
     let look = |g: &mut Game, s: &mut Scene, name: String, from: [f64; 3], to: [f64; 3]| {
