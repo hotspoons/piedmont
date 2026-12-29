@@ -3,6 +3,8 @@
 //! graphics card in here: `crates/app` has both, and a test has neither.
 /// the very one the world is made with, for whoever builds on this crate
 pub use rapier3d;
+pub mod zones;
+pub mod points;
 pub mod arms;
 pub mod doors;
 pub mod bridge;
