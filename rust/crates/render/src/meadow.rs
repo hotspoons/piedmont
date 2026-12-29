@@ -7,11 +7,17 @@ use wgpu::{vertex_attr_array as attrs, VertexBufferLayout as Buffer, VertexStepM
 /// dots a side of a picture of the ground, and how wide each is, m: one for blades and leaves, one for clumps
 const SIDE: u32 = 512;
 const DOT: [f64; 2] = [0.2, 0.9];
-/// how far blades, clumps and leaves stand, and how large a patch of each is, m
-const REACH: [f64; 3] = [42.0, 190.0, 32.0];
+piedmont_tune::knobs! {
+    /// how far blades, clumps and leaves stand, and how many there are
+    pub struct Sward "grass", "Grass" in "meadow" {
+        blades: "Blades", "m", [6.0, 44.0, 1.0], 42.0, "How far off single blades stand.";
+        clumps: "Clumps", "m", [20.0, 205.0, 5.0], 190.0, "How far off clumps of grass stand.";
+        leaves: "Fallen leaves", "m", [4.0, 44.0, 1.0], 32.0, "How far off they lie." in "autumn";
+        /* the meshes hold no more than half */ quality: "How many", "", [0.05, 0.5, 0.025], 0.5, "The share of all blades that is planted; those that are left are wider.";
+    }
+}
+/// how large a patch of each is, m
 const PATCH: [f64; 3] = [4.0, 16.0, 4.0];
-/// how much of all the web game plants is planted here; what is left grows to cover the same
-const QUALITY: f64 = 0.5;
 /// The meshes: the share of the blades each holds and the joints in a blade; a nearer patch never has fewer than its share asks for.
 const BLADES: [(f64, u32); 10] = [(0.5, 3), (0.35, 3), (0.25, 3), (0.17, 2), (0.12, 2), (0.08, 2), (0.055, 1), (0.035, 1), (0.022, 1), (0.013, 1)];
 const TUFTS: [f64; 4] = [0.5, 0.3, 0.17, 0.1];
@@ -20,7 +26,7 @@ const LEAVES: [f64; 4] = [0.5, 0.3, 0.15, 0.07];
 #[derive(Clone)]
 struct Field { map: wgpu::TextureView, deep: wgpu::TextureView, told: wgpu::Buffer, own: wgpu::BindGroup, above: wgpu::Buffer, look: wgpu::BindGroup, mid: Option<[f64; 2]>, stamp: u64 }
 #[derive(Clone)]
-pub struct Meadow { fields: [Field; 2], ground: wgpu::RenderPipeline, bare: [wgpu::RenderPipeline; 3], plant: [wgpu::RenderPipeline; 3], /** corners in threes: blades of three, two and one joint, and leaves */ idx: [wgpu::Buffer; 4], rows: Room, draws: Vec<(usize, usize, u32, Range<u32>)> }
+pub struct Meadow { pub sward: Sward, fields: [Field; 2], ground: wgpu::RenderPipeline, bare: [wgpu::RenderPipeline; 3], plant: [wgpu::RenderPipeline; 3], /** corners in threes: blades of three, two and one joint, and leaves */ idx: [wgpu::Buffer; 4], rows: Room, draws: Vec<(usize, usize, u32, Range<u32>)> }
 /// bytes on the card, but for the rows
 pub const WEIGHT: u64 = (SIDE * SIDE) as u64 * 12 * 2 + 1_100_000;
 
@@ -60,7 +66,7 @@ impl Meadow {
         let idx = |v: Vec<u32>| { let b = d.create_buffer(&wgpu::BufferDescriptor { label: Some("blades"), size: (v.len() * 4) as u64, usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); g.queue.write_buffer(&b, 0, bytes(&v)); b };
         let blades = |segs: u32, n: u32| idx((0..n).flat_map(|b| { let o = b * (segs * 2 + 1); (0..segs - 1).flat_map(move |k| [0, 1, 2, 1, 3, 2].map(|i| o + k * 2 + i)).chain([0, 1, 2].map(move |i| o + segs * 2 - 2 + i)) }).collect());
         Meadow {
-            fields, ground: pipe(&["GROUND"], piece, 28, &corner), bare: [pipe(&[], &none, 56, &point), pipe(&[], &none, 64, &point), pipe(&[], &none, 36, &point)], plant: [plant(&[]), plant(&["TUFT"]), plant(&["FALLEN"])],
+            sward: Sward::default(), fields, ground: pipe(&["GROUND"], piece, 28, &corner), bare: [pipe(&[], &none, 56, &point), pipe(&[], &none, 64, &point), pipe(&[], &none, 36, &point)], plant: [plant(&[]), plant(&["TUFT"]), plant(&["FALLEN"])],
             idx: [blades(1, 3150), blades(2, 4352), blades(3, 12_800), idx((0..1360).flat_map(|l| [0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4].map(|i| l * 6 + i)).collect())], rows: Room::default(), draws: vec![],
         }
     }
@@ -68,14 +74,15 @@ impl Meadow {
     /// Which pictures of the ground are to be taken again: the eye has gone on, or what lies there is another (`stamp`). Gives where each is, and half of how wide.
     pub fn aim(&mut self, g: &Gpu, e: &Eye, high: u32, sight: &[f32; 16], stamp: u64, ground: &dyn Fn(f64, f64) -> Option<f64>) -> Vec<(usize, [f64; 2], f64)> {
         let mut due = vec![];
+        let (reach, quality) = ([self.sward.blades, self.sward.clumps, self.sward.leaves], self.sward.quality);
         let base = ground(e.eye[0], e.eye[2]).unwrap_or(e.eye[1]);
         // (from high up there is nothing to be seen of a blade)
         self.draws.clear();
-        if e.eye[1] - base > REACH[1] { return due }
+        if e.eye[1] - base > reach[1] { return due }
         let px = 2.0 * (e.fov.to_radians() / 2.0).tan() / f64::from(high);
         for (i, f) in self.fields.iter_mut().enumerate() {
             let half = DOT[i] * f64::from(SIDE) / 2.0;
-            let spare = half - REACH[i] - PATCH[i];
+            let spare = half - reach[i] - PATCH[i];
             let gone = f.mid.is_none_or(|m| (m[0] - e.eye[0]).abs().max((m[1] - e.eye[2]).abs()) > spare);
             if gone || f.stamp != stamp {
                 // (on whole dots, or every edge would crawl)
@@ -86,10 +93,10 @@ impl Meadow {
                 g.queue.write_buffer(&f.told, 0, bytes(&[(mid[0] - half) as f32, (mid[1] - half) as f32, (1.0 / DOT[i]) as f32, SIDE as f32, base as f32]));
                 due.push((i, mid, half));
             }
-            g.queue.write_buffer(&f.told, 20, bytes(&[QUALITY as f32, px as f32, REACH[i] as f32]));
+            g.queue.write_buffer(&f.told, 20, bytes(&[quality as f32, px as f32, reach[i] as f32]));
         }
         let mut rows: Vec<[f32; 3]> = vec![];
-        for (kind, (reach, m)) in REACH.into_iter().zip(PATCH).enumerate() {
+        for (kind, (reach, m)) in reach.into_iter().zip(PATCH).enumerate() {
             let mut lists: [Vec<[f32; 3]>; BLADES.len()] = Default::default();
             let (n, c) = ((reach / m).ceil() as i64, [e.eye[0], e.eye[2]].map(|v| (v / m).floor() as i64));
             for k in -n..=n { for i in -n..=n {
@@ -101,9 +108,9 @@ impl Meadow {
                 let near = flat.hypot(((e.eye[1] - y).abs() - m / 2.0).max(0.0));
                 if near > reach || !in_view(sight, ([(x + m / 2.0) as f32, y as f32 + 0.4, (z + m / 2.0) as f32], (m * 0.85) as f32 + 1.0)) { continue }
                 let (need, shares): (f64, Vec<f64>) = match kind {
-                    0 => ((6.0 / near.max(0.01)).powf(1.6).min(1.0) * QUALITY, BLADES.iter().map(|b| b.0).collect()),
-                    1 => ((near.max(1.0) / (reach * 0.2083)).powf(-1.2).min(1.0) * QUALITY, TUFTS.to_vec()),
-                    _ => ((5.0 / near.max(0.01)).powf(1.3).min(1.0) * QUALITY, LEAVES.to_vec()),
+                    0 => ((6.0 / near.max(0.01)).powf(1.6).min(1.0) * quality, BLADES.iter().map(|b| b.0).collect()),
+                    1 => ((near.max(1.0) / (reach * 0.2083)).powf(-1.2).min(1.0) * quality, TUFTS.to_vec()),
+                    _ => ((5.0 / near.max(0.01)).powf(1.3).min(1.0) * quality, LEAVES.to_vec()),
                 };
                 let which = shares.iter().rposition(|s| *s >= need).unwrap_or(0);
                 lists[which].push([x as f32, z as f32, match kind { 0 => BLADES[which].1 as f32, _ => 1.0 }]);

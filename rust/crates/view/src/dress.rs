@@ -185,7 +185,8 @@ async fn piece(t: &Tile, town: &Town, wet: &Wet, grove: &Grove, logos: Option<&L
     doing("streams");
     let mut props = crate::brook::cut(t, &town.plan, &s.sunk, &mut ground, &mut idx).await;
     doing("houses");
-    let (Build { v: houses, idx: mut house_idx, deep, fronts, .. }, wires, lamps, mut feet, windows, stood) = stands(t, town, logos).await;
+    let mut posts = vec![];
+    let (Build { v: houses, idx: mut house_idx, deep, fronts, .. }, wires, lamps, mut feet, windows, stood) = stands(t, town, logos, &mut posts).await;
     let plain = house_idx.len() as u32;
     house_idx.extend(fronts);
     for b in s.banks { let f = ground.len() as u32; ground.extend(b); idx.extend([f, f + 2, f + 1, f + 1, f + 2, f + 3]) }
@@ -193,7 +194,6 @@ async fn piece(t: &Tile, town: &Town, wet: &Wet, grove: &Grove, logos: Option<&L
     if t.fine { doing("parked cars"); let cars = parked::all(t, &town.plan, &s.made).await; let _ = t.cars.set(cars); }
     props.extend(s.ties);
     doing("props");
-    let mut posts = vec![];
     props.extend(crate::tunnels::glass(t, &town.plan));
     let (first, mut own) = (props.len() as u32, vec![]);
     props.extend(crate::props::stood(t, &town.plan, &mut posts, &mut own).await);
@@ -216,7 +216,6 @@ async fn piece(t: &Tile, town: &Town, wet: &Wet, grove: &Grove, logos: Option<&L
     let mut lamps: Vec<_> = lamps.into_iter().map(|l| l.0).collect();
     lamps.extend(windows);
     lamps.extend(crate::tunnels::lamps(t, &town.plan));
-    posts.extend(town.plan.power.supports.iter().filter(|s| s.kind == piedmont_engine::power::Kind::Pole).filter_map(|s| Some(Post::new(s.at, t.ground(s.at[0], s.at[1])?, 0.17, 6.0))));
     let _ = t.posts.set(piedmont_engine::solid::Posts::of(posts));
     breath().await;
     doing("photograph");
@@ -293,7 +292,7 @@ pub(crate) fn levels(first: RgbaImage) -> Vec<Level> {
     all.into_iter().map(|l| Level { size: [l.width(), l.height()], rgba: l.into_raw() }).collect()
 }
 /// what stands on it: every building whose middle is on this tile, whole where the tile is fine
-async fn stands(t: &Tile, town: &Town, logos: Option<&Logos>) -> (Build, Vec<[[f32; 3]; 2]>, Vec<(piedmont_render::Lamp, Post, Foot)>, Vec<Foot>, Vec<piedmont_render::Lamp>, Vec<([u64; 2], [u32; 2])>) {
+async fn stands(t: &Tile, town: &Town, logos: Option<&Logos>, posts: &mut Vec<Post>) -> (Build, Vec<[[f32; 3]; 2]>, Vec<(piedmont_render::Lamp, Post, Foot)>, Vec<Foot>, Vec<piedmont_render::Lamp>, Vec<([u64; 2], [u32; 2])>) {
     let (mut feet, mut stood) = (vec![], vec![]);
     let (mut out, mut windows) = (Build::default(), vec![]);
     // (who is in a building of this tile may be a little beyond it)
@@ -317,7 +316,7 @@ async fn stands(t: &Tile, town: &Town, logos: Option<&Logos>) -> (Build, Vec<[[f
         }
     }
     decks(t, town, false, &mut out, &mut feet).await;
-    let wires = crate::pylon::lines(t, &town.plan.power, &mut out).await;
+    let wires = crate::pylon::lines(t, &town.plan.power, &mut out, posts, &mut feet).await;
     doing("lamps");
     let lamps = crate::lamps::all(t, &town.plan, &mut out).await;
     (out, wires, lamps, feet, windows, stood)

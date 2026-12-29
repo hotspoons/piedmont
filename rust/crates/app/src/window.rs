@@ -255,7 +255,7 @@ impl Play<'_> {
         self.last = now;
         self.times.add(dt);
         let pad = self.pads.read();
-        let pad = self.screen.as_mut().map_or(pad, |s| s.atlas.pad(w, pad));
+        let pad = self.screen.as_mut().filter(|_| !self.menu.turns()).map_or(pad, |s| s.atlas.pad(w, pad));
         w.input.pad = self.menu.pad(w, pad, dt);
         if self.menu.open || self.screen.as_ref().is_some_and(|s| s.atlas.open) { w.input.drag = [0.0; 2] }
         let t = w.time;
@@ -275,6 +275,8 @@ impl Play<'_> {
         let w = &mut self.game.world;
         if self.o.end().is_some_and(|e| w.time >= e) { l.exit() }
         let Some(s) = &mut self.screen else { return };
+        let ears = &mut self.speaker;
+        self.menu.turn(&mut |f| { piedmont_view::owners(&mut s.sun, &mut s.scene, w, f); if let Some(s) = ears { s.ears.tuned(f) } });
         let work = now.elapsed().as_secs_f64();
         match s.draw(&mut self.game, &Words { news: &self.news.lines(), panel: &panel, menu: Some(&self.menu), aside: 0.0, gear: self.speaker.as_ref().and_then(|s| s.ears.gear()) }, dt, &mut self.meter.card) { Ok(more) => self.meter.add(dt, work + more), Err(e) => { self.failed = Some(e); l.exit() } }
         s.window.request_redraw();
@@ -312,15 +314,16 @@ impl ApplicationHandler for Play<'_> {
             WindowEvent::CursorMoved { position, .. } => if let Some(s) = &mut self.screen {
                 let size = [s.config.width, s.config.height];
                 self.mouse = [position.x / f64::from(size[0]), position.y / f64::from(size[1])];
-                if !self.held { s.atlas.pointer(w, self.mouse, size, Mouse::Move); }
-                self.menu.point(w, self.mouse, size, false)
+                if !self.held && !self.menu.point(w, self.mouse, size, false) { s.atlas.pointer(w, self.mouse, size, Mouse::Move); }
             },
+            WindowEvent::MouseWheel { delta, .. } if self.menu.turns() => self.menu.wheel(match delta { MouseScrollDelta::LineDelta(_, y) => -f64::from(y), MouseScrollDelta::PixelDelta(p) => -p.y }),
             WindowEvent::MouseWheel { delta, .. } => if let Some(s) = self.screen.as_mut().filter(|_| !self.held) { s.atlas.pointer(w, self.mouse, [s.config.width, s.config.height], Mouse::Wheel(match delta { MouseScrollDelta::LineDelta(_, y) => -100.0 * f64::from(y), MouseScrollDelta::PixelDelta(p) => -p.y })); },
             // on foot the first click takes the mouse, and from then on it looks about and its buttons are blows; Escape
             // gives it back. In everything else it looks about while it is dragged.
             WindowEvent::MouseInput { state, button, .. } => {
                 let down = state == ElementState::Pressed;
-                if self.menu.open { if let (true, MouseButton::Left, Some(s)) = (down, button, &self.screen) { self.menu.point(w, self.mouse, [s.config.width, s.config.height], true) } return }
+                if !down { self.menu.let_go() }
+                if let (false, Some(s)) = (self.held, &self.screen) { if self.menu.point(w, self.mouse, [s.config.width, s.config.height], down && button == MouseButton::Left) { return } }
                 let name = match button { MouseButton::Left => "Mouse0", MouseButton::Middle => "Mouse1", MouseButton::Right => "Mouse2", _ => return };
                 if let Some(s) = self.screen.as_mut().filter(|_| !self.held) {
                     let b = match button { MouseButton::Left => 0, MouseButton::Middle => 1, _ => 2 };

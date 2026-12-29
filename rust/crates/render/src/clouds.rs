@@ -24,6 +24,13 @@ const PAIR: TextureFormat = TextureFormat::Rg16Float;
 /// which dot of the two by two each of four pictures brings: opposite corners first
 const ORDER: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 1.0], [1.0, 0.0], [0.0, 1.0]];
 
+piedmont_tune::knobs! {
+    /// how finely the clouds are looked through
+    pub struct March "march", "Clouds, how finely" in "clouds" {
+        steps: "Looks along a ray", "", [8.0, 160.0, 4.0], 56.0, "Fewer cost less and show bands." in "sky";
+        toward: "Looks toward the sun", "", [1.0, 12.0, 1.0], 5.0, "From each of those. Fewer cost less and flatten them." in "sky";
+    }
+}
 /// `Told` of shaders/cloudset.wgsl
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -33,6 +40,7 @@ struct Pictures { size: [u32; 2], traced: TextureView, far: TextureView, spare: 
 /// what every other program needs to be told: `cloud_at` and `cloud_sun` of shaders/frame.wgsl
 pub type Seen = [[f32; 4]; 2];
 pub struct Clouding {
+    pub march: March,
     told: wgpu::Buffer, one: wgpu::BindGroupLayout, two: wgpu::BindGroupLayout, tiled: wgpu::Sampler, storms: wgpu::Texture, storm_stamp: u64, noise: Option<(wgpu::BindGroup, Vec<f32>, [TextureView; 3])>,
     trace: wgpu::RenderPipeline, round: wgpu::RenderPipeline, resolve: wgpu::RenderPipeline, shade: wgpu::RenderPipeline, soften: wgpu::RenderPipeline,
     rough: TextureView, rough_group: wgpu::BindGroup, pub shaded: TextureView, pub around: TextureView, p: Pictures,
@@ -54,6 +62,7 @@ impl Clouding {
         let seen = |n, size, format| texture(d, n, size, format, TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING, 1).create_view(&Default::default());
         let rough = seen("rough", [SHADE; 2], PAIR);
         Clouding {
+            march: March::default(),
             trace: make("trace.wgsl", &[], &one, &[HDR, PAIR]), round: make("trace.wgsl", &["AROUND"], &one, &[HDR]), resolve: make("resolve.wgsl", &[], &two, &[HDR]), shade: make("cloudshade.wgsl", &[], &one, &[PAIR]), soften: make("soften.wgsl", &[], &soft, &[PAIR]),
             rough_group: d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("rough"), layout: &soft, entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&rough) }] }),
             tiled: d.create_sampler(&wgpu::SamplerDescriptor { address_mode_u: r, address_mode_v: r, address_mode_w: r, mag_filter: l, min_filter: l, ..Default::default() }),
@@ -162,7 +171,7 @@ impl Clouding {
         let t = &mut self.t;
         let o = ORDER[self.frame as usize % 4];
         t.offset = [o[0], o[1], self.p.size[0] as f32, self.p.size[1] as f32];
-        t.count = [self.frame as f32, 56.0, 5.0, f32::from(u8::from(!jumped))];
+        t.count = [self.frame as f32, self.march.steps as f32, self.march.toward as f32, f32::from(u8::from(!jumped))];
         if let Some((m, _)) = &self.last { t.before = *m }
         t.moved = [self.moved[0] as f32, self.moved[1] as f32, 0.0, 0.0];
         t.shade_at = [self.rough_at[0] as f32, self.rough_at[1] as f32, self.rough_wind[0] as f32, self.rough_wind[1] as f32];
