@@ -22,23 +22,21 @@ const LAMP: f64 = 26.0;
 type Say = ([f64; 4], [f64; 4], P);
 const NOWHERE: P = [-1e4, 0.0];
 
-/// `Far`: walls and a plain roof, for what is seen from half a kilometre on; `Bare`: the whole shape; `Whole`: with doors, windows and all on its walls
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Detail { Far, #[allow(dead_code)] Bare, Whole }
+pub use piedmont_make::{Detail, Mass, Opening as Note, What};
 #[derive(Default)]
-pub struct Build { pub v: Vec<House>, /** plain faces, those of tunnels first */ pub idx: Vec<u32>, /** how many of them are of tunnels */ pub deep: u32, /** the fronts of larger buildings */ pub fronts: Vec<u32>, /** what is being told of the building, where somebody asked: for its rooms */ pub told: Option<Told> }
-/// What a building is, for whoever makes rooms in it (rooms/plan.rs). `ring`: against the clock; `eaves`: the top of its walls; `deck`: its flat roof;
-/// `floors`: how high the ground floor is, a storey, the parapet, and how many there are; `street`: the point of a road it looks at
-#[derive(Clone, Debug)]
-pub struct Mass { pub ring: Vec<P>, pub seed: f64, pub style: i32, pub area: f64, pub height: f64, pub base: f64, pub foot: f64, pub eaves: f64, pub deck: f64, pub floors: [f64; 4], pub street: Option<P> }
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum What { Door, Garage, Window, /** a step, a porch */ Solid, /** what stands on the roof: `at` is its middle, `n` the way it is wide */ Plant }
-/// something on its walls: the middle of it, the way out, how wide, from where to where up and out
-#[derive(Clone, Debug)]
-pub struct Note { pub what: What, pub at: P, pub n: P, pub w: f64, pub z: P, pub out: P, pub tint: S }
+pub struct Build { pub v: Vec<House>, /** plain faces, those of tunnels first */ pub idx: Vec<u32>, /** how many of them are of tunnels */ pub deep: u32, /** the fronts of larger buildings */ pub fronts: Vec<u32>, /** what is being told of the building, where somebody asked: for its rooms */ pub told: Option<Told>, /** without what is on a house's walls: for the tests */ pub bare: bool }
+
 #[derive(Default)]
 pub struct Told { pub mass: Option<Mass>, pub notes: Vec<Note> }
 impl Build {
+    /// has something made beside all the rest; `sheet` is for makers that are not the engine's, and is used again
+    pub async fn made(&mut self, makers: &piedmont_make::Table, ask: &piedmont_make::Ask<'_>, sheet: &mut piedmont_make::Made) -> Option<piedmont_make::Layer> {
+        use std::mem::take;
+        let mut all = piedmont_make::Made { corners: take(&mut self.v), plain: take(&mut self.idx), fronts: take(&mut self.fronts), ..Default::default() };
+        let who = makers.add(ask, &mut all, sheet).await;
+        (self.v, self.idx, self.fronts) = (all.corners, all.plain, all.fronts);
+        who
+    }
     fn note(&mut self, what: What, at: P, n: P, w: f64, z: P, out: P, tint: S) { if let Some(t) = &mut self.told { t.notes.push(Note { what, at, n, w, z, out, tint }) } }
     /// a flat face, its corners in turn as seen from outside
     pub(crate) fn face(&mut self, p: &[S], tint: S, say: impl Fn(usize) -> Say) {
@@ -135,7 +133,7 @@ impl Build {
             (_, Some(f)) => self.flat_top(&r, [base, top], f, style, seed, area, wall, roof),
             _ => self.deck(&r, top, roof),
         }
-        if detail == Detail::Whole && style < 0 { self.dress(&r, &b.ring, h, area, rect, &s, street, garage) }
+        if whole && !self.bare && style < 0 { self.dress(&r, &b.ring, h, area, rect, &s, street, garage) }
     }
     /// a roof over every rectangle that the footprint is made of, its ridge along the longer side
     #[allow(clippy::too_many_arguments)]
@@ -458,9 +456,9 @@ mod tests {
             let (b, h) = (&town.plan.buildings[i], town.house(i));
             let ring: Vec<P> = b.ring.iter().map(|p| [p[0], -p[1]]).collect();
             let garage = h.garage.map(|g| Garage { z: floor(&ring, &g, &ground), ..g });
-            let (mut bare, mut whole) = (Build::default(), Build::default());
-            bare.building(b, &ground, None, None, Detail::Bare);
-            whole.building(b, &ground, h.street, garage, Detail::Whole);
+            let (mut bare, mut whole) = (Build { bare: true, ..Build::default() }, Build::default());
+            bare.building(b, &ground, None, None, Detail::Near);
+            whole.building(b, &ground, h.street, garage, Detail::Near);
             let (m, w) = (sums(&bare), sums(&whole));
             let d = h.drive.as_ref().map_or([0.0; 4], |d| [d.line.len() as f64, d.line.iter().map(|p| p[0]).sum(), d.line.iter().map(|p| p[1]).sum(), d.half.iter().sum()]);
             let have: Vec<f64> = [f64::from(style_of(b, hash2(ccw(&ring)[0][0], ccw(&ring)[0][1])))].into_iter().chain(m).chain([0, 1, 2, 3, 4].map(|k| w[k] - m[k])).chain(d).collect();

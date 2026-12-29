@@ -221,10 +221,7 @@ pub fn from_ring(ring: &[P], x: f64, z: f64) -> f64 {
         (p[0] + dx * t - x).long(p[1] + dz * t - z)
     }).fold(f64::MAX, f64::min)
 }
-/// `rect`: the narrowest box round it: long, deep, and how many degrees from east to north it lies; `tags`: what the map says of it
-#[derive(Clone, Debug, Default)]
-pub struct Building { pub ring: Vec<P>, pub height: f64, pub mid: P, pub area: f64, pub rect: Option<[f64; 3]>, pub tags: HashMap<String, String>, /** as it was measured from the air: 0 nobody did, 1 flat, 2 pitched, 3 pitched along its front */ pub roof: u8 }
-impl Building { pub fn tag(&self, k: &str) -> &str { self.tags.get(k).map_or("", |s| s) } }
+pub use piedmont_make::Building;
 /// How high a building is that nobody measured: as high as one of its size and use would be, by where it stands
 /// (world/househeight.ts). `x` and `y`: its first corner, east and north.
 pub(crate) fn guessed(kind: &str, area: f64, given: f64, x: f64, y: f64) -> f64 {
