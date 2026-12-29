@@ -3812,24 +3812,24 @@
    "loop": true,
    "clips": [
     {
-     "file": "tire-howl-loop/p0t4e1.ogg",
-     "s": 2.015,
-     "rms": 0.1043,
-     "peak": 0.466,
+     "file": "tire-howl-loop/own-howl-1.ogg",
+     "s": 6.728,
+     "rms": 0.1064,
+     "peak": 0.438,
      "lufs": -19.0
     },
     {
-     "file": "tire-howl-loop/p0t21e0.ogg",
-     "s": 2.025,
-     "rms": 0.1061,
-     "peak": 0.43,
+     "file": "tire-howl-loop/own-howl-2.ogg",
+     "s": 7.09,
+     "rms": 0.1035,
+     "peak": 0.423,
      "lufs": -19.0
     },
     {
-     "file": "tire-howl-loop/p1t19e0.ogg",
-     "s": 2.004,
-     "rms": 0.0928,
-     "peak": 0.375,
+     "file": "tire-howl-loop/own-howl-3.ogg",
+     "s": 7.002,
+     "rms": 0.1037,
+     "peak": 0.424,
      "lufs": -19.0
     }
    ]
@@ -3839,24 +3839,24 @@
    "loop": true,
    "clips": [
     {
-     "file": "tire-lock-loop/p0t5e0.ogg",
-     "s": 1.789,
-     "rms": 0.0943,
-     "peak": 0.371,
+     "file": "tire-lock-loop/own-lock-1.ogg",
+     "s": 6.798,
+     "rms": 0.1103,
+     "peak": 0.582,
      "lufs": -19.0
     },
     {
-     "file": "tire-lock-loop/p1t9e0.ogg",
-     "s": 1.795,
-     "rms": 0.0955,
-     "peak": 0.662,
+     "file": "tire-lock-loop/own-lock-2.ogg",
+     "s": 6.883,
+     "rms": 0.1103,
+     "peak": 0.585,
      "lufs": -19.0
     },
     {
-     "file": "tire-lock-loop/p1t1e0.ogg",
-     "s": 1.787,
-     "rms": 0.0896,
-     "peak": 0.39,
+     "file": "tire-lock-loop/own-lock-3.ogg",
+     "s": 7.002,
+     "rms": 0.1102,
+     "peak": 0.566,
      "lufs": -19.0
     }
    ]
@@ -3865,45 +3865,45 @@
    "desc": "a skid that starts and stops: a lock-up, a handbrake turn",
    "clips": [
     {
-     "file": "tire-skid/p0t0e1.ogg",
-     "s": 2.6,
-     "rms": 0.0474,
-     "peak": 0.434,
+     "file": "tire-skid/lotus-pirouette.ogg",
+     "s": 3.25,
+     "rms": 0.0737,
+     "peak": 0.419,
      "lufs": -18.0
     },
     {
-     "file": "tire-skid/p1t17e1.ogg",
-     "s": 1.599,
-     "rms": 0.0709,
-     "peak": 0.575,
+     "file": "tire-skid/lotus-oversteer.ogg",
+     "s": 1.55,
+     "rms": 0.0824,
+     "peak": 0.363,
      "lufs": -18.0
     },
     {
-     "file": "tire-skid/p0t8e0.ogg",
-     "s": 1.029,
-     "rms": 0.0744,
-     "peak": 0.778,
+     "file": "tire-skid/lotus-correction.ogg",
+     "s": 1.7,
+     "rms": 0.0723,
+     "peak": 0.448,
      "lufs": -18.0
     },
     {
-     "file": "tire-skid/p1t9e0.ogg",
-     "s": 1.504,
-     "rms": 0.0685,
-     "peak": 0.386,
+     "file": "tire-skid/subaru-squeal.ogg",
+     "s": 1.8,
+     "rms": 0.0699,
+     "peak": 0.496,
      "lufs": -18.0
     },
     {
-     "file": "tire-skid/p0t16e0.ogg",
-     "s": 2.6,
-     "rms": 0.0678,
-     "peak": 0.841,
-     "lufs": -20.4
+     "file": "tire-skid/subaru-scrub.ogg",
+     "s": 1.3,
+     "rms": 0.083,
+     "peak": 0.492,
+     "lufs": -18.0
     },
     {
-     "file": "tire-skid/p0t15e0.ogg",
-     "s": 2.6,
-     "rms": 0.0597,
-     "peak": 0.524,
+     "file": "tire-skid/subaru-scrub-inside.ogg",
+     "s": 1.0,
+     "rms": 0.0938,
+     "peak": 0.627,
      "lufs": -18.0
     }
    ]
@@ -3913,24 +3913,24 @@
    "loop": true,
    "clips": [
     {
-     "file": "tire-spin-loop/p3t12e0.ogg",
-     "s": 3.361,
-     "rms": 0.0999,
-     "peak": 0.458,
+     "file": "tire-spin-loop/own-spin-1.ogg",
+     "s": 6.914,
+     "rms": 0.1029,
+     "peak": 0.585,
      "lufs": -19.0
     },
     {
-     "file": "tire-spin-loop/p3t11e1.ogg",
-     "s": 2.006,
+     "file": "tire-spin-loop/own-spin-2.ogg",
+     "s": 6.7,
+     "rms": 0.1029,
+     "peak": 0.572,
+     "lufs": -19.0
+    },
+    {
+     "file": "tire-spin-loop/own-spin-3.ogg",
+     "s": 6.885,
      "rms": 0.103,
-     "peak": 0.466,
-     "lufs": -19.0
-    },
-    {
-     "file": "tire-spin-loop/p3t23e0.ogg",
-     "s": 2.016,
-     "rms": 0.1104,
-     "peak": 0.372,
+     "peak": 0.588,
      "lufs": -19.0
     }
    ]
@@ -3941,58 +3941,50 @@
    "ordered": true,
    "clips": [
     {
-     "file": "tire-squeal-loop/l0-p0t12e1.ogg",
-     "s": 1.98,
-     "rms": 0.0974,
-     "peak": 0.36,
+     "file": "tire-squeal-loop/own-light-1.ogg",
+     "s": 6.776,
+     "rms": 0.0995,
+     "peak": 0.459,
      "lufs": -20.0,
      "level": 0
     },
     {
-     "file": "tire-squeal-loop/l0-p0t20e0.ogg",
-     "s": 2.021,
-     "rms": 0.0994,
-     "peak": 0.337,
+     "file": "tire-squeal-loop/own-light-2.ogg",
+     "s": 6.705,
+     "rms": 0.0993,
+     "peak": 0.448,
      "lufs": -20.0,
      "level": 0
     },
     {
-     "file": "tire-squeal-loop/l1-p1t5e0.ogg",
-     "s": 2.017,
-     "rms": 0.0883,
-     "peak": 0.347,
+     "file": "tire-squeal-loop/own-medium-1.ogg",
+     "s": 6.938,
+     "rms": 0.0968,
+     "peak": 0.463,
      "lufs": -20.0,
      "level": 1
     },
     {
-     "file": "tire-squeal-loop/l1-p1t21e0.ogg",
-     "s": 1.992,
-     "rms": 0.0907,
-     "peak": 0.349,
+     "file": "tire-squeal-loop/own-medium-2.ogg",
+     "s": 7.12,
+     "rms": 0.0967,
+     "peak": 0.49,
      "lufs": -20.0,
      "level": 1
     },
     {
-     "file": "tire-squeal-loop/l1-p1t29e0.ogg",
-     "s": 1.991,
-     "rms": 0.093,
-     "peak": 0.399,
-     "lufs": -20.0,
-     "level": 1
-    },
-    {
-     "file": "tire-squeal-loop/l2-p3t10e0.ogg",
-     "s": 1.982,
-     "rms": 0.0914,
-     "peak": 0.397,
+     "file": "tire-squeal-loop/own-heavy-1.ogg",
+     "s": 6.908,
+     "rms": 0.0908,
+     "peak": 0.366,
      "lufs": -20.0,
      "level": 2
     },
     {
-     "file": "tire-squeal-loop/l2-p3t9e0.ogg",
-     "s": 2.001,
-     "rms": 0.089,
-     "peak": 0.339,
+     "file": "tire-squeal-loop/own-heavy-2.ogg",
+     "s": 6.724,
+     "rms": 0.0907,
+     "peak": 0.37,
      "lufs": -20.0,
      "level": 2
     }

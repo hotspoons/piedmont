@@ -23,9 +23,10 @@ CUTTING. Kenney's one-shots are used as they are. The BigSoundBank shots (0437 B
 .357, 0397 Winchester, 0532 shotgun) and Tabasco's range recordings hold several shots per file;
 they are split on onsets (energy envelope jumping 8× over the preceding 200 ms, 300 ms apart) and
 each shot is cut to 450 ms with an exponential tail so a 10 Hz machine gun does not pile up tails.
-The tyres are Rich's own recordings (pipelines/sounds/own/README.md), his engines gated out of them
-by `isolate_squeal`, cut into three loop levels and six skid passages — the BigSoundBank parking
-squeak this started with was "a mouse" (Rich, 2026-10-09). The missile
+The tyres on dry road are Rich's own recordings (pipelines/sounds/own/README.md), his engines gated out
+of them by `isolate_squeal`: six skid passages, and loops of seven seconds that `walk` strings together out
+of the second or so each of them has — the BigSoundBank parking squeak this started with was "a mouse"
+(Rich, 2026-10-09). The missile
 launch is qubodup's CC0 rocket launch (OpenGameArt) under the SSE library's launching swooshes
 (archive.org, CC0), one swoosh per variant, with Kenney's thruster as a sixth voice.
 """
@@ -43,6 +44,9 @@ import soundfile as sf
 from scipy import signal
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))  # python -I leaves the script's own folder out
+import measure as M  # noqa: E402
+
 ROOT = HERE.parent.parent
 CACHE = HERE / '.cache'
 OUT = ROOT / 'apps' / 'game' / 'public' / 'sounds'
@@ -179,12 +183,13 @@ def level(x: np.ndarray, rms_db: float, ceiling: float = PEAK) -> np.ndarray:
     return (y * (ceiling / m) if m > ceiling else y).astype(np.float32)
 
 
-def isolate_squeal(x: np.ndarray, noise_s: tuple[float, float] = (0.0, 0.4), hp_hz: float = 650.0, lp_hz: float = 9000.0, keep: float = 2.2) -> np.ndarray:
+def isolate_squeal(x: np.ndarray, noise_s: tuple[float, float] = (0.0, 0.4), hp_hz: float = 650.0, lp_hz: float = 9000.0, keep: float = 2.2, leak: float = 0.0) -> np.ndarray:
     """Tyre out of a car recording. The engine, the wind and the road sit under ~600 Hz; the
     squeal is a tone at 1–1.5 kHz with harmonics to 4 kHz. So: a 4th-order high-pass, a low-pass
     over the codec hiss, then a spectral gate whose noise floor is learned from `noise_s` of the
     same clip (the run-in before the tyres let go) — every STFT bin under `keep` × its own floor
-    is pulled down, softly, so what is left is what was not there before the squeal."""
+    is pulled down, softly, so what is left is what was not there before the squeal. `leak` of it stays, so that
+    a loop does not fall into holes."""
     sos = signal.butter(4, [hp_hz, min(lp_hz, SR / 2 - 100)], btype='bandpass', fs=SR, output='sos')
     y = signal.sosfiltfilt(sos, x.astype(np.float64))
     n_fft, hop = 2048, 512
@@ -196,6 +201,7 @@ def isolate_squeal(x: np.ndarray, noise_s: tuple[float, float] = (0.0, 0.4), hp_
     mask = np.clip((ratio - 0.5) / 1.0, 0, 1) ** 1.5  # 0 under half the threshold, 1 past 1.5×
     # smooth the mask a little in time and frequency so the gate does not chatter
     mask = signal.convolve2d(mask, np.ones((3, 5)) / 15, mode='same')
+    mask = leak + (1 - leak) * mask
     _, out = signal.istft(Z * mask, fs=SR, nperseg=n_fft, noverlap=n_fft - hop)
     out = out[: len(x)]
     if len(out) < len(x):
@@ -216,6 +222,89 @@ def make_loop(seg: np.ndarray, xfade_s: float = 0.15) -> np.ndarray:
     ramp = np.sin(np.linspace(0, np.pi / 2, X)) ** 2
     loop[:X] = seg[:X] * ramp + seg[n:n + X] * (1 - ramp)
     return loop
+
+
+FADE = int(0.07 * SR)  # one place fades into the next over this
+
+
+def walk(x: np.ndarray, spans: list[tuple[float, float]], length_s: float, seed: int) -> tuple[np.ndarray, float]:
+    """A loop of seconds out of a second of recording. It plays some tenths of a second of `spans` as they were
+    recorded, goes on from another place that sounds the same just there, in step with it, and so on: a second that
+    goes round is a beat, this is none. It ends with what led up to its beginning, so it has no join. Also returned: how
+    unlike the places were that it went between, dB over the ear's bands."""
+    rng = np.random.default_rng(seed)
+    hop, k = int(0.01 * SR), 6
+    # half of every swell taken out: the tires come and go, and do not vanish
+    e = M.db(M.frames(x, SR, 0.05))
+    mid = np.median(np.concatenate([e[int(a / 0.05):int(b / 0.05)] for a, b in spans]))
+    e = np.convolve(np.pad(e, 1, 'edge'), [0.25, 0.5, 0.25], 'valid')
+    x = x * 10 ** (np.interp(np.arange(len(x)), (np.arange(len(e)) + 0.5) * 0.05 * SR, np.clip((mid - e) * 0.5, -12, 12)) / 20)
+    m = M.mel(x, SR, 0.01, 40)
+    m = np.maximum(m, m.max() - 60)
+    near = np.stack([m[:, i:i + k].mean(axis=1) for i in range(m.shape[1] - k)], axis=1)
+    at = np.concatenate([np.arange(int(a * 100), int((b - 0.3) * 100)) for a, b in spans])
+    used = np.zeros(m.shape[1])
+
+    def after(pos: int) -> tuple[int, float]:
+        i = min(pos // hop, near.shape[1] - 1)
+        cost = np.sqrt(((near[:, at] - near[:, [i]]) ** 2).mean(axis=0))
+        # not where it is, and rather where it has been least
+        want = cost + 1.2 * (used[at] - used[at].min()) + rng.random(len(at)) + np.where(np.abs(at - i) < 12, 99, 0)
+        j = int(np.argmin(want))
+        return in_step(pos, int(at[j]) * hop), float(cost[j])
+
+    def in_step(pos: int, q: int) -> int:
+        ref = x[pos:pos + FADE]
+        def alike(d: int) -> float:
+            y = x[max(0, q + d):q + d + FADE]
+            return float((ref * y).sum() / (np.sqrt((y * y).sum()) + 1e-9)) if len(y) == len(ref) else -9.0
+        return q + max(range(-hop, hop, 2), key=alike)
+
+    def on(out: np.ndarray, seg: np.ndarray) -> np.ndarray:
+        a, b = out[-FADE:], seg[:FADE]
+        r = float(np.clip((a * b).sum() / (np.sqrt((a * a).sum() * (b * b).sum()) + 1e-9), 0, 1))
+        t = np.linspace(0, np.pi / 2, FADE, endpoint=False)
+        up, down = np.sin(t), np.cos(t)
+        return np.concatenate([out[:-FADE], (a * down + b * up) / np.sqrt(up ** 2 + down ** 2 + 2 * r * up * down), seg[FADE:]])
+
+    begin = int((spans[0][0] + 0.3) * SR)
+    pos, out, costs = begin, None, []
+    while True:
+        end = min((int(b * SR) for a, b in spans if b * SR - pos > FADE), default=pos + 2 * FADE)
+        n = max(FADE, min(int(rng.uniform(0.3, 0.75) * SR), end - pos - FADE))
+        seg = x[pos:pos + n + FADE]
+        out = seg.copy() if out is None else on(out, seg)
+        used[pos // hop:(pos + n) // hop] += 1
+        if len(out) > length_s * SR:
+            return on(out, x[in_step(pos + n, begin - int(0.25 * SR)):begin]).astype(np.float32), float(np.mean(costs))
+        pos, c = after(pos + n)
+        costs.append(c)
+
+
+def walks(slot: str, x: np.ndarray, spans: list[tuple[float, float]], takes: int, length_s: float = 6.5) -> list[np.ndarray]:
+    """The best few of many walks: no place heard to come round, no join, no change that the recording has not"""
+    got = []
+    for seed in range(48):
+        y, cost = walk(x, spans, length_s, seed)
+        s, t = M.seam(y, SR, FADE), M.train(y, SR, True)
+        e = M.frames(y, SR, 0.02) - M.frames(y, SR, 0.02).mean()
+        r = np.fft.irfft(np.abs(np.fft.rfft(e)) ** 2)
+        beat = float(r[20:len(r) // 2].max() / r[0])
+        bad = s['seam_over_usual'] > 1.35 or s['join_sd'] > 4.5 or s['click'] > 2.5 or t['hold'] > 0.35
+        got.append((99 * bad + cost + 0.3 * s['jump'] + 6 * beat, seed, y))
+    got.sort(key=lambda g: g[:2])
+    import bank
+    lufs, keep = json.loads((HERE / 'slots.json').read_text())['slots'][slot]['lufs'], []
+    for cost, _, y in got:
+        if cost > 99:
+            break
+        # and once more as the game will hear it
+        z = bank.heard(bank.turned(bank.level(y, SR, lufs, True), SR), SR)
+        if M.seam(z, SR, FADE)['join_sd'] < 4.2 and M.train(z, SR, True)['hold'] <= 0.35:
+            keep.append(y)
+            if len(keep) == takes:
+                return keep
+    raise SystemExit('no walk is good enough')
 
 
 def mix(*layers: tuple[np.ndarray, float]) -> np.ndarray:
@@ -294,14 +383,35 @@ def own(name: str) -> np.ndarray:
     return load(source_file('own', name))
 
 
+def tires(name: str, run_in: float, hp_hz: float = 650.0) -> np.ndarray:
+    return isolate_squeal(own(name), (0.0, run_in), hp_hz=hp_hz, leak=0.08)
+
+
+def named(name: str, loops: list[np.ndarray], level: int | None = None) -> list[tuple]:
+    return [(f'{name}-{i + 1}', y, *(() if level is None else (level,))) for i, y in enumerate(loops)]
+
+
 def slot_tire_squeal_loop():
-    """Rich's own tyres, isolated from his engines (pipelines/sounds/own). The BigSoundBank parking
-    squeak this started with was, in his words, a mouse. Light is the Subaru scrubbing from
-    outside the car, medium its tonal squeal, heavy the Lotus at the top of its pirouette."""
-    light = make_loop(seconds(isolate_squeal(own('subaru-outside-a.wav'), (0.0, 0.5)), 1.0, 1.95))
-    medium = make_loop(seconds(isolate_squeal(own('subaru-outside-b.wav'), (0.0, 0.5)), 0.95, 2.3))
-    heavy = make_loop(seconds(isolate_squeal(own('lotus-pirouette.wav'), (0.0, 0.4)), 2.1, 3.5))
-    return [('squeal-light', light), ('squeal-medium', medium), ('squeal-heavy', heavy)], {'loop': True, 'ordered': True}
+    """Light is the Subaru scrubbing from outside the car, medium its tonal squeal, heavy the Lotus at the top of its
+    pirouette."""
+    return [*named('own-light', walks('tire.squeal.loop', tires('subaru-outside-a.wav', 0.5), [(0.98, 1.98)], 2), 0),
+            *named('own-medium', walks('tire.squeal.loop', tires('subaru-outside-b.wav', 0.5), [(1.7, 3.3)], 2), 1),
+            *named('own-heavy', walks('tire.squeal.loop', tires('lotus-pirouette.wav', 0.4), [(3.02, 3.95), (2.0, 2.45)], 2), 2)], {'loop': True, 'ordered': True}
+
+
+def slot_tire_howl_loop():
+    """All of the Lotus's slide: the first, on one note, and the second, on several"""
+    return named('own-howl', walks('tire.howl.loop', tires('lotus-pirouette.wav', 0.4), [(0.75, 1.68), (3.02, 3.95), (2.0, 2.45)], 3)), {'loop': True}
+
+
+def slot_tire_lock_loop():
+    """The Subaru scrubbing off speed, from inside"""
+    return named('own-lock', walks('tire.lock.loop', tires('subaru-scrub-c.wav', 0.4, 800), [(0.58, 1.76)], 3)), {'loop': True}
+
+
+def slot_tire_spin_loop():
+    """The same on its highest note"""
+    return named('own-spin', walks('tire.spin.loop', tires('subaru-scrub-a.wav', 0.4, 800), [(1.78, 2.5), (0.5, 0.98)], 3)), {'loop': True}
 
 
 def slot_tire_skid():
@@ -415,10 +525,9 @@ def slot_gun_hit_ground():
 
 
 # loudness per slot, RMS dBFS (the peak is held under -1 dBFS whatever this says). A wreck is
-# louder than a tap, a gun louder than a hit, the squeal loops quiet because the game opens them
-# by level and three play at once.
+# louder than a tap, a gun louder than a hit, and so on.
+# The tires' is in slots.json, in LUFS, as that of everything they are heard with.
 LEVELS = {
-    'tire.squeal.loop': -22, 'tire.skid': -18,
     'crash.light': -20, 'crash.medium': -16, 'crash.heavy': -12, 'crash.glass': -20, 'crash.soft': -20,
     'explosion': -10, 'explosion.far': -18, 'missile.launch': -15,
     'gun.fire': -14, 'gun.fire.shotgun': -12, 'gun.fire.rifle': -14, 'gun.hit': -20, 'gun.hit.glass': -20, 'gun.hit.ground': -22,
@@ -426,6 +535,9 @@ LEVELS = {
 
 SLOTS = {
     'tire.squeal.loop': ('light → heavy squeal loops, crossfaded by slip', slot_tire_squeal_loop),
+    'tire.howl.loop': ('a long drift', slot_tire_howl_loop),
+    'tire.lock.loop': ('wheels locked under the brakes', slot_tire_lock_loop),
+    'tire.spin.loop': ('wheelspin and burnouts', slot_tire_spin_loop),
     'tire.skid': ('a skid that starts and stops: lock-ups, handbrake turns', slot_tire_skid),
     'crash.light': ('a tap: kerbs, bollards, the side of a parked car', lambda: slot_crash('light')),
     'crash.medium': ('a proper hit', lambda: slot_crash('medium')),
@@ -444,10 +556,6 @@ SLOTS = {
 }
 
 
-# replaced in the game; cut still, to compare with what replaced them
-BEFORE = {'tire.squeal.loop', 'tire.skid'}
-
-
 # ---------------------------------------------------------------- output
 
 def write_clip(path: Path, x: np.ndarray, mp3: bool) -> None:
@@ -460,6 +568,21 @@ def write_clip(path: Path, x: np.ndarray, mp3: bool) -> None:
         sf.write(str(path.with_suffix('.mp3')), x, SR, format='MP3', subtype='MPEG_LAYER_III')
 
 
+def build_tires(slot: str, manifest: dict) -> None:
+    """The owner's recordings, written as bank.py writes what it makes: by LUFS, and begun where the encoder leaves no tick"""
+    import bank
+    say = json.loads((HERE / 'slots.json').read_text())['slots'][slot]
+    clips, opts = SLOTS[slot][1]()
+    loop = bool(opts.get('loop'))
+    keep = [{'x': y if loop else fades(y.astype(np.float32)), 'sr': SR, 'level': None, 'id': name, 'at': at} for name, y, *at in clips]
+    e = bank.write(slot, {**say, 'kind': 'loop' if loop else 'shot', 'ordered': opts.get('ordered')}, keep)
+    for c, k in zip(e['clips'], keep):
+        if k['at']:
+            c['level'] = k['at'][0]
+        print(f'   {c["file"]:48s} {c["s"]:5.2f}s {c["lufs"]} LUFS')
+    manifest['slots'][slot] = e
+
+
 def build(names: list[str], mp3: bool) -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     manifest_path = OUT / 'bank.json'
@@ -467,12 +590,13 @@ def build(names: list[str], mp3: bool) -> None:
     for slot in names:
         desc, fn = SLOTS[slot]
         print(f'{slot}: {desc}')
+        if slot.startswith('tire.'):
+            build_tires(slot, manifest)
+            continue
         clips, opts = fn()
         if not clips:
             raise SystemExit(f'{slot}: produced no clips')
-        # the tyres are made by a model now (slots.json, bank.py): these cuts are kept for listen.html alone
-        before = slot in BEFORE
-        folder = (OUT / 'old' if before else OUT) / slot.replace('.', '-')
+        folder = OUT / slot.replace('.', '-')
         if folder.exists():
             for old in folder.iterdir():
                 old.unlink()
@@ -485,8 +609,7 @@ def build(names: list[str], mp3: bool) -> None:
             write_clip(OUT / rel, x, mp3)
             entries.append({'file': rel, 's': round(len(x) / SR, 3), 'rms': round(float(np.sqrt((x ** 2).mean())), 4), 'peak': round(float(np.abs(x).max()), 3)})
             print(f'   {rel:48s} {len(x) / SR:5.2f}s')
-        if not before:
-            manifest['slots'][slot] = {'desc': desc, **opts, 'clips': entries}
+        manifest['slots'][slot] = {'desc': desc, **opts, 'clips': entries}
     manifest['slots'] = dict(sorted(manifest['slots'].items()))
     manifest['formats'] = ['ogg', 'mp3'] if mp3 else ['ogg']
     manifest_path.write_text(json.dumps(manifest, indent=1) + '\n')
@@ -502,8 +625,8 @@ def write_credits() -> None:
              'come from the descriptions in `pipelines/sounds/slots.json` alone. The project claims no rights in them beyond its own licence.', '',
              '## Recordings', '',
              'These are cut by `pipelines/sounds/build.py` from CC0 (public domain) recordings. The cuts are CC0 too, and attribution is '
-             'given because it is deserved. The clips under `old/` are cut from recordings Rich Siomporas made and holds the rights to. '
-             'They are there to compare with, the game does not play them, and they are not free for anything else.', '']
+             'given because it is deserved. The tires on dry road, whose `made` is `own`, are cut from recordings Rich Siomporas made, and he is glad to share them. '
+             'The clips under `old/` were made by the model for the same slots; they are there to compare with; the game does not play them.', '']
     for key, s in SOURCES.items():
         lines.append(f'- **{s["title"]}** — {s["author"]}, {s["licence"]}. <{s["url"]}>')
         for fid, f in s.get('files', {}).items():
