@@ -16,6 +16,7 @@ pub mod fly;
 pub mod hand;
 pub mod held;
 pub mod input;
+pub mod looks;
 pub mod lots;
 pub mod modes;
 pub mod meet;
@@ -27,6 +28,7 @@ pub mod physics;
 pub mod power;
 pub mod stand;
 pub mod plan;
+pub mod race;
 pub mod registry;
 pub mod rides;
 pub mod roads;
@@ -121,6 +123,8 @@ pub struct Board {
     /// the way it ended, once it has
     pub end: Option<String>,
     pub marks: Vec<Mark>,
+    /// posts at places, metres east and south, and their colour
+    pub pins: Vec<([f64; 2], [f32; 3])>,
     /// what the way in would do from here
     pub prompt: Option<String>,
     /// what a key that is being held will bring, and how much of the time is over, 0 to 1
@@ -325,6 +329,7 @@ fn beside(site: &Site, at: [f64; 2]) -> Option<([f64; 2], f64)> { site.road_at(a
 
 /// The built-in subsystems, by name and order. This list is the game loop.
 fn systems(r: &mut Registry) -> Result<(), String> {
+    r.add("looks", 880, Rate::Frame, |w, dt| if !w.paused { w.looks_on(dt) })?;
     r.add("weather.tick", 900, Rate::Frame, |w, dt| { let at = w.camera.eye; w.weather.tick(w.date, if w.paused { 0.0 } else { dt }, [at[0], at[2]], w.time); })?;
     r.add("input.read", 100, Rate::Poll, |w, dt| {
         w.keys(dt);

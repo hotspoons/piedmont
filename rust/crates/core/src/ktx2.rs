@@ -78,7 +78,15 @@ impl Code {
     }
 }
 
-/// Every size of a picture. `rest` is where it can be told to go on another time.
+/// Is its first row the lowest one? The bake writes them so, for that is how the page's cards want them (bake/piedmont_bake/ktx2.py),
+/// and the file says it: whoever wants the north on top has to turn it over.
+pub fn from_below(b: &[u8]) -> bool {
+    const KEY: &[u8] = b"KTXorientation\0";
+    let four = |i: usize| b.get(i..i + 4).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()) as usize);
+    let said = four(56).checked_add(four(60)).and_then(|e| b.get(four(56)..e)).unwrap_or(&[]);
+    said.windows(KEY.len()).position(|w| w == KEY).is_some_and(|i| said.get(i + KEY.len() + 1) == Some(&b'u'))
+}
+/// Every size of a picture, its rows as they are in the file. `rest` is where it can be told to go on another time.
 pub async fn read<R: Future<Output = ()>>(b: &[u8], rest: impl Fn() -> R) -> Result<Vec<Level>, String> {
     let short = || "a texture ends in the middle".to_string();
     let four = |i: usize| b.get(i..i + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize).ok_or_else(short);
@@ -190,6 +198,15 @@ impl Block {
     }
 }
 impl Level {
+    /// the last row first. Only where its rows fill whole blocks, or it is less than one high: is it?
+    pub fn turned(&mut self) -> bool {
+        let (w, h) = (self.size[0].div_ceil(4) as usize, self.size[1]);
+        if h > 4 && h % 4 != 0 { return false }
+        self.blocks = self.blocks.chunks(w).rev().flatten().copied().collect();
+        let h = h.min(4);
+        for b in &mut self.blocks { b.dots = (0..h).fold(0, |d, y| d | (b.dots >> (8 * y) & 255) << (8 * (h - 1 - y))) }
+        true
+    }
     /// its dots: red, green, blue and 255
     pub fn dots(&self) -> Vec<u8> {
         let [w, h] = self.size.map(|v| v as usize);
@@ -214,6 +231,23 @@ mod tests {
         assert_eq!(e[..4], [128, 64, 248, 2 << 5 | 2 << 2 | 2]);
         assert_eq!((u16::from_be_bytes([e[4], e[5]]), u16::from_be_bytes([e[6], e[7]])), (0xffff & !(1 << 8 | 1 << 12), 0xffff & !(1 << 4 | 1 << 8)));
         assert_eq!(b.bc1()[4], 0b00_10_11_01);
+    }
+    #[test]
+    fn it_is_turned_over_dot_by_dot() {
+        for h in [16u32, 4, 2, 1] {
+            let blocks = (0..2 * h.div_ceil(4)).map(|i| Block { end: End { rgb: [i as u8 * 3; 3], spread: 3 }, dots: 0x9e37_79b9u32.wrapping_mul(i + 1) }).collect();
+            let mut l = Level { size: [8, h], blocks };
+            let was = l.dots();
+            assert!(l.turned());
+            assert_eq!(l.dots(), was.chunks(32).rev().flatten().copied().collect::<Vec<_>>(), "{h} high");
+        }
+        assert!(!Level { size: [4, 6], blocks: vec![] }.turned());
+    }
+    #[test]
+    fn a_file_says_which_way_up_it_is() {
+        let file = |way: &[u8]| { let mut b = vec![0u8; 80]; b[56] = 80; let kv = [&[18, 0, 0, 0][..], b"KTXorientation\0", way, b"\0"].concat(); b[60] = kv.len() as u8; b.extend(kv); b };
+        assert!(from_below(&file(b"ru")));
+        assert!(!from_below(&file(b"rd")) && !from_below(b"nothing") && !from_below(&[255; 80]));
     }
     #[test]
     fn rubbish_is_refused() {
