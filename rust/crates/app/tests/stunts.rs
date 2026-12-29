@@ -79,3 +79,63 @@ fn what_stands_on_a_map_is_seen() {
         gpu::shot(&gpu, &canvas, Path::new(&format!("{}/stunt-{name}.png", std::env::var("PIEDMONT_SHOTS").unwrap_or(std::env::temp_dir().display().to_string())))).unwrap();
     }
 }
+/// One that stands by rule on a map, seen from beside, from above and from the way to it, and a jump or a hump driven over:
+/// the car is in the air or on top of it, and on its wheels afterwards. `PIEDMONT_AT`: east and north of about where it is
+#[test]
+#[ignore = "needs a map in PIEDMONT_MAP and a card, or VK_DRIVER_FILES with one of software"]
+fn one_by_rule_is_driven_over() {
+    let map = std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/odenton-md".into());
+    let about: Vec<f64> = std::env::var("PIEDMONT_AT").unwrap_or("400,525".into()).split(',').map(|v| v.parse().unwrap()).collect();
+    let shots = std::env::var("PIEDMONT_SHOTS").unwrap_or(std::env::temp_dir().display().to_string());
+    let (site, files) = piedmont_os::map(&Place::find(&map, None).unwrap()).unwrap();
+    let name = Path::new(&map).file_name().unwrap().to_string_lossy().into_owned();
+    let mut g = Game::new(Start { traffic: 40, ..Start::default() }, Some(site)).unwrap();
+    g.world.patient = true;
+    g.world.wishes.stunts = true;
+    g.ready(true).unwrap();
+    g.world.place(about[0], -about[1], 0.0);
+    let far = |f: &piedmont::engine::stunts::Fixture| (f.at[0] - about[0]).hypot(f.at[1] - about[1]);
+    let mut f = None;
+    for _ in 0..1200 { g.frame(DT); f = g.world.stunts().and_then(|s| s.list.iter().find(|f| far(f) < 60.0 && s.stands(&f.id)).cloned()); if f.is_some() { break } }
+    let f = f.expect("nothing stands there");
+    let (s, c) = f.yaw.to_radians().sin_cos();
+    let on = |d: f64, side: f64| [f.at[0] + c * d + s * side, f.at[1] + s * d - c * side];
+    let start = on(-75.0, 0.0);
+    g.world.place(start[0], -start[1], -f.yaw.to_radians());
+    for _ in 0..240 { g.frame(DT); }
+    let base = g.world.here()[1];
+    println!("{} at {:.0} {:.0}, {:?}", f.name, f.at[0], f.at[1], g.world.said);
+    if f.lies {
+        let mut high = f64::MIN;
+        for i in 0..720 {
+            g.world.hands = Some(piedmont::engine::car::Controls { throttle: if i < 330 { 1.0 } else { 0.0 }, brake: if i < 330 { 0.0 } else { 0.5 }, ..Default::default() });
+            g.frame(DT);
+            let p = g.world.here();
+            let along = (p[0] - f.at[0]) * c + (-p[2] - f.at[1]) * s;
+            let ground = g.world.ground(p[0], p[2]).unwrap_or(p[1]);
+            high = high.max(p[1] - ground);
+            if i % 40 == 0 { println!("  {:.1} s: {along:.0} m along, {:.1} m over the ground, {:.0} km/h", f64::from(i) / 60.0, p[1] - ground, g.world.car.as_ref().unwrap().state.speed * 3.6) }
+        }
+        let up = piedmont::engine::car::turn(g.world.car_pose().1, [0.0, 1.0, 0.0])[1];
+        println!("  highest {high:.1} m, upright {up:.2}");
+        assert!(high > 2.0 && up > 0.8);
+        g.world.hands = None;
+        g.world.place(start[0], -start[1], -f.yaw.to_radians());
+        for _ in 0..120 { g.frame(DT); }
+    }
+    let (gpu, _) = gpu::open(gpu::instance(gpu::backends(None).unwrap()), None, false).unwrap();
+    let mut sc = Scene::new(&gpu, COLOR, &piedmont_view::stuff());
+    let mut dress = Dress::new(Box::new(Disk::new(&files, "scene")), SEASONS[0].1.day, 1);
+    let (mut sun, size) = (Sun::default(), [960, 540]);
+    assert!(g.world.set_time("14:00"));
+    let up = if f.lies { 1.0 } else { 12.0 };
+    for (shot, d, side, high) in [("beside", -30.0, 32.0, 6.0), ("above", -70.0, 50.0, 55.0), ("way", -70.0, 1.5, 3.0), ("close", 6.0, 11.0, 2.2)] {
+        let from = on(d, side);
+        let cam = &mut g.world.camera;
+        (cam.eye, cam.at, cam.up, cam.fov) = ([from[0], base + high, -from[1]], [f.at[0], base + if shot == "close" { 0.5 } else { up }, -f.at[1]], [0.0, 1.0, 0.0], 60.0);
+        dress.sync(&gpu, &mut sc, g.world.site.as_mut(), true);
+        let canvas = gpu.canvas(size);
+        for _ in 0..3 { piedmont_view::draw(&gpu, &mut sc, &mut sun, &g.world, None, None, &canvas.create_view(&Default::default()), size); gpu::finish(&gpu).unwrap() }
+        gpu::shot(&gpu, &canvas, Path::new(&format!("{shots}/rule-{name}-{shot}.png"))).unwrap();
+    }
+}
