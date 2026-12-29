@@ -41,6 +41,8 @@ pub struct Tuner {
     preset: usize, set: usize,
     /// what is looked for, whether somebody is typing it, and whether only what was moved is shown
     find: String, typing: bool, only: bool,
+    /// what the menu makes of some of them, which is as it came to whoever turns them here
+    under: Values,
     /// what is to be as it came
     undone: Vec<String>, run: u32, /** the bar the mouse has */ bar: Option<(usize, usize)>, /** a pad's button that did something is still down */ rests: bool,
 }
@@ -57,18 +59,20 @@ impl Tuner {
     pub fn turn(&mut self, t: &Tuning, all: &mut dyn FnMut(&mut dyn FnMut(&mut dyn Tuned))) {
         let (undone, open, shelves) = (std::mem::take(&mut self.undone), self.open, &mut self.shelves);
         shelves.clear();
-        if !open && undone.is_empty() && t.moved.is_empty() { return }
+        if !open && undone.is_empty() && t.moved.is_empty() && self.under.is_empty() { return }
+        let under = &self.under;
         all(&mut |o| {
             let id = o.id();
             for r in o.rows() {
                 let k = key(id, r);
-                let to = match t.moved.get(&k) { Some(v) => r.fit(*v), None if undone.contains(&k) => Some(o.base(r)), None => None };
+                let to = match t.moved.get(&k).or(under.get(&k)) { Some(v) => r.fit(*v), None if undone.contains(&k) => Some(o.base(r)), None => None };
                 if let (Some(to), Some(is)) = (to, o.get(r.key)) { if !same(to, is) { o.set(r.key, to) } }
             }
-            if open { shelves.push(Shelf { id, title: o.title(), rows: o.rows(), now: o.rows().iter().map(|r| o.get(r.key).unwrap_or(f64::NAN)).collect(), base: o.rows().iter().map(|r| o.base(r)).collect(), presets: o.presets(), says: o.says() }) }
+            if open { shelves.push(Shelf { id, title: o.title(), rows: o.rows(), now: o.rows().iter().map(|r| o.get(r.key).unwrap_or(f64::NAN)).collect(), base: o.rows().iter().map(|r| under.get(&key(id, r)).copied().unwrap_or_else(|| o.base(r))).collect(), presets: o.presets(), says: o.says() }) }
         });
         self.at = self.at.min(self.items().len() - 1);
     }
+    pub(crate) fn lay_under(&mut self, to: Values) { if self.under != to { let was = std::mem::replace(&mut self.under, to); self.undone.extend(was.into_keys().filter(|k| !self.under.contains_key(k))) } }
     /// not all rows are shown, but those of every shelf that are asked for
     fn narrow(&self) -> bool { self.only || !self.find.is_empty() }
     fn wanted(&self, s: &Shelf, k: usize) -> bool {

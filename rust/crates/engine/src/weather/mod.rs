@@ -120,11 +120,13 @@ pub struct Weather {
     pub look: Look, pub wet: f64, pub pool: f64, pub lain: f64, pub lies: u32,
     /// what somebody has turned
     pub falling: Falling, pub clouds: Cover,
+    /// puddles stand all the time, and not only after rain
+    pub puddles: bool,
     simulated: Option<Simulated>, place: [f64; 2], before: Option<(Air, Vec<Cell>)>, turned: f64, last: f64, started: bool,
 }
 impl Weather {
     /// `place`: degrees east and north
-    pub fn new(choice: Choice, place: [f64; 2]) -> Self { let air = preset(choice); Weather { falling: Falling::default(), clouds: Cover::default(), choice, air, cells: vec![], grey: 0.0, look: look(&air, 0.0), wet: 0.0, pool: 0.0, lain: 0.0, lies: 0xffffff, simulated: (choice == Choice::Simulated).then(|| Simulated::new(place, None)), place, before: None, turned: 1.0, last: f64::NEG_INFINITY, started: false } }
+    pub fn new(choice: Choice, place: [f64; 2]) -> Self { let air = preset(choice); Weather { puddles: false, falling: Falling::default(), clouds: Cover::default(), choice, air, cells: vec![], grey: 0.0, look: look(&air, 0.0), wet: 0.0, pool: 0.0, lain: 0.0, lies: 0xffffff, simulated: (choice == Choice::Simulated).then(|| Simulated::new(place, None)), place, before: None, turned: 1.0, last: f64::NEG_INFINITY, started: false } }
     pub fn choose(&mut self, choice: Choice) {
         if choice == self.choice { return }
         // from what is up there now, not from what was chosen before: one may change one's mind half way

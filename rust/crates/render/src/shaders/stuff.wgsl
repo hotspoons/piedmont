@@ -12,7 +12,11 @@
 var<private> kept: f32 = 0.5;
 /// what it is where nobody worked it out: anything, over some thirty metres
 fn anyhow(at: vec2f) -> f32 { return 0.5 + (noise(at * 0.031) - 0.5) * 0.9; }
-fn amount(a: f32) -> f32 { return clamp(a + (kept - 0.5) * 0.6 * min(1.0, a * 3.0), 0.0, 1.0); }
+/// the four of world/upkeep.ts by one number, `frame.wet.z`: none of anything, what the constants say, and as much more of everything
+fn amount(lived: f32) -> f32 {
+  let a = min(lived * min(1.0, 1.0 + frame.wet.z) + max(0.0, frame.wet.z), 1.0);
+  return clamp(a + (kept - 0.5) * 0.6 * min(1.0, a * 3.0), 0.0, 1.0);
+}
 // world/upkeep.ts, `lived-in`
 const LAWN = 0.3; const MOWING = 0.26; const WEEDS = 0.42; const JOINTS = 0.4; const GRIT = 0.4; const STAINS = 0.42;
 const WALLS = 0.38; const PAINT = 0.14; const ROOFS = 0.34; const RUST = 0.2; const GLASS = 0.2;

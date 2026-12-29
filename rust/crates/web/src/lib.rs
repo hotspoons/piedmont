@@ -34,7 +34,7 @@ thread_local! { static STUFF: RefCell<Option<piedmont_render::Stuff>> = const { 
 /// What needs no map can be made while the map's first files are on their way.
 #[wasm_bindgen]
 pub fn prepare() { STUFF.set(Some(piedmont_view::stuff())) }
-fn volumes(s: &Settings) -> Volumes { Volumes { all: s.volume, engine: s.engine, effects: s.effects, ..Volumes::default() } }
+fn volumes(s: &Settings) -> Volumes { Volumes { all: s.volume, engine: s.engine, effects: s.effects, families: s.families, mute: s.mute } }
 #[wasm_bindgen]
 pub struct Page { ears: Ears, menu: Menu, atlas: Atlas, raw: Pad, /** the map that was chosen */ goes: Option<String>, /** and the game; empty: none */ plays: Option<String>, game: Game, gpu: Gpu, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, scene: Scene, dress: Dress, post: Rc<RefCell<Post>>, news: News, on: bool, auto: Option<f64>, driven: f64, /** ms each part of a picture has taken at most */ worst: std::collections::BTreeMap<&'static str, f64>, /** ms: what making all this ready took, and when the ground was ready to be begun with and when there was enough */ opened: Vec<(&'static str, f64)>, /** pictures drawn before anybody sees one */ warm: u32, sun: Sun, most: Budget, /** ms of a picture that go to making things, when it is not the usual */ slice: Option<f64>, rest: u64, program: Option<Rc<RefCell<Program>>>, fault: Arc<Mutex<Option<String>>>, /** bytes: the most that were ever in use at once, and what was being made then */ peak: (u64, &'static str) }
 #[wasm_bindgen]
@@ -55,6 +55,7 @@ impl Page {
         if let Some(c) = o["weather"].as_str().and_then(Choice::named) { kept.weather = c }
         if let Some(i) = SEASONS.iter().position(|x| Some(x.0) == o["season"].as_str()) { kept.season = i }
         if let Some(h) = n(&o["hour"]) { kept.hour = Some(h) }
+        if ["hour", "day", "date"].iter().any(|k| !o[*k].is_null()) { (kept.clock, kept.day) = (false, None) }
         (s.vehicle, s.weather) = (kept.vehicle.clone(), kept.weather);
         s.handling = o["handling"].as_str().map(String::from);
         if let (Some(x), Some(y)) = (n(&o["at"][0]), n(&o["at"][1])) { s.at = Some([x, -y]) }
@@ -91,7 +92,8 @@ impl Page {
         lap("scene");
         let mut ears = Ears::default();
         ears.sfx.volumes(volumes(&kept));
-        let menu = Menu::new(kept, false);
+        let mut menu = Menu::new(kept, false);
+        menu.clock = Some(js_sys::Date::now);
         Ok(Page { ears, menu, atlas: Atlas::new(Box::new(Fetched::new(post.clone(), now, false).within(250.0))), raw: Pad::default(), goes: None, plays: None, scene, opened, dress: Dress::new(Box::new(Fetched::new(post.clone(), now, false)), sun.season.day, if n(&o["making"]).is_some() { 12 } else { 1 }).with(&game.world.makers), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, worst: Default::default(), warm: 0, sun, most, slice: n(&o["making"]), rest: 0, program: None, fault, peak })
     }
     /// the bytes wanted since this was last asked: a number and a file's name to a line, the most wanted first
