@@ -80,7 +80,7 @@ fn a_game_sets_the_hour_the_weather_and_what_is_shown_and_leaves() {
     let dir = std::env::temp_dir().join(format!("piedmont-looks-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("looks.ts");
-    std::fs::write(&file, "import { defineGame } from '@apex/program'\nexport default defineGame({ title: 'Looks', setup(api) {\n  api.time('18:30'); api.weather('wet'); api.hide('traffic'); api.hide('hud'); api.show('hud')\n  api.preset({ EXPOSURE: 0.5, SEASON: 0 }, { over: 1 }); api.waypoint({ x: 10, y: 20 }, 'there'); api.modes.lock(true)\n  api.modes.on('change', (e) => api.say(`now ${e.mode ?? 'nobody'}, was ${e.was ?? 'nobody'}`))\n  api.after(1.5, () => api.transport('fly')); api.after(2, () => api.transport('drive'))\n} })\n").unwrap();
+    std::fs::write(&file, "import { defineGame } from '@apex/program'\nexport default defineGame({ title: 'Looks', setup(api) {\n  api.time('18:30'); api.weather('wet'); api.hide('traffic'); api.hide('hud'); api.show('hud')\n  api.preset({ EXPOSURE: 0.5, SEASON: 0 }, { over: 1 }); api.waypoint({ x: 10, y: 20 }, 'there'); api.modes.lock(true)\n  api.objectives.set([{ id: 'a', title: 'A', detail: 'here' }, { id: 'b', title: 'B' }]); api.objectives.select('b'); api.waypoint({ x: 10, y: 20 }, 'there')\n  api.modes.on('change', (e) => api.say(`now ${e.mode ?? 'nobody'}, was ${e.was ?? 'nobody'}`))\n  api.after(1.5, () => api.transport('fly')); api.after(2, () => api.transport('drive'))\n} })\n").unwrap();
     for engine in ["v8", "quickjs"] {
         let mut g = slab();
         let day = (g.world.date / 86_400_000.0).floor();
@@ -89,6 +89,7 @@ fn a_game_sets_the_hour_the_weather_and_what_is_shown_and_leaves() {
         // (half past six by the clocks of Maryland in October)
         assert_eq!(((w.date / 3_600_000.0).rem_euclid(24.0), (w.date / 86_400_000.0).floor()), (22.5, day), "{engine}");
         assert!(w.weather.choice == Choice::Overcast && w.hides("traffic") && !w.hides("hud") && w.rules.locked && w.board.pins.len() == 1 && w.board.waypoint.is_some(), "{engine}: {:?}", w.said);
+        assert_eq!((w.board.pick, w.board.hints.as_slice(), w.board.todo.len()), (Some(1), ["here".to_string(), String::new()].as_slice(), 2), "{engine}");
         for _ in 0..30 { g.frame(1.0 / 60.0); }
         let half = g.world.numbers()[Knob::Exposure];
         assert!(half < 1.0 && half > 0.8, "{engine}: {half}");
@@ -148,4 +149,30 @@ fn played_to_the_end() {
         println!("ENGINE {id} {:.1} s, {:?} {s}", f64::from(i) / 60.0, g.world.board.end);
         assert!(s["error"].is_null() && s["outcome"] == "win", "{id}: {s}");
     }
+}
+/// a program hits cars one at a time, sets a blast off and hears of all of it; and what it set of the weapons goes with it
+#[test]
+#[ignore = "needs rust/dist and a map in PIEDMONT_MAP"]
+fn a_game_hits_the_traffic_and_hears_of_it() {
+    let dist = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../dist"));
+    let map = std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/crofton-world".into());
+    let file = std::env::temp_dir().join(format!("piedmont-hits-{}.ts", std::process::id()));
+    std::fs::write(&file, "import { defineGame } from '@apex/program'\nexport default defineGame({ title: 'Hits', setup(api) {\n  api.traffic.onHit((e) => api.say(`${e.weapon} ${e.effect} ${Math.round(e.force)}`))\n  api.say(`w ${api.physics.weapons({ missileRadius: 19 }).missileRadius}`)\n  api.after(1, () => { const c = api.traffic.cars({ radius: 900 }); api.say(`hit ${api.traffic.hit(c[0].entity, { force: 10 })} ${api.traffic.hit(c[1].entity, { force: 26, lift: 0 })} ${api.traffic.hit(c[2].entity, { force: 40, lift: 2 })} ${api.traffic.hit(99999, { force: 9 })}`) })\n  api.after(2, () => { const c = api.traffic.cars({ radius: 900 }); api.say(`lie ${c.filter((x) => x.loose).length}`); const d = c.find((x) => !x.loose)!; api.say(`moved ${api.physics.explode({ x: d.x, y: d.y, z: d.z }, { radius: 8, impulse: 30 }) > 0}`) })\n} })\n").unwrap();
+    let site = piedmont_os::map(&piedmont_os::Place::find(&map, None).unwrap()).unwrap().0;
+    let mut g = Game::new(piedmont_engine::Start::default(), Some(site)).unwrap();
+    g.world.patient = true;
+    g.ready(true).unwrap();
+    for _ in 0..120 { g.frame(1.0 / 60.0); }
+    // near somebody who drives: what is thrown far from the player is not kept
+    let c = g.world.traffic.as_ref().unwrap().t.d.cars.iter().find(|c| !c.out).map(|c| [c.x + 25.0, -c.y]).unwrap();
+    g.world.place(c[0], c[1], 0.0);
+    live::attach(&mut g, &file, dist, "v8").unwrap();
+    for _ in 0..180 { g.frame(1.0 / 60.0); }
+    let said = g.world.said.join("; ");
+    println!("{said}");
+    for s in ["w 19", "hit swerve loose launched null", "program swerve 10", "program loose 26", "program launched 40", "lie 2;", "moved true", "blast launched"] { assert!(said.contains(s), "{s}: {said}") }
+    assert_eq!(g.world.arms.numbers.blast.reach, 19.0);
+    piedmont_host::live::leave(&mut g.world);
+    assert_eq!(g.world.arms.numbers, Default::default());
+    std::fs::remove_file(file).unwrap();
 }
