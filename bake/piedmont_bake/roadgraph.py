@@ -35,7 +35,7 @@ LOOP_M = 6.0
 #: km/h where no limit is mapped
 KMH = {"motorway": 104, "motorway_link": 72, "trunk": 90, "trunk_link": 65, "primary": 72, "primary_link": 50, "secondary": 65, "secondary_link": 50,
        "tertiary": 56, "tertiary_link": 45, "residential": 40, "living_street": 24, "service": 24}
-BRIDGE, TUNNEL, CIRCLE, LIMIT, CLOSED, UNDRAWN = 1, 2, 4, 8, 16, 32
+BRIDGE, TUNNEL, CIRCLE, LIMIT, CLOSED, UNDRAWN, WORKS = 1, 2, 4, 8, 16, 32, 64
 TYPES = {"u1": 1, "i1": 2, "u4": 3, "i4": 4, "f4": 5}
 
 
@@ -143,7 +143,7 @@ def _facts(src: Source | None, a: float, b: float, road: dict) -> dict:
     own = road.get("lanes") if isinstance(road.get("lanes"), int) else None
     return {"oneway": 0 if fwd and back else 1 if fwd else 2, "class": cls, "lanes": most(lanes) or own or 0,
             "kmh": limit or KMH.get(cls, 48), "layer": layer,
-            "flags": (BRIDGE if bridge else 0) | (TUNNEL if tunnel else 0) | (CIRCLE if road.get("circle") else 0) | (LIMIT if limit else 0) | (CLOSED if most(lambda t: closed(t)) else 0)}
+            "flags": (BRIDGE if bridge else 0) | (TUNNEL if tunnel else 0) | (CIRCLE if road.get("circle") else 0) | (LIMIT if limit else 0) | (CLOSED if most(lambda t: closed(t)) else 0) | (WORKS if road.get("closed") else 0)}
 
 
 def _sources(site_dir: Path, frame) -> tuple[dict, list]:
@@ -300,16 +300,34 @@ def build(site_dir: Path, web: Path | None = None) -> dict:
     for at in seen_at:
         z = [p[2] for p in at if p[2] is not None]
         nodes.append([float(np.median([p[0] for p in at])), float(np.median([p[1] for p in at])), float(np.median(z)) if z else None])
-    for e in edges:  # a link has no heights of its own: those of the roads it joins
-        z = [nodes[k][2] for k in (e["from"], e["to"]) if nodes[k][2] is not None]
-        for p in e["pts"]:
-            if p[2] is None:
-                p[2] = float(np.mean(z)) if z else 0.0
-    for p in nodes:
-        p[2] = 0.0 if p[2] is None else p[2]
+    _heights(site_dir, frame, nodes, edges)
     g = {"nodes": nodes, "edges": edges, "roads": len(roads), "no_source": sum(1 for r in roads if r.id not in src), "links": len(links)}
     g.update(_parts(len(nodes), edges))
     return g
+
+
+def _heights(site_dir: Path, frame, nodes: list, edges: list[dict]) -> None:
+    """Heights for what no drawn road gives one: a node takes the bare earth, or the nearest height known; the points of
+    a link lie on the straight line between its ends."""
+    dark = [i for i, p in enumerate(nodes) if p[2] is None]
+    if dark:
+        from scipy.spatial import cKDTree
+
+        from .bridgedoc import _Ground
+
+        en = np.array([nodes[i][:2] for i in dark], float)
+        z = _Ground(site_dir, frame).at("earth", en)
+        lit = np.array([p for p in nodes if p[2] is not None], float).reshape(-1, 3)
+        if len(lit) and not np.isfinite(z).all():
+            z = np.where(np.isfinite(z), z, lit[cKDTree(lit[:, :2]).query(en)[1], 2])
+        for i, v in zip(dark, np.nan_to_num(z).tolist()):
+            nodes[i][2] = v
+    for e in edges:
+        if any(p[2] is None for p in e["pts"]):
+            line = np.array([nodes[e["from"]][:2], *(p[:2] for p in e["pts"]), nodes[e["to"]][:2]], float)
+            cum = np.r_[0.0, np.cumsum(np.hypot(*np.diff(line, axis=0).T))]
+            for p, v in zip(e["pts"], np.interp(cum[1:-1], [0.0, max(cum[-1], 0.1)], [nodes[e["from"]][2], nodes[e["to"]][2]]).tolist()):
+                p[2] = v if p[2] is None else p[2]
 
 
 def _coarse(c: np.ndarray, cum: np.ndarray, a: float, b: float) -> list:

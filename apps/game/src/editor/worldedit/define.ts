@@ -569,6 +569,15 @@ export class DefinePanel {
         onChange: (v) => { this.draft.primary = v.trim() || null; this.changed() },
       }))
     } else if (this.draft.all_streets && !route) b.append(hint('Draw an area to see the roads in it.'))
+    b.append(segmented<'open' | 'as_mapped'>({
+      label: 'Roads closed for works',
+      value: this.draft.closed_roads ?? 'open',
+      options: [
+        { value: 'open', label: 'Drawn open' },
+        { value: 'as_mapped', label: 'Left out' },
+      ],
+      onChange: (v) => { this.draft.closed_roads = v; this.changed() },
+    }), hint('Drawn open: only where the survey and the photograph show a road.'))
     return g
   }
 
@@ -850,6 +859,7 @@ export class DefinePanel {
       all_streets: isRoute ? false : !!d.all_streets,
       roads: isRoute || d.all_streets ? [] : [...this.roads],
       ...(isRoute ? { refs: [...this.roads], clip: ring, cuts: map.cutsOut() } : {}),
+      closed_roads: d.closed_roads,
       note: d.note,
       surfaces: d.surfaces,
       boundary: ring,

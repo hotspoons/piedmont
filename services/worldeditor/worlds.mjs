@@ -65,6 +65,8 @@ export function shardPlan(radius_m, sharding = {}) {
   return { nx, ny, count: nx * ny, sideM: span / Math.max(1, Math.min(nx, ny)) }
 }
 
+export const CLOSED_ROADS = ['open', 'as_mapped']
+
 /**
  * `sharding` is the runs config (`runs.cfg`): `shardAboveM`, `shardSideM`, `maxShards`. Optional —
  * a caller that does not know it (a test, the probe) still validates, just without the shard count.
@@ -133,6 +135,9 @@ export function validate(world, sharding = {}) {
     }
   }
 
+  // roads closed for works: drawn open where the survey shows a road (bake/closedroads.py), or not at all
+  if (world.closed_roads != null && !CLOSED_ROADS.includes(world.closed_roads)) errors.push(`closed_roads must be one of ${CLOSED_ROADS.join(', ')}`)
+
   // the look a published world opens with: a style palette, a season, and the water level (the
   // waterworld knob). Optional, every field; anything else is left to the viewer's defaults.
   if (world.look != null) {
@@ -186,7 +191,7 @@ export const SEASONS = ['winter', 'spring', 'summer', 'autumn']
  * drew 18 of the 10 593 drivable ways in that extract, so nearly all the street furniture built
  * from OSM had nothing to attach to. `all_streets` is the default.
  */
-export function fromDraw({ slug, name, boundary, centre, radius_m, primary, roads, refs, clip, cuts, kind, all_streets = true, region, note, look, surfaces }) {
+export function fromDraw({ slug, name, boundary, centre, radius_m, primary, roads, refs, clip, cuts, kind, all_streets = true, region, note, look, surfaces, closed_roads }) {
   const ring = (boundary ?? []).map(toPoint)
   const circle = ring.length >= 3 ? circleFor(ring) : null
   const lat = centre?.lat ?? circle?.lat
@@ -223,6 +228,7 @@ export function fromDraw({ slug, name, boundary, centre, radius_m, primary, road
   } else {
     world.roads = [...new Set(roads ?? [])]
   }
+  if (closed_roads != null && closed_roads !== 'open') world.closed_roads = closed_roads
   if (region) world.region = region
   if (note) world.note = note
   if (look && typeof look === 'object') {

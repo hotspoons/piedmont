@@ -37,6 +37,27 @@ Docker container, always with `PIEDMONT_PYRAMID=1`. Every world drawn in the edi
 site (`kind: "network"`: every road chained, the primary as the spine, the rest as branches with
 junctions) baked into a pyramid.
 
+A site in `sites.json` can have a `name`, the title people read ("DC Beltway"). The bake writes it
+into `sites/index.json` as `name`. A map without one has no `name` there.
+
+## Roads closed for works
+
+OpenStreetMap maps a closed road as `highway=construction`. At the start of an export `closedroads.py` draws such a way as
+the open road it is, when its class is tertiary or larger or a link of those, its chain joins drawn roads at both ends, and
+a road can be seen there:
+
+- in the survey: the bare earth is even to 3.2 cm over 6 x 4 m, and not steeper than 14 %. On a bridge there is an even
+  deck at least 1.5 m over the earth.
+- in the photograph: the line is neither green nor the red of bare soil. Where trees hide the line, the way is left out.
+
+The limits are measured on known roads and on lines beside them (the numbers are in the file). What was opened, and what was
+refused and why, is in the map's `closed_roads.json`. A road that was opened has `closed: true` in the manifest and the
+tiles, and flag 64 in `roadgraph.bin`.
+
+`closed_roads` in the map's entry in `sites.json` is the setting: `open` (also when it is not there) or `as_mapped`, which
+draws none of them. The world editor shows it under Roads. It takes effect at the next export; OpenStreetMap is not asked again.
+A map whose survey was cleared away (`prune`) keeps too little to look at the ground, and opens none.
+
 ## Making a finished map anew
 
 When the rules of the bake have changed, a finished map gets them with one command. It asks for nothing that is
@@ -133,7 +154,10 @@ Everything inside I-495 (34.6 × 26.8 km, 21,391 roads, 455,940 buildings, 975 k
 | 20 shards | 2 h 29 min | 5 to 40 min each, 15 to 51 GB of memory at most |
 | finalize | 2 h 17 min | in one process but for tiles, photographs and pyramid |
 
-The finished `web/` is 3.1 GB. Three steps of that finalize looked at the whole world for each thing in it, and have
+Crofton, Odenton, Gambrills and Bowie as one map (16.6 × 28.0 km, 5,766 roads, 77,191 buildings) took 42 minutes for its
+12 blocks, two at a time and with part of the point cloud already in the cache, and 30 minutes for finalize (2026-12-28).
+
+The finished `web/` of the Beltway is 3.1 GB. Three steps of that finalize looked at the whole world for each thing in it, and have
 been changed since. The same steps on the same data, run by themselves:
 
 | Step | Then | Now | |

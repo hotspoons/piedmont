@@ -114,6 +114,26 @@ def test_a_short_way_nobody_draws_still_holds_two_roads_together(make):
     assert t["edge_road"][w[1][1]] == 0
 
 
+def test_a_way_nobody_draws_has_the_height_of_the_earth(make):
+    """Two links in a row: the node between them is on no drawn road, and was at height 0."""
+    roads = {"a": ([[-300, 0, 50], [0, 0, 50]], {}), "b": ([[80, 0, 60], [300, 0, 60]], {})}
+    ways = [([(0, 0), (40, 0)], {}), ([(40, 0), (60, 0), (80, 0)], {})]
+    d = make(roads, {}, ways=ways)
+    t = table(d)
+    assert t["node_z"][at(t, 40, 0)] / 10 in (50, 60)  # no earth here: the nearest road's
+    assert t["node_z"].min() >= 500 and t["point_z"].min() >= 500
+
+    import rasterio
+    from rasterio.transform import from_origin
+
+    e, n = FRAME.origin
+    with rasterio.open(d / "dem_1m.tif", "w", driver="GTiff", width=80, height=80, count=1, dtype="float32", crs=f"EPSG:{int(FRAME.epsg)}", transform=from_origin(e - 400, n + 400, 10, 10), nodata=-9999) as out:
+        out.write(np.full((1, 80, 80), 53.0, "float32"))
+    t = table(d)
+    assert abs(t["node_z"][at(t, 40, 0)] / 10 - 53) < 0.11
+    assert t["node_z"][at(t, 0, 0)] == 500 and t["node_z"][at(t, 80, 0)] == 600
+
+
 def test_the_coarse_line_stays_near_the_drawn_one(make):
     x = np.linspace(0, 1000, 101)
     pts = np.column_stack([x, 80 * np.sin(x / 120), x / 50]).round(2).tolist()

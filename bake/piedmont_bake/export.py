@@ -1923,9 +1923,22 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
     web = Path(web) if web is not None else site_dir / "web"
     web.mkdir(parents=True, exist_ok=True)
     layers: dict = {}
+    try:  # roads closed for works, before anything reads the roads (closedroads.py)
+        from . import closedroads
+
+        closedroads.apply(site_dir)
+    except Exception as exc:
+        print(f"  closed  SKIPPED: {exc.__class__.__name__}: {exc}", flush=True)
     # ONE frame, built from the authoritative stored origin rather than re-derived from lon/lat
     # seven times. Every helper below takes it, so every layer lands in the same ENU tangent plane.
     frame = Frame(site["frame"]["epsg"], (ox, oy))
+    try:  # a sharded map of before 2026-12-28 does not know its rock
+        from . import geology as _geology
+
+        if _geology.with_samples(site_dir, frame, site_dir.parent.parent / "cache"):
+            print("  geology which rock lies where along the primary, asked again", flush=True)
+    except Exception as exc:
+        print(f"  geology SKIPPED: {exc.__class__.__name__}: {exc}", flush=True)
 
     def rel_bbox(b):
         return _enu_bbox(frame, b)
@@ -2528,14 +2541,31 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
     return {"layers": list(layers), "bytes": sum(f.stat().st_size for f in web.iterdir()), "buildings": derived["summary"]}
 
 
+def site_names(sites_dir: Path) -> dict[str, str]:
+    """The written names of the maps: `name` in the sites.json beside the maps, and in a map's own
+    site.json, which wins. A map without one is not in here; the game then makes a title of its slug."""
+    names = {}
+    listed = sites_dir.parent / "sites.json"
+    rows = json.loads(listed.read_text()) if listed.exists() else []
+    for own in sorted(sites_dir.glob("*/site.json")):
+        rows.append({**json.loads(own.read_text()), "slug": own.parent.name})
+    for r in rows:
+        if r.get("name"):
+            names[r["slug"]] = r["name"]
+    return names
+
+
 def write_index(sites_dir: Path) -> Path:
     entries = []
+    names = site_names(sites_dir)
     for d in sorted(sites_dir.glob("*")):
         m = d / "web" / "manifest.json"
         if not m.exists():
             continue
         j = json.loads(m.read_text())
         entries.append({"slug": j["slug"], "ident": j.get("ident"), "length_m": j["spine"]["length_m"], "structures": len(j["structures"]), "formations": j["geology"]["named_formations"][:4], "layers": list(j["layers"]), "photos": [p["file"] for p in j["photos"]]})
+        if name := names.get(d.name):
+            entries[-1]["name"] = name
     out = sites_dir / "index.json"
     out.write_text(json.dumps({"sites": entries}, indent=1))
     return out

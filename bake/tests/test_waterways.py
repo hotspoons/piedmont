@@ -6,7 +6,7 @@ import shapely
 from shapely.geometry import Polygon, box
 
 from piedmont_bake.osm import is_water, relation_areas
-from piedmont_bake.water import _banks, _course, _whole
+from piedmont_bake.water import COVERED, _banks, _course, _covered, _whole
 
 OFFS = np.arange(-6.0, 6.5, 1.0)
 
@@ -43,6 +43,18 @@ class Banks(unittest.TestCase):
         river = [box(-50, -10, 260, 10).union(box(98, 0, 104, 60))]
         _, wide, _ = _banks(P, nrm, shapely.STRtree(river), river, 12.0)
         self.assertLess(wide.max(), 22)
+
+    def test_a_river_wider_than_its_ribbon_stays(self):
+        """The Potomac above Little Falls: 30 stations between banks, then 200 m of water and a ribbon 12 m wide."""
+        P = np.column_stack([np.arange(0, 1000.0, 5), np.zeros(200)])
+        river = box(0, -20, 150, 20).union(box(150, -100, 995, 100))
+        nrm = np.tile([0.0, 1.0], (200, 1))
+        shift, wide, used = _banks(P, nrm, shapely.STRtree([river]), [river], 12.0)
+        self.assertEqual(used, {0})
+        self.assertLess(_covered(river, [(P, wide)]), 0.2)
+        brook = box(0, -10, 995, 10)
+        shift, wide, used = _banks(P, nrm, shapely.STRtree([brook]), [brook], 12.0)
+        self.assertGreater(_covered(brook, [(P + nrm * shift[:, None], wide)]), COVERED)
 
     def test_no_polygon_is_none(self):
         self.assertIsNone(_banks(np.zeros((3, 2)), np.ones((3, 2)), None, [], 12.0))
