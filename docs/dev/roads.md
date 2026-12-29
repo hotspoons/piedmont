@@ -226,6 +226,14 @@ moved along the bridge first, then turned to stand along the road below, then ma
 two columns outside everything with a beam across. If none of these fits, it is left out. The deck is made thin enough
 to leave 4.5 m over a road below.
 
+**Where streets join.** Nobody builds a junction in the air. A stretch that is only high, with no bridge in the map and no
+road under it, is a bank when a street, a drive or a path joins it, or joins within 12 m of its end: the ground comes up to
+it, and it has no parapet. A street that joins a real bridge is a deck itself for the first few metres, so the parapet opens
+for it. A retaining wall that stands on a road's paving is taken out. `grade.py` decides this when the map is baked.
+`python -m piedmont_bake openings <slug|all>` lays the parapets and walls out as the game does, follows every lane for 25 m from
+every junction, and lists what stands across one. It ends with status 1 if a street is shut, and `rebake` holds such a map back.
+Drives and paths that end on a real bridge are listed too, but do not hold a map back.
+
 **Where decks meet.** A side has no parapet where another road's paving goes on at the same height. A ramp that lies on
 a bigger road's deck is not built there: that road holds it up. A ramp is made as the bigger deck it runs into (`joins`),
 or their undersides would not meet. The end of a road that is up in the air has a pier and not an abutment. An abutment

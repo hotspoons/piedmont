@@ -443,6 +443,17 @@ def measure(site_dir: Path, cache: Path | None = None, out_dir: Path | None = No
     return out
 
 
+def name_wetlands(water: dict, feats: list[dict]) -> int:
+    """A marsh with grass is not a swamp with trees: `wetland` of OSM beside the kind, on what the map says it of. How many."""
+    of = {str(f["properties"].get("osm_id")): f["properties"]["wetland"] for f in feats if f["properties"].get("natural") == "wetland" and f["properties"].get("wetland")}
+    n = 0
+    for a in water.get("areas") or []:
+        if a.get("kind") == "wetland" and (k := of.get(str(a.get("id", "")).removeprefix("water-").split("#")[0])):
+            a["wetland"] = k
+            n += 1
+    return n
+
+
 def held(web: Path) -> dict:
     """The water an exported world has now, from its manifest or its vector tiles."""
     m = json.loads((web / "manifest.json").read_text())

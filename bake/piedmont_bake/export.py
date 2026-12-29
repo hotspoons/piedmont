@@ -2268,6 +2268,8 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
             traceback.print_exc()
             print(f"  {name} failed: {exc}")
             features[name] = None
+        if name == "water" and features[name]:
+            mod.name_wetlands(features[name], json.loads((site_dir / "osm.geojson").read_text())["features"])
         if features[name] and features[name].get("summary"):
             print(f"  {name:7s} {features[name]['summary']}", flush=True)
 
@@ -2415,6 +2417,11 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
             medians.bake(out, site_dir, frame)
         except Exception as exc:
             print(f"  medians failed: {exc}")
+        # no wall behind a row of shops stands on a street
+        from . import openings
+
+        if cut := openings.clear_walls(out):
+            print(f"  walls   {cut} pieces of retaining wall stood on a street and are gone", flush=True)
         # and the wires over them, now that it is known how high they are
         grew = powerdoc.clear(out.get("power"), [c for c in [(out.get("spine") or {}).get("coords") or [], *(b.get("coords") or [] for b in out["branches"])] if c])
         print(f"  power   {grew} supports taller, for their wires to clear a road", flush=True)
@@ -2531,6 +2538,10 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
 
     live = site_dir / "web"
     heights.check(site_dir, web, live if live.resolve() != Path(web).resolve() and (live / "manifest.json").exists() else None)
+    # ... and one gets through every junction (openings.py)
+    from . import openings
+
+    openings.check(site_dir, web)
     # its nights and its seasons, measured from orbit (measured.py): asked once a place, and optional
     from . import measured
 

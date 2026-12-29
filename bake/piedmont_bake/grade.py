@@ -105,6 +105,8 @@ STATION_REACH_M = 5.0
 #: a deck is at least this many stations (5 m each) long; a gap in one up to this many is not a gap
 DECK_MIN_STATIONS = 3
 DECK_GAP_STATIONS = 2
+JOIN_REACH_M = 12.0      # a street that joins this near the end of a high stretch joins the stretch: it comes in askew, and the game takes decks this near for one
+STUB_M = 4.0             # a street on the ground that joins a deck is a deck itself for this much past the deck's edge
 
 #: props.ts: road classes kerbed in an American suburb — a gutter, no shoulder, no edge line
 KERBED = frozenset({"residential", "living_street", "unclassified", "service", "tertiary", "tertiary_link"})
@@ -768,6 +770,8 @@ class RoadModel:
         # deck if any of it is high, and so is what passes over another road (`over_s`, levelfit.py). A road under the earth is
         # no more a part of the ground than one over it (`under_s`).
         st.under = np.zeros(len(st.x), bool)
+        joins = self._joins()
+        self._banks(st, joins)
         for r in self.roads:
             src = self.m if r.who == 0 else self.branches[r.who - self.branch_who0]["br"] if r.who >= self.branch_who0 else {}
             own = self.m["spine"] if r.who == 0 else src
@@ -784,6 +788,7 @@ class RoadModel:
                 st.elev[m[(s >= a) & (s <= b)]] = True
             for a, b in under:
                 st.under[m[(s >= a) & (s <= b)]] = True
+        self._stubs(st, joins)
         st.elev &= ~st.under
         off_ground = st.elev | st.under
         same = st.who[1:] == st.who[:-1]
@@ -817,6 +822,93 @@ class RoadModel:
             "p90": round(float(np.percentile(np.abs(off[ok]), 90)), 3) if ok.any() else None,
             "deck_share": round(float(st.elev.mean()), 4) if len(st.elev) else 0.0,
         }
+
+    def _own(self, who: int) -> tuple[dict, dict]:
+        """(what has a road's structures and junctions, what has its runs) in the manifest"""
+        if who == 0:
+            return self.m, self.m["spine"]
+        b = self.branches[who - self.branch_who0]["br"] if who >= self.branch_who0 else {}
+        return b, b
+
+    def _joins(self) -> dict:
+        """{node: [(road, metres along it)]} where streets join: three ways or more leave there"""
+        from .openings import arms
+
+        nodes: dict = {}
+        long = {r.who: float(r.curve.len) for r in self.roads}
+        for r in self.roads:
+            for j in self._own(r.who)[0].get("junctions") or []:
+                if j.get("node") is not None and j.get("s") is not None:
+                    nodes.setdefault(j["node"], []).append((r.who, min(max(float(j["s"]), 0.0), long[r.who])))
+        return arms(nodes, lambda w: long[w])
+
+    def _banks(self, st, joins: dict) -> None:
+        """
+        A road high over the ground is a bridge where the map says so, or where another passes under it. Nobody builds a
+        junction in the air: a stretch that is only high, and that streets join, lies on a bank, and the ground comes up to it.
+        Traditions Boulevard in Bowie was a deck for its four metres, and its parapet closed the two streets that join it.
+        """
+        at: dict = {}
+        for l in joins.values():
+            for w, s in l:
+                at.setdefault(w, []).append(s)
+        for w, s in self._drive_joins(st):
+            at.setdefault(w, []).append(s)
+        self.banks = 0
+        for w, ss in at.items():
+            m = np.flatnonzero((st.who == w) & st.elev)
+            if not len(m):
+                continue
+            src, own = self._own(w)
+            known = [(float(q["s_start"]), float(q["s_end"])) for q in src.get("structures") or [] if q.get("kind") == "bridge"] + [tuple(q) for q in own.get("over_s") or []]
+            for a, b in known:
+                m = m[(st.s[m] < a) | (st.s[m] > b)]
+            for run in np.split(m, np.flatnonzero(np.diff(m) > 1) + 1):
+                if len(run) and any(st.s[run[0]] - JOIN_REACH_M <= s <= st.s[run[-1]] + JOIN_REACH_M for s in ss):
+                    st.elev[run] = False
+                    self.banks += 1
+
+    def _drive_joins(self, st) -> list[tuple[int, float]]:
+        """(road, metres along it) where a drive or a path ends on a road that is high there"""
+        from scipy.spatial import cKDTree
+
+        from .openings import ON_LINE_M, loose_ends
+
+        up, ends = np.flatnonzero(st.elev), [c[0] for _, c in loose_ends(self.m)]
+        if not len(up) or not ends:
+            return []
+        q, tree, out = np.asarray(ends)[:, :2] * [1, -1], cKDTree(np.column_stack([st.x[up], st.z[up]])), []
+        for e, near in zip(q, tree.query_ball_point(q, STATION_REACH_M)):
+            for k in up[near]:
+                along = (e[0] - st.x[k]) * st.dx[k] + (e[1] - st.z[k]) * st.dz[k]
+                if abs(along) <= ST_STEP and abs((e[0] - st.x[k]) * st.dz[k] - (e[1] - st.z[k]) * st.dx[k]) <= ON_LINE_M:
+                    out.append((int(st.who[k]), float(st.s[k])))
+        return out
+
+    def _stubs(self, st, joins: dict) -> None:
+        """
+        A deck has a parapet wherever no other deck goes on beside it. So whatever joins one is a deck too, as far as
+        past its edge, or the wall would stand across it.
+        """
+        self.stubs = 0
+        own = {w: np.flatnonzero(st.who == w) for w in {w for l in joins.values() for w, _ in l}}
+        far = lambda w: np.asarray([v for q in self._own(w)[0].get("structures") or [] if q.get("kind") == "bridge" for v in [(float(q["s_start"]), float(q["s_end"]))]], float).reshape(-1, 2)  # noqa: E731
+        todo = []
+        for l in joins.values():
+            up = []
+            for w, s in l:
+                m = own[w]
+                k = m[int(np.argmin(np.abs(st.s[m] - s)))]
+                near = m[np.abs(st.s[m] - s) <= 6.0]
+                spans = far(w)
+                if st.elev[near].any() or (st.elev[m].any() and any(a - 6 <= s <= b + 6 for a, b in spans)):
+                    up.append(float(st.half[k]))
+            if up and len(l) > 1:
+                todo += [(own[w], s, max(up) + STUB_M) for w, s in l]
+        for m, s, reach in todo:
+            on = m[np.abs(st.s[m] - s) <= reach]
+            self.stubs += int(not st.elev[on].all())
+            st.elev[on] = True
 
     def assert_grades_on_the_dem(self) -> dict:
         """

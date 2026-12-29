@@ -967,6 +967,23 @@ def cmd_heights(a: argparse.Namespace) -> None:
         raise SystemExit(f"with faults: {', '.join(bad)}")
 
 
+def cmd_openings(a: argparse.Namespace) -> None:
+    """Whether a car gets through every junction. Reads only."""
+    from . import openings
+
+    maps = sorted((DATA / "sites").glob("*")) if a.slug == "all" else [DATA / "sites" / a.slug]
+    maps = [d for d in maps if ((Path(a.new) if a.new else d / "web") / "manifest.json").exists()]
+    if not maps:
+        raise SystemExit(f"no baked map {a.slug}")
+    bad = []
+    for d in maps:
+        found = openings.audit(d, Path(a.new) if a.new else None)
+        print(openings.table(d.name, found, a.show), flush=True)
+        bad += [d.name] if openings.fault(found) else []
+    if bad:
+        raise SystemExit(f"with faults: {', '.join(bad)}")
+
+
 def cmd_levels(a: argparse.Namespace) -> None:
     """What is wrong with the levels of maps already baked: crossings, grades, joints, railings, tunnels. With --solve, of a copy with its levels put right."""
     from . import levelfit, levels
@@ -1093,6 +1110,11 @@ def main() -> None:
     hg.add_argument("--new", metavar="DIR", help="the web/ to look at, instead of the site's own")
     hg.add_argument("--show", type=int, default=20, help="how many of each kind to list")
     hg.set_defaults(fn=cmd_heights)
+    og = sub.add_parser("openings", help="whether something solid stands across a lane at any junction of a map; exit status 1 if so")
+    og.add_argument("slug", help="one map, or all")
+    og.add_argument("--new", metavar="DIR", help="the web/ to look at, instead of the site's own")
+    og.add_argument("--show", type=int, default=20, help="how many to list")
+    og.set_defaults(fn=cmd_openings)
     rk = sub.add_parser("rebake", help="make baked maps anew with today's rules: export staged, wires, compare with the live map, levels audit; --promote puts live what passes")
     rk.add_argument("slug", help="one map, or all")
     rk.add_argument("--promote", action="store_true", help="put it live if nothing is lost and its levels are no worse; the one before is kept, for rollback")
