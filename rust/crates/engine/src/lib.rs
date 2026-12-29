@@ -280,7 +280,7 @@ impl Game {
         w.camera.eye = [at[0], 0.0, at[1]];
         if s.traffic > 0 {
             let net = if site.pieces() { "W 3.6\n" } else { &site.network };
-            w.traffic = Some(Roads::new(Network::read(net)?, s.seed, s.traffic, w.library.traffic(), Some(&site.plan), w.night() > 0.5));
+            w.traffic = Some(Roads::new(Network::read(net)?, s.seed, s.traffic, w.library.traffic(), Some(&site.plan.floors), w.night() > 0.5));
         }
         let papers = std::mem::take(&mut site.papers);
         w.site = Some(site);
@@ -352,7 +352,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
         let bad = s.broken.len();
         if w.patient { s.settle(at[0], at[2]) } else { s.stream(at[0], at[2]); }
         if let (Some(t), Some(text)) = (&mut w.traffic, s.fresh.take()) { match Network::read(&text) { Ok(n) => t.streets(n), Err(e) => w.said.push(format!("the streets here cannot be read: {e}")) } }
-        if s.pieces() { if let Some(t) = &mut w.traffic { t.gather(at[0], -at[2], &s.plan, night) } }
+        if s.pieces() { if let Some(t) = &mut w.traffic { t.gather(at[0], -at[2], s.built.as_ref().unwrap_or(&s.plan.floors), night) } }
         w.said.extend(s.broken.values().skip(bad).map(|e| format!("a piece of the ground is missing: {e}")));
     })?;
     r.add("site.solid", 300, Rate::Poll, |w, _| solid::solid(w, if w.patient { usize::MAX } else { solid::STEP }))?;

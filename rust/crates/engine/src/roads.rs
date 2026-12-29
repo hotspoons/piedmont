@@ -1,6 +1,6 @@
 //! The traffic of `piedmont-core` on a map: thirty steps a second as in the game, on the ground, solid near the player.
 use piedmont_core::Long;
-use crate::{parked::{city, PAINTS}, physics::{Layer, Physics}, plan::Plan, site::Site, vehicles::{colour, light, CarDef}};
+use crate::{parked::PAINTS, physics::{Layer, Physics}, plan::Floors, site::Site, vehicles::{colour, light, CarDef}};
 use piedmont_core::{drivers::{Drivers, StepOpts, Walker, LARGE, LONG}, hooks::Host, jsmath::Rng, net::Network, traffic::Traffic};
 use rapier3d::prelude::*;
 use std::collections::{BTreeSet, HashMap};
@@ -33,8 +33,8 @@ pub struct Roads {
     pub streets: u32,
 }
 impl Roads {
-    /// `cars`: `Library::traffic`; `plan`: what is known of the place; `night`: is it dark?
-    pub fn new(net: Network, seed: u32, n: usize, cars: Vec<(CarDef, [f64; 3])>, plan: Option<&Plan>, night: bool) -> Self {
+    /// `cars`: `Library::traffic`; `built`: how dense the town is where; `night`: is it dark?
+    pub fn new(net: Network, seed: u32, n: usize, cars: Vec<(CarDef, [f64; 3])>, built: Option<&Floors>, night: bool) -> Self {
         let empty = net.roads.is_empty();
         let mut t = Traffic::new(net, seed, n);
         // (on a large map the streets come later)
@@ -44,17 +44,17 @@ impl Roads {
         let models = cars.iter().map(|c| [c.size[0] / 2.0, c.size[2] / 2.0, c.size[1] / 2.0]).collect();
         let mut r = Roads { swerves: Default::default(), now: was.clone(), rear: vec![[f64::NAN; 2]; was.len()], t, was, left: 0.0, turn: 0, luck: Rng::new(seed ^ 0x5bd1), taken: BTreeSet::new(), cars, models, shares, model: vec![0; n], dice: Rng::new(seed ^ 0x3e1), bodies: Default::default(), streets: 0 };
         r.model.resize(r.len(), 0);
-        for i in 0..r.len() { r.choose(i, plan, night) }
+        for i in 0..r.len() { r.choose(i, built, night) }
         r
     }
     /// Which model a car is, for the road it was put on; as that it drives on wherever it goes. A truck or a bus wants a
     /// large road and room in its lane, and nobody sets out on a motorcycle in the dark.
-    fn choose(&mut self, i: usize, plan: Option<&Plan>, night: bool) {
+    fn choose(&mut self, i: usize, built: Option<&Floors>, night: bool) {
         let (d, c) = (&self.t.d, &self.t.d.cars[i]);
         let road = d.net.roads.get(c.road).filter(|_| !c.out);
         let limit = road.map_or(0.0, |r| r.limit);
         let room = road.map_or(0.0, |r| d.cars.iter().enumerate().filter(|(k, o)| *k != i && !o.out && (o.road, o.dir, o.lane) == (c.road, c.dir, c.lane)).map(|(_, o)| (o.s - c.s).abs() - o.half - 3.0).fold(c.s.min(r.length - c.s), f64::min));
-        let town = || road.zip(plan).is_some_and(|(r, p)| city(p, [c.x, -c.y], [c.yaw.cos(), -c.yaw.sin()], r.half.unwrap_or(5.0)));
+        let town = || built.is_some_and(|b| b.density(c.x, -c.y) >= CITY);
         let place = if limit >= FAST { 1 } else if town() { 2 } else { 0 };
         let shares: Vec<f64> = self.shares.iter().zip(&self.cars).map(|(s, m)| { let half = m.size[0] / 2.0; if half > LONG && (limit < LARGE || room < half) || night && m.def["class"] == "bike" { 0.0 } else { s[place] } }).collect();
         let (new, was) = (draw(&shares, self.dice.next()), self.model[i]);
@@ -105,7 +105,7 @@ impl Roads {
     }
     /// On a large map the cars are where the player is: one that is far away, or has no street, is put down on another a
     /// good way off, out of the player's sight or nearly. `y`: north.
-    pub fn gather(&mut self, x: f64, y: f64, plan: &Plan, night: bool) {
+    pub fn gather(&mut self, x: f64, y: f64, built: &Floors, night: bool) {
         let (n, roads) = (self.len(), self.t.d.net.roads.len());
         if n == 0 || roads == 0 { return }
         for _ in 0..4 {
@@ -121,7 +121,7 @@ impl Roads {
                 let far = (p[0] - x).long(p[1] - y);
                 if r.length < 60.0 || s < 15.0 || s > r.length - 15.0 || far > 900.0 || far < if new { 60.0 } else { 350.0 } || !self.t.d.free(road, dir, lane, s, 8.0) { continue }
                 self.t.d.place(i, road, dir, lane, s, None);
-                self.choose(i, Some(plan), night);
+                self.choose(i, Some(built), night);
                 break;
             }
         }
@@ -205,6 +205,9 @@ impl Roads {
 }
 /// m/s: from here on a road is a fast one (`places.fast` of a vehicle file)
 const FAST: f64 = 22.0;
+/// m2 of floor to one of ground: from here on it is the middle of a large city (`places.city`).
+/// Downtown Washington has 4 to 7, the middle of Annapolis 1.6 at most, a suburb a tenth.
+const CITY: f64 = 2.5;
 /// which of them it is, by their shares: `r` from 0 to 1
 fn draw(shares: &[f64], r: f64) -> usize {
     let mut left = r * shares.iter().sum::<f64>();
@@ -303,6 +306,36 @@ mod tests {
         let plain = run(all[..3].to_vec());
         let mixed = run(all);
         assert!(mixed.0 <= plain.0 * 2 + 200 && mixed.1 > 3.0 && mixed.2 < 0.2, "{plain:?} {mixed:?}");
+    }
+    /// how dense it is along the streets of a map, every 50 m: by name, and all of them
+    fn dense(map: &str) -> (HashMap<String, Vec<f64>>, Vec<f64>) {
+        use crate::{bridge::Bridges, files::Work, part::Part, plan::Plan};
+        let at = std::path::PathBuf::from("/workspace/piedmont/data/sites").join(map);
+        let parts = match std::fs::read_dir(at.join("web/vt/0")) {
+            Ok(all) => all.map(|f| std::fs::read(f.unwrap().path()).unwrap()).map(|b| std::sync::Arc::new(Work::new(None, move |_| async move { Part::read(&b, false, &Bridges::default()).await }).make(Ok(vec![])).finish().unwrap())).collect(),
+            Err(_) => vec![std::sync::Arc::new(Part::of(&serde_json::from_slice(&std::fs::read(at.join("web/manifest.json")).unwrap()).unwrap(), &Bridges::default()))],
+        };
+        let plan = Plan::of(parts);
+        let (mut by, mut all) = (HashMap::<String, Vec<f64>>::new(), vec![]);
+        for r in plan.roads.iter() { let mut s = 0.0; for w in r.line.windows(2) { s += (w[1][0] - w[0][0]).long(w[1][1] - w[0][1]); if s > 50.0 { s = 0.0; let d = plan.density(w[1][0], w[1][1]); by.entry(r.name.clone()).or_default().push(d); all.push(d) } } }
+        for v in by.values_mut() { v.sort_by(f64::total_cmp) }
+        all.sort_by(f64::total_cmp);
+        (by, all)
+    }
+    #[test]
+    #[ignore = "needs baked maps: data/sites/annapolis-md, dc-core and crofton-bowie-md"]
+    fn only_the_middle_of_a_large_city_is_one() {
+        let share = |map: &str| {
+            let (by, all) = dense(map);
+            let q = |k: f64| all[((all.len() - 1) as f64 * k) as usize];
+            let mut names: Vec<_> = by.iter().filter(|b| b.1.len() > 5).map(|(n, v)| (v[v.len() / 2], v[v.len() - 1], n)).collect();
+            names.sort_by(|a, b| b.0.total_cmp(&a.0));
+            println!("{map}: {} spots; middle {:.2}, 90 % {:.2}, 99 % {:.2}, most {:.2}; {:.2?}", all.len(), q(0.5), q(0.9), q(0.99), q(1.0), &names[..names.len().min(14)]);
+            all.iter().filter(|d| **d >= CITY).count() as f64 / all.len() as f64
+        };
+        let (town, city, homes) = (share("annapolis-md"), share("dc-core"), share("crofton-bowie-md"));
+        println!("{town:.3} {city:.3} {homes:.3}");
+        assert!(town == 0.0 && city > 0.8 && homes < 0.0005);
     }
     #[test]
     fn paints_are_those_of_real_roads() {

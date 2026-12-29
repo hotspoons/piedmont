@@ -1,5 +1,5 @@
 //! What breaks, what does not, and what becomes of the vehicle.
-use piedmont_engine::{car::Controls, modes::place::From, physics::{Layer, Physics}, rapier3d::prelude::ColliderBuilder, solid::foot, stand::Post, vehicles::Library, wreck::tree, Game};
+use piedmont_engine::{car::Controls, modes::place::From, physics::{Layer, Physics}, rapier3d::prelude::ColliderBuilder, solid::foot, physics::only, stand::{Made, Post}, vehicles::Library, wreck::tree, Game};
 /// a great slab, and a vehicle in the middle of it that goes at `v`, m/s east and south, and looks that way
 fn road(id: &str, v: [f64; 2], posts: &[Post]) -> Game {
     let mut g = Game::bare();
@@ -120,4 +120,40 @@ fn whoever_else_breaks_things_asks_the_same() {
     for c in all { g.world.knock(c, 1e6, [0.0, 0.0, 4.0]); }
     go(&mut g, 0.5);
     assert_eq!(g.world.solid.wreck.all.len(), 60);
+}
+/// breaks the one thing that stands `at`
+fn fell(g: &mut Game, at: [f64; 2], push: [f64; 3]) -> Post {
+    let who = *g.world.solid.who.iter().find(|w| w.1.0.at == at).unwrap().0;
+    g.world.knock(who, 1e9, push).unwrap()
+}
+#[test]
+fn what_breaks_is_heard_and_a_trunk_that_came_down_is_in_the_way() {
+    let mut g = road("drive", [0.0, 0.0], &[Post { at: [0.0, 30.0], ..trunk(0.25) }.of(Made::Wood), Post { at: [0.0, -30.0], ..trunk(0.07) }.of(Made::Wood)]);
+    for z in [30.0, -30.0] { fell(&mut g, [0.0, z], [8.0, 0.0, 0.0]); }
+    assert_eq!(g.world.solid.wreck.unheard.iter().map(|b| (b.made, b.lands)).collect::<Vec<_>>(), [(Made::Wood, false); 2]);
+    for _ in 0..60 * 8 { g.frame(1.0 / 60.0) ; }
+    let w = &g.world;
+    assert_eq!(w.solid.wreck.unheard.iter().filter(|b| b.lands).count(), 2, "{:?}", w.solid.wreck.unheard);
+    // half way along the thick one there is something half a metre through; the thin one is only a picture
+    let over = |z: f64| w.physics.ray([4.0, 5.0, z], [0.0, -1.0, 0.0], 10.0, only(Layer::Prop), None).map(|h| 5.0 - h.0);
+    assert!(over(30.0).is_some_and(|y| y > 0.2 && y < 1.5) && over(-30.0).is_none(), "{:?} {:?}", over(30.0), over(-30.0));
+    // and it goes with the tree when that is forgotten
+    let mut g = road("drive", [0.0, 0.0], &[trunk(0.25)]);
+    let n = g.world.physics.bodies.len();
+    fell(&mut g, [20.0, 0.0], [8.0, 0.0, 0.0]);
+    for _ in 0..60 * 8 { g.frame(1.0 / 60.0); }
+    assert_eq!(g.world.physics.bodies.len(), n);
+    g.world.place(500.0, 0.0, 0.0);
+    for _ in 0..60 { g.frame(1.0 / 60.0); }
+    assert_eq!(g.world.physics.bodies.len(), n - 1);
+}
+#[test]
+fn a_heavy_piece_that_lies_is_run_into_and_a_light_one_is_not() {
+    let wall = |z: f64, kg: f64| Post { run: [1.0, 0.0], ..Post::new([0.0, z], 0.1, 0.2, 0.8).breaks(600.0, kg) }.of(Made::Stone);
+    let mut g = road("drive", [0.0, 0.0], &[wall(30.0, 1200.0), wall(-30.0, 60.0)]);
+    for z in [30.0, -30.0] { fell(&mut g, [0.0, z], [0.0, 0.0, z / 10.0]); }
+    for _ in 0..60 * 20 { g.frame(1.0 / 60.0); }
+    let w = &g.world;
+    let is = |i: usize| { let b = &w.physics.bodies[w.solid.wreck.all[i].body.unwrap()]; (b.is_sleeping(), w.physics.colliders[b.colliders()[0]].collision_groups().memberships.bits()) };
+    assert_eq!((is(0), is(1).1), ((true, 1 << Layer::Prop as u32), 1 << 7));
 }

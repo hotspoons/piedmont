@@ -84,3 +84,26 @@ fn through_the_device() {
     println!("{} {:?} {}", s.say(), s.engine(), s.ears.state());
     assert!(matches!(s.engine(), Some(Ok(_))) && s.ears.sfx.bad == 0 && s.ears.sfx.played > 0);
 }
+/// Whatever breaks is heard as what it is made of.
+#[test]
+fn what_breaks_sounds_as_what_it_is() {
+    use piedmont_engine::{stand::{Made, Post}, Game};
+    use piedmont_sound::Sky;
+    let sky = Sky { sun: 40.0, hour: 12.0, day: 180.0 };
+    let dir = root().join("apps/game/public/sounds");
+    let bank: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("bank.json")).unwrap()).unwrap();
+    for (made, slot) in [(Made::Wood, "break.wood"), (Made::Metal, "break.metal"), (Made::Stone, "break.stone"), (Made::Glass, "break.glass")] {
+        let (mut tape, mut g) = (piedmont_speaker::Tape::new(&dir).unwrap(), Game::bare());
+        let at = g.world.camera.eye;
+        let post = Post::new([at[0] + 4.0, at[2]], at[1] - 1.0, 0.1, 2.0).breaks(60.0, 80.0).of(made);
+        g.world.plant(&post);
+        let who = *g.world.solid.who.iter().find(|w| w.1.0.at == post.at).unwrap().0;
+        assert!(g.world.knock(who, 1e9, [3.0, 0.0, 0.0]).is_some());
+        tape.ears.tick(&mut g.world, 1.0 / 60.0, &sky, false);
+        let own = bank["slots"][slot].to_string();
+        assert!(tape.ears.sfx.asks.iter().any(|a| own.contains(&*a.1.file)), "{slot}: {:?}", tape.ears.sfx.asks);
+        let was = tape.ears.sfx.played;
+        tape.tick(&mut g.world, 1.0 / 60.0, &sky);
+        assert!(tape.ears.sfx.played > was && g.world.solid.wreck.unheard.is_empty());
+    }
+}
