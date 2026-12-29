@@ -21,7 +21,7 @@ const ALL: &[Is] = &[
     Does("Camera", "camera"), Fixed("Look about", "mouse", "right stick"), Does("Fly freely", "freefly"), Does("Lights", "lights"), Does("Hide the display", "interface"), Fixed("Menu", "Escape", "Menu"),
     Over("The map"), Does("Open it", "map"), Does("Nearer", "mapIn"), Does("Further", "mapOut"), Does("As it was", "mapReset"),
     Over("Driving"), Does("Drive, walk", "throttle"), Does("Brake, back", "brake"), Does("Left", "steerLeft"), Does("Right", "steerRight"), Does("Handbrake", "handbrake"), Does("Horn", "horn"), Does("Fire a rocket", "fire"), Does("Fire the gun", "gun"),
-    Over("On foot and as an animal"), Does("Jump", "jump"), Does("Run, while it is held", "sprint"), Does("Run, on and off", "run"), Does("Turn left", "turnLeft"), Does("Turn right", "turnRight"),
+    Over("On foot and as an animal"), Does("Jump", "jump"), Does("Run, while it is held", "sprint"), Does("Run, on and off", "run"), Does("Turn left", "turnLeft"), Does("Turn right", "turnRight"), Does("Bite, graze", "bite"), Does("Leave a heap", "poop"),
     Over("In the air"), Does("Up", "rise"), Does("Down", "sink"), Does("Nose up", "noseUp"), Does("Nose down", "noseDown"), Does("Roll left", "rollLeft"), Does("Roll right", "rollRight"), Does("Tail to the left", "yawLeft"), Does("Tail to the right", "yawRight"), Does("Fire the gun", "airFire"), Does("Fire a rocket", "airRocket"), Does("Lights", "airLights"),
     Over("Fighting and magic"), Does("Strike", "strike"), Does("Heavy blow", "heavy"), Does("Guard", "guard"), Does("Dodge", "dodge"), Does("Cast the spell", "cast"), Does("Next spell", "nextSpell"), Does("Next weapon", "nextWeapon"),
     Over("Games"), Does("Task before", "objPrev"), Does("Next task", "objNext"), Does("Fold the list", "objList"),

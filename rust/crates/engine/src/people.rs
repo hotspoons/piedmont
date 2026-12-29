@@ -64,6 +64,16 @@ impl People {
         p.minds = now + MINDS;
         self.mark(at)
     }
+    /// An animal has its teeth in somebody. `vel`: the way that shoves them, m/s; `topple`: how hard they are to stand up against it.
+    pub(crate) fn bitten(&mut self, i: usize, vel: P, hurt: f64, topple: f64, at: [f64; 3]) {
+        let now = self.now;
+        let Some(p) = self.all.get_mut(i) else { return };
+        p.body.strike(vel, 0.0, hurt, topple, p.yaw);
+        p.minds = now + MINDS;
+        let q = p.at;
+        self.mark(at);
+        self.scare(q, ALARM)
+    }
     /// Something goes off: whoever is within `reach` is thrown at up to `push` m/s. How many there were.
     pub(crate) fn blown(&mut self, at: [f64; 3], reach: f64, push: f64, hurt: f64, site: Option<&Site>) -> usize {
         let (now, mut n) = (self.now, 0);

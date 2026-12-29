@@ -374,7 +374,7 @@ fn laid(v: Lay, d: Dot) -> vec3f {
 }
 
 /// how wide a dot is, as far as it decides what is left out
-fn seen_as(px: f32) -> f32 { return px / select(1.0, max(frame.wet.z, 0.25), frame.wet.z > 0.0); }
+fn seen_as(px: f32) -> f32 { return px / select(1.0, max(frame.wet.w, 0.25), frame.wet.w > 0.0); }
 /// how many times over the half metre of stone goes into a metre: most are as wide as a pencil then
 const STONES = 3.1;
 /// what the wear and the stones say of a dot. `w`: metres from a corner near the eye; `r`: how much of `Lay::road` a dot is wide; `across`: the same of `lane.x`
