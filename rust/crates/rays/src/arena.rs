@@ -1,5 +1,6 @@
 //! Every corner and every triangle of the scene in a few large buffers, so that a shader gets at whatever a ray met by a
 //! number. A buffer for each piece would need as many bindings as there are pieces, which D3D12 has not in wgpu.
+use crate::works::Works;
 use piedmont_render::Gpu;
 
 /// how many buffers a shader knows (`text::corners`) where one can be large, and where a card has only small ones
@@ -36,9 +37,9 @@ impl Free {
         if i > 0 && self.0[i - 1].0 + self.0[i - 1].1 == self.0[i].0 { self.0[i - 1].1 += self.0[i].1; self.0.remove(i); }
     }
 }
-pub struct Arena { chunks: Vec<(wgpu::Buffer, Free)>, most: usize, size: u64, used: u64, /** another whenever there is another buffer */ pub stamp: u64 }
+pub struct Arena { /** which structures over what lies here are finished */ pub works: Works, chunks: Vec<(wgpu::Buffer, Free)>, most: usize, size: u64, used: u64, /** another whenever there is another buffer */ pub stamp: u64 }
 impl Arena {
-    pub fn new(d: &wgpu::Device) -> Self { let l = d.limits(); Arena { chunks: vec![], most: chunks(d), size: SIZE.min(l.max_buffer_size).min(l.max_storage_buffer_binding_size) & !3, used: 0, stamp: 0 } }
+    pub fn new(d: &wgpu::Device, works: Works) -> Self { let l = d.limits(); Arena { works, chunks: vec![], most: chunks(d), size: SIZE.min(l.max_buffer_size).min(l.max_storage_buffer_binding_size) & !3, used: 0, stamp: 0 } }
     /// Puts something there, its first word at a multiple of `step`: a corner's length, for whoever builds from it counts in corners. None: there is no room left.
     pub fn put(&mut self, g: &Gpu, data: &[u8], step: u32) -> Option<Span> {
         let s = self.room(g, (data.len() / 4) as u32, step)?;
