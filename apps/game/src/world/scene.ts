@@ -50,7 +50,7 @@ import { chunkStations } from './branchchunks'
 import { type StreetPart, streetParts } from './streetparts'
 import { forgetTrails } from './trail'
 import { Keeping, type Hold, type KeepAsk } from './keeping'
-import { type Box, LANDING_MS, LANDING_ROAD_M, ROAD_DUE_M, isRoadUnit, landingSlice, landingTurn, rankOf, sliceFor, toBox } from './buildqueue'
+import { type Box, GIVES_WAY_DEEP, GIVES_WAY_M, GIVES_WAY_MS, LANDING_MS, LANDING_ROAD_M, ROAD_DUE_M, isRoadUnit, roadLead, landingSlice, landingTurn, rankOf, sliceFor, toBox } from './buildqueue'
 import { deckRibbon, isDeck } from './overpass'
 import { FLOOR_EDGE_M, MOUTH_CUT_PARS, mouthUniform, type TubeRoad } from './tunnels'
 import { createTunnels, type Tunnels } from './tunnelview'
@@ -2226,7 +2226,7 @@ if (uLodOn > 0.5) {
   // (vertices, the sink, a branch's asphalt) yields on the Budget it is handed, so one chunk
   // cannot own the frame. Nothing waits on them: the ground is a formula (gradedHeight below),
   // so the car, the grass and the furniture stand on the graded surface before its mesh exists.
-  interface GradeUnit { /** from how far off it is wanted, m; STREAM_BUILD_M if not said */ from?: number; key: string; x: number; z: number; r: number; /** the square it covers (x0, z0, x1, z1), where that is known better than by the circle */ box?: Box; /** the same, only for how far off it is when it may go (keeping.ts) */ block?: Box; /** the road it lays: x, y, z every so many metres */ line?: number[]; /** ... and its turn after a jump, as of a look round (`lookId`) */ turn?: { at: number; d: number }; /** puts a road in the world; asked of every unit at every yield, so kept */ road?: boolean; /** the one road it brings in */ br?: NonNullable<Manifest['branches']>[number]; /** taken: under way or finished */ done: boolean; /** what it makes is in the world */ ready?: boolean; run: (budget: Budget) => void | Promise<void> }
+  interface GradeUnit { /** from how far off it is wanted, m; STREAM_BUILD_M if not said */ from?: number; key: string; x: number; z: number; r: number; /** the square it covers (x0, z0, x1, z1), where that is known better than by the circle */ box?: Box; /** the same, only for how far off it is when it may go (keeping.ts) */ block?: Box; /** the road it lays: x, y, z every so many metres */ line?: number[]; /** ... and its turn after a jump, as of a look round (`lookId`) */ turn?: { at: number; d: number }; /** puts a road in the world; asked of every unit at every yield, so kept */ road?: boolean; /** the one road it brings in */ br?: NonNullable<Manifest['branches']>[number]; /** taken: under way or finished */ done: boolean; /** what it makes is in the world */ ready?: boolean; /** asks for its file, once, before its turn comes */ warm?: () => void; run: (budget: Budget) => void | Promise<void> }
   const gradeUnits: GradeUnit[] = []
   const isRoad = (u: GradeUnit): boolean => (u.road ??= isRoadUnit(u.key))
   const signalTicks: ((time: number) => void)[] = []
@@ -2287,9 +2287,12 @@ if (uLodOn > 0.5) {
    * the car is wasted.
    */
   const unitDist = (u: GradeUnit) => (u.key === 'spine-window' ? -Infinity : coneDistance(u.x - gradeEye.x, u.z - gradeEye.z, u.r, gradeCone) + gradeHigh)
+  /** ... and how far off it really is, with nothing credited: that is the order things are built in (buildqueue.ts) */
+  let nearCone: TravelCone = OPEN_CONE
+  const offBy = (u: GradeUnit) => (u.key === 'spine-window' ? -Infinity : coneDistance(u.x - gradeEye.x, u.z - gradeEye.z, u.r, nearCone) + gradeHigh)
   /** ... and for its turn in the queue: a square kilometre is as far off as its near edge, not as the circle round it */
   const turnOf = (u: GradeUnit, d: number): number => {
-    if (!landed || !u.line || d >= LANDING_ROAD_M) return rankOf(u.key, u.box ? coneDistance(...toBox(u.box, gradeEye.x, gradeEye.z), 0, gradeCone) + gradeHigh : d)
+    if (!landed || !u.line || d >= LANDING_ROAD_M) return rankOf(u.key, u.box ?? u.block ? coneDistance(...toBox((u.box ?? u.block)!, gradeEye.x, gradeEye.z), 0, nearCone) + gradeHigh : offBy(u), gradeCone.speed)
     if (u.turn?.at !== lookId) u.turn = { at: lookId, d: landingTurn(u.line, gradeEye, gradeLook) }
     return u.turn.d
   }
@@ -2332,8 +2335,8 @@ if (uLodOn > 0.5) {
     return openUnits
   }
   /** the nearest unfinished unit inside STREAM_BUILD_M of the eye that has its ground, or null */
-  const nextUnit = (): GradeUnit | null => {
-    let best: GradeUnit | null = null, bd = Infinity
+  const nextUnit = (before = Infinity): GradeUnit | null => {
+    let best: GradeUnit | null = null, bd = before
     for (const u of open()) {
       if (u.done) continue
       const d = unitDist(u)
@@ -2364,6 +2367,13 @@ if (uLodOn > 0.5) {
       const d = u.box || now ? turnOf(u, unitDist(u)) : unitDist(u)
       if (d < bd) { bd = d; best = u }
     }
+    return best
+  }
+  /** a road that gets in between what is being built: so near that it would be missed, not merely on the way */
+  const roadNow = (): GradeUnit | null => {
+    if (landing()) return roadDue()
+    let best: GradeUnit | null = null, bd = roadLead(gradeCone.speed, ROAD_DUE_M)
+    for (const u of open()) if (!u.done && isRoad(u)) { const d = turnOf(u, unitDist(u)); if (d < bd) { bd = d; best = u } }
     return best
   }
   let due = false // as of the last yield: asked for every tick it would cost more than the work
@@ -2448,16 +2458,23 @@ if (uLodOn > 0.5) {
   }
   /** one frame's work for all units together: the one under way, those that interrupt it, those that follow */
   const pumpTurn = new Turn()
+  let deep = 0
   const buildUnit = async (u: GradeUnit): Promise<void> => {
     u.done = true
     if (KEPT.test(u.key)) keep.of(u)
     due = isDue() || (isRoad(u) && unitDist(u) < ROAD_DUE_M)
     const budget = new Budget(pumpSlice, pumpTurn)
     const interrupted = currentUnitKey
+    let looked = performance.now()
     budget.between = async () => {
-      let next = roadDue()
-      for (; next && !whole; next = roadDue()) await buildUnit(next)
-      due = !!next || isDue()
+      for (let next = roadNow(); next && !whole; next = roadNow()) await buildUnit(next)
+      // something much nearer has come within reach, or the player is somewhere else by now
+      if (!whole && !isRoad(u) && deep < GIVES_WAY_DEEP && performance.now() - looked > GIVES_WAY_MS) {
+        deep++
+        try { for (let next = nextUnit(turnOf(u, unitDist(u)) - GIVES_WAY_M); next && !whole; next = nextUnit(turnOf(u, unitDist(u)) - GIVES_WAY_M)) await buildUnit(next) } finally { deep-- }
+        looked = performance.now()
+      }
+      due = isDue()
     }
     const u0 = performance.now()
     currentUnitKey = u.key
@@ -2478,11 +2495,22 @@ if (uLodOn > 0.5) {
     // the last few units whose longest unsliced stretch would have cost a frame, for a probe
     if (slice >= 12) { gradeStats.long.push({ key: u.key, ms: Math.round(slice) }); if (gradeStats.long.length > 12) gradeStats.long.shift() }
   }
+  /** the files of what will be built soon are asked for now, a few at a time: fetched in its turn, a tile held up all behind it */
+  let warmedAt = 0
+  const warmAhead = () => {
+    const now = performance.now()
+    if (now - warmedAt < 500) return
+    warmedAt = now
+    let n = 0
+    for (const u of open()) if (u.warm && !u.done && unitDist(u) <= (u.from ?? T.STREAM_BUILD_M)) { u.warm(); u.warm = undefined; if (++n >= 4) break }
+  }
   const gradeNear = (eye: THREE.Vector3, cone: TravelCone = OPEN_CONE) => {
     gradeEye.copy(eye)
     if (!(Math.hypot(eye.x - lookFrom.x, eye.z - lookFrom.z) < 5 && lookFrom.dx * gradeLook.x + lookFrom.dz * gradeLook.z > 0.9)) { lookId++; lookFrom.x = eye.x; lookFrom.z = eye.z; lookFrom.dx = gradeLook.x; lookFrom.dz = gradeLook.z }
     // the direction of travel, the reach the pump gives credit for and the wedge it keeps to (see unitDist)
     gradeCone = cone
+    nearCone = cone.reach ? { ...cone, reach: 0 } : cone
+    warmAhead()
     gradeHigh = far && !far.broken ? Math.max(0, eye.y - heightAt(eye.x, -eye.z) - T.BUILD_LOW_M) || 0 : 0
     if (windowedSpine) {
       const n = nearestSpine(eye.x, eye.z)
@@ -3888,6 +3916,7 @@ if (uLodOn > 0.5) {
           r: branchSize * 0.71 + 40,
           box: [t.x * branchSize, -(t.y + 1) * branchSize, (t.x + 1) * branchSize, -t.y * branchSize],
           done: false,
+          warm: () => { void loadVectorTile(manifest.slug, manifest.vt!.dir, t.x, t.y) },
           run: async (budget) => {
             const files = await budget.waiting(loadVectorTile(manifest.slug, manifest.vt!.dir, t.x, t.y))
             await hydrateCell(k, files, budget)
@@ -5466,7 +5495,7 @@ if (uLodOn > 0.5) {
         const cy = t.y * size + size / 2
         const key = `buildings:${t.x},${t.y}`
         let kept: NonNullable<Manifest['buildings']> | null = null
-        gradeUnits.push({ key, x: cx, z: -cy, r: size * 0.71 + 10, block: [t.x * size, -(t.y + 1) * size, (t.x + 1) * size, -t.y * size], done: false, run: async (budget) => {
+        gradeUnits.push({ key, x: cx, z: -cy, r: size * 0.71 + 10, block: [t.x * size, -(t.y + 1) * size, (t.x + 1) * size, -t.y * size], done: false, warm: () => { void loadVectorTile(manifest.slug, dir, t.x, t.y) }, run: async (budget) => {
           const again = kept
           if (again) { here(again, key); await build(again, cx, cy, budget, key); return }
           const files = await budget.waiting(loadVectorTile(manifest.slug, dir, t.x, t.y))
@@ -5639,6 +5668,11 @@ if (uLodOn > 0.5) {
     const at = pts.map(([x, y]) => ({ x, z: -y })), by = T.STREET_KERBS >= 0.5 ? behindKerb(at, at.map((p) => kerbInfo(p.x, p.z)), (half + 0.35) * 2) : []
     return pts.map(([x, y], i) => bridges?.onWalk(x, y) ?? (by[i] ? [x + by[i]![0], y - by[i]![1]] : [x, y]))
   }
+  /** what the parts of one tile share: made for the first of them */
+  const coverOf = new WeakMap<object, ReturnType<typeof sidewalkCover>>()
+  const walkCoverOf = (walks: NonNullable<Manifest['sidewalks']>) => { let c = coverOf.get(walks); if (!c) coverOf.set(walks, (c = sidewalkCover({ ...manifest, sidewalks: walks }, 1.0))); return c }
+  let legsMade: { n: number; legs: Legs } | null = null
+  const legsNow = (): Legs => { const n = manifest.branches?.length ?? 0; return (legsMade?.n === n ? legsMade : (legsMade = { n, legs: new Legs(manifest, (x, z, ex) => edgeInfoOut(x, z, ex, true)) })).legs }
   /** the parts that were built before, and the trees that were added to their rows then */
   const sown = new Map<string, NonNullable<Manifest['street']>>()
   const addStreet = async (m: Manifest, xnodes: typeof crossingNodes, budget: Budget, part: StreetPart<(typeof crossingNodes)[number]> | null = null, key = '') => {
@@ -5689,12 +5723,21 @@ if (uLodOn > 0.5) {
       if (key) sown.set(key, added)
     }
     mapTrees?.(m.street ?? [])
+    // each kind is seen as soon as it is built, and not when the last of them is: a quarter in the town centre is seconds
+    const show = (kind: Exclude<keyof NonNullable<typeof streetRoot>, 'crosswalks' | 'arrows'>, g: THREE.Object3D) => { if (streetRoot) hang(hold, streetRoot[kind].group, g) }
     const powerG = await wrap('street: power', () => buildPower(m, groundAtWorld))
+    show('power', powerG.group)
     const furnitureG = await wrap('street: furniture', () => buildFurniture(m, groundAtWorld, kerbDistance, yieldFn))
+    show('furniture', furnitureG.group)
+    const signalsG = await wrap('street: signals', () => buildSignals(m, furnitureG.placed))
+    show('signals', signalsG.group)
+    signalTicks.push(signalsG.tick)
     const parkingG = await wrap('street: parking', () => paced(buildParkingSteps(survey ? { ...m, driveways: survey.driveways } : m, beneath, edgeDistanceWorld, (x, z) => roadInfoWorld(x, z).d, (x, z, pad) => footprints.inside(x, -z, pad), { block: (_, ...a) => climbs.block(key || _, ...a) }), yieldFn))
     const rims = parkingG.group.children.filter((o) => o.name === 'parking:surface').map((o) => (o as THREE.Mesh).geometry)
     const bank = rims.length ? await paced(bankGeometrySteps(rims, besideAt, (x, z) => edgeDistanceWorld(x, z) < -0.2), yieldFn) : null
     if (bank) parkingG.group.add(bankMesh(bank))
+    show('parking', parkingG.group)
+    wetExtra.push(parkingG.group)
     // the planted islands' trees, with the surveyed ones: the lot itself grows none
     if (parkingG.lamps.length) lightGrid.setGroup(`street-lamps:lot:${parkingG.lamps[0].x},${parkingG.lamps[0].z}`, parkingG.lamps)
     if (parkingG.trees.length) mapTrees?.(parkingG.trees)
@@ -5702,25 +5745,29 @@ if (uLodOn > 0.5) {
     if (!again) for (const p of m.parking ?? []) strayAgain(strays.add(p.ring, 'lot', true))
     if (!again) for (const p of [...(m.signals?.signs ?? []), ...(m.signals?.masts ?? []), ...(m.power?.supports ?? []), ...(m.street ?? []).filter((q) => q.kind === 'hydrant')]) strayAgain(strays.addPole(p.x, p.y))
     const barriersG = await wrap('street: barriers', () => buildBarriers(m, beneath, (x, z, y) => { const e = edgeInfoOut(x, z, undefined, true, !!bridges?.known); return e.d < -0.4 && Math.abs(e.y - y) < 2 }, (x, z, dx, dz) => !!bridges?.known && alongDeck(x, z, dx, dz)))
-    const legs = new Legs(manifest, (x, z, ex) => edgeInfoOut(x, z, ex, true))
-    const crosswalksG = await wrap('street: crosswalks', () => buildCrosswalks(m, roadSurfaceAt, paintedEdge, ((onWalk) => (x: number, z: number) => onWalk(x, z) || zoneAtOut(x, z) === 'paved')(sidewalkCover(survey ? { ...m, sidewalks: survey.sidewalks } : m, 1.0)), xnodes, nearestBranchDir, yieldFn, legs, facts.lanes))
+    show('barriers', barriersG.group)
+    const legs = legsNow()
+    const crosswalksG = await wrap('street: crosswalks', () => buildCrosswalks(m, roadSurfaceAt, paintedEdge, ((onWalk) => (x: number, z: number) => onWalk(x, z) || zoneAtOut(x, z) === 'paved')(survey ? walkCoverOf(survey.sidewalks) : sidewalkCover(m, 1.0)), xnodes, nearestBranchDir, yieldFn, legs, facts.lanes))
     const endsWere = survey?.walkEnds.length ?? 0
     const walkGround = (x: number, z: number, dx?: number, dz?: number) => bridges?.deckAt(x, -z, dx, dz === undefined ? undefined : -dz) ?? beneath(x, z)
     const sidewalksG = await wrap('street: sidewalks', () => buildSidewalks(m, walkGround, kerbDistance, kerbInfo, yieldFn, (x, z) => zoneAtOut(x, z) === 'paved', { roadAt: roadSurfaceAt, edgeAt: paintedEdge, painted: crosswalksG.covers, paint: roadPaint(), overDeck: bridges?.touches, ofBridge: bridges?.ownWalk, deckAt: bridges ? (x, z, dx, dz) => bridges.deckAt(x, -z, dx, -dz) : undefined, survey }))
     const ends = new Set(survey?.walkEnds.slice(endsWere))
     await wrap('street: tree pits', () => paced(buildTreePitsSteps(m, sidewalksG.group, groundAtWorld, roadInfoWorld, (x, z) => zoneAtOut(x, z) === 'paved'), yieldFn))
-    const signalsG = await wrap('street: signals', () => buildSignals(m, furnitureG.placed))
+    show('sidewalks', sidewalksG.group)
+    wetExtra.push(sidewalksG.group)
     const stopbarsG = await wrap('street: stopbars', () => paced(buildStopBarsSteps(m, roadSurfaceAt, paintedEdge, facts.lanes, legs), yieldFn))
     const arrowsG = await wrap('street: arrows', () => buildLaneArrows(m, roadSurfaceAt, facts.lanes, legs))
     stopbarsG.group.add(crosswalksG.group)
     stopbarsG.group.add(arrowsG.group)
+    show('stopbars', stopbarsG.group)
     const bladesG = await wrap('street: blades', () => buildBlades(m, groundAtWorld, kerbDistance))
+    show('blades', bladesG.group)
     // W2: lamps, benches, bins, hydrants, bollards, bus stops, Metro entrances… at their OSM positions
     const kitG = await wrap('street: kit', () => buildStreetKit(m, groundAtWorld, (x, z) => edgeInfoOut(x, z, -1, true)))
     if (first && Object.keys(kitG.counts).length) console.info(`[street] kit: ${Object.entries(kitG.counts).map(([k, n]) => `${n} ${k}`).join(', ')}; no shape yet for ${Object.entries(kitG.skipped).map(([k, n]) => `${n} ${k}`).join(', ') || 'nothing'}`)
     // the mapped lamps light the pavement under them (visuals/lightgrid.ts); a key per cell
     if (kitG.lamps.length) lightGrid.setGroup(`street-lamps:kit:${kitG.lamps[0].x},${kitG.lamps[0].z}`, kitG.lamps)
-    signalTicks.push(signalsG.tick)
+    show('kit', kitG.group)
     hold?.also(() => {
       signalTicks.splice(signalTicks.indexOf(signalsG.tick), 1)
       for (const g of [parkingG.group, sidewalksG.group]) { const i = wetExtra.indexOf(g); if (i >= 0) wetExtra.splice(i, 1) }
@@ -5743,18 +5790,7 @@ if (uLodOn > 0.5) {
       furnitureG.group.add(roadside)
       group.add(powerG.group, furnitureG.group, parkingG.group, barriersG.group, sidewalksG.group, signalsG.group, stopbarsG.group, bladesG.group)
       furnitureG.group.add(kitG.group) // in the furniture layer, so it is solid
-    } else {
-      hang(hold, streetRoot.kit.group, kitG.group)
-      hang(hold, streetRoot.power.group, powerG.group)
-      hang(hold, streetRoot.furniture.group, furnitureG.group)
-      hang(hold, streetRoot.parking.group, parkingG.group)
-      hang(hold, streetRoot.barriers.group, barriersG.group)
-      hang(hold, streetRoot.sidewalks.group, sidewalksG.group)
-      hang(hold, streetRoot.signals.group, signalsG.group)
-      hang(hold, streetRoot.stopbars.group, stopbarsG.group)
-      hang(hold, streetRoot.blades.group, bladesG.group)
     }
-    wetExtra.push(parkingG.group, sidewalksG.group)
   }
   // --- street furniture: where a cell's comes from ---------------------------------------------
   // `sidewalks`, `parking`, `barriers`, `power` and `signals` are consumed only by the builders
@@ -5835,8 +5871,8 @@ if (uLodOn > 0.5) {
     mine.push(k)
     return true
   })
-  /** a tile is built in this many parts each way (streetparts.ts), the nearest first */
-  const STREET_PARTS = 2
+  /** a tile is built in this many parts each way (streetparts.ts), the nearest first: 250 m, so that what one stands before does not wait for what is half a kilometre off */
+  const STREET_PARTS = 4
   const streetPartsOf = (cx: number, cy: number, size: number, tiled: Record<string, unknown> | null, n: number) => {
     const k = `${cx},${cy}`
     builtStreet.add(k)
@@ -5861,7 +5897,7 @@ if (uLodOn > 0.5) {
     let build: ReturnType<typeof streetPartsOf> | null = null, up = 0
     for (let i = 0; i < n * n; i++) {
       const x0 = cx * size + (i % n) * w, y0 = cy * size + Math.floor(i / n) * w
-      gradeUnits.push({ key: `street:${k}:${i}`, x: x0 + w / 2, z: -(y0 + w / 2), r: w * 0.75, box: [x0, -(y0 + w), x0 + w, -y0], done: false, run: async (budget) => {
+      gradeUnits.push({ key: `street:${k}:${i}`, x: x0 + w / 2, z: -(y0 + w / 2), r: w * 0.75, box: [x0, -(y0 + w), x0 + w, -y0], done: false, warm: load && (() => { void load() }), run: async (budget) => {
         // with the last quarter of a tile that goes, what was read of it goes too (the first thing said is the last undone)
         up++
         keep.at(`street:${k}:${i}`)?.also(() => { if (!--up && load) { build?.forget(); build = null } })

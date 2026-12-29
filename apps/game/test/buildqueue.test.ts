@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Budget, Turn } from '../src/world/budget'
-import { easeIdle, isRoadUnit, landingSlice, landingTurn, rankOf, sliceFor, toBox, type Box } from '../src/world/buildqueue'
+import { easeIdle, isRoadUnit, landingSlice, landingTurn, rankOf, roadLead, sliceFor, toBox, type Box } from '../src/world/buildqueue'
 
 describe('what the world builder does next', () => {
   it('knows a road from what stands beside it', () => {
@@ -13,7 +13,16 @@ describe('what the world builder does next', () => {
   })
   it('does not take a square kilometre that covers the car for nearer than the car', () => {
     expect(rankOf('street:0,0:1', -500)).toBeGreaterThan(rankOf('branch:1:0', 140))
-    expect(rankOf('buildings:0,0', -500)).toBeLessThan(rankOf('street:0,0:1', -700))
+  })
+  it('builds the lots and signals of a quarter before a square kilometre of houses, which stand there as plain ones', () => {
+    expect(rankOf('street:0,0:1', -500)).toBeLessThan(rankOf('buildings:0,0', -700))
+  })
+  it('gives a road the seconds it takes to get there, and what stands here goes before one further off', () => {
+    for (const v of [0, 30, 45, 150]) {
+      expect(rankOf('branch:1:0', roadLead(v) - 1, v)).toBeLessThan(rankOf('street:0,0:1', 0, v))
+      expect(rankOf('street:0,0:1', 0, v)).toBeLessThan(rankOf('branch:1:0', roadLead(v) + 1, v))
+    }
+    expect([roadLead(0), roadLead(45), roadLead(150)]).toEqual([150, 360, 1200])
   })
   it('measures to the near edge of a tile', () => {
     const b: Box = [0, 0, 1000, 1000]

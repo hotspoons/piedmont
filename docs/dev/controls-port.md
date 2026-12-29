@@ -131,6 +131,18 @@ Code: `world/firmground.ts`. A jump is a move in one frame of more than 40 + 3 Ã
   last place inside: on the ground on the nearest road to it, in the air as high and as fast as before, facing the middle.
 - Test: `apps/game/test/firmground.test.ts`, out over each side 30 km, up, down and back. In the game: `probes/edge.mjs`.
 
+## What is built first
+
+Code: `world/buildqueue.ts`; test `apps/game/test/buildqueue.test.ts`; measured by `probes/keepup.mjs`.
+
+- The order goes by the real distance to the nearest edge of a piece, all kinds in one queue. What the direction of travel
+  adds says what is wanted at all, never in what order.
+- A road counts as nearer by 150, or by 8 s of travel where that is more. It also gets in between what is being built when
+  it is within 40, or within those 8 s.
+- A piece under way gives way to one that ranks 100 before it; looked for every 0.2 s.
+- Lots, signals, walks and signs come in squares of 250, the nearest first, and each kind is shown as soon as it is built,
+  not when the last of its square is.
+
 ## Nothing fired meets what fired it
 
 Code: `game/world/physics.ts` (`sweepBall`), the missile layer; test `test/tubes.test.ts`.

@@ -18,11 +18,30 @@ export const ROAD_FIRST_M = 150
 /** a road this near (as the travel cone measures it, so all the way ahead at speed) cannot wait, m */
 export const ROAD_DUE_M = 40
 
-/** what covers the car already is no nearer than the car: among those, what is quickly built and seen first */
-const AFTER = [['street:', 20], ['far-bridge:', 10]] as const
+/** ... and at speed this many seconds of travel, if that is further */
+export const ROAD_LEAD_S = 8
+/** the head start of a road at this speed (m/s), m; nearer than that it also gets in between what is being built */
+export const roadLead = (speed: number, least = ROAD_FIRST_M): number => Math.max(least, speed * ROAD_LEAD_S)
 
-/** what the queue sorts by: the cone's distance, with a road ahead of a house as far away */
-export const rankOf = (key: string, dist: number): number => (isRoadUnit(key) ? dist : Math.max(0, dist) + ROAD_FIRST_M + (AFTER.find(([k]) => key.startsWith(k))?.[1] ?? 0))
+/**
+ * What covers the car already is no nearer than the car: among those, what is quickly built and what nothing stands in
+ * for. A quarter of a cell of lots, signals and walks is half a second; a square kilometre of houses is five to ten,
+ * and those are there already as plain ones (farworld.ts).
+ */
+const AFTER = [['buildings:', 20], ['far-bridge:', 10]] as const
+
+/**
+ * What the queue sorts by: how far off it really is, a road ahead of a house as far away. NOT the distance the travel
+ * cone credits: by that all roads of the next eight seconds were as near as the car, and what stood beside it waited
+ * for them for ever. Lots, signals and walks came 12 s after their ground, and downtown at 45 m/s most never
+ * (probes/keepup.mjs, 2026-12-29). The credit says what is wanted at all, and not in what order.
+ */
+export const rankOf = (key: string, dist: number, speed = 0): number => (isRoadUnit(key) ? dist : Math.max(0, dist) + roadLead(speed) + (AFTER.find(([k]) => key.startsWith(k))?.[1] ?? 0))
+
+/** a unit under way gives way to one that ranks this much before it, m: one from before a jump, or that the car has passed */
+export const GIVES_WAY_M = 100
+/** ... looked for so often, ms, and no deeper than this many inside one another */
+export const GIVES_WAY_MS = 200, GIVES_WAY_DEEP = 3
 
 /** after a jump: how long the builder may take more of a frame, ms, if it is not done before; and how far round the landing a road goes before all else, m */
 export const LANDING_MS = 15_000, LANDING_ROAD_M = 160
@@ -44,9 +63,10 @@ export function landingTurn(line: readonly number[], eye: { x: number; y: number
 /**
  * The slice of a frame `since` ms after a jump: most of it while the road is missing, a good part while its surroundings
  * are. After two seconds one stands on a road and looks round, and 48 ms on top of the frame itself were 10 pictures a
- * second (at an interchange there is always one more road within reach): less of both then.
+ * second (at an interchange there is always one more road within reach): less of both then. All four were a quarter
+ * more until what is near came first (`rankOf`): the road stands in half the time, and the frames need not be longer for it.
  */
-export const landingSlice = (roadDue: boolean, since: number): number => (since < 2000 ? (roadDue ? 48 : 32) : roadDue ? 32 : 20)
+export const landingSlice = (roadDue: boolean, since: number): number => (since < 2000 ? (roadDue ? 36 : 28) : roadDue ? 24 : 18)
 
 /** a square kilometre and the like: x0, z0, x1, z1 */
 export type Box = [number, number, number, number]

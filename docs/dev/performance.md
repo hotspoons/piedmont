@@ -69,6 +69,8 @@ frame CPU went from p50 16.6 / p99 43 ms to p50 8.6 / p99 13 ms at 65 to 75 m/s.
    frame and not in it, and at least 12 ms while a road is missing. A road that is due does not wait
    for what is being built beside it: it gets in at the next yield. To check:
    `piedmont.rig.start({ path, speed })` drives any line, `site.roadReady(x, z)` says whether the asphalt is drawn.
+   What the pump builds first goes by real distance ([What is built first](controls-port.md#what-is-built-first));
+   the cone below says only what it wants at all. `probes/keepup.mjs` prints when each kind of thing comes after its ground.
 3. **Direction of travel:** builders rank by a focus `STREAM_LEAD_S` seconds ahead; a unit covering
    the eye always first, one behind counted triple. Since 2026-10-29 that is **the travel cone**
    (`lod/travelcone.ts`, `CONE_*`): one footprint shaped by speed — the circle at rest, a 70° cone
