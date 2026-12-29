@@ -286,9 +286,11 @@ mod tests {
         let mut plan = Plan::default();
         plan.decks = Decks::new(r.decks.clone());
         let all: Vec<Face> = shape(&plan, &r.decks[0], &|_| true, &|_| Some(0.0));
-        // a closed shape has as much to one side as to the other, but for its two open ends
+        // A closed shape has as much to one side as to the other, but for its two open ends. The deck is closed also where
+        // a parapet stands, for when that is gone; the parapet has no underside.
+        assert!(all.iter().any(|f| f.rail.is_some()));
         let mut sum = [0.0; 3];
-        for f in &all { let [a, b, c, _] = f.at; let (u, v) = ([0, 1, 2].map(|i| b[i] - a[i]), [0, 1, 2].map(|i| c[i] - b[i])); for i in 0..3 { let (j, k) = ((i + 1) % 3, (i + 2) % 3); sum[i] += u[j] * v[k] - u[k] * v[j] } }
+        for f in all.iter().filter(|f| f.rail.is_none()) { let [a, b, c, _] = f.at; let (u, v) = ([0, 1, 2].map(|i| b[i] - a[i]), [0, 1, 2].map(|i| c[i] - b[i])); for i in 0..3 { let (j, k) = ((i + 1) % 3, (i + 2) % 3); sum[i] += u[j] * v[k] - u[k] * v[j] } }
         assert!(sum.iter().all(|v| v.abs() < 1e-6), "{sum:?}");
         let top = &all[0];
         let (u, v) = ([0, 1, 2].map(|i| top.at[1][i] - top.at[0][i]), [0, 1, 2].map(|i| top.at[2][i] - top.at[1][i]));

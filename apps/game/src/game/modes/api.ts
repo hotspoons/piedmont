@@ -1,7 +1,7 @@
 // THE PUBLIC SURFACE of the ways of getting about: what a program (`api.modes`), a probe
 // (`piedmont.modes`) and the rest of the app may hold on to. Everything else under game/modes may
 // change; this stays (docs/dev/modes.md).
-import { isMode, type ModeId } from './registry'
+import { isMode, modeNow, type ModeId } from './registry'
 
 /** where something is put, in the site's frame: x east, y north, metres; yaw_deg counter-clockwise from east */
 export interface ModePlace { x: number; y: number; yaw_deg?: number }
@@ -72,12 +72,16 @@ export function programModes(m: ModesApi | undefined, cleanups: (() => void)[], 
   const place = (at: ModePlace | undefined) => (at && Number.isFinite(at.x) && Number.isFinite(at.y) ? at : undefined)
   const known = (id: unknown): id is ModeId => typeof id === 'string' && isMode(id)
   let held = false
+  // a game written when walking in first person was a mode of its own hears the name it knows
+  let old = false, now = false
+  const heard = (id: ModeId): ModeId => { if (modeNow(id) !== id) old = true; else if (id === modeNow('walk')) now = true; return id }
+  const tell = <T extends ModeId | null | undefined>(id: T): T | ModeId => (old && !now && id === modeNow('walk') ? 'walk' : id)
   const hold = () => { if (!held) { held = true; cleanups.push(() => { m?.offer(null); m?.lock(false); m?.keys(true) }) } }
   return {
-    current: () => m?.current() ?? null,
-    offered: () => m?.offered() ?? [],
-    set: (id, at) => (id === null || known(id) ? m?.set(id, place(at)) ?? false : false),
-    offer: (ids) => { hold(); m?.offer(Array.isArray(ids) ? ids.filter(known) : null) },
+    current: () => tell(m?.current() ?? null),
+    offered: () => (m?.offered() ?? []).map((id) => tell(id)),
+    set: (id, at) => (id === null || known(id) ? m?.set(id === null ? null : heard(id), place(at)) ?? false : false),
+    offer: (ids) => { hold(); m?.offer(Array.isArray(ids) ? ids.filter(known).map(heard) : null) },
     lock: (on) => { hold(); m?.lock(!!on) },
     keys: (on) => { hold(); m?.keys(!!on) },
     enter: () => m?.enter() ?? false,
@@ -88,7 +92,7 @@ export function programModes(m: ModesApi | undefined, cleanups: (() => void)[], 
       return n
     },
     remove: (n) => m?.remove(n),
-    on: (kind, fn) => { const off = m?.on(kind, (e) => run(() => fn(e))) ?? (() => {}); cleanups.push(off); return off },
+    on: (kind, fn) => { const off = m?.on(kind, (e) => run(() => fn(old && !now ? { ...e, mode: tell(e.mode), was: tell(e.was) } : e))) ?? (() => {}); cleanups.push(off); return off },
   }
 }
 

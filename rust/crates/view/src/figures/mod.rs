@@ -4,7 +4,7 @@ pub mod models;
 use models::{car, figure, matrix, struck, Figure, LONGEST};
 pub use models::{models, root};
 pub use models::shapes;
-use piedmont_engine::{car::{turn, Quat, V}, modes::{air::axes, row::{Medium, Row}, State}, people::SPARK, rides::Empty, vehicles::CarDef, World};
+use piedmont_engine::{car::{turn, Quat, V}, modes::{air::axes, row::{Medium, Row}, State}, parked::PAINTS, people::SPARK, rides::Empty, vehicles::CarDef, World};
 use piedmont_render::{Block, Lamp, Thing};
 
 /// `at` in the frame of `pose`, `half` its half sizes
@@ -31,6 +31,8 @@ fn basis(f: V, u: V, r: V) -> Quat {
         else { let s = (1.0 + r[2] - f[0] - u[1]).sqrt() * 2.0; [(r[0] + f[2]) / s, (r[1] + u[2]) / s, s / 4.0, (f[1] - u[0]) / s] };
     q
 }
+/// m: from further off a parked car is not seen
+const PARKED: f64 = 700.0;
 /// everything that moves and has a shape of its own
 pub fn things(w: &World) -> Vec<Thing> {
     let (m, mut out) = (models(), vec![]);
@@ -43,6 +45,17 @@ pub fn things(w: &World) -> Vec<Thing> {
         Empty::Car(c) => { let (p, q) = c.0.pose(&w.physics); let d = turn(q, [0.0, -c.0.contact_drop(), 0.0]); let at = [p[0] + d[0], p[1] + d[1], p[2] + d[2]]; car(&mut out, m, (at, q), half(&c.1), paint(c.1.paint), c.0.spec.wheel_radius, 0.0, 0.0, off(at)); }
         Empty::Mode(m) => stand(&mut out, &m.0, &m.1, w.time, false),
     } }
+    // Those that are parked: from further off they are plainer than what drives, for there are hundreds.
+    const PLAIN: f64 = 1.35;
+    let ahead = unit([0, 1, 2].map(|i| w.camera.at[i] - w.camera.eye[i]));
+    for g in w.site.iter().flat_map(|s| s.drawn.values()).filter_map(|t| t.cars.get()).flatten() {
+        let v = [g.mid[0] - w.camera.eye[0], g.mid[1] - w.camera.eye[2]];
+        let far = (v[0] * v[0] + v[1] * v[1]).sqrt() - g.r;
+        // (behind whoever looks nothing is wanted but what throws a shadow)
+        if far > PARKED || far > 250.0 && v[0] * ahead[0] + v[1] * ahead[2] < -g.r { continue }
+        for c in &g.cars { if !w.standing.left(&c.key()) { let far = off(c.at); if far < PARKED { car(&mut out, m, (c.at, c.turn), c.half(), hex(c.paint), 0.33, 0.0, 0.0, far * PLAIN) } } }
+    }
+    for l in w.standing.loose.values() { let far = off(l.at); if far < PARKED { car(&mut out, m, ([l.at[0], l.at[1] + 0.02, l.at[2]], l.turn), l.car.half(), hex(l.car.paint), 0.33, 0.0, 0.0, far * PLAIN) } }
     if let Some(t) = &w.traffic {
         for (i, s) in w.seats().into_iter().enumerate() {
             let far = off(s.at);
@@ -125,9 +138,7 @@ fn worn(who: u32) -> [[u8; 4]; 4] {
     [of(&TOPS, 1), of(&LEGS, 10), of(&SKINS, 50), of(&HAIRS, 300)]
 }
 fn hex(c: u32) -> [u8; 4] { root([16, 8, 0].map(|s| { let v = f64::from(c >> s & 255) / 255.0; if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } })) }
-/// `PAINTS` of world/parkedcars.ts: what share of cars has each colour, or one before it
 fn painted(i: usize) -> [u8; 4] {
-    const PAINTS: [(u32, f64); 9] = [(0xe4e5e4, 0.25), (0x14161a, 0.45), (0x55595e, 0.62), (0xa9adb0, 0.75), (0x1f3557, 0.84), (0x7c1417, 0.91), (0x2f4a3a, 0.94), (0x8b7a5e, 0.97), (0x9fb4c4, 1.0)];
     let k = (i as f64 * 0.618_033_988_75).fract();
     hex(PAINTS.iter().find(|p| k < p.1).unwrap_or(&PAINTS[8]).0)
 }

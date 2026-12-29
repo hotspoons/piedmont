@@ -60,6 +60,7 @@ export function rowOf(d: WholeVehicle, info: MovementInfo): ModeRow {
     figure: car ? '' : figureKey(d),
     mass: d.mass,
     board: d.enter ? { verb: d.enter, size: [s.length / 2, s.width / 2, s.height] } : undefined,
+    animal: d.class === 'animal' || undefined,
     boards: d.person || undefined,
     fits: d.fits || undefined,
     lamps: l?.head && l.tail ? some({ head: l.head, tail: l.tail, power: l.power, noRed: l.noRed }) : undefined,

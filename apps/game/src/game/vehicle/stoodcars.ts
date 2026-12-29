@@ -87,6 +87,8 @@ export class StoodCars {
     }
     return n
   }
+  /** is one of them here? */
+  at(p: Vec3): boolean { return this.cars().some((x) => gapTo(p, x.box) < 0.45) }
   /** a round landed there: it dents, and a burst shoves */
   shoot(at: Vec3, dir: Vec3, impulse: number, damage = 0.2): boolean {
     const c = this.cars().find((x) => gapTo(at, x.box) < 0.45)

@@ -3,8 +3,8 @@
 struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) n: vec3f, @location(2) uv: vec2f, /// open sky, own number of the card, of the tree, how much of it is a mesh
   @location(3) own: vec4f, /// how deep in a wood, how far up, how far toward the sun its crown reaches
   @location(4) stand: vec3f, @location(5) @interpolate(flat) kind: u32 }
-@vertex fn vertex(@location(0) p: vec3f, @location(1) n: vec4f, @location(2) uv: vec2f, @location(3) off: vec4f, @location(4) own: vec4f, @location(5) place: vec4f, @location(6) marks: vec4u, @location(7) turn: vec2f) -> V {
-  let t = tree(place, marks, turn);
+@vertex fn vertex(@location(0) p: vec3f, @location(1) n: vec4f, @location(2) uv: vec2f, @location(3) off: vec4f, @location(4) own: vec4f, @location(5) place: vec4f, @location(6) marks: vec4u, @location(7) turn: vec2f, @location(8) lean: vec2f) -> V {
+  var t = tree(place, marks, turn); t.lean = lean;
   let kind = flora.kinds[t.kind * 2u]; let share = flora.kinds[t.kind * 2u + 1u].x;
   let d = dots(t.at, t.own);
 #if LEAF
@@ -12,7 +12,7 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) 
 #else
   let at = sprig(t, p, off, own, keep(d, 45.0, 10.0, 0.12), false, 1.0);
 #endif
-  let way = normalize(turned(n.xyz / vec3f(t.wide, 1, t.wide), t.yaw));
+  let way = fallen(normalize(turned(n.xyz / vec3f(t.wide, 1, t.wide), t.yaw)), t.lean);
   return V(frame.clip * vec4f(at, 1), at, way, uv, vec4f(sky_of(own.x, share), own.z, t.own, meshed(d)), vec3f(t.stand, p.y / kind.x, kind.y * t.wide * t.tall / kind.x * 0.7), t.kind);
 }
 /// a normal turned by a picture of one, along the way the picture lies on the surface

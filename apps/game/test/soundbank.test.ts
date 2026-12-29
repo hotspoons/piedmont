@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest'
 import { crashSlot, SLOT_HELP, SOUND_SLOTS, SoundBank, validateSoundOverrides, type BankManifest } from '../src/game/audio/soundbank'
 import bankJson from '../public/sounds/bank.json'
+import marks from '../../../pipelines/sounds/marks.json'
 
 const manifest: BankManifest = {
   version: 1,
@@ -30,6 +31,15 @@ describe('the shipped bank', () => {
     expect(b.slots['tire.squeal.loop'].ordered).toBe(true)
     // three levels, each with takes of its own
     expect(new Set(b.slots['tire.squeal.loop'].clips.map((c) => c.level))).toEqual(new Set([0, 1, 2]))
+  })
+  it('has the owner\'s recordings for the tires on dry road, long enough not to beat, and nothing he marked', () => {
+    const b = bankJson as BankManifest
+    for (const slot of ['tire.squeal.loop', 'tire.howl.loop', 'tire.lock.loop', 'tire.spin.loop']) for (const c of b.slots[slot].clips) {
+      expect(c.file).toMatch(/\/own-/)
+      expect(c.s).toBeGreaterThan(5)
+    }
+    const files = new Set(Object.values(b.slots).flatMap((s) => s.clips.map((c) => c.file.replace(/\.ogg$/, ''))))
+    for (const k of Object.keys(marks)) expect(files.has(k), k).toBe(false)
   })
   it('describes every slot', () => {
     for (const slot of SOUND_SLOTS) expect(SLOT_HELP[slot].length).toBeGreaterThan(10)

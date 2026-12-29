@@ -187,7 +187,16 @@ impl World {
     pub fn around<T>(&self, skip: Option<ColliderHandle>, f: impl FnOnce(&dyn Around) -> T) -> T {
         f(&PhysicsAround { physics: &self.physics, land: &Ground(self.site.as_ref(), self.here()[1]), skip: [self.rider.as_ref().and_then(|r| r.collider), skip] })
     }
-    pub fn inside(&self, x: f64, z: f64) -> bool { self.site.as_ref().is_some_and(|s| s.inside(x, z, 0.0)) }
+    pub fn inside(&self, x: f64, z: f64) -> bool { self.site.as_ref().is_some_and(|s| s.inside(x, z, 0.0) && !s.doors.roomy(x, z)) }
+    /// the lift somebody on foot stands at, if there is nothing to get into
+    fn lift(&self) -> Option<(V, f64, bool)> { let r = self.rider.as_ref().filter(|r| self.fly.is_none() && r.row.person && r.state.grounded)?; self.site.as_ref()?.doors.lift(r.state.at) }
+    fn lifted(&mut self) -> bool {
+        if self.reach().is_some() { return false }
+        let Some((at, yaw, _)) = self.lift() else { return false };
+        if let Some(r) = &mut self.rider { (r.state.at, r.state.vel, r.state.yaw) = (at, [0.0; 3], yaw); r.state.look[0] = yaw }
+        self.camera.snap = true;
+        true
+    }
     /// where a mode starts from
     pub fn whence(&self) -> From {
         if let Some(f) = &self.fly { return From { at: f.eye, yaw: f.yaw(), vel: [0.0; 3], exact: false } }
@@ -239,6 +248,8 @@ impl World {
     fn ride(&mut self, row: Row, mut state: State) {
         state.look = [state.yaw, 0.0];
         if row.person { self.last_foot = row.id.clone() }
+        // (what was said of the lamps goes with the vehicle it was said in; on foot that is still the one they got out of)
+        if !row.person { self.lamps = None }
         let mut r = Rider::new(row, state);
         if let Some(v) = self.views.get(&r.row.id) { r.view = *v }
         self.rider = Some(r);
@@ -276,23 +287,26 @@ impl World {
         let at = r.state.at;
         let left = self.left.iter().enumerate().filter(|(_, l)| self.may(l.id())).map(|(i, l)| (apart(at, &l.stood), Near::Left(i))).filter(|n| n.0 <= REACH).min_by(|a, b| a.0.total_cmp(&b.0));
         let road = self.traffic.as_ref().zip(self.site.as_ref()).filter(|_| self.may("drive")).and_then(|(t, s)| t.within(s, at, REACH, TAKE)).map(|(i, d)| (d, Near::Traffic(i)));
-        let best = match (left, road) { (Some(a), Some(b)) => if a.0 <= b.0 { a } else { b }, (a, b) => a.or(b)? };
-        let text = match best.1 { Near::Left(i) => format!("{}: the {}", self.left[i].verb(), self.left[i].name().to_lowercase()), Near::Traffic(_) => "Get in: this car".into() };
+        let stood = self.car_at(at, REACH).filter(|_| self.may("drive")).map(|(d, k)| (d, Near::Parked(k)));
+        let best = left.into_iter().chain(road).chain(stood).min_by(|a, b| a.0.total_cmp(&b.0))?;
+        let text = match best.1 { Near::Left(i) => format!("{}: the {}", self.left[i].verb(), self.left[i].name().to_lowercase()), _ => "Get in: this car".into() };
         Some((best.1, text))
     }
     /// into the nearest thing within reach, as the key does
     pub fn board(&mut self) -> bool {
         let Some((near, _)) = self.reach() else { return false };
         let was = self.mode().to_string();
-        let road = matches!(near, Near::Traffic(_));
+        let road = !matches!(near, Near::Left(_));
         match near {
             Near::Left(i) => {
                 let l = self.left.remove(i);
+                let said = self.lamps.filter(|_| l.n == self.lamps_of);
                 self.shed();
                 match l.what {
                     Empty::Car(c) => { c.0.park(&mut self.physics, false); self.wheel(*c) }
                     Empty::Mode(m) => { if let Some(b) = l.body { self.physics.remove(b) } self.ride(m.0, m.1) }
                 }
+                self.lamps = said;
             }
             Near::Traffic(i) => {
                 let (Some(t), Some(site)) = (&mut self.traffic, &self.site) else { return false };
@@ -305,6 +319,19 @@ impl World {
                 self.shed();
                 self.wheel((car, CarDef { id: "drive".into(), ..def }));
             }
+            Near::Parked(k) => {
+                // the one of the traffic's that is most like it, in its paint
+                let Some(half) = self.standing_half(k) else { return false };
+                let off = |d: &CarDef| (d.size[0] / 2.0 - half[0]).abs() + (d.size[1] / 2.0 - half[2]).abs() + (d.size[2] / 2.0 - half[1]).abs();
+                let all: Vec<CarDef> = self.library.suited("traffic").iter().filter_map(|id| self.library.car(id, None).ok()).collect();
+                let Some(def) = all.into_iter().min_by(|a, b| off(a).total_cmp(&off(b))).or_else(|| self.library.car("drive", None).ok()) else { return false };
+                let Ok(mut car) = Car::new(&mut self.physics, def.spec.clone(), def.profile.clone()) else { return false };
+                let Some((at, yaw, _, paint)) = self.take_car(k) else { car.free(&mut self.physics); return false };
+                car.place(&mut self.physics, [at[0], at[1] + car.contact_drop() + 0.03, at[2]], yaw);
+                self.shed();
+                let paint = crate::vehicles::colour(&format!("#{paint:06x}")).unwrap_or(def.paint);
+                self.wheel((car, CarDef { id: "drive".into(), paint, ..def }));
+            }
         }
         let now = self.mode().to_string();
         self.tell("enter", &was, Some(&now), road);
@@ -315,6 +342,7 @@ impl World {
     fn wheel(&mut self, c: (Car, CarDef)) {
         self.now = c.0.pose(&self.physics);
         self.was = self.now;
+        self.lamps = None;
         (self.car, self.car_def, self.camera.snap) = (Some(c.0), Some(c.1), true);
     }
     /// out of whatever this is, onto your feet beside it; why not, when that is not to be
@@ -332,6 +360,7 @@ impl World {
         let Some(spot) = self.around(skip, |w| if water { over_side(&row, &stood, w, &inside) } else { beside_room(&row, &stood, w, &inside) }) else { return Err("no room to get out here") };
         self.count += 1;
         let n = self.count;
+        self.lamps_of = n;
         if let (Some(c), Some(d)) = (self.car.take(), self.car_def.take()) { self.park(n, c, d, false) }
         else if let Some(r) = self.rider.take() { let l = stand(&mut self.physics, n, r.row.clone(), r.state, false); r.drop(&mut self.physics); self.left.push(l) }
         let mut s = State::new(spot, stood.yaw);
@@ -371,7 +400,7 @@ impl World {
             self.board.prompt = None;
             return
         }
-        if self.input.tapped("enter") { self.in_or_out() }
+        if self.input.tapped("enter") { if !self.lifted() { self.in_or_out() } }
         else if self.input.tapped("recover") { self.recover() }
         else if self.input.tapped("drive") { self.next(self.input.is_down("ShiftLeft") || self.input.is_down("ShiftRight")) }
         else if self.input.tapped("walk") && self.may_pick() {
@@ -397,7 +426,7 @@ impl World {
         if let Some(r) = &mut self.rider { r.want = want }
         let near = self.reach();
         self.input.door = near.is_some();
-        self.board.prompt = near.map(|n| n.1);
+        self.board.prompt = near.map(|n| n.1).or_else(|| self.lift().map(|l| if l.2 { "Lift: up to the roof" } else { "Lift: down to the lobby" }.into()));
     }
     fn may_pick(&mut self) -> bool {
         let may = self.rules.keys && !self.rules.locked;
@@ -467,15 +496,16 @@ impl World {
     }
     /// Room for something so long, wide (half of each) and high in the lane of the nearest road, on the way one looks, and which way it stands there.
     fn lane_room(&self, at: V, yaw: f64, size: V, mine: Option<Stood>) -> Option<(V, f64)> {
-        const STEP: f64 = 7.0;
+        // m along the road from the nearest place on it, and from its edge, as the web game's (newcar.ts)
+        const ALONG: [f64; 15] = [0.0, 8.0, -8.0, 12.0, -12.0, 16.0, -16.0, 22.0, -22.0, 30.0, -30.0, 40.0, -40.0, 55.0, -55.0];
+        const EDGE: f64 = 1.8;
         let face = [yaw.sin(), -yaw.cos()];
         let mut spots: Vec<(V, f64)> = vec![];
         if let Some((s, (_, _, p, d))) = self.site.as_ref().and_then(|s| Some((s, s.road_at(at[0], at[2], 400.0)?))) {
-            for i in 0..23 {
-                let along = STEP * f64::from((i + 1) / 2) * if i % 2 == 0 { 1.0 } else { -1.0 };
+            for along in ALONG {
                 let Some((r, _, q, d)) = s.road_at(p[0] + d[0] * along, p[1] + d[1] * along, 12.0) else { continue };
                 let way = if s.roads[r].two_way && d[0] * face[0] + d[1] * face[1] < 0.0 { -1.0 } else { 1.0 };
-                let (d, o) = (d.map(|v| v * way), s.roads[r].half / 2.0);
+                let (d, o) = (d.map(|v| v * way), (s.roads[r].half - EDGE).max(0.0));
                 let (x, z) = (q[0] - d[1] * o, q[1] + d[0] * o);
                 if let Some(y) = s.ground(x, z) { spots.push(([x, y, z], d[1].atan2(d[0]) + FRAC_PI_2)) }
             }
@@ -549,7 +579,7 @@ impl World {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Near { Left(usize), Traffic(usize) }
+pub enum Near { Left(usize), Traffic(usize), Parked(crate::parked::Key) }
 
 /// the nearest standing room to a place, for people who are not the player
 pub fn room(w: &World, at: V) -> Option<V> { let row = w.library.row("walk").ok()?; w.around(None, |a| place::standing_room(&row, at, a, &|x, z| w.inside(x, z), 25.0)) }

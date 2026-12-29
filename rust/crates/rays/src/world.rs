@@ -6,7 +6,7 @@
 //! Beside each stands a row that says what its corners mean (`Row` of hit.wgsl): a ray gives back a number and a triangle,
 //! and the row turns that into a place in the `Arena`.
 use crate::{arena::{Arena, Span}, bytes, grass::Grass};
-use piedmont_render::{far_idx, Block, Corner, Gpu, House, Piece, Plant, Shapes, Sprig, Thing, Tree, Wave, Way, DARK, OFF};
+use piedmont_render::{far_idx, Block, Corner, Gpu, House, Part as Loss, Piece, Plant, Shapes, Sprig, Thing, Tree, Wave, Way, DARK, OFF};
 use std::{collections::BTreeMap, rc::Rc, time::Instant};
 use wgpu::{AccelerationStructureFlags as Flags, AccelerationStructureGeometryFlags as Geometry, AccelerationStructureUpdateMode as Mode, BlasTriangleGeometrySizeDescriptor as Size};
 
@@ -39,6 +39,28 @@ struct Tile { mesh: Option<Mesh>, slot: u32, trees: Vec<Tree>, props: Vec<Thing>
 struct Land { quarters: [Option<(wgpu::Blas, Row)>; 4], span: Option<Rc<Span>>, slot: u32 }
 /// a kind of tree: its size, and the share its leaves grew by
 struct Kind { mesh: Mesh, size: [f32; 2], wood: u32 }
+/// what has fallen is turned about its foot (`fallen` of flora.wgsl); `lean`: east and south, 1 for half a turn
+fn fallen(p: [f32; 3], lean: [f32; 2]) -> [f32; 3] {
+    let far = lean[0].hypot(lean[1]);
+    if far < 1e-4 { return p }
+    let (to, (s, c)) = ([lean[0] / far, lean[1] / far], (far * std::f32::consts::PI).sin_cos());
+    let on = p[0] * to[0] + p[2] * to[1];
+    let go = on * (c - 1.0) + p[1] * s;
+    [p[0] + to[0] * go, p[1] * c - on * s, p[2] + to[1] * go]
+}
+impl Kind {
+    /// how one of them stands there, or lies (`fallen` of flora.wgsl), and what its rows say
+    fn stands(&self, t: &Tree) -> ([f32; 12], Vec<Row>) {
+        let (y, wide, yaw) = (t.tall / self.size[0], f32::from(t.turn[1]) / 65535.0 * 4.0, f32::from(t.turn[0]) / 65535.0 * std::f32::consts::TAU);
+        let ((s, c), x) = (yaw.sin_cos(), y * wide);
+        let lean = t.lean.map(|v| f32::from(v) / 32767.0);
+        let axes = [[c * x, 0.0, -s * x], [0.0, y, 0.0], [s * x, 0.0, c * x]].map(|p| fallen(p, lean));
+        let own = self.mesh.rows.iter().map(|r| Row { b: [u32::from_le_bytes(t.set), self.wood, 0, 0], c: [t.tall, wide, 0.0, 0.0], ..*r }).collect();
+        (std::array::from_fn(|i| if i % 4 == 3 { t.at[i / 4] } else { axes[i % 4][i / 4] }), own)
+    }
+}
+/// how long a corner is, by kind, bytes (`strides` of hit.wgsl, in words)
+const STRIDES: [u64; 12] = [28, 56, 64, 36, 24, 32, 32, 28, 12, 24, 12, 12];
 /// one part of a mesh to be: corners already in the arena, `count` triangles' corners from `from` on
 struct Part { corners: Rc<Span>, stride: u64, idx: Rc<Span>, from: u32, count: u32, solid: bool }
 
@@ -55,7 +77,7 @@ pub struct World {
     chosen: Option<([f64; 3], f32)>, /** when that was, how long it took, ms, and how often it has been done */ built: Option<Instant>, pub took: f64, pub times: u32, /** what `near` was made of, as one number */ moving: u64, pub count: [usize; 2],
     /// Where the first rows' things are, which shape each has, and the same of the picture before: how a thing moved is asked by its number.
     placed: Vec<(u32, [f32; 12])>, pub was: wgpu::Buffer, /** they have not moved since `was` was written */ rests: bool, pub movers: u32,
-    sea: Option<Mesh>, /** pieces of the ground that are new: at, and how far from there */ pub turned: Vec<([f32; 3], f32)>, /** its numbers are elsewhere now, and it cannot wait */ must: bool, /** room of what is gone from the map, and may still be met by a ray until what stays is put together again */ given: Vec<Span>, /** and the same of pairs of pictures */ idle: Vec<u32>,
+    sea: Option<Mesh>, /** pieces of the ground that are new: at, and how far from there */ pub turned: Vec<([f32; 3], f32)>, /** its numbers are elsewhere now, and it cannot wait */ must: bool, /** corners of walls that were broken off, by their tile */ torn: BTreeMap<(u32, u32), Vec<(u32, u32)>>, /** room of what is gone from the map, and may still be met by a ray until what stays is put together again */ given: Vec<Span>, /** and the same of pairs of pictures */ idle: Vec<u32>,
     pub triangles: u64, /** what found no room */ pub lost: u32,
 }
 fn blas(g: &Gpu, a: &Arena, parts: &[Part]) -> wgpu::Blas {
@@ -75,7 +97,7 @@ fn far(at: [f32; 3], eye: [f64; 3]) -> f32 { (0..3).map(|i| (at[i] - eye[i] as f
 
 impl World {
     pub fn new(g: &Gpu, s: &Shapes) -> World {
-        let mut w = World { arena: Arena::new(&g.device), tiles: BTreeMap::new(), lands: BTreeMap::new(), shown: vec![], far: None, grids: BTreeMap::new(), kinds: vec![], shapes: vec![], reach: s.parts.iter().map(|p| p.2).collect(), cube: None, photos: vec![], stamp: 0, still: None, room: 0, near: None, near_room: 0, rows: None, first: 0, chosen: None, built: None, took: 0.0, times: 0, moving: 1, count: [0; 2], placed: vec![], was: g.device.create_buffer(&wgpu::BufferDescriptor { label: Some("rays: was"), size: 48, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }), rests: false, movers: 0, sea: None, turned: vec![], must: true, given: vec![], idle: vec![], triangles: 0, lost: 0 };
+        let mut w = World { arena: Arena::new(&g.device), tiles: BTreeMap::new(), lands: BTreeMap::new(), shown: vec![], far: None, grids: BTreeMap::new(), kinds: vec![], shapes: vec![], reach: s.parts.iter().map(|p| p.2).collect(), cube: None, photos: vec![], stamp: 0, still: None, room: 0, near: None, near_room: 0, rows: None, first: 0, chosen: None, built: None, took: 0.0, times: 0, moving: 1, count: [0; 2], placed: vec![], was: g.device.create_buffer(&wgpu::BufferDescriptor { label: Some("rays: was"), size: 48, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }), rests: false, movers: 0, sea: None, turned: vec![], must: true, torn: BTreeMap::new(), given: vec![], idle: vec![], triangles: 0, lost: 0 };
         if let (Some(c), Some(i)) = (w.put(g, &s.corners, 6), w.put(g, &s.idx, 1)) {
             for (from, count, _) in &s.parts {
                 let mesh = (*count > 0).then(|| Mesh { blas: blas(g, &w.arena, &[Part { corners: c.clone(), stride: 24, idx: i.clone(), from: *from, count: *count, solid: true }]), rows: vec![row(kind::THING, *c, *i, *from, 0)], spans: vec![] });
@@ -172,12 +194,33 @@ impl World {
     }
     fn drop_tile(&mut self, key: (u32, u32)) {
         let Some(t) = self.tiles.remove(&key) else { return };
+        self.torn.remove(&key);
         self.idle.push(t.slot);
         self.stamp += 1;
         if let Some(m) = t.mesh { self.triangles -= m.spans.iter().skip(1).step_by(2).map(|i| u64::from(i.len) / 3).sum::<u64>(); self.free(m.spans) }
         let unused: Vec<_> = self.grids.iter().filter(|g| Rc::strong_count(g.1) == 1).map(|g| *g.0).collect();
         for k in unused { let s = self.grids.remove(&k); self.free(s.into_iter().collect()) }
         self.chosen = None;
+    }
+    /// What was broken off is not here any more. A wall is a part of its tile's one structure, which is made anew without it before the next picture.
+    pub fn lose(&mut self, key: (u32, u32), part: &Loss) {
+        let Some(t) = self.tiles.get_mut(&key) else { return };
+        match *part { Loss::Props(a, b) => for p in &mut t.props[a as usize..b as usize] { p.shape = DARK }, Loss::Tree(i) => t.trees[i as usize].tall = 0.0, Loss::Walls(a, b, _) => self.torn.entry(key).or_default().push((a, b)), Loss::Lamp(_) => return }
+        (self.chosen, self.must) = (None, true)
+    }
+    /// The corners of walls that are gone all lie in one place, and what is of no size is met by no ray.
+    fn mend(&mut self, g: &Gpu) {
+        for (key, all) in std::mem::take(&mut self.torn) {
+            let Some(t) = self.tiles.get_mut(&key) else { continue };
+            let Some(m) = &mut t.mesh else { continue };
+            let Some(i) = m.rows.iter().position(|r| r.a[0] & 0xff == kind::HOUSE) else { continue };
+            // (in the middle of the tile, so that the structure is no larger for it)
+            let gone: Vec<[f32; 16]> = all.iter().flat_map(|(a, b)| *a..*b).map(|_| std::array::from_fn(|k| t.round.0.get(k).copied().unwrap_or(0.0))).collect();
+            let mut from = 0;
+            for (a, b) in all { let n = (b - a) as usize; g.queue.write_buffer(self.arena.buffer(*m.spans[i * 2]), (u64::from(m.spans[i * 2].from) + u64::from(a) * 16) * 4, bytes(&gone[from..from + n])); from += n }
+            let parts: Vec<Part> = m.rows.iter().zip(m.spans.chunks_exact(2)).map(|(r, s)| Part { corners: s[0].clone(), stride: STRIDES[(r.a[0] & 0xff) as usize], count: s[1].len, idx: s[1].clone(), from: 0, solid: true }).collect();
+            m.blas = blas(g, &self.arena, &parts);
+        }
     }
     pub fn keep(&mut self, f: &dyn Fn((u32, u32)) -> bool) { for k in self.tiles.keys().copied().filter(|k| !f(*k)).collect::<Vec<_>>() { self.drop_tile(k) } }
     pub fn land(&mut self, g: &Gpu, key: (u32, u32, u32), ground: &[Corner], pair: [wgpu::TextureView; 2]) {
@@ -206,17 +249,16 @@ impl World {
         // (what is gone from the map since is held by the structure itself until then; its rows and corners are not given to others before)
         if !now && self.still.is_some() && !self.must && self.built.is_some_and(|b| b.elapsed().as_secs_f64() < WAITS) { return false }
         let from = Instant::now();
+        self.mend(g);
         let (mut all, mut rows) = (vec![], vec![]);
         let first = self.first;
         for m in self.tiles.values().filter_map(|t| t.mesh.as_ref()) { add(&mut all, &mut rows, first, &m.blas, HERE, &m.rows, MAP) }
         for (l, q) in self.shown.iter().filter_map(|(k, q)| Some((self.lands.get(k)?, q))) { for (blas, r) in l.quarters.iter().zip(q).filter(|q| *q.1).filter_map(|q| q.0.as_ref()) { add(&mut all, &mut rows, first, blas, HERE, &[*r], MAP) } }
         for t in self.tiles.values().filter(|t| far(t.round.0, eye) - t.round.1 < reach) { for t in &t.trees {
             let Some(Some(k)) = self.kinds.get(t.set[0] as usize) else { continue };
-            if far(t.at, eye) > reach { continue }
-            let (y, wide, yaw) = (t.tall / k.size[0], f32::from(t.turn[1]) / 65535.0 * 4.0, f32::from(t.turn[0]) / 65535.0 * std::f32::consts::TAU);
-            let ((s, c), x) = (yaw.sin_cos(), y * wide);
-            let own: Vec<Row> = k.mesh.rows.iter().map(|r| Row { b: [u32::from_le_bytes(t.set), k.wood, 0, 0], c: [t.tall, wide, 0.0, 0.0], ..*r }).collect();
-            add(&mut all, &mut rows, first, &k.mesh.blas, [c * x, 0.0, s * x, t.at[0], 0.0, y, 0.0, t.at[1], -s * x, 0.0, c * x, t.at[2]], &own, REST);
+            if t.tall <= 0.0 || far(t.at, eye) > reach { continue }
+            let (m, own) = k.stands(t);
+            add(&mut all, &mut rows, first, &k.mesh.blas, m, &own, REST);
         } }
         for t in self.tiles.values().filter(|t| far(t.round.0, eye) - t.round.1 < PROPS).flat_map(|t| &t.props) {
             let up = (0..3).map(|k| (0..3).map(|i| t.m[i][k] * t.m[i][k]).sum::<f32>()).fold(0.0, f32::max).sqrt();
@@ -254,10 +296,10 @@ impl World {
     }
     /// What moves, the grass and the sea, for this picture. True: something is another than in the last one.
     /// `sea`: how high it stands and how far it is drawn.
-    pub fn go(&mut self, g: &Gpu, eye: [f64; 3], things: &[Thing], blocks: &[Block], grass: &Grass, sea: Option<[f32; 2]>) -> bool {
+    pub fn go(&mut self, g: &Gpu, eye: [f64; 3], things: &[Thing], blocks: &[Block], fallen: &[Tree], grass: &Grass, sea: Option<[f32; 2]>) -> bool {
         // (what moves, as one number: to know whether anything did. The sea goes with the eye by whole steps)
         let mid = [eye[0], eye[2]].map(|v| ((v / 64.0).round() * 64.0) as f32);
-        let moving = bytes_of(things, blocks) ^ grass.stamp.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ sea.map_or(0, |s| [s[0], s[1], mid[0], mid[1]].iter().fold(7u64, |h, v| (h ^ u64::from(v.to_bits())).wrapping_mul(0x0100_0000_01b3)));
+        let moving = bytes_of(things, blocks, fallen) ^ grass.stamp.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ sea.map_or(0, |s| [s[0], s[1], mid[0], mid[1]].iter().fold(7u64, |h, v| (h ^ u64::from(v.to_bits())).wrapping_mul(0x0100_0000_01b3)));
         if moving == self.moving {
             // (it stood still for one picture: from now on it is where it was)
             if !self.rests { self.rests = true; self.tell_was(g, None) }
@@ -266,6 +308,7 @@ impl World {
         let (mut all, mut rows, mut placed) = (vec![], vec![], vec![]);
         for t in things { if t.shape != DARK { if let Some(Some(m)) = self.shapes.get(t.shape as usize) { let at = flat(&t.m); add(&mut all, &mut rows, 0, &m.blas, at, &[thing(m, t)], REST); placed.push((t.shape, at)) } } }
         if let Some(cube) = &self.cube { for b in blocks { let m = &b.m; let at = [m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13], m[2], m[6], m[10], m[14]]; add(&mut all, &mut rows, 0, &cube.blas, at, &[Row { c: b.tint, ..cube.rows[0] }], REST); placed.push((DARK, at)) } }
+        for t in fallen.iter().filter(|t| t.tall > 0.0) { if let Some(Some(k)) = self.kinds.get(t.set[0] as usize) { let (at, own) = k.stands(t); add(&mut all, &mut rows, 0, &k.mesh.blas, at, &own, REST); placed.extend(own.iter().map(|_| (DARK, at))) } }
         for (blas, r) in grass.all() { add(&mut all, &mut rows, 0, blas, HERE, &[r], REST) }
         if let (Some([y, half]), Some(m)) = (sea, &self.sea) { add(&mut all, &mut rows, 0, &m.blas, [half, 0.0, 0.0, mid[0], 0.0, half * half / 12_742_000.0, 0.0, y, 0.0, 0.0, half, mid[1]], &m.rows, REST) }
         self.set_out(g, all, &rows);
@@ -306,10 +349,23 @@ fn build(g: &Gpu, to: &mut Option<wgpu::Tlas>, room: &mut u32, all: Vec<wgpu::Tl
     other
 }
 /// one number for all that moves, another when any of it does
-fn bytes_of(things: &[Thing], blocks: &[Block]) -> u64 {
+fn bytes_of(things: &[Thing], blocks: &[Block], fallen: &[Tree]) -> u64 {
     let mut h = 0xcbf2_9ce4_8422_2325u64 ^ (things.len() as u64) << 32 ^ blocks.len() as u64;
     let mut add = |v: u32| h = (h ^ u64::from(v)).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(29);
     for t in things { add(t.shape); t.m.iter().flatten().for_each(|v| add(v.to_bits())); t.tint.iter().for_each(|v| add(u32::from_le_bytes(*v))) }
     for b in blocks { b.m.iter().chain(&b.tint).for_each(|v| add(v.to_bits())) }
+    for t in fallen { bytes(&[*t]).chunks_exact(4).for_each(|v| add(u32::from_le_bytes([v[0], v[1], v[2], v[3]]))) }
     h
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_tree_falls_with_its_top_ahead() {
+        let near = |a: [f32; 3], b: [f32; 3]| assert!((0..3).all(|i| (a[i] - b[i]).abs() < 1e-5), "{a:?} {b:?}");
+        near(super::fallen([0.0, 2.0, 0.0], [0.5, 0.0]), [2.0, 0.0, 0.0]);
+        near(super::fallen([0.0, 2.0, 0.0], [0.0, -0.5]), [0.0, 0.0, -2.0]);
+        // (what points along the axis it turns about stays, and what is ahead of the foot goes down)
+        near(super::fallen([0.0, 0.0, 1.0], [0.5, 0.0]), [0.0, 0.0, 1.0]);
+        near(super::fallen([1.0, 0.0, 0.0], [0.5, 0.0]), [0.0, -1.0, 0.0]);
+    }
 }

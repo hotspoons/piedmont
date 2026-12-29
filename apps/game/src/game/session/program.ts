@@ -633,7 +633,7 @@ export interface GameApi {
   show(what: Hideable): void
   transport(mode: Transport): void
   /**
-   * How the player gets about: `modes.offer(['walk', 'horse'])`, `modes.place('horse', { x, y })`,
+   * How the player gets about: `modes.offer(['walk-third', 'horse'])`, `modes.place('horse', { x, y })`,
    * `modes.on('enter', …)`. What a program offers, locks or puts down goes when it stops.
    */
   readonly modes: ModesApi

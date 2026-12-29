@@ -1,16 +1,18 @@
 //! The ground, the roads and the houses of a map as the renderer's pieces, made as the engine's tiles come and go.
 use piedmont_core::Long;
 use image::{imageops::thumbnail, RgbaImage};
-use piedmont_engine::{bridge::shape, files::{breath, doing, Files, Work}, outer::Id, plan::{Plan, Zone}, site::{Key, Site, Tile}, stand::Post, water::Wet};
+use piedmont_engine::{bridge::shape, bridgework::rail, lots, parked, part::Part as Laid, files::{breath, doing, Files, Work}, outer::Id, plan::{Plan, Zone}, site::{Key, Site, Tile}, solid::foot, stand::Post, water::Wet};
 use crate::{far::Fars, drives::{floor, Garage, Town}, house::{Build, Detail}, street::Streets, trees::{self, Grove}};
 use piedmont_core::terrain::rim;
-use piedmont_render::{way, Corner, Form, Gpu, Level, Noise, Photo, Piece, Plant, Scene};
+use piedmont_render::{way, Corner, Foot, Form, Gpu, Level, Noise, Part, Photo, Piece, Plant, Scene};
 use std::{collections::{BTreeMap, BTreeSet}, sync::Arc};
 
 /// how many pieces are asked for before the first of them is there
 const AHEAD: usize = 12;
+/// m: what grows here is made before a piece that is further off
+const SOON: f64 = 300.0;
 /// a piece that was made, and of which tile; or something that grows here
-pub enum Made { Piece { key: Key, fine: bool, piece: Box<Piece> }, Plant(Box<Plant>), /** a tile of the far ground: its shape and its photograph's name, and then all of it */ Land(Id, Result<(Vec<Corner>, Option<String>), String>), Far(Id, Vec<Corner>, Photo), Bark(usize, Vec<u8>), Noise(Box<Noise>) }
+pub enum Made { Piece { of: Arc<Tile>, piece: Box<Piece> }, /** by the time its turn came it was far behind */ Left(Key, bool), Plant(Box<Plant>), /** a tile of the far ground: its shape and its photograph's name, and then all of it */ Land(Id, Result<(Vec<Corner>, Option<String>), String>), Far(Id, Vec<Corner>, Photo), Bark(usize, Vec<u8>), Noise(Box<Noise>) }
 /// `files` answers under the map's `web` directory, as the engine's do
 pub struct Dress { files: Box<dyn Files<Made>>, asked: BTreeSet<(Key, bool)>, have: BTreeMap<Key, bool>, town: Option<Arc<Town>>, day: f64, /** what grows here, and how much of it is being made */ grove: Option<Arc<Grove>>, growing: usize, /** the noise clouds are cut from was asked for */ cut: bool, /** and is there */ sky: bool, pub at_once: usize, /** m: how high over the ground whoever looks is */ pub up: f64, /** made before all others, near or not */ pub need: Vec<Key>, far: Fars }
 impl Dress {
@@ -21,13 +23,16 @@ impl Dress {
         let Some(site) = site else { return };
         // (a large map's towns are read a piece at a time, and each tile makes its own out of what lies round it)
         if site.pieces() { self.town = None } else if self.town.as_ref().is_none_or(|t| !Arc::ptr_eq(&t.plan, &site.plan)) { self.town = Some(Arc::new(Town::new(site.plan.clone()))) }
-        self.have.retain(|k, _| site.tiles.contains_key(k));
-        scene.keep(|k| site.tiles.contains_key(&k));
+        // (one that went and came again between two pictures is another one: it knows nothing of what stands on it)
+        let Site { tiles, drawn, .. } = site;
+        drawn.retain(|k, _| tiles.contains_key(k));
+        self.have.retain(|k, fine| tiles.get(k).is_some_and(|t| t.fine != *fine || drawn.get(k).is_some_and(|d| Arc::ptr_eq(d, t))));
+        scene.keep(|k| tiles.contains_key(&k));
         if self.grove.is_none() {
             let (w, [_, lat], day) = (Arc::new(Grove::of(site.place)), site.place, self.day);
             scene.bud(g, &w.bud(day, lat));
-            for (i, b) in w.barks().iter().enumerate() { let b = *b; self.growing += 1; self.files.want(Work::new(None, move |_| async move { doing("bark"); Made::Bark(i, trees::sheet::bark(b).await) })) }
-            for (row, species, kinds, bark) in w.all() { self.growing += 1; self.files.want(Work::new(None, move |_| async move { doing("plant"); Made::Plant(Box::new(Grove::grow(row, species, kinds, bark, day, lat).await)) })) }
+            for (i, b) in w.barks().iter().enumerate() { let b = *b; self.growing += 1; self.files.want(Work::new(None, move |_| async move { doing("bark"); Made::Bark(i, trees::sheet::bark(b).await) }).off(SOON)) }
+            for (row, species, kinds, bark) in w.all() { self.growing += 1; self.files.want(Work::new(None, move |_| async move { doing("plant"); Made::Plant(Box::new(Grove::grow(row, species, kinds, bark, day, lat).await)) }).off(SOON)) }
             self.grove = Some(w);
         }
         // (when what is seen first is there: the ground matters more than the sky)
@@ -41,27 +46,33 @@ impl Dress {
             let (town, laid, wet) = (self.town.clone(), site.laid(t.key), site.wet.clone());
             if town.is_none() && laid.is_none() { continue }
             self.asked.insert((t.key, t.fine));
+            let (off, left) = site.far(t.key);
+            let off = if self.need.contains(&t.key) { 0.0 } else { off };
             let (t, new, grove, form) = (t.clone(), !scene.has(t.key), self.grove.clone().unwrap(), g.form());
             self.files.want(Work::new(t.photo.clone().filter(|_| new), move |b| async move {
-                let (town, wet) = match (town, laid) { (Some(t), _) => (t, wet), (None, Some((parts, lo, hi))) => { doing("plan"); let (p, w) = (Plan::join(&parts, lo, hi).await, Wet::join(parts.iter().map(|p| &p.water), lo, hi)); drop(parts); (Arc::new(Town::new(Arc::new(p))), Arc::new(w)) } _ => unreachable!("there is one or the other") };
-                Made::Piece { key: t.key, fine: t.fine, piece: Box::new(piece(&t, &town, &wet, &grove, new.then_some((b, form))).await) }
-            }).first());
+                if left() { return Made::Left(t.key, t.fine) }
+                let (town, wet, more) = match (town, laid) { (Some(t), _) => (t, wet, None), (None, Some((parts, lo, hi))) => { doing("plan"); let (p, w) = (Plan::join(&parts, lo, hi).await, Wet::join(parts.iter().map(|p| &p.water), lo, hi)); (Arc::new(Town::new(Arc::new(p))), Arc::new(w), Some((parts, [lo, hi]))) } _ => unreachable!("there is one or the other") };
+                let piece = Box::new(piece(&t, &town, &wet, &grove, new.then_some((b, form)), more).await);
+                Made::Piece { of: t, piece }
+            }).off(off));
         }
         self.far(scene, site, all);
         let mut put = 0;
         while let Some(m) = self.files.arrived(all && !(self.asked.is_empty() && self.growing == 0 && self.far.waiting() == 0)) {
-            let (key, fine, piece) = match m {
-                Made::Piece { key, fine, piece } => (key, fine, piece),
+            let (of, piece) = match m {
+                Made::Piece { of, piece } => (of, piece),
+                Made::Left(key, fine) => { self.asked.remove(&(key, fine)); continue }
                 Made::Plant(p) => { self.growing -= 1; scene.plant(g, &p); if all { continue } break }
                 Made::Land(id, l) => { self.far.land(id, l, g.form(), &mut *self.files); continue }
                 Made::Far(id, l, p) => { self.far.put(g, scene, id, &l, &p); if all { continue } break }
                 Made::Noise(n) => { self.growing -= 1; self.sky = true; scene.cut(g, &n); continue }
                 Made::Bark(i, b) => { self.growing -= 1; scene.bark(g, i, &b); continue }
             };
+            let (key, fine) = (of.key, of.fine);
             self.asked.remove(&(key, fine));
             // (a tile that was let go or changed while it was being made is not wanted any more)
             // Nor is one without its photograph, if the piece that had it is gone: it is asked for again.
-            if site.tiles.get(&key).is_some_and(|t| t.fine == fine) && (piece.photo.is_some() || scene.has(key)) { scene.put(g, key, &piece); self.have.insert(key, fine); site.weighs(key, fine, scene.weight(key)) }
+            if site.tiles.get(&key).is_some_and(|t| Arc::ptr_eq(t, &of)) && (piece.photo.is_some() || scene.has(key)) { scene.put(g, key, &piece); self.have.insert(key, fine); site.drawn.insert(key, of); site.weighs(key, fine, scene.weight(key)) }
             // one a picture is enough to keep up, and does not show
             put += 1;
             if !all && put >= self.at_once { break }
@@ -71,6 +82,8 @@ impl Dress {
     fn far(&mut self, scene: &mut Scene, site: &mut Site, all: bool) { let up = self.up; self.far.sync(scene, site, &mut *self.files, self.have.keys().copied(), self.asked.len() + self.growing, up, all) }
     /// is what grows here ready, and every piece one stands on or sees before one within `r` as it is to be seen? (The clouds may come later.)
     pub fn ready(&self, site: &Site, x: f64, z: f64, way: [f64; 2], r: f64) -> bool { self.growing <= usize::from(self.cut && !self.sky) && site.ahead(x, z, way, r).all(|k| self.have.contains_key(&k) && self.have.get(&k) == site.tiles.get(&k).map(|t| &t.fine)) }
+    /// is this one on the card, and is it whole?
+    pub fn shows(&self, k: Key) -> Option<bool> { self.have.get(&k).copied() }
     /// pieces that are on the card
     pub fn done(&self) -> usize { self.have.len() }
     /// tiles of the far ground that are on the card, and that are asked for
@@ -79,7 +92,15 @@ impl Dress {
     pub fn waiting(&self) -> usize { self.asked.len() + self.growing }
 }
 /// `photo`: the photograph's bytes, or why there are none; none at all where the card has it already
-async fn piece(t: &Tile, town: &Town, wet: &Wet, grove: &Grove, photo: Option<(Result<Vec<u8>, String>, Form)>) -> Piece {
+/// `more`: of a large map, the pieces round about, and between which corners `town` has them
+async fn piece(t: &Tile, town: &Town, wet: &Wet, grove: &Grove, photo: Option<(Result<Vec<u8>, String>, Form)>, more: Option<(Vec<Arc<Laid>>, [[f64; 2]; 2])>) -> Piece {
+    if t.fine {
+        doing("rows of bays");
+        let c = [t.spot(0.0, 0.0), t.spot(1.0, 0.0), t.spot(0.0, 1.0), t.spot(1.0, 1.0)];
+        let of = |f: fn(f64, f64) -> f64| [0, 1].map(|i| c.iter().map(|p| p[i]).reduce(f).unwrap());
+        let (parts, known) = more.unwrap_or((vec![], [[f64::MIN; 2], [f64::MAX; 2]]));
+        lots::lay(&town.plan, &parts, of(f64::min), of(f64::max), known).await;
+    }
     let m = &t.mesh;
     t.beds.get_or_init(|| piedmont_engine::streams::Beds::of(wet, &town.plan));
     // (a mesh counts up from the south and a photograph down from the north)
@@ -103,22 +124,30 @@ async fn piece(t: &Tile, town: &Town, wet: &Wet, grove: &Grove, photo: Option<(R
     doing("streams");
     let mut props = crate::brook::cut(t, &town.plan, &s.sunk, &mut ground, &mut idx).await;
     doing("houses");
-    let (Build { v: houses, idx: mut house_idx, deep, fronts }, wires, lamps) = stands(t, town).await;
+    let (Build { v: houses, idx: mut house_idx, deep, fronts, .. }, wires, lamps, mut feet) = stands(t, town).await;
     let plain = house_idx.len() as u32;
     house_idx.extend(fronts);
     for b in s.banks { let f = ground.len() as u32; ground.extend(b); idx.extend([f, f + 2, f + 1, f + 1, f + 2, f + 3]) }
     crate::tunnels::open(&town.plan.decks.mouths, t.spot(0.5, 0.5), &mut ground, &mut idx).await;
+    if t.fine { doing("parked cars"); let cars = parked::all(t, &town.plan, &s.made).await; let _ = t.cars.set(cars); }
+    props.extend(s.ties);
     doing("props");
     let mut posts = vec![];
     props.extend(crate::tunnels::glass(t, &town.plan));
-    props.extend(crate::props::stood(t, &town.plan, &mut posts).await);
+    let (first, mut own) = (props.len() as u32, vec![]);
+    props.extend(crate::props::stood(t, &town.plan, &mut posts, &mut own).await);
+    // (of what can be broken off, each its own part of all this)
+    feet.extend(own.into_iter().map(|f| Foot { part: match f.part { Part::Props(a, b) => Part::Props(first + a, first + b), p => p }, ..f }));
     doing("cover");
     let cover = cover(t, &town.plan).await;
     doing("water");
     let (water, water_idx) = crate::water::lie(t, wet).await;
     doing("trees");
     let trees = trees::stand(t, &town.plan, grove).await;
-    posts.extend(trees::trunks(&trees, grove));
+    let trunks = trees::trunks(&trees, grove);
+    feet.extend(trunks.iter().enumerate().map(|(i, p)| Foot { at: foot(p.at), part: Part::Tree(i as u32) }));
+    posts.extend(trunks);
+    feet.extend(lamps.iter().enumerate().flat_map(|(i, l)| [l.2, Foot { at: l.2.at, part: Part::Lamp(i as u32) }]));
     posts.extend(lamps.iter().map(|l| l.1));
     let mut lamps: Vec<_> = lamps.into_iter().map(|l| l.0).collect();
     lamps.extend(crate::tunnels::lamps(t, &town.plan));
@@ -130,7 +159,7 @@ async fn piece(t: &Tile, town: &Town, wet: &Wet, grove: &Grove, photo: Option<(R
     breath().await;
     let mut grid = 0xcbf2_9ce4_8422_2325u64;
     for i in idx.chunks(65_536) { for w in i.chunks(2) { grid = (grid ^ (u64::from(w[0]) | u64::from(*w.last().unwrap()) << 32)).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(29) } breath().await }
-    Piece { lamps, props, ground, idx, grid, houses, house_idx, deep, plain, ways: s.ways, way_idx: s.idx, water, water_idx, photo, cover, trees, wires }
+    Piece { lamps, props, ground, idx, grid, houses, house_idx, deep, plain, ways: s.ways, way_idx: s.idx, water, water_idx, photo, cover, trees, wires, feet }
 }
 /// a photograph out of its file: as `form` where it is packed for a card, and any other in dots
 pub(crate) async fn photograph(b: Result<Vec<u8>, String>, form: Form) -> Photo {
@@ -192,10 +221,11 @@ pub(crate) fn levels(first: RgbaImage) -> Vec<Level> {
     all.into_iter().map(|l| Level { size: [l.width(), l.height()], rgba: l.into_raw() }).collect()
 }
 /// what stands on it: every building whose middle is on this tile, whole where the tile is fine
-async fn stands(t: &Tile, town: &Town) -> (Build, Vec<[[f32; 3]; 2]>, Vec<(piedmont_render::Lamp, Post)>) {
+async fn stands(t: &Tile, town: &Town) -> (Build, Vec<[[f32; 3]; 2]>, Vec<(piedmont_render::Lamp, Post, Foot)>, Vec<Foot>) {
+    let mut feet = vec![];
     let mut out = Build::default();
     // (a tunnel's walls come first: from inside nothing else here is seen)
-    decks(t, town, true, &mut out).await;
+    decks(t, town, true, &mut out, &mut feet).await;
     out.deep = out.idx.len() as u32;
     let ground = |x: f64, y: f64| t.beside(x, -y);
     for (i, b) in town.plan.buildings.iter().enumerate() {
@@ -204,18 +234,31 @@ async fn stands(t: &Tile, town: &Town) -> (Build, Vec<[[f32; 3]; 2]>, Vec<(piedm
         let (street, garage) = if t.fine { let h = town.house(i); (h.street, h.garage.map(|g| Garage { z: floor(&b.ring.iter().map(|p| [p[0], -p[1]]).collect::<Vec<_>>(), &g, &ground), ..g })) } else { (None, None) };
         out.building(b, &ground, street, garage, if t.fine { Detail::Whole } else { Detail::Far });
     }
-    decks(t, town, false, &mut out).await;
+    decks(t, town, false, &mut out, &mut feet).await;
     let wires = crate::pylon::lines(t, &town.plan.power, &mut out).await;
     doing("lamps");
     let lamps = crate::lamps::all(t, &town.plan, &mut out).await;
-    (out, wires, lamps)
+    (out, wires, lamps, feet)
 }
 /// The bridges here, or the tunnels: each belongs a piece at a time to the ground it is over, or under.
-async fn decks(t: &Tile, town: &Town, deep: bool, out: &mut Build) {
+async fn decks(t: &Tile, town: &Town, deep: bool, out: &mut Build, feet: &mut Vec<Foot>) {
     for d in town.plan.decks.all.iter().filter(|d| d.under.is_some() == deep) {
         let mine: Vec<bool> = d.rows.windows(2).map(|w| t.ground((w[0].p[0] + w[1].p[0]) / 2.0, (w[0].p[1] + w[1].p[1]) / 2.0).is_some()).collect();
         if !mine.contains(&true) { continue }
-        for f in shape(&town.plan, d, &|k| mine[k], &|p| t.beside(p[0], p[1])) { if !f.paved && f.seen { out.plain(&f.at.map(|p| [p[0], -p[2], p[1]]), f.tint) } }
+        let mut had = BTreeSet::new();
+        for f in shape(&town.plan, d, &|k| mine[k], &|p| t.beside(p[0], p[1])) {
+            if f.paved || !f.seen { continue }
+            let first = out.v.len() as u32;
+            out.plain(&f.at.map(|p| [p[0], -p[2], p[1]]), f.tint);
+            let Some((k, side)) = f.rail else { continue };
+            let to = out.v.len() as u32;
+            // (its faces follow each other for the most part)
+            let p = rail(d, k as usize, side);
+            let at = foot(p.at);
+            if let Some(Foot { at: a, part: Part::Walls(_, b, _) }) = feet.last_mut() { if *a == at && *b == first { *b = to; continue } }
+            let loose = had.insert((k, side)).then(|| crate::props::slab(&p, f.tint));
+            feet.push(Foot { at, part: Part::Walls(first, to, loose) })
+        }
         breath().await;
     }
 }
@@ -244,7 +287,7 @@ mod timing {
             let first = run(&mut || { out = w.more(); out.is_some() });
             let Some(town) = out.flatten() else { println!("{key:?} has no plan"); continue };
             let mut p = None;
-            let mut w = Work::new(None, move |b| async move { piece(&t, &town, &wet, &grove, Some((b, Form::Etc))).await }).make(photo);
+            let mut w = Work::new(None, move |b| async move { piece(&t, &town, &wet, &grove, Some((b, Form::Etc)), None).await }).make(photo);
             let (all, worst, n) = run(&mut || { p = w.more(); p.is_some() });
             let p = p.unwrap();
             let size = |l: &[Level]| l.iter().map(|l| l.rgba.len()).sum::<usize>();
@@ -262,7 +305,7 @@ mod timing {
                 piedmont_engine::files::slice(clock, f64::INFINITY);
                 let photo = std::fs::read(format!("{map}/web/{}", t.photo.clone().unwrap_or_default())).map_err(|e| e.to_string());
                 let (t, grove, wet) = (t.clone(), grove.clone(), s.wet.clone());
-                Work::new(None, move |b| async move { piece(&t, &town, &wet, &grove, Some((b, Form::Etc))).await }).make(photo).finish();
+                Work::new(None, move |b| async move { piece(&t, &town, &wet, &grove, Some((b, Form::Etc)), None).await }).make(photo).finish();
             }
             let mut sums: Vec<_> = piedmont_engine::files::long().into_iter().map(|(k, v)| (k, v[1] - was.get(k).map_or(0.0, |w| w[1]))).collect();
             sums.sort_by(|a, b| b.1.total_cmp(&a.1));
@@ -290,7 +333,7 @@ mod timing {
                 let (town, laid, grove, wet) = (town.clone(), s.laid(t.key), grove.clone(), s.wet.clone());
                 let mut w = Work::new(None, move |_| async move {
                     let town = match (town, laid) { (Some(t), _) => t, (_, Some((parts, lo, hi))) => Arc::new(Town::new(Arc::new(Plan::join(&parts, lo, hi).await))), _ => return };
-                    piece(&t, &town, &wet, &grove, None).await;
+                    piece(&t, &town, &wet, &grove, None, None).await;
                 }).make(Ok(vec![]));
                 while w.more().is_none() {}
             } }

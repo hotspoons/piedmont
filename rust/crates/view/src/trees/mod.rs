@@ -177,9 +177,9 @@ pub async fn stand(t: &Tile, plan: &Plan, g: &Grove) -> Vec<Tree> {
     let ring = |r: &[[f64; 2]]| r.iter().fold(([f64::MAX; 2], [f64::MIN; 2]), |(a, b), p| ([a[0].min(p[0]), a[1].min(p[1])], [b[0].max(p[0]), b[1].max(p[1])]));
     for (n, b) in plan.buildings.iter().enumerate() { if n % 16 == 15 { breath().await } let (lo, hi) = ring(&b.ring); clear(lo, hi, &|x, z| within(&b.ring, x, z) || from_ring(&b.ring, x, z) < 1.5) }
     breath().await;
-    for l in &plan.lots { let (lo, hi) = ring(l); clear(lo, hi, &|x, z| within(l, x, z)) }
+    for l in &plan.lots { let (lo, hi) = ring(l); clear(lo, hi, &|x, z| l.has(x, z)) }
     breath().await;
-    for (ways, by) in [(&plan.roads, 1.6), (&plan.paths, 0.6), (&plan.walks, 0.4)] {
+    for (ways, by) in [(&plan.roads, 1.6), (&plan.paths, 0.6), (&plan.walks, 0.4), (&plan.trails, 0.7)] {
         for (n, r) in ways.iter().enumerate() {
             for w in r.line.windows(2) {
                 let reach = r.half + r.off.abs() + by;
@@ -205,27 +205,41 @@ pub async fn stand(t: &Tile, plan: &Plan, g: &Grove) -> Vec<Tree> {
             let Some(n) = best else { continue };
             let o = all[n].as_ref().unwrap();
             let Some(y) = t.ground(o.x, o.z) else { continue };
+            // (on a bank its foot goes down to the lowest of the ground round it, or it hangs in the air on that side)
+            let y = if t.fine { let r = 0.02 * o.tall + 0.1; [[r, 0.0], [-r, 0.0], [0.0, r], [0.0, -r]].iter().filter_map(|d| t.ground(o.x + d[0], o.z + d[1])).fold(y, f64::min).max(y - 0.9) } else { y };
             // (a crown measured over a stream has its foot on the bank)
             if t.beds.get().and_then(|b| b.near(o.x, o.z)).is_some_and(|n| n.d < 0.4) { continue }
-            let kind = g.choose(o.x, o.z, o.tall, crowd(n, o));
-            let native = SPECIES[g.kinds[kind].species].form.height * if g.kinds[kind].wood { 1.12 } else { 1.0 };
-            // (what the measurement took for a tree may be a mast)
-            let tall = o.tall.min(native * 1.7);
-            // a tree half its species' height is not half as wide
-            let young = (tall / native).clamp(0.3, 1.6).powf(-0.3).clamp(0.85, 1.35);
             // how deep in a wood it stands: crowns all round it
             let round = (0..10).filter(|q| { let (a, r) = (f64::from(*q) * 0.628, if q & 1 == 1 { 9.0 } else { 15.0 }); high(o.x + a.cos() * r, o.z + a.sin() * r) > 6.0 }).count() as f64;
-            let two = |v: f64| (v.clamp(0.0, 1.0) * 65535.0) as u16;
-            let wide_ = (0.86 + 0.28 * own(o.z - 1.3, o.x + 9.1)) * young * if t.fine { 1.0 } else { 1.7 };
-            out.push(Tree { at: [o.x as f32, y as f32, o.z as f32], tall: tall as f32, set: [kind as u8, (smooth((round - 5.0) / 5.0) * 255.0) as u8, (own(o.x, o.z) * 255.0) as u8, 0], turn: [two(own(o.x - 7.7, o.z + 3.9)), two(wide_ / 4.0)] });
+            out.push(one(g, [o.x, y, o.z], o.tall, crowd(n, o), round, t.fine));
         }
     }
+    // and those that were planted on the islands of a car park
+    if t.fine { for l in &plan.lots { for s in l.laid().iter().flat_map(|h| &h.isles) { if let (Some(tall), Some(y)) = (s.tree, t.ground(s.at[0], s.at[1])) { out.push(one(g, [s.at[0], y + 0.12, s.at[1]], tall, false, 0.0, true)) } } breath().await } }
     out
 }
+/// `stand`: it grew up among others; `round`: of ten places round it, over how many there are crowns
+fn one(g: &Grove, [x, y, z]: [f64; 3], tall: f64, stand: bool, round: f64, fine: bool) -> Tree {
+    let kind = g.choose(x, z, tall, stand);
+    let native = SPECIES[g.kinds[kind].species].form.height * if g.kinds[kind].wood { 1.12 } else { 1.0 };
+    // (what the measurement took for a tree may be a mast)
+    let tall = tall.min(native * 1.7);
+    // a tree half its species' height is not half as wide
+    let young = (tall / native).clamp(0.3, 1.6).powf(-0.3).clamp(0.85, 1.35);
+    let two = |v: f64| (v.clamp(0.0, 1.0) * 65535.0) as u16;
+    let wide = (0.86 + 0.28 * own(z - 1.3, x + 9.1)) * young * if fine { 1.0 } else { 1.7 };
+    Tree { at: [x as f32, y as f32, z as f32], tall: tall as f32, set: [kind as u8, (smooth((round - 5.0) / 5.0) * 255.0) as u8, (own(x, z) * 255.0) as u8, 0], turn: [two(own(x - 7.7, z + 3.9)), two(wide / 4.0)], lean: [0; 2] }
+}
 
-/// what of them stops a car
+/// What of them stops a car, by how thick each is: a leafy tree is of harder wood than one with needles. The heaviest weigh some tonnes.
 pub fn trunks(all: &[Tree], g: &Grove) -> Vec<Post> {
-    all.iter().map(|t| { let k = g.kinds[usize::from(t.set[0])]; let f = &SPECIES[k.species].form; Post::new([f64::from(t.at[0]), f64::from(t.at[2])], f64::from(t.at[1]), (f.trunk * f64::from(t.tall) / f.height).clamp(0.06, 0.9), 5.0) }).collect()
+    all.iter().map(|t| {
+        let s = &SPECIES[g.kinds[usize::from(t.set[0])].species];
+        let (tall, f) = (f64::from(t.tall), &s.form);
+        let r = (f.trunk * tall / f.height).clamp(0.06, 0.9);
+        let p = Post::new([f64::from(t.at[0]), f64::from(t.at[2])], f64::from(t.at[1]), r, 5.0);
+        Post { tree: tall, ..p.breaks(piedmont_engine::wreck::tree(r, if s.evergreen { 1.0 } else { 1.4 }) / 1000.0, 1400.0 * r * r * tall) }
+    }).collect()
 }
 
 /// days of the year on which a species begins to turn, is at its height and is bare; the share of leaves it keeps; when it leafs out (phenology.ts)

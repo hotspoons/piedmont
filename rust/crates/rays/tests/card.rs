@@ -1,6 +1,6 @@
 //! On whatever card there is; where none can trace rays the test says so and passes.
 use piedmont_rays::{able, Knobs, Rays};
-use piedmont_render::{way, Block, Corner, Eye, Gpu, Light, Photo, Piece, Shot, Sky, Stuff, Weather, Scene, COLOR};
+use piedmont_render::{way, Block, Foot, House, Part, Corner, Eye, Gpu, Light, Photo, Piece, Shot, Sky, Stuff, Weather, Scene, COLOR};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 fn gpu() -> Option<Gpu> {
@@ -11,7 +11,7 @@ fn gpu() -> Option<Gpu> {
     g
 }
 /// a piece of nothing but ground
-fn bare(ground: Vec<Corner>, idx: Vec<u32>) -> Piece { Piece { lamps: vec![], props: vec![], ground, idx, grid: 0, houses: vec![], house_idx: vec![], deep: 0, plain: 0, ways: vec![], way_idx: vec![], water: vec![], water_idx: vec![], photo: Some(Photo::default()), cover: None, trees: vec![], wires: vec![] } }
+fn bare(ground: Vec<Corner>, idx: Vec<u32>) -> Piece { Piece { feet: vec![], lamps: vec![], props: vec![], ground, idx, grid: 0, houses: vec![], house_idx: vec![], deep: 0, plain: 0, ways: vec![], way_idx: vec![], water: vec![], water_idx: vec![], photo: Some(Photo::default()), cover: None, trees: vec![], wires: vec![] } }
 /// forty metres of flat ground, the block two metres high that stands on it, and the light of a clear day
 struct Lawn { g: Gpu, s: Scene, knobs: Rc<RefCell<Knobs>>, sky: Sky }
 const SIZE: [u32; 2] = [96, 64];
@@ -55,6 +55,14 @@ fn a_block_on_a_lawn_has_a_shadow_and_a_sky() {
     assert!(air[2] > air[0] * 1.2, "the sky is blue");
     assert!(block[0] > block[1] * 1.3, "the block is red");
     assert!(shade[1] * 1.3 < open[1] && shade[1] > 2.0, "its shadow is darker than the lawn, and not black");
+    // a wall to the right shades the lawn, until it is broken off
+    let wall = [[8.0, 0.0, -6.0], [8.0, 0.0, 6.0], [8.0, 6.0, 6.0], [8.0, 6.0, -6.0]].map(|at| House { at, n: way([-1.0, 0.0, 0.0]), tint: [200; 4], wall: [at[2], 0.0, 6.0, 0.0], kind: [9.0, 0.0, 0.0, 0.0], hill: [0.0, -9000.0] });
+    l.s.put(&l.g, (2, 0), &Piece { houses: wall.into(), house_idx: vec![0, 1, 2, 0, 2, 3], plain: 6, feet: vec![Foot { at: [8, 0], part: Part::Walls(0, 4, None) }], ..bare(vec![Corner { at: [8.0, -9.0, 0.0], n: way([0.0, 1.0, 0.0]), uv: [0.0; 2] }; 3], vec![0, 1, 2]) });
+    let [dark] = l.see(0.0, None, [places[2]]);
+    l.s.lose(&l.g, [8, 0]);
+    let [free] = l.see(0.0, None, [places[2]]);
+    println!("behind a wall {dark:?}, without it {free:?}");
+    assert!(dark[1] * 1.2 < open[1] && (free[1] - open[1]).abs() < 6.0);
     // the same, from one path to a dot of each of many pictures: the block came from the side, and left nothing where it was
     { let mut k = l.knobs.borrow_mut(); k.preset("ultra").unwrap(); k.set("rays", 2.0).unwrap(); k.set("bounces", 2.0).unwrap(); }
     for i in 0..10 { l.see(-3.0 + 0.3 * i as f32, None, []); }

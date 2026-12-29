@@ -26,8 +26,20 @@ const NOWHERE: P = [-1e4, 0.0];
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Detail { Far, #[allow(dead_code)] Bare, Whole }
 #[derive(Default)]
-pub struct Build { pub v: Vec<House>, /** plain faces, those of tunnels first */ pub idx: Vec<u32>, /** how many of them are of tunnels */ pub deep: u32, /** the fronts of larger buildings */ pub fronts: Vec<u32> }
+pub struct Build { pub v: Vec<House>, /** plain faces, those of tunnels first */ pub idx: Vec<u32>, /** how many of them are of tunnels */ pub deep: u32, /** the fronts of larger buildings */ pub fronts: Vec<u32>, /** what is being told of the building, where somebody asked: for its rooms */ pub told: Option<Told> }
+/// What a building is, for whoever makes rooms in it (rooms/plan.rs). `ring`: against the clock; `eaves`: the top of its walls; `deck`: its flat roof;
+/// `floors`: how high the ground floor is, a storey, the parapet, and how many there are; `street`: the point of a road it looks at
+#[derive(Clone, Debug)]
+pub struct Mass { pub ring: Vec<P>, pub seed: f64, pub style: i32, pub area: f64, pub height: f64, pub base: f64, pub foot: f64, pub eaves: f64, pub deck: f64, pub floors: [f64; 4], pub street: Option<P> }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum What { Door, Garage, Window, /** a step, a porch */ Solid, /** what stands on the roof: `at` is its middle, `n` the way it is wide */ Plant }
+/// something on its walls: the middle of it, the way out, how wide, from where to where up and out
+#[derive(Clone, Debug)]
+pub struct Note { pub what: What, pub at: P, pub n: P, pub w: f64, pub z: P, pub out: P, pub tint: S }
+#[derive(Default)]
+pub struct Told { pub mass: Option<Mass>, pub notes: Vec<Note> }
 impl Build {
+    fn note(&mut self, what: What, at: P, n: P, w: f64, z: P, out: P, tint: S) { if let Some(t) = &mut self.told { t.notes.push(Note { what, at, n, w, z, out, tint }) } }
     /// a flat face, its corners in turn as seen from outside
     fn face(&mut self, p: &[S], tint: S, say: impl Fn(usize) -> Say) {
         // the first corner of it that is one says which way it looks
@@ -104,6 +116,11 @@ impl Build {
         }
         let hills = if style >= 0 { rises(&r, ground) } else { vec![] };
         let stone = one(&FOOTINGS, hash2(key[0] + 5.3, key[1]));
+        if let Some(t) = &mut self.told {
+            let f = fl.unwrap_or([h, STOREY, 0.0]);
+            let deck = if fl.is_some() && offset(&r, -0.34).is_some_and(|q| sound(&r, &q)) { top - (f[2] * 0.8).min(0.9) } else { top };
+            t.mass = Some(Mass { ring: r.clone(), seed, style, area, height: h, base, foot: s.foot, eaves: top, deck, floors: [f[0], f[1], f[2], 1.0 + ((h - f[2] - f[0]) / f[1]).round().max(0.0)], street })
+        }
         for i in 0..r.len() {
             let (p, q) = (r[i], r[(i + 1) % r.len()]);
             if whole { self.wall(p, q, [base, top], wall, kind, hills.get(i).copied()) } else { self.wall(p, q, [if fl.is_none() { s.foot } else { base }, top], wall, kind, hills.get(i).copied()) }
@@ -197,6 +214,7 @@ impl Build {
                 let c = [corner(-1.0, -1.0, 0.0), corner(1.0, -1.0, 0.0), corner(1.0, 1.0, 0.0), corner(-1.0, 1.0, 0.0)];
                 for i in 0..4 { let (p, q) = (c[i], c[(i + 1) % 4]); me.plain(&[[p[0], p[1], deck], [q[0], q[1], deck], [q[0], q[1], deck + h], [p[0], p[1], deck + h]], side) }
                 me.plain(&c.map(|p| [p[0], p[1], deck + h]), lid);
+                me.note(What::Plant, [x, y], e, w, [deck, deck + h], [0.0, d], side);
                 return;
             }
         };
@@ -216,7 +234,7 @@ impl Build {
 }
 
 /// Moves every edge of a ring out by `d` metres, or in, its corners mitred.
-fn offset(r: &[P], d: f64) -> Option<Vec<P>> {
+pub(crate) fn offset(r: &[P], d: f64) -> Option<Vec<P>> {
     let n = r.len();
     let out = |a: P, b: P| { let l = (b[0] - a[0]).long(b[1] - a[1]).max(1e-6); [(b[1] - a[1]) / l, -(b[0] - a[0]) / l] };
     (n > 2).then(|| (0..n).map(|i| {
@@ -227,7 +245,7 @@ fn offset(r: &[P], d: f64) -> Option<Vec<P>> {
     }).collect())
 }
 /// does it still go the same way round, edge by edge?
-fn sound(r: &[P], q: &[P]) -> bool { (0..r.len()).all(|i| { let j = (i + 1) % r.len(); (r[j][0] - r[i][0]) * (q[j][0] - q[i][0]) + (r[j][1] - r[i][1]) * (q[j][1] - q[i][1]) > 0.0 }) }
+pub(crate) fn sound(r: &[P], q: &[P]) -> bool { (0..r.len()).all(|i| { let j = (i + 1) % r.len(); (r[j][0] - r[i][0]) * (q[j][0] - q[i][0]) + (r[j][1] - r[i][1]) * (q[j][1] - q[i][1]) > 0.0 }) }
 /// A footprint cut into rectangles in its own frame, the largest first (`carveRects`): from and to along `u`, and across.
 fn carve(r: &[P], c: P, u: P, cell: f64) -> Vec<[f64; 4]> {
     let loc: Vec<P> = r.iter().map(|p| { let d = [p[0] - c[0], p[1] - c[1]]; [d[0] * u[0] + d[1] * u[1], -d[0] * u[1] + d[1] * u[0]] }).collect();
@@ -300,6 +318,7 @@ impl Build {
             let drop = sill - lawn;
             let p = fw.at(t, 0.0);
             self.pane(p, fw.n, [DOOR_W + 0.2, 2.03 + 0.1], sill, 0.035, if house { DOORS[(hash >> 7) as usize % DOORS.len()] } else { [0.36, 0.20, 0.14] }, DOOR, id(p, sill));
+            self.note(What::Door, p, fw.n, DOOR_W, [sill, sill + 2.03], [0.0; 2], if house { DOORS[(hash >> 7) as usize % DOORS.len()] } else { [0.36, 0.20, 0.14] });
             taken.push((front, t - DOOR_W / 2.0, t + DOOR_W / 2.0));
             let porch = house && (hash >> 11) % 3 > 0 && high > 2.75 && fw.len > 5.0;
             if porch {
@@ -307,9 +326,10 @@ impl Build {
                 let c = t.max(wide / 2.0).min(fw.len - wide / 2.0);
                 let (at, foot) = (|u: f64| fw.at(u, 0.0), sill - (drop + 0.3).max(0.3));
                 self.block(at(c), fw.n, wide, [foot, foot + (drop + 0.36).max(0.36)], [-0.02, 1.68], [0.66, 0.64, 0.62], [false, false]);
+                self.note(What::Solid, at(c), fw.n, wide, [foot, foot + (drop + 0.36).max(0.36)], [-0.02, 1.68], [0.0; 3]);
                 self.block(at(c), fw.n, wide - 0.05, [sill + 2.32, sill + 2.52], [-0.02, 1.58], [0.90, 0.90, 0.87], [false, true]);
                 self.block(at(c), fw.n, wide + 0.3, [sill + 2.52, sill + 2.64], [-0.02, 1.68], [0.34, 0.32, 0.31], [false, true]);
-                for k in [-1.0, 1.0] { self.block(at(c + k * (wide / 2.0 - 0.12)), fw.n, 0.14, [sill + 0.06, sill + 2.32], [1.42, 1.56], [0.92, 0.92, 0.90], [true, false]) }
+                for k in [-1.0, 1.0] { let q = at(c + k * (wide / 2.0 - 0.12)); self.block(q, fw.n, 0.14, [sill + 0.06, sill + 2.32], [1.42, 1.56], [0.92, 0.92, 0.90], [true, false]); self.note(What::Solid, q, fw.n, 0.14, [sill + 0.06, sill + 2.32], [1.42, 1.56], [0.0; 3]) }
             }
             // down to the lawn, a block to a tread
             let step = [0.66, 0.64, 0.61];
@@ -317,8 +337,13 @@ impl Build {
             for k in 0..treads.max(0.0) as usize {
                 let (k, out) = (k as f64, if porch { 1.6 } else { 0.9 } + k as f64 * 0.28 - 0.02);
                 self.block(p, fw.n, 1.5, [lawn - 0.3, lawn + drop - (k + 1.0) * 0.18], [out, out + 0.3], step, [out > 0.0, false]);
+                self.note(What::Solid, p, fw.n, 1.5, [lawn - 0.3, lawn + drop - (k + 1.0) * 0.18], [out, out + 0.3], step);
             }
-            if !porch { if treads > 0.0 { self.block(p, fw.n, 1.5, [lawn - 0.3, lawn + drop - 0.02], [-0.02, 0.9], step, [false; 2]) } else { self.block(p, fw.n, 1.5, [sill - 0.36, sill], [-0.02, 0.58], [0.72, 0.70, 0.68], [false; 2]) } }
+            if !porch {
+                let (z, d, tint) = if treads > 0.0 { ([lawn - 0.3, lawn + drop - 0.02], [-0.02, 0.9], step) } else { ([sill - 0.36, sill], [-0.02, 0.58], [0.72, 0.70, 0.68]) };
+                self.block(p, fw.n, 1.5, z, d, tint, [false; 2]);
+                self.note(What::Solid, p, fw.n, 1.5, z, d, tint)
+            }
             if house {
                 let lt = if t + DOOR_W / 2.0 + 0.32 < fw.len - 0.15 { t + DOOR_W / 2.0 + 0.32 } else { t - DOOR_W / 2.0 - 0.32 };
                 let q = fw.at(lt, 0.0);
@@ -331,6 +356,7 @@ impl Build {
                     let slab = pad.max(base.min(g.z));
                     let q = gw.at(g.t, 0.0);
                     self.pane(q, gw.n, [g.w + 0.2, 2.13 + 0.1], slab, 0.035, if hash % 3 == 0 { GARAGES[(hash >> 9) as usize % GARAGES.len()] } else { [0.80, 0.79, 0.76] }, GARAGE, id(q, slab));
+                    self.note(What::Garage, q, gw.n, g.w, [slab, slab + 2.13], [0.0; 2], if hash % 3 == 0 { GARAGES[(hash >> 9) as usize % GARAGES.len()] } else { [0.80, 0.79, 0.76] });
                     if g.wall != front { taken.push((g.wall, g.t - g.w / 2.0, g.t + g.w / 2.0)) }
                 }
             }
@@ -357,6 +383,7 @@ impl Build {
                             if i == front { self.trim(p, w.n, pw + 0.14, [z - 0.07, z + ph + 0.07], 0.02, [0.26, 0.26, 0.27]) }
                             self.pane(p, w.n, [pw, ph], z, 0.05, [0.13, 0.17, 0.21], 21.0, f64::from(pane_id([p[0], p[1], z])));
                         } else { self.pane(p, w.n, [pw + 0.17, ph + 0.17], z - 0.085, 0.035, [0.10, 0.13, 0.17], WINDOW, id(p, z)) }
+                        self.note(What::Window, p, w.n, pw, [z, z + ph], [0.0; 2], [0.0; 3]);
                         if low { taken.push((i, t - pw / 2.0, t + pw / 2.0)) }
                         if shutters && pw < 1.0 { for s in [-1.0, 1.0] {
                             let u = t + s * (pw / 2.0 + 0.29);

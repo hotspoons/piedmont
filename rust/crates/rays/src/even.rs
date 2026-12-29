@@ -6,7 +6,7 @@ use wgpu::{BindGroupEntry as Entry, BindingResource as Res, BindingType, Texture
 
 /// how many wider and wider looks about there are
 const LOOKS: usize = 5;
-const PASSES: [&str; 5] = ["gather", "smooth_", "bring_", "settle", "keep_"];
+const PASSES: [&str; 4] = ["gather", "smooth_", "bring_", "settle"];
 pub struct Even { layouts: [wgpu::BindGroupLayout; 2], pipes: Vec<wgpu::ComputePipeline>, turns: Vec<wgpu::Buffer>, /** for what a pass does not read or write */ none: (TextureView, TextureView, [TextureView; 3]), has: Option<Has> }
 /// what one size of picture needs. The pairs: the last picture's and this one's, whose turn is whose by `Even::which`
 struct Has { sizes: [[u32; 2]; 2], raw: [TextureView; 3], surface: [TextureView; 2], light: [TextureView; 2], mirror: [TextureView; 2], sums: [TextureView; 2], work: [[TextureView; 2]; 2], lit: TextureView, whole: [TextureView; 2] }
@@ -65,14 +65,12 @@ impl Even {
         };
         let [small, whole] = h.sizes;
         let kept = [&h.light[now], &h.mirror[now]];
-        let first = if looks { [&h.work[0][0], &h.work[0][1]] } else { kept };
-        pass(0, 0, [&h.raw[1], &h.raw[2], none, &h.light[old], &h.mirror[old], &h.sums[old]], [Some(first[0]), Some(first[1]), Some(&h.sums[now])], small);
-        let mut at = first;
+        pass(0, 0, [&h.raw[1], &h.raw[2], none, &h.light[old], &h.mirror[old], &h.sums[old]], [Some(kept[0]), Some(kept[1]), Some(&h.sums[now])], small);
+        let mut at = kept;
         if looks { for i in 0..LOOKS {
             let w = &h.work[(i + 1) % 2];
             let to = [&w[0], &w[1]];
             pass(1, i, [at[0], at[1], &h.raw[1], none, none, none], [Some(to[0]), Some(to[1]), None], small);
-            if i == 0 { pass(4, 0, [to[0], to[1], &h.sums[now], first[0], first[1], none], [Some(kept[0]), Some(kept[1]), None], small) }
             at = to;
         } }
         pass(2, 0, [at[0], at[1], &h.raw[0], none, none, none], [Some(&h.lit), None, None], small);

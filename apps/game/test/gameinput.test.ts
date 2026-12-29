@@ -269,7 +269,7 @@ describe('the pad layout', () => {
     const used = new Set(Object.values(DEFAULT_PAD).flat())
     expect(used.has('b1')).toBe(true)
     // but for the dodge, which is on foot and only while there is anybody to fight, and the rockets in the air
-    expect(Object.entries(DEFAULT_PAD).filter(([, b]) => b.includes('b1')).map(([a]) => a)).toEqual(['airRocket', 'dodge'])
+    expect(Object.entries(DEFAULT_PAD).filter(([, b]) => b.includes('b1')).map(([a]) => a)).toEqual(['airRocket', 'dodge', 'poop'])
     expect(DEFAULT_PAD.gun).toEqual(['b4'])
     expect(DEFAULT_PAD.fire).toEqual(['b5'])
   })

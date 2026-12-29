@@ -23,7 +23,7 @@ const pen = () => {
 describe('what one is in', () => {
   it('has a voice for everything there is to be in, by how it goes', () => {
     const kinds = Object.fromEntries(modeIds().map((id) => [id, rideKind(modeRow(id).motion, modeRow(id).mass)]))
-    expect(kinds).toMatchObject({ drive: 'car', bicycle: 'pedal', tricycle: 'pedal', scooter: 'board', skateboard: 'board', skates: 'board', motorcycle: 'car', atv: 'car', helicopter: 'rotor', omnicopter: 'drone', ufo: 'saucer', plane: 'wing', jet: 'wing', bird: 'flap', winged: 'flap', ornithopter: 'flap', motorboat: 'boat', jetski: 'boat', kayak: 'paddle', rowboat: 'paddle', horse: 'body', walk: 'body' })
+    expect(kinds).toMatchObject({ drive: 'car', bicycle: 'pedal', tricycle: 'pedal', scooter: 'board', skateboard: 'board', skates: 'board', motorcycle: 'car', atv: 'car', helicopter: 'rotor', omnicopter: 'drone', ufo: 'saucer', plane: 'wing', jet: 'wing', bird: 'flap', winged: 'flap', ornithopter: 'flap', motorboat: 'boat', jetski: 'boat', kayak: 'paddle', rowboat: 'paddle', horse: 'body', 'walk-third': 'body' })
     for (const s of [...RIDE_LOOPS, ...Object.values(VOICES)]) expect(SOUND_SLOTS).toContain(s)
   })
   it('hears the road by speed, by what it is made of and by how wet it is', () => {

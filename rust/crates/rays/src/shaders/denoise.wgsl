@@ -44,6 +44,7 @@ fn old_at(uv: vec2f, want: f32, n: vec3f, ragged: bool, loose: bool, slant: f32)
   if (r.share > 0.01) { r.a /= r.share; r.b /= r.share; r.c /= r.share; } else { r.share = 0.0; }
   return r;
 }
+/// What the next picture takes along is this and not what the looks about make of it: smoothed again with every picture, light would creep into every shade.
 /// a: light, b: what is mirrored. `old_c`: the mean and the mean square of the light, the mean square of the mirrored, and how many pictures are in it
 @compute @workgroup_size(8, 8) fn gather(@builtin(global_invocation_id) id: vec3u) {
   if (any(id.xy >= told.size)) { return; }
@@ -68,9 +69,11 @@ fn old_at(uv: vec2f, want: f32, n: vec3f, ragged: bool, loose: bool, slant: f32)
   let old_soft = clamp(here.a.rgb, m1 - spread * 1.5 - 0.02, m1 + spread * 1.5 + 0.02); let old_shiny = clamp(there.b.rgb, k1 - spread_k * 1.25, k1 + spread_k * 1.25);
   // Is all of it lighter or darker than it was, by more than chance would have it? Then a shadow came or went, and what is old says little.
   let chance = lum(spread) / sqrt(sum) + 0.01 * lum(m1) + 1e-3; let other = select(0.0, smoothstep(2.0, 5.0, abs(then.x / max(then.y, 1.0) - lum(m1)) / chance), then.y > 4.0);
-  let count = select(1.0, min(min(here.c.w, mix(32.0, 2.0, other)) + 1.0, 32.0), here.share > 0.0); let count_k = select(1.0, min(there.c.w + 1.0, mix(8.0, 32.0, smoothstep(0.05, 0.4, rough))), there.share > 0.0);
+  let count = select(1.0, min(here.c.w, mix(select(31.0, 11.0, ragged), 2.0, other)) + 1.0, here.share > 0.0); let count_k = select(1.0, min(there.c.w + 1.0, mix(8.0, 32.0, smoothstep(0.05, 0.4, rough))), there.share > 0.0);
   let light = mix(old_soft, soft.rgb, 1.0 / count); let mirror = mix(old_shiny, shiny.rgb, 1.0 / count_k); let l = lum(soft.rgb); let k = lum(shiny.rgb);
-  let m = vec3f(mix(here.c.x, l, 1.0 / count), mix(here.c.y, l * l, 1.0 / count), mix(there.c.z, k * k, 1.0 / count_k));
+  // (and how uneven it was is held to how uneven it is here now: a shadow that came is no noise, and is not to be smoothed for it)
+  let even_ = lum(spread) * 1.5 + 0.02; let mean = clamp(here.c.x, lum(m1) - even_, lum(m1) + even_); let square = mean * mean + min(max(here.c.y - here.c.x * here.c.x, 0.0), even_ * even_);
+  let m = vec3f(mix(mean, l, 1.0 / count), mix(square, l * l, 1.0 / count), mix(there.c.z, k * k, 1.0 / count_k));
   // how far off the mean may still be; of a place seen only just now nobody knows, and it is taken to be far
   let young = 1.0 - smoothstep(1.0, 5.0, count); let lit = lum(light); let lit_k = lum(mirror);
   let v = max(m.y - m.x * m.x, 0.0) / min(count, 12.0) + young * (lit * lit * 0.5 + 0.01); let v_k = max(m.z - lit_k * lit_k, 0.0) / min(count_k, 12.0) + young * lit_k * lit_k * 0.5;
@@ -103,14 +106,6 @@ fn old_at(uv: vec2f, want: f32, n: vec3f, ragged: bool, loose: bool, slant: f32)
     sum_a += vec4f(u.rgb * r, u.a * r * r); wa += r; sum_b += vec4f(v.rgb * k, v.a * k * k); wb += k;
   } }
   textureStore(out_a, p, sum_a / vec4f(wa, wa, wa, wa * wa)); textureStore(out_b, p, sum_b / vec4f(wb, wb, wb, wb * wb));
-}
-/// What the next picture takes along. a, b: after the first look; c: `gather`'s own count; old_a, old_b: before that look. What is young is taken as its neighbours have it, or
-/// it would take long to be even. What is known for some time is taken as it was found: smoothed again and again with every picture, light would creep into every shade. And
-/// blades and leaves are never even, for each picture sees others of them.
-@compute @workgroup_size(8, 8) fn keep_(@builtin(global_invocation_id) id: vec3u) {
-  if (any(id.xy >= told.size)) { return; }
-  let p = vec2i(id.xy); let own = select(smoothstep(3.0, 12.0, textureLoad(c, p, 0).w), 1.0, is_ragged(textureLoad(surface, p, 0)));
-  textureStore(out_a, p, mix(textureLoad(a, p, 0), textureLoad(old_a, p, 0), own)); textureStore(out_b, p, mix(textureLoad(b, p, 0), textureLoad(old_b, p, 0), own));
 }
 /// c: light that nobody has to smooth: the sky, and what glows
 @compute @workgroup_size(8, 8) fn bring_(@builtin(global_invocation_id) id: vec3u) {

@@ -4,6 +4,7 @@
 // one of the page's, `?mute` is without sound, `?program=<name>` which TypeScript game of games/ is played, and `?memory=` and `?card=` how many MB the game may take of the computer's memory and of the card's.
 import init, { ask, num as number, Page, prepare } from './piedmont_web.js'
 import { sound } from './sound.js'
+import { Pads } from './pads'
 import ours from '../tools/maps.json'
 
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
@@ -111,10 +112,8 @@ async function main() {
   addEventListener('pointerup', (e) => { dragging = false; if (onMap(e, 2)) return; page.key(`Mouse${e.button}`, false, false) })
   canvas.addEventListener('pointermove', (e) => { if (!over(e, false) && !onMap(e, 0) && (dragging || held())) page.look(e.movementX, e.movementY) })
   canvas.addEventListener('wheel', (e) => { e.preventDefault(); onMap(e, 3, e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY) }, { passive: false })
-  const pad = () => {
-    const p = navigator.getGamepads?.().find((p) => p?.connected && p.mapping === 'standard')
-    page.pad(p ? Float64Array.from([...Array.from({ length: 17 }, (_, i) => p.buttons[i]?.value ?? 0), ...Array.from({ length: 4 }, (_, i) => p.axes[i] ?? 0)]) : undefined)
-  }
+  const pads = new Pads()
+  const pad = () => page.pad(pads.read([...(navigator.getGamepads?.() ?? [])]))
 
   /* ---- pictures ---- */
   // `apart`: ms from one picture to the next; `here`: ms this page's thread worked on one; `card`: ms the card did, if it says;
