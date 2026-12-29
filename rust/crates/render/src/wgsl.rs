@@ -42,6 +42,7 @@ files!(
     "puff.wgsl",
     "rect.wgsl",
     "resolve.wgsl",
+    "puddles.wgsl",
     "road.wgsl",
     "road_look.wgsl",
     "room.wgsl",

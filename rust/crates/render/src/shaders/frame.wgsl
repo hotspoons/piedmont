@@ -34,7 +34,7 @@ struct Frame {
   shade: array<vec4f, 12>, shade_dot: vec4f, shade_span: vec4f,
   /// the clouds' shade: the middle of its square, the height it is measured from, and 1 when there is any; metres east and south its sun goes for each up, and 1 when the eye is up among them
   cloud_at: vec4f, cloud_sun: vec4f,
-  /// what has settled: its colour, and how much of it; and how wet it is
+  /// what has settled: its colour, and how much of it; how wet it is, and how much water stands
   lies: vec4f, wet: vec4f,
 }
 @group(0) @binding(0) var<uniform> frame: Frame;

@@ -12,6 +12,8 @@ pub struct Look { pub falls: Falls, pub fog: f64, pub tint: u32, pub wet: f64, p
 /// a second: how fast ground soaks and dries, and what falls lies and melts
 const SOAK: f64 = 0.5;
 const DRY: f64 = 0.006;
+/// pools go long after the rest is dry
+const DRAIN: f64 = 0.0015;
 const SETTLE: f64 = 0.012;
 const MELT: f64 = 0.06;
 
@@ -48,6 +50,7 @@ impl Weather {
         let l = look(&self.air, self.grey);
         let go = |v: f64, to: f64, up: f64, down: f64| v + (to - v).clamp(-down * dt, up * dt);
         self.wet = go(self.wet, l.wet, SOAK, DRY * l.dry);
+        self.pool = go(self.pool, self.wet, SOAK, DRAIN);
         self.lain = go(self.lain, l.settles, SETTLE, MELT * l.thaw);
         if l.settles > 0.0 { self.lies = l.lies }
         self.look = l;

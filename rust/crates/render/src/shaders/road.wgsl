@@ -1,6 +1,7 @@
 #include "road_look.wgsl"
 #include "dome.wgsl"
 #include "light.wgsl"
+#include "puddles.wgsl"
 #include "shadow.wgsl"
 #include "haze.wgsl"
 // Streets: asphalt and concrete that are described and not photographed (visuals/pavement.ts, visuals/flags.ts), and
@@ -28,18 +29,18 @@ struct V {
   let d = dot_of(v.kind.x, w, dpdx(w), dpdy(w), fwidth(v.road.xy), fwidth(v.lane.x));
   let flags = v.kind.x != 0u && v.kind.x != 8u;
   let lay = Lay(v.at, v.n, v.road, v.lane, v.kind); kept = kept_of(lay);
-  let s = road_look(lay, d);
-  let c = s.colour; let n = s.n;
+  let dry = road_look(lay, d);
   // a street is driven and ploughed, and keeps a film of water; a walk is wet as all else is, and what falls lies on it
   let sun = sunlit(v.at, vec3f(0, 1, 0));
   // a kerb's face, a hand high, stands in the light that the street before it sends back
   let sent = select(0.0, 0.17 * smoothstep(0.95, 0.6, v.n.y) * max(frame.lamp.y, 0.0) * sun, flags);
-  if (flags || frame.wet.x <= 0.001) { return vec4f(hazed(lit(rained_on(Surface(c, n, rough, metal, 1.0), v.at), v.at, sun) + c * frame.sun.rgb * sent, v.at), 1); }
-  // where it is low the film is a pool, still as a mirror
-  let pool = smoothstep(0.55, 0.75, d.m1.g * 0.6 + d.m1.b * 0.4) * frame.wet.x; let film = frame.wet.x * (0.55 + 0.45 * pool);
-  let flat_ = normalize(mix(n, vec3f(0, 1, 0), pool));
-  let light = lit(Surface(c * (1.0 - 0.45 * film), flat_, mix(rough, 0.18, film), 0.0, 1.0), v.at, sun);
-  let e = normalize(frame.eye.xyz - v.at);
-  let back = (0.02 + 0.98 * pow(1.0 - max(dot(flat_, e), 0.0), 5.0)) * film * mix(0.45, 0.85, pool);
-  return vec4f(hazed(mix(light, mirrored(reflect(-e, flat_)), back), v.at), 1);
+  let s = way_wet(dry, v.kind.x, v.at, low, d.px);
+  var light = lit(s, v.at, sun) + dry.colour * frame.sun.rgb * sent;
+  // what is smooth enough shows the clouds and the horizon, and not only how bright the sky is
+  let still = 1.0 - smoothstep(0.12, 0.6, s.rough);
+  if (still > 0.0 && max(frame.wet.x, frame.wet.y) > 0.001) {
+    let e = normalize(frame.eye.xyz - v.at); let r = reflect(-e, s.n);
+    light += (mirrored(vec3f(r.x, max(r.y, 0.02), r.z)) - from_sky(r)) * gloss(mix(vec3f(0.04), s.colour, s.metal), s.rough, max(dot(s.n, e), 1e-3)) * still;
+  }
+  return vec4f(hazed(light, v.at), 1);
 }
