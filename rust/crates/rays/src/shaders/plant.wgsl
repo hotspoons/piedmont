@@ -22,7 +22,8 @@ fn field_at(p: vec2f) -> vec4f {
   let ux = vec2f(step_, 0); let uy = vec2f(0, step_);
   let low = bright(textureSampleGrad(photos[slot], held, uv, ux * 5.66, uy * 5.66).rgb); let m = cared(textureSampleGrad(photos[slot + 1u], held, uv, ux, uy), p);
   let about = textureSampleGrad(photos[slot + 1u], held, uv, ux * 8.0, uy * 8.0).r; let wide = textureSampleLevel(litter_map, repeated, TURN * p * 0.115 + 0.31, 3.0).g;
-  let s = spot_of(at, n, paved(m, low), about, wide, 0.0, 0.02); let dry = 1.0 - smoothstep(0.1, 0.4, bed);
+  let told = dot(max(vec3f(sixteen(t, 0u, 3u).w, sixteen(t, 1u, 3u).w, sixteen(t, 2u, 3u).w), vec3f(0)), t.w);
+  let s = banked(spot_of(at, n, paved(m, low), about, wide, 0.0, 0.02), at, over_water(at, told)).spot; let dry = 1.0 - smoothstep(0.1, 0.4, bed);
   return vec4f(at.y, s.grass * s.known * dry, s.tall, clamp(s.litter, 0.0, 1.0) * s.known * dry);
 }
 fn quarter(v: vec2f, h: f32) -> vec2f { let k = floor(h * 4.0); if (k < 1.0) { return v; } if (k < 2.0) { return vec2f(1.0 - v.y, v.x); } if (k < 3.0) { return 1.0 - v; } return vec2f(v.y, 1.0 - v.x); }

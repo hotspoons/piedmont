@@ -4,8 +4,6 @@
 use crate::{data::{bytes, Bud, Eye, Plant, Sprig, Tree}, kit::{entry, How, Kit}, scene::{in_view, Room}, shade::Shade, wgsl, Gpu};
 use wgpu::{vertex_attr_array as attrs, BindingResource::TextureView, ShaderStages, VertexBufferLayout as Buffer, VertexStepMode::{Instance, Vertex}};
 
-/// at so many dots a metre a mesh has become a card (`flora.view.y`)
-const SWAP: f32 = 8.0;
 /// dots of a tree's picture, and how many there are across and down
 const CELL: u32 = 128;
 const VIEWS: [u32; 2] = [8, 3];
@@ -27,6 +25,8 @@ impl Up {
 }
 #[derive(Clone)]
 pub struct Grove {
+    /// at so many dots a metre a mesh has become a card (`flora.view.y`)
+    pub swap: f32,
     layout: wgpu::BindGroupLayout, own: wgpu::BindGroup, table: wgpu::Buffer, told: Flora, sampler: wgpu::Sampler,
     /// the sheets: of leaves, what lies beside them, of bark, of colours, and the two of the trees' pictures
     sheets: [wgpu::Texture; 6], kinds: Vec<Option<Up>>, weight: u64,
@@ -90,12 +90,13 @@ impl Grove {
         let empty = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[] });
         let baking = [Some(&empty), Some(&layout)];
         Grove {
+            swap: 8.0,
             leaf: kit.pipeline(d, "tree.wgsl", How { flags: &["LEAF"], own: own_, buffers: &mesh, soft: true, ..Default::default() }),
             wood: kit.pipeline(d, "tree.wgsl", How { own: own_, buffers: &mesh, ..Default::default() }),
             card: kit.pipeline(d, "card.wgsl", How { own: own_, buffers: &card, soft: true, ..Default::default() }),
             cast: [shade.pipe(d, "treecast.wgsl", &["LEAF"], Some(&layout), &mesh, true), shade.pipe(d, "treecast.wgsl", &[], Some(&layout), &mesh, true), shade.pipe(d, "treecast.wgsl", &["CARD"], Some(&layout), &card, true)],
             bake: [two(&["LEAF"], &baking, &mesh[..1], true), two(&[], &baking, &mesh[..1], true)], half: (two(&["HALF"], &[Some(&half)], &[], false), half),
-            told: Flora { eye: [0.0; 4], view: [1000.0, SWAP, 0.35, 0.0], sun: [0.0, 1.0, 0.0, 0.0], kinds: [[0.0; 4]; KINDS * 2] },
+            told: Flora { eye: [0.0; 4], view: [1000.0, 8.0, 0.35, 0.0], sun: [0.0, 1.0, 0.0, 0.0], kinds: [[0.0; 4]; KINDS * 2] },
             layout, own, table, sampler, sheets, kinds: vec![None; b.kinds.min(KINDS)], weight, rows: Room::default(), cast_rows: Room::default(), near: vec![], casts: Default::default(),
         }
     }
@@ -174,7 +175,7 @@ impl Grove {
         let at = eye.eye.map(|v| v as f32);
         let px = high as f32 / (2.0 * (eye.fov.to_radians() / 2.0).tan() as f32);
         self.told.eye = [at[0], at[1], at[2], (seconds % 3600.0) as f32];
-        self.told.view = [px, SWAP, 0.35, 0.0];
+        self.told.view = [px, self.swap, 0.35, 0.0];
         self.told.sun = sun;
         g.queue.write_buffer(&self.table, 0, bytes(&[self.told]));
         let reach = self.reach(px);
@@ -192,7 +193,7 @@ impl Grove {
             for (c, to) in cast.iter_mut().enumerate() { if shade.holds(c, ball) { to.push((kind as u32, *t)) } }
             if !in_view(sight, ball) { continue }
             let dots = px / d.max(0.1) * (0.88 + 0.24 * f32::from(t.set[2]) / 255.0);
-            if dots < SWAP * 0.88 { continue }
+            if dots < self.swap * 0.88 { continue }
             let of = |full: f32, thin: f32, least: f32| { let k = (least + (1.0 - least) * ((dots - thin) / (full - thin)).clamp(0.0, 1.0)) * 1.12 + 0.004; [0.13, 0.25, 0.5].iter().position(|b| k <= *b).map_or(0, |i| 3 - i) as u32 };
             near.push(((kind as u32) << 4 | of(17.0, 8.5, 0.3) << 2 | of(45.0, 10.0, 0.12), *t));
         }
@@ -210,7 +211,7 @@ impl Grove {
         self.cast_rows.fill(g, &rows);
     }
     /// how far a tree is a mesh, or throws its shadow as one
-    fn reach(&self, px: f32) -> f32 { (px / SWAP * 1.12 / 0.88).max(130.0) }
+    fn reach(&self, px: f32) -> f32 { (px / self.swap * 1.12 / 0.88).max(130.0) }
     /// how far that is in a picture `high` dots high
     pub fn within(&self, eye: &Eye, high: u32) -> f32 { self.reach(high as f32 / (2.0 * (eye.fov.to_radians() / 2.0).tan() as f32)) }
     /// draws the shadows into box `c`; `far`: the rows of trees that are in it

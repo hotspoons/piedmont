@@ -1,7 +1,7 @@
 //! A baked map: its manifest, its ground streamed round the player, and what lies on it (plan.rs).
 //! `x` is metres east of the map's anchor, `z` metres south, `y` up.
 use piedmont_core::Long;
-use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, pack, terrain::{bytes_slowly, grid_slowly, heights_slowly, rim, stride_for, wall, Grid}};
+use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, pack, terrain::{bytes_slowly, grid_slowly, heights_slowly, rim, stride_for, wall, Grid, Raster}};
 use crate::{doors::Doors, bridge::Bridges, files::{breath, Files, Work}, outer::{self, Id, Lie, Outer}, parked::Group, part::Part, reach::Reach, plan::{network_of, Floors, Plan}, solid::Posts, streams::Beds, water::{fall, Waters, Wet}};
 use serde_json::Value;
 use std::{collections::{BTreeMap, BTreeSet, VecDeque}, ops::Deref, sync::{atomic::{AtomicI32, Ordering::Relaxed}, Arc, OnceLock}};
@@ -28,8 +28,13 @@ impl Tile {
         let mut dem = heights_slowly(pack::file(&bytes, "dem.png").ok_or_else(|| format!("{} has no dem.png", e.pack))?, e.zmin, e.zscale, breath).await?;
         breath().await;
         outer::meet(&mut dem, &TileFrame { bounds: tile_bounds(e.z, key.0, key.1), anchor }, seam).await;
+        let crowns = match pack::file(&bytes, "chm.png") { Some(b) => bytes_slowly(b, breath).await.ok().map(|(w, h, data)| Crowns { w, h, data }), None => None };
+        Ok(Tile::of(key, dem, &TileFrame { bounds: tile_bounds(e.z, key.0, key.1), anchor }, e.photo.clone(), crowns, fine).await)
+    }
+    /// out of its heights and where they stand
+    pub async fn of(key: Key, dem: Raster, at: &TileFrame, photo: Option<String>, crowns: Option<Crowns>, fine: bool) -> Tile {
         let stride = if fine { 1 } else { stride_for(dem.w, dem.h, 14_000) };
-        let mut mesh = grid_slowly::<f64x2, f32x4, _>(&dem, &TileFrame { bounds: tile_bounds(e.z, key.0, key.1), anchor }, stride, breath).await;
+        let mut mesh = grid_slowly::<f64x2, f32x4, _>(&dem, at, stride, breath).await;
         drop(dem);
         breath().await;
         let (cols, rows) = (mesh.cols, mesh.rows);
@@ -40,8 +45,7 @@ impl Tile {
         wall(&mut mesh);
         hang(&mut mesh);
         breath().await;
-        let crowns = match pack::file(&bytes, "chm.png") { Some(b) => bytes_slowly(b, breath).await.ok().map(|(w, h, data)| Crowns { w, h, data }), None => None };
-        Ok(Tile { beds: OnceLock::new(), posts: OnceLock::new(), heads: OnceLock::new(), cars: OnceLock::new(), key, fine, mesh, photo: e.photo.clone(), crowns, cols, rows, from: o, along, down })
+        Tile { beds: OnceLock::new(), posts: OnceLock::new(), heads: OnceLock::new(), cars: OnceLock::new(), key, fine, mesh, photo, crowns, cols, rows, from: o, along, down }
     }
     /// The height at a place, if it is this tile's. A tile is almost a parallelogram in metres; what it is not is
     /// taken up by looking where the post next to the first guess really stands.
@@ -58,6 +62,7 @@ impl Tile {
     /// and up to `edge` posts past its last ones
     fn near(&self, x: f64, z: f64, edge: f64) -> Option<f64> { self.find(x, z, edge).map(|f| f.2) }
     fn find(&self, x: f64, z: f64, edge: f64) -> Option<(f64, f64, f64)> {
+        crate::files::looked(1);
         let det = self.along[0] * self.down[1] - self.along[1] * self.down[0];
         let steps = |dx: f64, dz: f64| [(dx * self.down[1] - dz * self.down[0]) / det, (self.along[0] * dz - self.along[1] * dx) / det];
         let [mut u, mut v] = steps(x - self.from[0], z - self.from[1]);
@@ -188,6 +193,8 @@ pub struct Site {
     pub text: String,
     /// what lies beside the map (`papers.rs`): name and text of each, until a world has taken them
     pub papers: Vec<(String, String)>,
+    /// where nothing but the ground is drawn, because a loop or a ramp stands there: four corners each, metres east and north
+    pub bare: Arc<Vec<[[f64; 2]; 4]>>,
     water: Waters, /** the waves on it, how far the wind has come over the sea, and when it is, s */ pub waves: crate::waves::Waves, pub lee: Reach, pub now: f64,
     /// the same as it is drawn, but on a large map (`laid`); and whether the sea can be seen from here
     pub wet: Arc<Wet>, pub sea: bool, sea_at: Option<[f64; 2]>,
@@ -242,6 +249,8 @@ const SLACK: f64 = 400.0;
 /// m over its level: how high the sea is drawn, for a survey lays it flat at about the tide it was flown at; and how little of it still is its shore
 pub const SEA: f64 = 0.35;
 const SHORE: f64 = 0.1;
+/// how far round a place is looked for the sea, and a little, m
+pub const SEEN: f64 = 1700.0;
 
 /// how far a place is from a square, by the longer way
 fn square(mid: [f64; 2], half: f64, x: f64, z: f64) -> f64 { ((mid[0] - x).abs() - half).max((mid[1] - z).abs() - half).max(0.0) }
@@ -278,7 +287,7 @@ impl Site {
         let cells = (!there.is_empty()).then(|| Cells { size: vt["size_m"].as_f64().unwrap_or(1000.0), dir: vt["dir"].as_str().unwrap_or("vt/0").into(), base: base.clone(), up: up.clone(), there, have: BTreeMap::new(), out: BTreeSet::new(), near: None, making: false, laid: false, net: None, netting: false });
         let wet = Arc::new(Wet::read(&m["water"]));
         let plan = Arc::new(Plan::of(vec![base]));
-        Ok(Site { waves: Default::default(), lee: Reach::default(), now: 0.0, water: Waters::of(&wet), beds: Beds::of(&wet, &plan), doors: Doors::default(), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan, network: network_of(&m), text, papers: vec![], tiles: BTreeMap::new(), drawn: BTreeMap::new(), broken: BTreeMap::new(), outer, anchor, past, files, out: BTreeSet::new(), todo: VecDeque::new(), here: Here::default(), quiet: None, last: [0.0; 2], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, built: None, reach: FAR, entries })
+        Ok(Site { waves: Default::default(), lee: Reach::default(), now: 0.0, water: Waters::of(&wet), beds: Beds::of(&wet, &plan), doors: Doors::default(), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan, network: network_of(&m), text, papers: vec![], bare: Arc::default(), tiles: BTreeMap::new(), drawn: BTreeMap::new(), broken: BTreeMap::new(), outer, anchor, past, files, out: BTreeSet::new(), todo: VecDeque::new(), here: Here::default(), quiet: None, last: [0.0; 2], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, built: None, reach: FAR, entries })
     }
     /// where the ground was last asked for
     pub fn last(&self) -> [f64; 2] { self.last }
@@ -342,6 +351,8 @@ impl Site {
     pub fn within_reach(&self, x: f64, z: f64, r: f64) -> impl Iterator<Item = &Arc<Tile>> { self.tiles.iter().filter(move |(k, _)| Self::away(&self.entries[k], x, z) < r).map(|t| t.1) }
     /// is all the ground here that there is to be within `r`, as far as there is room for it?
     pub fn there(&self, x: f64, z: f64, r: f64) -> bool { let r = r.min(self.reach); self.entries.iter().all(|(k, e)| Self::away(e, x, z) >= r || self.tiles.contains_key(k) || self.broken.contains_key(k)) }
+    /// is it here within `r`, and has the sea been looked for since it came?
+    pub fn known(&self, x: f64, z: f64, r: f64) -> bool { !self.dirty && self.there(x, z, r) }
     /// the ground one stands on, and what of it is ahead within `r`; `way`: where one looks
     pub fn ahead(&self, x: f64, z: f64, way: [f64; 2], r: f64) -> impl Iterator<Item = Key> + '_ {
         self.entries.iter().filter(move |(_, e)| { let d = Self::away(e, x, z); d < 60.0 || d < r && (e.mid[0] - x) * way[0] + (e.mid[1] - z) * way[1] > -e.half * 0.7 }).map(|(k, _)| *k).filter(|k| !self.broken.contains_key(k))
@@ -593,7 +604,7 @@ impl Site {
         if self.sea_at.is_some_and(|a| (a[0] - x).long(a[1] - z) < 25.0) { return }
         self.sea_at = Some([x, z]);
         let wet = |r: f64, n: usize| (0..n).filter(|k| { let a = *k as f64 / n as f64 * std::f64::consts::TAU; let p = [x + a.cos() * r, z + a.sin() * r]; self.ground(p[0], p[1]).is_some_and(|g| g < fall(p[0], p[1]) + SEA - SHORE) }).count();
-        self.sea = wet(0.0, 1) + wet(400.0, 8) + wet(800.0, 12) + wet(1600.0, 16) >= 3;
+        self.sea = wet(0.0, 1) + wet(400.0, 8) + wet(800.0, 12) + wet(SEEN - 100.0, 16) >= 3;
     }
 }
 

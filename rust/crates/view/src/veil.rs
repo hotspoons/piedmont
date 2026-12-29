@@ -1,8 +1,8 @@
 //! What is drawn as triangles of the moment (`Veil`): a race's rings, arches, gates and lines. Each is a function from what it
 //! is made of to triangles, so that a game that wants others makes its own.
-use piedmont_engine::{race::{Course, Gate, Phase, Role, Session}, vehicles::colour, World};
+use piedmont_engine::{race::{Course, Gate, Phase, Role, Session}, stunts::{strip, Stunts, HALF}, vehicles::colour, World};
 use piedmont_render::Veil;
-use std::f64::consts::TAU;
+use std::{cell::RefCell, f64::consts::TAU};
 
 type V = [f64; 3];
 /// a colour and how much it covers; a little brighter than paint, for it is light
@@ -81,6 +81,27 @@ pub fn all(w: &World) -> Vec<Veil> {
     let mut out = vec![];
     races(w, &mut out);
     out
+}
+
+/// the tarmac of the loops and ramps that stand, and their kerbs, as the web's `stuntmesh.ts` has them
+fn stunts(w: &World) -> Vec<Veil> {
+    let mut out = vec![];
+    let mut lay = |s: Vec<([f64; 3], [f64; 3], f64)>, ink: &dyn Fn(f64) -> [f32; 4]| out.extend(s.into_iter().map(|(p, n, run)| Veil { at: [p[0] as f32, p[2] as f32, -p[1] as f32], ink: ink(run), more: [n[0] as f32, n[2] as f32, -n[1] as f32, 0.0] }));
+    let ink = |s: &str| { let c = colour(s).unwrap_or([0.1; 3]); [c[0], c[1], c[2], 1.0] };
+    let (road, red, white, line) = (ink("#3b3d40"), ink("#c0342b"), ink("#e8e4dc"), ink("#d8d8d0"));
+    for (lane, kerbs) in w.stunts().into_iter().flat_map(Stunts::lanes) {
+        lay(strip(lane, -HALF, HALF, 0.0), &|_| road);
+        // each block is 4 m long, a little over the road and beside it
+        if kerbs { for (a, b) in [(-HALF - 0.8, -HALF), (HALF, HALF + 0.8)] { lay(strip(lane, a, b, 0.06), &|run| if (run / 4.0) as i64 % 2 == 0 { red } else { white }) } }
+        else { for a in [-HALF + 0.25, HALF - 0.4] { lay(strip(lane, a, a + 0.15, 0.015), &|_| line) } }
+    }
+    out
+}
+/// `f` with what stays from one picture to the next, and its number
+pub fn with_built<T>(w: &World, f: impl FnOnce((u64, &[Veil])) -> T) -> T {
+    thread_local! { static MADE: RefCell<(u64, Vec<Veil>)> = RefCell::default() }
+    let stamp = w.stunts().map_or(0, |s| s.stamp);
+    MADE.with_borrow_mut(|m| { if m.0 != stamp { *m = (stamp, stunts(w)) } f((stamp, &m.1)) })
 }
 
 #[cfg(test)]

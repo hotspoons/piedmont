@@ -7,6 +7,25 @@
 fn cared(m: vec4f, at: vec2f) -> vec4f { kept = mix(anyhow(at), m.g, smoothstep(0.05, 0.2, m.a)); return vec4f(m.r, 1.0, m.ba); }
 /// how high the sea stands there: the ground falls away with the earth, and so does it
 fn tide_at(p: vec2f) -> f32 { return frame.tide.x - dot(p, p) / 12742000.0; }
+/// How high the ground lies over the still water beside it, m, 1 and more where there is none: over the sea, or over a pond, which its corners were told (view/src/water.rs `shores`). `told`: that number
+fn over_water(p: vec3f, told: f32) -> f32 { return min(p.y - tide_at(p.xz), 1.0 - select(0.0, 2.0 * told / 0.15, told < 0.2)); }
+/// What the shore makes of that: nobody mows down to the water. The grass is thin and short at its edge and grows tall over a metre of height, so that a bank slopes
+/// and is no wall of blades; here and there reeds and rushes stand in the first hand of water; between them it is mud, and stones.
+struct Bank { spot: Spot, /** how much of it is the water's own ground: mud under it and a little way up */ mud: f32, /** how dark it is with water */ wet: f32, reeds: f32 }
+fn banked(s0: Spot, p: vec3f, over: f32) -> Bank {
+  var s = s0; if (over > 1.6) { return Bank(s, 0.0, 0.0, 0.0); }
+  let w = p.xz; let ragged = 0.22 * (noise(w * 0.55) - 0.3) + 0.09 * (noise(w * 2.7) - 0.5); let o = over - ragged;
+  let where_ = noise(w * 0.075 + 41.0) * 0.6 + noise(w * 0.31 + 5.0) * 0.4;
+  let reeds = smoothstep(0.49, 0.57, where_) * smoothstep(-0.32, -0.16, o) * (1.0 - smoothstep(0.22, 0.55, o));
+  let grown = smoothstep(0.04, 0.3, o);
+  s.tall = mix(min(s.tall, 0.09), max(s.tall, 0.3 * smoothstep(0.35, 0.6, noise(w * 0.8 + 3.0)) * (1.0 - smoothstep(0.35, 0.8, o))), smoothstep(0.1, 0.25 + 1.6 * s.tall, o));
+  s.grass *= grown; s.litter *= grown; s.earth *= grown;
+  // (and single tufts of rush out on the mud)
+  let tuft = smoothstep(0.66, 0.74, noise(w * 0.9 + 21.0) * 0.6 + noise(w * 2.3 + 2.0) * 0.4) * smoothstep(-0.05, 0.05, o) * (1.0 - grown);
+  s.grass = max(s.grass, 0.8 * tuft); s.tall = max(s.tall, 0.42 * step(0.02, tuft));
+  s.tall = mix(s.tall, 0.85 + 0.55 * noise(w * 0.5 + 9.0), step(0.02, reeds)); s.grass = max(s.grass, 0.85 * reeds);
+  return Bank(s, 1.0 - smoothstep(0.0, 0.26, o), 1.0 - smoothstep(0.05, 0.3, o + 0.05), reeds);
+}
 struct Spot { grass: f32, tall: f32, litter: f32, known: f32, earth: f32 }
 fn spot_of(p: vec3f, n: vec3f, m: vec4f, about: f32, wide: f32, far: f32, px: f32) -> Spot {
   // a wood has a ragged edge

@@ -2,13 +2,18 @@
 //! turn it, T and G go nearer and further, Shift is for haste. It goes the faster the further off what it looks at is.
 use crate::{camera::{add, cross, unit}, car::{dot, V}, input::Input};
 
-const SPEED: f64 = 0.8;
-const SPEED_FLOOR: f64 = 12.0;
-const SPRINT: f64 = 3.0;
-const LIFT: f64 = 0.6;
-const LIFT_FLOOR: f64 = 60.0;
-const ZOOM: f64 = 0.9;
-const LOOK: f64 = 1.2;
+piedmont_tune::knobs! {
+    /// how the camera flies when nobody is under it
+    pub struct Flying "fly", "Free camera" in "fly" {
+        speed: "Speed", "/s", [0.05, 5.0, 0.05], 0.8, "Of the distance to what it looks at, in a second.";
+        speed_floor: "Slowest as if from", "m", [1.0, 200.0, 1.0], 12.0, "Nearer than this it goes no slower.";
+        sprint: "Haste", "x", [1.0, 20.0, 0.5], 3.0, "With Shift held.";
+        lift: "Up and down", "/s", [0.05, 5.0, 0.05], 0.6, "Of the distance to what it looks at, in a second.";
+        lift_floor: "Slowest lift as if from", "m", [1.0, 400.0, 1.0], 60.0, "Nearer than this it rises no slower.";
+        zoom: "Nearer and further", "/s", [0.1, 5.0, 0.05], 0.9, "With T and G.";
+        look: "Turns", "rad/s", [0.1, 6.0, 0.1], 1.2, "With Q and E.";
+    }
+}
 /// m over the ground at least
 const LOW: f64 = 1.0;
 /// rad: never quite straight up or down
@@ -27,23 +32,23 @@ impl Fly {
         let (way, up) = (self.yaw() + yaw, (up + pitch).clamp(-STEEP, STEEP));
         self.at = add(self.eye, [way.sin() * up.cos(), up.sin(), -way.cos() * up.cos()], l);
     }
-    pub fn go(&mut self, i: &Input, dt: f64, ground: &dyn Fn(f64, f64) -> Option<f64>) {
+    pub fn go(&mut self, k: &Flying, i: &Input, dt: f64, ground: &dyn Fn(f64, f64) -> Option<f64>) {
         let d = dt.min(0.1);
         let on = |a: &str, b: &str| if i.is_down(a) || i.is_down(b) { 1.0 } else { 0.0 };
-        let haste = d * if on("ShiftLeft", "ShiftRight") > 0.0 { SPRINT } else { 1.0 };
+        let haste = d * if on("ShiftLeft", "ShiftRight") > 0.0 { k.sprint } else { 1.0 };
         let (stick, eyes) = (i.moves(), i.look());
         let ahead = on("KeyW", "ArrowUp") - on("KeyS", "ArrowDown") + stick[1];
         let side = on("KeyD", "ArrowRight") - on("KeyA", "ArrowLeft") + stick[0];
         let lift = on("KeyR", "KeyR") - on("KeyF", "KeyF") + stick[2];
         let zoom = on("KeyG", "KeyG") - on("KeyT", "KeyT");
-        self.look((on("KeyE", "KeyE") - on("KeyQ", "KeyQ")) * LOOK * haste + eyes[0] * 2.0 * d + i.drag[0] * 0.0035, eyes[1] * 1.5 * d - i.drag[1] * 0.0035);
-        if zoom != 0.0 { self.eye = add(self.at, add(self.eye, self.at, -1.0), (zoom * ZOOM * haste).exp()) }
+        self.look((on("KeyE", "KeyE") - on("KeyQ", "KeyQ")) * k.look * haste + eyes[0] * 2.0 * d + i.drag[0] * 0.0035, eyes[1] * 1.5 * d - i.drag[1] * 0.0035);
+        if zoom != 0.0 { self.eye = add(self.at, add(self.eye, self.at, -1.0), (zoom * k.zoom * haste).exp()) }
         let off = add(self.at, self.eye, -1.0);
         let far = dot(off, off).sqrt();
-        let mut by = [0.0, lift * far.max(LIFT_FLOOR) * LIFT * haste, 0.0];
+        let mut by = [0.0, lift * far.max(k.lift_floor) * k.lift * haste, 0.0];
         if ahead != 0.0 || side != 0.0 {
             let (s, c) = self.yaw().sin_cos();
-            let step = far.max(SPEED_FLOOR) * SPEED * haste;
+            let step = far.max(k.speed_floor) * k.speed * haste;
             by = add(add(by, [s, 0.0, -c], ahead * step), [c, 0.0, s], side * step);
         }
         self.shift(by);
@@ -61,19 +66,35 @@ impl Fly {
 mod tests {
     use super::*;
     #[test]
+    fn every_knob_changes_the_flight() {
+        assert_eq!(piedmont_tune::faults(&mut Flying::default()), Vec::<String>::new());
+        let fly = |k: &Flying| {
+            // (from far off and from near by: the slowest there is counts only there)
+            [2.0, 500.0].map(|far| ["KeyW", "KeyR", "KeyG", "KeyE"].map(|key| {
+                let mut f = Fly { eye: [0.0; 3], at: [0.0, 0.0, -far], ground: None };
+                let mut i = Input::default();
+                i.press(key);
+                i.press("ShiftLeft");
+                f.go(k, &i, 1.0 / 60.0, &|_, _| None);
+                format!("{:?}{:?}", f.eye, f.at)
+            }).concat()).concat()
+        };
+        assert_eq!(piedmont_tune::idle(&Flying::default(), fly), Vec::<&str>::new());
+    }
+    #[test]
     fn it_flies_over_a_hill_and_looks_the_same_way() {
         let mut f = Fly::from([0.0, 5.0, 0.0], [0.0, 5.0, -10.0]);
         let mut i = Input::default();
         i.press("KeyW");
-        for _ in 0..60 { f.go(&i, 1.0 / 60.0, &|_, z| Some(-z)) }
+        for _ in 0..60 { f.go(&Flying::default(), &i, 1.0 / 60.0, &|_, z| Some(-z)) }
         // north, and as much higher as the land is
         assert!(f.eye[2] < -15.0 && (f.eye[1] - 5.0 + f.eye[2]).abs() < 0.5 && (f.at[1] - f.eye[1]).abs() < 1e-9 && f.yaw().abs() < 1e-9, "{:?}", f.eye);
         i.let_go();
         i.press("KeyF");
-        for _ in 0..600 { f.go(&i, 1.0 / 60.0, &|_, _| Some(20.0)) }
+        for _ in 0..600 { f.go(&Flying::default(), &i, 1.0 / 60.0, &|_, _| Some(20.0)) }
         assert!((f.eye[1] - 21.0).abs() < 1e-9);
         i.drag = [0.0, -5000.0];
-        f.go(&i, 1.0 / 60.0, &|_, _| None);
+        f.go(&Flying::default(), &i, 1.0 / 60.0, &|_, _| None);
         assert!(f.at[1] - f.eye[1] > 24.0 && f.yaw().abs() < 1e-6);
     }
 }

@@ -35,6 +35,11 @@ pub fn standing_room(row: &Row, from: V, w: &dyn Around, inside: Inside, reach: 
     }
     wet
 }
+/// which way there is the most water ahead of a boat
+pub fn open_way(from: V, w: &dyn Around) -> f64 {
+    let run = |yaw: f64| (1..=20).map(|i| f64::from(i) * 12.0).take_while(|r| afloat(w, from[0] + yaw.sin() * r, from[2] - yaw.cos() * r).is_some()).count();
+    (0..16).map(|k| f64::from(k) * PI / 8.0).max_by_key(|a| run(*a)).unwrap_or(0.0)
+}
 /// the nearest water a boat of this kind can lie and turn round in
 pub fn water_room(row: &Row, from: V, w: &dyn Around, reach: f64) -> Option<V> {
     if row.medium != Medium::Water { return None }

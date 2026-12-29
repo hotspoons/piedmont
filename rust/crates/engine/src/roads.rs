@@ -19,7 +19,19 @@ pub struct Seat { pub at: [f64; 3], pub yaw: f64, pub pitch: f64, pub model: usi
 #[derive(Clone, Copy)]
 pub struct Obstacle { pub x: f64, pub z: f64, pub vx: f64, pub vz: f64, pub length: f64 }
 
+piedmont_tune::knobs! {
+    /// how the traffic drives, against how each of them does by itself
+    pub struct Driving "traffic", "Traffic" in "traffic" {
+        speed: "Speed", "x", [0.2, 2.0, 0.05], 1.0, "How fast they go, against what each makes of the limit.";
+        behind: "Time to the one ahead", "x", [0.3, 3.0, 0.05], 1.0, "How long they stay behind another car, against their own second or two.";
+        gap: "Room in a queue", "x", [0.3, 4.0, 0.05], 1.0, "How far off they stop behind another car, against their own two metres.";
+        bend: "Round bends", "x", [0.2, 3.0, 0.05], 1.0, "How hard they go round them. The speed there goes with its root.";
+        start: "Setting off", "x", [0.3, 3.0, 0.05], 1.0, "How hard they press on when the way is free.";
+    }
+}
 pub struct Roads {
+    /// what somebody has turned of how they drive
+    pub driving: Driving,
     /// who was hit lightly and is out of their lane for a moment
     pub swerves: std::collections::BTreeMap<usize, crate::hits::Swerve>,
     pub t: Traffic, /** where each lay before its last step, and after it: the drivers know a point on the road, and a long one hangs on it by its front axle */ was: Vec<(f64, f64, f64)>, now: Vec<(f64, f64, f64)>, /** where the rear axle of each is */ rear: Vec<[f64; 2]>, left: f64, /** whose turn it is in `gather`, its dice, and who has been taken by somebody */ turn: usize, luck: Rng, taken: BTreeSet<usize>,
@@ -42,7 +54,7 @@ impl Roads {
         let was: Vec<_> = t.d.cars.iter().map(|c| (c.x, c.y, c.yaw)).collect();
         let (cars, shares): (Vec<CarDef>, _) = cars.into_iter().unzip();
         let models = cars.iter().map(|c| [c.size[0] / 2.0, c.size[2] / 2.0, c.size[1] / 2.0]).collect();
-        let mut r = Roads { swerves: Default::default(), now: was.clone(), rear: vec![[f64::NAN; 2]; was.len()], t, was, left: 0.0, turn: 0, luck: Rng::new(seed ^ 0x5bd1), taken: BTreeSet::new(), cars, models, shares, model: vec![0; n], dice: Rng::new(seed ^ 0x3e1), bodies: Default::default(), streets: 0 };
+        let mut r = Roads { driving: Driving::default(), swerves: Default::default(), now: was.clone(), rear: vec![[f64::NAN; 2]; was.len()], t, was, left: 0.0, turn: 0, luck: Rng::new(seed ^ 0x5bd1), taken: BTreeSet::new(), cars, models, shares, model: vec![0; n], dice: Rng::new(seed ^ 0x3e1), bodies: Default::default(), streets: 0 };
         r.model.resize(r.len(), 0);
         for i in 0..r.len() { r.choose(i, built, night) }
         r
@@ -130,6 +142,8 @@ impl Roads {
     pub fn is_empty(&self) -> bool { self.len() == 0 }
     pub fn step(&mut self, dt: f64, player: Option<Obstacle>, people: &[Walker], host: &mut dyn Host) {
         self.left += dt;
+        let k = self.driving;
+        self.t.d.ways = piedmont_core::drivers::Ways { speed: k.speed, behind: k.behind, gap: k.gap, bend: k.bend, start: k.start };
         while self.left >= DT - 1e-9 {
             self.left -= DT;
             self.was.copy_from_slice(&self.now);

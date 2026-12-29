@@ -14,6 +14,11 @@ def said(*a: str | Path, **k) -> str:
     return subprocess.run([str(x) for x in a], check=True, capture_output=True, text=True, **k).stdout
 
 
+def own(maker: str) -> str:
+    """the game's own licence, without its appendix on how others would use it"""
+    return f"Piedmont, by {maker}, is under this licence.\n\n" + (REPO / "LICENSE").read_text().split("   APPENDIX: How to apply")[0].rstrip() + "\n"
+
+
 def crates(target: str, features: list[str]) -> list[dict]:
     """what is compiled into the program, by cargo's own account"""
     tree = said("cargo", "tree", "-p", "piedmont", *features, "--target", target, "-e", "normal", "--prefix", "none", "--format", "{p}", "--locked", cwd=RUST)

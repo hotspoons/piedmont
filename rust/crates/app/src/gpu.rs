@@ -52,10 +52,24 @@ pub fn plain(g: &Gpu, format: wgpu::TextureFormat, can: &Can) -> Scene {
     s.refused = can.as_ref().err().cloned();
     s
 }
+/// Bytes the card has for itself, or a machine whose card has none of its own. None: nobody tells
+#[cfg(target_vendor = "apple")]
+fn has(_: &wgpu::Adapter) -> Option<u64> { let o = std::process::Command::new("/usr/sbin/sysctl").args(["-n", "hw.memsize"]).output().ok()?; String::from_utf8_lossy(&o.stdout).trim().parse().ok() }
+#[cfg(not(target_vendor = "apple"))]
+fn has(a: &wgpu::Adapter) -> Option<u64> {
+    // SAFETY: a question; nothing of the driver's is kept or changed
+    unsafe {
+        let v = a.as_hal::<wgpu::hal::api::Vulkan>()?;
+        let m = v.shared_instance().raw_instance().get_physical_device_memory_properties(v.raw_physical_device());
+        // (1: it is the card's own)
+        m.memory_heaps[..m.memory_heap_count as usize].iter().filter(|h| h.flags.as_raw() & 1 != 0).map(|h| h.size).max()
+    }
+}
 /// Rays draw it from now on, before it has any piece. `does`: their programs, if they are ready
 pub fn traced(g: &Gpu, s: &mut Scene, knobs: &Rc<RefCell<Knobs>>, does: Option<Programs>) {
-    let stuff = piedmont_view::stuff();
-    match piedmont_rays::careful(g, || Rays::new(g, &stuff.shapes, knobs.clone(), does)) {
+    let (stuff, memory) = (piedmont_view::stuff(), has(&g.adapter));
+    println!("rays: {}", memory.map_or("nobody tells how much memory the card has".into(), |m| format!("the card has {} MB", m / 1_000_000)));
+    match piedmont_rays::careful(g, || Rays::new(g, &stuff.shapes, knobs.clone(), does).with(memory)) {
         Ok(r) => { println!("rays: on, by {}, quality {}", g.adapter.get_info().name, knobs.borrow().named().unwrap_or("of its own")); s.tracer = Some(Box::new(r)) }
         Err(e) => { println!("rays: off, for the card refused what they need: {e}; the usual renderer draws"); s.refused = Some(e) }
     }

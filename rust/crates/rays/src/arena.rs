@@ -50,7 +50,9 @@ impl Arena {
         if len == 0 || u64::from(len) * 4 > self.size { return None }
         let mut at = self.chunks.iter_mut().enumerate().find_map(|(i, c)| Some((i, c.1.take(len, step)?)));
         if at.is_none() && self.chunks.len() < self.most {
-            let b = g.device.create_buffer(&wgpu::BufferDescriptor { label: Some("rays: corners"), size: self.size, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::BLAS_INPUT, mapped_at_creation: false });
+            let (b, full) = crate::full(&g.device, || g.device.create_buffer(&wgpu::BufferDescriptor { label: Some("rays: corners"), size: self.size, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::BLAS_INPUT, mapped_at_creation: false }));
+            // (the card has no more: what is there has to do)
+            if full { self.most = self.chunks.len(); println!("rays: the card gave no more than {} MB for the map", self.holds() / 1_000_000); return None }
             self.chunks.push((b, Free(vec![(0, (self.size / 4) as u32)])));
             self.stamp += 1;
             let i = self.chunks.len() - 1;

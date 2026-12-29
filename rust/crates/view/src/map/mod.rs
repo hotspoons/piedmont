@@ -19,7 +19,7 @@ pub use squares::Made;
 use card::{Act, Button};
 use ink::{Kind, Mark, Me, Pen};
 use lens::{follow, turn, Lens, FAR};
-use piedmont_engine::{files::Files, input::Pad, modes::row::Motion, race::Phase, route::Guide, World};
+use piedmont_engine::{files::Files, input::{Input, Pad}, modes::row::Motion, race::Phase, route::Guide, World};
 use piedmont_render::{Gpu, Look, Mesh, Scene};
 use squares::Squares;
 use std::{collections::HashSet, f64::consts::FRAC_PI_2};
@@ -143,15 +143,21 @@ impl Atlas {
         let edge = |i: usize| pressed(&p, i) && !pressed(&was, i);
         // the D-pad's down opens it, unless a game or the player has that for something else; never a trigger
         let free = w.board.menu.is_none() && !w.input.taken("b13");
+        let own = |a: &str| w.input.of(a, true).iter().any(|c| Input::far(&p, c) > 0.5 && Input::far(&was, c) <= 0.5);
+        let (maps, nearer, further, usual) = (own("map"), own("mapIn"), own("mapOut"), own("mapReset"));
         if !self.open {
-            if edge(13) && free && !w.paused && w.site.is_some() { self.hands = Hands::Pad; self.show(w, true); self.rests = true }
+            let here = !w.paused && w.site.is_some();
+            if here && nearer { self.closer(STEP) }
+            if here && further { self.closer(1.0 / STEP) }
+            if here && usual { self.zoom = 1.0 }
+            if (edge(13) && free || maps) && here { self.hands = Hands::Pad; self.show(w, true); self.rests = true }
             // (the button that closed it is not also a jump)
             else if self.rests && p.connected && p.buttons.iter().any(|b| *b > 0.5) { return Pad { connected: true, ..Pad::default() } }
             else { self.rests = false; return p }
         } else {
             self.rests = true;
             if (0..17).any(edge) || p.axes.iter().any(|a| p.connected && a.abs() > 0.3) { self.hands = Hands::Pad }
-            if edge(1) || edge(9) || edge(13) { self.leave(w) }
+            if edge(1) || edge(9) || edge(13) || maps { self.leave(w) }
             else {
                 for i in [0, 2] { if edge(i) { self.pressing(By::Pad(i), self.middle()) } else if !pressed(&p, i) { self.let_up(&By::Pad(i)) } }
                 if edge(3) || edge(11) { self.back(w) }
@@ -334,6 +340,16 @@ impl Atlas {
         v.extend(w.goal().iter().map(|(at, what)| Mark { at: [at[0], -at[1]], kind: Kind::Goal, label: what.clone(), held: true }));
         v.extend(self.goal.map(|at| Mark { at, kind: Kind::Own, label: String::new(), held: true }));
         v
+    }
+    /// can any of it be drawn, or will it never be?
+    pub fn begun(&self) -> bool { self.squares.index.is_some() || self.squares.why.is_some() }
+    /// is anything of it still being made
+    pub fn busy(&self) -> bool { self.squares.busy() }
+    /// for whoever asks how things stand: the races there are and where each begins, metres east and north, or how far the making of them is
+    pub fn races(&self, w: &World) -> serde_json::Value {
+        let (map, asked) = self.squares.stands();
+        let starts: Vec<_> = w.races().into_iter().flat_map(|s| &s.courses).map(|c| serde_json::json!([c.name, c.entry.map(|e| e.at)])).collect();
+        serde_json::json!({ "there": starts.len(), "starts": starts, "rests": w.race_rests(), "wanted": w.wants_races(), "map": map, "asked": asked })
     }
     /// Once a picture, after the world has moved and before it is drawn. `hidden`: something else is in front of the small one.
     pub fn draw(&mut self, g: &Gpu, s: &mut Scene, w: &mut World, size: [u32; 2], dt: f64, hidden: bool) { self.picture(g, s, w, size, dt, hidden, false) }

@@ -26,10 +26,12 @@ pub trait Tracer {
     fn shut(&mut self, _id: [u64; 2], _whole: &[House]) {}
     /// are buildings shown? Said before every picture
     fn houses(&mut self, _g: &Gpu, _on: bool) {}
-    /// Said before pieces are given: which level of the map's tiles they are of, and from where one looks, metres east and south and how high over the ground. The pieces that are to be given once more: they were left out for want of room, and now there is some.
-    fn from(&mut self, _finest: u32, _at: [f64; 3]) -> Vec<(u32, u32)> { vec![] }
+    /// Said before pieces are given: which level of the map's tiles they are of, and from where one looks, metres east and south and how high over the ground. The pieces that are to be given once more (`held`: bytes the scene itself has on the card): they were left out for want of room, and now there is some.
+    fn from(&mut self, _finest: u32, _at: [f64; 3], _held: u64) -> Vec<(u32, u32)> { vec![] }
     /// the pieces whose own ground is left out: the far ground is to be shown there
     fn coarse(&self) -> Vec<(u32, u32)> { vec![] }
+    /// bytes the map's pieces take, and may
+    fn room(&self) -> Option<[u64; 2]> { None }
     /// what is left out of the picture for want of room; none: nothing
     fn short(&self) -> Option<String> { None }
     fn put_far(&mut self, g: &Gpu, key: (u32, u32, u32), ground: &[Corner], photo: &TextureView, cover: &TextureView);
@@ -37,6 +39,8 @@ pub trait Tracer {
     fn show_far(&mut self, s: &[((u32, u32, u32), [bool; 4])]);
     /// Fills `to`, which is `HDR` and `DEPTH`, of `SAMPLES` and as large as `size`, with light and how far it came, as the scene's own passes would. Or why it cannot: the scene draws by itself from then on.
     fn trace(&mut self, g: &Gpu, s: &Shot, seen: &Seen, to: [&TextureView; 2], size: [u32; 2]) -> Result<(), String>;
+    /// its numbers, for a panel
+    fn tuned(&mut self, _f: &mut dyn FnMut(&mut dyn piedmont_tune::Tuned)) {}
     /// bytes on the card
     fn weight(&self) -> u64;
     /// ms, if the card tells: tracing, what comes after it, and from one picture to the next
@@ -60,7 +64,7 @@ impl Scene {
         let rooms = self.room_lamps();
         self.veils.aim(g, s.veils, s.built);
         self.puffs.aim(g, s.eye.eye, &sight, s.puffs);
-        self.lights.aim(g, &self.kit.lamps, s.eye.eye, s.sky.light.lamp[3], self.pieces.values().map(|t| &t.lamps[..]).chain([&rooms[..]]), s.lamps, s.own);
+        self.lights.aim(g, &self.kit.lamps, s.eye.eye, s.sky.light.lamp[3], self.pieces.values().map(|t| &t.lamps[..]).chain([&rooms[..]]), s.lamps, s.own, self.far.lamps as f32);
         let to = self.target.as_ref().unwrap();
         let well = {
             let (frame, samplers, made) = self.kit.seen();

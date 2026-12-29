@@ -133,7 +133,9 @@ impl World {
         }
         // against what cannot break, or did not
         if stopped.is_none() && dot(v, v) > OVER * OVER {
-            stopped = meets(&self.physics, &*shape, &at, v, dt, false, Some(body)).filter(|h| h.1[1].abs() < 0.5).map(|(c, n)| {
+            stopped = meets(&self.physics, &*shape, &at, v, dt, false, Some(body)).filter(|h| h.1[1].abs() < 0.5)
+                // (the front of a loop is as steep as a wall, and is driven up)
+                .filter(|h| !self.stunts().is_some_and(|s| self.physics.colliders.get(h.0).and_then(|c| c.parent()).is_some_and(|b| s.has(b)))).map(|(c, n)| {
                 let l = n[0].hypot(n[2]).max(1e-6);
                 let n = [n[0] / l, 0.0, n[2] / l];
                 (c, n, -dot(v, n), self.solid.who.get(&c).map_or(f64::INFINITY, |w| w.0.y + w.0.high))

@@ -123,6 +123,13 @@ fn meet(r: RayIntersection, o: vec3f, d: vec3f, wide: f32) -> Met {
       let keep = unpack4x8unorm(t.row.b.x).a; if (keep < 0.999) { kept = keep; }
       s = rained_on(soiled(Surface(c0 * c0, normalize(all8s(t, 3u).xyz * turn), fin.x, fin.y, 1.0), at, ng, round(fin.w * 255.0), wide), at);
       glow = c0 * c0 * fin.z * (0.35 + 5.0 * frame.lamp.w); asked = 1u;
+      let part = u32(car_part(u32(round(fin.w * 255.0))));
+      if (part > 0u) {
+        let p = one3(t, 0u, 0u) * t.w.x + one3(t, 1u, 0u) * t.w.y + one3(t, 2u, 0u) * t.w.z;
+        var o = car_look(Car(p, normalize(all8s(t, 3u).xyz), normalize(turn * -d), part, c0 * c0, unpack4x8unorm(t.row.b.x).w, unpack4x8unorm(t.row.b.y).x, max(wide, 1e-4)));
+        // (one surface has one gloss here: a coat's is what is seen of it)
+        o.n = s.n; o.rough = mix(o.rough, 0.05, coat); s = rained_on(o, at); glow = shines;
+      }
     }
     case LEAF_, WOOD_: {
       let marks = unpack4x8unorm(t.row.b.x); let k = (t.row.b.x & 0xffu) * 2u; let kind = flora.kinds[k]; let share_ = flora.kinds[k + 1u].x;
@@ -178,7 +185,7 @@ fn ground_there(t: Tri, p: vec3f, bx: vec2f, by: vec2f, ax: vec3f, ay: vec3f, fa
   let shot = bright(textureSampleGrad(photos[slot], held, uv, ux, uy).rgb); let low = bright(textureSampleGrad(photos[slot], held, uv, ux * 5.66, uy * 5.66).rgb);
   let m = paved(cared(textureSampleGrad(photos[slot + 1u], held, uv, ux, uy), w), low); let about = textureSampleGrad(photos[slot + 1u], held, uv, ux * 8.0, uy * 8.0).r;
   let wide = textureSampleGrad(litter_map, repeated, TURN * w * 0.115 + 0.31, TURN * dx * 0.115, TURN * dy * 0.115).rgb;
-  let s = spot_of(p, n, m, about, wide.g, far, px);
+  let bank = banked(spot_of(p, n, m, about, wide.g, far, px), p, select(9.0, over_water(p, nw), nw < 0.2)); let s = bank.spot;
   var c = mix(shot, low * (0.82 + 0.36 * wide.g), (1.0 - smoothstep(70.0, 240.0, far)) * s.known) * frame.tint.rgb;
   let most = max(c.r, max(c.g, c.b)); c *= select(1.0, (0.3 + (most - 0.3) * 0.25) / most, most > 0.3);
   let lum = dot(c, vec3f(0.3, 0.55, 0.15)); let green = smoothstep(0.0, 0.16, (c.g - 0.5 * c.r - 0.5 * min(c.b, c.g)) / max(lum, 0.02));
@@ -200,7 +207,9 @@ fn ground_there(t: Tri, p: vec3f, bx: vec2f, by: vec2f, ax: vec3f, ay: vec3f, fa
   floor_ = mix(floor_, vec3f(dot(floor_, vec3f(0.3, 0.55, 0.15))) * vec3f(1.02, 0.96, 0.82), clamp(1.5 - 3.6 * patch_, 0.0, 0.6));
   c = mix(c, floor_, min(1.0, s.litter) * s.known);
   if (bed > 0.004) { c = mix(c, stream_bed(p, n, px, bed, kind), smoothstep(0.15, 0.6, bed + 0.25 * (noise(w * 1.7) - 0.5))); }
-  var o = snowed(soaked(Surface(c, n, 1.0, 0.0, 1.0), frame.wet.x, 1.0), p); let sea_ = step(0.75, nw) * painted_sea(shot);
+  if (bank.mud > 0.0) { c = mix(c, shore(p, n, px, nw, floor_), bank.mud); }
+  c *= 1.0 - 0.42 * bank.wet;
+  var o = snowed(soaked(Surface(c, n, mix(1.0, 0.5, bank.wet * bank.mud), 0.0, 1.0), frame.wet.x, 1.0), p); let sea_ = step(0.75, nw) * painted_sea(shot);
   o.colour = mix(o.colour, vec3f(0.010, 0.027, 0.042), sea_); o.rough = mix(o.rough, 0.35, sea_);
   return o;
 }

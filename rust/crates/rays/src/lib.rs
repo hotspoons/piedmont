@@ -45,9 +45,11 @@ pub fn able(a: &wgpu::Adapter) -> Result<(Features, Limits), String> {
     let lacks: Vec<&str> = NEEDS.iter().filter(|n| !has.contains(n.0)).map(|n| n.1).collect();
     let no = |what: String| Err(format!("ray tracing needs a card and a driver with {what}, and {name} has not; the usual renderer draws"));
     if !lacks.is_empty() { return no(lacks.join(", ")) }
+    // (Only the software driver has such small buffers. With twice as many it holds the largest maps, and takes three times as long to make the programs: for whoever has to prove something there.)
+    let many = can.max_storage_buffer_binding_size < 256 << 20 && std::env::var_os("PIEDMONT_RAYS_ROOM").is_some();
     let least = Limits::default().using_minimum_supported_acceleration_structure_values();
     let l = Limits {
-        max_storage_buffers_per_shader_stage: if can.max_storage_buffer_binding_size >= 256 << 20 { CHUNKS as u32 + 5 } else { can.max_storage_buffers_per_shader_stage.clamp(CHUNKS as u32 + 5, MANY as u32 + 5) }, max_acceleration_structures_per_shader_stage: 2, max_binding_array_elements_per_shader_stage: can.max_binding_array_elements_per_shader_stage.clamp(FEW, PHOTOS),
+        max_storage_buffers_per_shader_stage: if many { can.max_storage_buffers_per_shader_stage.clamp(CHUNKS as u32 + 5, MANY as u32 + 5) } else { CHUNKS as u32 + 5 }, max_acceleration_structures_per_shader_stage: 2, max_binding_array_elements_per_shader_stage: can.max_binding_array_elements_per_shader_stage.clamp(FEW, PHOTOS),
         max_storage_buffer_binding_size: can.max_storage_buffer_binding_size.min(1 << 30), max_buffer_size: can.max_buffer_size.min(1 << 30),
         max_tlas_instance_count: least.max_tlas_instance_count.min(can.max_tlas_instance_count), max_blas_primitive_count: least.max_blas_primitive_count.min(can.max_blas_primitive_count), max_blas_geometry_count: least.max_blas_geometry_count.min(can.max_blas_geometry_count),
         ..least
@@ -69,6 +71,8 @@ pub struct Rays {
     /// for what is not there: a buffer, a table of kinds, a picture and a row of them
     none: (Buffer, Buffer, TextureView, TextureView, wgpu::Sampler),
     told: Buffer, /** for a sum there is not, which is written to */ idle: Buffer, /** what is gathered, how large that is, and how far its last rays went */ sum: Option<(Buffer, [u32; 2], TextureView)>, /** what is planted, on its way: the jobs and room for the blades */ sown: Option<[Buffer; 2]>, /** the buffers of corners, and which there were */ chunks: Option<(wgpu::BindGroup, u64)>,
+    /// bytes the card has, and those the usual renderer holds of them
+    has: Option<u64>, held: u64,
     /// how it was set for the last picture
     set: Option<Knobs>,
     /// what the last picture was of, and how many samples it has
@@ -82,7 +86,16 @@ const fn picture(view_dimension: Dim) -> BindingType { BindingType::Texture { sa
 fn storage_picture(format: wgpu::TextureFormat) -> BindingType { BindingType::StorageTexture { access: wgpu::StorageTextureAccess::WriteOnly, format, view_dimension: Dim::D2 } }
 fn see(binding: u32, v: &TextureView) -> Entry<'_> { Entry { binding, resource: Res::TextureView(v) } }
 
+/// Bytes the map's pieces may take: a share of what the card has, without what the usual renderer `held` and what rays take besides
+fn share(has: Option<u64>, share: f32, held: u64) -> u64 { ((has.unwrap_or(FEW_MB) as f64 * f64::from(share) / 100.0) as u64).saturating_sub(held + BESIDES).max(LEAST) }
+/// what a card is taken to have that does not tell; what grass, trees, the pictures of the denoiser and the arena's empty end take; and what a map is given in any case
+const FEW_MB: u64 = 4 << 30;
+const BESIDES: u64 = 400 << 20;
+const LEAST: u64 = 192 << 20;
 impl Rays {
+    /// `memory`: bytes the card has, where somebody knows
+    pub fn with(mut self, memory: Option<u64>) -> Rays { self.has = memory; self.allow(); self }
+    fn allow(&mut self) { let much = self.knobs.borrow().get("memory"); self.world.most = share(self.has, much, self.held) }
     /// `g`: opened with what `able` asked for; `shapes`: all that can stand about, as the scene has it; `does`: its programs, if somebody made them ready (`prepare`), or each is made when it is first asked for
     pub fn new(g: &Gpu, shapes: &Shapes, knobs: Rc<RefCell<Knobs>>, does: Option<Programs>) -> Rays {
         let d = &g.device;
@@ -90,7 +103,7 @@ impl Rays {
         let dot = d.create_texture(&wgpu::TextureDescriptor { label: Some("none"), size: Default::default(), mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba8Unorm, usage: wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[], texture_binding_view_dimension: None });
         let of = |dimension| dot.create_view(&wgpu::TextureViewDescriptor { dimension: Some(dimension), ..Default::default() });
         let none = (buffer("none", 256, wgpu::BufferUsages::STORAGE), buffer("no kinds", 4096, wgpu::BufferUsages::UNIFORM), of(Dim::D2), of(Dim::D2Array), d.create_sampler(&Default::default()));
-        Rays { knobs, world: World::new(g, shapes), grass: Grass::default(), panes: Panes::new(d), does: does.unwrap_or_else(|| Programs::new(g, None)), set: None, none, told: buffer("rays: told", TOLD, wgpu::BufferUsages::UNIFORM), idle: buffer("no sum", 256, wgpu::BufferUsages::STORAGE), sum: None, sown: None, chunks: None, key: 0, gathered: 0, seed: 0, before: None, clock: Clock::new(d, &g.queue), size: [[0; 2]; 2] }
+        Rays { knobs, world: World::new(g, shapes), grass: Grass::default(), panes: Panes::new(d), does: does.unwrap_or_else(|| Programs::new(g, None)), has: None, held: 0, set: None, none, told: buffer("rays: told", TOLD, wgpu::BufferUsages::UNIFORM), idle: buffer("no sum", 256, wgpu::BufferUsages::STORAGE), sum: None, sown: None, chunks: None, key: 0, gathered: 0, seed: 0, before: None, clock: Clock::new(d, &g.queue), size: [[0; 2]; 2] }
     }
     /// what a ray asks of the scene: `more` is the storage the program reads and the one it writes
     fn scene(&self, g: &Gpu, more: [&Buffer; 2], raw: [&TextureView; 4]) -> wgpu::BindGroup {
@@ -173,9 +186,11 @@ impl Tracer for Rays {
     fn shut(&mut self, id: [u64; 2], whole: &[House]) { self.world.shut(id, whole) }
     fn houses(&mut self, g: &Gpu, on: bool) { self.world.houses(g, on) }
     fn keep(&mut self, f: &dyn Fn((u32, u32)) -> bool) { self.world.keep(f) }
-    fn from(&mut self, finest: u32, at: [f64; 3]) -> Vec<(u32, u32)> { self.world.most = self.knobs.borrow().get("memory") as u64 * 1_000_000; self.world.from(finest, at) }
+    fn from(&mut self, finest: u32, at: [f64; 3], held: u64) -> Vec<(u32, u32)> { self.held = held; self.allow(); self.world.from(finest, at) }
+    fn room(&self) -> Option<[u64; 2]> { Some([self.world.takes(), self.world.most()]) }
     fn coarse(&self) -> Vec<(u32, u32)> { self.world.coarse() }
     fn short(&self) -> Option<String> { self.world.short() }
+    fn tuned(&mut self, f: &mut dyn FnMut(&mut dyn piedmont_tune::Tuned)) { f(&mut *self.knobs.borrow_mut()) }
     fn put_far(&mut self, g: &Gpu, key: (u32, u32, u32), ground: &[Corner], photo: &TextureView, cover: &TextureView) { self.world.land(g, key, ground, [photo.clone(), cover.clone()]) }
     fn keep_far(&mut self, f: &dyn Fn((u32, u32, u32)) -> bool) { self.world.keep_far(f) }
     fn show_far(&mut self, s: &[((u32, u32, u32), [bool; 4])]) { self.world.show_far(s) }
@@ -187,9 +202,11 @@ impl Tracer for Rays {
         let [taken, used] = self.world.arena.weight().map(|b| b / 1_000_000);
         let lost = self.world.short().map_or("; 0 parts left over".into(), |s| format!("; {s}"));
         let [own, shared, room] = self.world.pictures;
-        format!("rays: {}, {own} of {room} photographs and {shared} pieces that share one, {used} MB of corners in {taken}, the map {} of {} MB (all of it would take {}, of that {} of corners), about {} MB on the card in all, {} samples in each dot{lost}", self.about(), self.world.takes() / 1_000_000, self.world.most / 1_000_000, self.world.wants()[0] / 1_000_000, self.world.wants()[1] / 1_000_000, self.weight() / 1_000_000, self.gathered)
+        format!("rays: {}, {own} of {room} photographs and {shared} pieces that share one, {used} MB of corners in {taken}, the map {} of {} MB (all of it would take {}, of that {} of corners), about {} MB on the card in all, {} samples in each dot{lost}", self.about(), self.world.takes() / 1_000_000, self.world.most() / 1_000_000, self.world.wants()[0] / 1_000_000, self.world.wants()[1] / 1_000_000, self.weight() / 1_000_000, self.gathered)
     }
 }
+/// Runs what asks the card for room, and says whether it had none.
+pub(crate) fn full<T>(d: &wgpu::Device, f: impl FnOnce() -> T) -> (T, bool) { let s = d.push_error_scope(wgpu::ErrorFilter::OutOfMemory); let v = f(); (v, pollster::block_on(s.pop()).is_some()) }
 /// Runs what asks things of the card, and gives what that had against it.
 pub fn careful<T>(g: &Gpu, f: impl FnOnce() -> T) -> Result<T, String> {
     let scopes = [wgpu::ErrorFilter::Validation, wgpu::ErrorFilter::Internal, wgpu::ErrorFilter::OutOfMemory].map(|w| g.device.push_error_scope(w));
@@ -225,7 +242,7 @@ impl Rays {
         let wind = (!gathers && !s.still).then_some(s.seconds);
         self.world.sways(k.get("wind") as usize);
         self.world.built(g, s.built);
-        self.world.most = k.get("memory") as u64 * 1_000_000;
+        self.allow();
         let mut moved = self.world.stay(g, s.eye.eye, reach, s.still);
         self.plant(g, s, &frame, &flora);
         for _ in 0..3 { moved |= self.world.go(g, s.eye.eye, s.things, s.blocks, seen.fallen, if k.get("smoke") >= 0.5 { s.puffs } else { &[] }, &self.grass, s.sea, wind, k.get("sway") >= 0.5); if self.world.settled() { break } moved |= self.world.stay(g, s.eye.eye, reach, s.still) }
@@ -316,6 +333,12 @@ impl Rays {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_small_card_gives_the_map_less() {
+        let of = |gb: u64, much| super::share(Some(gb << 30), much, 1200 << 20) >> 20;
+        assert!(of(8, 25.0) == 448 && of(16, 25.0) == 2496 && of(16, 20.0) < of(16, 25.0) && of(4, 25.0) == 192);
+        assert_eq!(super::share(None, 25.0, 0), super::share(Some(4 << 30), 25.0, 0));
+    }
     #[test]
     fn a_driver_that_falls_down_is_not_asked() {
         assert!(super::breaks("llvmpipe (LLVM 20.1.2, 128 bits)", "Mesa 25.2.8-0ubuntu0.24.04.5 (LLVM 20.1.2)").is_some());

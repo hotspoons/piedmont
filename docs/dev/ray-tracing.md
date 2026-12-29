@@ -91,7 +91,9 @@ and a triangle; `rows[custom_data + part]` says what the corners of that part me
 
 **What there is room for.** A map may be larger than the card, so what is given its room is chosen by how far off it is:
 
-- *Corners and structures.* `memory` says how many MB the map's pieces may take; an eighth of the arena is kept free for the coarse
+- *Corners and structures.* `memory` is the share of the card's memory the whole game may take while rays are on. The app asks the driver how
+  much there is (Vulkan's own heap; on a Mac all of its memory; where nobody tells, 4 GB are taken for true); what the usual renderer holds and 400 MB for grass, trees and
+  the denoiser go off it, and the rest is the map's. If the card refuses room all the same, the map gets a tenth less than it had. An eighth of the arena is kept free for the coarse
   ground, trees and grass. When a piece finds no room, whatever is farthest makes way: first its ground, streets, water and wires, and the
   coarse ground of the horizon, which is always there, is shown in their place (`Tracer::coarse`, `view/src/far.rs`); its houses
   stay until they are three times as far off as the ground that went. Trees and what stands about always stay. When there is

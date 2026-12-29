@@ -123,6 +123,12 @@ fn job(p: &mut Page, w: &World, mind: &mut Mind, [x, foot, wide]: [f32; 3]) {
     let score = !b.score.is_empty() && b.score != title;
     if score && (!rows.is_empty() || far.is_some()) { rows.push((b.score.clone(), SAND, false)) }
     let end = if score && end.is_empty() && rows.is_empty() { b.score.clone() } else { end };
+    // (a name that is too long for the line it has begins in the one above)
+    let room = inside - p.wide(&end, false) - 4.0 * d - far.as_ref().map_or(0.0, |(way, _)| p.wide(&way.to_string(), true) + 4.0 * d);
+    let mut lines = p.wrap(title, true, room);
+    let title = lines.pop().unwrap_or_default();
+    rows.extend(lines.into_iter().map(|l| (l, WHITE, true)));
+    let title = title.as_str();
     let (high, step) = (15.0 * d, STEP * d);
     let more = if rows.is_empty() { 0.0 } else { rows.len() as f32 * step + 4.0 * d };
     let top = foot - high - more;
@@ -190,7 +196,7 @@ fn page(w: &World, words: &Words, size: [u32; 2], pen: &mut Pen, mind: &mut Mind
         }
         p.amid(y + r + 8.0 * dot, what, WHITE)
     }
-    if let Some(t) = &b.prompt { p.amid(p.size[1] * 0.7, &format!("G   {t}"), SAND) }
+    if let Some(t) = &b.prompt { p.amid(p.size[1] * 0.7, &format!("{}   {t}", menu::key_of(w, "enter")), SAND) }
     for l in words.news.iter().rev().take(4).flat_map(|n| { let mut v = p.wrap(n, false, (most - aside).max(120.0 * dot)); v.reverse(); v }).collect::<Vec<_>>() { p.line(x + SIDE * dot, foot, &l, WHITE, false); foot -= step }
     // all lines of the box are as wide as the widest, so that it is one box
     let wide = words.panel.iter().map(|l| p.wide(l, false)).fold(0.0, f32::max).min(most).ceil();
@@ -220,15 +226,19 @@ fn page(w: &World, words: &Words, size: [u32; 2], pen: &mut Pen, mind: &mut Mind
         p.text(x, y, if m.depth > 0 { "A  choose     B  back" } else { "A  choose     B  close" }, DIM, false);
     }
     menu(&mut p, w, words, size);
+    if let Some(m) = words.menu.filter(|m| m.turns()) { let (at, lines) = m.tuner.sheet(&m.now.tuning, size); sheet(&mut p, at, &lines) }
     p.out
 }
 fn menu(p: &mut Page, w: &World, words: &Words, size: [u32; 2]) {
     let Some(m) = words.menu.filter(|m| m.open) else { return };
-    let dot = p.dot;
     p.rect(0.0, 0.0, p.size[0], p.size[1], [0.0, 0.0, 0.0, 0.35]);
-    let [x, y, wide, h] = m.place(size);
+    sheet(p, m.place(size), &m.lines(w))
+}
+/// lines on a dark sheet: a place and a size in dots of the picture
+fn sheet(p: &mut Page, [x, y, wide, h]: [f32; 4], lines: &[menu::Line]) {
+    let dot = p.dot;
     p.rect(x - 12.0 * dot, y - 10.0 * dot, wide + 24.0 * dot, h + 16.0 * dot, [0.008, 0.012, 0.016, 0.93]);
-    for (i, l) in m.lines(w).iter().enumerate() {
+    for (i, l) in lines.iter().enumerate() {
         let at = y + i as f32 * menu::STEP * dot;
         if l.on { p.rect(x - 6.0 * dot, at - 2.0 * dot, wide + 12.0 * dot, menu::STEP * dot, [SAND[0], SAND[1], SAND[2], 0.1]) }
         let ink = if l.on || l.head { SAND } else { WHITE };

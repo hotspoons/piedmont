@@ -2864,9 +2864,11 @@ dependencies = [
  "piedmont-render",
  "piedmont-sound",
  "piedmont-speaker",
+ "piedmont-tune",
  "piedmont-view",
  "png",
  "pollster",
+ "rapier3d",
  "serde_json",
  "wgpu",
  "windows-sys 0.61.2",
@@ -2888,6 +2890,7 @@ version = "0.0.0"
 dependencies = [
  "piedmont-core",
  "piedmont-os",
+ "piedmont-tune",
  "rapier3d",
  "serde_json",
  "wide",
@@ -2960,6 +2963,7 @@ version = "0.0.0"
 dependencies = [
  "naga",
  "piedmont-render",
+ "piedmont-tune",
  "pollster",
  "serde_json",
  "wgpu",
@@ -2970,6 +2974,7 @@ name = "piedmont-render"
 version = "0.0.0"
 dependencies = [
  "naga",
+ "piedmont-tune",
  "wgpu",
 ]
 
@@ -2992,6 +2997,7 @@ dependencies = [
  "piedmont-core",
  "piedmont-engine",
  "piedmont-mixer",
+ "piedmont-tune",
  "serde_json",
 ]
 
@@ -3011,16 +3017,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "piedmont-tune"
+version = "0.0.0"
+
+[[package]]
 name = "piedmont-view"
 version = "0.0.0"
 dependencies = [
  "ab_glyph",
  "earcut",
  "image",
+ "libc",
  "piedmont-core",
  "piedmont-engine",
  "piedmont-os",
  "piedmont-render",
+ "piedmont-tune",
  "serde_json",
 ]
 

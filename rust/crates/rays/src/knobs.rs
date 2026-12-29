@@ -1,4 +1,5 @@
 //! What can be set, as a table: whoever shows it (a panel, a menu, a script) needs to know nothing of any one of them.
+use piedmont_tune::{Row, Tuned};
 use serde_json::{json, Value};
 
 /// One setting. `step`: 1 for whole numbers, and 1 from 0 to 1 is a switch; `works`: false for one that is kept but changes nothing yet
@@ -20,15 +21,15 @@ pub const KNOBS: [Knob; 15] = [
     knob("beams", "Beams in the air", "In haze and fog, how many places before each dot are asked whether lamps and the sun reach them. 0: the air is as if nothing stood in it.", [0.0, 4.0, 1.0], true),
     knob("denoise", "Denoise strength", "How hard noise is smoothed away; 0 only takes along what earlier pictures found.", [0.0, 1.0, 0.05], true),
     knob("gather", "Still picture", "Goes on gathering light for as long as nothing in the picture changes.", [0.0, 1.0, 1.0], true),
-    knob("memory", "Memory for the map", "How many MB the map's pieces may take on the card for rays. What does not fit is the farthest: its ground is the coarse one then, and at last its houses are gone.", [256.0, 8192.0, 128.0], true),
+    knob("memory", "Share of the memory", "How much of what the card has, in hundredths, the whole game may take while rays are on. What does not fit of the map is the farthest: its ground is the coarse one then, and at last its houses are gone.", [5.0, 80.0, 5.0], true),
 ];
 /// each a value for every one of `KNOBS`, in their order
 pub const PRESETS: [(&str, [f32; 15]); 5] = [
-    ("low", [1.0, 1.0, 0.5, 0.3, 1500.0, 1.0, 1.0, 0.0, 0.5, 0.0, 0.0, 0.0, 1.0, 0.0, 2048.0]),
-    ("medium", [1.0, 2.0, 0.65, 0.5, 3000.0, 1.0, 1.0, 1.0, 1.0, 50.0, 1.0, 1.0, 0.8, 0.0, 3072.0]),
-    ("high", [2.0, 3.0, 0.75, 0.7, 6000.0, 2.0, 1.0, 1.0, 1.0, 100.0, 1.0, 1.0, 0.6, 0.0, 3072.0]),
-    ("ultra", [4.0, 5.0, 1.0, 1.0, 12_000.0, 4.0, 2.0, 1.0, 1.0, 200.0, 1.0, 2.0, 0.4, 0.0, 4096.0]),
-    ("still", [8.0, 8.0, 1.0, 1.0, 12_000.0, 2.0, 2.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 4096.0]),
+    ("low", [1.0, 1.0, 0.5, 0.3, 1500.0, 1.0, 1.0, 0.0, 0.5, 0.0, 0.0, 0.0, 1.0, 0.0, 20.0]),
+    ("medium", [1.0, 2.0, 0.65, 0.5, 3000.0, 1.0, 1.0, 1.0, 1.0, 50.0, 1.0, 1.0, 0.8, 0.0, 25.0]),
+    ("high", [2.0, 3.0, 0.75, 0.7, 6000.0, 2.0, 1.0, 1.0, 1.0, 100.0, 1.0, 1.0, 0.6, 0.0, 35.0]),
+    ("ultra", [4.0, 5.0, 1.0, 1.0, 12_000.0, 4.0, 2.0, 1.0, 1.0, 200.0, 1.0, 2.0, 0.4, 0.0, 50.0]),
+    ("still", [8.0, 8.0, 1.0, 1.0, 12_000.0, 2.0, 2.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 50.0]),
 ];
 
 /// What was chosen. It is off until somebody turns it on.
@@ -84,9 +85,35 @@ impl Knobs {
         v
     }
 }
+/// 0.65 and not 0.6499999761581421
+const fn plain(v: f32) -> f64 { ((v as f64 * 1000.0) + 0.5) as i64 as f64 / 1000.0 }
+/// the same table as the tuning panel wants it
+static ROWS: [Row; 15] = {
+    let mut v = [Row { key: "", name: "", unit: "", range: [0.0; 3], base: 0.0, help: "", scene: "rays" }; 15];
+    let mut i = 0;
+    while i < 15 { let k = &KNOBS[i]; v[i] = Row { key: k.key, name: k.name, unit: "", range: [plain(k.least), plain(k.most), plain(k.step)], base: plain(PRESETS[1].1[i]), help: k.help, scene: "rays" }; i += 1 }
+    v
+};
+static SETS: [[f64; 15]; 5] = {
+    let mut v = [[0.0; 15]; 5];
+    let mut i = 0;
+    while i < 75 { v[i / 15][i % 15] = plain(PRESETS[i / 15].1[i % 15]); i += 1 }
+    v
+};
+static NAMED: [(&str, &[f64]); 5] = [(PRESETS[0].0, &SETS[0]), (PRESETS[1].0, &SETS[1]), (PRESETS[2].0, &SETS[2]), (PRESETS[3].0, &SETS[3]), (PRESETS[4].0, &SETS[4])];
+impl Tuned for Knobs {
+    fn id(&self) -> &'static str { "rays" }
+    fn title(&self) -> &'static str { "Ray tracing" }
+    fn rows(&self) -> &'static [Row] { &ROWS }
+    fn get(&self, key: &str) -> Option<f64> { Self::at(key).ok().map(|i| plain(self.values[i])) }
+    fn set(&mut self, key: &str, v: f64) { let _ = Knobs::set(self, key, v as f32); }
+    fn presets(&self) -> &'static [(&'static str, &'static [f64])] { &NAMED }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_panel_can_turn_every_one() { assert_eq!(piedmont_tune::faults(&mut Knobs::default()), Vec::<String>::new()) }
     #[test]
     fn what_was_chosen_is_read_again() {
         let mut k = Knobs::default();

@@ -74,14 +74,16 @@ fn asphalt(v: Lay, d: Dot) -> vec3f {
   var c = mix(binder, chip, clamp(st.g * mix(0.22, 1.15, age), 0.0, 1.0));
   var relief = mix(0.45, 0.95, age);
   // large clouds of older and newer sun, loads of the plant, and rain dried off
-  c *= 1.0 + (m1.r - 0.5) * 0.36 + (m2.g - 0.5) * 0.2 + (streak.g - 0.5) * 0.34 * in_lane;
+  c *= 1.0 + (m1.r - 0.5) * 0.28 + (m2.g - 0.5) * 0.2 + (streak.g - 0.5) * 0.12 * in_lane;
   // tyres polish the stone and pump the fines out: paler and smoother on an old mat, darker on a new
-  c *= 1.0 + wheel * mix(-0.14, 0.2, smoothstep(0.2, 0.6, age)) * (0.35 + 0.95 * drag);
+  c *= 1.0 + wheel * mix(-0.10, 0.13, smoothstep(0.2, 0.6, age)) * (0.6 + 0.6 * drag);
   relief *= 1.0 - 0.5 * wheel;
-  c *= 1.0 - 0.42 * oil;
+  c *= 1.0 - 0.24 * oil;
   // drops of it, where they stand and wait or shake over a joint
-  let blot = smoothstep(0.80, 0.9, m2.a * 0.45 + streak.a * 0.25 + 0.42 * drip * drag);
-  c *= 1.0 - 0.45 * blot * drip * open * (1.0 - smoothstep(0.03, 0.12, px));
+  if (drip > 0.15 && px < 0.12) {
+    let q = textureSampleGrad(wear_map, repeated, d.w * 0.29, vec2f(px * 0.29, 0), vec2f(0, px * 0.29));
+    c *= 1.0 - 0.3 * smoothstep(0.71, 0.75, q.g * 0.5 + m2.a * 0.15 + 0.3 * drip * (0.3 + 0.7 * drag)) * open * (1.0 - smoothstep(0.03, 0.12, px));
+  }
   rough = 0.94 - 0.08 * wheel - 0.10 * oil;
   low = 0.5 * wheel * (1.0 - smoothstep(0.05, 0.3, px));
   // rubber laid by somebody in a hurry: two dark bands for some metres, now and then
@@ -135,11 +137,15 @@ fn asphalt(v: Lay, d: Dot) -> vec3f {
       let far = select(6.7, 11.0, k == 0); let so = s + f32(k) * 3.3;
       let ct = floor(so / far); let hc = hash2(vec2f(ct, own + 41.0 + f32(k) * 7.0));
       let n = textureSampleGrad(wear_map, repeated, vec2f(lat / 11.0, seed * 5.0 + ct * 0.137), vec2f(d.pl / 11.0, 0), vec2f(0));
-      let dt = so - (ct + 0.25 + 0.5 * hc.x) * far - (n.r - 0.5) * 1.9 - (n.a - 0.5) * 0.12;
+      let dt = so - (ct + 0.25 + 0.5 * hc.x) * far - (n.r - 0.5) * 1.1 - (m2.r - 0.5) * 0.22 - (m2.a - 0.5) * 0.05;
       let there = step(hc.y, how.z * (0.45 + 0.6 * age) * select(0.6, 1.0, k == 0));
       // (from one side, as far as it got)
       let got = select(1.0, smoothstep(0.0, 0.4, (fract(hc.y * 37.0) * 1.4 + 0.2) * width - select(across, width - across, hc.x > 0.5)), hc.x < 0.7);
-      if (poured_ && k == 0) { tar = max(tar, there * got * line(dt, 0.022 + 0.034 * m2.a + 0.012 * n.g, d.ps) * smoothstep(0.12, 0.3, m2.r + 0.12)); }
+      if (poured_ && k == 0) { tar = max(tar, there * got * line(dt, 0.009 + 0.017 * m2.a, d.ps) * smoothstep(0.12, 0.3, m2.r + 0.12)); }
+      // some way along it splits, and the arm runs out
+      let arm = (across - (0.15 + 0.5 * hc.x) * width) * select(-1.0, 1.0, hc.x > 0.35); let long = 1.2 + 3.0 * fract(hc.y * 91.0);
+      let split = line(dt - arm * (0.35 + 0.5 * hc.y) - (m2.g - 0.5) * 0.2, 0.002 + 0.004 * m2.a, d.ps) * step(0.0, arm) * (1.0 - smoothstep(long * 0.7, long, arm));
+      hole = max(hole, there * split);
       hole = max(hole, there * got * line(dt, 0.002 + 0.007 * n.g * age, d.ps) * select(1.0, 0.75, poured_));
     }
     // the paver's seam at every lane line, opening with age, and the one a wheel's width off the edge
@@ -147,9 +153,10 @@ fn asphalt(v: Lay, d: Dot) -> vec3f {
     let ds = lat - floor(lat / LANE + 0.5) * LANE - 0.27 - (w1.a - 0.5) * 0.09;
     let seam = line(ds, 0.003 + 0.012 * age * m2.a, d.pl) * step(0.4, edge) * smoothstep(0.3, 0.7, age) * open;
     hole = max(hole, seam * smoothstep(0.3, 0.6, w1.g));
+    if (poured_) { tar = max(tar, line(ds, 0.008 + 0.014 * m2.a, d.pl) * step(0.4, edge) * smoothstep(0.35, 0.6, age) * open * smoothstep(0.50, 0.56, w1.r)); }
     let da = edge - 0.75 - (w1.r - 0.5) * 1.1 - (m2.a - 0.5) * 0.06;
     let along = line(da, 0.003 + 0.009 * m2.g, d.pl) * open * smoothstep(0.45, 0.62, w1.g + 0.3 * (how.z - 0.5));
-    if (poured_) { tar = max(tar, line(da, 0.02 + 0.03 * m2.a, d.pl) * open * smoothstep(0.55, 0.62, w1.g + 0.25 * (how.z - 0.5))); }
+    if (poured_) { tar = max(tar, line(da, 0.009 + 0.016 * m2.a, d.pl) * open * smoothstep(0.55, 0.62, w1.g + 0.25 * (how.z - 0.5))); }
     hole = max(hole, along);
     // manholes and valve boxes: a cast cover in its ring, in a collar of newer asphalt
     let cm = floor(s / 57.0); let hm = hash2(vec2f(cm, own + 73.0));
@@ -176,7 +183,7 @@ fn asphalt(v: Lay, d: Dot) -> vec3f {
     if (v.lane.x == 0.0 && open == 0.0) {
       let poured_there = smoothstep(0.35, 0.5, textureSampleGrad(wear_map, repeated, d.w / 41.0, vec2f(px / 41.0, 0), vec2f(0, px / 41.0)).r);
       let far = (m2.b - 0.003) * 0.55;
-      tar = max(tar, line(far, 0.016 + 0.024 * m2.a, px) * poured_there);
+      tar = max(tar, line(far, 0.010 + 0.015 * m2.a, px) * poured_there);
       hole = max(hole, line(far, 0.003 + 0.004 * m2.g, px) * 0.85);
     }
     c = mix(c, vec3f(0.021, 0.021, 0.022) * (1.0 + 0.8 * m2.a), tar * 0.86);
@@ -255,7 +262,7 @@ fn poured(v: Lay, d: Dot, what: u32) -> vec3f {
   let lip = (hash(id + 11.0) - 0.5) * 2.0;
   let border = line(e.y, 0.05, d.ps);
   c *= 1.0 + 0.10 * (border - line(e.y, 0.012, d.ps));
-  tilt.y += select(-1.0, 1.0, first) * -0.35 * line(e.y - 0.009, 0.007, d.ps) * d.near;
+  tilt.y += select(-1.0, 1.0, first) * -0.10 * line(e.y - 0.009, 0.007, d.ps) * d.near;
   c *= 1.0 - 0.22 * max(0.0, lip) * line(e.y - 0.014, 0.022, d.ps) * select(0.0, 1.0, first);
   var gap = max(line(e.y, 0.006, d.ps), line(e.x, 0.006, d.pl));
   // a corner that broke off, and the cracks that run through a flag from there
@@ -368,8 +375,12 @@ fn dot_of(kind: u32, w: vec2f, dx: vec2f, dy: vec2f, r: vec2f, across: f32) -> D
   let far = select(64.0, 32.0, flags); let near = select(16.0, 4.0, flags);
   d.m1 = textureSampleGrad(wear_map, repeated, w / far, dx / far, dy / far);
   d.m2 = textureSampleGrad(wear_map, repeated, w / near, dx / near, dy / near);
-  d.near = 1.0 - smoothstep(0.012, 0.03, d.px);
-  d.st = vec4f(0.5, 0.42, 0.5, 0.5);
+  // (seen aslant a dot is long and still narrow: across, the stones can be told for longer)
+  let mean = sqrt(max(length(dx) * length(dy), 1e-8));
+  d.near = 1.0 - smoothstep(0.012, 0.034, mean);
+  // from where no stone can be told any more there is still the grain of many
+  let grain = select(0.5, textureSampleGrad(wear_map, repeated, w * 0.9, dx * 0.9, dy * 0.9).a, d.near < 1.0) - 0.5;
+  d.st = vec4f(0.5 + grain, 0.42 + 0.8 * grain, 0.5, 0.5);
   if (d.near > 0.0) { d.st = mix(d.st, stone(w * STONES, dx * STONES, dy * STONES, d.m2.r), d.near); }
   return d;
 }

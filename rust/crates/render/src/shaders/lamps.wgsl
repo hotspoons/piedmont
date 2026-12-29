@@ -39,7 +39,9 @@ fn lamps_round(at: vec3f) -> vec3f {
   return out;
 }
 /// what falls on something that is seen as a whole and throws it about: grass, leaves, water
-fn lamps_on(at: vec3f, n: vec3f) -> vec3f {
+fn lamps_on(at: vec3f, n: vec3f) -> vec3f { return lamps_over(at, n, 1.0); }
+/// `round`: how far round it a lamp still reaches, 0 not past its edge, 1 to its very back
+fn lamps_over(at: vec3f, n: vec3f, round: f32) -> vec3f {
   let c = lamp_cell(at); var out = vec3f(0);
   if (c < 0) { return out; }
   for (var i = 0; i < 16; i++) {
@@ -48,7 +50,7 @@ fn lamps_on(at: vec3f, n: vec3f) -> vec3f {
     let l = lamps.all[k - 1u];
     if (l.at.w < 0.0) { continue; }
     let w = lamp_way(l, at);
-    out += l.colour.rgb * w.w * (dot(n, w.xyz) * 0.5 + 0.5);
+    out += l.colour.rgb * w.w * max((dot(n, w.xyz) + round) / (1.0 + round), 0.0);
   }
   return out;
 }

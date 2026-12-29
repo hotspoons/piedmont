@@ -1,7 +1,7 @@
 //! What lies on a map's ground and does not change: its roads, drives, walks, houses and what the land is used for.
 //! `x` is metres east, `z` metres south. It is read once and shared by whoever stands on it and whoever draws it.
 use piedmont_core::Long;
-use crate::{bridge::{Bridges, Deck, Decks}, files::{breath, Work}, lots::{Lot, Paved}, part::{Part, Poi}, power::Power, stand::Stood, tunnel::Dry};
+use crate::{bridge::{Bridges, Deck, Decks}, files::{looked, breath, Work}, lots::{Lot, Paved}, part::{Part, Poi}, power::Power, stand::Stood, tunnel::Dry};
 use serde_json::Value;
 use std::{collections::{HashMap, HashSet}, fmt::Write, ops::Deref, sync::Arc};
 
@@ -129,28 +129,35 @@ impl Ways {
         Ways { all, near }
     }
     /// The squares within `reach` of the one a place is in, the nearest first or nearly, and how far off each begins at least.
-    fn round(&self, x: f64, z: f64, reach: i32) -> impl Iterator<Item = (f64, &Square)> + '_ {
+    fn round(&self, x: f64, z: f64, reach: i32) -> impl Iterator<Item = (f64, &Square)> + '_ { (0..=reach).flat_map(move |r| self.ring(x, z, r)) }
+    /// one ring of them, `r` squares off
+    fn ring(&self, x: f64, z: f64, r: i32) -> impl Iterator<Item = (f64, &Square)> + '_ {
         let (cx, cz) = (cell(x), cell(z));
         let gap = move |v: f64, c: i32, i: i32| match i { 0 => 0.0, i if i < 0 => v - f64::from(c + i + 1) * CELL, _ => f64::from(c + i) * CELL - v };
-        (0..=reach).flat_map(move |r| (-r..=r).flat_map(move |i| (-r..=r).step_by(if i.abs() == r { 1 } else { 2 * r.max(1) as usize }).map(move |k| (i, k)))).filter_map(move |(i, k)| self.near.get(&(cx + i, cz + k)).map(|q| (gap(x, cx, i).max(gap(z, cz, k)), q)))
+        (-r..=r).flat_map(move |i| (-r..=r).step_by(if i.abs() == r { 1 } else { 2 * r.max(1) as usize }).map(move |k| (i, k))).filter_map(move |(i, k)| self.near.get(&(cx + i, cz + k)).map(|q| (gap(x, cx, i).max(gap(z, cz, k)), q)))
     }
     /// which have any of themselves in the squares within `reach` of a place
     pub fn within(&self, x: f64, z: f64, reach: f64) -> std::collections::BTreeSet<usize> { self.round(x, z, (reach / CELL).ceil() as i32).flat_map(|q| q.1.all.iter().map(|s| s.who as usize)).collect() }
     /// the one whose edge is nearest, among those that `may`, within 32 m of it
-    pub fn edge(&self, x: f64, z: f64, may: impl Fn(usize) -> bool) -> Option<Hit> { self.nearest(x, z, may, true) }
+    pub fn edge(&self, x: f64, z: f64, may: impl Fn(usize) -> bool) -> Option<Hit> { self.nearest(x, z, CELL, may, true) }
+    /// The same for who only wants to know of what lies within `reach` of its edge, 32 m at most. That is much less work: most who ask mean a metre or two, and ask some hundred thousand times for a tile.
+    pub fn edge_in(&self, x: f64, z: f64, reach: f64, may: impl Fn(usize) -> bool) -> Option<Hit> { self.nearest(x, z, reach, may, true) }
     /// the same of what lies beside a road and not past its end: a road ends in the middle of the one it comes to, and is not beyond it
-    pub fn beside(&self, x: f64, z: f64, may: impl Fn(usize) -> bool) -> Option<Hit> { self.nearest(x, z, may, false) }
-    fn nearest(&self, x: f64, z: f64, may: impl Fn(usize) -> bool, past: bool) -> Option<Hit> {
+    pub fn beside(&self, x: f64, z: f64, may: impl Fn(usize) -> bool) -> Option<Hit> { self.nearest(x, z, CELL, may, false) }
+    /// and that within `reach`
+    pub fn beside_in(&self, x: f64, z: f64, reach: f64, may: impl Fn(usize) -> bool) -> Option<Hit> { self.nearest(x, z, reach, may, false) }
+    fn nearest(&self, x: f64, z: f64, reach: f64, may: impl Fn(usize) -> bool, past: bool) -> Option<Hit> {
         let mut best: Option<Hit> = None;
         for (gap, q) in self.round(x, z, 1) {
-            // (nothing in it can be nearer than what there is)
-            if best.is_some_and(|b| gap - q.wide > b.d) { continue }
+            // (nothing in it can be nearer than what there is, or near enough)
+            if gap - q.wide > best.map_or(reach, |b| b.d) { looked(1); continue }
+            looked(1 + q.all.len());
             for s in &q.all {
                 let (ux, uz) = (x - s.a[0], z - s.a[1]);
                 let (along, right) = (ux * s.dir[0] + uz * s.dir[1], uz * s.dir[0] - ux * s.dir[1] - s.off);
                 let on = along.clamp(0.0, s.len);
                 let to2 = right * right + (along - on) * (along - on);
-                let most = best.map_or(CELL, |b| b.d) + s.half;
+                let most = best.map_or(reach, |b| b.d) + s.half;
                 if most < 0.0 || to2 > most * most { continue }
                 if !past && (along < -0.01 && s.ends[0] || along > s.len + 0.01 && s.ends[1]) { continue }
                 let (who, to) = (s.who as usize, to2.sqrt());
@@ -161,6 +168,7 @@ impl Ways {
     }
     /// the way one of them runs where its line is nearest to a place, if that is within `reach`
     pub fn line_of(&self, who: usize, p: P, reach: f64) -> Option<P> {
+        looked(self.all[who].line.len());
         self.all[who].line.windows(2).filter_map(|w| {
             let (d, l) = ([w[1][0] - w[0][0], w[1][1] - w[0][1]], (w[1][0] - w[0][0]).long(w[1][1] - w[0][1]).max(1e-9));
             let d = [d[0] / l, d[1] / l];
@@ -172,15 +180,17 @@ impl Ways {
     /// the one whose line is nearest, within `reach` of it
     pub fn line(&self, x: f64, z: f64, reach: f64) -> Option<Hit> {
         let mut best: Option<Hit> = None;
-        for (gap, q) in self.round(x, z, (reach / CELL).ceil() as i32) {
-            if gap > best.map_or(reach, |b| b.to) { continue }
+        // (ring after ring of squares, until none of a ring can be nearer than what there is)
+        for r in 0..=(reach / CELL).ceil() as i32 { if best.is_some_and(|b| f64::from(r - 1) * CELL > b.to) { break } for (gap, q) in self.ring(x, z, r) {
+            if gap > best.map_or(reach, |b| b.to) { looked(1); continue }
+            looked(1 + q.all.len());
             for s in &q.all {
                 let on = ((x - s.a[0]) * s.dir[0] + (z - s.a[1]) * s.dir[1]).clamp(0.0, s.len);
                 let at = [s.a[0] + s.dir[0] * on, s.a[1] + s.dir[1] * on];
                 let to = (at[0] - x).long(at[1] - z);
                 if to <= reach && best.is_none_or(|b| to < b.to) { best = Some(Hit { who: s.who as usize, d: to - s.half, to, at, dir: s.dir }) }
             }
-        }
+        } }
         best
     }
 }
@@ -364,10 +374,14 @@ impl Plan {
     pub fn inside(&self, x: f64, z: f64, pad: f64) -> bool { self.homes(x, z, 250.0).filter(|b| (b.mid[0] - x).abs() < 250.0 && (b.mid[1] - z).abs() < 250.0).any(|b| within(&b.ring, x, z) || (pad > 0.0 && from_ring(&b.ring, x, z) < pad)) }
     /// metres past the edge of the nearest pavement, less than nothing on it; none: nowhere near one
     pub fn edge(&self, x: f64, z: f64) -> Option<f64> { match (self.kerb(x, z), self.paths.edge(x, z, |_| true).map(|h| h.d)) { (Some(a), Some(b)) => Some(a.min(b)), (a, b) => a.or(b) } }
+    /// the same within `reach`, which is less work (`Ways::edge_in`)
+    pub fn edge_in(&self, x: f64, z: f64, reach: f64) -> Option<f64> { let road = self.kerb_in(x, z, reach); self.paths.edge_in(x, z, road.unwrap_or(reach), |_| true).map(|h| h.d).or(road) }
     /// is it a car park there?
     pub fn parked(&self, x: f64, z: f64) -> bool { self.paved.has(x, z) }
     /// the same of roads alone, whatever drives and alleys there are
     pub fn kerb(&self, x: f64, z: f64) -> Option<f64> { self.roads.edge(x, z, |_| true).map(|h| h.d) }
+    /// and that within `reach`
+    pub fn kerb_in(&self, x: f64, z: f64, reach: f64) -> Option<f64> { self.roads.edge_in(x, z, reach, |_| true).map(|h| h.d) }
 }
 
 /// Every road: the one the map was baked along, which the manifest keeps apart, and the rest.

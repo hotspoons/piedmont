@@ -16,6 +16,25 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) 
 /// Open water past the map is painted one blue, bluer than any ground (bake/piedmont_bake/outer.py SEA): how much of a dot is that.
 fn painted_sea(c: vec3f) -> f32 { return smoothstep(1.9, 3.2, c.b / max(c.r, 0.002)) * smoothstep(1.02, 1.22, c.b / max(c.g, 0.002)) * (1.0 - smoothstep(0.12, 0.2, c.b)); }
 
+/// The mud of a shore, with what the water left on it. `told`: how high it lies over its pond, as its corners have it; `floor_`: the litter that lies there
+fn shore(p: vec3f, n: vec3f, px: f32, told: f32, floor_: vec3f) -> vec3f {
+  let w = p.xz;
+  var mud = stream_bed(p, n, px, 0.6, 0.0); let near_ = 1.0 - smoothstep(0.02, 0.12, px);
+  // what the water left on it: lines of twigs and leaves along its edge, pebbles, and hollows that stay dark
+  let drift = smoothstep(0.5, 0.72, noise(w * 1.3 + 6.0) * 0.45 + noise(vec2f(over_water(p, told) * 22.0, noise(w * 0.4) * 5.0)) * 0.55);
+  mud = mix(mud, floor_ * 0.8, 0.6 * drift);
+  let hollow = noise(w * 4.3) * 0.5 + noise(w * 11.0) * 0.3 + noise(w * 27.0) * 0.2; mud *= mix(1.0, 0.62 + 0.76 * smoothstep(0.25, 0.7, hollow), near_);
+  // (in some places many, of every size, and in others none)
+  let many = smoothstep(0.42, 0.75, noise(w * 0.21 + 77.0) * 0.6 + noise(w * 0.8 + 13.0) * 0.4);
+  for (var i = 0; i < 3; i++) {
+    let q = (w + 0.03 * vec2f(noise(w * 17.0), noise(w * 17.0 + 9.0))) * vec3f(5.0, 11.0, 21.0)[i]; let cell = floor(q); let stone = hash(cell + f32(i) * 19.0); let h = hash2(cell + 3.0);
+    var d = fract(q) - 0.3 - 0.4 * h; d.x *= 0.7 + 0.8 * fract(stone * 91.0); let r = 0.1 + 0.2 * fract(stone * 23.0);
+    let on = step(1.0 - 0.55 * many, stone) * (1.0 - smoothstep(r * 0.8, r, length(d))) * near_;
+    mud = mix(mud, mix(vec3f(0.085, 0.078, 0.066), vec3f(0.17, 0.15, 0.12), fract(stone * 57.0)) * (0.7 + 0.5 * clamp(0.5 - d.y / r, 0.0, 1.0)), on * 0.9);
+  }
+  return mud;
+}
+
 @fragment fn fragment(v: V) -> @location(0) vec4f {
   let p = v.at; let n = normalize(v.n.xyz); let w = p.xz;
   let dx = dpdx(w); let dy = dpdy(w); let px = max(length(dx), length(dy));
@@ -25,7 +44,7 @@ fn painted_sea(c: vec3f) -> f32 { return smoothstep(1.9, 3.2, c.b / max(c.r, 0.0
   let about = textureSampleBias(cover_map, held, v.uv, 3.0).r;
   let wide = textureSample(litter_map, repeated, TURN * w * 0.115 + 0.31).rgb;
   let far = distance(frame.eye.xyz, p);
-  let s = spot_of(p, n, m, about, wide.g, far, px);
+  let bank = banked(spot_of(p, n, m, about, wide.g, far, px), p, select(9.0, over_water(p, v.n.w), v.n.w < 0.2)); let s = bank.spot;
 
   // near by the shadows of whatever stood there are taken out of the photograph
   var c = mix(shot, low * (0.82 + 0.36 * wide.g), (1.0 - smoothstep(70.0, 240.0, far)) * s.known) * frame.tint.rgb;
@@ -56,11 +75,13 @@ fn painted_sea(c: vec3f) -> f32 { return smoothstep(1.9, 3.2, c.b / max(c.r, 0.0
   floor_ = mix(floor_, vec3f(dot(floor_, vec3f(0.3, 0.55, 0.15))) * vec3f(1.02, 0.96, 0.82), clamp(1.5 - 3.6 * patch_, 0.0, 0.6));
   c = mix(c, floor_, min(1.0, s.litter) * s.known);
   if (v.bed > 0.004) { c = mix(c, stream_bed(p, n, px, v.bed, v.kind), smoothstep(0.15, 0.6, v.bed + 0.25 * (noise(w * 1.7) - 0.5))); }
-  // the sea's own shore: mud under it, and dark as far up as it laps
-  let over = p.y - tide_at(w);
-  if (over < 0.6 && v.n.w < 0.2) { let ragged = 0.1 * noise(w * 0.6) + 0.05 * noise(w * 3.0); c = mix(c, stream_bed(p, n, px, 1.0, 0.0), 1.0 - smoothstep(0.02, 0.12, over - ragged)); c *= mix(0.62, 1.0, smoothstep(0.05, 0.22, over - 2.0 * ragged)); }
+  // the shore of the sea and of ponds: mud and stones under it, and dark as far up as it laps
+  if (bank.mud > 0.0) {
+    c = mix(c, shore(p, n, px, v.n.w, floor_), bank.mud);
+  }
+  c *= 1.0 - 0.42 * bank.wet;
   // (earth drinks what falls: it is darker and does not shine)
-  var o = snowed(soaked(Surface(c, n, 1.0, 0.0, 1.0), frame.wet.x, 1.0), p);
+  var o = snowed(soaked(Surface(c, n, mix(1.0, 0.5, bank.wet * bank.mud), 0.0, 1.0), frame.wet.x, 1.0), p);
   // (the same water as the sea near by is, whatever the photograph's blocks made of it, in every season)
   let sea = step(0.75, v.n.w) * painted_sea(shot);
   let sun = sunlit(p, n); var out = lit(o, p, sun);

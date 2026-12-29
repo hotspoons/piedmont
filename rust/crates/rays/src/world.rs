@@ -109,7 +109,7 @@ pub struct World {
     pub arena: Arena, tiles: BTreeMap<(u32, u32), Tile>, lands: BTreeMap<(u32, u32, u32), Land>, shown: Vec<((u32, u32, u32), [bool; 4])>, far: Option<Rc<Span>>, grids: BTreeMap<(u64, usize), Rc<Span>>,
     kinds: Vec<Option<Kind>>, shapes: Vec<Option<Mesh>>, reach: Vec<f32>, cube: Option<Mesh>, /** the same for smoke, asked at every ray */ ball: Option<Mesh>, /** another whenever a piece's walls are */ pub walls: u64, /** while buildings are hidden */ none: Option<Rc<Span>>,
     /// the photographs and what grows on them, by the number in a row
-    pub photos: Vec<[wgpu::TextureView; 2]>, /** how many there may be */ pairs: usize, /** how many have their own, how many look at another's, and how many there may be */ pub pictures: [usize; 3], /** the level of the map's own pieces */ finest: u32, /** where one looks from: east, south, and how high over the ground */ at: [f64; 3], /** bytes the map's pieces may take */ pub most: u64, /** grass found no room */ pub tight: bool, /** more stands about than a card can number */ over: bool, /** another whenever they are */ pub stamp: u64,
+    pub photos: Vec<[wgpu::TextureView; 2]>, /** how many there may be */ pairs: usize, /** how many have their own, how many look at another's, and how many there may be */ pub pictures: [usize; 3], /** the level of the map's own pieces */ finest: u32, /** where one looks from: east, south, and how high over the ground */ at: [f64; 3], /** bytes the map's pieces may take, and may since the card once had no more */ pub most: u64, ceiling: u64, /** grass found no room */ pub tight: bool, /** more stands about than a card can number */ over: bool, /** another whenever they are */ pub stamp: u64,
     /// what stays and what does not, and how many places each has room for
     pub still: Option<wgpu::Tlas>, room: u32, pub near: Option<wgpu::Tlas>, near_room: u32,
     /// The first rows are of what is in `near`, as many as there is room for, then come those of what stays.
@@ -118,7 +118,7 @@ pub struct World {
     chosen: Option<([f64; 3], f32)>, /** when that was, how long it took, ms, and how often it has been done */ built: Option<Instant>, pub took: f64, pub times: u32, /** what `near` was made of, as one number */ moving: u64, pub count: [usize; 2],
     /// Where the first rows' things are, which shape each has, and the same of the picture before: how a thing moved is asked by its number.
     placed: Vec<(u32, [f32; 12])>, /** trees that are near enough to be seen moving in the wind, by their piece */ sway: Vec<((u32, u32), u32)>, /** how many of them there may be */ pub swaying: usize, pub was: wgpu::Buffer, /** they have not moved since `was` was written */ rests: bool, pub movers: u32,
-    sea: Option<Mesh>, /** pieces of the ground that are new: at, and how far from there */ pub turned: Vec<([f32; 3], f32)>, /** its numbers are elsewhere now, and it cannot wait */ must: bool, /** corners of walls that are nothing from now on, or something again, by their tile */ torn: BTreeMap<(u32, u32), Vec<(u32, u32, Option<Vec<House>>)>>, hollow: BTreeMap<[u64; 2], Hollow>, /** another whenever a door or a road in the air is */ hung: u64, /** roads somebody built, and which */ roads: (Option<Mesh>, u64), /** room of what is gone from the map, and may still be met by a ray until what stays is put together again */ given: Vec<Span>,
+    sea: Option<Mesh>, /** pieces of the ground that are new: at, and how far from there */ pub turned: Vec<([f32; 3], f32)>, /** its numbers are elsewhere now, and it cannot wait */ must: bool, /** corners of walls and wires that are nothing from now on, or walls that are something again, by their tile, and which of the two */ torn: BTreeMap<(u32, u32), Vec<(u32, u32, u32, Option<Vec<House>>)>>, hollow: BTreeMap<[u64; 2], Hollow>, /** another whenever a door or a road in the air is */ hung: u64, /** roads somebody built, and which */ roads: (Option<Mesh>, u64), /** room of what is gone from the map, and may still be met by a ray until what stays is put together again */ given: Vec<Span>,
     pub triangles: u64, /** what found no room */ pub lost: u32,
 }
 fn blas(g: &Gpu, a: &Arena, parts: &[Part]) -> wgpu::Blas {
@@ -149,7 +149,7 @@ fn far(at: [f32; 3], eye: [f64; 3]) -> f32 { (0..3).map(|i| (at[i] - eye[i] as f
 
 impl World {
     pub fn new(g: &Gpu, s: &Shapes) -> World {
-        let mut w = World { arena: Arena::new(&g.device), tiles: BTreeMap::new(), lands: BTreeMap::new(), shown: vec![], far: None, grids: BTreeMap::new(), kinds: vec![], shapes: vec![], reach: s.parts.iter().map(|p| p.2).collect(), cube: None, ball: None, walls: 1, none: None, photos: vec![], pairs: crate::photos(&g.device) as usize / 2, pictures: [0; 3], finest: 0, at: [0.0; 3], most: u64::MAX, tight: false, over: false, stamp: 0, still: None, room: 0, near: None, near_room: 0, rows: None, first: 0, chosen: None, built: None, took: 0.0, times: 0, moving: 1, count: [0; 2], placed: vec![], sway: vec![], swaying: 0, was: g.device.create_buffer(&wgpu::BufferDescriptor { label: Some("rays: was"), size: 48, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }), rests: false, movers: 0, sea: None, turned: vec![], must: true, torn: BTreeMap::new(), hollow: BTreeMap::new(), hung: 0, roads: (None, 0), given: vec![], triangles: 0, lost: 0 };
+        let mut w = World { arena: Arena::new(&g.device), tiles: BTreeMap::new(), lands: BTreeMap::new(), shown: vec![], far: None, grids: BTreeMap::new(), kinds: vec![], shapes: vec![], reach: s.parts.iter().map(|p| p.2).collect(), cube: None, ball: None, walls: 1, none: None, photos: vec![], pairs: crate::photos(&g.device) as usize / 2, pictures: [0; 3], finest: 0, at: [0.0; 3], most: u64::MAX, ceiling: u64::MAX, tight: false, over: false, stamp: 0, still: None, room: 0, near: None, near_room: 0, rows: None, first: 0, chosen: None, built: None, took: 0.0, times: 0, moving: 1, count: [0; 2], placed: vec![], sway: vec![], swaying: 0, was: g.device.create_buffer(&wgpu::BufferDescriptor { label: Some("rays: was"), size: 48, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }), rests: false, movers: 0, sea: None, turned: vec![], must: true, torn: BTreeMap::new(), hollow: BTreeMap::new(), hung: 0, roads: (None, 0), given: vec![], triangles: 0, lost: 0 };
         if let (Some(c), Some(i)) = (w.put(g, &s.corners, 6), w.put(g, &s.idx, 1)) {
             for (from, count, _) in &s.parts {
                 let mesh = (*count > 0).then(|| Mesh { blas: blas(g, &w.arena, &[Part { corners: c.clone(), stride: 24, idx: i.clone(), from: *from, count: *count, solid: true }]), rows: vec![row(kind::THING, *c, *i, *from, 0)], spans: vec![] });
@@ -185,7 +185,11 @@ impl World {
     /// how far off a piece begins, m
     fn off(&self, (at, r): ([f32; 3], f32)) -> f64 { ((f64::from(at[0]) - self.at[0]).hypot(f64::from(at[2]) - self.at[1]).hypot(self.at[2]) - f64::from(r)).max(0.0) }
     /// Is there room for that much more? Some is kept for the coarse ground, for grass and for trees.
-    fn fits(&self, c: Cost, spare: u64) -> bool { let all = self.arena.holds(); self.arena.weight()[1] + c.words + spare <= all - all / 8 && self.takes() + c.all() + spare <= self.most }
+    fn fits(&self, c: Cost, spare: u64) -> bool { let all = self.arena.holds(); self.arena.weight()[1] + c.words + spare <= all - all / 8 && self.takes() + c.all() + spare <= self.most() }
+    pub fn most(&self) -> u64 { self.most.min(self.ceiling) }
+    /// The card has no more: from now on a tenth less than there is.
+    fn less(&mut self, g: &Gpu) { self.ceiling = self.takes() / 10 * 9; println!("rays: the card is full; the map has {} MB from now on", self.ceiling / 1_000_000); self.slim(g) }
+    fn slim(&mut self, g: &Gpu) { while self.takes() > self.most() { let Some((_, k)) = self.last() else { break }; self.shed(g, k) } }
     /// The next to go: the ground of a piece goes first, for the coarse one is there in its place, and houses only when they are three times as far as the nearest ground that has gone. How much it matters less than what is at hand, as metres
     fn last(&self) -> Option<(f64, (u32, u32))> { self.tiles.iter().filter(|t| t.1.less < 2 && t.1.has != Cost::default()).map(|(k, t)| (self.off(t.round) / if t.less == 0 { 1.0 } else { 3.0 }, *k)).max_by(|a, b| a.0.total_cmp(&b.0)) }
     /// Leaves out some of a piece. What it had is given to others at once, so what stays is put together again before the next ray.
@@ -219,7 +223,7 @@ impl World {
     pub fn from(&mut self, finest: u32, at: [f64; 3]) -> Vec<(u32, u32)> {
         (self.finest, self.at) = (finest, at);
         if self.tiles.values().all(|t| t.less == 0) { return vec![] }
-        let (last, spare) = (self.last().map_or(0.0, |l| l.0), self.most.min(self.arena.holds()) / 20);
+        let (last, spare) = (self.last().map_or(0.0, |l| l.0), self.most().min(self.arena.holds()) / 20);
         let mut out: Vec<(f64, (u32, u32), Cost)> = self.tiles.iter().filter(|t| t.1.less > 0).map(|(k, t)| (self.off(t.round), *k, Cost { words: t.whole.words - t.has.words, triangles: t.whole.triangles - t.has.triangles })).collect();
         out.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut sum = Cost::default();
@@ -272,7 +276,9 @@ impl World {
         let mut less = 0;
         while less < 2 && !self.way_for(g, cost(p, less), off / if less == 0 { 1.0 } else { 3.0 }) { less += 1 }
         let mesh = loop {
-            match self.lay(g, p, less) {
+            let (mesh, full) = crate::full(&g.device, || self.lay(g, p, less));
+            let mesh = if full { if let Ok(Some(m)) = mesh { self.triangles -= m.spans.iter().skip(1).step_by(2).map(|i| u64::from(i.len) / 3).sum::<u64>(); for s in m.spans { self.free_now(s) } } self.less(g); Err(()) } else { mesh };
+            match mesh {
                 Ok(m) => break m,
                 // (there is room, but in no place enough of it)
                 Err(()) => match self.last() { Some((far, k)) if far > off => self.shed(g, k), _ if less < 2 => less += 1, _ => break None }
@@ -345,7 +351,7 @@ impl World {
     /// What was broken off is not here any more. A wall is a part of its tile's one structure, which is made anew without it before the next picture.
     pub fn lose(&mut self, key: (u32, u32), part: &Loss) {
         let Some(t) = self.tiles.get_mut(&key) else { return };
-        match *part { Loss::Props(a, b) => for p in &mut t.props[a as usize..b as usize] { p.shape = DARK }, Loss::Tree(i) => t.trees[i as usize].tall = 0.0, Loss::Walls(a, b, _) => { self.torn.entry(key).or_default().push((a, b, None)); for p in &mut t.panes { p.fell(a..b) } self.walls += 1 } Loss::Lamp(_) => return }
+        match *part { Loss::Props(a, b) => for p in &mut t.props[a as usize..b as usize] { p.shape = DARK }, Loss::Tree(i) => t.trees[i as usize].tall = 0.0, Loss::Walls(a, b, _) => { self.torn.entry(key).or_default().push((kind::HOUSE, a, b, None)); for p in &mut t.panes { p.fell(a..b) } self.walls += 1 } Loss::Wires(a, b) => self.torn.entry(key).or_default().push((kind::WIRE, a * 6, b * 6, None)), Loss::Lamp(_) => return }
         (self.chosen, self.must) = (None, true)
     }
     /// The corners of walls that are gone all lie in one place, and what is of no size is met by no ray.
@@ -353,13 +359,13 @@ impl World {
         for (key, all) in std::mem::take(&mut self.torn) {
             let Some(t) = self.tiles.get_mut(&key) else { continue };
             let Some(m) = &mut t.mesh else { continue };
-            let Some(i) = m.rows.iter().position(|r| r.a[0] & 0xff == kind::HOUSE) else { continue };
             // (in the middle of the tile, so that the structure is no larger for it)
-            let gone: [f32; 16] = std::array::from_fn(|k| t.round.0.get(k).copied().unwrap_or(0.0));
-            for (a, b, back) in all {
-                let to = (u64::from(m.spans[i * 2].from) + u64::from(a) * 16) * 4;
+            for (what, a, b, back) in all {
+                let Some(i) = m.rows.iter().position(|r| r.a[0] & 0xff == what) else { continue };
+                let one = if what == kind::HOUSE { 16 } else { 3 };
+                let to = (u64::from(m.spans[i * 2].from) + u64::from(a) * one as u64) * 4;
                 let to = |v: &[u8]| g.queue.write_buffer(self.arena.buffer(*m.spans[i * 2]), to, v);
-                match back { Some(v) if v.len() == (b - a) as usize => to(bytes(&v)), _ => to(bytes(&vec![gone; (b - a) as usize])) }
+                match back { Some(v) if v.len() == (b - a) as usize => to(bytes(&v)), _ => to(bytes(&(a..b).flat_map(|_| 0..one).map(|k| t.round.0.get(k).copied().unwrap_or(0.0)).collect::<Vec<f32>>())) }
             }
             m.blas = whole(g, &self.arena, m, self.none.as_ref());
         }
@@ -385,12 +391,12 @@ impl World {
     pub fn again(&mut self, id: [u64; 2], of: [u32; 2]) {
         let Some(h) = self.hollow.get_mut(&id) else { return };
         h.of = of;
-        self.torn.entry(h.key).or_default().push((of[0], of[1], None));
+        self.torn.entry(h.key).or_default().push((kind::HOUSE, of[0], of[1], None));
         (self.chosen, self.must) = (None, true);
     }
     pub fn shut(&mut self, id: [u64; 2], whole: &[House]) {
         let Some(h) = self.hollow.remove(&id) else { return };
-        if !whole.is_empty() && self.tiles.contains_key(&h.key) { self.torn.entry(h.key).or_default().push((h.of[0], h.of[1], Some(whole.to_vec()))) }
+        if !whole.is_empty() && self.tiles.contains_key(&h.key) { self.torn.entry(h.key).or_default().push((kind::HOUSE, h.of[0], h.of[1], Some(whole.to_vec()))) }
         self.drop_mesh(h.walls);
         self.drop_mesh(h.leaves);
         self.hung += 1;
@@ -438,7 +444,10 @@ impl World {
         for at in ground.iter().map(|c| c.at) { for i in 0..3 { lo[i] = lo[i].min(at[i]); hi[i] = hi[i].max(at[i]) } }
         let round = ([0, 1, 2].map(|i| (lo[i] + hi[i]) / 2.0), (0..3).map(|i| (hi[i] - lo[i]).powi(2)).sum::<f32>().sqrt() / 2.0);
         let count = idx.len / 4;
-        let quarters = std::array::from_fn(|q| span.as_ref().map(|c| { let from = q as u32 * count; (blas(g, &self.arena, &[Part { corners: c.clone(), stride: 28, idx: idx.clone(), from, count, solid: true }]), row(kind::FAR, **c, *idx, from, 0)) }));
+        let make = |w: &World| std::array::from_fn(|q| span.as_ref().map(|c| { let from = q as u32 * count; (blas(g, &w.arena, &[Part { corners: c.clone(), stride: 28, idx: idx.clone(), from, count, solid: true }]), row(kind::FAR, **c, *idx, from, 0)) }));
+        let (mut quarters, mut full) = crate::full(&g.device, || make(self));
+        for _ in 0..4 { if !full { break } self.less(g); (quarters, full) = crate::full(&g.device, || make(self)) }
+        if full { self.lost += 1; return }
         self.lands.insert(key, Land { quarters, span, pair, round });
     }
     fn drop_land(&mut self, key: (u32, u32, u32)) {
@@ -458,7 +467,7 @@ impl World {
         let from = Instant::now();
         // (grass found no room in the picture before, or there is to be less of the map)
         if std::mem::take(&mut self.tight) { let some = Cost { words: self.arena.holds() / 32, triangles: 0 }; self.way_for(g, some, 1000.0); }
-        while self.takes() > self.most { let Some((_, k)) = self.last() else { break }; self.shed(g, k) }
+        self.slim(g);
         self.mend(g);
         let (mut all, mut rows) = (vec![], vec![]);
         let first = self.first;
