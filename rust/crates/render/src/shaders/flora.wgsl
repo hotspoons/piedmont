@@ -38,8 +38,8 @@ fn fallen(p: vec3f, lean: vec2f) -> vec3f {
 fn dots(t: Tree) -> f32 { return flora.view.x / max(distance(t.at, flora.eye.xyz), 0.1) * (0.88 + 0.24 * t.own) / flora.kinds[t.kind * 2u + 1u].z; }
 /// Is it drawn, if it is a low plant and somebody wants fewer of them? A field gets shorter and has no holes in it; of all the others some are left out as well.
 fn spared(t: Tree) -> bool {
-  let s = flora.view.w; let of = flora.kinds[t.kind * 2u + 1u];
-  return s >= 1.0 || of.z <= 1.0 || (distance(t.at, flora.eye.xyz) < 260.0 * s * (0.7 + 0.3 * t.own) && (of.w > 0.5 || t.own <= s));
+  let s = flora.view.w; let its = flora.kinds[t.kind * 2u + 1u];
+  return s >= 1.0 || its.z <= 1.0 || (distance(t.at, flora.eye.xyz) < 260.0 * s * (0.7 + 0.3 * t.own) && (its.w > 0.5 || t.own <= s));
 }
 /// How far from where it is its light is asked for, toward the sun. A piece of a field stands among others of its kind, each of which throws a shadow like a board: far off those are left out, and what shades it is a tree or a cloud.
 fn clear_of(kind: u32, d: f32) -> vec3f { return flora.sun.xyz * (3.2 / max(flora.sun.y, 0.2) * flora.kinds[kind * 2u + 1u].w * (1.0 - smoothstep(25.0, 70.0, d))); }
