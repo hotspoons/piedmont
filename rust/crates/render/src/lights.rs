@@ -13,7 +13,7 @@ const CELLS: usize = SIDE * SIDE * EACH * 2;
 /// bytes on the card
 pub const WEIGHT: u64 = (HEAD + CELLS + MOST * 48) as u64;
 /// from here on a lamp lights less and less of its ground, m, and past the second nothing
-const FADE: [f32; 2] = [170.0, 235.0];
+const FADE: f32 = 65.0;
 
 /// as shaders/lamps.wgsl reads one
 #[repr(C)]
@@ -29,7 +29,7 @@ impl Lights {
     }
     pub fn weight(&self) -> u64 { WEIGHT + self.bulbs.size() }
     /// `standing`: those of the map; `moving`: those of what drives, the nearest and most wanted first; `night`: 0 by day, 1 in the dark; `own`: so many of `moving` have a switch, and are so lit
-    pub fn aim<'a>(&mut self, g: &Gpu, to: &wgpu::Buffer, eye: [f64; 3], night: f32, standing: impl Iterator<Item = &'a [Lamp]>, moving: &[Lamp], own: (usize, f32)) {
+    pub fn aim<'a>(&mut self, g: &Gpu, to: &wgpu::Buffer, eye: [f64; 3], night: f32, standing: impl Iterator<Item = &'a [Lamp]>, moving: &[Lamp], own: (usize, f32), most: f32) {
         self.count = 0;
         let dark = night >= 0.05;
         if !dark && (own.0 == 0 || own.1 < 0.05) {
@@ -51,7 +51,7 @@ impl Lights {
             let night = if i < own.0 { own.1 } else { night };
             if night < 0.05 { continue }
             if l.wide != 0.0 && far < 4000.0 { bulbs.push([[l.at[0], l.at[1], l.at[2], l.wide], [l.dir[0], l.dir[1], l.dir[2], if l.inner < -1.5 { 0.0 } else { 1.0 }], [l.glass[0] * night, l.glass[1] * night, l.glass[2] * night, 0.0]]) }
-            let near = 1.0 - ((far - FADE[0]) / (FADE[1] - FADE[0])).clamp(0.0, 1.0);
+            let near = 1.0 - ((far - most + FADE) / FADE).clamp(0.0, 1.0);
             if near <= 0.0 || l.range == 0.0 || self.rows.len() + 1 >= MOST { continue }
             let id = self.rows.len() as u16 + 1;
             if self.spread(l, from, id) {

@@ -1,9 +1,9 @@
 //! The streets of one tile of ground as the renderer's corners: ribbons of asphalt that lie on the ground, a gutter and
 //! a kerb along those that have one, turned round the corners, walks, drives, and the lawn banked up behind a kerb.
 use piedmont_core::Long;
-use piedmont_engine::{bridge::{stations, Deck, On}, files::{breath, doing}, plan::{Plan, Road, Ways}, site::Tile};
+use piedmont_engine::{bridge::{stations, Deck, On}, files::{breath, doing, looked}, plan::{Hit, Plan, Road, Ways}, site::Tile};
 use piedmont_render::{way, Corner, Thing, Way};
-use crate::{drives::Town, kept::{Field, Kept}};
+use crate::{drives::Town, kept::Map};
 
 type P = [f64; 2];
 /// `KERB_CORNER_R` and `KERB_H` of tuning.ts
@@ -23,7 +23,7 @@ pub const LINE: u8 = 8;
 
 /// a stable 0 to 1 out of a number
 pub fn own(i: usize) -> f64 { let mut h = (i as u32).wrapping_mul(0x9e37_79b1); h ^= h >> 15; h = h.wrapping_mul(0x85eb_ca6b); h ^= h >> 13; f64::from(h) / 4_294_967_296.0 }
-pub struct Streets<'a> { pub(crate) t: &'a Tile, pub(crate) plan: &'a Plan, kept: &'a Kept, /** the drives no map has, each with its width along it and what it is laid in */ pub made: Ways, wide: Vec<(Vec<f64>, f64)>, pub ways: Vec<Way>, pub idx: Vec<u32>, /** the banks behind the kerbs, for the ground's own mesh */ pub banks: Vec<[Corner; 4]>, /** m: how far each post of the ground is let down, so that it does not come up through what lies on it */ pub sunk: Vec<f32>, /** the sleepers of its tracks */ pub ties: Vec<Thing>, pub(crate) lo: P, pub(crate) hi: P, /** the road at hand turns about somewhere, or comes back beside itself */ back: bool }
+pub struct Streets<'a> { pub(crate) t: &'a Tile, pub(crate) plan: &'a Plan, kept: &'a Map, /** the drives no map has, each with its width along it and what it is laid in */ pub made: Ways, wide: Vec<(Vec<f64>, f64)>, pub ways: Vec<Way>, pub idx: Vec<u32>, /** the banks behind the kerbs, for the ground's own mesh */ pub banks: Vec<[Corner; 4]>, /** m: how far each post of the ground is let down, so that it does not come up through what lies on it */ pub sunk: Vec<f32>, /** the sleepers of its tracks */ pub ties: Vec<Thing>, pub(crate) lo: P, pub(crate) hi: P, /** the road at hand turns about somewhere, or comes back beside itself */ back: bool }
 /// one side of a road at a place: how far out its asphalt goes, how high its kerb stands, and whether it has one at all
 #[derive(Clone, Copy, Default, PartialEq)]
 struct Side { out: f64, tall: f64, kerb: bool }
@@ -51,7 +51,7 @@ fn comes_back(r: &Road) -> bool {
     false
 }
 impl<'a> Streets<'a> {
-    pub async fn new(t: &'a Tile, town: &'a Town) -> Self {
+    pub async fn new(t: &'a Tile, town: &'a Town, kept: &'a Map) -> Self {
         let plan = &*town.plan;
         let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
         for p in t.mesh.pos.chunks_exact(3) { for (i, v) in [(0, p[0]), (1, p[2])] { lo[i] = lo[i].min(f64::from(v)); hi[i] = hi[i].max(f64::from(v)) } }
@@ -61,7 +61,7 @@ impl<'a> Streets<'a> {
             breath().await;
             if let Some(d) = &town.house(i).drive { made.push(Road { line: d.line.iter().map(|p| [p[0], -p[1]]).collect(), half: d.half[0], ..Road::default() }); wide.push((d.half.clone(), d.tone)) }
         }
-        Streets { t, plan, kept: &town.kept, made: Ways::new(made), wide, ways: vec![], idx: vec![], banks: vec![], sunk: vec![0.0; t.mesh.cols * t.mesh.rows], ties: vec![], lo, hi, back: false }
+        Streets { t, plan, kept, made: Ways::new(made), wide, ways: vec![], idx: vec![], banks: vec![], sunk: vec![0.0; t.mesh.cols * t.mesh.rows], ties: vec![], lo, hi, back: false }
     }
     /// The ground is straight between its posts, some metres apart, and a street between other points of the same hill: so
     /// one shows through the other where the hill bends. The posts well inside a street go down a little, and those at its
@@ -81,6 +81,7 @@ impl<'a> Streets<'a> {
     pub(crate) fn mine(&self, p: P) -> bool { self.t.ground(p[0], p[1]).is_some() }
     pub(crate) fn high(&self, p: P) -> Option<f64> { self.t.beside(p[0], p[1]) }
     pub(crate) fn corner(&mut self, p: P, y: f64, n: [f64; 3], road: [f64; 4], lane: [f64; 4], kind: [u8; 4]) -> u32 {
+        looked(1);
         self.ways.push(Way { at: [p[0] as f32, y as f32, p[1] as f32], n: way(n.map(|v| v as f32)), road: road.map(|v| v as f32), lane: lane.map(|v| v as f32), kind });
         self.ways.len() as u32 - 1
     }
@@ -116,10 +117,9 @@ impl<'a> Streets<'a> {
     /// Writes into every corner how well its place is kept, as `kept_of` of road_look.wgsl reads it: on a road and a lot in the fraction of `lane[2]`, on all else in `road[3]`.
     async fn keep(&mut self) {
         doing("upkeep of the streets");
-        let mut field = Field::new(self.plan, self.kept);
         for some in self.ways.chunks_mut(512) {
             for w in some {
-                let k = field.at(f64::from(w.at[0]), f64::from(w.at[2])) as f32;
+                let k = self.kept.at(f64::from(w.at[0]), f64::from(w.at[2]));
                 if matches!(w.kind[0], ROAD | LINE) { w.lane[2] = w.lane[2].floor() + 0.05 + 0.9 * k } else { w.road[3] = k }
             }
             breath().await;
@@ -131,10 +131,10 @@ impl<'a> Streets<'a> {
         // how far the nearest edge of another road is, and whether that one has kerbs
         let others = |o: f64| {
             let q = at(o);
-            let far = self.plan.roads.beside(q[0], q[1], |w| w != who).map_or((99.0, false), |h| (h.d, self.plan.roads[h.who].kerbed));
+            let far = self.plan.roads.beside_in(q[0], q[1], TURN * 1.5, |w| w != who).map_or((99.0, false), |h| (h.d, self.plan.roads[h.who].kerbed));
             // (a road that comes back beside itself is there as another one would be)
             if !self.back { return far }
-            self.plan.roads.beside(q[0], q[1], |w| w == who).map(|h| h.d).filter(|d| *d < o - r.half - 0.3 && *d < far.0).map_or(far, |d| (d, true))
+            self.plan.roads.beside_in(q[0], q[1], TURN * 1.5, |w| w == who).map(|h| h.d).filter(|d| *d < o - r.half - 0.3 && *d < far.0).map_or(far, |d| (d, true))
         };
         if !r.kerbed || !self.t.fine { return Side { out: r.half, tall: 0.0, kerb: false } }
         let first = others(r.half);
@@ -165,24 +165,26 @@ impl<'a> Streets<'a> {
         let q = at(out + 0.4);
         // it is lowered where a drive or a crossing goes over it
         let drive = self.drive(q);
-        let ramp = self.plan.walks.edge(q[0], q[1], |w| self.plan.walks[w].name == "crossing").map_or(9.0, |h| h.d);
+        let ramp = self.plan.walks.edge_in(q[0], q[1], 1.0, |w| self.plan.walks[w].name == "crossing").map_or(9.0, |h| h.d);
         Side { out, tall: 0.042 + (KERB - 0.042) * drive.min(ramp).clamp(0.0, 1.0), kerb: true }
     }
     /// Of two streets over each other, is it `w` that is seen? The one that counts more, or else always the same.
     fn first(&self, w: usize, who: usize) -> bool { let (a, b) = (&self.plan.roads[w], &self.plan.roads[who]); w != who && (a.rank < b.rank || a.rank == b.rank && a.mark() < b.mark()) }
     fn row(&self, who: usize, r: &Road, (p, d, s): (P, P, f64)) -> Row {
-        let above = |x: f64, z: f64| self.plan.roads.beside(x, z, |w| w != who && self.plan.roads[w].rank < r.rank);
+        // (further off than this makes no difference below)
+        let reach = (r.half + 1.0).max(2.0);
+        let above = |x: f64, z: f64| self.plan.roads.beside_in(x, z, reach, |w| w != who && self.plan.roads[w].rank < r.rank);
         let c = [p[0] - d[1] * r.off, p[1] + d[0] * r.off];
         let mut near = if self.t.fine { above(c[0], c[1]).map_or(9.0, |h| h.d) } else { 9.0 };
         // (of two that count the same one gives way, but not to the next length of the same street)
-        if self.t.fine { if let Some(h) = self.plan.roads.beside(c[0], c[1], |w| self.plan.roads[w].rank == r.rank && self.first(w, who)) { if (h.dir[0] * d[0] + h.dir[1] * d[1]).abs() < 0.8 { near = near.min(h.d) } } }
+        if self.t.fine { if let Some(h) = self.plan.roads.beside_in(c[0], c[1], reach, |w| self.plan.roads[w].rank == r.rank && self.first(w, who)) { if (h.dir[0] * d[0] + h.dir[1] * d[1]).abs() < 0.8 { near = near.min(h.d) } } }
         // all of it under a road that counts more
         let under = near < 0.0 && [-1.0, 1.0].iter().all(|k| above(c[0] - d[1] * r.half * k, c[1] + d[0] * r.half * k).is_some_and(|h| h.d < -0.3));
         let side = [self.side(who, r, p, d, -1.0), self.side(who, r, p, d, 1.0)];
         let joined = [0, 1].map(|i| {
             if !self.t.fine || side[i].kerb { return 0.0 }
             let o = r.off + (side[i].out + 0.3) * if i == 0 { -1.0 } else { 1.0 };
-            self.plan.roads.beside(p[0] - d[1] * o, p[1] + d[0] * o, |w| w != who).map_or(0.0, |h| 3.0 * (-h.d / 0.5).clamp(0.0, 1.0))
+            self.plan.roads.beside_in(p[0] - d[1] * o, p[1] + d[0] * o, 0.0, |w| w != who).map_or(0.0, |h| 3.0 * (-h.d / 0.5).clamp(0.0, 1.0))
         });
         Row { p, d, s, off: r.off, joined, side, open: ((near - 0.5) / 1.5).clamp(0.0, 1.0), under, crossed: near < r.half + 1.0 }
     }
@@ -308,7 +310,7 @@ impl<'a> Streets<'a> {
                     let q = across(o);
                     let Some(y) = self.high(q) else { whole = false; break };
                     // (where another one is over it, it goes down a little, or the two would show through each other)
-                    let deep = if row.crossed && self.t.fine { plan.roads.beside(q[0], q[1], |w| self.first(w, who)).map_or(0.0, |h| 0.02 * (-h.d / 0.4).clamp(0.0, 1.0)) } else { 0.0 };
+                    let deep = if row.crossed && self.t.fine { plan.roads.beside_in(q[0], q[1], 0.0, |w| self.first(w, who)).map_or(0.0, |h| 0.02 * (-h.d / 0.4).clamp(0.0, 1.0)) } else { 0.0 };
                     self.corner(q, y + lift - deep, [0.0, 1.0, 0.0], [o - zero, row.s, o - l + row.joined[0], h - o + row.joined[1]], [wide, seed, code, row.open], kind);
                     self.ways.last_mut().unwrap().n[3] = (order * 32767.0) as i16;
                 }
@@ -334,7 +336,7 @@ impl<'a> Streets<'a> {
                             // (its corners may each be under another one, and its middle under none)
                             let c = [f + i, f + i + 1, first + i, first + i + 1].map(|c| { let p = me.ways[c as usize].at; [f64::from(p[0]), f64::from(p[2])] });
                             let mid = [0, 1].map(|k| c.iter().map(|c| c[k]).sum::<f64>() / 4.0);
-                            [c[0], c[1], c[2], c[3], mid].iter().all(|p| plan.roads.beside(p[0], p[1], |w| me.first(w, who)).is_some_and(|h| h.d < -0.05))
+                            [c[0], c[1], c[2], c[3], mid].iter().all(|p| plan.roads.beside_in(p[0], p[1], 0.0, |w| me.first(w, who)).is_some_and(|h| h.d < -0.05))
                         };
                         if self.t.fine || !(a.under && row.under) { for i in 0..n as u32 - 1 { if below(&self, i) { continue } self.quad([f + i, f + i + 1, first + i, first + i + 1]) } }
                         for i in 0..2 {
@@ -469,7 +471,7 @@ impl<'a> Streets<'a> {
                         let (s, c) = (turn(a) + std::f64::consts::FRAC_PI_2 + past * t).sin_cos();
                         let out = from + (to - from) * t;
                         let q = [p[0] + c * (out + 0.4), p[1] + s * (out + 0.4)];
-                        let free = plan.roads.beside(q[0], q[1], |w| w != a.who && w != b.who).is_none_or(|h| h.d > 0.0);
+                        let free = plan.roads.beside_in(q[0], q[1], 0.0, |w| w != a.who && w != b.who).is_none_or(|h| h.d > 0.0);
                         ([c, s], Side { out, tall: 0.042 + (KERB - 0.042) * self.drive(q), kerb: kerbed && free })
                     }).collect();
                     self.fan(like, p, &spokes, 2)
@@ -514,16 +516,19 @@ impl<'a> Streets<'a> {
         self.banks.push(if left { [b, a, d, c] } else { [a, b, c, d] });
     }
     /// 0 where a drive goes over a kerb or a walk, 1 a metre from it
-    fn drive(&self, q: P) -> f64 { self.plan.paths.edge(q[0], q[1], |_| true).map_or(9.0, |h| h.d + 0.3).min(self.made.edge(q[0], q[1], |_| true).map_or(9.0, |h| h.d)).clamp(0.0, 1.0) }
+    fn drive(&self, q: P) -> f64 { self.plan.paths.edge_in(q[0], q[1], 1.0, |_| true).map_or(9.0, |h| h.d + 0.3).min(self.made.edge_in(q[0], q[1], 1.0, |_| true).map_or(9.0, |h| h.d)).clamp(0.0, 1.0) }
     /// how much the lawn is raised at a place by the kerb beside it: a walk lies on that
-    fn raised(&self, p: P) -> f64 { self.plan.roads.edge(p[0], p[1], |w| self.plan.roads[w].kerbed).map_or(0.0, |h| if h.d < -0.3 { 0.0 } else { KERB * (1.0 - (h.d - 0.2) / 1.0).clamp(0.0, 1.0) }) }
-    /// m from a place to the kerb that is turned round the corner of two streets, less than nothing on their side of it
-    fn bend(&self, p: P) -> f64 {
+    fn raised(&self, p: P) -> f64 { self.plan.roads.edge_in(p[0], p[1], 1.2, |w| self.plan.roads[w].kerbed).map_or(0.0, |h| if h.d < -0.3 { 0.0 } else { KERB * (1.0 - (h.d - 0.2) / 1.0).clamp(0.0, 1.0) }) }
+    /// m from a place to the kerb that is turned round the corner of two streets, less than nothing on their side of it; none: there is no corner
+    /// `near`: the nearest road's edge there, within `TURN`
+    fn bend(&self, p: P, near: Option<Hit>) -> Option<f64> {
         let roads = &self.plan.roads;
-        let Some(a) = roads.edge(p[0], p[1], |w| roads[w].kerbed).filter(|h| h.d > 0.0 && h.d < TURN) else { return 9.0 };
-        // (the next length of the same street makes no corner)
-        let other = roads.edge(p[0], p[1], |w| w != a.who && roads[w].kerbed && roads.line_of(w, a.at, 12.0).is_none_or(|d| (d[0] * a.dir[0] + d[1] * a.dir[1]).abs() < 0.9));
-        other.filter(|h| h.d > 0.0 && h.d < TURN).map_or(9.0, |b| TURN - (TURN - a.d).long(TURN - b.d))
+        let a = near.and_then(|h| if roads[h.who].kerbed { Some(h) } else { roads.edge_in(p[0], p[1], TURN, |w| roads[w].kerbed) }).filter(|h| h.d > 0.0 && h.d < TURN)?;
+        // (the next length of the same street makes no corner; a road is many stretches, and that is asked once for them all)
+        let last = std::cell::Cell::new((usize::MAX, false));
+        let crosses = |w: usize| { if last.get().0 != w { last.set((w, roads.line_of(w, a.at, 12.0).is_none_or(|d| (d[0] * a.dir[0] + d[1] * a.dir[1]).abs() < 0.9))) } last.get().1 };
+        let other = roads.edge_in(p[0], p[1], TURN, |w| w != a.who && roads[w].kerbed && crosses(w));
+        other.filter(|h| h.d > 0.0 && h.d < TURN).map(|b| TURN - (TURN - a.d).long(TURN - b.d))
     }
     /// a plain ribbon that ends where a road begins
     async fn strip(&mut self, r: &Road, half: &(dyn Fn(f64) -> f64 + Sync), lift: f64, kind: u8, seed: f64) {
@@ -535,8 +540,7 @@ impl<'a> Streets<'a> {
             // (through a car park it is the lot's own asphalt)
             if [-2.5, 0.0, 2.5].iter().all(|k| self.plan.parked(p[0] + d[0] * k, p[1] + d[1] * k)) { was = None; continue }
             // up to the gutter
-            let clear = self.plan.roads.edge(p[0], p[1], |_| true).map_or(9.0, |h| h.d);
-            if clear < 0.0 { was = None; continue }
+            if self.plan.roads.edge_in(p[0], p[1], 0.0, |_| true).is_some_and(|h| h.d < 0.0) { was = None; continue }
             self.sink([p[0] - half - 1.2, p[1] - half - 1.2], [p[0] + half + 1.2, p[1] + half + 1.2], |q| { let v = [q[0] - p[0], q[1] - p[1]]; if (v[0] * d[0] + v[1] * d[1]).abs() > 1.2 { 0.0 } else { half + 0.15 - (v[1] * d[0] - v[0] * d[1]).abs() } });
             let q = [-half, 0.0, half].map(|o| [p[0] - d[1] * o, p[1] + d[0] * o]);
             let [Some(a), Some(b), Some(c)] = q.map(|q| self.high(q)) else { was = None; continue };
@@ -577,7 +581,7 @@ impl<'a> Streets<'a> {
         // the road is on that side of it: 1 on its right
         let side = { let far = |k: f64| (0..4).map(|i| { let (p, d, _) = st[i * (st.len() - 1) / 3]; edge([p[0] - d[1] * 2.5 * k, p[1] + d[0] * 2.5 * k]).map_or(40.0, |h| h.d) }).sum::<f64>(); if far(1.0) < far(-1.0) { 1.0 } else { -1.0 } };
         let ring = |(p, d, s): (P, P, f64)| { let o = side * w / 2.0; Flag { near: [p[0] - d[1] * o, p[1] + d[0] * o], back: [p[0] + d[1] * o, p[1] - d[0] * o], s, cut: false } };
-        let clear = |p: P, d: P| self.bend(p) >= 0.18 && edge(p).is_none_or(|h| h.d >= if Some(h.who) == mine && along(&h, p, d) { -0.3 } else { 0.18 }) && plan.paths.edge(p[0], p[1], |i| plan.paths[i].name != "driveway").is_none_or(|h| h.d >= -0.2);
+        let clear = |p: P, d: P| { let near = plan.roads.edge_in(p[0], p[1], TURN, |_| true); near.is_none_or(|h| h.d >= if Some(h.who) == mine && along(&h, p, d) { -0.3 } else { 0.18 }) && plan.paths.edge_in(p[0], p[1], 0.0, |i| plan.paths[i].name != "driveway").is_none_or(|h| h.d >= -0.2) && self.bend(p, near).is_none_or(|d| d >= 0.18) };
         let mut runs: Vec<Vec<Flag>> = vec![];
         let mut open: Vec<Flag> = vec![];
         for k in 1..st.len() {
@@ -665,7 +669,7 @@ impl<'a> Streets<'a> {
     /// a crossing's bars, along the traffic
     fn bars(&mut self, r: &Road) {
         for (p, d, s) in stations(&r.line, 1.2) {
-            if !self.mine(p) || self.plan.roads.edge(p[0], p[1], |_| true).is_none_or(|h| h.d > -0.5) { continue }
+            if !self.mine(p) || self.plan.roads.edge_in(p[0], p[1], 0.0, |_| true).is_none_or(|h| h.d > -0.5) { continue }
             let c = [(-r.half, -0.25), (r.half, -0.25), (-r.half, 0.25), (r.half, 0.25)].map(|(o, a)| [p[0] - d[1] * o + d[0] * a, p[1] + d[0] * o + d[1] * a]);
             let [Some(a), Some(b), Some(e), Some(f)] = c.map(|q| self.high(q)) else { continue };
             let i = [a, b, e, f];
@@ -690,7 +694,7 @@ mod tests {
         let fine: Vec<_> = s.nearest().into_iter().filter(|t| t.fine).cloned().collect();
         let mut at: HashMap<(i32, i32), Vec<[P; 3]>> = HashMap::new();
         for t in s.nearest() {
-            let s = { let (t, town) = (t.clone(), town.clone()); piedmont_engine::files::Work::new(None, move |_| async move { let s = Streets::new(&t, &town).await.all().await; Lain { idx: s.idx, ways: s.ways } }).make(Ok(vec![])).finish() };
+            let s = { let (t, town) = (t.clone(), town.clone()); piedmont_engine::files::Work::new(None, move |_| async move { let kept = Map::of(&t, &town).await; let s = Streets::new(&t, &town, &kept).await.all().await; Lain { idx: s.idx, ways: s.ways } }).make(Ok(vec![])).finish() };
             for i in s.idx.chunks_exact(3) {
                 if i.iter().any(|i| s.ways[*i as usize].kind[0] != ROAD) { continue }
                 let p = [0, 1, 2].map(|k| { let a = s.ways[i[k] as usize].at; [f64::from(a[0]), f64::from(a[2])] });

@@ -1,7 +1,9 @@
 //! What power lines hang from, and their wires (`world/power.ts`): a wooden pole with its arm, a frame of two, and a
 //! lattice tower for two circuits. Everything is in heights of the thing itself, as `Support::spot` has it.
 use crate::house::Build;
-use piedmont_engine::{files::breath, power::{Kind, Power, Support}, site::Tile};
+use crate::props::{put, Shape};
+use piedmont_engine::{files::breath, power::{Kind, Power, Support}, site::Tile, solid::foot as key, stand::{Made, Post}, wreck::tree};
+use piedmont_render::{Foot, Part, Shapes};
 
 type S = [f64; 3];
 const WOOD: S = [0.374, 0.317, 0.263];
@@ -66,14 +68,38 @@ fn stand(out: &mut Build, s: &Support, foot: f64, whole: bool) {
         }
     }
 }
-/// what of a map's lines stands on a tile, and the wires that begin there
-pub async fn lines(t: &Tile, p: &Power, out: &mut Build) -> Vec<[[f32; 3]; 2]> {
+/// a wooden pole on its own, a metre high, its line to the south
+pub fn shape(s: &mut Shapes) -> u32 {
+    let (mut b, mut o) = (Build::default(), Shape::new(s));
+    stand(&mut b, &Support { at: [0.0; 2], z: 0.0, high: 1.0, kind: Kind::Pole, yaw: 0.0 }, 0.0, true);
+    let ids: Vec<u32> = b.v.iter().map(|v| { o.tint = [0, 1, 2].map(|i| (f64::from(v.tint[i]) / 255.0).powi(2)); o.point(v.at.map(f64::from), [0, 1, 2].map(|i| f64::from(v.n[i]) / 32767.0)) }).collect();
+    for t in b.idx.chunks_exact(3) { o.three([0, 1, 2].map(|i| ids[t[i] as usize])) }
+    o.done()
+}
+/// m: how thick a wooden pole is, to its middle; and kg
+const THICK: f64 = 0.17;
+const HEAVY: f64 = 600.0;
+/// What of a map's lines stands on a tile, and the wires that begin there. A wooden pole breaks as a tree so thick does,
+/// a little harder, and the wires on both sides of it are gone with it.
+pub async fn lines(t: &Tile, p: &Power, out: &mut Build, posts: &mut Vec<Post>, feet: &mut Vec<Foot>) -> Vec<[[f32; 3]; 2]> {
     let mut wires = vec![];
     let foot = |s: &Support| t.beside(s.at[0], s.at[1]).unwrap_or(s.z);
-    for s in &p.supports { if t.ground(s.at[0], s.at[1]).is_some() { stand(out, s, foot(s), t.fine); breath().await } }
+    for s in &p.supports {
+        if t.ground(s.at[0], s.at[1]).is_none() { continue }
+        let (y, first) = (foot(s), out.v.len() as u32);
+        stand(out, s, y, t.fine);
+        if s.kind == Kind::Pole {
+            let loose = put(crate::figures::models().kit.utility, [s.at[0], y, s.at[1]], s.yaw, [s.high; 3], [1.0; 3]);
+            feet.push(Foot { at: key(s.at), part: Part::Walls(first, out.v.len() as u32, Some(loose)) });
+            posts.push(Post::new(s.at, y, THICK, s.high).breaks(tree(THICK, 1.2) / 1000.0, HEAVY).of(Made::Wood));
+        }
+        breath().await
+    }
     for s in &p.spans {
         if t.ground(s.ends[0].at[0], s.ends[0].at[1]).is_none() { continue }
+        let first = wires.len() as u32;
         wires.extend(s.wires([foot(&s.ends[0]), foot(&s.ends[1])]).into_iter().map(|(a, b)| [a.map(|v| v as f32), b.map(|v| v as f32)]));
+        feet.extend(s.ends.iter().filter(|e| e.kind == Kind::Pole).map(|e| Foot { at: key(e.at), part: Part::Wires(first, wires.len() as u32) }));
         breath().await;
     }
     wires

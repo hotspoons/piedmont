@@ -52,7 +52,13 @@ const INF: f64 = f64::INFINITY;
 pub const LONG: f64 = 3.5;
 pub const LARGE: f64 = 13.0;
 
+/// How all of them drive, against how each does by itself: how fast, how long behind the one ahead, how near they stand to it,
+/// how fast round a bend, and how hard they set off.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ways { pub speed: f64, pub behind: f64, pub gap: f64, pub bend: f64, pub start: f64 }
+impl Default for Ways { fn default() -> Self { Ways { speed: 1.0, behind: 1.0, gap: 1.0, bend: 1.0, start: 1.0 } } }
 pub struct Drivers {
+    pub ways: Ways,
     pub net: Network, pub cars: Vec<Car>, pub now: f64,
     /// the lights' clock, when something else draws them
     pub clock: Option<f64>,
@@ -71,6 +77,7 @@ fn key(road: usize, dir: usize, lane: i32) -> usize { (road * 2 + dir) * LANES +
 impl Drivers {
     pub fn new(net: Network, rand: Rng) -> Self {
         Drivers {
+            ways: Ways::default(),
             lanes: vec![vec![]; net.roads.len() * 2 * LANES], used: vec![], boxes: vec![vec![]; net.nodes.len() + net.roads.len() * 2], full: vec![],
             parked: vec![vec![]; net.roads.len()], cars: vec![], now: 0.0, clock: None, met: vec![], live: vec![], acc: vec![], net, rand,
         }
@@ -208,15 +215,15 @@ impl Drivers {
     }
 
     fn can_stop(c: &Car, d: f64) -> bool { c.v < 0.3 || (c.v * c.v) / (2.0 * c.b) < d - 0.3 }
-    fn bend(&self, q: usize) -> f64 { (A_LAT * self.net.curves[q].radius.min(400.0).max(3.2)).sqrt() }
+    fn bend(&self, q: usize) -> f64 { (A_LAT * self.ways.bend * self.net.curves[q].radius.min(400.0).max(3.2)).sqrt() }
     fn follow(&mut self, i: usize, o: Option<Seen>, s: f64) -> f64 {
         let Some(o) = o else { return 0.0 };
-        let (half, v) = (self.cars[o.c].half, self.cars[o.c].v);
+        let (half, v, w) = (self.cars[o.c].half, self.cars[o.c].v, self.ways);
         let c = &mut self.cars[i];
         let gap = o.s - half - s - c.half;
         if gap > LOOK { return 0.0 }
         if gap < c.gap { c.gap = gap; c.leader = o.c as i32 }
-        brake(c, gap, v, c.s0, c.t)
+        brake(c, gap, v, c.s0 * w.gap, c.t * w.behind)
     }
     /// metres to a parked car that has a lane beside another to itself
     fn shut(&self, c: &Car, lane: i32, back: f64) -> f64 {
@@ -311,7 +318,7 @@ impl Drivers {
         for o in &self.lanes[key(c.road, 1 - c.dir, 0)] { if o.s < mine + 8.0 && self.cars[o.c].v + self.cars[o.c].a > 0.0 { to = to.min((mine - o.s).max(0.0)) } }
         to
     }
-    fn limit(&self, c: &Car) -> f64 { self.net.roads[c.road].limit * c.keen * c.pace }
+    fn limit(&self, c: &Car) -> f64 { self.net.roads[c.road].limit * c.keen * c.pace * self.ways.speed }
 
     /// 0 has the right of way, 1 turns across it, 2 has a sign or a red to go by; -1 may not go at all
     fn rank(&self, i: usize, d: f64) -> i32 {
@@ -453,7 +460,7 @@ impl Drivers {
         self.cars[i].leader = -1;
         let c = self.cars[i].clone();
         let v0 = if c.dodge > 0.7 { self.limit(&c).min(9.0) } else { self.limit(&c) };
-        let free = c.a * (1.0 - pow(c.v / v0.max(0.5), 4.0));
+        let free = c.a * self.ways.start * (1.0 - pow(c.v / v0.max(0.5), 4.0));
         if o.blind { return free }
         let (mut worst, mut cap) = (0f64, INF);
         if let Some(q) = c.curve {
