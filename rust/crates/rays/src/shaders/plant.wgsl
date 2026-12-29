@@ -20,8 +20,7 @@ fn field_at(p: vec2f) -> vec4f {
   // as wide as a hand, and then as the other renderer has it
   let step_ = length(one2(t, 1u, 5u) - one2(t, 0u, 5u)) / max(distance(one3(t, 1u, 0u), one3(t, 0u, 0u)), 0.01) * 0.2;
   let ux = vec2f(step_, 0); let uy = vec2f(0, step_);
-  kept = 0.5 + (noise(p * 0.031) - 0.5) * 0.9;
-  let low = bright(textureSampleGrad(photos[slot], held, uv, ux * 5.66, uy * 5.66).rgb); let m = textureSampleGrad(photos[slot + 1u], held, uv, ux, uy);
+  let low = bright(textureSampleGrad(photos[slot], held, uv, ux * 5.66, uy * 5.66).rgb); let m = cared(textureSampleGrad(photos[slot + 1u], held, uv, ux, uy), p);
   let about = textureSampleGrad(photos[slot + 1u], held, uv, ux * 8.0, uy * 8.0).r; let wide = textureSampleLevel(litter_map, repeated, TURN * p * 0.115 + 0.31, 3.0).g;
   let s = spot_of(at, n, paved(m, low), about, wide, 0.0, 0.02); let dry = 1.0 - smoothstep(0.1, 0.4, bed);
   return vec4f(at.y, s.grass * s.known * dry, s.tall, clamp(s.litter, 0.0, 1.0) * s.known * dry);

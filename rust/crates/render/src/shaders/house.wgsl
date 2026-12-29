@@ -21,15 +21,17 @@ struct V {
   @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) n: vec3f, @location(2) wall: vec4f, @location(3) @interpolate(flat) kind: vec4f,
   /// how high the ground is outside, less than -5000 where nobody asked, and how it rises along the wall
   @location(4) hill: vec2f, @location(5) @interpolate(flat) tint: vec3f,
+  /// how well it is kept; 1: nobody said
+  @location(6) @interpolate(flat) keep: f32,
 }
 @vertex fn vertex(@location(0) p: vec3f, @location(1) n: vec4f, @location(2) tint: vec4f, @location(3) wall: vec4f, @location(4) kind: vec4f, @location(5) hill: vec2f) -> V {
-  return V(frame.clip * vec4f(p, 1), p, n.xyz, wall, kind, hill, tint.rgb * tint.rgb);
+  return V(frame.clip * vec4f(p, 1), p, n.xyz, wall, kind, hill, tint.rgb * tint.rgb, tint.a);
 }
 @fragment fn fragment(v: V) -> @location(0) vec4f {
   let dw = fwidth(v.wall) + 1e-4; let dy = fwidth(v.at.y) + 1e-4;
   let to = v.at - frame.eye.xyz; let far = length(to); let ray = to / max(far, 1e-3);
   var n = normalize(v.n); if (dot(n, ray) > 0.0) { n = -n; }
-  kept = 0.5 + (noise(v.at.xz * 0.031) - 0.5) * 0.9;
+  kept = select(v.keep, anyhow(v.at.xz), v.keep > 0.999);
   // the wall's own axes: along it, up it, and what one looks along, in them
   let t = normalize(cross(vec3f(0, 1, 0), n) + vec3f(1e-6, 0, 0)); let b = cross(n, t);
   let d = vec3f(dot(ray, t), dot(ray, b), max(-dot(ray, n), 0.04));
