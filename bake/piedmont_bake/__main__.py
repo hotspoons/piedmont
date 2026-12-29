@@ -967,7 +967,7 @@ def cmd_routes(a: argparse.Namespace) -> None:
     for d in maps:
         print(d.name, flush=True)
         try:
-            roadgraph.bake(d, out=Path(a.out) / d.name / "web" if a.out else None)
+            roadgraph.bake(d, out=Path(a.out) / d.name / "web" if a.out else None, cache=CACHE / "overpass")
         except Exception as exc:
             failed.append(d.name)
             print(f"  routes  FAILED: {exc.__class__.__name__}: {exc}", flush=True)

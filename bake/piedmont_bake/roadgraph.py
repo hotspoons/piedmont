@@ -20,6 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import turns as turn_signs
 from .bridgedoc import _roads
 from .network import DRIVABLE, MIN_CHAIN_M, site_frame
 
@@ -96,6 +97,15 @@ class Source:
             return self.at[k]
         # the same point can fall on either side of a rounding
         return [i for dx in (-1, 0, 1) for dy in (-1, 0, 1) for i in self.at.get((k[0] + dx, k[1] + dy), [])]
+
+
+def _ways(src: Source | None, a: float, b: float) -> list:
+    """The source's ways under the stretch from a to b, in order."""
+    if src is None:
+        return []
+    mid = (src.cum[1:] + src.cum[:-1]) / 2
+    got = [src.of[i][0].get("osm_id") for i in np.nonzero((mid > a) & (mid < b))[0] if src.of[i] is not None]
+    return [w for i, w in enumerate(got) if i == 0 or got[i - 1] != w]
 
 
 def _facts(src: Source | None, a: float, b: float, road: dict) -> dict:
@@ -189,8 +199,8 @@ def _sources(site_dir: Path, frame) -> tuple[dict, list]:
     return src, left
 
 
-def build(site_dir: Path, web: Path | None = None) -> dict:
-    """The graph as plain lists: {"nodes": [[x, y, z]], "edges": [{...}], "pieces": ..., "main": ...}"""
+def build(site_dir: Path, web: Path | None = None, turns: list | None = None) -> dict:
+    """The graph as plain lists: {"nodes": [[x, y, z]], "edges": [{...}], "pieces": ..., "main": ...}. `turns`: what turns.py has of the map."""
     site_dir = Path(site_dir)
     web = Path(web or site_dir / "web")
     man = json.loads((web / "manifest.json").read_text())
@@ -285,7 +295,7 @@ def build(site_dir: Path, web: Path | None = None) -> dict:
                 continue
             edges.append({"from": i, "to": j, "len": max(d1 - d0, 0.1), "s0": d0, "s1": d1, "road": rid,
                           "name": None if r.name == "«unnamed»" else r.name if r.id != "spine" else road.get("name"), "ref": road.get("ref"),
-                          "pts": _coarse(c, r.cum, d0, d1), **_facts(s, a, b, road)})
+                          "pts": _coarse(c, r.cum, d0, d1), "ways": _ways(s, a, b), **_facts(s, a, b, road)})
     for xy, t in links:
         i, j = node(named(*xy[0].tolist()), None), node(named(*xy[-1].tolist()), None)
         e, n = frame.to_enu(xy[:, 0], xy[:, 1])
@@ -295,13 +305,22 @@ def build(site_dir: Path, web: Path | None = None) -> dict:
         long = float(np.hypot(*np.diff(xy, axis=0).T).sum())
         f = _facts(Source(xy, [(xy, t)]), -1.0, long + 1, t)
         edges.append({"from": i, "to": j, "len": max(long, 0.1), "s0": 0.0, "s1": long, "road": None, "name": t.get("name"), "ref": t.get("ref"),
-                      "pts": [[float(a), float(b), None] for a, b in zip(e[1:-1], n[1:-1])], **f, "flags": f["flags"] | UNDRAWN})
+                      "pts": [[float(a), float(b), None] for a, b in zip(e[1:-1], n[1:-1])], "ways": [t.get("osm_id")], **f, "flags": f["flags"] | UNDRAWN})
     nodes = []
     for at in seen_at:
         z = [p[2] for p in at if p[2] is not None]
         nodes.append([float(np.median([p[0] for p in at])), float(np.median([p[1] for p in at])), float(np.median(z)) if z else None])
     _heights(site_dir, frame, nodes, edges)
     g = {"nodes": nodes, "edges": edges, "roads": len(roads), "no_source": sum(1 for r in roads if r.id not in src), "links": len(links)}
+
+    def node_at(lon: float, lat: float) -> int | None:
+        x, y = (float(v) for v in frame.from_wgs(lon, lat))
+        k = _key(x, y)
+        near = sorted(((dx, dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)), key=lambda d: abs(d[0]) + abs(d[1]))
+        return next((node_no[m] for m in ((lambda q: by_place.get(q, q))((k[0] + dx, k[1] + dy)) for dx, dy in near) if m in node_no), None)
+
+    g["turns_known"] = turns is not None
+    g["barred"], g["turns"] = turn_signs.barred(turns or [], edges, node_at)
     g.update(_parts(len(nodes), edges))
     return g
 
@@ -385,7 +404,11 @@ def pack(g: dict) -> bytes:
                ("edge_s0", "f4", [e["s0"] for e in E]), ("edge_s1", "f4", [e["s1"] for e in E]),
                ("edge_pts", "u4", np.concatenate([[0], np.cumsum([len(e["pts"]) for e in E], dtype=int)]))]
     tables += [(f"point_{k}", "i4", [dm(p[i]) for p in pts]) for i, k in enumerate("xyz")]
-    tables += [("turn_from", "u4", []), ("turn_to", "u4", []), ("class_name", "u4", [word(c) for c in classes])]
+    barred = g.get("barred") or {}
+    pairs, runs = [q for q in barred if len(q) == 2], [q for q in barred if len(q) > 2]
+    tables += [("turn_known", "u1", [1 if g.get("turns_known") else 0]), ("turn_from", "u4", [q[0] for q in pairs]), ("turn_to", "u4", [q[1] for q in pairs]), ("turn_node", "u4", [barred[q] for q in pairs]),
+               ("turn_run_at", "u4", np.concatenate([[0], np.cumsum([len(q) for q in runs], dtype=int)])), ("turn_run", "u4", [e for q in runs for e in q])]
+    tables += [("class_name", "u4", [word(c) for c in classes])]
     said = [t.encode() for t in text]
     tables += [("text_at", "u4", np.concatenate([[0], np.cumsum([len(t) for t in said], dtype=int)])), ("text", "u1", np.frombuffer(b"".join(said), np.uint8))]
     at, head, body = 16 + 28 * len(tables), b"", b""
@@ -416,8 +439,8 @@ def read(data: bytes) -> dict:
     return out
 
 
-def way(t: dict, a: int, b: int) -> tuple[float, list[int]] | None:
-    """(seconds, edges) of the quickest way from node a to node b in a file that was read, or None."""
+def way(t: dict, a: int, b: int, signs: bool = True) -> tuple[float, list[int]] | None:
+    """(seconds, edges) of the quickest way from node a to node b in a file that was read, or None. `signs`: no turn that is barred."""
     import heapq
 
     if "_out" not in t:
@@ -429,22 +452,38 @@ def way(t: dict, a: int, b: int) -> tuple[float, list[int]] | None:
             if o != 1:
                 out[j].append((i, c, e))
         t["_out"] = out
-    best, prev, heap = {a: 0.0}, {}, [(0.0, a)]
+        run, at = t.get("turn_run", np.zeros(0, int)).tolist(), t.get("turn_run_at", np.zeros(1, int)).tolist()
+        t["_barred"] = {*zip(t["turn_from"].tolist(), t["turn_to"].tolist()), *(tuple(run[i:j]) for i, j in zip(at, at[1:]))}
+        # how far into a barred run a driver can be
+        t["_into"] = {q[:k] for q in t["_barred"] for k in range(1, len(q))}
+    barred, into = (t["_barred"], t["_into"]) if signs else (set(), set())
+    # a state: the node, the edge it was come to by, and as much of the way there as a barred run begins with
+    start = (a, -1, ())
+    best, prev, heap, done = {start: 0.0}, {}, [(0.0, start)], set()
     while heap:
-        d, n = heapq.heappop(heap)
+        d, st = heapq.heappop(heap)
+        if st in done:
+            continue
+        done.add(st)
+        n, by, had = st
         if n == b:
             path = []
-            while n != a:
-                n, e = prev[n]
-                path.append(e)
+            while st in prev:
+                path.append(st[1])
+                st = prev[st]
             return d, path[::-1]
-        if d > best[n]:
-            continue
-        for m, c, e in t["_out"].get(n, []):
-            if d + c < best.get(m, math.inf):
-                best[m] = d + c
-                prev[m] = (n, e)
-                heapq.heappush(heap, (d + c, m))
+        on = t["_out"].get(n, [])
+        for m, c, e in on:
+            if e == by and len(on) > 1:
+                continue  # no turning back but at a dead end
+            run = (*had, e)
+            if any(run[k:] in barred for k in range(len(run) - 1)):
+                continue
+            to = (m, e, next((run[k:] for k in range(len(run)) if run[k:] in into), ()))
+            if d + c < best.get(to, math.inf):
+                best[to] = d + c
+                prev[to] = st
+                heapq.heappush(heap, (d + c, to))
     return None
 
 
@@ -495,11 +534,12 @@ def look_over(g: dict, site_dir: Path, web: Path) -> dict:
     return {"pieces": sorted(pieces.values(), key=lambda p: -p["km"]), "one_way_only": one, "bridges": spans, "loose": loose}
 
 
-def bake(site_dir: Path, web: Path | None = None, out: Path | None = None) -> dict:
-    """Write `roadgraph.bin` for one map, into its web/ or into `out`, and say what does not hang together."""
+def bake(site_dir: Path, web: Path | None = None, out: Path | None = None, cache: Path | None = None) -> dict:
+    """Write `roadgraph.bin` for one map, into its web/ or into `out`, and say what does not hang together. `cache`: where the
+    answers of the source are kept; with it the turn restrictions are asked for if the map has none yet."""
     site_dir = Path(site_dir)
     web = Path(web or site_dir / "web")
-    g = build(site_dir, web)
+    g = build(site_dir, web, turn_signs.of(site_dir, site_frame(site_dir), cache, keep=out is None))
     data = pack(g)
     to = Path(out or web) / FILE
     to.parent.mkdir(parents=True, exist_ok=True)
@@ -513,6 +553,7 @@ def bake(site_dir: Path, web: Path | None = None, out: Path | None = None) -> di
     print(f"  routes  {1 + len(q['pieces'])} pieces: {len(q['pieces']) - len(inner)} small ones at the edge of the map, {len(inner)} inside it ({sum(p['km'] for p in inner):.1f} km); "
           f"{len(q['one_way_only'])} edges inside it only one way in or out ({sum(e['len'] for e in q['one_way_only']) / 1000:.1f} km); "
           f"{len(q['loose'])} of {q['bridges']} road bridges not joined on both banks ({sum(b['at_edge'] for b in q['loose'])} at the edge)", flush=True)
+    print("  turns   " + (f"{len(g['barred'])} barred, {sum(len(q) > 2 for q in g['barred'])} of them over a way between; of the signs " + ", ".join(f"{n} {k}" for k, n in g["turns"].most_common()) if g["turns_known"] else "not known"), flush=True)
     for p in inner[:8]:
         print(f"  routes    piece at {p['at']}: {p['km']:.2f} km, " + ", ".join(k for k, _ in p["roads"].most_common(3)), flush=True)
     for b in [b for b in q["loose"] if not b["at_edge"]][:8]:

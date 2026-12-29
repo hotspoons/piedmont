@@ -2513,7 +2513,7 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
     try:
         from . import roadgraph
 
-        roadgraph.bake(site_dir, web)
+        roadgraph.bake(site_dir, web, cache=site_dir.parent.parent / "cache" / "overpass")
     except Exception as exc:
         print(f"  routes  SKIPPED: {exc.__class__.__name__}: {exc}", flush=True)
     # its nights and its seasons, measured from orbit (measured.py): asked once a place, and optional

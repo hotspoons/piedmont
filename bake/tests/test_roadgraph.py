@@ -114,6 +114,68 @@ def test_a_short_way_nobody_draws_still_holds_two_roads_together(make):
     assert t["edge_road"][w[1][1]] == 0
 
 
+def signs(d, *relations):
+    """Turn restrictions of a map: (kind, from, at or [via], to), its roads by their name."""
+    ids = {s["id"]: s["osm_ids"][0] for s in json.loads((d / "spine_utm.json").read_text())["siblings"]}
+    said = [{"id": i, "kind": k, "from": [ids[a]], "to": [ids[b]], **({"via": [ids[v] for v in by]} if isinstance(by, list) else {"at": ll(*by)})} for i, (k, a, by, b) in enumerate(relations)]
+    (d / "turns.json").write_text(json.dumps({"relations": said}))
+    return d
+
+
+def by(t, w):
+    return [t["said"](t["edge_road"][e]) for e in w[1]]
+
+
+STAR = {"west": ([[-300, 0, 0], [0, 0, 0]], {}), "east": ([[0, 0, 0], [300, 0, 0]], {}), "north": ([[0, 0, 0], [0, 300, 0]], {}), "round": ([[-300, 0, 0], [-300, 300, 0], [0, 300, 0]], {})}
+STAR_AT = {1: (0, 0, ["west", "east", "north"]), 2: (-300, 0, ["west", "round"]), 3: (0, 300, ["north", "round"])}
+
+
+def test_a_barred_turn_is_driven_round(make):
+    d = make({**STAR, "far": ([[-600, 0, 0], [-300, 0, 0]], {})}, {**STAR_AT, 2: (-300, 0, ["west", "round", "far"])})
+    t = table(d)
+    assert t["turn_known"].tolist() == [0] and by(t, R.way(t, at(t, -600, 0), at(t, 0, 300))) != []
+    t = table(signs(d, ("no_left_turn", "west", (0, 0), "north")))
+    assert t["turn_known"].tolist() == [1] and len(t["turn_from"]) == 1
+    assert t["turn_node"][0] == at(t, 0, 0)
+    assert by(t, R.way(t, at(t, -600, 0), at(t, 0, 300))) == ["far", "round"]
+    assert by(t, R.way(t, at(t, 0, 300), at(t, -600, 0))) in (["north", "west", "far"], ["round", "far"])  # the other way is free
+
+
+def test_only_straight_on_bars_the_rest(make):
+    t = table(signs(make(STAR, STAR_AT), ("only_straight_on", "west", (0, 0), "east")))
+    assert [(t["said"](t["edge_road"][a]), t["said"](t["edge_road"][b])) for a, b in zip(t["turn_from"], t["turn_to"])] == [("west", "north")]
+
+
+def test_no_u_turn_over_the_way_between(make):
+    """A divided road: over the short way between its halves one may cross or come in, and not go back."""
+    roads = {"out": ([[-300, 0, 0], [0, 0, 0]], {"oneway": "yes"}), "on": ([[0, 0, 0], [300, 0, 0]], {"oneway": "yes"}), "gap": ([[0, 0, 0], [0, 30, 0]], {}),
+             "back": ([[0, 30, 0], [-300, 30, 0]], {"oneway": "yes"}), "from": ([[300, 30, 0], [0, 30, 0]], {"oneway": "yes"}), "side": ([[0, 30, 0], [0, 300, 0]], {}), "end": ([[300, 0, 0], [300, 30, 0]], {})}
+    d = make(roads, {1: (0, 0, ["out", "on", "gap"]), 2: (0, 30, ["gap", "back", "from", "side"]), 3: (300, 0, ["on", "end"]), 4: (300, 30, ["end", "from"])})
+    t = table(d)
+    assert by(t, R.way(t, at(t, -300, 0), at(t, -300, 30))) == ["out", "gap", "back"]
+    t = table(signs(d, ("no_u_turn", "out", ["gap"], "back")))
+    assert len(t["turn_from"]) == 0 and t["turn_run_at"].tolist() == [0, 3]
+    assert by(t, R.way(t, at(t, -300, 0), at(t, 0, 300))) == ["out", "gap", "side"]
+    # past the gap, turned at the far end, or up the side street to its end and back; never straight over
+    assert by(t, R.way(t, at(t, -300, 0), at(t, -300, 30))) == ["out", "gap", "side", "side", "back"] or by(t, R.way(t, at(t, -300, 0), at(t, -300, 30))) == ["out", "on", "end", "from", "back"]
+
+
+def test_signs_that_leave_no_way_on_are_not_believed(make):
+    t = table(signs(make(STAR, STAR_AT), ("no_left_turn", "west", (0, 0), "north"), ("no_straight_on", "west", (0, 0), "east")))
+    assert len(t["turn_from"]) == 0
+
+
+def test_what_of_the_relations_is_taken():
+    from piedmont_bake import turns
+
+    way = lambda role, i: {"type": "way", "ref": i, "role": role}  # noqa: E731
+    line = [way("from", 1), {"type": "node", "ref": 9, "role": "via"}, way("to", 2)]
+    rel = lambda i, tags, members=line: {"type": "relation", "id": i, "tags": tags, "members": members}  # noqa: E731
+    got = turns.parse([rel(1, {"restriction": "no_left_turn"}), rel(2, {"restriction": "no_left_turn", "except": "bicycle;motorcar"}), rel(3, {"restriction:conditional": "no_left_turn @ (Mo-Fr)"}),
+                       rel(4, {"restriction": "no_u_turn"}, [way("from", 1), way("via", 5), way("to", 2)]), rel(5, {"restriction": "no_u_turn"}, [way("from", 1), way("to", 2)]), {"type": "node", "id": 9, "lon": -76.7, "lat": 39.0}])
+    assert got == [{"id": 1, "kind": "no_left_turn", "from": [1], "to": [2], "at": [-76.7, 39.0]}, {"id": 4, "kind": "no_u_turn", "from": [1], "to": [2], "via": [5]}]
+
+
 def test_a_way_nobody_draws_has_the_height_of_the_earth(make):
     """Two links in a row: the node between them is on no drawn road, and was at height 0."""
     roads = {"a": ([[-300, 0, 50], [0, 0, 50]], {}), "b": ([[80, 0, 60], [300, 0, 60]], {})}

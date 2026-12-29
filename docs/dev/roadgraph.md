@@ -102,10 +102,28 @@ String 0 is empty and means there is none.
 
 | table | type | what |
 |---|---|---|
+| `turn_known` | u8 | one value: 1 = the bake asked for the turn restrictions, 0 = it did not or got no answer. The table is missing in older files, which means 0 |
 | `turn_from` `turn_to` | u32 | edges: from the first straight into the second is not allowed |
+| `turn_node` | u32 | the node where that turn is. It matters only where the same two edges meet at both their ends |
+| `turn_run` | u32 | edges, run after run: whoever drove all edges of a run but the last, one after the other, may not go on into the last |
+| `turn_run_at` | u32 | one more value than there are runs: run `i` is `turn_run[turn_run_at[i]]` up to but without `turn_run[turn_run_at[i + 1]]` |
 
-Both tables are empty now, because the bake does not fetch turn restrictions yet. Read them all the same.
-A reader should not turn back on the edge it came by, except at a dead end.
+The runs have three edges or more. Most of them are U-turns over the short way between the two halves of a divided road.
+A reader that knows only `turn_from` and `turn_to` still finds its way, but it may offer such a U-turn. An older file has
+empty turn tables, or none.
+
+A reader should not turn back on the edge it came by, except at a dead end. No barred turn repeats that rule. For every edge
+that leads somewhere, at least one way on is left, so far as pairs go. If a reader finds no way at all, it should look
+again without the turn tables.
+
+`node_main` and `node_piece` do not look at the turns.
+
+To follow the runs, a search keeps with each state how far it is into a run: the longest end of its way that a run begins
+with. `way()` in `roadgraph.py` does it.
+
+The restrictions come from OpenStreetMap's `type=restriction` relations (`turns.py`). The bake keeps them in the map's
+`turns.json`, beside `osm.geojson`. Restrictions that hold only at some hours or only for some vehicles are left out, and so are those
+that except cars.
 
 ## Checks
 
