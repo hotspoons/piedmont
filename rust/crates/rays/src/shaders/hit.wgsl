@@ -139,7 +139,7 @@ fn meet(r: RayIntersection, o: vec3f, d: vec3f, wide: f32) -> Met {
         s.colour = mix(old * vec3f(1.7, 1.5, 1.3), vec3f(0.21, 0.125, 0.06) * (0.5 + own.z), 0.55) * (0.75 + 0.35 * abs(own.x - 0.5)); thin = s.colour * vec3f(0.5, 0.35, 0.15);
       } else {
         // (as blade.wgsl has it, without what it says of the light between the blades)
-        s.colour = mix(grass(at.xz, own.x, own.y, 0.01) * (0.8 + 0.4 * own.y) * (1.0 - 0.25 * frame.wet.x), frame.lies.rgb, 0.6 * frame.lies.w * smoothstep(0.3, 1.0, own.x)); thin = s.colour * vec3f(1.3, 1.22, 0.42) * 0.7;
+        s.colour = mix(grass(at.xz, own.x, own.y, 0.01) * (0.8 + 0.4 * own.y) * (1.0 - 0.4 * frame.wet.x), frame.lies.rgb, 0.6 * frame.lies.w * smoothstep(0.3, 1.0, own.x)); thin = s.colour * vec3f(1.3, 1.22, 0.42) * 0.7;
       }
     }
     case WIRE_: { s = Surface(vec3f(0.012), ng, 0.6, 0.0, 1.0); }
@@ -183,7 +183,7 @@ fn ground_there(t: Tri, p: vec3f, bx: vec2f, by: vec2f, ax: vec3f, ay: vec3f, fa
   floor_ = mix(floor_, vec3f(dot(floor_, vec3f(0.3, 0.55, 0.15))) * vec3f(1.02, 0.96, 0.82), clamp(1.5 - 3.6 * patch_, 0.0, 0.6));
   c = mix(c, floor_, min(1.0, s.litter) * s.known);
   if (bed > 0.004) { c = mix(c, stream_bed(p, n, px, bed, kind), smoothstep(0.15, 0.6, bed + 0.25 * (noise(w * 1.7) - 0.5))); }
-  var o = snowed(soaked(Surface(c, n, 1.0, 0.0, 1.0), 0.8 * frame.wet.x, 1.0), p); let sea_ = step(0.75, nw) * painted_sea(shot);
+  var o = snowed(soaked(Surface(c, n, 1.0, 0.0, 1.0), frame.wet.x, 1.0), p); let sea_ = step(0.75, nw) * painted_sea(shot);
   o.colour = mix(o.colour, vec3f(0.010, 0.027, 0.042), sea_); o.rough = mix(o.rough, 0.35, sea_);
   return o;
 }
