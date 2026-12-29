@@ -8,6 +8,7 @@
   "class": "truck",
   "order": 420,
   "suits": ["commercial-vehicle"],
+  "places": { "traffic": 2.5 },
   "tab": false,
   "icon": "m-car",
   "mass": 8200,
@@ -41,7 +42,7 @@
   },
 
   "//model": "Places are [forward, up, right] in metres from the middle, on the ground. A block's size is [length, height, width]. What has no colour takes the paint.",
-  "paints": ["#c9ced2"],
+  "paints": ["#c9ced2", "#e4e5e4", "#e6e2d2"],
   "model": {
     "parts": [
       { "//": "the frame", "shape": "block", "at": [-0.1, 0.72, 0], "size": [8.6, 0.24, 0.9], "colour": "#22262b" },

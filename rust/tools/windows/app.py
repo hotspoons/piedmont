@@ -293,6 +293,7 @@ def bundle(exe: Path, to: Path, sites: list[Path]) -> None:
     crlf(to / "README.txt", (HERE / "README.txt").read_text())
     for f in to.rglob("*"):
         f.chmod(0o755 if f.is_dir() or f.suffix == ".exe" else 0o644)
+    mac.pack_map.no_logos(to)
 
 
 # ---- what must not be in it

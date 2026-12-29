@@ -13,12 +13,13 @@ mod lens;
 mod sea;
 mod shapes;
 mod squares;
+pub(crate) use card::far_text;
 pub use credits::Credit;
 pub use squares::Made;
 use card::{Act, Button};
 use ink::{Kind, Mark, Me, Pen};
 use lens::{follow, turn, Lens, FAR};
-use piedmont_engine::{files::Files, input::Pad, modes::row::Motion, route::Guide, World};
+use piedmont_engine::{files::Files, input::Pad, modes::row::Motion, race::Phase, route::Guide, World};
 use piedmont_render::{Gpu, Look, Mesh, Scene};
 use squares::Squares;
 use std::{collections::HashSet, f64::consts::FRAC_PI_2};
@@ -69,7 +70,7 @@ pub struct Atlas {
 /// how many dots one point of the interface has: by the screen's height, and a narrow one by its width
 pub fn unit(size: [u32; 2]) -> f64 { let [w, h] = size.map(f64::from); (h / 1080.0).max(0.75).min((w / 1100.0).max(0.45)) }
 /// left, top, width and height of the small map, dots
-fn corner(size: [u32; 2]) -> [f64; 4] { let u = unit(size); let [w, h, x, y] = SMALL.map(|v| (v * u).round()); [x, f64::from(size[1]) - y - h, w, h] }
+pub(crate) fn corner(size: [u32; 2]) -> [f64; 4] { let u = unit(size); let [w, h, x, y] = SMALL.map(|v| (v * u).round()); [x, f64::from(size[1]) - y - h, w, h] }
 /// how much of the screen's width the small map takes from what is written at its bottom left, dots
 pub fn aside(size: [u32; 2]) -> f32 { let [x, _, w, _] = corner(size); (x + w) as f32 }
 fn rgb(c: u32) -> [f32; 3] { [c >> 16, c >> 8 & 255, c & 255].map(|v| v as f32 / 255.0) }
@@ -329,6 +330,7 @@ impl Atlas {
     fn marks(&self, w: &World) -> Vec<Mark> {
         let mut v: Vec<Mark> = w.board.marks.iter().map(|m| Mark { at: [m.at[0], -m.at[2]], kind: Kind::Thing, label: String::new(), held: false }).collect();
         v.extend(w.left.iter().map(|l| Mark { at: [l.stood.at[0], -l.stood.at[2]], kind: Kind::Yours, label: l.name().into(), held: false }));
+        if let Some(s) = w.races().filter(|s| s.phase == Phase::Idle && !w.race_rests()) { v.extend(s.courses.iter().filter_map(|c| Some(Mark { at: c.entry?.at, kind: Kind::Thing, label: c.name.clone(), held: false }))) }
         v.extend(w.goal().iter().map(|(at, what)| Mark { at: [at[0], -at[1]], kind: Kind::Goal, label: what.clone(), held: true }));
         v.extend(self.goal.map(|at| Mark { at, kind: Kind::Own, label: String::new(), held: true }));
         v
@@ -341,6 +343,9 @@ impl Atlas {
     fn picture(&mut self, g: &Gpu, s: &mut Scene, w: &mut World, size: [u32; 2], dt: f64, hidden: bool, wait: bool) {
         if w.site.is_none() { if s.chart.ready() { s.chart.hide() } return }
         self.step(w, size, dt);
+        // (when all else that a map begins with has been asked for)
+        if w.time > 6.0 && w.wants_races() { let at = w.here(); self.squares.race([at[0], -at[2]]) }
+        if let Some(doc) = self.squares.races.take().filter(|_| w.wants_races()) { let bad = w.set_rule_races(&doc); w.said.extend(bad) }
         let l = self.view;
         let u = unit(size);
         let scale = l.scale / u;

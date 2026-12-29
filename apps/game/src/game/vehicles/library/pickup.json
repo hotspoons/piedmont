@@ -6,11 +6,12 @@
   "class": "truck",
   "order": 400,
   "suits": ["commercial-vehicle", "hero-car"],
+  "places": { "traffic": 20 },
   "tab": false,
   "icon": "m-car",
   "mass": 2240,
   "size": { "length": 5.9, "width": 2.03, "height": 1.95 },
-  "paints": ["#5b6b52", "#8c9296", "#7a2a22"],
+  "paints": ["#e4e5e4", "#14161a", "#55595e", "#8c9296", "#7a2a22", "#1f3557"],
   "movement": {
     "model": "car",
     "wheelbase": 3.65,
@@ -33,5 +34,5 @@
     "handling": { "base": "street" }
   },
   "sounds": { "engine": "engines/atg-video-2/07_gm_ls.mr", "gain": 0.8, "lowpass_hz": 9000, "cabin_mix": 0.35 },
-  "model": { "loft": "suv" }
+  "model": { "loft": "pickup" }
 }

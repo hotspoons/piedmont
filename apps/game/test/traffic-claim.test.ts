@@ -10,7 +10,9 @@ import { streetCarKey } from '../src/game/traffic/streetcar'
 import type { Site } from '../src/world/scene'
 import type { WorldPhysics } from '../src/game/world/physics'
 
-vi.hoisted(() => { globalThis.location ??= { origin: 'http://localhost', search: '', hash: '' } as Location })
+vi.hoisted(() => { globalThis.location ??= { origin: 'http://localhost', search: '', hash: '' } as Location
+  // (a truck far off is drawn plainer, by a worker that there is none of here)
+  globalThis.Worker ??= class { postMessage(): void {} } as unknown as typeof Worker })
 
 const on: boolean[] = []
 /** as much of the physics world as the traffic needs */

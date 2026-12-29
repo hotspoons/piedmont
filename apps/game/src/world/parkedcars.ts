@@ -10,13 +10,15 @@
 import * as THREE from 'three'
 import { upkeep } from '../visuals/upkeep'
 import { drain } from './budget'
-import { COUPE, SEDAN, SUV, buildCar, buildWheel, type CarPart, type CarSpec } from './carloft'
+import { COUPE, PICKUP, SEDAN, SUV, VAN, buildCar, buildWheel, type CarPart, type CarSpec } from './carloft'
 
 /** world metres; `yaw` turns the nose (+x) about up, as three does */
 export interface ParkedSpot { x: number; y: number; z: number; yaw: number; pitch?: number; roll?: number; seed: number; /** at a kerb: the road's id in the bake, metres along it as drawn, metres right of its line */ kerb?: { road: string; s: number; o: number } }
 
 const KINDS: { spec: CarSpec; share: number; name: string }[] = [
   { spec: SEDAN, share: 0.44, name: 'sedan' }, { spec: SUV, share: 0.94, name: 'suv' }, { spec: COUPE, share: 1, name: 'coupe' },
+  // (only for a vehicle whose file asks for them: no die shows more than 1)
+  { spec: PICKUP, share: 2, name: 'pickup' }, { spec: VAN, share: 3, name: 'van' },
 ]
 /** what Americans buy, as screen colours: white, black, the greys, then the rest */
 const PAINTS: [number, number][] = [

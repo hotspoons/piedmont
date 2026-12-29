@@ -1,8 +1,9 @@
 //! The web game's own people, animals, bicycles, boats and aircraft: their shapes and how they move, as `tools/figures.mjs` wrote them down out of
 //! `game/modes/figures.ts`; and the cars, which are made here (loft.rs). A figure is parts that hang on parts, and for each that moves, how it is turned at
 //! sixteen places of a round: at a walk, at a run, in the air and in water. Between those it is on its way from one to the other.
-use super::loft::{body, wheel, Part, Spec, COUPE, SEDAN, SUV};
-use piedmont_engine::{car::{Quat, V}, fight::Pose as Blow, modes::State};
+use super::loft::{body, wheel, Part, Spec, COUPE, PICKUP, SEDAN, SUV, VAN};
+use crate::props::Shape;
+use piedmont_engine::{car::{Quat, V}, fight::Pose as Blow, modes::State, vehicles::{colour, CarDef, Library}};
 use piedmont_render::{Point, Shapes, Thing};
 use serde_json::Value;
 use std::{collections::BTreeMap, sync::{Arc, OnceLock}};
@@ -18,10 +19,52 @@ pub struct Figure { by: By, round: f64, slow: f64, fast: f64, pub tints: [[u8; 4
 const LEVELS: [(f64, f64); 5] = [(1.0, 9.0), (0.65, 22.0), (0.35, 60.0), (0.2, 150.0), (0.05, f64::INFINITY)];
 /// the first of them that has its wheels in it
 const STANDING: usize = 3;
-/// m: half the length of what is still a car
+/// m: half the length of what is still a car, if its file does not say what it looks like
 pub const LONGEST: f64 = 2.9;
-pub const SPECS: [&Spec; 3] = [&COUPE, &SEDAN, &SUV];
-pub struct Models { pub figures: BTreeMap<String, Figure>, /** by its kind and how near it is */ cars: [[u32; 5]; 3], wheels: [u32; 3], pub kit: crate::props::Kit }
+pub const SPECS: [&Spec; 5] = [&COUPE, &SEDAN, &SUV, &PICKUP, &VAN];
+/// A vehicle that is written down as simple shapes (`model.parts` of its file): all but its wheels, the same with them,
+/// and where those are, how large and how wide, and whether they steer.
+pub struct Built { body: u32, still: u32, wheels: Vec<(V, f64, f64, bool)> }
+/// what a vehicle of the car model looks like: one of `SPECS`, shapes of its own, one of the figures, or a few blocks
+#[derive(Clone, Copy)]
+pub enum Body { Loft(usize), Built(&'static Built), Figure(&'static Figure), Blocks }
+impl Body {
+    pub fn of(d: &CarDef) -> Body {
+        let (m, model) = (models(), &d.def["model"]);
+        if let Some(f) = model["figure"].as_str().and_then(|f| m.figures.get(f)) { return Body::Figure(f) }
+        if model["parts"].is_array() { return d.def["id"].as_str().and_then(|id| m.built.get(id)).map_or(Body::Blocks, Body::Built) }
+        if let Some(i) = model["loft"].as_str().and_then(|l| ["coupe", "sedan", "suv", "pickup", "van"].iter().position(|n| *n == l)) { return Body::Loft(i) }
+        let [l, _, h] = d.size;
+        if l / 2.0 > LONGEST { Body::Blocks } else { Body::Loft(if h > 1.6 { 2 } else if h < 1.36 { 0 } else { 1 }) }
+    }
+}
+/// None: there is something in it that is not made here
+fn built(s: &mut Shapes, parts: &[Value], mut turning: impl FnMut(&mut Shapes, V, f64, f64)) -> Option<Built> {
+    let v3 = |v: &Value| Some([v[0].as_f64()?, v[1].as_f64()?, v[2].as_f64()?]);
+    let (mut blocks, mut wheels) = (vec![], vec![]);
+    for p in parts {
+        let at = v3(&p["at"])?;
+        match p["shape"].as_str()? {
+            "block" if p["turn"].is_null() && p["does"].is_null() => blocks.push((at, v3(&p["size"])?, p["colour"].as_str().and_then(colour), p["glass"] == true)),
+            "wheel" => wheels.push((at, p["radius"].as_f64()?, p["width"].as_f64()?, p["does"] == "steer-roll")),
+            _ => return None,
+        }
+    }
+    let boxes = |o: &mut Shape| for (at, size, own, glass) in &blocks {
+        (o.slot, o.finish) = (i8::from(own.is_none()), if *glass { [18, 51, 0] } else if own.is_none() { [90, 40, 0] } else { [150, 20, 0] });
+        o.block([0, 1, 2].map(|i| at[i] - size[i] / 2.0), [0, 1, 2].map(|i| at[i] + size[i] / 2.0), own.map_or([1.0; 3], |c| c.map(f64::from)));
+    };
+    let mut o = Shape::new(s);
+    boxes(&mut o);
+    let body = o.done();
+    let (first, start) = (s.corners.len() as u32, s.idx.len() as u32);
+    let mut o = Shape::new(s);
+    boxes(&mut o);
+    drop(o);
+    for (at, r, wide, _) in &wheels { turning(s, *at, *r, *wide) }
+    Some(Built { body, still: s.end(first, start), wheels })
+}
+pub struct Models { pub figures: BTreeMap<String, Figure>, /** by its kind and how near it is */ cars: [[u32; 5]; 5], wheels: [u32; 3], /** by the id of the vehicle */ built: BTreeMap<String, Built>, pub kit: crate::props::Kit }
 
 static BOTH: OnceLock<(Models, Arc<Shapes>)> = OnceLock::new();
 pub fn models() -> &'static Models { &both().0 }
@@ -63,7 +106,7 @@ fn read() -> (Models, Arc<Shapes>) {
         (f["name"].as_str().unwrap_or("").to_string(), Figure { by, round: n(&f["round"]), slow: n(&f["slow"]), fast: n(&f["fast"]), tints: [0, 1, 2, 3].map(|i| root(v3(&f["tints"][i]))), nodes })
     }).collect();
     // cars: the paint is the first of the places for a colour of one's own
-    let wheel_of = |s: &mut Shapes, at: V, r: f64, detail: f64| { let (v, idx) = wheel(r, 0.23, detail); let base = s.corners.len() as u32; s.corners.extend(v.iter().map(|(p, n, c)| point([p[0] + at[0], p[1] + at[1], p[2] + at[2]], *n, 0, *c, [0.55, 0.2, 0.0]))); s.idx.extend(idx.iter().map(|i| base + i)) };
+    let wheel_of = |s: &mut Shapes, at: V, r: f64, wide: f64, detail: f64| { let (v, idx) = wheel(r, wide, detail); let base = s.corners.len() as u32; s.corners.extend(v.iter().map(|(p, n, c)| point([p[0] + at[0], p[1] + at[1], p[2] + at[2]], *n, 0, *c, [0.55, 0.2, 0.0]))); s.idx.extend(idx.iter().map(|i| base + i)) };
     let cars = SPECS.map(|spec| LEVELS.map(|(detail, _)| {
         let b = body(spec, detail);
         let (base, start) = (s.corners.len() as u32, s.idx.len() as u32);
@@ -74,12 +117,13 @@ fn read() -> (Models, Arc<Shapes>) {
             if i == next { let (slot, tint, finish) = look(*part); s.corners.push(point(b.at[*v], b.n[*v], slot, tint, finish)) }
             s.idx.push(i);
         } }
-        if detail <= LEVELS[STANDING].0 { for x in spec.axles { for z in [-1.0, 1.0] { wheel_of(&mut s, [x, spec.wheel, z * (spec.wide - 0.15)], spec.wheel, detail) } } }
+        if detail <= LEVELS[STANDING].0 { for x in spec.axles { for z in [-1.0, 1.0] { wheel_of(&mut s, [x, spec.wheel, z * (spec.wide - 0.15)], spec.wheel, 0.23, detail) } } }
         s.end(base, start)
     }));
-    let wheels = [0, 1, 2].map(|i| { let (base, start) = (s.corners.len() as u32, s.idx.len() as u32); wheel_of(&mut s, [0.0; 3], 1.0, LEVELS[i].0); s.end(base, start) });
+    let wheels = [0, 1, 2].map(|i| { let (base, start) = (s.corners.len() as u32, s.idx.len() as u32); wheel_of(&mut s, [0.0; 3], 1.0, 0.23, LEVELS[i].0); s.end(base, start) });
     let kit = crate::props::shapes(&mut s);
-    (Models { figures, cars, wheels, kit }, Arc::new(s))
+    let built = Library::default().drawn().filter_map(|(id, parts)| Some((id.to_string(), built(&mut s, parts, |s, at, r, wide| wheel_of(s, at, r, wide, LEVELS[STANDING].0))?))).collect();
+    (Models { figures, cars, wheels, built, kit }, Arc::new(s))
 }
 fn point(at: V, n: V, slot: i8, tint: V, finish: V) -> Point { let b = |v: f64| (v * 255.0).round() as u8; Point { at: at.map(|v| v as f32), n: [(n[0] * 127.0) as i8, (n[1] * 127.0) as i8, (n[2] * 127.0) as i8, slot], tint: root(tint), finish: [b(finish[0]), b(finish[1]), b(finish[2]), 0] } }
 /// a place for paint or not, its colour as light, and how rough, how much of a metal and how much of a lamp it is: `PART` of world/parkedcars.ts
@@ -105,7 +149,7 @@ fn blend(a: Quat, b: Quat, t: f64) -> Quat {
 fn mix(a: Pose, b: Pose, t: f64) -> Pose { (blend(a.0, b.0, t), [0, 1, 2].map(|i| a.1[i] + (b.1[i] - a.1[i]) * t)) }
 /// at a place of the round, 0 to 1
 fn round(f: &[Pose], c: f64, or: Pose) -> Pose { if f.is_empty() { return or } let x = c.rem_euclid(1.0) * f.len() as f64; let i = x as usize % f.len(); mix(f[i], f[(i + 1) % f.len()], x.fract()) }
-fn about(axis: usize, a: f64) -> Quat { let mut q = [0.0, 0.0, 0.0, (a / 2.0).cos()]; q[axis] = (a / 2.0).sin(); q }
+pub fn about(axis: usize, a: f64) -> Quat { let mut q = [0.0, 0.0, 0.0, (a / 2.0).cos()]; q[axis] = (a / 2.0).sin(); q }
 pub fn matrix((q, p): Pose, s: V) -> M {
     let [x, y, z, w] = q;
     let r = [[1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w)], [2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w)], [2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y)]];
@@ -149,22 +193,53 @@ pub fn figure(out: &mut Vec<Thing>, f: &Figure, s: &State, base: &M, time: f64, 
 }
 pub fn times(a: Quat, b: Quat) -> Quat { let ([x, y, z, w], [i, j, k, r]) = (a, b); [w * i + x * r + y * k - z * j, w * j - x * k + y * r + z * i, w * k + x * j - y * i + z * r, w * r - x * i - y * j - z * k] }
 
-/// A car: `half` its length, height and width; `off`: how far the eye is. One that is too long for these is not drawn.
-#[allow(clippy::too_many_arguments)]
-pub fn car(out: &mut Vec<Thing>, m: &Models, (at, q): (V, Quat), half: V, paint: [u8; 4], radius: f64, steer: f64, spin: f64, off: f64) {
-    let [l, h, w] = half;
-    if l > LONGEST { return }
-    let kind = if h > 0.8 { 2 } else if h < 0.68 { 0 } else { 1 };
-    let (s, level) = (SPECS[kind], LEVELS.iter().position(|v| off < v.1).unwrap_or(4));
-    let size = [l / s.long, 2.0 * h / s.top, w / s.wide];
-    let (own, whole) = (matrix((q, at), [1.0; 3]), matrix((q, at), size));
-    let tints = [paint; 4];
-    out.push(thing(m.cars[kind][level], &whole, tints));
-    if off < 90.0 { out.push(thing(piedmont_render::DARK, &whole, tints)) }
-    if level < STANDING { for (i, x) in s.axles.iter().enumerate() { for z in [-1.0, 1.0] {
-        let turned = times(about(1, if i == 0 { -steer } else { 0.0 }), about(2, -spin.rem_euclid(std::f64::consts::TAU)));
-        out.push(thing(m.wheels[level], &on(&own, &matrix((turned, [x * size[0], radius, z * (s.wide - 0.15) * size[2]]), [radius, radius, 1.0])), tints));
-    } } }
+/// how a car goes: its paint, the radius of its wheels, how they are steered and how far they have turned; and whether somebody is on it, if it is a motorcycle
+#[derive(Clone, Copy)]
+pub struct Look { pub paint: [u8; 4], pub radius: f64, pub steer: f64, pub spin: f64, pub speed: f64, pub aboard: bool }
+/// A car: `half` its length, height and width; `off`: how far the eye is. What is only blocks is not drawn here.
+pub fn car(out: &mut Vec<Thing>, m: &Models, what: Body, (at, q): (V, Quat), half: V, k: Look, off: f64) {
+    let ([l, h, w], tints) = (half, [k.paint; 4]);
+    let level = LEVELS.iter().position(|v| off < v.1).unwrap_or(4);
+    let own = matrix((q, at), [1.0; 3]);
+    let turned = |steers: bool| times(about(1, if steers { -k.steer } else { 0.0 }), about(2, -k.spin.rem_euclid(std::f64::consts::TAU)));
+    match what {
+        Body::Blocks => {}
+        Body::Figure(f) => {
+            let s = State { speed: k.speed, phase: k.spin * k.radius, steer: k.steer, grounded: true, ..State::new(at, 0.0) };
+            figure(out, f, &s, &own, 0.0, k.aboard, None);
+        }
+        Body::Built(b) => {
+            out.push(thing(if level < STANDING { b.body } else { b.still }, &own, tints));
+            if off < 90.0 { out.push(thing(piedmont_render::DARK, &matrix((q, at), [l / 2.4, 1.0, w / 0.95]), tints)) }
+            if level < STANDING { for (at, r, wide, steers) in &b.wheels { out.push(thing(m.wheels[level], &on(&own, &matrix((turned(*steers), *at), [*r, *r, wide / 0.23])), tints)) } }
+        }
+        Body::Loft(kind) => {
+            let s = SPECS[kind];
+            let size = [l / s.long, 2.0 * h / s.top, w / s.wide];
+            let whole = matrix((q, at), size);
+            out.push(thing(m.cars[kind][level], &whole, tints));
+            if off < 90.0 { out.push(thing(piedmont_render::DARK, &whole, tints)) }
+            if level < STANDING { for (i, x) in s.axles.iter().enumerate() { for z in [-1.0, 1.0] { out.push(thing(m.wheels[level], &on(&own, &matrix((turned(i == 0), [x * size[0], k.radius, z * (s.wide - 0.15) * size[2]]), [k.radius, k.radius, 1.0])), tints)) } } }
+        }
+    }
+}
+/// every vehicle of the traffic has a body, on the ground, as long and as high as its file says
+#[test]
+fn whatever_drives_here_is_drawn_in_its_size() {
+    for (d, _) in Library::default().traffic() {
+        let (what, mut out) = (Body::of(&d), vec![]);
+        let half = [d.size[0] / 2.0, d.size[2] / 2.0, d.size[1] / 2.0];
+        let k = Look { paint: [255; 4], radius: d.spec.wheel_radius, steer: 0.0, spin: 0.0, speed: 0.0, aboard: true };
+        for off in [15.0, 100.0] {
+            out.clear();
+            car(&mut out, models(), what, ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), half, k, off);
+            let (mut lo, mut hi) = ([9f32; 3], [-9f32; 3]);
+            for t in out.iter().filter(|t| t.shape != piedmont_render::DARK) { let (first, n, _) = shapes().parts[t.shape as usize]; for i in first..first + n { let p = shapes().corners[shapes().idx[i as usize] as usize].at; for a in 0..3 { let v = t.m[a][0] * p[0] + t.m[a][1] * p[1] + t.m[a][2] * p[2] + t.m[a][3]; lo[a] = lo[a].min(v); hi[a] = hi[a].max(v) } } }
+            let bike = matches!(what, Body::Figure(_));
+            assert!(lo[1].abs() < 0.06 && (bike || (hi[1] - d.size[2] as f32).abs() < 0.12), "{} {off}: {lo:?} {hi:?}", d.id);
+            assert!(((hi[0] - lo[0]) - d.size[0] as f32).abs() < 0.25 && hi[2] - lo[2] < d.size[1] as f32 + 0.35, "{} {off}: {lo:?} {hi:?}", d.id);
+        }
+    }
 }
 #[test]
 fn everything_reads_and_stands_on_its_feet() {

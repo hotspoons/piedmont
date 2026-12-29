@@ -122,3 +122,30 @@ fn every_game_of_the_list_begins() {
         assert!(s["error"].is_null() && g.world.board.title == one["title"].as_str().unwrap(), "{engine}: {s} {:?}", g.world.said);
     } }
 }
+/// lamplighters, scuffle and sprint to the end on a real map, by the hand in `script/played.ts` that `tools/play-games.mjs` gives the web's
+#[test]
+#[ignore = "needs rust/dist and a map in PIEDMONT_MAP"]
+fn played_to_the_end() {
+    use piedmont_engine::Kind;
+    let dist = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../dist"));
+    let map = std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/crofton-world".into());
+    for (id, mode) in [("lamplighters", "walk-third"), ("scuffle", "walk-third"), ("sprint", "drive")] {
+        let site = piedmont_os::map(&piedmont_os::Place::find(&map, None).unwrap()).unwrap().0;
+        let mut g = Game::new(piedmont_engine::Start { vehicle: mode.into(), ..Default::default() }, Some(site)).unwrap();
+        g.world.patient = true;
+        g.ready(true).unwrap();
+        let p = live::attach(&mut g, &dist.join(format!("played/{id}.ts")), dist, "v8").unwrap();
+        let mut i = 0;
+        while i < 900 * 60 && g.world.board.end.is_none() {
+            let t = f64::from(i) / 60.0;
+            let mark = |k: Kind, tall: bool| g.world.board.marks.iter().find(|m| m.kind == k && (m.half[1] > 20.0) == tall).map(|m| m.at);
+            let to = if id == "scuffle" { if i == 120 { mark(Kind::Friend, false).map(|a| [a[0] + 2.0, a[1] - 0.75, a[2]]) } else { None } } else if t % 12.0 > 6.0 { mark(Kind::Thing, true).map(|a| [a[0], a[1] - 30.0, a[2]]) } else { None };
+            if let Some(to) = to { if let Some(r) = &mut g.world.rider { r.state.at = to; r.state.vel = [0.0; 3] } else { g.world.set_down(to, 0.0) } }
+            g.frame(1.0 / 60.0);
+            i += 1;
+        }
+        let s = p.borrow_mut().state(&mut g.world);
+        println!("ENGINE {id} {:.1} s, {:?} {s}", f64::from(i) / 60.0, g.world.board.end);
+        assert!(s["error"].is_null() && s["outcome"] == "win", "{id}: {s}");
+    }
+}

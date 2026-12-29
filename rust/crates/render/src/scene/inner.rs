@@ -98,6 +98,7 @@ impl Scene {
         let all: Vec<&In> = self.inners.values().filter(|i| in_view(sight, i.round)).collect();
         let mut draw = |r: &mut wgpu::RenderPass, b: &wgpu::Buffer, part: std::ops::Range<u32>| if !part.is_empty() { r.set_vertex_buffer(0, b.slice(..)); sum[0] += part.len() as u32 / 3; sum[1] += 1; r.draw(part, 0..1) };
         r.set_pipeline(&self.house);
+        r.set_bind_group(1, &self.names.2, &[]);
         for i in &all { draw(r, &i.show.0, 0..i.show.1); draw(r, &i.leaf.0, 0..i.leaf.1); if i.seen() { draw(r, &i.rooms.0, 0..i.rooms.1) } }
         r.set_pipeline(&self.front);
         for i in &all { draw(r, &i.show.0, i.show.1..i.show.2) }

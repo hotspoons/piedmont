@@ -85,7 +85,7 @@ pub struct Plant { pub row: usize, pub bark: usize, pub leaf: Vec<u8>, pub thin:
 pub struct Bud { pub leaves: usize, pub barks: usize, pub kinds: usize, pub leaf: u32, pub bark: u32, pub colours: Level }
 /// what every ground and street is made of: shaders/stuff.wgsl
 #[derive(Default)]
-pub struct Stuff { pub stone: Vec<Level>, pub wear: Vec<Level>, pub litter: Vec<Level>, pub sward: Vec<Level>, /** all that can stand about and move */ pub shapes: Arc<Shapes> }
+pub struct Stuff { pub stone: Vec<Level>, pub wear: Vec<Level>, pub litter: Vec<Level>, pub sward: Vec<Level>, /** the letters of shop signs, a byte a dot */ pub letters: Vec<Level>, /** all that can stand about and move */ pub shapes: Arc<Shapes> }
 /// A corner of something that moves. The fourth of `n`: 0, or which of its thing's own colours it has, 1 to 4; `tint`: the root of the light it sends back; `finish`: how rough, how much of a metal, how much of a lamp.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -119,7 +119,7 @@ pub struct Veil { pub at: [f32; 3], pub ink: [f32; 4], pub more: [f32; 4] }
 /// a block to be drawn: a cube of 1 m each way from its middle, turned and stretched (columns), and its colour
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct Block { pub m: [f32; 16], pub tint: [f32; 4] }
+pub struct Block { /* tint's fourth: 0 is the inside of what one sits in, which throws no shadow; such come last */ pub m: [f32; 16], pub tint: [f32; 4] }
 /// Left, top, width and height in parts of the picture, and a colour with its cover. `uv`: what of the sheet of letters says how much of it there is, left, top, width and height in dots; no width: all of it.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -156,7 +156,7 @@ pub struct Noise { pub shape: Vec<u8>, pub detail: Vec<u8>, pub field: Vec<f32>,
 pub struct Clouds { pub layers: [[f32; 4]; 4], pub broken: [f32; 3], pub speed: [[f64; 2]; 3], pub lean: [f32; 2], pub under: f32, pub lowest: f64, pub floor: f64, pub lamp: [f32; 4], pub sun: [f32; 4], pub sky: [f32; 4], pub bounce: [f32; 4], pub flash: [f32; 4], pub storm: Option<Storm> }
 /// What is in the air and on the ground. `side`: of the box round the eye that `count` of them are in; `way`: metres a second, and `gone`: how far they have come at that; `long` and `wide`: of one, m.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Weather { pub side: f32, pub count: u32, pub way: [f32; 3], pub gone: [f32; 3], pub long: f32, pub wide: f32, pub wander: f32, pub cover: f32, pub tint: [f32; 3], /** what has settled: its colour, and how much of it, 0 to 1; and how wet all is */ pub lies: [f32; 4], pub wet: f32, /** how hard it rains, 0 to 1 */ pub rain: f32 }
+pub struct Weather { pub side: f32, pub count: u32, pub way: [f32; 3], pub gone: [f32; 3], pub long: f32, pub wide: f32, pub wander: f32, pub cover: f32, pub tint: [f32; 3], /** what has settled: its colour, and how much of it, 0 to 1; and how wet all is, and how much water stands */ pub lies: [f32; 4], pub wet: [f32; 2], /** how hard it rains, 0 to 1 */ pub rain: f32 }
 /// The waves there are now, as the engine tells them (`Waves::told`): the wind, the four bands of their lengths, and each wave (shaders/frame.wgsl); and how far the wind has blown over the sea, m, where `shore` does not say.
 #[derive(Clone, Debug)]
 pub struct Swell { pub shore: Option<Shore>, pub breeze: [f32; 4], pub band: [[f32; 4]; 4], pub row: [[f32; 4]; 64], pub fetch: f32 }

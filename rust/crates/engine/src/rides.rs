@@ -330,20 +330,30 @@ impl World {
             Near::Traffic(i) => {
                 let (Some(t), Some(site)) = (&mut self.traffic, &self.site) else { return false };
                 let s = t.seat(i, site);
-                let Some(def) = self.library.traffic().into_iter().nth(s.model).map(|c| c.0).or_else(|| self.library.car("drive", None).ok()) else { return false };
+                let Some(def) = t.cars.get(s.model).cloned() else { return false };
+                let paint = t.paint(i, s.model);
+                // (a motorcycle balances, which the car model does not)
+                if def.def["class"] == "bike" {
+                    let Ok(row) = self.library.row("motorcycle") else { return false };
+                    t.take(i, &mut self.physics);
+                    self.shed();
+                    let mut state = State::new([s.at[0], s.at[1] + 0.03, s.at[2]], s.yaw + std::f64::consts::FRAC_PI_2);
+                    state.grounded = true;
+                    self.ride(row, state);
+                } else {
                 let Ok(mut car) = Car::new(&mut self.physics, def.spec.clone(), def.profile.clone()) else { return false };
                 t.take(i, &mut self.physics);
                 car.place(&mut self.physics, [s.at[0], s.at[1] + car.contact_drop() + 0.03, s.at[2]], s.yaw);
                 self.arms.bare = Some(car.body);
                 self.shed();
-                self.wheel((car, CarDef { id: "drive".into(), ..def }));
+                self.wheel((car, CarDef { id: "drive".into(), paint, ..def }));
+                }
             }
             Near::Parked(k) => {
-                // the one of the traffic's that is most like it, in its paint
+                // the one of the everyday cars that it is, in its paint
                 let Some(half) = self.standing_half(k) else { return false };
                 let off = |d: &CarDef| (d.size[0] / 2.0 - half[0]).abs() + (d.size[1] / 2.0 - half[2]).abs() + (d.size[2] / 2.0 - half[1]).abs();
-                let all: Vec<CarDef> = self.library.suited("traffic").iter().filter_map(|id| self.library.car(id, None).ok()).collect();
-                let Some(def) = all.into_iter().min_by(|a, b| off(a).total_cmp(&off(b))).or_else(|| self.library.car("drive", None).ok()) else { return false };
+                let Some(def) = self.library.everyday().into_iter().min_by(|a, b| off(a).total_cmp(&off(b))) else { return false };
                 let Ok(mut car) = Car::new(&mut self.physics, def.spec.clone(), def.profile.clone()) else { return false };
                 let Some((at, yaw, _, paint)) = self.take_car(k) else { car.free(&mut self.physics); return false };
                 car.place(&mut self.physics, [at[0], at[1] + car.contact_drop() + 0.03, at[2]], yaw);

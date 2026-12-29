@@ -12,9 +12,9 @@ The order of the work, who has what, and what must land in both versions: [rust-
 
 | | By |
 |---|---|
-| Steps, doors, rooms and stairs; then macOS menus and full screen, the HUD, first person in the car, choosing a game in the menu; then loading and memory of large maps | `look/rust` |
+| Rooms by night and on other maps; then makers, step 1 ([makers.md](makers.md)): houses and rooms through the table; then loading and memory of large maps | `look/rust` |
 | The map and routes; then things that break; then weapons | `look/rust-people` |
-| What stands about a place: rows of shops and their names, photographed walls, upkeep; then undergrowth, shrubs, crops, litter; then rocks, retaining walls, guard rails, masts, more road signs | `look/rust-places` |
+| What stands about a place: walls by class of building, upkeep; then undergrowth, shrubs, crops, litter; then rocks, retaining walls, guard rails, masts, more road signs | `look/rust-places` |
 | Ray traced renderer, off unless chosen: reflections, lamps, insides (`ray-tracing.md`) | `look/rust-rays` |
 
 ## Parts that can be given away
@@ -27,11 +27,9 @@ Each is nearly alone in its files.
 | Undergrowth, tufts, shrubs at houses, crops, strays | L | new `view/under.rs`, `render/grove.rs`, `view/trees/species.rs` |
 | Air traffic | L | new `engine/flights.rs`, new `view/flights.rs`, `render/things.rs` |
 | Real weather | M | new `engine/weather/real.rs`, `engine/weather/mod.rs`; needs a rule for asking outside services |
-| Puddles, settled snow, wet film | M | `render/shaders/road.wgsl`, `ground.wgsl`, `walls.wgsl`, `light.wgsl` |
 | Stars, Milky Way, sky glow | M | `render/shaders/sky.wgsl`, `view/light/`, a file of stars |
 | Lightning | S | `render/shaders/trace.wgsl`, new `engine/weather/strike.rs`, `view/light/` |
 | Stunts | L | new `engine/stunts.rs`, `engine/car.rs`, new `view/stunts.rs` |
-| Shop signs and logos | M | new `view/shops.rs`, `engine/part.rs` (names), `view/dress.rs` (one call) |
 | Masts, guard rails by rule | S | `view/pylon.rs`, `view/props.rs` |
 
 ## Input and the player's own settings
@@ -45,7 +43,7 @@ Each is nearly alone in its files.
 | Look round the car and back | `session/looksettle.ts`, `move/chaselook.ts` | There | | |
 | View widens with speed, trembles | `move/speedfeel.ts` | Partly: no trembling | S | `engine/camera.rs` |
 | Free camera, and the beacon over your car | `move/fly.ts`, `world/beacon.ts` | Partly: the free camera; no beacon | S | `engine/rides.rs` |
-| First person in the car | `game/vehicle/car.ts` | Missing: the car has one camera | S | `engine/camera.rs`, `engine/rides.rs` |
+| First person in the car | `game/vehicle/car.ts` | There: dash, pillars, edge of the roof, a wheel that turns, on the left at the height the web has. Not: hands, mirrors | | `engine/camera.rs`, `view/figures/` |
 | Search for an address | `move/search.ts` | Missing | M | `engine/part.rs`, `view/menu.rs` |
 
 ## Menu, HUD, windows
@@ -53,13 +51,13 @@ Each is nearly alone in its files.
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
 | Letters of the HUD | page fonts | There: IBM Plex Sans, drawn dot for dot; no kerning | | `view/letters.rs`, `view/hud.rs`, `view/menu.rs` |
-| Escape menu | `ui/gamemenu.ts`, `ui/menuview.ts` | Partly: map, vehicle, weather, hour, season, sound, keys. Not: restart, games, levels, date and year, real clock, detail, reflections, upkeep, style, hills, layers, units, volumes by family, mute, HUD rows, full screen | L | `view/menu.rs`, `app/window.rs`, `web/lib.rs` |
-| HUD: speed, gear, street, height, heading, health, goals, waypoint | `ui/gamehud.ts` | Partly: speed, street, prompt, a program's lines | M | `view/hud.rs` |
+| Escape menu | `ui/gamemenu.ts`, `ui/menuview.ts` | Partly: map, game, vehicle, weather, hour, season, sound, full screen (native), giving up a race, keys. Not: restart, levels, date and year, real clock, detail, reflections, upkeep, style, hills, layers, units, volumes by family, mute, HUD rows | L | `view/menu.rs`, `app/window.rs`, `web/lib.rs` |
+| HUD: speed, gear, street, height, heading, health, goals, waypoint | `ui/gamehud.ts` | Partly: all but health and breath, and what is in the hand; the name of the vehicle stands where the web has its picture; feet and miles only | S | `view/hud.rs` |
 | Pictures for modes, spells, weapons | `ui/gamepics.ts`, `ui/gameicons.ts` | Missing | M | `view/hud.rs`, `render/post.rs` |
 | Name of the vehicle and the ones next to it; one line of help | `ui/modename.ts`, `ui/modehints.ts` | Partly: its name | S | `view/hud.rs`, `engine/rides.rs` |
 | A game's own menu | `ui/programmenuview.ts` | Partly: it is worked with keys, pad and mouse; the drawing is lines of text | S | `view/hud.rs` |
 | Finish screen on a turntable | `ui/finishscreen.ts` | Missing | M | new `view/finish.rs` |
-| Menu bar on macOS, About | none | Missing | M | `app/mac.rs`, `app/window.rs`, `rust/tools/macos/` |
+| Menu bar on macOS, About | none | There: about, hide, quit; full screen; minimize, zoom, close. Nobody has seen it on a Mac yet | | `app/mac.rs` |
 | Menu sounds | `ui/uisound.ts` | Missing | S | `sound/sfx.rs`, `view/menu.rs` |
 | Performance figures | `ui/perfhud.ts`, `session/perf.ts` | There (M, and the page's corner) | | |
 | Who made the data | `world/attribution.ts` | There, on the map: a line that unfolds to all of them, and the first of them on the small map. The menu has a fixed line | | `view/map/credits.rs` |
@@ -111,7 +109,7 @@ Each is nearly alone in its files.
 |---|---|---|---|---|
 | Things that break: trees, poles, signs, fences, barriers, railings | `world/physics.ts`, `worldbodies.ts` | In, by one rule of energy; a loose piece does not touch vehicles; it is not heard as what it is | - | `engine/wreck.rs`, `view/props.rs` |
 | Missiles, machine gun, explosions | `game/combat/` | In, for cars, aircraft and what else has mounts; a missile passes what it is carried by until it is clear of it. Fire and smoke are not drawn with ray tracing; a missile's smoke goes when it does; houses, roads and earth take no harm | - | `engine/arms.rs`, `view/arms.rs`, `render/puffs.rs` |
-| Races: gates, countdown, times | `game/race/` | Done: `engine/race.rs`, drawn in `view/veil.rs`; a map's `courses.json` beside its `web` directory (`engine/papers.rs`). Not: chosen models for gates and rings (`fixtures.json`), giving up from the menu | S | `view/menu.rs` |
+| Races: gates, countdown, times | `game/race/` | Done: `engine/race.rs`, drawn in `view/veil.rs`; a map's `courses.json` beside its `web` directory (`engine/papers.rs`). A map without one gets up to eight circuits and stages by rule from its graph of roads (`engine/route/rule.rs`, new here), made while playing so that maps already baked have them too; their rings are on the map, and they rest while a game is on. Three and more on every map but two that are a few hundred metres of motorway. Not: chosen models for gates and rings (`fixtures.json`), giving up from the menu | S | `view/menu.rs` |
 | Loops and ramps on real roads | `game/stunt/` | Missing | L | see above |
 
 ## Traffic
@@ -119,6 +117,7 @@ Each is nearly alone in its files.
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
 | Drivers, junctions, signals, turns | `traffic/drivers.ts`, `network.ts`, `signalclock.ts` | There: the same bits | | |
+| What drives: which vehicles, how many of each, their colours | `traffic/trafficlayer.ts`, `places` of the vehicle files | There: the three everyday cars are 100 together, and each file's `places.traffic`, `fast` and `city` say the rest (pickups 20, vans 4, trucks 2.5, tiny cars 3.5, taxis 1.3 and eight times that between tall buildings). A truck or a bus is put on roads with more than 47 km/h only and turns into others where nothing else is left; its rear axle cuts the corner; motorcycles set out by day. Left out: the police car, which has no markings, and the rally car. Web: `city` is not read there, long ones go everywhere, and their rear follows the road | | `engine/vehicles.rs`, `engine/roads.rs` |
 | Traffic stops for a crossing where people wait | `traffic/network.ts` | Partly: they keep to the signals | S | `core/drivers.rs` |
 | Hit cars go flying, with their mass | `traffic/contact.ts` | Partly: a hit car becomes loose | S | `engine/roads.rs` |
 | Parked cars, and loose ones | `world/parkedcars.ts`, `traffic/loosecars.ts` | There: in bays, at kerbs and on drives, and they come loose. Not: a sign that forbids parking keeps none away; none at kerbs of larger city roads, which have no kerb here | S | `engine/parked.rs` |
@@ -135,7 +134,7 @@ Each is nearly alone in its files.
 | Trails, tracks, railways | `world/trail.ts` | There | | |
 | Bridges, tunnels, streams | `world/bridges/`, `tunnels.ts`, `streambed.ts`, `streammesh.ts` | There | | |
 | Rock on cut faces, outcrops | `world/rocks.ts` | Missing | M | new `view/rocks.rs`, `engine/site.rs` |
-| Retaining wall behind a row of shops | `world/retaining.ts` | Missing | S | `view/building.rs` |
+| Retaining wall behind a row of shops | `world/retaining.ts` | Partly: the low wall at the end of a row's walk | S | `view/shops.rs` |
 | Guard rail where a road is due one | `world/guardrail.ts` | Missing: only mapped ones | S | `view/props.rs` |
 | Corrections drawn in the editor: areas, structures, relief | `world/adjust.ts`, `structures.ts`, `visuals/relief.ts` | Missing | M | `engine/site.rs`, `engine/plan.rs` |
 
@@ -157,8 +156,8 @@ Each is nearly alone in its files.
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
 | Shapes, roofs, windows, doors, garages, drives, steps | `world/massing.ts`, `dressing.ts`, `drives.ts` | There, by tests against the web's numbers. Not: fire escapes, ridge vents, courtyards | S | `view/house.rs`, `view/building.rs` |
-| Rows of shops with one floor and one roof line | `world/stripmall.ts` | Missing | M | `view/building.rs` |
-| Names on shops, logos | `world/shopsigns.ts`, `logosigns.ts` | Missing | M | see above |
+| Rows of shops with one floor and one roof line | `world/stripmall.ts` | There. The covered walk and its piers are drawn, not solid, and a row under shingles cannot be walked into yet (`rooms::open` gives none; a flat one can) | M | `view/shops.rs` |
+| Names on shops, logos | `world/shopsigns.ts`, `logosigns.ts` | There, in this game's own letters. An office has a plate where the page has bare letters. A name keeps to one flat face of a row, where the page lets it run over a gable's edge. A logo is drawn only if the map's folder has it already; the Mac and Windows packages have none (`no_logos` in `tools/pack-map.py`) | | `view/signs.rs` |
 | Walls of other than houses, rooms behind windows | `visuals/facadeproc.ts`, `windows.ts` | There | | |
 | Photographed walls by class of building | `world/facades.ts`, `facadesrt.ts` | Missing | M | `render/shaders/walls.wgsl`, `view/building.rs` |
 | Upkeep: dirt, wear, weeds | `world/upkeep.ts`, `visuals/upkeep.ts` | Missing: all is as kept as the middle | M | shaders |
@@ -187,7 +186,7 @@ Each is nearly alone in its files.
 | Reflections of the street | `visuals/ssr.ts`, `carProbe.ts`, `waterProbes.ts`, `waterReflect.ts` | Partly: water mirrors its banks, houses and lamps, also those out of the picture if they were seen before (`render/round.rs`); streets and cars mirror the sky alone | L | `render/`. Costs the card |
 | Water: colour by depth and mud, waves by the wind and how far it has blown, glitter, the bed in the shallows, rain rings | `visuals/water.ts` | There, and more than the web has. Not yet: whitecaps, currents round piers | | `render/shaders/waterlook.wgsl`, `water.wgsl` |
 | Rain, sleet, snow in the air | `visuals/weather.ts` | There | | |
-| Snow lying, puddles, wet film | `settled.ts`, `puddles.ts` | Partly: snow on the ground, dark wet roads. No puddles, none on roofs | M | see above |
+| Snow lying, puddles, wet film | `settled.ts`, `puddles.ts` | There: snow on ground, walks, roofs, trees and cars and none on a street; a film of water while it rains; pools where the web game has them, which stand on for some ten minutes after. They mirror the sky and the lamps, and no houses yet ("Reflections of the street"). Not: "Puddles all the time" in the menu | | `render/shaders/puddles.wgsl`. No pass and no memory of its own; nothing is worked out when it is dry |
 | Lightning | `visuals/lightning.ts`, `weather/lightning.ts` | Partly: thunder is heard | S | see above |
 | Weather made up from the climate | `weather/simulated.ts` | There | | |
 | Weather there really is or was, radar | `weather/real.ts`, `reports.ts`, `radar.ts` | Missing | M | see above |
@@ -207,8 +206,8 @@ Each is nearly alone in its files.
 
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
-| Games in TypeScript, unchanged | `session/program.ts` | Partly: the API answers, and looks, hour, weather, hiding and the free camera do what they do in the page. A look changes the 16 numbers of the light this engine has, weather, season and the clock's speed; its other knobs are left alone. The clocks of the United States have their summer time, elsewhere it is the hour by the sun. Not: `api.upkeep`, `audio`, `models`, `placed`, blasts and hits on traffic from a program; `ui.mode`, `ui.settings` and `ui.hud` | M | `engine/looks.rs`, `script/lib.rs`, `rust/script/native.ts` |
-| Choosing a game from the menu | `session/builtin.ts` | Missing: by the command line or the address | S | `view/menu.rs`, `app/lib.rs`, `web/lib.rs` |
+| Games in TypeScript, unchanged | `session/program.ts` | Partly: the API answers, and looks, hour, weather, hiding and the free camera do what they do in the page. A look changes the 16 numbers of the light this engine has, weather, season and the clock's speed; its other knobs are left alone. The clocks of the United States have their summer time, elsewhere it is the hour by the sun. Lamplighters, scuffle and sprint, played to the end by one hand in both (`rust/tools/play-games.mjs`, `played_to_the_end`), say the same and end with the same score. Not: `api.upkeep`, `audio`, `models`, `placed`, blasts and hits on traffic from a program; `ui.mode`, `ui.settings` and `ui.hud` | M | `engine/looks.rs`, `script/lib.rs`, `rust/script/native.ts` |
+| Choosing a game from the menu | `session/builtin.ts` | There: `rust/tools/games.json`; the page keeps it in its address | | `view/menu.rs`, `app/window.rs`, `web/main.ts` |
 | Levels: start points, goals, zones, people, pick-ups, looks | `game/world/level.ts`, `points.ts`, `session/ecsconfig.ts`, `objectives.ts` | Missing | L | new `engine/level.rs`, `script/lib.rs` |
 | Detail levels, and a governor that holds the frame rate | `session/detail.ts`, `governor.ts` | Missing: one level | M | `view/lib.rs`, `render/scene.rs` |
 

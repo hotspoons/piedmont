@@ -4,7 +4,7 @@
 #if ROOM
 #include "indoors.wgsl"
 #endif
-struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) n: vec3f, @location(2) tint: vec3f }
+struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) n: vec3f, @location(2) tint: vec4f }
 /// a cube from -1 to 1, by an instance's matrix
 @vertex fn vertex(@builtin(vertex_index) i: u32, @location(0) a: vec4f, @location(1) b: vec4f, @location(2) c: vec4f, @location(3) d: vec4f, @location(4) tint: vec4f) -> V {
   let face = i / 6u;
@@ -15,13 +15,15 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) 
   if (face / 2u == 2u) { o = vec3f(q.x, q.y, side); n = vec3f(0, 0, side); }
   let m = mat4x4f(a, b, c, d);
   let p = (m * vec4f(o, 1)).xyz;
-  return V(frame.clip * vec4f(p, 1), p, (m * vec4f(n, 0)).xyz, tint.rgb);
+  return V(frame.clip * vec4f(p, 1), p, (m * vec4f(n, 0)).xyz, tint);
 }
 @fragment fn fragment(v: V) -> @location(0) vec4f {
 #if ROOM
   let n = normalize(v.n);
-  return vec4f(hazed(indoors(v.tint, n, 0.7, v.at, sunlit(v.at, n)), v.at), 1);
+  return vec4f(hazed(indoors(v.tint.rgb, n, 0.7, v.at, sunlit(v.at, n)), v.at), 1);
 #else
-  return vec4f(hazed(lit(Surface(v.tint, normalize(v.n), 0.5, 0.0, 1.0), v.at, sunlit(v.at, normalize(v.n))), v.at), 1);
+  // the inside of a car: the sky through its windows, and no sun on what is dull and dark
+  if (v.tint.a < 0.5) { let n = normalize(v.n); return vec4f(v.tint.rgb * (0.9 * from_sky(n) + 0.02), 1); }
+  return vec4f(hazed(lit(Surface(v.tint.rgb, normalize(v.n), 0.5, 0.0, 1.0), v.at, sunlit(v.at, normalize(v.n))), v.at), 1);
 #endif
 }

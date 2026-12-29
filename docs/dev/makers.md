@@ -7,7 +7,7 @@ State: a design. Nothing of it is built unless the table at the end says so.
 ## The rule
 
 1. **The engine has no private way to make a thing.** What stands or moves in the world comes from a *maker*, looked up by name in one table. The built-in house is a row in that table like anybody else's.
-2. **A maker is a function from plain data to plain data.** What it is given and what it answers can be written down as bytes. No GPU handles, no references into the world, no files, no clock, no chance: a seed is in what it is given. The same input gives the same output.
+2. **A maker is a function from plain data to plain data.** What it is given and what it answers can be written down as bytes. No GPU handles, no references into the world, no files, no clock, no chance: a seed is in what it is given. The same input gives the same output. A maker works in short steps: between two of them it hands over, and no step takes more than 2 ms. The browser page has one thread, and a longer step is a picture that comes late.
 3. **The engine does the rest**: when it is asked for, on which thread, keeping, uploading, culling, taking away, budgets. A maker cannot hold up a picture.
 4. **One schema.** Rust types are its source. The byte layout, the TypeScript types and the module bindings are written from them by the script that writes `def.ts` today, and a test fails when they differ.
 
@@ -16,23 +16,34 @@ State: a design. Nothing of it is built unless the table at the end says so.
 | | Subsystems (`engine/registry.rs`, `core/hooks.rs`, there today) | Makers (new) |
 |---|---|---|
 | Question | what happens in a step | what a thing is |
-| When | every step or picture | once a thing, a tile or a level of detail |
+| When | every step or picture | once a form, a tile or a level of detail |
 | Data | a few columns of numbers | meshes, materials, solids, lamps, doors |
 | Ways in | before, instead, after | before, instead, after |
 
 A vehicle needs both: its maker says what it looks like and what is solid; `vehicle.step` says how it moves.
 
+## Forms and layouts
+
+Thousands of trees share a few shapes, and so do cars, signs and poles. So there are two kinds of maker, and each can be replaced alone: other trees in the same places, or the same trees elsewhere.
+
+- A **form** maker says what a thing is. It is asked once for each key, and the answer is drawn wherever that key stands. The key is `kind, variant, seed, detail`: `tree.oak`, summer, 3 of 8, near. `variant` is what the thing is like where it stands (season, paint, the vehicle file's id). `seed` is one of a few numbers the layout chose, not one for each tree.
+- A **layout** maker says what stands where. It is asked once a tile (`layout.trees`, `layout.signs`, `layout.parked`), with the plan of that tile, and answers rows: the key of a form, place, turn, size, colour, and the id that damage hangs on.
+
+A house is a form that is used once: its facts and its id are part of its key. Its layout is the map itself.
+
+What moves is placed by the simulation. For vehicles there is only a form, once a model, and its `parts` say what turns.
+
 ## What a maker is asked and what it answers
 
 ```
-Ask   { maker, version, id, seed, at, detail, facts, near }
+Ask   { maker, version, id, variant, seed, at, detail, facts, near }
 Made  { meshes, solids, lamps, doors, seats, sounds, parts, breaks, children, notes }
 ```
 
 | In `Ask` | |
 |---|---|
-| `id` | holds across loads and across maps: map name with the thing's id. Damage and saved changes hang on it |
-| `at` | place and turn. A maker works in the thing's own frame: metres, x right, y up, z towards who looks at it |
+| `id` | only where a form is used once: holds across loads and across maps: map name with the thing's id. Damage and saved changes hang on it |
+| `at` | the same: place and turn. A maker works in the thing's own frame: metres, x right, y up, z towards who looks at it |
 | `detail` | far, near, inside. A maker that knows only one answers with it for all |
 | `facts` | what the map or the definition says: outline, height, levels, class, name, year, the `VehicleDef`; tags it does not know are handed on, not dropped |
 | `near` | what a thing may know of its surroundings, already looked up: the ground under it as a grid, the street in front, the drive. A maker does not ask the world: it could not from another thread |
@@ -40,7 +51,8 @@ Made  { meshes, solids, lamps, doors, seats, sounds, parts, breaks, children, no
 | In `Made` | |
 |---|---|
 | `meshes` | positions, normals, uv, indices, a named material each. Or `model`: the name of a `.glb` in the plugin |
-| materials | a named built-in with its numbers (brick, siding, glass, paint), or colour, roughness, metal and textures of the plugin's own |
+| materials, built-in | brick, siding, glass, paint and so on, by number, with their own numbers. The default and the fast way: whatever uses only these goes into the one mesh of its tile and costs no draw of its own |
+| materials, own | colour, roughness, metal and textures the plugin brings. Each is a draw of its own, shared by all that use it in a tile. They count against a budget of draws and of card memory, and the report names them with the plugin they come from |
 | `solids` | boxes, hulls, triangles; the class that says what breaks it and at what energy |
 | `parts` | what moves on its own: wheels, doors, rotors, turrets, with their axis and what drives them |
 | `doors`, `seats`, `lamps`, `sounds` | where one gets in, sits, what shines, what is heard |
@@ -64,7 +76,7 @@ Order, from the outside in: the game definition, then plugins by their order, th
 |---|---|---|---|
 | How | trait `Maker` in a crate, linked in | exports `pm_make(ptr, len)` beside today's `pm_hook` | `piedmont.makers.instead("building.house", ask => made)` |
 | What crosses | the types themselves, nothing is copied to bytes | bytes of the schema; meshes as flat arrays | objects; meshes as typed arrays that are handed over, not copied number by number |
-| Thread | the pool that makes tiles | the pool, one instance a thread | the script's own; asked ahead of time, in small shares between pictures |
+| Thread | the pool that makes tiles; in the page the one thread there is, a step at a time (the trait is async) | the pool, one instance a thread; in the page a step at a time, which its fuel sees to | the script's own; asked ahead of time, in small shares between pictures |
 | Limits | none: it is part of the program | fuel and memory, nothing imported | time and memory; a share that is too long is reported |
 | Where | app; in the page only when built in | app and page | app and page |
 
@@ -107,8 +119,8 @@ The editor stays on the web engine until its views have moved one at a time: ass
 
 | | State |
 |---|---|
-| 1. Types `Ask` and `Made`, the table, the built-in house and its rooms through it, native Rust only | to do |
-| 2. Vehicles, then trees, signs, poles and the rest of the street | to do |
+| 1. Types `Ask` and `Made`, the table, the built-in house and its rooms through it, native Rust only | to do. The house takes plan data and a function for the ground, and its rooms take the whole tile: both become `facts` and `near` |
+| 2. Vehicles, then trees, signs, poles and the rest of the street, each as form and layout | to do. They are apart in the code already: `Grove::grow` and `trees::stand`, the shapes and `props::stood` |
 | 3. Bytes, WebAssembly, the example house | to do |
 | 4. TypeScript, written types, the example house and vehicle | to do |
 | 5. Roads, bridges, ground, water | to do |

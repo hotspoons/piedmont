@@ -35,8 +35,9 @@ fn spot_of(p: vec3f, n: vec3f, m: vec4f, about: f32, wide: f32, far: f32, px: f3
 }
 /// an air photograph is a picture of lit ground, exposed for roofs: as a colour it is a stop low
 fn bright(c: vec3f) -> vec3f { return min(c * 1.7, vec3f(0.75)); }
-/// where the photograph shows paving nobody mapped: pale, and no colour in it at all
+/// Where the photograph shows paving nobody mapped: pale, and no colour in it at all. Not under crowns that were measured: the
+/// photograph is of another year than they are, and what stands there now stands in grass.
 fn paved(m: vec4f, low: vec3f) -> vec4f {
   let hi = max(low.r, max(low.g, low.b)); let lo = min(low.r, min(low.g, low.b));
-  return vec4f(m.r, m.g * (1.0 - smoothstep(0.2, 0.3, hi) * smoothstep(0.16, 0.08, (hi - lo) / max(hi, 0.02))), m.ba);
+  return vec4f(m.r, m.g * (1.0 - smoothstep(0.2, 0.3, hi) * smoothstep(0.16, 0.08, (hi - lo) / max(hi, 0.02)) * smoothstep(0.6, 0.2, m.r)), m.ba);
 }
