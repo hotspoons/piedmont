@@ -5,7 +5,7 @@ pub mod grow;
 pub mod sheet;
 mod species;
 use piedmont_core::Long;
-use piedmont_engine::{files::breath, plan::{from_ring, within, Plan}, site::Tile, stand::Post};
+use piedmont_engine::{files::{breath, looked}, plan::{from_ring, within, Plan}, site::Tile, stand::Post};
 use piedmont_render::{Bud, Level, Plant, Tree};
 use species::{BARKS, REGIONS, SPECIES};
 use std::collections::HashMap;
@@ -171,13 +171,14 @@ pub async fn stand(t: &Tile, plan: &Plan, g: &Grove) -> Vec<Tree> {
         let n = |v: f64, a: i64, b: i64| ((v / CELL).floor() as i64).clamp(a, b);
         for k in n(lo[1] - CELL, k0, k1)..=n(hi[1] + CELL, k0, k1) { for i in n(lo[0] - CELL, i0, i1)..=n(hi[0] + CELL, i0, i1) {
             let at = (k - k0) as usize * wide + (i - i0) as usize;
+            looked(1);
             if let (false, Some(o)) = (gone[at], &all[at]) { gone[at] = hit(o.x, o.z) }
         } }
     };
     let ring = |r: &[[f64; 2]]| r.iter().fold(([f64::MAX; 2], [f64::MIN; 2]), |(a, b), p| ([a[0].min(p[0]), a[1].min(p[1])], [b[0].max(p[0]), b[1].max(p[1])]));
     for (n, b) in plan.buildings.iter().enumerate() { if n % 16 == 15 { breath().await } let (lo, hi) = ring(&b.ring); clear(lo, hi, &|x, z| within(&b.ring, x, z) || from_ring(&b.ring, x, z) < 1.5) }
     breath().await;
-    for l in &plan.lots { let (lo, hi) = ring(l); clear(lo, hi, &|x, z| l.has(x, z)) }
+    for l in &plan.lots { let (lo, hi) = ring(l); clear(lo, hi, &|x, z| l.has(x, z)); breath().await }
     breath().await;
     for (ways, by) in [(&plan.roads, 1.6), (&plan.paths, 0.6), (&plan.walks, 0.4), (&plan.trails, 0.7)] {
         for (n, r) in ways.iter().enumerate() {
@@ -233,6 +234,7 @@ fn one(g: &Grove, [x, y, z]: [f64; 3], tall: f64, stand: bool, round: f64, fine:
 
 /// What of them stops a car, by how thick each is: a leafy tree is of harder wood than one with needles. The heaviest weigh some tonnes.
 pub fn trunks(all: &[Tree], g: &Grove) -> Vec<Post> {
+    looked(all.len());
     all.iter().map(|t| {
         let s = &SPECIES[g.kinds[usize::from(t.set[0])].species];
         let (tall, f) = (f64::from(t.tall), &s.form);

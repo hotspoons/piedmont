@@ -22,6 +22,7 @@ pub fn breath() -> impl Future<Output = ()> + Send {
 struct Slice { clock: fn() -> f64, until: f64, last: f64, all: u64, long: std::collections::BTreeMap<&'static str, [f64; 2]> }
 thread_local! {
     static AT: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
+    static LOOKED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static SLICE: std::cell::RefCell<Option<Slice>> = const { std::cell::RefCell::new(None) };
 }
 /// notes how long it is since the last breath; true: there is time to go on
@@ -42,6 +43,13 @@ pub fn slice(clock: fn() -> f64, until: f64) { SLICE.with_borrow_mut(|s| { let (
 pub fn breaths() -> u64 { SLICE.with_borrow(|s| s.as_ref().map_or(0, |s| s.all)) }
 /// ms: the longest that anything went on without a breath, by what was being made, and how long it took in all
 pub fn long() -> std::collections::BTreeMap<&'static str, [f64; 2]> { SLICE.with_borrow(|s| s.as_ref().map(|s| s.long.clone()).unwrap_or_default()) }
+/// So many things were looked at. Whoever goes through a list that a map can make long, or answers what is asked some
+/// hundred thousand times for a tile, says so here, for `work`.
+#[inline]
+pub fn looked(n: usize) { LOOKED.set(LOOKED.get() + n as u64) }
+/// A clock for `slice` that goes by what was looked at and not by time: `long` says then how much work each step was, in
+/// things looked at, and that is the same on every machine however busy it is.
+pub fn work() -> f64 { LOOKED.get() as f64 / 1000.0 }
 /// what was being made last
 pub fn did() -> &'static str { AT.get() }
 /// what is being made from here on, for whoever looks for what takes long

@@ -27,7 +27,9 @@ static ALL: Counted = Counted;
 const AROUND: f64 = 300.0;
 /// How much of a picture's time for making things is the map's while some of it is missing. Ground and scenery would take
 /// all of it for minutes, and there would be no small map, no way to anywhere and no races until then.
-const MAP: f64 = 0.3;
+/// Until any of it can be drawn it has the larger part, for about a second. (Before the first picture it would keep
+/// everybody waiting: the page opened 0.4 s later.)
+const MAP: [f64; 2] = [0.8, 0.3];
 thread_local! { static STUFF: RefCell<Option<piedmont_render::Stuff>> = const { RefCell::new(None) }; }
 /// What needs no map can be made while the map's first files are on their way.
 #[wasm_bindgen]
@@ -109,10 +111,12 @@ impl Page {
         self.post.borrow_mut().until = now() + if !self.on { 0.09 } else if self.dress.waiting() >= 12 { 0.005 } else { 0.003 };
         if let Some(ms) = self.slice { self.post.borrow_mut().until = now() + ms / 1000.0 }
         let making = self.post.borrow().until - now();
-        let part = if self.on && self.atlas.busy() { MAP * making } else { 0.0 };
+        let part = if self.on && self.atlas.busy() { MAP[usize::from(self.atlas.begun())] * making } else { 0.0 };
         self.post.borrow_mut().until -= part;
         self.share();
-        if !self.on && !self.load()? { return Ok(false) }
+        if !self.on {
+            if !self.load()? { return Ok(false) }
+        }
         if let Some(v) = self.auto { self.game.world.cruise(v, dt) }
         let raw = if self.menu.turns() { self.raw } else { self.atlas.pad(&mut self.game.world, self.raw) };
         self.game.world.input.pad = self.menu.pad(&mut self.game.world, raw, dt);

@@ -123,6 +123,12 @@ fn job(p: &mut Page, w: &World, mind: &mut Mind, [x, foot, wide]: [f32; 3]) {
     let score = !b.score.is_empty() && b.score != title;
     if score && (!rows.is_empty() || far.is_some()) { rows.push((b.score.clone(), SAND, false)) }
     let end = if score && end.is_empty() && rows.is_empty() { b.score.clone() } else { end };
+    // (a name that is too long for the line it has begins in the one above)
+    let room = inside - p.wide(&end, false) - 4.0 * d - far.as_ref().map_or(0.0, |(way, _)| p.wide(&way.to_string(), true) + 4.0 * d);
+    let mut lines = p.wrap(title, true, room);
+    let title = lines.pop().unwrap_or_default();
+    rows.extend(lines.into_iter().map(|l| (l, WHITE, true)));
+    let title = title.as_str();
     let (high, step) = (15.0 * d, STEP * d);
     let more = if rows.is_empty() { 0.0 } else { rows.len() as f32 * step + 4.0 * d };
     let top = foot - high - more;
