@@ -3,6 +3,7 @@
 //! shops.rs. Not here: fire escapes, and the vent along a ridge, which there floats over every roof that is lower than it is thought to be.
 use piedmont_core::Long;
 use crate::building::*;
+use crate::walls::skins;
 use crate::drives::Garage;
 use piedmont_engine::plan::{ears, within, Building};
 use piedmont_render::{way, House};
@@ -106,11 +107,15 @@ impl Build {
         let style = style_of(b, seed);
         let Some(s) = stand.or_else(|| footing(&r, ground, b.height.max(2.4), style < 0)) else { return };
         let (base, h) = (s.base, s.height.max(2.4));
-        let (wall, roof) = (wall_colour(style, h, area, seed), roof_colour(h, area, hash2(key[1], key[0])));
+        let roof = roof_colour(h, area, hash2(key[1], key[0]));
+        // (what has no front of a style is made of what its class is: its pattern goes before the point of its own number)
+        let made = (style < 0).then(|| skins(b));
+        let own = |pattern: f64| pattern + seed * 0.999;
+        let wall = made.map_or_else(|| wall_colour(style, h, area, seed), |m| m.wall.tint);
         let rect = b.rect.filter(|r| style < 0 && area > 25.0 && area < 500.0 && h < 12.0 && r[2 - 1] > 3.0);
         let top = base + if rect.is_some() { h * 0.7 } else { h };
         let fl = (style >= 0).then(|| storeys(style, h, b.tag("building:levels").parse().unwrap_or(0.0)));
-        let kind = fl.map_or([SIDING, seed, 1.0, 0.0], |f| [f64::from(style), seed, f[0], f[1]]);
+        let kind = fl.map_or([SIDING, own(made.map_or(0.0, |m| m.wall.pattern)), 1.0, 0.0], |f| [f64::from(style), seed, f[0], f[1]]);
         // from afar a house that nearly fills its box is the box
         if let Some(d) = rect.filter(|d| !whole && area > d[0] * d[1] * 0.8) {
             let c = [0, 1].map(|i| r.iter().map(|p| p[i]).sum::<f64>() / r.len() as f64);
@@ -130,7 +135,10 @@ impl Build {
             if s.foot < base && (whole || fl.is_some()) { self.wall(p, q, [s.foot, base], stone, [FOUNDATION, seed, 1.0, 0.0], None) }
         }
         match (rect, fl) {
-            (Some(rect), _) => self.gables(&r, rect, area, [base, top], h, wall, roof, seed, whole),
+            (Some(rect), _) => {
+                let (gable, cover) = (made.map_or((wall, 0.0), |m| (m.gable.tint, m.gable.pattern)), made.and_then(|m| m.roof).map_or((roof, 0.0), |r| (r.tint, r.pattern)));
+                self.gables(&r, rect, area, [base, top], h, (gable.0, own(gable.1)), (cover.0, own(cover.1)), whole)
+            }
             // (nor does anybody see its parapet, but the lift house of a tower stands out against the sky)
             (_, Some(_)) if !whole => { self.deck(&r, top, roof); if h > 18.0 { self.plant(&r, style, seed, area, h, top, wall, roof, 1) } }
             (_, Some(f)) => self.flat_top(&r, [base, top], f, style, seed, area, wall, roof),
@@ -138,9 +146,9 @@ impl Build {
         }
         if detail == Detail::Whole && style < 0 { self.dress(&r, &b.ring, h, area, rect, &s, street, garage) }
     }
-    /// a roof over every rectangle that the footprint is made of, its ridge along the longer side
+    /// A roof over every rectangle that the footprint is made of, its ridge along the longer side. `wall` and `roof`: their colours, and what they are made of with their own numbers.
     #[allow(clippy::too_many_arguments)]
-    fn gables(&mut self, r: &[P], rect: S, area: f64, [base, eaves]: P, h: f64, wall: S, roof: S, seed: f64, whole: bool) {
+    fn gables(&mut self, r: &[P], rect: S, area: f64, [base, eaves]: P, h: f64, (wall, gable): (S, f64), (roof, cover): (S, f64), whole: bool) {
         let c = [0, 1].map(|i| r.iter().map(|p| p[i]).sum::<f64>() / r.len() as f64);
         let (uy, ux) = rect[2].to_radians().sin_cos();
         let mut parts = if whole { carve(r, c, [ux, uy], (area.sqrt() / 40.0).max(0.5)) } else if r.len() == 4 { vec![] } else { carve(r, c, [ux, uy], (area.sqrt() / 12.0).max(0.8)) };
@@ -155,8 +163,8 @@ impl Build {
             let (ridge, m) = (eaves + rise, (b0 + b1) / 2.0);
             let slope = ((b1 - b0) / 2.0).long(rise) / rise.max(0.05);
             let on = |dir: P, p: S| (p[0] - c[0]) * dir[0] + (p[1] - c[1]) * dir[1] + 100.0;
-            for p in [[at(a0, b0, eaves), at(a1, b0, eaves), at(a1, m, ridge), at(a0, m, ridge)], [at(a1, b1, eaves), at(a0, b1, eaves), at(a0, m, ridge), at(a1, m, ridge)]] { self.face(&p, roof, |i| ([on(x, p[i]), 1.0, 0.0, base], [SHINGLE, seed, slope, 0.0], NOWHERE)) }
-            for p in [[at(a0, b1, eaves), at(a0, b0, eaves), at(a0, m, ridge)], [at(a1, b0, eaves), at(a1, b1, eaves), at(a1, m, ridge)]] { self.face(&p, wall, |i| ([on(y, p[i]), 1.0, 0.0, base], [SIDING, seed, 1.0, 0.0], NOWHERE)) }
+            for p in [[at(a0, b0, eaves), at(a1, b0, eaves), at(a1, m, ridge), at(a0, m, ridge)], [at(a1, b1, eaves), at(a0, b1, eaves), at(a0, m, ridge), at(a1, m, ridge)]] { self.face(&p, roof, |i| ([on(x, p[i]), 1.0, 0.0, base], [SHINGLE, cover, slope, 0.0], NOWHERE)) }
+            for p in [[at(a0, b1, eaves), at(a0, b0, eaves), at(a0, m, ridge)], [at(a1, b0, eaves), at(a1, b1, eaves), at(a1, m, ridge)]] { self.face(&p, wall, |i| ([on(y, p[i]), 1.0, 0.0, base], [SIDING, gable, 1.0, 0.0], NOWHERE)) }
         }
     }
     /// a roof set down behind a parapet with a coping, the mouldings of its style, and what stands on every flat roof

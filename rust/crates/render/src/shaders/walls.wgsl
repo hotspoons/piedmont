@@ -8,16 +8,39 @@ fn share(x: f32, h: f32, w: f32) -> f32 { return clamp((h - abs(x)) / w + 0.5, 0
 fn joint(x: f32, p: f32, j: f32, w: f32) -> f32 { return mix(clamp((j * 0.5 - abs(fract(x / p + 0.5) - 0.5) * p) / w + 0.5, 0.0, 1.0), j / p, smoothstep(0.2, 0.6, w / p)); }
 /// odd rows of anything laid in bond
 fn odd(row: f32) -> f32 { return row - 2.0 * floor(row * 0.5); }
-fn brick(c: vec3f, m: vec2f, w: vec2f) -> vec3f {
-  let row = floor(m.y / 0.075); let u = m.x + odd(row) * 0.1075;
-  let j = max(joint(m.y, 0.075, 0.011, w.y), joint(u, 0.215, 0.011, w.x));
-  let own = c * (1.0 + (pick2(vec2f(floor(u / 0.215), row)) - 0.5) * 0.5 * (1.0 - smoothstep(0.02, 0.09, max(w.x, w.y))));
-  return mix(own, vec3f(0.27, 0.25, 0.21), j * 0.75);
+/// Bricks out of a kiln: no two of one red, some burnt nearly black, their edges chipped and their faces pitted; the mortar is struck back between them and holds the dirt.
+fn brick(c: vec3f, m0: vec2f, w: vec2f) -> vec3f {
+  let px = max(w.x, w.y); let near = 1.0 - smoothstep(0.004, 0.02, px); var m = m0; var grain = 0.5; var pit = 0.0;
+  if (near > 0.0) {
+    m += (vec2f(noise(m0 * 34.0), noise(m0 * 34.0 + 71.0)) - 0.5) * 0.006 * near;
+    grain = mix(0.5, noise(m0 * 210.0) * 0.6 + noise(m0 * vec2f(70, 120)) * 0.4, near); pit = smoothstep(0.76, 0.86, noise(m0 * 95.0)) * near;
+  }
+  let row = floor(m.y / 0.075); let u = m.x + odd(row) * 0.1075; let id = vec2f(floor(u / 0.215), row);
+  let j = max(joint(m.y, 0.075, 0.011, w.y), joint(u, 0.215, 0.011, w.x)); let told = 1.0 - smoothstep(0.02, 0.09, px);
+  let own = pick2(id); let burnt = step(0.93, pick2(id + 13.0));
+  var b = c * (1.0 + (own - 0.5) * 0.5 * told) * mix(vec3f(1), mix(vec3f(1.05, 0.95, 0.9), vec3f(0.95, 1.06, 1.12), pick2(id + 29.0)), told) * (1.0 - 0.42 * burnt * told);
+  b *= (0.8 + 0.4 * grain) * (1.0 - 0.4 * pit);
+  // under each brick the joint is in its shade
+  let deep = 1.0 - smoothstep(0.0, 0.006, abs(fract(m.y / 0.075 + 0.5) - 0.5) * 0.075) * 0.35 * near;
+  let lime = vec3f(0.27, 0.25, 0.21) * (0.72 + 0.56 * grain) * (1.0 - 0.3 * noise(m0 * 3.1)) * deep;
+  return mix(b, lime, j * 0.75);
 }
 fn ashlar(c: vec3f, m: vec2f, w: vec2f, size: vec2f, gap: f32) -> vec3f {
   let row = floor(m.y / size.y); let u = m.x + odd(row) * size.x * 0.5;
   let j = max(joint(m.y, size.y, gap, w.y), joint(u, size.x, gap, w.x));
   return c * (1.0 + (pick2(vec2f(floor(u / size.x), row) + 7.0) - 0.5) * 0.13 * (1.0 - smoothstep(0.1, 0.5, max(w.x, w.y)))) * (1.0 - 0.45 * j);
+}
+/// blocks of concrete, forty centimetres by twenty
+fn cinder(c: vec3f, m: vec2f, w: vec2f, bare: f32) -> vec3f {
+  let row = floor(m.y / 0.2); let u = m.x + odd(row) * 0.2;
+  let j = max(joint(m.y, 0.2, 0.011, w.y), joint(u, 0.4, 0.011, w.x)); let seen = 1.0 - smoothstep(0.03, 0.15, max(w.x, w.y));
+  return c * (1.0 + (pick2(vec2f(floor(u / 0.4), row) + 3.0) - 0.5) * 0.2 * bare * seen) * (1.0 + (noise(m * 38.0) - 0.5) * 0.22 * (1.0 - smoothstep(0.004, 0.02, max(w.x, w.y)))) * (1.0 - mix(0.2, 0.34, bare) * j);
+}
+/// Panels that a crane set, six metres by three: each cast by itself, with its joints sealed and four plugged holes where it was held.
+fn precast(c: vec3f, m: vec2f, w: vec2f) -> vec3f {
+  let size = vec2f(6, 3); let id = floor(m / size); let g = fract(m / size) * size; let px = max(w.x, w.y);
+  let hole = abs(abs(g - size * 0.5) - vec2f(2.1, 0.9)); let pit = clamp((0.022 - length(hole)) / px + 0.5, 0.0, 1.0) * (1.0 - smoothstep(0.02, 0.08, px));
+  return c * (1.0 + (pick2(id + 5.0) - 0.5) * 0.16) * (1.0 + (noise(m * vec2f(1.1, 0.8)) - 0.5) * 0.2) * (1.0 - 0.6 * max(joint(m.y, size.y, 0.022, w.y), joint(m.x, size.x, 0.022, w.x))) * (1.0 - 0.45 * pit);
 }
 /// `m`: metres along it and up from its foot; `top`: how high it goes, 0 where nobody knows; `lift`: metres over the ground outside; `paint`: how much of it is paint, which chalks and comes off
 fn weathered(c0: vec3f, m: vec2f, top: f32, lift: f32, id: f32, w: vec2f, n: vec3f, paint: f32) -> vec3f {

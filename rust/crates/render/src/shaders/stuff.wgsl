@@ -12,7 +12,15 @@
 var<private> kept: f32 = 0.5;
 /// what it is where nobody worked it out: anything, over some thirty metres
 fn anyhow(at: vec2f) -> f32 { return 0.5 + (noise(at * 0.031) - 0.5) * 0.9; }
-fn amount(a: f32) -> f32 { return clamp(a + (kept - 0.5) * 0.6 * min(1.0, a * 3.0), 0.0, 1.0); }
+/// what nobody looks after shows more than what is well kept hides: past the ordinary it goes up faster, and stops before stains over stains are one black
+fn amount(a: f32) -> f32 {
+  let k = clamp(kept + frame.wet.z, 0.0, 1.0);
+  return clamp(a + ((k - 0.5) * 0.6 + max(0.0, k - ORDINARY) * (frame.wet.w - 0.6)) * min(1.0, a * 3.0), 0.0, 0.85);
+}
+/// how most places are kept
+const ORDINARY = 0.44;
+/// how much worse than that it is kept: nothing for most, 1 where nobody comes any more. For what only neglect brings.
+fn neglect() -> f32 { return smoothstep(0.0, 1.0, (clamp(kept + frame.wet.z, 0.0, 1.0) - ORDINARY) / (1.0 - ORDINARY)); }
 // world/upkeep.ts, `lived-in`
 const LAWN = 0.3; const MOWING = 0.26; const WEEDS = 0.42; const JOINTS = 0.4; const GRIT = 0.4; const STAINS = 0.42;
 const WALLS = 0.38; const PAINT = 0.14; const ROOFS = 0.34; const RUST = 0.2; const GLASS = 0.2;

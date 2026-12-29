@@ -29,6 +29,7 @@ pub mod light;
 pub mod map;
 mod street;
 mod stuff;
+mod walls;
 mod water;
 pub mod trees;
 pub use dress::{Dress, Made};
