@@ -4,7 +4,7 @@
 // puts the feet down one at a time, a trot in diagonal pairs, a gallop hind pair then fore pair with
 // the back bending between them. The state's `phase` is one round of the legs (motion.ts, `stride`).
 import * as THREE from 'three'
-import { clamp, type ModeState } from './motion'
+import { clamp, type ModeState, type Mouthing } from './motion'
 import { JACKET, Person, TAU, lerp, seat, type Figure } from './person'
 import { ball, joint, limb, tube, wing } from './shapes'
 
@@ -102,6 +102,28 @@ class Quadruped {
         : [tube([[0.02, 0, 0, H * 0.05], [-H * 0.2, -H * 0.07, 0, H * 0.1], [-H * 0.55, -H * 0.17, 0, H * 0.15], [-H * 0.8, -H * 0.2, 0, H * 0.12]], { colour: b.tailColour }), tube([[-H * 0.78, -H * 0.2, 0, H * 0.122], [-H * 0.95, -H * 0.2, 0, H * 0.08], [-H * 1.08, -H * 0.18, 0, H * 0.01]], { colour: b.tip ?? b.tailColour })])
   }
 
+  /**
+   * The muzzle to a height over the feet, over whatever the walk was doing. One rule for all of them: the head hangs
+   * steeper the lower it goes, the neck does the rest, and where neck and head together are too short the shoulders
+   * come down and the forelegs go apart, as a deer's do.
+   */
+  private reach({ k, y, yaw, chew }: Mouthing): void {
+    const b = this.b, [nl] = b.neck, [hl] = b.head, off = b.neck[3] * 0.12, half = b.long * 0.5 + 0.03 * b.tall
+    const low = clamp(1 - y / (b.tall * 0.8), 0, 1), nod = lerp(-0.1, -1.3, low) + chew * 0.07 * low
+    // the muzzle hangs a little below the head's own line
+    const drop = Math.hypot(1, 0.15) * hl * Math.sin(nod - 0.149), want = y + 0.015 * b.tall, base = this.trunk.position.y
+    const least = base + b.deep * 0.28 - nl * Math.sin(1.3) + drop, bow = Math.asin(clamp((least - want) / half, 0, 0.42))
+    const from = base + b.deep * 0.28 * Math.cos(bow) - half * Math.sin(bow), up = Math.asin(clamp((want - from - drop - off * Math.cos(nod)) / nl, -0.965, 0.98))
+    const mix = (o: THREE.Group, z: number, x: number) => { o.rotation.y = lerp(o.rotation.y, x, k); o.rotation.z = lerp(o.rotation.z, z, k) }
+    this.trunk.rotation.z = lerp(this.trunk.rotation.z, -bow, k)
+    mix(this.neck, up + bow, -yaw * 0.7)
+    mix(this.head, nod - up, -yaw * 0.3)
+    if (bow < 0.01) return
+    // the hind legs stay upright under it; the fore feet stay on the ground
+    const leg = b.tall - b.deep * 1.25, spread = Math.acos(clamp(1 - (half * Math.sin(bow)) / leg, 0.6, 1))
+    for (let i = 0; i < 4; i++) this.upper[i].rotation.z += (bow + (i > 1 ? 0 : i ? -spread : spread)) * k
+  }
+
   /** the round of the legs: `s.phase` 0…1, and how hard it goes from the speed against its size */
   pose(s: ModeState, dt: number, t: number): void {
     const b = this.b, H = b.tall, k = Math.min(1, dt * 7)
@@ -137,6 +159,7 @@ class Quadruped {
     const look = Math.sin(t * 0.37) * Math.sin(t * 0.13) * still
     this.neck.rotation.set(0, look * 0.5 - s.steer * 0.3, lerp(b.neck[1], b.neck[1] * 0.42, g) + Math.sin(a * 2) * b.nod * this.go * (1 - g) - rock * 0.12 * g - graze * 0.55)
     this.head.rotation.set(0, look * 0.4, -this.neck.rotation.z - 0.42 * (1 - b.head[2] * 0.7) + g * 0.18 - graze * 0.25)
+    if (s.mouth?.k) this.reach(s.mouth)
     const flow = b.tail === 'hair' ? -0.9 : b.tail === 'brush' ? 0.32 : 0
     this.tail.rotation.set(0, Math.sin(t * 1.7) * 0.14 * still + Math.sin(a) * 0.16 * this.go, flow * g + (b.tail === 'scut' ? -1.7 * g : 0) + Math.sin(a * 2) * 0.05 * this.go)
   }
@@ -276,6 +299,18 @@ const bird = (): Figure => {
       // the head keeps level, and still between the steps
       head.rotation.set(0, down ? Math.sin(t * 0.7) * Math.sin(t * 2.3) * 0.7 * (1 - go) : s.roll * 0.3, -body.rotation.z - (down ? 0 : s.pitch * 0.5))
       head.position.x = 0.16 + Math.sin(step * 2) * 0.014 * go
+      const m = s.mouth
+      if (m?.k && down) {
+        // it tips over its feet until its beak is there
+        let a = 0.5
+        const beak = (q: number) => 0.157 + 0.02 * Math.sin(q) + 0.05 * Math.cos(q) + 0.25 * Math.sin(q) + 0.06 * Math.cos(q)
+        while (a > -1.2 && beak(a) > m.y + 0.02) a -= 0.02
+        body.rotation.z = lerp(body.rotation.z, a + m.chew * 0.05, m.k)
+        body.position.y = lerp(body.position.y, 0.157 + 0.02 * Math.sin(a) + 0.05 * Math.cos(a), m.k)
+        for (const l of legs) l.rotation.z = lerp(l.rotation.z, -a, m.k)
+        head.rotation.y = lerp(head.rotation.y, -m.yaw, m.k)
+        head.rotation.z = lerp(head.rotation.z, 0, m.k)
+      } else if (m?.k) head.rotation.z -= m.k * 0.5
       tail.rotation.set(down ? 0 : s.roll * 0.4, 0, (down ? -0.25 : -s.pitch * 0.3 - 0.05))
       tail.scale.z = 0.6 + fly * (0.7 + (1 - s.effort) * 0.5)
     },

@@ -40,6 +40,8 @@ export class PhysicsAround implements Around {
   private body: ReturnType<WorldPhysics['phys']['world']['createRigidBody']> | null = null
   private mine: Collider | null = null
   private bodyOf: WorldPhysics | null = null
+  /** the player's own body in the physics */
+  get own(): number | undefined { return this.mine?.handle }
   /** a collider it does not feel: the car somebody is just getting out of */
   ignore: number | null = null
   private skip = (c: Collider) => c.handle !== this.mine?.handle && c.handle !== this.ignore

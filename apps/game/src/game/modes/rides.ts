@@ -12,7 +12,7 @@ import { TRAFFIC_KNOCK_MS } from '../../tuning'
 import { AHEAD, HOLD, TOPPLES, attitude, blown, gapTo, lying, reaches, turnOf } from './knock'
 import type { Figure } from './figures'
 import { afloat, lieAfloat } from './boat'
-import { SUNK, ease, waterOver, type Around, type ModeState } from './motion'
+import { STILL, SUNK, ease, stepMode, waterOver, type Around, type ModeState } from './motion'
 import { free } from './place'
 import { modeRow, type ModeId, type ModeRow } from './registry'
 
@@ -127,6 +127,8 @@ export interface Standing extends Left { n: number; /** the world's own, not the
   fall: Fall | null
   /** an animal on its side: below 0 it lies there, then it gets up */
   rise: { t: number; pitch: number; roll: number; from: Vec3; to: number } | null
+  /** an animal running from something: s it still will, and which way */
+  flee: { t: number; yaw: number } | null
   /** a boat that was pushed, m/s */
   drift: { x: number; z: number }
   heat: number }
@@ -141,6 +143,8 @@ const KEEP = 12
 const OUT_OF_SIGHT = 250
 /** s an animal lies where it fell, and s it takes to get up */
 const DOWN_S = 2.6, UP_S = 0.9
+/** s an animal runs from a bite */
+const FLEE_S = 3.5
 /** rad: leaning more than this it has fallen over */
 const FELL = 0.35
 
@@ -159,7 +163,7 @@ export class LeftVehicles {
     // on its stand, over to the left
     if (row.motion?.model === 'wheels') s.roll = row.motion.lean > 0 ? -0.13 : 0
     l.figure.rider?.(false)
-    const out: Standing = { ...l, n: ++this.count, moored, box: { at: { ...s.at }, yaw: s.yaw, halfL: b.size[0], halfW: b.size[1], height: b.size[2] }, body: null, of: null, t: 0, fall: null, rise: null, drift: { x: 0, z: 0 }, heat: 0 }
+    const out: Standing = { ...l, n: ++this.count, moored, box: { at: { ...s.at }, yaw: s.yaw, halfL: b.size[0], halfW: b.size[1], height: b.size[2] }, body: null, of: null, t: 0, fall: null, rise: null, flee: null, drift: { x: 0, z: 0 }, heat: 0 }
     this.list.push(out)
     return out
   }
@@ -175,7 +179,7 @@ export class LeftVehicles {
     const s = l.state
     // lying on its side it is stood up first
     if (l.fall?.moved || l.rise || Math.abs(s.pitch) > FELL || Math.abs(s.roll) > FELL) { s.at = { ...l.box.at }; s.pitch = s.roll = 0; s.vel = { x: 0, y: 0, z: 0 } }
-    l.fall = l.rise = null
+    l.fall = l.rise = l.flee = null
     l.figure.rider?.(true)
     return { id: l.id, state: l.state, figure: l.figure }
   }
@@ -203,6 +207,7 @@ export class LeftVehicles {
       if (dt && near < HOLD) for (const m of movers) this.met(l, m, Math.max(AHEAD, dt * 2.5))
       if (dt && l.fall) { this.falling(l, dt, near, world); if (l.fall?.moved) { pose(l, 0); continue } }
       if (dt && l.rise) { this.rising(l, dt); pose(l, dt); continue }
+      if (dt && l.flee) { this.flees(l, dt, world); pose(l, dt); continue }
       if (boat && dt) this.drifts(l, dt, world)
       if (boat && world && near < 250) lieAfloat(row, l.state, dt, world)
       if (l.t < RUN_DOWN || (alive && near < (boat ? 250 : 120))) { l.t += dt; pose(l, dt) }
@@ -325,6 +330,30 @@ export class LeftVehicles {
     l.rise = null
     l.box.at = { ...s.at }
     this.settle(l)
+  }
+  /** the one standing at this point, if there is one */
+  at(p: Vec3): Standing | null { return this.list.find((x) => gapTo(p, x.box) < 0.45) ?? null }
+  /** Bitten from there: an animal runs away from it, for `FLEE_S`. False for what has no legs */
+  startle(l: Standing, from: Vec3): boolean {
+    if (modeRow(l.id).motion?.model !== 'legs' || l.fall || l.rise) return false
+    l.flee = { t: FLEE_S, yaw: Math.atan2(l.box.at.x - from.x, from.z - l.box.at.z) }
+    return true
+  }
+  private flees(l: Standing, dt: number, world?: Around): void {
+    const f = l.flee!, s = l.state, own = world as { ignore?: number | null } | undefined, was = own?.ignore
+    f.t -= dt
+    if (own) own.ignore = l.body?.colliderHandle ?? null
+    s.look.yaw = f.yaw
+    // it slows down before it stands
+    if (world) stepMode(modeRow(l.id), s, { ...STILL, fwd: f.t > 0.8 ? 1 : 0, boost: true }, dt, world, false)
+    if (own) own.ignore = was ?? null
+    l.box.at = { ...s.at }
+    l.box.yaw = s.yaw
+    this.settle(l)
+    if (f.t > 0) return
+    l.flee = null
+    s.speed = s.effort = 0
+    s.vel = { x: 0, y: 0, z: 0 }
   }
   /** pushed, a boat slides off and the water stops it; not on to the land */
   private drifts(l: Standing, dt: number, world?: Around): void {

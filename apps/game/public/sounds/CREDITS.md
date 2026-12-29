@@ -8,7 +8,7 @@ The slots whose `made` is `model` were made with [MOSS-SoundEffect](https://hugg
 
 ## Recordings
 
-These are cut by `pipelines/sounds/build.py` from CC0 (public domain) recordings. The cuts are CC0 too, and attribution is given because it is deserved. The clips under `old/` are cut from recordings Rich Siomporas made, and he is glad to share them. They are there to compare with; the game does not play them.
+These are cut by `pipelines/sounds/build.py` from CC0 (public domain) recordings. The cuts are CC0 too, and attribution is given because it is deserved. The tires on dry road, whose `made` is `own`, are cut from recordings Rich Siomporas made, and he is glad to share them. The clips under `old/` were made by the model for the same slots; they are there to compare with; the game does not play them.
 
 - **Impact Sounds** — Kenney, CC0 1.0. <https://kenney.nl/assets/impact-sounds>
 - **Sci-fi Sounds** — Kenney, CC0 1.0. <https://kenney.nl/assets/sci-fi-sounds>

@@ -43,7 +43,10 @@
   // Every slot of the bank with every take that was kept. A loop goes round until it is stopped, so that its join
   // can be heard; a mark stays in this browser. Written by nobody: listen.json comes from pipelines/sounds/bank.py.
   const KEY = 'piedmont.sounds.bad', $ = (id) => document.getElementById(id)
-  const bad = new Set(JSON.parse(localStorage.getItem(KEY) ?? '[]'))
+  const stored = (k) => JSON.parse(localStorage.getItem(k) ?? '[]')
+  // a clip keeps its mark when it goes to old/ or comes back
+  const keyOf = (file) => file.replace(/^old\//, '')
+  const bad = new Set(stored(KEY).map(keyOf))
   const ext = document.createElement('audio').canPlayType('audio/ogg; codecs="vorbis"') ? '.ogg' : '.mp3'
   let ctx, out, playing = null, turn = 0
   const buffers = new Map()
@@ -79,7 +82,8 @@
     playing = { src, el }
     src.onended = () => { if (playing?.src === src) { playing = null; el.classList.remove('on') } }
   }
-  function mark(file, el) {
+  function mark(path, el) {
+    const file = keyOf(path)
     if (bad.has(file)) bad.delete(file)
     else bad.add(file)
     localStorage.setItem(KEY, JSON.stringify([...bad]))
@@ -90,7 +94,7 @@
 
   function clip(file, label, loop) {
     const el = document.createElement('div'), a = document.createElement('button'), b = document.createElement('button')
-    el.className = 'clip' + (bad.has(file) ? ' bad' : '')
+    el.className = 'clip' + (bad.has(keyOf(file)) ? ' bad' : '')
     a.textContent = `▶ ${label}`
     b.textContent = 'bad'
     a.onclick = () => play(file, loop, el)
@@ -101,18 +105,20 @@
   function row(s) {
     const el = document.createElement('section'), h = document.createElement('h2'), p = document.createElement('p'), c = document.createElement('div')
     h.textContent = s.slot
-    p.textContent = `${s.say}. ${s.made === 'model' ? 'Made by a model' : s.made === 'simulator' ? 'Recorded from the engine simulator' : 'Recorded'}${s.loop ? ', goes round' : ''}.`
+    p.textContent = `${s.say}. ${s.made === 'model' ? 'Made by a model' : s.made === 'simulator' ? 'Recorded from the engine simulator' : s.made === 'own' ? 'From the owner\'s own recordings' : 'Recorded'}${s.loop ? ', goes round' : ''}.`
     c.className = 'clips'
     for (const k of s.clips) c.append(clip(k.file, `${k.level === undefined ? '' : `level ${k.level + 1} · `}${k.file.split('/')[1].replace(/\.ogg$/, '')} · ${k.s.toFixed(1)} s`, s.loop))
     if (!s.clips.length) c.textContent = 'Nothing has been kept for it yet.'
     const n = document.createElement('p')
     n.textContent = `${s.weak ? 'Weak: ' : ''}${s.note}`
     n.classList.toggle('weak', s.weak)
-    el.append(h, p, n, c)
+    const now = document.createElement('p')
+    now.textContent = 'The game plays these:'
+    el.append(h, p, n, ...(s.old.length ? [now] : []), c)
     if (s.old.length) {
       const o = document.createElement('div')
       o.className = 'old'
-      o.innerHTML = '<p>The old ones, to compare with. The game does not play these.</p>'
+      o.innerHTML = '<p>Taken out, to compare with. The game does not play these.</p>'
       const d = document.createElement('div')
       d.className = 'clips'
       for (const f of s.old) d.append(clip(f, f.split('/')[2].replace(/\.ogg$/, ''), s.loop))
@@ -122,13 +128,18 @@
     return el
   }
 
-  const { slots } = await (await fetch('listen.json')).json()
+  const { slots, bad: known = {} } = await (await fetch('listen.json')).json()
+  // the marks the bank was last built with; each is put here once, so that it can be taken off again
+  const seen = new Set(stored(`${KEY}.known`))
+  for (const k of Object.keys(known)) if (!seen.has(k)) { seen.add(k); bad.add(`${k}.ogg`) }
+  localStorage.setItem(`${KEY}.known`, JSON.stringify([...seen]))
+  localStorage.setItem(KEY, JSON.stringify([...bad]))
   for (const f of new Set(slots.map((s) => s.family))) $('family').append(new Option(f, f))
   function show() {
     stop()
     const f = $('family').value, q = $('find').value.trim().toLowerCase(), only = $('only').checked, weak = $('weak').checked
     $('list').replaceChildren(...slots.filter((s) => (!f || s.family === f) && (!q || `${s.slot} ${s.say}`.toLowerCase().includes(q))
-      && (!weak || s.weak) && (!only || [...s.clips.map((c) => c.file), ...s.old].some((x) => bad.has(x)))).map(row))
+      && (!weak || s.weak) && (!only || [...s.clips.map((c) => c.file), ...s.old].some((x) => bad.has(keyOf(x))))).map(row))
   }
   $('family').onchange = $('find').oninput = $('only').onchange = $('weak').onchange = show
   $('gain').oninput = () => { if (out) out.gain.value = Number($('gain').value) }
