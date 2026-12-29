@@ -66,6 +66,7 @@ files!(
     "treecast.wgsl",
     "veil.wgsl",
     "walls.wgsl",
+    "wash.wgsl",
     "water.wgsl",
     "wave.wgsl", "waterlook.wgsl", "swell.wgsl", "wire.wgsl",
 );
@@ -96,6 +97,7 @@ pub const PROGRAMS: &[(&str, &[&str])] = &[
     ("falling.wgsl", &[]),
     ("puff.wgsl", &[]),
     ("veil.wgsl", &["SOLID"]),
+    ("wash.wgsl", &[]),
     ("water.wgsl", &["SEA"]),
     ("swell.wgsl", &[]), ("around.wgsl", &[]), ("less.wgsl", &[]), ("thing.wgsl", &["DARK"]),
     ("wire.wgsl", &[]),
