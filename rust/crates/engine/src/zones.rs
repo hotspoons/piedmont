@@ -148,9 +148,29 @@ pub fn plan(chains: &[Chain], zones: &Zones, rand: &mut dyn FnMut() -> f64, how:
             }
         } }
     }
-    if out.len() <= how.most { return out }
-    let (keep, mut sum) = (how.most as f64 / out.len() as f64, 0.0);
-    out.retain(|_| { sum += keep; let k = sum >= 1.0; if k { sum -= 1.0 } k });
+    thin(&mut out, how.most);
+    out
+}
+/// every so many-th of them, all over, until there are `most`
+fn thin(v: &mut Vec<Slot>, most: usize) {
+    if v.len() <= most { return }
+    let (keep, mut sum) = (most as f64 / v.len() as f64, 0.0);
+    v.retain(|_| { sum += keep; let k = sum >= 1.0; if k { sum -= 1.0 } k })
+}
+/// At most `most` of them: where it is busiest all stay, up to three in five, and the quieter places have what is left. So a jam is one on a map with
+/// more roads than there are cars for.
+pub fn densest(mut all: Vec<Slot>, most: usize) -> Vec<Slot> {
+    if all.len() <= most { return all }
+    all.sort_by(|a, b| b.density.total_cmp(&a.density));
+    let mut out: Vec<Slot> = vec![];
+    while !all.is_empty() && out.len() < most {
+        let same = all.iter().take_while(|s| s.density == all[0].density).count();
+        let mut some: Vec<Slot> = all.drain(..same).collect();
+        // (in the middle of a town one zone could want them all: something is left for everywhere else)
+        let room = most - out.len();
+        thin(&mut some, if all.is_empty() { room } else { (room * 3).div_ceil(5) });
+        out.append(&mut some)
+    }
     out
 }
 /// the dice of a seed, as the web has them
@@ -225,6 +245,17 @@ mod tests {
         let at = |s: f64| [s, 0.0];
         let chains: Vec<Chain> = roads.iter().map(|r| Chain { length: r.0, lanes: r.1, two_way: true, at: &at }).collect();
         plan(&chains, &Zones::new(vec![zone("all", ring, busy(density))], None), &mut dice(seed), Plan { most, ..Plan::default() })
+    }
+    #[test]
+    fn a_jam_keeps_its_cars() {
+        let slot = |density: f64| Slot { chain: 0, s: 0.0, lane: 0, back: false, density };
+        let all: Vec<Slot> = (0..1000).map(|i| slot(if i % 20 == 0 { 0.8 } else { 0.2 })).collect();
+        let some = densest(all.clone(), 200);
+        assert!(some.iter().filter(|s| s.density == 0.8).count() == 50 && (199..=200).contains(&some.len()));
+        // and one that wants more than there are does not take them all
+        let few = densest(all.clone(), 50);
+        assert!((49..=50).contains(&few.len()) && (29..=30).contains(&few.iter().filter(|s| s.density == 0.8).count()));
+        assert!(densest(all.clone(), 5000).len() == 1000 && densest(all, 0).is_empty());
     }
     #[test]
     fn cars_are_put_where_it_is_busy() {

@@ -188,7 +188,8 @@ impl Play<'_> {
                 self.o.program = (!id.is_empty()).then(|| self.o.dist.join("games").join(format!("{id}.ts")));
                 piedmont_host::live::leave(&mut self.game.world);
                 self.menu.playing = String::new();
-                if let Some(f) = &self.o.program { match piedmont_host::live::attach(&mut self.game, f, &self.o.dist, &self.o.engine) { Ok(_) => self.menu.playing = id, Err(e) => { eprintln!("piedmont: {e}"); self.game.world.said.push(e); self.o.program = None } } }
+                if self.game.world.play_level(&id) { self.o.program = None; self.menu.playing = id }
+                else if let Some(f) = &self.o.program { match piedmont_host::live::attach(&mut self.game, f, &self.o.dist, &self.o.engine) { Ok(_) => self.menu.playing = id, Err(e) => { eprintln!("piedmont: {e}"); self.game.world.said.push(e); self.o.program = None } } }
                 self.last = Instant::now()
             }
             Ask::Pick(i) => {
@@ -219,6 +220,8 @@ impl Play<'_> {
                 self.speaker = listen(&self.o);
                 self.news = News::default();
                 if let Some(s) = &mut self.screen { s.scene.keep(|_| false); s.scene.keep_far(|_| false); (s.dress, s.atlas) = (dress(&self.o), atlas(&self.o)); s.dress.sync(&s.gpu, &mut s.scene, self.game.world.site.as_mut(), true) }
+                // (a level goes on with the map, as a program does)
+                self.game.world.play_level(&self.menu.playing);
             }
             Err(e) => { eprintln!("piedmont: {e}"); self.game.world.said.push(e); self.menu.now.map = old.0.clone(); keep(&self.menu.now); (self.o.map, self.o.data, self.o.start.at, self.o.files) = old }
         }
