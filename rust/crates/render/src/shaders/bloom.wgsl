@@ -20,7 +20,9 @@ fn as_lamp(c: vec3f) -> vec3f { let most = max(c.r, max(c.g, c.b)); return min(m
 /// all of it a quarter as wide, for what mirrors it roughly (water.wgsl)
 @fragment fn quarter(@builtin(position) p: vec4f) -> @location(0) vec4f {
   let one = 1.0 / vec2f(textureDimensions(source)); let uv = p.xy * 4.0 * one; var c = vec3f(0);
-  for (var i = 0; i < 4; i++) { c += 0.25 * as_lamp(textureSampleLevel(source, held, uv + one * (vec2f(f32(i & 1), f32(i >> 1u)) * 2.0 - 1.0), 0.0).rgb); }
+  for (var i = 0; i < 4; i++) { let t = textureSampleLevel(source, held, uv + one * (vec2f(f32(i & 1), f32(i >> 1u)) * 2.0 - 1.0), 0.0);
+    // (a star is no lamp, and is lost among the waves: stars.wgsl marks its dots)
+    c += 0.25 * mix(as_lamp(t.rgb), clamp(t.rgb, vec3f(0), vec3f(0.02)), clamp((t.a - 1.0) * 4.0, 0.0, 1.0)); }
   return vec4f(c, 1);
 }
 @fragment fn less(@builtin(position) p: vec4f) -> @location(0) vec4f { return vec4f(four(p.xy * 2.0 / vec2f(textureDimensions(source)), 1.0), 1); }

@@ -24,9 +24,9 @@ const ASKS: usize = 4096;
 
 /// A stretch of wall: its middle, half its width and height as ways, where its corners are and which part of the wall it is
 #[derive(Clone, Copy, Debug)]
-pub struct Pane { at: [f32; 3], along: [f32; 3], up: [f32; 3], first: u32, part: [f32; 4], /** none: nobody asked yet; for a night at its darkest, and how much brighter it is from below */ glow: Option<[f32; 4]> }
+pub struct Pane { at: [f32; 3], along: [f32; 3], up: [f32; 3], first: u32, part: [f32; 4], /** how much more light it gives than it shows: a lamp beside a door is bright in its middle, and drawn as if seen through a dirty pane */ much: f32, /** none: nobody asked yet; for a night at its darkest, and how much brighter it is from below */ glow: Option<[f32; 4]> }
 impl Pane {
-    pub fn says(&mut self, glow: [f32; 4]) { self.glow = Some(glow) }
+    pub fn says(&mut self, g: [f32; 4]) { let m = self.much; self.glow = Some([g[0] * m, g[1] * m, g[2] * m, g[3]]) }
     /// these corners of the piece's walls are gone
     pub fn fell(&mut self, gone: std::ops::Range<u32>) { if gone.contains(&(self.first / 16)) { self.glow = Some([0.0; 4]) } }
 }
@@ -45,13 +45,14 @@ pub fn walls(v: &[House], idx: &[u32]) -> Vec<Pane> {
         i += 6;
         let q = &v[f as usize..f as usize + 4];
         let code = q[0].kind[0];
-        if !(code < 7.5 || (20.5..24.5).contains(&code)) { continue }
+        let lamp = (25.5..26.5).contains(&code);
+        if !(code < 7.5 || (20.5..24.5).contains(&code) || lamp) { continue }
         let of = |k: usize| -> [f32; 3] { std::array::from_fn(|i| q[k].at[i] - q[0].at[i]) };
         let (along, over, up) = (of(1), of(2), of(3));
         if (0..3).any(|i| (along[i] + up[i] - over[i]).abs() > 0.02) { continue }
         let long = |a: [f32; 3]| a.iter().map(|v| v * v).sum::<f32>().sqrt();
         let (wide, tall) = (long(along), long(up));
-        if wide < 0.3 || tall < 0.3 { continue }
+        if !lamp && (wide < 0.3 || tall < 0.3) { continue }
         // a window is one, and a front goes by its storeys: the ground floor, and then two and two
         let mut rows = vec![0.0];
         if code < 7.5 {
@@ -65,7 +66,7 @@ pub fn walls(v: &[House], idx: &[u32]) -> Vec<Pane> {
             let part = [k as f32 / n as f32, r[0], (k + 1) as f32 / n as f32, r[1]];
             let (mx, my) = ((part[0] + part[2]) / 2.0, (part[1] + part[3]) / 2.0);
             let (hx, hy) = ((part[2] - part[0]) / 2.0, (part[3] - part[1]) / 2.0);
-            out.push(Pane { at: std::array::from_fn(|i| q[0].at[i] + along[i] * mx + up[i] * my), along: along.map(|v| v * hx), up: up.map(|v| v * hy), first: f * 16, part, glow: None });
+            out.push(Pane { at: std::array::from_fn(|i| q[0].at[i] + along[i] * mx + up[i] * my), along: along.map(|v| v * hx), up: up.map(|v| v * hy), first: f * 16, part, much: if lamp { 12.0 } else { 1.0 }, glow: None });
         } }
     }
     out

@@ -30,6 +30,7 @@ files!(
     "crown.wgsl",
     "dirt.wgsl",
     "deep.wgsl",
+    "dent.wgsl",
     "around.wgsl",
     "round.wgsl",
     "less.wgsl",
