@@ -35,7 +35,8 @@ Each is nearly alone in its files.
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
 | Keys and pad for car, foot, wheels, boats, aircraft | `game/move/gameinput.ts`, `session/gamesettings.ts` | There. The left trigger opens no map: the D-pad's down does. The page reads pads a browser has no mapping for (Chrome on a Mac) by the web game's own rules, `web/pads.ts`; tried with made-up pads, not yet with a real one | | |
-| D-pad left and right go through vehicles, unless a game has them | `main.ts`, `session/programmenu.ts` | There |  |  |
+| D-pad left and right go through vehicles, unless a game has them | `main.ts`, `session/programmenu.ts` | There, and other than the web: they stay among those on land, in the air, on the water or by one's own strength, and D-pad up or H goes to the next of these four |  | `engine/rides.rs`, `engine/vehicles.rs` |
+| Camera up and down turned over | | Rust only: one direction everywhere, mouse and pad each with a switch | | `engine/input.rs`, `view/menu.rs` |
 | Rebinding, "put every key back" | `ui/gamemenu.ts` | Same: every key and button, more than one of each, two that ask for the same are shown; the mouse's buttons stay as they are | | `view/menu/keys.rs`, `engine/input.rs` |
 | Rumble | `@apex/engine` Haptics | Partly: blows, landings, guns, blasts, bites, and grass under the wheels, with a strength in the menu; on Windows by XInput, on Linux, and in the page where the browser shakes a pad. Not on a Mac: the library for pads has no motors there, and the menu says so. Not tried on a real pad | S | `engine/feel.rs`, `app/pad.rs`, `web/pads.ts` |
 | Look round the car and back | `session/looksettle.ts`, `move/chaselook.ts` | There | | |
@@ -77,12 +78,12 @@ Each is nearly alone in its files.
 |---|---|---|---|---|
 | The car's physics, gears, five feels | `vehicle/rapiercar.ts`, `rigphysics.ts` | There: the same bits | | |
 | All 45 vehicles of the library | `vehicles/library/` | There | | |
-| Vehicle files with their own models (`.glb`) and wheels found in them | `vehicles/figure.ts`, `rigdraw.ts`, `vehicles/rig/` | Missing: a car made by numbers stands for it | L | new `view/model.rs`, `view/figures/`, `render/things.rs` |
+| Vehicle files with their own models (`.glb`) and wheels found in them | `vehicles/figure.ts`, `rigdraw.ts`, `vehicles/rig/` | In work: `crates/model` reads a file, finds its wheels, says what vehicle it is and makes its plainer copies; nothing draws or drives it yet, a car made by numbers stands for it | L | `model/`, then `render/bodies.rs`, `view/figures/` |
 | Movement models a program brings | `vehicles/hooks.ts` | Partly: hooks run, models do not | S | `script/lib.rs`, `rust/script/native.ts` |
 | Kerbs felt by a wheel | `world/climb.ts` | Partly: checked for ramps only | S | `engine/roads.rs`, `engine/car.rs` |
 | Tyres and weather | `vehicle/weathertyres.ts` | There | | |
 | Lamps: beams, tail, brake, indicators | `vehicle/lamprig.ts` | There: beams and tail by a key or by themselves at dusk; brake lamps on the player's car and the traffic, indicators on the traffic before it turns, a white lamp for going back. The player's own car has no indicators, as on the web; vehicles drawn as plain blocks and motorcycles have none of the three | - | `view/figures/`, `render/shaders/car_look.wgsl` |
-| Dents | `vehicle/dents.ts` | There: every car, driven, left, parked or thrown, is pressed in where it was hit, deeper each time, by what it runs into, by other cars, by rounds and by blasts; R straightens the player's. The card does it, and a car costs eight bytes. Not in the ray traced picture; one that is far off is straight again once nobody keeps it solid | - | `engine/dents.rs`, `render/shaders/dent.wgsl` |
+| Dents | `vehicle/dents.ts` | There: every car, driven, left, parked or thrown, is pressed in where it was hit, deeper each time, by what it runs into, by other cars, by rounds and by blasts; R straightens the player's. The card does it, and a car costs eight bytes. Kept with the car while nobody keeps it solid. Not in the ray traced picture | - | `engine/dents.rs`, `render/shaders/dent.wgsl` |
 | Get in and out, horses, motorcycles, aircraft; traffic cars | `modes/rides.ts` | There | | |
 | Put the driver out, their gear stays in the car | `modes/gear.ts` | Missing | M | `engine/rides.rs`, `engine/people.rs` |
 | Things left standing can be knocked over | `modes/knock.ts`, `vehicle/stoodcars.ts` | There: whatever the player got off or a level put there has its own weight once something heavy, a blast or a burst reaches it; an animal gets up again, a bicycle lies until somebody gets on, a boat drifts off, a car rolls and is parked where it stops | - | `engine/knock.rs` |
