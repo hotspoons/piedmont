@@ -80,8 +80,9 @@ impl World {
             if calm < CALM && self.car.is_some() { return }
             self.net.wait = None;
             let floor = self.ground(x, z).unwrap_or(y);
-            // (on a bridge if that is where they were sent, and never under the ground)
-            let y = self.level(x, z, y.max(floor) + 1.0).unwrap_or(floor);
+            // (on a bridge or in a tunnel if that is where they were sent, and never under the ground otherwise)
+            let tube = self.site.as_ref().and_then(|s| s.decks.below(x, z, y + 1.0, floor));
+            let y = tube.or_else(|| self.level(x, z, y.max(floor) + 1.0)).unwrap_or(floor);
             if self.car.is_some() { self.set_down([x, y, z], yaw) }
             return
         }

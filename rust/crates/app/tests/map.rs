@@ -79,6 +79,24 @@ fn after_a_jump_they_stand_on_the_finest_ground_and_under_it_they_do_not_stay() 
         println!("held for {n} pictures; {:.2} m over the ground", over(&g));
         assert!(over(&g).abs() < 0.6);
     }
+    // who is in a tunnel is where they ought to be, however far below the hill
+    let mut tubes = 0;
+    for (x, z) in [(2500.0, 1500.0), (900.0, 0.0), (1500.0, 1000.0), (0.0, -1000.0)] {
+        g.world.place(x, z, 0.0);
+        run(&mut g, 300);
+        let s = g.world.site.as_ref().unwrap();
+        let deep = s.decks.all.iter().filter_map(|d| { let u = d.under?; let r = d.rows.iter().min_by(|a, b| (a.s - (u[0] + u[1]) / 2.0).abs().total_cmp(&(b.s - (u[0] + u[1]) / 2.0).abs()))?; let p = r.across(d.off); (s.ground(p[0], p[1])? - r.y > 5.0).then_some(([p[0], r.y, p[1]], r.d)) }).next();
+        let Some((at, d)) = deep else { continue };
+        g.world.set_down(at, d[1].atan2(d[0]));
+        run(&mut g, 300);
+        let now = g.world.car_pose().0;
+        println!("in a tunnel at {at:.1?}, five seconds later at {now:.1?}, the hill at {:.1?}", g.world.ground(now[0], now[2]));
+        assert!((now[1] - at[1]).abs() < 1.5 && (now[0] - at[0]).hypot(now[2] - at[2]) < 5.0);
+        tubes += 1;
+    }
+    assert!(tubes > 0, "no tunnel was looked at");
+    g.world.place(2500.0, 1500.0, 0.0);
+    run(&mut g, 600);
     // and one who is far below it is back on a road
     let at = g.world.here();
     g.world.set_down([at[0], at[1] - 30.0, at[2]], 0.0);

@@ -22,9 +22,9 @@ The Rust engine becomes the only version: as an app on macOS and Windows, later 
 | Nobody jumps clear of a car unless a game asks | live | in |
 | Engines that start forwards, new traffic engine sounds | live | in |
 | Small ring that fills on every long press | live | in |
-| Route over the whole road graph, over bridges, found again on the way | live | finished on look/rust-people, not merged |
-| Map without walls; tap marks, hold teleports | live | finished on look/rust-people, not merged |
-| Held after a jump until the finest ground is solid; safety net for whoever is under the ground (`game/world/firmground.ts`) | live | to do, with the teleport |
+| Route over the whole road graph, over bridges, found again on the way | live | in |
+| Map without walls; tap marks, hold teleports | live | in |
+| Held after a jump until the finest ground is solid; safety net for whoever is under the ground (`game/world/firmground.ts`) | live | in (`engine/net.rs`) |
 | Map names from `sites/index.json` | live | to check |
 | Hold "next vehicle" for a new one | in work | in |
 | Left trigger opens no map on an animal | in work | in; to check with the map merged |
