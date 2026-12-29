@@ -37,7 +37,8 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) 
 @fragment fn fragment(v: V, @builtin(front_facing) front: bool) -> @location(0) vec4f {
   let see = normalize(frame.eye.xyz - v.at);
   var n = normalize(v.n);
-  // (how large a dot is: asked outside the branch, a browser takes it only there)
+  // (how large a dot is: asked before any branch, a browser takes it only there)
+  let ax = dpdx(v.at); let ay = dpdy(v.at);
   let px = max(max(length(dpdx(v.p)), length(dpdy(v.p))), 1e-4);
   if (v.car.x > 0.0) {
     let k = Car(v.p, normalize(v.pn), normalize(v.see), u32(v.car.x), v.tint, v.car.y, v.car.z, px);
@@ -47,7 +48,7 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) 
   }
   // (a cloth's and a wing's other side)
   if (dot(n, see) < -0.2) { n = -n; }
-  let ax = dpdx(v.at); let ay = dpdy(v.at); var cut = normalize(cross(ax, ay) + vec3f(0, 1e-12, 0)); if (dot(cut, n) < 0.0) { cut = -cut; }
+  var cut = normalize(cross(ax, ay) + vec3f(0, 1e-12, 0)); if (dot(cut, n) < 0.0) { cut = -cut; }
   kept = select(v.car.y, anyhow(v.at.xz), v.car.y > 0.999);
   let s = rained_on(soiled(Surface(v.tint, n, v.finish.x, v.finish.y, mix(0.45, 1.0, smoothstep(-0.6, 0.5, n.y))), v.at, cut, round(v.finish.w * 255.0), max(length(ax), length(ay))), v.at);
   let sun = sunlit(v.at, n);
