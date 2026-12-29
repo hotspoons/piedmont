@@ -7,7 +7,7 @@
 //! and the row turns that into a place in the `Arena`.
 use crate::{arena::{Arena, Span}, bytes, grass::Grass, panes::{self, Pane}};
 use piedmont_render::{far_idx, Block, Corner, Gpu, House, Inner, Part as Loss, Piece, Puff, Plant, Shapes, Sprig, Thing, Tree, Veil, Way, DARK, OFF};
-use std::{collections::BTreeMap, rc::Rc, time::Instant};
+use std::{collections::{BTreeMap, HashMap}, rc::Rc, time::Instant};
 use wgpu::{AccelerationStructureFlags as Flags, AccelerationStructureGeometryFlags as Geometry, AccelerationStructureUpdateMode as Mode, BlasTriangleGeometrySizeDescriptor as Size};
 
 /// what a row's corners are; the same numbers as in hit.wgsl
@@ -33,8 +33,13 @@ const PROPS: f32 = 420.0;
 const SWAY: f32 = 160.0;
 /// m the eye goes before what stands about is chosen again
 const STEP: f64 = 64.0;
+/// m: of a tree further off a leaf is less than a dot, so its twigs are closed cards, and no ray looks for a way between them
+const SHUT: f32 = 300.0;
 /// s between two times that what stays is put together again because the map has another piece: pieces come one after the other
 const WAITS: f64 = 0.5;
+/// and with so many places, which take their time, s
+const MANY: usize = 200_000;
+const WAITS_MANY: f64 = 2.0;
 /// how thick a wire is, m
 const WIRE: f32 = 0.03;
 /// how many squares the sea has to a side
@@ -91,13 +96,13 @@ fn fallen(p: [f32; 3], lean: [f32; 2]) -> [f32; 3] {
 }
 impl Kind {
     /// how one of them stands there, or lies (`fallen` of flora.wgsl), and what its rows say
-    fn stands(&self, t: &Tree) -> ([f32; 12], Vec<Row>) {
+    fn stands(&self, t: &Tree) -> ([f32; 12], Vec<Row>) { (self.place(t), self.mesh.rows.iter().map(|r| Row { b: [u32::from_le_bytes(t.set), self.wood, 0, 0], ..*r }).collect()) }
+    fn place(&self, t: &Tree) -> [f32; 12] {
         let (y, wide, yaw) = (t.tall / self.size[0], f32::from(t.turn[1]) / 65535.0 * 4.0, f32::from(t.turn[0]) / 65535.0 * std::f32::consts::TAU);
         let ((s, c), x) = (yaw.sin_cos(), y * wide);
         let lean = t.lean.map(|v| f32::from(v) / 32767.0);
         let axes = [[c * x, 0.0, -s * x], [0.0, y, 0.0], [s * x, 0.0, c * x]].map(|p| fallen(p, lean));
-        let own = self.mesh.rows.iter().map(|r| Row { b: [u32::from_le_bytes(t.set), self.wood, 0, 0], c: [t.tall, wide, 0.0, 0.0], ..*r }).collect();
-        (std::array::from_fn(|i| if i % 4 == 3 { t.at[i / 4] } else { axes[i % 4][i / 4] }), own)
+        std::array::from_fn(|i| if i % 4 == 3 { t.at[i / 4] } else { axes[i % 4][i / 4] })
     }
 }
 /// how long a corner is, by kind, bytes (`strides` of hit.wgsl, in words)
@@ -461,9 +466,9 @@ impl World {
     /// What stays where it is, chosen again if it has to be. True: it was. `reach`: how far trees are looked for, m; `now`: even if it was only just done.
     pub fn stay(&mut self, g: &Gpu, eye: [f64; 3], reach: f32, now: bool) -> bool {
         if self.near.is_none() { self.set_out(g, vec![], &[]) }
-        if self.still.is_some() && self.chosen.is_some_and(|(at, r)| r == reach && (0..3).all(|i| (at[i] - eye[i]).abs() <= STEP)) { return false }
+        if self.still.is_some() && self.chosen.is_some_and(|(at, r)| r == reach && (0..3).all(|i| (at[i] - eye[i]).abs() <= STEP.max(self.at[2] / 2.0).min(400.0))) { return false }
         // (what is gone from the map since is held by the structure itself until then; its rows and corners are not given to others before)
-        if !now && self.still.is_some() && !self.must && self.built.is_some_and(|b| b.elapsed().as_secs_f64() < WAITS) { return false }
+        if !now && self.still.is_some() && !self.must && self.built.is_some_and(|b| b.elapsed().as_secs_f64() < if self.count[0] > MANY { WAITS_MANY } else { WAITS }) { return false }
         let from = Instant::now();
         // (grass found no room in the picture before, or there is to be less of the map)
         if std::mem::take(&mut self.tight) { let some = Cost { words: self.arena.holds() / 32, triangles: 0 }; self.way_for(g, some, 1000.0); }
@@ -506,12 +511,15 @@ impl World {
         near.truncate(self.swaying);
         self.sway = near.into_iter().map(|n| n.1).collect();
         self.sway.sort_unstable();
+        let mut same: HashMap<[u8; 2], u32> = HashMap::new();
         for (key, t) in tiles.iter().filter(|t| far(t.1.round.0, eye) - t.1.round.1 < reach) { for (i, t) in t.trees.iter().enumerate() {
             if self.sway.binary_search(&(**key, i as u32)).is_ok() { continue }
             let Some(Some(k)) = self.kinds.get(t.set[0] as usize) else { continue };
             if t.tall <= 0.0 || far(t.at, eye) > reach { continue }
-            let (m, own) = k.stands(t);
-            add(&mut all, &mut rows, first, &k.mesh.blas, m, &own, REST);
+            // (trees of a kind that are as light share what is said of them: there are hundreds of thousands)
+            let from = *same.entry([t.set[0], t.set[2] >> 3]).or_insert_with(|| { let n = rows.len() as u32; rows.extend(k.stands(t).1); n });
+            let flags = if far(t.at, eye) > SHUT { wgpu::AccelerationStructureInstanceFlags::FORCE_OPAQUE } else { wgpu::AccelerationStructureInstanceFlags::empty() };
+            all.push(wgpu::TlasInstance::new(&k.mesh.blas, k.place(t), first + from, REST, 0, flags));
         } }
         for t in tiles.iter().map(|t| t.1).filter(|t| far(t.round.0, eye) - t.round.1 < PROPS).flat_map(|t| &t.props) {
             let up = (0..3).map(|k| (0..3).map(|i| t.m[i][k] * t.m[i][k]).sum::<f32>()).fold(0.0, f32::max).sqrt();

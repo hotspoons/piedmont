@@ -18,7 +18,7 @@ drawn over the traced one, behind what stands before it. The last column is the 
 | rooms of a building one can walk into, their doors, furniture and lamps | traced, always and not only while a door is open | the day in their windows is a bright pane, as in the usual renderer: no sunbeam falls through it | `lights`, `bounces` |
 | roads somebody built in the air | traced | | |
 | gates of races, the wake of a boat | over | not mirrored, no shade | |
-| trees and shrubs | traced, near ones lean in the wind | leaves do not flutter by themselves; woods far off are whole trees and not cards | `wind`, `reach` |
+| trees and shrubs | traced, near ones lean in the wind | leaves do not flutter by themselves; woods far off are whole trees and not cards, with closed twigs from 300 m on | `wind`, `woods` |
 | grass, clumps, fallen leaves | traced, lean in the wind patch by patch | blades do not bend | `grass`, `sway` |
 | cars, people, animals, boats, aircraft, signs, masts, weapons | traced | | |
 | power lines | over, so that thin ones do not break up; their shade and their picture in mirrors are traced, 3 cm thick | | |
@@ -83,7 +83,8 @@ and a triangle; `rows[custom_data + part]` says what the corners of that part me
 | fire and smoke | a ball in a cube for each, met by as many rays as it covers | yes | whenever they move, which is always |
 
 - **Two wholes.** `still` has all that stays: the map's pieces, trees, what stands about. It is chosen again when the eye has gone 64 m or the map has another piece, at most twice a second. `near` has what moves, the grass and the sea, and is built again when any of that is another. A ray asks `near` first and `still` only as far as what it met there. The first rows of the table are those of `near`, so a car that moves writes a few kilobytes and not the rows of 167 000 places.
-- **How many.** Every tree is a place of its own. Round a street of crofton-world that is 67 000 places with rays going 1.5 km, 167 000 with 3 km and 572 000 with 12 km; `near` has about 1 250 there, 1 100 of them patches of grass. *Planned:* woods far off as clumps.
+- **How many.** Every tree is a place of its own, as far off as the map has pieces (`woods` can stop them sooner): some 570 000 round a street of crofton-world; `near` has about 1 250 there, 1 100 of them patches of grass. *Planned:* woods far off as clumps.
+- **How far.** The eye sees as far as there is land, whatever `reach` says: that is only for light, shadows and mirrors. (It was not so at first, and from the air the land ended 1.5 km off.)
 - **Grass** (`grass.rs`, `plant.wgsl`). The other renderer works out every blade in every picture; here it is done once for a patch, by the same rule for where, how many, how tall and how wide. A ray from above says how high the ground is and what grows there, so streets and roofs stay bare. It stands still: wind is *planned*. In one picture at most four megabytes are planted, the nearest first.
 - **Streaming** is the scene's own. It hands each piece on as it comes and says which to keep; what a piece had in the arena is free again and joined with its neighbours.
 - **Moving parts** (wheels, limbs) are shapes of their own in the engine already, so nothing needs a refit. The nearest trees (`wind` of them) stand with what moves and lean with the gusts, each as a whole; the rest stand still.

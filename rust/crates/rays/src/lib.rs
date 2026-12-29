@@ -228,7 +228,7 @@ impl Rays {
         // (what the card took before says nothing of another setting)
         if self.set.replace(k).is_some_and(|was| was != k) { self.clock.forget() }
         let small = size.map(|v| ((v as f32 * k.get("scale")).round() as u32).max(1));
-        let (reach, rays, gathers) = (k.get("reach"), k.get("rays") as u32, k.get("gather") >= 0.5 && (s.still || self.does.has(g, 0)));
+        let (reach, woods, rays, gathers) = (k.get("reach"), k.get("woods"), k.get("rays") as u32, k.get("gather") >= 0.5 && (s.still || self.does.has(g, 0)));
         self.size = [small, size];
         let sampler = |binding, s| Entry { binding, resource: Res::Sampler(s) };
         let mut frame = vec![Entry { binding: 0, resource: seen.frame.as_entire_binding() }, sampler(1, &seen.samplers[0]), sampler(2, &seen.samplers[1])];
@@ -249,9 +249,9 @@ impl Rays {
         self.world.sways(k.get("wind") as usize);
         self.world.built(g, s.built);
         self.allow();
-        let mut moved = self.world.stay(g, s.eye.eye, reach, s.still);
+        let mut moved = self.world.stay(g, s.eye.eye, woods, s.still);
         self.plant(g, s, &frame, &flora);
-        for _ in 0..3 { moved |= self.world.go(g, s.eye.eye, s.things, s.blocks, seen.fallen, if k.get("smoke") >= 0.5 { s.puffs } else { &[] }, &self.grass, s.sea, wind, k.get("sway") >= 0.5); if self.world.settled() { break } moved |= self.world.stay(g, s.eye.eye, reach, s.still) }
+        for _ in 0..3 { moved |= self.world.go(g, s.eye.eye, s.things, s.blocks, seen.fallen, if k.get("smoke") >= 0.5 { s.puffs } else { &[] }, &self.grass, s.sea, wind, k.get("sway") >= 0.5); if self.world.settled() { break } moved |= self.world.stay(g, s.eye.eye, woods, s.still) }
         // the windows: who is new is asked, and who has answered gives light. A picture on its own waits for them
         let night = if k.get("windows") >= 0.5 { s.sky.light.lamp[3] } else { 0.0 };
         loop {

@@ -6,12 +6,15 @@ use serde_json::{json, Value};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Knob { pub key: &'static str, pub name: &'static str, pub help: &'static str, pub least: f32, pub most: f32, pub step: f32, pub works: bool }
 const fn knob(key: &'static str, name: &'static str, help: &'static str, [least, most, step]: [f32; 3], works: bool) -> Knob { Knob { key, name, help, least, most, step, works } }
-pub const KNOBS: [Knob; 15] = [
+/// how many there are
+const N: usize = 16;
+pub const KNOBS: [Knob; N] = [
     knob("rays", "Rays per pixel", "Paths followed for each dot of every picture. Twice as many cost twice the time and leave seven tenths of the noise.", [1.0, 64.0, 1.0], true),
     knob("bounces", "Bounces", "How often light is followed from one surface to the next. 0 is sun and sky alone.", [0.0, 12.0, 1.0], true),
     knob("scale", "Render scale", "How much of the picture's width and height is traced; the rest is filled in.", [0.25, 1.0, 0.05], true),
     knob("reflections", "Reflection quality", "How rough a surface may be and still have what it mirrors traced.", [0.0, 1.0, 0.05], true),
-    knob("reach", "Trace distance", "How far a ray goes before it is said to have met the sky, metres.", [200.0, 12_000.0, 100.0], true),
+    knob("reach", "Trace distance", "How far light, shadows and what is mirrored are followed before it is the sky's, metres. The eye itself sees as far as there is land.", [200.0, 12_000.0, 100.0], true),
+    knob("woods", "Trees seen to", "How far off trees stand, metres. Past that a wood is only its photograph on the ground.", [500.0, 20_000.0, 500.0], true),
     knob("lights", "Lamps asked", "At night, how many of the lamps that reach a place are asked whether anything stands before them. More of them have less noise.", [1.0, 8.0, 1.0], true),
     knob("windows", "Lit windows asked", "At night, how many of the lit windows round a place are asked for their light. 0: they light nothing but by chance.", [0.0, 8.0, 1.0], true),
     knob("smoke", "Smoke in mirrors", "Smoke and fire are mirrored, and throw a shade.", [0.0, 1.0, 1.0], true),
@@ -24,17 +27,17 @@ pub const KNOBS: [Knob; 15] = [
     knob("memory", "Share of the memory", "How much of what the card has, in hundredths, the whole game may take while rays are on. What does not fit of the map is the farthest: its ground is the coarse one then, and at last its houses are gone.", [5.0, 80.0, 5.0], true),
 ];
 /// each a value for every one of `KNOBS`, in their order
-pub const PRESETS: [(&str, [f32; 15]); 5] = [
-    ("low", [1.0, 1.0, 0.5, 0.3, 1500.0, 1.0, 1.0, 0.0, 0.5, 0.0, 0.0, 0.0, 1.0, 0.0, 20.0]),
-    ("medium", [1.0, 2.0, 0.65, 0.5, 3000.0, 1.0, 1.0, 1.0, 1.0, 50.0, 1.0, 1.0, 0.8, 0.0, 25.0]),
-    ("high", [2.0, 3.0, 0.75, 0.7, 6000.0, 2.0, 1.0, 1.0, 1.0, 100.0, 1.0, 1.0, 0.6, 0.0, 35.0]),
-    ("ultra", [4.0, 5.0, 1.0, 1.0, 12_000.0, 4.0, 2.0, 1.0, 1.0, 200.0, 1.0, 2.0, 0.4, 0.0, 50.0]),
-    ("still", [8.0, 8.0, 1.0, 1.0, 12_000.0, 2.0, 2.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 50.0]),
+pub const PRESETS: [(&str, [f32; N]); 5] = [
+    ("low", [1.0, 1.0, 0.5, 0.3, 1500.0, 20_000.0, 1.0, 1.0, 0.0, 0.5, 0.0, 0.0, 0.0, 1.0, 0.0, 20.0]),
+    ("medium", [1.0, 2.0, 0.65, 0.5, 3000.0, 20_000.0, 1.0, 1.0, 1.0, 1.0, 50.0, 1.0, 1.0, 0.8, 0.0, 25.0]),
+    ("high", [2.0, 3.0, 0.75, 0.7, 6000.0, 20_000.0, 2.0, 1.0, 1.0, 1.0, 100.0, 1.0, 1.0, 0.6, 0.0, 35.0]),
+    ("ultra", [4.0, 5.0, 1.0, 1.0, 12_000.0, 20_000.0, 4.0, 2.0, 1.0, 1.0, 200.0, 1.0, 2.0, 0.4, 0.0, 50.0]),
+    ("still", [8.0, 8.0, 1.0, 1.0, 12_000.0, 20_000.0, 2.0, 2.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 50.0]),
 ];
 
 /// What was chosen. It is off until somebody turns it on.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Knobs { pub on: bool, values: [f32; 15] }
+pub struct Knobs { pub on: bool, values: [f32; N] }
 impl Default for Knobs { fn default() -> Self { Knobs { on: false, values: PRESETS[1].1 } } }
 impl Knobs {
     pub fn preset(&mut self, name: &str) -> Result<(), String> {
@@ -88,16 +91,16 @@ impl Knobs {
 /// 0.65 and not 0.6499999761581421
 const fn plain(v: f32) -> f64 { ((v as f64 * 1000.0) + 0.5) as i64 as f64 / 1000.0 }
 /// the same table as the tuning panel wants it
-static ROWS: [Row; 15] = {
-    let mut v = [Row { key: "", name: "", unit: "", range: [0.0; 3], base: 0.0, help: "", scene: "rays" }; 15];
+static ROWS: [Row; N] = {
+    let mut v = [Row { key: "", name: "", unit: "", range: [0.0; 3], base: 0.0, help: "", scene: "rays" }; N];
     let mut i = 0;
-    while i < 15 { let k = &KNOBS[i]; v[i] = Row { key: k.key, name: k.name, unit: "", range: [plain(k.least), plain(k.most), plain(k.step)], base: plain(PRESETS[1].1[i]), help: k.help, scene: "rays" }; i += 1 }
+    while i < N { let k = &KNOBS[i]; v[i] = Row { key: k.key, name: k.name, unit: "", range: [plain(k.least), plain(k.most), plain(k.step)], base: plain(PRESETS[1].1[i]), help: k.help, scene: "rays" }; i += 1 }
     v
 };
-static SETS: [[f64; 15]; 5] = {
-    let mut v = [[0.0; 15]; 5];
+static SETS: [[f64; N]; 5] = {
+    let mut v = [[0.0; N]; 5];
     let mut i = 0;
-    while i < 75 { v[i / 15][i % 15] = plain(PRESETS[i / 15].1[i % 15]); i += 1 }
+    while i < 5 * N { v[i / N][i % N] = plain(PRESETS[i / N].1[i % N]); i += 1 }
     v
 };
 static NAMED: [(&str, &[f64]); 5] = [(PRESETS[0].0, &SETS[0]), (PRESETS[1].0, &SETS[1]), (PRESETS[2].0, &SETS[2]), (PRESETS[3].0, &SETS[3]), (PRESETS[4].0, &SETS[4])];

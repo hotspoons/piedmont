@@ -208,13 +208,15 @@ fn sun_in_air(at: vec3f) -> vec3f {
 var<private> soft: vec3f; var<private> shiny: vec3f; var<private> mirror_far: f32;
 fn bring(mirrored_: bool, c: vec3f) { if (mirrored_) { shiny += c; } else { soft += c; } }
 /// what the eye's own ray met
+/// m the eye sees: as far as there is land
+const SIGHT = 200000.0;
 struct First { met: bool, m: Met, r: RayIntersection }
 /// The eye's ray, and `paths` of them on from what it met. (Each thing asked of the scene stands here once: whoever makes a program for a card of this writes out
 /// every call, and what a place is made of is long.)
 fn follow(way: vec3f, paths: u32) -> First {
   var f: First; f.met = false; var o = frame.eye.xyz; var d = way; var m: Met; var left = vec3f(1); var wide = 0.0; var spread = told.spread; var b = 0u; var passed = 0u; var turned = false; var by_mirror = false; var path = 0u; var thrown = false;
   loop {
-    let r = cast_ray(o, d, told.reach, wide, spread, select(11u, 7u, b > 0u)); let none = r.kind == RAY_QUERY_INTERSECTION_NONE; var on = !none;
+    let r = cast_ray(o, d, select(told.reach, SIGHT, b == 0u), wide, spread, select(11u, 7u, b > 0u)); let none = r.kind == RAY_QUERY_INTERSECTION_NONE; var on = !none;
     if (f.met) {
       if (by_mirror && !turned) { mirror_far += select(r.t, 5000.0, none); }
       turned = turned || b > 0u;
