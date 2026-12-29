@@ -167,6 +167,16 @@ impl Door for Hands<'_> {
                     json!({ "entity": i, "x": c.x, "y": c.y, "z": s.at[1], "heading_deg": (90.0 - c.yaw.to_degrees()).rem_euclid(360.0), "speed": c.v, "loose": c.held })
                 }).collect())
             }
+            "races" => json!(w.races().map_or(vec![], |s| s.courses.iter().map(|c| c.id.clone()).collect())),
+            "race" => {
+                let id = text(&v["id"]);
+                match v["op"].as_str().unwrap_or("") {
+                    "get" => w.races().and_then(|s| s.courses.iter().find(|c| c.id == id)).map_or(Value::Null, |c| json!({ "id": c.id, "name": c.name, "kind": if c.circuit { "circuit" } else { "stage" }, "laps": c.laps, "gates": c.gates.len() })),
+                    "start" => json!(w.races_mut().is_some_and(|s| s.start(&id))),
+                    "abandon" => { if let Some(s) = w.races_mut() { s.abandon() } Value::Null }
+                    _ => w.race_state(),
+                }
+            }
             "say" => { w.said.push(text(&v)); Value::Null }
             "title" => { w.board.title = text(&v); Value::Null }
             "board" => { (w.board.goal, w.board.score) = (text(&v[0]), text(&v[1])); Value::Null }

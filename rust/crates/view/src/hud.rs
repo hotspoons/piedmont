@@ -77,7 +77,8 @@ fn page(w: &World, words: &Words, size: [u32; 2], pen: &mut Pen) -> Vec<Rect> {
     let mut y = left;
     for (s, ink, bold) in [(&b.title, SAND, true), (&b.goal, WHITE, false), (&b.score, WHITE, false)] { if !s.is_empty() { for l in p.wrap(s, bold, most) { p.line(left, y, &l, ink, bold); y += step } } }
     for (s, done) in b.todo.iter().filter(|_| !b.folded) { p.line(left, y, &format!("{} {s}", if *done { "✓" } else { "–" }), if *done { DIM } else { WHITE }, false); y += step }
-    if let Some((to, what)) = &b.waypoint {
+    if let Some(s) = w.race_line() { p.line(left, y, &s, WHITE, true); y += step }
+    if let Some((to, what)) = &w.goal() {
         // which way to turn: 0 is straight on
         let (dx, dz) = (to[0] - at[0], to[1] - at[2]);
         let (f, _) = w.heading();
