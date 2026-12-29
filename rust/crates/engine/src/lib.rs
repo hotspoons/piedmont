@@ -13,6 +13,7 @@ pub mod car;
 pub mod clock;
 pub mod files;
 pub mod fly;
+pub mod handling;
 pub mod hand;
 pub mod held;
 pub mod input;
@@ -89,7 +90,7 @@ pub struct World {
     /// the player in anything that is not a car; then `car` is none
     pub rider: Option<Rider>,
     /// nobody is there and the camera flies; whoever the player was waits where they were left
-    pub fly: Option<fly::Fly>,
+    pub fly: Option<fly::Fly>, pub flying: fly::Flying,
     /// the car is seen from its seat
     pub seated: bool,
     /// what L said of the lamps, and whether it was night then: it holds until that changes
@@ -152,7 +153,7 @@ impl Default for World {
     fn default() -> Self {
         World {
             date: by_the_sun(20_741, 14.0, -76.7), rate: 1.0, time: 0.0, steps: 0, frames: 0, alpha: 1.0, paused: false, patient: false, seed: 1, board: Board::default(), input: Input::default(), hands: None, controls: Controls::default(), library: Default::default(), site: None, physics: Default::default(), terrain: Default::default(),
-            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, fly: None, seated: false, lamps: None, lamps_of: 0, left: vec![], wake: Default::default(), rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), before_walk: "drive".into(), count: 0, worn: HashMap::new(), weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), standing: parked::Standing::default(), stuck: 0.0, arms: arms::Arms::default(), net: net::Net::default(), said: vec![],
+            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, fly: None, flying: Default::default(), seated: false, lamps: None, lamps_of: 0, left: vec![], wake: Default::default(), rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), before_walk: "drive".into(), count: 0, worn: HashMap::new(), weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), standing: parked::Standing::default(), stuck: 0.0, arms: arms::Arms::default(), net: net::Net::default(), said: vec![],
         }
     }
 }
@@ -162,6 +163,12 @@ impl World {
     pub fn get_mut<T: Any>(&mut self) -> Option<&mut T> { self.extra.get_mut(&TypeId::of::<T>())?.downcast_mut() }
     pub fn take<T: Any>(&mut self) -> Option<T> { self.extra.remove(&TypeId::of::<T>())?.downcast().ok().map(|b| *b) }
 
+    /// everybody in here with numbers to be turned
+    pub fn tuned(&mut self, f: &mut dyn FnMut(&mut dyn piedmont_tune::Tuned)) {
+        f(&mut self.weather.falling); f(&mut self.weather.clouds); f(&mut self.camera.chase); f(&mut self.flying); f(&mut self.people); f(&mut self.arms); f(&mut self.physics);
+        if let Some(t) = &mut self.traffic { f(&mut t.driving) }
+        if let (Some(car), Some(def)) = (&mut self.car, &self.car_def) { f(&mut handling::Handling { car, physics: &mut self.physics, own: &def.profile }) }
+    }
     /// how high whoever looks is over the ground, m
     pub fn height(&self) -> f64 { let e = self.camera.eye; (e[1] - self.ground(e[0], e[2]).unwrap_or(0.0)).max(0.0) }
     pub fn ground(&self, x: f64, z: f64) -> Option<f64> { self.site.as_ref()?.ground(x, z) }
