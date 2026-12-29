@@ -39,6 +39,7 @@ pub use dress::{Dress, Made};
 pub use stuff::stuff;
 pub use figures::{block, blocks, things, yaw_pose};
 use piedmont_engine::{camera::Camera, looks::Knob, World};
+pub use figures::blinks;
 use figures::lights;
 use light::Sun;
 use piedmont_render::{wgpu::TextureView, Eye, Gpu, Scene, Shore, Shot, Swell};

@@ -23,7 +23,7 @@ Each is nearly alone in its files.
 
 | | Size | Touches |
 |---|---|---|
-| A weapon in the hand, a gun out of the window, dents | L | `engine/arms.rs`, `view/arms.rs`, `view/figures/` |
+| The picture of a fist or a blow of one's own on foot | L | `engine/arms.rs`, `view/figures/` |
 | Undergrowth, tufts, shrubs at houses, crops, strays | L | new `view/under.rs`, `render/grove.rs`, `view/trees/species.rs` |
 | Air traffic | L | new `engine/flights.rs`, new `view/flights.rs`, `render/things.rs` |
 | Real weather | M | new `engine/weather/real.rs`, `engine/weather/mod.rs`; needs a rule for asking outside services |
@@ -50,7 +50,7 @@ Each is nearly alone in its files.
 |---|---|---|---|---|
 | Letters of the HUD | page fonts | There: IBM Plex Sans, drawn dot for dot; no kerning | | `view/letters.rs`, `view/hud.rs`, `view/menu.rs` |
 | Escape menu | `ui/gamemenu.ts`, `ui/menuview.ts` | Partly, on five pages: map, game and beginning it again, vehicle, giving up a race; weather, puddles, hour, real clock, season, day, month and year; reflections of water, upkeep, five layers; sound by family, mute; full screen (native), units, what stands round the small map; keys. Not: levels, detail, style, hills, the page's other layers; reflections in glass and paint are not a choice | L | `view/menu.rs`, `app/window.rs`, `web/lib.rs` |
-| HUD: speed, gear, street, height, heading, health, goals, waypoint | `ui/gamehud.ts` | Partly: all but health and breath, and what is in the hand; the name of the vehicle stands where the web has its picture; feet and miles only | S | `view/hud.rs` |
+| HUD: speed, gear, street, height, heading, health, goals, waypoint | `ui/gamehud.ts` | Partly: health and breath on the lower edge of the small map, spells and what is in the hand in words and not as pictures; the name of the vehicle stands where the web has its picture; feet and miles only | S | `view/hud.rs` |
 | Pictures for modes, spells, weapons | `ui/gamepics.ts`, `ui/gameicons.ts` | Missing | M | `view/hud.rs`, `render/post.rs` |
 | Name of the vehicle and the ones next to it; one line of help | `ui/modename.ts`, `ui/modehints.ts` | Partly: its name | S | `view/hud.rs`, `engine/rides.rs` |
 | A game's own menu | `ui/programmenuview.ts` | Partly: it is worked with keys, pad and mouse; the drawing is lines of text | S | `view/hud.rs` |
@@ -80,11 +80,11 @@ Each is nearly alone in its files.
 | Movement models a program brings | `vehicles/hooks.ts` | Partly: hooks run, models do not | S | `script/lib.rs`, `rust/script/native.ts` |
 | Kerbs felt by a wheel | `world/climb.ts` | Partly: checked for ramps only | S | `engine/roads.rs`, `engine/car.rs` |
 | Tyres and weather | `vehicle/weathertyres.ts` | There | | |
-| Lamps: beams, tail, brake, indicators | `vehicle/lamprig.ts` | Partly: beams and tail, by a key or by themselves at dusk; no brake light of its own, no indicators | S | `view/figures/mod.rs` |
-| Dents | `vehicle/dents.ts` | Missing: damage is a number | M | `view/figures/`, `render/things.rs` |
+| Lamps: beams, tail, brake, indicators | `vehicle/lamprig.ts` | There: beams and tail by a key or by themselves at dusk; brake lamps on the player's car and the traffic, indicators on the traffic before it turns, a white lamp for going back. The player's own car has no indicators, as on the web; vehicles drawn as plain blocks and motorcycles have none of the three | - | `view/figures/`, `render/shaders/car_look.wgsl` |
+| Dents | `vehicle/dents.ts` | There: every car, driven, left, parked or thrown, is pressed in where it was hit, deeper each time, by what it runs into, by other cars, by rounds and by blasts; R straightens the player's. The card does it, and a car costs eight bytes. Not in the ray traced picture; one that is far off is straight again once nobody keeps it solid | - | `engine/dents.rs`, `render/shaders/dent.wgsl` |
 | Get in and out, horses, motorcycles, aircraft; traffic cars | `modes/rides.ts` | There | | |
 | Put the driver out, their gear stays in the car | `modes/gear.ts` | Missing | M | `engine/rides.rs`, `engine/people.rs` |
-| Things left standing can be knocked over | `modes/knock.ts`, `vehicle/stoodcars.ts` | Missing | M | `engine/rides.rs`, `engine/physics.rs` |
+| Things left standing can be knocked over | `modes/knock.ts`, `vehicle/stoodcars.ts` | There: whatever the player got off or a level put there has its own weight once something heavy, a blast or a burst reaches it; an animal gets up again, a bicycle lies until somebody gets on, a boat drifts off, a car rolls and is parked where it stops | - | `engine/knock.rs` |
 | Boats at the shores | `modes/moorings.ts` | Missing | S | `engine/rides.rs`, `engine/water.rs` |
 | Wake and spray | `modes/wake.ts` | There | – | `engine/wake.rs` (where the boat was, and its drops), `view/wake.rs`, `shaders/wash.wgsl`: the waves and the foam are part of the water, not a strip over it. Not yet: other boats do not rock in it, and it does not turn back from a bank |
 | Boats ride the drawn waves | `visuals/waterReflect.ts` | There: one list of waves (`engine/waves.rs`) for what is drawn and what floats | | |
@@ -101,7 +101,7 @@ Each is nearly alone in its files.
 | Passers-by are hit by vehicles, thrown or knocked down, get up; those who saw it run | `npc/crowd.ts`, `fight.ts`, `brain.ts` | There. Nobody jumps clear unless a game sets `People::dodge` (0 here; the web game's `PEOPLE_DODGE` is 0.3) | | `engine/fight.rs`, `engine/people.rs` |
 | They fight, call for help, are healed, health over their heads | `npc/brain.ts`, `crowd.ts`, `fight.ts` | Partly: in TypeScript games | L | `engine/people.rs`, `engine/fight.rs` |
 | Spells, weapons in the hand, things to pick up | `game/powers/` | Partly: the rules run in TypeScript games; few are drawn; nothing is thrown about | L | `rust/script/native.ts`, new `view/powers.rs` |
-| A gun held out of the window | `powers/armout.ts` | Missing | S | after weapons |
+| A gun held out of the window | `powers/armout.ts` | There: a car off the street, a rider's left hand, first person; lent by a program or by "A driver's gun" in the panel (nothing at first, as on the web). `look.arms` of a world's tuning.json is not read; no rumble | | `engine/armout.rs`, `view/arms.rs`, `script/native.ts` |
 
 ## Weapons, races, stunts
 
@@ -110,7 +110,7 @@ Each is nearly alone in its files.
 | Things that break: trees, poles, signs, fences, barriers, railings | `world/physics.ts`, `worldbodies.ts` | In, by one rule of energy, jersey and cable barriers too, and heard as wood, metal, stone or glass. A thick trunk that came down and a heavy piece that came to rest are in the way; a loose piece that still moves does not touch vehicles; the wires of a wooden pole that breaks are gone and do not fall | S | `engine/wreck.rs`, `view/props.rs` |
 | Missiles, machine gun, explosions | `game/combat/` | In, for cars, aircraft and what else has mounts; a missile passes what it is carried by until it is clear of it. Fire and smoke are not drawn with ray tracing; a missile's smoke goes when it does; houses, roads and earth take no harm | - | `engine/arms.rs`, `view/arms.rs`, `render/puffs.rs` |
 | Races: gates, countdown, times | `game/race/` | Done: `engine/race.rs`, drawn in `view/veil.rs`; a map's `courses.json` beside its `web` directory (`engine/papers.rs`). A map without one gets up to eight circuits and stages by rule from its graph of roads (`engine/route/rule.rs`, new here), made while playing so that maps already baked have them too; their rings are on the map, and they rest while a game is on. Three and more on every map but two that are a few hundred metres of motorway. Not: chosen models for gates and rings (`fixtures.json`), giving up from the menu | S | `view/menu.rs` |
-| Loops and ramps on real roads | `game/stunt/` | Done: `engine/stunts.rs`, `view/bare.rs`, drawn in `view/veil.rs`; a map's `stunts.json` beside its `web` directory. No map that comes with the game has one, so `stunts/rule.rs` finds places for some while "Stunts" is chosen in the menu, which it is not at first: jumps and humps on wide quiet roads without houses beside them and in car parks, and a few loops in fields beside a road; traffic goes over what lies on its road. The middle of a large city has none. All pieces, the curves that join them to roads and to each other, the hold on a car, which gets round a loop at 22 to 52 m/s; the road, trees, lamps, signs and parked cars under one are taken away. Not: its road is one plain grey, and the tool that puts them up | M | `view/dress.rs`, `engine/solid.rs` |
+| Loops and ramps on real roads | `game/stunt/` | Done: `engine/stunts.rs`, `view/bare.rs`, drawn in `view/veil.rs`; a map's `stunts.json` beside its `web` directory. No map that comes with the game has one, so `stunts/rule.rs` finds places for some while "Stunts" is chosen in the menu, which it is not at first: jumps and humps on wide quiet roads without houses beside them and in car parks, and a loop now and then in an open field beside a road or in a large car park, once the woods there are known; traffic goes over what lies on its road. The middle of a large city has none. All pieces, the curves that join them to roads and to each other, the hold on a car, which gets round a loop at 22 to 52 m/s; the road, trees, lamps, signs and parked cars under one are taken away. They are poured concrete (`cast_look.wgsl`) with joints, edge lines or kerbs and the tracks of tyres, solid down to the ground where that is near, for cars too, and a slab above. Not: the tool that puts them up, and the curve that leads into a loop covers the whole of a narrow road | M | `view/dress.rs`, `engine/solid.rs` |
 
 ## Traffic
 
