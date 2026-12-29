@@ -67,6 +67,13 @@ impl Town {
         for (i, r) in plan.paths.iter().enumerate() { if r.name != "parking_aisle" { for w in r.line.windows(2) { let w = [w[0], w[1]].map(|p| [p[0], -p[1]]); file(&mut lines, i as u32, [of(&w, 0, f64::min), of(&w, 1, f64::min)], [of(&w, 0, f64::max), of(&w, 1, f64::max)]) } } }
         Town { houses: rings.iter().map(|_| OnceLock::new()).collect(), owners: plan.paths.iter().map(|_| OnceLock::new()).collect(), plan, rings, at, lines }
     }
+    /// the nearest point of any road, drive or lane within `r` of a place
+    pub fn lane(&self, p: P, r: f64) -> Option<P> { [&self.plan.roads, &self.plan.paths].into_iter().filter_map(|w| w.line(p[0], -p[1], r)).min_by(|a, b| a.to.total_cmp(&b.to)).map(|h| [h.at[0], -h.at[1]]) }
+    /// Has it a corner where another building has one? That is a party wall: a city's row, and none that stands behind a car park.
+    pub fn attached(&self, i: usize) -> bool {
+        let cell = |p: &P| [p[0], p[1]].map(|v| (v / 2.0).floor() as i64);
+        self.rings[i].iter().any(|c| near(&self.at, *c, 2.0).into_iter().any(|o| o as usize != i && self.rings[o as usize].iter().any(|q| cell(q) == cell(c))))
+    }
     pub fn house(&self, i: usize) -> &House { self.houses[i].get_or_init(|| self.ask(i)) }
     fn line(&self, i: u32) -> Vec<P> { self.plan.paths[i as usize].line.iter().map(|p| [p[0], -p[1]]).collect() }
     /// how far past the edge of the nearest street, and the way out of it

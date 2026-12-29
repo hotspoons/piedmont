@@ -85,7 +85,7 @@ pub struct Plant { pub row: usize, pub bark: usize, pub leaf: Vec<u8>, pub thin:
 pub struct Bud { pub leaves: usize, pub barks: usize, pub kinds: usize, pub leaf: u32, pub bark: u32, pub colours: Level }
 /// what every ground and street is made of: shaders/stuff.wgsl
 #[derive(Default)]
-pub struct Stuff { pub stone: Vec<Level>, pub wear: Vec<Level>, pub litter: Vec<Level>, pub sward: Vec<Level>, /** all that can stand about and move */ pub shapes: Arc<Shapes> }
+pub struct Stuff { pub stone: Vec<Level>, pub wear: Vec<Level>, pub litter: Vec<Level>, pub sward: Vec<Level>, /** the letters of shop signs, a byte a dot */ pub letters: Vec<Level>, /** all that can stand about and move */ pub shapes: Arc<Shapes> }
 /// A corner of something that moves. The fourth of `n`: 0, or which of its thing's own colours it has, 1 to 4; `tint`: the root of the light it sends back; `finish`: how rough, how much of a metal, how much of a lamp.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -119,7 +119,7 @@ pub struct Veil { pub at: [f32; 3], pub ink: [f32; 4], pub more: [f32; 4] }
 /// a block to be drawn: a cube of 1 m each way from its middle, turned and stretched (columns), and its colour
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct Block { pub m: [f32; 16], pub tint: [f32; 4] }
+pub struct Block { /* tint's fourth: 0 is the inside of what one sits in, which throws no shadow; such come last */ pub m: [f32; 16], pub tint: [f32; 4] }
 /// Left, top, width and height in parts of the picture, and a colour with its cover. `uv`: what of the sheet of letters says how much of it there is, left, top, width and height in dots; no width: all of it.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]

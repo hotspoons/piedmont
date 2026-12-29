@@ -1,7 +1,7 @@
 //! What lies on a map's ground and does not change: its roads, drives, walks, houses and what the land is used for.
 //! `x` is metres east, `z` metres south. It is read once and shared by whoever stands on it and whoever draws it.
 use piedmont_core::Long;
-use crate::{bridge::{Bridges, Deck, Decks}, files::{breath, Work}, lots::{Lot, Paved}, part::Part, power::Power, stand::Stood, tunnel::Dry};
+use crate::{bridge::{Bridges, Deck, Decks}, files::{breath, Work}, lots::{Lot, Paved}, part::{Part, Poi}, power::Power, stand::Stood, tunnel::Dry};
 use serde_json::Value;
 use std::{collections::{HashMap, HashSet}, fmt::Write, ops::Deref, sync::Arc};
 
@@ -223,7 +223,7 @@ pub fn from_ring(ring: &[P], x: f64, z: f64) -> f64 {
 }
 /// `rect`: the narrowest box round it: long, deep, and how many degrees from east to north it lies; `tags`: what the map says of it
 #[derive(Clone, Debug, Default)]
-pub struct Building { pub ring: Vec<P>, pub height: f64, pub mid: P, pub area: f64, pub rect: Option<[f64; 3]>, pub tags: HashMap<String, String> }
+pub struct Building { pub ring: Vec<P>, pub height: f64, pub mid: P, pub area: f64, pub rect: Option<[f64; 3]>, pub tags: HashMap<String, String>, /** as it was measured from the air: 0 nobody did, 1 flat, 2 pitched, 3 pitched along its front */ pub roof: u8 }
 impl Building { pub fn tag(&self, k: &str) -> &str { self.tags.get(k).map_or("", |s| s) } }
 /// How high a building is that nobody measured: as high as one of its size and use would be, by where it stands
 /// (world/househeight.ts). `x` and `y`: its first corner, east and north.
@@ -257,6 +257,8 @@ pub struct Plan {
     pub trails: Ways,
     /// open ground that is paved
     pub lots: Vec<Arc<Lot>>, paved: Paved,
+    /// who is in the buildings
+    pub pois: Vec<Arc<Poi>>,
     pub buildings: Vec<Arc<Building>>, /** which of them stand where, by squares */ homes: HashMap<(i32, i32), Vec<u32>>, land: Vec<Arc<Land>>,
 }
 /// is the same way in two files? Then one of them is enough
@@ -306,13 +308,15 @@ impl Plan {
             stood.barriers.extend(p.stood.barriers.iter().filter(|b| over(&b.line) && (parts.len() == 1 || seen.insert([once(&b.line[0]), once(&b.line[b.line.len() - 1])]))).cloned());
             stood.names.extend(p.stood.names.iter().filter(|j| (0..2).all(|i| j.at[i] >= lo[i] - 60.0 && j.at[i] <= hi[i] + 60.0) && (parts.len() == 1 || seen.insert([once(&j.at), [1; 2]]))).cloned());
         }
+        let mut pois = vec![];
+        for p in parts { pois.extend(p.pois.iter().filter(|q| (0..2).all(|i| q.at[i] >= lo[i] && q.at[i] <= hi[i]) && (parts.len() == 1 || seen.insert([once(&q.at), [q.name.len() as u64, 2]]))).cloned()) }
         breath().await;
         let mut homes: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
         for (i, b) in buildings.iter().enumerate() { homes.entry((square(b.mid[0]), square(b.mid[1]))).or_default().push(i as u32) }
         breath().await;
         let mut decks = Decks::new(up);
         decks.dry = roads.iter().flat_map(|r| r.low.iter().copied()).collect();
-        let mut out = Plan { paved: Paved::of(&lots, lo, hi), lots, buildings, homes, land, power, stood, decks, ..Plan::default() };
+        let mut out = Plan { paved: Paved::of(&lots, lo, hi), lots, pois, buildings, homes, land, power, stood, decks, ..Plan::default() };
         for (to, from) in [(&mut out.roads, roads), (&mut out.paths, paths), (&mut out.walks, walks), (&mut out.trails, trails)] { *to = Ways::between(from, lo, hi); breath().await }
         out
     }

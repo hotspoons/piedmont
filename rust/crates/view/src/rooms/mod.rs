@@ -11,7 +11,7 @@ mod plan;
 mod shell;
 mod stairs;
 mod things;
-use crate::{building::*, drives::{floor, Garage, Town}, house::{offset, sound, Build, Detail, Told}};
+use crate::{building::*, drives::Town, house::{offset, sound, Build, Detail, Told}};
 use cut::{carve, corners, sew, Hole, Tri, Vert};
 use piedmont_core::Long;
 use piedmont_engine::{doors::{self, Home, Id, Kind}, files::breath, plan::ears, site::Tile};
@@ -85,12 +85,10 @@ fn roof(ring: &[P], [lo, hi]: P) -> Option<SharedShape> {
 pub async fn open(t: &Tile, town: &Town, i: usize) -> Option<(Arc<Home>, Box<Inner>)> {
     let b = &town.plan.buildings[i];
     let ground = |x: f64, y: f64| t.beside(x, -y);
-    let h = town.house(i);
-    let garage = h.garage.map(|g| Garage { z: floor(&b.ring.iter().map(|p| [p[0], -p[1]]).collect::<Vec<_>>(), &g, &ground), ..g });
     breath().await;
     // the very faces that are drawn, and what they are
     let mut out = Build { told: Some(Told::default()), ..Build::default() };
-    out.building(b, &ground, h.street, garage, Detail::Whole);
+    out.stands(b, i, town, &ground, Detail::Whole);
     // (a hall of a thousand windows stays shut)
     if out.v.len() > 60_000 { return None }
     let Told { mass: Some(mut mass), notes } = out.told.take()? else { return None };

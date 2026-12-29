@@ -158,6 +158,8 @@ impl Ears {
         self.seat = Some(seat);
     }
     /// the horn, the bell, or whatever the animal has to say
+    /// the gear the player's car is in, from 1, and how much of what its engine may turn it does
+    pub fn gear(&self) -> Option<(usize, f64)> { self.seat.as_ref().filter(|s| s.car).map(|s| (s.gears.gear + 1, s.gears.rpm / s.gears.gears.redline)) }
     pub fn horn(&mut self, w: &World) {
         let Some(s) = &self.seat else { return };
         let Some(slot) = ride::horn(&s.id, s.kind, s.tonnes) else { return };
