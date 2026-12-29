@@ -8,6 +8,8 @@ use std::collections::HashMap;
 type S = [f64; 3];
 type P = [f64; 2];
 const ZINC: S = [0.36, 0.38, 0.39];
+/// the `mark` of a sign (shaders/dirt.wgsl)
+const SHEETING: u8 = 6;
 const POLE: S = [0.26, 0.275, 0.283];
 const BLACK: S = [0.012, 0.012, 0.012];
 const RED: S = [0.42, 0.012, 0.018];
@@ -52,7 +54,7 @@ impl Shape<'_> {
     }
     /// a flat piece `n`-cornered or any other outline, looking at whoever reads it, and its bare back
     fn plate(&mut self, ring: &[P], z: f64, tint: S) { let f: Vec<S> = ring.iter().map(|p| [p[0], p[1], z]).collect(); self.face(&f, tint) }
-    fn back(&mut self, ring: &[P], z: f64) { let s = std::mem::take(&mut self.sheeting); let f: Vec<S> = ring.iter().rev().map(|p| [p[0], p[1], z]).collect(); self.face(&f, ZINC); self.sheeting = s }
+    fn back(&mut self, ring: &[P], z: f64) { let s = std::mem::take(&mut self.mark); let f: Vec<S> = ring.iter().rev().map(|p| [p[0], p[1], z]).collect(); self.face(&f, ZINC); self.mark = s }
     /// words, in the middle at `m`, `h` high
     fn words(&mut self, s: &str, m: P, h: f64, z: f64, tint: S) {
         let cut: Vec<_> = s.chars().filter_map(|c| SIGNS.with(|s| s.cut(c))).collect();
@@ -87,7 +89,7 @@ pub const LENSES: [f64; 3] = [0.33, 0.0, -0.33];
 
 fn one(s: &mut Shapes, f: impl FnOnce(&mut Shape)) -> u32 { let mut o = Shape::new(s); f(&mut o); o.done() }
 /// a sign on its post: what is on the plate, and the plate's outline
-fn sign(s: &mut Shapes, high: f64, f: impl FnOnce(&mut Shape)) -> u32 { one(s, |o| { o.finish = [120, 120, 0]; o.block([-0.025, -0.4, -0.025], [0.025, high, 0.025], ZINC); (o.finish, o.sheeting) = ([130, 0, 0], true); f(o) }) }
+fn sign(s: &mut Shapes, high: f64, f: impl FnOnce(&mut Shape)) -> u32 { one(s, |o| { o.finish = [120, 120, 0]; o.block([-0.025, -0.4, -0.025], [0.025, high, 0.025], ZINC); (o.finish, o.mark) = ([130, 0, 0], SHEETING); f(o) }) }
 
 pub fn kit(s: &mut Shapes, rocks: [u32; 4]) -> Kit {
     let mut k = Kit { rocks, ..Kit::default() };
@@ -141,7 +143,7 @@ pub fn kit(s: &mut Shapes, rocks: [u32; 4]) -> Kit {
         o.tube([0.0, -0.1, 0.0], [0.0, 0.06, 0.0], [0.17, 0.17], 10, c); o.tube([0.0, 0.06, 0.0], [0.0, 0.58, 0.0], [0.11, 0.11], 10, c); o.tube([0.0, 0.56, 0.0], [0.0, 0.6, 0.0], [0.15, 0.15], 10, c); o.tube([0.0, 0.6, 0.0], [0.0, 0.74, 0.0], [0.12, 0.04], 10, c); o.tube([0.0, 0.74, 0.0], [0.0, 0.8, 0.0], [0.03, 0.03], 5, c);
         o.tube([0.0, 0.4, 0.0], [0.0, 0.4, 0.2], [0.075, 0.075], 8, c); for x in [-0.19, 0.19] { o.tube([0.0, 0.44, 0.0], [x, 0.44, 0.0], [0.055, 0.055], 8, c) }
     });
-    let pole = |o: &mut Shape| { o.finish = [120, 100, 0]; o.block([-0.03, -0.4, -0.03], [0.03, 2.75, 0.03], ZINC); (o.finish, o.sheeting) = ([130, 0, 0], true); let r = |g: f64| rect([0.0, 2.45], 0.42 - g, 0.6 - g); o.back(&r(0.0), -0.036); o.plate(&r(0.0), 0.034, WHITE); o.plate(&r(0.03), 0.036, BLUE); o.words("BUS", [0.0, 2.52], 0.15, 0.04, WHITE); o.back(&r(0.0), 0.033) };
+    let pole = |o: &mut Shape| { o.finish = [120, 100, 0]; o.block([-0.03, -0.4, -0.03], [0.03, 2.75, 0.03], ZINC); (o.finish, o.mark) = ([130, 0, 0], SHEETING); let r = |g: f64| rect([0.0, 2.45], 0.42 - g, 0.6 - g); o.back(&r(0.0), -0.036); o.plate(&r(0.0), 0.034, WHITE); o.plate(&r(0.03), 0.036, BLUE); o.words("BUS", [0.0, 2.52], 0.15, 0.04, WHITE); o.back(&r(0.0), 0.033) };
     k.bus_stop = one(s, |o| pole(o));
     k.shelter = one(s, |o| {
         o.finish = [100, 60, 0];
@@ -181,11 +183,11 @@ pub fn kit(s: &mut Shapes, rocks: [u32; 4]) -> Kit {
     k.clock = one(s, |o| { o.finish = [110, 0, 0]; o.tube([0.0, -0.3, 0.0], [0.0, 3.3, 0.0], [0.12, 0.07], 10, GREEN); o.tube([0.0, 3.75, -0.13], [0.0, 3.75, 0.13], [0.45, 0.45], 20, GREEN); o.finish = [90, 0, 40]; o.plate(&round([0.0, 3.75], 0.38, 20, 0.0), 0.135, WHITE); o.plate(&rect([0.0, 3.87], 0.03, 0.26), 0.14, BLACK); o.plate(&rect([0.09, 3.75], 0.2, 0.03), 0.14, BLACK) });
     k.stone = one(s, |o| { o.finish = [190, 0, 0]; o.block([-0.7, -0.3, -0.45], [0.7, 0.25, 0.45], CONCRETE); o.block([-0.5, 0.25, -0.2], [0.5, 1.35, 0.2], [0.27, 0.26, 0.25]); o.finish = [90, 180, 0]; o.plate(&rect([0.0, 0.85], 0.7, 0.5), 0.205, [0.12, 0.08, 0.04]) });
     k.pole = one(s, |o| { o.finish = [120, 120, 0]; o.block([-0.0275, -0.4, -0.0275], [0.0275, POLE_HIGH + 0.02, 0.0275], ZINC); o.block([-0.011, POLE_HIGH, -0.011], [0.011, POLE_HIGH + 0.59, 0.011], ZINC) });
-    k.blade = one(s, |o| { (o.finish, o.slot, o.sheeting) = ([130, 0, 0], 1, true); o.block([-0.5; 3], [0.5; 3], WHITE) });
+    k.blade = one(s, |o| { (o.finish, o.slot, o.mark) = ([130, 0, 0], 1, SHEETING); o.block([-0.5; 3], [0.5; 3], WHITE) });
     // (a space is as wide as it is, and nothing to draw)
     k.letters = (32u8..127).map(char::from).chain('\u{c0}'..='\u{ff}').chain(['\u{2019}', '\u{2013}', '\u{bd}']).filter_map(|c| {
         let (pieces, wide) = SIGNS.with(|s| s.cut(c))?;
-        Some((c, (if pieces.is_empty() { 0 } else { one(s, |o| { (o.finish, o.sheeting) = ([130, 0, 0], true); for q in &pieces { o.plate(q, 0.0, [0.52, 0.52, 0.5]) } }) }, wide)))
+        Some((c, (if pieces.is_empty() { 0 } else { one(s, |o| { (o.finish, o.mark) = ([130, 0, 0], SHEETING); for q in &pieces { o.plate(q, 0.0, [0.52, 0.52, 0.5]) } }) }, wide)))
     }).collect();
     k.tie = one(s, |o| { (o.slot, o.finish) = (1, [235, 0, 0]); o.block([-0.12, -0.1, -1.3], [0.12, 0.07, 1.3], WHITE) });
     // two metres of what runs along the ground, a metre high: x from 0 to 1, drawn out to where the next begins
@@ -196,13 +198,14 @@ pub fn kit(s: &mut Shapes, rocks: [u32; 4]) -> Kit {
         run(s, &|o| { o.finish = [130, 120, 0]; post(o, 0.0, 0.03, ZINC); o.block([0.0, 0.97, -0.018], [1.0, 1.0, 0.018], ZINC); for i in 0..10 { let x = f64::from(i) / 10.0; o.tube([x, 0.02, 0.0], [x + 0.3f64.min(1.0 - x), 0.97, 0.0], [0.004, 0.004], 3, ZINC); o.tube([x + 0.1, 0.02, 0.0], [(x - 0.2).max(0.0), 0.97, 0.0], [0.004, 0.004], 3, ZINC) } }),
         run(s, &|o| { o.finish = [120, 0, 0]; post(o, 0.0, 0.035, BLACK); for y in [0.1, 0.9] { o.block([0.0, y, -0.018], [1.0, y + 0.03, 0.018], BLACK) } for i in 1..14 { let x = f64::from(i) / 14.0; o.block([x - 0.005, 0.05, -0.009], [x + 0.005, 0.99, 0.009], BLACK) } }),
         run(s, &|o| { post(o, 0.0, 0.07, WOOD); for y in [0.3, 0.75] { o.block([0.0, y, -0.03], [1.0, y + 0.1, 0.03], WOOD) } }),
-        run(s, &|o| { let t = [0.33, 0.3, 0.26]; o.block([0.0, -0.4, -0.14], [1.0, 0.94, 0.14], t); o.block([0.0, 0.94, -0.18], [1.0, 1.0, 0.18], CONCRETE) }),
-        run(s, &|o| { o.block([0.0, -0.4, -0.18], [1.0, 1.0, 0.18], CONCRETE) }),
+        run(s, &|o| { let t = [0.33, 0.3, 0.26]; o.mark = 4; o.block([0.0, -0.4, -0.14], [1.0, 0.94, 0.14], t); o.mark = 3; o.block([0.0, 0.94, -0.18], [1.0, 1.0, 0.18], CONCRETE) }),
+        run(s, &|o| { o.mark = 3; o.block([0.0, -0.4, -0.18], [1.0, 1.0, 0.18], CONCRETE) }),
         run(s, &|o| { o.finish = [250, 0, 0]; let lump = |x: f64, y: f64| 0.03 * ((x * 37.0).sin() + (y * 23.0 + x * 11.0).sin()); let t = |i: f64| [0.025, 0.06, 0.012].map(|v| v * (0.75 + 0.5 * ((i * 7.7).sin() * 0.5 + 0.5)));
             for i in 0..8 { let (a, b) = (f64::from(i) / 8.0, f64::from(i + 1) / 8.0); let edge = |x: f64| if x == 0.0 || x == 1.0 { 0.0 } else { lump(x, 0.0) }; for (z, k) in [(1.0, 0), (-1.0, 1)] { let c = |x: f64, y: f64, w: f64| [x, y + edge(x), z * (w + edge(x))]; let mut put = |f: [S; 4], i: f64| { let f = if k == 0 { f } else { [f[1], f[0], f[3], f[2]] }; o.face(&f, t(i)) }; put([c(a, -0.2, 0.32), c(b, -0.2, 0.32), c(b, 0.5, 0.42), c(a, 0.5, 0.42)], f64::from(i)); put([c(a, 0.5, 0.42), c(b, 0.5, 0.42), c(b, 0.93, 0.3), c(a, 0.93, 0.3)], f64::from(i) + 3.0); put([c(a, 0.93, 0.3), c(b, 0.93, 0.3), [b, 1.0 + edge(b), 0.0], [a, 1.0 + edge(a), 0.0]], f64::from(i) + 5.0) } } }),
         run(s, &|o| { o.finish = [110, 140, 0]; post(o, 0.0, 0.06, ZINC); for (y0, y1, z0, z1) in [(0.55, 0.66, 0.06, 0.1), (0.66, 0.72, 0.1, 0.07), (0.72, 0.78, 0.07, 0.1), (0.78, 0.9, 0.1, 0.06)] { o.face(&[[0.0, y0, z0], [1.0, y0, z0], [1.0, y1, z1], [0.0, y1, z1]], ZINC); o.face(&[[1.0, y0, z0 - 0.005], [0.0, y0, z0 - 0.005], [0.0, y1, z1 - 0.005], [1.0, y1, z1 - 0.005]], ZINC) } }),
         // concrete, wide at its foot and thin at its head; and three cables on posts that give way
         run(s, &|o| {
+            o.mark = 5;
             const SIDE: [P; 4] = [[-0.4, 0.3], [0.1, 0.3], [0.36, 0.19], [1.0, 0.08]];
             for w in SIDE.windows(2) {
                 let ([y0, z0], [y1, z1]) = (w[0], w[1]);

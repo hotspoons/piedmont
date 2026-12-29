@@ -9,13 +9,13 @@ use piedmont_render::{Foot, Gpu, Lamp, Part, Point, Scene, Shapes, Thing, Tree};
 type S = [f64; 3];
 
 /// a shape in the making: flat faces, each with its colour and its finish (how rough, how much of a metal, how much of a lamp)
-pub struct Shape<'a> { s: &'a mut Shapes, first: u32, start: u32, pub tint: S, pub finish: [u8; 3], /** the sheeting of a sign, that sends a headlamp's light back */ pub sheeting: bool, /** 1 to 4: whoever puts it somewhere says the colour */ pub slot: i8 }
+pub struct Shape<'a> { s: &'a mut Shapes, first: u32, start: u32, pub tint: S, pub finish: [u8; 3], /** 1 to 4: whoever puts it somewhere says the colour */ pub slot: i8, /** what it is made of, where that is not for its finish to say: 3 poured, 4 laid of blocks, 5 poured and beside a lane (cast_look.wgsl), 6 the sheeting of a sign, that sends a headlamp's light back */ pub mark: u8 }
 impl<'a> Shape<'a> {
-    pub fn new(s: &'a mut Shapes) -> Self { let (first, start) = (s.corners.len() as u32, s.idx.len() as u32); Shape { s, first, start, tint: [0.5; 3], finish: [180, 0, 0], sheeting: false, slot: 0 } }
+    pub fn new(s: &'a mut Shapes) -> Self { let (first, start) = (s.corners.len() as u32, s.idx.len() as u32); Shape { s, first, start, tint: [0.5; 3], finish: [180, 0, 0], slot: 0, mark: 0 } }
     pub fn done(self) -> u32 { self.s.end(self.first, self.start) }
     pub fn point(&mut self, at: S, n: S) -> u32 {
         let b = |v: f64| (v * 127.0) as i8;
-        self.s.corners.push(Point { at: at.map(|v| v as f32), n: [b(n[0]), b(n[1]), b(n[2]), self.slot], tint: root(self.tint), finish: [self.finish[0], self.finish[1], self.finish[2], if self.sheeting { 3 } else { 0 }] });
+        self.s.corners.push(Point { at: at.map(|v| v as f32), n: [b(n[0]), b(n[1]), b(n[2]), self.slot], tint: root(self.tint), finish: [self.finish[0], self.finish[1], self.finish[2], self.mark] });
         self.s.corners.len() as u32 - 1
     }
     pub fn three(&mut self, i: [u32; 3]) { self.s.idx.extend(i) }
@@ -63,7 +63,7 @@ pub fn shapes(s: &mut Shapes) -> Kit {
     let first = s.corners.len();
     let kit = Kit { lamps, arms, utility, heap, ..crate::kit::kit(s, rocks) };
     // What gives light, glass and water stay clean, and so does a hedge; what is rough and no metal is concrete or wood, which does not rust.
-    for p in &mut s.corners[first..] { let [rough, metal, lamp, own] = p.finish; p.finish[3] = if own == 3 { 3 } else if lamp > 0 || !(40..240).contains(&rough) { 0 } else if metal == 0 && rough >= 180 { 2 } else { 1 } }
+    for p in &mut s.corners[first..] { let [rough, metal, lamp, mark] = p.finish; p.finish[3] = if mark > 0 { mark } else if lamp > 0 || !(40..240).contains(&rough) { 0 } else if metal == 0 && rough >= 180 { 2 } else { 1 } }
     kit
 }
 

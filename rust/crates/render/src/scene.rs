@@ -18,6 +18,7 @@ piedmont_tune::knobs! {
     pub struct Far "far", "Distance" in "day" {
         props: "Things by the road", "m", [50.0, 1500.0, 10.0], 420.0, "From further off none of them is drawn: signs, poles, benches, parked cars. Small ones go sooner." in "street";
         trees: "Trees become pictures", "dots/m", [2.0, 40.0, 1.0], 8.0, "A tree smaller than this is a flat picture of itself. Less is more real trees, and more work.";
+        close: "Fine detail of streets", "x", [0.5, 1.0, 0.05], 1.0, "Cracks, patches, stones and what grows over an edge go this much nearer to the eye. Less is less work." in "street";
         lamps: "Lamps give light", "m", [70.0, 250.0, 5.0], 235.0, "From further off only the lamp itself is seen, and not what it lights." in "night";
     }
 }
@@ -219,6 +220,7 @@ impl Scene {
     pub fn draw(&mut self, g: &Gpu, s: &Shot, view: &wgpu::TextureView, size: [u32; 2]) {
         let d = &g.device;
         if self.chart.whole() { return self.only_chart(g, s, view) }
+        self.kit.close = self.far.close as f32;
         if self.tracer.is_some() { return self.draw_traced(g, s, view, size) }
         // (what water needs is made when there is first some to be seen)
         let sees = crate::scene::clip(&s.eye, size).0;

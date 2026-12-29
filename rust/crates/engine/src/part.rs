@@ -1,6 +1,6 @@
 //! A piece of what lies on a map: the whole of it, as a small map's manifest has it, or one square kilometre of a large
 //! one, which is a file of its own (`vt/0/<x>_<y>.json`, bake/vtiles.py). `Plan::join` puts pieces together again.
-use crate::{meet::meet, bridge::{Bridges, Deck}, files::breath, lots::Lot, power::Power, stand::Stood, plan::{area, guessed, UNSAID, network_of, road, Building, Land, Road, Zone}, water::Wet};
+use crate::{meet::meet, bridge::{Bridges, Deck}, files::breath, lots::Lot, power::Power, stand::Stood, plan::{area, guessed, UNSAID, network_of, road, Building, Land, Road, Stop, Zone}, water::Wet};
 use serde_json::{Map, Value};
 use std::{collections::HashMap, sync::Arc};
 
@@ -14,6 +14,17 @@ pub struct Part {
     pub junctions: String, pub water: Wet,
     /// bridges that no road is on
     pub loose: Vec<Arc<Deck>>, pub power: Power, pub stood: Stood,
+    /// where traffic stops at its junctions
+    pub stops: Vec<Stop>,
+}
+fn stops(list: &Value) -> impl Iterator<Item = Stop> + '_ {
+    list.as_array().into_iter().flatten().flat_map(|j| {
+        let lights = j["control"] == "signals";
+        j["approaches"].as_array().into_iter().flatten().filter(move |a| lights || a["stop"] == true).filter_map(move |a| {
+            let (x, y, b) = (a["stop_x"].as_f64()?, a["stop_y"].as_f64()?, a["bearing_deg"].as_f64()?.to_radians());
+            Some(Stop { at: [x, -y], dir: [b.sin(), -b.cos()], lights })
+        })
+    })
 }
 /// Where people walk beside roads: a place in every eight metres of every pavement a map has.
 #[derive(Default)]
@@ -82,7 +93,7 @@ impl Part {
             "landuse" => self.land.extend(land(b).map(Arc::new)),
             "buildings" => self.buildings.extend(building(b).map(Arc::new)),
             "pois" => self.pois.extend(poi(b).map(Arc::new)),
-            "intersections" => { if self.whole { self.stood.take("names", b) } self.junctions += network_of(&serde_json::json!({ "intersections": b })).trim_start_matches("W 3.6\n") }
+            "intersections" => { if self.whole { self.stood.take("names", b); self.stops.extend(stops(&b["list"])) } self.junctions += network_of(&serde_json::json!({ "intersections": b })).trim_start_matches("W 3.6\n") }
             "power" => self.power = Power::read(b),
             "water" => self.water = Wet::read(b),
             k => self.stood.take(k, b),
@@ -100,6 +111,7 @@ impl Part {
         for b in &mut roads { feet.say(b); p.take("branches", b, up) }
         for (k, ..) in KINDS[1..].iter().filter(|k| k.0 != "sidewalks") { match &m[*k] { Value::Array(a) => for b in a { p.take(k, b, up) }, Value::Null => {} o if *k != "intersections" => p.take(k, o, up), _ => {} } }
         p.stood.take("names", &m["intersections"]);
+        p.stops.extend(stops(&m["intersections"]["list"]));
         p
     }
     /// one square kilometre's file, a few things at a time
