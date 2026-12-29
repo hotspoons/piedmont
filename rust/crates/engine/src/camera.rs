@@ -67,12 +67,12 @@ impl Camera {
         for i in 0..2 { self.stick[i] += (if on { to[i] } else { 0.0 } - self.stick[i]) * k; if self.stick[i].abs() < 1e-3 { self.stick[i] = 0.0 } }
         [self.yaw + self.stick[0], (self.pitch + self.stick[1]).clamp(-0.8, 0.8)]
     }
-    /// From the driver's seat; `eye`: ahead of the middle of the car, and up. The head leans with the car, though not all the way.
-    pub fn seat(&mut self, c: &Seen, eye: [f64; 2], look: [f64; 2], dt: f64) {
+    /// From the driver's seat; `eye`: ahead of the middle of the car, up, and to the right. The head leans with the car, though not all the way.
+    pub fn seat(&mut self, c: &Seen, eye: V, look: [f64; 2], dt: f64) {
         let [yaw, pitch] = self.lean(look, 0.6, dt);
         let over = unit(cross(c.right, c.forward));
         let up = unit(add([0.0, 1.0, 0.0].map(|v| v * 0.4), over, 0.6));
-        self.eye = add(add(c.pos, up, eye[1]), c.forward, eye[0]);
+        self.eye = add(add(add(c.pos, up, eye[1]), c.forward, eye[0]), c.right, eye[2]);
         self.at = add(add(self.eye, about(c.forward, up, yaw), 30.0), up, -pitch.tan() * 30.0 + 0.6);
         (self.up, self.snap) = (up, false);
     }
@@ -126,10 +126,10 @@ mod tests {
         assert_eq!(c.yaw, 2.0);
         for _ in 0..600 { c.settle(15.0, false, 1.0 / 60.0) }
         assert_eq!(c.yaw, 0.0);
-        c.seat(&seen(5.0), [0.35, 1.15], [0.0; 2], 1.0 / 60.0);
-        assert!((c.eye[0] - 5.35).abs() < 1e-9 && (c.eye[1] - 1.15).abs() < 1e-9 && c.at[0] > 35.0);
+        c.seat(&seen(5.0), [0.35, 1.5, -0.38], [0.0; 2], 1.0 / 60.0);
+        assert!((c.eye[0] - 5.35).abs() < 1e-9 && (c.eye[1] - 1.5).abs() < 1e-9 && (c.eye[2] + 0.38).abs() < 1e-9 && c.at[0] > 35.0);
         // the stick to the right looks to the right, which is south here
-        for _ in 0..60 { c.seat(&seen(5.0), [0.35, 1.15], [0.5, 0.0], 1.0 / 60.0) }
+        for _ in 0..60 { c.seat(&seen(5.0), [0.35, 1.5, -0.38], [0.5, 0.0], 1.0 / 60.0) }
         assert!(c.at[2] > 25.0, "{:?}", c.at);
     }
     #[test]

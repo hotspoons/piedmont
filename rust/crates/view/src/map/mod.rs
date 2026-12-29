@@ -13,6 +13,7 @@ mod lens;
 mod sea;
 mod shapes;
 mod squares;
+pub(crate) use card::far_text;
 pub use credits::Credit;
 pub use squares::Made;
 use card::{Act, Button};
@@ -69,7 +70,7 @@ pub struct Atlas {
 /// how many dots one point of the interface has: by the screen's height, and a narrow one by its width
 pub fn unit(size: [u32; 2]) -> f64 { let [w, h] = size.map(f64::from); (h / 1080.0).max(0.75).min((w / 1100.0).max(0.45)) }
 /// left, top, width and height of the small map, dots
-fn corner(size: [u32; 2]) -> [f64; 4] { let u = unit(size); let [w, h, x, y] = SMALL.map(|v| (v * u).round()); [x, f64::from(size[1]) - y - h, w, h] }
+pub(crate) fn corner(size: [u32; 2]) -> [f64; 4] { let u = unit(size); let [w, h, x, y] = SMALL.map(|v| (v * u).round()); [x, f64::from(size[1]) - y - h, w, h] }
 /// how much of the screen's width the small map takes from what is written at its bottom left, dots
 pub fn aside(size: [u32; 2]) -> f32 { let [x, _, w, _] = corner(size); (x + w) as f32 }
 fn rgb(c: u32) -> [f32; 3] { [c >> 16, c >> 8 & 255, c & 255].map(|v| v as f32 / 255.0) }
