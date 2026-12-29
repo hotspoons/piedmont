@@ -40,7 +40,7 @@ pub fn things(w: &World) -> Vec<Thing> {
     let half = |d: &CarDef| [d.size[0] / 2.0, d.size[2] / 2.0, d.size[1] / 2.0];
     let paint = |c: [f32; 3]| root(c.map(f64::from));
     if let (Some(c), Some(d)) = (&w.car, &w.car_def) { if !w.first() { let p = w.car_pose(); car(&mut out, m, Body::of(d), p, half(d), Look { paint: driven(paint(d.paint), 0.5), radius: c.spec.wheel_radius, steer: c.state.steer, spin: c.state.wheel_spin, speed: c.state.speed, aboard: true }, off(p.0)); } }
-    if let Some(r) = &w.rider { if !w.first() { stand(&mut out, &r.row, &r.seen(w.alpha), w.time, true) } }
+    if let Some(r) = &w.rider { if !w.first() { stand(&mut out, &r.row, &State { grip: w.grip(), ..r.seen(w.alpha) }, w.time, true) } }
     for l in &w.left { match &l.what {
         Empty::Car(c) => { let (p, q) = c.0.pose(&w.physics); let d = turn(q, [0.0, -c.0.contact_drop(), 0.0]); let at = [p[0] + d[0], p[1] + d[1], p[2] + d[2]]; car(&mut out, m, Body::of(&c.1), (at, q), half(&c.1), Look { radius: c.0.spec.wheel_radius, ..still(driven(paint(c.1.paint), 0.5)) }, off(at)); }
         // (one that runs from a bite is between two steps, like the player)

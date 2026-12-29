@@ -109,6 +109,40 @@ fn a_game_sets_the_hour_the_weather_and_what_is_shown_and_leaves() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+/// a program's pistol is in the hand on foot, out of the window of a car off the street, and what it hits is hit
+#[test]
+#[ignore = "needs rust/dist, from tools/build-script.mjs"]
+fn a_games_gun_is_held_out_of_the_window_and_fires() {
+    use piedmont_engine::armout::Held;
+    let dist = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../dist"));
+    let file = std::env::temp_dir().join(format!("piedmont-gun-{}.ts", std::process::id()));
+    std::fs::write(&file, "import { defineGame } from '@apex/program'\nexport default defineGame({ title: 'Gun', setup(api) {\n  api.weapons.sidearm('rifle'); let n = 0; api.weapons.on('fired', () => { n++; api.score.set(n) })\n} })\n").unwrap();
+    for engine in ["v8", "quickjs"] {
+        let mut g = slab();
+        let p = live::attach(&mut g, &file, dist, engine).unwrap();
+        for _ in 0..30 { g.frame(1.0 / 60.0); }
+        g.world.arms.bare = g.world.car.as_ref().map(|c| c.body);
+        // a crate ahead, which the rounds push
+        let w = &mut g.world;
+        let b = w.physics.bodies.insert(piedmont_engine::rapier3d::prelude::RigidBodyBuilder::dynamic().translation(piedmont_engine::rapier3d::prelude::Vector::new(25.0, 1.6, 0.0)));
+        w.physics.colliders.insert_with_parent(Physics::describe(piedmont_engine::rapier3d::prelude::ColliderBuilder::cuboid(0.8, 1.5, 6.0).density(60.0), Layer::Prop, false), b, &mut w.physics.bodies);
+        w.input.press("Space");
+        for _ in 0..70 { g.frame(1.0 / 60.0); }
+        let s = p.borrow_mut().state(&mut g.world);
+        let (w, shots) = (&g.world, s["score"].as_f64().unwrap());
+        assert!(s["error"].is_null() && w.arms.out.given.is_some_and(|g| g.0 == Held::Long) && (6.0..=10.0).contains(&shots), "{engine}: {s} {:?}", w.arms.out);
+        assert_eq!(w.board.person.weapon, Some(("Rifle".into(), format!("{}", 30.0 - shots))), "{engine}");
+        assert!(w.physics.bodies[b].translation().x > 25.05, "{engine}: {:?}", w.physics.bodies[b].translation());
+        // out of the car it goes back
+        g.world.input.release("Space");
+        g.world.set_mode("walk-third", None).unwrap();
+        for _ in 0..10 { g.frame(1.0 / 60.0); }
+        assert!(g.world.arms.out.given.is_none() && g.world.board.person.weapon.is_none(), "{engine}: {:?}", g.world.arms.out);
+        piedmont_host::live::leave(&mut g.world);
+        assert!(!g.world.arms.out.game);
+    }
+    std::fs::remove_file(file).unwrap();
+}
 /// how the player is and what is in the hand comes over as it is, and goes with the game
 #[test]
 #[ignore = "needs rust/dist, from tools/build-script.mjs"]

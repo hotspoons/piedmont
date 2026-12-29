@@ -13,8 +13,9 @@ import type { ModeId } from '../../apps/game/src/game/modes/registry'
 import { inFight } from '../../apps/game/src/game/move/doorbutton'
 import { Crowd, type Mover, type NpcEvent } from '../../apps/game/src/game/npc/crowd'
 import { Fists } from '../../apps/game/src/game/npc/hands'
+import { heldOf } from '../../apps/game/src/game/npc/held'
 import { Pickups } from '../../apps/game/src/game/powers/pickups'
-import { NO_FIELD, Powers, type PowerEvent } from '../../apps/game/src/game/powers/powers'
+import { Powers, type PowerEvent } from '../../apps/game/src/game/powers/powers'
 import type { PlaceRoad, PlaceRoof, PlacesHost } from '../../apps/game/src/game/session/places'
 import type { PickupTaken } from '../../apps/game/src/game/session/powersapi'
 import { type GameDef, GameRun, type ProgramHost, type TrafficCar, type TrafficHitInfo } from '../../apps/game/src/game/session/program'
@@ -26,10 +27,10 @@ declare const __now: Float64Array, __num: (q: number, a?: number, b?: number, c?
 
 /** goes up when a number in `N` or `Q`, or an answer of `ask`, changes its meaning; new ones go at the end */
 export const ABI = 1
-const N = { x: 0, y: 1, z: 2, heading: 3, speed: 4, slide: 5, slip: 6, wheelslip: 7, grounded: 8, damage: 9, yaw: 10, pitch: 11, roll: 12, vx: 13, vy: 14, vz: 15, throttle: 16, brake: 17, steer: 18, hand: 19, wallX: 20, wallY: 21, car: 22, rider: 23, foot: 24, first: 25, lookYaw: 26, lookPitch: 27, facing: 28, want: 29, quick: 38, taps: 39, hands: 40, fight: 41, eye: 42, way: 45, girth: 48, skip: 49, told: 50, at: 51, phase: 54, effort: 55, turned: 56, path: 57, lever: 58, off: 59, cross: 60 } as const
+const N = { x: 0, y: 1, z: 2, heading: 3, speed: 4, slide: 5, slip: 6, wheelslip: 7, grounded: 8, damage: 9, yaw: 10, pitch: 11, roll: 12, vx: 13, vy: 14, vz: 15, throttle: 16, brake: 17, steer: 18, hand: 19, wallX: 20, wallY: 21, car: 22, rider: 23, foot: 24, first: 25, lookYaw: 26, lookPitch: 27, facing: 28, want: 29, quick: 38, taps: 39, hands: 40, fight: 41, eye: 42, way: 45, girth: 48, skip: 49, told: 50, at: 51, phase: 54, effort: 55, turned: 56, path: 57, lever: 58, off: 59, cross: 60, mouth: 61 } as const
 const Q = { ground: 0, edge: 1, inside: 2, wall: 3, push: 4, support: 5, sweep: 6, block: 7, room: 8, soft: 11, wet: 12 } as const
 /** the controls that are presses, by their bit in `N.taps` */
-const TAP = { strike: 1, heavy: 2, guard: 4, dodge: 8, cast: 16, nextSpell: 32, nextWeapon: 64, fire: 128, objPrev: 256, objNext: 512 } as const
+const TAP = { strike: 1, heavy: 2, guard: 4, dodge: 8, cast: 16, nextSpell: 32, nextWeapon: 64, fire: 128, objPrev: 256, objNext: 512, seat: 1024, out: 2048, pull: 4096 } as const
 /** what a game may put something on, by its bit in `N.cross` */
 const CROSS = ['up', 'down', 'left', 'right', 'confirm', 'back'] as const
 
@@ -125,6 +126,11 @@ class Session {
   private readonly took = new Set<(e: PickupTaken) => void>()
   private shown = ''
   private felt = 'null'
+  /** what is in the hand, as the engine was last told; a program's word on what a driver is lent; somebody is at a wheel; something was in the air */
+  private grip = 'null'
+  private lends: string | null | undefined = undefined
+  private seated = false
+  private flew = false
   private readonly struck = new Set<(e: TrafficHitInfo) => void>()
   private readonly fists = new Fists()
   /** a program's word on fighting on foot; null: whenever there is somebody there */
@@ -136,6 +142,7 @@ class Session {
     this.run = new GameRun(this.host(), def)
     this.run.menus.changed = (v) => { ask('menu', v && { title: v.title, at: v.at, depth: v.depth, rows: v.items.map((i) => [i.label, i.detail ?? '', !!i.off]) }) }
     ask('rules', { cross: true })
+    ask('gun', null)
   }
 
   private pin(): void { ask('pins', [...this.pins.values()]) }
@@ -151,8 +158,10 @@ class Session {
     // nobody jumps clear of a car, unless whoever runs the world asks for it (`People::dodge`)
     this.crowd.dodges = ask<number>('dodges')
     new Powers(this.crowd, {
-      // (what is knocked, burst or shoved by a spell stays where it is: only people feel it here)
-      ...NO_FIELD,
+      // `field` in main.ts
+      knock: (at, way, force, harm) => { ask('knock', [at.x, at.y, at.z, way.x, way.y, way.z, force, harm]) },
+      bang: (at, radius, force, harm) => { ask('bang', [at.x, at.y, at.z, radius, force, harm]) },
+      shove: (at, way, range, radius, force) => { const k = Math.max(2, radius * 0.6); ask('bang', [at.x + way.x * k, at.y + way.y * k, at.z + way.z * k, range * 0.8, force * 0.8, 0.05, 0.25]) },
       block: (x, y, z, dx, dy, dz) => { n[N.at] = dx; n[N.at + 1] = dy; n[N.at + 2] = dz; return num(__num(Q.block, x, y, z)) },
     })
     return this.crowd
@@ -219,6 +228,7 @@ class Session {
       },
       powers: {
         pickups: () => this.lying, placed: () => [], place: () => null,
+        sidearm: (id) => { this.lends = id; const d = id ? weaponPresetDoc(id) : null; return !id || (!!d && d.kind !== 'melee') }, aircraft: (on) => { ask('aircraft', on ?? null) },
         listen: (fn) => { this.cast.add(fn); return () => this.cast.delete(fn) }, taken: (fn) => { this.took.add(fn); return () => this.took.delete(fn) },
       },
     }
@@ -232,6 +242,7 @@ class Session {
   }
   /** `hands` in powerslayer.ts */
   private spells(taps: number): void {
+    this.driver(taps)
     const c = this.crowd, p = c?.powers
     if (!c || !p) return
     const h = p.peek(c.me.e)
@@ -243,6 +254,40 @@ class Session {
     const to = this.aim(p)
     if (taps & TAP.cast && h.spells[h.picked]) p.cast(c.me.e, h.spells[h.picked].id, to.at, to.target)
     if (fire) p.fire(c.me.e, to.at, to.target)
+  }
+  /** A gun held out of a car or in a rider's hand (`driversGun`, `fireFrom` in powerslayer.ts): the engine has the arm, and here is what is in it. */
+  private driver(taps: number): void {
+    const now = this.crowd?.powers
+    if (!(taps & TAP.seat)) { if (this.seated) { this.seated = false; now?.putBack(this.crowd!.me.e) } return }
+    this.seated = true
+    if (!(taps & TAP.out)) return
+    const lent = this.lends === undefined ? ask<string | null>('lent') : this.lends, doc = lent ? weaponPresetDoc(lent) : null
+    const p = now ?? (doc ? this.people().powers : null)
+    if (!p) return
+    const e = p.crowd.me.e
+    if (!p.gun(e)) {
+      const own = p.peek(e)?.arms.find((a) => a.doc.kind !== 'melee')
+      if (own) p.hold(e, own.id)
+      else if (lent && doc && doc.kind !== 'melee') p.lend(e, lent, doc)
+    }
+    const a = p.gun(e)
+    if (!a || !(taps & TAP.pull)) return
+    const to = this.aim(p)
+    if (p.fire(e, to.at, to.target, { x: n[N.mouth], y: -n[N.mouth + 2], z: n[N.mouth + 1] }) === 'ok') ask('fired', a.doc.recoil ?? 0.3)
+  }
+  /** what is in the hand and what is in the air, for the engine to draw */
+  private arms(): void {
+    const c = this.crowd, p = c?.powers
+    if (!c || !p) return
+    const h = p.peek(c.me.e), held = heldOf(h?.arms[h.held]?.doc ?? null), grip = held && [held, c.me.f.aim > 0], said = JSON.stringify(grip)
+    if (said !== this.grip) { this.grip = said; ask('gun', grip) }
+    if (!p.shots.length && !this.flew) return
+    this.flew = p.shots.length > 0
+    ask('glows', p.shots.map((s) => {
+      // (the streak is no longer than the way it has come)
+      const v = Math.hypot(s.vx, s.vy, s.vz) || 1, k = Math.min(s.gone, s.round ? 5 : 1.2) / v
+      return [s.x, s.y, s.z, s.x - s.vx * k, s.y - s.vy * k, s.z - s.vz * k, s.colour, s.round ? 0.03 : Math.max(0.12, s.thick), s.round]
+    }))
   }
   /** `aim` in powerslayer.ts: where the middle of the picture meets the world, and the foe nearest to it */
   private aim(p: Powers): { at: { x: number; y: number; z: number }; target: number } {
@@ -352,7 +397,11 @@ class Session {
       if (this.rise !== null && this.outFor > this.rise) c.revive(me.e)
       for (const e of c.drain()) for (const fn of this.heard) fn(e)
       c.powers.step(dt)
-      for (const e of c.powers.drain()) for (const fn of this.cast) fn(e)
+      for (const e of c.powers.drain()) {
+        if (e.kind === 'fired') ask('shot', this.seated && e.who === me.e ? [n[N.mouth], -n[N.mouth + 2], n[N.mouth + 1]] : [e.x, e.y, e.z + 1.35])
+        for (const fn of this.cast) fn(e)
+      }
+      this.arms()
       for (const p of this.lying.step(dt, { ...at, girth: me.afoot ? 0.35 : 1.6, afoot: me.afoot }, this.was, (x) => c.powers!.take(me.e, x, weaponPresetDoc))) {
         if (p.name) ask('say', p.name)
         for (const fn of this.took) fn({ id: p.id, name: p.name, gives: p.gives, item: p.item, x: p.x, y: p.y, z: p.z })

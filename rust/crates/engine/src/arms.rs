@@ -3,14 +3,14 @@
 //! with a ball sent ahead of it over the way it is about to go. Nothing that is fired ever meets what fired it, for as
 //! long as it flies: a helicopter's rails are inside its own body, and in a turn every other missile went off in there.
 use piedmont_tune::{Row, Tuned};
-use crate::{camera::{add, cross, unit}, car::{dot, hypot3, turn, Quat, V}, modes::{air::axes, row::Mounts}, physics::{Layer, Physics}, rides::Empty, site::Site, stand::Post, World};
+use crate::{armout::ArmOut, camera::{add, cross, unit}, car::{dot, hypot3, turn, Quat, V}, modes::{air::axes, row::Mounts}, physics::{Layer, Physics}, rides::Empty, site::Site, stand::Post, World};
 use piedmont_core::{jsmath::Rng, Long};
 use rapier3d::{parry::query::ShapeCastOptions, prelude::*};
 
 /// The numbers of `tuning.ts`, for a game to change: m, s, m/s.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Numbers { pub speed: f64, pub blast: Blast, /** rounds a second */ pub rate: f64, pub range: f64, /** m/s that a round gives a car */ pub push: f64, /** the dent it makes, 0 to 1 */ pub dent: f64, pub spread: f64 }
-impl Default for Numbers { fn default() -> Self { Numbers { speed: 120.0, blast: Blast::default(), rate: 14.0, range: 180.0, push: 7.0, dent: 0.12, spread: 0.015 } } }
+pub struct Numbers { pub speed: f64, pub blast: Blast, /** rounds a second */ pub rate: f64, pub range: f64, /** m/s that a round gives a car */ pub push: f64, /** the dent it makes, 0 to 1 */ pub dent: f64, pub spread: f64, /** which gun a driver whose car has none is lent: `armout::IDS`, from 1; 0: none */ pub hand: f64 }
+impl Default for Numbers { fn default() -> Self { Numbers { speed: 120.0, blast: Blast::default(), rate: 14.0, range: 180.0, push: 7.0, dent: 0.12, spread: 0.015, hand: 0.0 } } }
 /// A blast: how far it reaches, m; m/s it gives a car in the middle of it; how much of that goes up; what it does to people
 /// and to metal, 0 to 1; and J that it brings to bear on what can break (`wreck.rs`), in the middle of it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -30,11 +30,13 @@ const ROWS: &[Row] = &[
     row("push", "A round pushes", "m/s", [0.0, 60.0, 0.5], 7.0, "The speed it gives a car."),
     row("dent", "A round harms", "", [0.0, 1.0, 0.01], 0.12, "What it does to people and to metal."),
     row("spread", "Rounds scatter", "", [0.0, 0.3, 0.005], 0.015, "How far apart they go."),
+    row("hand", "A driver's gun", "", [0.0, 3.0, 1.0], 0.0, "Held out of the window of a car that has no guns: 0 nothing, 1 a pistol, 2 a rifle, 3 a shotgun."),
 ];
 fn slot<'a>(n: &'a mut Numbers, key: &str) -> Option<&'a mut f64> {
     let b = &mut n.blast;
-    Some(match key { "speed" => &mut n.speed, "reach" => &mut b.reach, "throw" => &mut b.push, "lift" => &mut b.lift, "harm" => &mut b.harm, "energy" => &mut b.energy, "rate" => &mut n.rate, "range" => &mut n.range, "push" => &mut n.push, "dent" => &mut n.dent, "spread" => &mut n.spread, _ => return None })
+    Some(match key { "speed" => &mut n.speed, "reach" => &mut b.reach, "throw" => &mut b.push, "lift" => &mut b.lift, "harm" => &mut b.harm, "energy" => &mut b.energy, "rate" => &mut n.rate, "range" => &mut n.range, "push" => &mut n.push, "dent" => &mut n.dent, "spread" => &mut n.spread, "hand" => &mut n.hand, _ => return None })
 }
+impl Arms { pub(crate) fn chance(&mut self) -> f64 { self.luck.next() } }
 impl Tuned for Arms {
     fn id(&self) -> &'static str { "arms" }
     fn title(&self) -> &'static str { "Guns and missiles" }
@@ -73,6 +75,9 @@ const SLEW: f64 = 9.0;
 pub struct Missile { pub n: u32, pub at: V, pub vel: V, /** m */ pub flown: f64, age: f64, range: f64, own: [Option<ColliderHandle>; 2] }
 /// a car of the traffic that nobody drives any more. Its middle and its turn are its body's
 pub struct Flung { pub i: usize, pub model: usize, pub body: RigidBodyHandle, pub half: V, /** 0 to 1 */ pub harm: f64, pub age: f64 }
+/// A spell or a round of a game on its way: where it is, where the streak behind it ends, its colour, how thick it is, and whether it is a round.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Glow { pub at: V, pub tail: V, pub tint: [f32; 3], pub size: f64, pub round: bool }
 /// what is to be heard, for whoever plays sounds; `metal`: it hit something, and not the ground
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Noise { Gun, Launch, Hit { metal: bool }, Blast { reach: f64, walls: bool } }
@@ -88,8 +93,12 @@ pub enum What { Car, Person, Thing, Ground }
 
 pub struct Arms {
     pub numbers: Numbers,
-    /// false: nothing here is armed
-    pub on: bool,
+    /// false: nothing here is armed; false: no aircraft is
+    pub on: bool, pub craft: bool,
+    /// a gun held out of a window, or in a hand
+    pub out: ArmOut,
+    /// what flies in a game: spells and rounds, as they are just now
+    pub glows: Vec<Glow>,
     /// a car somebody stopped in the street has no guns on it
     pub bare: Option<RigidBodyHandle>,
     pub missiles: Vec<Missile>, pub flung: Vec<Flung>,
@@ -105,7 +114,7 @@ pub struct Arms {
     /// parked cars that were thrown, and s they have been still
     rolling: Vec<(u32, f64)>, heat: Vec<(usize, f64)>, turn: [usize; 2], wait: [f64; 2], count: u32, luck: Rng, alarm: f64,
 }
-impl Default for Arms { fn default() -> Self { Arms { numbers: Numbers::default(), on: true, bare: None, missiles: vec![], flung: vec![], streaks: vec![], flashes: vec![], fires: vec![], unheard: vec![], by: "blast", fired: 0, landed: 0, last: None, turned: [0.0; 2], rolling: vec![], heat: vec![], turn: [0; 2], wait: [0.0; 2], count: 0, luck: Rng::new(0x3a75), alarm: 0.0 } } }
+impl Default for Arms { fn default() -> Self { Arms { numbers: Numbers::default(), on: true, craft: true, out: ArmOut::default(), glows: vec![], bare: None, missiles: vec![], flung: vec![], streaks: vec![], flashes: vec![], fires: vec![], unheard: vec![], by: "blast", fired: 0, landed: 0, last: None, turned: [0.0; 2], rolling: vec![], heat: vec![], turn: [0; 2], wait: [0.0; 2], count: 0, luck: Rng::new(0x3a75), alarm: 0.0 } } }
 
 fn vec(v: V) -> Vector { Vector::new(v[0] as f32, v[1] as f32, v[2] as f32) }
 fn of(v: Vector) -> V { [v.x, v.y, v.z].map(f64::from) }
@@ -135,7 +144,7 @@ impl World {
     }
     /// and what they fly
     fn armed_craft(&self) -> Option<(Mine, Option<Mounts>, Option<Mounts>)> {
-        let r = self.rider.as_ref().filter(|r| self.arms.on && self.fly.is_none() && (r.row.guns.is_some() || r.row.rockets.is_some()))?;
+        let r = self.rider.as_ref().filter(|r| self.arms.on && self.arms.craft && self.fly.is_none() && (r.row.guns.is_some() || r.row.rockets.is_some()))?;
         let s = r.seen(self.alpha);
         let [f, right, up] = axes(s.yaw, s.pitch, s.roll);
         // (it turns about its middle, as it is drawn)
@@ -250,7 +259,16 @@ impl World {
         let met = self.met(from, dir, range, 0.0, own);
         let end = met.map_or(add(from, dir, range), |m| add(from, dir, m.1));
         if self.arms.streaks.len() < 64 { self.arms.streaks.push((from, end, 0.0)) }
-        let (what, _, who) = met?;
+        self.land(met?, end, dir, push, dent)
+    }
+    /// What a game has thrown or shot has come to something that is not a person: that takes it as it does a round. `at`: there; `dir`: the way it went.
+    pub fn struck(&mut self, at: V, dir: V, push: f64, dent: f64) -> Option<(What, V)> {
+        let own = [self.car.as_ref().map(|c| c.collider), self.rider.as_ref().and_then(|r| r.solid())];
+        let met = self.met(add(at, dir, -0.4), dir, 1.0, 0.0, own)?;
+        self.land(met, at, dir, push, dent)
+    }
+    fn land(&mut self, met: (What, f64, Who), end: V, dir: V, push: f64, dent: f64) -> Option<(What, V)> {
+        let (what, _, who) = met;
         self.arms.flashes.push((end, 0.5, 0.0));
         match (what, who) {
             (What::Person, Who::Person(i)) => self.people.shot(i, dir, 100.0 * dent, end),
@@ -339,6 +357,16 @@ impl World {
     /// Something goes off at a place. The traffic within reach is knocked loose and thrown, and so are people; what stands
     /// there breaks if this is enough for it. Says how many it moved. A program and a missile both end here.
     pub fn blast(&mut self, at: V, b: Blast) -> usize {
+        let n = self.gust(at, b);
+        let walls = self.site.as_ref().is_some_and(|s| s.inside(at[0], at[2], b.reach.min(6.0)));
+        let a = &mut self.arms;
+        if a.fires.len() >= 12 { a.fires.remove(0); }
+        a.fires.push((at, b.reach, 0.0));
+        a.unheard.push((Noise::Blast { reach: b.reach, walls }, at));
+        n
+    }
+    /// The same with nothing to be seen or heard of it: what a spell shoves.
+    pub fn gust(&mut self, at: V, b: Blast) -> usize {
         let part = |p: V| { let d = less(p, at); let l = long(d); (1.0 - l / b.reach.max(0.1), if l > 0.05 { d.map(|v| v / l) } else { [0.0, 1.0, 0.0] }) };
         // a share of it goes up, whichever way it is
         let way = |d: V, k: f64, push: f64| [d[0] * k * push, (d[1].max(0.0) * 0.5 + b.lift * 0.55) * k * push, d[2] * k * push];
@@ -383,11 +411,6 @@ impl World {
         let mut near: Vec<_> = self.solid.who.iter().filter(|(_, w)| w.0.hold.is_finite()).filter_map(|(c, w)| { let q = beside(&w.0, at); let (k, d) = part(q); (k > 0.0 && b.energy * k * k >= w.0.hold).then_some((foot_of(&w.0), *c, b.energy * k * k, way(d, k, b.push * 0.6))) }).collect();
         near.sort_by_key(|n| n.0);
         for (_, c, j, v) in near { if self.knock(c, j, v).is_some() { n += 1 } }
-        let walls = self.site.as_ref().is_some_and(|s| s.inside(at[0], at[2], b.reach.min(6.0)));
-        let a = &mut self.arms;
-        if a.fires.len() >= 12 { a.fires.remove(0); }
-        a.fires.push((at, b.reach, 0.0));
-        a.unheard.push((Noise::Blast { reach: b.reach, walls }, at));
         n
     }
     /// A car of the traffic is nobody's from now on: a body like any other, that goes off at `v`.
@@ -468,7 +491,7 @@ impl World {
         if a.unheard.len() > 200 { a.unheard.clear() }
     }
     /// The player shoots: whoever is on foot near by runs.
-    fn shots(&mut self, at: V) { if self.arms.alarm <= 0.0 { self.arms.alarm = 0.4; self.people.scare([at[0], at[2]], 38.0) } }
+    pub(crate) fn shots(&mut self, at: V) { if self.arms.alarm <= 0.0 { self.arms.alarm = 0.4; self.people.scare([at[0], at[2]], 38.0) } }
 }
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Who { Solid(ColliderHandle), Person(usize), Traffic(usize) }

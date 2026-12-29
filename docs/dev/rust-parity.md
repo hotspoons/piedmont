@@ -23,7 +23,7 @@ Each is nearly alone in its files.
 
 | | Size | Touches |
 |---|---|---|
-| A weapon in the hand, a gun out of the window, dents | L | `engine/arms.rs`, `view/arms.rs`, `view/figures/` |
+| Dents; the picture of a fist or a blow of one's own on foot | L | `engine/arms.rs`, `view/figures/` |
 | Undergrowth, tufts, shrubs at houses, crops, strays | L | new `view/under.rs`, `render/grove.rs`, `view/trees/species.rs` |
 | Air traffic | L | new `engine/flights.rs`, new `view/flights.rs`, `render/things.rs` |
 | Real weather | M | new `engine/weather/real.rs`, `engine/weather/mod.rs`; needs a rule for asking outside services |
@@ -103,7 +103,7 @@ Each is nearly alone in its files.
 | Passers-by are hit by vehicles, thrown or knocked down, get up; those who saw it run | `npc/crowd.ts`, `fight.ts`, `brain.ts` | There. Nobody jumps clear unless a game sets `People::dodge` (0 here; the web game's `PEOPLE_DODGE` is 0.3) | | `engine/fight.rs`, `engine/people.rs` |
 | They fight, call for help, are healed, health over their heads | `npc/brain.ts`, `crowd.ts`, `fight.ts` | Partly: in TypeScript games | L | `engine/people.rs`, `engine/fight.rs` |
 | Spells, weapons in the hand, things to pick up | `game/powers/` | Partly: the rules run in TypeScript games; few are drawn; nothing is thrown about | L | `rust/script/native.ts`, new `view/powers.rs` |
-| A gun held out of the window | `powers/armout.ts` | Missing | S | after weapons |
+| A gun held out of the window | `powers/armout.ts` | There: a car off the street, a rider's left hand, first person; lent by a program or by "A driver's gun" in the panel (nothing at first, as on the web). `look.arms` of a world's tuning.json is not read; no rumble | | `engine/armout.rs`, `view/arms.rs`, `script/native.ts` |
 
 ## Weapons, races, stunts
 
