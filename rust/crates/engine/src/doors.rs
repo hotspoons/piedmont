@@ -35,7 +35,7 @@ pub struct Open { pub home: Arc<Home>, pub t: Vec<f64>, hold: Vec<f64>, leaf: Ve
 pub struct Want { pub id: Id, pub key: Key, pub mid: [f64; 2] }
 /// `want`: what is to be made hollow, nearest first, of what is not yet
 #[derive(Default)]
-pub struct Doors { pub want: Vec<Want>, pub open: BTreeMap<Id, Open>, /** those with no way in */ none: BTreeSet<Id>, looked: Option<([f64; 2], u64, f64)>, /** bodies of homes that were let go */ gone: Vec<RigidBodyHandle> }
+pub struct Doors { /** the building and the storey somebody is in */ pub inside: Option<(Id, usize)>, pub want: Vec<Want>, pub open: BTreeMap<Id, Open>, /** those with no way in */ none: BTreeSet<Id>, looked: Option<([f64; 2], u64, f64)>, /** bodies of homes that were let go */ gone: Vec<RigidBodyHandle> }
 /// m: opened up from here on, and let go beyond there
 const NEAR: f64 = 34.0;
 const FAR: f64 = 55.0;
@@ -97,6 +97,7 @@ fn wants(d: &Door, w: &Visitor, ring: Option<&[[f64; 2]]>) -> bool {
 /// Once a picture: which buildings are to be hollow, what of them is solid, and their doors.
 pub fn doors(w: &mut World, dt: f64) {
     let who = visitor(w);
+    if let Some(s) = &mut w.site { s.doors.inside = who.as_ref().and_then(|v| s.doors.room(v.at)).map(|(id, r)| (id, s.doors.open[&id].home.rooms[r].level)) }
     // (a building with something standing in it stays open: shut, its solid box would be round a car)
     let stands: Vec<V> = w.left.iter().map(|l| l.stood.at).collect();
     let World { site: Some(site), physics, solid, .. } = w else { return };

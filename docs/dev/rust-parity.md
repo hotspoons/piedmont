@@ -31,7 +31,6 @@ Each is nearly alone in its files.
 | Stars, Milky Way, sky glow | M | `render/shaders/sky.wgsl`, `view/light/`, a file of stars |
 | Lightning | S | `render/shaders/trace.wgsl`, new `engine/weather/strike.rs`, `view/light/` |
 | Stunts | L | new `engine/stunts.rs`, `engine/car.rs`, new `view/stunts.rs` |
-| Races | M | new `engine/race.rs`, `view/hud.rs` |
 | Masts, guard rails by rule | S | `view/pylon.rs`, `view/props.rs` |
 
 ## Input and the player's own settings
@@ -111,7 +110,7 @@ Each is nearly alone in its files.
 |---|---|---|---|---|
 | Things that break: trees, poles, signs, fences, barriers, railings | `world/physics.ts`, `worldbodies.ts` | In, by one rule of energy; a loose piece does not touch vehicles; it is not heard as what it is | - | `engine/wreck.rs`, `view/props.rs` |
 | Missiles, machine gun, explosions | `game/combat/` | In, for cars, aircraft and what else has mounts; a missile passes what it is carried by until it is clear of it. Fire and smoke are not drawn with ray tracing; a missile's smoke goes when it does; houses, roads and earth take no harm | - | `engine/arms.rs`, `view/arms.rs`, `render/puffs.rs` |
-| Races: gates, countdown, times | `game/race/` | Missing | M | see above |
+| Races: gates, countdown, times | `game/race/` | Done: `engine/race.rs`, drawn in `view/veil.rs`; a map's `courses.json` beside its `web` directory (`engine/papers.rs`). Not: chosen models for gates and rings (`fixtures.json`), giving up from the menu | S | `view/menu.rs` |
 | Loops and ramps on real roads | `game/stunt/` | Missing | L | see above |
 
 ## Traffic

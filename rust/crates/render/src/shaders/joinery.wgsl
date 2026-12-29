@@ -63,7 +63,7 @@ fn shingles(c0: vec3f, m: vec2f, w: vec2f, id: f32, n: vec3f) -> vec3f {
 @group(1) @binding(0) var letter_sheet: texture_2d<f32>;
 @group(1) @binding(1) var logo_sheet: texture_2d<f32>;
 /// Ink on a board or on siding. An edge is as sharp as the picture lets it be; where strokes thin out far off, more of them counts as ink, so that a word stays one.
-fn inked(f0: Face, kind: vec4f, uv: vec2f, gx: vec2f, gy: vec2f, m: vec2f, w: vec2f, wall: vec4f, up: vec3f) -> Face {
+fn lettered(f0: Face, kind: vec4f, uv: vec2f, gx: vec2f, gy: vec2f, m: vec2f, w: vec2f, wall: vec4f, up: vec3f) -> Face {
   var f = f0;
   if (kind.w >= 0.0) { f = siding(f0, m, w, wall, kind.w, m.y, up); }
   f.rough = 0.55;

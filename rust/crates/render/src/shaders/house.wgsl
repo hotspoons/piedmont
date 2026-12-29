@@ -6,6 +6,7 @@
 #include "front.wgsl"
 #else
 #include "joinery.wgsl"
+#include "indoors.wgsl"
 #endif
 // Buildings (world/massing.ts, world/dressing.ts). What a corner's numbers mean goes by the first of `kind`:
 //   0 to 7   a front with windows drawn in it, by its style (front.wgsl)       wall: metres along, wide, high, and where its foot is
@@ -15,6 +16,7 @@
 //   12       plain painted wood or stone
 //   28, 29   a letter and a logo, on what they lie on: wall is that of the siding behind it, or nothing; kind: its ink, how it gives light, the siding's own number or less than 0; hill: where on its sheet
 //   21 to 27 a pane, a window, a door, a garage door, a shutter, a lamp and one that is out (joinery.wgsl): wall is where on it, 0 to 1, and its size
+//   30       in a room; kind.y: what the floor is (indoors.wgsl) or 0, and wall.xy metres on it; kind.z: 1 the day outside a window, 2 a lamp
 struct V {
   @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) n: vec3f, @location(2) wall: vec4f, @location(3) @interpolate(flat) kind: vec4f,
   /// how high the ground is outside, less than -5000 where nobody asked, and how it rises along the wall
@@ -46,10 +48,21 @@ struct V {
     case 9u: { f.colour = flat_roof(v.tint, v.wall.xz, max(dw.x, dw.z)); }
     case 10u: { f.colour = shingles(v.tint, vec2f(v.wall.x, v.at.y * v.kind.z), vec2f(dw.x, dy * v.kind.z), v.kind.y, n); }
     case 11u: { f.colour = footing(v.tint, m, w, v.wall.z, lift, v.kind.y); }
-    case 28u, 29u: { f = inked(f, v.kind, v.hill, gx, gy, m, w, v.wall, b); }
+    case 28u, 29u: { f = lettered(f, v.kind, v.hill, gx, gy, m, w, v.wall, b); }
     default: { f = joinery(f, u32(v.kind.x + 0.5), v.wall, dw.xy * max(v.wall.zw, vec2f(1e-3)), v.kind.y, v.at, max(length(dw.xy * v.wall.zw), dy), d, far, t, b); }
   }
 #endif
+  let sun = sunlit(v.at, n);
+#if FRONT
+#else
+  if (v.kind.x > 29.5) {
+    if (v.kind.z > 1.5) { return vec4f(hazed(vec3f(1, 0.93, 0.8) * mix(0.6, 1.2, frame.lamp.w), v.at), 1); }
+    if (v.kind.z > 0.5) { return vec4f(hazed(vec3f(0.9, 1, 1.1) * dot(from_sky(vec3f(0, 1, 0)), vec3f(0.3, 0.5, 0.2)) * 0.8, v.at), 1); }
+    var c = v.tint;
+    if (v.kind.y > 0.5) { c *= room_floor(u32(v.kind.y + 0.5), v.wall.xy, dw.xy); }
+    return vec4f(hazed(indoors(c, n, 0.8, v.at, sun), v.at), 1);
+  }
+#endif
   let s = Surface(f.colour, normalize(f.n), f.rough, f.metal, 1.0);
-  return vec4f(hazed(lit_as(rained_on(s, v.at), mix(vec3f(0.04), vec3f(0.12), f.glass), v.at, sunlit(v.at, n)) + f.glow, v.at), 1);
+  return vec4f(hazed(lit_as(rained_on(s, v.at), mix(vec3f(0.04), vec3f(0.12), f.glass), v.at, sun) + f.glow, v.at), 1);
 }

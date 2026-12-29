@@ -269,6 +269,16 @@ impl Library {
     pub fn suited(&self, what: &str) -> Vec<String> {
         self.ids().filter(|id| self.resolve(id).is_ok_and(|d| d["movement"]["model"] == "car" && d["abstract"] != true && self.raw[*id]["suits"].as_array().is_some_and(|a| a.iter().any(|s| s == what)))).map(String::from).collect()
     }
+    /// What the traffic is made of, and the share of each on an ordinary road and on a fast one. A file says so in
+    /// `places`, where the everyday cars together are 100: those that suit the traffic and say no number.
+    pub fn traffic(&self) -> Vec<(CarDef, [f64; 2])> {
+        let says = |id: &str, k: &str| self.raw[id]["places"][k].as_f64().map(|v| v.max(0.0));
+        let suited = self.suited("traffic");
+        let all: Vec<(CarDef, Option<f64>)> = self.ids().filter(|id| if let Some(s) = says(id, "traffic") { s > 0.0 } else { suited.iter().any(|s| s == id) })
+            .filter_map(|id| self.car(id, None).ok().filter(|c| c.def["abstract"] != true).map(|c| (c, says(id, "traffic")))).collect();
+        let everyday = all.iter().filter(|c| c.1.is_none()).count().max(1) as f64;
+        all.into_iter().map(|(c, s)| { let (s, fast) = (s.unwrap_or(100.0 / everyday), says(&c.id, "fast").unwrap_or(1.0)); (c, [s, s * fast]) }).collect()
+    }
 }
 /// "#rrggbb" as light, not as it is written
 pub fn colour(s: &str) -> Option<[f32; 3]> {
