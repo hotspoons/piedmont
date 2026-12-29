@@ -33,8 +33,10 @@ impl Fars {
             let (to, mut had) = (site.last(), BTreeSet::new());
             let mut under: Vec<_> = if aloft { site.off(to[0], to[1], UNDER).collect() } else { vec![] };
             under.sort_by(|a, b| a.1.total_cmp(&b.1));
-            let under = under.iter().map(|o| o.0).chain(self.near.iter().copied().filter(|_| aloft)).flat_map(|k| site.outer.above(k));
-            self.wanted = under.chain(self.seen.iter().copied()).filter(|i| had.insert(*i)).collect();
+            // (the coarsest first: one of them is ground as far as one sees)
+            let mut under: Vec<_> = under.iter().map(|o| o.0).chain(self.near.iter().copied().filter(|_| aloft)).flat_map(|k| site.outer.above(k)).collect();
+            under.sort_by_key(|i| i.0);
+            self.wanted = under.into_iter().chain(self.seen.iter().copied()).filter(|i| had.insert(*i)).collect();
             (self.aloft, self.stale) = (aloft, true)
         }
         let high = aloft && up > ALOFT;
