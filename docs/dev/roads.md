@@ -23,7 +23,9 @@ drawn network rather than transcribed, because suburban OSM records almost none 
   `turning_circle`, or an author marks a true dead end (`dead_ends.json`). Driveways do not make a
   junction.
 - **One way of travel, one class** (`travel.py`): a chain is cut where its ways change between one-way and two-way, where
-  the class changes (over 30 m or more) and, except on the spine, where the number of lanes does (over 200 m or more). A
+  the class changes (over 30 m or more) and, except on the spine, where the number of lanes does (over 200 m or more), but never
+  in a corner of more than 45 degrees: there the cut lies at the next point after it. A closed line whose ways do not all
+  go round the same way is no circle and is cut too. A
   one-way piece always runs with its traffic, so `oneway` is `yes` or `no`, never `-1`. Up to 2026-12-29 a road took all
   of this from its first way, and 12 km of MD 197 were one-way. Two pieces of one street that meet end to end, with nothing else there, are
   still smoothed as one line. Where a divided road closes up they fork (`fork_lanes`). A cut is no dead end and no crossing.

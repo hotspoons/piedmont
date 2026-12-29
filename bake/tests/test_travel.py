@@ -79,6 +79,17 @@ def test_a_circle_runs_with_its_traffic(monkeypatch, tmp_path):
     assert c["oneway"] == "yes" and c["lanes"] == 1 and c["name"] is None
 
 
+def test_no_cut_for_lanes_in_a_corner(monkeypatch, tmp_path):
+    """Generals Highway turns 83 degrees where its third lane begins."""
+    a = way(10, 0, 10, lanes="2")
+    b = {"id": 11, "nodes": [10, *range(300, 340)], "tags": {**a["tags"], "lanes": "3"},
+         "geometry": [{"lat": LAT + 1000 * M, "lon": LON + 20 * j * M * 1.2868} for j in range(41)]}
+    got = {c["id"]: c for c in roads(monkeypatch, [MAIN, a, b], tmp_path)["chains"]}
+    assert {k: c["lanes"] for k, c in got.items()} == {"r1": None, "r10": 2, "r11": 3}
+    assert got["r10"]["length_m"] == pytest.approx(1020, abs=3) and got["r11"]["length_m"] == pytest.approx(780, abs=3)
+    assert [j["node"] for j in got["r11"]["junctions"]] == [300] and 300 in [j["node"] for j in got["r10"]["junctions"]]
+
+
 def test_two_roads_joined_at_both_ends_are_no_circle(monkeypatch, tmp_path):
     """The inner and the outer half of Dupont Circle: both run from west to east, so together they go round nothing."""
     def half(i, r, ks):

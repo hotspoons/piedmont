@@ -20,6 +20,8 @@ import numpy as np
 
 #: a change shorter than this is how a junction was drawn, not a change of the road
 TRAVEL_M, CLASS_M, LANES_M = 6.0, 30.0, 200.0
+#: a cut for class or lanes does not lie in a turn of more degrees than this, but this many metres past it
+CORNER_DEG, PAST_M = 45.0, (12.0, 60.0)
 #: the audit lets this much of one road be wrong: what the three above leave
 LEFT_M = {"travel": 2 * TRAVEL_M, "class": 3 * CLASS_M}
 
@@ -81,7 +83,31 @@ def split(chain: list[dict], lanes: bool = True) -> list[list[dict]]:
     for a in _runs(chain, heading, TRAVEL_M):
         for b in _runs(a, lambda w: (w.get("tags") or {}).get("highway"), CLASS_M):
             out += _runs(b, _lanes, LANES_M) if lanes else [b]
+    for k in range(1, len(out)):
+        if most(out[k - 1], heading) == most(out[k], heading):
+            out[k - 1], out[k] = _past_the_corner(out[k - 1], out[k])
     return out
+
+
+def _past_the_corner(a: list[dict], b: list[dict]) -> tuple[list[dict], list[dict]]:
+    """
+    A street that turns a corner where its lanes change is cut at the next point after the corner: the corner is rounded
+    as part of one road, and a car goes round it as it does anywhere else.
+    """
+    p, w = a[-1]["geometry"], b[0]
+    g = w["geometry"]
+    if len(p) < 2 or len(g) < 3 or len(w["nodes"]) != len(g):
+        return a, b
+    k = math.cos(math.radians(g[0]["lat"]))
+    way = lambda q, r: math.atan2(r["lat"] - q["lat"], (r["lon"] - q["lon"]) * k)  # noqa: E731
+    turn = abs((way(g[0], g[1]) - way(p[-2], p[-1]) + math.pi) % (2 * math.pi) - math.pi)
+    if math.degrees(turn) <= CORNER_DEG:
+        return a, b
+    for i in range(1, len(g) - 1):
+        if PAST_M[0] <= _metres({"geometry": g[:i + 1]}) <= PAST_M[1] and _metres({"geometry": g[i:]}) >= PAST_M[0]:
+            head, tail = ({**w, "geometry": g[s], "nodes": w["nodes"][s]} for s in (slice(0, i + 1), slice(i, None)))
+            return [*a, head], [tail, *b[1:]]
+    return a, b
 
 
 def most(ways: list[dict], of):
