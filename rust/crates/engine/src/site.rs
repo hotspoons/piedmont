@@ -135,7 +135,7 @@ impl Scale {
 
 type Job = (Key, bool);
 /// what was made for the map: a tile of its bytes, or why it was not; what lies on a square kilometre; all that lies near a place; the streets round it as the traffic reads them
-pub enum Ground { Tile(Job, Result<Tile, String>), Cell(Cell, bool, Result<Part, String>), Near(Arc<Plan>, Waters, Beds), Net(String, Floors), /** how far ground lies that is not the map's own */ Lie(Id, Result<Lie, String>), /** by the time its turn came nobody was near it any more: a tile, or what lies on a cell */ Left(Option<Job>, Option<Cell>) }
+pub enum Ground { Tile(Job, Result<Tile, String>), Cell(Cell, bool, Result<Part, String>), Near(Arc<Plan>, Waters, Beds), Net(String, Floors), /** where on a square there is room for a stunt */ Spots(Cell, Vec<crate::stunts::rule::Spot>), /** how far ground lies that is not the map's own */ Lie(Id, Result<Lie, String>), /** by the time its turn came nobody was near it any more: a tile, or what lies on a cell */ Left(Option<Job>, Option<Cell>) }
 /// something to be asked for: a tile, or what lies on a cell (all of it?); and how far off it is
 enum Ask { Tile(Job, f64), Cell(Cell, bool, f64), Lie(Id, f64) }
 /// how much of the ground is asked for at a time. The rest waits here, where the nearest is still known when somebody has gone on.
@@ -193,8 +193,16 @@ pub struct Site {
     pub text: String,
     /// what lies beside the map (`papers.rs`): name and text of each, until a world has taken them
     pub papers: Vec<(String, String)>,
-    /// where nothing but the ground is drawn, because a loop or a ramp stands there: four corners each, metres east and north
-    pub bare: Arc<Vec<[[f64; 2]; 4]>>,
+    /// what the towns round about leave of the stars, once whoever draws has read it
+    pub night: Option<crate::night::Town>,
+    /// when it is green here, once that is read
+    pub green: Option<crate::green::Green>,
+    /// where nothing but the ground is drawn, because a loop or a ramp stands there, metres east and north
+    pub bare: Arc<Vec<crate::stunts::Bare>>,
+    /// the ways over jumps and humps, which the traffic goes over too: metres east, north and up
+    pub ramps: Arc<Vec<Vec<[f64; 3]>>>,
+    /// where on a square there is room for a stunt, once somebody has looked it over (`look_over`)
+    pub spots: Vec<(Cell, Vec<crate::stunts::rule::Spot>)>,
     water: Waters, /** the waves on it, how far the wind has come over the sea, and when it is, s */ pub waves: crate::waves::Waves, pub lee: Reach, pub now: f64,
     /// the same as it is drawn, but on a large map (`laid`); and whether the sea can be seen from here
     pub wet: Arc<Wet>, pub sea: bool, sea_at: Option<[f64; 2]>,
@@ -287,7 +295,7 @@ impl Site {
         let cells = (!there.is_empty()).then(|| Cells { size: vt["size_m"].as_f64().unwrap_or(1000.0), dir: vt["dir"].as_str().unwrap_or("vt/0").into(), base: base.clone(), up: up.clone(), there, have: BTreeMap::new(), out: BTreeSet::new(), near: None, making: false, laid: false, net: None, netting: false });
         let wet = Arc::new(Wet::read(&m["water"]));
         let plan = Arc::new(Plan::of(vec![base]));
-        Ok(Site { waves: Default::default(), lee: Reach::default(), now: 0.0, water: Waters::of(&wet), beds: Beds::of(&wet, &plan), doors: Doors::default(), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan, network: network_of(&m), text, papers: vec![], bare: Arc::default(), tiles: BTreeMap::new(), drawn: BTreeMap::new(), broken: BTreeMap::new(), outer, anchor, past, files, out: BTreeSet::new(), todo: VecDeque::new(), here: Here::default(), quiet: None, last: [0.0; 2], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, built: None, reach: FAR, entries })
+        Ok(Site { waves: Default::default(), lee: Reach::default(), now: 0.0, water: Waters::of(&wet), beds: Beds::of(&wet, &plan), doors: Doors::default(), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan, network: network_of(&m), text, papers: vec![], night: None, green: None, bare: Arc::default(), ramps: Arc::default(), spots: vec![], tiles: BTreeMap::new(), drawn: BTreeMap::new(), broken: BTreeMap::new(), outer, anchor, past, files, out: BTreeSet::new(), todo: VecDeque::new(), here: Here::default(), quiet: None, last: [0.0; 2], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, built: None, reach: FAR, entries })
     }
     /// where the ground was last asked for
     pub fn last(&self) -> [f64; 2] { self.last }
@@ -359,6 +367,33 @@ impl Site {
     }
     /// is all the ground here that one could drive on in the next seconds?
     pub fn near(&self, x: f64, z: f64) -> bool { self.cells.as_ref().is_none_or(|c| c.laid && c.near.is_some_and(|(a, _)| (a[0] - x).long(a[1] - z) < AGAIN)) && self.entries.iter().all(|(k, e)| Self::away(e, x, z) >= FINE || self.tiles.contains_key(k) || self.broken.contains_key(k)) && self.past.rim.iter().all(|i| self.past.here.contains_key(i) || { let t = &self.outer.tiles[i]; square(t.mid, t.half, x, z) >= FINE }) }
+    /// is the ground there as fine as it gets?
+    pub fn fine(&self, x: f64, z: f64) -> bool { self.flat.iter().take_while(|t| t.2.fine).any(|t| (t.0[0] - x).abs() <= t.1 && (t.0[1] - z).abs() <= t.1) }
+    /// m: how wide the squares are the map is looked over by
+    pub fn square(&self) -> f64 { self.cells.as_ref().map_or(1000.0, |c| c.size) }
+    /// Has a square looked over for places there is room for a stunt at; false: what lies on it has not been read yet, or nothing does.
+    pub fn look_over(&mut self, k: Cell) -> bool {
+        let s = self.square();
+        let (lo, hi) = ([f64::from(k.0) * s, -f64::from(k.1 + 1) * s], [f64::from(k.0 + 1) * s, -f64::from(k.1) * s]);
+        // (what is a hair inside is on no other)
+        let parts = match &self.cells { Some(c) if !c.there.contains(&k) => return false, Some(c) => match c.parts(lo.map(|v| v + 0.01), hi.map(|v| v - 0.01), true) { Some(p) => Some(p), None => return false }, None => None };
+        let whole = self.plan.clone();
+        self.files.want(Work::new(None, move |_| async move {
+            crate::files::doing("stunts");
+            let plan = match parts { Some(p) => Arc::new(Plan::join(&p, lo, hi).await), None => whole };
+            Ground::Spots(k, crate::stunts::rule::spots(&plan, lo, hi, Default::default()).await)
+        }).off(FAR));
+        true
+    }
+    /// how high a jump or a hump is that goes over a place
+    pub fn ramp(&self, x: f64, z: f64) -> Option<f64> {
+        self.ramps.iter().filter(|l| l.first().is_some_and(|p| (p[0] - x).abs() < 400.0 && (p[1] + z).abs() < 400.0)).flat_map(|l| l.windows(2)).filter_map(|w| {
+            let (d, u) = ([w[1][0] - w[0][0], w[1][1] - w[0][1]], [x - w[0][0], -z - w[0][1]]);
+            let l2 = d[0] * d[0] + d[1] * d[1];
+            let t = (u[0] * d[0] + u[1] * d[1]) / l2.max(1e-9);
+            ((-0.01..=1.01).contains(&t) && (u[0] * d[1] - u[1] * d[0]).abs() < crate::stunts::HALF * l2.sqrt()).then_some(w[0][2] + (w[1][2] - w[0][2]) * t)
+        }).reduce(f64::max)
+    }
     /// is what lies there still being put together? Until it is, the roads are those of the place before
     pub fn laying(&self) -> bool { self.cells.as_ref().is_some_and(|c| c.making) }
     fn away(e: &Entry, x: f64, z: f64) -> f64 { square(e.mid, e.half, x, z) }
@@ -523,6 +558,7 @@ impl Site {
                 return true;
             }
             (Ground::Near(p, w, b), Some(c)) => { (c.making, c.laid) = (false, true); (self.plan, self.water, self.beds) = (p, w, b); return true }
+            (Ground::Spots(k, s), _) => { self.spots.push((k, s)); return false }
             (Ground::Left(t, k), c) => { if let Some(t) = t { self.out.remove(&t); } if let (Some(c), Some(k)) = (c, k) { c.out.remove(&k); } self.dirty = true; return false }
             (Ground::Lie(i, l), _) => { self.past.out.remove(&i); if let Err(e) = &l { self.broken.insert((i.1, i.2), format!("past the map: {e}")); } self.past.here.insert(i, l.ok().map(Arc::new)); self.changes += 1; self.near_again(); return true }
             (Ground::Net(t, f), Some(c)) => { c.netting = false; (self.fresh, self.built) = (Some(t), Some(f)); return false }

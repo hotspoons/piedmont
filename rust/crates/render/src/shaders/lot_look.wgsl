@@ -10,8 +10,8 @@ fn lot_worn(c0: vec3f, v: Lay, d: Dot) -> vec3f {
     // chips of stone, bits of leaf and twig
     let g = at * 5.5; let id = floor(g); let h = hash2(id); let k = hash2(id + 19.0); let turn = k.x * 6.28;
     let q = mat2x2f(cos(turn), sin(turn), -sin(turn), cos(turn)) * (fract(g) - 0.5 - (h - 0.5) * 0.6); let leaf = step(0.4, h.y);
-    let on = within(length(q * vec2f(1, mix(1.2, 2.4, leaf))) - mix(0.03, 0.15, k.y * k.y), px * 5.5) * step(h.x, 0.02 + 0.22 * grit * grit) * seen;
-    c = mix(c, mix(vec3f(0.27, 0.26, 0.24), mix(vec3f(0.16, 0.085, 0.04), vec3f(0.24, 0.17, 0.09), k.x), leaf), on);
+    let on = within(mix(max(abs(q.x) + 0.5 * abs(q.y), 1.1 * abs(q.y)), length(q * vec2f(1, 2.4)), leaf) - mix(0.03, mix(0.09, 0.15, leaf), k.y * k.y), px * 5.5) * step(h.x, 0.02 + 0.22 * grit * grit) * seen;
+    c = mix(c, mix(vec3f(0.17, 0.163, 0.15) * (0.55 + 0.9 * k.x), mix(vec3f(0.16, 0.085, 0.04), vec3f(0.24, 0.17, 0.09), k.x), leaf), on);
   }
   // Each bay has its drip where engines stood, a few of them black, no two alike: a ragged heart, the drops that fell beside it, and what soaked out round them.
   let bay = vec2f(2.75, 2.6); let bi = floor(at / bay); let bh = hash2(bi + 3.0); let bd = (fract(at / bay) - 0.5 - 0.35 * (bh - 0.5)) * bay;

@@ -270,12 +270,24 @@ impl Floors {
     }
 }
 
+/// Where a town is paved from its kerbs to its houses, by `Plan::density`: at least that dense, and no more than so many metres from kerb to wall;
+/// and how dense it is where the strip beside a kerb is paved with no house near.
+pub const PAVED: [f64; 3] = [0.9, 12.0, 1.2];
+/// m: that strip
+pub const STRIP: f64 = 4.5;
+/// `kerb`, `wall`: m to the nearest of each
+pub fn paves(dense: f64, kerb: f64, wall: f64) -> bool { dense >= PAVED[0] && kerb + wall.max(0.0) <= PAVED[1] || dense >= PAVED[2] && kerb <= STRIP }
+/// Where the traffic of one arm of a junction stops: the point on the road's line, the way it drives there, and whether it is lights that stop it
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stop { pub at: P, pub dir: P, pub lights: bool }
+
 /// how the ground beside a road looks (world/zoning.ts)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Zone { Kept, Rural }
 /// how land is looked after of which nobody says what it is (`placeOf` of world/upkeep.ts)
 pub(crate) const UNSAID: f64 = 0.02;
 /// `zone`: none where it only says how it is looked after, which is `care`: the higher, the less
+#[derive(Debug)]
 pub struct Land { pub(crate) zone: Option<Zone>, pub(crate) care: f64, pub(crate) ring: Vec<P>, pub(crate) lo: P, pub(crate) hi: P, pub(crate) size: f64 }
 
 #[derive(Default)]
@@ -291,6 +303,7 @@ pub struct Plan {
     pub lots: Vec<Arc<Lot>>, paved: Paved,
     /// who is in the buildings
     pub pois: Vec<Arc<Poi>>,
+    pub stops: Vec<Stop>,
     pub buildings: Vec<Arc<Building>>, /** which of them stand where, by squares */ homes: HashMap<(i32, i32), Vec<u32>>, pub floors: Floors, land: Vec<Arc<Land>>,
 }
 /// is the same way in two files? Then one of them is enough
@@ -342,6 +355,8 @@ impl Plan {
         }
         let mut pois = vec![];
         for p in parts { pois.extend(p.pois.iter().filter(|q| (0..2).all(|i| q.at[i] >= lo[i] && q.at[i] <= hi[i]) && (parts.len() == 1 || seen.insert([once(&q.at), [q.name.len() as u64, 2]]))).cloned()) }
+        let mut stops: Vec<Stop> = vec![];
+        for p in parts { stops.extend(p.stops.iter().filter(|s| (0..2).all(|i| s.at[i] >= lo[i] - 60.0 && s.at[i] <= hi[i] + 60.0) && (parts.len() == 1 || seen.insert([once(&s.at), once(&s.dir)])))) }
         breath().await;
         let mut homes: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
         for (i, b) in buildings.iter().enumerate() { homes.entry((square(b.mid[0]), square(b.mid[1]))).or_default().push(i as u32) }
@@ -350,7 +365,7 @@ impl Plan {
         decks.dry = roads.iter().flat_map(|r| r.low.iter().copied()).collect();
         let floors = Floors::of(buildings.iter().map(|b| &**b));
         breath().await;
-        let mut out = Plan { paved: Paved::of(&lots, lo, hi), lots, pois, buildings, homes, floors, land, power, stood, decks, ..Plan::default() };
+        let mut out = Plan { paved: Paved::of(&lots, lo, hi), lots, pois, stops, buildings, homes, floors, land, power, stood, decks, ..Plan::default() };
         for (to, from) in [(&mut out.roads, roads), (&mut out.paths, paths), (&mut out.walks, walks), (&mut out.trails, trails)] { *to = Ways::between(from, lo, hi); breath().await }
         out
     }
@@ -367,6 +382,12 @@ impl Plan {
     pub fn homes(&self, x: f64, z: f64, r: f64) -> impl Iterator<Item = &Building> { (square(x - r)..=square(x + r)).flat_map(move |i| (square(z - r)..=square(z + r)).map(move |k| (i, k))).filter_map(|k| self.homes.get(&k)).flatten().map(|i| &*self.buildings[*i as usize]) }
     /// how dense the town is round a place: `Floors::density`
     pub fn density(&self, x: f64, z: f64) -> f64 { self.floors.density(x, z) }
+    /// is the ground of a town paved there, and no lawn?
+    pub fn floored(&self, x: f64, z: f64) -> bool {
+        let Some(h) = self.roads.edge_in(x, z, PAVED[1], |w| self.roads[w].kerbed).filter(|h| h.d <= PAVED[1]) else { return false };
+        let dense = self.density(x, z);
+        paves(dense, h.d.max(0.0), 99.0) || dense >= PAVED[0] && self.inside(x, z, PAVED[1] - h.d.max(0.0))
+    }
     /// in a house, or within `pad` of its walls
     pub fn inside(&self, x: f64, z: f64, pad: f64) -> bool { self.homes(x, z, 250.0).filter(|b| (b.mid[0] - x).abs() < 250.0 && (b.mid[1] - z).abs() < 250.0).any(|b| within(&b.ring, x, z) || (pad > 0.0 && from_ring(&b.ring, x, z) < pad)) }
     /// metres past the edge of the nearest pavement, less than nothing on it; none: nowhere near one

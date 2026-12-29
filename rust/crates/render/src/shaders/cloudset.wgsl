@@ -21,6 +21,8 @@ struct Told {
   before: mat4x4f, moved: vec4f,
   /// the shade's middle, and the wind it is drawn for
   shade_at: vec4f,
+  /// what falls under the storms: metres it slants downwind for each up; mm an hour dry air takes of it down to the ground; how much more light it takes than rain
+  fall: vec4f,
 }
 @group(1) @binding(0) var<uniform> told: Told;
 /// metres from the eye to half way out on the shade's square; the horizon is its edge

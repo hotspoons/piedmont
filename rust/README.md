@@ -124,7 +124,7 @@ the console says so and the TypeScript does the work. Threads and shared memory 
 - **Weapons and explosions** (`engine/src/arms.rs`, `view/src/arms.rs`, `render/src/puffs.rs`): a row of the game list says what a vehicle carries. Missiles and rounds are lines through the world, a step at a time, so nothing is too thin for them. What a missile is carried by is no target until the missile is clear of it. `World::blast` is the one call for an explosion, for games too: it throws cars, people and loose things by distance, and breaks what stands by the same rule of energy as a car does.
 - **At night** street lamps, windows, signals and headlamps give light, and what is bright glows. The ground throws a shadow.
 - **The map** (`view/src/map`) is drawn by the engine from the web game's own files for it, so it is sharp at any size. The way there (`engine/src/route.rs`) is searched in the roads of the whole map, `roadgraph.bin`, a millisecond at a time.
-- **What is not done**: bounced light, lightning. Rain falls through roofs.
+- **What is not done**: bounced light. Rain falls through roofs.
 - **Of buildings** these are left out: small shops in a row under one walk, shop signs, fire escapes, ridge vents, photographed walls, courtyards. A drive of pavers or gravel is drawn as concrete.
 - **Sound** follows the web game's recipes and plays its files. Tyres, places, rides, gears and the text of a simulated engine are held to the TypeScript's own numbers by a sheet (`sound/tests/sheet.rs`). **An engine is started by its own starter** before it is held at a speed: held from a standstill, most of them turn backwards and are a pump, which sounds the same whatever the pedal does. `every_engine_runs_forwards` goes through all 35. Over one drive of 26 seconds the sound is within 0.1 dB of the web game's own path in Chromium, second by second (`tools/engine-ab.mjs`, `speaker/examples/course.rs`). **Nobody has listened to it.** The log says every time whether the simulator started, how fast it runs, and what came too late.
 
@@ -145,7 +145,7 @@ It is heard from the first key or click on; browsers do not allow it before, and
 |---|---|
 | Vehicles | movement models that a program brings itself; dents; boats at their moorings, parked cars; what stands about does not fall over when it is hit |
 | World | route shields, one-way and parking signs. A speed limit sign says what is usual for such a road, not what the map says |
-| Sound | flags, crossing signals, aircraft overhead, a train's horn, a cockpit's own sound. Thunder is heard, and no lightning seen. An unpaved track sounds as asphalt. A vehicle's own uploaded clips are silent |
+| Sound | flags, crossing signals, aircraft overhead, a train's horn, a cockpit's own sound. An unpaved track sounds as asphalt. A vehicle's own uploaded clips are silent |
 | TypeScript games | the unchanged `GameRun`, so the whole API is there to call. What the native world has not got says so once and does nothing: looks, time, weather, hiding. Spells do not throw things about. `lamplighters.ts` can be won |
 | A game's vehicle | its file and its hooks work |
 | Player | no saves, no VR, a pad does not rumble; nobody is put out of a car that is taken |
