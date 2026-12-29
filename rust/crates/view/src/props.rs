@@ -83,7 +83,7 @@ pub fn rocks(beds: &Beds, plan: &Plan, points: &[[f32; 3]], each: f64) -> Vec<Th
         if c > 0.2 * each { continue }
         let Some(n) = beds.near(x, z).filter(|n| n.whole >= 1.0 && n.share() > 0.25) else { continue };
         let wild = (0.35 + n.rough / 9.0 + n.slope * 12.0).min(1.8);
-        if c >= MANY[usize::from(n.bed.min(3))] * wild * each || plan.edge(x, z).is_some_and(|d| d < 1.0) { continue }
+        if c >= MANY[usize::from(n.bed.min(3))] * wild * each || plan.edge_in(x, z, 1.0).is_some_and(|d| d < 1.0) { continue }
         let (a, b) = (chance(z, x + 7.0), chance(x + 31.0, z));
         // many small and few big; the big ones where it is wild, and none wider than a third of the stream
         let size = if n.bed == 3 { 0.4 + 1.9 * a * a * wild } else { 0.2 + 0.5 * a * a }.min(0.3 + n.half * 0.6);
@@ -133,7 +133,7 @@ fn kerbside(plan: &Plan, p: [f64; 2], right: [f64; 2], clear: f64) -> Option<([f
         let d = f64::from(i) * 0.5;
         for side in [1.0, -1.0] {
             let q = [p[0] + right[0] * d * side, p[1] + right[1] * d * side];
-            if plan.edge(q[0], q[1]).is_none_or(|e| e >= clear) && !plan.inside(q[0], q[1], 0.3) { return Some((q, side > 0.0)) }
+            if plan.edge_in(q[0], q[1], clear).is_none_or(|e| e >= clear) && !plan.inside(q[0], q[1], 0.3) { return Some((q, side > 0.0)) }
         }
     }
     None
@@ -146,7 +146,7 @@ fn over_there(plan: &Plan, p: [f64; 2], way: [f64; 2], right: [f64; 2]) -> Optio
         let (on, by) = (f64::from(i) * 2.0, f64::from(k) * 0.5);
         if best.is_some_and(|b| b.0 <= on * 0.6 + by) { break }
         let q = [p[0] + way[0] * on + right[0] * by, p[1] + way[1] * on + right[1] * by];
-        if plan.edge(q[0], q[1]).is_none_or(|e| e >= 0.7) && !plan.inside(q[0], q[1], 0.3) { best = Some((on * 0.6 + by, q)); break }
+        if plan.edge_in(q[0], q[1], 0.7).is_none_or(|e| e >= 0.7) && !plan.inside(q[0], q[1], 0.3) { best = Some((on * 0.6 + by, q)); break }
     } }
     best.map(|b| (b.1, true))
 }
@@ -177,7 +177,7 @@ pub async fn stood(t: &Tile, plan: &Plan, solid: &mut Vec<Post>, feet: &mut Vec<
             }
             // its arm goes out over the road, as far as it must
             let over = if own { [-right[0], -right[1]] } else { right };
-            let Some(hit) = (1..=28).map(|i| f64::from(i) * 0.5).find(|d| plan.edge(p[0] + over[0] * d, p[1] + over[1] * d).is_some_and(|e| e < 0.0)) else { continue };
+            let Some(hit) = (1..=28).map(|i| f64::from(i) * 0.5).find(|d| plan.edge_in(p[0] + over[0] * d, p[1] + over[1] * d, 0.0).is_some_and(|e| e < 0.0)) else { continue };
             let long = (hit + s.arm * 0.5).clamp(4.0, 14.0);
             let at = [p[0], y, p[1]];
             let first = out.len();
@@ -198,7 +198,7 @@ pub async fn stood(t: &Tile, plan: &Plan, solid: &mut Vec<Post>, feet: &mut Vec<
         // (a map's point is often in the road it belongs to)
         let clear = match s.what { What::Bollard => -9.0, What::Shelter => 1.4, What::Hydrant | What::BusStop | What::Bench | What::Bin => 0.5, _ => 0.3 };
         let right = road.map_or([1.0, 0.0], |(_, _, q, d)| { let r = [-d[1], d[0]]; if (s.at[0] - q[0]) * r[0] + (s.at[1] - q[1]) * r[1] < 0.0 { [-r[0], -r[1]] } else { r } });
-        let p = if plan.edge(s.at[0], s.at[1]).is_none_or(|e| e >= clear) { s.at } else { match kerbside(plan, s.at, right, clear) { Some(p) => p.0, None => continue } };
+        let p = if plan.edge_in(s.at[0], s.at[1], clear).is_none_or(|e| e >= clear) { s.at } else { match kerbside(plan, s.at, right, clear) { Some(p) => p.0, None => continue } };
         if plan.inside(p[0], p[1], 0.2) { continue }
         let Some(y) = ground(p) else { continue };
         // it looks where the map says, or at its road; a stop's sign looks along it, at who drives up on that side
@@ -228,7 +228,7 @@ pub async fn stood(t: &Tile, plan: &Plan, solid: &mut Vec<Post>, feet: &mut Vec<
         for (i, w) in b.line.windows(2).enumerate() {
             let m = [(w[0][0] + w[1][0]) / 2.0, (w[0][1] + w[1][1]) / 2.0];
             // (none across a road or a drive: the map's line goes on where there is a gate)
-            if t.ground(m[0], m[1]).is_none() || plan.edge(m[0], m[1]).is_some_and(|e| e < match b.run { Run::Guard => 0.2, Run::Jersey | Run::Cable => -1.2, _ => 0.05 }) { continue }
+            if t.ground(m[0], m[1]).is_none() || plan.edge_in(m[0], m[1], 0.2).is_some_and(|e| e < match b.run { Run::Guard => 0.2, Run::Jersey | Run::Cable => -1.2, _ => 0.05 }) { continue }
             let (dx, dz) = (w[1][0] - w[0][0], w[1][1] - w[0][1]);
             let l = dx.long(dz);
             if !(0.2..=12.0).contains(&l) { continue }
@@ -267,7 +267,7 @@ fn names(t: &Tile, plan: &Plan, j: &Named) -> Vec<Thing> {
     let spot = j.corners.iter().find_map(|c| {
         let d = [c[0] - j.at[0], c[1] - j.at[1]];
         let far = d[0].long(d[1]).max(0.01);
-        (0..=14).map(|i| { let f = (far + f64::from(i)) / far; [j.at[0] + d[0] * f, j.at[1] + d[1] * f] }).find(|p| plan.edge(p[0], p[1]).is_none_or(|e| e >= 0.5) && !plan.inside(p[0], p[1], 0.2))
+        (0..=14).map(|i| { let f = (far + f64::from(i)) / far; [j.at[0] + d[0] * f, j.at[1] + d[1] * f] }).find(|p| plan.edge_in(p[0], p[1], 0.5).is_none_or(|e| e >= 0.5) && !plan.inside(p[0], p[1], 0.2))
     });
     let Some((p, y)) = spot.filter(|p| t.ground(p[0], p[1]).is_some()).and_then(|p| Some((p, t.beside(p[0], p[1])?))) else { return vec![] };
     let mut out = vec![put(k.pole, [p[0], y, p[1]], 0.0, [1.0; 3], [0.5; 3])];
@@ -312,7 +312,7 @@ async fn limits(t: &Tile, plan: &Plan, had: &mut Vec<[f64; 2]>, out: &mut Vec<Th
                     let d = [d[0] * way, d[1] * way];
                     let o = r.off * way + r.half + if r.kerbed { 0.75 } else { 1.9 };
                     let q = [p[0] - d[1] * o, p[1] + d[0] * o];
-                    if t.ground(q[0], q[1]).is_none() || plan.edge(q[0], q[1]).is_some_and(|e| e < 0.5) || had.iter().any(|h| (h[0] - q[0]).long(h[1] - q[1]) < 6.0) { continue }
+                    if t.ground(q[0], q[1]).is_none() || plan.edge_in(q[0], q[1], 0.5).is_some_and(|e| e < 0.5) || had.iter().any(|h| (h[0] - q[0]).long(h[1] - q[1]) < 6.0) { continue }
                     let Some(y) = t.beside(q[0], q[1]) else { continue };
                     had.push(q);
                     let shape = models().kit.limits.iter().find(|l| l.0 == mph).map_or(0, |l| l.1);

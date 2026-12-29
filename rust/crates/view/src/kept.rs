@@ -2,7 +2,8 @@
 //! of the land, from the road beside it and how busy that is, and from whose lot it is, which is mostly a number out of a hat: so one yard is
 //! neat and the next is not. The shaders have it as `kept`, and `amount` of shaders/stuff.wgsl makes dirt, wear and weeds of it.
 //! `x` is metres east, `z` metres south.
-use piedmont_engine::plan::{area, Building, Plan};
+use crate::drives::Town;
+use piedmont_engine::{files::{breath, looked}, plan::{area, Building, Plan}, site::Tile};
 use std::collections::HashMap;
 
 /// how much goes by on a road, by its class (`Road::rank`)
@@ -67,6 +68,7 @@ impl Kept {
     fn lot(&self, x: f64, z: f64) -> f64 {
         let Some(at) = self.at.get(&((x / CELL).floor() as i32, (z / CELL).floor() as i32)) else { return 0.0 };
         let (mut best, mut v) = (REACH * REACH, 0.0);
+        looked(at.len());
         for l in at.iter().map(|i| &self.lots[*i as usize]) {
             let d: f64 = [x, z].iter().zip(l.lo.iter().zip(&l.hi)).map(|(p, (lo, hi))| (lo - p).max(p - hi).max(0.0).powi(2)).sum();
             if d < best { (best, v) = (d, l.v) }
@@ -93,6 +95,33 @@ impl<'a> Field<'a> {
         let mut of = |i: f64, j: f64| *self.base.entry((i as i32, j as i32)).or_insert_with(|| base(plan, i * CELL, j * CELL));
         let base = (of(i, j) * (1.0 - a) + of(i + 1.0, j) * a) * (1.0 - b) + (of(i, j + 1.0) * (1.0 - a) + of(i + 1.0, j + 1.0) * a) * b;
         self.kept.sum(x, z, base)
+    }
+}
+
+/// How well each place on one tile is kept, asked once for them all: whoever makes something there reads it off, some hundred thousand times.
+/// `n`: how many to a side; `from`, `to`: the tile's first corner, and what a metre east and a metre south are in squares of it
+pub struct Map { n: usize, from: [f64; 2], to: [[f64; 2]; 2], pub all: Vec<f32> }
+impl Map {
+    pub async fn of(t: &Tile, town: &Town) -> Map {
+        let n = if t.fine { 128 } else { 16 };
+        let (o, a, b) = (t.spot(0.0, 0.0), t.spot(1.0, 0.0), t.spot(0.0, 1.0));
+        let [a, b] = [a, b].map(|p| [0, 1].map(|i| (p[i] - o[i]) / n as f64));
+        let det = a[0] * b[1] - a[1] * b[0];
+        let (mut field, mut all) = (Field::new(&town.plan, &town.kept), Vec::with_capacity(n * n));
+        for k in 0..n * n {
+            let (x, y) = ((k % n) as f64 + 0.5, (k / n) as f64 + 0.5);
+            all.push(field.at(o[0] + a[0] * x + b[0] * y, o[1] + a[1] * x + b[1] * y) as f32);
+            if k % 256 == 255 { breath().await }
+        }
+        Map { n, from: o, to: [[b[1] / det, -b[0] / det], [-a[1] / det, a[0] / det]], all }
+    }
+    pub fn at(&self, x: f64, z: f64) -> f32 {
+        let d = [x - self.from[0], z - self.from[1]];
+        let [u, v] = self.to.map(|t| (t[0] * d[0] + t[1] * d[1] - 0.5).clamp(0.0, (self.n - 1) as f64 - 1e-3));
+        let (i, k) = (u as usize, v as usize);
+        let (a, b) = ((u - i as f64) as f32, (v - k as f64) as f32);
+        let of = |i: usize, k: usize| self.all[k * self.n + i];
+        (of(i, k) * (1.0 - a) + of(i + 1, k) * a) * (1.0 - b) + (of(i, k + 1) * (1.0 - a) + of(i + 1, k + 1) * a) * b
     }
 }
 

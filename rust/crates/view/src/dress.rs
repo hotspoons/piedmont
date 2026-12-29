@@ -162,8 +162,10 @@ async fn piece(t: &Tile, town: &Town, wet: &Wet, grove: &Grove, logos: Option<&L
     let mut idx: Vec<u32> = Vec::with_capacity(m.idx.len() + 8192);
     for i in m.idx.chunks(65_536) { idx.extend_from_slice(i); breath().await }
     breath().await;
+    doing("upkeep");
+    let kept = crate::kept::Map::of(t, town).await;
     doing("streets");
-    let s = Streets::new(t, town).await;
+    let s = Streets::new(t, town, &kept).await;
     doing("roads");
     let s = s.all().await;
     // (the wall round the edge begins at the posts there, and goes down with them)
@@ -187,17 +189,20 @@ async fn piece(t: &Tile, town: &Town, wet: &Wet, grove: &Grove, logos: Option<&L
     // (of what can be broken off, each its own part of all this)
     feet.extend(own.into_iter().map(|f| Foot { part: match f.part { Part::Props(a, b) => Part::Props(first + a, first + b), p => p }, ..f }));
     // (how well the place is kept where each stands, for what weather does to it)
-    let mut field = crate::kept::Field::new(&town.plan, &town.kept);
-    for (i, p) in props.iter_mut().enumerate() { p.tint[0][3] = (field.at(f64::from(p.m[0][3]), f64::from(p.m[2][3])) * 254.0).round() as u8; if i % 512 == 511 { breath().await } }
+    for (i, p) in props.iter_mut().enumerate() { p.tint[0][3] = (kept.at(f64::from(p.m[0][3]), f64::from(p.m[2][3])) * 254.0).round() as u8; if i % 512 == 511 { breath().await } }
     doing("cover");
-    let cover = cover(t, town).await;
+    let cover = cover(t, &town.plan, &kept).await;
     doing("water");
     let (water, water_idx) = crate::water::lie(t, wet).await;
     doing("trees");
     let trees = trees::stand(t, &town.plan, grove).await;
-    let trunks = trees::trunks(&trees, grove);
-    feet.extend(trunks.iter().enumerate().map(|(i, p)| Foot { at: foot(p.at), part: Part::Tree(i as u32) }));
-    posts.extend(trunks);
+    for (k, some) in trees.chunks(2048).enumerate() {
+        breath().await;
+        let trunks = trees::trunks(some, grove);
+        feet.extend(trunks.iter().enumerate().map(|(i, p)| Foot { at: foot(p.at), part: Part::Tree((k * 2048 + i) as u32) }));
+        posts.extend(trunks);
+    }
+    breath().await;
     feet.extend(lamps.iter().enumerate().flat_map(|(i, l)| [l.2, Foot { at: l.2.at, part: Part::Lamp(i as u32) }]));
     posts.extend(lamps.iter().map(|l| l.1));
     let mut lamps: Vec<_> = lamps.into_iter().map(|l| l.0).collect();
@@ -222,8 +227,8 @@ pub(crate) async fn photograph(b: Result<Vec<u8>, String>, form: Form) -> Photo 
     Photo { form: Form::Dots, levels: p.map_or(vec![], levels) }
 }
 /// what grows on a tile, as shaders/ground.wgsl reads it
-async fn cover(t: &Tile, town: &Town) -> Option<Vec<Level>> {
-    let plan = &*town.plan;
+/// `kept`: how well each place is kept, for two dots by two at once
+async fn cover(t: &Tile, plan: &Plan, kept: &crate::kept::Map) -> Option<Vec<Level>> {
     const N: u32 = 256;
     const EACH: u32 = 4;
     const REACH: f64 = 12.0;
@@ -261,15 +266,9 @@ async fn cover(t: &Tile, town: &Town) -> Option<Vec<Level>> {
         }
         breath().await;
     }
-    // how well each place is kept, for two dots by two at once
-    let (mut field, mut kept) = (crate::kept::Field::new(plan, &town.kept), Vec::with_capacity((N * N / 4) as usize));
-    for y in 0..N / 2 {
-        kept.extend((0..N / 2).map(|x| { let p = [0, 1].map(|i| from[i] + f64::from(2 * x + 1) * over[i] + f64::from(2 * y + 1) * down[i]); (field.at(p[0], p[1]) * 255.0).round() as u8 }));
-        if y % 8 == 7 { breath().await }
-    }
     let rgba = RgbaImage::from_fn(N, N, |x, y| {
         let (i, k) = ((x as usize * 2 + 1) * c.w / (2 * N as usize), (y as usize * 2 + 1) * c.h / (2 * N as usize));
-        image::Rgba([((f32::from(c.data[k * c.w + i]) / 4.0 - 1.5) * 60.0).clamp(0.0, 255.0) as u8, kept[(y / 2 * (N / 2) + x / 2) as usize], tall[((y / EACH) * (N / EACH) + x / EACH) as usize], edge[(y * N + x) as usize]])
+        image::Rgba([((f32::from(c.data[k * c.w + i]) / 4.0 - 1.5) * 60.0).clamp(0.0, 255.0) as u8, (kept.all[(y / 2 * (N / 2) + x / 2) as usize] * 255.0).round() as u8, tall[((y / EACH) * (N / EACH) + x / EACH) as usize], edge[(y * N + x) as usize]])
     });
     Some(levels(rgba))
 }
@@ -408,6 +407,86 @@ mod timing {
         println!("{} tiles, pale places of 400 m2 and more under trees: {} ({:.1} ha); with the photographs upside down {} ({:.1} ha)", seen.len(), found[0].0, found[0].1, found[1].0, found[1].1);
         assert!(found[0].1 * 4.0 < found[1].1);
     }
+    /// A made-up town on one small tile: streets on a hillside with walks and houses, a wider road, a row of shops with its car park, a stream, a trail, fences and trees.
+    async fn town() -> (Tile, Arc<Town>, Arc<Wet>) {
+        use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, terrain::Raster};
+        const N: usize = 81;
+        let (z, key) = (16, (37_610, 46_970));
+        let [w, s, e, n] = tile_bounds(z, key.0, key.1);
+        let anchor = Anchor::new((w + e) / 2.0, (s + n) / 2.0, 0.0);
+        let high = |x: f64, y: f64| 40.0 + 0.02 * x + 3.0 * (x / 60.0).sin() * (y / 75.0).cos();
+        // (some 240 m wide and 300 m long)
+        let data = (0..N * N).map(|i| high(((i % N) as f64 / 80.0 - 0.5) * 240.0, (0.5 - (i / N) as f64 / 80.0) * 300.0) as f32).collect();
+        let crowns = piedmont_engine::site::Crowns { w: 60, h: 60, data: (0..3600).map(|i| if (i / 60 + i % 60) % 5 < 2 || i % 60 > 48 { 48 } else { 0 }).collect() };
+        let t = Tile::of(key, Raster { w: N, h: N, data }, &TileFrame { bounds: [w, s, e, n], anchor }, None, Some(crowns), true).await;
+        let line = |a: [f64; 2], b: [f64; 2]| -> Vec<[f64; 2]> { (0..=20).map(|i| [0, 1].map(|k| a[k] + (b[k] - a[k]) * f64::from(i) / 20.0)).collect() };
+        let rect = |x: f64, y: f64, w: f64, d: f64| vec![[x - w / 2.0, y - d / 2.0], [x + w / 2.0, y - d / 2.0], [x + w / 2.0, y + d / 2.0], [x - w / 2.0, y + d / 2.0]];
+        let (mut roads, mut walks, mut houses, mut drives) = (vec![], vec![], vec![], vec![]);
+        for (i, y) in [-110.0, -40.0, 30.0].into_iter().enumerate() {
+            roads.push(serde_json::json!({ "id": format!("e{i}"), "name": format!("{i} Street"), "highway": "residential", "lanes": 2, "coords": line([-200.0, y], [200.0, y]) }));
+            for side in [-1.0, 1.0] {
+                walks.push(serde_json::json!({ "kind": "sidewalk", "width_m": 1.5, "coords": line([-200.0, y + side * 7.0], [200.0, y + side * 7.0]) }));
+                for k in 0..11 {
+                    let (x, y) = (-108.0 + f64::from(k) * 21.0, y + side * 20.0);
+                    houses.push(serde_json::json!({ "ring": rect(x, y, 12.0, 9.0), "area_m2": 108, "height_m": 7, "rect": { "w": 12, "d": 9, "yaw_deg": 0 }, "tags": { "building": "house" } }));
+                    if k % 3 == 0 { drives.push(serde_json::json!({ "service": "driveway", "width_m": 3, "coords": [[x + 8.0, y], [x + 8.0, y - side * 17.0]] })) }
+                }
+            }
+        }
+        for (i, x) in [-80.0, 70.0].into_iter().enumerate() { roads.push(serde_json::json!({ "id": format!("n{i}"), "name": format!("{i} Avenue"), "highway": "residential", "lanes": 2, "coords": line([x, -200.0], [x, 90.0]) })) }
+        houses.push(serde_json::json!({ "ring": rect(-20.0, 132.0, 70.0, 16.0), "area_m2": 1120, "height_m": 6, "rect": { "w": 70, "d": 16, "yaw_deg": 0 }, "tags": { "building": "retail" } }));
+        let banks = [6, 10, 14, 20, 6, 10, 14, 20].repeat(21);
+        let m = serde_json::json!({
+            "spine": { "id": "main", "name": "Main Road", "highway": "secondary", "lanes": 4, "coords": line([-200.0, 80.0], [200.0, 84.0]) },
+            "branches": roads, "sidewalks": walks, "driveways": drives, "buildings": houses,
+            "parking": [{ "kind": "surface", "surface": "asphalt", "ring": rect(-20.0, 108.0, 80.0, 28.0) }],
+            "pois": [{ "kind": "shop=books", "name": "Books", "x": -35, "y": 132 }, { "kind": "amenity=cafe", "name": "Corner Cafe", "x": 0, "y": 132 }],
+            "landuse": [{ "class": "residential", "ring": rect(0.0, -30.0, 260.0, 180.0) }, { "class": "retail", "ring": rect(-20.0, 118.0, 100.0, 60.0) }, { "class": "wood", "ring": rect(95.0, 118.0, 60.0, 60.0) }],
+            "trails": [{ "kind": "footway", "surface": "gravel", "coords": line([60.0, 95.0], [118.0, 148.0]) }],
+            "barriers": [{ "kind": "fence", "height_m": 1.6, "coords": line([-110.0, -75.0], [110.0, -75.0]) }],
+            "water": { "lines": [{ "id": "run", "width_m": 3, "bed": "gravel", "rough": "5".repeat(21), "pts": (0..21).map(|i| { let y = 90.0 + f64::from(i) * 3.0; [80.0 + 8.0 * (f64::from(i) / 3.0).sin(), y, high(84.0, y) - 1.5] }).collect::<Vec<_>>(), "banks": banks }] },
+        });
+        let part = Arc::new(piedmont_engine::part::Part::of(&m, &Default::default()));
+        let wet = Arc::new(Wet::read(&m["water"]));
+        (t, Arc::new(Town::new(Arc::new(Plan::join(&[part], [-500.0; 2], [500.0; 2]).await))), wet)
+    }
+    /// How much work each kind of thing on a tile is, in what is looked at for it (`files::looked`), and how much of that at
+    /// most between two breaths. Work and not time, so that a busy machine changes nothing. Where this fails, look first
+    /// whether what is new asks for every point what it could ask once for a tile, looks further than it means (`Ways::edge_in`),
+    /// or goes on too long without a `breath`. If it is worth its work, write the new number here and say so in the commit.
+    #[test]
+    fn a_tile_is_no_more_work_than_it_was() {
+        const MOST: f64 = 9_000.0;
+        const WAS: &[(&str, f64)] = &[("car parks", 2_432.0), ("corners", 2_223.0), ("cover", 2_608.0), ("drives", 11_720.0), ("ground", 9.0), ("houses", 36_258.0), ("lamps", 3_973.0), ("lanes", 4_802.0), ("parked cars", 4_025.0), ("photograph", 0.0), ("props", 169.0), ("roads", 327_876.0), ("rows of bays", 13_493.0), ("streams", 118_968.0), ("streets", 18_959.0), ("trails", 2_661.0), ("trees", 23_639.0), ("upkeep", 115_611.0), ("upkeep of the streets", 12.0), ("walks", 131_950.0), ("water", 628.0)];
+        let run = || {
+            Work::new(None, move |_| async move {
+                let (t, town, wet) = town().await;
+                let grove = Grove::of([-76.7, 39.0]);
+                piedmont_engine::files::slice(piedmont_engine::files::work, f64::INFINITY);
+                let before = piedmont_engine::files::long();
+                let p = piece(&t, &town, &wet, &grove, None, None, None).await;
+                assert!(p.ways.len() > 1000 && p.houses.len() > 1000 && !p.trees.is_empty() && !p.props.is_empty() && !p.water.is_empty());
+                assert!(before.is_empty());
+                piedmont_engine::files::long()
+            }).make(Ok(vec![])).finish()
+        };
+        // (on a thread of its own: what was counted before is another test's)
+        let all = std::thread::spawn(run).join().unwrap();
+        println!("{}", all.iter().map(|(k, [_, sum])| format!("(\"{k}\", {sum:.0}.0), ")).collect::<String>());
+        println!("the longest: {:?}", all.iter().map(|(k, v)| (v[0].round(), k)).max_by(|a, b| a.0.total_cmp(&b.0)));
+        let mut bad = vec![];
+        for (k, [most, sum]) in &all {
+            if *most > MOST { bad.push(format!("{k}: {most:.0} between two breaths, and no more than {MOST:.0} should be")) }
+            let was = WAS.iter().find(|w| w.0 == *k).map_or(0.0, |w| w.1);
+            if *sum > was * 1.15 + 200.0 { bad.push(format!("{k}: {sum:.0}, which was {was:.0}")) }
+        }
+        let sum = |i: &mut dyn Iterator<Item = f64>| i.sum::<f64>();
+        let (now, was) = (sum(&mut all.values().map(|v| v[1])), sum(&mut WAS.iter().map(|w| w.1)));
+        if now < was * 0.7 { bad.push(format!("all of it is {now:.0} and was {was:.0}: that is much better, and the numbers here should say so")) }
+        assert!(bad.is_empty(), "a tile takes more work than it did:\n{}", bad.join("\n"));
+    }
+    /// s: what this thread has had of a processor
+    fn own_time() -> f64 { let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 }; unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t) }; t.tv_sec as f64 + t.tv_nsec as f64 / 1e9 }
     /// Every piece of a real map, and the longest that any goes on without a breath: a page has a few milliseconds.
     #[test]
     #[ignore = "reads a baked map; says how long each piece takes"]
@@ -419,6 +498,8 @@ mod timing {
         let grove = Arc::new(Grove::of(s.place));
         let (mut most, mut sums) = (0f64, [(0, 0.0, 0.0); 2]);
         let mut card = BTreeMap::new();
+        // a number each for all that lies in the streets, the ground, what stands about, and how much of the rest there is: the same as before where a change should change nothing
+        let mut look = [0u64; 4];
         for t in s.nearest() {
             let (t, town, laid, grove, wet) = (t.clone(), town.clone(), s.laid(t.key), grove.clone(), s.wet.clone());
             let photo = std::fs::read(format!("{map}/web/{}", t.photo.clone().unwrap_or_default())).map_err(|e| e.to_string());
@@ -432,29 +513,50 @@ mod timing {
             let mut w = Work::new(None, move |b| async move { piece(&t, &town, &wet, &grove, None, Some((b, Form::Etc)), None).await }).make(photo);
             let (all, worst, n) = run(&mut || { p = w.more(); p.is_some() });
             let p = p.unwrap();
+            {
+                let mut mix = |k: usize, v: u32| look[k] = (look[k] ^ u64::from(v)).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(29);
+                for w in &p.ways { for v in w.at { mix(0, v.to_bits()) } for v in [w.road[0], w.road[1], w.road[2], w.lane[0], w.lane[1], w.lane[3]] { mix(0, v.to_bits()) } }
+                for v in &p.way_idx { mix(0, *v) }
+                for c in &p.ground { for v in c.at { mix(1, v.to_bits()) } for v in c.n { mix(1, v as u32) } }
+                for v in &p.idx { mix(1, *v) }
+                for c in &p.props { for r in c.m { for v in r { mix(2, v.to_bits()) } } }
+                mix(3, p.trees.len() as u32); mix(3, p.houses.len() as u32); mix(3, p.feet.len() as u32); mix(3, p.lamps.len() as u32);
+            }
             let size = |l: &[Level]| l.iter().map(|l| l.rgba.len()).sum::<usize>();
             for (k, n) in [("ground", p.ground.len() * 28 + p.idx.len() * 4), ("ways", p.ways.len() * 56 + p.way_idx.len() * 4), ("houses", p.houses.len() * 64 + p.house_idx.len() * 4), ("trees", p.trees.len() * 24), ("water", p.water.len() * 36), ("photo", p.photo.as_ref().map_or(0, |p| size(&p.levels))), ("cover", p.cover.as_deref().map_or(0, size))] { *card.entry(k).or_insert(0) += n }
             let sum = &mut sums[usize::from(fine)]; *sum = (sum.0 + 1, sum.1 + first.0, sum.2 + all);
             if fine || worst.0 > 4.0 || first.1.0 > 4.0 { println!("{key:?} {} plan {:.1} ms, the longest {:.1}; {all:.1} ms in {n} breaths, the longest {:.1} (the {}th, {}); {} corners of streets, {} of houses, {} trees", if fine { "fine" } else { "coarse" }, first.0, first.1.0, worst.0, worst.1, worst.2, p.ways.len(), p.houses.len(), p.trees.len()) }
             most = most.max(worst.0).max(first.1.0);
         }
-        // (once more without a stop, for what the time goes into)
+        // Once more without a stop, for what the time goes into: this thread's own time, which others on the machine do not add to, and the least of five.
         for fine in [false, true] {
-            let clock = || { thread_local!(static T: Instant = Instant::now()); T.with(|t| t.elapsed().as_secs_f64()) };
-            let was = piedmont_engine::files::long();
-            for t in s.nearest().into_iter().filter(|t| t.fine == fine).take(8) {
-                let Some(town) = town.clone() else { continue };
-                piedmont_engine::files::slice(clock, f64::INFINITY);
-                let photo = std::fs::read(format!("{map}/web/{}", t.photo.clone().unwrap_or_default())).map_err(|e| e.to_string());
-                let (t, grove, wet) = (t.clone(), grove.clone(), s.wet.clone());
-                Work::new(None, move |b| async move { piece(&t, &town, &wet, &grove, None, Some((b, Form::Etc)), None).await }).make(photo).finish();
+            let mut least: BTreeMap<&str, [f64; 2]> = BTreeMap::new();
+            for _ in 0..5 {
+                let mut now: BTreeMap<&str, [f64; 2]> = BTreeMap::new();
+                for t in s.nearest().into_iter().filter(|t| t.fine == fine).take(8) {
+                    let photo = std::fs::read(format!("{map}/web/{}", t.photo.clone().unwrap_or_default())).map_err(|e| e.to_string());
+                    let (t, town, laid, grove, wet) = (t.clone(), town.clone(), s.laid(t.key), grove.clone(), s.wet.clone());
+                    now = std::thread::spawn(move || {
+                        piedmont_engine::files::slice(own_time, f64::INFINITY);
+                        Work::new(None, move |b| async move {
+                            piedmont_engine::files::doing("plan");
+                            let town = match (town, laid) { (Some(t), _) => t, (_, Some((parts, lo, hi))) => Arc::new(Town::new(Arc::new(Plan::join(&parts, lo, hi).await))), _ => return };
+                            piece(&t, &town, &wet, &grove, None, Some((b, Form::Etc)), None).await;
+                        }).make(photo).finish();
+                        for (k, v) in piedmont_engine::files::long() { let e = now.entry(k).or_default(); *e = [e[0].max(v[0]), e[1] + v[1]] }
+                        now
+                    }).join().unwrap();
+                }
+                for (k, v) in now { let e = least.entry(k).or_insert([f64::MAX; 2]); *e = [e[0].min(v[0]), e[1].min(v[1])] }
             }
-            let mut sums: Vec<_> = piedmont_engine::files::long().into_iter().map(|(k, v)| (k, v[1] - was.get(k).map_or(0.0, |w| w[1]))).collect();
-            sums.sort_by(|a, b| b.1.total_cmp(&a.1));
-            println!("up to eight, {}: {sums:.1?}", if fine { "fine" } else { "coarse" });
+            let mut all: Vec<_> = least.into_iter().collect();
+            all.sort_by(|a, b| b.1[1].total_cmp(&a.1[1]));
+            println!("OWN up to eight, {}: {:.0} ms", if fine { "fine" } else { "coarse" }, all.iter().map(|a| a.1[1]).sum::<f64>());
+            for (k, [most, sum]) in all { println!("OWN   {k:<24} {sum:7.1} ms, the longest step {most:5.1}") }
         }
         println!("coarse, then fine: how many, their plans and the rest, ms: {sums:.0?}");
         println!("the longest breath: {most:.1} ms");
+        println!("streets, ground, things and the rest: {look:x?}");
         println!("kB on the card: {:?}", card.iter().map(|(k, n)| (k, n / 1000)).collect::<Vec<_>>());
     }
     /// A drive along a real street with all that stands beside it, as a page drives: nothing is waited for.
