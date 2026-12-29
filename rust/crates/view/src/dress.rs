@@ -692,6 +692,49 @@ mod timing {
         println!("PAVING some: {some:?}");
         assert!(std::env::var("COUNT").is_ok() || on.iter().sum::<usize>() == 0, "trees on paving: {on:?}");
     }
+    /// How far short of its road a drive ends, over all of a map's drives near five places: those the map has, and those the engine lays.
+    #[test]
+    #[ignore = "reads a baked map; says how many drives end before their road"]
+    fn every_drive_reaches_its_road() {
+        let map = std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/crofton-md".into());
+        let mut s = piedmont_os::site(std::path::Path::new(&map)).unwrap();
+        // up to so many metres short, and further
+        const TO: [f64; 7] = [0.05, 0.5, 1.0, 2.0, 4.0, 8.0, f64::MAX];
+        let (mut seen, mut had, mut made, mut some) = (std::collections::HashSet::new(), [0usize; 7], [0usize; 7], vec![]);
+        for at in [[0.0, 0.0], [600.0, 0.0], [-600.0, 0.0], [0.0, 600.0], [0.0, -600.0]] {
+            s.settle(at[0], at[1]);
+            let small = (!s.pieces()).then(|| Arc::new(Town::new(s.plan.clone())));
+            for t in s.nearest().into_iter().filter(|t| t.fine).cloned().collect::<Vec<_>>() {
+                let laid = s.laid(t.key);
+                let town = match (small.clone(), laid) { (Some(t), _) => t, (_, Some((parts, lo, hi))) => Work::new(None, move |_| async move { Arc::new(Town::new(Arc::new(Plan::join(&parts, lo, hi).await))) }).make(Ok(vec![])).finish(), _ => continue };
+                let plan = &town.plan;
+                let short = |p: [f64; 2]| plan.roads.edge(p[0], p[1], |_| true).map_or(f64::MAX, |h| h.d);
+                let key = |p: [f64; 2]| p.map(|v| (v * 10.0).round() as i64);
+                for (i, r) in plan.paths.iter().enumerate().filter(|(_, r)| r.name == "driveway") {
+                    let (a, b) = (r.line[0], r.line[r.line.len() - 1]);
+                    let (da, db) = (short(a), short(b));
+                    let (p, d) = if da < db { (a, da) } else { (b, db) };
+                    if t.ground(p[0], p[1]).is_none() || !seen.insert(key(p)) { continue }
+                    // (one that comes off a lane, another drive or a car park has no road to reach)
+                    let joins = plan.paths.iter().enumerate().any(|(k, o)| k != i && o.line.windows(2).any(|w| { let v = [w[1][0] - w[0][0], w[1][1] - w[0][1]]; let u = (((p[0] - w[0][0]) * v[0] + (p[1] - w[0][1]) * v[1]) / (v[0] * v[0] + v[1] * v[1]).max(1e-9)).clamp(0.0, 1.0); (p[0] - w[0][0] - v[0] * u).long(p[1] - w[0][1] - v[1] * u) < o.half + 0.3 })) || plan.lots.iter().any(|l| l.has(p[0], p[1]));
+                    if joins { continue }
+                    let k = TO.iter().position(|t| d <= *t).unwrap();
+                    had[k] += 1;
+                    if (2..6).contains(&k) && some.len() < 8 { some.push(([p[0].round(), p[1].round()], (d * 10.0).round() / 10.0)) }
+                }
+                for (i, b) in plan.buildings.iter().enumerate() {
+                    if t.ground(b.mid[0], b.mid[1]).is_none() { continue }
+                    let Some(d) = &town.house(i).drive else { continue };
+                    let p = [d.line[0][0], -d.line[0][1]];
+                    if !seen.insert(key(p)) { continue }
+                    let on = plan.paths.line(p[0], p[1], 6.0).is_some_and(|h| h.to < plan.paths[h.who].half + 0.3) || plan.lots.iter().any(|l| l.has(p[0], p[1]));
+                    if !on { made[TO.iter().position(|t| short(p) <= *t).unwrap()] += 1 }
+                }
+            }
+        }
+        println!("DRIVES {}: short by up to 0.05, 0.5, 1, 2, 4, 8 m and more: the map's {had:?}, the engine's own {made:?}", map.rsplit('/').next().unwrap());
+        println!("DRIVES some: {some:?}");
+    }
     /// A drive along a real street with all that stands beside it, as a page drives: nothing is waited for.
     #[test]
     #[ignore = "drives on a baked map"]
