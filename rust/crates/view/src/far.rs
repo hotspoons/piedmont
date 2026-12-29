@@ -73,16 +73,70 @@ async fn land(b: Result<Vec<u8>, String>, (z, x, y): Id, t: &Far, anchor: &Ancho
     Ok(out)
 }
 
-/// a photograph out of its file, as this card takes it; one that cannot be read has no sizes
+/// a photograph out of its file, as this card takes it, the north on top as the ground asks for it; one that cannot be read has no sizes
 pub(crate) async fn packed(b: &[u8], form: Form) -> Option<Photo> {
     let all = ktx2::read(b, breath).await.ok()?;
-    // (a card takes only whole blocks)
-    let form = if all[0].size.iter().all(|s| s % 4 == 0) { form } else { Form::Dots };
+    let below = ktx2::from_below(b);
+    // (a card takes only whole blocks, and only whole ones can be turned over)
+    let form = if all[0].size.iter().all(|s| s % 4 == 0) && (!below || all.iter().all(|l| l.size[1] % 4 == 0 || l.size[1] < 4)) { form } else { Form::Dots };
     let mut levels = Vec::with_capacity(all.len());
-    for l in all {
-        let rgba = match form { Form::Dots => l.dots(), Form::Etc => l.blocks.iter().flat_map(ktx2::Block::etc).collect(), Form::Bc => l.blocks.iter().flat_map(ktx2::Block::bc1).collect() };
+    for mut l in all {
+        let whole = below && l.turned();
+        let rgba = match form { Form::Dots if below && !whole => l.dots().chunks(l.size[0] as usize * 4).rev().flatten().copied().collect(), Form::Dots => l.dots(), Form::Etc => l.blocks.iter().flat_map(ktx2::Block::etc).collect(), Form::Bc => l.blocks.iter().flat_map(ktx2::Block::bc1).collect() };
         levels.push(piedmont_render::Level { size: l.size, rgba });
         breath().await;
     }
     Some(Photo { form, levels })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Red above and blue below, with white in the corner that is north and west: made with the bake's own call (bake/piedmont_bake/ktx2.py),
+    /// so its first row is the lowest.
+    #[test]
+    fn north_is_on_top() {
+        let b = include_bytes!("../../core/tests/fixtures/north.ktx2");
+        assert!(ktx2::from_below(b));
+        let p = Work::new(None, |b| async move { packed(&b.unwrap(), Form::Dots).await }).make(Ok(b.to_vec())).finish().unwrap();
+        assert_eq!(p.levels[0].size, [16, 16]);
+        // (the third is one block, and a block has one colour)
+        for l in &p.levels[..2] {
+            let [w, h] = l.size;
+            let at = |x: u32, y: u32| { let i = ((y * w + x) * 4) as usize; [l.rgba[i], l.rgba[i + 1], l.rgba[i + 2]] };
+            let (corner, above, below) = (at(0, 0), at(w - 1, 0), at(w - 1, h - 1));
+            // (in the smaller ones a block has more than one colour to hold)
+            assert!(w < 16 || corner[2] > 150 && corner[0] > 150, "{w}: {corner:?}");
+            assert!(above[0] > 150 && above[2] < 100, "{w}: {above:?}");
+            assert!(below[2] > 150 && below[0] < 100, "{w}: {below:?}");
+        }
+    }
+    /// A map's packed photographs against the plain ones they were made from: how many blocks of eight by eight dots are another colour, in every size.
+    #[test]
+    #[ignore = "reads all photographs of a baked map"]
+    fn packed_photographs_are_what_they_were() {
+        let map = std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/crofton-md".into());
+        let mut all: Vec<_> = std::fs::read_dir(format!("{map}/web/pyr")).unwrap().flatten().filter_map(|d| std::fs::read_dir(d.path()).ok()).flat_map(|d| d.flatten().map(|f| f.path())).filter(|p| p.extension().is_some_and(|e| e == "ktx2") && p.with_extension("jpg").exists()).collect();
+        all.sort();
+        let (mut wrong, mut seen) = (vec![], 0);
+        for p in &all {
+            let (plain, b) = (image::open(p.with_extension("jpg")).unwrap().to_rgb8(), std::fs::read(p).unwrap());
+            let levels = Work::new(None, |b| async move { packed(&b.unwrap(), Form::Dots).await }).make(Ok(b)).finish().expect("it can be read").levels;
+            let mut off = vec![];
+            for l in &levels[..levels.len().min(5)] {
+                let [w, h] = l.size;
+                let small = image::imageops::thumbnail(&plain, w, h);
+                let mean = |of: &dyn Fn(u32, u32, usize) -> f64, x: u32, y: u32| [0, 1, 2].map(|c| (0..64).map(|i| of((x + i % 8).min(w - 1), (y + i / 8).min(h - 1), c)).sum::<f64>() / 64.0);
+                off.push((0..h).step_by(8).flat_map(|y| (0..w).step_by(8).map(move |x| (x, y))).filter(|(x, y)| {
+                    seen += 1;
+                    let (a, b) = (mean(&|x, y, c| f64::from(l.rgba[((y * w + x) * 4) as usize + c]), *x, *y), mean(&|x, y, c| f64::from(small.get_pixel(x, y).0[c]), *x, *y));
+                    (0..3).any(|c| (a[c] - b[c]).abs() > 48.0)
+                }).count());
+            }
+            // (a few blocks are coarser than what they were made from; a photograph that is another, or lies another way, has hundreds)
+            if off[0] > 40 { wrong.push((p.file_name().unwrap().to_string_lossy().to_string(), off)) }
+        }
+        println!("{} of {} photographs, of {seen} blocks: {wrong:?}", wrong.len(), all.len());
+        assert!(wrong.is_empty());
+    }
 }
