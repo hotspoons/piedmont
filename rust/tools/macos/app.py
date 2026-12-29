@@ -49,8 +49,8 @@ spec = importlib.util.spec_from_file_location("licences", Path(__file__).resolve
 licences = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(licences)
 spec = importlib.util.spec_from_file_location("private", Path(__file__).resolve().parents[1] / "private.py")
-private = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(private)
+guard = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(guard)
 
 RUST = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
@@ -58,7 +58,7 @@ README = HERE / "README.txt"
 # (a Mac knows an app by this, its settings and its permissions with it: choose it before the first release and keep it)
 ID = os.environ.get("APP_ID", "game.piedmont.engine")
 TARGET = "aarch64-apple-darwin"
-MAKER = private.MAKER
+MAKER = guard.MAKER
 RIGHTS = f"Copyright 2026 {MAKER}. Apache License 2.0"
 # V8 and wasmtime write machine code as they run, which the hardened runtime forbids to whoever does not ask
 MAY = {"com.apple.security.cs.allow-jit": True, "com.apple.security.cs.allow-unsigned-executable-memory": True}
@@ -363,7 +363,7 @@ def main() -> None:
     app, name = o.out / "Piedmont.app", "Piedmont-macos-arm64"
     examine(target / TARGET / o.profile / "piedmont")
     bundle(target / TARGET / o.profile / "piedmont", app, os.environ.get("VERSION", "0.1.0"), [Path(m) for m in (o.map or [RUST.parent / "data" / "sites" / n for n in MAPS]) if m])
-    private.search(app)
+    guard.search(app)
     with tempfile.TemporaryDirectory() as tmp:
         s = Signer(Path(tmp), o.sign)
         s.app(app)

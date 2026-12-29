@@ -61,8 +61,22 @@ impl Beds {
     /// every stream within reach, each at its nearest place, the nearest first
     pub fn around(&self, x: f64, z: f64) -> Vec<Near> { self.cells.get(&(cell(x), cell(z))).map_or(vec![], |c| self.those(c, x, z)) }
     fn those(&self, c: &Square, x: f64, z: f64) -> Vec<Near> {
-        let mut out: Vec<Near> = vec![];
+        // (each line's nearest stretch first, and all the rest of it only of those)
+        let mut best: Vec<(u32, u32, f64)> = vec![];
+        crate::files::looked(1 + c.runs.len());
         for &(who, i) in &c.runs {
+            let (l, k) = (&self.lines[who as usize], i as usize);
+            let (a, b) = (l.pts[k], l.pts[k + 1]);
+            let (ax, az, dx, dz) = (a[0], -a[1], b[0] - a[0], a[1] - b[1]);
+            let l2 = Some(dx * dx + dz * dz).filter(|v| *v > 0.0).unwrap_or(1.0);
+            let t = (((x - ax) * dx + (z - az) * dz) / l2).clamp(0.0, 1.0);
+            let (ex, ez) = (x - ax - dx * t, z - az - dz * t);
+            let half = (a[3] + (b[3] - a[3]) * t) / 2.0;
+            if ex * ex + ez * ez >= (half + REACH) * (half + REACH) { continue }
+            let d = ex.long(ez) - half;
+            match best.iter_mut().find(|n| n.0 == who) { Some(h) => if d < h.2 { *h = (who, i, d) }, None => best.push((who, i, d)) }
+        }
+        let mut out: Vec<Near> = best.into_iter().map(|(who, i, d)| {
             let (l, k) = (&self.lines[who as usize], i as usize);
             let banks = l.banks.as_ref().unwrap();
             let (a, b) = (l.pts[k], l.pts[k + 1]);
@@ -72,25 +86,20 @@ impl Beds {
             let t = raw.clamp(0.0, 1.0);
             let (ex, ez) = (x - ax - dx * t, z - az - dz * t);
             let half = (a[3] + (b[3] - a[3]) * t) / 2.0;
-            if ex * ex + ez * ez >= (half + REACH) * (half + REACH) { continue }
             let q = ex.long(ez);
-            let d = q - half;
-            let had = out.iter().position(|n| n.line == who);
-            if had.is_some_and(|h| out[h].d <= d) { continue }
             // past the end of the line, or in the fill a culvert goes into
             let past = if raw < 0.0 && (k == 0 || banks.piped(k - 1)) { -raw } else if raw > 1.0 && (k + 2 == l.pts.len() || banks.piped(k + 2)) { raw - 1.0 } else { 0.0 };
             let len = l2.sqrt();
             let n = l.pts.len();
             let (p, r) = (l.pts[k.saturating_sub(2)], l.pts[(k + 2).min(n - 1)]);
-            let one = Near {
+            Near {
                 d, q: q / half, half, bed: banks.bed, line: who, i, t, level: a[2] + (b[2] - a[2]) * t, rough: f64::from(banks.rough.get(k).copied().unwrap_or(0)),
                 slope: (p[2] - r[2]).max(0.0) / (r[0] - p[0]).long(r[1] - p[1]).max(1e-6),
                 out: if q > 1e-6 { [ex / q, ez / q] } else { [-dz / len, dx / len] },
                 // z is south, so what is left of the flow has the other sign than on paper
                 left: dx * (z - az) - dz * (x - ax) < 0.0, whole: (1.0 - past * len / END).max(0.0),
-            };
-            match had { Some(h) => out[h] = one, None => out.push(one) }
-        }
+            }
+        }).collect();
         out.sort_by(|a, b| a.d.total_cmp(&b.d));
         out
     }
@@ -133,7 +142,7 @@ impl Beds {
             }
             v => v == 1,
         };
-        let keep = self.plan.as_ref().filter(|_| road).and_then(|p| p.kerb(x, z)).map_or(0.0, |d| (1.0 - (d - 0.4) / 2.0).clamp(0.0, 1.0));
+        let keep = self.plan.as_ref().filter(|_| road).and_then(|p| p.kerb_in(x, z, 2.4)).map_or(0.0, |d| (1.0 - (d - 0.4) / 2.0).clamp(0.0, 1.0));
         h + sum / by * (1.0 - keep)
     }
 }

@@ -33,6 +33,7 @@ pub mod stand;
 pub mod plan;
 pub mod reach;
 pub mod race;
+pub mod stunts;
 pub mod papers;
 pub mod registry;
 pub mod rides;
@@ -357,6 +358,7 @@ fn beside(site: &Site, at: [f64; 2]) -> Option<([f64; 2], f64)> { site.road_at(a
 /// The built-in subsystems, by name and order. This list is the game loop.
 fn systems(r: &mut Registry) -> Result<(), String> {
     r.add("races", 60, Rate::Frame, race::tick)?;
+    r.add("stunts.build", 61, Rate::Frame, stunts::build)?;
     r.add("looks", 880, Rate::Frame, |w, dt| if !w.paused { w.looks_on(dt) })?;
     r.add("wake", 890, Rate::Frame, |w, dt| if !w.paused { wake::tick(w, dt) })?;
     r.add("weather.tick", 900, Rate::Frame, |w, dt| { let (at, dt) = (w.camera.eye, if w.paused { 0.0 } else { dt }); w.weather.tick(w.date, dt, [at[0], at[2]], w.time); if let Some(s) = &mut w.site { s.waves.tick(weather::wind_at(&w.weather.air, 10.0), dt); s.now = w.time; s.reach_out([at[0], at[2]], w.patient) } })?;
@@ -376,13 +378,15 @@ fn systems(r: &mut Registry) -> Result<(), String> {
     r.add("site.solid", 300, Rate::Poll, |w, _| solid::solid(w, if w.patient { usize::MAX } else { solid::STEP }))?;
 
     r.add("site.doors", 310, Rate::Poll, doors::doors)?;
+    r.add("stunts.hold", 95, Rate::Step, stunts::hold)?;
     r.add("vehicle.step", 100, Rate::Step, |w, dt| {
-        let World { car: Some(car), physics, site, controls, weather, .. } = w else { return };
+        let World { car: Some(car), physics, site, controls, weather, extra, .. } = w else { return };
+        let stunts = extra.get(&TypeId::of::<stunts::Stunts>()).and_then(|s| s.downcast_ref::<stunts::Stunts>());
         car.control(*controls);
         car.weather = weather.look.grip;
         let site = site.as_ref();
         // a ramp a metre wide at the edge of the road, 0.3 m past it
-        let grip = |x: f64, y: f64, z: f64| site.and_then(|s| s.edge(x, z)).map_or(if site.is_some() { 0.0 } else { 1.0 }, |d| 1.0 - (d - 0.3).clamp(0.0, 1.0)).max(if site.is_some_and(|s| s.parked(x, z)) { 1.0 } else { 0.0 }).max(if site.is_some_and(|s| s.decks.over(x, z, 0.6).any(|d| (d.1 - y).abs() < 1.0)) { 1.0 } else { 0.0 });
+        let grip = |x: f64, y: f64, z: f64| site.and_then(|s| s.edge(x, z)).map_or(if site.is_some() { 0.0 } else { 1.0 }, |d| 1.0 - (d - 0.3).clamp(0.0, 1.0)).max(if site.is_some_and(|s| s.parked(x, z)) { 1.0 } else { 0.0 }).max(if site.is_some_and(|s| s.decks.over(x, z, 0.6).any(|d| (d.1 - y).abs() < 1.0)) || stunts.is_some_and(|s| s.on([x, -z, y])) { 1.0 } else { 0.0 });
         car.tick(physics, dt, Some(&grip));
     })?;
     r.lens("vehicle.step", Lens { sub: VEHICLE_STEP, lay: lay_car, take: take_car })?;

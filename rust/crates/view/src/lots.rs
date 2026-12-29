@@ -244,7 +244,7 @@ impl Streets<'_> {
             // (one more on either side of the tile's edge, or there would be a gap)
             if !self.mine(p) && was.is_none() { continue }
             // what is paved has it already
-            if self.plan.edge(p[0], p[1]).is_some_and(|e| e < -0.1) || self.plan.parked(p[0], p[1]) { was = None; continue }
+            if self.plan.edge_in(p[0], p[1], 0.0).is_some_and(|e| e < -0.1) || self.plan.parked(p[0], p[1]) { was = None; continue }
             // nobody has ruled the edges of a trodden way
             let half = |k: usize| if paved { r.half } else { r.half * (0.86 + 0.28 * own(r.mark() ^ (s * 0.5).round() as usize * 7 ^ k)) };
             let (l, h) = (half(1), half(2));
@@ -279,7 +279,7 @@ impl Streets<'_> {
             if i % 8 == 0 { breath().await }
             if !self.mine(p) && was.is_none() { continue }
             let Some((y, up)) = level(i) else { was = None; continue };
-            let road = !up && self.plan.edge(p[0], p[1]).is_some_and(|e| e < 0.3);
+            let road = !up && self.plan.edge_in(p[0], p[1], 0.3).is_some_and(|e| e < 0.3);
             let across = |o: f64| [p[0] - d[1] * o, p[1] + d[0] * o];
             let foot = |me: &Self, o: f64| if up { y } else { me.high(across(o)).unwrap_or(y) } - 0.12;
             let top = y + if road { -0.2 } else { 0.13 };
