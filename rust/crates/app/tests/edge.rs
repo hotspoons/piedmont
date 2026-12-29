@@ -84,7 +84,7 @@ fn a_car_drives_on_over_the_last_of_the_ground() {
         let way = i as f64 * std::f64::consts::FRAC_PI_2;
         let to = [way.sin(), -way.cos()];
         // how much the ground steps where one kind goes over into the other, all along that side
-        let (mut steps, mut none) = (vec![], 0);
+        let (mut steps, mut none, mut seams) = (vec![], 0, vec![]);
         for k in -20..=20 {
             let along = f64::from(k) / 21.0 * half[(i + 1) % 4];
             let p = |out: f64| [mid[0] + to[0] * (half[i] + out) - to[1] * along, mid[1] + to[1] * (half[i] + out) + to[0] * along];
@@ -92,10 +92,15 @@ fn a_car_drives_on_over_the_last_of_the_ground() {
             g.world.site.as_mut().unwrap().settle(q[0], q[1]);
             let hs: Vec<Option<f64>> = (-20..700).map(|m| { let q = p(f64::from(m) * 2.0); g.world.ground(q[0], q[1]) }).collect();
             none += hs.iter().filter(|h| h.is_none()).count();
+            // (where the own ground ends: there and only there is the outer one asked)
+            let own = |p: [f64; 2]| g.world.site.as_ref().unwrap().tiles.values().any(|t| t.ground(p[0], p[1]).is_some());
+            if let Some(m) = (-20..700).find(|m| !own(p(f64::from(*m) * 2.0))) { let m = (m + 20) as usize; if m > 0 { seams.push((hs[m].unwrap() - hs[m - 1].unwrap()).abs()) } }
             steps.push(hs.windows(2).filter_map(|w| Some((w[0]? - w[1]?).abs())).fold(0.0, f64::max));
         }
         steps.sort_by(f64::total_cmp);
         println!("{}: the steepest 2 m along 41 lines out over the edge: {:.2} m in the middle, {:.2} and {:.2} at most; {none} places without ground", ["north", "east", "south", "west"][i], steps[20], steps[39], steps[40]);
+        seams.sort_by(f64::total_cmp);
+        println!("   and right where they meet: {} lines, {:.2} m in the middle, {:.2} at most", seams.len(), seams[seams.len() / 2], seams[seams.len() - 1]);
         assert_eq!(none, 0);
         // a little before the last of its own ground, and out
         let a = [mid[0] + to[0] * (half[i] - 100.0), mid[1] + to[1] * (half[i] - 100.0)];

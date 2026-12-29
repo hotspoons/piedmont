@@ -19,6 +19,8 @@ if [ -z "$WHAT" ]; then
   [ -n "$WHAT" ] || { echo "no crate was changed"; exit 0; }
   echo "changed: $WHAT"
 fi
+# (the page is another target, which the tests do not build: that it compiles is seen here)
+if rustup target list --installed 2>/dev/null | grep -q wasm32-unknown-unknown; then cargo check -q -j "${JOBS:-16}" --target wasm32-unknown-unknown -p piedmont-web; fi
 case " $WHAT " in *" all "*) exec cargo nextest run -j "${JOBS:-16}" --build-jobs "${JOBS:-16}" "$@" ;; esac
 E=
 for c in $WHAT; do n=$(sed -n 's/^name = "\(.*\)"/\1/p' "crates/$c/Cargo.toml" | head -1); E="$E${E:+ | }rdeps(=$n)"; done

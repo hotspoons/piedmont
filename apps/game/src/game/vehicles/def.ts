@@ -334,6 +334,8 @@ export interface VehicleDef {
   places?: {
     /** Its share of the traffic, where the everyday cars together are 100. For the car model. */
     traffic?: number
+    /** How much of its share of the traffic there is on roads of 80 km/h and faster: 0 is none, 2 is twice as much. Left out: as much as on any other road. */
+    fast?: number
     /** Its share of the cars parked at the kerb and in lots, where the everyday cars together are 100. For what goes on the ground. */
     parked?: number
     /** Its share of the boats at the shores. The built-in boats together are 7. */
