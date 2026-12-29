@@ -223,7 +223,7 @@ impl Page {
     pub fn maps(&mut self, list: &str) {
         let v: serde_json::Value = serde_json::from_str(list).unwrap_or_default();
         let one = |s: &serde_json::Value| s["layers"].as_array().is_none_or(|l| l.iter().any(|l| l == "pyramid")).then(|| s["slug"].as_str().map(String::from)).flatten();
-        let mut all: Vec<_> = v["sites"].as_array().into_iter().flatten().filter_map(one).map(|m| (m.clone(), m)).collect();
+        let mut all: Vec<_> = v["sites"].as_array().into_iter().flatten().filter_map(one).collect();
         all.sort();
         self.menu.know(all);
     }

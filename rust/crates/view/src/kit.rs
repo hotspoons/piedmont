@@ -1,7 +1,7 @@
 //! The shapes of what stands about a street, each made once (`world/furniture.ts`, `world/streetkit.ts`, `world/signs.ts`,
 //! much abridged). x is to the right of whoever looks a thing in the face, y up, and z towards them; metres.
 use crate::props::Shape;
-use font8x8::{UnicodeFonts, BASIC_FONTS, LATIN_FONTS};
+use crate::letters::Signs;
 use piedmont_render::Shapes;
 use std::collections::HashMap;
 
@@ -55,31 +55,12 @@ impl Shape<'_> {
     fn back(&mut self, ring: &[P], z: f64) { let f: Vec<S> = ring.iter().rev().map(|p| [p[0], p[1], z]).collect(); self.face(&f, ZINC) }
     /// words, in the middle at `m`, `h` high
     fn words(&mut self, s: &str, m: P, h: f64, z: f64, tint: S) {
-        let dot = h / 7.0;
-        let wide = s.len() as f64 * 6.0 - 1.0;
-        for (i, c) in s.chars().enumerate() { for (y, row) in glyph(c).iter().enumerate() {
-            let mut x = 0;
-            while x < 5 {
-                if row >> (4 - x) & 1 == 0 { x += 1; continue }
-                let from = x;
-                while x < 5 && row >> (4 - x) & 1 == 1 { x += 1 }
-                let at = |v: usize| m[0] + ((i * 6 + v) as f64 - wide / 2.0) * dot;
-                let (top, low) = (m[1] + (3.5 - y as f64) * dot, m[1] + (2.5 - y as f64) * dot);
-                self.plate(&[[at(from), low], [at(x), low], [at(x), top], [at(from), top]], z, tint);
-            }
-        } }
+        let cut: Vec<_> = s.chars().filter_map(|c| SIGNS.with(|s| s.cut(c))).collect();
+        let mut x = m[0] - cut.iter().map(|c| c.1).sum::<f64>() * h / 2.0;
+        for (pieces, wide) in cut { for q in pieces { self.plate(&q.map(|p| [x + p[0] * h, m[1] + (p[1] - 0.5) * h]), z, tint) } x += wide * h }
     }
 }
-/// five dots by seven
-fn glyph(c: char) -> [u8; 7] {
-    match c {
-        'S' => [15, 16, 16, 14, 1, 1, 30], 'T' => [31, 4, 4, 4, 4, 4, 4], 'O' | '0' => [14, 17, 17, 17, 17, 17, 14], 'P' => [30, 17, 17, 30, 16, 16, 16], 'E' => [31, 16, 16, 30, 16, 16, 31], 'D' => [30, 17, 17, 17, 17, 17, 30],
-        'L' => [16, 16, 16, 16, 16, 16, 31], 'I' => [14, 4, 4, 4, 4, 4, 14], 'M' => [17, 27, 21, 21, 17, 17, 17], 'Y' => [17, 17, 10, 4, 4, 4, 4], 'C' => [14, 17, 16, 16, 16, 17, 14], 'H' => [17, 17, 17, 31, 17, 17, 17], 'X' => [17, 17, 10, 4, 10, 17, 17],
-        'N' => [17, 25, 21, 19, 17, 17, 17], 'U' => [17, 17, 17, 17, 17, 17, 14], 'B' => [30, 17, 17, 30, 17, 17, 30],
-        '1' => [4, 12, 4, 4, 4, 4, 14], '2' => [14, 17, 1, 2, 4, 8, 31], '3' => [31, 2, 4, 2, 1, 17, 14], '4' => [2, 6, 10, 18, 31, 2, 2], '5' => [31, 16, 30, 1, 1, 17, 14], '6' => [6, 8, 16, 30, 17, 17, 14],
-        _ => [0; 7],
-    }
-}
+thread_local! { static SIGNS: Signs = Signs::default() }
 fn round(m: P, r: f64, n: usize, turn: f64) -> Vec<P> { (0..n).map(|k| { let (s, c) = ((k as f64 + turn) * std::f64::consts::TAU / n as f64).sin_cos(); [m[0] + c * r, m[1] + s * r] }).collect() }
 fn rect(m: P, w: f64, h: f64) -> Vec<P> { vec![[m[0] - w / 2.0, m[1] - h / 2.0], [m[0] + w / 2.0, m[1] - h / 2.0], [m[0] + w / 2.0, m[1] + h / 2.0], [m[0] - w / 2.0, m[1] + h / 2.0]] }
 
@@ -88,7 +69,7 @@ fn rect(m: P, w: f64, h: f64) -> Vec<P> { vec![[m[0] - w / 2.0, m[1] - h / 2.0],
 pub struct Kit {
     pub rocks: [u32; 4], pub stop: u32, pub give_way: u32, pub school: u32, pub school_end: u32, pub exit: u32, pub limits: Vec<(u8, u32)>, pub mast: u32, pub arm: u32, pub head: u32, pub lens: u32,
     pub bench: u32, pub bin: u32, pub hydrant: u32, pub bus_stop: u32, pub shelter: u32, pub bollard: u32, pub rack: u32, pub table: u32, pub flagpole: u32, pub fountain: u32, pub post_box: u32, pub machine: u32, pub clock: u32, pub stone: u32,
-    /** a street sign's post, its plate a metre each way, and its letters: a metre high, from their left, with how wide each is */ pub pole: u32, pub blade: u32, pub letters: HashMap<char, (u32, f64)>,
+    /** a street sign's post, its plate a metre each way, and its letters: capitals a metre high, with how wide each is; no shape: nothing to draw */ pub pole: u32, pub blade: u32, pub letters: HashMap<char, (u32, f64)>,
     /** two metres of each kind of `Run` */ pub runs: [u32; 8],
 }
 /// how high a signal's arm is, and the middle of its head under it
@@ -196,23 +177,10 @@ pub fn kit(s: &mut Shapes, rocks: [u32; 4]) -> Kit {
     k.stone = one(s, |o| { o.finish = [190, 0, 0]; o.block([-0.7, -0.3, -0.45], [0.7, 0.25, 0.45], CONCRETE); o.block([-0.5, 0.25, -0.2], [0.5, 1.35, 0.2], [0.27, 0.26, 0.25]); o.finish = [90, 180, 0]; o.plate(&rect([0.0, 0.85], 0.7, 0.5), 0.205, [0.12, 0.08, 0.04]) });
     k.pole = one(s, |o| { o.finish = [120, 120, 0]; o.block([-0.0275, -0.4, -0.0275], [0.0275, POLE_HIGH + 0.02, 0.0275], ZINC); o.block([-0.011, POLE_HIGH, -0.011], [0.011, POLE_HIGH + 0.59, 0.011], ZINC) });
     k.blade = one(s, |o| { (o.finish, o.slot) = ([130, 0, 0], 1); o.block([-0.5; 3], [0.5; 3], WHITE) });
-    k.letters = (33u8..127).map(char::from).chain('\u{c0}'..='\u{ff}').filter_map(|c| {
-        let rows = BASIC_FONTS.get(c).or_else(|| LATIN_FONTS.get(c))?;
-        let all = rows.iter().fold(0, |a, r| a | r);
-        if all == 0 { return None }
-        let (from, to) = (all.trailing_zeros(), 8 - all.leading_zeros());
-        Some((c, (one(s, |o| {
-            o.finish = [130, 0, 0];
-            for (y, row) in rows.iter().enumerate() {
-                let mut b = 0;
-                while b < 8 {
-                    let n = (row >> b).trailing_ones();
-                    let at = |v: u32| (f64::from(v) - f64::from(from)) / 7.0;
-                    if n > 0 { let (top, low) = ((7.0 - y as f64) / 7.0, (6.0 - y as f64) / 7.0); o.plate(&[[at(b), low], [at(b + n), low], [at(b + n), top], [at(b), top]], 0.0, [0.52, 0.52, 0.5]) }
-                    b += n + 1;
-                }
-            }
-        }), f64::from(to - from) / 7.0)))
+    // (a space is as wide as it is, and nothing to draw)
+    k.letters = (32u8..127).map(char::from).chain('\u{c0}'..='\u{ff}').chain(['\u{2019}', '\u{2013}', '\u{bd}']).filter_map(|c| {
+        let (pieces, wide) = SIGNS.with(|s| s.cut(c))?;
+        Some((c, (if pieces.is_empty() { 0 } else { one(s, |o| { o.finish = [130, 0, 0]; for q in &pieces { o.plate(q, 0.0, [0.52, 0.52, 0.5]) } }) }, wide)))
     }).collect();
     // two metres of what runs along the ground, a metre high: x from 0 to 1, drawn out to where the next begins
     let run = |s: &mut Shapes, f: &dyn Fn(&mut Shape)| one(s, |o| { o.finish = [190, 0, 0]; f(o) });

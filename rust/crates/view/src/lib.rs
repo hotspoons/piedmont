@@ -14,6 +14,7 @@ mod kit;
 mod props;
 mod pylon;
 pub mod hud;
+mod letters;
 mod menu;
 pub mod light;
 pub mod map;
@@ -37,7 +38,7 @@ pub fn eye(c: &Camera) -> Eye { Eye { eye: c.eye, at: c.at, up: c.up, fov: c.fov
 /// what is written on a picture besides what the world itself says: what somebody was told, oldest first, and a box of lines on the right
 #[derive(Clone, Copy, Default)]
 pub struct Words<'a> { pub news: &'a [String], pub panel: &'a [String], pub menu: Option<&'a Menu>, /** dots at the left of the last lines that are somebody else's: the small map's */ pub aside: f32 }
-pub use menu::{Ask, Menu, Settings};
+pub use menu::{ours, Ask, Menu, Settings};
 pub use map::Atlas;
 /// One picture of the world, with words on it; none: nothing at all is written. `dt`: seconds since the last; none: this one stands alone.
 #[allow(clippy::too_many_arguments)]
@@ -59,7 +60,7 @@ pub fn draw(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &World, words: Option<&Wor
     let (mut all, (mut lamps, own), signals) = (things(w), lights(w), props::signals(w));
     all.extend(signals.0);
     lamps.extend(signals.1);
-    s.draw(g, &Shot { eye: c, sky: &sky, clouds: Some(&clouds), weather, still: dt.is_none(), blocks: &blocks(w), things: &all, lamps: &lamps, own: (own, w.lit() as f32), rects: &words.map_or(vec![], |n| hud::page(w, n, size)), seconds: w.time, sea: w.site.as_ref().filter(|s| s.sea).map(|_| [SEA as f32, SEEN]), dry: &tunnels::dry(w), holes: holes.as_deref(), ground: &|x, z| w.ground(x, z) }, to, size)
+    hud::with(w, words, size, |rects, letters| s.draw(g, &Shot { eye: c, sky: &sky, clouds: Some(&clouds), weather, still: dt.is_none(), blocks: &blocks(w), things: &all, lamps: &lamps, own: (own, w.lit() as f32), rects, letters, seconds: w.time, sea: w.site.as_ref().filter(|s| s.sea).map(|_| [SEA as f32, SEEN]), dry: &tunnels::dry(w), holes: holes.as_deref(), ground: &|x, z| w.ground(x, z) }, to, size))
 }
 
 /// the last things somebody was told, each for a few seconds

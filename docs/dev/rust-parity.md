@@ -208,6 +208,47 @@ Each is nearly alone in its files.
 | Levels: start points, goals, zones, people, pick-ups, looks | `game/world/level.ts`, `points.ts`, `session/ecsconfig.ts`, `objectives.ts` | Missing | L | new `engine/level.rs`, `script/lib.rs` |
 | Detail levels, and a governor that holds the frame rate | `session/detail.ts`, `governor.ts` | Missing: one level | M | `view/lib.rs`, `render/scene.rs` |
 
+## Worlds that touch
+
+`docs/dev/joining-maps.md` (it comes with look/bridges) was measured over more maps and says what the bake could do.
+
+A wish for after this list: neighbouring maps are loaded side by side and joined at their edges while the game runs, with nothing baked again. This is what is there, what is missing, and what new code must not do.
+
+### What the maps say today
+
+Measured on odenton-md with gambrills-md and with crofton-world, which overlap.
+
+- **Each map is its own flat plane.** `frame.anchor` gives a longitude, latitude and height, and every coordinate is metres east, north and up from there. The plane touches the earth at the anchor, so the same crossing is up to 3.4 m higher in one map than in the other.
+- **The move from one plane to the other is exact and rigid.** Through earth-centred coordinates (WGS 84), 373 and 374 shared crossings land within 0.17 m of each other on the flat. In height half of them agree within 0.01 m, and the worst is 0.33 m off. A shift alone is not enough: the planes tilt by about 1 mm in a metre and turn by up to 0.4 m in a kilometre.
+- **Ground tiles are shared already.** The pyramid is one grid over the whole earth, so two maps name the same tile the same way: 64 finest tiles for odenton-md and gambrills-md, 72 for odenton-md and crofton-world. What is in the tile can differ, since each map grades the ground for its own roads.
+- **Roads are partly shared.** `r` ids come from OpenStreetMap ways, so the same road has the same id in both maps, but it can be cut at another place and then has another length and another start. A crossing carries its OpenStreetMap node (`junctions[].node`, `intersections.list[].nodes`), and that number is the same everywhere.
+- **Square-kilometre cells (`vt`) are not shared.** They are counted from each map's own anchor.
+
+### What the format needs
+
+| Need | Why | Can it be had without a rebake |
+|---|---|---|
+| The anchor with its height, and the word `enu` | To move one map onto another | It is there |
+| Ids that hold across maps | Houses, signs, water and signals are named by their place in a list; roads repeat | Yes: the engine puts the map's name in front. A road in both maps is the same if way and node agree |
+| The node at each end of a road that is cut at the edge | A car must find the road that goes on. Today a cut end has no node | Mostly: match the cut end with the other map's road of the same way, nearest point. Writing the node, or the way with the distance along it, makes it certain |
+| Who owns a place | Houses, trees, signs and traffic must not stand twice where maps overlap | Yes, by a rule: a tile belongs to the map whose anchor is nearest, and a thing to the tile its middle is in. It needs an outline of what was really baked, not only `bbox` |
+| Heights that agree at the edge | Else there is a step in the ground and the road | Partly: the engine can blend over the last tile. A border strip graded from both maps' roads would be better, with a mark (`grade_rev`) that says both have it |
+| One water level | A lake or river over the edge has a level from each map | Yes, if the owner of the larger part decides. An id from OpenStreetMap on the water would make it certain |
+| A list of neighbours | To know what to fetch before the player gets there | A small file beside the maps: name, anchor, outline, version |
+
+### What new code must keep to
+
+- Nothing takes the origin for the middle of the only world. Places are kept with their map, or in the session's frame, and the change is made in one function.
+- The session's frame is the first map's plane. Other maps get one matrix. Down differs by 1 mm in a metre, which nobody feels, so physics keeps one gravity. Far from the first anchor (some 50 km) the frame must move with the player, for the tilt and for the precision of 32-bit numbers.
+- Keys of caches, saved places, damage and network messages hold the map's name with the id.
+- `Site`, `Roads`, `Plan` and the water are one per map. Whoever asks for the ground, a road or the water asks one place, which picks the map. They do not reach into the one `Site`.
+- The memory budget is for the session, not for a map.
+- A place goes to other players as longitude, latitude and height, or with the name of the map.
+
+### In what order
+
+1. The frame, and two maps drawn side by side, each tile once. 2. Heights blended, and physics over the edge. 3. Road graphs joined, then traffic and lights. 4. Water. 5. Neighbours fetched ahead and dropped behind.
+
 ## Not to be ported as things stand
 
 The editor (`editor/`, 33,000 lines), the agent in it (`agent/`), and WebGL under WebGPU (`gpu/`). They are tools of the page and stay there. Whether any of it ever moves is the owner's to say.

@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import json
 import math
 import os
 import plistlib
@@ -41,7 +42,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import link  # noqa: E402
 
 RUST = Path(__file__).resolve().parents[2]
-README = Path(__file__).resolve().parent / "README.txt"
+HERE = Path(__file__).resolve().parent
+README = HERE / "README.txt"
 # (a Mac knows an app by this, its settings and its permissions with it: choose it before the first release and keep it)
 ID = os.environ.get("APP_ID", "game.piedmont.engine")
 TARGET = "aarch64-apple-darwin"
@@ -118,8 +120,9 @@ The ground round the map         Photographs: ESA WorldCover Sentinel-2 composit
 """
 
 
-# what goes into the app when nobody says otherwise; the first is where a new player begins (crates/app/src/options.rs, HOME)
-MAPS = ("crofton-world", "odenton-md", "gambrills-md", "bowie-md")
+# What goes into the program when nobody says otherwise, here and on Windows; the first is where a new player begins, in the page too.
+# The engine has the names from the same file (crates/view/src/menu.rs, OURS).
+MAPS = [slug for slug, _ in json.loads((RUST / "tools" / "maps.json").read_text())]
 
 
 def bundle(exe: Path, app: Path, version: str, sites: list[Path]) -> None:
@@ -143,6 +146,9 @@ def bundle(exe: Path, app: Path, version: str, sites: list[Path]) -> None:
         (inside / "Resources" / "sites" / "CREDITS.txt").write_text(CREDITS)
     for f in ("LICENSE", "NOTICE"):
         shutil.copy(RUST.parent / f, inside / "Resources" / f)
+    for f in (RUST / "crates" / "view" / "fonts").glob("LICENSE-*.txt"):
+        shutil.copy(f, inside / "Resources" / f.name)
+    shutil.copy(README, inside / "Resources" / README.name)
     plist = {
         "CFBundleName": "Piedmont", "CFBundleDisplayName": "Piedmont", "CFBundleIdentifier": ID, "CFBundleExecutable": "piedmont", "CFBundleIconFile": "Piedmont",
         "CFBundlePackageType": "APPL", "CFBundleInfoDictionaryVersion": "6.0", "CFBundleShortVersionString": version, "CFBundleVersion": version,
@@ -215,27 +221,39 @@ def tool(name: str) -> str | None:
     return shutil.which(name, path=f"{d}{os.pathsep}{os.environ.get('PATH', '')}{os.pathsep}/usr/sbin:/sbin") if d else shutil.which(name, path=f"{os.environ.get('PATH', '')}:/usr/sbin:/sbin")
 
 
-def image(app: Path, to: Path) -> bool:
-    """An HFS+ volume with the app and a link to Applications, packed as Macs pack them; then taken apart again and compared."""
+def image(app: Path, to: Path, signed: bool) -> bool:
+    """An HFS+ volume with the app and a link to Applications in a window of its own (finder.py), packed as Macs pack them; then taken apart again and compared.
+    `signed`: macOS knows who made it, and the window has no advice for when it does not. How to open it is in the app too."""
     mkfs, hfs, dmg = tool("mkfs.hfsplus"), tool("hfsplus"), tool("dmg")
     if not (mkfs and hfs and dmg):
         print("no disk image: it needs mkfs.hfsplus (hfsprogs), and hfsplus and dmg (rust/tools/macos/tools.sh)")
         return False
+    sys.path[:0] = [str(HERE), str(Path(mkfs).parent.parent / "py"), str(Path(dmg).parent.parent / "py")]
+    import finder
+
+    name = "Piedmont"
     quiet = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
     to.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         t = Path(tmp)
         (t / "stage").mkdir()
         shutil.copytree(app, t / "stage" / app.name)
-        shutil.copy(README, t / "stage" / README.name)
+        (t / "stage" / finder.FOLDER).mkdir()
+        shutil.copy(HERE / ("window-signed.tiff" if signed else "window.tiff"), t / "stage" / finder.FOLDER / finder.PICTURE)
         os.symlink("/Applications", t / "stage" / "Applications")
         size = sum(p.stat().st_size for p in app.rglob("*") if p.is_file())
         with open(t / "volume", "wb") as f:
             f.truncate(((size * 23 // 20 >> 20) + 9) << 20)
-        run(mkfs, "-v", "Piedmont", t / "volume", **quiet)
+        run(mkfs, "-v", name, t / "volume", **quiet)
         run(hfs, "--symlinks", "clone_link", "--special-modes", "no", t / "volume", "addall", t / "stage", "/", **quiet)
+        finder.store(t / "volume", name, t / "store")
+        run(hfs, t / "volume", "add", t / "store", "/.DS_Store", **quiet)
         run(dmg, "--compression", "zlib", "--level", "9", "build", t / "volume", to, **quiet)
         run(dmg, "extract", to, t / "back", **quiet)
+        run(hfs, t / "back", "extract", "/.DS_Store", t / "store back", **quiet)
+        print(finder.check(t / "back", name, t / "store back"))
+        if keep := os.environ.get("KEEP_STORE"):
+            shutil.copy(t / "store back", keep)
         for p in sorted(app.rglob("*")):
             if p.is_file():
                 run(hfs, t / "back", "extract", "/" + str(p.relative_to(app.parent)), t / "one", **quiet)
@@ -302,7 +320,7 @@ def main() -> None:
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("--sign", action="store_true", help="with the certificate in the environment")
     a.add_argument("--bundle", action="store_true", help="do not build")
-    a.add_argument("--map", action="append", help="a map that goes into the app (those in MAPS)")
+    a.add_argument("--map", action="append", help="a map that goes into the app (those of tools/maps.json, in data/sites)")
     a.add_argument("--profile", default="release")
     a.add_argument("--jobs", default="16")
     a.add_argument("--work", type=Path, default=RUST / "target" / "macos")
@@ -327,7 +345,7 @@ def main() -> None:
         s = Signer(Path(tmp), o.sign)
         s.app(app)
         zipped(app, o.out / f"{name}.zip")
-        if image(app, o.out / f"{name}.dmg"):
+        if image(app, o.out / f"{name}.dmg", o.sign):
             s.sign(o.out / f"{name}.dmg")
             s.notarize(o.out / f"{name}.dmg")
     made = [f for f in (o.out / f"{name}.zip", o.out / f"{name}.dmg") if f.exists()]

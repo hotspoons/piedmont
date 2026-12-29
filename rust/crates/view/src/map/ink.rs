@@ -1,9 +1,8 @@
 //! What is written and marked on the map: street names, places, where to go, the player (`game/map/mapink.ts`). Marks
 //! stand upright and keep their size; the player's arrow lies on the ground, so it leans with the map.
 use super::{cells::{Name, Of, Place}, lens::{to_edge, Lens, Spot, FAR}, shapes};
-use font8x8::{UnicodeFonts, BASIC_FONTS, LATIN_FONTS};
 use piedmont_render::Ink;
-use std::{collections::HashMap, sync::OnceLock};
+use std::collections::HashMap;
 
 /// colours as a page has them, and how much of it
 pub fn rgba(c: u32, a: f32) -> [u8; 4] { [(c >> 16) as u8, (c >> 8) as u8, c as u8, (a * 255.0) as u8] }
@@ -50,37 +49,26 @@ impl Pen {
         self.stamp(s, [x, y], side, 0.0, ink, 0.0)
     }
     /// how wide a line is that is written `size` dots high
-    pub fn wide(s: &str, size: f64) -> f64 { s.chars().map(|c| columns(c).1).sum::<f64>() * size * DOT }
+    pub fn wide(s: &str, size: f64) -> f64 { s.chars().map(shapes::wide).sum::<f64>() * size * EM }
     /// a line, turned by `a` about `x`, `y`, which is at half its height
     #[allow(clippy::too_many_arguments)]
     pub fn turned(&mut self, s: &str, x: f64, y: f64, size: f64, a: f64, side: Side, ink: [u8; 4], edge: Option<(f64, [u8; 4])>) {
-        let (dot, (sin, cos)) = (size * DOT, a.sin_cos());
+        let (em, (sin, cos)) = (size * EM, a.sin_cos());
+        let tall = em * f64::from(shapes::BOX);
         let from = match side { Side::Left => 0.0, Side::Middle => -Self::wide(s, size) / 2.0, Side::Right => -Self::wide(s, size) };
-        for (ink, grow) in edge.map(|(w, dark)| (dark, shapes::grow(false, (w / (8.0 * dot)) as f32))).into_iter().chain([(ink, 0.0)]) {
+        for (ink, grow) in edge.map(|(w, dark)| (dark, shapes::grow(false, (w / tall) as f32))).into_iter().chain([(ink, 0.0)]) {
             let mut at = from;
             for c in s.chars() {
-                let (first, wide) = columns(c);
-                // (a letter's box is 8 wide, and it is written from its first dot on)
-                if let Some(q) = shapes::letter(c) { let d = at + (4.0 - first) * dot; self.stamp(q, [x + d * cos, y + d * sin], 8.0 * dot * f64::from(shapes::ROUND), a, ink, grow) }
-                at += wide * dot;
+                let wide = shapes::wide(c) * em;
+                if let Some(q) = shapes::letter(c) { let d = at + wide / 2.0; self.stamp(q, [x + d * cos, y + d * sin], tall * f64::from(shapes::ROUND), a, ink, grow) }
+                at += wide;
             }
         }
     }
     pub fn text(&mut self, s: &str, x: f64, y: f64, size: f64, side: Side, ink: [u8; 4]) { self.turned(s, x, y, size, 0.0, side, ink, None) }
 }
-/// how large one of a letter's 8 dots is beside its size
-const DOT: f64 = 0.108;
-/// a letter's first column, and how many there are to the next letter
-fn columns(c: char) -> (f64, f64) {
-    // (a map full of names asks this ten thousand times a picture)
-    static KNOWN: OnceLock<[(f64, f64); 256]> = OnceLock::new();
-    KNOWN.get_or_init(|| std::array::from_fn(|i| measure(char::from(i as u8)))).get(c as usize).copied().unwrap_or_else(|| measure(c))
-}
-fn measure(c: char) -> (f64, f64) {
-    let Some(rows) = BASIC_FONTS.get(c).or_else(|| LATIN_FONTS.get(c)) else { return (0.0, 6.0) };
-    let all = rows.iter().fold(0, |a, b| a | b);
-    if all == 0 { (0.0, 4.0) } else { (f64::from(all.trailing_zeros()), f64::from(8 - all.leading_zeros() - all.trailing_zeros()) + 1.2) }
-}
+/// how large an em is beside a line's size, which is about that of a capital and what it needs round it
+const EM: f64 = 1.08;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind { Yours, Thing, Other, Goal, Own }

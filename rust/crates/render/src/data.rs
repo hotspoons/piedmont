@@ -104,10 +104,13 @@ pub const DARK: u32 = u32::MAX;
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Block { pub m: [f32; 16], pub tint: [f32; 4] }
-/// left, top, width and height in parts of the picture, and a colour with its cover
+/// Left, top, width and height in parts of the picture, and a colour with its cover. `uv`: what of the sheet of letters says how much of it there is, left, top, width and height in dots; no width: all of it.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct Rect { pub at: [f32; 4], pub ink: [f32; 4] }
+pub struct Rect { pub at: [f32; 4], pub ink: [f32; 4], pub uv: [f32; 4] }
+/// the sheet letters are on: `side` by `side`, a byte a dot; `stamp` is another whenever it is
+#[derive(Clone, Copy)]
+pub struct Letters<'a> { pub side: u32, pub ink: &'a [u8], pub stamp: u64 }
 pub(crate) type V = [f64; 3];
 /// where a picture is taken from, what is in its middle, what is up in it, and how many degrees it is high
 #[derive(Clone, Copy, Debug)]

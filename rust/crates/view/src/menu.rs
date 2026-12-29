@@ -5,6 +5,8 @@ use crate::light::SEASONS;
 use piedmont_engine::{by_the_sun, input::Pad, weather::Choice, World};
 use serde_json::{json, Value};
 
+/// the maps that come with the program, by the name of their folder and as people call them; the first is where one begins
+pub fn ours() -> Vec<(String, String)> { serde_json::from_str(include_str!("../../../tools/maps.json")).expect("tools/maps.json") }
 /// what is kept between runs
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings { pub map: Option<String>, pub vehicle: String, pub weather: Choice, /** by the sun; none: never chosen */ pub hour: Option<f64>, /** which of SEASONS */ pub season: usize, /** 0 to 1 each */ pub volume: f64, pub engine: f64, pub effects: f64, /** s the press that got into a vehicle is held for a new one */ pub hold: f64 }
@@ -38,9 +40,17 @@ enum Act { Up, Down, Left, Right, Take, Back }
 /// s until a button that is held goes on by itself, and from one time to the next
 const WAITS: f64 = 0.4;
 const AGAIN: f64 = 0.11;
-/// how many letters wide it is, and where in a line the choice begins
-const WIDE: usize = 46;
-const AT: usize = 11;
+/// In units of `dot`: how wide it is, where in a line the choice begins, and how wide the arrows on either side of that are.
+const WIDE: f32 = 372.0;
+const AT: f32 = 84.0;
+const ARROW: f32 = 12.0;
+/// where in the table of keys the keys begin, and where the pad's buttons
+const KEYS: f32 = 130.0;
+const PADS: f32 = 210.0;
+/// what is written from where in a line; whether it is the one chosen, whether it is over the others; and a bar, from where, and how much of it is full
+#[derive(Default)]
+pub(crate) struct Line { pub cells: Vec<(f32, String)>, pub on: bool, pub head: bool, pub bar: Option<(f32, f32)> }
+fn line(s: impl Into<String>) -> Line { Line { cells: vec![(0.0, s.into())], ..Line::default() } }
 
 pub struct Menu {
     pub open: bool, pub now: Settings, pub asks: Vec<Ask>, /** something of `now` is another since the host last looked */ pub changed: bool,
@@ -69,7 +79,11 @@ impl Menu {
     }
     fn here(&mut self) { self.map = self.maps.iter().position(|m| Some(&m.0) == self.now.map.as_ref()).unwrap_or(0) }
     /// the maps there are, once they are known
-    pub fn know(&mut self, maps: Vec<(String, String)>) { self.maps = maps; self.here() }
+    pub fn know(&mut self, names: Vec<String>) {
+        let ours = ours();
+        self.maps = names.into_iter().map(|n| { let t = ours.iter().find(|o| o.0 == n).map_or(n.clone(), |o| o.1.clone()); (n, t) }).collect();
+        self.here()
+    }
     /// A key by the browser's name for it, as it goes down, or down again by being held. True: it was the menu's, and nobody else is to have it.
     pub fn key(&mut self, w: &mut World, code: &str, again: bool) -> bool {
         if code == "Escape" { if !again { if self.keys { self.keys = false } else { self.show(w, !self.open) } } return true }
@@ -112,12 +126,12 @@ impl Menu {
         let (b, d) = (self.place(size), f64::from(dot(size)));
         let (x, y) = (x * f64::from(size[0]) - f64::from(b[0]), y * f64::from(size[1]) - f64::from(b[1]));
         let i = (y / (STEP as f64 * d)).floor() - 2.0;
-        if x < 0.0 || x > WIDE as f64 * 8.0 * d || i < 0.0 || i as usize >= self.rows().len() { return }
+        let x = (x / d) as f32;
+        if !(0.0..=WIDE).contains(&x) || i < 0.0 || i as usize >= self.rows().len() { return }
         self.row = i as usize;
         if !pressed { return }
-        let letter = (x / (8.0 * d)) as usize;
         // on the arrows, a step; on the rest of the line, whatever choosing it does
-        self.act(w, if letter < AT || !self.steps() { Act::Take } else if letter < AT + 3 { Act::Left } else if letter + 4 > WIDE { Act::Right } else { Act::Take })
+        self.act(w, if x < AT || !self.steps() { Act::Take } else if x < AT + 1.5 * ARROW { Act::Left } else if x > WIDE - 1.5 * ARROW { Act::Right } else { Act::Take })
     }
     fn row(&self) -> Row { self.rows()[self.row.min(self.rows().len() - 1)] }
     fn steps(&self) -> bool { !matches!(self.row(), Row::On | Row::Keys | Row::Quit) }
@@ -166,17 +180,16 @@ impl Menu {
         }
         self.changed = true;
     }
-    /// its lines: the text, and whether that is the one chosen
-    pub(crate) fn lines(&self, w: &World) -> Vec<(String, bool)> {
+    pub(crate) fn lines(&self, w: &World) -> Vec<Line> {
         if self.keys {
-            let mut v = vec![(format!("{:<20}{:<12}{}", "", "keys", "pad"), false), (String::new(), false)];
-            v.extend(self.table.iter().map(|[a, b, c]| (format!("{a:<20}{b:<12}{c}"), false)));
-            v.extend([(String::new(), false), ("Escape, B: back".into(), false)]);
+            let mut v = vec![Line { cells: vec![(0.0, "Keys and pad".into()), (KEYS, "Keys".into()), (PADS, "Pad".into())], head: true, ..Line::default() }, line("")];
+            v.extend(self.table.iter().map(|[a, b, c]| Line { cells: vec![(0.0, a.clone()), (KEYS, b.clone()), (PADS, c.clone())], ..Line::default() }));
+            v.extend([line(""), line("Escape, B: back")]);
             return v
         }
-        let mut v = vec![("PIEDMONT".to_string(), false), (String::new(), false)];
+        let mut v = vec![Line { head: true, ..line("Piedmont") }, line("")];
         for (i, r) in self.rows().into_iter().enumerate() {
-            let volume = |v: f64| format!("{:<10} {:>3.0} %", "|".repeat((v * 10.0).round() as usize), v * 100.0);
+            let volume = |v: f64| format!("{:.0} %", v * 100.0);
             let (name, is) = match r {
                 Row::On => ("Go on", String::new()), Row::Keys => ("Keys and pad", String::new()), Row::Quit => ("Leave the game", String::new()),
                 Row::Map => { let m = &self.maps[self.map]; ("Map", format!("{}{}", m.1, if Some(&m.0) == self.now.map.as_ref() { "  (here)" } else { "" })) }
@@ -184,26 +197,28 @@ impl Menu {
                 Row::Weather => ("Weather", w.weather.choice.name().into()),
                 Row::Hour => { let h = hour(w).1; ("Time", format!("{:02}:{:02} by the sun", h as u32, (h.fract() * 60.0) as u32)) }
                 Row::Season => ("Season", SEASONS[self.now.season].0.into()),
-                Row::Volume => ("Sound", volume(self.now.volume)), Row::Engine => ("  engine", volume(self.now.engine)), Row::Effects => ("  all else", volume(self.now.effects)),
+                Row::Volume => ("Sound", volume(self.now.volume)), Row::Engine => ("   engine", volume(self.now.engine)), Row::Effects => ("   all else", volume(self.now.effects)),
             };
-            let most = WIDE - AT - 5;
-            v.push((if is.is_empty() { name.into() } else { format!("{name:<AT$}< {:<most$} >", is.chars().take(most).collect::<String>()) }, i == self.row));
+            let bar = match r { Row::Volume => Some(self.now.volume), Row::Engine => Some(self.now.engine), Row::Effects => Some(self.now.effects), _ => None }.map(|v| (AT + ARROW, v as f32));
+            // (a bar is before its number)
+            let from = AT + ARROW + if bar.is_some() { 128.0 } else { 0.0 };
+            v.push(Line { cells: if is.is_empty() { vec![(0.0, name.into())] } else { vec![(0.0, name.into()), (AT, "‹".into()), (from, is), (WIDE - ARROW * 0.6, "›".into())] }, on: i == self.row, bar, ..Line::default() });
         }
         let help = match self.row() { Row::Map => "Enter, A: go there", Row::Vehicle => "Enter, A: get into it", _ if self.steps() => "left and right change it", _ => "Enter, A: choose" };
-        v.extend([(String::new(), false), (if self.why.is_empty() { help.into() } else { self.why.chars().take(WIDE).collect() }, false)]);
-        if w.site.is_some() { v.extend([(String::new(), false), ("Map data: OpenStreetMap contributors, USGS,".into(), false), ("USDA, Meta and WRI".into(), false)]) }
+        v.extend([line(""), line(if self.why.is_empty() { help } else { &self.why })]);
+        if w.site.is_some() { v.extend([line(""), line("Map data: OpenStreetMap contributors, USGS, USDA, Meta and WRI")]) }
         v
     }
     /// its top left corner and its size, in dots of the picture
     pub(crate) fn place(&self, size: [u32; 2]) -> [f32; 4] {
-        let (d, n) = (dot(size), if self.keys { self.table.len() + 4 } else { self.rows().len() + 7 });
-        let (w, h) = (WIDE as f32 * 8.0 * d, n as f32 * STEP * d);
+        let (d, n) = (dot(size), if self.keys { self.table.len() + 4 } else { self.rows().len() + 6 });
+        let (w, h) = (WIDE * d, n as f32 * STEP * d);
         [((size[0] as f32 - w) / 2.0).max(8.0 * d).floor(), ((size[1] as f32 - h) / 2.0).max(4.0 * d).floor(), w, h]
     }
 }
-/// dots of the picture for one of a letter's
-pub(crate) fn dot(size: [u32; 2]) -> f32 { (size[1] as f32 / 360.0).floor().max(1.0) }
-/// from one line to the next, in a letter's dots
+/// The unit all that is written on the picture is measured in, in dots of the picture: a 480th of its height, or less where it is narrow.
+pub(crate) fn dot(size: [u32; 2]) -> f32 { (size[1] as f32 / 480.0).min(size[0] as f32 / (WIDE + 24.0)).max(1.0) }
+/// from one line to the next, in the same unit
 pub(crate) const STEP: f32 = 13.0;
 fn east(w: &World) -> f64 { w.site.as_ref().map_or(-76.7, |s| s.place[0]) }
 /// the day and the hour by the sun there
@@ -238,12 +253,12 @@ mod tests {
     #[test]
     fn a_pad_alone_is_enough() {
         let (mut w, mut m) = (world(), Menu::new(Settings::default(), true));
-        m.know(vec![("a".into(), "A town".into()), ("b".into(), "B town".into())]);
+        m.know(vec!["a".into(), "b".into()]);
         m.now.map = Some("a".into());
         press(&mut m, &mut w, 9);
         assert!(m.open && w.paused);
         press(&mut m, &mut w, 13); press(&mut m, &mut w, 15);
-        assert!(m.lines(&w).iter().any(|l| l.1 && l.0.contains("B town")));
+        assert!(m.lines(&w).iter().any(|l| l.on && l.cells[2].1 == "b"));
         press(&mut m, &mut w, 0);
         assert!(!m.open && !w.paused && m.asks == [Ask::Map("b".into())] && m.changed);
         // down to the weather, one on
@@ -282,10 +297,11 @@ mod tests {
         let (size, i) = ([1280, 720], m.row);
         m.row = 0;
         let [x, y, ..] = m.place(size);
-        let at = |letter: f32, line: f32| [f64::from((x + letter * 16.0) / 1280.0), f64::from((y + line * 26.0) / 720.0)];
-        m.point(&mut w, at(AT as f32 + 0.5, i as f32 + 2.5), size, true);
+        let d = dot(size);
+        let at = |across: f32, line: f32| [f64::from((x + across * d) / 1280.0), f64::from((y + line * STEP * d) / 720.0)];
+        m.point(&mut w, at(AT + 2.0, i as f32 + 2.5), size, true);
         assert!(m.row == i && (m.now.volume - 0.7).abs() < 1e-9 && m.asks == [Ask::Volumes]);
-        m.point(&mut w, at(WIDE as f32 - 0.5, i as f32 + 2.5), size, true);
+        m.point(&mut w, at(WIDE - 2.0, i as f32 + 2.5), size, true);
         assert!((m.now.volume - 0.8).abs() < 1e-9);
         assert!(!m.rows().contains(&Row::Quit));
     }

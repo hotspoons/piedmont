@@ -2,7 +2,7 @@
 
     python3 rust/tools/pack-map.py data/sites/crofton-md <folder>      # writes <folder>/sites/crofton-md/web
 
-Its tiles stay, and of each its ground and its trees' heights (dem.png, chm.png) and its photograph; its bridges; of the ground
+Its tiles stay, and of each its ground and its trees' heights (dem.png, chm.png) and its photograph; its bridges and road graph; of the ground
 round it what can be seen from anywhere on it; of the manifest the parts the engine and its games ask for. The map plays as
 the whole one does: at the end the engine opens both and compares them at many places (crates/os/examples/same-map.rs), and this
 fails if they differ. When the engine reads more, add it here. `--unchecked` leaves the comparison out, where there is no cargo.
@@ -26,6 +26,8 @@ READ = ["slug", "frame", "bbox", "spine", "branches", "buildings", "driveways", 
 FILES = ["dem.png", "chm.png"]
 # m: where the ground goes lower than this, the map on the screen looks for the sea in it, and under its bridges too (view/src/map/sea.rs)
 SEA = 0.25
+# as they are: the bridges, and the road graph a way is looked for in
+WHOLE = ["bridges.json", "roadgraph.bin"]
 # a tile is taken apart when it is nearer than so many of its sides (outer.rs, NEAR), and a little more
 NEAR = 1.3 * 1.15 * 1.05
 
@@ -101,11 +103,9 @@ def trim(site: Path, to: Path) -> Path:
     small = {k: m[k] for k in READ if k in m} | {"layers": {"pyramid": own, **{k: part(m["layers"].get(k), v) for k, v in {"naip": ["source"], "outer": ["sources"]}.items() if m["layers"].get(k)}}}
     small |= {k: part(m[k], v) for k, v in {"geology": ["units"], "flora": ["canopy"]}.items() if m.get(k)}
     (out / "manifest.json").write_text(json.dumps(small, separators=(",", ":"), ensure_ascii=False))
-    if (web / "bridges.json").exists():
-        shutil.copyfile(web / "bridges.json", out / "bridges.json")
-    # every road as one graph, for the way there (route.rs)
-    if (web / "roadgraph.bin").exists():
-        shutil.copyfile(web / "roadgraph.bin", out / "roadgraph.bin")
+    for f in WHOLE:
+        if (web / f).exists():
+            shutil.copyfile(web / f, out / f)
     # what lies on a large map is in files of a square kilometre each (site.rs, Cells)
     if vt := m.get("vt"):
         at = vt.get("dir", "vt/0")

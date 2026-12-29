@@ -135,7 +135,7 @@ It is heard from the first key or click on; browsers do not allow it before, and
 |---|---|
 | Vehicles | movement models that a program brings itself; weapons on vehicles; boats at their moorings, parked cars; what stands about does not fall over when it is hit |
 | World | route shields, one-way and parking signs. A speed limit sign says what is usual for such a road, not what the map says |
-| Sound | flags, crossing signals, aircraft overhead, a train's horn, weapons, things that break, a cockpit's own sound. Thunder is heard, and no lightning seen. An unpaved track sounds as asphalt. A vehicle's own uploaded clips are silent. Windows has no sound at all |
+| Sound | flags, crossing signals, aircraft overhead, a train's horn, weapons, things that break, a cockpit's own sound. Thunder is heard, and no lightning seen. An unpaved track sounds as asphalt. A vehicle's own uploaded clips are silent |
 | TypeScript games | the unchanged `GameRun`, so the whole API is there to call. What the native world has not got says so once and does nothing: looks, time, weather, hiding. Spells do not throw things about. `lamplighters.ts` can be won |
 | A game's vehicle | its file and its hooks work |
 | Player | no saves, no VR, a pad does not rumble; nobody is put out of a car that is taken |
@@ -153,9 +153,9 @@ python3 tools/macos/app.py --sign    # with one, and notarized: APPLE_DEVELOPER_
 No Mac and nothing of Apple's SDK is needed. zig compiles what is C, Rust's own linker links, and `tools/macos/stubs.txt` names the functions taken from each framework. The script checks what can be checked here: processor, macOS version, that every library wanted is macOS's own,
 that each function wanted is said to be in a library that has it, that no directory of the builder's is named in the program, the signature's flags, and that each file comes out of the disk image as it went in.
 
-**Four maps are in the app**: crofton-world, where one begins, odenton-md, gambrills-md and bowie-md, trimmed by `tools/pack-map.py` to what the engine reads, with what can be seen from them of the ground round them (600 MB). The engine then compares each with the whole one, and the build fails if they differ. `--map <directory>`, as often as you like, takes others, `--map ""` none. The data is read from `data/sites`, or from wherever `--map` says.
+**The maps in `tools/maps.json` are in the app**, and in the Windows program: today one, crofton-bowie-md, which is Crofton, Odenton, Gambrills and Bowie in one piece. One begins in the first of them. They are trimmed by `tools/pack-map.py` to what the engine reads, with what can be seen from them of the ground round them. The engine then compares each with the whole one, and the build fails if they differ. `--map <directory>`, as often as you like, takes others, `--map ""` none. The data is read from `data/sites`, or from wherever `--map` says.
 
-Other maps are looked for in this order: `--data`, `$PIEDMONT_DATA`, `"data"` in `~/Library/Application Support/Piedmont/settings.json`, a folder `sites` beside that file, and the address the build was given in `$PIEDMONT_DATA_URL` (none by default). `"map"` in the same file says which map, else crofton-world. If that map cannot be had there and the app has it, the app's is used.
+Other maps are looked for in this order: `--data`, `$PIEDMONT_DATA`, `"data"` in `~/Library/Application Support/Piedmont/settings.json`, a folder `sites` beside that file, and the address the build was given in `$PIEDMONT_DATA_URL` (none by default). `"map"` in the same file says which map, else the first of `tools/maps.json`. If that map cannot be had there and the app has it, the app's is used.
 From a terminal: `open Piedmont.app --args --data <folder or address>`. What it fetches is kept in `~/Library/Caches/Piedmont`.
 
 The menu lists the maps there are. The key left of 1 shows memory and times.
@@ -164,6 +164,25 @@ Opened by a double click, it writes what it says to `~/Library/Logs/Piedmont/pie
 
 Signed without a certificate, a downloaded app is refused at first: `xattr -dr com.apple.quarantine Piedmont.app` lets it through. The two exceptions it asks of the hardened runtime are for V8 and wasmtime, which write machine code as they run.
 
+## A Windows installer, made on Linux
+
+```sh
+rustup target add x86_64-pc-windows-gnullvm
+sh tools/windows/tools.sh <dir>      # llvm-mingw, NSIS and 7-Zip, of fixed versions; it prints what to export
+python3 tools/windows/app.py         # dist/windows: Piedmont-0.1.0-setup.exe, and the folder that is in it
+python3 tools/windows/app.py --map ../data/sites/crofton-world --map ../data/sites/bowie-md      # with these maps
+```
+
+Nothing of Microsoft's SDK is needed. `libclang` is, for the list of QuickJS's functions. There is no V8 in it: a TypeScript game runs in QuickJS.
+
+It is installed for one user, without an administrator, in `%LOCALAPPDATA%\Programs\Piedmont`, with an entry in the Start menu and one in the list of apps, from where it is taken away again. A newer one takes the old one's place; settings stay. `/S` installs without a question.
+The script checks that every library wanted is Windows's own and is known to have each function wanted, that no private address, key, or name from this repository's history is in any file, and that each file comes out of the installer as it went in. NSIS cannot hold more than 2 GB.
+
+**The game** takes the whole screen; F11 or Alt and Enter make it a window, `--window` begins as one. It draws by Vulkan, and by Direct3D 12 where Vulkan does not work; `--backend` chooses. Vulkan comes first because it was seen to work, if only with a software driver under Wine; Direct3D 12 failed there ("Parent device is lost") and is untried on Windows. Sound goes to the device Windows plays through, and moves with it when another is chosen. Pads come through XInput.
+Started without a terminal it writes to `%LOCALAPPDATA%\Piedmont\piedmont.log`, and a box says why when it cannot go on and where the log is. The log has the version of Windows, every card and driver each way found, which way was taken, and at a fault the file it was in. Settings and a player's own `sites` are in `%APPDATA%\Piedmont`. No address is built in, so it asks no service for anything.
+
+The installer is not signed: a downloaded one is stopped by SmartScreen ("Windows protected your PC") until somebody presses "More info" and "Run anyway". `tools/windows/README.txt` goes with the game.
+
 ## Platforms
 
 Looked at on one machine: Linux on Arm, with no graphics card, no pad and no other system.
@@ -171,7 +190,7 @@ Looked at on one machine: Linux on Arm, with no graphics card, no pad and no oth
 | | Rust checks | Builds | Was run |
 |---|---|---|---|
 | Linux, Arm 64 | yes | yes | **Yes**, to a file and in an X11 window, both with software Vulkan. Wayland: no |
-| Windows, x86-64 | yes with V8; QuickJS not, as its C needs a compiler for Windows | not tried | no |
+| Windows, x86-64 | yes | **yes**, on Linux, with QuickJS: an installer | under Wine only, in an emulated machine: installed, played without a window, drawn by a software Vulkan, heard. Never on Windows, on a card or with a pad |
 | Linux, x86-64 | yes, with its C parts left out | not tried | no |
 | macOS, Arm | yes | **yes**, on Linux: an app, a zip and a disk image | no: there was no Mac |
 | Android, iOS, consoles, macOS on Intel | not tried | no | no |
@@ -196,9 +215,12 @@ Ours is the repository's, Apache-2.0. The rules the drivers follow are from slop
 | MIT or Apache-2.0 | `evdev`, `gilrs`, `wgpu`, `png`, `image`, `rayon`, `serde_json`, `pollster` |
 | Apache-2.0 | `rapier3d`, `winit` |
 | Apache-2.0 with the LLVM exception | `wasmtime`; `wat`, for tests |
-| MIT | `font8x8`, `v8`, `rquickjs`, `oxc_*`, `libm` |
+| Apache-2.0 | `ab_glyph` |
+| MIT | `v8`, `rquickjs`, `oxc_*`, `libm` |
 | MIT or Apache-2.0 | `lewton` |
 | Zlib, Apache-2.0 or MIT | `wide` |
+
+The letters on the picture are IBM Plex Sans and those on signs Overpass, both under the SIL Open Font License 1.1 (`crates/view/fonts`).
 
 The clips are from many hands: `apps/game/public/sounds/CREDITS.md`, which goes with them. The engine simulator is under MIT (`LICENSE-engine-sim.txt`); it is taken from `node_modules` and is not in this repository.
 
