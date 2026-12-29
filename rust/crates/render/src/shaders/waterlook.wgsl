@@ -5,6 +5,9 @@
 // colour it is in the deep, and how fast light dies in it. Nothing here knows how it is drawn.
 /// `kind` of a corner of water (view/src/water.rs): it runs, it lies there, it falls; and the sea, which has no corners
 const RUNS = 0.0; const LIES = 1.0; const FALLS = 2.0;
+/// what whoever draws it may ask for: how far off the finest ripples end, m, and how much farther one sees into it
+var<private> fine_to: f32 = 40.0;
+var<private> clearer: f32 = 1.0;
 struct Water { /// how it leans, east and south
   lean: vec2f, /// how much more it does unseen, squared, along both
   more: f32, /// what comes back of white light out of deep water
@@ -79,11 +82,11 @@ fn water_surface(p: vec2f, own: vec4f, dx: vec2f, dy: vec2f, far: f32) -> Water 
   } else {
     for (var i = 0u; i < 4u; i++) { sum += band_there(i, p, dx, dy, g[i]); }
     // close by there are finer ones still, down to a finger's width: the ripples once more, five times as small
-    if (far < 40.0) { let t = mat2x2f(3.1, 3.9, -3.9, 3.1); let v = band_there(3u, t * p, t * dx, t * dy, 0.75 * g.w * (1.0 - smoothstep(15.0, 40.0, far))); sum += vec3f(v.xy * t / 4.98, v.z); }
+    if (far < fine_to) { let t = mat2x2f(3.1, 3.9, -3.9, 3.1); let v = band_there(3u, t * p, t * dx, t * dy, 0.75 * g.w * (1.0 - smoothstep(0.375 * fine_to, fine_to, far))); sum += vec3f(v.xy * t / 4.98, v.z); }
   }
   let rain = frame.tide.y;
   if (rain > 0.0) { let seen = 1.0 - smoothstep(0.007, 0.022, max(length(dx), length(dy))); if (seen > 0.0) { sum += vec3f(rain_rings(p, rain) * seen, 0.0); } sum.z += 0.012 * rain * (1.0 - seen); }
   // the finest of all, which no eye tells apart: Cox and Munk's count of the glitter
   let fine = select(0.0008 + 0.0008 * frame.breeze.z * g.w * smoothstep(0.0, 60.0, fetch), 0.0008, runs);
-  return Water(sum.xy, sum.z + fine, mix(b[0], vec3f(dot(b[0], vec3f(0.3, 0.55, 0.15))), 0.35 * rain) * (1.0 - 0.5 * rain), b[1] * (1.0 + 0.5 * rain), select(white_caps(p, fetch, sum.xy, max(length(dx), length(dy))), 0.0, runs));
+  return Water(sum.xy, sum.z + fine, mix(b[0], vec3f(dot(b[0], vec3f(0.3, 0.55, 0.15))), 0.35 * rain) * (1.0 - 0.5 * rain), b[1] * (1.0 + 0.5 * rain) / clearer, select(white_caps(p, fetch, sum.xy, max(length(dx), length(dy))), 0.0, runs));
 }

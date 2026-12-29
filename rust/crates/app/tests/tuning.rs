@@ -1,7 +1,7 @@
 //! Every row of the tuning panel does something: it is taken to the scene it names, moved to both ends of its range with
 //! the clock standing or running the same way each time, and the game or the picture has to be another. Rows come from
 //! `piedmont_view::owners`, as they do for the panel, so that a new one is tried without anybody adding it here.
-//! The scenes of `PLAYED` need nothing. Those of `SEEN` need a map ($PIEDMONT_MAP, a folder; $PIEDMONT_TOWN, one with people about)
+//! The scenes of `PLAYED` need nothing. Those of `SEEN` need a map ($PIEDMONT_MAP, a folder; $PIEDMONT_TOWN, one with people about; $PIEDMONT_WATER, annapolis-md)
 //! and a card, or a driver of software: $VK_DRIVER_FILES, Mesa's lavapipe, takes eight minutes over them all, a browser's
 //! SwiftShader an hour. Without them they say so and pass, so whoever adds a row with a scene to be seen runs its test with one:
 //!   VK_DRIVER_FILES=<lvp_icd.json> sh rust/tools/test.sh app -- -E 'binary(tuning)' --no-capture
@@ -17,7 +17,7 @@ use std::{path::Path, time::Instant};
 const DT: f64 = 1.0 / 60.0;
 const SIZE: [u32; 2] = [320, 180];
 const PLAYED: [&str; 6] = ["drive", "fly", "weather", "people", "arms", "heard"];
-const SEEN: [&str; 14] = ["traffic", "sky", "day", "street", "high", "sun", "evening", "night", "moon", "rain", "clouds", "meadow", "autumn", "town"];
+const SEEN: [&str; 15] = ["shore", "traffic", "sky", "day", "street", "high", "sun", "evening", "night", "moon", "rain", "clouds", "meadow", "autumn", "town"];
 
 /// sets one number wherever its owner is
 fn put(id: &'static str, key: &'static str, v: f64) -> impl FnMut(&mut dyn Tuned) { move |o: &mut dyn Tuned| if o.id() == id { o.set(key, v) } }
@@ -145,7 +145,7 @@ fn busy() -> Result<Game, String> {
     Ok(g)
 }
 fn stage(scene: &'static str) -> Result<Stage, String> {
-    let map = if matches!(scene, "town" | "street") { std::env::var("PIEDMONT_TOWN").unwrap_or("/workspace/piedmont/data/sites/dc-core".into()) } else { std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/gambrills-md".into()) };
+    let map = if scene == "shore" { std::env::var("PIEDMONT_WATER").unwrap_or("/workspace/piedmont/data/sites/annapolis-md".into()) } else if matches!(scene, "town" | "street") { std::env::var("PIEDMONT_TOWN").unwrap_or("/workspace/piedmont/data/sites/dc-core".into()) } else { std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/gambrills-md".into()) };
     let (site, files) = piedmont_os::map(&Place::find(&map, None)?)?;
     let i = gpu::instance(gpu::backends(None).unwrap());
     let gpu = gpu::open(i, None, false)?.0;
@@ -163,6 +163,8 @@ fn stage(scene: &'static str) -> Result<Stage, String> {
         "clouds" | "sky" => (c.eye, c.at) = ([at[0], at[1] + 6.0, at[2]], [at[0] + 10.0, at[1] + 11.0, at[2]]),
         // over the houses, as far as one sees
         "high" => (c.eye, c.at) = ([at[0], at[1] + 90.0, at[2]], [at[0] + 100.0, at[1] + 80.0, at[2] + 30.0]),
+        // at a river, with the sun on it and houses beyond
+        "shore" => (c.eye, c.at) = ([30.4, 2.1, 458.8], [30.4 - 7.55, 0.3, 458.8 + 6.56]),
         // to where it goes down, over the houses
         "sun" => (c.eye, c.at) = ([at[0], at[1] + 40.0, at[2]], [at[0] - 100.0, at[1] + 70.0, at[2] - 25.0]),
         // off the road, near the ground
@@ -303,6 +305,7 @@ fn seen(scene: &'static str) {
 #[test] fn people() { played("people") }
 #[test] fn day() { seen("day") }
 #[test] fn traffic() { seen("traffic") }
+#[test] fn shore() { seen("shore") }
 #[test] fn street() { seen("street") }
 #[test] fn high() { seen("high") }
 #[test] fn sun() { seen("sun") }
