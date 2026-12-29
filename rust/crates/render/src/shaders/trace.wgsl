@@ -132,32 +132,57 @@ fn deck(k: vec4f, ice: bool, d: vec3f, y0: f32, h2: f32, turns: vec4f, dither: f
   return Deck(mix(vec4f((sun * dot(turns, e) + round) * hide, hide), among, close), at);
 }
 const FLASH = vec3f(0.72, 0.8, 1.0);
-// The rain under the storms, seen from outside: grey columns to the ground, thick and thin side by side. What falls about
-// the eye itself is the drops' and the haze's to show, so it begins a way off.
+/// Rain under a storm at a place and a height over the ground: how much light it takes, 1 of the heaviest there is. It
+/// slants, for it sinks through air that moves slower than the cloud; and dry air drinks it on the way, the thin first.
+fn rain_at(p: vec2f, y: f32) -> f32 {
+  let a = storm_map(p - told.fall.xy * y).a;
+  if (a < 0.004 || told.fall.z <= 0.0) { return a; }
+  let lost = told.fall.z * pow(clamp(1.0 - y / told.storm.x, 0.0, 1.0), 1.5);
+  return pow(max(pow(a, 1.587) - lost / 120.0, 0.0), 0.63);
+}
+/// how much of the sun comes to a place in the rain: under the cloud from the side, past its tower, and through what else falls
+fn sun_in_rain(p: vec2f, y: f32) -> f32 {
+  let l = told.lamp.xyz; let up = max(l.y, 0.03);
+  var shut = 0.0;
+  for (var i = 0; i < 3; i++) { shut = max(shut, storm_map(p + l.xz / up * (told.storm.x + 300.0 + 2200.0 * f32(i) - y)).r); }
+  if (shut > 0.3) { return 0.0; }
+  var tau = 0.0; var u = 500.0;
+  for (var i = 0; i < 4; i++) { let h = y + l.y * u; if (h > told.storm.x) { break; } tau += rain_at(p + l.xz * u, h) * u * 0.9; u *= 2.4; }
+  return (1.0 - smoothstep(0.02, 0.3, shut)) * exp(-0.0052 * told.fall.w * 0.45 * tau);
+}
+// The rain under the storms, seen from outside: grey columns that stand where it rains, thick and thin side by side, and
+// hang in the air where it does not come down. What falls about the eye itself is the drops' and the haze's to show.
 fn shafts(d: vec3f, y0: f32, h2: f32, dither: f32) -> Deck {
   let none = Deck(vec4f(0), NONE);
   if (told.storm_at.w < 0.5 || told.storm.z < 0.5) { return none; }
-  var r0 = 1500.0; var r1 = REACH;
+  var r0 = 400.0; var r1 = REACH;
   let base = crossing(y0, d.y, h2, told.storm.x); let ground = crossing(y0, d.y, h2, 0.0);
   if (y0 < told.storm.x) { if (base > 0.0) { r1 = min(r1, base); } }
   else if (base > 0.0) { r0 = max(r0, base); }
   else { return none; }
   if (y0 > 0.0 && ground > 0.0) { r1 = min(r1, ground); }
   if (r1 <= r0) { return none; }
-  let grow = pow(r1 / r0, 1.0 / 16.0);
+  // (from among it the near is haze; from the dry it stands there however near)
+  let among = select(0.0, smoothstep(0.02, 0.12, rain_at(frame.eye.xz, max(y0, 0.0))), y0 < told.storm.x);
+  let near = mix(vec2f(300, 900), vec2f(1500, 4500), among);
+  let grow = pow(r1 / r0, 1.0 / 26.0); let toward = dot(d, told.lamp.xyz);
+  // the drops throw most of the light on, and a wide glow stands round a low sun
+  let sun = told.sun.rgb * told.way.z * (1.0 - 0.95 * told.sheet.z) * 0.25 * mix(1.0, min(lobe(toward, 0.72), 9.0), 0.7);
   var t = r0; var tau = 0.0; var far = 0.0; var thick = 0.0; var glow = vec3f(0);
-  for (var i = 0; i < 16; i++) {
+  for (var i = 0; i < 26; i++) {
     let dt = t * (grow - 1.0); let m = t + dt * dither;
-    let p = frame.eye.xz + d.xz * m;
-    let a = storm_map(p).a;
+    let p = frame.eye.xz + d.xz * m; let y = max(y0 + d.y * m + h2 * m * m, 0.0);
+    let a = rain_at(p, y);
     if (a > 0.004) {
-      let y = y0 + d.y * m + h2 * m * m;
-      // it falls in bundles a kilometre or so across, and trails a little downwind of them
-      let bundle = field((p - wind + told.wind.zw * (told.storm.x - y) * 0.6) / 21000.0).g;
-      let s = 0.0052 * a * (0.25 + 1.5 * smoothstep(0.25, 0.75, bundle)) * smoothstep(1500.0, 4500.0, m) * dt;
+      // it falls in bundles a kilometre or so across, and in finer strands; both slant as it does
+      let q = p - told.fall.xy * y - wind;
+      let bundle = field(q / 21000.0).g * 0.7 + field(q.yx / 6100.0 + 0.4).g * 0.3;
+      let s = 0.0052 * told.fall.w * a * (0.2 + 1.6 * smoothstep(0.3, 0.7, bundle)) * smoothstep(near.x, near.y, m) * dt;
       let w = exp(-tau) * (1.0 - exp(-s));
       tau += s; far += m * w; thick += a * w;
-      if (told.flash.w > 0.0) { let q = (vec3f(p.x, y, p.y) - told.flash.xyz) * 0.001; glow += w * FLASH * told.flash.w * 2.0 / (1.0 + 1.3 * dot(q, q)); }
+      if (w > 0.002 && told.lamp.y > 0.0) { glow += w * sun * sun_in_rain(p, y); }
+      if (told.flash.w > 0.0) { let f = (vec3f(p.x, y, p.y) - told.flash.xyz) * 0.001; glow += w * FLASH * told.flash.w * 2.0 / (1.0 + 1.3 * dot(f, f)); }
+      if (tau > 5.0) { break; }
     }
     t += dt;
   }
@@ -165,7 +190,7 @@ fn shafts(d: vec3f, y0: f32, h2: f32, dither: f32) -> Deck {
   if (hide < 0.004) { return none; }
   let at = far / hide;
   // day comes to it from the side only: the more falls, the more cloud stands over it
-  let c = told.sky.rgb * mix(0.62, 0.3, thick / hide) + told.bounce.rgb * 0.12 + told.sun.rgb * max(told.lamp.y, 0.0) * 0.03;
+  let c = told.sky.rgb * mix(0.62, 0.3, thick / hide) + told.bounce.rgb * 0.12;
   let keep = 1.0 - smoothstep(REACH * 0.7, REACH, at);
   return Deck(vec4f((c * hide + glow) * keep, hide * keep), at);
 }

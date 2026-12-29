@@ -159,7 +159,7 @@ pub struct Clouds { pub layers: [[f32; 4]; 4], pub broken: [f32; 3], pub speed: 
 pub struct Weather { pub side: f32, pub count: u32, pub way: [f32; 3], pub gone: [f32; 3], pub long: f32, pub wide: f32, pub wander: f32, pub cover: f32, pub tint: [f32; 3], /** what has settled: its colour, and how much of it, 0 to 1; and how wet all is, and how much water stands */ pub lies: [f32; 4], pub wet: [f32; 2] }
 /// Storms on a map of their own, `STORM` dots and metres wide: how much tower, its top in parts of 18 km, how much anvil, and rain. `stamp` is another when the map is.
 #[derive(Clone, Debug)]
-pub struct Storm { pub map: Arc<Vec<u8>>, pub at: [f64; 2], pub base: f32, pub top: f32, pub wet: bool, pub stamp: u64 }
+pub struct Storm { pub map: Arc<Vec<u8>>, pub at: [f64; 2], pub base: f32, pub top: f32, pub wet: bool, /** of what falls: metres downwind for each up, east and south; mm an hour that dry air takes of it by the ground; and how much more light it takes than rain */ pub fall: [f32; 4], pub stamp: u64 }
 pub const SKY: [u32; 2] = [48, 32];
 pub(crate) fn bytes<T: Copy>(v: &[T]) -> &[u8] { unsafe { core::slice::from_raw_parts(v.as_ptr().cast(), core::mem::size_of_val(v)) } }
 /// half as many bits, for textures

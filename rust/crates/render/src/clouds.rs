@@ -27,7 +27,7 @@ const ORDER: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 1.0], [1.0, 0.0], [0.0, 1.0]];
 /// `Told` of shaders/cloudset.wgsl
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-struct Told { layers: [[f32; 4]; 4], mid_at: [f32; 4], high_at: [f32; 4], storm_at: [f32; 4], storm: [f32; 4], flash: [f32; 4], wind: [f32; 4], own: [f32; 4], way: [f32; 4], lamp: [f32; 4], sun: [f32; 4], sky: [f32; 4], bounce: [f32; 4], offset: [f32; 4], count: [f32; 4], before: [f32; 16], moved: [f32; 4], shade_at: [f32; 4] }
+struct Told { layers: [[f32; 4]; 4], mid_at: [f32; 4], high_at: [f32; 4], storm_at: [f32; 4], storm: [f32; 4], flash: [f32; 4], wind: [f32; 4], own: [f32; 4], way: [f32; 4], lamp: [f32; 4], sun: [f32; 4], sky: [f32; 4], bounce: [f32; 4], offset: [f32; 4], count: [f32; 4], before: [f32; 16], moved: [f32; 4], shade_at: [f32; 4], fall: [f32; 4] }
 /// what has the picture's size. `size`: of the built-up one
 struct Pictures { size: [u32; 2], traced: TextureView, far: TextureView, spare: wgpu::Texture, kept: wgpu::Texture, resolve: wgpu::BindGroup }
 /// what every other program needs to be told: `cloud_at` and `cloud_sun` of shaders/frame.wgsl
@@ -137,6 +137,7 @@ impl Clouding {
             if self.storm_stamp != s.stamp { self.storm_stamp = s.stamp; g.queue.write_texture(self.storms.as_image_copy(), &s.map, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(STORM.0 * 4), rows_per_image: None }, self.storms.size()); }
             t.storm_at = [s.at[0] as f32, s.at[1] as f32, (1.0 / STORM.1) as f32, 1.0];
             t.storm = [s.base, s.top + 100.0, f32::from(u8::from(s.wet)), 0.0];
+            t.fall = s.fall;
         }
         (self.lowest, self.floor) = (c.lowest, c.floor);
         let Some((at, wind)) = self.shown else { return Seen::default() };
@@ -144,7 +145,8 @@ impl Clouding {
         let over = |v: f64| v - FIELD_M * (v / FIELD_M).round();
         let l = c.lamp.map(f64::from);
         let low = l[1].max(LOW_SUN);
-        let aloft = eye.eye[1] - c.floor > self.lowest - 100.0;
+        // (what falls under a storm hangs between the ground and any eye)
+        let aloft = eye.eye[1] - c.floor > self.lowest - 100.0 || c.storm.as_ref().is_some_and(|s| s.wet);
         [[(at[0] + over(self.wind[0] - wind[0])) as f32, (at[1] + over(self.wind[1] - wind[1])) as f32, c.floor as f32, 1.0], [(l[0] / low) as f32, (l[2] / low) as f32, f32::from(u8::from(aloft)), 0.0]]
     }
     /// Draws them, before all that reads them; `clip`: as `Kit::tell` gave it back.
