@@ -1,5 +1,6 @@
 //! What moves: cars, people, animals, boats and whatever flies.
 mod loft;
+mod lorry;
 pub mod models;
 use models::{about, car, figure, matrix, says, struck, times, Body, Figure, Look};
 pub use models::{models, root};
