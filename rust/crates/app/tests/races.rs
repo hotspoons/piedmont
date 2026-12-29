@@ -39,7 +39,7 @@ fn a_race_is_seen_by_day_and_at_night() {
         gpu::shot(&gpu, &canvas, Path::new(&format!("{to}/race-{name}.png"))).unwrap();
     };
     let on = |p: [f64; 2], d: f64| [p[0] + way[0] * d, p[1] + way[1] * d];
-    let mut drive = |g: &mut Game, p: [f64; 2], yaw: [f64; 2]| { g.world.place(p[0], -p[1], (-yaw[1]).atan2(yaw[0])); g.frame(DT) };
+    let mut drive = |g: &mut Game, p: [f64; 2], yaw: [f64; 2]| { g.world.place(p[0], -p[1], (-yaw[1]).atan2(yaw[0])); g.frame(DT); };
     for _ in 0..60 { g.frame(DT); }
     let mid = line.mid();
     for (when, hour) in [("day", "12:00"), ("night", "23:00")] {
