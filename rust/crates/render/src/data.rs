@@ -64,7 +64,7 @@ pub struct Piece { /** each building on it by its middle's bits, and which of `h
 #[derive(Clone, Copy, Debug)]
 pub struct Foot { pub at: [i32; 2], pub part: Part }
 #[derive(Clone, Copy, Debug)]
-pub enum Part { /** from which of `props` to which */ Props(u32, u32), /** of the corners in `houses`, and what it is once it is loose */ Walls(u32, u32, Option<Thing>), Tree(u32), Lamp(u32) }
+pub enum Part { /** from which of `props` to which */ Props(u32, u32), /** of the corners in `houses`, and what it is once it is loose */ Walls(u32, u32, Option<Thing>), Tree(u32), Lamp(u32), /** from which of `wires` to which */ Wires(u32, u32) }
 /// One tree: its foot and how high it is; which kind, how deep in a wood it stands and a number of its own; how far it is turned round, and a quarter of how wide it is against its height; `lean`: how far it has fallen, east and south, 32767 for half a turn.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]

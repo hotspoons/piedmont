@@ -7,6 +7,7 @@ publish.workspace = true
 description = "The renderer: a device, something to draw on and plain scene data in. No window, files, threads or clock"
 
 [dependencies]
+piedmont-tune = { path = "../tune" }
 # (which driver it goes by is for the program to say: vulkan, metal, dx12 or webgpu)
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl"] }
 

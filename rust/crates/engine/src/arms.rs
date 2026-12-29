@@ -2,6 +2,7 @@
 //! its `main.ts` that joins it to the rest. A missile is no body of the physics but a point that is moved in every step,
 //! with a ball sent ahead of it over the way it is about to go. Nothing that is fired ever meets what fired it, for as
 //! long as it flies: a helicopter's rails are inside its own body, and in a turn every other missile went off in there.
+use piedmont_tune::{Row, Tuned};
 use crate::{camera::{add, cross, unit}, car::{dot, hypot3, turn, Quat, V}, modes::{air::axes, row::Mounts}, physics::{Layer, Physics}, rides::Empty, site::Site, stand::Post, World};
 use piedmont_core::{jsmath::Rng, Long};
 use rapier3d::{parry::query::ShapeCastOptions, prelude::*};
@@ -15,6 +16,32 @@ impl Default for Numbers { fn default() -> Self { Numbers { speed: 120.0, blast:
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Blast { pub reach: f64, pub push: f64, pub lift: f64, pub harm: f64, pub energy: f64 }
 impl Default for Blast { fn default() -> Self { Blast { reach: 11.0, push: 30.0, lift: 1.1, harm: 0.9, energy: 3e6 } } }
+
+const fn row(key: &'static str, name: &'static str, unit: &'static str, range: [f64; 3], base: f64, help: &'static str) -> Row { Row { key, name, unit, range, base, help, scene: "arms" } }
+const ROWS: &[Row] = &[
+    row("speed", "Missile's speed", "m/s", [20.0, 600.0, 5.0], 120.0, "What it does by itself; what fires it adds its own."),
+    row("reach", "Blast reaches", "m", [2.0, 60.0, 0.5], 11.0, "How far from its middle anything is thrown."),
+    row("throw", "Blast throws", "m/s", [0.0, 120.0, 1.0], 30.0, "The speed it gives a car in the middle of it."),
+    row("lift", "Blast lifts", "x", [0.0, 4.0, 0.05], 1.1, "How much of that goes up."),
+    row("harm", "Blast harms", "", [0.0, 1.0, 0.05], 0.9, "What it does to people and to metal."),
+    row("energy", "Blast breaks", "J", [0.0, 2e7, 1e5], 3e6, "What it brings to bear on poles, trees and fences in the middle of it."),
+    row("rate", "Rounds a second", "/s", [1.0, 60.0, 1.0], 14.0, "How fast the guns fire."),
+    row("range", "Rounds reach", "m", [10.0, 1000.0, 10.0], 180.0, "Further off they hit nothing."),
+    row("push", "A round pushes", "m/s", [0.0, 60.0, 0.5], 7.0, "The speed it gives a car."),
+    row("dent", "A round harms", "", [0.0, 1.0, 0.01], 0.12, "What it does to people and to metal."),
+    row("spread", "Rounds scatter", "", [0.0, 0.3, 0.005], 0.015, "How far apart they go."),
+];
+fn slot<'a>(n: &'a mut Numbers, key: &str) -> Option<&'a mut f64> {
+    let b = &mut n.blast;
+    Some(match key { "speed" => &mut n.speed, "reach" => &mut b.reach, "throw" => &mut b.push, "lift" => &mut b.lift, "harm" => &mut b.harm, "energy" => &mut b.energy, "rate" => &mut n.rate, "range" => &mut n.range, "push" => &mut n.push, "dent" => &mut n.dent, "spread" => &mut n.spread, _ => return None })
+}
+impl Tuned for Arms {
+    fn id(&self) -> &'static str { "arms" }
+    fn title(&self) -> &'static str { "Guns and missiles" }
+    fn rows(&self) -> &'static [Row] { ROWS }
+    fn get(&self, key: &str) -> Option<f64> { slot(&mut { self.numbers }, key).copied() }
+    fn set(&mut self, key: &str, v: f64) { if let Some(n) = slot(&mut self.numbers, key) { *n = v } }
+}
 
 /// half the thickness of a missile where it meets cars and people, and where it meets the ground and walls: it starts 0.4 m over a road
 const BALL: f64 = 0.45;

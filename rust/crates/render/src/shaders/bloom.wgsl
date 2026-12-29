@@ -15,8 +15,14 @@ fn four(uv: vec2f, by: f32) -> vec3f {
   let soft = clamp(most - 1.2 + 0.9, 0.0, 1.8);
   return vec4f(c * max(soft * soft / 3.6, most - 1.2) / max(most, 1e-4), 1);
 }
+/// A window or a lamp at night is hundreds of times as bright as what stands round it, and drawn as a few times: the picture stops at white. Spread over a hundred metres of water that is nothing, so here it has more of what it has.
+fn as_lamp(c: vec3f) -> vec3f { let most = max(c.r, max(c.g, c.b)); return min(max(c, vec3f(0)) * (1.0 + 9.0 * frame.lamp.w * smoothstep(0.08, 0.5, most)), vec3f(24)); }
 /// all of it a quarter as wide, for what mirrors it roughly (water.wgsl)
-@fragment fn quarter(@builtin(position) p: vec4f) -> @location(0) vec4f { return vec4f(min(four(p.xy * 4.0 / vec2f(textureDimensions(source)), 1.0), vec3f(4)), 1); }
+@fragment fn quarter(@builtin(position) p: vec4f) -> @location(0) vec4f {
+  let one = 1.0 / vec2f(textureDimensions(source)); let uv = p.xy * 4.0 * one; var c = vec3f(0);
+  for (var i = 0; i < 4; i++) { c += 0.25 * as_lamp(textureSampleLevel(source, held, uv + one * (vec2f(f32(i & 1), f32(i >> 1u)) * 2.0 - 1.0), 0.0).rgb); }
+  return vec4f(c, 1);
+}
 @fragment fn less(@builtin(position) p: vec4f) -> @location(0) vec4f { return vec4f(four(p.xy * 2.0 / vec2f(textureDimensions(source)), 1.0), 1); }
 /// nine dots of the smaller one, the near ones more; laid over what is there
 @fragment fn more(@builtin(position) p: vec4f) -> @location(0) vec4f {

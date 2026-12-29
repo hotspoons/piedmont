@@ -242,6 +242,8 @@ const SLACK: f64 = 400.0;
 /// m over its level: how high the sea is drawn, for a survey lays it flat at about the tide it was flown at; and how little of it still is its shore
 pub const SEA: f64 = 0.35;
 const SHORE: f64 = 0.1;
+/// how far round a place is looked for the sea, and a little, m
+pub const SEEN: f64 = 1700.0;
 
 /// how far a place is from a square, by the longer way
 fn square(mid: [f64; 2], half: f64, x: f64, z: f64) -> f64 { ((mid[0] - x).abs() - half).max((mid[1] - z).abs() - half).max(0.0) }
@@ -342,6 +344,8 @@ impl Site {
     pub fn within_reach(&self, x: f64, z: f64, r: f64) -> impl Iterator<Item = &Arc<Tile>> { self.tiles.iter().filter(move |(k, _)| Self::away(&self.entries[k], x, z) < r).map(|t| t.1) }
     /// is all the ground here that there is to be within `r`, as far as there is room for it?
     pub fn there(&self, x: f64, z: f64, r: f64) -> bool { let r = r.min(self.reach); self.entries.iter().all(|(k, e)| Self::away(e, x, z) >= r || self.tiles.contains_key(k) || self.broken.contains_key(k)) }
+    /// is it here within `r`, and has the sea been looked for since it came?
+    pub fn known(&self, x: f64, z: f64, r: f64) -> bool { !self.dirty && self.there(x, z, r) }
     /// the ground one stands on, and what of it is ahead within `r`; `way`: where one looks
     pub fn ahead(&self, x: f64, z: f64, way: [f64; 2], r: f64) -> impl Iterator<Item = Key> + '_ {
         self.entries.iter().filter(move |(_, e)| { let d = Self::away(e, x, z); d < 60.0 || d < r && (e.mid[0] - x) * way[0] + (e.mid[1] - z) * way[1] > -e.half * 0.7 }).map(|(k, _)| *k).filter(|k| !self.broken.contains_key(k))
@@ -593,7 +597,7 @@ impl Site {
         if self.sea_at.is_some_and(|a| (a[0] - x).long(a[1] - z) < 25.0) { return }
         self.sea_at = Some([x, z]);
         let wet = |r: f64, n: usize| (0..n).filter(|k| { let a = *k as f64 / n as f64 * std::f64::consts::TAU; let p = [x + a.cos() * r, z + a.sin() * r]; self.ground(p[0], p[1]).is_some_and(|g| g < fall(p[0], p[1]) + SEA - SHORE) }).count();
-        self.sea = wet(0.0, 1) + wet(400.0, 8) + wet(800.0, 12) + wet(1600.0, 16) >= 3;
+        self.sea = wet(0.0, 1) + wet(400.0, 8) + wet(800.0, 12) + wet(SEEN - 100.0, 16) >= 3;
     }
 }
 

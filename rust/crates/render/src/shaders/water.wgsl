@@ -181,7 +181,7 @@ fn band_there(b: u32, p: vec2f, dx: vec2f, dy: vec2f, much: f32) -> vec3f {
   let share = throws_back(max(dot(n, see), 0.02), s) * smoothstep(0.0, 0.025, depth) * (1.0 - white);
   // what comes at the eye from under the surface was not thrown back
   var r = reflect(-see, faces); r.y = max(r.y, 0.004);
-  let glare = frame.sun.rgb * sun * glitter(n, see, frame.lamp.xyz, w.more);
+  let glare = frame.sun.rgb * sun * glitter(n, see, frame.lamp.xyz, w.more) * sparks(p, leaning_so(n, see, frame.lamp.xyz, w.more), vec2f(min(length(dx), length(dy)), max(length(dx), length(dy))));
   let lamps_ = by_lamps(Surface(vec3f(0), n, clamp(pow(w.more, 0.25), 0.14, 0.6), 0.0, 1.0), vec3f(0), vec3f(0.02), see, max(dot(n, see), 1e-3), v.at);
   out = out * (1.0 - share) + (glare + lamps_) * smoothstep(0.0, 0.03, depth) + share * met(v.at, normalize(r), max(1.0, far * 0.02), s);
   // a stream nobody measured lies on the ground as a ribbon, and thins out at its cut edge; a pond's skirt lies under the bank, and where there is none it ends

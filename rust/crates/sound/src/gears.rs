@@ -26,17 +26,25 @@ impl Gears {
         Some(Gears { ratios, last: e["final_drive"].as_f64()?, radius, idle, redline, up, down: (idle + (redline - idle) * 0.35).min(up / step * 0.9), shift: if redline < 3500.0 { 0.45 } else { 0.18 } })
     }
 }
+piedmont_tune::knobs! {
+    /// how the gears of the player's car are changed, as far as one hears it
+    pub struct Changes "engine", "Engine's sound" in "heard" {
+        up: "Changes up", "x", [0.4, 1.15, 0.01], 1.0, "At what engine speed, against the car's own.";
+        down: "Changes down", "x", [0.3, 1.0, 0.01], 1.0, "At what engine speed, against the car's own.";
+        time: "A change takes", "x", [0.2, 6.0, 0.1], 1.0, "Against the car's own fifth of a second.";
+    }
+}
 /// the engine speed a road speed asks for, with the gap of a gear being changed
 #[derive(Clone, Debug)]
-pub struct Drivetrain { pub gears: Gears, pub gear: usize, pub rpm: f64, /** what the engine sees, which in the middle of a change is not what the driver presses */ pub pedal: f64, left: f64, from: f64 }
+pub struct Drivetrain { pub changes: Changes, pub gears: Gears, pub gear: usize, pub rpm: f64, /** what the engine sees, which in the middle of a change is not what the driver presses */ pub pedal: f64, left: f64, from: f64 }
 impl Drivetrain {
-    pub fn new(gears: Gears) -> Self { let rpm = gears.idle; Drivetrain { gears, gear: 0, rpm, pedal: 0.0, left: 0.0, from: 0.0 } }
+    pub fn new(gears: Gears) -> Self { let rpm = gears.idle; Drivetrain { changes: Changes::default(), gears, gear: 0, rpm, pedal: 0.0, left: 0.0, from: 0.0 } }
     pub fn reset(&mut self) { (self.gear, self.rpm, self.pedal, self.left) = (0, self.gears.idle, 0.0, 0.0) }
     fn geared(&self, speed: f64) -> f64 { speed.abs() / self.gears.radius * (self.gears.ratios[self.gear] * self.gears.last) * (60.0 / (2.0 * std::f64::consts::PI)) }
     pub fn update(&mut self, speed: f64, throttle: f64, dt: f64) {
         if self.left > 0.0 {
             self.left = (self.left - dt).max(0.0);
-            let done = 1.0 - self.left / self.gears.shift;
+            let done = 1.0 - self.left / (self.gears.shift * self.changes.time);
             let target = self.geared(speed).max(self.gears.idle);
             // off load it falls towards idle before the new gear picks it up
             let dip = self.from.min(target) * 0.72;
@@ -45,12 +53,13 @@ impl Drivetrain {
             return
         }
         let geared = self.geared(speed);
-        if self.gear + 1 < self.gears.ratios.len() && geared > self.gears.up { return self.shift(self.gear + 1, geared) }
-        if self.gear > 0 && geared < self.gears.down { return self.shift(self.gear - 1, geared) }
+        if self.gear + 1 < self.gears.ratios.len() && geared > self.gears.up * self.changes.up { return self.shift(self.gear + 1, geared) }
+        // (who changes up sooner changes down as much sooner, or it would never settle)
+        if self.gear > 0 && geared < self.gears.down * self.changes.down * self.changes.up.min(1.0) { return self.shift(self.gear - 1, geared) }
         self.rpm = geared.max(self.gears.idle).min(self.gears.redline);
         self.pedal = throttle;
     }
-    fn shift(&mut self, to: usize, from: f64) { (self.from, self.gear, self.left, self.pedal) = (from.max(self.gears.idle), to, self.gears.shift, 0.0) }
+    fn shift(&mut self, to: usize, from: f64) { (self.from, self.gear, self.left, self.pedal) = (from.max(self.gears.idle), to, self.gears.shift * self.changes.time, 0.0) }
 }
 
 /// how what one rides, sails or flies is geared

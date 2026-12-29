@@ -179,6 +179,11 @@ pub(crate) fn car_box(p: &Physics, car: &Car, def: &CarDef) -> Stood {
     Stood { at: add(at, d, 1.0), yaw: f[2].atan2(f[0]) + FRAC_PI_2, half: [def.size[0] / 2.0, def.size[1] / 2.0], height: def.size[2] }
 }
 
+/// how far off water may be for whoever wants a boat, m
+pub const SHORE: f64 = 300.0;
+/// and for whoever begins in one
+pub const COAST: f64 = 1500.0;
+pub fn no_water(row: &Row) -> String { format!("no water near here for a {}", row.name.to_lowercase()) }
 impl World {
     /// how the player gets about: a vehicle's id, or nothing in an empty world
     pub fn mode(&self) -> &str { self.rider.as_ref().map(|r| r.row.id.as_str()).or(self.car_def.as_ref().map(|d| d.id.as_str())).unwrap_or("") }
@@ -245,7 +250,7 @@ impl World {
         } else {
             let row = self.library.row(id)?;
             if let Motion::Other(m) = &row.motion { return Err(format!("{} moves by \"{m}\", which the native engine has not got", row.name)) }
-            if row.medium == Medium::Water && self.around(None, |w| water_room(&row, from.at, w, 300.0)).is_none() { return Err(format!("no water near here for a {}", row.name.to_lowercase())) }
+            if row.medium == Medium::Water && self.around(None, |w| water_room(&row, from.at, w, SHORE)).is_none() { return Err(no_water(&row)) }
             // (its own body is not in its own way)
             let car = self.car.as_ref().map(|c| c.collider);
             let state = self.around(car, |w| place(&row, &from, w, &|x, z| self.inside(x, z)));
@@ -424,7 +429,7 @@ impl World {
         if !self.rules.cross && !self.paused { for i in 1..4 { if self.input.game[i] { self.cross(i) } } }
         if self.fly.is_some() {
             if self.input.tapped("drive") { let id = self.mode().to_string(); self.pick(&id) } else if self.input.tapped("walk") { let id = self.last_foot.clone(); self.pick(&id) }
-            if let Some(mut f) = self.fly.take() { f.go(&self.input, dt, &|x, z| self.ground(x, z)); self.fly = Some(f) }
+            if let Some(mut f) = self.fly.take() { f.go(&self.flying, &self.input, dt, &|x, z| self.ground(x, z)); self.fly = Some(f) }
             if let Some(r) = &mut self.rider { r.want = Intent::default() }
             self.board.prompt = None;
             return
@@ -496,7 +501,7 @@ impl World {
             Some(r) if r.medium == Medium::Water => {
                 let aside = size[1] + mine.map_or(1.0, |m| m.half[1]) + 1.5;
                 let beside = [from.at[0] + from.yaw.cos() * aside, from.at[1], from.at[2] + from.yaw.sin() * aside];
-                (self.around(None, |w| water_room(r, beside, w, 300.0)).filter(|p| mine.is_none_or(|m| apart(*p, &m) > size[1])).ok_or_else(|| format!("no water near here for a {}", r.name.to_lowercase()))?, from.yaw)
+                (self.around(None, |w| water_room(r, beside, w, SHORE)).filter(|p| mine.is_none_or(|m| apart(*p, &m) > size[1])).ok_or_else(|| no_water(r))?, from.yaw)
             }
             _ => self.lane_room(from.at, from.yaw, size, mine).ok_or("no room near here for a new one")?,
         };
