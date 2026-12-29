@@ -18,7 +18,7 @@ pub use squares::Made;
 use card::{Act, Button};
 use ink::{Kind, Mark, Me, Pen};
 use lens::{follow, turn, Lens, FAR};
-use piedmont_engine::{files::Files, input::Pad, modes::row::Motion, route::Guide, World};
+use piedmont_engine::{files::Files, input::Pad, modes::row::Motion, race::Phase, route::Guide, World};
 use piedmont_render::{Gpu, Look, Mesh, Scene};
 use squares::Squares;
 use std::{collections::HashSet, f64::consts::FRAC_PI_2};
@@ -329,6 +329,7 @@ impl Atlas {
     fn marks(&self, w: &World) -> Vec<Mark> {
         let mut v: Vec<Mark> = w.board.marks.iter().map(|m| Mark { at: [m.at[0], -m.at[2]], kind: Kind::Thing, label: String::new(), held: false }).collect();
         v.extend(w.left.iter().map(|l| Mark { at: [l.stood.at[0], -l.stood.at[2]], kind: Kind::Yours, label: l.name().into(), held: false }));
+        if let Some(s) = w.races().filter(|s| s.phase == Phase::Idle && !w.race_rests()) { v.extend(s.courses.iter().filter_map(|c| Some(Mark { at: c.entry?.at, kind: Kind::Thing, label: c.name.clone(), held: false }))) }
         v.extend(w.goal().iter().map(|(at, what)| Mark { at: [at[0], -at[1]], kind: Kind::Goal, label: what.clone(), held: true }));
         v.extend(self.goal.map(|at| Mark { at, kind: Kind::Own, label: String::new(), held: true }));
         v
@@ -341,6 +342,9 @@ impl Atlas {
     fn picture(&mut self, g: &Gpu, s: &mut Scene, w: &mut World, size: [u32; 2], dt: f64, hidden: bool, wait: bool) {
         if w.site.is_none() { if s.chart.ready() { s.chart.hide() } return }
         self.step(w, size, dt);
+        // (when all else that a map begins with has been asked for)
+        if w.time > 6.0 && w.wants_races() { let at = w.here(); self.squares.race([at[0], -at[2]]) }
+        if let Some(doc) = self.squares.races.take().filter(|_| w.wants_races()) { let bad = w.set_rule_races(&doc); w.said.extend(bad) }
         let l = self.view;
         let u = unit(size);
         let scale = l.scale / u;

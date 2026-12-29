@@ -171,7 +171,7 @@ pub struct Outcome { pub time: f64, pub penalties: f64, pub laps: Vec<f64> }
 impl Outcome { pub fn total(&self) -> f64 { self.time + self.penalties } }
 /// Which race one is in, and what the clock and the screen say.
 #[derive(Clone, Debug, Default)]
-pub struct Session { pub courses: Vec<Course>, /** s one is held at the line for */ pub hold: f64, pub phase: Phase, course: Option<usize>, run: Option<Run>, pub left: f64, pub t: f64, last: Option<P>, banner: Option<(String, f64)>, pub outcome: Option<Outcome>, /** the ring one stands in: it takes nobody twice who has not left it */ inside: Option<usize> }
+pub struct Session { pub courses: Vec<Course>, /** s one is held at the line for */ pub hold: f64, pub phase: Phase, course: Option<usize>, run: Option<Run>, pub left: f64, pub t: f64, last: Option<P>, banner: Option<(String, f64)>, pub outcome: Option<Outcome>, /** the ring one stands in: it takes nobody twice who has not left it */ inside: Option<usize>, /** Made by rule (`route/rule.rs`) and not by somebody: they lie about for whoever comes by, point nowhere from afar, and a race that is over, or left before its line, is forgotten */ pub rule: bool, ended: f64 }
 /// s a line stands
 const STANDS: f64 = 3.0;
 impl Session {
@@ -221,11 +221,20 @@ impl Session {
     }
     pub fn abandon(&mut self) { if matches!(self.phase, Phase::Idle | Phase::Finished) { return } self.phase = Phase::Abandoned; self.run = None; self.say("race abandoned".into()) }
     pub fn reset(&mut self) { (self.phase, self.course, self.run, self.left, self.outcome) = (Phase::Idle, None, None, 0.0, None) }
+    /// what a race by rule does besides: nobody has to give up one they only drove through the ring of
+    fn forget(&mut self, at: P) {
+        const LEFT: f64 = 200.0;
+        const OVER: f64 = 10.0;
+        if !matches!(self.phase, Phase::Finished | Phase::Abandoned) { self.ended = self.t }
+        let gone = self.phase == Phase::Armed && self.course().and_then(|c| c.entry).is_some_and(|e| (e.at[0] - at[0]).hypot(e.at[1] - at[1]) > LEFT);
+        if gone || self.t - self.ended > OVER { self.reset() }
+    }
     fn say(&mut self, s: String) { self.banner = Some((s, self.t + STANDS)) }
     /// `at`: where the player is now. The movement is from where they were last time, so no line is driven through unseen.
     pub fn tick(&mut self, at: P, dt: f64) -> Vec<Event> {
         self.t += dt;
         let from = self.last.replace(at).unwrap_or(at);
+        if self.rule { self.forget(at) }
         let mut events = vec![];
         if self.banner.as_ref().is_some_and(|b| self.t > b.1) { self.banner = None }
         let here = entered(&self.courses, at);
@@ -274,6 +283,7 @@ impl Session {
             Phase::Idle | Phase::Armed => {
                 let far = |e: &Entry| (e.at[0] - at[0]).hypot(e.at[1] - at[1]);
                 let (c, e) = self.courses.iter().filter_map(|c| Some((c, c.entry?))).min_by(|a, b| far(&a.1).total_cmp(&far(&b.1)))?;
+                if self.rule && self.phase == Phase::Idle && far(&e) > 250.0 { return None }
                 Some((e.at, if self.phase == Phase::Armed { format!("{}: cross the start line", c.name) } else { format!("{} starts at the ring{}", c.name, road(e.at).map_or(String::new(), |r| format!(" on {r}"))) }))
             }
             _ => { let g = self.next()?; Some((g.mid(), format!("{}{}", g.name, self.course().map_or(String::new(), |c| format!(" — {}", c.name))))) }
@@ -292,10 +302,20 @@ impl World {
         bad
     }
     pub fn races(&self) -> Option<&Session> { self.get() }
+    /// the same, of a map that has none of its own
+    pub fn set_rule_races(&mut self, doc: &Value) -> Vec<String> { let bad = self.set_races(doc); if let Some(s) = self.races_mut() { s.rule = true } bad }
+    /// Should somebody make races by rule for this map? It has none, or those there are lie far off.
+    pub fn wants_races(&self) -> bool {
+        const FAR: f64 = 7000.0;
+        let at = self.here();
+        self.site.is_some() && self.races().is_none_or(|s| s.rule && s.phase == Phase::Idle && s.courses.iter().filter_map(|c| c.entry).all(|e| (e.at[0] - at[0]).hypot(-e.at[1] - at[2]) > FAR))
+    }
+    /// Those by rule are not there for whoever plays a game, unless the game begins one.
+    pub fn race_rests(&self) -> bool { !self.board.title.is_empty() && self.races().is_some_and(|s| s.rule && s.phase == Phase::Idle) }
     pub fn races_mut(&mut self) -> Option<&mut Session> { self.get_mut() }
     /// the arrow's place, metres east and south, and its words, while no game has any
     pub fn race_goal(&self) -> Option<([f64; 2], String)> {
-        let s = self.races()?;
+        let s = self.races().filter(|_| !self.race_rests())?;
         let at = self.here();
         let road = |p: P| self.site.as_ref().and_then(|s| s.road_at(p[0], -p[1], 40.0).map(|r| s.roads[r.0].name.clone())).filter(|n| !n.is_empty());
         s.waypoint([at[0], -at[2]], &road).map(|(p, t)| ([p[0], -p[1]], t))
@@ -310,7 +330,7 @@ impl World {
 }
 /// once a picture
 pub(crate) fn tick(w: &mut World, dt: f64) {
-    if w.paused || w.fly.is_some() { return }
+    if w.paused || w.fly.is_some() || w.race_rests() { return }
     let at = w.here();
     let Some(s) = w.races_mut() else { return };
     let was = s.banner().map(String::from);

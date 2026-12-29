@@ -1,6 +1,6 @@
 //! What is drawn as triangles of the moment (`Veil`): a race's rings, arches, gates and lines. Each is a function from what it
 //! is made of to triangles, so that a game that wants others makes its own.
-use piedmont_engine::{race::{Gate, Phase, Role}, vehicles::colour, World};
+use piedmont_engine::{race::{Course, Gate, Phase, Role, Session}, vehicles::colour, World};
 use piedmont_render::Veil;
 use std::f64::consts::TAU;
 
@@ -48,7 +48,7 @@ pub const GATE: f64 = 6.0;
 const FAR: f64 = 1500.0;
 /// The rings one drives into, while one is in no race, and the gates: the next is green, those of the race one is in clearer than the others.
 fn races(w: &World, out: &mut Vec<Veil>) {
-    let Some(s) = w.races() else { return };
+    let Some(s) = w.races().filter(|_| !w.race_rests()) else { return };
     let eye = w.camera.eye;
     let near = |p: [f64; 2]| (p[0] - eye[0]).hypot(-p[1] - eye[2]) < FAR;
     let ground = |x: f64, z: f64| w.ground(x, z).unwrap_or(0.0);
@@ -62,7 +62,7 @@ fn races(w: &World, out: &mut Vec<Veil>) {
         hoop(out, [at[0], ground(at[0], at[1]) + r + 0.6, at[1]], to, r, 0.28, ink("#ffd54f", 0.85));
     }
     let (next, mine) = (s.next().filter(|_| s.phase != Phase::Idle), s.course().filter(|_| s.phase != Phase::Idle));
-    for c in &s.courses {
+    for c in s.courses.iter().filter(|c| shown(s, c)) {
         let own = mine.is_some_and(|m| m.id == c.id);
         for g in c.gates.iter().filter(|g| near(g.mid())) {
             let ink = if own && next.is_some_and(|n| n.id == g.id) { ink("#2ee6c0", 0.6) } else { ink("#4fc3f7", if own { 0.45 } else { 0.22 }) };
@@ -70,10 +70,12 @@ fn races(w: &World, out: &mut Vec<Veil>) {
         }
     }
 }
+/// Are its gates there? Of races by rule only those of the one that somebody is in: a map is not full of them.
+fn shown(s: &Session, c: &Course) -> bool { !s.rule || s.phase != Phase::Idle && s.course().is_some_and(|m| m.id == c.id) }
 /// the posts of the gates, each as where it stands
 pub fn posts(w: &World) -> impl Iterator<Item = V> + '_ {
     let eye = w.camera.eye;
-    w.races().into_iter().flat_map(|s| &s.courses).flat_map(|c| &c.gates).flat_map(|g| [g.a, g.b]).filter(move |p| (p[0] - eye[0]).hypot(-p[1] - eye[2]) < FAR).map(|p| [p[0], w.ground(p[0], -p[1]).unwrap_or(0.0), -p[1]])
+    w.races().filter(|_| !w.race_rests()).into_iter().flat_map(|s| s.courses.iter().filter(|c| shown(s, c))).flat_map(|c| &c.gates).flat_map(|g| [g.a, g.b]).filter(move |p| (p[0] - eye[0]).hypot(-p[1] - eye[2]) < FAR).map(|p| [p[0], w.ground(p[0], -p[1]).unwrap_or(0.0), -p[1]])
 }
 pub fn all(w: &World) -> Vec<Veil> {
     let mut out = vec![];

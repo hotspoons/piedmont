@@ -3,6 +3,7 @@
 //! little at a time where there is only one thread, and it follows the drive: what is behind the player goes, and who
 //! leaves it gets another one from where they are.
 use crate::files::breath;
+pub mod rule;
 use std::{cmp::Reverse, collections::{BinaryHeap, HashMap}, f64::consts::{FRAC_PI_2, PI}, sync::Arc};
 
 /// metres east, north and up
