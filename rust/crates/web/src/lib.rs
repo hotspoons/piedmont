@@ -146,7 +146,7 @@ impl Page {
         if part > 0.0 { let mut p = self.post.borrow_mut(); p.until = p.until.max(now() + part) }
         if self.on { self.atlas.draw(&self.gpu, &mut self.scene, &mut self.game.world, size, dt, self.menu.open) }
         self.lap("map", &mut from);
-        self.turn();
+        self.turn(Some(dt));
         let words = Words { news: &self.news.lines(), panel: &[], menu: Some(&self.menu), aside: if self.menu.open || !self.atlas.shown { 0.0 } else { aside(size) }, gear: self.ears.gear() };
         use wgpu::CurrentSurfaceTexture as C;
         let t = match self.surface.get_current_texture() {
@@ -163,8 +163,9 @@ impl Page {
         Ok(self.on)
     }
     /// what was moved in the tuning panel is so, for the next picture
-    fn turn(&mut self) {
+    fn turn(&mut self, dt: Option<f64>) {
         let (sun, scene, w, ears) = (&mut self.sun, &mut self.scene, &mut self.game.world, &mut self.ears);
+        if let Some(dt) = dt { self.menu.took(piedmont_view::Took { every: dt * 1000.0, card: scene.last(), night: w.night() > 0.1, traced: false }) }
         self.menu.turn(&mut |f| { piedmont_view::owners(sun, scene, w, f); ears.tuned(f) })
     }
     /// what the menu asks for
@@ -319,7 +320,7 @@ impl Page {
     /// The last picture again on a canvas nobody sees, and its dots: red, green and blue from the top left. For tests: a
     /// browser without a screen does not give a WebGPU canvas back.
     pub fn picture(&mut self, w: u32, h: u32) -> Promise {
-        self.turn();
+        self.turn(None);
         let t = self.gpu.canvas([w, h]);
         // (the scene's pipelines are for the screen's format)
         let mut s = self.scene.like(&self.gpu, COLOR, &piedmont_view::stuff());

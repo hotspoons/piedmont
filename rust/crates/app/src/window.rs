@@ -276,6 +276,7 @@ impl Play<'_> {
         let w = &mut self.game.world;
         if self.o.end().is_some_and(|e| w.time >= e) { l.exit() }
         let Some(s) = &mut self.screen else { return };
+        self.menu.took(piedmont_view::Took { every: dt * 1000.0, card: s.scene.last(), night: w.night() > 0.1, traced: s.scene.tracer.is_some() });
         let ears = &mut self.speaker;
         self.menu.turn(&mut |f| { piedmont_view::owners(&mut s.sun, &mut s.scene, w, f); if let Some(s) = ears { s.ears.tuned(f) } });
         let work = now.elapsed().as_secs_f64();

@@ -318,3 +318,36 @@ fn seen(scene: &'static str) {
 #[test] fn meadow() { seen("meadow") }
 #[test] fn autumn() { seen("autumn") }
 #[test] fn town() { seen("town") }
+/// What each number the governor may turn saves on this card, of the part of the picture it is in: the shares of view/src/govern.rs.
+/// `cargo test --release -p piedmont --test tuning -- --ignored --nocapture what_it_saves`
+#[test]
+#[ignore = "measures the card, and says so"]
+fn what_it_saves() {
+    for scene in ["day", "meadow", "street", "night", "shore", "sky"] {
+        let mut st = match stage(scene) { Ok(s) => s, Err(e) => { println!("NOT TRIED: {e}"); continue } };
+        let view = st.canvas.create_view(&Default::default());
+        let mut sun = Sun::of(SEASONS[st.season].1);
+        let mut time = |set: &mut dyn FnMut(&mut dyn Tuned)| -> [f32; 5] {
+            let mut all: Vec<[f32; 5]> = vec![];
+            for i in 0..14 {
+                owners(&mut sun, &mut st.s, &mut st.g.world, set);
+                piedmont_view::draw(&st.gpu, &mut st.s, &mut sun, &st.g.world, None, Some(1.0 / 60.0), &view, SIZE);
+                gpu::finish(&st.gpu).unwrap();
+                st.s.took();
+                all.extend(st.s.last().filter(|_| i > 5))
+            }
+            if all.is_empty() { return [0.0; 5] }
+            std::array::from_fn(|k| { let mut v: Vec<f32> = all.iter().map(|a| a[k]).collect(); v.sort_by(f32::total_cmp); v[v.len() / 2] })
+        };
+        let high = |o: &mut dyn Tuned| for (k, most, _) in piedmont_view::levers() { let (id, key) = k.split_once('.').unwrap(); if o.id() == id { o.set(key, most) } };
+        time(&mut { high });
+        let base = time(&mut { high });
+        println!("{scene}: clouds {:.1}, shade {:.1}, scene {:.1}, water {:.1}, film {:.1} ms", base[0], base[1], base[2], base[3], base[4]);
+        for (k, _, least) in piedmont_view::levers() {
+            let (id, key) = k.split_once('.').unwrap();
+            let less = time(&mut |o| { high(o); if o.id() == id { o.set(key, least) } });
+            let by: Vec<String> = (0..5).filter(|i| base[*i] > 0.2).map(|i| format!("{:+.0} %", 100.0 * (less[i] - base[i]) / base[i])).collect();
+            println!("  {k} at {least}: {}", by.join(", "))
+        }
+    }
+}
