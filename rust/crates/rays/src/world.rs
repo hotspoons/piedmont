@@ -142,6 +142,13 @@ impl World {
         for k in unused { let s = self.grids.remove(&k); self.free(s.into_iter().collect()) }
         self.fixed = None;
     }
+    /// What was broken off is not drawn here any more. (A wall is a part of its tile's one structure, and stays to be seen.)
+    pub fn lose(&mut self, key: (u32, u32), part: &piedmont_render::Part) {
+        use piedmont_render::Part::{Props, Tree};
+        let Some(t) = self.tiles.get_mut(&key) else { return };
+        match *part { Props(a, b) => for p in &mut t.props[a as usize..b as usize] { p.shape = DARK }, Tree(i) => t.trees[i as usize].tall = 0.0, _ => return }
+        self.fixed = None
+    }
     pub fn keep(&mut self, f: &dyn Fn((u32, u32)) -> bool) { for k in self.tiles.keys().copied().filter(|k| !f(*k)).collect::<Vec<_>>() { self.drop_tile(k) } }
     pub fn land(&mut self, g: &Gpu, key: (u32, u32, u32), ground: &[Corner], pair: [wgpu::TextureView; 2]) {
         self.drop_land(key);
@@ -178,7 +185,7 @@ impl World {
             for (l, q) in self.shown.iter().filter_map(|(k, q)| Some((self.lands.get(k)?, q))) { for (blas, r) in l.quarters.iter().zip(q).filter(|q| *q.1).filter_map(|q| q.0.as_ref()) { add(&mut all, &mut rows, blas, HERE, &[*r]) } }
             for t in self.tiles.values().filter(|t| far(t.round.0, eye) - t.round.1 < reach) { for t in &t.trees {
                 let Some(Some(k)) = self.kinds.get(t.set[0] as usize) else { continue };
-                if far(t.at, eye) > reach { continue }
+                if t.tall <= 0.0 || far(t.at, eye) > reach { continue }
                 let (y, wide, yaw) = (t.tall / k.size[0], f32::from(t.turn[1]) / 65535.0 * 4.0, f32::from(t.turn[0]) / 65535.0 * std::f32::consts::TAU);
                 let ((s, c), x) = (yaw.sin_cos(), y * wide);
                 let own: Vec<Row> = k.mesh.rows.iter().map(|r| Row { b: [u32::from_le_bytes(t.set), k.wood, 0, 0], c: [t.tall, wide, 0.0, 0.0], ..*r }).collect();

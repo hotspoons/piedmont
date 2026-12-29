@@ -74,6 +74,7 @@ pub struct Kit {
     pub bench: u32, pub bin: u32, pub hydrant: u32, pub bus_stop: u32, pub shelter: u32, pub bollard: u32, pub rack: u32, pub table: u32, pub flagpole: u32, pub fountain: u32, pub post_box: u32, pub machine: u32, pub clock: u32, pub stone: u32,
     /** a street sign's post, its plate a metre each way, and its letters: capitals a metre high, with how wide each is; no shape: nothing to draw */ pub pole: u32, pub blade: u32, pub letters: HashMap<char, (u32, f64)>,
     /** two metres of each kind of `Run` */ pub runs: [u32; 8], /** a sleeper, across x */ pub tie: u32,
+    /** each kind of street lamp, for when it has been run down */ pub lamps: [u32; 4],
 }
 /// how high a signal's arm is, and the middle of its head under it
 pub const ARM: f64 = 6.15;

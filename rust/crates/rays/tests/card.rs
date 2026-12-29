@@ -11,7 +11,7 @@ fn gpu() -> Option<Gpu> {
     g
 }
 /// a piece of nothing but ground
-fn bare(ground: Vec<Corner>, idx: Vec<u32>) -> Piece { Piece { lamps: vec![], props: vec![], ground, idx, grid: 0, houses: vec![], house_idx: vec![], deep: 0, plain: 0, ways: vec![], way_idx: vec![], water: vec![], water_idx: vec![], photo: Some(Photo::default()), cover: None, trees: vec![], wires: vec![] } }
+fn bare(ground: Vec<Corner>, idx: Vec<u32>) -> Piece { Piece { feet: vec![], lamps: vec![], props: vec![], ground, idx, grid: 0, houses: vec![], house_idx: vec![], deep: 0, plain: 0, ways: vec![], way_idx: vec![], water: vec![], water_idx: vec![], photo: Some(Photo::default()), cover: None, trees: vec![], wires: vec![] } }
 #[test]
 fn a_block_on_a_lawn_has_a_shadow_and_a_sky() {
     let Some(g) = gpu() else { return };

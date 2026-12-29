@@ -3,8 +3,8 @@ use crate::figures::{models, root};
 pub use crate::kit::Kit;
 use crate::kit::{HEAD, LENSES, POLE_HIGH};
 use piedmont_core::{net::{Light, Node}, Long};
-use piedmont_engine::{World, files::breath, plan::Plan, site::Tile, stand::{Named, Post, Run, What}, streams::Beds};
-use piedmont_render::{Lamp, Point, Shapes, Thing};
+use piedmont_engine::{World, files::breath, plan::Plan, rapier3d::math::Pose, site::Tile, solid::foot, stand::{Named, Post, Run, What}, streams::Beds, wreck::Fallen};
+use piedmont_render::{Foot, Gpu, Lamp, Part, Point, Scene, Shapes, Thing, Tree};
 
 type S = [f64; 3];
 
@@ -50,7 +50,7 @@ fn rock(s: &mut Shapes, own: f64) -> u32 {
     for t in &f { o.three(t.map(|i| ids[i])) }
     o.done()
 }
-pub fn shapes(s: &mut Shapes) -> Kit { let rocks = [0.1, 0.4, 0.65, 0.95].map(|o| rock(s, o)); crate::kit::kit(s, rocks) }
+pub fn shapes(s: &mut Shapes) -> Kit { let rocks = [0.1, 0.4, 0.65, 0.95].map(|o| rock(s, o)); let lamps = crate::lamps::shapes(s); Kit { lamps, ..crate::kit::kit(s, rocks) } }
 
 /// one of a shape at a place, turned from east to north, so much larger each way
 pub fn put(shape: u32, at: S, yaw: f64, size: S, tint: S) -> Thing {
@@ -96,7 +96,8 @@ pub fn signals(w: &World) -> (Vec<Thing>, Vec<Lamp>) {
     let eye = w.camera.eye;
     let net = w.traffic.as_ref().map(|t| (&t.t.d.net, t.t.d.clock.unwrap_or(t.t.d.now)));
     let nodes: Vec<&Node> = net.iter().flat_map(|n| &n.0.nodes).filter(|n| n.signals && (n.x - eye[0]).long(-n.y - eye[2]) < SEEN + 50.0).collect();
-    for (at, b) in site.drawn.values().filter_map(|t| t.heads.get()).flatten() {
+    for (at, b, pole) in site.drawn.values().filter_map(|t| t.heads.get()).flatten() {
+        if !w.solid.gone.is_empty() && w.solid.gone.contains(&foot(*pole)) { continue }
         if (at[0] - eye[0]).long(at[2] - eye[2]) > SEEN { continue }
         // the arm of the nearest junction that comes the way this one looks against
         let (sin, cos) = b.to_radians().sin_cos();
@@ -138,8 +139,8 @@ fn over_there(plan: &Plan, p: [f64; 2], way: [f64; 2], right: [f64; 2]) -> Optio
     } }
     best.map(|b| (b.1, true))
 }
-/// What the map says stands on this tile, as shapes in their places. `solid` gets what is too heavy to be driven through.
-pub async fn stood(t: &Tile, plan: &Plan, solid: &mut Vec<Post>) -> Vec<Thing> {
+/// What the map says stands on this tile, as shapes in their places. `solid` gets what can be run into, and `feet` which of the shapes it is.
+pub async fn stood(t: &Tile, plan: &Plan, solid: &mut Vec<Post>, feet: &mut Vec<Foot>) -> Vec<Thing> {
     let mut heads = vec![];
     let k = &models().kit;
     let mut out = vec![];
@@ -159,6 +160,7 @@ pub async fn stood(t: &Tile, plan: &Plan, solid: &mut Vec<Post>) -> Vec<Thing> {
             if sign > 0 {
                 if had.iter().any(|q| (q[0] - p[0]).abs() + (q[1] - p[1]).abs() < 0.8) { continue }
                 had.push(p);
+                stands(solid, feet, out.len(), 1, Post::new(p, y, 0.035, 2.6).breaks(2.0, 18.0));
                 out.push(facing(sign, [p[0], y, p[1]], b));
                 continue;
             }
@@ -167,14 +169,17 @@ pub async fn stood(t: &Tile, plan: &Plan, solid: &mut Vec<Post>) -> Vec<Thing> {
             let Some(hit) = (1..=28).map(|i| f64::from(i) * 0.5).find(|d| plan.edge(p[0] + over[0] * d, p[1] + over[1] * d).is_some_and(|e| e < 0.0)) else { continue };
             let long = (hit + s.arm * 0.5).clamp(4.0, 14.0);
             let at = [p[0], y, p[1]];
-            if !had.iter().any(|q| (q[0] - p[0]).abs() + (q[1] - p[1]).abs() < 0.6) { had.push(p); out.push(facing(k.mast, at, b)); solid.push(Post::new(p, y, 0.2, 6.4)) }
+            let first = out.len();
+            if !had.iter().any(|q| (q[0] - p[0]).abs() + (q[1] - p[1]).abs() < 0.6) { had.push(p); out.push(facing(k.mast, at, b)); solid.push(Post::new(p, y, 0.2, 6.4).breaks(450.0, 420.0)) }
             out.push(drawn(k.arm, at, if own { b } else { b + 180.0 }, long));
+            if let Some(p) = solid.last_mut().filter(|q| q.at == p) { let (sin, cos) = (if own { b } else { b + 180.0 }).to_radians().sin_cos(); p.arm = [cos * long, 6.0, sin * long] }
             for i in 0..s.lanes {
                 let f = long * if s.lanes == 1 { 0.62 } else { 0.3 + 0.66 * f64::from(i) / f64::from(s.lanes - 1) };
                 let at = [p[0] + over[0] * f, y + HEAD, p[1] + over[1] * f];
-                heads.push((at, b));
+                heads.push((at, b, p));
                 out.push(facing(k.head, at, b));
             }
+            feet.push(Foot { at: foot(p), part: Part::Props(first as u32, out.len() as u32) });
             continue;
         }
         let shape = match s.what { What::Bench => k.bench, What::Bin => k.bin, What::Hydrant => k.hydrant, What::BusStop => k.bus_stop, What::Shelter => k.shelter, What::Bollard => k.bollard, What::Rack => k.rack, What::Table => k.table, What::Flagpole => k.flagpole, What::Fountain => k.fountain, What::PostBox => k.post_box, What::Machine => k.machine, What::Clock => k.clock, What::Stone => k.stone, _ => continue };
@@ -191,15 +196,21 @@ pub async fn stood(t: &Tile, plan: &Plan, solid: &mut Vec<Post>) -> Vec<Thing> {
             (_, Some((_, _, q, _))) if q != p => bearing([q[0] - p[0], q[1] - p[1]]),
             _ => chance(p[0], p[1]) * 360.0,
         });
-        match s.what {
-            What::Hydrant => solid.push(Post::new(p, y, 0.17, 0.8)), What::Bollard => solid.push(Post::new(p, y, 0.1, 0.96)), What::Flagpole => solid.push(Post::new(p, y, 0.1, 9.0)),
-            What::Fountain => solid.push(Post::new(p, y, 2.0, 0.5)), What::PostBox => solid.push(Post::new(p, y, 0.3, 1.2)), What::Machine => solid.push(Post::new(p, y, 0.4, 1.7)), What::Clock => solid.push(Post::new(p, y, 0.15, 3.8)), What::Stone => solid.push(Post::new(p, y, 0.55, 1.3)), _ => {}
-        }
+        // what it takes to break each, kJ of a vehicle, and what then comes off, kg; long ones lie across the way they look
+        let post = |r: f64, high: f64| Post::new(p, y, r, high);
+        let long = |half: f64, r: f64, high: f64| { let (sin, cos) = b.to_radians().sin_cos(); Post { run: [cos * half, sin * half], ..post(r, high) } };
+        let it = match s.what {
+            What::Hydrant => post(0.17, 0.8).breaks(45.0, 70.0), What::Bollard => post(0.1, 0.96).breaks(110.0, 60.0), What::Flagpole => post(0.1, 9.0).breaks(40.0, 90.0),
+            What::PostBox => post(0.3, 1.2).breaks(12.0, 60.0), What::Machine => post(0.4, 1.7).breaks(15.0, 250.0), What::Clock => post(0.15, 3.8).breaks(60.0, 200.0),
+            What::Bench => long(0.85, 0.25, 0.85).breaks(6.0, 60.0), What::Table => long(0.9, 0.75, 0.75).breaks(6.0, 70.0), What::Rack => post(0.4, 0.85).breaks(6.0, 40.0), What::Shelter => long(1.7, 0.6, 2.4).breaks(25.0, 350.0),
+            What::Bin => post(0.28, 1.0).breaks(1.5, 25.0), What::BusStop => post(0.035, 2.7).breaks(2.0, 18.0), What::Fountain => post(2.0, 0.5), _ => post(0.55, 1.3),
+        };
+        stands(solid, feet, out.len(), 1, it);
         out.push(facing(shape, [p[0], y, p[1]], b));
     }
     let _ = t.heads.set(heads);
-    out.extend(limits(t, plan, &mut had).await);
-    for j in &plan.stood.names { breath().await; out.extend(names(t, plan, j)) }
+    limits(t, plan, &mut had, &mut out, solid, feet).await;
+    for j in &plan.stood.names { breath().await; let all = names(t, plan, j); if let Some(p) = all.first() { let [x, y, z] = [0, 1, 2].map(|i| f64::from(p.m[i][3])); stands(solid, feet, out.len(), all.len(), Post::new([x, z], y, 0.04, 3.4).breaks(2.0, 20.0)) } out.extend(all) }
     for b in &plan.stood.barriers {
         breath().await;
         let shape = k.runs[b.run as usize];
@@ -223,7 +234,13 @@ pub async fn stood(t: &Tile, plan: &Plan, solid: &mut Vec<Post>) -> Vec<Thing> {
             } else if b.run == Run::Guard { high = 0.8; flip = plan.road_at(m[0], m[1], 40.0).is_some_and(|(_, _, q, _)| (q[0] - m[0]) * n[0] + (q[1] - m[1]) * n[1] < 0.0) }
             let (from, dx, dz, y, dy, n) = if flip { (w[1], -dx, -dz, y1, y0 - y1, [-n[0], -n[1]]) } else { (w[0], dx, dz, y0, y1 - y0, n) };
             out.push(Thing { shape, m: [[dx as f32, 0.0, n[0] as f32, from[0] as f32], [dy as f32, high as f32, 0.0, y as f32], [dz as f32, 0.0, n[1] as f32, from[1] as f32]], tint: [root([0.5; 3]); 4] });
-            if !matches!(b.run, Run::Hedge) { solid.push(Post { at: m, y: y0.min(y1), r: if matches!(b.run, Run::Wall | Run::Holds) { 0.18 } else { 0.08 }, high: high + (y1 - y0).abs(), run: [dx.abs() / 2.0 * dx.signum(), dz / 2.0] }) }
+            if b.run != Run::Hedge {
+                let p = Post { run: [dx / 2.0, dz / 2.0], ..Post::new(m, y0.min(y1), if matches!(b.run, Run::Wall | Run::Holds) { 0.18 } else { 0.08 }, high + (y1 - y0).abs()) };
+                let (kj, kg) = match b.run { Run::Boards => (4.0, 14.0), Run::Mesh => (8.0, 9.0), Run::Bars => (18.0, 16.0), Run::Rails => (5.0, 12.0), Run::Wall => (65.0 * high.max(0.5), 700.0 * high), _ => (140.0, 14.0) };
+                feet.push(Foot { at: foot(m), part: Part::Props(out.len() as u32 - 1, out.len() as u32) });
+                // (what holds a bank up has the bank behind it)
+                solid.push(if b.run == Run::Holds { p } else { p.breaks(kj * l / 2.0, kg * l) })
+            }
         }
     }
     out
@@ -264,8 +281,7 @@ fn names(t: &Tile, plan: &Plan, j: &Named) -> Vec<Thing> {
 }
 /// What a road's limit is, on a sign after each of its beginnings and now and then along it (`world/roadsigns.ts`): by
 /// its class, as the region's law has it, since the map's own word for it is not read.
-async fn limits(t: &Tile, plan: &Plan, had: &mut Vec<[f64; 2]>) -> Vec<Thing> {
-    let mut out = vec![];
+async fn limits(t: &Tile, plan: &Plan, had: &mut Vec<[f64; 2]>, out: &mut Vec<Thing>, solid: &mut Vec<Post>, feet: &mut Vec<Foot>) {
     for r in plan.roads.iter() {
         breath().await;
         let mph = match r.law[2] { v if v < 12.0 => 25, v if v < 16.0 => 30, v if v < 19.0 => 40, v if v < 21.0 => 45, _ => 55 };
@@ -286,6 +302,7 @@ async fn limits(t: &Tile, plan: &Plan, had: &mut Vec<[f64; 2]>) -> Vec<Thing> {
                     let Some(y) = t.beside(q[0], q[1]) else { continue };
                     had.push(q);
                     let shape = models().kit.limits.iter().find(|l| l.0 == mph).map_or(0, |l| l.1);
+                    stands(solid, feet, out.len(), 1, Post::new(q, y, 0.035, 2.6).breaks(2.0, 18.0));
                     out.push(facing(shape, [q[0], y, q[1]], bearing([-d[0], -d[1]])));
                     break;
                 }
@@ -293,7 +310,43 @@ async fn limits(t: &Tile, plan: &Plan, had: &mut Vec<[f64; 2]>) -> Vec<Thing> {
             }
         }
     }
+}
+/// something that can be run into, and is the next `n` shapes
+fn stands(solid: &mut Vec<Post>, feet: &mut Vec<Foot>, first: usize, n: usize, p: Post) {
+    feet.push(Foot { at: foot(p.at), part: Part::Props(first as u32, (first + n) as u32) });
+    solid.push(p)
+}
+/// a stretch of a parapet or a railing once it is off its bridge, in its colour (as the eye has it)
+pub fn slab(p: &Post, tint: S) -> Thing {
+    let [dx, dz] = p.run;
+    let l = dx.long(dz).max(1e-6);
+    let light = tint.map(|c| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) });
+    put(models().kit.blade, [p.at[0], p.y + p.high / 2.0, p.at[1]], (-dz).atan2(dx), [l * 1.94, p.high, if p.mass > 100.0 * l { p.r * 1.8 } else { 0.05 }], light)
+}
+/// Everything that was broken off, on its way or lying there: its shapes, and the trees go to the scene.
+pub fn fallen(g: &Gpu, s: &mut Scene, w: &World) -> Vec<Thing> {
+    let all = &w.solid.wreck.all;
+    if w.solid.gone.is_empty() { s.forget(); return vec![] }
+    if all.is_empty() && s.loose.is_empty() { return vec![] }
+    for f in all { if !s.loose.contains_key(&f.n) { let had = s.lose(g, foot(f.post.at)); s.loose.insert(f.n, had); } }
+    let mut out = vec![];
+    s.fallen.clear();
+    let mut had = std::mem::take(&mut s.loose);
+    had.retain(|n, _| all.iter().any(|f| f.n == *n));
+    for f in all {
+        let Some((things, tree)) = had.get(&f.n) else { continue };
+        let by = |v: f64| (v * f.lean / std::f64::consts::PI * 32767.0).clamp(-32767.0, 32767.0) as i16;
+        s.fallen.extend(tree.map(|t| Tree { lean: f.way.map(by), ..t }));
+        out.extend(moved(w, f, things))
+    }
+    s.loose = had;
     out
+}
+fn moved<'a>(w: &World, f: &Fallen, things: &'a [Thing]) -> impl Iterator<Item = Thing> + 'a {
+    let by: Pose = w.lies(f) * f.from.inverse();
+    let c = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(|[x, y, z]| by.rotation * piedmont_engine::rapier3d::math::Vector::new(x, y, z));
+    let r = [0, 1, 2].map(|i| [c[0][i], c[1][i], c[2][i]]);
+    things.iter().map(move |t| Thing { m: [0, 1, 2].map(|i| [0, 1, 2, 3].map(|k| (0..3).map(|j| r[i][j] * t.m[j][k]).sum::<f32>() + if k == 3 { by.translation[i] } else { 0.0 })), ..*t })
 }
 
 #[cfg(test)]

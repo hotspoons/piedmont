@@ -23,8 +23,16 @@ struct Flora {
 /// and which way it faces, how near it is, how much sky it sees
 @group(1) @binding(7) var card_side: texture_2d_array<f32>;
 
-struct Tree { at: vec3f, tall: f32, kind: u32, stand: f32, own: f32, yaw: f32, wide: f32 }
-fn tree(place: vec4f, marks: vec4u, turn: vec2f) -> Tree { return Tree(place.xyz, place.w, marks.x, f32(marks.y) / 255.0, f32(marks.z) / 255.0, turn.x * 6.2831853, turn.y * 4.0); }
+struct Tree { at: vec3f, tall: f32, kind: u32, stand: f32, own: f32, yaw: f32, wide: f32, lean: vec2f }
+fn tree(place: vec4f, marks: vec4u, turn: vec2f) -> Tree { return Tree(place.xyz, place.w, marks.x, f32(marks.y) / 255.0, f32(marks.z) / 255.0, turn.x * 6.2831853, turn.y * 4.0, vec2f(0)); }
+/// what has fallen is turned about its foot
+fn fallen(p: vec3f, lean: vec2f) -> vec3f {
+  let far = length(lean);
+  if (far < 1e-4) { return p; }
+  let to = vec3f(lean.x, 0, lean.y) / far; let c = cos(far * 3.14159265); let s = sin(far * 3.14159265);
+  let on = dot(p, to);
+  return p + to * (on * (c - 1.0) + p.y * s) + vec3f(0, p.y * (c - 1.0) - on * s, 0);
+}
 
 /// how many dots a metre of a tree covers; no two trees change at the same distance
 fn dots(at: vec3f, own: f32) -> f32 { return flora.view.x / max(distance(at, flora.eye.xyz), 0.1) * (0.88 + 0.24 * own); }
@@ -57,7 +65,7 @@ fn sprig(t: Tree, p: vec3f, off: vec4f, own: vec4f, k: f32, leaf: bool, more: f3
   if (!leaf) { s = min(s, 1.0); } else if (share < 0.999) { s *= min(1.25, inverseSqrt(max(share, 1e-3))); }
   let q = p + off.xyz * 4.0 * (s - 1.0);
   let y = t.tall / kind.x;
-  return t.at + turned(q * vec3f(y * t.wide, y, y * t.wide), t.yaw) + blown(p, t.at, t.own, kind.x, own.y, own.z);
+  return t.at + fallen(turned(q * vec3f(y * t.wide, y, y * t.wide), t.yaw) + blown(p, t.at, t.own, kind.x, own.y, own.z), t.lean);
 }
 
 /// The sides of a card and what is on it, by where it is looked at from: across, up and toward, each a direction.

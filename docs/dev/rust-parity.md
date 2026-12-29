@@ -110,6 +110,7 @@ Each is nearly alone in its files.
 
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
+| Things that break: trees, poles, signs, fences, barriers, railings | `world/physics.ts`, `worldbodies.ts` | In, by one rule of energy; a loose piece does not touch vehicles; it is not heard as what it is | - | `engine/wreck.rs`, `view/props.rs` |
 | Missiles, machine gun, explosions | `game/combat/` | Missing | L | see above |
 | Races: gates, countdown, times | `game/race/` | Missing | M | see above |
 | Loops and ramps on real roads | `game/stunt/` | Missing | L | see above |

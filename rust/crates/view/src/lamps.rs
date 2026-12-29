@@ -5,7 +5,9 @@
 use crate::{house::Build, street::own};
 use piedmont_core::Long;
 use piedmont_engine::{files::breath, plan::{from_ring, Plan, Road, Zone}, site::Tile, stand::Post};
-use piedmont_render::Lamp;
+use crate::props::{put, Shape};
+use piedmont_engine::solid::foot;
+use piedmont_render::{Foot as Of, Lamp, Part, Shapes};
 
 type P = [f64; 2];
 type S = [f64; 3];
@@ -195,8 +197,20 @@ fn build(out: &mut Build, f: &Foot, kind: Kind, whole: bool) -> Lamp {
         }
     }
 }
-/// what lamps stand on a tile
-pub async fn all(t: &Tile, plan: &Plan, out: &mut Build) -> Vec<(Lamp, Post)> {
+/// one of each kind on its own, its arm to the east
+pub fn shapes(s: &mut Shapes) -> [u32; 4] {
+    KINDS.map(|k| {
+        let (mut b, mut o) = (Build::default(), Shape::new(s));
+        build(&mut b, &Foot { at: [0.0; 2], y: 0.0, arm: [1.0, 0.0] }, k, true);
+        let ids: Vec<u32> = b.v.iter().map(|v| { o.tint = [0, 1, 2].map(|i| (f64::from(v.tint[i]) / 255.0).powi(2)); o.point(v.at.map(f64::from), [0, 1, 2].map(|i| f64::from(v.n[i]) / 32767.0)) }).collect();
+        for t in b.idx.chunks_exact(3) { o.three([0, 1, 2].map(|i| ids[t[i] as usize])) }
+        o.done()
+    })
+}
+const KINDS: [Kind; 4] = [Kind::Globe, Kind::Cobra, Kind::Lantern, Kind::Lot];
+/// What lamps stand on a tile, and which corners of `out` each is. They give way as such poles do: one beside a road is made
+/// to, one in a car park stands on a drum of concrete.
+pub async fn all(t: &Tile, plan: &Plan, out: &mut Build) -> Vec<(Lamp, Post, Of)> {
     let c = [t.spot(0.0, 0.0), t.spot(1.0, 0.0), t.spot(0.0, 1.0), t.spot(1.0, 1.0)];
     let (lo, hi) = ([0, 1].map(|i| c.iter().fold(f64::MAX, |v, p| v.min(p[i]))), [0, 1].map(|i| c.iter().fold(f64::MIN, |v, p| v.max(p[i]))));
     let mut lamps = vec![];
@@ -204,7 +218,13 @@ pub async fn all(t: &Tile, plan: &Plan, out: &mut Build) -> Vec<(Lamp, Post)> {
         let Some(y) = t.ground(m.at[0], m.at[1]) else { continue };
         // (not at the foot of a bank, nor on top of one)
         if t.beside(m.road[0], m.road[1]).is_some_and(|r| (r - y).abs() > 3.0) { continue }
-        lamps.push((build(out, &Foot { at: m.at, y, arm: m.arm }, m.kind, t.fine), Post::new(m.at, y, 0.14, if m.kind == Kind::Lantern { 2.5 } else { 4.0 })));
+        let first = out.v.len() as u32;
+        let lamp = build(out, &Foot { at: m.at, y, arm: m.arm }, m.kind, t.fine);
+        let i = KINDS.iter().position(|k| *k == m.kind).unwrap();
+        let (high, kj, kg) = [(4.6, 35.0, 160.0), (8.6, 45.0, 180.0), (3.6, 12.0, 50.0), (8.4, 380.0, 220.0)][i];
+        let loose = put(crate::figures::models().kit.lamps[i], [m.at[0], y, m.at[1]], (-m.arm[1]).atan2(m.arm[0]), [1.0; 3], [0.5; 3]);
+        let arm = if m.kind == Kind::Cobra { [m.arm[0] * 2.2, 8.4, m.arm[1] * 2.2] } else { [0.0; 3] };
+        lamps.push((lamp, Post { arm, ..Post::new(m.at, y, 0.14, high).breaks(kj, kg) }, Of { at: foot(m.at), part: Part::Walls(first, out.v.len() as u32, Some(loose)) }));
         breath().await;
     }
     lamps

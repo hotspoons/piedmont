@@ -35,7 +35,7 @@ The Rust engine becomes the only version: as an app on macOS and Windows, later 
 | Signals, car parks and all else keep up with the ground as it loads | queued | to check, then as in the web |
 | What is fired never meets the body it comes from | live | with the weapons, on look/rust-people; the test comes along |
 | A jump to a pin on a bridge ends on the bridge | later | later |
-| Trees, poles, barriers and railings that break by one rule | not planned | next on look/rust-people |
+| Trees, poles, barriers and railings that break by one rule | in | `engine/wreck.rs`; what cannot move sends a vehicle over end over end |
 
 ## Order
 

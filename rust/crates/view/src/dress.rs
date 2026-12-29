@@ -1,10 +1,10 @@
 //! The ground, the roads and the houses of a map as the renderer's pieces, made as the engine's tiles come and go.
 use piedmont_core::Long;
 use image::{imageops::thumbnail, RgbaImage};
-use piedmont_engine::{bridge::shape, lots, parked, part::Part, files::{breath, doing, Files, Work}, outer::Id, plan::{Plan, Zone}, site::{Key, Site, Tile}, stand::Post, water::Wet};
+use piedmont_engine::{bridge::shape, bridgework::rail, lots, parked, part::Part as Laid, files::{breath, doing, Files, Work}, outer::Id, plan::{Plan, Zone}, site::{Key, Site, Tile}, solid::foot, stand::Post, water::Wet};
 use crate::{far::Fars, drives::{floor, Garage, Town}, house::{Build, Detail}, street::Streets, trees::{self, Grove}};
 use piedmont_core::terrain::rim;
-use piedmont_render::{way, Corner, Form, Gpu, Level, Noise, Photo, Piece, Plant, Scene};
+use piedmont_render::{way, Corner, Foot, Form, Gpu, Level, Noise, Part, Photo, Piece, Plant, Scene};
 use std::{collections::{BTreeMap, BTreeSet}, sync::Arc};
 
 /// how many pieces are asked for before the first of them is there
@@ -93,7 +93,7 @@ impl Dress {
 }
 /// `photo`: the photograph's bytes, or why there are none; none at all where the card has it already
 /// `more`: of a large map, the pieces round about, and between which corners `town` has them
-async fn piece(t: &Tile, town: &Town, wet: &Wet, grove: &Grove, photo: Option<(Result<Vec<u8>, String>, Form)>, more: Option<(Vec<Arc<Part>>, [[f64; 2]; 2])>) -> Piece {
+async fn piece(t: &Tile, town: &Town, wet: &Wet, grove: &Grove, photo: Option<(Result<Vec<u8>, String>, Form)>, more: Option<(Vec<Arc<Laid>>, [[f64; 2]; 2])>) -> Piece {
     if t.fine {
         doing("rows of bays");
         let c = [t.spot(0.0, 0.0), t.spot(1.0, 0.0), t.spot(0.0, 1.0), t.spot(1.0, 1.0)];
@@ -124,7 +124,7 @@ async fn piece(t: &Tile, town: &Town, wet: &Wet, grove: &Grove, photo: Option<(R
     doing("streams");
     let mut props = crate::brook::cut(t, &town.plan, &s.sunk, &mut ground, &mut idx).await;
     doing("houses");
-    let (Build { v: houses, idx: mut house_idx, deep, fronts, .. }, wires, lamps) = stands(t, town).await;
+    let (Build { v: houses, idx: mut house_idx, deep, fronts, .. }, wires, lamps, mut feet) = stands(t, town).await;
     let plain = house_idx.len() as u32;
     house_idx.extend(fronts);
     for b in s.banks { let f = ground.len() as u32; ground.extend(b); idx.extend([f, f + 2, f + 1, f + 1, f + 2, f + 3]) }
@@ -134,14 +134,20 @@ async fn piece(t: &Tile, town: &Town, wet: &Wet, grove: &Grove, photo: Option<(R
     doing("props");
     let mut posts = vec![];
     props.extend(crate::tunnels::glass(t, &town.plan));
-    props.extend(crate::props::stood(t, &town.plan, &mut posts).await);
+    let (first, mut own) = (props.len() as u32, vec![]);
+    props.extend(crate::props::stood(t, &town.plan, &mut posts, &mut own).await);
+    // (of what can be broken off, each its own part of all this)
+    feet.extend(own.into_iter().map(|f| Foot { part: match f.part { Part::Props(a, b) => Part::Props(first + a, first + b), p => p }, ..f }));
     doing("cover");
     let cover = cover(t, &town.plan).await;
     doing("water");
     let (water, water_idx) = crate::water::lie(t, wet).await;
     doing("trees");
     let trees = trees::stand(t, &town.plan, grove).await;
-    posts.extend(trees::trunks(&trees, grove));
+    let trunks = trees::trunks(&trees, grove);
+    feet.extend(trunks.iter().enumerate().map(|(i, p)| Foot { at: foot(p.at), part: Part::Tree(i as u32) }));
+    posts.extend(trunks);
+    feet.extend(lamps.iter().enumerate().flat_map(|(i, l)| [l.2, Foot { at: l.2.at, part: Part::Lamp(i as u32) }]));
     posts.extend(lamps.iter().map(|l| l.1));
     let mut lamps: Vec<_> = lamps.into_iter().map(|l| l.0).collect();
     lamps.extend(crate::tunnels::lamps(t, &town.plan));
@@ -153,7 +159,7 @@ async fn piece(t: &Tile, town: &Town, wet: &Wet, grove: &Grove, photo: Option<(R
     breath().await;
     let mut grid = 0xcbf2_9ce4_8422_2325u64;
     for i in idx.chunks(65_536) { for w in i.chunks(2) { grid = (grid ^ (u64::from(w[0]) | u64::from(*w.last().unwrap()) << 32)).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(29) } breath().await }
-    Piece { lamps, props, ground, idx, grid, houses, house_idx, deep, plain, ways: s.ways, way_idx: s.idx, water, water_idx, photo, cover, trees, wires }
+    Piece { lamps, props, ground, idx, grid, houses, house_idx, deep, plain, ways: s.ways, way_idx: s.idx, water, water_idx, photo, cover, trees, wires, feet }
 }
 /// a photograph out of its file: as `form` where it is packed for a card, and any other in dots
 pub(crate) async fn photograph(b: Result<Vec<u8>, String>, form: Form) -> Photo {
@@ -215,10 +221,11 @@ pub(crate) fn levels(first: RgbaImage) -> Vec<Level> {
     all.into_iter().map(|l| Level { size: [l.width(), l.height()], rgba: l.into_raw() }).collect()
 }
 /// what stands on it: every building whose middle is on this tile, whole where the tile is fine
-async fn stands(t: &Tile, town: &Town) -> (Build, Vec<[[f32; 3]; 2]>, Vec<(piedmont_render::Lamp, Post)>) {
+async fn stands(t: &Tile, town: &Town) -> (Build, Vec<[[f32; 3]; 2]>, Vec<(piedmont_render::Lamp, Post, Foot)>, Vec<Foot>) {
+    let mut feet = vec![];
     let mut out = Build::default();
     // (a tunnel's walls come first: from inside nothing else here is seen)
-    decks(t, town, true, &mut out).await;
+    decks(t, town, true, &mut out, &mut feet).await;
     out.deep = out.idx.len() as u32;
     let ground = |x: f64, y: f64| t.beside(x, -y);
     for (i, b) in town.plan.buildings.iter().enumerate() {
@@ -227,18 +234,31 @@ async fn stands(t: &Tile, town: &Town) -> (Build, Vec<[[f32; 3]; 2]>, Vec<(piedm
         let (street, garage) = if t.fine { let h = town.house(i); (h.street, h.garage.map(|g| Garage { z: floor(&b.ring.iter().map(|p| [p[0], -p[1]]).collect::<Vec<_>>(), &g, &ground), ..g })) } else { (None, None) };
         out.building(b, &ground, street, garage, if t.fine { Detail::Whole } else { Detail::Far });
     }
-    decks(t, town, false, &mut out).await;
+    decks(t, town, false, &mut out, &mut feet).await;
     let wires = crate::pylon::lines(t, &town.plan.power, &mut out).await;
     doing("lamps");
     let lamps = crate::lamps::all(t, &town.plan, &mut out).await;
-    (out, wires, lamps)
+    (out, wires, lamps, feet)
 }
 /// The bridges here, or the tunnels: each belongs a piece at a time to the ground it is over, or under.
-async fn decks(t: &Tile, town: &Town, deep: bool, out: &mut Build) {
+async fn decks(t: &Tile, town: &Town, deep: bool, out: &mut Build, feet: &mut Vec<Foot>) {
     for d in town.plan.decks.all.iter().filter(|d| d.under.is_some() == deep) {
         let mine: Vec<bool> = d.rows.windows(2).map(|w| t.ground((w[0].p[0] + w[1].p[0]) / 2.0, (w[0].p[1] + w[1].p[1]) / 2.0).is_some()).collect();
         if !mine.contains(&true) { continue }
-        for f in shape(&town.plan, d, &|k| mine[k], &|p| t.beside(p[0], p[1])) { if !f.paved && f.seen { out.plain(&f.at.map(|p| [p[0], -p[2], p[1]]), f.tint) } }
+        let mut had = BTreeSet::new();
+        for f in shape(&town.plan, d, &|k| mine[k], &|p| t.beside(p[0], p[1])) {
+            if f.paved || !f.seen { continue }
+            let first = out.v.len() as u32;
+            out.plain(&f.at.map(|p| [p[0], -p[2], p[1]]), f.tint);
+            let Some((k, side)) = f.rail else { continue };
+            let to = out.v.len() as u32;
+            // (its faces follow each other for the most part)
+            let p = rail(d, k as usize, side);
+            let at = foot(p.at);
+            if let Some(Foot { at: a, part: Part::Walls(_, b, _) }) = feet.last_mut() { if *a == at && *b == first { *b = to; continue } }
+            let loose = had.insert((k, side)).then(|| crate::props::slab(&p, f.tint));
+            feet.push(Foot { at, part: Part::Walls(first, to, loose) })
+        }
         breath().await;
     }
 }
