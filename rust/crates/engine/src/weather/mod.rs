@@ -3,6 +3,7 @@
 mod look;
 pub mod relations;
 mod simulated;
+pub mod strike;
 pub use look::{look, Falling, Falls, Look};
 pub use relations::*;
 pub use simulated::{Climate, Simulated};
@@ -117,14 +118,16 @@ const TURN: f64 = 7.0;
 pub struct Weather {
     pub choice: Choice, /** with the rain of whatever cell stands there in it */ pub air: Air, pub cells: Vec<Cell>, /** 0 to 1, how grey a day it is here */ pub grey: f64,
     /// how it looks; how wet the ground is, how much water stands on it and how much lies on it, 0 to 1, and the colour of that
-    pub look: Look, pub wet: f64, pub pool: f64, pub lain: f64, pub lies: u32,
+    pub look: Look, pub wet: f64, pub pool: f64, pub lain: f64, pub lies: u32, /** when the towers flash, and where */ pub lightning: strike::Lightning,
     /// what somebody has turned
     pub falling: Falling, pub clouds: Cover,
+    /// puddles stand all the time, and not only after rain
+    pub puddles: bool,
     simulated: Option<Simulated>, place: [f64; 2], before: Option<(Air, Vec<Cell>)>, turned: f64, last: f64, started: bool,
 }
 impl Weather {
     /// `place`: degrees east and north
-    pub fn new(choice: Choice, place: [f64; 2]) -> Self { let air = preset(choice); Weather { falling: Falling::default(), clouds: Cover::default(), choice, air, cells: vec![], grey: 0.0, look: look(&air, 0.0), wet: 0.0, pool: 0.0, lain: 0.0, lies: 0xffffff, simulated: (choice == Choice::Simulated).then(|| Simulated::new(place, None)), place, before: None, turned: 1.0, last: f64::NEG_INFINITY, started: false } }
+    pub fn new(choice: Choice, place: [f64; 2]) -> Self { let air = preset(choice); Weather { puddles: false, falling: Falling::default(), clouds: Cover::default(), choice, air, cells: vec![], grey: 0.0, look: look(&air, 0.0), wet: 0.0, pool: 0.0, lain: 0.0, lies: 0xffffff, lightning: strike::Lightning::default(), simulated: (choice == Choice::Simulated).then(|| Simulated::new(place, None)), place, before: None, turned: 1.0, last: f64::NEG_INFINITY, started: false } }
     pub fn choose(&mut self, choice: Choice) {
         if choice == self.choice { return }
         // from what is up there now, not from what was chosen before: one may change one's mind half way
@@ -138,6 +141,7 @@ impl Weather {
     pub fn tick(&mut self, ms: f64, dt: f64, [x, z]: [f64; 2], clock: f64) -> bool {
         self.turned = (self.turned + dt / TURN).min(1.0);
         self.soak(dt);
+        self.lightning.tick(dt, &self.cells, [x, z]);
         if clock - self.last < 0.5 && clock >= self.last { return false }
         self.last = clock;
         let (mut air, mut cells) = match &mut self.simulated { Some(s) => (s.at(x, z, ms), s.cells(x, z, ms)), None => (preset(self.choice), if self.choice == Choice::Storm { storm() } else { vec![] }) };

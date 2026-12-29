@@ -13,14 +13,23 @@ ulimit -d "${MEM:-25165824}"
 WHAT=
 while [ $# -gt 0 ] && [ "$1" != -- ]; do WHAT="$WHAT $1"; shift; done
 [ "$1" = -- ] && shift
+FROM=$(git merge-base HEAD origin/look/rust 2>/dev/null || echo HEAD)
 if [ -z "$WHAT" ]; then
-  FROM=$(git merge-base HEAD origin/look/rust 2>/dev/null || echo HEAD)
   WHAT=$( { git diff --name-only --relative "$FROM" -- crates Cargo.toml; git ls-files -o --exclude-standard crates; } | sed -n 's|^crates/\([^/]*\)/.*|\1|p; s|^Cargo.toml$|all|p' | sort -u | tr '\n' ' ')
   [ -n "$WHAT" ] || { echo "no crate was changed"; exit 0; }
   echo "changed: $WHAT"
 fi
 # (the page is another target, which the tests do not build: that it compiles is seen here)
 if rustup target list --installed 2>/dev/null | grep -q wasm32-unknown-unknown; then cargo check -q -j "${JOBS:-16}" --target wasm32-unknown-unknown -p piedmont-web; fi
+# (Chromium refuses shaders that naga and the cards at home take: where one was changed, each is shown to its compiler)
+if { git diff --name-only --relative "$FROM" -- crates; git ls-files -o --exclude-standard crates; } | grep -q '\.wgsl$'; then
+  S=$(mktemp -d)
+  SHADERS="$S" cargo nextest run -j "${JOBS:-16}" --build-jobs "${JOBS:-16}" -E 'package(piedmont-render) & test(every_variant_is_good)'
+  OK=0; node tools/shaders.mjs "$S" || OK=$?
+  rm -rf "$S"
+  # (3: there is no browser here)
+  [ "$OK" = 0 ] || [ "$OK" = 3 ] || exit "$OK"
+fi
 # (what is handed out has no brand's logo in it)
 python3 ../bake/tests/test_pack_map.py -q
 case " $WHAT " in *" all "*) exec cargo nextest run -j "${JOBS:-16}" --build-jobs "${JOBS:-16}" "$@" ;; esac

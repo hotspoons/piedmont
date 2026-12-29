@@ -13,7 +13,7 @@ fn soaked(s: Surface, wet: f32, soaks: f32) -> Surface {
 fn pools(at: vec2f, wet: f32, low: f32, px: f32) -> vec3f {
   let field = noise(at * vec2f(0.095, 0.075)) * 0.52 + noise(at * vec2f(0.25, 0.22) + vec2f(19.4, 11.8)) * 0.34 + noise(at * 0.68 + vec2f(-7.3, 29.1)) * 0.14 + 0.1 * low;
   let level = mix(0.86, 0.56, clamp((wet - 0.1) / 0.55, 0.0, 1.0)); let soft = min(0.2 * px, 0.12);
-  return vec3f(smoothstep(level - 0.09 - soft, level - 0.015 + soft, field), smoothstep(level - soft, level + 0.022 + soft, field) * smoothstep(0.1, 0.22, wet), smoothstep(0.2, 0.8, wet));
+  return vec3f(smoothstep(level - 0.09 - soft, level - 0.015 + soft, field), smoothstep(level - 0.01 - soft, level + 0.045 + soft, field) * smoothstep(0.1, 0.22, wet), smoothstep(0.2, 0.8, wet));
 }
 /// A way as the weather left it. `kind`: as in road.wgsl. A street is driven and ploughed: no snow lies on it.
 fn way_wet(s: Surface, kind: u32, at: vec3f, low: f32, px: f32) -> Surface {

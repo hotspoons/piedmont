@@ -5,7 +5,7 @@ use wgpu::{BindGroupLayoutEntry, BindingType, ShaderStages, TextureViewDimension
 /// `Frame` of shaders/frame.wgsl
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Frame { clip: [f32; 16], right: [f32; 4], up: [f32; 4], ahead: [f32; 4], eye: [f32; 4], size: [f32; 4], light: Light, shade: Sights, clouds: Seen, lies: [f32; 4], wet: [f32; 4], breeze: [f32; 4], tide: [f32; 4], shore: [f32; 4], band: [[f32; 4]; 4], row: [[f32; 4]; 64] }
+struct Frame { clip: [f32; 16], right: [f32; 4], up: [f32; 4], ahead: [f32; 4], eye: [f32; 4], size: [f32; 4], light: Light, shade: Sights, clouds: Seen, lies: [f32; 4], wet: [f32; 4], worn: [f32; 4], breeze: [f32; 4], tide: [f32; 4], shore: [f32; 4], band: [[f32; 4]; 4], row: [[f32; 4]; 64] }
 
 pub fn entry(binding: u32, visibility: ShaderStages, ty: BindingType) -> BindGroupLayoutEntry { BindGroupLayoutEntry { binding, visibility, ty, count: None } }
 pub fn picture() -> BindingType { BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: D2, multisampled: false } }
@@ -29,7 +29,8 @@ pub fn photo(d: &wgpu::Device, q: &wgpu::Queue, p: Option<&Photo>) -> wgpu::Text
     levels(d, q, "photo", &p.levels, match p.form { Form::Dots => wgpu::TextureFormat::Rgba8UnormSrgb, Form::Etc => wgpu::TextureFormat::Etc2Rgb8UnormSrgb, Form::Bc => wgpu::TextureFormat::Bc1RgbaUnormSrgb }, [0; 4])
 }
 /// `common`: what every program of the scene reads; `plain`: the least of it, for what draws what the others read
-pub struct Kit { pub common: wgpu::BindGroup, pub layout: wgpu::BindGroupLayout, pub plain: wgpu::BindGroup, least: wgpu::BindGroupLayout, pub(crate) frame: wgpu::Buffer, /** the lamps round the eye */ pub lamps: wgpu::Buffer, table: wgpu::Texture, samplers: [wgpu::Sampler; 3], made: [wgpu::TextureView; 6], stamp: u64 }
+pub struct Kit { pub common: wgpu::BindGroup, pub layout: wgpu::BindGroupLayout, pub plain: wgpu::BindGroup, least: wgpu::BindGroupLayout, pub(crate) frame: wgpu::Buffer, /** the lamps round the eye */ pub lamps: wgpu::Buffer, table: wgpu::Texture, samplers: [wgpu::Sampler; 3], made: [wgpu::TextureView; 6], stamp: u64, /** how well places are kept */ pub(crate) worn: crate::scene::Worn, /** `Far::close` of scene.rs */ pub close: f32 }
+const ADDS: wgpu::BlendState = { let c = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add }; wgpu::BlendState { color: c, alpha: c } };
 /// how a pipeline is unlike the others
 #[derive(Clone, Copy, Default)]
 pub struct How<'a> {
@@ -38,6 +39,8 @@ pub struct How<'a> {
     pub behind: bool, pub bias: i32,
     /// straight onto a picture of this kind, with no depth
     pub flat: Option<wgpu::TextureFormat>, pub blend: bool,
+    /// its light comes to what is there
+    pub adds: bool,
     /// how much it covers of a dot is said by how many of its samples it takes
     pub soft: bool,
 }
@@ -66,7 +69,7 @@ impl Kit {
         let samplers = [repeated, held, shade.sampler.clone()];
         let none = levels(d, q, "none", &[], plain, [0; 4]);
         let (common, plain) = (group(d, &layout, &frame, &samplers, &made, Some(([&none; 4], &lamps))), group(d, &least, &frame, &samplers, &made, None));
-        Kit { common, layout, plain, least, frame, lamps, table, samplers, made, stamp: u64::MAX }
+        Kit { common, layout, plain, least, frame, lamps, table, samplers, made, stamp: u64::MAX, worn: Default::default(), close: 1.0 }
     }
     /// the clouds are drawn on something else from now on: their shade, their picture, how far off they are, and all round
     pub fn clouds(&mut self, d: &wgpu::Device, v: [&wgpu::TextureView; 4]) { self.common = group(d, &self.layout, &self.frame, &self.samplers, &self.made, Some((v, &self.lamps))) }
@@ -98,7 +101,7 @@ impl Kit {
             // depth is 1 at the eye and 0 as far as can be
             depth_stencil: h.flat.is_none().then(|| wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: Some(!h.behind), depth_compare: Some(if h.behind { wgpu::CompareFunction::GreaterEqual } else { wgpu::CompareFunction::Greater }), stencil: Default::default(), bias: wgpu::DepthBiasState { constant: h.bias, slope_scale: h.bias as f32 / 4.0, clamp: 0.0 } }),
             multisample: wgpu::MultisampleState { count: if h.flat.is_some() { 1 } else { SAMPLES }, alpha_to_coverage_enabled: h.soft, ..Default::default() },
-            fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some(&fs), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format: h.flat.unwrap_or(HDR), blend: h.blend.then_some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })] }),
+            fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some(&fs), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format: h.flat.unwrap_or(HDR), blend: if h.adds { Some(ADDS) } else { h.blend.then_some(wgpu::BlendState::ALPHA_BLENDING) }, write_mask: wgpu::ColorWrites::ALL })] }),
         })
     }
     /// what the shaders are told of this picture; gives back what is seen in it
@@ -107,7 +110,7 @@ impl Kit {
         let t = (cam.fov.to_radians() / 2.0).tan();
         let v = |a: [f64; 3], k: f64, w: f64| [(a[0] * k) as f32, (a[1] * k) as f32, (a[2] * k) as f32, w as f32];
         let (w, h) = (size[0] as f32, size[1] as f32);
-        let f = Frame { clip, right: v(x, t * f64::from(w / h), 0.0), up: v(y, t, 0.0), ahead: v(z, -1.0, 0.0), eye: v(cam.eye, 1.0, seconds % 3600.0), size: [w, h, 1.0 / w, 1.0 / h], light: sky.light, shade, clouds, lies: weather.lies, wet: [weather.wet[0], weather.wet[1], 0.0, 0.0], breeze: swell.breeze, tide: [sea.map_or(-1e9, |s| s[0]), weather.rain, swell.lean(), swell.fetch], shore: swell.shore.as_ref().filter(|s| s.stamp > 0).map_or([0.0; 4], |s| [s.corner[0] - s.step / 2.0, s.corner[1] - s.step / 2.0, 1.0 / (s.step * s.side as f32), 1.0]), band: swell.band, row: swell.row };
+        let f = Frame { clip, right: v(x, t * f64::from(w / h), 0.0), up: v(y, t, 0.0), ahead: v(z, -1.0, 0.0), eye: v(cam.eye, 1.0, seconds % 3600.0), size: [w, h, 1.0 / w, 1.0 / h], light: sky.light, shade, clouds, lies: weather.lies, wet: [weather.wet[0], weather.wet[1], weather.kept, self.close], worn: [self.worn.shows as f32, 0.0, 0.0, 0.0], breeze: swell.breeze, tide: [sea.map_or(-1e9, |s| s[0]), weather.rain, swell.lean(), swell.fetch], shore: swell.shore.as_ref().filter(|s| s.stamp > 0).map_or([0.0; 4], |s| [s.corner[0] - s.step / 2.0, s.corner[1] - s.step / 2.0, 1.0 / (s.step * s.side as f32), 1.0]), band: swell.band, row: swell.row };
         q.write_buffer(&self.frame, 0, bytes(&[f]));
         if self.stamp != sky.stamp && sky.table.len() == (SKY[0] * SKY[1] * 3) as usize {
             self.stamp = sky.stamp;

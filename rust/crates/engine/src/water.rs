@@ -7,7 +7,9 @@ use serde_json::Value;
 use std::{collections::{HashMap, HashSet}, sync::Arc};
 
 /// `pts`: east, north, the bed's height, and how wide; `falls`: from which of them to which, and whether it falls or only runs fast
+#[derive(Debug)]
 pub struct Stream { id: String, pub pts: Vec<[f64; 4]>, pub falls: Vec<(usize, usize, bool)>, /** where the channel was measured; its third number is then how high the water stands, and not its bed */ pub banks: Option<Banks> }
+#[derive(Debug)]
 pub struct Pond { id: String, pub ring: Vec<[f64; 2]>, pub z: f64, pub area: f64, /** a great lake follows the earth: how much lower than at its middle the middle of the map would be */ mid: Option<f64> }
 /// how far the ground falls away with the earth
 pub fn fall(x: f64, y: f64) -> f64 { -(x * x + y * y) / (2.0 * 6_371_000.0) }
@@ -19,7 +21,7 @@ impl Pond {
     pub fn at(&self, x: f64, y: f64) -> f64 { self.z + STANDS * 0.5 + self.mid.map_or(0.0, |m| fall(x, y) - m) }
 }
 /// all the water of a map, or of a piece of one
-#[derive(Default, Clone)]
+#[derive(Debug, Default, Clone)]
 pub struct Wet { pub streams: Vec<Arc<Stream>>, pub ponds: Vec<Arc<Pond>> }
 impl Wet {
     /// `m`: the manifest's `water`

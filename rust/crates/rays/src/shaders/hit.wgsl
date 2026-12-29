@@ -123,9 +123,14 @@ fn meet(r: RayIntersection, o: vec3f, d: vec3f, wide: f32) -> Met {
       let slot = u32(round(unpack4x8snorm(word(t.chunk, t.i.x + 3u)).w * 127.0)); let fin = all8(t, 5u);
       let c0 = select(all8(t, 4u).rgb, unpack4x8unorm(t.row.b[max(slot, 1u) - 1u]).rgb, slot > 0u);
       let keep = unpack4x8unorm(t.row.b.x).a; if (keep < 0.999) { kept = keep; }
-      s = rained_on(soiled(Surface(c0 * c0, normalize(all8s(t, 3u).xyz * turn), fin.x, fin.y, 1.0), at, ng, round(fin.w * 255.0), wide), at);
+      s = Surface(c0 * c0, normalize(all8s(t, 3u).xyz * turn), fin.x, fin.y, 1.0); let mark = u32(round(fin.w * 255.0));
+      if (is_cast(mark)) {
+        let p = one3(t, 0u, 0u) * t.w.x + one3(t, 1u, 0u) * t.w.y + one3(t, 2u, 0u) * t.w.z; let high = length(r.object_to_world[1]);
+        s = cast_look(s.colour, s.n, cast_of(mark, vec3f(p.x * length(r.object_to_world[0]), p.y * high, high), r.object_to_world[3].xz, vec2f(wide / slant, wide), at.xz));
+      } else { s = soiled(s, at, ng, f32(mark), wide); }
+      s = rained_on(s, at);
       glow = c0 * c0 * fin.z * (0.35 + 5.0 * frame.lamp.w);
-      let part = u32(car_part(u32(round(fin.w * 255.0))));
+      let part = u32(car_part(mark));
       if (part > 0u) {
         let p = one3(t, 0u, 0u) * t.w.x + one3(t, 1u, 0u) * t.w.y + one3(t, 2u, 0u) * t.w.z;
         var o = car_look(Car(p, normalize(all8s(t, 3u).xyz), normalize(turn * -d), part, c0 * c0, unpack4x8unorm(t.row.b.x).w, unpack4x8unorm(t.row.b.y).x, max(wide, 1e-4), (t.row.b.y >> 8u) & 255u));
@@ -180,7 +185,7 @@ fn ground_there(t: Tri, p: vec3f, bx: vec2f, by: vec2f, ax: vec3f, ay: vec3f, fa
   let u1 = one2(t, 1u, 5u) - one2(t, 0u, 5u); let u2 = one2(t, 2u, 5u) - one2(t, 0u, 5u); let ux = u1 * bx.x + u2 * bx.y; let uy = u1 * by.x + u2 * by.y;
   let dx = ax.xz; let dy = ay.xz; let px = max(length(dx), length(dy)); let slot = t.row.a.w * 2u;
   let shot = bright(textureSampleGrad(photos[slot], held, uv, ux, uy).rgb); let low = bright(textureSampleGrad(photos[slot], held, uv, ux * 5.66, uy * 5.66).rgb);
-  let m = paved(cared(textureSampleGrad(photos[slot + 1u], held, uv, ux, uy), w), low); let about = textureSampleGrad(photos[slot + 1u], held, uv, ux * 8.0, uy * 8.0).r;
+  let cover_ = textureSampleGrad(photos[slot + 1u], held, uv, ux, uy); let m = paved(cared(cover_, w), low); let about = textureSampleGrad(photos[slot + 1u], held, uv, ux * 8.0, uy * 8.0).r;
   let wide = textureSampleGrad(litter_map, repeated, TURN * w * 0.115 + 0.31, TURN * dx * 0.115, TURN * dy * 0.115).rgb;
   let s = spot_of(p, n, m, about, wide.g, far, px);
   var c = mix(shot, low * (0.82 + 0.36 * wide.g), (1.0 - smoothstep(70.0, 240.0, far)) * s.known) * frame.tint.rgb;
@@ -205,6 +210,11 @@ fn ground_there(t: Tri, p: vec3f, bx: vec2f, by: vec2f, ax: vec3f, ay: vec3f, fa
   c = mix(c, floor_, min(1.0, s.litter) * s.known);
   if (bed > 0.004) { c = mix(c, stream_bed(p, n, px, bed, kind), smoothstep(0.15, 0.6, bed + 0.25 * (noise(w * 1.7) - 0.5))); }
   var o = snowed(soaked(Surface(c, n, 1.0, 0.0, 1.0), frame.wet.x, 1.0), p); let sea_ = step(0.75, nw) * painted_sea(shot);
+  let town = towned(cover_) * (1.0 - smoothstep(180.0, 340.0, far));
+  if (town > 0.0) {
+    let f = town_floor(p, n, dx, dy, turned_of(textureLoad(photos[slot + 1u], vec2i(uv * vec2f(textureDimensions(photos[slot + 1u]))), 0)));
+    o = Surface(mix(o.colour, f.colour, town), normalize(mix(o.n, f.n, town)), mix(o.rough, f.rough, town), 0.0, 1.0);
+  }
   o.colour = mix(o.colour, vec3f(0.010, 0.027, 0.042), sea_); o.rough = mix(o.rough, 0.35, sea_);
   return o;
 }
@@ -236,6 +246,7 @@ fn house_there(t: Tri, at: vec3f, ray: vec3f, bx: vec2f, by: vec2f, ax: vec3f, a
     case 9u: { f.colour = flat_roof(tint, wall.xz, max(dw.x, dw.z)); }
     case 10u: { f.colour = shingles(tint, vec2f(wall.x, at.y * kind.z), vec2f(dw.x, dy * kind.z), kind.y, n); }
     case 11u: { f.colour = footing(tint, m, w, wall.z, lift, kind.y); }
+    case 13u: { let s = cast_look(tint, n, Cast(wall.x, wall.y, wall.z, wall.w, u32(kind.y + 0.5), vec2f(max(dw.x, 1e-4), max(dy, 1e-4)), at.xz)); f.colour = s.colour * mix(0.6, 1.0, s.open); f.n = s.n; f.rough = s.rough; }
     // (names on shops: what they lie on, for no ray reads the letters yet)
     case 28u, 29u: { if (kind.w >= 0.0) { f = siding(f, m, w, wall, kind.w, m.y, b); } }
     default: { f = joinery(f, code, wall, dw.xy * max(wall.zw, vec2f(1e-3)), kind.y, at, max(length(dw.xy * wall.zw), dy), d, far, along, b); }

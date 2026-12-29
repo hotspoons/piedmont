@@ -22,6 +22,7 @@ pub fn depth_at(mid: f64, q: f64) -> f64 { if q >= 1.0 { 0.0 } else { mid * (1.0
 
 /// what was measured beside a stream: heights over the water in tenths of a metre, four on the left of the flow and four on the right, how rough it is, 0 to 9, what it runs over, and where it goes under a fill
 #[derive(Clone, Default)]
+#[derive(Debug)]
 pub struct Banks { pub up: Vec<u8>, pub rough: Vec<u8>, pub bed: u8, pub under: Vec<(usize, usize)> }
 impl Banks { pub fn piped(&self, i: usize) -> bool { self.under.iter().any(|u| i >= u.0 && i <= u.1) } }
 

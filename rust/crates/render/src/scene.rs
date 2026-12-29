@@ -1,4 +1,5 @@
 //! The pieces of a map on the card, and a picture of them.
+use crate::{bolt::Bolt, stars::Stars};
 use crate::{chart::Chart, clouds::Clouding, data::*, grove::Grove, lights::Lights, kit::{entry, levels, photo, picture, How, Kit}, meadow::Meadow, post::{whole, Post, Target}, shade::Shade, swell::Bands, round::{Round, Sees, Wet}, puffs::Puffs, veils::Veils, things::Things, timer::Timer, Gpu};
 use std::{collections::{BTreeMap, HashMap, HashSet}, sync::Arc};
 pub(crate) mod traced;
@@ -17,17 +18,24 @@ piedmont_tune::knobs! {
     pub struct Far "far", "Distance" in "day" {
         props: "Things by the road", "m", [50.0, 1500.0, 10.0], 420.0, "From further off none of them is drawn: signs, poles, benches, parked cars. Small ones go sooner." in "street";
         trees: "Trees become pictures", "dots/m", [2.0, 40.0, 1.0], 8.0, "A tree smaller than this is a flat picture of itself. Less is more real trees, and more work.";
+        close: "Fine detail of streets", "x", [0.5, 1.0, 0.05], 1.0, "Cracks, patches, stones and what grows over an edge go this much nearer to the eye. Less is less work." in "street";
         lamps: "Lamps give light", "m", [70.0, 250.0, 5.0], 235.0, "From further off only the lamp itself is seen, and not what it lights." in "night";
+    }
+}
+piedmont_tune::knobs! {
+    /// how well places are kept
+    pub struct Worn "worn", "Upkeep" in "street" {
+        shows: "Neglect shows", "x", [0.6, 2.5, 0.1], 1.1, "How much faster what is worse kept than most gets dirty. What is kept as most places are, or better, stays as it is.";
     }
 }
 pub struct Scene {
     pub far: Far, pub sees: Sees,
     kit: Kit, wire: wgpu::RenderPipeline, shade: Shade, post: Post, ground: wgpu::RenderPipeline, road: wgpu::RenderPipeline, house: wgpu::RenderPipeline, front: wgpu::RenderPipeline, block: wgpu::RenderPipeline, sky: wgpu::RenderPipeline, flat: wgpu::RenderPipeline,
-    own: wgpu::BindGroupLayout, /** what is read for names on buildings: letters and the map's logos */ names: (wgpu::BindGroupLayout, wgpu::TextureView, wgpu::BindGroup, u64), pieces: BTreeMap<(u32, u32), Up>, /** the buildings that are drawn hollow, and what furniture is drawn with */ inners: BTreeMap<[u64; 2], inner::In>, stuff: wgpu::RenderPipeline, lands: Lands, blocks: Room, rects: Room, /** the sheet of letters, and which it is */ letters: (wgpu::BindGroupLayout, Option<(wgpu::Texture, wgpu::BindGroup)>, u64), grove: Option<Grove>, meadow: Meadow, things: Things, lights: Lights, puffs: Puffs, veils: Veils, clouds: Clouding, falling: (wgpu::RenderPipeline, wgpu::Buffer, wgpu::BindGroup), /** streams and ponds, the sea, what they read, and the sea's numbers */ water: (wgpu::RenderPipeline, wgpu::RenderPipeline, wgpu::BindGroupLayout, wgpu::Buffer), /** the waves, drawn once a picture */ bands: Option<(Bands, Round)>, /** another whenever what lies on the ground is */ stamp: u64, target: Option<Target>, timer: Option<Timer>, fixed: u64, /** the map */ pub chart: Chart, /** what was broken off, and is in no piece any more */ gone: HashSet<[i32; 2]>, /** what is loose, by its number: its things and its tree as they stood */ pub loose: HashMap<u32, (Vec<Thing>, Option<Tree>)>, /** trees that have fallen or do */ pub fallen: Vec<Tree>,
+    own: wgpu::BindGroupLayout, /** what is read for names on buildings: letters and the map's logos */ names: (wgpu::BindGroupLayout, wgpu::TextureView, wgpu::BindGroup, u64), pieces: BTreeMap<(u32, u32), Up>, /** the buildings that are drawn hollow, and what furniture is drawn with */ inners: BTreeMap<[u64; 2], inner::In>, stuff: wgpu::RenderPipeline, lands: Lands, blocks: Room, rects: Room, /** the sheet of letters, and which it is */ letters: (wgpu::BindGroupLayout, Option<(wgpu::Texture, wgpu::BindGroup)>, u64), grove: Option<Grove>, meadow: Meadow, things: Things, lights: Lights, puffs: Puffs, stars: Stars, bolt: Bolt, veils: Veils, clouds: Clouding, falling: (wgpu::RenderPipeline, wgpu::Buffer, wgpu::BindGroup), /** streams and ponds, the sea, what they read, and the sea's numbers */ water: (wgpu::RenderPipeline, wgpu::RenderPipeline, wgpu::BindGroupLayout, wgpu::Buffer), /** the waves, drawn once a picture */ bands: Option<(Bands, Round)>, /** another whenever what lies on the ground is */ stamp: u64, target: Option<Target>, timer: Option<Timer>, fixed: u64, /** the map */ pub chart: Chart, /** what was broken off, and is in no piece any more */ gone: HashSet<[i32; 2]>, /** what is loose, by its number: its things and its tree as they stood */ pub loose: HashMap<u32, (Vec<Thing>, Option<Tree>)>, /** trees that have fallen or do */ pub fallen: Vec<Tree>,
     /// draws in the place of all below, from the same pieces (`piedmont-rays`); none unless somebody asked for it
     pub tracer: Option<Box<dyn traced::Tracer>>,
-    /// the buildings are drawn
-    pub houses: bool,
+    /// the buildings are drawn, the trees, and the grass
+    pub houses: bool, pub trees: bool, pub grass: bool,
     /// why there is none, although somebody asked for it
     pub refused: Option<String>,
     /// of the last picture
@@ -66,9 +74,11 @@ impl Scene {
         let of = |array_stride, step_mode, attributes| [Some(Buffer { array_stride, step_mode, attributes })];
         let meadow = Meadow::new(g, &kit, &own);
         let falling = {
-            let one = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("falling"), entries: &[entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None })] });
+            let told = wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None };
+            let (box_, map) = meadow.over();
+            let one = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("falling"), entries: &[entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT, told), entry(1, wgpu::ShaderStages::VERTEX, told), entry(2, wgpu::ShaderStages::VERTEX, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false })] });
             let b = d.create_buffer(&wgpu::BufferDescriptor { label: Some("falling"), size: 64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-            let group = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("falling"), layout: &one, entries: &[wgpu::BindGroupEntry { binding: 0, resource: b.as_entire_binding() }] });
+            let group = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("falling"), layout: &one, entries: &[wgpu::BindGroupEntry { binding: 0, resource: b.as_entire_binding() }, wgpu::BindGroupEntry { binding: 1, resource: box_.as_entire_binding() }, wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(map) }] });
             (kit.pipeline(d, "falling.wgsl", How { own: Some(&one), behind: true, blend: true, ..Default::default() }), b, group)
         };
         let wave = attrs![0 => Float32x3, 1 => Float32x4, 2 => Float32x2];
@@ -90,7 +100,7 @@ impl Scene {
             wire: kit.pipeline(d, "wire.wgsl", How { buffers: &of(24, Instance, &attrs![0 => Float32x3, 1 => Float32x3]), behind: true, blend: true, ..Default::default() }),
             sky: kit.pipeline(d, "sky.wgsl", How { behind: true, ..Default::default() }),
             flat: kit.pipeline(d, "rect.wgsl", How { own: Some(&sheet), buffers: &of(48, Instance, &rect), flat: Some(format), blend: true, ..Default::default() }),
-            lights: Lights::new(g, &kit), puffs: Puffs::new(g, &kit), veils: Veils::new(g, &kit), things: Things::new(g, &kit, &shade, &stuff.shapes), post: Post::new(d, &kit, format), kit, shade, own, names: (many, letters, none, 0), pieces: BTreeMap::new(), inners: BTreeMap::new(), lands: Lands::default(), blocks: Room::default(), rects: Room::default(), letters: (sheet, None, 0), grove: None, meadow, clouds, falling, water, bands: None, stamp: 0, houses: true, tracer: None, refused: None, target: None, chart: Chart::new(g, format), gone: HashSet::new(), loose: HashMap::new(), fallen: vec![], timer: Timer::new(d, &g.queue), fixed: crate::shade::WEIGHT + [&stuff.stone, &stuff.wear, &stuff.litter, &stuff.sward, &stuff.letters].iter().map(|l| weight(l)).sum::<u64>(), triangles: 0, draws: 0,
+            lights: Lights::new(g, &kit), puffs: Puffs::new(g, &kit), stars: Stars::new(g, &kit, &stuff.stars), bolt: Bolt::new(g, &kit), veils: Veils::new(g, &kit), things: Things::new(g, &kit, &shade, &stuff.shapes), post: Post::new(d, &kit, format), kit, shade, own, names: (many, letters, none, 0), pieces: BTreeMap::new(), inners: BTreeMap::new(), lands: Lands::default(), blocks: Room::default(), rects: Room::default(), letters: (sheet, None, 0), grove: None, meadow, clouds, falling, water, bands: None, stamp: 0, houses: true, trees: true, grass: true, tracer: None, refused: None, target: None, chart: Chart::new(g, format), gone: HashSet::new(), loose: HashMap::new(), fallen: vec![], timer: Timer::new(d, &g.queue), fixed: crate::shade::WEIGHT + [&stuff.stone, &stuff.wear, &stuff.litter, &stuff.sward, &stuff.letters].iter().map(|l| weight(l)).sum::<u64>(), triangles: 0, draws: 0,
         }
     }
     /// the sheet of letters, where it is another than it was; one empty dot when there is none
@@ -108,20 +118,23 @@ impl Scene {
         self.letters.2 = l.stamp
     }
     /// the same pieces, to be drawn on another format
-    pub fn like(&self, g: &Gpu, format: wgpu::TextureFormat, stuff: &Stuff) -> Self { let new = Scene::new(g, format, stuff); Scene { far: self.far, sees: self.sees, meadow: { let mut m = new.meadow; m.sward = self.meadow.sward; m }, pieces: self.pieces.clone(), inners: self.inners.clone(), lands: self.lands.clone(), grove: self.grove.clone(), names: (new.names.0.clone(), new.names.1.clone(), self.names.2.clone(), self.names.3), clouds: new.clouds.like(&g.device, &self.clouds), chart: self.chart.like(g, format), gone: self.gone.clone(), loose: self.loose.clone(), fallen: self.fallen.clone(), ..new } }
+    pub fn like(&self, g: &Gpu, format: wgpu::TextureFormat, stuff: &Stuff) -> Self { let mut new = Scene::new(g, format, stuff); new.kit.worn = self.kit.worn; Scene { far: self.far, sees: self.sees, meadow: { let mut m = new.meadow; m.sward = self.meadow.sward; m }, pieces: self.pieces.clone(), inners: self.inners.clone(), lands: self.lands.clone(), grove: self.grove.clone(), names: (new.names.0.clone(), new.names.1.clone(), self.names.2.clone(), self.names.3), clouds: new.clouds.like(&g.device, &self.clouds), stars: new.stars.like(g, &self.stars), chart: self.chart.like(g, format), gone: self.gone.clone(), loose: self.loose.clone(), fallen: self.fallen.clone(), ..new } }
     /// bytes on the card for one piece
     pub fn weight(&self, key: (u32, u32)) -> u64 { self.pieces.get(&key).map_or(0, |u| u.weight) }
     /// bytes on the card: the pieces of the map, and all the rest, the pictures in the making with it
     pub fn weights(&self) -> [u64; 2] {
-        let rooms = self.blocks.size() + self.rects.size() + self.chart.weight() + self.grove.as_ref().map_or(0, Grove::weight) + self.meadow.weight() + self.things.weight() + self.lights.weight() + self.puffs.weight() + self.veils.weight() + self.clouds.weight() + self.inners.values().map(|i| i.weight).sum::<u64>();
+        let rooms = self.blocks.size() + self.rects.size() + self.chart.weight() + self.grove.as_ref().map_or(0, Grove::weight) + self.meadow.weight() + self.things.weight() + self.lights.weight() + self.puffs.weight() + self.stars.weight() + self.bolt.weight() + self.veils.weight() + self.clouds.weight() + self.inners.values().map(|i| i.weight).sum::<u64>();
         [self.pieces.values().map(|u| u.weight).sum(), self.fixed + self.names.3 + rooms + self.lands.all.values().map(|l| l.weight).sum::<u64>() + self.target.as_ref().map_or(0, Target::weight)]
     }
     /// everybody in here with numbers to be turned
-    pub fn tuned(&mut self, f: &mut dyn FnMut(&mut dyn piedmont_tune::Tuned)) { f(&mut self.far); f(&mut self.sees.wet); f(&mut self.meadow.sward); f(&mut self.clouds.march) }
+    pub fn tuned(&mut self, f: &mut dyn FnMut(&mut dyn piedmont_tune::Tuned)) { f(&mut self.far); f(&mut self.sees.wet); f(&mut self.kit.worn); f(&mut self.meadow.sward); f(&mut self.clouds.march) }
     /// the same as they come, for whoever has no card
-    pub fn tuned_ones(f: &mut dyn FnMut(&mut dyn piedmont_tune::Tuned)) { f(&mut Far::default()); f(&mut Wet::default()); f(&mut crate::meadow::Sward::default()); f(&mut crate::clouds::March::default()) }
+    pub fn tuned_ones(f: &mut dyn FnMut(&mut dyn piedmont_tune::Tuned)) { f(&mut Far::default()); f(&mut Wet::default()); f(&mut Worn::default()); f(&mut crate::meadow::Sward::default()); f(&mut crate::clouds::March::default()) }
     /// what clouds are cut from; until it is there none are drawn
     pub fn cut(&mut self, g: &Gpu, n: &Noise) { self.clouds.cut(g, n) }
+    /// is the Milky Way to be seen, and nobody has brought it?
+    pub fn wants_band(&self) -> bool { self.stars.wants() }
+    pub fn unroll(&mut self, g: &Gpu, b: &Band) { self.stars.unroll(g, b) }
     /// makes room for all that grows on a map
     pub fn bud(&mut self, g: &Gpu, b: &Bud) { self.grove = Some(Grove::new(g, &self.kit, &self.shade, b)); if let Some(t) = &mut self.tracer { t.bud(g, b) } }
     pub fn bark(&self, g: &Gpu, i: usize, rgba: &[u8]) { if let Some(w) = &self.grove { w.bark(g, i, rgba) } }
@@ -208,11 +221,12 @@ impl Scene {
     pub fn parts(&self) -> Vec<(&'static str, [f32; 2])> { self.timer.as_ref().map_or(vec![], Timer::parts) }
     /// bytes on the card by what they are for
     pub fn holds(&self) -> [(&'static str, u64); 10] {
-        [("pieces", self.weights()[0]), ("far", self.lands.all.values().map(|l| l.weight).sum()), ("picture", self.target.as_ref().map_or(0, Target::weight)), ("shade", crate::shade::WEIGHT), ("stuff", self.fixed - crate::shade::WEIGHT + self.names.3), ("plants", self.grove.as_ref().map_or(0, Grove::weight)), ("meadow", self.meadow.weight()), ("clouds", self.clouds.weight()), ("things", self.things.weight() + self.lights.weight() + self.puffs.weight() + self.bands.as_ref().map_or(0, |_| crate::swell::WEIGHT + crate::round::WEIGHT) + self.blocks.size() + self.rects.size() + self.inners.values().map(|i| i.weight).sum::<u64>()), ("map", self.chart.weight())]
+        [("pieces", self.weights()[0]), ("far", self.lands.all.values().map(|l| l.weight).sum()), ("picture", self.target.as_ref().map_or(0, Target::weight)), ("shade", crate::shade::WEIGHT), ("stuff", self.fixed - crate::shade::WEIGHT + self.names.3), ("plants", self.grove.as_ref().map_or(0, Grove::weight)), ("meadow", self.meadow.weight()), ("clouds", self.clouds.weight()), ("things", self.things.weight() + self.lights.weight() + self.puffs.weight() + self.stars.weight() + self.bolt.weight() + self.bands.as_ref().map_or(0, |_| crate::swell::WEIGHT + crate::round::WEIGHT) + self.blocks.size() + self.rects.size() + self.inners.values().map(|i| i.weight).sum::<u64>()), ("map", self.chart.weight())]
     }
     pub fn draw(&mut self, g: &Gpu, s: &Shot, view: &wgpu::TextureView, size: [u32; 2]) {
         let d = &g.device;
         if self.chart.whole() { return self.only_chart(g, s, view) }
+        self.kit.close = self.far.close as f32;
         if self.tracer.is_some() { return self.draw_traced(g, s, view, size) }
         // (what water needs is made when there is first some to be seen)
         let sees = crate::scene::clip(&s.eye, size).0;
@@ -254,6 +268,8 @@ impl Scene {
         self.lights.aim(g, &self.kit.lamps, s.eye.eye, s.sky.light.lamp[3], self.pieces.values().map(|t| &t.lamps[..]).chain([&rooms[..]]), s.lamps, s.own, self.far.lamps as f32);
         self.puffs.aim(g, s.eye.eye, &sight, s.puffs);
         self.veils.aim(g, s.veils, s.built);
+        self.stars.aim(g, s.sky.night.as_ref(), size[1]);
+        self.bolt.aim(g, s.clouds.map_or(&[], |c| &c.bolt));
         let to = self.target.as_ref().unwrap();
         let mut e = d.create_command_encoder(&Default::default());
         (self.triangles, self.draws) = (0, 7);
@@ -288,7 +304,7 @@ impl Scene {
             r.set_pipeline(&self.shade.house);
             for (b, i, _, n) in self.pieces.values().filter(|t| self.shade.holds(c, t.round)).filter_map(|t| t.houses.as_ref().filter(|_| self.houses)) { r.set_vertex_buffer(0, b.slice(..)); r.set_index_buffer(i.slice(..), wgpu::IndexFormat::Uint32); r.draw_indexed(0..*n, 0, 0..1); self.draws += 1 }
             for (b, n) in Scene::walls(&self.inners, |t| self.shade.holds(c, t)).filter(|_| self.houses) { r.set_vertex_buffer(0, b.slice(..)); r.draw(0..n, 0..1); self.draws += 1 }
-            if let Some(w) = &self.grove { self.draws += w.cast(&mut r, c, self.pieces.values().filter(|t| t.trees.is_some() && self.shade.holds(c, t.round)).map(|t| &t.trees.as_ref().unwrap().1)) }
+            if let Some(w) = self.grove.as_ref().filter(|_| self.trees) { self.draws += w.cast(&mut r, c, self.pieces.values().filter(|t| t.trees.is_some() && self.shade.holds(c, t.round)).map(|t| &t.trees.as_ref().unwrap().1)) }
         }
         // (the nearest first: what they hide is not painted)
         let mut seen: Vec<&Up> = self.pieces.values().filter(|t| in_view(&sight, t.round)).collect();
@@ -347,12 +363,13 @@ impl Scene {
                     while i < 4 { let from = i; while i < 4 && q[i] { i += 1 } if i > from { r.draw_indexed(from as u32 * n..i as u32 * n, 0, 0..1); self.triangles += (i - from) as u32 * n / 3; self.draws += 1 } else { i += 1 } }
                 }
             }
-            if let Some(w) = &self.grove { let [t, n] = w.draw(&mut r, seen.iter().filter(|t| in_view(&open, t.round)).filter_map(|t| t.trees.as_ref()).map(|t| &t.1)); self.triangles += t; self.draws += n }
-            let [t, n] = self.meadow.draw(&mut r); self.triangles += t; self.draws += n;
+            if let Some(w) = self.grove.as_ref().filter(|_| self.trees) { let [t, n] = w.draw(&mut r, seen.iter().filter(|t| in_view(&open, t.round)).filter_map(|t| t.trees.as_ref()).map(|t| &t.1)); self.triangles += t; self.draws += n }
+            if self.grass { let [t, n] = self.meadow.draw(&mut r); self.triangles += t; self.draws += n }
             self.things.under(&mut r);
             // last, so that only what is left open is painted
             r.set_pipeline(&self.sky);
             r.draw(0..3, 0..1);
+            for [t, n] in [self.stars.draw(&mut r), self.bolt.draw(&mut r)] { self.triangles += t; self.draws += n }
             r.set_pipeline(&self.wire);
             for (b, n) in seen.iter().filter_map(|t| t.wires.as_ref()) { r.set_vertex_buffer(0, b.slice(..)); r.draw(0..6, 0..*n); self.triangles += n * 2; self.draws += 1 }
             if under.is_none() { for [t, n] in [self.lights.draw(&mut r), self.veils.draw(&mut r), self.puffs.draw(&mut r)] { sum.0 += t; sum.1 += n } falling(&mut r, &mut sum) }

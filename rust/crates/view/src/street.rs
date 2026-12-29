@@ -1,7 +1,7 @@
 //! The streets of one tile of ground as the renderer's corners: ribbons of asphalt that lie on the ground, a gutter and
 //! a kerb along those that have one, turned round the corners, walks, drives, and the lawn banked up behind a kerb.
 use piedmont_core::Long;
-use piedmont_engine::{bridge::{stations, Deck, On}, files::{breath, doing, looked}, plan::{Hit, Plan, Road, Ways}, site::Tile};
+use piedmont_engine::{bridge::{stations, Deck, On}, files::{breath, doing, looked}, plan::{Hit, Plan, Road, Stop, Ways}, site::Tile};
 use piedmont_render::{way, Corner, Thing, Way};
 use crate::{drives::Town, kept::Map};
 
@@ -98,7 +98,10 @@ impl<'a> Streets<'a> {
         for r in plan.paths.iter() { if self.over(r) { let own = own(r.mark() ^ 9); self.strip(r, &|_| r.half - 0.4, 0.035, DRIVE, if matches!(r.name.as_str(), "driveway" | "") { own } else { own * 0.44 }).await } }
         doing("walks");
         // (these ask where the drives are, which are taken apart after that)
-        for r in plan.walks.iter() { if self.over(r) { if r.name == "crossing" { if r.marked { self.bars(r) } } else { self.walk(r).await } breath().await } }
+        for r in plan.walks.iter() { if self.over(r) { if r.name == "crossing" { if r.marked { self.bars(r) } else if self.lit(r) { self.rails(r) } } else { self.walk(r).await } breath().await } }
+        looked(plan.stops.len());
+        for s in &plan.stops { if (0..2).all(|i| s.at[i] > self.lo[i] - 40.0 && s.at[i] < self.hi[i] + 40.0) { self.halt(s) } }
+        breath().await;
         doing("drives");
         let (made, wide) = (std::mem::take(&mut self.made), std::mem::take(&mut self.wide));
         for (r, (half, tone)) in made.iter().zip(&wide) {
@@ -183,6 +186,8 @@ impl<'a> Streets<'a> {
         let side = [self.side(who, r, p, d, -1.0), self.side(who, r, p, d, 1.0)];
         let joined = [0, 1].map(|i| {
             if !self.t.fine || side[i].kerb { return 0.0 }
+            // (a street with kerbs that has none here opens into another: no dirt gathers in the middle of that)
+            if r.kerbed { return 3.0 }
             let o = r.off + (side[i].out + 0.3) * if i == 0 { -1.0 } else { 1.0 };
             self.plan.roads.beside_in(p[0] - d[1] * o, p[1] + d[0] * o, 0.0, |w| w != who).map_or(0.0, |h| 3.0 * (-h.d / 0.5).clamp(0.0, 1.0))
         });
@@ -642,6 +647,7 @@ impl<'a> Streets<'a> {
             let run: Vec<Flag> = run.into_iter().filter(|f| self.mine(f.mid()) || self.high(f.mid()).is_some()).collect();
             let up = |me: &Self, f: &Flag| { let down = ends.iter().flatten().map(|e| (f.s - e).abs() / 1.3).fold(1.0, f64::min); 0.036 + (0.024 + me.raised(f.near) * me.drive(f.near)) * down };
             let run = self.thin(run, |t, f| { let up = up(t, f); let mut v = [[0.0; 4]; 3]; for (v, p) in v.iter_mut().zip([f.near, f.mid(), f.back]) { *v = [p[0], t.high(p)? + up, p[1], f.s] } Some(v) }, |a, b| !a.cut && !b.cut).await;
+            let town = run.first().is_some_and(|f| self.plan.density(f.mid()[0], f.mid()[1]) >= piedmont_engine::plan::PAVED[0] * 0.8);
             let mut was: Option<([u32; 6], Flag)> = None;
             for (i, f) in run.into_iter().enumerate() {
                 if i % 16 == 0 { breath().await }
@@ -654,7 +660,8 @@ impl<'a> Streets<'a> {
                 let d = o[0].long(o[1]).max(1e-6);
                 let out = [o[0] / d, o[1] / d];
                 // (`down` once more: where it goes down into the street nothing grows over it)
-                let ramp = 1.0 - ends.iter().flatten().map(|e| (f.s - e).abs() / 1.3).fold(1.0, f64::min);
+                // (nor where all beside it is paved)
+                let ramp = if town && self.plan.floored(f.mid()[0], f.mid()[1]) { 1.0 } else { 1.0 - ends.iter().flatten().map(|e| (f.s - e).abs() / 1.3).fold(1.0, f64::min) };
                 let (lane, kinds, n) = ([l, seed, ramp, 1.0], [WALK, 0, 0, 0], [0.0, 1.0, 0.0]);
                 let (l_, r_) = ([-out[0], 0.2, -out[1]], [out[0], 0.2, out[1]]);
                 let row = [
@@ -665,6 +672,34 @@ impl<'a> Streets<'a> {
                 was = Some((row, f));
             }
         }
+    }
+    /// does it cross where there are lights? Then it is painted, whatever the map knows of it
+    fn lit(&self, r: &Road) -> bool { looked(self.plan.stops.len()); let (a, b) = (r.line[0], r.line[r.line.len() - 1]); let m = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]; self.plan.stops.iter().any(|s| s.lights && (s.at[0] - m[0]).long(s.at[1] - m[1]) < 26.0) }
+    /// a patch of paint: from its middle half of it one way and the other, if all of it is on a road
+    fn painted(&mut self, p: P, d: P, along: f64, across: f64) {
+        if !self.mine(p) { return }
+        let c = [(-across, -along), (across, -along), (-across, along), (across, along)].map(|(o, a)| [p[0] - d[1] * o + d[0] * a, p[1] + d[0] * o + d[1] * a]);
+        if c.iter().any(|q| self.plan.roads.edge_in(q[0], q[1], 0.0, |_| true).is_none_or(|h| h.d > -0.25)) { return }
+        let [Some(a), Some(b), Some(e), Some(f)] = c.map(|q| self.high(q)) else { return };
+        let i = [a, b, e, f];
+        let v = [0, 1, 2, 3].map(|k| self.corner(c[k], i[k] + 0.045, [0.0, 1.0, 0.0], [0.0, 0.0, 9.0, 9.0], [0.0, 0.5, 0.0, 1.0], [BAR, 0, 0, 0]));
+        self.quad(v);
+    }
+    /// a crossing between two lines
+    fn rails(&mut self, r: &Road) {
+        for (p, d, _) in stations(&r.line, 1.5) { for o in [-1.0, 1.0] { let o = o * (r.half - 0.15); self.painted([p[0] - d[1] * o, p[1] + d[0] * o], d, 0.76, 0.15) } }
+    }
+    /// the line traffic stops at: across the lanes that come, a step before whoever walks there
+    fn halt(&mut self, s: &Stop) {
+        let plan = self.plan;
+        let Some(h) = plan.roads.line(s.at[0], s.at[1], 4.0) else { return };
+        let r = &plan.roads[h.who];
+        let (a, b) = if r.two_way { (0.2, r.lanes * LANE / 2.0 - 0.15) } else { (0.15 - r.lanes * LANE / 2.0, r.lanes * LANE / 2.0 - 0.15) };
+        let at = |back: f64, o: f64| [s.at[0] - s.dir[0] * back - s.dir[1] * o, s.at[1] - s.dir[1] * back + s.dir[0] * o];
+        let walked = |back: f64| [a + 0.5, (a + b) / 2.0, b - 0.5].iter().any(|o| { let q = at(back, *o); plan.walks.edge_in(q[0], q[1], 1.2, |w| plan.walks[w].name == "crossing").is_some_and(|h| h.d < 1.2) });
+        let back = (0..36).map(|i| f64::from(i) * 0.5).filter(|b| walked(*b)).last().map_or(0.0, |b| b + 0.5);
+        let n = ((b - a) / 1.8).ceil().max(1.0);
+        for i in 0..n as usize { let half = (b - a) / n / 2.0; self.painted(at(back, a + half * (2.0 * i as f64 + 1.0)), s.dir, 0.22, half) }
     }
     /// a crossing's bars, along the traffic
     fn bars(&mut self, r: &Road) {

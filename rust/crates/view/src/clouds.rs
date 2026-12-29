@@ -1,7 +1,7 @@
 //! The weather's clouds as the renderer takes them: `setAir` and `setCells` of the web game's `visuals/clouds.ts`.
 use piedmont_core::Long;
 use piedmont_core::noise::{self, Shape, Way};
-use piedmont_engine::{files::{breath, doing}, weather::{wind_at, Air, Cell, Layer, Weather}};
+use piedmont_engine::{files::{breath, doing}, weather::{humidity, strike, wind_at, Air, Cell, Layer, Weather}};
 use piedmont_render::{Clouds, Noise, Storm, STORM};
 use std::sync::Arc;
 
@@ -28,7 +28,8 @@ pub async fn noise() -> Noise {
 pub struct Sky { /** how far what falls has come, and which way it blows */ gone: [f64; 3], way: Option<[f64; 2]>, storm: Option<Storm>, cells: Vec<Cell>, at: [f64; 2] }
 impl Sky {
     /// `eye`: metres east and south; `floor`: what heights are measured from; `lit`: the lamp and what falls on a cloud (`light::Lit`)
-    pub fn clouds(&mut self, w: &Weather, eye: [f64; 2], floor: f64, lit: &crate::light::Lit) -> Clouds {
+    /// `much`: how bright lightning is, 1 as it is
+    pub fn clouds(&mut self, w: &Weather, eye: [f64; 2], floor: f64, lit: &crate::light::Lit, much: f64) -> Clouds {
         let air = &w.air;
         let four = [&air.heaps, &air.low, &air.mid, &air.high];
         let put = |l: &Layer| if l.cover > 0.01 { [l.base as f32, l.top.max(l.base + 50.0) as f32, l.cover.min(1.0) as f32, l.extinction as f32] } else { [0.0, 0.0, 0.0, l.extinction as f32] };
@@ -40,10 +41,11 @@ impl Sky {
         let lean = [0, 1].map(|i| (over[i] - foot[i]) / 3.0);
         let k = (0.55 / lean[0].long(lean[1]).max(1e-9)).min(1.0);
         self.storms(air, &w.cells, eye);
+        let (flash, bolt) = lightning(w, eye, floor, much);
         Clouds {
             layers: four.map(put), broken: [air.low.broken, air.mid.broken, air.high.broken].map(|v| v as f32), speed: [wind_at(air, 1200.0), wind_at(air, air.mid.base), wind_at(air, air.high.base)].map(|v| v.map(|v| v * w.clouds.speed)), lean: lean.map(|v| (v * k) as f32), under: under as f32,
             lowest: four.iter().filter(|l| l.cover > 0.01).map(|l| l.base).chain(w.cells.iter().map(|c| c.base)).fold(f64::INFINITY, f64::min), floor,
-            lamp: lit.lamp, sun: lit.sun, sky: lit.sky, bounce: lit.ground, flash: [0.0; 4], storm: self.storm.clone(),
+            lamp: lit.lamp, sun: lit.sun, sky: lit.sky, bounce: lit.ground, flash, bolt, storm: self.storm.clone(),
         }
     }
     /// what is in the air and on the ground; `up`: how high the eye is; `dt`: seconds since the last
@@ -63,7 +65,7 @@ impl Sky {
         let count = f.density * piedmont_engine::weather::falling_at(&w.air, &w.cells, eye[0], eye[1], up.max(0.0)) * size[0] * size[1] * size[2];
         let light = |c| crate::light::hex(c).map(|v| v as f32);
         let l = light(w.lies);
-        piedmont_render::Weather { side: f.side as f32, count: count.min(60_000.0) as u32, way: v.map(|v| v as f32), gone: self.gone.map(|v| v as f32), long: f.long as f32, wide: f.wide as f32, wander: f.flutter as f32, cover: f.opacity as f32, tint: light(f.tint), lies: [l[0], l[1], l[2], w.lain as f32], wet: [w.wet as f32, w.pool as f32], rain: if matches!(w.air.kind, piedmont_engine::weather::Kind::Rain | piedmont_engine::weather::Kind::Ice) { (w.air.rain / 8.0).clamp(0.0, 1.0) as f32 } else { 0.0 } }
+        piedmont_render::Weather { kept: 0.0, side: f.side as f32, count: count.min(60_000.0) as u32, way: v.map(|v| v as f32), gone: self.gone.map(|v| v as f32), long: f.long as f32, wide: f.wide as f32, wander: f.flutter as f32, cover: f.opacity as f32, tint: light(f.tint), lies: [l[0], l[1], l[2], w.lain as f32], wet: [w.wet as f32, w.pool as f32], rain: if matches!(w.air.kind, piedmont_engine::weather::Kind::Rain | piedmont_engine::weather::Kind::Ice) { (w.air.rain / 8.0).clamp(0.0, 1.0) as f32 } else { 0.0 } }
     }
     /// towers, and anvils blown out along the wind up there
     fn storms(&mut self, air: &Air, cells: &[Cell], eye: [f64; 2]) {
@@ -100,21 +102,44 @@ impl Sky {
             if c.anvil > 0.004 { let off = c.radius * 1.9 * c.anvil; dome(c.x + wx * off, c.z + wz * off, c.radius * (1.2 + 2.8 * c.anvil), c.radius * (1.1 + 1.5 * c.anvil), c.anvil, high, 2) }
             if c.tower > 0.004 { dome(c.x, c.z, c.radius * 1.15, c.radius, c.tower, high, 0) }
         }
-        for c in &some {
-            // its rain, under the middle of it: how much light it takes grows slower than how much falls
-            let (much, r) = ((c.rain / 120.0).powf(0.63).min(1.0), c.radius * 0.9 / px);
-            if much <= 0.01 { continue }
+        // What falls slants, for the cloud goes with the wind up there and it sinks through slower air; and dry air drinks some
+        // of it: the more, the deeper it falls and the drier it is. A cell's rain is what comes down (`rain_under`), so that
+        // much more leaves the cloud, and round the rain hangs what never lands.
+        let snow = air.temperature <= 1.5;
+        let (sinks, most) = (if snow { 1.6 } else { 8.0 }, some.iter().map(|c| c.rain).fold(0.0, f64::max));
+        let (over, foot) = (wind_at(air, base), wind_at(air, 10.0));
+        let slant = [0, 1].map(|i| (over[i] - foot[i]) / sinks);
+        let k = (1.5 / slant[0].long(slant[1]).max(1e-9)).min(1.0);
+        let lost = 1.2 * (1.0 - humidity(air.temperature, air.dew)) * base / 1000.0 * most.sqrt();
+        for c in some.iter().filter(|c| c.rain > 0.02) {
+            let r = c.radius * 1.7 / px;
             let (ox, oz) = ((c.x - at[0]) / px + mid - 0.5, (c.z - at[1]) / px + mid - 0.5);
             for j in ((oz - r).ceil() as i32).max(0)..=((oz + r) as i32).min(n - 1) { for i in ((ox - r).ceil() as i32).max(0)..=((ox + r) as i32).min(n - 1) {
-                let v = (255.0 * much * (1.8 * (1.0 - ((f64::from(i) - ox).powi(2) + (f64::from(j) - oz).powi(2)) / (r * r))).min(1.0)).round() as u8;
+                let far = (f64::from(i) - ox).long(f64::from(j) - oz) * px / c.radius;
+                let falls = c.rain * (-(far / 0.8).powi(2)).exp() + lost * (c.rain / 2.0).min(1.0) * (1.0 - ((far - 0.9) / 0.5).clamp(0.0, 1.0));
+                // (how much light it takes grows slower than how much falls)
+                let v = (255.0 * (falls / 120.0).powf(0.63).min(1.0) * (1.0 - ((far - 1.4) / 0.3).clamp(0.0, 1.0))).round() as u8;
                 let o = &mut map[((j * n + i) * 4 + 3) as usize];
                 if v > *o { (*o, wet) = (v, true) }
             } }
         }
         let stamp = self.storm.as_ref().map_or(0, |s| s.stamp) + 1;
         (self.at, self.cells) = (at, some);
-        self.storm = Some(Storm { map: Arc::new(map), at, base: base as f32, top: top as f32, wet, stamp });
+        self.storm = Some(Storm { map: Arc::new(map), at, base: base as f32, top: top as f32, wet, fall: [(slant[0] * k) as f32, (slant[1] * k) as f32, lost as f32, if snow { 4.0 } else { 1.0 }], stamp });
     }
+}
+/// How much light the last stroke brings to the ground about `eye`, as a share of what an open night's lamps count in: with the square of how far it is
+pub fn lit_by(w: &Weather, eye: [f64; 2], much: f64) -> f64 { let on = w.lightning.glow() * much; w.lightning.last.filter(|_| on > 0.002).map_or(0.0, |s| on * 2.2 / (1.0 + ((s.x - eye[0]).long(s.z - eye[1]) / 2600.0).powi(2))) }
+/// where in the clouds it is and how bright, and the bolt, if that one comes down
+fn lightning(w: &Weather, eye: [f64; 2], floor: f64, much: f64) -> ([f32; 4], Vec<[[f32; 4]; 2]>) {
+    let on = w.lightning.glow() * much;
+    let Some(s) = w.lightning.last.filter(|_| on > 0.002) else { return ([0.0; 4], vec![]) };
+    let d = (s.x - eye[0]).long(s.z - eye[1]);
+    // (it shines through rain that hides a hill, but not for ever)
+    let bright = on * 26.0 * (-1.2 * d / w.air.visibility.max(2000.0)).exp();
+    let put = |p: [f64; 3], k: f64| [(s.x + p[0]) as f32, (floor + p[1]) as f32, (s.z + p[2]) as f32, k as f32];
+    let bolt = if s.ground && on > 0.01 && d < 45_000.0 { strike::bolt(s.base, s.seed).into_iter().map(|(a, b, k)| [put(a, k), put(b, bright)]).collect() } else { vec![] };
+    ([s.x as f32, s.height as f32, s.z as f32, on as f32], bolt)
 }
 
 #[cfg(test)]
@@ -131,7 +156,7 @@ mod tests {
     fn clouds_can_be_held() {
         let mut w = Weather::new(Choice::Clear, [-76.7, 39.0]);
         w.tick(0.0, 0.0, [0.0; 2], 0.0);
-        let mut of = |v: f64| { w.clouds.speed = v; Sky::default().clouds(&w, [0.0; 2], 40.0, &crate::light::Lit::default()).speed };
+        let mut of = |v: f64| { w.clouds.speed = v; Sky::default().clouds(&w, [0.0; 2], 40.0, &crate::light::Lit::default(), 1.0).speed };
         assert!(of(0.0) == [[0.0; 2]; 3] && of(1.0)[0][0] != 0.0 && of(2.0)[0][0] == 2.0 * of(1.0)[0][0]);
     }
     #[test]
@@ -139,14 +164,22 @@ mod tests {
         let (mut s, lit) = (Sky::default(), crate::light::Lit::default());
         let mut w = Weather::new(Choice::Clear, [-76.7, 39.0]);
         w.tick(0.0, 0.0, [0.0; 2], 0.0);
-        let c = s.clouds(&w, [0.0; 2], 40.0, &lit);
+        let c = s.clouds(&w, [0.0; 2], 40.0, &lit, 1.0);
         assert!(c.storm.is_none() && c.layers[0][2] > 0.3 && c.layers[1][2] == 0.0 && c.lowest == 1125.0 && c.under > 0.9);
         let mut w = Weather::new(Choice::Storm, [-76.7, 39.0]);
         w.tick(0.0, 0.0, [0.0; 2], 0.0);
-        let m = s.clouds(&w, [0.0; 2], 40.0, &lit).storm.unwrap();
+        let m = s.clouds(&w, [0.0; 2], 40.0, &lit, 1.0).storm.unwrap();
         // over the eye stands the first tower, and it rains there
         let o = &m.map[(128 * 256 + 128) * 4..][..4];
         assert!(o[0] > 200 && o[1] == 179 && o[3] > 100 && m.wet && m.top == 12_600.0, "{o:?}");
-        assert_eq!(s.clouds(&w, [900.0, 0.0], 40.0, &lit).storm.unwrap().stamp, m.stamp);
+        // the rain leans with the wind up there, the air takes little of it on a damp day, and where the game has none on the ground none lands
+        assert!(m.fall[0].hypot(m.fall[1]) > 0.1 && m.fall[0].hypot(m.fall[1]) < 0.6 && m.fall[2] > 0.5 && m.fall[2] < 5.0 && m.fall[3] == 1.0, "{:?}", m.fall);
+        let lands = |x: usize| { let a = f32::from(m.map[(128 * 256 + x) * 4 + 3]) / 255.0; a.powf(1.0 / 0.63) * 120.0 - m.fall[2] };
+        for x in [128, 134, 140] {
+            let px = STORM.1 / f64::from(STORM.0);
+            let game = piedmont_engine::weather::rain_under(&w.cells, (x as f64 + 0.5 - 128.0) * px, 0.5 * px);
+            assert!((f64::from(lands(x)).max(0.0) - game).abs() < 2.0, "dot {x}: {} and not {game}", lands(x));
+        }
+        assert_eq!(s.clouds(&w, [900.0, 0.0], 40.0, &lit, 1.0).storm.unwrap().stamp, m.stamp);
     }
 }

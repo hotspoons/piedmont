@@ -42,7 +42,7 @@ fn car_look(k: Car) -> Surface {
       let t3 = (sign(d) * room - (p - mid)) / select(d, vec3f(1e-4), abs(d) < vec3f(1e-4)); let t = max(0.0, min(t3.x, min(t3.y, t3.z)));
       let q = p + d * t;
       var in_ = vec3f(0.012, 0.0125, 0.014) * (0.6 + 0.8 * f.r) * (frame.sky.r + frame.side.r) * 0.5;
-      let out_ = smoothstep(1.02, 1.1, q.y) * (1.0 - smoothstep(1.32, 1.42, q.y)) * step(t, t3.y - 1e-4);
+      let out_ = smoothstep(0.98, 1.16, q.y) * (1.0 - smoothstep(1.2, 1.56, q.y));
       var clear = out_ * (1.0 - smoothstep(0.62, 0.72, abs(q.z) * step(abs(t - t3.x), 1e-3)));
       for (var i = 0; i < 2; i++) {
         let s = (select(-0.28, -1.12, i == 1) - p.x) / select(d.x, 1e-4, abs(d.x) < 1e-4); let h = p + d * s;
@@ -51,7 +51,7 @@ fn car_look(k: Car) -> Surface {
           clear *= 1.0 - seat; in_ = mix(in_, in_ * 1.9, seat);
         }
       }
-      shines = in_ + clear * from_sky(vec3f(0, 0.25, 0)) * 0.23;
+      shines = in_ + clear * from_sky(vec3f(0, 0.25, 0)) * 0.11;
       return Surface(mix(vec3f(0.006), earth, 0.5 * dust), k.n, mix(0.12, 0.8, dust), 0.0, open);
     }
     case 4u, 5u: {
@@ -74,14 +74,14 @@ fn car_look(k: Car) -> Surface {
         shines = k.on * (1.0 - 0.8 * dust) * vec3f(1.0, 0.95, 0.86) * (night * (26.0 * within(r - 0.15, 0.12) + 2.2 * bowl) + (0.55 + 3.0 * night) * strip) + amber;
         return Surface(mix(c, earth, dust), k.n, 0.25, 0.45 * bowl, open);
       }
-      // a red cover with ribs in it; a brighter ring and its middle; and near the middle of the car the white one for going back
+      // a red cover with ribs in it: a guide of light that runs round near its frame, a darker chamber within, and near the middle of the car the white one for going back
       let ribs = 1.0 - 0.3 * (1.0 - smoothstep(0.002, 0.008, k.px)) * step(0.5, fract(q.x * 26.0));
       let white = within(abs(q.x - 0.12) - 0.09, soft) * within(abs(q.y - 0.5) - 0.3, soft);
-      let b = vec2f((q.x - 0.62) * 1.5, (q.y - 0.5) * 1.1); let r = length(b); let ring = within(abs(r - 0.36) - 0.06, soft);
-      var c = mix(vec3f(0.17, 0.006, 0.007), vec3f(0.34, 0.013, 0.012), ring) * ribs; c = mix(c, vec3f(0.34, 0.33, 0.33) * ribs, white); c *= 1.0 - 0.8 * rim;
-      shines = k.on * night * (1.0 - white) * (1.0 - 0.7 * rim) * ribs * vec3f(1.0, 0.035, 0.022) * (0.5 + 3.2 * ring + 1.5 * exp(-r * r * 14.0)) * (1.0 - 0.7 * dust) + amber;
+      let b = q - vec2f(0.61, 0.5); let r = length(b * vec2f(1.6, 2.6)); let round_ = length(max(abs(b) - vec2f(0.24, 0.2), vec2f(0))) + min(max(abs(b.x) - 0.24, abs(b.y) - 0.2), 0.0); let ring = within(abs(round_ - 0.07) - 0.035, soft);
+      var c = mix(vec3f(0.13, 0.004, 0.005) * (0.6 + 0.8 * q.y), vec3f(0.36, 0.014, 0.013), ring) * ribs; c = mix(c, vec3f(0.34, 0.33, 0.33) * ribs, white); c *= 1.0 - 0.8 * rim;
+      shines = k.on * night * (1.0 - white) * (1.0 - 0.7 * rim) * ribs * vec3f(1.0, 0.035, 0.022) * (0.4 + 3.4 * ring + 1.4 * exp(-r * r * 5.0)) * (1.0 - 0.7 * dust) + amber;
       // braking shows by day too, and so does the white one
-      if ((k.says & 1u) != 0u) { shines += (1.0 - white) * (1.0 - 0.6 * rim) * (1.0 - turns) * ribs * vec3f(1.0, 0.03, 0.018) * (1.1 + 4.0 * night) * (0.8 + 1.8 * ring + 1.2 * exp(-r * r * 14.0)) * (1.0 - 0.6 * dust); }
+      if ((k.says & 1u) != 0u) { shines += (1.0 - white) * (1.0 - 0.6 * rim) * (1.0 - turns) * ribs * vec3f(1.0, 0.03, 0.018) * (1.1 + 4.0 * night) * (0.8 + 1.8 * ring + 1.2 * exp(-r * r * 5.0)) * (1.0 - 0.6 * dust); }
       if ((k.says & 8u) != 0u) { shines += white * ribs * vec3f(1.0, 0.95, 0.88) * (1.3 + 5.0 * night) * (1.0 - 0.6 * dust); }
       return Surface(mix(c, earth, dust), k.n, 0.3, 0.0, open);
     }
@@ -115,7 +115,7 @@ fn car_look(k: Car) -> Surface {
 fn street_round(r: vec3f, at: vec3f) -> vec3f {
   let a = atan2(r.z, r.x) * 5.0 + dot(floor(at.xz / 9.0), vec2f(1.7, 2.3));
   let high = 0.05 + 0.16 * noise(vec2f(a, 3.0)) + 0.05 * noise(vec2f(a * 4.0, 7.0));
-  let stands = (1.0 - smoothstep(high - 0.02, high + 0.025, r.y)) * smoothstep(-0.05, 0.0, r.y);
+  let stands = (1.0 - smoothstep(high - 0.05, high + 0.08, r.y)) * smoothstep(-0.12, 0.02, r.y);
   return mix(mirrored(r), frame.side.rgb * 0.16 + frame.ground.rgb * 0.12, stands * 0.85);
 }
 /// what the clear coat adds to the light `c` that comes from under it

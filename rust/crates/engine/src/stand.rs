@@ -14,10 +14,12 @@ pub struct Stand { pub what: What, pub at: P, pub yaw: Option<f64>, pub arm: f64
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Run { Boards, Mesh, Bars, Rails, Wall, Holds, Hedge, Guard, Jersey, Cable }
 /// `up`: how high the map says the foot of it is at each of its corners, for what stands on a deck; nothing where it does not say
+#[derive(Debug)]
 pub struct Barrier { pub run: Run, pub line: Vec<P>, pub up: Vec<f64>, pub high: f64 }
 /// The names on a junction's post: each with the bearing its street runs at, and the corners it may stand at, the best first.
+#[derive(Debug)]
 pub struct Named { pub at: P, pub corners: Vec<P>, pub blades: Vec<(String, f64)> }
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Stood { pub stands: Vec<Stand>, pub barriers: Vec<Arc<Barrier>>, pub names: Vec<Arc<Named>> }
 
 const TYPE: &[(&str, &str)] = &[("Street", "St"), ("Avenue", "Ave"), ("Road", "Rd"), ("Drive", "Dr"), ("Lane", "Ln"), ("Court", "Ct"), ("Boulevard", "Blvd"), ("Place", "Pl"), ("Parkway", "Pkwy"), ("Circle", "Cir"), ("Highway", "Hwy"), ("Terrace", "Ter"), ("Square", "Sq"), ("Trail", "Trl"), ("Expressway", "Expy"), ("Freeway", "Fwy"), ("Turnpike", "Tpke"), ("Crossing", "Xing"), ("Alley", "Aly")];
