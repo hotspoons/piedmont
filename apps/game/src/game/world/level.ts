@@ -64,6 +64,8 @@ export interface Level {
   mode?: 'drive' | 'fly' | 'walk'
   /** a point in the world's points.json to start at; absent: the world's home, else the bake's photo station */
   start?: string | null
+  /** the players stay in here: site metres, west, south, east, north. Absent, as nearly always: the world has no edge */
+  bounds?: [number, number, number, number] | null
   /** sort order in the stage list and in a deployed game */
   order?: number
   /** the stage a run returns to when the next field says "home" */

@@ -120,3 +120,10 @@ test('a key no loader reads is warned about by name, with the keys a level has',
   assert.ok(v.warnings.some((w) => w.startsWith('"ui" is not')))
   assert.equal(validate({ id: 'x', world: 'w', name: 'n', description: 'd', program: 'a.ts' }).warnings.length, 0)
 })
+
+test('a level may keep its players in, and says so in site metres', () => {
+  const at = (bounds) => validate({ id: 'a', world: 'b', bounds })
+  assert.deepEqual(at([-2000, -1000, 2000, 1000]).errors, [])
+  assert.deepEqual(at(null).errors, [])
+  for (const bad of [[0, 0, 0, 10], [0, 0, 10], 'all', [0, 0, NaN, 1]]) assert.equal(at(bad).errors.length, 1)
+})
