@@ -320,8 +320,7 @@ impl World {
             Near::Traffic(i) => {
                 let (Some(t), Some(site)) = (&mut self.traffic, &self.site) else { return false };
                 let s = t.seat(i, site);
-                let id = self.library.suited("traffic").get(s.model).cloned().unwrap_or("drive".into());
-                let Ok(def) = self.library.car(&id, None).or_else(|_| self.library.car("drive", None)) else { return false };
+                let Some(def) = self.library.traffic().into_iter().nth(s.model).map(|c| c.0).or_else(|| self.library.car("drive", None).ok()) else { return false };
                 let Ok(mut car) = Car::new(&mut self.physics, def.spec.clone(), def.profile.clone()) else { return false };
                 t.take(i, &mut self.physics);
                 car.place(&mut self.physics, [s.at[0], s.at[1] + car.contact_drop() + 0.03, s.at[2]], s.yaw);
