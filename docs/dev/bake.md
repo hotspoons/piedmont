@@ -30,6 +30,13 @@ Other subcommands: `sites` (photos → `sites.json`), `report`, `context`, `vect
 `rollback` (swap a staged export live), `flora`, `areas` (propose adjustment polygons). The `just
 bake-*` recipes wrap the common ones.
 
+The bake needs GDAL's command line tools, and a container that was made anew may not have them. Then run this once, from the
+top of the repository. It installs what is missing, also where the way out is a proxy, and says what it found:
+
+```bash
+sh scripts/bake-needs.sh            # with --check it only looks
+```
+
 It reads its site list from `sites.json` (`$PIEDMONT_SITES`) and writes `$PIEDMONT_DATA`. The
 world editor does not call these by hand: it materialises its worlds into `sites.json` on the
 volume and runs `fetch` (or the three sharded phases) as a local process, a Kubernetes Job or a
