@@ -6,7 +6,6 @@ use crate::{drives::Town, figures::{models, root}, kept::Map, kit::Shape, props:
 use piedmont_core::Long;
 use piedmont_engine::{files::{breath, looked}, site::Tile};
 use piedmont_render::{Shapes, Thing, Way};
-use std::collections::HashMap;
 
 type S = [f64; 3];
 /// m: the squares it is dropped in, and how many places in each are looked at
@@ -111,17 +110,18 @@ pub fn shapes(s: &mut Shapes) -> [u32; 10] {
 /// one that may lie there: where, which kind, a number of its own, and how much has to lie about for it to
 #[derive(Clone, Copy, Debug)]
 pub struct Bit { x: f64, z: f64, kind: usize, own: f64, need: f64 }
-/// What may lie in a square of the map. `keeps`: how likely it is to stay at a place, 1 in a gutter or against a wall and 0 in a lane or a house; `best`: the most that it is anywhere in the square.
-fn cell(i: i64, j: i64, best: f64, keeps: impl Fn(f64, f64) -> f64) -> Vec<Bit> {
+/// What may lie in a square of the map. `keeps`: how likely it is to stay at a place, 1 in a gutter or against a wall and 0 in a lane or a house, and 0 too where it is less than whoever asks has use for; `best`: the most that it is anywhere in the square.
+fn cell(i: i64, j: i64, best: f64, keeps: impl Fn(f64, f64, f64) -> f64) -> Vec<Bit> {
     let mut out = vec![];
     // a corner where the wind drops it, and then a stretch with nothing
     let heap = 0.35 + 1.5 * h(i, j, 1).powi(3);
     for k in 0..TRIES as u32 {
         let r = h(i, j, 10 + k * 5);
-        if r > MOST * heap * best { continue }
+        let least = r / (MOST * heap);
+        if least > best { continue }
         let (x, z) = ((i as f64 + h(i, j, 11 + k * 5)) * CELL, (j as f64 + h(i, j, 12 + k * 5)) * CELL);
-        let stays = keeps(x, z);
-        if r > MOST * heap * stays { continue }
+        let stays = keeps(x, z, least);
+        if stays <= 0.0 || least > stays { continue }
         let mut pick = h(i, j, 13 + k * 5) * KINDS.iter().map(|k| k.0).sum::<f64>();
         let mut kind = KINDS.iter().position(|k| { pick -= k.0; pick <= 0.0 }).unwrap_or(0);
         // what nobody could walk past is never out in the open
@@ -135,13 +135,17 @@ pub async fn lie(t: &Tile, town: &Town, kept: &Map, ways: &[Way], idx: &[u32]) -
     if !t.fine { return vec![] }
     let plan = &town.plan;
     // `mid`: how far it is from the edge in the middle of its square, and how far off that middle is: mostly that is answer enough; `dense`: the town there
-    let keeps = |x: f64, z: f64, [mid, off]: [f64; 2], dense: f64| {
+    let keeps = |x: f64, z: f64, least: f64, [mid, off]: [f64; 2], dense: f64| {
         let paved = |x: f64, z: f64| plan.parked(x, z) || plan.floored_at(x, z, dense);
+        // (nor is there any use in how far off exactly a lawn's kerb is, for what would only lie at it)
+        if least > 0.2 && mid - off > 1.1 && !paved(x, z) { return 0.0 }
         let d = if mid - off > 4.0 { 5.0 } else if mid + off < -0.75 { return 0.0 } else { plan.edge_in(x, z, 4.0).unwrap_or(5.0) };
         // (the wheels blow it out of the lanes, and the kerb stops it)
-        if d < -0.75 || t.beds.get().and_then(|b| b.near(x, z)).is_some_and(|n| n.d < 0.4) || plan.inside(x, z, 0.05) { return 0.0 }
-        if d < 1.1 { return 1.0 }
-        if !paved(x, z) { return if d < 4.0 { 0.2 } else { 0.04 } }
+        if d < -0.75 { return 0.0 }
+        let shut = || plan.inside(x, z, 0.05) || t.beds.get().is_some_and(|b| b.wet(x, z, 0.4));
+        let open = if d < 1.1 { 1.0 } else if paved(x, z) { 0.0 } else if d < 4.0 { 0.2 } else { 0.04 };
+        if open > 0.0 { return if open < least || shut() { 0.0 } else { open } }
+        if least > 0.95 || shut() { return 0.0 }
         // and a wall stops it as well as a kerb does, and so does the edge of an island among the cars
         if plan.inside(x, z, 1.3) || [[0.8, 0.0], [-0.8, 0.0], [0.0, 0.8], [0.0, -0.8]].iter().any(|o| !paved(x + o[0], z + o[1])) { 0.95 } else { 0.36 }
     };
@@ -150,36 +154,44 @@ pub async fn lie(t: &Tile, town: &Town, kept: &Map, ways: &[Way], idx: &[u32]) -
     let n = [0, 1].map(|i| (lo[i] / CELL).floor() as i64..=(hi[i] / CELL).floor() as i64);
     let mut bits: Vec<(Bit, f64)> = vec![];
     for j in n[1].clone() { for i in n[0].clone() {
-        if (i - n[0].start()) % 8 == 7 { breath().await }
+        if (i - n[0].start()) % 2 == 1 { breath().await }
         looked(1);
         let (x, z) = ((i as f64 + 0.5) * CELL, (j as f64 + 0.5) * CELL);
         // (far from any road and paving next to nothing stays, and most of that is known before anybody looks)
         let mid = plan.edge_in(x, z, 9.0).unwrap_or(9.0);
         let near = mid < 8.3 || [[0.0, 0.0], [-3.0, -3.0], [3.0, -3.0], [-3.0, 3.0], [3.0, 3.0]].iter().any(|o| plan.parked(x + o[0], z + o[1]));
         let dense = plan.density(x, z);
-        for b in cell(i, j, if near { 1.0 } else { 0.04 }, |px, pz| { looked(1); keeps(px, pz, [mid, (px - x).long(pz - z)], dense) }) { if let Some(y) = t.ground(b.x, b.z) { bits.push((b, y)) } }
+        for b in cell(i, j, if near { 1.0 } else { 0.04 }, |px, pz, least| { looked(1); keeps(px, pz, least, [mid, (px - x).long(pz - z)], dense) }) { if let Some(y) = t.ground(b.x, b.z) { bits.push((b, y)) } }
     } }
     // onto what lies over the ground there (a street's triangles are small, so the squares they are found by are too)
-    let at = |v: f64| (v / 1.5).floor() as i64;
-    let mut by: HashMap<(i64, i64), Vec<u32>> = HashMap::new();
-    for (i, b) in bits.iter().enumerate() { by.entry((at(b.0.x), at(b.0.z))).or_default().push(i as u32) }
+    
+    const NONE: u32 = u32::MAX;
+    let from = [0, 1].map(|i| (lo[i] / CELL).floor() * CELL);
+    let wide = [0, 1].map(|i| ((hi[i] - from[i] + CELL) / 1.5).ceil() as usize + 1);
+    // (negative ones go to the first, which costs a look and no more)
+    let at = |v: f64, i: usize| (((v - from[i]) / 1.5).max(0.0) as usize).min(wide[i] - 1);
+    // by square: the first that is in it; and by each: the next that is in the same
+    let (mut first, mut next) = (vec![NONE; wide[0] * wide[1]], vec![NONE; bits.len()]);
+    for (i, b) in bits.iter().enumerate() { let to = &mut first[at(b.0.z, 1) * wide[0] + at(b.0.x, 0)]; next[i] = std::mem::replace(to, i as u32) }
     let mut high: Vec<f64> = bits.iter().map(|b| b.1).collect();
-    for some in idx.chunks(3 * 512) {
+    for some in idx.chunks(3 * 256) {
         for i in some.chunks_exact(3) {
             let c = [0, 1, 2].map(|k| ways[i[k] as usize].at.map(f64::from));
-            let of = |k: usize, f: fn(f64, f64) -> f64| at(f(f(c[0][k], c[1][k]), c[2][k]));
-            for x in of(0, f64::min)..=of(0, f64::max) { for z in of(2, f64::min)..=of(2, f64::max) {
-                let Some(near) = by.get(&(x, z)) else { continue };
-                looked(near.len());
-                for n in near {
-                    let (b, ground) = &bits[*n as usize];
+            let of = |k: usize, f: fn(f64, f64) -> f64| at(f(f(c[0][k], c[1][k]), c[2][k]), k / 2);
+            for z in of(2, f64::min)..=of(2, f64::max) { for x in of(0, f64::min)..=of(0, f64::max) {
+                let mut n = first[z * wide[0] + x];
+                while n != NONE {
+                    looked(1);
+                    let (b, ground) = &bits[n as usize];
+                    let one = n as usize;
+                    n = next[one];
                     let side = |p: usize, q: usize| (c[q][0] - c[p][0]) * (b.z - c[p][2]) - (c[q][2] - c[p][2]) * (b.x - c[p][0]);
                     let d = [side(1, 2), side(2, 0), side(0, 1)];
                     let sum: f64 = d.iter().sum();
                     if sum.abs() < 1e-9 || !(d.iter().all(|v| *v >= 0.0) || d.iter().all(|v| *v <= 0.0)) { continue }
                     let y = (0..3).map(|k| c[k][1] * d[k]).sum::<f64>() / sum;
                     // (not up on a bridge)
-                    if (y - ground).abs() < 1.2 { let to = &mut high[*n as usize]; *to = to.max(y) }
+                    if (y - ground).abs() < 1.2 { let to = &mut high[one]; *to = to.max(y) }
                 }
             } }
         }
@@ -207,7 +219,7 @@ mod tests {
     #[test]
     fn it_lies_in_gutters_and_not_in_lanes() {
         // (a road along x, 4 m to each side of 0, and its gutters)
-        let keeps = |_: f64, z: f64| if z.abs() < 3.2 { 0.0 } else if z.abs() < 5.0 { 1.0 } else { 0.04 };
+        let keeps = |_: f64, z: f64, _: f64| if z.abs() < 3.2 { 0.0 } else if z.abs() < 5.0 { 1.0 } else { 0.04 };
         let all: Vec<Bit> = (0..100).flat_map(|i| (-4..4).flat_map(move |j| cell(i, j, 1.0, keeps))).collect();
         let many = |f: &dyn Fn(&Bit) -> bool| all.iter().filter(|b| f(b)).count();
         assert_eq!(many(&|b| b.z.abs() < 3.2), 0);

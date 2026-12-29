@@ -64,7 +64,7 @@ pub fn worked(t: &Tile, town: &Town, l: &Land, x: f64, z: f64, by: f64) -> bool 
     let p = &town.plan;
     within(&l.ring, x, z) && from_ring(&l.ring, x, z) > by && t.over(x, z).is_none_or(|[u, v]| t.crowns.as_ref().is_none_or(|c| c.at(u, v) < 2.5))
         && p.edge_in(x, z, by + 2.0).is_none_or(|d| d > by + 2.0) && p.trails.edge_in(x, z, by + 0.5, |_| true).is_none_or(|h| h.d > by + 0.5)
-        && t.beds.get().and_then(|b| b.near(x, z)).is_none_or(|n| n.d > by + 1.5) && !p.inside(x, z, by + 4.0) && !p.parked(x, z)
+        && !t.beds.get().is_some_and(|b| b.wet(x, z, by + 1.5)) && !p.inside(x, z, by + 4.0) && !p.parked(x, z)
 }
 async fn crops(t: &Tile, town: &Town, g: &Grove, out: &mut Vec<Tree>) {
     let [lo, hi] = reach(t);
@@ -169,8 +169,7 @@ pub async fn grow(t: &Tile, town: &Town, g: &Grove, kept: &Map, houses: &[House]
     let plan = &town.plan;
     // nothing of it on what is laid, in a house, on a car park or in a stream
     let free = |x: f64, z: f64, by: f64| {
-        plan.edge_in(x, z, by + 0.1).is_none_or(|d| d > by) && plan.walks.edge_in(x, z, by + 0.1, |_| true).is_none_or(|h| h.d > by) && plan.trails.edge_in(x, z, 2.0, |_| true).is_none_or(|h| h.d > if plan.trails[h.who].name == "rail" { 1.6 } else { by * 0.6 })
-            && !plan.parked(x, z) && t.beds.get().and_then(|b| b.near(x, z)).is_none_or(|n| n.d > 0.3)
+        !plan.parked(x, z) && !t.beds.get().is_some_and(|b| b.wet(x, z, 0.3)) && plan.edge_in(x, z, by + 0.1).is_none_or(|d| d > by) && plan.walks.edge_in(x, z, by + 0.1, |_| true).is_none_or(|h| h.d > by) && plan.trails.edge_in(x, z, 2.0, |_| true).is_none_or(|h| h.d > if plan.trails[h.who].name == "rail" { 1.6 } else { by * 0.6 })
     };
     crops(t, town, g, &mut out).await;
     for (i, b) in plan.buildings.iter().enumerate() {
@@ -230,6 +229,8 @@ pub async fn grow(t: &Tile, town: &Town, g: &Grove, kept: &Map, houses: &[House]
     let fields = fields(t, town);
     let high = |x: f64, z: f64| t.over(x, z).and_then(|[u, v]| t.crowns.as_ref().map(|c| c.at(u, v))).unwrap_or(0.0);
     let n = [0, 1].map(|i| (lo[i] / CELL).floor() as i64..=(hi[i] / CELL).floor() as i64);
+    let wide = (n[0].end() - n[0].start()) / 2 + 1;
+    let mut zones: Vec<Option<Option<Zone>>> = vec![None; (wide * ((n[1].end() - n[1].start()) / 2 + 1)) as usize];
     for k in n[1].clone() {
         breath().await;
         for i in n[0].clone() {
@@ -239,13 +240,15 @@ pub async fn grow(t: &Tile, town: &Town, g: &Grove, kept: &Map, houses: &[House]
             let road = plan.kerb_in(x, z, 12.0).unwrap_or(12.0);
             if road < 0.5 { continue }
             let under = [[0.0, 0.0], [5.0, 0.0], [-5.0, 0.0], [0.0, 5.0], [0.0, -5.0]].iter().filter(|d| high(x + d[0], z + d[1]) > 3.0).count();
-            let zone = plan.zone(x, z);
-            // (what stands round a building is looked after, whatever the map calls it; and a tree or two on a lawn are no wood's edge)
-            let tended = zone == Some(Zone::Kept) || under < 5 && plan.inside(x, z, 22.0);
+            // (whose land it is, is asked by squares of eight metres and only where it matters: a quarter has a long outline)
+            let mut zone = || { let to = &mut zones[((k - n[1].start()) / 2 * wide + (i - n[0].start()) / 2) as usize]; *to.get_or_insert_with(|| plan.zone(((i - (i - n[0].start()) % 2) as f64 + 1.0) * CELL, ((k - (k - n[1].start()) % 2) as f64 + 1.0) * CELL)) };
+            // (and a tree or two on a lawn are no wood's edge)
             let under = if (1..5).contains(&under) && (0..8).filter(|i| { let (s, c) = (f64::from(*i) * std::f64::consts::FRAC_PI_4).sin_cos(); high(x + c * 13.0, z + s * 13.0) > 3.0 }).count() < 3 { 0 } else { under };
             // round a house somebody rakes; a strip of trees behind it is a wood already
-            let mix = if road < 3.2 { VERGE } else if tended && under < 5 { continue } else if under >= 5 { WOOD } else if under >= 1 { EDGE } else if road < 8.0 { VERGE } else if zone == Some(Zone::Rural) { FIELD } else { continue };
-            if tended && plan.inside(x, z, 9.0) || plan.floored(x, z) || fields.iter().any(|(l, _)| within(&l.ring, x, z) && from_ring(&l.ring, x, z) > 2.0) { continue }
+            let mix = if road < 3.2 { VERGE } else if under >= 5 { WOOD }
+                // (what stands round a building is looked after, whatever the map calls it)
+                else if plan.inside(x, z, 22.0) || zone() == Some(Zone::Kept) { continue } else if under >= 1 { EDGE } else if road < 8.0 { VERGE } else if zone() == Some(Zone::Rural) { FIELD } else { continue };
+            if plan.inside(x, z, 9.0) && (under < 5 || zone() == Some(Zone::Kept)) || plan.floored_at(x, z, plan.density(x, z)) || fields.iter().any(|(l, _)| within(&l.ring, x, z) && from_ring(&l.ring, x, z) > 2.0) { continue }
             let care = ((f64::from(kept.at(x, z)) - 0.44) * 1.6 + 1.0).clamp(0.3, 1.6) * if mix.as_ptr() == VERGE.as_ptr() { (f64::from(kept.at(x, z)) * 1.6).min(1.0) * 0.6 } else { 1.0 };
             for (m, (what, share)) in mix.iter().enumerate() {
                 let salt = 100 + m as i64 * 17;
