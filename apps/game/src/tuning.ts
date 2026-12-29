@@ -9,7 +9,7 @@
 import { modeRow, MODE_IDS, modeKnob, type ModeId } from './game/modes/registry'
 import { tune, type TuneKey, type TuneSection } from '@apex/engine/app/TunePanel'
 import { PROFILES, type DriveProfile } from '@apex/engine/physics/profiles'
-import { OPEN_CONE, coneOutside, travelCone, type ConeKnobs, type TravelCone } from './lod/travelcone'
+import { travelCone, type ConeKnobs, type TravelCone } from './lod/travelcone'
 import { leafTrans, leafTransDistort, leafTransPower } from './visuals/leaves'
 
 // --- grass ------------------------------------------------------------------------------------
@@ -398,8 +398,6 @@ export let TRAFFIC_SWERVE_MAX_M = 2.6
 export let TRAFFIC_SWERVE_K = 5
 export let TRAFFIC_SWERVE_DAMP = 0.55
 export let TRAFFIC_DENTS_MAX = 60
-/** a traffic car hit harder than this (N·s) stops being driven and becomes a loose body */
-export let TRAFFIC_WAKE_NS = 8000
 /**
  * W12 — CONTACT WITH MASS (game/traffic/contact.ts). A physics hit is graded by the Δv it gives
  * the car (the pair's impulse over the car's mass): under SHUNT_MS a nudge (a dent, on rails);
@@ -509,19 +507,6 @@ export let LEAF_TRANS = 0.8
 export let LEAF_TRANS_POWER = 3
 export let LEAF_TRANS_DISTORT = 0.25
 /**
- * The near set is a CONE in front of the camera, not a circle around it.
- *
- * Rich, 2026-09-29: *"It would be good to be able to render the trees in a projected cone covering
- * the FOV off the camera instead of a circle like it does now."* A tree outside this half-angle
- * counts `TREE_CONE_PENALTY` times further away than it is, so the near budget goes to what is on
- * screen and the trees behind you are impostors until you turn round. 180 is the old circle. The
- * default is wider than the widest view (a 2560-wide window at the 60° vertical FOV sees about
- * 48° either side) by enough that an ordinary turn cannot show the edge.
- */
-export let TREE_CONE_DEG = 80
-/** how much further a tree outside the cone counts, as a multiple of its distance (0 = no cone) */
-export let TREE_CONE_PENALTY = 3
-/**
  * ATTENUATOR for the dynamic near-tree budget — the "r/l" adjustment (radius and per-species
  * capacity) that `world/treebudget.ts` makes from the tree count around the eye.
  *
@@ -577,13 +562,9 @@ export let GI_BOUNCE = 1
 export let SHADOW_CARDS = 1
 
 // --- LOD shape ----------------------------------------------------------------------------------
-/** how much farther a thing BEHIND the view counts than one ahead (0 = circle, 1 = behind counts double) */
-export let LOD_BEHIND_PENALTY = 0.9
-/** above this camera pitch (rad, 0 = level, 1.57 = straight down) the LOD footprint becomes a circle */
-export let LOD_TOPDOWN_PITCH = 0.9
 /**
  * THE TRAVEL CONE (lod/travelcone.ts). One footprint, shaped by SPEED, that the grading pump, the
- * terrain pyramid's wants and loads, and the near trees all rank by. At rest it is the all-round
+ * terrain pyramid's wants and loads rank by. At rest it is the all-round
  * circle (CONE_STILL_DEG); from CONE_SPEED it is a cone of CONE_DEG either side of the direction
  * of travel; by CONE_TIGHTEN_SPEED it has closed to CONE_DEG_VMAX. A thing outside the cone counts
  * (1 + CONE_PENALTY) times as far, so at 300 mph a kilometre to the side never gets the fetch the
@@ -802,75 +783,80 @@ export let ENGINE_LEVELER_MIN_GAIN = 0.00001
  */
 export let ENGINE_SIM_HZ = 0
 
+/*
+ * THE HAND-WRITTEN CAR (game/vehicle/car.ts), which is driven only with `?car=arcade` or where there is no physics.
+ * Its numbers are no knobs any more: the car people drive has its own, PHYS_CAR_*. Three are the physics car's
+ * too and still are: CAR_GRASS_EDGE, CAR_RIDE and CAR_RECOVER_BACK.
+ */
 // --- car (stuntin's Tuning.ts defaults and the Kestrel S9 spec; see apps/stuntin/src/sim) -------
 // engine (CarSpec 'kestrel' + longitudinal)
-export let CAR_TOP_SPEED = 150
-export let CAR_ACCEL = 40
-export let CAR_BRAKE = 60
+export const CAR_TOP_SPEED = 150
+export const CAR_ACCEL = 40
+export const CAR_BRAKE = 60
 /** reverse: share of accel the brake pedal gives you once stopped; handbrake: share of the brake force */
-export let CAR_REVERSE_ACCEL = 0.6
-export let CAR_HANDBRAKE_BRAKE = 0.6
-export let CAR_DRAG_ROLLING = 0.5
-export let CAR_DRAG_AERO = 0.0006
-export let CAR_GRAVITY = 9.81
+export const CAR_REVERSE_ACCEL = 0.6
+export const CAR_HANDBRAKE_BRAKE = 0.6
+export const CAR_DRAG_ROLLING = 0.5
+export const CAR_DRAG_AERO = 0.0006
+export const CAR_GRAVITY = 9.81
 // handling (the track regime's lateral model: steering asks for a yaw rate, the tyres deliver what grip allows)
-export let CAR_STEER_RATE = 2.4
+export const CAR_STEER_RATE = 2.4
 /** speed below which steering authority is at its maximum (m/s), and the multiplier left at top speed */
-export let CAR_STEER_FULL_SPEED = 12
-export let CAR_STEER_HIGH_SPEED_FACTOR = 0.35
+export const CAR_STEER_FULL_SPEED = 12
+export const CAR_STEER_HIGH_SPEED_FACTOR = 0.35
 /** CarSpec multipliers: agility on steering authority, grip on CAR_GRIP_LATERAL */
-export let CAR_AGILITY = 1
-export let CAR_GRIP_MULT = 1
-export let CAR_GRIP_LATERAL = 22
+export const CAR_AGILITY = 1
+export const CAR_GRIP_MULT = 1
+export const CAR_GRIP_LATERAL = 22
 /** handbrake: grip left, how much of the refused yaw the rear lets through, and how much of it becomes outward slide */
-export let CAR_HANDBRAKE_GRIP = 0.55
-export let CAR_HANDBRAKE_ROTATE = 0.7
-export let CAR_HANDBRAKE_SLIDE = 0.35
-export let CAR_HANDBRAKE_MIN_SPEED = 3
-export let CAR_SLIDE_DECAY = 2
+export const CAR_HANDBRAKE_GRIP = 0.55
+export const CAR_HANDBRAKE_ROTATE = 0.7
+export const CAR_HANDBRAKE_SLIDE = 0.35
+export const CAR_HANDBRAKE_MIN_SPEED = 3
+export const CAR_SLIDE_DECAY = 2
 /** cross-slope: share of the sideways gravity the tyres hold (the rest slides you downhill), and what a bank is worth in grip */
-export let CAR_BANK_HOLD = 0.3
-export let CAR_BANK_GRIP = 0.17
-export let CAR_LOAD_MAX = 4
+export const CAR_BANK_HOLD = 0.3
+export const CAR_BANK_GRIP = 0.17
+export const CAR_LOAD_MAX = 4
 /** how fast the drawn front wheels follow the stick (1/s) */
-export let CAR_STEER_VISUAL_RATE = 12
+export const CAR_STEER_VISUAL_RATE = 12
 // surface (grass = off the pavement)
-export let CAR_GRASS_DRAG = 0.4
-export let CAR_GRASS_GRIP_SCALE = 0.7
-export let CAR_GRASS_TRACTION = 0.85
-export let CAR_GRASS_STEER = 0.9
+export const CAR_GRASS_DRAG = 0.4
+export const CAR_GRASS_GRIP_SCALE = 0.7
+export const CAR_GRASS_TRACTION = 0.85
+export const CAR_GRASS_STEER = 0.9
 /** metres past the paved edge before the tyres count as on grass (the game: the edge is a hard line) */
 export let CAR_GRASS_EDGE = 0.3
-export let CAR_BUMP_BOUNCE = 0.25
+export const CAR_BUMP_BOUNCE = 0.25
 // ride
 export let CAR_RIDE = 0.35
 export let CAR_RECOVER_BACK = 9
-export let CAR_CLIMB_SLOPE = 1.5
+export const CAR_CLIMB_SLOPE = 1.5
 // jumps (Stunts homages; the mechanics are stuntin's, the switches default off here)
 /** below this speed the car follows the ground down instead of leaving it (m/s) */
-export let CAR_LAUNCH_MIN_SPEED = 20
+export const CAR_LAUNCH_MIN_SPEED = 20
 /** the ground must fall this far away from under the wheels (m) before the car is airborne (the game: hysteresis over stuntin's one-tick test, which a faceted lidar strip would trip every station) */
-export let CAR_LAUNCH_GAP = 0.9
+export const CAR_LAUNCH_GAP = 0.9
 /** m/s: the most vertical speed a crest can impart. A suspension cannot throw a car harder than
  *  this however steep the height data pretends to be; 8 m/s is a 3.3 m jump. */
-export let CAR_LAUNCH_MAX_RISE = 8
+export const CAR_LAUNCH_MAX_RISE = 8
 /** Arcade: how much more willingly a crest throws the car than physics says. 1 = measured reality;
  *  above 1 the car holds its line over a brow longer than gravity allows. Rich dials it. */
-export let CAR_CREST_GAIN = 1
+export const CAR_CREST_GAIN = 1
 /** vertical impact speed that wrecks the car (m/s) */
-export let CAR_CRASH_IMPACT_SPEED = 30
+export const CAR_CRASH_IMPACT_SPEED = 30
 /** how fast the nose follows the arc in the air, and the roll settles (1/s) */
-export let CAR_AIR_NOSE_RATE = 2.5
-export let CAR_AIR_ROLL_SETTLE = 1.2
+export const CAR_AIR_NOSE_RATE = 2.5
+export const CAR_AIR_ROLL_SETTLE = 1.2
 /** speedlock (the vmax glitch): 1 = on; leave the ground above this share of top speed with the throttle down and you are pinned back to top speed */
-export let CAR_AIR_GLITCH = 0
-export let CAR_AIR_GLITCH_THRESHOLD = 0.6
-export let CAR_AIR_GLITCH_ACCEL = 400
+export const CAR_AIR_GLITCH = 0
+export const CAR_AIR_GLITCH_THRESHOLD = 0.6
+export const CAR_AIR_GLITCH_ACCEL = 400
 /** rocket jumps (jump bug 3): 1 = on; a launch near top speed fires straight up with this chance */
-export let CAR_ROCKETS = 0
-export let CAR_ROCKET_CHANCE = 0.2
-export let CAR_ROCKET_SPEED = 75
-export let CAR_ROCKET_MIN_SPEED = 0.94
+export const CAR_ROCKETS = 0
+export const CAR_ROCKET_CHANCE = 0.2
+export const CAR_ROCKET_SPEED = 75
+export const CAR_ROCKET_MIN_SPEED = 0.94
 
 // --- terrain features (terrain-and-data agent): rock on cut faces, water --------------------------
 /** boulders per metre of cut face (scaled by face height and steepness), and per m² of outcrop */
@@ -1648,9 +1634,6 @@ export let POWER_SAG_MAX = 6
 /** the fly camera may not go below the ground under it by less than this (m). Was 0.4, which is
  *  literally eye-level with the grass; 1.0 keeps the camera out of the brush while staying low. */
 export let CAM_MIN_HEIGHT = 1.0
-/** m: eye height for the "sit on the road" key (G). Below ~0.25 m the 0.5 m near plane starts
- *  clipping the surface out of the bottom of the frame. */
-export let CAM_SIT_HEIGHT = 1.5
 /** cockpit (C while driving): eye height above the car's origin, forward of it, and a little look-up */
 export let COCKPIT_EYE_UP = 1.15
 export let COCKPIT_EYE_FWD = 0.35
@@ -1689,12 +1672,6 @@ export let CHASE_ROLL_LAG = 6
 export let FURNITURE_SIGNAL_HEIGHT = 6.4
 /** the mast arm's reach over the carriageway, × what the road's lane count asks for */
 export let FURNITURE_SIGNAL_ARM_SCALE = 1
-/**
- * 1 lights one lens. Left at 0 by default and deliberately: nothing in the bake or the viewer
- * knows what phase a junction is in, and a signal cycling to a timer that has no relationship to
- * the junction is worse than an unlit one, because it invites you to obey it.
- */
-export let FURNITURE_SIGNAL_LIT = 0
 /** a stop or give-way sign's post height (m) */
 export let FURNITURE_SIGN_HEIGHT = 2.2
 export let FURNITURE_SIGN_SCALE = 1.8 // the STOP / YIELD face, over MUTCD's 30"; "about twice as big" (Rich, 2026-09-26)
@@ -1729,10 +1706,6 @@ export let FURNITURE_ARM_MAX = 14
 export let FURNITURE_BOOM_MIN_RANK = 7
 /** and at least this many arms — a 4-way, not a T */
 export let FURNITURE_BOOM_MIN_ARMS = 4
-/** how far under the arm the panel hangs (m), and its face, in metres */
-export let FURNITURE_BOOM_DROP = 1.15
-export let FURNITURE_BOOM_W = 2.3
-export let FURNITURE_BOOM_H = 0.62
 /** a mast is signed when a qualifying junction is within this of it (m) */
 export let FURNITURE_BOOM_SNAP_M = 45
 
@@ -1927,7 +1900,7 @@ export let FACADE_TEXTURE_PX = 512
 /**
  * Rapier, on or off.
  *
- * ON BY DEFAULT, `machine` scope. The physics car is the default model now (PHYS_CAR), so the
+ * ON BY DEFAULT, `machine` scope. The physics car is the default model now, so the
  * world has to have a physics world for it to drive in. Rapier's compat build inlines its wasm as
  * base64 — 4.3 MB — so a world that does not need it pays a one-time download; `?phys=0`, the
  * Escape menu's Physics setting, or this knob turned off in a site's tuning.json all avoid it.
@@ -2043,7 +2016,6 @@ export let PHYS_CAR_SOURCE = 1
  * RAPIER BY DEFAULT: it is the physical model, and the car tab's physics pane tunes it. `?car=arcade`
  * or `?car=0` still drives the hand-written one for the Stunts back-to-back comparison.
  */
-export let PHYS_CAR = 1
 /** 1 = trunks you can hit. The hand-written car has always collided with trees; so should this one */
 export let PHYS_TREES = 1
 /** how far from the player static props get colliders. Smaller than the ground's radius: trunks are dense */
@@ -2264,7 +2236,7 @@ export function physCarSections(): GameSection[] {
     title: 'physics car — gravity',
     when: () => CAR_MODEL === 'physics',
     keys: [
-      tune('PHYS_GRAVITY', () => PHYS_GRAVITY, (v) => (PHYS_GRAVITY = v), [0, 30], 0.01, 'm/s² down, the Rapier world. Applied live; 9.81 is Earth. This is the physics car pane, not the hand-written car’s CAR_GRAVITY'),
+      tune('PHYS_GRAVITY', () => PHYS_GRAVITY, (v) => (PHYS_GRAVITY = v), [0, 30], 0.01, 'm/s² down, the Rapier world. Applied live; 9.81 is Earth.'),
     ],
   })
   return out
@@ -2624,8 +2596,6 @@ export const TUNE_TABS: TuneTab[] = [
         collapsed: false,
         keys: [
           tune('TREE_NEAR_RADIUS', () => TREE_NEAR_RADIUS, (v) => (TREE_NEAR_RADIUS = v), [30, 600], 5, 'the impostor line, in metres. High-resolution trees inside it, cards past it'),
-          tune('TREE_CONE_DEG', () => TREE_CONE_DEG, (v) => (TREE_CONE_DEG = v), [20, 180], 5, 'cone angle: degrees either side of the view that stay high resolution. 180 is a full circle'),
-          tune('TREE_CONE_PENALTY', () => TREE_CONE_PENALTY, (v) => (TREE_CONE_PENALTY = v), [0, 10], 0.25, 'how hard that cone cuts. Higher sends trees outside the angle back to cards'),
         ],
       },
       {
@@ -2772,7 +2742,6 @@ export const TUNE_TABS: TuneTab[] = [
           tune('PEOPLE_DODGE', () => PEOPLE_DODGE, (v) => (PEOPLE_DODGE = v), [0, 1], 0.05, 'how many of them jump out of the way of a car they see coming: 1 = everybody, 0 = nobody. Somebody in a fight with you never does'),
           tune('TRAFFIC_DENSITY', () => TRAFFIC_DENSITY, (v) => (TRAFFIC_DENSITY = v), [0, 1], 0.05, 'traffic on all roads: a world-wide density under the painted zones. 0 lets the level decide; >0 overrides it and puts cars everywhere, live'),
           tune('TRAFFIC_MAX', () => TRAFFIC_MAX, (v) => (TRAFFIC_MAX = v), [0, 2000], 10, 'cap on traffic cars (reload the level)'),
-          tune('TRAFFIC_WAKE_NS', () => TRAFFIC_WAKE_NS, (v) => (TRAFFIC_WAKE_NS = v), [200, 20000], 100, 'a hit harder than this (N·s) knocks a traffic car loose (weapons and blasts; a physics contact is graded by Δv, below)'),
           tune('TRAFFIC_SHUNT_MS', () => TRAFFIC_SHUNT_MS, (v) => (TRAFFIC_SHUNT_MS = v), [0.2, 8], 0.1, 'a contact that changes a traffic car’s speed by more than this (m/s) is a shunt: it becomes a body with mass, is shoved, brakes, hazards on, then drives off'),
           tune('TRAFFIC_WRECK_MS', () => TRAFFIC_WRECK_MS, (v) => (TRAFFIC_WRECK_MS = v), [2, 40], 0.5, 'a contact over this Δv (m/s) is a wreck: knocked loose for good'),
           tune('TRAFFIC_SHUNT_HOLD_S', () => TRAFFIC_SHUNT_HOLD_S, (v) => (TRAFFIC_SHUNT_HOLD_S = v), [1, 20], 0.5, 'how long a shunted driver sits with the hazards on before driving off (± a third)'),
@@ -2900,7 +2869,6 @@ export const TUNE_TABS: TuneTab[] = [
         keys: [
           tune('FURNITURE_SIGNAL_HEIGHT', () => FURNITURE_SIGNAL_HEIGHT, (v) => (FURNITURE_SIGNAL_HEIGHT = v), [3, 12], 0.1, 'mast pole height (m)'),
           tune('FURNITURE_SIGNAL_ARM_SCALE', () => FURNITURE_SIGNAL_ARM_SCALE, (v) => (FURNITURE_SIGNAL_ARM_SCALE = v), [0.4, 2.5], 0.05, 'arm reach ×'),
-          tune('FURNITURE_SIGNAL_LIT', () => FURNITURE_SIGNAL_LIT, (v) => (FURNITURE_SIGNAL_LIT = v), [0, 1], 1, '1 lights a lens; there is no controller'),
           tune('FURNITURE_SIGN_HEIGHT', () => FURNITURE_SIGN_HEIGHT, (v) => (FURNITURE_SIGN_HEIGHT = v), [1, 4], 0.05, 'sign post height (m)'),
           tune('FURNITURE_KERB_CLEAR', () => FURNITURE_KERB_CLEAR, (v) => (FURNITURE_KERB_CLEAR = v), [0, 4], 0.1, 'm clear of the asphalt a post needs'),
           tune('FURNITURE_KERB_MAX', () => FURNITURE_KERB_MAX, (v) => (FURNITURE_KERB_MAX = v), [2, 40], 1, 'm it may be walked sideways to find it'),
@@ -2910,9 +2878,6 @@ export const TUNE_TABS: TuneTab[] = [
           tune('FURNITURE_ARM_MAX', () => FURNITURE_ARM_MAX, (v) => (FURNITURE_ARM_MAX = v), [4, 30], 0.5, 'm of arm before the mast is dropped instead'),
           tune('FURNITURE_BOOM_MIN_RANK', () => FURNITURE_BOOM_MIN_RANK, (v) => (FURNITURE_BOOM_MIN_RANK = v), [0, 9], 1, 'junction rank that earns a boom sign (primary 7)'),
           tune('FURNITURE_BOOM_MIN_ARMS', () => FURNITURE_BOOM_MIN_ARMS, (v) => (FURNITURE_BOOM_MIN_ARMS = v), [2, 8], 1, 'arms a junction needs for a boom sign'),
-          tune('FURNITURE_BOOM_DROP', () => FURNITURE_BOOM_DROP, (v) => (FURNITURE_BOOM_DROP = v), [0.3, 3], 0.05, 'm the panel hangs under the arm'),
-          tune('FURNITURE_BOOM_W', () => FURNITURE_BOOM_W, (v) => (FURNITURE_BOOM_W = v), [0.8, 5], 0.1, 'boom panel width (m)'),
-          tune('FURNITURE_BOOM_H', () => FURNITURE_BOOM_H, (v) => (FURNITURE_BOOM_H = v), [0.3, 2], 0.02, 'boom panel height (m)'),
         ],
       },
       {
@@ -3025,84 +2990,12 @@ export const TUNE_TABS: TuneTab[] = [
         ],
       },
       {
-        title: 'engine',
+        title: 'on the ground',
         scope: 'world',
-        when: () => CAR_MODEL === 'arcade',
         keys: [
-          tune('CAR_TOP_SPEED', () => CAR_TOP_SPEED, (v) => (CAR_TOP_SPEED = v), [10, 150], 1, 'm/s'),
-          tune('CAR_ACCEL', () => CAR_ACCEL, (v) => (CAR_ACCEL = v), [1, 40], 0.5, 'm/s² at low speed'),
-          tune('CAR_BRAKE', () => CAR_BRAKE, (v) => (CAR_BRAKE = v), [2, 60], 0.5, 'm/s²'),
-          tune('CAR_REVERSE_ACCEL', () => CAR_REVERSE_ACCEL, (v) => (CAR_REVERSE_ACCEL = v), [0, 1], 0.05, 'share of accel when backing up'),
-          tune('CAR_HANDBRAKE_BRAKE', () => CAR_HANDBRAKE_BRAKE, (v) => (CAR_HANDBRAKE_BRAKE = v), [0, 1], 0.05, 'share of the brake force the handbrake has'),
-          tune('CAR_DRAG_ROLLING', () => CAR_DRAG_ROLLING, (v) => (CAR_DRAG_ROLLING = v), [0, 3], 0.05, 'm/s²'),
-          tune('CAR_DRAG_AERO', () => CAR_DRAG_AERO, (v) => (CAR_DRAG_AERO = v), [0, 0.003], 0.0001, 'm/s² per (m/s)²'),
-          tune('CAR_GRAVITY', () => CAR_GRAVITY, (v) => (CAR_GRAVITY = v), [1, 30], 0.1),
-        ],
-      },
-      {
-        title: 'handling (the tyres deliver what grip allows)',
-        scope: 'world',
-        when: () => CAR_MODEL === 'arcade',
-        keys: [
-          tune('CAR_STEER_RATE', () => CAR_STEER_RATE, (v) => (CAR_STEER_RATE = v), [0.5, 6], 0.1, 'rad/s of yaw asked for at full lock'),
-          tune('CAR_STEER_FULL_SPEED', () => CAR_STEER_FULL_SPEED, (v) => (CAR_STEER_FULL_SPEED = v), [2, 40], 0.5, 'full authority below this (m/s); demand ramps up to it'),
-          tune('CAR_STEER_HIGH_SPEED_FACTOR', () => CAR_STEER_HIGH_SPEED_FACTOR, (v) => (CAR_STEER_HIGH_SPEED_FACTOR = v), [0.05, 1], 0.05, 'authority left at top speed'),
-          tune('CAR_AGILITY', () => CAR_AGILITY, (v) => (CAR_AGILITY = v), [0.3, 2], 0.05, 'CarSpec multiplier on authority'),
-          tune('CAR_GRIP_LATERAL', () => CAR_GRIP_LATERAL, (v) => (CAR_GRIP_LATERAL = v), [4, 60], 0.5, 'm/s² the tyres hold; radius above it is v²/grip'),
-          tune('CAR_GRIP_MULT', () => CAR_GRIP_MULT, (v) => (CAR_GRIP_MULT = v), [0.3, 2], 0.05, 'CarSpec multiplier on grip'),
-          tune('CAR_HANDBRAKE_GRIP', () => CAR_HANDBRAKE_GRIP, (v) => (CAR_HANDBRAKE_GRIP = v), [0.1, 1], 0.05, 'grip left with the handbrake on'),
-          tune('CAR_HANDBRAKE_ROTATE', () => CAR_HANDBRAKE_ROTATE, (v) => (CAR_HANDBRAKE_ROTATE = v), [0, 1.5], 0.05, 'share of the refused yaw the rear lets through'),
-          tune('CAR_HANDBRAKE_SLIDE', () => CAR_HANDBRAKE_SLIDE, (v) => (CAR_HANDBRAKE_SLIDE = v), [0, 1], 0.05, 'how much of it slides you outward'),
-          tune('CAR_HANDBRAKE_MIN_SPEED', () => CAR_HANDBRAKE_MIN_SPEED, (v) => (CAR_HANDBRAKE_MIN_SPEED = v), [0, 15], 0.5, 'm/s'),
-          tune('CAR_SLIDE_DECAY', () => CAR_SLIDE_DECAY, (v) => (CAR_SLIDE_DECAY = v), [0.2, 8], 0.1, '1/s the slide bleeds off at'),
-          tune('CAR_BANK_HOLD', () => CAR_BANK_HOLD, (v) => (CAR_BANK_HOLD = v), [0, 1], 0.05, 'cross-slope gravity the tyres hold; the rest you steer against'),
-          tune('CAR_BANK_GRIP', () => CAR_BANK_GRIP, (v) => (CAR_BANK_GRIP = v), [0, 1.5], 0.05, 'how much of a bank’s load becomes grip'),
-          tune('CAR_LOAD_MAX', () => CAR_LOAD_MAX, (v) => (CAR_LOAD_MAX = v), [1, 12], 0.5, 'most a bank may multiply grip by'),
-          tune('CAR_STEER_VISUAL_RATE', () => CAR_STEER_VISUAL_RATE, (v) => (CAR_STEER_VISUAL_RATE = v), [1, 40], 1, 'drawn front wheels, 1/s'),
-        ],
-      },
-      {
-        title: 'surface (grass = off the pavement)',
-        scope: 'world',
-        when: () => CAR_MODEL === 'arcade',
-        keys: [
-          tune('CAR_GRASS_DRAG', () => CAR_GRASS_DRAG, (v) => (CAR_GRASS_DRAG = v), [0, 4], 0.05, 'extra m/s² of drag'),
-          tune('CAR_GRASS_GRIP_SCALE', () => CAR_GRASS_GRIP_SCALE, (v) => (CAR_GRASS_GRIP_SCALE = v), [0.05, 1], 0.05, 'grip left on grass'),
-          tune('CAR_GRASS_TRACTION', () => CAR_GRASS_TRACTION, (v) => (CAR_GRASS_TRACTION = v), [0.1, 1], 0.05, 'throttle / brake force the tyres put down'),
-          tune('CAR_GRASS_STEER', () => CAR_GRASS_STEER, (v) => (CAR_GRASS_STEER = v), [0.1, 1], 0.05, 'steering bite kept'),
           tune('CAR_GRASS_EDGE', () => CAR_GRASS_EDGE, (v) => (CAR_GRASS_EDGE = v), [0, 2], 0.05, 'm past the paved edge before it counts'),
-          tune('CAR_BUMP_BOUNCE', () => CAR_BUMP_BOUNCE, (v) => (CAR_BUMP_BOUNCE = v), [0, 1], 0.05, 'speed kept (reversed) off a tree'),
-        ],
-      },
-      {
-        title: 'ride',
-        scope: 'world',
-        when: () => CAR_MODEL === 'arcade',
-        keys: [
           tune('CAR_RIDE', () => CAR_RIDE, (v) => (CAR_RIDE = v), [0.1, 1], 0.01, 'reference point above the surface (m)'),
           tune('CAR_RECOVER_BACK', () => CAR_RECOVER_BACK, (v) => (CAR_RECOVER_BACK = v), [0, 40], 1, 'metres R backs you out'),
-          tune('CAR_CLIMB_SLOPE', () => CAR_CLIMB_SLOPE, (v) => (CAR_CLIMB_SLOPE = v), [0.25, 6], 0.25, 'how steeply the wheels may ride up onto a kerb'),
-        ],
-      },
-      {
-        title: 'jumps (switches default off)',
-        scope: 'world',
-        when: () => CAR_MODEL === 'arcade',
-        keys: [
-          tune('CAR_LAUNCH_MIN_SPEED', () => CAR_LAUNCH_MIN_SPEED, (v) => (CAR_LAUNCH_MIN_SPEED = v), [0, 40], 1, 'slower than this and a crest is just followed (m/s)'),
-          tune('CAR_LAUNCH_GAP', () => CAR_LAUNCH_GAP, (v) => (CAR_LAUNCH_GAP = v), [0.02, 2], 0.02, 'ground must fall this far away before you are airborne (m)'),
-          tune('CAR_LAUNCH_MAX_RISE', () => CAR_LAUNCH_MAX_RISE, (v) => (CAR_LAUNCH_MAX_RISE = v), [0, 30], 0.5, 'most vertical speed a crest can impart (m/s); 8 ≈ a 3.3 m jump'),
-          tune('CAR_CREST_GAIN', () => CAR_CREST_GAIN, (v) => (CAR_CREST_GAIN = v), [0.5, 6], 0.1, '1 = real physics; higher makes a crest throw the car sooner'),
-          tune('CAR_CRASH_IMPACT_SPEED', () => CAR_CRASH_IMPACT_SPEED, (v) => (CAR_CRASH_IMPACT_SPEED = v), [5, 80], 1, 'vertical m/s that wrecks the car'),
-          tune('CAR_AIR_NOSE_RATE', () => CAR_AIR_NOSE_RATE, (v) => (CAR_AIR_NOSE_RATE = v), [0.2, 10], 0.1, 'nose follows the arc, 1/s'),
-          tune('CAR_AIR_ROLL_SETTLE', () => CAR_AIR_ROLL_SETTLE, (v) => (CAR_AIR_ROLL_SETTLE = v), [0.2, 10], 0.1, 'roll levels out, 1/s'),
-          tune('CAR_AIR_GLITCH', () => CAR_AIR_GLITCH, (v) => (CAR_AIR_GLITCH = v), [0, 1], 1, 'speedlock: 1 = on'),
-          tune('CAR_AIR_GLITCH_THRESHOLD', () => CAR_AIR_GLITCH_THRESHOLD, (v) => (CAR_AIR_GLITCH_THRESHOLD = v), [0.2, 1], 0.05, 'share of top speed to arm it'),
-          tune('CAR_AIR_GLITCH_ACCEL', () => CAR_AIR_GLITCH_ACCEL, (v) => (CAR_AIR_GLITCH_ACCEL = v), [10, 1000], 10, 'm/s² back to top speed'),
-          tune('CAR_ROCKETS', () => CAR_ROCKETS, (v) => (CAR_ROCKETS = v), [0, 1], 1, 'rocket jumps: 1 = on'),
-          tune('CAR_ROCKET_CHANCE', () => CAR_ROCKET_CHANCE, (v) => (CAR_ROCKET_CHANCE = v), [0, 1], 0.05, 'share of qualifying launches that fire'),
-          tune('CAR_ROCKET_SPEED', () => CAR_ROCKET_SPEED, (v) => (CAR_ROCKET_SPEED = v), [20, 400], 10, 'straight up, m/s'),
-          tune('CAR_ROCKET_MIN_SPEED', () => CAR_ROCKET_MIN_SPEED, (v) => (CAR_ROCKET_MIN_SPEED = v), [0.5, 1], 0.02, 'share of top speed needed'),
         ],
       },
       ...physCarSections(),
@@ -3229,7 +3122,6 @@ export const TUNE_TABS: TuneTab[] = [
           tune('CHASE_LAG', () => CHASE_LAG, (v) => (CHASE_LAG = v), [1, 30], 0.5, 'higher = stiffer'),
           tune('CHASE_ROLL', () => CHASE_ROLL, (v) => (CHASE_ROLL = v), [0, 1], 0.05, 'camera up follows the car (1) or the horizon (0) — loops'),
           tune('CHASE_ROLL_LAG', () => CHASE_ROLL_LAG, (v) => (CHASE_ROLL_LAG = v), [0.5, 30], 0.5, 'how fast the roll follows; lower = calmer'),
-          tune('CAM_SIT_HEIGHT', () => CAM_SIT_HEIGHT, (v) => (CAM_SIT_HEIGHT = v), [0.25, 5], 0.05, 'eye height for G, sit on the road (m)'),
           tune('CAM_MIN_HEIGHT', () => CAM_MIN_HEIGHT, (v) => (CAM_MIN_HEIGHT = v), [0.05, 5], 0.05, 'fly camera floor above ground (m)'),
           tune('COCKPIT_EYE_UP', () => COCKPIT_EYE_UP, (v) => (COCKPIT_EYE_UP = v), [0.3, 3], 0.05),
           tune('COCKPIT_EYE_FWD', () => COCKPIT_EYE_FWD, (v) => (COCKPIT_EYE_FWD = v), [-2, 3], 0.05),
@@ -3259,8 +3151,6 @@ export const TUNE_TABS: TuneTab[] = [
       {
         title: 'footprint',
         keys: [
-          tune('LOD_BEHIND_PENALTY', () => LOD_BEHIND_PENALTY, (v) => (LOD_BEHIND_PENALTY = v), [0, 2], 0.05, '0 = circle; 1 = a thing behind you counts twice as far'),
-          tune('LOD_TOPDOWN_PITCH', () => LOD_TOPDOWN_PITCH, (v) => (LOD_TOPDOWN_PITCH = v), [0.2, 1.5], 0.02, 'steeper than this and the footprint is a circle again'),
           tune('CONE_STILL_DEG', () => CONE_STILL_DEG, (v) => (CONE_STILL_DEG = v), [20, 180], 5, 'travel cone half-angle at rest: 180 is the all-round circle. The pump, the tiles and the near trees all rank by this cone'),
           tune('CONE_DEG', () => CONE_DEG, (v) => (CONE_DEG = v), [20, 180], 5, 'travel cone half-angle once moving (CONE_SPEED): degrees either side of the direction of travel that get the budget'),
           tune('CONE_DEG_VMAX', () => CONE_DEG_VMAX, (v) => (CONE_DEG_VMAX = v), [10, 180], 5, 'travel cone half-angle at CONE_TIGHTEN_SPEED: the high-speed wedge. Narrower reaches further ahead'),
@@ -3315,7 +3205,6 @@ export const TUNE_TABS: TuneTab[] = [
           tune('PHYS_ROCK_RADIUS_M', () => PHYS_ROCK_RADIUS_M, (v) => (PHYS_ROCK_RADIUS_M = v), [0, 200], 10, 'rocks in streams you can bump into, this far out (m)'),
           tune('PHYS_ROCK_BUDGET', () => PHYS_ROCK_BUDGET, (v) => (PHYS_ROCK_BUDGET = v), [0, 500], 10, 'nearest first'),
           tune('PHYS_TREE_BUDGET', () => PHYS_TREE_BUDGET, (v) => (PHYS_TREE_BUDGET = v), [0, 2000], 25, 'nearest first'),
-          tune('PHYS_CAR', () => PHYS_CAR, (v) => (PHYS_CAR = v), [0, 1], 1, '0 = the hand-written car, 1 = Rapier (default). Use ?car=arcade to force the hand-written one; a fresh press of Tab applies it', { scope: 'world', lerp: 'step' }),
           tune('PHYS_PROFILE', () => PHYS_PROFILE, (v) => (PHYS_PROFILE = v), [0, 4], 1, '0 stunts \u00b7 1 taxi \u00b7 2 street \u00b7 3 rush \u00b7 4 sim', { scope: 'world', lerp: 'step' }),
           tune('PHYS_CAR_SOURCE', () => PHYS_CAR_SOURCE, (v) => (PHYS_CAR_SOURCE = v), [0, 1], 1, 'the player car\u2019s handling source: 0 the physics preset above \u00b7 1 the editor/vehicle-document profile (the hero car, or the level\u2019s vehicle). The PHYS_CAR_* sliders still override on top', { scope: 'world', lerp: 'step' }),
         ],
@@ -3324,52 +3213,14 @@ export const TUNE_TABS: TuneTab[] = [
   },
 ]
 
-/** the travel cone for this frame, set by the world's `updateNear` (scene.ts); open until then */
-let travel: TravelCone = OPEN_CONE
 /** the knobs the travel cone is built from, as `lod/travelcone.ts` wants them */
 export function coneKnobs(): ConeKnobs {
   return { stillDeg: CONE_STILL_DEG, deg: CONE_DEG, degVmax: CONE_DEG_VMAX, speed: CONE_SPEED, tightenSpeed: CONE_TIGHTEN_SPEED, fade: CONE_FADE, penalty: CONE_PENALTY, leadS: STREAM_LEAD_S }
 }
-/** Build this frame's travel cone from the eye's ground velocity (m/s) and look direction, and make it the one `lodDistance` reads. */
+/** Build this frame's travel cone from the eye's ground velocity (m/s) and look direction. */
 export function setTravelCone(vx: number, vz: number, fwdX: number, fwdZ: number): TravelCone {
-  travel = travelCone(vx, vz, coneKnobs(), fwdX, fwdZ)
-  return travel
+  return travelCone(vx, vz, coneKnobs(), fwdX, fwdZ)
 }
-/** the travel cone `lodDistance` is reading right now */
-export function currentTravelCone(): TravelCone {
-  return travel
-}
-
-/**
- * The LOD footprint. Distance from the eye, stretched behind the view: a thing directly behind
- * counts (1 + LOD_BEHIND_PENALTY) times as far, ahead counts as is, so the budget goes where the
- * driver and the flyer look. When the camera pitches down past LOD_TOPDOWN_PITCH the stretch
- * fades out and the footprint is a circle, which is what a map view wants.
- *
- * While the car is MOVING the travel cone (setTravelCone) narrows the view cone to its own
- * half-angle and raises the penalty to its own, around the direction of travel rather than the
- * look: at 300 mph the trees that matter are the ones about to be passed, whichever way the
- * camera is twisted for the moment.
- */
-export function lodDistance(dx: number, dz: number, fwdX: number, fwdZ: number, pitch: number): number {
-  const d = Math.hypot(dx, dz)
-  if (d < 1e-6 || (LOD_BEHIND_PENALTY <= 0 && TREE_CONE_PENALTY <= 0 && !travel.moving)) return d
-  const cos = (dx * fwdX + dz * fwdZ) / d // 1 ahead, -1 behind
-  const behind = (1 - cos) * 0.5 // 0 ahead … 1 behind
-  const topdown = Math.min(1, Math.max(0, (pitch - LOD_TOPDOWN_PITCH * 0.7) / (LOD_TOPDOWN_PITCH * 0.3)))
-  // the view cone: nothing inside it, a ramp over 12° at its edge, the full penalty beyond
-  let outside = 0
-  let penalty = TREE_CONE_PENALTY
-  if (travel.moving && travel.halfDeg < TREE_CONE_DEG) {
-    outside = coneOutside(dx, dz, 0, travel)
-    penalty = Math.max(TREE_CONE_PENALTY, travel.penalty)
-  } else if (TREE_CONE_PENALTY > 0 && TREE_CONE_DEG < 180) {
-    const angle = (Math.acos(Math.max(-1, Math.min(1, cos))) * 180) / Math.PI
-    outside = Math.min(1, Math.max(0, (angle - TREE_CONE_DEG) / 12))
-  }
-  return d * (1 + (LOD_BEHIND_PENALTY * behind + penalty * outside) * (1 - topdown))
-}
-
 /** The drive profile `PHYS_PROFILE` names. The order is the engine's own `PROFILES` order. */
 export const PHYS_PROFILE_NAMES = ['stunts', 'taxi', 'street', 'rush', 'sim']
 export function physProfileId(): string {

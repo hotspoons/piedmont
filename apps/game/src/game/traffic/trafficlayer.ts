@@ -523,7 +523,7 @@ export class TrafficLayer {
     this.count = this.shown.length
     /*
      * A HARD HIT KNOCKS A CAR LOOSE, AND DENTS IT. The world reports every impact above the
-     * physics threshold; one on a traffic car's collider harder than `TRAFFIC_WAKE_NS` turns it
+     * physics threshold; a hard one on a traffic car's collider (contact.ts grades it) turns it
      * from a car on rails into a loose body that goes where it was sent, and both cars in the
      * collision take a dent where they met.
      */

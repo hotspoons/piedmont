@@ -178,6 +178,19 @@ describe('Presets', () => {
     expect(put.values).toEqual({ FOG: 0.5 })
   })
 
+  it('loads an old preset with knobs that are gone since, and ignores those', () => {
+    const real = knobs(TUNE_TABS), live = real.find((k) => k.scope === 'world' && k.max !== k.default)!
+    // (all that went on 2026-12-29, when every row was followed to where it is read)
+    const gone = 'CAR_TOP_SPEED CAR_ACCEL CAR_BRAKE CAR_REVERSE_ACCEL CAR_HANDBRAKE_BRAKE CAR_DRAG_ROLLING CAR_DRAG_AERO CAR_GRAVITY CAR_STEER_RATE CAR_STEER_FULL_SPEED CAR_STEER_HIGH_SPEED_FACTOR CAR_AGILITY CAR_GRIP_LATERAL CAR_GRIP_MULT CAR_HANDBRAKE_GRIP CAR_HANDBRAKE_ROTATE CAR_HANDBRAKE_SLIDE CAR_HANDBRAKE_MIN_SPEED CAR_SLIDE_DECAY CAR_BANK_HOLD CAR_BANK_GRIP CAR_LOAD_MAX CAR_STEER_VISUAL_RATE CAR_GRASS_DRAG CAR_GRASS_GRIP_SCALE CAR_GRASS_TRACTION CAR_GRASS_STEER CAR_BUMP_BOUNCE CAR_CLIMB_SLOPE CAR_LAUNCH_MIN_SPEED CAR_LAUNCH_GAP CAR_LAUNCH_MAX_RISE CAR_CREST_GAIN CAR_CRASH_IMPACT_SPEED CAR_AIR_NOSE_RATE CAR_AIR_ROLL_SETTLE CAR_AIR_GLITCH CAR_AIR_GLITCH_THRESHOLD CAR_AIR_GLITCH_ACCEL CAR_ROCKETS CAR_ROCKET_CHANCE CAR_ROCKET_SPEED CAR_ROCKET_MIN_SPEED TREE_CONE_DEG TREE_CONE_PENALTY LOD_BEHIND_PENALTY LOD_TOPDOWN_PITCH TRAFFIC_WAKE_NS FURNITURE_SIGNAL_LIT FURNITURE_BOOM_DROP FURNITURE_BOOM_W FURNITURE_BOOM_H CAM_SIT_HEIGHT PHYS_CAR'.split(' ')
+    expect(real.filter((k) => gone.includes(k.name))).toEqual([])
+    const values = Object.fromEntries(real.map((k) => [k.name, k.default]))
+    const a = store(values), p = new Presets(TUNE_TABS, a)
+    const put = p.put({ id: 'old', values: { ...Object.fromEntries(gone.map((n) => [n, 1])), [live.name]: live.max } })
+    expect(put.values).toEqual({ [live.name]: live.max })
+    p.apply('old')
+    expect(a.values).toEqual({ ...values, [live.name]: live.max })
+  })
+
   it('clamps a value to the knob it belongs to', () => {
     const { p } = make()
     expect(p.put({ id: 'x', values: { FOG: 9, WEATHER: -5 } }).values).toEqual({ FOG: 1, WEATHER: 0 })

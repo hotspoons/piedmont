@@ -53,10 +53,7 @@ of the strip footprint the way the horizon is cut, not a bigger sink.
 
 ## 3 · The LOD footprint
 
-Distance is measured with `tuning.ts::lodDistance`, not Euclid: a thing directly behind the
-view counts `(1 + LOD_BEHIND_PENALTY)` × as far (default 0.9 → nearly double), ahead counts as
-is, and past `LOD_TOPDOWN_PITCH` (0.9 rad) the stretch fades to a circle for map views. The budget
-goes where the driver looks.
+Distance is plain distance from the view, the same behind it as ahead.
 
 | band | terrain | trees | grass | props |
 |---|---|---|---|---|
