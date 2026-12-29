@@ -61,6 +61,11 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
     let mut map = atlas(o);
     if let Some(at) = o.whole { map.see(&mut g.world, at) }
     if o.look.is_none() || map.open { let t = Instant::now(); map.settle(&gpu, &mut s, &mut g.world, size); println!("the map: {:.2} s", t.elapsed().as_secs_f64()) }
+    for (k, v) in &o.set {
+        let mut done = false;
+        piedmont_view::owners(&mut sun, &mut s, &mut g.world, &mut |t| if let Some(r) = k.strip_prefix(t.id()).and_then(|k| k.strip_prefix('.')).and_then(|k| t.rows().iter().find(|r| r.key == k)) { if let Some(v) = r.fit(*v) { t.set(r.key, v); done = true } });
+        if !done { return Err(format!("--set: nobody has a number called {k}")) }
+    }
     let aside = piedmont_view::map::aside(size);
     for i in 0..11 {
         let t = Instant::now();
