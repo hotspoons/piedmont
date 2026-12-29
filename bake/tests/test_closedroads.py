@@ -107,6 +107,14 @@ def test_a_refused_piece_takes_its_chain_with_it(make):
     assert out["opened"] == [] and {r["way"]: r["why"] for r in out["refused"]} == {51: "the ground is not graded", 50: "ends in nothing"}
 
 
+def test_the_slope_under_a_bridge_end_is_not_the_road():
+    s = np.arange(0, 200.0, 2)
+    z = np.where(s < 100, 2.0, np.minimum(2.0 + (s - 100) * 0.5, 10.0))  # a deck to 100 m, then 16 m of slope
+    got = C.open_ends(s, z, [(0.0, 100.0)])
+    assert [g is None for g in got[50:62]] == [True] * 11 + [False] and got[70] == 10.0
+    assert C.open_ends(s, z, []) == z.tolist()
+
+
 def test_the_ground_tells_a_road_from_a_field_and_from_soil(make):
     d = make([])
     line = network.LineString([(E0, N0 + 5), (E0, N0 + 195)])

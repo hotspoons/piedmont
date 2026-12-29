@@ -44,6 +44,8 @@ CROWN_M = 2.0
 GRADE = 0.14
 #: a deck in the survey: this far over the earth, and this even across
 DECK_UP_M, DECK_ROUGH_M = 1.5, 0.15
+#: how far past the end of a bridge the bare earth can still be the slope of its abutment, and how steep that is
+ABUTMENT_M, ABUTMENT_GRADE = 30.0, 0.1
 #: how much of a way has to have been surveyed
 SEEN = 0.6
 
@@ -169,6 +171,20 @@ class Ground:
         if np.median(red[bare]) < RED:
             return f"bare soil in the photograph ({np.median(red[bare]):.2f})"
         return None
+
+
+def open_ends(s: list, z: list, bridges: list[tuple[float, float]]) -> list:
+    """The profile without the readings where the bare earth slopes down under the end of a bridge: the survey smears the
+    abutment over 10 to 20 m, and a road read there would dip before every deck. None there; the export draws it through."""
+    s, z = np.asarray(s, float), np.asarray(z, float)
+    steep = np.abs(np.gradient(z, s)) > ABUTMENT_GRADE if len(s) > 2 else np.zeros(len(s), bool)
+    gone = np.zeros(len(s), bool)
+    for a, b in bridges:
+        for past in (s - b, a - s):
+            hit = past[steep & (past >= 0) & (past <= ABUTMENT_M)]
+            if len(hit):
+                gone |= (past >= 0) & (past <= hit.max() + 4.0)
+    return [None if g else round(float(v), 2) for g, v in zip(gone, z)]
 
 
 def _take_out(spine: dict, branches: list[dict]) -> bool:
@@ -299,9 +315,12 @@ def apply(site_dir: Path, setting: str | None = None, ground=None) -> dict | Non
                         r["dead_ends"] = stay
     prim = {"line": LineString(spine["coords"])}
     for c in chains:
+        prof = network.dem_profile(c["line"], site_dir / "dem_1m.tif")
+        spans = [sorted(float(c["line"].project(Point(*frame.from_wgs(g["lon"], g["lat"])))) for g in (w["geometry"][0], w["geometry"][-1])) for w in c["ways"] if w["tags"].get("bridge") not in (None, "no")]
+        prof["road_z"] = open_ends(prof["s"], prof["road_z"], spans)
         spine["siblings"].append({"osm_ids": [w["id"] for w in c["ways"]], "tags": c["ways"][0]["tags"], "geometry": mapping(c["line"]), "closed": True,
                                   **{k: c[k] for k in ("id", "name", "ref", "ident", "highway", "lanes", "oneway", "length_m", "junctions", "dead_ends")}})
-        branches.append({**network.branch_record(c, prim, {**network.dem_profile(c["line"], site_dir / "dem_1m.tif"), "structures": []}), "closed": True})
+        branches.append({**network.branch_record(c, prim, {**prof, "structures": []}), "closed": True})
 
     if had or chains:
         write_atomic(paths[1], json.dumps(spine))
