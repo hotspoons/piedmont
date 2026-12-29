@@ -170,7 +170,7 @@ fn levels(size: usize, rgba: Vec<u8>) -> Vec<Level> { crate::dress::levels(image
 #[ignore = "says how long"]
 fn how_long() { let t = std::time::Instant::now(); let lap = |w: &str, _: Vec<Level>| println!("{w} {:?}", t.elapsed()); lap("stone", levels(512, stone(512))); lap("wear", levels(512, wear(512))); lap("litter", levels(1024, litter(1024))); lap("sward", levels(1024, sward(1024))); crate::figures::shapes(); println!("shapes {:?}", t.elapsed()) }
 /// all four: about a fifth of a second of work
-pub fn stuff() -> Stuff { Stuff { stone: levels(512, stone(512)), wear: levels(512, wear(512)), litter: levels(1024, litter(1024)), sward: levels(1024, sward(1024)), shapes: crate::figures::shapes().clone() } }
+pub fn stuff() -> Stuff { Stuff { stone: levels(512, stone(512)), wear: levels(512, wear(512)), litter: levels(1024, litter(1024)), sward: levels(1024, sward(1024)), letters: crate::signs::sheet(), shapes: crate::figures::shapes().clone() } }
 
 #[cfg(test)]
 mod tests {

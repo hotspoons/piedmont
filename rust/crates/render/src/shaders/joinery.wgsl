@@ -59,6 +59,26 @@ fn shingles(c0: vec3f, m: vec2f, w: vec2f, id: f32, n: vec3f) -> vec3f {
   return mix(c, vec3f(0.026), step(pick2(tab + 3.0), 0.05 * old * old) * 0.75 * seen);
 }
 
+/// the letters of signs, and the map's logos
+@group(1) @binding(0) var letter_sheet: texture_2d<f32>;
+@group(1) @binding(1) var logo_sheet: texture_2d<f32>;
+/// Ink on a board or on siding. An edge is as sharp as the picture lets it be; where strokes thin out far off, more of them counts as ink, so that a word stays one.
+fn inked(f0: Face, kind: vec4f, uv: vec2f, gx: vec2f, gy: vec2f, m: vec2f, w: vec2f, wall: vec4f, up: vec3f) -> Face {
+  var f = f0;
+  if (kind.w >= 0.0) { f = siding(f0, m, w, wall, kind.w, m.y, up); }
+  f.rough = 0.55;
+  var ink: vec3f; var a: f32;
+  if (kind.x > 28.5) { let c = textureSampleGrad(logo_sheet, held, uv, gx, gy); ink = c.rgb * 0.62; a = c.a; }
+  else {
+    let c = textureSampleGrad(letter_sheet, held, uv, gx, gy).r; let size = vec2f(textureDimensions(letter_sheet));
+    let dots = max(length(gx * size), length(gy * size));
+    a = clamp((c - 0.5 + clamp(dots * 0.05, 0.0, 0.2)) * clamp(1.0 / max(dots, 1e-3), 1.0, 5.0) + 0.5, 0.0, 1.0);
+    let n = u32(kind.y); ink = vec3f(f32(n >> 16u), f32((n >> 8u) & 255u), f32(n & 255u)) / 255.0; ink *= ink;
+  }
+  f.colour = mix(f.colour, ink, a); f.glow = ink * a * kind.z * frame.lamp.w * 1.6;
+  return f;
+}
+
 fn held_in(p: vec2f, h: vec2f, w: vec2f) -> f32 { return share(p.x, h.x, w.x) * share(p.y, h.y, w.y); }
 var<private> lean: vec2f = vec2f(0);
 /// a raised or sunk panel: the flat stays, the moulding round it leans

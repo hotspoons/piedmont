@@ -13,6 +13,8 @@ mod lots;
 mod tunnels;
 mod kit;
 mod props;
+mod shops;
+mod signs;
 mod pylon;
 pub mod hud;
 mod letters;
