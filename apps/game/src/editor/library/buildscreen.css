@@ -89,8 +89,8 @@
   background: var(--bg-2); border: 1px solid var(--line-1); color: var(--ink-3);
   white-space: nowrap;
 }
-.bld-tag.ok { color: var(--ok, #6fcf97); border-color: color-mix(in srgb, var(--ok, #6fcf97) 35%, transparent); }
-.bld-tag.warn { color: var(--warn, #e2b34a); border-color: color-mix(in srgb, var(--warn, #e2b34a) 35%, transparent); }
+.bld-tag.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, transparent); }
+.bld-tag.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
 .bld-tag.none { color: var(--ink-3); border-style: dashed; }
 
 /* ---- the empty state, which is the FIRST thing anybody sees ------------------------------------ */
@@ -133,7 +133,7 @@
 .bld-preset.on { border-color: var(--accent-line); background: var(--accent-dim); }
 .bld-preset-name { font-size: var(--text-sm); font-weight: 500; color: var(--ink-1); }
 .bld-preset-note { font-size: var(--text-xs); color: var(--ink-3); }
-.bld-preset-spec { font-size: var(--text-xs); color: var(--ink-2); font-family: var(--mono, monospace); }
+.bld-preset-spec { font-size: var(--text-xs); color: var(--ink-2); font-family: var(--num); }
 
 /* ---- the scroller ------------------------------------------------------------------------------ */
 
@@ -239,27 +239,27 @@
 .bld-gear .btn { flex: 0 0 auto; margin-top: 2px; }
 
 /* ---- the sound picker (soundpicker.ts) and the bank tab (sounds.ts) ---------------------------- */
-.snd-row { padding: 6px 0; border-bottom: 1px solid var(--line, rgba(128, 128, 128, 0.2)); }
+.snd-row { padding: 6px 0; border-bottom: 1px solid var(--line-1); }
 .snd-row:last-child { border-bottom: 0; }
 .snd-head { display: flex; align-items: center; gap: 10px; }
 .snd-name { flex: 1; min-width: 0; }
 .snd-name code { font-size: 12px; }
 .snd-name .field-note { margin: 1px 0 0; }
 .snd-state { font-size: 11px; opacity: 0.7; white-space: nowrap; }
-.snd-state.own { opacity: 1; color: var(--accent, #6cf); }
-.snd-state.silent { opacity: 1; color: var(--warn, #e9a23b); }
+.snd-state.own { opacity: 1; color: var(--accent); }
+.snd-state.silent { opacity: 1; color: var(--warn); }
 .snd-acts { margin: 0; flex: none; }
-.snd-edit { margin: 6px 0 2px 12px; padding: 6px 10px; border-left: 2px solid var(--line, rgba(128, 128, 128, 0.3)); }
+.snd-edit { margin: 6px 0 2px 12px; padding: 6px 10px; border-left: 2px solid var(--line-1); }
 .snd-entry { margin: 2px 0; align-items: center; }
 .snd-entry-name { flex: 1; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .snd-clipfield .panel-actions { margin: 4px 0; }
-.snd-bank-slot { padding: 8px 0; border-bottom: 1px solid var(--line, rgba(128, 128, 128, 0.2)); }
+.snd-bank-slot { padding: 8px 0; border-bottom: 1px solid var(--line-1); }
 .snd-bank-clips { display: flex; flex-wrap: wrap; gap: 2px 4px; margin-top: 4px; }
 .snd-bank-clips .btn { font-size: 11px; }
 
 /* ---- the sound board (soundboard.ts) --------------------------------------------------------- */
 .sndb-top { flex-wrap: wrap; align-items: flex-end; }
-.sndb-wave { display: block; width: 100%; height: 140px; margin: 6px 0 2px; border: 1px solid var(--line, rgba(128, 128, 128, 0.3)); border-radius: 4px; cursor: crosshair; touch-action: none; }
+.sndb-wave { display: block; width: 100%; height: 140px; margin: 6px 0 2px; border: 1px solid var(--line-1); border-radius: 4px; cursor: crosshair; touch-action: none; }
 .sndb-info { margin: 0 0 6px; font-variant-numeric: tabular-nums; }
 .sndb-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 2px 16px; }
 .sndb-save { margin-top: 8px; }
@@ -331,9 +331,9 @@
   font-size: 10px; line-height: 1.5; letter-spacing: 0.02em; vertical-align: 1px;
   border: 1px solid var(--line-1); color: var(--ink-3); background: var(--bg-2);
 }
-.asset-src.src-built-in { color: var(--warn, #e2b34a); border-color: color-mix(in srgb, var(--warn, #e2b34a) 35%, transparent); }
+.asset-src.src-built-in { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
 .asset-src.src-world { color: var(--accent); border-color: var(--accent-line); background: var(--accent-dim); }
-.chip.scope-builtin { color: var(--warn, #e2b34a); border-color: color-mix(in srgb, var(--warn, #e2b34a) 40%, transparent); }
+.chip.scope-builtin { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
 
 /* ---- the Buildings tab (buildingclasses.ts) ---------------------------------------------------- */
 .bcl-head { display: flex; flex-direction: column; gap: var(--s2); margin-bottom: var(--s3); }
@@ -357,3 +357,36 @@
 .bcl-none { margin: 0; font-size: var(--text-xs); }
 .bcl-surface { display: flex; flex-direction: column; gap: var(--s2); min-width: 0; }
 .bcl-from { display: flex; align-items: center; gap: var(--s2); font-size: var(--text-xs); }
+
+/* ---- what the numbers add up to: over the form, so a change is seen as a result ---------------- */
+.bld-glance {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 1px;
+  margin: var(--s3) 0; overflow: hidden;
+  position: sticky; top: 0; z-index: 2; /* the results stay in sight while a number further down is changed */
+  background: var(--line-1); border: 1px solid var(--line-1); border-radius: var(--r2);
+}
+.bld-glance-cell { display: flex; flex-direction: column; gap: 1px; padding: var(--s2) var(--s3); background: var(--bg-1); min-width: 0; }
+.bld-glance-label { font-size: var(--text-xs); color: var(--ink-3); }
+.bld-glance-value { font-size: var(--text-lg); font-weight: var(--weight-bold); font-variant-numeric: tabular-nums; }
+.bld-glance-note { font-size: var(--text-xs); color: var(--ink-3); }
+
+/* a problem in the list above the form is a way to the field it is about */
+.bld-report { margin-top: var(--s3); display: flex; flex-direction: column; align-items: flex-start; gap: var(--s1); }
+.bld-report-line { padding: 0; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-3); }
+.bld-report-line:hover { text-decoration-color: currentColor; }
+.bld-report-line.field-error { color: var(--danger); }
+.bld-report-line.field-note { color: var(--ink-2); }
+
+.bld-find { margin-bottom: var(--s2); }
+.bld-arm { display: flex; align-items: center; gap: var(--s2); }
+.bld-arm .field { flex: 1 1 auto; min-width: 0; margin: 0; }
+
+/* every box of a form ends on the same line, with room for the number in it */
+.bld-screen .field.text:has(> .input:not(.wide)),
+.bld-screen .field.text.with-note:has(> .input:not(.wide)) { display: grid; grid-template-columns: minmax(0, 1fr) 12ch; align-items: center; }
+.bld-screen .field.text > .input:not(.wide) { width: 100%; min-width: 0; }
+.bld-screen .field.select:has(> .field-label) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(12ch, 24ch); align-items: center; }
+.bld-screen .field.select > .select-box, .bld-screen .field.select > .select-box > select { width: 100%; }
+.bld-screen .field > .field-note { grid-column: 1 / -1; }
+.bld-screen .group-body > .callout { grid-column: 1 / -1; }
+.bld-bar .field.select:has(> .field-label) { display: flex; }

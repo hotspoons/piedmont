@@ -30,6 +30,8 @@ export interface RigOpts {
   reverse?: boolean
   /** metres along the path to start at (default: where the car is, projected onto it) */
   startS?: number
+  /** drive this line instead of the spine: world x,z in travel order */
+  path?: [number, number][]
   /** keep the missile blasts off the rig's own car (default true) */
   shield?: boolean
 }
@@ -106,7 +108,7 @@ export class TestRig {
 
   /** Start driving. Returns false when there is no site or no car to drive. */
   start(opts: RigOpts = {}): boolean {
-    const raw = this.host.path()
+    const raw = opts.path ?? this.host.path()
     if (!raw || raw.length < 2) return false
     this.host.ensureDriving()
     const car = this.host.car()
@@ -119,7 +121,7 @@ export class TestRig {
     // which way does this road go? The spine is stored in the bake's order, and the traffic
     // beside it drives the real direction: count the cars facing along it against those facing
     // back. `reverse` overrides; with no traffic to ask the stored order stands.
-    this.reversed = opts.reverse ?? this.trafficRunsBackward(car)
+    this.reversed = opts.reverse ?? (!opts.path && this.trafficRunsBackward(car))
     if (this.reversed) this.setPath([...this.pts].reverse())
     this.seconds = 0
     this.distance = 0

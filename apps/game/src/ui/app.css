@@ -13,12 +13,8 @@
   display: flex; align-items: center; gap: var(--s2);
   min-height: var(--bar-h);
   padding: var(--s2) var(--s3);
-  /* The bar floats over a photograph, which can be a bright sky. A gradient that fades too far
-     leaves the secondary text unreadable against it — measured on chesterfield-rd, where the site
-     meta vanished into the horizon. It fades, but not below the point where --ink-2 still reads. */
-  background: linear-gradient(to bottom, var(--hud-bg), color-mix(in srgb, var(--hud-bg) 82%, transparent));
-  border-bottom: 1px solid var(--hud-line);
-  backdrop-filter: blur(14px);
+  background: var(--bar-bg);
+  border-bottom: 1px solid var(--line-1);
   /* the bar must never eat a drag meant for the scene */
   pointer-events: none;
 }
@@ -38,30 +34,7 @@
 .site-meta { font-size: var(--text-xs); color: var(--ink-2); white-space: nowrap; }
 .site-button .icon { color: var(--ink-3); }
 
-/* The speed/heading readout sits in the top bar, which is transparent over the world — so on a
-   bright sky it was grey text on pale blue and simply could not be read (Rich, 2026-09-29, with a
-   screenshot of it against a daytime sky).
-
-   A SHADOW, NOT A PANEL. Giving it a background would put a grey slab across the horizon in every
-   screenshot; two tight shadows in the OPPOSITE direction of the text's own colour give it an edge
-   on any background, which is what every map label does and for the same reason. The colour goes
-   to full ink as well: --ink-2 is a label colour, and this is a value you read at speed. */
-.hud-pos {
-  font-size: var(--text-sm); color: var(--ink-1);
-  padding: 0 var(--s2); white-space: nowrap;
-  text-shadow:
-    0 1px 2px rgb(0 0 0 / 85%),
-    0 0 6px rgb(0 0 0 / 55%);
-}
-
-/* On a light theme the world behind is still usually dark ground and bright sky, so the halo is
-   inverted rather than removed: dark text with a light edge. */
-:root[data-theme='light'] .hud-pos {
-  color: #10161c;
-  text-shadow:
-    0 1px 2px rgb(255 255 255 / 90%),
-    0 0 6px rgb(255 255 255 / 70%);
-}
+.hud-pos { font-size: var(--text-sm); color: var(--ink-2); padding: 0 var(--s2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---- editor: the docked inspector ---------------------------------------------------------- */
 
@@ -74,7 +47,6 @@
   display: flex; flex-direction: column;
   background: var(--bg-1);
   border-left: 1px solid var(--line-1);
-  box-shadow: var(--shadow-2);
 }
 /* A `display` RULE BEATS THE `hidden` ATTRIBUTE, so this is not redundant: the world editor hides
    the whole inspector for the modes that take the screen, and without it the panel stayed on top
@@ -95,7 +67,7 @@ body.dock-dragging { user-select: none; cursor: ew-resize; }
 body.dock-dragging * { pointer-events: none; }
 body.dock-dragging .dock-grip { pointer-events: auto; }
 .inspector-head { padding: var(--s3) var(--s4) var(--s2); border-bottom: 1px solid var(--line-1); }
-.inspector-head h2 { font-size: var(--text-sm); text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-3); }
+.inspector-head h2 { font-size: var(--text-lg); }
 /* NEVER SIDEWAYS. A grid item's automatic minimum size is its CONTENT size, so one long road
    name or one unbreakable token makes the whole column refuse to narrow and the panel's text runs
    off under its own edge -- which is what Rich saw at 340 px. `min-width: 0` lets the items obey
@@ -159,13 +131,12 @@ body.dock-dragging .dock-grip { pointer-events: auto; }
 }
 
 /* Driving wants the road, not the furniture: the bar thins out and the secondary buttons go. */
-body.driving .topbar { background: none; border-bottom-color: transparent; backdrop-filter: none; }
 body.driving .site-meta { display: none; }
 
 /* M hides everything but the canvas. */
 body.chrome-off .topbar,
 body.chrome-off #minimap,
-body.chrome-off .toast,
+body.chrome-off .toasts,
 body.chrome-off .movepad,
 body.chrome-off .drivepad { display: none; }
 
@@ -197,50 +168,53 @@ body.chrome-off .drivepad { display: none; }
 .keys { gap: 0; }
 .key-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); padding: var(--s1) 0; }
 .key-keys { display: flex; gap: var(--s1); flex: none; }
+.key-group { margin-top: var(--s3); font-size: var(--text-sm); font-weight: var(--weight-bold); color: var(--ink-1); }
+.key-note { padding: var(--s1) 0; font-size: var(--text-xs); line-height: 1.4; color: var(--ink-3); }
 .key-what { font-size: var(--text-sm); color: var(--ink-2); text-align: right; }
 
-/* The tuning dialog is a wall of sliders: give it a fixed tall body so the tab strip never moves. */
-.tune-body { height: min(72vh, 680px); }
-/*
- * The tuning panel flows its sections into columns when there is room, and into ONE column when
- * there is not.
- *
- * It used to do that with `column-width`, which was wrong in a way that only showed up docked: a
- * multi-column box with a definite height does not grow downwards, it FRAGMENTS, laying column
- * after column off to the right. Docked to a side at 238px the panel was 1405px of content in six
- * columns, five of them past the edge — Rich, 2026-09-27: "should never scroll horizontally, just
- * stack things vertically if they don't fit in one panel."
- *
- * A grid cannot do that. auto-fill takes as many 240px tracks as fit and no fewer than one, and
- * the `min(240px, 100%)` is what stops the single track from being wider than the panel holding
- * it. Narrow: one column, scrolls down. Wide: two or three, still scrolls down.
- */
-.tune-body .tab-panel {
+/* ---- the tuning panel (tune.ts) ------------------------------------------------------------
+   A fixed tall body, so the tab strip never moves. The sections are a grid of as many columns as
+   fit and never less than one, so docked to a side it is one column that scrolls down. */
+.tune-body { height: min(72vh, 720px); display: flex; flex-direction: column; overflow: hidden; }
+.dialog.placed .tune-body, .dialog-scrim.docked .tune-body { height: auto; }
+.tune-body > .tabs { flex: 1; }
+.tune-body [hidden] { display: none; }
+.tune-bar { display: flex; flex-wrap: wrap; gap: var(--s2); padding: var(--s3) var(--s4) var(--s2); }
+.search-box { position: relative; flex: 1 1 180px; display: flex; align-items: center; }
+.search-box .icon { position: absolute; left: 10px; color: var(--ink-3); pointer-events: none; }
+.search-box .search-input { width: 100%; padding: 0 10px 0 32px; }
+.tune-body .tab-panel, .tune-results {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr));
   gap: 0 var(--s5);
   align-content: start;
 }
-/* `hidden` must still win: the rule above is more specific than the UA's [hidden] */
-.tune-body .tab-panel[hidden] { display: none; }
-.tune-body .group { break-inside: avoid; }
+/* the presets: one block each, its name over what can be done with it */
+.preset-row { display: grid; gap: var(--s2); padding: var(--s3); background: var(--bg-2); border: 1px solid var(--line-1); border-radius: var(--r2); }
+.preset-row .note { margin: 0; }
+.preset-row .note.warn { color: var(--warn); }
+.preset-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s3); }
+.preset-name { font-weight: var(--weight-bold); overflow-wrap: anywhere; }
+.preset-count { font-size: var(--text-sm); color: var(--ink-3); white-space: nowrap; }
+.preset-acts { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.tune-results { flex: 1; min-height: 0; overflow-y: auto; padding: var(--s2) var(--s4) var(--s4); gap: var(--s4) var(--s5); }
+.tune-results > .empty, .tune-results > .empty-state { grid-column: 1 / -1; }
+.tune-hit { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--s3); align-content: start; }
+.tune-hit-head { justify-self: start; padding: 2px 0; font: inherit; font-size: var(--text-sm); color: var(--ink-3); background: none; border: 0; cursor: pointer; }
+.tune-hit-head:hover { color: var(--accent); }
+.knob-hint { margin: 0; font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---- touch pads ---------------------------------------------------------------------------- */
 
-.drivepad, .movepad {
-  position: fixed; z-index: var(--z-hud);
-  display: none; gap: var(--s2);
-}
-.drivepad { right: var(--s4); bottom: var(--s4); flex-direction: column; }
-.movepad { left: var(--s4); bottom: var(--s4); display: none; grid-template-columns: repeat(3, 1fr); }
-
+.drivepad, .movepad { position: fixed; z-index: var(--z-hud); display: none; gap: var(--s2); }
+.drivepad { right: calc(var(--s4) + env(safe-area-inset-right)); bottom: calc(var(--s4) + env(safe-area-inset-bottom)); flex-direction: column; }
+.movepad { left: calc(var(--s4) + env(safe-area-inset-left)); bottom: calc(var(--s4) + env(safe-area-inset-bottom)); grid-template-columns: repeat(3, 1fr); }
 .drivepad button, .movepad button {
-  width: 52px; height: 52px;
+  min-width: 52px; height: 52px;
   font: inherit; font-size: var(--text-lg);
-  color: var(--ink-1); background: var(--hud-bg);
+  color: var(--hud-ink); background: var(--hud-bg);
   border: 1px solid var(--hud-line); border-radius: var(--r3);
-  backdrop-filter: blur(10px);
-  cursor: pointer; touch-action: none;
+  cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none;
 }
 .drivepad button:active, .movepad button:active { background: var(--accent); color: var(--accent-ink); }
 
@@ -250,118 +224,147 @@ body.chrome-off .drivepad { display: none; }
   .movepad { display: grid; }
   body.game-mode .drivepad { display: none; }
   body.game-mode .radpad { display: block; }
+  /* the driving pads and the glide pad share a corner: one at a time */
+  body.game-mode.driving .movepad { display: none; }
+  body.game-mode:not(.driving) .radpad { display: none; }
 }
 
-/* phone, in a game: tilt steers, the right thumb is gas, the left is brake */
+/* phone, in a game: tilt steers, the right thumb is go, the left is brake */
 .radpad { display: none; position: fixed; inset: 0; z-index: var(--z-hud); pointer-events: none; }
 .radpad .zone {
   pointer-events: auto; position: absolute;
-  display: flex; align-items: center; justify-content: center;
-  border: 1px solid rgba(255, 255, 255, 0.28); border-radius: 14px;
-  color: rgba(255, 255, 255, 0.8); letter-spacing: 0.14em; font: inherit; font-size: 13px;
-  background: rgba(0, 0, 0, 0.28); touch-action: none;
+  display: flex; align-items: end; justify-content: center; padding: var(--s3);
+  border: 1px solid var(--hud-line); border-radius: var(--r4);
+  color: var(--hud-ink-2); font: inherit; font-size: 14px; font-weight: var(--weight-medium);
+  text-shadow: var(--hud-shadow);
+  background: rgb(13 15 18 / 26%); touch-action: none; user-select: none; -webkit-user-select: none;
 }
-.radpad .zone:active { background: rgba(255, 255, 255, 0.35); color: #111; }
-.radpad .brake { left: 2vw; bottom: 4vh; width: 22vw; height: 42vh; }
-.radpad .gas { right: 2vw; bottom: 4vh; width: 22vw; height: 42vh; }
-.radpad .gun { right: 2vw; bottom: 48vh; width: 20vw; height: 11vh; }
-.radpad .missile { right: 24vw; bottom: 48vh; width: 22vw; height: 11vh; }
-.radpad .tilt { left: 2vw; top: 10vh; width: 22vw; height: 8vh; }
+.radpad .zone:active { background: rgb(255 255 255 / 26%); color: var(--hud-ink); }
+.radpad .brake { left: calc(2vw + env(safe-area-inset-left)); bottom: 4vh; width: 22vw; height: 42vh; }
+.radpad .gas { right: calc(2vw + env(safe-area-inset-right)); bottom: 4vh; width: 22vw; height: 42vh; }
+.radpad .gun, .radpad .missile, .radpad .tilt { align-items: center; padding: 0; }
+.radpad .gun { right: calc(2vw + env(safe-area-inset-right)); bottom: 48vh; width: 20vw; height: 11vh; }
+.radpad .missile { right: calc(24vw + env(safe-area-inset-right)); bottom: 48vh; width: 22vw; height: 11vh; }
+.radpad .tilt { left: calc(26vw + env(safe-area-inset-left)); bottom: 4vh; width: 16vw; height: 9vh; }
 
-.fsbtn {
-  position: fixed; top: var(--s3); right: var(--s3); z-index: var(--z-hud);
-  display: none;
-  font: inherit; font-size: var(--text-sm);
-  color: var(--ink-1); background: var(--hud-bg);
-  border: 1px solid var(--hud-line); border-radius: var(--r3);
-  padding: 6px 10px; cursor: pointer;
+/* ---- the map ---------------------------------------------------------------------------------
+   game/map/gamemap.ts. In the corner it is a small dark frame the rest of the HUD stands about (game.css), so
+   where it stands and how big it is are said here once: --map-x and --map-y, and --map-w and --map-h, which the
+   map itself writes. Opened, the same element fills the screen. */
+
+:root {
+  --map-x: calc(var(--s5) + env(safe-area-inset-left)); --map-y: calc(26px + env(safe-area-inset-bottom)); --map-w: 292px; --map-h: 180px;
+  --map-ground: rgb(27 31 34 / 90%);
+  --hud-frame: 0 0 0 1px rgb(0 0 0 / 42%), 0 2px 10px rgb(0 0 0 / 34%);
 }
-body.game-mode .fsbtn { display: block; }
-@media (pointer: coarse) { .fsbtn { display: none !important; } }
-
-/* ---- minimap --------------------------------------------------------------------------------
-   MiniMap sets `id="minimap"` and appends itself to <body>, so these are id rules. The first cut
-   of this file styled `.minimap` and therefore styled nothing — the map was on the page, unpinned
-   and invisible behind the scene. */
-
 #minimap {
-  position: fixed; right: var(--s3); bottom: var(--s3); z-index: var(--z-hud);
-  /* the grip is ours and sits at the TOP-LEFT (minimap.ts): the panel is pinned bottom-right, so
-     the browser's own bottom-right handle resized it the wrong way round */
-  overflow: hidden;
-  min-width: 160px; min-height: 160px; max-width: calc(100vw - 2 * var(--s3)); max-height: calc(100vh - var(--bar-h, 48px) - 2 * var(--s3));
-  border-radius: var(--r3);
+  position: fixed; left: var(--map-x); bottom: var(--map-y); width: var(--map-w); height: var(--map-h); z-index: var(--z-hud);
+  overflow: hidden; border-radius: var(--r2); background: var(--map-ground); box-shadow: var(--hud-frame);
+  cursor: pointer; user-select: none;
+  transition: opacity var(--dur-2) var(--ease);
 }
-#minimap canvas {
-  display: block; touch-action: none;
-  background: var(--bg-1);
-  box-shadow: var(--shadow-2);
+#minimap[hidden] { display: none; }
+#minimap .mm-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+/* the light goes out of it towards its edges, and most at the far one */
+#minimap:not(.open)::after { content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: inherit; background: linear-gradient(rgb(27 31 34 / 78%), transparent 26%); box-shadow: inset 0 0 14px rgb(12 14 16 / 55%); }
+.mm-turn {
+  position: absolute; z-index: 1; left: 7px; top: 7px; display: flex; align-items: center; gap: 5px; padding: 3px 8px 3px 6px;
+  font: 600 var(--text-md)/1.3 var(--font-body); font-variant-numeric: tabular-nums; color: var(--accent-ink); background: var(--accent); border-radius: 5px; pointer-events: none;
 }
-#minimap .btn.ghost {
-  position: absolute; bottom: var(--s1);
-  width: 28px; height: 28px; padding: 0;
-  display: grid; place-items: center;
-  color: var(--ink-1); background: var(--hud-bg);
-  border: 1px solid var(--hud-line); border-radius: 50%;
-  opacity: 0.55; transition: opacity 120ms;
+.mm-turn svg { display: block; width: 14px; height: 14px; fill: currentColor; }
+.mm-turn.right svg { transform: scaleX(-1); }
+/* on a small screen the right thumb is the throttle's: the map goes to the top (game.css pairs with this) */
+@media (max-width: 700px), (max-height: 480px), (pointer: coarse) and (max-width: 950px) {
+  #minimap:not(.open) { left: auto; right: calc(var(--s4) + env(safe-area-inset-right)); top: calc(var(--bar-h) + var(--s3)); bottom: auto; }
+  body.game-mode #minimap:not(.open) { top: calc(var(--s3) + env(safe-area-inset-top)); }
 }
-#minimap:hover .btn.ghost, #minimap.expanded .btn.ghost { opacity: 1; }
-#minimap .btn.ghost:hover { background: var(--bg-3); color: var(--accent); }
-#minimap .mm-locate { left: var(--s1); }
-#minimap .mm-expand { right: var(--s1); }
-/* the resize grip, top-left, where this panel's free corner is */
-#minimap .mm-grip {
-  position: absolute; left: 0; top: 0; width: 20px; height: 20px;
-  cursor: nwse-resize; touch-action: none; opacity: 0.5; transition: opacity 120ms;
-  background: linear-gradient(315deg, transparent 50%, rgb(255 255 255 / 45%) 50%, rgb(255 255 255 / 45%) 60%, transparent 60%, transparent 75%, rgb(255 255 255 / 45%) 75%, rgb(255 255 255 / 45%) 85%, transparent 85%);
-}
-#minimap:hover .mm-grip { opacity: 1; }
-#minimap.expanded .mm-grip { display: none; }
 
-#minimap.expanded {
-  inset: 0; right: 0; bottom: 0; width: auto; height: auto; max-width: none; max-height: none;
-  resize: none; border-radius: 0;
-  z-index: var(--z-modal);
-}
-#minimap.expanded canvas { box-shadow: none; }
-#minimap.expanded .btn.ghost { width: 40px; height: 40px; }
-#minimap.expanded .mm-locate { left: var(--s5); bottom: var(--s5); }
-/* close where a person looks for it: a labelled button at the top right, not a glyph */
-#minimap.expanded .mm-expand {
-  top: calc(var(--bar-h, 48px) + var(--s3)); right: var(--s5); bottom: auto; opacity: 1;
-  display: flex; align-items: center; gap: 6px;
-  width: auto; height: 40px; padding: 0 14px; border-radius: 999px;
-  font: 600 14px var(--font, system-ui, sans-serif);
-}
-#minimap.expanded .mm-close-label { line-height: 1; }
+#minimap.turning .mm-canvas { visibility: hidden; }
 
-/* ---- attribution ------------------------------------------------------------------------------
-   Two of these are licence conditions (OSM's ODbL, Macrostrat's CC-BY), so the line is always on
-   screen; it is small because it is a credit, and it opens into the full list when clicked. It
-   sits bottom-left, out of the minimap's corner. */
+/* ---- the whole map ---- */
+#minimap.open { inset: 0; width: auto; height: auto; border-radius: 0; box-shadow: none; z-index: var(--z-modal); cursor: grab; background: #1b1f22; }
+#minimap.open:active { cursor: grabbing; }
+#minimap.open.by-hand { cursor: none; }
+.mapfull { position: absolute; inset: 0; pointer-events: none; color: var(--hud-ink); font-size: var(--text-md); }
+.mapfull button { pointer-events: auto; }
+.mapfull { --map-ground: rgb(40 45 49 / 95%); }
+.mapfull .btn, .mapfull .btn .icon { color: var(--hud-ink); }
+.mapfull .btn:hover { background: rgb(255 255 255 / 12%); }
+.mapfull-head { position: absolute; left: calc(var(--s5) + env(safe-area-inset-left)); top: calc(var(--s5) + env(safe-area-inset-top)); display: grid; gap: var(--s3); justify-items: start; text-shadow: 0 0 6px #1b1f22, 0 0 14px #1b1f22; }
+.mapfull-head h1 { margin: 0; font-size: 28px; letter-spacing: -0.02em; }
+.mapfull-list { display: grid; justify-items: start; gap: 1px; margin-left: -8px; }
+.mapfull .mapfull-row { gap: var(--s2); height: 30px; min-height: 0; padding: 0 10px 0 8px; font-size: 14px; text-shadow: inherit; }
+.mapfull-row svg, .mapfull-dot { color: var(--accent); }
+.mapfull-dot { width: 9px; height: 9px; margin: 0 3px; transform: rotate(45deg); background: var(--accent); }
+.mapfull-you { width: 0; height: 0; margin: 0 2px; border: solid transparent; border-width: 0 6px 13px; border-bottom-color: #fff; }
+.mapfull-tools { position: absolute; right: calc(var(--s5) + env(safe-area-inset-right)); top: 50%; transform: translateY(-50%); display: grid; background: var(--map-ground); border-radius: var(--r2); box-shadow: var(--hud-frame); overflow: hidden; }
+.mapfull-tools .btn { width: 40px; height: 40px; border-radius: 0; }
+.mapfull-needle { position: relative; display: grid; place-items: center; width: 26px; height: 26px; }
+.mapfull-needle i { position: absolute; top: 0; border: solid transparent; border-width: 0 4px 6px; border-bottom-color: var(--accent); }
+.mapfull-needle b { margin-top: 6px; font-size: var(--text-md); line-height: 1; }
+.mapfull .mapfull-close { position: absolute; right: calc(var(--s5) + env(safe-area-inset-right)); top: calc(var(--s5) + env(safe-area-inset-top)); width: 40px; height: 40px; background: var(--map-ground); box-shadow: var(--hud-frame); }
+.mapfull-key { position: absolute; right: calc(var(--s5) + env(safe-area-inset-right)); bottom: calc(var(--s5) + env(safe-area-inset-bottom)); display: grid; grid-template-columns: auto auto; gap: 5px 16px; padding: 10px 14px; font-size: var(--text-sm); color: var(--hud-ink-2); background: var(--map-ground); border-radius: var(--r2); box-shadow: var(--hud-frame); }
+.mapfull-key span { display: flex; align-items: center; gap: 7px; }
+.mapfull-key svg { width: 14px; height: 14px; color: #c9d2cc; }
+.mapfull-key i { width: 14px; border-radius: 2px; }
+/* where a mark would go, for a hand without a pointer */
+.mapfull-aim { display: none; position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1.5px rgb(0 0 0 / 60%), inset 0 0 0 1.5px rgb(0 0 0 / 60%); }
+.by-hand .mapfull-aim { display: block; }
+.mapfull-card { position: absolute; left: 50%; bottom: calc(72px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: center; gap: var(--s2); padding: 6px 6px 6px 12px; font-size: 14px; white-space: nowrap; background: var(--map-ground); border-radius: var(--r2); box-shadow: var(--hud-frame); }
+.mapfull-card > svg { color: var(--map-mark); }
+.mapfull-card-text { padding-right: var(--s3); font-variant-numeric: tabular-nums; }
+.mapfull-hints { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(var(--s5) + env(safe-area-inset-bottom)); display: flex; gap: var(--s4); padding: 7px 12px; white-space: nowrap; font-size: var(--text-sm); color: var(--hud-ink); background: var(--map-ground); border-radius: var(--r2); box-shadow: var(--hud-frame); }
+.mapfull-hints span { display: inline-flex; align-items: center; gap: 7px; }
+@media (max-width: 900px), (max-height: 480px) { .mapfull-key { display: none; } }
+@media (max-width: 760px) { .mapfull-hints span:nth-child(n + 4) { display: none; } .mapfull-head h1 { font-size: var(--text-xl); } .mapfull-list { display: none; } }
+@media (pointer: coarse) { .mapfull-hints { display: none; } }
+
+/* a panel docked to a side: what is pinned to that side steps over it */
+body.dock-left { --map-x: calc(min(440px, 46vw) + var(--s5)); }
+body.dock-left .menubtn { left: calc(min(440px, 46vw) + var(--s5)); }
+@media (max-width: 700px) { body.dock-left .menubtn { left: auto; right: var(--s4); } }
+
+/* ---- map credits ------------------------------------------------------------------------------
+   Some are licence conditions, so one line is always on screen. In the right corner: the map and the speed have
+   the left one. Open it is a small card, folded a single line under whatever else is in that corner. */
 #attribution {
-  position: fixed; left: var(--s2); bottom: var(--s2); z-index: var(--z-hud);
-  font-size: 10px; line-height: 1.5; color: var(--ink-3);
-  max-width: min(46vw, 420px);
+  position: fixed; right: calc(var(--s5) + env(safe-area-inset-right)); bottom: calc(5px + env(safe-area-inset-bottom)); z-index: var(--z-hud);
+  font-size: var(--text-xs); line-height: 1.4; color: var(--hud-ink);
 }
-#attribution .attrib-short {
-  font: inherit; color: inherit; background: var(--hud-bg); border: 1px solid var(--hud-line);
-  border-radius: var(--r1); padding: 1px 6px; cursor: pointer; opacity: 0.75;
+#attribution [hidden] { display: none; }
+#attribution .attrib-pill { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-shadow: var(--hud-shadow); }
+#attribution .attrib-pill:hover { text-decoration: underline; }
+#attribution .attrib-card {
+  width: 292px; max-width: calc(100vw - 2 * var(--s4)); margin-bottom: 21px; padding: var(--s2) var(--s3) var(--s3);
+  background: var(--hud-bg-solid); border-radius: var(--r2); box-shadow: var(--hud-frame);
 }
-#attribution .attrib-short:hover { opacity: 1; color: var(--ink-1); }
-/* `display: grid` OVERRIDES `[hidden]`, which is only a UA rule of `display: none`. So the panel
-   set `hidden = true`, the attribute landed, aria-expanded flipped, the caret turned — and the
-   list stayed on screen under the collapsed pill, with nothing in the JavaScript to blame
-   (Rich, 2026-09-27). Any element this stylesheet gives a `display` to needs this line beside it. */
-#attribution .attrib-list[hidden] { display: none; }
-#attribution .attrib-list {
-  display: grid; gap: 2px; margin-bottom: var(--s1);
-  padding: var(--s2); border-radius: var(--r2);
-  background: var(--hud-bg); border: 1px solid var(--hud-line);
-}
-#attribution .attrib-row { color: var(--ink-2); text-decoration: none; }
-#attribution .attrib-row:hover { color: var(--accent); text-decoration: underline; }
+#attribution .attrib-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px; }
+#attribution .attrib-title { font-size: var(--text-sm); font-weight: var(--weight-medium); }
+#attribution .attrib-hide { margin-right: calc(-1 * var(--s2)); }
+#attribution .attrib-rows { display: grid; gap: 4px; }
+.attrib-row { display: flex; justify-content: space-between; gap: var(--s3); color: inherit; text-decoration: none; }
+.attrib-row:hover { text-decoration: underline; }
+.attrib-licence { flex: none; color: var(--ink-2); }
+#attribution .attrib-note { margin: 4px 0 0; color: var(--ink-2); }
+#attribution .attrib-all { font: inherit; color: var(--accent); background: none; border: 0; padding: 0; margin-top: 6px; cursor: pointer; }
+#attribution .attrib-all:hover { text-decoration: underline; }
+.attrib-full { padding: var(--s2) var(--s5) var(--s5); font-size: var(--text-sm); line-height: 1.45; }
+.attrib-table { width: 100%; border-collapse: collapse; }
+.attrib-table th, .attrib-table td { padding: var(--s2) var(--s4) var(--s2) 0; text-align: left; vertical-align: baseline; font-weight: inherit; }
+.attrib-table th:last-child, .attrib-table td:last-child { padding-right: 0; }
+.attrib-table thead th { position: sticky; top: 0; background: var(--bg-1); color: var(--ink-2); font-size: var(--text-xs); box-shadow: 0 1px var(--line-2); }
+.attrib-table tbody th { width: 26%; color: var(--ink-2); }
+.attrib-table tbody tr:not(.more) + tr:not(.more), .attrib-table tr.more + tr:not(.more) { border-top: 1px solid var(--line-1); }
+.attrib-table td a { color: inherit; text-decoration: none; }
+.attrib-table td a:hover { text-decoration: underline; }
+.attrib-table .attrib-licence { white-space: nowrap; }
+@media (max-width: 560px) { .attrib-full { padding-inline: var(--s4); } .attrib-table tbody th { width: 30%; } }
+/* the pads have the corners */
+@media (pointer: coarse) { #attribution { right: 50%; bottom: 2px; transform: translateX(50%); white-space: nowrap; } #attribution .attrib-card { white-space: normal; } }
 body.chrome-off #attribution { display: none; }
+body.dock-right #attribution { right: calc(min(440px, 46vw) + var(--s5)); }
+/* the whole map is a map as well: one line there, on the side its key leaves free */
+body.map-open #attribution { z-index: calc(var(--z-modal) + 1); right: auto; left: calc(var(--s5) + env(safe-area-inset-left)); transform: none; }
 
 /* ---- address search ------------------------------------------------------------------------
  * A box in the top bar, and its results hanging under it. Rich, 2026-09-26: "an address search
@@ -370,26 +373,15 @@ body.chrome-off #attribution { display: none; }
  * is capped in height so a street with four hundred house numbers on it stays a list.
  */
 .topbar-search { position: relative; flex: 0 1 260px; min-width: 0; }
-.search-input {
-  width: 100%;
-  font: inherit; font-size: var(--text-sm);
-  color: var(--ink-1);
-  background: var(--bg-2);
-  border: 1px solid var(--line-2);
-  border-radius: var(--r1);
-  padding: 5px var(--s3);
-  min-width: 0;
-}
-.search-input::placeholder { color: var(--ink-3); }
+.search-input { width: 100%; min-width: 0; padding: 0 var(--s3); }
 .search-input:disabled { opacity: 0.45; cursor: default; }
-.search-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .search-results {
   position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 30;
   max-height: min(58vh, 420px); overflow-y: auto; overflow-x: hidden;
   background: var(--bg-1);
   border: 1px solid var(--line-2);
-  border-radius: var(--r1);
-  box-shadow: 0 8px 28px rgb(0 0 0 / 0.35);
+  border-radius: var(--r2);
+  box-shadow: var(--shadow-2);
 }
 .search-row {
   display: flex; flex-direction: column; gap: 1px; width: 100%;
@@ -418,14 +410,7 @@ body.chrome-off #attribution { display: none; }
   font-size: var(--text-xs); color: var(--ink-3); font-family: var(--num);
 }
 .timectl-row { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }
-.timectl-row .input {
-  font: inherit; font-size: var(--text-sm);
-  font-family: var(--num); font-variant-numeric: tabular-nums;
-  color: var(--ink-1); background: var(--bg-2);
-  border: 1px solid var(--line-2); border-radius: var(--r1);
-  padding: 3px var(--s2); min-width: 0;
-}
-.timectl-row .input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.timectl-row .input { width: auto; min-width: 0; padding: 0 var(--s2); }
 .timectl-now { padding: 2px var(--s2); font-size: var(--text-xs); }
 .timectl-offset { font-size: var(--text-xs); color: var(--ink-3); font-family: var(--num); }
 
@@ -436,29 +421,21 @@ body.chrome-off #attribution { display: none; }
   max-width: min(360px, 60vw); pointer-events: none;
 }
 .waypoint[hidden] { display: none; }
-.waypoint-arrow { width: 88px; height: 88px; filter: drop-shadow(0 2px 4px rgba(0,0,0,0.5)); }
-.waypoint-dist { font: 600 var(--text-sm) var(--num); color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,0.8); }
+.waypoint-arrow { width: 72px; height: 72px; }
+.waypoint-dist { font: 600 14px var(--font-body); font-variant-numeric: tabular-nums; color: var(--hud-ink); text-shadow: var(--hud-shadow); }
 .waypoint-msg {
-  pointer-events: auto; cursor: pointer;
-  font: inherit; font-size: var(--text-sm); color: #fff; text-align: left;
-  background: rgba(0,0,0,0.55); border: 1px solid rgba(255,255,255,0.25); border-radius: var(--r2);
-  padding: var(--s1) var(--s2); max-width: 100%;
+  pointer-events: auto; cursor: pointer; max-width: 100%;
+  font: inherit; font-size: var(--text-md); line-height: 1.4; color: var(--hud-ink); text-align: left;
+  background: var(--hud-bg); border: 1px solid var(--hud-line); border-radius: var(--r2);
+  padding: var(--s2) var(--s3);
 }
-.waypoint-msg.folded { padding: 0 var(--s2); }
+.waypoint-msg.folded { padding: 0 var(--s3); }
 .waypoint-msg[hidden] { display: none; }
 body.chrome-off .waypoint { display: none; }
 
-/* the avatar beacon: an amber arrow over the car while it is in view, and a rim tick toward it
-   when it is not — the minimap's edge arrow, lifted onto the whole screen */
-.avatar-beacon {
-  position: fixed; inset: 0; z-index: var(--z-hud); pointer-events: none;
-}
+/* the avatar beacon: an amber arrow over the car while it is in view, and a tick at the rim toward
+   it when it is not */
+.avatar-beacon { position: fixed; inset: 0; z-index: var(--z-hud); pointer-events: none; }
 .avatar-beacon[hidden] { display: none; }
-.avatar-beacon-tick {
-  position: absolute; width: 96px; height: 96px;
-  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.5));
-}
-.avatar-beacon-dist {
-  position: absolute; font: 600 var(--text-sm) var(--num); color: #fff;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85); white-space: nowrap;
-}
+.avatar-beacon-tick { position: absolute; width: 96px; height: 96px; }
+.avatar-beacon-dist { position: absolute; font: 600 var(--text-md) var(--font-body); color: var(--hud-ink); text-shadow: var(--hud-shadow); white-space: nowrap; }

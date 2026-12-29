@@ -22,12 +22,15 @@
 // real click or keypress; `state` says which of the several ways this can be not-running applies,
 // so the UI can say so rather than shrug.
 
-import { EngineSim, Drivetrain, DEFAULT_DRIVETRAIN, ENGINES, SpatialVoice,
+import { type EngineSim, Drivetrain, DEFAULT_DRIVETRAIN, ENGINES, SpatialVoice,
   type DrivetrainSpec, type EngineProfile, type Listener, type Placement, type VoiceOptions }
   from '@apex/enginesim'
 import { addComponent, addEntity, query, type World } from 'bitecs'
 import { Engine, Transform, SETS } from '../actors/actors'
 import * as T from '../../tuning'
+import { engineScript, type EngineRecipe } from './enginerecipe'
+import { createEngine } from './simengine'
+import type { VehicleDoc } from './vehicles'
 
 export type EngineSoundState =
   | 'off'          // never started; waiting for a gesture
@@ -67,6 +70,19 @@ function voiceOptions(): VoiceOptions {
   }
 }
 
+/** The gearbox of a car that brings its own engine, out of its document: it changes up near its own redline */
+export function gearboxOf(v: VehicleDoc): DrivetrainSpec {
+  const e = v.engine, span = e.redline_rpm - e.idle_rpm, gears = e.gears.filter((g) => g > 0)
+  // the widest step between two gears: changing down any sooner than this lands past where it changes up, and back it goes
+  let step = 1
+  for (let i = 1; i < gears.length; i++) step = Math.max(step, gears[i - 1] / gears[i])
+  const up = e.idle_rpm + span * 0.85
+  return {
+    gearRatios: gears, finalDrive: e.final_drive, tyreRadius: v.spec.wheelRadius, idleRpm: e.idle_rpm, redlineRpm: e.redline_rpm,
+    shiftUpRpm: up, shiftDownRpm: Math.min(e.idle_rpm + span * 0.35, (up / step) * 0.9), shiftSeconds: e.redline_rpm < 3500 ? 0.45 : 0.18,
+  }
+}
+
 export class EngineSound {
   state: EngineSoundState = 'off'
   error: string | null = null
@@ -95,9 +111,13 @@ export class EngineSound {
   placement: Placement | null = null
   private readonly options: EngineSoundOptions
   private playerEntity = 0
-  private enginePath = ''
+  private enginePath: string | EngineRecipe = ''
   private lastVoicing: Record<string, number> = {}
   private lastSimHz = 0
+  /** what it must be, over the tuning panel's choice: one of the simulator's by name, or a recipe */
+  private source: string | EngineRecipe | null = null
+  private off = false
+  private car: VehicleDoc | null = null
 
   constructor(options: EngineSoundOptions = {}) {
     this.options = options
@@ -133,7 +153,7 @@ export class EngineSound {
       const voice = new SpatialVoice(context, voiceOptions())
       voice.out.connect(master)
 
-      const sim = await EngineSim.create(context, {
+      const sim = await createEngine(context, {
         onError: (message) => { this.error = message },
       })
       voice.connectFrom(sim.output)
@@ -146,7 +166,7 @@ export class EngineSound {
       // Honour a saved ENGINE_INDEX if this browser has one, but fall back to the path rather than
       // to index 0 — which is a 518 cc single-cylinder quad engine, not a car.
       const chosen = ENGINES[Math.round(T.ENGINE_INDEX)]?.path
-      await this.setEngine(this.options.engine ?? chosen ?? DEFAULT_ENGINE)
+      await this.setEngine(this.source ?? this.options.engine ?? chosen ?? DEFAULT_ENGINE)
       this.applyTuning()
     } catch (error) {
       this.state = 'failed'
@@ -166,6 +186,38 @@ export class EngineSound {
     this.voice = null
     this.placement = null
     this.state = 'off'
+  }
+
+  /**
+   * The engine of what the player is in. null: whichever the tuning panel has, which is what a car without a recipe
+   * plays. Asked every frame; it is built only when it changes. `car`: whose gearbox turns it. A diesel that stops at
+   * 2600 rpm cannot go by the panel's gears, which are for an engine of 7000.
+   */
+  use(source: string | EngineRecipe | null, car: VehicleDoc | null = null): void {
+    if (source === this.source && car === this.car) return
+    const same = source === this.source
+    this.source = source
+    this.car = car
+    this.setGears()
+    this.drivetrain.reset()
+    if (same) return
+    if (this.state !== 'running') return
+    const wanted = source ?? ENGINES[Math.round(T.ENGINE_INDEX)]?.path ?? DEFAULT_ENGINE
+    if (wanted !== this.enginePath) void this.setEngine(wanted).catch((e: Error) => { if (!/Superseded/.test(e.message)) this.error = e.message })
+  }
+
+  /** The ignition. Off, nothing is simulated and it costs nothing. */
+  setOff(off: boolean): void {
+    if (off === this.off) return
+    this.off = off
+    this.sim?.setMuted(off)
+  }
+
+  /** The revs and the throttle of something with no gearbox of the car's (riding.ts). */
+  sync(entity: number, rpm: number, pedal: number): void {
+    Engine.rpm[entity] = rpm
+    Engine.pedal[entity] = pedal
+    Engine.gear[entity] = 1
   }
 
   /** Which entity the one simulated voice speaks for. */
@@ -328,7 +380,25 @@ export class EngineSound {
    * would be a poor trade.
    */
   applyTuning(): void {
+    this.setGears()
+    if (this.state !== 'running' || !this.sim) return
+
+    const wanted = this.source ?? ENGINES[Math.round(T.ENGINE_INDEX)]?.path
+    if (wanted && wanted !== this.enginePath) {
+      void this.setEngine(wanted)
+      return // the load re-applies the voicing on the way out
+    }
+
+    if (T.ENGINE_SIM_HZ > 0 && T.ENGINE_SIM_HZ !== this.lastSimHz) {
+      this.lastSimHz = T.ENGINE_SIM_HZ
+      this.sim.setSimFrequency(T.ENGINE_SIM_HZ)
+    }
+    this.applyVoicing()
+  }
+
+  private setGears(): void {
     const spec = this.drivetrain.spec
+    if (this.car) { Object.assign(spec, gearboxOf(this.car)); return }
     // A ratio of 0 takes a gear out of the box rather than dividing by it.
     spec.gearRatios = [T.ENGINE_GEAR_1, T.ENGINE_GEAR_2, T.ENGINE_GEAR_3,
       T.ENGINE_GEAR_4, T.ENGINE_GEAR_5, T.ENGINE_GEAR_6].filter((r) => r > 0.01)
@@ -340,21 +410,6 @@ export class EngineSound {
     spec.shiftDownRpm = Math.min(T.ENGINE_SHIFT_DOWN_RPM, T.ENGINE_SHIFT_UP_RPM * 0.9)
     spec.shiftSeconds = T.ENGINE_SHIFT_SECONDS
     if (this.drivetrain.gear >= spec.gearRatios.length) this.drivetrain.reset()
-
-    if (this.state !== 'running' || !this.sim) return
-
-    const wanted = ENGINES[Math.round(T.ENGINE_INDEX)]?.path
-    if (wanted && wanted !== this.enginePath) {
-      this.enginePath = wanted
-      void this.setEngine(wanted)
-      return // the load re-applies the voicing on the way out
-    }
-
-    if (T.ENGINE_SIM_HZ > 0 && T.ENGINE_SIM_HZ !== this.lastSimHz) {
-      this.lastSimHz = T.ENGINE_SIM_HZ
-      this.sim.setSimFrequency(T.ENGINE_SIM_HZ)
-    }
-    this.applyVoicing()
   }
 
   /**
@@ -389,10 +444,15 @@ export class EngineSound {
   }
 
   /** The engine script in use; swapping it recompiles inside the audio thread. */
-  async setEngine(path: string): Promise<void> {
+  async setEngine(source: string | EngineRecipe): Promise<void> {
     if (!this.sim) return
-    this.profile = await this.sim.load(path)
-    this.enginePath = path
+    this.enginePath = source
+    try {
+      this.profile = await (typeof source === 'string' ? this.sim.load(source) : this.sim.loadSource(engineScript(source)))
+    } finally {
+      // a load lets go of the mute when it is done
+      if (this.off) this.sim?.setMuted(true)
+    }
     // A load resets the synthesizer to the new script's own voicing, so anything the panel is
     // overriding has to be put back afterwards — and the cache has to forget what it thought.
     this.lastVoicing = {}

@@ -75,9 +75,15 @@ s3:
   prefix: assets
   secretName: assetsvc-s3
 
-# Which origin may call this from a browser. `*` is the development default and is wrong for a
-# cluster: set it to wherever the editor is actually served from.
-corsOrigin: "*"
+# Who may call this: whoever sends the key. The world editor's chart reads the same Secret, and the command
+# that makes it is in that chart's values. Without the Secret this service makes a key of its own on its
+# volume, which the editor does not have, and every asset page says so.
+auth:
+  secretName: piedmont-auth
+
+# Which other origin may call this from a browser. Empty: none, because the browser comes through the world
+# editor. `*` is ignored.
+corsOrigin: ""
 
 resources:
   requests: {cpu: "500m", memory: 1Gi}

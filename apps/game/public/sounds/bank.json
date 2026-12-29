@@ -1,6 +1,708 @@
 {
  "version": 1,
  "slots": {
+  "air.rush.loop": {
+   "desc": "the air past wings: a glide, a dive",
+   "loop": true,
+   "clips": [
+    {
+     "file": "air-rush-loop/p1t7e0.ogg",
+     "s": 3.011,
+     "rms": 0.0542,
+     "peak": 0.243,
+     "lufs": -24.0
+    },
+    {
+     "file": "air-rush-loop/p1t11e0.ogg",
+     "s": 3.028,
+     "rms": 0.0882,
+     "peak": 0.328,
+     "lufs": -24.0
+    }
+   ]
+  },
+  "bell.bicycle": {
+   "desc": "a bicycle bell",
+   "clips": [
+    {
+     "file": "bell-bicycle/p1t11e0.ogg",
+     "s": 1.8,
+     "rms": 0.0298,
+     "peak": 0.235,
+     "lufs": -21.0
+    },
+    {
+     "file": "bell-bicycle/p0t6e0.ogg",
+     "s": 1.624,
+     "rms": 0.0364,
+     "peak": 0.242,
+     "lufs": -21.0
+    },
+    {
+     "file": "bell-bicycle/p1t4e0.ogg",
+     "s": 1.369,
+     "rms": 0.0342,
+     "peak": 0.449,
+     "lufs": -21.0
+    }
+   ]
+  },
+  "bike.coast.loop": {
+   "desc": "the freewheel of a bicycle ticking",
+   "loop": true,
+   "clips": [
+    {
+     "file": "bike-coast-loop/p0t2e0.ogg",
+     "s": 2.5,
+     "rms": 0.0242,
+     "peak": 0.28,
+     "lufs": -29.0
+    },
+    {
+     "file": "bike-coast-loop/p0t1e1.ogg",
+     "s": 2.0,
+     "rms": 0.0255,
+     "peak": 0.28,
+     "lufs": -29.0
+    }
+   ]
+  },
+  "bird.call": {
+   "desc": "one bird, near",
+   "clips": [
+    {
+     "file": "bird-call/p1t0e1.ogg",
+     "s": 0.829,
+     "rms": 0.0286,
+     "peak": 0.175,
+     "lufs": -26.0
+    },
+    {
+     "file": "bird-call/p1t3e0.ogg",
+     "s": 0.814,
+     "rms": 0.0269,
+     "peak": 0.132,
+     "lufs": -26.0
+    },
+    {
+     "file": "bird-call/p1t0e2.ogg",
+     "s": 0.789,
+     "rms": 0.0305,
+     "peak": 0.157,
+     "lufs": -26.0
+    },
+    {
+     "file": "bird-call/p1t3e5.ogg",
+     "s": 0.214,
+     "rms": 0.0468,
+     "peak": 0.181,
+     "lufs": -26.0
+    },
+    {
+     "file": "bird-call/p1t0e3.ogg",
+     "s": 0.714,
+     "rms": 0.0304,
+     "peak": 0.186,
+     "lufs": -26.0
+    }
+   ]
+  },
+  "bird.crow": {
+   "desc": "a crow",
+   "clips": [
+    {
+     "file": "bird-crow/p0t4e2.ogg",
+     "s": 0.639,
+     "rms": 0.0388,
+     "peak": 0.19,
+     "lufs": -25.0
+    },
+    {
+     "file": "bird-crow/p0t7e2.ogg",
+     "s": 0.229,
+     "rms": 0.0659,
+     "peak": 0.305,
+     "lufs": -25.0
+    },
+    {
+     "file": "bird-crow/p0t0e1.ogg",
+     "s": 0.594,
+     "rms": 0.0378,
+     "peak": 0.142,
+     "lufs": -25.0
+    },
+    {
+     "file": "bird-crow/p0t8e0.ogg",
+     "s": 1.544,
+     "rms": 0.0267,
+     "peak": 0.2,
+     "lufs": -25.0
+    }
+   ]
+  },
+  "bird.gull": {
+   "desc": "a gull, by the sea",
+   "clips": [
+    {
+     "file": "bird-gull/p0t11e0.ogg",
+     "s": 2.5,
+     "rms": 0.0271,
+     "peak": 0.146,
+     "lufs": -25.0
+    },
+    {
+     "file": "bird-gull/p1t4e1.ogg",
+     "s": 0.414,
+     "rms": 0.0457,
+     "peak": 0.299,
+     "lufs": -25.0
+    }
+   ]
+  },
+  "bird.owl": {
+   "desc": "an owl at night",
+   "clips": [
+    {
+     "file": "bird-owl/p0t10e1.ogg",
+     "s": 0.784,
+     "rms": 0.0376,
+     "peak": 0.149,
+     "lufs": -27.0
+    },
+    {
+     "file": "bird-owl/p0t4e0.ogg",
+     "s": 3.264,
+     "rms": 0.0206,
+     "peak": 0.095,
+     "lufs": -27.0
+    },
+    {
+     "file": "bird-owl/p0t10e0.ogg",
+     "s": 1.149,
+     "rms": 0.0405,
+     "peak": 0.161,
+     "lufs": -27.0
+    }
+   ]
+  },
+  "birds.dawn.loop": {
+   "desc": "the dawn chorus",
+   "loop": true,
+   "clips": [
+    {
+     "file": "birds-dawn-loop/p0t6e0.ogg",
+     "s": 10.0,
+     "rms": 0.0309,
+     "peak": 0.211,
+     "lufs": -27.0
+    },
+    {
+     "file": "birds-dawn-loop/p0t2e1.ogg",
+     "s": 9.992,
+     "rms": 0.0306,
+     "peak": 0.249,
+     "lufs": -27.0
+    }
+   ]
+  },
+  "birds.day.loop": {
+   "desc": "birds by day, as a wood or a garden has them",
+   "loop": true,
+   "clips": [
+    {
+     "file": "birds-day-loop/p1t7e0.ogg",
+     "s": 4.995,
+     "rms": 0.0421,
+     "peak": 0.341,
+     "lufs": -28.0
+    },
+    {
+     "file": "birds-day-loop/p0t6e0.ogg",
+     "s": 10.018,
+     "rms": 0.0276,
+     "peak": 0.258,
+     "lufs": -28.0
+    },
+    {
+     "file": "birds-day-loop/p0t4e0.ogg",
+     "s": 8.32,
+     "rms": 0.0276,
+     "peak": 0.205,
+     "lufs": -28.0
+    }
+   ]
+  },
+  "boat.slap": {
+   "desc": "a hull coming down on a wave",
+   "clips": [
+    {
+     "file": "boat-slap/p1t7e1.ogg",
+     "s": 0.899,
+     "rms": 0.0382,
+     "peak": 0.841,
+     "lufs": -22.4
+    },
+    {
+     "file": "boat-slap/p1t5e2.ogg",
+     "s": 0.794,
+     "rms": 0.036,
+     "peak": 0.841,
+     "lufs": -23.7
+    },
+    {
+     "file": "boat-slap/p1t6e2.ogg",
+     "s": 0.409,
+     "rms": 0.0738,
+     "peak": 0.841,
+     "lufs": -20.5
+    },
+    {
+     "file": "boat-slap/p1t3e0.ogg",
+     "s": 1.1,
+     "rms": 0.1334,
+     "peak": 0.525,
+     "lufs": -20.0
+    },
+    {
+     "file": "boat-slap/p2t1e0.ogg",
+     "s": 1.1,
+     "rms": 0.109,
+     "peak": 0.487,
+     "lufs": -20.0
+    },
+    {
+     "file": "boat-slap/p1t1e0.ogg",
+     "s": 1.1,
+     "rms": 0.0695,
+     "peak": 0.583,
+     "lufs": -20.0
+    }
+   ]
+  },
+  "boat.spray": {
+   "desc": "spray thrown up and coming down",
+   "clips": [
+    {
+     "file": "boat-spray/p0t5e1.ogg",
+     "s": 0.619,
+     "rms": 0.0443,
+     "peak": 0.543,
+     "lufs": -23.0
+    },
+    {
+     "file": "boat-spray/p0t10e0.ogg",
+     "s": 0.364,
+     "rms": 0.0527,
+     "peak": 0.428,
+     "lufs": -23.0
+    },
+    {
+     "file": "boat-spray/p1t5e5.ogg",
+     "s": 0.559,
+     "rms": 0.0542,
+     "peak": 0.631,
+     "lufs": -23.0
+    },
+    {
+     "file": "boat-spray/p0t2e0.ogg",
+     "s": 1.6,
+     "rms": 0.0433,
+     "peak": 0.276,
+     "lufs": -23.0
+    }
+   ]
+  },
+  "boat.wake.loop": {
+   "desc": "the water going by a hull, and the wake behind it",
+   "loop": true,
+   "clips": [
+    {
+     "file": "boat-wake-loop/p1t13e1.ogg",
+     "s": 2.483,
+     "rms": 0.0756,
+     "peak": 0.329,
+     "lufs": -23.0
+    },
+    {
+     "file": "boat-wake-loop/p1t11e0.ogg",
+     "s": 4.156,
+     "rms": 0.0771,
+     "peak": 0.399,
+     "lufs": -23.0
+    }
+   ]
+  },
+  "brake.air": {
+   "desc": "the air brakes of a truck or a bus let go",
+   "clips": [
+    {
+     "file": "brake-air/p0t11e0.ogg",
+     "s": 0.489,
+     "rms": 0.0576,
+     "peak": 0.454,
+     "lufs": -21.0
+    },
+    {
+     "file": "brake-air/p0t4e0.ogg",
+     "s": 2.0,
+     "rms": 0.0611,
+     "peak": 0.332,
+     "lufs": -21.0
+    },
+    {
+     "file": "brake-air/p1t9e0.ogg",
+     "s": 1.799,
+     "rms": 0.1155,
+     "peak": 0.49,
+     "lufs": -21.0
+    },
+    {
+     "file": "brake-air/p1t2e0.ogg",
+     "s": 2.0,
+     "rms": 0.0551,
+     "peak": 0.249,
+     "lufs": -21.0
+    }
+   ]
+  },
+  "brake.squeak": {
+   "desc": "old brakes at the last of a stop",
+   "clips": [
+    {
+     "file": "brake-squeak/p1t7e0.ogg",
+     "s": 0.444,
+     "rms": 0.0378,
+     "peak": 0.125,
+     "lufs": -25.0
+    },
+    {
+     "file": "brake-squeak/p0t13e0.ogg",
+     "s": 1.199,
+     "rms": 0.0356,
+     "peak": 0.209,
+     "lufs": -25.0
+    }
+   ]
+  },
+  "break.glass": {
+   "desc": "a pane breaking",
+   "clips": [
+    {
+     "file": "break-glass/p0t1e0.ogg",
+     "s": 1.449,
+     "rms": 0.0428,
+     "peak": 0.291,
+     "lufs": -20.0
+    },
+    {
+     "file": "break-glass/p1t2e0.ogg",
+     "s": 1.394,
+     "rms": 0.0226,
+     "peak": 0.841,
+     "lufs": -24.6
+    },
+    {
+     "file": "break-glass/p0t10e0.ogg",
+     "s": 2.0,
+     "rms": 0.0362,
+     "peak": 0.461,
+     "lufs": -20.0
+    },
+    {
+     "file": "break-glass/p1t0e0.ogg",
+     "s": 1.954,
+     "rms": 0.046,
+     "peak": 0.294,
+     "lufs": -20.0
+    },
+    {
+     "file": "break-glass/p0t6e0.ogg",
+     "s": 1.099,
+     "rms": 0.0466,
+     "peak": 0.533,
+     "lufs": -20.0
+    }
+   ]
+  },
+  "break.metal": {
+   "desc": "sheet metal struck or torn: a sign, a bin, a post",
+   "clips": [
+    {
+     "file": "break-metal/p0t3e0.ogg",
+     "s": 1.199,
+     "rms": 0.0681,
+     "peak": 0.442,
+     "lufs": -19.0
+    },
+    {
+     "file": "break-metal/p0t1e0.ogg",
+     "s": 1.8,
+     "rms": 0.0856,
+     "peak": 0.456,
+     "lufs": -19.0
+    },
+    {
+     "file": "break-metal/p1t11e0.ogg",
+     "s": 1.234,
+     "rms": 0.0588,
+     "peak": 0.355,
+     "lufs": -19.0
+    },
+    {
+     "file": "break-metal/p1t10e0.ogg",
+     "s": 1.8,
+     "rms": 0.0549,
+     "peak": 0.607,
+     "lufs": -19.0
+    },
+    {
+     "file": "break-metal/p1t6e0.ogg",
+     "s": 1.314,
+     "rms": 0.0601,
+     "peak": 0.488,
+     "lufs": -19.0
+    }
+   ]
+  },
+  "break.stone": {
+   "desc": "masonry coming down",
+   "clips": [
+    {
+     "file": "break-stone/p1t0e0.ogg",
+     "s": 1.094,
+     "rms": 0.0682,
+     "peak": 0.715,
+     "lufs": -19.0
+    },
+    {
+     "file": "break-stone/p1t5e0.ogg",
+     "s": 1.079,
+     "rms": 0.0662,
+     "peak": 0.61,
+     "lufs": -19.0
+    },
+    {
+     "file": "break-stone/p1t6e0.ogg",
+     "s": 0.739,
+     "rms": 0.0718,
+     "peak": 0.548,
+     "lufs": -19.0
+    },
+    {
+     "file": "break-stone/p0t3e1.ogg",
+     "s": 1.429,
+     "rms": 0.0599,
+     "peak": 0.841,
+     "lufs": -20.1
+    }
+   ]
+  },
+  "break.wood": {
+   "desc": "wood breaking: a fence, a crate, a bench",
+   "clips": [
+    {
+     "file": "break-wood/p0t2e1.ogg",
+     "s": 0.709,
+     "rms": 0.0853,
+     "peak": 0.783,
+     "lufs": -19.0
+    },
+    {
+     "file": "break-wood/p1t0e0.ogg",
+     "s": 1.284,
+     "rms": 0.0486,
+     "peak": 0.536,
+     "lufs": -19.0
+    },
+    {
+     "file": "break-wood/p0t3e1.ogg",
+     "s": 1.289,
+     "rms": 0.0692,
+     "peak": 0.511,
+     "lufs": -19.0
+    },
+    {
+     "file": "break-wood/p1t5e0.ogg",
+     "s": 1.6,
+     "rms": 0.076,
+     "peak": 0.431,
+     "lufs": -19.0
+    },
+    {
+     "file": "break-wood/p0t10e1.ogg",
+     "s": 1.6,
+     "rms": 0.1228,
+     "peak": 0.684,
+     "lufs": -19.0
+    }
+   ]
+  },
+  "bump.heavy": {
+   "desc": "the springs at their stops: a hole, a kerb taken fast",
+   "clips": [
+    {
+     "file": "bump-heavy/p0t0e0.ogg",
+     "s": 0.9,
+     "rms": 0.078,
+     "peak": 0.632,
+     "lufs": -19.0
+    },
+    {
+     "file": "bump-heavy/p0t7e1.ogg",
+     "s": 0.9,
+     "rms": 0.0831,
+     "peak": 0.768,
+     "lufs": -19.0
+    }
+   ]
+  },
+  "bump.light": {
+   "desc": "the springs taking a dip or a seam in the road",
+   "clips": [
+    {
+     "file": "bump-light/p1t5e1.ogg",
+     "s": 0.6,
+     "rms": 0.055,
+     "peak": 0.524,
+     "lufs": -24.0
+    },
+    {
+     "file": "bump-light/p0t0e3.ogg",
+     "s": 0.289,
+     "rms": 0.0722,
+     "peak": 0.46,
+     "lufs": -24.0
+    },
+    {
+     "file": "bump-light/p0t6e0.ogg",
+     "s": 0.274,
+     "rms": 0.0695,
+     "peak": 0.841,
+     "lufs": -25.6
+    },
+    {
+     "file": "bump-light/p1t7e3.ogg",
+     "s": 0.384,
+     "rms": 0.0553,
+     "peak": 0.636,
+     "lufs": -24.0
+    },
+    {
+     "file": "bump-light/p0t7e1.ogg",
+     "s": 0.359,
+     "rms": 0.0717,
+     "peak": 0.838,
+     "lufs": -24.0
+    },
+    {
+     "file": "bump-light/p0t5e0.ogg",
+     "s": 0.434,
+     "rms": 0.0813,
+     "peak": 0.442,
+     "lufs": -24.0
+    }
+   ]
+  },
+  "car.land": {
+   "desc": "a car coming down from a jump",
+   "clips": [
+    {
+     "file": "car-land/p0t11e0.ogg",
+     "s": 1.5,
+     "rms": 0.1036,
+     "peak": 0.481,
+     "lufs": -17.0
+    },
+    {
+     "file": "car-land/p1t4e0.ogg",
+     "s": 1.5,
+     "rms": 0.086,
+     "peak": 0.457,
+     "lufs": -17.0
+    },
+    {
+     "file": "car-land/p0t7e1.ogg",
+     "s": 0.509,
+     "rms": 0.1291,
+     "peak": 0.821,
+     "lufs": -17.0
+    },
+    {
+     "file": "car-land/p1t6e0.ogg",
+     "s": 1.089,
+     "rms": 0.1483,
+     "peak": 0.616,
+     "lufs": -17.0
+    }
+   ]
+  },
+  "city.hum.loop": {
+   "desc": "a town by day: the hum of everything in it",
+   "loop": true,
+   "clips": [
+    {
+     "file": "city-hum-loop/p0t5e0.ogg",
+     "s": 4.993,
+     "rms": 0.0381,
+     "peak": 0.152,
+     "lufs": -29.0
+    },
+    {
+     "file": "city-hum-loop/p1t6e1.ogg",
+     "s": 4.997,
+     "rms": 0.0404,
+     "peak": 0.165,
+     "lufs": -29.0
+    },
+    {
+     "file": "city-hum-loop/p1t2e0.ogg",
+     "s": 9.984,
+     "rms": 0.038,
+     "peak": 0.167,
+     "lufs": -29.0
+    }
+   ]
+  },
+  "construction": {
+   "desc": "a building site: a hammer, a drill, something dropped",
+   "clips": [
+    {
+     "file": "construction/p2t1e2.ogg",
+     "s": 0.459,
+     "rms": 0.0306,
+     "peak": 0.356,
+     "lufs": -28.0
+    },
+    {
+     "file": "construction/p2t0e1.ogg",
+     "s": 0.449,
+     "rms": 0.0294,
+     "peak": 0.19,
+     "lufs": -28.0
+    },
+    {
+     "file": "construction/p0t5e1.ogg",
+     "s": 0.569,
+     "rms": 0.0266,
+     "peak": 0.518,
+     "lufs": -28.0
+    },
+    {
+     "file": "construction/p0t4e0.ogg",
+     "s": 4.0,
+     "rms": 0.0172,
+     "peak": 0.145,
+     "lufs": -28.0
+    },
+    {
+     "file": "construction/p0t5e0.ogg",
+     "s": 0.564,
+     "rms": 0.0273,
+     "peak": 0.572,
+     "lufs": -28.0
+    }
+   ]
+  },
   "crash.glass": {
    "desc": "glazing going, layered over a crash",
    "clips": [
@@ -290,6 +992,378 @@
     }
    ]
   },
+  "day.cicadas.loop": {
+   "desc": "cicadas in the heat",
+   "loop": true,
+   "clips": [
+    {
+     "file": "day-cicadas-loop/p0t1e0.ogg",
+     "s": 10.0,
+     "rms": 0.024,
+     "peak": 0.121,
+     "lufs": -29.0
+    },
+    {
+     "file": "day-cicadas-loop/p0t4e1.ogg",
+     "s": 5.0,
+     "rms": 0.024,
+     "peak": 0.112,
+     "lufs": -29.0
+    }
+   ]
+  },
+  "debris": {
+   "desc": "what an explosion threw up coming down",
+   "clips": [
+    {
+     "file": "debris/p0t8e0.ogg",
+     "s": 3.0,
+     "rms": 0.0292,
+     "peak": 0.321,
+     "lufs": -22.0
+    },
+    {
+     "file": "debris/p1t2e0.ogg",
+     "s": 3.0,
+     "rms": 0.0418,
+     "peak": 0.319,
+     "lufs": -22.0
+    },
+    {
+     "file": "debris/p1t1e0.ogg",
+     "s": 3.0,
+     "rms": 0.068,
+     "peak": 0.27,
+     "lufs": -22.0
+    },
+    {
+     "file": "debris/p1t6e0.ogg",
+     "s": 3.0,
+     "rms": 0.0668,
+     "peak": 0.344,
+     "lufs": -22.0
+    },
+    {
+     "file": "debris/p1t4e0.ogg",
+     "s": 3.0,
+     "rms": 0.055,
+     "peak": 0.328,
+     "lufs": -22.0
+    }
+   ]
+  },
+  "deer.call": {
+   "desc": "a deer: a snort, a grunt",
+   "clips": [
+    {
+     "file": "deer-call/p1t3e2.ogg",
+     "s": 0.814,
+     "rms": 0.0543,
+     "peak": 0.287,
+     "lufs": -24.0
+    },
+    {
+     "file": "deer-call/p1t4e1.ogg",
+     "s": 1.104,
+     "rms": 0.05,
+     "peak": 0.211,
+     "lufs": -24.0
+    },
+    {
+     "file": "deer-call/p0t4e1.ogg",
+     "s": 0.819,
+     "rms": 0.0516,
+     "peak": 0.286,
+     "lufs": -24.0
+    }
+   ]
+  },
+  "dog.far": {
+   "desc": "a dog somewhere down the street",
+   "clips": [
+    {
+     "file": "dog-far/p0t4e2.ogg",
+     "s": 0.944,
+     "rms": 0.0281,
+     "peak": 0.164,
+     "lufs": -29.0
+    },
+    {
+     "file": "dog-far/p0t1e0.ogg",
+     "s": 0.894,
+     "rms": 0.022,
+     "peak": 0.185,
+     "lufs": -29.0
+    },
+    {
+     "file": "dog-far/p0t9e0.ogg",
+     "s": 0.529,
+     "rms": 0.03,
+     "peak": 0.207,
+     "lufs": -29.0
+    },
+    {
+     "file": "dog-far/p0t0e0.ogg",
+     "s": 0.864,
+     "rms": 0.0262,
+     "peak": 0.144,
+     "lufs": -29.0
+    }
+   ]
+  },
+  "door.car.close": {
+   "desc": "a car door shut",
+   "clips": [
+    {
+     "file": "door-car-close/p0t8e2.ogg",
+     "s": 0.299,
+     "rms": 0.0807,
+     "peak": 0.841,
+     "lufs": -23.1
+    },
+    {
+     "file": "door-car-close/p0t6e3.ogg",
+     "s": 0.809,
+     "rms": 0.1386,
+     "peak": 0.805,
+     "lufs": -19.0
+    },
+    {
+     "file": "door-car-close/p1t8e0.ogg",
+     "s": 1.2,
+     "rms": 0.0784,
+     "peak": 0.698,
+     "lufs": -19.0
+    }
+   ]
+  },
+  "door.car.open": {
+   "desc": "a car door opened",
+   "clips": [
+    {
+     "file": "door-car-open/p0t10e0.ogg",
+     "s": 0.624,
+     "rms": 0.0554,
+     "peak": 0.458,
+     "lufs": -24.0
+    },
+    {
+     "file": "door-car-open/p1t3e1.ogg",
+     "s": 0.424,
+     "rms": 0.0613,
+     "peak": 0.623,
+     "lufs": -24.0
+    },
+    {
+     "file": "door-car-open/p0t11e0.ogg",
+     "s": 1.0,
+     "rms": 0.0445,
+     "peak": 0.62,
+     "lufs": -24.0
+    }
+   ]
+  },
+  "door.house": {
+   "desc": "a house door shut",
+   "clips": [
+    {
+     "file": "door-house/p0t7e2.ogg",
+     "s": 0.464,
+     "rms": 0.0914,
+     "peak": 0.841,
+     "lufs": -22.7
+    },
+    {
+     "file": "door-house/p0t5e0.ogg",
+     "s": 0.384,
+     "rms": 0.0973,
+     "peak": 0.726,
+     "lufs": -22.0
+    }
+   ]
+  },
+  "door.truck.close": {
+   "desc": "the door of a truck, a van or a bus",
+   "clips": [
+    {
+     "file": "door-truck-close/p0t10e0.ogg",
+     "s": 0.514,
+     "rms": 0.1015,
+     "peak": 0.841,
+     "lufs": -19.4
+    },
+    {
+     "file": "door-truck-close/p1t0e0.ogg",
+     "s": 0.829,
+     "rms": 0.0603,
+     "peak": 0.841,
+     "lufs": -21.1
+    },
+    {
+     "file": "door-truck-close/p0t6e2.ogg",
+     "s": 0.509,
+     "rms": 0.0898,
+     "peak": 0.841,
+     "lufs": -20.0
+    }
+   ]
+  },
+  "drone.rotor.loop": {
+   "desc": "electric rotors, pitched by how hard they work",
+   "loop": true,
+   "clips": [
+    {
+     "file": "drone-rotor-loop/p1t4e0.ogg",
+     "s": 2.0,
+     "rms": 0.0654,
+     "peak": 0.436,
+     "lufs": -21.0
+    },
+    {
+     "file": "drone-rotor-loop/p0t5e0.ogg",
+     "s": 3.987,
+     "rms": 0.108,
+     "peak": 0.394,
+     "lufs": -21.0
+    }
+   ]
+  },
+  "engine.bike.0.loop": {
+   "desc": "the engine of a motorcycle of the traffic, at 1800 rpm",
+   "loop": true,
+   "clips": [
+    {
+     "file": "engine-bike-0-loop/sim.ogg",
+     "s": 2.4,
+     "rms": 0.0556,
+     "peak": 0.159,
+     "lufs": -26.0
+    }
+   ]
+  },
+  "engine.bike.1.loop": {
+   "desc": "the engine of a motorcycle of the traffic, at 4000 rpm",
+   "loop": true,
+   "clips": [
+    {
+     "file": "engine-bike-1-loop/sim.ogg",
+     "s": 2.4,
+     "rms": 0.0881,
+     "peak": 0.233,
+     "lufs": -22.0
+    }
+   ]
+  },
+  "engine.bike.2.loop": {
+   "desc": "the engine of a motorcycle of the traffic, at 7500 rpm",
+   "loop": true,
+   "clips": [
+    {
+     "file": "engine-bike-2-loop/sim.ogg",
+     "s": 2.4,
+     "rms": 0.1069,
+     "peak": 0.274,
+     "lufs": -20.0
+    }
+   ]
+  },
+  "engine.car.0.loop": {
+   "desc": "the engine of a car of the traffic, at 900 rpm",
+   "loop": true,
+   "clips": [
+    {
+     "file": "engine-car-0-loop/sim.ogg",
+     "s": 2.4,
+     "rms": 0.0621,
+     "peak": 0.114,
+     "lufs": -26.0
+    }
+   ]
+  },
+  "engine.car.1.loop": {
+   "desc": "the engine of a car of the traffic, at 1700 rpm",
+   "loop": true,
+   "clips": [
+    {
+     "file": "engine-car-1-loop/sim.ogg",
+     "s": 2.401,
+     "rms": 0.0831,
+     "peak": 0.16,
+     "lufs": -23.0
+    }
+   ]
+  },
+  "engine.car.2.loop": {
+   "desc": "the engine of a car of the traffic, at 3100 rpm",
+   "loop": true,
+   "clips": [
+    {
+     "file": "engine-car-2-loop/sim.ogg",
+     "s": 2.401,
+     "rms": 0.1048,
+     "peak": 0.264,
+     "lufs": -21.0
+    }
+   ]
+  },
+  "engine.start": {
+   "desc": "the starter turning and the engine catching",
+   "clips": [
+    {
+     "file": "engine-start/p0t0e1.ogg",
+     "s": 0.659,
+     "rms": 0.152,
+     "peak": 0.841,
+     "lufs": -25.1
+    },
+    {
+     "file": "engine-start/p0t13e0.ogg",
+     "s": 1.649,
+     "rms": 0.0204,
+     "peak": 0.841,
+     "lufs": -28.4
+    }
+   ]
+  },
+  "engine.truck.0.loop": {
+   "desc": "the engine of a truck or bus of the traffic, at 700 rpm",
+   "loop": true,
+   "clips": [
+    {
+     "file": "engine-truck-0-loop/sim.ogg",
+     "s": 2.4,
+     "rms": 0.1008,
+     "peak": 0.195,
+     "lufs": -23.0
+    }
+   ]
+  },
+  "engine.truck.1.loop": {
+   "desc": "the engine of a truck or bus of the traffic, at 1200 rpm",
+   "loop": true,
+   "clips": [
+    {
+     "file": "engine-truck-1-loop/sim.ogg",
+     "s": 2.4,
+     "rms": 0.1296,
+     "peak": 0.223,
+     "lufs": -20.0
+    }
+   ]
+  },
+  "engine.truck.2.loop": {
+   "desc": "the engine of a truck or bus of the traffic, at 2100 rpm",
+   "loop": true,
+   "clips": [
+    {
+     "file": "engine-truck-2-loop/sim.ogg",
+     "s": 2.4,
+     "rms": 0.1366,
+     "peak": 0.204,
+     "lufs": -19.0
+    }
+   ]
+  },
   "explosion": {
    "desc": "a missile landing, a car going up",
    "clips": [
@@ -333,6 +1407,165 @@
      "s": 0.997,
      "rms": 0.1259,
      "peak": 0.69
+    }
+   ]
+  },
+  "flag.loop": {
+   "desc": "a flag and its halyard in the wind",
+   "loop": true,
+   "clips": [
+    {
+     "file": "flag-loop/p1t4e0.ogg",
+     "s": 6.028,
+     "rms": 0.0469,
+     "peak": 0.745,
+     "lufs": -27.0
+    },
+    {
+     "file": "flag-loop/p0t5e0.ogg",
+     "s": 5.999,
+     "rms": 0.0555,
+     "peak": 0.723,
+     "lufs": -27.0
+    }
+   ]
+  },
+  "foot.land": {
+   "desc": "landing on both feet after a jump",
+   "clips": [
+    {
+     "file": "foot-land/p0t7e1.ogg",
+     "s": 0.234,
+     "rms": 0.1454,
+     "peak": 0.841,
+     "lufs": -23.9
+    },
+    {
+     "file": "foot-land/p0t3e0.ogg",
+     "s": 0.234,
+     "rms": 0.0994,
+     "peak": 0.841,
+     "lufs": -25.2
+    },
+    {
+     "file": "foot-land/p0t5e2.ogg",
+     "s": 0.7,
+     "rms": 0.0717,
+     "peak": 0.508,
+     "lufs": -23.0
+    },
+    {
+     "file": "foot-land/p1t5e0.ogg",
+     "s": 0.304,
+     "rms": 0.0848,
+     "peak": 0.841,
+     "lufs": -23.4
+    },
+    {
+     "file": "foot-land/p1t0e3.ogg",
+     "s": 0.679,
+     "rms": 0.0617,
+     "peak": 0.493,
+     "lufs": -23.0
+    }
+   ]
+  },
+  "fox.call": {
+   "desc": "a fox",
+   "clips": [
+    {
+     "file": "fox-call/p0t6e3.ogg",
+     "s": 0.674,
+     "rms": 0.0506,
+     "peak": 0.311,
+     "lufs": -24.0
+    },
+    {
+     "file": "fox-call/p0t6e2.ogg",
+     "s": 1.104,
+     "rms": 0.0506,
+     "peak": 0.335,
+     "lufs": -24.0
+    },
+    {
+     "file": "fox-call/p0t6e1.ogg",
+     "s": 1.064,
+     "rms": 0.0462,
+     "peak": 0.234,
+     "lufs": -24.0
+    }
+   ]
+  },
+  "gun.empty": {
+   "desc": "the trigger of an empty gun",
+   "clips": [
+    {
+     "file": "gun-empty/p0t1e1.ogg",
+     "s": 0.229,
+     "rms": 0.0364,
+     "peak": 0.527,
+     "lufs": -28.0
+    },
+    {
+     "file": "gun-empty/p0t9e3.ogg",
+     "s": 0.35,
+     "rms": 0.0434,
+     "peak": 0.778,
+     "lufs": -28.0
+    },
+    {
+     "file": "gun-empty/p0t8e0.ogg",
+     "s": 0.35,
+     "rms": 0.0422,
+     "peak": 0.717,
+     "lufs": -28.0
+    }
+   ]
+  },
+  "gun.far": {
+   "desc": "shots a long way off",
+   "clips": [
+    {
+     "file": "gun-far/p1t1e0.ogg",
+     "s": 1.274,
+     "rms": 0.044,
+     "peak": 0.322,
+     "lufs": -24.0
+    },
+    {
+     "file": "gun-far/p1t9e0.ogg",
+     "s": 1.589,
+     "rms": 0.0404,
+     "peak": 0.326,
+     "lufs": -24.0
+    },
+    {
+     "file": "gun-far/p1t7e0.ogg",
+     "s": 1.544,
+     "rms": 0.0324,
+     "peak": 0.375,
+     "lufs": -24.0
+    },
+    {
+     "file": "gun-far/p1t3e0.ogg",
+     "s": 1.264,
+     "rms": 0.0548,
+     "peak": 0.331,
+     "lufs": -24.0
+    },
+    {
+     "file": "gun-far/p1t12e0.ogg",
+     "s": 1.284,
+     "rms": 0.0352,
+     "peak": 0.274,
+     "lufs": -24.0
+    },
+    {
+     "file": "gun-far/p1t6e0.ogg",
+     "s": 2.464,
+     "rms": 0.0267,
+     "peak": 0.364,
+     "lufs": -24.0
     }
    ]
   },
@@ -613,6 +1846,512 @@
     }
    ]
   },
+  "gun.reload": {
+   "desc": "a magazine out, a magazine in",
+   "clips": [
+    {
+     "file": "gun-reload/p0t8e1.ogg",
+     "s": 2.0,
+     "rms": 0.0312,
+     "peak": 0.242,
+     "lufs": -24.0
+    },
+    {
+     "file": "gun-reload/p0t3e0.ogg",
+     "s": 1.609,
+     "rms": 0.0239,
+     "peak": 0.587,
+     "lufs": -24.0
+    },
+    {
+     "file": "gun-reload/p1t6e0.ogg",
+     "s": 2.0,
+     "rms": 0.0315,
+     "peak": 0.185,
+     "lufs": -24.0
+    },
+    {
+     "file": "gun-reload/p0t6e0.ogg",
+     "s": 2.0,
+     "rms": 0.0327,
+     "peak": 0.695,
+     "lufs": -24.0
+    }
+   ]
+  },
+  "gun.ricochet": {
+   "desc": "a round off stone or steel, singing away",
+   "clips": [
+    {
+     "file": "gun-ricochet/p0t6e0.ogg",
+     "s": 1.3,
+     "rms": 0.0392,
+     "peak": 0.344,
+     "lufs": -23.0
+    },
+    {
+     "file": "gun-ricochet/p1t2e0.ogg",
+     "s": 0.49,
+     "rms": 0.0496,
+     "peak": 0.717,
+     "lufs": -23.0
+    },
+    {
+     "file": "gun-ricochet/p1t0e0.ogg",
+     "s": 0.859,
+     "rms": 0.0402,
+     "peak": 0.2,
+     "lufs": -23.0
+    },
+    {
+     "file": "gun-ricochet/p1t7e0.ogg",
+     "s": 1.3,
+     "rms": 0.0342,
+     "peak": 0.449,
+     "lufs": -23.0
+    },
+    {
+     "file": "gun-ricochet/p1t8e0.ogg",
+     "s": 0.929,
+     "rms": 0.0409,
+     "peak": 0.575,
+     "lufs": -23.0
+    }
+   ]
+  },
+  "heli.over.loop": {
+   "desc": "a helicopter in the distance",
+   "loop": true,
+   "clips": [
+    {
+     "file": "heli-over-loop/p0t5e0.ogg",
+     "s": 2.98,
+     "rms": 0.0578,
+     "peak": 0.373,
+     "lufs": -26.0
+    },
+    {
+     "file": "heli-over-loop/p0t1e1.ogg",
+     "s": 2.98,
+     "rms": 0.0595,
+     "peak": 0.243,
+     "lufs": -26.0
+    }
+   ]
+  },
+  "heli.rotor.loop": {
+   "desc": "the blades of the helicopter one flies",
+   "loop": true,
+   "clips": [
+    {
+     "file": "heli-rotor-loop/p1t13e0.ogg",
+     "s": 3.014,
+     "rms": 0.1728,
+     "peak": 0.756,
+     "lufs": -17.0
+    },
+    {
+     "file": "heli-rotor-loop/p1t1e0.ogg",
+     "s": 3.023,
+     "rms": 0.1497,
+     "peak": 0.841,
+     "lufs": -19.1
+    }
+   ]
+  },
+  "highway.far.loop": {
+   "desc": "a highway some way off",
+   "loop": true,
+   "clips": [
+    {
+     "file": "highway-far-loop/p0t5e1.ogg",
+     "s": 4.987,
+     "rms": 0.0347,
+     "peak": 0.174,
+     "lufs": -29.0
+    },
+    {
+     "file": "highway-far-loop/p1t6e1.ogg",
+     "s": 10.015,
+     "rms": 0.0456,
+     "peak": 0.155,
+     "lufs": -29.0
+    }
+   ]
+  },
+  "hoof.hard": {
+   "desc": "one hoof on a road",
+   "clips": [
+    {
+     "file": "hoof-hard/p2t7e4.ogg",
+     "s": 0.289,
+     "rms": 0.0689,
+     "peak": 0.837,
+     "lufs": -24.0
+    },
+    {
+     "file": "hoof-hard/p2t5e1.ogg",
+     "s": 0.35,
+     "rms": 0.0615,
+     "peak": 0.727,
+     "lufs": -24.0
+    },
+    {
+     "file": "hoof-hard/p0t1e5.ogg",
+     "s": 0.284,
+     "rms": 0.0694,
+     "peak": 0.841,
+     "lufs": -24.6
+    },
+    {
+     "file": "hoof-hard/p2t2e3.ogg",
+     "s": 0.259,
+     "rms": 0.078,
+     "peak": 0.841,
+     "lufs": -24.7
+    },
+    {
+     "file": "hoof-hard/p1t6e4.ogg",
+     "s": 0.069,
+     "rms": 0.0903,
+     "peak": 0.841,
+     "lufs": -29.7
+    },
+    {
+     "file": "hoof-hard/p1t1e2.ogg",
+     "s": 0.064,
+     "rms": 0.1401,
+     "peak": 0.841,
+     "lufs": -26.2
+    },
+    {
+     "file": "hoof-hard/p2t0e2.ogg",
+     "s": 0.179,
+     "rms": 0.1089,
+     "peak": 0.552,
+     "lufs": -24.0
+    },
+    {
+     "file": "hoof-hard/p1t5e0.ogg",
+     "s": 0.069,
+     "rms": 0.172,
+     "peak": 0.658,
+     "lufs": -24.0
+    }
+   ]
+  },
+  "hoof.soft": {
+   "desc": "one hoof on earth or grass",
+   "clips": [
+    {
+     "file": "hoof-soft/p1t1e1.ogg",
+     "s": 0.199,
+     "rms": 0.0693,
+     "peak": 0.788,
+     "lufs": -26.0
+    },
+    {
+     "file": "hoof-soft/p0t0e3.ogg",
+     "s": 0.279,
+     "rms": 0.065,
+     "peak": 0.553,
+     "lufs": -26.0
+    },
+    {
+     "file": "hoof-soft/p1t6e5.ogg",
+     "s": 0.194,
+     "rms": 0.0758,
+     "peak": 0.479,
+     "lufs": -26.0
+    },
+    {
+     "file": "hoof-soft/p1t2e4.ogg",
+     "s": 0.309,
+     "rms": 0.058,
+     "peak": 0.776,
+     "lufs": -26.0
+    },
+    {
+     "file": "hoof-soft/p0t6e1.ogg",
+     "s": 0.174,
+     "rms": 0.0795,
+     "peak": 0.693,
+     "lufs": -26.0
+    },
+    {
+     "file": "hoof-soft/p0t3e5.ogg",
+     "s": 0.229,
+     "rms": 0.0621,
+     "peak": 0.683,
+     "lufs": -26.0
+    },
+    {
+     "file": "hoof-soft/p1t4e5.ogg",
+     "s": 0.4,
+     "rms": 0.0591,
+     "peak": 0.383,
+     "lufs": -26.0
+    },
+    {
+     "file": "hoof-soft/p1t0e1.ogg",
+     "s": 0.179,
+     "rms": 0.0448,
+     "peak": 0.841,
+     "lufs": -27.9
+    }
+   ]
+  },
+  "horn.boat": {
+   "desc": "a boat's horn",
+   "clips": [
+    {
+     "file": "horn-boat/p1t0e1.ogg",
+     "s": 2.214,
+     "rms": 0.1056,
+     "peak": 0.841,
+     "lufs": -15.7
+    },
+    {
+     "file": "horn-boat/p0t9e3.ogg",
+     "s": 0.654,
+     "rms": 0.2145,
+     "peak": 0.841,
+     "lufs": -16.5
+    }
+   ]
+  },
+  "horn.car": {
+   "desc": "a car horn, one press",
+   "clips": [
+    {
+     "file": "horn-car/p1t4e1.ogg",
+     "s": 0.429,
+     "rms": 0.1484,
+     "peak": 0.59,
+     "lufs": -16.0
+    },
+    {
+     "file": "horn-car/p0t2e0.ogg",
+     "s": 1.5,
+     "rms": 0.1545,
+     "peak": 0.461,
+     "lufs": -16.0
+    },
+    {
+     "file": "horn-car/p1t5e1.ogg",
+     "s": 0.459,
+     "rms": 0.1181,
+     "peak": 0.629,
+     "lufs": -16.0
+    }
+   ]
+  },
+  "horn.truck": {
+   "desc": "the air horn of a truck or a bus",
+   "clips": [
+    {
+     "file": "horn-truck/p1t9e3.ogg",
+     "s": 1.249,
+     "rms": 0.1153,
+     "peak": 0.531,
+     "lufs": -14.0
+    },
+    {
+     "file": "horn-truck/p1t6e1.ogg",
+     "s": 0.534,
+     "rms": 0.1353,
+     "peak": 0.841,
+     "lufs": -15.3
+    },
+    {
+     "file": "horn-truck/p0t6e0.ogg",
+     "s": 1.284,
+     "rms": 0.1317,
+     "peak": 0.571,
+     "lufs": -14.0
+    }
+   ]
+  },
+  "horse.call": {
+   "desc": "a horse",
+   "clips": [
+    {
+     "file": "horse-call/p0t1e1.ogg",
+     "s": 0.714,
+     "rms": 0.0629,
+     "peak": 0.344,
+     "lufs": -22.0
+    },
+    {
+     "file": "horse-call/p0t5e0.ogg",
+     "s": 2.734,
+     "rms": 0.0601,
+     "peak": 0.311,
+     "lufs": -22.0
+    },
+    {
+     "file": "horse-call/p0t3e0.ogg",
+     "s": 2.8,
+     "rms": 0.0624,
+     "peak": 0.239,
+     "lufs": -22.0
+    },
+    {
+     "file": "horse-call/p0t6e0.ogg",
+     "s": 2.8,
+     "rms": 0.0498,
+     "peak": 0.306,
+     "lufs": -22.0
+    }
+   ]
+  },
+  "hover.loop": {
+   "desc": "a machine that hovers by no means known: the saucer",
+   "loop": true,
+   "clips": [
+    {
+     "file": "hover-loop/p0t0e0.ogg",
+     "s": 2.003,
+     "rms": 0.1261,
+     "peak": 0.418,
+     "lufs": -22.0
+    },
+    {
+     "file": "hover-loop/p0t4e1.ogg",
+     "s": 1.992,
+     "rms": 0.0867,
+     "peak": 0.331,
+     "lufs": -22.0
+    }
+   ]
+  },
+  "hvac.loop": {
+   "desc": "air conditioning on a roof or behind a shop",
+   "loop": true,
+   "clips": [
+    {
+     "file": "hvac-loop/p0t3e1.ogg",
+     "s": 5.983,
+     "rms": 0.0724,
+     "peak": 0.268,
+     "lufs": -29.0
+    },
+    {
+     "file": "hvac-loop/p1t1e1.ogg",
+     "s": 3.02,
+     "rms": 0.0447,
+     "peak": 0.17,
+     "lufs": -29.0
+    }
+   ]
+  },
+  "melee.hit": {
+   "desc": "a blow that lands",
+   "clips": [
+    {
+     "file": "melee-hit/p0t5e0.ogg",
+     "s": 0.5,
+     "rms": 0.0791,
+     "peak": 0.837,
+     "lufs": -21.0
+    },
+    {
+     "file": "melee-hit/p0t1e0.ogg",
+     "s": 0.5,
+     "rms": 0.0739,
+     "peak": 0.841,
+     "lufs": -21.1
+    },
+    {
+     "file": "melee-hit/p0t11e0.ogg",
+     "s": 0.5,
+     "rms": 0.0694,
+     "peak": 0.418,
+     "lufs": -21.0
+    },
+    {
+     "file": "melee-hit/p1t5e0.ogg",
+     "s": 0.5,
+     "rms": 0.0888,
+     "peak": 0.665,
+     "lufs": -21.0
+    },
+    {
+     "file": "melee-hit/p0t0e0.ogg",
+     "s": 0.319,
+     "rms": 0.0821,
+     "peak": 0.841,
+     "lufs": -22.6
+    },
+    {
+     "file": "melee-hit/p0t2e0.ogg",
+     "s": 0.279,
+     "rms": 0.1192,
+     "peak": 0.615,
+     "lufs": -21.0
+    }
+   ]
+  },
+  "melee.swing": {
+   "desc": "a blow that does not",
+   "clips": [
+    {
+     "file": "melee-swing/p0t8e0.ogg",
+     "s": 0.484,
+     "rms": 0.0659,
+     "peak": 0.26,
+     "lufs": -27.0
+    },
+    {
+     "file": "melee-swing/p1t6e0.ogg",
+     "s": 0.6,
+     "rms": 0.0683,
+     "peak": 0.46,
+     "lufs": -27.0
+    },
+    {
+     "file": "melee-swing/p0t0e0.ogg",
+     "s": 0.6,
+     "rms": 0.0447,
+     "peak": 0.176,
+     "lufs": -27.0
+    },
+    {
+     "file": "melee-swing/p1t8e0.ogg",
+     "s": 0.369,
+     "rms": 0.0505,
+     "peak": 0.316,
+     "lufs": -27.0
+    },
+    {
+     "file": "melee-swing/p0t4e0.ogg",
+     "s": 0.6,
+     "rms": 0.0472,
+     "peak": 0.164,
+     "lufs": -27.0
+    }
+   ]
+  },
+  "missile.fly.loop": {
+   "desc": "a rocket or a missile going by",
+   "loop": true,
+   "clips": [
+    {
+     "file": "missile-fly-loop/p1t9e1.ogg",
+     "s": 1.48,
+     "rms": 0.2394,
+     "peak": 0.818,
+     "lufs": -17.0
+    },
+    {
+     "file": "missile-fly-loop/p1t7e0.ogg",
+     "s": 1.496,
+     "rms": 0.1511,
+     "peak": 0.553,
+     "lufs": -17.0
+    }
+   ]
+  },
   "missile.launch": {
    "desc": "a missile leaving the rail",
    "first": 1,
@@ -637,69 +2376,1898 @@
     }
    ]
   },
-  "tire.skid": {
-   "desc": "a skid that starts and stops: lock-ups, handbrake turns",
+  "night.crickets.loop": {
+   "desc": "crickets on a warm night",
+   "loop": true,
    "clips": [
     {
-     "file": "tire-skid/lotus-pirouette.ogg",
-     "s": 3.25,
-     "rms": 0.1259,
-     "peak": 0.715
-    },
-    {
-     "file": "tire-skid/lotus-oversteer.ogg",
-     "s": 1.55,
-     "rms": 0.1259,
-     "peak": 0.554
-    },
-    {
-     "file": "tire-skid/lotus-correction.ogg",
-     "s": 1.7,
-     "rms": 0.1259,
-     "peak": 0.78
-    },
-    {
-     "file": "tire-skid/subaru-squeal.ogg",
-     "s": 1.8,
-     "rms": 0.1254,
-     "peak": 0.891
-    },
-    {
-     "file": "tire-skid/subaru-scrub.ogg",
-     "s": 1.3,
-     "rms": 0.1259,
-     "peak": 0.747
-    },
-    {
-     "file": "tire-skid/subaru-scrub-inside.ogg",
-     "s": 1.0,
-     "rms": 0.1259,
-     "peak": 0.842
+     "file": "night-crickets-loop/p0t5e0.ogg",
+     "s": 10.0,
+     "rms": 0.0355,
+     "peak": 0.282,
+     "lufs": -28.0
     }
    ]
   },
-  "tire.squeal.loop": {
-   "desc": "light \u2192 heavy squeal loops, crossfaded by slip",
+  "night.frogs.loop": {
+   "desc": "frogs by water on a warm night",
+   "loop": true,
+   "clips": [
+    {
+     "file": "night-frogs-loop/p0t11e0.ogg",
+     "s": 10.027,
+     "rms": 0.0362,
+     "peak": 0.188,
+     "lufs": -28.0
+    },
+    {
+     "file": "night-frogs-loop/p1t10e0.ogg",
+     "s": 10.0,
+     "rms": 0.0278,
+     "peak": 0.217,
+     "lufs": -28.0
+    }
+   ]
+  },
+  "oar.dip": {
+   "desc": "an oar or a paddle going in, and out",
+   "clips": [
+    {
+     "file": "oar-dip/p1t7e3.ogg",
+     "s": 1.3,
+     "rms": 0.0286,
+     "peak": 0.617,
+     "lufs": -26.0
+    },
+    {
+     "file": "oar-dip/p1t1e1.ogg",
+     "s": 1.094,
+     "rms": 0.0373,
+     "peak": 0.283,
+     "lufs": -26.0
+    },
+    {
+     "file": "oar-dip/p0t5e0.ogg",
+     "s": 1.054,
+     "rms": 0.0369,
+     "peak": 0.244,
+     "lufs": -26.0
+    },
+    {
+     "file": "oar-dip/p0t1e2.ogg",
+     "s": 0.859,
+     "rms": 0.0375,
+     "peak": 0.452,
+     "lufs": -26.0
+    },
+    {
+     "file": "oar-dip/p1t2e1.ogg",
+     "s": 0.959,
+     "rms": 0.033,
+     "peak": 0.385,
+     "lufs": -26.0
+    },
+    {
+     "file": "oar-dip/p0t10e1.ogg",
+     "s": 0.769,
+     "rms": 0.0391,
+     "peak": 0.305,
+     "lufs": -26.0
+    }
+   ]
+  },
+  "paw": {
+   "desc": "a paw or a small foot",
+   "clips": [
+    {
+     "file": "paw/p1t5e0.ogg",
+     "s": 0.31,
+     "rms": 0.0254,
+     "peak": 0.289,
+     "lufs": -31.0
+    },
+    {
+     "file": "paw/p2t7e5.ogg",
+     "s": 0.35,
+     "rms": 0.0286,
+     "peak": 0.518,
+     "lufs": -31.0
+    },
+    {
+     "file": "paw/p1t5e4.ogg",
+     "s": 0.289,
+     "rms": 0.0259,
+     "peak": 0.348,
+     "lufs": -31.0
+    }
+   ]
+  },
+  "people.murmur.loop": {
+   "desc": "people about: a crowd too far to make out",
+   "loop": true,
+   "clips": [
+    {
+     "file": "people-murmur-loop/p1t9e1.ogg",
+     "s": 10.017,
+     "rms": 0.0489,
+     "peak": 0.226,
+     "lufs": -30.0
+    },
+    {
+     "file": "people-murmur-loop/p1t5e0.ogg",
+     "s": 9.981,
+     "rms": 0.0506,
+     "peak": 0.327,
+     "lufs": -30.0
+    }
+   ]
+  },
+  "plane.over.loop": {
+   "desc": "an airliner overhead",
+   "loop": true,
+   "clips": [
+    {
+     "file": "plane-over-loop/p1t3e0.ogg",
+     "s": 5.36,
+     "rms": 0.0517,
+     "peak": 0.213,
+     "lufs": -26.0
+    },
+    {
+     "file": "plane-over-loop/p1t5e0.ogg",
+     "s": 3.988,
+     "rms": 0.05,
+     "peak": 0.204,
+     "lufs": -26.0
+    }
+   ]
+  },
+  "prop.over.loop": {
+   "desc": "a small aeroplane overhead",
+   "loop": true,
+   "clips": [
+    {
+     "file": "prop-over-loop/p0t11e1.ogg",
+     "s": 2.99,
+     "rms": 0.0597,
+     "peak": 0.192,
+     "lufs": -26.0
+    },
+    {
+     "file": "prop-over-loop/p0t0e1.ogg",
+     "s": 3.005,
+     "rms": 0.0569,
+     "peak": 0.213,
+     "lufs": -26.0
+    }
+   ]
+  },
+  "rain.ground.loop": {
+   "desc": "rain on the ground, light to heavy",
    "loop": true,
    "ordered": true,
    "clips": [
     {
-     "file": "tire-squeal-loop/squeal-light.ogg",
+     "file": "rain-ground-loop/l0-p0t3e0.ogg",
+     "s": 10.0,
+     "rms": 0.0527,
+     "peak": 0.328,
+     "lufs": -24.0,
+     "level": 0
+    },
+    {
+     "file": "rain-ground-loop/l0-p0t7e0.ogg",
+     "s": 10.0,
+     "rms": 0.0575,
+     "peak": 0.254,
+     "lufs": -24.0,
+     "level": 0
+    },
+    {
+     "file": "rain-ground-loop/l1-p1t5e0.ogg",
+     "s": 10.007,
+     "rms": 0.0588,
+     "peak": 0.831,
+     "lufs": -24.0,
+     "level": 1
+    },
+    {
+     "file": "rain-ground-loop/l1-p1t1e0.ogg",
+     "s": 8.691,
+     "rms": 0.0495,
+     "peak": 0.325,
+     "lufs": -24.0,
+     "level": 1
+    },
+    {
+     "file": "rain-ground-loop/l2-p2t3e0.ogg",
+     "s": 10.028,
+     "rms": 0.0788,
+     "peak": 0.455,
+     "lufs": -24.0,
+     "level": 2
+    },
+    {
+     "file": "rain-ground-loop/l2-p2t2e0.ogg",
+     "s": 10.027,
+     "rms": 0.0725,
+     "peak": 0.679,
+     "lufs": -24.0,
+     "level": 2
+    }
+   ]
+  },
+  "rain.leaves.loop": {
+   "desc": "rain on leaves, under trees",
+   "loop": true,
+   "clips": [
+    {
+     "file": "rain-leaves-loop/p0t5e0.ogg",
+     "s": 10.016,
+     "rms": 0.0445,
+     "peak": 0.386,
+     "lufs": -26.0
+    },
+    {
+     "file": "rain-leaves-loop/p1t6e0.ogg",
+     "s": 10.018,
+     "rms": 0.0409,
+     "peak": 0.841,
+     "lufs": -26.2
+    }
+   ]
+  },
+  "rain.roof.loop": {
+   "desc": "rain on the roof, heard from inside a car, light to heavy",
+   "loop": true,
+   "ordered": true,
+   "clips": [
+    {
+     "file": "rain-roof-loop/l0-p0t2e1.ogg",
+     "s": 4.996,
+     "rms": 0.0559,
+     "peak": 0.841,
+     "lufs": -25.1,
+     "level": 0
+    },
+    {
+     "file": "rain-roof-loop/l0-p0t3e0.ogg",
+     "s": 9.982,
+     "rms": 0.0609,
+     "peak": 0.82,
+     "lufs": -24.0,
+     "level": 0
+    },
+    {
+     "file": "rain-roof-loop/l1-p1t5e1.ogg",
+     "s": 10.0,
+     "rms": 0.0521,
+     "peak": 0.424,
+     "lufs": -24.0,
+     "level": 1
+    },
+    {
+     "file": "rain-roof-loop/l1-p1t4e0.ogg",
+     "s": 9.999,
+     "rms": 0.049,
+     "peak": 0.48,
+     "lufs": -24.0,
+     "level": 1
+    }
+   ]
+  },
+  "rapids.loop": {
+   "desc": "fast white water, a weir",
+   "loop": true,
+   "clips": [
+    {
+     "file": "rapids-loop/p1t3e1.ogg",
+     "s": 10.027,
+     "rms": 0.0647,
+     "peak": 0.312,
+     "lufs": -22.0
+    },
+    {
+     "file": "rapids-loop/p1t5e1.ogg",
+     "s": 10.02,
+     "rms": 0.0647,
+     "peak": 0.321,
+     "lufs": -22.0
+    }
+   ]
+  },
+  "reverse.beep": {
+   "desc": "one beep of a truck going backwards",
+   "clips": [
+    {
+     "file": "reverse-beep/p1t2e2.ogg",
      "s": 0.8,
-     "rms": 0.0794,
-     "peak": 0.37
+     "rms": 0.0443,
+     "peak": 0.345,
+     "lufs": -24.0
     },
     {
-     "file": "tire-squeal-loop/squeal-medium.ogg",
-     "s": 1.2,
-     "rms": 0.0794,
-     "peak": 0.495
+     "file": "reverse-beep/p1t5e3.ogg",
+     "s": 0.384,
+     "rms": 0.069,
+     "peak": 0.206,
+     "lufs": -24.0
+    }
+   ]
+  },
+  "river.loop": {
+   "desc": "a broad river going by",
+   "loop": true,
+   "clips": [
+    {
+     "file": "river-loop/p0t3e1.ogg",
+     "s": 8.34,
+     "rms": 0.036,
+     "peak": 0.283,
+     "lufs": -28.0
     },
     {
-     "file": "tire-squeal-loop/squeal-heavy.ogg",
-     "s": 1.25,
-     "rms": 0.0794,
-     "peak": 0.473
+     "file": "river-loop/p0t6e0.ogg",
+     "s": 10.011,
+     "rms": 0.0366,
+     "peak": 0.168,
+     "lufs": -28.0
+    }
+   ]
+  },
+  "road.asphalt.loop": {
+   "desc": "tyres rolling on dry road, pitched by speed",
+   "loop": true,
+   "clips": [
+    {
+     "file": "road-asphalt-loop/p0t2e0.ogg",
+     "s": 2.671,
+     "rms": 0.0549,
+     "peak": 0.218,
+     "lufs": -26.0
+    },
+    {
+     "file": "road-asphalt-loop/p0t12e1.ogg",
+     "s": 2.0,
+     "rms": 0.0546,
+     "peak": 0.209,
+     "lufs": -26.0
+    }
+   ]
+  },
+  "road.dirt.loop": {
+   "desc": "wheels on a dirt track",
+   "loop": true,
+   "clips": [
+    {
+     "file": "road-dirt-loop/p1t10e0.ogg",
+     "s": 1.991,
+     "rms": 0.045,
+     "peak": 0.331,
+     "lufs": -26.0
+    },
+    {
+     "file": "road-dirt-loop/p0t7e1.ogg",
+     "s": 2.015,
+     "rms": 0.0453,
+     "peak": 0.35,
+     "lufs": -26.0
+    }
+   ]
+  },
+  "road.grass.loop": {
+   "desc": "wheels through grass",
+   "loop": true,
+   "clips": [
+    {
+     "file": "road-grass-loop/p1t11e1.ogg",
+     "s": 1.989,
+     "rms": 0.0326,
+     "peak": 0.215,
+     "lufs": -28.0
+    },
+    {
+     "file": "road-grass-loop/p0t6e0.ogg",
+     "s": 2.0,
+     "rms": 0.0441,
+     "peak": 0.168,
+     "lufs": -28.0
+    }
+   ]
+  },
+  "road.gravel.loop": {
+   "desc": "tyres rolling on gravel",
+   "loop": true,
+   "clips": [
+    {
+     "file": "road-gravel-loop/p1t2e0.ogg",
+     "s": 1.992,
+     "rms": 0.0611,
+     "peak": 0.402,
+     "lufs": -24.0
+    },
+    {
+     "file": "road-gravel-loop/p1t13e0.ogg",
+     "s": 2.006,
+     "rms": 0.0628,
+     "peak": 0.575,
+     "lufs": -24.0
+    }
+   ]
+  },
+  "road.wet.loop": {
+   "desc": "tyres rolling on wet road",
+   "loop": true,
+   "clips": [
+    {
+     "file": "road-wet-loop/p0t13e1.ogg",
+     "s": 2.008,
+     "rms": 0.058,
+     "peak": 0.383,
+     "lufs": -25.0
+    },
+    {
+     "file": "road-wet-loop/p0t3e1.ogg",
+     "s": 1.986,
+     "rms": 0.0592,
+     "peak": 0.211,
+     "lufs": -25.0
+    }
+   ]
+  },
+  "scrape.loop": {
+   "desc": "metal dragged along a wall or a barrier",
+   "loop": true,
+   "clips": [
+    {
+     "file": "scrape-loop/p1t5e1.ogg",
+     "s": 1.52,
+     "rms": 0.0756,
+     "peak": 0.33,
+     "lufs": -20.0
+    },
+    {
+     "file": "scrape-loop/p0t10e0.ogg",
+     "s": 1.515,
+     "rms": 0.097,
+     "peak": 0.412,
+     "lufs": -20.0
+    }
+   ]
+  },
+  "shore.loop": {
+   "desc": "small waves at a lake or a harbour",
+   "loop": true,
+   "clips": [
+    {
+     "file": "shore-loop/p1t1e0.ogg",
+     "s": 8.32,
+     "rms": 0.0523,
+     "peak": 0.374,
+     "lufs": -26.0
+    },
+    {
+     "file": "shore-loop/p0t4e0.ogg",
+     "s": 8.36,
+     "rms": 0.0413,
+     "peak": 0.235,
+     "lufs": -26.0
+    }
+   ]
+  },
+  "signal.walk": {
+   "desc": "a pedestrian crossing's tick",
+   "clips": [
+    {
+     "file": "signal-walk/p1t8e1.ogg",
+     "s": 0.174,
+     "rms": 0.054,
+     "peak": 0.148,
+     "lufs": -29.0
+    },
+    {
+     "file": "signal-walk/p0t0e0.ogg",
+     "s": 0.119,
+     "rms": 0.0619,
+     "peak": 0.173,
+     "lufs": -29.0
+    }
+   ]
+  },
+  "skate.roll.loop": {
+   "desc": "small hard wheels on pavement: a skateboard, skates, a scooter",
+   "loop": true,
+   "clips": [
+    {
+     "file": "skate-roll-loop/p1t5e1.ogg",
+     "s": 2.0,
+     "rms": 0.0571,
+     "peak": 0.565,
+     "lufs": -25.0
+    },
+    {
+     "file": "skate-roll-loop/p1t0e1.ogg",
+     "s": 2.022,
+     "rms": 0.0566,
+     "peak": 0.305,
+     "lufs": -25.0
+    }
+   ]
+  },
+  "sonic.boom": {
+   "desc": "the boom of something faster than sound",
+   "clips": [
+    {
+     "file": "sonic-boom/p1t10e0.ogg",
+     "s": 3.0,
+     "rms": 0.1522,
+     "peak": 0.675,
+     "lufs": -14.0
+    },
+    {
+     "file": "sonic-boom/p0t4e1.ogg",
+     "s": 2.229,
+     "rms": 0.1583,
+     "peak": 0.841,
+     "lufs": -16.8
+    }
+   ]
+  },
+  "splash": {
+   "desc": "something as big as a person falls into water",
+   "clips": [
+    {
+     "file": "splash/p1t6e0.ogg",
+     "s": 2.5,
+     "rms": 0.0528,
+     "peak": 0.547,
+     "lufs": -19.0
+    },
+    {
+     "file": "splash/p0t1e0.ogg",
+     "s": 2.5,
+     "rms": 0.07,
+     "peak": 0.513,
+     "lufs": -19.0
+    },
+    {
+     "file": "splash/p0t0e2.ogg",
+     "s": 0.574,
+     "rms": 0.0755,
+     "peak": 0.544,
+     "lufs": -19.0
+    }
+   ]
+  },
+  "step.concrete": {
+   "desc": "a shoe on pavement or a floor",
+   "clips": [
+    {
+     "file": "step-concrete/p0t0e5.ogg",
+     "s": 0.279,
+     "rms": 0.0378,
+     "peak": 0.841,
+     "lufs": -29.5
+    },
+    {
+     "file": "step-concrete/p1t4e5.ogg",
+     "s": 0.219,
+     "rms": 0.052,
+     "peak": 0.841,
+     "lufs": -26.2
+    },
+    {
+     "file": "step-concrete/p0t2e0.ogg",
+     "s": 0.249,
+     "rms": 0.0803,
+     "peak": 0.714,
+     "lufs": -24.0
+    },
+    {
+     "file": "step-concrete/p1t4e1.ogg",
+     "s": 0.224,
+     "rms": 0.0503,
+     "peak": 0.841,
+     "lufs": -26.8
+    },
+    {
+     "file": "step-concrete/p0t0e2.ogg",
+     "s": 0.249,
+     "rms": 0.054,
+     "peak": 0.841,
+     "lufs": -26.8
+    },
+    {
+     "file": "step-concrete/p1t4e2.ogg",
+     "s": 0.229,
+     "rms": 0.036,
+     "peak": 0.841,
+     "lufs": -28.6
+    },
+    {
+     "file": "step-concrete/p1t4e4.ogg",
+     "s": 0.239,
+     "rms": 0.0504,
+     "peak": 0.841,
+     "lufs": -25.9
+    }
+   ]
+  },
+  "step.dirt": {
+   "desc": "a foot on bare earth or a woodland path",
+   "clips": [
+    {
+     "file": "step-dirt/p1t0e0.ogg",
+     "s": 0.379,
+     "rms": 0.0422,
+     "peak": 0.322,
+     "lufs": -28.0
+    },
+    {
+     "file": "step-dirt/p1t3e2.ogg",
+     "s": 0.294,
+     "rms": 0.0334,
+     "peak": 0.553,
+     "lufs": -28.0
+    },
+    {
+     "file": "step-dirt/p0t0e1.ogg",
+     "s": 0.319,
+     "rms": 0.036,
+     "peak": 0.546,
+     "lufs": -28.0
+    },
+    {
+     "file": "step-dirt/p1t2e2.ogg",
+     "s": 0.494,
+     "rms": 0.0311,
+     "peak": 0.492,
+     "lufs": -28.0
+    },
+    {
+     "file": "step-dirt/p0t1e0.ogg",
+     "s": 0.34,
+     "rms": 0.0401,
+     "peak": 0.604,
+     "lufs": -28.0
+    },
+    {
+     "file": "step-dirt/p1t6e1.ogg",
+     "s": 0.384,
+     "rms": 0.031,
+     "peak": 0.308,
+     "lufs": -28.0
+    },
+    {
+     "file": "step-dirt/p0t3e1.ogg",
+     "s": 0.209,
+     "rms": 0.0395,
+     "peak": 0.841,
+     "lufs": -29.4
+    },
+    {
+     "file": "step-dirt/p1t4e3.ogg",
+     "s": 0.554,
+     "rms": 0.0251,
+     "peak": 0.604,
+     "lufs": -28.0
+    }
+   ]
+  },
+  "step.grass": {
+   "desc": "a foot in grass",
+   "clips": [
+    {
+     "file": "step-grass/p0t1e0.ogg",
+     "s": 0.419,
+     "rms": 0.0307,
+     "peak": 0.617,
+     "lufs": -27.0
+    },
+    {
+     "file": "step-grass/p0t5e2.ogg",
+     "s": 0.409,
+     "rms": 0.0331,
+     "peak": 0.788,
+     "lufs": -27.0
+    },
+    {
+     "file": "step-grass/p1t1e1.ogg",
+     "s": 0.299,
+     "rms": 0.0445,
+     "peak": 0.546,
+     "lufs": -27.0
+    },
+    {
+     "file": "step-grass/p1t3e0.ogg",
+     "s": 0.319,
+     "rms": 0.0342,
+     "peak": 0.251,
+     "lufs": -27.0
+    },
+    {
+     "file": "step-grass/p1t0e3.ogg",
+     "s": 0.319,
+     "rms": 0.0457,
+     "peak": 0.565,
+     "lufs": -27.0
+    },
+    {
+     "file": "step-grass/p0t2e3.ogg",
+     "s": 0.229,
+     "rms": 0.0598,
+     "peak": 0.498,
+     "lufs": -27.0
+    },
+    {
+     "file": "step-grass/p0t3e0.ogg",
+     "s": 0.21,
+     "rms": 0.0463,
+     "peak": 0.369,
+     "lufs": -27.0
+    },
+    {
+     "file": "step-grass/p1t2e2.ogg",
+     "s": 0.294,
+     "rms": 0.0371,
+     "peak": 0.601,
+     "lufs": -27.0
+    }
+   ]
+  },
+  "step.gravel": {
+   "desc": "a foot on gravel or a stony path",
+   "clips": [
+    {
+     "file": "step-gravel/p1t1e0.ogg",
+     "s": 0.329,
+     "rms": 0.05,
+     "peak": 0.768,
+     "lufs": -25.0
+    },
+    {
+     "file": "step-gravel/p0t7e3.ogg",
+     "s": 0.489,
+     "rms": 0.0387,
+     "peak": 0.514,
+     "lufs": -25.0
+    },
+    {
+     "file": "step-gravel/p0t1e1.ogg",
+     "s": 0.474,
+     "rms": 0.0372,
+     "peak": 0.635,
+     "lufs": -25.0
+    },
+    {
+     "file": "step-gravel/p0t2e2.ogg",
+     "s": 0.324,
+     "rms": 0.0528,
+     "peak": 0.841,
+     "lufs": -25.6
+    },
+    {
+     "file": "step-gravel/p1t7e1.ogg",
+     "s": 0.454,
+     "rms": 0.0443,
+     "peak": 0.379,
+     "lufs": -25.0
+    },
+    {
+     "file": "step-gravel/p1t3e1.ogg",
+     "s": 0.299,
+     "rms": 0.0536,
+     "peak": 0.505,
+     "lufs": -25.0
+    },
+    {
+     "file": "step-gravel/p0t0e0.ogg",
+     "s": 0.444,
+     "rms": 0.0471,
+     "peak": 0.666,
+     "lufs": -25.0
+    },
+    {
+     "file": "step-gravel/p1t5e3.ogg",
+     "s": 0.389,
+     "rms": 0.0311,
+     "peak": 0.841,
+     "lufs": -28.0
+    }
+   ]
+  },
+  "step.leaves": {
+   "desc": "a foot in fallen leaves",
+   "clips": [
+    {
+     "file": "step-leaves/p0t2e0.ogg",
+     "s": 0.465,
+     "rms": 0.0324,
+     "peak": 0.234,
+     "lufs": -27.0
+    },
+    {
+     "file": "step-leaves/p1t0e1.ogg",
+     "s": 0.539,
+     "rms": 0.0282,
+     "peak": 0.261,
+     "lufs": -27.0
+    },
+    {
+     "file": "step-leaves/p1t5e3.ogg",
+     "s": 0.469,
+     "rms": 0.0302,
+     "peak": 0.232,
+     "lufs": -27.0
+    },
+    {
+     "file": "step-leaves/p0t7e1.ogg",
+     "s": 0.354,
+     "rms": 0.0356,
+     "peak": 0.242,
+     "lufs": -27.0
+    },
+    {
+     "file": "step-leaves/p1t4e3.ogg",
+     "s": 0.224,
+     "rms": 0.0431,
+     "peak": 0.285,
+     "lufs": -27.0
+    },
+    {
+     "file": "step-leaves/p0t0e3.ogg",
+     "s": 0.494,
+     "rms": 0.0288,
+     "peak": 0.28,
+     "lufs": -27.0
+    },
+    {
+     "file": "step-leaves/p0t6e2.ogg",
+     "s": 0.314,
+     "rms": 0.037,
+     "peak": 0.841,
+     "lufs": -27.2
+    },
+    {
+     "file": "step-leaves/p1t1e1.ogg",
+     "s": 0.344,
+     "rms": 0.0529,
+     "peak": 0.446,
+     "lufs": -27.0
+    }
+   ]
+  },
+  "step.sand": {
+   "desc": "a foot in sand",
+   "clips": [
+    {
+     "file": "step-sand/p1t0e2.ogg",
+     "s": 0.224,
+     "rms": 0.0442,
+     "peak": 0.535,
+     "lufs": -29.0
+    },
+    {
+     "file": "step-sand/p1t6e2.ogg",
+     "s": 0.269,
+     "rms": 0.0304,
+     "peak": 0.349,
+     "lufs": -29.0
+    },
+    {
+     "file": "step-sand/p1t4e2.ogg",
+     "s": 0.6,
+     "rms": 0.026,
+     "peak": 0.239,
+     "lufs": -29.0
+    },
+    {
+     "file": "step-sand/p0t4e2.ogg",
+     "s": 0.249,
+     "rms": 0.042,
+     "peak": 0.539,
+     "lufs": -29.0
+    },
+    {
+     "file": "step-sand/p0t1e0.ogg",
+     "s": 0.239,
+     "rms": 0.0374,
+     "peak": 0.321,
+     "lufs": -29.0
+    },
+    {
+     "file": "step-sand/p1t3e0.ogg",
+     "s": 0.334,
+     "rms": 0.0407,
+     "peak": 0.308,
+     "lufs": -29.0
+    },
+    {
+     "file": "step-sand/p1t6e1.ogg",
+     "s": 0.424,
+     "rms": 0.0241,
+     "peak": 0.428,
+     "lufs": -29.0
+    },
+    {
+     "file": "step-sand/p0t4e0.ogg",
+     "s": 0.259,
+     "rms": 0.0406,
+     "peak": 0.441,
+     "lufs": -29.0
+    }
+   ]
+  },
+  "step.snow": {
+   "desc": "a foot in snow",
+   "clips": [
+    {
+     "file": "step-snow/p0t0e1.ogg",
+     "s": 0.289,
+     "rms": 0.0593,
+     "peak": 0.521,
+     "lufs": -26.0
+    },
+    {
+     "file": "step-snow/p0t2e1.ogg",
+     "s": 0.334,
+     "rms": 0.0491,
+     "peak": 0.247,
+     "lufs": -26.0
+    },
+    {
+     "file": "step-snow/p1t4e1.ogg",
+     "s": 0.254,
+     "rms": 0.0886,
+     "peak": 0.577,
+     "lufs": -26.0
+    },
+    {
+     "file": "step-snow/p1t3e3.ogg",
+     "s": 0.359,
+     "rms": 0.0564,
+     "peak": 0.712,
+     "lufs": -26.0
+    },
+    {
+     "file": "step-snow/p0t4e0.ogg",
+     "s": 0.394,
+     "rms": 0.0446,
+     "peak": 0.307,
+     "lufs": -26.0
+    },
+    {
+     "file": "step-snow/p1t2e3.ogg",
+     "s": 0.354,
+     "rms": 0.0393,
+     "peak": 0.352,
+     "lufs": -26.0
+    },
+    {
+     "file": "step-snow/p1t7e1.ogg",
+     "s": 0.6,
+     "rms": 0.0448,
+     "peak": 0.332,
+     "lufs": -26.0
+    },
+    {
+     "file": "step-snow/p0t3e3.ogg",
+     "s": 0.279,
+     "rms": 0.0598,
+     "peak": 0.577,
+     "lufs": -26.0
+    }
+   ]
+  },
+  "step.wade": {
+   "desc": "a leg through shallow water",
+   "clips": [
+    {
+     "file": "step-wade/p0t0e1.ogg",
+     "s": 1.0,
+     "rms": 0.0379,
+     "peak": 0.445,
+     "lufs": -25.0
+    },
+    {
+     "file": "step-wade/p0t2e1.ogg",
+     "s": 1.0,
+     "rms": 0.0432,
+     "peak": 0.33,
+     "lufs": -25.0
+    },
+    {
+     "file": "step-wade/p1t1e2.ogg",
+     "s": 0.554,
+     "rms": 0.0434,
+     "peak": 0.369,
+     "lufs": -25.0
+    },
+    {
+     "file": "step-wade/p0t6e0.ogg",
+     "s": 0.79,
+     "rms": 0.0448,
+     "peak": 0.296,
+     "lufs": -25.0
+    },
+    {
+     "file": "step-wade/p0t2e4.ogg",
+     "s": 1.0,
+     "rms": 0.041,
+     "peak": 0.35,
+     "lufs": -25.0
+    },
+    {
+     "file": "step-wade/p0t2e0.ogg",
+     "s": 1.0,
+     "rms": 0.0439,
+     "peak": 0.312,
+     "lufs": -25.0
+    }
+   ]
+  },
+  "step.wet": {
+   "desc": "a foot on wet pavement or in a puddle",
+   "clips": [
+    {
+     "file": "step-wet/p0t7e0.ogg",
+     "s": 0.579,
+     "rms": 0.0345,
+     "peak": 0.433,
+     "lufs": -26.0
+    },
+    {
+     "file": "step-wet/p0t5e1.ogg",
+     "s": 0.394,
+     "rms": 0.046,
+     "peak": 0.442,
+     "lufs": -26.0
+    },
+    {
+     "file": "step-wet/p0t2e1.ogg",
+     "s": 0.194,
+     "rms": 0.053,
+     "peak": 0.549,
+     "lufs": -26.0
+    },
+    {
+     "file": "step-wet/p0t7e1.ogg",
+     "s": 0.504,
+     "rms": 0.0402,
+     "peak": 0.431,
+     "lufs": -26.0
+    },
+    {
+     "file": "step-wet/p0t5e3.ogg",
+     "s": 0.274,
+     "rms": 0.0565,
+     "peak": 0.381,
+     "lufs": -26.0
+    }
+   ]
+  },
+  "step.wood": {
+   "desc": "a foot on boards: a porch, a dock, a floor",
+   "clips": [
+    {
+     "file": "step-wood/p2t4e1.ogg",
+     "s": 0.424,
+     "rms": 0.0756,
+     "peak": 0.776,
+     "lufs": -25.0
+    },
+    {
+     "file": "step-wood/p1t6e0.ogg",
+     "s": 0.279,
+     "rms": 0.068,
+     "peak": 0.841,
+     "lufs": -25.6
+    },
+    {
+     "file": "step-wood/p2t6e0.ogg",
+     "s": 0.264,
+     "rms": 0.0611,
+     "peak": 0.841,
+     "lufs": -29.1
+    },
+    {
+     "file": "step-wood/p0t7e1.ogg",
+     "s": 0.314,
+     "rms": 0.0691,
+     "peak": 0.442,
+     "lufs": -25.0
+    },
+    {
+     "file": "step-wood/p2t4e0.ogg",
+     "s": 0.369,
+     "rms": 0.0863,
+     "peak": 0.701,
+     "lufs": -25.0
+    },
+    {
+     "file": "step-wood/p0t7e3.ogg",
+     "s": 0.319,
+     "rms": 0.0644,
+     "peak": 0.642,
+     "lufs": -25.0
+    }
+   ]
+  },
+  "stream.loop": {
+   "desc": "a brook over stones",
+   "loop": true,
+   "clips": [
+    {
+     "file": "stream-loop/p0t5e0.ogg",
+     "s": 8.66,
+     "rms": 0.043,
+     "peak": 0.441,
+     "lufs": -25.0
+    },
+    {
+     "file": "stream-loop/p0t1e0.ogg",
+     "s": 8.68,
+     "rms": 0.0441,
+     "peak": 0.462,
+     "lufs": -25.0
+    }
+   ]
+  },
+  "surf.loop": {
+   "desc": "the sea on a beach",
+   "loop": true,
+   "clips": [
+    {
+     "file": "surf-loop/p0t8e0.ogg",
+     "s": 12.018,
+     "rms": 0.0757,
+     "peak": 0.408,
+     "lufs": -23.0
+    },
+    {
+     "file": "surf-loop/p0t6e0.ogg",
+     "s": 10.33,
+     "rms": 0.0668,
+     "peak": 0.354,
+     "lufs": -23.0
+    }
+   ]
+  },
+  "swim.stroke": {
+   "desc": "an arm through the water",
+   "clips": [
+    {
+     "file": "swim-stroke/p1t1e2.ogg",
+     "s": 1.009,
+     "rms": 0.0393,
+     "peak": 0.615,
+     "lufs": -25.0
+    },
+    {
+     "file": "swim-stroke/p0t3e4.ogg",
+     "s": 1.6,
+     "rms": 0.0398,
+     "peak": 0.25,
+     "lufs": -25.0
+    },
+    {
+     "file": "swim-stroke/p0t5e3.ogg",
+     "s": 1.229,
+     "rms": 0.0316,
+     "peak": 0.361,
+     "lufs": -25.0
+    },
+    {
+     "file": "swim-stroke/p0t1e2.ogg",
+     "s": 1.314,
+     "rms": 0.0367,
+     "peak": 0.448,
+     "lufs": -25.0
+    },
+    {
+     "file": "swim-stroke/p1t5e4.ogg",
+     "s": 1.359,
+     "rms": 0.04,
+     "peak": 0.425,
+     "lufs": -25.0
+    },
+    {
+     "file": "swim-stroke/p1t0e1.ogg",
+     "s": 1.109,
+     "rms": 0.0245,
+     "peak": 0.728,
+     "lufs": -25.0
+    }
+   ]
+  },
+  "thunder.far": {
+   "desc": "thunder a long way off: a roll and no crack",
+   "clips": [
+    {
+     "file": "thunder-far/p1t4e0.ogg",
+     "s": 6.949,
+     "rms": 0.052,
+     "peak": 0.39,
+     "lufs": -20.0
+    },
+    {
+     "file": "thunder-far/p0t3e0.ogg",
+     "s": 5.774,
+     "rms": 0.0528,
+     "peak": 0.737,
+     "lufs": -20.0
+    },
+    {
+     "file": "thunder-far/p0t6e0.ogg",
+     "s": 8.474,
+     "rms": 0.0516,
+     "peak": 0.41,
+     "lufs": -20.0
+    },
+    {
+     "file": "thunder-far/p0t1e0.ogg",
+     "s": 6.439,
+     "rms": 0.058,
+     "peak": 0.452,
+     "lufs": -20.0
+    }
+   ]
+  },
+  "thunder.near": {
+   "desc": "lightning close by: the crack and what rolls after it",
+   "clips": [
+    {
+     "file": "thunder-near/p0t5e0.ogg",
+     "s": 7.674,
+     "rms": 0.048,
+     "peak": 0.841,
+     "lufs": -17.3
+    },
+    {
+     "file": "thunder-near/p1t8e0.ogg",
+     "s": 6.424,
+     "rms": 0.0813,
+     "peak": 0.841,
+     "lufs": -15.5
+    },
+    {
+     "file": "thunder-near/p0t0e0.ogg",
+     "s": 6.884,
+     "rms": 0.0827,
+     "peak": 0.841,
+     "lufs": -14.4
+    },
+    {
+     "file": "thunder-near/p1t7e0.ogg",
+     "s": 6.994,
+     "rms": 0.1142,
+     "peak": 0.761,
+     "lufs": -13.0
+    }
+   ]
+  },
+  "tire.chirp": {
+   "desc": "a short chirp: a gear change, a touch of the throttle, a wheel landing",
+   "clips": [
+    {
+     "file": "tire-chirp/p0t14e0.ogg",
+     "s": 0.574,
+     "rms": 0.0604,
+     "peak": 0.292,
+     "lufs": -20.0
+    },
+    {
+     "file": "tire-chirp/p1t3e1.ogg",
+     "s": 0.7,
+     "rms": 0.0744,
+     "peak": 0.339,
+     "lufs": -20.0
+    },
+    {
+     "file": "tire-chirp/p1t10e0.ogg",
+     "s": 0.7,
+     "rms": 0.0613,
+     "peak": 0.338,
+     "lufs": -20.0
+    },
+    {
+     "file": "tire-chirp/p1t12e0.ogg",
+     "s": 0.7,
+     "rms": 0.0806,
+     "peak": 0.358,
+     "lufs": -20.0
+    },
+    {
+     "file": "tire-chirp/p1t18e0.ogg",
+     "s": 0.7,
+     "rms": 0.0838,
+     "peak": 0.496,
+     "lufs": -20.0
+    },
+    {
+     "file": "tire-chirp/p0t14e2.ogg",
+     "s": 0.664,
+     "rms": 0.0578,
+     "peak": 0.479,
+     "lufs": -20.0
+    }
+   ]
+  },
+  "tire.chirp.moto": {
+   "desc": "a motorcycle tyre chirping: thinner and higher than a car",
+   "clips": [
+    {
+     "file": "tire-chirp-moto/p0t1e2.ogg",
+     "s": 0.404,
+     "rms": 0.0815,
+     "peak": 0.432,
+     "lufs": -21.0
+    },
+    {
+     "file": "tire-chirp-moto/p1t3e4.ogg",
+     "s": 0.264,
+     "rms": 0.094,
+     "peak": 0.707,
+     "lufs": -21.0
+    },
+    {
+     "file": "tire-chirp-moto/p1t8e2.ogg",
+     "s": 0.6,
+     "rms": 0.0694,
+     "peak": 0.308,
+     "lufs": -21.0
+    },
+    {
+     "file": "tire-chirp-moto/p1t9e1.ogg",
+     "s": 0.189,
+     "rms": 0.1095,
+     "peak": 0.565,
+     "lufs": -21.0
+    }
+   ]
+  },
+  "tire.dirt.loop": {
+   "desc": "sliding on dirt: a dry scrape and rattle",
+   "loop": true,
+   "clips": [
+    {
+     "file": "tire-dirt-loop/p1t9e0.ogg",
+     "s": 3.32,
+     "rms": 0.0671,
+     "peak": 0.309,
+     "lufs": -22.0
+    },
+    {
+     "file": "tire-dirt-loop/p0t8e0.ogg",
+     "s": 2.506,
+     "rms": 0.0812,
+     "peak": 0.499,
+     "lufs": -22.0
+    },
+    {
+     "file": "tire-dirt-loop/p0t12e1.ogg",
+     "s": 2.521,
+     "rms": 0.0751,
+     "peak": 0.357,
+     "lufs": -22.0
+    }
+   ]
+  },
+  "tire.grass.loop": {
+   "desc": "sliding on grass: tearing turf, damp and soft",
+   "loop": true,
+   "clips": [
+    {
+     "file": "tire-grass-loop/p1t12e1.ogg",
+     "s": 2.492,
+     "rms": 0.0618,
+     "peak": 0.599,
+     "lufs": -24.0
+    },
+    {
+     "file": "tire-grass-loop/p1t1e0.ogg",
+     "s": 2.492,
+     "rms": 0.0578,
+     "peak": 0.337,
+     "lufs": -24.0
+    },
+    {
+     "file": "tire-grass-loop/p1t11e0.ogg",
+     "s": 2.48,
+     "rms": 0.0478,
+     "peak": 0.538,
+     "lufs": -24.0
+    }
+   ]
+  },
+  "tire.gravel.loop": {
+   "desc": "sliding on gravel: stones thrown and ploughed",
+   "loop": true,
+   "clips": [
+    {
+     "file": "tire-gravel-loop/p0t10e0.ogg",
+     "s": 2.527,
+     "rms": 0.0851,
+     "peak": 0.841,
+     "lufs": -20.8
+    },
+    {
+     "file": "tire-gravel-loop/p1t11e0.ogg",
+     "s": 2.52,
+     "rms": 0.0953,
+     "peak": 0.707,
+     "lufs": -20.0
+    },
+    {
+     "file": "tire-gravel-loop/p1t2e0.ogg",
+     "s": 3.323,
+     "rms": 0.0908,
+     "peak": 0.791,
+     "lufs": -20.0
+    }
+   ]
+  },
+  "tire.howl.loop": {
+   "desc": "a long drift: all four sliding, howling",
+   "loop": true,
+   "clips": [
+    {
+     "file": "tire-howl-loop/p0t4e1.ogg",
+     "s": 2.015,
+     "rms": 0.1043,
+     "peak": 0.466,
+     "lufs": -19.0
+    },
+    {
+     "file": "tire-howl-loop/p0t21e0.ogg",
+     "s": 2.025,
+     "rms": 0.1061,
+     "peak": 0.43,
+     "lufs": -19.0
+    },
+    {
+     "file": "tire-howl-loop/p1t19e0.ogg",
+     "s": 2.004,
+     "rms": 0.0928,
+     "peak": 0.375,
+     "lufs": -19.0
+    }
+   ]
+  },
+  "tire.lock.loop": {
+   "desc": "wheels locked under the brakes, sliding straight on",
+   "loop": true,
+   "clips": [
+    {
+     "file": "tire-lock-loop/p0t5e0.ogg",
+     "s": 1.789,
+     "rms": 0.0943,
+     "peak": 0.371,
+     "lufs": -19.0
+    },
+    {
+     "file": "tire-lock-loop/p1t9e0.ogg",
+     "s": 1.795,
+     "rms": 0.0955,
+     "peak": 0.662,
+     "lufs": -19.0
+    },
+    {
+     "file": "tire-lock-loop/p1t1e0.ogg",
+     "s": 1.787,
+     "rms": 0.0896,
+     "peak": 0.39,
+     "lufs": -19.0
+    }
+   ]
+  },
+  "tire.skid": {
+   "desc": "a skid that starts and stops: a lock-up, a handbrake turn",
+   "clips": [
+    {
+     "file": "tire-skid/p0t0e1.ogg",
+     "s": 2.6,
+     "rms": 0.0474,
+     "peak": 0.434,
+     "lufs": -18.0
+    },
+    {
+     "file": "tire-skid/p1t17e1.ogg",
+     "s": 1.599,
+     "rms": 0.0709,
+     "peak": 0.575,
+     "lufs": -18.0
+    },
+    {
+     "file": "tire-skid/p0t8e0.ogg",
+     "s": 1.029,
+     "rms": 0.0744,
+     "peak": 0.778,
+     "lufs": -18.0
+    },
+    {
+     "file": "tire-skid/p1t9e0.ogg",
+     "s": 1.504,
+     "rms": 0.0685,
+     "peak": 0.386,
+     "lufs": -18.0
+    },
+    {
+     "file": "tire-skid/p0t16e0.ogg",
+     "s": 2.6,
+     "rms": 0.0678,
+     "peak": 0.841,
+     "lufs": -20.4
+    },
+    {
+     "file": "tire-skid/p0t15e0.ogg",
+     "s": 2.6,
+     "rms": 0.0597,
+     "peak": 0.524,
+     "lufs": -18.0
+    }
+   ]
+  },
+  "tire.spin.loop": {
+   "desc": "wheelspin and burnouts: rubber turning faster than the road goes by",
+   "loop": true,
+   "clips": [
+    {
+     "file": "tire-spin-loop/p3t12e0.ogg",
+     "s": 3.361,
+     "rms": 0.0999,
+     "peak": 0.458,
+     "lufs": -19.0
+    },
+    {
+     "file": "tire-spin-loop/p3t11e1.ogg",
+     "s": 2.006,
+     "rms": 0.103,
+     "peak": 0.466,
+     "lufs": -19.0
+    },
+    {
+     "file": "tire-spin-loop/p3t23e0.ogg",
+     "s": 2.016,
+     "rms": 0.1104,
+     "peak": 0.372,
+     "lufs": -19.0
+    }
+   ]
+  },
+  "tire.squeal.loop": {
+   "desc": "sliding sideways on dry road: three levels from a light squeal to a heavy one, several takes of each",
+   "loop": true,
+   "ordered": true,
+   "clips": [
+    {
+     "file": "tire-squeal-loop/l0-p0t12e1.ogg",
+     "s": 1.98,
+     "rms": 0.0974,
+     "peak": 0.36,
+     "lufs": -20.0,
+     "level": 0
+    },
+    {
+     "file": "tire-squeal-loop/l0-p0t20e0.ogg",
+     "s": 2.021,
+     "rms": 0.0994,
+     "peak": 0.337,
+     "lufs": -20.0,
+     "level": 0
+    },
+    {
+     "file": "tire-squeal-loop/l1-p1t5e0.ogg",
+     "s": 2.017,
+     "rms": 0.0883,
+     "peak": 0.347,
+     "lufs": -20.0,
+     "level": 1
+    },
+    {
+     "file": "tire-squeal-loop/l1-p1t21e0.ogg",
+     "s": 1.992,
+     "rms": 0.0907,
+     "peak": 0.349,
+     "lufs": -20.0,
+     "level": 1
+    },
+    {
+     "file": "tire-squeal-loop/l1-p1t29e0.ogg",
+     "s": 1.991,
+     "rms": 0.093,
+     "peak": 0.399,
+     "lufs": -20.0,
+     "level": 1
+    },
+    {
+     "file": "tire-squeal-loop/l2-p3t10e0.ogg",
+     "s": 1.982,
+     "rms": 0.0914,
+     "peak": 0.397,
+     "lufs": -20.0,
+     "level": 2
+    },
+    {
+     "file": "tire-squeal-loop/l2-p3t9e0.ogg",
+     "s": 2.001,
+     "rms": 0.089,
+     "peak": 0.339,
+     "lufs": -20.0,
+     "level": 2
+    }
+   ]
+  },
+  "tire.truck.loop": {
+   "desc": "a heavy truck or bus scrubbing its tyres: lower and rougher than a car",
+   "loop": true,
+   "clips": [
+    {
+     "file": "tire-truck-loop/p1t15e1.ogg",
+     "s": 1.518,
+     "rms": 0.0956,
+     "peak": 0.47,
+     "lufs": -19.0
+    },
+    {
+     "file": "tire-truck-loop/p1t7e0.ogg",
+     "s": 1.516,
+     "rms": 0.113,
+     "peak": 0.39,
+     "lufs": -19.0
+    },
+    {
+     "file": "tire-truck-loop/p1t8e1.ogg",
+     "s": 1.526,
+     "rms": 0.0956,
+     "peak": 0.365,
+     "lufs": -19.0
+    }
+   ]
+  },
+  "tire.wet.loop": {
+   "desc": "sliding on wet road: hiss and spray, hardly any squeal",
+   "loop": true,
+   "clips": [
+    {
+     "file": "tire-wet-loop/p0t1e0.ogg",
+     "s": 2.486,
+     "rms": 0.0711,
+     "peak": 0.31,
+     "lufs": -22.0
+    },
+    {
+     "file": "tire-wet-loop/p0t3e0.ogg",
+     "s": 2.482,
+     "rms": 0.0741,
+     "peak": 0.282,
+     "lufs": -22.0
+    },
+    {
+     "file": "tire-wet-loop/p0t9e1.ogg",
+     "s": 2.491,
+     "rms": 0.0728,
+     "peak": 0.318,
+     "lufs": -22.0
+    }
+   ]
+  },
+  "train.horn": {
+   "desc": "a train's horn a long way off",
+   "clips": [
+    {
+     "file": "train-horn/p0t6e0.ogg",
+     "s": 3.029,
+     "rms": 0.0294,
+     "peak": 0.209,
+     "lufs": -27.0
+    },
+    {
+     "file": "train-horn/p0t4e0.ogg",
+     "s": 3.654,
+     "rms": 0.0288,
+     "peak": 0.099,
+     "lufs": -27.0
+    }
+   ]
+  },
+  "wind.bare.loop": {
+   "desc": "wind in bare winter branches, light to strong",
+   "loop": true,
+   "ordered": true,
+   "clips": [
+    {
+     "file": "wind-bare-loop/l0-p0t1e0.ogg",
+     "s": 6.647,
+     "rms": 0.0352,
+     "peak": 0.193,
+     "lufs": -27.0,
+     "level": 0
+    },
+    {
+     "file": "wind-bare-loop/l0-p0t2e1.ogg",
+     "s": 4.989,
+     "rms": 0.0364,
+     "peak": 0.169,
+     "lufs": -27.0,
+     "level": 0
+    },
+    {
+     "file": "wind-bare-loop/l1-p1t7e0.ogg",
+     "s": 5.027,
+     "rms": 0.0438,
+     "peak": 0.219,
+     "lufs": -27.0,
+     "level": 1
+    },
+    {
+     "file": "wind-bare-loop/l1-p1t1e0.ogg",
+     "s": 5.023,
+     "rms": 0.0463,
+     "peak": 0.242,
+     "lufs": -27.0,
+     "level": 1
+    }
+   ]
+  },
+  "wind.car.loop": {
+   "desc": "the air going by a car at speed, or by anybody falling",
+   "loop": true,
+   "clips": [
+    {
+     "file": "wind-car-loop/p1t2e0.ogg",
+     "s": 4.0,
+     "rms": 0.0595,
+     "peak": 0.225,
+     "lufs": -26.0
+    },
+    {
+     "file": "wind-car-loop/p0t8e0.ogg",
+     "s": 3.982,
+     "rms": 0.0678,
+     "peak": 0.231,
+     "lufs": -26.0
+    }
+   ]
+  },
+  "wind.open.loop": {
+   "desc": "wind over open ground, a breeze to a gale",
+   "loop": true,
+   "ordered": true,
+   "clips": [
+    {
+     "file": "wind-open-loop/l0-p0t1e0.ogg",
+     "s": 8.347,
+     "rms": 0.0462,
+     "peak": 0.345,
+     "lufs": -27.0,
+     "level": 0
+    },
+    {
+     "file": "wind-open-loop/l0-p0t0e1.ogg",
+     "s": 4.995,
+     "rms": 0.0453,
+     "peak": 0.216,
+     "lufs": -27.0,
+     "level": 0
+    },
+    {
+     "file": "wind-open-loop/l1-p1t1e0.ogg",
+     "s": 8.32,
+     "rms": 0.0439,
+     "peak": 0.198,
+     "lufs": -27.0,
+     "level": 1
+    },
+    {
+     "file": "wind-open-loop/l1-p1t7e1.ogg",
+     "s": 5.012,
+     "rms": 0.0564,
+     "peak": 0.259,
+     "lufs": -27.0,
+     "level": 1
+    }
+   ]
+  },
+  "wind.trees.loop": {
+   "desc": "wind in leaves, a breeze to a gale",
+   "loop": true,
+   "ordered": true,
+   "clips": [
+    {
+     "file": "wind-trees-loop/l0-p0t0e0.ogg",
+     "s": 10.028,
+     "rms": 0.0535,
+     "peak": 0.301,
+     "lufs": -26.0,
+     "level": 0
+    },
+    {
+     "file": "wind-trees-loop/l0-p0t6e0.ogg",
+     "s": 7.315,
+     "rms": 0.0768,
+     "peak": 0.686,
+     "lufs": -26.0,
+     "level": 0
+    },
+    {
+     "file": "wind-trees-loop/l1-p1t7e1.ogg",
+     "s": 5.983,
+     "rms": 0.0525,
+     "peak": 0.239,
+     "lufs": -26.0,
+     "level": 1
+    },
+    {
+     "file": "wind-trees-loop/l1-p1t5e1.ogg",
+     "s": 8.682,
+     "rms": 0.0594,
+     "peak": 0.248,
+     "lufs": -26.0,
+     "level": 1
+    },
+    {
+     "file": "wind-trees-loop/l2-p2t4e0.ogg",
+     "s": 8.675,
+     "rms": 0.0541,
+     "peak": 0.226,
+     "lufs": -26.0,
+     "level": 2
+    },
+    {
+     "file": "wind-trees-loop/l2-p2t6e0.ogg",
+     "s": 8.687,
+     "rms": 0.0558,
+     "peak": 0.24,
+     "lufs": -26.0,
+     "level": 2
+    }
+   ]
+  },
+  "wing.flap": {
+   "desc": "one beat of big wings",
+   "clips": [
+    {
+     "file": "wing-flap/p0t1e0.ogg",
+     "s": 0.349,
+     "rms": 0.0774,
+     "peak": 0.811,
+     "lufs": -24.0
+    },
+    {
+     "file": "wing-flap/p0t6e2.ogg",
+     "s": 0.304,
+     "rms": 0.0547,
+     "peak": 0.841,
+     "lufs": -27.0
+    },
+    {
+     "file": "wing-flap/p0t4e5.ogg",
+     "s": 0.294,
+     "rms": 0.0807,
+     "peak": 0.529,
+     "lufs": -24.0
+    },
+    {
+     "file": "wing-flap/p0t0e0.ogg",
+     "s": 0.379,
+     "rms": 0.0657,
+     "peak": 0.828,
+     "lufs": -24.0
+    },
+    {
+     "file": "wing-flap/p0t2e2.ogg",
+     "s": 0.449,
+     "rms": 0.0606,
+     "peak": 0.517,
+     "lufs": -24.0
+    },
+    {
+     "file": "wing-flap/p0t5e0.ogg",
+     "s": 0.389,
+     "rms": 0.0675,
+     "peak": 0.767,
+     "lufs": -24.0
     }
    ]
   }

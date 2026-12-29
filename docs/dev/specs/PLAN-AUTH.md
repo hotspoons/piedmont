@@ -1,6 +1,7 @@
 # Plan: accounts, roles and per-user worlds in the world editor
 
-Status: **plan, not started** (2026-10-10). To be executed later, in lanes, by agents or by hand.
+Status: **the first part is built** (2026-12-27); the rest is a plan (2026-10-10), to be executed later, in lanes, by
+agents or by hand.
 
 Rich, 2026-10-10: *"Can we add a simple username / password auth system plus oidc to the deployed
 editor? Two roles — user and admin. Admin will be able to assume any user's view and act as the
@@ -13,6 +14,43 @@ references are to that tree and will drift.
 
 ---
 
+### What is built (2026-12-27)
+
+Rich, 2026-12-27: *"Yes, add a simple basic auth system and add hooks so we can do OIDC later."* How it works is in
+[../services.md](../services.md#who-may-do-what). Against the phases of section 9:
+
+| Phase | |
+|---|---|
+| 1 Identity core | **Done**, in `users.mjs`, `auth.mjs` and `access.mjs`. `GET /api/auth` is what the plan calls `/api/me`. There is no audit log: sign-ins and changes to users are lines in the service's log |
+| 2 Roles and admin-only routes | **Done** for whole routes: the word on each row of `mcproutes.mjs` is what the plan calls `authz.mjs`. Not done: rules inside a route (a training run without overrides for a user, the shared parts of the asset library), so those are for administrators or for everybody |
+| 3 Per-user namespaces | not started. Everybody signed in sees the same worlds |
+| 4 Asset service scoping | a shared key between the services; no owners |
+| 5 Machine access | the one MCP token, which may do what an administrator may except the `person` routes. Tools carry who asked. No tokens per user |
+| 6 OIDC | **the seam**, tested with a false provider: routes, state, PKCE, nonce, claims to roles, records keyed by provider and subject. No client |
+| 7 Acting as | not started |
+
+Decided on the way: sessions are kept on the volume as hashes, so there is no session key to make or rotate; the
+first administrator comes from a one-time link, a command, or `PIEDMONT_EDITOR_ADMIN_PASSWORD`; only an
+administrator adds users (question 1); an identity never joins a password account by its name or address
+(question 3).
+
+### What has changed since the survey (2026-12)
+
+Read this first; it makes phases 1 and 2 smaller.
+
+- **Every route is listed in one place.** `mcproutes.mjs` names each route of both services with its MCP
+  tool, or why it has none, and the server answers 404 to a route that is not in it. A test holds the list
+  against the code. The role each route needs (section 6, `authz.mjs`) is one more column there, and the
+  "new route without an entry" test already exists.
+- **Tools go through the routes.** Every tool that changes something calls its route over loopback, and
+  destructive ones need `confirm`. So a check on the route covers the tool, once `apiFetch` carries who is
+  asking (3.4).
+- **Closed:** the MCP token is not given out without itself, no other origin is let in by default, git
+  leaves out every credential file, and a place id cannot leave its folder.
+- **Closed by the login:** the rest of the API had none.
+- **The interface is ready for it:** Settings has pages, so Users, Tokens and Audit are new pages there,
+  and the top bar has room for the user menu beside the gear.
+
 ## 1. Where we start from
 
 **There is no user anywhere.** The editor (`services/worldeditor/server.mjs`) is one Node process
@@ -23,7 +61,8 @@ and body-size settings, and CORS is `*` (`server.mjs:258–265`).
 **The one secret is the MCP token, and it leaks.** `mcpauth.mjs` mints an `aat_…` bearer token.
 It is checked only on `POST /api/agent/mcp` and the bridge WebSocket. But
 `GET /api/agent/mcp/config` hands it to any caller in clear (`server.mjs:1049`), and
-`POST /api/agent/mcp/config` regenerates it with no check at all.
+`POST /api/agent/mcp/config` regenerates it with no check at all. *(Closed 2026-12: both need the
+token now, and CORS is off by default; see `mcpauth.mjs`.)*
 
 **Every piece of data is global.** The volume (`store.mjs:12–21`) holds the following, each keyed
 by a world slug (one flat namespace, no owner) or by a global id:

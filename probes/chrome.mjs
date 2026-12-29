@@ -27,7 +27,7 @@ await page.goto(`http://localhost:${PORT}/world.html`, { waitUntil: 'networkidle
 await page.waitForFunction(() => window.__we?.ready(), null, { timeout: 90000 })
 
 /* ---- 1 · the bar is eight surfaces, and the four are not among them ---- */
-const bar = await page.$$eval('.topbar .seg', (b) => b.map((x) => x.dataset.value))
+const bar = await page.$$eval('.we-rail .seg', (b) => b.map((x) => x.dataset.value))
 say('the bar', bar)
 if (bar.length !== 8) fail.push(`${bar.length} items in the bar, not 8`)
 // …and the agent (2026-09-30): it is Settings → Agent, not a place you build a world
@@ -41,12 +41,12 @@ for (const want of ['world', 'place', 'stage', 'assets', 'program', 'shell', 'sp
 /* ---- 2 · the stages, and bouncing between them ---- */
 const steps = await page.$$eval('#steps .tab', (b) => b.map((x) => x.textContent.trim()))
 say('the stages', steps)
-if (steps.length !== 4) fail.push(`${steps.length} stages, not 4`)
+if (steps.length !== 3) fail.push(`${steps.length} steps, not 3`)
 if (steps.some((s) => /Index/.test(s))) fail.push('"Index" is still a label')
 
 // bouncing has to actually change the panel, not just the strip
 const bounced = []
-for (const name of ['Places', 'Define', 'Bake', 'Explore']) {
+for (const name of ['Define', 'Bake', 'Explore']) {
   await page.click(`#steps .tab:has-text("${name}")`)
   await page.waitForTimeout(700)
   bounced.push({
@@ -57,7 +57,7 @@ for (const name of ['Places', 'Define', 'Bake', 'Explore']) {
 }
 say('bounced', bounced.map((b) => `${b.step}:${b.panel.slice(0, 14)}`))
 if (new Set(bounced.map((b) => b.panel)).size < 3) fail.push('the stages show the same panel')
-for (const b of bounced) if (!b.on.includes(b.step === 'places' ? 'Places' : b.step[0].toUpperCase() + b.step.slice(1))) {
+for (const b of bounced) if (!b.on.includes(b.step[0].toUpperCase() + b.step.slice(1))) {
   fail.push(`the strip says ${b.on} while the page is on ${b.step}`)
 }
 
@@ -74,17 +74,18 @@ const legacy = await page.evaluate(() => ({ mode: window.__we.mode(), step: wind
 say('an old ?mode=define link', legacy)
 if (legacy.mode !== 'world' || legacy.step !== 'define') fail.push(`an old link landed on ${JSON.stringify(legacy)}`)
 
-/* ---- 4 · the drawer is the installation, not everything ---- */
-await page.click('.topbar button[title="menu"]')
-await page.waitForTimeout(400)
-const rows = await page.$$eval('.drawer .drawer-item', (b) => b.map((x) => x.textContent.replace(/\s+/g, ' ').trim()))
-say('the drawer', rows)
-if (!rows.some((r) => /Settings/.test(r))) fail.push('no Settings in the drawer')
-if (rows.some((r) => /Drive it/.test(r))) fail.push('"Drive it" is still in the drawer, where it cannot know if there is anything to drive')
-if (rows.some((r) => /New world/.test(r))) fail.push('"New world" is still in the drawer as well as in Define')
+/* ---- 4 · the command palette reaches every screen, and closes ---- */
+await page.keyboard.press('Control+k')
+await page.waitForSelector('.cmdk')
+await page.keyboard.type('levels')
+const hit = await page.$eval('.cmdk .list-row.on', (n) => n.textContent.trim())
+say('the palette finds', hit)
+if (!/^Levels/.test(hit)) fail.push(`"levels" in the palette offers ${hit}`)
+await page.keyboard.press('Escape')
+if (await page.$('.cmdk')) fail.push('Escape does not close the palette')
 
 /* ---- 5 · Settings has the four things, and Git is one of them ---- */
-await page.click('.drawer .drawer-item:has-text("Settings")')
+await page.click('.topbar button[title="Settings"]')
 await page.waitForTimeout(900)
 const tabs = await page.$$eval('.dialog .tab-strip .tab', (b) => b.map((x) => x.textContent.trim()))
 say('settings tabs', tabs)
@@ -120,7 +121,7 @@ await page.waitForFunction(
 // between them, so splitting the row's text gives you "data/workspaces/apex-conduit/…"
 const services = await page.$$eval('.dialog .tab-panel:not([hidden]) .readout .field-label', (n) => n.map((x) => x.textContent.trim()))
 say('services readouts', services)
-for (const want of ['data', 'runner', 'overpass', 'assetsvc']) {
+for (const want of ['data', 'bake runner', 'overpass', 'assetsvc']) {
   if (!services.includes(want)) fail.push(`Services does not say what ${want} is`)
 }
 await page.keyboard.press('Escape')
@@ -138,7 +139,7 @@ const selection = await page.evaluate(() => {
     return getSelection().toString().trim()
   }
   const tab = document.querySelector('#steps .tab')
-  const seg = document.querySelector('.topbar .seg span')
+  const seg = document.querySelector('.we-rail .seg span')
   return { tab: pick(tab), seg: pick(seg) }
 })
 say('selected from chrome', selection)
@@ -148,14 +149,14 @@ if (selection.seg) fail.push(`a bar label still selects as text ("${selection.se
 
 /* ---- 7 · Drive it is on the world, and knows whether there is one ---- */
 const drive = await page.evaluate(() => {
-  const b = [...document.querySelectorAll('.topbar-site button')].find((x) => /drive|not baked|no world/i.test(x.title))
+  const b = [...document.querySelectorAll('.topbar-site button')].find((x) => /drive|bake it|choose a world first/i.test(x.title))
   return b ? { title: b.title, disabled: b.disabled } : null
 })
 say('drive it', drive)
 if (!drive) fail.push('there is no way to drive the selected world from the bar')
-else if (!drive.disabled && !/^drive /.test(drive.title)) fail.push(`"${drive.title}" is enabled but does not name a baked world`)
+else if (!drive.disabled && !/^Drive /.test(drive.title)) fail.push(`"${drive.title}" is enabled but does not name a baked world`)
 
 if (errs.length) { say('page errors', [...new Set(errs)].slice(0, 3)); fail.push(`${errs.length} page errors`) }
-console.log(fail.length ? `\nFAIL:\n  ${fail.join('\n  ')}` : '\nPASS: eight surfaces, four stages that bounce, a settings menu, and chrome that does not select')
+console.log(fail.length ? `\nFAIL:\n  ${fail.join('\n  ')}` : '\nPASS: eight screens, three steps that bounce, a palette, a settings menu, and chrome that does not select')
 await browser.close()
 process.exit(fail.length ? 1 : 0)

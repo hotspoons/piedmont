@@ -14,16 +14,17 @@
 // camera, whose clip-space w is 1, so the log-depth write stores the same depth for every
 // fragment and the compare never fails. Casters use a depth material with that write removed,
 // so the map stays linear and the receivers' shadow coordinates match it.
+import { noSnow } from './settled'
 import * as THREE from 'three'
+import { sceneSize } from './scenesize'
 import * as T from '../tuning'
-import { carProbeBlend, carProbeCube, carProbeGain, carProbeOn, carProbeOrigin, carProbeReach } from './carProbe'
+import { markRise, upkeep } from './upkeep'
+import { CAR_PROBE_LOOKUP, carProbeBlend, carProbeCube, carProbeDepth, carProbeLens, carProbeGain, carProbeOn, carProbeOrigin, carProbeReach, carProbeProxy } from './carProbe'
 import type { VehicleFinish } from '../game/vehicle/vehicles'
 
 /** shared so a knob moves every material that compiled with it, without a rebuild */
 export const reliefUniform = { value: 1.6 }
 export const shineUniform = { value: 1 }
-/** extra darkening of shadowed pixels, past the sun's own shadow, so ambient and the rake don't wash it out */
-export const shadeUniform = { value: 1 }
 const shiny: THREE.MeshStandardMaterial[] = []
 
 const RELIEF = /* glsl */ `
@@ -168,13 +169,13 @@ const WET_BODY = /* glsl */ `
 export interface WetMark { x: number; y: number; z: number; dx: number; dz: number; r: number; g: number; b: number; gain: number }
 
 /** The lamps whose wet-road streaks are drawn this frame. Past eight, the farthest are dropped. */
-export function setWetStreak(wet: number, marks: readonly WetMark[], camera: THREE.Camera, renderer: THREE.WebGLRenderer) {
+export function setWetStreak(wet: number, marks: readonly WetMark[], camera: THREE.Camera) {
   wetAmount.value = wet
   wetGain.value = T.WET_STREAK
   wetSpread.value = T.WET_SPREAD
   camera.updateMatrixWorld()
   wetViewProj.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
-  renderer.getDrawingBufferSize(wetSize.value)
+  wetSize.value.set(sceneSize.width, sceneSize.height)
   const n = Math.min(WET_N, marks.length)
   wetCount.value = n
   for (let i = 0; i < n; i++) {
@@ -200,32 +201,6 @@ export function injectWetStreak(shader: { fragmentShader: string; uniforms: Reco
     ? shader.fragmentShader.replace('#include <common>', `#include <common>\n${WET_DECL}`)
     : WET_DECL + shader.fragmentShader
   shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `#include <opaque_fragment>\n${WET_BODY}`)
-}
-
-const SHADE = /* glsl */ `
-#if defined( USE_SHADOWMAP ) && ( NUM_DIR_LIGHT_SHADOWS > 0 )
-  {
-    DirectionalLightShadow shadeLight;
-    float mask = 1.0;
-    #pragma unroll_loop_start
-    for ( int i = 0; i < NUM_DIR_LIGHT_SHADOWS; i ++ ) {
-      shadeLight = directionalLightShadows[ i ];
-      mask *= getShadow( directionalShadowMap[ i ], shadeLight.shadowMapSize, 1.0, shadeLight.shadowBias, shadeLight.shadowRadius, vDirectionalShadowCoord[ i ] );
-    }
-    #pragma unroll_loop_end
-    // the sun's own shadow only removes the sun. Ambient and the rake stay, which is why a
-    // tree was a wisp and the road showed nothing. A soft mask stays near 1, so crush it
-    // before pulling the fill down — otherwise the slider's top end never reads.
-    float crushed = pow(clamp(mask, 0.0, 1.0), 1.0 + uShade * 2.0);
-    float floor = 1.0 / (1.0 + uShade * 3.0);
-    gl_FragColor.rgb *= mix(floor, 1.0, crushed);
-  }
-#endif
-`
-
-/** Receivers: darken the unshadowed fill so the shade reads on the road, not only on the sun term. */
-export function injectShade(shader: { fragmentShader: string; uniforms: Record<string, { value: unknown }> }) {
-  afterOpaque(shader, 'uShade', shadeUniform, SHADE)
 }
 
 /**
@@ -256,7 +231,7 @@ export function injectCoat(shader: { fragmentShader: string; uniforms: Record<st
  * instead of a wrong reflection. `vCarWorld` carries the fragment's world position for that fade.
  *
  * How much the cube shows is the paint's own reflectance: a dielectric (paint) reflects ~4% head-on
- * and everything at a grazing angle, a metal reflects at every angle. So a metal-finish car reads as
+ * and everything at a grazing angle, a metal reflects at every angle, in its own colour. So a metal-finish car reads as
  * a real mirror square-on instead of only glinting at its edges, and the captured sun is a sharp
  * image rather than the standard material's roughness-blurred blob. `uCarProbeGain` folds in the
  * global REFLECT dial so that knob moves the probe as well as the sky map it replaces.
@@ -267,33 +242,58 @@ const CAR_PROBE = /* glsl */ `
     vec3 cpN = normalize(normal);
     vec3 cpV = normalize(vViewPosition);
     float cpNdv = clamp(dot(cpN, cpV), 0.0, 1.0);
-    float cpBase = mix(0.04, 1.0, clamp(metalness, 0.0, 1.0));
-    float cpFres = cpBase + (1.0 - cpBase) * pow(1.0 - cpNdv, 5.0);
+    // a metal's mirror is the metal's colour: in white, a red car under a bright sky was a white one
+    vec3 cpBase = mix(vec3(0.04), clamp(diffuseColor.rgb * 1.1 + 0.03, 0.0, 1.0), clamp(metalness, 0.0, 1.0));
+    vec3 cpFres = cpBase + (1.0 - cpBase) * pow(1.0 - cpNdv, 5.0);
     vec3 cpW = transformDirectionByInverseViewMatrix(reflect(-cpV, cpN), viewMatrix);
-    vec3 cpCol = textureCube(uCarProbe, cpW).rgb;
+    // from where this bit of paint IS, not where the cube was taken: between captures the street still slides
+    vec3 cpCol = textureCube(uCarProbe, probeDir(vCarWorld, cpW, uCarProbeOrigin, uCarProbeProxy, uCarProbeDepth, uCarProbeLens)).rgb;
     float cpFade = 1.0 - smoothstep(uCarProbeReach * 0.5, uCarProbeReach, distance(vCarWorld, uCarProbeOrigin));
-    gl_FragColor.rgb = mix(gl_FragColor.rgb, cpCol, clamp(uCarProbeBlend * cpFres * cpFade * uCarProbeGain, 0.0, 1.0));
+    #if defined( UPKEEP ) && defined( USE_FOG )
+    cpFade *= 1.0 - upFilm; // no mirror under dirt
+    #endif
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, cpCol, clamp(uCarProbeBlend * cpFres * cpFade * uCarProbeGain, vec3(0.0), vec3(1.0)));
   }
 }
+`
+
+/**
+ * One surface, one reflection. The sky map moves with the frame and the cube a few times a second, so
+ * any of the first left under the second is a ghost of it: it goes by exactly as much as the cube comes.
+ */
+const SKY_STEPS_BACK = /* glsl */ `
+#if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
+  if (uCarProbeOn > 0.5) {
+    float cpSky = 1.0 - clamp(uCarProbeBlend * uCarProbeGain, 0.0, 1.0) * (1.0 - smoothstep(uCarProbeReach * 0.5, uCarProbeReach, distance(vCarWorld, uCarProbeOrigin)));
+    radiance *= cpSky;
+    #ifdef USE_CLEARCOAT
+      clearcoatRadiance *= cpSky;
+    #endif
+  }
+#endif
 `
 
 /** Paint and glass: sample the car's reflection probe along the reflected ray (carProbe.ts). */
 export function injectCarProbe(shader: { vertexShader: string; fragmentShader: string; uniforms: Record<string, { value: unknown }> }) {
   if (shader.fragmentShader.includes('uniform samplerCube uCarProbe')) return
   shader.uniforms.uCarProbe = carProbeCube
+  shader.uniforms.uCarProbeDepth = carProbeDepth
+  shader.uniforms.uCarProbeLens = carProbeLens
   shader.uniforms.uCarProbeOn = carProbeOn
   shader.uniforms.uCarProbeBlend = carProbeBlend
   shader.uniforms.uCarProbeGain = carProbeGain
   shader.uniforms.uCarProbeReach = carProbeReach
   shader.uniforms.uCarProbeOrigin = carProbeOrigin
+  shader.uniforms.uCarProbeProxy = carProbeProxy
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', '#include <common>\nvarying vec3 vCarWorld;')
     .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCarWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;')
-  const decl = 'uniform samplerCube uCarProbe;\nuniform float uCarProbeOn;\nuniform float uCarProbeBlend;\nuniform float uCarProbeGain;\nuniform float uCarProbeReach;\nuniform vec3 uCarProbeOrigin;\nvarying vec3 vCarWorld;\n'
+  const decl = 'uniform samplerCube uCarProbe;\nuniform highp samplerCube uCarProbeDepth;\nuniform vec3 uCarProbeLens;\nuniform float uCarProbeOn;\nuniform float uCarProbeBlend;\nuniform float uCarProbeGain;\nuniform float uCarProbeReach;\nuniform vec3 uCarProbeOrigin;\nuniform float uCarProbeProxy;\nvarying vec3 vCarWorld;\n' + CAR_PROBE_LOOKUP
   shader.fragmentShader = shader.fragmentShader.includes('#include <common>')
     ? shader.fragmentShader.replace('#include <common>', `#include <common>\n${decl}`)
     : decl + shader.fragmentShader
   shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `#include <opaque_fragment>\n${CAR_PROBE}`)
+    .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>\n${SKY_STEPS_BACK}`)
 }
 
 /**
@@ -354,12 +354,17 @@ export const CHROME_METALNESS = 1
  * — "this car's paint is a mirror" — and reflect/shine MULTIPLY the global F6 dials, so one car can
  * be glossier than the fleet without standing the fleet's dial down.
  */
+const fract = (v: number) => v - Math.floor(v)
+let carsShined = 0
 export function applyCarShine(root: THREE.Object3D, finish?: VehicleFinish) {
   const rough = finish?.roughness
   const metal = finish?.metalness
   const reflect = Number.isFinite(finish?.reflect) ? Math.max(0, Math.min(8, finish!.reflect!)) : 1
   const coat = Number.isFinite(finish?.shine) ? Math.max(0, Math.min(8, finish!.shine!)) : 1
   const seen = new Set<THREE.Material>()
+  markRise(root)
+  // some wash theirs and some do not
+  const own = { value: fract(Math.sin(++carsShined * 12.9898) * 43758.5453) }
   root.traverse((o) => {
     const mesh = o as THREE.Mesh
     if (!mesh.isMesh || !mesh.material) return
@@ -391,10 +396,13 @@ export function applyCarShine(root: THREE.Object3D, finish?: VehicleFinish) {
       noteShiny(std)
       // one coat bag per material, so two vehicles can wear different gloss under one program
       const coatBag = { value: coat }
+      upkeep(std, 'car')
       chainCompile(std, (shader) => {
+        shader.uniforms.uUpOwn = own
         // the probe goes on LAST: the cube is a mirror of the real surroundings, so it must replace
         // the coat's soft sun blob rather than sit under it, which is what makes a metal-finish car
         // read as an actual reflection instead of a matte highlight.
+        noSnow(shader)
         injectCarProbe(shader)
         injectCoat(shader, coatBag)
       }, 'car-gloss')
@@ -406,15 +414,12 @@ export function applyCarShine(root: THREE.Object3D, finish?: VehicleFinish) {
 export function tickShading() {
   reliefUniform.value = T.RELIEF
   shineUniform.value = T.CAR_SHINE
-  shadeUniform.value = T.SHADOW
-  // as the car's probe takes over its reflection, the sky map it replaces steps back with it
-  const carBlend = carProbeOn.value > 0.5 ? Math.max(0, Math.min(1, carProbeBlend.value)) : 0
   carProbeGain.value = Math.max(0, Math.min(1, T.REFLECT))
   // the fleet-wide chrome dial: 0 leaves each car's own finish, 1 pushes every coat to a mirror
   const chrome = Math.max(0, Math.min(1, T.CAR_CHROME))
   for (const m of shiny) {
     const finish = typeof m.userData.finishReflect === 'number' ? m.userData.finishReflect : 1
-    m.envMapIntensity = T.REFLECT * finish * (m.userData.coat ? 1 - 0.65 * carBlend : 1)
+    m.envMapIntensity = T.REFLECT * finish
     if (m.userData.coat) {
       const baseR = typeof m.userData.finishRough === 'number' ? m.userData.finishRough : m.roughness
       const baseM = typeof m.userData.finishMetal === 'number' ? m.userData.finishMetal : m.metalness

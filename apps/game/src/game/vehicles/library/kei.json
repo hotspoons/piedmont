@@ -1,0 +1,38 @@
+{
+  "vehicle": 1,
+  "id": "kei",
+  "name": "Kei car",
+  "note": "Tiny, light, barely any power. Everything feels fast at 30 mph.",
+  "order": 310,
+  "suits": ["traffic", "hero-car"],
+  "tab": false,
+  "icon": "m-car",
+  "mass": 720,
+  "size": { "length": 3.4, "width": 1.48, "height": 1.5 },
+  "paints": ["#8fc7c0", "#f0ede2", "#d98ba0"],
+  "movement": {
+    "model": "car",
+    "wheelbase": 2.4,
+    "track": 1.3,
+    "cgHeight": 0.52,
+    "wheelRadius": 0.28,
+    "drive": "fwd",
+    "rideHeight": 0.15,
+    "steer_deg": 36,
+    "engine": {
+      "power_kw": 47,
+      "redline_rpm": 7000,
+      "idle_rpm": 800,
+      "gears": [3.55, 1.9, 1.24, 0.9, 0.73],
+      "final_drive": 4.4,
+      "brake_torque_nm": 1200,
+      "brake_bias": 0.66
+    },
+    "handling": { "base": "street" }
+  },
+  "sounds": {
+    "gain": 0.8, "lowpass_hz": 9000, "cabin_mix": 0.35,
+    "recipe": {"name": "inline three, 0.66 l", "layout": "inline", "cylinders": 3, "bore_mm": 64, "stroke_mm": 68.2, "compression": 12, "firing_order": [1, 2, 3], "idle_rpm": 800, "redline_rpm": 7000, "muffler": "mild"}
+  },
+  "model": { "loft": "coupe" }
+}

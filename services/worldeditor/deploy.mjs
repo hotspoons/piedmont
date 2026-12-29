@@ -39,7 +39,7 @@ export const WORKER_SOURCE = path.join(HERE, 'deploy', 'worker.mjs')
 /** the bucket-level ledger of every deploy made with this tool, so a prune knows what exists */
 export const LEDGER_KEY = 'piedmont/deployments.json'
 
-export const BUILD_KINDS = ['vehicles', 'actors', 'weapons', 'presets', 'traffic']
+export const BUILD_KINDS = ['vehicles', 'vehicletypes', 'actors', 'weapons', 'presets', 'traffic']
 
 const TYPES = {
   '.json': 'application/json',
@@ -585,6 +585,27 @@ export async function removeDeployment({ cf, accountId, bucket, prefix, log = ()
 }
 
 /**
+ * WHERE A DEPLOY GOES, so that it never lands on a copy somebody is playing.
+ *
+ * A finished deploy is live at its prefix until its Worker is pointed somewhere else. Writing over
+ * it, or clearing it first, takes the site down for as long as the upload lasts, and for good when
+ * the upload fails. So a prefix already in use is not reused: the new copy goes beside it, under a
+ * fresh stamp, and the old one is what gets replaced once the Worker has moved.
+ */
+export async function choosePrefix({ cf, accountId, bucket, prefix, replacePrefix = null }) {
+  const trim = (p) => String(p ?? '').replace(/^\/+|\/+$/g, '')
+  prefix = trim(prefix)
+  replacePrefix = trim(replacePrefix) || null
+  if (!prefix) throw new Error('a prefix is required (the default is piedmont/<world>-<stamp>)')
+  const used = prefix === replacePrefix || !!(await cf.getJson(accountId, bucket, `${prefix}/deploy.json`).catch((e) => { if (e?.status === 404) return null; throw e }))
+  if (!used) return { prefix, replacePrefix }
+  const base = prefix.replace(/-\d{8}-\d{6}Z(-\d+)?$/, '')
+  const stamp = defaultPrefix(['x']).slice('piedmont/x'.length)
+  const fresh = `${base}${stamp}`
+  return { prefix: fresh === prefix ? `${fresh}-2` : fresh, replacePrefix: replacePrefix ?? prefix }
+}
+
+/**
  * Execute a plan.
  *
  * @param {object} o
@@ -597,8 +618,8 @@ export async function removeDeployment({ cf, accountId, bucket, prefix, log = ()
  * @param {{ name: string, workersDev?: boolean, hostname?: string|null, zoneId?: string|null }} o.worker
  * @param {string} o.appDir
  * @param {boolean} [o.prune]             delete older deploys of these worlds from the bucket afterwards
- * @param {string|null} [o.replacePrefix] delete this prefix's objects before uploading, so a redeploy
- *                                         replaces that deployment with the current bake
+ * @param {string|null} [o.replacePrefix] the deployment this one takes the place of: its objects are
+ *                                         deleted last, once the Worker serves the new ones
  * @param {boolean} [o.dryRun]
  * @param {(line: string) => void} o.log
  * @param {typeof fetch} [o.fetch]
@@ -606,7 +627,10 @@ export async function removeDeployment({ cf, accountId, bucket, prefix, log = ()
  */
 export async function run({ cf, accountId, bucket, createBucket = true, prefix, plan: p, worker, appDir, prune = false, replacePrefix = null, dryRun = false, log, fetch = globalThis.fetch, concurrency = 8 }) {
   const at = new Date().toISOString()
+  /** @type {string|null} */
+  let replaced = null
   prefix = String(prefix).replace(/^\/+|\/+$/g, '')
+  replacePrefix = replacePrefix ? String(replacePrefix).replace(/^\/+|\/+$/g, '') : null
   if (!prefix) throw new Error('a prefix is required (the default is piedmont/<world>-<stamp>)')
   if (p.problems.length) throw new Error(`the plan has problems: ${p.problems.join('; ')}`)
   for (const w of p.warnings) log(`warning: ${w}`)
@@ -624,11 +648,9 @@ export async function run({ cf, accountId, bucket, createBucket = true, prefix, 
     await cf.createBucket(accountId, bucket)
   }
 
-  /* ---- replace one earlier deployment, before the new objects land -------------------- */
-  if (replacePrefix && !dryRun) {
-    const removed = await deletePrefix(cf, accountId, bucket, replacePrefix, concurrency)
-    log(`removed ${replacePrefix}: ${removed} objects`)
-  }
+  /* ---- never onto a live copy: the caller normally chose already, and this changes nothing ---- */
+  ;({ prefix, replacePrefix } = await choosePrefix({ cf, accountId, bucket, prefix, replacePrefix }))
+  if (replacePrefix) log(`uploading to ${prefix}; ${replacePrefix} stays up until the new copy is live`)
 
   /* ---- the objects ---------------------------------------------------------------------- */
   let sent = 0
@@ -665,7 +687,7 @@ export async function run({ cf, accountId, bucket, createBucket = true, prefix, 
   const record = { prefix, worlds: p.worlds, levels: p.levels, at, worker: worker.name, objects: sent, bytes, keys: keys.map((k) => k.slice(prefix.length + 1)) }
   await cf.putObject(accountId, bucket, manifestKey, JSON.stringify(record), 'application/json')
   const ledger = (await cf.getJson(accountId, bucket, LEDGER_KEY)) ?? { deployments: [] }
-  ledger.deployments = ledger.deployments.filter((d) => d.prefix !== prefix && d.prefix !== replacePrefix)
+  ledger.deployments = ledger.deployments.filter((d) => d.prefix !== prefix)
   ledger.deployments.push({ prefix, worlds: p.worlds, at, worker: worker.name, objects: sent, bytes })
   await cf.putObject(accountId, bucket, LEDGER_KEY, JSON.stringify(ledger, null, 1), 'application/json')
 
@@ -695,8 +717,21 @@ export async function run({ cf, accountId, bucket, createBucket = true, prefix, 
   }
   for (const u of urls) log(`live: ${u}`)
 
+  /* ---- the deployment this one replaces, now that nothing serves it ---------------------- */
+  if (replacePrefix) {
+    const old = ledger.deployments.find((d) => d.prefix === replacePrefix)
+    if (old && old.worker !== worker.name) log(`kept ${replacePrefix}: ${old.worker} still serves it`)
+    else {
+      const removed = await deletePrefix(cf, accountId, bucket, replacePrefix, concurrency)
+      ledger.deployments = ledger.deployments.filter((d) => d.prefix !== replacePrefix)
+      await cf.putObject(accountId, bucket, LEDGER_KEY, JSON.stringify(ledger, null, 1), 'application/json')
+      log(`removed ${replacePrefix}: ${removed} objects`)
+      replaced = replacePrefix
+    }
+  }
+
   /* ---- older revisions of these worlds, if asked ---------------------------------------- */
-  let pruned = { deployments: 0, objects: 0 }
+  const pruned = { deployments: 0, objects: 0 }
   if (prune) {
     const old = ledger.deployments.filter((d) => d.prefix !== prefix && (d.worker === worker.name || d.worlds.some((w) => p.worlds.includes(w))))
     for (const d of old) {
@@ -720,5 +755,5 @@ export async function run({ cf, accountId, bucket, createBucket = true, prefix, 
     log(`pruned ${pruned.deployments} older deploy${pruned.deployments === 1 ? '' : 's'}, ${pruned.objects} objects`)
   }
 
-  return { prefix, objects: sent, bytes, urls, pruned }
+  return { prefix, objects: sent, bytes, urls, pruned, replaced }
 }

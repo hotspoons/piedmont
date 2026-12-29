@@ -10,7 +10,7 @@
 import { fixturesExtension } from './library/fixtures'
 import { buildingsExtension } from './library/buildingclasses'
 import { createRenderer } from '@apex/engine/render/depth'
-import { loadFixtures, saveFixtures } from '../game/world/fixtures'
+import { readFixtures, saveFixtures } from '../game/world/fixtures'
 import { DROP_TYPE } from './author/ui'
 import * as THREE from 'three'
 import { MapNav } from './view/nav'
@@ -20,7 +20,7 @@ import { NavRail } from './view/navrail'
 import { buildSite, type Site } from '../world/scene'
 import { RoadWidth } from './view/roadwidth'
 import { TUNE_TABS } from '../tuning'
-import { fetchJSON, type IndexEntry, type Manifest } from '../world/site'
+import { VIEW_FAR, fetchJSON, type IndexEntry, type Manifest } from '../world/site'
 import { AreaMode } from './author/areas'
 import { PlaceMode } from './author/place'
 import { StructureMode } from './author/structures'
@@ -30,11 +30,15 @@ import { CAN_SAVE, type Area } from './store/schema'
 import { LOOK, type Season } from '../visuals/season'
 import { EditorUI, EDITOR_LAYERS } from './chrome/editor'
 import { AssetCatalog } from './library/assets'
-import { confirm, el, installShellKeys, toast, status } from '../ui/shell'
-import { select } from '../ui/controls'
-import { assetsvc, type Material } from '../assets/assetsvc'
-import { GROUND_CATEGORIES, ROAD_CATEGORIES, ROOF_CATEGORY_RE, WALL_CATEGORY_RE, saveSurfacesDoc } from '../assets/surfacesdoc'
+import { button, confirm, installShellKeys, toast, status } from '../ui/shell'
+import { emptyState, keepScroll } from '../ui/controls'
+import { History, type Step } from './store/history'
+import { WorldMode } from './author/worldmode'
 import { restoreTheme } from '../ui/viewer'
+import './account/account.css'
+import { watchSession } from './account/signin'
+
+watchSession()
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!
 
@@ -72,7 +76,7 @@ scene.background = new THREE.Color(0x8fa6c2)
 // densities (1.8e-5 in summer) fog over the impostor range is under a thousandth. It matters if
 // those densities ever rise. Colour and density are re-set per season; this only has to exist.
 scene.fog = new THREE.FogExp2(0x8fa6c2, LOOK.summer.fog)
-const camera = new THREE.PerspectiveCamera(55, 1, 1, 120_000)
+const camera = new THREE.PerspectiveCamera(55, 1, 1, VIEW_FAR)
 /*
  * THE CAMERA IS TRAILWORKS' NAVIGATION (view/nav.ts, which lists everything it does). Rich,
  * 2026-10-10: "adopt the full navigation experience from trailworks, including point-based zooms
@@ -142,19 +146,78 @@ const races = new CourseMode((structural) => refresh(structural))
 // Where a world opens and a level starts, ends and passes through (src/points.ts). Rich: "replace
 // races tab with something more generic" — the courses are its third tab.
 const points = new PointMode((structural) => refresh(structural))
-points.coursesTab = (root) => races.panel(root, (g) => flyTo([g.a, g.b]))
+/** who stands about in the world, and what they do (game/npc/npcspecs.ts) */
+const people = new PeopleMode((structural) => refresh(structural))
+/** health, breath, weapons, spells and tokens lying about (game/powers/pickups.ts) */
+const pickups = new PickupMode((structural) => refresh(structural))
+/** the whole world's textures and road width (author/worldmode.ts); `roadWidth` draws the outlines */
+const roadWidth = new RoadWidth(scene)
+const world = new WorldMode(roadWidth, (structural) => refresh(structural))
+points.coursesTab = (root) => blockedPanel('races', root) || races.panel(root, (g) => flyTo([g.a, g.b]))
 /** the Courses tab of Points is showing: pointer and keys go to the race gates */
 const inCourses = () => mode === 'points' && points.panelTab === 'courses'
+
+/**
+ * THE TOOLS, BY THE DOCUMENT EACH OWNS. Everything the editor does to a tool — a click, a key, a
+ * save, an undo — goes through here, so a tool that lacks something (the World tab has nothing to
+ * click) does nothing, rather than passing its clicks on to whichever branch came last.
+ */
+type ToolKey = 'areas' | 'place' | 'structures' | 'traffic' | 'stunts' | 'races' | 'points' | 'people' | 'pickups' | 'world'
+type Pt = { x: number; y: number }
+interface Tool {
+  doc: unknown
+  dirty: boolean
+  save(): Promise<string>
+  restore(doc: never): void | Promise<void>
+  selected?: string | null
+  /** in the middle of something: the next click is its own */
+  readonly busy?: boolean
+  group?: THREE.Object3D
+  click?(pt: Pt | null): void
+  grab?(ray: THREE.Raycaster): boolean
+  dragTo?(pt: Pt | null): void
+  drop?(): void
+  key?(e: KeyboardEvent): boolean
+  dropAt?(pt: Pt, id: string): boolean
+  pick?(pt: Pt): { id: string; size: number } | null
+  outline?(id: string): [number, number][] | null
+  labels?(): { id: string; text: string; at: [number, number] }[]
+}
+const TOOLS: Record<ToolKey, { tool: Tool; mode: Mode; file: string; what: string }> = {
+  areas: { tool: areas, mode: 'areas', file: 'adjustments.json', what: 'areas' },
+  place: { tool: place, mode: 'place', file: 'placements.json', what: 'objects' },
+  structures: { tool: structs, mode: 'structures', file: 'structures.json', what: 'bridges' },
+  traffic: { tool: traffic, mode: 'traffic', file: 'zones.json', what: 'traffic' },
+  stunts: { tool: stunts, mode: 'stunts', file: 'stunts.json', what: 'stunts' },
+  races: { tool: races, mode: 'points', file: 'courses.json', what: 'races' },
+  points: { tool: points, mode: 'points', file: 'points.json', what: 'points' },
+  people: { tool: people, mode: 'people', file: 'people.json', what: 'people' },
+  pickups: { tool: pickups, mode: 'pickups', file: 'pickups.json', what: 'pick-ups' },
+  world: { tool: world, mode: 'world', file: 'surfaces.json', what: 'the world’s look' },
+}
+const KEYS = Object.keys(TOOLS) as ToolKey[]
+const activeKey = (): ToolKey => (inCourses() ? 'races' : mode)
+const tool = (): Tool => TOOLS[activeKey()].tool
+/**
+ * Documents that could not be read. Such a tool shows why instead of an empty list, and nothing of
+ * it is saved: an unreadable file taken for an empty one is written over by the next save.
+ */
+const blocked = new Map<ToolKey, string>()
+const history = new History()
 import type { Mode } from './chrome/editor'
 import { actorExtension } from './library/actors'
 import { weaponExtension } from './library/weapons'
 import { vehicleExtension } from './library/vehicles'
+import { openLibraryVehicles, openWorldVehicles } from '../game/vehicles/store'
+import { vehicleTypesExtension } from './library/vehicletypes'
 import { trafficExtension } from './library/trafficsets'
 import { soundsExtension } from './library/sounds'
 import { ZoneMode } from './author/zones'
 import { StuntMode } from './author/stuntmode'
 import { CourseMode } from './author/coursemode'
 import { PointMode } from './author/pointmode'
+import { PeopleMode } from './author/peoplemode'
+import { PickupMode } from './author/pickupmode'
 import { Zones } from '../game/world/zones'
 import { fixtureFootprint } from '../game/stunt/stunts'
 // every mode's things in every mode, the active one bolder (Rich, 2026-10-10) — see view/emphasis.ts
@@ -173,10 +236,10 @@ let mode: Mode = (hashMode === 'races' ? 'points' : hashMode === 'grow' ? 'place
 restoreTheme()
 const assets = new AssetCatalog({
   extensions: [
-    vehicleExtension(), actorExtension(), weaponExtension(), trafficExtension(), soundsExtension(),
+    vehicleTypesExtension({ world: () => site?.manifest.slug ?? null }), vehicleExtension(), actorExtension(), weaponExtension(), trafficExtension(), soundsExtension(),
     fixturesExtension({
       slug: () => site?.manifest.slug ?? null,
-      current: () => (site ? loadFixtures(site.manifest.slug) : Promise.resolve({ version: 1 as const, choices: {} })),
+      current: () => (site ? readFixtures(site.manifest.slug) : Promise.resolve({ version: 1 as const, choices: {} })),
       save: async (doc) => { if (!site) throw new Error('no site open'); await saveFixtures(site.manifest.slug, doc) },
     }),
     // building classes' pools (buildingclasses.ts); a save hands the scene the new surfaces.json so
@@ -193,6 +256,8 @@ const ui = new EditorUI({
   onLayers: () => applyLayers(),
   onSave: () => void doSave(),
   onPreview: () => void openPreview(),
+  onUndo: () => void step('undo'),
+  onRedo: () => void step('redo'),
 }, mounts)
 if (!mounts) installShellKeys(() => ui.drawer)
 let season: Season = 'summer'
@@ -210,9 +275,8 @@ scene.add(markOverlay(traffic.group))
 scene.add(stunts.group)
 scene.add(markOverlay(races.group))
 scene.add(markOverlay(points.group))
-// road cross-section preview: its own floating panel and its own overlay group, so it survives the
-// panel rebuilds in refresh() and touches nothing else here (road-and-car agent)
-const roadWidth = new RoadWidth(scene)
+scene.add(markOverlay(people.group))
+scene.add(markOverlay(pickups.group))
 const preview = new Preview(scene, canvas, document.body, () => {
   // back to the editor's own camera and overlays
   orbit.enabled = true
@@ -261,10 +325,13 @@ function dropSite(s: Site) {
 
 /** Returns the slug on screen afterwards: the one asked for, or the old one if the load was refused. */
 async function loadSite(slug: string, quality: 'edit' | 'preview' = 'edit'): Promise<string | null> {
+  // what the pickers offer for a vehicle point: the library's and this world's
+  void openLibraryVehicles()
+  void openWorldVehicles(slug)
   if (unsaved() && !(await confirm({
-    title: 'Unsaved edits',
-    message: 'This site has edits that have not been saved. Load another one anyway?',
-    ok: 'Discard and load',
+    title: 'Leave without saving?',
+    message: `You have changes that are not saved: ${andList(unsavedTools().map((k) => TOOLS[k].what))}. Opening another world loses them.`,
+    ok: 'Lose them and open',
     danger: true,
   }))) {
     ui.setSite(site?.manifest.slug ?? slug)
@@ -285,11 +352,14 @@ async function loadSite(slug: string, quality: 'edit' | 'preview' = 'edit'): Pro
     dropSite(site)
     site = null
   }
-  status(`loading ${slug}…`)
+  status('Opening the world…')
+  refresh()
   const manifest = await fetchJSON<Manifest>(`/sites/${slug}/web/manifest.json`)
   // the map's roads are read in a worker while the site builds — the build is the long pole
   roads.prefetch(manifest)
-  const built = await buildSite(manifest, status, false, quality === 'preview' ? renderer : undefined, scene.fog as THREE.FogExp2, season, undefined, { plantWhole: true })
+  // the road is built at the width this world gives it
+  await world.shapeRoads(slug)
+  const built = await buildSite(manifest, status, false, quality === 'preview' ? renderer : undefined, scene.fog as THREE.FogExp2, season, undefined, { plantWhole: true, photoRenderer: renderer })
   if (gen !== loadGen) {
     dropSite(built)
     return null
@@ -301,17 +371,18 @@ async function loadSite(slug: string, quality: 'edit' | 'preview' = 'edit'): Pro
   // NOT site.heightAt. `groundAt` is the graded road-band strip near the road and the DEM beyond —
   // the surface the game actually drives on. Beside the pavement the two differ by metres, so
   // draping an area or standing a diner on the raw DEM would author against a surface nobody sees.
-  const ground = (x: number, y: number) => site!.groundAt(x, -y) ?? site!.heightAt(x, y)
+  // It asks the world it was made for: `site` is empty while the next one is read, and the marks are
+  // still drawn then.
+  const ground = (x: number, y: number) => built.groundAt(x, -y) ?? built.heightAt(x, y)
   groundH = ground
   watch.clear()
   cycle.reset()
-  await Promise.all([areas.load(slug, ground, site), place.load(slug, site, ground)])
-  await structs.load(slug, site, place.catalog) // after place: it shares the catalog place loaded
-  await traffic.load(slug, ground, site)
-  await stunts.load(slug, ground, site)
-  await races.load(slug, ground, site)
-  await points.load(slug, ground, site)
-  roadWidth.setSite(site)
+  if (slug !== historyOf) { history.clear(); historyOf = slug }
+  blocked.clear()
+  await Promise.all([loadTool('areas'), loadTool('place'), loadTool('world')])
+  await loadTool('structures') // after place: it shares the catalog place loaded
+  for (const k of ['traffic', 'stunts', 'races', 'points', 'people', 'pickups'] as const) await loadTool(k)
+  if (gen !== loadGen) return null
   roads.attach(site)
   footprints.attach(site)
   rail.lat = site.manifest.frame?.anchor?.lat ?? 39
@@ -356,6 +427,8 @@ async function loadSite(slug: string, quality: 'edit' | 'preview' = 'edit'): Pro
   ;(window as unknown as { piedmont: { stunts: unknown } }).piedmont.stunts = stunts
   ;(window as unknown as { piedmont: { races: unknown } }).piedmont.races = races
   ;(window as unknown as { piedmont: { points: unknown } }).piedmont.points = points
+  ;(window as unknown as { piedmont: { people: unknown } }).piedmont.people = people
+  ;(window as unknown as { piedmont: { pickups: unknown } }).piedmont.pickups = pickups
   ;(window as unknown as { piedmont: { layers: unknown } }).piedmont.layers = {
     /** what a click at a ground point would choose, in order — the active mode's first */
     hitsAt: (pt: { x: number; y: number }) => rankHits(hitsAt(pt), mode),
@@ -373,6 +446,28 @@ async function loadSite(slug: string, quality: 'edit' | 'preview' = 'edit'): Pro
   status('')
   void watch.prime(docPaths())
   return slug
+}
+
+/** the world the undo steps belong to */
+let historyOf = ''
+
+/** Read one tool's document. One that cannot be read shuts that tool and leaves the others alone. */
+async function loadTool(k: ToolKey): Promise<void> {
+  const s = site
+  if (!s) return
+  const slug = s.manifest.slug
+  try {
+    if (k === 'place') await place.load(slug, s, groundH)
+    else if (k === 'structures') await structs.load(slug, s, place.catalog)
+    else if (k === 'world') await world.load(slug, s)
+    else await (TOOLS[k].tool as AreaMode | ZoneMode | StuntMode | CourseMode | PointMode | PeopleMode).load(slug, groundH, s)
+    blocked.delete(k)
+    history.begin(k, TOOLS[k].tool.doc)
+  } catch (err) {
+    TOOLS[k].tool.dirty = false
+    blocked.set(k, (err as Error).message)
+    toast(`The ${TOOLS[k].what} of this world could not be read, so they cannot be changed until they can.`, 'danger', 9000)
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -401,6 +496,8 @@ function applyLayers() {
   stunts.group.visible = true
   races.group.visible = true
   points.group.visible = true
+  people.group.visible = true
+  pickups.group.visible = true
   roads.roadsOn = on('roads')
   roads.labelsOn = on('labels')
   footprints.on = on('buildings')
@@ -497,8 +594,8 @@ canvas.addEventListener('drop', (e) => {
   if (thing) {
     e.preventDefault()
     try {
-      const { mode: m, id } = JSON.parse(thing) as { mode: Mode; id: string }
-      if (!dropThing(m, id, e.clientX, e.clientY)) status('drop it on the ground — on the road, for a gate, a structure or a traffic level')
+      const { mode: m, id } = JSON.parse(thing) as { mode: Mode | 'races'; id: string }
+      if (!dropThing(m, id, e.clientX, e.clientY)) toast(m === 'traffic' || m === 'races' || m === 'structures' ? 'That goes on a road. Drop it closer to one.' : 'Drop it on the ground.', 'warn')
     } catch (err) {
       status(`drop: ${(err as Error).message}`)
     }
@@ -508,7 +605,7 @@ canvas.addEventListener('drop', (e) => {
   if (!id) return
   e.preventDefault()
   void dropAsset(id, e.clientX, e.clientY).then((ok) => {
-    if (!ok) status('drop it on the ground')
+    if (!ok) toast('Drop it on the ground.', 'warn')
   })
 })
 
@@ -520,51 +617,31 @@ canvas.addEventListener('drop', (e) => {
  * done there — a piece lands on the road, a gate is laid square across it, a traffic level paints
  * a strip of it. The editor switches to that mode, so what you dropped is what you are looking at.
  */
-function dropThing(m: Mode, id: string, clientX: number, clientY: number): boolean {
+function dropThing(m: Mode | 'races', id: string, clientX: number, clientY: number): boolean {
   if (!site) return false
   const pt = groundAt({ clientX, clientY } as PointerEvent)
-  if (!pt) return false
-  if (m !== mode) setMode(m)
-  let ok = false
-  if (m === 'stunts') ok = stunts.dropAt(pt, id)
-  else if (m === 'points') ok = inCourses() ? races.dropAt(pt, id) : points.dropAt(pt, id) || races.dropAt(pt, id)
-  else if (m === 'traffic') ok = traffic.dropAt(pt, id)
-  else if (m === 'areas') ok = areas.dropAt(pt, id)
-  else if (m === 'structures') ok = structs.dropAt(pt, id)
-  else if (m === 'place') { void dropAsset(id, clientX, clientY); return true }
+  if (!pt || blocked.has(m)) return false
+  if (m === 'races') points.panelTab = 'courses'
+  if (TOOLS[m].mode !== mode) setMode(TOOLS[m].mode)
+  if (m === 'place') { void dropAsset(id, clientX, clientY); return true }
+  const ok = TOOLS[m].tool.dropAt?.(pt, id) ?? false
   refresh()
   return ok
 }
 
+/** has the thing that was grabbed been pulled yet, or only pressed? A press that slips is a click. */
+let pulled = false
+const SLIP_PX = 4
 canvas.addEventListener('pointerdown', (e) => {
+  // the left button, or the first finger: the others belong to the camera, as does shift
+  if (e.button !== 0 || !e.isPrimary || e.shiftKey) return
   down = { x: e.clientX, y: e.clientY }
-  const r = castRay(e)
-  if (mode === 'structures') {
-    grabbing = structs.grab(r)
-    orbit.enabled = !grabbing
-    return
-  }
-  if (mode === 'traffic') {
-    grabbing = traffic.grab(r)
-    orbit.enabled = !grabbing
-    return
-  }
-  if (mode === 'stunts') {
-    grabbing = stunts.grab(r)
-    // a press on a gizmo handle belongs to the gizmo, not to the camera — see the note in place.ts
-    orbit.enabled = !grabbing && !stunts.onGizmo
-    return
-  }
-  if (mode === 'points') {
-    grabbing = inCourses() ? races.grab(r) : points.grab(r)
-    orbit.enabled = !grabbing
-    return
-  }
-  grabbing = mode === 'areas' ? areas.grab(r) : place.grab(r) // grow edits the same objects place does
-  // A PRESS ON A GIZMO HANDLE BELONGS TO THE GIZMO. `place.onGizmo` is set by a capture-phase
-  // listener that runs before this one; without the check, this line hands the camera straight back
-  // and OrbitControls takes the drag that was meant to move the object.
-  orbit.enabled = !grabbing && !place.onGizmo
+  pulled = false
+  grabbing = !blocked.has(activeKey()) && (tool().grab?.(castRay(e)) ?? false)
+  // A PRESS ON A GIZMO HANDLE BELONGS TO THE GIZMO. `onGizmo` is set by a capture-phase listener that
+  // runs before this one; without the check, this line hands the camera straight back and it takes
+  // the drag that was meant to move the object.
+  orbit.enabled = !grabbing && !place.onGizmo && !stunts.onGizmo
 })
 /**
  * A click is a press and release that did not MOVE. How long you held it is not the question.
@@ -582,49 +659,31 @@ canvas.addEventListener('pointerdown', (e) => {
  */
 const isClick = (e: PointerEvent) => !!down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 5
 canvas.addEventListener('pointermove', (e) => {
-  if (mode === 'structures') {
-    // while an interval is being picked the panel shows where on the spine the click would land
-    if (structs.picking && !grabbing) structs.hoverAt(groundAt(e))
-    if (grabbing) structs.dragTo(groundAt(e))
+  if (!grabbing) {
+    // while an interval is being picked the panel shows where on the road the click would land
+    if (mode === 'structures' && structs.picking) structs.hoverAt(groundAt(e))
     return
   }
-  if (!grabbing) return
-  const pt = groundAt(e)
-  if (mode === 'areas') areas.dragTo(pt)
-  else if (mode === 'traffic') traffic.dragTo(pt)
-  else if (mode === 'stunts') stunts.dragTo(pt)
-  else if (mode === 'points') (inCourses() ? races : points).dragTo(pt)
-  else place.dragTo(pt)
+  if (!pulled && down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < SLIP_PX) return
+  pulled = true
+  tool().dragTo?.(groundAt(e))
 })
+function letGo() {
+  if (!grabbing) return
+  grabbing = false
+  tool().drop?.()
+}
 addEventListener('pointerup', (e) => {
   // `enabled` is the grab lock; `enableRotate`/`enablePan` are the draw lock, and this must not
   // undo the second while releasing the first
   orbit.enabled = true
-  if (mode === 'structures') {
-    if (grabbing) {
-      grabbing = false
-      structs.drop()
-    } else if (isClick(e as PointerEvent)) routeClick(groundAt(e as PointerEvent)) // a click from here can land on any mode's thing too
-    down = null
-    return
-  }
-  if (grabbing) {
-    grabbing = false
-    if (mode === 'areas') areas.drop()
-    else if (mode === 'traffic') traffic.drop()
-    else if (mode === 'stunts') stunts.drop()
-    else if (mode === 'points') (inCourses() ? races : points).drop()
-    else place.drop()
-    down = null
-    return
-  }
   // a click is a click, not the end of an orbit drag — `isClick`, not a second copy of its rule
-  if (isClick(e as PointerEvent)) {
-    const pt = groundAt(e as PointerEvent)
-    routeClick(pt)
-  }
+  if (grabbing) letGo()
+  else if (isClick(e as PointerEvent)) routeClick(groundAt(e as PointerEvent))
   down = null
 })
+// the browser took the gesture (a system swipe, a second finger): what was pulled stays where it is
+addEventListener('pointercancel', () => { orbit.enabled = true; letGo(); down = null })
 /*
  * A DOUBLE CLICK PLACES, a single one selects.
  *
@@ -650,12 +709,27 @@ addEventListener('keydown', (e) => {
   if (!active) return
   if (preview.open) return // the preview owns the keyboard while it is up
   const t = e.target as HTMLElement
-  if (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA') return
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+  const k = e.key.toLowerCase()
+  const mod = e.ctrlKey || e.metaKey
+  // a question over the page is answered first: Delete in a dialog must not remove a building
+  if (document.querySelector('.dialog-scrim.in')) return
+  if (mod && k === 's') {
     e.preventDefault()
+    ;(document.activeElement as HTMLElement | null)?.blur() // a number still being typed counts
     void doSave()
     return
   }
+  if (t.tagName === 'INPUT' && (t as HTMLInputElement).type !== 'checkbox' && (t as HTMLInputElement).type !== 'range') return
+  if (t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.isContentEditable) return
+  if (mod && (k === 'z' || k === 'y')) {
+    e.preventDefault()
+    void step(k === 'y' || e.shiftKey ? 'redo' : 'undo')
+    return
+  }
+  if (mod) return // the browser's own
+  // a focused control keeps the keys that work it
+  if (e.key === 'Enter' && t.tagName === 'BUTTON') return
+  if (e.key.startsWith('Arrow') && t.closest('[role=radiogroup], [role=tablist], input')) return
   /*
    * NAVIGATION FIRST, and before every mode's own keys.
    *
@@ -667,38 +741,34 @@ addEventListener('keydown', (e) => {
     e.preventDefault()
     return
   }
-  if (mode === 'structures') {
-    if (structs.key(e)) {
-      e.preventDefault()
-      refresh()
-      return
-    }
-    if (e.key.toLowerCase() === 'n') return structs.startPick()
-    if (e.key.toLowerCase() === 'c') return structs.flyToSelected(flyTo) // C centres; F is the camera's drop
-  } else if (mode === 'points' ? (inCourses() ? races.key(e) : points.key(e)) : mode === 'stunts' ? stunts.key(e) : mode === 'traffic' ? traffic.key(e) : mode === 'areas' ? areas.key(e) : place.key(e)) {
+  const here = !blocked.has(activeKey())
+  if (here && tool().key?.(e)) {
     e.preventDefault()
     refresh()
     return
   }
-  if (mode === 'place' && place.panelTabNow === 'grow' && grow.key(e, site, place.assets)) {
+  if (here && mode === 'place' && place.panelTabNow === 'grow' && grow.key(e, site, place.assets)) {
     e.preventDefault()
     return
   }
-  switch (e.key.toLowerCase()) {
+  switch (k) {
     case 'n':
-      if (mode === 'areas') areas.startDraw() // startDraw calls onChange, which is refresh
+      if (!here) break
+      if (mode === 'areas') areas.startDraw()
       else if (mode === 'traffic') traffic.startDraw()
+      else if (mode === 'structures') structs.startPick()
       break
     case 't': toTop(true); break
     case 'v': void openPreview(); break
     // C CENTRES ON THE SELECTION. It was F, and F is now "drop" on the flown camera — a key that
     // both flies you down and jumps you somewhere else is a key that does neither reliably.
     case 'c': {
-      const a = areas.doc.areas.find((x) => x.id === areas.selected)
-      const z = traffic.doc.zones.find((x) => x.id === traffic.selected)
-      if (mode === 'areas' && a) flyTo(a.polygon)
-      else if (mode === 'traffic' && z) flyTo(z.polygon)
-      else if (mode === 'place') place.flyToSelected(flyTo)
+      const id = tool().selected
+      const poly = id && tool().outline?.(id)
+      if (mode === 'place') place.flyToSelected(flyTo)
+      else if (mode === 'structures') structs.flyToSelected(flyTo)
+      else if (inCourses()) { const g = races.selectedGate && races.outline(races.selectedGate); if (g) flyTo(g) }
+      else if (poly) flyTo(poly)
       break
     }
     case '1': setMode('areas'); break
@@ -708,6 +778,8 @@ addEventListener('keydown', (e) => {
     case '5': setMode('stunts'); break
     case '6': setMode('points'); break
     case '7': setMode('world'); break
+    case '8': setMode('people'); break
+    case '9': setMode('pickups'); break
   }
 })
 
@@ -724,106 +796,6 @@ function setMode(m: Mode) {
   applyLayers()
   refresh()
 }
-/**
- * The World tab: what is true of the whole world — its textures (surfacesdoc.ts) and the road's
- * cross-section. Rich, 2026-09-30: "apply default textures per world for things like roads by
- * material, grass, buildings (have a pool to pick from randomly)… per world we can pick the
- * textures from the place editor."
- */
-let materialsCache: Material[] | null = null
-function worldPanel(root: HTMLElement) {
-  root.replaceChildren()
-  if (!site) { root.append(el('p', 'dim', 'no world loaded')); return }
-  const slug = site.manifest.slug
-  const doc = structuredClone(site.surfaces())
-  root.append(el('h2', '', 'textures'))
-  const body = el('div', 'world-surfaces')
-  root.append(body)
-  const draw = (mats: Material[]) => {
-    body.replaceChildren()
-    const byCat = (test: (c: string) => boolean) => mats.filter((m) => test(m.category ?? '')).map((m) => ({ value: m.id, label: m.name || m.id }))
-    const roadOpts = byCat((c) => ROAD_CATEGORIES.includes(c))
-    const groundOpts = byCat((c) => GROUND_CATEGORIES.includes(c))
-    const walls = mats.filter((m) => WALL_CATEGORY_RE.test(m.category ?? ''))
-    const roofs = mats.filter((m) => ROOF_CATEGORY_RE.test(m.category ?? ''))
-    if (!mats.length) body.append(el('p', 'dim', 'no materials in the library — the asset service is not reachable, or holds none'))
-    // every road class the bake measured here, plus the one branches always take
-    const classes = [...new Set([...(site!.manifest.surface?.class ?? []), 'asphalt_aged'])].sort()
-    const roads = el('div', 'world-group')
-    roads.append(el('h3', '', 'road, by class'))
-    for (const cls of classes) {
-      roads.append(select({
-        label: cls.replace(/_/g, ' '),
-        value: doc.road?.[cls] ?? '',
-        options: [{ value: '', label: `default (${cls})` }, ...roadOpts],
-        onChange: (v) => { doc.road ??= {}; if (v) doc.road[cls] = v; else delete doc.road[cls] },
-      }))
-    }
-    body.append(roads)
-    const grass = el('div', 'world-group')
-    grass.append(el('h3', '', 'ground'))
-    for (const [k, label] of [['mown', 'mown verge'], ['rough', 'rough grass']] as const) {
-      grass.append(select({
-        label,
-        value: doc.ground?.[k] ?? '',
-        options: [{ value: '', label: `default (grass_${k})` }, ...groundOpts],
-        onChange: (v) => { doc.ground ??= {}; if (v) doc.ground[k] = v; else delete doc.ground[k] },
-      }))
-    }
-    body.append(grass)
-    const pools = el('div', 'world-group')
-    pools.append(el('h3', '', 'buildings'), el('p', 'dim', 'one pool for EVERY building in this world; each draws one wall and one roof from it by the seed. Nothing ticked leaves each building class its own pool — Assets → Buildings.'))
-    const chipsFor = (list: Material[], key: 'walls' | 'roofs') => {
-      const wrap = el('div', 'palette')
-      for (const m of list) {
-        const on = (doc.buildings?.[key] ?? []).includes(m.id)
-        const b = el('button', `chip${on ? ' on' : ''}`)
-        b.append(el('span', 'nm', m.name || m.id), el('span', 'mono', `${m.category} · ${m.metres_per_tile} m`))
-        b.onclick = () => {
-          doc.buildings ??= {}
-          const cur = new Set(doc.buildings[key] ?? [])
-          if (cur.has(m.id)) cur.delete(m.id)
-          else cur.add(m.id)
-          doc.buildings[key] = [...cur]
-          b.classList.toggle('on', cur.has(m.id))
-        }
-        wrap.append(b)
-      }
-      return wrap
-    }
-    pools.append(el('h4', '', `walls (${walls.length})`), chipsFor(walls, 'walls'), el('h4', '', `roofs (${roofs.length})`), chipsFor(roofs, 'roofs'))
-    const seed = el('input', 'input') as HTMLInputElement
-    seed.type = 'number'
-    seed.step = '1'
-    seed.value = String(doc.buildings?.seed ?? 1)
-    seed.onchange = () => { doc.buildings ??= {}; doc.buildings.seed = Number(seed.value) || 1 }
-    const seedRow = el('label', 'field text')
-    seedRow.append(el('span', 'field-label', 'seed'), seed)
-    pools.append(seedRow)
-    body.append(pools)
-    const acts = el('div', 'row')
-    const save = el('button', 'primary', 'save textures') as HTMLButtonElement
-    save.onclick = async () => {
-      try {
-        await saveSurfacesDoc(slug, doc)
-        site?.setSurfaces(doc)
-        status(`saved ${slug}/surfaces.json — the road is redrawn; buildings take the pools on the next load`)
-        toast('textures saved', 'ok')
-      } catch (e) {
-        toast(`textures: ${(e as Error).message}`, 'danger', 8000)
-      }
-    }
-    acts.append(save)
-    body.append(acts)
-  }
-  if (materialsCache) draw(materialsCache)
-  else {
-    body.append(el('p', 'dim', 'reading the library…'))
-    assetsvc.materials().then((r) => { materialsCache = r.materials; if (mode === 'world') draw(materialsCache) }).catch(() => draw([]))
-  }
-  root.append(el('h2', '', 'road cross-section'))
-  roadWidth.panelInto(root)
-}
 // the same handle the viewer exposes as window.piedmont, so probes can drive the editor too
 ;(window as unknown as { __ed: unknown }).__ed = { scene, camera, orbit, tune: TUNE_TABS, get site() { return site } }
 
@@ -837,27 +809,38 @@ function typingInAField(): boolean {
   return !!t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')
 }
 
-const unsaved = () => areas.dirty || place.dirty || structs.dirty || traffic.dirty || stunts.dirty || races.dirty || points.dirty
+const unsavedTools = () => KEYS.filter((k) => TOOLS[k].tool.dirty && !blocked.has(k))
+const unsaved = () => unsavedTools().length > 0
 
 // The loaded site was built from the files as they were on disk at load time. Anything saved
 // since means the scene in front of you is behind the JSON — which matters only for the preview,
 // since that is the one view claiming to be the game.
 let sitePredatesEdits = false
 
-async function saveBoth(): Promise<string> {
-  const out: string[] = []
-  if (areas.dirty) out.push(await areas.save())
-  if (place.dirty) out.push(await place.save())
-  if (structs.dirty) out.push(await structs.save())
-  if (traffic.dirty) out.push(await traffic.save())
-  if (stunts.dirty) out.push(await stunts.save())
-  if (races.dirty) out.push(await races.save())
-  if (points.dirty) out.push(await points.save())
-  if (out.length) sitePredatesEdits = true
+/**
+ * Save everything that has changed. One that cannot be saved does not stop the others: it is named,
+ * with its reason, and stays unsaved.
+ */
+async function saveAll(): Promise<{ saved: ToolKey[]; failed: string[] }> {
+  finishEdits()
+  const saved: ToolKey[] = []
+  const failed: string[] = []
+  for (const k of unsavedTools()) {
+    try {
+      await TOOLS[k].tool.save()
+      history.markSaved(k, TOOLS[k].tool.doc)
+      saved.push(k)
+    } catch (err) {
+      failed.push(`${TOOLS[k].what}: ${(err as Error).message}`)
+    }
+  }
+  // the scene in front of you is behind the files where one of them is baked into it
+  if (saved.length) sitePredatesEdits = true
   // our own writes are not "changed on disk"
-  if (out.length) await watch.prime(docPaths())
-  return out.join(' · ')
+  if (saved.length) await watch.prime(docPaths())
+  return { saved, failed }
 }
+const andList = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`)
 
 /**
  * `buildSite` reads both JSON files off the server and bakes the canopy corrections into the
@@ -881,48 +864,30 @@ async function saveBoth(): Promise<string> {
  * Choosing another mode's thing switches to that mode with it selected and its row in view.
  */
 function routeClick(pt: { x: number; y: number } | null) {
-  if (!pt || modeBusy()) return give(mode, pt)
+  if (!pt || modeBusy()) return give(pt)
   const h = cycle.choose(pt, rankHits(hitsAt(pt), mode))
   // nothing of any mode here: the active tool's own click, which clears its selection
-  if (!h) return give(mode, pt)
+  if (!h) return give(pt)
   selectHit(h)
 }
 
 /** The active tool's own handling of a click — drawing, placing, clearing. */
-function give(m: Mode, pt: { x: number; y: number } | null) {
-  if (m === 'areas') areas.click(pt)
-  else if (m === 'traffic') traffic.click(pt)
-  else if (m === 'stunts') stunts.click(pt)
-  else if (m === 'structures') structs.click(pt)
-  else if (m === 'points') (inCourses() ? races : points).click(pt)
-  else if (m === 'place') place.click(pt)
+function give(pt: Pt | null) {
+  if (!blocked.has(activeKey())) tool().click?.(pt)
 }
 
 /** Is the active tool in the middle of something, so the click is its own? */
-function modeBusy(): boolean {
-  return mode === 'areas' ? areas.busy
-    : mode === 'traffic' ? traffic.busy
-      : mode === 'stunts' ? stunts.busy
-        : mode === 'structures' ? structs.busy
-          : mode === 'points' ? (inCourses() ? false : points.busy)
-            : mode === 'place' ? place.busy
-              : false
-}
+const modeBusy = () => !!tool().busy
 
 /** Everything of every mode under a ground point — one candidate per mode, its smallest. A layer
  *  switched off in Settings is not on the map, so it is not under the pointer either. */
 function hitsAt(pt: { x: number; y: number }): PickHit[] {
   const out: PickHit[] = []
-  const add = (m: PickHit['mode'], g: THREE.Object3D, h: { id: string; size: number } | null) => {
-    if (h && g.visible) out.push({ mode: m, id: h.id, size: h.size })
+  for (const k of ['pickups', 'people', 'points', 'races', 'stunts', 'place', 'structures', 'traffic', 'areas'] as const) {
+    const t = TOOLS[k].tool
+    const h = t.group?.visible && !blocked.has(k) ? t.pick?.(pt) : null
+    if (h) out.push({ mode: TOOLS[k].mode as PickHit['mode'], id: h.id, size: h.size })
   }
-  add('points', points.group, points.pick(pt))
-  add('points', races.group, races.pick(pt))
-  add('stunts', stunts.group, stunts.pick(pt))
-  add('place', place.group, place.pick(pt))
-  add('structures', structs.group, structs.pick(pt))
-  add('traffic', traffic.group, traffic.pick(pt))
-  add('areas', areas.group, areas.pick(pt))
   return out
 }
 
@@ -930,6 +895,8 @@ function hitsAt(pt: { x: number; y: number }): PickHit[] {
 function selectHit(h: PickHit) {
   if (h.mode !== mode) setMode(h.mode)
   if (h.mode === 'stunts') stunts.select(h.id)
+  else if (h.mode === 'people') people.select(h.id)
+  else if (h.mode === 'pickups') pickups.select(h.id)
   else if (h.mode === 'traffic') traffic.select(h.id)
   else if (h.mode === 'areas') areas.select(h.id)
   else if (h.mode === 'structures') structs.select(h.id)
@@ -940,7 +907,6 @@ function selectHit(h: PickHit) {
   } else place.select(h.id)
   // the panel that just opened shows the thing: its placed tab, the row highlighted and in view
   refresh()
-  status(`${h.mode}: ${h.id}`)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -967,15 +933,12 @@ function emphasiseLayers() {
   applyEmphasis(traffic.group, e('traffic'))
   applyEmphasis(stunts.group, e('stunts'))
   applyEmphasis(points.group, e('points'))
+  applyEmphasis(people.group, e('people'))
+  applyEmphasis(pickups.group, e('pickups'))
   applyEmphasis(races.group, e('points'))
   place.setPassive(mode !== 'place')
   stunts.setPassive(mode !== 'stunts')
-  const src = mode === 'areas' ? areas.labels()
-    : mode === 'traffic' ? traffic.labels()
-      : mode === 'structures' ? structs.labels()
-        : mode === 'stunts' ? stunts.labels()
-          : mode === 'points' ? [...points.labels(), ...races.labels()]
-            : []
+  const src = mode === 'points' ? [...points.labels(), ...races.labels()] : tool().labels?.() ?? []
   labels.set(src.map((l): LabelItem => ({ key: `${mode}:${l.id}`, text: l.text, at: l.at })), groundH)
   // the hover ring was drawn from the thing as it was: a selection, a mode switch or a reload may
   // have moved it, or put something else first under the pointer — look again
@@ -1002,12 +965,7 @@ function setHover(h: PickHit | null) {
   }
   canvas.style.cursor = h ? 'pointer' : ''
   if (!h) return
-  const ring = h.mode === 'areas' ? areas.outline(h.id)
-    : h.mode === 'traffic' ? traffic.outline(h.id)
-      : h.mode === 'stunts' ? stunts.outline(h.id)
-        : h.mode === 'structures' ? structs.outline(h.id)
-          : h.mode === 'place' ? place.outline(h.id)
-            : points.outline(h.id) ?? races.outline(h.id)
+  const ring = TOOLS[h.mode].tool.outline?.(h.id) ?? (h.mode === 'points' ? races.outline(h.id) : null)
   if (!ring || ring.length < 2) return
   const line = outlineMesh(ring, groundH, 0xffffff, 0.9, 3.5)
   line.renderOrder = 13
@@ -1035,21 +993,20 @@ canvas.addEventListener('pointerleave', () => { hoverEvent = null; setHover(null
  */
 const watch = new DocWatch(param('data') ?? '')
 const docPaths = () => docs().map((d) => d.path)
-function docs(): { path: string; file: string; mode: { dirty: boolean }; reload: () => Promise<unknown>; reselect: () => void }[] {
+function docs(): { path: string; key: ToolKey }[] {
   const s = site
-  if (!s) return []
-  const slug = s.manifest.slug
-  const keep = <T,>(get: () => T, put: (v: T) => void) => { const v = get(); return () => put(v) }
-  const at = (f: string) => `/sites/${slug}/${f}`
-  return [
-    { path: at('adjustments.json'), file: 'adjustments.json', mode: areas, reload: () => areas.load(slug, groundH, s), reselect: keep(() => areas.selected, (v) => { if (v && areas.doc.areas.some((a) => a.id === v)) areas.select(v) }) },
-    { path: at('placements.json'), file: 'placements.json', mode: place, reload: () => place.load(slug, s, groundH), reselect: keep(() => place.selected, (v) => { if (v && place.doc.items.some((p) => p.id === v)) place.select(v) }) },
-    { path: at('structures.json'), file: 'structures.json', mode: structs, reload: () => structs.load(slug, s, place.catalog), reselect: keep(() => structs.selected, (v) => { if (v && structs.doc.items.some((i) => i.id === v)) structs.select(v) }) },
-    { path: at('zones.json'), file: 'zones.json', mode: traffic, reload: () => traffic.load(slug, groundH, s), reselect: keep(() => traffic.selected, (v) => { if (v && traffic.doc.zones.some((z) => z.id === v)) traffic.select(v) }) },
-    { path: at('stunts.json'), file: 'stunts.json', mode: stunts, reload: () => stunts.load(slug, groundH, s), reselect: keep(() => stunts.selected, (v) => { if (v && stunts.doc.fixtures.some((f) => f.id === v)) stunts.select(v) }) },
-    { path: at('courses.json'), file: 'courses.json', mode: races, reload: () => races.load(slug, groundH, s), reselect: () => {} },
-    { path: at('points.json'), file: 'points.json', mode: points, reload: () => points.load(slug, groundH, s), reselect: keep(() => points.selected, (v) => { if (v && points.doc.points.some((p) => p.id === v)) points.select(v) }) },
-  ]
+  // the World tab's two files are merged entry by entry when they are saved, so nobody's change to
+  // the rest of them is written over
+  return s ? KEYS.filter((k) => k !== 'world').map((key) => ({ key, path: `/sites/${s.manifest.slug}/${TOOLS[key].file}` })) : []
+}
+/** Read a document again, and keep what was selected in it. */
+async function reloadTool(k: ToolKey): Promise<void> {
+  const t = TOOLS[k].tool
+  const was = t.selected
+  await loadTool(k)
+  if (!was || blocked.has(k)) return
+  t.selected = was
+  await t.restore(t.doc as never)
 }
 /** ONE LOOK AT A TIME: a look asked for while another is in flight waits for it and then looks
  *  again, rather than returning nothing — a probe's (or a test's) "look now" must mean now. */
@@ -1069,15 +1026,13 @@ async function pollOnce(): Promise<string[]> {
     for (const d of list) {
       if (!changed.has(d.path)) continue
       // unsaved edits win; saying so is the whole of what can be done without losing somebody's work
-      if (d.mode.dirty) { toast(`${d.file} changed on disk — you have unsaved edits to it, and saving will write over that change`, 'warn', 8000); continue }
-      const reselect = d.reselect
-      await d.reload()
-      reselect()
-      reloaded.push(d.file)
+      if (TOOLS[d.key].tool.dirty) { toast(`Somebody else changed the ${TOOLS[d.key].what} of this world. You have changes of your own, and saving them writes over theirs.`, 'warn', 9000); continue }
+      await reloadTool(d.key)
+      reloaded.push(TOOLS[d.key].what)
     }
     if (reloaded.length) {
       refresh()
-      status(`reloaded ${reloaded.join(', ')} — changed on disk`)
+      toast(`The ${andList(reloaded)} were changed somewhere else, and are up to date again.`)
     }
     return reloaded
   } finally {
@@ -1085,22 +1040,26 @@ async function pollOnce(): Promise<string[]> {
   }
 }
 setInterval(() => {
-  if (!pollBusy && active && !preview.open && document.visibilityState === 'visible') void pollDocs()
+  if (!pollBusy && active && !grabbing && !modeBusy() && !preview.open && document.visibilityState === 'visible') void pollDocs()
 }, 8000)
 
 async function openPreview() {
   if (!site) return
   try {
-    if (unsaved()) status(await saveBoth())
+    if (unsaved()) {
+      const r = await saveAll()
+      if (r.failed.length) return void toast(`Not saved, so the preview would not show it. ${r.failed.join('. ')}`, 'danger', 9000)
+    }
     // Rebuild when the scene is behind the files, or when it was built without impostors — a
     // preview whose far trees are lollipops while the game's are camera-facing cards is a preview
     // of something else.
     if (sitePredatesEdits || !siteHasImpostors) {
-      status(sitePredatesEdits ? 'rebuilding the site with your edits…' : 'baking the far trees for the preview…')
+      status(sitePredatesEdits ? 'Building the world with your changes…' : 'Getting the far trees ready…')
       await loadSite(site.manifest.slug, 'preview')
     }
   } catch (err) {
-    status(`preview: ${(err as Error).message}`)
+    status('')
+    toast(`The preview could not start: ${(err as Error).message}`, 'danger', 8000)
     return
   }
   if (!site) return
@@ -1143,33 +1102,115 @@ function holdTheCamera(still: boolean) {
   orbit.enableZoom = true
 }
 
+/** which thing the panel last showed, so it is brought into view once and not on every redraw */
+let shownThing = ''
+
+function drawPanel() {
+  const root = ui.inspector
+  if (!site) return root.replaceChildren(emptyState({ icon: 'globe-alt', title: 'Opening the world…', text: 'A big world takes a minute.' }))
+  const back = focusMark(root)
+  keepScroll(root, () => {
+    if (mode !== 'points' && blockedPanel(mode, root)) return
+    if (mode === 'areas') areas.panel(root, (a: Area) => flyTo(a.polygon))
+    else if (mode === 'world') world.panel(root)
+    else if (mode === 'structures') structs.panel(root, flyTo)
+    else if (mode === 'traffic') traffic.panel(root, (z) => flyTo(z.polygon))
+    else if (mode === 'stunts') stunts.panel(root, (f) => flyTo(fixtureFootprint(f)))
+    else if (mode === 'points') {
+      if (!inCourses() && blockedPanel('points', root)) return
+      points.panel(root, (p) => flyTo([p.at, [p.at[0] + 1, p.at[1] + 1]]))
+    } else if (mode === 'people') people.panel(root, (p) => flyTo([p.at, [p.at[0] + 1, p.at[1] + 1]]))
+    else if (mode === 'pickups') pickups.panel(root, (p) => flyTo([p.at, [p.at[0] + 1, p.at[1] + 1]]))
+    else place.panel(root, flyTo)
+  })
+  back()
+  /*
+   * AND THE SELECTED ROW IS BROUGHT INTO VIEW, with as much of its fields as fits. A panel that
+   * lists forty placements and selects the one you clicked somewhere below the fold has, from where
+   * you are sitting, done nothing.
+   */
+  const now = `${activeKey()}:${tool().selected ?? ''}`
+  if (now === shownThing) return
+  shownThing = now
+  const row = root.querySelector<HTMLElement>('.thing.sel')
+  const scroll = root.closest<HTMLElement>('.inspector-body') ?? root
+  const det = row?.nextElementSibling as HTMLElement | null
+  if (!row || !scroll) return
+  const box = scroll.getBoundingClientRect()
+  const top = row.getBoundingClientRect().top - box.top
+  const bottom = (det?.classList.contains('detail') ? det : row).getBoundingClientRect().bottom - box.top
+  // left alone when it all shows, or when it starts in the upper half: then the tabs above it stay
+  if (top >= 0 && (bottom <= box.height || top < box.height * 0.45)) return
+  scroll.scrollTop += top < 0 ? top - 12 : Math.min(top - 12, bottom - box.height + 12)
+}
+
+/** The panel is built anew on every change; the keyboard's place in it is not lost with it. */
+function focusMark(root: HTMLElement): () => void {
+  const at = document.activeElement as HTMLElement | null
+  if (!at || !root.contains(at)) return () => {}
+  const nameOf = (n: HTMLElement) => n.dataset.thing ?? n.dataset.id ?? n.dataset.value ?? n.dataset.gate ?? `${n.closest('.field')?.querySelector('.field-label')?.textContent ?? ''}|${n.title}|${n.tagName === 'BUTTON' ? n.textContent : ''}`
+  const all = () => [...root.querySelectorAll<HTMLElement>('button, input, select, textarea')]
+  const name = nameOf(at)
+  const nth = all().filter((n) => nameOf(n) === name).indexOf(at)
+  return () => all().filter((n) => nameOf(n) === name)[nth]?.focus({ preventScroll: true })
+}
+
+/** For a tool whose document could not be read: why, and the way back. False when it can be used. */
+function blockedPanel(k: ToolKey, root: HTMLElement): boolean {
+  const why = blocked.get(k)
+  if (!why) return false
+  const again = button({ label: 'Try again', icon: 'arrow-path', variant: 'primary', onClick: () => void loadTool(k).then(() => refresh()) })
+  root.replaceChildren(emptyState({ icon: 'exclamation-triangle', title: `The ${TOOLS[k].what} could not be read`, text: `Nothing of them can be changed or saved until they can, so nothing is lost. ${why}`, actions: [again] }))
+  return true
+}
+
 function refresh(structural = true) {
   season = preview.season
   // the draw state changes from the panel, the keyboard and the canvas, so it is read here rather
   // than mirrored at each of those
   holdTheCamera((mode === 'areas' && areas.drawing) || (mode === 'traffic' && traffic.drawing))
-  if (structural) {
-    if (mode === 'areas') areas.panel(ui.inspector, (a: Area) => flyTo(a.polygon))
-    else if (mode === 'world') worldPanel(ui.inspector)
-    else if (mode === 'structures') structs.panel(ui.inspector, flyTo)
-    else if (mode === 'traffic') traffic.panel(ui.inspector, (z) => flyTo(z.polygon))
-    else if (mode === 'stunts') stunts.panel(ui.inspector, (f) => flyTo(fixtureFootprint(f)))
-    else if (mode === 'points') points.panel(ui.inspector, (p) => flyTo([p.at, [p.at[0] + 1, p.at[1] + 1]]))
-    else place.panel(ui.inspector, flyTo)
-    /*
-     * AND THE SELECTED ROW IS BROUGHT INTO VIEW. A panel that lists forty placements and selects
-     * the one you clicked somewhere below the fold has, from where you are sitting, done nothing.
-     * `nearest` rather than `center` so a row already on screen does not jump.
-     */
-    ui.inspector.querySelector('.item.sel, .row.sel, .sel')?.scrollIntoView({ block: 'nearest' })
-  }
-  const what = mode === 'areas' ? 'areas' : mode === 'structures' ? 'structures' : mode === 'traffic' ? 'traffic' : mode === 'stunts' ? 'stunts' : mode === 'points' ? (inCourses() ? 'races' : 'points') : 'place'
-  ui.setDirty(CAN_SAVE && unsaved(), `Save ${what}`)
+  // a panel redrawn, or half a second without another value: that edit is finished, and is one step
+  if (editTimer) clearTimeout(editTimer)
+  if (structural) finishEdits()
+  else editTimer = setTimeout(() => { finishEdits(); showEdits() }, 500)
+  if (structural) drawPanel()
+  showEdits()
   emphasiseLayers()
 }
 
+let editTimer: ReturnType<typeof setTimeout> | null = null
+/** Keep what has changed as a step to undo. Not in the middle of a drag: the end of it is the step. */
+function finishEdits() {
+  if (editTimer) { clearTimeout(editTimer); editTimer = null }
+  if (!site || grabbing || place.dragging || stunts.dragging) return
+  for (const k of unsavedTools()) history.commit(k, TOOLS[k].tool.doc)
+}
+
+function showEdits() {
+  ui.setDirty(CAN_SAVE ? unsavedTools().map((k) => ({ mode: TOOLS[k].mode, what: TOOLS[k].what })) : [])
+  ui.setHistory(history.next)
+}
+
+/** Undo or redo one step, and show the tool it was made in. */
+async function step(way: 'undo' | 'redo') {
+  if (!site || grabbing || preview.open) return
+  finishEdits()
+  const s: Step | null = way === 'undo' ? history.undo() : history.redo()
+  if (!s) return void toast(way === 'undo' ? 'Nothing to undo.' : 'Nothing to redo.')
+  const k = s.key as ToolKey
+  const { tool: t, mode: m } = TOOLS[k]
+  if (k === 'races') points.panelTab = 'courses'
+  else if (k === 'points' && points.panelTab === 'courses') points.panelTab = 'points'
+  await t.restore(JSON.parse(s.text) as never)
+  t.dirty = history.differs(k)
+  if (k === 'place') grow.adopt()
+  if (m !== mode) setMode(m)
+  else refresh()
+  toast(`${way === 'undo' ? 'Undone' : 'Done again'}: ${s.what.charAt(0).toLowerCase()}${s.what.slice(1)}`)
+}
+
 /**
- * Save this mode's file, and REBUILD IF THE SAVE CHANGED THE WORLD.
+ * Save, and REBUILD IF THE SAVE CHANGED THE WORLD.
  *
  * Rich, 2026-09-29: *"Clicking save areas should redraw everything, I have to reload the page to
  * see the change applied with zeroing out the trees."*
@@ -1185,44 +1226,36 @@ function refresh(structural = true) {
  * the editor already updates as you drag them, so rebuilding for those would be a minute of
  * rebuilding to show what is already on screen.
  */
+let saving = false
 async function doSave() {
-  const rebuilds = mode === 'areas' || mode === 'structures'
-  let rebuild = false
+  if (saving || !CAN_SAVE) return
+  saving = true
   try {
-    if (rebuilds) {
-      /*
-       * SAVE EVERYTHING DIRTY, not only this mode's file.
-       *
-       * The rebuild goes through `loadSite`, which asks "discard your unsaved edits?" if anything
-       * is still dirty — so saving only the areas and then rebuilding would meet somebody who also
-       * had placements in flight with a dialog threatening to throw them away, in response to
-       * pressing Save. Everything here is an authored file; writing them all is never destructive.
-       */
-      status(await saveBoth())
-      rebuild = true
-    } else {
-      status(mode === 'traffic' ? await traffic.save()
-        : mode === 'stunts' ? await stunts.save()
-        : mode === 'points' ? (inCourses() ? await races.save() : await points.save())
-        : await place.save())
-    }
-    sitePredatesEdits = true
-    await watch.prime(docPaths())
-  } catch (err) {
-    toast(`save failed: ${(err as Error).message}`, 'danger')
+    /*
+     * EVERYTHING THAT HAS CHANGED, not only this tool's file. The rebuild goes through `loadSite`,
+     * which asks "discard your unsaved edits?" if anything is still unsaved — so a save of one file
+     * would meet somebody who also had placements in flight with a dialog threatening to throw them
+     * away, in answer to pressing Save.
+     */
+    const { saved, failed } = await saveAll()
     refresh()
-    return
-  }
-  if (rebuild && site) {
+    if (failed.length) toast(`Not saved. ${failed.join('. ')}`, 'danger', 9000)
+    if (!saved.length) return
+    const names = andList(saved.map((k) => TOOLS[k].what))
+    if (!saved.includes('areas') && !saved.includes('structures')) return void toast(`Saved ${names}.`, 'ok')
+    // what could not be saved would be lost by reading the world again
+    if (failed.length || !site) return
     // SAY SO. A rebuild is seconds on a road band and over a minute on a network site, and an
     // editor that goes quiet for a minute after a save looks like an editor that has crashed.
-    status('saved — rebuilding the world with your edits…')
+    toast(`Saved ${names}. Building the world again to show it.`, 'ok')
     try {
       await loadSite(site.manifest.slug)
-      status('saved and rebuilt')
     } catch (err) {
-      toast(`saved, but the rebuild failed: ${(err as Error).message}`, 'danger')
+      status('')
+      toast(`Saved, but the world could not be shown again: ${(err as Error).message}. Reload the page.`, 'danger', 9000)
     }
+  } finally {
+    saving = false
   }
   refresh()
 }
@@ -1313,6 +1346,8 @@ function frame() {
     orbit.tick(dt)
     mapFrame()
     const t1 = performance.now()
+    place.fitHandles()
+    stunts.fitHandles()
     renderer.render(scene, camera)
     const i = mapPerf.n++ % MAP_PERF_N
     mapPerf.nav[i] = t1 - t0
@@ -1374,7 +1409,9 @@ function editorGround() {
     // before EVERY tile: the pyramid gives its levels negative orders of their own (−11 … −9 were
     // resident here), and a tile drawn ahead of the underlay let the underlay win the depth test
     // wherever its coarser surface stood higher — the same camouflage by another route
-    ov.renderOrder = -1000
+    ov.traverse((o) => { o.renderOrder = -1000 }) // it is a sheet of tiles where the site has no pyramid
+    // and whole: it lies under tiles that may be hidden, so it is not cut to them here
+    ;(m.userData.sheetMine as { value: number }).value = -1
   }
   ov.visible = true
   // every frame, not every few: a tile drawn even once before its photo compiles its bare program
@@ -1392,7 +1429,8 @@ let groundImagery = true
 function gameGround() {
   if (!site) return
   ;(site.terrain.material as THREE.Material).depthWrite = true
-  site.terrain.renderOrder = 0
+  site.terrain.traverse((o) => { o.renderOrder = 0 })
+  ;((site.terrain.material as THREE.Material).userData.sheetMine as { value: number }).value = 0
   const pyr = site.group.children.find((o) => o.type === 'Group' && o.name === 'terrain')
   for (const t of pyr?.children ?? []) t.visible = true
 }

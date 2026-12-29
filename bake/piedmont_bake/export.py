@@ -30,6 +30,9 @@ from PIL import Image
 from rasterio.enums import Resampling
 from shapely.geometry import LineString
 
+from . import masts
+from . import pads
+from . import powerdoc
 from . import progress
 from . import BakeFault
 from .geo import Frame
@@ -169,24 +172,163 @@ def _smooth_on_line(raw, sigma: float = 15.0, max_dev: float = 1.5):
     smoothing went in, and those come from vertex-to-vertex direction changes, not from position —
     so smooth, then pull every point back to within `max_dev` of the raw polyline. Jitter of a
     metre disappears; a real curve is kept.
+
+    A HAIRPIN IS A FIXED POINT. `max_dev` cannot hold one: near the tip the two legs are closer
+    together than `max_dev`, so a point pulled 24 m back down the leg is still "on the line". The
+    tip of MD 450's split at Patuxent River Road retreated 24 m that way and left the carriageways
+    short of the road they join. The line is smoothed in pieces between its hairpins, and every
+    hairpin vertex stays where OSM put it. One output point per input point, always: `AlongTrack`
+    depends on it.
+
+    A CORNER GETS A NARROWER GAUSSIAN, NOT A CLAMP. Pulling a bend back to `max_dev` puts a run of
+    points at exactly that distance from the raw line, which is the raw corner again, moved in by
+    1.5 m, and every painted line broke on it. So sigma is cut around a bend until the bend fits
+    inside `max_dev` by itself; the pull is left as the guard.
     """
     import numpy as np
-    from scipy.ndimage import gaussian_filter1d
+    from scipy.ndimage import gaussian_filter1d, minimum_filter1d
+    import shapely
     from shapely.geometry import LineString, Point
 
     if len(raw) < 4:
         return raw
-    sm = np.column_stack([gaussian_filter1d(raw[:, 0], sigma, mode="nearest"), gaussian_filter1d(raw[:, 1], sigma, mode="nearest")])
-    sm[0], sm[-1] = raw[0], raw[-1]
-    line = LineString(raw)
-    for i in range(1, len(sm) - 1):
-        p = Point(sm[i])
-        d = p.distance(line)
-        if d > max_dev:
-            q = line.interpolate(line.project(p))
-            f = (d - max_dev) / d
-            sm[i] = (sm[i][0] + (q.x - sm[i][0]) * f, sm[i][1] + (q.y - sm[i][1]) * f)
+    cuts = [0, *_hairpins(raw), len(raw) - 1]
+    sm = np.array(raw, dtype=float)
+    for a, b in zip(cuts, cuts[1:]):
+        if b - a < 3:
+            continue
+        # The line goes on through its ends as their point mirror. Repeating the end point instead
+        # ("nearest") drags the last 30 m of road in towards its middle, and then pinning the end
+        # leaves a 12 m chord into the junction with every height beside it read that far out.
+        pad = int(4 * sigma)
+        ext = np.pad(np.asarray(raw, dtype=float)[a : b + 1], ((pad, pad), (0, 0)), mode="reflect", reflect_type="odd")
+        # each piece is held to ITS OWN leg: the other leg of a hairpin is not this road
+        line = LineString(raw[a : b + 1])
+        # a stack of gaussians, and per point the widest one that stays on the road
+        sig = [sigma * 0.8**k for k in range(14)]
+        stack = np.stack([gaussian_filter1d(ext, q, axis=0, mode="nearest")[pad:-pad] for q in sig])
+        level = np.zeros(b - a + 1)
+        todo = np.arange(b - a + 1)
+        for k in range(len(sig)):
+            todo = todo[shapely.distance(shapely.points(stack[k][todo]), line) > 0.9 * max_dev]
+            if not len(todo):
+                break
+            level[todo] = k + 1
+        if level.any():
+            # the width eases from one to the other, over the reach of the wide one
+            width = sigma * 0.8 ** np.minimum(level, len(sig) - 1)
+            width = np.pad(width, pad, mode="edge")
+            width = gaussian_filter1d(minimum_filter1d(width, int(2 * sigma) | 1), sigma / 2, mode="nearest")[pad:-pad]
+            level = np.clip(np.log(width / sigma) / np.log(0.8), 0, len(sig) - 1)
+        lo = np.minimum(level.astype(int), len(sig) - 2)
+        f, i = (level - lo)[:, None], np.arange(b - a + 1)
+        sm[a : b + 1] = stack[lo, i] * (1 - f) + stack[lo + 1, i] * f
+        for i in range(a, b + 1):
+            if i in (a, b):
+                sm[i] = raw[i]
+                continue
+            p = Point(sm[i])
+            d = p.distance(line)
+            if d > max_dev:
+                q = line.interpolate(line.project(p))
+                f = (d - max_dev) / d
+                sm[i] = (sm[i][0] + (q.x - sm[i][0]) * f, sm[i][1] + (q.y - sm[i][1]) * f)
     return sm
+
+
+#: a turn sharper than this (cosine of the heading change, 120 degrees) within HAIRPIN_REACH points
+#: either side of a vertex is a hairpin
+HAIRPIN_COS = -0.5
+HAIRPIN_REACH = 3
+
+
+def _hairpins(raw) -> list[int]:
+    """Indices of the vertices where a densified centreline doubles back on itself."""
+    import numpy as np
+
+    a = np.asarray(raw, dtype=float)
+    r = HAIRPIN_REACH
+    if len(a) < 2 * r + 1:
+        return []
+    u, v = a[r:-r] - a[: -2 * r], a[2 * r :] - a[r:-r]
+    n = np.linalg.norm(u, axis=1) * np.linalg.norm(v, axis=1)
+    c = np.where(n > 1e-9, np.einsum("ij,ij->i", u, v) / np.where(n > 1e-9, n, 1.0), 1.0)
+    out: list[int] = []
+    i = 0
+    while i < len(c):
+        if c[i] >= HAIRPIN_COS:
+            i += 1
+            continue
+        j = i
+        while j < len(c) and c[j] < HAIRPIN_COS:
+            j += 1
+        out.append(i + int(np.argmin(c[i:j])) + r)
+        i = j
+    return out
+
+
+class AlongTrack:
+    """
+    The two along-track metres of one road: `raw` (the OSM polyline) and `drawn` (the smoothed one).
+
+    THE TWO ARE NOT THE SAME METRE. Smoothing shortens a line, and everything the bake measured —
+    `profile["s"]`, `structures[].s_start`, `junctions[].s` — was measured along the RAW line, while
+    the coords the viewer builds its spline from are the drawn one. Reading the profile at the drawn
+    metre slid every height along the road by however much the line had been shortened so far: 44 m
+    after the hairpin on MD 450, which on its 5 % hill stood the whole eastbound carriageway 2.2 m
+    in the air (4.3 % of all road points in crofton-world were over 0.5 m off their own earth).
+
+    The smoothing moves points and never adds or drops one, so vertex i of one line IS vertex i of
+    the other, and the map between the metres is the pair of cumulative lengths.
+    """
+
+    def __init__(self, raw, drawn):
+        import numpy as np
+
+        if len(raw) != len(drawn):
+            raise ValueError("AlongTrack: the drawn line must be the raw one, point for point")
+        cum = lambda p: np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(np.asarray(p, dtype=float), axis=0).T))])  # noqa: E731
+        self._raw, self._drawn = cum(raw), cum(drawn)
+
+    def to_raw(self, s):
+        import numpy as np
+
+        return np.interp(np.asarray(s, dtype=float), self._drawn, self._raw)
+
+    def to_drawn(self, s):
+        import numpy as np
+
+        return np.interp(np.asarray(s, dtype=float), self._raw, self._drawn)
+
+    def record(self, rec: dict, keys=("s", "s_start", "s_end")) -> dict:
+        """A record measured along the raw line, with its along-track keys moved to the drawn one."""
+        return {**rec, **{k: round(float(self.to_drawn(rec[k])), 1) for k in keys if rec.get(k) is not None}}
+
+
+#: a road this far under its own DEM is on the wrong survey, not in a cut (the DEM has the cut too)
+BURIED_LO, BURIED_HI = 0.3, 1.0
+
+
+def lift_to_dem(zs, pts, dem_path: Path):
+    """
+    A road's grade, raised to the site's DEM where it runs UNDER it.
+
+    The profile is read from the lidar point cloud and the ground from the 1 m DEM, and the two can
+    be different years: Oleander Way (a subdivision built between them) was profiled on the field
+    that used to be there, 6 m under the ground the viewer draws. Above the DEM is meaningful — a
+    bridge, a culvert the DEM fell into — and is left alone. Below it never is: the DEM is the bare
+    earth and a road's own cut is in it. `pts` are UTM, one per `zs`.
+    """
+    if not Path(dem_path).exists() or len(zs) == 0:
+        return zs
+    import rasterio
+
+    with rasterio.open(dem_path) as src:
+        dem = np.array([v[0] for v in src.sample([(float(x), float(y)) for x, y in pts])], dtype=float)
+    dem[dem < -9000] = np.nan
+    gap = np.where(np.isfinite(dem), dem - zs, 0.0)
+    t = np.clip((gap - BURIED_LO) / (BURIED_HI - BURIED_LO), 0.0, 1.0)
+    return zs + np.where(gap > 0, gap, 0.0) * t * t * (3 - 2 * t)
 
 
 def _service_ways(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dict]:
@@ -206,7 +348,7 @@ def _service_ways(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dic
 
     WIDTH = {"driveway": 3.2, "parking_aisle": 5.0, "alley": 3.6}
     site_box = box(bbox[0], bbox[1], bbox[2], bbox[3])
-    dem_p = site_dir / "dem_1m.tif"
+    dem_p = pads.earth(site_dir)
     src = rasterio.open(dem_p) if dem_p.exists() else None
     out: list[dict] = []
     for f in json.loads(gj_p.read_text())["features"]:
@@ -345,14 +487,20 @@ def _stub_roads(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dict]
     if not gj_p.exists() or ours is None:
         return []
     import rasterio
+    import shapely
     from shapely.geometry import LineString, box
     from shapely.ops import transform as shp_transform
+
+    # ours a segment at a time: a way is measured against the few it comes near, not against the whole of ours
+    pieces = np.array([shapely.linestrings(np.array(g.coords)[[k, k + 1], :2]) for g in ours.geoms for k in range(len(g.coords) - 1)])
+    tree = shapely.STRtree(pieces)
 
     DRIVABLE = {"motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "track"}
     LANES = {"motorway": 4, "trunk": 4, "primary": 2, "secondary": 2, "tertiary": 2, "unclassified": 2, "residential": 2, "living_street": 1, "track": 1}
     STUB_M = 60.0
+    JOINS_M = 12.0
     site_box = box(*bbox)
-    dem_p = site_dir / "dem_1m.tif"
+    dem_p = pads.earth(site_dir)
     src = rasterio.open(dem_p) if dem_p.exists() else None
     out: list[dict] = []
     for f in json.loads(gj_p.read_text())["features"]:
@@ -369,11 +517,14 @@ def _stub_roads(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dict]
             if part.is_empty or part.geom_type != "LineString" or part.length < 6:
                 continue
             # where does this way meet ours? sample it and find the closest approach
+            near = tree.query(part, predicate="dwithin", distance=JOINS_M)
+            if not len(near):
+                continue
             n = max(2, int(part.length // 5))
             ss = np.linspace(0.0, part.length, n)
-            ds = np.array([ours.distance(part.interpolate(float(v))) for v in ss])
+            ds = shapely.distance(shapely.multilinestrings(pieces[near]), shapely.line_interpolate_point(part, ss))
             i = int(np.argmin(ds))
-            if ds[i] > 12.0:
+            if ds[i] > JOINS_M:
                 continue  # not a junction with us: some other road passing through the box
             # …and not a road we already draw. A way that RUNS ALONG one of ours (most of its
             # length within 6 m) is the same road, named or not; stub only what branches off.
@@ -558,7 +709,7 @@ def _signals(site_dir: Path, frame, ox: float, oy: float, bbox) -> dict:
     from shapely.geometry import Point, box, shape
 
     site_box = box(*bbox)
-    dem_p = site_dir / "dem_1m.tif"
+    dem_p = pads.earth(site_dir)
     src = rasterio.open(dem_p) if dem_p.exists() else None
 
     def ground(x: float, y: float) -> float:
@@ -734,20 +885,22 @@ def _signals(site_dir: Path, frame, ox: float, oy: float, bbox) -> dict:
         if site_box.contains(Point(x, y)):
             school_pts.append((x, y))
 
+    # every segment once, projected once: a county has hundreds of schools and half a million segments
+    where = [(f, i) for f in drivable for i in range(len(f["geometry"]["coordinates"]) - 1)] if school_pts else []
+    if where:
+        P = [np.array(frame.from_wgs(*np.array([c[:2] for c in f["geometry"]["coordinates"]], dtype=float).T)).T for f in drivable]
+        A, B = np.concatenate([q[:-1] for q in P]), np.concatenate([q[1:] for q in P])
+        D = B - A
+        L2 = (D ** 2).sum(1)
+        L2[L2 == 0] = 1.0
+
     def nearest_seg(x: float, y: float):
-        best = None
-        for f in drivable:
-            cs = f["geometry"]["coordinates"]
-            for i in range(len(cs) - 1):
-                ax, ay = frame.from_wgs(cs[i][0], cs[i][1])
-                bx, by = frame.from_wgs(cs[i + 1][0], cs[i + 1][1])
-                dx, dy = bx - ax, by - ay
-                l2 = dx * dx + dy * dy or 1.0
-                t = max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / l2))
-                d2 = (ax + t * dx - x) ** 2 + (ay + t * dy - y) ** 2
-                if best is None or d2 < best[0]:
-                    best = (d2, f, i, t)
-        return best
+        if not where:
+            return None
+        t = np.clip(((x - A[:, 0]) * D[:, 0] + (y - A[:, 1]) * D[:, 1]) / L2, 0.0, 1.0)
+        d2 = (A[:, 0] + t * D[:, 0] - x) ** 2 + (A[:, 1] + t * D[:, 1] - y) ** 2
+        k = int(np.argmin(d2))
+        return (float(d2[k]), *where[k], float(t[k]))
 
     for x, y in school_pts:
         near = nearest_seg(x, y)
@@ -832,6 +985,8 @@ def _parking(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dict]:
 
     Multi-storey and underground lots are tagged and passed through rather than dropped, because
     the viewer wants to NOT pave a roof or a basement, and it cannot tell without being told.
+
+    Then the lots OSM does not have, read off the photo (lots.py); those carry `inferred`.
     """
     gj_p = site_dir / "osm.geojson"
     if not gj_p.exists():
@@ -841,9 +996,10 @@ def _parking(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dict]:
     from shapely.ops import transform as shp_transform
 
     site_box = box(*bbox)
-    dem_p = site_dir / "dem_1m.tif"
+    dem_p = pads.earth(site_dir)
     src = rasterio.open(dem_p) if dem_p.exists() else None
     out: list[dict] = []
+    areas: list[tuple[dict, object]] = []
     for f in json.loads(gj_p.read_text())["features"]:
         p = f["properties"]
         if p.get("amenity") != "parking" or f["geometry"]["type"] != "Polygon":
@@ -854,6 +1010,14 @@ def _parking(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dict]:
             continue
         if not poly.is_valid:
             poly = poly.buffer(0)
+        areas.append((p, poly))
+    from . import lots
+
+    # a mapped lot is often drawn round the shop that stands in it: the shop is not asphalt
+    roofs = lots.roofs_over([a for _, a in areas], site_dir, frame)
+    areas = [(p, a.difference(r) if r is not None else a) for (p, a), r in zip(areas, roofs)]
+    areas += [({"inferred": True}, x["poly"]) for x in lots.infer_lots(site_dir, frame, bbox, [a for _, a in areas])]
+    for p, poly in areas:
         poly = poly.intersection(site_box)
         if poly.is_empty:
             continue
@@ -877,6 +1041,7 @@ def _parking(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dict]:
                 "z": _enu_z(frame, cx, cy, z)[2],
                 "ring": ring,
                 "holes": [_enu_ring(frame, h.coords[:-1]) for h in part.interiors],
+                **({"inferred": True} if p.get("inferred") else {}),
             })
     if src is not None:
         src.close()
@@ -904,7 +1069,7 @@ def _barriers(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dict]:
 
     KIND = {"guard_rail": 0.72, "fence": 1.5, "wall": 1.8, "hedge": 1.4, "city_wall": 3.0, "retaining_wall": 1.6}
     site_box = box(*bbox)
-    dem_p = site_dir / "dem_1m.tif"
+    dem_p = pads.earth(site_dir)
     src = rasterio.open(dem_p) if dem_p.exists() else None
     out: list[dict] = []
     for f in json.loads(gj_p.read_text())["features"]:
@@ -1035,7 +1200,7 @@ def _street(site_dir: Path, frame, ox: float, oy: float, bbox) -> list[dict]:
         return []
     import rasterio
 
-    dem_p = site_dir / "dem_1m.tif"
+    dem_p = pads.earth(site_dir)
     src = rasterio.open(dem_p) if dem_p.exists() else None
     x0, y0, x1, y1 = bbox
     found: list[tuple[str, str | None, float, float, dict]] = []
@@ -1108,7 +1273,7 @@ def _paths(site_dir: Path, frame, ox: float, oy: float, bbox) -> dict[str, list[
     from shapely.ops import transform as shp_transform
 
     site_box = box(*bbox)
-    dem_p = site_dir / "dem_1m.tif"
+    dem_p = pads.earth(site_dir)
     src = rasterio.open(dem_p) if dem_p.exists() else None
 
     def grade(pts):
@@ -1202,6 +1367,9 @@ def _paths(site_dir: Path, frame, ox: float, oy: float, bbox) -> dict[str, list[
         g = f["geometry"]
         if g["type"] != "LineString":
             continue
+        # what runs UNDER the ground is not on it: Metro crossed Pennsylvania Avenue on sleepers
+        if p.get("tunnel") not in (None, "no") or str(p.get("layer") or "0").startswith("-"):
+            continue
         hw, rw = p.get("highway"), p.get("railway")
         if hw in TRAIL_KINDS and p.get("footway") not in ("sidewalk", "crossing"):
             kind, width = hw, width_of(p, TRAIL_W.get(hw, 1.4))
@@ -1256,7 +1424,7 @@ def _power(site_dir: Path, frame, ox: float, oy: float, bbox) -> dict:
 
     HEIGHT = {"tower": 26.0, "pole": 9.5, "portal": 18.0}
     site_box = box(*bbox)
-    dem_p = site_dir / "dem_1m.tif"
+    dem_p = pads.earth(site_dir)
     src = rasterio.open(dem_p) if dem_p.exists() else None
 
     def ground(x: float, y: float) -> float:
@@ -1297,7 +1465,7 @@ def _power(site_dir: Path, frame, ox: float, oy: float, bbox) -> dict:
             supports.append({"kind": pw, "x": px, "y": py, "z": pz, "height_m": h or HEIGHT.get(pw, 10.0)})
     if src is not None:
         src.close()
-    return {"lines": lines, "supports": supports}
+    return powerdoc.hang({"lines": lines, "supports": supports})
 
 def _flora_block(flora: dict) -> dict:
     """The part of flora.json the browser needs: everything but the grid, which is a PNG."""
@@ -1347,7 +1515,7 @@ def _enu_derived(frame: Frame, derived: dict) -> dict:
     Convert `buildings.derive`'s output to ENU, at the LAST moment.
 
     buildings.py works in UTM-relative site metres throughout and has to keep doing so: it samples
-    the DSM/DTM by translating a ring back onto the raster (`_lidar_height`), and export.py
+    the DSM/DTM by translating a ring back onto the raster (`Roofs`), and export.py
     rasterises the same rings against a UTM transform to mask the canopy. Converting inside that
     module would have broken both silently — the heights would have been read from the wrong
     footprints. So the frame change happens here, on the way into the manifest, and nothing
@@ -1364,7 +1532,7 @@ def _enu_derived(frame: Frame, derived: dict) -> dict:
 
     out = dict(derived)
     out["buildings"] = [
-        {**b, "ring": ring(b.get("ring")),
+        {**b, "ring": ring(b.get("ring")), **({"holes": [ring(q) for q in b["holes"]]} if b.get("holes") else {}),
          **({"rect": {**b["rect"], "yaw_deg": round((b["rect"]["yaw_deg"] - conv) % 360.0, 1)}} if b.get("rect") else {})}
         for b in derived.get("buildings", [])
     ]
@@ -1392,7 +1560,9 @@ def _enu_water(frame: Frame, water: dict | None, ox: float, oy: float) -> dict |
         if not pts:
             return ln
         a = np.asarray(pts, dtype=float)
-        return {**ln, "pts": _enu_cols(frame, a[:, :2] + (ox, oy), a[:, 2])}
+        at = _enu_cols(frame, a[:, :2] + (ox, oy), a[:, 2])
+        # what follows the height is how wide the water is there, which no frame changes
+        return {**ln, "pts": [[*q, *p[3:]] for q, p in zip(at, pts)]}
 
     out["lines"] = [line(ln) for ln in water.get("lines", [])]
 
@@ -1626,6 +1796,8 @@ def _way_key(item, field):
     if ident:
         return ("id", ident)
     coords = item if field is None else (item.get(field) if isinstance(item, dict) else None)
+    if isinstance(item, dict) and item.get("mapped"):
+        coords = item["mapped"]  # a power line: two circuits on one row of towers have the same `coords`
     return ("xy", tuple((p[0], p[1]) for p in coords or []))
 
 
@@ -1751,9 +1923,22 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
     web = Path(web) if web is not None else site_dir / "web"
     web.mkdir(parents=True, exist_ok=True)
     layers: dict = {}
+    try:  # roads closed for works, before anything reads the roads (closedroads.py)
+        from . import closedroads
+
+        closedroads.apply(site_dir)
+    except Exception as exc:
+        print(f"  closed  SKIPPED: {exc.__class__.__name__}: {exc}", flush=True)
     # ONE frame, built from the authoritative stored origin rather than re-derived from lon/lat
     # seven times. Every helper below takes it, so every layer lands in the same ENU tangent plane.
     frame = Frame(site["frame"]["epsg"], (ox, oy))
+    try:  # a sharded map of before 2026-12-28 does not know its rock
+        from . import geology as _geology
+
+        if _geology.with_samples(site_dir, frame, site_dir.parent.parent / "cache"):
+            print("  geology which rock lies where along the primary, asked again", flush=True)
+    except Exception as exc:
+        print(f"  geology SKIPPED: {exc.__class__.__name__}: {exc}", flush=True)
 
     def rel_bbox(b):
         return _enu_bbox(frame, b)
@@ -1767,8 +1952,8 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
     tiled = bool(manifest.get("tiled"))
 
     # --- near terrain --------------------------------------------------------------------------
-    if (site_dir / "dem_1m.tif").exists() and not tiled:
-        z, g = _read_at(site_dir / "dem_1m.tif", 2.0, bbox)
+    if pads.earth(site_dir).exists() and not tiled:
+        z, g = _read_at(pads.earth(site_dir), 2.0, bbox)
         z = _fill(z, -9999)
         rgb, zmin, scale = _encode_height(z)
         Image.fromarray(rgb, "RGB").save(web / "dem_2m.png", optimize=True)
@@ -1796,7 +1981,8 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
     # nothing on it at all. The `not tiled` condition below is about the COST of an 85-megapixel
     # overview from a point cloud; the global canopy is already a modest raster over the whole
     # region, so there is nothing to avoid.
-    chm_path = site_dir / "lidar" / "chm.tif"
+    trees = masts.trees(site_dir)  # the lidar canopy without its masts (masts.py)
+    chm_path = trees if (site_dir / "lidar" / "chm.tif").exists() else site_dir / "lidar" / "chm.tif"
     world_chm = site_dir / "canopy_global.tif"
     # the global canopy stands in where there is no lidar one, and unlike the lidar overview it is
     # cheap enough to write for a tiled site too. `tiled` itself is NOT touched here -- it decides
@@ -1960,10 +2146,16 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
     raw = np.array([line.interpolate(v).coords[0] for v in fine])
     sm = _smooth_on_line(raw)
     smooth_line = LineString(sm)
+    track = AlongTrack(raw, sm)  # the profile and the structures are in RAW metres
     s_dense = np.arange(0.0, smooth_line.length, step).tolist() + [smooth_line.length]
     pts = np.array([smooth_line.interpolate(v).coords[0] for v in s_dense])
     if prof:
-        zs = np.interp(np.array(s_dense), np.array(prof["s"]), np.array(prof["road_z"]))
+        from .bridges import of_site
+
+        # the survey's decks are in the profile already; the ones only the map knows are put up here
+        on_deck, _ = of_site(site_dir, frame).lift(line, prof["s"], np.array([np.nan if v is None else v for v in prof["road_z"]], dtype=float))
+        zs = np.interp(track.to_raw(s_dense), np.array(prof["s"]), on_deck)
+        zs = lift_to_dem(zs, pts, site_dir / "dem_1m.tif")
     else:
         # No lidar here (the 2008 Oregon delivery has no CRS, the California coast has no EPT):
         # the road's grade is then the bare-earth DEM under the centreline, lightly smoothed. Zero
@@ -2017,9 +2209,10 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
     if prof:
         step = max(1, int(round(10.0 / prof["step_m"])))
         keys = ["left_8", "right_8", "left_15", "right_15", "left_40", "right_40"]
-        road_z_curved = np.interp(np.asarray(prof["s"], dtype=float), s_dense_a, spine_z)
+        prof_s = track.to_drawn(prof["s"])
+        road_z_curved = np.interp(prof_s, s_dense_a, spine_z)
         profile_10 = {
-            "s": prof["s"][::step],
+            "s": np.round(prof_s, 1)[::step].tolist(),
             "road_z": np.round(road_z_curved, 2)[::step].tolist(),
             "ground_rel": {k: prof["ground_rel"][k][::step] for k in keys if k in prof["ground_rel"]},
             "canopy": {k: prof["canopy"][k][::step] for k in ("left_15", "right_15", "left_40", "right_40") if k in prof["canopy"]},
@@ -2031,7 +2224,7 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
     structures = []
     if prof:
         for st0 in prof["structures"]:
-            st = dict(st0)
+            st = track.record(st0)
             smid = 0.5 * (float(st.get("s_start", 0.0)) + float(st.get("s_end", st.get("s_start", 0.0))))
             x = float(np.interp(smid, s_dense_a, pts[:, 0]))
             y = float(np.interp(smid, s_dense_a, pts[:, 1]))
@@ -2042,6 +2235,7 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
 
     surface = json.loads((site_dir / "surface.json").read_text()) if (site_dir / "surface.json").exists() else None
     crossings = json.loads((site_dir / "crossings.json").read_text()) if (site_dir / "crossings.json").exists() else []
+    crossings = [track.record(c) for c in crossings]
     geology = json.loads((site_dir / "geology.json").read_text()) if (site_dir / "geology.json").exists() else {}
 
     # `derived` stays in UTM site metres (the canopy mask above rasterises its rings against a UTM
@@ -2065,7 +2259,9 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
             # each of cuts/rock/water walks the rasters over the whole network and can run for
             # minutes with nothing else on the line
             with progress.heartbeat(name, "measuring"):
-                features[name] = (fn or mod.measure)(site_dir)
+                # $PIEDMONT_KEEP_WATER=1: the measured water the site has stays (`export --keep-water`)
+                kept = site_dir / "water.json" if name == "water" and os.environ.get("PIEDMONT_KEEP_WATER") == "1" else None
+                features[name] = json.loads(kept.read_text()) if kept and kept.exists() else (fn or mod.measure)(site_dir)
         except Exception as exc:
             import traceback
 
@@ -2094,6 +2290,12 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
         barriers = _barriers(site_dir, frame, ox, oy, bbox)
     with progress.heartbeat("ways", "street"):
         street = _street(site_dir, frame, ox, oy, bbox)
+        tall = masts.mapped(site_dir, frame, bbox)
+        if tall:
+            tall = [{**{k: v for k, v in m.items() if k not in ("x", "y")}, "x": ex, "y": ny} for m, (ex, ny, _z) in zip(tall, _enu_cols(frame, np.array([[m["x"], m["y"]] for m in tall]), np.zeros(len(tall))))]
+    from .grade import site_dem_up
+
+    retaining = pads.walls(site_dir, frame, site_dem_up(frame, pads.earth(site_dir)))
     out = {
         "slug": site["slug"],
         "ident": site.get("ident"),
@@ -2108,7 +2310,7 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
         "bbox": rel_bbox(bbox),
         "layers": layers,
         "spine": {
-            "coords": spine_rel, "photo_s": spine["photo_s"], "length_m": round(float(line.length), 1), "segments": spine.get("segments", []),
+            "coords": spine_rel, "photo_s": round(float(track.to_drawn(spine["photo_s"])), 1), "length_m": round(float(smooth_line.length), 1), "segments": [track.record(g) for g in spine.get("segments", [])],
             # the primary chain's identity, which `branches` (the siblings) does not carry: a mast
             # intersections.py stands on the primary names it by this id (verify check 9)
             **{k: (spine.get("primary") or {}).get(k) for k in ("id", "ident", "name", "ref") if (spine.get("primary") or {}).get(k)},
@@ -2129,7 +2331,7 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
             }
             for c in crossings
         ],
-        "surface": {"step_m": surface["step_m"], "s": surface["stations"]["s"], "class": surface["stations"]["class"], "lidar_ratio": surface["stations"]["lidar_ratio"], "naip_brightness": surface["stations"]["naip_brightness"], "segments": surface["segments"], "summary": surface["summary"]} if surface else None,
+        "surface": {"step_m": surface["step_m"], "s": np.round(track.to_drawn(surface["stations"]["s"]), 1).tolist(), "class": surface["stations"]["class"], "lidar_ratio": surface["stations"]["lidar_ratio"], "naip_brightness": surface["stations"]["naip_brightness"], "segments": [track.record(g) for g in surface["segments"]], "summary": surface["summary"]} if surface else None,
         "profile": profile_10,
         "geology": {"named_formations": geology.get("named_formations", []), "units": [{k: u.get(k) for k in ("name", "strat_name", "lith", "descrip", "b_age", "t_age")} for u in geology.get("units", []) if u.get("strat_name")]},
         "photos": [{"file": p["file"], "heading_deg": p.get("heading_deg"), "taken": p.get("taken")} for p in site.get("photos", [])],
@@ -2142,6 +2344,10 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
         "parking": parking,
         "barriers": barriers,
         "street": street,
+        # radio masts and cell towers, whole: they are seen from kilometres away (masts.py)
+        "masts": tall,
+        # where a row of shops is cut into its hill (pads.py)
+        "walls": retaining,
         "sidewalks": paths["sidewalks"],
         "trails": paths["trails"],
         "rail": paths["rail"],
@@ -2199,11 +2405,22 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
         raise  # a junction off its road is a wrong world, not a missing layer
     except Exception as exc:
         print(f"  branches failed: {exc}")
+    # who is above whom, and the heights of all roads together (levelfit.py): before the ground is graded to them
+    if out.get("branches"):
+        from . import levelfit
+
+        levelfit.bake(out, site_dir, frame, web)
+        # and the wires over them, now that it is known how high they are
+        grew = powerdoc.clear(out.get("power"), [c for c in [(out.get("spine") or {}).get("coords") or [], *(b.get("coords") or [] for b in out["branches"])] if c])
+        print(f"  power   {grew} supports taller, for their wires to clear a road", flush=True)
     # The LOD pyramid, beside the flat tiles rather than instead of them: a viewer that does not
     # know about `pyramid` keeps working off `tiles`, and one that does ignores `tiles` entirely.
     # This is the bake. It used to be opt-in (`PIEDMONT_PYRAMID=1`), and a job that forgot the
     # variable shipped a monolith. Unset means on. `0` / `false` / `no` / `off` is the only opt-out,
     # and the editor never sends one.
+    #
+    # EVERY map has one, however small. It hung on `tiled` once, and the three maps whose rasters are single files
+    # (naip.tif, lidar/*.tif) had none: the Rust engine reads nothing else, and could not open them.
     #
     # It runs HERE, after the branches and the intersections are in `out`, because the fine levels
     # are written with the road grading folded in (`pyramid.GRADE_MAX_PX_M`, grade.py) and the
@@ -2211,7 +2428,7 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
     # `layers` is the dict `out["layers"]` already refers to, so the block lands in the manifest.
     pyr = os.environ.get("PIEDMONT_PYRAMID", "1").strip().lower()
     pl = None
-    if tiled and pyr not in ("0", "false", "no", "off"):
+    if pyr not in ("0", "false", "no", "off"):
         try:
             from . import pyramid as _pyr
 
@@ -2225,6 +2442,16 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
             raise  # the grades are off the earth: not a pyramid to skip, a bake to stop
         except Exception as exc:
             print(f"  pyramid SKIPPED: {exc.__class__.__name__}: {exc}", flush=True)
+    # --- the ground past the edge ---------------------------------------------------------------
+    # after the pyramid, whose tiles on the map's edge it completes (outer.py). $PIEDMONT_OUTER_KM=0: none
+    try:
+        from . import outer
+
+        block = outer.bake(site_dir, web, out, site_dir.parent.parent / "cache", outer.reach_from_env())
+        if block:
+            layers["outer"] = block
+    except Exception as exc:  # a source that is down must not cost the map its bake
+        print(f"  outer   SKIPPED: {exc.__class__.__name__}: {exc}; `piedmont_bake outer {site_dir.name}` makes it", flush=True)
     # --- vector tiling --------------------------------------------------------------------------
     # Every heavy spatial array that is consumed only by the builders the viewer runs per cell moves
     # to per-1 km-tile files: footprints (142 MB of dc-metro), then the street furniture
@@ -2236,7 +2463,7 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
     # This runs LAST, after intersections.merge_into and walkways.merge_into have written into
     # `out` — tiling `signals` or `sidewalks` before them would hand those passes empty arrays.
     # Small sites stay inline, and the editor keeps reading `manifest.buildings`.
-    if tiled and len(enu_derived["buildings"]) >= VECTOR_TILE_MIN:
+    if len(enu_derived["buildings"]) >= VECTOR_TILE_MIN:
         arrays = _tile_arrays(out)
         out["vt"] = _vector_tiles(web, arrays)
         # --- coarse vector LODs, marking Phase 4b ------------------------------------------------
@@ -2268,6 +2495,31 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
     # 2.3 MB of pure whitespace. Most of that is recovered by gzip, but not the R2 storage or the
     # string the parser has to walk.
     (web / "manifest.json").write_text(json.dumps(out, separators=(",", ":")))
+    # the known brands' own logos for their signs (logos.py): cached for every map, and optional
+    try:
+        from . import logos
+
+        logos.bake(site_dir, web, logos.client(site_dir.parent.parent / "cache"))
+    except Exception as exc:
+        print(f"  logos   SKIPPED: {exc.__class__.__name__}", flush=True)
+    # what every bridge stands over, for the game to build it (bridgedoc.py)
+    try:
+        from . import bridgedoc
+
+        bridgedoc.bake(site_dir, web)
+    except Exception as exc:
+        print(f"  bridges SKIPPED: {exc.__class__.__name__}: {exc}", flush=True)
+    # every road as one graph, for the map and the navigation to find a way over (roadgraph.py)
+    try:
+        from . import roadgraph
+
+        roadgraph.bake(site_dir, web)
+    except Exception as exc:
+        print(f"  routes  SKIPPED: {exc.__class__.__name__}: {exc}", flush=True)
+    # its nights and its seasons, measured from orbit (measured.py): asked once a place, and optional
+    from . import measured
+
+    measured.add(web, site_dir.parent.parent / "cache")
     # GPU-compressed twins for every baked jpg. The overview NAIP alone is 4076x3762 and decodes
     # to ~82 MB of RGBA+mips; as ETC1S it is ~10 MB, and that is a saving the viewer gets TODAY,
     # before any streaming. Additive — the jpg stays and a client that cannot transcode uses it.
@@ -2289,14 +2541,31 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
     return {"layers": list(layers), "bytes": sum(f.stat().st_size for f in web.iterdir()), "buildings": derived["summary"]}
 
 
+def site_names(sites_dir: Path) -> dict[str, str]:
+    """The written names of the maps: `name` in the sites.json beside the maps, and in a map's own
+    site.json, which wins. A map without one is not in here; the game then makes a title of its slug."""
+    names = {}
+    listed = sites_dir.parent / "sites.json"
+    rows = json.loads(listed.read_text()) if listed.exists() else []
+    for own in sorted(sites_dir.glob("*/site.json")):
+        rows.append({**json.loads(own.read_text()), "slug": own.parent.name})
+    for r in rows:
+        if r.get("name"):
+            names[r["slug"]] = r["name"]
+    return names
+
+
 def write_index(sites_dir: Path) -> Path:
     entries = []
+    names = site_names(sites_dir)
     for d in sorted(sites_dir.glob("*")):
         m = d / "web" / "manifest.json"
         if not m.exists():
             continue
         j = json.loads(m.read_text())
         entries.append({"slug": j["slug"], "ident": j.get("ident"), "length_m": j["spine"]["length_m"], "structures": len(j["structures"]), "formations": j["geology"]["named_formations"][:4], "layers": list(j["layers"]), "photos": [p["file"] for p in j["photos"]]})
+        if name := names.get(d.name):
+            entries[-1]["name"] = name
     out = sites_dir / "index.json"
     out.write_text(json.dumps({"sites": entries}, indent=1))
     return out

@@ -48,6 +48,12 @@ const ROOTS = [
    * built now, so its types have to be reachable from the editor or it may as well not exist.
    */
   'game/session/objectives.ts',
+  // vehicles: `VehicleDef`, the hooks, and a movement model of your own
+  'game/vehicles/api.ts',
+  // people and fighting: `NpcSpec`, `NpcEvent`, `FightRules` and what `api.npcs` answers with
+  'game/session/peopleapi.ts', 'game/npc/npcspecs.ts', 'game/npc/crowd.ts', 'game/npc/fight.ts',
+  // spells, weapons in the hand, things to pick up, and the map by rule
+  'game/session/powersapi.ts', 'game/session/places.ts', 'game/powers/spells.ts', 'game/powers/pickups.ts', 'game/powers/powers.ts',
 ]
 
 /** `@apex/program`, not `@apex/game/program`: the folder is an implementation detail. */
@@ -96,7 +102,7 @@ function importsOf(text, from) {
   const out = []
   for (const m of text.matchAll(/from\s+['"](\.[^'"]+)['"]/g)) {
     let p = join(dirname(from), m[1]).split('\\').join('/')
-    if (!p.endsWith('.d.ts')) p += '.d.ts'
+    if (!p.endsWith('.d.ts')) p = `${p.replace(/\.ts$/, '')}.d.ts`
     out.push(p)
   }
   return out

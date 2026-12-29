@@ -150,6 +150,17 @@ export default defineGame({
     //   api.finish({ title: `${s.course} done`, stats: [{ label: 'Race time', value: `${s.time.toFixed(1)} s` }] })
     // })
 
+    // the D-pad is yours: up (or U) opens a menu of the races here, A picks, B leaves
+    if (races.length) {
+      api.ui.on('up', () => {
+        api.ui.menu({
+          title: 'Races',
+          items: races.map((id) => ({ id, label: api.races.get(id)?.name ?? id, detail: `${api.races.get(id)?.gates ?? 0} gates` })),
+          pick: (id) => { api.races.start(id) },
+        })
+      }, { key: 'KeyU' })
+    }
+
     // G. YOUR OWN FINISH SCREEN: `defineGame({ finishScreen: false, … })` turns the app's off for
     // this program, or per ending:
     // api.finish({ outcome: 'lose', screen: false })

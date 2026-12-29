@@ -25,12 +25,13 @@
 // **One request per tile.** A tile is a `pack-1` blob — uint32 little-endian header length, a JSON
 // header `{rev, files: {name: [offset, length]}}`, then the payloads — so dem and chm come down
 // together instead of two round trips each.
+import { readPack } from './pack'
 import * as THREE from 'three'
 import type { Anchor } from '@apex/engine/geo/wgs84'
 import { RasterFrame } from '@apex/engine/geo/raster'
-import { latticeFor } from '@apex/engine/geo/pyramid'
-import type { GridArrays } from './gridarrays'
+import { tileLattice, type GridArrays } from './gridarrays'
 import { DATA_BASE, decodeHeights, decodeScalar, type Layer, type PyrEntry, type PyrIndex, type TileIndex, bilinear } from '../world/site'
+import { tileStem } from '../world/outerground'
 import { relief, reliefHeights } from '../visuals/relief'
 import { STREAM_LOCAL } from '../tuning'
 import { loadBakedTexture } from '../assets/textures'
@@ -57,16 +58,7 @@ export interface Tile {
   hasNaip: boolean
 }
 
-/** `pack-1`: uint32 LE header length, header JSON, then the blobs at their offsets. */
-export function readPack(buf: ArrayBuffer): Map<string, Uint8Array> {
-  const view = new DataView(buf)
-  const headerLen = view.getUint32(0, true)
-  const header = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, headerLen))) as { rev: number; files: Record<string, [number, number]> }
-  const body = 4 + headerLen
-  const out = new Map<string, Uint8Array>()
-  for (const [name, [off, len]] of Object.entries(header.files)) out.set(name, new Uint8Array(buf, body + off, len))
-  return out
-}
+export { readPack } from './pack'
 
 /** Decode bytes into an image. The object URL is revoked as soon as the bitmap is in hand. */
 function imageFrom(bytes: Uint8Array, mime: string): Promise<HTMLImageElement> {
@@ -415,8 +407,11 @@ export interface PyrTile extends Tile {
 
 export class PyramidSet {
   readonly tiles = new Map<string, PyrTile>()
-  private grid = new Map<string, PyrTile[]>()
-  private cell = 2000
+  /**
+   * The held tiles by place, a grid for each level with cells the size of its tiles, finest level first.
+   * One grid for all had 2 km cells: a tile of the outer world, 300 km across, lay in 19,000 of them.
+   */
+  private readonly levels: { z: number; cell: number; at: Map<number, PyrTile[]> }[] = []
   readonly zmin: number
   readonly zmax: number
 
@@ -424,44 +419,54 @@ export class PyramidSet {
   // It is in the cadre brief under "conventions that bit people" and I walked into it anyway.
   private readonly baseHeight: (x: number, y: number) => number
   private readonly baseCanopy?: (x: number, y: number) => number
+  /** where the base answers better than a tile coarser than this level */
+  private readonly baseOver: { z: number; has: (x: number, y: number) => boolean } | null
 
   constructor(
     zmin: number,
     zmax: number,
     baseHeight: (x: number, y: number) => number,
     baseCanopy?: (x: number, y: number) => number,
+    baseOver: { z: number; has: (x: number, y: number) => boolean } | null = null,
   ) {
     this.zmin = zmin
     this.zmax = zmax
     this.baseHeight = baseHeight
     this.baseCanopy = baseCanopy
+    this.baseOver = baseOver
   }
 
-  private keyOf = (x: number, y: number) => `${Math.floor(x / this.cell)},${Math.floor(y / this.cell)}`
+  private static keyOf = (cx: number, cy: number) => (cx + 1048576) * 2097152 + cy + 1048576
+
+  private cellsOf(t: PyrTile, f: (at: Map<number, PyrTile[]>, k: number) => void) {
+    let l = this.levels.find((q) => q.z === t.z)
+    if (!l) {
+      l = { z: t.z, cell: Math.max(500, t.bounds[2] - t.bounds[0], t.bounds[3] - t.bounds[1]), at: new Map() }
+      this.levels.push(l)
+      this.levels.sort((a, b) => b.z - a.z)
+    }
+    for (let cx = Math.floor(t.bounds[0] / l.cell); cx <= Math.floor(t.bounds[2] / l.cell); cx++) {
+      for (let cy = Math.floor(t.bounds[1] / l.cell); cy <= Math.floor(t.bounds[3] / l.cell); cy++) f(l.at, PyramidSet.keyOf(cx, cy))
+    }
+  }
 
   add(t: PyrTile) {
     const id = `${t.z}/${t.x}/${t.y}`
     if (this.tiles.has(id)) return
     this.tiles.set(id, t)
-    for (let cx = Math.floor(t.bounds[0] / this.cell); cx <= Math.floor(t.bounds[2] / this.cell); cx++) {
-      for (let cy = Math.floor(t.bounds[1] / this.cell); cy <= Math.floor(t.bounds[3] / this.cell); cy++) {
-        const k = `${cx},${cy}`
-        const arr = this.grid.get(k)
-        if (arr) arr.push(t)
-        else this.grid.set(k, [t])
-      }
-    }
+    this.cellsOf(t, (at, k) => { const arr = at.get(k); if (arr) arr.push(t); else at.set(k, [t]) })
   }
 
   remove(id: string) {
     const t = this.tiles.get(id)
     if (!t) return
     this.tiles.delete(id)
-    for (const [k, arr] of this.grid) {
-      const i = arr.indexOf(t)
-      if (i >= 0) arr.splice(i, 1)
-      if (!arr.length) this.grid.delete(k)
-    }
+    this.cellsOf(t, (at, k) => {
+      const arr = at.get(k), i = arr?.indexOf(t) ?? -1
+      if (i < 0) return
+      arr!.splice(i, 1)
+      if (!arr!.length) at.delete(k)
+    })
   }
 
   get bytes(): number {
@@ -479,17 +484,18 @@ export class PyramidSet {
    * index plus a level preference is the same answer for the price of the flat path.
    */
   private at(x: number, y: number): { t: PyrTile; u: number; v: number } | null {
-    const arr = this.grid.get(this.keyOf(x, y))
-    if (!arr) return null
-    let best: { t: PyrTile; u: number; v: number } | null = null
-    for (const t of arr) {
-      if (x < t.bounds[0] || x > t.bounds[2] || y < t.bounds[1] || y > t.bounds[3]) continue
-      if (best && t.z <= best.t.z) continue
-      if (!t.dem.rf.contains(x, y, t.dem.layer.res / 2)) continue
-      const g = t.dem.rf.toGrid(x, y)
-      best = { t, u: g[0], v: g[1] }
+    for (const l of this.levels) {
+      const arr = l.at.get(PyramidSet.keyOf(Math.floor(x / l.cell), Math.floor(y / l.cell)))
+      if (!arr) continue
+      if (this.baseOver && l.z < this.baseOver.z && this.baseOver.has(x, y)) return null
+      for (const t of arr) {
+        if (x < t.bounds[0] || x > t.bounds[2] || y < t.bounds[1] || y > t.bounds[3]) continue
+        if (!t.dem.rf.contains(x, y, t.dem.layer.res / 2)) continue
+        const g = t.dem.rf.toGrid(x, y)
+        return { t, u: g[0], v: g[1] }
+      }
     }
-    return best
+    return null
   }
 
   private static cellOf(f: TileField, u: number, v: number): number {
@@ -686,7 +692,7 @@ function pyrTileFrom(
   wireBytes: number,
   decoded: DecodedRasters,
 ): PyrTile {
-  const geo = latticeFor(e.z, e.x, e.y)
+  const geo = tileLattice(e.z, e.x, e.y)
   const demLayer: Layer = {
     file: `${e.z}/${e.x}_${e.y}.dem.png`,
     res: 0,
@@ -749,7 +755,7 @@ export async function loadPyrTile(
   maxVerts = 14_000,
 ): Promise<PyrTile | null> {
   if (e.empty || !e.dem) return null
-  const res = await fetch(`${DATA_BASE}${base}${index.dir}/${e.z}/${e.x}_${e.y}.pack`, { cache: 'no-cache', signal })
+  const res = await fetch(`${DATA_BASE}${base}${tileStem(index, e)}.pack`, { cache: 'no-cache', signal })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   const buf = await res.arrayBuffer()
   const files = readPack(buf)
@@ -758,7 +764,7 @@ export async function loadPyrTile(
   const chmBytes = files.get('chm.png')
   // a graded tile carries the earth beside the graded dem; an older pack simply has no bare.png
   const bareBytes = e.bare ? files.get('bare.png') : undefined
-  const geo = latticeFor(e.z, e.x, e.y)
+  const geo = tileLattice(e.z, e.x, e.y)
   const demLayer: Layer = {
     file: `${e.z}/${e.x}_${e.y}.dem.png`,
     res: 0,

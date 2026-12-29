@@ -15,15 +15,14 @@ import json
 from pathlib import Path
 
 import numpy as np
-import requests
 from shapely.geometry import LineString
 
+from . import net
 from . import write_atomic
 from .geo import Frame
 
 API = "https://macrostrat.org/api/v2/geologic_units/map"
-session = requests.Session()
-session.headers["User-Agent"] = "piedmont (github.com/hotspoons)"
+session = net.new_session()
 KEEP = ("map_id", "source_id", "name", "strat_name", "age", "lith", "descrip", "comments", "b_age", "t_age", "b_int_name", "t_int_name", "color")
 
 
@@ -32,7 +31,7 @@ def _get(params: dict, cache: Path):
     hit = cache / "macrostrat" / f"{key}.json"
     if hit.exists():
         return json.loads(hit.read_text())
-    r = session.get(API, params=params, timeout=90)
+    r = net.ask(session, "get", API, json_body=True, params=params, timeout=90)
     r.raise_for_status()
     hit.parent.mkdir(parents=True, exist_ok=True)
     write_atomic(hit, r.content)
@@ -56,3 +55,24 @@ def along_spine(spine: LineString, frame: Frame, site: dict, cache: Path, out_di
     # the most detailed sources are the ones that name a formation
     named = [u for u in units.values() if u.get("strat_name")]
     return {"units": list(units.values()), "named_formations": sorted({u["strat_name"] for u in named}), "samples": samples, "polygons": "geology.geojson", "credit": "Macrostrat (CC-BY)"}
+
+
+def with_samples(site_dir: Path, frame: Frame, cache: Path) -> bool:
+    """
+    Which formation lies where along the primary, for a map whose geology.json does not say.
+
+    Sharded bakes lost it until 2026-12-28, and without it every cutting and outcrop is of `unknown` rock and gets
+    whatever boulders there are. The answers are mostly in the cache from the bake. True if it was put right.
+    """
+    p, sp = Path(site_dir) / "geology.json", Path(site_dir) / "spine_utm.json"
+    if not (p.exists() and sp.exists()):
+        return False
+    g = json.loads(p.read_text())
+    coords = json.loads(sp.read_text()).get("coords") or []
+    if g.get("samples") or not g.get("units") or len(coords) < 2:
+        return False
+    lon, lat = frame.anchor
+    new = along_spine(LineString([c[:2] for c in coords]), frame, {"lat": lat, "lon": lon}, cache, Path(site_dir))
+    units = {u["map_id"]: u for u in [*g["units"], *new["units"]]}
+    write_atomic(p, json.dumps({**g, **new, "units": list(units.values()), "named_formations": sorted({u["strat_name"] for u in units.values() if u.get("strat_name")})}, indent=1).encode())
+    return True

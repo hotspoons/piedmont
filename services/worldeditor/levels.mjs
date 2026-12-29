@@ -20,6 +20,8 @@
 // so a condition that mentions something the engine does not measure is refused at save time
 // rather than silently never firing at 2 a.m.
 
+import { SEASONS, WEATHERS, upkeepWrong } from './vocab.mjs'
+
 /** Everything a scenario may test. Add here when the engine can genuinely measure it. */
 export const FACTS = {
   score: 'points so far',
@@ -43,6 +45,7 @@ export const ACTIONS = {
 }
 
 export const MODES = ['drive', 'fly', 'walk']
+export { SEASONS, WEATHERS }
 
 const SLUG = /^[a-z0-9][a-z0-9-]{1,63}$/
 /** `score >= 2500`, `wrecks > 5`, `time < 60`. One fact, one operator, one number. */
@@ -181,8 +184,14 @@ export function validate(level) {
     }
   }
 
+  // the vocabulary the game has: another word is kept, and the sky stays as it was
+  if (d.weather !== undefined && !WEATHERS.includes(d.weather)) warnings.push(`defaults.weather "${d.weather}" is not a weather the game has: ${WEATHERS.join(', ')}`)
+  if (d.upkeep !== undefined && upkeepWrong(d.upkeep)) warnings.push(`defaults.upkeep ${upkeepWrong(d.upkeep)}`)
+  if (d.season !== undefined && !SEASONS.includes(d.season)) warnings.push(`defaults.season "${d.season}" is not a season the game has: ${SEASONS.join(', ')}`)
+
   const sc = level.scenario
   if (sc) {
+    warnings.push('the game does not play a scenario yet: no goal, no events, no score. Write it as a program and name it in `program`')
     if (sc.goal) {
       if (!sc.goal.type) E('scenario.goal has no type')
       if (sc.goal.time_s !== undefined && !(sc.goal.time_s > 0)) E('scenario.goal.time_s must be positive')
@@ -210,6 +219,14 @@ export function validate(level) {
     }
   }
   return { ok: !errors.length, errors, warnings }
+}
+
+/** A change laid over a level. `null` takes a field out: a merge alone could never clear one. */
+export function merged(prev, change, id) {
+  const all = { ...prev, ...change, id }
+  // `scenario: null` is how a level has always said that it has no rules, so that one is kept
+  for (const [k, v] of Object.entries(change ?? {})) if (v === null && k !== 'scenario') delete all[k]
+  return all
 }
 
 /** A level with everything the engine needs filled in, so a loader never guesses. */

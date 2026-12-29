@@ -6,7 +6,8 @@
 // render-free test would otherwise catch.
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
-import { buildWater, type WaterArea, type WaterLayer, type WaterLine } from '../src/world/water'
+import { waveSize } from '../src/world/waterShader'
+import { buildWater, streamLevel, type WaterArea, type WaterLayer, type WaterLine } from '../src/world/water'
 
 function line(id: string, fall = false): WaterLine {
   return {
@@ -77,5 +78,53 @@ describe('streamed water', () => {
     streamed.tick(0)
     expect(countNamed(streamed, 'water:streams:')).toBe(1)
     expect(countNamed(streamed, 'water:areas:')).toBe(1)
+  })
+})
+
+describe('still water on a round earth', () => {
+  const at = (w: { group: THREE.Group }, x: number, z: number) => {
+    const sea = w.group.getObjectByName('water:level') as THREE.Mesh, p = sea.geometry.getAttribute('position'), v = new THREE.Vector3()
+    sea.updateMatrixWorld()
+    let best = Infinity, y = 0
+    for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(sea.matrixWorld); const d = Math.hypot(v.x - x, v.z - z); if (d < best) { best = d; y = v.y } }
+    return y
+  }
+  it('falls away with the ground on a map whose frame does, and is flat on one whose frame is', () => {
+    const round = buildWater(null, () => null, undefined, true), flat = buildWater(null, () => null)
+    expect(at(round, 0, 0) - at(round, 12_187, 3_750)).toBeCloseTo((12_187.5 ** 2 + 3750 ** 2) / 12_742_000, 1)
+    expect(at(flat, 0, 0)).toBe(at(flat, 12_187, 3_750))
+  })
+  it('a river’s bank twelve kilometres out is dry, and its bed is not', () => {
+    // as at the Woodrow Wilson Bridge: a park 1 m above the river, 12.5 m under the level of the map's middle
+    const sea = 12_600 ** 2 / 12_742_000
+    const w = buildWater(null, (x, z) => -(x * x + z * z) / 12_742_000 + (x > 500 ? -0.8 : 1), undefined, true)
+    expect(w.at(0, -12_600)).toBeNull()
+    const tide = buildWater(null, () => -0.06)
+    expect(tide.at(0, 0)?.y).toBeCloseTo(0.35)
+    expect(w.at(600, -12_600)!.y).toBeCloseTo(-sea + 0.35, 1)
+  })
+})
+
+describe('a stream under a road', () => {
+  it('follows ground graded a little over it, and goes under a bridge deck instead of climbing to it', () => {
+    expect(streamLevel(-0.6, null)).toBe(-0.6)
+    expect(streamLevel(-0.6, -2)).toBe(-0.6)
+    expect(streamLevel(-0.6, 0.4)).toBeCloseTo(0.1)
+    expect(streamLevel(-0.6, 26.9)).toBe(-0.6)
+  })
+})
+
+describe('how big the waves are', () => {
+  const box = (w: number, h: number) => waveSize(w * h, [[0, 0], [w, 0], [w, h], [0, h]])
+  it('goes by how far the wind runs over the water', () => {
+    expect(box(25, 25)).toBeCloseTo(0.12)
+    expect(box(3000, 3000)).toBeGreaterThan(2 * box(300, 300))
+    expect(box(40000, 40000)).toBe(1)
+  })
+  it('takes a river by its width', () => { expect(box(200, 20000)).toBeCloseTo(box(400, 400), 1) })
+  it('is written into each body, and the direction is kept', () => {
+    const w = buildWater(cell([], [area('pond')]), () => 0)
+    const a = (w.group.children.find((c) => c.name.startsWith('water:areas')) as THREE.Mesh).geometry.getAttribute('aWater')
+    expect(Math.hypot(a.getY(0), a.getZ(0))).toBeCloseTo(0.12)
   })
 })

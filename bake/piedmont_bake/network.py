@@ -32,6 +32,7 @@ function takes a line: profile per chain, cuts/rock/water per chain.
 from __future__ import annotations
 
 import json
+import math
 import re
 import time
 from pathlib import Path
@@ -47,6 +48,26 @@ from .geo import Frame, snap_bbox
 
 REF_RE = re.compile(r"^(MD|US|I|VA|PA|CA|OR|ME)[ -]?\d+[A-Z]?( Alt| Bus| Scenic| Toll)?$")
 MIN_CHAIN_M = 50.0  # a stub shorter than this (a turning head, a mis-tagged driveway) is dropped; a 75 m cul-de-sac is a road Rich lives on (main, 2026-09-21)
+
+
+#: OSM's two words for a traffic circle
+CIRCLES = ("roundabout", "circular")
+
+
+def _links(chain: list[dict], uses: dict[int, int]) -> bool:
+    """Does a short chain JOIN two roads? Then it is not a turning head, however short it is.
+
+    The leg of a traffic circle is 20 m of one-way street between the ring and the road it splits
+    from, and so is the crossover of a dual carriageway. `MIN_CHAIN_M` dropped them with the turning
+    heads: the ring at Underwood and Mount Tabor Road met NO road, so its kerb ran unbroken across
+    every approach and the verge grew on the ones that were not drawn. `uses` counts ways per node.
+    """
+    own: dict[int, int] = {}
+    for w in chain:
+        for nid in set(w["nodes"]):
+            own[nid] = own.get(nid, 0) + 1
+    a, b = chain[0]["nodes"][0], chain[-1]["nodes"][-1]
+    return a != b and all(uses.get(n, 0) > own[n] for n in (a, b))
 
 
 def _ident(tags: dict, refs: set[str], names: set[str]) -> str | None:
@@ -117,6 +138,34 @@ def _chain_line(chain: list[dict], frame: Frame) -> LineString:
     lat = np.array([c[1] for c in coords])
     x, y = frame.from_wgs(lon, lat)
     return LineString(np.column_stack([x, y]))
+
+
+def split_hairpins(chain: list[dict], uses: dict[int, int]) -> list[list[dict]]:
+    """
+    Cut a chain where it doubles back through a node that a third way also uses.
+
+    `osm._chains` joins ways by shared end nodes and never looks at the heading. Where a two-way
+    road splits around an island, the two one-way halves share their end node with it, and whichever
+    pair is left when the two-way road has been claimed is joined through the point: MD 450 at
+    Patuxent River Road came out as ONE road that runs up the hill, turns 170 degrees in its own
+    width and comes back down — a U-turn drawn in asphalt where the real road simply continues.
+    Two carriageways are two roads. A one-way loop with nothing else at its tip (a divided
+    residential dead end) really is one road and is left alone.
+    """
+    def heading(w: dict, end: bool):
+        g = [(p["lon"] * np.cos(np.radians(p["lat"])), p["lat"]) for p in w["geometry"]]
+        a, b = (g[-2], g[-1]) if end else (g[0], g[1])
+        v = np.array([b[0] - a[0], b[1] - a[1]])
+        return v / max(float(np.hypot(*v)), 1e-12)
+
+    out: list[list[dict]] = [[]]
+    for i, w in enumerate(chain):
+        if i and len(w["geometry"]) > 1 and len(chain[i - 1]["geometry"]) > 1:
+            node = w["nodes"][0]
+            if uses.get(node, 0) >= 3 and float(heading(chain[i - 1], True) @ heading(w, False)) < -0.5:
+                out.append([])
+        out[-1].append(w)
+    return out
 
 
 #: every highway kind a car can drive on, for `all_streets` sites
@@ -193,7 +242,10 @@ def roads(site: dict, frame: Frame, cache: Path) -> dict:
         raise RuntimeError(f"site {site.get('slug')} names no roads and is not all_streets")
     q = f"[out:json][timeout:300];({''.join(parts)});out geom;"
     ways = [x for x in osm.overpass(q, cache)["elements"] if x.get("geometry") and x.get("nodes")]
-    by: dict[str, list[dict]] = {}
+    # A circle is a road of its own. Its ways are often split where a leg joins and named after
+    # whichever road the mapper followed round it, so chained by name the ring came apart into the
+    # tails of its own approaches.
+    by: dict[tuple[str, bool], list[dict]] = {}
     for wy in ways:
         t = wy.get("tags", {})
         if t.get("highway") in ("footway", "path", "cycleway", "pedestrian", "steps", "bridleway", "service", "track", "proposed", "construction"):
@@ -203,18 +255,28 @@ def roads(site: dict, frame: Frame, cache: Path) -> dict:
         else:
             ident = _ident(t, refs, names)
         if ident:
-            by.setdefault(ident, []).append(wy)
+            ring = t.get("junction") in CIRCLES
+            by.setdefault((UNNAMED if ring else ident, ring), []).append(wy)
     chains: list[dict] = []
-    for ident, ws in by.items():
-        for c in osm._chains(ws):
+    # how many drivable ways use each node: a hairpin through a shared node is a junction, not a bend
+    uses: dict[int, int] = {}
+    for ws in by.values():
+        for wy in ws:
+            for nid in set(wy["nodes"]):
+                uses[nid] = uses.get(nid, 0) + 1
+    for (ident, ring), ws in by.items():
+        whole = osm._chains(ws)
+        for c in whole if ring else (part for w2 in whole for part in split_hairpins(w2, uses)):
             ln = _chain_line(c, frame)
-            if ln.length < MIN_CHAIN_M:
+            if ln.length < MIN_CHAIN_M and not (ln.length >= 6 and (ring or _links(c, uses))):
                 continue
             tags0 = c[0].get("tags", {})
             chains.append({
-                "ident": ident, "ways": c, "line": ln, "length_m": round(float(ln.length), 1),
-                "name": tags0.get("name"), "ref": tags0.get("ref"), "highway": tags0.get("highway"),
-                "lanes": _chain_lanes(c, frame), "oneway": tags0.get("oneway"),
+                "ident": ident, "circle": ring, "ways": c, "line": ln, "length_m": round(float(ln.length), 1),
+                "name": None if ring else tags0.get("name"), "ref": tags0.get("ref"), "highway": tags0.get("highway"),
+                # a circle and a one-way link are one lane where nobody says otherwise, not a street's two
+                "lanes": _chain_lanes(c, frame) or (1 if ring or (ln.length < MIN_CHAIN_M and tags0.get("oneway") == "yes") else None),
+                "oneway": tags0.get("oneway") or ("yes" if ring else None),
                 "nodes": {nid for w2 in c for nid in w2["nodes"]},
             })
     if sel is not None:
@@ -345,6 +407,8 @@ def dead_ends(chains: list[dict], frame: Frame, cache: Path, radius_m: float, si
             # here. Excluding every road in the network (the first fix) put a bulb on the joined end
             # of almost every street in the neighbourhood.
             own = {w["id"] for w in c["ways"]}
+            if c.get("circle") or c["line"].is_ring:
+                continue  # a ring starts where it ends: neither is an end
             if not osm_bulb and (node_routable.get(node, set()) - own):
                 continue
             p = c["line"].interpolate(s_at)
@@ -389,6 +453,7 @@ def write_vectors(site: dict, frame: Frame, R: dict, out: Path, half_width: floa
             "osm_ids": [wy["id"] for wy in c["ways"]], "tags": c["ways"][0].get("tags", {}), "geometry": mapping(c["line"]),
             "id": c["id"], "name": c["name"], "ref": c["ref"], "ident": c["ident"], "highway": c["highway"], "lanes": c["lanes"], "oneway": c["oneway"],
             "length_m": c["length_m"], "junctions": c["junctions"], "dead_ends": c.get("dead_ends", []),
+            **({"circle": True} if c.get("circle") else {}),
         })
     (out / "spine_utm.json").write_text(json.dumps({
         "epsg": frame.epsg, "coords": np.array(line.coords).round(2).tolist(), "photo_s": round(photo_s, 1), "segments": segs, "siblings": siblings,
@@ -1094,7 +1159,7 @@ def fetch_shard(site: dict, index: int, half_width: float, lidar_half_width: flo
             g2 = geology.along_spine(c["line"], frame, site, cache, sdir, step_m=500.0)
             for u in g2["units"]:
                 units.setdefault(u["map_id"], u)
-        (sdir / "geology.json").write_text(json.dumps({"units": list(units.values()), "named_formations": sorted({u["strat_name"] for u in units.values() if u.get("strat_name")})}, indent=1))
+        (sdir / "geology.json").write_text(json.dumps({**g, "units": list(units.values()), "named_formations": sorted({u["strat_name"] for u in units.values() if u.get("strat_name")})}, indent=1))
         print(f"  geology {len(units)} units", flush=True)
 
     branches: list[dict] = []
@@ -1180,6 +1245,122 @@ def _enu_cols(frame, pts, zs=None, nd: int = 2) -> list:
     return np.column_stack(cols).round(nd).tolist()
 
 
+#: two ways that meet end to end are one road through the node when they turn less than this there
+JOINT_TURN_DEG = 50.0
+#: how far a leg may turn from the road it splits off and still be the road going on
+FORK_TURN_DEG = 50.0
+#: how much of the neighbour the smoothing reads: four sigma of `_smooth_on_line` at 2 m a sample
+JOINT_REACH_M = 120.0
+
+
+def _sib_coords(sib: dict) -> list:
+    g = sib["geometry"]
+    parts = [g["coordinates"]] if g["type"] == "LineString" else g["coordinates"]
+    return [c for part in parts for c in part]
+
+
+def _way_ends(sibs: list[dict]) -> dict[tuple[float, float], list]:
+    """{node: [(road, end, the way it leaves the node)]} for every end that is the end of a street."""
+    from shapely.geometry import LineString
+
+    ends: dict[tuple[float, float], list] = {}
+    for i, sib in enumerate(sibs):
+        c = _sib_coords(sib)
+        if len(c) < 2:
+            continue
+        ln = LineString(c)
+        if ln.length < 4 or math.dist(c[0][:2], c[-1][:2]) < 1:
+            continue  # a ring has no ends
+        for e, s in ((0, min(15.0, ln.length / 2)), (-1, ln.length - min(15.0, ln.length / 2))):
+            q, p = ln.interpolate(s), c[e]
+            if any(math.dist(v[:2], p[:2]) < 0.5 for v in (c[1:] if e == 0 else c[:-1])):
+                continue  # the ball of a court closes on its own stem: not the end of a street
+            d = math.hypot(q.x - p[0], q.y - p[1]) or 1.0
+            ends.setdefault((round(p[0], 1), round(p[1], 1)), []).append((i, e, (q.x - p[0]) / d, (q.y - p[1]) / d))
+    return ends
+
+
+def forks(sibs: list[dict]) -> dict[tuple[int, int], int]:
+    """{(leg, end): the wider road it splits off}: where one road's end goes on as two narrower ways.
+
+    The approach to a traffic circle, a road closing up from a divided one. Each leg starts on the
+    node at its own width, so the road's edge stepped in by a lane there, with no kerb across the
+    step and the verge's grass standing in it. The legs start as wide as the road they come from
+    (`fork_lanes`) and the viewer draws them in.
+    """
+    out: dict = {}
+    limit = -math.cos(math.radians(FORK_TURN_DEG))
+    for at in _way_ends(sibs).values():
+        for a in at:
+            wide = sibs[a[0]].get("lanes")
+            if not isinstance(wide, int):
+                continue
+            legs = [b for b in at if b[0] != a[0] and isinstance(sibs[b[0]].get("lanes"), int) and sibs[b[0]]["lanes"] < wide and a[2] * b[2] + a[3] * b[3] < limit]
+            if len(legs) >= 2:
+                # a boulevard that divides is not a road narrowing: its halves stand apart at once
+                out.update({b[:2]: a[0] for b in legs if wide - sibs[b[0]]["lanes"] <= 2})
+    return out
+
+
+def end_joints(sibs: list[dict]) -> dict[tuple[int, int], tuple[int, int]]:
+    """{(road, end): (road, end)}, end 0 or -1: which way carries on where another stops.
+
+    OSM ends a way wherever a tag changes, so a street is often two ways end to end. Each was
+    smoothed alone, pinned to the shared node and mirrored past it, and the street came out with a
+    corner there: the edge line of Crofton Parkway broke at Duke of Kent Drive. Two ends are joined
+    when each is the other's straightest continuation, they are the same class and both one-way or
+    both not (a divided road closing into one is a fork, not a joint), and a one-way runs on.
+    """
+    ends = _way_ends(sibs)
+    one = [str(sib.get("oneway")) in ("yes", "1", "-1", "True") for sib in sibs]
+    out: dict = {}
+    limit = -math.cos(math.radians(JOINT_TURN_DEG))
+    for at in ends.values():
+        best = {}
+        for a in at:
+            fits = [(a[2] * b[2] + a[3] * b[3], b[:2]) for b in at
+                    if b[0] != a[0] and sibs[a[0]].get("highway") == sibs[b[0]].get("highway") and one[a[0]] == one[b[0]] and not (one[a[0]] and a[1] == b[1])]
+            if fits and min(fits)[0] < limit:
+                best[a[:2]] = min(fits)[1]
+        out.update({a: b for a, b in best.items() if best.get(b) == a})
+    return out
+
+
+def smooth_ring(ln):
+    """(raw, smoothed) for a closed ring, 2 m a sample, smoothed ROUND the join and given back the
+    radius the smoothing took: a mapper's octagon comes out a circle, of the size it was drawn."""
+    from scipy.ndimage import gaussian_filter1d
+
+    n = max(12, int(round(ln.length / 2.0)))
+    raw = np.array([ln.interpolate(v).coords[0][:2] for v in np.linspace(0.0, ln.length, n + 1)])
+    if math.dist(raw[0], raw[-1]) > 0.5:
+        return raw, raw.copy()  # a piece of one, not a ring
+    sm = gaussian_filter1d(raw[:-1], 2.0, axis=0, mode="wrap")
+    c = Polygon(raw[:-1]).centroid
+    c = np.array([c.x, c.y])
+    sm = c + (sm - c) * (np.hypot(*(raw[:-1] - c).T).mean() / np.hypot(*(sm - c).T).mean())
+    return raw, np.vstack([sm, sm[:1]])
+
+
+def smooth_joined(raw, before=None, after=None):
+    """`_smooth_on_line` for a way whose neighbours carry it on: `before` and `after` are their
+    samples, running outward from the shared node. An end with a neighbour is smoothed through the
+    node like any other point of the road; an end without one stays where OSM put it."""
+    from .export import _smooth_on_line
+
+    parts = [np.asarray(before)[::-1]] if before is not None and len(before) else []
+    n0 = len(parts[0]) if parts else 0
+    parts.append(np.asarray(raw))
+    if after is not None and len(after):
+        parts.append(np.asarray(after))
+    sm = np.array(_smooth_on_line(np.vstack(parts)), dtype=float)[n0 : n0 + len(raw)]
+    if not n0:
+        sm[0] = raw[0]
+    if len(parts) == (1 if not n0 else 2):
+        sm[-1] = raw[-1]
+    return sm
+
+
 def export_branches(site_dir: Path, frame) -> list[dict] | None:
     """The manifest's `branches` (cadre §6 / main's 011): every non-primary chain with coords
     [x, y, z] every 10 m (Gaussian-smoothed like the spine, z from its own lidar profile), its
@@ -1205,40 +1386,87 @@ def export_branches(site_dir: Path, frame) -> list[dict] | None:
     by_pos = _br  # a branches.json written before chains carried ids: its order is the sibling order
 
     out = []
-    for si, sib in enumerate(spine.get("siblings", [])):
-        b = by_id.get(sib.get("id")) or (by_pos[si] if not by_id and si < len(by_pos) else None) or {}
-        if not b:  # a road with no profile is still a road: emit it and say so, never drop it
-            print(f"  branches no profile for {sib.get('ident')} ({sib.get('id')}) — emitted with profile: null; run `python -m piedmont_bake.network_tiles <slug>` to compute it")
-        g = sib["geometry"]
-        parts = [g["coordinates"]] if g["type"] == "LineString" else g["coordinates"]
-        coords = [c for part in parts for c in part]
-        if len(coords) < 2:
-            continue
-        ln = LineString(coords)
-        placed = place_junctions(frame, b.get("junctions") or [], ln, what=f"{sib.get('ident')} ({sib.get('id')})")
+    from .bridges import of_site, with_records
+
+    spans = of_site(site_dir, frame)
+    sibs = spine.get("siblings", [])
+    # how high the roads are where they meet, from those that are on the ground there: a road can end on a bridge
+    ground_at: dict = {}
+    for si, sib in enumerate(sibs) if spans.ways else []:
+        q = (by_id.get(sib.get("id")) or (by_pos[si] if not by_id and si < len(by_pos) else None) or {}).get("profile")
+        c = _sib_coords(sib)
+        if q and q.get("s") and len(c) > 1:
+            for (x, y), zz in spans.grounded_ends(LineString([v[:2] for v in c]), q["s"], [np.nan if v is None else v for v in q["road_z"]]):
+                ground_at.setdefault((round(x, 1), round(y, 1)), []).append(zz)
+    joints = end_joints(sibs)
+    split = forks(sibs)
+
+    def onward(end) -> list | None:
+        """the neighbour's own 2 m samples from the shared node outward, the node left out"""
+        if end not in joints:
+            return None
+        k, e = joints[end]
+        c = _sib_coords(sibs[k])
+        nl = LineString(c if e == 0 else c[::-1])
+        return [nl.interpolate(v).coords[0][:2] for v in np.arange(2.0, min(JOINT_REACH_M, nl.length), 2.0)]
+
+    def smoothed(si: int):
+        ln = LineString([c[:2] for c in _sib_coords(sibs[si])])
+        if sibs[si].get("circle"):
+            return smooth_ring(ln)
         fine = np.arange(0.0, ln.length, 2.0).tolist() + [ln.length]
         raw = np.array([ln.interpolate(v).coords[0] for v in fine])
-        from .export import _smooth_on_line
-
-        sm = _smooth_on_line(raw)
-        sm[0], sm[-1] = raw[0], raw[-1]
-        ln2 = LineString(sm)
+        sm = smooth_joined(raw, onward((si, 0)), onward((si, -1)))
         # A CLOSED way — a cul-de-sac ring, start and end on the same node — collapses under the
         # smoothing: Nancarles Drive (59 m, r351763585) came out as two identical points on
         # 2026-09-26 and its zero-length curve took the whole viewer down. If smoothing lost more
         # than half the length, it was not smoothing, and the raw densified line is kept.
-        if ln2.length < max(1.0, 0.5 * ln.length):
-            ln2 = LineString(raw)
-        s_d = np.arange(0.0, ln2.length, 10.0).tolist() + [ln2.length]
+        if LineString(sm).length < max(1.0, 0.5 * ln.length):
+            sm = raw.copy()
+        return raw, sm
+
+    ends_at: dict = {}
+    for si in {i for i, _ in joints}:
+        sm = smoothed(si)[1]
+        ends_at[(si, 0)], ends_at[(si, -1)] = sm[0], sm[-1]
+    for si, sib in enumerate(sibs):
+        b = by_id.get(sib.get("id")) or (by_pos[si] if not by_id and si < len(by_pos) else None) or {}
+        if not b:  # a road with no profile is still a road: emit it and say so, never drop it
+            print(f"  branches no profile for {sib.get('ident')} ({sib.get('id')}) — emitted with profile: null; run `python -m piedmont_bake.network_tiles <slug>` to compute it")
+        coords = _sib_coords(sib)
+        if len(coords) < 2:
+            continue
+        ln = LineString(coords)
+        placed = place_junctions(frame, b.get("junctions") or [], ln, what=f"{sib.get('ident')} ({sib.get('id')})")
+        from .export import AlongTrack, lift_to_dem
+
+        raw, sm = smoothed(si)
+        # the two roads of a joint end on ONE point: what little they differ by is eased out over 20 m
+        for e in (0, -1):
+            if (si, e) in joints:
+                gap = (ends_at[(si, e)] + ends_at[joints[(si, e)]]) / 2 - sm[e]
+                far = np.arange(len(sm)) * 2.0
+                sm += np.clip(1 - (far if e == 0 else far[::-1]) / 20.0, 0, 1)[:, None] * gap
+        ln2 = LineString(sm)
+        track = AlongTrack(raw, sm)  # the profile, junctions and structures are in RAW metres
+        # a circle and its legs turn on 10-20 m radii: at 10 m a point the ring is a hexagon
+        step = 3.0 if sib.get("circle") or ln2.length < MIN_CHAIN_M else 10.0
+        s_d = np.arange(0.0, ln2.length - step / 4, step).tolist() + [ln2.length]
+        # the viewer's spline leaves its last point along the last chord: a short one at a joint, so
+        # that the two roads leave it in one direction
+        if ln2.length > 20:
+            s_d = sorted({*s_d, *([2.0] if (si, 0) in joints else []), *([ln2.length - 2.0] if (si, -1) in joints else [])})
+            s_d = [v for k, v in enumerate(s_d) if k in (0, len(s_d) - 1) or v == 2.0 or v == ln2.length - 2.0 or min(v - s_d[k - 1], s_d[k + 1] - v) > 0.5]
         pts = np.array([ln2.interpolate(v).coords[0] for v in s_d])
-        prof = b.get("profile")
+        prof, decks = b.get("profile"), []
         if prof and prof.get("s"):
-            pz = np.asarray(prof["road_z"], dtype=float)
+            pz, decks = spans.lift(ln, prof["s"], np.array([np.nan if v is None else v for v in prof["road_z"]], dtype=float),
+                                   [float(np.median(g)) if (g := ground_at.get((round(c[0], 1), round(c[1], 1)))) else None for c in (ln.coords[0], ln.coords[-1])])
             good = np.isfinite(pz)
-            zs = np.interp(np.array(s_d), np.asarray(prof["s"], dtype=float)[good], pz[good]) if good.any() else np.zeros(len(s_d))
+            zs = np.interp(track.to_raw(s_d), np.asarray(prof["s"], dtype=float)[good], pz[good]) if good.any() else np.zeros(len(s_d))
         else:
             zs = np.zeros(len(s_d))
-        zs = np.nan_to_num(zs, nan=0.0, posinf=0.0, neginf=0.0)
+        zs = lift_to_dem(np.nan_to_num(zs, nan=0.0, posinf=0.0, neginf=0.0), pts, site_dir / "dem_1m.tif")
         s_d_a = np.asarray(s_d, dtype=float)
         coords_curved = _enu_cols(frame, pts, zs)
         # The branch grade, the junctions and the deck heights are all measured on the SAME road,
@@ -1256,14 +1484,14 @@ def export_branches(site_dir: Path, frame) -> list[dict] | None:
             return out
 
         js = []
-        for j in placed:
+        for j in (track.record(j) for j in placed):
             z = None
             if prof and prof.get("s"):
                 z = float(np.interp(j["s"], s_d_a, spine_zb))
             js.append({**j, "z": None if z is None or not np.isfinite(z) else round(z, 2)})
         structs = []
-        for st0 in (b.get("structures") or []):
-            st = dict(st0)
+        for st0 in with_records(b.get("structures"), decks):
+            st = track.record(st0)
             smid = 0.5 * (float(st.get("s_start", 0.0)) + float(st.get("s_end", st.get("s_start", 0.0))))
             for k in ("deck_z_min", "deck_z_max"):
                 if st.get(k) is not None:
@@ -1271,15 +1499,38 @@ def export_branches(site_dir: Path, frame) -> list[dict] | None:
             structs.append(st)
         prof_road_z = None
         if prof and prof.get("s"):
-            prof_road_z = np.round(np.interp(np.asarray(prof["s"], dtype=float), s_d_a, spine_zb), 2)
+            prof_s = track.to_drawn(prof["s"])
+            prof_road_z = np.round(np.interp(prof_s, s_d_a, spine_zb), 2)
         out.append({
             "id": b["id"], "name": b.get("name"), "ref": b.get("ref"), "ident": b.get("ident"), "highway": b.get("highway"), "lanes": b.get("lanes"), "oneway": b.get("oneway"), "length_m": b.get("length_m"),
             "coords": coords_curved,
-            "junctions": js, "dead_ends": sib.get("dead_ends") or b.get("dead_ends") or [], "s_on_primary": b.get("s_on_primary"),
-            "profile": {"s": prof["s"][::5], "road_z": prof_road_z[::5].tolist()} if prof_road_z is not None else None,
-            "structures": structs, "surface": None,
+            "junctions": js, "dead_ends": [track.record(d) for d in (sib.get("dead_ends") or b.get("dead_ends") or [])], "s_on_primary": b.get("s_on_primary"),
+            "profile": {"s": np.round(prof_s, 1)[::5].tolist(), "road_z": prof_road_z[::5].tolist()} if prof_road_z is not None else None,
+            "structures": structs, "surface": None, **({"circle": True} if sib.get("circle") else {}), **({"closed": True} if sib.get("closed") else {}),
         })
+        # where a narrower way carries the road on, the viewer tapers to it (props.laneEnds)
+        ends = [sibs[joints[(si, e)][0]].get("lanes") if (si, e) in joints else None for e in (0, -1)]
+        if isinstance(b.get("lanes"), int) and any(isinstance(n, int) and n < b["lanes"] for n in ends):
+            out[-1]["end_lanes"] = ends
+        # ... and where a wider one splits in two, each leg starts as wide as it was
+        if (si, 0) in split or (si, -1) in split:
+            out[-1]["fork_lanes"] = [sibs[split[(si, e)]].get("lanes") if (si, e) in split else None for e in (0, -1)]
     return out
+
+
+def dem_profile(line, dem_path: Path, step: float = 2.0) -> dict:
+    """{step_m, s, road_z} along a line, from the bare-earth DEM, holes filled along the line."""
+    import rasterio
+    from scipy.ndimage import gaussian_filter1d
+
+    s = np.arange(0.0, line.length, step)
+    with rasterio.open(dem_path) as src:
+        z = np.array([v[0] for v in src.sample([line.interpolate(float(v)).coords[0][:2] for v in s])], dtype=float)
+    ok = np.isfinite(z) & (z > -9000)
+    if not ok.any():
+        return {"step_m": step, "s": s.round(1).tolist(), "road_z": [0.0] * len(s)}
+    z = gaussian_filter1d(np.interp(s, s[ok], z[ok]), 2.0, mode="nearest")
+    return {"step_m": step, "s": s.round(1).tolist(), "road_z": z.round(2).tolist()}
 
 
 def revector(site: dict, data: Path, cache: Path) -> dict:
@@ -1327,11 +1578,24 @@ def revector(site: dict, data: Path, cache: Path) -> dict:
                     b["id"] = others[i]["id"]
             else:
                 print(f"  WARNING branches.json predates chain ids and holds {len(branches)} records for {len(others)} roads — cannot match them safely. Run `python -m piedmont_bake.network_tiles {slug}` to recompute the profiles.", flush=True)
+        # A road that is new, or runs further or less far than the one its profile was read along,
+        # takes its grade from the site's 1 m DEM; the bake's own lidar profile replaces it next time.
+        kept = {b["id"]: b for b in branches}
+        branches, fresh = [], 0
+        for c in R["chains"]:
+            if c is R["primary"]:
+                continue
+            b = kept.get(c["id"])
+            if b is None or abs(float(b.get("length_m") or 0) - c["length_m"]) > 1.0:
+                b, fresh = branch_record(c, R["primary"], {**dem_profile(c["line"], out / "dem_1m.tif"), "structures": []}), fresh + 1
+            branches.append(b)
+        print(f"  branches {len(branches)} ({fresh} with a grade from the DEM)", flush=True)
         for b in branches:
             c = by_id.get(b["id"])
             if c:
                 b["junctions"] = c["junctions"]
                 b["dead_ends"] = c.get("dead_ends", [])
+                b.update({k: c[k] for k in ("ident", "name", "ref", "highway", "lanes", "oneway")})
         br_p.write_text(branches_doc(branches, frame))
     m_p = out / "manifest.json"
     if m_p.exists():

@@ -25,29 +25,24 @@
 // recolouring it: the mast is one merged geometry per lane-count bucket, so its vertex colours are
 // shared by every instance in the bucket and cannot say anything per-signal.
 import * as THREE from 'three'
-import { makeRetroreflective, paintMaterial, retro } from '../visuals/retro'
+import { SignArt, signMaterial, signMetal } from '../visuals/signface'
+import { drawBlade } from './signs'
+import { oneWays, signName } from './streetfacts'
+import { paintMaterial, retro } from '../visuals/retro'
 
 /** road paint: lit, and retroreflective — see retro.ts */
-function paint(color = 0xf4f4f0): THREE.Material {
+export function paint(color = 0xf4f4f0): THREE.Material {
   const m = paintMaterial(retro.uniforms, { color })
   retro.add(m, 'paint')
   return m
 }
 import { SIGNAL_LENS_Y, signalLensOffsets, type FurnitureResult } from './furniture'
+import { drain } from './budget'
+import { signalAt, signalPlan, type SignalPlan } from './signalclock'
 import type { Manifest } from './site'
 import * as T from '../tuning'
 
 const toWorld = (x: number, y: number) => new THREE.Vector3(x, 0, -y)
-
-/** stable small offset per junction, so they do not all switch together */
-function hashOffset(id: string): number {
-  let h = 2166136261
-  for (let i = 0; i < id.length; i++) {
-    h ^= id.charCodeAt(i)
-    h = Math.imul(h, 16777619)
-  }
-  return ((h >>> 0) % 100000) / 100000
-}
 
 export interface SignalsResult {
   group: THREE.Group
@@ -55,8 +50,6 @@ export interface SignalsResult {
   /** advance the clock; `t` is seconds and must be wall-clock, not a frame count */
   tick: (t: number) => void
 }
-
-type Phase = { arms: number[]; green_s: number; amber_s: number; all_red_s: number; superior: boolean }
 
 /**
  * The lit lenses, and the clock that drives them.
@@ -70,22 +63,13 @@ export function buildSignals(manifest: Manifest, placed: FurnitureResult['placed
   group.name = 'signals'
   const counts = { junctions: 0, lit: 0, masts: 0, phases: 0 }
   const model = manifest.intersections?.list ?? []
-  const byId = new Map<string, { phases: Phase[]; cycle: number; offset: number }>()
+  const byId = new Map<string, SignalPlan>()
   for (const X of model) {
-    if (X.control !== 'signals' || !X.phases?.length) continue
-    // durations are knobs, so the bake's numbers are a default and Rich can drive them
-    const phases: Phase[] = X.phases.map((p) => ({
-      arms: p.arms,
-      green_s: X.phases.length > 2 ? T.SIGNAL_GREEN_RR : p.superior ? T.SIGNAL_GREEN_MAJOR : T.SIGNAL_GREEN_MINOR,
-      amber_s: T.SIGNAL_AMBER,
-      all_red_s: T.SIGNAL_ALL_RED,
-      superior: p.superior,
-    }))
-    const cycle = phases.reduce((s, p) => s + p.green_s + p.amber_s + p.all_red_s, 0)
-    if (cycle <= 0) continue
-    byId.set(X.id, { phases, cycle, offset: hashOffset(X.id) * cycle })
+    const plan = signalPlan(X)
+    if (!plan) continue
+    byId.set(X.id, plan)
     counts.junctions++
-    counts.phases += phases.length
+    counts.phases += plan.phases.length
   }
   if (!byId.size) return { group, counts, tick: () => {} }
 
@@ -124,7 +108,6 @@ export function buildSignals(manifest: Manifest, placed: FurnitureResult['placed
   mesh.name = 'signals:lenses'
   for (let i = 0; i < mats.length; i++) mesh.setMatrixAt(i, mats[i])
   mesh.instanceMatrix.needsUpdate = true
-  mesh.frustumCulled = false
   const dark = new THREE.Color(0x0a0c0d)
   const LIT = [new THREE.Color(0xff2a20), new THREE.Color(0xffb020), new THREE.Color(0x22e04a)]
   for (let i = 0; i < mats.length; i++) mesh.setColorAt(i, dark)
@@ -134,20 +117,9 @@ export function buildSignals(manifest: Manifest, placed: FurnitureResult['placed
   const c = new THREE.Color()
   const tick = (t: number) => {
     for (let i = 0; i < items.length; i += 3) {
-      const it = items[i]
-      const J = byId.get(it.x)!
-      let u = (t * T.SIGNAL_RATE + J.offset) % J.cycle
-      // which phase owns the clock right now, and what is this arm's aspect?
-      let showing = 0 // 0 red, 1 amber, 2 green
-      for (let pi = 0; pi < J.phases.length; pi++) {
-        const P = J.phases[pi]
-        const span = P.green_s + P.amber_s + P.all_red_s
-        if (u < span) {
-          if (pi === it.phase) showing = u < P.green_s ? 2 : u < P.green_s + P.amber_s ? 1 : 0
-          break
-        }
-        u -= span
-      }
+      const it = items[i], at = signalAt(byId.get(it.x)!, t * T.SIGNAL_RATE)
+      // 0 red, 1 amber, 2 green
+      const showing = at.phase !== it.phase || at.light === 'red' ? 0 : at.light === 'amber' ? 1 : 2
       for (let li = 0; li < 3; li++) {
         c.copy(showing === 2 - li ? LIT[li] : dark)
         mesh.setColorAt(i + li, c)
@@ -182,12 +154,18 @@ export interface BarsResult {
  * sampler said 53.6 m where the asphalt mesh sat at 54.12, and every bar drawn at ground + 0.05
  * was buried 0.4 m under the pavement while its counts read as fine. Paint goes on the road.
  */
-export function buildStopBars(
+/** the road's surface at a point. `level`: about how high the road is that is painted; another road over or under it is not meant */
+export type PaintHeight = (x: number, z: number, level?: number) => number | null
+
+/** Every bar in one call. */
+export const buildStopBars = (...a: Parameters<typeof buildStopBarsSteps>): BarsResult => drain(buildStopBarsSteps(...a))
+export function* buildStopBarsSteps(
   manifest: Manifest,
-  roadAt: (x: number, z: number) => number | null,
-  edgeDistance: (x: number, z: number) => number,
+  roadAt: PaintHeight,
+  edgeDistance: (x: number, z: number, level?: number) => number,
   info: LaneInfoMap = new Map(),
-): BarsResult {
+  legs?: Legs,
+): Generator<void, BarsResult> {
   const group = new THREE.Group()
   group.name = 'stopbars'
   const counts = { bars: 0, metres: 0, clipped: 0, noRoad: 0 }
@@ -198,9 +176,16 @@ export function buildStopBars(
 
   const pos: number[] = []
   const idx: number[] = []
-  for (const b of bars) {
+  for (const b0 of bars) {
+    yield
+    const X = b0.x_id != null ? byId.get(b0.x_id) : undefined
+    if (X && b0.arm != null && legs?.oneway.has(X.approaches[b0.arm]?.road) && X.approaches[b0.arm].sgn < 0) continue // against the traffic
+    const at = X && b0.arm != null && X.approaches[b0.arm] ? legs?.leg(X.approaches[b0.arm], X.control === 'signals' ? BAR_BACK.walk : BAR_BACK.bare) : null
+    const b = at ? { ...b0, ...at } : b0
     const p = toWorld(b.x, b.y)
-    if (edgeDistance(p.x, p.z) > T.STOPBAR_MAX_FROM_ROAD) {
+    // a signal's bar with no road of its own on record does not know its height
+    const level = at || !(X && X.control === 'signals') ? b.z : undefined
+    if (edgeDistance(p.x, p.z, level) > T.STOPBAR_MAX_FROM_ROAD) {
       counts.noRoad++
       continue
     }
@@ -211,13 +196,13 @@ export function buildStopBars(
     // two-way road only the approach's own half — the oncoming lanes have their own bar
     const appr = b.x_id != null && b.arm != null ? byId.get(b.x_id)?.approaches[b.arm] : undefined
     const lanesHere = appr ? approachLanes(appr, info) : null
-    const oneway = lanesHere?.oneway ?? false
+    const oneway = (appr && legs?.oneway.has(appr.road)) || (lanesHere?.oneway ?? false)
     const ownHalf = lanesHere && !oneway ? Math.min(b.width_m / 2, lanesHere.count * T.LANE_WIDTH) : b.width_m / 2
     // how wide is the asphalt here? walk out both ways until it ends
     const reach = (sgn: number) => {
       let d = 0
-      for (let k = 0.25; k <= b.width_m; k += 0.25) {
-        if (edgeDistance(p.x + across.x * k * sgn, p.z + across.z * k * sgn) >= 0) break
+      for (let k = 0.25; k <= Math.max(b.width_m, 14); k += 0.25) {
+        if (edgeDistance(p.x + across.x * k * sgn, p.z + across.z * k * sgn, level) >= 0) break
         d = k
       }
       return d
@@ -233,8 +218,9 @@ export function buildStopBars(
     // the approach's own lanes on a two-way road are 0..+ownHalf and the oncoming half is left
     // out. The first cut of this had the sign backwards and painted the bar across the
     // oncoming lanes; Rich saw it in the plan view.
-    const a0 = Math.min(rL, oneway ? b.width_m / 2 : ownHalf)
-    const a1 = oneway ? Math.min(rR, b.width_m / 2) : 0
+    // on its own centreline the kerbs are the width; off it, only the bake's figure is
+    const a0 = Math.min(rL, oneway ? (at ? 14 : b.width_m / 2) : ownHalf)
+    const a1 = oneway ? Math.min(rR, at ? 14 : b.width_m / 2) : 0
     const hw = T.STOPBAR_DEPTH / 2
     const corners = [
       [a0, hw], [-a1, hw], [-a1, -hw], [a0, -hw],
@@ -243,7 +229,7 @@ export function buildStopBars(
     for (const [u, v] of corners) {
       const x = p.x + across.x * u + travel.x * v
       const z = p.z + across.z * u + travel.z * v
-      pos.push(x, (roadAt(x, z) ?? b.z) + T.STOPBAR_LIFT, z)
+      pos.push(x, (roadAt(x, z, level) ?? b.z) + T.STOPBAR_LIFT, z)
     }
     idx.push(base, base + 1, base + 2, base, base + 2, base + 3)
     counts.bars++
@@ -283,52 +269,10 @@ export interface BladesResult {
   counts: { junctions: number; blades: number; truncated: number; fellBack: number; noCorner: number; atlas: string }
 }
 
-const CELL_W = 256
-const CELL_H = 48
-const COLS = 16
-
-function bladeAtlas(texts: string[]): { tex: THREE.CanvasTexture; uv: Map<string, [number, number, number, number]>; size: string } {
-  const rows = Math.max(1, Math.ceil(texts.length / COLS))
-  const cv = document.createElement('canvas')
-  cv.width = CELL_W * COLS
-  cv.height = CELL_H * rows
-  const ctx = cv.getContext('2d')!
-  const uv = new Map<string, [number, number, number, number]>()
-  ctx.clearRect(0, 0, cv.width, cv.height)
-  texts.forEach((t, i) => {
-    const cx = (i % COLS) * CELL_W
-    const cy = Math.floor(i / COLS) * CELL_H
-    ctx.fillStyle = '#12613a' // Maryland street blades are green with white legend
-    ctx.fillRect(cx, cy, CELL_W, CELL_H)
-    ctx.strokeStyle = '#eef2ee'
-    ctx.lineWidth = 2
-    ctx.strokeRect(cx + 3, cy + 3, CELL_W - 6, CELL_H - 6)
-    ctx.fillStyle = '#ffffff'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    // shrink to fit rather than overflow: the bake has already truncated to the character budget,
-    // and this is the backstop for a name that is short but wide
-    // and a real margin: a street blade carries its legend well inside the border, about a
-    // letter-height clear at each end (Rich, 2026-09-26: "need a little padding around the text")
-    let px = 26
-    do {
-      ctx.font = `600 ${px}px "IBM Plex Sans", system-ui, sans-serif`
-      if (ctx.measureText(t).width <= CELL_W - 56) break
-      px -= 2
-    } while (px > 10)
-    ctx.fillText(t, cx + CELL_W / 2, cy + CELL_H / 2 + 1)
-    uv.set(t, [cx / cv.width, 1 - (cy + CELL_H) / cv.height, CELL_W / cv.width, CELL_H / cv.height])
-  })
-  const tex = new THREE.CanvasTexture(cv)
-  tex.anisotropy = 8
-  tex.needsUpdate = true
-  return { tex, uv, size: `${cv.width}x${cv.height}` }
-}
-
 export function buildBlades(
   manifest: Manifest,
   groundAt: (x: number, z: number) => number | null,
-  edgeDistance: (x: number, z: number) => number,
+  edgeDistance: (x: number, z: number, level?: number) => number,
 ): BladesResult {
   const group = new THREE.Group()
   group.name = 'blades'
@@ -336,46 +280,7 @@ export function buildBlades(
   const model = manifest.intersections?.list ?? []
   if (!model.length) return { group, counts }
 
-  const texts = [...new Set(model.flatMap((X) => (X.blades ?? []).map((b) => b.text)))].filter(Boolean)
-  if (!texts.length) return { group, counts }
-  const { tex, uv, size } = bladeAtlas(texts)
-  counts.atlas = size
-
-  const pos: number[] = []
-  const uvs: number[] = []
-  const idx: number[] = []
-  const postPos: number[] = []
-  const postIdx: number[] = []
-
-  const quad = (cx: number, cy: number, cz: number, yaw: number, w: number, h: number, cell: [number, number, number, number]) => {
-    const th = (yaw * Math.PI) / 180
-    // the blade runs parallel to the road it names; its face normal is across that
-    const ax = Math.sin(th)
-    const az = -Math.cos(th)
-    const [u0, v0, du, dv] = cell
-    for (const flip of [1, -1]) {
-      const base = pos.length / 3
-      const c = [
-        [-w / 2, h / 2], [w / 2, h / 2], [w / 2, -h / 2], [-w / 2, -h / 2],
-      ] as [number, number][]
-      for (const [u, v] of c) {
-        pos.push(cx + ax * u * flip, cy + v, cz + az * u * flip)
-      }
-      // The SAME UVs on both sheets. The back sheet's corners are mirrored in space (u * flip), so
-      // giving its corners the same texture coordinates puts the legend's left end at the other end
-      // of the plate — which is exactly what reading correctly from behind means. Mirroring the
-      // UVs as well (the old code) put both legends the same way round in space, and the back one
-      // read backwards: "Crofton Parkway" in mirror writing at Farnborn Street.
-      for (const [a, b] of [[u0, v0 + dv], [u0 + du, v0 + dv], [u0 + du, v0], [u0, v0]]) uvs.push(a, b)
-      // ONE index order for both sheets. Mirroring the positions along the blade (u * flip) already
-      // reverses the winding, so reversing the indices as well put both sheets' normals on the SAME
-      // side: the blade was one-sided, and from behind it was culled. At Farnborn Street the
-      // "Crofton Parkway" plate faced away from the car and vanished, leaving its slot as a gap
-      // under the other plate, which then looked as if it floated (Rich, 2026-09-26). Measured:
-      // every triangle's normal was (-0.445, 0, 0.137) for both flips.
-      idx.push(base, base + 2, base + 1, base, base + 3, base + 2)
-    }
-  }
+  const art = new SignArt()
 
   for (const X of model) {
     const blades = X.blades ?? []
@@ -422,52 +327,28 @@ export function buildBlades(
     // bracket on the post cap carries the plates, one above the other, at 90 degrees. They used to
     // hang from the top DOWN the post, which put the post through the middle of every legend and
     // hid the letters behind it (Rich, 2026-09-26). The post ends where the lowest blade starts.
-    const top = gy + T.BLADE_POST_H
-    const r = 0.045
-    const seg = 6
-    const pb = postPos.length / 3
-    for (let s = 0; s <= seg; s++) {
-      const a = (s / seg) * Math.PI * 2
-      postPos.push(w.x + Math.cos(a) * r, gy, w.z + Math.sin(a) * r)
-      postPos.push(w.x + Math.cos(a) * r, top, w.z + Math.sin(a) * r)
-    }
-    for (let s = 0; s < seg; s++) {
-      const b = pb + s * 2
-      postIdx.push(b, b + 1, b + 3, b, b + 3, b + 2)
-    }
+    const top = T.BLADE_POST_H
+    art.at(w.x, gy, w.z, 0).post(0, 0, top + 0.02, 0.055, 0)
     blades.forEach((bl, i) => {
-      const cell = uv.get(bl.text)
-      if (!cell) return
       const h = T.BLADE_H
-      const wdt = Math.max(T.BLADE_H * 2.2, bl.text.length * T.BLADE_H * 0.46)
-      quad(w.x, top + i * (h + 0.04) + h / 2, w.z, bl.yaw_deg, wdt, h, cell)
+      // the blade runs along the road it names, so its face looks across it
+      const th = (bl.yaw_deg * Math.PI) / 180
+      // the street's own name as OSM has it, its type shortened as a sign shop does; the bake's
+      // sixteen-letter cut is for a texture cell this no longer has
+      drawBlade(art, w.x, gy + top + i * (h + 0.035) + h / 2, w.z, Math.atan2(-Math.cos(th), -Math.sin(th)), signName(bl.full || bl.text), h)
       counts.blades++
-      if (bl.truncated) counts.truncated++
     })
+    // the bracket between two plates that cross
+    art.at(w.x, gy, w.z, 0).post(0, top + 0.02, top + blades.length * (T.BLADE_H + 0.035), 0.022, 0)
   }
   if (!counts.blades) return { group, counts }
 
-  const geo = new THREE.BufferGeometry()
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
-  geo.setIndex(idx)
-  geo.computeVertexNormals()
-  geo.computeBoundingSphere()
-  // a street blade is retroreflective sheeting: it keeps its PBR look by day and answers the
-  // headlights at night, which is how you actually read one (retro.ts)
-  const bladeMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6, metalness: 0, side: THREE.FrontSide })
-  makeRetroreflective(bladeMat, retro.uniforms, 1)
-  retro.add(bladeMat, 'sign')
-  const mesh = new THREE.Mesh(geo, bladeMat)
+  const mesh = new THREE.Mesh(art.faceGeometry(), signMaterial())
   mesh.name = 'blades:faces'
-  group.add(mesh)
-
-  const pg = new THREE.BufferGeometry()
-  pg.setAttribute('position', new THREE.Float32BufferAttribute(postPos, 3))
-  pg.setIndex(postIdx)
-  pg.computeVertexNormals()
-  pg.computeBoundingSphere()
-  group.add(new THREE.Mesh(pg, new THREE.MeshStandardMaterial({ color: 0x6e6e68, roughness: 0.7, metalness: 0.2 })))
+  const posts = new THREE.Mesh(art.metalGeometry(), signMetal())
+  posts.name = 'blades:posts'
+  posts.castShadow = true
+  group.add(mesh, posts)
   return { group, counts }
 }
 
@@ -490,6 +371,8 @@ export interface Approach {
   highway: string
   lanes: number
   bearing_deg: number
+  /** metres along the road's own line */
+  s: number
   sgn: number
   stop: boolean
   stop_x: number
@@ -603,8 +486,100 @@ export function signalBars(manifest: Manifest): { x: number; y: number; z: numbe
   return out
 }
 
+/** the nearest carriageway's edge, `exclude` left out; its gradient points off that road */
+export type RoadInfo = (x: number, z: number, exclude: number) => { d: number; who: number; gx: number; gz: number }
+/** where a road crosses out of a junction's box: the point on its own centreline, and the way traffic drives there */
+export interface Leg { x: number; y: number; z: number; travel_deg: number }
+const LADDER_M = 2.4
+/** clear of the cross street's edge: a ladder with a stride either side of it, or a bar's own metre and a bit */
+const BAR_BACK = { walk: 1.2 + LADDER_M + 1.2, bare: 1.2 }
+
+/**
+ * THE APPROACH AS THE ROAD LIES, not as the bake summed it up. A divided avenue's junction is one record
+ * for two nodes, and its stop points were set back from the middle of the pair along a bearing taken inside
+ * it: bars lay in the median and slantwise across the lanes, and no ladder found a kerb. The road's own
+ * line, walked back from the junction until the cross street's edge is behind, has none of that.
+ */
+export class Legs {
+  private roads = new Map<string, { c: number[][]; s: number[] }>()
+  private info: RoadInfo
+  readonly oneway: Set<string>
+  constructor(manifest: Manifest, info: RoadInfo) {
+    this.info = info
+    this.oneway = oneWays(manifest)
+    const add = (id: string | null | undefined, c: number[][] | undefined) => {
+      if (!id || !c || c.length < 2 || this.roads.has(id)) return
+      const s = [0]
+      for (let i = 1; i < c.length; i++) s.push(s[i - 1] + Math.hypot(c[i][0] - c[i - 1][0], c[i][1] - c[i - 1][1]))
+      this.roads.set(id, { c, s })
+    }
+    const m = manifest as unknown as { spine?: { id?: string; coords?: number[][] }; branches?: { id?: string; coords: number[][] }[] }
+    for (const b of m.branches ?? []) add(b.id, b.coords)
+    add(m.spine?.id, m.spine?.coords)
+  }
+  private at(r: { c: number[][]; s: number[] }, s: number): { x: number; y: number; z: number; dx: number; dy: number } | null {
+    const len = r.s[r.s.length - 1]
+    if (s < 0 || s > len) return null
+    let i = 1
+    while (i < r.s.length - 1 && r.s[i] < s) i++
+    const a = r.c[i - 1], b = r.c[i], l = r.s[i] - r.s[i - 1] || 1, t = (s - r.s[i - 1]) / l
+    return { x: a[0] + (b[0] - a[0]) * t, y: a[1] + (b[1] - a[1]) * t, z: (a[2] ?? 0) + ((b[2] ?? 0) - (a[2] ?? 0)) * t, dx: (b[0] - a[0]) / l, dy: (b[1] - a[1]) / l }
+  }
+  pointOn(road: string, s: number): { x: number; y: number } | null {
+    const r = this.roads.get(road)
+    return r ? this.at(r, s) : null
+  }
+  /** the leg traffic arrives by (`out` false) or, for a one-way street, the one it leaves by; `clear` metres off the cross street */
+  leg(a: { road: string; s: number; sgn: number }, clear: number, out = false): Leg | null {
+    const r = this.roads.get(a.road)
+    if (!r) return null
+    const k = out ? a.sgn : -a.sgn // the way we walk off the junction
+    // whose road this is, asked where nothing else is near
+    let own = -1
+    for (const d of [30, 22, 15]) { const q = this.at(r, a.s + k * d); if (q) { own = this.info(q.x, -q.y, -1).who; break } }
+    if (own < 0) return null
+    for (let d = 1; d <= 40; d += 0.5) {
+      const q = this.at(r, a.s + k * d)
+      if (!q) return null
+      const e = this.info(q.x, -q.y, own)
+      // a carriageway beside ours is not one we stop for: its edge runs along, not across
+      const across = Math.abs(e.gx * q.dx - e.gz * q.dy) > 0.5
+      if (e.d < clear && (across || e.d < -1)) continue
+      return { x: q.x, y: q.y, z: q.z, travel_deg: (Math.atan2(q.dx * a.sgn, q.dy * a.sgn) * 180) / Math.PI }
+    }
+    return null
+  }
+}
+
+/**
+ * Where a road's own lines stop: from its stop line, through the box, to the far side of the ladder it
+ * leaves by. `junctionPaintCut` works from the bake's stop points; this from the bars that were drawn.
+ */
+export function lineCut(list: readonly Junction[], legs: Legs, road: string): (x: number, z: number) => boolean {
+  const cuts: { x: number; y: number; ux: number; uy: number; r: number }[] = []
+  for (const X of list) for (const a of X.approaches) {
+    if (a.road !== road || !(X.control === 'signals' || a.stop)) continue
+    const c = legs.pointOn(road, a.s)
+    if (!c) continue
+    const one = legs.oneway.has(road)
+    if (one && a.sgn < 0) continue
+    const clear = X.control === 'signals' ? BAR_BACK.walk : BAR_BACK.bare
+    for (const leg of [legs.leg(a, clear), one ? legs.leg(a, clear, true) : null]) {
+      if (!leg) continue
+      const dx = leg.x - c.x, dy = leg.y - c.y, r = Math.hypot(dx, dy)
+      if (r > 0.5) cuts.push({ x: c.x, y: c.y, ux: dx / r, uy: dy / r, r: r + 0.1 })
+    }
+  }
+  return (x, z) => cuts.some((c) => {
+    const dx = x - c.x, dy = -z - c.y, on = dx * c.ux + dy * c.uy
+    return on > -1 && on < c.r && Math.abs(dx * c.uy - dy * c.ux) < 14
+  })
+}
+
 export interface CrosswalksResult {
   group: THREE.Group
+  /** is there a bar of a painted ladder within a crossing's width of here? */
+  covers: (x: number, z: number) => boolean
   counts: { atSignals: number; atNodes: number; skippedNoWalk: number; skippedNoRoad: number }
 }
 
@@ -615,13 +590,15 @@ export interface CrosswalksResult {
  */
 export async function buildCrosswalks(
   manifest: Manifest,
-  roadAt: (x: number, z: number) => number | null,
-  edgeDistance: (x: number, z: number) => number,
+  roadAt: PaintHeight,
+  edgeDistance: (x: number, z: number, level?: number) => number,
   onSidewalk: (x: number, z: number) => boolean,
   crossingNodes: { x: number; y: number; marked: boolean }[],
-  nearestDir?: (x: number, y: number) => THREE.Vector3 | null,
+  nearestDir?: (x: number, y: number) => { dir: THREE.Vector3; level: number } | null,
   /** the caller's frame budget, as a bare yield; one tile's signals and nodes can be a long task */
   yieldFn?: () => Promise<void>,
+  legs?: Legs,
+  info: LaneInfoMap = new Map(),
 ): Promise<CrosswalksResult> {
   const group = new THREE.Group()
   group.name = 'crosswalks'
@@ -629,13 +606,14 @@ export async function buildCrosswalks(
   const pos: number[] = []
   const idx: number[] = []
   const placed: THREE.Vector3[] = []
-  const DEPTH = 2.4, BAR = 0.4, GAP = 0.6
+  const bars: [number, number][] = []
+  const DEPTH = LADDER_M, BAR = 0.4, GAP = 0.6
 
   /** walk out from `p` along ±across until the asphalt ends; the ladder spans what it finds */
   const reach = (p: THREE.Vector3, across: THREE.Vector3, sgn: number, max: number) => {
     let d = 0
     for (let k = 0.25; k <= max; k += 0.25) {
-      if (edgeDistance(p.x + across.x * k * sgn, p.z + across.z * k * sgn) >= 0) break
+      if (edgeDistance(p.x + across.x * k * sgn, p.z + across.z * k * sgn, p.y) >= 0) break
       d = k
     }
     return d
@@ -652,16 +630,23 @@ export async function buildCrosswalks(
       }
       if (!walk) { counts.skippedNoWalk++; return false }
     }
+    // a skewed junction maps two crossings of one leg almost on top of each other: the first is the
+    // ladder, and a bar of a later one is only painted where it is clear of the bars already down
+    const mine: [number, number][] = []
     for (let u = -rL + GAP / 2; u + BAR <= rR; u += BAR + GAP) {
       const c0 = u, c1 = u + BAR
+      const bx = centre.x + across.x * (u + BAR / 2), bz = centre.z + across.z * (u + BAR / 2)
+      if (bars.some(([x, z]) => Math.hypot(x - bx, z - bz) < DEPTH * 0.9)) continue
+      mine.push([bx, bz])
       const base = pos.length / 3
       for (const [cu, cv] of [[c0, -DEPTH / 2], [c1, -DEPTH / 2], [c1, DEPTH / 2], [c0, DEPTH / 2]] as [number, number][]) {
         const x = centre.x + across.x * cu + travel.x * cv
         const z = centre.z + across.z * cu + travel.z * cv
-        pos.push(x, (roadAt(x, z) ?? centre.y) + T.STOPBAR_LIFT + 0.005, z)
+        pos.push(x, (roadAt(x, z, centre.y) ?? centre.y) + T.STOPBAR_LIFT + 0.005, z)
       }
       idx.push(base, base + 2, base + 1, base, base + 3, base + 2)
     }
+    bars.push(...mine)
     placed.push(centre.clone())
     return true
   }
@@ -671,12 +656,19 @@ export async function buildCrosswalks(
     if (X.control !== 'signals') continue
     await yieldFn?.()
     for (const a of X.approaches) {
-      const { travel } = frameOf(a.bearing_deg)
-      const stop = toWorld(a.stop_x, a.stop_y)
-      // between the stop line and the box: 1.2 m clear, then the 2.4 m ladder
-      const centre = stop.clone().add(travel.clone().multiplyScalar(1.2 + DEPTH / 2))
-      centre.y = roadAt(centre.x, centre.z) ?? 0
-      if (ladder(centre, travel, a.width_m / 2, true)) counts.atSignals++
+      const one = legs?.oneway.has(a.road) || approachLanes(a, info).oneway
+      if (one && a.sgn < 0) continue
+      // between the stop line and the box: 1.2 m clear, then the 2.4 m ladder; a one-way street is
+      // crossed on its way out as well, and has no approach there to say so
+      for (const out of one ? [false, true] : [false]) {
+        const at = legs?.leg(a, 1.2 + DEPTH / 2, out)
+        if (out && !at) continue
+        const { travel } = frameOf(at?.travel_deg ?? a.bearing_deg)
+        const centre = at ? toWorld(at.x, at.y) : toWorld(a.stop_x, a.stop_y).add(travel.clone().multiplyScalar(1.2 + DEPTH / 2))
+        if (placed.some((p) => p.distanceTo(centre) < 3)) continue
+        centre.y = roadAt(centre.x, centre.z, at?.z) ?? at?.z ?? 0
+        if (ladder(centre, travel, at ? Math.max(9, a.width_m / 2) : a.width_m / 2, true)) counts.atSignals++
+      }
     }
   }
   // OSM crossing nodes not already covered by a signal's ladder: the direction comes from the
@@ -693,9 +685,10 @@ export async function buildCrosswalks(
     await yieldFn?.()
     const w = toWorld(n.x, n.y)
     if (placed.some((p) => p.distanceTo(w) < 10)) continue
-    let dir: THREE.Vector3 | null = null
+    let dir: THREE.Vector3 | null = null, level: number | undefined
     if (nearestDir) {
-      dir = nearestDir(n.x, n.y)
+      const near = nearestDir(n.x, n.y)
+      if (near) { dir = near.dir; level = near.level }
     } else {
       let best = Infinity
       for (const b of branches) {
@@ -712,7 +705,7 @@ export async function buildCrosswalks(
       if (best > 15) dir = null
     }
     if (!dir) { counts.skippedNoRoad++; continue }
-    w.y = roadAt(w.x, w.z) ?? 0
+    w.y = roadAt(w.x, w.z, level) ?? level ?? 0
     if (ladder(w, dir, 12, false)) counts.atNodes++
   }
   if (idx.length) {
@@ -725,7 +718,7 @@ export async function buildCrosswalks(
     mesh.name = 'crosswalks:paint'
     group.add(mesh)
   }
-  return { group, counts }
+  return { group, counts, covers: (x, z) => bars.some(([bx, bz]) => Math.hypot(bx - x, bz - z) < 5) }
 }
 
 export interface ArrowsResult {
@@ -739,7 +732,7 @@ export interface ArrowsResult {
  * Lanes are listed left to right in OSM; for right-hand traffic lane 0 sits against the centre
  * line on a two-way road and against the left edge on a one-way carriageway.
  */
-export function buildLaneArrows(manifest: Manifest, roadAt: (x: number, z: number) => number | null, info: LaneInfoMap): ArrowsResult {
+export function buildLaneArrows(manifest: Manifest, roadAt: PaintHeight, info: LaneInfoMap, legs?: Legs): ArrowsResult {
   const group = new THREE.Group()
   group.name = 'lanearrows'
   const counts = { approaches: 0, arrows: 0, lanesTagged: 0 }
@@ -754,7 +747,7 @@ export function buildLaneArrows(manifest: Manifest, roadAt: (x: number, z: numbe
   const quad = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3) => { tri(a, b, c); tri(a, c, d) }
   /** one arrow at `origin` (the lane centre, arrow base), travel/right frame; movements decide the heads */
   const arrow = (origin: THREE.Vector3, travel: THREE.Vector3, right: THREE.Vector3, moves: string[]) => {
-    const P = (s: number, r: number) => { const x = origin.x + travel.x * s + right.x * r, z = origin.z + travel.z * s + right.z * r; return new THREE.Vector3(x, (roadAt(x, z) ?? origin.y) + T.STOPBAR_LIFT + 0.01, z) }
+    const P = (s: number, r: number) => { const x = origin.x + travel.x * s + right.x * r, z = origin.z + travel.z * s + right.z * r; return new THREE.Vector3(x, (roadAt(x, z, origin.y) ?? origin.y) + T.STOPBAR_LIFT + 0.01, z) }
     const through = moves.some((m) => m === 'through' || m === 'slight_left' || m === 'slight_right' || m === 'merge_to_left' || m === 'merge_to_right')
     const left = moves.some((m) => m === 'left' || m === 'sharp_left')
     const rightT = moves.some((m) => m === 'right' || m === 'sharp_right')
@@ -774,11 +767,12 @@ export function buildLaneArrows(manifest: Manifest, roadAt: (x: number, z: numbe
   for (const X of list) {
     for (const a of X.approaches) {
       const { count, turns, oneway } = approachLanes(a, info)
-      if (!turns) continue
+      if (!turns || (oneway && a.sgn < 0)) continue
       counts.approaches++
-      const { travel, right } = frameOf(a.bearing_deg)
-      const stop = toWorld(a.stop_x, a.stop_y)
-      stop.y = roadAt(stop.x, stop.z) ?? 0
+      const at = legs?.leg(a, X.control === 'signals' ? BAR_BACK.walk : BAR_BACK.bare)
+      const { travel, right } = frameOf(at?.travel_deg ?? a.bearing_deg)
+      const stop = at ? toWorld(at.x, at.y) : toWorld(a.stop_x, a.stop_y)
+      stop.y = roadAt(stop.x, stop.z, at?.z) ?? at?.z ?? 0
       turns.forEach((moves, j) => {
         if (!moves.length) return
         counts.lanesTagged++

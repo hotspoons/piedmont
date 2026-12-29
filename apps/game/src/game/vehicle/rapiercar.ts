@@ -25,14 +25,26 @@
 
 import * as THREE from 'three'
 import { LAYER, groups } from '@apex/engine/physics/layers'
+import { rapier } from '@apex/engine/physics/rapier'
 import type { Vehicle } from '@apex/engine/physics/vehicle'
 import type { DriveProfile } from '@apex/engine/physics/profiles'
 import { Car, type CarEvent, type CarInput, type DrivableCar, type Surface } from './car'
 import * as T from '../../tuning'
+import type { WheelsNow } from '../vehicles/rigdraw'
+import { rigOf } from './rigphysics'
 
 const q = { x: 0, y: 0, z: 0, w: 1 }
 const v3 = { x: 0, y: 0, z: 0 }
 const drop = new THREE.Vector3()
+
+/**
+ * A car nobody is driving stays where it is. Put down on a 7 % grade with nobody at the pedals it
+ * rolled off on its own, left the road at the first bend and was in the trees half a minute later,
+ * while its driver was looking at the view. A touch of any pedal lets it go; so does a shove, since
+ * past walking pace it is coasting and not standing.
+ */
+export const standing = (i: CarInput, speed: number) => i.throttle === 0 && i.brake === 0 && Math.abs(speed) < 0.7
+const HELD: CarInput = { throttle: 0, brake: 0, steer: 0, handbrake: true }
 
 export class RapierCar implements DrivableCar {
   readonly pos = new THREE.Vector3()
@@ -48,9 +60,11 @@ export class RapierCar implements DrivableCar {
   private readonly vehicle: Vehicle
   private readonly surface: Surface
   /** what `place` should put the car back on, for `recover` */
+  /** put somewhere and not driven yet: its brake holds even when another car runs into it on a hill */
+  private untouched = true
   private lastInput: CarInput = { throttle: 0, brake: 0, steer: 0, handbrake: false }
 
-  constructor(vehicle: Vehicle, surface: Surface, model?: THREE.Object3D | null) {
+  constructor(vehicle: Vehicle, surface: Surface, model?: THREE.Object3D | null, ownLamps = false) {
     this.vehicle = vehicle
     this.surface = surface
     // The body. Given the same surface so nothing in it is holding a null, but never ticked — see
@@ -59,7 +73,7 @@ export class RapierCar implements DrivableCar {
     this.mesh = this.body.mesh
     // A level's chosen car, when the library could produce one. Without it this is the procedural
     // wedge, which is what every level written before today gets and is a perfectly good car.
-    if (model) this.body.setBodyMesh(model)
+    if (model) this.body.setBodyMesh(model, ownLamps)
     this.sync()
   }
 
@@ -120,6 +134,9 @@ export class RapierCar implements DrivableCar {
     this.vehicle.collider.setSolverGroups(g)
   }
 
+  /** how its springs stand, for a car on wheels of its own; null for the others */
+  get wheels(): WheelsNow | null { return rigOf(this.vehicle) }
+
   get profile(): DriveProfile {
     return this.vehicle.profile
   }
@@ -129,11 +146,48 @@ export class RapierCar implements DrivableCar {
     return this.vehicle.state
   }
 
+  /** set it rolling along its nose at `v` m/s: the speed the player arrived with */
+  push(v: number): void {
+    this.vehicle.body.setLinvel({ x: this.forward.x * v, y: 0, z: this.forward.z * v }, true)
+    if (v) this.untouched = false
+  }
+
+  /** m/s, in the world: x east, y up, z south */
+  get velocity(): { x: number; y: number; z: number } { const v = this.vehicle.body.linvel(); return { x: v.x, y: v.y, z: v.z } }
+  /** m/s added to its speed, from outside its engine */
+  shove(x: number, y: number, z: number): void {
+    const v = this.vehicle.body.linvel()
+    this.vehicle.body.setLinvel({ x: v.x + x, y: v.y + y, z: v.z + z }, true)
+  }
+
+  /** set tumbling, the same way every time for the same car */
+  spin(rate: number): void {
+    const h = Math.imul(this.vehicle.body.handle | 0, 2654435761), r = (n: number) => (((h >>> n) & 255) / 255 - 0.5) * rate
+    this.vehicle.body.setAngvel({ x: r(3), y: r(11), z: r(19) }, true)
+  }
+
+  /** out of anybody's hands: solid, and going nowhere, whatever becomes of the ground under it */
+  park(on: boolean): void {
+    const { RigidBodyType } = rapier()
+    this.vehicle.body.setBodyType(on ? RigidBodyType.Fixed : RigidBodyType.Dynamic, !on)
+  }
+
+  /** on its wheels at exactly this height: on the deck of a car park, not on the ground below it */
+  stand(x: number, y: number, z: number, yaw: number): void {
+    this.vehicle.place(x, y + this.vehicle.contactDrop + 0.03, z, yaw)
+    this.event = 'none'
+    this.sync()
+  }
+
+  /** what its lamps throw, to be put where this body has them */
+  get lights() { return this.body.lights }
+
   place(x: number, z: number, yaw: number) {
     const g = this.surface.heightAt(x, z) ?? 0
     // Above the ground rather than on it: the suspension settles in a step or two, and a car placed
     // exactly at ground level starts with its springs already compressed through the road.
     this.vehicle.place(x, g + T.CAR_RIDE + 0.4, z, yaw)
+    this.untouched = true
     this.event = 'none'
     this.sync()
   }
@@ -159,7 +213,8 @@ export class RapierCar implements DrivableCar {
    */
   tick(_dt: number, input: CarInput) {
     this.lastInput = input
-    this.vehicle.control(input)
+    if (input.throttle || input.brake || input.handbrake) this.untouched = false
+    this.vehicle.control(this.untouched || standing(input, this.vehicle.state.speed) ? { ...HELD, steer: input.steer } : input)
     this.sync()
   }
 
@@ -199,7 +254,7 @@ export class RapierCar implements DrivableCar {
     // What the wheels are standing on, for the HUD's "grass" — the same question the surface hook
     // asks the tyres, asked once more for the readout. Cheap, and it keeps the word on screen and
     // the grip under the car from being two different opinions.
-    this.onGrass = this.surface.edgeDistance(this.pos.x, this.pos.z) > T.CAR_GRASS_EDGE
+    this.onGrass = this.surface.edgeDistance(this.pos.x, this.pos.z, this.pos.y) > T.CAR_GRASS_EDGE
   }
 
   setLights(on: number) {

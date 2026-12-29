@@ -8,15 +8,20 @@
 // Everything is in the viewer's world frame (X east, Y up, Z south) and sized in metres, so
 // swapping a stand-in for a generated glb later is a one-line change per prop kind.
 import * as THREE from 'three'
+import { upkeep } from '../visuals/upkeep'
 import type { Budget } from './budget'
-import { injectFloodLamp, paintMaterial, retro } from '../visuals/retro'
+import { paintMaterial, retro } from '../visuals/retro'
 import { HEX_GLSL } from '../visuals/hextile'
 import type { TreeRecord } from './trees'
 
+import type { Drape } from './roadsurface'
 import * as T from '../tuning'
+import { KERBED } from './farroads'
 import { installRoadClip } from '../visuals/roadcover'
-import { chainCompile, injectRelief, injectShade, injectWetStreak } from '../visuals/shading'
+import { cellHash, thinned, treeH, treeX, treeY } from '../flora/lattice'
+import { chainCompile, injectRelief, injectWetStreak } from '../visuals/shading'
 import { injectPuddles } from '../visuals/puddles'
+import { PAVE_CLASSES, pavementMaterial } from '../visuals/pavement'
 
 // road cross-section: knobs in tuning.ts (F6 → road); a change needs a site reload to rebuild
 /** @deprecated read T.LANE_WIDTH live — a knob changes it */
@@ -40,6 +45,13 @@ export function stations(spineAt: (s: number) => { pos: THREE.Vector3; dir: THRE
   for (let s = 0; s <= length; s += step) {
     const p = spineAt(s)
     out.push({ pos: p.pos, dir: p.dir.clone().setY(0).normalize(), s })
+  }
+  // AND THE ROAD'S OWN LAST METRE. Whole steps alone stopped every ribbon up to six metres short of
+  // the street it runs into, and the mouth of the junction was a wedge of grass.
+  const end = out.length ? out[out.length - 1].s : 0
+  if (out.length && length - end > 0.05) {
+    const p = spineAt(length)
+    out.push({ pos: p.pos, dir: p.dir.clone().setY(0).normalize(), s: length })
   }
   return out
 }
@@ -105,6 +117,25 @@ export function taperedLanes(lanesAt: (s: number) => number, length: number, tap
   }
 }
 
+/**
+ * The lanes of a way that runs on into a narrower one (`end_lanes`: the neighbour's count at each end,
+ * from the bake). The step from three lanes to two at the shared node was a notch in both edges of the
+ * asphalt; the wider way now narrows to its neighbour over ROAD_TAPER_M. A leg that splits off a wider road
+ * (a traffic circle's approach) has the wider count at that end, and draws in over FORK_TAPER_M.
+ */
+export const FORK_TAPER_M = 14
+export function laneEnds(lanes: number, ends: (number | null)[] | null | undefined, length: () => number, forks?: (number | null)[] | null): (s: number) => number {
+  const less = (k: number) => Math.min(0, (ends?.[k] ?? lanes) - lanes), more = (k: number) => Math.max(0, (forks?.[k] ?? lanes) - lanes)
+  const [l0, l1, m0, m1] = [less(0), less(1), more(0), more(1)]
+  if (!l0 && !l1 && !m0 && !m1) return () => lanes
+  return (s) => {
+    const len = length(), over = Math.min(T.ROAD_TAPER_M, len / 2) || 1, fork = Math.min(FORK_TAPER_M, len * 0.7) || 1
+    const line = (d: number) => 1 - Math.min(1, Math.max(0, d / over))
+    const ease = (d: number) => { const f = Math.min(1, Math.max(0, d / fork)); return 1 - f * f * (3 - 2 * f) }
+    return lanes + Math.min(l0 * line(s), l1 * line(len - s)) + Math.max(m0 * ease(s), m1 * ease(len - s))
+  }
+}
+
 /** Width of the paved surface at station s: lanes × 3.66 + both shoulders. */
 /**
  * Road classes that are KERBED in an American suburb: the asphalt ends at a gutter a few hundred
@@ -114,7 +145,7 @@ export function taperedLanes(lanesAt: (s: number) => number, length: number, tap
  * residential street was modelled with a 3 m shoulder and its edge line 2.5 m from the centre,
  * so the bar crossed the edge line onto asphalt that is not there.
  */
-export const KERBED = new Set(['residential', 'living_street', 'unclassified', 'service', 'tertiary', 'tertiary_link'])
+export { KERBED } from './farroads'
 export const isKerbed = (highway: string | undefined | null) => KERBED.has(highway ?? '')
 
 export function pavedWidth(lanes: number, twoWay = false, kerbed = false): number {
@@ -148,6 +179,8 @@ export interface SurfaceSet {
   name: string
   material: THREE.Material
   metresPerTile: number
+  /** a described surface (visuals/pavement.ts): the class it draws, so a paving joint can carry two */
+  pave?: string
   /** the hex-tiling inputs, kept so two sets can be mixed in one shader (see blendMaterial) */
   hex?: {
     albedo: THREE.DataArrayTexture
@@ -174,6 +207,10 @@ export interface SurfaceSet {
  * metresPerTile here, because the two sets tile at different scales.
  */
 export function blendMaterial(a: SurfaceSet, b: SurfaceSet): THREE.Material | null {
+  if (a.pave && b.pave) return pavementMaterial(a.pave, b.pave)
+  // one side described and the other a library texture: the joint takes the first, so the strip the
+  // two quads were trimmed back for is never left as a hole
+  if (a.pave || b.pave) return a.material
   if (!a.hex || !b.hex) return null
   const base = a.material as THREE.MeshStandardMaterial
   const mat = new THREE.MeshStandardMaterial({ map: base.map, normalMap: base.normalMap, normalScale: new THREE.Vector2(1.25, 1.25), roughnessMap: base.roughnessMap, roughness: 1, metalness: 0, side: THREE.DoubleSide })
@@ -252,9 +289,7 @@ vec4 hexSampleB(vec2 uv, out vec3 n) {
   mat.customProgramCacheKey = () => `road-blend-${a.name}>${b.name}`
   chainCompile(mat, (shader) => {
     injectRelief(shader)
-    injectShade(shader)
     injectWetStreak(shader)
-    injectFloodLamp(shader)
   }, 'relief-shade-wet-vert')
   return mat
 }
@@ -290,16 +325,37 @@ function blendFor(sets: Record<string, SurfaceSet>, from: string, to: string): T
  * quad is trimmed at a class boundary and blended across it, so a vertex-level skip would leave
  * half-quads and torn blend bands at the edge of every fixture.
  */
-function* roadMeshGen(st: Station[], lanesAt: (s: number) => number, classAt: (s: number) => string = () => 'asphalt_aged', sets: Record<string, SurfaceSet> = {}, lift = 0.02, twoWayAt: (s: number) => boolean = () => false, paintOff: ((x: number, z: number) => boolean) | null = null, kerbedAt: (s: number) => boolean = () => false, skipAt: ((s: number) => boolean) | null = null): Generator<void, THREE.Group, void> {
+/** the grid a ribbon is cut into where it shares its surface with another road, metres */
+const DRAPE_CELL_M = 2
+/** what the pavement shader is told about a road: its own seed, and how far from its class's age it is */
+export interface RoadWearFrame { seed: number; age: number }
+
+function* roadMeshGen(st: Station[], lanesAt: (s: number) => number, classAt: (s: number) => string = () => 'asphalt_aged', sets: Record<string, SurfaceSet> = {}, lift = 0.02, twoWayAt: (s: number) => boolean = () => false, paintOff: ((x: number, z: number) => boolean) | null = null, kerbedAt: (s: number) => boolean = () => false, skipAt: ((s: number) => boolean) | null = null, wear: RoadWearFrame = { seed: 0.5, age: 0 }, drape: Drape | null = null): Generator<void, THREE.Group, void> {
   const g = new THREE.Group()
   // one asphalt geometry per surface class, so each gets its own textured material
-  const byClass: Record<string, { pos: number[]; uv: number[]; idx: number[] }> = {}
-  const bucket = (cls: string) => (byClass[cls] ??= { pos: [], uv: [], idx: [] })
+  const byClass: Record<string, { pos: number[]; uv: number[]; idx: number[]; road: number[]; lane: number[] }> = {}
+  const bucket = (cls: string) => (byClass[cls] ??= { pos: [], uv: [], idx: [], road: [], lane: [] })
+  /**
+   * The pavement shader's frame for the two edge vertices of one station (visuals/pavement.ts): lateral
+   * metres from the lane grid's origin, the station, the metres to each edge; the shoulder (negative
+   * on a one-way carriageway), the road's seed and age, and 0 inside a junction, where nothing wears in a line.
+   */
+  const frameAt = (p: Station, w: number, off: number, twoWay: boolean, kerbed: boolean, across: number, road: number[], lane: number[]) => {
+    const origin = twoWay ? 0 : off - w / 2 + (kerbed ? T.KERB_GUTTER : T.SHOULDER_IN)
+    const shoulder = (kerbed ? T.KERB_GUTTER : T.SHOULDER_OUT) * (twoWay ? 1 : -1)
+    const open = paintOff && paintOff(p.pos.x, p.pos.z) ? 0 : 1
+    road.push(off - w / 2 - origin + across, p.s, across, w - across)
+    lane.push(shoulder || 1e-3, Math.max(1e-3, wear.seed), wear.age, open)
+  }
+  const frame = (p: Station, w: number, off: number, twoWay: boolean, kerbed: boolean, road: number[], lane: number[]) => {
+    for (const across of [0, w]) frameAt(p, w, off, twoWay, kerbed, across, road, lane)
+  }
   const marks: number[] = []
   const mcol: number[] = []
   const midx: number[] = []
-  const white = [0.92, 0.92, 0.9]
-  const yellow = [0.95, 0.78, 0.1]
+  // linear albedo of thermoplastic a few years down, not of the bead-blasted sample in the catalogue
+  const white = [0.62, 0.62, 0.6]
+  const yellow = [0.62, 0.36, 0.035]
 
   const quad = (pos: number[], idx: number[], a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3, col?: number[], cols?: number[], uv?: number[], uvs?: number[]) => {
     const k = pos.length / 3
@@ -314,7 +370,7 @@ function* roadMeshGen(st: Station[], lanesAt: (s: number) => number, classAt: (s
   // no quad overlaps another, so there is nothing to z-fight.
   const quadClass: string[] = []
   for (let i = 0; i < st.length - 1; i++) quadClass.push(classAt((st[i].s + st[i + 1].s) / 2))
-  const blends: Record<string, { pos: number[]; uv: number[]; idx: number[]; bl: number[] }> = {}
+  const blends: Record<string, { pos: number[]; uv: number[]; idx: number[]; bl: number[]; road: number[]; lane: number[] }> = {}
   const lerpSt = (a: Station, b: Station, t: number): Station => ({
     pos: a.pos.clone().lerp(b.pos, t),
     dir: a.dir.clone().lerp(b.dir, t).normalize(),
@@ -356,8 +412,43 @@ function* roadMeshGen(st: Station[], lanesAt: (s: number) => number, classAt: (s
     const mpt = sets[cls]?.metresPerTile ?? 1
     // UVs in metres over the tile size: u across the pavement, v along the road, so the texture
     // repeats at its real scale and lane dashes stay where paint would be
-    quad(bk.pos, bk.idx, P(a.pos, sa, off - wa / 2, ya), P(a.pos, sa, off + wa / 2, ya), P(b.pos, sb, off - wb / 2, yb), P(b.pos, sb, off + wb / 2, yb), undefined, undefined,
+    // WHERE ANOTHER ROAD IS NEAR, the quad becomes a grid lying on the one surface the two share
+    // (roadsurface.ts): the side road ramps to the through road's edge, and what is well inside
+    // the through road's pavement is not drawn at all, so no two ribbons cross or fight.
+    const busy = drape !== null && (drape.busy(a.pos.x, a.pos.z, wa / 2 + Math.abs(off)) || drape.busy(b.pos.x, b.pos.z, wb / 2 + Math.abs(off)))
+    if (busy) {
+      const nx = Math.max(2, Math.ceil(Math.max(wa, wb) / DRAPE_CELL_M)), ns = Math.max(1, Math.ceil((b.s - a.s) / DRAPE_CELL_M))
+      const k0 = bk.pos.length / 3
+      const under: number[] = []
+      for (let r = 0; r <= ns; r++) {
+        const t = r / ns
+        const q = r === 0 ? a : r === ns ? b : lerpSt(a, b, t)
+        const sd = q.dir.clone().cross(UP)
+        const w = wa + (wb - wa) * t
+        for (let c = 0; c <= nx; c++) {
+          const o = off - w / 2 + (w * c) / nx
+          const x = q.pos.x + sd.x * o, z = q.pos.z + sd.z * o
+          const h = drape!.at(x, z, q.pos.y)
+          under.push(h.under)
+          // the sliver that stays under the through road's edge goes beneath it, not beside it
+          // and a kerbed road dips under its concrete gutter, whose own lattice is not this one
+          bk.pos.push(x, h.y + lift - (h.under > 0 ? Math.min(0.03, h.under * 0.1) : 0) - (kerbed && (c === 0 || c === nx) ? 0.045 : 0), z)
+          bk.uv.push((w * c) / nx / mpt, q.s / mpt)
+          frameAt(q, w, off, twoWay, kerbed, (w * c) / nx, bk.road, bk.lane)
+        }
+      }
+      for (let r = 0; r < ns; r++) for (let c = 0; c < nx; c++) {
+        const i0 = r * (nx + 1) + c, i2 = i0 + nx + 1
+        if (Math.min(under[i0], under[i0 + 1], under[i2], under[i2 + 1]) > 0.3) continue
+        const k = k0 + i0, m = k0 + i2
+        bk.idx.push(k, k + 1, m, k + 1, m + 1, m)
+      }
+    } else {
+      quad(bk.pos, bk.idx, P(a.pos, sa, off - wa / 2, ya), P(a.pos, sa, off + wa / 2, ya), P(b.pos, sb, off - wb / 2, yb), P(b.pos, sb, off + wb / 2, yb), undefined, undefined,
       [0, a.s / mpt, wa / mpt, a.s / mpt, 0, b.s / mpt, wb / mpt, b.s / mpt], bk.uv)
+      frame(a, wa, off, twoWay, kerbed, bk.road, bk.lane)
+      frame(b, wb, off, twoWay, kerbed, bk.road, bk.lane)
+    }
     // Paint runs over the untrimmed station interval: it sits 0.04 m above the asphalt, so it
     // crosses the blend band without a gap and without fighting it. Widths are MUTCD's: normal
     // lines 150 mm (edge, lane), the double yellow two 100 mm lines 100 mm apart.
@@ -385,8 +476,25 @@ function* roadMeshGen(st: Station[], lanesAt: (s: number) => number, classAt: (s
         if (i1) { let lo = 0, hi = 1; for (let k = 0; k < 7; k++) { const m = (lo + hi) / 2; if (inside(m)) hi = m; else lo = m } t1 = lo }
         if (t1 - t0 < 0.02) return
       }
+      if (busy) {
+        // on the shared surface, in pieces no longer than the grid under them, and none of it on
+        // the through road's pavement
+        const n = Math.max(1, Math.ceil(((to.s - from.s) * (t1 - t0)) / DRAPE_CELL_M))
+        for (let k = 0; k < n; k++) {
+          const A = at(t0 + ((t1 - t0) * k) / n), B = at(t0 + ((t1 - t0) * (k + 1)) / n)
+          const V = (e: ReturnType<typeof at>, o: number) => {
+            const x = e.s.pos.x + e.sd.x * o, z = e.s.pos.z + e.sd.z * o
+            const h = drape!.at(x, z, e.s.pos.y)
+            return { p: new THREE.Vector3(x, h.y + lift + 0.012, z), under: h.under }
+          }
+          const v = [V(A, A.o - half), V(A, A.o + half), V(B, B.o - half), V(B, B.o + half)]
+          if (v.some((q) => q.under > 0)) continue
+          quad(marks, midx, v[0].p, v[1].p, v[2].p, v[3].p, col, mcol)
+        }
+        return
+      }
       const A = at(t0), B = at(t1)
-      const yA = A.s.pos.y + lift + 0.02, yB = B.s.pos.y + lift + 0.02
+      const yA = A.s.pos.y + lift + 0.006, yB = B.s.pos.y + lift + 0.006
       quad(marks, midx, P(A.s.pos, A.sd, A.o - half, yA), P(A.s.pos, A.sd, A.o + half, yA), P(B.s.pos, B.sd, B.o - half, yB), P(B.s.pos, B.sd, B.o + half, yB), col, mcol)
     }
     const cycle = Math.floor(a0.s / 12) * 12
@@ -405,20 +513,25 @@ function* roadMeshGen(st: Station[], lanesAt: (s: number) => number, classAt: (s
       const perSide = Math.max(1, Math.floor(la / 2))
       if (dash) for (const sgn of [-1, 1]) for (let l = 1; l < perSide; l++) paintSeg(sgn * l * T.LANE_WIDTH, sgn * l * T.LANE_WIDTH, ml, white, a0, dashEnd)
     } else {
-      // one-way carriageway: yellow left (median side), white right, on the shoulder boundaries
-      const leftA = -wa / 2 + T.SHOULDER_IN + off, leftB = -wb / 2 + T.SHOULDER_IN + off
-      const rightA = wa / 2 - T.SHOULDER_OUT + off, rightB = wb / 2 - T.SHOULDER_OUT + off
-      paintSeg(leftA, leftB, ml, yellow)
-      paintSeg(rightA, rightB, ml, white)
+      // one-way carriageway: yellow left (median side), white right, on the shoulder boundaries. A
+      // kerbed one has no shoulders and, like a kerbed two-way street, no edge lines: its lanes start
+      // at the gutter. Laid out with shoulders it does not have, a two-lane street carried its white
+      // edge line down the middle, 6 cm beside its own lane dashes, and the line jogged at every dash.
+      const inner = kerbed ? T.KERB_GUTTER : T.SHOULDER_IN
+      const leftA = -wa / 2 + inner + off
+      if (!kerbed) {
+        paintSeg(leftA, -wb / 2 + inner + off, ml, yellow)
+        paintSeg(wa / 2 - T.SHOULDER_OUT + off, wb / 2 - T.SHOULDER_OUT + off, ml, white)
+      }
       // lane dashes: 3 m paint / 9 m gap is the US standard; one dash per 12 m station cycle
-      if (dash) for (let l = 1; l < la; l++) paintSeg(leftA + l * T.LANE_WIDTH, leftA + l * T.LANE_WIDTH, ml, white, a0, dashEnd)
+      if (dash) for (let l = 1; l < Math.round(la); l++) paintSeg(leftA + l * T.LANE_WIDTH, leftA + l * T.LANE_WIDTH, ml, white, a0, dashEnd)
     }
 
     // the transition strip into the gap this quad's trimmed end left
     if (cutEnd > 0 && T.ROAD_BLEND_M > 0) {
       const from = quadClass[i], to = quadClass[i + 1]
       const key = `${from}>${to}`
-      const bk2 = (blends[key] ??= { pos: [], uv: [], idx: [], bl: [] })
+      const bk2 = (blends[key] ??= { pos: [], uv: [], idx: [], bl: [], road: [], lane: [] })
       const n0 = lerpSt(a0, b0, 1 - cutEnd / span) // = b
       const nextSpan = st[i + 2] ? st[i + 2].s - b0.s || 1 : span
       const n1 = st[i + 2] ? lerpSt(b0, st[i + 2], Math.min(T.ROAD_BLEND_M / 2, nextSpan * 0.4) / nextSpan) : b0
@@ -429,6 +542,7 @@ function* roadMeshGen(st: Station[], lanesAt: (s: number) => number, classAt: (s
       for (const [p, sd, w, yy] of [[n0, s0, w0, y0], [n1, s1, w1, y1]] as [Station, THREE.Vector3, number, number][]) {
         const bo = pavedOffset(twoWayAt(p.s), kerbedAt(p.s))
         for (const o of [bo - w / 2, bo + w / 2]) bk2.pos.push(p.pos.x + sd.x * o, yy, p.pos.z + sd.z * o)
+        frame(p, w, bo, twoWayAt(p.s), kerbedAt(p.s), bk2.road, bk2.lane)
       }
       // uv in METRES here (blendMaterial divides by each set's metresPerTile)
       bk2.uv.push(0, n0.s, w0, n0.s, 0, n1.s, w1, n1.s)
@@ -449,6 +563,8 @@ function* roadMeshGen(st: Station[], lanesAt: (s: number) => number, classAt: (s
     bg.setAttribute('position', new THREE.Float32BufferAttribute(bk2.pos, 3))
     bg.setAttribute('uv', new THREE.Float32BufferAttribute(bk2.uv, 2))
     bg.setAttribute('blend', new THREE.Float32BufferAttribute(bk2.bl, 1))
+    bg.setAttribute('aRoad', new THREE.Float32BufferAttribute(bk2.road, 4))
+    bg.setAttribute('aLane', new THREE.Float32BufferAttribute(bk2.lane, 4))
     bg.setIndex(bk2.idx)
     bg.computeVertexNormals()
     const mesh = new THREE.Mesh(bg, mat)
@@ -460,6 +576,8 @@ function* roadMeshGen(st: Station[], lanesAt: (s: number) => number, classAt: (s
     const ag = new THREE.BufferGeometry()
     ag.setAttribute('position', new THREE.Float32BufferAttribute(bk.pos, 3))
     ag.setAttribute('uv', new THREE.Float32BufferAttribute(bk.uv, 2))
+    ag.setAttribute('aRoad', new THREE.Float32BufferAttribute(bk.road, 4))
+    ag.setAttribute('aLane', new THREE.Float32BufferAttribute(bk.lane, 4))
     ag.setIndex(bk.idx)
     ag.computeVertexNormals()
     const mat = sets[cls]?.material ?? fallbackMaterial(cls)
@@ -468,6 +586,8 @@ function* roadMeshGen(st: Station[], lanesAt: (s: number) => number, classAt: (s
     mesh.receiveShadow = true
     g.add(mesh)
   }
+  // a chunk wholly inside a junction, or skipped, has asphalt and no paint
+  if (!midx.length) return g
   const mg = new THREE.BufferGeometry()
   mg.setAttribute('position', new THREE.Float32BufferAttribute(marks, 3))
   mg.setAttribute('color', new THREE.Float32BufferAttribute(mcol, 3))
@@ -489,16 +609,16 @@ function* roadMeshGen(st: Station[], lanesAt: (s: number) => number, classAt: (s
 }
 
 /** The whole ribbon in one turn. Load time and a fixture hole, where nothing is driving. */
-export function roadMesh(st: Station[], lanesAt: (s: number) => number, classAt: (s: number) => string = () => 'asphalt_aged', sets: Record<string, SurfaceSet> = {}, lift = 0.02, twoWayAt: (s: number) => boolean = () => false, paintOff: ((x: number, z: number) => boolean) | null = null, kerbedAt: (s: number) => boolean = () => false, skipAt: ((s: number) => boolean) | null = null): THREE.Group {
-  const gen = roadMeshGen(st, lanesAt, classAt, sets, lift, twoWayAt, paintOff, kerbedAt, skipAt)
+export function roadMesh(st: Station[], lanesAt: (s: number) => number, classAt: (s: number) => string = () => 'asphalt_aged', sets: Record<string, SurfaceSet> = {}, lift = 0.02, twoWayAt: (s: number) => boolean = () => false, paintOff: ((x: number, z: number) => boolean) | null = null, kerbedAt: (s: number) => boolean = () => false, skipAt: ((s: number) => boolean) | null = null, wear?: RoadWearFrame, drape: Drape | null = null): THREE.Group {
+  const gen = roadMeshGen(st, lanesAt, classAt, sets, lift, twoWayAt, paintOff, kerbedAt, skipAt, wear, drape)
   let step = gen.next()
   while (!step.done) step = gen.next()
   return step.value
 }
 
 /** The same ribbon, yielding every quad so a branch that comes online beside the car stays inside the frame budget. */
-export async function roadMeshPaced(st: Station[], lanesAt: (s: number) => number, classAt: (s: number) => string, sets: Record<string, SurfaceSet>, lift: number, twoWayAt: (s: number) => boolean, paintOff: ((x: number, z: number) => boolean) | null, kerbedAt: (s: number) => boolean, skipAt: ((s: number) => boolean) | null, budget: Budget): Promise<THREE.Group> {
-  const gen = roadMeshGen(st, lanesAt, classAt, sets, lift, twoWayAt, paintOff, kerbedAt, skipAt)
+export async function roadMeshPaced(st: Station[], lanesAt: (s: number) => number, classAt: (s: number) => string, sets: Record<string, SurfaceSet>, lift: number, twoWayAt: (s: number) => boolean, paintOff: ((x: number, z: number) => boolean) | null, kerbedAt: (s: number) => boolean, skipAt: ((s: number) => boolean) | null, budget: Budget, wear?: RoadWearFrame, drape: Drape | null = null): Promise<THREE.Group> {
+  const gen = roadMeshGen(st, lanesAt, classAt, sets, lift, twoWayAt, paintOff, kerbedAt, skipAt, wear, drape)
   let step = gen.next()
   while (!step.done) {
     await budget.tick()
@@ -520,7 +640,7 @@ export function repaintMarkings(road: THREE.Object3D, centre: THREE.Color, edge:
     const attr = m.geometry.getAttribute('color') as THREE.BufferAttribute
     const arr = attr.array as Float32Array
     for (let i = 0; i < laid.length; i += 3) {
-      const yellow = laid[i + 2] < 0.6 && laid[i] > 0.6
+      const yellow = laid[i + 2] < laid[i] * 0.5
       const cc = yellow ? centre : edge
       arr[i] = cc.r
       arr[i + 1] = cc.g
@@ -619,6 +739,8 @@ export function treesFromCanopy(
     cellM?: number
     /** plant no further than this from the centre */
     radius?: number
+    /** the same, asked each time, when something else draws the trees beyond: metres drawn, and kept ready past that */
+    near?: () => { radius: number; spare: number } | null
     /** site (x, y) to plant around */
     centre?: [number, number]
     /**
@@ -626,8 +748,15 @@ export function treesFromCanopy(
      * 0 keeps the old path: the whole disc is measured before the function returns.
      */
     seedM?: number
+    /** trees with a surveyed place (world/streettrees.ts): each takes over a cell, and nothing scattered stands near one */
+    mapped?: {
+      at: (i: number, j: number, cellM: number, canopy: (x: number, y: number) => number) => { x: number; y: number; h: number; kind: string } | null
+      near: (x: number, y: number) => boolean
+      /** a reason it cannot stand there after all: it is in the carriageway, or in a building */
+      refuse: (x: number, y: number) => string | false
+    }
   } = {},
-): { crowns: THREE.InstancedMesh; trunks: THREE.InstancedMesh; count: number; records: TreeRecord[]; refresh: (skip: Set<number>) => void; plant: (cx: number, cy: number) => number; pump: (budgetMs: number) => boolean; patch: () => TreePatch; forget: () => void; invalidateRegion: (x0: number, z0: number, x1: number, z1: number) => void; invalidateAll: () => void; recheck: (x0: number, y0: number, x1: number, y1: number) => void; cull: (x0: number, y0: number, x1: number, y1: number, pred: (x: number, y: number) => boolean) => number; diagnose: (x: number, y: number, r: number) => TreeDiagnosis; stats: () => { count: number; cellM: number; radius: number; centre: [number, number]; capped: boolean; spare: number; drawn: number; changed: number; evicted: number; pending: number; walked: number; movedMs: number; blocks: number; records: number; rechecks: number; staleFixed: number; culled: number; pump: { cells: number; measured: number; placed: number; measureMaxMs: number; nextMs: number; ms: number } } } {
+): { crowns: THREE.InstancedMesh; trunks: THREE.InstancedMesh; count: number; records: TreeRecord[]; refresh: (skip: Set<number>) => void; plant: (cx: number, cy: number) => number; pump: (budgetMs: number) => boolean; patch: () => TreePatch; forget: () => void; invalidateRegion: (x0: number, z0: number, x1: number, z1: number) => void; invalidateAll: () => void; recheck: (x0: number, y0: number, x1: number, y1: number) => void; cull: (x0: number, y0: number, x1: number, y1: number, pred: (x: number, y: number) => boolean) => number; diagnose: (x: number, y: number, r: number) => TreeDiagnosis; decided: (x: number, y: number) => boolean; undecided: (x0: number, y0: number, x1: number, y1: number, from: number) => number; stats: () => { count: number; cellM: number; radius: number; centre: [number, number]; capped: boolean; spare: number; drawn: number; changed: number; evicted: number; pending: number; walked: number; movedMs: number; blocks: number; records: number; rechecks: number; staleFixed: number; culled: number; pump: { cells: number; measured: number; placed: number; measureMaxMs: number; nextMs: number; ms: number } } } {
   const [w, h] = size
   const [xmin, , , ymax] = bbox
   const radius = opts.radius && opts.radius > 0 ? opts.radius : Infinity
@@ -651,13 +780,10 @@ export function treesFromCanopy(
   const m = new THREE.Matrix4()
   const q = new THREE.Quaternion()
   const col = new THREE.Color()
-  /** deterministic in the cell indices and a salt: the same cell always grows the same tree */
-  const hash = (i: number, j: number, salt: number) => {
-    let n = (i * 73856093) ^ (j * 19349663) ^ (salt * 83492791)
-    n = (n ^ (n >>> 13)) >>> 0
-    n = (Math.imul(n, 1274126177) ^ (n >>> 16)) >>> 0
-    return n / 4294967296
-  }
+  const hash = cellHash
+  /** how far out this planter's trees are drawn, and the ring past it that it keeps ready: less of both where the far woods stand beyond (farworld.ts) */
+  const ringM = () => opts.near?.()?.radius ?? T.TREE_PLANT_RADIUS_M
+  const spareRing = () => Math.max(0, opts.near?.()?.spare ?? T.TREE_SPARE_M)
   // the tree list: measured position and height, kept so the near-field LOD can pick from it.
   // A hole (x = NaN) is a freed slot waiting to be reused, so a tree that stays keeps its index.
   type Rec = TreeRecord & { rad: number; hue: number; ci: number; cj: number; spare: boolean }
@@ -810,18 +936,19 @@ export function treesFromCanopy(
       const hit = cellCache.get(key)
       if (hit) return hit.rec
     }
-    const hgt = sample(x0, y0)
+    const set = opts.mapped?.at(i, j, cellM, sample)
+    const hgt = set ? 0 : sample(x0, y0)
     let rec: Rec | null = null
     let why = 'low'
-    if (hgt >= threshold()) {
-      if (T.TREE_DENSITY < 1 && hash(i, j, 9) > T.TREE_DENSITY) why = 'thinned'
+    if (set) {
+      why = opts.mapped!.refuse(set.x, set.y) || 'tree'
+      if (why === 'tree') rec = { x: set.x, z: -set.y, y: groundAt(set.x, set.y), h: set.h, rad: Math.min(7, Math.max(1.2, set.h * 0.28)), hue: 0.27, kind: set.kind, ci: i, cj: j, spare: false }
+    } else if (hgt >= threshold()) {
+      if (thinned(i, j, T.TREE_DENSITY)) why = 'thinned'
       else {
-        const jitter = cellM * 0.45
-        const x = x0 + (hash(i, j, 1) - 0.5) * 2 * jitter
-        const y = y0 + (hash(i, j, 2) - 0.5) * 2 * jitter
-        const H = hgt * (0.9 + hash(i, j, 3) * 0.2) * T.TREE_HEIGHT_SCALE
+        const x = treeX(i, j, x0, cellM), y = treeY(i, j, y0, cellM), H = treeH(i, j, hgt, T.TREE_HEIGHT_SCALE)
         const rad = Math.min(7, Math.max(1.2, H * 0.28 * (0.8 + hash(i, j, 4) * 0.4)))
-        const ex = exclude(x, y)
+        const ex = opts.mapped?.near(x, y) ? 'mapped' : exclude(x, y)
         if (ex) why = typeof ex === 'string' ? ex : 'excluded'
         else {
           why = 'tree'
@@ -1070,13 +1197,13 @@ export function treesFromCanopy(
   /** the draw radius and the ring trees are kept out to, from the live knobs */
   const rings = () => {
     const cellM = Math.max(1, T.TREE_CELL_M || opts.cellM || 6)
-    const drawR = T.TREE_PLANT_RADIUS_M > 0 ? T.TREE_PLANT_RADIUS_M : Number.isFinite(radius) ? radius : Math.max(bbox[2] - bbox[0], bbox[3] - bbox[1])
-    const contextR = drawR + (T.TREE_PATCH > 0.5 ? Math.max(0, T.TREE_SPARE_M) : 0)
+    const drawR = ringM() > 0 ? ringM() : Number.isFinite(radius) ? radius : Math.max(bbox[2] - bbox[0], bbox[3] - bbox[1])
+    const contextR = drawR + (T.TREE_PATCH > 0.5 ? spareRing() : 0)
     return { cellM, drawR, contextR }
   }
   const pump = (budgetMs: number): boolean => {
     if ((!scan && !hold && !redo.length) || !settled) return false
-    const drawR = T.TREE_PLANT_RADIUS_M > 0 ? T.TREE_PLANT_RADIUS_M : Number.isFinite(radius) ? radius : Math.max(bbox[2] - bbox[0], bbox[3] - bbox[1])
+    const drawR = ringM() > 0 ? ringM() : Number.isFinite(radius) ? radius : Math.max(bbox[2] - bbox[0], bbox[3] - bbox[1])
     const deadline = performance.now() + Math.max(0.25, budgetMs)
     // a call that only walked the recheck queue must not mark the disc settled: an
     // `invalidateRegion` may be waiting on the next plant to walk the whole disc again
@@ -1154,25 +1281,38 @@ export function treesFromCanopy(
     pumpStats.ms = performance.now() - pumpT0
     if (walking && !scan && !hold && settled) {
       settled = [centre[0], centre[1]]
-      const spareM = T.TREE_PATCH > 0.5 ? Math.max(0, T.TREE_SPARE_M) : 0
+      const spareM = T.TREE_PATCH > 0.5 ? spareRing() : 0
       const contextR = drawR + spareM
       settledR = contextR
       capped = false
     }
     // the trim runs on every call while there is one in progress, and starts when the cache is big
-    trimCache(centre[0], centre[1], (T.TREE_PLANT_RADIUS_M > 0 ? T.TREE_PLANT_RADIUS_M : drawR) + (T.TREE_PATCH > 0.5 ? Math.max(0, T.TREE_SPARE_M) : 0), Math.max(1, T.TREE_CELL_M || opts.cellM || 6))
+    trimCache(centre[0], centre[1], (ringM() > 0 ? ringM() : drawR) + (T.TREE_PATCH > 0.5 ? spareRing() : 0), Math.max(1, T.TREE_CELL_M || opts.cellM || 6))
     if (!changed.length) return false
     patchNote = { rebuilt: false, changed, removed: [], removedAt: [], shown: [], hidden: [] }
     lastChanged = changed.length
     lastEvicted = 0
     return true
   }
+  /** has the lattice cell at site (x, y) been decided: what grows there stands, or nothing does? For the lateness probe */
+  const decided = (x: number, y: number): boolean => {
+    const cellM = Math.max(1, T.TREE_CELL_M || opts.cellM || 6), i = Math.floor(x / cellM), j = Math.floor(y / cellM), key = `${i},${j}`
+    if (liveKeys.has(key)) return true
+    const hit = cellCache.get(key)
+    return hit && hit.why !== 'low' ? !hit.rec : !(sample((i + 0.5) * cellM, (j + 0.5) * cellM) >= threshold())
+  }
+  /** the first cell of a box (site metres), from cell `from` on, that is not decided; -1 when all are */
+  const undecided = (x0: number, y0: number, x1: number, y1: number, from: number): number => {
+    const cellM = Math.max(1, T.TREE_CELL_M || opts.cellM || 6), n = Math.round((x1 - x0) / cellM), m = Math.round((y1 - y0) / cellM)
+    for (let k = from; k < n * m; k++) if (!decided(x0 + ((k % n) + 0.5) * cellM, y0 + (Math.floor(k / n) + 0.5) * cellM)) return k
+    return -1
+  }
   const plant = (cx: number, cy: number): number => {
     centre = [cx, cy]
     const cellM = Math.max(1, T.TREE_CELL_M || opts.cellM || 6)
-    const drawR = T.TREE_PLANT_RADIUS_M > 0 ? T.TREE_PLANT_RADIUS_M : Number.isFinite(radius) ? radius : Math.max(bbox[2] - bbox[0], bbox[3] - bbox[1])
+    const drawR = ringM() > 0 ? ringM() : Number.isFinite(radius) ? radius : Math.max(bbox[2] - bbox[0], bbox[3] - bbox[1])
     const patch = T.TREE_PATCH > 0.5
-    const spareM = patch ? Math.max(0, T.TREE_SPARE_M) : 0
+    const spareM = patch ? spareRing() : 0
     const contextR = drawR + spareM
     const stamp = `${cellM}|${T.TREE_MIN_H}|${T.TREE_DENSITY}|${T.TREE_HEIGHT_SCALE}|${T.TREE_ROAD_CLEAR_M}`
     if (stamp !== cacheStamp) {
@@ -1441,7 +1581,7 @@ export function treesFromCanopy(
     }
     return out
   }
-  return { crowns, trunks, count: liveCount, records, refresh, plant, pump, patch: () => patchNote, forget, invalidateRegion, invalidateAll, recheck, cull, diagnose, stats: () => ({ count: liveCount, cellM: Math.max(1, T.TREE_CELL_M || opts.cellM || 6), radius: T.TREE_PLANT_RADIUS_M, centre, capped, spare: spareCount, drawn: liveCount - spareCount, changed: lastChanged, evicted: lastEvicted, pending: (scan ? scan.rows.length - scan.rowPos + (scan.phase === 0 ? scan.rows.length : 0) : 0) + (hold ? 1 : 0), walked: lastWalked, movedMs: +lastMovedMs.toFixed(2), blocks: blocks.size, records: records.length, rechecks, staleFixed, culled, pump: { ...pumpStats } }) }
+  return { crowns, trunks, count: liveCount, records, refresh, plant, pump, patch: () => patchNote, forget, invalidateRegion, invalidateAll, recheck, cull, diagnose, decided, undecided, stats: () => ({ count: liveCount, cellM: Math.max(1, T.TREE_CELL_M || opts.cellM || 6), radius: ringM(), centre, capped, spare: spareCount, drawn: liveCount - spareCount, changed: lastChanged, evicted: lastEvicted, pending: (scan ? scan.rows.length - scan.rowPos + (scan.phase === 0 ? scan.rows.length : 0) : 0) + (hold ? 1 : 0), walked: lastWalked, movedMs: +lastMovedMs.toFixed(2), blocks: blocks.size, records: records.length, rechecks, staleFixed, culled, pump: { ...pumpStats } }) }
 }
 
 /**
@@ -1457,7 +1597,7 @@ export function overpassMesh(mid: Station, deckZ: number, deckLen: number, roadW
   const g = new THREE.Group()
   const side = mid.dir.clone().cross(UP)
   const span = roadWidth + 12 // deck reaches past both shoulders to where the piers stand
-  const concrete = new THREE.MeshStandardMaterial({ color: colour, roughness: 0.9 })
+  const concrete = upkeep(new THREE.MeshStandardMaterial({ color: colour, roughness: 0.9 }), 'stone')
   // A little lift so the underside is readable in its own shadow: a concrete soffit lit only by the
   // sky's ground colour came out as a black lid (Rich, 2026-10-06).
   const soffitMat = new THREE.MeshStandardMaterial({ color: 0x9a978f, roughness: 0.95, emissive: 0x4a4844 })
@@ -1533,7 +1673,6 @@ export function overpassMesh(mid: Station, deckZ: number, deckLen: number, roadW
 export function fallbackMaterial(cls: string): THREE.Material {
   const colour: Record<string, number> = { asphalt_new: 0x26262a, asphalt_aged: 0x4a4a4c, asphalt_patched: 0x3a3a3d, concrete: 0x9a9890, chipseal: 0x6b665c, unknown: 0x444446 }
   const mat = new THREE.MeshStandardMaterial({ color: colour[cls] ?? colour.unknown, roughness: 0.95, metalness: 0, side: THREE.DoubleSide })
-  chainCompile(mat, (shader) => injectFloodLamp(shader), 'fallback-flood-lamp')
   return mat
 }
 
@@ -1576,6 +1715,10 @@ async function serviceSurfaceCatalog(): Promise<{ sets: SurfaceEntry[] }> {
 /** Load pipelines/surfaces output: a library of variants per class, hex-tiled at real scale. */
 export async function loadSurfaceSets(base = '/surfaces/'): Promise<Record<string, SurfaceSet>> {
   const out: Record<string, SurfaceSet> = {}
+  // the road classes are described, not photographed (visuals/pavement.ts); a world that names a
+  // library material for a class still gets it, because the library's sets are loaded below by id
+  const described = T.ROAD_DESCRIBED >= 0.5 ? Object.keys(PAVE_CLASSES) : []
+  for (const name of described) out[name] = { name, metresPerTile: 1, material: pavementMaterial(name), pave: name }
   let cat: { sets: SurfaceEntry[] } = { sets: [] }
   try {
     const r = await fetch(`${base}surfaces.json`, { cache: 'no-cache' })
@@ -1604,6 +1747,7 @@ export async function loadSurfaceSets(base = '/surfaces/'): Promise<Record<strin
   const { arrayTexture } = await import('../visuals/hextile')
   const normalChunk = THREE.ShaderChunk.normal_fragment_maps.replace('vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;', 'vec3 mapN = hexN;')
   for (const s of cat.sets) {
+    if (out[s.name]) continue
     // variant 0 stays on the material so three enables USE_MAP / USE_NORMALMAP and the uv varyings
     const mat = new THREE.MeshStandardMaterial({ map: tex(s.albedo, true), normalMap: tex(s.normal, false), normalScale: new THREE.Vector2(1.25, 1.25), roughnessMap: tex(s.roughness, false), roughness: 1, metalness: 0, side: THREE.DoubleSide })
     const variants = s.variants && s.variants.length > 1 ? s.variants : null
@@ -1644,9 +1788,7 @@ export async function loadSurfaceSets(base = '/surfaces/'): Promise<Record<strin
     }
     chainCompile(mat, (shader) => {
       injectRelief(shader)
-      injectShade(shader)
       injectWetStreak(shader)
-      injectFloodLamp(shader)
       injectPuddles(shader)
     }, 'relief-shade-wet-vert-puddles')
     out[s.name] = { name: s.name, metresPerTile: s.metres_per_tile, material: mat, hex: hex ?? undefined }

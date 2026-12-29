@@ -56,13 +56,16 @@ export const SETTING_CONTROLS = {
   'display.style': 'the style (realistic, fantasy, …)',
   'display.relief': 'terrain exaggeration',
   'display.trees': 'which trees to draw',
+  'display.time': 'the time of day in the Escape menu',
   'display.weather': 'the weather selector',
+  'display.upkeep': 'how well the place is kept, from tidy to neglected',
   'display.perf': 'the performance stats panel toggle',
   'display.aa': 'anti-aliasing',
   'display.detail': 'model detail (low … ultra)',
   'display.theme': 'dark or light chrome',
   'display.interface': 'the hide-the-interface toggle (M)',
   'display.units': 'mph or km/h',
+  'display.hud': 'which pieces of the readout are on the screen',
   'layers.imagery': 'aerial imagery', 'layers.horizon': 'far hills', 'layers.canopy': 'canopy blanket',
   'layers.trees': 'trees', 'layers.splats': 'captured worlds', 'layers.grass': 'grass', 'layers.rocks': 'rock', 'layers.water': 'water',
   'layers.road': 'the road', 'layers.structures': 'bridges and overpasses', 'layers.barriers': 'barriers', 'layers.sidewalks': 'sidewalks', 'layers.parking': 'parking',
@@ -70,19 +73,26 @@ export const SETTING_CONTROLS = {
   'layers.spine': 'the centreline overlay', 'layers.markers': 'the photo-station markers', 'layers.wire': 'wireframe',
   'audio.master': 'master volume',
   'audio.engine': 'engine volume',
-  'audio.sfx': 'interface and effects volume',
+  'audio.sfx': 'the volume of all effects and menus',
+  'audio.world': 'the volume of birds, water, people and feet',
+  'audio.weather': 'the volume of wind, rain and thunder',
+  'audio.vehicles': 'the volume of tyres, crashes and wind past the car',
+  'audio.weapons': 'the volume of guns and explosions',
+  'audio.interface': "the volume of the menus' own sounds",
   'audio.mute': 'the mute toggle',
   'controls.bindings': 'the rebinding rows',
   'controls.gamepad': 'the gamepad on/off toggle',
   'controls.haptics': 'rumble strength',
   'controls.recover': 'whether R also repairs the car',
   'controls.reset': 'reset bindings to the defaults',
-  'controls.map': 'left stick click and N fill the screen with the map',
+  'controls.map': 'D-pad down and N fill the screen with the map',
   'game.tuning': 'the tuning panel (F6) entry',
   'game.developer': 'the developer view toggle',
   'game.restart': 'restart from the start point',
   'game.levels': 'the level select: the world’s other stages',
-  'game.transport': 'the drive / fly switch in the menu',
+  'game.transport': 'the getting-about choice in the menu',
+  'game.worlds': 'the list of worlds to go to',
+  'game.dodge': 'how many people jump clear of a car',
   'game.physics': 'the physics world: the world’s default, or on, or off',
 } as const
 export type SettingControl = keyof typeof SETTING_CONTROLS
@@ -102,6 +112,7 @@ export const HUD_PARTS = {
   elevation: 'height above the datum',
   objectives: 'the goal, the score and the last few messages',
   waypoint: 'the arrow to the next waypoint',
+  health: 'the player’s health, where there is any fighting',
 } as const
 export type HudPart = keyof typeof HUD_PARTS
 
@@ -111,11 +122,11 @@ export type Freedom = 'developer' | 'teleport' | 'transport'
 export class GamePolicy {
   /** the Developer view toggle is offered, and `?ui=dev`'s stored counterpart honoured */
   developer = true
-  /** a double-click on the map drops the car there */
+  /** a long press on the map puts the player there */
   teleport = true
   /** Tab, V, B and the Fly button: the player may change how they get about */
   transport = true
-  readonly hud: Record<HudPart, boolean> = { speed: true, gear: true, heading: true, road: true, elevation: true, objectives: true, waypoint: true }
+  readonly hud: Record<HudPart, boolean> = { speed: true, gear: true, heading: true, road: true, elevation: true, objectives: true, waypoint: true, health: true }
   private readonly hidden = new Set<SettingId>()
   /** ids a program named that are not on the list — surfaced, never silently ignored */
   readonly unknown: string[] = []

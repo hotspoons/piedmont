@@ -15,6 +15,7 @@
 // property that can change mid-level, which means it is a controller swapped over one camera and
 // one world, and that belongs with the controllers rather than with the loader.
 
+import type { UpkeepChoice } from '../../world/upkeep'
 import { DATA_BASE } from '../../world/site'
 
 export interface LevelPlacement {
@@ -35,7 +36,8 @@ export interface Level {
    * "this game is set at dusk in the rain" has to win over "this place usually looks like this".
    */
   preset?: string | Record<string, number>
-  defaults?: { time?: string; weather?: string; season?: string }
+  /** `time` is "17:40" at the place, or by its sun: "sunset-45m", "sunrise+30m" */
+  defaults?: { time?: string; weather?: string; season?: string; /** how well the place is kept: a name, 0 to 1, or a table (world/upkeep.ts) */ upkeep?: UpkeepChoice }
   splats?: { run?: string; id?: string; at?: number[] }[]
   placements?: LevelPlacement[]
   simulations?: { kind: string; [k: string]: unknown }[]
@@ -108,6 +110,8 @@ export interface LevelHost {
   world: string
   setTimeLocal: (date: string | undefined, time: string) => void
   setWeather: (w: string) => void
+  /** false where the word means nothing */
+  setUpkeep?: (u: UpkeepChoice) => boolean
   /** apply the level's preset; returns how many knobs it moved, or null if there is no such preset */
   applyPreset?: (p: string | Record<string, number>) => number | null
   setSeason: (s: string) => void
@@ -156,6 +160,11 @@ export async function applyLevel(level: Level, host: LevelHost): Promise<{ ok: b
   if (d.weather) {
     host.setWeather(d.weather)
     applied.push(`weather ${d.weather}`)
+  }
+  if (d.upkeep !== undefined) {
+    const said = typeof d.upkeep === 'object' ? 'its own' : String(d.upkeep)
+    if (host.setUpkeep?.(d.upkeep)) applied.push(`upkeep ${said}`)
+    else skipped.push({ part: 'upkeep', why: `"${said}" is not a way to keep a place` })
   }
   if (d.season) {
     host.setSeason(d.season)

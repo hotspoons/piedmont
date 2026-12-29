@@ -1,8 +1,9 @@
 // Keys and pad → pedals, hotkeys and menu edges, played without a browser: the key tracker is
 // pressed directly and the gamepad is a stub of `navigator.getGamepads`.
 import { afterEach, describe, expect, it } from 'vitest'
+import { BINDING_GROUPS } from '../src/ui/bindinggroups'
 import { GameInput, KeyTracker, typing } from '../src/game/move/gameinput'
-import { DEFAULT_KEYS, DEFAULT_PAD, DEFAULT_SETTINGS, engineGain, sfxGain } from '../src/game/session/gamesettings'
+import { ACTIONS, DEFAULT_KEYS, DEFAULT_PAD, DEFAULT_SETTINGS, engineGain, sfxGain } from '../src/game/session/gamesettings'
 
 /** a standard-mapping pad with one button and one axis set */
 function fakePad(buttons: Record<number, number> = {}, axes: Record<number, number> = {}) {
@@ -98,11 +99,24 @@ describe('GameInput', () => {
     expect(inp.actionOf('Space', { driving: true })).toBe('gun')
     expect(inp.actionOf('KeyM', { driving: true })).toBe('interface')
     expect(inp.actionOf('KeyM', { driving: false })).toBe('interface')
-    expect(inp.actionOf('KeyZ')).toBeNull()
+    expect(inp.actionOf('F9')).toBeNull()
     // a rebind is a change to the table, nothing else
-    inp.keys.recover = ['KeyZ']
-    expect(inp.actionOf('KeyZ')).toBe('recover')
+    inp.keys.recover = ['F9']
+    expect(inp.actionOf('F9')).toBe('recover')
     expect(inp.actionOf('KeyR')).toBeNull()
+  })
+
+  it('gives a key to the mode that uses it, and to nobody when none does', () => {
+    const inp = new GameInput(structuredClone(DEFAULT_KEYS), structuredClone(DEFAULT_PAD))
+    expect(inp.actionOf('KeyQ')).toBe('objPrev')
+    expect(inp.actionOf('KeyQ', { scheme: 'foot' })).toBe('turnLeft')
+    expect(inp.actionOf('KeyQ', { scheme: 'wing' })).toBe('yawLeft')
+    expect(inp.actionOf('KeyR', { scheme: 'ground' })).toBe('recover')
+    expect(inp.actionOf('KeyR', { scheme: 'rotor' })).toBe('rise')
+    expect(inp.actionOf('KeyV')).toBe('freefly')
+    // the climb key means nothing at the wheel, so rebinding it apart leaves it nobody's
+    inp.keys.rise = ['F9']
+    expect(inp.actionOf('F9', { driving: true })).toBeNull()
   })
 
   it('turns Start into pause and a pad button into a hotkey edge, once per press', () => {
@@ -241,7 +255,7 @@ describe('the audio gains', () => {
 })
 
 describe('the pad layout', () => {
-  it('puts the pedals on the triggers, recover on Y, lights on X, the view on the left centre button, and leaves B free', () => {
+  it('puts the pedals on the triggers, the door and the reset on Y, lights on X, the view on the left centre button, and leaves B to the menus and the dodge', () => {
     expect(DEFAULT_PAD.throttle).toEqual(['b7'])
     expect(DEFAULT_PAD.brake).toEqual(['b6'])
     expect(DEFAULT_PAD.handbrake).toEqual(['b0'])
@@ -249,12 +263,13 @@ describe('the pad layout', () => {
     expect(DEFAULT_PAD.lights).toEqual(['b2'])
     expect(DEFAULT_PAD.camera).toEqual(['b8'])
     expect(DEFAULT_PAD.pause).toEqual(['b9'])
-    expect(DEFAULT_PAD.objPrev).toEqual(['b14'])
-    expect(DEFAULT_PAD.objNext).toEqual(['b15'])
+    expect(DEFAULT_PAD.enter).toEqual(['b3'])
     // flight is a level's decision, not a button; B is the menus' back and nothing in play
-    for (const a of ['drive', 'craft', 'walk'] as const) expect(DEFAULT_PAD[a]).toEqual([])
+    for (const a of ['drive', 'freefly', 'walk'] as const) expect(DEFAULT_PAD[a]).toEqual([])
     const used = new Set(Object.values(DEFAULT_PAD).flat())
-    expect(used.has('b1')).toBe(false)
+    expect(used.has('b1')).toBe(true)
+    // but for the dodge, which is on foot and only while there is anybody to fight, and the rockets in the air
+    expect(Object.entries(DEFAULT_PAD).filter(([, b]) => b.includes('b1')).map(([a]) => a)).toEqual(['airRocket', 'dodge'])
     expect(DEFAULT_PAD.gun).toEqual(['b4'])
     expect(DEFAULT_PAD.fire).toEqual(['b5'])
   })
@@ -277,5 +292,12 @@ describe('the pad layout', () => {
     input.suppressGameplay = true
     input.poll(1 / 60)
     expect(input.look().active).toBe(false)
+  })
+})
+
+describe('the controls page', () => {
+  it('has every action on it, once', () => {
+    const shown = BINDING_GROUPS.flatMap((g) => g.actions)
+    expect([...shown].sort()).toEqual([...ACTIONS].sort())
   })
 })

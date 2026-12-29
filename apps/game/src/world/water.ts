@@ -23,13 +23,21 @@
 //
 // KNOWN GAP: within 0.6 m of any pavement the road-band strip sits at road height, so water under a
 // bridge we are on is hidden by the strip deck until the strip learns to open over decks (main's).
+import { DRY_PARS, type DryRoads } from './dryroads'
+import { hash2 } from '../visuals/hashes'
+import { breeze } from '../visuals/breeze'
+import { noSnow } from '../visuals/settled'
 import * as THREE from 'three'
+import { earthFall, SEA_DRAW_LIFT, SEA_SHORE, seaLine } from './channels'
+import { BIG_M2, lakeFall, WaterIndex, type WaterHere, type Waves } from './waterindex'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import * as T from '../tuning'
-import { chainCompile, injectRelief, injectShade, noteShiny } from '../visuals/shading'
+import { chainCompile, injectRelief, noteShiny } from '../visuals/shading'
 import { configureWaterReflection, injectWaterReflect, registerWaterReflectBodies } from '../visuals/waterReflect'
+import { injectStreamSky, streamMirror, streamMirrorMaterial } from '../visuals/streamMirror'
+import { BEDS, midDepth } from './streambed'
 import { MAX_WATER_PROBES, registerWaterProbes, type WaterProbeBody } from '../visuals/waterProbes'
-import { WATER_ATTR, WATER_FRAG_COLOR, WATER_FRAG_NORMAL, WATER_FRAG_PARS, WATER_LOOK_NAMES, WATER_VERT_BODY, WATER_VERT_PARS, applyLookColours, lookOf, refreshLook, waterTints, writeWaterAttr, type WaterKnobs, type WaterLook, type WaterWaveUniforms } from './waterShader'
+import { WATER_ATTR, WATER_FRAG_COLOR, WATER_FRAG_NORMAL, WATER_FRAG_PARS, WATER_LOOK_NAMES, WATER_VERT_BODY, WATER_VERT_PARS, applyLookColours, lookOf, streamLook, refreshLook, waterTints, waveHeight, waveSize, writeWaterAttr, type WaterKnobs, type WaterLook, type WaterWaveUniforms } from './waterShader'
 
 export interface WaterFall { i0: number; i1: number; drop_m: number; length_m: number; grade: number; kind: 'falls' | 'rapids' }
 export interface WaterLine {
@@ -41,22 +49,27 @@ export interface WaterLine {
   intermittent?: boolean
   length_m: number
   fall_m: number
-  pts: [number, number, number][] // ENU east, north; ellipsoid UP (metres) — see export._enu_water
+  /** ENU east, north; ellipsoid UP (metres) — see export._enu_water. A fourth number is how wide the water is just
+   *  there, where the banks are mapped (water.py `_banks`) */
+  pts: ([number, number, number] | [number, number, number, number])[]
   falls: WaterFall[]
   /** optional WaterLook preset name; defaults to the site's default look */
   look?: string
+  // --- the channel it runs in, where the survey shows one (bake/piedmont_bake/streambed.py); read by streambed.ts
+  /** per point, eight whole decimetres over the water: the bank 1, 2.5, 5 and 8 m past the edge, left then right */
+  banks?: number[]
+  /** per point, one digit: how rough the survey is there */
+  rough?: string
+  bed?: 'muddy' | 'sandy' | 'gravel' | 'rocky'
+  rock?: string
+  /** runs of points that a fill covers: the water is in a pipe there, whatever the map says */
+  under?: [number, number][]
 }
 export interface WaterArea { id: string; kind: string; name: string | null; area_m2: number; /** ENU UP (metres) of the surface */ z: number; ring: [number, number][]; look?: string }
 export interface WaterLayer { lines: WaterLine[]; areas: WaterArea[]; summary?: Record<string, unknown> }
 
-/**
- * How far above `WATER_LEVEL_M` the sea plane is drawn, in metres. A draw bias to beat z-fighting
- * with the flat-at-zero coastal DEM; see `placeSea`.
- */
-const SEA_DRAW_LIFT = 0.35
-
 const GLSL_NOISE = /* glsl */ `
-  float wh21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  ${hash2('wh21')}
   float wnoise(vec2 p) {
     vec2 i = floor(p), f = fract(p);
     vec2 u = f * f * (3.0 - 2.0 * f);
@@ -92,7 +105,8 @@ interface WaterShared {
 /** the live global multipliers, read fresh so the Environment ▸ water dials are hot */
 const knobs = (): WaterKnobs => ({
   wave: T.WATER_WAVE_STRENGTH,
-  amp: T.WATER_WAVE_AMP,
+  // a gale raises it, a calm lays it flat: the knob is for the usual breeze
+  amp: T.WATER_WAVE_AMP * breeze.much,
   len: T.WATER_WAVE_LEN,
   steep: T.WATER_WAVE_STEEP,
   foam: T.WATER_FOAM,
@@ -102,13 +116,38 @@ const knobs = (): WaterKnobs => ({
   sky: T.WATER_SKY_REFLECT,
 })
 
+/** metres: how far under the ground a stream may lie, and the most the ground is allowed to lift it */
+const STREAM_UNDER = 0.3, STREAM_LIFT = 1.5
+/**
+ * Where a stream's surface is drawn: its baked level, lifted to just under ground that was graded a little higher.
+ * Ground far above the water is a road crossing it, on a bridge or a fill, and the stream goes UNDER that: lifted
+ * to it, the creek below the Severn bridge climbed 27 m to the deck and hung there as a green curtain.
+ */
+export function streamLevel(surface: number, ground: number | null): number {
+  if (ground === null) return surface
+  const lift = ground - STREAM_UNDER - surface
+  return lift > 0 && lift <= STREAM_LIFT ? surface + lift : surface
+}
+
+/** the runs of a stream's points, first and last, that lie open: what is under a fill is not drawn */
+export function openRuns(l: Pick<WaterLine, 'pts' | 'under'>): [number, number][] {
+  const out: [number, number][] = []
+  let from = 0
+  for (const [a, b] of [...(l.under ?? [])].sort((p, q) => p[0] - q[0])) {
+    if (a - 1 > from) out.push([from, a - 1])
+    from = Math.max(from, b + 1)
+  }
+  if (l.pts.length - 1 > from) out.push([from, l.pts.length - 1])
+  return out
+}
+
 /** wind direction in the world XZ plane, from the compass-style knob */
 export function waterWind(): THREE.Vector2 {
   const a = (T.WATER_WIND_DEG * Math.PI) / 180
   return new THREE.Vector2(Math.cos(a), Math.sin(a))
 }
 
-function waterMaterial(shared: WaterShared, look: WaterLook, opacityMul = 1): THREE.MeshStandardMaterial {
+function waterMaterial(shared: WaterShared, look: WaterLook, opacityMul = 1, line = false): THREE.MeshStandardMaterial {
   const u: WaterWaveUniforms = {
     uTime: shared.uTime,
     uWind: shared.uWind,
@@ -127,9 +166,11 @@ function waterMaterial(shared: WaterShared, look: WaterLook, opacityMul = 1): TH
   }
   applyLookColours(u, look)
   refreshLook(u, look, knobs())
-  const mat = new THREE.MeshStandardMaterial({ color: look.colour, roughness: look.roughness, metalness: 0.05, transparent: true, opacity: Math.min(0.98, look.opacity * opacityMul), depthWrite: true, side: THREE.DoubleSide })
+  // (one sheet: three would draw it twice, its back and then its front, and work out its program anew each time)
+  const mat = new THREE.MeshStandardMaterial({ color: look.colour, roughness: look.roughness, metalness: 0.05, transparent: true, opacity: Math.min(0.98, look.opacity * opacityMul), depthWrite: true, side: THREE.DoubleSide, forceSinglePass: true })
   mat.userData.water = { u, look } as { u: WaterWaveUniforms; look: WaterLook }
   mat.onBeforeCompile = (shader) => {
+    noSnow(shader)
     shader.uniforms.uTime = u.uTime
     shader.uniforms.uWind = u.uWind
     shader.uniforms.uWaveStrength = u.uWaveStrength
@@ -189,16 +230,18 @@ function waterMaterial(shared: WaterShared, look: WaterLook, opacityMul = 1): TH
   // (visuals/waterReflect.ts): one mirrored scene render, which is exactly the cost WATER_FANCY 0
   // is meant to avoid. The old water keeps the environment map alone (noteShiny above): it mirrors
   // the sky, not the trees.
+  const ownSky = { value: 1 }
   chainCompile(mat, (shader) => {
     if (T.WATER_FANCY >= 0.5) injectWaterReflect(shader)
+    if (line && T.WATER_FANCY >= 0.5) injectStreamSky(shader, ownSky)
     injectRelief(shader)
-    injectShade(shader)
-  }, 'reflect-relief-shade')
+  }, line ? 'stream-relief-shade' : 'reflect-relief-shade')
+  if (line) mat.onBeforeRender = (_r, _s, camera) => { ownSky.value = camera === streamMirror.camera ? 0 : 1 }
   return mat
 }
 
 function foamMaterial(uniforms: { uTime: { value: number } }): THREE.MeshBasicMaterial {
-  const mat = new THREE.MeshBasicMaterial({ color: 0xf4f8fa, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide })
+  const mat = new THREE.MeshBasicMaterial({ color: 0xf4f8fa, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true })
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = uniforms.uTime
     shader.vertexShader = shader.vertexShader
@@ -215,7 +258,9 @@ function foamMaterial(uniforms: { uTime: { value: number } }): THREE.MeshBasicMa
           float along = vFoamUv.y * 6.0 - uTime * 2.2;
           float n = wnoise(vec2(vFoamUv.x * 9.0, along)) * 0.7 + wnoise(vec2(vFoamUv.x * 23.0, along * 2.0)) * 0.3;
           float edge = smoothstep(0.0, 0.25, vFoamUv.x) * smoothstep(1.0, 0.75, vFoamUv.x);
-          diffuseColor.a *= clamp(n * 1.6 - 0.35, 0.0, 1.0) * edge;
+          // white where it breaks, and dark water between
+          float breaks = smoothstep(0.38, 0.68, wnoise(vFoamPos.xz * 0.8) * 0.6 + wnoise(vFoamPos.xz * 2.7) * 0.4);
+          diffuseColor.a *= clamp(n * 1.6 - 0.35, 0.0, 1.0) * edge * (0.12 + 0.88 * breaks);
         }
         `,
       )
@@ -232,15 +277,31 @@ function foamMaterial(uniforms: { uTime: { value: number } }): THREE.MeshBasicMa
  * `WATER_LEVEL_M` fills the valleys from the bottom, which is trailworks' flooding mechanic in
  * one number (Rich, 2026-09-21). Two triangles, so the cost of having it always on is nothing.
  */
-function seaPlane(uniforms: WaterShared, look: WaterLook): THREE.Mesh {
+function seaPlane(uniforms: WaterShared, look: WaterLook, fades: boolean, dry: DryRoads | null): THREE.Mesh {
   // Tessellated, NOT one quad. A single 60 km triangle spends its precision on interpolation: the
   // shared diagonal of the two triangles showed through as a hard edge with ripples on one side and
   // flat water on the other, because world position and view distance are interpolated across an
-  // enormous triangle. 64 segments makes the longest edge under a kilometre, which the varyings
-  // carry exactly — and gives a mesh fine enough to displace for real swell later.
-  const geo = new THREE.PlaneGeometry(1, 1, 64, 64)
+  // enormous triangle. 128 segments makes the longest edge under half a kilometre, which the varyings
+  // carry exactly, cuts the curve of the earth by a centimetre at most (a boat floats at the water's true
+  // height, and stood 3 cm over a sheet of 64) — and gives a mesh fine enough to displace for real swell later.
+  const geo = new THREE.PlaneGeometry(1, 1, 128, 128)
   geo.rotateX(-Math.PI / 2)
   const mat = waterMaterial(uniforms, look, 1.18)
+  if (dry) {
+    const own = mat.onBeforeCompile, key = mat.customProgramCacheKey
+    mat.onBeforeCompile = (shader, renderer) => {
+      own.call(mat, shader, renderer)
+      Object.assign(shader.uniforms, dry.uniforms)
+      shader.fragmentShader = shader.fragmentShader.replace('void main() {', `${DRY_PARS}\nvoid main() {\n  dryCut(vWaterPos);`)
+    }
+    mat.customProgramCacheKey = () => `${key.call(mat)}-dry`
+  }
+  if (fades) {
+    const p = geo.getAttribute('position'), c = new Float32Array(p.count * 4).fill(1)
+    for (let i = 0; i < p.count; i++) c[i * 4 + 3] = 1 - THREE.MathUtils.smoothstep(Math.hypot(p.getX(i), p.getZ(i)) * 2, 0.5, 0.95)
+    geo.setAttribute('color', new THREE.BufferAttribute(c, 4))
+    mat.vertexColors = true
+  }
   const mesh = new THREE.Mesh(geo, mat)
   mesh.name = 'water:level'
   mesh.renderOrder = 1
@@ -326,7 +387,16 @@ export interface WaterResult {
   add: (water: WaterLayer | null | undefined) => void
   /** merge any geometry added since the last flush into the per-look meshes */
   flush: () => void
+  /** the water at site x, y: its surface and how deep it gets, or null on dry land */
+  at: (x: number, y: number) => WaterHere | null
+  /** the sea is drawn, for where the eye is */
+  readonly seaShown: boolean
+  /** m the waves stand above that surface at site x, y now, as they are drawn; 0 where there is none */
+  wave: (x: number, y: number) => number
 }
+
+/** m: ground this far over the bare earth is a deck or a fill that carries a road */
+const DECK_UP = 1.5
 
 /**
  * Build the water. `groundAt(x, z)` is world-frame; used only to keep a ribbon from sinking under
@@ -335,7 +405,8 @@ export interface WaterResult {
  * network), so the sea plane can be hidden — and its mirror stood down — when the water line cannot
  * reach any held ground. See scene.ts `lowestGround`.
  */
-export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: number, z: number) => number | null, lowestGround?: () => number): WaterResult {
+export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: number, z: number) => number | null, lowestGround?: () => number, /** the map's frame follows the round earth (`frame.kind` 'enu') */ round = false, /** the earth without what roads are carried on */ bareAt: (x: number, z: number) => number | null = groundAt, /** the ground goes on past the map with the sea painted on it: the sheet fades into that */ outer = false, /** the roads that lie lower than the sea and are dry */ dry: DryRoads | null = null): WaterResult {
+  const fall = round ? earthFall : () => 0
   const group = new THREE.Group()
   group.name = 'water'
   const uniforms: WaterShared = {
@@ -351,11 +422,12 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
   // every water material, so the tick can refresh its uniforms from the live knobs. `own` pins a
   // body that named its look; the rest follow the default, so the WATER_LOOK dial and setLook are
   // live for them without a rebuild.
-  interface Tracked { u: WaterWaveUniforms; look: WaterLook; name: string; own: boolean; mat: THREE.MeshStandardMaterial; styleColoured: boolean }
+  interface Tracked { u: WaterWaveUniforms; look: WaterLook; name: string; own: boolean; mat: THREE.MeshStandardMaterial; styleColoured: boolean; line: boolean }
   const waveMats: Tracked[] = []
-  const makeMat = (look: WaterLook, name: string, own: boolean, opacityMul = 1) => {
-    const mat = waterMaterial(uniforms, look, opacityMul)
-    waveMats.push({ u: (mat.userData.water as { u: WaterWaveUniforms }).u, look, name, own, mat, styleColoured: false })
+  const makeMat = (named: WaterLook, name: string, own: boolean, opacityMul = 1, line = false) => {
+    const look = line ? streamLook(named) : named
+    const mat = waterMaterial(uniforms, look, opacityMul, line)
+    waveMats.push({ u: (mat.userData.water as { u: WaterWaveUniforms }).u, look, name, own, mat, styleColoured: false, line })
     return mat
   }
 
@@ -398,7 +470,8 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
   let seaFx = 0
   let seaFz = 0
   const seaVisible = (eye?: THREE.Vector3, fwd?: THREE.Vector3) => {
-    const line = T.WATER_LEVEL_M + SEA_DRAW_LIFT - 0.5
+    // a survey lays open water flat at about the tide it was flown at: the Severn at Annapolis is at -0.06 m
+    const line = seaLine(T.WATER_LEVEL_M)
     if (!eye || T.WATER_SEA_CONE_M <= 0) {
       // no eye (the editor, the demo) or the cone switched off: the site-wide floor, as before
       const floor = lowestGround ? lowestGround() : sampledFloor
@@ -421,7 +494,7 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
       const g = groundAt(x, z)
       if (g === null) return
       seen++
-      if (g < line) hits++
+      if (g < line + fall(x, z)) hits++
     }
     // the surrounding area: the eye and a ring
     probe(eye.x, eye.z)
@@ -448,14 +521,28 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
     return seaWas
   }
 
-  const sea = seaPlane(uniforms, defaultLook)
+  const sea = seaPlane(uniforms, defaultLook, outer, dry)
   group.add(sea)
   // the sea is deep: no shore tint or foam anywhere on the plane itself (it meets land elsewhere)
   const seaWind = waterWind()
   writeWaterAttr(sea.geometry, () => [60, seaWind.x, seaWind.y])
   setProbeIndex(sea.geometry, -1)
   const seaMat = sea.material as THREE.MeshStandardMaterial
-  waveMats.push({ u: (seaMat.userData.water as { u: WaterWaveUniforms }).u, look: defaultLook, name: defaultLookName, own: false, mat: seaMat, styleColoured: false })
+  waveMats.push({ u: (seaMat.userData.water as { u: WaterWaveUniforms }).u, look: defaultLook, name: defaultLookName, own: false, mat: seaMat, styleColoured: false, line: false })
+  const index = new WaterIndex(round ? fall : null)
+  const at = (x: number, y: number): WaterHere | null => {
+    const w = index.at(x, y)
+    if (!w && !sea.visible) return null
+    const g = groundAt(x, -y)
+    // the ground under a bridge is the bridge, for everything that drives; what floats goes by the earth below
+    const decked = (top: number) => { if (g === null || g < top + DECK_UP) return false; const e = bareAt(x, -y); return e !== null && e < top && e < g - DECK_UP }
+    if (w) return decked(w.y) ? { ...w, under: true } : w
+    if (dry?.dry(x, -y)) return null
+    const top = T.WATER_LEVEL_M + fall(x, y) + SEA_DRAW_LIFT
+    return g !== null && g < top - SEA_SHORE ? { y: top, depth: 3 } : decked(top - SEA_SHORE) ? { y: top, depth: 3, under: true } : null
+  }
+  /** how high the flat water at world (x, z) stands, for the mirror: the sea, a pond, a river, not a stream, which runs downhill */
+  const flatAt = (x: number, z: number): number | null => { const w = at(x, -z); return w && !('waves' in w && (w as { waves: Waves }).waves.flow) ? w.y : null }
   const placeSea = (eye?: THREE.Vector3, fwd?: THREE.Vector3) => {
     // The sea sits a hand's width above the DEM it lies on. Over open water a coastal site's DEM is
     // flat — there is no bathymetry to fetch — and it lands within a few centimetres of sea level,
@@ -468,12 +555,18 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
     const shown = seaVisible(eye, fwd)
     sea.visible = shown
     sea.position.set(0, T.WATER_LEVEL_M + SEA_DRAW_LIFT, 0)
-    sea.scale.set(T.WATER_LEVEL_SPAN * 2, 1, T.WATER_LEVEL_SPAN * 2)
+    const span = T.WATER_LEVEL_SPAN * 2
+    if (sea.scale.x !== span) {
+      sea.scale.set(span, 1, span)
+      const p = sea.geometry.getAttribute('position')
+      for (let i = 0; i < p.count; i++) p.setY(i, fall(p.getX(i) * span, p.getZ(i) * span))
+      p.needsUpdate = true
+    }
     // tell the planar reflection where the mirror plane is, and what to leave out of its own view.
     // WATER_FANCY 0 stands the mirror down entirely: the old material never samples it, so an
     // extra scene render would be pure waste — this is the cost the switch exists to remove. A
     // buried sea has no plane to mirror either, so it stands down with the mesh.
-    configureWaterReflection(T.WATER_FANCY >= 0.5 && shown ? T.WATER_LEVEL_M + SEA_DRAW_LIFT : null, group)
+    configureWaterReflection(T.WATER_FANCY >= 0.5 && shown ? T.WATER_LEVEL_M + SEA_DRAW_LIFT + (eye ? fall(eye.x, eye.z) : 0) : null, group, flatAt)
   }
   placeSea()
   let lastFancy = T.WATER_FANCY >= 0.5
@@ -486,7 +579,7 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
       const want = wm.own ? wm.name : dflt
       if (want !== wm.name) {
         wm.name = want
-        wm.look = lookOf(want)
+        wm.look = wm.line ? streamLook(lookOf(want)) : lookOf(want)
         applyLookColours(wm.u, wm.look)
         if (!wm.styleColoured) wm.mat.color.setHex(wm.look.colour)
       }
@@ -552,7 +645,7 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
   // stream re-merged every stream seen on the drive: 16 ms on the frame, growing with the miles
   // (2026-10-08). The materials stay one per look (`lookMats`): a cell adds a mesh, not a program.
   const buckets = new Map<string, Bucket>()
-  const lookMats = new Map<string, { lines?: THREE.MeshStandardMaterial; areas?: THREE.MeshStandardMaterial }>()
+  const lookMats = new Map<string, { lines?: THREE.MeshStandardMaterial; mirror?: THREE.ShaderMaterial; areas?: THREE.MeshStandardMaterial }>()
   const bucketFor = (name: string | undefined, cell: string): Bucket => {
     const key = name && WATER_LOOK_NAMES.includes(name) ? name : defaultLookName
     const mapKey = `${key}|${cell}`
@@ -616,7 +709,9 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
   }
 
   let nLines = 0, nFalls = 0, nAreas = 0, length = 0
+  const drawnLines = new Set<string>()
   const add = (layer: WaterLayer | null | undefined) => {
+    index.add(layer)
     if (!layer) return
     // the cell this layer came from, by its first coordinate (site metres): one layer, one cell
     const first = layer.lines?.find((l) => l.pts.length)?.pts[0] ?? layer.areas?.find((a) => a.ring.length)?.ring[0]
@@ -625,25 +720,35 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
     if (!foamCell) { foamCell = { sources: [], dirty: false }; foamCells.set(cell, foamCell) }
     for (const ln of layer.lines ?? []) {
       if (ln.culvert || ln.pts.length < 2) continue
+      // a stream through several cells comes with each of them
+      const id = `${ln.id}:${ln.pts[0]}`
+      if (drawnLines.has(id)) continue
+      drawnLines.add(id)
       const b = bucketFor(ln.look, cell)
       const pts = ln.pts.map(([x, y, z]) => {
         const wz = -y
+        // the ground is cut to a measured channel (streambed.ts), so its water lies where it was measured
+        if (ln.banks) return new THREE.Vector3(x, z, wz)
         const g = groundAt(x, wz)
-        // the channel bottom plus the water's depth; never more than 0.3 m under the graded ground
+        // the channel bottom plus the water's depth
         const surf = z + T.WATER_DEPTH
-        return new THREE.Vector3(x, g === null ? surf : Math.max(surf, g - 0.3), wz)
+        return new THREE.Vector3(x, streamLevel(surf, g), wz)
       })
-      const w = Math.max(0.6, ln.width_m) * T.WATER_WIDTH_SCALE
-      const lineGeo = ribbon(pts, () => w, undefined, undefined, b.look.crown * T.WATER_CROWN)
-      setProbeIndex(lineGeo, -1)
-      b.lineSources.push(lineGeo)
+      // (and runs in under its banks a little: the ground makes the edge)
+      const wide = (i: number) => Math.max(0.6, ln.pts[i][3] ?? ln.width_m) * T.WATER_WIDTH_SCALE + (ln.banks ? 0.5 : 0)
+      const crown = ln.banks ? Math.min(b.look.crown, midDepth(ln.width_m, Math.max(0, BEDS.indexOf(ln.bed ?? 'muddy')))) : b.look.crown
+      for (const [from, to] of openRuns(ln)) {
+        const lineGeo = ribbon(pts.slice(from, to + 1), (i) => wide(from + i), undefined, undefined, crown * T.WATER_CROWN)
+        setProbeIndex(lineGeo, -1)
+        b.lineSources.push(lineGeo)
+      }
       b.dirty = true
       nLines++
       length += ln.length_m
       for (const f of ln.falls ?? []) {
         const seg = pts.slice(f.i0, f.i1 + 1).map((p) => p.clone().setY(p.y + 0.06))
         if (seg.length < 2) continue
-        foamCell.sources.push(ribbon(seg, () => w * (f.kind === 'falls' ? 1.15 : 0.9), 'aFoam', () => 0.3))
+        foamCell.sources.push(ribbon(seg, (i) => wide(f.i0 + i) * (f.kind === 'falls' ? 1.15 : 0.9), 'aFoam', () => 0.3))
         foamCell.dirty = true
         nFalls++
       }
@@ -657,10 +762,15 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
       // shape (x, y_site) → world (x, level, −y_site): rotate −90° about X puts local +Y on world −Z
       geo.rotateX(-Math.PI / 2)
       geo.translate(0, ar.z + T.WATER_DEPTH * 0.5, 0)
+      if (round && ar.area_m2 > BIG_M2) {
+        const p = geo.getAttribute('position'), lower = lakeFall(ar.ring, fall)
+        for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) + lower(p.getX(i), -p.getZ(i)))
+      }
       geo.deleteAttribute('normal')
       geo.computeVertexNormals()
       const depth = Math.max(0.3, b.look.pondDepth * T.WATER_CROWN)
-      writeWaterAttr(geo, () => [depth, areaWind.x, areaWind.y])
+      const size = waveSize(ar.area_m2, ar.ring)
+      writeWaterAttr(geo, () => [depth, areaWind.x * size, areaWind.y * size])
       b.areaSources.push(geo)
       b.dirty = true
       placeProbe(ar, geo, `${b.key}|${b.cell}`)
@@ -679,10 +789,12 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
       for (const g of sources) group.add(new THREE.Mesh(g, mat))  // mismatched attributes: draw them singly
       return prev ?? new THREE.Mesh(undefined, mat)
     }
+    // out of the picture it costs nothing; the waves lift it by less than this
+    merged.computeBoundingSphere()
+    merged.boundingSphere!.radius += 3
     if (prev) { prev.geometry.dispose(); prev.geometry = merged; return prev }
     const mesh = new THREE.Mesh(merged, mat)
     mesh.name = name
-    mesh.frustumCulled = false
     if (name === 'water:foam') mesh.renderOrder = 2
     group.add(mesh)
     return mesh
@@ -702,13 +814,23 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
       if (!lm) { lm = {}; lookMats.set(b.key, lm) }
       if (b.lineSources.length) {
         if (!lm.lines) {
-          lm.lines = makeMat(b.look, b.key, b.own)
+          lm.lines = makeMat(b.look, b.key, b.own, 1, true)
           lm.lines.name = `water:streams:${b.key}`
           streamMats.push(lm.lines)
           // a style chosen before this body arrived dresses it now (makeMat just tracked it)
           if (lastStyle) { waveMats[waveMats.length - 1].styleColoured = true; dress(lm.lines, lastStyle.stream, Math.min(0.98, T.WATER_OPACITY + lastStyle.opacityBias)) }
         }
         b.lineMesh = rebuild(b.lineSources, lm.lines, b.lineMesh, lm.lines.name)
+        // the same ribbons again, telling the reflection pass how much of a mirror they are
+        lm.mirror ??= streamMirrorMaterial(lm.lines, (lm.lines.userData.water as { u: WaterWaveUniforms }).u)
+        let mirror = b.lineMesh.children[0] as THREE.Mesh | undefined
+        if (!mirror) {
+          mirror = new THREE.Mesh(b.lineMesh.geometry, lm.mirror)
+          mirror.name = 'water:mirror'
+          mirror.renderOrder = 1
+          b.lineMesh.add(mirror)
+        }
+        mirror.geometry = b.lineMesh.geometry
       }
       if (b.areaSources.length) {
         if (!lm.areas) {
@@ -737,8 +859,20 @@ export function buildWater(water: WaterLayer | null | undefined, groundAt: (x: n
   }
 
   return {
+    at,
+    wave: (x, y) => {
+      if (T.WATER_FANCY < 0.5) return 0
+      const w: Waves = index.at(x, y)?.waves ?? { size: 1 }
+      if (w.flow) {
+        const m = waveMats.find((q) => q.line && (!w.look || q.name === w.look)) ?? waveMats[0]
+        return waveHeight(x, -y, uniforms.uTime.value, w.flow, 1, m.u)
+      }
+      const m = (w.look && waveMats.find((q) => !q.line && q.name === w.look)) || waveMats[0]
+      return waveHeight(x, -y, uniforms.uTime.value, uniforms.uWind.value, w.size, m.u)
+    },
     group,
     tick: advance,
+    get seaShown() { return sea.visible },
     get lines() { return nLines },
     get areas() { return nAreas },
     get falls() { return nFalls },

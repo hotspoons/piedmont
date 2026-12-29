@@ -32,12 +32,15 @@
 
 import * as THREE from 'three'
 import { TransformControls } from 'three/addons/controls/TransformControls.js'
+import { fitHandles } from './handles'
 import { handleMesh, type HeightAt } from '../view/drape'
 import { nextId } from '../store/schema'
 import type { Site } from '../../world/scene'
-import { dragChip, el, paneTabs, slider } from './ui'
+import { bodyOf, button, doing, dragChip, el, fromCompass, group, nameField, nothingYet, numberField, pair, paneTabs, slider, thingActions, thingList, toCompass, toggle } from './ui'
+import { callout, readout, segmented } from '../../ui/controls'
+import { toast } from '../../ui/shell'
 import {
-  connectFixture, defaultPort, describeEnd, describeFixture, DEFAULT_TIGHTNESS, endsOf,
+  connectFixture, defaultPort, DEFAULT_TIGHTNESS, endsOf,
   fixtureFootprint, fixturePorts, fixtureSize, linksTo, pieceOf, resolveEnd, setEnd, Stunts, stuntPieces,
   STUNT_STYLES, validateStunts,
   type Pose, type StuntDoc, type StuntEnd, type StuntFixture, type StuntPort,
@@ -87,7 +90,11 @@ export class StuntMode {
   private lastYaw = 0
   private gizmo: TransformControls | null = null
   private gizmoMode: 'translate' | 'rotate' = 'translate'
-  private dragging = false
+  private gizmoHalf = 10
+  /** Once a frame, so the handles fit the piece at any distance. */
+  fitHandles(): void { fitHandles(this.gizmo, this.gizmoHalf) }
+  /** a handle is being pulled: the edit is not finished until it is let go */
+  dragging = false
   /**
    * True from the moment a press lands on a gizmo handle until it is released.
    *
@@ -216,7 +223,8 @@ export class StuntMode {
      */
     this.anchor.rotation.set(0, (f.yaw_deg * Math.PI) / 180, 0)
     const { w, h } = fixtureSize(f)
-    g.setSize(Math.max(0.6, Math.min(3, 240 / Math.max(20, Math.max(w, h)))))
+    this.gizmoHalf = Math.max(w, h) / 2
+    this.fitHandles()
     g.setMode(this.gizmoMode)
     g.showX = this.gizmoMode === 'translate'
     g.showZ = this.gizmoMode === 'translate'
@@ -241,10 +249,18 @@ export class StuntMode {
     this.slug = slug
     this.h = h
     this.site = site
-    this.doc = await loadStunts(slug)
-    this.dirty = false
+    this.doc = { version: 1, fixtures: [] } // never the last world's, whatever happens to the read
     this.selected = null
+    this.restore(await loadStunts(slug))
+    this.dirty = false
+  }
+
+  /** Show this document instead: what was read, or a step undone. */
+  restore(doc: StuntDoc) {
+    this.doc = doc
+    if (!doc.fixtures.some((f) => f.id === this.selected)) this.selected = null
     this.arming = null
+    this.linking = null
     this.rebuild()
     this.applyRoadSkip()
   }
@@ -695,7 +711,11 @@ export class StuntMode {
 
   click(pt: { x: number; y: number } | null) {
     // a pick in progress owns the click: you are answering a question, not selecting
-    if (this.linking && pt && this.takeLink(pt)) return
+    if (this.linking) {
+      // a miss keeps waiting: throwing the question away for a click beside the road is no answer
+      if (pt && !this.takeLink(pt)) toast(this.linking.what === 'road' ? 'No road there. Click on a road.' : 'No other piece there. Click on one.', 'warn')
+      return
+    }
     if (this.arming && pt) {
       this.placeAt(pt)
       return
@@ -787,25 +807,28 @@ export class StuntMode {
   }
 
   key(e: KeyboardEvent): boolean {
-    if (e.key === 'g' && this.selected) {
-      this.setGizmoMode(this.gizmoMode === 'translate' ? 'rotate' : 'translate')
-      return true
-    }
     if (e.key === 'Escape' && this.linking) { this.link(this.linking.which, null); return true }
     if (e.key === 'Escape' && this.arming) { this.arm(null); return true }
-    if ((e.key === 'Delete' || e.key === 'Backspace') && this.selected) { this.remove(this.selected); return true }
-    // Z and X turn it; Q and E fly the camera. See the note in `place.ts`.
-    if (this.selected && (e.key === 'z' || e.key === 'x')) {
-      const f = this.doc.fixtures.find((x) => x.id === this.selected)!
-      f.yaw_deg += e.key === 'z' ? 5 : -5
-      this.lastYaw = f.yaw_deg
-      this.dirty = true
-      this.remeshWith(f.id)
-      this.refreshMarks()
-      this.onChange(false)
-      return true
-    }
-    return false
+    const f = this.doc.fixtures.find((x) => x.id === this.selected)
+    if (!f) return false
+    if (e.key === 'Escape') { this.select(null); return true }
+    if (e.key === 'Delete' || e.key === 'Backspace') { this.remove(f.id); return true }
+    const k = e.key.toLowerCase()
+    // G toggles which handles are showing: one key to remember, and R is the camera's
+    if (k === 'g') { this.setGizmoMode(this.gizmoMode === 'translate' ? 'rotate' : 'translate'); return true }
+    if (k !== 'z' && k !== 'x') return false
+    this.edit(f, () => { f.yaw_deg += (k === 'z' ? 1 : -1) * (e.shiftKey ? 45 : 5); this.lastYaw = f.yaw_deg })
+    return true
+  }
+
+  /** Change one and draw everything that hangs off it. */
+  private edit(f: StuntFixture, fn: () => void, structural = false) {
+    fn()
+    this.dirty = true
+    this.remeshWith(f.id)
+    this.applyRoadSkip()
+    this.refreshMarks()
+    this.onChange(structural)
   }
 
   async save(): Promise<string> {
@@ -814,239 +837,145 @@ export class StuntMode {
     // THE WHOLE DOCUMENT AT ONCE, because a fixture joined to another one cannot be checked alone
     const report = validateStunts(this.doc, this.roads, this.links())
     if (report.errors.length) throw new Error(report.errors[0])
-    const bytes = await saveStunts(this.slug, this.doc)
+    await saveStunts(this.slug, this.doc)
     this.dirty = false
     this.onChange()
-    return `saved ${this.doc.fixtures.length} fixtures (${bytes} bytes) to ${this.slug}/stunts.json`
+    return `${this.doc.fixtures.length} stunt${this.doc.fixtures.length === 1 ? '' : 's'}`
   }
 
   /* ---- the panel -------------------------------------------------------------------------------- */
 
   panel(root: HTMLElement, go: (f: StuntFixture) => void) {
     root.replaceChildren()
-    paneTabs(root, [{ id: 'pieces', label: 'Pieces' }, { id: 'placed', label: `Placed (${this.doc.fixtures.length})` }], this.panelTab, (id) => {
+    const label = (id: string | null) => pieceOf(id ?? '')?.label.toLowerCase() ?? 'piece'
+    if (this.linking) {
+      root.append(doing(`Click the ${this.linking.what === 'road' ? 'road' : 'piece'} that the ${this.linking.which === 'entry' ? 'way in comes from' : 'way out goes to'}.`, button({ label: 'Cancel', key: 'Esc', small: true, onClick: () => this.link(this.linking!.which, null) })))
+    } else if (this.arming) {
+      root.append(doing(`Click ${this.snapToRoad ? 'a road' : 'the ground'} to put the ${label(this.arming)} there.`, button({ label: 'Cancel', key: 'Esc', small: true, onClick: () => this.arm(null) })))
+    }
+    paneTabs(root, [{ id: 'pieces', label: 'Add' }, { id: 'placed', label: `Placed (${this.doc.fixtures.length})` }], this.panelTab, (id) => {
       this.panelTab = id as 'pieces' | 'placed'
       this.onChange()
     })
-    if (this.panelTab === 'pieces') {
-      this.piecesTab(root)
-      return
-    }
-    this.placedTab(root, go)
+    if (this.panelTab === 'pieces') this.piecesTab(root)
+    else this.placedTab(root, go)
   }
 
   private piecesTab(root: HTMLElement) {
-    const where = this.snapToRoad ? 'the road' : 'anywhere'
-    root.append(el('p', 'dim', this.linking
-      ? `click the ${this.linking.what === 'road' ? 'road' : 'piece'} you want the ${this.linking.which} joined to — Esc to stop`
-      : this.arming
-        ? `click ${where} to place a ${pieceOf(this.arming)?.label ?? this.arming} — Esc to put it back`
-        : `drag a piece onto ${where}, or pick it and click`))
+    root.append(
+      el('p', 'panel-hint', 'Loops, jumps and banked curves you drive through. Drag one onto the world, or click it and then the place.'),
+      toggle({ label: 'Join it to the road', note: 'It stands on the nearest road, facing along it, with both ends joined. Off, it stands where you click with its ends open.', value: this.snapToRoad, onChange: (on) => { this.snapToRoad = on; this.onChange() } }),
+    )
     const palette = el('div', 'palette')
     for (const def of stuntPieces()) {
-      palette.append(dragChip({
-        mode: 'stunts', id: def.type, label: def.label, title: def.desc,
-        on: this.arming === def.type,
-        onClick: () => this.arm(this.arming === def.type ? null : def.type),
-      }))
+      palette.append(dragChip({ mode: 'stunts', id: def.type, label: def.label, title: def.desc, on: this.arming === def.type, onClick: () => this.arm(this.arming === def.type ? null : def.type) }))
     }
     root.append(palette)
+  }
 
-    const snapRow = el('div', 'row swatches')
-    for (const on of [true, false]) {
-      const b = el('button', this.snapToRoad === on ? 'chip on' : 'chip')
-      b.textContent = on ? 'snap to the road' : 'place it freely'
-      b.title = on
-        ? 'centre it on the nearest road, face it along it, and join both ends to it'
-        : 'put it exactly where you click, with both ends open — then join them up by hand'
-      b.onclick = () => { this.snapToRoad = on; this.onChange() }
-      snapRow.append(b)
-    }
-    root.append(snapRow)
+  private problemsOf(f: StuntFixture): string[] {
+    const r = validateStunts({ version: 1, fixtures: [f] }, this.roads, this.links())
+    return [...r.errors, ...r.warnings]
   }
 
   private placedTab(root: HTMLElement, go: (f: StuntFixture) => void) {
-    const list = el('div', 'list')
-    for (const f of this.doc.fixtures) {
-      const row = el('div', `item${f.id === this.selected ? ' sel' : ''}`)
-      row.append(el('span', 'tag', f.piece), el('span', 'nm', f.name), el('span', 'mono', `${f.yaw_deg.toFixed(0)}°`))
-      row.onclick = () => this.select(f.id)
-      row.ondblclick = () => go(f)
-      list.append(row)
+    if (!this.doc.fixtures.length) {
+      return void root.append(nothingYet({ icon: 'bolt', title: 'No stunts yet', text: 'A loop on the way to work, a jump over the river.', add: 'Add a stunt', onAdd: () => { this.panelTab = 'pieces'; this.onChange() } }))
     }
-    if (!this.doc.fixtures.length) list.append(el('p', 'dim', 'Nothing placed yet.'))
-    root.append(list)
+    root.append(thingList({
+      items: this.doc.fixtures.map((f) => {
+        const { w, h } = fixtureSize(f)
+        return { id: f.id, name: f.name, sub: `${pieceOf(f.piece)?.label ?? f.piece} · ${w.toFixed(0)} × ${h.toFixed(0)} m`, bad: pieceOf(f.piece) ? null : 'This version of the game does not have this piece' }
+      }),
+      selected: this.selected,
+      noun: 'stunts',
+      onPick: (id) => this.select(id),
+      onGo: (id) => { const f = this.doc.fixtures.find((x) => x.id === id); if (f) go(f) },
+      detail: (id) => this.detail(this.doc.fixtures.find((x) => x.id === id)!),
+    }))
+  }
 
-    const f = this.doc.fixtures.find((x) => x.id === this.selected)
-    if (!f) return
-
+  private detail(f: StuntFixture): HTMLElement {
     const det = el('div', 'detail')
-    const chainName = this.site?.chains().find((c) => c.index === (f.chain ?? 0))?.name ?? 'spine'
-    det.append(el('h2', '', `${f.id} · ${describeFixture(f)}`))
-    det.append(el('p', 'dim', `on ${chainName}`))
-
-    /*
-     * REMOVE AND TURN ROUND, as buttons.
-     *
-     * Rich, 2026-09-29: *"doesn't seem to be a way to delete stunts after you place them"*. Delete
-     * and Backspace worked, and that is not the same as there being a way: a key nobody is told
-     * about, on a screen with no control that mentions removing anything, is not discoverable, and
-     * the first fixture anybody places is the one they want to take back.
-     *
-     * "Turn it round" is beside it because a fixture facing backwards is the single most likely
-     * thing to be wrong with one, and a hundred and eighty degrees is a tedious drag.
-     */
-    /*
-     * WHICH HANDLES ARE SHOWING, as two buttons. The gizmo has always been draggable and nothing on
-     * screen said which mode it was in, which is how a rotate ring nobody could find stayed unfound.
-     */
-    const handles = el('div', 'row')
-    for (const [m, label] of [['translate', 'move'], ['rotate', 'turn']] as const) {
-      const btn = el('button', this.gizmoModeNow === m ? 'on' : '')
-      btn.textContent = `${label} (G)`
-      btn.onclick = () => this.setGizmoMode(m)
-      handles.append(btn)
+    det.append(nameField(f.name, (v) => { f.name = v; this.dirty = true; this.onChange(false) }))
+    const wrong = this.problemsOf(f)
+    if (wrong.length) {
+      const text = el('div')
+      for (const w of wrong) text.append(el('p', '', w))
+      det.append(callout(text, 'warn'))
     }
-    handles.append(el('span', 'dim', 'drag the handles; hold shift for fine. The white ball slides it along the road'))
-    det.append(handles)
+    det.append(
+      segmented<'translate' | 'rotate'>({ label: 'What the handles do', value: this.gizmoModeNow, options: [{ value: 'translate', label: 'Move', key: 'G' }, { value: 'rotate', label: 'Turn', key: 'G' }], onChange: (m) => this.setGizmoMode(m) }),
+      el('p', 'panel-hint', 'Drag the handles in the world; hold Shift for small steps. The white ball slides it along the road, the orange ones move where it joins.'),
+      pair(
+        numberField({ label: 'East (m)', value: f.at[0], step: 0.5, onSet: (v) => this.edit(f, () => { f.at = [v!, f.at[1]] }) }),
+        numberField({ label: 'North (m)', value: f.at[1], step: 0.5, onSet: (v) => this.edit(f, () => { f.at = [f.at[0], v!] }) }),
+      ),
+      pair(
+        numberField({ label: 'Faces (°)', value: toCompass(f.yaw_deg), step: 5, onSet: (v) => this.edit(f, () => { f.yaw_deg = fromCompass(v!); this.lastYaw = f.yaw_deg }) }),
+        numberField({ label: 'Above ground (m)', value: f.lift_m ?? 0, step: 0.5, min: 0, max: 30, onSet: (v) => this.edit(f, () => { f.lift_m = v! }) }),
+      ),
+    )
+    const around = el('div', 'panel-actions')
+    around.append(
+      button({ label: 'Turn round', icon: 'arrow-path', small: true, title: 'Face the other way: the usual cure when the way in doubles back', onClick: () => this.edit(f, () => { f.yaw_deg = ((f.yaw_deg + 360) % 360) - 180; this.lastYaw = f.yaw_deg }, true) }),
+      button({ label: 'Swap the ends', small: true, title: 'Drive it the other way', onClick: () => this.edit(f, () => { const e = endsOf(f); setEnd(f, 'entry', e.exit); setEnd(f, 'exit', e.entry) }, true) }),
+    )
+    det.append(around)
 
-    const tools = el('div', 'row')
-    const flip = el('button')
-    flip.textContent = 'turn it round'
-    flip.title = 'rotate 180° — the usual fix when the approach doubles back'
-    flip.onclick = () => {
-      f.yaw_deg = ((f.yaw_deg + 360) % 360) - 180
-      this.lastYaw = f.yaw_deg
-      this.dirty = true
-      this.remeshWith(f.id)
-      this.applyRoadSkip()
-      this.refreshMarks()
-      this.onChange()
-    }
-    const swap = el('button')
-    swap.textContent = 'swap the ends'
-    swap.title = 'drive it the other way: the entry becomes the exit'
-    swap.onclick = () => {
-      // WHOLE ENDS, whatever they are joined to: a piece can now be turned round mid-track
-      const e = endsOf(f)
-      setEnd(f, 'entry', e.exit)
-      setEnd(f, 'exit', e.entry)
-      this.dirty = true
-      this.remeshWith(f.id)
-      this.refreshMarks()
-      this.onChange()
-    }
-    const del = el('button', 'danger')
-    del.textContent = 'remove'
-    del.title = 'Delete also does this'
-    del.onclick = () => this.remove(f.id)
-    tools.append(flip, swap, del)
-    det.append(tools)
-
-    const name = document.createElement('input')
-    name.type = 'text'
-    name.value = f.name
-    name.oninput = () => {
-      f.name = name.value
-      this.dirty = true
-      for (const row of list.querySelectorAll('.item.sel .nm')) row.textContent = name.value
-      this.onChange(false)
-    }
-    det.append(name)
-
-    const live = (apply: () => void) => {
-      apply()
-      this.dirty = true
-      this.remeshWith(f.id)
-      this.refreshMarks()
-      this.onChange(false)
-    }
-    /*
-     * SURFACING. Rich, 2026-09-29: *"It would be great if they could texture the same as our roads
-     * in the game, with the option to use the stuntin' styles with the red and white rumble strips
-     * on the outsides."* On a loop the kerbs are not decoration — upside down they are the only
-     * thing telling you where the surface ends.
-     */
-    const styles = el('div', 'row swatches')
-    for (const st of STUNT_STYLES) {
-      const b = el('button', (f.style ?? 'road') === st ? 'chip on' : 'chip')
-      b.textContent = st === 'road' ? 'road tarmac' : 'stuntin’ kerbs'
-      b.title = st === 'road'
-        ? 'the same surface as the road it replaces'
-        : 'red and white down both edges, the way the arcade games draw a loop'
-      b.onclick = () => {
-        f.style = st
-        this.dirty = true
-        this.remesh(f.id)
-        this.onChange()
-      }
-      styles.append(b)
-    }
-    det.append(el('h3', '', 'Surface'))
-    det.append(styles)
-
-    det.append(slider('heading °', f.yaw_deg, -180, 180, 1, f.yaw_deg, 'which way it is entered — Z and X nudge it', (v) => live(() => { f.yaw_deg = v })))
-    det.append(slider('lift m', f.lift_m ?? 0, 0, 30, 0.5, 0, 'float it above the road', (v) => live(() => { f.lift_m = v })))
-    det.append(slider('approach tightness', f.tightness ?? DEFAULT_TIGHTNESS, 0.25, 2, 0.05, DEFAULT_TIGHTNESS,
-      'small is a direct curve, large is a long sweep', (v) => live(() => { f.tightness = v })))
-
-    /*
-     * THE TWO ENDS, each with the three things it can be.
-     *
-     * Rich: *"then click waypoints to add them back to a section of road — or not have them link to
-     * roads at all"*. So an end is a small state machine whose state you can read: what it is joined
-     * to now, and one button for each other thing it could be joined to. The station stays a slider
-     * as well, because nudging where a loop rejoins the tarmac by ten metres is a real thing to want
-     * and dragging a handle that is a kilometre away is not how you do it.
-     */
-    det.append(el('h3', '', 'Ends'))
     const ends = endsOf(f)
     for (const which of ['entry', 'exit'] as const) {
       const end: StuntEnd = ends[which]
-      const block = el('div', 'field')
-      block.append(el('label', '', which === 'entry' ? 'comes in from' : 'goes out to'))
-      block.append(el('p', 'dim', describeEnd(end, which)))
-      const row = el('div', 'row swatches')
+      const g = group(which === 'entry' ? 'The way in' : 'The way out')
+      const body = bodyOf(g)
+      body.append(readout('Joined to', this.endName(end), false))
+      const row = el('div', 'panel-actions')
       const pick = (what: 'road' | 'fixture') => {
         const armed = this.linking?.which === which && this.linking.what === what
-        const b = el('button', armed ? 'chip on' : 'chip')
-        b.textContent = what === 'road' ? 'join it to a road…' : 'join it to a piece…'
-        b.title = what === 'road'
-          ? 'then click the tarmac: the curve leaves along the road’s own tangent'
-          : 'then click another fixture: the two are joined by the same kind of curve'
-        b.onclick = () => this.link(which, armed ? null : what)
+        const b = button({ label: what === 'road' ? 'Choose a road' : 'Choose a piece', small: true, title: 'Then click it in the world', onClick: () => this.link(which, armed ? null : what) })
+        b.classList.toggle('on', armed)
         return b
       }
       row.append(pick('road'), pick('fixture'))
-      if (end.kind !== 'none') {
-        const off = el('button', 'chip')
-        off.textContent = 'leave it open'
-        off.title = 'the piece stays where it is; only the curve goes'
-        off.onclick = () => this.unlink(which)
-        row.append(off)
-      }
-      block.append(row)
-      det.append(block)
+      if (end.kind !== 'none') row.append(button({ label: 'Leave it open', small: true, title: 'The piece stays; the road to it goes', onClick: () => this.unlink(which) }))
+      body.append(row)
       if (end.kind === 'road') {
         const chain = end.chain ?? 0
         const len = this.site?.chains().find((c) => c.index === chain)?.length_m ?? 0
         if (len) {
-          det.append(slider(`${which} at m`, end.s, 0, len, 5, end.s,
-            which === 'entry' ? 'where it leaves the road' : 'where it rejoins it',
-            (v) => live(() => { setEnd(f, which, { kind: 'road', chain, s: v }) })))
+          body.append(slider(which === 'entry' ? 'Leaves the road at' : 'Joins it again at', end.s, 0, len, 5, end.s, 'How far along that road',
+            (v) => this.edit(f, () => setEnd(f, which, { kind: 'road', chain, s: v })), { unit: 'm' }))
         }
       }
+      det.append(g)
     }
 
-    /*
-     * WHAT IS WRONG WITH IT, in the panel rather than in the console. The one that matters is a
-     * fixture facing the wrong way: the footprint is on the road, the curves are curves, and the
-     * only symptom is that it cannot be driven.
-     */
-    const report = validateStunts({ version: 1, fixtures: [f] }, this.roads, this.links())
-    for (const e of report.errors) det.append(el('div', 'field-error', e))
-    // drivability problems are warnings — they do not stop a save, and "turn it round" fixes most
-    for (const w of report.warnings) det.append(el('div', 'field-error', w))
-    root.append(det)
+    const style = group('Shape and surface', { collapsed: true })
+    bodyOf(style).append(
+      slider('Curve of the joins', f.tightness ?? DEFAULT_TIGHTNESS, 0.25, 2, 0.05, DEFAULT_TIGHTNESS, 'Low goes straight to it, high sweeps round', (v) => this.edit(f, () => { f.tightness = v })),
+      segmented({ label: 'Surface', value: f.style ?? 'road', options: STUNT_STYLES.map((st) => ({ value: st, label: st === 'road' ? 'Like the road' : 'Red and white edges' })), onChange: (st) => this.edit(f, () => { f.style = st }, true) }),
+    )
+    det.append(style, thingActions({ what: 'stunt', onCopy: () => this.copy(f), onRemove: () => this.remove(f.id) }))
+    return det
+  }
+
+  /** The same piece beside this one, with its ends open: two cannot join the same road there. */
+  private copy(f: StuntFixture) {
+    const id = nextId('sx', this.doc.fixtures.map((x) => x.id))
+    const a = (f.yaw_deg * Math.PI) / 180, off = fixtureSize(f).h + 10
+    const twin: StuntFixture = { ...structuredClone(f), id, at: [f.at[0] - Math.sin(a) * off, f.at[1] + Math.cos(a) * off] }
+    setEnd(twin, 'entry', { kind: 'none' })
+    setEnd(twin, 'exit', { kind: 'none' })
+    this.doc.fixtures.push(twin)
+    this.dirty = true
+    this.remesh(id)
+    this.select(id)
+  }
+
+  private endName(end: StuntEnd): string {
+    if (end.kind === 'none') return 'Nothing, it is open'
+    if (end.kind === 'fixture') return this.other(end.id)?.name ?? 'A piece that is gone'
+    const c = this.site?.chains().find((x) => x.index === (end.chain ?? 0))
+    return c?.name && c.name !== 'spine' ? c.name : 'The main road'
   }
 }

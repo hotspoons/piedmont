@@ -14,6 +14,20 @@
 // PURE: the grading and the timing, so a headless test can pin them. trafficlayer.ts owns the
 // bodies and the ECS.
 
+/**
+ * How far a blast is from a car, m: from its BODY, not its middle. Measured to the middle, a missile on the
+ * bumper was 2.7 m off, under the throw, and the car it had hit swerved and drove on (Rich, 2026-12-25:
+ * "missiles no longer launch cars hilariously into the air consistently"). `yaw` is three's, nose +x at 0;
+ * `y` is where the car stands.
+ */
+export function fromBody(at: { x: number; y: number; z: number }, car: { x: number; y: number; z: number; yaw: number; halfL: number; halfW: number; height: number }): number {
+  const c = Math.cos(car.yaw), s = Math.sin(car.yaw), x = at.x - car.x, z = at.z - car.z
+  const out = (v: number, half: number) => Math.max(0, Math.abs(v) - half)
+  return Math.hypot(out(x * c - z * s, car.halfL), out(x * s + z * c, car.halfW), Math.max(0, at.y - car.y - car.height, car.y - at.y))
+}
+/** the share of a blast's centre from which a car is thrown and not just rocked: a near miss still throws it */
+export const BLAST_THROW = 0.55
+
 export type HitClass = 'nudge' | 'shunt' | 'wreck'
 
 export interface ContactKnobs {

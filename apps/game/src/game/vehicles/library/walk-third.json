@@ -1,0 +1,9 @@
+{
+  "vehicle": 1,
+  "id": "walk-third",
+  "name": "On foot, third person",
+  "note": "the same person, seen from behind",
+  "extends": "walk",
+  "order": 140,
+  "camera": { "first": false }
+}

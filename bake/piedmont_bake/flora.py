@@ -47,11 +47,11 @@ from pathlib import Path
 
 import numpy as np
 import rasterio
-import requests
 from rasterio.features import rasterize
 from rasterio.io import MemoryFile
 from shapely.geometry import LineString, Polygon
 
+from . import net
 from . import write_atomic
 from .geo import Frame
 
@@ -76,8 +76,7 @@ DAYMET_YEARS = (2014, 2023)  # a ten-year normal; Daymet's single-pixel API is h
 
 RES = 30.0  # every source here is a 30 m product; the grid is theirs, not ours
 
-session = requests.Session()
-session.headers["User-Agent"] = "piedmont (github.com/hotspoons)"
+session = net.new_session()
 
 
 def _get(url: str, params: dict | None, cache: Path, suffix: str, tries: int = 5, timeout: int = 180) -> bytes:

@@ -19,10 +19,10 @@ import { WebSocket } from 'ws'
 import { McpBridge, documentsChanged } from './mcpbridge.mjs'
 
 /** A server with the bridge attached, on a port the OS picks. */
-async function harness({ auth = null } = {}) {
+async function harness() {
   const server = http.createServer((_req, res) => res.end('ok'))
   const bridge = new McpBridge({ log: { log() {} } })
-  bridge.attach(server, { auth })
+  bridge.attach(server)
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
   const port = server.address().port
   return {
@@ -121,30 +121,6 @@ test('a page that disconnects mid-call fails that call at once', async () => {
   // Without the close handler this would sit for the full 30s and report a timeout, which reads
   // as "the tool is slow" rather than "the editor went away".
   await assert.rejects(() => inflight, /disconnected/)
-  await h.close()
-})
-
-test('the socket enforces the token', async () => {
-  const auth = {
-    required: true,
-    check: (_req, url) => (url.searchParams.get('access_token') === 'right' ? { ok: true } : { ok: false, why: 'nope' }),
-  }
-  const h = await harness({ auth })
-
-  const refused = new WebSocket(`${h.url}?access_token=wrong`)
-  const code = await new Promise((resolve) => {
-    refused.on('error', () => resolve('error'))
-    refused.on('close', () => resolve('closed'))
-    refused.on('open', () => resolve('OPENED'))
-  })
-  assert.notEqual(code, 'OPENED', 'a wrong token must not open the socket')
-  assert.equal(h.bridge.attached, 0)
-
-  const allowed = fakePage(`${h.url}?access_token=right`, TOOLS, { shell_exec: () => ({ ok: true }) })
-  await allowed.ready
-  assert.ok(await waitFor(() => h.bridge.attached === 1), 'the right token attaches')
-
-  allowed.ws.close()
   await h.close()
 })
 

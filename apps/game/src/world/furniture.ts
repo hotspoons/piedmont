@@ -24,12 +24,19 @@
 // The geometry faces −Z, because the repo renders a placement bearing as `rotation.y =
 // -(yaw_deg · π / 180)` (placements.ts), and under that a model's −Z is what ends up pointing
 // along the bearing.
+import { behindKerb } from './walks'
 import * as THREE from 'three'
-import { makeRetroreflective, retro } from '../visuals/retro'
+import { upkeep } from '../visuals/upkeep'
+import { signName, wrongWay } from './streetfacts'
+import { SignArt, signMaterial, signMetal } from '../visuals/signface'
+import * as S from './signs'
 import type { Manifest } from './site'
+import { hash01 } from '../visuals/pavement'
+import { FLAG } from '../visuals/flags'
+import { Pour } from './pour'
 import * as T from '../tuning'
 import { BoundsIndex } from './strip'
-import { buildTrailsAndRail, trailKind, type TrailRun } from './trail'
+import { buildTrailsAndRail, offBridge, ontoBridge, trailKind, type TrailRun } from './trail'
 
 const toWorld = (x: number, y: number) => new THREE.Vector3(x, 0, -y)
 
@@ -143,12 +150,24 @@ class Chunked {
       geo.setAttribute('color', new THREE.Float32BufferAttribute(c.col, 3))
       geo.setIndex(c.idx)
       geo.computeVertexNormals()
+      // A corner whose faces cancel gets a normal of no length; normalised in the shader that is NaN,
+      // and the light bounced on screen carried one such pixel of kerb over the whole frame (K Street
+      // in DC went black, sky and all).
+      const nn = geo.getAttribute('normal')
+      for (let k = 0; k < nn.count; k++) if (nn.getX(k) === 0 && nn.getY(k) === 0 && nn.getZ(k) === 0) nn.setY(k, 1)
       geo.computeBoundingSphere()
       const mesh = new THREE.Mesh(geo, material)
       mesh.name = `${name}:${i++}`
       group.add(mesh)
     }
   }
+}
+
+/** What a walk is laid in: the OSM tag, else broom-finished concrete. */
+export function walkKind(surface: string | null | undefined): number {
+  if (/brick|paving_stones|sett/.test(surface ?? '')) return FLAG.brick
+  if (/concrete:plates|stone|tiles/.test(surface ?? '')) return FLAG.city
+  return FLAG.walk
 }
 
 /** Merge a list of geometries, keeping position, normal and colour. */
@@ -196,7 +215,8 @@ function tint(g: THREE.BufferGeometry, hex: number): THREE.BufferGeometry {
 }
 
 /**
- * One signal head: a dark housing with three lenses on its −Z face.
+ * One signal head: three sections in a dark housing on a black backplate with its reflective yellow
+ * edge (MUTCD 4D.12), a tunnel visor over each lens.
  *
  * The lenses are flat discs rather than spheres on purpose. A head is 0.3 m of plastic seen from
  * fifty metres; what the eye reads is three circles in a row on a dark rectangle, and a sphere
@@ -204,21 +224,40 @@ function tint(g: THREE.BufferGeometry, hex: number): THREE.BufferGeometry {
  */
 function headGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = []
-  const housing = new THREE.BoxGeometry(0.36, 1.0, 0.3)
-  parts.push(tint(housing, 0x23282c))
-  const visor = new THREE.BoxGeometry(0.4, 0.06, 0.12)
-  visor.translate(0, 0.52, -0.12)
-  parts.push(tint(visor, 0x1a1e21))
+  const block = (w: number, h: number, d: number, y: number, z: number, hex: number) => {
+    const g = new THREE.BoxGeometry(w, h, d)
+    g.translate(0, y, z)
+    parts.push(tint(g, hex))
+  }
+  block(0.66, 1.36, 0.012, 0, -0.02, 0x121314)
+  // the tape is on the front only: from behind a head is black
+  for (const y of [-0.655, 0.655]) block(0.66, 0.05, 0.004, y, -0.029, 0xd8a800)
+  for (const x of [-0.305, 0.305]) { const g = new THREE.BoxGeometry(0.05, 1.26, 0.004); g.translate(x, 0, -0.029); parts.push(tint(g, 0xd8a800)) }
   const LENS = [
-    { y: 0.3, hex: 0x5a1a16 }, // unlit red: the colour a dark lens actually is, not a bright one
-    { y: 0.0, hex: 0x5c4a16 },
-    { y: -0.3, hex: 0x16401f },
+    { y: SIGNAL_LENS_Y[0], hex: 0x5a1a16 }, // unlit red: the colour a dark lens actually is, not a bright one
+    { y: SIGNAL_LENS_Y[1], hex: 0x5c4a16 },
+    { y: SIGNAL_LENS_Y[2], hex: 0x16401f },
   ]
   for (const l of LENS) {
-    const lens = new THREE.CircleGeometry(0.12, 12)
+    block(0.32, 0.29, 0.26, l.y, -0.02, 0x191b1d)
+    const lens = new THREE.CircleGeometry(0.12, 16)
     lens.rotateY(Math.PI) // face −Z
     lens.translate(0, l.y, -0.152)
     parts.push(tint(lens, l.hex))
+    // the tunnel: three quarters of a tube, open below, seen from inside as well as out
+    for (const r of [0.138, 0.134]) {
+      const v = new THREE.CylinderGeometry(r, r, 0.22, 14, 1, true, -Math.PI * 0.78, Math.PI * 1.56)
+      v.rotateX(Math.PI / 2)
+      v.rotateZ(Math.PI)
+      if (r < 0.138) { // the inside wall
+        const ix = v.index!
+        for (let i = 0; i < ix.count; i += 3) { const t = ix.getX(i); ix.setX(i, ix.getX(i + 1)); ix.setX(i + 1, t) }
+        const n = v.getAttribute('normal')
+        for (let i = 0; i < n.count; i++) n.setXYZ(i, -n.getX(i), -n.getY(i), -n.getZ(i))
+      }
+      v.translate(0, l.y, -0.26)
+      parts.push(tint(v, 0x121314))
+    }
   }
   return merge(parts)
 }
@@ -235,21 +274,21 @@ function headGeometry(): THREE.BufferGeometry {
 function mastGeometry(lanes: number, arm: number, side: number): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = []
   const H = T.FURNITURE_SIGNAL_HEIGHT
-  const pole = new THREE.CylinderGeometry(0.11, 0.15, H, 8)
+  const pole = new THREE.CylinderGeometry(0.11, 0.16, H, 14)
   pole.translate(0, H / 2, 0)
-  parts.push(tint(pole, 0x4c5358))
+  parts.push(tint(pole, 0x8b8f91))
   const base = new THREE.CylinderGeometry(0.26, 0.3, 0.35, 8)
   base.translate(0, 0.17, 0)
   parts.push(tint(base, 0x9a9a95))
   // the arm: a shallow taper out over the road, with a brace back to the pole
-  const armGeo = new THREE.CylinderGeometry(0.06, 0.1, arm, 6)
+  const armGeo = new THREE.CylinderGeometry(side > 0 ? 0.055 : 0.1, side > 0 ? 0.1 : 0.055, arm, 12)
   armGeo.rotateZ(-Math.PI / 2)
   armGeo.translate((side * arm) / 2, H - 0.25, 0)
-  parts.push(tint(armGeo, 0x4c5358))
+  parts.push(tint(armGeo, 0x8b8f91))
   const brace = new THREE.CylinderGeometry(0.04, 0.04, Math.hypot(arm * 0.55, 1.3), 5)
   brace.rotateZ(-side * Math.atan2(arm * 0.55, 1.3))
   brace.translate(side * arm * 0.27, H - 0.9, 0)
-  parts.push(tint(brace, 0x4c5358))
+  parts.push(tint(brace, 0x8b8f91))
   // a head per lane, hung under the arm and spread across it
   const head = headGeometry()
   const n = Math.max(1, Math.min(lanes, 6))
@@ -287,57 +326,6 @@ export function boomSignAt(mx: number, my: number, junctions: BoomJunction[], sn
   return false
 }
 
-/** The panel body: highway green, hung under the arm at 55 % of its reach, facing −Z like the heads. */
-function boomPanelGeometry(side: number, arm: number, w: number, h: number): THREE.BufferGeometry {
-  const body = new THREE.BoxGeometry(w, h, 0.07)
-  body.translate(side * arm * 0.55, T.FURNITURE_SIGNAL_HEIGHT - T.FURNITURE_BOOM_DROP - h / 2, 0)
-  return tint(body, 0x0f5132)
-}
-
-let boomTexture: THREE.CanvasTexture | null = null
-/** A generic lane-assignment legend (the MUTCD R3-8 family): white plate, black border and arrow. */
-function boomPanelTexture(): THREE.CanvasTexture {
-  if (boomTexture) return boomTexture
-  const W = 256
-  const H = 96
-  const cv = document.createElement('canvas')
-  cv.width = W
-  cv.height = H
-  const ctx = cv.getContext('2d')!
-  ctx.fillStyle = '#f4f4f0'
-  ctx.fillRect(0, 0, W, H)
-  ctx.strokeStyle = '#141414'
-  ctx.lineWidth = 8
-  ctx.strokeRect(5, 5, W - 10, H - 10)
-  ctx.fillStyle = '#141414'
-  ctx.beginPath()
-  ctx.moveTo(W / 2, 16)
-  ctx.lineTo(W / 2 + 22, 40)
-  ctx.lineTo(W / 2 + 9, 40)
-  ctx.lineTo(W / 2 + 9, 80)
-  ctx.lineTo(W / 2 - 9, 80)
-  ctx.lineTo(W / 2 - 9, 40)
-  ctx.lineTo(W / 2 - 22, 40)
-  ctx.closePath()
-  ctx.fill()
-  const tex = new THREE.CanvasTexture(cv)
-  tex.colorSpace = THREE.SRGBColorSpace
-  tex.anisotropy = 4
-  boomTexture = tex
-  return tex
-}
-
-/** The painted face of a boom panel, in front of the body. */
-function boomPanelFace(side: number, arm: number, w: number, h: number): { geometry: THREE.BufferGeometry; material: THREE.MeshStandardMaterial } {
-  const g = new THREE.PlaneGeometry(w - 0.08, h - 0.08)
-  g.rotateY(Math.PI)
-  g.translate(side * arm * 0.55, T.FURNITURE_SIGNAL_HEIGHT - T.FURNITURE_BOOM_DROP - h / 2, -0.045)
-  const material = new THREE.MeshStandardMaterial({ map: boomPanelTexture(), roughness: 0.5, metalness: 0.05 })
-  makeRetroreflective(material, retro.uniforms, 1)
-  retro.add(material, 'sign')
-  return { geometry: g, material }
-}
-
 /**
  * The post and the back plate of a sign; the legend is a separate textured face (`signFace`),
  * because the post is vertex-coloured metal and the face is a painted picture, and one instanced
@@ -346,178 +334,21 @@ function boomPanelFace(side: number, arm: number, w: number, h: number): { geome
 type SignKind = 'stop' | 'give_way' | 'school' | 'school_end' | 'exit'
 const SIGN_KINDS: SignKind[] = ['stop', 'give_way', 'school', 'school_end', 'exit']
 
-function signPostGeometry(kind: SignKind): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = []
-  const H = T.FURNITURE_SIGN_HEIGHT
-  const post = new THREE.CylinderGeometry(0.035, 0.035, H, 5)
-  post.translate(0, H / 2, 0)
-  parts.push(tint(post, 0x6e6e68))
-  // the back, so it is not a hole when you drive past it. Same outline as the face.
-  const back = signOutline(kind)
-  back.translate(0, H - 0.05, 0.02)
-  parts.push(tint(back, 0x8e8e88))
-  return merge(parts)
-}
-
-/**
- * The outline of a sign, EDGE UP. `CircleGeometry(r, 8)` starts its first vertex at θ = 0, on the
- * +X axis, which puts a CORNER at the top and every edge 22.5° off the horizontal — Rich: "stop
- * signs are mounted like 22.5 degrees off" (2026-09-26). thetaStart = π/8 rotates the polygon half
- * a step so a flat edge is on top, which is how an octagon is hung.
- */
-function signOutline(kind: SignKind): THREE.BufferGeometry {
-  // MUTCD: a 30" STOP is 0.76 m across the flats (circumradius 0.41); FURNITURE_SIGN_SCALE is Rich's
-  // "about twice as big as they are in the renderings" (2026-09-26) on top of that
-  const S = T.FURNITURE_SIGN_SCALE
-  let g: THREE.BufferGeometry
-  if (kind === 'stop') g = new THREE.CircleGeometry(0.41 * S, 8, Math.PI / 8)
-  else if (kind === 'give_way') g = new THREE.CircleGeometry(0.45 * S, 3, -Math.PI / 2)
-  // a school sign is a DIAMOND: a square on its corner, vertex up (MUTCD S1-1's silhouette)
-  else if (kind === 'school') g = new THREE.CircleGeometry(0.42 * S, 4, Math.PI / 2)
-  // END SCHOOL ZONE is a wide plate, not a polygon (MUTCD S4-3 family)
-  else if (kind === 'school_end') g = new THREE.PlaneGeometry(1.25 * S, 0.42 * S)
-  // an exit sign is a wide green guide sign (MUTCD E-series)
-  else g = new THREE.PlaneGeometry(2.0 * S, 0.7 * S)
-  g.rotateY(Math.PI) // face −Z, the way every head here faces
-  return g
-}
-
-/** The painted face, its texture drawn once and shared by every sign of that kind on the site. */
-function signFace(kind: SignKind, label?: string): { geometry: THREE.BufferGeometry; material: THREE.MeshStandardMaterial } {
-  const geometry = signOutline(kind)
-  geometry.translate(0, T.FURNITURE_SIGN_HEIGHT - 0.05, -0.04)
-  // a regulatory sign is prismatic sheeting: by day a painted plate, at night the brightest thing
-  // on the road because it throws your own headlights straight back at you (retro.ts)
-  const material = new THREE.MeshStandardMaterial({ map: signTexture(kind, label), roughness: 0.55, metalness: 0.05 })
-  makeRetroreflective(material, retro.uniforms, 1)
-  retro.add(material, 'sign')
-  return { geometry, material }
-}
-
-const signTextures = new Map<string, THREE.CanvasTexture>()
-/**
- * The legend as a canvas: MUTCD R1-1 for stop — red field, white border, white STOP — and R1-2
- * for give way. `CircleGeometry`'s UVs map the polygon's bounding square to 0..1, so the picture
- * is drawn on a square and the geometry clips it to the outline; the border is drawn as its own
- * inset polygon so it is white in the texture, not a rim the geometry happens to leave.
- */
-function signTexture(kind: SignKind, label?: string): THREE.CanvasTexture {
-  const cacheKey = kind + '|' + (label ?? '')
-  const had = signTextures.get(cacheKey)
-  if (had) return had
-  // the plates are wide; the canvas matches its aspect so the legend is not squashed
-  const S = 256
-  const W = kind === 'school_end' ? 320 : kind === 'exit' ? 384 : S
-  const H = kind === 'school_end' ? 100 : kind === 'exit' ? 134 : S
-  const cv = document.createElement('canvas')
-  cv.width = W
-  cv.height = H
-  const ctx = cv.getContext('2d')!
-  const poly = (n: number, r: number, start: number) => {
-    ctx.beginPath()
-    for (let i = 0; i < n; i++) {
-      const a = start + (i / n) * Math.PI * 2
-      const x = W / 2 + Math.cos(a) * r, y = H / 2 - Math.sin(a) * r
-      if (i === 0) ctx.moveTo(x, y)
-      else ctx.lineTo(x, y)
-    }
-    ctx.closePath()
-  }
-  if (kind === 'stop') {
-    // white behind everything, then the red field inset — the ring between them is the border
-    ctx.fillStyle = '#ffffff'
-    ctx.fillRect(0, 0, S, S)
-    poly(8, S / 2 - 14, Math.PI / 8)
-    ctx.fillStyle = '#b8261f'
-    ctx.fill()
-    ctx.fillStyle = '#ffffff'
-    // R1-1 proportions: the legend is about 60 % of the sign's width, with clear red either side
-    // — "stop signs and street signs need a little padding around the text" (Rich, 2026-09-26)
-    ctx.font = `bold ${Math.round(S * 0.27)}px "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif`
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText('STOP', S / 2, S / 2 + 4)
-  } else if (kind === 'give_way') {
-    // give way: white triangle, red border, point down. The geometry's UV square is the triangle's
-    // bounding box, so the drawing uses the same start angle the outline does.
-    ctx.fillStyle = '#c62828'
-    ctx.fillRect(0, 0, S, S)
-    poly(3, S / 2 - 22, -Math.PI / 2)
-    ctx.fillStyle = '#ffffff'
-    ctx.fill()
-    ctx.fillStyle = '#c62828'
-    ctx.font = `bold ${Math.round(S * 0.11)}px "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif`
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText('YIELD', S / 2, S / 2 - 22)
-  } else if (kind === 'school') {
-    // S1-1: a black-bordered DIAMOND on fluorescent yellow-green — #c7ea46, not ordinary warning
-    // yellow, which is the whole tell that this is a school sign and not a curve warning
-    ctx.fillStyle = '#141414'
-    poly(4, S / 2 - 6, Math.PI / 2)
-    ctx.fill()
-    ctx.fillStyle = '#c7ea46'
-    poly(4, S / 2 - 16, Math.PI / 2)
-    ctx.fill()
-    ctx.fillStyle = '#141414'
-    const person = (cx: number, cy: number, h: number) => {
-      ctx.beginPath()
-      ctx.arc(cx, cy - h * 0.34, h * 0.14, 0, Math.PI * 2)
-      ctx.fill()
-      ctx.beginPath()
-      ctx.moveTo(cx - h * 0.18, cy + h * 0.5)
-      ctx.lineTo(cx - h * 0.09, cy - h * 0.04)
-      ctx.lineTo(cx + h * 0.09, cy - h * 0.04)
-      ctx.lineTo(cx + h * 0.18, cy + h * 0.5)
-      ctx.lineTo(cx + h * 0.05, cy + h * 0.5)
-      ctx.lineTo(cx, cy + h * 0.1)
-      ctx.lineTo(cx - h * 0.05, cy + h * 0.5)
-      ctx.closePath()
-      ctx.fill()
-    }
-    person(S * 0.39, S * 0.66, S * 0.34)
-    person(S * 0.63, S * 0.62, S * 0.42)
-  } else if (kind === 'school_end') {
-    // S4-3: END SCHOOL ZONE, black on white
-    ctx.fillStyle = '#f7f7f2'
-    ctx.fillRect(0, 0, W, H)
-    ctx.strokeStyle = '#141414'
-    ctx.lineWidth = 8
-    ctx.strokeRect(6, 6, W - 12, H - 12)
-    ctx.fillStyle = '#141414'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.font = `bold ${Math.round(H * 0.26)}px "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif`
-    ctx.fillText('END', W / 2, H * 0.26)
-    ctx.fillText('SCHOOL ZONE', W / 2, H * 0.61)
-  } else {
-    // an EXIT guide sign: white on highway green. A short label is the exit number ("EXIT 19A");
-    // a long one is the destination, wrapped to two lines.
-    ctx.fillStyle = '#0f6b3a'
-    ctx.fillRect(0, 0, W, H)
-    ctx.strokeStyle = '#f7f7f2'
-    ctx.lineWidth = 8
-    ctx.strokeRect(6, 6, W - 12, H - 12)
-    ctx.fillStyle = '#f7f7f2'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    const txt = (label ?? '').trim()
-    if (txt.length <= 4) {
-      ctx.font = `bold ${Math.round(H * 0.42)}px "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif`
-      ctx.fillText(`EXIT ${txt}`.trim(), W / 2, H / 2 + 2)
-    } else {
-      const words = txt.split(/\s+/)
-      const mid = Math.ceil(words.length / 2)
-      ctx.font = `bold ${Math.round(H * 0.3)}px "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif`
-      ctx.fillText(words.slice(0, mid).join(' '), W / 2, H * 0.33)
-      ctx.fillText(words.slice(mid).join(' '), W / 2, H * 0.7)
-    }
-  }
-  const tex = new THREE.CanvasTexture(cv)
-  tex.colorSpace = THREE.SRGBColorSpace
-  tex.anisotropy = 4
-  signTextures.set(cacheKey, tex)
-  return tex
+/** the art of one kind, at the origin and facing −Z: the plate on its post, and the sheeting on it (signs.ts) */
+function signArt(kind: SignKind, label?: string): SignArt {
+  const a = new SignArt()
+  const H = T.FURNITURE_SIGN_HEIGHT, k = T.FURNITURE_SIGN_SCALE
+  // FURNITURE_SIGN_SCALE is Rich's "about twice as big as they are in the renderings" (2026-09-26),
+  // asked of the STOP sign; the triangle goes with it and the plates take half of the extra
+  const half = 1 + (k - 1) / 2
+  let top: number
+  if (kind === 'stop') top = H - 0.05 + S.drawStop(a, H - 0.05, k) / 2
+  else if (kind === 'give_way') top = H + S.drawYield(a, H, k * 0.75) * 0.32
+  else if (kind === 'school') top = H + S.drawSchool(a, H, half) / 2
+  else if (kind === 'school_end') top = H + S.drawSchoolEnd(a, H, half) / 2
+  else top = H + S.drawExit(a, H, label ?? '', half) / 2
+  a.post(0, 0, top - 0.04)
+  return a
 }
 
 /**
@@ -546,7 +377,7 @@ export async function buildFurniture(
   const data = manifest.signals
   if (!data) return { group, counts, placed }
 
-  const metal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.25 })
+  const metal = upkeep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.25 }), 'thing')
 
   /**
    * Walk a post sideways off the carriageway.
@@ -639,10 +470,19 @@ export async function buildFurniture(
     for (const a of ix.approaches) if (a.superior) rank = Math.max(rank, a.rank)
     boomJunctions.push({ x: ix.x, y: ix.y, control: ix.control, arms: ix.arms, rank })
   }
-  const boomBuckets = new Map<number, { arm: number; side: number; at: { pos: THREE.Vector3; yaw: number }[] }>()
+  const booms: { pos: THREE.Vector3; yaw: number; arm: number; side: number; name: string }[] = []
+  /** what the street across this mast's own is called */
+  const crossName = (m: { x: number; y: number; road?: string | null; x_id?: string | null }): string | null => {
+    const list = manifest.intersections?.list ?? []
+    const X = list.find((q) => q.id === m.x_id) ?? list.find((q) => q.control === 'signals' && Math.hypot(q.x - m.x, q.y - m.y) < T.FURNITURE_BOOM_SNAP_M)
+    const other = X?.approaches.filter((q) => q.name && q.name !== m.road).sort((p, q) => q.rank - p.rank)[0]?.name
+    return other ? signName(other) : null
+  }
 
+  const nobody = wrongWay(manifest)
   for (const m of data.masts ?? []) {
     await yieldFn?.()
+    if (m.x_id != null && nobody.has(`${m.x_id}:${m.arm}`)) continue
     const lanes = Math.max(1, Math.min(6, Math.round(m.lanes || 2)))
     const arm = Math.max(2.5, (m.arm_m || 4.7) * T.FURNITURE_SIGNAL_ARM_SCALE)
     // the heads face `yaw_deg`; traffic travels the other way; right of travel is where the pole
@@ -709,9 +549,9 @@ export async function buildFurniture(
     // a major junction gets a panel under this boom. Matched on the mast's OWN manifest point
     // (m.x, m.y), before the kerb walk moved it, because the junction is where OSM put the signal.
     if (boomSignAt(m.x, m.y, boomJunctions, T.FURNITURE_BOOM_SNAP_M, T.FURNITURE_BOOM_MIN_RANK, T.FURNITURE_BOOM_MIN_ARMS)) {
-      if (!boomBuckets.has(key)) boomBuckets.set(key, { arm: armLen, side: sign < 0 ? -1 : 1, at: [] })
-      boomBuckets.get(key)!.at.push({ pos: p, yaw: m.yaw_deg })
-      counts.boomSigns++
+      const name = crossName(m)
+      if (name) booms.push({ pos: p, yaw: m.yaw_deg, arm: armLen, side: sign < 0 ? -1 : 1, name })
+      if (name) counts.boomSigns++
     }
   }
   for (const [key, b] of byLanes) {
@@ -728,36 +568,26 @@ export async function buildFurniture(
       mesh.setMatrixAt(i, mat4)
     })
     mesh.instanceMatrix.needsUpdate = true
-    mesh.frustumCulled = false
     mesh.userData.src = b.at.map((a) => a.src)
     mesh.userData.arm = b.arm * b.side
     for (const a of b.at) placed.push({ pos: a.pos, yaw: a.yaw, arm: b.arm, side: b.side, lanes, src: a.src })
     group.add(mesh)
   }
 
-  // The boom panels: one instanced body and one face per (arm, side) bucket, on the masts that
-  // qualified. A no-op when no junction on the site is major enough, which is most of them.
-  for (const [, b] of boomBuckets) {
-    const body = new THREE.InstancedMesh(boomPanelGeometry(b.side, b.arm, T.FURNITURE_BOOM_W, T.FURNITURE_BOOM_H), metal, b.at.length)
-    body.name = 'furniture:boom'
-    const face = boomPanelFace(b.side, b.arm, T.FURNITURE_BOOM_W, T.FURNITURE_BOOM_H)
-    const faces = new THREE.InstancedMesh(face.geometry, face.material, b.at.length)
+  // THE CROSS STREET'S NAME, on the arm over the lanes: read at the stop line across the junction, so
+  // the letters are a foot tall. It stands on the arm, where no head can hide it.
+  if (booms.length) {
+    const art = new SignArt()
+    for (const b of booms) {
+      const w = Math.min(S.boomWidth(b.name), 3.4)
+      const x = b.side * Math.max(w / 2 + 0.3, b.arm * 0.4), ry = -(b.yaw * Math.PI) / 180
+      S.drawBoom(art, b.pos.x + Math.cos(ry) * x, b.pos.y + T.FURNITURE_SIGNAL_HEIGHT - 0.13, b.pos.z - Math.sin(ry) * x, ry, b.name, w)
+    }
+    const body = new THREE.Mesh(art.metalGeometry(), signMetal()), faces = new THREE.Mesh(art.faceGeometry(), signMaterial())
+    // merged, and over the road: neither is anything a car can reach
+    body.name = 'furniture:boom:body:face'
     faces.name = 'furniture:boom:face'
-    const mat4 = new THREE.Matrix4()
-    const q = new THREE.Quaternion()
-    const one = new THREE.Vector3(1, 1, 1)
-    b.at.forEach((a, i) => {
-      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -(a.yaw * Math.PI) / 180)
-      mat4.compose(a.pos, q, one)
-      body.setMatrixAt(i, mat4)
-      faces.setMatrixAt(i, mat4)
-    })
-    body.instanceMatrix.needsUpdate = true
-    faces.instanceMatrix.needsUpdate = true
-    body.frustumCulled = false
-    faces.frustumCulled = false
-    group.add(body)
-    group.add(faces)
+    group.add(body, faces)
   }
 
   // --- stop, give-way, school-zone and exit signs ----------------------------------------------
@@ -797,10 +627,10 @@ export async function buildFurniture(
     // two instanced meshes with the same transforms: the metal (post + back plate) and the
     // painted face. `furniture:sign:<kind>` keeps its name so the probes that count signs and
     // read `userData.src` per instance are unchanged.
-    const face = signFace(kind, label)
-    const mesh = new THREE.InstancedMesh(signPostGeometry(kind), metal, at.length)
+    const art = signArt(kind, label)
+    const mesh = new THREE.InstancedMesh(art.metalGeometry(), signMetal(), at.length)
     mesh.name = `furniture:sign:${kind}`
-    const faces = new THREE.InstancedMesh(face.geometry, face.material, at.length)
+    const faces = new THREE.InstancedMesh(art.faceGeometry(), signMaterial(), at.length)
     faces.name = `furniture:sign:${kind}:face`
     const mat4 = new THREE.Matrix4()
     const q = new THREE.Quaternion()
@@ -813,8 +643,6 @@ export async function buildFurniture(
     })
     mesh.instanceMatrix.needsUpdate = true
     faces.instanceMatrix.needsUpdate = true
-    mesh.frustumCulled = false
-    faces.frustumCulled = false
     // the source record per instance, in instance order — so a probe can ask whether a sign faces
     // the traffic it stops, which is the one thing about a sign that a screenshot cannot show
     mesh.userData.src = at.map((a) => a.src)
@@ -850,10 +678,10 @@ const PROFILE: Record<string, { profile: Profile; colour: number; postEvery: num
       { out: 0.06, y: 0.68 },
       { out: 0, y: 0.76 },
     ],
-    colour: 0x9aa0a4,
+    colour: 0x858a8c,
     postEvery: 2,
     postW: 0.14,
-    postColour: 0x7c8286,
+    postColour: 0x5d5347, // timber, gone grey
   },
   fence: {
     profile: [
@@ -913,6 +741,36 @@ export interface BarrierResult {
   counts: Record<string, { runs: number; metres: number; posts: number }>
 }
 
+/** how far either way a kind of barrier levels out the ground it stands on, metres */
+const LEVELS_OUT: Record<string, number> = { wall: 22, retaining_wall: 14, fence: 5, guard_rail: 5 }
+/**
+ * THE LINE A BARRIER IS BUILT TO. The way has a point every two metres and each stood at the measured ground
+ * under it, so the top of a noise wall went up and down with every hummock. Whoever builds one sets it out to a
+ * line: the ground, levelled over some metres. It leaves the ground by no more than `most`.
+ */
+export function builtLine(pts: readonly { x: number; z: number; y: number }[], reach: number, most: number): number[] {
+  const at = [0]
+  for (let i = 1; i < pts.length; i++) at.push(at[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z))
+  const once = (ys: readonly number[]): number[] => {
+    let lo = 0
+    return ys.map((_, i) => {
+      // no further on the one side than there is on the other: the ends stay where they are
+      const r = Math.min(reach, at[i], at[at.length - 1] - at[i])
+      while (at[lo] < at[i] - reach) lo++
+      let w = 0, sum = 0
+      for (let k = lo; k < ys.length && at[k] <= at[i] + r + 1e-6; k++) {
+        if (at[k] < at[i] - r - 1e-6) continue
+        const f = 1 - Math.abs(at[k] - at[i]) / (r + 1)
+        w += f
+        sum += f * ys[k]
+      }
+      return sum / w
+    })
+  }
+  const line = once(once(pts.map((p) => p.y)))
+  return line.map((y, i) => Math.min(pts[i].y + most, Math.max(pts[i].y - most, y)))
+}
+
 /**
  * Build every barrier on the site.
  *
@@ -924,6 +782,13 @@ export interface BarrierResult {
 export function buildBarriers(
   manifest: Manifest,
   groundAt: (x: number, z: number) => number | null,
+  /**
+   * Is this spot inside a carriageway that lies at this height? A fence line drawn straight over a
+   * street is a mapper's shortcut, or a gate left out: four posts stood across Pennsylvania Avenue.
+   */
+  onRoad: (x: number, z: number, y: number) => boolean = () => false,
+  /** does it run along the deck of a bridge here? The bridge has its own (world/bridges/) */
+  onDeck: (x: number, z: number, dx: number, dz: number) => boolean = () => false,
 ): BarrierResult {
   const group = new THREE.Group()
   group.name = 'barriers'
@@ -948,12 +813,17 @@ export function buildBarriers(
       return { x, z, y: groundAt(x, z) ?? p[2] }
     })
     if (pts.length < 2) continue
+    // a guard rail is a road's own, and stands at its edge or on its deck
+    const gap = pts.map((p, i) => (run.kind !== 'guard_rail' && onRoad(p.x, p.z, p.y)) || onDeck(p.x, p.z, pts[Math.min(pts.length - 1, i + 1)].x - pts[Math.max(0, i - 1)].x, pts[Math.min(pts.length - 1, i + 1)].z - pts[Math.max(0, i - 1)].z))
 
     // height: OSM's where it had one, scaled by the knob. A guard rail keeps its beam profile and
     // only its posts grow; a wall or a hedge scales bodily.
     const hScale = (run.height_m || 1) * T.BARRIER_HEIGHT_SCALE
     const bodily = run.kind === 'wall' || run.kind === 'hedge' || run.kind === 'retaining_wall'
     const prof = spec.profile.map((q) => ({ out: bodily ? q.out * hScale : q.out, y: bodily ? q.y * hScale : q.y * T.BARRIER_HEIGHT_SCALE }))
+
+    const foot = pts.map((p) => p.y), reach = LEVELS_OUT[run.kind]
+    if (reach) builtLine(pts, reach, bodily ? 0.45 * hScale : 0.2).forEach((y, i) => { pts[i].y = y })
 
     let ring: number[][] = []
     for (let i = 0; i < pts.length; i++) {
@@ -964,8 +834,9 @@ export function buildBarriers(
       const l = Math.hypot(dx, dz) || 1
       const px = -dz / l
       const pz = dx / l
-      const here = prof.map((q) => [pts[i].x + px * q.out, pts[i].y + q.y, pts[i].z + pz * q.out, px, pz, c.r, c.g, c.b])
-      if (i > 0) {
+      // a wall goes down into the ground: the land is drawn in triangles, and dips between two of its points
+      const here = prof.map((q) => [pts[i].x + px * q.out, bodily && q.y === 0 ? Math.min(pts[i].y, foot[i]) - 0.7 : pts[i].y + q.y, pts[i].z + pz * q.out, px, pz, c.r, c.g, c.b])
+      if (i > 0 && !gap[i] && !gap[i - 1]) {
         b.chunks.strip(ring, here)
         st.metres += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z)
       }
@@ -981,11 +852,13 @@ export function buildBarriers(
         const dz = pts[i].z - pts[i - 1].z
         const seg = Math.hypot(dx, dz)
         const yaw = Math.atan2(dx, dz)
-        for (let t = spec.postEvery - carried; t < seg; t += spec.postEvery) {
+        for (let t = spec.postEvery - carried; t <= seg + 1e-6; t += spec.postEvery) { // a post ON a vertex counts: at 2 m on 2 m no rail had any
+          if (gap[i] || gap[i - 1]) continue
           const u = t / seg
           b.posts.push({
-            x: pts[i - 1].x + dx * u,
-            z: pts[i - 1].z + dz * u,
+            // a rail's posts stand behind its beam, not through it
+            x: pts[i - 1].x + dx * u + (run.kind === 'guard_rail' ? (dz / seg) * 0.07 : 0),
+            z: pts[i - 1].z + dz * u - (run.kind === 'guard_rail' ? (dx / seg) * 0.07 : 0),
             y: pts[i - 1].y + (pts[i].y - pts[i - 1].y) * u,
             yaw,
             h: prof[prof.length - 1].y,
@@ -1000,7 +873,8 @@ export function buildBarriers(
   for (const [kind, b] of byKind) {
     const spec = PROFILE[kind] ?? PROFILE.fence
     if (!b.chunks.isEmpty) {
-      b.chunks.addTo(group, `barrier:${kind}`, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: kind === 'hedge' ? 0.95 : 0.6, metalness: kind === 'guard_rail' ? 0.4 : 0, side: THREE.DoubleSide }))
+      const railMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: kind === 'hedge' ? 0.95 : 0.6, metalness: kind === 'guard_rail' ? 0.4 : 0, side: THREE.DoubleSide })
+      b.chunks.addTo(group, `barrier:${kind}`, kind === 'hedge' ? railMat : upkeep(railMat, /wall/.test(kind) ? 'stone' : 'thing'))
     }
     if (b.posts.length) {
       // the posts are chunked as well: 13 870 fence posts in one InstancedMesh is one draw call
@@ -1013,7 +887,7 @@ export function buildBarriers(
         arr.push(p)
         byCell.set(k, arr)
       }
-      const postMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.65, metalness: 0.3 })
+      const postMat = upkeep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.65, metalness: 0.3 }), 'thing')
       let ci = 0
       for (const arr of byCell.values()) {
         const g = new THREE.BoxGeometry(spec.postW, 1, spec.postW * 0.6)
@@ -1050,15 +924,20 @@ export function buildBarriers(
 export function sidewalkCover(manifest: Manifest, margin = 0.35): (x: number, z: number) => boolean {
   const runs = (manifest.sidewalks ?? []).filter((r) => r.kind === 'sidewalk' && r.coords.length > 1)
   if (!runs.length) return () => false
+  // every tile that ever came has one of these: numbers in a row, and nothing at all to do for a point of another tile
+  const all: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity]
   const items = runs.map((r) => {
-    const pts = r.coords.map(([x, y]) => [x, -y] as [number, number])
+    const pts = new Float64Array(r.coords.length * 2)
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity
-    for (const [x, z] of pts) {
+    r.coords.forEach((c, i) => {
+      const x = (pts[i * 2] = c[0]), z = (pts[i * 2 + 1] = -c[1])
       if (x < x0) x0 = x
       if (x > x1) x1 = x
       if (z < z0) z0 = z
       if (z > z1) z1 = z
-    }
+    })
+    const reach = (r.width_m || 1.5) / 2 + margin
+    all[0] = Math.min(all[0], x0 - reach); all[1] = Math.min(all[1], z0 - reach); all[2] = Math.max(all[2], x1 + reach); all[3] = Math.max(all[3], z1 + reach)
     const half = (r.width_m || 1.5) / 2 + margin
     return { pts, half, bounds: [x0 - half, z0 - half, x1 + half, z1 + half] as [number, number, number, number] }
   })
@@ -1066,9 +945,9 @@ export function sidewalkCover(manifest: Manifest, margin = 0.35): (x: number, z:
   const near = (it: (typeof items)[number], x: number, z: number): true | null => {
     const h2 = it.half * it.half
     const p = it.pts
-    for (let i = 1; i < p.length; i++) {
-      const [ax, az] = p[i - 1], [bx, bz] = p[i]
-      const dx = bx - ax, dz = bz - az
+    for (let i = 2; i < p.length; i += 2) {
+      const ax = p[i - 2], az = p[i - 1]
+      const dx = p[i] - ax, dz = p[i + 1] - az
       const len2 = dx * dx + dz * dz
       const u = len2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / len2)) : 0
       const qx = ax + u * dx - x, qz = az + u * dz - z
@@ -1076,7 +955,7 @@ export function sidewalkCover(manifest: Manifest, margin = 0.35): (x: number, z:
     }
     return null
   }
-  return (x, z) => index.firstAt(x, z, (it) => near(it, x, z)) === true
+  return (x, z) => x >= all[0] && x <= all[2] && z >= all[1] && z <= all[3] && index.firstAt(x, z, (it) => near(it, x, z)) === true
 }
 //
 // Crofton maps 626 `footway=sidewalk` ways and 446 `footway=crossing` ways explicitly, and another
@@ -1099,7 +978,7 @@ export function sidewalkCover(manifest: Manifest, margin = 0.35): (x: number, z:
  * The clear sub-spans of a segment, for the walk clip.
  *
  * `clear(t)` is sampled at `n + 1` points across [0, 1]. Each maximal run of clear samples becomes
- * one span, running from the first clear sample to the first non-clear one, so a segment that leaves
+ * one span, from edge to edge, so a segment that leaves
  * clear ground, crosses a 12 m road and returns gives two spans whose total length is the segment
  * minus the road. `onRoad` counts the on-road samples for the stat. Pure, and the whole reason it is
  * a function: clipping per VERTEX drew a span whose middle crossed a road.
@@ -1108,17 +987,38 @@ export function clearSpans(n: number, clear: (t: number) => boolean): { spans: [
   const spans: [number, number][] = []
   let onRoad = 0
   let start: number | null = null
+  // the edge itself, not the sample past it: at 1.5 m apart a walk ended a step out in the street, or began a step late
+  const edge = (yes: number, no: number) => { for (let k = 0; k < 6; k++) { const m = (yes + no) / 2; if (clear(m)) yes = m; else no = m } return yes }
   for (let s = 0; s <= n; s++) {
     const t = s / n
     if (clear(t)) {
-      if (start === null) start = t
+      if (start === null) start = s ? edge(t, (s - 1) / n) : 0
     } else {
-      if (start !== null) { spans.push([start, t]); start = null }
+      if (start !== null) { spans.push([start, edge((s - 1) / n, t)]); start = null }
       onRoad++
     }
   }
   if (start !== null) spans.push([start, 1])
   return { spans, onRoad }
+}
+
+/**
+ * How much further than the kerb-side edge the back edge of a walk goes on before it meets the street too, metres;
+ * negative where it met it sooner. `clear(u)` asks at `u` metres on. 0 when it does not meet it within `most`: the walk
+ * runs along that street more than up to it, and is cut square.
+ */
+export function squint(clear: (u: number) => boolean, step: number, most: number, back: number): number {
+  const on = clear(0), end = on ? most : Math.min(most, back)
+  let last = 0
+  for (let u = step; u <= end + 1e-9; u += step) {
+    if (clear(on ? u : -u) !== on) {
+      let lo = last, hi = u
+      for (let k = 0; k < 4; k++) { const m = (lo + hi) / 2; if (clear(on ? m : -m) === on) lo = m; else hi = m }
+      return on ? lo : -hi
+    }
+    last = u
+  }
+  return 0
 }
 
 /**
@@ -1185,6 +1085,8 @@ export interface KerbEnd {
   /** true when its kerb foot is not deep inside a road — the corner patch may not cross asphalt */
   clear: boolean
   ring: number[][]
+  /** the corner there is filled */
+  joined?: boolean
 }
 
 /**
@@ -1226,44 +1128,48 @@ export function kerbJoinRings(a: KerbEnd, b: KerbEnd, bevelDeg: number): number[
 
 export interface SidewalkResult {
   group: THREE.Group
-  counts: { walks: number; crossings: number; marked: number; bars: number; metres: number; kerbFlat: number; overRoad: number; corners: number; trails: number; rail: number }
+  counts: { walks: number; crossings: number; marked: number; bars: number; metres: number; kerbFlat: number; overRoad: number; ramps: number; corners: number; trails: number; rail: number }
 }
 
 export async function buildSidewalks(
   manifest: Manifest,
-  groundAt: (x: number, z: number) => number | null,
+  groundAt: (x: number, z: number, dx?: number, dz?: number) => number | null,
   edgeDistance: (x: number, z: number) => number,
   /**
    * The same field asking about CARRIAGEWAYS ONLY (a walk should cross a driveway), and reporting
    * WHICH road it found — that identity is what separates a walk sitting a little inside the
    * shoulder of its own road from a walk running out across somebody else's.
    */
-  roadInfo: (x: number, z: number) => { d: number; who: number } = (x, z) => ({ d: edgeDistance(x, z), who: -1 }),
+  roadInfo: (x: number, z: number) => { d: number; who: number; gx?: number; gz?: number } = (x, z) => ({ d: edgeDistance(x, z), who: -1 }),
   /** the caller's frame budget, as a bare yield; one tile of walks is ~180 ms, so it yields per run */
   yieldFn?: () => Promise<void>,
+  /** a city street's paving: its walks are the wide square flags, tagged or not */
+  cityAt: (x: number, z: number) => boolean = () => false,
+  /** crossings: the drawn asphalt's height (null off it), and where a junction's own ladder is down already */
+  crossing: { roadAt?: (x: number, z: number, level?: number) => number | null; /** how far off the asphalt AT THIS HEIGHT: under a viaduct everything is on a road to `edgeDistance`, and stripes lay on the lawn */ edgeAt?: (x: number, z: number, level: number) => number; painted?: (x: number, z: number) => boolean; paint?: THREE.Material; overDeck?: (pts: readonly (readonly number[])[]) => boolean; ofBridge?: (x: number, y: number) => boolean; /** the height of a path's or a railway's own bridge */ deckAt?: (x: number, z: number, dx: number, dz: number) => number | null; /** what the parts of a tile know of each other (streetparts.ts) */ survey?: { sidewalks: NonNullable<Manifest['sidewalks']>; walkEnds: unknown[] } } = {},
 ): Promise<SidewalkResult> {
   const group = new THREE.Group()
   group.name = 'sidewalks'
-  const counts = { walks: 0, crossings: 0, marked: 0, bars: 0, metres: 0, kerbFlat: 0, overRoad: 0, corners: 0, trails: 0, rail: 0 }
+  const counts = { walks: 0, crossings: 0, marked: 0, bars: 0, metres: 0, kerbFlat: 0, overRoad: 0, ramps: 0, corners: 0, trails: 0, rail: 0 }
+  const walked = [...(manifest.sidewalks ?? []), ...(manifest.trails ?? [])]
   const runs = [
     // Trails and railways are their own layers now (bake/export.py `_paths`): a walk is local, a trail
     // can span a continent. They still stream through this builder's routing until they get a layer
     // of their own; `trailKind` below routes them out of the concrete sweep exactly as before, and an
     // old bake that carried them under `sidewalks` keeps working.
-    ...(manifest.sidewalks ?? []),
-    ...(manifest.trails ?? []),
+    ...(crossing.ofBridge ? offBridge(walked, crossing.ofBridge) : walked),
     ...(manifest.rail ?? []),
   ]
   if (!runs.length) return { group, counts }
 
-  const concrete = new Chunked(T.FURNITURE_CHUNK_M)
+  const concrete = new Pour(T.FURNITURE_CHUNK_M)
   const bars = new Chunked(T.FURNITURE_CHUNK_M)
   const cWalk = new THREE.Color(0xb4b2ab)
   const cKerb = new THREE.Color(0xa09e97)
 
   // every crossing end, so a kerb can be dropped where a walk meets one
   const ends: { x: number; z: number }[] = []
-  for (const r of runs) {
+  for (const r of crossing.survey?.sidewalks ?? runs) {
     if (r.kind !== 'crossing') continue
     for (const e of [r.coords[0], r.coords[r.coords.length - 1]]) ends.push({ x: e[0], z: -e[1] })
   }
@@ -1277,14 +1183,14 @@ export async function buildSidewalks(
   }
 
   // the first and last station of every walk, kept for the corner join below
-  const kerbEnds: { first: KerbEnd | null; last: KerbEnd | null }[] = []
+  const kerbEnds: { first: KerbEnd | null; last: KerbEnd | null }[] = [], before = (crossing.survey?.walkEnds ?? []) as typeof kerbEnds
   // paths and railways, routed out of the concrete sweep and into `buildTrailsAndRail` below
   const trailRuns: TrailRun[] = []
 
   for (const r of runs) {
     await yieldFn?.()
     if (trailKind(r.kind)) {
-      trailRuns.push({ kind: r.kind, width_m: r.width_m, coords: r.coords, surface: r.surface, trailblazed: r.trailblazed, id: r.id })
+      trailRuns.push({ kind: r.kind, width_m: r.width_m, coords: r.coords, surface: r.surface, trailblazed: r.trailblazed, id: r.id, onto: (r as TrailRun).onto })
       continue
     }
     /*
@@ -1339,14 +1245,17 @@ export async function buildSidewalks(
           const u = t / seg
           const cxp = pts[i - 1].x + dx * u
           const czp = pts[i - 1].z + dz * u
-          const cy = (pts[i - 1].y + (pts[i].y - pts[i - 1].y) * u) + T.SIDEWALK_PAINT_LIFT
+          const plain = pts[i - 1].y + (pts[i].y - pts[i - 1].y) * u
+          if (crossing.painted?.(cxp, czp) || (crossing.edgeAt?.(cxp, czp, plain) ?? edgeDistance(cxp, czp)) > -T.SIDEWALK_BAR_W / 2) continue
+          // each corner on the asphalt as drawn: a flat bar went under the crown and showed one end
+          const on = (x: number, z: number): [number, number, number] => [x, (crossing.roadAt?.(x, z, plain) ?? plain) + T.SIDEWALK_PAINT_LIFT, z]
           // a bar runs ACROSS the crossing line, which is along the traffic's direction
           const hb = T.SIDEWALK_BAR_W / 2
           bars.quad([
-            [cxp + px * (w / 2) + ux * hb, cy, czp + pz * (w / 2) + uz * hb],
-            [cxp - px * (w / 2) + ux * hb, cy, czp - pz * (w / 2) + uz * hb],
-            [cxp - px * (w / 2) - ux * hb, cy, czp - pz * (w / 2) - uz * hb],
-            [cxp + px * (w / 2) - ux * hb, cy, czp + pz * (w / 2) - uz * hb],
+            on(cxp + px * (w / 2) + ux * hb, czp + pz * (w / 2) + uz * hb),
+            on(cxp - px * (w / 2) + ux * hb, czp - pz * (w / 2) + uz * hb),
+            on(cxp - px * (w / 2) - ux * hb, czp - pz * (w / 2) - uz * hb),
+            on(cxp + px * (w / 2) - ux * hb, czp + pz * (w / 2) - uz * hb),
           ], [0.85, 0.85, 0.82])
           counts.bars++
         }
@@ -1370,13 +1279,31 @@ export async function buildSidewalks(
      * and a flat distance rule deleted 56 km of real pavement to remove 3 km of crossings.
      */
     const tally = new Map<number, number>()
-    const info = pts.map((p) => roadInfo(p.x, p.z))
+    const info: ReturnType<typeof roadInfo>[] = []
+    for (const p of pts) { info.push(roadInfo(p.x, p.z)); if (info.length % 8 === 0) await yieldFn?.() }
     for (const q of info) tally.set(q.who, (tally.get(q.who) ?? 0) + 1)
     let own = -1
     let ownN = 0
     for (const [who, n] of tally) if (n > ownN) [own, ownN] = [who, n]
+    const lines = (e: { gx?: number; gz?: number }, dx: number, dz: number) => e.gx === undefined || Math.abs(e.gx * dx + e.gz! * dz) < 0.6
+    if (T.STREET_KERBS >= 0.5) {
+      behindKerb(pts, info, w).forEach((by, i) => {
+        if (!by) return
+        const p = pts[i]
+        p.x += by[0]
+        p.z += by[1]
+        p.y = groundAt(p.x, p.z) ?? p.y
+      })
+    }
+    ontoBridge(pts, dense, raw, (r as TrailRun).onto)
     let ring: number[][] | null = null
+    // the joints start somewhere else on every walk, or two walks side by side show one pattern
+    let along = 1.524 * Math.floor(hash01(`${raw[0][0]},${raw[0][1]}`) * 400)
+    const mid = pts[pts.length >> 1]
+    const said = walkKind(r.surface)
+    const kind = said === FLAG.walk && cityAt(mid.x, mid.z) ? FLAG.city : said
     for (let i = 0; i < pts.length; i++) {
+      await yieldFn?.()
       const a = pts[Math.max(0, i - 1)]
       const d = pts[Math.min(pts.length - 1, i + 1)]
       const dx = d.x - a.x
@@ -1396,12 +1323,14 @@ export async function buildSidewalks(
       // and the lip ramps away at a crossing — that is what a dropped kerb is
       const dc = nearCrossing(pts[i].x, pts[i].z)
       if (dc < T.SIDEWALK_DROP_M) kerb *= dc / T.SIDEWALK_DROP_M
+      if (T.STREET_KERBS >= 0.5) kerb = Math.min(kerb || T.SIDEWALK_SLAB, T.SIDEWALK_SLAB)
+      if (i > 0) along += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z)
       const profile = [
         { out: (side * w) / 2, y: 0, c: cKerb },
         { out: (side * w) / 2, y: kerb + T.SIDEWALK_LIFT, c: cKerb },
         { out: (-side * w) / 2, y: kerb + T.SIDEWALK_LIFT, c: cWalk },
       ]
-      const here = profile.map((q) => [pts[i].x + px * q.out, pts[i].y + q.y, pts[i].z + pz * q.out, 0, 1, q.c.r, q.c.g, q.c.b])
+      const here = profile.map((q) => [pts[i].x + px * q.out, pts[i].y + q.y, pts[i].z + pz * q.out, 0, 1, q.c.r, q.c.g, q.c.b, along, kind])
       if (i === 0 || i === pts.length - 1) {
         const end: KerbEnd = {
           x: pts[i].x, z: pts[i].z, y: pts[i].y,
@@ -1458,19 +1387,43 @@ export async function buildSidewalks(
       // the removal the length of the road actually crossed, not the length of the station spacing.
       if (i > 0 && ring) {
         const prev = ring
-        const clearAt = (t: number) => {
-          const kx = prev[0][0] + (here[0][0] - prev[0][0]) * t
-          const kz = prev[0][2] + (here[0][2] - prev[0][2]) * t
+        const clearFor = (k: number, t: number) => {
+          const kx = prev[k][0] + (here[k][0] - prev[k][0]) * t
+          const kz = prev[k][2] + (here[k][2] - prev[k][2]) * t
           const e = roadInfo(kx, kz)
+          // crossing a street, even the one it belongs to, is crossing a street
+          if (T.STREET_KERBS >= 0.5) return e.d >= (e.who === own && lines(e, dx / l, dz / l) ? -0.3 : 0.18)
           return e.d >= -(e.who !== own ? T.SIDEWALK_ROAD_CLEAR_M : T.SIDEWALK_OWN_CLEAR_M)
         }
         const seg = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z)
-        const lerpRing = (t: number) => prev.map((v, k) => [v[0] + (here[k][0] - v[0]) * t, v[1] + (here[k][1] - v[1]) * t, v[2] + (here[k][2] - v[2]) * t, v[3], v[4], v[5], v[6], v[7]])
+        const lerpRing = (t: number) => prev.map((v, k) => [v[0] + (here[k][0] - v[0]) * t, v[1] + (here[k][1] - v[1]) * t, v[2] + (here[k][2] - v[2]) * t, v[3], v[4], v[5], v[6], v[7], v[8] + (here[k][8] - v[8]) * t, v[9]])
         const n = Math.max(1, Math.ceil(seg / T.SIDEWALK_CLIP_M))
-        const { spans, onRoad } = clearSpans(n, clearAt)
+        const { spans, onRoad } = clearSpans(n, (t) => clearFor(0, t))
         counts.overRoad += onRoad
+        // a walk that doubles back on itself in one step ends in a fold, not at a street
+        const folded = (prev[2][0] - prev[0][0]) * (here[2][0] - here[0][0]) + (prev[2][2] - prev[0][2]) * (here[2][2] - here[0][2]) < 0.4 * w * w
+        const cut = T.STREET_KERBS >= 0.5 && !folded
         for (const [t0, t1] of spans) {
-          concrete.strip(lerpRing(t0), lerpRing(t1))
+          // CUT SHORT BY ANOTHER ROAD it is cut along that road's kerb, not square: a walk that came to the
+          // street at an angle stopped with one corner at the kerb and grass in front of the other
+          const at = (t: number, out: 1 | -1) => {
+            const ring = lerpRing(t)
+            if (!cut || t <= 0 || t >= 1) return ring
+            const f = squint((u) => clearFor(2, t + (out * u) / seg), T.SIDEWALK_CLIP_M, 2.2 * w, (t1 - t0) * seg)
+            for (const k of [0, 2]) ring[2][k] += ((here[2][k] - prev[2][k]) * out * f) / seg
+            return ring
+          }
+          const r0 = at(t0, -1), r1 = at(t1, 1)
+          concrete.sweep(r0, r1, w)
+          // and comes down to the street there, with a dome pad
+          if (cut) for (const [t, r, back] of [[t0, r0, 1], [t1, r1, -1]] as const) {
+            if (t <= 0 || t >= 1) continue
+            const L = Math.min(0.61, (t1 - t0) * seg), ux = ((here[1][0] - prev[1][0]) * back * L) / seg, uz = ((here[1][2] - prev[1][2]) * back * L) / seg
+            const uy = ((here[1][1] - prev[1][1]) * back * L) / seg
+            const on = (p: number[]) => [p[0] + ux, p[1] + uy, p[2] + uz]
+            concrete.pad([r[1], r[2], on(r[2]), on(r[1])], w, L, kind === FLAG.brick || kind === FLAG.city ? FLAG.domesRed : FLAG.domes)
+            counts.ramps++
+          }
           counts.metres += seg * (t1 - t0)
         }
       }
@@ -1490,16 +1443,17 @@ export async function buildSidewalks(
    * put concrete back over the asphalt the clip just cleared.
    */
   {
-    const used = new Set<KerbEnd>()
+    const all = [...before, ...kerbEnds]
     for (const a of kerbEnds) {
+      await yieldFn?.()
       for (const ae of [a.first, a.last]) {
-        if (!ae || !ae.kerbed || !ae.clear || used.has(ae)) continue
+        if (!ae || !ae.kerbed || !ae.clear || ae.joined) continue
         let best: KerbEnd | null = null
         let bestD = T.KERB_JOIN_M
-        for (const b of kerbEnds) {
+        for (const b of all) {
           if (b === a) continue
           for (const be of [b.first, b.last]) {
-            if (!be || !be.kerbed || !be.clear || used.has(be)) continue
+            if (!be || !be.kerbed || !be.clear || be.joined) continue
             const d = Math.hypot(be.x - ae.x, be.z - ae.z)
             if (d < bestD) { bestD = d; best = be }
           }
@@ -1507,21 +1461,23 @@ export async function buildSidewalks(
         if (!best) continue
         const rings = kerbJoinRings(ae, best, T.KERB_BEVEL_DEG)
         if (!rings) continue
-        used.add(ae)
-        used.add(best)
+        ae.joined = best.joined = true
         let prev = ae.ring
-        for (const r of rings) { concrete.strip(prev, r); prev = r }
-        concrete.strip(prev, best.ring)
+        for (const r of rings) { concrete.sweep(prev, r, ae.w); prev = r }
+        concrete.sweep(prev, best.ring, ae.w)
         counts.corners++
       }
     }
+    before.push(...kerbEnds)
   }
 
-  concrete.addTo(group, 'sidewalk:concrete', new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, side: THREE.DoubleSide }))
-  bars.addTo(group, 'sidewalk:crossingbars', new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0 }))
+  await yieldFn?.()
+  concrete.addTo(group, 'sidewalk:concrete')
+  await yieldFn?.()
+  bars.addTo(group, 'sidewalk:crossingbars', crossing.paint ?? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0 }))
   // paths and railways ride this stream but are not walks: sweep them as ribbons
   if (trailRuns.length) {
-    const t = buildTrailsAndRail(trailRuns, groundAt, manifest.slug)
+    const t = buildTrailsAndRail(trailRuns, groundAt, manifest.slug, crossing.overDeck, crossing.deckAt)
     group.add(t.group)
     counts.trails = t.counts.trails
     counts.rail = t.counts.rail

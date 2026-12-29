@@ -24,6 +24,7 @@
 // and because "does the physics agree with what I can see" is a question worth answering before
 // there is anything else to blame. `probes/physground.mjs` answers it.
 import * as THREE from 'three'
+import { footprintKey } from './footprintboxes'
 import { loadRapier, rapier } from '@apex/engine/physics/rapier'
 import { QUERY } from '@apex/engine/physics/layers'
 import { PROFILES, profile, type DriveProfile } from '@apex/engine/physics/profiles'
@@ -34,7 +35,11 @@ import { Vehicle } from '@apex/engine/physics/vehicle'
 import { PhysicsWorld } from '@apex/engine/physics/world'
 import type { Site } from '../../world/scene'
 import { toDriveProfile, toVehicleSpec, type VehicleDoc } from '../vehicle/vehicles'
-import { catalogue, detachInstance, detachedOffset, type PropRecord } from './worldbodies'
+import { weatherTyres } from '../vehicle/weathertyres'
+import { attachRig } from '../vehicle/rigphysics'
+import { catalogue, newSeen, solidCount, detachInstance, detachedOffset, hideInstance, type PropRecord } from './worldbodies'
+import { PropList } from './proplist'
+import { FreshGround } from './freshground'
 import * as T from '../../tuning'
 import { param } from '../../url'
 
@@ -119,6 +124,14 @@ export interface WorldPhysics {
    */
   readonly breakables: Breakables
   onBreak(fn: (e: BreakEvent) => void): () => void
+  /** something came off: what it was, its kg, and where */
+  onBroken(fn: (kind: string, kg: number, at: { x: number; y: number; z: number }) => void): () => void
+  /** a catalogued prop, by the slot that draws it, stops being solid where it stands, or is so again */
+  setPropSolid(mesh: THREE.Object3D, instance: number, on: boolean): void
+  /** a building opened up (world/interiors) has walls of its own: its solid boxes go, and come back */
+  hollow(ring: readonly (readonly number[])[], on: boolean): void
+  /** which slot draws the prop this collider stands for */
+  propOf(collider: number): { mesh: THREE.Object3D; instance: number } | null
   /**
    * The nearest catalogued prop whose kind contains one of `include` and none of `exclude`.
    *
@@ -143,6 +156,8 @@ export interface WorldPhysics {
    * editor can drag one about without leaving invisible walls behind it.
    */
   setStuntSurface(id: string, positions: Float32Array, indices: Uint32Array): void
+  /** the one body moved by hand that breaks what it touches, as a car does: the player out of the car. Null for none */
+  setRammer(collider: number | null): void
   /** Take one away — the fixture was deleted. */
   clearStuntSurface(id: string): void
   /** How many fixtures currently have a collider, for a readout and for a probe. */
@@ -150,6 +165,11 @@ export interface WorldPhysics {
   propMasses(): Record<string, { count: number; min: number; max: number; mean: number; breakable: boolean }>
   /** what has come off and where it is now — the renderer half, for a probe to check end to end */
   detachedProps(): { kind: string; x: number; y: number; z: number }[]
+  /**
+   * Everything solid a box overlaps, the ground aside, and what each one is. For probes: a car-sized
+   * box swept along a lane should meet nothing, and where it does the name says who to blame.
+   */
+  overlaps(at: { x: number; y: number; z: number }, half: { x: number; y: number; z: number }, yaw: number): { kind: string; soft: boolean; x: number; y: number; z: number; half: [number, number, number] | null }[]
   stats(): PhysicsStats
   free(): void
 }
@@ -168,6 +188,10 @@ export interface TrafficBody {
   wake: (massKg: number, gentle?: boolean) => void
   /** set its velocity outright, m/s (a woken car keeps the lane speed it had, not zero) */
   setVelocity: (vx: number, vy: number, vz: number) => void
+  /** stand it somewhere at once, by its foot: for a car that was parked there until now */
+  put: (x: number, y: number, z: number, q: { x: number; y: number; z: number; w: number }) => void
+  /** a loose body that was standing on its brakes flies and rolls from here on */
+  tumble: () => void
   /** back on rails: kinematic again, still, undamaged as far as the solver knows */
   rest: () => void
   /** in or out of the solver. A car 600 m away costs a broad-phase update a step for nothing */
@@ -202,13 +226,15 @@ export interface PhysicsStats {
   skipped: number
   /** static prop colliders standing near the player right now */
   trees: number
+  /** the rocks of streams that can be bumped into */
+  rocks: number
   /** signs, masts, poles, fences and houses standing near the player */
   props: number
   /** how many props the site has altogether, and how many have come off */
   catalogued: number
   broken: number
   /** what the last `update` spent on each part, ms */
-  parts: { terrain: number; trees: number; props: number; decks: number; step: number; detached: number }
+  parts: { rocks: number; terrain: number; trees: number; props: number; decks: number; step: number; detached: number }
   /** merged batches skipped because a box around one is a wall across a neighbourhood */
   merged: number
   /** milliseconds the last tile build cost, which is the one cost this file can hitch a frame with */
@@ -255,7 +281,11 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
   const R = rapier()
   const breakables = new Breakables(phys)
   let buildMs = 0
-  const parts = { terrain: 0, trees: 0, props: 0, decks: 0, step: 0, detached: 0 }
+  /** how far round the car the ground is re-checked against what the tiles hold, metres (see update) */
+  const STALE_LOOK_M = 80
+  let staleAt = 0
+  const fresh = new FreshGround(terrain)
+  const parts = { rocks: 0, terrain: 0, trees: 0, props: 0, decks: 0, step: 0, detached: 0 }
 
   /*
    * THE TRUNKS YOU CAN HIT.
@@ -298,6 +328,24 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
    * sixty metres out can wait a few.
    */
   const TREES_PER_FRAME = 10
+  /**
+   * IS THE TREE STILL THERE? A road that streams in clears the trees under it, and the planter moves
+   * others, but a trunk's collider was dropped only once the car was far away: the car hit a tree
+   * nobody could see, in the middle of the new road. A few are asked about every frame.
+   */
+  const TREES_CHECKED = 4
+  let treeCheck: IterableIterator<string> | null = null
+  function checkTrees() {
+    for (let n = 0; n < TREES_CHECKED && trees.size; n++) {
+      const next = (treeCheck ??= trees.keys()).next()
+      if (next.done) { treeCheck = null; return }
+      const t = trees.get(next.value)
+      if (!t || site.treesNear(t.x, t.z, 0.01).some((q) => Math.hypot(q[0] - t.x, q[1] - t.z) < 0.01)) continue
+      const body = t.collider.parent()
+      if (body) phys.world.removeRigidBody(body)
+      trees.delete(next.value)
+    }
+  }
 
   function refreshTrees(x: number, z: number) {
     const radius = T.PHYS_PROP_RADIUS_M
@@ -325,6 +373,7 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
         trees.delete(key)
       }
     }
+    checkTrees()
     let made = 0
     while (treeQueue.length && made < TREES_PER_FRAME) {
       const [tx, tz, r] = treeQueue.shift()!
@@ -354,7 +403,8 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
    */
   const onStuntSurface = (x: number, z: number): boolean => site.sceneryCleared(x, -z)
 
-  let props: PropRecord[] | null = null
+  const props = new PropList(hideInstance)
+  let catalogued = false
   /**
    * The props that may have colliders — everything the world placed, less whatever is standing
    * inside a stunt fixture.
@@ -367,35 +417,77 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
    * Three callers asked for this list and each built it for itself; they now share one, which is
    * how the filter can be in a single place.
    */
+  const PROPS_LOOK = 45 // updates between two looks at what has arrived
+  const seen = newSeen()
+  /** what has arrived since it was last asked */
   const propList = (): PropRecord[] =>
-    catalogue(site, { max: T.PHYS_PROP_CATALOGUE }).filter((p) => !site.sceneryCleared(p.x, -p.z))
+    catalogue(site, { max: T.PHYS_PROP_CATALOGUE, seen }).filter((p) => !site.sceneryCleared(p.x, -p.z))
+  /** what the world placed, read the first time somebody asks */
+  const known = (): PropList => { if (!catalogued) { catalogued = true; props.add(propList()) } return props }
   const standing = new Map<number, { rec: PropRecord; collider: ReturnType<typeof addStatic> }>()
   /** the soft breakables, by collider handle: what breaks them is a touch, not an impulse */
   const soft = new Map<number, { rec: PropRecord; spec: { threshold: number; mass: number; transfer: number; tag: number } }>()
   const detached: { mesh: THREE.Object3D; rec: PropRecord; collider: ReturnType<typeof addStatic> }[] = []
   let propsAt = { x: Infinity, z: Infinity }
+  /** the buildings that are open: `footprintKey`s */
+  const hollowed = new Set<string>()
+  let propsCount = -1
+  let propsLook = 0
+  let propsSeen = -1
   let brokenCount = 0
+
+  const top = (o: THREE.Object3D): THREE.Object3D => { while (o.parent) o = o.parent; return o }
+  const unstand = (i: number, collider: ReturnType<typeof addStatic>) => {
+    const body = collider.parent()
+    if (body) phys.world.removeRigidBody(body)
+    soft.delete(collider.handle)
+    standing.delete(i)
+  }
 
   function refreshProps(x: number, z: number) {
     if (T.PHYS_PROPS <= 0) return
-    if (!props) props = propList()
+    known()
     const radius = T.PHYS_PROP_RADIUS_M
-    if (Math.hypot(x - propsAt.x, z - propsAt.z) < radius * 0.25) return
+    /*
+     * A street can also arrive round a car that stands still (after a teleport, or parked), and its
+     * poles were air until the car had gone 22 m. So look every so often as well, and take the new
+     * ones once the count has settled: the catalogue is a walk of the whole street, not a per-cell cost.
+     */
+    let arrived = false
+    if (propsCount >= 0 && ++propsLook >= PROPS_LOOK) {
+      propsLook = 0
+      const n = solidCount(site)
+      arrived = n !== propsCount && n === propsSeen
+      propsSeen = n
+    }
+    if (!arrived && Math.hypot(x - propsAt.x, z - propsAt.z) < radius * 0.25) return
     propsAt = { x, z }
+    // THE WORLD ARRIVES AS YOU DRIVE, and goes again behind you (world/keeping.ts). A record keeps its number
+    // for as long as it is there: `standing` and the breakables hold them.
+    const count = solidCount(site)
+    if (count !== propsCount) {
+      if (propsCount >= 0) {
+        props.add(propList())
+        const here = new Set<object>(site.manifest.buildings ?? []), tops = new Set([site.group, ...Object.values(site.layers)].filter((o) => (o as THREE.Object3D | null)?.isObject3D).map((o) => top(o as THREE.Object3D)))
+        props.sweep((o) => (o as THREE.Object3D).isObject3D ? tops.has(top(o as THREE.Object3D)) : here.has(o), (i) => {
+          const s = standing.get(i)
+          if (!s) return true
+          // what has come off lies about for as long as it did before, and nobody else gets its number
+          if (breakables.isBroken(s.collider)) return false
+          unstand(i, s.collider)
+          return true
+        })
+      }
+      propsCount = count
+    }
 
     // nearest first, and only what is in range: the budget goes where it can be hit
-    const near: { i: number; d: number }[] = []
-    for (let i = 0; i < props.length; i++) {
-      const p = props[i]
-      const d = Math.hypot(p.x - x, p.z - z)
-      if (d <= radius) near.push({ i, d })
-    }
-    near.sort((a, b) => a.d - b.d)
+    const near = props.near(x, z, radius)
     const want = new Set<number>()
     for (const { i } of near.slice(0, T.PHYS_PROP_BUDGET)) {
       want.add(i)
-      if (standing.has(i)) continue
-      const p = props[i]
+      const p = props.at(i)!
+      if (standing.has(i) || p.off || (p.of && hollowed.has(p.of))) continue
       const collider = addStatic(phys, {
         kind: 'box',
         x: p.x, y: p.y, z: p.z,
@@ -430,10 +522,7 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
       // A prop that has BROKEN is a dynamic body somebody is looking at; letting the streamer
       // reclaim it would make wreckage vanish as you drove away from it mid-tumble.
       if (breakables.isBroken(held.collider)) continue
-      const body = held.collider.parent()
-      if (body) phys.world.removeRigidBody(body)
-      soft.delete(held.collider.handle)
-      standing.delete(i)
+      unstand(i, held.collider)
     }
   }
 
@@ -470,17 +559,77 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
   }
 
   /*
+   * KERBS, for the wheels only: `track` is the layer a chassis does not meet (engine/physics/layers.ts), and
+   * a bumper clears a kerb. A cell comes back under a new key when more has been laid in it; the old one goes
+   * a step after the new one stands, since a collider is invisible to a wheel's ray until the world has stepped.
+   */
+  const climbCols = new Map<string, NonNullable<ReturnType<typeof addSurface>>>()
+  let climbsAt = { x: Infinity, z: Infinity }, climbsSeen = -1, climbsOld: string[] = [], climbsWait = 0
+  function refreshClimbs(x: number, z: number) {
+    for (const k of climbsOld) {
+      const body = climbCols.get(k)?.parent()
+      if (body) phys.world.removeRigidBody(body)
+      climbCols.delete(k)
+    }
+    climbsOld = []
+    // while streets are being laid the version changes every few frames: a quarter of a second is soon enough
+    const more = site.climbVersion() !== climbsSeen && ++climbsWait > 15
+    if (!more && Math.hypot(x - climbsAt.x, z - climbsAt.z) < T.CLIMB_REFRESH_M) return
+    climbsAt = { x, z }
+    climbsSeen = site.climbVersion()
+    climbsWait = 0
+    const want = new Set<string>()
+    for (const c of T.CLIMB_RADIUS_M > 0 ? site.climbsNear(x, z, T.CLIMB_RADIUS_M) : []) {
+      want.add(c.key)
+      if (climbCols.has(c.key)) continue
+      const col = addSurface(phys, c.positions, c.indices, { friction: T.PHYS_GROUND_FRICTION, layer: 'track', flags: 0 })
+      if (col) climbCols.set(c.key, col)
+    }
+    climbsOld = [...climbCols.keys()].filter((k) => !want.has(k))
+  }
+
+  /*
+   * THE ROCKS IN A STREAM that stand knee high and more: a box each, of the layer that both stops somebody and can
+   * be stood on. Few enough (the nearest PHYS_ROCK_BUDGET) to be asked for again whenever others are laid.
+   */
+  const rockCols = new Map<string, { collider: ReturnType<typeof addStatic>; at: string }>()
+  let rocksAt = { x: Infinity, z: Infinity }, rocksSeen = -1, rocksWait = 0, rockQueue: ReturnType<Site['streamRocksNear']> = []
+  function refreshRocks(x: number, z: number) {
+    const more = site.streamRocksVersion() !== rocksSeen && ++rocksWait > 15
+    if (more || Math.hypot(x - rocksAt.x, z - rocksAt.z) > T.PHYS_ROCK_RADIUS_M * 0.25) {
+      rocksAt = { x, z }
+      rocksSeen = site.streamRocksVersion()
+      rocksWait = 0
+      const d = (r: { x: number; z: number }) => Math.hypot(r.x - x, r.z - z)
+      const near = site.streamRocksNear(x, z, T.PHYS_ROCK_RADIUS_M).sort((a, b) => d(a) - d(b)).slice(0, T.PHYS_ROCK_BUDGET)
+      const want = new Map(near.map((r) => [r.key, `${r.y.toFixed(2)},${r.hx.toFixed(2)}`]))
+      for (const [k, c] of rockCols) {
+        if (want.get(k) === c.at) continue
+        const body = c.collider.parent()
+        if (body) phys.world.removeRigidBody(body)
+        rockCols.delete(k)
+      }
+      rockQueue = near.filter((r) => !rockCols.has(r.key))
+    }
+    for (const r of rockQueue.splice(0, 10)) {
+      const collider = addStatic(phys, { kind: 'box', x: r.x, y: r.y, z: r.z, yaw: r.yaw, size: [r.hx, r.hy, r.hz], layer: 'structure', events: true })
+      rockCols.set(r.key, { collider, at: `${r.y.toFixed(2)},${r.hx.toFixed(2)}` })
+    }
+  }
+
+  /*
    * THE TOUCH THAT BREAKS A SOFT ONE. Whatever dynamic body reaches a soft breakable breaks it
    * with the momentum a thing of the breakable's mass would take from it — enough to fly, not
    * enough to slow a car — and from then on it is solid and loose.
    */
+  let rammer: number | null = null
   phys.onTouch((a, b, started) => {
     if (!started) return
     for (const [c, other] of [[a, b], [b, a]] as const) {
       const s = soft.get(c.handle)
       if (!s) continue
       const ob = other.parent()
-      if (!ob || !ob.isDynamic()) continue
+      if (!ob || (!ob.isDynamic() && other.handle !== rammer)) continue
       soft.delete(c.handle)
       const v = ob.linvel()
       const speed = Math.hypot(v.x, v.y, v.z)
@@ -512,8 +661,9 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
   breakables.onBreak((e) => {
     brokenCount++
     const i = e.spec.tag as number
-    const rec = props?.[i]
+    const rec = props.at(i)
     if (!rec) return
+    props.broke(rec)
     const mesh = detachInstance(rec)
     if (!mesh) return
     detachedOffset(rec, offset)
@@ -586,6 +736,9 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
         ? toDriveProfile({ ...doc, profile: { ...doc.profile, base: PROFILES[id] ? id : doc.profile.base } })
         : (PROFILES[id] ? profile(id) : profile('street'))
       const v = new Vehicle(phys, doc ? toVehicleSpec(doc, p) : {}, p)
+      weatherTyres(v)
+      // a car with wheels of its own stands on them where they are
+      if (doc?.rig) attachRig(v, doc.rig)
       /*
        * WHAT THE TYRES ARE STANDING ON, from the site's own distance field.
        *
@@ -612,9 +765,9 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
        * A fixture IS road — better than road, since it is the surface the piece was drawn with — so
        * standing on one reports full grip and the verge model is left for the verge.
        */
-      v.setSurface((x, _y, z) => {
+      v.setSurface((x, y, z) => {
         if (onStuntSurface(x, z)) return 1
-        const d = site.edgeDistance(x, z)
+        const d = site.edgeDistance(x, z, y)
         if (!Number.isFinite(d)) return 1
         return 1 - Math.max(0, Math.min(1, (d - T.CAR_GRASS_EDGE) / 1))
       })
@@ -700,7 +853,21 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
         pose() {
           const t = body.translation()
           const r = body.rotation()
-          return { x: t.x, y: t.y - half.y, z: t.z, qx: r.x, qy: r.y, qz: r.z, qw: r.w }
+          // the foot is half a height down the car's OWN up: a car on its roof has it above
+          const ux = 2 * (r.x * r.y - r.w * r.z), uy = 1 - 2 * (r.x * r.x + r.z * r.z), uz = 2 * (r.y * r.z + r.w * r.x)
+          return { x: t.x - ux * half.y, y: t.y - uy * half.y, z: t.z - uz * half.y, qx: r.x, qy: r.y, qz: r.z, qw: r.w }
+        },
+        put(x, y, z, q) {
+          if (!alive) return
+          const ux = 2 * (q.x * q.y - q.w * q.z), uy = 1 - 2 * (q.x * q.x + q.z * q.z), uz = 2 * (q.y * q.z + q.w * q.x)
+          body.setTranslation({ x: x + ux * half.y, y: y + uy * half.y, z: z + uz * half.y }, false)
+          body.setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }, false)
+        },
+        tumble() {
+          if (!alive || !loose) return
+          collider.setRestitution(0.3)
+          body.setAngularDamping(0.6)
+          body.setLinearDamping(0.05)
         },
         free() {
           if (!alive) return
@@ -729,12 +896,37 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
 
     breakables,
     onBreak: (fn) => breakables.onBreak(fn),
+    onBroken: (fn) => breakables.onBreak((e) => { const r = props.at(e.spec.tag as number); if (r) fn(r.kind, r.mass, e) }),
+    setRammer(h) { rammer = h },
+
+    setPropSolid(mesh, instance, on) {
+      const i = props.of(mesh, instance)
+      if (i < 0) return
+      props.at(i)!.off = !on
+      standing.get(i)?.collider.setEnabled(on)
+      // one that streamed out meanwhile is looked for again
+      if (on && !standing.has(i)) propsAt = { x: Infinity, z: Infinity }
+    },
+    hollow(ring, on) {
+      const key = footprintKey(ring)
+      if (!on) { if (hollowed.delete(key)) propsAt = { x: Infinity, z: Infinity }; return }
+      hollowed.add(key)
+      for (const [i, { rec, collider }] of standing) {
+        if (rec.of !== key) continue
+        const body = collider.parent()
+        if (body) phys.world.removeRigidBody(body)
+        standing.delete(i)
+      }
+    },
+    propOf(collider) {
+      for (const { rec, collider: c } of standing.values()) if (c.handle === collider) return rec.mesh && rec.instance !== undefined ? { mesh: rec.mesh, instance: rec.instance } : null
+      return null
+    },
 
     nearestProp(x, z, include = [], exclude = []) {
-      if (!props) props = propList()
       let best: PropRecord | null = null
       let bestD = Infinity
-      for (const p of props) {
+      for (const p of known().all()) {
         if (include.length && !include.some((k) => p.kind.includes(k))) continue
         if (exclude.some((k) => p.kind.includes(k))) continue
         const d = Math.hypot(p.x - x, p.z - z)
@@ -784,9 +976,8 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
     },
 
     propMasses() {
-      if (!props) props = propList()
       const out: Record<string, { count: number; min: number; max: number; mean: number; breakable: boolean }> = {}
-      for (const p of props) {
+      for (const p of known().all()) {
         // by the batch's own name minus its index, so `furniture:signal:2` and `:3` are one row
         const key = p.kind.replace(/:\d+[A-Za-z]*$/, '')
         const r = (out[key] ??= { count: 0, min: Infinity, max: -Infinity, mean: 0, breakable: false })
@@ -806,6 +997,16 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
 
     update(eye, dt, focus) {
       const t0 = performance.now()
+      /*
+       * STALE GROUND, FOUND BEFORE THE CAR IS ON IT. A tile is sampled once, 180 m out, and the ground
+       * goes on changing: a road arrives, a finer height tile replaces a coarse one. The engine
+       * re-checks a tile only under the wheels, so the car met the old ground as a step nobody could
+       * see and then had it corrected beneath it. One point a frame, round and round within
+       * STALE_LOOK_M, asks the same question early (freshground.ts); a tile that still agrees costs 25 samples.
+       */
+      const look = (staleAt = (staleAt + 1) % 72)
+      const lookR = 12 + (STALE_LOOK_M - 12) * Math.sqrt(look / 72), lookA = look * 2.39996
+      fresh.look(eye.x + Math.cos(lookA) * lookR, eye.z + Math.sin(lookA) * lookR)
       terrain.update(eye.x, eye.z, T.PHYS_TILE_BUDGET, T.PHYS_TILE_MS, focus)
       const t1 = performance.now()
       refreshTrees(eye.x, eye.z)
@@ -813,6 +1014,10 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
       refreshProps(eye.x, eye.z)
       const t3 = performance.now()
       refreshDecks(eye.x, eye.z)
+      refreshClimbs(eye.x, eye.z)
+      const r0 = performance.now()
+      refreshRocks(eye.x, eye.z)
+      parts.rocks = performance.now() - r0
       const t4 = performance.now()
       buildMs = terrain.stats.built ? t1 - t0 : 0
       phys.step(dt)
@@ -825,6 +1030,22 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
       parts.decks = t4 - t3
       parts.step = t5 - t4
       parts.detached = t6 - t5
+    },
+
+    overlaps(at, half, yaw) {
+      const names = new Map<number, { kind: string; soft: boolean; half: [number, number, number] | null }>()
+      for (const { rec, collider } of standing.values()) names.set(collider.handle, { kind: rec.kind, soft: soft.has(collider.handle), half: [rec.hx, rec.hy, rec.hz] })
+      for (const t of trees.values()) names.set(t.collider.handle, { kind: 'tree', soft: false, half: null })
+      for (const { collider } of rockCols.values()) names.set(collider.handle, { kind: 'rock', soft: false, half: null })
+      for (const [key, c] of deckCols) names.set(c.handle, { kind: key, soft: false, half: null })
+      for (const [key, c] of stuntCols) names.set(c.handle, { kind: `stunt:${key}`, soft: false, half: null })
+      const out: ReturnType<WorldPhysics['overlaps']> = []
+      phys.world.intersectionsWithShape(at, { x: 0, y: Math.sin(-yaw / 2), z: 0, w: Math.cos(-yaw / 2) }, new R.Cuboid(half.x, half.y, half.z), (c) => {
+        const n = names.get(c.handle)
+        if (n) { const p = c.translation(); out.push({ ...n, x: p.x, y: p.y, z: p.z }) }
+        return true
+      })
+      return out
     },
 
     groundUnder(x, z) {
@@ -852,10 +1073,11 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
         skipped: terrain.stats.skipped,
         rebuilt: terrain.stats.rebuilt,
         trees: trees.size,
+        rocks: rockCols.size,
         props: standing.size,
-        catalogued: props?.length ?? 0,
+        catalogued: props.size,
         broken: brokenCount,
-        merged: (props as (PropRecord[] & { merged?: number }) | null)?.merged ?? 0,
+        merged: props.merged,
         buildMs: +buildMs.toFixed(2),
         parts: { ...parts },
       }
@@ -869,8 +1091,9 @@ export async function buildPhysics(site: Site, opts: { enabled?: boolean } = {})
         if (body) phys.world.removeRigidBody(body)
       }
       deckCols.clear()
+      rockCols.clear()
       standing.clear()
-      props = null
+      props.clear()
       trees.clear()
       breakables.free()
       terrain.free()

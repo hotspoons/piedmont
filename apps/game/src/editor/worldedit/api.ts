@@ -7,6 +7,7 @@
 // Kubernetes API URL and no GPU service URL anywhere in the bundle. If you find yourself wanting
 // to add one, the backend is missing an endpoint.
 
+import type { UpkeepChoice } from '../../world/upkeep'
 import type { GitScan, GitStatus } from './gittypes'
 
 export interface Way {
@@ -108,6 +109,8 @@ export interface World {
   primary?: string | null
   roads?: string[]
   all_streets?: boolean
+  /** roads closed for works: drawn open where the survey shows one (absent is open), or left out */
+  closed_roads?: 'open' | 'as_mapped'
   /** a `route` world: the roads it follows, and the region it is bounded to */
   refs?: string[]
   clip?: [number, number][]
@@ -119,7 +122,7 @@ export interface World {
   source?: string
   created?: string
   /** the look a published world opens with */
-  look?: { style?: string; season?: string; water_level_m?: number; relief?: number }
+  look?: { style?: string; season?: string; weather?: string; /** the aircraft over it (flights/system.ts) */ flights?: string; /** how well it is kept (world/upkeep.ts) */ upkeep?: UpkeepChoice; water_level_m?: number; relief?: number; /** ways of getting about: `false` turns one off, absent is offered (game/modes/registry.ts) */ modes?: Record<string, boolean>; /** a gun for a driver who has none, and whether aircraft shoot (game/powers/armout.ts) */ arms?: { hand?: string; aircraft?: boolean } }
   /** role -> material id. An absent role uses the viewer's default. */
   surfaces?: Partial<Record<SurfaceRole, string>>
   baked?: { slug: string; fetched: string | null; frame: { kind?: string; epsg?: number; anchor?: { lon: number; lat: number } } | null; seconds: number | null; web: boolean } | null
@@ -140,6 +143,8 @@ export interface Preview {
   primary: string | null
   warnings: string[]
   cache: 'hit' | 'miss'
+  /** the map servers did not answer, so the roads inside are unknown and not zero: why */
+  uncounted?: string
 }
 
 /** One Geofabrik extract a build's job will download (services/worldeditor/osmbuild.mjs). */
@@ -151,9 +156,29 @@ export interface OsmSource {
   bytes: number | null
 }
 
+/** One brand's logo on a world's signs (services/worldeditor/logos.mjs). */
+export interface ShopLogo {
+  /** the brand's domain */
+  id: string
+  name: string
+  from: 'website' | 'commons' | 'logo.dev' | 'hand'
+  page: string | null
+  licence: string | null
+  author: string | null
+  /** left, top, width, height on the sheet */
+  at?: [number, number, number, number]
+  back?: [number, number, number]
+  signs: number
+}
+export interface ShopLogos {
+  sheet: { file: string; size: [number, number]; rev: string } | null
+  brands: ShopLogo[]
+  choices: Record<string, { off?: boolean; file?: string }>
+}
+
 export interface Run {
   id: string
-  kind: 'bake' | 'publish' | 'deploy' | 'osm-import' | 'osm-build'
+  kind: 'bake' | 'refresh' | 'logos' | 'publish' | 'deploy' | 'osm-import' | 'osm-build'
   slug: string
   label: string
   runner: 'kubernetes' | 'local'
@@ -248,7 +273,9 @@ export interface Config {
 export interface SettingRow {
   key: string
   group: string
-  kind: 'url' | 'string' | 'enum' | 'json' | 'bool' | 'int'
+  kind: 'url' | 'string' | 'enum' | 'json' | 'bool' | 'int' | 'secret'
+  /** a secret: is there one? Its value never comes */
+  set?: boolean
   label: string
   note: string | null
   options: string[] | null
@@ -306,6 +333,26 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (!r.ok) throw new Error((body as { error?: string })?.error ?? `${path}: HTTP ${r.status}`)
   return body as T
+}
+
+export interface McpAccess {
+  url: string
+  auth: {
+    required: boolean
+    source: 'env' | 'file' | 'minted' | 'none'
+    /** an administrator, or a browser that has shown the token; otherwise `token` is null */
+    authorised: boolean
+    /** the token was pasted into this browser, so it can be forgotten again */
+    pasted?: boolean
+    token: string | null
+    /** where an operator reads the token: a file on the service, or a variable's name */
+    where: string
+  }
+}
+export interface McpBridgeState {
+  attached: number
+  pages: { id: string; label: string; tools: number }[]
+  tools: string[]
 }
 
 export interface DeployStatus {
@@ -381,7 +428,7 @@ export interface Level {
   id: string
   world: string
   name?: string | null
-  defaults?: { time?: string; weather?: string; season?: string }
+  defaults?: { time?: string; weather?: string; season?: string; upkeep?: UpkeepChoice }
   mode?: string
   /** a program under `programs/` (e.g. `crofton/jam.ts`), built and run when the level opens. The
    *  runtime's `world/level.ts` has always carried this; the editor only learned it here. */
@@ -662,7 +709,12 @@ export const api = {
 
   runs: () => call<{ runs: Run[]; runner: string }>('/api/runs'),
   run: (id: string) => call<{ run: Run }>(`/api/runs/${id}`),
-  bake: (slug: string, opts: { skip?: string; sharded?: boolean; maxShards?: number; maxSide?: number } = {}) => call<{ run: Run }>('/api/runs/bake', { method: 'POST', body: JSON.stringify({ slug, ...opts }) }),
+  bake: (slug: string, opts: { skip?: string; sharded?: boolean; maxShards?: number; maxSide?: number; outerKm?: number; only?: 'outer' } = {}) => call<{ run: Run }>('/api/runs/bake', { method: 'POST', body: JSON.stringify({ slug, ...opts }) }),
+  refresh: (slug: string) => call<{ run: Run }>('/api/runs/refresh', { method: 'POST', body: JSON.stringify({ slug }) }),
+  updateLogos: (slug: string) => call<{ run: Run }>('/api/runs/logos', { method: 'POST', body: JSON.stringify({ slug }) }),
+  logos: (slug: string) => call<ShopLogos>(`/api/logos/${encodeURIComponent(slug)}`),
+  /** switch a brand's logo off, put a picture in its place, or neither to go back */
+  setLogo: (domain: string, body: { off?: boolean; picture?: string }) => call<{ id: string }>(`/api/logos/${encodeURIComponent(domain)}`, { method: 'PUT', body: JSON.stringify(body) }),
   publish: (slug: string, opts: { dryRun?: boolean } = {}) => call<{ run: Run }>('/api/runs/publish', { method: 'POST', body: JSON.stringify({ slug, ...opts }) }),
 
   /* ---- deploy: a world (or several) to Cloudflare — R2 for the data, a Worker for the app ----
@@ -722,21 +774,13 @@ export const api = {
   agentMcp: () => call<{ servers: { name: string; command: string; args?: string[] }[]; url: string; why?: string }>('/api/agent/mcp'),
 
   /* ---- MCP: this editor as tools for an outside agent (agentmcp lane) ----
-   * `mcpConfig` is deliberately NOT gated by the token it returns — the page asking is the page
-   * that shows you the token, and needing the secret to read the secret is a locked door with the
-   * key inside. It is same-origin, behind whatever fronts the editor. */
-  mcpConfig: () =>
-    call<{
-      url: string
-      auth: { required: boolean; source: 'env' | 'file' | 'minted' | 'none'; token: string | null }
-      bridge: { attached: number; pages: { id: string; label: string; tools: number }[]; tools: string[] }
-    }>('/api/agent/mcp/config'),
-  /** An empty string mints a fresh one; anything else is an override. */
-  setMcpToken: (token: string) =>
-    call<{ url: string; auth: { required: boolean; source: 'env' | 'file' | 'minted' | 'none'; token: string | null } }>('/api/agent/mcp/config', {
-      method: 'POST',
-      body: JSON.stringify({ token }),
-    }),
+   * The token comes back only to a browser that was signed in with it; `auth.authorised` says so. */
+  mcpConfig: () => call<McpAccess & { bridge: McpBridgeState }>('/api/agent/mcp/config'),
+  /** Show the service the token once; it answers with a cookie this browser keeps. */
+  mcpSignIn: (token: string) => call<McpAccess>('/api/agent/mcp/session', { method: 'POST', body: JSON.stringify({ token }) }),
+  mcpSignOut: () => call<McpAccess>('/api/agent/mcp/session', { method: 'DELETE' }),
+  /** An empty string mints a fresh one; anything else is an override. Needs a signed-in browser. */
+  setMcpToken: (token: string) => call<McpAccess>('/api/agent/mcp/config', { method: 'POST', body: JSON.stringify({ token }) }),
   /** write-only: the personal access token goes up and nothing brings it back */
   setAgentCredential: (body: { base: string; token: string; user?: string }) =>
     call<{ set: boolean; base: string | null }>('/api/agent/credential', { method: 'PUT', body: JSON.stringify(body) }),
@@ -760,6 +804,9 @@ export const api = {
   createCapture: (body: { id: string; world?: string | null; rig?: string | null; note?: string }) =>
     call<{ capture: Capture }>('/api/captures', { method: 'POST', body: JSON.stringify(body) }),
   patchCapture: (id: string, body: Partial<Capture>) => call<{ capture: Capture }>(`/api/captures/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteCapture: (id: string) => call<{ deleted: { id: string; bytes: number } }>(`/api/captures/${id}`, { method: 'DELETE' }),
+  deleteChapter: (id: string, camera: string, name: string) =>
+    call<{ removed: unknown }>(`/api/captures/${id}/chapters?camera=${encodeURIComponent(camera)}&name=${encodeURIComponent(name)}`, { method: 'DELETE' }),
   beginChapter: (id: string, body: { camera: string; name: string; bytes: number }) =>
     call<{ upload: string; offset: number; bytes: number }>(`/api/captures/${id}/chapters`, { method: 'POST', body: JSON.stringify(body) }),
   uploadState: (upload: string) => call<{ upload: string; offset: number; exists: boolean }>(`/api/uploads/${upload}`),

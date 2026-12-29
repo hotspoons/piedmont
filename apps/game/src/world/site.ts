@@ -1,6 +1,7 @@
 // The site manifest as bake/piedmont_bake/export.py writes it. Metres, relative to the site
 // origin (the photo fix projected to UTM), z in metres NAVD88. Keep this in step with export.py.
 
+import { halfFloats } from '../lod/halffloats'
 import { reliefHeights } from '../visuals/relief'
 import { param } from '../url'
 
@@ -54,6 +55,12 @@ export interface PyrEntry {
   x: number
   y: number
   empty?: boolean
+  /** a tile the outer world wrote (outerground.ts): where its files are, when not where the index says */
+  from?: { dir: string; texture?: string; texture_ktx2?: string }
+  /** no part of the map: ground past its edge */
+  far?: boolean
+  /** the map's own tile, completed past the edge of the map's data */
+  edge?: boolean
   /** the height raster — GRADED (the road folded in) when the index says `graded` and `bare` is set */
   dem?: { zmin: number; zscale: number }
   /** the earth as sampled, beside a graded `dem` — for the deck tests, which must not see the road */
@@ -80,6 +87,11 @@ export interface PyrIndex {
   graded?: boolean
   /** which levels were graded; coarser ones are bare (a 10–40 m pixel cannot hold a 7 m verge) */
   graded_levels?: number[]
+  /** 'node': the roads the ground was graded to met every road at their shared nodes (junctionrank.ts) */
+  meet?: 'node' | 'named'
+  /** the rules the graded raster was written with (roadsurface.gradeRules); absent = revision 1 */
+  grade_rev?: number
+  road_lift_m?: number
   /** the tile photo's extension under `dir/<z>/<x>_<y>.` (`jpg`) */
   texture?: string
   /**
@@ -90,6 +102,18 @@ export interface PyrIndex {
    */
   texture_ktx2?: string
   list: PyrEntry[]
+}
+
+/** The ground past the map's edge (bake/piedmont_bake/outer.py): `file` is a `PyrIndex` of its own. */
+export interface OuterLayer {
+  file: string
+  zmin: number
+  zmax: number
+  reach_m: number
+  tiles: number
+  bytes: number
+  /** what it was made of, for the credits: dem, glo, s2, cover, naip */
+  sources: { id: string; name: string; licence: string; href: string }[]
 }
 
 export interface TileIndex {
@@ -163,6 +187,8 @@ export interface DeadEnd {
 export interface Branch {
   /** the bake's deck runs along this branch (see `spine.elev_s`) */
   elev_s?: [number, number][]
+  /** the bake's stretches of this road that lie in a tunnel, under the earth (tunnels.ts) */
+  under_s?: [number, number][]
 
   /** the bake's road id, `r<osm way id>`; the junction model's approaches name roads by it */
   id?: string
@@ -183,6 +209,14 @@ export interface Branch {
   profile?: { s: number[]; road_z: number[] } | null
   structures?: Structure[] | null
   dead_ends?: DeadEnd[] | null
+  /** a traffic circle: a closed one-way ring */
+  circle?: boolean
+  /** closed for works in the real world, drawn open (bake/closedroads.py): where cones and signs could stand */
+  closed?: boolean
+  /** the lane count of the narrower way that carries this one on past its start / its end */
+  end_lanes?: (number | null)[]
+  /** the lane count of the wider road this one splits off at its start / its end: it starts that wide */
+  fork_lanes?: (number | null)[]
 }
 
 export interface Manifest {
@@ -217,7 +251,7 @@ export interface Manifest {
     utm_scale?: number
   }
   bbox: [number, number, number, number]
-  layers: Partial<Record<'dem' | 'chm' | 'naip' | 'horizon' | 'horizon_naip' | 'flora', Layer>> & { tiles?: TileIndex; pyramid?: PyrIndex }
+  layers: Partial<Record<'dem' | 'chm' | 'naip' | 'horizon' | 'horizon_naip' | 'flora', Layer>> & { tiles?: TileIndex; pyramid?: PyrIndex; outer?: OuterLayer }
   spine: {
     /** network sites: the primary chain's identity (it is not in `branches`); a signal mast on it names it by `id` */
     id?: string
@@ -232,6 +266,7 @@ export interface Manifest {
      * decides at boot against whatever earth it holds, as it always did.
      */
     elev_s?: [number, number][]
+    under_s?: [number, number][]
     coords: [number, number, number][]
     photo_s: number
     length_m: number
@@ -269,7 +304,7 @@ export interface Manifest {
       superior: string
       approaches: {
         road: string; name: string | null; highway: string; rank: number; lanes: number
-        bearing_deg: number; s: number; through: boolean; superior: boolean; stop: boolean
+        bearing_deg: number; s: number; sgn: number; through: boolean; superior: boolean; stop: boolean
         stop_x: number; stop_y: number; width_m: number; phase?: number; stop_source?: string
       }[]
       phases: { arms: number[]; green_s: number; amber_s: number; all_red_s: number; superior: boolean }[]
@@ -287,7 +322,7 @@ export interface Manifest {
   /** polygons inside which every street was given a sidewalk (walkways.py), for the minimap/editor */
   sidewalk_zones?: [number, number][][] | null
   /** `amenity=parking` areas, in site metres; the viewer decides which are real (parking.ts) */
-  parking?: { kind: string; surface?: string | null; access?: string | null; name?: string | null; area_m2: number; z: number; ring: [number, number][]; holes: [number, number][][] }[] | null
+  parking?: { kind: string; surface?: string | null; access?: string | null; name?: string | null; area_m2: number; z: number; ring: [number, number][]; holes: [number, number][][]; /** seen in the air photo, not mapped (bake/lots.py) */ inferred?: boolean }[] | null
   /** `barrier=guard_rail|fence|wall|hedge` ways, with a vertex every 2 m and a grade (furniture.ts) */
   barriers?: { kind: string; height_m: number; material?: string | null; coords: [number, number, number][] }[] | null
   /** the street's objects from OSM nodes — trees, lamps, benches, bins, hydrants, bollards, subway
@@ -303,7 +338,16 @@ export interface Manifest {
   /** railways (`railway=rail|light_rail|tram|…`), their own layer for the same reason */
   rail?: { kind: string; width_m: number; marked?: boolean; source?: string; coords: [number, number, number][]; surface?: string | null; trailblazed?: string | null; id?: string }[] | null
   /** power lines and their supports (OSM power=line|minor_line, tower|pole) */
-  power?: { lines: { kind: string; voltage?: string | null; coords: [number, number, number][] }[]; supports: { kind: string; x: number; y: number; z: number; height_m: number }[] } | null
+  power?: {
+    /** `on`: what the line hangs from at each vertex, [kind, height, yaw] (bake/powerdoc.py); absent in an old bake */
+    lines: { kind: string; voltage?: string | null; coords: [number, number, number][]; on?: [string, number, number][] }[]
+    /** `inferred`: the map has the line and not the tower */
+    supports: { kind: string; x: number; y: number; z: number; height_m: number; yaw?: number; inferred?: boolean }[]
+  } | null
+  /** retaining walls where a row of shops is cut into its hill (bake/pads.py): x, y, the ground at the foot, the top; and the way it faces */
+  walls?: { pts: [number, number, number, number][]; n: [number, number] }[] | null
+  /** radio masts and cell towers (bake/masts.py): height by its tag, the lidar or its kind; `made` is OSM tower:construction */
+  masts?: { id?: string | null; x: number; y: number; h_m: number; from?: string; phone: boolean; made?: string | null }[] | null
   /** network sites: every road that is not the primary spine */
   branches?: Branch[]
   structures: Structure[]
@@ -341,12 +385,22 @@ export interface Manifest {
     rect?: { w: number; d: number; yaw_deg: number }
     height_m: number
     height_src?: string
+    /** what the lidar says its roof is: level, sloped all over, or a slope along the shopfronts with a flat deck behind */
+    roof?: 'flat' | 'pitched' | 'front'
     s?: number
     lat?: number
     tags?: Record<string, string>
   }[]
   /** OSM points of interest (bake/piedmont_bake/buildings.py): an amenity/shop kind and the
    *  index of the building it sits in. Streams per cell like the footprints. */
+  /** the city light and haze over the map, when it was measured (nightsky.ts); not in the bake's file */
+  nightSky?: import('../visuals/skyglow').NightSkyDoc
+  /** its ordinary year, when it was measured (climate.ts); not in the bake's file */
+  climate?: import('../weather/climate').Climate
+  /** when its grass and trees are green, when it was measured (flora/greenness.ts); not in the bake's file */
+  greenness?: import('../flora/greenness').GreennessDoc
+  /** set when the map came with brand logos (logosigns.ts), for the credits; not in the bake's file */
+  logos?: import('./logosigns').LogoCredits
   pois?: { x: number; y: number; s?: number; lat?: number; kind: string; name?: string | null; building?: number | null }[]
   /** what grows here: LANDFIRE EVT classes with their road-band share, an FIA species mix,
    *  a ground-cover class per vegetation type and Daymet monthly climate (bake/piedmont_bake/flora.py).
@@ -388,6 +442,8 @@ export interface VectorTileIndex {
 
 export interface IndexEntry {
   slug: string
+  /** what the place is called; without one the slug is written as words */
+  name?: string
   ident: Record<string, string> | null
   length_m: number
   structures: number
@@ -397,6 +453,9 @@ export interface IndexEntry {
 }
 
 /** Where the bake is served from. Dev: the Vite middleware. Later: an R2 public URL via ?data= */
+/** How far every camera sees, metres: the horizon from an airliner's height, and the ground past the map with it. */
+export const VIEW_FAR = 480_000
+
 export const DATA_BASE = param('data') ?? ''
 
 export async function fetchJSON<T>(path: string): Promise<T> {
@@ -421,6 +480,15 @@ let _vtileMax = 48
 /** the cap, for a tuning readout; a value below 1 means unbounded (the old behaviour) */
 export function setVectorTileCacheMax(n: number) { _vtileMax = n }
 export function vectorTileCacheSize(): number { return _vtiles.size }
+/** forget the tiles nobody is near enough to want again soon: `far` says so of a tile by its place */
+export function dropVectorTiles(slug: string, dir: string, far: (x: number, y: number) => boolean): void {
+  const at = `${DATA_BASE}/sites/${slug}/web/${dir}/`
+  for (const k of _vtiles.keys()) {
+    if (!k.startsWith(at)) continue
+    const [x, y] = k.slice(at.length, -5).split('_').map(Number)
+    if (far(x, y)) _vtiles.delete(k)
+  }
+}
 
 /** One vector tile, fetched once and cached. A missing tile is `{}`.
  *  A tile is a partial manifest: arrays (`buildings`, `sidewalks`) and nested objects
@@ -502,7 +570,7 @@ export function decodeScalar(img: HTMLImageElement, scale: number): Float32Array
   const ctx = c.getContext('2d', { willReadFrequently: true })!
   ctx.drawImage(img, 0, 0)
   const px = ctx.getImageData(0, 0, c.width, c.height).data
-  const out = new Float32Array(c.width * c.height)
+  const out = halfFloats(c.width * c.height)
   for (let i = 0; i < out.length; i++) out[i] = px[i * 4] * scale
   return out
 }

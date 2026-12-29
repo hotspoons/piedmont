@@ -6,34 +6,23 @@
 // the defaults — never type numbers from a screenshot.
 //
 // Tabs are the top-level groups below; each tab's sections are the panel's sub-groups.
+import { modeRow, MODE_IDS, modeKnob, type ModeId } from './game/modes/registry'
 import { tune, type TuneKey, type TuneSection } from '@apex/engine/app/TunePanel'
 import { PROFILES, type DriveProfile } from '@apex/engine/physics/profiles'
 import { OPEN_CONE, coneOutside, travelCone, type ConeKnobs, type TravelCone } from './lod/travelcone'
 import { leafTrans, leafTransDistort, leafTransPower } from './visuals/leaves'
 
 // --- grass ------------------------------------------------------------------------------------
-/** blades per square metre in the mown strip beside the shoulder, and in the rough beyond */
-export let GRASS_MOWN_PER_M2 = 240
-export let GRASS_ROUGH_PER_M2 = 130
 /**
- * THE BLADE RING and its LOD — the NEAR half of the two-tier grass. The 3D blades are drawn thinner
- * from the eye outward: full inside GRASS_LOD_NEAR, GRASS_LOD_MID_DENSITY of them out to
- * GRASS_LOD_MID, then GRASS_LOD_FAR_DENSITY out to GRASS_RADIUS. Past GRASS_RADIUS the imposter
- * clump cards are the FAR tier and carry the field to GRASS_SPRITE_RADIUS. That pairing is the
- * point: spend the geometry on the turf you can read up close, let the cheap impostors fill the
- * distance, so the verge stays grass all the way out without paying for 3D blades to the horizon.
- * A smaller GRASS_RADIUS is therefore CHEAPER and lets the near ring be denser — the blades are what
- * the sun shadow pass re-renders, so pulling the ring in is the biggest single shadow win.
- * (GRASS_GROUND 1 is a separate shader underlayment; it is opt-in and not what fills the default look.)
+ * THE BLADE RING — the NEAR half of the two-tier grass. How the 3D blades thin with distance is
+ * flora/sward.ts's: every blade underfoot, a smooth power of the distance after that, and the ones
+ * that are left widen to cover. Cards (GRASS_MODE 0) take over from GRASS_LOD_MID.
  */
-export let GRASS_RADIUS = 45
-export let GRASS_LOD_NEAR = 16
-export let GRASS_LOD_MID = 32
-export let GRASS_LOD_MID_DENSITY = 0.55
-export let GRASS_LOD_FAR_DENSITY = 0.3
+export let GRASS_RADIUS = 100
+export let GRASS_LOD_MID = 34
 /**
  * THE SHAPE CONTROLS — one set, and they apply to every grass TYPE and every layer: the 3D blades
- * (GRASS_MODE 0), the imposter cards (both modes), and the relief underlayment (GRASS_GROUND 1).
+ * (GRASS_MODE 0), the clump cards, and the grass painted on the ground.
  * Each is a plain multiplier over the per-type/season baseline, so 1 is today's look; DENSITY is
  * blades per area, THICK is each blade's width, HEIGHT its length, and WIND its sway. The shader
  * reads the same numbers.
@@ -41,15 +30,6 @@ export let GRASS_LOD_FAR_DENSITY = 0.3
 export let GRASS_DENSITY = 3.1
 export let GRASS_THICK = 0.6
 export let GRASS_HEIGHT = 1
-/**
- * Relief underlayment only: how far the ground grass's blade faces turn toward the driver. 0 leaves
- * each blade at its world azimuth (a flat hatch from above); 1 turns every face to the eye, so the
- * underlayment reads as blades from the car. It is a shading normal, not geometry, so it can only
- * go so far.
- */
-export let GRASS_ALIGN = 1
-/** how far from the pavement edge the mow line runs, and where grass stops entirely */
-export let GRASS_MOW_LINE = 13
 // zoning (zoning.ts): in a RURAL zone only this much beside the pavement is mown, the rest grows
 // GRASS_RURAL_TALL times the rough height; a KEPT zone is mown everywhere
 /**
@@ -63,111 +43,16 @@ export let GRASS_MOW_LINE = 13
  * a stadium.
  */
 export let EDGE_BAND_M = 3.5
-/**
- * How far a blade's or card's ROOT stands back from the pavement edge (m).
- *
- * This used to be the clearance for the leaning TIP: every blade was held far enough back that
- * its tip, lean and wind could not cross the kerb, which left a bare 2–3 m margin and read as "the
- * grass won't come right up to the road" (Rich, 2026-10-05). The root now sits at the edge and the
- * tip is free to lean out over the asphalt, as verge grass does; only the root is kept off the
- * pavement.
- */
-export let GRASS_ROAD_CLEAR = 0.1
-/**
- * How near a road a blade has to be before its own position is checked against the MASKS
- * (parking, walks, bare ground, paved imagery) rather than extrapolated from its cell.
- *
- * The masks have hard edges and no gradient, so a step along the geometry's gradient cannot see
- * them. It was 10 m, which covered the kerb but not the middle of a car park: 262 of 971 blades
- * at one of Rich's stances stood on ground a mask calls bare or paved (2026-09-27). A raster
- * lookup is cheaper than the station walk, so it now covers the whole verge band.
- */
-export let GRASS_MASK_CHECK_M = 60
-/**
- * Within this of pavement, every blade asks the distance field for its OWN position instead of
- * stepping there along the gradient from its cell.
- *
- * The step is exact along a road and wrong beside a driveway, where a handful of short, sharply
- * curved stations make the field bend faster than a straight line can follow. Raising this buys
- * accuracy with a grid walk per blade; lowering it puts grass back on the apron.
- */
-export let GRASS_EXACT_M = 3
-export let GRASS_RURAL_MOW_LINE = 3
+/** zoning (zoning.ts): a KEPT zone is mown everywhere; in a RURAL one the grass past the shoulder grows this many times the rough height */
 export let GRASS_RURAL_TALL = 1.3
-// a new grass tile grows in over this many seconds instead of appearing at full height
-export let GRASS_GROW_S = 0.8
-export let GRASS_MAX_FROM_ROAD = 24
 /** blade heights (m): mown turf, and the rough before the season multiplier */
 export let GRASS_MOWN_HEIGHT = 0.14
 export let GRASS_ROUGH_HEIGHT = 1.05
 /** how far a blade's tip leans from its root (fraction of height), and how hard the wind blows */
 export let GRASS_LEAN = 0.2
 export let GRASS_WIND = 0.45 // was 1.0: "way too much emphasis on its motion" (Rich, 2026-09-26)
-/**
- * BARE PATCHES — a desert/scrub dial, OFF by default. East-coast turf is dense and universal, so a
- * blade is planted in every patch cell; raise this (and GRASS_PATCH_SIZE) to punch holes for the dry
- * west. The share of patch cells left bare, and the patch size (m).
- */
-export let GRASS_PATCHINESS = 0
-export let GRASS_PATCH_SIZE = 6
-/** how far blades scatter around their clump centre (m), and the steepest turf slope (m/m) */
-export let GRASS_SCATTER = 1.0
+/** the steepest turf (m/m) */
 export let GRASS_SLOPE_MAX = 0.7
-/** past the strip's blend band, no grass where the ground stands this far above the bare DEM (m): that is a shelf, not ground. 0 = off */
-export let GRASS_MAX_SHELF = 1.0
-
-/**
- * THE DRIVING CONE — grass is focused where the car is going.
- *
- * The blade ring used to be a true circle: the ground is grass-textured in every direction, so a
- * cone left the verge behind the car as flat photo turf (Rich, 2026-09-26). That is right when you
- * are stopped, but at speed it spends the whole budget on the wake. So the footprint MORPHS: a full
- * circle at rest, tightening toward GRASS_CONE_DEG either side of the view as speed reaches
- * GRASS_CONE_SPEED, then tightening FURTHER to GRASS_CONE_DEG_VMAX as speed reaches
- * GRASS_CONE_TIGHTEN_SPEED. Past the half-angle (plus a 12° feather) tiles are DROPPED, not merely
- * sorted last, so the wake is never queued or planted (Rich, 2026-10-05: "it should not be a ring,
- * it should be a cone facing in the direction of motion").
- *
- * The second knee IS the forward-bias dial. A narrower wedge needs less area to cover the same
- * distance ahead, so closing it as the car goes faster spends the same budget further out instead
- * of falling behind — "draw a bit further ahead the faster you go".
- */
-export let GRASS_CONE_DEG = 70
-export let GRASS_CONE_STILL_DEG = 180
-export let GRASS_CONE_DEG_VMAX = 40
-export let GRASS_CONE_SPEED = 8
-export let GRASS_CONE_TIGHTEN_SPEED = 160
-export let GRASS_CONE_FADE = 4
-/**
- * THE FAST BIAS — thin and reach when the car outruns the generator.
- *
- * Above GRASS_FAST_SPEED the field thins to GRASS_FAST_THIN of its density, ramping in over
- * GRASS_FAST_FADE, and thins FURTHER to GRASS_FAST_THIN_VMAX as the cone tightens at
- * GRASS_CONE_TIGHTEN_SPEED. Thin and reach are separate dials (Rich, 2026-10-05); thinning is what
- * actually buys the generator speed, so it is the other half of the forward bias.
- *
- * GRASS_FAST_RANGE is only a CEILING on how far the far cards may reach, not a promise: the rim is
- * tracked to what the generator actually clears (see GRASS_RIM_DRAIN), so raising this matters only
- * when the generator is fast enough to fill that far.
- */
-export let GRASS_FAST_SPEED = 175
-export let GRASS_FAST_THIN = 0.5
-export let GRASS_FAST_THIN_VMAX = 0.25
-export let GRASS_FAST_RANGE = 4.4
-export let GRASS_FAST_FADE = 40
-
-/**
- * How deep the queue is allowed to get, in FRAMES OF GENERATION, before the far rim is pulled in.
- *
- * The rim is a ceiling, not a promise: GRASS_FAST_RANGE says how far the far cards MAY reach, but
- * the generator can only hold a front so wide. Left at the ceiling, the eye gets a hard edge where
- * generation stopped and empty ground beyond it (the "rim" was a request the generator never met).
- * So once the car is moving, the rim is sized to what the generator is actually clearing: while the
- * queue is deeper than this many frames of work the rim contracts, while it is nearly drained the
- * rim grows back toward the ceiling. At rest the ceiling is the circle GRASS_SPRITE_RADIUS.
- * (Rich, 2026-10-05: "size the far rim to what is affordable".)
- */
-export let GRASS_RIM_DRAIN = 6
 
 // --- crops --------------------------------------------------------------------------------------
 /** 1 = grow crops on every OSM farmland ring as well as on authored areas */
@@ -188,8 +73,20 @@ export let CROP_WIND = 1
 export let CROP_GLOW = 0
 
 // --- weather ------------------------------------------------------------------------------------
-/** -1 = clear; 0 clear, 1 rain, 2 sleet, 3 snow, 4 ice (weather.ts) */
+/** how well the place is kept: 0 tidy, 0.35 lived-in, 0.65 worn, 1 neglected, and any mix between (world/upkeep.ts) */
+export let UPKEEP = 0.35
+/** weeds standing along walls, fences, rails and lots, and litter lying about, ×: the detail level's share of them */
+export let UPKEEP_WEEDS = 1
+export let UPKEEP_LITTER = 1
+/** 0 clear, 1 rain, 2 sleet, 3 snow, 4 ice, 5 cloudy, 6 overcast, 7 storm, 8 simulated, 9 real (visuals/weather.ts WEATHERS) */
 export let WEATHER = 0
+/** real weather: 0 as it is now, 1 as it was (or is forecast) at the world clock's date and time */
+export let WEATHER_WHEN = 0
+/** air traffic: 0 none, 1 simulated, 2 live (flights/system.ts FLIGHTS) */
+export let FLIGHTS = 1
+export let FLIGHTS_AMOUNT = 1
+export let FLIGHTS_CONTRAILS = 1
+export let FLIGHTS_MAP = 0
 /** the box of falling particles that follows the camera, × the weather's own size */
 export let WEATHER_BOX = 1
 /** particle density × this */
@@ -197,6 +94,8 @@ export let WEATHER_RATE = 1
 export let WEATHER_OPACITY = 1
 /** sideways drift × this; the same gust direction the grass leans with */
 export let WEATHER_WIND = 1
+/** how bright lightning is, ×; 0 is none, and no thunder. Never more than one flash in 0.7 s */
+export let LIGHTNING = 1
 /** how much settles, × the weather's own figure */
 export let WEATHER_ACCUM = 1
 /** how fast the settled layer builds and melts, per second */
@@ -208,13 +107,15 @@ export let WET_ROUGHNESS = 0.18
 /** how much water darkens what it soaks */
 export let WET_DARKEN = 0.45
 /** how hard a wet surface reflects the sky */
-export let WET_REFLECT = 1.8
+export let WET_REFLECT = 1
 /**
  * STANDING WATER (visuals/puddles.ts, after slop-newyork): pools in the pavement on a dry day,
  * 0 … 1. The weather's wetness raises it while it rains and for a while after. Rich, 2026-10-29:
  * the streets should have reflective puddles always, not just when it rains.
  */
 export let PUDDLES = 0
+/** the same with Display ▸ Puddles all the time switched on */
+export let PUDDLES_ALWAYS = 0.55
 /** how fast the pools drain once the rain stops, per second (the wet film dries at WEATHER_DRY_RATE; pools last longer) */
 export let PUDDLE_DRY_RATE = 0.0015
 /** metres: scales the puddle field — larger pools above 1, more and smaller below */
@@ -230,11 +131,15 @@ export let SSR_SCALE = 0.5
 /** coarse march steps a reflected ray takes before it gives up; each hit is then bisected */
 export let SSR_STEPS = 24
 /** metres a reflected ray may travel */
-export let SSR_DIST = 40
+export let SSR_DIST = 90
 /** metres a hit may lie behind what the frame shows and still count: thinner is crisper, thicker misses less */
 export let SSR_THICK = 0.6
 /** multiplier on the reflection's brightness */
 export let SSR_GAIN = 1
+/** metres from the car's reflection cube at which windows and pools stop using it for what is off the screen */
+export let SSR_PROBE_REACH = 120
+/** how much window glass sends back face on (a single surface is 0.04; coated double glazing about a tenth) */
+export let GLASS_MIRROR = 0.12
 export let WEATHER_SETTLE_RATE = 0.012
 export let WEATHER_MELT_RATE = 0.06
 /**
@@ -243,13 +148,11 @@ export let WEATHER_MELT_RATE = 0.06
  */
 export let WEATHER_GRIP_SCALE = 1
 /** sprite clumps: from the mid ring out to this radius (m), cards per m², size multiplier */
-export let GRASS_SPRITE_RADIUS = 150
-export let GRASS_SPRITE_PER_M2 = 1.1
+export let GRASS_SPRITE_RADIUS = 300
 export let GRASS_SPRITE_SCALE = 1.0
 /** sprite look: card width multiplier, lean (shear of the top), and the density kept at the far rim */
 export let GRASS_SPRITE_WIDTH = 1.05
 export let GRASS_SPRITE_LEAN = 0.02
-export let GRASS_SPRITE_FAR_DENSITY = 0.45 // was 0.25: the far rim was a quarter as dense as the near, and read as bare
 /** colour over the season palette: hue shift (deg), saturation, lightness, and extra straw/dryness
  *  (September verge grass is not April grass: default +0.3 dryness) */
 export let GRASS_HUE = 0
@@ -257,73 +160,30 @@ export let GRASS_SAT = 0.9
 export let GRASS_LIGHT = 1.0
 export let GRASS_DRY_ADD = 0
 /**
- * THE VEGETATION LAYER — how the grass ABOVE the ground is drawn. Independent of GRASS_GROUND,
- * which chooses what the GROUND itself looks like.
+ * THE VEGETATION LAYER — how the grass ABOVE the ground is drawn.
  *
- *   0  dynamic 3D blades up close, cards only in the distance (GRASS_WIND_STILL_BELOW can still
- *      swap a moving eye over to cards)
+ *   0  dynamic 3D blades up close, cards only in the distance
  *   1  the static cards at every range and nothing generated as blades — the cheap detent
  *
  * Both read the SAME shape controls (GRASS_DENSITY/THICK/HEIGHT/WIND) plus the density, radius and
  * LOD knobs above.
  */
-export let GRASS_MODE = 1
+export let GRASS_MODE = 0
 /** The vegetation layer as 0/1. Only the cards detent is cards; anything else is the 3D blades,
  * so a stale persisted value can never strand the user on cards. */
 export function grassMode(): number {
   return Math.round(GRASS_MODE) === 1 ? 1 : 0
 }
-/**
- * THE GROUND LAYER — the ground under the blades, independent of GRASS_MODE. This is the switch the
- * owner asked for: the east-coast answer is full, dense turf everywhere, not bare turf between
- * blades.
- *
- *   0  STATIC TEXTURES (default): the baked photo turf (mown/rough albedo + clump decals) — nearly
- *      free, but it tiles and reads flat up close
- *   1  RELIEF UNDERLAYMENT (grassrelief.ts): a dense, camera-facing, light-reactive grass surface
- *      painted on the ground itself — no geometry, fills 100 % of the band
- *
- * Default 0: the relief is a fallback that hides the ground, not the goal. The look is meant to be
- * carried by the real 3D blades, so the shader turf is opt-in (GRASS_GROUND 1) for cheap distance.
- */
-export let GRASS_GROUND = 0
-/** The ground layer, normalised to 0/1. INDEPENDENT of GRASS_MODE.
- *
- * The two layers are orthogonal: GRASS_MODE picks the vegetation over the ground, GRASS_GROUND the
- * ground itself. Mode 1 used to force the relief underlayment on — with no blades, the cards alone
- * read as flat static turf at a driving angle — but that made the shader grass impossible to switch
- * off. Rich, 2026-06-22: "there is already a switch for shader grass". GRASS_GROUND is that switch,
- * and it now applies in both modes: 0 = static photo turf under whatever stands on it, 1 = relief. */
-export function grassGround(): number {
-  return GRASS_GROUND >= 0.5 ? 1 : 0
-}
-/** relief underlayment only: the pattern size — cells per metre */
-export let GRASS_SHADER_SCALE = 10.75
-/** relief underlayment only: how far (m) the relief turf is drawn before the static ground takes
- * over. The POM walk is ~200 hash evaluations per fragment, so this is the relief's main dial. */
-export let GRASS_SHADER_RADIUS = 115
-/** relief underlayment only: half-angle (degrees) of the forward cone the relief is drawn in. The
- * rest of the ground stays static, which is nearly free. */
-export let GRASS_SHADER_CONE = 30
-/** relief underlayment only: a full circle of relief this close (m), so looking down or beside the car still has it */
-export let GRASS_SHADER_NEAR = 16
-/** relief underlayment only: extra per-cell root offset as a fraction of a cell (roots cross cell borders) */
-export let GRASS_SHADER_JITTER = 0.75
-/** relief underlayment only: per-blade lean spread in radians (scaled down for long blades) */
-export let GRASS_SHADER_SPREAD = 0.45
-/** relief underlayment only: blade width in metres, before GRASS_THICK. The 3D blades take their
- * width from the per-type look instead; this is the single number the ground shader draws at. */
-export let GRASS_RELIEF_WIDTH = 0.006
-/** tip taper for short (mown) grass on both the relief and the 3-D blades, 0 = cut flat, 1 = point */
+/** tip taper for short (mown) grass 0 = cut flat, 1 = point */
 export let GRASS_TAPER_SHORT = 0.85
-/** tip taper for long (rough) grass on both the relief and the 3-D blades, 0 = cut flat, 1 = point */
+/** tip taper for long (rough) grass 0 = cut flat, 1 = point */
 export let GRASS_TAPER_LONG = 0.95
 /**
  * How far (m) the mown/rough turf stands PROUD of the pavement. DEFAULT OFF (0).
  *
  * This was 0.215 m: a raised band plus a near-vertical face, to give the ground plane a slab of
  * thickness because a fragment shader cannot draw above its own pixel. That was a crutch for
- * SHADER grass (GRASS_GROUND 1). Now that the real 3D blades carry the verge (GRASS_GROUND 0), the
+ * grass drawn in the ground's shader. Now that real blades carry the verge, the
  * fake lip only fights them — it floats a flat slab over the blades' roots and reads as jello. With
  * it at 0 the ground meets the asphalt flush and the blades define the edge themselves.
  *
@@ -346,36 +206,17 @@ export function grassLipM(): number {
   return GRASS_LIFT_M * GRASS_HEIGHT * (GRASS_MOWN_HEIGHT / 0.22)
 }
 /**
- * GRASS CASTS ON GRASS, fake and real:
+ * GRASS CASTS ON GRASS, on the distant cards (the blades near the eye shade themselves by depth, grass.ts):
  *   GRASS_CAST       the FAKE term, in the blade and card shaders with no depth pass. The turf is a
  *                    procedural canopy and a couple of samples are marched along the ground toward
  *                    the brightest light (sun by day, nearest headlamp by night); a fragment darkens
  *                    where the canopy up-light stands above it. 0 = off.
- *   GRASS_CAST_REAL  the REAL term: the 3D blades also spool into the sun's shadow map (a depth-only
- *                    twin of the blade shader), so the verge, road and world receive true blade
- *                    shadows. Cannot do headlamps (they are shader lamps, not shadow-casting lights),
- *                    so the fake term covers those and the billboard cards.
  */
 export let GRASS_CAST = 0.55
 /** self-shadow: clump size (m) of the procedural canopy the fake shadow marches over */
 export let GRASS_CAST_SCALE = 1.3
 /** self-shadow: how far up-light (m) the canopy march reaches — longer is a softer, longer throw */
 export let GRASS_CAST_REACH = 1.8
-/**
- * REAL sun cast. The 3D blades also cast into the sun's shadow map (a depth-only twin of the blade
- * vertex shader), so the verge, the road and the world under a low sun receive true blade shadows —
- * the fake term above handles the headlamps and the far cards, which a billboard can't cast well.
- * 0 = fake only. This is a second vertex pass over the blade ring, so it is the costlier half.
- */
-export let GRASS_CAST_REAL = 1
-/** dark/light spread of the shader turf (all modes): 1 is neutral, higher pushes roots and tips apart */
-export let GRASS_CONTRAST = 1.2
-/**
- * Above this eye speed (m/s) the grass is static cards and nothing is generated as blades.
- * Below it, the blades come back and the wind with them. 0 keeps the blades on at any speed.
- * Ignored when GRASS_MODE is 1 (cards everywhere).
- */
-export let GRASS_WIND_STILL_BELOW = 0
 /**
  * Which grass grows here: -1 reads it off the bake (latitude, longitude and OSM land use, see
  * groundcover.ts), 0…3 forces common / wheat / bermuda / coastal.
@@ -387,12 +228,6 @@ export let GRASS_TYPE = -1
  * Rich watches a verge go from September to bare in one drag.
  */
 export let SEASON = -1
-/** how many 8 m tiles may be generated per frame while the ring fills */
-export let GRASS_TILES_PER_FRAME = 48
-/** and no longer than this per frame generating them: the real budget, since tile cost varies 30× */
-export let GRASS_MS_PER_FRAME = 4
-/** evict cached tiles once the map holds this multiple of what the ring needs */
-export let GRASS_CACHE_SLACK = 1.5
 
 /**
  * MODEL DETAIL, BY CLASS (lod/simplify.ts). The reconstructions are ~120k triangles each — every
@@ -416,9 +251,10 @@ export let RENDER_SCALE = 1
 /**
  * TONE MAPPING, the camera's response: 0 none (what every palette was tuned under until
  * 2026-10-29: highlights clip and the colours sit flat), 1 ACES filmic (slop-newyork's, with a
- * highlight shoulder), 2 AgX, 3 Neutral. EXPOSURE scales the scene before the curve.
+ * highlight shoulder), 2 AgX, 3 Neutral,
+ * 4 the film curve (visuals/filmcurve.ts: AgX with contrast and saturation put back). EXPOSURE scales the scene before the curve.
  */
-export let TONEMAP = 1
+export let TONEMAP = 4
 /**
  * AERIAL PERSPECTIVE (visuals/aerialfog.ts): the far field fades into the sky in that direction
  * (the dome's own gradient and sun halo) through a haze layer FOG_HEIGHT_M tall, instead of into
@@ -427,7 +263,20 @@ export let TONEMAP = 1
 export let AERIAL_FOG = 1
 export let FOG_HEIGHT_M = 900
 export let AERIAL_SUN_GLOW = 0.25
-export let EXPOSURE = 1
+/** the evening and the early morning, after slop-newyork: cool shade against warm light (visuals/filmcurve.ts), and the air down the street lit by the low sun (visuals/aerialfog.ts). Nothing at midday */
+export let LOW_SUN_GRADE = 1
+export let LOW_SUN_AIR = 1
+export let EXPOSURE = 1.35
+/** the film curve's look: contrast about middle grey, and saturation (visuals/filmcurve.ts) */
+export let CONTRAST = 1.4
+export let SATURATION = 1.2
+/** and how much more of it blue gets, as cameras do */
+export let SKY_BLUE = 0.1
+/** how much of the daylight's own colour the camera takes out, so a grey road is grey under a winter sun; little of it with the sun low, none at night */
+export let WHITE_BALANCE = 0.7
+/** a phone's picture (visuals/localtone.ts): how far bright and dark neighbourhoods are brought together, and how much stronger what is inside them gets. 0 and 0 is off */
+export let LOCAL_LIGHT = 0.2
+export let LOCAL_DETAIL = 0.4
 /** lens bloom in the post chain: strength (0 = no pass), its radius, and the luminance that starts to glow */
 export let BLOOM = 0.12
 export let BLOOM_RADIUS = 0.4
@@ -447,6 +296,18 @@ export let TRAFFIC_MAX = 600
  * Live: changing it re-plans and respawns the cars within a fraction of a second, no level reload.
  */
 export let TRAFFIC_DENSITY = 0
+/**
+ * EVERYDAY TRAFFIC, where no level asked for any: cars a kilometre of lane, within `TRAFFIC_ROAM_M` of the
+ * player and never more than `TRAFFIC_ROAM_MAX`. A quiet street carries a third of it. 0 = empty roads.
+ */
+export let TRAFFIC_ROAM = 7
+export let TRAFFIC_ROAM_M = 520
+export let TRAFFIC_ROAM_MAX = 90
+/** EVERYDAY PEOPLE on the sidewalks while no program runs: so many a kilometre of walk round you at noon, and never more than `PEOPLE_ROAM_MAX` */
+export let PEOPLE_ROAM = 14
+export let PEOPLE_ROAM_MAX = 60
+/** the share of people who jump clear of a car they see coming: nobody, unless a game wants it. Nobody who is fighting you ever does */
+export let PEOPLE_DODGE = 0
 /** traffic cars further than this from the eye are simulated but not drawn (m) */
 export let TRAFFIC_DRAW_M = 700
 /** m from the player a car that ran off its road may come back at. Closer is a car from thin air */
@@ -507,6 +368,10 @@ export let TRAFFIC_SIM_REACH_FADE = 40
  * a dynamic body plus a 130k-vertex mesh drawn at full detail, so a pile of hundreds was 13 fps.
  */
 export let TRAFFIC_WRECKS_MAX = 40
+/** wrecks of parked cars lying about at once (game/traffic/loosecars.ts); past this the furthest is towed, and its place stays empty */
+export let PARKED_LOOSE_MAX = 80
+/** a parked car is in its place again once the player is this far from it (m) */
+export let PARKED_RETURN_M = 600
 /**
  * DENTS ARE MEMORY. A dented traffic car carries a private copy of its geometry — three copies of
  * its vertices plus GPU buffers, ~6-8 MB for a 130k-vertex reconstruction — and on a 4000-car
@@ -598,6 +463,8 @@ export let SFX_MASTER = 0.25
 export let SFX_REF_M = 10
 /** beyond this it does not get any quieter (m) */
 export let SFX_MAX_M = 600
+/** decoded clips held at most, MB: the ones longest unused are let go and fetched again when wanted */
+export let SFX_MEMORY_MB = 60
 /** the squeal starts when the tyres' slip (0 gripping … 1 gone) passes this */
 export let SQUEAL_SLIP_ON = 0.12
 /** and is at its heaviest here */
@@ -632,33 +499,13 @@ export let SFX_GUN_GAIN = 0.35
  * in the worst case that was found; the F6 trees tab has all of it.
  */
 export let TREE_NEAR_RADIUS = 220
-/** the band just outside that radius over which the impostor card dissolves away, so a tree does
- *  not pop from card to model in one frame. 0 disables the fade (the old hard switch). */
-export let TREE_FADE_M = 30
-/** instanced models per variant in the near field (5 variants) */
-export let TREE_NEAR_CAPACITY = 90
-/**
- * Beyond this distance a near tree wears its far canopy: a few big leaves rather than many small.
- *
- * Measured on Rich's machine, 2026-09-29: the full canopies of 700 near trees were the difference
- * between 44 fps and the display's 60, and the branches were not (see `trees.ts` buildVariant).
- */
-// OFF BY DEFAULT (past any near radius). Measured on Rich's machine the same night it was built:
-// leaf LOD at 1000, 90 and 0 m gave the same frame time, because a far tree is small on screen
-// and fill is what costs — and the few big leaves read as lollipops beside the real trees
-// (Rich, 2026-09-30: "I am still seeing both lollipop and regular trees"). The knob stays for
-// experiments; the look does not.
-export let TREE_LEAF_LOD_M = 400
-/** the far canopy's share of the leaves, and how much bigger each one is */
-export let TREE_FAR_LEAF_SHARE = 0.3
-export let TREE_FAR_LEAF_SIZE = 1.9
 /**
  * W3b — LEAF TRANSLUCENCY (visuals/leaves.ts): looking against the light a leaf glows with what it
  * lets through (Barré-Brisebois & Bouchard). LEAF_TRANS is the strength (0 off), LEAF_TRANS_POWER
  * how tight the glow sits round the sun, LEAF_TRANS_DISTORT how far the light bends along the
  * leaf's normal. Live: the uniforms are shared by every leaf program.
  */
-export let LEAF_TRANS = 1
+export let LEAF_TRANS = 0.8
 export let LEAF_TRANS_POWER = 3
 export let LEAF_TRANS_DISTORT = 0.25
 /**
@@ -669,13 +516,11 @@ export let LEAF_TRANS_DISTORT = 0.25
  * counts `TREE_CONE_PENALTY` times further away than it is, so the near budget goes to what is on
  * screen and the trees behind you are impostors until you turn round. 180 is the old circle. The
  * default is wider than the widest view (a 2560-wide window at the 60° vertical FOV sees about
- * 48° either side) by enough that a turn smaller than `TREE_REFRESH_TURN` cannot show the edge.
+ * 48° either side) by enough that an ordinary turn cannot show the edge.
  */
 export let TREE_CONE_DEG = 80
 /** how much further a tree outside the cone counts, as a multiple of its distance (0 = no cone) */
 export let TREE_CONE_PENALTY = 3
-/** the near set is refilled once the camera has turned this far (rad) */
-export let TREE_REFRESH_TURN = 0.22
 /**
  * ATTENUATOR for the dynamic near-tree budget — the "r/l" adjustment (radius and per-species
  * capacity) that `world/treebudget.ts` makes from the tree count around the eye.
@@ -687,7 +532,7 @@ export let TREE_REFRESH_TURN = 0.22
  */
 export let TREE_ADAPT = 0
 /** the models the feed-forward aims to seat. Above the capacity ceiling it is clamped down. */
-export let TREE_ADAPT_MODELS = 120
+export let TREE_ADAPT_MODELS = 900
 /** the frame time the closed loop trims toward when the display itself is faster, ms */
 export let TREE_ADAPT_MS = 16
 /**
@@ -714,35 +559,22 @@ export let TREE_SIMPLE = 0
  * shows the crown meshes and hides the cards and the models. Settings → Display → Trees sets both.
  */
 export let TREE_LOLLIPOP = 0
-/** impostor cards lie flat above this view pitch (rad) */
-export let IMPOSTOR_FLAT_PITCH = 0.62
-/**
- * Far tree cards are baked under a dimmer sun than the live models, so the same tree reads dark
- * once it swaps to a card. This is that gap, and only the cards see it.
- */
-export let IMPOSTOR_LIGHT = 1.65
-/** hue shift of a far card, degrees. 0 keeps the bake. */
-export let IMPOSTOR_HUE = 0
-/** colour gain of a far card. 1 is the bake, 0 is grey, above 1 pushes the green. */
-export let IMPOSTOR_COLOR = 1
 /**
  * Half-size of the shadow map around the camera, in metres, and how far past the eye an extra
  * tree caster is allowed. The near models cast inside it; cards or an invisible canopy take the
  * trees the models never drew.
  */
-export let SHADOW_REACH = 95
+export let SHADOW_REACH = 420
+/** the sun's cascades (visuals/csm.ts): how many boxes, and the texels along each one's side */
+export let SHADOW_CASCADES = 4
+export let SHADOW_TILE = 2048
+/** bounced light and occlusion from the frame (visuals/ssgi.ts): slices per pixel (0 = no pass), steps along each side, metres of reach, bounce strength */
+export let GI_SLICES = 2
+export let GI_STEPS = 6
+export let GI_RADIUS = 3
+export let GI_BOUNCE = 1
 /** 1 = impostor cards beyond the modelled trees cast a shadow. */
 export let SHADOW_CARDS = 1
-/** 1 = an invisible crown casts instead of the card, for the same trees. It wins over the cards. */
-export let SHADOW_CANOPY = 0
-/**
- * How far the canopy shadows reach, in metres, measured from the eye. Casters start where the
- * high-resolution trees stop, so the two shadows do not stack. While the canopy is on, the shadow
- * map grows to this distance.
- */
-export let SHADOW_CANOPY_REACH = 400
-/** invisible crown size as a fraction of the tree's height. */
-export let SHADOW_CANOPY_SCALE = 0.75
 
 // --- LOD shape ----------------------------------------------------------------------------------
 /** how much farther a thing BEHIND the view counts than one ahead (0 = circle, 1 = behind counts double) */
@@ -767,17 +599,6 @@ export let CONE_FADE = 4
 export let CONE_PENALTY = 3
 
 // --- pyramid tiles ------------------------------------------------------------------------------
-/** minimum metres a coarse tile sinks while a finer tile is drawn on top of it. With PYR_DROP_AUTO
- *  on this is a FLOOR: the measured sink (below) is usually larger on a big world. */
-export let PYR_DROP_M = 8
-/**
- * Measure the sink a coarse tile needs instead of trusting PYR_DROP_M. 1 (on): for each quadrant a
- * finer tile covers, sink the coarse surface just below that tile (sampled through its own raster),
- * plus PYR_DROP_M for margin. A constant tuned on a small flat site (crofton-triangle) is too small
- * for a graded cut or a hill in a country-sized one — "z10 still showing through" — and the amount
- * it is too small by scales with the world, not with the knob. 0 restores the old constant sink.
- */
-export let PYR_DROP_AUTO = 1
 /**
  * A tile must split when one of its texels would cover more than this many screen pixels.
  * Higher keeps fewer fine tiles.
@@ -805,9 +626,17 @@ export let JUNCTION_CLEAR = 9
 export let SHOULDER_OUT = 3.0
 /** a KERBED street has no shoulder: the asphalt ends this far past the lane at the gutter (m) */
 export let KERB_GUTTER = 0.3
+/** the radius a suburban kerb turns a corner on (m); downtown corners stay square under their walks */
+export let KERB_CORNER_R = 4.5
 export let SHOULDER_IN = 1.2
 /** m: width of the transition strip where the surface class changes. 0 = the old hard joint. */
 export let ROAD_BLEND_M = 0.15
+// STREET (look/street) ----
+/** 1: the road classes are the described pavement (visuals/pavement.ts); 0: the texture library. World reload. */
+export let ROAD_DESCRIBED = 1
+/** how much of a road's wear is drawn: 0 stone, mottling and wheel paths; 1 patches, cracks, seams and manholes too */
+export let ROAD_WEAR = 1
+// ---- STREET
 /** m: length a lane-count change is ramped over, so an auxiliary lane tapers instead of appearing
  *  sideways in one quad. 0 = the old step. */
 export let ROAD_TAPER_M = 60
@@ -902,9 +731,12 @@ export let FLY_LIFT_FLOOR_M = 60
 export let FLY_ZOOM = 0.9
 /** Q/E yaw about the camera, radians per second. */
 export let FLY_LOOK = 1.2
-/** On foot (B): metres per second, and what Shift does to it. */
-export let WALK_SPEED = 3.2
-export let WALK_SPRINT_X = 2
+/**
+ * WAYS OF GETTING ABOUT, over what the world says: 1 always offered, -1 never, 0 the world's own
+ * choice (its tuning.json `look.modes`). One knob a row of game/modes/registry.ts.
+ */
+const MODE_SAYS: Partial<Record<ModeId, number>> = {}
+export const modeOverride = (id: ModeId): number => MODE_SAYS[id] ?? 0
 
 /** Gearbox. Ratios are first through sixth; a ratio of 0 takes that gear out of the box. */
 export let ENGINE_GEAR_1 = 3.9
@@ -1055,6 +887,15 @@ export let ROCK_PAVEMENT_CLEAR = 1.5
  *  if a sand face should carry riprap; the rock kit has no sand set, so these are the procedural
  *  shapes and they read as boulders whatever colour they are. */
 export let ROCK_SAND_DENSITY = 0
+/** the ground along the streams (world/streammesh.ts): drawn fine this far from the eye (m), half as fine to the second, coarse past it */
+export let STREAM_FINE_M = 220
+export let STREAM_FAR_M = 600
+/** rocks in the streams near the eye: a share of what the survey asks for, and the most that are drawn at once */
+export let STREAM_ROCKS = 1
+export let STREAM_ROCKS_MAX = 1500
+/** the rocks in streams that can be bumped into: how far out, and how many of the nearest */
+export let PHYS_ROCK_RADIUS_M = 50
+export let PHYS_ROCK_BUDGET = 120
 /** water surface above the channel bottom (m), ribbon width multiplier, ripple speed, opacity */
 export let WATER_DEPTH = 0.25
 export let WATER_WIDTH_SCALE = 1.0
@@ -1189,6 +1030,12 @@ export let WATER_PROBE_WEIGHT = 0.85
 // how long a slice of the vertex fill may run before it yields, and how long a chunk of the primary strip is
 export let STREAM_BUILD_M = 350
 export let STREAM_BUDGET_MS = 6
+/** what was built round the eye is taken down again this far from it, and from the player, metres; 0: never (world/keeping.ts) */
+export let KEEP_M = 700
+/** ... after this many seconds out there: who jumps away and straight back finds it standing */
+export let KEEP_S = 6
+/** ... for no longer than this in a frame, ms */
+export let KEEP_MS = 1
 export let STREAM_CHUNK_M = 250
 /**
  * 1 = the coast-to-coast path. Startup builds a kilometre around the level's start point (else
@@ -1248,14 +1095,12 @@ export let TREE_ROAD_CLEAR_M = 4.5
  * the planter asks the OSM footprints as well as the canopy. Negative turns the mask off.
  */
 export let TREE_BUILDING_CLEAR_M = 1
-// --- shape: multipliers over the ez-tree preset each archetype starts from (species.ts
-// optionsFor). A change regrows the variants, which is ~100 ms, so the panel debounces it.
+// --- shape: multipliers over the form each species starts from (flora/catalog.ts). A change regrows the variants, which is ~100 ms, so the panel debounces it.
 export let TREE_LEAF_COUNT = 1
 export let TREE_LEAF_SIZE = 1
 export let TREE_CROWN_SPREAD = 1
 export let TREE_BRANCH_COUNT = 1
 export let TREE_GNARLINESS = 1
-export let TREE_TAPER = 1
 export let TREE_TRUNK_RADIUS = 1
 /**
  * Sections and segments per branch. 0 hides the models and leaves every tree as an impostor
@@ -1266,8 +1111,27 @@ export let TREE_DETAIL = 0.3
 export let TREE_SPECIES = -1
 /** how many variants the palette may hold */
 export let TREE_SPECIES_LIMIT = 6
+/** the plants between the trees (flora/undergrowth.ts): share of the full amount, and ms a frame to lay them out */
+export let UNDERGROWTH = 1
+export let UNDERGROWTH_MS = 1.5
+/** 1 = trees and ground cover follow the true date all year; 0 = from 2 November to 31 March they keep the look of 22 October (flora/phenology.ts) */
+export let WINTER_TREES = 1
 export let TREE_PLANT_RADIUS_M = 1400
 export let TREE_REPLANT_M = 350
+/** 1 = beyond TREE_FINE_M the woods, and until a cell is finished its buildings, come from a worker (world/farworld.ts); 0 = everything is built near the eye. Reload to apply */
+export let FAR_WORLD = 1
+/** with the far woods on, how far out the careful planter works, metres; a tree is a mesh to some 200 and casts to SHADOW_REACH */
+export let TREE_FINE_M = 650
+/** with the far world on, how far off a block's windows, trim and signs are still drawn, metres to its middle: a window is under a pixel there */
+export let DRESS_REACH_M = 1500
+/** with the far world on, past this a finished road (asphalt, paint, kerb, bank) gives way to its plain ribbon, metres */
+export let ROAD_REACH_M = 1100
+/** how far off street furniture is drawn, metres: signs, letterboxes and bins; lamps, whose light is seen from afar; the rest */
+export let SIGN_REACH_M = 500
+export let LAMP_REACH_M = 1600
+export let FURNITURE_REACH_M = 900
+/** higher over the ground than this, near work starts to count as further off by the height above it, metres: a jet has no use for kerbs */
+export let BUILD_LOW_M = 150
 /**
  * Milliseconds of crescent fill per frame. New trees are past the draw radius, so this can stay
  * small; the hitch it removes is the one that used to measure the whole ring in one frame.
@@ -1316,8 +1180,20 @@ export let SKY_STARS = 26
  *
  * Rich, 2026-10-04: the default is 0.10 — at 0.25 the band dominated the sky. The interesting range
  * is the bottom fifth, so the detent is 0.01 (not 0.05) up to 0.10.
+ *
+ * Rich, 2026-12-26: 0.07 with a contrast of 0.9 is the boldest real sky, Utah in winter. Lesser skies
+ * come out of SKY_BORTLE's part below.
  */
-export let SKY_MILKYWAY = 0.1
+export let SKY_MILKYWAY = 0.07
+/**
+ * CITY LIGHT AND HAZE (visuals/skyglow.ts). The two knobs above are the darkest sky there is; the map's own
+ * measured city light and the month's haze take away from it. SKY_BORTLE 1 … 9 overrides the measurement
+ * (1 the desert, 9 the middle of a city), 0 leaves it; the other two are how hard it all bears on the
+ * Milky Way and on the stars: 0 not at all, 1 as it is.
+ */
+export let SKY_BORTLE = 0
+export let SKY_GLOW_MILKYWAY = 1
+export let SKY_GLOW_STARS = 1
 /**
  * unsharp-mask strength on the galaxy, 0 … 2.4, sitting at the middle. 0 is the plate exactly as
  * ingested; higher pulls the dust lanes and the nebulosity out against the band. The taps are only
@@ -1329,13 +1205,22 @@ export let SKY_MILKYWAY_SHARP = 1.2
  * luminance (hue preserved), so black stays black and only the midtones move: >1 lifts the mist off
  * the dust lanes, <1 lets the band's faint outer light up.
  */
-export let SKY_MILKYWAY_CONTRAST = 0.95
+export let SKY_MILKYWAY_CONTRAST = 0.9
 /**
  * gaussian blur on the galaxy, in texels, 0 … 1. 0 is sharp and is the default. A fraction of a
  * texel softens the JPEG grain and the one satellite trail NASA's composite still carries; the cap
  * is 1, which is already a deep-sky glow rather than a band.
  */
 export let SKY_MILKYWAY_BLUR = 0
+/** clouds with height, marched (visuals/clouds.ts). 0 is the flat deck painted on the dome */
+export let CLOUDS = 1
+/** looks along a ray through cloud, and toward the sun from each */
+export let CLOUD_STEPS = 56
+export let CLOUD_LIGHT_STEPS = 5
+/** the clouds' picture against the frame's size; each frame traces a quarter of it */
+export let CLOUD_SCALE = 0.5
+/** how much of the blue a streak of cirrus may hide at its thickest, 0 … 1 */
+export let CLOUD_CIRRUS = 0.5
 /** the wispy high layer's brightness, 0 … 1. How much sky it covers is SKY_CIRRUS_AMOUNT. */
 export let SKY_CIRRUS = 0.8
 /** how much of the sky the wisps cover. 0 is clear, 1 is a cirrus deck. */
@@ -1357,8 +1242,8 @@ export let SKY_CLOUDS_TWILIGHT = 0.4
 /** cumulus at night, including the band on the horizon. */
 export let SKY_CLOUDS_NIGHT = 0.1
 /** daytime sky, as HSV on the season colour. Hue 10 and saturation 2.36 are this sky. */
-export let SKY_DAY_HUE = 10
-export let SKY_DAY_SAT = 2.36
+export let SKY_DAY_HUE = 0
+export let SKY_DAY_SAT = 1
 export let SKY_DAY_VAL = 1
 /** daytime horizon wash. Slope is how tightly it sits on the horizon; the value is how strong it is. */
 export let SKY_DAY_ATTEN_SLOPE = 1.5
@@ -1396,7 +1281,7 @@ export let SUNSET_BOLD = 1
  */
 export let NIGHT_AMBIENT = 0.12
 /** how hard the sky itself lights the world (scene.environment, built from the dome) */
-export let SKY_LIGHT = 1
+export let SKY_LIGHT = 1.7
 /** everything ambient, multiplied: the one knob for "I cannot see" */
 export let AMBIENT_GAIN = 1
 /**
@@ -1405,9 +1290,9 @@ export let AMBIENT_GAIN = 1
  * at sunset and under the headlights. This one stays oblique, and it fades out once the real sun
  * is already low enough to do that job.
  */
-export let RAKE = 1
+export let RAKE = 0
 /** how hard a normal map's tilt is added back on top of the ordinary lighting, on the road and the water */
-export let RELIEF = 1.6
+export let RELIEF = 0
 /**
  * How dark the sun's shadows are. 0 skips the shadow pass. 1 already pulls the unshadowed fill
  * down so a tree reads on the road; the range goes on up from there for a harder shade.
@@ -1436,35 +1321,45 @@ export let CAR_CHROME = 0
  */
 export let CAR_PROBES = 1
 /** how much the probe replaces the reflected colour, 0..1; the sky map steps back as it rises */
-export let CAR_PROBE_BLEND = 0.6
+export let CAR_PROBE_BLEND = 1
 /** fade distance (m) from the capture point; paint farther than this keeps the sky reflection */
 export let CAR_PROBE_REACH = 60
 /** probe cube face size (px). Higher is sharper and costs capture time + memory (a 2048 face is ~200 MB) */
 /**
  * 512, not 1048: the probe is seen through the car's roughness, and at 175 mph the capture ran
  * nearly continuously (a face a frame, a whole scene render each) — 4–5 ms of CPU and the GPU to
- * match (2026-10-08). Half the resolution is a quarter of the fill; CAR_PROBE_MOVE 60 keeps the
+ * match (2026-10-08). Half the resolution is a quarter of the fill; CAR_PROBE_MOVE 40 keeps the
  * move trigger from re-arming every third of a second at speed.
  */
 export let CAR_PROBE_RES = 512
 /** a probe renders only the world this far away (m) — the trees and bank that show, not the county */
 export let CAR_PROBE_FAR = 400
+/** small things (parked cars, lamps, street furniture) are in the probe only this near (m) */
+export let CAR_PROBE_NEAR = 60
 /** how far above the car's origin the probe camera sits (m): a little up keeps the road out of it */
 export let CAR_PROBE_LIFT = 0.9
+/** how far off the street is taken to stand (m) when paint or a window looks the probe up from elsewhere than it was taken */
+export let CAR_PROBE_PROXY = 25
 /** live mode: seconds between re-captures; 0 never re-captures on time (movement still does) */
-/** seconds between cube captures; 0.3 was a whole scene render on a third of all frames at Ultra (2026-10-09) */
-export let CAR_PROBE_REFRESH = 1
+/**
+ * seconds between cube captures. 0.3 was a whole scene render on a third of all frames at Ultra
+ * (2026-10-09), and it went to 1; a face now draws the street and not the ground, the horizon and
+ * every parked car (visuals/probeset.ts), so it runs all the time: a face every CAR_PROBE_EVERY frames
+ */
+export let CAR_PROBE_REFRESH = 0.05
 /** cube faces a refresh renders per frame: 1 spreads it over six frames (~8 ms each), 6 is the whole cube at once (one 48 ms spike) */
 export let CAR_PROBE_SPREAD = 1
+/** frames from one face of a refresh to the next */
+export let CAR_PROBE_EVERY = 2
 /** live mode: metres the car may move before the probe is re-captured; 0 disables the movement gate */
-export let CAR_PROBE_MOVE = 60
+export let CAR_PROBE_MOVE = 40
 /**
  * Environment-map reflections on shiny surfaces (paint, glass, water). The sky is already an
  * environment map; this is how hard those surfaces mirror it. Rough roads stay diffuse.
  */
 export let REFLECT = 1.8
 /** how much a closed canopy takes out of the sky light under it; 0 = the wood is as bright as the field */
-export let CANOPY_SHADE = 0.75
+export let CANOPY_SHADE = 0.3
 /**
  * Headlights and tail lights at night, on the hero car and on traffic.
  *
@@ -1500,8 +1395,8 @@ export let HEADLIGHT_ANGLE = 0.46
  * fallback: no displacement, a softer cone, no shadowing — but it costs a fraction and reads at
  * speed. The emissive lens is untouched either way, so the car still looks lit.
  */
-export let HERO_HEADLIGHTS_MODE = 1
-export let HERO_TAILLIGHTS_MODE = 1
+export let HERO_HEADLIGHTS_MODE = 2
+export let HERO_TAILLIGHTS_MODE = 2
 /**
  * MERGED hero lamps, per family: one centred real SpotLight instead of the symmetric pair.
  *
@@ -1561,7 +1456,7 @@ export let FAKE_LAMPS = 0.25
  * the budget; the rest show only their emissive lamps and the wet-road streaks. The hero car's own
  * beams are separate and always real.
  */
-export let TRAFFIC_LIGHTS = 16
+export let TRAFFIC_LIGHTS = 400
 /**
  * Traffic beams: 0 = off, 1 = real spot lights (budgeted by TRAFFIC_LIGHTS), 2 = fake (no real
  * spot; the nearest cars feed the analytic flood, nearest-first, up to TRAFFIC_LIGHTS lamps). Mode
@@ -1582,8 +1477,12 @@ export let RETRO_SPREAD = 1.4
  * How hard the headlamps light things that draw through their OWN shaders — grass and the tree
  * impostor cards. Those never see three.js's lights, so before this the beam swept over the verge
  * and nothing happened (Rich, 2026-09-27).
+ *
+ * A share of the real thing since 2026-12-26: 1 is what the beam puts there, over distance as on the road.
+ * It was 3 of a flat light with no distance in it, on top of the same beam from the light grid, and
+ * the verge glowed.
  */
-export let HEADLIGHT_BOUNCE = 3
+export let HEADLIGHT_BOUNCE = 1
 /**
  * The wet-road streak a lamp paints when it is aimed at the camera.
  * Spread below 1 is a thinner line.
@@ -1596,6 +1495,10 @@ export let WET_SPREAD = 1.25
 export let HUD_ROAD_NAME = 1
 /** ground elevation and compass heading alongside the speed and surface */
 export let HUD_TELEMETRY = 1
+/** the small map's lean, degrees from straight down: more sees further ahead and less to the sides */
+export let MAP_LEAN = 54
+/** the small map's own zoom at a standstill, px a metre; it draws back with speed and height by itself */
+export let MAP_ZOOM = 1
 /**
  * Keep the screen on while this page is visible (the Screen Wake Lock API). For a soak: the test
  * rig driving for an hour, a probe sampling the frame — all of it ends the moment the display
@@ -1759,7 +1662,18 @@ export let COCKPIT_ROLL = 0.6
 export let CHASE_BACK = 7.5
 export let CHASE_UP = 2.6
 export let CHASE_LOOK_AHEAD = 6
+/** degrees the view widens by at a jet's speed; from 45 m/s up, in whatever goes that fast. 0: it never does */
+export let SPEED_FOV = 16
+/** times the usual tremble low and fast, or on the burner. 0: none. A system set to reduced motion has neither */
+export let SPEED_SHAKE = 1
+/** degrees a view from behind, in a car, on foot or on anything else, may look up; the first person looks where it likes */
+export let CAM_UP_DEG = 45
+/** what a driver holds out of the window with no gun of their own: 0 as the world or the game says, -1 nothing, 1 a pistol, 2 a rifle, 3 a shotgun */
+export let DRIVER_GUN = 0
 export let CHASE_LAG = 8
+/** a look round the car with the mouse comes back behind it after this many metres (0: it stays), this fast (1/s) */
+export let LOOK_RETURN_M = 12
+export let LOOK_RETURN_RATE = 2.6
 /**
  * How much of the car's own up the chase camera takes on, 0…1.
  *
@@ -1824,6 +1738,10 @@ export let FURNITURE_BOOM_SNAP_M = 45
 
 /** a stall bay, in metres: the American standard is 8'6" × 18' */
 export let PARKING_STALL_W = 2.6
+/** cars standing at the kerb and in the lots (world/parkedcars.ts): 1 is a weekday, 0 is none. Reload to repark. */
+export let PARKED_CARS = 1
+/** boats lying at the shores that have a road near them (game/modes/moorings.ts): 1 is a few, 0 is none */
+export let MOORED_BOATS = 1
 export let PARKING_STALL_D = 5.4
 /** the drive aisle between two facing rows, for lots with no aisle mapped (m) */
 export let PARKING_AISLE_W = 6.5
@@ -1832,14 +1750,17 @@ export let PARKING_PAINT_W = 0.12
 export let PARKING_PAINT_LIFT = 0.02
 /** how far the asphalt floats over the ground (m) */
 export let PARKING_LIFT = 0.04
+/** longest edge of a lot's triangles, metres: how closely its asphalt follows the ground */
+export let PARKING_CELL_M = 4
 /** a lot with more than this share of its interior over a carriageway is not paved, 0…1 */
 export let PARKING_ROAD_OVERLAP = 0.35
 /** below this area a lot with no aisle mapped gets no stalls at all (m²) */
 export let PARKING_MIN_GRID_M2 = 400
 /** extra clearance past the aisle's own edge before a bay starts (m) */
-export let PARKING_AISLE_GAP = 0.3
-/** a lot with fewer than one stall per this many m² gets the squared grid as well (m²) */
-export let PARKING_FILL_M2 = 45
+/** (over 0.4: an aisle's own keep-clear is its half width + 0.4, and at 0.3 every bay beside one was refused) */
+export let PARKING_AISLE_GAP = 0.5
+/** a lot this big has kerbed, planted islands at its rows' ends (m²) */
+export let PARKING_ISLAND_M2 = 2500
 /** every barrier's height × this */
 export let BARRIER_HEIGHT_SCALE = 1
 /** the kerb lip's height (m) — a US kerb is about 150 mm */
@@ -1847,6 +1768,17 @@ export let SIDEWALK_KERB_H = 0.15
 /** sidewalk width × this, and how far the concrete floats over the ground (m) */
 export let SIDEWALK_WIDTH_SCALE = 1
 export let SIDEWALK_LIFT = 0.02
+/** 1: the kerb stands at the street's edge (kerbs.ts) and a walk is a flat slab; 0: the old kerb on the walk */
+export let ROADSIDE = 1
+export let STREET_KERBS = 1
+/** how far a walk's slab stands out of the lawn, metres */
+export let SIDEWALK_SLAB = 0.05
+/** driveways planned from the street to every garage (world/drives.ts); 0 lays only the mapped ones */
+export let DRIVEWAYS = 1
+/** the number every made-up choice hangs from: change it and the houses are paved differently */
+export let WORLD_SEED = 1
+/** a street kerb's height above the gutter where the ground behind it is lawn, metres */
+export let KERB_H = 0.12
 /** how far either side to look for the asphalt, to decide which side the kerb goes on (m) */
 export let SIDEWALK_KERB_PROBE = 2.5
 /** no kerb where the nearest carriageway is further than this — that is a path, not a sidewalk (m) */
@@ -1902,8 +1834,9 @@ export let KERB_BEVEL_DEG = 30
 /**
  * Linear furniture is cut into chunks this many metres across so frustum culling can fire. One
  * merged mesh per kind has a site-sized bounding sphere and is submitted in full from anywhere.
+ * A whole number of the parts a tile is built in (streetparts.ts), or each part is cut again.
  */
-export let FURNITURE_CHUNK_M = 900
+export let FURNITURE_CHUNK_M = 1000
 /**
  * Signal timing, in seconds of green (Rich, 2026-09-22: "set the superior road with a 2 minute
  * interval and the inferior road with a 20 second interval. More than 4 way intersections should
@@ -1952,12 +1885,14 @@ export let URBAN_STREETS = 1
  *
  * DRESS_WINDOW_WALLS is the cost knob and it is not a small one. Glazing all four elevations of
  * crofton-triangle's 7506 footprints plans 138,532 windows; most of them are on the back of a
- * house with another house behind it. 3 spends the budget on the street and the two long
- * elevations. 0 on BUILDING_DRESSING gives the bare massing back. Both take effect on the cells
+ * house with another house behind it. 4 glazes every wall: a window is one quad now that its frame
+ * and sashes are drawn in the shader, and a blank wall is the first thing seen from the street. 0 on BUILDING_DRESSING gives the bare massing back. Both take effect on the cells
  * built after they change, so reload to redress the whole site.
  */
 export let BUILDING_DRESSING = 1
-export let DRESS_WINDOW_WALLS = 3
+export let DRESS_WINDOW_WALLS = 4
+/** 1: doors open for whoever comes to them, and the buildings near the player can be gone into (world/interiors) */
+export let DOORS = 1
 /**
  * ROOMS BEHIND THE WINDOWS (visuals/windows.ts, after slop-newyork): each dressing pane is the
  * mouth of a parallax room, and a share of the rooms are lit at night. 1 draws the rooms; 0 keeps
@@ -1973,6 +1908,8 @@ export let WINDOW_ROOMS = 1
 export let FACADE_PROC = 1
 export let FACADE_PROC_MIN_H = 11
 /** the share of rooms with a light on at night, 0 … 1 */
+/** the names of shops and offices over their doors (world/shopsigns.ts) */
+export let SHOP_SIGNS = 1
 export let WINDOW_LIT_SHARE = 0.35
 /** how bright the lit windows are at night (the glazed towers' cells and the rooms alike) */
 export let WINDOW_LIGHTS = 1
@@ -2065,6 +2002,9 @@ export let OVERPASS_COVER_M = 1.0
 /** how far the elevated-deck colliders reach from the eye, and how far it moves before they rebuild */
 export let DECK_RADIUS_M = 170
 export let DECK_REFRESH_M = 55
+/** how far round the car kerbs and islands are something to drive over (m; 0: nowhere), and its travel between looks */
+export let CLIMB_RADIUS_M = 90
+export let CLIMB_REFRESH_M = 24
 /**
  * How high `groundUnder` starts its ray, metres.
  *
@@ -2084,8 +2024,10 @@ export let PHYS_PROFILE = 2
 /**
  * WHICH PROFILE THE WORLD'S PLAYER CAR ACTUALLY DRIVES.
  *
- * 0 (default) = the physics preset `PHYS_PROFILE` names, as it always has. 1 = the vehicle
- * DOCUMENT the editor authored for the player: a level that names `player.vehicle` still wins, and
+ * 0 = the physics preset `PHYS_PROFILE` names. That was the default, so the hero car's own numbers were
+ * driven only where somebody had moved this knob, and every other world, and every new browser, got the
+ * 110 mph `street` car ("it always keeps getting set to kind of lame power figures", Rich, 2026-12-26).
+ * 1 (default) = the vehicle DOCUMENT the editor authored for the player: a level that names `player.vehicle` still wins, and
  * with no vehicle named the world falls back to the hero-car template (`HERO_HANDLING`). The
  * document is laid OVER the `PHYS_PROFILE` base, so the level still decides the game and the car
  * keeps its own engine, grip and aero — the same layering `spawnCar` uses for a level-named car.
@@ -2094,7 +2036,7 @@ export let PHYS_PROFILE = 2
  * car STARTS from. World scope: one world can drive the authored car while the next stays on the
  * shared preset.
  */
-export let PHYS_CAR_SOURCE = 0
+export let PHYS_CAR_SOURCE = 1
 /**
  * Which model drives the player's car: 0 the hand-written one (`car.ts`), 1 Rapier (`rapiercar.ts`).
  *
@@ -2353,14 +2295,30 @@ export const TUNE_TABS: TuneTab[] = [
         ],
       },
       {
+        title: 'upkeep',
+        scope: 'world',
+        collapsed: false,
+        keys: [
+          tune('UPKEEP', () => UPKEEP, (v) => (UPKEEP = v), [0, 1], 0.01, 'how well the place is kept: 0 Idyllic, 0.35 Lived-in, 0.65 Worn, 1 Neglected, and any mix between. Yards, weeds, grit, stains, walls, roofs, rust, glass and cars all read it'),
+          tune('UPKEEP_WEEDS', () => UPKEEP_WEEDS, (v) => (UPKEEP_WEEDS = v), [0, 2], 0.05, 'standing weeds along walls, fences, guard rails, poles and lots ×'),
+          tune('UPKEEP_LITTER', () => UPKEEP_LITTER, (v) => (UPKEEP_LITTER = v), [0, 2], 0.05, 'cups, cans, bags and paper ×'),
+        ],
+      },
+      {
         title: 'weather',
         scope: 'world',
         collapsed: false,
         keys: [
-          tune('WEATHER', () => WEATHER, (v) => (WEATHER = v), [0, 4], 1, '0 clear 1 rain 2 sleet 3 snow 4 ice'),
+          tune('WEATHER', () => WEATHER, (v) => (WEATHER = v), [0, 9], 1, '0 clear 1 rain 2 sleet 3 snow 4 ice 5 cloudy 6 overcast 7 storm 8 simulated from the climate of the place 9 real: weather stations, radar and the National Weather Service forecast for the world clock (US; asks their servers)'),
+          tune('WEATHER_WHEN', () => WEATHER_WHEN, (v) => (WEATHER_WHEN = v), [0, 1], 1, 'real weather: 0 as it is outside now, 1 as it was, or is forecast, at the date and time of the world clock'),
+          tune('FLIGHTS', () => FLIGHTS, (v) => (FLIGHTS = v), [0, 2], 1, 'air traffic: 0 none 1 simulated from the airports round the map 2 live: the aircraft that are there now, where the server offers it'),
+          tune('FLIGHTS_AMOUNT', () => FLIGHTS_AMOUNT, (v) => (FLIGHTS_AMOUNT = v), [0, 3], 0.05, 'how many simulated aircraft'),
+          tune('FLIGHTS_CONTRAILS', () => FLIGHTS_CONTRAILS, (v) => (FLIGHTS_CONTRAILS = v), [0, 1], 0.05, 'how strong the trails behind high jets are'),
+          tune('FLIGHTS_MAP', () => FLIGHTS_MAP, (v) => (FLIGHTS_MAP = v), [0, 1], 1, 'aircraft within 15 km on the map, with callsign and type'),
           tune('WEATHER_RATE', () => WEATHER_RATE, (v) => (WEATHER_RATE = v), [0, 4], 0.05, 'how much is falling'),
           tune('WEATHER_OPACITY', () => WEATHER_OPACITY, (v) => (WEATHER_OPACITY = v), [0, 2], 0.05),
           tune('WEATHER_WIND', () => WEATHER_WIND, (v) => (WEATHER_WIND = v), [0, 4], 0.05, 'sideways drift ×'),
+          tune('LIGHTNING', () => LIGHTNING, (v) => (LIGHTNING = v), [0, 2], 0.05, 'lightning ×, 0 is none and no thunder. Off by itself, all but the thunder, where the system asks for reduced motion'),
           tune('WEATHER_BOX', () => WEATHER_BOX, (v) => (WEATHER_BOX = v), [0.3, 3], 0.05, 'the camera-following box ×'),
           tune('WEATHER_ACCUM', () => WEATHER_ACCUM, (v) => (WEATHER_ACCUM = v), [0, 1], 0.02, 'how much settles'),
           tune('WEATHER_SETTLE_RATE', () => WEATHER_SETTLE_RATE, (v) => (WEATHER_SETTLE_RATE = v), [0.005, 1], 0.005, 'settled per second'),
@@ -2371,15 +2329,18 @@ export const TUNE_TABS: TuneTab[] = [
           tune('PUDDLE_DRY_RATE', () => PUDDLE_DRY_RATE, (v) => (PUDDLE_DRY_RATE = v), [0.0002, 0.02], 0.0002, 'how fast the pools drain after the rain stops (per second); the wet film dries at WEATHER_DRY_RATE'),
           tune('PUDDLE_SCALE', () => PUDDLE_SCALE, (v) => (PUDDLE_SCALE = v), [0.25, 4], 0.05, 'the size of the pools (m): larger above 1, more and smaller below'),
           tune('SSR', () => SSR, (v) => (SSR = Math.round(v)), [0, 1], 1, 'screen-space reflections in the pools: cars, lamps and buildings. Rebuilds the post chain when toggled'),
+          tune('PUDDLES_ALWAYS', () => PUDDLES_ALWAYS, (v) => (PUDDLES_ALWAYS = v), [0, 1], 0.02, 'how much of it there is with "Puddles all the time" switched on in the display settings'),
           tune('SSR_SCALE', () => SSR_SCALE, (v) => (SSR_SCALE = v), [0.25, 1], 0.05, 'resolution of the reflection passes as a fraction of the frame; 0.5 is a quarter of the pixels'),
           tune('SSR_STEPS', () => SSR_STEPS, (v) => (SSR_STEPS = Math.round(v)), [8, 64], 1, 'march steps per ray; more finds thin things further away, and costs'),
           tune('SSR_DIST', () => SSR_DIST, (v) => (SSR_DIST = v), [5, 150], 1, 'how far a reflected ray travels (m)'),
           tune('SSR_THICK', () => SSR_THICK, (v) => (SSR_THICK = v), [0.1, 3], 0.05, 'how far behind a surface a ray may land and still hit (m)'),
+          tune('SSR_PROBE_REACH', () => SSR_PROBE_REACH, (v) => (SSR_PROBE_REACH = v), [0, 400], 5, 'how far from the car windows and pools show the live capture for what is off the screen (m)'),
+          tune('GLASS_MIRROR', () => GLASS_MIRROR, (v) => (GLASS_MIRROR = v), [0.02, 0.6], 0.01, 'how much of the street a window sends back face on; it is always a mirror at a slant'),
           tune('SSR_GAIN', () => SSR_GAIN, (v) => (SSR_GAIN = v), [0, 3], 0.05, 'brightness of the reflection'),
           tune('WET_DARKEN', () => WET_DARKEN, (v) => (WET_DARKEN = v), [0, 0.9], 0.05, 'how much water darkens what it soaks'),
-          tune('WET_REFLECT', () => WET_REFLECT, (v) => (WET_REFLECT = v), [0, 4], 0.1, 'how hard a wet surface reflects the sky'),
+          tune('WET_REFLECT', () => WET_REFLECT, (v) => (WET_REFLECT = v), [0, 4], 0.1, 'how hard a wet surface reflects the sky: 1 is the sky there is, more makes pools and walks whiter than it'),
           tune('WEATHER_MELT_RATE', () => WEATHER_MELT_RATE, (v) => (WEATHER_MELT_RATE = v), [0.01, 2], 0.01, 'melted per second'),
-          tune('WEATHER_GRIP_SCALE', () => WEATHER_GRIP_SCALE, (v) => (WEATHER_GRIP_SCALE = v), [0.05, 1], 0.01, 'grip left — car.ts reads this'),
+          tune('WEATHER_GRIP_SCALE', () => WEATHER_GRIP_SCALE, (v) => (WEATHER_GRIP_SCALE = v), [0.05, 1], 0.01, 'grip the weather leaves the tyres (vehicle/weathertyres.ts)'),
         ],
       },
       {
@@ -2436,9 +2397,17 @@ export const TUNE_TABS: TuneTab[] = [
           tune('STAR_MAG_LIMIT', () => STAR_MAG_LIMIT, (v) => (STAR_MAG_LIMIT = v), [1, 10], 0.1, 'faintest magnitude drawn. The catalogue ends near 6.5, so 8 already draws every star'),
           tune('SKY_STARS', () => SKY_STARS, (v) => (SKY_STARS = v), [0, 48], 0.5, 'how bright a star burns. 26 is a dark western-Maryland winter night; size stays a point'),
           tune('SKY_MILKYWAY', () => SKY_MILKYWAY, (v) => (SKY_MILKYWAY = v), [0, 0.5], 0.01, 'the Milky Way \u2014 the real galaxy, on the same sphere as the stars'),
+          tune('SKY_BORTLE', () => SKY_BORTLE, (v) => (SKY_BORTLE = v), [0, 9], 0.5, 'city light: 0 is what was measured over this map, 1 the darkest desert … 9 the middle of a city'),
+          tune('SKY_GLOW_MILKYWAY', () => SKY_GLOW_MILKYWAY, (v) => (SKY_GLOW_MILKYWAY = v), [0, 2], 0.05, 'how hard city light and haze bear on the Milky Way. 0 not at all, 1 as it is'),
+          tune('SKY_GLOW_STARS', () => SKY_GLOW_STARS, (v) => (SKY_GLOW_STARS = v), [0, 2], 0.05, 'how hard city light and haze bear on the stars: the faintest one seen, and how bright the rest are'),
           tune('SKY_MILKYWAY_SHARP', () => SKY_MILKYWAY_SHARP, (v) => (SKY_MILKYWAY_SHARP = v), [0, 2.4], 0.05, 'unsharp mask on the galaxy. 0 is the plate as ingested; higher pops the dust lanes'),
           tune('SKY_MILKYWAY_CONTRAST', () => SKY_MILKYWAY_CONTRAST, (v) => (SKY_MILKYWAY_CONTRAST = v), [0.3, 1.6], 0.05, 'contrast on the band\u2019s light, hue preserved. >1 pulls the mist off the dust lanes'),
           tune('SKY_MILKYWAY_BLUR', () => SKY_MILKYWAY_BLUR, (v) => (SKY_MILKYWAY_BLUR = v), [0, 1], 0.1, 'gaussian blur on the galaxy, in texels. 0 sharp; a fraction softens the grain, 1 is a glow'),
+          tune('CLOUDS', () => CLOUDS, (v) => (CLOUDS = v), [0, 1], 1, 'clouds with height. 0 is the flat deck painted on the sky'),
+          tune('CLOUD_STEPS', () => CLOUD_STEPS, (v) => (CLOUD_STEPS = v), [16, 128], 4, 'looks along a ray through cloud'),
+          tune('CLOUD_LIGHT_STEPS', () => CLOUD_LIGHT_STEPS, (v) => (CLOUD_LIGHT_STEPS = v), [2, 8], 1, 'looks toward the sun from each'),
+          tune('CLOUD_SCALE', () => CLOUD_SCALE, (v) => (CLOUD_SCALE = v), [0.2, 0.5], 0.05, 'the clouds\u2019 picture against the frame\u2019s size'),
+          tune('CLOUD_CIRRUS', () => CLOUD_CIRRUS, (v) => (CLOUD_CIRRUS = v), [0, 1], 0.05, 'how much of the blue behind it a streak of cirrus may hide'),
           tune('SKY_CIRRUS', () => SKY_CIRRUS, (v) => (SKY_CIRRUS = v), [0, 1], 0.05, 'how bright the wisps are. How many of them there are is the amount'),
           tune('SKY_CIRRUS_AMOUNT', () => SKY_CIRRUS_AMOUNT, (v) => (SKY_CIRRUS_AMOUNT = v), [0, 1], 0.02, 'cirrus coverage. 0 is a clear sky, 1 is a deck of wisps'),
           tune('SKY_CIRRUS_SPEED', () => SKY_CIRRUS_SPEED, (v) => (SKY_CIRRUS_SPEED = v), [0, 12], 0.05, 'how fast the high wisps travel. 1 is the present drift, 0 holds them still'),
@@ -2449,9 +2418,9 @@ export const TUNE_TABS: TuneTab[] = [
           tune('SKY_CLOUDS_DAY', () => SKY_CLOUDS_DAY, (v) => (SKY_CLOUDS_DAY = v), [0, 1], 0.05, 'cumulus while the sun is up, including the band on the horizon'),
           tune('SKY_CLOUDS_TWILIGHT', () => SKY_CLOUDS_TWILIGHT, (v) => (SKY_CLOUDS_TWILIGHT = v), [0, 1], 0.05, 'cumulus at sunrise and sunset, one setting for both'),
           tune('SKY_CLOUDS_NIGHT', () => SKY_CLOUDS_NIGHT, (v) => (SKY_CLOUDS_NIGHT = v), [0, 1], 0.05, 'cumulus at night. 0 clears the horizon band'),
-          tune('SKY_DAY_HUE', () => SKY_DAY_HUE, (v) => (SKY_DAY_HUE = v), [-180, 180], 1, 'daytime sky hue, degrees off the season colour. 10 is this sky'),
-          tune('SKY_DAY_SAT', () => SKY_DAY_SAT, (v) => (SKY_DAY_SAT = v), [0, 4], 0.02, 'daytime sky saturation. 0 is grey, 1 is the season, 2.36 is this sky'),
-          tune('SKY_DAY_VAL', () => SKY_DAY_VAL, (v) => (SKY_DAY_VAL = v), [0, 3], 0.02, 'daytime sky value. 1 is the season as it is'),
+          tune('SKY_DAY_HUE', () => SKY_DAY_HUE, (v) => (SKY_DAY_HUE = v), [-180, 180], 1, 'hue shift on a painted style\'s sky; the realistic one is computed'),
+          tune('SKY_DAY_SAT', () => SKY_DAY_SAT, (v) => (SKY_DAY_SAT = v), [0, 4], 0.02, 'daytime sky saturation. 0 is grey, 1 is the computed air'),
+          tune('SKY_DAY_VAL', () => SKY_DAY_VAL, (v) => (SKY_DAY_VAL = v), [0, 3], 0.02, 'daytime sky brightness. 1 is the computed air'),
           tune('SKY_DAY_ATTEN_SLOPE', () => SKY_DAY_ATTEN_SLOPE, (v) => (SKY_DAY_ATTEN_SLOPE = v), [0.2, 24], 0.1, 'daytime wash slope. Low reaches the zenith, high is a thin band on the horizon'),
           tune('SKY_DAY_ATTEN', () => SKY_DAY_ATTEN, (v) => (SKY_DAY_ATTEN = v), [0, 1], 0.02, 'daytime wash value. How strong the horizon air is; 0 leaves the sky as it is'),
           tune('SKY_DAY_ATTEN_HUE', () => SKY_DAY_ATTEN_HUE, (v) => (SKY_DAY_ATTEN_HUE = v), [-180, 180], 1, 'daytime wash hue, degrees off a pale blue'),
@@ -2489,11 +2458,14 @@ export const TUNE_TABS: TuneTab[] = [
           tune('RELIEF', () => RELIEF, (v) => (RELIEF = v), [0, 4], 0.05, 'how hard a normal map shows on the road and the water'),
           tune('CANOPY_SHADE', () => CANOPY_SHADE, (v) => (CANOPY_SHADE = v), [0, 1], 0.05, 'how much a closed canopy takes out of the sky light under it, allowing for leaf-off and evergreens'),
           tune('SHADOW', () => SHADOW, (v) => (SHADOW = v), [0, 4], 0.05, 'how dark sun shadows are, including on the road; 0 turns the shadow pass off'),
-          tune('SHADOW_REACH', () => SHADOW_REACH, (v) => (SHADOW_REACH = v), [40, 280], 5, 'metres of shadow around the camera, and how far the card shadows reach. Larger softens the map'),
+          tune('SHADOW_REACH', () => SHADOW_REACH, (v) => (SHADOW_REACH = v), [40, 1000], 5, 'how far (m) the trees past the modelled ones still cast'),
+          tune('SHADOW_CASCADES', () => SHADOW_CASCADES, (v) => (SHADOW_CASCADES = Math.round(v)), [1, 4], 1, 'shadow boxes round the eye, each four times the last: 16 m, 64 m, 256 m, 1 km'),
+          tune('SHADOW_TILE', () => SHADOW_TILE, (v) => (SHADOW_TILE = Math.round(v)), [512, 4096], 512, 'texels along the side of one shadow box; the map holds four'),
+          tune('GI_SLICES', () => GI_SLICES, (v) => (GI_SLICES = Math.round(v)), [0, 4], 1, 'bounced light and occlusion: directions looked along from each pixel. 0 turns the pass off'),
+          tune('GI_STEPS', () => GI_STEPS, (v) => (GI_STEPS = Math.round(v)), [2, 12], 1, 'looks along each direction'),
+          tune('GI_RADIUS', () => GI_RADIUS, (v) => (GI_RADIUS = v), [0.5, 12], 0.25, 'how far (m) a surface looks for its neighbours, growing with distance'),
+          tune('GI_BOUNCE', () => GI_BOUNCE, (v) => (GI_BOUNCE = v), [0, 3], 0.05, 'how strongly lit surfaces light the ones beside them; 0 leaves only the occlusion'),
           tune('SHADOW_CARDS', () => SHADOW_CARDS, (v) => (SHADOW_CARDS = v), [0, 1], 1, 'impostor cards past the high-resolution trees cast a shadow. They do not cover the models'),
-          tune('SHADOW_CANOPY', () => SHADOW_CANOPY, (v) => (SHADOW_CANOPY = v), [0, 1], 1, 'an invisible crown casts instead of the card, past the high-resolution trees. On, this replaces the cards'),
-          tune('SHADOW_CANOPY_REACH', () => SHADOW_CANOPY_REACH, (v) => (SHADOW_CANOPY_REACH = v), [40, 1200], 10, 'how far the canopy shadows reach (m), starting where the high-resolution trees stop. Longer covers more of the road and softens the map while the canopy is on'),
-          tune('SHADOW_CANOPY_SCALE', () => SHADOW_CANOPY_SCALE, (v) => (SHADOW_CANOPY_SCALE = v), [0.3, 1.8], 0.05, 'invisible crown size, as a fraction of the tree height'),
           tune('REFLECT', () => REFLECT, (v) => (REFLECT = v), [0, 4], 0.05, 'environment-map reflections on paint, glass and water'),
           tune('CAR_SHINE', () => CAR_SHINE, (v) => (CAR_SHINE = v), [0, 3], 0.05, 'clearcoat on the cars'),
           tune('CAR_CHROME', () => CAR_CHROME, (v) => (CAR_CHROME = v), [0, 1], 0.05, 'push the fleet to a chrome mirror: 0 is each car\u2019s own finish, 1 is all-mirror (best with CAR_PROBES on)'),
@@ -2502,8 +2474,11 @@ export const TUNE_TABS: TuneTab[] = [
           tune('CAR_PROBE_REACH', () => CAR_PROBE_REACH, (v) => (CAR_PROBE_REACH = v), [0, 400], 5, 'OTHER cars farther than this from the capture point keep the sky reflection (m): the hero car rides on the probe'),
           tune('CAR_PROBE_RES', () => CAR_PROBE_RES, (v) => (CAR_PROBE_RES = v), [16, 2048], 8, 'probe cube face px. Higher is sharper and costs capture time + memory'),
           tune('CAR_PROBE_FAR', () => CAR_PROBE_FAR, (v) => (CAR_PROBE_FAR = v), [50, 3000], 25, 'how far a probe renders the world (m): the trees and bank that show, not the whole county'),
+          tune('CAR_PROBE_NEAR', () => CAR_PROBE_NEAR, (v) => (CAR_PROBE_NEAR = v), [10, 400], 5, 'parked cars, lamps and street furniture farther than this are left out of the capture (m)'),
+          tune('CAR_PROBE_PROXY', () => CAR_PROBE_PROXY, (v) => (CAR_PROBE_PROXY = v), [5, 200], 1, 'how far away the reflected street is taken to be (m): lower slides faster over the paint'),
           tune('CAR_PROBE_LIFT', () => CAR_PROBE_LIFT, (v) => (CAR_PROBE_LIFT = v), [0, 5], 0.1, 'probe camera height above the car origin (m)'),
           tune('CAR_PROBE_REFRESH', () => CAR_PROBE_REFRESH, (v) => (CAR_PROBE_REFRESH = v), [0, 30], 0.1, 'live mode: seconds between re-captures; 0 re-captures on movement only'),
+          tune('CAR_PROBE_EVERY', () => CAR_PROBE_EVERY, (v) => (CAR_PROBE_EVERY = v), [1, 6], 1, 'frames from one cube face to the next: 1 is freshest, more is cheaper'),
           tune('CAR_PROBE_SPREAD', () => CAR_PROBE_SPREAD, (v) => (CAR_PROBE_SPREAD = v), [1, 6], 1, 'cube faces a probe refresh renders per frame: 1 spreads it, 6 is the old one-frame spike'),
           tune('CAR_PROBE_MOVE', () => CAR_PROBE_MOVE, (v) => (CAR_PROBE_MOVE = v), [0, 200], 1, 'live mode: metres the car may move before a re-capture; 0 disables the movement gate'),
         ],
@@ -2545,6 +2520,9 @@ export const TUNE_TABS: TuneTab[] = [
         keys: [
           tune('STREAM_BUDGET_MS', () => STREAM_BUDGET_MS, (v) => (STREAM_BUDGET_MS = v), [1, 32], 0.5, 'ms a slice of the strip fill, the terrain sink, a branch road or a house cell may run before it yields. The next chunk picks this up'),
           tune('STREAM_CHUNK_M', () => STREAM_CHUNK_M, (v) => (STREAM_CHUNK_M = v), [50, 2000], 25, 'metres of road in one unit. Reload to apply — the chunks are listed once, when the site opens'),
+          tune('KEEP_M', () => KEEP_M, (v) => (KEEP_M = v), [0, 6000], 50, 'what was built is taken down again this far from the eye and the player (m), and built again when they come back. Well over STREAM_BUILD_M; 0 keeps everything, and the frame gets slower with every place you have been'),
+          tune('KEEP_S', () => KEEP_S, (v) => (KEEP_S = v), [0, 120], 1, 'how many seconds it is left standing out there first'),
+          tune('KEEP_MS', () => KEEP_MS, (v) => (KEEP_MS = v), [0.25, 8], 0.25, 'ms of a frame that may go into taking things down'),
           tune('STREAM_BUILD_M', () => STREAM_BUILD_M, (v) => (STREAM_BUILD_M = v), [100, 6000], 50, 'how far around the car unfinished chunks are built (m) once the travel cone has credited the ones ahead. 100 was the chunk you are on and left cross streets unbuilt at rest; 350 builds the neighbourhood'),
           tune('STREAM_LOCAL', () => STREAM_LOCAL, (v) => (STREAM_LOCAL = v), [0, 1], 1, '1 = build a kilometre around the level start, then the rest as you drive, tiles decoded in a worker. 0 = the old path, everything up front on the main thread. Reload to apply'),
         ],
@@ -2562,43 +2540,14 @@ export const TUNE_TABS: TuneTab[] = [
           tune('GRASS_THICK', () => GRASS_THICK, (v) => (GRASS_THICK = v), [0.15, 3], 0.05, 'blade/tuft width ×'),
           tune('GRASS_HEIGHT', () => GRASS_HEIGHT, (v) => (GRASS_HEIGHT = v), [0.2, 3], 0.05, 'blade/tuft length ×'),
           tune('GRASS_WIND', () => GRASS_WIND, (v) => (GRASS_WIND = v), [0, 3], 0.05, 'sway ×'),
-          tune('GRASS_MOWN_PER_M2', () => GRASS_MOWN_PER_M2, (v) => (GRASS_MOWN_PER_M2 = v), [0, 400], 1, 'base blades/m² inside the mow line, before GRASS_DENSITY'),
-          tune('GRASS_ROUGH_PER_M2', () => GRASS_ROUGH_PER_M2, (v) => (GRASS_ROUGH_PER_M2 = v), [0, 240], 1, 'base blades/m² beyond it'),
         ],
       },
       {
         title: 'placement',
         scope: 'world',
         keys: [
-          tune('GRASS_MOW_LINE', () => GRASS_MOW_LINE, (v) => (GRASS_MOW_LINE = v), [0, 30], 0.5, 'mown strip width from the pavement edge (m)'),
-          tune('GRASS_ROAD_CLEAR', () => GRASS_ROAD_CLEAR, (v) => (GRASS_ROAD_CLEAR = v), [0, 3], 0.05, 'how far a grass ROOT stands back from the pavement edge (m). The tip may lean out over the kerb'),
-          tune('GRASS_MAX_FROM_ROAD', () => GRASS_MAX_FROM_ROAD, (v) => (GRASS_MAX_FROM_ROAD = v), [10, 200], 1),
-          tune('GRASS_PATCHINESS', () => GRASS_PATCHINESS, (v) => (GRASS_PATCHINESS = v), [0, 0.7], 0.01, 'share of patches left bare'),
-          tune('GRASS_PATCH_SIZE', () => GRASS_PATCH_SIZE, (v) => (GRASS_PATCH_SIZE = v), [1, 30], 1, 'bare patch size (m)'),
-          tune('GRASS_SCATTER', () => GRASS_SCATTER, (v) => (GRASS_SCATTER = v), [0.1, 2], 0.05, 'blade scatter around the clump (m)'),
           tune('EDGE_BAND_M', () => EDGE_BAND_M, (v) => (EDGE_BAND_M = v), [2.5, 8], 0.1, 'half the along-track band of a road station (m); must exceed half the 5 m spacing'),
-          tune('GRASS_EXACT_M', () => GRASS_EXACT_M, (v) => (GRASS_EXACT_M = v), [0, 12], 0.5, 'within this of pavement a blade asks the field directly instead of stepping along the gradient (m)'),
-          tune('GRASS_MASK_CHECK_M', () => GRASS_MASK_CHECK_M, (v) => (GRASS_MASK_CHECK_M = v), [0, 40], 1, 'check each blade against the parking/walk/paving masks within this of a road (m)'),
           tune('GRASS_SLOPE_MAX', () => GRASS_SLOPE_MAX, (v) => (GRASS_SLOPE_MAX = v), [0.1, 3], 0.05, 'no turf steeper than this (m/m)'),
-          tune('GRASS_MAX_SHELF', () => GRASS_MAX_SHELF, (v) => (GRASS_MAX_SHELF = v), [0, 8], 0.1, 'no turf this far above the bare DEM (m); 0 = off'),
-        ],
-      },
-      {
-        title: 'driving (cone + fast bias)',
-        scope: 'world',
-        keys: [
-          tune('GRASS_CONE_STILL_DEG', () => GRASS_CONE_STILL_DEG, (v) => (GRASS_CONE_STILL_DEG = v), [20, 180], 5, 'footprint half-angle at rest: 180 is the full all-round circle'),
-          tune('GRASS_CONE_DEG', () => GRASS_CONE_DEG, (v) => (GRASS_CONE_DEG = v), [20, 180], 5, 'footprint half-angle at GRASS_CONE_SPEED: degrees either side of the view the grass stays full resolution'),
-          tune('GRASS_CONE_DEG_VMAX', () => GRASS_CONE_DEG_VMAX, (v) => (GRASS_CONE_DEG_VMAX = v), [10, 180], 5, 'footprint half-angle at GRASS_CONE_TIGHTEN_SPEED: the forward-bias dial — a narrower wedge reaches further ahead'),
-          tune('GRASS_CONE_SPEED', () => GRASS_CONE_SPEED, (v) => (GRASS_CONE_SPEED = v), [1, 60], 0.5, 'speed (m/s) at which the cone first tightens to GRASS_CONE_DEG (~8 m/s = 18 mph)'),
-          tune('GRASS_CONE_TIGHTEN_SPEED', () => GRASS_CONE_TIGHTEN_SPEED, (v) => (GRASS_CONE_TIGHTEN_SPEED = v), [20, 250], 5, 'speed (m/s) at which the cone has tightened all the way to GRASS_CONE_DEG_VMAX (~160 m/s = 358 mph)'),
-          tune('GRASS_CONE_FADE', () => GRASS_CONE_FADE, (v) => (GRASS_CONE_FADE = v), [0, 30], 0.5, 'speed band (m/s) over which the cone morphs in as you pull away'),
-          tune('GRASS_FAST_SPEED', () => GRASS_FAST_SPEED, (v) => (GRASS_FAST_SPEED = v), [10, 200], 1, 'speed (m/s) at which the thin/range fast bias is full (~80 m/s = 180 mph)'),
-          tune('GRASS_FAST_THIN', () => GRASS_FAST_THIN, (v) => (GRASS_FAST_THIN = v), [0.05, 1], 0.05, 'density × at full fast bias (thins the field as you outrun the generator)'),
-          tune('GRASS_FAST_THIN_VMAX', () => GRASS_FAST_THIN_VMAX, (v) => (GRASS_FAST_THIN_VMAX = v), [0.02, 1], 0.01, 'density × once the cone is fully tightened: the other forward-bias dial — thinner grass is cheaper and reaches further'),
-          tune('GRASS_FAST_RANGE', () => GRASS_FAST_RANGE, (v) => (GRASS_FAST_RANGE = v), [1, 6], 0.1, 'CEILING on far-card range × at full fast bias (the tracked rim stays under this)'),
-          tune('GRASS_FAST_FADE', () => GRASS_FAST_FADE, (v) => (GRASS_FAST_FADE = v), [0, 100], 1, 'speed band (m/s) over which the fast bias ramps in'),
-          tune('GRASS_RIM_DRAIN', () => GRASS_RIM_DRAIN, (v) => (GRASS_RIM_DRAIN = v), [1, 40], 1, 'queue depth, in frames of generation, before the far rim is pulled in to what the generator is actually clearing'),
         ],
       },
       {
@@ -2606,18 +2555,10 @@ export const TUNE_TABS: TuneTab[] = [
         scope: 'world',
         collapsed: false,
         keys: [
-          tune('GRASS_MODE', () => GRASS_MODE, (v) => (GRASS_MODE = v), [0, 1], 1, 'vegetation: 0 3D blades up close + cards in the distance | 1 imposter cards everywhere. The GROUND is separate: see GRASS_GROUND'),
+          tune('GRASS_MODE', () => GRASS_MODE, (v) => (GRASS_MODE = v), [0, 1], 1, 'vegetation: 0 3D blades up close + cards in the distance | 1 imposter cards everywhere.'),
           tune('GRASS_MOWN_HEIGHT', () => GRASS_MOWN_HEIGHT, (v) => (GRASS_MOWN_HEIGHT = v), [0.05, 1], 0.01, 'short/mown blade height (m)'),
           tune('GRASS_ROUGH_HEIGHT', () => GRASS_ROUGH_HEIGHT, (v) => (GRASS_ROUGH_HEIGHT = v), [0.2, 4], 0.05, 'tall/rough blade height (m), before the season multiplier'),
           tune('GRASS_LEAN', () => GRASS_LEAN, (v) => (GRASS_LEAN = v), [0, 1.5], 0.05, 'how far a blade tip leans from its root, as a fraction of height'),
-        ],
-      },
-      {
-        title: 'ground layer (independent of mode)',
-        scope: 'world',
-        collapsed: false,
-        keys: [
-          tune('GRASS_GROUND', () => GRASS_GROUND, (v) => (GRASS_GROUND = v), [0, 1], 1, 'the GROUND under the blades: 0 static photo turf (tiles, flat up close) | 1 relief underlayment (dense shader turf, fills 100 %)'),
         ],
       },
       {
@@ -2625,28 +2566,18 @@ export const TUNE_TABS: TuneTab[] = [
         scope: 'world',
         keys: [
           tune('GRASS_CAST', () => GRASS_CAST, (v) => (GRASS_CAST = v), [0, 1], 0.05, 'fake grass-on-grass shadow in the shader, along the brightest light (sun or headlamp). 0 = off'),
-          tune('GRASS_CAST_REAL', () => GRASS_CAST_REAL, (v) => (GRASS_CAST_REAL = v), [0, 1], 1, 'also CAST the real 3D blades into the sun shadow map, so the verge/road/world receive blade shadows. 0 = fake only'),
           tune('GRASS_CAST_SCALE', () => GRASS_CAST_SCALE, (v) => (GRASS_CAST_SCALE = v), [0.3, 6], 0.1, 'fake self-shadow: clump size of the canopy marched over (m)'),
           tune('GRASS_CAST_REACH', () => GRASS_CAST_REACH, (v) => (GRASS_CAST_REACH = v), [0.2, 8], 0.1, 'self-shadow: how far up-light the canopy march reaches (m)'),
         ],
       },
       {
-        title: 'relief underlayment (GRASS_GROUND 1)',
+        title: 'blade tips and the turf edge',
         scope: 'world',
         keys: [
-          tune('GRASS_SHADER_SCALE', () => GRASS_SHADER_SCALE, (v) => (GRASS_SHADER_SCALE = v), [0.5, 20], 0.25, 'pattern size: cells per metre'),
-          tune('GRASS_SHADER_RADIUS', () => GRASS_SHADER_RADIUS, (v) => (GRASS_SHADER_RADIUS = v), [5, 300], 5, 'how far (m) the relief is drawn \u2014 the perf dial'),
-          tune('GRASS_SHADER_CONE', () => GRASS_SHADER_CONE, (v) => (GRASS_SHADER_CONE = v), [5, 75], 2, 'half-angle of the forward cone the relief is drawn in'),
-          tune('GRASS_SHADER_NEAR', () => GRASS_SHADER_NEAR, (v) => (GRASS_SHADER_NEAR = v), [0, 40], 2, 'a full circle of relief this close (m)'),
-          tune('GRASS_SHADER_JITTER', () => GRASS_SHADER_JITTER, (v) => (GRASS_SHADER_JITTER = v), [0, 1.5], 0.05, 'root offset across cells'),
-          tune('GRASS_SHADER_SPREAD', () => GRASS_SHADER_SPREAD, (v) => (GRASS_SHADER_SPREAD = v), [0, 1.5], 0.05, 'blade direction spread (radians)'),
-          tune('GRASS_RELIEF_WIDTH', () => GRASS_RELIEF_WIDTH, (v) => (GRASS_RELIEF_WIDTH = v), [0.002, 0.03], 0.001, 'relief blade width (m), before GRASS_THICK'),
-          tune('GRASS_TAPER_SHORT', () => GRASS_TAPER_SHORT, (v) => (GRASS_TAPER_SHORT = v), [0, 1], 0.05, 'tip taper of short/mown grass (relief + 3D blades)'),
-          tune('GRASS_TAPER_LONG', () => GRASS_TAPER_LONG, (v) => (GRASS_TAPER_LONG = v), [0, 1], 0.05, 'tip taper of long/rough grass (relief + 3D blades)'),
+          tune('GRASS_TAPER_SHORT', () => GRASS_TAPER_SHORT, (v) => (GRASS_TAPER_SHORT = v), [0, 1], 0.05, 'tip taper of short/mown grass '),
+          tune('GRASS_TAPER_LONG', () => GRASS_TAPER_LONG, (v) => (GRASS_TAPER_LONG = v), [0, 1], 0.05, 'tip taper of long/rough grass '),
           tune('GRASS_LIFT_M', () => GRASS_LIFT_M, (v) => (GRASS_LIFT_M = v), [0, 0.3], 0.005, 'grass turf lip above the pavement (m) — world rebuild'),
           tune('GRASS_EDGE_M', () => GRASS_EDGE_M, (v) => (GRASS_EDGE_M = v), [0.04, 0.6], 0.01, 'run of the grass edge face at the pavement (m)'),
-          tune('GRASS_CONTRAST', () => GRASS_CONTRAST, (v) => (GRASS_CONTRAST = v), [0, 2], 0.05, 'dark/light spread of the relief turf'),
-          tune('GRASS_ALIGN', () => GRASS_ALIGN, (v) => (GRASS_ALIGN = v), [0, 1], 0.05, 'turn the relief blades\u2019 faces to the driver'),
         ],
       },
       {
@@ -2657,22 +2588,16 @@ export const TUNE_TABS: TuneTab[] = [
           tune('GRASS_SAT', () => GRASS_SAT, (v) => (GRASS_SAT = v), [0, 2], 0.02),
           tune('GRASS_LIGHT', () => GRASS_LIGHT, (v) => (GRASS_LIGHT = v), [0.3, 2], 0.02),
           tune('GRASS_DRY_ADD', () => GRASS_DRY_ADD, (v) => (GRASS_DRY_ADD = v), [-1, 1], 0.02, 'straw on top of the season'),
-          tune('GRASS_WIND_STILL_BELOW', () => GRASS_WIND_STILL_BELOW, (v) => (GRASS_WIND_STILL_BELOW = v), [0, 40], 0.5, 'with blades on: above this speed (m/s) the cards replace them. 0 keeps the blades on'),
           tune('GRASS_TYPE', () => GRASS_TYPE, (v) => (GRASS_TYPE = v), [-1, 6], 1, '-1 from the bake (LANDFIRE ground class); 0 common 1 wheat 2 bermuda 3 coastal 4 annual 5 meadow 6 heath'),
         ],
       },
       {
         title: 'cards',
         keys: [
-          tune('GRASS_SPRITE_RADIUS', () => GRASS_SPRITE_RADIUS, (v) => (GRASS_SPRITE_RADIUS = v), [20, 1500], 10, 'clump cards out to here (m). The vegetation/ground switches are GRASS_MODE and GRASS_GROUND, in the grass tab'),
-          tune('GRASS_SPRITE_PER_M2', () => GRASS_SPRITE_PER_M2, (v) => (GRASS_SPRITE_PER_M2 = v), [0, 4], 0.05, 'cards/m² at 40 blades/m² and a ~0.6 m clump; the mown and rough density knobs, and a shorter clump, scale this up'),
-          tune('GRASS_SPRITE_FAR_DENSITY', () => GRASS_SPRITE_FAR_DENSITY, (v) => (GRASS_SPRITE_FAR_DENSITY = v), [0, 1], 0.05, 'share of cards kept at the far rim'),
+          tune('GRASS_SPRITE_RADIUS', () => GRASS_SPRITE_RADIUS, (v) => (GRASS_SPRITE_RADIUS = v), [20, 1500], 10, 'clump cards out to here (m).'),
           tune('GRASS_SPRITE_SCALE', () => GRASS_SPRITE_SCALE, (v) => (GRASS_SPRITE_SCALE = v), [0.3, 3], 0.05, 'height'),
           tune('GRASS_SPRITE_WIDTH', () => GRASS_SPRITE_WIDTH, (v) => (GRASS_SPRITE_WIDTH = v), [0.3, 3], 0.05, 'thickness'),
           tune('GRASS_SPRITE_LEAN', () => GRASS_SPRITE_LEAN, (v) => (GRASS_SPRITE_LEAN = v), [0, 1], 0.02),
-          tune('GRASS_TILES_PER_FRAME', () => GRASS_TILES_PER_FRAME, (v) => (GRASS_TILES_PER_FRAME = v), [1, 64], 1, 'ceiling on tiles generated per frame'),
-          tune('GRASS_MS_PER_FRAME', () => GRASS_MS_PER_FRAME, (v) => (GRASS_MS_PER_FRAME = v), [0.2, 12], 0.1, 'ms per frame spent generating them'),
-          tune('GRASS_CACHE_SLACK', () => GRASS_CACHE_SLACK, (v) => (GRASS_CACHE_SLACK = v), [1, 4], 0.1, 'cached tiles as a multiple of the ring'),
         ],
       },
       {
@@ -2699,13 +2624,8 @@ export const TUNE_TABS: TuneTab[] = [
         collapsed: false,
         keys: [
           tune('TREE_NEAR_RADIUS', () => TREE_NEAR_RADIUS, (v) => (TREE_NEAR_RADIUS = v), [30, 600], 5, 'the impostor line, in metres. High-resolution trees inside it, cards past it'),
-          tune('TREE_FADE_M', () => TREE_FADE_M, (v) => (TREE_FADE_M = v), [0, 120], 1, 'metres where the card dissolves off the model. 0 is a hard line'),
           tune('TREE_CONE_DEG', () => TREE_CONE_DEG, (v) => (TREE_CONE_DEG = v), [20, 180], 5, 'cone angle: degrees either side of the view that stay high resolution. 180 is a full circle'),
           tune('TREE_CONE_PENALTY', () => TREE_CONE_PENALTY, (v) => (TREE_CONE_PENALTY = v), [0, 10], 0.25, 'how hard that cone cuts. Higher sends trees outside the angle back to cards'),
-          tune('TREE_NEAR_CAPACITY', () => TREE_NEAR_CAPACITY, (v) => (TREE_NEAR_CAPACITY = v), [10, 500], 5, 'models per species. In a thick wood this, not the radius, is what ends the high-res line'),
-          tune('IMPOSTOR_LIGHT', () => IMPOSTOR_LIGHT, (v) => (IMPOSTOR_LIGHT = v), [0, 6], 0.05, 'brightness of the far tree cards'),
-          tune('IMPOSTOR_COLOR', () => IMPOSTOR_COLOR, (v) => (IMPOSTOR_COLOR = v), [0, 3], 0.05, 'saturation of the far tree cards. 1 is the bake, 0 is grey, above 1 pushes the colour'),
-          tune('IMPOSTOR_HUE', () => IMPOSTOR_HUE, (v) => (IMPOSTOR_HUE = v), [-60, 60], 1, 'hue of the far tree cards, degrees'),
         ],
       },
       {
@@ -2714,7 +2634,7 @@ export const TUNE_TABS: TuneTab[] = [
         collapsed: false,
         keys: [
           tune('TREE_ADAPT', () => TREE_ADAPT, (v) => (TREE_ADAPT = v), [-1, 1], 0.05, 'attenuator: 0 is the designed dynamic adjustment, -1 pins the near field to the knobs above, +1 doubles it'),
-          tune('TREE_ADAPT_MODELS', () => TREE_ADAPT_MODELS, (v) => (TREE_ADAPT_MODELS = v), [40, 900], 10, 'the models the tree count aims to seat near the eye'),
+          tune('TREE_ADAPT_MODELS', () => TREE_ADAPT_MODELS, (v) => (TREE_ADAPT_MODELS = v), [40, 4000], 10, 'the models the tree count aims to seat near the eye'),
           tune('TREE_ADAPT_MS', () => TREE_ADAPT_MS, (v) => (TREE_ADAPT_MS = v), [8, 33], 0.5, 'the frame time the closed loop trims toward (ms)'),
         ],
       },
@@ -2722,6 +2642,9 @@ export const TUNE_TABS: TuneTab[] = [
         title: 'planting (replants around the eye)',
         scope: 'world',
         keys: [
+          tune('UNDERGROWTH', () => UNDERGROWTH, (v) => (UNDERGROWTH = v), [0, 2], 0.05, 'shrubs, ferns, saplings, tall grass, flowers and fallen leaves: share of the full amount. 0 = none'),
+          tune('WINTER_TREES', () => WINTER_TREES, (v) => (WINTER_TREES = Math.round(v)), [0, 1], 1, 'winter trees: 1 = bare trees and dry grass when the date says so; 0 = keep late October colours from November to late April'),
+          tune('UNDERGROWTH_MS', () => UNDERGROWTH_MS, (v) => (UNDERGROWTH_MS = v), [0.2, 8], 0.1, 'ms a frame spent laying them out ahead of the car'),
           tune('TREE_CELL_M', () => TREE_CELL_M, (v) => (TREE_CELL_M = v), [3, 24], 0.5, 'metres between candidate trees — the density, and it no longer depends on how big the site is'),
           tune('TREE_MIN_H', () => TREE_MIN_H, (v) => (TREE_MIN_H = v), [1, 14], 0.5, 'canopy height (m) that counts as a tree; lower plants the scrub the CHM sees'),
           tune('TREE_HEIGHT_SCALE', () => TREE_HEIGHT_SCALE, (v) => (TREE_HEIGHT_SCALE = v), [0.3, 2.5], 0.05, 'multiplies every measured height'),
@@ -2730,6 +2653,14 @@ export const TUNE_TABS: TuneTab[] = [
           tune('TREE_BUILDING_CLEAR_M', () => TREE_BUILDING_CLEAR_M, (v) => (TREE_BUILDING_CLEAR_M = v), [-1, 10], 0.5, 'metres a trunk stays out of a building footprint; negative lets trees stand inside buildings again'),
           tune('TREE_PLANT_RADIUS_M', () => TREE_PLANT_RADIUS_M, (v) => (TREE_PLANT_RADIUS_M = v), [200, 3000], 50, 'how far around the eye cards are drawn'),
           tune('TREE_REPLANT_M', () => TREE_REPLANT_M, (v) => (TREE_REPLANT_M = v), [50, 1200], 25, 'replant once the eye is this far from where it last planted'),
+          tune('FAR_WORLD', () => FAR_WORLD, (v) => (FAR_WORLD = v), [0, 1], 1, '1 = woods to the horizon and plain buildings far ahead, made in a worker; 0 = only what is planted round the eye. Reload to apply'),
+          tune('TREE_FINE_M', () => TREE_FINE_M, (v) => (TREE_FINE_M = v), [450, 1400], 50, 'with the far woods on, how far out each tree is checked against the roads and houses as drawn (m)'),
+          tune('DRESS_REACH_M', () => DRESS_REACH_M, (v) => (DRESS_REACH_M = v), [600, 4000], 100, 'with the far world on, how far off the windows, trim and signs of a block are drawn (m)'),
+          tune('ROAD_REACH_M', () => ROAD_REACH_M, (v) => (ROAD_REACH_M = v), [300, 6000], 100, 'with the far world on, how far off finished roads are drawn before their plain ribbon takes over (m)'),
+          tune('SIGN_REACH_M', () => SIGN_REACH_M, (v) => (SIGN_REACH_M = v), [100, 4000], 50, 'how far off signs, letterboxes and bins are drawn (m)'),
+          tune('LAMP_REACH_M', () => LAMP_REACH_M, (v) => (LAMP_REACH_M = v), [200, 6000], 100, 'how far off street lamps are drawn (m)'),
+          tune('FURNITURE_REACH_M', () => FURNITURE_REACH_M, (v) => (FURNITURE_REACH_M = v), [200, 6000], 100, 'how far off other street furniture is drawn (m)'),
+          tune('BUILD_LOW_M', () => BUILD_LOW_M, (v) => (BUILD_LOW_M = v), [0, 2000], 25, 'above this height over the ground, near detail is built less and less (m)'),
           tune('TREE_PLANT_BUDGET_MS', () => TREE_PLANT_BUDGET_MS, (v) => (TREE_PLANT_BUDGET_MS = v), [0.5, 12], 0.5, 'ms per frame spent measuring trees that just entered the ring'),
           tune('TREE_PATCH', () => TREE_PATCH, (v) => (TREE_PATCH = v), [0, 1], 1, '1 = upload only the trees that entered or left; 0 = rewrite every card'),
           tune('TREE_SPARE_M', () => TREE_SPARE_M, (v) => (TREE_SPARE_M = v), [0, 2000], 50, 'metres past the plant radius kept on the GPU but not drawn. 0 = off. Farther than this, the slot is freed'),
@@ -2745,7 +2676,6 @@ export const TUNE_TABS: TuneTab[] = [
           tune('TREE_CROWN_SPREAD', () => TREE_CROWN_SPREAD, (v) => (TREE_CROWN_SPREAD = v), [0.3, 2.5], 0.05, 'branch length away from the trunk — a columnar tree or a spreading one'),
           tune('TREE_BRANCH_COUNT', () => TREE_BRANCH_COUNT, (v) => (TREE_BRANCH_COUNT = v), [0.2, 3], 0.05, 'children per branch level'),
           tune('TREE_GNARLINESS', () => TREE_GNARLINESS, (v) => (TREE_GNARLINESS = v), [0, 4], 0.05, 'how much a branch wanders as it grows'),
-          tune('TREE_TAPER', () => TREE_TAPER, (v) => (TREE_TAPER = v), [0.3, 1.4], 0.02, 'how fast a branch thins along its length'),
           tune('TREE_TRUNK_RADIUS', () => TREE_TRUNK_RADIUS, (v) => (TREE_TRUNK_RADIUS = v), [0.3, 3], 0.05, 'trunk thickness'),
           tune('TREE_DETAIL', () => TREE_DETAIL, (v) => (TREE_DETAIL = v), [0, 1], 0.05, '0 = impostor cards only, no 3D trees. Above that, sections and segments per branch'),
         ],
@@ -2772,11 +2702,19 @@ export const TUNE_TABS: TuneTab[] = [
           tune('LOD_HERO_RATIO', () => LOD_HERO_RATIO, (v) => (LOD_HERO_RATIO = v), [0.01, 1], 0.01, 'fraction of its triangles the player’s car draws with (1 = original)'),
           tune('LOD_PROP_RATIO', () => LOD_PROP_RATIO, (v) => (LOD_PROP_RATIO = v), [0.01, 1], 0.01, 'fraction of its triangles a placed prop or a flying reward draws with (1 = original). New ones pick it up'),
           tune('RENDER_SCALE', () => RENDER_SCALE, (v) => (RENDER_SCALE = v), [0.4, 1], 0.05, 'render resolution × the screen’s. Lower is softer and much cheaper on the GPU'),
-          tune('TONEMAP', () => TONEMAP, (v) => (TONEMAP = Math.round(v)), [0, 3], 1, 'the camera response: 0 none · 1 ACES filmic · 2 AgX · 3 Neutral'),
+          tune('TONEMAP', () => TONEMAP, (v) => (TONEMAP = Math.round(v)), [0, 4], 1, 'the camera response: 0 none · 1 ACES filmic · 2 AgX · 3 Neutral · 4 film (AgX with a look)'),
           tune('AERIAL_FOG', () => AERIAL_FOG, (v) => (AERIAL_FOG = Math.round(v)), [0, 1], 1, 'the far field fades into the sky in that direction, through a haze layer; 0 = one fog colour'),
           tune('FOG_HEIGHT_M', () => FOG_HEIGHT_M, (v) => (FOG_HEIGHT_M = v), [50, 5000], 50, 'scale height of the haze (m): climbing above it clears the view'),
           tune('AERIAL_SUN_GLOW', () => AERIAL_SUN_GLOW, (v) => (AERIAL_SUN_GLOW = v), [0, 1], 0.05, 'how much the haze brightens toward the sun'),
+          tune('LOW_SUN_GRADE', () => LOW_SUN_GRADE, (v) => (LOW_SUN_GRADE = v), [0, 1], 0.05, 'a low sun is graded: cool shade, warm light, a little more between them'),
+          tune('LOW_SUN_AIR', () => LOW_SUN_AIR, (v) => (LOW_SUN_AIR = v), [0, 2], 0.05, 'a low sun lights the air in front of it: the end of the street swims in it'),
           tune('EXPOSURE', () => EXPOSURE, (v) => (EXPOSURE = v), [0.2, 4], 0.05, 'exposure before the tone curve'),
+          tune('CONTRAST', () => CONTRAST, (v) => (CONTRAST = v), [0.8, 1.8], 0.02, 'contrast of the film curve about middle grey'),
+          tune('SATURATION', () => SATURATION, (v) => (SATURATION = v), [0, 2], 0.02, 'colour of the film curve; 1 is plain AgX'),
+          tune('SKY_BLUE', () => SKY_BLUE, (v) => (SKY_BLUE = v), [0, 1], 0.02, 'more colour for blue than for the rest, as cameras do'),
+          tune('WHITE_BALANCE', () => WHITE_BALANCE, (v) => (WHITE_BALANCE = v), [0, 1], 0.05, 'the camera takes the colour out of the daylight: a grey road stays grey'),
+          tune('LOCAL_LIGHT', () => LOCAL_LIGHT, (v) => (LOCAL_LIGHT = v), [0, 0.8], 0.02, 'like a phone: sky and shade brought nearer to one another; 0 = off'),
+          tune('LOCAL_DETAIL', () => LOCAL_DETAIL, (v) => (LOCAL_DETAIL = v), [0, 1], 0.02, 'like a phone: more contrast inside each part of the picture; 0 = off'),
           tune('BLOOM', () => BLOOM, (v) => (BLOOM = v), [0, 2], 0.02, 'lens bloom strength; 0 removes the pass'),
           tune('BLOOM_RADIUS', () => BLOOM_RADIUS, (v) => (BLOOM_RADIUS = v), [0, 1], 0.05, 'how far the glow spreads'),
           tune('BLOOM_THRESHOLD', () => BLOOM_THRESHOLD, (v) => (BLOOM_THRESHOLD = v), [0, 3], 0.05, 'the brightness that starts to glow; lower blooms the whole frame'),
@@ -2794,8 +2732,6 @@ export const TUNE_TABS: TuneTab[] = [
       {
         title: 'tiles',
         keys: [
-          tune('PYR_DROP_M', () => PYR_DROP_M, (v) => (PYR_DROP_M = v), [0, 200], 1, 'minimum metres a coarse tile sinks while a finer one covers it. With measure on this is a floor; without it, a fixed sink. z10 still showing through wants more than 8'),
-          tune('PYR_DROP_AUTO', () => PYR_DROP_AUTO, (v) => (PYR_DROP_AUTO = v), [0, 1], 1, 'measure the sink a coarse tile needs from the finer tile it covers (plus PYR_DROP_M). Off = the old fixed sink'),
           tune('PYR_ERROR_PX', () => PYR_ERROR_PX, (v) => (PYR_ERROR_PX = v), [0.4, 12], 0.1, 'split a tile when it would cover more than this many screen pixels. Higher keeps fewer fine tiles'),
           tune('PYR_CONE_DEG', () => PYR_CONE_DEG, (v) => (PYR_CONE_DEG = v), [5, 180], 1, 'finest tiles only inside this angle of the view, degrees. 180 is the whole view. Height counts: a few miles up no longer forces z14'),
           tune('PYR_ROAD_Z', () => PYR_ROAD_Z, (v) => (PYR_ROAD_Z = v), [0, 18], 1, 'draw roads on tiles this fine or finer. 0 = always. A long road follows the tile under the camera; a short one follows its own'),
@@ -2808,25 +2744,17 @@ export const TUNE_TABS: TuneTab[] = [
         title: 'grass',
         keys: [
           tune('GRASS_RADIUS', () => GRASS_RADIUS, (v) => (GRASS_RADIUS = v), [10, 120], 1, 'no blades beyond this (m)'),
-          tune('GRASS_LOD_NEAR', () => GRASS_LOD_NEAR, (v) => (GRASS_LOD_NEAR = v), [2, 60], 1, 'full density inside (m)'),
-          tune('GRASS_LOD_MID', () => GRASS_LOD_MID, (v) => (GRASS_LOD_MID = v), [4, 100], 1, 'mid density inside (m)'),
-          tune('GRASS_LOD_MID_DENSITY', () => GRASS_LOD_MID_DENSITY, (v) => (GRASS_LOD_MID_DENSITY = v), [0, 1], 0.05, 'share of blades kept between NEAR and MID \u2014 geometry only; the ground stays 100 % grass'),
-          tune('GRASS_LOD_FAR_DENSITY', () => GRASS_LOD_FAR_DENSITY, (v) => (GRASS_LOD_FAR_DENSITY = v), [0, 1], 0.05, 'share of blades kept between MID and RADIUS \u2014 geometry only'),
+          tune('GRASS_LOD_MID', () => GRASS_LOD_MID, (v) => (GRASS_LOD_MID = v), [4, 100], 1, 'clump cards take over from the blades round here (m)'),
         ],
       },
       {
         title: 'trees',
         keys: [
-          tune('TREE_LEAF_LOD_M', () => TREE_LEAF_LOD_M, (v) => (TREE_LEAF_LOD_M = v), [0, 400], 5, 'beyond this a near tree wears the cheap far canopy (m)'),
-          tune('TREE_FAR_LEAF_SHARE', () => TREE_FAR_LEAF_SHARE, (v) => (TREE_FAR_LEAF_SHARE = v), [0.05, 1], 0.05, 'far canopy: share of the leaves (rebuild)'),
-          tune('TREE_FAR_LEAF_SIZE', () => TREE_FAR_LEAF_SIZE, (v) => (TREE_FAR_LEAF_SIZE = v), [1, 4], 0.1, 'far canopy: leaf size multiplier (rebuild)'),
           tune('LEAF_TRANS', () => LEAF_TRANS, (v) => { LEAF_TRANS = v; leafTrans.value = v }, [0, 3], 0.05, 'leaf translucency: how much a backlit leaf glows with the light through it (0 off)'),
           tune('LEAF_TRANS_POWER', () => LEAF_TRANS_POWER, (v) => { LEAF_TRANS_POWER = v; leafTransPower.value = v }, [1, 12], 0.5, 'leaf translucency: how tightly the glow sits round the sun (higher = narrower)'),
           tune('LEAF_TRANS_DISTORT', () => LEAF_TRANS_DISTORT, (v) => { LEAF_TRANS_DISTORT = v; leafTransDistort.value = v }, [0, 1], 0.05, 'leaf translucency: how far the light bends along the leaf normal'),
-          tune('TREE_REFRESH_TURN', () => TREE_REFRESH_TURN, (v) => (TREE_REFRESH_TURN = v), [0.05, 1.5], 0.01, 'refill the near set after turning this far (rad)'),
           tune('TREE_SIMPLE', () => TREE_SIMPLE, (v) => (TREE_SIMPLE = v), [0, 1], 1, '1 = impostor cards everywhere — no procedural models at all'),
           tune('TREE_LOLLIPOP', () => TREE_LOLLIPOP, (v) => (TREE_LOLLIPOP = v), [0, 1], 1, '1 = the editor’s lollipop trees instead of models and cards'),
-          tune('IMPOSTOR_FLAT_PITCH', () => IMPOSTOR_FLAT_PITCH, (v) => (IMPOSTOR_FLAT_PITCH = v), [0.2, 1.5], 0.02, 'cards lie flat above this view pitch (rad)'),
         ],
       },
     ],
@@ -2837,6 +2765,11 @@ export const TUNE_TABS: TuneTab[] = [
       {
         title: 'traffic',
         keys: [
+          tune('TRAFFIC_ROAM', () => TRAFFIC_ROAM, (v) => (TRAFFIC_ROAM = v), [0, 30], 1, 'everyday traffic where no level asks for any: cars a kilometre of lane round you. 0 = empty roads'),
+          tune('TRAFFIC_ROAM_MAX', () => TRAFFIC_ROAM_MAX, (v) => (TRAFFIC_ROAM_MAX = v), [0, 300], 10, 'and never more than this many'),
+          tune('PEOPLE_ROAM', () => PEOPLE_ROAM, (v) => (PEOPLE_ROAM = v), [0, 80], 1, 'everyday people on the sidewalks, a kilometre of walk round you at noon; more by shops, fewer at night and in the rain. 0 = nobody'),
+          tune('PEOPLE_ROAM_MAX', () => PEOPLE_ROAM_MAX, (v) => (PEOPLE_ROAM_MAX = v), [0, 200], 5, 'and never more than this many'),
+          tune('PEOPLE_DODGE', () => PEOPLE_DODGE, (v) => (PEOPLE_DODGE = v), [0, 1], 0.05, 'how many of them jump out of the way of a car they see coming: 1 = everybody, 0 = nobody. Somebody in a fight with you never does'),
           tune('TRAFFIC_DENSITY', () => TRAFFIC_DENSITY, (v) => (TRAFFIC_DENSITY = v), [0, 1], 0.05, 'traffic on all roads: a world-wide density under the painted zones. 0 lets the level decide; >0 overrides it and puts cars everywhere, live'),
           tune('TRAFFIC_MAX', () => TRAFFIC_MAX, (v) => (TRAFFIC_MAX = v), [0, 2000], 10, 'cap on traffic cars (reload the level)'),
           tune('TRAFFIC_WAKE_NS', () => TRAFFIC_WAKE_NS, (v) => (TRAFFIC_WAKE_NS = v), [200, 20000], 100, 'a hit harder than this (N·s) knocks a traffic car loose (weapons and blasts; a physics contact is graded by Δv, below)'),
@@ -2855,6 +2788,8 @@ export const TUNE_TABS: TuneTab[] = [
           tune('TRAFFIC_SIM_REACH_SPEED', () => TRAFFIC_SIM_REACH_SPEED, (v) => (TRAFFIC_SIM_REACH_SPEED = v), [5, 200], 5, 'eye speed (m/s) at which the reach bias is fully in'),
           tune('TRAFFIC_RESPAWN_M', () => TRAFFIC_RESPAWN_M, (v) => (TRAFFIC_RESPAWN_M = v), [50, 1000], 10, 'a car that ran off its road comes back at least this far away'),
           tune('TRAFFIC_WRECKS_MAX', () => TRAFFIC_WRECKS_MAX, (v) => (TRAFFIC_WRECKS_MAX = v), [1, 400], 1, 'loose wrecks at once; the oldest is recycled into traffic'),
+          tune('PARKED_LOOSE_MAX', () => PARKED_LOOSE_MAX, (v) => (PARKED_LOOSE_MAX = v), [1, 200], 1, 'wrecks of parked cars at once; past this the furthest is towed away'),
+          tune('PARKED_RETURN_M', () => PARKED_RETURN_M, (v) => (PARKED_RETURN_M = v), [100, 3000], 50, 'a parked car you wrecked is back in its place once you are this far away (m)'),
           tune('TRAFFIC_DENTS_MAX', () => TRAFFIC_DENTS_MAX, (v) => (TRAFFIC_DENTS_MAX = v), [0, 400], 1, 'dented cars at once (each holds its own copy of the mesh); the farthest are straightened'),
           tune('TRAFFIC_DENTS_KEEP_M', () => TRAFFIC_DENTS_KEEP_M, (v) => (TRAFFIC_DENTS_KEEP_M = v), [50, 3000], 50, 'a dent farther than this from the eye is released'),
         ],
@@ -2898,10 +2833,14 @@ export const TUNE_TABS: TuneTab[] = [
         scope: 'world',
         keys: [
           tune('BUILDING_DRESSING', () => BUILDING_DRESSING, (v) => (BUILDING_DRESSING = v), [0, 1], 1, 'windows, doors, gutters and trim on the generated massing'),
+          tune('DOORS', () => DOORS, (v) => (DOORS = Math.round(v)), [0, 1], 1, 'doors and garages open as you come to them, and buildings can be gone into'),
+          tune('PARKED_CARS', () => PARKED_CARS, (v) => (PARKED_CARS = v), [0, 1.5], 0.1, 'how many cars stand at the kerb and in the lots'),
+          tune('MOORED_BOATS', () => MOORED_BOATS, (v) => (MOORED_BOATS = v), [0, 3], 0.1, 'how many boats lie at the shores for anybody to take, where a road comes near the water'),
           tune('DRESS_WINDOW_WALLS', () => DRESS_WINDOW_WALLS, (v) => (DRESS_WINDOW_WALLS = v), [1, 4], 1, 'how many elevations get glass: the street\u2019s first, then the longest'),
           tune('WINDOW_ROOMS', () => WINDOW_ROOMS, (v) => (WINDOW_ROOMS = Math.round(v)), [0, 1], 1, 'a parallax room behind every dressing window (floor, ceiling, back wall, curtains). 0 = flat panes'),
           tune('FACADE_PROC', () => FACADE_PROC, (v) => (FACADE_PROC = Math.round(v)), [0, 1], 1, 'procedural facades on the tall buildings: bays, storeys, storefronts, cornices and rooms, over the wall’s own colour or brick'),
           tune('FACADE_PROC_MIN_H', () => FACADE_PROC_MIN_H, (v) => (FACADE_PROC_MIN_H = v), [4, 40], 1, 'buildings at least this tall (m) get the procedural facade; shorter ones keep the dressing kit. Reload to re-dress'),
+          tune('SHOP_SIGNS', () => SHOP_SIGNS, (v) => (SHOP_SIGNS = Math.round(v)), [0, 1], 1, 'the names of shops and offices on their buildings, from the map. Reload to rebuild'),
           tune('WINDOW_LIT_SHARE', () => WINDOW_LIT_SHARE, (v) => (WINDOW_LIT_SHARE = v), [0, 1], 0.05, 'the share of windows lit at night'),
           tune('WINDOW_LIGHTS', () => WINDOW_LIGHTS, (v) => (WINDOW_LIGHTS = v), [0, 4], 0.1, 'how bright the lit windows are at night; 0 turns them off'),
           tune('BUILDING_FACADES', () => BUILDING_FACADES, (v) => (BUILDING_FACADES = v), [0, 1], 1, 'walls and roofs from each building class\u2019s texture pool (Assets \u2192 Buildings); 0 is the flat palette'),
@@ -2916,6 +2855,9 @@ export const TUNE_TABS: TuneTab[] = [
           tune('CULDESAC_RADIUS', () => CULDESAC_RADIUS, (v) => (CULDESAC_RADIUS = v), [0, 20], 0.5, 'turning bulb at a dead end (m); 0 = none'),
           tune('JUNCTION_CLEAR', () => JUNCTION_CLEAR, (v) => (JUNCTION_CLEAR = v), [0, 30], 0.5, 'bare asphalt radius at a junction (m)'),
           tune('SHOULDER_OUT', () => SHOULDER_OUT, (v) => (SHOULDER_OUT = v), [0, 5], 0.1),
+          tune('ROAD_DESCRIBED', () => ROAD_DESCRIBED, (v) => (ROAD_DESCRIBED = Math.round(v)), [0, 1], 1, '1 the described pavement, 0 the texture library — world reload'),
+          tune('ROAD_WEAR', () => ROAD_WEAR, (v) => (ROAD_WEAR = Math.round(v)), [0, 1], 1, 'patches, cracks, seams and manholes in the pavement shader'),
+          tune('KERB_CORNER_R', () => KERB_CORNER_R, (v) => (KERB_CORNER_R = v), [0, 10], 0.5, 'corner radius of a suburban kerb (m)'),
           tune('KERB_GUTTER', () => KERB_GUTTER, (v) => (KERB_GUTTER = v), [0, 1.5], 0.05, 'a kerbed street: gutter past the lane instead of a shoulder (m)'),
           tune('SHOULDER_IN', () => SHOULDER_IN, (v) => (SHOULDER_IN = v), [0, 5], 0.1),
           tune('ROAD_BLEND_M', () => ROAD_BLEND_M, (v) => (ROAD_BLEND_M = v), [0, 2], 0.05, 'transition strip where the surface class changes (m); 0 = hard joint'),
@@ -2931,6 +2873,10 @@ export const TUNE_TABS: TuneTab[] = [
           tune('ROCK_OUTCROP_PER_M2', () => ROCK_OUTCROP_PER_M2, (v) => (ROCK_OUTCROP_PER_M2 = v), [0, 0.5], 0.01, 'per m² of exposed rock'),
           tune('ROCK_SIZE', () => ROCK_SIZE, (v) => (ROCK_SIZE = v), [0.2, 4], 0.05, 'm'),
           tune('ROCK_PAVEMENT_CLEAR', () => ROCK_PAVEMENT_CLEAR, (v) => (ROCK_PAVEMENT_CLEAR = v), [0, 10], 0.1, 'no rock nearer the pavement than this (m)'),
+          tune('STREAM_FINE_M', () => STREAM_FINE_M, (v) => (STREAM_FINE_M = v), [0, 600], 10, 'the ground along streams is drawn finest this far out (m)'),
+          tune('STREAM_FAR_M', () => STREAM_FAR_M, (v) => (STREAM_FAR_M = v), [0, 1500], 50, 'and finer than the terrain this far out (m)'),
+          tune('STREAM_ROCKS', () => STREAM_ROCKS, (v) => (STREAM_ROCKS = v), [0, 2], 0.1, 'rocks in streams, as a share of what the survey asks for'),
+          tune('STREAM_ROCKS_MAX', () => STREAM_ROCKS_MAX, (v) => (STREAM_ROCKS_MAX = v), [0, 6000], 100, 'most rocks drawn in streams at once'),
           tune('ROCK_SAND_DENSITY', () => ROCK_SAND_DENSITY, (v) => (ROCK_SAND_DENSITY = v), [0, 1], 0.05, 'density on sand/gravel faces (coastal plain)'),
         ],
       },
@@ -2982,7 +2928,7 @@ export const TUNE_TABS: TuneTab[] = [
           tune('PARKING_ROAD_OVERLAP', () => PARKING_ROAD_OVERLAP, (v) => (PARKING_ROAD_OVERLAP = v), [0, 1], 0.05, 'share over a carriageway before a lot is skipped'),
           tune('PARKING_MIN_GRID_M2', () => PARKING_MIN_GRID_M2, (v) => (PARKING_MIN_GRID_M2 = v), [50, 5000], 50, 'no fallback grid below this area (m²)'),
           tune('PARKING_AISLE_GAP', () => PARKING_AISLE_GAP, (v) => (PARKING_AISLE_GAP = v), [0, 3], 0.05, 'clearance past the aisle edge (m)'),
-          tune('PARKING_FILL_M2', () => PARKING_FILL_M2, (v) => (PARKING_FILL_M2 = v), [10, 300], 5, 'm² per stall below which the grid fills in too'),
+          tune('PARKING_ISLAND_M2', () => PARKING_ISLAND_M2, (v) => (PARKING_ISLAND_M2 = v), [500, 100000], 500, 'lots from this size have planted islands (m²)'),
           tune('BARRIER_HEIGHT_SCALE', () => BARRIER_HEIGHT_SCALE, (v) => (BARRIER_HEIGHT_SCALE = v), [0.3, 3], 0.05, 'guard rail, fence, wall and hedge height ×'),
         ],
       },
@@ -2991,6 +2937,12 @@ export const TUNE_TABS: TuneTab[] = [
         scope: 'world',
         collapsed: false,
         keys: [
+          tune('STREET_KERBS', () => STREET_KERBS, (v) => (STREET_KERBS = Math.round(v)), [0, 1], 1, 'kerbs and gutters along the roads (next load)'),
+          tune('KERB_H', () => KERB_H, (v) => (KERB_H = v), [0.05, 0.25], 0.01, 'kerb height outside the city (m, next load)'),
+          tune('DRIVEWAYS', () => DRIVEWAYS, (v) => (DRIVEWAYS = Math.round(v)), [0, 1], 1, 'a driveway from the street to every garage; 0 lays only the ones on the map (next load)'),
+          tune('WORLD_SEED', () => WORLD_SEED, (v) => (WORLD_SEED = Math.round(v)), [1, 9999], 1, 'the seed of every made-up choice: what a driveway is laid in (next load)'),
+          tune('SIDEWALK_SLAB', () => SIDEWALK_SLAB, (v) => (SIDEWALK_SLAB = v), [0, 0.2], 0.01, 'how far a walk stands over the ground (m, next load)'),
+          tune('ROADSIDE', () => ROADSIDE, (v) => (ROADSIDE = Math.round(v)), [0, 1], 1, 'generated street lamps and utility poles (next load)'),
           tune('SIDEWALK_KERB_H', () => SIDEWALK_KERB_H, (v) => (SIDEWALK_KERB_H = v), [0, 0.5], 0.01, 'kerb lip (m)'),
           tune('SIDEWALK_WIDTH_SCALE', () => SIDEWALK_WIDTH_SCALE, (v) => (SIDEWALK_WIDTH_SCALE = v), [0.4, 3], 0.05, 'width ×'),
           tune('SIDEWALK_LIFT', () => SIDEWALK_LIFT, (v) => (SIDEWALK_LIFT = v), [0, 0.3], 0.005, 'concrete over ground (m)'),
@@ -3049,7 +3001,7 @@ export const TUNE_TABS: TuneTab[] = [
           tune('TAILLIGHT_ANGLE', () => TAILLIGHT_ANGLE, (v) => (TAILLIGHT_ANGLE = v), [0.15, 1.57], 0.02, 'tail-light half-angle (rad). 1.57 is a flat 180° wash out the back; the old cones were 0.22'),
           tune('HEADLIGHT_RANGE', () => HEADLIGHT_RANGE, (v) => (HEADLIGHT_RANGE = v), [10, 200], 5, 'how far down the road they reach (m)'),
           tune('HEADLIGHT_ANGLE', () => HEADLIGHT_ANGLE, (v) => (HEADLIGHT_ANGLE = v), [0.1, 1.2], 0.02, 'the beam\u2019s half-angle (rad); the retro cone is this widened'),
-          tune('TRAFFIC_LIGHTS', () => TRAFFIC_LIGHTS, (v) => (TRAFFIC_LIGHTS = Math.round(v)), [0, 16], 1, 'how many traffic lights (head+tail slots) are real spot lights at once. Each one costs ground shading, super-linearly'),
+          tune('TRAFFIC_LIGHTS', () => TRAFFIC_LIGHTS, (v) => (TRAFFIC_LIGHTS = Math.round(v)), [0, 600], 4, 'how many traffic beams (head and tail) are lit at once. In mode 2 they go in the light grid and cost next to nothing; as real spots (mode 1) keep it under 16'),
           tune('TRAFFIC_LIGHTS_MODE', () => TRAFFIC_LIGHTS_MODE, (v) => (TRAFFIC_LIGHTS_MODE = Math.round(v)), [0, 2], 1, 'traffic beams: 0 off, 1 real spot lights, 2 fake (analytic flood, no real spots)'),
           tune('HERO_HEADLIGHTS_MODE', () => HERO_HEADLIGHTS_MODE, (v) => (HERO_HEADLIGHTS_MODE = Math.round(v)), [0, 2], 1, 'YOUR headlights: 0 off, 1 real three.js spots, 2 fake (analytic flood, no real spots)'),
           tune('HERO_TAILLIGHTS_MODE', () => HERO_TAILLIGHTS_MODE, (v) => (HERO_TAILLIGHTS_MODE = Math.round(v)), [0, 2], 1, 'YOUR tail lights: 0 off, 1 real spots, 2 fake. Fake drops ~2 ms behind the car for a red flood instead'),
@@ -3067,7 +3019,7 @@ export const TUNE_TABS: TuneTab[] = [
           tune('RETRO_MARKINGS', () => RETRO_MARKINGS, (v) => (RETRO_MARKINGS = v), [0, 6], 0.1, 'how hard road paint throws your headlights back'),
           tune('RETRO_SIGNS', () => RETRO_SIGNS, (v) => (RETRO_SIGNS = v), [0, 6], 0.1, 'how hard sign sheeting throws your headlights back'),
           tune('RETRO_SPREAD', () => RETRO_SPREAD, (v) => (RETRO_SPREAD = v), [1, 3], 0.05, 'retro cone as a multiple of the beam angle \u2014 above 1, the edge of the light lights things up'),
-          tune('HEADLIGHT_BOUNCE', () => HEADLIGHT_BOUNCE, (v) => (HEADLIGHT_BOUNCE = v), [0, 4], 0.1, 'how hard the beam lights grass and tree cards'),
+          tune('HEADLIGHT_BOUNCE', () => HEADLIGHT_BOUNCE, (v) => (HEADLIGHT_BOUNCE = v), [0, 4], 0.1, 'how hard lamps light the grass, the crops and the fallen leaves. 1 is as they light the road'),
           tune('WET_STREAK', () => WET_STREAK, (v) => (WET_STREAK = v), [0, 4], 0.05, 'how bright the vertical streak is. 0 hides it. It runs from a lamp aimed at you down toward the camera'),
           tune('WET_SPREAD', () => WET_SPREAD, (v) => (WET_SPREAD = v), [0.15, 3], 0.05, 'how wide that vertical streak is. 1 is a thin line; lower is sharper'),
         ],
@@ -3178,6 +3130,7 @@ export const TUNE_TABS: TuneTab[] = [
           tune('SFX_MASTER', () => SFX_MASTER, (v) => (SFX_MASTER = v), [0, 1], 0.05, 'the effects bus, under the player’s sliders'),
           tune('SFX_REF_M', () => SFX_REF_M, (v) => (SFX_REF_M = v), [1, 50], 1, 'full level within this far of the camera (m)'),
           tune('SFX_MAX_M', () => SFX_MAX_M, (v) => (SFX_MAX_M = v), [50, 3000], 50, 'no quieter past this (m)'),
+          tune('SFX_MEMORY_MB', () => SFX_MEMORY_MB, (v) => (SFX_MEMORY_MB = v), [10, 300], 10, 'decoded clips held at most (MB)', { scope: 'machine' }),
           tune('SQUEAL_SLIP_ON', () => SQUEAL_SLIP_ON, (v) => (SQUEAL_SLIP_ON = v), [0, 1], 0.01, 'tyre slip (0 gripping … 1 gone) where the squeal starts'),
           tune('SQUEAL_SLIP_FULL', () => SQUEAL_SLIP_FULL, (v) => (SQUEAL_SLIP_FULL = v), [0.05, 1], 0.01, 'and where it is heaviest'),
           tune('SQUEAL_MIN_MPS', () => SQUEAL_MIN_MPS, (v) => (SQUEAL_MIN_MPS = v), [0, 15], 0.5, 'no squeal below this speed (m/s)'),
@@ -3243,7 +3196,7 @@ export const TUNE_TABS: TuneTab[] = [
     name: 'view',
     sections: [
       {
-        title: 'flying and walking (the free camera)',
+        title: 'the free camera (V)',
         keys: [
           tune('FLY_SPEED', () => FLY_SPEED, (v) => (FLY_SPEED = v), [0.05, 3], 0.05, 'overall pace: m/s per metre of camera-to-target distance'),
           tune('FLY_SPEED_FLOOR_M', () => FLY_SPEED_FLOOR_M, (v) => (FLY_SPEED_FLOOR_M = v), [1, 200], 1, 'THE ONE FOR "too fast": speed near the ground stops scaling below this'),
@@ -3252,16 +3205,27 @@ export const TUNE_TABS: TuneTab[] = [
           tune('FLY_LIFT_FLOOR_M', () => FLY_LIFT_FLOOR_M, (v) => (FLY_LIFT_FLOOR_M = v), [1, 300], 1),
           tune('FLY_ZOOM', () => FLY_ZOOM, (v) => (FLY_ZOOM = v), [0.05, 4], 0.05, 'R/F dolly, exponential'),
           tune('FLY_LOOK', () => FLY_LOOK, (v) => (FLY_LOOK = v), [0.1, 5], 0.05, 'Q/E yaw, rad/s'),
-          tune('WALK_SPEED', () => WALK_SPEED, (v) => (WALK_SPEED = v), [0.5, 12], 0.1, 'on foot (B), m/s — 3.2 is a brisk walk'),
-          tune('WALK_SPRINT_X', () => WALK_SPRINT_X, (v) => (WALK_SPRINT_X = v), [1, 5], 0.1),
         ],
+      },
+      {
+        title: 'the driver’s gun',
+        keys: [tune('DRIVER_GUN', () => DRIVER_GUN, (v) => (DRIVER_GUN = v), [-1, 3], 1, 'held out of the window with RB, fired with LB, where a vehicle has no weapons and the player none: 0 as the world or game says, -1 nothing, 1 pistol, 2 rifle, 3 shotgun', { lerp: 'step' })],
+      },
+      {
+        title: 'ways of getting about (Tab)',
+        keys: MODE_IDS.map((id) => tune(modeKnob(id), () => modeOverride(id), (v) => (MODE_SAYS[id] = v), [-1, 1], 1, `${modeRow(id).name}: 0 as the world says, 1 always offered, -1 never`, { scope: 'world' })),
       },
       {
         title: 'chase',
         keys: [
           tune('CHASE_BACK', () => CHASE_BACK, (v) => (CHASE_BACK = v), [2, 30], 0.5),
           tune('CHASE_UP', () => CHASE_UP, (v) => (CHASE_UP = v), [0.5, 15], 0.1),
+          tune('CAM_UP_DEG', () => CAM_UP_DEG, (v) => (CAM_UP_DEG = v), [0, 80], 1, 'how far up a view from behind may look, degrees: car, on foot, everything'),
+          tune('SPEED_FOV', () => SPEED_FOV, (v) => (SPEED_FOV = v), [0, 40], 1, 'degrees the view widens by at speed: from 45 m/s (100 mph) up, all of it at a jet’s pace on the burner; 0 = never'),
+          tune('SPEED_SHAKE', () => SPEED_SHAKE, (v) => (SPEED_SHAKE = v), [0, 4], 0.1, 'how much the view trembles low and fast, or on the burner; 0 = not at all'),
           tune('CHASE_LOOK_AHEAD', () => CHASE_LOOK_AHEAD, (v) => (CHASE_LOOK_AHEAD = v), [0, 40], 0.5),
+          tune('LOOK_RETURN_M', () => LOOK_RETURN_M, (v) => (LOOK_RETURN_M = v), [0, 100], 1, 'metres driven after a mouse look is let go before the view swings back behind the car; 0 = it stays'),
+          tune('LOOK_RETURN_RATE', () => LOOK_RETURN_RATE, (v) => (LOOK_RETURN_RATE = v), [0.5, 10], 0.1, 'how fast it swings back'),
           tune('CHASE_LAG', () => CHASE_LAG, (v) => (CHASE_LAG = v), [1, 30], 0.5, 'higher = stiffer'),
           tune('CHASE_ROLL', () => CHASE_ROLL, (v) => (CHASE_ROLL = v), [0, 1], 0.05, 'camera up follows the car (1) or the horizon (0) — loops'),
           tune('CHASE_ROLL_LAG', () => CHASE_ROLL_LAG, (v) => (CHASE_ROLL_LAG = v), [0.5, 30], 0.5, 'how fast the roll follows; lower = calmer'),
@@ -3279,6 +3243,8 @@ export const TUNE_TABS: TuneTab[] = [
         keys: [
           tune('HUD_ROAD_NAME', () => HUD_ROAD_NAME, (v) => (HUD_ROAD_NAME = v), [0, 1], 1, 'show the name of the road you are on while driving'),
           tune('HUD_TELEMETRY', () => HUD_TELEMETRY, (v) => (HUD_TELEMETRY = v), [0, 1], 1, 'show ground elevation and compass heading while driving'),
+          tune('MAP_LEAN', () => MAP_LEAN, (v) => (MAP_LEAN = v), [0, 62], 1, 'the small map leans back this many degrees: more sees further ahead'),
+          tune('MAP_ZOOM', () => MAP_ZOOM, (v) => (MAP_ZOOM = v), [0.3, 3], 0.05, 'the small map at a standstill, pixels a metre. It draws back with speed by itself'),
         ],
       },
       {
@@ -3335,6 +3301,8 @@ export const TUNE_TABS: TuneTab[] = [
           tune('OVERPASS_COVER_M', () => OVERPASS_COVER_M, (v) => (OVERPASS_COVER_M = v), [0, 6], 0.25, 'lateral slack (m) for the edgeLevels QA view'),
           tune('DECK_RADIUS_M', () => DECK_RADIUS_M, (v) => (DECK_RADIUS_M = v), [64, 500], 10, 'how far the elevated-deck colliders reach'),
           tune('DECK_REFRESH_M', () => DECK_REFRESH_M, (v) => (DECK_REFRESH_M = v), [10, 200], 5, 'eye travel before the deck colliders rebuild'),
+          tune('CLIMB_RADIUS_M', () => CLIMB_RADIUS_M, (v) => (CLIMB_RADIUS_M = v), [0, 200], 10, 'kerbs and islands are solid to the wheels this far out (m); 0 = nowhere'),
+          tune('CLIMB_REFRESH_M', () => CLIMB_REFRESH_M, (v) => (CLIMB_REFRESH_M = v), [5, 80], 1, 'travel before the kerbs round the car are looked up again (m)'),
         ],
       },
       {
@@ -3344,6 +3312,8 @@ export const TUNE_TABS: TuneTab[] = [
           tune('PHYS_PROP_RADIUS_M', () => PHYS_PROP_RADIUS_M, (v) => (PHYS_PROP_RADIUS_M = v), [20, 300], 10),
           tune('PHYS_PROPS', () => PHYS_PROPS, (v) => (PHYS_PROPS = v), [0, 1], 1, 'signs, masts, poles, fences and houses are solid', { scope: 'world', lerp: 'step' }),
           tune('PHYS_PROP_BUDGET', () => PHYS_PROP_BUDGET, (v) => (PHYS_PROP_BUDGET = v), [0, 3000], 25, 'nearest first'),
+          tune('PHYS_ROCK_RADIUS_M', () => PHYS_ROCK_RADIUS_M, (v) => (PHYS_ROCK_RADIUS_M = v), [0, 200], 10, 'rocks in streams you can bump into, this far out (m)'),
+          tune('PHYS_ROCK_BUDGET', () => PHYS_ROCK_BUDGET, (v) => (PHYS_ROCK_BUDGET = v), [0, 500], 10, 'nearest first'),
           tune('PHYS_TREE_BUDGET', () => PHYS_TREE_BUDGET, (v) => (PHYS_TREE_BUDGET = v), [0, 2000], 25, 'nearest first'),
           tune('PHYS_CAR', () => PHYS_CAR, (v) => (PHYS_CAR = v), [0, 1], 1, '0 = the hand-written car, 1 = Rapier (default). Use ?car=arcade to force the hand-written one; a fresh press of Tab applies it', { scope: 'world', lerp: 'step' }),
           tune('PHYS_PROFILE', () => PHYS_PROFILE, (v) => (PHYS_PROFILE = v), [0, 4], 1, '0 stunts \u00b7 1 taxi \u00b7 2 street \u00b7 3 rush \u00b7 4 sim', { scope: 'world', lerp: 'step' }),

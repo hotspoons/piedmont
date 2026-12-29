@@ -1,6 +1,14 @@
 # Sounds
 
-Every clip under this directory is cut by `pipelines/sounds/build.py` from either a CC0 (public domain) recording — those cuts are CC0 too, and attribution is given because it is deserved — or from a recording Rich Siomporas made and holds the rights to (the tyres: `tire-*`), which ships with this game and is not free for anything else.
+Which is which is in `listen.json`, and on the page `listen.html`.
+
+## Made by a model
+
+The slots whose `made` is `model` were made with [MOSS-SoundEffect](https://huggingface.co/OpenMOSS-Team/MOSS-SoundEffect) (OpenMOSS, version 1), whose code and weights are under the Apache License 2.0. That licence covers the model; it puts no terms on what the model makes, and its model card none either (read 2026-12-28). No recording was given to it: the clips come from the descriptions in `pipelines/sounds/slots.json` alone. The project claims no rights in them beyond its own licence.
+
+## Recordings
+
+These are cut by `pipelines/sounds/build.py` from CC0 (public domain) recordings. The cuts are CC0 too, and attribution is given because it is deserved. The clips under `old/` are cut from recordings Rich Siomporas made and holds the rights to. They are there to compare with, the game does not play them, and they are not free for anything else.
 
 - **Impact Sounds** — Kenney, CC0 1.0. <https://kenney.nl/assets/impact-sounds>
 - **Sci-fi Sounds** — Kenney, CC0 1.0. <https://kenney.nl/assets/sci-fi-sounds>

@@ -8,15 +8,32 @@
 import * as THREE from 'three'
 import type { Budget } from './budget'
 import { ACCUM_PARS, accumUniforms } from '../visuals/weather'
-import { injectShade, injectWetStreak } from '../visuals/shading'
-import { GRASS_RELIEF_PARS, grassReliefUniforms } from '../visuals/grassrelief'
-import { injectFloodLamp } from '../visuals/retro'
-import { isDeck } from './overpass'
+import { injectWetStreak } from '../visuals/shading'
+import { installRoadClip } from '../visuals/roadcover'
+import { FLOOR_PARS, floorUniforms, GROUND_PASS } from '../flora/undergrowth'
 import * as T from '../tuning'
+import { dropTriangles, sheetNormals } from './sheettiles'
+import { MOUTH_CUT_PARS, mouthUniform } from './tunnels'
+
+/** how far a city street's paving stands over its asphalt (m): the kerb */
+export const CITY_LIP_M = 0.15
+/** and how soon behind the kerb it does (m): paving is level with its kerb, and a median two metres wide has no room to climb */
+export const CITY_LIP_RUN = 0.3
+
+/** how far over the drawn land a strip's lifted rim ends (m), and the most it is lifted: more is a wall */
+const RIM_OVER = 0.05, RIM_RISE_MAX = 5
+/** how far from the asphalt the ground drops to a channel that comes up to the road (m) */
+const SKIRT_OUT = 0.5
+/** `aPaved` at the foot of that drop: far over 1, so that all of its face is over it */
+const WALL = 40
 
 export interface Edge {
+  /** whose edge it is: 0 up a road, below 0 a drive or a lot */
+  who?: number
   d: number // signed distance to the nearest pavement edge (negative on the pavement)
   y: number // road surface height at that station
+  /** the nearest carriageway (a driveway is not one), -1 when there is none */
+  near?: number
 }
 
 export async function buildStrip(
@@ -28,8 +45,6 @@ export async function buildStrip(
   demAt: (x: number, y: number) => number,
   imagery: THREE.Texture | null,
   bbox: [number, number, number, number],
-  grassMown: THREE.Texture | null,
-  grassRough: THREE.Texture | null,
   along = 2,
   across = 1,
   offsetAt: ((x: number, y: number) => number) | null = null,
@@ -46,10 +61,6 @@ export async function buildStrip(
    * triangles and heightAt returns null for them.
    */
   edgeLimitAt: ((s: number) => number) | null = null,
-  /** canopy height (m) at site x,y — the CHM. Where it closes over, the verge is forest floor. */
-  canopyAt: ((x: number, y: number) => number) | null = null,
-  /** the forest-floor texture that replaces turf under canopy (groundcover.forestFloorTexture) */
-  forestFloor: THREE.Texture | null = null,
   /** when set, the station fill yields once the slice is spent so a chunk cannot own the frame */
   budget?: Budget,
   /**
@@ -67,6 +78,30 @@ export async function buildStrip(
    * Null on a suburban or rural road: turf as ever.
    */
   pavedAt: ((x: number, z: number) => number) | null = null,
+  /**
+   * WHOSE GROUND IS THIS? Where two roads run close, each strip draws the cells nearest its own
+   * road and no others. The rule used to be per station, "leave out what another road's strip
+   * covers", asked of BOTH roads: between the halves of a divided road, and all round every
+   * junction, each left the ground to the other and there was no fine ground at all — a 2.4 m
+   * terrain triangle stood there instead, cutting the kerb into a saw. A cell is drawn when any
+   * corner is ours, so two neighbours overlap by one cell of the same surface and leave no gap.
+   */
+  mineAt: ((x: number, z: number, e: Edge) => boolean) | null = null,
+  /** the bench beside the pavement and where the earth takes over (roadsurface.gradeRules) */
+  verge: { lo: number; hi: number } = { lo: 0.6, hi: 7 },
+  /**
+   * THE LAND AS IT IS DRAWN, at the strip's rim. The terrain is a 12 m lattice and on the lip of a
+   * cutting its chords stand metres over the measured ground this strip lies on; it is cut away over the
+   * strip, and a ledge was left at the rim with the sky under it, down both sides of a road through a
+   * wood. The rim is lifted to the land there, so the two cross instead of parting.
+   */
+  rimAt: ((x: number, z: number) => number | null) | null = null,
+  /**
+   * HOW LOW IS THE GROUND WHERE A STREAM'S CHANNEL IS CUT INTO IT? Null where none is. That ground is the
+   * stream's to draw: its own mesh follows the bank, and a cell of this one, three metres wide, hung from
+   * the road's edge to the bed as a sheet. Only the drop at the road's edge is ours, and it is steep.
+   */
+  carvedAt: ((x: number, z: number) => number | null) | null = null,
 ): Promise<{
   mesh: THREE.Mesh
   heightAt: (x: number, z: number) => number | null
@@ -76,12 +111,15 @@ export async function buildStrip(
   coverAt: (x: number, z: number) => number
   /** the strip's own extent in world metres, [minX, minZ, maxX, maxZ] — sinkUnderStrip's fast path */
   bounds: [number, number, number, number]
-  setLitter: (tint: THREE.Color, spread: number) => void
   setImageryDesat: (v: number) => void
   weatherUniforms: Record<string, THREE.IUniform>
-  setTint: (c: THREE.Color, ground: THREE.Color) => void
+  setTint: (ground: THREE.Color) => void
 }> {
-  const nS = Math.floor(length / along) + 1
+  // The stations share the length out evenly, so the last one IS the end. At a fixed step the sheet
+  // stopped up to a step short, and every seam between two chunks of a road was a slot of missing
+  // ground across the verge, up to three metres wide.
+  const nS = Math.max(2, Math.ceil(length / along - 1e-6) + 1)
+  along = length / (nS - 1)
   const skipped = new Uint8Array(nS)
   const offs: number[] = []
   for (let o = -left; o <= right + 1e-6; o += across) offs.push(o)
@@ -89,17 +127,20 @@ export async function buildStrip(
   // the lift ramps from zero at the pavement edge to full over this run, so the strip itself never
   // pokes up through the asphalt (its own triangles are not edge-aligned); the fringe below owns the
   // crisp face and the raised top over this same run
-  const liftRamp = Math.max(0.6, across + 0.2)
+  const liftRamp = pavedAt ? CITY_LIP_RUN : Math.max(0.6, across + 0.2)
   // THE LIP SCALES WITH THE GRASS. grassLipM() is GRASS_LIFT_M at the reference grass height, scaled
   // by the grass-height dials; the blade roots in scene.ts's gradedHeight use the same value, so the
   // mesh top and the blades stay together at any height. Read once, the strip is thousands of verts.
   // on a city street the lip is the KERB (150 mm), not a grass lip that tracks the blade height
-  const lipM = pavedAt ? 0.15 : T.grassLipM()
+  const lipM = pavedAt ? CITY_LIP_M : T.grassLipM()
   const pos = new Float32Array(nS * nL * 3)
   const uv = new Float32Array(nS * nL * 2)
   const edge = new Float32Array(nS * nL)
-  const canopy = new Float32Array(nS * nL)
+  /** the same for the look of the ground: a road has bare dirt along it, a house's drive has lawn */
+  const roadside = new Float32Array(nS * nL)
   const paved = new Float32Array(nS * nL)
+  /** the un-lifted ground before it dips under the asphalt */
+  const flat = new Float32Array(nS * nL)
   /** the un-lifted ground height: the pavement edge face (below) starts from this */
   const baseY = new Float32Array(nS * nL)
   const up = new THREE.Vector3(0, 1, 0)
@@ -109,6 +150,10 @@ export async function buildStrip(
   const heights = new Float32Array(nS * nL)
   /** vertices outside this station's width limit: no triangles touch them, heightAt ignores them */
   const dead = new Uint8Array(nS * nL)
+  /** 1 where a stream's channel is; 2 where that is next to the road, and the vertex was drawn in to its edge */
+  const carved = new Uint8Array(nS * nL)
+  /** 1 where the ground is this strip's to draw (see mineAt) */
+  const mine = new Uint8Array(nS * nL).fill(1)
   const origins: THREE.Vector3[] = []
   const sides: THREE.Vector3[] = []
   for (let i = 0; i < nS; i++) {
@@ -126,12 +171,20 @@ export async function buildStrip(
       const dem = demAt(x, -z)
       // road height under and just beside the pavement, DEM beyond; the road wins where it is
       // higher than the DEM under it (a fill) AND where it is lower (a cut)
-      const t = THREE.MathUtils.smoothstep(e.d, 0.6, 7.0)
+      const t = THREE.MathUtils.smoothstep(e.d, verge.lo, verge.hi)
       // the editor's ground_offset_m raises or lowers the verge, never the pavement, fading in
       // over the same 0.6–7 m band the DEM blend uses
       const off = offsetAt ? offsetAt(x, -z) * t : 0
-      let base = (e.d < 0.6 ? e.y - 0.02 : (e.y - 0.02) * (1 - t) + dem * t) + off
-      if (rasterAt && !isDeck(e.y, dem, T.OVERPASS_CLEAR_M)) { const r = rasterAt(x, z); if (r !== null) base = r }
+      let base = (e.d < verge.lo ? e.y - 0.02 : (e.y - 0.02) * (1 - t) + dem * t) + off
+      // ON THE BENCH THE ROAD IS THE GROUND, to the millimetre. The raster's pixels are over two metres,
+      // so where a bank starts at the kerb its height leaks in over the asphalt's edge, and the bank
+      // cut the road in teeth the size of this mesh's cells.
+      if (rasterAt && e.d >= verge.lo) { const r = rasterAt(x, z); if (r !== null) base = r }
+      // UNDER THE ASPHALT IT DIPS OUT OF THE WAY. Two metres between vertices is too coarse to follow a
+      // side road ramping to a through road's edge, and the chord came up through the lane by a hand's
+      // breadth. Nobody sees this ground; from the kerb out it is where it was.
+      flat[k] = base
+      base -= 0.2 * THREE.MathUtils.smoothstep(-e.d, 0.2, 1.5)
       baseY[k] = base
       // GRASS LIP. The mown/rough turf stands proud of the pavement: real mown grass beside asphalt
       // forms a lip, and raising the whole band (not a thin skirt) makes the ground itself the slab.
@@ -141,22 +194,47 @@ export async function buildStrip(
       // BUILD-TIME, and the height is grassLipM() so the step tracks the grass-height dials.
       const y = base + lipM * Math.max(0, Math.min(1, e.d / liftRamp))
       pos[k * 3] = x
-      pos[k * 3 + 1] = y
+      // paving is drawn at the kerb's full height right up to its edge: the cut cells below end there
+      pos[k * 3 + 1] = pavedAt && e.d > 0 ? base + lipM : y
       pos[k * 3 + 2] = z
       if (e.d > edgeLimit) dead[k] = 1
+      else if (carvedAt && e.d > verge.lo && carvedAt(x, z) !== null) { dead[k] = 1; carved[k] = 1 }
+      if (mineAt && !mineAt(x, z, e)) mine[k] = 0
       heights[k] = skipped[i] || dead[k] ? NaN : y
       // imagery uv from world position inside the site bbox (site y = -world z)
       uv[k * 2] = (x - bx0) / (bx1 - bx0)
       uv[k * 2 + 1] = (-z - by0) / (by1 - by0)
       edge[k] = e.d
-      canopy[k] = canopyAt ? canopyAt(x, -z) : 0
+      roadside[k] = (e.who ?? 0) < 0 ? Math.max(e.d, 2) : e.d
       paved[k] = pavedAt ? pavedAt(x, z) : 0
       k++
       // a wide row is itself the hitch: one station of a primary strip is ~80 edgeDistance probes
       if (budget && (k & 7) === 0) await budget.tick()
     }
+    if (carvedAt) for (let j = 0, r = i * nL; j < nL; j++) {
+      if (!carved[r + j]) continue
+      for (const n of [j - 1, j + 1]) {
+        if (n < 0 || n >= nL || dead[r + n] || edge[r + n] > verge.lo) continue
+        const a = r + n, b = r + j, t = Math.max(0.05, Math.min(1, (SKIRT_OUT - edge[a]) / (edge[b] - edge[a])))
+        const x = pos[a * 3] + (pos[b * 3] - pos[a * 3]) * t, z = pos[a * 3 + 2] + (pos[b * 3 + 2] - pos[a * 3 + 2]) * t
+        pos[b * 3] = x
+        pos[b * 3 + 1] = Math.min(baseY[a], carvedAt(x, z) ?? baseY[a]) - 0.2
+        pos[b * 3 + 2] = z
+        uv[b * 2] = (x - bx0) / (bx1 - bx0)
+        uv[b * 2 + 1] = (-z - by0) / (by1 - by0)
+        dead[b] = 0
+        carved[b] = 2
+        paved[b] = WALL
+        break
+      }
+    }
     if (budget) await budget.tick()
   }
+  /** from the vertex drawn in to the road's edge nothing goes further out */
+  const beyondSkirt = (a: number, b: number): boolean => (carved[a] === 2 && edge[b] >= edge[a]) || (carved[b] === 2 && edge[a] >= edge[b])
+  const drawn = mineAt ? new Uint8Array(nS * nL) : null
+  /** a city street's cells that the kerb runs through (or may), to be cut along it */
+  const kerbCells: number[] = []
   const idxAll = new Uint32Array((nS - 1) * (nL - 1) * 6)
   let n = 0
   for (let i = 0; i < nS - 1; i++) {
@@ -164,6 +242,17 @@ export async function buildStrip(
     for (let j = 0; j < nL - 1; j++) {
       const a = i * nL + j, b = a + 1, c = a + nL, d = c + 1
       if (dead[a] || dead[b] || dead[c] || dead[d]) continue
+      const skirt = carved[a] || carved[b] || carved[c] || carved[d]
+      if (skirt && (beyondSkirt(a, b) || beyondSkirt(c, d))) continue
+      if (mineAt) {
+        if (!(mine[a] || mine[b] || mine[c] || mine[d])) continue
+        drawn![a] = drawn![b] = drawn![c] = drawn![d] = 1
+      }
+      if (pavedAt && !skirt) {
+        const lo = Math.min(edge[a], edge[b], edge[c], edge[d]), hi = Math.max(edge[a], edge[b], edge[c], edge[d])
+        // a median narrower than a cell has every corner in the road
+        if (lo < 0.12 && hi > -1.5) { kerbCells.push(i, j); continue }
+      }
       // WINDING. b is one step along `side` (= dir × up) and c is one step along `dir`, so
       // (a, c, b) has normal dir × side = −up: the sheet's front faces pointed DOWN. The material
       // is FrontSide, so the strip was back-face culled from above and drew nothing at all — the
@@ -175,168 +264,89 @@ export async function buildStrip(
     }
     if (budget && (i & 7) === 7) await budget.tick()
   }
+  if (rimAt) for (const [rim, step] of [[0, 1], [nL - 1, -1]]) {
+    for (let i = 0; i < nS; i++) {
+      const q = i * nL + rim
+      if (skipped[i] || dead[q] || (drawn && !drawn[q])) continue
+      const land = rimAt(pos[q * 3], pos[q * 3 + 2])
+      const rise = land === null ? 0 : Math.min(RIM_RISE_MAX, land + RIM_OVER - pos[q * 3 + 1])
+      if (rise <= 0) continue
+      // the bank eases in over the last cells, and never beside another road's asphalt
+      for (const [c, share] of [[0, 1], [1, 0.4], [2, 0.1]]) {
+        const v = q + step * c, up = rise * share * THREE.MathUtils.smoothstep(edge[v], 1.5, 4)
+        pos[v * 3 + 1] += up
+        heights[v] += up
+      }
+    }
+    if (budget) await budget.tick()
+  }
+  // what is not drawn has no height and hides no terrain
+  if (drawn) for (let q = 0; q < drawn.length; q++) if (!drawn[q]) heights[q] = NaN
   const idx = n === idxAll.length ? idxAll : idxAll.slice(0, n)
   if (budget) await budget.tick()
   const geo = new THREE.BufferGeometry()
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
   geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
-  geo.setAttribute('aEdge', new THREE.BufferAttribute(edge, 1))
-  geo.setAttribute('aCanopy', new THREE.BufferAttribute(canopy, 1))
+  geo.setAttribute('aEdge', new THREE.BufferAttribute(roadside, 1))
   geo.setAttribute('aPaved', new THREE.BufferAttribute(paved, 1))
   geo.setIndex(new THREE.BufferAttribute(idx, 1))
   geo.computeVertexNormals()
 
-  for (const t of [grassMown, grassRough, forestFloor]) if (t) { t.wrapS = t.wrapT = THREE.RepeatWrapping }
   const mat = new THREE.MeshStandardMaterial({ map: imagery, color: 0xffffff, roughness: 1, metalness: 0 })
+  mat.userData.soaks = 1
   const uniforms = {
-    grassMown: { value: grassMown },
-    grassRough: { value: grassRough },
-    hasGrass: { value: grassMown && grassRough ? 1 : 0 },
-    forestFloor: { value: forestFloor },
-    hasForest: { value: forestFloor ? 1 : 0 },
-    litterTint: { value: new THREE.Color(0x7a6e56) },
-    litterSpread: { value: 0.2 },
     ...accumUniforms(),
-    grassTint: { value: new THREE.Color(0xffffff) },
     /** a style's hold on the photo: 0 as shot, 1 greyscale under the ground tint */
     imageryDesat: { value: 0 },
     /** 1 on an URBAN branch (streetsection.ts): the verge is kept turf to its edge, never rough */
     kept: { value: 0 },
-    // the relief underlayment (GRASS_GROUND 1), read by this material only
-    ...grassReliefUniforms,
   }
   mat.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms)
+    Object.assign(shader.uniforms, uniforms, floorUniforms, { uMouth: mouthUniform })
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float aEdge;\nattribute float aCanopy;\nattribute float aPaved;\nvarying float vPaved;\nvarying float vEdge;\nvarying float vCanopy;\nvarying vec3 vWorldXZ;\nvarying vec3 vWorldN;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvEdge = aEdge;\nvCanopy = aCanopy;\nvPaved = aPaved;\nvWorldXZ = (modelMatrix * vec4(position, 1.0)).xyz;\nvWorldN = normalize(mat3(modelMatrix) * objectNormal);')
+      .replace('#include <common>', '#include <common>\nattribute float aEdge;\nattribute float aPaved;\nvarying float vPaved;\nvarying float vEdge;\nvarying vec3 vWorldXZ;\nvarying vec3 vWorldN;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvEdge = aEdge;\nvPaved = aPaved;\nvWorldXZ = (modelMatrix * vec4(position, 1.0)).xyz;\nvWorldN = normalize(mat3(modelMatrix) * objectNormal);')
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <map_pars_fragment>', `#include <map_pars_fragment>
-        uniform sampler2D grassMown;
-        uniform sampler2D grassRough;
-        uniform int hasGrass;
-        uniform sampler2D forestFloor;
-        uniform int hasForest;
-        uniform vec3 litterTint;
-        uniform float litterSpread;
         uniform float imageryDesat;
         uniform float kept;
-        uniform vec3 grassTint;
         varying float vEdge;
-        varying float vCanopy;
         varying float vPaved;
         varying vec3 vWorldXZ;
         varying vec3 vWorldN;
+        ${MOUTH_CUT_PARS}
         ${ACCUM_PARS}
-        ${GRASS_RELIEF_PARS}
-        // the relief turf's world-space shading normal, written in map_fragment and consumed in
-        // normal_fragment_begin (a file-scope global; map_fragment runs first). gGRW is how much of
-        // it to apply, so the far photo turf keeps the ground's real upward normal.
-        vec3 gGRNormal = vec3(0.0, 1.0, 0.0);
-        float gGRW = 0.0;
-        // TRIPLANAR. The ground textures used to be projected straight down — uv = worldXZ / 2 —
-        // which is exact on the flat and degenerate on a cut face: a 40° bank gets a metre of uv
-        // for every 1.3 m of slope, and a near-vertical one smears a single row of texels all the
-        // way down. That is the vertical streaking on the Chesterfield embankment. Sampling on all
-        // three world planes and blending by the normal costs three fetches and holds scale
-        // whatever the ground is doing. The exponent decides how narrow the blend band is; 4 keeps
-        // flat ground effectively single-sampled and only pays on the slopes.
-        vec3 triplanar(sampler2D t, vec3 p, vec3 n, float scale, vec2 off) {
-          vec3 w = pow(abs(n), vec3(4.0));
-          w /= max(1e-4, w.x + w.y + w.z);
-          vec3 c = vec3(0.0);
-          if (w.y > 0.001) c += texture2D(t, p.xz * scale + off).rgb * w.y;
-          if (w.x > 0.001) c += texture2D(t, p.zy * scale + off).rgb * w.x;
-          if (w.z > 0.001) c += texture2D(t, p.xy * scale + off).rgb * w.z;
-          return c;
-        }`)
+        ${FLOOR_PARS}`)
+      .replace('#include <clipping_planes_fragment>', 'mouthCut(vWorldXZ);\n#include <clipping_planes_fragment>')
       .replace(
         '#include <map_fragment>',
         `
-        #ifdef USE_MAP
-          vec4 img = texture2D(map, vMapUv);
+        // what grows here, by the terrain's own rule: mown for the first metres, and kept on a city street
+        vec4 spot = swardSpot(vWorldXZ, normalize(vWorldN), max(vEdge, 0.0), kept);
+        if (vPaved > 0.5) spot = vec4(0.0, 0.0, 0.0, 1.0);
+        ${GROUND_PASS('vWorldXZ')}
+        {
+          // with no photo under it, plain earth of a middling green
+          vec4 img = vec4(0.11, 0.115, 0.075, 1.0);
+          #ifdef USE_MAP
+          img = texture2D(map, vMapUv);
+          #endif
           img.rgb = mix(img.rgb, vec3(dot(img.rgb, vec3(0.3, 0.5, 0.2))), imageryDesat);
-          vec4 ground = img;
-          if (hasGrass == 1) {
-            vec3 n = normalize(vWorldN);
-            // the mow line ~8 m out, rough grass to ~22 m, then the air photo takes over
-            // ... unless this is a city street (kept = 1): mown to the verge's edge, no rough band
-            float wMown = max(1.0 - smoothstep(6.5, 9.5, vEdge), kept);
-            float wRough = smoothstep(6.5, 9.5, vEdge) * (1.0 - smoothstep(18.0, 26.0, vEdge)) * (1.0 - kept);
-            vec3 grass;
-            float wGrass;
-            if (uGROn > 0.5) {
-              // RELIEF UNDERLAYMENT (GRASS_GROUND 1). A dense, camera-facing grass surface painted on
-              // the ground itself, lit by the scene through gGRNormal below. No cards, no geometry —
-              // the real 3D blades (GRASS_MODE 0) are drawn above it by grass.ts.
-              //
-              // REGION. The walk in grRelief is ~200 hash evaluations per fragment, and the strip is
-              // 5 km of ground, so the relief is only evaluated inside a cone AHEAD of the driver
-              // (GRASS_SHADER_CONE, out to GRASS_SHADER_RADIUS) plus a small circle all round
-              // (GRASS_SHADER_NEAR). Everything else keeps the static photo turf, which is a few
-              // texture fetches. reg is the blend weight, and it also weights the relief normal, so
-              // the far photo turf keeps the ground's real upward normal.
-              float distCam = distance(cameraPosition, vWorldXZ);
-              vec3 cf = -normalize(vec3(mat3(viewMatrix)[0].z, mat3(viewMatrix)[1].z, mat3(viewMatrix)[2].z));
-              vec2 camFwd = normalize(cf.xz + vec2(1e-4, 0.0));
-              vec2 toFrag = normalize(vWorldXZ.xz - cameraPosition.xz + vec2(1e-4, 0.0));
-              float facing = dot(toFrag, camFwd);
-              float rd = 1.0 - smoothstep(uGRFar * 0.75, uGRFar, distCam);
-              float rc = smoothstep(uGRCone - 0.15, uGRCone, facing);
-              float rn = 1.0 - smoothstep(uGRNear * 0.6, max(uGRNear, 1e-3), distCam);
-              float reg = max(rd * rc, rn);
-              if (reg > 0.01) {
-                vec3 V = normalize(cameraPosition - vWorldXZ);
-                float roughMix = wRough / max(wMown + wRough, 1e-4);
-                float cov;
-                vec3 rc0 = grRelief(vWorldXZ, V, roughMix, cov, gGRNormal);
-                // the blade colour only; coverage says how much of the pixel it covers. It is blended
-                // over the ground below, so the gaps between blades are real ground, not green gel.
-                vec3 relief = rc0 * grassTint;
-                // the mode-0 photo turf underneath, for the fade and beyond
-                vec3 mown = mix(triplanar(grassMown, vWorldXZ, n, 0.5, vec2(0.0)), triplanar(grassMown, vWorldXZ, n, 0.137, vec2(0.31, 0.77)), 0.4);
-                vec3 roughTurf = mix(triplanar(grassRough, vWorldXZ, n, 0.485, vec2(0.13, 0.41)), triplanar(grassRough, vWorldXZ, n, 0.121, vec2(0.62, 0.19)), 0.4);
-                mown = mix(mown, vec3(dot(mown, vec3(0.3, 0.5, 0.2))), imageryDesat);
-                roughTurf = mix(roughTurf, vec3(dot(roughTurf, vec3(0.3, 0.5, 0.2))), imageryDesat);
-                float lum = clamp(dot(img.rgb, vec3(0.3, 0.5, 0.2)) * 2.2, 0.55, 1.35);
-                vec3 turf = (mown * wMown + roughTurf * wRough) * grassTint * lum;
-                float cw = clamp(reg * cov, 0.0, 1.0);
-                grass = mix(turf, relief, cw);
-                gGRW = cw;
-              } else {
-                // outside the cone: plain mode-0 photo turf
-                vec3 mown = mix(triplanar(grassMown, vWorldXZ, n, 0.5, vec2(0.0)), triplanar(grassMown, vWorldXZ, n, 0.137, vec2(0.31, 0.77)), 0.4);
-                vec3 roughTurf = mix(triplanar(grassRough, vWorldXZ, n, 0.485, vec2(0.13, 0.41)), triplanar(grassRough, vWorldXZ, n, 0.121, vec2(0.62, 0.19)), 0.4);
-                mown = mix(mown, vec3(dot(mown, vec3(0.3, 0.5, 0.2))), imageryDesat);
-                roughTurf = mix(roughTurf, vec3(dot(roughTurf, vec3(0.3, 0.5, 0.2))), imageryDesat);
-                float lum = clamp(dot(img.rgb, vec3(0.3, 0.5, 0.2)) * 2.2, 0.55, 1.35);
-                grass = (mown * wMown + roughTurf * wRough) * grassTint * lum;
-                gGRW = 0.0;
-              }
-              wGrass = clamp(wMown + wRough, 0.0, 1.0);
-            } else {
-              // two scales of each turf, the second four times larger and offset, mixed 40 %: a
-              // single 2 m tile repeats visibly from any height ("the repeating grass texture is
-              // terrible") and the product of two incommensurate periods does not
-              vec3 mown = mix(triplanar(grassMown, vWorldXZ, n, 0.5, vec2(0.0)), triplanar(grassMown, vWorldXZ, n, 0.137, vec2(0.31, 0.77)), 0.4);
-              vec3 rough = mix(triplanar(grassRough, vWorldXZ, n, 0.485, vec2(0.13, 0.41)), triplanar(grassRough, vWorldXZ, n, 0.121, vec2(0.62, 0.19)), 0.4);
-              // a style that greys the photo greys the turf too, or a lilac tint over a green
-              // texture is mud; greyscale turf under the tint IS lilac turf
-              mown = mix(mown, vec3(dot(mown, vec3(0.3, 0.5, 0.2))), imageryDesat);
-              rough = mix(rough, vec3(dot(rough, vec3(0.3, 0.5, 0.2))), imageryDesat);
-              // the imagery's own brightness is kept as a large-scale modulation so fields and
-              // woods still read through the grass tiles
-              float lum = clamp(dot(img.rgb, vec3(0.3, 0.5, 0.2)) * 2.2, 0.55, 1.35);
-              grass = (mown * wMown + rough * wRough) * grassTint * lum;
-              wGrass = clamp(wMown + wRough, 0.0, 1.0);
-            }
-            ground = vec4(mix(img.rgb, grass, wGrass), 1.0);
+          vec4 ground = vec4(groundCover(min(img.rgb * 1.7, vec3(0.75)), vWorldXZ, spot), 1.0);
+          ground.rgb = roadsideDirt(ground.rgb, vWorldXZ, max(vEdge, 0.0));
+          {
             // A CITY STREET'S PAVING (W1, streetsection.ts): past the kerb the ground is concrete
             // flags, not turf — 5 ft (1.524 m) flags with tooled joints, a tone per flag, the air
             // photo's brightness kept as a large-scale stain. The sidewalk meshes draw over this
             // where OSM has a walk; this is the ground between and behind them. W6 owns slop's
             // full recipe (gum, cracks, replacement flags); this is the plain version.
-            if (vPaved > 0.5) {
+            if (vPaved > 1.05) {
+              // the drop to a stream right at the road's edge is held by a wall: boards' marks, runs of damp, and wet at its foot
+              float up_ = vWorldXZ.y, on_ = vWorldXZ.x + vWorldXZ.z;
+              vec3 wall = vec3(0.33, 0.32, 0.3) * (0.9 + 0.2 * upNoise(vec2(on_ * 0.5, up_ * 0.5)));
+              wall *= 1.0 - 0.16 * smoothstep(0.4, 0.8, upNoise(vec2(on_ * 2.3, up_ * 0.25)));
+              ground = vec4(wall, 1.0);
+            } else if (vPaved > 0.5) {
               vec2 fp = vWorldXZ.xz / 1.524;
               vec2 cellId = floor(fp);
               vec2 inFlag = fract(fp);
@@ -344,66 +354,51 @@ export async function buildStrip(
               vec2 fw = fwidth(fp) + 1e-4;
               vec2 jd = min(inFlag, 1.0 - inFlag) / fw; // distance to the nearest joint, in pixels
               float joint = 1.0 - smoothstep(0.0, 1.5, min(jd.x, jd.y));
-              float lumP = clamp(dot(img.rgb, vec3(0.3, 0.5, 0.2)) * 1.6, 0.7, 1.15);
-              vec3 flag = vec3(0.60, 0.59, 0.56) * tone * lumP;
+              float lumP = clamp(dot(img.rgb, vec3(0.3, 0.5, 0.2)) * 1.6, 0.82, 1.12);
+              vec3 flag = vec3(0.315, 0.305, 0.284) * tone * lumP; // aged concrete, the walks' own (visuals/flags.ts)
               flag = mix(flag, flag * 0.72, joint * 0.6);
+              // and how it is kept (world/upkeep.ts), as the walks' own flags are
+              float spill = upAmt(uUpB.z, swPlace), grit = upAmt(uUpB.x, swPlace), sprout = upAmt(uUpA.w, swPlace);
+              if (spill + grit + sprout > 0.0) {
+                vec2 w = vWorldXZ.xz;
+                float px = max(fw.x, fw.y) * 1.524, near = 1.0 - smoothstep(0.03, 0.15, px);
+                float cloud = upNoise(w * 0.45) * 0.5 + upNoise(w * 1.9 + 7.0) * 0.32 + mix(0.5, upNoise(w * 8.0), near) * 0.18;
+                flag = mix(flag, flag * vec3(0.42, 0.41, 0.355), smoothstep(0.62 - 0.22 * spill, 0.9 - 0.2 * spill, cloud) * (0.3 + 0.6 * spill));
+                flag *= mix(vec3(1.0), vec3(0.76, 0.74, 0.68), spill) * (1.0 + 0.25 * spill * (upHash(cellId + 3.0) - 0.5));
+                if (px < 0.05) {
+                  // gum, trodden black
+                  vec2 g = w * 3.3, id = floor(g);
+                  float r = length((fract(g) - 0.5 - 0.6 * (vec2(upHash(id + 7.0), upHash(id + 9.0)) - 0.5)) / 3.3);
+                  flag = mix(flag, vec3(0.05, 0.048, 0.046), 0.8 * step(upHash(id + 31.0), (0.1 + 0.35 * spill) * min(1.0, spill * 3.0)) * (1.0 - smoothstep(0.009, 0.013 + 0.5 * px, r)) * (1.0 - smoothstep(0.008, 0.035, px)));
+                }
+                // sand and leaf crumbs lie where feet do not carry them off, along the joints first
+                float jm = min(min(inFlag.x, 1.0 - inFlag.x), min(inFlag.y, 1.0 - inFlag.y)) * 1.524, by = 1.0 - smoothstep(0.02, 0.22, jm);
+                float lie = smoothstep(0.86 - 0.3 * grit, 1.05 - 0.28 * grit, upNoise(w * 0.8 + 20.0) * 0.6 + upNoise(w * 5.0) * 0.3 + 0.2 * by);
+                flag = mix(flag, vec3(0.135, 0.108, 0.076) * (0.7 + 0.6 * upNoise(w * 17.0)), lie * grit * 0.7);
+                float root_ = (1.0 - smoothstep(0.012, 0.02 + 0.04 * sprout * upNoise(w * 14.0) + px, jm)) * smoothstep(0.72 - 0.3 * sprout, 0.84 - 0.26 * sprout, upNoise(w * 0.6 + 50.0) * 0.6 + upNoise(w * 3.1) * 0.4);
+                flag = mix(flag, mix(vec3(0.034, 0.06, 0.015), vec3(0.1, 0.12, 0.04), upNoise(w * 30.0)), root_ * min(1.0, sprout * 2.0) * 0.85);
+              }
               ground = vec4(flag, 1.0);
-              gGRW = 0.0;
-            }
-            // FOREST FLOOR. Under a closed canopy the verge is leaf litter, not turf: the same
-            // CHM > 3 m that stops the grass generator putting a single blade here (68 % of the
-            // Chesterfield verge) should stop the ground reading as mown grass too. Blended over
-            // 2–4 m of canopy height so a hedge line is a gradient and not a cut-out, and kept
-            // off the pavement by the same edge distance everything else uses.
-            if (hasForest == 1) {
-              // canopy closing over AND clear of the mown strip: a highway crew mows under an
-              // overhanging crown, so the first few metres off the shoulder stay turf even in
-              // closed woodland. 41 % of Bowie's verge is under canopy by the CHM and most of that
-              // is overhang, not forest floor.
-              //
-              // litterSpread moves the canopy threshold with the SEASON. A wood in leaf drops
-              // almost nothing on the verge beside it (spread 0.2: litter only where the CHM is
-              // really closed); the same wood in November has covered it (spread 1.0: litter
-              // wherever there is any canopy at all nearby). That, and not the bare branches
-              // alone, is what makes a winter wood read as winter.
-              float lo = mix(3.0, 0.2, litterSpread), hi = mix(5.0, 1.2, litterSpread);
-              float wForest = smoothstep(lo, hi, vCanopy) * smoothstep(4.0, 10.0, vEdge) * (1.0 - vPaved);
-              // NOT multiplied by the photo's luminance. Under a crown the air photo shows the
-              // crown, and the crown is dark, so litter x lum came out near black: the "weird
-              // brown areas along roadways" Rich saw from the air (2026-09-26), isolated by
-              // switching this blend off. The floor keeps its own brightness and is pulled a
-              // third of the way toward the photo, so from above it reads as shaded ground under
-              // trees and from the car it reads as litter, and neither is a black stripe.
-              vec3 litter = triplanar(forestFloor, vWorldXZ, n, 0.5, vec2(0.37, 0.11)) * litterTint * 1.6;
-              litter = mix(litter, img.rgb, 0.45);
-              // and never the whole way: a verge under trees is litter over turf, not a floor. The
-              // full replacement read as a brown stripe along the parkway from the air even after
-              // the luminance fix; at 0.65 the turf shows through and the stripe is a shading.
-              ground = vec4(mix(ground.rgb, litter, wForest * 0.65), 1.0);
             }
           }
-          // snow, ice and rain last, over whatever the ground turned out to be
-          ground = vec4(applyWeather(ground.rgb, normalize(vWorldN), vWorldXZ), 1.0);
+          // the wet last, over whatever the ground turned out to be
+          ground = vec4(applyWet(ground.rgb), 1.0);
+          #ifdef USE_MAP
           diffuseColor *= ground;
-        #endif
+          #else
+          diffuseColor.rgb = ground.rgb;
+          #endif
+        }
         `,
       )
-      // the relief turf replaces the surface normal so the scene's own lights (sun, sky, headlights)
-      // shade it as relief — the "reactive to light" half of the idea
-      .replace(
-        '#include <normal_fragment_begin>',
-        `#include <normal_fragment_begin>
-        if (uGROn > 0.5 && gGRW > 0.0) {
-          vec3 grN = normalize((viewMatrix * vec4(gGRNormal, 0.0)).xyz);
-          normal = normalize(mix(normal, grN, gGRW));
-        }`,
-      )
-    injectShade(shader)
     injectWetStreak(shader)
     // OPTIMIZED PATH (FAKE lamps): the analytic flood also lights the verge. car.ts turns the real
     // headlight spots off while they are fake, so the two never double up.
-    injectFloodLamp(shader)
   }
+  // the verge gives way to the asphalt and the kerb that were drawn: on a steep ramp its lattice cuts
+  // the corner the road goes round, and grass rose through the gutter
+  installRoadClip(mat, 0.4, 'verge')
+  mat.userData.sward = true // it says what grows on it (flora/groundmap.ts)
   mat.customProgramCacheKey = () => 'piedmont-strip-shade-wet-vert'
   const mesh = new THREE.Mesh(geo, mat)
   mesh.name = 'strip'
@@ -413,13 +408,16 @@ export async function buildStrip(
   // to the next strip column, so the strip's own ramp is hidden underneath. It shares the strip's
   // material, so it is the same turf texture, tint, weather and light. Emitted with both windings:
   // the face is thin and the material is FrontSide, so this avoids a per-side winding guess.
-  if (lipM > 0) {
+  if (kerbCells.length) {
+    const cut = await cutAtKerb(kerbCells)
+    if (cut) mesh.add(cut)
+  }
+  if (lipM > 0 && !pavedAt) {
     const fp: number[] = []
     const fuv: number[] = []
     const fn: number[] = []
     const fe: number[] = []
-    const fc: number[] = []
-    const fpv: number[] = [] // aPaved: the lip is a kerb face on a city street
+    const fpv: number[] = [] // aPaved: a city street has no turf lip, it is cut at its kerb
     const fi: number[] = []
     const lift0 = lipM
     // The face is the crisp lip: a near-vertical run from the pavement edge up to the turf. Keep it
@@ -435,9 +433,9 @@ export async function buildStrip(
       const s = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453
       return s - Math.floor(s)
     }
-    const cross = (i: number, j: number): { x: number; y: number; z: number; ox: number; oz: number; h: number } | null => {
+    const cross = (i: number, j: number): { x: number; y: number; z: number; ox: number; oz: number; h: number; out: number } | null => {
       const k0 = i * nL + (j - 1), k1 = i * nL + j
-      if (dead[k0] || dead[k1]) return null
+      if (dead[k0] || dead[k1] || carved[k0] || carved[k1]) return null
       const d0 = edge[k0], d1 = edge[k1]
       let sgn: number
       if (d0 < 0 && d1 >= 0) sgn = 1 // pavement -> grass, outward is +side
@@ -449,7 +447,13 @@ export async function buildStrip(
       // a per-crossing height jitter so the lip is TORN, not ruled: the last row of turf reads as
       // blades defining the edge. 1.0…1.35, never below 1, so the shelf can never sink under the strip.
       const h = 1.0 + 0.35 * hash2(i * 1.37 + (sgn > 0 ? 0.0 : 51.7), j * 2.11)
+      // THE SHELF STOPS AT THE NEXT KERB. On a median's tip the other carriageway is closer than the
+      // shelf is wide, and it lay across that road's lane.
+      const cx = o0.x + sd.x * o, cz = o0.z + sd.z * o
+      let out = shelfOut
+      while (out > run && edgeAt(cx + sd.x * sgn * out, cz + sd.z * sgn * out).d < 0.05) out -= 0.4
       return {
+        out: Math.max(run, out),
         x: o0.x + sd.x * o,
         y: baseY[k0] * (1 - f) + baseY[k1] * f,
         z: o0.z + sd.z * o,
@@ -469,8 +473,7 @@ export async function buildStrip(
       // computeVertexNormals() cannot work here.
       fn.push(nx, ny, nz)
       fe.push(0)
-      fc.push(0)
-      fpv.push(pavedAt ? 1 : 0)
+      fpv.push(0)
       return vi
     }
     // The lip's normal is kept CLOSE TO UP on purpose. The ground shader is triplanar: it blends the
@@ -495,8 +498,8 @@ export async function buildStrip(
         const b = push(c0.x + c0.ox * run, c0.y + l0, c0.z + c0.oz * run, 0, 1, 0)
         const e = push(c1.x, c1.y, c1.z, n1[0], n1[1], n1[2])
         const f = push(c1.x + c1.ox * run, c1.y + l1, c1.z + c1.oz * run, 0, 1, 0)
-        const g = push(c0.x + c0.ox * shelfOut, c0.y + l0 + shelfUp, c0.z + c0.oz * shelfOut, 0, 1, 0)
-        const h = push(c1.x + c1.ox * shelfOut, c1.y + l1 + shelfUp, c1.z + c1.oz * shelfOut, 0, 1, 0)
+        const g = push(c0.x + c0.ox * c0.out, c0.y + l0 + shelfUp, c0.z + c0.oz * c0.out, 0, 1, 0)
+        const h = push(c1.x + c1.ox * c1.out, c1.y + l1 + shelfUp, c1.z + c1.oz * c1.out, 0, 1, 0)
         // BOTH WINDINGS. The material is FrontSide and which way the face looks depends on which side
         // of the carriageway the edge is on, so picking one winding culled the lip on one side of
         // every divided highway. The extra triangles are hidden back-faces.
@@ -510,7 +513,6 @@ export async function buildStrip(
       fgeo.setAttribute('normal', new THREE.Float32BufferAttribute(fn, 3))
       fgeo.setAttribute('uv', new THREE.Float32BufferAttribute(fuv, 2))
       fgeo.setAttribute('aEdge', new THREE.Float32BufferAttribute(fe, 1))
-      fgeo.setAttribute('aCanopy', new THREE.Float32BufferAttribute(fc, 1))
       fgeo.setAttribute('aPaved', new THREE.Float32BufferAttribute(fpv, 1))
       fgeo.setIndex(fi)
       // NO computeVertexNormals. Every quad below is emitted twice with opposite windings (so the
@@ -537,6 +539,87 @@ export async function buildStrip(
   // behind you.
   mesh.frustumCulled = true
   geo.computeBoundingSphere()
+
+  /**
+   * THE PAVING ENDS AT THE KERB, not near it. A cell the pavement's edge runs through is split finer,
+   * asked again how far each point is from the asphalt, and cut along the zero: flat paving on one side,
+   * nothing on the other. Whole cells hung from the kerb's height down over the gutter, and the shelves
+   * that hid it lay over one another in steps wherever a median drew to a point.
+   */
+  async function cutAtKerb(cells: number[]): Promise<THREE.Mesh | null> {
+    /** under the kerb's top, which reaches from 2 to 20 cm out: the two are level, and paving that ran to the edge fought it */
+    const UNDER = 0.12
+    const fp: number[] = [], fuv: number[] = [], fn: number[] = [], fe: number[] = [], fpv: number[] = [], fi: number[] = []
+    /** x, z, un-lifted height, distance past the edge, paved */
+    type P = [number, number, number, number, number]
+    const put = (q: P, y: number, n: THREE.Vector3Tuple): number => {
+      fp.push(q[0], y, q[1]); fn.push(...n)
+      fuv.push((q[0] - bx0) / (bx1 - bx0), (-q[1] - by0) / (by1 - by0))
+      fe.push(Math.max(0, q[3])); fpv.push(q[4])
+      return fp.length / 3 - 1
+    }
+    const mix = (a: P, b: P, t: number): P => a.map((v, i) => v + (b[i] - v) * t) as P
+    for (let m = 0; m < cells.length; m += 2) {
+      const i = cells[m], j = cells[m + 1]
+      const ks = [i * nL + j, i * nL + j + 1, (i + 1) * nL + j, (i + 1) * nL + j + 1]
+      const corner = ks.map((q): P => [pos[q * 3], pos[q * 3 + 2], flat[q], edge[q] - UNDER, paved[q]])
+      /** a side whose two corners both stand clear of the road is shared with a whole cell: stay on its line */
+      const whole = (p: number, q: number) => edge[ks[p]] >= UNDER && edge[ks[q]] >= UNDER
+      // Along a straight kerb the distance is a plane, and the corners alone say where to cut. One
+      // reading in the middle tells: only a bend, a corner or a median's tip is worth asking more.
+      const mid = edgeAt((corner[0][0] + corner[3][0]) / 2, (corner[0][1] + corner[3][1]) / 2).d - UNDER
+      const N = Math.abs(mid - (corner[0][3] + corner[1][3] + corner[2][3] + corner[3][3]) / 4) < 0.05 ? 1 : 3
+      const g: P[] = []
+      for (let u = 0; u <= N; u++) for (let v = 0; v <= N; v++) {
+        const q = mix(mix(corner[0], corner[1], v / N), mix(corner[2], corner[3], v / N), u / N)
+        const isCorner = (u === 0 || u === N) && (v === 0 || v === N)
+        const shared = (u === 0 && whole(0, 1)) || (u === N && whole(2, 3)) || (v === 0 && whole(0, 2)) || (v === N && whole(1, 3))
+        if (!isCorner) {
+          const e = edgeAt(q[0], q[1])
+          q[3] = e.d - UNDER
+          if (e.d < verge.lo && !shared) q[2] = e.y - 0.02
+        }
+        g.push(q)
+      }
+      const tri = (a: P, b: P, c: P) => {
+        const poly: P[] = [], rim: P[] = []
+        const t = [a, b, c]
+        for (let w = 0; w < 3; w++) {
+          const p = t[w], q = t[(w + 1) % 3]
+          if (p[3] >= 0) poly.push(p)
+          if (p[3] >= 0 !== q[3] >= 0) { const x = mix(p, q, p[3] / (p[3] - q[3])); poly.push(x); rim.push(x) }
+        }
+        if (poly.length < 3) return
+        const v = poly.map((q) => put(q, q[2] + lipM, [0, 1, 0]))
+        for (let w = 1; w + 1 < v.length; w++) fi.push(v[0], v[w], v[w + 1])
+        if (rim.length < 2) return
+        // the face under the rim, both ways round (as the turf lip is)
+        const f = [put(rim[0], rim[0][2], [0, 1, 0]), put(rim[0], rim[0][2] + lipM, [0, 1, 0]), put(rim[1], rim[1][2], [0, 1, 0]), put(rim[1], rim[1][2] + lipM, [0, 1, 0])]
+        fi.push(f[0], f[2], f[3], f[0], f[3], f[1], f[0], f[1], f[3], f[0], f[3], f[2])
+      }
+      for (let u = 0; u < N; u++) for (let v = 0; v < N; v++) {
+        const a = g[u * (N + 1) + v], b = g[u * (N + 1) + v + 1], c = g[(u + 1) * (N + 1) + v], d = g[(u + 1) * (N + 1) + v + 1]
+        tri(a, b, c); tri(b, d, c)
+      }
+      // and a floor under the whole cell: where two lengths of road meet a few centimetres apart in
+      // height, the slot between them looked out on the sky
+      const f = corner.map((q) => put(q, q[2] - 0.1, [0, 1, 0]))
+      fi.push(f[0], f[1], f[2], f[1], f[3], f[2])
+      if (budget) await budget.tick()
+    }
+    if (!fi.length) return null
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.Float32BufferAttribute(fp, 3))
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(fn, 3))
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(fuv, 2))
+    g.setAttribute('aEdge', new THREE.Float32BufferAttribute(fe, 1))
+    g.setAttribute('aPaved', new THREE.Float32BufferAttribute(fpv, 1))
+    g.setIndex(fi)
+    const out = new THREE.Mesh(g, mat)
+    out.name = 'strip:edge'
+    out.receiveShadow = true
+    return out
+  }
 
   // height lookup: nearest station by projecting onto the spine polyline (origins every `along`).
   // `lat` comes back too, because the sink taper below needs to know how near the rim we are.
@@ -613,14 +696,8 @@ export async function buildStrip(
     sinkAt,
     coverAt,
     bounds: [bb.min.x, bb.min.z, bb.max.x, bb.max.z] as [number, number, number, number],
-    setTint: (c: THREE.Color, ground: THREE.Color) => {
-      uniforms.grassTint.value.copy(c)
+    setTint: (ground: THREE.Color) => {
       mat.color.copy(ground)
-    },
-    /** the season's leaf litter: its colour, and how far past the crowns it has fallen */
-    setLitter: (tint: THREE.Color, spread: number) => {
-      uniforms.litterTint.value.copy(tint)
-      uniforms.litterSpread.value = spread
     },
     /** how much of the photo a style leaves: 0 realistic, toward 1 for a palette that is not this place */
     setImageryDesat: (v: number) => { uniforms.imageryDesat.value = v },
@@ -726,7 +803,7 @@ export class BoundsIndex<T extends { bounds: [number, number, number, number] }>
  * targets, and keeps the deepest cover for the triangle test — a triangle buried under any strip
  * is dropped, which is what dropping it per strip used to achieve one strip at a time.
  */
-export async function sinkUnderStrips(geo: THREE.BufferGeometry, strips: StripCover[], margin = 9, maxLift = 3.5, budget?: Budget, normals = true) {
+export async function sinkUnderStrips(geo: THREE.BufferGeometry, strips: StripCover[], margin = 9, maxLift = 3.5, budget?: Budget) {
   const pos = geo.getAttribute('position') as THREE.BufferAttribute
   if (!strips.length || !pos) return
   const cover = new Float32Array(pos.count).fill(-1)
@@ -749,6 +826,7 @@ export async function sinkUnderStrips(geo: THREE.BufferGeometry, strips: StripCo
     }
   }
 
+  let touched = false
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i)
     const near = grid.get(key(Math.floor(x / CELL), Math.floor(z / CELL)))
@@ -773,29 +851,16 @@ export async function sinkUnderStrips(geo: THREE.BufferGeometry, strips: StripCo
       if (y < lowest) lowest = y
     }
     cover[i] = bestCover
-    if (lowest < Infinity) pos.setY(i, Math.min(y0, lowest))
+    if (lowest < y0) { pos.setY(i, lowest); touched = true }
+    if (bestCover > margin) touched = true
     if (budget && (i & 63) === 63) await budget.tick()
   }
 
-  const idx = geo.getIndex()
-  if (idx) {
-    const src = idx.array
-    const kept = new Uint32Array(src.length)
-    let n = 0
-    for (let t = 0; t < src.length; t += 3) {
-      const a = src[t], b = src[t + 1], c = src[t + 2]
-      if (cover[a] > margin && cover[b] > margin && cover[c] > margin) continue
-      kept[n++] = a
-      kept[n++] = b
-      kept[n++] = c
-      if (budget && (t & 8191) === 8191) await budget.tick()
-    }
-    geo.setIndex(new THREE.BufferAttribute(kept.subarray(0, n), 1))
-  }
+  // a strip near a tile is not always over it: nothing sunk is nothing to send
+  if (!touched) return
+  dropTriangles(geo, (v) => cover[v] > margin)
   pos.needsUpdate = true
-  // The site overview is up to a million vertices. Rebuilding its normals here is the ~100 ms
-  // hitch at the end of every strip. Callers that defer that pass pass `normals` false.
-  if (normals) geo.computeVertexNormals()
+  sheetNormals(geo)
 }
 
 /**

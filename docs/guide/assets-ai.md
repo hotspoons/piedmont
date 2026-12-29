@@ -32,9 +32,10 @@ In **Assets → Catalog**:
    it full size; **Mesh this** on the view you want.
 4. **3 · Meshed**: the reconstruction appears in a 3D viewer (spin, wireframe, **Pop out**). Meshing
    takes a minute or two; jobs run one at a time, so a queue shows its position.
-5. Tick **placeable in worlds** to put it in Place mode's palette.
+5. Tick **placeable in worlds** to offer it in Place, under Objects.
 
-**Import a model** adds a `.glb` you already have, with no AI involved.
+**Import a model** adds a `.glb` you already have, with no AI involved. When it has wheels you are asked whether to
+[make it a vehicle](vehicles.md#make-it-a-vehicle-a-model-that-is-rigged-for-you).
 
 **Materials** works the same way for textures: describe the material and its real-world scale
 (metres per tile); a generated set arrives as a draft you can inspect on a sample wall and then
@@ -103,7 +104,7 @@ A key in `PIEDMONT_IMAGE_MODEL_KEY` / `PIEDMONT_MESH_MODEL_KEY` is sent as a bea
 **Assets → Service** shows which models are configured and which answer. From a shell:
 
 ```bash
-curl -s <editor>/assetsvc/models
+curl -s -H "Authorization: Bearer $TOKEN" <editor>/assetsvc/models     # the MCP token, from Settings, Agent
 ```
 
 The editor proxies the asset service at `/assetsvc/`, so the browser and agents never need to

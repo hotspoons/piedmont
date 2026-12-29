@@ -1,6 +1,6 @@
 // Is the DEPLOYED editor actually the build we just pushed?
 //
-//   node probes/worldeditor-deployed.mjs [https://host]
+//   node probes/worldeditor-deployed.mjs https://host
 //
 // Compare the bundle names it prints against apps/game/dist/assets after a local
 // `npm run build -w apps/game`: vite's hashes are content hashes, so identical names mean
@@ -10,7 +10,8 @@
 // while the browser is served something else. So this asks a browser, with the cache off, and
 // compares against what the local tree builds.
 import { chromium } from 'playwright'
-const base = process.argv[2] ?? 'https://piedmont.richard-siomporas.basedweights.com'
+const base = process.argv[2] ?? process.env.BASE
+if (!base) { console.error('name the deployed editor: node probes/worldeditor-deployed.mjs https://host'); process.exit(2) }
 const b = await chromium.launch()
 const p = await b.newPage()
 p.on('pageerror', (e) => console.log('pageerror', e.message.slice(0, 160)))

@@ -18,10 +18,10 @@
 
 import { el, button, toast, type Tab } from '../../ui/shell'
 import { icon } from '../../ui/icons'
-import { bodyOf, empty, group, segmented, select, slider, toggle } from '../../ui/controls'
+import { bodyOf, callout, empty, group, segmented, select, slider, toggle } from '../../ui/controls'
 import type { AssetExtension } from './assets'
 import { assetsvc, type Material } from '../../assets/assetsvc'
-import { loadSurfacesDoc, saveSurfacesDoc, type SurfacesDoc } from '../../assets/surfacesdoc'
+import { readSurfacesDoc, saveSurfacesDoc, type SurfacesDoc } from '../../assets/surfacesdoc'
 import { BUILTIN_FACADES, facadeSources, resolveFacades, type FacadeClass, type FacadeEntry, type FacadePatch } from '../../world/facades'
 import './buildscreen.css'
 
@@ -45,7 +45,8 @@ export function buildingsExtension(o: BuildingsTabOpts): AssetExtension {
    * of its own to lose.
    */
   let screen: BuildingsTab | null = null
-  const tab: Tab = { id: 'buildings', label: 'Buildings', icon: 'swatch', build: (panel) => { screen ??= new BuildingsTab(o); screen.mount(panel) } }
+  let at: HTMLElement | null = null
+  const tab: Tab = { id: 'buildings', label: 'Buildings', icon: 'swatch', build: (panel) => { screen ??= new BuildingsTab(o); screen.mount(panel); at = panel }, shown: () => { if (at) screen?.mount(at) } }
   return { tabs: [tab] }
 }
 
@@ -79,14 +80,21 @@ class BuildingsTab {
   async load(): Promise<void> {
     this.scroll.replaceChildren(el('p', 'dim', 'reading the library…'))
     const slug = this.o.world()
+    let unread: string | null = null
     const [mats, shared, doc] = await Promise.all([
       assetsvc.materials().then((r) => r.materials).catch(() => null),
       assetsvc.builds<Shared>('facades').catch(() => [] as Shared[]),
-      slug ? loadSurfacesDoc(slug) : Promise.resolve(null),
+      slug ? readSurfacesDoc(slug).catch((e: Error) => { unread = e.message; return null }) : Promise.resolve(null),
     ])
     this.loadedFor = slug
     if (!mats) {
       this.scroll.replaceChildren(empty('The asset service is not answering, so there are no materials to choose from. The game draws the built-in pools where it can.'))
+      return
+    }
+    if (unread) {
+      // drawn from an empty document, the world's own choices would read as gone
+      this.foot.replaceChildren()
+      this.scroll.replaceChildren(callout(`${slug}: ${unread}. Its buildings cannot be changed until it can be read.`, 'danger', button({ label: 'Try again', icon: 'arrow-path', onClick: () => void this.load() })))
       return
     }
     this.materials = mats
@@ -283,7 +291,7 @@ class BuildingsTab {
         if (!slug) throw new Error('no world is open')
         // READ, MERGE, WRITE: surfaces.json carries the world's roads and grass too, and another
         // screen (the editor's World tab) writes them — a stale copy of the whole file would undo it
-        const fresh = await loadSurfacesDoc(slug)
+        const fresh = await readSurfacesDoc(slug)
         const classes = { ...(fresh.buildings?.classes ?? {}) }
         for (const [id, patch] of Object.entries(this.draft)) {
           if (patch === null) delete classes[id]

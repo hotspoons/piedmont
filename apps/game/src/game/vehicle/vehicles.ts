@@ -24,7 +24,10 @@
 // how a car says "street, but grippier" and keeps tracking `street` when somebody improves it. A
 // flattened copy of all forty numbers is forty numbers that silently stop tracking, and nothing ever
 // says so.
+import type { Rig } from '../vehicles/rig/arms'
+import { VEHICLES } from '../vehicles/library'
 import { DRIVE_PROFILE_NUMBER_KEYS, PROFILES, profile, type DriveProfile } from '@apex/engine/physics/profiles'
+import type { EngineRecipe } from './enginerecipe'
 import { validateSoundOverrides, type SoundOverrides } from '../audio/soundbank'
 import type { VehicleSpec } from '@apex/engine/physics/vehicle'
 
@@ -156,6 +159,8 @@ export interface VehicleAudio {
   lowpass_hz: number
   /** how much of it is heard from inside the cabin, 0…1 */
   cabin_mix: number
+  /** an engine by its data sheet, in place of `setup` */
+  recipe?: EngineRecipe
 }
 
 export interface VehicleWheels {
@@ -245,68 +250,23 @@ export interface VehicleDoc {
    * Absent, the world draws finished when that file exists.
    */
   mesh?: VehicleMesh
+  /** Where its own wheels are and what holds them, for a model whose wheels move on springs (rigphysics.ts) */
+  rig?: Rig
 }
 
 /* ---- defaults, per class --------------------------------------------------------------------- */
 
 /**
- * The hero car's handling overrides, on the `street` base.
- *
- * Rich's own drive, pasted back from the F6 panel on 2026-10-05 — the F6 physics sliders are seeded
- * from these (`adoptPhysCar`), so this is the one place the hero car's numbers live. Everything not
- * named here keeps `street`.
- */
-const HERO_HANDLING: Record<string, number> = {
-  powerPerKg: 31.7,
-  topSpeed: 180,
-  brakePerKg: 37,
-  reverse: 0.6,
-  gripFront: 2.76,
-  gripRear: 2.68,
-  sideStiffness: 3.1,
-  offroadGrip: 1.15,
-  suspensionRest: 0.13,
-  suspensionTravel: 0.05,
-  suspensionStiffness: 176,
-  compression: 5.8,
-  relaxation: 3.4,
-  rollingPerKg: 0,
-  dragPerKg: 0.0001,
-  downforcePerKg: 0.0009,
-  fanPerKg: 8.5,
-  antiRollPerKg: 10.5,
-  rollResist: 0.68,
-  driveShare: 0.4,
-}
-
-/**
- * Sensible numbers per vehicle class.
+ * Sensible numbers per vehicle class: which of the vehicles (game/vehicles/library/) each class starts from.
  *
  * NOT because guessing is good, but because a form full of zeroes is a form nobody fills in, and
  * `mass` and `cgHeight` left at zero fail invisibly and late. The UI's job is to say these are
- * defaults; this table's job is to make them defensible ones.
- *
- * The `hero-car` row is the Kestrel-ish body the road band already draws (4.4 × 1.9 m) with the
- * mass and CG of an ordinary saloon.
+ * defaults; the files' job is to make them defensible ones.
  */
-export const VEHICLE_TEMPLATES: Record<string, VehicleDoc> = {
-  'hero-car': doc({ mass: 1420, wheelbase: 2.65, track: 1.55, cgHeight: 0.52, wheelRadius: 0.32, drive: 'rwd', length: 4.4, width: 1.9, height: 1.35 }, 'street', { power_kw: 205, redline_rpm: 7200, idle_rpm: 850, gears: [3.42, 2.05, 1.42, 1.0, 0.82, 0.68], final_drive: 3.7, brake_torque_nm: 2400, brake_bias: 0.62 }, 'engines/atg-video-2/03_2jz.mr', HERO_HANDLING),
-  traffic: doc({ mass: 1500, wheelbase: 2.7, track: 1.56, cgHeight: 0.58, wheelRadius: 0.33, drive: 'fwd', length: 4.5, width: 1.82, height: 1.48 }, 'street', { power_kw: 110, redline_rpm: 6200, idle_rpm: 750, gears: [3.55, 1.95, 1.3, 0.95, 0.74], final_drive: 4.05, brake_torque_nm: 1900, brake_bias: 0.65 }, 'engines/atg-video-1/05_honda_vtec.mr'),
-  van: doc({ mass: 2300, rideHeight: 0.24, wheelbase: 3.2, track: 1.7, cgHeight: 0.85, wheelRadius: 0.36, drive: 'rwd', length: 5.5, width: 2.0, height: 2.4 }, 'street', { power_kw: 96, redline_rpm: 4600, idle_rpm: 700, gears: [4.2, 2.3, 1.45, 1.0, 0.8, 0.66], final_drive: 3.9, brake_torque_nm: 2600, brake_bias: 0.6 }, 'engines/atg-video-2/05_odd_fire_v6.mr'),
-  truck: doc({ mass: 8000, rideHeight: 0.32, wheelbase: 4.8, track: 2.0, cgHeight: 1.25, wheelRadius: 0.52, drive: 'rwd', length: 9.0, width: 2.5, height: 3.4 }, 'street', { power_kw: 180, redline_rpm: 2600, idle_rpm: 600, gears: [7.2, 4.2, 2.6, 1.7, 1.0, 0.78], final_drive: 4.3, brake_torque_nm: 9000, brake_bias: 0.55 }, 'engines/atg-video-2/07_gm_ls.mr'),
-  bus: doc({ mass: 12000, rideHeight: 0.3, wheelbase: 5.9, track: 2.1, cgHeight: 1.4, wheelRadius: 0.55, drive: 'rwd', length: 12.0, width: 2.55, height: 3.2 }, 'street', { power_kw: 210, redline_rpm: 2400, idle_rpm: 600, gears: [6.7, 3.8, 2.3, 1.5, 1.0], final_drive: 4.6, brake_torque_nm: 13000, brake_bias: 0.5 }, 'engines/atg-video-2/07_gm_ls.mr'),
-  motorcycle: doc({ mass: 190, rideHeight: 0.14, wheelbase: 1.4, track: 0.18, cgHeight: 0.55, wheelRadius: 0.31, drive: 'rwd', length: 2.15, width: 0.75, height: 1.15, headlights: 1, taillights: 1 }, 'street', { power_kw: 55, redline_rpm: 11000, idle_rpm: 1200, gears: [2.8, 2.0, 1.55, 1.25, 1.05, 0.9], final_drive: 3.2, brake_torque_nm: 800, brake_bias: 0.7 }, 'engines/atg-video-1/02_kohler_ch750.mr'),
-}
-
-function doc(spec: VehicleChassis, base: string, engine: VehicleEngine, setup: string, overrides: Record<string, number> = {}): VehicleDoc {
-  return {
-    spec,
-    profile: { base, overrides: { ...overrides } },
-    engine,
-    audio: { setup, gain: 0.8, lowpass_hz: 9000, cabin_mix: 0.35 },
-    wheels: { from_rig: false, steer_max_deg: 34 },
-  }
-}
+const TEMPLATES: Record<string, string> = { 'hero-car': 'hero-car', traffic: 'everyday-car', van: 'plain-van', truck: 'plain-truck', bus: 'plain-bus', motorcycle: 'plain-motorcycle' }
+export const VEHICLE_TEMPLATES: Readonly<Record<string, VehicleDoc>> = Object.defineProperties({}, Object.fromEntries(
+  Object.entries(TEMPLATES).map(([key, id]) => [key, { enumerable: true, get: () => VEHICLES.use(id).doc ?? VEHICLES.use('everyday-car').doc! }]),
+))
 
 /** The starting points on offer, for a "begin from" picker. Keys of `VEHICLE_TEMPLATES`. */
 export const VEHICLE_TEMPLATE_IDS = Object.keys(VEHICLE_TEMPLATES)
@@ -851,6 +811,32 @@ function computeVmax(p: DriveProfile, front: number): number {
 
   const vmax = Math.min(vCap, vEng)
   return Number.isFinite(vmax) ? vmax : 0
+}
+
+/**
+ * Seconds from a standstill to `speed` m/s, or null when it never gets there.
+ *
+ * The same forces as `computeVmax`, stepped: the engine tapering toward `topSpeed`, never past what the
+ * driven tyres hold, less drag. An estimate with the same things left out (weight transfer, the road's
+ * own grip), so a form can say what a change to the power or the weight did.
+ */
+export function estimateSprint(v: VehicleDoc, speed: number): number | null {
+  if (!(v.spec.mass > 0) || !(v.spec.wheelRadius > 0)) return null
+  const p = toDriveProfile(v)
+  const front = frontShare(v.spec)
+  const share = p.drive === 'fwd' ? front : p.drive === 'awd' ? 1 : 1 - front
+  const grip = p.drive === 'fwd' ? p.gripFront : p.drive === 'awd' ? p.gripFront * front + p.gripRear * (1 - front) : p.gripRear
+  if (!(p.topSpeed > 0)) return null
+  const dt = 0.02
+  let at = 0
+  for (let t = 0; t < 120; t += dt) {
+    if (at >= speed) return t
+    const engine = p.powerPerKg * Math.max(0.15, 1 - (at / p.topSpeed) ** 2)
+    const held = grip * share * (9.81 + (p.downforcePerKg ?? 0) * at * at)
+    at += (Math.min(engine, held) - (p.dragPerKg ?? 0) * at * at) * dt
+    if (!(at > 0)) return null
+  }
+  return null
 }
 
 /* ---- decisions the form makes, extracted so they can be tested without a browser --------------- */

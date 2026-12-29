@@ -221,3 +221,19 @@ export class WorldClock {
     this.ms = Math.round(guess / 60000) * 60000
   }
 }
+
+/**
+ * An hour the sun keeps rather than the clock: "sunset-45m", "sunrise+30m", "sunset", on the solar day `ms`
+ * falls in. Null for anything else ("17:40" is the clock's to read) and where the sun does not cross the horizon.
+ */
+export function sunMoment(when: string, ms: number, latDeg: number, lonDeg: number): number | null {
+  const m = /^(sunrise|sunset)(?:([+-]\d+)m)?$/.exec(when.trim())
+  if (!m) return null
+  const DAY = 86400e3, off = (lonDeg / 360) * DAY, noon = Math.floor((ms + off) / DAY) * DAY + DAY / 2 - off, way = m[1] === 'sunset' ? 1 : -1
+  // -0.83: the disc's upper edge, lifted by the air
+  const up = (t: number) => sunPosition(t, latDeg, lonDeg).elevation > -0.83
+  let a = noon, b = noon + (way * DAY) / 2
+  if (!up(a) || up(b)) return null
+  while (Math.abs(b - a) > 10e3) { const c = (a + b) / 2; if (up(c)) a = c; else b = c }
+  return a + Number(m[2] ?? 0) * 60e3
+}

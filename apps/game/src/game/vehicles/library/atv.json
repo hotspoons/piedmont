@@ -1,0 +1,34 @@
+{
+  "vehicle": 1,
+  "id": "atv",
+  "name": "ATV",
+  "note": "four fat tyres: as happy in a field as on a road",
+  "order": 30,
+  "icon": "m-atv",
+  "mass": 340,
+  "size": { "length": 1.9, "width": 1.1, "height": 1 },
+  "body": { "radius": 0.55, "height": 1.65, "step": 0.4 },
+  "enter": "Get on",
+  "camera": { "back": 5, "up": 1.6, "look": 1.1, "eye": [-0.05, 1.55] },
+  "movement": {
+    "model": "wheels",
+    "top": 27,
+    "cruise": 18,
+    "accel": 6,
+    "brake": 9,
+    "roll": 0.5,
+    "reverse": 4,
+    "base": 1.2,
+    "steer": 0.6,
+    "grip": 8,
+    "soft": 0.92,
+    "lean": -0.12,
+    "hop": 0,
+    "wheel": 0.29
+  },
+  "model": { "figure": "atv" },
+  "lamps": { "head": [0.9, 0.63, 0.17], "tail": [-0.96, 0.66, 0.2] },
+  "sounds": {
+    "recipe": {"name": "single, 0.52 l", "layout": "inline", "cylinders": 1, "bore_mm": 96, "stroke_mm": 71.5, "compression": 9.9, "idle_rpm": 1400, "redline_rpm": 7500, "muffler": "mild"}
+  }
+}

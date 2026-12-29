@@ -18,8 +18,8 @@
 import { api } from '../worldedit/api'
 import { Session, type Entry } from '../../agent/session'
 import type { Shell } from '../../agent/shell'
-import { bodyOf, empty, group, readout, setFieldError, textField } from '../../ui/controls'
-import { ask, button, el, toast } from '../../ui/shell'
+import { badge, bodyOf, callout, emptyState, focusField, group, setFieldError, textField } from '../../ui/controls'
+import { Dialog, button, confirm, el, toast } from '../../ui/shell'
 
 export interface AgentDeployment {
   name: string
@@ -49,12 +49,16 @@ export class AgentPanel {
   private readonly o: AgentPanelOpts
   private platform: { set: boolean; base: string | null; user: string | null } | null = null
   private agents: AgentDeployment[] = []
+  private agentsFailed = ''
   private chosen: AgentDeployment | null = null
   private session: Session | null = null
   private state: string = 'closed'
   private detail = ''
   private entries: Entry[] = []
   private out: HTMLElement | null = null
+  private base = ''
+  /** what is being typed to the agent: kept across a redraw */
+  private typed = ''
   private mcp: { servers: { name: string }[]; url: string; why?: string } | null = null
 
   constructor(o: AgentPanelOpts) {
@@ -64,50 +68,86 @@ export class AgentPanel {
   async render(): Promise<void> {
     this.platform = await api.agentPlatform().catch(() => null)
     if (this.platform?.set && !this.agents.length) {
-      this.agents = await api.agentDeployments().then((r) => r.agents).catch(() => [])
+      await this.readAgents()
     }
     this.mcp ??= await api.agentMcp().catch(() => null)
     this.draw()
   }
 
-  private draw(): void {
-    const host = this.o.host
-    host.replaceChildren()
+  private async readAgents(): Promise<void> {
+    try {
+      this.agents = (await api.agentDeployments()).agents
+      this.agentsFailed = ''
+    } catch (e) {
+      this.agentsFailed = (e as Error).message
+    }
+  }
 
+  private get on(): boolean {
+    return !!this.session && this.state !== 'closed' && this.state !== 'failed'
+  }
+
+  private draw(): void {
+    this.drawChat()
+    this.drawSidebar()
+  }
+
+  private drawChat(): void {
+    const host = this.o.host
     const bar = el('div', 'panel-bar')
-    bar.append(el('span', 'panel-title', `Agent${this.chosen ? ` · ${this.chosen.name}` : ''}`))
+    bar.append(el('span', 'panel-title', this.chosen ? this.chosen.name : 'Agent'))
     const acts = el('div', 'panel-bar-actions')
-    if (this.session && this.state !== 'closed') {
+    if (this.on) {
       acts.append(
-        button({ label: 'Interrupt', icon: 'stop', title: 'ask it to stop what it is doing', onClick: () => this.session?.cancel() }),
+        ...(this.state === 'thinking' ? [button({ label: 'Stop', icon: 'stop', title: 'Ask it to stop what it is doing', onClick: () => this.session?.cancel() })] : []),
         button({ label: 'Disconnect', icon: 'x-mark', variant: 'ghost', onClick: () => { this.session?.close(); this.session = null; this.draw() } }),
       )
     }
     bar.append(acts)
-    host.append(bar)
 
+    if (!this.on && !this.entries.length) {
+      const none = emptyState({ icon: 'sparkles', title: 'Have an agent work for you', text: 'Tell it what you want in words: a level, a program, a change to a world. It works in this editor, and what it writes is saved at once.' })
+      host.replaceChildren(bar, none)
+      return
+    }
     const term = el('div', 'term')
     this.out = el('pre', 'term-out')
-    for (const e of this.entries) this.out.append(this.line(e))
+    this.out.setAttribute('role', 'log')
+    this.out.setAttribute('aria-label', 'What you and the agent have said')
+    this.out.append(...this.entries.map((e) => this.line(e)))
     const line = el('div', 'term-line')
     line.append(el('span', 'term-prompt', this.state === 'thinking' ? '…' : '>'))
     const input = el('input', 'term-input')
-    input.placeholder = this.session ? 'what should it do?' : 'connect to an agent first'
-    input.disabled = !this.session || this.state === 'thinking'
+    input.value = this.typed
+    input.setAttribute('aria-label', 'What it should do')
+    input.placeholder = !this.on ? 'Not connected' : this.state === 'thinking' ? 'It is working' : 'What should it do?'
+    input.disabled = !this.on
+    input.oninput = () => { this.typed = input.value }
     input.onkeydown = (e) => {
       e.stopPropagation()
-      if (e.key !== 'Enter' || !input.value.trim()) return
+      if (e.key !== 'Enter' || !input.value.trim() || this.state === 'thinking') return
       const what = input.value
-      input.value = ''
-      void this.session?.prompt(what).catch((err) => toast((err as Error).message, 'warn', 5000))
+      input.value = this.typed = ''
+      void this.session?.prompt(what).catch((err) => toast(`The agent did not take it: ${(err as Error).message}`, 'warn', 6000))
     }
     line.append(input)
     term.append(this.out, line)
-    host.append(term)
+    const held = host.contains(document.activeElement)
+    host.replaceChildren(bar, term)
     this.out.scrollTop = this.out.scrollHeight
+    if (held || this.state === 'ready') input.focus()
+  }
 
-    this.drawSidebar()
-    if (!input.disabled) input.focus()
+  /** One more line, or a line that changed. The box being typed in and the sidebar are left alone. */
+  private show(e: Entry): void {
+    const at = e.kind === 'tool' && e.id ? this.entries.findIndex((x) => x.kind === 'tool' && x.id === e.id) : -1
+    if (at >= 0) this.entries[at] = { ...this.entries[at], ...e, text: e.text || this.entries[at].text }
+    else this.entries.push(e)
+    if (!this.out?.isConnected) return this.drawChat()
+    const follow = this.out.scrollTop + this.out.clientHeight >= this.out.scrollHeight - 24
+    if (at >= 0) this.out.children[at]?.replaceWith(this.line(this.entries[at]))
+    else this.out.append(this.line(e))
+    if (follow) this.out.scrollTop = this.out.scrollHeight
   }
 
   private line(e: Entry): HTMLElement {
@@ -146,107 +186,77 @@ export class AgentPanel {
 
     /* ---- the platform credential ---- */
     if (!this.platform?.set) {
-      const g = group('Connect to the platform', { collapsed: false })
-      const b = bodyOf(g)
-      b.append(el('p', 'note', 'A personal access token with access to the agent deployments. Stored on the service; nothing here can show it again.'))
-      let base = ''
+      const g = group('Connect an agent', { note: 'For agents that run on your agent platform. The token is stored where the editor runs, and nothing here can show it again.' })
       let token = ''
-      const baseField = textField({ label: 'platform', value: '', placeholder: 'https://platform.example.com', onChange: (v) => { base = v.trim(); setFieldError(baseField, null) } })
-      const tokField = textField({ label: 'token', value: '', placeholder: 'pat_…', secret: true, onChange: (v) => { token = v; setFieldError(tokField, null) } })
-      b.append(baseField, tokField, button({
-        label: 'Store it',
+      const baseField = textField({ label: 'Platform address', value: this.base, stack: true, placeholder: 'https://platform.example.com', onInput: (v) => { this.base = v.trim() }, onChange: (v) => { this.base = v.trim() } })
+      const tokField = textField({ label: 'Personal access token', value: '', stack: true, secret: true, onInput: (v) => { token = v.trim() }, onChange: (v) => { token = v.trim() } })
+      const acts = el('div', 'panel-actions')
+      acts.append(button({
+        label: 'Connect',
         icon: 'lock-closed',
         variant: 'primary',
         onClick: () => {
-          if (!base) return setFieldError(baseField, 'where is the platform')
-          if (!token) return setFieldError(tokField, 'paste the token')
-          void api.setAgentCredential({ base, token })
+          const noBase = /^https?:\/\/\S+$/.test(this.base) ? null : 'It starts with https://'
+          setFieldError(baseField, noBase)
+          setFieldError(tokField, token ? null : 'Paste the token')
+          if (noBase) return focusField(baseField)
+          if (!token) return focusField(tokField)
+          void api.setAgentCredential({ base: this.base, token })
             .then(() => this.render())
-            .catch((e) => toast((e as Error).message, 'danger'))
+            .catch((e) => { setFieldError(tokField, (e as Error).message) })
         },
       }))
+      bodyOf(g).append(baseField, tokField, acts)
       host.append(g)
       extras()
       return
     }
 
-    /* ---- the picker ---- */
-    {
-      const g = group(`Agents (${this.agents.length})`, {
-        collapsed: false,
-        actions: [button({ label: 'Refresh', icon: 'arrow-path', onClick: () => void this.reload() })],
-      })
-      const b = bodyOf(g)
-      b.append(readout('platform', this.platform.base ?? '—'))
-      if (!this.agents.length) b.append(empty('The platform shows no agent deployments.'))
-      for (const a of this.agents) {
-        const row = el('button', `row${this.chosen?.name === a.name ? ' on' : ''}`)
-        row.append(el('span', 'row-name', a.name), el('span', 'row-note', `${a.phase ?? '?'}${a.namespace ? ` · ${a.namespace}` : ''}`))
-        row.onclick = () => void this.connect(a)
-        b.append(row)
-      }
-      host.append(g)
+    /* ---- the picker, and the session with the one that was picked ---- */
+    const g = group('Your agents', { actions: [button({ icon: 'arrow-path', variant: 'ghost', small: true, title: 'Read the list again', onClick: () => void this.readAgents().then(() => this.draw()) })] })
+    const b = bodyOf(g)
+    // the agent's files and terminal come from the Shell; without it everything it tries fails, one
+    // thing at a time, and nothing says why
+    if (!this.o.shell()) b.append(callout('Open Shell once before you connect: the agent works through it.', 'warn'))
+    if (this.agentsFailed) b.append(callout(`The platform did not answer: ${this.agentsFailed}`, 'danger'))
+    else if (!this.agents.length) b.append(el('p', 'panel-hint', 'The platform has no agents for you. Start one there, then read the list again.'))
+    const list = el('div', 'list')
+    for (const a of this.agents) {
+      const mine = this.chosen?.name === a.name && this.chosen?.namespace === a.namespace
+      const row = el('button', `list-row${mine ? ' on' : ''}`)
+      row.type = 'button'
+      const main = el('span', 'list-main')
+      main.append(el('span', '', a.name), el('span', 'list-sub', [a.namespace, mine ? this.detail : ''].filter(Boolean).join(', ')))
+      row.append(main, mine ? badge({ connecting: 'Connecting', ready: 'Connected', thinking: 'Working', closed: 'Disconnected', failed: 'Failed' }[this.state] ?? this.state, this.state === 'ready' ? 'ok' : this.state === 'failed' ? 'danger' : this.state === 'closed' ? '' : 'accent') : badge(a.phase ?? 'Not known'))
+      row.onclick = () => { if (!mine || !this.on) void this.connect(a) }
+      list.append(row)
     }
-
-    /* ---- the session ---- */
-    {
-      const g = group('Session', { collapsed: false })
-      const b = bodyOf(g)
-      b.append(readout('state', this.detail ? `${this.state} — ${this.detail}` : this.state))
-      if (this.session?.sessionId) b.append(readout('id', this.session.sessionId, true))
-      b.append(readout('tools', this.o.shell() ? 'the editor’s documents, through the shell' : 'open the Shell tab first'))
-      if (!this.o.shell()) {
-        // the agent's fs/* and terminal/* go to the shell; without one they fail one at a time and
-        // the agent's only symptom is that everything it tries does not work
-        b.append(el('p', 'note warn', 'Without the shell running, the agent has no files and no terminal.'))
-      }
-      host.append(g)
-    }
-
-    /* ---- what it can reach ---- */
-    {
-      const g = group('What it can do', { collapsed: true })
-      bodyOf(g).append(el(
-        'p',
-        'note',
-        'Read and write the editor’s documents, and run commands in the shell over them. A write is a '
-        + 'live edit with no undo, so it asks first.',
-      ))
-      host.append(g)
-    }
-
+    const acts = el('div', 'panel-actions')
+    acts.append(button({ label: 'Forget the platform', icon: 'trash', variant: 'ghost', title: this.platform.base ?? undefined, onClick: async () => {
+      if (!(await confirm({ title: 'Forget the platform?', message: `The editor deletes its token for ${this.platform?.base ?? 'it'}. To use its agents again you paste a token again.`, ok: 'Forget it', danger: true }))) return
+      this.stop()
+      await api.clearAgentCredential().catch((e) => toast(`Not done: ${(e as Error).message}`, 'danger'))
+      this.agents = []
+      await this.render()
+    } }))
+    b.append(list, acts)
+    host.append(g)
     extras()
-  }
-
-  private async reload(): Promise<void> {
-    this.agents = await api.agentDeployments().then((r) => r.agents).catch((e) => { toast((e as Error).message, 'warn', 5000); return [] })
-    this.draw()
   }
 
   private async connect(a: AgentDeployment): Promise<void> {
     const shell = this.o.shell()
     if (!shell) {
-      toast('open the Shell tab first — that is where the agent’s files come from', 'warn', 6000)
+      toast('Open Shell first: the agent works through it', 'warn', 6000)
       return
     }
+    if (this.on && !(await confirm({ title: `Change to ${a.name}?`, message: `The session with ${this.chosen?.name} ends.`, ok: 'Change' }))) return
     this.session?.close()
     this.chosen = a
     this.entries = []
     this.session = new Session({
       shell,
-      onEntry: (e) => {
-        // a tool update replaces its own line rather than adding another
-        if (e.kind === 'tool' && e.id) {
-          const at = this.entries.findIndex((x) => x.kind === 'tool' && x.id === e.id)
-          if (at >= 0) {
-            this.entries[at] = { ...this.entries[at], ...e, text: e.text || this.entries[at].text }
-            this.draw()
-            return
-          }
-        }
-        this.entries.push(e)
-        this.draw()
-      },
+      onEntry: (e) => this.show(e),
       onState: (s, d) => { this.state = s; this.detail = d ?? ''; this.draw() },
       ask: (q) => this.permission(q),
       mcpServers: () => api.agentMcp().then((r) => r.servers).catch(() => []),
@@ -254,7 +264,9 @@ export class AgentPanel {
     try {
       await this.session.connect({ kind: 'agent', namespace: a.namespace ?? '', name: a.name })
     } catch (e) {
-      toast(`could not connect: ${(e as Error).message}`, 'danger', 8000)
+      this.state = 'closed'
+      this.draw()
+      toast(`Not connected: ${(e as Error).message}`, 'danger', 8000)
     }
   }
 
@@ -264,17 +276,21 @@ export class AgentPanel {
    * It names the tool and shows what it was given, because "the agent wants to edit a file" is not
    * a question anybody can answer — WHICH file is the whole of it.
    */
-  private async permission(q: { title: string; detail: string; options: { id: string; name: string; kind: string }[] }): Promise<string | null> {
-    const answer = await ask({
-      title: q.title,
-      label: q.options.map((o, i) => `${i + 1}. ${o.name}`).join('   '),
-      value: '1',
-      icon: 'exclamation-triangle',
-      placeholder: q.detail.slice(0, 100),
-      validate: (v) => (q.options[Number(v) - 1] ? null : `1 to ${q.options.length}`),
+  private permission(q: { title: string; detail: string; options: { id: string; name: string; kind: string }[] }): Promise<string | null> {
+    return new Promise((resolve) => {
+      let chosen: string | null = null
+      // closing it is not a yes: the agent is told that nothing was chosen
+      const d = new Dialog({ title: 'The agent asks', icon: 'exclamation-triangle', size: 'md', onClose: () => resolve(chosen) })
+      const what = el('pre', 'run-log', q.detail === '{}' ? '' : q.detail)
+      what.tabIndex = 0
+      what.setAttribute('aria-label', 'What it would do')
+      what.hidden = !what.textContent
+      d.body.append(el('p', 'dialog-message', q.title), what)
+      const kind = (o: { kind: string }) => (o.kind === 'allow_once' ? 'primary' as const : 'default' as const)
+      // no first, once last and lit: the lasting yes is never where the hand goes by itself
+      const rank = (o: { kind: string }) => ['reject_always', 'reject_once', 'allow_always', 'allow_once'].indexOf(o.kind)
+      d.footer(...[...q.options].sort((a, b) => rank(a) - rank(b)).map((o) => button({ label: o.name, variant: kind(o), onClick: () => { chosen = o.id; d.close() } }))).open()
     })
-    if (answer === null) return null
-    return q.options[Number(answer) - 1]?.id ?? null
   }
 
   stop(): void {

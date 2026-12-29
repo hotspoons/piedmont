@@ -66,6 +66,11 @@ subdivision closes into a zone, a rural road falls out. OSM wins where it has an
 | `world/overpass.ts` | grade separation: which carriageway the ground follows, and the deck colliders for the others |
 | `game/traffic/signals-ecs.ts` | the signal controllers as entities the traffic reads: a fixed cycle by default; actuated and coordinated timing is the opt-in vocabulary |
 
+**Bridges.** `bake/piedmont_bake/bridges.py` puts up every road the map tags `bridge`: the tag says where, the
+lidar's surface how high. A reading counts only if a road could have got there from both ends; where nothing
+was measured the deck runs evenly across. It runs at export, so an existing bake needs `export` and no lidar. Each is recorded in the
+road's `structures`. What stands there is built by the viewer: see [Bridges](#bridges).
+
 The road-band frame (along-track metre `s`, signed lateral offset, positive to the left of travel)
 is how anything attached to a road is stored, so a re-bake that moves the centreline sideways keeps a
 bridge over the road. `apps/game/src/editor/author/roadband.ts` holds the conversions.
@@ -92,3 +97,151 @@ The audit behind these, and the plans for furniture, are
 [specs/LANES-AND-SIGNALS.md](specs/LANES-AND-SIGNALS.md),
 [specs/PLAN-STREET-FURNITURE.md](specs/PLAN-STREET-FURNITURE.md) and
 [specs/DESIGN.md](specs/DESIGN.md) (section 5, every detection rule with its threshold).
+
+## Guard rail
+
+`world/guardrail.ts` stands a rail where a road is due one: a fast road (secondary and up; a slower one only
+over a deep drop) with ground falling away beside it by more than one in three for two metres. Gaps are
+bridged, ends lead in before the danger, and a run opens for every drive and side road. Near a mapped rail
+nothing is added. It is built with the road, a chunk at a time, by the mapped barriers' own builder
+(`buildBarriers`), so it is solid to the car.
+
+## Levels
+
+`world/levels.ts` answers which level a thing is on. It is pure, and nothing else decides it.
+
+- Every station of a road carries one flag: up in the air, or on the ground. It is up where the bake found a deck
+  (`elev_s`) and along the whole of a mapped bridge three metres high or more (`bridges.json`). The strips, the kerbs, the
+  rails, the driving surface of a deck and the ground all read this flag.
+- `site.groundAt(x, z, from)` is the surface under something at height `from`: the highest deck that is not above
+  it, else the ground. Pass `from` wherever you know it. Without it you get whatever is on top, and under a bridge
+  that is the wrong road.
+- A driver has a road, so a traffic car takes that road's height (`Drivers.heightOf`, `onRoad`).
+- The ground grades to roads on the ground only. No deck pulls it up.
+- The graded raster can hold a bank of earth under the end of a bridge, because the bake measures where a deck starts.
+  There (`UpField.doubted`) the viewer works the ground out from the road below.
+
+A road and its bridge are put into the world in the same frame, after every road the bridge crosses has arrived. When a
+junction bends a road that is already drawn, only the pieces it bends are built again.
+
+**The bake decides who is above whom, and how high.** The survey looks from above, so the road under a bridge often gets
+the height of the deck over it. `bake/piedmont_bake/tiers.py` puts that right for a whole map at once:
+
+- **Order.** Every crossing gets an answer from the first of these that has one: a person, heights a whole crossing apart,
+  the map's layer, bridge and tunnel tags, something the survey saw overhead, clearly different heights on a bridge, a road
+  that jumps up to the other's height. If none has one, the two roads meet there. Stacks can have any number of tiers. If
+  the answers at one stack form a ring, the weakest is turned round.
+- **Heights.** All roads are solved together. Each point is pulled to its measured height, hardest where the road is on
+  the ground. The conditions are room under a deck (4.9 m over a road, 6.2 m over a railway), the steepest grade of the
+  road's class, one height where roads share a node, and a tunnel under its ground. The same map always gives the same answer.
+
+`levelfit.py` collects the roads, railways, junctions and water of a map, and writes the heights back. The export runs it
+after the junctions are placed and before the ground is graded, so everything after it reads one set of heights. It writes
+`web/levels.json`: who is above whom at each crossing, what said so, and the room there. To say otherwise, pick the bridge
+in the editor (Structures, Kinds) and turn the crossing round. That is an item of the kind `level_order` in
+`structures.json`, and the next bake follows it.
+
+**Tunnels.** The bake writes `under_s` on a road: the stretches that lie under the earth. `grade.py` leaves the ground over
+them alone and lets it stand up straight behind the portal. `world/tunnels.ts` builds walls, a roof, lamps and a headwall at
+each open end. Two roads in one tunnel have no wall between them. A tunnel is a bridge turned round:
+
+- The ground a wheel stands on (`site.physGroundAt`) goes down to the tunnel's road. The earth over it is a surface of
+  its own, handed out by `site.decksNear`, as a deck is.
+- `site.groundAt(x, z, from)` answers the tunnel's road to whoever is down there, and the hill to everybody else.
+- The materials of the ground leave out what stands in a mouth (`mouthCut`), for the eight nearest mouths.
+- The sea is one flat sheet. `world/dryroads.ts` leaves it out along roads that lie lower than it, or a tunnel under
+  a harbour would be full of water.
+
+`probes/tunnel.mjs` drives through one tunnel and says where something stands in the lane.
+
+**Wires.** `powerdoc.clear` runs after the levels: it makes poles and pylons taller where a wire would hang less than 6.5 m
+(9 m for a high line) over a road or its deck.
+
+To check a map, run `python -m piedmont_bake levels <slug|all>`. It reads the finished map and changes nothing. It lists
+crossings with too little room, bridges below what they cross, decks that cross at one height, steep grades, steps where roads
+meet, parapets between touching decks, buried roads, and roads under the earth without a tunnel. A dash means the map
+did not keep the ground that check needs. With `--solve DIR` it puts the levels right first, on a copy in `DIR/<slug>/`, and
+checks that. `probes/levels.mjs` asks every reader for the height at one crossing, and
+`probes/arrival.mjs` watches one place while it loads.
+
+## Bridges
+
+The bake says what a bridge stands over. The viewer decides what kind of bridge that makes, and builds it. No map
+has a list of its own.
+
+| File | What it does |
+|---|---|
+| `bake/piedmont_bake/bridgedoc.py` | writes `web/bridges.json`: every bridge of a road, a path, a drive or a railway, with its length, its height, what is under it, its walks and its map tags |
+| `world/bridges/bridgetype.ts` | the kind, by rule. Pure |
+| `world/bridges/bridgeplan.ts` | where its piers stand, and how deep it is. Pure |
+| `world/bridges/bridgemesh.ts`, `shape.ts` | its triangles, and the simpler ones a car can hit. Pure |
+| `world/bridges/bridges.ts` | finds the decks of a road, builds them, and shows and hides them with distance |
+| `world/bridges/bridgeview.ts` | makes meshes of the finished arrays. The only file here that knows three.js |
+
+**The kinds.** The first rule that fits wins. A person's word comes first, then the map's tags, then this table.
+A map's tag counts only when at least 45 % of the bridge has it.
+
+| Kind | When | What it looks like |
+|---|---|---|
+| `culvert` | a road, 12 m or less and low | a thin slab with a rail |
+| `slab` | 20 m or less; a path under 9 m | one flat slab |
+| `beam` | nothing else is asked of it | concrete beams on capped columns |
+| `steel` | 45 m or more to clear at once, or more than 22 m up; long paths; railways | painted plate girders |
+| `box` | a bend tighter than 260 m, or a ramp longer than 110 m | a smooth hollow box on single columns |
+| `haunched` | a big road over 150 m of water or more; long drawbridges | a box that is deep over its piers |
+| `truss` | a small road over 28 m of water or more; a path of up to 48 m; a railway with 45 m to clear | steel frames on both sides |
+| `arch` | tagged so | stone arches, closed at the sides |
+| `cable` | a big road, 500 m of water, more than 32 m up | two towers and straight cables |
+| `suspension` | a big road, 900 m of water, more than 35 m up | two towers, hanging cables |
+| `timber` | tagged so; a low path | posts, beams and boards |
+
+**What is under it counts.** `longestGap` tries a pier every two metres. The longest stretch where none can stand is
+what the bridge has to clear at once. A pier never stands in a road, a railway or a path below, on any level. It is
+moved along the bridge first, then turned to stand along the road below, then made one column under a wide cap, then
+two columns outside everything with a beam across. If none of these fits, it is left out. The deck is made thin enough
+to leave 4.5 m over a road below.
+
+**Where decks meet.** A side has no parapet where another road's paving goes on at the same height. A ramp that lies on
+a bigger road's deck is not built there: that road holds it up. A ramp is made as the bigger deck it runs into (`joins`),
+or their undersides would not meet. The end of a road that is up in the air has a pier and not an abutment. An abutment
+that would stand in a road below is moved outward, up to 20 m.
+
+**The asphalt.** A deck is cut where its asphalt is (every 6 m, or 2 m on a short road), so the two never cross. A cut
+that a straight line says as well is dropped.
+
+**What is under a deck stays there.** Buildings, car parks and paths ask `beneath` in `scene.ts` for the ground. It
+answers with the level below a deck. A building there is made no higher than the bridge, or is left out if there is no
+room. A path is on a bridge only where it runs along it.
+
+**Solid.** `solidsNear` goes to the physics with the decks (`site.decksNear`): parapets, piers, walks and abutments.
+A parapet's solid stands upright on the road's side. One that leans is a ramp: cars went over it at 40 m/s.
+`bridges-drive.test.ts` drives a car into every kind of rail, and down an open lane.
+
+**Distance.** A road's bridge of 150 m or more is raised from as far off as it is big (`far-bridge:` units, 5 times its
+length, 2.5 km at most), before its road is laid. Each bridge has two meshes. The fine one (posts, joints, bearings) is seen up to 240 m. The other is
+seen as far as the bridge is big. One a quarter further off than that gives back its triangles and its
+solid, and is built again, one a frame, when it is in sight again. `piedmont.site.bridges.list()` and `.stats()` say what is built.
+
+**What they cost.** The whole frame, before and after, and the bridges' own meshes and triangles (2026-12-28, software
+GL, 960 x 540, median of three). The rest of the world moves a little between two runs, so a few per cent is noise.
+
+| View | Draw calls | Triangles | Bridge meshes | Bridge triangles |
+|---|---|---|---|---|
+| dc-beltway, US 1 interchange | 1794, now 1796 | 5.83 M, now 5.60 M | 267, now 48 | 225 k, now 223 k |
+| dc-beltway, Springfield | 2636, now 2468 | 8.46 M, now 8.16 M | 287, now 82 | 380 k, now 252 k |
+| annapolis-md, Severn bridge, from the road | 364, now 379 | 3.36 M, now 3.29 M | 2, now 6 | 27 k, now 19 k |
+| annapolis-md, West Street overpass | 653, now 772 | 4.17 M, now 4.34 M | 4, now 16 | 36 k, now 31 k |
+
+**By hand.** An area with `bridge`, `bridge_rail`, `bridge_pier`, `bridge_colour` or `bridge_span_m` sets all the bridges
+whose middle is in it. An item of the kind `bridge_type` in `structures.json` sets one. `sayOf` puts the two together.
+
+**A map without `bridges.json`** still gets its bridges, from `structures` and from each raised stretch with a road under
+it. It has none of railways or paths, and no walks. To add the file to a finished map:
+
+```sh
+python -m piedmont_bake bridges <slug|all>              # writes web/bridges.json and nothing else
+python -m piedmont_bake bridges all --out /tmp/look     # or into a directory of your own
+```
+
+**To look at one** without a graphics card: `node probes/bridges.mjs`, which takes pictures from a list of places and
+counts what the bridges cost.

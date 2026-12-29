@@ -189,10 +189,10 @@ export function describeTraffic(t: TrafficZone | undefined): string {
   if (!t) return 'no traffic set'
   const lo = clamp01(t.density)
   const hi = t.densityMax === undefined ? lo : clamp01(t.densityMax)
-  const cars = (d: number) => `${vehiclesPerKm(d).toFixed(0)} cars/km/lane`
+  const cars = (d: number) => `${vehiclesPerKm(d).toFixed(0)}`
   const base = hi > lo
-    ? `${levelOf(lo).label} to ${levelOf(hi).label} — ${cars(lo)} to ${cars(hi)}, rolled when the level loads`
-    : `${levelOf(lo).label}, always — ${cars(lo)}`
+    ? `${levelOf(lo).label} to ${levelOf(hi).label.toLowerCase()}: ${cars(lo)} to ${cars(hi)} cars a kilometre in each lane, chosen when the world starts`
+    : `${levelOf(lo).label}: ${cars(lo)} cars a kilometre in each lane`
   const bits = [base]
   if (t.obeyRate !== undefined) bits.push(`${Math.round(clamp01(t.obeyRate) * 100)}% stop for a red`)
   if (t.speedFactor !== undefined) bits.push(`${t.speedFactor.toFixed(2)}× the limit`)

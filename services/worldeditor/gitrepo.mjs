@@ -35,16 +35,29 @@ export const AUTHORED = [
   'programs/',
   'places/',
   'assets/',
+  'logos/',
   'sites/*/tuning.json',
   'sites/*/presets.json',
   'sites/*/placements.json',
   'sites/*/adjustments.json',
   'sites/*/structures.json',
   'sites/*/dead_ends.json',
+  'sites/*/zones.json',
+  'sites/*/courses.json',
+  'sites/*/stunts.json',
+  'sites/*/points.json',
+  'sites/*/fixtures.json',
+  'sites/*/surfaces.json',
+  'sites/*/people.json',
+  'sites/*/pickups.json',
+  'sites/*/vehicles.json',
 ]
 
+/** Keys and tokens kept on the volume. Committing one is publishing it. */
+export const SECRET = ['.git-credentials', '.git-ssh-key', '.gitcreds', '.logo-dev-key', '.platform-credential', 'agent/', 'settings.json', '/auth/', 'service-key']
+
 /** Never, under any setting: re-fetchable downloads and things with no meaning off this machine. */
-export const NEVER = ['cache/', 'runs/', '*.log', '.git-credentials', '.gitcreds', 'node_modules/', '.DS_Store']
+export const NEVER = ['cache/', 'runs/', '*.log', ...SECRET, 'node_modules/', '.DS_Store']
 
 /**
  * Extensions that go to LFS when they are present.
@@ -176,12 +189,7 @@ export function gitignore({ bakes = false } = {}) {
       '# LFS is here for — and expect the push to take a while.',
       'sites/**',
       '!sites/*/',
-      '!sites/*/tuning.json',
-      '!sites/*/presets.json',
-      '!sites/*/placements.json',
-      '!sites/*/adjustments.json',
-      '!sites/*/structures.json',
-      '!sites/*/dead_ends.json',
+      ...AUTHORED.filter((p) => p.startsWith('sites/')).map((p) => `!${p}`),
       'splats/**',
     )
   }
@@ -301,6 +309,7 @@ export class GitRepo {
       await writeFile(this.keyFile, '', { mode: 0o600 })
       await chmod(this.keyFile, 0o600)
       await writeFile(this.keyFile, secret.endsWith('\n') ? secret : `${secret}\n`, { mode: 0o600 })
+      await rm(this.credFile, { force: true }) // one kind at a time, or the panel names the wrong one
       return { set: true, kind: 'ssh-key' }
     }
     if (!host || !/^[\w.-]+(:\d+)?$/.test(host)) throw bad('give it a host, like github.com')
@@ -312,6 +321,7 @@ export class GitRepo {
     await writeFile(this.credFile, '', { mode: 0o600 })
     await chmod(this.credFile, 0o600)
     await writeFile(this.credFile, `https://${encodeURIComponent(username)}:${encodeURIComponent(secret)}@${host}\n`, { mode: 0o600 })
+    await rm(this.keyFile, { force: true })
     return { set: true, kind: 'https-token', host, username }
   }
 
@@ -352,10 +362,27 @@ export class GitRepo {
     return { ...(await this.status()), scan: found }
   }
 
+  /**
+   * Bring an older repository's ignore file up to date, and stop tracking any key it already took.
+   *
+   * The ignore file is written once, at init, and a person may have added to it: lines this version
+   * knows and that one does not are added at the end, and nothing is taken out. A key that was
+   * committed before stays in the history; it has to be changed where it came from.
+   */
+  async #guard() {
+    const file = path.join(this.root, '.gitignore')
+    const text = await readFile(file, 'utf8').catch(() => '')
+    const have = new Set(text.split('\n').map((l) => l.trim()))
+    const want = gitignore({ bakes: !have.has('sites/**') }).split('\n').filter((l) => l && !l.startsWith('#') && !have.has(l))
+    if (want.length) await writeFile(file, `${text.replace(/\n*$/, '\n')}\n${want.join('\n')}\n`)
+    await this.git(['rm', '-r', '--cached', '--quiet', '--ignore-unmatch', '--', ...SECRET.map((p) => p.replace(/^\//, ''))])
+  }
+
   /** Stage everything the ignore file allows and commit it. `null` when there was nothing to do. */
   async commit(message) {
     if (!this.isRepo) throw bad('this volume is not a repository yet')
     if (!message || !String(message).trim()) throw bad('give the commit a message')
+    await this.#guard()
     await this.git(['add', '-A'])
     const staged = (await this.git(['diff', '--cached', '--name-only'])).stdout.trim()
     if (!staged) return null
@@ -389,7 +416,20 @@ export class GitRepo {
 
   async pull() {
     if (!this.isRepo) throw bad('this volume is not a repository yet')
-    const { stdout, stderr } = await this.git(['pull', '--ff-only'], { timeoutMs: 30 * 60_000 })
+    await this.git(['fetch'], { timeoutMs: 30 * 60_000 })
+    // git writes over an ignored file without a word, so whoever can push there could send this editor
+    // a list of users of their own (or something else in the folder's place, hence no slash at the end)
+    const sent = (await this.git(['ls-tree', '-r', '--name-only', '@{u}', '--', ...SECRET.map((p) => p.replace(/^\/|\/$/g, ''))])).stdout.trim()
+    // and a link to that folder, or out of the volume, would be served as if it were a file of a world
+    const links = async (ref) => (await this.git(['ls-tree', '-r', ref])).stdout.split('\n').filter((l) => l.startsWith('120000 '))
+    const linked = await links('@{u}')
+    if (linked.length) {
+      const mine = new Set(await links('HEAD').catch(() => []))
+      const strange = linked.filter((l) => !mine.has(l)).map((l) => l.split('\t')[1])
+      if (strange.length) throw bad(`the remote holds links to other files, which this editor does not follow, so nothing was pulled: ${strange.slice(0, 5).join(', ')}`, 409)
+    }
+    if (sent) throw bad(`the remote holds files that only this editor may write, so nothing was pulled: ${sent.split('\n').slice(0, 5).join(', ')}`, 409)
+    const { stdout, stderr } = await this.git(['merge', '--ff-only', '@{u}'], { timeoutMs: 30 * 60_000 })
     return { output: `${stdout}${stderr}`.trim().slice(0, 4000) }
   }
 }

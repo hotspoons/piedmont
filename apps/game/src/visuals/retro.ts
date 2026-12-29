@@ -33,8 +33,10 @@
 // it.
 
 import * as THREE from 'three'
+import { lightGrid } from './lightgrid'
 import * as T from '../tuning'
-import { SPLAT_MASK_PARS, splatMaskUniforms } from './splatmask'
+import { injectPaintWear } from './paintwear'
+import { chainCompile } from './shading'
 
 /** One lamp: where it is, where it points, in world space. */
 interface Lamp {
@@ -55,64 +57,14 @@ export interface RetroUniforms {
   uLampDir: { value: THREE.Vector3[] }
   uLampOn: { value: number }
   uLampRange: { value: number }
+  /** the beams as real lights, for shaders of their own; 0 when they come by way of the light grid */
+  uLampCd: { value: number }
   uCosOuter: { value: number }
   uCosInner: { value: number }
   [k: string]: { value: unknown }
 }
 
 export const LAMPS = 2
-
-/**
- * The analytic lamp flood: a fixed pool of lamps that standard materials light themselves with.
- *
- * Separate from the two-lamp retro set above on purpose. That set is the hero HEADLAMPS and it is
- * read by the grass, the tree cards and the road paint, which loop two lamps on every fragment.
- * The flood is fatter — hero head and tail, traffic head and tail, up to FLOOD_LAMPS of them — but
- * only standard materials evaluate it, and only the nearest lamps make the cut. One pool, filled
- * once a frame (main.ts), consumed by every material `injectFloodLamp` has touched.
- */
-export const FLOOD_LAMPS = 8
-
-export const FLOOD_PARS = /* glsl */ `
-  uniform int uFloodCount;
-  uniform vec3 uFloodPos[${FLOOD_LAMPS}];
-  uniform vec3 uFloodDir[${FLOOD_LAMPS}];
-  uniform vec3 uFloodCol[${FLOOD_LAMPS}];
-  uniform float uFloodRange[${FLOOD_LAMPS}];
-  uniform float uFloodCosOuter[${FLOOD_LAMPS}];
-  uniform float uFloodCosInner[${FLOOD_LAMPS}];
-  uniform float uFloodGain;
-
-  /** the beam's share at this point: cone x falloff, 0..1, per flood lamp */
-  float floodReach(vec3 worldPos, int k, out vec3 dir) {
-    vec3 d = worldPos - uFloodPos[k];
-    float dist = length(d);
-    dir = d / max(dist, 1e-4);
-    float range = uFloodRange[k];
-    if (dist > range) return 0.0;
-    float cone = smoothstep(uFloodCosOuter[k], uFloodCosInner[k], dot(dir, normalize(uFloodDir[k])));
-    float fall = 1.0 - smoothstep(range * 0.35, range, dist);
-    return cone * fall;
-  }
-
-  /**
-   * Diffuse light on a standard surface from the flood pool. Half-Lambert, like the lampDiffuse it
-   * mirrors, so a fake beam washes a wall rather than cutting a hard terminator across it. The pool
-   * is capped, so the loop stops at the count the frame actually filled.
-   */
-  vec3 floodDiffuse(vec3 worldPos, vec3 nrm) {
-    if (uFloodGain <= 0.0 || uFloodCount <= 0) return vec3(0.0);
-    vec3 sum = vec3(0.0);
-    for (int k = 0; k < ${FLOOD_LAMPS}; k++) {
-      if (k >= uFloodCount) break;
-      vec3 dir;
-      float reach = floodReach(worldPos, k, dir);
-      if (reach <= 0.0) continue;
-      sum += uFloodCol[k] * (reach * (dot(nrm, -dir) * 0.5 + 0.5));
-    }
-    return sum * uFloodGain;
-  }
-`
 
 export function retroUniforms(): RetroUniforms {
   return {
@@ -122,6 +74,7 @@ export function retroUniforms(): RetroUniforms {
     uLampDir: { value: Array.from({ length: LAMPS }, () => new THREE.Vector3(1, 0, 0)) },
     uLampOn: { value: 0 },
     uLampRange: { value: 70 },
+    uLampCd: { value: 0 },
     uCosOuter: { value: Math.cos(0.7) },
     uCosInner: { value: Math.cos(0.2) },
   }
@@ -143,6 +96,7 @@ export const LAMP_PARS = /* glsl */ `
   uniform vec3 uLampDir[${LAMPS}];
   uniform float uLampOn;
   uniform float uLampRange;
+  uniform float uLampCd;
   uniform float uCosOuter;
   uniform float uCosInner;
 
@@ -163,21 +117,24 @@ export const LAMP_PARS = /* glsl */ `
    * Ordinary diffuse light from the headlamps, for a surface that is NOT retroreflective.
    *
    * This is what grass and the tree cards want: they are lit by the beam like anything else, they
-   * just had no way to know it. Lambert against the lamp direction, warm, and gated on uLampOn so
-   * it costs nothing by day.
+   * just had no way to know it. Only for beams that are three's own spots (HERO_HEADLIGHTS_MODE 1):
+   * by default they are in the light grid, and gridDiffuse brings them. Taking both lit the verge
+   * twice, the second time with no distance in it, and the grass glowed (Rich, 2026-12-26).
    */
   vec3 lampDiffuse(vec3 worldPos, vec3 nrm, float gain) {
-    if (uLampOn <= 0.0 || gain <= 0.0) return vec3(0.0);
+    if (uLampOn <= 0.0 || uLampCd <= 0.0) return vec3(0.0);
     float sum = 0.0;
     for (int k = 0; k < ${LAMPS}; k++) {
       vec3 dir;
       float reach = lampReach(worldPos, k, dir);
       if (reach <= 0.0) continue;
+      // off with distance as the spot itself is (car.ts, decay 1.4)
+      reach *= pow(max(distance(worldPos, uLampPos[k]), 1.0), -1.4);
       // half-Lambert: a blade of grass is thin and translucent, and a hard terminator on one
       // looks like a cardboard cutout
       sum += reach * (dot(nrm, -dir) * 0.5 + 0.5);
     }
-    return vec3(1.0, 0.96, 0.87) * (min(sum, 1.6) * gain * uLampOn);
+    return vec3(1.0, 0.96, 0.87) * (sum * uLampCd * gain * uLampOn / 3.14159265);
   }
 `
 
@@ -197,7 +154,7 @@ export const RETRO_PARS = /* glsl */ `
    */
   float retroAt(vec3 worldPos, vec3 nrm, float facing) {
     if (uLampOn <= 0.0 || uRetro <= 0.0) return 0.0;
-    float sum = 0.0;
+    float sum = 0.0, away = 1e4;
     for (int k = 0; k < ${LAMPS}; k++) {
       vec3 dir;
       float reach = lampReach(worldPos, k, dir);
@@ -206,8 +163,11 @@ export const RETRO_PARS = /* glsl */ `
       // mix(1.0, dot(NaN), 0.0) is NaN because GLSL multiplies before it adds
       float ang = facing > 0.0 ? mix(1.0, max(dot(nrm, -dir), 0.0), facing) : 1.0;
       sum += reach * ang;
+      away = min(away, distance(worldPos, uLampPos[k]));
     }
-    return min(sum, 1.4) * uRetro * uLampOn;
+    // far off a sign or a line is a pixel or two wide: several times brighter than white there, it flickers as you
+    // drive, and the glow round it flickers with it. White is enough to read it by
+    return min(sum, 1.4) * min(uRetro, mix(8.0, 1.1, smoothstep(12.0, 70.0, away))) * uLampOn;
   }
 `
 
@@ -218,71 +178,17 @@ export const RETRO_PARS = /* glsl */ `
  * marking geometry is one mesh whose colours (white edge line, yellow centre) live in the
  * attribute — see props.ts.
  */
-export function paintMaterial(u: RetroUniforms, opts: { vertexColors?: boolean; color?: number } = {}): THREE.ShaderMaterial {
-  const m = new THREE.ShaderMaterial({
-    uniforms: THREE.UniformsUtils.merge([
-      THREE.UniformsLib.fog,
-      // NOT merged: merge() clones, and these must stay shared by reference so one update per
-      // frame reaches every material. They are assigned over the top afterwards.
-      {},
-    ]),
-    defines: opts.vertexColors ? { USE_PAINT_VCOL: '' } : {},
-    vertexShader: /* glsl */ `
-      #include <common>
-      #include <fog_pars_vertex>
-      #include <logdepthbuf_pars_vertex>
-      #ifdef USE_PAINT_VCOL
-        attribute vec3 color;
-      #endif
-      varying vec3 vCol;
-      varying vec3 vWorld;
-      varying vec3 vNrm;
-      void main() {
-        #ifdef USE_PAINT_VCOL
-          vCol = color;
-        #else
-          vCol = vec3(1.0);
-        #endif
-        vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWorld = wp.xyz;
-        vNrm = normalize(mat3(modelMatrix) * normal);
-        vec4 mvPosition = viewMatrix * wp;
-        gl_Position = projectionMatrix * mvPosition;
-        #include <logdepthbuf_vertex>
-        #include <fog_vertex>
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      #include <common>
-      #include <fog_pars_fragment>
-      #include <logdepthbuf_pars_fragment>
-      ${RETRO_PARS}
-      ${SPLAT_MASK_PARS}
-      uniform vec3 uBase;
-      varying vec3 vCol;
-      varying vec3 vWorld;
-      varying vec3 vNrm;
-      void main() {
-        splatDissolve(vWorld);
-        #include <logdepthbuf_fragment>
-        vec3 base = uBase * vCol;
-        // the ambient half goes to almost nothing at night; the retro half is all yours
-        vec3 lit = base * (uNight * uTint) + base * retroAt(vWorld, normalize(vNrm), uRetroFacing);
-        gl_FragColor = vec4(lit, 1.0);
-        #include <fog_fragment>
-        #include <colorspace_fragment>
-      }
-    `,
-    side: THREE.DoubleSide,
-    fog: true,
+export function paintMaterial(u: RetroUniforms, opts: { vertexColors?: boolean; color?: number } = {}): THREE.MeshStandardMaterial {
+  // A STANDARD material since the street pass: the paint takes the sun's cascades, the sky, the lamp
+  // grid and the wet from the same chunks as the asphalt under it. The beads (the retro term) go on top, exactly as a sign's sheeting does.
+  const m = new THREE.MeshStandardMaterial({
+    color: opts.vertexColors ? 0xffffff : new THREE.Color(opts.color ?? 0xffffff).multiplyScalar(0.66),
+    vertexColors: !!opts.vertexColors, roughness: 0.62, metalness: 0, side: THREE.DoubleSide, forceSinglePass: true,
+    transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   })
-  // share the rig's uniforms by reference, and give this material its own gain
-  Object.assign(m.uniforms, u, splatMaskUniforms(), {
-    uBase: { value: new THREE.Color(opts.color ?? 0xffffff) },
-    uRetro: { value: 0 },
-    uRetroFacing: { value: 0 },
-  })
+  makeRetroreflective(m, u, 0)
   m.userData.retroKind = 'paint'
+  chainCompile(m, injectPaintWear, 'paint-wear')
   return m
 }
 
@@ -376,13 +282,14 @@ export class Retro {
   tick(): void {
     const u = this.uniforms
     u.uLampRange.value = T.HEADLIGHT_RANGE
+    u.uLampCd.value = Math.round(T.HERO_HEADLIGHTS_MODE) === 1 ? 140 * T.HEADLIGHT : 0
     // the retro cone is the beam's own angle, widened: the edge of the light is where a real
     // sign starts to answer, and Rich asked for exactly that
     const outer = Math.min(1.45, T.HEADLIGHT_ANGLE * T.RETRO_SPREAD)
     u.uCosOuter.value = Math.cos(outer)
     u.uCosInner.value = Math.cos(outer * 0.35)
     for (const { mat, kind } of this.mats) {
-      const own = (kind === 'sign' ? mat.userData.retroOwn : (mat as THREE.ShaderMaterial).uniforms) as Record<string, { value: number }> | undefined
+      const own = (mat.userData.retroOwn ?? (mat as THREE.ShaderMaterial).uniforms) as Record<string, { value: number }> | undefined
       if (!own?.uRetro) continue
       own.uRetro.value = kind === 'paint' ? T.RETRO_MARKINGS : T.RETRO_SIGNS
     }
@@ -400,23 +307,10 @@ export class Retro {
 export const retro = new Retro()
 
 /**
- * The flood pool, filled once a frame (main.ts) and read by every material on the fast path.
- *
- * A fixed pool rather than a light per car: the shader loop is a compile-time constant, so lamps
- * can come and go without a single recompile, and a jam costs the same as an empty road. The
- * callers fill it nearest-first and it silently drops the overflow.
+ * The cars' beams, on their way into the light grid (visuals/lightgrid.ts). There used to be a pool
+ * of eight here with a shader loop of its own; the grid has room for all of them.
  */
 export class FloodLamps {
-  readonly uniforms = {
-    uFloodCount: { value: 0 },
-    uFloodPos: { value: Array.from({ length: FLOOD_LAMPS }, () => new THREE.Vector3()) },
-    uFloodDir: { value: Array.from({ length: FLOOD_LAMPS }, () => new THREE.Vector3(1, 0, 0)) },
-    uFloodCol: { value: Array.from({ length: FLOOD_LAMPS }, () => new THREE.Color(0, 0, 0)) },
-    uFloodRange: { value: new Float32Array(FLOOD_LAMPS).fill(1) },
-    uFloodCosOuter: { value: new Float32Array(FLOOD_LAMPS).fill(0.9) },
-    uFloodCosInner: { value: new Float32Array(FLOOD_LAMPS).fill(0.99) },
-    uFloodGain: { value: 1 },
-  }
   private n = 0
 
   /** start a frame's fill */
@@ -429,14 +323,13 @@ export class FloodLamps {
    * beam's own half-angle, so a wide tail wash and a narrow headlight cone coexist in one pool.
    */
   add(pos: THREE.Vector3, dir: THREE.Vector3, r: number, g: number, b: number, range: number, angle: number): void {
-    if (this.n >= FLOOD_LAMPS) return
-    const k = this.n++
-    this.uniforms.uFloodPos.value[k].copy(pos)
-    this.uniforms.uFloodDir.value[k].copy(dir)
-    this.uniforms.uFloodCol.value[k].setRGB(r, g, b)
-    this.uniforms.uFloodRange.value[k] = range
-    this.uniforms.uFloodCosOuter.value[k] = Math.cos(angle)
-    this.uniforms.uFloodCosInner.value[k] = Math.cos(angle * 0.35)
+    this.n++
+    // a beam in the light grid (lightgrid.ts), falling off as light does. FAKE_LAMPS is its strength;
+    // 1200 puts a dipped beam's pool about as bright on the road ahead as the old flat one was
+    // A tail lamp is there to be seen, not to see by: a tenth of a headlamp's light and less, thrown wide.
+    // Given a headlamp's strength it floodlit the road behind every car
+    const k = T.FAKE_LAMPS * (g < r * 0.5 ? 220 : 1200)
+    lightGrid.add(pos.x, pos.y, pos.z, r * k, g * k, b * k, range, { x: dir.x * 0.9994, y: -0.035, z: dir.z * 0.9994 }, Math.cos(angle * 0.35), Math.cos(angle))
   }
 
   /** how many lamps this frame's fill actually placed */
@@ -444,44 +337,6 @@ export class FloodLamps {
     return this.n
   }
 
-  /** close the frame: publish the count and the knob. The cones are per lamp (see add). */
-  end(): void {
-    this.uniforms.uFloodCount.value = this.n
-    this.uniforms.uFloodGain.value = T.FAKE_LAMPS
-  }
 }
 
 export const flood = new FloodLamps()
-
-/**
- * Put a standard material on the analytic flood path.
- *
- * Three's forward renderer runs its whole PBR spot loop, per fragment, over every lit standard
- * material for every visible spot. That is fine when a couple of beams are on; it is what a jam of
- * cars, or the FAKE fallback, cannot afford. This hands the material the shared flood pool and adds
- * a couple of ALU after the opaque pass instead.
- *
- * The material needs nothing special: world position and normal are rebuilt from `vViewPosition`,
- * exactly as the wet streak already does. Safe to chain onto a material that has already had its
- * shader rewritten (it hangs the declarations on `#include <common>` and appends at opaque, and
- * skips itself if the material already carries the term).
- */
-export function injectFloodLamp(shader: { fragmentShader: string; uniforms: Record<string, { value: unknown }> }): void {
-  if (shader.fragmentShader.includes('uniform float uFloodGain')) return
-  for (const [k, v] of Object.entries(flood.uniforms)) shader.uniforms[k] = v
-  if (!shader.fragmentShader.includes('uniform vec3 uFloodPos')) {
-    shader.fragmentShader = shader.fragmentShader.includes('#include <common>')
-      ? shader.fragmentShader.replace('#include <common>', `#include <common>\n${FLOOD_PARS}`)
-      : `${FLOOD_PARS}\n${shader.fragmentShader}`
-  }
-  shader.fragmentShader = shader.fragmentShader.replace(
-    '#include <opaque_fragment>',
-    `#include <opaque_fragment>
-    {
-      mat4 floodInv = inverse(viewMatrix);
-      vec3 floodWp = (floodInv * vec4(-vViewPosition, 1.0)).xyz;
-      vec3 floodN = normalize((floodInv * vec4(normal, 0.0)).xyz);
-      gl_FragColor.rgb += diffuseColor.rgb * floodDiffuse(floodWp, floodN);
-    }`,
-  )
-}

@@ -13,15 +13,28 @@ import type { Line2 } from 'three/addons/lines/Line2.js'
 import { frameNotice, guardFrame } from '../store/frameguard'
 import type { FrameVerdict } from '../store/framecheck'
 import { labelAt } from '../view/labels'
-import { areaOf, frameOf, inside, loadAdjustments, nextId, saveAdjustments, CROP_FIELDS, NEUTRAL, PICKERS, SLIDERS, type Adjust, type Adjustments, type Area } from '../store/schema'
+import { areaOf, frameOf, inside, loadAdjustments, nextId, saveAdjustments, CROP_FIELDS, NEUTRAL, PICKERS, SLIDERS, type Adjust, type AdjustGroup, type Adjustments, type Area } from '../store/schema'
 import type { Site } from '../../world/scene'
 import { bearingOf, nearestStation, normDeg } from './roadband'
-import { dragChip, el, paneTabs, slider } from './ui'
+import { bodyOf, button, css, doing, dragChip, el, group, nameField, nothingYet, numberField, paneTabs, select, slider, thingActions, thingList } from './ui'
 
 const COLOR = { idle: 0x5c93c4, edited: 0xffdc00, selected: 0x2ee6c0, draw: 0xff8a2b }
 const MIN_VERTS = 3
 
 const isNeutral = (a: Adjust) => (Object.keys(NEUTRAL) as (keyof Adjust)[]).every((k) => a[k] === NEUTRAL[k])
+
+const SQUARES = [{ id: 'square-small', m: 30, note: 'One house' }, { id: 'square', m: 80, note: 'A clearing' }, { id: 'square-large', m: 200, note: 'A wood' }]
+
+/** A polygon's size in words a person uses: a garden in square metres, a field in hectares. */
+export function sizeOf(o: { polygon: [number, number][] }): string {
+  const m2 = Math.abs(areaOf(o.polygon))
+  return m2 < 10_000 ? `${Math.round(m2).toLocaleString()} m²` : `${(m2 / 10_000).toFixed(1)} ha`
+}
+
+const changesOf = (a: Adjust) => {
+  const n = (Object.keys(NEUTRAL) as (keyof Adjust)[]).filter((k) => k !== 'row_heading_deg' && k !== 'row_spacing_m' && a[k] !== NEUTRAL[k]).length
+  return n ? `${n} change${n === 1 ? '' : 's'}` : 'nothing changed'
+}
 
 export class AreaMode {
   group = new THREE.Group()
@@ -36,6 +49,10 @@ export class AreaMode {
   private meshes = new Map<string, { fill: THREE.Mesh; outline: Line2 }>()
   private handles = new THREE.Group()
   private draw: [number, number][] | null = null
+  /** the area whose outline is being drawn again, rather than a new one */
+  private redrawing: string | null = null
+  /** a square in hand, waiting for the click that says where */
+  armed: string | null = null
   private drawGroup = new THREE.Group()
   private grabbed = -1
   /** what the roads say about this file's frame — see store/framecheck.ts */
@@ -46,18 +63,39 @@ export class AreaMode {
   constructor(onChange: (structural?: boolean) => void) {
     this.group.name = 'areas'
     this.group.add(this.handles, this.drawGroup)
-    this.onChange = onChange
+    // the bridges in an area are built again as it changes, a moment after the last change
+    this.onChange = (structural) => { this.tellBridges(); onChange(structural) }
+  }
+
+  private told = 0
+  private lastTold = ''
+  private tellBridges() {
+    clearTimeout(this.told)
+    this.told = window.setTimeout(() => {
+      const say = this.doc.areas.map((a) => [a.polygon, a.adjust.bridge, a.adjust.bridge_rail, a.adjust.bridge_pier, a.adjust.bridge_colour, a.adjust.bridge_span_m]), now = JSON.stringify(say)
+      if (now === this.lastTold) return
+      this.lastTold = now
+      this.site?.bridges?.tell({ areas: this.doc.areas.map((a) => ({ ...a, polygon: [...a.polygon], adjust: { ...a.adjust } })) })
+    }, 350)
   }
 
   async load(slug: string, h: HeightAt, site: Site | null = null) {
     this.slug = slug
     this.h = h
     this.site = site
-    this.doc = await loadAdjustments(slug)
-    this.frame = site ? guardFrame(this.doc, site, { polygons: this.doc.areas.map((a) => ({ id: a.id, ring: a.polygon })), points: [] }, 'areas') : null
-    this.dirty = false
+    this.doc = { version: 1, areas: [] } // never the last world's, whatever happens to the read
     this.selected = null
-    this.draw = null
+    this.restore(await loadAdjustments(slug))
+    this.dirty = false
+  }
+
+  /** Show this document instead: what was read, or a step undone. */
+  restore(doc: Adjustments) {
+    this.doc = doc
+    this.frame = this.site ? guardFrame(doc, this.site, { polygons: doc.areas.map((a) => ({ id: a.id, ring: a.polygon })), points: [] }, 'areas') : null
+    if (!doc.areas.some((a) => a.id === this.selected)) this.selected = null
+    this.draw = this.redrawing = this.armed = null
+    this.refreshDraw()
     this.rebuild()
   }
 
@@ -161,29 +199,59 @@ export class AreaMode {
   }
 
   // --- editing -------------------------------------------------------------------------------
-  startDraw() {
-    this.draw = []
+  /** Draw a new outline, or the outline of an area that is there again. */
+  startDraw(again: string | null = null) {
+    this.armed = null
     this.select(null)
+    this.draw = []
+    this.redrawing = again
     this.refreshDraw()
     this.onChange()
   }
 
   cancelDraw() {
-    this.draw = null
+    const again = this.redrawing
+    this.draw = this.redrawing = null
+    this.refreshDraw()
+    if (again) this.select(again)
+    else this.onChange()
+  }
+
+  /** Take back the last corner. */
+  private unpoint() {
+    this.draw?.pop()
     this.refreshDraw()
     this.onChange()
   }
 
   closeDraw() {
     if (!this.draw || this.draw.length < MIN_VERTS) return this.cancelDraw()
-    const id = nextId('a', this.doc.areas.map((a) => a.id))
-    const area: Area = { id, name: 'new area', polygon: this.draw, adjust: { ...NEUTRAL } }
-    this.doc.areas.push(area)
-    this.draw = null
-    this.dirty = true
+    const polygon = this.draw
+    const old = this.doc.areas.find((a) => a.id === this.redrawing)
+    this.draw = this.redrawing = null
     this.refreshDraw()
+    if (old) {
+      old.polygon = polygon
+      this.dirty = true
+      this.remesh(old.id)
+      return this.select(old.id)
+    }
+    this.add(polygon)
+  }
+
+  private add(polygon: [number, number][]) {
+    const id = nextId('a', this.doc.areas.map((a) => a.id))
+    const area: Area = { id, name: `Area ${this.doc.areas.length + 1}`, polygon, adjust: { ...NEUTRAL } }
+    this.doc.areas.push(area)
+    this.dirty = true
     this.addMesh(area)
     this.select(id)
+  }
+
+  /** Take a square in hand; the next click on the ground puts it down. */
+  arm(square: string | null) {
+    this.armed = square
+    this.onChange()
   }
 
   select(id: string | null) {
@@ -252,10 +320,14 @@ export class AreaMode {
 
   /** Is this tool in the middle of something? Then the click is its own. */
   get busy(): boolean {
-    return !!this.draw
+    return !!this.draw || !!this.armed
   }
 
   click(pt: { x: number; y: number } | null) {
+    if (this.armed) {
+      if (pt) this.dropAt(pt, this.armed)
+      return
+    }
     if (this.draw) {
       if (!pt) return
       // clicking the first vertex again closes the ring, like every polygon tool ever
@@ -299,163 +371,124 @@ export class AreaMode {
   }
 
   key(e: KeyboardEvent): boolean {
-    if (e.key === 'Escape' && this.draw) {
-      this.cancelDraw()
+    const del = e.key === 'Delete' || e.key === 'Backspace'
+    if (this.draw) {
+      if (e.key === 'Escape') this.cancelDraw()
+      else if (e.key === 'Enter') this.closeDraw()
+      else if (del) this.unpoint()
+      else return false
       return true
     }
-    if (e.key === 'Enter' && this.draw) {
-      this.closeDraw()
-      return true
-    }
-    if ((e.key === 'Delete' || e.key === 'Backspace') && this.selected) {
-      this.remove(this.selected)
-      return true
-    }
+    if (e.key === 'Escape' && this.armed) { this.arm(null); return true }
+    if (e.key === 'Escape' && this.selected) { this.select(null); return true }
+    if (del && this.selected) { this.remove(this.selected); return true }
     return false
   }
 
   async save(): Promise<string> {
     // stamp the frame we authored in, so the next frame change is loud rather than silent
     if (this.site) this.doc.frame = frameOf(this.site.manifest)
-    const bytes = await saveAdjustments(this.slug, this.doc)
+    await saveAdjustments(this.slug, this.doc)
     this.dirty = false
     this.onChange()
-    return `saved ${this.doc.areas.length} areas (${bytes} bytes) to ${this.slug}/adjustments.json`
+    return `${this.doc.areas.length} area${this.doc.areas.length === 1 ? '' : 's'}`
   }
 
   // --- panel ------------------------------------------------------------------------------------
   panel(root: HTMLElement, go: (a: Area) => void) {
     root.replaceChildren()
-    paneTabs(root, [{ id: 'draw', label: 'Draw' }, { id: 'placed', label: `Areas (${this.doc.areas.length})` }], this.panelTab, (id) => {
+    const notice = frameNotice(this.frame, () => this.moveIntoFrame())
+    if (notice) root.append(notice)
+    if (this.draw) {
+      const n = this.draw.length
+      root.append(doing(n < MIN_VERTS ? `Click the ground to mark the corners. ${n} so far, 3 needed.` : `${n} corners. Click the first one again to finish.`,
+        button({ label: 'Finish', variant: 'primary', key: 'Enter', small: true, disabled: n < MIN_VERTS, onClick: () => this.closeDraw() }),
+        button({ label: 'Cancel', key: 'Esc', small: true, onClick: () => this.cancelDraw() })))
+    } else if (this.armed) root.append(doing('Click the ground to put the square there.', button({ label: 'Cancel', key: 'Esc', small: true, onClick: () => this.arm(null) })))
+    paneTabs(root, [{ id: 'draw', label: 'Add' }, { id: 'placed', label: `Areas (${this.doc.areas.length})` }], this.panelTab, (id) => {
       this.panelTab = id as 'draw' | 'placed'
       this.onChange()
     })
-    if (this.panelTab === 'draw') {
-      this.drawTab(root)
-      return
-    }
-    this.placedTab(root, go)
+    if (this.panelTab === 'draw') this.drawTab(root)
+    else this.placedTab(root, go)
   }
 
   panelTab: 'draw' | 'placed' = 'draw'
 
-  /** A square dropped from the palette: an area of that size centred where it landed, neutral until tuned. */
+  /** A square of that size, dropped or clicked onto the ground. */
   dropAt(pt: { x: number; y: number }, what: string): boolean {
-    const size = what === 'square-large' ? 200 : what === 'square-small' ? 30 : 80
+    const size = SQUARES.find((q) => q.id === what)?.m ?? 80
     const h = size / 2
-    const polygon: [number, number][] = [[pt.x - h, pt.y - h], [pt.x + h, pt.y - h], [pt.x + h, pt.y + h], [pt.x - h, pt.y + h]].map(([x, y]) => [+x.toFixed(1), +y.toFixed(1)] as [number, number])
-    const id = nextId('a', this.doc.areas.map((a) => a.id))
-    const area: Area = { id, name: 'new area', polygon, adjust: { ...NEUTRAL } }
-    this.doc.areas.push(area)
-    this.dirty = true
-    this.addMesh(area)
-    this.select(id)
+    this.armed = null
+    this.add([[pt.x - h, pt.y - h], [pt.x + h, pt.y - h], [pt.x + h, pt.y + h], [pt.x - h, pt.y + h]].map(([x, y]) => [+x.toFixed(1), +y.toFixed(1)] as [number, number]))
     return true
   }
 
   private drawTab(root: HTMLElement) {
-    const notice = frameNotice('adjustments.json', this.frame, () => this.moveIntoFrame())
-    if (notice) root.append(notice)
-    root.append(el('p', 'dim', this.draw
-      ? `drawing… ${this.draw.length} pts — Enter closes it, Esc cancels`
-      : 'drag a square onto the world, or draw the outline by hand (N); tune what it adjusts once it is placed'))
+    root.append(el('p', 'panel-hint', 'Change the trees, grass, ground or road inside one part of the world. Mark the part first; what to change comes after.'))
+    root.append(button({ label: 'Draw an outline', icon: 'pencil-square', variant: this.draw ? 'default' : 'primary', key: 'N', disabled: !!this.draw, onClick: () => this.startDraw() }))
+    const g = group('Or start with a square', { note: 'Drag one onto the ground, or click it and then the ground.' })
     const palette = el('div', 'palette')
-    for (const [id, label, note] of [['square-small', 'small square', '30 m — one house'], ['square', 'square', '80 m — a clearing'], ['square-large', 'large square', '200 m — a wood']] as const) {
-      palette.append(dragChip({ mode: 'areas', id, label, note, onClick: () => { this.startDraw() } }))
-    }
-    root.append(palette)
-    const tools = el('div', 'row')
-    const drawBtn = el('button')
-    drawBtn.textContent = this.draw ? `drawing… ${this.draw.length} pts (Enter close, Esc cancel)` : 'draw an area (N)'
-    drawBtn.onclick = () => (this.draw ? this.closeDraw() : this.startDraw())
-    tools.append(drawBtn)
-    root.append(tools)
+    for (const q of SQUARES) palette.append(dragChip({ mode: 'areas', id: q.id, label: `${q.m} m`, note: q.note, on: this.armed === q.id, onClick: () => this.arm(this.armed === q.id ? null : q.id) }))
+    bodyOf(g).append(palette)
+    root.append(g)
   }
 
   private placedTab(root: HTMLElement, go: (a: Area) => void) {
-    const list = el('div', 'list')
-    for (const a of this.doc.areas) {
-      const row = el('div', `item${a.id === this.selected ? ' sel' : ''}${isNeutral(a.adjust) ? '' : ' edited'}`)
-      row.append(el('span', 'tag', a.source ?? 'drawn'), el('span', 'nm', a.name), el('span', 'mono', `${(areaOf(a.polygon) / 1e4).toFixed(2)} ha`))
-      row.onclick = () => this.select(a.id)
-      row.ondblclick = () => go(a)
-      list.append(row)
+    if (!this.doc.areas.length) {
+      return void root.append(nothingYet({ icon: 'pencil-square', title: 'No areas yet', text: 'The whole world is as it was measured.', add: 'Draw an area', onAdd: () => { this.panelTab = 'draw'; this.startDraw() } }))
     }
-    if (!this.doc.areas.length) list.append(el('p', 'dim', 'No areas yet. Draw one, or seed this site with `python -m piedmont_bake areas <slug>`.'))
-    root.append(list)
-
-    const a = this.doc.areas.find((x) => x.id === this.selected)
-    if (!a) return
-
-    const det = el('div', 'detail')
-    det.append(el('h2', '', `${a.id} · ${a.polygon.length} vertices`))
-    const name = document.createElement('input')
-    name.type = 'text'
-    name.value = a.name
-    name.oninput = () => {
-      a.name = name.value
-      this.dirty = true
-      for (const row of list.querySelectorAll('.item.sel .nm')) row.textContent = name.value
-      this.onChange(false)
-    }
-    det.append(name)
-
-    for (const s of SLIDERS) {
-      det.append(slider(s.label, a.adjust[s.key] as number, s.min, s.max, s.step, NEUTRAL[s.key] as number, s.note, (v) => {
-        ;(a.adjust[s.key] as number) = v
-        this.dirty = true
-        this.refreshColors()
-        this.onChange(false)
-      }))
-    }
-    for (const pk of PICKERS) {
-      // the crop dropdown is noise until something is growing there
-      if (pk.key === 'crop' && a.adjust.cover !== 'crop') continue
-      det.append(this.picker(pk.label, pk.options, a.adjust[pk.key] as string | null, pk.note, (v) => {
-        ;(a.adjust[pk.key] as string | null) = v
-        // Picking a crop lines the rows up with the road by default. A field's rows are never
-        // random and almost never due north; the road is the one direction we know, and it is a
-        // better starting guess than zero for the same reason a building's own rectangle beats
-        // the road normal — except here there is no rectangle to measure.
-        if (pk.key === 'cover' && v === 'crop' && a.adjust.row_heading_deg === 0) {
-          a.adjust.row_heading_deg = this.roadHeadingAt(a)
-        }
-        if (pk.key === 'cover' && v !== 'crop') a.adjust.crop = null
-        this.onChange()
-      }))
-    }
-    if (a.adjust.cover === 'crop') {
-      for (const f of CROP_FIELDS) {
-        det.append(this.number(f.label, a.adjust[f.key] as number, f.step, f.note, (v) => {
-          ;(a.adjust[f.key] as number) = v
-          this.dirty = true
-          this.refreshColors()
-          this.onChange(false)
-        }))
-      }
-    }
-
-    const acts = el('div', 'row')
-    const goBtn = el('button')
-    goBtn.textContent = 'fly to'
-    goBtn.onclick = () => go(a)
-    const reset = el('button')
-    reset.textContent = 'reset knobs'
-    reset.onclick = () => {
-      a.adjust = { ...NEUTRAL }
-      this.dirty = true
-      this.refreshColors()
-      this.onChange()
-    }
-    const del = el('button', 'danger')
-    del.textContent = 'delete (Del)'
-    del.onclick = () => this.remove(a.id)
-    acts.append(goBtn, reset, del)
-    det.append(acts)
-    root.append(det)
+    root.append(thingList({
+      items: this.doc.areas.map((a) => ({ id: a.id, name: a.name, sub: `${sizeOf(a)} · ${changesOf(a.adjust)}`, colour: css(isNeutral(a.adjust) ? COLOR.idle : COLOR.edited) })),
+      selected: this.selected,
+      noun: 'areas',
+      onPick: (id) => this.select(id),
+      onGo: (id) => { const a = this.doc.areas.find((x) => x.id === id); if (a) go(a) },
+      detail: (id) => this.detail(this.doc.areas.find((x) => x.id === id)!),
+    }))
   }
 
-  /** The compass bearing of the road nearest this area's centroid — the crop-row default. */
+  private detail(a: Area): HTMLElement {
+    const det = el('div', 'detail')
+    det.append(nameField(a.name, (v) => { a.name = v; this.dirty = true; this.onChange(false) }))
+    const touched = () => { this.dirty = true; this.refreshColors(); this.onChange(false) }
+    for (const [id, title] of [['trees', 'Trees'], ['grass', 'Grass'], ['ground', 'Ground and fields'], ['road', 'Road'], ['bridge', 'Bridges'], ['stream', 'Streams']] as [AdjustGroup, string][]) {
+      const knobs = SLIDERS.filter((k) => k.group === id)
+      const picks = PICKERS.filter((k) => k.group === id && (k.key !== 'crop' || a.adjust.cover === 'crop'))
+      const n = [...knobs, ...picks].filter((k) => a.adjust[k.key] !== NEUTRAL[k.key]).length
+      // open what is changed already, and the trees, which is what most areas are for
+      const g = group(n ? `${title} (${n} changed)` : title, { collapsed: !n && id !== 'trees' })
+      const body = bodyOf(g)
+      for (const k of knobs) {
+        body.append(slider(k.label, a.adjust[k.key] as number, k.min, k.max, k.step, NEUTRAL[k.key] as number, k.note, (v) => { (a.adjust[k.key] as number) = v; touched() }, { unit: k.unit, percent: k.percent }))
+      }
+      for (const k of picks) {
+        body.append(select<string>({
+          label: k.label, note: k.note || undefined, value: (a.adjust[k.key] as string | null) ?? '',
+          options: [{ value: '', label: 'As measured' }, ...k.options],
+          onChange: (v) => {
+            ;(a.adjust[k.key] as string | null) = v || null
+            // Picking a crop gives the rows a direction — the road's, because fields here are ploughed
+            // along it — but only while the heading is still the neutral 0, so a typed one survives.
+            if (k.key === 'cover' && v === 'crop' && a.adjust.row_heading_deg === 0) a.adjust.row_heading_deg = this.roadHeadingAt(a)
+            if (k.key === 'cover' && v !== 'crop') a.adjust.crop = null
+            this.dirty = true
+            this.refreshColors()
+            this.onChange(k.key === 'cover')
+          },
+        }))
+      }
+      if (id === 'ground' && a.adjust.cover === 'crop') {
+        for (const f of CROP_FIELDS) body.append(numberField({ label: f.label, note: f.note, step: f.step, value: a.adjust[f.key] as number, onSet: (v) => { (a.adjust[f.key] as number) = v ?? 0; touched() } }))
+      }
+      det.append(g)
+    }
+    det.append(thingActions({ what: 'area', onRemove: () => this.remove(a.id) },
+      button({ label: 'Draw again', icon: 'pencil-square', small: true, title: 'Draw its outline again, keeping what it changes', onClick: () => this.startDraw(a.id) }),
+      button({ label: 'Reset', icon: 'arrow-path', small: true, title: 'Put everything in this area back as it was measured', disabled: isNeutral(a.adjust), onClick: () => { a.adjust = { ...NEUTRAL }; this.dirty = true; this.refreshColors(); this.onChange() } })))
+    return det
+  }
+
   private roadHeadingAt(a: Area): number {
     if (!this.site) return 0
     let x = 0, y = 0
@@ -464,41 +497,4 @@ export class AreaMode {
     return Math.round(normDeg(bearingOf(st.dir)))
   }
 
-  private number(label: string, value: number, step: number, note: string, set: (v: number) => void) {
-    const wrap = el('label', 'field')
-    wrap.title = note
-    wrap.append(el('span', '', label))
-    const i = document.createElement('input')
-    i.type = 'number'
-    i.step = String(step)
-    i.value = String(value)
-    i.onchange = () => {
-      const v = Number(i.value)
-      if (Number.isFinite(v)) set(v)
-    }
-    wrap.append(i)
-    return wrap
-  }
-
-  private picker(label: string, options: string[], value: string | null, note: string, set: (v: string | null) => void) {
-    const wrap = el('label', 'field')
-    wrap.title = note
-    wrap.append(el('span', '', label))
-    const sel = document.createElement('select')
-    for (const o of ['(as measured)', ...options]) {
-      const opt = document.createElement('option')
-      opt.value = o
-      opt.textContent = o
-      sel.append(opt)
-    }
-    sel.value = value ?? '(as measured)'
-    sel.onchange = () => {
-      set(sel.value === '(as measured)' ? null : sel.value)
-      this.dirty = true
-      this.refreshColors()
-      this.onChange(false)
-    }
-    wrap.append(sel)
-    return wrap
-  }
 }

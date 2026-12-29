@@ -22,27 +22,39 @@
 // x east, y up, z south, which is why every sync line has a `-y` in it. One conversion per line,
 // written out, because a second helper for "site to three" is a sign error waiting to happen.
 
+import { VEHICLES } from '../vehicles/library'
+import { carBody } from '../vehicles/cars'
+import type { Passer } from '../audio/passing'
+import type { Vehicle as DefinedVehicle } from '../vehicles/registry'
 import * as THREE from 'three'
+import { steadyBulb, steadyLamp } from '../../visuals/steadylamp'
 import { addComponent } from 'bitecs'
 import { ActorWorld, setPhysical, spawnVehicle } from '../actors/actorworld'
 import { hasComponent, removeComponent } from 'bitecs'
 import { Driver } from './traffic'
-import { classifyImpact, laneVelocity, shuntHoldS, shuntPhase } from './contact'
+import { BLAST_THROW, fromBody, classifyImpact, laneVelocity, shuntHoldS, shuntPhase } from './contact'
 import { setDetail } from '../../lod/simplify'
 import { dentObject, releaseObject, repairObject } from '../vehicle/dents'
 import type { Impact } from '@apex/engine/physics/world'
 import type { TrafficBody } from '../world/physics'
 import { Doomed, OnRoad, Transform, Vehicle } from '../actors/actors'
-import { Driver as DriverC, driveSystem, makeDriver, rng, SpeedLimit } from './traffic'
+import { Driver as DriverC, makeDriver, rng, SpeedLimit } from './traffic'
+import { type Car, Drivers, type Walker } from './drivers'
+import { lanesEach, limitFor, type NetJunction, Network } from './network'
+import { driveStreetCar, isStreetCar, streetCar } from './streetcar'
+import { rollOn, rollsOf } from '../vehicles/rigdraw'
 import { lanesPerDirection, planTraffic, type RoadChain, type TrafficSlot } from './trafficplan'
 import { TRAFFIC_LEVELS, Zones, type Zone, type ZoneDoc } from '../world/zones'
 import { loadZones } from '../../editor/store/zonestore'
 import { assetsvc, type Build } from '../../assets/assetsvc'
 import { EMPTY_SET, pick, type TrafficSetDoc } from './trafficsets'
 import { loadCarModel } from '../vehicle/carmodel'
+import { parkedAlong } from '../../world/parkedcars'
+import { signalClock, signalPlan } from '../../world/signalclock'
 import { defaultVehicle, lampCounts, lampOffsets, type VehicleDoc } from '../vehicle/vehicles'
 import type { SoundOverrides } from '../audio/soundbank'
 import type { Site } from '../../world/scene'
+import { onRoad } from '../../world/levels'
 import type { WorldPhysics } from '../world/physics'
 import * as T from '../../tuning'
 
@@ -72,10 +84,23 @@ export interface TrafficSpec {
 const OFF_ROAD = 0xffff
 
 /** Where a car is on screen and in the solver, for one entity. */
+/** a car going no faster than this can be got into, m/s */
+const TAKE_MS = 2
+const UP = new THREE.Vector3(), EULER = new THREE.Euler()
+/** which way a mesh faces about the vertical, however it leans */
+const headingOf = (o: THREE.Object3D): number => EULER.setFromQuaternion(o.quaternion, 'YZX').y
+
 interface Shown {
+  /** the wheels that turn, of a body that has them on joints */
+  rolls: THREE.Object3D[]
   e: number
   mesh: THREE.Object3D
+  /** what the mesh is a copy of, and the build it is */
+  model: THREE.Object3D
+  doc: VehicleDoc
   body: TrafficBody | null
+  /** who drives it (drivers.ts), and where on the road it is */
+  car: Car
   massKg: number
   /** knocked loose: driven by the solver now, not the road */
   wrecked: boolean
@@ -99,6 +124,8 @@ interface Shown {
   sounds?: SoundOverrides
   /** W12 (contact.ts): seconds since this car was SHUNTED — a body with mass, stopping, hazards on — or undefined/-1 on rails */
   shuntT?: number
+  /** the ground under it over its road's own height, m, as last asked */
+  lift?: number
   /** how long this shunt holds before the driver tries to drive off */
   shuntHold?: number
   /** hazard lamps on (a shunted car); the lamp set reads it */
@@ -145,12 +172,16 @@ export interface HitOpts {
   weapon?: string
   /** m/s given to a car that is already loose, when that should differ from `force` (a gun round) */
   kick?: number
+  /** m/s from which it is knocked loose, when that is not TRAFFIC_KNOCK_MS (a blast) */
+  knock?: number
   /** tumble per m/s of kick */
   spin?: number
 }
 
 /** a chain the planner can use, plus what the follower needs that the planner does not */
 interface Road extends RoadChain {
+  id: string
+  limit_ms: number
   twoWay: boolean
   half: number
   highway: string | null
@@ -161,10 +192,10 @@ interface Road extends RoadChain {
  * Posted limits by road class, m/s. OSM `maxspeed` is not baked into the chains, so this is the
  * best that can be said — and it is what a driver does on an unsigned road anyway.
  */
-const HEAD_BULB = new THREE.BoxGeometry(0.07, 0.1, 0.22)
-const TAIL_BULB = new THREE.BoxGeometry(0.05, 0.08, 0.16)
-const HEAD_BULB_MAT = new THREE.MeshBasicMaterial({ color: 0xfff1c9 })
-const TAIL_BULB_MAT = new THREE.MeshBasicMaterial({ color: 0xff1c14 })
+const HEAD_BULB = steadyLamp(new THREE.BoxGeometry(0.07, 0.1, 0.22))
+const TAIL_BULB = steadyLamp(new THREE.BoxGeometry(0.05, 0.08, 0.16))
+const HEAD_BULB_MAT = steadyBulb(new THREE.MeshBasicMaterial({ color: 0xfff1c9 }))
+const TAIL_BULB_MAT = steadyBulb(new THREE.MeshBasicMaterial({ color: 0xff1c14 }))
 
 /** The spots a car may switch on. The bulbs are always in the group; the spots stay off until a frame spends budget on them. */
 interface LampRig { heads: THREE.SpotLight[]; tails: THREE.SpotLight[] }
@@ -177,6 +208,8 @@ interface LampRig { heads: THREE.SpotLight[]; tails: THREE.SpotLight[] }
  * the rest still show the bulbs.
  */
 function trafficLamps(mesh: THREE.Object3D, doc: VehicleDoc): THREE.Group {
+  // the everyday cars have lamps in their own skin (streetcar.ts), and need only the light they throw
+  const bulbs = !isStreetCar(mesh)
   const g = new THREE.Group()
   g.name = 'headlights'
   g.visible = false
@@ -198,7 +231,8 @@ function trafficLamps(mesh: THREE.Object3D, doc: VehicleDoc): THREE.Group {
     spot.visible = false
     spot.castShadow = false
     spot.userData.family = 'traffic-head' // the lighting panel's per-light dump reads this
-    g.add(bulb, spot, spot.target)
+    if (bulbs) g.add(bulb)
+    g.add(spot, spot.target)
     heads.push(spot)
   }
   for (const z of lampOffsets(counts.taillights, width)) {
@@ -210,7 +244,8 @@ function trafficLamps(mesh: THREE.Object3D, doc: VehicleDoc): THREE.Group {
     spot.visible = false
     spot.castShadow = false
     spot.userData.family = 'traffic-tail'
-    g.add(bulb, spot, spot.target)
+    if (bulbs) g.add(bulb)
+    g.add(spot, spot.target)
     tails.push(spot)
   }
   g.userData.lamps = { heads, tails } satisfies LampRig
@@ -218,20 +253,16 @@ function trafficLamps(mesh: THREE.Object3D, doc: VehicleDoc): THREE.Group {
   return g
 }
 
-export function limitFor(highway: string | null): number {
-  switch (highway) {
-    case 'motorway': return 29
-    case 'motorway_link': return 20
-    case 'trunk': return 25
-    case 'trunk_link': return 18
-    case 'primary': return 20
-    case 'secondary': return 18
-    case 'tertiary': return 15.6
-    case 'residential': return 11
-    case 'living_street':
-    case 'service': return 8
-    default: return 13.4
-  }
+/**
+ * The lanes people drive in. A city street has its kerb lane full of parked cars (world/parkedcars.ts), and a
+ * lane that is painted past the edge of the asphalt is nobody's.
+ */
+function openLanes(c: { lanes: number; twoWay: boolean; half: number; urban: boolean; highway: string | null }): number {
+  const parks = c.urban && c.half >= 5 && /^(tertiary|secondary|primary|residential|living_street|unclassified)$/.test(c.highway ?? '')
+  const each = Math.max(1, c.twoWay ? Math.floor(c.lanes / 2) : c.lanes), wide = (c.half - (parks ? 2.25 : 0)) * (c.twoWay ? 1 : 2) - (c.twoWay && c.lanes >= 3 && c.lanes % 2 ? T.LANE_WIDTH / 2 : 0)
+  const open = Math.max(1, Math.min(each, Math.floor(wide / T.LANE_WIDTH + 0.2)))
+  // (an odd lane stays the middle one: laneAcross)
+  return open === each ? c.lanes : c.twoWay ? open * 2 + (c.lanes >= 3 ? c.lanes % 2 : 0) : open
 }
 
 /**
@@ -250,6 +281,11 @@ const BLAST_DENTS = 4
 /** a dent shallower than this share of the weapon's damage is not worth a geometry clone */
 const BLAST_DENT_MIN = 0.1
 
+/** what a definition's `places.traffic` is measured against: all the street's own cars together */
+const EVERYDAY = 100
+/** as many colours of one type as are made for the street */
+const PAINTS = 6
+
 export class TrafficLayer {
   readonly group = new THREE.Group()
   readonly zones = new Zones()
@@ -258,7 +294,7 @@ export class TrafficLayer {
   private physics: WorldPhysics | null
   private roads: Road[] = []
   private shown: Shown[] = []
-  private models = new Map<string, { object: THREE.Object3D; doc: VehicleDoc }>()
+  private models = new Map<string, { object: THREE.Object3D; doc: VehicleDoc; /** in its other colours */ others?: THREE.Object3D[] }>()
   /**
    * Called with each car model as it is loaded, before any car wears it: the app compiles its
    * shaders in the background (`renderer.compileAsync`). Left to the first draw, a model's
@@ -284,6 +320,8 @@ export class TrafficLayer {
   private obey = 0.97
   private speedFactor = 1
   private built = false
+  /** the people at the wheel, and the road network they know */
+  drivers: Drivers | null = null
   private byCollider = new Map<number, Shown>()
   private offImpact: (() => void) | null = null
   /** how many cars have been knocked loose, for the HUD and for a probe */
@@ -294,7 +332,9 @@ export class TrafficLayer {
    * The player, for the drivers to see: site metres and velocity. Set by the app each frame;
    * null when nobody is driving. A car whose lane the player sits in ahead brakes for him.
    */
-  player: { x: number; y: number; vx: number; vy: number; length: number } | null = null
+  player: { x: number; y: number; vx: number; vy: number; length: number; afoot?: boolean } | null = null
+  /** everybody on foot near the road, the player too: drivers lean round them, stop for them, and go round */
+  people: readonly Walker[] = []
   /** where the camera is, in the site frame — what a respawn keeps away from when nobody is driving */
   private eyeSite = { x: 0, y: 0 }
   /**
@@ -367,7 +407,37 @@ export class TrafficLayer {
    * naming a vehicle with no build is that vehicle skipped (reported), a model that will not load
    * is a car drawn as a box (reported). A level that says "traffic" gets traffic.
    */
-  async load(slug: string, spec: TrafficSpec): Promise<number> {
+  /** the vehicles whose definition puts them on the road (`places.traffic`), beside a hundred of the street's own cars */
+  private types: { id: string; share: number }[] = []
+  private async prepareTypes(): Promise<void> {
+    const next: { id: string; share: number }[] = []
+    for (const v of VEHICLES.list()) {
+      const share = v.def.places.traffic ?? 0
+      if (!v.doc || share <= 0) continue
+      if (!await this.typeModel(v)) continue
+      next.push({ id: v.id, share })
+    }
+    this.types = next
+  }
+  /** the body of one, in as many of its colours as a street wants */
+  private async typeModel(v: DefinedVehicle): Promise<boolean> {
+    const all = Array.from({ length: Math.max(1, Math.min(PAINTS, v.def.paints?.length ?? 1)) }, (_, n) => carBody(v, n))
+    await Promise.all(all.map((b) => b.ready))
+    const [first, ...others] = all.flatMap((b) => b.object ?? [])
+    if (!first) return false
+    this.models.set(v.id, { object: first, doc: all[0].doc, others })
+    this.warm?.(first)
+    return true
+  }
+  private typeFor(rand: () => number): string | null {
+    if (!this.types.length) return null
+    let r = rand() * (EVERYDAY + this.types.reduce((n, t) => n + t.share, 0)) - EVERYDAY
+    if (r < 0) return null
+    for (const t of this.types) if ((r -= t.share) < 0) return t.id
+    return null
+  }
+
+  async load(slug: string, spec: TrafficSpec, at?: { x: number; z: number }): Promise<number> {
     const rand = rng((spec.seed ?? 1) * 2654435761 + 7)
     this.rand = rand
     this.blind = !!spec.blind
@@ -402,6 +472,10 @@ export class TrafficLayer {
     }
     for (const m of set.mix) {
       const b = builds.get(m.vehicle)
+      if (!b && VEHICLES.has(m.vehicle) && VEHICLES.use(m.vehicle).doc) {
+        if (!await this.typeModel(VEHICLES.use(m.vehicle))) this.problems.push(`"${m.vehicle}" has no body that can be put in the traffic`)
+        continue
+      }
       if (!b) { this.problems.push(`traffic set names "${m.vehicle}", which is not a vehicle build`); continue }
       const doc = b.doc ?? defaultVehicle('traffic')
       const model = b.asset ? await loadCarModel(b.asset, doc.spec, doc.mesh, doc.finish).catch(() => null) : null
@@ -409,21 +483,35 @@ export class TrafficLayer {
       if (model) this.warm?.(model.object)
       if (!model) this.problems.push(`"${m.vehicle}" has no usable model — drawn as a box`)
     }
+    await this.prepareTypes()
     const usable = { mix: set.mix.filter((m) => this.models.has(m.vehicle)), obeyRate: set.obeyRate, speedFactor: set.speedFactor }
-    if (!usable.mix.length) this.models.set('__default', { object: placeholderCar(defaultVehicle('traffic')), doc: defaultVehicle('traffic') })
 
-    // the roads, in the planner's frame
+    // the roads, in the planner's frame, and how they meet
+    this.eyeSite.x = at?.x ?? 0
+    this.eyeSite.y = at ? -at.z : 0
     this.roads = this.site.chains().map((c) => ({
+      id: c.id,
       index: c.index,
       length_m: c.length_m,
-      lanes: c.lanes,
+      lanes: openLanes(c),
       twoWay: c.twoWay,
       half: c.half,
       highway: c.highway,
       limit_ms: limitFor(c.highway),
       at: (s: number) => { const p = c.at(s).pos; return { x: p.x, y: -p.z } },
       dir: (s: number) => { const d = c.at(s).dir; return { x: d.x, y: -d.z } },
+      high: (s: number) => c.at(s).pos.y,
     }))
+    const net = new Network(this.roads, (this.site.manifest.intersections?.list ?? []).map((j) => ({ ...j, ...signalPlan(j) }) as NetJunction), T.LANE_WIDTH)
+    this.drivers = new Drivers(net, rand)
+    this.drivers.parked = (road) => parkedAlong().get(this.roads[road].id)
+    this.drivers.clock = () => signalClock.now
+    this.spots = this.roads.flatMap((r, road) => {
+      if (r.length_m < 60) return []
+      // where most people are: a through road carries several times what a cul-de-sac does
+      const w = /^(residential|living_street|service|unclassified)/.test(r.highway ?? '') ? 0.3 : 1
+      return Array.from({ length: Math.floor((r.length_m - 30) / 25) }, (_, k) => { const at = 20 + k * 25; return { road, s: at, w, ...r.at(at) } })
+    })
     this.usable = usable
     this.obey = usable.obeyRate ?? spec.obeyRate ?? 0.97
     this.speedFactor = usable.speedFactor ?? spec.speedFactor ?? 1
@@ -431,6 +519,7 @@ export class TrafficLayer {
     // the planner knows a carriageway from a two-way road (`twoWay` on the chain) and lanes it
     this.replan()
     this.spawnSlots()
+    if (this.roam) this.fillRoam()
     this.count = this.shown.length
     /*
      * A HARD HIT KNOCKS A CAR LOOSE, AND DENTS IT. The world reports every impact above the
@@ -441,28 +530,8 @@ export class TrafficLayer {
     if (this.physics) {
       this.offImpact = this.physics.onImpact((im) => this.onImpact(im))
     }
-    // no signal heads yet: the lights are not in the ECS in the viewer, so every driver sees green
-    this.drive = driveSystem({
-      heads: [],
-      blind: () => this.blind,
-      inRange: (x, y) => this.inSim(x, y),
-      obstacle: (x, y, yaw, speed) => {
-        const p = this.player
-        if (!p) return null
-        const dx = p.x - x
-        const dy = p.y - y
-        if (dx * dx + dy * dy > 90 * 90) return null
-        const cos = Math.cos(yaw), sin = Math.sin(yaw)
-        const along = dx * cos + dy * sin
-        const across = Math.abs(-dx * sin + dy * cos)
-        // ahead, and in this lane (a lane and a half wide, so a car straddling the line still counts)
-        if (along <= 0 || across > T.LANE_WIDTH * 0.75) return null
-        const gap = along - p.length / 2 - 2.2
-        const playerAlong = p.vx * cos + p.vy * sin
-        return { gap: Math.max(0, gap), dv: speed - playerAlong }
-      },
-    })
-    this.actors.add('traffic:drive', this.drive).add('traffic:follow', this.followRoad)
+    this.drive = this.driveAll
+    this.actors.add('traffic:drive', this.drive)
     this.built = true
     this.place(true)
     return this.count
@@ -514,44 +583,63 @@ export class TrafficLayer {
     this.byCollider.clear()
     this.wrecked = 0
     this.count = 0
+    this.drivers?.cars.splice(0)
     this.replan()
     this.spawnSlots()
+    if (this.roam) this.fillRoam()
     this.count = this.shown.length
+  }
+  /**
+   * EVERYDAY TRAFFIC. A world nobody painted a jam on still has people in it: enough cars for the roads round
+   * the player, who go about, and come back somewhere else when they have been left behind.
+   */
+  get roaming(): boolean { return this.roam }
+  private get roam(): boolean { return !this.slots.length && T.TRAFFIC_ROAM > 0 }
+  private filling = false
+  private fillRoam(): void {
+    let km = 0
+    const x = this.eyeSite.x, y = this.eyeSite.y
+    for (const p of this.spots) if (Math.hypot(p.x - x, p.y - y) < T.TRAFFIC_ROAM_M) km += 0.025 * p.w * (this.roads[p.road].twoWay ? 2 : 1) * lanesEach(this.roads[p.road])
+    // the count is for the place it was asked at; somewhere emptier the same cars are further apart
+    const n = Math.min(Math.round(T.TRAFFIC_ROAM_MAX), Math.max(12, Math.round(km * T.TRAFFIC_ROAM)), this.maxSpec)
+    this.simX = x; this.simY = y
+    this.filling = true
+    for (let i = 0; i < n; i++) this.spawnOne(null)
+    this.filling = false
   }
 
   /** Spawn one car per planned slot. The body of `load`'s spawn loop, now callable again. */
-  private spawnSlots(): void {
-    const { usable, rand } = this
-    for (const slot of this.slots) {
-      const road = this.roads[slot.chain]
-      if (!road) continue
-      const p = road.at(slot.s)
-      const d = road.dir(slot.s)
-      const which = usable.mix.length ? (pick(usable, rand) ?? usable.mix[0].vehicle) : '__default'
-      const m = this.models.get(which)!
-      const e = spawnVehicle(this.actors, { x: p.x, y: p.y, yaw: Math.atan2(d.y, d.x) }, { maxSpeed: road.limit_ms ?? 13.4 })
-      addComponent(this.actors.world, e, OnRoad)
-      OnRoad.chain[e] = slot.chain
-      OnRoad.s[e] = slot.s
-      OnRoad.lane[e] = slot.lane
-      OnRoad.dir[e] = slot.dir
-      Vehicle.lengthM[e] = m.doc.spec.length ?? 4.4
-      Vehicle.widthM[e] = m.doc.spec.width ?? 1.8
-      const obey = usable.mix.find((x) => x.vehicle === which)?.obeyRate ?? this.obey
-      makeDriver(this.actors.world, e, rand, { obeyRate: obey })
-      SpeedLimit.v[e] = (road.limit_ms ?? 13.4) * this.speedFactor
-      // a jam's cars start slow, an open road's at the limit — otherwise the first seconds are a pile-up
-      Vehicle.speed[e] = SpeedLimit.v[e] * (1 - slot.density) * 0.8
-
-      const mesh = m.object.clone(true)
-      mesh.name = `traffic:${which}`
-      this.group.add(mesh)
-      const half = { x: (m.doc.spec.length ?? 4.4) / 2, y: (m.doc.spec.height ?? 1.4) / 2, z: (m.doc.spec.width ?? 1.8) / 2 }
-      const body = this.physics ? this.physics.spawnKinematic(half) : null
-      const shown: Shown = { e, mesh, body, massKg: m.doc.spec.mass ?? 1500, wrecked: false, hidden: false, chain: slot.chain, limit: SpeedLimit.v[e], obey, lamps: trafficLamps(mesh, m.doc), swerve: 0, swerveV: 0, heat: 0, heatAt: 0, sounds: m.doc.sounds }
-      if (body) this.byCollider.set(body.colliderHandle, shown)
-      this.shown.push(shown)
-    }
+  private spawnSlots(): void { for (const slot of this.slots) if (this.roads[slot.chain]) this.spawnOne(slot) }
+  /** one car: at its slot, or, without one, wherever there is room for it */
+  private spawnOne(slot: TrafficSlot | null): void {
+    const { usable, rand } = this, d = this.drivers!
+    const which = usable.mix.length ? (pick(usable, rand) ?? usable.mix[0].vehicle) : (this.typeFor(rand) ?? '__default')
+    const own = which === '__default' ? streetCar(rand) : null
+    const known = own ? null : this.models.get(which)!, coat = known?.others?.length ? Math.floor(rand() * (known.others.length + 1)) : 0
+    const m = own ?? (coat ? { ...known!, object: known!.others![coat - 1] } : known!)
+    const obey = usable.mix.find((x) => x.vehicle === which)?.obeyRate ?? this.obey
+    const car = d.add((m.doc.spec.length ?? 4.4) / 2, rand() < obey)
+    car.keen *= this.speedFactor
+    // a jam's cars start slow, an open road's at the limit: otherwise the first seconds are a pile-up
+    if (slot) d.place(car, slot.chain, slot.dir, slot.lane, slot.s, (this.roads[slot.chain].limit_ms ?? 13.4) * (1 - slot.density) * 0.8)
+    const e = spawnVehicle(this.actors, { x: car.x, y: car.y, yaw: car.yaw }, { maxSpeed: 30 })
+    addComponent(this.actors.world, e, OnRoad)
+    Vehicle.lengthM[e] = m.doc.spec.length ?? 4.4
+    Vehicle.widthM[e] = m.doc.spec.width ?? 1.8
+    makeDriver(this.actors.world, e, rand, { obeyRate: obey })
+    const mesh = m.object.clone(true)
+    mesh.name = `traffic:${which}`
+    this.group.add(mesh)
+    const half = { x: (m.doc.spec.length ?? 4.4) / 2, y: (m.doc.spec.height ?? 1.4) / 2, z: (m.doc.spec.width ?? 1.8) / 2 }
+    const body = this.physics ? this.physics.spawnKinematic(half) : null
+    const shown: Shown = { e, mesh, model: m.object, doc: m.doc, body, car, massKg: m.doc.spec.mass ?? 1500, wrecked: false, hidden: false, chain: slot?.chain ?? 0, limit: 13.4, obey, lamps: trafficLamps(mesh, m.doc), swerve: 0, swerveV: 0, heat: 0, heatAt: 0, sounds: m.doc.sounds, rolls: rollsOf(mesh) }
+    if (body) this.byCollider.set(body.colliderHandle, shown)
+    if (!slot && !this.putBack(shown)) shown.hidden = true
+    shown.limit = SpeedLimit.v[e] = this.roads[car.road]?.limit_ms ?? 13.4
+    OnRoad.chain[e] = car.road; OnRoad.s[e] = car.s; OnRoad.lane[e] = car.lane; OnRoad.dir[e] = car.dir
+    Transform.x[e] = car.x; Transform.y[e] = car.y; Transform.yaw[e] = car.yaw
+    Vehicle.speed[e] = car.v
+    this.shown.push(shown)
   }
 
   private onImpact(im: Impact): void {
@@ -664,11 +752,15 @@ export class TrafficLayer {
       const best = this.nearestAlong(road, q.x, -q.z, along0)
       if (best.d2 <= (T.LANE_WIDTH * 1.5) ** 2) {
         OnRoad.s[e] = OnRoad.dir[e] ? road.length_m - best.along : best.along
+        s.car.half = Vehicle.lengthM[e] / 2
+        this.drivers?.place(s.car, OnRoad.chain[e], OnRoad.dir[e] as 0 | 1, OnRoad.lane[e], OnRoad.s[e], 0)
         placed = true
         this.stats.recovered++
       }
     }
     if (!placed) {
+      s.car.held = false
+      s.car.out = true
       OnRoad.s[e] = 0
       s.hidden = true
       s.mesh.visible = false
@@ -685,6 +777,80 @@ export class TrafficLayer {
       if (d2 < best.d2) best = { along: a, d2 }
     }
     return best
+  }
+
+  /** may somebody on foot cross from a to b (site metres), by the signals? undefined where there are none */
+  mayWalk(ax: number, ay: number, bx: number, by: number, need: number): boolean | undefined {
+    return this.drivers?.net.walk(ax, ay, bx, by, signalClock.now, need)
+  }
+
+  /**
+   * A CAR SOMEBODY ON FOOT CAN GET INTO: standing or nearly, on its wheels, within `reach` metres of its
+   * side; the nearest of them. `at` is in the world frame.
+   */
+  within(at: { x: number; y: number; z: number }, reach: number): { e: number; d: number } | null {
+    let best: { e: number; d: number } | null = null
+    for (const s of this.shown) {
+      if (s.hidden || !s.mesh.parent || !s.mesh.visible) continue
+      const p = s.mesh.position, halfL = Vehicle.lengthM[s.e] / 2, halfW = Vehicle.widthM[s.e] / 2
+      if (Math.hypot(p.x - at.x, p.z - at.z) > reach + halfL + halfW) continue
+      const d = fromBody({ x: at.x, y: at.y + 0.5, z: at.z }, { x: p.x, y: p.y, z: p.z, yaw: headingOf(s.mesh), halfL, halfW, height: s.doc.spec.height ?? 1.4 })
+      if (d > reach || (best && d >= best.d)) continue
+      const v = s.body && this.loose(s) ? s.body.state() : null
+      if ((v ? Math.hypot(v.vx, v.vy, v.vz) : Math.abs(Vehicle.speed[s.e])) > TAKE_MS || UP.set(0, 1, 0).applyQuaternion(s.mesh.quaternion).y < 0.6) continue
+      best = { e: s.e, d }
+    }
+    return best
+  }
+  private loose(s: Shown): boolean { return s.wrecked || (s.shuntT ?? -1) >= 0 }
+
+  /**
+   * SOMEBODY DRIVES IT AWAY: the car itself, with its paint and its dents, is no longer the traffic's. Its
+   * place among the drivers is kept for another of the same kind, which comes on to the road somewhere out
+   * of sight as a recycled wreck does. `driven`: there was somebody at the wheel.
+   */
+  claim(e: number): { object: THREE.Object3D; doc: VehicleDoc; at: { x: number; y: number; z: number }; yaw: number; driven: boolean } | null {
+    const s = this.shown.find((x) => x.e === e)
+    if (!s || s.hidden) return null
+    const object = s.mesh, p = object.position
+    const out = { object, doc: s.doc, at: { x: p.x, y: p.y, z: p.z }, yaw: headingOf(object), driven: !s.wrecked }
+    if (!isStreetCar(object)) setDetail(object, 1)
+    this.dentedCars.delete(s)
+    s.lamps.removeFromParent()
+    object.removeFromParent()
+    object.position.set(0, 0, 0)
+    object.quaternion.identity()
+    // the next one, whole
+    s.mesh = s.model.clone(true)
+    s.mesh.name = object.name
+    s.mesh.visible = false
+    s.lamps = trafficLamps(s.mesh, s.doc)
+    s.lodWant = undefined
+    if (this.loose(s)) {
+      if (s.wrecked) { this.wrecked--; this.wrecks.splice(this.wrecks.indexOf(s), 1) }
+      s.wrecked = s.hazards = false
+      s.shuntT = -1
+      s.body?.rest()
+      makeDriver(this.actors.world, e, this.rand, { obeyRate: s.obey })
+      SpeedLimit.v[e] = s.limit
+      setPhysical(this.actors, e, 'kinematic')
+      OnRoad.chain[e] = s.chain
+    }
+    // out of the solver now, not next frame: the car that takes its place stands in the same box
+    s.body?.enable(false)
+    this.offRoad(s)
+    return out
+  }
+  /** off the road, until there is a place for it out of sight */
+  private offRoad(s: Shown): void {
+    s.car.held = false
+    s.car.out = true
+    s.car.v = 0
+    OnRoad.s[s.e] = 0
+    Vehicle.speed[s.e] = 0
+    s.hidden = true
+    s.mesh.visible = false
+    s.swerve = s.swerveV = s.heat = 0
   }
 
   /**
@@ -706,11 +872,7 @@ export class TrafficLayer {
     SpeedLimit.v[e] = s.limit
     setPhysical(this.actors, e, 'kinematic')
     OnRoad.chain[e] = s.chain
-    OnRoad.s[e] = 0
-    Vehicle.speed[e] = 0
-    s.hidden = true
-    s.mesh.visible = false
-    s.swerve = s.swerveV = s.heat = 0
+    this.offRoad(s)
   }
 
   /**
@@ -759,6 +921,21 @@ export class TrafficLayer {
     return true
   }
 
+  /** shots near a place, in three's frame: the drivers about put their foot down, for some seconds. How many */
+  startle(at: { x: number; z: number }, radius: number): number {
+    const d = this.drivers
+    if (!d) return 0
+    let n = 0
+    for (const s of this.shown) {
+      if (s.hidden || s.wrecked) continue
+      const p = s.mesh.position
+      if (Math.hypot(p.x - at.x, p.z - at.z) > radius) continue
+      s.car.hurry = d.now + 7
+      n++
+    }
+    return n
+  }
+
   /**
    * A blast: every car within `radius` is hit with `impulse` m/s at the centre, falling off to
    * nothing at the edge, thrown away from the centre and swung up by `lift`. Graded like any hit —
@@ -768,7 +945,7 @@ export class TrafficLayer {
    */
   blast(at: { x: number; y: number; z: number }, radius: number, impulse: number, lift = 0.55, opts: { damage?: number; weapon?: string } = {}): number {
     let n = 0
-    const r2 = radius * radius
+    const r2 = (radius + 3) ** 2
     const hits: { s: Shown; falloff: number; dx: number; dy: number; dz: number }[] = []
     for (const s of this.shown) {
       if (s.hidden) continue
@@ -776,7 +953,7 @@ export class TrafficLayer {
       let dx = p.x - at.x, dy = p.y + 0.7 - at.y, dz = p.z - at.z
       if (dx * dx + dz * dz > r2) continue
       const d = Math.hypot(dx, dy, dz)
-      const falloff = Math.max(0, 1 - d / radius)
+      const falloff = Math.max(0, 1 - fromBody(at, { x: p.x, y: p.y, z: p.z, yaw: s.mesh.rotation.y, halfL: Vehicle.lengthM[s.e] / 2, halfW: Vehicle.widthM[s.e] / 2, height: 1.4 }) / radius)
       if (falloff <= 0) continue
       if (d < 1e-3) { dx = 0; dy = 1; dz = 0 } else { dx /= d; dy /= d; dz /= d }
       hits.push({ s, falloff, dx, dy, dz })
@@ -791,7 +968,7 @@ export class TrafficLayer {
       const dmg = opts.damage === undefined ? undefined : i < BLAST_DENTS && opts.damage * falloff >= BLAST_DENT_MIN ? opts.damage * falloff : 0
       // the tumble scales with the throw: a nudge that spun a car at full tilt swung its corners
       // into the cars beside it and woke half the jam
-      const hit = this.hitCar(s, { force: impulse * falloff, dir: { x: dx, y: dy, z: dz }, lift, damage: dmg, weapon: opts.weapon ?? 'blast', spin: 0.35 })
+      const hit = this.hitCar(s, { force: impulse * falloff, dir: { x: dx, y: dy, z: dz }, lift, damage: dmg, weapon: opts.weapon ?? 'blast', spin: 0.35, knock: Math.min(T.TRAFFIC_KNOCK_MS, impulse * BLAST_THROW) })
       if (hit) n++
     }
     return n
@@ -814,6 +991,23 @@ export class TrafficLayer {
     }
     return this.hitCar(s, { ...o, dir })
   }
+
+  /** what is driven and near, for the ears (game/audio/passing.ts): nothing is made, `out` is written over */
+  nearestDriven(x: number, z: number, reach: number, out: Passer[]): number {
+    out.length = 0
+    const most = 6, d2 = this.nearD2
+    for (const s of this.shown) {
+      if (s.hidden || s.wrecked) continue
+      const p = s.mesh.position, d = (p.x - x) ** 2 + (p.z - z) ** 2
+      if (d > reach * reach || (out.length === most && d >= d2[most - 1])) continue
+      let i = Math.min(out.length, most - 1)
+      for (; i > 0 && d2[i - 1] > d; i--) { d2[i] = d2[i - 1]; out[i] = out[i - 1] }
+      d2[i] = d; out[i] = s
+    }
+    return out.length
+  }
+  private readonly nearD2 = new Float64Array(6)
+  speedOf(e: number): number { return Vehicle.speed[e] }
 
   /** The cars within `radius` of a world (x, z), nearest first, at most `max`. World frame; yaw is the site's. */
   carsNear(x: number, z: number, radius: number, max: number): { e: number; x: number; y: number; z: number; yaw: number; speed: number; loose: boolean }[] {
@@ -846,7 +1040,7 @@ export class TrafficLayer {
     const dmg = o.damage ?? Math.min(1, o.force / Math.max(1, T.TRAFFIC_DAMAGE_MS))
     if (dmg > 0) this.dentFrom(s, o.dir, dmg)
     let effect: HitEffect = 'swerve'
-    if (!s.wrecked && o.force >= T.TRAFFIC_KNOCK_MS && s.body) this.wake(s, 'impact', o.force * s.massKg)
+    if (!s.wrecked && o.force >= (o.knock ?? T.TRAFFIC_KNOCK_MS) && s.body) this.wake(s, 'impact', o.force * s.massKg)
     if (s.wrecked && s.body) {
       const v = o.kick ?? o.force
       const ly = o.dir.y + (o.lift ?? 0.55)
@@ -933,75 +1127,111 @@ export class TrafficLayer {
    * on it) keeps the car hidden until there is one. Turning round would be better and needs the
    * network, which `site.chains()` does not hand over.
    */
-  private followRoad = (world: ActorWorld['world'], dt: number) => {
-    void world
+  private driveAll = (_world: ActorWorld['world'], dt: number) => {
+    const d = this.drivers
+    if (!d) return
+    // what the solver holds is seen by the drivers where it lies, and driven by nobody
+    for (const s of this.shown) {
+      const c = s.car, loose = s.wrecked || (s.shuntT ?? -1) >= 0
+      if (loose) {
+        c.held = true
+        c.v = 0
+        c.out = OnRoad.chain[s.e] === OFF_ROAD
+        if (!c.curve) c.s = OnRoad.s[s.e]
+      } else if (s.hidden && !c.out) c.out = true
+    }
+    d.step(dt, { blind: this.blind, inRange: this.near, obstacle: this.seePlayer, people: this.people })
     this.parked = 0
     for (const s of this.shown) {
+      const c = s.car, e = s.e
       if (s.wrecked || (s.shuntT ?? -1) >= 0) continue
-      const e = s.e
-      // outside the sim cone: hold the place on the road, step nothing. It is beyond the draw
-      // distance, so the freeze is invisible, and the step comes back when the eye does.
-      if (!this.inSim(Transform.x[e], Transform.y[e])) continue
-      const road = this.roads[OnRoad.chain[e]]
-      if (!road) continue
-      let at = OnRoad.s[e]
-      if (at >= road.length_m || at < 0 || s.hidden) {
-        const spot = this.respawnSpot(s, road)
-        if (spot === null) { s.hidden = true; this.parked++; continue }
-        if (s.hidden) s.hidden = false
-        at = spot
-        OnRoad.s[e] = at
-        Vehicle.speed[e] = SpeedLimit.v[e] * 0.8
-        this.respawned++
-        const q = road.at(OnRoad.dir[e] ? road.length_m - at : at)
-        const px = this.player?.x ?? this.eyeSite.x, py = this.player?.y ?? this.eyeSite.y
-        this.respawnMin = Math.min(this.respawnMin, Math.hypot(q.x - px, q.y - py))
+      if (!c.out && this.roam && Math.hypot(c.x - this.simX, c.y - this.simY) > T.TRAFFIC_ROAM_M + 120) c.out = true
+      if (c.out) {
+        if (!this.putBack(s)) { s.hidden = true; this.parked++; continue }
+        s.hidden = false
       }
-      const dir = OnRoad.dir[e]
-      // against the chain, the car reads the road backwards
-      const along = dir ? road.length_m - at : at
-      const p = road.at(along)
-      const d = road.dir(along)
-      const dx = dir ? -d.x : d.x
-      const dy = dir ? -d.y : d.y
-      // right of travel is (dy, -dx) in a y-north frame
-      const off = laneOffset(OnRoad.lane[e], road.twoWay ? lanesPerDirection(road.lanes) : Math.max(1, Math.round(road.lanes)), road.twoWay)
+      Vehicle.speed[e] = c.v
+      OnRoad.chain[e] = c.road
+      OnRoad.s[e] = c.s
+      OnRoad.lane[e] = c.lane
+      OnRoad.dir[e] = c.dir
+      DriverC.gap[e] = c.gap
+      DriverC.leader[e] = c.leader >= 0 ? this.shown[c.leader].e + 1 : 0
       // a swerve rides on top of the lane: across it, and the nose turned into the slide
       const sw = this.stepSwerve(s, dt)
-      Transform.x[e] = p.x + dy * (off + sw)
-      Transform.y[e] = p.y - dx * (off + sw)
-      Transform.yaw[e] = Math.atan2(dy, dx) - (sw === 0 ? 0 : Math.atan2(s.swerveV, Math.max(4, Vehicle.speed[e])))
+      Transform.x[e] = c.x + Math.sin(c.yaw) * sw
+      Transform.y[e] = c.y - Math.cos(c.yaw) * sw
+      Transform.yaw[e] = c.yaw - (sw === 0 ? 0 : Math.atan2(s.swerveV, Math.max(4, c.v)))
     }
   }
-
-  /**
-   * Somewhere on `road` to put a car back: at least `TRAFFIC_RESPAWN_M` from the player (or the
-   * camera, when nobody is driving), and with nobody in the same lane within a car's length and
-   * a bit. Walks the chain from the start in 15 m steps; null when nowhere on it qualifies.
-   */
-  private respawnSpot(s: Shown, road: Road): number | null {
-    const px = this.player?.x ?? this.eyeSite.x
-    const py = this.player?.y ?? this.eyeSite.y
-    const far2 = T.TRAFFIC_RESPAWN_M * T.TRAFFIC_RESPAWN_M
-    const e = s.e
-    const dir = OnRoad.dir[e]
-    const chain = OnRoad.chain[e]
-    const lane = OnRoad.lane[e]
-    const clear = Vehicle.lengthM[e] + 6
-    for (let at = 8; at < road.length_m - 8; at += 15) {
-      const along = dir ? road.length_m - at : at
-      const p = road.at(along)
-      if ((p.x - px) ** 2 + (p.y - py) ** 2 < far2) continue
-      let taken = false
-      for (const o of this.shown) {
-        if (o === s || o.hidden) continue
-        const f = o.e
-        if (OnRoad.chain[f] !== chain || OnRoad.lane[f] !== lane || OnRoad.dir[f] !== dir) continue
-        if (Math.abs(OnRoad.s[f] - at) < clear) { taken = true; break }
-      }
-      if (!taken) return at
+  private near = (x: number, y: number) => this.inSim(x, y)
+  /** what else lies about on the road, in the site frame: parked cars somebody has thrown there (loosecars.ts) */
+  strays: { x: number; y: number }[] = []
+  /** the player, or a stray, ahead in a car's own lane: the nearer of them */
+  private seePlayer = (x: number, y: number, yaw: number, speed: number) => {
+    let best = this.player && !this.player.afoot ? this.ahead(this.player, x, y, yaw, speed) : null
+    for (const s of this.strays) {
+      const o = this.ahead({ ...s, vx: 0, vy: 0, length: 3.4 }, x, y, yaw, speed, 1.95)
+      if (o && (!best || o.gap < best.gap)) best = o
     }
-    return null
+    return best
+  }
+  /** loose cars and their velocities, in the world frame: what may run into somebody parked */
+  movers(each: (x: number, y: number, z: number, vx: number, vz: number) => void): void {
+    for (const s of this.shown) {
+      if (!s.body || !(s.wrecked || (s.shuntT ?? -1) >= 0)) continue
+      const v = s.body.state(), p = s.mesh.position
+      each(p.x, p.y, p.z, v.vx, v.vz)
+    }
+  }
+  private ahead(p: { x: number; y: number; vx: number; vy: number; length: number }, x: number, y: number, yaw: number, speed: number, wide = T.LANE_WIDTH * 0.75) {
+    const dx = p.x - x, dy = p.y - y
+    if (dx * dx + dy * dy > 90 * 90) return null
+    const cos = Math.cos(yaw), sin = Math.sin(yaw), along = dx * cos + dy * sin
+    // a lane and a half wide, so a car straddling the line still counts
+    if (along <= 0 || Math.abs(-dx * sin + dy * cos) > wide) return null
+    return { gap: Math.max(0, along - p.length / 2 - 2.2), dv: speed - (p.vx * cos + p.vy * sin) }
+  }
+
+  /** places along every road, for putting a car somewhere: road, travel metres as drawn, where that is */
+  private spots: { road: number; s: number; x: number; y: number; w: number }[] = []
+  private around: { road: number; s: number; x: number; y: number; w: number }[] = []
+  private aroundAt = { x: Infinity, y: Infinity }
+  /**
+   * Somewhere for a car without a place: out of the player's sight, on a free piece of lane. One that roams goes
+   * anywhere round the player; one a level planned goes back to the road it was planned on.
+   */
+  private putBack(s: Shown): boolean {
+    const d = this.drivers!, px = this.player?.x ?? this.simX, py = this.player?.y ?? this.simY
+    if (Math.hypot(px - this.aroundAt.x, py - this.aroundAt.y) > 60) {
+      this.aroundAt = { x: px, y: py }
+      this.around = this.spots.filter((p) => Math.hypot(p.x - px, p.y - py) < T.TRAFFIC_ROAM_M)
+    }
+    const from = this.roam ? this.around : this.spotsOf(s.chain)
+    if (!from.length) return false
+    for (let k = 0; k < 8; k++) {
+      const p = from[Math.floor(this.rand() * from.length)], road = this.roads[p.road]
+      if (this.rand() > p.w) continue
+      const dx = p.x - px, dy = p.y - py, m = Math.hypot(dx, dy)
+      const ahead = (dx * this.simFx + dy * this.simFy) / Math.max(m, 1) > -0.2
+      if (!this.filling && m < (ahead ? T.TRAFFIC_RESPAWN_M : T.TRAFFIC_RESPAWN_M * 0.55)) continue
+      if (this.filling && m < 18) continue
+      const dir = road.twoWay && this.rand() < 0.5 ? 1 : 0, lane = Math.floor(this.rand() * lanesEach(road)), at = dir ? road.length_m - p.s : p.s
+      if (!d.free(p.road, dir, lane, at, 14)) continue
+      // not in the middle of a junction, nor so near one that it would have to run it
+      if (d.net.ahead[p.road * 2 + dir].some((a) => a.line - at < 25 && a.line - at > -30)) continue
+      d.place(s.car, p.road, dir, lane, at)
+      this.respawned++
+      if (!this.filling) this.respawnMin = Math.min(this.respawnMin, m)
+      return true
+    }
+    return false
+  }
+  private byRoad = new Map<number, TrafficLayer['spots']>()
+  private spotsOf(road: number) {
+    let l = this.byRoad.get(road)
+    if (!l) this.byRoad.set(road, (l = this.spots.filter((p) => p.road === road)))
+    return l
   }
 
   /**
@@ -1173,6 +1403,7 @@ export class TrafficLayer {
     if (this.dentedCars.size && this.sinceDentSweep > 0.5) { this.sinceDentSweep = 0; this.sweepDents() }
     if (this.wrecked && this.sinceReproject > 0.5) { this.sinceReproject = 0; this.reprojectWrecks() }
     this.stats.steps = this.actors.tick(dt)
+    this.frameDt = dt
     const t1 = performance.now()
     this.place(false, eye)
     this.stats.actorsMs = t1 - t0
@@ -1196,11 +1427,12 @@ export class TrafficLayer {
       // a car never ranked wears its full geometry until the next ranking pass — up to ten frames
       // of a 118k-triangle car, and a dent in that window cloned all of it. Low detail at once;
       // the ranking promotes the nearest few afterwards.
-      if (s.lodWant === undefined) { s.lodWant = T.LOD_TRAFFIC_RATIO; setDetail(s.mesh, s.lodWant) }
+      if (s.lodWant === undefined && !isStreetCar(s.mesh)) { s.lodWant = T.LOD_TRAFFIC_RATIO; setDetail(s.mesh, s.lodWant) }
     } else if (s.mesh.parent) s.mesh.removeFromParent()
   }
 
   private placeCalls = 0
+  private frameDt = 0
   /** the cars in the graph this place(), with their distance, for the detail budget */
   private inView: { s: Shown; d2: number }[] = []
 
@@ -1211,7 +1443,7 @@ export class TrafficLayer {
    * geometry is swapped only when its rank changes its detail.
    */
   private budgetDetail(): void {
-    const list = this.inView
+    const list = this.inView.filter((x) => !isStreetCar(x.s.mesh))
     list.sort((a, b) => a.d2 - b.d2)
     const n = Math.max(0, Math.round(T.LOD_TRAFFIC_FULL_N))
     const far2 = T.LOD_TRAFFIC_FULL_M * T.LOD_TRAFFIC_FULL_M
@@ -1229,6 +1461,7 @@ export class TrafficLayer {
     const drawM = T.TRAFFIC_DRAW_M
     const glow: { s: Shown; d2: number }[] = []
     const ranking = ++this.placeCalls % 10 === 0
+    const time = performance.now() / 1000
     if (ranking) this.inView.length = 0
     for (const s of this.shown) {
       const e = s.e
@@ -1242,6 +1475,7 @@ export class TrafficLayer {
         s.lamps.visible = false
         s.mesh.position.set(q.x, q.y, q.z)
         s.mesh.quaternion.set(q.qx, q.qy, q.qz, q.qw)
+        if (isStreetCar(s.mesh)) driveStreetCar(s.mesh, { dist2: eye ? (eye.x - q.x) ** 2 + (eye.z - q.z) ** 2 : 0, speed: 0, dt: 0, braking: false, signal: 0, hazards: !!s.hazards, night: this.night, time, loose: true })
         Transform.x[e] = q.x
         Transform.y[e] = -q.z
         Transform.z[e] = q.y
@@ -1259,15 +1493,26 @@ export class TrafficLayer {
         if (s.mesh.parent) { this.attach(s, false); s.lamps.visible = false; s.body?.enable(false) }
         continue
       }
-      const g = this.site.groundAt(x, -y) ?? this.site.heightAt(x, y) ?? 0
+      // the height of its own road, whatever passes over or under it (world/levels.ts)
+      // (a far one asks the ground now and then: how much that differs from its road's own height changes slowly)
+      const dist2 = eye ? (eye.x - x) ** 2 + (eye.z + y) ** 2 : 0, own = this.drivers!.heightOf(s.car)
+      if (all || s.lift === undefined || dist2 < 90 * 90 || (this.placeCalls + e) % 8 === 0) s.lift = onRoad(own, (from) => this.site.groundAt(x, -y, from)) - own
+      const g = own + s.lift
       Transform.z[e] = g
       this.attach(s, true)
       s.mesh.visible = true
       s.mesh.position.set(x, g, -y)
       // the model's nose is +X; three's rotation about +Y takes +X toward -Z, which is NORTH here
-      s.mesh.rotation.set(0, yaw, 0)
-      const dist2 = eye ? (eye.x - x) ** 2 + (eye.z + y) ** 2 : 0
+      // and it lies on the hill it is on
+      let tip = 0
+      if (dist2 < 90 * 90) {
+        const cx = Math.cos(yaw) * 1.4, cy = Math.sin(yaw) * 1.4, front = this.site.groundAt(x + cx, -(y + cy), g), back = this.site.groundAt(x - cx, -(y - cy), g)
+        if (front !== null && back !== null && Math.abs(front - back) < 1.2) tip = Math.atan2(front - back, 2.8)
+      }
+      s.mesh.rotation.set(0, yaw, tip, 'YZX')
       if (ranking) this.inView.push({ s, d2: dist2 })
+      if (isStreetCar(s.mesh)) driveStreetCar(s.mesh, { dist2, speed: Vehicle.speed[e], dt: this.frameDt, braking: s.car.braking, signal: s.car.signal, hazards: !!s.hazards, night: this.night, time, loose: false })
+      else if (s.rolls.length && dist2 < 150 * 150) rollOn(s.rolls, Vehicle.speed[e] * this.frameDt)
       // bulbs on anything close enough to read; the spots are spent afterwards, nearest first
       const showLamps = this.night > 0.08 && dist2 < 80 * 80
       s.lamps.visible = showLamps
@@ -1348,7 +1593,7 @@ export class TrafficLayer {
       const rig = s.lamps.userData.lamps as LampRig | undefined
       if (!rig) continue
       const d2 = (s.mesh.position.x - eye.x) ** 2 + (s.mesh.position.z - eye.z) ** 2
-      if (d2 > 80 * 80) continue
+      if (d2 > 300 * 300) continue
       for (const spot of rig.heads) cand.push({ d2, spot, tail: false })
       for (const spot of rig.tails) cand.push({ d2, spot, tail: true })
     }
@@ -1367,7 +1612,7 @@ export class TrafficLayer {
       const gain = c.tail ? T.TAILLIGHT / 0.025 : T.HEADLIGHT / 2.7
       if (gain < 0.02) continue
       if (c.tail) pool.add(p, aim, 1 * gain, 0.06 * gain, 0.03 * gain, T.TAILLIGHT_RANGE, T.TAILLIGHT_ANGLE)
-      else pool.add(p, aim, 1 * gain, 0.93 * gain, 0.72 * gain, T.HEADLIGHT_RANGE, headAngle)
+      else pool.add(p, aim, 1 * gain, 0.93 * gain, 0.72 * gain, Math.min(70, T.HEADLIGHT_RANGE), headAngle)
     }
   }
 

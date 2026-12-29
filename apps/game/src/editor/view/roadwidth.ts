@@ -4,47 +4,34 @@
 // The knobs (LANE_WIDTH, SHOULDER_OUT, SHOULDER_IN, ROAD_ONEWAY_CENTRE) are the viewer's own, and
 // `scene.ts` rebuilds the road and the strip 250 ms after any of them changes. That rebuild is
 // seconds of work on a 6 km site, so dragging a slider with it wired live is unusable. Instead the
-// sliders here move only a pair of line outlines — cheap, instant, and drawn from `stations()` and
+// sliders move only a pair of line outlines — cheap, instant, and drawn from `stations()` and
 // `pavedWidth()`, the very functions the asphalt is built from, so what you see is where the
 // asphalt will land. `apply` writes the values into the tuning module and triggers the one rebuild.
 //
-// Self-mounting: the editor's `refresh()` rewrites `#body` whenever the panel's shape changes, so a
-// row appended there would vanish on the next selection. This owns a floating panel of its own,
-// created on first `mount()` and toggled from its own button, and touches nothing else in the
-// editor's DOM.
+// The sliders and the saving are the World tab's (author/worldmode.ts); this is the drawing.
 import * as THREE from 'three'
-import { pavedOffset, pavedWidth, stations, taperedLanes, type Station } from '../../world/props'
+import { pavedWidth, stations, taperedLanes, type Station } from '../../world/props'
 import type { Site } from '../../world/scene'
 import * as T from '../../tuning'
-import { el, slider } from '../author/ui'
 
 /**
  * The knobs, reached through `TUNE_TABS` rather than through new setters: those entries already
  * carry the getter and setter the F6 panel uses, so there is exactly one way to write a tunable and
  * no second copy to drift.
  */
-interface Knob {
-  name: string
-  get: () => number
-  set: (v: number) => void
-  min: number
-  max: number
-  step: number
-  note: string
-}
-
 const TUNE_KEYS = T.TUNE_TABS.flatMap((tab) => tab.sections.flatMap((sec) => sec.keys))
-const knob = (name: string, min: number, max: number, step: number, note: string): Knob | null => {
-  const k = TUNE_KEYS.find((q) => q.name === name)
-  return k ? { name, get: k.get, set: k.set, min, max, step, note } : null
-}
+export const ROAD_KNOBS = ['LANE_WIDTH', 'SHOULDER_OUT', 'SHOULDER_IN', 'ROAD_ONEWAY_CENTRE'] as const
+export type RoadShape = Record<(typeof ROAD_KNOBS)[number], number>
 
-const KNOBS: Knob[] = [
-  knob('LANE_WIDTH', 2.4, 5, 0.02, 'one lane, metres'),
-  knob('SHOULDER_OUT', 0, 6, 0.05, 'outside shoulder, metres'),
-  knob('SHOULDER_IN', 0, 6, 0.05, 'median shoulder, metres'),
-  knob('ROAD_ONEWAY_CENTRE', 0, 1, 1, '0 = lanes on the spine, 1 = asphalt on the spine'),
-].filter((k): k is Knob => k !== null)
+const knob = (name: string) => TUNE_KEYS.find((q) => q.name === name)!
+const read = (): RoadShape => Object.fromEntries(ROAD_KNOBS.map((n) => [n, knob(n).get()])) as RoadShape
+/** what every road is before a world says otherwise: the values this page started with */
+export const ROAD_DEFAULTS: Readonly<RoadShape> = Object.freeze(read())
+
+/** Give the road builder this shape. The road on screen changes on its next rebuild. */
+export function setRoadShape(shape: RoadShape): void {
+  for (const n of ROAD_KNOBS) knob(n).set(shape[n])
+}
 
 export class RoadWidth {
   private group = new THREE.Group()
@@ -53,7 +40,7 @@ export class RoadWidth {
   private lanesAt: (s: number) => number = () => 2
   private twoWayAt: (s: number) => boolean = () => false
   /** proposed values, live while dragging; only `apply` pushes them into tuning.ts */
-  private want = new Map<string, number>()
+  private want: RoadShape = { ...ROAD_DEFAULTS }
 
   private readonly scene: THREE.Scene
 
@@ -87,7 +74,7 @@ export class RoadWidth {
     }
     // every 6 m, the same spacing roadMesh uses, so the outline and the asphalt agree station for station
     this.st = stations(site.spineAt, site.manifest.spine.length_m, 6)
-    for (const k of KNOBS) this.want.set(k.name, k.get())
+    this.want = read()
     this.redraw()
   }
 
@@ -97,10 +84,10 @@ export class RoadWidth {
     if (!this.st.length) return
     const left: number[] = []
     const right: number[] = []
-    const lane = this.want.get('LANE_WIDTH') ?? T.LANE_WIDTH
-    const out = this.want.get('SHOULDER_OUT') ?? T.SHOULDER_OUT
-    const inn = this.want.get('SHOULDER_IN') ?? T.SHOULDER_IN
-    const centre = this.want.get('ROAD_ONEWAY_CENTRE') ?? T.ROAD_ONEWAY_CENTRE
+    const lane = this.want.LANE_WIDTH
+    const out = this.want.SHOULDER_OUT
+    const inn = this.want.SHOULDER_IN
+    const centre = this.want.ROAD_ONEWAY_CENTRE
     const UP = new THREE.Vector3(0, 1, 0)
     for (const s of this.st) {
       const twoWay = this.twoWayAt(s.s)
@@ -122,54 +109,32 @@ export class RoadWidth {
     }
   }
 
-  /** Current vs proposed, in metres, for the readout. */
-  private summary(): string {
-    const lane = this.want.get('LANE_WIDTH') ?? T.LANE_WIDTH
-    const out = this.want.get('SHOULDER_OUT') ?? T.SHOULDER_OUT
-    const inn = this.want.get('SHOULDER_IN') ?? T.SHOULDER_IN
-    const now2 = pavedWidth(2, true), now1 = pavedWidth(3, false)
-    const new2 = 2 * lane + 2 * out, new1 = 3 * lane + out + inn
-    const off = pavedOffset(false)
-    return `2-lane two-way ${now2.toFixed(2)} → ${new2.toFixed(2)} m · 3-lane one-way ${now1.toFixed(2)} → ${new1.toFixed(2)} m · carriageway offset ${off.toFixed(2)} m`
+  /** Propose a shape: the outlines move, the road does not. */
+  propose(shape: RoadShape): void {
+    this.want = { ...shape }
+    if (this.group.visible) this.redraw()
   }
 
-  private dirty(): boolean {
-    return KNOBS.some((k) => Math.abs((this.want.get(k.name) ?? k.get()) - k.get()) > 1e-6)
+  /** What two ordinary roads would measure, for the panel. */
+  widths(): { label: string; now: number; next: number }[] {
+    const { LANE_WIDTH: lane, SHOULDER_OUT: out, SHOULDER_IN: inn } = this.want
+    return [
+      { label: 'Two lanes, both ways', now: pavedWidth(2, true), next: 2 * lane + 2 * out },
+      { label: 'Three lanes, one way', now: pavedWidth(3, false), next: 3 * lane + out + inn },
+    ]
   }
 
-  /** Push the proposed numbers into tuning.ts and ask the site for its one rebuild. */
-  private apply(onDone: () => void) {
-    for (const k of KNOBS) k.set(this.want.get(k.name) ?? k.get())
+  /** Is the road on screen a different shape from the one proposed? */
+  get differs(): boolean {
+    const now = read()
+    return ROAD_KNOBS.some((n) => Math.abs(now[n] - this.want[n]) > 1e-6)
+  }
+
+  /** Give the road the proposed shape and ask the site for its one rebuild. */
+  apply(): void {
+    if (!this.differs) return
+    setRoadShape(this.want)
     this.site?.retune()
-    onDone()
-  }
-
-  /**
-   * The sliders, into a host: the World tab. It was a floating panel over every mode with its
-   * own toggle button on the rail (labelled "road (5)" long after 5 meant Traffic); a world's
-   * cross-section is a world setting and lives with the others.
-   */
-  panelInto(host: HTMLElement): void {
-    const body = el('div', 'roadwidth-body')
-    const note = el('div', 'roadwidth-note mono')
-    const redraw = () => {
-      note.textContent = this.summary()
-      applyBtn.disabled = !this.dirty()
-      applyBtn.textContent = this.dirty() ? 'apply •' : 'apply'
-      this.redraw()
-    }
-    const applyBtn = el('button', 'roadwidth-apply', 'apply') as HTMLButtonElement
-    applyBtn.onclick = () => this.apply(redraw)
-    for (const k of KNOBS) {
-      body.append(
-        slider(k.name, this.want.get(k.name) ?? k.get(), k.min, k.max, k.step, k.get(), k.note, (v) => {
-          this.want.set(k.name, v)
-          redraw()
-        }),
-      )
-    }
-    host.append(body, note, applyBtn)
-    redraw()
   }
 
   /** The proposed edges are drawn only while the World tab is up, so they never clutter the other modes. */

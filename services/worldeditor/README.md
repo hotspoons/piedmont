@@ -225,6 +225,8 @@ with that sentence rather than left saying "running" for ever.
 
 | | |
 |---|---|
+| `GET /api/auth` · `POST /api/auth/{login,logout,setup,password}` · `/api/auth/:provider/{start,callback}` | who is asking; signing in ([docs/dev/services.md](../../docs/dev/services.md#who-may-do-what)) |
+| `GET/POST /api/users` · `PUT/DELETE /api/users/:id` | who may sign in; an administrator in a browser only |
 | `GET /api/health` · `/api/ready` · `/api/config` | liveness; what is actually reachable; what this is pointed at |
 | `GET /api/osm/roads?south&west&north&east` | drivable ways, as the bake would chain them |
 | `GET /api/osm/search?q=` | a place in the loaded extract |
@@ -263,13 +265,22 @@ Environment only, so the chart and a laptop run the same code.
 | `PIEDMONT_EDITOR_GEOFABRIK_URL` `_CHECK_MS` | where the Geofabrik index (the outlines) is read from (`https://download.geofabrik.de/index-v1.json`), and how often the editor checks whether its copy needs fetching again (3 h; it fetches when the copy is a week old, or an hour after a failure) |
 | `PIEDMONT_EDITOR_OVERPASS_TIMEOUT` `_DEADLINE` `_DOWN_FOR` | per attempt (120 s), for the whole call (240 s), and how long a failed upstream is skipped (60 s) |
 | `PIEDMONT_EDITOR_ASSETSVC` | the assetsvc base URL, e.g. `http://assetsvc.default.svc` |
+| `PIEDMONT_EDITOR_ASSETSVC_KEY` `_KEY_FILE` | the key the asset service asks for, or the file it is in |
+| `PIEDMONT_EDITOR_ADMIN_PASSWORD` `_ADMIN_USER` | the first administrator, on a volume with no users; ignored ever after |
+| `PIEDMONT_EDITOR_PUBLIC_WORLDS` | worlds anybody may play without signing in, separated by commas; `*` for every baked one. Empty is none |
+| `PIEDMONT_EDITOR_TRUST_PROXY` | how many proxies in front add to `X-Forwarded-For` (default 0: the header is not believed) |
+| `PIEDMONT_EDITOR_PUBLIC_URL` | the address people and agents reach this by, when it is not the one in the request |
+| `PIEDMONT_EDITOR_AUTH_ROLES` | what an identity provider's claims are worth, as JSON (`identity.mjs`); there is no provider yet |
+| `PIEDMONT_EDITOR_AUTH` | `off` switches signing in off, on a developer's own machine: refused unless `--host` is loopback |
 | `PIEDMONT_EDITOR_RUNNER` | force `local`, or `docker` for the Docker runner (`PIEDMONT_EDITOR_DOCKER_*`, [docs/deploy/docker.md](../../docs/deploy/docker.md)); otherwise Kubernetes when a service-account token is mounted |
 | `PIEDMONT_EDITOR_BAKE_IMAGE` `_CLAIM` `_BAKE_RESOURCES` | what the Job runs, on which PVC, with what |
 | `PIEDMONT_EDITOR_NAMESPACE` | default: the pod's own |
 | `PIEDMONT_EDITOR_S3_BUCKET` `_ENDPOINT` `_REGION` `_PREFIX` `_S3_SECRET` | the publish target |
 | `PIEDMONT_EDITOR_PYTHON` `_BAKE_DIR` | the local runner's interpreter and working directory |
+| `PIEDMONT_LOGO_SOURCES` `PIEDMONT_LOGO_SITES_MAX` | brand logos on shop signs: who is asked, in order (`commons,website,logo.dev`; `none` for lettering), and the most brands to look for on the web per bake (600) |
+| `LOGO_DEV_SECRET_KEY` `PIEDMONT_LOGO_MAX` | the logo.dev key (or type it into the Bake tab; no key, nothing is asked of logo.dev) and the most logos a map may buy there (50) |
 | `PIEDMONT_EDITOR_SEED_SITES` | a `sites.json` to seed the worlds from on an empty volume |
-| `PIEDMONT_EDITOR_CORS` | allowed origin, `*` by default, which is for development |
+| `PIEDMONT_EDITOR_CORS` | other origins that may call the service, separated by commas. Empty by default: the page is same-origin. `*` is ignored |
 
 ## In the cluster
 

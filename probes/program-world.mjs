@@ -16,9 +16,10 @@
 //
 //   node probes/program-world.mjs [world-slug]
 import { chromium } from 'playwright'
+import { EDITOR } from './editor.mjs'
 
 const PORT = process.env.PORT ?? '5185'
-const API = process.env.PIEDMONT_EDITOR ?? 'http://localhost:8780'
+const API = EDITOR
 const WORLD = process.argv[2] ?? 'arrowhead-farms-network'
 const FILE = 'zzprobe-template'
 
@@ -36,12 +37,12 @@ say('placements on disk', placed ? placed.items.length : 'none')
 await page.goto(`http://localhost:${PORT}/world.html?world=${WORLD}#${WORLD}`, { waitUntil: 'networkidle', timeout: 90000 })
 await page.waitForSelector('.seg', { timeout: 30000 })
 await page.click('.seg[data-value="program"]')
-await page.waitForSelector('#panel .filetree', { timeout: 30000 })
+await page.waitForSelector('[data-side="program"] .filetree', { timeout: 30000 })
 await page.waitForFunction(() => !!window.__apexProgram, null, { timeout: 30000 })
 await page.waitForTimeout(1500)
 
 /* ---- the ids are listed, and clicking one types it ---- */
-const listed = await page.evaluate(() => [...document.querySelectorAll('#panel .group')]
+const listed = await page.evaluate(() => [...document.querySelectorAll('[data-side="program"] .group')]
   .filter((g) => /In this world/.test(g.textContent ?? ''))
   .map((g) => [...g.querySelectorAll('.row .row-name')].map((n) => n.textContent))[0] ?? null)
 say('ids in the panel', listed ? listed.slice(0, 5) : 'no such group')
@@ -66,7 +67,7 @@ for (const [name, file, key] of [['traffic', 'zones.json', 'zones'], ['stunt', '
 say('layers on disk', Object.fromEntries(Object.entries(layers).map(([k, v]) => [k, v.length])))
 
 const panel = await page.evaluate(() => {
-  const g = [...document.querySelectorAll('#panel .group')].find((x) => /In this world/.test(x.textContent ?? ''))
+  const g = [...document.querySelectorAll('[data-side="program"] .group')].find((x) => /In this world/.test(x.textContent ?? ''))
   if (!g) return null
   return {
     headings: [...g.querySelectorAll('p.note')].map((n) => n.textContent),
@@ -94,7 +95,7 @@ if (layers.stunt.length) {
 }
 
 /* ---- a new file starts as something that compiles and runs ---- */
-await page.locator('#panel .group header button, #panel .group-actions button').first().click()
+await page.locator('[data-side="program"] .group header button, [data-side="program"] .group-actions button').first().click()
 await page.waitForTimeout(700)
 await page.locator('.dialog input').last().fill(FILE)
 await page.locator('.dialog button', { hasText: 'Create' }).click()

@@ -50,6 +50,11 @@ export interface Footprint {
   area_m2?: number
   /** minimum rotated rectangle, as the bake writes it. yaw_deg is CCW from east, along the long axis. */
   rect?: { w: number; d: number; yaw_deg: number } | null
+  /** the ground at each corner of `ring` (footing.ts); level with the floor when it is not given */
+  grounds?: number[]
+  /** where the driveway meets the house (drives.ts): null, no garage; not given, it is worked out here */
+  /** `z`: how high its floor has to be to clear the ground under the house (`garageFloor`) */
+  garage?: { wall: number; t: number; w: number; z?: number } | null
   /** OSM building= value, when the bake kept one */
   kind?: string | null
 }
@@ -70,6 +75,39 @@ export interface DressingSite {
   opening: boolean
   /** on the wall that faces the street — the only elevation anybody looks at closely */
   front: boolean
+  /** paint, as a screen colour, where the house chose its own */
+  tint?: [number, number, number]
+  /** the house's hash: everything on one house shares its joinery pattern */
+  style?: number
+  /** a box's near face and its depth, metres off the wall, where they are the place's and not the kit's */
+  out?: number
+  deep?: number
+}
+
+/** paints a front door and a pair of shutters come in */
+const DOORS: [number, number, number][] = [[0.42, 0.12, 0.10], [0.12, 0.19, 0.30], [0.13, 0.13, 0.14], [0.36, 0.22, 0.14], [0.16, 0.27, 0.21], [0.82, 0.81, 0.77], [0.25, 0.36, 0.42]]
+const GARAGES: [number, number, number][] = [[0.36, 0.33, 0.29], [0.55, 0.50, 0.42], [0.30, 0.22, 0.17], [0.42, 0.44, 0.45]]
+const SHUTTERS: [number, number, number][] = [[0.14, 0.15, 0.16], [0.17, 0.23, 0.32], [0.17, 0.27, 0.21], [0.36, 0.14, 0.13], [0.33, 0.30, 0.27]]
+
+/** parts of a house that are not in the asset kit: `dressingdraw.ts` draws them as plain solids */
+const own = (id: string): DressingPart => ({ id, attach: { to: 'wall' } })
+const SHUTTER = own('window-shutter')
+const PORCH_ROOF = own('porch-roof')
+const PORCH_BEAM = own('porch-beam')
+const PORCH_POST = own('porch-post')
+const PORCH_FLOOR = own('porch-floor')
+const PORCH_LAMP = own('porch-lamp')
+const PORCH_LAMP_OFF = own('porch-lamp-off')
+const STAIR = own('door-stair')
+/** a stair's going and rise, and how far out a porch reaches */
+const GOING = 0.28, RISER = 0.18, PORCH_OUT = 1.6
+
+/** a whole number from where a building stands: its choices, the same on every load */
+export function houseHash(ring: [number, number][]): number {
+  const [x, y] = ring[0]
+  let h = (Math.round(x * 10) * 73856093) ^ (Math.round(y * 10) * 19349663)
+  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d)
+  return (h ^ (h >>> 12)) >>> 0
 }
 
 type Wall = { a: [number, number]; b: [number, number]; len: number; yaw: number; mid: [number, number] }
@@ -128,7 +166,8 @@ export function frontWall(ring: [number, number][], street: [number, number] | n
     const n = normalOf(w[i].yaw)
     const facing = (to[0] / d) * n[0] + (to[1] / d) * n[1]
     // facing dominates; nearness only separates two walls that both look at the road
-    const score = facing - d / 200
+    // ... and a jog in a stepped front, too short for a door, is not the front
+    const score = facing - d / 200 - (w[i].len < 2.6 ? 0.45 : 0) + Math.min(w[i].len, 10) * 0.012
     if (score > bestScore) { bestScore = score; best = i }
   }
   return best
@@ -181,6 +220,27 @@ export function classify(b: Footprint): BuildingClass {
   return 'house'
 }
 
+/**
+ * How high a garage's floor has to be for no ground to come up through it: over the highest there is where the car will
+ * stand. The door used to stand a hand over the ground right at its foot, and the least rise behind it was a hill in the
+ * way, so that seven garages in ten never opened (Rich, 2026-12-28, of two houses in Crofton). The drive goes up to it
+ * (interiors/rooms.ts `apronTo`). Null: nothing is known about the ground there.
+ */
+export function garageFloor(ring: [number, number][], g: { wall: number; t: number; w: number }, ground: (x: number, y: number) => number | null, deep = 6.8): number | null {
+  const wall = walls(ring)[g.wall]
+  if (!wall) return null
+  const n = normalOf(wall.yaw), ux = (wall.b[0] - wall.a[0]) / wall.len, uy = (wall.b[1] - wall.a[1]) / wall.len, half = g.w / 2 + 0.7
+  let hi = -Infinity
+  for (let v = 0; v <= deep; v += 0.6) for (let i = -3; i <= 3; i++) {
+    const t = g.t + (half * i) / 3
+    if (t < 0.2 || t > wall.len - 0.2) continue
+    const z = ground(wall.a[0] + ux * t - n[0] * v, wall.a[1] + uy * t - n[1] * v)
+    // the floor itself rises a little, to drain to the door
+    if (z !== null && Number.isFinite(z)) hi = Math.max(hi, z - v * 0.008)
+  }
+  return Number.isFinite(hi) ? hi + 0.04 : null
+}
+
 export interface PlanOpts {
   /** the nearest point of road, in site metres. Without it the longest wall is treated as front. */
   street?: [number, number] | null
@@ -196,6 +256,8 @@ export interface PlanOpts {
    * with another house behind it. Measured, not guessed (probes/_zzcount.mjs). 4 is everything.
    */
   windowWalls?: number
+  /** the house's own choices (paint, bays, porch); from where it stands when not given */
+  seed?: number
 }
 
 /** Storeys at `storeyM` each — a bungalow gets one row of windows, a three-storey block three. */
@@ -233,10 +295,15 @@ export function planDressing(b: Footprint, kit: DressingPart[], opts: PlanOpts =
   const wallTop = gabled ? height * 0.7 : height
 
   const storeys = storeysOf(wallTop, storeyM)
+  const hash = opts.seed ?? houseHash(ring)
+  // a house is built on bays: the windows of every floor, and the front door, stand on the same
+  // centres. How wide the bays are, whether it has shutters or a porch, is the house's own choice.
+  const bayGap = 1.5 + ((hash >>> 3) % 5) * 0.22
+  const bays = (len: number) => spaceAlong(len, 0.9, { inset: 0.75, minGap: bayGap })
   const sites: DressingSite[] = []
   const by = (id: string) => kit.find((p) => p.id === id)
 
-  const put = (p: DressingPart | undefined, at: [number, number, number], yaw: number, wall: number, size?: { w?: number; h?: number }) => {
+  const put = (p: DressingPart | undefined, at: [number, number, number], yaw: number, wall: number, size?: { w?: number; h?: number; tint?: [number, number, number]; out?: number; deep?: number }) => {
     if (!p) return
     sites.push({
       part: p.id,
@@ -247,6 +314,9 @@ export function planDressing(b: Footprint, kit: DressingPart[], opts: PlanOpts =
       height: size?.h ?? p.attach.heightM ?? p.attach.profileM ?? 1,
       wall,
       opening: !!p.attach.opening,
+      style: hash,
+      ...(size?.tint ? { tint: size.tint } : {}),
+      ...(size?.deep ? { out: size.out ?? 0, deep: size.deep } : {}),
     })
   }
 
@@ -263,6 +333,17 @@ export function planDressing(b: Footprint, kit: DressingPart[], opts: PlanOpts =
     return !(taken.get(i) ?? []).some(([f, x]) => to > f - 0.4 && from < x + 0.4)
   }
 
+  // THE HILL. The ground along each wall runs straight between its corners; a storey is above it, or
+  // it is not and nothing opens there
+  const at = new Map(ring.map((p, i) => [`${p[0]},${p[1]}`, b.grounds?.[i] ?? base]))
+  const groundAt = (i: number, t: number) => {
+    const a = at.get(`${w[i].a[0]},${w[i].a[1]}`) ?? base, c = at.get(`${w[i].b[0]},${w[i].b[1]}`) ?? base
+    return a + (c - a) * Math.min(1, Math.max(0, t / w[i].len))
+  }
+  /** the lowest storey whose floor is out of the ground there */
+  const floorAt = (i: number, t: number) => Math.min(storeys - 1, Math.max(0, Math.ceil((groundAt(i, t) - base - 0.12) / storeyM)))
+  let doorFloor = 0
+
   /* ---- the front door, and the garage beside it ------------------------------------------ */
   const fw = front >= 0 ? w[front] : null
   if (fw && cls !== 'shed') {
@@ -270,29 +351,73 @@ export function planDressing(b: Footprint, kit: DressingPart[], opts: PlanOpts =
     const dw = door?.attach.widthM ?? 0.91
     // a third along rather than centred: a door in the exact middle reads as civic, and almost no
     // house is symmetrical. Which third is fixed by the wall's own direction, not a random draw.
-    const flip = fw.a[0] + fw.a[1] < fw.b[0] + fw.b[1]
-    const t = Math.min(fw.len - dw / 2 - 0.4, Math.max(dw / 2 + 0.4, fw.len * (flip ? 0.32 : 0.68)))
-    put(door, [...onWall(fw, t), base] as [number, number, number], fw.yaw, front)
+    // With a garage on the front already, it is the third the garage is not in.
+    const planned = b.garage && b.garage.wall === front ? b.garage : null
+    const flip = planned ? planned.t > fw.len / 2 : fw.a[0] + fw.a[1] < fw.b[0] + fw.b[1]
+    if (planned) reserve(front, planned.t - planned.w / 2, planned.t + planned.w / 2)
+    let t = Math.min(fw.len - dw / 2 - 0.4, Math.max(dw / 2 + 0.4, fw.len * (flip ? 0.32 : 0.68)))
+    // on a house, in the nearest bay
+    if (cls === 'house') for (const [i, x] of bays(fw.len).entries()) if (i === 0 || Math.abs(x - fw.len * (flip ? 0.32 : 0.68)) < Math.abs(t - fw.len * (flip ? 0.32 : 0.68))) t = x
+    if (planned && !free(front, t, dw)) {
+      // the longer of the two pieces of wall the garage leaves
+      const lo = planned.t - planned.w / 2, hi = fw.len - planned.t - planned.w / 2
+      t = lo > hi ? lo / 2 : fw.len - hi / 2
+    }
+    doorFloor = floorAt(front, t)
+    const sill = base + doorFloor * storeyM, lawn = Math.min(sill, groundAt(front, t)), drop = sill - lawn
+    put(door, [...onWall(fw, t), sill] as [number, number, number], fw.yaw, front, cls === 'house' ? { tint: DOORS[(hash >>> 7) % DOORS.length] } : undefined)
     reserve(front, t - dw / 2, t + dw / 2)
 
+    // a porch over the door of two houses in three, where the wall is tall enough to carry one
+    const porch = cls === 'house' && (hash >>> 11) % 3 > 0 && wallTop > 2.75 && fw.len > 5
+    if (porch) {
+      const wide = (hash >>> 13) % 2 ? 2.4 : Math.min(3.6, fw.len - 0.4)
+      const c = Math.min(fw.len - wide / 2, Math.max(wide / 2, t))
+      const p = (u: number, z: number) => [...onWall(fw, u), sill + z] as [number, number, number]
+      put(PORCH_FLOOR, p(c, -Math.max(0.3, drop + 0.3)), fw.yaw, front, { w: wide, h: Math.max(0.36, drop + 0.36) })
+      put(PORCH_BEAM, p(c, 2.32), fw.yaw, front, { w: wide - 0.05, h: 0.2 })
+      put(PORCH_ROOF, p(c, 2.52), fw.yaw, front, { w: wide + 0.3, h: 0.12 })
+      for (const s of [-1, 1]) put(PORCH_POST, p(c + s * (wide / 2 - 0.12), 0.06), fw.yaw, front, { w: 0.14, h: 2.26 })
+    }
+    // down to the lawn: a block to a tread, each standing on the ground
+    const treads = Math.min(16, Math.ceil((drop - 0.1) / RISER) - 1)
+    for (let k = 0; k < treads; k++) {
+      const high = drop - (k + 1) * RISER
+      put(STAIR, [...onWall(fw, t), lawn - 0.3] as [number, number, number], fw.yaw, front, { w: 1.5, h: high + 0.3, out: (porch ? PORCH_OUT : 0.9) + k * GOING - 0.02, deep: GOING + 0.02 })
+    }
+    if (treads > 0 && !porch) put(STAIR, [...onWall(fw, t), lawn - 0.3] as [number, number, number], fw.yaw, front, { w: 1.5, h: drop + 0.28, out: -0.02, deep: 0.92 })
+    // the lamp by the door, on the side the latch is, left on at two houses in three
+    if (cls === 'house') {
+      const lt = t + dw / 2 + 0.32 < fw.len - 0.15 ? t + dw / 2 + 0.32 : t - dw / 2 - 0.32
+      put((hash >>> 23) % 3 ? PORCH_LAMP : PORCH_LAMP_OFF, [...onWall(fw, lt), sill + 1.68] as [number, number, number], fw.yaw, front, { w: 0.15, h: 0.27 })
+    }
     const step = by('porch-step-concrete')
-    if (step) put(step, [...onWall(fw, t), base] as [number, number, number], fw.yaw, front)
+    if (step && !porch && treads <= 0) put(step, [...onWall(fw, t), sill] as [number, number, number], fw.yaw, front)
     const box = by('mailbox-wall-mounted')
     if (box && cls === 'house') {
       const bt = t + dw / 2 + 0.45
       if (bt < fw.len - 0.3) {
-        put(box, [...onWall(fw, bt), base + (box.attach.sillM ?? 1.3)] as [number, number, number], fw.yaw, front)
+        put(box, [...onWall(fw, bt), sill + (box.attach.sillM ?? 1.3)] as [number, number, number], fw.yaw, front)
         reserve(front, bt - 0.2, bt + 0.2)
       }
     }
 
     // a garage on a house wide enough to have one, at the far end of the frontage from the door
     const garage = by('door-garage-sectional')
-    if (garage && cls === 'house' && fw.len > 9) {
+    const pg = b.garage
+    if (garage && cls === 'house' && pg && w[pg.wall]) {
+      // hung where the driveway comes to it, on whichever wall that is; the driveway itself is a road's (scene.ts)
+      const pad = b.grounds ? Math.max(groundAt(pg.wall, pg.t - pg.w / 2), groundAt(pg.wall, pg.t + pg.w / 2)) + 0.03 : base
+      const slab = b.grounds && pg.z !== undefined ? Math.max(pad, Math.min(base, pg.z)) : pad
+      put(garage, [...onWall(w[pg.wall], pg.t), slab] as [number, number, number], w[pg.wall].yaw, pg.wall, { w: pg.w, tint: hash % 3 === 0 ? GARAGES[(hash >>> 9) % GARAGES.length] : undefined })
+      if (pg.wall !== front) reserve(pg.wall, pg.t - pg.w / 2, pg.t + pg.w / 2)
+    } else if (garage && cls === 'house' && pg === undefined && fw.len > 9) {
       const gw = garage.attach.widthM ?? 2.9
       const gt = flip ? fw.len - gw / 2 - 0.6 : gw / 2 + 0.6
       if (free(front, gt, gw)) {
-        put(garage, [...onWall(fw, gt), base] as [number, number, number], fw.yaw, front)
+        // a car does not climb steps: its floor is the ground's
+        const pad = b.grounds ? Math.max(groundAt(front, gt - gw / 2), groundAt(front, gt + gw / 2)) + 0.03 : base
+        put(garage, [...onWall(fw, gt), pad] as [number, number, number], fw.yaw, front)
         reserve(front, gt - gw / 2, gt + gw / 2)
         const drive = by('driveway-concrete-apron')
         if (drive) {
@@ -302,7 +427,7 @@ export function planDressing(b: Footprint, kit: DressingPart[], opts: PlanOpts =
           const reach = street
             ? Math.max(2, (street[0] - onWall(fw, gt)[0]) * n[0] + (street[1] - onWall(fw, gt)[1]) * n[1])
             : (drive.attach.lengthM ?? 6)
-          put(drive, [...onWall(fw, gt, reach / 2), base] as [number, number, number], fw.yaw, front, { w: Math.max(gw, drive.attach.widthM ?? 5), h: reach })
+          put(drive, [...onWall(fw, gt, reach / 2), pad] as [number, number, number], fw.yaw, front, { w: Math.max(gw, drive.attach.widthM ?? 5), h: reach })
         }
       }
     }
@@ -312,7 +437,7 @@ export function planDressing(b: Footprint, kit: DressingPart[], opts: PlanOpts =
   const shopfront = cls === 'commercial' || cls === 'block'
   // which elevations get glass: the street's first, then the longest, up to the budget
   const order = w.map((_x, i) => i).sort((a, c) => (a === front ? -1 : c === front ? 1 : w[c].len - w[a].len))
-  const glazed = new Set(order.slice(0, Math.max(1, Math.min(w.length, Math.round(opts.windowWalls ?? 4)))))
+  const glazed = new Set(order.slice(0, Math.max(1, (opts.windowWalls ?? 4) >= 4 ? w.length : Math.min(w.length, Math.round(opts.windowWalls ?? 4)))))
   const store = by('window-commercial-storefront')
   const hung = by('window-double-hung-white')
   const picture = by('window-picture-large')
@@ -320,11 +445,11 @@ export function planDressing(b: Footprint, kit: DressingPart[], opts: PlanOpts =
     for (let i = 0; i < w.length; i += 1) {
       if (!glazed.has(i)) continue
       for (let s = 0; s < storeys; s += 1) {
-        const ground = s === 0
+        const ground = s === floorAt(i, w[i].len / 2)
         // a shopfront only goes on the ground floor of a street-facing wall; the floors above it
         // and the back of the building keep ordinary windows
         const p = shopfront && ground && (i === front || w[i].len > 8) ? store
-          : cls === 'house' && ground && i === front && picture ? picture
+          : cls === 'house' && ground && i === front && picture && (hash >>> 17) % 3 === 0 ? picture
             : hung
         if (!p) continue
         const pw = p.attach.widthM ?? 0.9
@@ -348,11 +473,20 @@ export function planDressing(b: Footprint, kit: DressingPart[], opts: PlanOpts =
         // six windows along the front of a bungalow, which reads as a motel.
         const inset = shopfront && ground ? 0.4 : 0.6
         const minGap = shopfront ? (ground ? 0.3 : 1.2) : 2.5
-        for (const t of spaceAlong(w[i].len, pw, { inset, minGap })) {
-          if (ground && !free(i, t, pw)) continue
+        const shutters = cls === 'house' && i === front && (hash >>> 19) % 2 === 0
+        for (const t of cls === 'house' ? bays(w[i].len) : spaceAlong(w[i].len, pw, { inset, minGap })) {
+          if (t - pw / 2 < 0.3 || t + pw / 2 > w[i].len - 0.3) continue
+          // under the lawn, or half in it
+          if (b.grounds && base + sill + s * storeyM < groundAt(i, t) + 0.12) continue
+          if ((ground || (i === front && s === doorFloor)) && !free(i, t, pw)) continue
           const at = onWall(w[i], t)
           put(p, [at[0], at[1], base + sill + s * storeyM], w[i].yaw, i, { w: pw, h: ph })
           if (ground) reserve(i, t - pw / 2, t + pw / 2)
+          if (shutters && p === hung) for (const s2 of [-1, 1]) {
+            const u = t + s2 * (pw / 2 + 0.29)
+            if (u < 0.25 || u > w[i].len - 0.25) continue
+            put(SHUTTER, [...onWall(w[i], u), base + sill + s * storeyM] as [number, number, number], w[i].yaw, i, { w: 0.38, h: ph, tint: SHUTTERS[(hash >>> 21) % SHUTTERS.length] })
+          }
         }
       }
     }
@@ -403,7 +537,7 @@ export function planDressing(b: Footprint, kit: DressingPart[], opts: PlanOpts =
         if (d > bestD) { bestD = d; far = i }
       }
     }
-    put(pipe, [w[far].a[0], w[far].a[1], base] as [number, number, number], w[far].yaw, far, { h: eave - base })
+    put(pipe, [w[far].a[0], w[far].a[1], groundAt(far, 0)] as [number, number, number], w[far].yaw, far, { h: eave - groundAt(far, 0) })
   }
 
   /* ---- roof: a chimney on a gabled house, a ridge vent along the ridge --------------------- */
@@ -429,12 +563,12 @@ export function planDressing(b: Footprint, kit: DressingPart[], opts: PlanOpts =
   const ac = by('ac-condenser-unit')
   if (ac && cls !== 'shed' && w[side]) {
     const t = Math.min(w[side].len - 0.8, Math.max(0.8, w[side].len * 0.7))
-    put(ac, [...onWall(w[side], t), base] as [number, number, number], w[side].yaw, side)
+    put(ac, [...onWall(w[side], t), groundAt(side, t)] as [number, number, number], w[side].yaw, side)
   }
   const meter = by('meter-box-utility')
   if (meter && cls !== 'shed' && w[side]) {
     const t = Math.min(w[side].len - 0.4, Math.max(0.4, w[side].len * 0.25))
-    put(meter, [...onWall(w[side], t), base + (meter.attach.sillM ?? 1.2)] as [number, number, number], w[side].yaw, side)
+    put(meter, [...onWall(w[side], t), groundAt(side, t) + (meter.attach.sillM ?? 1.2)] as [number, number, number], w[side].yaw, side)
   }
 
   return sites
@@ -454,7 +588,8 @@ export function planDressing(b: Footprint, kit: DressingPart[], opts: PlanOpts =
  * in no cell at all — every house along it would face its far end.
  */
 export class RoadIndex {
-  private cells = new Map<number, [number, number][]>()
+  /** x, y, x, y ...: a point of its own each was fifty megabytes after a few towns */
+  private cells = new Map<number, number[]>()
   private cell: number
   private step = 8
 
@@ -489,13 +624,13 @@ export class RoadIndex {
   private add(p: [number, number]) {
     const k = this.key(Math.floor(p[0] / this.cell), Math.floor(p[1] / this.cell))
     const list = this.cells.get(k)
-    if (list) list.push(p)
-    else this.cells.set(k, [p])
+    if (list) list.push(p[0], p[1])
+    else this.cells.set(k, [p[0], p[1]])
   }
 
   get size() {
     let n = 0
-    for (const list of this.cells.values()) n += list.length
+    for (const list of this.cells.values()) n += list.length / 2
     return n
   }
 
@@ -503,7 +638,7 @@ export class RoadIndex {
   nearest(x: number, y: number, maxM = 80): [number, number] | null {
     const cx = Math.floor(x / this.cell)
     const cy = Math.floor(y / this.cell)
-    let best: [number, number] | null = null
+    let bx = NaN, by = NaN
     let bestD = maxM * maxM
     const rings = Math.ceil(maxM / this.cell)
     for (let r = 0; r <= rings; r += 1) {
@@ -511,14 +646,16 @@ export class RoadIndex {
       for (let gx = cx - r; gx <= cx + r; gx += 1) {
         for (let gy = cy - r; gy <= cy + r; gy += 1) {
           if (r > 0 && Math.abs(gx - cx) !== r && Math.abs(gy - cy) !== r) continue
-          for (const p of this.cells.get(this.key(gx, gy)) ?? []) {
-            const d = (p[0] - x) ** 2 + (p[1] - y) ** 2
-            if (d < bestD) { bestD = d; best = p }
+          const at = this.cells.get(this.key(gx, gy))
+          if (!at) continue
+          for (let i = 0; i < at.length; i += 2) {
+            const d = (at[i] - x) ** 2 + (at[i + 1] - y) ** 2
+            if (d < bestD) { bestD = d; bx = at[i]; by = at[i + 1] }
           }
         }
       }
-      if (best && (r - 1) * this.cell > Math.sqrt(bestD)) break
+      if (!Number.isNaN(bx) && (r - 1) * this.cell > Math.sqrt(bestD)) break
     }
-    return best
+    return Number.isNaN(bx) ? null : [bx, by]
   }
 }

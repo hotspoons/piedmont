@@ -1,38 +1,44 @@
 /*
- * game design tokens — the whole visual vocabulary, in one file.
+ * The look, in one file: every colour, size, radius, shadow and duration the game and the editor use.
  *
- * Two rules hold this together. First, NOTHING below this file names a raw colour: every rule in
- * ui.css and in the two app stylesheets reaches for a token, so the theme can move without a
- * search-and-replace through a thousand declarations. Second, the scale is a scale — spacing steps
- * and type sizes come from a short ramp rather than from whatever number looked right that
- * afternoon, which is most of the difference between "designed" and "accumulated".
+ * To change how the whole product looks, change this file and nothing else. Two rules keep that true:
  *
- * Dark is the default because the canvas behind this UI is a photograph of the world and a bright
- * chrome around it destroys your eye's adaptation to the scene. Light is honoured when asked for.
+ *   - No other stylesheet names a raw colour, size or duration where a token exists.
+ *   - The numbers are a scale. Spacing, type and radii come from the short ramps below.
  *
- * Fonts are self-hosted from public/fonts, matching every other app in this repo: the viewer runs
- * from a Worker, off a memory stick, and inside a cluster pod, and a Google Fonts round-trip fails
- * in two of those three. The @font-face rules are NOT here — `scripts/fetch-fonts.mjs` downloads
- * the woff2 subsets and writes public/fonts/fonts.css beside them, which both HTML files link
- * before this one. Declaring them twice is how a weight silently stops matching its file.
+ * There are two palettes and one exception. Dark is the default, because the thing behind this
+ * interface is a picture of the world; light is honoured when asked for. The exception is what is
+ * drawn straight on the scene (the HUD, the map, the touch pads): it wears the dark palette in both
+ * themes, because its background is the world and not the page. That list is `--on-scene`, below.
+ *
+ * Fonts are self-hosted from public/fonts (scripts/fetch-fonts.mjs writes fonts.css beside them): the
+ * viewer runs from a Worker, off a memory stick and inside a pod, and a remote font fails in two of those.
+ *
+ * Text colours meet WCAG AA (4.5:1) on every surface they are used on; test/tokens.test.ts holds them to it.
  */
 
 :root {
   /* ---- type ------------------------------------------------------------------------------- */
   --font-body: 'IBM Plex Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: 'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
-
-  --text-xs: 11px;
-  --text-sm: 12px;
-  --text-md: 13px;
-  --text-lg: 15px;
-  --text-xl: 19px;
-  --leading: 1.5;
-  /* Every measured number in this app is read in a column against another measured number, so the
-     mono faces are tabular by default and digits do not jitter as a value ticks. */
+  /* measured numbers are read in columns; tabular digits do not jitter as a value ticks */
   --num: var(--font-mono);
 
+  --text-xs: 11px;    /* units, table heads, keyboard caps */
+  --text-sm: 12px;    /* labels, hints, buttons */
+  --text-md: 13px;    /* body */
+  --text-lg: 15px;    /* panel titles */
+  --text-xl: 19px;    /* page titles */
+  --text-2xl: 26px;   /* a menu's own title */
+  --text-hud: 36px;   /* the speed */
+  --leading: 1.5;
+  --leading-tight: 1.25;
+  --weight: 400;
+  --weight-medium: 500;
+  --weight-bold: 600;
+
   /* ---- space ------------------------------------------------------------------------------ */
+  --s0: 2px;
   --s1: 4px;
   --s2: 8px;
   --s3: 12px;
@@ -41,104 +47,141 @@
   --s6: 32px;
   --s7: 48px;
 
-  --r1: 4px;
-  --r2: 7px;
-  --r3: 11px;
+  /* ---- shape ------------------------------------------------------------------------------ */
+  --r1: 5px;          /* rows, small controls */
+  --r2: 8px;          /* buttons, fields */
+  --r3: 12px;         /* cards, dialogs, HUD panels */
+  --r4: 18px;         /* the pause menu's panels */
   --r-full: 999px;
 
-  /* ---- colour: dark (default) ------------------------------------------------------------- */
-  /* A near-neutral slate, very slightly blue, so that the greens and browns of the world in the
-     canvas read as colours and the UI around them reads as furniture. */
-  --bg-0: #0d1014;            /* the page behind everything */
-  --bg-1: #151a20;            /* panels, drawer, dialog */
-  --bg-2: #1c232b;            /* raised rows, inputs */
-  --bg-3: #252e38;            /* hover */
-  --scrim: rgb(6 8 10 / 62%); /* behind a modal */
+  --control-h: 30px;  /* a button, a field, a select */
+  --control-sm: 24px;
+  --control-lg: 40px;
+  --icon: 16px;
 
-  --line-1: #2b343e;          /* hairline between rows */
-  --line-2: #3a4652;          /* border of an interactive thing */
-
-  --ink-1: #e6ecf2;           /* primary text */
-  --ink-2: #a3b1bf;           /* labels, secondary */
-  --ink-3: #6b7a89;           /* hints, disabled, units */
-
-  /* One accent. A UI with three accents has none. */
-  --accent: #4aa8e8;
-  --accent-ink: #0a1219;      /* text ON the accent */
-  --accent-dim: rgb(74 168 232 / 15%);
-  --accent-line: rgb(74 168 232 / 45%);
-
-  --ok: #56b982;
-  --warn: #d9a441;
-  --danger: #e2685f;
-  --danger-dim: rgb(226 104 95 / 14%);
-
-  --shadow-1: 0 1px 2px rgb(0 0 0 / 30%);
-  --shadow-2: 0 6px 20px rgb(0 0 0 / 38%);
-  --shadow-3: 0 18px 50px rgb(0 0 0 / 52%);
-
-  /* HUD sits directly on the scene and needs its own, heavier, scrim. */
-  --hud-bg: rgb(13 16 20 / 72%);
-  --hud-line: rgb(255 255 255 / 10%);
-
+  /* ---- motion ----------------------------------------------------------------------------- */
   --dur-1: 110ms;
-  --dur-2: 200ms;
-  --ease: cubic-bezier(0.2, 0.6, 0.3, 1);
+  --dur-2: 180ms;
+  --dur-3: 320ms;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
 
-  /* The top bar's height, so the editor's inspector can sit BELOW it rather than over it — the
-     first cut had both at the same z-index and the inspector, appended later, swallowed the
-     bar's Save/Preview/Settings buttons. Playwright found it: "aside.inspector intercepts
-     pointer events". 50px, not 46: the bar's height is content-driven (a 30px button plus the
-     padding) and measured 49 in the browser, so a smaller token left the inspector tucked under
-     it. Anything that offsets itself from the bar reads this, so they cannot drift apart. */
+  /* ---- layout ----------------------------------------------------------------------------- */
+  /* the bar is content-driven: a 30px button plus its padding. Anything docked sits below it. */
   --bar-h: 50px;
-
-  /* Stacking, named once so nothing has to guess a number. */
   --z-hud: 10;
   --z-panel: 20;
   --z-bar: 30;
   --z-drawer: 40;
   --z-modal: 50;
   --z-toast: 60;
+  --z-menu: 90;
+  --blur: 14px;       /* behind menus and dialogs only: over a live scene a blur is paid every frame */
+}
+
+/* ---- the dark palette, and everything that is drawn on the scene (--on-scene) ---------------- */
+
+:root,
+.gamehud, .modename, .avatar-beacon, .perf-hud, .light-hud, #minimap, #attribution,
+.drivepad, .movepad, .radpad, .scene-actions, .menu, .finish {
+  /* neutral graphite, so the greens and browns of the world read as colours */
+  --bg-0: #0e1013;            /* the page behind everything, wells */
+  --bg-1: #15181c;            /* panels, drawers, dialogs */
+  --bg-2: #1d2126;            /* raised: fields, buttons, cards */
+  --bg-3: #282d34;            /* hover */
+  --bg-4: #343a43;            /* pressed, switch tracks */
+  --scrim: rgb(6 7 9 / 58%);
+
+  --line-1: #262b31;          /* between rows */
+  --line-2: #363d46;          /* round a thing you can use */
+  --line-3: #4b545f;          /* the same, under the pointer */
+
+  --ink-1: #eceff3;           /* primary text */
+  --ink-2: #b3bcc7;           /* labels */
+  --ink-3: #8d97a4;           /* hints, units */
+
+  /* the one bright colour: the route on the map, the thing Enter will do, what is on */
+  --accent: #ffc533;
+  --accent-hover: #ffd361;
+  --accent-ink: #1a1405;      /* text ON the accent */
+  --accent-dim: rgb(255 197 51 / 13%);
+  --accent-line: rgb(255 197 51 / 48%);
+
+  --ok: #5cc48d;
+  --ok-dim: rgb(92 196 141 / 14%);
+  --warn: #f2995c;            /* orange, to be told from the accent */
+  --warn-dim: rgb(242 153 92 / 14%);
+  --danger: #f0786f;
+  --danger-dim: rgb(240 120 111 / 14%);
+
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 32%);
+  --shadow-2: 0 8px 24px rgb(0 0 0 / 36%);
+  --shadow-3: 0 24px 64px rgb(0 0 0 / 50%);
+  --ring: 0 0 0 3px rgb(255 197 51 / 32%);
+
+  --bar-bg: rgb(17 19 23 / 88%);
 
   color-scheme: dark;
 }
 
+:root {
+  /* on the scene: its own surface, dark enough to read on snow without a blur */
+  --hud-bg: rgb(13 15 18 / 70%);
+  --hud-bg-solid: rgb(13 15 18 / 90%);
+  --hud-hover: rgb(44 49 56 / 88%);
+  --hud-line: rgb(255 255 255 / 12%);
+  --hud-ink: #ffffff;
+  --hud-ink-2: rgb(255 255 255 / 80%);
+  --hud-track: rgb(255 255 255 / 22%);
+  --map-mark: #ff6f91;        /* the player's own mark (game/map/mapink.ts) */
+  --hud-shadow: 0 0 1px rgb(0 0 0 / 90%), 0 1px 3px rgb(0 0 0 / 85%), 0 0 12px rgb(0 0 0 / 60%);
+}
+
 :root[data-theme='light'] {
-  --bg-0: #f4f6f8;
+  --bg-0: #f3f4f6;
   --bg-1: #ffffff;
-  --bg-2: #eef1f5;
-  --bg-3: #e2e8ef;
-  --scrim: rgb(20 26 32 / 34%);
+  --bg-2: #f6f7f9;
+  --bg-3: #eaedf1;
+  --bg-4: #d7dce3;
+  --scrim: rgb(22 26 32 / 34%);
 
-  --line-1: #dde3ea;
-  --line-2: #c3ccd6;
+  --line-1: #e6e9ed;
+  --line-2: #cfd5dc;
+  --line-3: #a9b2bd;
 
-  --ink-1: #141a20;
-  --ink-2: #4a5765;
-  --ink-3: #78848f;
+  --ink-1: #15181d;
+  --ink-2: #434c57;
+  --ink-3: #5e6874;
 
-  --accent: #1c6fb0;
+  /* a yellow cannot be read on white: the same hue, burnt */
+  --accent: #865300;
+  --accent-hover: #6d4300;
   --accent-ink: #ffffff;
-  --accent-dim: rgb(28 111 176 / 10%);
-  --accent-line: rgb(28 111 176 / 40%);
+  --accent-dim: rgb(200 130 0 / 13%);
+  --accent-line: rgb(160 100 0 / 45%);
 
-  --ok: #2c8a56;
-  --warn: #a8761c;
-  --danger: #bc4339;
-  --danger-dim: rgb(188 67 57 / 10%);
+  --ok: #1d7446;
+  --ok-dim: rgb(29 116 70 / 10%);
+  --warn: #a83c08;
+  --warn-dim: rgb(190 72 12 / 11%);
+  --danger: #b93327;
+  --danger-dim: rgb(185 51 39 / 9%);
 
-  --shadow-1: 0 1px 2px rgb(16 24 32 / 10%);
-  --shadow-2: 0 6px 20px rgb(16 24 32 / 12%);
-  --shadow-3: 0 18px 50px rgb(16 24 32 / 18%);
+  --shadow-1: 0 1px 2px rgb(16 24 32 / 8%);
+  --shadow-2: 0 8px 24px rgb(16 24 32 / 12%);
+  --shadow-3: 0 24px 64px rgb(16 24 32 / 20%);
+  --ring: 0 0 0 3px rgb(170 108 0 / 28%);
 
-  --hud-bg: rgb(255 255 255 / 82%);
-  --hud-line: rgb(16 24 32 / 12%);
+  --bar-bg: rgb(255 255 255 / 92%);
 
   color-scheme: light;
 }
 
-/* Someone who has asked their OS to reduce motion gets the same UI without the travel. */
+/* the same interface without the travel */
 @media (prefers-reduced-motion: reduce) {
-  :root { --dur-1: 0ms; --dur-2: 0ms; }
+  :root { --dur-1: 0ms; --dur-2: 0ms; --dur-3: 0ms; }
+}
+
+/* a finger is not a mouse pointer */
+@media (pointer: coarse) {
+  :root { --control-h: 38px; --control-sm: 32px; --control-lg: 46px; }
 }

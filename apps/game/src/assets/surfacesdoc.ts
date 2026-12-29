@@ -52,6 +52,28 @@ export async function loadSurfacesDoc(slug: string, base = dataBase()): Promise<
   }
 }
 
+/**
+ * The same file for a screen that will WRITE it back: a file that is not there is an empty one, and a
+ * file that could not be read is an error. Taken for empty, the next save erased the world's roads and grass.
+ */
+export async function readSurfacesDoc(slug: string, base = dataBase()): Promise<SurfacesDoc> {
+  return { ...EMPTY_SURFACES, ...(await readWorldFile<SurfacesDoc>(`${base}/sites/${slug}/surfaces.json`)) }
+}
+
+/** A world's own JSON file, or null when it has none. Throws when that cannot be told. */
+export async function readWorldFile<T>(url: string): Promise<T | null> {
+  const r = await fetch(url, { cache: 'no-cache' })
+  if (r.status === 404) return null
+  if (!r.ok) throw new Error(`${url.split('/').pop()} could not be read (HTTP ${r.status})`)
+  const text = (await r.text()).trimStart()
+  if (text.startsWith('<')) return null // a server that answers a missing file with its page
+  try {
+    return JSON.parse(text) as T
+  } catch {
+    throw new Error(`${url.split('/').pop()} is not readable JSON`)
+  }
+}
+
 export async function saveSurfacesDoc(slug: string, doc: SurfacesDoc): Promise<number> {
   const r = await fetch(`/sites/${slug}/surfaces.json`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(doc, null, 1) })
   const j = (await r.json()) as { ok: boolean; bytes?: number; error?: string }

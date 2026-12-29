@@ -37,6 +37,7 @@ interface MonacoApi {
   ts: typeof Ts
 }
 
+const themeNow = () => (document.documentElement.dataset.theme === 'light' ? 'piedmont-light' : 'piedmont')
 let monacoPromise: Promise<MonacoApi> | null = null
 
 /**
@@ -161,6 +162,9 @@ export function loadMonaco(): Promise<MonacoApi> {
     for (const [uri, text] of Object.entries(doc.libs)) ts.typescriptDefaults.addExtraLib(text, uri)
     registerImportPaths(monaco, Object.keys(doc.alias))
 
+    api.editor.defineTheme('piedmont-light', { base: 'vs', inherit: true, rules: [], colors: {} })
+    // the page's own light and dark, also when it changes under an open file
+    new MutationObserver(() => api.editor.setTheme(themeNow())).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
     api.editor.defineTheme('piedmont', {
       base: 'vs-dark',
       inherit: true,
@@ -353,7 +357,7 @@ export class CodeEditor {
     if (this.model.getValue() !== this.o.value) this.model.setValue(this.o.value)
     this.editor = monaco.editor.create(this.o.host, {
       model: this.model,
-      theme: 'piedmont',
+      theme: themeNow(),
       automaticLayout: true,
       fontSize: 13,
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',

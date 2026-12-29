@@ -1,9 +1,9 @@
 // The sound bank's arithmetic, with no AudioContext in sight: which clip a slot resolves to under
-// a document's overrides, that a slot never repeats itself, how the squeal crossfades, how a
+// a document's overrides, that a slot never repeats itself, how a
 // crash is graded, and what the validator refuses.
 
 import { describe, expect, it } from 'vitest'
-import { crashSlot, SLOT_HELP, SOUND_SLOTS, SoundBank, squealMix, validateSoundOverrides, type BankManifest } from '../src/game/audio/soundbank'
+import { crashSlot, SLOT_HELP, SOUND_SLOTS, SoundBank, validateSoundOverrides, type BankManifest } from '../src/game/audio/soundbank'
 import bankJson from '../public/sounds/bank.json'
 
 const manifest: BankManifest = {
@@ -28,7 +28,8 @@ describe('the shipped bank', () => {
     }
     expect(b.slots['tire.squeal.loop'].loop).toBe(true)
     expect(b.slots['tire.squeal.loop'].ordered).toBe(true)
-    expect(b.slots['tire.squeal.loop'].clips.length).toBe(3)
+    // three levels, each with takes of its own
+    expect(new Set(b.slots['tire.squeal.loop'].clips.map((c) => c.level))).toEqual(new Set([0, 1, 2]))
   })
   it('describes every slot', () => {
     for (const slot of SOUND_SLOTS) expect(SLOT_HELP[slot].length).toBeGreaterThan(10)
@@ -63,7 +64,11 @@ describe('resolving a slot', () => {
     expect(b.resolve('gun.fire', [sc])[2].s).toBe(0)
   })
   it('a slot pointing at itself ends', () => {
-    expect(bank().resolve('gun.fire', [{ 'gun.fire': ['slot:gun.fire'] }])).toEqual([])
+    // naming itself means the next one out: the world's own, then the bank's
+    expect(bank().resolve('gun.fire', [{ 'gun.fire': ['slot:gun.fire'] }])).toEqual(bank().resolve('gun.fire'))
+    expect(bank().resolve('gun.fire', [{ 'gun.fire': ['slot:gun.fire'] }, { 'gun.fire': ['slot:gun.fire.shotgun'] }])).toEqual(bank().resolve('gun.fire.shotgun').map((c) => ({ ...c })))
+    // two that name each other never end, and are silent
+    expect(bank().resolve('gun.fire', [{ 'gun.fire': ['slot:crash.heavy'], 'crash.heavy': ['slot:gun.fire'] }])).toEqual([])
   })
   it('never picks the same clip twice running, per slot', () => {
     const b = bank()
@@ -93,28 +98,18 @@ describe('resolving a slot', () => {
   })
 })
 
-describe('the squeal mix', () => {
-  it('is silent at zero, opens by a quarter, and crossfades light to heavy', () => {
-    expect(squealMix(0, 3).gains).toEqual([0, 0, 0])
-    const q = squealMix(0.25, 3).gains
-    expect(q[0]).toBeCloseTo(0.5, 5)
-    const mid = squealMix(0.5, 3).gains
-    expect(mid[1]).toBeCloseTo(1, 5)
-    expect(mid[0]).toBeCloseTo(0, 5)
-    expect(mid[2]).toBeCloseTo(0, 5)
-    const top = squealMix(1, 3).gains
-    expect(top).toEqual([0, 0, 1])
-    // between levels the two neighbours sum to the opening
-    const g = squealMix(0.7, 3).gains
-    expect(g[1] + g[2]).toBeCloseTo(1, 5)
-    expect(g[0]).toBe(0)
+describe('what a loop plays', () => {
+  const m: BankManifest = { ...manifest, slots: { ...manifest.slots, 'tire.squeal.loop': { desc: 'squeal', loop: true, ordered: true, clips: [
+    { file: 't/l0a.ogg', s: 2, level: 0 }, { file: 't/l0b.ogg', s: 2, level: 0 }, { file: 't/l1a.ogg', s: 2, level: 1 }, { file: 't/l2a.ogg', s: 2, level: 2 }, { file: 't/l2b.ogg', s: 2, level: 2 }] } } }
+  const b = new SoundBank(m, { ext: 'ogg' })
+  it('takes one of each level, lightest first', () => {
+    expect(b.loopClips('tire.squeal.loop', [], () => 0).map((c) => c.url)).toEqual(['/sounds/t/l0a.ogg', '/sounds/t/l1a.ogg', '/sounds/t/l2a.ogg'])
+    expect(b.loopClips('tire.squeal.loop', [], () => 0.99).map((c) => c.url)).toEqual(['/sounds/t/l0b.ogg', '/sounds/t/l1a.ogg', '/sounds/t/l2b.ogg'])
   })
-  it('copes with one level and none, and clamps rubbish', () => {
-    expect(squealMix(0.6, 1).gains).toEqual([1])
-    expect(squealMix(0.6, 0).gains).toEqual([])
-    expect(squealMix(NaN, 3).gains).toEqual([0, 0, 0])
-    expect(squealMix(7, 2).gains).toEqual([0, 1])
-    expect(squealMix(1, 3).rate).toBeCloseTo(1.05, 5)
+  it('reads a document\'s own list as levels in order, and any other slot as one clip', () => {
+    expect(b.loopClips('tire.squeal.loop', [{ 'tire.squeal.loop': ['a/x', 'a/y'] }]).map((c) => c.url)).toEqual(['/sounds/a/x.ogg', '/sounds/a/y.ogg'])
+    expect(b.loopClips('gun.fire').length).toBe(1)
+    expect(b.loopClips('gun.fire', [{ 'gun.fire': [] }])).toEqual([])
   })
 })
 

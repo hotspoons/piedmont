@@ -8,11 +8,12 @@
 // the old one would pass any check of "the value was stored". So after saving through the UI this
 // asks /assetsvc/models where the mesh model now points — which is what a job would dial.
 //
-//   node probes/settings.mjs
+//   PIEDMONT_EDITOR=http://127.0.0.1:8791 PORT=8791 node probes/settings.mjs
 import { chromium } from 'playwright'
+import { EDITOR } from './editor.mjs'
 
 const PORT = process.env.PORT ?? '5185'
-const SVC = process.env.PIEDMONT_EDITOR ?? 'http://localhost:8780'
+const SVC = EDITOR
 const fail = []
 const say = (k, v) => console.log(`${k.padEnd(30)} ${typeof v === 'object' ? JSON.stringify(v) : v}`)
 const TRY = 'http://recon-probe.example.svc'
@@ -37,7 +38,7 @@ await page.goto(`http://localhost:${PORT}/world.html`, { waitUntil: 'networkidle
 await page.waitForFunction(() => window.__we?.ready(), null, { timeout: 90000 })
 
 /* ---- 1 · both services' settings are in the panel, each saying where it came from ---- */
-await page.click('.topbar button[title="settings"]')
+await page.click('.topbar button[title="Settings"]')
 await page.waitForTimeout(600)
 await page.click('.dialog .tab:has-text("Services")')
 await page.waitForFunction(() => document.querySelectorAll('.dialog .setting-row').length > 8, null, { timeout: 30000 }).catch(() => {})
@@ -53,6 +54,7 @@ for (const want of ['trellis2 endpoint', 'flux2-dev endpoint', 'Image generator'
 if (shown.some((s) => !s.source)) fail.push('a setting does not say where its value came from')
 
 /* ---- 2 · set TRELLIS's endpoint through the UI and save ---- */
+await page.click('.dialog .group-head:has-text("TRELLIS")') // groups open closed
 const field = page.locator('.dialog .setting-row').filter({ hasText: 'trellis2 endpoint' }).locator('input')
 await field.fill(TRY)
 await field.dispatchEvent('change')

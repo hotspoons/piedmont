@@ -15,6 +15,7 @@ import {
   RoadIndex, classify, frontWall, normalOf, onWall, planDressing, spaceAlong, storeysOf, walls,
   type DressingPart, type DressingSite, type Footprint,
 } from '../src/world/dressing'
+import { drawSite, porchLamps } from '../src/world/dressingdraw'
 
 const KIT: DressingPart[] = JSON.parse(
   readFileSync(fileURLToPath(new URL('../../../pipelines/assetlib/specs/buildings-dressing.json', import.meta.url)), 'utf8'),
@@ -279,6 +280,24 @@ describe('planDressing', () => {
     }
   })
 
+  it('gives houses in different places different fronts, and each the same one every load', () => {
+    const at = (x: number) => planDressing(house({ ring: box(12, 8, x, 0) }), KIT, { street: [x, -20] })
+    expect(at(40)).toEqual(at(40))
+    const looks = new Set(Array.from({ length: 30 }, (_, i) => {
+      const s = at(i * 25)
+      return [named(s, 'porch-roof').length, named(s, 'window-shutter').length, String(named(s, 'door-front-panelled')[0].tint)].join('|')
+    }))
+    expect(looks.size).toBeGreaterThan(8)
+  })
+
+  it('stands the windows of both floors on the same bays', () => {
+    const win = named(planDressing(house({ height_m: 8.5 }), KIT, { street }), 'window-double-hung-white')
+    const up = win.filter((s) => s.at[2] > 3)
+    const spots = new Set(up.map((s) => `${s.wall}|${s.at[0].toFixed(3)}|${s.at[1].toFixed(3)}`))
+    expect(up.length).toBeGreaterThan(6)
+    for (const s of win) expect(spots.has(`${s.wall}|${s.at[0].toFixed(3)}|${s.at[1].toFixed(3)}`)).toBe(true)
+  })
+
   it('leaves a shed bare', () => {
     const sites = planDressing({ ring: box(4, 3), area_m2: 12, height_m: 2.4 }, KIT, { street })
     expect(named(sites, 'door-front-panelled')).toHaveLength(0)
@@ -381,8 +400,8 @@ describe('planDressing', () => {
   })
 
   it('places the whole plan relative to a footprint that is nowhere near the origin', () => {
-    const near = planDressing(house(), KIT, { street: [0, -20] })
-    const far = planDressing(house({ ring: box(12, 8, 900, -400) }), KIT, { street: [900, -420] })
+    const near = planDressing(house(), KIT, { seed: 7, street: [0, -20] })
+    const far = planDressing(house({ ring: box(12, 8, 900, -400) }), KIT, { seed: 7, street: [900, -420] })
     expect(far).toHaveLength(near.length)
     for (let i = 0; i < near.length; i += 1) {
       expect(far[i].at[0] - 900).toBeCloseTo(near[i].at[0], 6)
@@ -467,5 +486,50 @@ describe('RoadIndex', () => {
     const three = new RoadIndex([], { step: 4 })
     three.addLine([[-300, 0, 5], [300, 0, 6]])
     expect(three.nearest(0, 20)).toBeTruthy()
+  })
+})
+
+describe('porch lamps', () => {
+  it('stand by the front door, out from the wall, for the houses that left theirs on', () => {
+    const build = { pos: [], col: [], pal: [], lay: [], idx: [], pane: [], paneSize: [] }
+    let lit = 0
+    for (let i = 0; i < 24; i += 1) {
+      const b = house({ ring: box(12, 8, i * 30, 0) })
+      const sites = planDressing(b, KIT, { street: [i * 30, -20] })
+      lit += named(sites, 'porch-lamp').length
+      for (const s of sites) drawSite(build, s, () => 0)
+    }
+    const lamps = porchLamps(build.pos, build.pane)
+    expect(lamps).toHaveLength(lit)
+    expect(lit).toBeGreaterThan(8)
+    expect(lit).toBeLessThan(24)
+    // the street side is -y in site metres, +z in the world; the wall is at z = 4
+    for (const l of lamps) {
+      expect(l.z).toBeGreaterThan(4.1)
+      expect(l.z).toBeLessThan(4.6)
+      expect(l.y).toBeCloseTo(1.815, 2)
+    }
+  })
+})
+
+describe('the solid parts', () => {
+  it('can be seen from outside on every side they have, from above too', () => {
+    const build = { pos: [] as number[], col: [], pal: [], lay: [], idx: [] as number[], pane: [] as number[], paneSize: [] }
+    for (let i = 0; i < 12; i += 1) for (const s of planDressing(house({ ring: box(12, 8, i * 30, 0) }), KIT, { street: [i * 30, -20] })) {
+      if (!['porch-step-concrete', 'ac-condenser-unit', 'chimney-brick-residential', 'porch-roof'].includes(s.part)) continue
+      const from = build.pos.length / 3, tri = build.idx.length
+      drawSite(build, s, () => 0)
+      const P = (v: number) => build.pos.slice(v * 3, v * 3 + 3), n = build.pos.length / 3 - from
+      const mid = [0, 1, 2].map((k) => { const l = Array.from({ length: n }, (_, v) => P(from + v)[k]); return (Math.min(...l) + Math.max(...l)) / 2 })
+      let top = 0
+      for (let t = tri; t < build.idx.length; t += 3) {
+        const [a, b, c] = [0, 1, 2].map((k) => P(build.idx[t + k])), u = b.map((v, k) => v - a[k]), w = c.map((v, k) => v - a[k])
+        const f = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]]
+        expect(f[0] * (a[0] - mid[0]) + f[1] * (a[1] - mid[1]) + f[2] * (a[2] - mid[2])).toBeGreaterThan(0)
+        if (f[1] > 0.7 * Math.hypot(...f)) top++
+      }
+      expect(top).toBe(2)
+    }
+    expect(build.idx.length).toBeGreaterThan(0)
   })
 })

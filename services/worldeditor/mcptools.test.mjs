@@ -60,7 +60,7 @@ function toolsFor(root, extra = {}) {
 
 test('the new tools are offered, each with a description that says what it is', () => {
   const { tools } = toolsFor(volume())
-  for (const n of ['program_api', 'editor_version', 'level_vocab', 'site_project', 'address_search', 'point_add', 'asset_view']) {
+  for (const n of ['program_api', 'editor_version', 'level_vocab', 'site_project', 'address_search', 'point_add', 'person_add', 'pickup_add', 'asset_view']) {
     const t = tools.find((x) => x.name === n)
     assert.ok(t, n)
     assert.ok(t.description.length > 60, `${n} is described`)
@@ -87,7 +87,7 @@ test('program_api hands back the declarations of @apex/program, and names the ot
 test('level_vocab is the engine’s own lists, engine sounds included', async () => {
   const { tool } = toolsFor(volume())
   const v = await tool('level_vocab').run({})
-  assert.deepEqual(v.level.weather, ['clear', 'rain', 'sleet', 'snow', 'ice'])
+  assert.deepEqual(v.level.weather, ['clear', 'rain', 'sleet', 'snow', 'ice', 'cloudy', 'overcast', 'storm', 'simulated', 'real'])
   assert.ok(v.level.profile.includes('stunts'))
   assert.ok(v.vehicle.audio_setup.some((s) => s.endsWith('07_gm_ls.mr')), 'the GM LS is on the list')
   assert.ok(v.program.hud_parts.includes('objectives'))
@@ -137,6 +137,34 @@ test('point_add writes a point through the site document: by road and offset, by
   assert.deepEqual(docs.get('crofton/points.json').points[1].at, [1, 2])
   await assert.rejects(tool('point_add').run({ slug: 'crofton', id: 'x', kind: 'nowhere', at: [0, 0] }), /kind is one of/)
   await assert.rejects(tool('point_add').run({ slug: 'crofton', id: 'x', kind: 'spot' }), /say where/)
+})
+
+test('person_add stands somebody in the world, replaces them by id, takes them out, and refuses what is not a person', async () => {
+  const { tool, docs } = toolsFor(volume())
+  const r = await tool('person_add').run({ slug: 'crofton', id: 'wick', name: 'Wick', does: 'talk', says: ['Evening.'], road: 'spine', at_m: 50, offset_m: 5 })
+  assert.deepEqual(r.person, { id: 'wick', name: 'Wick', kind: 'passer-by', at: [50, -5], yaw_deg: 0, does: 'talk', says: ['Evening.'] })
+  await tool('person_add').run({ slug: 'crofton', id: 'gang', kind: 'thug', team: 'grey', count: 4, waits: true, at: [1, 2] })
+  assert.equal(docs.get('crofton/people.json').people.length, 2)
+  assert.deepEqual(docs.get('crofton/people.json').frame, { kind: 'enu', epsg: 32618, anchor: { ...ANCHOR, h: 0 } })
+  assert.equal((await tool('person_add').run({ slug: 'crofton', id: 'wick', at: [3, 4] })).replaced, true)
+  assert.equal((await tool('person_add').run({ slug: 'crofton', id: 'wick', remove: true })).people, 1)
+  await assert.rejects(tool('person_add').run({ slug: 'crofton', id: 'x', kind: 'child', at: [0, 0] }), /kind is one of/)
+  await assert.rejects(tool('person_add').run({ slug: 'crofton', id: 'x', look: { top: 'red' }, at: [0, 0] }), /not a colour/)
+  await assert.rejects(tool('person_add').run({ slug: 'crofton', id: 'x' }), /say where/)
+})
+
+test('pickup_add lays things down, replaces them by id, takes them away, and refuses what is not one', async () => {
+  const { tool, docs } = toolsFor(volume())
+  const add = (a) => tool('pickup_add').run({ slug: 'crofton', ...a })
+  assert.deepEqual((await add({ id: 'med', gives: 'health', road: 'spine', at_m: 50, offset_m: 5, again: 30 })).pickup, { id: 'med', gives: 'health', at: [50, -5], again: 30 })
+  await add({ id: 'zap', gives: 'spell', item: 'spark', spell: { power: 50 }, at: [1, 2], waits: true })
+  assert.equal(docs.get('crofton/pickups.json').pickups.length, 2)
+  assert.equal((await add({ id: 'med', gives: 'breath', at: [3, 4] })).replaced, true)
+  assert.equal((await add({ id: 'med', remove: true })).pickups, 1)
+  await assert.rejects(add({ id: 'x', gives: 'gold', at: [0, 0] }), /gives is one of/)
+  await assert.rejects(add({ id: 'x', gives: 'spell', item: 'zap', at: [0, 0] }), /no spell/)
+  await assert.rejects(add({ id: 'x', gives: 'weapon', at: [0, 0] }), /which weapon/)
+  await assert.rejects(tool('person_add').run({ slug: 'crofton', id: 'x', spells: ['zap'], at: [0, 0] }), /no spell/)
 })
 
 test('point_add and traffic_zone_add stamp the frame the bake serves, so the editor never has to guess', async () => {
@@ -307,4 +335,33 @@ test('run_bake passes refreshOsm only when asked', async () => {
   await tool('run_bake').run({ slug: 'w' })
   // the fake records the body only through extra.apiFetch; check the schema says what it does
   assert.match(tool('run_bake').inputSchema.properties.refreshOsm.description, /re-fetch/)
+})
+
+test('a world lands where the agent said: latitude first, and a swapped point is refused', async () => {
+  const sent = []
+  const { tool } = toolsFor(volume(), { apiFetch: async (method, p, body) => { sent.push([p, body]); return {} } })
+  const want = [{ lat: 39, lon: -76.7 }, { lat: 39.1, lon: -76.7 }, { lat: 39.1, lon: -76.6 }]
+  for (const boundary of [want, want.map((p) => [p.lat, p.lon])]) {
+    await tool('world_preview').run({ boundary })
+    await tool('world_create').run({ name: 'Crofton', boundary, spine: 'MD 3' })
+    assert.deepEqual(sent.at(-2)[1].boundary, want)
+    assert.deepEqual(sent.at(-1)[1].boundary, want)
+  }
+  assert.equal(sent.at(-1)[1].primary, 'MD 3', 'the main road goes under the name the route reads')
+  assert.ok(!('spine' in sent.at(-1)[1]))
+  await tool('world_create').run({ name: 'US 1', kind: 'route', refs: ['US 1'], primary: 'US 1', clip: [[39, -76.7]] })
+  assert.deepEqual(sent.at(-1)[1].clip, [[-76.7, 39]], 'a clip is stored longitude first')
+  const n = sent.length
+  assert.throws(() => tool('world_preview').run({ boundary: want.map((p) => [p.lon, p.lat]).map(([a, b]) => [a - 20, b]) }), /latitude first/)
+  assert.throws(() => tool('world_preview').run({ centre: { lat: 39 }, radius_m: 500 }), /not a point/)
+  assert.equal(sent.length, n, 'nothing was asked of the service')
+})
+
+test('the shape a tool sends is the one worlds.mjs builds a world from', async () => {
+  const { fromDraw } = await import('./worlds.mjs')
+  let world = null
+  const { tool } = toolsFor(volume(), { apiFetch: async (_m, _p, body) => { world = fromDraw(body); return {} } })
+  await tool('world_create').run({ name: 'Crofton', primary: 'MD 3', boundary: [[39, -76.7], [39.02, -76.7], [39.02, -76.68], [39, -76.68]] })
+  assert.ok(Math.abs(world.lat - 39.01) < 0.001 && Math.abs(world.lon + 76.69) < 0.001, `the centre is ${world.lat}, ${world.lon}`)
+  assert.deepEqual(world.boundary[0], [-76.7, 39])
 })

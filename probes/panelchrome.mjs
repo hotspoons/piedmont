@@ -28,7 +28,7 @@ const say = (k, v) => console.log(`${k.padEnd(30)} ${typeof v === 'object' ? JSO
 
 /** Every button in the inspector, and whether its own middle belongs to it. */
 const audit = () => page.evaluate(() => {
-  const panel = document.getElementById('panel')
+  const panel = document.querySelector('.inspector .inspector-body:not([hidden])')
   if (!panel) return { error: 'no #panel' }
   const out = []
   for (const b of panel.querySelectorAll('button')) {
@@ -52,9 +52,9 @@ const audit = () => page.evaluate(() => {
   return { covered: out, buttons: panel.querySelectorAll('button').length }
 })
 
-for (const mode of ['Define', 'Bake', 'Stage', 'Assets', 'Splats', 'Program', 'Shell', 'Agent']) {
+for (const mode of ['Define', 'Bake', 'Levels', 'Assets', 'Captures', 'Program', 'Shell']) {
   const ok = await page.evaluate((m) => {
-    const b = [...document.querySelectorAll('.seg')].find((x) => x.textContent?.trim() === m)
+    const b = [...document.querySelectorAll('.we-rail .seg, #steps .tab')].find((x) => x.textContent?.trim() === m)
     if (!b) return false
     b.click()
     return true
@@ -64,7 +64,7 @@ for (const mode of ['Define', 'Bake', 'Stage', 'Assets', 'Splats', 'Program', 'S
   // where a mode opens on a list, go one level in: that is where a panel has both a top actions
   // block and content under it, which is the shape that broke
   await page.evaluate(() => {
-    const r = document.querySelector('#panel .row')
+    const r = document.querySelector('.inspector .inspector-body:not([hidden]) .row')
     if (r) r.click()
   })
   await page.waitForTimeout(1600)
@@ -79,10 +79,11 @@ for (const mode of ['Define', 'Bake', 'Stage', 'Assets', 'Splats', 'Program', 'S
 // AND THE BAR STILL STICKS where it is supposed to: a panel whose actions ARE last must pin them,
 // or this fix has broken the thing the rule was written for.
 const sticky = await page.evaluate(() => {
-  const b = [...document.querySelectorAll('.seg')].find((x) => x.textContent?.trim() === 'Define')
+  const b = [...document.querySelectorAll('.we-rail .seg, #steps .tab')].find((x) => x.textContent?.trim() === 'Define')
+  window.__we.setMode('world')
   b?.click()
   return new Promise((r) => setTimeout(() => {
-    const panel = document.getElementById('panel')
+    const panel = document.querySelector('.inspector .inspector-body:not([hidden])')
     const last = panel?.lastElementChild
     r({
       lastIsActions: last?.classList.contains('panel-actions') ?? false,

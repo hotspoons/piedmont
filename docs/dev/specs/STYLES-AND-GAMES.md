@@ -144,9 +144,8 @@ scoring geometry are already there. Same engine, same catalog entry pattern.
 - **How it looks**: `zoning.ts` — KEPT (inside or within 40 m of a built-up landuse polygon, or
   beside a residential/living/service road) is a trimmed lawn everywhere and does not sway;
   RURAL (farmland, meadow, forest, or beside an unclassified/tertiary/secondary/primary road)
-  is a `GRASS_RURAL_MOW_LINE` shoulder and then rough grass `GRASS_RURAL_TALL` times taller.
-- **No pop**: a tile's blades and cards grow in over `GRASS_GROW_S` from the tile's birth time
-  (`aExtra`), on top of the rim fade; wind already stills below `GRASS_WIND_STILL_BELOW` m/s.
+  is a mown shoulder and then rough grass `GRASS_RURAL_TALL` times taller.
+- **No pop**: blades are planted on the graphics card, thinned by distance over painted turf in the same colours.
 
 ## Trees, 2026-09-26
 

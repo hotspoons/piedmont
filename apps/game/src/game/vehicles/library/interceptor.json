@@ -1,0 +1,35 @@
+{
+  "vehicle": 1,
+  "id": "interceptor",
+  "name": "Police interceptor",
+  "note": "A heavy saloon with the suspension and brakes it should have had. Chases well.",
+  "order": 390,
+  "suits": ["emergency", "hero-car"],
+  "tab": false,
+  "icon": "m-car",
+  "mass": 1950,
+  "size": { "length": 5, "width": 1.93, "height": 1.5 },
+  "paints": ["#1b2026", "#3a4048"],
+  "movement": {
+    "model": "car",
+    "wheelbase": 2.85,
+    "track": 1.62,
+    "cgHeight": 0.56,
+    "wheelRadius": 0.34,
+    "drive": "awd",
+    "rideHeight": 0.15,
+    "steer_deg": 34,
+    "engine": {
+      "power_kw": 269,
+      "redline_rpm": 6500,
+      "idle_rpm": 750,
+      "gears": [4.48, 2.87, 1.84, 1.41, 1, 0.74],
+      "final_drive": 3.39,
+      "brake_torque_nm": 3400,
+      "brake_bias": 0.64
+    },
+    "handling": { "base": "street" }
+  },
+  "sounds": { "engine": "engines/atg-video-2/06_even_fire_v6.mr", "gain": 0.8, "lowpass_hz": 9000, "cabin_mix": 0.35 },
+  "model": { "loft": "sedan" }
+}

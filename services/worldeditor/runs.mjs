@@ -119,13 +119,18 @@ export class Runs {
     // query alone, so an answer that came from the WRONG upstream — dc-metro-take-2's Maryland-only
     // roads, 2026-10-10 — is a hit for ever after, however the routing changes. See osm.py.
     const refreshOsm = !!opts.refreshOsm
+    // how far past the map's edge the ground goes on, km (bake/piedmont_bake/outer.py); left out: the bake's own
+    const outerKm = opts.outerKm === undefined || opts.outerKm === null || opts.outerKm === '' ? null : Number(opts.outerKm)
+    if (outerKm !== null && !(outerKm >= 0 && outerKm <= 400)) throw Object.assign(new Error('outerKm is 0 (none) to 400 kilometres'), { status: 400 })
+    // the far ground alone, for a world that is baked: elevation and pictures, no OSM
+    if (opts.only === 'outer') return this.#start({ kind: 'bake', slug, args: ['outer', slug], label: `far ground of ${slug}`, outerKm })
     if (sharded) {
-      return this.#start({ kind: 'bake', slug, args: [], label: `bake ${slug} (sharded)${refreshOsm ? ' · fresh OSM' : ''}`, sharded: true, phaseArgs: opts, refreshOsm })
+      return this.#start({ kind: 'bake', slug, args: [], label: `bake ${slug} (sharded)${refreshOsm ? ' · fresh OSM' : ''}`, sharded: true, phaseArgs: opts, refreshOsm, outerKm })
     }
     const args = ['fetch', slug]
     if (opts.skip) args.push('--skip', opts.skip)
     if (opts.halfWidth) args.push('--half-width', String(opts.halfWidth))
-    return this.#start({ kind: 'bake', slug, args, label: `bake ${slug}${refreshOsm ? ' · fresh OSM' : ''}`, refreshOsm })
+    return this.#start({ kind: 'bake', slug, args, label: `bake ${slug}${refreshOsm ? ' · fresh OSM' : ''}`, refreshOsm, outerKm })
   }
 
   /** A world large enough that one Job's bbox is the problem: > `shardAboveM` half-width.
@@ -194,6 +199,19 @@ export class Runs {
   /** Where the bake reads coverage from: the same file on the same volume, at the Job's mount. */
   #coverageEnv(root) {
     return this.cfg.coverage ? `${root}/overpass/coverage.json` : null
+  }
+
+  /** Add the measured layers (night sky, the year of the grass and the trees) to a baked world, without a bake. */
+  async refresh(slug) {
+    // the bake is what it adds to, and a map can have one without a definition
+    if (slug !== 'all' && !(await this.store.bakedSlugs()).has(slug)) throw Object.assign(new Error(`${slug} has no bake yet`), { status: 404 })
+    return this.#start({ kind: 'refresh', slug, args: ['refresh', slug], label: `climate and sky ${slug}` })
+  }
+
+  /** Look for the logos a baked world lacks and draw its sheet of them again, without a bake. */
+  async logos(slug) {
+    if (slug !== 'all' && !(await this.store.bakedSlugs()).has(slug)) throw Object.assign(new Error(`${slug} has no bake yet`), { status: 404 })
+    return this.#start({ kind: 'logos', slug, args: ['logos', slug], label: `shop logos ${slug}` })
   }
 
   /** Mirror a baked world into the bucket. Needs the credentials Secret; see the chart. */
@@ -406,7 +424,7 @@ export class Runs {
     this.finishedHooks.set(id, fn)
   }
 
-  async #start({ kind, slug, args, label, needsBucket = false, sharded = false, phaseArgs = {}, refreshOsm = false }) {
+  async #start({ kind, slug, args, label, needsBucket = false, sharded = false, phaseArgs = {}, refreshOsm = false, outerKm = null }) {
     if (needsBucket && !this.cfg.bucket) {
       throw Object.assign(new Error('no bucket configured — set PIEDMONT_EDITOR_S3_BUCKET and mount the credentials Secret'), { status: 400 })
     }
@@ -427,6 +445,7 @@ export class Runs {
       lastStamp: null,
       exit: null,
       ...(refreshOsm ? { refreshOsm: true } : {}),
+      ...(outerKm !== null ? { outerKm } : {}),
       ...(sharded ? { sharded: true, phase: 'plan', phaseArgs, jobs: [], stamps: {} } : {}),
     }
     await this.store.writeAtomic(this.store.runFile(id), Buffer.from(JSON.stringify(run, null, 1)))
@@ -507,6 +526,14 @@ export class Runs {
     // overpass-na at the same moment (2026-10-10) and one got a non-JSON 200 back — the bake died
     // on a load the plan had already done.
     if (run.refreshOsm && tag !== 'finalize' && !tag.startsWith('shard')) env.push({ name: 'PIEDMONT_OSM_REFRESH', value: '1' })
+    if (run.outerKm !== undefined) env.push({ name: 'PIEDMONT_OUTER_KM', value: String(run.outerKm) })
+    // The key never goes into a Job's spec, which anybody who may list Jobs can read: a typed one is read
+    // off the volume the Job mounts, the deployment's own comes from the Secret it named.
+    const logos = this.cfg.logos?.()
+    if (logos?.sources) env.push({ name: 'PIEDMONT_LOGO_SOURCES', value: logos.sources }, { name: 'PIEDMONT_LOGO_SITES_MAX', value: String(logos.sites) })
+    if (logos?.key) env.push({ name: 'PIEDMONT_LOGO_MAX', value: String(logos.max) })
+    if (logos?.key && logos.typed) env.push({ name: 'LOGO_DEV_SECRET_KEY_FILE', value: '/data/.logo-dev-key' })
+    const secrets = [this.cfg.secretName, logos?.key && !logos.typed ? this.cfg.logoSecret : ''].filter(Boolean)
     if (this.cfg.bucket) {
       env.push(
         { name: 'PIEDMONT_S3_BUCKET', value: this.cfg.bucket },
@@ -536,7 +563,7 @@ export class Runs {
                 imagePullPolicy: 'Always',
                 command: ['python', '-m', 'piedmont_bake', ...args],
                 env,
-                ...(this.cfg.secretName ? { envFrom: [{ secretRef: { name: this.cfg.secretName, optional: true } }] } : {}),
+                ...(secrets.length ? { envFrom: secrets.map((name) => ({ secretRef: { name, optional: true } })) } : {}),
                 resources: this.cfg.resources,
                 volumeMounts: [{ name: 'data', mountPath: '/data' }],
               },
@@ -910,6 +937,7 @@ export class Runs {
       ...(overpass ? { PIEDMONT_OVERPASS_URL: overpass } : {}),
       ...(overpass && cov ? { PIEDMONT_OVERPASS_COVERAGE: cov } : {}),
       ...(run.refreshOsm ? { PIEDMONT_OSM_REFRESH: '1' } : {}),
+      ...(run.outerKm !== undefined ? { PIEDMONT_OUTER_KM: String(run.outerKm) } : {}),
       ...(this.cfg.bucket
         ? {
             PIEDMONT_S3_BUCKET: this.cfg.bucket,
@@ -919,6 +947,12 @@ export class Runs {
           }
         : {}),
     }
+    const logos = this.cfg.logos?.()
+    // no key in the editor is no key for the bake, whatever this process was started with
+    delete env.LOGO_DEV_SECRET_KEY
+    if (logos?.sources) Object.assign(env, { PIEDMONT_LOGO_SOURCES: logos.sources, PIEDMONT_LOGO_SITES_MAX: String(logos.sites) })
+    if (logos?.key) Object.assign(env, { LOGO_DEV_SECRET_KEY: logos.key, PIEDMONT_LOGO_MAX: String(logos.max) })
+    if (run.sharded) return this.#localPhases(run, env, sink)
     const child = spawn(this.cfg.python, ['-m', 'piedmont_bake', ...run.args], { cwd: this.cfg.cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
     // EVERY HANDLER BEFORE THE FIRST await. `spawn` reports a missing interpreter by emitting
     // 'error' on the next tick, and an unhandled 'error' on a ChildProcess throws — so an `await`
@@ -958,6 +992,45 @@ export class Runs {
     run.state = 'running'
     run.pod = `pid ${child.pid}`
     await this.#save(run)
+  }
+
+  /**
+   * A sharded world here: plan, then its blocks ONE AT A TIME, then finalize. A block can take over a
+   * hundred gigabytes, and this is one machine. It used to be handed to `piedmont_bake` with no command at all.
+   */
+  async #localPhases(run, env, sink) {
+    let child = null, stopped = false
+    this.live.set(run.id, { stop: () => { stopped = true; child?.kill('SIGTERM') } })
+    const step = (args, more = {}) => new Promise((resolve) => {
+      child = spawn(this.cfg.python, ['-m', 'piedmont_bake', ...args], { cwd: this.cfg.cwd, env: { ...env, ...more }, stdio: ['ignore', 'pipe', 'pipe'] })
+      child.on('error', (e) => resolve(`could not start ${this.cfg.python}: ${e.message ?? e}`))
+      child.on('close', (code, signal) => resolve(code === 0 ? null : signal === 'SIGKILL' ? 'killed — out of memory' : signal ? `killed by ${signal}` : `exited ${code}`))
+      child.stdout.pipe(sink, { end: false })
+      child.stderr.pipe(sink, { end: false })
+      run.pod = `pid ${child.pid}`
+      void this.#save(run)
+    })
+    const all = async () => {
+      let why = await step(this.#phaseArgs(run, 'plan'))
+      if (why || stopped) return why && `plan: ${why}`
+      const n = Number((await this.#readPlan(run.slug))?.n ?? 0)
+      if (!n) return 'the plan produced no shards'
+      run.phase = 'shard'
+      run.shardCount = n
+      for (let i = 0; i < n && !stopped; i++) {
+        sink.write(`\n=== block ${i + 1} of ${n}\n`)
+        // the plan has just asked OSM afresh; its answers are the blocks' too
+        why = await step(this.#phaseArgs(run, 'shard', i), { PIEDMONT_OSM_REFRESH: '' })
+        if (why) return `block ${i + 1} of ${n}: ${why}`
+      }
+      if (stopped) return 'stopped'
+      run.phase = 'finalize'
+      why = await step(this.#phaseArgs(run, 'finalize'), { PIEDMONT_OSM_REFRESH: '' })
+      return why && `finalize: ${why}`
+    }
+    run.state = 'running'
+    await this.#save(run)
+    void all().catch((e) => String(e?.message ?? e)).then((why) => { sink.end(); return this.#finish(run, why ? 'failed' : 'done', why ? 1 : 0, why ?? null) })
   }
 
   /* ---- ending ---------------------------------------------------------------------------------- */

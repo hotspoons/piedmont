@@ -10,6 +10,7 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { PROFILES } from '@apex/engine/physics/profiles'
 import { KINDS } from '../src/assets/classes'
+import { PHYS_CAR_SOURCE } from '../src/tuning'
 import { loadRapier, rapier } from '@apex/engine/physics/rapier'
 import { Vehicle } from '@apex/engine/physics/vehicle'
 import { PhysicsWorld } from '@apex/engine/physics/world'
@@ -299,6 +300,32 @@ describe('a car built from a document', () => {
       return s
     }
     expect(reach('hero-car')).toBeGreaterThan(reach('bus'))
+  })
+})
+
+describe('the hero car', () => {
+  it('is what a world gives you when nobody has chosen a car', () => {
+    expect(PHYS_CAR_SOURCE).toBe(1)
+  })
+
+  it('is quick, tops out at two hundred and some, and stays flat', () => {
+    const R = rapier(), phys = new PhysicsWorld({ hz: 120 })
+    phys.world.createCollider(R.ColliderDesc.cuboid(20000, 1, 200).setTranslation(0, -1, 0))
+    const v = defaultVehicle('hero-car'), p = toDriveProfile(v), car = new Vehicle(phys, toVehicleSpec(v, p), p)
+    const pitch = () => { const q = car.body.rotation(); return (Math.asin(2 * (q.x * q.y + q.w * q.z)) * 180) / Math.PI }
+    const run = (seconds: number, throttle: number, each = () => {}) => {
+      for (let t = 0; t < seconds; t += 1 / 60) { car.control({ throttle, brake: 0, steer: 0, handbrake: false }); phys.step(1 / 60); each() }
+    }
+    run(1.5, 0)
+    const level = pitch()
+    let t = 0, to60 = 0, squat = 0
+    run(40, 1, () => { t += 1 / 60; if (!to60 && car.state.speed * 2.237 > 60) to60 = t; squat = Math.max(squat, Math.abs(pitch() - level)) })
+    const mph = car.state.speed * 2.237
+    phys.free()
+    expect(to60).toBeLessThan(2.6)
+    expect(mph).toBeGreaterThan(205)
+    expect(mph).toBeLessThan(240)
+    expect(squat).toBeLessThan(1)
   })
 })
 

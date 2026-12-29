@@ -1,0 +1,40 @@
+{
+  "vehicle": 1,
+  "id": "road-bike",
+  "name": "Road bike",
+  "note": "One headlight and one tail light, on the centreline.",
+  "class": "bike",
+  "order": 300,
+  "suits": ["motorcycle", "traffic"],
+  "tab": false,
+  "icon": "m-motorcycle",
+  "mass": 190,
+  "size": { "length": 2.15, "width": 0.75, "height": 1.15 },
+  "paints": ["#2f5f9e", "#26292d"],
+  "movement": {
+    "model": "car",
+    "wheelbase": 1.4,
+    "track": 0.18,
+    "cgHeight": 0.55,
+    "wheelRadius": 0.31,
+    "drive": "rwd",
+    "rideHeight": 0.14,
+    "steer_deg": 32,
+    "engine": {
+      "power_kw": 55,
+      "redline_rpm": 11000,
+      "idle_rpm": 1200,
+      "gears": [2.8, 2, 1.55, 1.25, 1.05, 0.9],
+      "final_drive": 3.2,
+      "brake_torque_nm": 800,
+      "brake_bias": 0.7
+    },
+    "handling": { "base": "street" }
+  },
+  "lamps": { "headCount": 1, "tailCount": 1 },
+  "sounds": {
+    "gain": 0.8, "lowpass_hz": 9000, "cabin_mix": 0.35,
+    "recipe": {"name": "inline four, 0.6 l", "layout": "inline", "cylinders": 4, "bore_mm": 67, "stroke_mm": 42.5, "compression": 12.2, "firing_order": [1, 2, 4, 3], "idle_rpm": 1300, "redline_rpm": 13500, "muffler": "sharp"}
+  },
+  "model": { "figure": "motorcycle" }
+}

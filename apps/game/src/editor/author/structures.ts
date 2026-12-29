@@ -19,8 +19,10 @@ import { buildBridges } from '../../world/structures'
 import type { CatalogEntry as ViewerCatalogEntry } from '../../world/placements'
 import type { Catalog, CatalogEntry } from './catalog'
 import { handleMesh } from '../view/drape'
-import { loadStructures, nextId, saveStructures, STRUCTURE_KINDS, type StructureItem, type StructureKind, type Structures } from '../store/schema'
-import { dragChip, el, paneTabs } from './ui'
+import { loadStructures, nextId, saveStructures, STRUCTURE_KINDS, isBridgeType, isLevelOrder, type StructureItem, type StructureKind, type Structures } from '../store/schema'
+import { button, css, doing, dragChip, el, nameField, nothingYet, numberField, pair, paneTabs, select, thingActions, thingList } from './ui'
+import { callout } from '../../ui/controls'
+import { RoadBridges } from './roadbridges'
 
 const COLOR: Record<StructureKind, number> = { bridge_over: 0xd98c3f, flatten: 0xffdc00, suppress: 0xe2564f }
 const SELECT = 0x2ee6c0
@@ -47,8 +49,10 @@ export class StructureMode {
   private handles = new THREE.Group()
   private pickGroup = new THREE.Group()
   /** picking an interval: null = not picking, `{ s0: null }` = waiting for the first click */
-  private picker: { s0: number | null } | null = null
+  private picker: { s0: number | null; kind: StructureKind } | null = null
   private grabbed: 'start' | 'end' | null = null
+  /** the bridges the map already has, and what kind each is */
+  readonly kinds: RoadBridges
   /** `false` = only a value changed; the panel must not be rebuilt under the pointer. */
   private onChange: (structural?: boolean) => void
   /** the panel's live readout while picking: "s 2351.5 · paved 9.1 m" */
@@ -58,23 +62,37 @@ export class StructureMode {
     this.group.name = 'authored-structures'
     this.group.add(this.handles, this.pickGroup)
     this.onChange = onChange
+    this.kinds = new RoadBridges({ doc: () => this.doc, changed: (structural) => { this.dirty = true; this.onChange(structural) }, redraw: () => this.onChange() })
   }
+
+  /** the intervals of the main road; the kinds of bridges are `kinds`' */
+  private get along(): StructureItem[] { return this.doc.items.filter((i): i is StructureItem => !isBridgeType(i) && !isLevelOrder(i)) }
 
   async load(slug: string, site: Site, catalog: Catalog) {
     this.slug = slug
     this.site = site
     this.catalog = catalog
-    this.picker = null
+    this.kinds.site = site
+    this.kinds.selected = null
     this.selected = null
     this.grabbed = null
+    this.doc = { version: 1, items: [] } // never the last world's, whatever happens to the read
     this.table = []
     const len = site.manifest.spine.length_m
     for (let s = 0; s <= len + 1e-6; s += STEP) {
       const p = site.spineAt(Math.min(s, len)).pos
       this.table.push({ s: Math.min(s, len), x: p.x, z: p.z })
     }
-    this.doc = await loadStructures(slug)
+    await this.restore(await loadStructures(slug))
     this.dirty = false
+  }
+
+  /** Show this document instead: what was read, or a step undone. */
+  async restore(doc: Structures) {
+    this.doc = doc
+    this.picker = null
+    this.kinds.show()
+    if (!doc.items.some((i) => i.id === this.selected)) this.selected = null
     await this.rebuild()
   }
 
@@ -184,7 +202,7 @@ export class StructureMode {
     for (const b of this.bridges.values()) this.group.remove(b)
     this.bridges.clear()
     this.builds.clear()
-    await Promise.all(this.doc.items.map((it) => this.remesh(it.id)))
+    await Promise.all(this.along.map((it) => this.remesh(it.id)))
     this.refreshHandles()
     this.refreshPick()
   }
@@ -202,7 +220,7 @@ export class StructureMode {
       this.group.remove(ob)
       this.bridges.delete(id)
     }
-    const it = this.doc.items.find((x) => x.id === id)
+    const it = this.along.find((x) => x.id === id)
     if (!it || !this.site) return
     const ribbon = this.ribbonMesh(it)
     this.group.add(ribbon)
@@ -215,7 +233,7 @@ export class StructureMode {
     const cat = new Map<string, ViewerCatalogEntry>()
     for (const a of this.catalog.assets) cat.set(a.id, a)
     const g = await buildBridges([it], cat, (s) => site.spineAt(s), (x, z) => site.groundAt(x, z) ?? site.heightAt(x, -z), (s) => this.pavedWidthAt(s))
-    if (this.builds.get(id) !== serial || !this.doc.items.includes(it)) return // superseded meanwhile
+    if (this.builds.get(id) !== serial || !this.along.includes(it)) return // superseded meanwhile
     g.traverse((o) => (o.userData.structureId = id))
     // a bridge is a structure in the world, not an authoring mark: solid in every mode (view/emphasis.ts)
     g.userData.emphasisKeep = true
@@ -224,7 +242,7 @@ export class StructureMode {
   }
 
   private refreshColors() {
-    for (const it of this.doc.items) {
+    for (const it of this.along) {
       const m = this.ribbons.get(it.id)
       if (!m) continue
       const mat = m.material as THREE.MeshBasicMaterial
@@ -236,7 +254,7 @@ export class StructureMode {
   /** Two draggable spheres on the spine at the selected interval's ends. */
   private refreshHandles() {
     this.handles.clear()
-    const it = this.doc.items.find((x) => x.id === this.selected)
+    const it = this.along.find((x) => x.id === this.selected)
     if (!it || !this.site) return
     for (const end of ['start', 'end'] as const) {
       const s = end === 'start' ? it.s_start : it.s_end
@@ -258,9 +276,10 @@ export class StructureMode {
   }
 
   // --- editing -------------------------------------------------------------------------------------
-  startPick() {
-    this.picker = { s0: null }
+  /** Wait for two clicks on the road, for a structure of this kind. */
+  startPick(kind: StructureKind = 'bridge_over') {
     this.select(null)
+    this.picker = { s0: null, kind }
     this.refreshPick()
     this.onChange()
   }
@@ -274,8 +293,8 @@ export class StructureMode {
   /** A crossing OSM knows about inside the interval names the new structure, when there is one. */
   private nameFor(a: number, b: number, kind: StructureKind): string {
     const c = this.site?.manifest.crossings.find((x) => x.relation === 'over' && x.s >= a - 5 && x.s <= b + 5)
-    if (c) return `${c.name ?? c.kind ?? 'crossing'} over`
-    return kind === 'bridge_over' ? 'new bridge' : STRUCTURE_KINDS.find((k) => k.kind === kind)?.label ?? kind
+    if (c) return `${c.name ?? c.kind ?? 'Crossing'} bridge`
+    return kind === 'bridge_over' ? 'New bridge' : STRUCTURE_KINDS.find((k) => k.kind === kind)?.label ?? kind
   }
 
   private bridgeDefaults(it: StructureItem) {
@@ -319,7 +338,7 @@ export class StructureMode {
 
   /** Change the selected item and redraw it; `structural` when the panel's shape changes too. */
   private mutate(fn: (it: StructureItem) => void, structural = false) {
-    const it = this.doc.items.find((x) => x.id === this.selected)
+    const it = this.along.find((x) => x.id === this.selected)
     if (!it) return
     fn(it)
     if (it.s_end < it.s_start) [it.s_start, it.s_end] = [it.s_end, it.s_start]
@@ -354,17 +373,19 @@ export class StructureMode {
         this.onChange()
         return
       }
-      const s0 = this.picker.s0
+      const { s0, kind } = this.picker
+      if (Math.abs(s - s0) < 0.5) return // the same place twice is a double click, not an interval
       this.picker = null
       this.refreshPick()
-      void this.add(s0, s)
+      void this.add(s0, s, kind)
       return
     }
+    if (this.panelTab === 'kinds of bridge') return this.kinds.click(pt)
     if (!pt) return this.select(null)
     const { s, lateral } = this.nearest(pt.x, pt.y)
     if (Math.abs(lateral) > this.pavedWidthAt(s) / 2 + 4) return this.select(null)
     // shortest interval wins, so a bridge inside a long flatten is still reachable
-    const hits = this.doc.items.filter((i) => s >= i.s_start - 1 && s <= i.s_end + 1).sort((p, q) => p.s_end - p.s_start - (q.s_end - q.s_start))
+    const hits = this.along.filter((i) => s >= i.s_start - 1 && s <= i.s_end + 1).sort((p, q) => p.s_end - p.s_start - (q.s_end - q.s_start))
     this.select(hits[0]?.id ?? null)
   }
 
@@ -383,14 +404,14 @@ export class StructureMode {
     const { s, lateral } = this.nearest(pt.x, pt.y)
     const half = this.pavedWidthAt(s) / 2
     if (Math.abs(lateral) > half + 4) return null
-    const hits = this.doc.items.filter((i) => s >= i.s_start - 1 && s <= i.s_end + 1).sort((p, q) => p.s_end - p.s_start - (q.s_end - q.s_start))
+    const hits = this.along.filter((i) => s >= i.s_start - 1 && s <= i.s_end + 1).sort((p, q) => p.s_end - p.s_start - (q.s_end - q.s_start))
     const it = hits[0]
     return it ? { id: it.id, size: Math.max(1, it.s_end - it.s_start) * 2 * half } : null
   }
 
   /** The ribbon's edge — both sides of the interval — for the editor's hover ring. */
   outline(id: string): [number, number][] | null {
-    const it = this.doc.items.find((x) => x.id === id)
+    const it = this.along.find((x) => x.id === id)
     if (!it || !this.site) return null
     const a = Math.min(it.s_start, it.s_end), b = Math.max(it.s_start, it.s_end)
     const left: [number, number][] = [], right: [number, number][] = []
@@ -410,7 +431,7 @@ export class StructureMode {
   /** Each structure's name at the middle of its interval, for the active mode's labels. */
   labels(): { id: string; text: string; at: [number, number] }[] {
     if (!this.site) return []
-    return this.doc.items.map((it) => {
+    return this.along.map((it) => {
       const p = this.site!.spineAt((it.s_start + it.s_end) / 2).pos
       return { id: it.id, text: it.name, at: [p.x, -p.z] as [number, number] }
     })
@@ -424,7 +445,7 @@ export class StructureMode {
       return
     }
     const { s } = this.nearest(pt.x, pt.y)
-    this.hover.textContent = `s ${s.toFixed(1)} · paved ${this.pavedWidthAt(s).toFixed(1)} m · road z ${(this.roadY(s) - 0.4).toFixed(2)}`
+    this.hover.textContent = `${s.toFixed(0)} m along the road, which is ${this.pavedWidthAt(s).toFixed(1)} m wide here`
   }
 
   /** Did the pointer land on an end handle? Then the drag is ours and orbit stands down. */
@@ -439,7 +460,7 @@ export class StructureMode {
     if (!this.grabbed || !pt) return
     const { s } = this.nearest(pt.x, pt.y)
     const end = this.grabbed
-    const it = this.doc.items.find((x) => x.id === this.selected)
+    const it = this.along.find((x) => x.id === this.selected)
     if (!it) return
     if (end === 'start') it.s_start = s
     else it.s_end = s
@@ -458,6 +479,10 @@ export class StructureMode {
   }
 
   key(e: KeyboardEvent): boolean {
+    if (e.key === 'Escape' && this.panelTab === 'kinds of bridge') {
+      this.kinds.click(null)
+      return true
+    }
     if (e.key === 'Escape' && this.picker) {
       this.cancelPick()
       return true
@@ -481,7 +506,7 @@ export class StructureMode {
 
   /** Points along the selected interval, for main's flyTo. */
   flyToSelected(fly: (pts: [number, number][]) => void) {
-    const it = this.doc.items.find((x) => x.id === this.selected)
+    const it = this.along.find((x) => x.id === this.selected)
     if (!it || !this.site) return
     const pts: [number, number][] = []
     const pad = Math.max(20, (it.span_m ?? 0) / 2)
@@ -493,176 +518,97 @@ export class StructureMode {
   }
 
   async save(): Promise<string> {
-    const bytes = await saveStructures(this.slug, this.doc)
+    await saveStructures(this.slug, this.doc)
     this.dirty = false
     this.onChange()
-    return `saved ${this.doc.items.length} structures (${bytes} bytes) to ${this.slug}/structures.json — reload the viewer to see a flatten`
+    return `${this.doc.items.length} bridge${this.doc.items.length === 1 ? '' : 's'} and road fixes`
   }
 
   // --- panel ------------------------------------------------------------------------------------------
   panel(root: HTMLElement, fly: (pts: [number, number][]) => void) {
     root.replaceChildren()
-    paneTabs(root, [{ id: 'kinds', label: 'Kinds' }, { id: 'placed', label: `Authored (${this.doc.items.length})` }], this.panelTab, (id) => {
-      this.panelTab = id as 'kinds' | 'placed'
+    this.hover = null
+    if (this.picker) {
+      this.hover = el('span', 'mono')
+      const n = doing(this.picker.s0 === null ? 'Click the road where it starts.' : `Starts ${this.picker.s0.toFixed(0)} m along. Now click where it ends.`, button({ label: 'Cancel', key: 'Esc', small: true, onClick: () => this.cancelPick() }))
+      n.append(this.hover)
+      root.append(n)
+    }
+    paneTabs(root, [{ id: 'kinds', label: 'Add' }, { id: 'placed', label: `Placed (${this.along.length})` }, { id: 'kinds of bridge', label: 'Kinds' }], this.panelTab, (id) => {
+      this.panelTab = id as typeof this.panelTab
       this.onChange()
     })
-    if (this.panelTab === 'kinds') {
-      this.kindsTab(root)
-      return
-    }
-    this.placedTab(root, fly)
+    if (this.panelTab === 'kinds') this.kindsTab(root)
+    else if (this.panelTab === 'kinds of bridge') this.kinds.panel(root, fly)
+    else this.placedTab(root, fly)
   }
 
-  panelTab: 'kinds' | 'placed' = 'kinds'
+  panelTab: 'kinds' | 'placed' | 'kinds of bridge' = 'kinds'
 
   /** A kind dropped on the road: an interval eighty metres long, centred where it landed. */
   dropAt(pt: { x: number; y: number }, kind: string): boolean {
     if (!this.site || !STRUCTURE_KINDS.some((k) => k.kind === kind)) return false
     const { s, lateral } = this.nearest(pt.x, pt.y)
     if (Math.abs(lateral) > 60) return false
-    void this.add(s - 40, s + 40, kind as StructureKind)
+    void this.add(Math.max(0, s - 40), Math.min(this.site.manifest.spine.length_m, s + 40), kind as StructureKind)
     this.panelTab = 'placed'
     return true
   }
 
   private kindsTab(root: HTMLElement) {
-    root.append(el('p', 'dim', this.picker
-      ? (this.picker.s0 === null ? 'click the road where the interval STARTS (Esc cancels)' : `start s ${this.picker.s0.toFixed(1)} — click where it ENDS`)
-      : 'drag a kind onto the road for an 80 m interval there, or pick the interval by hand: two clicks, start then end'))
-    const palette = el('div', 'palette')
+    root.append(el('p', 'panel-hint', 'Put a bridge over the main road, or correct what was measured on it. Drag one onto the road, or click it and mark where it starts and ends.'))
+    const palette = el('div', 'palette one')
     for (const k of STRUCTURE_KINDS) {
-      palette.append(dragChip({ mode: 'structures', id: k.kind, label: k.label, note: k.note, onClick: () => this.startPick() }))
+      const on = this.picker?.kind === k.kind
+      palette.append(dragChip({ mode: 'structures', id: k.kind, label: k.label, note: k.note, colour: css(COLOR[k.kind]), on, onClick: () => (on ? this.cancelPick() : this.startPick(k.kind)) }))
     }
     root.append(palette)
-    const tools = el('div', 'row')
-    const pickBtn = el('button')
-    pickBtn.textContent = this.picker ? 'cancel the pick (Esc)' : 'pick an interval (N)'
-    pickBtn.onclick = () => (this.picker ? this.cancelPick() : this.startPick())
-    tools.append(pickBtn)
-    root.append(tools)
-    this.hover = el('p', 'dim mono')
-    this.hover.style.minHeight = '1.2em'
-    root.append(this.hover)
   }
 
   private placedTab(root: HTMLElement, fly: (pts: [number, number][]) => void) {
-    // the hover readout lives on the kinds tab; a placed-tab pick still needs somewhere to write
-    this.hover = el('p', 'dim mono')
-    const list = el('div', 'list')
-    for (const it of this.doc.items) {
-      const row = el('div', `item${it.id === this.selected ? ' sel' : ''}`)
-      const tag = el('span', 'tag', STRUCTURE_KINDS.find((k) => k.kind === it.kind)?.label ?? it.kind)
-      tag.style.color = `#${new THREE.Color(COLOR[it.kind]).getHexString()}`
-      row.append(tag, el('span', 'nm', it.name), el('span', 'mono', `s ${it.s_start.toFixed(0)}–${it.s_end.toFixed(0)}`))
-      row.onclick = () => this.select(it.id)
-      row.ondblclick = () => {
-        this.select(it.id)
-        this.flyToSelected(fly)
-      }
-      list.append(row)
+    if (!this.along.length) {
+      return void root.append(nothingYet({ icon: 'rectangle-group', title: 'Nothing here yet', text: 'The main road is as it was measured, with the bridges the map knows about.', add: 'Add a bridge', onAdd: () => { this.panelTab = 'kinds'; this.onChange() } }))
     }
-    if (!this.doc.items.length) list.append(el('p', 'dim', 'Nothing authored yet. Pick an interval: two clicks on the road, start then end.'))
-    root.append(list)
-
-    const it = this.doc.items.find((x) => x.id === this.selected)
-    if (!it) return
-    const det = el('div', 'detail')
-    const mid = (it.s_start + it.s_end) / 2
-    det.append(el('h2', '', `${it.id} · ${(it.s_end - it.s_start).toFixed(1)} m along the road · paved ${this.pavedWidthAt(mid).toFixed(1)} m here`))
-    const name = document.createElement('input')
-    name.type = 'text'
-    name.value = it.name
-    name.oninput = () => {
-      it.name = name.value
-      this.dirty = true
-      for (const row of list.querySelectorAll('.item.sel .nm')) row.textContent = name.value
-      this.onChange(false)
-    }
-    det.append(name)
-
-    const kind = el('label', 'field')
-    kind.append(el('span', '', 'kind'))
-    const sel = document.createElement('select')
-    for (const k of STRUCTURE_KINDS) {
-      const o = document.createElement('option')
-      o.value = k.kind
-      o.textContent = k.label
-      o.title = k.note
-      sel.append(o)
-    }
-    sel.value = it.kind
-    sel.title = STRUCTURE_KINDS.find((k) => k.kind === it.kind)?.note ?? ''
-    sel.onchange = () => this.setKind(sel.value as StructureKind)
-    kind.append(sel)
-    det.append(kind)
-
-    det.append(this.num('s start (m)', it.s_start, 0.5, (v) => this.mutate((q) => (q.s_start = v))))
-    det.append(this.num('s end (m)', it.s_end, 0.5, (v) => this.mutate((q) => (q.s_end = v))))
-
-    if (it.kind === 'bridge_over') {
-      det.append(this.num('clearance (m above road)', it.clearance_m ?? DEFAULT_CLEARANCE, 0.1, (v) => this.mutate((q) => (q.clearance_m = v))))
-      const asset = el('label', 'field')
-      asset.append(el('span', '', 'asset'))
-      const as = document.createElement('select')
-      for (const a of this.bridgeAssets()) {
-        const o = document.createElement('option')
-        o.value = a.id
-        o.textContent = `${a.name}${a.glb ? '' : ' · slab stand-in'}`
-        as.append(o)
-      }
-      if (!this.bridgeAssets().length) {
-        const o = document.createElement('option')
-        o.value = ''
-        o.textContent = '(no catalog entry has category "bridge")'
-        as.append(o)
-      }
-      as.value = it.asset ?? ''
-      as.onchange = () => this.mutate((q) => (q.asset = as.value || undefined))
-      asset.append(as)
-      det.append(asset)
-
-      const span = this.num('span (m, long axis)', it.span_m ?? this.defaultSpan(mid), 0.5, (v) => this.mutate((q) => (q.span_m = v)))
-      const dflt = el('button')
-      dflt.textContent = `= paved + ${SPAN_MARGIN} (${this.defaultSpan(mid)})`
-      dflt.title = 'the paved width at the middle of the interval plus a verge and an abutment each side'
-      dflt.onclick = () => this.mutate((q) => (q.span_m = this.defaultSpan(mid)), true)
-      span.append(dflt)
-      det.append(span)
-      det.append(this.num('yaw offset° (Q/E)', it.yaw_offset_deg ?? 0, 1, (v) => this.mutate((q) => (q.yaw_offset_deg = v))))
-      const road = this.roadY(mid) - 0.4
-      det.append(el('p', 'dim', `road z ${road.toFixed(2)} at s ${mid.toFixed(1)} → deck underside z ${(road + (it.clearance_m ?? DEFAULT_CLEARANCE)).toFixed(2)}`))
-    } else if (it.kind === 'flatten') {
-      const z0 = this.roadY(it.s_start) - 0.4, z1 = this.roadY(it.s_end) - 0.4
-      det.append(el('p', 'dim', `grade will run straight from z ${z0.toFixed(2)} to z ${z1.toFixed(2)} (${(((z1 - z0) / Math.max(1, it.s_end - it.s_start)) * 100).toFixed(1)} %). The viewer applies it on reload; this page still shows the measured grade.`))
-    } else {
-      const n = this.site?.manifest.structures.filter((st) => st.s_start >= it.s_start - 1 && st.s_end <= it.s_end + 1).length ?? 0
-      det.append(el('p', 'dim', `${n} detected structure${n === 1 ? '' : 's'} inside this interval will be ignored on reload.`))
-    }
-
-    const acts = el('div', 'row')
-    const go = el('button')
-    go.textContent = 'fly to (F)'
-    go.onclick = () => this.flyToSelected(fly)
-    const del = el('button', 'danger')
-    del.textContent = 'delete (Del)'
-    del.onclick = () => this.remove(it.id)
-    acts.append(go, del)
-    det.append(acts)
-    root.append(det)
+    root.append(thingList({
+      items: this.along.map((it) => ({ id: it.id, name: it.name, sub: `${STRUCTURE_KINDS.find((k) => k.kind === it.kind)?.label ?? it.kind} · ${it.s_start.toFixed(0)} to ${it.s_end.toFixed(0)} m`, colour: css(COLOR[it.kind]) })),
+      selected: this.selected,
+      noun: 'structures',
+      onPick: (id) => this.select(id),
+      onGo: (id) => { this.select(id); this.flyToSelected(fly) },
+      detail: (id) => this.detail(this.along.find((x) => x.id === id)!),
+    }))
   }
 
-  private num(label: string, value: number, step: number, set: (v: number) => void) {
-    const wrap = el('label', 'field')
-    wrap.append(el('span', '', label))
-    const i = document.createElement('input')
-    i.type = 'number'
-    i.step = String(step)
-    i.value = String(Math.round(value * 100) / 100)
-    i.onchange = () => {
-      const v = Number(i.value)
-      if (Number.isFinite(v)) set(v)
+  private detail(it: StructureItem): HTMLElement {
+    const det = el('div', 'detail')
+    const mid = (it.s_start + it.s_end) / 2
+    const set = (fn: (q: StructureItem) => void) => this.mutate(fn)
+    det.append(
+      nameField(it.name, (v) => { it.name = v; this.dirty = true; this.onChange(false) }),
+      select<StructureKind>({ label: 'What it does', value: it.kind, note: STRUCTURE_KINDS.find((k) => k.kind === it.kind)?.note, options: STRUCTURE_KINDS.map((k) => ({ value: k.kind, label: k.label })), onChange: (v) => this.setKind(v) }),
+      pair(
+        numberField({ label: 'Starts at (m)', value: it.s_start, step: 0.5, min: 0, onSet: (v) => set((q) => { q.s_start = v! }) }),
+        numberField({ label: 'Ends at (m)', value: it.s_end, step: 0.5, min: 0, onSet: (v) => set((q) => { q.s_end = v! }) }),
+      ),
+    )
+    if (it.kind === 'bridge_over') {
+      const bridges = this.bridgeAssets()
+      det.append(
+        bridges.length
+          ? select({ label: 'Model', value: it.asset ?? '', options: [...(it.asset && !bridges.some((a) => a.id === it.asset) ? [{ value: it.asset, label: `${it.asset} (not in the library)` }] : []), ...bridges.map((a) => ({ value: a.id, label: `${a.name}${a.glb ? '' : ' (plain slab)'}` }))], onChange: (v) => set((q) => { q.asset = v || undefined }) })
+          : callout('The library has no bridge model, so a plain slab is drawn. Add a model with the class Bridge in Assets.', 'info'),
+        numberField({ label: 'Height above the road (m)', value: it.clearance_m ?? DEFAULT_CLEARANCE, step: 0.1, min: 0, onSet: (v) => set((q) => { q.clearance_m = v! }) }),
+        numberField({ label: 'Length across the road (m)', note: `The road and its edges need ${this.defaultSpan(mid)} m here.`, value: it.span_m ?? this.defaultSpan(mid), step: 0.5, min: 1, onSet: (v) => set((q) => { q.span_m = v! }) }),
+        numberField({ label: 'Turned by (°)', note: '0 is square across the road. Z and X turn it.', value: it.yaw_offset_deg ?? 0, step: 1, onSet: (v) => set((q) => { q.yaw_offset_deg = v! }) }),
+      )
+    } else if (it.kind === 'flatten') {
+      const rise = this.roadY(it.s_end) - this.roadY(it.s_start)
+      det.append(el('p', 'panel-hint', `The road will ${Math.abs(rise) < 0.05 ? 'stay level' : `${rise > 0 ? 'climb' : 'drop'} ${Math.abs(rise).toFixed(1)} m evenly`} over ${(it.s_end - it.s_start).toFixed(0)} m, a slope of ${((Math.abs(rise) / Math.max(1, it.s_end - it.s_start)) * 100).toFixed(1)}%. You see it after saving.`))
+    } else {
+      const n = this.site?.manifest.structures.filter((st) => st.s_start >= it.s_start - 1 && st.s_end <= it.s_end + 1).length ?? 0
+      det.append(n ? el('p', 'panel-hint', `${n} measured bridge${n === 1 ? ' is' : 's are'} in here and will be gone after saving.`) : callout('No measured bridge lies wholly between these two points, so this changes nothing yet. Drag its ends to cover one.', 'warn'))
     }
-    wrap.append(i)
-    return wrap
+    det.append(thingActions({ what: 'bridge', onRemove: () => this.remove(it.id) }))
+    return det
   }
 }

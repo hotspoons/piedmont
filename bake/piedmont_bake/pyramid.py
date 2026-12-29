@@ -58,6 +58,8 @@ import json
 import math
 from dataclasses import dataclass
 
+from . import masts
+from . import pads
 from .naip import NAIP_BLANK_MAX
 
 # --- the quadtree (mirrors vendor/arcade/packages/engine/src/geo/wgs84.ts) -------------------------------------
@@ -364,9 +366,9 @@ def _bake_serial(site_dir, web, frame, zmax: int | None = None, zmin: int | None
         # a worker's slice: the parent decided the plan; a worker just renders its share
         tiles = [Tile(int(z), int(x), int(y)) for z, x, y in only_tiles]
 
-    dem_p = site_dir / "dem_1m.tif"
+    dem_p = pads.earth(site_dir)
     ldir = site_dir / "lidar"
-    chm_p = ldir / "chm.vrt" if (ldir / "chm.vrt").exists() else ldir / "chm.tif"
+    chm_p = masts.trees(site_dir)  # the lidar canopy without its masts
     # WHERE THE LIDAR STOPS, THE CANOPY IS THE GLOBAL MODEL — the rule the flat tiles already
     # follow (network_tiles.export). The point cloud is read only in a band along the roads, and
     # the lidar CHM reads 0 outside it, so every pyramid tile past the band carried "no trees":
@@ -499,6 +501,11 @@ def _bake_serial(site_dir, web, frame, zmax: int | None = None, zmin: int | None
         # `graded` is the viewer's switch: physGroundAt and the strips read the raster directly
         # and the deck tests ask `bareAt`. An old bake has no flag and grades at run time as before.
         out_block["graded"] = True
+        out_block["meet"] = "named"  # grade.py `_meet_junctions`: the viewer meets its roads by the same rule
+        from . import grade
+
+        out_block["grade_rev"] = grade.GRADE_REV
+        out_block["road_lift_m"] = grade.ROAD_LIFT
         out_block["graded_levels"] = sorted(grade_z)
         out_block["grade_ms"] = round(grade_ms)
     return out_block
@@ -537,7 +544,7 @@ def road_model(site_dir, frame, manifest: dict):
 
     if os.environ.get("PIEDMONT_GRADE", "1").strip().lower() in ("0", "false", "no", "off"):
         return None
-    dem_p = site_dir / "dem_1m.tif"
+    dem_p = pads.earth(site_dir)
     if not dem_p.exists() or not manifest or not manifest.get("spine", {}).get("coords"):
         return None
     t0 = time.perf_counter()

@@ -233,17 +233,20 @@ test('the run writes every object under the prefix, keeps a ledger, publishes th
     const p2 = await plan({ store, worlds: ['alpha'], assetsvc: svc.url, transpile, appDir })
     const r2 = await run({ cf, accountId: 'acc', bucket: 'new-bucket', prefix: 'piedmont/alpha-2', plan: p2, worker: { name: 'piedmont-alpha' }, appDir, prune: true, log })
     assert.equal(r2.pruned.deployments, 1)
-    // redeploying that prefix deletes its objects, then writes the current bake back into it
+    // redeploying takes that copy's place: beside it first, and the old one goes last
     const replaced = await run({ cf, accountId: 'acc', bucket: 'new-bucket', prefix: 'piedmont/alpha-2', replacePrefix: 'piedmont/alpha-2', plan: p2, worker: { name: 'piedmont-alpha' }, appDir, log })
     assert.ok(lines.some((l) => l.startsWith('removed piedmont/alpha-2:')))
-    assert.ok(cf.objects.has('piedmont/alpha-2/sites/alpha/web/tiles/0/0_0.pack'), 'the fresh tile is there')
-    assert.equal(JSON.parse(cf.objects.get(LEDGER_KEY).body).deployments.filter((d) => d.prefix === 'piedmont/alpha-2').length, 1)
+    assert.notEqual(replaced.prefix, 'piedmont/alpha-2', 'never onto the live copy')
+    assert.match(replaced.prefix, /^piedmont\/alpha-2-\d{8}-\d{6}Z$/)
+    assert.equal(replaced.replaced, 'piedmont/alpha-2')
+    assert.ok(cf.objects.has(`${replaced.prefix}/sites/alpha/web/tiles/0/0_0.pack`), 'the fresh tile is there')
+    assert.equal(cf.worker.bindings[1].text, replaced.prefix)
     assert.ok(replaced.objects > 0)
     assert.ok(!cf.objects.has('piedmont/alpha-1/sites/alpha/web/tiles/0/0_0.pack'), 'the old tile is gone')
     assert.ok(!cf.objects.has('piedmont/alpha-1/deploy.json'))
-    assert.ok(cf.objects.has('piedmont/alpha-2/sites/alpha/web/tiles/0/0_0.pack'), 'the new one is not')
+    assert.ok(![...cf.objects.keys()].some((k) => k.startsWith('piedmont/alpha-2/')), 'nor is anything of the replaced one left')
     const ledger2 = JSON.parse(cf.objects.get(LEDGER_KEY).body)
-    assert.deepEqual(ledger2.deployments.map((d) => d.prefix), ['piedmont/alpha-2'])
+    assert.deepEqual(ledger2.deployments.map((d) => d.prefix), [replaced.prefix])
     assert.ok(lines.some((l) => /pruning piedmont\/alpha-1/.test(l)))
 
     // a dry run writes nothing
@@ -458,4 +461,66 @@ test('the building classes’ pools travel: the shared /facades records, and eve
   } finally {
     server.close()
   }
+})
+
+/* ---- a redeploy must never take the site down ---- */
+
+async function live() {
+  const { store, root } = await volume()
+  const svc = await assetService()
+  const appDir = path.join(root, 'dist')
+  await mkdir(appDir, { recursive: true })
+  await writeFile(path.join(appDir, 'index.html'), '<!doctype html><title>piedmont</title>')
+  const cf = fakeCloudflare()
+  const p = await plan({ store, worlds: ['alpha'], assetsvc: svc.url, transpile, appDir })
+  const go = (o) => run({ cf, accountId: 'acc', bucket: 'existing', plan: p, worker: { name: 'w' }, appDir, log: () => {}, ...o })
+  await go({ prefix: 'piedmont/alpha-20260101-000000Z' })
+  const served = () => {
+    const at = cf.worker.bindings[1].text
+    return cf.objects.has(`${at}/deploy.json`) && JSON.parse(cf.objects.get(`${at}/deploy.json`).body).keys.every((k) => cf.objects.has(`${at}/${k}`))
+  }
+  return { cf, go, served, svc, old: 'piedmont/alpha-20260101-000000Z' }
+}
+
+test('a redeploy leaves the live copy whole until the worker has moved, whatever fails', async () => {
+  const { cf, go, served, svc, old } = await live()
+  try {
+    assert.ok(served())
+    const same = [...cf.objects].filter(([k]) => k.startsWith(`${old}/`))
+    // the upload fails part way
+    const put = cf.putObject
+    let n = 0
+    cf.putObject = function (...a) { if (++n > 3) throw new Error('R2 said no'); return put.apply(this, a) }
+    await assert.rejects(go({ prefix: old, replacePrefix: old }), /R2 said no/)
+    cf.putObject = put
+    assert.ok(served(), 'the site is still up after a failed upload')
+    // the upload finishes and the worker does not
+    const dep = cf.deployWorker
+    cf.deployWorker = async () => { throw new Error('the script was refused') }
+    await assert.rejects(go({ prefix: old, replacePrefix: old }), /refused/)
+    cf.deployWorker = dep
+    assert.ok(served(), 'the site is still up after a failed worker')
+    for (const [k, v] of same) assert.equal(cf.objects.get(k), v, `${k} was written over`)
+    // and when it works, nothing is deleted before the worker moves, and the site is whole after
+    cf.calls.length = 0
+    const out = await go({ prefix: old, replacePrefix: old })
+    const moved = cf.calls.indexOf('deployWorker w')
+    assert.ok(moved >= 0 && cf.calls.findIndex((c) => c.startsWith('delete ')) > moved)
+    assert.ok(served())
+    assert.ok(![...cf.objects.keys()].some((k) => k.startsWith(`${old}/`)))
+    assert.match(out.prefix, /^piedmont\/alpha-\d{8}-\d{6}Z$/, 'one stamp, not a tail of them')
+  } finally { svc.close() }
+})
+
+test('a deploy typed onto a live prefix goes beside it, and a copy another worker serves is kept', async () => {
+  const { cf, go, served, svc, old } = await live()
+  try {
+    const other = await go({ prefix: 'piedmont/two', replacePrefix: old, worker: { name: 'other' } })
+    assert.equal(other.replaced, null)
+    assert.ok(cf.objects.has(`${old}/deploy.json`), 'worker w still serves it')
+    const out = await go({ prefix: 'piedmont/two', worker: { name: 'other' } })
+    assert.notEqual(out.prefix, 'piedmont/two')
+    assert.equal(out.replaced, 'piedmont/two')
+    assert.ok(served())
+  } finally { svc.close() }
 })

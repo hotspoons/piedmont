@@ -21,11 +21,22 @@
 //
 // Ice is the odd one: almost nothing falls, but the accumulation is a glaze rather than a mat, and
 // it is where WEATHER_GRIP_SCALE bites hardest.
+import { hash2 } from './hashes'
+import { DRY_PARS, dryUniforms } from './dry'
+import { setRained, setSettled } from './settled'
 import * as THREE from 'three'
+import { clamp, mix, smooth } from '../weather/relations'
+import { PRESETS } from '../weather/presets'
+import { windAt, type Air, type RainKind } from '../weather/state'
+import type { WeatherChoice } from '../weather/system'
 import * as T from '../tuning'
+import { SCENE_LIGHT_PARS, sceneLightUniforms } from './scenelight'
 
-export type Weather = 'clear' | 'rain' | 'sleet' | 'snow' | 'ice'
-export const WEATHERS: Weather[] = ['clear', 'rain', 'sleet', 'snow', 'ice']
+/** what falls: each has its own particles, and its own way with the ground */
+export type Falling = 'clear' | RainKind
+/** the choice; what it means is src/weather's to say */
+export type Weather = WeatherChoice
+export { WEATHERS, WEATHER_ALSO } from '../weather/system'
 
 export interface WeatherLook {
   /**
@@ -45,6 +56,8 @@ export interface WeatherLook {
   fall: number
   /** metres per second sideways, before the gust field */
   drift: number
+  /** and which way: a unit vector, x east and z south */
+  way?: [x: number, z: number]
   /** metres: the long axis of a particle */
   length: number
   /** metres: the short axis */
@@ -62,15 +75,18 @@ export interface WeatherLook {
   wet: number
   /** 0…1 — how much settles when it has been falling a while */
   accum: number
-  /** what a tyre keeps: car.ts reads WEATHER_GRIP_SCALE, which this sets */
+  /** what a tyre keeps: vehicle/weathertyres.ts reads WEATHER_GRIP_SCALE, which this sets */
   grip: number
+  /** how fast what lies goes and what is wet dries, against the knobs' rates (1) */
+  thaw?: number
+  dry?: number
   /** the settled layer's colour: snow is white, ice is a grey glaze */
   accumColour: THREE.Color
 }
 
 const c = (hex: number) => new THREE.Color(hex)
 
-export const WEATHER: Record<Weather, WeatherLook> = {
+export const WEATHER: Record<Falling, WeatherLook> = {
   clear: {
     density: 0, box: 60, fall: 0, drift: 0, length: 0, width: 0, colour: c(0xffffff), opacity: 0, flutter: 0,
     fogScale: 1, skyMix: 0, skyTint: c(0xffffff), wet: 0, accum: 0, grip: 1, accumColour: c(0xffffff),
@@ -78,24 +94,24 @@ export const WEATHER: Record<Weather, WeatherLook> = {
   rain: {
     // a streak, falling fast and nearly straight: the eye reads rain from the streak length, not
     // from the count, so this is fewer and longer than it looks like it should be
-    density: 0.15, box: 38, fall: 14, drift: 2.2, length: 0.55, width: 0.012,
-    colour: c(0xc8d4e0), opacity: 0.5, flutter: 0.05,
+    density: 0.45, box: 38, fall: 14, drift: 2.2, length: 0.6, width: 0.006,
+    colour: c(0xc8d4e0), opacity: 0.15, flutter: 0.05,
     fogScale: 3.2, skyMix: 0.72, skyTint: c(0x8f98a2), wet: 1, accum: 0, grip: 0.82, accumColour: c(0xffffff),
   },
   sleet: {
-    density: 0.08, box: 48, fall: 10, drift: 2.6, length: 0.22, width: 0.03,
-    colour: c(0xdfe8f0), opacity: 0.72, flutter: 0.35,
+    density: 0.08, box: 48, fall: 10, drift: 2.6, length: 0.22, width: 0.02,
+    colour: c(0xdfe8f0), opacity: 0.35, flutter: 0.35,
     fogScale: 3.8, skyMix: 0.8, skyTint: c(0x9aa2aa), wet: 0.85, accum: 0.35, grip: 0.55, accumColour: c(0xf0f4f8),
   },
   snow: {
     density: 0.03, box: 105, fall: 1.3, drift: 1.6, length: 0.055, width: 0.055,
     colour: c(0xffffff), opacity: 0.95, flutter: 1,
-    fogScale: 4.5, skyMix: 0.88, skyTint: c(0xc6ccd2), wet: 0.2, accum: 1, grip: 0.5, accumColour: c(0xfbfdff),
+    fogScale: 4.5, skyMix: 0.88, skyTint: c(0xc6ccd2), wet: 0.2, accum: 1, grip: 0.5, accumColour: c(0xedf0f3),
   },
   ice: {
     // freezing rain: barely anything visible in the air, and everything on the ground
-    density: 0.05, box: 34, fall: 13, drift: 1.4, length: 0.4, width: 0.01,
-    colour: c(0xd4e2ee), opacity: 0.35, flutter: 0.05,
+    density: 0.05, box: 34, fall: 13, drift: 1.4, length: 0.4, width: 0.005,
+    colour: c(0xd4e2ee), opacity: 0.1, flutter: 0.05,
     fogScale: 2.4, skyMix: 0.62, skyTint: c(0xa8b0b8), wet: 1, accum: 0.55, grip: 0.22, accumColour: c(0xdfe9f2),
   },
 }
@@ -112,20 +128,30 @@ export const ACCUM_PARS = /* glsl */ `
   uniform float uAccum;        // 0…1, how much has settled
   uniform vec3 uAccumColour;
   uniform float uWet;          // 0…1, how wet the surface is
+  ${hash2('accumHash')}
   float accumWeight(vec3 worldNormal, vec3 worldPos) {
     if (uAccum <= 0.001) return 0.0;
     float up = clamp(worldNormal.y, 0.0, 1.0);
     // a hash of world position breaks the contour line where the layer runs out
-    float n = fract(sin(dot(floor(worldPos.xz * 3.0), vec2(127.1, 311.7))) * 43758.5453);
+    float n = accumHash(floor(worldPos.xz * 3.0));
     float slope = smoothstep(0.42 - 0.12 * uAccum, 0.9 - 0.35 * uAccum, up + (n - 0.5) * 0.14);
     return clamp(slope * uAccum, 0.0, 1.0);
   }
+  // for a built-in material, which gets what has settled with all the others (settled.ts): only the wet
+  vec3 applyWet(vec3 colour) { return colour * mix(1.0, 0.62, uWet); }
   vec3 applyWeather(vec3 colour, vec3 worldNormal, vec3 worldPos) {
     // wet first: water darkens what it soaks and then the settled layer covers it
     colour *= mix(1.0, 0.62, uWet);
     return mix(colour, uAccumColour, accumWeight(worldNormal, worldPos));
   }
 `
+
+/**
+ * What stands on the ground stands IN what has settled: it is lowered by this much, in a vertex shader
+ * with its place in `world`. Five centimetres leave a mown lawn its tips.
+ */
+export const BURY_PARS = 'uniform float uAccum;'
+export const BURY = 'world.y -= 0.05 * uAccum;'
 
 /** The uniforms `ACCUM_PARS` needs. One object, shared by every material that includes the chunk. */
 export function accumUniforms(): Record<string, THREE.IUniform> {
@@ -135,6 +161,42 @@ export function accumUniforms(): Record<string, THREE.IUniform> {
     uWet: { value: 0 },
   }
 }
+
+/** what each kind is drawn for, so that a preset comes out as the look above and a drizzle as less of it */
+const MEANT: Record<RainKind, { rain: number; wind: number }> = Object.fromEntries((['rain', 'sleet', 'snow', 'ice'] as const).map((k) => [k, { rain: PRESETS[k].rain, wind: Math.hypot(...windAt(PRESETS[k], 10)) }])) as never
+
+export function fallingOf(air: Air): Falling {
+  return air.rain > 0.08 ? air.rainKind : 'clear'
+}
+
+/**
+ * The look of a state: the kind's own particles and settling, as much of them as falls, slanting as it blows;
+ * haze by how far one can see; the sky as grey as the cloud makes it (`grey`, relations.ts `overcast`).
+ */
+export function lookOf(air: Air, grey: number): WeatherLook {
+  const kind = fallingOf(air), of = WEATHER[kind]
+  const clear = WEATHER.clear
+  const much = kind === 'clear' ? 0 : air.rain / MEANT[kind].rain, some = clamp(much * 1.6)
+  const wind = windAt(air, 10), blow = Math.hypot(...wind) / (kind === 'clear' ? 5 : MEANT[kind].wind)
+  const tint = kind === 'clear' ? GREY : of.skyTint
+  return {
+    ...of,
+    density: of.density * clamp(much ** 0.7, 0, 2.2),
+    drift: of.drift * clamp(blow, 0.2, 3),
+    way: Math.hypot(...wind) > 0.05 ? [wind[0] / Math.hypot(...wind), wind[1] / Math.hypot(...wind)] : undefined,
+    opacity: of.opacity * mix(0.6, 1, some),
+    fogScale: clamp(24_000 / air.visibility, 0.5, 12),
+    skyMix: grey,
+    skyTint: tint,
+    wet: of.wet * some,
+    accum: of.accum * clamp(much * 2.5),
+    grip: mix(clear.grip, of.grip, some),
+    // on frozen ground nothing thaws, and what is wet dries by the sun
+    thaw: clamp((air.temperature + 0.5) / 6, 0, 2),
+    dry: mix(0.35, 1.4, smooth(0, 26, air.temperature)) * mix(1.2, 0.6, grey),
+  }
+}
+const GREY = c(0x9aa1a8)
 
 /**
  * What is falling.
@@ -149,7 +211,7 @@ export class Precipitation {
   private mat: THREE.ShaderMaterial
   private capacity: number
   private look: WeatherLook = WEATHER.clear
-  private weather: Weather = 'clear'
+  private weather: Falling = 'clear'
   /** the settled amount, ramped toward the weather's target so snow builds instead of appearing */
   private accum = 0
   private wet = 0
@@ -176,15 +238,15 @@ export class Precipitation {
 
     this.mat = new THREE.ShaderMaterial({
       uniforms: {
-        ...THREE.UniformsUtils.merge([THREE.UniformsLib.fog]),
+        ...THREE.UniformsUtils.merge([THREE.UniformsLib.fog]), ...sceneLightUniforms, ...dryUniforms,
         uTime: { value: 0 },
         uCam: { value: new THREE.Vector3() },
         uBox: { value: new THREE.Vector3(120, 60, 120) },
-        uFall: { value: 0 },
-        uDrift: { value: 0 },
+        uVel: { value: new THREE.Vector3(0, -1, 0) },
+        uGone: { value: new THREE.Vector3() },
         uFlutter: { value: 0 },
         uSize: { value: new THREE.Vector2(0.01, 0.4) },
-        uGrow: { value: 0.012 },
+        uHigh: { value: 1080 },
         uColour: { value: new THREE.Color(0xffffff) },
         uOpacity: { value: 0 },
       },
@@ -193,18 +255,23 @@ export class Precipitation {
         uniform float uTime;
         uniform vec3 uCam;
         uniform vec3 uBox;
-        uniform float uFall;
-        uniform float uDrift;
+        uniform vec3 uVel;    // metres a second, the wind's and the fall's
+        uniform vec3 uGone;   // how far they have come at that, wrapped to the box
         uniform float uFlutter;
         uniform vec2 uSize;   // (width, length)
-        uniform float uGrow;  // how fast a particle is widened with distance
+        uniform float uHigh;  // dots the picture is high
         varying vec2 vUv;
         varying float vFade;
+        varying float vRound;
+        varying vec3 vAt;
+        ${DRY_PARS}
         #include <common>
         #include <fog_pars_vertex>
         #include <logdepthbuf_pars_vertex>
         void main() {
           vUv = uv;
+          // a flake is about as long as it is wide; a streak of rain is many times that
+          vRound = 1.0 - smoothstep(1.5, 4.0, uSize.y / max(uSize.x, 1e-5));
           // where this particle is in the world. The wrap is against a WORLD lattice, not against
           // the camera, so particles stream PAST you as you drive instead of travelling with you.
           vec3 origin = uCam - uBox * 0.5;
@@ -213,25 +280,28 @@ export class Precipitation {
             0.0,
             cos(uTime * 1.3 + aSeed.w * 17.7) * uFlutter * 0.6
           );
-          vec3 drift = vec3(0.8, 0.0, 0.5) * uDrift * uTime;
-          vec3 raw = aSeed.xyz * uBox + drift + wander - vec3(0.0, uFall * uTime, 0.0);
+          vec3 raw = aSeed.xyz * uBox + uGone + wander;
           vec3 world = origin + mod(raw - origin, uBox);
           // the quad: a streak hangs along its own velocity, so rain leans with the wind
-          vec3 vel = normalize(vec3(0.8, 0.0, 0.5) * uDrift - vec3(0.0, uFall, 0.0) + vec3(1e-4));
+          vec3 vel = normalize(uVel + vec3(1e-4));
+          vAt = world;
           vec3 toCam = normalize(cameraPosition - world);
           vec3 side = normalize(cross(vel, toCam));
-          // keep a distant particle from falling under a pixel: widen it with distance, which is
-          // what a cheap screen-space minimum size buys without the projection maths
+          // Never thinner than a dot of the picture, or it would flicker; what it is widened by it covers less.
+          // A streak right before the eye would be a bar across the picture, and is left out.
           float camD = distance(world, cameraPosition);
-          float grow = 1.0 + camD * uGrow;
-          vec3 p = world + side * position.x * uSize.x * grow + vel * -position.y * uSize.y * (1.0 + camD * uGrow * 0.18);
+          float wide = max(uSize.x, 2.5 * camD / (projectionMatrix[1][1] * uHigh));
+          float thin = uSize.x / wide * mix(smoothstep(1.5, 8.0, camD), 1.0, vRound);
+          vec3 p = world + side * position.x * wide + vel * -position.y * uSize.y;
           // fade at the rim of the box so nothing pops in at the boundary
           float d = length(world.xz - uCam.xz) / (uBox.x * 0.5);
-          vFade = 1.0 - smoothstep(0.75, 1.0, d);
+          vFade = thin * (1.0 - smoothstep(0.6, 1.0, d));
           vec4 mvPosition = viewMatrix * vec4(p, 1.0);
           gl_Position = projectionMatrix * mvPosition;
           #include <logdepthbuf_vertex>
           #include <fog_vertex>
+          // under a roof: off the screen, and nothing is filled
+          if (isDry(world)) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         }
       `,
       fragmentShader: /* glsl */ `
@@ -239,17 +309,27 @@ export class Precipitation {
         uniform float uOpacity;
         varying vec2 vUv;
         varying float vFade;
+        varying float vRound;
+        varying vec3 vAt;
+        #include <common>
+        ${SCENE_LIGHT_PARS}
         #include <fog_pars_fragment>
         #include <logdepthbuf_pars_fragment>
         void main() {
           #include <logdepthbuf_fragment>
-          // a soft-edged capsule, so a flake is round and a streak is a streak
+          // a streak is soft across and runs out to nothing at both ends; a flake is round
           vec2 q = (vUv - 0.5) * 2.0;
           float r = max(abs(q.x), 0.0);
-          float a = (1.0 - smoothstep(0.35, 1.0, r)) * (1.0 - smoothstep(0.7, 1.0, abs(q.y)));
+          float a = (1.0 - smoothstep(0.0, 1.0, r)) * (1.0 - smoothstep(0.1, 1.0, abs(q.y)));
+          // and the flake is round: the capsule's two fades make a square of it
+          a = mix(a, 1.0 - smoothstep(0.25, 1.0, length(q)), vRound);
           a *= uOpacity * vFade;
-          if (a < 0.01) discard;
-          gl_FragColor = vec4(uColour, a);
+          if (a < 0.004) discard;
+          // It has no light of its own: the sky's, from all round, some of the sun's, and that of the lamps it falls past.
+          // A drop is a lens and shows the bright side of the sky, a flake is a white thing
+          // and lamplight goes on through a drop, little of it back to whoever is behind the lamp
+          vec3 lit = 0.5 * uSlSky + 0.5 * uSlSide + 0.3 * uSlSun * cloudSun(vAt) + mix(0.2, 0.75, vRound) * gridDiffuse(vAt, vec3(0.0, 1.0, 0.0));
+          gl_FragColor = vec4(uColour * lit * mix(1.2, 1.15, vRound), a);
           #include <fog_fragment>
         }
       `,
@@ -262,14 +342,20 @@ export class Precipitation {
     this.mesh.name = 'precipitation'
     this.mesh.frustumCulled = false
     this.mesh.renderOrder = 10
+    const dots = new THREE.Vector2()
+    this.mesh.onBeforeRender = (r) => { this.mat.uniforms.uHigh.value = r.getRenderTarget()?.height ?? r.getDrawingBufferSize(dots).y }
   }
 
   /** materials that include ACCUM_PARS; their uniforms are driven from here */
   follow(u: Record<string, THREE.IUniform>) {
     this.followers.push(u)
   }
+  unfollow(u: Record<string, THREE.IUniform>) {
+    const i = this.followers.indexOf(u)
+    if (i >= 0) this.followers.splice(i, 1)
+  }
 
-  get current(): Weather {
+  get current(): Falling {
     return this.weather
   }
 
@@ -317,13 +403,15 @@ export class Precipitation {
     const m = this.mat.uniforms
     ;(m.uColour.value as THREE.Color).copy(look.colour)
     m.uSize.value.set(look.width, look.length)
-    m.uFall.value = look.fall
     m.uFlutter.value = look.flutter
     for (const u of this.followers) (u.uAccumColour.value as THREE.Color).copy(look.accumColour)
   }
 
-  set(w: Weather) {
-    const next = WEATHER[w]
+  /**
+   * What falls, and how it looks at this moment. The same kind again only moves on (the state changes a little
+   * twice a second); another kind takes a few seconds to come.
+   */
+  set(w: Falling, next: WeatherLook = WEATHER[w]) {
     if (!this.seen) {
       this.seen = true
       this.weather = w
@@ -332,7 +420,7 @@ export class Precipitation {
       this.pushLook(next)
       return
     }
-    if (this.weather === w) return
+    if (this.weather === w) { this.toLook = next; return }
     this.fromLook = this.presented()
     this.weather = w
     this.toLook = next
@@ -355,7 +443,10 @@ export class Precipitation {
     return this.geo.instanceCount
   }
 
+  /** 0 to 1: how much of it falls past the eye, which may be over the cloud it comes out of. What lies on the ground does not ask */
+  aloft = 1
   private prevT = -1
+  private readonly way = new THREE.Vector2(0.85, 0.53)
 
   /** `time` is the scene clock; dt comes from it, so the caller needs nothing it does not have */
   tick(eye: THREE.Vector3, time: number) {
@@ -368,24 +459,34 @@ export class Precipitation {
     m.uTime.value = time
     const shown = this.presented()
     this.pushLook(shown)
-    m.uDrift.value = shown.drift * T.WEATHER_WIND
+    // The way they have come is added up, not worked out from the clock: a wind that changes would throw it all aside.
+    // The wind's own direction, turned to over some seconds
+    const way = shown.way ?? [0.85, 0.53], turn = 1 - Math.exp(-dt / 2.5)
+    this.way.x += (way[0] - this.way.x) * turn
+    this.way.y += (way[1] - this.way.y) * turn
+    const vel = m.uVel.value as THREE.Vector3, gone = m.uGone.value as THREE.Vector3, blow = shown.drift * T.WEATHER_WIND
+    vel.set(this.way.x * blow, -shown.fall, this.way.y * blow)
+    gone.addScaledVector(vel, dt)
+    gone.set(gone.x % box.x, gone.y % box.y, gone.z % box.z)
     ;(m.uCam.value as THREE.Vector3).copy(eye)
     m.uOpacity.value = shown.opacity * T.WEATHER_OPACITY
-    const want = Math.min(this.capacity, Math.round(shown.density * T.WEATHER_RATE * box.x * box.y * box.z))
+    const want = Math.min(this.capacity, Math.round(shown.density * this.aloft * T.WEATHER_RATE * box.x * box.y * box.z))
     this.geo.instanceCount = want
 
     // settle and thaw on a clock, so a change of weather is a change of scene and not a cut. The
     // build is slower than the melt on purpose: snow takes a while to lie and goes quickly.
     const target = this.look.accum * T.WEATHER_ACCUM
-    const rate = target > this.accum ? T.WEATHER_SETTLE_RATE : T.WEATHER_MELT_RATE
+    const rate = target > this.accum ? T.WEATHER_SETTLE_RATE : T.WEATHER_MELT_RATE * (this.look.thaw ?? 1)
     this.accum += Math.max(-rate * dt, Math.min(rate * dt, target - this.accum))
     // WET GOES ON FASTER THAN IT COMES OFF. A road soaks in a minute of rain and stays dark and
     // reflective for many minutes after it stops (Rich, 2026-09-26: "when it is raining and a
     // short period after … so the world looks wet when it is wet"). One rate for both was why the
     // world dried the instant the rain did.
     const wetTarget = this.look.wet
-    const wetRate = wetTarget > this.wet ? T.WEATHER_WET_RATE : T.WEATHER_DRY_RATE
+    const wetRate = wetTarget > this.wet ? T.WEATHER_WET_RATE : T.WEATHER_DRY_RATE * (this.look.dry ?? 1)
     this.wet += Math.max(-wetRate * dt, Math.min(wetRate * dt, wetTarget - this.wet))
+    setSettled(shown.accumColour, this.accum)
+    setRained(this.wet, T.WET_DARKEN, T.WET_ROUGHNESS)
     for (const u of this.followers) {
       u.uAccum.value = this.accum
       u.uWet.value = this.wet

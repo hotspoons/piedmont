@@ -19,9 +19,12 @@
 // wet green; in September it is 2.4 m of dry standing stalk with a tassel; by November it is
 // stubble and the field is mostly bare soil. That is in CROPS below, per crop per season, and it
 // is the whole reason a crop is a type rather than a texture.
+import { breeze } from '../visuals/breeze'
 import * as THREE from 'three'
 import type { Season } from '../visuals/season'
+import { drain } from './budget'
 import * as T from '../tuning'
+import { LIGHT_GRID_PARS, lightGridUniforms } from '../visuals/lightgrid'
 import { LAMP_PARS, retro } from '../visuals/retro'
 
 export type CropType = 'corn' | 'soy' | 'wheat' | 'hay' | 'fallow'
@@ -194,12 +197,15 @@ const GLSL_GRADE = /* glsl */ `
  * step intersect the row line with every edge. The spans that come back are the runs of crop, and
  * a run becomes a ribbon of segments short enough to follow the ground.
  */
-export function buildCrops(
+export const buildCrops = (...a: Parameters<typeof buildCropsSteps>): Crops => drain(buildCropsSteps(...a))
+export interface Crops { group: THREE.Group; counts: Record<string, number>; setSeason: (s: Season) => void }
+/** The same a row at a time, for the builder to stop between: a kilometre of fields was a freeze of 0.6 s. */
+export function* buildCropsSteps(
   fields: Field[],
   season: Season,
   groundAt: (x: number, z: number) => number | null,
   edgeDistance: (x: number, z: number) => number,
-): { group: THREE.Group; counts: Record<string, number>; setSeason: (s: Season) => void } {
+): Generator<void, Crops> {
   const group = new THREE.Group()
   group.name = 'crops'
   const counts: Record<string, number> = {}
@@ -252,6 +258,7 @@ export function buildCrops(
           hits.push((ax + (bx - ax) * t) * ux + (ay + (by - ay) * t) * uy)
         }
         hits.sort((a, b) => a - b)
+        yield
         for (let h = 0; h + 1 < hits.length; h += 2) emitRow(hits[h], hits[h + 1], v)
       }
 
@@ -318,6 +325,7 @@ export function buildCrops(
         uGlow: { value: 0 },
         uLampGain: { value: 1 },
         ...retro.uniforms,
+        ...lightGridUniforms,
       },
       vertexShader: /* glsl */ `
         attribute vec3 aInfo; // heightFrac, rnd, isMat
@@ -376,6 +384,7 @@ export function buildCrops(
         #include <logdepthbuf_pars_fragment>
         ${GLSL_GRADE}
         ${LAMP_PARS}
+        ${LIGHT_GRID_PARS}
         void main() {
           #include <logdepthbuf_fragment>
           float a = 1.0;
@@ -405,7 +414,7 @@ export function buildCrops(
           // uGlow 1 is the old full-bright night. 0 is the grass's own night.
           float night = mix(uNightMul, 1.0, clamp(uGlow, 0.0, 1.0));
           vec3 outCol = lit * night * uLightTint;
-          outCol += col * lampDiffuse(vWorld, n, uLampGain);
+          outCol += col * (lampDiffuse(vWorld, n, uLampGain) + uLampGain * gridDiffuse(vWorld, vec3(0.0, 1.0, 0.0)));
           gl_FragColor = vec4(outCol, 1.0);
           #include <fog_fragment>
           #include <colorspace_fragment>
@@ -415,6 +424,7 @@ export function buildCrops(
       fog: true,
     })
     for (const bkt of buckets.values()) {
+      yield
       const geo = new THREE.BufferGeometry()
       geo.setAttribute('position', new THREE.Float32BufferAttribute(bkt.pos, 3))
       geo.setAttribute('uv', new THREE.Float32BufferAttribute(bkt.uv, 2))
@@ -453,7 +463,7 @@ export function tickCrops(group: THREE.Group, time: number) {
     const m = (ch as THREE.Mesh).material as THREE.ShaderMaterial
     if (m?.uniforms?.uTime) {
       m.uniforms.uTime.value = time
-      m.uniforms.uWind.value = T.CROP_WIND
+      m.uniforms.uWind.value = T.CROP_WIND * breeze.much
       m.uniforms.uGlow.value = T.CROP_GLOW
       m.uniforms.uLampGain.value = T.HEADLIGHT_BOUNCE
     }

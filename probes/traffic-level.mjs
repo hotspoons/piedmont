@@ -3,7 +3,9 @@
 // The level `probe-traffic` (written through the editor's MCP tools) asks for a world-wide
 // density on arrowhead, which also has painted zones. The checks are the ones that fail silently:
 // a plan of zero cars, cars that never move, cars drawn but with no body, cars off the road.
+import { editorToken } from './editor-token.mjs'
 import { chromium } from 'playwright'
+import { EDITOR } from './editor.mjs'
 
 const VIEWER = process.env.VIEWER ?? 'http://127.0.0.1:5185/index.html'
 const LEVEL = process.env.LEVEL ?? 'probe-traffic'
@@ -21,10 +23,8 @@ const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if
 
 // the level, written the way an agent writes it: through the editor's MCP endpoint
 {
-  const EDITOR = process.env.PIEDMONT_EDITOR ?? 'http://127.0.0.1:8780'
-  const cfg = await (await fetch(`${EDITOR}/api/agent/mcp/config`)).json()
   const level = { id: LEVEL, world: SLUG, mode: 'drive', program: 'probe/traffic.ts', simulations: [{ kind: 'traffic', density: 0.15, seed: 3, max: 150 }] }
-  const r = await fetch(`${EDITOR}/api/agent/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${cfg.auth?.token ?? ''}` },
+  const r = await fetch(`${EDITOR}/api/agent/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${editorToken() ?? ''}` },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'write_document', arguments: { path: `levels/${LEVEL}.json`, content: JSON.stringify(level) } } }) })
   const j = await r.json()
   check(!j.error && !j.result?.isError, `the level was written over MCP (${j.result?.content?.[0]?.text ?? j.error?.message})`)

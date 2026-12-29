@@ -1,0 +1,15 @@
+/* The Vehicle types screen. The bar, the grid and the cards are the build screens' (buildscreen.css). */
+.vt-head { margin: var(--s4) 0 var(--s2); font-size: var(--text-sm); font-weight: 600; color: var(--ink-1); }
+.vt-head:first-child { margin-top: 0; }
+.vt-card { flex-direction: row; align-items: center; padding-left: var(--s3); }
+.vt-card > svg { flex: none; color: var(--ink-2); }
+.vt-card .bld-meta { flex: 1; }
+.vt-title { font-size: var(--text-md); color: var(--ink-1); align-self: center; }
+.vt-split { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(340px, 480px); gap: var(--s4); align-items: start; }
+.vt-view { position: sticky; top: 0; }
+.vt-facts { margin-top: var(--s2); color: var(--ink-3); font-size: var(--text-xs); }
+.vt-sub { border-left: 2px solid var(--line-1); padding-left: var(--s3); margin: var(--s3) 0; }
+.vt-sub-head { font-weight: 600; font-size: var(--text-sm); color: var(--ink-1); }
+/* said by this vehicle itself, not taken from the one it starts from */
+.vt-own > .field-label { color: var(--accent); }
+@media (max-width: 900px) { .vt-split { grid-template-columns: 1fr; } .vt-view { position: static; } }

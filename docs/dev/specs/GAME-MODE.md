@@ -86,7 +86,7 @@ export default defineGame({
   setup(api) {
     api.ui.mode('game')                       // this run is a game whatever the player chose
     api.ui.developer(false)                   // no way to the developer view from the menu
-    api.ui.teleport(false)                    // the map's double-click does nothing
+    api.ui.teleport(false)                    // a long press on the map goes nowhere
     api.ui.transport(false)                   // Tab, V, B and the menu's Drive/Leave the car do nothing
     api.ui.settings.hide('display', 'controls.reset', 'game.tuning')
     api.ui.settings.show('display')

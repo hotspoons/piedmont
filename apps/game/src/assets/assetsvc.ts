@@ -99,7 +99,7 @@ export const MESH_FILE: Record<MeshVariant, string> = {
 
 /** The collections that hold a visual plus its configuration. */
 /** `facades` is the shared default per building class (src/world/facades.ts) — one record per class, keyed by its id */
-export type BuildKind = 'vehicles' | 'actors' | 'weapons' | 'presets' | 'traffic' | 'facades'
+export type BuildKind = 'vehicles' | 'vehicletypes' | 'actors' | 'weapons' | 'presets' | 'traffic' | 'facades'
 
 /**
  * One crafted thing: a chosen model, a preset it started from, and the document that configures it.
@@ -168,7 +168,7 @@ function baseUrl(): string {
    * viewer could not read the traffic set the editor had just saved. One service, reached one way.
    * `?assetsvc=` still overrides for a probe.
    */
-  return `${location.origin}/assetsvc`
+  return `${typeof location === 'undefined' ? '' : location.origin}/assetsvc`
 }
 
 export const ASSETSVC = baseUrl()

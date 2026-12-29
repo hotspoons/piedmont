@@ -28,8 +28,8 @@ await page.click('.seg[data-value="place"]')
 const up = await page.waitForFunction(() => !!window.piedmont?.place, null, { timeout: 90000 }).then(() => true).catch(() => false)
 if (!up) { console.log(`\nSKIP: ${WORLD} would not open in Place`); await browser.close(); process.exit(0) }
 await page.waitForTimeout(2500)
-// the site editor has its own rail: Areas | Place | Grow | Structures
-await page.evaluate(() => [...document.querySelectorAll('#se-rail button')].find((b) => /^place$/i.test(b.textContent.trim()))?.click())
+// Place's own row of tools; Objects is `place` in the address
+await page.evaluate(() => document.querySelector('#se-rail [data-value="place"]')?.click())
 await page.waitForTimeout(800)
 
 /* ---- something to hold ---- */
@@ -46,7 +46,7 @@ await page.waitForTimeout(700)
 /* ---- the handles exist, and say which ones ---- */
 const buttons = await page.evaluate(() => [...document.querySelectorAll('#se-inspector .detail button')].map((b) => b.textContent?.trim()))
 say('buttons on the item', buttons)
-for (const want of ['move (G)', 'rotate (R)']) if (!buttons.includes(want)) fail.push(`no “${want}” control`)
+for (const want of ['Move', 'Turn', 'Size']) if (!buttons.includes(want)) fail.push(`no “${want}” control`)
 
 const gizmo = await page.evaluate(() => {
   const g = window.piedmont.scene.getObjectByName('place-gizmo')

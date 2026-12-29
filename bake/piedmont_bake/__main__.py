@@ -240,6 +240,8 @@ def cmd_context(a: argparse.Namespace) -> None:
     raw extract. A site baked before it existed can be backfilled here without a rebake — the whole
     point is that a tab stops pulling 389 MB of raw OSM to draw a handful of lanes.
     """
+    from . import osm
+
     if a.slug == "all":
         sites = sorted(d for d in (DATA / "sites").glob("*") if (d / "osm.geojson").exists())
     else:
@@ -254,6 +256,119 @@ def cmd_context(a: argparse.Namespace) -> None:
         print(f"  {d.name}: lanes={prov['lanes']} crossings={prov['crossings']} roads={prov['roads']} -> {ctx.stat().st_size / 1e6:.1f} MB (osm.geojson {gj.stat().st_size / 1e6:.0f} MB)", flush=True)
 
 
+def cmd_footprints(a: argparse.Namespace) -> None:
+    """Add the building RELATIONS (everything with a courtyard) to a site baked without them.
+
+    One small Overpass request over the site's own area and a rewrite of `osm.geojson`; run
+    `export <slug>` after it. A fresh bake fetches them itself (osm.py `features`).
+    """
+    from shapely.geometry import shape as _shape
+
+    from . import osm
+    from .geo import Frame as _Frame
+
+    d = DATA / "sites" / a.slug
+    site = json.loads((d / "site.json").read_text())
+    frame = _Frame(site["frame"]["epsg"], tuple(site["frame"]["origin"]))
+    area = _shape(site.get("region") or site["road_band"]).convex_hull
+    fc = json.loads((d / "osm.geojson").read_text())
+    n = osm.add_relation_buildings(fc, osm._poly_filter(area, frame), CACHE)
+    tmp = d / "osm.geojson.tmp"
+    tmp.write_text(json.dumps(fc))
+    tmp.replace(d / "osm.geojson")
+    print(f"  {a.slug}: {n} building relations; now run `export {a.slug}`", flush=True)
+
+
+def cmd_waterways(a: argparse.Namespace) -> None:
+    """Measure the water of an exported world again and put it in place, without exporting the rest.
+
+    The banks and lakes OSM maps as relations are fetched (a fresh bake does that itself, osm.py
+    `features`), `water.json` is written anew, and it goes into the manifest or the vector tiles,
+    wherever the world keeps it.
+    """
+    from shapely.geometry import shape as _shape
+
+    from . import export, osm, water
+    from .geo import Frame as _Frame
+
+    slugs = [a.slug] if a.slug != "all" else sorted(d.name for d in (DATA / "sites").glob("*") if (d / "web" / "manifest.json").exists())
+    if a.stage or a.install or a.restore:
+        return _waterways_staged(a, slugs)
+    for slug in slugs:
+        d = DATA / "sites" / slug
+        man = d / "web" / "manifest.json"
+        site = json.loads((d / "site.json").read_text())
+        frame = _Frame(site["frame"]["epsg"], tuple(site["frame"]["origin"]))
+        area = _shape(site.get("region") or site["road_band"]).convex_hull
+        fc = json.loads((d / "osm.geojson").read_text())
+        n = osm.add_relation_water(fc, osm._poly_filter(area, frame), CACHE / "overpass")
+        tmp = d / "osm.geojson.tmp"
+        tmp.write_text(json.dumps(fc))
+        tmp.replace(d / "osm.geojson")
+        w = water.measure(d, CACHE)
+        if not w:
+            print(f"  {slug}: no ground to measure water on, left alone", flush=True)
+            continue
+        out = json.loads(man.read_text())
+        out["water"] = export._enu_water(frame, w, *site["frame"]["origin"])
+        tmp = man.with_name("manifest.json.tmp")
+        tmp.write_text(json.dumps(out, separators=(",", ":")))
+        tmp.replace(man)
+        if (out.get("vt") or {}).get("cells"):
+            cmd_vectors(argparse.Namespace(slug=slug, force=False))
+        banked = sum(1 for ln in w["lines"] if ln["pts"] and len(ln["pts"][0]) > 3)
+        print(f"  {slug}: {n} pieces of water from relations; {w['summary']['lines']} lines, {banked} of them from bank to bank, {w['summary']['areas']} areas", flush=True)
+
+
+def _waterways_staged(a: argparse.Namespace, slugs: list[str]) -> None:
+    """`waterways --stage DIR` measures from what the world has and writes to DIR/<slug>, touching nothing else;
+    `--install DIR` puts that into the world, keeping what was there in DIR/<slug>/was-<time>; `--restore DIR`
+    puts the last one kept back. Each changes the water and nothing else."""
+    import time
+
+    from . import export, water, write_atomic
+    from .geo import Frame as _Frame
+
+    top = Path(a.stage or a.install or a.restore).resolve()
+    for slug in slugs:
+        d, keep = DATA / "sites" / slug, top / slug
+        if a.stage:
+            keep.mkdir(parents=True, exist_ok=True)
+            site = json.loads((d / "site.json").read_text())
+            t0 = time.time()
+            w = water.measure(d, Path(a.cache) if a.cache else CACHE, keep)
+            if not w:
+                print(f"  {slug}: no ground to measure water on, left alone", flush=True)
+                continue
+            enu = export._enu_water(_Frame(site["frame"]["epsg"], tuple(site["frame"]["origin"])), w, *site["frame"]["origin"])
+            write_atomic(keep / "water.enu.json", json.dumps(enu, separators=(",", ":")))
+            beds = [ln["bed"] for ln in w["lines"] if ln.get("bed")]
+            print(f"  {slug}: {w['summary']['lines']} lines, {w['summary']['length_m'] / 1000:.0f} km, {len(beds)} with a measured channel ({', '.join(f'{beds.count(b)} {b}' for b in sorted(set(beds)))}), {time.time() - t0:.0f} s, {(keep / 'water.enu.json').stat().st_size / 1e6:.1f} MB", flush=True)
+            continue
+        if a.restore:
+            old = sorted(keep.glob("was-*"))
+            if not old:
+                print(f"  {slug}: nothing kept in {keep}", flush=True)
+                continue
+            src = old[-1]
+        else:
+            src = keep
+            if not (src / "water.enu.json").exists():
+                print(f"  {slug}: nothing staged in {keep}", flush=True)
+                continue
+        # what is there now is kept first, and only then written over
+        was = keep / f"was-{time.strftime('%Y%m%d-%H%M%S')}" if a.install else None
+        if was:
+            was.mkdir(parents=True)
+            if (d / "water.json").exists():
+                write_atomic(was / "water.json", (d / "water.json").read_bytes())
+            write_atomic(was / "water.enu.json", json.dumps(water.held(d / "web"), separators=(",", ":")))
+        water.put(d / "web", json.loads((src / "water.enu.json").read_text()))
+        if (src / "water.json").exists():
+            write_atomic(d / "water.json", (src / "water.json").read_bytes())
+        print(f"  {slug}: water of {src} is in" + (f"; what was there is in {was}" if was else ""), flush=True)
+
+
 def cmd_vectors(a: argparse.Namespace) -> None:
     """Split the heavy spatial arrays out of an already-exported manifest into per-1 km vector tiles.
 
@@ -265,10 +380,10 @@ def cmd_vectors(a: argparse.Namespace) -> None:
 
     It ALSO writes the coarse vector LODs (`vtiles.write_levels`) beside `vt/0` when the site carries
     a raster pyramid, exactly as a fresh `export_site` does — so a world baked before the LODs grew
-    gains its overview bundle here. `--force` re-tiles a site below the inline threshold, for the case
+    gains its overview bundle here, and one from before the ponds were in it gains those. `--force` re-tiles a site below the inline threshold, for the case
     where the coarse bundle is what is wanted.
     """
-    from . import export, vtiles
+    from . import export, powerdoc, vtiles
 
     if a.slug == "all":
         sites = sorted(d for d in (DATA / "sites").glob("*") if (d / "web" / "manifest.json").exists())
@@ -302,6 +417,12 @@ def cmd_vectors(a: argparse.Namespace) -> None:
         # a broader set (this bug once shipped `water`/`landuse`/`pois` into the tiles while leaving
         # them inline); dropping them here re-tiles to exactly `TILED_ACTIVE` and stops the duplicate.
         arrays = {k: v for k, v in arrays.items() if k in export.TILED_ACTIVE}
+        # a map from before the lines knew their towers learns them here, tiled or not
+        if arrays.get("power"):
+            arrays["power"] = powerdoc.hang(arrays["power"])
+            if out.get("power"):
+                out["power"] = {**out["power"], **arrays["power"]}
+                man.write_text(json.dumps(out, separators=(",", ":")))
         # The coarse LODs come off the FULL arrays (before the threshold), so a site small enough to
         # keep its arrays inline still gets an overview bundle if it has a pyramid to key to.
         pyr = (out.get("layers") or {}).get("pyramid") or {}
@@ -338,7 +459,7 @@ def cmd_plan(a: argparse.Namespace) -> None:
     properties of the whole network. Doing them once, in one small Job, is what lets every shard be
     a self-contained block with no shared mutable state.
     """
-    from . import network, shards
+    from . import naip, network, shards
     from .geo import Frame
 
     sites = json.loads(SITES.read_text())
@@ -358,6 +479,12 @@ def cmd_plan(a: argparse.Namespace) -> None:
         tc = network.write_tilesets(out, frame, R, tuple(V["bbox"]))
         print(f"  tileset {tc['tilesets']} tile-sets: {tc['owned']} owned segments, {tc['context']} in halos", flush=True)
         plan = shards.build_plan(slug, tuple(V["bbox"]), R["chains"], R["primary"], max_side_m=a.max_side, max_shards=a.max_shards)
+        # ONE SOURCE OF PHOTOGRAPHS FOR THE WHOLE WORLD. Alone, a block whose archive stumbled went on
+        # with the other source, whose mosaic is of other years: tiles of another colour in the middle
+        # of a world. Where the archive has a year for all of it, a block waits for it or fails.
+        policy = naip.year_policy(frame, tuple(V["bbox"]))
+        if naip.source_choice() == "auto" and policy is not None and policy.year is not None:
+            plan["naip_source"] = "pc"
         shards.write_plan(out, plan)
         counts = [len(plan["tiles"][str(i)]) for i in range(plan["n"])]
         chains = [0] * plan["n"]
@@ -374,12 +501,15 @@ def cmd_plan(a: argparse.Namespace) -> None:
 
 def cmd_shard(a: argparse.Namespace) -> None:
     """STEP 2 of a sharded bake: the area stages for ONE block, into `sites/<slug>/shards/<i>/`."""
-    from . import network
+    from . import network, shards
 
     sites = json.loads(SITES.read_text())
     wanted = [s for s in sites if s["slug"] == a.slug]
     if not wanted:
         sys.exit(f"no site {a.slug!r}")
+    source = (shards.read_plan(DATA / "sites" / a.slug) or {}).get("naip_source")
+    if source:
+        os.environ.setdefault("PIEDMONT_NAIP_SOURCE", source)
     skip = set(filter(None, a.skip.split(",")))
     network.fetch_shard(_resolve_route(wanted[0], a.half_width), a.index, a.half_width, a.lidar_half_width, skip, DATA, CACHE)
 
@@ -547,6 +677,8 @@ def cmd_export(a: argparse.Namespace) -> None:
     """
     from . import export, shards, surface, swap
 
+    if a.keep_water:
+        os.environ["PIEDMONT_KEEP_WATER"] = "1"
     staged = a.staged or a.promote
     touched = []
     for d in _sites(a.slug):
@@ -595,6 +727,38 @@ def _promote(name: str, live: Path, staged: Path, allow_missing: bool) -> bool:
     return True
 
 
+def cmd_compare(a: argparse.Namespace) -> None:
+    """What the live map holds and the staged one has not (compare.py)."""
+    from . import compare
+
+    lost = 0
+    for d in _sites(a.slug):
+        old, new = Path(a.old) if a.old else d / "web", Path(a.new) if a.new else d / "web.staging"
+        if not (old / "manifest.json").exists() or not (new / "manifest.json").exists():
+            print(f"{d.name}: nothing to compare")
+            continue
+        found = compare.compare(old, new)
+        print(compare.table(d.name, found, a.show), flush=True)
+        lost += sum(q["how"] != "fewer" for q in found)
+    if lost:
+        raise SystemExit(1)
+
+
+def cmd_wires(a: argparse.Namespace) -> None:
+    """Hang the power lines of exported maps on their towers anew (powerdoc.py), in place, and nothing else in them."""
+    from . import powerdoc
+
+    if a.web and a.slug == "all":
+        sys.exit("--web is one map: name it")
+    for d in _sites(a.slug):
+        web = Path(a.web) if a.web else d / "web"
+        if not (web / "manifest.json").exists():
+            print(f"{d.name}: no map")
+            continue
+        was, now = powerdoc.again(web, write=not a.dry_run)
+        print(f"{d.name}: {was} m on another line's wires -> {now} m{' (nothing written)' if a.dry_run else ''}", flush=True)
+
+
 def cmd_promote(a: argparse.Namespace) -> None:
     """Swap a staged export into place. The old tree is kept, so `rollback` is the same swap."""
     from . import export
@@ -609,6 +773,23 @@ def cmd_promote(a: argparse.Namespace) -> None:
     if n:
         print(export.write_index(DATA / "sites"))
     print(f"{n} site(s) promoted")
+
+
+def cmd_rebake(a: argparse.Namespace) -> None:
+    """Export, look over against the live map, and with --promote put live what passes (rebake.py)."""
+    from . import export, rebake
+
+    def make(d: Path, into: Path) -> None:
+        cmd_export(argparse.Namespace(slug=d.name, resurface=False, staged=True, promote=False, keep_water=not a.measure_water, out=None, allow_missing=False))
+
+    sites = [d for d in _sites(a.slug)]
+    if not sites:
+        sys.exit(f"no map {a.slug}")
+    held = rebake.run(sites, make, (lambda name, live, staged: _promote(name, live, staged, a.anyway)) if a.promote else None, a.anyway, a.check)
+    if a.promote and len(held) < len(sites):
+        print(export.write_index(DATA / "sites"))
+    if held:
+        sys.exit(f"not passed: {', '.join(held)}")
 
 
 def cmd_rollback(a: argparse.Namespace) -> None:
@@ -666,6 +847,134 @@ def cmd_areas(a: argparse.Namespace) -> None:
     areas.main(DATA / "sites", a.slug, overwrite=a.overwrite, dry_run=a.dry_run)
 
 
+def cmd_logos(a: argparse.Namespace) -> None:
+    """Put the brands' logos on the signs of maps already baked: writes web/logos.* and nothing else."""
+    from . import logos
+
+    dirs = sorted(d for d in (DATA / "sites").glob("*") if (d / "web" / "manifest.json").exists()) if a.slug == "all" else [DATA / "sites" / a.slug]
+    scope = a.scope or logos.scope_default()
+    order = [x.strip() for x in a.sources.split(",")] if a.sources else None
+    if order and not set(order) <= {"commons", "website", "logo.dev"}:
+        sys.exit("--sources takes commons, website and logo.dev, separated by commas")
+    cl = logos.client(CACHE, a.max, order, a.sites_max)
+    if a.dry_run:
+        logos.dry_run(dirs, cl, scope)
+        return
+    if a.out and len(dirs) != 1:
+        sys.exit("--out takes one site")
+    for d in dirs:
+        print(d.name, flush=True)
+        web = Path(a.out) if a.out else d / "web"
+        web.mkdir(parents=True, exist_ok=True)
+        logos.bake(d, web, cl, scope, a.only)
+
+
+def cmd_outer(a: argparse.Namespace) -> None:
+    """The ground past the edge of maps already baked (outer.py); a bake makes it too."""
+    from . import outer
+
+    cache = Path(a.cache) if a.cache else CACHE
+    for d in _sites(a.slug):
+        web = d / "web"
+        if not (web / "manifest.json").exists():
+            continue
+        print(f"{d.name}", flush=True)
+        if a.install:
+            print(f"  outer   installed; what was there before is in {outer.install(Path(a.install) / d.name, web)}", flush=True)
+            continue
+        if a.remove:
+            outer.record(web, None)
+            shutil.rmtree(web / "outer", ignore_errors=True)
+            continue
+        out = Path(a.out) / d.name if a.out else web
+        reach = a.reach * 1000 if a.reach is not None else outer.reach_from_env()
+        block = outer.bake(d, web, json.loads((web / "manifest.json").read_text()), cache, reach, out)
+        if a.out and block:
+            (out / "outer.json").write_text(json.dumps(block, indent=1))
+        elif not a.out:
+            outer.record(web, block)
+
+
+def cmd_nightsky(a: argparse.Namespace) -> None:
+    """City light and haze over maps already baked: writes web/nightsky.json and nothing else."""
+    from . import nightsky
+
+    for d in sorted((DATA / "sites").glob("*")) if a.slug == "all" else [DATA / "sites" / a.slug]:
+        if (d / "web" / "manifest.json").exists():
+            print(d.name, flush=True)
+            nightsky.bake(d / "web", CACHE)
+
+
+def cmd_refresh(a: argparse.Namespace) -> None:
+    """The measured layers (measured.py) for maps already baked: small files in web/, and nothing else is touched."""
+    from . import measured
+
+    maps = sorted((DATA / "sites").glob("*")) if a.slug == "all" else [DATA / "sites" / a.slug]
+    maps = [d for d in maps if (d / "web" / "manifest.json").exists()]
+    if not maps:
+        raise SystemExit(f"no baked map {a.slug}")
+    missed = []
+    for d in maps:
+        print(d.name, flush=True)
+        missed += [f"{d.name}: {m}" for m in measured.add(d / "web", CACHE)]
+    if missed:
+        raise SystemExit("could not get " + ", ".join(missed))
+
+
+def cmd_levels(a: argparse.Namespace) -> None:
+    """What is wrong with the levels of maps already baked: crossings, grades, joints, railings, tunnels. With --solve, of a copy with its levels put right."""
+    from . import levelfit, levels
+
+    maps = sorted((DATA / "sites").glob("*")) if a.slug == "all" else [DATA / "sites" / a.slug]
+    maps = [d for d in maps if (d / "web" / "manifest.json").exists()]
+    if not maps:
+        raise SystemExit(f"no baked map {a.slug}")
+    rows = {}
+    for d in maps:
+        web = levelfit.onto_copy(d, Path(a.solve) / d.name) if a.solve else None
+        rows[d.name] = levels.audit(d, Path(a.out) if a.out else None, web)
+        if len(maps) == 1:
+            for kind, found in rows[d.name]["found"].items():
+                for q in found[: a.show]:
+                    print(f"  {kind:9} {q['size']:7.2f}  at {q['at'][0]:.0f}, {q['at'][1]:.0f}  {' x '.join(q['of'])}")
+        else:
+            print(f"  {d.name}", flush=True)
+    print(levels.table(rows), flush=True)
+
+
+def cmd_bridges(a: argparse.Namespace) -> None:
+    """What every bridge stands over, for maps already baked: writes web/bridges.json (or --out DIR/<slug>/) and nothing else."""
+    from . import bridgedoc
+
+    maps = sorted((DATA / "sites").glob("*")) if a.slug == "all" else [DATA / "sites" / a.slug]
+    maps = [d for d in maps if (d / "web" / "manifest.json").exists()]
+    if not maps:
+        raise SystemExit(f"no baked map {a.slug}")
+    for d in maps:
+        print(d.name, flush=True)
+        bridgedoc.bake(d, out=Path(a.out) / d.name / "web" if a.out else None)
+
+
+def cmd_routes(a: argparse.Namespace) -> None:
+    """All roads as one graph to find a way over, for maps already baked: writes web/roadgraph.bin (or --out DIR/<slug>/web/) and nothing else."""
+    from . import roadgraph
+
+    maps = sorted((DATA / "sites").glob("*")) if a.slug == "all" else [DATA / "sites" / a.slug]
+    maps = [d for d in maps if (d / "web" / "manifest.json").exists()]
+    if not maps:
+        raise SystemExit(f"no baked map {a.slug}")
+    failed = []
+    for d in maps:
+        print(d.name, flush=True)
+        try:
+            roadgraph.bake(d, out=Path(a.out) / d.name / "web" if a.out else None)
+        except Exception as exc:
+            failed.append(d.name)
+            print(f"  routes  FAILED: {exc.__class__.__name__}: {exc}", flush=True)
+    if failed:
+        raise SystemExit(f"no road graph for {', '.join(failed)}")
+
+
 def cmd_publish(a: argparse.Namespace) -> None:
     from . import publish
 
@@ -690,6 +999,16 @@ def main() -> None:
     ctx = sub.add_parser("context", help="write the compact context.json the viewer reads, from an existing osm.geojson")
     ctx.add_argument("slug", nargs="?", default="all")
     ctx.set_defaults(fn=cmd_context)
+    fp = sub.add_parser("footprints", help="add the buildings OSM maps as relations (courtyards) to an existing site")
+    fp.add_argument("slug")
+    fp.set_defaults(fn=cmd_footprints)
+    ww = sub.add_parser("waterways", help="fetch the river banks again and measure the water of an exported world anew, in place")
+    ww.add_argument("slug", nargs="?", default="all")
+    ww.add_argument("--stage", metavar="DIR", help="measure with what the world has and write to DIR/<slug> only")
+    ww.add_argument("--install", metavar="DIR", help="put what was staged in DIR into the world; what was there is kept beside it")
+    ww.add_argument("--restore", metavar="DIR", help="put back what the last --install from DIR replaced")
+    ww.add_argument("--cache", metavar="DIR", help="with --stage: where the geology answers are kept, not the shared cache")
+    ww.set_defaults(fn=cmd_waterways)
     vec = sub.add_parser("vectors", help="split the heavy spatial arrays out of an exported manifest into per-1 km vector tiles")
     vec.add_argument("slug", nargs="?", default="all")
     vec.add_argument("--force", action="store_true", help="re-tile even a site below the inline threshold")
@@ -699,13 +1018,32 @@ def main() -> None:
     ex.add_argument("--resurface", action="store_true", help="re-measure surface.json even if present")
     ex.add_argument("--staged", action="store_true", help="build into web.staging and leave the served tree alone")
     ex.add_argument("--promote", action="store_true", help="build staged, then swap it live (implies --staged)")
+    ex.add_argument("--keep-water", action="store_true", help="take the water from the site's water.json as it is, and do not measure it again")
     ex.add_argument("--out", help="write this ONE site's layers to an explicit directory instead of web/")
     ex.add_argument("--allow-missing", action="store_true", help="promote even if the staged tree drops files the live one has")
     ex.set_defaults(fn=cmd_export)
+    cp = sub.add_parser("compare", help="name what the live map holds and its staged bake has not: layers, fields, files, ponds, roads; exit status 1 if something is lost")
+    cp.add_argument("slug", nargs="?", default="all")
+    cp.add_argument("--old", metavar="DIR", help="the web/ to go by, instead of the site's own")
+    cp.add_argument("--new", metavar="DIR", help="the web/ to look at, instead of the site's web.staging")
+    cp.add_argument("--show", type=int, default=5, help="how many of what is gone to name")
+    cp.set_defaults(fn=cmd_compare)
+    wi = sub.add_parser("wires", help="hang the power lines of an exported map on their towers anew, in place, without a full export")
+    wi.add_argument("slug", nargs="?", default="all")
+    wi.add_argument("--web", metavar="DIR", help="the web/ to change, instead of the site's own")
+    wi.add_argument("--dry-run", action="store_true", help="only say how many metres hang on another line's wires, before and after")
+    wi.set_defaults(fn=cmd_wires)
     pr = sub.add_parser("promote", help="swap a staged export live (atomic where the filesystem allows)")
     pr.add_argument("slug", nargs="?", default="all")
     pr.add_argument("--allow-missing", action="store_true")
     pr.set_defaults(fn=cmd_promote)
+    rk = sub.add_parser("rebake", help="make baked maps anew with today's rules: export staged, wires, compare with the live map, levels audit; --promote puts live what passes")
+    rk.add_argument("slug", help="one map, or all")
+    rk.add_argument("--promote", action="store_true", help="put it live if nothing is lost and its levels are no worse; the one before is kept, for rollback")
+    rk.add_argument("--check", action="store_true", help="do not export: look over the web.staging that is there")
+    rk.add_argument("--anyway", action="store_true", help="let it pass although something is lost or worse")
+    rk.add_argument("--measure-water", action="store_true", help="measure the water again too, instead of keeping the map's water.json")
+    rk.set_defaults(fn=cmd_rebake)
     rb = sub.add_parser("rollback", help="put the previous tree back — the promote swap, run again")
     rb.add_argument("slug", nargs="?", default="all")
     rb.set_defaults(fn=cmd_rollback)
@@ -718,6 +1056,44 @@ def main() -> None:
     ar.add_argument("--overwrite", action="store_true", help="replace the file instead of appending missing ids")
     ar.add_argument("--dry-run", action="store_true")
     ar.set_defaults(fn=cmd_areas)
+    lg = sub.add_parser("logos", help="fetch the known brands' logos and write web/logos.* (Commons, the brand's website, logo.dev with LOGO_DEV_SECRET_KEY)")
+    lg.add_argument("slug", nargs="?", default="all")
+    lg.add_argument("--dry-run", action="store_true", help="count the brands and the credits; asks logo.dev nothing")
+    lg.add_argument("--max", type=int, help="most logo.dev requests this run (default $PIEDMONT_LOGO_MAX_REQUESTS or 100; 0: spend nothing)")
+    lg.add_argument("--sources", help="who is asked, in order: commons,website,logo.dev (default $PIEDMONT_LOGO_SOURCES, or all three)")
+    lg.add_argument("--sites-max", type=int, help="most brands to look for on Commons and their websites (default $PIEDMONT_LOGO_SITES_MAX or 600; 0: cache only)")
+    lg.add_argument("--scope", choices=("brands", "all"), help="chains only (default), or also shops known by their own website")
+    lg.add_argument("--only", help="ask for this one domain and no other")
+    lg.add_argument("--out", help="write one site's files to this directory instead of its web/")
+    lg.set_defaults(fn=cmd_logos)
+    ou = sub.add_parser("outer", help="make the coarse ground past a map's edge, out to the haze: elevation and imagery, no OSM (web/outer)")
+    ou.add_argument("slug", nargs="?", default="all")
+    ou.add_argument("--reach", type=float, help="kilometres past the edge (default $PIEDMONT_OUTER_KM or 400; 0: none)")
+    ou.add_argument("--out", help="write <DIR>/<slug>/ and leave the site alone")
+    ou.add_argument("--install", metavar="DIR", help="put what --out wrote there into the site's web/, keeping the old manifest and tiles beside it")
+    ou.add_argument("--remove", action="store_true", help="take the outer world out of the site again")
+    ou.add_argument("--cache", help="keep what is fetched here instead of in the data directory's cache/")
+    ou.set_defaults(fn=cmd_outer)
+    ns = sub.add_parser("nightsky", help="measure the city light and the haze over a map and write web/nightsky.json (NASA, no key)")
+    ns.add_argument("slug", nargs="?", default="all")
+    ns.set_defaults(fn=cmd_nightsky)
+    rf = sub.add_parser("refresh", help="add the measured layers (night sky, the year of grass and trees, climate, airfields) to maps already baked, without baking again")
+    rf.add_argument("slug", nargs="?", default="all")
+    rf.set_defaults(fn=cmd_refresh)
+    bg = sub.add_parser("bridges", help="list what every bridge of a baked map stands over (web/bridges.json), without baking again")
+    bg.add_argument("slug", nargs="?", default="all")
+    bg.add_argument("--out", help="write to DIR/<slug>/web/ instead of the map's own web/")
+    bg.set_defaults(fn=cmd_bridges)
+    rg = sub.add_parser("routes", help="write all roads of a baked map as one graph to find a way over (web/roadgraph.bin), without baking again")
+    rg.add_argument("slug", nargs="?", default="all")
+    rg.add_argument("--out", help="write to DIR/<slug>/web/ instead of the map's own web/")
+    rg.set_defaults(fn=cmd_routes)
+    lv = sub.add_parser("levels", help="list what is wrong with the levels of a baked map: crossings without room, wrong order, steep grades, steps at joints, railings between decks, buried roads, tunnels; reads only")
+    lv.add_argument("slug", nargs="?", default="all")
+    lv.add_argument("--out", help="write everything found to DIR/<slug>.json")
+    lv.add_argument("--show", type=int, default=8, help="how many of each kind to print for one map")
+    lv.add_argument("--solve", metavar="DIR", help="put the levels right first, on a copy in DIR/<slug>/, and go over that")
+    lv.set_defaults(fn=cmd_levels)
     pub = sub.add_parser("publish", help="sync data/sites to an S3-compatible bucket (R2); env PIEDMONT_S3_* / AWS_*")
     pub.add_argument("slug", nargs="?", default="all")
     pub.add_argument("--prefix", default=os.environ.get("PIEDMONT_S3_PREFIX", "piedmont"))

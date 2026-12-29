@@ -1,0 +1,30 @@
+{
+  "vehicle": 1,
+  "id": "bird",
+  "name": "Hawk",
+  "note": "beats up, glides down, and lands where it likes",
+  "class": "animal",
+  "order": 180,
+  "icon": "m-bird",
+  "mass": 1.2,
+  "size": { "length": 0.24, "width": 0.24, "height": 0.34 },
+  "body": { "radius": 0.12, "height": 0.34, "step": 0.12 },
+  "enter": null,
+  "camera": { "back": 2.1, "up": 0.5, "look": 0.25, "eye": [0.22, 0.32] },
+  "movement": {
+    "model": "flap",
+    "thrustN": 32,
+    "rate": { "pitch": 3, "roll": 3.4, "yaw": 1.6 },
+    "drag": 0.013,
+    "lift": 1.05,
+    "stallMs": 5,
+    "damping": 3,
+    "clearance": 0.05,
+    "bank": 0.95,
+    "climb": 0.8,
+    "rise": 4,
+    "height": 12,
+    "legs": { "walk": 0.35, "run": 1.1, "accel": 6, "turn": 5, "jump": 3.2, "stride": [0.16, 0.3] }
+  },
+  "model": { "figure": "bird" }
+}

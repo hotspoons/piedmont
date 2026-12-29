@@ -1,7 +1,7 @@
 // game/traffic/contact.ts: a hit is graded by the Δv it gives THIS car; a shunt holds, then
 // recovers where it came to rest (PLAN-CITY-SWARM W12).
 import { describe, expect, it } from 'vitest'
-import { classifyImpact, laneVelocity, nearestOnChain, shuntHoldS, shuntPhase } from '../src/game/traffic/contact'
+import { fromBody, classifyImpact, laneVelocity, nearestOnChain, shuntHoldS, shuntPhase } from '../src/game/traffic/contact'
 
 const K = { shuntMs: 1, wreckMs: 9, holdS: 5 }
 
@@ -61,5 +61,16 @@ describe('nearestOnChain', () => {
     expect(nearestOnChain(chain, -20, 0).s).toBe(0)
     expect(nearestOnChain(chain, 100, 150).s).toBeCloseTo(200)
     expect(nearestOnChain([[0, 0]], 5, 5).d2).toBe(Infinity)
+  })
+})
+
+describe('how far a blast is from a car', () => {
+  const car = { x: 10, y: 1, z: 5, yaw: Math.PI / 2, halfL: 2.3, halfW: 0.95, height: 1.4 }
+  it('is nothing anywhere on its body, bumper or door', () => {
+    // turned a quarter, its nose is toward -z
+    for (const [x, z] of [[10, 2.7], [10, 7.3], [10.95, 5], [9.05, 5]]) expect(fromBody({ x, y: 1.7, z }, car)).toBeCloseTo(0)
+    expect(fromBody({ x: 10, y: 2.4, z: 5 }, car)).toBeCloseTo(0)
+    expect(fromBody({ x: 10, y: 1.7, z: -0.3 }, car)).toBeCloseTo(3)
+    expect(fromBody({ x: 12.95, y: 1.7, z: 5 }, car)).toBeCloseTo(2)
   })
 })

@@ -2,7 +2,7 @@
 
 A **world** is a piece of the real world baked into something the game can draw and drive: terrain,
 roads with their lanes and junctions, bridges, trees, buildings, water and imagery. You create one
-in the world editor's **World** mode, which has three steps along its tab strip: **Explore**,
+on the world editor's **World** screen, which has three steps along its top: **Explore**,
 **Define** and **Bake**. A tick on a step means it is done for the selected world; you can move
 between the steps freely.
 
@@ -14,93 +14,116 @@ The map shows more detail as you zoom in: country outlines and major cities at t
 zoom 6, motorways from zoom 7, and every drivable street (the roads a bake will use) from zoom 11.
 The side panel says what is loaded, and why the map is empty when it is.
 
-- **Search** (the box in the top bar, or press `/`): a place name, or a coordinate as `lat, lon`.
+- **Find a place** (the box on the map, or press `/`): a place name, or a position as `lat, lon`.
   A result is framed at its own size: a country fills the screen, a street is close up.
-- **New world here** (or press `N`) starts a new world and switches to Define.
-- **Overpass status** says which OpenStreetMap server answered, and whether the editor fell back to
-  a public mirror.
-- **OSM data** (also under Settings → Services) opens the OSM data dialog: each instance's coverage,
-  which instance each world reads from, and adding data to an instance — a named region, or a shape
-  you **draw and build** (see [Where the OpenStreetMap data comes from](#where-the-openstreetmap-data-comes-from)).
+- **New world here** (or press `N`) starts a new world and goes to Define.
+- **Details** has what is on screen, where the last roads came from, and three buttons. **Reload the
+  map** asks for this view again. **Check the servers** says which map (Overpass) server is answering
+  and whether a public one is standing in for yours. **Map data…** (also under Settings → Services)
+  shows each server's coverage, which one each world reads from, and adds data to one: a named
+  region, or a shape you **draw and build** (see
+  [Where the OpenStreetMap data comes from](#where-the-openstreetmap-data-comes-from)).
 
-The world picker on the left of the top bar lists every world on this install, baked or not. The
-globe button beside it opens the selected world in the game.
+If the map servers do not answer, the panel says so, with **Try again** and what each one said.
+
+Press the world's name in the bar to see every world on this install, baked or not, and to choose
+one. **Drive** beside it opens the chosen world in the game.
 
 ## 2. Define: draw it and choose its roads
 
-**Selection.** Choose **Square** and drag a box, or **Polygon** and click points around the area
-(click the first point again to close it; drag a point to move it, click an edge to add one,
-Backspace removes the selected point). **Use the current view** takes whatever is on screen.
+**Area.** Choose what to build:
 
-**Route** is the third mode, for following several long roads across a region rather than baking a
-box. Click a road to select just it; **Ctrl/Cmd-click** adds or removes one, so you can pick as many
-as you like (I‑70 *and* US‑15, say). Each picked route shows a green **start** marker and an orange
-**end** marker; press **start** or **end** on a row in **Roads** and then click the road to move that
-marker, and the bake keeps only the stretch between them. With no Square/Polygon area drawn, a
-route is bounded to whatever is on screen when you save — draw the region first if you want a
-larger one.
+- **An area** is everything inside a shape. With **Box**, drag on the map, then drag a side or a
+  corner to change it. With **Free shape**, click points around the area and click the first one
+  again to close it (or press Enter); drag a point to move it, click an edge to add one, Backspace
+  removes the selected point. **Use what the map shows** takes the whole view, and a **Size** slider
+  then sets one side of the square (300 m to 24 km).
+- **Along a road** follows one or more long roads across a region instead. Click a road to choose
+  it; hold **Ctrl/Cmd** and click to add or remove others, so you can take as many as you like
+  (I‑70 *and* US‑15, say). Each has a green **start** marker and an orange **end** marker on the map:
+  press **Set start** or **Set end** on its row under **Roads**, then click the road there, and the
+  bake keeps only the stretch between them. With no box or shape drawn, it is limited to what the map
+  shows when you save, so draw one first if you want more.
 
-**Name.** Type a name; the slug (the world's id in files and URLs) is derived from it and fixed once
-the world is saved. A description is optional.
+Under it are the size, the ground covered and how much road is inside. There is no size ceiling: a
+world too big for one bake is split up automatically (see **Bake** below).
 
-**Extent.** For a square, the **half-width** slider sets half the side of the square the bake takes
-(150 m to 12 km). A drawn polygon is baked as that shape, and ground outside it is not fetched.
-There is no size ceiling: a world too big for one bake is sharded automatically (see **Bake**
-below), and the editor states the area and the grid it will become.
-
-**Contents** reports how many road ways and kilometres of road the bake will take.
+**Name.** Type a name. The line under it shows the short form used in files and links, which is fixed
+once the world is saved. A description is optional.
 
 **Roads.**
 
 - **Every street**: every drivable road in the area.
-- **Named roads**: click roads on the map to add them (shift-click toggles). Only those are baked.
-  In **Route** selection this is the multi-road picker: click selects one, Ctrl/Cmd-click adds or
-  removes one, and each picked road gets a **start** and an **end** so you can bake only part of it.
-- **Spine**: the main road of the world. It is the road the game measures most carefully and the
-  default place you start. A route world's spine is one of its roads.
+- **Only some**: click roads on the map to add them, and hold Shift to take one off again. Only those
+  are baked.
+- **Main road**: the one the game measures most carefully, and where a drive starts unless you set a
+  start point. If the map servers could not list the roads, you can type its name.
 
-**Look.** The defaults the world opens with: **style** (Realistic or Fantasy), **season**,
-**terrain relief** (an exaggeration factor, 1 = as measured) and, optionally, a fixed **water
-level**. A player can still change season and style, and a link can override them with `?season=`
-and `?style=`.
+**How it opens.** What a player sees first: **Style** (Realistic or Fantasy), **Season**, **Hill
+height** (1 is as measured) and, optionally, a fixed **Water height**. A player can still change
+season and style, and a link can override them with `?season=` and `?style=`.
 
-**Surfaces** (collapsed) lets you pick a texture from the library for a road or ground role. Leave
-a role on its default unless this world needs something else.
+**Upkeep** is how well the place is kept: *Idyllic* (every lawn mown, every wall clean), *Lived-in*, *Worn* or
+*Neglected*. You set the level; the map does the rest. Yards differ from lot to lot, industry and shops are rougher
+than homes, and the edge of a busy road is rougher than a side street. A player can choose another, and
+`?upkeep=worn` in a link does too. An agent or a hand-written definition can give `look.upkeep` a number from 0 to 1,
+or amounts of its own: `{ "label": "Dry town", "like": "worn", "amounts": { "litter": 0, "rust": 0.8 } }`. The
+effects are `lawn`, `mowing`, `weeds`, `joints`, `grit`, `litter`, `stains`, `walls`, `paint`, `roofs`, `rust`,
+`things`, `glass`, `cars` and `spread` (how far one lot differs from the next).
 
-Press **Create world** (or **Save changes**). A baked world also gets a **Delete** button here,
-which removes the world and its bake.
+**Flights** is the air traffic over the place: off, simulated from the real airports round it, or live, the aircraft that
+are there now. Not set means simulated. A player can choose another.
 
-**Import a baked world…** (on a new world) takes a `.zip` downloaded from another install and adds
+**Getting about** (collapsed) lists every way of moving through a world, from the car to the UFO, with
+a switch for each. What you turn off is left out when a player presses Tab. Everything is on to begin
+with, and the car is always left if you turn everything off.
+
+**Ground and road textures** lets you pick a texture from the library for a road or ground role. Leave
+them alone unless this world needs something else.
+
+Press **Create world** (or **Save changes**). What is missing is marked on the form. **Start over**
+and **Undo changes** ask first. A saved world, baked or not, can be removed under **Delete this
+world**; that takes its bake and everything placed in it as well, and cannot be undone.
+
+**Bring in a baked world** (on a new world) takes a `.zip` downloaded from another install and adds
 it without baking.
 
 ## 3. Bake
 
-Select the world and open **Bake**. The panel shows where bakes run (`docker`, Kubernetes Jobs, or a
-`local` process), the world's definition, and when it was last baked.
+Choose the world and open **Bake**. The card at the top says whether it is baked and when, and has the
+next thing to do.
 
-Press **Bake** (or **Re-bake**). The run opens in a log window that follows it live; you can close
-the window and come back, or cancel the run. **Runs** at the bottom of the panel lists past runs.
-When a bake finishes, **Open in the viewer** plays the world and **Open in the editor** opens it in
-the place editor.
+Press **Bake this world** (or **Bake again**). The log opens and follows it live. You can close it, or
+the whole page, and come back: the bake runs on the server, and the card shows that it is running with
+**Watch the log** and **Stop**. If the last one failed, the card says so and **See why** opens its log.
+**Recent runs** at the bottom of the panel lists past ones. When a bake is done, **Drive it** opens the
+game and **Edit what is in it** opens the Place screen. **Update climate and sky** measures the seasons
+and the night sky again without a bake. **Update far ground** makes the terrain and satellite pictures past
+the edge again, also without a bake.
+
+**Far ground**, under **Details**, is how far coarse terrain goes on past the edge of the area: what you see
+from an aircraft. It has no roads or buildings. *To the horizon* takes about 110 MB; choose less, or *None*, to
+save space.
 
 **How long:** from a few minutes for a world a kilometre or two across, to hours for a metropolitan
-area. Everything downloaded is cached on the volume, so a re-bake is much faster.
+area. Everything downloaded is cached on the volume, so a second bake is much faster.
 
-**Large worlds are sharded.** A world more than 10 km across (half-width over 5 km) is baked in
+**Large worlds are split up.** A world more than 10 km across  is baked in
 pieces: a plan step, then blocks of up to 10 km a side baked in parallel (up to 36 of them), then a
 finalize step that joins them. This happens automatically when bakes run as containers or
-Kubernetes Jobs. The **Bake** panel shows what the selected world will become and lets you cap it:
-**One Job** bakes it whole, or pick a block count for fewer, larger blocks (more memory each) or
+Kubernetes Jobs. **Details** shows what the chosen world will become and **Split into** lets you cap it:
+**One piece** bakes it whole, or pick a number for fewer, larger blocks (more memory each) or
 more, smaller ones (wider spread). With the `local` runner, keep worlds small. The thresholds come
 from the environment (`PIEDMONT_EDITOR_SHARD_ABOVE_M`, `PIEDMONT_EDITOR_SHARD_SIDE_M`,
 `PIEDMONT_EDITOR_MAX_SHARDS`).
 
-**Download** saves the baked world as a `.zip` (*viewer files only* leaves out the source rasters
-and is much smaller) to import on another install.
+**Download** saves the baked world as a `.zip` (*Only what the game needs* leaves out the
+source terrain and imagery and is much smaller) to import on another install.
 
-**Publish** appears when a bucket is configured (`PIEDMONT_EDITOR_S3_*`). It mirrors baked worlds
-to that S3-compatible bucket; **Dry run** lists what would be uploaded. This is separate from
-publishing a playable game to Cloudflare, which is the Deploy mode ([guide](cloudflare.md)).
+**Upload to storage** copies a baked world to an S3-compatible bucket, when one is set up
+(`PIEDMONT_EDITOR_S3_*`). It asks first and names the bucket; **List what would go** uploads nothing.
+This is separate from publishing a playable game to Cloudflare, which is the Deploy screen
+([guide](cloudflare.md)).
 
 ## What a bake downloads
 
@@ -123,13 +146,14 @@ and 10 m imagery are coarser. The elevation model is a surface model, so in wood
 sit on the tree tops.
 
 Licences: USGS, NAIP and LANDFIRE data are public domain; OpenStreetMap is ODbL and Macrostrat and
-the Meta/WRI canopy model are CC-BY, so attribution is required. The game shows a small attribution
-for the sources a world was built from.
+the Meta/WRI canopy model are CC-BY, so attribution is required. A small card in the
+bottom right corner of the game names what the licences ask to have named; **Hide** folds it to one line, and
+**All sources** lists everything a world was built from, with the licences.
 
 ## Where the OpenStreetMap data comes from
 
 Bakes ask your own Overpass instances first, routed by which regions each one holds, and fall back
-to the public Overpass mirrors for anywhere none of them covers. **World → Explore → OSM data** (also
+to the public Overpass mirrors for anywhere none of them covers. **World → Explore → Details → Map data…** (also
 under Settings → Services) shows each instance's coverage on a map, which instance each world reads
 from, and adds data to an instance. There are two ways to add data; both run as a job like a bake,
 with a log, and are listed together while they run:
@@ -146,22 +170,34 @@ Overpass again instead of using the cache.
 
 ## Over the API
 
-Everything above is also an HTTP API on the world editor (and MCP tools, see [mcp.md](mcp.md)):
+Everything above is also an HTTP API on the world editor (and MCP tools, see [mcp.md](mcp.md)). A script signs in
+with the MCP token:
 
 ```bash
+AUTH="Authorization: Bearer $TOKEN"     # from Settings, Agent
+
 # define a world from a bundle
-curl -X POST -H 'content-type: application/json' localhost:8780/api/worlds/import \
+curl -X POST -H "$AUTH" -H 'content-type: application/json' localhost:8780/api/worlds/import \
   -d '{"kind":"piedmont-worlds","worlds":[{"slug":"my-world","lat":39.02,"lon":-76.68,"radius_m":900}]}'
 
 # bake it; the reply carries the run id
-curl -X POST -H 'content-type: application/json' localhost:8780/api/runs/bake -d '{"slug":"my-world"}'
+curl -X POST -H "$AUTH" -H 'content-type: application/json' localhost:8780/api/runs/bake -d '{"slug":"my-world"}'
 
 # follow it
-curl localhost:8780/api/runs/<run-id>
-curl 'localhost:8780/api/runs/<run-id>/log?offset=0'
+curl -H "$AUTH" localhost:8780/api/runs/<run-id>
+curl -H "$AUTH" 'localhost:8780/api/runs/<run-id>/log?offset=0'
 ```
 
 The bake request also takes `"sharded": true|false` to force or skip sharding, and
-`"refreshOsm": true`.
+`"refreshOsm": true`. `"outerKm"` is how far the ground goes on past the edge (0 to 400, normally 400), and
+`"only": "outer"` makes just that far ground for a world that is already baked.
 
 Next: [play it](playing.md), or [dress it and make a level](editor.md).
+
+## Logos on shop signs
+
+A chain's shops wear the chain's own logo when the map says whose they are. A bake looks for it on Wikimedia
+Commons, then on the brand's own website, then at logo.dev if you have given it a key; without a logo the sign is lettered.
+**Shop signs** in the Bake tab lists the logos of a baked world and where each came from. There you can switch one off or
+put your own picture in its place, for every world, and **Update shop logos** redraws the signs without a bake.
+The logos stay their owners' trademarks; the game's credits say where they came from.

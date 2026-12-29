@@ -9,7 +9,7 @@
 // perfectly ordinary empty tile), and the painter has to have stroked some of them in view.
 //
 //   PORT=5186 node probes/coastline.mjs
-//   BASE=https://piedmont.richard-siomporas.basedweights.com node probes/coastline.mjs
+//   BASE=https://<editor> node probes/coastline.mjs
 import { chromium } from 'playwright'
 
 const PORT = process.env.PORT ?? '5185'

@@ -14,6 +14,7 @@
 // MCP tools read and write it as a document. Positions are never in here: they are the bake's
 // (`manifest.signals`, `manifest.power`) or the course's, so a variant never moves a sign.
 
+import { readWorldFile } from '../../assets/surfacesdoc'
 import * as THREE from 'three'
 import type { Manifest } from '../../world/site'
 import type { Site } from '../../world/scene'
@@ -92,11 +93,11 @@ export const FIXTURES: FixtureClass[] = [
    * the place of the built-in launcher, gun or missile. A bullet is a shader and has no class.
    */
   {
-    id: 'missile-launcher', label: 'Missile launcher', note: 'on the roof of the player’s car; fires with RB / M',
+    id: 'missile-launcher', label: 'Missile launcher', note: 'on the roof of the player’s car; fires with RB / Left Ctrl',
     builtin: 'a twin-tube launcher on a rail', settings: [], batches: [], places: null, fitHeight: 0.4,
   },
   {
-    id: 'machine-gun', label: 'Machine gun', note: 'one on each bonnet corner; hold LB / G',
+    id: 'machine-gun', label: 'Machine gun', note: 'one on each bonnet corner; hold LB / Space',
     builtin: 'a receiver, a barrel and an ammunition can', settings: [], batches: [], places: null, fitHeight: 0.25,
   },
   {
@@ -173,6 +174,12 @@ export async function loadFixtures(slug: string, base = ''): Promise<FixtureDoc>
   } catch {
     return { version: 1, choices: {} }
   }
+}
+
+/** The same for the screen that writes it back: a file that cannot be read is an error, and not a world without choices. */
+export async function readFixtures(slug: string, base = ''): Promise<FixtureDoc> {
+  const doc = await readWorldFile<FixtureDoc>(`${base}/sites/${slug}/fixtures.json`)
+  return { version: 1, choices: doc?.choices ?? {} }
 }
 
 export async function saveFixtures(slug: string, doc: FixtureDoc): Promise<void> {

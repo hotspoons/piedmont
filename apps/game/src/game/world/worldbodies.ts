@@ -32,6 +32,7 @@ import * as THREE from 'three'
 import { estimateMass, type Material } from '@apex/engine/physics/massprops'
 import type { Manifest } from '../../world/site'
 import type { Site } from '../../world/scene'
+import { footprintBoxes, footprintKey } from './footprintboxes'
 
 /** One thing that can be hit, in world metres. */
 export interface PropRecord {
@@ -57,6 +58,11 @@ export interface PropRecord {
   /** which InstancedMesh and which slot, so a broken one can be taken out of the buffer */
   mesh?: THREE.InstancedMesh
   instance?: number
+  /** not solid here now: a parked car that has become a body of its own (game/traffic/loosecars.ts) */
+  off?: boolean
+  /** a building's box: which building (footprintboxes.ts `footprintKey`), and the manifest's own entry for it */
+  of?: string
+  from?: object
 }
 
 /**
@@ -92,6 +98,13 @@ const CLASSES: { prefix: string; material: Material; solidity: number; breakMul:
   { prefix: 'furniture:stop', material: 'steel', solidity: 0.0094, breakMul: 40 },
   // a signal mast is a serious piece of steel on a concrete base; it goes, but it takes a lot
   { prefix: 'furniture:signal', material: 'steel', solidity: 0.02, breakMul: 160 },
+  // a creosoted trunk set two metres in the ground: about 500 kg in a 2.4 x 10.6 x 0.5 m envelope
+  { prefix: 'furniture:utility', material: 'timber', solidity: 0.06, breakMul: 0 },
+  { prefix: 'furniture:letterbox', material: 'timber', solidity: 0.15, breakMul: 60 },
+  // a tonne and a half in a 4.7 x 1.8 x 1.5 m envelope
+  { prefix: 'furniture:car', material: 'steel', solidity: 0.015, breakMul: 0 },
+  // bolted to a concrete drum: the car park's poles stop a car
+  { prefix: 'furniture:lamp:lot', material: 'steel', solidity: 0.02, breakMul: 0 },
   { prefix: 'furniture', material: 'steel', solidity: 0.02, breakMul: 60 },
   /*
    * A `power:tower` is a pole with a crossarm, so its envelope is a big empty box around a thin
@@ -126,21 +139,55 @@ function classOf(name: string) {
 // buildBlades), so there is no instance to give a collider to or to detach — which is why you
 // drive through them (Rich, 2026-09-30: "street signs don't move when run over"). Making them
 // fly means building them as instances; a static collider alone would only make them walls.
-const SOLID_LAYERS = ['furniture', 'power', 'barriers', 'placements'] as const
+const SOLID_LAYERS = ['furniture', 'power', 'barriers', 'placements', 'parking'] as const
+
+/**
+ * What stands on ONE POST under something wide: how much of the drawn width is solid at car height,
+ * in the geometry's own units (a power support's geometry is a metre tall and scaled up). The box
+ * round the whole drawing takes in the crossarm: a 24 m tower was a wall ten metres long.
+ */
+const POST_WIDTH: { prefix: string; width: number }[] = [
+  { prefix: 'furniture:signal', width: 0.5 },
+  { prefix: 'furniture:lamp:lot', width: 0.52 }, // its drum
+  { prefix: 'furniture:lamp', width: 0.3 }, // the post; its arm is over the road
+  { prefix: 'furniture:utility', width: 0.34 },
+  { prefix: 'power:pole', width: 0.032 }, // the trunk at its foot, in heights
+  { prefix: 'power:tower', width: 0.2 }, // the four feet and what is between them
+  { prefix: 'power:portal', width: 0.37 }, // from one pole of the H to the other
+]
+
+const weighed = new WeakMap<THREE.BufferGeometry, { cls: object; kg: number }>()
 
 const m4 = new THREE.Matrix4()
 const pos = new THREE.Vector3()
 const quat = new THREE.Quaternion()
 const scl = new THREE.Vector3()
 
+/** a number that is another one when something solid has arrived or has been taken away */
+export function solidCount(site: Site): number {
+  const layers = site.layers as unknown as Record<string, THREE.Object3D | undefined>
+  let n = (site.manifest?.buildings?.length ?? 0) * 7919
+  for (const name of SOLID_LAYERS) layers[name]?.traverse((o) => { n += o.id })
+  return n
+}
+
 /**
- * Walk the built scene once and write down every prop.
+ * What an earlier walk has already written down: a batch with the instance count it had, and buildings.
+ * Things arrive every few seconds of a drive, and each arrival used to read the whole world again,
+ * 17,000 footprints with it: a third of a second, on the frame.
+ */
+export interface Seen { batches: WeakMap<THREE.Object3D, number>; buildings: WeakSet<object> }
+export const newSeen = (): Seen => ({ batches: new WeakMap(), buildings: new WeakSet() })
+
+/**
+ * Walk the built scene once and write down every prop; with `seen`, only what is new since.
  *
  * `max` is a ceiling on the whole catalogue, because a big site's fence posts alone are two thousand
  * and there is no point cataloguing a hedge nobody will ever hit. It is not a budget on what STANDS
  * at once — that is `WorldBodies` — it is a ceiling on the memory this list occupies.
  */
-export function catalogue(site: Site, opts: { max?: number; maxHalf?: number } = {}): PropRecord[] & { merged?: number } {
+export function catalogue(site: Site, opts: { max?: number; maxHalf?: number; seen?: Seen } = {}): PropRecord[] & { merged?: number } {
+  const seen = opts.seen
   const out: PropRecord[] = []
   const max = opts.max ?? 20000
   /** biggest half-extent a single prop may have. Anything larger is a merged batch — see `push` */
@@ -157,6 +204,11 @@ export function catalogue(site: Site, opts: { max?: number; maxHalf?: number } =
       const mesh = o as THREE.Mesh
       const isInst = inst.isInstancedMesh === true
       if (!isInst && !mesh.isMesh) return
+      if (seen) {
+        const n = isInst ? inst.count : 1
+        if (seen.batches.get(o) === n) return
+        seen.batches.set(o, n)
+      }
       /*
        * A `:face` BATCH IS NOT A SECOND PROP.
        *
@@ -182,12 +234,19 @@ export function catalogue(site: Site, opts: { max?: number; maxHalf?: number } =
        * 2026-09-30: "like there is an invisible wall here"). The post stands at the geometry's
        * origin; the box is the post's width and the whole height, and the arm is not solid.
        */
-      if (nm.startsWith('furniture:signal')) {
-        size.x = 0.5
-        size.z = 0.5
+      const post = POST_WIDTH.find((w) => nm.startsWith(w.prefix))
+      if (post) {
+        size.x = size.z = post.width
         centre.x = 0
         centre.z = 0
       }
+      /*
+       * A RUN OF FENCE, RAIL OR WALL IS NOT A BOX. It is one merged mesh per run or chunk, and the
+       * box round a run that bends or lies at an angle is a solid block over everything beside it:
+       * a rail curving with the road closed the lane next to it. The size check below caught the
+       * long ones only. The posts, one instance each, are what stands for the run.
+       */
+      if (!isInst && nm.startsWith('barrier')) { merged++; return }
 
       /*
        * MASS ONCE PER BATCH, NOT ONCE PER PROP.
@@ -201,9 +260,20 @@ export function catalogue(site: Site, opts: { max?: number; maxHalf?: number } =
        * plainly that it wants local coordinates, because every tetrahedron is measured from the
        * origin and a shape a kilometre out loses precision subtracting itself back.
        */
-      const p = geo.getAttribute('position').array as ArrayLike<number>
-      const idx = geo.index ? (geo.index.array as ArrayLike<number>) : null
-      const base = estimateMass(p, idx, cls.material, { solidity: cls.solidity, minKg: 1 })
+      // a cell's things in one mesh are refused below whatever they weigh, and weighing half a million
+      // of their triangles held the frame for fifty milliseconds: out before the scales
+      if (!isInst) {
+        mesh.updateWorldMatrix(true, false)
+        if (Math.max(size.x, size.z) * mesh.matrixWorld.getMaxScaleOnAxis() > maxHalf * 2 * Math.SQRT2) { merged++; return }
+      }
+      // a shape weighs the same in every street that has it
+      let base = weighed.get(geo)
+      if (!base || base.cls !== cls) {
+        const p = geo.getAttribute('position').array as ArrayLike<number>
+        const idx = geo.index ? (geo.index.array as ArrayLike<number>) : null
+        weighed.set(geo, (base = { cls, kg: estimateMass(p, idx, cls.material, { solidity: cls.solidity, minKg: 1 }).kg }))
+      }
+      const { kg: unitKg } = base
 
       /*
        * A MERGED BATCH IS NOT A PROP, and this is the check that tells them apart.
@@ -219,10 +289,12 @@ export function catalogue(site: Site, opts: { max?: number; maxHalf?: number } =
        * the runs broken back into segments, which is the renderer's data rather than its geometry.
        */
       const push = (matrix: THREE.Matrix4) => {
+        // an instance that has been knocked off is a matrix of zeros, and not a post at the origin
+        if (matrix.determinant() === 0) return
         matrix.decompose(pos, quat, scl)
         // the box's centre is the geometry's own centre, carried through the instance's transform
         const c = centre.clone().multiply(scl).applyQuaternion(quat).add(pos)
-        const kg = base.kg * Math.abs(scl.x * scl.y * scl.z)
+        const kg = unitKg * Math.abs(scl.x * scl.y * scl.z)
         const footX = (size.x * Math.abs(scl.x)) / 2
         const footZ = (size.z * Math.abs(scl.z)) / 2
         if (Math.max(footX, footZ) > maxHalf) { merged++; return }
@@ -239,12 +311,14 @@ export function catalogue(site: Site, opts: { max?: number; maxHalf?: number } =
       }
 
       if (isInst) {
+        inst.updateWorldMatrix(true, false)
         for (let i = 0; i < inst.count && out.length < max; i++) {
           inst.getMatrixAt(i, m4)
           // instance matrices are in the InstancedMesh's own space; put them in the world's
           m4.premultiply(inst.matrixWorld)
+          const had = out.length
           push(m4)
-          const r = out[out.length - 1]
+          const r = out[had]
           if (r) { r.mesh = inst; r.instance = i }
         }
       } else {
@@ -255,28 +329,31 @@ export function catalogue(site: Site, opts: { max?: number; maxHalf?: number } =
   }
 
   // ---- buildings, from the manifest rather than from the merged mesh
-  out.push(...buildingRecords(site.manifest, site.groundAt, max - out.length))
+  // their own ceiling: a town is more boxes than everything else together, and a building past the
+  // shared one had no collider at all
+  out.push(...buildingRecords(site.manifest, site.groundAt, max * 3, seen?.buildings))
   return Object.assign(out, { merged })
 }
 
 /**
- * A box per building, from the manifest's own footprints.
+ * Boxes for every building, from the manifest's own footprints.
  *
  * NOT from the scene graph: `buildings.ts` merges every footprint on the site into one geometry —
  * 7,506 of them at Crofton — so there is nothing per-building to read back, and a single collider
  * around the merged mesh would be one box over a whole town.
  *
- * An axis-aligned box around the footprint ring, which is a coarse but honest approximation: a
- * terrace reads as a terrace, an L-shaped house reads as its own bounding box, and a car that hits
- * either of them stops. A convex hull per footprint is the refinement, and it is not worth doing
- * before somebody has driven into a house and said what is wrong with it.
+ * THE BOXES FILL THE FOOTPRINT AND NOTHING ELSE (footprintboxes.ts). It was one box, the footprint's
+ * best rectangle, stood on the mean of the ring's corners, which is not the rectangle's middle
+ * unless the corners are spread evenly: the box round an L-shaped house closed its own yard and
+ * leaned out over the drive or the street, solid and not drawn.
  */
-function buildingRecords(manifest: Manifest, groundAt: (x: number, z: number) => number | null, room: number): PropRecord[] {
+function buildingRecords(manifest: Manifest, groundAt: (x: number, z: number) => number | null, room: number, seen?: WeakSet<object>): PropRecord[] {
   const out: PropRecord[] = []
   const list = manifest.buildings
   if (!Array.isArray(list)) return out
   for (const b of list) {
     if (out.length >= room) break
+    if (seen?.has(b)) continue
     const ring = b.ring
     if (!Array.isArray(ring) || ring.length < 3) continue
     const h = Math.max(2.5, b.height_m ?? 6)
@@ -291,51 +368,25 @@ function buildingRecords(manifest: Manifest, groundAt: (x: number, z: number) =>
     const cz = -cys
     const g = groundAt(cx, cz)
     if (g === null) continue
+    seen?.add(b)
 
-    if (b.rect && b.rect.w > 0 && b.rect.d > 0) {
-      /*
-       * THE ORIENTED BOX, which is the whole reason to read `rect` rather than the ring's extent.
-       *
-       * `rect.yaw_deg` is a MATH angle counter-clockwise from east naming the footprint's LONG axis
-       * in site coordinates (see `buildings.ts`, which builds its gables along the same axis). A
-       * rotation about world +Y by that same angle takes local +X to (cos a, 0, −sin a) — which is
-       * that long axis carried into the world frame — so the angle passes straight through and the
-       * box's local X is the building's length.
-       *
-       * A diagonal terrace is the case that makes this worth it: its axis-aligned extent is half as
-       * big again as the house, and a car would stop in the garden.
-       */
-      const a = (b.rect.yaw_deg * Math.PI) / 180
+    // `rect.yaw_deg` is a MATH angle counter-clockwise from east naming the footprint's long axis in
+    // site coordinates. A rotation about world +Y by that same angle takes local +X to
+    // (cos a, 0, −sin a), the long axis carried into the world frame, so it passes straight through.
+    const a = ((b.rect?.yaw_deg ?? 0) * Math.PI) / 180, key = footprintKey(ring)
+    for (const q of footprintBoxes(ring as [number, number][], a, (b as { holes?: [number, number][][] }).holes)) {
+      if (out.length >= room) break
       out.push({
-        x: cx, y: g + h / 2, z: cz,
-        hx: b.rect.w / 2, hy: h / 2, hz: b.rect.d / 2,
+        x: q.x, y: g + h / 2, z: -q.y,
+        hx: q.hx, hy: h / 2, hz: q.hy,
         qx: 0, qy: Math.sin(a / 2), qz: 0, qw: Math.cos(a / 2),
-        mass: b.rect.w * b.rect.d * h * 350 * 0.05,
+        mass: 4 * q.hx * q.hy * h * 350 * 0.05,
         kind: 'building',
+        of: key,
+        from: b,
         breakAt: 0,
       })
-      continue
     }
-
-    // no rotated rectangle in the bake: fall back to the ring's own extent, axis aligned
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
-    for (const pt of ring) {
-      if (pt[0] < minX) minX = pt[0]
-      if (pt[0] > maxX) maxX = pt[0]
-      if (pt[1] < minY) minY = pt[1]
-      if (pt[1] > maxY) maxY = pt[1]
-    }
-    if (!Number.isFinite(minX)) continue
-    out.push({
-      x: (minX + maxX) / 2, y: g + h / 2, z: -(minY + maxY) / 2,
-      hx: Math.max(0.5, (maxX - minX) / 2), hy: h / 2, hz: Math.max(0.5, (maxY - minY) / 2),
-      qx: 0, qy: 0, qz: 0, qw: 1,
-      // A building's massing is mostly air, and it is fixed anyway — the mass is here for
-      // completeness rather than because anything will ever move it.
-      mass: (maxX - minX) * (maxY - minY) * h * 350 * 0.05,
-      kind: 'building',
-      breakAt: 0,
-    })
   }
   return out
 }
@@ -343,6 +394,15 @@ function buildingRecords(manifest: Manifest, groundAt: (x: number, z: number) =>
 /* ---- the swap: a broken prop leaves its instance buffer and becomes its own mesh --------------- */
 
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0)
+
+/** One of a batch is not there any more, nor what goes with it. Returns the batches that go with this one */
+export function hideInstance(rec: PropRecord): THREE.InstancedMesh[] {
+  const inst = rec.mesh, i = rec.instance
+  if (!inst || i === undefined) return []
+  const along = (inst.parent?.children ?? []).filter((c): c is THREE.InstancedMesh => c !== inst && c.name.startsWith(`${inst.name}:`) && (c as THREE.InstancedMesh).isInstancedMesh && i < (c as THREE.InstancedMesh).count)
+  for (const m of [inst, ...along]) { m.setMatrixAt(i, ZERO); m.instanceMatrix.needsUpdate = true }
+  return along
+}
 
 /**
  * Take one instance out of an `InstancedMesh` and hand back a standalone mesh that looks the same.
@@ -364,8 +424,7 @@ const ZERO = new THREE.Matrix4().makeScale(0, 0, 0)
 export function detachInstance(rec: PropRecord): THREE.Object3D | null {
   const inst = rec.mesh
   if (!inst || rec.instance === undefined) return null
-  inst.setMatrixAt(rec.instance, ZERO)
-  inst.instanceMatrix.needsUpdate = true
+  const siblings = hideInstance(rec)
   const loose = new THREE.Mesh(inst.geometry, inst.material as THREE.Material)
   loose.name = `${rec.kind}:detached`
   loose.castShadow = inst.castShadow
@@ -376,15 +435,11 @@ export function detachInstance(rec: PropRecord): THREE.Object3D | null {
    * nothing, so the sign vanished and a bare post flew off (Rich, 2026-09-30). Every companion
    * batch beside the post (`<name>:face`, `<name>:lenses`) is zeroed and comes along as a child.
    */
-  const siblings = (inst.parent?.children ?? []).filter((c) => c !== inst && c.name.startsWith(`${inst.name}:`) && (c as THREE.InstancedMesh).isInstancedMesh)
   if (!siblings.length) return loose
   const group = new THREE.Group()
   group.name = loose.name
   group.add(loose)
-  for (const s of siblings as THREE.InstancedMesh[]) {
-    if (rec.instance >= s.count) continue
-    s.setMatrixAt(rec.instance, ZERO)
-    s.instanceMatrix.needsUpdate = true
+  for (const s of siblings) {
     const part = new THREE.Mesh(s.geometry, s.material as THREE.Material)
     part.name = `${s.name}:detached`
     group.add(part)

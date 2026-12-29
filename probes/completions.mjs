@@ -19,9 +19,10 @@
 //
 //   node probes/completions.mjs
 import { chromium } from 'playwright'
+import { EDITOR } from './editor.mjs'
 
 const PORT = process.env.PORT ?? '5185'
-const API = process.env.PIEDMONT_EDITOR ?? 'http://localhost:8780'
+const API = EDITOR
 const LIB = 'zzprobe/helpers.ts'
 const MAIN = 'zzprobe-main.ts'
 
@@ -41,7 +42,7 @@ const say = (k, v) => console.log(`${k.padEnd(22)} ${typeof v === 'object' ? JSO
 await page.goto(`http://localhost:${PORT}/world.html`, { waitUntil: 'networkidle', timeout: 60000 })
 await page.waitForSelector('.seg')
 await page.click('.seg[data-value="program"]')
-await page.waitForSelector('#panel .filetree', { timeout: 30000 })
+await page.waitForSelector('[data-side="program"] .filetree', { timeout: 30000 })
 await page.waitForFunction(() => !!window.__apexProgram, null, { timeout: 30000 })
 await page.evaluate((id) => window.__apexProgram.openFile(id), MAIN)
 await page.waitForTimeout(7000)

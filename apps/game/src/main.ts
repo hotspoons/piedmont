@@ -1,7 +1,26 @@
+import { GiPass, giMover, installGiChunks } from './visuals/ssgi'
+import { installLightGridChunks, lightGrid } from './visuals/lightgrid'
+import { installSettledChunks } from './visuals/settled'
+import { installUpkeepChunks, setUpkeepAmounts } from './visuals/upkeep'
+import { UPKEEP, UPKEEP_DEFAULT, UpkeepAsk, resolveUpkeep } from './world/upkeep'
 // game viewer: look at what bake baked, from above and from the driver's seat.
+import { tickPavement } from './visuals/pavement'
+import { SunCascades, installCascadeChunks } from './visuals/csm'
+import { CloudVeilPass, Clouds } from './visuals/clouds'
+import { WeatherSystem, weatherLabel } from './weather/system'
+import { LightningShow } from './visuals/lightning'
+import { tickBreeze } from './visuals/breeze'
+import { loadClimate } from './world/climate'
+import { AirTraffic } from './flights/traffic'
+import { FLIGHTS, flightsLabel } from './flights/system'
+import { balanceUniform, gradeUniform, installFilmCurve, setBalance, setGrade, setPunch } from './visuals/filmcurve'
+import { airAbove, computeSky, dipAt, luminance, SKY_H, SKY_W, type SkyModel } from './visuals/atmosphere'
+import { fallingAt, overcast, shutOff } from './weather/relations'
+import { setSceneLight, setSceneShadow } from './visuals/scenelight'
 import { registerBridgeContext, startDevBridge } from 'virtual:dev-bridge'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { carKind, parkedNear, parkedWithin, returnParked, setBeside, takeParked, tickParkedCars, type ParkedCar, type ParkedSpot } from './world/parkedcars'
 import { buildSite, describe, type Site } from './world/scene'
 import { buildPhysics, type WorldPhysics } from './game/world/physics'
 import { fetchStuntDoc, makeStuntWorld, type StuntWorld } from './game/stunt/stuntworld'
@@ -23,71 +42,126 @@ import { Car, type CarInput, type DrivableCar } from './game/vehicle/car'
 import { EngineSound, spawnPlayerEngine } from './game/vehicle/enginesound'
 import { ActorWorld } from './game/actors/actorworld'
 import { Transform } from './game/actors/actors'
-import { flood, injectFloodLamp, retro } from './visuals/retro'
+import { flood, retro } from './visuals/retro'
 import { SiteSearch } from './game/move/search'
 
 /** 16-point compass, indexed by bearing/22.5 — N at 0, clockwise through E. */
 const COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW']
 import { FlyControls } from './game/move/fly'
-import { TransportControls } from './game/move/transportcam'
-import { CRAFT, CRAFT_KINDS, type CraftKind } from './game/move/transport'
-import { MiniMap, siteProjector } from './game/move/minimap'
+import { Person } from './game/modes/figures'
+import { ModePlayer } from './game/modes/player'
+import { STILL, modeState, type ModeState } from './game/modes/motion'
+import { type ModeEvent, ModeEvents, type ModePlace, type ModesApi } from './game/modes/api'
+import { StoodCars } from './game/vehicle/stoodcars'
+import { LeftVehicles, STEP_OFF, apart, besideRoom, nearestRide, overSide, type Box, type Ride, type RideSource } from './game/modes/rides'
+import { LampRig } from './game/vehicle/lamprig'
+import { driveStreetCar, isStreetCar, streetCarKey, streetCarOf } from './game/traffic/streetcar'
+import type { Visitor } from './world/interiors/interiors'
+import { isMode, modeIds, modeRow, nextMode, offeredModes, type LampPlace, type ModeId } from './game/modes/registry'
+import { keyLabel, padBindingLabel } from '@apex/engine/input/bindings'
+import { Passersby } from './game/npc/passersby'
+import { PeopleLayer, type PlayerBody } from './game/npc/npclayer'
+import type { Mover as Passing } from './game/npc/crowd'
+import { loadPeople } from './game/npc/npcspecs'
+import type { Field } from './game/powers/powers'
+import { loadPickups } from './game/powers/pickups'
+import { placesOf } from './game/session/siteplaces'
+import { PowersLayer } from './game/powers/powerslayer'
+import { weaponPresetDoc } from './game/combat/weaponpresets'
+import { waterRoom, type From } from './game/modes/place'
+import { RidingEngine, type EngineLoad } from './game/vehicle/riding'
+import { BoatSound } from './game/modes/boatsound'
+import { Moorings, mooredKinds } from './game/modes/moorings'
+import { VEHICLES } from './game/vehicles/library'
+import { carBody, type CarBody } from './game/vehicles/cars'
+import { Ridden, hooksOf } from './game/vehicles/hooks'
+import { isBuild, openLibraryVehicles, openWorldVehicles } from './game/vehicles/store'
+import { openTryout } from './game/vehicles/tryout'
+import { Wake } from './game/modes/wake'
+import { neverMirrored } from './visuals/unmirrored'
+import { HoldSign, ModeName, RidePrompt } from './ui/modename'
+import { ProgramMenuView } from './ui/programmenuview'
+import { isPlace, type Landing } from './game/map/route'
+import { FirmGround, floorBelow, type GroundHere } from './game/world/firmground'
+import { GameMap } from './game/map/gamemap'
+import { jobMarks } from './game/map/jobmarks'
+import type { MapMark } from './game/map/mapink'
+import { siteProjector } from './game/move/siteproj'
 import { Sky } from './visuals/sky'
+import { skyView } from './visuals/skyglow'
+import { SkyByHeight, skyMoved, starsByDay } from './visuals/altitude'
 import { Stars } from './visuals/stars'
 import { MilkyWay } from './visuals/milkyway'
 import { applyLevel, loadLevel, type LevelPlacement } from './game/world/level'
-import { TrafficLayer, type TrafficSpec } from './game/traffic/trafficlayer'
+import { TrafficLayer, type TrafficSpec, type TrafficCrashEvent, type TrafficHitEvent } from './game/traffic/trafficlayer'
+import { LooseCars, type Mover } from './game/traffic/loosecars'
 import { FixtureLayer, loadFixtures, settingsOf, type FixtureDoc } from './game/world/fixtures'
 import { EMPTY_POINTS, loadPoints, startOf, type Point, type PointsDoc } from './game/world/points'
 import { ZoneMarks } from './game/world/markers'
 import { AvatarBeacon } from './game/world/beacon'
 import { setDetail } from './lod/simplify'
+import { releaseCopies } from './visuals/release'
 import { DETAILS, applyDetail, type Detail } from './game/session/detail'
+import { Governor, startingDetail } from './game/session/governor'
 import { TestRig } from './game/session/testrig'
 import { setWakeLock, wakeLockState } from './game/session/wakelock'
-import { setStreamScale, streamScale } from './world/streamscale'
+import { easeIdle } from './world/buildqueue'
+import { frameIdle, setFrameIdle, setStreamScale, streamScale } from './world/streamscale'
 import { sliceStats } from './world/budget'
-import { WaypointHud, type Waypoint } from './ui/waypoint'
 import { MissileLayer } from './game/combat/missiles'
-import { GunLayer, builtinMissile, mountWeapons, type Mounted } from './game/combat/weaponfx'
+import { GunLayer, builtinGun as aircraftGun, builtinMissile, mountWeapons, type Mounted } from './game/combat/weaponfx'
 import { dentObject, flushDents, repairObject } from './game/vehicle/dents'
-import { GameRun, type FinishResult, type FinishShow, type ModelHost, type ModelPose, type ProgramHost, type TrafficHitInfo, type WeaponTuning } from './game/session/program'
+import { GameRun, type GameDef, type FinishResult, type FinishShow, type ModelHost, type ModelPose, type ObjectiveItem, type ProgramHost, type TrafficHitInfo, type WeaponTuning } from './game/session/program'
 import { loadSpawnCatalog } from './assets/catalogmerge'
 import { loadZones } from './editor/store/zonestore'
 import type { ZoneDoc } from './game/world/zones'
 import { defaultShow, formatAmount } from './game/session/finish'
 import { FinishView, type FinishButton } from './ui/finishscreen'
 import { loadGameModule } from './game/session/programload'
+import { GAMES, builtinGame, isBuiltin } from './game/session/builtin'
 import { composerTarget, createRenderer, depthRequestFromURL } from '@apex/engine/render/depth'
 import { PROFILES, profile as driveProfile, type DriveProfile } from '@apex/engine/physics/profiles'
 import { buildPlacements, fitModel, loadAssetModel, loadCatalog, type CatalogEntry } from './world/placements'
 import { timeControls } from './ui/timecontrols'
 import { celestialToWorld, julianDate, moonPosition, radecToVec } from './visuals/celestial'
 import * as T from './tuning'
-import { chainCompile, injectShade, linearShadowDepth, setWetStreak, tickShading, type WetMark } from './visuals/shading'
+import { setLodView } from './flora/lodmath'
+import { linearShadowDepth, setWetStreak, tickShading, type WetMark } from './visuals/shading'
 import { renderWaterReflection } from './visuals/waterReflect'
+import { streamMirror } from './visuals/streamMirror'
 import { tickWaterProbes } from './visuals/waterProbes'
-import { tickCarProbe } from './visuals/carProbe'
+import { ageCarProbe, carProbeStats, tickCarProbe } from './visuals/carProbe'
+import { ProbeSet } from './visuals/probeset'
 import { TUNE_TABS } from './tuning'
 import { applySiteTuning, clearSiteTuning, saveSiteTuning } from './world/sitetuning'
 import { Presets, resolve, worldKnobs } from './game/session/presets'
 import { loadPresets, savePresets } from './game/session/presetstore'
 
-import { DATA_BASE, fetchJSON, type IndexEntry, type Manifest, type Structure, type Crossing } from './world/site'
+import { DATA_BASE, VIEW_FAR, fetchJSON, type IndexEntry, type Manifest, type Structure, type Crossing } from './world/site'
 import { LOOK, SEASONS, type Season } from './visuals/season'
+import { plantDay } from './flora/phenology'
+import { plantUniforms } from './flora/plantmaterial'
 import { STYLE, styled, isStyle, type Style } from './visuals/style'
 import { setRelief, relief, clampRelief, spineDatum, reliefManifest } from './visuals/relief'
-import { WorldClock, sunPosition, sunVector } from './visuals/sun'
+import { WorldClock, sunMoment, sunPosition, sunVector } from './visuals/sun'
+import { placeZone } from './visuals/placezone'
+import { readClockPin, saveClockPin, shortDate } from './visuals/clockpin'
 import { SplatField, attachmentsFor } from './visuals/splats'
 import { antialiasFor, bootSlug, noteCaptureAttached, postAAFor } from './visuals/render'
 import * as url from './url'
+import { GpuChoice, type Drawer } from './gpu/choice'
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
+import { ToneOutputPass } from './visuals/localtone'
+import { sceneSize, setSceneSize } from './visuals/scenesize'
+import { setLampPixel } from './visuals/steadylamp'
 import { FXAAPass } from 'three/examples/jsm/postprocessing/FXAAPass.js'
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
-import { SSRPass, reflectsInPuddles } from './visuals/ssr'
+import { SSRPass } from './visuals/ssr'
+import { openGpu } from './gpu/open'
+import { alone, warmup } from './gpu/warmup'
+import { glassUniforms, installGlossChunk } from './visuals/gloss'
 import { setPuddles } from './visuals/puddles'
 import { setWindowKnobs, setWindowNight } from './visuals/windows'
 import { installAerialFog, setAerialFog, setAerialSky } from './visuals/aerialfog'
@@ -96,23 +170,42 @@ import { rasteriseEnvelope, splatMaskUniforms } from './visuals/splatmask'
 import { Attribution } from './world/attribution'
 import { loadSiteTuning } from './world/sitetuning'
 import { TREE_BUDGET } from './world/treebudget'
-import { WEATHER, WEATHERS, type Weather } from './visuals/weather'
+import { fallingOf, lookOf, WEATHER, WEATHER_ALSO, WEATHERS, type Weather } from './visuals/weather'
 import { ViewerUI, restoreTheme, perfWanted, setPerfWanted } from './ui/viewer'
 import { TuneUI } from './ui/tune'
 import { installShellKeys, toast, status, clearStatus } from './ui/shell'
 import { LAYER_GROUPS, setTheme } from './ui/viewer'
 import { aaMode, setAAMode, type AAMode } from './visuals/render'
 import { STYLES } from './visuals/style'
-import { GameSettings, engineGain, sfxGain, type Action } from './game/session/gamesettings'
-import { GameInput } from './game/move/gameinput'
-import { GamePolicy, resolveUiMode, type UiMode } from './game/session/gamepolicy'
-import { GameHud } from './ui/gamehud'
-import { GameMenu } from './ui/gamemenu'
+import { settleLook } from './game/session/looksettle'
+import { SpeedFeel } from './game/move/speedfeel'
+import { modeHint } from './ui/modehints'
+import { FIGHT_ACTIONS, GameSettings, SCHEME_ACTIONS, MODE_ACTIONS, POWER_ACTIONS, engineGain, sfxGain, type Action } from './game/session/gamesettings'
+import { GameInput, MENU_CONTROLS } from './game/move/gameinput'
+import { chaseLook, tiltUp, upLimit, LOWEST } from './game/move/chaselook'
+import { ArmOut, sidearm, type WorldArms } from './game/powers/armout'
+import { heldOf } from './game/npc/held'
+import { DoorButton, doorOrBlow, inFight } from './game/move/doorbutton'
+import { BARE, CarGear, GEAR_HOLD_S, GEAR_REACH, gearRows } from './game/modes/gear'
+import { ProgramMenus } from './game/session/programmenu'
+import { GamePolicy, resolveUiMode, type HudPart, type UiMode } from './game/session/gamepolicy'
+import { GameHud, type Waypoint } from './ui/gamehud'
+import { markIcon, modeIcon } from './ui/gamepics'
+import { GameMenu, clock as clockText, namePlaces, placeName } from './ui/gamemenu'
 import { UiSound } from './ui/uisound'
 import { Sfx } from './game/audio/sfx'
 import { checkPage, isUnattended, onPageState } from './world/pageactive'
 import type { WeaponDoc } from './game/combat/weapons'
 import { crashSlot, type SoundOverrides } from './game/audio/soundbank'
+import { carFacts, CarSounds, lockOf } from './game/audio/carsounds'
+import { PassingSounds } from './game/audio/passing'
+import { breakRate, breakSlot, RocketSounds } from './game/audio/things'
+import { doorsOf, hornOf, rideFacts, rideKind, RideSounds, VOICES } from './game/audio/ride'
+import { groundKind } from './game/audio/ground'
+import { Feet, feetFacts, footGround, gaitOf, legsOf, underfoot, type Underfoot } from './game/audio/feet'
+import { windAt } from './weather/state'
+import { seasonOf } from './game/audio/surroundings'
+import { clapOf, roadPoints, WorldSounds, type Flying, type Standing } from './game/audio/worldsounds'
 import { downloadJSON, readJSONFile } from './ui/files'
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!
@@ -125,11 +218,25 @@ const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)
  */
 addEventListener('hashchange', () => location.reload())
 
+/*
+ * WHEN THE PAGE IS LEFT, IT IS GONE. A browser keeps the last six pages of a tab alive for the Back
+ * button, worlds and all: 1.3 GB each, in ONE heap with the page on the screen. A few trips between the
+ * title page and the maps and it was past its limit, collecting garbage for 0.3 s out of every 0.7
+ * (measured 2026-12-26: 7.7 GB). A kept page that is sent a message is let go, so a new one says it is
+ * here; a page that is open in another tab hears it too, and takes no notice.
+ */
+{
+  const here = new BroadcastChannel('piedmont-page')
+  here.onmessage = () => {}
+  here.postMessage('here')
+}
+
 const canvas = $<HTMLCanvasElement>('#gl')
 // MSAA is a CONTEXT attribute, so it is decided here and nowhere else: it cannot be
 // toggled on a live renderer. See render.ts for why a capture makes it expensive and
 // why turning it off makes the grass sparkle.
 const antialias = antialiasFor(bootSlug())
+plantUniforms.uPlantSamples.value = antialias ? 4 : 1
 /*
  * THE DEPTH BUFFER DECIDES WHETHER EARLY-Z EXISTS. three's logarithmic depth buffer writes
  * gl_FragDepth in every fragment shader, and a shader that writes depth cannot be depth-tested
@@ -154,8 +261,35 @@ const antialias = antialiasFor(bootSlug())
  */
 // the fog chunks are replaced before the first program is built (visuals/aerialfog.ts)
 installAerialFog()
+// the sun's shadow cascades and the film curve are chunk edits too (visuals/csm.ts, filmcurve.ts)
+installCascadeChunks()
+installFilmCurve()
+installLightGridChunks()
+installSettledChunks()
+installUpkeepChunks()
+installGiChunks()
+installGlossChunk()
+// the player's settings, here because one of them says what the world is drawn with
+const settings = new GameSettings()
+// WebGPU under the same renderer (gpu/gl.ts): Display > Renderer, or `#world?gpu` and `?gpu=off` for one page.
+// Where there is none, or it will not start, or it was lost, WebGL as ever (gpu/choice.ts)
+const drawer = new GpuChoice(typeof sessionStorage === 'undefined' ? null : sessionStorage)
+const gpu = drawer.wants(settings.data.renderer, url.param('gpu')) ? await openGpu(canvas, { alpha: false, antialias, depth: true, stencil: false }) : null
+if (gpu) {
+  drawer.starting()
+  releaseCopies(true)
+  gpu.onShown = () => drawer.started()
+  // left while it was loading is not a failure; left after half a minute of nothing is
+  addEventListener('pagehide', () => { if (performance.now() < 30_000) drawer.started() })
+  if (url.param('gpu') === 'blind') gpu.blind = true
+  gpu.onLost = (why) => {
+    drawer.failed(why)
+    if (url.param('gpu') === null) location.reload()
+  }
+}
 const { renderer } = createRenderer({
   canvas,
+  ...(gpu ? { context: gpu as unknown as WebGL2RenderingContext, clipControl: () => true } : {}),
   antialias,
   // #world?depth=log (or reversed, standard) for an A/B; anything else is auto
   depthMode: depthRequestFromURL(url.query()) ?? 'auto',
@@ -168,11 +302,16 @@ const { renderer } = createRenderer({
  * sky-only frame, 2026-10-08). `createRenderer` installs the comparators that sort every key the
  * opposite way, so three's reverse() lands the list in the order it should have been.
  */
+// Asking a shader whether it compiled waits until it has: 60 ms and more each time something new comes
+// into view. Asked where somebody is there to read the answer.
+renderer.debug.checkShaderErrors = !import.meta.env.PROD || url.param('ui') === 'dev'
 renderer.setPixelRatio(Math.min(2, devicePixelRatio))
+// which compressed pictures the GPU takes: asked now, for asked in the middle of a drive the answer waits for the GPU (0.7 s in DC)
+ktx2Loader(renderer)
 const scene = new THREE.Scene()
 scene.background = new THREE.Color(0xbfd2ea)
 scene.fog = new THREE.FogExp2(0xbfd2ea, 0.000018)
-const camera = new THREE.PerspectiveCamera(60, 1, 0.5, 120_000)
+const camera = new THREE.PerspectiveCamera(60, 1, 0.5, VIEW_FAR)
 const orbit = new OrbitControls(camera, canvas)
 orbit.enableDamping = true
 // You can look UP. The half-circle limit stopped the camera dropping below the target's own
@@ -196,33 +335,44 @@ rake.userData.family = 'rake'
 scene.add(rake)
 const lastSunDir = new THREE.Vector3(-3000, 4000, 2500).normalize()
 renderer.shadowMap.enabled = true
-renderer.shadowMap.type = THREE.PCFSoftShadowMap
+renderer.shadowMap.type = THREE.PCFShadowMap
 sun.castShadow = true
-sun.shadow.mapSize.set(2048, 2048)
-sun.shadow.bias = -0.0004
-// a large normal bias lifts the sample off a flat road and the shadow never lands on the asphalt
-sun.shadow.normalBias = 0.006
-sun.shadow.camera.near = 1
-sun.shadow.camera.far = 520
-sun.shadow.camera.left = -55
-sun.shadow.camera.right = 55
-sun.shadow.camera.top = 55
-sun.shadow.camera.bottom = -55
-sun.shadow.camera.updateProjectionMatrix()
+/** the sun's shadow, four boxes round the eye in one map (visuals/csm.ts) */
+const cascades = new SunCascades(renderer, sun, camera)
 scene.add(sun.target)
 // the dome behind everything; `scene.background` stays as the colour under it for the one frame
 // before the shader compiles and for anything that reads it
 const skyDome = new Sky()
 scene.add(skyDome.mesh)
+/** clouds with height, drawn from the weather's state (visuals/clouds.ts) */
+const clouds = new Clouds(scene, camera, skyDome.u)
+/** lightning and thunder from the weather's cells (visuals/lightning.ts) */
+const lightning = new LightningShow()
+scene.add(lightning.mesh)
+const calm = matchMedia('(prefers-reduced-motion: reduce)')
+let cloudVeil: CloudVeilPass | null = null
+/** the weather's state over the eye, from a preset or the simulation (src/weather) */
+const weather = new WeatherSystem()
+/** the aircraft over the map, real or simulated (src/flights) */
+const flights = new AirTraffic(scene)
+const flightsChoice = { get: (): string => FLIGHTS[Math.round(T.FLIGHTS)] ?? 'off', set: (v: string) => { tuneKey('FLIGHTS')?.set(Math.max(0, (FLIGHTS as string[]).indexOf(v))); onTuneChange() } }
+/** how grey and how hazy it was when the sky was last worked out */
+const weatherShown = { grey: 0, visibility: 1 }
 
 let site: Site | null = null
 /** the last TRAFFIC_DENSITY the tune surface saw, so a rebuild only happens when that knob moved */
 let lastDensityKnob = Number.NaN
+let lastRoamKnob = ''
+const roamKey = () => `${T.TRAFFIC_ROAM}|${T.TRAFFIC_ROAM_MAX}`
+/** are there cars about in a world whose level asks for none? */
+const anyTraffic = () => T.TRAFFIC_DENSITY > 0 || (T.TRAFFIC_ROAM > 0 && T.TRAFFIC_ROAM_MAX > 0)
 /**
  * The physics world, when `PHYS_ENABLED` is on — null otherwise, and null is the honest answer
  * rather than a live-looking object that simulates nothing (see physics.ts).
  */
 let physics: WorldPhysics | null = null
+/** holds the player after a jump until the ground is solid, and tells when they are under it */
+const firm = new FirmGround()
 /** this site's stunt fixtures, read before the physics so it knows whether it is needed */
 let stuntDoc: StuntDoc | null = null
 /** the world's loops and corkscrews, when it has any — for a probe and for a program */
@@ -231,7 +381,7 @@ let stuntWorld: StuntWorld | null = null
 let raceWorld: RaceWorld | null = null
 /** the last race banner shown, so the same line is not re-posted every frame */
 let lastRaceBanner: string | null = null
-let minimap: MiniMap | null = null
+let minimap: GameMap | null = null
 /**
  * The real sky, once loaded: 9,096 catalogue stars as one Points object turned by one matrix.
  *
@@ -247,6 +397,24 @@ let galaxy: MilkyWay | null = null
 /** what `applySky` last worked out, so the per-frame star turn matches the dome exactly */
 let skyNight = 0
 let skyCover = 0
+/**
+ * The iris: driving into a low sun, an eye or a camera stops down, and the road keeps its colour
+ * instead of going to sand. Follows the view over about half a second, both ways.
+ */
+let irisAt = 0
+let iris = 1
+const irisView = new THREE.Vector3()
+function sunStop(): number {
+  camera.getWorldDirection(irisView)
+  const facing = THREE.MathUtils.smoothstep(irisView.dot(lastSunDir), 0.35, 0.97)
+  const low = 1 - THREE.MathUtils.smoothstep(lastSunDir.y, 0.25, 0.62)
+  const want = 1 - 0.42 * facing * low * (1 - skyNight) * (1 - 0.7 * skyCover)
+  const now = performance.now()
+  const dt = Math.min(0.25, (now - irisAt) / 1000)
+  irisAt = now
+  iris += (want - iris) * (1 - Math.exp(-dt / 0.45))
+  return iris
+}
 /** captured worlds attached to this site (splats.ts) */
 let splats: SplatField[] = []
 /**
@@ -263,6 +431,7 @@ const splatMask = splatMaskUniforms()
 let splatCover: { w: number; h: number; covered: number; segments: number } | null = null
 /** the credits line: two of the sources require it, the rest deserve it */
 const attribution = new Attribution(document.body)
+flights.onCredit = (source) => attribution.live(source)
 
 /**
  * THE WORLD'S CLOCK. It starts at the real now and keeps up with it (sun.ts WorldClock), so a
@@ -287,7 +456,6 @@ const worldClock = new WorldClock()
  * `?ui=game` and `?ui=dev` override everything; otherwise the player's choice, else a production
  * build is a game and the dev server is a workbench (`resolveUiMode`).
  */
-const settings = new GameSettings()
 const policy = new GamePolicy()
 const input = new GameInput(settings.data.keys, settings.data.pad)
 input.attach(window)
@@ -298,11 +466,175 @@ const sounds = new UiSound()
  */
 const sfx = new Sfx()
 void sfx.loadBank('/sounds/bank.json', (id, file) => assetsvc.fileUrl(id, `sounds/${file}`))
-/** the player's tyre squeal, a levelled loop; made when the car first moves, dropped with the car */
-let squeal: ReturnType<Sfx['loop']> | null = null
-/** a skid's onset: when the squeal last jumped from nothing to most of the way, and what it read before */
-let skidAt = 0
-let squealWas = 0
+/** the player's car against the road (game/audio/carsounds.ts), and what it is told each frame */
+const carSounds = new CarSounds(sfx)
+const heardCar = carFacts()
+/** and the rest of what one hears of what one is in: the road, the air, the springs, blades, wings (game/audio/ride.ts) */
+const rideSounds = new RideSounds(sfx), heardRide = rideFacts()
+/** the traffic going by, the rockets in the air */
+const passers = new PassingSounds(sfx), rocketSounds = new RocketSounds(sfx), inTheWay = { x: 0, z: 0, speed: 0 }
+/** the trees, the weather, the water, the town and the sky as they sound from where the camera is */
+const worldSounds = new WorldSounds(sfx)
+const feet = new Feet(sfx), heardFeet = feetFacts(), heardGround = footGround()
+/** the air traffic, as sound asks for it */
+const overhead = (): Iterable<Flying> => flights.system.shown.values()
+/** what lightning.ts plays its thunder through: a recorded clap, or its own */
+const thunderer = { sound: sfx.sound.bind(sfx), clap: clapOf(sfx) }
+/** the ground in three's frame, for feet: the map's answers, and the floor of a house */
+function footing(x: number, z: number, y: number): Underfoot {
+  const g = heardGround
+  if (!site) return 'concrete'
+  g.ground = groundKind(site, x, z)
+  g.wet = site.weather.wetness; g.snow = site.weather.settled
+  const w = site.waterAt(x, z)
+  g.boards = (!!w && !w.under && y > w.y + 0.25) || site.insideBuilding(x, z, 0.01)
+  g.trees = g.ground === 'grass' ? site.treesNear(x, z, 6).length : 0
+  g.autumn = season === 'autumn'
+  g.sea = worldSounds.survey.water[4].d
+  return underfoot(g)
+}
+/** what comes off as it is hit, at most a few a second: a blast in a row of signs is one crash and not thirty */
+let brokenAt = 0
+function hearBreaks(p: WorldPhysics): void {
+  p.onBroken((kind, kg, at) => {
+    const now = performance.now()
+    if (now - brokenAt < 70) return
+    brokenAt = now
+    sfx.play(breakSlot(kind), { at: { x: at.x, y: at.y, z: at.z }, rate: breakRate(kg), gain: 0.9 })
+    // a lamp has its glass
+    if (/lamp|signal/.test(kind)) sfx.play('break.glass', { at: { x: at.x, y: at.y, z: at.z }, gain: 0.5 })
+  })
+}
+/** once a frame: the traffic and the rockets */
+function tickPassing(dt: number): void {
+  const car = drive.on ? drive.car : null
+  if (car) { inTheWay.x = car.pos.x; inTheWay.z = car.pos.z; inTheWay.speed = car.speed }
+  passers.tick(paused ? 0 : dt, paused ? null : traffic, camera.position, site?.weather.wetness ?? 0, car ? inTheWay : null)
+  rocketSounds.tick(paused ? null : missiles?.eachFlying ?? null)
+}
+/** once a frame: what one is in, against the road, the air or the water */
+function tickRideSounds(dt: number): void {
+  const car = drive.on ? drive.car : null, on = !car && me?.held && me.row ? me : null, f = heardRide, s = site
+  if (paused || !s || !(car || on)) { rideSounds.tick(dt, null); return }
+  if (car) {
+    f.kind = 'car'; f.speed = car.speed; f.air = Math.abs(car.speed); f.tonnes = heardCar.tonnes
+    f.down = heardCar.down; f.brake = drive.input.brake; f.effort = drive.input.throttle; f.parked = false
+    f.climb = dt > 0 ? (car.pos.y - f.at.y) / dt : 0
+    f.at.x = car.pos.x; f.at.y = car.pos.y; f.at.z = car.pos.z
+    f.sounds = playerVehicle?.sounds
+  } else {
+    const st = on!.state, row = on!.row!
+    f.kind = on!.afoot ? 'body' : rideKind(row.motion, row.mass)
+    f.speed = st.speed; f.air = Math.hypot(st.vel.x, st.vel.y, st.vel.z); f.tonnes = row.mass / 1000
+    f.down = st.grounded || (f.kind === 'body' && st.wet) ? 1 : 0; f.effort = st.effort; f.parked = st.parked; f.phase = st.phase
+    f.brake = st.effort < 0.05 && Math.abs(st.speed) > 0.2 ? 0.3 : 0
+    f.climb = st.vel.y
+    // a hull has nothing to scrape: there it is how hard it is thrown round
+    f.scrape = f.kind === 'boat' ? Math.min(1, Math.abs(st.slide) / 5) : 0
+    f.at.x = st.at.x; f.at.y = st.at.y; f.at.z = st.at.z
+    f.sounds = row.sounds
+  }
+  f.ground = groundKind(s, f.at.x, f.at.z)
+  f.wet = s.weather.wetness
+  rideSounds.tick(dt, f)
+  // faster than its own noise
+  const over = on?.row?.roar && f.air > 340
+  if (over && !supersonic) sfx.play('sonic.boom', { gain: 0.9 })
+  supersonic = !!over
+}
+let supersonic = false
+const riding = new RidingEngine()
+const ridden: EngineLoad = { how: 'wheels', speed: 0, top: 1, effort: 0, free: false, parked: false }
+let rode = false
+/** once a frame, after the ride's own sounds: whose engine is heard, and how fast it turns. The car's revs are set where it is driven */
+function tickEngine(dt: number): void {
+  const row = !drive.on && me?.held ? me.row : null, own = row?.engine
+  if (row && own) {
+    if (!playerEngine) { playerEngine = spawnPlayerEngine(actors.world); engineSound.setVoiced(playerEngine) }
+    if (!rode) { rode = true; riding.reset(); void engineSound.start() }
+    engineSound.use(own.source)
+    engineSound.setOff(false)
+    if (paused) return
+    const f = heardRide, m = row.motion, r = ridden
+    r.how = f.kind === 'boat' ? 'boat' : f.kind === 'wing' ? 'wing' : f.kind === 'car' ? 'wheels' : 'rotor'
+    r.speed = r.how === 'wing' ? f.air : f.speed; r.effort = f.effort; r.parked = f.parked
+    r.free = r.how === 'boat' || r.how === 'wheels' ? f.down === 0 : false
+    r.top = m && 'top' in m && typeof m.top === 'number' ? m.top : m?.model === 'air' ? Math.sqrt(m.craft.thrustN / Math.max(0.01, m.craft.drag)) : 30
+    riding.tick(dt, r, own.idle, own.redline)
+    Transform.x[playerEngine] = f.at.x; Transform.y[playerEngine] = -f.at.z; Transform.z[playerEngine] = f.at.y
+    engineSound.sync(playerEngine, riding.rpm, riding.pedal)
+    return
+  }
+  if (!playerEngine) return
+  if (drive.on) { rode = false; const r = playerVehicle?.audio?.recipe; engineSound.use(r ?? null, r ? playerVehicle : null); engineSound.setOff(false) }
+  // whoever gets off turns it off. A car one has left stands idling
+  else if (rode) engineSound.setOff(true)
+  else engineSound.coast(playerEngine, dt)
+}
+/** null: nobody is walking, and no door is his */
+let wasHoused: boolean | null = null
+/** a car's door, a boat's nothing: heard when somebody gets in or out */
+function doorSound(id: ModeId, at: { x: number; y: number; z: number }, starts: boolean): void {
+  const row = modeRow(id), d = doorsOf(rideKind(row.motion, row.mass), row.mass / 1000, /motorcycle|bike|atv/.test(id)), was = { x: at.x, y: at.y, z: at.z }
+  if (!d) return
+  sfx.play(d.open, { at: was, gain: 0.7, ref: 6 })
+  setTimeout(() => { sfx.play(d.shut, { at: was, gain: 0.8, ref: 6 }) }, 620)
+  if (starts) setTimeout(() => { if (drive.on) sfx.play('engine.start', { at: was, gain: 0.45, ref: 6, scopes: [playerVehicle?.sounds] }) }, 1250)
+}
+/** the horn, the bell, or whatever the animal has to say */
+function soundHorn(): boolean {
+  const id = drive.on ? carId : me?.held ? me.id : null
+  if (!id) return false
+  const row = modeRow(id), slot = VOICES[id] ?? hornOf(rideKind(row.motion, row.mass), (drive.on ? playerVehicle?.spec.mass ?? row.mass : row.mass) / 1000)
+  if (!slot) return false
+  const now = performance.now()
+  if (now < hornFrom) return true
+  hornFrom = now + 450
+  const at = playerPos()
+  sfx.play(slot, { at, ref: slot.startsWith('horn') ? 16 : 8, vary: 0.01, rate: drive.on && (playerVehicle?.spec.mass ?? row.mass) < 900 ? 1.15 : 1, scopes: [playerVehicle?.sounds, row.sounds] })
+  if (drive.on) traffic?.startle(at, 12)
+  return true
+}
+let hornFrom = 0
+/** once a frame, when the ears are placed */
+function tickWorldSounds(dt: number): void {
+  const s = site, quiet = paused || !s
+  const legs = me?.held && me.row?.motion ? legsOf(me.row.motion) : null
+  if (quiet || !legs) feet.tick(null, footing)
+  else {
+    const f = heardFeet, st = me!.state, w = s.waterAt(st.at.x, st.at.z)
+    f.phase = st.phase; f.speed = st.speed; f.up = st.vel.y; f.effort = st.effort; f.grounded = st.grounded; f.swims = st.wet
+    f.depth = w && !w.under ? Math.max(0, w.y - st.at.y) : 0
+    f.gait = gaitOf(legs, me!.row!.mass)
+    f.at.x = st.at.x; f.at.y = st.at.y; f.at.z = st.at.z
+    f.sounds = me!.row!.sounds
+    feet.tick(f, footing)
+  }
+  const crowd = people.crowd
+  if (!quiet && crowd?.list.length) feet.passing(crowd.list, camera.position, footing)
+  if (!worldSounds.isDue(dt)) return
+  const eye = camera.position, inside = drive.on && drive.car && drive.cockpit ? 1 : 0
+  // walls and shut windows, when it is in a house; and its door, going in or out of it on foot
+  const housed = !inside && s?.insideBuilding(eye.x, eye.z, 0.01) && eye.y < (s.groundAt(eye.x, eye.z) ?? eye.y) + s.buildingTall(eye.x, eye.z)
+  const walks = !!me?.held && !!me.row?.boards
+  if (walks && wasHoused !== null && !!housed !== wasHoused) sfx.play('door.house', { gain: 0.7 })
+  wasHoused = walks ? !!housed : null
+  sfx.muffle(inside || (housed ? 0.75 : 0))
+  if (!quiet) {
+    const f = worldSounds.facts, air = weather.air, [wx, wz] = windAt(air, 10), p = camera.position
+    outsideNow()
+    f.hour = outHour.h; f.sun = sunNow().el; f.season = outHour.season
+    f.temperature = air.temperature; f.wind = Math.hypot(wx, wz)
+    f.rain = air.rainKind === 'snow' ? 0 : air.rain * fallingAt(air, weather.cells, p.x, p.z, Math.max(0, p.y - clouds.ground))
+    f.leaf = s.foliage()
+    f.up = Math.max(0, p.y - (s.groundAt(p.x, p.z) ?? p.y))
+    f.inside = inside
+    f.people = 0
+    if (crowd) for (const n of crowd.list) if (Math.abs(n.x - p.x) < 40 && Math.abs(n.y + p.z) < 40) f.people++
+    f.rails = !!s.manifest.rail?.length
+  }
+  worldSounds.tick(quiet ? null : s, camera.position, overhead())
+}
 /**
  * The mounted weapons' own voices: a weapon build's `audio.fire` (the Weapons tab's Fire sound)
  * laid AHEAD of the vehicle's `sounds` for `gun.fire`, so a car that mounts a shotgun sounds like
@@ -323,6 +655,29 @@ function effectiveUiMode(): UiMode {
   return uiMode
 }
 
+/** a fact for whoever is building the world; a player is not told how many hertz the physics runs at */
+function devNote(message: string): void {
+  if (document.body.classList.contains('game-mode')) console.info(message)
+  else toast(message, 'info', 4000)
+}
+
+/** the clock, set by hand and remembered in this browser */
+function setWorldTime(date: string, time: string): void {
+  // another hour of the same day is no other season: only a date picked lets go of one picked by hand
+  if (date !== worldClock.parts(siteZone()).date) { seasonPinned = false; letSeasonKnobGo() }
+  worldClock.setLocal(siteZone(), date, time)
+  saveClockPin({ follow: 'set', date, time }, realDate(), localStorage, sessionStorage)
+  applySky(season, false)
+}
+/** the clock back to the date and time it really is there */
+function followRealClock(): void {
+  worldClock.home()
+  saveClockPin({ follow: 'now' }, realDate(), localStorage, sessionStorage)
+  applySky(season, false)
+}
+/** the date it really is at the place */
+const realDate = (): string => new WorldClock().parts(siteZone()).date
+
 // The interface. Built before anything else touches a tunable, because TuneUI's constructor
 // restores this browser's saved knobs and everything downstream reads them as its starting value.
 restoreTheme()
@@ -341,7 +696,7 @@ const tuneUI = new TuneUI({
       if (!slug || !presets) return
       try {
         const r = await savePresets(slug, presets.toDoc(slug))
-        toast(`saved ${r.count} preset${r.count === 1 ? '' : 's'} to data/sites/${slug}/presets.json (${r.bytes} bytes)`, 'ok', 6000)
+        toast(`Saved ${r.count} preset${r.count === 1 ? '' : 's'} to ${placeName(slug)}`, 'ok', 6000)
       } catch (e) {
         toast(`presets: ${(e as Error).message}`, 'danger')
       }
@@ -360,7 +715,7 @@ const tuneUI = new TuneUI({
       // should give you both. Same id replaces, which is how you take an updated one.
       const r = presets.load(doc as never, { merge: true })
       for (const d of r.dropped) toast(`presets: ${d}`, 'warn', 5000)
-      toast(`imported ${r.loaded.length} preset${r.loaded.length === 1 ? '' : 's'} — press Save to keep them`, 'ok', 6000)
+      toast(`Imported ${r.loaded.length} preset${r.loaded.length === 1 ? '' : 's'}. Press Save to keep them`, 'ok', 6000)
     },
   },
   extras: {
@@ -369,45 +724,49 @@ const tuneUI = new TuneUI({
       timeControls({
         read: () => {
           const p = worldClock.parts(siteZone())
-          return { date: p.date, time: p.time, offsetMs: worldClock.offsetMs, rate: T.TIME_RATE }
+          return { date: p.date, time: p.time, offsetMs: worldClock.offsetMs, rate: T.TIME_RATE, weather: weather.source }
         },
-        setLocal: (date, time) => {
-          worldClock.setLocal(siteZone(), date, time)
-          saveClockPin({ follow: 'set', date, time })
-          applySky(season, false)
-        },
-        home: () => {
-          worldClock.home()
-          saveClockPin({ follow: 'now' })
-          applySky(season, false)
-        },
+        setLocal: setWorldTime,
+        home: followRealClock,
       }).el,
   },
 })
+// Display ▸ Detail ▸ auto: the level this machine starts at, and what holds its frame rate after that
+const pixels = new Governor()
+/** what the live reflection capture draws */
+const probeSet = new ProbeSet()
+scene.add(probeSet.sheet)
+const autoStart: Detail = (() => {
+  const gl = renderer.getContext()
+  const info = gl.getExtension('WEBGL_debug_renderer_info')
+  return startingDetail({
+    coarse: matchMedia('(pointer: coarse)').matches,
+    short: Math.min(screen.width, screen.height),
+    gpu: String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? ''),
+  })
+})()
+pixels.maxDrop = DETAILS.indexOf(autoStart)
+/** the level `auto` is at now: the starting one, less what the Governor has given up */
+let autoDetail: Detail = autoStart
+const isAuto = () => (settings.data.detail ?? 'auto') === 'auto'
+/** Display ▸ Reflections: the street in everything that shines, or the sky alone */
+const mirrorsStreet = () => T.SSR > 0 && ((settings.data.reflections ?? 'auto') === 'auto' ? DETAILS.indexOf(detailNow()) >= 2 : settings.data.reflections === 'full')
+const detailNow = (): Detail => (isAuto() ? autoDetail : (settings.data.detail as Detail))
 // the saved Display ▸ Detail level, into the LOD knobs this browser has not overridden in the panel
-applyDetail(tuneUI, settings.data.detail ?? 'ultra', false)
+applyDetail(tuneUI, detailNow(), false)
 // a browser that saved SCREEN_WAKE_LOCK on gets its lock back at boot, not at the first retune
 void setWakeLock(T.SCREEN_WAKE_LOCK > 0)
 
-/**
- * The zone the clock's date and time are read and written in.
- *
- * The SITE's, not the browser's. A world in Maryland shows Maryland's evening whoever is looking
- * at it — otherwise setting "19:00" from another continent puts the sun somewhere else, which is
- * exactly the trap a headless probe fell into earlier today when it asked for 22:00, got UTC, and
- * measured a sky with the sun ten degrees above the horizon.
- *
- * Longitude is the honest approximation: an IANA zone would need a lookup this app does not carry,
- * and the difference between solar time and civil time is under an hour almost everywhere.
- */
+/** the time zone of the map on screen (visuals/placezone.ts); without a map, the viewer's */
+let zoneOf: { lat: number; lon: number; zone: string } | null = null
 function siteZone(): string {
-  const lon = site?.manifest.frame?.anchor?.lon
-  if (lon === undefined) return Intl.DateTimeFormat().resolvedOptions().timeZone
-  const off = Math.round(lon / 15)
-  // Etc/GMT is signed the other way round from everything else, which is a real and famous trap
-  return off === 0 ? 'Etc/GMT' : `Etc/GMT${off > 0 ? '-' : '+'}${Math.abs(off)}`
+  const a = site?.manifest.frame?.anchor, own = Intl.DateTimeFormat().resolvedOptions().timeZone
+  if (a?.lon === undefined) return own
+  if (zoneOf?.lon !== a.lon || zoneOf.lat !== a.lat) zoneOf = { lat: a.lat, lon: a.lon, zone: placeZone(a.lat, a.lon, own) }
+  return zoneOf.zone
 }
 const ui = new ViewerUI({
+  drawer: { why: drawer.why, get: () => (gpu ? 'webgpu' : 'webgl'), set: chooseDrawer },
   // Post-process AA can be rebuilt in place; MSAA is a context attribute and needs a
   // new context, so that one and only that one reloads.
   onAAChange: () => {
@@ -422,6 +781,7 @@ const ui = new ViewerUI({
     url.write({ slug })
     void loadSite(slug)
   },
+  onSeasonByDate: () => seasonByDate(),
   onSeason: (s) => setSeason(s),
   onStyle: (s) => setStyle(s),
   onOpenLevel: (id) => {
@@ -434,6 +794,9 @@ const ui = new ViewerUI({
   onTrees: (t) => chooseTrees(t),
   onRelief: (k) => chooseRelief(k),
   onWeather: (w) => setWeatherSelection(w),
+  onUpkeep: (v) => chooseUpkeep(v),
+  flights: flightsChoice,
+  upkeep: () => upkeepChoice(),
   onLayers: () => applyLayers(),
   onDrive: () => hotkey('drive'),
   onPhoto: () => toPhoto(),
@@ -449,6 +812,7 @@ const ui = new ViewerUI({
   settings,
   onAudio: () => applyAudio(),
   onBindings: () => applyBindings(),
+  now: () => ({ season: seasonPinned ? season : null, style, weather: WEATHERS[Math.round(T.WEATHER)] ?? WEATHERS[0], trees: T.TREE_SIMPLE > 0 ? 'cards' : T.TREE_LOLLIPOP > 0 ? 'lollipop' : 'realistic' }),
   onRebind: () => { ui.settings.close(); pause(); menu.showAt('controls') },
   uiMode: { get: () => effectiveUiMode(), set: (m) => chooseUiMode(m), offered: () => policy.developer || uiParam === 'dev' },
 })
@@ -469,6 +833,13 @@ const menu = new GameMenu({
   policy,
   input,
   sounds,
+  where: () => ({ world: placeName(site?.manifest.slug ?? ''), level: level ? stageList.find((l) => l.id === level?.id)?.name || placeName(level.id) : builtinGame(url.param('game') ?? '')?.title ?? null }),
+  time: {
+    get: () => { const [h, m] = worldClock.parts(siteZone()).time.split(':').map(Number); return h * 60 + m },
+    set: (min) => setWorldTime(worldClock.parts(siteZone()).date, clockText(min)),
+    now: () => followRealClock(),
+    real: () => T.TIME_RATE === 1 && Math.abs(worldClock.offsetMs) < 30_000,
+  },
   resume: () => resumeGame(),
   restart: () => restartLevel(),
   mode: {
@@ -478,15 +849,24 @@ const menu = new GameMenu({
   },
   tuning: () => { resumeGame(); tuneUI.toggle() },
   transport: {
-    driving: () => drive.on,
-    setDriving: (on) => { if (on) { setCraft(null); setDrive(true) } else setDrive(false) },
+    list: () => [...modeIds().filter((id) => mayRide(id) && !(worldModes?.[id] === undefined && !modesOffered().includes(id) && VEHICLES.get(id)?.def.tab)).map((id) => ({ value: id as string, label: modeRow(id).name })), { value: 'fly', label: 'Free camera' }],
+    get: () => currentMode() ?? 'fly',
+    set: (id) => setMode(isMode(id) ? id : null),
   },
+  worlds: {
+    list: () => ui.worlds.map((s) => ({ id: s.slug, name: placeName(s.slug), about: `${(s.length_m / 1000).toFixed(1)} km of main road` })),
+    current: () => site?.manifest.slug ?? '',
+    // the page again, and not only the world: two big ones in one page are more than some machines have room for
+    open: (slug) => url.navigate({ slug, set: { level: null, game: null } }),
+  },
+  dodge: { get: () => T.PEOPLE_DODGE, set: (v) => { tuneKey('PEOPLE_DODGE')?.set(v); onTuneChange() } },
   race: {
     active: () => { const ph = raceWorld?.state.phase; return ph === 'armed' || ph === 'countdown' || ph === 'running' },
-    abandon: () => { raceWorld?.session.abandon(); status('race abandoned — drive back into the ring to try again') },
+    abandon: () => { raceWorld?.session.abandon(); toast('Race abandoned. Drive back into the ring to try again', 'info', 5000) },
   },
   display: {
-    season: { options: SEASONS.map((v) => ({ value: v, label: v })), get: () => season, set: (v) => setSeason(v as Season) },
+    get season() { return dayChoice },
+    date: { get: () => worldClock.parts(siteZone()).date, set: (d) => setWorldTime(d, worldClock.parts(siteZone()).time) },
     style: { options: STYLES.map((v) => ({ value: v, label: v })), get: () => style, set: (v) => setStyle(v as Style) },
     relief: {
       options: RELIEFS.map((k) => ({ value: k, label: k === '1' ? 'as measured' : `${k}× hills` })),
@@ -498,16 +878,37 @@ const menu = new GameMenu({
       get: () => (T.TREE_SIMPLE > 0 ? 'cards' : T.TREE_LOLLIPOP > 0 ? 'lollipop' : 'realistic'),
       set: (v) => chooseTrees(v as 'realistic' | 'cards' | 'lollipop'),
     },
-    weather: { options: WEATHERS.map((v) => ({ value: v, label: v })), get: () => WEATHERS[Math.round(T.WEATHER)] ?? WEATHERS[0], set: (v) => setWeatherSelection(v as Weather) },
+    weather: { options: WEATHERS.map((v) => ({ value: v, label: weatherLabel(v) })), get: () => WEATHERS[Math.round(T.WEATHER)] ?? WEATHERS[0], set: (v) => setWeatherSelection(v as Weather) },
+    weatherWhen: {
+      options: [{ value: 'now', label: 'current' }, { value: 'clock', label: 'season date and time' }],
+      get: () => (T.WEATHER_WHEN < 0.5 ? 'now' : 'clock'),
+      set: (v) => { tuneKey('WEATHER_WHEN')?.set(v === 'clock' ? 1 : 0); onTuneChange() },
+    },
+    flights: { options: FLIGHTS.map((v) => ({ value: v, label: flightsLabel(v) })), ...flightsChoice },
+    flightsMap: { get: () => T.FLIGHTS_MAP > 0, set: (on) => { tuneKey('FLIGHTS_MAP')?.set(on ? 1 : 0); onTuneChange() } },
+    upkeep: { get options() { return upkeepChoice().options }, get: () => upkeepChoice().value, set: (v) => chooseUpkeep(v) },
+    reflections: {
+      options: [{ value: 'auto', label: 'auto' }, { value: 'full', label: 'full' }, { value: 'simple', label: 'simple' }],
+      get: () => settings.data.reflections ?? 'auto',
+      set: (v) => { settings.update((d) => (d.reflections = v as 'auto' | 'full' | 'simple')) },
+    },
+    renderer: {
+      options: [{ value: 'webgl', label: 'WebGL' }, { value: 'webgpu', label: drawer.why ? 'WebGPU (stopped)' : 'WebGPU' }],
+      get: () => (gpu ? 'webgpu' : 'webgl'),
+      set: (v) => chooseDrawer(v as Drawer),
+    },
+    puddles: { get: () => !!settings.data.puddles, set: (v) => { settings.update((d) => (d.puddles = v)) } },
     perf: { get: () => perfHud.open, set: (v) => { perfHud.show(v); setPerfWanted(v) } },
     detail: {
-      options: DETAILS.map((v) => ({ value: v, label: v })),
-      get: () => settings.data.detail ?? 'ultra',
+      options: [{ value: 'auto', label: `auto (${autoDetail})` }, ...DETAILS.map((v) => ({ value: v, label: v }))],
+      get: () => settings.data.detail ?? 'auto',
       set: (v) => {
-        settings.update((d) => (d.detail = v as Detail))
+        settings.update((d) => (d.detail = v as Detail | 'auto'))
+        pixels.reset()
+        autoDetail = autoStart
         // a chosen level resets every LOD knob it governs; the panel overrides again from here
-        const n = applyDetail(tuneUI, v as Detail, true)
-        toast(`detail: ${v}${n ? ` · ${n} LOD knob${n === 1 ? '' : 's'} reset` : ''}`, 'ok', 1600)
+        const n = applyDetail(tuneUI, detailNow(), true)
+        toast(`Detail: ${v}${n ? `. ${n} detail knob${n === 1 ? '' : 's'} reset` : ''}`, 'ok', 1600)
       },
     },
     aa: {
@@ -534,11 +935,18 @@ const menu = new GameMenu({
   },
   applyAudio: () => applyAudio(),
   applyBindings: () => applyBindings(),
+  applyHud: () => applyHud(),
   // the world's other stages: "Exit to menu" from the finish screen lands here, and so can a level select
   levels: {
     list: () => stageList.map((l) => ({ id: l.id, name: l.name || l.id })),
     current: () => level?.id ?? null,
     open: (id) => goToStage(id),
+  },
+  games: {
+    list: () => GAMES,
+    current: () => (level ? null : url.param('game')),
+    // leaving one is a fresh page, like leaving a level: it has moved the clock, the player and the vehicles
+    open: (id) => { if (!id || level) url.navigate({ set: { level: null, game: id } }); else { resumeGame(); void openGame(id) } },
   },
 })
 /** the finish screen: the car on a turntable, the winnings, the way on (ui/finishscreen.ts) */
@@ -551,7 +959,6 @@ let finishCompiling = false
 policy.onChange = () => {
   menu.policyChanged()
   ui.refreshSettings()
-  gameHud.setParts(policy.hud)
   applyUiMode()
 }
 
@@ -561,6 +968,7 @@ function pause() {
   paused = true
   input.suppressGameplay = true
   input.menuOpened()
+  if (document.pointerLockElement) document.exitPointerLock()
   document.body.classList.add('paused')
   drive.input.throttle = drive.input.brake = drive.input.steer = 0
   drive.input.handbrake = false
@@ -587,20 +995,28 @@ function restartLevel() {
   raceWorld?.session.reset()
   if (playerModel) repairObject(playerModel.object)
   goToStart(level?.mode ?? null)
+  people.reset()
   if (level?.program) void startProgram(level.program)
+  else if (rerun) void rerun()
   else stopProgram()
-  toast('restarted', 'info', 1200)
+  toast('Restarted', 'info', 1200)
 }
 /** the game's interface or the developer's, on the body and on the widgets */
 function applyUiMode() {
   const m = effectiveUiMode()
   document.body.classList.toggle('game-mode', m === 'game')
-  const fs = document.getElementById('fsbtn')
-  if (fs) fs.textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen'
-  gameHud.show(m === 'game')
-  gameHud.setParts(policy.hud)
-  waypointHud.dock(m === 'game' ? gameHud.waypointSlot : null)
+  if (menu.open) menu.refresh()
+  gameHud.show(true)
+  applyHud()
   if (m === 'game') ui.drawer.set(false)
+}
+/** each piece of the readout is there while the player has it on and no program has taken it away */
+let mapHidden = false
+function applyHud() {
+  const mine = settings.data.hud
+  gameHud.setParts(Object.fromEntries(Object.entries(policy.hud).map(([k, on]) => [k, on && mine[k as HudPart] !== false])) as Record<HudPart, boolean>)
+  const map = !mapHidden && mine.map !== false
+  if (minimap && minimap.shown !== map) minimap.show(map)
 }
 /** the player chose, in the menu or the dialog: remembered in this browser */
 function chooseUiMode(m: UiMode) {
@@ -608,13 +1024,14 @@ function chooseUiMode(m: UiMode) {
   settings.update((d) => (d.ui = m))
   applyUiMode()
   if (menu.open) menu.refresh()
-  toast(m === 'game' ? 'game view — Esc for the menu' : 'developer view', 'info', 1800)
+  toast(m === 'game' ? 'Game view. Esc opens the menu' : 'Developer view', 'info', 1800)
 }
 /** the player's volumes and mute, at the engine bus and the menu blips */
 function applyAudio() {
   const a = settings.data.audio
   engineSound.setUserAudio(engineGain({ ...a, muted: false }), a.muted)
-  sounds.gain = sfxGain(a)
+  sounds.gain = sfxGain(a) * a.interface
+  sfx.setFamilies(a)
   sfx.setUserAudio(sfxGain({ ...a, muted: false }), a.muted)
 }
 /** the bindings, the pad switch and the rumble strength, at the input */
@@ -623,9 +1040,28 @@ function applyBindings() {
   input.pad = settings.data.pad
   input.gamepadEnabled = settings.data.gamepad
   input.haptics.strength = settings.data.haptics
-  minimap?.setExpansionEnabled(!!settings.data.mapExpand)
-  minimap?.setHeadingUp(!!settings.data.mapHeading)
+  mapOptions()
   if (menu.open) menu.refresh()
+}
+/** the map as the player and the knobs have it (game/map/gamemap.ts) */
+function mapOptions() {
+  const d = settings.data
+  minimap?.setOptions({ headingUp: !d.mapNorth, tilted: !d.mapFlat && T.MAP_LEAN > 0, size: d.mapSize, lean: T.MAP_LEAN, zoom: T.MAP_ZOOM, sea: T.WATER_LEVEL_M, units: d.units })
+}
+/** the whole map: the game stands still under it as it does under the menu */
+function openMap(on: boolean) {
+  if (!minimap || minimap.open === on || (on && (paused || finishView.open))) return
+  paused = on
+  input.suppressGameplay = on
+  document.body.classList.toggle('map-open', on)
+  if (on) {
+    if (document.pointerLockElement) document.exitPointerLock()
+    drive.input.throttle = drive.input.brake = drive.input.steer = 0
+    drive.input.handbrake = false
+    ui.drawer.set(false)
+  } else input.swallowFrames = 2
+  minimap.setOpen(on)
+  syncAudible()
 }
 /** Display → Relief, from the dialog or the menu: the world reloads at the new exaggeration */
 function chooseRelief(k: number) {
@@ -639,6 +1075,12 @@ function chooseTrees(t: 'realistic' | 'cards' | 'lollipop') {
   tuneKey('TREE_LOLLIPOP')?.set(t === 'lollipop' ? 1 : 0)
   onTuneChange()
 }
+/** Display → Renderer. A canvas has one kind of context for life: the page starts again. */
+function chooseDrawer(v: Drawer) {
+  drawer.forget()
+  settings.update((d) => (d.renderer = v))
+  url.navigate({ set: { gpu: null } })
+}
 /** Display → Anti-aliasing. Post-process AA rebuilds in place; MSAA is a context attribute and reloads. */
 function chooseAA(v: AAMode) {
   setAAMode(v)
@@ -651,7 +1093,7 @@ function chooseAA(v: AAMode) {
 }
 let dragging = false, lastX = 0, lastY = 0, downAt = 0
 // drive mode: a real car (stuntin dynamics) on the road-band strip, chase camera behind it
-const drive = { on: false, cockpit: false, yaw: 0, pitch: 0, stickYaw: 0, stickPitch: 0, snapCam: false, car: null as DrivableCar | null, input: { throttle: 0, brake: 0, steer: 0, handbrake: false } as CarInput, steerKey: 0 }
+const drive = { on: false, cockpit: false, yaw: 0, pitch: 0, run: 0, stickYaw: 0, stickPitch: 0, snapCam: false, car: null as DrivableCar | null, input: { throttle: 0, brake: 0, steer: 0, handbrake: false } as CarInput, steerKey: 0 }
 
 /*
  * THE ENGINE YOU CAN HEAR.
@@ -671,14 +1113,254 @@ let playerEngine = 0
 let fly: FlyControls | null = null
 
 /**
- * The transport library: a helicopter, a plane, a jet, a UFO, a character in third person.
- *
- * Separate from `fly`, which is the free camera you look at a bake with and is not a vehicle. This
- * one is a craft with physics, and a program says which (`api.transport('helicopter')`). Null
- * until something asks for one — every session that never leaves the free camera pays nothing.
+ * THE PLAYER, OUT OF THE CAR: on foot, on two wheels, in the air (game/modes). `fly` is not one of
+ * these: it is the free camera a bake is looked at with, and nobody is there.
  */
-let transport: TransportControls | null = null
-let craft: CraftKind | null = null
+let me: ModePlayer | null = null
+/** what speed does to the view, in whatever the player is in */
+const feel = new SpeedFeel()
+/** what a spell or a round meets that is not a person (game/powers); site metres in, three's frame out */
+const field: Field = {
+  block: (x, y, z, dx, dy, dz, by) => {
+    const len = Math.hypot(dx, dy, dz)
+    if (len < 1e-4 || !site) return null
+    const mine = drive.on && by === people.crowd?.me.e && drive.car instanceof RapierCar ? drive.car.colliderHandle : undefined
+    const hit = physics?.sweepHit({ x, y: z, z: -y }, { x: dx / len, y: dz / len, z: -dy / len }, len, 0.08, mine) ?? null
+    let k = hit === null ? 1 : hit / len
+    // past the ground's own colliders, which are only near the player, the ground is still there
+    for (let i = 1, n = Math.min(12, Math.ceil(len / 12)); i <= n; i++) {
+      const at = i / n
+      if (at >= k) break
+      const g = site.groundAt(x + dx * at, -(y + dy * at), z + dz * at)
+      if (g !== null && z + dz * at < g - 0.05) { k = at; break }
+    }
+    return k < 1 || hit !== null ? k : null
+  },
+  knock: (at, way, force, harm) => {
+    const p = { x: at.x, y: at.z, z: -at.y }, d = { x: way.x, y: way.z, z: -way.y }
+    if (looseCars()?.shoot(p, d, force * 260, 0.35, harm) || traffic?.shoot(p, d, force * 260, 0.35, harm) || stood.shoot(p, d, force * 260, harm) || left.shoot(p, d, force * 260)) return
+    physics?.explode(p, { radius: 0.8, impulse: 0.4 + force * 0.1, breakAt: 1 })
+  },
+  bang: (at, radius, force, harm) => { blastThings({ x: at.x, y: at.z, z: -at.y }, { radius, impulse: force, damage: harm }) },
+  shove: (at, way, range, radius, force) => {
+    // a ball of air from behind what is to be moved
+    const k = Math.max(2, radius * 0.6)
+    blastThings({ x: at.x + way.x * k, y: at.z + way.z * k, z: -(at.y + way.y * k) }, { radius: range * 0.8, impulse: force * 0.8, lift: 0.25, damage: 0.05 })
+  },
+}
+// a program is made for the target that is bound: the post chain's, which the world is drawn into
+warmup.by = (o) => {
+  const was = renderer.getRenderTarget()
+  if (composer) renderer.setRenderTarget(composer.readBuffer)
+  try { renderer.compile(alone(o), camera, scene) } finally { renderer.setRenderTarget(was) }
+}
+/** the people about on foot, and the player's own fists (game/npc) */
+const people = new PeopleLayer({
+  scene, actors,
+  physics: () => physics,
+  site: () => site,
+  play: (slot, o) => { sfx.play(slot, { at: o.at, gain: o.gain, rate: o.rate, ref: 8 }) },
+  warm: (o) => { void warmup.add(o, true) },
+  jolt: (k) => input.haptics.rumble(Math.min(1, k), k * 0.6, 140),
+  field,
+})
+/** spells, weapons in the hand and things lying about (game/powers) */
+const powers = new PowersLayer({
+  scene, people,
+  play: (slot, o) => { sfx.play(slot, { at: o.at, gain: o.gain, rate: o.rate, ref: 12 }) },
+  warm: (o) => { void warmup.add(o, true) },
+  say: (text) => toast(text, 'info', 1200),
+})
+/** everybody else who is out: on the sidewalks, while nothing is being played (game/npc/passersby.ts) */
+const passersby = new Passersby()
+people.listen((e) => { if (people.crowd) passersby.heard(e, people.crowd) })
+const FRUSTUM = new THREE.Frustum(), SEEN = new THREE.Matrix4(), WHERE = new THREE.Sphere(new THREE.Vector3(), 1.5)
+const outHour: { h: number; until: number; season: Season } = { h: 12, until: 0, season: 'summer' }
+/** the hour and the season out of doors, asked of the calendar once in three seconds */
+function outsideNow(): void {
+  if (performance.now() < outHour.until) return
+  const at = worldClock.parts(siteZone())
+  outHour.h = at.hours; outHour.until = performance.now() + 3000
+  // `season` is the look; the date turns the leaves without it, and the birds go by the leaves
+  outHour.season = seasonPinned ? season : seasonOf(plantDay(at.date, T.WINTER_TREES > 0), sunNow().lat < 0)
+}
+function tickPassersby(dt: number): void {
+  if (!passersby.due(dt)) return
+  // (asking what time it is somewhere is dear)
+  outsideNow()
+  const b = playerBody()
+  FRUSTUM.setFromProjectionMatrix(SEEN.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
+  passersby.tick(site?.walks ?? null, () => people.need(), {
+    x: b.x, y: b.y, perKm: game || !physics ? 0 : T.PEOPLE_ROAM, most: T.PEOPLE_ROAM_MAX, hour: outHour.h,
+    foul: Math.min(1, weather.air.rain / 5 + Math.max(0, -weather.air.temperature - 2) / 25),
+    seen: (x, y) => { WHERE.center.set(x, (site?.groundAt(x, -y) ?? b.z) + 1, -y); return FRUSTUM.intersectsSphere(WHERE) },
+    traffic: (x, y) => (traffic?.carsNear(x, -y, 24, 6) ?? []).some((c) => c.speed > 2 && (x - c.x) * Math.cos(c.yaw) + (y + c.z) * Math.sin(c.yaw) > -2),
+    signal: (ax, ay, bx, by) => traffic?.mayWalk(ax, ay, bx, by, Math.min(9, Math.hypot(bx - ax, by - ay) / 1.4)),
+    shops: (x, y) => { let n = 0; for (const q of site?.manifest.pois ?? []) if (Math.abs(q.x - x) < 120 && Math.abs(q.y - y) < 120) n++; return n },
+  })
+}
+/** where the player is and how they got there, as the crowd wants to know it: site metres */
+function playerBody(): PlayerBody {
+  if (drive.on && drive.car) {
+    const c = drive.car, sp = c.speed
+    return { x: c.pos.x, y: -c.pos.z, z: c.pos.y, vx: c.forward.x * sp, vy: -c.forward.z * sp, yaw: Math.atan2(-c.forward.z, c.forward.x), afoot: false }
+  }
+  if (me?.id) return { x: me.pos.x, y: -me.pos.z, z: me.pos.y, vx: me.vel.x, vy: -me.vel.z, yaw: Math.PI / 2 - me.state.yaw, afoot: me.row?.scheme === 'foot' }
+  const p = drive.car?.pos ?? camera.position
+  return { x: p.x, y: -p.z, z: p.y, vx: 0, vy: 0, yaw: 0, afoot: false }
+}
+/** what might run somebody over: the player's car or bike, and the traffic near anybody */
+function passing(): Passing[] {
+  const out: Passing[] = []
+  const b = playerBody()
+  if (!b.afoot && (drive.on ? !!drive.car : !!me?.held && me.state.grounded)) out.push({ x: b.x, y: b.y, z: b.z, vx: b.vx, vy: b.vy, r: drive.on ? 2.2 : (me?.row?.body.radius ?? 1), mine: true })
+  for (const c of traffic?.carsNear(camera.position.x, camera.position.z, 90, 30) ?? []) {
+    if (!c.loose && c.speed > 2.5) out.push({ x: c.x, y: -c.z, z: c.y, vx: Math.cos(c.yaw) * c.speed, vy: Math.sin(c.yaw) * c.speed, r: 2.2, mine: false })
+  }
+  return out
+}
+/** what the free camera's key goes back to, and what the on-foot key does */
+let lastMode: ModeId = 'drive'
+let beforeWalk: ModeId = 'drive'
+/** what this world's definition says about each mode (tuning.json `look.modes`) */
+let worldModes: Record<string, boolean> | null = null
+/** and about guns (`look.arms`): what a driver has with nothing in hand, and whether aircraft shoot */
+let worldArms: WorldArms | null = null
+/** a running game's word over that */
+let gameArms: { hand?: string | null; aircraft?: boolean } = {}
+const modeName = new ModeName()
+document.body.append(modeName.root)
+/** a program's list, in place of the world's, while it runs */
+let programModes: readonly ModeId[] | null = null
+/** a program may leave the player only what they can walk up to and get into: no Tab, V, B or menu */
+let modeKeys = true
+const mayPick = () => policy.transport && modeKeys
+const modeEvents = new ModeEvents()
+/** motorcycles, aircraft and animals somebody has got off (game/modes/rides.ts) */
+const left = new LeftVehicles(() => physics)
+/** the foam behind a boat, and what it throws up */
+const wake = new Wake()
+scene.add(wake.group)
+neverMirrored.add(wake.group)
+const boatSound = new BoatSound(sfx)
+/** the boats lying at this world's shores */
+const moorings = new Moorings({
+  wet: (x, z) => !!site?.waterAt(x, z),
+  decked: (x, z) => !!site?.waterAt(x, z)?.under,
+  road: (x, z) => site?.edgeInfo(x, z, undefined, true).d ?? Infinity,
+  room: (id, x, z) => (me ? waterRoom(modeRow(id), { x, z }, me.around, 9) : null),
+  put: (id, at, yaw) => (me ? left.add(me.spare(id, at, yaw, Math.floor(at.x * 7 + at.z * 13)), true) : null),
+  has: (b) => left.list.includes(b as (typeof left.list)[number]),
+  remove: (b) => left.remove(b as (typeof left.list)[number]),
+})
+/** the vehicles the world's author put about (points of the kind `vehicle`), until somebody comes near enough to see them */
+let toPlace: Point[] | null = null
+let toPlaceAt = 0
+/** everything left standing about goes, and the world's own are put out again */
+function clearLeft(): void { left.clear(); moorings.clear(); toPlace = null; for (const k of kerbed.splice(0)) { k.remove(); returnParked(k.spot) } }
+
+/** the parked cars whose place a vehicle has that asks to be parked (`places.parked`), and those looked at already */
+const kerbed: { spot: ParkedSpot; remove: () => void }[] = []
+/**
+ * Among the parked cars, whose bodies are drawn in one go and cannot be any other, a place is given over to a real
+ * vehicle as the player comes near it. Which places those are comes from the place's own number, so they stay the same.
+ */
+function tickKerbed(p: { x: number; z: number }): void {
+  for (let i = kerbed.length - 1; i >= 0; i--) {
+    const k = kerbed[i]
+    if (Math.hypot(k.spot.x - p.x, k.spot.z - p.z) < 260) continue
+    k.remove()
+    returnParked(k.spot)
+    kerbed.splice(i, 1)
+  }
+  const kinds = VEHICLES.list().filter((v) => (v.def.places.parked ?? 0) > 0 && v.row.medium === 'ground' && v.row.board && mayRide(v.id))
+  if (!kinds.length || !me || !site || kerbed.length >= 24) return
+  const sum = kinds.reduce((n, v) => n + (v.def.places.parked ?? 0), 0)
+  let next: { car: ParkedCar; id: ModeId; d: number } | null = null
+  parkedWithin(p.x, p.z, 130, (car) => {
+    const s = car.spot, d = Math.hypot(s.x - p.x, s.z - p.z), n = s.seed * 97.31
+    // not under the player's eyes
+    if (d < 25 || (next && next.d <= d)) return
+    let r = (n - Math.floor(n)) * (100 + sum) - 100
+    if (r < 0) return
+    const v = kinds.find((k) => (r -= k.def.places.parked ?? 0) < 0)
+    // on the ground, not on a deck of a car park; and no longer than the car whose place it is, but for a little
+    if (v && v.def.size.length < car.spec.halfL * 2 + 1 && Math.abs((site!.groundAt(s.x, s.z, s.y) ?? Infinity) - s.y) < 0.5) next = { car, id: v.id, d }
+  })
+  const got = next as { car: ParkedCar; id: ModeId } | null
+  if (!got) return
+  // any of its colours, and the same one whenever somebody comes by
+  const { spot } = got.car, coat = Math.floor(spot.seed * 9973)
+  takeParked(got.car)
+  setBeside(got.car, true)
+  if (isCar(got.id)) {
+    const o = definedCar(got.id, spot, -spot.yaw, coat)
+    if (!o) return
+    ;(o.car as RapierCar).stand(spot.x, spot.y, spot.z, -spot.yaw)
+    ;(o.car as RapierCar).park(true)
+    garage.push(o)
+    kerbed.push({ spot, remove: () => { if (garage.includes(o)) dropCar(o) } })
+  } else {
+    const s = left.add(me.spare(got.id, spot, Math.PI / 2 - spot.yaw, coat), true)
+    kerbed.push({ spot, remove: () => { if (left.list.includes(s)) left.remove(s) } })
+  }
+}
+/** a definition has come, gone or changed: what is being ridden follows, at the next look round */
+let vehiclesStale = false
+VEHICLES.onChange(() => { vehiclesStale = true })
+const madeFrom = new WeakMap<DrivableCar, unknown>()
+function freshVehicles(): void {
+  vehiclesStale = false
+  me?.refresh()
+  const car = drive.car, from = car && madeFrom.get(car)
+  if (!car || !from || from === VEHICLES.use(carId).def) return
+  const { x, y, z } = car.pos, yaw = car.yaw, was = drive.on, o = definedCar(carId, { x, z }, yaw)
+  if (!o) return
+  if (was) setDrive(false)
+  useCar(o)
+  const old = garage.find((g) => g.car === car)
+  if (old) dropCar(old)
+  ;(o.car as RapierCar).stand(x, y, z, yaw)
+  if (was) setDrive(true)
+}
+function tickPlaced(): void {
+  const now = performance.now()
+  if (!site || now - toPlaceAt < 500) return
+  toPlaceAt = now
+  if (vehiclesStale) freshVehicles()
+  toPlace ??= worldPoints.points.filter((p) => p.kind === 'vehicle' && isMode(p.vehicle ?? '') && !!modeRow(p.vehicle as ModeId).board)
+  const p = playerPos()
+  tickKerbed(p)
+  toPlace = toPlace.filter((q) => {
+    if (Math.hypot(q.at[0] - p.x, -q.at[1] - p.z) > 400) return true
+    // the ground or the water there may not have been loaded yet: then it is tried again
+    return !mayRide(q.vehicle as ModeId) || !placeVehicle(q.vehicle as ModeId, { x: q.at[0], y: q.at[1], yaw_deg: q.yaw_deg }, true)
+  })
+}
+const ridePrompt = new RidePrompt(() => { hotkey('enter') })
+document.body.append(ridePrompt.root)
+/** the pad's button that is the door pressed and the reset held (move/doorbutton.ts) */
+const door = new DoorButton()
+const holdSign = new HoldSign()
+/** a game's own menu (api.ui.menu) */
+const programMenu = new ProgramMenuView((i) => (ownMenu.open ? ownMenu : game?.menus)?.choose(i), () => (input.onPad ? { pick: 'A', back: 'B' } : { pick: 'Enter', back: 'Esc' }))
+document.body.append(holdSign.root, programMenu.root)
+/** the engine's own list in the same dress, beside a car (tickGear) */
+const ownMenu = new ProgramMenus((fn) => fn())
+ownMenu.changed = (v) => { input.claim('menu', v ? MENU_CONTROLS : null); programMenu.show(v) }
+/** what has been taken into which car (modes/gear.ts), and the button that is held for it */
+const gear = new CarGear(), gearHold = new DoorButton(GEAR_HOLD_S)
+/** the car beside the player that has something for them, and the one that what they wear came out of */
+let gearCar: DrivableCar | null = null, wornFrom: { car: DrivableCar; id: ModeId } | null = null
+/** what the G key would do now */
+let ride: Ride | null = null
+let rideAt = 0
+/** the headlights of whatever is not the car, on whatever that is */
+let modeLamps: LampRig | null = null
+/** the camera's last place as the player got in or out, so that the view goes over instead of jumping */
+const seatChange = { t: 1, p: new THREE.Vector3(), q: new THREE.Quaternion() }
+/** seconds an empty car is given to come to rest before it is parked for good */
+let coasting = 0
 /*
  * THE TWO BUILT-IN GAMES ARE GONE, and the hunt's bones are in `objectives.ts`.
  *
@@ -876,7 +1558,7 @@ perfHud.detail = () => {
   }
   if (site?.grass) {
     const g = site.grass.perf
-    rows.push(`grass gen ${avg('gen', g.genMs).toFixed(1)} · asm ${avg('asm', g.asmMs).toFixed(1)} ms · ${short(avg('gtris', g.triangles))} tris · pend ${g.pendingEmpty}`)
+rows.push(`grass ${avg('gen', g.ms).toFixed(1)} ms · ${short(avg('gtris', g.triangles))} tris · maps ${site.grass.counts.maps.join('/')}`)
   }
   if (splats.length) {
     let resident = 0, gauss = 0, mb = 0
@@ -1000,14 +1682,26 @@ if (perfWanted()) perfHud.show(true)
  * +8 on every channel.
  */
 let composer: EffectComposer | null = null
-/** the puddle reflections (visuals/ssr.ts), when the chain has them; the frame loop feeds it the knobs */
+/** the RENDER_SCALE the scene was last sized for; the frame loop resizes when the knob moves */
+let renderScaleApplied = 1
+/** the reflections (visuals/ssr.ts), when the chain has them; the frame loop feeds it the knobs */
 let ssrPass: SSRPass | null = null
+/** bounced light and occlusion (visuals/ssgi.ts), when GI_SLICES is not 0 */
+let giPass: GiPass | null = null
 /** the bloom (UnrealBloomPass), when BLOOM is on; the frame loop feeds it the knobs */
 let bloomPass: UnrealBloomPass | null = null
+/** the end of the chain (visuals/localtone.ts); the frame loop feeds it the knobs */
+let toneOut: ToneOutputPass | null = null
+/**
+ * Every pass that was ever in the chain. A detail level that turns one off and on again rebuilds the chain, and a
+ * pass thrown away takes its shaders with it: the next chain compiled all thirty again, a second of stopped frames
+ * in the middle of a drive.
+ */
+const chainKept: { gi?: GiPass; ssr?: SSRPass; bloom?: UnrealBloomPass; smaa?: SMAAPass; fxaa?: FXAAPass; out?: ToneOutputPass; veil?: CloudVeilPass } = {}
 /** the tone mapping the renderer was last set to, so a knob change is applied once */
 let toneMappingApplied = -1
 /**
- * The post chain: RenderPass -> the puddle reflections (SSR, when on) -> the AA pass (when post
+ * The post chain: RenderPass -> the reflections (SSR, when on) -> the AA pass (when post
  * AA is the mode) -> OutputPass. The reflections need the composer even under MSAA, where there
  * was none before: the target is then multisampled (`samples`) and three resolves its colour and
  * its float depth, which is what the pass marches through. Under the logarithmic depth fallback
@@ -1016,18 +1710,21 @@ let toneMappingApplied = -1
 function buildPostAA(mode: 'fxaa' | 'smaa' | null) {
   composer?.dispose()
   composer = null
-  ssrPass?.dispose()
   ssrPass = null
-  bloomPass?.dispose()
+  cloudVeil = null
+  giPass?.off()
+  giPass = null
   bloomPass = null
-  const wantSSR = T.SSR > 0
+  toneOut = null
+  const wantSSR = mirrorsStreet()
   const wantBloom = T.BLOOM > 0
-  if (!mode && !wantSSR && !wantBloom) return
+  const wantGi = T.GI_SLICES > 0
+  if (!mode && !wantSSR && !wantBloom && !wantGi) return
   // with the reversed depth buffer the scene target needs float depth (see the renderer's note);
   // a forward buffer (`?depth=standard`, or a GPU without EXT_clip_control that was not sent to
   // the log fallback) gets an ordinary depth texture, which the reflections can read as well
   let target = composerTarget(renderer, innerWidth, innerHeight)
-  if (!target && wantSSR && !renderer.capabilities.logarithmicDepthBuffer) {
+  if (!target && (wantSSR || wantGi) && !renderer.capabilities.logarithmicDepthBuffer) {
     target = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, depthTexture: new THREE.DepthTexture(innerWidth, innerHeight, THREE.UnsignedIntType) })
   }
   // bloom wants the linear half-float frame; with no float depth to hand (log depth) it still works
@@ -1036,31 +1733,63 @@ function buildPostAA(mode: 'fxaa' | 'smaa' | null) {
   if (target && antialias) target.samples = 4
   const c = new EffectComposer(renderer, target)
   c.addPass(new RenderPass(scene, camera))
+  if (target) c.addPass((cloudVeil = chainKept.veil ??= new CloudVeilPass(clouds, () => camera)))
+  // first: it reads the frame as the materials drew it, before anything is laid over it
+  if (wantGi && target) {
+    giPass = chainKept.gi ??= new GiPass(() => camera)
+    c.addPass(giPass)
+  }
   if (wantSSR && target) {
-    ssrPass = new SSRPass(scene, () => camera)
+    ssrPass = chainKept.ssr ??= new SSRPass(scene, () => camera)
     c.addPass(ssrPass)
   }
   if (wantBloom) {
-    bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), T.BLOOM, T.BLOOM_RADIUS, T.BLOOM_THRESHOLD)
+    if (!chainKept.bloom) {
+      chainKept.bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), T.BLOOM, T.BLOOM_RADIUS, T.BLOOM_THRESHOLD)
+      // the sun is hundreds of times brighter than anything it lights: let in whole, the widest blur
+      // turns it into a white plate with an edge. And a soft knee, so nothing pops as it crosses.
+      const high = chainKept.bloom.materialHighPassFilter
+      high.fragmentShader = high.fragmentShader.replace('mix( outputColor, texel, alpha )', 'mix( outputColor, vec4( min( texel.rgb, vec3( 7.0 ) ), texel.a ), alpha )')
+      high.uniforms.smoothWidth.value = 0.9
+    }
+    bloomPass = chainKept.bloom
     c.addPass(bloomPass)
   }
-  if (mode) c.addPass(mode === 'smaa' ? new SMAAPass() : new FXAAPass())
-  c.addPass(new OutputPass())
-  c.setSize(innerWidth, innerHeight)
-  c.setPixelRatio(renderer.getPixelRatio())
+  if (mode === 'smaa') c.addPass((chainKept.smaa ??= new SMAAPass()))
+  else if (mode) c.addPass((chainKept.fxaa ??= new FXAAPass()))
+  const out = (chainKept.out ??= new ToneOutputPass())
+  toneOut = out
+  ;(out as unknown as { uniforms: Record<string, unknown> }).uniforms.uGrade = gradeUniform
+  ;(out as unknown as { uniforms: Record<string, unknown> }).uniforms.uBalance = balanceUniform
+  c.addPass(out)
+  c.setPixelRatio(sceneSize.ratio)
   composer = c
+  renderScaleApplied = NaN // the canvas may have been standing in for it: sized again before the next frame
 }
 
-/** the RENDER_SCALE the canvas was last sized for; the frame loop resizes when the knob moves */
-let renderScaleApplied = 1
+let dprApplied = devicePixelRatio
+/** the page's size the canvas was last made for */
+const canvasAt = [0, 0]
 function resize() {
   const w = innerWidth, h = innerHeight
-  // RENDER_SCALE (Display ▸ Detail): draw fewer pixels and let the canvas stretch them
-  renderScaleApplied = T.RENDER_SCALE
-  renderer.setPixelRatio(Math.min(2, devicePixelRatio) * Math.max(0.25, Math.min(1, T.RENDER_SCALE)))
-  renderer.setSize(w, h, false)
-  composer?.setPixelRatio(renderer.getPixelRatio())
-  composer?.setSize(w, h)
+  // RENDER_SCALE (Display ▸ Detail): draw fewer pixels and stretch them
+  renderScaleApplied = T.RENDER_SCALE * pixels.scale
+  dprApplied = devicePixelRatio
+  const screen = Math.min(2, devicePixelRatio), scene = screen * Math.max(0.25, Math.min(1, renderScaleApplied))
+  setSceneSize(scene, w, h)
+  // with a post chain it is the chain that shrinks, and the canvas is left alone (visuals/scenesize.ts)
+  const canvas = composer ? screen : scene
+  if (renderer.getPixelRatio() !== canvas || canvasAt[0] !== w || canvasAt[1] !== h) {
+    canvasAt[0] = w
+    canvasAt[1] = h
+    renderer.setPixelRatio(canvas)
+    renderer.setSize(w, h, false)
+  }
+  if (composer) {
+    // both at once: the setters would make every target twice
+    ;(composer as unknown as { _pixelRatio: number })._pixelRatio = scene
+    composer.setSize(w, h)
+  }
   camera.aspect = w / h
   camera.updateProjectionMatrix()
 }
@@ -1080,7 +1809,8 @@ document.body.append(chromeBack)
 addEventListener('resize', resize)
 // the last quarter-second is worth keeping too: a reload can land between ticks
 addEventListener('pagehide', saveResume)
-addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveResume() })
+addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveResume(); else pixels.back() })
+addEventListener('focus', () => pixels.back())
 
 /*
  * GO QUIET WHEN NOBODY IS LOOKING OR THE GAME IS HELD (Rich, 2026-09-27: "it would be great if we
@@ -1120,6 +1850,7 @@ resize()
 // loading
 async function loadIndex() {
   const idx = await fetchJSON<{ sites: IndexEntry[] }>('/sites/index.json')
+  namePlaces(idx.sites)
   const want = readStanceParam()?.site || url.worldSlug() || idx.sites[0]?.slug
   ui.setSites(idx.sites, want ?? '')
   if (want) await loadSite(want)
@@ -1129,6 +1860,8 @@ async function loadSite(slug: string) {
   url.write({ slug })
   ui.setSite(slug)
   if (site) {
+    // the open doors have walls in the physics that goes with it
+    site.interiors.reset()
     scene.remove(site.group)
     site.group.traverse((o) => {
       if (o instanceof THREE.Mesh) {
@@ -1141,6 +1874,12 @@ async function loadSite(slug: string) {
     })
     site = null
   }
+  // whoever is out of the car has a body in there too
+  me?.leave()
+  lastMode = carId = 'drive'
+  carMove = undefined
+  clearLeft()
+  dropCars()
   // THE CAR GOES BEFORE THE WORLD IT IS IN. A `RapierCar` holds rigid bodies that belong to the
   // physics world, so freeing the world first and the car second hands wasm-freed handles to
   // `vehicle.free()` — the order here is the whole of what stops that.
@@ -1148,15 +1887,19 @@ async function loadSite(slug: string) {
     scene.remove(drive.car.mesh)
     ;(drive.car as { free?: () => void }).free?.()
     drive.car = null
-    squeal?.stop()
-    squeal = null
+    carSounds.drop()
+    rideSounds.drop()
   }
   // The physics world belongs to the SITE. A new site is a new world, not one carrying the old
   // world's heightfield tiles at the old site's origin — which would be ground in the right place
   // and the wrong bake.
   stopProgram()
+  powers.dispose()
+  people.dispose()
   traffic?.dispose()
   traffic = null
+  loose?.dispose()
+  loose = null
   missiles?.dispose()
   missiles = null
   gun?.dispose()
@@ -1169,10 +1912,12 @@ async function loadSite(slug: string) {
   fixtures = null
   physics?.free()
   physics = null
+  firm.reset()
   stuntDoc = null
+  openMap(false)
   minimap?.dispose()
   minimap = null
-  status(`loading ${slug}…`)
+  status(`Loading ${placeName(slug)}`)
   const manifest = await fetchJSON<Manifest>(`/sites/${slug}/web/manifest.json`)
   // terrain exaggeration is decided BEFORE anything decodes: the URL, else the stance, else the
   // world's own look (tuning.json, written by the world editor). It is a load-time transform on
@@ -1203,10 +1948,14 @@ async function loadSite(slug: string) {
   // The start is known before the site is built, so the first kilometre is around the level's
   // point (else the world's home) and not around the bake's photo station.
   const levelIdEarly = url.param('level') ?? await publishedLaunch()
-  const [pointsDoc, earlyLevel] = await Promise.all([
+  const [pointsDoc, earlyLevel, vehicleFaults] = await Promise.all([
     loadPoints(slug),
     levelIdEarly ? loadLevel(levelIdEarly).catch(() => null) : Promise.resolve(null),
+    // the vehicles this world and the library bring, before anything asks for one
+    Promise.all([openWorldVehicles(slug), openLibraryVehicles()]).then((x) => x.flat()),
   ])
+  const tryout = openTryout()
+  for (const line of vehicleFaults) { console.warn(`vehicles: ${line}`); devNote(`vehicle ${line}`) }
   worldPoints = pointsDoc
   const startPt = startOf(worldPoints, earlyLevel?.start)
   // A STANCE IN THE URL IS WHERE THE CAR WILL BE PUT, so the first kilometre is built around it,
@@ -1216,7 +1965,16 @@ async function loadSite(slug: string) {
   const focus = stanceCar && Number.isFinite(stanceCar[0]) && Number.isFinite(stanceCar[2])
     ? { x: stanceCar[0], z: stanceCar[2] }
     : startPt ? { x: startPt.at[0], z: -startPt.at[1] } : null
+  // `?knobs=FAR_WORLD:0,TREE_FINE_M:400`: tuning knobs for this page only, set before the world is built, for those that are read once
+  for (const kv of url.param('knobs')?.split(',') ?? []) { const [name, v] = kv.split(':'); if (!tuneUI.access.forPage(name, Number(v))) console.warn(`no such knob: ${kv}`) }
   site = await buildSite(manifest, status, LITE, renderer, scene.fog as THREE.FogExp2, season, style, focus ? { focus } : {})
+  {
+    // the flags, the crossings' posts, and the big roads that are heard from afar
+    const built = site, over = (q: { x: number; y: number; z: number }, h: number) => ({ x: q.x, y: (built.groundAt(q.x, -q.y) ?? q.z) + h, z: -q.y })
+    const flags = (built.manifest.street ?? []).filter((q) => q.kind === 'flagpole').map((q): Standing => ({ slot: 'flag.loop', ...over(q, (q.h_m ?? 9) - 1) }))
+    const posts = (built.manifest.signals?.masts ?? []).map((q): Standing => ({ slot: 'signal.walk', ...over(q, 1.2) }))
+    worldSounds.setMap([...flags, ...posts], roadPoints(built.chains()))
+  }
   // Built AFTER the site and awaited, because it is bound to `site.groundAt` and because the first
   // thing it does is a 4.3 MB dynamic import. A failure here must not take the world with it: a
   // viewer with no physics is the viewer as it has always been, and a viewer that failed to load
@@ -1246,17 +2004,17 @@ async function loadSite(slug: string) {
    */
   const levelId = url.param('level')
   const early = levelId && earlyLevel?.id === levelId ? earlyLevel : levelId ? await loadLevel(levelId).catch(() => null) : null
-  const trafficNeedsPhysics = !!early?.simulations?.some((x) => x.kind === 'traffic') || T.TRAFFIC_DENSITY > 0
+  const trafficNeedsPhysics = !!early?.simulations?.some((x) => x.kind === 'traffic') || anyTraffic()
   physics = await buildPhysics(site, {
     // `?phys=` first, then the player's own choice (Escape menu → Physics), then what the world
     // needs, then the world's PHYS_ENABLED knob (its tuning.json) — Rich, 2026-09-30: a world may
     // default physics on for the plain viewer, and the menu may overrule it
-    enabled: physParam != null ? Number(physParam) > 0 : settings.data.physics === 'on' ? true : settings.data.physics === 'off' ? false : stuntsNeedPhysics || trafficNeedsPhysics || undefined,
+    enabled: physParam != null ? Number(physParam) > 0 : settings.data.physics === 'on' ? true : settings.data.physics === 'off' ? false : stuntsNeedPhysics || trafficNeedsPhysics || (!!tryout && isCar(tryout)) || undefined,
   }).catch((e) => {
     console.warn('physics: not started —', e)
     return null
   })
-  if (physics) status(`physics: ${physics.phys.hz} Hz`)
+  if (physics) { devNote(`physics: ${physics.phys.hz} Hz`); hearBreaks(physics) }
   // the restored PHYS_GRAVITY knob, before anything falls
   applyPhysicsCarTune()
   applySky(season)
@@ -1302,7 +2060,7 @@ async function loadSite(slug: string) {
   if (stuntsHere) {
     stuntWorld = stuntsHere
     scene.add(stuntsHere.group)
-    status(`stunts: ${stuntsHere.count} fixture${stuntsHere.count === 1 ? '' : 's'}${physics ? '' : ' — no physics, so they are scenery'}`)
+    devNote(`stunts: ${stuntsHere.count} fixture${stuntsHere.count === 1 ? '' : 's'}${physics ? '' : ' — no physics, so they are scenery'}`)
   }
   // for probes and the console. `tune` is the same knob table the F6 panel drives, so a probe can
   // sweep a knob exactly as Rich would and see the same rebuild — the module's `export let`s
@@ -1333,10 +2091,25 @@ async function loadSite(slug: string) {
     get traffic() {
       return traffic
     },
+    /** the parked cars somebody has hit */
+    get loose() { return loose },
+    /** the vehicles left standing about */
+    get left() { return left.list },
+    /** the boats lying at the shores, and the foam behind the one under way */
+    moorings,
+    wake,
+    setDrive: (on: boolean) => setDrive(on),
+    boom,
     scene,
     camera,
     /** the analytic lamp pool (retro.ts), for probes of the FAKE lighting path */
     flood,
+    /** every lamp that is not the sun (visuals/lightgrid.ts): `setGroup(key, lamps)`, `stats` */
+    /** the detail level in force and the resolution `auto` has settled on; `use` tries one without saving it */
+    detail: { now: detailNow, pixels, use: (v: Detail) => { applyDetail(tuneUI, v, false, true); return v } },
+    lightGrid,
+    /** the shadow cascades and the bounced-light pass, for a probe */
+    cascades,
     // probes that need to read PIXELS must render and call gl.readPixels in the same turn: the
     // viewer's renderer has no preserveDrawingBuffer, so a drawImage a frame later reads a
     // cleared buffer and every measurement comes back black
@@ -1404,18 +2177,20 @@ async function loadSite(slug: string) {
      * `presets` is the library itself — list, snapshot, put, remove, export — and `preset` is the
      * one call a story tells it to make.
      */
-    /**
-     * The transport library: `__apex.craft('helicopter')`, or null for the free camera.
-     *
-     * The same call the program layer's `api.transport(...)` makes, so what a level does and what
-     * a probe does go through one path — two ways into a mode is how they end up disagreeing about
-     * whether the free camera is enabled.
-     */
-    craft: (kind: CraftKind | null) => {
-      setCraft(kind)
-      return transport?.readout() ?? null
+    /** get about some other way: `piedmont.mode('helicopter')`, null for the free camera; with nothing, what it is */
+    mode: (id?: ModeId | null) => {
+      if (id !== undefined) setMode(id)
+      return { mode: currentMode(), offered: modesOffered(), ...(me?.id ? me.readout() : {}) }
     },
-    get transport() { return transport },
+    get me() { return me },
+    /** the ways of getting about, as a program has them (game/modes/api.ts) */
+    modes: modesApi,
+    /** every vehicle there is: `piedmont.vehicles.define({ ... })` brings one, `.list()` shows them (game/vehicles) */
+    vehicles: VEHICLES,
+    get people() { return people },
+    get powers() { return powers },
+    /** run a program from its JavaScript, with no service to build it: `piedmont.runProgram(js)` */
+    runProgram: (js: string) => runProgram(js),
     get presets() { return presets },
     preset: (target: string | Record<string, number>, opts?: { over?: number; ease?: 'linear' | 'in' | 'out' | 'inOut'; done?: () => void }) => {
       if (!presets) return null
@@ -1425,10 +2200,9 @@ async function loadSite(slug: string) {
       if (!t) onTuneChange()
       return t ? { over: t.over, stepped: presets.stepped(target) } : { over: 0, stepped: presets.stepped(target) }
     },
-    /** how far the minimap's photograph is from its linework, at the bake's own control points */
-    minimapRegistration: () => minimap?.registration() ?? null,
-    /** where the minimap's road linework comes from (vector cells, not the whole network) */
-    minimapVectors: () => minimap?.vectorStats() ?? null,
+    /** the map (game/map/gamemap.ts): open it, zoom it, mark a place, and what it costs (`map.stats()`) */
+    get map() { return minimap },
+    openMap: (on = true) => openMap(on),
     /** the address index, for probes: `search('1053 route 3')` */
     search: (q: string) => (searchIndex.ready ? searchIndex.find(q) : null),
     searchCounts: () => ({ ready: searchIndex.ready, ...searchIndex.counts }),
@@ -1499,6 +2273,8 @@ async function loadSite(slug: string) {
      *
      * So the app exposes its own draw, and probes use it instead of reaching for the renderer.
      */
+    /** what the last frame's processor time went on, by section */
+    get framePerf() { return framePerf },
     drawFrame: (cam?: THREE.Camera) => {
       if (!composer) return renderer.render(scene, cam ?? camera)
       // a probe that points its own camera somewhere (the sky, a junction) has to point the
@@ -1508,6 +2284,14 @@ async function loadSite(slug: string) {
       composer.render()
       if (cam) for (const p of composer.passes) if (p instanceof RenderPass) p.camera = camera
     },
+    clouds,
+    weather,
+    flights,
+    lightning,
+    /** what is heard: the effects, the surroundings and what they found of the place, the engine */
+    sfx,
+    worldSounds,
+    engineSound,
     THREE, // probes need Raycaster/Vector3 in the page, and there is no other handle on it
     // the world's clock: probes and the console drive time of day through this
     time: {
@@ -1525,6 +2309,7 @@ async function loadSite(slug: string) {
       parts: (tz = Intl.DateTimeFormat().resolvedOptions().timeZone) => worldClock.parts(tz),
       setLocal: (date?: string, time?: string, tz = Intl.DateTimeFormat().resolvedOptions().timeZone) => {
         worldClock.setLocal(tz, date, time)
+        if (date) seasonPinned = false
         applySky(season, false)
       },
       sun: () => sunNow(),
@@ -1534,8 +2319,9 @@ async function loadSite(slug: string) {
     rig,
     /** the post chain, or null when neither post AA nor the puddle reflections are on */
     get composer() { return composer },
-    /** the puddle reflections pass (visuals/ssr.ts), or null while SSR is off or the depth is logarithmic */
+    /** the reflections pass (visuals/ssr.ts), or null while they are simple or the depth is logarithmic */
     get ssr() { return ssrPass },
+    probe: carProbeStats,
     tune: {
       tabs: TUNE_TABS,
       names: () => TUNE_TABS.flatMap((t) => t.sections.flatMap((sec) => sec.keys.map((k) => k.name))),
@@ -1553,8 +2339,9 @@ async function loadSite(slug: string) {
   buildPostAA(postAAFor(slug))
   applyLayers()
   fillInfo(manifest)
-  fly ??= new FlyControls(camera, orbit, canvas, (x, z) => site?.groundAt(x, z) ?? null)
-  transport ??= new TransportControls(camera, orbit, canvas, (x, z) => site?.groundAt(x, z) ?? null)
+  fly ??= new FlyControls(camera, orbit, canvas, (x, z, from) => site?.groundAt(x, z, from) ?? null)
+  me ??= new ModePlayer({ behind: () => feel.back, camera, orbit, canvas, scene, physics: () => physics, ground: () => site })
+  me.overlay = people.overlay
 
   // the captured world, if this site has one attached (or ?splats=<world> named one). It is a
   // skin over the bake, never the ground: see docs/dev/specs/PLAN-SPLAT-ROUTES.md.
@@ -1604,19 +2391,34 @@ async function loadSite(slug: string) {
     }
   }
   attribution.set(manifest)
-  minimap = new MiniMap(document.body, manifest)
-  minimap.onTeleport = (x, y) => teleportTo(x, y)
-  minimap.teleportAllowed = () => policy.teleport
-  minimap.setExpansionEnabled(!!settings.data.mapExpand)
-  minimap.setHeadingUp(!!settings.data.mapHeading)
+  minimap = new GameMap(document.body, manifest, placeName(manifest.slug))
+  applyHud()
+  minimap.onTeleport = (x, y, road) => teleportTo(x, y, road)
+  minimap.teleportAllowed = () => policy.teleport && settings.data.mapTeleport
+  minimap.onNoWay = () => toast('No way there by road', 'warn', 3500)
+  minimap.onArrive = () => toast('You are there', 'ok', 1800)
+  minimap.onHold = (k, at) => holdSign.show(k, 'Hold: go there', at)
+  minimap.onWant = (on) => openMap(on)
+  mapOptions()
   // Per-site knob overrides FIRST — before the car is built, because a knob read at spawn
   // (`PHYS_CAR_SOURCE`, `PHYS_PROFILE`) would otherwise keep the old value until a reload. Still
   // AFTER the panels restored this browser's values so the committed file wins, and still undoing
   // whatever the previous site's file had set.
+  {
+    const at = manifest.frame?.anchor, place = { lat: at?.lat ?? 39, lon: at?.lon ?? -77 }
+    weather.setPlace(place)
+    flights.open(slug, place)
+    void loadClimate(slug).then((climate) => { if (climate && site?.manifest.slug === slug) { site.manifest.climate = climate; weather.setPlace({ ...place, climate }) } })
+  }
+  // the last world's upkeep is not this one's; a knob moved in the panel stays moved, as every knob does
+  const upkeepHeld = siteTuneAccess.touched?.().has('UPKEEP') ?? false
+  if (!upkeepHeld) tuneKey('UPKEEP')?.set(resolveUpkeep(UPKEEP_DEFAULT)!.level)
   const tuned = await applySiteTuning(slug, siteTuneAccess)
+  worldModes = tuned.look?.modes ?? null
+  worldArms = tuned.look?.arms ?? null
   // the player's Display ▸ Detail outranks the world's own look file on the knobs it governs
   // (DC's tuning.json sets the hero lamp modes, for one); the panel's own overrides still win
-  applyDetail(tuneUI, settings.data.detail ?? 'ultra', false, true)
+  applyDetail(tuneUI, detailNow(), false, true)
   const urlQ = url.read().params
   const st = readStanceParam()
   const resume = st && st.site === slug ? null : readResume(slug)
@@ -1634,6 +2436,13 @@ async function loadSite(slug: string) {
   // or shared view's style gives way to the world's, as before.
   if (tuned.look?.style && !urlQ.get('style') && isStyle(tuned.look.style) && tuned.look.style !== style) setStyle(tuned.look.style)
   if (tuned.look?.season && !urlQ.get('season') && SEASONS.includes(tuned.look.season as Season) && tuned.look.season !== season) setSeason(tuned.look.season as Season)
+  // how well it is kept: the world's own word, then the player's (Display > Upkeep), then the link's; a level's comes after
+  worldUpkeep = resolveUpkeep(tuned.look?.upkeep) ? tuned.look!.upkeep : T.UPKEEP
+  const mineUpkeep = settings.data.upkeep ?? 'world'
+  if (!upkeepHeld) setUpkeep(mineUpkeep === 'world' ? worldUpkeep : mineUpkeep, false)
+  if (urlQ.get('upkeep')) setUpkeep(Number.isFinite(Number(urlQ.get('upkeep'))) ? Number(urlQ.get('upkeep')) : urlQ.get('upkeep'), false)
+  // when it opens; a shared view keeps its own hour, a level's comes after this, and so does the player's own
+  if (tuned.look?.time && !(st && st.site === slug)) { setClock(undefined, tuned.look.time); applySky(season, false) }
   if (tuned.applied || tuned.unknown.length || tuned.kept.length) {
     onTuneChange()
     toast(`${slug}: ${tuned.applied} site knobs applied${tuned.kept.length ? `, ${tuned.kept.length} left as you set them (${tuned.kept.slice(0, 3).join(', ')})` : ''}${tuned.unknown.length ? `, ${tuned.unknown.length} unknown (${tuned.unknown.slice(0, 3).join(', ')})` : ''}`, 'ok', 4000)
@@ -1673,43 +2482,37 @@ async function loadSite(slug: string) {
     const id = await publishedLaunch()
     if (id) await openLevel(id)
   }
+  if (!level) { people.open(await loadPeople(slug), null); powers.open(await loadPickups(slug), null) }
+  // there will be passers-by: their bodies and shaders are made now and not on the first street
+  if (site?.walks && T.PEOPLE_ROAM > 0) people.need()
   // a BARE world with the knob already on: the switch is a world setting, so bring traffic up
   // without waiting for the slider to move (a stage's own openLevel call has handled it above)
-  if (!level && !traffic && T.TRAFFIC_DENSITY > 0 && site) {
+  if (!level && !traffic && anyTraffic() && site) {
     lastDensityKnob = T.TRAFFIC_DENSITY
+    lastRoamKnob = roamKey()
     void buildTraffic({ kind: 'traffic' })
   }
   // after the level, so "now" wins over the level's saved clock and a pinned time wins over both
   applyClockPin()
+  // last of all, because a game keeps its own hours
+  const wantGame = url.param('game')
+  if (wantGame && !level) await openGame(wantGame)
+  if (tryout) setMode(tryout)
   void refreshStages()
 }
 
-/**
- * The clock the tuner last asked for, kept across a reload.
- *
- * A level carries its own time and reapplies it on every load, which is why picking "now" only
- * lasted until the next refresh. "now" stores a follow flag and the next load goes back to the
- * wall clock. Setting a date or dragging the slider stores that instant instead, and the level's
- * time only applies when nothing has been chosen yet.
- */
-const CLOCK_KEY = 'piedmont-clock'
-type ClockPin = { follow: 'now' } | { follow: 'set'; date: string; time: string }
-function saveClockPin(pin: ClockPin) {
-  try { localStorage.setItem(CLOCK_KEY, JSON.stringify(pin)) } catch { /* private window */ }
-}
-function readClockPin(): ClockPin | null {
-  try {
-    const j = JSON.parse(localStorage.getItem(CLOCK_KEY) ?? 'null') as ClockPin | null
-    if (j?.follow === 'now') return j
-    if (j?.follow === 'set' && j.date && j.time) return j
-  } catch { /* corrupt or blocked */ }
-  return null
+/** a time of day as a world or a level writes it: by the clock of the place ("17:40"), or by its sun ("sunset-45m") */
+function setClock(date: string | undefined, time: string | undefined): void {
+  if (date) worldClock.setLocal(siteZone(), date, undefined)
+  const s = sunNow(), at = time ? sunMoment(time, worldClock.ms, s.lat, s.lon) : null
+  if (at !== null) worldClock.ms = at
+  else if (time) worldClock.setLocal(siteZone(), undefined, time)
 }
 function applyClockPin() {
-  const pin = readClockPin()
+  const pin = readClockPin(localStorage, sessionStorage)
   if (!pin || !site) return
   if (pin.follow === 'now') worldClock.home()
-  else worldClock.setLocal(siteZone(), pin.date, pin.time)
+  else worldClock.setLocal(siteZone(), pin.date ?? realDate(), pin.time)
   applySky(season, false)
 }
 
@@ -1775,11 +2578,13 @@ async function openLevel(id: string) {
   const needsPhysics = !!lvl.simulations?.some((x) => x.kind === 'traffic')
   if (needsPhysics && !physics && site) {
     physics = await buildPhysics(site, { enabled: true }).catch((e) => { console.warn('physics: not started —', e); return null })
-    if (physics) status(`physics: ${physics.phys.hz} Hz`)
+    if (physics) { devNote(`physics: ${physics.phys.hz} Hz`); hearBreaks(physics) }
   }
   playerVehicle = null
   playerModel = null
-  if (lvl.player?.vehicle) {
+  // a level may name any vehicle there is; it is given to the player at the start, below
+  const named = lvl.player?.vehicle && VEHICLES.has(lvl.player.vehicle) && !isBuild(lvl.player.vehicle) ? lvl.player.vehicle : null
+  if (lvl.player?.vehicle && !named) {
     /*
      * A BUILD FIRST, THEN A CATALOG ITEM. `player.vehicle` may name a vehicle build — a model plus
      * the dynamics somebody tuned for it, which is what the vehicles screen and the `vehicle_save`
@@ -1811,16 +2616,18 @@ async function openLevel(id: string) {
     // mesh on the asset, a file that will not decode — and the wedge is the fallback, never no car.
     const spec = (playerVehicle ?? defaultVehicle('hero-car')).spec
     playerModel = await loadCarModel(modelId, spec, playerVehicle?.mesh, playerVehicle?.finish)
-    if (playerModel) status(`car: ${lvl.player.vehicle} (${playerModel.variant}, ×${playerModel.scale.toFixed(2)}, ${playerModel.glazed} glazed)`)
+    if (playerModel) devNote(`car: ${lvl.player.vehicle} (${playerModel.variant}, ×${playerModel.scale.toFixed(2)}, ${playerModel.glazed} glazed)`)
     else toast(`${lvl.player.vehicle} has no usable model — driving the default body`, 'warn', 5000)
   }
+  levelCar = { vehicle: playerVehicle, model: playerModel }
   const report = await applyLevel(lvl, {
     world: site?.manifest.slug ?? '',
     setTimeLocal: (date, time) => {
-      worldClock.setLocal(siteZone(), date, time)
+      setClock(date, time)
       applySky(season, false)
     },
     setWeather: (w) => setWeatherSelection(w as Weather),
+    setUpkeep: (u) => setUpkeep(u, false),
     applyPreset: (p) => {
       if (!presets) return null
       if (typeof p === 'string' && !presets.get(p)) return null
@@ -1867,7 +2674,7 @@ async function openLevel(id: string) {
    */
   const levelTraffic = lvl.simulations?.find((x) => x.kind === 'traffic') as TrafficSpec | undefined
   // the TRAFFIC_DENSITY knob can put traffic on the roads of ANY level, whether or not it asked
-  const wantTraffic = levelTraffic ?? (T.TRAFFIC_DENSITY > 0 ? ({ kind: 'traffic' } as TrafficSpec) : undefined)
+  const wantTraffic = levelTraffic ?? (anyTraffic() ? ({ kind: 'traffic' } as TrafficSpec) : undefined)
   if (wantTraffic) await buildTraffic(wantTraffic)
   else {
     traffic?.dispose()
@@ -1879,22 +2686,31 @@ async function openLevel(id: string) {
    * the level said. Throw it away; the next Tab (or the program's `transport('drive')`) makes the
    * level's car, on the level's physics.
    */
+  clearLeft()
+  dropCars()
   if (drive.car) {
     const wasDriving = drive.on
     if (wasDriving) setDrive(false)
     scene.remove(drive.car.mesh)
     ;(drive.car as { free?: () => void }).free?.()
     drive.car = null
-    squeal?.stop()
-    squeal = null
+    carId = 'drive'
+    carMove = undefined
+    playerVehicle = levelCar.vehicle
+    playerModel = levelCar.model
+    carSounds.drop()
     if (wasDriving) setDrive(true)
   }
   // the level's start (its point, else the world's home) in its mode — the level's `mode` was
   // validated and stored and never applied; a point's own mode wins over it
   if (lvl.start || lvl.mode || startOf(worldPoints, null)) goToStart(lvl.mode ?? null)
+  if (named) setMode(named, whereFrom(), false)
+  // whoever the editor placed for this level, where the player can be found
+  people.open(await loadPeople(site!.manifest.slug), lvl.id)
+  powers.open(await loadPickups(site!.manifest.slug), lvl.id)
   // and the program, last: it may read the traffic and the races, so both are in place first
   if (lvl.program) await startProgram(lvl.program)
-  else stopProgram()
+  else { rerun = null; stopProgram() }
 }
 
 /** the level in force, for the probe surface and for whatever runs simulations later */
@@ -1935,41 +2751,88 @@ async function buildTraffic(want: TrafficSpec): Promise<void> {
   scene.add(traffic.group)
   // each car model's shaders, compiled in the background as the model loads rather than on the
   // frame its first car is drawn (KHR_parallel_shader_compile where the driver has it)
-  traffic.warm = (o) => { void renderer.compileAsync(o, camera, scene).catch(() => {}) }
+  traffic.warm = (o) => { void warmup.add(o) }
   // every hit on a car goes to whatever program is listening, in the program's frame (site metres)
-  traffic.onHit((ev) => {
-    if (!trafficHitFns.size) return
-    const info: TrafficHitInfo = { entity: ev.e, effect: ev.effect, force: ev.force, weapon: ev.weapon, at: { x: ev.at.x, y: -ev.at.z, z: ev.at.y } }
-    for (const fn of trafficHitFns) fn(info)
-  })
+  traffic.onHit(tellHit)
   /*
    * THE TRAFFIC'S CRASHES, placed where they happen, in each car's own voice, and rationed: a
    * pile-up reports hundreds of contacts a second and SFX_TRAFFIC_CRASH_PER_S of them are heard.
    * The player's own contacts are left to `watchPlayerImpacts`, which already plays them —
    * anything within three metres of the player's car is taken to be one of those.
    */
-  let crashTokens = 0
-  let crashTokensAt = performance.now()
-  traffic.onCrash((ev) => {
-    const now = performance.now()
-    crashTokens = Math.min(T.SFX_TRAFFIC_CRASH_PER_S, crashTokens + ((now - crashTokensAt) / 1000) * T.SFX_TRAFFIC_CRASH_PER_S)
-    crashTokensAt = now
-    if (crashTokens < 1) return
-    const c = crashSlot(ev.peak, T.CRASH_LIGHT_NS, T.CRASH_HEAVY_NS)
-    if (!c) return
-    const p = drive.car?.pos
-    if (p && Math.hypot(p.x - ev.at.x, p.z - ev.at.z) < 3) return
-    crashTokens -= 1
-    sfx.play(c.slot, { at: ev.at, gain: c.gain, scopes: [ev.sounds], ref: c.slot === 'crash.heavy' ? 25 : undefined })
-    if (c.glass) sfx.play('crash.glass', { at: ev.at, gain: 0.6, scopes: [ev.sounds] })
-  })
+  traffic.onCrash(hearCrash)
   try {
-    const n = await traffic.load(site.manifest.slug, want)
-    status(`traffic: ${n} cars`)
+    const n = await traffic.load(site.manifest.slug, want, camera.position)
+    // cars going about their day are not news
+    if (!traffic.roaming) devNote(`traffic: ${n} cars`)
     for (const p of traffic.problems) toast(`traffic: ${p}`, 'warn', 6000)
-    if (!n) toast(`${level?.id ?? 'level'}: traffic asked for, but no zone or density put a car anywhere`, 'warn', 6000)
+    if (!n && !traffic.roaming) toast(`${level?.id ?? 'level'}: traffic asked for, but no zone or density put a car anywhere`, 'warn', 6000)
   } catch (e) {
     toast(`traffic: ${String((e as Error).message ?? e)}`, 'warn', 8000)
+  }
+}
+function tellHit(ev: TrafficHitEvent): void {
+  if (!trafficHitFns.size) return
+  const info: TrafficHitInfo = { entity: ev.e, effect: ev.effect, force: ev.force, weapon: ev.weapon, at: { x: ev.at.x, y: -ev.at.z, z: ev.at.y } }
+  for (const fn of trafficHitFns) fn(info)
+}
+let crashTokens = 0
+let crashTokensAt = 0
+function hearCrash(ev: TrafficCrashEvent): void {
+  const now = performance.now()
+  crashTokens = Math.min(T.SFX_TRAFFIC_CRASH_PER_S, crashTokens + ((now - crashTokensAt) / 1000) * T.SFX_TRAFFIC_CRASH_PER_S)
+  crashTokensAt = now
+  if (crashTokens < 1) return
+  const c = crashSlot(ev.peak, T.CRASH_LIGHT_NS, T.CRASH_HEAVY_NS)
+  if (!c) return
+  const p = drive.car?.pos
+  if (p && Math.hypot(p.x - ev.at.x, p.z - ev.at.z) < 3) return
+  crashTokens -= 1
+  sfx.play(c.slot, { at: ev.at, gain: c.gain, scopes: [ev.sounds], ref: c.slot === 'crash.heavy' ? 25 : undefined })
+  if (c.glass) sfx.play('crash.glass', { at: ev.at, gain: 0.6, scopes: [ev.sounds] })
+}
+
+/** the parked cars somebody has hit: bodies of their own, with or without traffic about (game/traffic/loosecars.ts) */
+let loose: LooseCars | null = null
+let looseFor: object | null = null
+function looseCars(): LooseCars | null {
+  if (loose && looseFor === physics) return loose
+  loose?.dispose()
+  loose = physics ? new LooseCars(physics) : null
+  looseFor = physics
+  if (loose) { scene.add(loose.group); loose.onHit(tellHit); loose.onCrash(hearCrash) }
+  return loose
+}
+/** the player's cars with nobody in them (game/vehicle/stoodcars.ts) */
+const stood = new StoodCars(() => physics, () => {
+  const mine = drive.on || coasting > 0 ? null : thisCar(), out: ReturnType<StoodCars['cars']> = []
+  for (const o of mine ? [mine, ...garage] : garage) if (o.car instanceof RapierCar) out.push({ car: o.car, box: carBox(o.car, o.vehicle), kg: o.vehicle?.spec.mass ?? 1500, body: o.car === drive.car ? null : o.model?.object ?? null })
+  return out
+})
+/** what is heavy and on the move this frame */
+let heavies: Mover[] = []
+/** Before the physics steps: who is about to be run into has a body by then. */
+function tickLoose(dt: number): void {
+  heavies = []
+  const l = looseCars()
+  if (!l || !physics) return
+  const movers: Mover[] = []
+  if (drive.on && drive.car instanceof RapierCar && !rig.on) {
+    const p = drive.car.pos, v = physics.phys.world.getRigidBody(drive.car.bodyHandle)?.linvel()
+    if (v) movers.push({ x: p.x, y: p.y, z: p.z, vx: v.x, vz: v.z, r: 1 })
+  }
+  // a motorcycle wakes a parked car as a car does; a walker does not move one
+  if (me?.held && me.row && me.row.mass > 150) movers.push({ x: me.pos.x, y: me.pos.y + 0.6, z: me.pos.z, vx: me.vel.x, vz: me.vel.z, r: me.row.body.radius, long: me.row.board?.size[0], carried: me.row.mass })
+  traffic?.movers((x, y, z, vx, vz) => movers.push({ x, y: y + 0.6, z, vx, vz, r: 1.6 }))
+  l.tick(dt, camera.position, movers, streetLights())
+  stood.tick(dt, camera.position, movers)
+  heavies = movers
+  if (traffic) { const s: { x: number; y: number }[] = []; l.each((x, z) => s.push({ x, y: -z }))
+    // what somebody got out of in the middle of the road is in the way as well
+    for (const v of left.list) s.push({ x: v.box.at.x, y: -v.box.at.z })
+    for (const o of garage) s.push({ x: o.car.pos.x, y: -o.car.pos.z })
+    if (!drive.on && drive.car) s.push({ x: drive.car.pos.x, y: -drive.car.pos.z })
+    traffic.strays = s
   }
 }
 /** what the player fires (M), and the bang where it lands */
@@ -2086,9 +2949,9 @@ function aimTurrets(dt: number): void {
   }
 }
 
-/** Hold the trigger: the gun fires at its rate from alternating muzzles, along the nose. */
-function fireGun(dt: number): void {
-  if (!drive.on || !drive.car || !physics || !site) return
+/** the layer every mounted machine gun fires through, a car's or a helicopter's */
+function gunLayer(): GunLayer | null {
+  if (!physics || !site) return null
   if (!gun) {
     gun = new GunLayer({
       hitTest: (from, to) => {
@@ -2096,32 +2959,168 @@ function fireGun(dt: number): void {
         const len = d.length()
         if (len < 1e-4) return null
         d.divideScalar(len)
-        const mine = drive.car instanceof RapierCar ? drive.car.colliderHandle : undefined
+        const mine = drive.on && drive.car instanceof RapierCar ? drive.car.colliderHandle : undefined
         const toi = physics!.sweepHit(from, d, len, 0.12, mine)
-        return toi === null ? null : from.clone().addScaledVector(d, toi)
+        const who = people.crowd?.along(from.x, -from.z, from.y, d.x, -d.z, d.y, toi ?? len, 0.12)
+        return who ? from.clone().addScaledVector(d, who.t) : toi === null ? null : from.clone().addScaledVector(d, toi)
       },
       groundAt: (x, z) => site?.groundAt(x, z) ?? null,
       lowerAt: (x, z) => site?.physGroundAt(x, z) ?? null,
       // a round that lands on a car knocks it loose and shoves it; one on a soft prop breaks it
       onHit: ({ at, dir }) => {
         const w = weaponsNow()
-        if (traffic?.shoot(at, dir, w.gunImpulse, 0.35, w.gunDamage)) {
+        const c = people.crowd, who = c?.along(at.x - dir.x * 0.4, -(at.z - dir.z * 0.4), at.y - dir.y * 0.4, dir.x, -dir.z, dir.y, 1.2, 0.2)
+        if (c && who) c.hurt(who.e, 100 * w.gunDamage, { by: c.me.e, how: 'gun', force: 2, from: { x: at.x - dir.x * 3, y: -(at.z - dir.z * 3) } })
+        else if (looseCars()?.shoot(at, dir, w.gunImpulse, 0.35, w.gunDamage) || traffic?.shoot(at, dir, w.gunImpulse, 0.35, w.gunDamage) || stood.shoot(at, dir, w.gunImpulse, w.gunDamage) || left.shoot(at, dir, w.gunImpulse)) {
           sfx.play('gun.hit', { at })
+          if (Math.random() < 0.2) sfx.play('gun.ricochet', { at, gain: 0.7 })
         } else {
           physics?.explode(at, { radius: 0.8, impulse: 0.5, breakAt: 1 })
           // the road, or something standing on it: a round within a hand of the ground is dirt
-          const g = site?.groundAt(at.x, at.z) ?? null
-          sfx.play(g !== null && at.y - g < 0.35 ? 'gun.hit.ground' : 'gun.hit', { at, gain: 0.8 })
+          const g = site?.groundAt(at.x, at.z, at.y) ?? null
+          const low = g !== null && at.y - g < 0.35
+          sfx.play(low ? 'gun.hit.ground' : 'gun.hit', { at, gain: 0.8 })
+          if (Math.random() < (low ? 0.08 : 0.25)) sfx.play('gun.ricochet', { at, gain: 0.7 })
         }
       },
       // the report is the player's own: unplaced, at the gain the knob says, in this car's voice
-      onFire: () => sfx.play('gun.fire', { gain: T.SFX_GUN_GAIN, scopes: [playerWeaponSounds, playerVehicle?.sounds] }),
+      onFire: () => { sfx.play('gun.fire', { gain: T.SFX_GUN_GAIN, scopes: [playerWeaponSounds, playerVehicle?.sounds] }); gunfire() },
     })
     scene.add(gun.group)
   }
+  return gun
+}
+/** Hold the trigger: the gun fires at its rate from alternating muzzles, along the nose. */
+function fireGun(dt: number): void {
+  const gun = drive.on && drive.car ? gunLayer() : null
+  if (!gun || !drive.car) return
   const muzzles = muzzlesNow()
   const from = muzzles.length ? muzzles : [drive.car.pos.clone().add(drive.car.forward.clone().multiplyScalar(2.2)).add(new THREE.Vector3(0, 0.6, 0))]
   gun.fire(from, playerAim(drive.car, 'gun'), dt)
+}
+/*
+ * A GUN HELD OUT, where a vehicle has none of its own (game/powers/armout.ts): RB, Ctrl or the right mouse
+ * button holds it out of the driver's window or in a rider's left hand and turns the look into the aim;
+ * LB, Space, J or a click fires it. What is in the hand is what fires; with nothing there, what the
+ * program, the panel or the world lends a driver, which is nothing unless one of them says so.
+ */
+const armOut = new ArmOut()
+scene.add(armOut.group)
+/** cars off the street, and builds with nothing mounted: the driver's own gun is all there is */
+const bare = new WeakSet<DrivableCar>()
+const mouseAim = { on: false, fire: false }
+/** `state`: held out now; `on`: there was a vehicle for it last frame; `said`: when it was said that there is none */
+const armNow = { out: false, seat: false, said: 0, sight: 0 }
+const inBare = () => drive.on && !!drive.car && bare.has(drive.car)
+/** what this vehicle has to hold a gun out of: a car's window, somebody's own hand, or nothing */
+function gunSeat(): 'car' | 'rider' | null {
+  if (drive.on) return inBare() ? 'car' : null
+  if (!me?.held || !me.row || me.row.scheme === 'foot') return null
+  return (me.row.scheme === 'ground' || me.row.scheme === 'flap') && me.row.name !== modeRow('bird').name && me.id !== 'winged' && !(me.row.guns && airGuns()) ? 'rider' : null
+}
+const airGuns = () => gameArms.aircraft ?? worldArms?.aircraft !== false
+/** once a frame, before the look is read: is it out, and is there anything to hold */
+function tickArm(dt: number): void {
+  const seat = gunSeat()
+  if (!seat) {
+    if (armNow.seat) { powers.putBack(); mouseAim.on = mouseAim.fire = false }
+    armNow.seat = armNow.out = false
+    if (me) me.aiming = false
+    armOut.drop()
+    return
+  }
+  armNow.seat = true
+  const scheme = drive.on ? 'car' : me!.row!.scheme
+  const held = (a: Action) => (seat === 'car' ? input.held(a) : input.heldBeside(a, scheme))
+  const air = scheme === 'flap', shoot = air ? input.held('airFire') : held('gun') || radHold.gun
+  let out = !paused && !menu.open && (shoot || mouseAim.on || (!air && held('fire')))
+  if (out && !powers.driversGun(sidearm(gameArms.hand, T.DRIVER_GUN, worldArms))) {
+    out = false
+    if (performance.now() - armNow.said > 6000) { armNow.said = performance.now(); toast('No gun to hand', 'info', 1200) }
+  }
+  armNow.out = out
+  if (me) me.aiming = out && seat === 'rider'
+  if (!paused) armOut.step(dt, out)
+}
+/** after the camera is where it is: the arm along the view, and the shot */
+function placeArm(): void {
+  const seat = gunSeat(), crowd = people.crowd
+  if (!seat || !crowd || armOut.k <= 0) return
+  const arm = crowd.powers?.gun(crowd.me.e) as { doc: Parameters<typeof heldOf>[0] } | null | undefined, held = heldOf(arm?.doc ?? null)
+  const at = powers.viewAim(camera, field)
+  if (!held || !at) return
+  const way = new THREE.Vector3(at.at.x, at.at.z, -at.at.y)
+  if (seat === 'car' && drive.car && !drive.cockpit) {
+    const s = (playerVehicle ?? defaultVehicle('hero-car')).spec, h = s.height ?? 1.5, half = (s.width ?? 1.9) / 2
+    const from = drive.car.mesh.localToWorld(new THREE.Vector3(0.1, h * 0.8, -half))
+    armOut.car(drive.car.mesh, { x: (s.length ?? 4.5) * 0.03, sill: h * 0.64, roof: h, half }, way.sub(from), held)
+  } else if (seat === 'rider' && me?.aboard) armOut.rider(me.aboard, way.sub(me.pos).add(new THREE.Vector3(0, -1.3, 0)), held)
+  else armOut.eye(camera, way.sub(camera.position), held)
+  const trigger = !paused && !menu.open && armNow.out && armOut.k > 0.85
+    && (mouseAim.fire || radHold.gun || (seat === 'car' ? input.held('gun') || input.held('strike') : me!.row!.scheme === 'flap' ? input.held('airFire') : input.heldBeside('gun', me!.row!.scheme) || input.heldBeside('strike', me!.row!.scheme)))
+  if (trigger && powers.fireFrom(armOut.muzzle, camera, field)) {
+    armOut.fired((arm!.doc as { recoil?: number }).recoil ?? 0.3)
+    input.haptics.rumble(0.25, 0.5, 70)
+    gunfire()
+  }
+}
+/** from a muzzle or a rail of what the player flies to where the view looks, as far off the nose as it swings */
+function airAim(from: THREE.Vector3, cone: number): THREE.Vector3 {
+  const nose = me!.nose(), eye = camera.getWorldDirection(new THREE.Vector3())
+  const to = camera.position.clone().addScaledVector(eye, 60 + camera.position.distanceTo(me!.pos)).sub(from).normalize()
+  const off = nose.angleTo(to)
+  if (off > cone) to.copy(nose.multiplyScalar(Math.sin(off - cone)).addScaledVector(to, Math.sin(cone)).normalize())
+  return to
+}
+/** the guns of a helicopter or a plane, while the trigger is held */
+function fireAirGuns(dt: number): void {
+  const g = me?.held ? me.row?.guns : undefined, on = me?.model, layer = g && on && airGuns() ? gunLayer() : null
+  if (!g || !on || !layer || !me) return
+  armNow.sight = performance.now() + 1500
+  on.updateWorldMatrix(true, false)
+  const from = g.at.map(([x, y, z]) => on.localToWorld(new THREE.Vector3(x, y, z)))
+  layer.fire(from, airAim(from[0], g.cone), dt)
+}
+/** its rockets: one a press, from each rail in turn (Rich, 2026-12-28). False where it has none */
+let rail = 0, rocketAt = 0
+function fireRocket(): boolean {
+  const r = me?.held && !me.afoot ? me.row?.rockets : undefined, on = me?.model, layer = r && on && airGuns() ? ensureMissiles() : null
+  if (!r || !on || !layer || !me) return false
+  const now = performance.now()
+  if (now - rocketAt < 220) return true
+  rocketAt = now
+  armNow.sight = now + 1500
+  on.updateWorldMatrix(true, false)
+  const from = on.localToWorld(new THREE.Vector3(...r.at[rail++ % r.at.length])), dir = airAim(from, r.cone)
+  layer.fire(from, dir, Math.max(0, dir.dot(me.vel)), 3000)
+  sfx.play('missile.launch', {})
+  input.haptics.rumble(0.3, 0.5, 90)
+  gunfire()
+  return true
+}
+/** the guns and rockets that hang outside, on what the player is in, where this world has them */
+function showAirGuns(): void {
+  const on = me?.model, g = me?.row?.guns, r = me?.row?.rockets
+  if (!on || !(g?.hung || r?.hung)) return
+  let hung = on.getObjectByName('air guns')
+  if (!hung && airGuns()) {
+    hung = new THREE.Group()
+    hung.name = 'air guns'
+    if (g?.hung) for (const [x, y, z] of g.at) { const m = aircraftGun(); m.position.set(x - 0.85, y - 0.12, z); hung.add(m) }
+    if (r?.hung) for (const [x, y, z] of r.at) { const m = builtinMissile(); m.position.set(x, y, z); m.children.at(-1)!.visible = false; hung.add(m) }
+    on.add(hung)
+  }
+  if (hung) hung.visible = airGuns()
+}
+/** shots by the player: whoever is on foot runs from them and whoever drives gets out of there */
+let shotHeard = 0
+function gunfire(): void {
+  const now = performance.now(), c = people.crowd
+  if (now - shotHeard < 400) return
+  shotHeard = now
+  const at = playerPos()
+  if (c) passersby.alarm(at.x, -at.z, c.me.e, 38, c)
+  traffic?.startle(at, 45)
 }
 let offPlayerImpact: (() => void) | null = null
 let lastPlayerCrashAt = 0
@@ -2132,15 +3131,28 @@ let lastPlayerCrashAt = 0
  * is how many bodies moved. The program's `api.physics.explode` and a landing missile both end here.
  */
 function boom(at: { x: number; y: number; z: number }, opts: { radius: number; impulse: number; lift?: number; breakAt?: number; damage?: number; weapon?: string }): number {
+  // two layers: the crack, heard to a street away, and the low roll that carries across the map
+  // a dent of 1 is about what flattens a person
+  people.crowd?.blast(at.x, -at.z, at.y, opts.radius, opts.impulse, 100 * (opts.damage ?? 0.6), people.crowd.me.e)
+  sfx.play('explosion', { at, ref: 35 })
+  sfx.play('explosion.far', { at, ref: 150, gain: 0.7 })
+  // what it threw up comes down; and against a house, some of the house
+  const there = { x: at.x, y: at.y, z: at.z }, k = Math.min(1, opts.radius / 8)
+  if (site?.insideBuilding(at.x, at.z, Math.min(6, opts.radius))) { sfx.play('break.stone', { at: there, gain: k, ref: 16 }); sfx.play('break.glass', { at: there, gain: 0.8 * k, ref: 14 }) }
+  setTimeout(() => { sfx.play('debris', { at: there, gain: 0.8 * k, ref: 14 }) }, 450)
+  return blastThings(at, opts)
+}
+/** the same for whatever is not a person, and without the noise */
+function blastThings(at: { x: number; y: number; z: number }, opts: { radius: number; impulse: number; lift?: number; breakAt?: number; damage?: number; weapon?: string }): number {
   // the traffic first, and with no physics too: a car on rails can still swerve
-  const cars = traffic?.blast(at, opts.radius, opts.impulse, opts.lift, { damage: opts.damage, weapon: opts.weapon }) ?? 0
+  const how = { damage: opts.damage, weapon: opts.weapon }
+  const cars = (traffic?.blast(at, opts.radius, opts.impulse, opts.lift, how) ?? 0) + (looseCars()?.blast(at, opts.radius, opts.impulse, opts.lift, how) ?? 0)
   // under the test rig the player's own body feels nothing: it fires every half second at the
   // car in front, and a blast under its own bonnet would end the drive it exists to repeat
   const exclude = rig.on && rig.shield && drive.car instanceof RapierCar ? drive.car.bodyHandle : undefined
-  // two layers: the crack, heard to a street away, and the low roll that carries across the map
-  sfx.play('explosion', { at, ref: 35 })
-  sfx.play('explosion.far', { at, ref: 150, gain: 0.7 })
-  return cars + (physics ? physics.explode(at, { ...opts, exclude }) : 0)
+  const moved = physics ? physics.explode(at, { ...opts, exclude }) : 0
+  // and what stands about nailed down, which that passes over: it is let go and thrown
+  return cars + moved + left.blast(at, opts.radius, opts.impulse, opts.lift) + stood.blast(at, opts.radius, opts.impulse, opts.lift, opts.damage)
 }
 
 /**
@@ -2164,12 +3176,10 @@ function weaponsNow(): Required<WeaponTuning> {
 const trafficHitFns = new Set<(e: TrafficHitInfo) => void>()
 
 /**
- * Build the missile layer once. Called when the car is armed, not when the first missile fires, so
- * the layer's fixed pool of flash lights is already in the scene before any shot — adding lights
- * mid-drive would recompile the world (the very stall this pool exists to avoid).
+ * Build the missile layer once, for the first car or aircraft that fires one.
  */
 function ensureMissiles(): MissileLayer | null {
-  if (!drive.car || !physics || !site) return null
+  if (!physics || !site) return null
   if (!missiles) {
     missiles = new MissileLayer({
       hitTest: (from, to) => {
@@ -2177,11 +3187,22 @@ function ensureMissiles(): MissileLayer | null {
         const len = d.length()
         if (len < 1e-4) return null
         d.divideScalar(len)
-        const mine = drive.car instanceof RapierCar ? drive.car.colliderHandle : undefined
+        // not the car they sit in; standing empty it is as good a target as any
+        const mine = drive.on && drive.car instanceof RapierCar ? drive.car.colliderHandle : undefined
         // a 0.45 m ball: fat enough to catch a car it grazes, thin enough to clear the road it
         // is launched 0.7 m above — a 0.9 m one touched the ground at the muzzle and landed there
         const toi = physics!.sweepHit(from, d, len, 0.45, mine)
-        return toi === null ? null : from.clone().addScaledVector(d, toi)
+        // a parked car has a box only near the player, and a missile goes further than that
+        const t = looseCars()?.along(from, to, 0.45) ?? null, far = t === null ? null : t * len
+        const who = people.crowd?.along(from.x, -from.z, from.y, d.x, -d.z, d.y, len, 0.45)?.t ?? Infinity
+        let solid = toi === null ? far : far === null ? toi : Math.min(toi, far)
+        // what is solid is round the player, and a rocket from the air goes far beyond it: there a building is its outline and its height
+        if (solid === null && camera.position.distanceTo(to) > T.PHYS_RADIUS_M * 0.8) {
+          const tall = site!.buildingTall(to.x, to.z)
+          if (tall > 0 && to.y < (site!.groundAt(to.x, to.z) ?? -Infinity) + tall) solid = len
+        }
+        const first = who < (solid ?? Infinity) ? who : solid
+        return first === null ? null : from.clone().addScaledVector(d, first)
       },
       groundAt: (x, z) => site?.groundAt(x, z) ?? null,
       lowerAt: (x, z) => site?.physGroundAt(x, z) ?? null,
@@ -2246,6 +3267,7 @@ function watchPlayerImpacts(): void {
     // the pad shakes with the hit: a kerb is a tap, a wall at speed is the whole controller.
     // 6 kN·s is about the car into a wall at 30 mph — everything above that is 'all of it'
     const hit = Math.min(1, im.peak / 6000)
+    rideSounds.touch(im.peak)
     if (hit > 0.04) input.haptics.rumble(hit, Math.min(1, hit * 1.5), 90 + hit * 260)
     // the sound of it, graded off the same impulse. A scrape along a wall reports a contact
     // every step; one tap a sixth of a second is a scrape, sixty is a drum roll. A wreck always plays.
@@ -2266,9 +3288,6 @@ function watchPlayerImpacts(): void {
 let game: GameRun | null = null
 let gameLine = ''
 let hudHidden = false
-/** the arrow in the corner: a program's waypoint wins, else the race supplies one */
-const waypointHud = new WaypointHud()
-document.body.append(waypointHud.root)
 // the beacon that finds the car while you are flying: an arrow over it in view, a tick toward it
 // off the edge of the screen (beacon.ts)
 const beacon = new AvatarBeacon()
@@ -2315,6 +3334,12 @@ function raceWaypoint(at: { x: number; y: number }): Waypoint | null {
  */
 async function startProgram(path: string): Promise<boolean> {
   stopProgram()
+  if (isBuiltin(path)) {
+    const g = builtinGame(path)
+    if (g) return runDef(g.def, path)
+    toast(`program ${path}: no game of that name comes with the engine`, 'warn', 8000)
+    return false
+  }
   // the catalog a program may spawn from, fresh: the library grows while the editor is open. The
   // SPAWN catalog, not the placement one — every asset with a model and every build by its id,
   // which is the list the editor's Program pane offers beside the code (catalogmerge.ts)
@@ -2334,6 +3359,24 @@ async function startProgram(path: string): Promise<boolean> {
     toast(`program ${path}: could not build — ${String((e as Error).message ?? e)}`, 'warn', 8000)
     return false
   }
+  return runProgram(js, path)
+}
+/** a game that comes with the engine, on the world as it is */
+async function openGame(id: string): Promise<boolean> {
+  const g = builtinGame(id)
+  if (!g) { toast(`there is no game called ${id}`, 'warn', 6000); return false }
+  url.write({ set: { game: g.id } })
+  const ok = await runDef(g.def, g.id)
+  if (ok) rerun = () => openGame(g.id)
+  return ok
+}
+/** runs a program again that no level names: the console's, or a game opened from the menu */
+let rerun: (() => Promise<boolean>) | null = null
+/** run a program that is already JavaScript: what `startProgram` built, or what the console was handed */
+async function runProgram(js: string, path = 'console'): Promise<boolean> {
+  // over a finish screen, which holds the world still: that run is done with
+  if (finishView.open) { closeFinish(); resumeGame() }
+  stopProgram()
   let def
   try {
     def = await loadGameModule(js)
@@ -2341,6 +3384,23 @@ async function startProgram(path: string): Promise<boolean> {
     toast(`program ${path}: ${String((e as Error).message ?? e)}`, 'warn', 8000)
     return false
   }
+  const ok = await runDef(def, path)
+  if (ok && path === 'console') rerun = () => runProgram(js)
+  return ok
+}
+/** counts the games asked for, so that a slow one does not start over the next */
+let starting = 0
+async function runDef(def: GameDef, path: string): Promise<boolean> {
+  if (finishView.open) { closeFinish(); resumeGame() }
+  stopProgram()
+  // the people in it are its own
+  passersby.clear(people.crowd)
+  // it deals its places in `setup`, so the houses about must be known by then: a car was left in somebody's bedroom.
+  // (a map server that does not answer is no reason not to play)
+  const here = playerBody(), mine = ++starting
+  await Promise.race([site?.outlines(here.x, here.y, 700), new Promise((r) => setTimeout(r, 8000))])
+  // another was asked for meanwhile
+  if (mine !== starting) return false
   const run = new GameRun(programHost(), def)
   const ok = await run.start()
   if (!ok) {
@@ -2348,6 +3408,7 @@ async function startProgram(path: string): Promise<boolean> {
     return false
   }
   game = run
+  rerun = null
   gameLine = ''
   showGame()
   return true
@@ -2358,8 +3419,13 @@ function stopProgram() {
   programWaypoint = null
   // a program's restrictions end with it: the developer view, the map, the settings all come back
   policy.reset()
+  programModes = null
+  gameArms = {}
+  modeKeys = true
   gameHud.setObjective(null)
   gameHud.setObjectives([], null)
+  mapJobs.items = []
+  mapJobs.selected = null
   clearProgramModels()
   if (!game) return
   try { game.stop() } catch (e) { console.warn('program stop:', e) }
@@ -2391,7 +3457,7 @@ async function showFinish(r: FinishResult): Promise<void> {
   drive.input.handbrake = false
   ui.drawer.set(false)
   syncAudible()
-  const onFoot = !drive.on && !!fly?.walk
+  const onFoot = !!me?.row?.boards
   let kind: FinishShow = r.show ?? defaultShow({ driving: drive.on && !!drive.car, onFoot, hasCar: !!drive.car || !!playerModel })
   const subject = await finishSubject(kind, r.model)
   // a car was asked for and there is none anywhere: the figure, rather than an empty stage
@@ -2422,10 +3488,19 @@ function exitFinishToMenu(): void {
   pause()
 }
 
+/** the player's own figure at ease, facing the way the turntable expects */
+let finishFigure: THREE.Object3D | null = null
+function playerFigure(): THREE.Object3D {
+  const p = new Person(), g = new THREE.Group()
+  p.set({})
+  p.root.rotation.y = -Math.PI / 2
+  return g.add(p.root)
+}
+
 /**
  * What stands on the turntable. A catalog model when the program named one; the car AS IT IS ON
  * SCREEN — the level's model, the build's paint, the run's dents — cloned with its geometry and
- * materials shared; null for the stand-in figure (or nothing at all for 'none').
+ * materials shared; the player's own figure; nothing at all for 'none'.
  */
 async function finishSubject(kind: FinishShow, model: string | null): Promise<THREE.Object3D | null> {
   if (kind === 'none') return null
@@ -2436,6 +3511,7 @@ async function finishSubject(kind: FinishShow, model: string | null): Promise<TH
     if (entry && m) return fitModel(m, entry, entry.height_m)
     toast(`finish screen: no model "${model}" in the library — showing the ${kind}`, 'warn', 5000)
   }
+  if (kind === 'character') return (finishFigure ??= playerFigure())
   if (kind !== 'car') return null
   const car = drive.car
   let copy: THREE.Object3D | null = null
@@ -2466,7 +3542,6 @@ function scoreText(g: GameRun): string {
  * the race in progress. `setObjective` writes the DOM only when something changed.
  */
 function updateObjective() {
-  if (!gameHud.visible) return
   const st = raceWorld?.state
   const race = st && (st.phase === 'countdown' || st.phase === 'running')
     ? `${st.course?.name ?? 'race'} · ${st.time.toFixed(1)} s${st.laps > 1 ? ` · lap ${st.lap}/${st.laps}` : ''}`
@@ -2505,31 +3580,32 @@ function showGame() {
  */
 const zoneMarks = new ZoneMarks()
 scene.add(zoneMarks.group)
+/** what the map shows, and where it finds a way to: the race's gate, or what the program sends the player to */
 function syncMap(): void {
   if (!minimap) return
-  minimap.setHeadingUp(!!settings.data.mapHeading)
-  const marks = zoneMarks.list()
-  const targets = marks.map((m) => ({ x: m.x, y: m.y, kind: m.kind }))
+  const marks: MapMark[] = []
   let goal: { x: number; y: number } | null = null
   const gate = raceWorld ? nextGate(raceWorld.state) : null
   if (gate) {
-    const x = (gate.a[0] + gate.b[0]) / 2
-    const y = (gate.a[1] + gate.b[1]) / 2
-    targets.push({ x, y, kind: gate.role === 'finish' ? 'finish' : gate.role === 'start' ? 'start' : 'checkpoint' })
-    goal = { x, y }
-  }
-  if (!goal) {
-    const g = marks.find((m) => m.id === 'goal') ?? marks.find((m) => m.kind === 'dropoff' || m.kind === 'pickup' || m.kind === 'finish')
-    if (g) goal = { x: g.x, y: g.y }
-  }
-  minimap.setTargets(targets, goal)
+    goal = { x: (gate.a[0] + gate.b[0]) / 2, y: (gate.a[1] + gate.b[1]) / 2 }
+    marks.push({ id: 'gate', ...goal, kind: 'race', icon: 'p-flag', label: gate.name, pin: true })
+  } else if (raceWorld) for (const m of raceWorld.markers) marks.push({ id: `race:${m.course.id}`, x: m.x, y: m.y, kind: 'race', icon: 'p-flag', label: m.course.name })
+  if (!goal && programWaypoint) goal = { x: programWaypoint.x, y: programWaypoint.y }
+  marks.push(...jobMarks({ marks: zoneMarks.list(), items: mapJobs.items, selected: mapJobs.selected, goal, text: programWaypoint?.text, icon: markIcon }))
+  // standing at it, the player's own arrow says enough
+  if (!drive.on && drive.car && playerPos().distanceTo(drive.car.pos) > 15 && site?.groundAt(drive.car.pos.x, drive.car.pos.z) !== null) marks.push({ id: 'car', x: drive.car.pos.x, y: -drive.car.pos.z, kind: 'yours', icon: 'm-car', label: 'Your car' })
+  if (T.FLIGHTS_MAP > 0) marks.push(...flights.marks(camera.position.x, camera.position.z))
+  minimap.setMarks(marks)
+  minimap.setGoal(goal)
 }
+/** the program's list as it last gave it, for the map */
+const mapJobs: { items: ObjectiveItem[]; selected: string | null } = { items: [], selected: null }
 
 function showWorldPoints(): void {
   for (const id of zoneMarks.list().map((m) => m.id)) if (id.startsWith('point:')) zoneMarks.remove(id)
   if (!site) return
   for (const p of worldPoints.points) {
-    if (p.kind === 'spot') continue
+    if (p.kind === 'spot' || p.kind === 'vehicle') continue
     const z = site.groundAt(p.at[0], -p.at[1]) ?? 0
     zoneMarks.set(`point:${p.id}`, { x: p.at[0], y: p.at[1] }, p.kind, z + (p.lift_m ?? 0))
   }
@@ -2611,7 +3687,7 @@ function fadeProgramModels(): void {
    * floor starts REWARD_FADE_PAST_CAR metres beyond the car — anything at the car or between you and
    * it is a ghost — and the fade runs from there out to the fade distance.
    */
-  const carCam = drive.on && drive.car ? fadeEye.distanceTo(drive.car.pos) : 0
+  const carCam = currentMode() ? fadeEye.distanceTo(playerPos()) : 0
   for (const m of programModels.values()) {
     const asked = m.pose.nearFade ?? 0
     if (!m.fade || !(asked > 0)) continue
@@ -2675,7 +3751,7 @@ const modelsHost: ModelHost = {
       if (!warmedAssets.has(key)) {
         rec.compiling = true
         holder.visible = false
-        void renderer.compileAsync(holder, camera, scene).catch(() => {}).then(() => {
+        void warmup.add(holder).then(() => {
           warmedAssets.add(key)
           rec.compiling = false
           holder.visible = rec.shown
@@ -2722,14 +3798,15 @@ function clearProgramModels(): void {
 
 function programHost(): ProgramHost {
   const siteAt = (): { x: number; y: number; z: number } | null => {
-    if (drive.car) return { x: drive.car.pos.x, y: -drive.car.pos.z, z: drive.car.pos.y }
-    return { x: camera.position.x, y: -camera.position.z, z: camera.position.y }
+    // in the free camera the player is still wherever the body was left
+    const p = drive.on ? playerPos() : me?.id ? me.pos : drive.car ? drive.car.pos : camera.position
+    return { x: p.x, y: -p.z, z: p.y }
   }
   return {
     actors,
     hide: (what, hidden) => {
       switch (what) {
-        case 'minimap': minimap?.show(!hidden); break
+        case 'minimap': mapHidden = hidden; applyHud(); break
         case 'street-names': {
           tuneKey('HUD_ROAD_NAME')?.set(hidden ? 0 : 1)
           if (site?.layers.blades) site.layers.blades.visible = !hidden
@@ -2741,24 +3818,25 @@ function programHost(): ProgramHost {
         case 'buildings': if (site?.layers.buildings) { site.layers.buildings.userData.layerOn = !hidden; site.layers.buildings.visible = !hidden } break
       }
     },
+    modes: modesApi,
     transport: (mode) => {
-      if (mode === 'drive') { setCraft(null); setDrive(true); return }
-      if (mode === 'walk' || mode === 'walk-third') { setCraft(null); setDrive(false); setWalk(true); return }
-      if (mode === 'fly') { setDrive(false); setCraft(null); setWalk(false); return }
-      if ((CRAFT_KINDS as string[]).includes(mode)) setCraft(mode as CraftKind)
+      // the level's word, whatever the world offers the player
+      if (mode === 'fly') setMode(null, undefined, false)
+      else if (mode !== currentMode()) setMode(mode)
     },
     preset: (id, opts) => {
       if (!presets) return
       const t = presets.apply(id, opts)
       if (!t) onTuneChange()
     },
-    say: (text, kind) => { toast(text, kind ?? 'info', 4000); if (gameHud.visible) gameHud.note(text, kind ?? 'info') },
+    say: (text, kind) => { toast(text, kind ?? 'info', 4000); gameHud.note(text, kind ?? 'info') },
     waypoint: (at, text) => {
+      if (at && !isPlace(at)) return
       programWaypoint = at ? { x: at.x, y: at.y, text } : null
       if (!at) zoneMarks.remove('goal')
       else zoneMarks.set('goal', at, 'goal', site?.groundAt(at.x, -at.y) ?? 0)
     },
-    mark: (id, at, kind) => zoneMarks.set(`mark:${id}`, at, kind || 'pickup', site?.groundAt(at.x, -at.y) ?? 0),
+    mark: (id, at, kind) => isPlace(at) && zoneMarks.set(`mark:${id}`, at, kind || 'pickup', site?.groundAt(at.x, -at.y) ?? 0),
     unmark: (id) => zoneMarks.remove(`mark:${id}`),
     // the finish screen when the program's ending asks for one; otherwise on to the next stage as before
     onFinish: (outcome, result) => { if (result?.screen) void showFinish(result); else advanceStage(outcome) },
@@ -2772,11 +3850,34 @@ function programHost(): ProgramHost {
         if (policy.unknown.length) toast(`program: no such setting: ${policy.unknown.join(', ')}`, 'warn', 6000)
       },
       hud: (part, on) => policy.setHud(part, on),
+      menu: (v) => { if (v) ownMenu.clear(); input.claim('menu', v ? MENU_CONTROLS : null); programMenu.show(v) },
     },
+    people: {
+      crowd: () => people.need(),
+      peek: () => people.crowd,
+      placed: () => people.placed(),
+      place: (id) => people.place(id),
+      listen: (fn) => people.listen(fn),
+      allow: (on) => { people.allowed = on },
+      rise: (s) => { people.rise = s },
+      weapon: weaponPresetDoc,
+      reset: () => { people.reset(); powers.reset() },
+    },
+    powers: {
+      pickups: () => powers.lying,
+      placed: () => powers.placed(),
+      place: (id) => powers.place(id),
+      listen: (fn) => powers.listen(fn),
+      sidearm: (id) => { const ok = !id || sidearm(id, 0, null) !== null; if (ok) { gameArms.hand = id; powers.putBack() } return ok },
+      aircraft: (on) => { gameArms.aircraft = on },
+      taken: (fn) => powers.taken(fn),
+    },
+    ...(site ? { places: placesOf(site) } : {}),
     playerAt: siteAt,
-    playerSpeed: () => Math.abs(drive.car?.speed ?? 0),
+    playerSpeed: () => (me?.id ? Math.hypot(me.vel.x, me.vel.y, me.vel.z) : Math.abs(drive.car?.speed ?? 0)),
     // a compass bearing: three's x is east and -z is north
     playerHeading: () => {
+      if (me?.id) return ((me.from().yaw * 180) / Math.PI + 360) % 360
       const f = drive.car ? drive.car.forward : camera.getWorldDirection(new THREE.Vector3())
       return ((Math.atan2(f.x, -f.z) * 180) / Math.PI + 360) % 360
     },
@@ -2786,11 +3887,14 @@ function programHost(): ProgramHost {
     points: () => worldPoints.points.map((p) => ({ id: p.id, name: p.name, kind: p.kind, x: p.at[0], y: p.at[1], z: site ? pointHeight(p) : null, yaw_deg: p.yaw_deg, ...(p.note ? { note: p.note } : {}) })),
     objectives: { show: (items, selected) => {
       gameHud.setObjectives(items, selected)
+      mapJobs.items = items
+      mapJobs.selected = selected
       for (const id of zoneMarks.list().map((m) => m.id)) if (id.startsWith('obj:')) zoneMarks.remove(id)
       for (const item of items) if (item.at && !item.done) zoneMarks.set(`obj:${item.id}`, item.at, 'dropoff', site?.groundAt(item.at.x, -item.at.y) ?? 0)
     } },
-    setTime: (hhmm) => { worldClock.setLocal(siteZone(), undefined, hhmm); applySky(season, false) },
+    setTime: (when) => { setClock(undefined, when); applySky(season, false) },
     setWeather: (w) => setWeatherSelection(w as Weather),
+    upkeep: (u) => { if (u !== undefined) setUpkeep(u, false); const n = upkeepAsk.at(T.UPKEEP); return { id: n.id, level: n.level } },
     // THE PROGRAM SPEAKS SITE METRES here as well: x east, y north, z up → three's x, z = -y, y = z
     audio: {
       play: (slot, o) => sfx.play(slot, { gain: o?.gain, rate: o?.rate, at: o?.at ? { x: o.at.x, y: o.at.z, z: -o.at.y } : undefined }),
@@ -2845,7 +3949,7 @@ function programHost(): ProgramHost {
       },
       trafficAt: (x, y) => traffic?.zones.densityAt(x, y) ?? 0,
       trafficCars: (near, radius, max) => {
-        const me = near ?? (() => { const p = drive.on && drive.car ? drive.car.pos : camera.position; return { x: p.x, y: -p.z } })()
+        const me = near ?? (() => { const p = playerPos(); return { x: p.x, y: -p.z } })()
         return (traffic?.carsNear(me.x, -me.y, radius, max) ?? []).map((c) => ({
           entity: c.e, x: c.x, y: -c.z, z: c.y,
           // the site's yaw is anticlockwise from east; a compass bearing is clockwise from north
@@ -2855,7 +3959,7 @@ function programHost(): ProgramHost {
       },
       trafficHit: (entity, h) => {
         if (!traffic) return null
-        const p = drive.on && drive.car ? drive.car.pos : camera.position
+        const p = playerPos()
         const from = h.from ? { x: h.from.x, y: h.from.z ?? p.y, z: -h.from.y } : { x: p.x, y: p.y, z: p.z }
         return traffic.hitEntity(entity, {
           force: h.force, lift: h.lift, damage: h.damage, weapon: 'program',
@@ -2897,9 +4001,20 @@ let worldPoints: PointsDoc = { ...EMPTY_POINTS, points: [] }
 function startPose(): { x: number; z: number; yaw: number; point: Point | null } {
   const pt = startOf(worldPoints, level?.start)
   if (pt) return { x: pt.at[0], z: -pt.at[1], yaw: -(pt.yaw_deg * Math.PI) / 180, point: pt }
-  const p = site!.spineAt(site!.manifest.spine.photo_s)
-  const side = p.dir.clone().cross(up).multiplyScalar(1.83)
-  return { x: p.pos.x + side.x, z: p.pos.z + side.z, yaw: Math.atan2(p.dir.z, p.dir.x), point: null }
+  // the right-hand lane is where the asphalt is, not a fixed step from the survey line: that line can
+  // run down a median, or beside a road that has been smoothed since. Look along it for a spot with a
+  // car's width of pavement, nearest first.
+  const s0 = site!.manifest.spine.photo_s
+  const put = (ds: number, off: number) => {
+    const p = site!.spineAt(s0 + ds)
+    const side = p.dir.clone().cross(up).multiplyScalar(off)
+    return { x: p.pos.x + side.x, z: p.pos.z + side.z, yaw: Math.atan2(p.dir.z, p.dir.x), point: null }
+  }
+  for (const room of [2.6, 1.3]) for (const ds of [0, 8, -8, 16, -16, 30, -30, 50, -50, 80, -80]) for (const off of [1.83, 2.8, 4, 5.5, 7.5, 10, 0.5]) {
+    const at = put(ds, off)
+    if (site!.edgeDistance(at.x, at.z) < -room && !site!.treesNear(at.x, at.z, 3).length && !parkedNear(at.x, at.z, 5)) return at
+  }
+  return put(0, 1.83)
 }
 
 /** the height a point is at: the ground here, lifted, or an absolute height */
@@ -2925,13 +4040,13 @@ function goToStart(how?: string | null) {
     drive.car?.place(pose.x, pose.z, pose.yaw)
     return
   }
-  if (drive.on) setDrive(false)
+  freeCamera()
   const y = pt ? pointHeight(pt) + (pt.lift_m || typeof pt.z === 'number' ? 0 : 1.8) : (site.groundAt(pose.x, pose.z) ?? 0) + 30
   const look = new THREE.Vector3(Math.cos(pose.yaw), 0, Math.sin(pose.yaw))
   camera.position.set(pose.x, y, pose.z)
   orbit.target.copy(camera.position).add(look.multiplyScalar(40))
   orbit.update()
-  if (mode === 'walk' && (CRAFT_KINDS as string[]).includes('walk')) setCraft('walk' as CraftKind)
+  if (mode !== 'fly' && isMode(mode)) setMode(mode)
 }
 
 /** (Re)build the races from courses.json with the fixtures' gate and marker settings and models. */
@@ -2952,7 +4067,7 @@ async function loadRaces(): Promise<void> {
     if (!w) return
     raceWorld = w
     scene.add(w.group)
-    status(`races: ${w.courses.length}`)
+    devNote(`races: ${w.courses.length}`)
   } catch (e) {
     console.warn('races:', e)
   }
@@ -3024,8 +4139,8 @@ function applyLayers() {
   if (site.layers.blades) site.layers.blades.visible = on('blades')
   if (site.layers.rocks) site.layers.rocks.visible = on('rocks')
   if (site.layers.water) site.layers.water.visible = on('water')
-  site.layers.spine.visible = on('spine') && !drive.on
-  site.layers.markers.visible = on('markers') && !drive.on
+  site.layers.spine.visible = on('spine') && currentMode() === null
+  site.layers.markers.visible = on('markers') && currentMode() === null
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -3048,47 +4163,629 @@ function fillInfo(m: Manifest) {
 }
 // ---------------------------------------------------------------------------------------------
 // cameras
-/**
- * Get into, or out of, one of the craft in the transport library.
- *
- * `null` puts you back in the free camera. It takes over from driving and from the free camera
- * rather than sitting beside them, because they all move the same one camera and two things
- * writing it is a camera that vibrates.
- */
-function setCraft(kind: CraftKind | null) {
-  if (!transport) return
-  if (kind) {
-    if (drive.on) setDrive(false)
-    transport.take(kind)
-    transport.enabled = true
-    if (fly) fly.enabled = false
-    orbit.enabled = false
-    toast(`${CRAFT[kind].name}: ${CRAFT[kind].note}`, 'info', 5000)
-  } else {
-    transport.enabled = false
-    if (fly) fly.enabled = !drive.on
-    orbit.enabled = !drive.on
-    if (craft) toast('back to the free camera', 'info', 1500)
+/** the mode the player is in, or null in the free camera */
+function currentMode(): ModeId | null {
+  return drive.on ? carId : me?.held ? me.id : null
+}
+const modesOffered = (): ModeId[] => (programModes?.length ? modeIds().filter((id) => programModes!.includes(id)) : offeredModes(worldModes, T.modeOverride))
+/** may the player get into this where it stands, or pick it in the menu? Also what is not in Tab's round */
+const mayRide = (id: ModeId): boolean => (programModes?.length ? programModes.includes(id) : T.modeOverride(id) ? T.modeOverride(id) > 0 : worldModes?.[id] !== false)
+/** on the car model, with a body in the physics; everything else is the figure's (game/modes/player.ts) */
+const isCar = (id: ModeId): boolean => modeRow(id).motion === null
+/** where the player is: the car, the body they are in, or the free camera */
+/** what is drawn where the player is: their own reflection does without it. Of a jet ski it was the hull from inside, in every river */
+function playerShape(): THREE.Object3D | null {
+  return !drive.on && me?.held && me.model ? me.model : drive.car?.mesh ?? null
+}
+function playerPos(): THREE.Vector3 {
+  return drive.on && drive.car ? drive.car.pos : me?.held ? me.pos : camera.position
+}
+/** where a mode starts from: the last one's place, heading and speed, or the free camera's */
+function whereFrom(): From {
+  if (drive.on && drive.car) {
+    const { pos, forward: f, speed, yaw } = drive.car
+    return { at: { x: pos.x, y: pos.y, z: pos.z }, yaw: yaw + Math.PI / 2, vel: { x: f.x * speed, y: f.y * speed, z: f.z * speed } }
   }
-  craft = kind
+  if (me?.held) return me.from()
+  const d = camera.getWorldDirection(new THREE.Vector3()), p = camera.position
+  return { at: { x: p.x, y: p.y, z: p.z }, yaw: Math.atan2(d.x, -d.z), vel: { x: 0, y: 0, z: 0 } }
+}
+/**
+ * CHANGE HOW THE PLAYER GETS ABOUT: Tab, the menu, a program and the console all come through here.
+ * `null` is the free camera, which leaves the body where it is. Only one thing at a time moves the
+ * camera, so whatever had it lets go first.
+ */
+function setMode(id: ModeId | null, from: From = whereFrom(), tell = true): void {
+  if (!site || !me) return
+  const was = currentMode()
+  changeMode(id, from, tell)
+  const now = currentMode()
+  if (now !== was) modeEvents.tell('change', { mode: now, was, ...sitePos() })
+}
+const sitePos = () => { const p = playerPos(); return { x: p.x, y: -p.z } }
+/** can this be got about in from here: a boat wants water, everything else will do anywhere */
+const hasRoom = (id: ModeId, at: From['at']): boolean => modeRow(id).medium !== 'water' || (!!me && !!waterRoom(modeRow(id), at, me.around))
+/** what Tab goes round: a world on dry land has its boats in the menu and not under the thumb */
+function modesHere(at: From['at']): ModeId[] {
+  let water: boolean | null = null
+  return modesOffered().filter((id) => modeRow(id).medium !== 'water' || (water ??= hasRoom('kayak', at)))
+}
+function changeMode(id: ModeId | null, from: From, tell: boolean): void {
+  if (!site || !me) return
+  if (id && !hasRoom(id, from.at)) { toast(`no water near here for a ${modeRow(id).name.toLowerCase()}`, 'info', 1800); return }
+  if (id === null) { freeCamera(); if (tell) modeName.show('Free camera', 'nobody is here: V goes back', '', '', modeIcon(null)); return }
+  if (isCar(id)) {
+    if (!bePlayersCar(id, from)) return
+    setDrive(true)
+    // the seat, when it is a step away; else the car comes to the player
+    if (drive.car && Math.hypot(drive.car.pos.x - from.at.x, drive.car.pos.z - from.at.z) > 8) bringCar(from)
+  } else {
+    if (drive.on) setDrive(false)
+    me.enter(id, from)
+    embody()
+  }
+  if (tell) {
+    const on = modesHere(from.at), row = modeRow(id)
+    const hint = modeHint(row, { onPad: input.onPad, keys: settings.data.keys, pad: settings.data.pad })
+    modeName.show(row.name, hint || row.note, on.length > 1 ? modeRow(nextMode(on, id, true)).name : '', on.length > 1 ? modeRow(nextMode(on, id)).name : '', modeIcon(id, row))
+  }
+}
+/** the figure has the controls and the camera */
+function embody(): void {
+  if (fly) fly.enabled = false
+  orbit.enabled = false
+  if (me?.id) lastMode = me.id
+  ui.setMode(me?.row?.name ?? null, false)
+  applyLights()
+  showOverlays()
+}
+function freeCamera(): void {
+  if (drive.on) setDrive(false)
+  else if (me?.held) {
+    me.release()
+    if (fly) fly.enabled = true
+    orbit.enabled = true
+  }
+  // look where the last mode looked, from where it looked
+  orbit.target.copy(camera.position).addScaledVector(camera.getWorldDirection(new THREE.Vector3()), 25)
+  ui.setMode(null, false)
+  showOverlays()
+}
+/** out of the free camera and into the body where it was left */
+function backToBody(): void {
+  if (me?.id) { me.take(); embody() } else setMode(carId, drive.car ? { ...whereFrom(), at: drive.car.pos } : undefined)
+}
+/** the car to where the player is: on the road when there is one near, along it, with the speed they had */
+function bringCar(from: From): void {
+  const car = drive.car
+  if (!car || !site) return
+  let { x, z } = from.at
+  let yaw = from.yaw - Math.PI / 2
+  // the way to the road is only roughly the gradient from far off, so it is asked again on the way
+  for (let i = 0; i < 5; i++) {
+    const edge = site.edgeInfo(x, z, undefined, true)
+    if (edge.who < 0 || edge.d < -1.2 || edge.d > 60) break
+    x -= edge.gx * (edge.d + 1.8)
+    z -= edge.gz * (edge.d + 1.8)
+    const along = Math.atan2(edge.gx, -edge.gz)
+    yaw = Math.cos(along - yaw) >= 0 ? along : along + Math.PI
+  }
+  car.place(x, z, yaw)
+  const v = Math.max(0, Math.min(45, Math.cos(yaw) * from.vel.x + Math.sin(yaw) * from.vel.z))
+  if (car instanceof RapierCar) car.push(v)
+  else car.speed = v
+  drive.snapCam = true
+}
+/* ---- in and out (game/modes/rides.ts) --------------------------------------------------------- */
+
+/** a car of the player's: what drives, what it looks like, and what is bolted to it */
+interface OwnCar { car: DrivableCar; vehicle: VehicleDoc | null; model: CarModel | null; base: string | undefined; mounted: Mounted | null; /** which vehicle it is (game/vehicles); `drive` is the car the player came with, or one off the street */ id: ModeId; /** what turns its wheels, where the model does not */ move?: CarBody['move'] }
+/** which vehicle the car being driven is, what turns its wheels, and how far it has rolled */
+let carId: ModeId = 'drive'
+let carMove: CarBody['move']
+let carRolled = 0
+/** the car and what its hooks do to it (game/vehicles/hooks.ts), while somebody drives it */
+let carRidden: Ridden | null = null
+/** the car the level gave the player, for when they come back to it from another */
+let levelCar: { vehicle: VehicleDoc | null; model: CarModel | null } = { vehicle: null, model: null }
+/** the ones that are not being driven, standing where they were left */
+const garage: OwnCar[] = []
+/** more of them than this and the furthest goes, once it is out of sight */
+const GARAGE = 6
+const thisCar = (): OwnCar | null => (drive.car ? { car: drive.car, vehicle: playerVehicle, model: playerModel, base: playerSpawnBase, mounted, id: carId, move: carMove } : null)
+
+/** the player's car stays where it stands, and is one of those standing about */
+function standCarDown(): void {
+  const old = thisCar()
+  if (!old) return
+  old.car.setCockpit(false)
+  old.car.setLights(0)
+  if (old.car instanceof RapierCar) old.car.park(true)
+  garage.push(old)
+}
+/** is the player's car this vehicle now, taken from those standing about or built? */
+function bePlayersCar(id: ModeId, from: From): boolean {
+  if (drive.car && carId === id) return true
+  const near = garage.filter((o) => o.id === id).sort((a, b) => Math.hypot(a.car.pos.x - from.at.x, a.car.pos.z - from.at.z) - Math.hypot(b.car.pos.x - from.at.x, b.car.pos.z - from.at.z))[0]
+  const drove = drive.on
+  if (drove) setDrive(false)
+  if (near) { useCar(near); return true }
+  // the new one takes the place of the one they sat in, and two cars do not fit in one place
+  const sat = drive.car && Math.hypot(drive.car.pos.x - from.at.x, drive.car.pos.z - from.at.z) < 6 ? drive.car : null
+  const gone = () => { const o = garage.find((g) => g.car === sat); if (o) dropCar(o) }
+  if (id === 'drive') {
+    // the one they came with is built when it is first driven (setDrive)
+    standCarDown()
+    drive.car = null
+    carId = 'drive'
+    carMove = undefined
+    mounted = null
+    playerVehicle = levelCar.vehicle
+    playerModel = levelCar.model
+    gone()
+    return true
+  }
+  const o = definedCar(id, from.at, from.yaw - Math.PI / 2)
+  if (!o) { toast(`${modeRow(id).name} needs the physics, and this world has none`, 'warn', 2500); if (drove) setDrive(true); return false }
+  useCar(o)
+  gone()
+  // one that came from nowhere, not out of another's place, comes by the road as the level's own does
+  if (!sat) bringCar(from)
+  if (o.vehicle?.mounts?.length) { bare.delete(o.car); void armCar(o.car) }
+  return true
+}
+/** a car as a definition has it (docs/guide/vehicles.md), standing here */
+function definedCar(id: ModeId, at: { x: number; z: number }, yaw: number, paint = 0): OwnCar | null {
+  if (!physics || !site) return null
+  const v = VEHICLES.use(id), { doc, object, ownLamps, lamps, move } = carBody(v, paint)
+  const surface = { heightAt: site.groundAt, edgeDistance: site.edgeDistance, treesNear: site.treesNear }
+  // the vehicle's own handling: only the car the level gives the player goes by the level's
+  const car = new RapierCar(physics.spawnCar({ x: at.x, z: at.z, yaw }, doc.profile.base, doc), surface, object, ownLamps)
+  car.place(at.x, at.z, yaw)
+  madeFrom.set(car, v.def)
+  if (lamps) car.lights.place(lamps)
+  scene.add(car.mesh)
+  bare.add(car)
+  const s = v.def.size
+  return { car, vehicle: doc, model: object && { object, variant: 'finished', rawSize: { x: s.length, y: s.height, z: s.width }, scale: 1, glazed: 0 }, base: doc.profile.base, mounted: null, id, move }
+}
+/** the player's car is this one from now on; the one before stays where it stands */
+function useCar(o: OwnCar): void {
+  if (drive.car && drive.car !== o.car) standCarDown()
+  if (garage.includes(o)) garage.splice(garage.indexOf(o), 1)
+  coasting = 0
+  carSounds.drop()
+  drive.car = o.car
+  playerVehicle = o.vehicle
+  playerModel = o.model
+  playerSpawnBase = o.base
+  mounted = o.mounted
+  carId = o.id
+  carMove = o.move
+  carRolled = 0
+  T.setCarModel(o.car instanceof RapierCar ? 'physics' : 'arcade')
+  if (o.car instanceof RapierCar) { T.adoptPhysCar(playerSourceProfile()); lastCarSource = T.PHYS_CAR_SOURCE }
+  tuneUI.invalidateTab('car')
+  applyPhysicsCarTune()
+  watchPlayerImpacts()
+  drive.snapCam = true
+  if (garage.length <= GARAGE) return
+  const p = playerPos(), far = [...garage].sort((a, b) => b.car.pos.distanceToSquared(p) - a.car.pos.distanceToSquared(p))[0]
+  if (far.car.pos.distanceTo(p) > 250) dropCar(far)
+}
+function dropCar(o: OwnCar): void {
+  if (garage.includes(o)) garage.splice(garage.indexOf(o), 1)
+  scene.remove(o.car.mesh)
+  ;(o.car as { free?: () => void }).free?.()
+}
+/** who the doors open for (world/interiors): the player's body, wherever the camera has gone */
+const comer: Visitor = { x: 0, y: 0, z: 0, vx: 0, vz: 0, half: 0, height: 0, vehicle: false }
+function atTheDoor(): Visitor | null {
+  const row = me?.id ? me.row : null, car = drive.car
+  if (row && me) {
+    const p = me.pos, v = me.vel
+    return Object.assign(comer, { x: p.x, y: p.y, z: p.z, vx: v.x, vz: v.z, half: row.body.radius, height: row.body.height, vehicle: row.medium === 'ground' && row.scheme !== 'foot' })
+  }
+  if (!car) return null
+  return Object.assign(comer, { x: car.pos.x, y: car.pos.y, z: car.pos.z, vx: car.forward.x * car.speed, vz: car.forward.z * car.speed, half: modeRow(carId).board!.size[1], height: modeRow(carId).board!.size[2], vehicle: true })
+}
+/** what has been left about, that no door may shut on */
+function standingAbout(): { x: number; z: number }[] {
+  const out: { x: number; z: number }[] = left.list.map((l) => l.box.at)
+  for (const o of garage) out.push(o.car.pos)
+  if (me?.id && drive.car) out.push(drive.car.pos)
+  return out
+}
+/** the people about who are close enough to come to a door that can open */
+function peopleAtDoors(): Visitor[] {
+  const at = playerBody(), out: Visitor[] = []
+  for (const n of people.crowd?.list ?? []) if (Math.hypot(n.x - at.x, n.y - at.y) < 60) out.push({ x: n.x, y: n.z, z: -n.y, vx: n.vx, vz: -n.vy, half: 0.3, height: 1.8, vehicle: false })
+  return out
+}
+function dropCars(): void { for (const o of [...garage]) dropCar(o) }
+
+/** a car off the street that somebody can drive: its own body and paint on its own wheels */
+function streetCarAt(kind: number, paint: number, spec: ParkedCar['spec'], object: THREE.Object3D, at: { x: number; y: number; z: number }, yaw: number): OwnCar | null {
+  if (!physics || !site) return null
+  const doc = structuredClone(streetCarOf(kind, paint, spec).doc)
+  doc.spec = { ...doc.spec, wheelbase: spec.axleF - spec.axleR, wheelRadius: spec.wheelR, track: spec.halfW * 1.7 }
+  const surface = { heightAt: site.groundAt, edgeDistance: site.edgeDistance, treesNear: site.treesNear }
+  const car = new RapierCar(physics.spawnCar({ x: at.x, z: at.z, yaw }, undefined, doc), surface, object, true)
+  car.stand(at.x, at.y, at.z, yaw)
+  car.lights.place({ head: [spec.halfL - 0.12, 0.7, spec.halfW * 0.6], tail: [-spec.halfL + 0.05, 0.75, spec.halfW * 0.6] })
+  scene.add(car.mesh)
+  bare.add(car)
+  return { car, vehicle: doc, model: { object, variant: 'finished', rawSize: { x: spec.halfL * 2, y: spec.roofY, z: spec.halfW * 2 }, scale: 1, glazed: 0 }, base: undefined, mounted: null, id: 'drive' }
+}
+/** the same for a build a level has on its roads: the model as it drove there, on the build's own numbers */
+function builtCarAt(from: VehicleDoc, object: THREE.Object3D, at: { x: number; y: number; z: number }, yaw: number): OwnCar | null {
+  if (!physics || !site) return null
+  const doc = structuredClone(from), s = doc.spec
+  const surface = { heightAt: site.groundAt, edgeDistance: site.edgeDistance, treesNear: site.treesNear }
+  const car = new RapierCar(physics.spawnCar({ x: at.x, z: at.z, yaw }, undefined, doc), surface, object, true)
+  car.stand(at.x, at.y, at.z, yaw)
+  scene.add(car.mesh)
+  bare.add(car)
+  return { car, vehicle: doc, model: { object, variant: 'finished', rawSize: { x: s.length ?? 4.5, y: s.height ?? 1.5, z: s.width ?? 1.9 }, scale: 1, glazed: 0 }, base: undefined, mounted: null, id: 'drive' }
+}
+/** what a car's hooks are shown, and what they make of the keys and of the car (game/vehicles/hooks.ts) */
+function carHooks(car: DrivableCar, dt: number): void {
+  if (!carRidden && !hooksOf(carId)) return
+  const i = drive.input, p = car.mesh.position, up = new THREE.Vector3(0, 1, 0).applyQuaternion(car.mesh.quaternion)
+  const v = car instanceof RapierCar ? car.velocity : { x: car.forward.x * car.speed, y: 0, z: car.forward.z * car.speed }
+  const s = modeState({ x: p.x, y: p.y, z: p.z }, car.yaw + Math.PI / 2)
+  Object.assign(s, { vel: { ...v }, speed: car.speed, slide: car.slide, steer: i.steer * 0.45, effort: i.throttle, phase: carRolled, pitch: Math.asin(THREE.MathUtils.clamp(car.forward.y, -1, 1)), roll: Math.atan2(-car.right.y, up.y) })
+  s.grounded = !(car instanceof RapierCar) || car.state.grounded > 0
+  const asked = { ...STILL, fwd: i.throttle - i.brake, side: i.steer, jump: i.handbrake }
+  carRidden ??= new Ridden(carId, s, asked, null, (x, y, z) => { if (drive.car instanceof RapierCar) drive.car.shove(x, y, z) })
+  const c = carRidden.before(s, asked, dt), n = (k: number, lo: number, was: number) => (Number.isFinite(k) ? THREE.MathUtils.clamp(k, lo, 1) : was)
+  if (c.fwd !== asked.fwd) { i.throttle = Math.max(0, n(c.fwd, -1, asked.fwd)); i.brake = Math.max(0, -n(c.fwd, -1, asked.fwd)) }
+  i.steer = n(c.side, -1, asked.side)
+  i.handbrake = !!c.jump
+}
+/** out of the traffic with a car, and out of the car with whoever drove it. How it was; null when it is gone */
+function takeFromTraffic(e: number): 'driven' | 'empty' | null {
+  const got = traffic?.claim(e)
+  if (!got) return null
+  const key = streetCarKey(got.object), type = got.object.userData.vehicle as string | undefined
+  const typed = type && VEHICLES.has(type) ? definedCar(type, got.at, -got.yaw, got.object.userData.paint as number | undefined) : null
+  if (typed) (typed.car as RapierCar).stand(got.at.x, got.at.y, got.at.z, -got.yaw)
+  const o = typed ?? (key ? streetCarAt(key.kind, key.paint, key.spec, got.object, got.at, -got.yaw) : builtCarAt(got.doc, got.object, got.at, -got.yaw))
+  if (!o) return null
+  useCar(o)
+  setDrive(true)
+  if (got.driven) turnedOut(got, (got.doc.spec.width ?? 1.8) / 2 + 0.7)
+  return got.driven ? 'driven' : 'empty'
+}
+/** what people say who have just lost their car */
+const LOST = ['Hey! That’s my car!', 'What are you doing?!', 'Take it, just take it!', 'Somebody call the police!', 'My groceries are in there!', 'I just washed that!', 'Not again!']
+/** those who were turned out of their cars, until they are out of the way */
+const turned: { e: number; until: number }[] = []
+function turnedOut(car: { at: { x: number; y: number; z: number }; yaw: number }, beside: number): void {
+  const c = people.need()
+  // out by the driver's door, on the left
+  const x = car.at.x - Math.sin(car.yaw) * beside, y = -car.at.z + Math.cos(car.yaw) * beside
+  const e = c.add({ x, y, z: car.at.y, yaw_deg: (car.yaw * 180) / Math.PI + 90, team: 'neutral', does: 'flee', who: 'player', temper: 'timid', sight: 45 })
+  if (!e) return
+  c.get(e)!.extra = true
+  c.speak(e, LOST[Math.floor(Math.random() * LOST.length)], 4)
+  turned.push({ e, until: performance.now() + 120_000 })
+}
+/** they are gone once they are far off, or have been about long enough and nobody is near */
+function tickTurned(): void {
+  for (let i = turned.length - 1; i >= 0; i--) {
+    const t = turned[i], n = people.crowd?.get(t.e)
+    const d = n ? Math.hypot(n.x - camera.position.x, n.y + camera.position.z) : Infinity
+    if (n && d < 90 && (d < 35 || performance.now() < t.until)) continue
+    if (n) people.crowd!.remove(t.e)
+    turned.splice(i, 1)
+  }
+}
+/** their wheels turn and their lamps are lit: a car from the street does that for itself */
+function tickStreetCars(dt: number): void {
+  const time = performance.now() / 1000
+  const one = (car: DrivableCar, object: THREE.Object3D | undefined, driven: boolean) => {
+    if (!object || !isStreetCar(object)) return
+    driveStreetCar(object, {
+      dist2: camera.position.distanceToSquared(car.mesh.position), speed: driven ? car.speed : 0, dt, braking: driven && (drive.input.brake > 0.05 || drive.input.handbrake),
+      signal: 0, hazards: false, night: driven ? lightsLevel() : 0, time, loose: false,
+    })
+  }
+  if (drive.car) one(drive.car, playerModel?.object, drive.on)
+  for (const o of garage) one(o.car, o.model?.object, false)
 }
 
-/** V cycles through the library, which is how you find out what is in it. */
-function cycleCraft(back = false) {
-  // 'walk' is left out: the free camera already has a first-person walk on B, and two first-person
-  // walkers on two keys is the kind of duplication the editor's once-over was about
-  const kinds: CraftKind[] = CRAFT_KINDS.filter((k) => k !== 'walk')
-  const i = craft ? kinds.indexOf(craft) : -1
-  const next = back ? i - 1 : i + 1
-  setCraft(next < 0 || next >= kinds.length ? null : kinds[next])
+const carBox = (car: DrivableCar, doc: VehicleDoc | null): Box => {
+  const s = (doc ?? defaultVehicle('hero-car')).spec, p = car.mesh.position
+  return { at: { x: p.x, y: p.y, z: p.z }, yaw: car.yaw + Math.PI / 2, halfL: (s.length ?? 4.5) / 2, halfW: (s.width ?? 1.9) / 2, height: s.height ?? 1.5 }
+}
+const bodyBox = (id: ModeId, s: ModeState): Box => {
+  const [halfL, halfW, height] = modeRow(id).board!.size
+  return { at: { ...s.at }, yaw: s.yaw, halfL, halfW, height }
+}
+/** in it: the mode changes, the view goes over, and whoever wants to know is told. `want` null: any car will do */
+function boarded(want: ModeId | null, go: () => void, how: () => Pick<ModeEvent, 'parked' | 'traffic'> = () => ({})): void {
+  const was = currentMode()
+  keepView()
+  go()
+  const id = currentMode()
+  if (!id || (want ? id !== want : !drive.on)) return
+  // what they had on goes in with them
+  if (drive.on && drive.car && was && modeRow(was).fits) gear.stow(drive.car, was)
+  modeName.show(modeRow(id).name, modeHint(modeRow(id), { onPad: input.onPad, keys: settings.data.keys, pad: settings.data.pad }), '', '', modeIcon(id, modeRow(id)))
+  doorSound(id, playerPos(), drive.on)
+  modeEvents.tell('enter', { mode: id, was, vehicle: id, ...how(), ...sitePos() })
+  modeEvents.tell('change', { mode: id, was, vehicle: id, ...how(), ...sitePos() })
+}
+function keepView(): void { seatChange.t = 0; seatChange.p.copy(camera.position); seatChange.q.copy(camera.quaternion) }
+
+/**
+ * WHAT THERE IS TO GET INTO, nearest first. One source a kind.
+ */
+/** the lift of a tall building, from any storey with its doors to the roof, and down again to the lobby */
+const liftSource: RideSource = (at, reach) => {
+  const l = site?.interiors.liftNear(at.x, -at.z, at.y, reach)
+  if (!l) return null
+  return { d: l.d, verb: 'Lift', name: l.up ? 'up to the roof' : 'down to the lobby', board: () => blink(() => {
+    if (!me?.held || !me.row?.boards) return
+    me.enter(me.id!, { at: { x: l.to.at[0], y: l.to.z + 0.05, z: -l.to.at[1] }, yaw: l.to.yaw, vel: { x: 0, y: 0, z: 0 }, exact: true })
+    embody()
+  }) }
+}
+/** dark for as long as something takes that is not to be seen */
+function blink(go: () => void): void {
+  const d = document.createElement('div')
+  d.style.cssText = 'position:fixed;inset:0;background:#000;opacity:0;transition:opacity .3s;pointer-events:none;z-index:5'
+  document.body.append(d)
+  requestAnimationFrame(() => { d.style.opacity = '1' })
+  setTimeout(() => { go(); setTimeout(() => { d.style.opacity = '0'; setTimeout(() => d.remove(), 400) }, 450) }, 320)
+}
+/** its name in the middle of a sentence: the horse, the ATV */
+const inWords = (name: string): string => name.split(' ').map((w) => (w.length > 1 && w === w.toUpperCase() ? w : w.toLowerCase())).join(' ')
+/** what somebody got off */
+const leftSource: RideSource = (at, reach) => {
+  const n = left.near(at)
+  if (!n || n.d > reach || !mayRide(n.left.id)) return null
+  const row = modeRow(n.left.id)
+  return { d: n.d, verb: row.board!.verb, name: `the ${inWords(row.name)}`, board: () => boarded(n.left.id, () => { const l = left.take(n.left); me!.enter(l.id, me!.from(), l); embody() }) }
+}
+const rideSources: RideSource[] = [
+  // the player's own, and those driven before
+  (at, reach) => {
+    let best: Ride | null = null
+    const mine = thisCar()
+    for (const o of mine ? [mine, ...garage] : garage) {
+      if (!mayRide(o.id)) continue
+      const d = apart(at, carBox(o.car, o.vehicle))
+      if (d <= reach && (!best || d < best.d)) best = { d, verb: modeRow(o.id).board?.verb ?? 'Get in', name: o.id === 'drive' ? 'the car' : `the ${inWords(modeRow(o.id).name)}`, board: () => boarded(o.id, () => { if (o.car !== drive.car) useCar(o); setDrive(true) }) }
+    }
+    return best
+  },
+  leftSource,
+  // parked at the kerb or in a lot, or knocked out of there
+  (at, reach) => {
+    const n = looseCars()?.near(at, reach)
+    if (!n) return null
+    return { d: n.d, verb: modeRow('drive').board!.verb, name: 'this car', board: () => boarded('drive', () => {
+      const c = n.car, got = looseCars()!.claim(c), o = streetCarAt(c.kind, c.paint, c.spec, got.object, got.at, -got.yaw)
+      if (o) { useCar(o); setDrive(true) }
+    }, () => ({ parked: true })) }
+  },
+  // in the traffic, while it stands or crawls: at a light, in a jam, stopped for whoever is in its way
+  (at, reach) => {
+    const n = traffic?.within(at, reach)
+    if (!n) return null
+    return { d: n.d, verb: modeRow('drive').board!.verb, name: 'this car', board: () => {
+      let was: ReturnType<typeof takeFromTraffic> = null
+      boarded(null, () => { was = takeFromTraffic(n.e) }, () => ({ traffic: was ?? undefined }))
+    } }
+  },
+]
+
+/** out of whatever this is, onto your feet beside it; false when that is not to be */
+function getOut(): boolean {
+  if (!site || !me) return false
+  const no = (why: string) => { toast(why, 'info', 1400); return false }
+  // nobody gets out with anything on: it is in the car (tickGear)
+  const feet = modesOffered().filter((id) => modeRow(id).boards && !modeRow(id).fits)
+  const foot = feet.includes(lastFoot) ? lastFoot : feet[0]
+  const car = drive.on ? drive.car : null, id = car ? carId : me.held ? me.id : null
+  if (!id || !modeRow(id).board) return false
+  if (!foot) return no('this world is not for walking')
+  const box = car ? carBox(car, playerVehicle) : bodyBox(id, me.state)
+  if (!car && !me.state.grounded) return no('land first')
+  if (Math.abs(car ? car.speed : me.state.speed) > STEP_OFF) return no('stop first')
+  me.around.ignore = car instanceof RapierCar ? car.colliderHandle : null
+  const spot = (modeRow(id).medium === 'water' ? overSide : besideRoom)(modeRow(foot), box, me.around, (x, z) => site!.insideBuilding(x, z))
+  me.around.ignore = null
+  if (!spot) return no('no room to get out here')
+  doorSound(id, box.at, false)
+  keepView()
+  if (car) setDrive(false)
+  else { const l = me.getOff(); if (l) { left.add(l); if (wornFrom?.id === l.id) gear.leftOut(l, wornFrom.car) } }
+  me.enter(foot, { at: spot, yaw: box.yaw, vel: { x: 0, y: 0, z: 0 }, exact: true })
+  embody()
+  modeName.show(modeRow(foot).name, '', '', '', modeIcon(foot, modeRow(foot)))
+  modeEvents.tell('exit', { mode: foot, was: id, vehicle: id, ...sitePos() })
+  modeEvents.tell('change', { mode: foot, was: id, vehicle: id, ...sitePos() })
+  return true
+}
+/** the way of walking last used */
+let lastFoot: ModeId = 'walk-third'
+modeEvents.on('change', (e) => { if (e.mode && modeRow(e.mode).boards && !modeRow(e.mode).fits) lastFoot = e.mode; if (e.mode !== wornFrom?.id) wornFrom = null })
+
+/** standing about as a human, with nothing on that keeps them out of a car */
+const asHuman = (): boolean => !drive.on && !!me?.held && (!!me.row?.boards || !!me.row?.fits) && me.state.grounded
+/** the nearest car within reach that has something in it for the player; null in a fight, where the button is the guard */
+function carWithGear(): DrivableCar | null {
+  if (!policy.transport || paused || !asHuman() || brawling()) return null
+  let best: DrivableCar | null = null, near = GEAR_REACH
+  const mine = thisCar()
+  for (const o of mine ? [mine, ...garage] : garage) {
+    if (!gear.of(o.car).length) continue
+    const d = apart(me!.state.at, carBox(o.car, o.vehicle))
+    if (d < near) { near = d; best = o.car }
+  }
+  return best
+}
+function openGear(): boolean {
+  const car = gearCar = carWithGear()
+  if (!car || ownMenu.open || game?.menus.open) return false
+  const wearing = me!.row!.fits ? me!.id! : null
+  ownMenu.show({ title: 'In the car', items: gearRows(gear.of(car).filter(mayRide), wearing, (id) => modeRow(id).name), pick: (id) => { if (car === carWithGear()) putOn(id === BARE ? null : id, car) } })
+  return ownMenu.open
+}
+/** out of the car and on; `null`: back into it, and on foot */
+function putOn(id: ModeId | null, car: DrivableCar): void {
+  const feet = modesOffered().filter((m) => modeRow(m).boards && !modeRow(m).fits)
+  const to = id ?? (feet.includes(lastFoot) ? lastFoot : feet[0])
+  if (!to || !me) return
+  // what lies about from the last time is what is put on now
+  if (id) for (const l of left.list.filter((q) => q.id === id && gear.isFrom(q, car))) left.remove(l)
+  keepView()
+  setMode(to)
+  wornFrom = id && currentMode() === id ? { car, id } : null
+}
+/** the pad's button, held beside the car, and the list that goes when the player does */
+function tickGear(dt: number): void {
+  if (ownMenu.open && !carWithGear()) ownMenu.clear()
+  if (!gearHold.button && gearCar) for (const b of settings.data.pad.gear ?? []) if (input.wentDown(b) && !input.claimed(b) && carWithGear()) { gearHold.press(b); input.claim('gear', [b]) }
+  const what = gearHold.button ? gearHold.step(dt, input.isDown(gearHold.button)) : null
+  if (!gearHold.button) input.claim('gear', null)
+  if (what === 'hold') openGear()
 }
 
-function setWalk(on: boolean) {
-  if (!fly) return
-  fly.setWalk(on)
-  if (on) toast('on foot (B to fly again)', 'info', 1500)
+/** what is within reach, five times a second, and what the key would do about it */
+function tickRide(): void {
+  const now = performance.now()
+  if (now - rideAt < 200) return
+  rideAt = now
+  const id = currentMode(), row = id ? modeRow(id) : null
+  const free = policy.transport && !paused && !!me
+  // on a board or with wings there are the cars, which it fits into; for anything else they get off first
+  const cars = modesOffered().includes('drive') ? rideSources : rideSources.slice(0, 2)
+  const sources = row?.boards && !row.fits ? [...cars, liftSource] : row?.fits ? cars.filter((s) => s !== leftSource) : null
+  ride = free && sources && asHuman() ? nearestRide(sources, me!.state.at) : null
+  gearCar = free ? carWithGear() : null
+  // on the pad the button may be the blow just now, and then it is not the door
+  const blow = input.onPad && blowOrDoor() === 'blow'
+  const key = input.onPad ? padBindingLabel((settings.data.pad.enter ?? [])[0] ?? '') : keyLabel((settings.data.keys.enter ?? [])[0] ?? '')
+  // the way out is said only to a hand that has no key for it
+  const out = free && !ride && row?.board && coarse.matches && Math.abs(drive.on ? drive.car?.speed ?? 0 : me!.state.speed) < 1
+  const hold = input.onPad ? `Hold ${padBindingLabel((settings.data.pad.gear ?? [])[0] ?? '')}` : keyLabel((settings.data.keys.gear ?? [])[0] ?? '')
+  ridePrompt.show(ride && !blow ? { key: coarse.matches ? '' : key, text: `${ride.verb}: ${ride.name}` } : out ? { key: '', text: 'Get out' } : null,
+    gearCar && !ownMenu.open ? { key: coarse.matches ? '' : hold, text: 'What is in the car', press: () => { openGear() } } : null)
+}
+const coarse = matchMedia('(pointer: coarse)')
+/** somebody is at the player, at arm's length */
+function brawling(): boolean {
+  const c = people.crowd
+  return !!c && people.allowed !== false && inFight(c.list.map((n) => ({ gap: n.gap, foe: n.foe === c.me.e || n.grudge === c.me.e, out: n.f.act === 'out' })), c.me.f.since)
+}
+/** what the shared pad button is just now, on foot (move/doorbutton.ts); anywhere else it is the door */
+function blowOrDoor(): 'door' | 'blow' {
+  const c = people.crowd
+  if (!c || !me?.held || me.row?.scheme !== 'foot' || !(settings.data.pad.heavy ?? []).some((b) => (settings.data.pad.enter ?? []).includes(b))) return 'door'
+  return doorOrBlow({ fight: brawling(), door: !!ride, hands: people.fighting })
+}
+/** the pad's way in and out and its reset, which are one button unless the player has parted them */
+function tickDoor(dt: number): void {
+  const enter = settings.data.pad.enter ?? [], reset = settings.data.pad.recover ?? []
+  for (const b of new Set([...enter, ...reset])) {
+    if (!input.wentDown(b) || input.claimed(b)) continue
+    if (enter.includes(b)) { rideAt = 0; tickRide() }
+    if (enter.includes(b) && blowOrDoor() === 'blow') continue
+    if (enter.includes(b) && reset.includes(b)) { door.press(b); input.claim('door', [b]) } else hotkey(enter.includes(b) ? 'enter' : 'recover')
+  }
+  const what = door.button ? door.step(dt, input.isDown(door.button)) : null
+  if (!door.button) input.claim('door', null)
+  if (what) hotkey(what === 'press' ? 'enter' : 'recover')
+  holdSign.show(door.progress, me?.held && me.row?.boards ? 'Hold: set free' : 'Hold: reset')
+}
+/** the G key: into what is nearest, or out of what you are in */
+function inOrOut(): boolean {
+  if (!policy.transport) { toast('This level keeps you where you are', 'info', 1200); return true }
+  rideAt = 0
+  tickRide()
+  if (ride) { const r = ride; ride = null; ridePrompt.show(null); r.board(); return true }
+  if (drive.on || me?.row?.board) getOut()
+  else if (me?.held && me.row?.boards) toast('nothing here to get into', 'info', 1000)
+  return true
+}
+
+/** a vehicle put down for the player to find: its number, or 0 */
+function placeVehicle(id: ModeId, at: ModePlace, keep = false): number {
+  const row = modeRow(id)
+  if (!site || !me || !row.board || !isPlace(at)) return 0
+  const x = at.x, z = -at.y, y = site.groundAt(x, z)
+  if (y === null) return 0
+  const yaw = Math.PI / 2 - ((at.yaw_deg ?? 0) * Math.PI) / 180
+  if (id === 'drive') {
+    const { kind, paint, spec } = carKind(Math.random(), Math.random())
+    const o = streetCarAt(kind, paint, spec, streetCarOf(kind, paint, spec).object.clone(true), { x, y, z }, yaw - Math.PI / 2)
+    if (!o) return 0
+    ;(o.car as RapierCar).park(true)
+    garage.push(o)
+    placed.set(++placedCount, () => { if (garage.includes(o)) dropCar(o) })
+    return placedCount
+  }
+  if (isCar(id)) {
+    const o = definedCar(id, { x, z }, yaw - Math.PI / 2)
+    if (!o) return 0
+    ;(o.car as RapierCar).park(true)
+    garage.push(o)
+    placed.set(++placedCount, () => { if (garage.includes(o)) dropCar(o) })
+    return placedCount
+  }
+  // a boat goes on the water that is nearest
+  const spot = row.medium === 'water' ? waterRoom(row, { x, z }, me.around, 60) : { x, y, z }
+  if (!spot) return 0
+  const s = left.add(me.spare(id, spot, yaw), keep)
+  placed.set(++placedCount, () => { if (left.list.includes(s)) left.remove(s) })
+  return placedCount
+}
+let placedCount = 0
+const placed = new Map<number, () => void>()
+
+/** the stable surface (game/modes/api.ts) */
+const modesApi: ModesApi = {
+  current: () => currentMode(),
+  offered: () => modesOffered(),
+  set: (id, at) => {
+    if (!site || !me || (at && !isPlace(at))) return false
+    const from = at ? { at: { x: at.x, y: Math.max(site.groundAt(at.x, -at.y) ?? 0, site.interiors.floorAt(at.x, at.y) ?? -Infinity) + 0.5, z: -at.y }, yaw: Math.PI / 2 - ((at.yaw_deg ?? 0) * Math.PI) / 180, vel: { x: 0, y: 0, z: 0 } } : undefined
+    setMode(id, from, false)
+    if (id && isCar(id) && at) drive.car?.place(at.x, -at.y, (-(at.yaw_deg ?? 0) * Math.PI) / 180)
+    return currentMode() === id
+  },
+  offer: (ids) => { programModes = ids },
+  lock: (on) => policy.allow('transport', !on),
+  keys: (on) => { modeKeys = on; if (on) policy.show('game.transport'); else policy.hide('game.transport') },
+  enter: () => { rideAt = 0; tickRide(); if (!ride) return false; const r = ride; ride = null; r.board(); return true },
+  exit: () => getOut(),
+  place: placeVehicle,
+  remove: (n) => { placed.get(n)?.(); placed.delete(n) },
+  on: (kind, fn) => modeEvents.on(kind, fn),
+}
+
+/** the centreline and the photo ring are for looking at a map: on the ground they read as paint */
+function showOverlays(): void {
+  if (!site) return
+  const free = currentMode() === null
+  site.layers.spine.visible = free && ui.layers().spine
+  site.layers.markers.visible = free && ui.layers().markers
 }
 function setDrive(on: boolean) {
+  if (on) { me?.leave(); lastMode = carId }
+  carRidden?.leave()
+  carRidden = null
+  // an empty car comes to rest and is then a parked one: it must not roll off, nor drop through
+  // the world when the ground under it is put away
+  if (drive.car instanceof RapierCar) drive.car.park(false)
+  if (!on) carMove?.({ phase: carRolled, steer: 0, effort: 0, rider: false }, 0)
+  coasting = on ? 0 : 6
+  // left while it still waits for its ground: it stays nailed down
+  if (!on && firm.held && drive.car instanceof RapierCar) { drive.car.park(true); coasting = 0 }
   drive.on = on
   // the chase camera may have rolled with the car; everything else expects the horizon
   chaseUp.set(0, 1, 0)
@@ -3106,9 +4803,8 @@ function setDrive(on: boolean) {
     // decode what this car is about to need, before the first shot rather than 30 ms after it
     sfx.warm(['gun.fire', 'gun.hit', 'gun.hit.ground', 'missile.launch', 'explosion', 'explosion.far', 'crash.light', 'crash.medium', 'crash.heavy', 'crash.glass', 'tire.squeal.loop'], [playerVehicle?.sounds])
   }
-  if (on && fly?.walk) fly.setWalk(false)
   orbit.enabled = !on
-  ui.setDriveMode(on)
+  ui.setMode(on ? modeRow(carId).name : null, on)
   if (fly) fly.enabled = !on
   if (on && site) {
     if (!drive.car) {
@@ -3168,7 +4864,7 @@ function setDrive(on: boolean) {
           surface,
           playerModel?.object,
         )
-        status(`driving: rapier, ${wantProfile ?? T.physProfileId()}${playerDoc ? `, ${level?.player?.vehicle ?? 'hero-car'}` : ''}`)
+        devNote(`driving: rapier, ${wantProfile ?? T.physProfileId()}${playerDoc ? `, ${level?.player?.vehicle ?? 'hero-car'}` : ''}`)
         watchPlayerImpacts()
       } else {
         const car = new Car(surface)
@@ -3203,20 +4899,16 @@ function setDrive(on: boolean) {
   }
   // leaving the seat: the body shell comes back, or the car is a dashboard floating in a field
   if (!on) drive.car?.setCockpit(false)
-  // the analysis overlays (centreline, photo ring) are for the map view; from the seat they read
-  // as paint on the road, so they step aside while driving
-  if (site) {
-    site.layers.spine.visible = !on && ui.layers().spine
-    site.layers.markers.visible = !on && ui.layers().markers
-  }
+  applyLights()
+  showOverlays()
 }
 
-/** P was pressed from the driver's seat: the next P goes back to the car rather than to the photo again */
-let photoFromCar = false
+/** P was pressed from the seat or the saddle: the next P goes back there rather than to the photo again */
+let photoFromBody = false
 
 function toPhoto() {
   if (!site) return
-  setDrive(false)
+  freeCamera()
   const p = site.spineAt(site.manifest.spine.photo_s)
   const back = p.dir.clone().multiplyScalar(-140)
   camera.position.copy(p.pos).add(back).add(new THREE.Vector3(0, 60, 0))
@@ -3226,7 +4918,7 @@ function toPhoto() {
 
 function toTop() {
   if (!site) return
-  setDrive(false)
+  freeCamera()
   const mid = site.spineAt(site.manifest.spine.length_m / 2)
   camera.position.copy(mid.pos).add(new THREE.Vector3(0, 4500, 1))
   orbit.target.copy(mid.pos)
@@ -3235,21 +4927,18 @@ function toTop() {
 
 function goToStructure(st: Structure) {
   if (!site) return
-  setDrive(false)
+  freeCamera()
   const p = site.spineAt(st.s_start - 60)
   camera.position.copy(p.pos).add(new THREE.Vector3(0, 12, 0)).add(p.dir.clone().multiplyScalar(-20))
   orbit.target.copy(site.spineAt((st.s_start + st.s_end) / 2).pos).add(new THREE.Vector3(0, st.kind === 'bridge' ? 0 : (st.clearance_m ?? 6), 0))
   orbit.update()
-  status(describe(st))
+  toast(describe(st), 'info', 6000)
 }
 
 // phone: bottom-sheet panel and on-screen drive buttons. LITE is also how the scene builder
 // knows to hand a phone GPU a quarter of the vertices and a 4k texture instead of a 22 MP one.
 export const LITE = matchMedia('(pointer: coarse)').matches || innerWidth < 900 || url.hasParam('lite')
-document.getElementById('fsbtn')?.addEventListener('click', () => {
-  if (document.fullscreenElement) void document.exitFullscreen()
-  else void document.documentElement.requestFullscreen()
-})
+document.getElementById('menubtn')?.addEventListener('click', (e) => { (e.currentTarget as HTMLElement).blur(); if (!menu.open) pause() })
 document.addEventListener('fullscreenchange', () => applyUiMode())
 
 /** phone tilt, degrees, and the zero a tap of TILT sets */
@@ -3275,7 +4964,7 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('#radpad button')) 
     continue
   }
   const set = (on: boolean) => {
-    if (act === 'gas') { if (on && !drive.on) setDrive(true); drive.input.throttle = on ? 1 : 0 }
+    if (act === 'gas') { if (on && !currentMode()) setDrive(true); drive.input.throttle = on ? 1 : 0 }
     else if (act === 'brake') drive.input.brake = on ? 1 : 0
     else if (act === 'gun') radHold.gun = on
   }
@@ -3287,13 +4976,13 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('#drivepad button')
   // + and − are hold-to-throttle / hold-to-brake while driving
   if (b.dataset.act === 'faster' || b.dataset.act === 'slower') {
     const key = b.dataset.act === 'faster' ? 'throttle' : 'brake'
-    b.addEventListener('pointerdown', (e) => { e.preventDefault(); if (!drive.on) setDrive(true); drive.input[key] = 1 })
+    b.addEventListener('pointerdown', (e) => { e.preventDefault(); if (!currentMode()) setDrive(true); drive.input[key] = 1 })
     for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, () => { drive.input[key] = 0 })
   }
   b.onclick = () => {
     switch (b.dataset.act) {
       case 'drive': hotkey('drive'); break
-      case 'faster': if (!drive.on) setDrive(true); break
+      case 'faster': if (!currentMode()) setDrive(true); break
       case 'slower': break
       case 'photo': toPhoto(); break
     }
@@ -3318,8 +5007,8 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('#movepad button'))
   const set = (on: boolean) => {
     const v = on ? 1 : 0
     switch (b.dataset.move) {
-      case 'fwd': move.fwd = v; drive.input.throttle = drive.on ? v : 0; break
-      case 'back': move.fwd = -v; drive.input.brake = drive.on ? v : 0; break
+      case 'fwd': move.fwd = v; drive.input.throttle = currentMode() ? v : 0; break
+      case 'back': move.fwd = -v; drive.input.brake = currentMode() ? v : 0; break
       case 'left': move.side = -v; drive.steerKey = on ? -1 : 0; break
       case 'right': move.side = v; drive.steerKey = on ? 1 : 0; break
       case 'up': move.up = v; break
@@ -3331,7 +5020,7 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('#movepad button'))
 }
 function applyMove(dt: number) {
   const mf = move.fwd + padMove.fwd, ms = move.side + padMove.side, mu = move.up + padMove.up
-  if (drive.on || (!mf && !ms && !mu)) return
+  if (currentMode() || (!mf && !ms && !mu)) return
   const dist = camera.position.distanceTo(orbit.target)
   const speed = Math.max(4, dist * 0.6) * dt
   const fwd = new THREE.Vector3()
@@ -3424,12 +5113,7 @@ let baseAmbient = 1
 let baseEnv = 1
 let canopyShade = 1
 function foliageFraction(): number {
-  const lk = LOOK[season].leaves
-  const pal = site?.treePalette() ?? []
-  if (!pal.length) return (lk.oak.density + lk.ash.density) / 2
-  let sum = 0
-  for (const a of pal) sum += a.evergreen ? 1 : (lk[a.leaf as keyof typeof lk]?.density ?? 1)
-  return sum / pal.length
+  return site?.foliage() ?? 1
 }
 /** 0 = pitch under the trees, 1 = open sky, sampled in a small kernel around the eye */
 function canopyTransmittance(eye: THREE.Vector3): number {
@@ -3450,14 +5134,10 @@ function canopyTransmittance(eye: THREE.Vector3): number {
   }
   return 1 - (cover / n) * foliageFraction() * T.CANOPY_SHADE
 }
-function applyCanopyShade(immediate = false) {
+function applyCanopyShade() {
   const g = Math.max(0.05, T.AMBIENT_GAIN)
-  if (immediate) {
-    ambient.intensity = baseAmbient * canopyShade * g
-    scene.environmentIntensity = baseEnv * canopyShade * g
-    return
-  }
-  ambient.intensity = baseAmbient * canopyShade * g
+  // (lightning is over before the sky is worked out again: it goes straight on the lamp)
+  ambient.intensity = (baseAmbient + lightning.light) * canopyShade * g
   scene.environmentIntensity = baseEnv * canopyShade * g
 }
 
@@ -3479,94 +5159,78 @@ function skyEnvironment() {
   // the dome lives in the main scene; borrow it for the capture and put it straight back
   const parent = skyDome.mesh.parent
   skyScene.add(skyDome.mesh)
+  skyDome.capture(true, clouds.around)
   const next = pmrem.fromScene(skyScene, 0, 0.1, 100)
+  skyDome.capture(false)
   if (parent) parent.add(skyDome.mesh)
   envRT?.dispose()
   envRT = next
   scene.environment = next.texture
+  ageCarProbe() // the cube the cars and the puddles read has a sky in it as well
   // a rolling measure, so one hitch does not shut the sky down for a second
   envCostMs = envCostMs === 0 ? performance.now() - t0 : envCostMs * 0.7 + (performance.now() - t0) * 0.3
 }
 
 /** set when the light has moved but the environment map has not been rebuilt for it yet */
 let envDue = false
+let skyHasClouds = false
+/** the glow of the lamps round about, 0 to 1, now; and the one the sky was last worked out with */
+const townGlow = () => Math.min(1, lightGrid.stats.lamps / 260)
+let skyTown = 0
 /**
  * `env` false does everything but the environment map, leaving it owed: the sun, the sky colour,
  * the dome and every light move on the frame the clock moves them, and only the prefiltered
  * irradiance lags — which is the one term that can lag without anyone seeing it.
  */
-/**
- * Shadows stay with the camera. The box is SHADOW_REACH metres on a side, and grows to the
- * canopy distance while that caster is on, so a crown down the road can land on the lane.
- * Impostors, grass and crops stay out of the colour pass's shadow; the extra casters are their
- * own meshes, and only for trees the models are not already drawing.
- */
+/** The knobs onto the cascades, and the light's map onto the shaders that read it themselves. */
+let lastArmed = 0
 function followShadow() {
   sun.castShadow = T.SHADOW > 0.02
-  // the engine's intensity only removes the sun. Past 1 the shade uniform (tickShading) darkens
-  // the fill, which is what makes the shadow read on the road.
-  sun.shadow.intensity = Math.min(1, Math.max(0, T.SHADOW))
-  if (!sun.castShadow) return
-  const reach = Math.max(20, T.SHADOW_REACH, T.SHADOW_CANOPY >= 0.5 ? T.SHADOW_CANOPY_REACH : 0)
-  const dist = reach * 2.2
-  const cam = sun.shadow.camera
-  cam.left = -reach
-  cam.right = reach
-  cam.top = reach
-  cam.bottom = -reach
-  cam.near = Math.max(1, dist - reach * 1.2)
-  cam.far = dist + reach * 1.4
-  cam.updateProjectionMatrix()
-  sun.target.position.set(camera.position.x, camera.position.y - 1.2, camera.position.z)
-  sun.position.copy(sun.target.position).addScaledVector(lastSunDir, dist)
-  sun.target.updateMatrixWorld()
+  cascades.dir.copy(lastSunDir)
+  cascades.settings.count = Math.max(1, Math.min(4, T.SHADOW_CASCADES))
+  cascades.settings.tile = Math.max(512, Math.min(renderer.capabilities.maxTextureSize / 2, T.SHADOW_TILE))
+  cascades.settings.strength = Math.min(1, Math.max(0, T.SHADOW))
+  setSceneShadow(sun)
+  if (!sun.castShadow) {
+    sun.position.copy(sun.target.position).addScaledVector(lastSunDir, 1000)
+    return
+  }
+  // the world streams in for minutes after the first walk, and what arrives has to cast as well
+  const now = performance.now()
+  if (site && now - lastArmed > 700) {
+    lastArmed = now
+    armShadows(site.group)
+  }
 }
 
-const SHADOW_CAST = new Set(['buildings', 'near-trees', 'car', 'traffic'])
-const SHADOW_RECEIVE = new Set(['road', 'terrain', 'water', 'buildings', 'near-trees', 'strip'])
+const SHADOW_CAST = new Set(['buildings', 'near-trees', 'car', 'traffic', 'furniture', 'props', 'street', 'streetkit', 'signals', 'poles', 'signs', 'power', 'barriers', 'bridges', 'fences', 'landmarks', 'structures', 'placements', 'rocks'])
 
-const shadeMats = new WeakSet<THREE.Material>()
 
 /**
- * Every standard material that has taken the FAKE-lamp flood (retro.ts). One walk here wires the
- * whole built world — the road and the verge signed up at their own factories, but buildings,
- * poles, kerbs, signs and the odds and ends are made in a dozen modules, and this is the one place
- * that already sees all of them.
+ * Mark the meshes that should cast or catch the sun. A card, a blade and a field do neither.
+ *
+ * Everything else CATCHES it. That used to be a list of names, and whatever was built after the list
+ * (sidewalks, car parks, crosswalks, signs) stood in full sun under a tree and beside a tower.
  */
-const floodMats = new WeakSet<THREE.Material>()
-
-/** Mark the meshes that should cast or catch the sun. A card, a blade and a field do neither. */
 function armShadows(root: THREE.Object3D) {
   root.traverse((o) => {
     const mesh = o as THREE.Mesh
     if (!mesh.isMesh) return
+    // the plants know which of their draws are for the sun: a draw of nothing still costs its setup, a cascade
+    if (mesh.userData.casts !== undefined) { mesh.castShadow = mesh.userData.casts as boolean; return }
     let cast = false
-    let receive = false
     for (let p: THREE.Object3D | null = o; p; p = p.parent) {
       if (p.name === 'impostors' || p.name === 'grass' || p.name === 'crops') return
       if (p.name === 'tree-shadows') { cast = true; break }
-      if (SHADOW_CAST.has(p.name) || p.name.startsWith('car')) cast = true
-      if (SHADOW_RECEIVE.has(p.name) || p.name.startsWith('road')) receive = true
+      if (SHADOW_CAST.has(p.name) || p.name === 'parked-cars' || p.name.startsWith('car')) cast = true
     }
+    // a car across the car park is too small to owe a shadow
+    if (mesh.name.startsWith('parked-car:speck')) cast = false
     mesh.castShadow = cast
-    mesh.receiveShadow = receive
+    mesh.receiveShadow = true
     // a regrown tree and the shadow cards bring their own depth material. Overwriting it with the
     // shared one is what made a tree-detail change stop casting.
     if (cast && !mesh.customDepthMaterial) mesh.customDepthMaterial = linearShadowDepth
-    if (!mesh.material) return
-    for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
-      const std = m as THREE.MeshStandardMaterial
-      // the FAKE-lamp fallback (retro.ts): every standard material answers the analytic flood,
-      // shadow receiver or not — buildings, poles, kerbs and signs are the point of it
-      if (std.isMeshStandardMaterial && !floodMats.has(m)) {
-        floodMats.add(m)
-        chainCompile(std, injectFloodLamp, 'flood-lamp')
-      }
-      if (!receive) continue
-      if (shadeMats.has(m)) continue
-      shadeMats.add(m)
-      if (std.isMeshStandardMaterial) chainCompile(std, injectShade, 'shade')
-    }
   })
 }
 
@@ -3616,10 +5280,121 @@ function cloudWind(headingDeg: number, speed: number, base: number, out: THREE.V
 const cirrusWind = new THREE.Vector2()
 const cumulusWind = new THREE.Vector2()
 
+/** the air for this sun, kept until the sun or the haze has moved enough to see */
+let air: { model: SkyModel; el: number; mie: number } | null = null
+function airNow(el: number, mie: number): SkyModel {
+  if (!air || Math.abs(air.el - el) > (el < 12 ? 0.08 : 0.25) || Math.abs(air.mie - mie) > 0.04) air = { model: computeSky(el, mie), el, mie }
+  return air.model
+}
+/** the same sky from where the eye is, once that is a way up (visuals/altitude.ts) */
+const skyAloft = new SkyByHeight()
+/** the eye's height above the ground at the map's middle, km, and the one the sky on screen was made for */
+const eyeKm = () => Math.max(0, camera.position.y - (site?.groundAt(0, 0) ?? 0)) / 1000
+let skyKm = 0
+/** how much of the light on level ground goes back up: grass, asphalt and roofs, on average */
+const BOUNCE = [0.13, 0.125, 0.085]
+
+/**
+ * THE DAYLIGHT, in the renderer's units, from the computed air (visuals/atmosphere.ts).
+ *
+ * The exposure is folded into the light here rather than put on the camera: the scene is full of
+ * things with their own brightness (windows, lamps, signals, the HUD's map) that were set against
+ * a day whose sunlit white is about 1. So the total on level ground is scaled to that, less a
+ * share as the sun drops (an eye adapts, but not all the way), and the RATIO between sun and sky,
+ * which is what gives a scene its shape, is left exactly as the air makes it.
+ */
+/** 0…1, how much of an evening (or an early morning) it is: the sun low and still up */
+const lowSun = (el: number): number => (1 - THREE.MathUtils.smoothstep(el, 8, 26)) * THREE.MathUtils.smoothstep(el, -3, 2)
+function daylight(el: number, overcast: number, tint: THREE.Color) {
+  // (`sunE` is what reaches the ground on the whole; `sunTop` what there is above the cloud)
+  const mie = 3.6 + 1.6 * overcast, m = airNow(el, mie)
+  // the light is the ground's, whoever looks at it; what the dome shows is the sky from here
+  const seen = skyAloft.at(skyKm, m, el, mie)
+  const sinEl = Math.max(0, Math.sin((el * Math.PI) / 180))
+  const total = [0, 1, 2].map((c) => m.sun[c] * sinEl + m.sky[c])
+  // A wall that faces a low sun gets ten times what the ground does, and it was set white-hot by an exposure
+  // that only looked at the ground: a camera sees both
+  const wall = 0.15 * THREE.MathUtils.smoothstep(el, 0, 6) * (1 - THREE.MathUtils.smoothstep(el, 14, 34)) * (1 - overcast)
+  const lum = Math.max(1e-5, luminance(total) + wall * luminance(m.sun))
+  // the camera's white balance: most of the way to neutral at midday, none at sunset
+  const wbAmt = 0.6 * THREE.MathUtils.smoothstep(el, 3, 28)
+  const level = Math.min(1.08, Math.pow(lum / 0.5, 0.34)) * (1 - 0.3 * overcast)
+  const k = (level * Math.PI) / lum
+  const grey0 = Math.max(1e-5, luminance(total))
+  const gain = total.map((t) => k * Math.pow(grey0 / Math.max(1e-5, t), wbAmt))
+  const grey = (level * 0.8) as number
+  const tl = Math.max(0.05, luminance([tint.r, tint.g, tint.b]))
+  // light through cloud is nearly white: a third of the tint, or everything far off in a storm goes blue
+  const cloudy = [tint.r, tint.g, tint.b].map((c) => (0.35 * (c / tl) + 0.65) * grey)
+  /** a shut sky is brightest overhead, where the cloud is looked through the short way */
+  const dim = (up: number) => 1 - 0.2 * Math.exp(-up / 9)
+  const mix = (a: number, b: number, t: number) => a + (b - a) * t
+  // where the clouds are drawn over it, the sky in their gaps is still blue; only a shut one is grey
+  // (and the rim of the sky shuts first: `shutOff`)
+  const veil = (up: number) => (clouds.on ? shutOff(overcast, up) : overcast)
+  const veiled = veil(90), rim = veil(0)
+  const table = new Float32Array(seen.table.length)
+  let shut = 0, dark = 1
+  for (let i = 0; i < table.length; i += 3) {
+    if (i % (SKY_W * 3) === 0) { const up = (i / (SKY_W * 3) / (SKY_H - 1)) ** 2 * 90; shut = veil(up); dark = dim(up) }
+    let r = mix(seen.table[i] * gain[0], cloudy[0] * dark, shut)
+    let g = mix(seen.table[i + 1] * gain[1], cloudy[1] * dark, shut)
+    let b = mix(seen.table[i + 2] * gain[2], cloudy[2] * dark, shut)
+    if (T.SKY_DAY_SAT !== 1 || T.SKY_DAY_VAL !== 1) {
+      const l = 0.2126 * r + 0.7152 * g + 0.0722 * b
+      r = Math.max(0, l + (r - l) * T.SKY_DAY_SAT) * T.SKY_DAY_VAL
+      g = Math.max(0, l + (g - l) * T.SKY_DAY_SAT) * T.SKY_DAY_VAL
+      b = Math.max(0, l + (b - l) * T.SKY_DAY_SAT) * T.SKY_DAY_VAL
+    }
+    table[i] = r; table[i + 1] = g; table[i + 2] = b
+  }
+  const rgb = (v: ArrayLike<number>, over: number, grey = veiled) => new THREE.Color(mix(v[0] * gain[0], cloudy[0] * over, grey), mix(v[1] * gain[1], cloudy[1] * over, grey), mix(v[2] * gain[2], cloudy[2] * over, grey))
+  const through = 1 - 0.94 * overcast
+  /** the sun's irradiance, square on */
+  const sunE = new THREE.Color(m.sun[0] * gain[0] * through, m.sun[1] * gain[1] * through, m.sun[2] * gain[2] * through)
+  const sunTop = new THREE.Color(m.sun[0] * gain[0], m.sun[1] * gain[1], m.sun[2] * gain[2])
+  const skyE = rgb(m.sky, Math.PI, overcast)
+  // the light in the shade is not clear-sky blue alone: a third of the sky is lit cloud, and what
+  // the sunlit ground and walls throw back is warm
+  // (less of it when the sun is low: the walls it reaches are few, and the shade is the sky's)
+  const low = lowSun(el)
+  skyE.lerp(new THREE.Color(1, 1, 1).multiplyScalar(luminance([skyE.r, skyE.g, skyE.b])), (0.68 - 0.3 * low) * (1 - overcast)).multiplyScalar(1.35 - 0.2 * low * (1 - overcast))
+  const ground = new THREE.Color(
+    (BOUNCE[0] * (sunE.r * sinEl + skyE.r)) / Math.PI,
+    (BOUNCE[1] * (sunE.g * sinEl + skyE.g)) / Math.PI,
+    (BOUNCE[2] * (sunE.b * sinEl + skyE.b)) / Math.PI,
+  )
+  // What the sky gives a cloud. With the sun low the rim of the sky is red and very bright, and there is little of
+  // it: a cloud sees the whole of the sky, which is blue then, and its shaded side is blue-grey, not brown
+  const dome = rgb(m.zenith, 1).lerp(rgb(m.horizonAway, 1), 0.45), whole = rgb(m.sky, Math.PI)
+  dome.lerp(whole.multiplyScalar(luminance([dome.r, dome.g, dome.b]) / Math.max(1e-5, luminance([whole.r, whole.g, whole.b]))), low)
+  return { table, sunE, sunTop, skyE, dome, ground, zenith: rgb(seen.zenith, 1), horizonSun: rgb(seen.horizonSun, dim(0), rim), horizonAway: rgb(seen.horizonAway, dim(0), rim) }
+}
+
+/** do the clouds shade the ground themselves? Without a sun shadow the lamp is dimmed for all of it, as before */
+const cloudShadows = () => clouds.on && T.SHADOW > 0.02
+
+/** how much of the grey is below the camera, 0…1: an aircraft climbs out of it into the blue */
+let skyOpen = 0
+function openAbove(): number {
+  const h = camera.position.y - clouds.ground
+  if (h < 150 || weather.grey < 0.02) return 0
+  const at = [weather.air, weather.cells, camera.position.x, camera.position.z] as const
+  return Math.max(0, 1 - overcast(...at, h) / Math.max(1e-3, overcast(...at)))
+}
 function applySky(s: Season, env = true) {
+  followDate()
   const look = styled(LOOK[s], style)
   const def = STYLE[style]
-  const w = site?.weatherLook() ?? WEATHER[weatherNow()]
+  weather.choose(weatherNow())
+  site?.setWeather(fallingOf(weather.air), lookOf(weather.air, weather.grey))
+  weatherShown.grey = weather.grey
+  weatherShown.visibility = weather.air.visibility
+  const under = site?.weatherLook() ?? WEATHER.clear
+  skyOpen = openAbove()
+  skyKm = eyeKm()
+  // over the cloud it is a clear day
+  const w = skyOpen > 0 ? { ...under, skyMix: under.skyMix * (1 - skyOpen), fogScale: THREE.MathUtils.lerp(under.fogScale, Math.min(1, under.fogScale), skyOpen) } : under
   const sunAt = sunNow()
   // day 1 → night 0, across civil twilight: the light changes fastest right at the horizon, which
   // is why the band is −6° to +4° and not something symmetric and tidy
@@ -3633,6 +5408,12 @@ function applySky(s: Season, env = true) {
   // These mixes happen in the renderer's LINEAR working space (three converts on setHex), so a
   // mix of 0.92 toward a dark blue still reads as a mid slate once it is written back out to
   // sRGB. The numbers are chosen against what the screen shows, not against the arithmetic.
+  /** a style that paints its own sky keeps the palettes below; the realistic day is computed */
+  const painted = !!def.sky
+  // it keeps its painted clouds too
+  clouds.on = T.CLOUDS >= 0.5 && !painted
+  const air = daylight(sunAt.el, w.skyMix, w.skyTint)
+  const dayMix = painted ? 0 : day
   const NIGHT_SKY = nightSkyColor(new THREE.Color())
   const DUSK = shiftHsv(new THREE.Color(0xe8a765), T.SKY_SUNSET_HUE, T.SKY_SUNSET_SAT, T.SKY_SUNSET_VAL)
   const SUNSET = shiftHsv(new THREE.Color(0xff6b2a), T.SKY_SUNSET_HUE, T.SKY_SUNSET_SAT, T.SKY_SUNSET_VAL)
@@ -3641,13 +5422,16 @@ function applySky(s: Season, env = true) {
   const sky = dayBase.lerp(w.skyTint, w.skyMix).lerp(DUSK, Math.min(0.9, golden * 0.45 * T.SUNSET_BOLD)).lerp(NIGHT_SKY, night * 0.985)
   ;(scene.background as THREE.Color).copy(sky)
   ;(scene.fog as THREE.FogExp2).color.copy(sky)
-  ;(scene.fog as THREE.FogExp2).density = look.fog * w.fogScale
+  // per metre, through Beer's law (aerialfog.ts): 0.06 of a kilometre's light on a clear autumn day
+  ;(scene.fog as THREE.FogExp2).density = look.fog * w.fogScale * 2.2
   // the dome reads the same two inputs: the season's blue overhead, the fog colour at the horizon,
   // the weather's cover — a clear day is a third cumulus, an overcast one (skyMix ~0.9) is shut
   // the sun is a direction now, not a fixed corner of the sky; the light is 3 km out along it so
   // shadows and specular agree with the disc the dome draws
-  sun.position.copy(sunAt.dir).multiplyScalar(5000)
-  lastSunDir.copy(sunAt.dir)
+  // once it is down, the lamp is the moon: it stands where the moon does and throws its shadows
+  const lampDir = sunAt.el < -4 && sunAt.moon.y > 0.05 ? sunAt.moon : sunAt.dir
+  lastSunDir.copy(lampDir)
+  if (lastSunDir.y < 0.02) lastSunDir.y = 0.02
   if (lastSunDir.lengthSq() > 1e-8) lastSunDir.normalize()
   // the fill stays low even at noon, and drops out once the real sun is already oblique
   {
@@ -3674,27 +5458,50 @@ function applySky(s: Season, env = true) {
   const attenAmt = THREE.MathUtils.lerp(T.SKY_DAY_ATTEN, T.SKY_NIGHT_ATTEN, night)
   const attenSlope = THREE.MathUtils.lerp(T.SKY_DAY_ATTEN_SLOPE, T.SKY_NIGHT_ATTEN_SLOPE, night)
   const horizonFog = sky.clone().lerp(atten, attenAmt)
+  horizonFog.lerp(air.horizonAway, dayMix)
   ;(scene.background as THREE.Color).copy(horizonFog)
   ;(scene.fog as THREE.FogExp2).color.copy(horizonFog)
   const skySunColour = look.sun.colour.clone().lerp(SUNSET, Math.min(0.95, golden * 0.8 * T.SUNSET_BOLD))
   const skyHaze = Math.min(1, 0.35 + w.skyMix * 0.6)
   // the far field fades into this same sky (visuals/aerialfog.ts)
-  setAerialSky({ zenith, horizon: sky, haze: skyHaze, atten, attenSlope, attenAmt, sunDir: sunAt.dir, sunColour: skySunColour }, T.AERIAL_SUN_GLOW)
+  setAerialSky({
+    zenith: zenith.clone().lerp(air.zenith, dayMix),
+    horizon: sky.clone().lerp(air.horizonAway, dayMix),
+    haze: skyHaze,
+    atten: sky.clone().lerp(air.horizonSun, dayMix),
+    attenSlope,
+    attenAmt,
+    sunDir: sunAt.dir,
+    sunColour: painted ? skySunColour : air.sunE.clone().multiplyScalar(day / Math.PI),
+    air: painted ? 0 : T.LOW_SUN_AIR * lowSun(sunAt.el) * (1 - w.skyMix),
+  }, T.AERIAL_SUN_GLOW * (1 - w.skyMix))
+  setGrade(painted ? 0 : T.LOW_SUN_GRADE * lowSun(sunAt.el) * (1 - w.skyMix))
+  // open ground under this sun and sky is the camera's grey; an evening keeps its gold, and a night its lamps
+  setBalance(air.sunE.clone().multiplyScalar(Math.max(0, sunAt.dir.y)).add(air.skyE), painted ? 0 : T.WHITE_BALANCE * day * (1 - 0.75 * lowSun(sunAt.el)))
+  const inPi = 1 / Math.PI
   skyDome.set({
+    table: air.table,
+    dip: dipAt(skyKm),
+    air: airAbove(skyKm),
+    space: painted ? 0 : starsByDay(skyKm),
+    tableMix: dayMix,
+    cloudSun: air.sunE.clone().multiplyScalar(inPi),
+    cloudSky: air.skyE.clone().multiplyScalar(inPi),
+    ground: painted ? sky.clone().multiplyScalar(0.5) : air.ground.clone().multiplyScalar(day).add(NIGHT_SKY.clone().multiplyScalar(night * 0.5)),
     zenith,
     horizon: sky,
     cover: skyCover,
     haze: skyHaze,
     sunDir: sunAt.dir,
-    sunColour: skySunColour,
+    sunColour: painted ? skySunColour : skySunColour.clone().lerp(air.sunE.clone().multiplyScalar(inPi), dayMix),
     night,
     // the dome's procedural stars are the FALLBACK: a hash has no Orion in it, so once the real
     // catalogue is loaded the dome draws none and `stars.ts` owns them
     stars: stars ? 0 : T.SKY_STARS,
-    cirrus: T.SKY_CIRRUS * (1 - w.skyMix * 0.6),
+    cirrus: clouds.on ? 0 : T.SKY_CIRRUS * (1 - w.skyMix * 0.6),
     cirrusAmt: T.SKY_CIRRUS_AMOUNT,
     cirrusWind: cloudWind(T.SKY_CIRRUS_HEADING, T.SKY_CIRRUS_SPEED, 0.001709, cirrusWind),
-    clouds: skyClouds(sunAt.el),
+    clouds: clouds.on ? 0 : skyClouds(sunAt.el),
     cumulusAmt: T.SKY_CUMULUS_AMOUNT,
     cumulusWind: cloudWind(T.SKY_CUMULUS_HEADING, T.SKY_CUMULUS_SPEED, 0.004272, cumulusWind),
     atten,
@@ -3709,32 +5516,58 @@ function applySky(s: Season, env = true) {
   // overcast: the sun goes down and the sky comes up, which is what a grey day actually is
   const moonlight = T.MOON_LIGHT * sunAt.phase * moonUp
   sun.intensity = look.sun.intensity * (1 - 0.72 * w.skyMix) * (day + night * moonlight)
+  if (!painted) {
+    // irradiance: three wants a colour and a strength, and the panel reads both
+    const night3 = sun.color.clone().multiplyScalar(look.sun.intensity * night * moonlight)
+    // where the clouds throw their own shadow (visuals/clouds.ts), the lamp is the sun above them
+    const e = (cloudShadows() ? air.sunTop : air.sunE).clone().multiplyScalar(day).add(night3)
+    const peak = Math.max(1e-4, e.r, e.g, e.b)
+    sun.color.copy(e).multiplyScalar(1 / peak)
+    sun.intensity = peak
+  }
   rake.color.copy(sun.color)
-  rake.intensity = sun.intensity * 0.42 * THREE.MathUtils.smoothstep(sunAt.el, 18, 50) * day * T.RAKE
+  rake.intensity = sun.intensity * (cloudShadows() ? 1 - 0.94 * w.skyMix : 1) * 0.42 * THREE.MathUtils.smoothstep(sunAt.el, 18, 50) * day * T.RAKE
   // at night the light comes from the whole sky, not from a lamp: the ambient carries it, cold and
   // dim, and the ground bounce all but disappears
   // A NIGHT YOU CAN SEE. There is no such thing as a black night outdoors — there is airglow, the
   // moon, and in a neighbourhood a sky full of other people's lights. At 0.10 the road went
   // genuinely pitch black (Rich, 2026-09-26); NIGHT_AMBIENT is the floor, and the moon adds to it.
-  ambient.color.copy(look.ambient.sky).lerp(new THREE.Color(0x3d4f76), night)
-  ambient.groundColor.copy(look.ambient.ground).lerp(new THREE.Color(0x141b2b), night)
-  ambient.intensity = look.ambient.intensity * (1 + 0.5 * w.skyMix) * (day + night * (T.NIGHT_AMBIENT + 1.2 * moonlight))
+  // THE TOWN'S OWN GLOW: light thrown up by every lamp around and handed back by the haze. Downtown
+  // it is brighter than a full moon and the colour of the lamps; in the woods there is none
+  const town = skyTown = townGlow()
+  // and never less than the sky above is seen to give: a ground four times darker than the sky over
+  // it reads as a hole, not as night
+  const floor = T.NIGHT_AMBIENT * (5.2 + 0.9 * town)
+  ambient.color.copy(look.ambient.sky).lerp(new THREE.Color(0x3d4f76).lerp(new THREE.Color(0x7d6a58), 0.7 * town), night)
+  ambient.groundColor.copy(look.ambient.ground).lerp(new THREE.Color(0x141b2b).lerp(new THREE.Color(0x4a3d30), 0.7 * town), night)
+  ambient.intensity = look.ambient.intensity * (1 + 0.5 * w.skyMix) * ((painted ? day : 0) + night * (floor + 1.2 * moonlight))
   // and the image-based half: the sky itself, as an environment map. Its intensity carries the
   // night floor, so what lights the car at midnight is a dark blue sky with a moon in it rather
   // than a grey constant.
   // the shaders that light themselves — grass, tree impostors — take the same day/night level as
   // everything else, or they glow in the dark
   site?.setLight(
-    Math.max(0.03, day + night * (T.NIGHT_AMBIENT * 1.1 + 1.6 * moonlight)) * Math.max(0.05, T.AMBIENT_GAIN),
+    Math.max(0.03, day + night * (T.NIGHT_AMBIENT * 1.8 + 1.6 * moonlight)) * Math.max(0.05, T.AMBIENT_GAIN),
     new THREE.Color(1, 1, 1).lerp(new THREE.Color(0x7f93c4), night * 0.85),
-    sunAt.dir,
+    lastSunDir,
   )
-  // the grass blades receive the sun's shadow; they light themselves, so they need the light
-  // itself (for its depth map), not just the direction the shade uniform carries
-  site?.grass?.setSunShadow(sun)
+  {
+    // the same light for the shaders that do their own (visuals/scenelight.ts), as radiance off white
+    const gain = Math.max(0.05, T.AMBIENT_GAIN) * T.SKY_LIGHT
+    const hemi = ambient.intensity * inPi
+    const up = air.skyE.clone().multiplyScalar(inPi * (painted ? 0 : day) * 1.15).add(ambient.color.clone().multiplyScalar(hemi)).multiplyScalar(gain)
+    const down = air.ground.clone().multiplyScalar(painted ? 0 : day).add(ambient.groundColor.clone().multiplyScalar(hemi)).multiplyScalar(gain)
+    setSceneLight({ sunDir: lastSunDir, sun: sun.color.clone().multiplyScalar(sun.intensity * inPi), sky: up, side: up.clone().add(down).multiplyScalar(0.5), ground: down })
+  }
+  if (clouds.on) {
+    const night3 = NIGHT_SKY.clone().multiplyScalar(night)
+    clouds.setLight({ dir: lastSunDir, sun: sun.color.clone().multiplyScalar((sun.intensity * inPi) / (cloudShadows() ? 1 : 1 - 0.94 * w.skyMix)), sky: air.dome.clone().multiplyScalar(day).add(night3), ground: air.ground.clone().multiplyScalar(day) })
+    clouds.setAir(weather.air, weather.cells, camera.position.x, camera.position.z)
+    clouds.ground = site?.groundAt(0, 0) ?? 0
+  }
   baseAmbient = ambient.intensity
-  baseEnv = T.SKY_LIGHT * (day + night * (T.NIGHT_AMBIENT * 1.2 + 1.5 * moonlight))
-  applyCanopyShade(true)
+  baseEnv = T.SKY_LIGHT * (day + night * (floor * 1.2 + 1.5 * moonlight))
+  applyCanopyShade()
   if (env) skyEnvironment()
   else envDue = true
   // headlights follow the night, not the clock: they come on as the sun goes and off as it returns
@@ -3746,30 +5579,77 @@ function applySky(s: Season, env = true) {
     Math.max(0.02, day + night * (T.NIGHT_AMBIENT * 1.1 + 1.6 * moonlight)) * Math.max(0.05, T.AMBIENT_GAIN),
     new THREE.Color(1, 1, 1).lerp(new THREE.Color(0x7f93c4), night * 0.85),
   )
-  // the knob is the single source of truth for road-and-car: car.ts reads T.WEATHER_GRIP_SCALE
+  // the knob is the single source of truth for road-and-car: vehicle/weathertyres.ts reads T.WEATHER_GRIP_SCALE
   tuneKey('WEATHER_GRIP_SCALE')?.set(w.grip)
-  site?.setWeather(weatherNow())
 }
 
-/** the L key's say over the headlights: null follows the night; 0/1 holds until the night changes */
+/** the L key's say over the player's own headlights, and nobody else's: null follows the night; 0/1 holds until the night changes */
 let lightsOverride: { on: 0 | 1; wasNight: boolean } | null = null
-/** how lit the headlamps should be, 0…1: the night, or the L key while the night it was pressed in lasts */
+/** how lit everybody else's are, 0…1. The player's switch has no say over them */
+const streetLights = (): number => skyNight * (drive.on || (me?.held && me.row?.lamps) ? 1 : 0.6)
+/** how lit the player's headlamps should be, 0…1: the night, or the L key while the night it was pressed in lasts */
 function lightsLevel(): number {
   if (lightsOverride && (skyNight > 0.5) !== lightsOverride.wasNight) lightsOverride = null
   if (lightsOverride) return lightsOverride.on
-  return skyNight * (drive.on ? 1 : 0.6)
+  return streetLights()
 }
 function applyLights() {
-  traffic?.setNight(lightsLevel())
-  drive.car?.setLights(lightsLevel())
+  traffic?.setNight(streetLights())
+  // one set of beams is lit at a time (lamprig.ts): the machine's while somebody is on it, else the car's
+  const at: LampPlace | undefined = me?.id ? me.row?.lamps : undefined, on = me?.model
+  if (at && on) {
+    modeLamps ??= new LampRig(at)
+    if (modeLamps.root.parent !== on) { on.add(modeLamps.root); modeLamps.place(at) }
+    drive.car?.setLights(0)
+    modeLamps.set(lightsLevel() * (at.power ?? 1))
+  } else {
+    modeLamps?.set(0)
+    modeLamps?.root.removeFromParent()
+    drive.car?.setLights(lightsLevel())
+  }
 }
+/** whichever set of lamps is the player's just now */
+const litLamps = (): Pick<LampRig, 'lamps' | 'streaks' | 'floodLamps'> & { level: number } | null =>
+  modeLamps?.root.parent ? modeLamps : drive.car ? { lamps: () => drive.car!.lamps(), streaks: () => drive.car!.streaks(), floodLamps: () => drive.car!.floodLamps(), level: drive.car.lampLevel } : null
 
+/** the moment whose weather it is. Real weather is what is outside now, unless it is asked for the world's own date and time */
+const weatherMs = (): number => (weather.choice === 'real' && T.WEATHER_WHEN < 0.5 ? Date.now() : worldClock.ms)
 /** the weather the WEATHER knob selects */
 function weatherNow(): Weather {
-  return WEATHERS[Math.min(4, Math.max(0, Math.round(T.WEATHER)))]
+  return WEATHERS[Math.min(WEATHERS.length - 1, Math.max(0, Math.round(T.WEATHER)))]
 }
-function setSeason(s: Season) {
+/** a season picked by hand holds until the date is set again; otherwise what grows follows the clock's date */
+let seasonPinned = !!url.param('season')
+function followDate() {
+  if (!seasonPinned) site?.setDay(plantDay(worldClock.parts(siteZone()).date, T.WINTER_TREES > 0))
+}
+/** somebody is choosing the date, though it may still be today's */
+let datePicked = false
+/** which day it is made to be, for the menu and the settings: today, one that was picked, or a season whatever the day */
+const dayChoice = {
+  get options() {
+    const bare = T.WINTER_TREES > 0 ? '' : ', no winter'
+    return [{ value: 'date', label: `today (${shortDate(realDate())}${bare})` }, { value: 'pick', label: 'pick a date' }, ...SEASONS.map((v) => ({ value: v as string, label: v as string }))]
+  },
+  get: () => (seasonPinned ? season : datePicked || worldClock.parts(siteZone()).date !== realDate() ? 'pick' : 'date'),
+  set: (v: string) => {
+    datePicked = v === 'pick'
+    if (v !== 'date' && v !== 'pick') { setSeason(v as Season); return }
+    const now = worldClock.parts(siteZone())
+    if (v === 'date' && now.date !== realDate()) setWorldTime(realDate(), now.time)
+    seasonByDate()
+  },
+}
+/** the season back to what the date says: the leaves turn as the days go by */
+function seasonByDate(): void {
+  letSeasonKnobGo()
+  seasonPinned = false
+  applySky(season, false)
+}
+function setSeason(s: Season, byKnob = false) {
+  if (!byKnob) letSeasonKnobGo()
   season = s
+  seasonPinned = true
   applySky(s)
   site?.setSeason(s)
   toast(s, 'info', 1200)
@@ -3787,17 +5667,48 @@ function setStyle(s: Style) {
  * source of truth, and the tuning dialog and this select stay in step for free.
  */
 function setWeatherSelection(w: Weather) {
-  const i = WEATHERS.indexOf(w)
+  const i = WEATHERS.indexOf(WEATHER_ALSO[w] ?? w)
   if (i < 0) return
   tuneKey('WEATHER')?.set(i)
   onTuneChange()
   toast(w, 'info', 1200)
 }
+/** what is asked of the upkeep (world/upkeep.ts), and what the world by itself would ask */
+const upkeepAsk = new UpkeepAsk()
+let worldUpkeep: unknown = UPKEEP_DEFAULT
+/** by name, by number or by a table of its own; false where that means nothing */
+function setUpkeep(c: unknown, say = true): boolean {
+  const u = upkeepAsk.ask(c)
+  if (!u) return false
+  tuneKey('UPKEEP')?.set(u.level)
+  onTuneChange()
+  if (say) toast(u.label, 'info', 1200)
+  return true
+}
+/** the player's: kept for every world until they say "as the world has it" */
+function chooseUpkeep(v: string) {
+  settings.update((d) => (d.upkeep = v))
+  setUpkeep(v === 'world' ? worldUpkeep : v)
+}
+const upkeepChoice = () => ({
+  value: settings.data.upkeep ?? 'world',
+  options: [{ value: 'world', label: `As the world has it (${resolveUpkeep(worldUpkeep)?.label ?? ''})` }, ...UPKEEP.map((v) => ({ value: v.id, label: v.label }))],
+})
 /** the F6 season knob (tuning.ts SEASON, -1 = leave the selector alone) */
+let seasonKnob = -1
 function applySeasonKnob() {
+  // only when IT was moved: any other knob, upkeep's too, used to put this one's season back over a date picked since
+  if (T.SEASON === seasonKnob) return
+  seasonKnob = T.SEASON
   if (T.SEASON < 0) return
   const want = SEASONS[Math.min(3, Math.max(0, Math.round(T.SEASON)))]
-  if (want !== season) setSeason(want)
+  setSeason(want, true)
+}
+/** a season or a date chosen anywhere else is the last word: the knob goes back to "use the selector" */
+function letSeasonKnobGo(): void {
+  if (T.SEASON < 0) return
+  seasonKnob = -1
+  tuneUI.access.release('SEASON')
 }
 /**
  * A knob moved. The F6 panel and `window.piedmont.tune.set` both come through here, so a probe
@@ -3810,6 +5721,14 @@ function onTuneChange() {
   sfx.refreshGain()
   // TRAFFIC_DENSITY is a switch as well as a level: raised on a world with no traffic simulation,
   // it builds one on the spot. Lowering it, or nudging any other knob, leaves the layer alone.
+  if (roamKey() !== lastRoamKnob && site) {
+    // everyday traffic is counted when it is made: more or fewer cars is a new lot of them
+    lastRoamKnob = roamKey()
+    if (traffic?.roaming || !traffic) {
+      if (anyTraffic()) void buildTraffic((level?.simulations?.find((x) => x.kind === 'traffic') as TrafficSpec | undefined) ?? { kind: 'traffic' })
+      else { traffic?.dispose(); traffic = null }
+    }
+  }
   if (T.TRAFFIC_DENSITY !== lastDensityKnob) {
     lastDensityKnob = T.TRAFFIC_DENSITY
     // the level is optional: a bare world (no stage opened) still has roads, and the knob is meant
@@ -3910,9 +5829,13 @@ interface Stance {
   relief?: number
   mode: 'fly' | 'drive'
   cam?: { p: number[]; t: number[] }
-  car?: { p: number[]; yaw: number; speed: number; look: number[] }
+  car?: { /** which vehicle, when it is not the player's own */ id?: string; p: number[]; yaw: number; speed: number; look: number[] }
+  /** out of the car: which way of getting about, where its feet or wheels are, its heading, and the view's height */
+  on?: { id: string; p: number[]; yaw: number; pitch: number }
   layers: Record<string, boolean>
   lite: boolean
+  /** the world's clock, ms: a shared frame is also its light. A reload's resume point leaves it out */
+  clock?: number
 }
 function captureStance(): Stance | null {
   if (!site) return null
@@ -3921,8 +5844,11 @@ function captureStance(): Stance | null {
   const st: Stance = { v: 1, site: site.manifest.slug, season, style, mode: drive.on ? 'drive' : 'fly', layers, lite: LITE }
   if (relief().k !== 1) st.relief = relief().k
   const r3 = (v: THREE.Vector3) => [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)]
-  if (drive.on && drive.car) st.car = { p: r3(drive.car.pos), yaw: +drive.car.yaw.toFixed(4), speed: +drive.car.speed.toFixed(2), look: [+drive.yaw.toFixed(3), +drive.pitch.toFixed(3)] }
-  else st.cam = { p: r3(camera.position), t: r3(orbit.target) }
+  if (drive.on && drive.car) st.car = { ...(carId === 'drive' ? {} : { id: carId }), p: r3(drive.car.pos), yaw: +drive.car.yaw.toFixed(4), speed: +drive.car.speed.toFixed(2), look: [+drive.yaw.toFixed(3), +drive.pitch.toFixed(3)] }
+  else {
+    st.cam = { p: r3(camera.position), t: r3(orbit.target) }
+    if (me?.held && me.id) st.on = { id: me.id, p: r3(me.pos), yaw: +me.from().yaw.toFixed(4), pitch: +me.state.look.pitch.toFixed(3) }
+  }
   return st
 }
 /**
@@ -3964,17 +5890,21 @@ function stanceUrl(st: Stance): string {
     slug: st.site,
     set: {
       stance: btoa(JSON.stringify(st)),
-      season: st.season,
+      // only a season somebody chose: otherwise the plants go by the frame's own date
+      season: seasonPinned ? st.season : null,
       style: st.style && st.style !== 'realistic' ? st.style : null,
       relief: st.relief && st.relief !== 1 ? st.relief : null,
     },
   })
 }
 function applyStance(st: Stance) {
+  if (typeof st.clock === 'number' && Number.isFinite(st.clock)) { worldClock.ms = st.clock; applySky(season) }
   ui.setLayers(st.layers)
   applyLayers()
   if (st.style && isStyle(st.style) && st.style !== style) setStyle(st.style)
   if (st.mode === 'drive' && st.car) {
+    // a vehicle that is gone since then is the car the player came with
+    if (st.car.id && VEHICLES.has(st.car.id) && isCar(st.car.id)) setMode(st.car.id, { at: { x: st.car.p[0], y: st.car.p[1], z: st.car.p[2] }, yaw: st.car.yaw + Math.PI / 2, vel: { x: 0, y: 0, z: 0 } }, false)
     setDrive(true)
     if (drive.car) {
       /*
@@ -3993,8 +5923,12 @@ function applyStance(st: Stance) {
       const back = drive.car.forward.set(Math.cos(st.car.yaw), 0, Math.sin(st.car.yaw)).clone().applyAxisAngle(up, drive.yaw).multiplyScalar(-7.5)
       camera.position.copy(drive.car.pos).add(back).add(new THREE.Vector3(0, 2.6, 0))
     }
+  } else if (st.on && isMode(st.on.id) && me) {
+    const [x, y, z] = st.on.p
+    setMode(st.on.id, { at: { x, y, z }, yaw: st.on.yaw, vel: { x: 0, y: 0, z: 0 } }, false)
+    me.state.look.pitch = st.on.pitch
   } else if (st.cam) {
-    setDrive(false)
+    freeCamera()
     camera.position.set(st.cam.p[0], st.cam.p[1], st.cam.p[2])
     orbit.target.set(st.cam.t[0], st.cam.t[1], st.cam.t[2])
     orbit.update()
@@ -4018,17 +5952,17 @@ function clearStanceParam(): void {
 async function copyStance() {
   const st = captureStance()
   if (!st) return
-  const link = stanceUrl(st)
+  const link = stanceUrl({ ...st, clock: Math.round(worldClock.ms) })
   // The clipboard only. This used to also rewrite the address bar, so the page's own URL changed
   // under you every time you pressed C — Rich: "copy a link to this view replaces the URL for no
   // reason" (2026-09-26). The address bar is left alone; if the clipboard is blocked the link is
   // printed to the console instead, which is where a blocked clipboard's caller is looking anyway.
   try {
     await navigator.clipboard.writeText(link)
-    toast('view copied to the clipboard', 'ok')
+    toast('Link to this view copied', 'ok')
   } catch {
     console.log(link)
-    toast('clipboard blocked — the view link is in the console', 'warn')
+    toast('The browser would not copy. The link is in the console', 'warn')
   }
 }
 
@@ -4056,7 +5990,7 @@ async function doSaveSiteTuning() {
   if (!site) return
   try {
     const r = await saveSiteTuning(site.manifest.slug, siteTuneAccess, TUNE_BASELINE)
-    toast(`saved ${r.count} knobs to data/sites/${site.manifest.slug}/tuning.json (${r.bytes} bytes)`, 'ok', 6000)
+    toast(`Saved ${r.count} knobs to ${placeName(site.manifest.slug)}`, 'ok', 6000)
   } catch (e) {
     toast(`site tuning: ${(e as Error).message}`, 'danger')
   }
@@ -4068,7 +6002,7 @@ async function doClearSiteTuning() {
   try {
     const r = await clearSiteTuning(slug, siteTuneAccess)
     onTuneChange()
-    toast(r.cleared ? `cleared ${r.cleared} knobs from ${slug}/tuning.json; ${r.restored} put back` : `${slug}/tuning.json was already empty`, r.cleared ? 'ok' : 'info', 6000)
+    toast(r.cleared ? `Cleared ${r.cleared} saved knobs, ${r.restored} put back` : 'This world had no saved tuning', r.cleared ? 'ok' : 'info', 6000)
   } catch (e) {
     toast(`clearing ${slug}/tuning.json: ${(e as Error).message}`, 'danger')
   }
@@ -4089,23 +6023,39 @@ function tuneKey(name: string) {
  * when the action was taken (the key event is then swallowed). The held actions — throttle,
  * brake, steer, handbrake — are not here: the frame loop reads them.
  */
+const VIEW_NAMES = { behind: 'From behind', locked: 'Locked to the aircraft', first: 'First person' } as const
 function hotkey(action: Action, shift = false): boolean {
   switch (action) {
     case 'drive':
       // Rich: the transport switch is "disablable" by the program, and on by default
-      if (!policy.transport) { toast('this level keeps you where you are', 'info', 1200); return true }
-      setCraft(null)
-      setDrive(!drive.on)
+      if (!mayPick()) { toast('This level keeps you where you are', 'info', 1200); return true }
+      {
+        const on = modesHere(playerPos()), at = currentMode()
+        setMode(at ? nextMode(on, at, shift) : on.includes(lastMode) ? lastMode : on[0])
+      }
       return true
-    case 'craft':
-      if (!policy.transport) return true
-      cycleCraft(shift)
+    case 'freefly':
+      if (!mayPick()) { toast('This level keeps you where you are', 'info', 1200); return true }
+      if (currentMode()) setMode(null)
+      else backToBody()
       return true
-    case 'walk':
-      if (drive.on || !fly || !policy.transport) return false
-      setWalk(!fly.walk)
+    case 'walk': {
+      if (!mayPick()) return true
+      const at = currentMode(), afoot = !!at && !!modeRow(at).boards
+      if (!afoot && at) beforeWalk = at
+      const to = afoot ? beforeWalk : modesOffered().find((id) => modeRow(id).boards && modeRow(id).scheme === 'foot')
+      if (to) setMode(to)
+      else toast('You cannot walk in this world', 'info', 1200)
       return true
+    }
+    case 'enter':
+      return inOrOut()
     case 'camera':
+      if (me?.held) {
+        const view = me.nextView()
+        if (me.row?.medium === 'air') toast(VIEW_NAMES[view], 'info', 1000)
+        return true
+      }
       if (!drive.on) return false
       drive.cockpit = !drive.cockpit
       drive.car?.setCockpit(drive.cockpit)
@@ -4119,11 +6069,24 @@ function hotkey(action: Action, shift = false): boolean {
       drive.snapCam = true
       return true
     case 'map':
-      if (!settings.data.mapExpand) return true
-      minimap?.setExpanded(!minimap.expanded)
+      openMap(!minimap?.open)
+      return true
+    case 'mapIn':
+    case 'mapOut':
+      minimap?.zoom(action === 'mapIn' ? 1 : -1)
+      return true
+    case 'mapReset':
+      minimap?.reset()
+      return true
+    case 'objList':
+      gameHud.toggleList()
       return true
     case 'fire':
+      // held, it is the driver's own gun (tickArm)
+      if (inBare()) return true
       return fireMissile()
+    case 'horn':
+      return soundHorn()
     case 'interface':
       if (drive.on) return false
       setChromeHidden(!document.body.classList.contains('chrome-off'))
@@ -4131,28 +6094,40 @@ function hotkey(action: Action, shift = false): boolean {
     // L: the lights, on or off, over the automatic ones — which take over again at the next dusk
     // or dawn. Rich: "keep automatic lights at night, but add a key shortcut, L".
     case 'lights': {
-      if (!drive.car) return false
+      // on foot or as a fox they are not the player's to work, whatever is parked near by (Rich, 2026-12-28)
+      if (!litLamps() || (me?.held && !modeLamps?.root.parent)) return false
       const lit = lightsLevel() > 0.05
       lightsOverride = { on: lit ? 0 : 1, wasNight: skyNight > 0.5 }
       applyLights()
-      toast(lit ? 'lights off' : 'lights on', 'info', 1000)
+      toast(lit ? 'Lights off' : 'Lights on', 'info', 1000)
       return true
     }
     // R backs you out the way you came (stuntin's recover); Shift+R is the old teleport to the
     // photo station, kept for getting back to the start of the road band
     case 'recover':
+      if (me?.held) { me.recover(); return true }
       if (!(drive.on && site && drive.car)) return false
       if (shift) { const p = startPose(); drive.car.place(p.x, p.z, p.yaw) }
       else {
         drive.car.recover(T.CAR_RECOVER_BACK)
         // Rich: "make recover car (r key) reset the damage (optionally, this should be per game but
         // overridable in the options)". The level says; the settings dialog can overrule it.
-        if (recoverRepairs() && playerModel && repairObject(playerModel.object)) toast('straightened out', 'info', 900)
+        if (recoverRepairs() && playerModel && repairObject(playerModel.object)) toast('Repaired', 'info', 900)
       }
       return true
+    // (the key is a developer's own elsewhere: in the air it is this, rockets or none)
+    case 'airRocket':
+      fireRocket()
+      return true
+    case 'airLights':
+      return hotkey('lights')
+    case 'footMap':
+      return hotkey('map')
     case 'pause':
       pause()
       return true
+    case 'gear':
+      return openGear()
     // the objective list pages: D-pad left / right, Q / E (Rich, 2026-09-30)
     case 'objPrev':
     case 'objNext':
@@ -4163,9 +6138,26 @@ function hotkey(action: Action, shift = false): boolean {
       return false
   }
 }
+/*
+ * The menu button is for a mouse or a finger. While a key is down or the pad is in use it goes; it comes back
+ * when the mouse is moved with no key held, or the screen is touched.
+ */
+let handsNow = false
+function handsOn(on?: boolean) {
+  const gp = input.gamepad
+  if (on === undefined && !input.keyboard.down.size && !(input.padConnected && (gp.lastPressed !== '' || ['a0+', 'a0-', 'a1+', 'a1-', 'a2+', 'a2-', 'b6', 'b7'].some((a) => gp.value(a) > 0.35)))) return
+  const now = on ?? true
+  if (now !== handsNow) document.body.classList.toggle('hands-on', (handsNow = now))
+}
+addEventListener('pointermove', (e) => { if (handsNow && (Math.abs(e.movementX) + Math.abs(e.movementY) > 2) && !input.keyboard.down.size && !document.pointerLockElement) handsOn(false) }, { passive: true })
+addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') handsOn(false) }, { passive: true })
 /** the pad buttons that are hotkeys; the frame loop polls these */
-const PAD_HOTKEYS: Action[] = ['drive', 'recover', 'lights', 'camera', 'map', 'fire', 'craft', 'walk', 'interface', 'objPrev', 'objNext']
-const HELD_ACTIONS: Action[] = ['throttle', 'brake', 'steerLeft', 'steerRight', 'handbrake', 'gun']
+const PAD_HOTKEYS: Action[] = ['drive', 'lights', 'horn', 'airLights', 'airRocket', 'camera', 'map', 'footMap', 'fire', 'freefly', 'walk', 'interface', 'objPrev', 'objNext', 'objList', 'mapIn', 'mapOut', 'mapReset']
+const HELD_ACTIONS: Action[] = ['throttle', 'brake', 'steerLeft', 'steerRight', 'handbrake', 'gun', ...MODE_ACTIONS.filter((a) => a !== 'footMap' && a !== 'airLights' && a !== 'airRocket'), ...POWER_ACTIONS]
+/** somebody has put an action of their own on this pad button */
+const padTaken = (code: string) => Object.values(settings.data.pad).some((codes) => codes?.includes(code))
+/** the keys of a fight are its keys while there is anybody to fight, or something in the hand to fire */
+const handsUp = () => people.fighting || powers.trigger
 
 // THE FIRST GESTURE STARTS THE SOUND. A level that puts the player in the car at load builds the
 // engine's AudioContext before any click or key, and the browser holds it suspended until one
@@ -4177,7 +6169,7 @@ addEventListener('keydown', (e) => {
   const inField = tgt.tagName === 'SELECT' || tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA'
   // focus management: while driving, a slider or select that still has focus must not eat the
   // arrow keys (Rich: "arrow keys move around inside the frame while you are driving")
-  if (inField && drive.on && (e.code.startsWith('Arrow') || ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'Tab'].includes(e.code))) {
+  if (inField && currentMode() && (e.code.startsWith('Arrow') || ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'Tab'].includes(e.code))) {
     tgt.blur()
     e.preventDefault()
   } else if (inField && !(tgt.tagName === 'INPUT' && (tgt as HTMLInputElement).type === 'range' && e.code === 'Tab')) return
@@ -4186,7 +6178,7 @@ addEventListener('keydown', (e) => {
    * open and stopped the event; what reaches here is an Escape with nothing else to close.
    *
    *   the menu is up      back out one screen, or resume from the root
-   *   the map is up       the map's own handler shrinks it
+   *   the map is up       it shuts, and the game goes on
    *   game view           the pause menu (a race in progress gets "Abandon the race" in it)
    *   developer view      LEAVE THE RACE first (Rich, 2026-09-29: "the ability to exit the race"),
    *                       then the results are cleared, then the menu
@@ -4197,15 +6189,17 @@ addEventListener('keydown', (e) => {
     if (e.code.startsWith('Arrow') || e.code === 'Space' || e.code === 'Enter' || e.code === 'Tab') e.preventDefault()
     return
   }
+  if (e.code === 'Escape' && !menu.open && ownMenu.open) { e.preventDefault(); ownMenu.press('back'); return }
+  if (e.code === 'Escape' && !menu.open && game?.menus.open) { e.preventDefault(); game.menus.press('back'); return }
   if (e.code === 'Escape') {
     if (menu.open) { e.preventDefault(); menu.escape(); return }
-    if (minimap?.expanded) return
+    if (minimap?.open) { e.preventDefault(); openMap(false); return }
     if (effectiveUiMode() === 'dev' && raceWorld) {
       const phase = raceWorld.state.phase
       if (phase === 'armed' || phase === 'countdown' || phase === 'running') {
         e.preventDefault()
         raceWorld.session.abandon()
-        status('race abandoned — drive back into the ring to try again')
+        toast('Race abandoned. Drive back into the ring to try again', 'info', 5000)
         return
       }
       if (phase === 'finished' || phase === 'abandoned') {
@@ -4224,36 +6218,85 @@ addEventListener('keydown', (e) => {
     if (e.code.startsWith('Arrow') || e.code === 'Space' || e.code === 'Enter' || e.code === 'Tab') e.preventDefault()
     return
   }
+  if (minimap?.open) {
+    // the map reads its keys by polling as well; the one that opened it shuts it
+    if (e.code.startsWith('Arrow') || ['Space', 'Enter', 'Tab', 'PageUp', 'PageDown', 'Home', 'Backspace'].includes(e.code)) e.preventDefault()
+    if (!e.repeat && settings.data.keys.map?.includes(e.code)) openMap(false)
+    return
+  }
   if (e.code === 'F6') { e.preventDefault(); tuneUI.toggle(); return }
   // Ctrl+W closes the tab. While driving, Ctrl is the missile and W is still the throttle.
   if (drive.on && e.ctrlKey && e.code === 'KeyW') e.preventDefault()
   if (e.repeat) return
-  const action = input.actionOf(e.code, { driving: drive.on })
-  if (action && HELD_ACTIONS.includes(action)) {
-    if (drive.on) e.preventDefault()
+  const action = input.actionOf(e.code, { driving: drive.on, scheme: me?.held ? me.row?.scheme : null })
+  // the fighting keys are fighting keys while there is anybody to fight; otherwise they are nothing's
+  if (action && HELD_ACTIONS.includes(action) && !(FIGHT_ACTIONS.includes(action) && !handsUp()) && !(POWER_ACTIONS.includes(action) && !powers.armed)) {
+    if (currentMode()) e.preventDefault()
     return
   }
   if (action && hotkey(action, e.shiftKey)) { e.preventDefault(); return }
+  // a menu of the game's has these to itself, and a key a program named is its own where the player has bound nothing
+  if (input.claimed(e.code)) { e.preventDefault(); return }
+  if ((!action || action === 'gear') && game?.menus.key(e.code)) { e.preventDefault(); return }
   // the developer's own keys, not rebindable
   switch (e.code) {
     // P leaves the car for the photo view — and, since the game kept the glitch (Rich, 2026-10-08,
     // "I kind of love that"), P again puts you back in the car, where you left it
     case 'KeyP':
-      if (!drive.on && photoFromCar && drive.car) { photoFromCar = false; setDrive(true) }
-      else { photoFromCar = drive.on && !!drive.car; toPhoto() }
+      if (!currentMode() && photoFromBody) { photoFromBody = false; if (me?.id) backToBody(); else setDrive(true) }
+      else { photoFromBody = currentMode() !== null; toPhoto() }
       break
     case 'KeyH': toTop(); break
-    case 'KeyC': if (!drive.on) void copyStance(); break
+    case 'KeyC': if (!currentMode()) void copyStance(); break
     case 'KeyX': void copyStance(); break
     case 'F7': {
       e.preventDefault()
       const on = perfHud.toggle()
       setPerfWanted(on)
-      toast(on ? 'performance stats on' : 'performance stats off', 'info', 1200)
+      toast(on ? 'Performance stats on' : 'Performance stats off', 'info', 1200)
       break
     }
   }
 })
+
+/*
+ * THE MOUSE AS TWO FISTS. On foot the first click takes hold of the view (player.ts); after that the
+ * left button strikes, the middle one swings hard and the right one is the guard, while there is
+ * anybody to fight.
+ */
+const mouseFists = { strike: false, heavy: false, guard: false, down: false }
+canvas.addEventListener('pointerdown', (e) => {
+  if (!handsUp() || e.pointerType !== 'mouse' || document.pointerLockElement !== canvas) return
+  if (e.button === 0) mouseFists.strike = mouseFists.down = true
+  else if (e.button === 1) { mouseFists.heavy = true; e.preventDefault() }
+  else if (e.button === 2) mouseFists.guard = true
+})
+addEventListener('pointerup', (e) => { if (e.button === 2) mouseFists.guard = false; else if (e.button === 0) mouseFists.down = false })
+addEventListener('blur', () => { mouseFists.guard = mouseFists.down = false })
+canvas.addEventListener('contextmenu', (e) => { if (document.pointerLockElement === canvas || gunSeat()) e.preventDefault() })
+// in a vehicle with no weapons of its own the right button holds the gun out and the left one fires it
+canvas.addEventListener('pointerdown', (e) => {
+  if (e.pointerType !== 'mouse' || !gunSeat()) return
+  if (e.button === 2) mouseAim.on = true
+  else if (e.button === 0 && armNow.out) mouseAim.fire = true
+})
+// (a second button pressed or let go while one is down arrives as a move)
+for (const ev of ['pointermove', 'pointerup', 'blur'] as const) addEventListener(ev, (e) => {
+  const b = ev === 'blur' ? 0 : (e as PointerEvent).buttons
+  if (!(b & 2)) mouseAim.on = false
+  mouseAim.fire = (b & 1) !== 0 && (mouseAim.fire || mouseAim.on)
+})
+function fistsNow() {
+  const h = {
+    // with a weapon that shoots, the same key is its trigger
+    strike: !powers.trigger && (mouseFists.strike || input.tapped('strike')),
+    heavy: mouseFists.heavy || input.tapped('heavy'),
+    guard: mouseFists.guard || input.held('guard'),
+    dodge: input.tapped('dodge'),
+  }
+  mouseFists.strike = mouseFists.heavy = false
+  return h
+}
 
 // drag to look around while driving; click a structure or crossing for its numbers
 canvas.addEventListener('pointerdown', (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; downAt = performance.now() })
@@ -4261,12 +6304,17 @@ canvas.addEventListener('pointerup', (e) => {
   const wasDrag = Math.abs(e.clientX - lastX) + Math.abs(e.clientY - lastY) > 6
   dragging = false
   if (performance.now() - downAt >= 250 || wasDrag || !site) return
+  // out of the car a click takes hold of the view (player.ts); with a gun held out it was a shot
+  if (me?.held || armNow.out) return
   // in the air, a left click is "drive here"; a click on a structure still reads it out
   if (!drive.on && e.button === 0 && !pick(e)) driveHere(e)
   else pick(e)
 })
+// let go outside the canvas, or with the window gone: it is still let go
+for (const ev of ['pointerup', 'pointercancel', 'blur'] as const) addEventListener(ev, () => { dragging = false })
 canvas.addEventListener('pointermove', (e) => {
-  if (!dragging || !drive.on) return
+  if (!drive.on || (!dragging && !(armNow.out && e.pointerType === 'mouse'))) return
+  if (!dragging) { lastX = e.clientX - e.movementX; lastY = e.clientY - e.movementY }
   drive.yaw -= (e.clientX - lastX) * 0.004
   drive.pitch = Math.max(-0.8, Math.min(0.8, drive.pitch - (e.clientY - lastY) * 0.003))
   lastX = e.clientX; lastY = e.clientY
@@ -4290,7 +6338,7 @@ function driveHere(e: PointerEvent): boolean {
     const o = ray.ray.origin, d = ray.ray.direction
     for (let s = 5; s < 4000; s += 5) {
       const p = o.clone().addScaledVector(d, s)
-      const g = site.groundAt(p.x, p.z)
+      const g = site.groundAt(p.x, p.z, p.y)
       if (g !== null && p.y <= g) { hit = p.setY(g); break }
     }
   }
@@ -4316,34 +6364,75 @@ function driveHere(e: PointerEvent): boolean {
   drive.car?.place(x, z, yaw)
   drive.yaw = 0
   drive.pitch = 0
-  status(edge.d < 30 ? 'drive here — on the road' : 'drive here')
+  toast(edge.d < 30 ? 'Starting here, on the road' : 'Starting here', 'info', 2000)
   return true
 }
+/** on the nearest road the game knows, along it; no further off than `most` metres. The yaw is a car's */
+function besideRoad(x: number, z: number, most = 60): { x: number; z: number; yaw: number; d: number } | null {
+  let e = site!.edgeInfo(x, z)
+  if (e.who < 0) e = site!.edgeInfo(x, z, -1, true)
+  if (!Number.isFinite(e.d) || e.who < 0) return null
+  // step back along the gradient onto the pavement; the road runs across it
+  const back = Math.min(e.d + 1.8, most)
+  return { x: x - e.gx * back, z: z - e.gz * back, yaw: Math.atan2(e.gx, -e.gz), d: e.d }
+}
+const groundHere: GroundHere = {
+  low: (x, z) => site?.physGroundAt(x, z) ?? null,
+  top: (x, z, from) => site?.groundAt(x, z, from) ?? null,
+  floor: (x, y, z) => (physics ? floorBelow(physics.phys, x, y, z) : null),
+  fine: (x, z) => site?.groundFine(x, z) ?? false,
+}
+/** after a jump the player waits for the ground, and out from under it they are put back on the nearest road (world/firmground.ts) */
+function keepFirm(dt: number): void {
+  const car = drive.on && drive.car instanceof RapierCar ? drive.car : null
+  if (!site || !physics || !(car || (me?.held && me.row))) { firm.reset(); return }
+  if (car) { if (firm.car(dt, car, groundHere) === 'lost') putBack(car.pos.x, car.pos.z); return }
+  const s = me!.state, row = me!.row!
+  const say = firm.step(dt, { x: s.at.x, foot: s.at.y, z: s.at.z, speed: Math.hypot(s.vel.x, s.vel.y, s.vel.z), flying: row.medium === 'air' && !s.grounded }, groundHere)
+  if (say === 'lost') { putBack(s.at.x, s.at.z); return }
+  if (say === 'go') return
+  // the ground came up; and if it went down they step or drop onto it
+  const top = groundHere.top(s.at.x, s.at.z, s.at.y)
+  if (top !== null && s.at.y < top) s.at.y = top
+}
+function putBack(x: number, z: number): void {
+  if (!Number.isFinite(x + z) || site!.groundAt(x, z) === null) { const g = firm.good ?? startPose(); x = g.x; z = g.z }
+  const boat = me?.held && me.row?.medium === 'water', to = (boat ? null : besideRoad(x, z, 400)) ?? { x, z, yaw: drive.car?.yaw || 0 }
+  if (drive.on && drive.car) { drive.car.place(to.x, to.z, to.yaw); drive.snapCam = true }
+  else if (me?.id) setMode(me.id, { at: { x: to.x, y: (site!.groundAt(to.x, to.z) ?? 0) + 1, z: to.z }, yaw: to.yaw + Math.PI / 2, vel: { x: 0, y: 0, z: 0 } }, false)
+}
 /**
- * DROP THE CAR HERE — the map's double-click (Rich, 2026-09-30). Site metres in; the car on the
- * nearest road out, facing along it, the same gradient step `gotoHit` and `driveHere` take. If
- * you were flying you are driving now, and the full-screen map closes so you can see where you
- * landed. `policy.teleport` is asked by the map before this is ever called.
+ * PUT THE PLAYER HERE, from the whole map (Rich, 2026-09-30 and 2026-12-28). Site metres in. What goes by road or on
+ * foot stands on the nearest road, along it; `road` is that place where the map has found it, since the game itself
+ * knows only the roads about the player. What was in the air stays in the air, as high over the ground there and as
+ * fast. `teleportAllowed` is asked by the map before this is ever called.
  */
-function teleportTo(sx: number, sy: number): boolean {
-  if (!site) return false
+function teleportTo(sx: number, sy: number, road: Landing | null = null): boolean {
+  if (!site || !isPlace({ x: sx, y: sy }) || (road && !isPlace(road))) return false
   const x = sx, z = -sy
-  if (site.groundAt(x, z) === null) { toast('off the edge of the world', 'warn', 1800); return false }
-  if (!drive.on) { setCraft(null); setDrive(true) }
+  if (site.groundAt(x, z) === null) { toast('That is off the edge of the world', 'warn', 1800); return false }
+  if (me?.held && me.id) {
+    const from = me.from(), medium = me.row?.medium, up = me.pos.y - (site.groundAt(me.pos.x, me.pos.z) ?? me.pos.y)
+    const flying = medium === 'air' && !me.state.grounded && up > 2, on = road && medium !== 'water' && !flying ? road : null
+    const px = on?.x ?? x, pz = on ? -on.y : z
+    setMode(me.id, { at: { x: px, y: (site.groundAt(px, pz) ?? 0) + (flying ? Math.max(30, up) : 1), z: pz }, yaw: on ? Math.PI / 2 - on.heading : from.yaw, vel: flying ? from.vel : { x: 0, y: 0, z: 0 } }, false)
+    openMap(false)
+    return true
+  }
+  if (!drive.on) setDrive(true)
   if (!drive.car) return false
-  const edge = site.edgeInfo(x, z)
-  let px = x, pz = z, yaw = drive.car.yaw
-  if (Number.isFinite(edge.d) && edge.who >= 0) {
-    const back = Math.min(edge.d + 1.8, 60)
-    px = x - edge.gx * back
-    pz = z - edge.gz * back
-    yaw = Math.atan2(edge.gx, -edge.gz)
+  let px = x, pz = z, yaw = drive.car.yaw, onRoad = !!road
+  if (road) { px = road.x; pz = -road.y; yaw = -road.heading }
+  else {
+    const near = besideRoad(x, z)
+    if (near) { px = near.x; pz = near.z; yaw = near.yaw; onRoad = near.d < 30 }
   }
   drive.car.place(px, pz, yaw)
   drive.yaw = 0
   drive.pitch = 0
-  if (minimap?.expanded) minimap.setExpanded(false)
-  toast(Number.isFinite(edge.d) && edge.d < 30 ? 'dropped on the road' : 'dropped here', 'ok', 1600)
+  drive.snapCam = true
+  openMap(false)
+  toast(onRoad ? 'Moved to the road' : 'Moved here', 'ok', 1600)
   return true
 }
 /**
@@ -4358,21 +6447,16 @@ function gotoHit(h: { label: string; x: number; z: number; kind: string }) {
   if (!site) return
   const g = site.groundAt(h.x, h.z) ?? 0
   if (drive.on && drive.car) {
-    const edge = site.edgeInfo(h.x, h.z)
-    let x = h.x
-    let z = h.z
-    let yaw = drive.car.yaw
-    if (Number.isFinite(edge.d) && edge.who >= 0) {
-      // step back along the gradient onto the pavement; the road runs across it
-      const back = Math.min(edge.d + 1.8, 60)
-      x = h.x - edge.gx * back
-      z = h.z - edge.gz * back
-      yaw = Math.atan2(edge.gx, -edge.gz)
-    }
-    drive.car.place(x, z, yaw)
+    const to = besideRoad(h.x, h.z) ?? { x: h.x, z: h.z, yaw: drive.car.yaw }
+    drive.car.place(to.x, to.z, to.yaw)
     drive.yaw = 0
     drive.pitch = 0
-    toast(`${h.label} — on the road`, 'ok', 2200)
+    toast(`${h.label}, on the road`, 'ok', 2200)
+    return
+  }
+  if (me?.held && me.id) {
+    setMode(me.id, { at: { x: h.x, y: g + 1, z: h.z }, yaw: me.from().yaw, vel: { x: 0, y: 0, z: 0 } }, false)
+    toast(h.label, 'ok', 2200)
     return
   }
   // in the air: stand off and look down at it, far enough to see the thing and its surroundings
@@ -4391,8 +6475,8 @@ function pick(e: PointerEvent): boolean {
   if (!hit) return false
   const st = hit.object.userData.structure as Structure | undefined
   const c = hit.object.userData.crossing as Crossing | undefined
-  if (st) status(describe(st))
-  else if (c) status(`${c.kind ?? 'way'} ${c.name ?? ''} crosses ${c.relation} us at ${c.s.toFixed(0)} m${c.inferred ? ' (inferred from OSM)' : ''}`)
+  if (st) toast(describe(st), 'info', 6000)
+  else if (c) toast(`${c.kind ?? 'way'} ${c.name ?? ''} crosses ${c.relation} us at ${c.s.toFixed(0)} m${c.inferred ? ' (inferred from OSM)' : ''}`, 'info', 6000)
   else return false
   return true
 }
@@ -4413,8 +6497,6 @@ const carVel = new THREE.Vector3()
  */
 let puddleLevel = 0
 let puddleAt = NaN
-/** frames since boot, for the odd job that runs every so many (the puddle mask layer sweep) */
-let puddleMaskTick = 0
 // The camera's ears. Reused rather than allocated, because this is every frame.
 const earDir = new THREE.Vector3()
 const earUp = new THREE.Vector3()
@@ -4427,20 +6509,23 @@ const UP_LOCAL = new THREE.Vector3(0, 1, 0)
  * frames took the scale back to 1, the grass took its 4 ms on top of a 10 ms frame, and the next
  * frame halved it again. `governor` is what a probe reads.
  */
-const governor = { cpuMs: 0, scale: 1, over: 0, headroom: 0 }
+const lodVP = new THREE.Matrix4()
+const governor = { cpuMs: 0, scale: 1, over: 0, headroom: 0, idle: 0 }
 /**
  * What the last frame's CPU went on, by section of `frame()`, ms. A dozen clock reads a frame,
  * so it is always on; `apex.framePerf` reads it, and `site.nearPerf` splits `world` further.
  */
-const framePerf: Record<string, number> = { weapons: 0, traffic: 0, game: 0, waypoint: 0, physics: 0, dents: 0, sky: 0, world: 0, map: 0, shading: 0, render: 0, offFrame: 0 }
+const framePerf: Record<string, number> = { weapons: 0, traffic: 0, game: 0, waypoint: 0, physics: 0, dents: 0, sky: 0, world: 0, map: 0, shading: 0, render: 0, sound: 0, offFrame: 0 }
 let fpLast = 0
 const fpMark = (k: string) => {
   const n = performance.now()
   framePerf[k] = n - fpLast
   fpLast = n
 }
-function governFrame(cpuMs: number, budgetedMs: number): void {
+function governFrame(cpuMs: number, budgetedMs: number, gapMs: number): void {
   governor.cpuMs = cpuMs
+  setFrameIdle(easeIdle(frameIdle, gapMs, cpuMs - budgetedMs))
+  governor.idle = frameIdle
   if (T.STREAM_GOVERNOR <= 0) {
     if (streamScale !== 1) setStreamScale(1)
     governor.scale = 1
@@ -4448,8 +6533,8 @@ function governFrame(cpuMs: number, budgetedMs: number): void {
   }
   const target = Math.max(1, T.STREAM_TARGET_MS)
   if (cpuMs > target) governor.over++
-  // what the builders could spend at full scale: the grass, the tree pump and one grading slice
-  const full = Math.max(1, T.GRASS_MS_PER_FRAME + T.TREE_PLANT_BUDGET_MS + T.STREAM_BUDGET_MS)
+  // what the builders could spend at full scale: the tree pump and one grading slice
+  const full = Math.max(1, T.TREE_PLANT_BUDGET_MS + T.STREAM_BUDGET_MS)
   const fixed = Math.max(0, cpuMs - budgetedMs)
   const headroom = target - fixed
   governor.headroom = headroom
@@ -4472,8 +6557,28 @@ function frame() {
   input.poll(dt)
   if (finishView.open) finishView.handle(input.ui)
   else if (menu.open) menu.handle(input.ui)
-  else if (input.ui.pause) pause()
-  if (!menu.open && !finishView.open) for (const a of PAD_HOTKEYS) if (input.padHotkey(a)) hotkey(a)
+  else if (minimap?.open) {
+    minimap.handle(input, dt)
+    // the pad button that opened it shuts it; on foot that is a trigger, which zooms once it is open, and B shuts it
+    if (minimap.open && input.padConnected && [...(settings.data.pad.map ?? []), ...(padTaken('b13') ? [] : ['b13'])].some((b) => input.gamepad.pressed(b))) openMap(false)
+  } else if (input.ui.pause) pause()
+  handsOn()
+  if (!menu.open && !finishView.open && !minimap?.open) {
+    // a button that is a blow in a fight, or a helicopter's pedal, is not also the headlights or the missile
+    const scheme = me?.held ? me.row?.scheme ?? null : null, afoot = !!me?.held && me.afoot, own = input.ownPad(scheme, handsUp(), afoot)
+    for (const a of PAD_HOTKEYS) if (a === 'footMap' ? afoot && input.padHotkey(a) : a === 'airLights' || a === 'airRocket' ? !!scheme && !afoot && SCHEME_ACTIONS[scheme].includes(a) && input.padHotkey(a) : input.padHotkey(a, own)) hotkey(a)
+    tickDoor(real)
+    tickGear(real)
+    // the D-pad is the game's (api.ui.on); under it, what a game has whose program bound nothing
+    if (!paused) for (const b of input.game()) {
+      if (ownMenu.open) { ownMenu.press(b); continue }
+      if (game?.menus.press(b) || menu.open) continue
+      if (b === 'down' && game && me?.afoot && powers.choosesSpell) powers.hands({ cast: false, nextSpell: true, nextWeapon: false, fire: false }, camera, field)
+      // and under that, down is the whole map, left and right the vehicle before and the next, as Tab does (Rich, 2026-12-28)
+      else if (b === 'down' && !padTaken('b13')) { if (minimap) { openMap(true); break } }
+      else if ((b === 'left' || b === 'right') && mayPick() && !padTaken(b === 'left' ? 'b14' : 'b15')) hotkey('drive', b === 'left')
+    }
+  } else { door.drop(); gearHold.drop(); input.claim('door', null); input.claim('gear', null); if (!minimap?.open) holdSign.show(0, '') }
   // the frame's own clock, for the performance panel: `real` is the gap between frames, and the
   // work we do inside this function is measured separately so the two can be compared
   const cpu0 = performance.now()
@@ -4494,7 +6599,9 @@ function frame() {
    */
   if (missiles && !paused) missiles.tick(dt)
   if (rig.on && !paused && drive.on) rig.tickFire(dt)
-  if (!paused && !menu.open && drive.on && (input.held('gun') || radHold.gun)) fireGun(dt)
+  tickArm(dt)
+  if (!paused && !menu.open && drive.on && !inBare() && (input.held('gun') || radHold.gun)) fireGun(dt)
+  if (!paused && !menu.open && !drive.on && me?.held && (me.row?.guns || me.row?.rockets)) { showAirGuns(); if (input.held('airFire')) fireAirGuns(dt) }
   if (gun && !paused) gun.tick(dt)
   fpMark('weapons')
   // the traffic steps before the physics, so its bodies are where the cars are when the player hits one
@@ -4506,39 +6613,70 @@ function frame() {
       const c = drive.car
       const sp = c.speed
       traffic.player = { x: c.pos.x, y: -c.pos.z, vx: c.forward.x * sp, vy: -c.forward.z * sp, length: 4.6 }
-    } else traffic.player = null
+    } else if (me?.id) traffic.player = me.state.grounded && me.row?.medium !== 'water' ? { x: me.pos.x, y: -me.pos.z, vx: me.vel.x, vy: -me.vel.z, length: Math.max(1, (me.row?.body.radius ?? 0.5) * 2.4), afoot: me.row?.scheme === 'foot' } : null
+    else traffic.player = null
+    traffic.people = people.afoot(playerBody())
     traffic.tick(real, camera.position)
   }
+  if (!paused) tickLoose(real)
   fpMark('traffic')
+  if (turned.length) tickTurned()
+  if (!paused) tickPassersby(real)
+  if (people.crowd && !paused) {
+    if (powers.armed && currentMode() && !menu.open && !finishView.open) {
+      const foot = !!me?.held && me.row?.scheme === 'foot'
+      // a vehicle's shoulder buttons are its own, and so is the click that rolls a plane: they do not also change what is in the hand
+      const own = new Set(input.ownPad(me?.held ? me.row?.scheme : null, handsUp(), !!me?.held && me.afoot))
+      if (!foot) for (const a of ['fire', 'gun'] as const) for (const b of input.pad[a] ?? []) own.add(b)
+      powers.hands({ cast: input.tapped('cast', own), nextSpell: input.tapped('nextSpell', own), nextWeapon: input.tapped('nextWeapon', own), fire: foot && powers.trigger && (mouseFists.down || input.held('strike')) }, camera, field)
+    }
+    const who = playerBody()
+    if (people.crowd) people.crowd.dodges = T.PEOPLE_DODGE
+    people.step(real, who, camera.position, passing())
+    powers.step(dt, who)
+  }
+  fpMark('people')
   if (game && !paused) {
-    game.tick(real)
+    // never more than a tenth of a second at once: a hitch, or a while in another tab, is not time that was played
+    game.tick(dt)
     showGame()
     if (game.error) { toast(`program: ${game.error}`, 'warn', 8000); game = null }
   }
   updateObjective()
   fpMark('game')
   // the waypoint arrow, from wherever the player is and whichever way they face
-  if (site && drive.on && drive.car) {
-    const at = { x: drive.car.pos.x, y: -drive.car.pos.z }
-    const want = programWaypoint ?? raceWaypoint(at)
-    const now = waypointHud.current
-    if (want?.x !== now?.x || want?.y !== now?.y || want?.text !== now?.text) waypointHud.set(want)
+  if (site && currentMode()) {
+    const here = playerPos(), at = { x: here.x, y: -here.z }
+    const mine = minimap?.waypoint
+    const want: Waypoint | null = mine ? { ...mine, text: 'The place you marked' } : (programWaypoint ?? raceWaypoint(at))
+    const now = gameHud.current
+    if (want?.x !== now?.x || want?.y !== now?.y || want?.text !== now?.text) gameHud.setWaypoint(want)
     // from the camera's heading, not the car's: twist the camera round the car and the arrow turns with it
     if (want) {
       const look = camera.getWorldDirection(new THREE.Vector3())
-      waypointHud.update(at.x, at.y, Math.atan2(-look.z, look.x))
+      gameHud.point(at.x, at.y, Math.atan2(-look.z, look.x), minimap?.nav?.left ?? null, settings.data.units)
     }
-  } else if (waypointHud.current) {
-    waypointHud.set(null)
+  } else if (gameHud.current) {
+    gameHud.setWaypoint(null)
   }
+  gameHud.tick()
   fpMark('waypoint')
   if (physics && !paused) {
+    keepFirm(real)
     // the tiles ahead first: the car's own velocity, STREAM_LEAD_S of travel out
     const c = drive.car
     const leadS = Math.min(2, T.STREAM_LEAD_S)
-    const lead = c && drive.on ? { x: c.pos.x + c.forward.x * c.speed * leadS, z: c.pos.z + c.forward.z * c.speed * leadS } : undefined
-    physics.update(c?.pos ?? camera.position, real, lead)
+    const lead = me?.held ? { x: me.pos.x + me.vel.x * leadS, z: me.pos.z + me.vel.z * leadS }
+      : c && drive.on ? { x: c.pos.x + c.forward.x * c.speed * leadS, z: c.pos.z + c.forward.z * c.speed * leadS } : undefined
+    // nobody at the wheel: it rolls to a stop, and then it is parked
+    if (!drive.on && coasting > 0 && c instanceof RapierCar) {
+      coasting -= dt
+      c.tick(dt, { throttle: 0, brake: 0, steer: 0, handbrake: true })
+      if (coasting <= 0 || (coasting < 5 && Math.abs(c.speed) < 0.15)) { coasting = 0; c.park(true) }
+    }
+    physics.update(me?.id ? me.pos : c?.pos ?? camera.position, real, lead)
   }
+  if (site && !paused) { site.interiors.on = T.DOORS > 0.5; site.interiors.update(Math.min(dt, 0.1), atTheDoor(), standingAbout(), physics, peopleAtDoors()) }
   fpMark('physics')
   // the dents the steps just made, to the GPU — a couple of meshes a frame, the rest wait a frame
   flushDents()
@@ -4565,7 +6703,18 @@ function frame() {
    * stopped drawing entirely -- measured at 0 frames in 5 s.
    */
   const nowReal = performance.now()
-  if (site?.weatherBlending() || Math.abs(worldClock.ms - lastSkyMs) > 20000) {
+  // the lamps are counted a frame after they light: a jump into the night had its town glow twenty seconds late
+  if (weather.tick(weatherMs(), real, camera.position.x, camera.position.z, nowReal / 1000)) {
+    site?.setWeather(fallingOf(weather.air), lookOf(weather.air, weather.grey))
+    clouds.setAir(weather.air, weather.cells, camera.position.x, camera.position.z)
+  }
+  site?.setFalling(fallingAt(weather.air, weather.cells, camera.position.x, camera.position.z, Math.max(0, camera.position.y - clouds.ground)))
+  if (!paused) {
+    tickBreeze(weather.air, real)
+    lightning.tick(real, clouds.on ? weather.cells : [], { camera, height: innerHeight, ground: clouds.ground, visibility: weather.air.visibility, clouds, sfx: thunderer, much: T.LIGHTNING, soft: calm.matches })
+  }
+  const weatherMoved = Math.abs(weather.grey - weatherShown.grey) > 0.012 || Math.abs(Math.log(weather.air.visibility / weatherShown.visibility)) > 0.04
+  if (site?.weatherBlending() || weatherMoved || Math.abs(openAbove() - skyOpen) > 0.03 || skyMoved(skyKm, eyeKm()) || Math.abs(worldClock.ms - lastSkyMs) > 20000 || (skyNight > 0 && Math.abs(townGlow() - skyTown) > 0.08)) {
     lastSkyMs = worldClock.ms
     applySky(season, false)
   }
@@ -4592,7 +6741,9 @@ function frame() {
     // the mounts follow the camera's look-around, within their limits
     if (!paused) aimTurrets(dt)
     // fixed-step sim at 120 Hz like stuntin, so speed does not depend on the frame rate
+    if (!paused) carHooks(car, dt)
     if (!paused) for (let acc = dt; acc > 0; acc -= 1 / 120) car.tick(Math.min(acc, 1 / 120), drive.input)
+    if (!paused) { carRidden?.after(dt); carRolled += car.speed * dt; carMove?.({ phase: carRolled, steer: drive.input.steer * 0.45, effort: drive.input.throttle, wheels: car instanceof RapierCar ? car.wheels : null, rider: !drive.cockpit }, dt) }
     /*
      * ON A STUNT FIXTURE, THE TRACK DECIDES WHICH WAY IS DOWN.
      *
@@ -4613,25 +6764,26 @@ function frame() {
       engineSound.syncFromCar(playerEngine, car, drive.input.throttle, dt)
     }
     /*
-     * THE SQUEAL, by how hard the tyres are being asked. The physics car reports `slip` (the
-     * corner past what the tyres hold) and `wheelslip` (drive they refused); the arcade car has
-     * its own `slip`. Nothing on grass — tyres do not squeal on grass — and nothing crawling.
+     * THE TYRES, by what the car is doing: how far past the grip the corner is, how fast it really slides, wheels
+     * spinning or locked, on what, how wet, how heavy. tyres.ts turns it into sound. The arcade car has no
+     * wheels that spin, and its `slip` is all it says.
      */
     {
-      const st = (car as { state?: { slip: number; wheelslip: number } }).state
-      const slip = st ? Math.max(st.slip, st.wheelslip * 0.8) : ((car as { slip?: number }).slip ?? Math.min(1, Math.abs(car.slide) / 6))
-      const span = Math.max(0.01, T.SQUEAL_SLIP_FULL - T.SQUEAL_SLIP_ON)
-      const level = paused || car.onGrass || Math.abs(car.speed) < T.SQUEAL_MIN_MPS ? 0 : Math.min(1, Math.max(0, (slip - T.SQUEAL_SLIP_ON) / span))
-      if (level > 0 || squeal) (squeal ??= sfx.loop('tire.squeal.loop', [playerVehicle?.sounds])).set(level, car.pos)
-      // a SKID is the squeal arriving all at once: from under a quarter to over six tenths within
-      // the frame — a lock-up, a yank on the handbrake, a corner taken too hot. One passage plays
-      // over the loop, placed at the car, not more than one every two seconds.
-      const now = performance.now()
-      if (level > 0.6 && squealWas < 0.25 && now - skidAt > 2000) {
-        skidAt = now
-        sfx.play('tire.skid', { at: car.pos, gain: 0.6 + 0.4 * level, scopes: [playerVehicle?.sounds] })
-      }
-      squealWas = level
+      const st = (car as { state?: { slip: number; wheelslip: number; slide: number; grounded: number; event: string } }).state, f = heardCar
+      f.speed = car.speed
+      f.slide = st?.slide ?? car.slide
+      f.slip = st?.slip ?? (car as { slip?: number }).slip ?? 0
+      f.spin = st?.wheelslip ?? 0
+      f.lock = lockOf(drive.input.brake, drive.input.handbrake, car.speed)
+      f.down = (st?.grounded ?? 4) / 4
+      f.landed = st?.event === 'land'
+      f.ground = groundKind(site, car.pos.x, car.pos.z)
+      f.wet = site.weather.wetness
+      f.tonnes = ((playerVehicle ?? defaultVehicle('hero-car')).spec.mass ?? 1400) / 1000
+      f.sounds = playerVehicle?.sounds
+      f.bike = carId !== 'drive' && /motorcycle/.test(carId)
+      f.at.x = car.pos.x; f.at.y = car.pos.y; f.at.z = car.pos.z
+      carSounds.tick(dt, paused ? null : f)
     }
     /*
      * WHICH WAY IS UP FOR THE CAMERA. Rich, 2026-09-29, first time round the loop: *"when the car
@@ -4656,17 +6808,26 @@ function frame() {
      */
     if (!paused) {
       const look = input.look()
-      const wantYaw = look.active ? -look.x * Math.PI * 0.85 : 0
-      const wantPitch = look.active ? look.y * 0.6 : 0
+      // a gun out of the window: the look is the aim, and stays where it is put
+      if (armNow.out) {
+        drive.yaw += drive.stickYaw - (look.active ? look.x * 2.3 * dt : 0)
+        drive.pitch = THREE.MathUtils.clamp(drive.pitch + drive.stickPitch + (look.active ? look.y * 1.5 * dt : 0), -upLimit(), 0.5)
+        drive.stickYaw = drive.stickPitch = 0
+      }
+      const wantYaw = look.active && !armNow.out ? -look.x * Math.PI * 0.85 : 0
+      const wantPitch = look.active && !armNow.out ? look.y * (look.y < 0 && !drive.cockpit ? upLimit() : 0.6) : 0
       const k = 1 - Math.exp(-(look.active ? 14 : 6) * dt)
       drive.stickYaw += (wantYaw - drive.stickYaw) * k
       drive.stickPitch += (wantPitch - drive.stickPitch) * k
       if (Math.abs(drive.stickYaw) < 1e-3) drive.stickYaw = 0
       if (Math.abs(drive.stickPitch) < 1e-3) drive.stickPitch = 0
     }
+    // and the mouse's own look comes home once the car has driven on (looksettle.ts)
+    if (!paused) settleLook(drive, dt, car.speed, dragging || armNow.out, T.LOOK_RETURN_M, T.LOOK_RETURN_RATE)
     const lookYaw = drive.yaw + drive.stickYaw
     const lookPitch = Math.max(-0.8, Math.min(0.8, drive.pitch + drive.stickPitch))
     // chase camera: behind and above, looking over the bonnet; drag adds a look-around yaw
+    const own = carId === 'drive' ? null : modeRow(carId).camera, far = { back: own ? own.back / 7.5 : 1, up: own ? own.up / 2.6 : 1 }
     if (drive.cockpit) {
       // cockpit: eye at the driver's head, looking down the nose (stuntin's C view); drive.yaw/pitch look around.
       // NO EARLY RETURN HERE. It used to `return` out of frame(), which skipped everything below —
@@ -4676,28 +6837,45 @@ function frame() {
       // the head sits in the car, so it is the car's up — COCKPIT_ROLL of it — that lifts it off the seat
       const headUp = up.clone().lerp(carUp, T.COCKPIT_ROLL).normalize()
       const eye = car.pos.clone().add(headUp.clone().multiplyScalar(T.COCKPIT_EYE_UP)).add(car.forward.clone().multiplyScalar(T.COCKPIT_EYE_FWD))
+      if (own) eye.copy(car.mesh.position).addScaledVector(headUp, own.eye[1]).addScaledVector(car.forward, own.eye[0])
       camera.position.copy(eye)
       camera.up.copy(headUp)
       const ahead = car.forward.clone().applyAxisAngle(headUp, lookYaw)
       camera.lookAt(eye.clone().add(ahead.multiplyScalar(30)).add(headUp.multiplyScalar(-Math.tan(lookPitch) * 30 + T.COCKPIT_LOOK_UP)))
     } else {
-      const back = car.forward.clone().applyAxisAngle(chaseUp, lookYaw).multiplyScalar(-T.CHASE_BACK)
-      const want = car.pos.clone().add(back).add(chaseUp.clone().multiplyScalar(T.CHASE_UP + Math.tan(lookPitch) * 4))
+      const back = car.forward.clone().applyAxisAngle(chaseUp, lookYaw).multiplyScalar(-T.CHASE_BACK * far.back)
+      const { height, tilt } = chaseLook(lookPitch, T.CHASE_UP * far.up)
+      const want = car.pos.clone().add(back).add(chaseUp.clone().multiplyScalar(height))
       // the ground clamp is for a camera under the road, which only means something while up is up
-      const gy = chaseUp.y > 0.5 ? site.groundAt(want.x, want.z) : null
+      const gy = chaseUp.y > 0.5 ? site.groundAt(want.x, want.z, car.pos.y) : null
       if (gy !== null && want.y < gy + 1.2) want.y = gy + 1.2
-      camera.position.lerp(want, drive.snapCam ? 1 : 1 - Math.exp(-T.CHASE_LAG * dt))
+      // a gun out of the window: in close over the roof, looking where it points
+      const aim = THREE.MathUtils.smoothstep(armOut.k, 0, 1), sight = car.forward.clone().applyAxisAngle(chaseUp, lookYaw)
+      if (aim > 0) {
+        const p = -THREE.MathUtils.clamp(lookPitch, -upLimit(), 0.5)
+        sight.multiplyScalar(Math.cos(p)).addScaledVector(chaseUp, Math.sin(p))
+        want.lerp(car.pos.clone().addScaledVector(sight, -4.6).addScaledVector(chaseUp, (playerVehicle?.spec.height ?? 1.5) + 0.75).addScaledVector(car.right, -0.35), aim)
+      }
+      camera.position.lerp(want, drive.snapCam ? 1 : 1 - Math.exp(-(T.CHASE_LAG + aim * 12) * dt))
+      // however it got there: never under the road, and never under the car
+      const over = camera.position.clone().sub(car.pos).dot(chaseUp), under = Math.min(LOWEST, T.CHASE_UP) - over
+      if (under > 0) camera.position.addScaledVector(chaseUp, under)
+      const floor = chaseUp.y > 0.5 ? site.groundAt(camera.position.x, camera.position.z, car.pos.y) : null
+      if (floor !== null && camera.position.y < floor + 0.6) camera.position.y = floor + 0.6
       drive.snapCam = false
       // the aim: the road ahead, or the car itself as the stick turns the view off the nose
       const onCar = Math.min(1, Math.abs(drive.stickYaw) / 0.35)
-      camera.lookAt(car.pos.clone().add(car.forward.clone().multiplyScalar(T.CHASE_LOOK_AHEAD * (1 - onCar))).add(chaseUp.clone().multiplyScalar(1.0)))
+      const target = car.pos.clone().add(car.forward.clone().multiplyScalar(T.CHASE_LOOK_AHEAD * (1 - onCar))).add(chaseUp.clone().multiplyScalar(1.0))
+      if (tilt > 0) tiltUp(camera.position, target, chaseUp, tilt)
+      if (aim > 0) { const m = target.distanceTo(camera.position); target.lerp(camera.position.clone().addScaledVector(sight, m), aim) }
+      camera.lookAt(target)
     }
-    if (car.event === 'bump') { status('bump'); input.haptics.rumble(0.45, 0.3, 120) }
+    if (car.event === 'bump') { input.haptics.rumble(0.45, 0.3, 120) }
     // the pad buzzes on the grass, quietly, the way the wheel would
     if (car.onGrass && Math.abs(car.speed) > 3) input.haptics.rumble(0.04, 0.22, 80)
     // what road is this? The name comes from the same station grid the car stands on, so the
     // readout and the physics can never disagree about which road you are on (Rich, 2026-09-26).
-    const on = T.HUD_ROAD_NAME > 0 ? site.roadAt(car.pos.x, car.pos.z) : null
+    const on = T.HUD_ROAD_NAME > 0 ? site.roadAt(car.pos.x, car.pos.z, car.pos.y) : null
     const road = on ? (on.ref && on.name ? `${on.name} (${on.ref})` : on.name ?? on.ref ?? null) : null
     // Elevation and heading (Rich, 2026-09-27: "the ground elevation (e.g. 121 feet) and heading
     // (e.g. e/ne) at the current position of the car").
@@ -4710,7 +6888,7 @@ function frame() {
     // Heading is a true bearing. World is (east, up, −north), so north is −z and the bearing is
     // atan2(east, north) — not atan2 of the raw x and z, which would read 90° out.
     let tele = ''
-    const gy = site.groundAt(car.pos.x, car.pos.z)
+    const gy = site.groundAt(car.pos.x, car.pos.z, car.pos.y)
     const brg = (Math.atan2(car.forward.x, -car.forward.z) * (180 / Math.PI) + 360) % 360
     if (T.HUD_TELEMETRY > 0) {
       const ft = Math.round((gy ?? car.pos.y) * 3.28084)
@@ -4724,6 +6902,7 @@ function frame() {
       const tags: string[] = []
       if (car.onGrass) tags.push('grass')
       if (Math.abs(car.slide) > 1) tags.push('sliding')
+      for (const g of carRidden?.gauges() ?? []) tags.push(`${g.label} ${g.value}`)
       gameHud.setTelemetry({
         speed: car.speed,
         units: settings.data.units,
@@ -4733,24 +6912,37 @@ function frame() {
         heading: brg,
         road,
         elevation: gy ?? car.pos.y,
+        air: false,
+        afoot: false,
         tags,
-        craft: null,
+        icon: modeIcon(carId, modeRow(carId)),
+        craft: modeRow(carId).name,
+        only: modeRow(carId).hud,
       })
     }
 
-  } else if (craft && transport) {
-    if (!paused) transport.update(dt)
-    const r = transport.readout()
-    ui.setPos(`${r.craft} · ${(r.speed * 2.237).toFixed(0)} mph · ${r.altitude.toFixed(0)} m${r.stalled ? ' · STALLED' : ''}${r.grounded ? ' · on the ground' : ''}`)
+  } else if (site && me?.held && me.row) {
+    const row = me.row
+    const want = input.intent(row.scheme, me.afoot)
+    // the phone's pads are the same hands
+    want.fwd = THREE.MathUtils.clamp(want.fwd + drive.input.throttle - drive.input.brake, -1, 1)
+    want.side = THREE.MathUtils.clamp(want.side + drive.steerKey, -1, 1)
+    want.lift = THREE.MathUtils.clamp(want.lift + move.up, -1, 1)
+    const look = input.look()
+    if (look.active && !paused) me.lookBy(look.x * 2.6 * dt, -look.y * 1.9 * dt)
+    if (row.scheme === 'foot' && !paused) people.hands(dt, want, fistsNow(), me)
+    me.update(dt, want, !paused && !firm.held)
+    if (me.state.bump > 2 && !paused) input.haptics.rumble(Math.min(0.7, me.state.bump / 12), 0.3, 120)
+    const r = me.readout()
+    const air = row.medium === 'air' && !r.grounded
+    const on = air || T.HUD_ROAD_NAME <= 0 ? null : site.roadAt(me.pos.x, me.pos.z, me.pos.y)
+    const road = on ? (on.name ?? on.ref ?? null) : null
+    ui.setPos(`${r.name} · ${(r.speed * 2.237).toFixed(0)} mph${air ? ` · ${r.altitude.toFixed(0)} m up` : ''}${r.stalled ? ' · STALLED' : ''}${road ? ` · ${road}` : ''}`)
     if (gameHud.visible) {
-      const look = camera.getWorldDirection(viewDir)
-      const tags: string[] = []
-      if (r.stalled) tags.push('stalled')
-      if (r.grounded) tags.push('on the ground')
       gameHud.setTelemetry({
         speed: r.speed, units: settings.data.units, gear: null, rpm: null, redline: null,
-        heading: (Math.atan2(look.x, -look.z) * (180 / Math.PI) + 360) % 360,
-        road: null, elevation: r.altitude, tags, craft: r.craft,
+        heading: ((me.from().yaw * 180) / Math.PI + 720) % 360,
+        road, elevation: me.pos.y, air, afoot: row.scheme === 'foot', tags: [...(r.stalled ? ['stalled'] : []), ...(me.state.lit && me.row.roar ? ['afterburner'] : []), ...me.gauges().map((g) => `${g.label} ${g.value}`)], icon: modeIcon(me.id, row), craft: r.name, only: row.hud,
       })
     }
   } else {
@@ -4765,6 +6957,37 @@ function frame() {
     orbit.update()
     ui.setPos('')
     if (gameHud.visible) gameHud.setTelemetry(null)
+  }
+  placeArm()
+  if (seatChange.t < 1) {
+    // from where the view was to where the seat, or the pavement, has it
+    seatChange.t = Math.min(1, seatChange.t + real / 0.55)
+    const k = 1 - THREE.MathUtils.smootherstep(seatChange.t, 0, 1)
+    if (seatChange.p.distanceTo(camera.position) < 40) { camera.position.lerp(seatChange.p, k); camera.quaternion.slerp(seatChange.q, k) }
+  }
+  {
+    // speed: the view, and a jet's own noise. Before the ears are placed and after the camera is
+    const on = me?.held && me.row ? me : null, car = drive.on ? drive.car : null, still = paused || menu.open
+    const at = on ? on.pos : car?.pos, v = on ? on.vel.length() : car ? Math.abs(car.speed) : 0
+    const floor = at && v > 60 ? site?.groundAt(at.x, at.z, at.y) ?? at.y : at?.y ?? 0
+    if (!paused) feel.step(dt, at ? { speed: v, boost: !!on?.state.lit, height: at.y - floor } : null, calm.matches)
+    feel.apply(camera, still)
+    const roar = on?.row?.roar ?? null
+    sfx.roar(paused ? null : roar, on?.state.lever ?? 0, !!on?.state.lit)
+  }
+  if (site && me) {
+    left.tick(paused ? 0 : dt, camera.position, (l, d) => me!.pose(l, d), me.around, heavies)
+    const hull = me.held ? me.row?.motion : null, boat = hull?.model === 'boat' ? { s: me.state, m: hull, line: site.waterAt(me.pos.x, me.pos.z)?.y ?? me.pos.y } : null
+    wake.tick(paused ? 0 : dt, boat)
+    boatSound.tick(dt, paused ? null : boat, !me.row?.engine)
+    tickRideSounds(dt)
+    if (!paused) {
+      const p = playerPos()
+      moorings.tick(p, T.MOORED_BOATS, () => mooredKinds(mayRide), performance.now())
+      tickPlaced()
+    }
+    tickStreetCars(paused ? 0 : dt)
+    tickRide()
   }
   /*
    * WHERE THE ENGINE IS, from wherever the camera ended up.
@@ -4787,11 +7010,15 @@ function frame() {
   camera.getWorldDirection(earDir)
   earUp.copy(UP_LOCAL).applyQuaternion(camera.quaternion)
   // the effects hear from the camera too, in three's frame — no conversion, the impacts are in it
+  const soundFrom = performance.now()
   sfx.setListener(camera.position, earDir, earUp)
+  tickWorldSounds(dt)
+  tickPassing(dt)
+  if (!(drive.on && drive.car)) carSounds.tick(dt, null)
+  // (a part of 'world')
+  framePerf.sound = performance.now() - soundFrom
+  tickEngine(dt)
   if (playerEngine) {
-    // Nobody has their foot on it while you are off flying, so let it settle to idle where it
-    // stands rather than holding the revs it had when you stepped out.
-    if (!(drive.on && drive.car)) engineSound.coast(playerEngine, dt)
     engineSound.update(actors.world, {
       position: { x: camera.position.x, y: -camera.position.z, z: camera.position.y },
       forward: { x: earDir.x, y: -earDir.z, z: earDir.y },
@@ -4803,7 +7030,7 @@ function frame() {
      * THE PLAYER'S POSITION IN SITE METRES. `drive.car.pos` and the camera are both three vectors —
      * x east, y up, z SOUTH — and every course is authored with y north. One conversion, here.
      */
-    const p = drive.on && drive.car ? drive.car.pos : camera.position
+    const p = playerPos()
     const out = raceWorld.tick({ x: p.x, y: -p.z }, dt)
     if (out.banner && out.banner !== lastRaceBanner) {
       lastRaceBanner = out.banner
@@ -4813,7 +7040,7 @@ function frame() {
   }
   if (site) {
     // the canopy overhead changes as you drive; the light under it follows, smoothed
-    const eye = drive.on && drive.car ? drive.car.pos : camera.position
+    const eye = playerPos()
     const want = canopyTransmittance(eye)
     canopyShade += (want - canopyShade) * Math.min(1, dt * 3)
     applyCanopyShade()
@@ -4827,8 +7054,15 @@ function frame() {
     const pitch = Math.max(0, -Math.asin(THREE.MathUtils.clamp(fwd.y, -1, 1))) // 0 level, +down
     // the car's own velocity when driving: the streamers' travel cone (lod/travelcone.ts) is
     // aimed down the road at the car's speed, not at the camera swinging round it
-    const vel = drive.on && drive.car ? carVel.copy(drive.car.forward).multiplyScalar(drive.car.speed) : undefined
+    const vel = drive.on && drive.car ? carVel.copy(drive.car.forward).multiplyScalar(drive.car.speed) : me?.held ? me.vel : undefined
+    // what the plants' level of detail is measured in: pixels a metre, in the view about to be drawn.
+    // A sharper screen than 1.25 does not buy trees; it would cost four times as many of them
+    camera.updateMatrixWorld()
+    lodVP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+    setLodView(camera.position, lodVP.elements, renderer.domElement.clientHeight * Math.min(1.25, sceneSize.ratio), camera.fov, camera.zoom)
+    { const p = playerPos(); site.standsBy(p.x, p.z) }
     site.updateNear(camera.position, clock.elapsedTime, fwd, pitch, vel)
+    tickParkedCars(camera.position.x, camera.position.z)
     // splat tiles stream by locality like the imagery; site frame is x east, y north = -z
     for (const f of splats) {
       f.update(camera.position.x, -camera.position.z)
@@ -4837,6 +7071,8 @@ function frame() {
     }
     // the world looks wet while it is wet: the weather ramps it, the surfaces follow
     site.setWet(site.weather.wetness)
+    // and how well it is kept: the shaders read the amounts, and what is planted by them is planted again when they move
+    setUpkeepAmounts(upkeepAsk.at(T.UPKEEP).amounts)
     // and the standing water in the pavement (puddles.ts): PUDDLES is the dry-day floor, the rain
     // fills the pools at the film's rate and they drain at PUDDLE_DRY_RATE, long after the film
     {
@@ -4846,29 +7082,32 @@ function frame() {
       const wet = site.weather.wetness
       const rate = wet > puddleLevel ? T.WEATHER_WET_RATE : T.PUDDLE_DRY_RATE
       puddleLevel += Math.max(-rate * dtp, Math.min(rate * dtp, wet - puddleLevel))
-      setPuddles(T.PUDDLES, T.PUDDLE_SCALE, puddleLevel)
+      setPuddles(settings.data.puddles ? Math.max(T.PUDDLES, T.PUDDLES_ALWAYS) : T.PUDDLES, T.PUDDLE_SCALE, puddleLevel)
     }
     setWindowKnobs(T.WINDOW_LIT_SHARE, T.WINDOW_LIGHTS, T.WINDOW_ROOMS)
-    setFacadeProc(T.FACADE_PROC, T.FACADE_PROC_MIN_H)
+    setFacadeProc(T.FACADE_PROC)
     // the haze layer is measured from the ground under the eye
-    setAerialFog(T.AERIAL_FOG > 0, T.FOG_HEIGHT_M, site.groundAt(camera.position.x, -camera.position.z) ?? camera.position.y)
-    // pavement streamed in since last time joins the reflection mask (a layer bit per mesh)
-    if ((++puddleMaskTick & 31) === 0) reflectsInPuddles(site.layers.road)
+    skyDome.u.uEye.value.set(camera.position.x, eyeKm() * 1000, camera.position.z, (scene.fog as THREE.FogExp2).density * T.FOG_HEIGHT_M)
+    setAerialFog(T.AERIAL_FOG > 0, T.FOG_HEIGHT_M, site.groundAt(camera.position.x, camera.position.z) ?? camera.position.y)
     // THE SKY TURNS. One matrix for nine thousand stars, rebuilt each frame from the clock — so
     // time acceleration moves the stars exactly as it moves the sun, because it is the same
     // rotation of the same Earth (celestial.ts).
     if (stars) {
       const a = site.manifest.frame?.anchor
       stars.setTransform(celestialToWorld(a?.lat ?? 39, a?.lon ?? -76.7, julianDate(worldClock.ms)))
-      stars.setLook(skyNight, T.SKY_STARS, skyCover)
-      stars.tick(clock.elapsedTime, renderer.getDrawingBufferSize(new THREE.Vector2()).y, T.STAR_PIXELS, T.STAR_SIZE, T.STAR_MAG_LIMIT)
+      const view = skyView(site.manifest.nightSky, worldClock.ms, T.SKY_BORTLE, T.SKY_GLOW_STARS, T.SKY_GLOW_MILKYWAY, airAbove(skyKm))
+      // from high enough the night's sky is there by day, and no cloud is over it
+      const up = STYLE[style].sky ? 0 : starsByDay(skyKm), dark = Math.max(skyNight, up), cover = skyCover * (1 - up)
+      stars.setLook(dark, T.SKY_STARS * view.stars, cover, view.limit, dipAt(skyKm), airAbove(skyKm))
+      stars.tick(clock.elapsedTime, sceneSize.height, T.STAR_PIXELS, T.STAR_SIZE, T.STAR_MAG_LIMIT)
       // the galaxy takes the same rotation: it is the same sky, and any second copy of that
       // arithmetic is a copy that can disagree with the first one
       galaxy?.setTransform(stars.points.matrix)
       galaxy?.setLook({
-        night: skyNight,
-        gain: T.SKY_MILKYWAY,
-        cover: skyCover,
+        night: dark,
+        gain: T.SKY_MILKYWAY * view.milkyWay,
+        cover,
+        dip: dipAt(skyKm),
         sharp: T.SKY_MILKYWAY_SHARP,
         contrast: T.SKY_MILKYWAY_CONTRAST,
         blur: T.SKY_MILKYWAY_BLUR,
@@ -4881,7 +7120,7 @@ function frame() {
     // usable <envelope>.json attaches fine and rasterises to nothing, and dissolving the built world
     // against an empty seam is how the site went dark (Rich, 2026-09-27).
     splatMask.uSplatFade.value = splatFadeOverride ?? (splatCover && splatCover.covered > 0 ? T.SPLAT_WORLD_FADE : 0)
-    const lamps = drive.car?.lamps()
+    const lit = litLamps(), lamps = lit?.lamps()
     retro.setLamps(lamps?.each ?? [], lamps?.on ?? 0)
     retro.tick()
     /*
@@ -4892,10 +7131,13 @@ function frame() {
      * so a fragment is only ever lit once.
      */
     flood.begin()
+    lightGrid.begin()
+    setLampPixel(camera.fov, camera.zoom, sceneSize.height)
+    lightGrid.level = skyNight
+    missiles?.light(lightGrid)
     {
-      const car = drive.car
-      const level = car?.lampLevel ?? 0
-      if (car && level > 0.02) {
+      const level = lit?.level ?? 0
+      if (lit && level > 0.02) {
         const headFake = Math.round(T.HERO_HEADLIGHTS_MODE) === 2 && T.HEADLIGHT > 0.001
         const tailFake = Math.round(T.HERO_TAILLIGHTS_MODE) === 2 && T.TAILLIGHT > 0.001
         if (headFake || tailFake) {
@@ -4904,7 +7146,7 @@ function frame() {
           // the headlight cone is the beam's own, widened like the retro cone; the tail keeps its
           // own wide angle so TAILLIGHT_ANGLE still means what it says in fake mode
           const headAngle = Math.min(1.45, T.HEADLIGHT_ANGLE * T.RETRO_SPREAD)
-          for (const l of car.floodLamps()) {
+          for (const l of lit.floodLamps()) {
             if (l.tail) {
               if (tailFake) flood.add(l.pos, l.dir, tail, tail * 0.06, tail * 0.03, T.TAILLIGHT_RANGE, T.TAILLIGHT_ANGLE)
             } else if (headFake) {
@@ -4915,12 +7157,12 @@ function frame() {
       }
       if (Math.round(T.TRAFFIC_LIGHTS_MODE) === 2) traffic?.feedFlood(flood, camera.position, Math.max(0, Math.round(T.TRAFFIC_LIGHTS)))
     }
-    flood.end()
+    lightGrid.end(camera.position)
     fpMark('world')
     // wet tarmac mirrors the lamps that are on: a vertical streak from each one down to the camera
     const wetMarks: WetMark[] = []
     if ((site?.weather.wetness ?? 0) > 0.02) {
-      for (const s of drive.car?.streaks() ?? []) {
+      for (const s of lit?.streaks() ?? []) {
         const gain = s.tail ? T.TAILLIGHT / 0.025 : T.HEADLIGHT / 2.7
         if (gain < 0.02) continue
         const p = s.pos
@@ -4933,63 +7175,113 @@ function frame() {
       }
       traffic?.fillWet(wetMarks, 8, camera.position)
     }
-    setWetStreak(site?.weather.wetness ?? 0, wetMarks, camera, renderer)
+    setWetStreak(site?.weather.wetness ?? 0, wetMarks, camera)
     // the inset map follows the car when driving, the camera when flying; site frame is x east, y north = -z
     syncMap()
-    if (drive.on && drive.car) minimap?.draw({ x: drive.car.pos.x, y: -drive.car.pos.z, yaw: Math.atan2(-drive.car.forward.z, drive.car.forward.x) })
-    else minimap?.draw({ x: camera.position.x, y: -camera.position.z, yaw: Math.atan2(-fwd.z, fwd.x) })
+    if (minimap) {
+      if (minimap.options.lean !== T.MAP_LEAN || minimap.options.zoom !== T.MAP_ZOOM || minimap.options.sea !== T.WATER_LEVEL_M) mapOptions()
+      if (drive.on && drive.car) minimap.update({ x: drive.car.pos.x, y: -drive.car.pos.z, yaw: Math.atan2(-drive.car.forward.z, drive.car.forward.x), speed: Math.abs(drive.car.speed), up: 0, road: true }, dt)
+      else if (me?.held) minimap.update({ x: me.pos.x, y: -me.pos.z, yaw: Math.PI / 2 - me.from().yaw, speed: Math.hypot(me.vel.x, me.vel.z), up: me.state.grounded ? 0 : Math.max(0, me.readout().altitude), road: me.row?.scheme === 'ground' || me.row?.scheme === 'foot' }, dt)
+      else minimap.update({ x: camera.position.x, y: -camera.position.z, yaw: Math.atan2(-fwd.z, fwd.x), speed: 0, up: Math.max(0, camera.position.y - (site?.groundAt(camera.position.x, camera.position.z, camera.position.y) ?? 0)), road: false }, dt)
+    }
   }
   fpMark('map')
   tickShading()
+  tickPavement()
   followShadow()
   skyDome.tick(performance.now() / 1000)
+  clouds.settings.steps = T.CLOUD_STEPS
+  clouds.settings.lightSteps = T.CLOUD_LIGHT_STEPS
+  clouds.settings.scale = T.CLOUD_SCALE
+  clouds.tick(performance.now() / 1000)
+  // the sky's light has clouds in it from the first frame there is a picture of them
+  if (clouds.around !== skyHasClouds) { skyHasClouds = clouds.around; envDue = true }
+  if (cloudVeil) cloudVeil.enabled = clouds.aloft(camera)
+  flights.frame({
+    choice: STYLE[style].sky ? 0 : T.FLIGHTS, amount: T.FLIGHTS_AMOUNT, contrails: T.FLIGHTS_CONTRAILS, camera, width: sceneSize.width, height: sceneSize.height, night: skyNight, air: weather.air,
+    // live traffic is of this moment, so it follows the choice real weather has: now, or the world's own date and time
+    ms: FLIGHTS[Math.round(T.FLIGHTS)] === 'live' && T.WEATHER_WHEN < 0.5 ? Date.now() : worldClock.ms, dt: Math.min(real, 1), clock: performance.now() / 1000,
+    ground: clouds.ground, groundAt: (x, z) => site?.groundAt(x, z) ?? null, relief: { by: relief().k, from: relief().z0 }, clouds: clouds.on ? clouds : null, veil: !!cloudVeil?.enabled,
+  })
+  fpMark('shading')
   // the finish screen is up and its backdrop copied: the world is not drawn at all, nor its probes
   const finishing = finishView.open && !finishView.capturePending
   // the car's own reflection probe: one cube render at the car, at most once a frame, and none
   // unless CAR_PROBES > 0. The car is hidden from its own capture.
-  if (!finishing) tickCarProbe(renderer, scene, drive.on && drive.car ? drive.car.pos : camera.position, drive.car?.mesh ?? null)
+  if (!finishing && site) tickCarProbe(renderer, scene, playerPos(), playerShape(), probeSet, site.group, site.groundAt, mirrorsStreet() ? T.CAR_PROBE_REFRESH : Math.max(1, T.CAR_PROBE_REFRESH))
+  fpMark('carProbe')
   // per-body reflection probes, at most one capture a frame and none unless WATER_PROBES > 0
   if (!finishing) tickWaterProbes(renderer, scene, camera)
+  fpMark('waterProbes')
   // where the car is, for whoever is not in it (fly, walk, or a craft). The camera is settled by
   // now, so the on-screen/off-screen test is against the frame about to be drawn.
-  beacon.update(camera, !drive.on && drive.car ? drive.car.pos : null, dt)
-  if (T.RENDER_SCALE !== renderScaleApplied) resize()
+  people.draw(paused ? 0 : dt, camera, me)
+  // in a vehicle the sight is there while something is being aimed
+  powers.draw(paused ? 0 : dt, camera, !!me?.held && me.firstPerson, drive.on || (me?.held && me.row?.scheme !== 'foot') ? armOut.k > 0.6 || performance.now() < armNow.sight : null)
+  if (gameHud.visible) { const fight = people.danger; gameHud.setHealth(people.health, fight); gameHud.setPowers(powers.hud(), fight) }
+  beacon.update(camera, !drive.on && drive.car && !(me?.held && me.pos.distanceTo(drive.car.pos) < 18) ? drive.car.pos : null, dt)
+  // `auto` holds the frame rate: resolution first, and a lower level when that has run out
+  if (site && isAuto()) {
+    pixels.frame(real * 1000)
+    const want = DETAILS[pixels.maxDrop - pixels.drop]
+    if (want !== autoDetail) {
+      autoDetail = want
+      applyDetail(tuneUI, autoDetail, false, true)
+    }
+  } else if (pixels.scale !== 1 || pixels.drop) pixels.reset()
+  // the screen's own density too: a display that slept or changed need not send a `resize`
+  if (T.RENDER_SCALE * pixels.scale !== renderScaleApplied || devicePixelRatio !== dprApplied) resize()
   // THE LOOK: tone mapping and exposure are the renderer's (the composer's OutputPass applies the
   // same ones), read every frame so the F6 knobs are live; bloom and the puddle reflections are
   // passes, so a toggle rebuilds the chain and their knobs are read every frame
   {
-    const tm = T.TONEMAP >= 3 ? THREE.NeutralToneMapping : T.TONEMAP >= 2 ? THREE.AgXToneMapping : T.TONEMAP >= 1 ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping
+    const tm = T.TONEMAP >= 4 ? THREE.CustomToneMapping : T.TONEMAP >= 3 ? THREE.NeutralToneMapping : T.TONEMAP >= 2 ? THREE.AgXToneMapping : T.TONEMAP >= 1 ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping
     if (tm !== toneMappingApplied) {
       renderer.toneMapping = tm
       toneMappingApplied = tm
     }
-    renderer.toneMappingExposure = T.EXPOSURE
+    renderer.toneMappingExposure = T.EXPOSURE * sunStop()
+    // by night the dark is the picture: it is not pressed further down, nor brought up to meet the lamps
+    setPunch(1 + (T.CONTRAST - 1) * (1 - 0.7 * skyNight), T.SATURATION, T.SKY_BLUE)
+    toneOut?.amount.set(T.LOCAL_LIGHT * (1 - skyNight), T.LOCAL_DETAIL, 0, 0)
   }
-  if (site && ((T.SSR > 0) !== (ssrPass !== null) || (T.BLOOM > 0) !== (bloomPass !== null))) buildPostAA(postAAFor(site.manifest.slug))
+  if (site && (mirrorsStreet() !== (ssrPass !== null) || (T.BLOOM > 0) !== (bloomPass !== null) || (T.GI_SLICES > 0) !== (giPass !== null))) buildPostAA(postAAFor(site.manifest.slug))
+  if (giPass) {
+    giMover(drive.on || me?.held ? playerPos() : null, drive.on ? 9 : me?.row?.scheme === 'foot' ? 3 : 8)
+    giPass.settings.slices = T.GI_SLICES
+    giPass.settings.steps = T.GI_STEPS
+    giPass.settings.radius = T.GI_RADIUS
+    giPass.settings.bounce = T.GI_BOUNCE
+  }
   if (bloomPass) {
     bloomPass.strength = T.BLOOM
     bloomPass.radius = T.BLOOM_RADIUS
     bloomPass.threshold = T.BLOOM_THRESHOLD
   }
+  streamMirror.camera = ssrPass && !renderer.capabilities.logarithmicDepthBuffer ? camera : null
   if (ssrPass) {
     ssrPass.settings.scale = T.SSR_SCALE
     ssrPass.settings.steps = T.SSR_STEPS
     ssrPass.settings.maxDistance = T.SSR_DIST
     ssrPass.settings.thickness = T.SSR_THICK
     ssrPass.settings.intensity = T.SSR_GAIN
+    ssrPass.settings.probeReach = T.SSR_PROBE_REACH
+    glassUniforms.uGlassF0.value = T.GLASS_MIRROR
   }
   // program models that asked to fade near the camera (the money flying at the car)
   fadeProgramModels()
   // the player's car at its detail (LOD_HERO_RATIO): applied when the knob or the car changes
-  if (drive.car && (heroDetail.mesh !== drive.car.mesh || heroDetail.ratio !== T.LOD_HERO_RATIO)) {
+  if (drive.car && !isStreetCar(playerModel?.object ?? drive.car.mesh) && (heroDetail.mesh !== drive.car.mesh || heroDetail.ratio !== T.LOD_HERO_RATIO)) {
     heroDetail.mesh = drive.car.mesh
     heroDetail.ratio = T.LOD_HERO_RATIO
     setDetail(drive.car.mesh, T.LOD_HERO_RATIO)
   }
-  fpMark('shading')
+  fpMark('look')
   // mirrored scene render for the water, before the frame itself; a no-op when WATER_REFLECT is 0
   if (finishing) {
     finishView.render(renderer, real)
+  } else if (minimap?.open) {
+    // the map covers the screen and the world stands still under it: it keeps its last picture
   } else if (perfHud.open) {
     // Time each pass as it is submitted. `poll` first collects whatever the GPU finished since last
     // frame. The profiler skips a pass whose previous query has not landed, so it never stalls here.
@@ -5010,6 +7302,7 @@ function frame() {
   // THE LAST FRAME OF THE WORLD, copied in the same task it was drawn in (the canvas is not kept
   // after it is presented), then the finish screen over it from this frame on
   if (finishView.open && finishView.capturePending && !finishCompiling) {
+    gpu?.present() // WebGPU: the frame is on the canvas once its commands are handed in
     finishView.capture(renderer.domElement)
     finishView.render(renderer, 0)
   }
@@ -5028,7 +7321,7 @@ function frame() {
   const cpuMs = performance.now() - cpu0
   // what the builders spent this frame: the grass, the tree pump, the off-frame slices
   const np = site?.nearPerf
-  governFrame(cpuMs + framePerf.offFrame, framePerf.offFrame + (np ? np.grass + np.treesPump : 0))
+  governFrame(cpuMs + framePerf.offFrame, framePerf.offFrame + (np ? np.treesPump : 0), real * 1000)
   if (perfHud.open) {
     const info = renderer.info
     perfMeter.frame(real * 1000, cpuMs, {
@@ -5048,7 +7341,7 @@ function frame() {
 // shader or a missing layer several files down
 loadIndex().then(frame).catch((e) => {
   console.error('piedmont: load failed', e)
-  status(`failed: ${e.message}`)
+  status(`Could not start: ${e.message}`)
 })
 
 // --- dev operator shell ---------------------------------------------------------------------
@@ -5077,6 +7370,10 @@ registerBridgeContext({
   /** the level's traffic layer, or null: `count`, `problems`, `zones`, `entities`, `tick(dt, eye)` */
   get traffic() {
     return traffic
+  },
+  /** the parked cars somebody has hit */
+  get loose() {
+    return loose
   },
   /** the level's program run, or null: `goalText`, `score`, `outcome`, `error`, `messages` */
   get game() {
@@ -5113,6 +7410,7 @@ registerBridgeContext({
         const out = orig.call(this, s, cam)
         if (s === scene && cam === camera && !this.getRenderTarget()) {
           renderer.render = orig
+          gpu?.present()
           resolve(renderer.domElement.toDataURL('image/jpeg', quality))
         }
         return out
@@ -5129,6 +7427,8 @@ registerBridgeContext({
   applyFixtures: (doc: FixtureDoc) => applyFixtureDoc(doc),
   /** run a program by path, the way a level does — for a probe, and for trying one without a level */
   startProgram: (path: string) => startProgram(path),
+  /** run a program from its JavaScript, with no service to build it: for a preview */
+  runProgram: (js: string) => runProgram(js),
   /**
    * The world's races: the session, its courses and its markers.
    *
@@ -5205,6 +7505,8 @@ registerBridgeContext({
    */
   assist: (dt = 1 / 60) => holdToTrack(drive.car, dt),
 
+  /** the lamps in the grid (visuals/lightgrid.ts) */
+  lightGrid,
   get perfMeter() {
     return perfMeter
   },
@@ -5266,6 +7568,7 @@ registerBridgeContext({
           geometries: renderer.info.memory.geometries,
           textures: renderer.info.memory.textures,
           drive: drive.on,
+          mode: currentMode(),
         })
       }
       requestAnimationFrame(tick)

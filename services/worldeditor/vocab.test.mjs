@@ -26,15 +26,34 @@ function keys(file, name) {
 }
 
 test('weather, season, transport, hideable, hud parts and point kinds match the app', () => {
-  assert.deepEqual(V.WEATHERS, list('visuals/weather.ts', 'WEATHERS'))
+  assert.deepEqual(V.WEATHERS, list('weather/system.ts', 'WEATHERS'))
+  assert.deepEqual(V.FLIGHTS, list('flights/system.ts', 'FLIGHTS'))
   assert.deepEqual(V.SEASONS, list('visuals/season.ts', 'SEASONS'))
-  assert.deepEqual(V.TRANSPORT, list('game/session/program.ts', 'TRANSPORT'))
+  assert.deepEqual(V.UPKEEP_EFFECTS, list('world/upkeep.ts', 'EFFECTS'))
+  assert.deepEqual(V.UPKEEPS, [...read('world/upkeep.ts').matchAll(/^  \{ id: '([a-z-]+)', label/gm)].map((m) => m[1]))
+  for (const k of ['BRIDGE_TYPES', 'BRIDGE_RAILS', 'BRIDGE_PIERS', 'BRIDGE_COLOURS']) assert.deepEqual(V[k], list('world/bridges/bridgetype.ts', k), k)
   assert.deepEqual(V.POINT_KINDS, list('game/world/points.ts', 'POINT_KINDS'))
   assert.deepEqual(V.POINT_MODES, list('game/world/points.ts', 'POINT_MODES'))
+  assert.deepEqual(V.NPC_KINDS, list('game/npc/npcspecs.ts', 'NPC_KINDS'))
+  assert.deepEqual(V.NPC_DOES, keys('game/npc/npcspecs.ts', 'DOES'))
+  assert.deepEqual(V.NPC_TEMPERS, keys('game/npc/npcspecs.ts', 'TEMPERS'))
+  assert.deepEqual(V.SPELL_DOES, keys('game/powers/spells.ts', 'SPELL_DOES'))
+  assert.deepEqual(V.PICKUP_GIVES, keys('game/powers/pickups.ts', 'PICKUP_GIVES'))
+  assert.deepEqual(V.SPELLS, [...read('game/powers/spells.ts').matchAll(/^  s\('([a-z-]+)'/gm)].map((m) => m[1]))
+  assert.deepEqual(V.WEAPONS, [...read('game/combat/weaponpresets.ts').matchAll(/^    id: '([a-z-]+)'/gm)].map((m) => m[1]))
   assert.deepEqual(V.HIDEABLE, keys('game/session/program.ts', 'HIDEABLE'))
   assert.deepEqual(V.HUD_PARTS, keys('game/session/gamepolicy.ts', 'HUD_PARTS'))
   assert.deepEqual(V.SETTING_TABS, keys('game/session/gamepolicy.ts', 'SETTING_TABS'))
   assert.deepEqual(V.SETTING_CONTROLS, keys('game/session/gamepolicy.ts', 'SETTING_CONTROLS'))
+})
+
+test('the ways of getting about come from the game’s own definitions', () => {
+  assert.equal(V.TRANSPORT[0], 'fly')
+  assert.equal(V.TRANSPORT[1], 'drive')
+  for (const id of ['atv', 'jetski', 'walk', 'horse', 'helicopter', 'ufo']) assert.ok(V.TRANSPORT.includes(id), id)
+  for (const id of ['drive', 'horse', 'kayak', 'taxi', 'city-bus']) assert.ok(V.VEHICLES.includes(id), id)
+  // nobody gets into a pair of legs, and what is only there to be extended is not a vehicle
+  for (const id of ['walk', 'fox', 'everyday-car']) assert.ok(!V.VEHICLES.includes(id), id)
 })
 
 test('the engine-sound list is read from the catalog beside the wasm', async () => {
@@ -46,7 +65,7 @@ test('the engine-sound list is read from the catalog beside the wasm', async () 
 test('the sound slots come from the bank the app ships, and the app plays every one of them', async () => {
   const slots = await V.soundSlots()
   assert.ok(slots.length >= 10, 'the bank manifest is present')
-  const app = list('game/audio/soundbank.ts', 'SOUND_SLOTS')
+  const app = [...read('game/audio/slots.ts').matchAll(/^  '([^']+)': \[/gm)].map((m) => m[1])
   assert.deepEqual(slots.map((s) => s.slot).sort(), [...app].sort())
   for (const s of slots) {
     assert.ok(s.desc && s.clips.length, `${s.slot} has a description and clips`)
@@ -63,4 +82,21 @@ test('the building classes match the app’s list and its built-in set', async (
   const v = await V.vocab()
   assert.deepEqual(v.buildings.classes.map((c) => c.id), V.BUILDING_CLASSES)
   assert.ok(v.buildings.classes.find((c) => c.id === 'skyscraper').min_height_m >= 30, 'the tower rule is a height')
+})
+
+test('what a document says of bridges is checked', () => {
+  const area = (adjust) => ({ areas: [{ id: 'a-1', adjust }] }), item = (o) => ({ items: [{ id: 'bt-1', kind: 'bridge_type', bridge: 'r1@20', ...o }, { id: 'st-1', kind: 'flatten', span_m: 1 }] })
+  assert.deepEqual(V.bridgesWrong('adjustments.json', area({ bridge: 'arch', bridge_rail: null, bridge_span_m: 0 })), [])
+  assert.deepEqual(V.bridgesWrong('structures.json', item({ type: 'truss', span_m: 60 })), [])
+  assert.match(V.bridgesWrong('adjustments.json', area({ bridge: 'rope' }))[0], /a-1: adjust\.bridge must be one of culvert/)
+  assert.equal(V.bridgesWrong('structures.json', item({ bridge: undefined, colour: 'pink', span_m: 1 })).length, 3)
+  assert.deepEqual(V.bridgesWrong('zones.json', item({ type: 'rope' })), [])
+})
+
+test('what a document says of streams is checked', () => {
+  const area = (adjust) => ({ areas: [{ id: 'a-1', adjust }] })
+  assert.deepEqual(V.streamsWrong('adjustments.json', area({ stream_bed: 'rocky', stream_width: 1.5 })), [])
+  assert.deepEqual(V.streamsWrong('adjustments.json', area({ stream_bed: null })), [])
+  assert.match(V.streamsWrong('adjustments.json', area({ stream_bed: 'lava' }))[0], /a-1: adjust\.stream_bed must be one of muddy/)
+  assert.equal(V.streamsWrong('adjustments.json', area({ stream_bed: 'x', stream_width: 0 })).length, 2)
 })

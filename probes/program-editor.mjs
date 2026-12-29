@@ -45,7 +45,7 @@ await page.evaluate(async (pid) => {
   await fetch(`/api/programs/${pid}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ source: 'export default 1\n' }) })
 }, id)
 await page.evaluate(() => {
-  const b = [...document.querySelectorAll('.seg')].find((x) => x.textContent?.trim() === 'Explore')
+  const b = [...document.querySelectorAll('.seg')].find((x) => x.textContent?.trim() === 'World')
   b?.click()
   const p = [...document.querySelectorAll('.seg')].find((x) => x.textContent?.trim() === 'Program')
   p?.click()

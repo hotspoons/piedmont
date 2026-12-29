@@ -9,13 +9,15 @@
 // Authored in the editor (the editor agent's), saved as structures.json beside the bake, applied
 // here BEFORE the spline is built so the strip, the paint, the car and the bridge all agree.
 import * as THREE from 'three'
+import { upkeep } from '../visuals/upkeep'
 import { DATA_BASE } from './site'
 import { fitModel, loadAssetModel, type CatalogEntry } from './placements'
 
 export interface StructureOverride {
   id: string
   name?: string
-  kind: 'flatten' | 'suppress' | 'bridge_over'
+  /** `bridge_type`: the kind of one bridge (world/bridges/); `level_order`: who is above whom, for the bake. Neither has metres along the spine */
+  kind: 'flatten' | 'suppress' | 'bridge_over' | 'bridge_type' | 'level_order'
   s_start: number
   s_end: number
   clearance_m?: number
@@ -78,7 +80,7 @@ export async function buildBridges(
 ): Promise<THREE.Group> {
   const g = new THREE.Group()
   g.name = 'authored-bridges'
-  const concrete = new THREE.MeshStandardMaterial({ color: 0xb9b6ae, roughness: 0.9 })
+  const concrete = upkeep(new THREE.MeshStandardMaterial({ color: 0xb9b6ae, roughness: 0.9 }), 'stone')
   for (const o of overrides) {
     if (o.kind !== 'bridge_over') continue
     const mid = (o.s_start + o.s_end) / 2

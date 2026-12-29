@@ -82,6 +82,8 @@ export interface TrailRun {
   surface?: string | null
   trailblazed?: string | null
   id?: string
+  /** its first and its last point lie on a road's bridge (`offBridge`) */
+  onto?: [boolean, boolean]
 }
 
 /**
@@ -170,6 +172,71 @@ export function sleeperPlacements(
 let drawnSlug = ''
 const drawnTrailIds = new Set<string>()
 
+/** the trails under `o` are to be taken away: they may be drawn again */
+export function forgetTrails(o: THREE.Object3D): void {
+  o.traverse((c) => { for (const id of (c.userData.trailIds as string[] | undefined) ?? []) drawnTrailIds.delete(id) })
+}
+
+/** the runs without what a bridge has built itself: a run may come out in pieces, each with a name of its own */
+export function offBridge<R extends { id?: string; coords: number[][]; onto?: [boolean, boolean] }>(runs: readonly R[], ofBridge: (x: number, y: number) => boolean): R[] {
+  return runs.flatMap((r) => {
+    const on = r.coords.map((p) => ofBridge(p[0], p[1]))
+    if (!on.includes(true)) return [r]
+    const out: R[] = []
+    let from = 0
+    for (let i = 0; i <= on.length; i++) {
+      // the point where the bridge begins is the end of the piece before it
+      if (i < on.length && !(on[i] && (i + 1 === on.length || on[i + 1]) && (i === 0 || on[i - 1]))) continue
+      if (i - from > 1) out.push({ ...r, ...(r.id ? { id: `${r.id}#${out.length}` } : {}), coords: r.coords.slice(from, i), onto: [on[from], on[i - 1]] })
+      from = i + 1
+    }
+    return out
+  })
+}
+
+/**
+ * A path where the ground drawn is far over the one it was measured on, behind a rise no path climbs, is in there: under a
+ * bridge, where the bank of the road beside it is wider than in life. It ends at that bank and comes out behind it, and
+ * does not go up to the road and down again. Gives the runs of points that are seen; `measured` is the height each was
+ * measured at, or null on a bridge of its own.
+ */
+export function outOfBanks<P extends { x: number; y: number; z: number }>(pts: readonly P[], measured: readonly (number | null)[]): P[][] {
+  const inside = pts.map((p, i) => measured[i] !== null && p.y - measured[i]! > 1.2)
+  if (!inside.includes(true)) return [[...pts]]
+  const steep = (i: number, k: number) => k >= 0 && k < pts.length && Math.abs(pts[i].y - pts[k].y) > 0.35 * Math.hypot(pts[i].x - pts[k].x, pts[i].z - pts[k].z)
+  const out: P[][] = [[]]
+  for (let i = 0; i < pts.length;) {
+    if (!inside[i]) { out[out.length - 1].push(pts[i++]); continue }
+    let j = i, wall = steep(i, i - 1)
+    while (j < pts.length && inside[j]) { wall ||= steep(j, j + 1); j++ }
+    if (wall) out.push([])
+    else for (let k = i; k < j; k++) out[out.length - 1].push(pts[k])
+    i = j
+  }
+  return out.filter((r) => r.length > 1)
+}
+
+/**
+ * A piece that `offBridge` cut ends on the bridge (`onto`), where the ground is the bed of the stream: it goes there at the
+ * height it has on the bank, and not down. `line` is `pts` as mapped, `raw` the points of the map in it.
+ */
+export function ontoBridge(pts: { y: number }[], line: readonly (readonly number[])[], raw: readonly (readonly number[])[], onto?: readonly [boolean, boolean]): void {
+  if (!onto || raw.length < 2) return
+  const at = (p: readonly number[]) => line.findIndex((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) < 0.01)
+  if (onto[0]) { const k = at(raw[1]); for (let i = 0; i < k; i++) pts[i].y = Math.max(pts[i].y, pts[k].y) }
+  if (onto[1]) { const k = at(raw[raw.length - 2]); if (k >= 0) for (let i = k + 1; i < pts.length; i++) pts[i].y = Math.max(pts[i].y, pts[k].y) }
+}
+
+/** the same line with a point at least every `m` metres */
+export function every(pts: readonly (readonly number[])[], m: number): number[][] {
+  const out: number[][] = [[...pts[0]]]
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / m))
+    for (let k = 1; k <= n; k++) out.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n, (a[2] ?? 0) + (((b[2] ?? 0) - (a[2] ?? 0)) * k) / n])
+  }
+  return out
+}
+
 /**
  * Sweep every baked trail and railway into a few meshes: one per paving (dirt/gravel/paved), one
  * ballast and one steel for the rails, and one InstancedMesh of sleepers. No kerb, no clip, no corner
@@ -177,8 +244,13 @@ const drawnTrailIds = new Set<string>()
  */
 export function buildTrailsAndRail(
   runs: TrailRun[],
-  groundAt: (x: number, z: number) => number | null,
+  /** the ground at a point; with the way the line runs there, for a path under a bridge is not on it */
+  groundAt: (x: number, z: number, dx?: number, dz?: number) => number | null,
   slug: string,
+  /** does this line pass over a bridge of its own? Its height is asked every few metres then */
+  overDeck?: (pts: readonly (readonly number[])[]) => boolean,
+  /** the height of such a bridge at a point of a line that runs there so, or null */
+  deckAt?: (x: number, z: number, dx: number, dz: number) => number | null,
 ): { group: THREE.Group; counts: { trails: number; rail: number; metres: number } } {
   const group = new THREE.Group()
   group.name = 'trails'
@@ -205,14 +277,17 @@ export function buildTrailsAndRail(
       const key = slug + '|' + id
       if (drawnTrailIds.has(key)) continue
       drawnTrailIds.add(key)
+      ;((group.userData.trailIds ??= []) as string[]).push(key)
     }
-    const raw = r.coords
-    if (!raw || raw.length < 2) continue
-    const pts = raw.map((p) => {
+    if (!r.coords || r.coords.length < 2) continue
+    const decked = overDeck?.(r.coords), raw = decked ? every(r.coords, 3) : r.coords
+    const pts = raw.map((p, i) => {
+      const a = raw[Math.max(0, i - 1)], b = raw[Math.min(raw.length - 1, i + 1)]
       const x = p[0]
       const z = -p[1]
-      return { x, z, y: groundAt(x, z) ?? p[2] }
+      return { x, z, y: groundAt(x, z, b[0] - a[0], a[1] - b[1]) ?? p[2] }
     })
+    ontoBridge(pts, raw, r.coords, r.onto)
     if (r.kind === 'rail') {
       const ballast = sweep(RAIL_BALLAST_HEX)
       counts.metres += ribbon(pts, RAIL_BALLAST_W, TRAIL_LIFT_M, 0, ballast.pos, ballast.idx)
@@ -228,7 +303,8 @@ export function buildTrailsAndRail(
       const paving = trailPaving({ surface: r.surface, trailblazed: r.trailblazed })
       const s = sweep(TRAIL_HEX[paving])
       const w = Math.max(0.6, Math.min(6, r.width_m || TRAIL_DEFAULT_W[r.kind] || 1.4))
-      counts.metres += ribbon(pts, w, TRAIL_LIFT_M, 0, s.pos, s.idx)
+      const measured = raw.map((p, i) => decked && deckAt?.(pts[i].x, pts[i].z, (raw[i + 1] ?? p)[0] - (raw[i - 1] ?? p)[0], (raw[i - 1] ?? p)[1] - (raw[i + 1] ?? p)[1]) != null ? null : p[2])
+      for (const q of outOfBanks(pts, measured)) counts.metres += ribbon(q, w, TRAIL_LIFT_M, 0, s.pos, s.idx)
       counts.trails++
     }
   }
@@ -241,7 +317,6 @@ export function buildTrailsAndRail(
     g.computeVertexNormals()
     const mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: hex, roughness: 0.95, metalness: 0, side: THREE.DoubleSide }))
     mesh.name = `trail:${hex.toString(16)}`
-    mesh.frustumCulled = false
     group.add(mesh)
   }
   // Sleepers are many identical boxes, so one InstancedMesh rather than a mesh each: a tie every
@@ -262,7 +337,6 @@ export function buildTrailsAndRail(
       inst.setMatrixAt(i, m)
     })
     inst.instanceMatrix.needsUpdate = true
-    inst.frustumCulled = false
     inst.name = 'rail:sleepers'
     group.add(inst)
   }

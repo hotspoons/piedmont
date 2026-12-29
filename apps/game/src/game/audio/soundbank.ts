@@ -8,8 +8,8 @@
 //
 // So there are three layers, and this file is the join between them:
 //
-//   1. THE BANK — `public/sounds/bank.json`, written by pipelines/sounds/build.py from CC0 sources
-//      (CREDITS.md beside it). It is a map of SLOT → clips. A slot is named for what the game
+//   1. THE BANK — `public/sounds/bank.json`, written by pipelines/sounds: bank.py from a sound-effect
+//      model's takes, build.py from CC0 recordings (CREDITS.md beside it). It is a map of SLOT → clips. A slot is named for what the game
 //      wants to say (`gun.hit` is "a round landed on a car"), never for where the file came from.
 //   2. OVERRIDES — a vehicle, an actor or a world may replace any slot with its own clips. They
 //      are a `SoundOverrides` record on the document: slot → entries. An entry is a bank clip
@@ -19,36 +19,25 @@
 //   3. PLAYBACK — `sfx.ts`, which owns the AudioContext, decodes clips and places them. It asks
 //      this file what to play and nothing else.
 //
-// Everything here is pure so the picking, the scoping and the squeal crossfade can be tested
+// Everything here is pure so the picking and the scoping can be tested
 // without an AudioContext, and so the editor and the MCP vocabulary can list the slots.
 
-/** The slots the game plays. The bank must have every one; an override may name any. */
-export const SOUND_SLOTS = [
-  'tire.squeal.loop', 'tire.skid',
-  'crash.light', 'crash.medium', 'crash.heavy', 'crash.glass', 'crash.soft',
-  'explosion', 'explosion.far', 'missile.launch',
-  'gun.fire', 'gun.fire.shotgun', 'gun.fire.rifle', 'gun.hit', 'gun.hit.glass', 'gun.hit.ground',
-] as const
-export type SoundSlot = (typeof SOUND_SLOTS)[number]
+import { SLOTS } from './slots'
+
+export type SoundSlot = keyof typeof SLOTS
+/** whose volume a slot is under */
+export type SoundFamily = 'world' | 'weather' | 'vehicles' | 'weapons'
+export const SOUND_FAMILIES: readonly SoundFamily[] = ['world', 'weather', 'vehicles', 'weapons']
+
+/** The slots the game plays, out of pipelines/sounds/slots.json. The bank must have every one; an override may name any. */
+export const SOUND_SLOTS = Object.keys(SLOTS) as SoundSlot[]
 
 /** What each slot is for — the words the editor and the code editor show beside it. */
-export const SLOT_HELP: Record<SoundSlot, string> = {
-  'tire.squeal.loop': 'light → heavy squeal loops, crossfaded by how hard the tyres are asked (one entry per level, in order)',
-  'tire.skid': 'a skid that starts and stops: a lock-up, a handbrake turn',
-  'crash.light': 'a tap: a kerb, a bollard, the side of a parked car',
-  'crash.medium': 'a proper hit',
-  'crash.heavy': 'a wreck: head-on, a roll, a wall at speed',
-  'crash.glass': 'glazing going, laid over a heavy crash',
-  'crash.soft': 'hitting something that is not metal: a pedestrian, a bush',
-  'explosion': 'a missile landing, a car going up',
-  'explosion.far': 'the same, heard from a distance',
-  'missile.launch': 'a missile leaving the rail',
-  'gun.fire': 'one round from the machine gun',
-  'gun.fire.shotgun': 'one shotgun blast',
-  'gun.fire.rifle': 'rifle and pistol rounds — an override for a car whose gun is not a shotgun',
-  'gun.hit': 'a round landing on a car or a structure',
-  'gun.hit.glass': 'a round through a window',
-  'gun.hit.ground': 'a round into the road or the verge',
+export const SLOT_HELP = Object.fromEntries(SOUND_SLOTS.map((k) => [k, SLOTS[k][1]])) as Record<SoundSlot, string>
+
+/** the family of a slot; a slot nobody knows is the world's */
+export function familyOf(slot: string): SoundFamily {
+  return (SLOTS as Record<string, readonly [SoundFamily, string]>)[slot]?.[0] ?? 'world'
 }
 
 export interface BankClip {
@@ -58,12 +47,16 @@ export interface BankClip {
   s: number
   /** RMS of the normalised cut, for the editor's level bars */
   rms?: number
+  /** and its loudness, of a clip the pipeline measured; a recorded one has none */
+  lufs?: number
+  /** in an `ordered` slot: which level this is a take of. Several takes of one level are variations of it */
+  level?: number
 }
 
 export interface BankSlot {
   desc: string
   loop?: boolean
-  /** the clips are levels, not variations: play them in order, never pick one at random */
+  /** the clips are levels, lightest first, that a loop is mixed from; takes of the same `level` are variations */
   ordered?: boolean
   /** round-robin, not random: a burst is a rhythm (Rich: "cycle through the 3 shotgun samples") */
   cycle?: boolean
@@ -86,9 +79,12 @@ export type SoundOverrides = Partial<Record<SoundSlot, string[]>>
 
 /** One thing to play, resolved: where it is, how long, whether it loops. */
 export interface ResolvedClip {
+  /** its loudness, of a clip that was set by measuring (pipelines/sounds/bank.py) */
+  lufs?: number
   url: string
   s: number
   loop: boolean
+  level?: number
 }
 
 export interface ResolveOpts {
@@ -164,13 +160,14 @@ export class SoundBank {
    */
   resolve(slot: string, scopes: (SoundOverrides | null | undefined)[] = [], depth = 0): ResolvedClip[] {
     const loop = !!this.manifest.slots[slot]?.loop
-    for (const sc of scopes) {
-      const entries = sc?.[slot as SoundSlot]
-      if (entries) return entries.flatMap((e) => this.entry(e, loop, scopes, depth))
+    for (let i = 0; i < scopes.length; i++) {
+      const entries = scopes[i]?.[slot as SoundSlot]
+      // a slot that names itself means the next one out: a truck's own horn is the world's, or the bank's
+      if (entries) return entries.flatMap((e) => this.entry(e, loop, e === `slot:${slot}` ? scopes.slice(i + 1) : scopes, depth))
     }
     const b = this.manifest.slots[slot]
     const own = b?.first ? (b.clips ?? []).slice(0, b.first) : (b?.clips ?? [])
-    return own.map((c) => ({ url: this.clipUrl(c.file), s: c.s, loop }))
+    return own.map((c) => ({ url: this.clipUrl(c.file), s: c.s, loop, ...(c.lufs === undefined ? {} : { lufs: c.lufs }), ...(c.level === undefined ? {} : { level: c.level }) }))
   }
 
   /** one clip for a one-shot slot, not the one that played last */
@@ -189,6 +186,18 @@ export class SoundBank {
     if (c.url === prev) c = clips[(clips.indexOf(c) + 1 + Math.floor(Math.random() * (clips.length - 1))) % clips.length]
     this.last.set(slot, c.url)
     return c
+  }
+
+  /**
+   * What a loop plays now: one take of every level of an `ordered` slot, lightest first, or one clip of any other.
+   * Another call gives other takes. In a document's own list every entry is a level, in the order it is written.
+   */
+  loopClips(slot: string, scopes: (SoundOverrides | null | undefined)[] = [], rnd: () => number = Math.random): ResolvedClip[] {
+    if (!this.manifest.slots[slot]?.ordered) { const c = this.pick(slot, scopes); return c ? [c] : [] }
+    const levels = new Map<number, ResolvedClip[]>()
+    let n = 1000
+    for (const c of this.resolve(slot, scopes)) { const k = c.level ?? n++, at = levels.get(k); if (at) at.push(c); else levels.set(k, [c]) }
+    return [...levels].sort((a, b) => a[0] - b[0]).map(([, c]) => c[Math.min(c.length - 1, Math.floor(rnd() * c.length))])
   }
 
   /** forget what played last — a test wants determinism, a scene change wants a fresh start */
@@ -215,38 +224,8 @@ export class SoundBank {
     // a bank clip, with or without its extension; the manifest supplies its length
     const bare = e.replace(/\.(ogg|mp3)$/, '')
     const known = Object.values(this.manifest.slots).flatMap((s) => s.clips).find((c) => c.file.replace(/\.ogg$/, '') === bare)
-    return [{ url: this.clipUrl(bare + '.ogg'), s: known?.s ?? 0, loop }]
+    return [{ url: this.clipUrl(bare + '.ogg'), s: known?.s ?? 0, loop, ...(known?.lufs === undefined ? {} : { lufs: known.lufs }) }]
   }
-}
-
-/**
- * THE SQUEAL. One number in — how hard the tyres are being asked, 0 (gripping) to 1 (gone) — and
- * a gain per level out, plus a playback rate. Light carries the bottom of the range, heavy the top,
- * medium the middle, each fading into the next, and the whole thing opens from silence over the
- * first quarter so a car cornering briskly on a dry road is not already squealing.
- *
- * With fewer levels than three the clips cover the range evenly; with one, it is just a gain.
- */
-export function squealMix(level: number, levels: number): { gains: number[]; rate: number } {
-  const t = Math.min(1, Math.max(0, Number.isFinite(level) ? level : 0))
-  const open = t <= 0 ? 0 : smooth(Math.min(1, t / 0.25))
-  const n = Math.max(0, levels)
-  const gains: number[] = []
-  if (n === 1) gains.push(open)
-  else if (n > 1) {
-    // level i peaks at i/(n-1) and is gone one slot either side: a triangle crossfade that sums to 1
-    for (let i = 0; i < n; i++) {
-      const centre = i / (n - 1)
-      const d = Math.abs(t - centre) * (n - 1)
-      gains.push(open * Math.max(0, 1 - d))
-    }
-  }
-  // a narrow rate range: a real squeal is a tone, and a tone bent a fifth is a cartoon (Rich: "sound like a mouse")
-  return { gains, rate: 0.97 + 0.08 * t }
-}
-
-function smooth(x: number): number {
-  return x * x * (3 - 2 * x)
 }
 
 /** A crash, graded off the physics impulse (N·s) into a slot, with the gain it deserves. */

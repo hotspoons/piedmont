@@ -104,13 +104,11 @@ export class McpBridge {
   /**
    * Mount on the existing HTTP server.
    *
-   * `auth` is the same McpAuth the MCP endpoint uses: a page that may register tools can make the
-   * service execute code on its behalf, so it is exactly as privileged as an MCP client and is
-   * gated the same way. A browser cannot set an Authorization header on a WebSocket, so the token
-   * rides in the query here — which is the case the query fallback in mcpauth exists for, and the
-   * reason the editor's own page fetches it from `/api/agent/mcp/config` first.
+   * WHO MAY DIAL IN IS ASKED BEFORE THIS (server.mjs, the row 'window' in mcproutes.mjs): a page that
+   * may register tools can make the service execute code on its behalf, so it is exactly as
+   * privileged as an MCP client.
    */
-  attach(server, { path: route = '/api/agent/bridge', auth = null } = {}) {
+  attach(server, { path: route = '/api/agent/bridge' } = {}) {
     const wss = new WebSocketServer({ noServer: true })
 
     server.on('upgrade', (req, socket, head) => {
@@ -121,16 +119,6 @@ export class McpBridge {
         return socket.destroy()
       }
       if (url.pathname !== route) return // another upgrade handler may want it
-
-      if (auth?.required) {
-        const verdict = auth.check(req, url)
-        if (!verdict.ok) {
-          // A 401 on the upgrade, not a silent destroy: a page that is refused must be able to say
-          // why in its own status line rather than showing "disconnected" forever.
-          socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n')
-          return socket.destroy()
-        }
-      }
 
       wss.handleUpgrade(req, socket, head, (ws) => this.#register(ws, url))
     })
@@ -206,6 +194,11 @@ export class McpBridge {
       if (this.owner === page) this.#setOwner([...this.pages][0] ?? null, 'the owner went away')
     })
     ws.on('error', () => {})
+  }
+
+  /** The token was replaced: a window attached with the old one has no more right to stay than an agent. */
+  dropAll() {
+    for (const page of [...this.pages]) page.ws.close(4401, 'the token was replaced')
   }
 
   /** Tell one page where it stands: whether it owns the connection, and who does if not. */

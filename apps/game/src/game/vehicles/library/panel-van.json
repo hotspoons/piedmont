@@ -1,0 +1,39 @@
+{
+  "vehicle": 1,
+  "id": "panel-van",
+  "name": "Panel van",
+  "note": "Tall, empty, and rolls like it. The stability factor is the whole character.",
+  "class": "truck",
+  "order": 410,
+  "suits": ["commercial-vehicle", "emergency"],
+  "tab": false,
+  "icon": "m-car",
+  "mass": 2350,
+  "size": { "length": 5.5, "width": 2.03, "height": 2.45 },
+  "paints": ["#e6e8e6", "#3c5a7a"],
+  "movement": {
+    "model": "car",
+    "wheelbase": 3.3,
+    "track": 1.74,
+    "cgHeight": 0.88,
+    "wheelRadius": 0.36,
+    "drive": "rwd",
+    "rideHeight": 0.24,
+    "steer_deg": 38,
+    "engine": {
+      "power_kw": 125,
+      "torque_nm": 405,
+      "redline_rpm": 4600,
+      "idle_rpm": 700,
+      "gears": [4.23, 2.36, 1.48, 1, 0.8, 0.67],
+      "final_drive": 3.9,
+      "brake_torque_nm": 2800,
+      "brake_bias": 0.6
+    },
+    "handling": { "base": "street" }
+  },
+  "sounds": {
+    "gain": 0.8, "lowpass_hz": 9000, "cabin_mix": 0.35,
+    "recipe": {"name": "V6, 3.6 l", "layout": "v", "cylinders": 6, "bank_deg": 60, "bore_mm": 96, "stroke_mm": 83, "compression": 10.2, "firing_order": [1, 2, 3, 4, 5, 6], "idle_rpm": 700, "redline_rpm": 6400, "muffler": "mild"}
+  }
+}

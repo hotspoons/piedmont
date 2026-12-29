@@ -6,7 +6,7 @@ goal is, what scores, when you win or lose.
 
 Programs live in the editor, not in your repository: the **Program** mode lists them, edits them
 with type checking and completion against the real API, and saves them to the install's volume.
-A level runs a program when its `program` field names it (see [Stage: levels](editor.md#stage-levels)).
+A level runs a program when its `program` field names it (see [Levels](editor.md#levels)).
 
 ## The shape of a program
 
@@ -34,7 +34,8 @@ export default defineGame({
 ```
 
 `setup` runs once when the level starts (and again on **Restart**). `update(dt, api)`, if you
-provide it, runs every frame; `api.each(fn)` in `setup` does the same and usually reads better.
+provide it, runs every frame; `api.each(fn)` in `setup` does the same and usually reads better. A game's clock
+counts a tenth of a second a frame at most, so a hitch or a while in another tab costs the player nothing.
 Positions are metres in the world's own frame: `x` east, `y` north, `z` up.
 
 **New file** in the Program pane creates a program from a working starter. The repository also has
@@ -54,7 +55,7 @@ nothing gracefully when the answer is empty.
   then reports what it did, including whether it would show a finish screen.
 - **Save** (`⌘S` / `Ctrl+S`).
 - **In this world** lists everything the selected world holds that a program can name (traffic
-  zones, points, placements, stunts, races, the level's vehicles, sound slots, spawnable library
+  zones, points, people, placements, stunts, races, the level's vehicles, sound slots, spawnable library
   items), each with a snippet that type-checks as inserted.
 - Files can be organised in folders; a path like `lib/data.json` holds plain data.
 
@@ -72,12 +73,19 @@ nothing gracefully when the answer is empty.
 | placements | `api.placed(id)`, `api.placedWith(tag)`, `api.placements()` | Place → Place |
 | models | `api.models.spawn(asset, pose)`, `.move()`, `.show()`, `.remove()` | Assets → Catalog |
 | physics | `api.physics.explode()`, `.impulse()`, `.break()`, `.ray()`, `.profile()`, `.car()`, `.onImpact(fn)` | when physics is on |
-| weapons | `api.arm(entity, weapon)`, `api.fire(entity, dir)`, `api.hurt(entity, amount)` | Assets → Weapons |
-| conditions | `api.time('18:30')`, `api.weather(...)`, `api.preset(id)`, `api.hide(...)`, `api.transport(mode)` | |
+| people | `api.npcs.add(spec)`, `.find(id)`, `.list({...})`, `.tell(who, { does })`, `.say(who, text)`, `.on('out', fn)`: [People and fighting](people.md) | Place → People |
+| health and fighting | `api.health.get()`, `.hurt()`, `.heal()`, `.revive()`, `api.fight.rules({...})`, `api.me` | |
+| magic | `api.magic.teach(spell)`, `.cast(id, at)`, `.breath()`, `.tune({...})`, `.on('cast', fn)`: [Magic, weapons and pick-ups](magic.md) | |
+| weapons in the hand | `api.weapons.give(id, rounds)`, `.hold(id)`, `.fire(at)`, `.held()`, `.sidearm(id)` | Assets → Weapons |
+| pick-ups | `api.pickups.add(spec)`, `.move(id, to)`, `.place(id)`, `.on('taken', fn)` | Place → Pick-ups |
+| places by rule | `api.places.find('roof', { near, min, max })`, `.several()`, `.along()`, `.at(x, y)`, `.seed()` | the map |
+| ways of getting about | `api.modes.set(id, at)`, `.offer([...])`, `.keys(false)`, `.place(id, at)`, `.on('enter', fn)` | |
+| weapons on an actor | `api.arm(entity, weapon)`, `api.fire(entity, dir)`, `api.hurt(entity, amount)` | Assets → Weapons |
+| conditions | `api.time('18:30')` or by the sun, `api.time('sunset-45m')`, `api.weather(...)`, `api.upkeep('worn')` (how well the place is kept; a number from 0 to 1 or a table too), `api.preset(id)`, `api.hide(...)`, `api.transport(mode)` | |
 | sound | `api.audio.play(slot, { at, gain })`, `.loop(slot)`, `.override(slot, clips)`, `.slots()` | the sound bank |
 | score and winnings | `api.score.currency('$')`, `.add(amount, label)`, `.set()`, `.get()`, `.lines()` | |
 | the end | `api.win(text)`, `api.lose(text)`, `api.finish({...})`, `api.on('finish', fn)` | |
-| the interface | `api.ui.mode('game')`, `api.ui.developer(false)`, `api.ui.teleport(false)`, `api.ui.transport(false)`, `api.ui.settings.hide(...)`, `api.ui.hud.hide(...)` | |
+| the interface | `api.ui.mode('game')`, `api.ui.developer(false)`, `api.ui.teleport(false)`, `api.ui.transport(false)`, `api.ui.settings.hide(...)`, `api.ui.hud.hide(...)`, `api.ui.menu({...})`, `api.ui.on('up', fn)`: [below](#the-d-pad-and-a-menu-of-your-own) | |
 | everything else | `api.world`, `api.actors` | the game's entity system |
 
 The Program pane's completion and hover carry the full declarations, with a description of every
@@ -108,6 +116,9 @@ counts. The finish screen offers **Next stage** (when the level names one for th
 **Restart** and **Exit to menu**. `api.finish({ screen: false })`, or
 `defineGame({ finishScreen: false, ... })`, leaves the screen to you.
 
+`title`, `about` and `anywhere` are for the games that come with the engine: see
+[`apps/game/programs/README.md`](../../apps/game/programs/README.md).
+
 ## Taking things away from the player
 
 Everything is allowed by default, and every restriction ends when the program stops:
@@ -115,14 +126,49 @@ Everything is allowed by default, and every restriction ends when the program st
 ```ts
 api.ui.mode('game')                         // this run is in game view whatever the player chose
 api.ui.developer(false)                     // no developer view from the menu
-api.ui.teleport(false)                      // the map's double-click does nothing
+api.ui.teleport(false)                      // a long press on the map goes nowhere
 api.ui.transport(false)                     // no getting out of the car
 api.ui.settings.hide('display', 'controls.reset', 'game.tuning')
-api.ui.hud.hide('gear')                     // speed, gear, heading, road, elevation, objectives, waypoint
+api.ui.hud.hide('gear')                     // speed, gear, heading, road, elevation, objectives, waypoint, health
 ```
 
 Setting ids are a fixed list; a misspelt one is an error in the editor, not a control that quietly
 stays.
+
+## The D-pad and a menu of your own
+
+The D-pad is the game's. What a game leaves alone goes to the engine: ◀ and ▶ page its list of objectives if it has
+one, and else change vehicle, unless the game keeps the player in one (`api.ui.transport(false)`). ▼ opens the map.
+
+```ts
+api.ui.on('up', openShop, { key: 'KeyU' })     // D-pad up, or U on a keyboard
+
+function openShop() {
+  const rows = () => [
+    { id: 'medkit', label: 'Medkit', detail: '$20', off: api.score.get() < 20 },
+    { id: 'rounds', label: 'Pistol, 30 rounds', detail: '$35', off: api.score.get() < 35 },
+  ]
+  const shop = api.ui.menu({
+    title: 'Shop',
+    items: rows(),
+    stay: true,                                 // open until the player leaves
+    pick: (id) => {
+      if (id === 'medkit') { api.score.add(-20, 'Shop'); api.health.heal(50) }
+      if (id === 'rounds') { api.score.add(-35, 'Shop'); api.weapons.give('pistol', 30) }
+      shop.items(rows())
+    },
+    closed: () => api.say('Mind how you go.'),
+  })
+}
+```
+
+- While a menu is open the D-pad, A and B (the arrow keys, Enter, Backspace and Escape) are the menu's
+  and do nothing else. Everything else still drives, and the world goes on.
+- A menu opened from `pick` lies over the first, and B comes back to it. Without `stay` a choice closes it.
+- `api.ui.on` takes `up`, `down`, `left` or `right`, works while no menu is open, and returns what stops it. A
+  key the player has bound to something keeps what it does.
+- Left and right page the objective list, and down picks the next spell, in a game that binds nothing to them.
+- `skeleton.ts` has a small one to start from.
 
 ## Sounds in a program
 
@@ -136,7 +182,7 @@ api.audio.override('crash.heavy', null)                       // back to the ban
 `api.audio.slots()` lists every slot with what it is for. Loops stop and overrides are undone when
 the program stops.
 
-## Scenarios without code
+## Rules without code
 
-For simple rules, a level's **scenario** (Stage → *Something to do*) may be enough: when a condition
-on the run's facts holds, show a message or take an action. Use a program when you need more.
+A level's JSON can also carry a `scenario` (a goal, events and scoring). The service checks one, and
+**the game does not play it yet**, so a level's goal comes from a program.

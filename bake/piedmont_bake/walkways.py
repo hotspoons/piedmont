@@ -69,6 +69,7 @@ VERGE_M = 2.0             # kerb face to the near edge of the walk
 WALK_W = 1.5
 NEAR_EXISTING_M = 7.0     # an OSM sidewalk this close already covers this side
 LANE_W = 3.66
+LEG_M = 80.0              # a one-way this short that ends on a traffic circle is its leg
 
 
 def _lanes(tags: dict, highway: str) -> int:
@@ -158,9 +159,61 @@ def _with_evidence(blobs: list, roads: list[dict], existing: list[dict] | None) 
     return out
 
 
+def circle_walks(roads: list[dict]) -> tuple[set, list]:
+    """The walks round every traffic circle: ({road id that gets none of its own}, [centrelines]).
+
+    A circle and the short one-way legs that feed it are one piece of pavement with islands in it.
+    Offset one road at a time they came out with a walk on both sides of each: round the central
+    island, over the splitters, across the mouths, in pieces that met nothing. The walk is the
+    outline of the whole piece, one offset, broken where each street comes in; it ends exactly where
+    that street's own two walks begin.
+    """
+    from shapely.geometry import LineString, Point
+    from shapely.ops import linemerge, unary_union
+
+    lines = {r["id"]: LineString(r["line"]) for r in roads if len(r["line"]) > 1}
+    # one lane where nobody counted them, as network.roads has a ring and its short legs
+    lone = {r["id"] for r in roads if not (r.get("tags") or {}).get("lanes") and (r.get("circle") or (str(r.get("oneway")) in ("yes", "-1", "1") and r["id"] in lines and lines[r["id"]].length < LEG_M))}
+    half = {r["id"]: (1 if r["id"] in lone else _lanes(r.get("tags") or {}, r["highway"])) * LANE_W / 2 for r in roads}
+    ways = [r for r in roads if r["id"] in lines and r["highway"] in WALKABLE]
+    skip: set = set()
+    out: list = []
+
+    def meets(a, b, tol=2.5):
+        return any(b.distance(Point(p)) < tol for p in (a.coords[0], a.coords[-1]))
+
+    for c in ways:
+        if not c.get("circle"):
+            continue
+        ring = lines[c["id"]]
+        near = [r for r in ways if r is not c and not r.get("circle") and lines[r["id"]].distance(ring) < 80]
+        legs = [r for r in near if lines[r["id"]].length < LEG_M and meets(lines[r["id"]], ring) and str(r.get("oneway")) in ("yes", "-1", "1")]
+        own = {c["id"], *(r["id"] for r in legs)}
+        core = unary_union([ring, *(lines[r["id"]] for r in legs)])
+        mains = [r for r in near if r["id"] not in own and meets(lines[r["id"]], core)]
+        skip |= own
+        reach = VERGE_M + WALK_W / 2
+        # what is drawn: a one-lane circle is 1.4 lanes wide (scene.ts), a leg one
+        paved = unary_union([ring.buffer(max(half[c["id"]], 1.4 * LANE_W / 2)), *(lines[r["id"]].buffer(half[r["id"]]) for r in legs),
+                             *(lines[r["id"]].buffer(half[r["id"]]).intersection(core.buffer(40)) for r in mains)])
+        shapes = [g for g in getattr(paved, "geoms", [paved]) if g.intersects(ring)]
+        # out and back in: the notch between a leg and the ring is not a corner anybody pours a walk into
+        line = unary_union(shapes).buffer(reach + 4).buffer(-4)
+        for g in getattr(line, "geoms", [line]):
+            edge = LineString(g.exterior.coords)
+            taken = unary_union([lines[r["id"]].buffer(half[r["id"]] + reach + 0.6, cap_style="flat") for r in mains]) if mains else None
+            far = core.buffer(38)
+            left = edge.intersection(far)
+            if taken is not None:
+                left = left.difference(taken)
+            left = linemerge(left) if left.geom_type == "MultiLineString" else left
+            out += [(c, p) for p in getattr(left, "geoms", [left]) if p.geom_type == "LineString" and p.length > 4]
+    return skip, out
+
+
 def build(site_dir: Path, frame, roads: list[dict], existing: list[dict] | None) -> dict:
     """Sidewalk runs for every walkable street inside a zone, minus what OSM already maps."""
-    from shapely.geometry import LineString, MultiLineString, Point
+    from shapely.geometry import LineString, MultiLineString, Point, Polygon
     from shapely.ops import unary_union
     from shapely.strtree import STRtree
 
@@ -174,10 +227,13 @@ def build(site_dir: Path, frame, roads: list[dict], existing: list[dict] | None)
     tree = STRtree(have) if have else None
 
     runs = []
+    round_circles, arcs = circle_walks(roads)
+    # nor does any street's walk run on into a circle
+    discs = unary_union([Polygon(r["line"]).buffer(1.4 * LANE_W / 2 + 1.0) for r in roads if r.get("circle") and len(r["line"]) > 3])
     counts = {"zones": len(Z), "zone_area_km2": round(area.area / 1e6, 2), "roads_in_zone": 0,
               "roads_skipped_tagged_no": 0, "sides": 0, "sides_already_mapped": 0, "metres": 0.0}
     for r in roads:
-        if r["highway"] not in WALKABLE or len(r["line"]) < 2:
+        if r["highway"] not in WALKABLE or len(r["line"]) < 2 or r["id"] in round_circles:
             continue
         ln = LineString(r["line"])
         if not area.intersects(ln.interpolate(0.5, normalized=True)):
@@ -209,6 +265,7 @@ def build(site_dir: Path, frame, roads: list[dict], existing: list[dict] | None)
             except Exception:
                 continue
             parts = list(getattr(curve, "geoms", [curve]))
+            parts = [q for p in parts for q in getattr(p.difference(discs), "geoms", [p.difference(discs)])] if not discs.is_empty else parts
             for part in parts:
                 cs = list(part.coords)
                 if len(cs) < 2 or part.length < 12.0:
@@ -227,6 +284,17 @@ def build(site_dir: Path, frame, roads: list[dict], existing: list[dict] | None)
                 })
                 counts["sides"] += 1
                 counts["metres"] += part.length
+    for c, p in arcs:
+        mid = p.interpolate(0.5, normalized=True)
+        if not area.intersects(p) or str((c.get("tags") or {}).get("sidewalk") or "").lower() == "no":
+            continue
+        if tree is not None and any(have[i].distance(mid) <= NEAR_EXISTING_M for i in tree.query(mid.buffer(NEAR_EXISTING_M))):
+            counts["sides_already_mapped"] += 1
+            continue
+        runs.append({"kind": "sidewalk", "width_m": WALK_W, "marked": False, "source": "zone", "road": c["id"], "side": "round",
+                     "coords": [[round(x, 2), round(y, 2), 0.0] for x, y in p.simplify(0.05).coords]})
+        counts["sides"] += 1
+        counts["metres"] += p.length
     counts["metres"] = round(counts["metres"])
     return {"runs": runs, "zones": [list(z.exterior.coords) for z in Z], "counts": counts}
 

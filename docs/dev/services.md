@@ -21,6 +21,7 @@ neither the browser nor an agent ever reaches the asset service or a GPU directl
 | Module | Owns |
 |---|---|
 | `server.mjs` | the routes, the static app, the asset-service proxy, wiring |
+| `access.mjs`, `auth.mjs`, `users.mjs`, `identity.mjs`, `published.mjs`, `usercli.mjs` | who may do what ([below](#who-may-do-what)) |
 | `store.mjs` | the volume: the `/sites/**` contract, world definitions, runs, levels, the merged catalog; atomic writes with a unique temp name per write |
 | `worlds.mjs`, `geo.mjs` | a drawn boundary → a `sites.json` entry and what it will cost. Degrees only: the service never needs a site frame to interpret its own records |
 | `runs.mjs` | bakes, publishes, OSM imports and splat runs, as Jobs or subprocesses, each with a record and a log on the volume (`runs/<id>.json`, `.log`), polled by byte offset |
@@ -41,12 +42,65 @@ Design rules worth keeping:
   tab, and EventSource needs proxy buffering off and dies on a rollout.
 - **A finished run stays finished**: only a terminal write may follow a terminal one, keyed by run
   id, not by the record object (two copies of one record were the bug).
+- **`GET /api/flights?lat=&lon=`** (`flights.mjs`) hands on live aircraft positions from adsb.lol or adsb.fi, which let no
+  browser ask them. It asks once for everybody at a place, at least 30 seconds apart, and spreads the day's 500 questions.
+  The setting `flights.source` picks the source or turns it off.
 - **`/api/ready` reports and does not gate**; probes use `/api/health`. The service can serve bakes
   and save documents while Overpass is down.
 - **The save path is a whitelist** of authored documents (`SITE_DOCS` in `mcp.mjs`): a PUT over
   `manifest.json` would destroy a bake.
 - **An empty answer is not cached unless corroborated**: a regional upstream, an overloaded one or a
   deadline mid-rotation can all return "nothing here" with a 200.
+
+### Who may do what
+
+User guide: [Signing in](../guide/running.md#signing-in). The plan it is the first part of:
+[specs/PLAN-AUTH.md](specs/PLAN-AUTH.md).
+
+**One question, asked once, closed by default.** Every route, file path and socket has a row in `mcproutes.mjs`,
+and the row ends in a word. Before any handler runs, `server.mjs` finds the row (`ruleFor`), finds the caller
+(`Auth.caller`) and asks `decide()` in `access.mjs`. No row: 404. No word, or an unknown one: refused for
+everybody. A new route therefore stays shut until somebody writes down who it is for, and
+`auth-server.test.mjs` asks for every one of them as a stranger.
+
+| Word | Who |
+|---|---|
+| `anyone` | no sign-in: health, signing in itself, the app's own files. The test lists them |
+| `player` | anybody, but a stranger gets only what a published world is made of |
+| `user` | anybody signed in, and an agent with the MCP token |
+| `admin` | an administrator, and an agent |
+| `person` | an administrator in a browser, never an agent: users, credentials, tokens |
+| `self` | anybody signed in, in a browser: their own password |
+| `agent`, `window` | the MCP endpoint, and the bridge an editor page opens |
+
+- **A session** is 256 random bits in an `HttpOnly`, `SameSite=Lax` cookie (`Secure` and `__Host-` behind TLS).
+  The volume keeps its SHA-256 in `<data>/auth/sessions.json`, so a restart signs nobody out and a copy of the
+  file signs nobody in. Sockets and event streams are closed when their session ends.
+- **Users** are in `<data>/auth/users.json`, 0600, passwords with scrypt. The service and `usercli.mjs` both
+  write it, under a lock. A file that cannot be read refuses everybody. The folder is on the git feature's
+  list of what is never committed, and a pull that would bring one in is refused.
+- **Other sites:** anything that changes something, or opens a socket, and rests on a cookie must come from the
+  editor's own origin (`sameOrigin`).
+- **Strangers and published worlds:** `published.mjs` asks `deploy.plan` what a deploy of the worlds in
+  `public.worlds` would upload, and answers from that list and nothing else. There is no second list to keep.
+- **What people save is served inert:** files from the volume and the asset library go out with a sandboxing
+  Content-Security-Policy, so an HTML or SVG file somebody uploaded does not run as the editor.
+- **Calls the service makes to itself** for a tool carry a secret made at start-up and the caller's id; the
+  user is looked up again, so the tool may do what its caller may.
+- **The asset service** has a key and no users (`services/assetsvc/key.mjs`). `assetFetch` adds the key, only for
+  that service's address, and follows no redirect with it.
+
+**Where OIDC goes.** `identity.mjs` says what a provider is: `start()` gives an address to send the browser to,
+`finish()` turns what comes back into a subject, a name and claims, or throws. `auth.mjs` already does what every
+provider needs: the routes `/api/auth/:provider/start` and `/callback`, a state bound to the browser and good once,
+the PKCE verifier, the nonce, and where to return to. The role comes from the claims by
+`PIEDMONT_EDITOR_AUTH_ROLES`, and an identity with no role is refused. A user record is keyed by provider and
+subject, never by name. `auth.test.mjs` sends a false provider through all of it. To add OIDC: write the provider,
+return it from `providers(env)`, and its button appears on the sign-in page.
+
+**What this does not do.** Levels and programs are code that runs in the editor's own page, so a user can reach
+what an administrator who opens their program can. A bake runs with the whole volume mounted. Until worlds
+belong to people (the plan's phase 3), a user is somebody you trust.
 
 Tests: `services/worldeditor/*.test.mjs` (node:test), run by `npx vitest run`.
 `node services/worldeditor/probe.mjs [--prove]` checks the geometry, guards and rotation offline,
@@ -131,5 +185,5 @@ Charts in `deploy/helm/`, a cluster's values in `deploy/<cluster>/`, applied by
 [docs/deploy/kubernetes.md](../deploy/kubernetes.md) and [docs/deploy/docker.md](../deploy/docker.md).
 Every image pulls with policy `Always`, enforced by `scripts/check-pull-policy.mjs`.
 
-Planned next for the world editor: accounts, roles and per-user worlds
+Planned next for the world editor: OIDC, and worlds that belong to people
 ([specs/PLAN-AUTH.md](specs/PLAN-AUTH.md)).

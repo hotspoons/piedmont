@@ -14,7 +14,14 @@ physics, traffic, the bake and the services. Set-up, the dev servers and the tes
 | [rendering.md](rendering.md) | the renderer and reversed depth, the look pipeline (season, weather, style), materials, Detail and the tuning panel, shader traps |
 | [flora.md](flora.md) | canopy height, LANDFIRE and FIA species, ground cover; near trees, impostors, grass |
 | [roads.md](roads.md) | the road network from OSM, junction control and signals, lanes, furniture, sign conventions |
+| [roadgraph.md](roadgraph.md) | the file with every road of a map as one graph, for finding a way: its format, for the web game and the Rust engine |
+| [joining-maps.md](joining-maps.md) | notes: what it would take to run two maps that touch as one world |
 | [physics.md](physics.md) | Rapier in the shared engine, the five handling profiles, how the game binds it to a world |
+| [modes.md](modes.md) | the ways of getting about: the table, the motion models, adding one, getting in and out, the programs' API |
+| [vehicles.md](vehicles.md) | what a vehicle definition goes through: the format's one table, the registry, bodies, hooks |
+| [interiors.md](interiors.md) | doors that open, the rooms and stairs behind them, and how they are furnished |
+| [people.md](people.md) | people on foot, hand-to-hand fighting, `api.npcs`, `people.json` |
+| [powers.md](powers.md) | spells, weapons in the hand, pick-ups, places by rule: `api.magic`, `api.weapons`, `api.pickups`, `api.places` |
 | [traffic-and-game.md](traffic-and-game.md) | the ECS, traffic (IDM, zones, sets), levels, programs, races and stunts, game mode, the finish screen, audio |
 | [bake.md](bake.md) | the bake's stages and data sources, sharded bakes, outside the US, the traps in public data |
 | [services.md](services.md) | the world editor, the asset service, Overpass, recon, and the Cloudflare deploy internals |

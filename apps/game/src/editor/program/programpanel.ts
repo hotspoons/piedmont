@@ -20,11 +20,8 @@
 import { KIND_ABOUT, KIND_LABEL, KIND_ORDER, thingMatches, type WorldThing, type WorldThingKind } from '../../game/world/worldthings'
 import { icon } from '../../ui/icons'
 import { CodeEditor, forget, knowAbout, languageForPath, type Diagnostic } from './codeeditor'
-import { GameRun, type FinishResult, type GameDef, type ProgramHost, type Transport } from '../../game/session/program'
-import { formatAmount } from '../../game/session/finish'
-import { rewriteImports } from '../../game/session/programload'
-import { ActorWorld } from '../../game/actors/actorworld'
-import { bodyOf, group, readout } from '../../ui/controls'
+import { dryRun, type DryRun } from './dryrun'
+import { bodyOf, callout, emptyState, group, readout } from '../../ui/controls'
 import { FileTree } from './filetree'
 import { ask, button, confirm, el, toast } from '../../ui/shell'
 
@@ -219,12 +216,15 @@ export interface ProgramPanelOpts {
   reportHost: HTMLElement
   /** every file on the volume, and every folder — including the empty ones */
   list: () => Promise<{ programs: { id: string; bytes: number; modified: string | null }[]; dirs: string[] }>
-  load: (id: string) => Promise<string | null>
+  /** the text of a file; throws when it cannot be read */
+  load: (id: string) => Promise<string>
   save: (id: string, source: string) => Promise<void>
   remove: (id: string) => Promise<void>
   /** rename or move one — a file or a folder; the tree offers it only when a caller can do it */
   move?: (id: string, to: string) => Promise<void>
   makeDir?: (id: string) => Promise<void>
+  /** the levels that run this file, by name: moving or deleting it leaves them without a program */
+  usedBy?: (id: string) => Promise<string[]>
   removeDir?: (id: string) => Promise<void>
   /** redraw, after the list changed */
   refresh: () => void
@@ -266,105 +266,6 @@ const SHUT = 'apex-program-refs-shut.v1'
 const SHUT_BY_DEFAULT: WorldThingKind[] = ['sound', 'library']
 /** Rows drawn per group before "search to narrow" — a library of a thousand is a list nobody scrolls. */
 const ROWS_PER_GROUP = 200
-
-/** The finish screen in one line: "Mission complete · $1,340 (2 lines) · car", or "no screen". */
-function finishLine(r: FinishResult): string {
-  if (!r.screen) return `${r.title} · no screen`
-  const w = r.winnings ? ` · ${formatAmount(r.winnings.total, r.winnings.currency)}${r.winnings.lines.length ? ` (${r.winnings.lines.length} line${r.winnings.lines.length === 1 ? '' : 's'})` : ''}` : ''
-  return `${r.title}${w} · ${r.show ?? 'car or character'}`
-}
-
-/** What a dry run found out. Every field is something a person would otherwise have to play for. */
-export interface DryRun {
-  ok: boolean
-  /** the throw, if the program stopped */
-  error: string | null
-  goal: string
-  zones: string[]
-  hidden: string[]
-  transport: Transport | null
-  presets: string[]
-  messages: string[]
-  score: number
-  outcome: string | null
-  /** what the finish screen would show: the headline, the winnings, the turntable — null while running */
-  finish: string | null
-  /** simulated seconds stepped */
-  played: number
-}
-
-/**
- * Load the emitted JavaScript and play it against a host with nothing behind it.
- *
- * A BLOB MODULE, so it is a real ES module with real `import` semantics rather than `eval` — a
- * program's `import { defineGame } from '@apex/program'` has to resolve, and it resolves to the
- * app's own module because that is what a level will run against. The import map is done by
- * rewriting the specifier, which is crude and is exactly right here: there is one module to
- * resolve and shipping an import-map polyfill to resolve it would be the larger mistake.
- */
-export async function dryRun(js: string, { seconds = 5, step = 0.05 }: { seconds?: number; step?: number } = {}): Promise<DryRun> {
-  const state = {
-    hidden: new Set<string>(),
-    transport: null as Transport | null,
-    presets: [] as string[],
-    said: [] as string[],
-  }
-  const actors = new ActorWorld()
-  const host: ProgramHost = {
-    actors,
-    hide: (what, hidden) => { if (hidden) state.hidden.add(what); else state.hidden.delete(what) },
-    transport: (m) => { state.transport = m },
-    preset: (id) => { state.presets.push(typeof id === 'string' ? id : '(inline)') },
-    say: (t) => { state.said.push(t) },
-    // the stub player sits at the origin and does not move: a dry run is about whether the program
-    // RUNS, and a program whose only path to a win is the player driving somewhere is correctly
-    // reported as "no outcome in five seconds" rather than made to pass by a fake drive
-    playerAt: () => ({ x: 0, y: 0, z: 0 }),
-    playerSpeed: () => 0,
-    setTime: () => {},
-    setWeather: () => {},
-  }
-
-  const blob = URL.createObjectURL(new Blob([rewriteImports(js)], { type: 'text/javascript' }))
-  const base: DryRun = {
-    ok: false, error: null, goal: '', zones: [], hidden: [], transport: null, presets: [], messages: [],
-    score: 0, outcome: null, finish: null, played: 0,
-  }
-  try {
-    const mod = (await import(/* @vite-ignore */ blob)) as { default?: GameDef }
-    const def = mod.default
-    if (!def || typeof def !== 'object') {
-      return { ...base, error: 'the program has no default export — it should end with `export default defineGame({ ... })`' }
-    }
-    const run = new GameRun(host, def)
-    const started = await run.start()
-    let played = 0
-    if (started) {
-      for (let t = 0; t < seconds - 1e-9 && !run.outcome && !run.error; t += step) {
-        run.tick(step)
-        played = t + step
-      }
-    }
-    return {
-      ok: !run.error,
-      error: run.error,
-      goal: run.goalText,
-      zones: run.zoneNames,
-      hidden: [...state.hidden],
-      transport: state.transport,
-      presets: state.presets,
-      messages: run.messages.map((m) => m.text),
-      score: run.score,
-      outcome: run.outcome,
-      finish: run.result ? finishLine(run.result) : null,
-      played: +played.toFixed(2),
-    }
-  } catch (e) {
-    return { ...base, error: String((e as Error)?.message ?? e) }
-  } finally {
-    URL.revokeObjectURL(blob)
-  }
-}
 
 /**
  * The modules a program may import, at runtime.
@@ -459,6 +360,10 @@ interface Open {
   host: HTMLElement
   /** the source as the service has it, so "dirty" is a comparison and not a flag that drifts */
   saved: string
+  /** when the volume says it was last written, as of `saved` */
+  modified: string | null
+  /** the same file changed elsewhere while this one had edits of its own; said once a change */
+  clash?: string
 }
 
 export class ProgramPanel {
@@ -475,6 +380,9 @@ export class ProgramPanel {
   private tabsRow = el('div', 'code-tabs')
   private stack = el('div', 'code-stack')
   private restored = false
+  /** why the list of files could not be read, when it could not: an empty list is something else */
+  private unread: string | null = null
+  private checked = false
 
   constructor(o: ProgramPanelOpts) {
     this.o = o
@@ -488,11 +396,12 @@ export class ProgramPanel {
     const bar = el('div', 'panel-bar')
     bar.append(this.tabsRow)
     const actions = el('div', 'panel-bar-actions')
-    actions.append(
+    this.needFile = [
       button({ label: 'Check', icon: 'check', title: 'typecheck it, against the real API declarations', onClick: () => void this.check() }),
       button({ label: 'Dry run', icon: 'beaker', title: 'compile it, load it and play five seconds of it against a stub world', onClick: () => void this.dry() }),
-      button({ label: 'Save', icon: 'document-arrow-down', variant: 'primary', key: '⌘S', onClick: () => void this.save() }),
-    )
+      button({ label: 'Save', icon: 'document-arrow-down', variant: 'primary', key: /Mac|iP(hone|ad)/.test(navigator.platform) ? '⌘S' : 'Ctrl S', onClick: () => void this.save() }),
+    ]
+    actions.append(...this.needFile)
     bar.append(actions)
     root.append(bar, this.stack)
     this.root = root
@@ -530,8 +439,14 @@ export class ProgramPanel {
 
   /** What is on the volume. One call, because folders and files come back together. */
   private async reload(): Promise<void> {
-    const r = await this.o.list().catch(() => null)
-    if (!r) return
+    let r: Awaited<ReturnType<ProgramPanelOpts['list']>>
+    try {
+      r = await this.o.list()
+      this.unread = null
+    } catch (e) {
+      this.unread = (e as Error).message
+      return
+    }
     // defaulted, because a service that predates folders answers without `dirs` — and an
     // undefined here is a TypeError inside path validation, which reads as "rename is broken"
     const before = this.files
@@ -540,6 +455,30 @@ export class ProgramPanel {
     // a file that is gone must stop resolving; otherwise `import './old'` keeps typechecking
     for (const f of before) if (!this.files.some((n) => n.id === f.id)) void forget(`programs/${f.id}`)
     void this.teachService()
+    await this.follow()
+  }
+
+  /**
+   * An open file that something else wrote (an agent, another window) is shown as it is now. With edits
+   * of your own in it nothing is touched: it says so, and Save asks before it writes over theirs.
+   */
+  private async follow(): Promise<void> {
+    for (const [path, o] of this.open) {
+      const at = this.files.find((f) => f.id === path)?.modified ?? null
+      if (!at || at === o.modified) continue
+      const text = await this.o.load(path).catch(() => null)
+      if (text === null) continue
+      if (text === o.saved || text === o.editor.value()) { o.saved = text; o.modified = at; continue }
+      if (this.isDirty(o)) {
+        if (o.clash !== at) toast(`${path} was changed elsewhere while you have unsaved edits in it.`, 'warn', 8000)
+        o.clash = at
+        continue
+      }
+      o.saved = text
+      o.modified = at
+      o.editor.setValue(text)
+      if (path === this.active) toast(`${path} was changed elsewhere; this is the new text.`, 'info', 5000)
+    }
   }
 
   /**
@@ -587,8 +526,20 @@ export class ProgramPanel {
 
   /* ---- tabs ---------------------------------------------------------------------------------- */
 
+  /** what the wide pane says while no file is in it */
+  private nothing: HTMLElement | null = null
+  private needFile: HTMLButtonElement[] = []
+
   private drawTabs(): void {
     this.tabsRow.replaceChildren()
+    for (const b of this.needFile) b.disabled = !this.open.size
+    this.nothing ??= emptyState({
+      icon: 'document-plus', title: 'No file is open',
+      text: 'A program gives a level its goals and events. Choose one on the right, or start one: a new file opens with a small working example.',
+      actions: [button({ label: 'New file', icon: 'document-plus', variant: 'primary', onClick: () => void this.create('') })],
+    })
+    if (this.open.size) this.nothing.remove()
+    else this.stack.append(this.nothing)
     if (!this.open.size) {
       this.tabsRow.append(el('span', 'panel-title', 'Program'))
       return
@@ -619,6 +570,7 @@ export class ProgramPanel {
     this.rememberTabs()
     this.exposeForProbes()
     this.diagnostics = []
+    this.checked = false
     this.last = null
     this.drawReport()
     void this.check()
@@ -656,7 +608,19 @@ export class ProgramPanel {
     const already = this.open.get(path)
     if (already) { if (focus) this.show(path); return }
 
-    const saved = (await this.o.load(path)) ?? TEMPLATE
+    /*
+     * NEVER SOMETHING ELSE IN ITS PLACE. A file that could not be read used to open as the starter
+     * template, with nothing said, and Save then wrote the template over the real program. No text,
+     * no tab: the file stays in the tree, and the draft, if there is one, stays on disk.
+     */
+    let saved: string
+    try {
+      saved = await this.o.load(path)
+    } catch (e) {
+      toast(`Could not open ${path}: ${(e as Error).message}. Nothing was changed; select it to try again.`, 'danger', 8000)
+      return
+    }
+    if (this.open.has(path)) { if (focus) this.show(path); return } // opened twice while it loaded
     let value = saved
     let draft: string | null = null
     try { draft = localStorage.getItem(DRAFT(path)) } catch { /* private window */ }
@@ -692,7 +656,7 @@ export class ProgramPanel {
       editor.insertBlock(text, editor.positionAt(e.clientX, e.clientY) ?? undefined)
       void this.check()
     }, true)
-    const o: Open = { path, editor, host, saved }
+    const o: Open = { path, editor, host, saved, modified: this.files.find((f) => f.id === path)?.modified ?? null }
     this.open.set(path, o)
     await editor.whenReady()
     if (focus) this.show(path)
@@ -765,7 +729,8 @@ export class ProgramPanel {
       ],
     })
     this.tree.render()
-    bodyOf(g).append(this.tree.root)
+    if (this.unread) bodyOf(g).append(callout(`The files could not be read: ${this.unread}`, 'danger', button({ label: 'Try again', icon: 'arrow-path', onClick: () => void this.reload().then(() => this.drawReport()) })))
+    if (!this.unread || this.files.length) bodyOf(g).append(this.tree.root)
     r.append(g)
 
     this.drawInstances(r)
@@ -786,7 +751,8 @@ export class ProgramPanel {
       }
       r.append(d)
     } else {
-      r.append(el('p', 'note ok', 'No type errors.'))
+      const code = CODE.includes(extOf(this.active ?? ''))
+      r.append(el('p', `note${code && this.checked ? ' ok' : ''}`, !code ? 'This sort of file is not checked.' : this.checked ? 'No type errors.' : 'Checking…'))
     }
 
     if (this.last) {
@@ -1005,13 +971,17 @@ export class ProgramPanel {
     const ed = this.editor()
     if (!ed) return
     this.diagnostics = await ed.check()
+    if (ed !== this.editor()) return // another file was chosen meanwhile: these are not its problems
+    this.checked = true
     this.drawReport()
   }
 
   private async dry(): Promise<void> {
     const ed = this.editor()
     if (!ed) return
+    if (!/\.(tsx?|m?js)$/.test(this.active ?? '')) return void toast(`${this.active} is not a program: there is nothing to run in it`, 'info')
     this.diagnostics = await ed.check()
+    this.checked = true
     const fatal = this.diagnostics.filter((d) => d.severity === 'error')
     const js = await ed.emit()
     if (!js) {
@@ -1033,8 +1003,16 @@ export class ProgramPanel {
     if (!path || !o) return
     try {
       const text = o.editor.value()
+      const there = await this.o.load(path).catch(() => null)
+      if (there !== null && there !== o.saved && there !== text && !(await confirm({
+        title: `Write over ${path}?`,
+        message: 'It was changed elsewhere after you opened it, by an agent or in another window. Saving puts your text in its place.',
+        ok: 'Write mine', danger: true,
+      }))) return
       await this.o.save(path, text)
       o.saved = text
+      o.modified = null // the next listing has the new date
+      o.clash = undefined
       try { localStorage.removeItem(DRAFT(path)) } catch { /* private window */ }
       toast(`saved ${path}`, 'ok')
       await this.reload()
@@ -1067,10 +1045,14 @@ export class ProgramPanel {
     })
     if (name === null) return
     const id = withExt(name)
-    await this.o.save(id, id.endsWith('.ts') ? TEMPLATE : '')
-    await this.reload()
-    await this.openFile(id)
-    this.o.refresh()
+    try {
+      await this.o.save(id, id.endsWith('.ts') ? TEMPLATE : '')
+      await this.reload()
+      await this.openFile(id)
+      this.o.refresh()
+    } catch (e) {
+      toast(`${id} was not made: ${(e as Error).message}`, 'danger')
+    }
   }
 
   /** The one rule, asked once: is this a path this store will take, and is it free? */
@@ -1106,7 +1088,9 @@ export class ProgramPanel {
       await this.reload()
       await this.openFile(id2)
       this.o.refresh()
-      toast(`moved to ${id2}`, 'ok')
+      const levels = await this.levelsWith(id)
+      if (levels.length) toast(`Moved to ${id2}. ${levels.join(', ')} still ${levels.length === 1 ? 'names' : 'name'} ${id}: choose the program again under Levels.`, 'warn', 10000)
+      else toast(`moved to ${id2}`, 'ok')
     } catch (e) {
       toast(`move failed: ${(e as Error).message}`, 'danger')
     }
@@ -1199,9 +1183,19 @@ export class ProgramPanel {
     }
   }
 
+  /** the levels that run a file; none when that cannot be told, as deleting must not wait for it */
+  private levelsWith(id: string): Promise<string[]> {
+    return this.o.usedBy?.(id).catch(() => []) ?? Promise.resolve([])
+  }
+
   private async del(id: string): Promise<void> {
-    if (!(await confirm({ title: `Delete ${id}?`, message: 'Any level that names it will stop finding it.', ok: 'Delete', danger: true }))) return
-    await this.o.remove(id)
+    const levels = await this.levelsWith(id)
+    if (!(await confirm({ title: `Delete ${id}?`, message: levels.length ? `${levels.join(', ')} ${levels.length === 1 ? 'runs' : 'run'} it and will be left without a program.` : 'No level runs it. This cannot be undone.', ok: 'Delete', danger: true }))) return
+    try {
+      await this.o.remove(id)
+    } catch (e) {
+      return void toast(`${id} was not deleted: ${(e as Error).message}`, 'danger')
+    }
     try { localStorage.removeItem(DRAFT(id)) } catch { /* private window */ }
     if (this.open.has(id)) this.closeTab(id)
     await this.reload()

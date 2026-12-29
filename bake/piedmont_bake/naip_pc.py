@@ -58,6 +58,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import requests
+
+from . import cogrelay, net
 import shapely
 from shapely.geometry import box, shape
 
@@ -118,9 +120,11 @@ for _ca in ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.
     if os.path.exists(_ca) and not os.environ.get("CURL_CA_BUNDLE"):
         GDAL_ENV["GDAL_CURL_CA_BUNDLE"] = _ca
         break
+# and it does not read the variable every other program reads
+if os.environ.get("CURL_CA_BUNDLE"):
+    GDAL_ENV["GDAL_CURL_CA_BUNDLE"] = os.environ["CURL_CA_BUNDLE"]
 
-session = requests.Session()
-session.headers["User-Agent"] = "piedmont (github.com/hotspoons)"
+session = net.new_session()
 
 
 def _backoff(attempt: int) -> float:
@@ -187,7 +191,7 @@ TOKEN = Token()
 def dataset_path(href: str, tries: int = TRIES) -> str:
     """What GDAL opens: a signed /vsicurl/ URL for a blob, or the path itself (the tests' local COGs)."""
     if href.startswith(("http://", "https://")):
-        return "/vsicurl/" + href + ("&" if "?" in href else "?") + TOKEN.get(tries=tries)
+        return cogrelay.readable("/vsicurl/" + href + ("&" if "?" in href else "?") + TOKEN.get(tries=tries))
     return href
 
 

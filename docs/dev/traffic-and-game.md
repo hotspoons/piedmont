@@ -17,8 +17,12 @@ as that buys, capped. Programs reach it as `api.world` and `api.actors`.
 |---|---|
 | `game/world/zones.ts` | traffic zones: a polygon with a density (0 empty … 1 stationary, converted to vehicles per km per lane by `vehiclesPerKm`), an optional maximum to roll between, an obey rate and a speed factor. Separate from adjustment areas on purpose: a zone is a fact about a game, an adjustment about the world |
 | `game/traffic/trafficplan.ts` | pure: road chains + zones in, car placements out. Even spacing (1000 / density metres), jittered, not a Poisson draw, which clumps at low density and never packs at high |
-| `game/traffic/traffic.ts` | the driving: the **Intelligent Driver Model** (Treiber, Hennecke & Helbing) with a personality per driver drawn from a seed (desired speed, headway, compliance; 97% obey lights by default). A red light is a stationary virtual car at the stop line, so queues, shock waves and green-light platoons emerge |
-| `game/traffic/signals-ecs.ts` | signal controllers as entities: a fixed cycle by default; minimum green, clearance intervals, actuation and coordination are the opt-in vocabulary |
+| `game/traffic/network.ts` | pure: the roads and the junctions the bake found, joined into one network. Where each stop line is, which ways on there are, the curve a car drives through the junction, and which curves cross |
+| `game/traffic/drivers.ts` | pure: the driving. The **Intelligent Driver Model** (Treiber, Hennecke & Helbing) with a personality per driver; who may enter a junction (lights, stop signs, right of way, no stopping in the box); lane choice and lane changes (MOBIL); going round parked cars; turning round at a dead end. Adapted from [slop-newyork](https://github.com/mrdoob/slop-newyork) (MIT, licence beside it) |
+| `world/signalclock.ts` | what a traffic light shows and when. The lit lenses and the drivers both ask it, so nobody runs a red you can see |
+| `game/traffic/streetcar.ts` | the everyday car: the bodies parked at the kerb, finer near the eye, with turning wheels, running lights, brake lights and indicators |
+| `game/traffic/loosecars.ts` | a parked car that is hit. Parked cars are slots in an instanced batch with a fixed box each; one that something is about to run into gets a 1.5 t body instead, a tenth of a second ahead, so the hit is between two cars. Moved, shot or blown up, it leaves the batch and is drawn as a traffic car, dents included; missed, it is a parked car again. Works without traffic. `PARKED_LOOSE_MAX` at once; past that the furthest goes back to its place |
+| `game/traffic/traffic.ts`, `signals-ecs.ts` | the ECS components, the seeded random numbers and the older signal vocabulary programs use |
 | `game/traffic/trafficsets.ts` | which vehicle builds a jam is made of, and in what shares |
 | `game/traffic/trafficlayer.ts` | the glue: per car an ECS entity (Transform, Vehicle, OnRoad, Driver), a position along a chain, a cloned model fitted to its chassis, and a kinematic body moved each frame so the player can hit it |
 
@@ -29,8 +33,17 @@ simplified model and are detached from the scene graph; model programs compile i
 as they load (`TrafficLayer.warm`).
 
 A level runs traffic when its `simulations` contains `{ kind: "traffic", set?, density?, max?, seed?, blind? }`
-(blind drivers brake for nobody: a pile-up). The `TRAFFIC_DENSITY` knob runs traffic in the plain
-viewer.
+(blind drivers brake for nobody: a pile-up).
+
+**Every other world has everyday traffic.** `TRAFFIC_ROAM` is cars per kilometre of lane within
+`TRAFFIC_ROAM_M` of the player, never more than `TRAFFIC_ROAM_MAX`; the same cars are put back out of
+sight ahead when they are left behind, so the count, and the cost, does not grow with the map. It needs
+nothing from a level: any world with roads and `manifest.intersections` has it. 0 turns it off.
+`TRAFFIC_DENSITY` lays a fixed density over the whole world instead.
+
+`test/drivers.test.ts` drives every kind of junction with several seeds and fails if two cars touch,
+if one touches a parked car, or if anybody is stuck. Use more than one seed: a gridlock depends on who
+meets whom.
 
 ## Levels
 
@@ -91,8 +104,12 @@ The page has two interfaces over one settings store, one input map and one polic
   error, not a control that quietly stays.
 - **Input** (`game/move/gameinput.ts`): hotkeys arrive by DOM event through `input.actionOf(code)`,
   so rebinding changes what the switch does; pedals, sticks and menu edges are polled once a frame.
-- **Transport** (`game/move/transport.ts`): drive, walk, walk-third, fly and the craft
-  (helicopter, omnicopter, ornithopter, plane, jet, UFO) are controllers over one camera and world.
+- **Ways of getting about** (`game/modes/`): one table, `registry.ts`; a row names a motion model
+  (`motion.ts` legs and wheels, `air.ts` over the flight models in `game/move/transport.ts`), a figure
+  (`figures.ts`), its size, camera and keys (`SCHEME_ACTIONS` in `gamesettings.ts`). `place.ts` puts a
+  mode where there is room, `collide.ts` asks the physics world, `player.ts` runs it. The car keeps its
+  own physics. A world turns modes off with `look.modes` in its `tuning.json`; the `MODE_*` knobs
+  override it
 
 **The finish screen** (`ui/finishscreen.ts`) holds the world still, draws the last frame once into
 a small blurred texture, and then renders only that quad and a turntable of the car as it is (paint,
@@ -102,22 +119,58 @@ opening it is not a hitch. `probes/finish.mjs` checks it end to end.
 From a console or the bridge, `piedmont.chrome` (mode, policy, settings, input, menu, HUD, pause,
 teleport) and `piedmont.finish` expose all of this.
 
+## The map and the HUD
+
+`game/map/` is one map at two sizes: in the corner it follows the player, opened it is theirs to move and
+`openMap` in `main.ts` holds the game still. There is no imagery in it. It draws the bake's own vectors.
+
+| File | What it does |
+|---|---|
+| `gamemap.ts` | the page's end: the camera, pointer, keys and pad, and the few elements over the picture. It sends the worker one small message when something moved |
+| `mapview.ts` | the tilted camera, both ways: ground to picture and back, and the WebGL matrix. Pure |
+| `mapcells.ts` | a square of the bake as triangles, names and places. A square is a `vt/0` tile, a coarse `vt/<z>` tile, or a square kilometre cut from a map that comes whole. Pure |
+| `mapsea.ts` | the sea and tidal rivers, traced in the heights of the terrain pyramid (or of the one height picture of a map without) |
+| `route.ts` | the way by road over the traffic's `Network`, with the junctions made whole (`joined`: one-way exits and slip roads the bake lists no arm for). Pure |
+| `mapcore.ts`, `map.worker.ts` | the worker: which squares, fetching, the route, and a picture when something changed |
+| `mapgl.ts`, `mapink.ts` | the drawing: WebGL2 for ground, roads, bridges and blocks; 2D for names, places, marks and the player |
+
+- The colours and widths of roads are `LINES` and `FILLS` in `mapcells.ts`. Which places get which picture is
+  `PLACES` there; the pictures are `ui/gameicons.ts`.
+- `MAP_LEAN` and `MAP_ZOOM` (F6, *what the readout says*) set the small map for a world.
+- A program marks the map with `api.mark(id, at, kind)`. `kind` may be the name of a map picture without its
+  `p-` (`lantern`, `crown`, `crate`, `home`...).
+- `piedmont.map.stats()` gives the page's own milliseconds a frame and what the worker last said: squares,
+  triangles, draw calls, milliseconds a picture.
+- The sea and every tidal river are in no list of the bake. The map traces them in the ground's heights
+  (`mapsea.ts`) by the rule the game draws the sea by (`world/channels.ts`), so they follow `WATER_LEVEL_M`, on
+  every map and from any distance. A tile whose ground stays above the sea is never fetched.
+- Coarse tiles carry the main roads, the water lines and the open water that shows at their scale. A tiled world
+  baked before the open water was in them has no ponds or inland lakes from far out until
+  `python -m piedmont_bake vectors <slug>` writes its coarse tiles again.
+
+The HUD (`ui/gamehud.ts`) stands about the map: `--map-x`, `--map-y`, `--map-w` and `--map-h` say where the map
+is, and the job in hand, the bars and the speed are placed from them. `ui/gamepics.ts` finds the picture for a
+mode, a spell, a weapon or a mark, by id and then by kind, so a new one has a picture without anybody drawing it.
+
 ## Audio
 
 - **The engine sound** is `@apex/enginesim` (engine-sim as a Web Audio node) on its own bus:
   `ENGINE_MASTER` × the player's master × engine volume.
-- **Effects** (`game/audio/sfx.ts`): one `AudioContext` made on the first user gesture, one bus,
-  placed one-shots with equal-power panners, at most 28 voices. The player's mute is combined with
+- **Effects** (`game/audio/sfx.ts`): one `AudioContext` made on the first user gesture, a bus
+  for each family (surroundings, weather, vehicles, weapons) under one, placed one-shots with equal-power
+  panners, at most 28 of them and 20 loops, who gives way decided by `audio/voices.ts`. The player's mute is combined with
   the tab-hidden mute, never replaced by it.
-- **The bank** (`apps/game/public/sounds/`, built by `pipelines/sounds/build.py` from CC0 sources
-  plus the project's own tyre recordings) is organised by **slot**, named for what the game wants to
+- **The bank** (`apps/game/public/sounds/`, made by `pipelines/sounds` from a sound-effect model's
+  takes and CC0 recordings) is organised by **slot**, named for what the game wants to
   say (`tire.squeal.loop`, `crash.heavy`, `gun.fire`...); `SOUND_SLOTS` in
   `game/audio/soundbank.ts`, and a test checks the shipped bank has every one.
 - **Which clip:** `SoundBank.resolve(slot, scopes)` walks the thing's own document (a vehicle's or
   actor's `sounds`), then the world's overrides (`api.audio.override`), then the bank; the first
   scope that mentions a slot wins, an empty list meaning silence. An entry is a bank clip, another
   `slot:`, an `asset:<id>/<file>` upload, or a URL.
-- Not wired yet: `crash.soft` and `gun.hit.glass` have clips and no trigger.
+- **The tyres** (`game/audio/tyres.ts`, played by `carsounds.ts`) are mixed from the kind of slip, how much
+  of it, the surface, the wet, the load and the speed.
+- Not wired yet: `gun.hit.glass` has clips and no trigger.
 
 ## Further reading
 

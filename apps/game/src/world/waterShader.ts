@@ -22,9 +22,10 @@
 // furnished to do so, subject to the following condition: the above copyright
 // notice and this permission notice shall be included in all copies or
 // substantial portions of the Software.
+import { hash2 } from '../visuals/hashes'
 import * as THREE from 'three'
 
-/** attribute carrying (water depth in m, flow direction x, flow direction z), world frame */
+/** attribute carrying (water depth in m, flow direction x, flow direction z), world frame; as long as its waves are big (`waveSize`) */
 export const WATER_ATTR = 'aWater'
 
 /**
@@ -98,6 +99,30 @@ export function lookOf(name: string | undefined): WaterLook {
 }
 
 /**
+ * The look on a stream. The foam and the pale shallows are bands of so many metres of depth, set for a
+ * lake; a creek is half a metre deep in the middle, so all of it was shallows and foam from bank to
+ * bank. Here they are the outer third of the way down, however deep the look says it is.
+ */
+export function streamLook(look: WaterLook): WaterLook {
+  // and there is no wind on it to speak of: the long regular swells of open water read as corduroy
+  return { ...look, foamBand: Math.min(look.foamBand, look.crown * 0.6), roughness: Math.min(look.roughness, 0.14), wave: look.wave * 0.35 }
+}
+
+/** the least of the open water's waves any water has: ripples a hand to a stride long, on a pool */
+const RIPPLE = 0.12
+/**
+ * How big the waves are on a body of water, 0.12 to 1 of the open water's. Wind raises them by how far it has blown
+ * over water (JONSWAP: at 8 m/s they are 0.2 m long after 25 m, 2 m after a kilometre and 10 m after ten), and that is
+ * about its width, taken as four areas over the outline: a river is as wide as it is, however long.
+ */
+export function waveSize(area_m2: number, ring: readonly (readonly number[])[]): number {
+  let round = 0
+  for (let i = 0; i < ring.length; i++) { const a = ring[i], b = ring[(i + 1) % ring.length]; round += Math.hypot(a[0] - b[0], a[1] - b[1]) }
+  const fetch = (4 * area_m2) / Math.max(1, round)
+  return Math.min(1, Math.max(RIPPLE, (0.02 * fetch ** 0.68) / 10.5))
+}
+
+/**
  * Vertex-side declarations: one attribute in, two varyings out.
  *
  * `vWaterPos` is world position (the waves are world-anchored, so they do not
@@ -135,7 +160,20 @@ uniform float uWaveFade;
 varying vec3 vWaterPos;
 varying vec3 vWater;
 
-float wshHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+${hash2('wshHash')}
+// The waves' own noise. A boat rides these waves (waveHeight below), so the page has to come to the same numbers:
+// whole-number arithmetic, which every GPU and JavaScript do alike, where fract(sin()) is each card's own.
+float wavHash(vec2 p) {
+  uvec2 q = uvec2(ivec2(p));
+  uint h = q.x * 374761393u + q.y * 668265263u;
+  h = (h ^ (h >> 13)) * 1274126177u;
+  return float((h ^ (h >> 16)) & 0xffffu) / 65535.0;
+}
+float wavNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(wavHash(i), wavHash(i + vec2(1, 0)), u.x), mix(wavHash(i + vec2(0, 1)), wavHash(i + vec2(1, 1)), u.x), u.y);
+}
 float wshNoise(vec2 p) {
   vec2 i = floor(p), f = fract(p);
   vec2 u = f * f * (3.0 - 2.0 * f);
@@ -155,17 +193,19 @@ float wshFbm(vec2 p) {
 //   dP/dx = (-D.x * w*A*cos v,  -Q*w*A*sin v,  -D.y * w*A*cos v),  v = w*dot(p,D) - c*t, w = 2pi/(L*len)
 // and the surface normal is that sum against +Y. Four bands, the long ones
 // aligned with the flow and the short ones fanned across it.
-vec3 waterGerstnerNormal(vec2 p, vec2 flow, float t) {
+vec3 waterGerstnerNormal(vec2 p, vec2 flow, float t, float size) {
   vec3 n = vec3(0.0, 1.0, 0.0);
   #define WATER_BAND(D, A, L, Q, S) { \
-    float w_ = 6.2831853 / ((L) * uWaveLen); \
-    float v_ = w_ * dot(p, (D)) - sqrt(9.81 * w_) * t + wshNoise(p * (S) + (L)) * 6.2831853; \
+    float w_ = 6.2831853 / ((L) * uWaveLen * size); \
+    float v_ = w_ * dot(p, (D)) - sqrt(9.81 * w_) * t + wavNoise(p * (S) / size + (L)) * 6.2831853; \
     float c_ = cos(v_), s_ = sin(v_); \
-    float wa_ = w_ * (A) * uWaveAmp; \
+    float wa_ = w_ * (A) * size * tilt; \
     n.x -= (D).x * wa_ * c_; \
     n.z -= (D).y * wa_ * c_; \
     n.y -= (Q) * uWaveSteep * wa_ * s_; \
   }
+  // a short fetch makes them flatter as well as shorter
+  float tilt = uWaveAmp * pow(size, 0.4);
   vec2 d0 = flow;
   vec2 d1 = normalize(vec2(d0.x * 0.88 - d0.y * 0.47, d0.x * 0.47 + d0.y * 0.88));
   vec2 d2 = normalize(vec2(d0.x * 0.88 + d0.y * 0.47, -d0.x * 0.47 + d0.y * 0.88));
@@ -186,6 +226,17 @@ vec2 waterFlow() {
   vec2 f = vWater.yz;
   return dot(f, f) < 1e-6 ? uWind : normalize(f);
 }
+float waterSize() {
+  float s = length(vWater.yz);
+  return s < 1e-3 ? 1.0 : clamp(s, ${RIPPLE.toFixed(2)}, 1.0);
+}
+// A stream is a ribbon of one width, and where its bank does not rise over it the cut edge showed: a
+// straight white line across the grass. It thins out over the last of its depth, and wanders as a bank
+// does. Ponds and the sea carry one depth throughout and keep their outline.
+float waterEdge() {
+  float wander = wshNoise(vWaterPos.xz * 0.9) * 0.6 + wshNoise(vWaterPos.xz * 3.1) * 0.4;
+  return smoothstep(0.02, 0.09, vWater.x - 0.10 * wander);
+}
 `
 
 /**
@@ -194,13 +245,15 @@ vec2 waterFlow() {
  */
 export const WATER_FRAG_NORMAL = /* glsl */ `
 {
-  vec3 wn = waterGerstnerNormal(vWaterPos.xz, waterFlow(), uTime);
+  vec3 wn = waterGerstnerNormal(vWaterPos.xz, waterFlow(), uTime, waterSize());
   vec3 wnView = normalize((viewMatrix * vec4(wn, 0.0)).xyz);
   // fade the wave tilt with range: an analytic normal has no mip, so a distant surface would
   // shimmer. Keep a third of the tilt far out, and start the fade beyond a quarter kilometre — an
   // ocean is rippled all the way to the horizon, and fading it to a flat sheen by ~300 m (the first
   // cut) left a hard edge where the fade floored and exposed whatever seam was underneath.
-  float wfade = mix(0.35, 1.0, 1.0 - smoothstep(300.0 * uWaveFade, 2600.0 * uWaveFade, length(vViewPosition)));
+  // Short waves are gone sooner.
+  float wfar = uWaveFade * waterSize();
+  float wfade = mix(0.35, 1.0, 1.0 - smoothstep(300.0 * wfar, 2600.0 * wfar, length(vViewPosition)));
   normal = normalize(mix(normal, wnView, uWaveStrength * wfade));
 }
 `
@@ -231,8 +284,43 @@ export const WATER_FRAG_COLOR = /* glsl */ `
   // and fade the foam out with range, for the same aliasing reason as the waves
   foam *= 1.0 - smoothstep(140.0 * uWaveFade, 420.0 * uWaveFade, length(vViewPosition));
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.96, 0.96), foam);
+  diffuseColor.a *= waterEdge();
+  if (diffuseColor.a < 0.01) discard;
 }
 `
+
+/* ---- the same waves, for what floats on them ------------------------------------------------- */
+
+function wavHash(x: number, y: number): number {
+  let h = (Math.imul(x, 374761393) + Math.imul(y, 668265263)) >>> 0
+  h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0
+  return ((h ^ (h >>> 16)) & 0xffff) / 65535
+}
+function wavNoise(x: number, y: number): number {
+  const i = Math.floor(x), j = Math.floor(y), f = x - i, g = y - j, u = f * f * (3 - 2 * f), v = g * g * (3 - 2 * g)
+  const a = wavHash(i, j), b = wavHash(i + 1, j), c = wavHash(i, j + 1), d = wavHash(i + 1, j + 1)
+  return (a + (b - a) * u) * (1 - v) + (c + (d - c) * u) * v
+}
+/** the bands of `waterGerstnerNormal`: metres high, metres long, how fast the phase wanders. A test holds them to the shader's */
+export const WAVE_BANDS = [[0.3, 19, 0.05], [0.17, 10.5, 0.09], [0.1, 5.6, 0.16], [0.055, 3.1, 0.3], [0.03, 1.7, 0.55]] as const
+
+/**
+ * How far the waves stand above still water at world x, z: the surface whose slope `waterGerstnerNormal` shades.
+ * `flow` is a unit way, `size` the body's (`waveSize`), and `u` what the material draws with.
+ */
+export function waveHeight(x: number, z: number, t: number, flow: { x: number; y: number }, size: number, u: Pick<WaterWaveUniforms, 'uWaveAmp' | 'uWaveLen' | 'uWaveStrength'>): number {
+  const tilt = u.uWaveAmp.value * size ** 0.4 * size * u.uWaveStrength.value
+  if (tilt <= 0) return 0
+  const unit = (a: number, b: number) => { const n = Math.hypot(a, b) || 1; return [a / n, b / n] as const }
+  const d0 = unit(flow.x, flow.y), d1 = unit(d0[0] * 0.88 - d0[1] * 0.47, d0[0] * 0.47 + d0[1] * 0.88), d2 = unit(d0[0] * 0.88 + d0[1] * 0.47, -d0[0] * 0.47 + d0[1] * 0.88)
+  const ways = [d0, d1, d2, unit(d0[0] + d1[0], d0[1] + d1[1]), unit(d1[0] - d2[0], d1[1] - d2[1])]
+  let h = 0
+  for (let i = 0; i < 5; i++) {
+    const [a, l, s] = WAVE_BANDS[i], w = (Math.PI * 2) / (l * u.uWaveLen.value * size)
+    h += a * Math.sin(w * (x * ways[i][0] + z * ways[i][1]) - Math.sqrt(9.81 * w) * t + wavNoise((x * s) / size + l, (z * s) / size + l) * Math.PI * 2)
+  }
+  return h * tilt
+}
 
 /** The per-material uniforms the water material owns (created in water.ts). */
 export interface WaterWaveUniforms {

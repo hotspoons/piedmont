@@ -12,6 +12,8 @@ import { chromium } from 'playwright'
 
 const slug = process.argv[2] ?? 'crofton-triangle'
 const PORT = process.env.PORT ?? '5185'
+// the game's page: '/' on the dev server, '/index.html' on the world editor's service
+const PAGE = process.env.PAGE ?? '/'
 const b = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-dev-shm-usage'] })
 const p = await b.newPage({ viewport: { width: 1200, height: 760 } })
 const errs = []
@@ -29,7 +31,7 @@ const to = async (label) => { for (let i = 0; i < 14 && (await selected()) !== l
 const carX = () => p.evaluate(() => window.piedmont.car ? { x: window.piedmont.car.pos.x, z: window.piedmont.car.pos.z } : null)
 
 async function load(query) {
-  await p.goto(`http://localhost:${PORT}/#${slug}?lite=1&fresh=1&${query}`, { waitUntil: 'domcontentloaded', timeout: 120000 })
+  await p.goto(`http://localhost:${PORT}${PAGE}#${slug}?lite=1&fresh=1&${query}`, { waitUntil: 'domcontentloaded', timeout: 120000 })
   await p.waitForFunction(() => !!window.piedmont?.site, null, { timeout: 600000 })
   await p.waitForTimeout(1200)
 }
@@ -60,7 +62,7 @@ const tele = await p.evaluate(() => ({
   deg: document.querySelector('.gh-heading-deg').textContent,
   road: document.querySelector('.gh-road').textContent,
   elev: document.querySelector('.gh-elev').textContent,
-  rev: document.querySelector('.gh-rev-fill').style.width,
+  rev: document.querySelector('.gh-rev-fill').style.transform,
 }))
 console.log('    telemetry', JSON.stringify(tele))
 ok('the telemetry block is shown while driving', tele.shown)
@@ -79,27 +81,24 @@ ok('…and pauses', await p.evaluate(() => window.piedmont.chrome.paused))
 ok('…and the body says so', await p.evaluate(() => document.body.classList.contains('paused')))
 const rows = await labels()
 console.log('    pause menu', JSON.stringify(rows))
-for (const want of ['Resume', 'Restart', 'Leave the car', 'Mute', 'Settings', 'Tuning panel', 'Developer view']) ok(`the pause menu has "${want}"`, rows.includes(want))
+for (const want of ['Resume', 'Restart', 'Playing', 'Time and weather', 'Graphics', 'Layers', 'Sound', 'Controls', 'Screen', 'Tuning panel']) ok(`the pause menu has "${want}"`, rows.includes(want))
 await p.waitForTimeout(1200)
 const during = await carX()
 await p.keyboard.up('KeyW')
 ok('the car does not move while paused (W held)', before && during && Math.hypot(during.x - before.x, during.z - before.z) < 0.05, `${JSON.stringify(before)} -> ${JSON.stringify(during)}`)
 
-/* ---- 4 · the keys drive the menu; settings are screens ---- */
+/* ---- 4 · the keys drive the menu; a section opens beside the list ---- */
+// the menu ignores input for two frames after it opens, which here is over a second
+await frames(); await frames()
 const sel0 = await selected()
 await key('ArrowDown')
 const sel1 = await selected()
 ok('ArrowDown moves the selection', sel0 !== null && sel1 !== null && sel0 !== sel1, `${sel0} -> ${sel1}`)
-ok('the cursor reaches Settings', await to('Settings'))
-await key('Enter')
-const settingsRows = await labels()
-console.log('    settings', JSON.stringify(settingsRows))
-for (const want of ['Display', 'Layers', 'Audio', 'Controls', 'Tuning panel']) ok(`settings offers "${want}"`, settingsRows.includes(want))
-ok('the cursor reaches Audio', await to('Audio'))
+ok('the cursor reaches Sound', await to('Sound'))
 await key('Enter')
 const audioRows = await labels()
-console.log('    audio', JSON.stringify(audioRows))
-for (const want of ['Mute', 'Master', 'Engine', 'Interface']) ok(`audio offers "${want}"`, audioRows.includes(want))
+console.log('    sound', JSON.stringify(audioRows))
+for (const want of ['Mute', 'Master', 'Engine', 'Effects and menus']) ok(`sound offers "${want}"`, audioRows.includes(want))
 // Mute is the first row: Enter toggles it, and the setting and the engine follow
 const mutedBefore = await p.evaluate(() => window.piedmont.chrome.settings.data.audio.muted)
 for (let i = 0; i < 12 && (await selected()) !== 'Mute'; i++) await key('ArrowUp')
@@ -112,11 +111,9 @@ await key('Enter') // unmute again
 ok('…and Enter again unmutes', (await p.evaluate(() => window.piedmont.chrome.settings.data.audio.muted)) === mutedBefore)
 // Escape backs out ONE screen, not out of the game
 await key('Escape')
-ok('Escape in a sub-screen steps back (menu still up)', (await shown('.menu')) && (await labels()).includes('Display'))
+ok('Escape in a section steps back to the list (menu still up)', (await shown('.menu')) && (await selected()) === 'Sound')
 await key('Escape')
-ok('…back to the pause screen', (await labels()).includes('Resume'))
-await key('Escape')
-ok('Escape on the pause screen resumes', !(await shown('.menu')) && !(await p.evaluate(() => window.piedmont.chrome.paused)))
+ok('Escape on the list resumes', !(await shown('.menu')) && !(await p.evaluate(() => window.piedmont.chrome.paused)))
 
 /* ---- 5 · the map: a double-click drops the car; the policy can refuse ---- */
 const mm = await p.evaluate(() => { const r = document.querySelector('#minimap canvas').getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height } })
@@ -140,17 +137,15 @@ await p.evaluate(() => window.piedmont.chrome.policy.allow('teleport', true))
 await p.evaluate(() => { window.piedmont.chrome.policy.hide('audio', 'display.theme'); window.piedmont.chrome.policy.allow('developer', false) })
 await key('Escape')
 const pauseRows2 = await labels()
-ok('with the developer view taken away its row is gone', !pauseRows2.includes('Developer view'), JSON.stringify(pauseRows2))
-ok('the cursor reaches Settings again', await to('Settings'))
+ok('the hidden Sound section is gone, its neighbours are not', !pauseRows2.includes('Sound') && pauseRows2.includes('Graphics'), JSON.stringify(pauseRows2))
+ok('the cursor reaches Screen', await to('Screen'))
 await key('Enter')
-const settingsRows2 = await labels()
-ok('the hidden Audio tab is gone from the settings screen', !settingsRows2.includes('Audio') && settingsRows2.includes('Display'), JSON.stringify(settingsRows2))
-await key('Enter') // Display, the first row
-const displayRows = await labels()
-ok('the hidden Theme control is gone from Display, its neighbours are not', !displayRows.includes('Theme') && displayRows.includes('Season'), JSON.stringify(displayRows))
+const screenRows = await labels()
+ok('the hidden Theme control is gone from Screen, its neighbours are not', !screenRows.includes('Panels') && screenRows.includes('Units'), JSON.stringify(screenRows))
+ok('with the developer view taken away its row is gone', !screenRows.includes('Developer view'))
 await p.evaluate(() => window.piedmont.chrome.policy.reset())
 await p.waitForTimeout(200)
-ok('reset brings Theme back to the open screen', (await labels()).includes('Theme'))
+ok('reset brings the theme back to the open section', (await labels()).includes('Panels'))
 await p.evaluate(() => window.piedmont.chrome.resume())
 await p.waitForTimeout(400)
 ok('resume() from the surface closes the menu', !(await shown('.menu')) && !(await p.evaluate(() => window.piedmont.chrome.paused)))

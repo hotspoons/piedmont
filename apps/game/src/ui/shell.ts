@@ -32,11 +32,14 @@ export interface ButtonOpts {
    * a second push, not a no-op.
    */
   disabled?: boolean
+  /** the compact height, for a button inside a row or a heading */
+  small?: boolean
   onClick?: (ev: MouseEvent) => void
 }
 
 export function button(o: ButtonOpts): HTMLButtonElement {
-  const b = el('button', `btn${o.variant && o.variant !== 'default' ? ` ${o.variant}` : ''}`)
+  const b = el('button', `btn${o.variant && o.variant !== 'default' ? ` ${o.variant}` : ''}${o.small ? ' small' : ''}`)
+  b.type = 'button'
   if (o.icon) b.append(icon(o.icon, 16))
   if (o.label) b.append(el('span', 'btn-label', o.label))
   if (!o.label && o.icon) b.classList.add('icon-only')
@@ -54,8 +57,14 @@ export interface Tab {
   id: string
   label: string
   icon?: IconName
+  /** a heading in the strip above this tab and those after it, for a set with many */
+  section?: string
   /** built once, the first time the tab is shown — some of these are hundreds of fields */
   build: (host: HTMLElement) => void
+  /** shown again after it was built: what is in it may have changed elsewhere */
+  shown?: () => void
+  /** another tab was chosen: stop what draws or plays */
+  left?: () => void
 }
 
 /**
@@ -78,8 +87,18 @@ export class Tabs {
   constructor(tabs: Tab[], onChange?: (id: string) => void) {
     this.tabs = tabs
     this.strip.setAttribute('role', 'tablist')
+    let into: HTMLElement = this.strip
     for (const t of tabs) {
+      if (t.section) {
+        // a heading and its tabs go to the next line together
+        into = el('div', 'tab-group')
+        into.setAttribute('role', 'presentation')
+        into.append(el('span', 'tab-section', t.section))
+        this.strip.append(into)
+      }
       const b = el('button', 'tab')
+      b.type = 'button'
+      b.dataset.tab = t.id
       b.setAttribute('role', 'tab')
       if (t.icon) b.append(icon(t.icon, 16))
       b.append(el('span', '', t.label))
@@ -88,13 +107,27 @@ export class Tabs {
         onChange?.(t.id)
       }
       this.buttons.set(t.id, b)
-      this.strip.append(b)
+      into.append(b)
       const panel = el('div', 'tab-panel')
       panel.setAttribute('role', 'tabpanel')
+      panel.setAttribute('aria-label', t.label)
       panel.hidden = true
       this.panels.set(t.id, panel)
       this.body.append(panel)
     }
+    // one stop in the tab order, arrows inside it: a strip of eleven is otherwise eleven presses
+    this.strip.addEventListener('keydown', (e) => {
+      const by = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0
+      if (!by && e.key !== 'Home' && e.key !== 'End') return
+      e.preventDefault()
+      e.stopPropagation()
+      const n = this.tabs.length
+      const at = this.tabs.findIndex((t) => t.id === this.current)
+      const next = this.tabs[e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : (at + by + n) % n]
+      this.show(next.id)
+      onChange?.(next.id)
+      this.buttons.get(next.id)?.focus()
+    })
     this.root.append(this.strip, this.body)
     if (tabs.length) this.show(tabs[0].id)
   }
@@ -103,16 +136,36 @@ export class Tabs {
     const tab = this.tabs.find((t) => t.id === id)
     if (!tab) return
     const panel = this.panels.get(id)!
+    if (this.current && this.current !== id) this.tabs.find((t) => t.id === this.current)?.left?.()
     if (!this.built.has(id)) {
       tab.build(panel)
       this.built.add(id)
-    }
+    } else if (this.current !== id) tab.shown?.()
     for (const [k, p] of this.panels) p.hidden = k !== id
     for (const [k, b] of this.buttons) {
       b.classList.toggle('on', k === id)
       b.setAttribute('aria-selected', String(k === id))
+      b.tabIndex = k === id ? 0 : -1
     }
     this.current = id
+    // a strip too long for its box scrolls: the chosen one is kept in it
+    const on = this.buttons.get(id)!
+    if (this.strip.scrollWidth > this.strip.clientWidth) on.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }
+
+  /** a small number on a tab; none for zero */
+  count(id: string, n: number) {
+    const b = this.buttons.get(id)
+    if (!b) return
+    let c = b.querySelector('.count')
+    if (!n) { c?.remove(); return }
+    if (!c) b.append((c = el('span', 'count')))
+    if (c.textContent !== String(n)) c.textContent = String(n)
+  }
+
+  /** What is on screen may have changed elsewhere: the same as leaving the tab and coming back. */
+  again() {
+    this.tabs.find((t) => t.id === this.current)?.shown?.()
   }
 
   /** Throw away a built panel so it is rebuilt next time it is shown (site changed, say). */
@@ -151,7 +204,18 @@ let openLightbox: (() => void) | null = null
  * makes Escape mean "the innermost one" rather than "some dialog".
  */
 const stack: Dialog[] = []
+/** the body says which sides have a panel on them, so what is pinned there can step aside */
+function markDocks() {
+  document.body?.classList.toggle('dock-left', stack.some((d) => d.side === 'left'))
+  document.body?.classList.toggle('dock-right', stack.some((d) => d.side === 'right'))
+}
 const top = () => stack[stack.length - 1] ?? null
+
+/** what Tab can land on */
+const FOCUSABLE = 'button:not([disabled]):not([tabindex="-1"]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex="0"]'
+
+/** Is a dialog open? A page's single-letter shortcuts must not act behind one. */
+export const dialogOpen = () => stack.length > 0
 
 export interface DialogOpts {
   title: string
@@ -212,18 +276,28 @@ export class Dialog {
       // the panel is a column at one side, the scrim goes away entirely and the scene is live
       // beside it. Floating, it can be dragged by its title bar and resized from its corner.
       head.append(
-        button({ icon: 'chevron-left', variant: 'ghost', title: 'dock to the left', onClick: () => this.dock('left') }),
-        button({ icon: 'squares-2x2', variant: 'ghost', title: 'float over the scene', onClick: () => this.dock('float') }),
-        button({ icon: 'chevron-right', variant: 'ghost', title: 'dock to the right', onClick: () => this.dock('right') }),
+        button({ icon: 'chevron-left', variant: 'ghost', title: 'Dock to the left', onClick: () => this.dock('left') }),
+        button({ icon: 'squares-2x2', variant: 'ghost', title: 'Float over the scene', onClick: () => this.dock('float') }),
+        button({ icon: 'chevron-right', variant: 'ghost', title: 'Dock to the right', onClick: () => this.dock('right') }),
       )
       head.classList.add('draggable')
       this.makeDraggable(head)
     }
-    head.append(button({ icon: 'x-mark', variant: 'ghost', title: 'close', key: 'Esc', onClick: () => this.close() }))
+    head.append(button({ icon: 'x-mark', variant: 'ghost', title: 'Close', key: 'Esc', onClick: () => this.close() }))
     this.panel.append(head, this.body, this.foot)
+    // Tab stays inside a modal. Docked, the panel is a neighbour of the scene and lets go.
+    this.panel.addEventListener('keydown', (e) => {
+      if (e.key !== 'Tab' || this.docked !== 'float') return
+      const all = [...this.panel.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((n) => n.offsetParent !== null)
+      if (!all.length) return
+      const edge = e.shiftKey ? all[0] : all[all.length - 1]
+      if (document.activeElement !== edge) return
+      e.preventDefault()
+      ;(e.shiftKey ? all[all.length - 1] : all[0]).focus()
+    })
     if (o.movable) {
       const grip = el('div', 'dialog-grip')
-      grip.title = 'drag to resize'
+      grip.title = 'Drag to resize'
       this.panel.append(grip)
       this.makeResizable(grip)
     }
@@ -270,6 +344,7 @@ export class Dialog {
       this.panel.style.height = `${this.size.h}px`
     }
     this.savePrefs()
+    markDocks()
   }
 
   private savePrefs() {
@@ -365,10 +440,14 @@ export class Dialog {
     // stacking is DOM order among equal z-indexes, and `append` already put this last — but a
     // dialog re-opened while another is above it would otherwise sit underneath it.
     else { stack.splice(stack.indexOf(this), 1); stack.push(this) }
+    markDocks()
     // next frame, so the transition has a start state to move from
     requestAnimationFrame(() => this.root.classList.add('in'))
     // a docked panel must not steal focus: the keys belong to the car
-    if (this.docked === 'float') this.panel.querySelector<HTMLElement>('button, [href], input, select, textarea')?.focus()
+    if (this.docked === 'float') {
+      const first = this.body.querySelector<HTMLElement>(FOCUSABLE) ?? this.panel.querySelector<HTMLElement>(FOCUSABLE)
+      first?.focus({ preventScroll: true })
+    }
     return this
   }
 
@@ -401,6 +480,7 @@ export class Dialog {
     }
     const i = stack.indexOf(this)
     if (i >= 0) stack.splice(i, 1)
+    markDocks()
     this.root.classList.remove('in')
     const done = () => this.root.remove()
     // match --dur-2; if the transition never fires (reduced motion) remove on the next tick
@@ -408,6 +488,10 @@ export class Dialog {
     setTimeout(done, 300)
     this.o.onClose?.()
     ;(this.lastFocus as HTMLElement | null)?.focus?.()
+  }
+
+  get side() {
+    return this.docked
   }
 
   get isOpen() {
@@ -454,7 +538,7 @@ export class Drawer {
     const h = el('div', 'drawer-title')
     h.append(el('h1', '', title))
     if (subtitle) h.append(el('p', 'drawer-sub', subtitle))
-    head.append(h, button({ icon: 'x-mark', variant: 'ghost', title: 'close menu', onClick: () => this.set(false) }))
+    head.append(h, button({ icon: 'x-mark', variant: 'ghost', title: 'Close menu', onClick: () => this.set(false) }))
     this.root.append(head, this.body)
     this.scrim.onclick = () => this.set(false)
     document.body.append(this.scrim, this.root)
@@ -504,7 +588,7 @@ export class Drawer {
 /* ------------------------------------------------------------------------------------------- */
 
 let toastHost: HTMLElement | null = null
-let toastTimer = 0
+let statusNode: HTMLElement | null = null
 
 /**
  * A transient line of status over the scene.
@@ -540,7 +624,7 @@ export function ask(o: {
     const finish = (v: string | null) => { if (!done) { done = true; resolve(v) } }
     const d = new Dialog({ title: o.title, size: 'sm', icon: o.icon, onClose: () => finish(null) })
 
-    const field = el('label', 'field text')
+    const field = el('label', 'field text stack')
     field.append(el('span', 'field-label', o.label))
     const input = el('input', 'input wide')
     input.type = 'text'
@@ -604,24 +688,62 @@ export function confirm(o: {
   })
 }
 
-export function toast(message: string, kind: 'info' | 'ok' | 'warn' | 'danger' = 'info', ms = 3200) {
+export type ToastKind = 'info' | 'ok' | 'warn' | 'danger'
+
+const TOAST_ICON: Record<ToastKind, IconName> = { info: 'information-circle', ok: 'check-circle', warn: 'exclamation-triangle', danger: 'exclamation-triangle' }
+
+function toastBox(): HTMLElement {
   if (!toastHost) {
-    toastHost = el('div', 'toast')
-    document.body.append(toastHost)
+    toastHost = el('div', 'toasts')
+    // announced by a screen reader without taking the focus
+    toastHost.setAttribute('role', 'status')
+    toastHost.setAttribute('aria-live', 'polite')
   }
-  toastHost.className = `toast ${kind} in`
-  toastHost.textContent = message
-  clearTimeout(toastTimer)
-  if (ms > 0) toastTimer = window.setTimeout(() => toastHost!.classList.remove('in'), ms)
+  if (!toastHost.isConnected) document.body.append(toastHost)
+  return toastHost
+}
+
+function toastNode(message: string, kind: ToastKind): HTMLElement {
+  const n = el('div', `toast ${kind}`)
+  n.append(icon(TOAST_ICON[kind], 16), el('span', 'toast-text', message))
+  return n
+}
+
+function dismiss(n: HTMLElement) {
+  n.classList.remove('in')
+  setTimeout(() => n.remove(), 200)
+}
+
+/** Up to three at a time, newest at the bottom; the same words twice in a row are said once. */
+export function toast(message: string, kind: ToastKind = 'info', ms = 3200) {
+  clearStatus()
+  if (ms <= 0) return status(message)
+  const box = toastBox()
+  const live = [...box.querySelectorAll<HTMLElement>('.toast.in')]
+  for (const n of live) if (n.querySelector('.toast-text')?.textContent === message) n.remove()
+  if (live.length >= 3) dismiss(live[0])
+  const n = toastNode(message, kind)
+  box.append(n)
+  requestAnimationFrame(() => n.classList.add('in'))
+  // a long sentence needs longer than a short one
+  setTimeout(() => dismiss(n), Math.max(ms, Math.min(9000, message.length * 60)))
 }
 
 /** A message that stays until something replaces or clears it — loading, mostly. */
 export function status(message: string) {
-  toast(message, 'info', 0)
+  if (!message) return clearStatus()
+  if (!statusNode?.isConnected) {
+    statusNode = toastNode(message, 'info')
+    toastBox().prepend(statusNode)
+  }
+  const text = statusNode.querySelector('.toast-text')!
+  if (text.textContent !== message) text.textContent = message
+  statusNode.classList.add('in')
 }
 
 export function clearStatus() {
-  toastHost?.classList.remove('in')
+  if (statusNode) dismiss(statusNode)
+  statusNode = null
 }
 
 /* ------------------------------------------------------------------------------------------- */
@@ -632,6 +754,7 @@ export function clearStatus() {
  * Call once at start-up. Returns nothing to unbind because both UIs live for the life of the page.
  */
 export function installShellKeys(drawer: () => Drawer | null) {
+  installTooltips()
   addEventListener(
     'keydown',
     (e) => {
@@ -754,16 +877,16 @@ export function lightbox(o: {
     })
     bar.append(pick)
   }
-  bar.append(button({ icon: 'x-mark', variant: 'ghost', title: 'close', key: 'Esc', onClick: close }))
+  bar.append(button({ icon: 'x-mark', variant: 'ghost', title: 'Close', key: 'Esc', onClick: close }))
 
   if (o.items.length > 1) {
     root.append(
-      button({ icon: 'chevron-left', variant: 'ghost', title: 'previous', onClick: () => step(-1) }),
+      button({ icon: 'chevron-left', variant: 'ghost', title: 'Previous', onClick: () => step(-1) }),
     )
   }
   root.append(figure, bar)
   if (o.items.length > 1) {
-    root.append(button({ icon: 'chevron-right', variant: 'ghost', title: 'next', onClick: () => step(1) }))
+    root.append(button({ icon: 'chevron-right', variant: 'ghost', title: 'Next', onClick: () => step(1) }))
   }
   // A click on the backdrop closes; one on the picture does not, so dragging to compare is safe.
   root.addEventListener('pointerdown', (e) => { if (e.target === root) close() })
@@ -803,8 +926,10 @@ let openMenu: (() => void) | null = null
 export function contextMenu(at: { x: number; y: number }, items: (MenuItem | 'separator')[]): void {
   openMenu?.()
   const root = el('div', 'ctx-menu')
+  root.setAttribute('role', 'menu')
+  const back = document.activeElement as HTMLElement | null
   const close = () => {
-    if (openMenu === close) openMenu = null
+    openMenu = null
     removeEventListener('pointerdown', away, true)
     removeEventListener('resize', close)
     removeEventListener('wheel', close, true)
@@ -816,6 +941,7 @@ export function contextMenu(at: { x: number; y: number }, items: (MenuItem | 'se
     if (item === 'separator') { root.append(el('div', 'ctx-sep')); continue }
     const b = el('button', `ctx-item${item.danger ? ' danger' : ''}`)
     if (item.icon) b.append(icon(item.icon, 14))
+    b.setAttribute('role', 'menuitem')
     b.append(el('span', '', item.label))
     b.onclick = () => { close(); item.onPick() }
     root.append(b)
@@ -829,8 +955,213 @@ export function contextMenu(at: { x: number; y: number }, items: (MenuItem | 'se
   root.style.left = `${Math.max(4, Math.min(at.x, innerWidth - r.width - 4))}px`
   root.style.top = `${Math.max(4, Math.min(at.y, innerHeight - r.height - 4))}px`
 
-  openMenu = close
+  openMenu = () => { close(); back?.focus?.() }
+  const rows = [...root.querySelectorAll<HTMLElement>('.ctx-item')]
+  rows[0]?.focus({ preventScroll: true })
+  root.addEventListener('keydown', (e) => {
+    const by = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
+    if (!by) return
+    e.preventDefault()
+    e.stopPropagation()
+    rows[(rows.indexOf(document.activeElement as HTMLElement) + by + rows.length) % rows.length]?.focus()
+  })
   addEventListener('pointerdown', away, true)
   addEventListener('resize', close)
   addEventListener('wheel', close, true)
+}
+
+/** Close whatever menu or panel is hanging open. */
+export const closePopover = () => openMenu?.()
+
+/**
+ * Hang a panel under a button: placed on screen, closed by a click elsewhere or a resize. Returns
+ * the function that closes it. What is in it, and its keys, are the caller's.
+ */
+export function placePopover(root: HTMLElement, anchor: HTMLElement): () => void {
+  openMenu?.()
+  const close = () => {
+    openMenu = null
+    removeEventListener('pointerdown', away, true)
+    removeEventListener('resize', close)
+    anchor.setAttribute('aria-expanded', 'false')
+    root.remove()
+  }
+  // a press on the button is the button's own: it closes the panel it opened
+  const away = (e: PointerEvent) => { if (!root.contains(e.target as Node) && !anchor.contains(e.target as Node)) close() }
+  const r = anchor.getBoundingClientRect()
+  root.style.left = `${Math.max(8, r.left)}px`
+  root.style.top = `${r.bottom + 6}px`
+  document.body.append(root)
+  anchor.setAttribute('aria-expanded', 'true')
+  openMenu = () => { close(); anchor.focus?.() }
+  addEventListener('pointerdown', away, true)
+  addEventListener('resize', close)
+  return close
+}
+
+/* ------------------------------------------------------------------------------------------- */
+
+export interface Command {
+  /** what it does, in the words on its button */
+  label: string
+  /** the heading it sits under */
+  group: string
+  /** extra words to match, and the quiet second line */
+  hint?: string
+  icon?: IconName
+  key?: string
+  run: () => void
+}
+
+/** Every word typed must be somewhere in the text. A match at the start of a word ranks first. */
+export function matchCommand(q: string, c: Pick<Command, 'label' | 'group' | 'hint'>): number {
+  const label = c.label.toLowerCase()
+  const all = `${label} ${c.group} ${c.hint ?? ''}`.toLowerCase()
+  let score = 0
+  for (const w of q.toLowerCase().split(/\s+/).filter(Boolean)) {
+    if (!all.includes(w)) return -1
+    score += label.startsWith(w) ? 4 : label.includes(` ${w}`) ? 3 : label.includes(w) ? 2 : 1
+  }
+  return score
+}
+
+let paletteOpen: (() => void) | null = null
+
+/**
+ * The command palette: type a few letters, press Enter.
+ *
+ * The commands are asked for each time it opens, so a list of worlds is the list of now.
+ */
+export function commandPalette(commands: () => Command[], placeholder = 'Search for a screen, a world or an action') {
+  if (paletteOpen) { paletteOpen(); return }
+  const all = commands()
+  const back = document.activeElement as HTMLElement | null
+  const scrim = el('div', 'cmdk-scrim')
+  const box = el('div', 'cmdk')
+  box.setAttribute('role', 'dialog')
+  box.setAttribute('aria-label', 'Command palette')
+  const field = el('div', 'cmdk-field')
+  const input = el('input')
+  input.placeholder = placeholder
+  input.setAttribute('aria-label', placeholder)
+  input.setAttribute('role', 'combobox')
+  input.setAttribute('aria-expanded', 'true')
+  input.setAttribute('aria-controls', 'cmdk-list')
+  field.append(icon('magnifying-glass', 18), input, el('kbd', '', 'Esc'))
+  const list = el('div', 'cmdk-list')
+  list.id = 'cmdk-list'
+  list.setAttribute('role', 'listbox')
+  box.append(field, list)
+  scrim.append(box)
+
+  let shown: Command[] = []
+  let at = 0
+  const close = () => { paletteOpen = null; removeEventListener('keydown', keys, true); scrim.remove(); back?.focus?.() }
+  const run = (c?: Command) => { if (c) { close(); c.run() } }
+  const mark = () => {
+    list.querySelectorAll('.list-row').forEach((n, i) => {
+      n.classList.toggle('on', i === at)
+      n.setAttribute('aria-selected', String(i === at))
+      if (i === at) { n.scrollIntoView({ block: 'nearest' }); input.setAttribute('aria-activedescendant', n.id) }
+    })
+  }
+  const draw = () => {
+    const q = input.value.trim()
+    shown = q
+      ? all.map((c) => ({ c, s: matchCommand(q, c) })).filter((x) => x.s >= 0).sort((a, b) => b.s - a.s).slice(0, 40).map((x) => x.c)
+      : all.slice(0, 80)
+    at = 0
+    list.replaceChildren()
+    let group = ''
+    shown.forEach((c, i) => {
+      if (!q && c.group !== group) list.append(el('div', 'cmdk-group', (group = c.group)))
+      const row = el('button', 'list-row')
+      row.type = 'button'
+      row.id = `cmdk-${i}`
+      row.tabIndex = -1
+      row.setAttribute('role', 'option')
+      if (c.icon) row.append(icon(c.icon, 16))
+      const main = el('span', 'list-main')
+      main.append(el('span', 'list-title', c.label))
+      if (c.hint) main.append(el('span', 'list-sub', c.hint))
+      row.append(main)
+      if (q) row.append(el('span', 'list-end', c.group))
+      if (c.key) row.append(el('kbd', '', c.key))
+      row.onpointermove = () => { if (at !== i) { at = i; mark() } }
+      row.onclick = () => run(c)
+      list.append(row)
+    })
+    if (!shown.length) list.append(el('p', 'empty', `Nothing matches "${q}"`))
+    mark()
+  }
+  const keys = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') close()
+    else if (e.key === 'ArrowDown') { at = Math.min(shown.length - 1, at + 1); mark() }
+    else if (e.key === 'ArrowUp') { at = Math.max(0, at - 1); mark() }
+    else if (e.key === 'Enter') run(shown[at])
+    else if (e.key !== 'Tab') { e.stopPropagation(); return }
+    e.preventDefault()
+    e.stopImmediatePropagation()
+  }
+  input.oninput = draw
+  scrim.addEventListener('pointerdown', (e) => { if (e.target === scrim) close() })
+  addEventListener('keydown', keys, true)
+  paletteOpen = close
+  document.body.append(scrim)
+  draw()
+  input.focus()
+}
+
+/**
+ * Tooltips in the page's own style, from the `title` every control already has.
+ *
+ * The title is lifted off while the tip shows, or the browser would draw its own over it, and put
+ * back after. A control focused from the keyboard shows its tip too, which a native title never does.
+ */
+export function installTooltips() {
+  const tip = el('div', 'tip')
+  tip.setAttribute('role', 'tooltip')
+  let owner: HTMLElement | null = null
+  let text = ''
+  let timer = 0
+  const hide = () => {
+    clearTimeout(timer)
+    if (owner && text && !owner.title) owner.title = text
+    owner = null
+    tip.classList.remove('in')
+  }
+  const show = (n: HTMLElement) => {
+    if (n === owner) return
+    hide()
+    // a button that already says it needs no bubble that says it again
+    if (!n.title || n.title === n.textContent?.trim()) return
+    owner = n
+    text = n.title
+    n.removeAttribute('title')
+    timer = window.setTimeout(() => {
+      if (!owner?.isConnected) return hide()
+      tip.textContent = text
+      if (!tip.isConnected) document.body.append(tip)
+      const r = owner.getBoundingClientRect()
+      const t = tip.getBoundingClientRect()
+      const below = r.bottom + 8 + t.height < innerHeight
+      tip.style.left = `${Math.max(6, Math.min(innerWidth - t.width - 6, r.left + r.width / 2 - t.width / 2))}px`
+      tip.style.top = `${below ? r.bottom + 8 : r.top - t.height - 8}px`
+      tip.classList.add('in')
+    }, 350)
+  }
+  addEventListener('pointerover', (e) => {
+    if (e.pointerType === 'touch') return
+    const n = (e.target as Element | null)?.closest?.<HTMLElement>('[title]')
+    if (n) show(n)
+    else if (owner && !owner.contains(e.target as Node)) hide()
+  })
+  addEventListener('focusin', (e) => {
+    const n = e.target as HTMLElement
+    if (n.title && n.matches(':focus-visible') && !n.matches('input, select, textarea')) show(n)
+    else hide()
+  })
+  addEventListener('pointerdown', hide, true)
+  addEventListener('scroll', hide, true)
+  addEventListener('keydown', hide, true)
 }

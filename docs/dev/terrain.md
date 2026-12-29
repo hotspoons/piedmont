@@ -41,6 +41,29 @@ vector tiles. Everything new targets the pyramid; the flat paths stay for older 
 - **Budgets:** decoded bytes resident and fetches in flight are capped; the farthest tiles are
   evicted first.
 
+## The ground past the map's edge
+
+`bake/piedmont_bake/outer.py` (what: `outerplan.py`) carries the same quadtree on past the edge, coarser with distance, out to
+the horizon an airliner sees: z13 for 12 km, z12 to 40, z11 to 70, z10 to 120, z9 to 200, z8 to 300, z7 and the z6 roots to 400 km.
+Elevation and pictures only: no OSM, so no roads, buildings, trees or physics come from it, and none are asked for.
+
+- **Files:** `web/outer/<z>/<x>_<y>.pack` and `.ktx2`, and `web/outer/index.json`, which has the shape of `layers.pyramid`. The
+  manifest carries only `layers.outer`: `{file, zmin, zmax, reach_m, tiles, bytes, sources}`. `web/pyr/` is not touched, so taking
+  the outer world out is dropping that one entry (`piedmont_bake outer <slug> --remove`).
+- **A tile** is a `pack-1` as above, with `dem.png` of 112 x 112 (the drawn grid has 14,000 corners at most) and a 512 x 512 picture.
+  The outermost samples are the height **on** the tile's edge, so two tiles of a level have the same numbers there.
+- **`edge` tiles** are the map's own tiles whose data ran out part of the way: the map's part as it was, the rest completed. They
+  stand in for the map's tile of that name; canopy and bare earth come along.
+- **Open water** is painted one blue, sRGB (20, 42, 56), and the ground shader knows it by that hue (`SEA_PARS` in
+  `world/outerground.ts`): no season, no snow, and it shines a little. Nothing else says a pixel is sea. Its height is 3 m under
+  sea level (0 at the map's edge), for the game's own sheet of water lies over it out to some 25 km and fades into it.
+- **In the game** `joinIndex` puts both indexes together for one `PyramidStream`; the roots are always held. Tiles coarser than the
+  map's coarsest leave its rectangle out, where the overview is better, and `heightAt` does the same. Turf and a wood's floor, which the shader draws near the eye, end 150 m past the
+  map, where nothing grows on them. A map that is a single raster
+  gets a stream of the outer tiles alone. Where there is an outer world the horizon sheet is not loaded.
+- **Colour:** the satellite composite is brought to NAIP's middle and spread over the map and the ring round it, what is left
+  between them fades out over 9 km, and the pyramid's own grading goes on top, about one grey for all tiles.
+
 ## The graded ground
 
 The road is not draped on the DEM; the DEM is graded to the road. On a graded bake
@@ -71,10 +94,37 @@ has been two meshes modelling the same ground at different samplings. The rule:
 4. **Authored grade changes happen before the spline** (`structures.json` `flatten`).
 5. **Physics stands on the same function** (`new Terrain(phys, site.groundAt)` in
    `game/world/physics.ts`): the wheels and the picture cannot disagree.
+6. **A stream's channel is part of that function** ([below](#streams)).
 
 Where two carriageways cross at different heights, the ground follows the earth and the elevated
 one is a **deck** with its own trimesh collider (`world/overpass.ts`); the bake records which
 stations are decks (`spine.elev_s`, `branches[].elev_s`) so the viewer and the raster agree.
+
+## Streams
+
+A finest tile is drawn with 12 m cells, wider than most streams. So the hillside covered the water, and someone standing
+beside it stood inside the drawn hill. The bake measures each stream's channel (`bake/piedmont_bake/streambed.py`: the
+course, the width, the banks 1, 2.5, 5 and 8 m out on each side, and what it runs over). Three files use it:
+
+- `world/streambed.ts` changes a height: a bed under the water, a clean waterline, the measured banks, and back to the
+  terrain 8 m out. `heightAt` in `scene.ts` goes through it, so everything that asks for the ground gets the same answer.
+  Where the bake graded the ground for a road, the road stays. Whether a road is a bridge is still decided by the earth
+  without the stream (`bareAt`).
+- `world/streammesh.ts` draws that ground finely near the eye. It takes the tile's own cells out and puts a finer grid in
+  their place. The edges of the grid lie on the cells next to it, so there is no crack and nothing to sink.
+  Where the next block is still coarse, a wall closes the step between the two; it goes once that block is fine too.
+- `world/streamrocks.ts` places the rocks, by the type of bed and by how rough the survey is. The nearest ones that
+  stand knee high and more are solid (`refreshRocks` in `game/world/physics.ts`, `PHYS_ROCK_RADIUS_M`, `PHYS_ROCK_BUDGET`).
+
+`visuals/streamground.ts` and `visuals/streamrocks.ts` put these on the screen. They are the only parts that use
+three.js. The work is cut into small steps, and a frame stops at the first step past 2 ms
+(`window.__streams.ground.stats` has the longest frame and the longest step). The settings are `STREAM_FINE_M`, `STREAM_FAR_M`, `STREAM_ROCKS` and `STREAM_ROCKS_MAX`.
+
+A map baked before this has no channels, and its streams look as they did. `waterways` adds them
+([bake.md](bake.md#running-it)). An area in the editor can change the bed and the width of its streams.
+
+`node probes/getout.mjs` leaves a car and a boat beside streams in the running game and compares the feet with the drawn
+ground and the water.
 
 ## Streaming everything else
 

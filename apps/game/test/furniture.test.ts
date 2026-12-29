@@ -6,7 +6,7 @@
 // pure function of a segment: which sub-spans are clear of the carriageway. It is arithmetic, so it
 // is tested here and only trusted on a screen after.
 import { describe, expect, it } from 'vitest'
-import { boomSignAt, clearSpans, kerbCorner, kerbJoinRings, type BoomJunction, type KerbEnd } from '../src/world/furniture'
+import { boomSignAt, squint, clearSpans, kerbCorner, kerbJoinRings, type BoomJunction, type KerbEnd } from '../src/world/furniture'
 
 // exactly the road, as a fraction of the segment, is on the carriageway
 const roadBetween = (a: number, b: number) => (t: number) => t < a || t >= b
@@ -26,14 +26,33 @@ describe('clipping a walk span against a road', () => {
 
   it('splits one segment that crosses a road and comes back', () => {
     const { spans, onRoad } = clearSpans(10, roadBetween(0.4, 0.6))
-    expect(spans).toEqual([[0, 0.4], [0.6, 1]])
+    expect(spans.flat().map((t) => Math.round(t * 50) / 50)).toEqual([0, 0.4, 0.6, 1])
     expect(onRoad).toBe(2)
   })
 
   it('trims a segment that runs onto the road and stops there', () => {
     const { spans, onRoad } = clearSpans(10, (t) => t < 0.7)
-    expect(spans).toEqual([[0, 0.7]])
+    expect(spans).toHaveLength(1)
+    expect(spans[0][1]).toBeCloseTo(0.7, 2)
     expect(onRoad).toBe(4)
+  })
+  it('finds an edge between two samples, from the clear side', () => {
+    const { spans } = clearSpans(4, roadBetween(0.33, 0.61))
+    expect(spans[0][1]).toBeLessThan(0.33)
+    expect(spans[0][1]).toBeCloseTo(0.33, 1)
+    expect(spans[1][0]).toBeGreaterThanOrEqual(0.61)
+    expect(spans[1][0]).toBeCloseTo(0.61, 1)
+  })
+})
+
+describe('a walk that meets a street at an angle', () => {
+  it('carries its back edge on to the kerb, or takes it back', () => {
+    expect(squint((u) => u < 1.3, 0.5, 3, 4)).toBeCloseTo(1.3, 1)
+    expect(squint((u) => u < -0.8, 0.5, 3, 4)).toBeCloseTo(-0.8, 1)
+  })
+  it('is cut square where it runs along the street more than up to it', () => {
+    expect(squint(() => true, 0.5, 3, 4)).toBe(0)
+    expect(squint(() => false, 0.5, 3, 4)).toBe(0)
   })
 
   it('emits nothing for a degenerate one-sample segment that is on the road', () => {
@@ -132,5 +151,16 @@ describe('which junctions earn a boom sign', () => {
 
   it('does not sign a mast far from the junction', () => {
     expect(at(100, 0, [jx()])).toBe(false)
+  })
+})
+
+describe('a fence line drawn over a street', () => {
+  it('stops at one edge and goes on from the other; a guard rail is let be', async () => {
+    const { buildBarriers } = await import('../src/world/furniture')
+    const coords = Array.from({ length: 31 }, (_, i) => [i * 2, 0, 0] as [number, number, number])
+    const at = (kind: string) => buildBarriers({ barriers: [{ kind, height_m: 1.5, coords }] } as never, () => 0, (x) => x > 20 && x < 32).counts[kind]
+    expect(at('fence').metres).toBe(48) // 60 m less the six pieces that touch the street
+    expect(at('guard_rail').metres).toBe(60)
+    expect(at('fence').posts).toBeLessThan(at('guard_rail').posts)
   })
 })

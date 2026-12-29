@@ -1,0 +1,33 @@
+{
+  "vehicle": 1,
+  "id": "scooter",
+  "name": "Kick scooter",
+  "note": "one foot on, the other pushes",
+  "class": "board",
+  "order": 60,
+  "icon": "m-scooter",
+  "mass": 85,
+  "size": { "length": 1, "width": 0.5, "height": 1 },
+  "body": { "radius": 0.32, "height": 1.9, "step": 0.15 },
+  "enter": "Get on",
+  "fits": true,
+  "camera": { "back": 3.8, "up": 1, "look": 1.25, "eye": [0.05, 1.72] },
+  "movement": {
+    "model": "wheels",
+    "top": 9,
+    "cruise": 5.5,
+    "accel": 2.4,
+    "brake": 5,
+    "roll": 0.16,
+    "reverse": 1,
+    "base": 0.85,
+    "steer": 0.6,
+    "grip": 6.5,
+    "soft": 0.25,
+    "lean": 0.8,
+    "hop": 2,
+    "wheel": 0.1
+  },
+  "model": { "figure": "scooter" },
+  "lamps": { "head": [0.38, 0.92, 0.02], "tail": [-0.5, 0.2, 0.02], "power": 0.3 }
+}

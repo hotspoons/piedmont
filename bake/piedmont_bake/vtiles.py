@@ -21,6 +21,7 @@ size_m · 2^(14−z)` (z13 2 km, z12 4 km, z11 8 km, …), which is the same phy
 tile at that z. `vectorlod`'s class/length tables are keyed on that z.
 
 WHAT IS IN A COARSE TILE: the four layers that read at distance — streams, trails, rail, roads.
+And the ponds, lakes and wide rivers (`water.areas`) that show at the level's scale, each thinned to it.
 Trails and streams are never dropped for being minor; they are length- and name-gated, so a long
 trail or river still crosses a coarse tile.
 
@@ -33,7 +34,7 @@ import json
 import shutil
 from pathlib import Path
 
-from shapely.geometry import LineString
+from shapely.geometry import LineString, Polygon
 
 from . import vectorlod
 
@@ -59,6 +60,11 @@ OUT_COORDS: dict[str, str] = {"roads": "coords", "trails": "coords", "rail": "co
 #: The class/kind key, kept as the manifest names it.
 CLASS_KEY: dict[str, str] = {"roads": "highway", "trails": "kind", "rail": "kind", "streams": "kind"}
 
+#: The open water of `water.areas`: the one layer of polygons.
+AREAS = "areas"
+#: A pond this many pixels across (of a tile drawn `vectorlod.VECTOR_PX` wide) is the smallest kept.
+WATER_PX = 3.0
+
 #: The leaf level: `vt/0` is ~1 km cells, so a coarse level `z`'s cell is `size_m · 2^(LEAF_Z − z)`.
 LEAF_Z = 14
 
@@ -74,12 +80,12 @@ def _line(coords) -> LineString | None:
 
 
 def gather(arrays: dict) -> dict[str, list[dict]]:
-    """The four coarse layers, as `vectorlod` features (`{"id","name","ref",<class>,"line"}` in m).
+    """The coarse layers, as `vectorlod` features (`{"id","name","ref",<class>,"line"}` in m).
 
     A source array that is absent or empty contributes nothing. A line with fewer than two points is
     skipped: a one-point "line" is a bad record, not a feature.
     """
-    out: dict[str, list[dict]] = {layer: [] for layer in vectorlod.LAYERS}
+    out: dict[str, list[dict]] = {layer: [] for layer in (*vectorlod.LAYERS, AREAS)}
     for layer, path in SOURCE.items():
         if len(path) == 1:
             items = arrays.get(path[0]) or []
@@ -94,6 +100,34 @@ def gather(arrays: dict) -> dict[str, list[dict]]:
                 "id": it.get("id"), "name": it.get("name"), "ref": it.get("ref"),
                 "highway": it.get("highway"), "kind": it.get("kind"), "line": line,
             })
+    # Open water is a polygon and not a line: `coarse_water` reduces it, `assign` places it like the rest.
+    for a in (arrays.get("water") or {}).get("areas") or []:
+        pts = [(float(c[0]), float(c[1])) for c in (a.get("ring") or []) if len(c) >= 2]
+        if len(pts) < 3:
+            continue
+        poly = Polygon(pts)
+        if poly.area > 0:
+            out[AREAS].append({**{k: a.get(k) for k in ("id", "name", "kind", "z")}, "line": poly})
+    return out
+
+
+def coarse_water(areas: list[dict], z: int, edge_m: float) -> list[dict]:
+    """The open water that shows in a tile at level `z`, as `water.areas` records thinned to its scale.
+
+    A pond under `WATER_PX` pixels across is not a thing anybody sees from there. The largest first, so
+    two bakes are the same.
+    """
+    tol = vectorlod.simplify_for(edge_m)
+    least = (tol * WATER_PX) ** 2 if z < vectorlod.FINEST_FULL_LEVEL else 0.0
+    out = []
+    for f in sorted(areas, key=lambda f: (-f["line"].area, str(f.get("id") or ""))):
+        if f["line"].area < least:
+            continue
+        thin = f["line"].simplify(tol, preserve_topology=True)
+        doc = {k: f[k] for k in ("id", "name", "kind", "z") if f.get(k) is not None}
+        doc["area_m2"] = round(float(f["line"].area), 1)
+        doc["ring"] = [[round(float(x), 1), round(float(y), 1)] for x, y in thin.exterior.coords]
+        out.append(doc)
     return out
 
 
@@ -107,7 +141,7 @@ def assign(features: dict[str, list[dict]], z: int, size_m: float = 1000.0) -> d
     """
     cell = cell_m_for(z, size_m)
     cells: dict[tuple[int, int], dict[str, list[dict]]] = {}
-    for layer in vectorlod.LAYERS:
+    for layer in (*vectorlod.LAYERS, AREAS):
         for f in features.get(layer, []):
             x0, y0, x1, y1 = f["line"].bounds
             for ix in range(int(x0 // cell), int(x1 // cell) + 1):
@@ -153,6 +187,9 @@ def build_level(features: dict[str, list[dict]], z: int, size_m: float = 1000.0)
             reduced = vectorlod.coarse_layer(layer, by_layer.get(layer, []), z, edge)
             if reduced:
                 _place(cell, layer, [_feature_doc(layer, f) for f in reduced])
+        ponds = coarse_water(by_layer.get(AREAS, []), z, edge)
+        if ponds:
+            cell.setdefault("water", {})["areas"] = ponds
         if cell:
             cells[(ix, iy)] = cell
     return cells
@@ -166,6 +203,38 @@ def levels_for(zmin: int, zmax: int) -> list[int]:
     """
     top = min(zmax, vectorlod.FINEST_FULL_LEVEL - 1)
     return [z for z in range(zmin, top + 1)] if top >= zmin else []
+
+
+def _n(cell: dict) -> int:
+    """How many things a cell holds: what the index says of it."""
+    return sum(len(v) if isinstance(v, list) else sum(len(w) for w in v.values()) for v in cell.values())
+
+
+def put_water(web: Path, vt: dict, water: dict) -> bool:
+    """The water of the coarse levels made anew from `water`, and nothing else in them touched. Changes the
+    index in `vt["levels"]` with it; says whether it did."""
+    from . import write_atomic
+
+    size, features, changed = float(vt.get("size_m", 1000.0)), gather({"water": water}), False
+    for z, level in (vt.get("levels") or {}).items():
+        want = {at: cell["water"] for at, cell in build_level(features, int(z), size).items()}
+        rows = {(t["x"], t["y"]): t for t in level.get("tiles") or []}
+        for at in sorted(set(rows) | set(want)):
+            f = web / "vt" / str(z) / f"{at[0]}_{at[1]}.json"
+            cell = json.loads(f.read_text()) if f.exists() else {}
+            if cell.get("water") == want.get(at):
+                continue
+            if want.get(at):
+                cell["water"] = want[at]
+            else:
+                cell.pop("water", None)
+            f.parent.mkdir(parents=True, exist_ok=True)
+            write_atomic(f, json.dumps(cell, separators=(",", ":")))
+            rows[at] = {**rows.get(at, {"x": at[0], "y": at[1]}), "n": _n(cell)}
+            changed = True
+        level["tiles"] = [rows[at] for at in sorted(rows)]
+        level["count"] = sum(t["n"] for t in level["tiles"])
+    return changed
 
 
 def write_levels(web: Path, arrays: dict, zmin: int, zmax: int, size_m: float = 1000.0) -> dict:
@@ -192,6 +261,6 @@ def write_levels(web: Path, arrays: dict, zmin: int, zmax: int, size_m: float = 
         for (ix, iy) in sorted(cells):
             cell = cells[(ix, iy)]
             (d / f"{ix}_{iy}.json").write_text(json.dumps(cell, separators=(",", ":")))
-            rows.append({"x": ix, "y": iy, "n": sum(len(v) if isinstance(v, list) else sum(len(w) for w in v.values()) for v in cell.values())})
+            rows.append({"x": ix, "y": iy, "n": _n(cell)})
         index[str(z)] = {"cell_m": cell_m_for(z, size_m), "tiles": rows, "count": sum(r["n"] for r in rows)}
     return index

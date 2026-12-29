@@ -1,8 +1,6 @@
 // WGS84 → this site's metres: the projectors the minimap, the scene and the search share.
 //
-// Pure math, no DOM, so the minimap's worker (minimap.worker.ts) can import it as well as the main
-// thread — they used to live in minimap.ts, which imports the interface kit and cannot load in a
-// worker. minimap.ts re-exports them, so every existing import keeps working.
+// Pure math, no DOM, so a worker can import it as well as the main thread.
 
 /**
  * WGS84 → local east/north metres about the site anchor (the `enu` frame), through ECEF.

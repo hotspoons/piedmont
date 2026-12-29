@@ -42,8 +42,10 @@ function buildSoundsTab(panel: HTMLElement): void {
     host.append(board)
     const bank = p.bank
     if (!bank) {
-      host.append(el('div', 'field-note', 'loading the bank…'))
-      setTimeout(render, 400)
+      const note = el('div', 'field-note', 'Loading the sounds…')
+      host.append(note)
+      // once, when it is there or has failed: polling drew a new sound board every 400 ms for ever
+      void p.loadBank().then(() => { if (p.bank) render(); else note.textContent = 'The sounds could not be loaded. Reload the page to try again.' })
       return
     }
     for (const slot of SOUND_SLOTS) {

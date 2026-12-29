@@ -22,8 +22,9 @@
 //
 // Configuration is environment, so the chart and a laptop run the same code. See README.md.
 
+import { EventEmitter } from 'node:events'
 import http from 'node:http'
-import { createReadStream } from 'node:fs'
+import { createReadStream, existsSync, readFileSync } from 'node:fs'
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { createGzip, gzip } from 'node:zlib'
 import path from 'node:path'
@@ -34,11 +35,16 @@ import { zipRead, zipWrite } from './zip.mjs'
 import { Captures } from './captures.mjs'
 import { ModelResolver } from './models.mjs'
 import * as levels from './levels.mjs'
+import { Logos } from './logos.mjs'
 import * as blender from './blender.mjs'
 import { GitRepo, scan as gitScan } from './gitrepo.mjs'
 import { Platform } from './platform.mjs'
 import { attachAgentRelay } from './agentws.mjs'
-import { McpAuth } from './mcpauth.mjs'
+import { ruleFor } from './mcproutes.mjs'
+import { decide } from './access.mjs'
+import { Auth } from './auth.mjs'
+import { Published } from './published.mjs'
+import { McpAuth, tokenMatches } from './mcpauth.mjs'
 import { publicMcpUrl } from './publicurl.mjs'
 import { McpBridge, documentsChanged } from './mcpbridge.mjs'
 import * as mcp from './mcp.mjs'
@@ -50,6 +56,7 @@ import { coveringRegions, drawnPolygon } from './osmbuild.mjs'
 import { Geofabrik, INDEX_URL } from './geofabrik.mjs'
 import { Tiles } from './tiles.mjs'
 import { Basemap } from './basemap.mjs'
+import { Flights } from './flights.mjs'
 import { Geocoder } from './geocode.mjs'
 import { LAYERS, layersAt, tilesFor, variantOf, tileLevelOf } from './layers.mjs'
 import { K8s } from './k8s.mjs'
@@ -83,9 +90,35 @@ const APP = path.resolve(arg('app', env.PIEDMONT_EDITOR_APP ?? path.join(REPO, '
  * `env` so a change in the editor's Settings takes effect without a restart.
  */
 const settings = await new Settings(DATA, env).load()
+const logos = new Logos(DATA)
+/*
+ * WHO MAY IN. Every request, file and socket goes through `decide()` with the caller this finds; see
+ * access.mjs for the rules and auth.mjs for the sessions. A service that cannot tell who is asking does
+ * not start: an address open to others with signing in switched off is refused right here.
+ */
+let auth
+try { auth = new Auth({ dataDir: DATA, env, host: HOST }) } catch (e) {
+  console.error(`worldeditor: ${e.message}`)
+  process.exit(1)
+}
+const authNotes = await auth.init()
+const givenKey = (env.PIEDMONT_EDITOR_ASSETSVC_KEY ?? '').trim()
+// a bake, a Blender and a git are given this process's environment, and have no use for the way in
+for (const k of ['PIEDMONT_EDITOR_ADMIN_PASSWORD', 'PIEDMONT_EDITOR_ASSETSVC_KEY']) delete env[k]
+/** what the asset service asks of whoever calls it: its key, in the variable or in the file it wrote */
+function assetsvcKey() {
+  if (givenKey) return givenKey
+  // read each time: the two may start in either order
+  try { return env.PIEDMONT_EDITOR_ASSETSVC_KEY_FILE ? readFileSync(env.PIEDMONT_EDITOR_ASSETSVC_KEY_FILE, 'utf8').trim() : '' } catch { return '' }
+}
 /** the Cloudflare token: from the environment, or entered in the Deploy panel; in memory, never written, never returned */
 const cfTokens = new TokenStore(env)
 const assetsvcUrl = () => settings.get('assetsvc.url').replace(/\/$/, '')
+/** `fetch`, with the key when, and only when, it goes to the asset service. A redirect is not followed with it. */
+const assetFetch = (url, init = {}) => {
+  const key = String(url).startsWith(`${assetsvcUrl()}/`) ? assetsvcKey() : ''
+  return key ? fetch(url, { ...init, redirect: 'error', headers: { ...init.headers, Authorization: `Bearer ${key}` } }) : fetch(url, init)
+}
 
 /**
  * The biggest road query this will run, MEASURED rather than guessed.
@@ -203,6 +236,7 @@ const overpass = new Overpass(
 )
 const tiles = new Tiles(store, overpass)
 const basemap = new Basemap(store, { enabled: env.PIEDMONT_EDITOR_BASEMAP !== 'off' })
+const flights = new Flights({ source: settings.get('flights.source') })
 const geocoder = new Geocoder(store, {
   url: settings.get('nominatim.url'),
   minIntervalMs: Number(env.PIEDMONT_EDITOR_NOMINATIM_INTERVAL ?? 1100),
@@ -257,6 +291,9 @@ const runs = new Runs(store, k8s, {
   // enough blocks that the side, not the count, decides: 36 covers a 60 km square at 10 km
   maxShards: Number(env.PIEDMONT_EDITOR_MAX_SHARDS ?? 36),
   resources: JSON.parse(env.PIEDMONT_EDITOR_BAKE_RESOURCES ?? '{"requests":{"cpu":"8","memory":"32Gi"},"limits":{"cpu":"64","memory":"384Gi"}}'),
+  // brand logos: read at every bake, so a key typed into Settings works for the next one
+  logos: () => ({ sources: settings.get('logos.sources'), sites: settings.value('logos.sites'), key: settings.get('logos.key'), max: settings.value('logos.max'), typed: settings.source('logos.key') === 'ui' }),
+  logoSecret: env.PIEDMONT_EDITOR_LOGO_SECRET ?? '',
   python: env.PIEDMONT_EDITOR_PYTHON ?? path.join(REPO, 'bake/.venv/bin/python'),
   cwd: env.PIEDMONT_EDITOR_BAKE_DIR ?? path.join(REPO, 'bake'),
 })
@@ -310,19 +347,31 @@ settings.onChange((changed) => {
   }
   if (changed.includes('osm.importImage')) runs.cfg.osmImportImage = settings.get('osm.importImage')
   if (changed.includes('nominatim.url')) geocoder.url = settings.get('nominatim.url').replace(/\/$/, '')
+  if (changed.includes('flights.source')) Object.assign(flights, { source: settings.get('flights.source'), left: null, until: 0 })
   if (changed.includes('bake.image')) runs.cfg.image = settings.get('bake.image')
   if (changed.length) console.log(`settings: ${changed.join(', ')} changed`)
 })
 
 /* ---- http plumbing ---------------------------------------------------------------------------- */
 
+/*
+ * ANOTHER SITE MAY NOT READ THIS SERVICE. The page is served from here, and in development Vite
+ * proxies to here, so both are same-origin and need no header at all. PIEDMONT_EDITOR_CORS names
+ * the other origins an operator wants to let in, separated by commas; `*` is refused, because this
+ * API runs bakes, writes files and holds credentials, and a wildcard is every page on the web.
+ */
+const ALLOWED = String(env.PIEDMONT_EDITOR_CORS ?? '').split(',').map((o) => o.trim().replace(/\/$/, '')).filter(Boolean)
+if (ALLOWED.includes('*')) console.warn('PIEDMONT_EDITOR_CORS: "*" is ignored; name the origins that may call this service')
 const CORS = {
-  // In the pod the app is served from this origin and this costs nothing. In development Vite is
-  // on 5212 and proxies to here, which is also same-origin — so `*` is only ever reached by a
-  // person poking at the API with curl.
-  'Access-Control-Allow-Origin': env.PIEDMONT_EDITOR_CORS ?? '*',
   'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type',
+}
+/** Name the caller's origin if the operator let it in. Set before any handler writes its head. */
+function allowOrigin(req, res) {
+  if (!ALLOWED.length) return
+  res.setHeader('Vary', 'Origin')
+  const from = req.headers.origin
+  if (from && from !== '*' && ALLOWED.includes(from)) res.setHeader('Access-Control-Allow-Origin', from)
 }
 
 // Returns true, always — `api()` hands that back so the router knows the route was handled. A
@@ -362,7 +411,7 @@ const json = (res, status, body) => {
       'Content-Type': 'application/json',
       'Content-Encoding': 'gzip',
       'Content-Length': out.length,
-      Vary: 'Accept-Encoding',
+      Vary: 'Accept-Encoding, Origin',
       ...CORS,
     })
     res.end(out)
@@ -429,6 +478,12 @@ const TYPES = {
   '.wasm': 'application/wasm',
   '.txt': 'text/plain; charset=utf-8',
 }
+/**
+ * On every file somebody put on the volume. Opened as a page of its own, an SVG or an HTML file would run
+ * its script as the editor, with the cookie of whoever opened it. This says it may run nothing; it changes
+ * nothing for a file the page loads as data.
+ */
+const INERT = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:"
 const typeOf = (f) => TYPES[path.extname(f).toLowerCase()] ?? 'application/octet-stream'
 
 /**
@@ -439,13 +494,13 @@ const typeOf = (f) => TYPES[path.extname(f).toLowerCase()] ?? 'application/octet
  * gzipping them again only burns CPU, so the test is on the extension, exactly as the dev
  * middleware does it.
  */
-async function sendFile(req, res, file, { cache = 'no-cache' } = {}) {
+async function sendFile(req, res, file, { cache = 'no-cache', inert = false } = {}) {
   const st = await stat(file).catch(() => null)
   if (!st || !st.isFile()) return false
   const gz = /\bgzip\b/.test(String(req.headers['accept-encoding'] ?? '')) && /\.(json|geojson|js|mjs|css|html|svg|txt)$/i.test(file)
-  const head = { 'Content-Type': typeOf(file), 'Cache-Control': cache, ...CORS }
+  const head = { 'Content-Type': typeOf(file), 'Cache-Control': cache, ...(inert ? { 'Content-Security-Policy': INERT } : {}), ...CORS }
   if (gz) {
-    res.writeHead(200, { ...head, 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' })
+    res.writeHead(200, { ...head, 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding, Origin' })
     createReadStream(file).pipe(createGzip()).pipe(res)
   } else {
     res.writeHead(200, { ...head, 'Content-Length': st.size })
@@ -472,11 +527,16 @@ async function proxyAssetsvc(req, res, rest) {
   const init = { method: req.method, headers: {}, signal: AbortSignal.timeout(300000) }
   if (req.headers['content-type']) init.headers['content-type'] = req.headers['content-type']
   if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') init.body = await readBody(req, 64 * 1024 * 1024)
-  const up = await fetch(url, init)
+  const up = await assetFetch(url, init)
+  if (up.status === 401) {
+    // not the person's to fix by signing in again, so it must not look like that
+    return json(res, 502, { error: 'The asset service does not know this editor.', hint: 'give both the same key: ASSETSVC_KEY there, PIEDMONT_EDITOR_ASSETSVC_KEY (or _KEY_FILE) here' })
+  }
   const buf = Buffer.from(await up.arrayBuffer())
   res.writeHead(up.status, {
     'Content-Type': up.headers.get('content-type') ?? 'application/octet-stream',
     'Content-Length': buf.length,
+    'Content-Security-Policy': INERT,
     ...CORS,
   })
   res.end(buf)
@@ -504,6 +564,11 @@ function dist2(t, z, lon, lat) {
  * reaches tools that only exist in a page — the wasm shell and the TypeScript service.
  */
 const mcpAuth = await new McpAuth({ dataDir: DATA, env }).load()
+if (!auth.off && !mcpAuth.required) {
+  // or the MCP endpoint would be the way round the front door
+  mcpAuth.required = true
+  if (env.PIEDMONT_EDITOR_MCP_AUTH) console.warn('PIEDMONT_EDITOR_MCP_AUTH=off counts only when signing in is off too (PIEDMONT_EDITOR_AUTH=off, on this machine): the token is asked for')
+}
 const mcpBridge = new McpBridge({ log: console })
 
 /**
@@ -512,11 +577,11 @@ const mcpBridge = new McpBridge({ log: console })
  */
 const STARTED = new Date().toISOString()
 
-async function apiFetch(method, apiPath, body, opts = {}) {
+const apiFetchFor = (caller) => async function apiFetch(method, apiPath, body, opts = {}) {
   const r = await fetch(`http://127.0.0.1:${PORT}${apiPath}`, {
     method,
-    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: { ...auth.internalHeaders(caller), ...(opts.bytes ? { 'Content-Type': 'application/octet-stream' } : body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+    body: opts.bytes ?? (body === undefined ? undefined : JSON.stringify(body)),
   })
   // bytes, for a tool that hands an image back: an asset's drawn view
   if (opts.raw) {
@@ -544,16 +609,82 @@ async function apiFetch(method, apiPath, body, opts = {}) {
   return parsed
 }
 
+/** The worlds somebody opened to people who are not signed in, as a deploy would publish them. */
+const published = new Published({
+  setting: () => settings.get('public.worlds'),
+  baked: async () => (await store.bakedSlugs()).keys(),
+  plan: (worlds) => deploy.plan({ store, worlds, assetsvc: assetsvcUrl(), transpile: programs.transpile, fetch: assetFetch }),
+})
+settings.onChange((changed) => { if (changed.some((k) => k === 'public.worlds' || k === 'assetsvc.url')) published.forget() })
+
+async function sendPublished(req, res, pathname) {
+  const o = await published.find(pathname)
+  if (o?.file && (await sendFile(req, res, o.file, { inert: true }))) return
+  if (o?.body !== undefined) return json(res, 200, JSON.parse(o.body))
+  if (o?.url) {
+    const up = await assetFetch(o.url)
+    if (up.ok) {
+      const buf = Buffer.from(await up.arrayBuffer())
+      res.writeHead(200, { 'Content-Type': o.contentType, 'Content-Length': buf.length, 'Cache-Control': 'no-cache', 'Content-Security-Policy': INERT, ...CORS })
+      return res.end(buf)
+    }
+  }
+  return refused(req, res, { status: 401, error: 'Sign in first.', signIn: true })
+}
+
+/** A page goes to the sign-in page and comes back; anything else is told in JSON. */
+function refused(req, res, { status, error, signIn = false }, pathname = '') {
+  if (signIn && req.method === 'GET' && (pathname === '/' || pathname.endsWith('.html'))) {
+    // relative to this address, so that it holds behind any proxy; the part after the # stays in the browser
+    res.writeHead(302, { Location: `/login.html?next=${encodeURIComponent(req.url)}`, 'Cache-Control': 'no-store' })
+    return res.end()
+  }
+  if (signIn) res.setHeader('X-Piedmont-Sign-In', 'needed')
+  // what is still being sent is not going to be read
+  if (!['GET', 'HEAD'].includes(req.method)) res.setHeader('Connection', 'close')
+  return json(res, status, { error })
+}
+
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host ?? 'localhost'}`)
+  let url
+  try {
+    // an address or a Host that is no address must not throw where nobody catches it
+    url = new URL(req.url, 'http://localhost')
+  } catch {
+    return json(res, 400, { error: 'that is not an address' })
+  }
   const seg = url.pathname.split('/').filter(Boolean)
   const q = url.searchParams
+  allowOrigin(req, res)
+  res.setHeader('X-Content-Type-Options', 'nosniff')
+  res.setHeader('Referrer-Policy', 'same-origin')
+  // the page a password is typed in takes nothing from anywhere else, and stands in nobody's frame
+  if (url.pathname === '/login.html') res.setHeader('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'; object-src 'none'")
+  else if (!url.pathname.endsWith('.js')) res.setHeader('Content-Security-Policy', "frame-ancestors 'self'")
   try {
     if (req.method === 'OPTIONS') {
       res.writeHead(204, CORS)
       res.end()
       return
     }
+
+    /*
+     * A ROUTE EXISTS WHEN mcproutes.mjs SAYS SO, and so does who may take it. That table names the MCP
+     * tool for each one, or why there is none, and then a word of access.mjs. It is asked here, before
+     * anything is served, for files as well: a route added below and not there answers 404, and one
+     * with no word is refused.
+     */
+    const rule = ruleFor(req.method, url.pathname)
+    if (!rule) return json(res, 404, { error: `no route for ${req.method} ${url.pathname}. (A new one is declared in mcproutes.mjs, with its MCP tool and who may take it.)` })
+    let caller = null
+    try { caller = auth.caller(req, mcpAuth) } catch (e) {
+      if (rule.who !== 'anyone') throw e // health still answers when nobody can be let in
+    }
+    const may = decide(rule.who, caller, req, { env, mcp: mcpAuth, url })
+    if (!may.ok) return refused(req, res, may, url.pathname)
+    if (may.published) return await sendPublished(req, res, url.pathname)
+    // the game's page draws nothing for a stranger while no world is open: ask who it is instead
+    if (!caller && url.pathname === '/index.html' && !published.open) return refused(req, res, { status: 401, error: 'Sign in first.', signIn: true }, url.pathname)
 
     /* the bake tree, and the editor's save — the dev middleware's contract, in a pod */
     if (seg[0] === 'sites') {
@@ -563,7 +694,7 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { ok: true, bytes })
       }
       const file = store.fileFor(rel)
-      if (file && (await sendFile(req, res, file))) return
+      if (file && (await sendFile(req, res, file, { inert: true }))) return
       // never an HTML fallback: `r.json()` on '<!doctype' is a bug two agents have already paid for
       return json(res, 404, { error: 'not found', path: url.pathname })
     }
@@ -577,15 +708,16 @@ const server = http.createServer(async (req, res) => {
      * app image below) is what makes `<data>/assets/` and `<data>/surfaces/` the operator's override
      * layer — drop a replacement `.glb` or texture there and the editor uses it with no rebuild.
      */
-    if (req.method === 'GET') {
+    // (Not for a stranger: what is on the volume is this installation's.)
+    if (caller && req.method === 'GET') {
       const file = store.publicFile(url.pathname)
-      if (file && (await sendFile(req, res, file, { cache: /\/assets\/.*-[A-Za-z0-9_]{8}\./.test(url.pathname) ? 'public, max-age=31536000, immutable' : 'no-cache' }))) return
+      if (file && (await sendFile(req, res, file, { inert: true, cache: 'private, no-cache' }))) return
     }
 
     if (seg[0] === 'assetsvc') return await proxyAssetsvc(req, res, seg.slice(1).join('/'))
 
     if (seg[0] === 'api') {
-      const r = await api(req, res, seg.slice(1), q, url)
+      const r = await api(req, res, seg.slice(1), q, url, caller)
       if (r !== undefined) return r
     }
 
@@ -593,20 +725,22 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET') {
       const rel = url.pathname === '/' ? 'world.html' : url.pathname.replace(/^\/+/, '')
       const file = path.resolve(APP, rel)
-      if (file.startsWith(APP) && (await sendFile(req, res, file, { cache: /\/assets\/.*-[A-Za-z0-9_]{8}\./.test(url.pathname) ? 'public, max-age=31536000, immutable' : 'no-cache' }))) return
+      if (file.startsWith(APP + path.sep) && (await sendFile(req, res, file, { cache: /\/assets\/.*-[A-Za-z0-9_]{8}\./.test(url.pathname) ? 'public, max-age=31536000, immutable' : 'no-cache' }))) return
     }
 
     return json(res, 404, { error: `no route for ${req.method} ${url.pathname}` })
   } catch (e) {
-    const status = e?.status ?? (e?.code === 'ENOENT' ? 404 : 500)
+    const status = e?.status ?? (e?.code === 'ENOENT' ? 404 : e instanceof URIError ? 400 : 500)
     if (status >= 500) console.error(`${req.method} ${url.pathname}:`, e)
     return json(res, status, { error: String(e?.message ?? e) })
   }
 })
 
-async function api(req, res, seg, q) {
+async function api(req, res, seg, q, url, caller) {
+  if (seg[0] === 'auth' || seg[0] === 'users') return auth.handle(req, res, seg, url, caller)
   /* ---- liveness, readiness, what this is pointed at ---- */
   if (seg[0] === 'health') {
+    if (!caller) return json(res, 200, { ok: true }) // a probe needs no more, and a stranger gets no more
     // WHICH BUILD, because a program that typechecks against one editor can fail in another: the
     // image sha (PIEDMONT_EDITOR_BUILD, from the Dockerfile's GIT_SHA) and the program API's hash
     return json(res, 200, { ok: true, data: store.root, build: process.env.PIEDMONT_EDITOR_BUILD ?? null, programApi: await programs.apiHash().catch(() => null), node: process.version, started: STARTED })
@@ -648,6 +782,7 @@ async function api(req, res, seg, q) {
       overpass: overpass.describe(),
       basemap: basemap.describe(),
       geocoder: geocoder.describe(),
+      flights: flights.describe(),
       layers: LAYERS.map((l) => ({ id: l.id, label: l.label, minZoom: l.minZoom, maxZoom: l.maxZoom, tile: l.tile, kind: l.kind })),
       runs: runs.describe(),
       assetsvc: assetsvcUrl() ? '/assetsvc' : null,
@@ -666,6 +801,7 @@ async function api(req, res, seg, q) {
   }
 
   /* ---- the games' relay: who is where in a shared Squishy Hunt, and who claimed what ---- */
+  if (seg[0] === 'rooms') auth.hold(caller, res)
   if (seg[0] === 'rooms') return rooms.handle(req, res, seg.slice(1), { json, readJson, cors: CORS })
 
   /* ---- the map ---- */
@@ -946,6 +1082,12 @@ async function api(req, res, seg, q) {
     return json(res, 200, await geocoder.search(q.get('q') ?? '', { refresh: q.get('refresh') === '1' }))
   }
 
+  /** the aircraft round a place, now (flights.mjs) */
+  if (seg[0] === 'flights' && seg.length === 1 && req.method === 'GET') {
+    const { status, body } = await flights.near(Number(q.get('lat') ?? NaN), Number(q.get('lon') ?? NaN))
+    return json(res, status, body)
+  }
+
   /* ---- the place index: found somewhere, keep it ---- */
 
   if (seg[0] === 'places' && seg.length === 1) {
@@ -953,12 +1095,14 @@ async function api(req, res, seg, q) {
     if (req.method === 'POST') {
       const body = await readJson(req)
       if (!Number.isFinite(body.lat) || !Number.isFinite(body.lon)) return json(res, 400, { error: 'lat and lon are required' })
+      if (body.id !== undefined && !/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(String(body.id))) return json(res, 400, { error: 'an id is letters, digits, - and _' })
       const id = body.id ?? `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
       return json(res, 201, { place: await store.putPlace({ ...body, id }) })
     }
   }
   if (seg[0] === 'places' && seg.length === 2) {
     const id = seg[1]
+    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(id)) return json(res, 400, { error: 'an id is letters, digits, - and _' })
     if (req.method === 'GET') {
       const p = await store.getPlace(id)
       return p ? json(res, 200, { place: p }) : json(res, 404, { error: `no place ${id}` })
@@ -1156,11 +1300,11 @@ async function api(req, res, seg, q) {
     return c ? json(res, 200, { capture: c, manifest: await captures.manifest(seg[1]) }) : json(res, 404, { error: `no capture ${seg[1]}` })
   }
   if (seg[0] === 'captures' && seg.length === 2 && req.method === 'PATCH') {
-    const c = await captures.get(seg[1])
-    if (!c) return json(res, 404, { error: `no capture ${seg[1]}` })
-    const b = await readJson(req)
     // the world it belongs to, the rig it was shot on, a note: the chapters are not editable here
-    return json(res, 200, { capture: await captures.put({ ...c, ...(b.world !== undefined ? { world: b.world } : {}), ...(b.note !== undefined ? { note: b.note } : {}), ...(b.rig !== undefined ? { rig: b.rig } : {}) }) })
+    return json(res, 200, { capture: await captures.update(seg[1], await readJson(req)) })
+  }
+  if (seg[0] === 'captures' && seg.length === 2 && req.method === 'DELETE') {
+    return json(res, 200, { deleted: await captures.remove(seg[1]) })
   }
   if (seg[0] === 'captures' && seg[2] === 'chapters' && req.method === 'POST') {
     return json(res, 200, await captures.beginChapter(seg[1], await readJson(req)))
@@ -1266,7 +1410,7 @@ async function api(req, res, seg, q) {
     if (req.method === 'PUT') {
       const prev = await store.getLevel(id)
       if (!prev) return json(res, 404, { error: `no level ${id}` })
-      const body = levels.withDefaults({ ...prev, ...(await readJson(req)), id })
+      const body = levels.withDefaults(levels.merged(prev, await readJson(req), id))
       const v = levels.validate(body)
       if (v.errors.length) return json(res, 400, { error: 'this level does not validate', ...v, ok: false })
       return json(res, 200, { level: await store.putLevel(body), warnings: v.warnings })
@@ -1289,6 +1433,8 @@ async function api(req, res, seg, q) {
    * service mints the OTP and opens the upstream socket, and `/api/agent/tunnel` relays the bytes.
    */
   if (seg[0] === 'agent') {
+    /** an administrator may hand the token out; anybody else has to have it already */
+    const mayShow = () => caller?.role === 'admin' || mcpAuth.authorised(req, url)
     try {
       if (seg.length === 1 && req.method === 'GET') return json(res, 200, await platform.info())
       if (seg[1] === 'credential') {
@@ -1296,13 +1442,26 @@ async function api(req, res, seg, q) {
         if (req.method === 'DELETE') return json(res, 200, await platform.clear())
       }
       /*
-       * WHAT THE AGENT TAB NEEDS: the URL, the token to paste, whether it is enforced, and who is
-       * attached. It is NOT gated by the token — the page asking is the page that shows you the
-       * token, and requiring the secret to learn the secret is a locked door with the key inside.
-       * It is same-origin and behind whatever fronts the editor, which is the boundary that counts.
+       * WHAT SETTINGS, AGENT NEEDS: the URL, whether a token is enforced, who is attached, and the
+       * token to paste, that last one ONLY for a caller who already has it. The page is a stranger
+       * like any other until a person signs that browser in; see mcpauth.mjs.
        */
       if (seg[1] === 'mcp' && seg[2] === 'config' && req.method === 'GET') {
-        return json(res, 200, { url: mcpUrl(req), auth: mcpAuth.describe(), bridge: mcpBridge.describe() })
+        return json(res, 200, { url: mcpUrl(req), auth: { ...mcpAuth.describe(mayShow()), pasted: mcpAuth.authorised(req, url) }, bridge: mcpBridge.describe() })
+      }
+      /* sign this browser in with the token, or out */
+      if (seg[1] === 'mcp' && seg[2] === 'session') {
+        if (req.method === 'POST') {
+          const body = await readJson(req).catch(() => ({}))
+          if (!tokenMatches(String(body?.token ?? '').trim(), mcpAuth.token)) return json(res, 401, { error: 'That is not this editor’s token.' })
+          res.setHeader('Set-Cookie', mcpAuth.cookie(req))
+          return json(res, 200, { url: mcpUrl(req), auth: { ...mcpAuth.describe(true), pasted: true } })
+        }
+        if (req.method === 'DELETE') {
+          res.setHeader('Set-Cookie', mcpAuth.cookie(req, { on: false }))
+          return json(res, 200, { url: mcpUrl(req), auth: mcpAuth.describe(caller?.role === 'admin') })
+        }
+        return json(res, 405, { error: 'POST signs this browser in, DELETE signs it out' })
       }
       /* which window owns the MCP connection, and moving it. The panel in every editor calls
          this; `pageId` may be the short id or the window's name. */
@@ -1312,12 +1471,10 @@ async function api(req, res, seg, q) {
       }
       if (seg[1] === 'mcp' && seg[2] === 'config' && req.method === 'POST') {
         const body = await readJson(req)
-        try {
-          const token = await mcpAuth.set(body?.token)
-          return json(res, 200, { url: mcpUrl(req), auth: { ...mcpAuth.describe(), token } })
-        } catch (e) {
-          return json(res, e.status ?? 500, { error: String(e.message ?? e) })
-        }
+        await mcpAuth.set(body?.token)
+        mcpBridge.dropAll()
+        res.setHeader('Set-Cookie', mcpAuth.cookie(req)) // the old cookie died with the old token
+        return json(res, 200, { url: mcpUrl(req), auth: mcpAuth.describe(true) })
       }
       /*
        * THE MCP SERVER, and what a session should be told about it.
@@ -1341,9 +1498,7 @@ async function api(req, res, seg, q) {
         })
       }
       if (seg[1] === 'mcp' && req.method === 'POST') {
-        const verdict = mcpAuth.check(req, new URL(req.url, 'http://localhost'))
-        if (!verdict.ok) return json(res, 401, { error: verdict.why })
-        const out = await mcp.handle(await readJson(req), { root: store.root, store, levels, apiFetch, bridge: mcpBridge })
+        const out = await mcp.handle(await readJson(req), { root: store.root, store, levels, apiFetch: apiFetchFor(caller ?? { kind: 'agent' }), fetchBytes: fetchArchive, bridge: mcpBridge })
         /*
          * A JSON-RPC notification has no reply, and 202 with an empty body is what says so.
          *
@@ -1564,9 +1719,11 @@ async function api(req, res, seg, q) {
       ],
       0,
     )
-    const { ways, cache } = await overpass.drivable(bbox)
+    // Map servers that do not answer cost the road count and nothing else: the area is still an
+    // area, and a person must be able to save the shape they just drew.
+    const { ways, cache, failed } = await overpass.drivable(bbox).catch((e) => ({ ways: [], cache: 'miss', failed: String(e?.message ?? e) }))
     const selection = worlds.selectWays(ways, { centre: circle, radius_m: circle.radius_m, boundary: ring })
-    return json(res, 200, { circle, bbox, selection, primary: worlds.suggestPrimary(selection), cache, warnings: v.warnings })
+    return json(res, 200, { circle, bbox, selection, primary: worlds.suggestPrimary(selection), cache, warnings: v.warnings, ...(failed ? { uncounted: failed } : {}) })
   }
   if (seg[0] === 'worlds' && seg.length === 2) {
     const slug = seg[1]
@@ -1599,6 +1756,17 @@ async function api(req, res, seg, q) {
     if (body.slug !== 'all' && !(await store.getWorld(body.slug))) return json(res, 404, { error: `no world ${body.slug} — define it first` })
     return json(res, 202, { run: await runs.bake(body.slug, body) })
   }
+  if (seg[0] === 'runs' && seg[1] === 'refresh' && req.method === 'POST') {
+    const body = await readJson(req)
+    return json(res, 202, { run: await runs.refresh(body.slug ?? 'all') })
+  }
+  if (seg[0] === 'runs' && seg[1] === 'logos' && req.method === 'POST') {
+    const body = await readJson(req)
+    return json(res, 202, { run: await runs.logos(body.slug ?? 'all') })
+  }
+  /* ---- the logos on shop signs: what a world has, and what somebody chose ---- */
+  if (seg[0] === 'logos' && seg.length === 2 && req.method === 'GET') return json(res, 200, await logos.list(seg[1]))
+  if (seg[0] === 'logos' && seg.length === 2 && req.method === 'PUT') return json(res, 200, await logos.set(seg[1], await readJson(req)))
   if (seg[0] === 'runs' && seg[1] === 'publish' && req.method === 'POST') {
     const body = await readJson(req)
     return json(res, 202, { run: await runs.publish(body.slug ?? 'all', body) })
@@ -1639,13 +1807,46 @@ async function api(req, res, seg, q) {
  * Attached before `listen` because `upgrade` is an event on the server and a browser that connects
  * in the first milliseconds would otherwise be dropped with no handler and no explanation.
  */
-attachAgentRelay(server, { platform })
-mcpBridge.attach(server, { auth: mcpAuth })
+/*
+ * NOBODY IS HANDED A SOCKET THAT WAS NOT ASKED ABOUT. The two that take them listen here and not on the
+ * server, so one added later is shut until it has a row in mcproutes.mjs. `sameOrigin` matters most for
+ * these: a browser sends a cookie with a socket from any page, and no CORS stops it reading the answer.
+ */
+const sockets = new EventEmitter()
+server.on('upgrade', (req, socket, head) => {
+  socket.on('error', () => {})
+  let answer = { status: 400, error: 'Bad Request' }
+  try {
+    const url = new URL(req.url, 'http://localhost')
+    const rule = ruleFor(req.method, url.pathname, { upgrade: true })
+    const caller = auth.caller(req, mcpAuth)
+    answer = rule ? decide(rule.who, caller, req, { env, upgrade: true, mcp: mcpAuth, url }) : { status: 404, error: 'Not Found' }
+    if (answer.ok) {
+      auth.hold(caller, socket)
+      if (sockets.emit('upgrade', req, socket, head)) return
+    }
+  } catch (e) { answer = { status: e.status ?? 400 } }
+  // a status, not a silent end: a page that is refused has to be able to say why
+  socket.end(`HTTP/1.1 ${answer.status ?? 404} ${http.STATUS_CODES[answer.status ?? 404]}\r\nConnection: close\r\n\r\n`)
+})
+attachAgentRelay(sockets, { platform })
+mcpBridge.attach(sockets)
 
 server.listen(PORT, HOST, () => {
   console.log(`worldeditor on http://${HOST}:${PORT}`)
   console.log(`  data      ${store.root}`)
   console.log(`  app       ${APP}`)
+  // where, never what: a log is read by more people than the volume is
+  console.log(`  mcp       token ${mcpAuth.required ? 'required' : 'not required'}, kept in ${mcpAuth.describe().where}`)
+  for (const l of authNotes) console.log(`  ${l}`)
+  if (!auth.off && !existsSync(path.join(APP, 'login.html'))) console.warn(`  sign-in   there is no sign-in page in ${APP}: build the app again (npm run build -w apps/game)`)
+  const link = auth.off ? null : auth.setupLink((env.PIEDMONT_EDITOR_PUBLIC_URL || `http://localhost:${PORT}`).replace(/\/$/, ''))
+  if (link) {
+    console.log('  sign-in   nobody can sign in yet. Open this once to make the first administrator (at the address you reach the editor by):')
+    console.log(`            ${link}`)
+    console.log(`            or, on this machine: node services/worldeditor/usercli.mjs add <name> --admin --data ${DATA}`)
+  }
+  if (assetsvcUrl() && !assetsvcKey() && !auth.off) console.warn('  assetsvc  no key for it (PIEDMONT_EDITOR_ASSETSVC_KEY or _KEY_FILE): it will refuse this editor')
   console.log(`  overpass  ${overpass.urls[0] ?? '(none)'}`)
   console.log(`  runner    ${runs.runner}${runs.runner === 'kubernetes' ? ` (${k8s.namespace}, ${runs.cfg.image}, pvc ${runs.cfg.claim})` : runs.runner === 'docker' ? ` (${k8s.socketPath}, network ${k8s.network}, ${runs.cfg.image}, ${k8s.describe().maxParallel} bake(s) at once)` : ` (${runs.cfg.python})`}`)
   if (env.PIEDMONT_EDITOR_RUNNER === 'docker' && runs.runner !== 'docker') console.warn(`  PIEDMONT_EDITOR_RUNNER=docker, but there is no Docker socket at ${k8s.socketPath}: bakes will run as local subprocesses`)
@@ -1692,7 +1893,7 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
     hard.unref()
     // where each followed bake log got to, so the next pod resumes rather than replays it; the
     // exit waits for it (the hard timeout above still bounds the whole thing)
-    const flushed = runs.flush()
+    const flushed = Promise.all([runs.flush(), auth.flush()])
     server.closeIdleConnections()
     server.close(() => {
       console.log('  closed')
@@ -1726,6 +1927,12 @@ async function recordDeploy(entry) {
 async function forgetDeploy(id) {
   const h = await readDeployHistory()
   h.deploys = h.deploys.filter((d) => d.id !== id)
+  await store.writeAtomic(DEPLOY_HISTORY(), Buffer.from(JSON.stringify(h, null, 1)))
+}
+/** records of copies that are gone: there is nothing left to open, or to delete */
+async function forgetDeploys(gone) {
+  const h = await readDeployHistory()
+  h.deploys = h.deploys.filter((d) => !gone(d))
   await store.writeAtomic(DEPLOY_HISTORY(), Buffer.from(JSON.stringify(h, null, 1)))
 }
 async function amendDeploy(id, patch) {
@@ -1782,7 +1989,7 @@ async function deployApi(req, res, seg, q) {
     }
     if (seg[0] === 'plan' && req.method === 'POST') {
       const body = await readJson(req)
-      const p = await deploy.plan({ store, worlds: body?.worlds ?? [], assetsvc: assetsvcUrl(), transpile: programs.transpile, appDir: APP, sources: !!body?.sources })
+      const p = await deploy.plan({ store, worlds: body?.worlds ?? [], assetsvc: assetsvcUrl(), transpile: programs.transpile, fetch: assetFetch, appDir: APP, sources: !!body?.sources })
       // the object list is long; the panel wants the shape of it, and the keys only on request
       return json(res, 200, { ...p, objects: body?.objects ? p.objects.map((o) => ({ key: o.key, bytes: o.bytes, group: o.group })) : undefined, count: p.objects.length })
     }
@@ -1819,20 +2026,24 @@ async function deployApi(req, res, seg, q) {
       if (!body.account || !body.bucket) return json(res, 400, { error: 'an account and a bucket are required' })
       cfTokens.use() // fail now, not in the log
       const name = deploy.workerName(body.worker?.name ?? `piedmont-${worlds[0]}`)
-      const prefix = body.prefix || deploy.defaultPrefix(worlds)
+      // settled before the run exists, so its record names the copy it really writes: a failed
+      // redeploy recorded under the LIVE prefix would offer to delete the live copy
+      const asked = { prefix: body.prefix || deploy.defaultPrefix(worlds), replacePrefix: body.replacePrefix || null }
+      const { prefix, replacePrefix } = body.dryRun ? asked : await deploy.choosePrefix({ cf: cfFor(), accountId: body.account, bucket: body.bucket, ...asked })
       const worker = { name, workersDev: body.worker?.workersDev !== false, hostname: body.worker?.hostname || null, zoneId: body.worker?.zoneId || null }
       const run = await runs.startTask({
         kind: 'deploy',
         slug: worlds.join('+'),
         label: `deploy ${worlds.join(', ')} → ${name}`,
         task: async ({ log }) => {
-          const p = await deploy.plan({ store, worlds, assetsvc: assetsvcUrl(), transpile: programs.transpile, appDir: APP, sources: !!body.sources })
+          const p = await deploy.plan({ store, worlds, assetsvc: assetsvcUrl(), transpile: programs.transpile, fetch: assetFetch, appDir: APP, sources: !!body.sources })
           const out = await deploy.run({
-            cf: cfFor(), accountId: body.account, bucket: body.bucket, createBucket: body.createBucket !== false, prefix, plan: p,
-            worker, appDir: APP, prune: !!body.prune, replacePrefix: body.replacePrefix || null, dryRun: !!body.dryRun, log,
+            cf: cfFor(), fetch: assetFetch, accountId: body.account, bucket: body.bucket, createBucket: body.createBucket !== false, prefix, plan: p,
+            worker, appDir: APP, prune: !!body.prune, replacePrefix, dryRun: !!body.dryRun, log,
           })
           const detail = out.dryRun ? `dry run: ${out.objects} objects, ${(out.bytes / 2 ** 20).toFixed(1)} MiB` : out.urls.length ? out.urls.join(' ') : `r2://${body.bucket}/${prefix}`
           if (!out.dryRun) await amendDeploy(run.id, { state: 'done', urls: out.urls, objects: out.objects, bytes: out.bytes, finished: new Date().toISOString() }).catch(() => {})
+          if (out.replaced) await forgetDeploys((d) => d.prefix === out.replaced && d.bucket === body.bucket && d.id !== run.id).catch(() => {})
           return detail
         },
       })

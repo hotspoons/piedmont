@@ -24,10 +24,10 @@
 
 import * as THREE from 'three'
 import type { Anchor } from '@apex/engine/geo/wgs84'
-import { childrenOf, diff, holdWhileRefining, tileBoundsOf, tileKey, tileMetres, type TileId } from '@apex/engine/geo/pyramid'
+import { childrenOf, diff, parseKey, tileBoundsOf, tileKey, tileMetres, type TileId } from '@apex/engine/geo/pyramid'
 import { PyramidSet, loadPyrTile, type PyrEntry, type PyrIndex, type PyrTile } from './tiles'
 import { loadBakedTexture, type TexChoice } from '../assets/textures'
-import { bilinear } from '../world/site'
+import { RimWall, SheetCover, latticeHeight, type Lattice } from './sheetcover'
 import { coneAngleDeg, coneDistance, type TravelCone } from './travelcone'
 import * as T from '../tuning'
 
@@ -59,6 +59,11 @@ export interface PyramidStreamOpts {
    */
   textureFor?: (t: PyrTile) => TexChoice | null
   /**
+   * Hold the root level always, under everything, and the levels named here with it: with ground to the horizon a
+   * gap is a hole in the world.
+   */
+  hold?: number[]
+  /**
    * The renderer, for the KTX2 transcoder's `detectSupport`. Without one `loadBakedTexture`
    * silently takes the jpg — the same trap tiles.ts notes — so a stream built without a renderer
    * is an uncompressed stream, which the panel's `compressed` count will say.
@@ -85,64 +90,47 @@ export interface PyrView { agl: number; fx: number; fy: number; fz: number; focu
 
 const HYSTERESIS_M = 220
 
-/** The cross the drop stays off, at u = 0.5 / v = 0.5, so a shared edge vertex never opens a ditch. */
-const DROP_INSET = 0.012
-
-/** Which of a coarse tile's four quadrants a normalised (u, v) falls in: +u east, +v south. */
-const quadOf = (u: number, v: number) => (u >= 0.5 ? 1 : 0) + (v >= 0.5 ? 2 : 0)
-
-/** Inside the quadrant, off the shared cross AND off the tile's outer border — the vertices a sink
- *  is allowed to move. The border is left alone for the same reason as the cross: it is shared with
- *  the neighbouring coarse tile, and sinking it opens a cliff against ground that did not sink. */
-function insideQuad(u: number, v: number, inset = DROP_INSET): boolean {
-  if (u <= inset || u >= 1 - inset || v <= inset || v >= 1 - inset) return false
-  return (u >= 0.5 ? u > 0.5 + inset : u < 0.5 - inset) && (v >= 0.5 ? v > 0.5 + inset : v < 0.5 - inset)
-}
-
 /**
- * The height a tile's mesh draws at an ENU point, or NaN where the tile does not own it. The same
- * bilinear read `PyramidSet.heightAt` does, but pinned to ONE tile instead of the finest resident.
+ * Which of `drop` may go: a tile stays while one that is wanted over or under it has yet to come, finer or
+ * coarser. `missing`: the wanted tiles that are not held and may still arrive.
  */
-function tileSurface(t: PyrTile, x: number, z: number): number {
-  const hy = -z
-  const rf = t.dem.rf
-  if (!rf.contains(x, hy, t.dem.layer.res / 2)) return Number.NaN
-  const g = rf.toGrid(x, hy)
-  const h = bilinear(t.dem.data, t.dem.layer.size[0], t.dem.layer.size[1], g[0], g[1])
-  return rf.toEnuUp(g[0], g[1], h)
-}
-
-/**
- * Per quadrant, how far a coarse surface stands above the finer surface drawn over it.
- *
- * The sink that keeps a parent under its child has to be measured, not guessed: a constant tuned on
- * one world is too small for a graded cut or a deep fill in a bigger one, and the amount it is too
- * small by grows with the world rather than with the knob. `childAt(qi, x, z)` is the surface of the
- * finer tile that covers quadrant `qi` at a coarse vertex (viewer frame, z = -north), or NaN where
- * that tile does not own the point. It is asked for that tile and no other on purpose: `heightAt`
- * would instead answer with whichever neighbouring tile wins the ENU-frame overlap along a seam — a
- * sliver a pixel wide — and a spurious cliff there would sink the whole quadrant by that error. The
- * returned per-quadrant value is the largest positive difference over its vertices, so the parent
- * lands below the child everywhere a vertex was checked. `stride` only exists to skip vertices on a
- * pathologically dense grid — it can miss a one-vertex peak, so the stream walks every vertex.
- */
-export function coveredNeed(
-  uv: { count: number; getX(i: number): number; getY(i: number): number },
-  base: Float32Array,
-  mask: number,
-  childAt: (qi: number, x: number, z: number) => number,
-  stride = 1,
-): [number, number, number, number] {
-  const need: [number, number, number, number] = [0, 0, 0, 0]
-  for (let i = 0; i < uv.count; i += stride) {
-    const u = uv.getX(i)
-    const v = 1 - uv.getY(i)
-    const qi = quadOf(u, v)
-    if (!(mask & (1 << qi)) || !insideQuad(u, v)) continue
-    const above = base[i * 3 + 1] - childAt(qi, base[i * 3], base[i * 3 + 2])
-    if (Number.isFinite(above) && above > need[qi]) need[qi] = above
+export function dropCovered(drop: string[], missing: TileId[]): string[] {
+  if (!missing.length || !drop.length) return drop
+  const over = new Set<string>(), exact = new Set<string>()
+  let top = Infinity
+  for (const t of missing) {
+    exact.add(tileKey(t))
+    top = Math.min(top, t.z)
+    for (let z = t.z - 1, x = t.x >> 1, y = t.y >> 1; z >= 0; z--, x >>= 1, y >>= 1) {
+      const k = `${z}/${x}/${y}`
+      if (over.has(k)) break
+      over.add(k)
+    }
   }
-  return need
+  return drop.filter((k) => {
+    if (over.has(k)) return false
+    let { z, x, y } = parseKey(k)
+    while (z > top) { z--; x >>= 1; y >>= 1; if (exact.has(`${z}/${x}/${y}`)) return false }
+    return true
+  })
+}
+
+/**
+ * The room there is for tiles to come. `leaving`: held, not wanted, and standing only until what replaces them is
+ * here. They do not count against the budget: they did, and from the air a map's finest tiles filled it, waited for the
+ * coarser ones, and kept those from ever being asked for. What is held in all may go half over meanwhile; past that the
+ * farthest of the leaving go at once (`now`), covered or not.
+ */
+export function roomFor(held: Map<string, { bytes: number; dist: number }>, leaving: Set<string>, inFlight: number, budget: number): { free: number; now: string[] } {
+  let staying = inFlight, all = inFlight
+  for (const [k, h] of held) { all += h.bytes; if (!leaving.has(k)) staying += h.bytes }
+  const now: string[] = []
+  if (all > budget * 1.5) for (const [k, h] of [...held].filter(([k]) => leaving.has(k)).sort((a, b) => b[1].dist - a[1].dist)) {
+    if (all <= budget * 1.5) break
+    now.push(k)
+    all -= h.bytes
+  }
+  return { free: budget - staying, now }
 }
 
 /** Coarse levels are red, fine levels are blue — one colour per pyramid slot, shared with the legend. */
@@ -173,28 +161,23 @@ interface Held {
   photo: THREE.Texture | null
   /** that photo came back as a ktx2 (GPU-compressed) rather than a decoded jpg */
   compressed: boolean
-  /** which child quadrants are currently dropped, so a repeat seat is a no-op */
-  mask: number
-  /** the drop distance last written into this mesh, so the knob can move it again */
-  drop: number
-  /** whether that drop was the measured one, so toggling PYR_DROP_AUTO re-seats */
-  auto: boolean
-  /** per quadrant, the measured metres to sink (PYR_DROP_AUTO), cached between seats */
-  need?: [number, number, number, number]
-  /** per quadrant, the z of the tile that was measured — a change means re-measure */
-  coverZ?: number[]
-  /** vertex positions before any drop, so a quadrant can come back up to the metre */
-  basePos: Float32Array | null
+  /** the tile's grid as drawn, for a finer neighbour's wall to stand against */
+  lattice: Lattice
+  wall: RimWall
 }
 
 export class PyramidStream {
-  private readonly o: Required<Omit<PyramidStreamOpts, 'index' | 'anchor' | 'set' | 'group' | 'geometryFor' | 'materialFor' | 'base' | 'textureFor' | 'renderer' | 'onTile'>> & PyramidStreamOpts
+  private readonly o: Required<Omit<PyramidStreamOpts, 'index' | 'anchor' | 'set' | 'group' | 'geometryFor' | 'materialFor' | 'base' | 'textureFor' | 'renderer' | 'onTile' | 'hold'>> & PyramidStreamOpts
   private readonly entries = new Map<string, PyrEntry>()
   private readonly roots: TileId[] = []
+  /** never let go, by key: the levels of `hold` */
+  private readonly always = new Map<string, TileId>()
   private readonly held = new Map<string, Held>()
   private readonly pending = new Map<string, AbortController>()
   private readonly places = new Map<string, { x: number; z: number; radius: number }>()
   private readonly failed = new Set<string>()
+  /** the ground that is no part of the map is shown */
+  private farOn = true
   private lastEye = { x: Infinity, z: Infinity }
   /** metres the eye travelled on the update that just ran; the first one has no previous eye */
   private lastMoved = 0
@@ -210,15 +193,10 @@ export class PyramidStream {
   private tunedTravelDeg = 180
   /** the height and look the last walk used. A newer look is stored every frame and does not, by itself, walk again */
   private aimed: { agl: number; fx: number; fy: number; fz: number } | null = null
-  private tunedDrop = Number.NaN
   private tunedError = Number.NaN
   private tunedCone = Number.NaN
-  /**
-   * Coarse tiles whose measured sink has to be recomputed because a descendant arrived or left.
-   * `seat()` is called on every arrival and would otherwise re-sample `heightAt` over every held
-   * parent's grid each time; only the ancestors of what actually changed need the walk.
-   */
-  private readonly dropDirty = new Set<string>()
+  /** which level is on top, for every level's shader to cut itself by (lod/sheetcover.ts) */
+  readonly cover: SheetCover
   /**
    * What a tile costs, for budgeting a fetch before it lands. Seeded from a measured crownsville
    * tile (213 KiB pack + a 512x512 float32 DEM + the same for canopy) and then replaced by this
@@ -246,7 +224,9 @@ export class PyramidStream {
     for (const e of opts.index.list) this.entries.set(`${e.z}/${e.x}/${e.y}`, e)
     for (const e of opts.index.list) {
       if (e.z === opts.index.zmin) this.roots.push({ z: e.z, x: e.x, y: e.y })
+      if (!e.empty && opts.hold && (e.z === opts.index.zmin || opts.hold.includes(e.z)) && !(e.far && e.z !== opts.index.zmin)) this.always.set(tileKey(e), { z: e.z, x: e.x, y: e.y })
     }
+    this.cover = new SheetCover(this.roots, opts.index.zmax)
   }
 
   /** ENU centre and half-diagonal of a tile. Cached: this is called for every candidate. */
@@ -280,15 +260,18 @@ export class PyramidStream {
    * the parent, which `holdWhileRefining` keeps until the children have arrived.
    */
   private select(eyeX: number, eyeZ: number): TileId[] {
-    const out: TileId[] = []
+    // what is always kept first: the finer ones over them cut them away
+    const out: TileId[] = [...this.always.values()], kept = out.length
+    const take = (t: TileId) => { if (!this.always.has(tileKey(t))) out.push(t) }
     const stack = [...this.roots]
     while (stack.length) {
       const t = stack.pop()!
       if (out.length >= this.o.maxTiles) break
       if (!this.drawable(t)) continue
+      if (kept && t.z === this.o.index.zmin) { stack.push(...childrenOf(t)); continue }
       const kids = childrenOf(t).filter((c) => this.drawable(c))
       if (t.z >= this.o.index.zmax || !kids.length) {
-        out.push(t)
+        take(t)
         continue
       }
       const p = this.place(t)
@@ -297,7 +280,7 @@ export class PyramidStream {
       // are near the far edge, and treating that as outside the cone drops the ground you are
       // on to the parent until you turn around or cross into a tile whose centre is ahead.
       if (this.outsideCone(p, eyeX, eyeZ)) {
-        out.push(t)
+        take(t)
         continue
       }
       // Slant range, not the ground distance. A tile under the camera used to count as 1 m away,
@@ -306,10 +289,10 @@ export class PyramidStream {
       const d = Math.max(1, Math.hypot(horiz, this.view?.agl ?? 0))
       const gsd = (p.radius * 2) / Math.SQRT2 / (this.o.index.px || 512)
       if (gsd <= this.mpp(d)) {
-        out.push(t)
+        take(t)
         continue
       }
-      if (kids.length < 4) out.push(t)
+      if (kids.length < 4) take(t)
       stack.push(...kids)
     }
     return out
@@ -381,15 +364,11 @@ export class PyramidStream {
       }
       this.view = view
     }
-    const dropM = T.PYR_DROP_M
     const travelDeg = view?.cone?.moving ? view.cone.halfDeg : 180
     const retune = T.PYR_ERROR_PX !== this.tunedError || T.PYR_CONE_DEG !== this.tunedCone || Math.abs(travelDeg - this.tunedTravelDeg) > 2
     this.tunedTravelDeg = travelDeg
-    const redrop = dropM !== this.tunedDrop
     this.tunedError = T.PYR_ERROR_PX
     this.tunedCone = T.PYR_CONE_DEG
-    this.tunedDrop = dropM
-    if (redrop) this.seat()
     const moved = Number.isFinite(this.lastEye.x) ? Math.hypot(eyeX - this.lastEye.x, eyeZ - this.lastEye.z) : Infinity
     if (!force && !retune && !reaim && moved < 8) return
     if (this.view) this.aimed = { agl: this.view.agl, fx: this.view.fx, fy: this.view.fy, fz: this.view.fz }
@@ -404,7 +383,7 @@ export class PyramidStream {
       const p = this.place(h.tile)
       heldFor.set(k, { bytes: h.tile.bytes, dist: Math.hypot(p.x - eyeX, p.z - eyeZ) })
     }
-    const { load, drop } = diff(want, heldFor, this.o.budgetBytes)
+    const d0 = diff(want, heldFor, this.o.budgetBytes), load = d0.load, drop = d0.drop.filter((k) => !this.always.has(k))
     const wantKeys = new Set(want.map(tileKey))
 
     // Trailworks keeps a few tiles past the cap so the boundary does not load, evict, and load
@@ -421,18 +400,19 @@ export class PyramidStream {
     }
     const dropNow = drop.filter((k) => (this.sticky.get(k) ?? HYSTERESIS_M) >= HYSTERESIS_M)
 
-    // A tile whose children are wanted is being REFINED, not abandoned: hold it until they are
-    // all resident, or the terrain shows a hole for the length of a fetch. The rule is in the
-    // engine beside `diff`, with a negative proving it can fail.
-    for (const k of holdWhileRefining(dropNow, want, (key) => this.held.has(key))) this.release(k)
+    // A tile that something finer or coarser is to replace stays until that is here, or the terrain
+    // shows a hole for the length of a fetch.
+    const missing = load.filter((t) => !this.failed.has(tileKey(t)))
+    for (const k of dropCovered(dropNow, missing)) this.release(k)
 
     // The budget bounds the HELD set at the moment diff() ran. Tiles in flight are not in it yet,
     // so issuing every wanted load would sail past the ceiling and only come back under it on the
     // next update — a jump-cut to a new part of the world would spike well over. Count what is
     // already in the air against the same budget.
-    let inFlight = this.pending.size * this.typicalBytes
-    let resident = 0
-    for (const h of this.held.values()) resident += h.tile.bytes
+    for (const k of [...heldFor.keys()]) if (!this.held.has(k)) heldFor.delete(k)
+    const room = roomFor(heldFor, new Set(drop), this.pending.size * this.typicalBytes, this.o.budgetBytes)
+    for (const k of room.now) this.release(k)
+    let free = room.free
     // NEAREST FIRST. `diff` returns the wanted set in the selector's walk order, which is
     // coarse-to-fine and leaves the tile under the eye near the end. The byte budget then fills
     // from the front, and the one tile the camera is standing on was the tile that never loaded:
@@ -449,16 +429,17 @@ export class PyramidStream {
     const order = load
       .map((t) => {
         const p = this.place(t)
+        if (this.always.has(tileKey(t))) return { t, d: -Infinity }
         return { t, d: travel ? coneDistance(p.x - eyeX, p.z - eyeZ, p.radius, travel) : Math.hypot(p.x - fx, p.z - fz) }
       })
-      .sort((a, b) => a.d - b.d)
-    for (const { t } of order) {
+      .sort((a, b) => (a.d === b.d ? 0 : a.d - b.d))
+    for (const { t, d } of order) {
       const k = tileKey(t)
       if (this.pending.size >= this.o.maxPending) break
-      if (resident + inFlight + this.typicalBytes > this.o.budgetBytes) break
+      if (d > -Infinity && this.typicalBytes > free) break
       if (this.pending.has(k) || this.held.has(k) || this.failed.has(k)) continue
       this.fetch(k)
-      inFlight += this.typicalBytes
+      free -= this.typicalBytes
     }
   }
 
@@ -468,8 +449,19 @@ export class PyramidStream {
     const ac = new AbortController()
     this.pending.set(k, ac)
     loadPyrTile(this.o.base, this.o.index, e, this.o.anchor, ac.signal, this.o.maxVerts)
-      .then((tile) => {
+      .then(async (tile) => {
+        // Seen from the air a tile comes with its picture or not yet: what it replaces is still there, and
+        // bare it was a square of olive among photographs. The finest level does not wait, for things stand on it,
+        // but where it runs out past the map.
+        let early: THREE.Texture | null = null
+        const coarse = tile && (tile.z < this.o.index.zmax || e.edge)
+        const wait = coarse ? (this.o.textureFor?.(tile) ?? null) : null
+        if (wait && !this.disposed) early = await new Promise<THREE.Texture | null>((ok) => {
+          const t = loadBakedTexture('', wait, this.o.renderer, () => ok(t), () => ok(null))
+          setTimeout(() => ok(null), 15000)
+        })
         this.pending.delete(k)
+        if (this.disposed) early?.dispose()
         // An `empty` tile resolves null. It exists so quad closure can see the quad is complete;
         // there is nothing to draw and nothing to hold.
         if (!tile || this.disposed) {
@@ -479,28 +471,59 @@ export class PyramidStream {
         }
         const geo = this.o.geometryFor(tile)
         const mat = this.o.materialFor(tile)
+        const uv = geo.getAttribute('uv') as THREE.BufferAttribute
+        // rows and columns of the grid: the uv's first run is one row
+        let cols = 1
+        while (cols < uv.count && uv.getY(cols) === uv.getY(0)) cols++
+        const rows = uv.count / cols
+        const wall = new RimWall(geo, cols, rows)
+        const lattice: Lattice = { pos: (geo.getAttribute('position') as THREE.BufferAttribute).array, uv: (geo.getAttribute('uv') as THREE.BufferAttribute).array, cols, rows }
         const mesh = new THREE.Mesh(geo, mat)
         mesh.name = `pyr:${k}`
         // Finer tiles draw first. A parent that is only covering an empty quadrant then fails the
         // depth test where a child already wrote the ground, instead of shading that ground again.
         mesh.renderOrder = -tile.z
+        mesh.visible = this.farOn || !e.far
         this.o.group.add(mesh)
         this.o.set.add(tile)
         this.o.onTile?.(tile)
-        const held: Held = { tile, mesh, geo, mat, photo: null, compressed: false, mask: 0, drop: -1, auto: false, basePos: null }
+        const held: Held = { tile, mesh, geo, mat, photo: null, compressed: false, lattice, wall }
         this.held.set(k, held)
         this.loads++
         this.paint(held)
-        // A child arriving drops the coarse ground under it; a parent arriving after its
-        // children arrives already dropped. Both are the same walk. Mark the coarser tiles above
-        // this one dirty so a repeat seat re-measures their sink rather than trusting the last.
-        this.dirtyAncestors(k)
-        this.seat()
+        // a child arriving cuts the coarse ground over it; a parent arriving late is born cut
+        this.seat(tile)
+        const dress = (tex: THREE.Texture) => {
+          const compressed = !!(tex as unknown as { isCompressedTexture?: boolean }).isCompressedTexture
+          tex.anisotropy = 8
+          if (!compressed) {
+            // only the jpg needs mips generated; the twin brought its own and asking three for
+            // more drops them (loadBakedTexture already set generateMipmaps = false on it)
+            tex.generateMipmaps = true
+            tex.minFilter = THREE.LinearMipmapLinearFilter
+          }
+          tex.needsUpdate = true
+          held.photo = tex
+          held.compressed = compressed
+          this.photos++
+          if (compressed) this.compressed++
+          mat.map = tex
+          mat.color.setRGB(1, 1, 1)
+          // A MAP ARRIVING IS A NEW PROGRAM, and three does not notice by itself: `USE_MAP` is
+          // compile-time, and r185's renderer re-checks fog, env map, clipping, skinning … but
+          // not whether a map appeared. A tile that drew once bare (it is in the scene from the
+          // moment its pack lands, the photo comes after) kept its bare program and stayed pale
+          // with the photo bound to it — measured on dc-metro in the place editor, 2026-10-10:
+          // 26 of 27 held tiles had `map` set and drew bare until `needsUpdate` was raised.
+          mat.needsUpdate = true
+          this.paint(held)
+        }
+        if (early) dress(early)
         // The walk bails when the eye has not moved, which is correct for the selection and wrong
         // for the queue: a car parked at the spawn would take one batch of tiles and then leave
         // the rest of the ground to the coarse overview, which stands up through the road.
         this.pump()
-        const choice = this.o.textureFor?.(tile) ?? null
+        const choice = wait ? null : (this.o.textureFor?.(tile) ?? null)
         if (choice) {
           // The ktx2 twin when the bake made one, the jpg otherwise — and the jpg if the twin
           // fails, inside the loader. A ktx2 carries its mip chain and uploads as blocks: the
@@ -513,29 +536,7 @@ export class PyramidStream {
               tex.dispose()
               return
             }
-            const compressed = !!(tex as unknown as { isCompressedTexture?: boolean }).isCompressedTexture
-            tex.anisotropy = 8
-            if (!compressed) {
-              // only the jpg needs mips generated; the twin brought its own and asking three for
-              // more drops them (loadBakedTexture already set generateMipmaps = false on it)
-              tex.generateMipmaps = true
-              tex.minFilter = THREE.LinearMipmapLinearFilter
-            }
-            tex.needsUpdate = true
-            held.photo = tex
-            held.compressed = compressed
-            this.photos++
-            if (compressed) this.compressed++
-            mat.map = tex
-            mat.color.setRGB(1, 1, 1)
-            // A MAP ARRIVING IS A NEW PROGRAM, and three does not notice by itself: `USE_MAP` is
-            // compile-time, and r185's renderer re-checks fog, env map, clipping, skinning … but
-            // not whether a map appeared. A tile that drew once bare (it is in the scene from the
-            // moment its pack lands, the photo comes after) kept its bare program and stayed pale
-            // with the photo bound to it — measured on dc-metro in the place editor, 2026-10-10:
-            // 26 of 27 held tiles had `map` set and drew bare until `needsUpdate` was raised.
-            mat.needsUpdate = true
-            this.paint(held)
+            dress(tex)
           })
         }
         // running mean, so the budget learns this bake's real cost rather than trusting the seed
@@ -564,131 +565,60 @@ export class PyramidStream {
     this.o.set.remove(k)
     this.held.delete(k)
     this.drops++
-    this.dirtyAncestors(k)
-    this.seat()
-  }
-
-  /** A tile arrived or left: every coarser tile above it must re-measure how far it must sink. */
-  private dirtyAncestors(k: string) {
-    const parts = k.split('/')
-    let z = Number(parts[0]), x = Number(parts[1]), y = Number(parts[2])
-    while (z > this.o.index.zmin) {
-      z -= 1
-      x >>= 1
-      y >>= 1
-      this.dropDirty.add(`${z}/${x}/${y}`)
-    }
+    this.seat(h.tile)
   }
 
   /**
-   * Drop each coarse quadrant that a finer tile is drawn on, and bring it back when the last
-   * such tile is gone.
-   *
-   * The whole mesh cannot move: a parent often stays up to cover an empty quadrant, and sinking
-   * that quadrant would open a pit beside the road. So only the vertices inside a
-   * quadrant that has a resident descendant move, and they move back to the stored positions
-   * the moment that descendant is released.
+   * A tile came or went: say which level is on top now, and stand every wall that touches its square
+   * on whatever lies next door. A wall far from it has the neighbours it had.
    */
-  private seat() {
-    const masks = new Map<string, number>()
-    const covers = new Map<string, (PyrTile | undefined)[]>()
-    for (const h of this.held.values()) {
-      let z = h.tile.z
-      let x = h.tile.x
-      let y = h.tile.y
-      while (z > this.o.index.zmin) {
-        const pz = z - 1
-        const px = x >> 1
-        const py = y >> 1
-        const pk = `${pz}/${px}/${py}`
-        if (this.held.has(pk)) {
-          const shift = h.tile.z - pz - 1
-          const cx = h.tile.x >> shift
-          const cy = h.tile.y >> shift
-          const qi = (cx === px * 2 ? 0 : 1) + (cy === py * 2 ? 0 : 2)
-          masks.set(pk, (masks.get(pk) ?? 0) | (1 << qi))
-          // Remember WHAT covers each quadrant: the sink is measured against that tile's own
-          // surface, not the finest resident one, so a neighbour that wins a frame overlap on the
-          // seam cannot stand in and report a cliff that is not there.
-          let cov = covers.get(pk)
-          if (!cov) covers.set(pk, (cov = [undefined, undefined, undefined, undefined]))
-          if (!cov[qi] || h.tile.z > cov[qi]!.z) cov[qi] = h.tile
-        }
-        z = pz
-        x = px
-        y = py
-      }
+  private seat(changed: TileId) {
+    const tiles = [...this.held.values()]
+    this.cover.set(tiles.map((h) => h.tile), changed)
+    const [ax, ay, ak] = this.cover.square(changed)
+    for (const h of tiles) {
+      const [cx, cy, k] = this.cover.square(h.tile)
+      if (cx > ax + ak || cx + k < ax || cy > ay + ak || cy + k < ay) continue
+      h.wall.seat((u, v) => this.beside(h, cx, cy, k, u, v))
     }
-    const drop = T.PYR_DROP_M
-    const auto = T.PYR_DROP_AUTO > 0
-    for (const [k, h] of this.held) {
-      const mask = masks.get(k) ?? 0
-      const dirty = this.dropDirty.has(k)
-      if (mask === h.mask && h.drop === drop && h.auto === auto && !dirty && (mask === 0 || h.basePos)) continue
-      this.dropQuadrants(h, mask, drop, auto, covers.get(k))
-    }
-    this.dropDirty.clear()
   }
 
-  private dropQuadrants(h: Held, mask: number, drop: number, auto: boolean, cover?: (PyrTile | undefined)[]) {
-    const pos = h.geo.getAttribute('position') as THREE.BufferAttribute
-    const uv = h.geo.getAttribute('uv') as THREE.BufferAttribute | undefined
-    if (!uv) return
-    if (!h.basePos) h.basePos = new Float32Array(pos.array as Float32Array)
-    const src = h.basePos
-    const dst = pos.array as Float32Array
-    dst.set(src)
-    // A knob toggle (measure on/off) invalidates the cache: re-measure every quadrant.
-    if (h.auto !== auto) {
-      h.need = undefined
-      h.coverZ = undefined
-    }
-    if (mask !== 0) {
-      // Stay off the cross at u = 0.5 / v = 0.5. Those vertices are shared with a quadrant
-      // that may still be the only ground, and dropping them opens a ditch along the seam.
-      let need: [number, number, number, number]
-      if (auto) {
-        if (!h.need) h.need = [0, 0, 0, 0]
-        if (!h.coverZ) h.coverZ = [-9, -9, -9, -9]
-        // Re-measure a quadrant only when the tile covering it changed. `seat` walks every held
-        // tile on every arrival, and measuring every covered vertex each time is a lookup per
-        // vertex; a quadrant whose child has not changed cannot have a new answer.
-        let changed = 0
-        for (let qi = 0; qi < 4; qi++) {
-          const cz = mask & (1 << qi) ? (cover?.[qi]?.z ?? -9) : -9
-          if (cz === h.coverZ[qi]) continue
-          h.coverZ[qi] = cz
-          h.need[qi] = 0
-          changed |= 1 << qi
-        }
-        if (changed) {
-          const fresh = coveredNeed(uv, src, changed, (qi, x, z) => {
-            const c = cover?.[qi]
-            return c ? tileSurface(c, x, z) : Number.NaN
-          })
-          for (let qi = 0; qi < 4; qi++) if (changed & (1 << qi)) h.need[qi] = fresh[qi]
-        }
-        need = h.need
-      } else {
-        need = [0, 0, 0, 0]
-      }
-      for (let i = 0; i < uv.count; i++) {
-        const u = uv.getX(i)
-        const v = 1 - uv.getY(i)
-        const qi = quadOf(u, v)
-        if (!(mask & (1 << qi)) || !insideQuad(u, v)) continue
-        dst[i * 3 + 1] = src[i * 3 + 1] - Math.max(drop, need[qi] + drop)
-      }
-    }
-    pos.needsUpdate = true
-    // Normals only change when a vertex actually moved. With mask 0 on both sides the grid sits at
-    // its rest positions — the same ones the normals were built from (worker grid, or gridGeometry)
-    // — so recomputing is a full-grid pass for nothing. That pass ran for every arriving tile.
-    if (mask !== 0 || h.mask !== 0) h.geo.computeVertexNormals()
-    h.mask = mask
-    h.drop = drop
-    h.auto = auto
+  /** the finest tiles now held: along the streams visuals/streamground.ts draws parts of them itself */
+  *leaves(): Generator<{ key: string; mesh: THREE.Mesh; geo: THREE.BufferGeometry; lattice: Lattice; wall: RimWall }> {
+    for (const [key, h] of this.held) if (h.tile.z === this.o.index.zmax) yield { key, mesh: h.mesh, geo: h.geo, lattice: h.lattice, wall: h.wall }
   }
+
+  /** the height of the ground as drawn at a place in cells (lod/sheetcover.ts), or null where no tile is; `redrawn` has the last word on a finest tile */
+  drawnAt(cx: number, cy: number, redrawn?: (tile: string, u: number, v: number, coarse: number) => number): number | null {
+    const z = this.cover.levelAt(cx, cy)
+    if (z < 0) return null
+    const s = 2 ** (this.cover.zmax - z), x = (cx + this.cover.x0) / s, y = (cy + this.cover.y0) / s
+    const k = `${z}/${Math.floor(x)}/${Math.floor(y)}`, h = this.held.get(k), u = x - Math.floor(x), v = y - Math.floor(y)
+    if (!h) return null
+    const drawn = latticeHeight(h.lattice, u, v)
+    return redrawn && z === this.cover.zmax ? redrawn(k, u, v, drawn) : drawn
+  }
+
+  /** the drawn height next door to a tile's edge at (u, v), or null where no tile is */
+  private beside(h: Held, cx: number, cy: number, k: number, u: number, v: number): number | null {
+    // half a thousandth of a cell outside: across the edge, in the neighbour's own square
+    const e = 5e-4
+    const qx = cx + u * k + (u <= 0 ? -e : u >= 1 ? e : 0), qy = cy + v * k + (v <= 0 ? -e : v >= 1 ? e : 0)
+    const z = this.cover.levelAt(qx, qy)
+    if (z < 0) return null
+    const s = 2 ** (this.cover.zmax - z)
+    const nx = Math.floor((qx + this.cover.x0) / s), ny = Math.floor((qy + this.cover.y0) / s)
+    const n = this.held.get(`${z}/${nx}/${ny}`)
+    if (!n || n === h) return null
+    return latticeHeight(n.lattice, (qx + this.cover.x0) / s - nx, (qy + this.cover.y0) / s - ny)
+  }
+
+  /** Show the ground that is no part of the map, or leave it out. */
+  setFar(on: boolean) {
+    this.farOn = on
+    for (const [k, h] of this.held) h.mesh.visible = on || !this.entries.get(k)?.far
+  }
+  get far(): boolean { return this.farOn }
 
   /** Turn the legend tint on. The colour is applied in the terrain shader, not as a material multiply. */
   setTint(on: boolean) {
@@ -787,5 +717,6 @@ export class PyramidStream {
     for (const ac of this.pending.values()) ac.abort()
     this.pending.clear()
     for (const k of [...this.held.keys()]) this.release(k)
+    this.cover.dispose()
   }
 }

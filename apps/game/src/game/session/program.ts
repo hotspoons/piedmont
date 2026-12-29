@@ -24,11 +24,20 @@
 // game can be stepped in a test — which is the only way "did the win condition ever fire" is a
 // question with an answer. Everything that touches the renderer arrives through `ProgramHost`,
 // which the app implements and a test fakes.
+import type { UpkeepChoice } from '../../world/upkeep'
 import { addComponent, addEntity, type World } from 'bitecs'
 import { Transform, Visual } from '../actors/actors'
 import type { ActorWorld } from '../actors/actorworld'
 import { inside } from '../../world/polygon'
+import { programModes, type ModesApi } from '../modes/api'
+import { MODE_IDS, type ModeId } from '../modes/registry'
+import { programVehicles, type VehiclesApi } from '../vehicles/api'
+export type { MovementStep, VehicleDef, VehicleGauge, VehicleHooks, VehicleNow, VehiclesApi } from '../vehicles/api'
 import type { Freedom, HudPart, SettingId, UiMode } from './gamepolicy'
+import { ProgramMenus, type GameMenuHandle, type GameMenuSpec, type GameMenuView, type PadDirection } from './programmenu'
+import { RunPeople, type FightApi, type HealthApi, type NpcApi, type PeopleHost } from './peopleapi'
+import { Places, type PlacesApi, type PlacesHost } from './places'
+import { RunPowers, type MagicApi, type PickupsApi, type PowersHost, type WeaponsApi } from './powersapi'
 
 /* ---- what a program can ask the world to do ---------------------------------------------- */
 
@@ -53,21 +62,11 @@ export type Hideable = keyof typeof HIDEABLE
  *
  * Rich's library of interaction types: "definitely need a first person and third person character
  * mode... also basic helic/omnic/ornith-opter and jet and plane and UFO flying dynamics too so we
- * have a library of interaction types." `transport.ts` implements them; this names them.
+ * have a library of interaction types.\" They are the engine's own vehicles (game/vehicles/library/), and a name a world or a
+ * program has brought will do as well; `fly` is the free camera, which is nobody's body.
  */
-export const TRANSPORT = [
-  'drive', 'walk', 'walk-third', 'fly', 'helicopter', 'omnicopter', 'ornithopter', 'plane', 'jet', 'ufo',
-] as const
-export type Transport = (typeof TRANSPORT)[number]
-
-/**
- * The ones `transport.ts` flies, as opposed to the ones the viewer already had.
- *
- * `drive` is the car and `fly` is the free camera; the rest are craft
- * with physics. Kept here so a program's `api.transport(...)` and the viewer's switch agree about
- * which is which — a name in one list and not the other is a transport that silently does nothing.
- */
-export const CRAFT_TRANSPORT = ['walk', 'walk-third', 'helicopter', 'omnicopter', 'ornithopter', 'plane', 'jet', 'ufo'] as const
+export const TRANSPORT: readonly Transport[] = ['fly', ...MODE_IDS]
+export type Transport = 'fly' | ModeId
 
 /** What the program layer needs from the app. Everything renderer-shaped lives behind this. */
 export interface ProgramHost {
@@ -87,6 +86,8 @@ export interface ProgramHost {
   onFinish?: (outcome: 'win' | 'lose' | 'abandoned', result?: FinishResult) => void
   /** swap the player's controller */
   transport: (mode: Transport) => void
+  /** the ways of getting about: what is offered, getting in and out, vehicles put down (game/modes/api.ts) */
+  modes?: ModesApi
   /** apply or tween a named look from the world's presets library */
   preset: (id: string | Record<string, number>, opts?: { over?: number }) => void
   /** say something to the player */
@@ -96,9 +97,11 @@ export interface ProgramHost {
   /** the player's speed, m/s */
   playerSpeed: () => number
   /** set the clock, "HH:MM" local to the site */
-  setTime?: (hhmm: string) => void
+  setTime?: (when: string) => void
   /** the weather selection, by name */
   setWeather?: (what: string) => void
+  /** how well the place is kept: sets it when given one, and says what it is */
+  upkeep?: (what?: UpkeepChoice) => { id: string; level: number }
 
   /*
    * WHAT THE WORLD HAS IN IT, and how to move it.
@@ -150,6 +153,12 @@ export interface ProgramHost {
   points?: () => WorldPoint[]
   /** the objective list, as the HUD draws it */
   objectives?: ObjectivesHost
+  /** the people on foot and the player's fists. Absent: the run has people of its own, on a flat field */
+  people?: PeopleHost
+  /** what lies about to be picked up, and word of every spell and shot. Absent: the run has its own */
+  powers?: PowersHost
+  /** the map by rule: roads, roofs, open ground. Absent: a small town on a flat field */
+  places?: PlacesHost
 }
 
 /** Where the player is and what they are doing, in site metres. */
@@ -269,6 +278,8 @@ export interface UiHost {
   settings?: (ids: string[], hidden: boolean) => void
   /** switch a piece of the game HUD off or on */
   hud?: (part: HudPart, on: boolean) => void
+  /** draw the program's own menu; null takes it down */
+  menu?: (view: GameMenuView | null) => void
 }
 
 /** Site metres — x east, y north, z up. The frame every number in a program is in. */
@@ -621,10 +632,27 @@ export interface GameApi {
   hide(what: Hideable): void
   show(what: Hideable): void
   transport(mode: Transport): void
+  /**
+   * How the player gets about: `modes.offer(['walk', 'horse'])`, `modes.place('horse', { x, y })`,
+   * `modes.on('enter', …)`. What a program offers, locks or puts down goes when it stops.
+   */
+  readonly modes: ModesApi
+  /**
+   * Vehicles of your own: `vehicles.define({ vehicle: 1, id: 'my-buggy', name: 'My buggy', extends: 'atv' })`, with hooks
+   * beside the data for what the data cannot say, and movement models of your own. They go when the program stops.
+   */
+  readonly vehicles: VehiclesApi
   preset(id: string | Record<string, number>, opts?: { over?: number }): void
   say(text: string, kind?: 'info' | 'ok' | 'warn'): void
-  time(hhmm: string): void
+  /** the hour, by the clock of the place ("17:40") or by its sun ("sunset-45m", "sunrise+30m"), which is right on any map in any season */
+  time(when: string): void
   weather(what: string): void
+  /**
+   * How well the place is kept, from 'idyllic' through 'lived-in' and 'worn' to 'neglected': `api.upkeep('worn')`, a
+   * number from 0 (tidy) to 1, or a table of its own, `api.upkeep({ like: 'worn', amounts: { litter: 0 } })`.
+   * Answers what it is now; with nothing in the brackets it only answers.
+   */
+  upkeep(what?: UpkeepChoice): { id: string; level: number }
 
   /**
    * The interface. Everything here defaults to ON and to the player's own choice; a program
@@ -648,6 +676,18 @@ export interface GameApi {
       hide(part: HudPart): void
       show(part: HudPart): void
     }
+    /**
+     * A menu of the game's own, over the world, which goes on meanwhile. The D-pad (or the arrow
+     * keys) moves through it, A (Enter) picks, B (Backspace, Escape) leaves; while it is open those
+     * buttons do nothing else. A menu opened from `pick` lies over this one, and B comes back to it.
+     */
+    menu(spec: GameMenuSpec): GameMenuHandle
+    /**
+     * A direction of the D-pad, pressed while no menu is open. Left and right you do not bind change vehicle, down opens the map. `key`
+     * is a key for the same thing, by its code: `{ key: 'KeyO' }`; a key the player has bound to
+     * something keeps what it does. Returns what stops it.
+     */
+    on(direction: PadDirection, fn: () => void, opts?: { key?: string }): () => void
   }
 
   /*
@@ -776,6 +816,23 @@ export interface GameApi {
     onImpact(fn: (e: { a: number; b: number; point: Vec3; impulse: number }) => void): void
   }
 
+  /** the player's own entity, for anything that takes one: `api.arm(api.me, 'crowbar')` */
+  readonly me: number
+  /** everybody on foot who is not the player: add them, tell them what to do, hear what happens */
+  readonly npcs: NpcApi
+  /** the player's health, or anybody's */
+  readonly health: HealthApi
+  /** the rules of hand-to-hand fighting, and whether there is any */
+  readonly fight: FightApi
+  /** spells: teach them to the player or to anybody, cast them, hear them; `call` ones do whatever you say */
+  readonly magic: MagicApi
+  /** what is in the player's hand, or anybody's, and what is left in it */
+  readonly weapons: WeaponsApi
+  /** health, breath, weapons, spells and tokens lying about to be taken */
+  readonly pickups: PickupsApi
+  /** somewhere of a kind on whatever map this is: a road, a roof, rough ground, up in the air */
+  readonly places: PlacesApi
+
   /**
    * COMBAT: arm something, and make it fire.
    *
@@ -786,11 +843,14 @@ export interface GameApi {
    * Safe with no combat host: `arm` returns false, `fire` returns null, nothing throws, and a
    * program that uses them is still a program you can step in a test.
    */
-  /** give an entity a weapon from the asset library, by id. False if there is no such weapon */
+  /**
+   * give an entity a weapon from the asset library, by id. False if there is no such weapon. In the
+   * hands of a person (`api.me`, or anybody in `api.npcs`) a hand weapon changes their blows
+   */
   arm(entity: number, weaponId: string): boolean
   /** what an entity is holding, or null */
   armed(entity: number): string | null
-  /** fire what it is holding. Returns what was hit, or null for a miss or an empty hand */
+  /** fire what it is holding. Returns what was hit, or null for a miss or an empty hand. What a person fires travels, so it answers null: `api.npcs.on('hurt')` says who it met */
   fire(entity: number, dir: Vec3): { entity: number | null; point: Vec3; damage: number } | null
   /** hurt something directly. Returns the health it has left */
   hurt(entity: number, amount: number): number
@@ -945,6 +1005,12 @@ export interface GameDef {
    * only when the program itself said `finish({ outcome: 'abandoned' })`.
    */
   finishScreen?: boolean
+  /** what the game is called where games are chosen */
+  title?: string
+  /** a sentence under its name */
+  about?: string
+  /** it names no place and needs nothing set up, so it can be played on any world */
+  anywhere?: boolean
 }
 
 /** What `programs/<id>.ts` default-exports. A function only so the shape is checkable. */
@@ -974,6 +1040,8 @@ interface Watch { cond: (f: Facts) => boolean; fn: () => void; was: boolean }
  * somebody's `update` must show up as one message and a stopped program, not as a dead frame loop
  * that takes the rest of the viewer with it.
  */
+const PAD_DIRECTIONS: readonly string[] = ['up', 'down', 'left', 'right']
+
 export class GameRun {
   private readonly host: ProgramHost
   private readonly def: GameDef
@@ -987,6 +1055,13 @@ export class GameRun {
   private endFns: ((o: Outcome) => void)[] = []
   /** what to undo when the program stops: hit listeners, weapon overrides */
   private cleanups: (() => void)[] = []
+  private modesHeld: ModesApi | null = null
+  private vehiclesHeld: VehiclesApi | null = null
+  private readonly people: RunPeople
+  private readonly powers: RunPowers
+  private readonly places: Places
+  /** its own menus and its D-pad: the app sends presses in (programmenu.ts) */
+  readonly menus = new ProgramMenus((fn) => this.guard(fn))
   private readonly resetWeapons = (): void => { this.host.physics?.weapons?.(null) }
   /** the slots this program overrode, put back when it stops */
   private readonly audioOverrides = new Set<string>()
@@ -1021,10 +1096,15 @@ export class GameRun {
   constructor(host: ProgramHost, def: GameDef) {
     this.host = host
     this.def = def
+    this.menus.changed = (v) => host.ui?.menu?.(v)
+    this.menus.spare = (d) => this.spareDirection(d)
+    this.people = new RunPeople(host.people, host.actors, (fn) => this.guard(fn))
+    this.powers = new RunPowers(host.powers, this.people, (fn) => this.guard(fn))
+    this.places = new Places(host.places, () => host.playerAt(), host.places ? 1 + Math.floor(Math.random() * 1e6) : 1)
   }
 
   get api(): GameApi {
-    const H = this.host
+    const H = this.host, P = this.people
     const api: GameApi = {
       get world() { return H.actors.world },
       get actors() { return H.actors },
@@ -1033,10 +1113,13 @@ export class GameRun {
       hide: (w) => H.hide(w, true),
       show: (w) => H.hide(w, false),
       transport: (m) => H.transport(m),
+      modes: (this.modesHeld ??= programModes(H.modes, this.cleanups, (fn) => this.guard(fn))),
+      vehicles: (this.vehiclesHeld ??= programVehicles(() => this.modesHeld!, this.cleanups, (fn) => this.guard(fn), (line) => { this.messages.push({ text: line, kind: 'warn', at: this.t }); H.say(line, 'warn') })),
       preset: (id, o) => H.preset(id, o),
       say: (t, k) => { this.messages.push({ text: t, kind: k ?? 'info', at: this.t }); H.say(t, k) },
-      time: (hhmm) => H.setTime?.(hhmm),
+      time: (when) => H.setTime?.(when),
       weather: (w) => H.setWeather?.(w),
+      upkeep: (u) => H.upkeep?.(u) ?? { id: 'idyllic', level: 0 },
 
       ui: {
         mode: (m) => { if (m === 'game' || m === 'dev') H.ui?.mode?.(m) },
@@ -1051,6 +1134,8 @@ export class GameRun {
           hide: (part) => H.ui?.hud?.(part, false),
           show: (part) => H.ui?.hud?.(part, true),
         },
+        menu: (spec) => this.menus.show(spec),
+        on: (d, fn, o) => (PAD_DIRECTIONS.includes(d) && typeof fn === 'function' ? this.menus.on(d, fn, typeof o?.key === 'string' ? o.key : undefined) : () => {}),
       },
 
       /*
@@ -1117,10 +1202,19 @@ export class GameRun {
         onImpact: (fn) => H.physics?.onImpact?.((e) => this.guard(() => fn(e))),
       },
 
-      arm: (e, id) => (typeof id === 'string' && id ? H.combat?.arm?.(e, id) ?? false : false),
-      armed: (e) => H.combat?.armed?.(e) ?? null,
-      fire: (e, dir) => (H.combat?.fire && vec(dir) ? H.combat.fire(e, dir) : null),
-      hurt: (e, amount) => (H.combat?.damage && finite(amount) ? H.combat.damage(e, amount) : 0),
+      get me() { return P.me },
+      npcs: P.npcs,
+      health: P.health,
+      fight: P.fight,
+      magic: this.powers.magic,
+      weapons: this.powers.weapons,
+      pickups: this.powers.pickups,
+      places: this.places.api,
+
+      arm: (e, id) => (typeof id === 'string' && id ? (P.knows(e) ? P.arm(e, id) : H.combat?.arm?.(e, id) ?? false) : false),
+      armed: (e) => (P.knows(e) ? P.armed(e) : H.combat?.armed?.(e) ?? null),
+      fire: (e, dir) => (P.knows(e) && vec(dir) ? (P.shoot(e, dir), null) : H.combat?.fire && vec(dir) ? H.combat.fire(e, dir) : null),
+      hurt: (e, amount) => (P.knows(e) && finite(amount) ? P.hurt(e, amount) : H.combat?.damage && finite(amount) ? H.combat.damage(e, amount) : 0),
 
       audio: {
         play: (slot, opts) => {
@@ -1396,6 +1490,13 @@ export class GameRun {
     this.selectObjective(ring[j].id)
   }
 
+  /** the D-pad where the program has bound nothing: a game with a list has it paged, left and right */
+  private spareDirection(d: PadDirection): boolean {
+    if ((d !== 'left' && d !== 'right') || this.objectiveItems.length < 2) return false
+    this.cycleObjective(d === 'right' ? 1 : -1)
+    return true
+  }
+
   private showObjectives(): void {
     this.host.objectives?.show?.(this.objectiveItems.map((o) => ({ ...o })), this.selectedObjective)
   }
@@ -1451,6 +1552,9 @@ export class GameRun {
         else if (!now && was) { this.inside.delete(name); this.fire(this.leaves.get(name)) }
       }
     }
+
+    this.people.tick(step, at)
+    this.powers.tick(step)
 
     // a copy, because a timer may add another and a repeating one is rescheduled in place
     for (const timer of [...this.timers]) {
@@ -1576,6 +1680,9 @@ export class GameRun {
     if (!this.outcome) this.finishWith({ outcome: 'abandoned' }, false)
     this.guard(() => this.def.teardown?.(this.api))
     for (const fn of this.cleanups.splice(0)) this.guard(fn)
+    this.menus.clear()
+    this.powers.stop()
+    this.people.stop()
     this.objectiveItems = []
     this.selectedObjective = null
     this.host.objectives?.show?.([], null)

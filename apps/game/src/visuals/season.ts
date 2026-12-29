@@ -41,7 +41,7 @@ export interface LeafLook {
  */
 export interface SeasonLook {
   leaves: Record<'oak' | 'ash' | 'aspen' | 'pine' | 'live', LeafLook>
-  grass: { base: THREE.Color; tip: THREE.Color; height: number; dry: number }
+  grass: { base: THREE.Color; tip: THREE.Color; height: number; dry: number; /** the share gone dormant, in patches (flora/turf.ts) */ fade: number }
   /**
    * Leaf litter on the ground. `spread` is how far past the crowns it reaches, 0…1 — a hardwood
    * wood in leaf drops almost nothing on the verge, and the same wood in November has covered it,
@@ -66,7 +66,8 @@ const c = (hex: number) => new THREE.Color(hex)
 export const LOOK: Record<Season, SeasonLook> = {
   winter: {
     leaves: { oak: { tint: c(0x6b5a48), density: 0.08 }, ash: { tint: c(0x7a6a58), density: 0 }, aspen: { tint: c(0x8a7a66), density: 0 }, pine: { tint: c(0x3f5a3a), density: 1 }, live: { tint: c(0x3d5236), density: 1 } },
-    grass: { base: c(0x877a58), tip: c(0xc3b189), height: 0.18, dry: 1 },
+    // what still grows, kept dark by the cold; the rest is dead and tan (`fade`)
+    grass: { base: c(0x5e6540), tip: c(0x949866), height: 0.2, dry: 0.3, fade: 0.58 },
     litter: { tint: c(0xa89a86), spread: 1.0 }, // matted and grey by February, but the winter ground tint already darkens it
     ground: c(0xc9c0b2),
     sky: c(0xd6dde6),
@@ -77,7 +78,7 @@ export const LOOK: Record<Season, SeasonLook> = {
   spring: {
     leaves: { oak: { tint: c(0xc6e07e), density: 0.55 }, ash: { tint: c(0xd2ea92), density: 0.5 }, aspen: { tint: c(0xdcf0a0), density: 0.5 }, pine: { tint: c(0x6a9a5a), density: 1 }, live: { tint: c(0x5c8046), density: 1 } },
     // April, and the only season allowed to look like it
-    grass: { base: c(0x5f9a3a), tip: c(0xa6d66a), height: 0.22, dry: 0.12 },
+    grass: { base: c(0x587f38), tip: c(0x98b45e), height: 0.22, dry: 0.12, fade: 0.04 },
     litter: { tint: c(0x6e6350), spread: 0.15 },
     ground: c(0xf2f7e6),
     sky: c(0xcfdcec),
@@ -88,7 +89,7 @@ export const LOOK: Record<Season, SeasonLook> = {
   summer: {
     leaves: { oak: { tint: c(0x7fb54a), density: 1 }, ash: { tint: c(0x8cc45a), density: 1 }, aspen: { tint: c(0x9ed065), density: 1 }, pine: { tint: c(0x5a8a50), density: 1 }, live: { tint: c(0x4e7440), density: 1 } },
     // September: olive at the root, straw at the tip, seed heads standing a little taller
-    grass: { base: c(0x4c6b2e), tip: c(0x97a054), height: 0.46, dry: 0.45 },
+    grass: { base: c(0x4c6b2e), tip: c(0x97a054), height: 0.46, dry: 0.45, fade: 0 },
     litter: { tint: c(0x7a6e56), spread: 0.2 },
     ground: c(0xfaf6ec),
     sky: c(0xbfd2ea),
@@ -98,7 +99,7 @@ export const LOOK: Record<Season, SeasonLook> = {
   },
   autumn: {
     leaves: { oak: { tint: c(0xd6823a), density: 0.75 }, ash: { tint: c(0xe0b24a), density: 0.6 }, aspen: { tint: c(0xf7d23a), density: 0.65 }, pine: { tint: c(0x5a8a50), density: 1 }, live: { tint: c(0x4b6f3e), density: 1 } },
-    grass: { base: c(0x77803f), tip: c(0xc0b268), height: 0.36, dry: 0.85 },
+    grass: { base: c(0x77803f), tip: c(0xc0b268), height: 0.34, dry: 0.6, fade: 0.2 },
     litter: { tint: c(0xb07a44), spread: 0.85 },
     ground: c(0xf5e6cf),
     sky: c(0xd2d9df),
@@ -166,14 +167,20 @@ export function curingOf(ppt: number[], tmax: number[] | undefined, month: numbe
  * The shift moves the grass dryness, pulls the grass colour toward straw, and lifts the litter and
  * imagery tints with it, because a cured hillside bleaches everything on it, not only the blades.
  */
-export function siteLook(season: Season, flora: { block: { climate?: { ppt_mm: number[]; tmax_c: number[] } } } | null): SeasonLook {
+export function siteLook(season: Season, flora: { block: { climate?: { ppt_mm: number[]; tmax_c: number[] } } } | null, moved: number | null = null): SeasonLook {
   const base = LOOK[season]
+  if (moved !== null) return moveLook(base, moved)
   const clim = flora?.block?.climate
   if (!clim?.ppt_mm?.length) return base
   const month = SEASON_MONTH[season]
   const delta = curingOf(clim.ppt_mm, clim.tmax_c, month) - curingOf(PALETTE_CLIMATE.ppt_mm, PALETTE_CLIMATE.tmax_c, month)
-  if (Math.abs(delta) < 0.02) return base
-  const k = Math.max(-1, Math.min(1, delta))
+  return Math.abs(delta) < 0.02 ? base : moveLook(base, delta)
+}
+
+/** A look, moved toward dead grass (`by` up to 1) or toward green (down to −1). */
+export function moveLook(base: SeasonLook, by: number): SeasonLook {
+  if (!by) return base
+  const k = Math.max(-1, Math.min(1, by))
   // the colour a cured sward goes: standing wild oat over its own thatch, not soil
   const STRAW_BASE = c(0xa8965f)
   const STRAW_TIP = c(0xd8c68c)
@@ -187,10 +194,31 @@ export function siteLook(season: Season, flora: { block: { climate?: { ppt_mm: n
       tip: mixTo(base.grass.tip, STRAW_TIP, cure * 0.85).lerp(LOOK.spring.grass.tip, green * 0.8),
       height: base.grass.height * (1 + cure * 0.25 - green * 0.1),
       dry: Math.max(0, Math.min(1, base.grass.dry + k)),
+      // what is green has not gone dormant; what a drought killed is gold all through, not tan in patches
+      fade: base.grass.fade * (1 - green) * (1 - cure * 0.7),
     },
     litter: { tint: mixTo(base.litter.tint, STRAW_TIP, cure * 0.45), spread: base.litter.spread },
     ground: mixTo(base.ground, c(0xfff0d2), cure * 0.5).lerp(c(0xeef7e0), green * 0.5),
   }
+}
+
+/** the year between the four snapshots: which day each one stands for (summer is one long one) */
+const YEAR: [day: number, season: Season][] = [[-15, 'winter'], [45, 'winter'], [105, 'spring'], [155, 'summer'], [262, 'summer'], [312, 'autumn'], [350, 'winter'], [411, 'winter']]
+/** the look of a day of the year, from a look for each season */
+export function lookOn(day: number, of: (s: Season) => SeasonLook): SeasonLook {
+  let k = 0
+  while (k + 2 < YEAR.length && YEAR[k + 1][0] <= day) k++
+  const [d0, a] = YEAR[k], [d1, b] = YEAR[k + 1]
+  if (a === b) return of(a)
+  const t = Math.min(1, Math.max(0, (day - d0) / (d1 - d0)))
+  const mix = (x: unknown, y: unknown): unknown =>
+    x instanceof THREE.Color ? x.clone().lerp(y as THREE.Color, t) : typeof x === 'number' ? x + ((y as number) - x) * t
+      : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([n, v]) => [n, mix(v, (y as Record<string, unknown>)[n])])) : x
+  return mix(of(a), of(b)) as SeasonLook
+}
+/** the season a day falls in, for what only knows four */
+export function seasonOn(day: number): Season {
+  return day < 80 || day >= 335 ? 'winter' : day < 145 ? 'spring' : day < 287 ? 'summer' : 'autumn'
 }
 
 /** A greyscale copy of a leaf texture (alpha kept), so a tint IS the leaf colour. */

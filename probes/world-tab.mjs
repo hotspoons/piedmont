@@ -15,21 +15,21 @@ const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if
 await p.goto('http://127.0.0.1:5185/editor.html#crofton-triangle:world', { waitUntil: 'domcontentloaded', timeout: 120000 })
 await p.waitForFunction(() => !!window.piedmont?.site, null, { timeout: 240000 })
 await p.keyboard.press('7')
-await p.waitForFunction(() => document.querySelectorAll('.inspector-body .world-surfaces select').length > 0, null, { timeout: 60000 }).catch(() => {})
+await p.waitForFunction(() => document.querySelectorAll('.inspector-body .material-swatch').length > 0, null, { timeout: 60000 }).catch(() => {})
 const r = await p.evaluate(async () => {
   const insp = document.querySelector('.inspector-body')
-  const selects = [...insp.querySelectorAll('.world-surfaces select')]
+  const selects = [...insp.querySelectorAll('select')]
   const roadSel = selects[0]
   const opts = [...roadSel.options].map((o) => o.value)
   // choose chipseal for the first road class, one wall and one roof, and save
   const pick = opts.find((v) => v === 'chipseal') ?? opts[1]
   roadSel.value = pick
   roadSel.dispatchEvent(new Event('change', { bubbles: true }))
-  const chips = [...insp.querySelectorAll('.world-surfaces .palette .chip')]
+  const chips = [...insp.querySelectorAll('.palette .chip')]
   chips[0]?.click()
   chips[chips.length - 1]?.click()
   const roadName = window.piedmont.site.group.getObjectByName('road')?.children.map((c) => c.name).filter((n) => n.startsWith('road:'))
-  insp.querySelector('.world-surfaces button.primary').click()
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true }))
   await new Promise((r) => setTimeout(r, 2500))
   const surfaces = window.piedmont.site.surfaces()
   // the palette in Place: chips come from the library merge; none of the old box entries

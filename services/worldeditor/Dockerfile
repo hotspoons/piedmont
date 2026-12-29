@@ -147,6 +147,13 @@ COPY --from=app /src/vendor/arcade/packages/enginesim/wasm/engines.json vendor/a
 # the sound bank, which `level_vocab` and `program_refs` both list: vocab.mjs has read it from this
 # path since the sounds landed, and without the copy the pod answered an empty list for both.
 COPY apps/game/src/game/world/worldthings.ts apps/game/src/game/world/worldthings.ts
+# the vehicle definitions, their field table and the checker (vehicletypes.mjs), and the guide an agent is given
+COPY apps/game/src/game/vehicles/schema.json apps/game/src/game/vehicles/check.mjs apps/game/src/game/vehicles/
+COPY apps/game/src/game/vehicles/library/ apps/game/src/game/vehicles/library/
+# what finds the wheels of a model and rigs it (vehicle_type_from_model), and the decoder for models packed with Draco
+COPY apps/game/src/game/vehicles/rig/ apps/game/src/game/vehicles/rig/
+COPY apps/game/public/assets/vendor/draco/draco_decoder.js apps/game/public/assets/vendor/draco/draco_decoder.js
+COPY docs/guide/vehicles.md docs/guide/vehicles.md
 COPY apps/game/src/assets/classes.ts apps/game/src/assets/classes.ts
 COPY apps/game/public/sounds/bank.json apps/game/public/sounds/bank.json
 COPY --from=app /src/node_modules/ws/ node_modules/ws/

@@ -1,0 +1,38 @@
+{
+  "vehicle": 1,
+  "id": "plain-truck",
+  "name": "Truck",
+  "note": "a starting point for others",
+  "abstract": true,
+  "class": "truck",
+  "order": 903,
+  "tab": false,
+  "icon": "m-car",
+  "mass": 8000,
+  "size": { "length": 9, "width": 2.5, "height": 3.4 },
+  "paints": ["#d5d9da"],
+  "movement": {
+    "model": "car",
+    "rideHeight": 0.32,
+    "wheelbase": 4.8,
+    "track": 2,
+    "cgHeight": 1.25,
+    "wheelRadius": 0.52,
+    "drive": "rwd",
+    "steer_deg": 34,
+    "engine": {
+      "power_kw": 180,
+      "redline_rpm": 2600,
+      "idle_rpm": 600,
+      "gears": [7.2, 4.2, 2.6, 1.7, 1, 0.78],
+      "final_drive": 4.3,
+      "brake_torque_nm": 9000,
+      "brake_bias": 0.55
+    },
+    "handling": { "base": "street" }
+  },
+  "sounds": {
+    "gain": 0.8, "lowpass_hz": 9000, "cabin_mix": 0.35,
+    "recipe": {"name": "inline six diesel, 6.8 l", "layout": "inline", "cylinders": 6, "bore_mm": 107, "stroke_mm": 124, "compression": 17.3, "firing_order": [1, 5, 3, 6, 2, 4], "fuel": "diesel", "idle_rpm": 700, "redline_rpm": 2600, "muffler": "mild"}
+  }
+}

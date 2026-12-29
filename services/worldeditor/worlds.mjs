@@ -21,6 +21,7 @@
 // crofton-crownsville's eighteen hand-chosen roads were picked against the square's reach.
 
 import { circleFor, haversineM, lengthM, pointInRing, slugify } from './geo.mjs'
+import { FLIGHTS, WEATHERS, upkeepWrong } from './vocab.mjs'
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,47}$/
 
@@ -63,6 +64,8 @@ export function shardPlan(radius_m, sharding = {}) {
   }
   return { nx, ny, count: nx * ny, sideM: span / Math.max(1, Math.min(nx, ny)) }
 }
+
+export const CLOSED_ROADS = ['open', 'as_mapped']
 
 /**
  * `sharding` is the runs config (`runs.cfg`): `shardAboveM`, `shardSideM`, `maxShards`. Optional —
@@ -132,6 +135,9 @@ export function validate(world, sharding = {}) {
     }
   }
 
+  // roads closed for works: drawn open where the survey shows a road (bake/closedroads.py), or not at all
+  if (world.closed_roads != null && !CLOSED_ROADS.includes(world.closed_roads)) errors.push(`closed_roads must be one of ${CLOSED_ROADS.join(', ')}`)
+
   // the look a published world opens with: a style palette, a season, and the water level (the
   // waterworld knob). Optional, every field; anything else is left to the viewer's defaults.
   if (world.look != null) {
@@ -140,8 +146,24 @@ export function validate(world, sharding = {}) {
     else {
       if (L.style != null && !STYLES.includes(L.style)) errors.push(`look.style must be one of ${STYLES.join(', ')}`)
       if (L.season != null && !SEASONS.includes(L.season)) errors.push(`look.season must be one of ${SEASONS.join(', ')}`)
+      if (L.flights != null && !FLIGHTS.includes(L.flights)) errors.push(`look.flights must be one of ${FLIGHTS.join(', ')}`)
+      if (L.weather != null && !WEATHERS.includes(L.weather)) errors.push(`look.weather must be one of ${WEATHERS.join(', ')}`)
+      if (L.upkeep != null && upkeepWrong(L.upkeep)) errors.push(`look.upkeep ${upkeepWrong(L.upkeep)}`)
       if (L.relief != null && !(Number.isFinite(L.relief) && L.relief >= 0.25 && L.relief <= 10)) errors.push('look.relief must be a number between 0.25 and 10 (terrain exaggeration, 1 = as measured)')
       if (L.water_level_m != null && !(Number.isFinite(L.water_level_m) && L.water_level_m >= -100 && L.water_level_m <= 1000)) errors.push('look.water_level_m must be a number between -100 and 1000 (metres NAVD88 / above the ellipsoid)')
+      // the ids are the game's own table (apps/game/src/game/modes/registry.ts) and are not repeated
+      // here: one the game does not know turns nothing off
+      if (L.modes != null) {
+        if (typeof L.modes !== 'object' || Array.isArray(L.modes)) errors.push('look.modes must be an object of mode id -> true or false')
+        else for (const [id, on] of Object.entries(L.modes)) if (!/^[a-z][a-z0-9-]{0,31}$/.test(id) || typeof on !== 'boolean') errors.push(`look.modes: "${id}" must be a mode id set to true or false`)
+      }
+      // what a driver with nothing in hand has to shoot with, and whether aircraft shoot (game/powers/armout.ts)
+      if (L.arms != null) {
+        const { hand, aircraft, ...rest } = typeof L.arms === 'object' && !Array.isArray(L.arms) ? L.arms : { bad: 1 }
+        if (Object.keys(rest).length) errors.push('look.arms must be { hand, aircraft } and nothing else')
+        if (hand != null && !SIDEARMS.includes(hand)) errors.push(`look.arms.hand must be one of ${SIDEARMS.join(', ')}`)
+        if (aircraft != null && typeof aircraft !== 'boolean') errors.push('look.arms.aircraft must be true or false')
+      }
     }
   }
   return { ok: errors.length === 0, errors, warnings }
@@ -153,6 +175,9 @@ export function validate(world, sharding = {}) {
  * override any of them and need not mention any: the list is the vocabulary, not a requirement.
  */
 export const SURFACE_ROLES = ['road', 'shoulder', 'sidewalk', 'paving', 'ground_cover', 'verge']
+
+/** what a world may put in the hand of a driver who carries nothing (apps/game/src/game/powers/armout.ts) */
+export const SIDEARMS = ['pistol', 'rifle', 'shotgun']
 
 /** the palettes the viewer has (apps/game/src/style.ts) and the four seasons */
 export const STYLES = ['realistic', 'fantasy']
@@ -166,7 +191,7 @@ export const SEASONS = ['winter', 'spring', 'summer', 'autumn']
  * drew 18 of the 10 593 drivable ways in that extract, so nearly all the street furniture built
  * from OSM had nothing to attach to. `all_streets` is the default.
  */
-export function fromDraw({ slug, name, boundary, centre, radius_m, primary, roads, refs, clip, cuts, kind, all_streets = true, region, note, look, surfaces }) {
+export function fromDraw({ slug, name, boundary, centre, radius_m, primary, roads, refs, clip, cuts, kind, all_streets = true, region, note, look, surfaces, closed_roads }) {
   const ring = (boundary ?? []).map(toPoint)
   const circle = ring.length >= 3 ? circleFor(ring) : null
   const lat = centre?.lat ?? circle?.lat
@@ -203,14 +228,21 @@ export function fromDraw({ slug, name, boundary, centre, radius_m, primary, road
   } else {
     world.roads = [...new Set(roads ?? [])]
   }
+  if (closed_roads != null && closed_roads !== 'open') world.closed_roads = closed_roads
   if (region) world.region = region
   if (note) world.note = note
   if (look && typeof look === 'object') {
     const L = {}
     if (look.style) L.style = look.style
     if (look.season) L.season = look.season
+    if (look.weather) L.weather = look.weather
+    if (look.flights) L.flights = look.flights
+    if (look.upkeep != null && look.upkeep !== '') L.upkeep = look.upkeep
     if (Number.isFinite(look.water_level_m)) L.water_level_m = Number(look.water_level_m)
     if (Number.isFinite(look.relief) && Number(look.relief) !== 1) L.relief = Number(look.relief)
+    // kept as they came, so that `validate` refuses a bad one; an empty choice is no choice
+    if (look.modes != null && !(typeof look.modes === 'object' && !Object.keys(look.modes).length)) L.modes = look.modes
+    if (look.arms != null && !(typeof look.arms === 'object' && !Object.keys(look.arms).length)) L.arms = look.arms
     if (Object.keys(L).length) world.look = L
   }
   // only the roles that were actually chosen: an empty object would say "this world overrides

@@ -537,7 +537,7 @@ class OsmData {
     const b = bodyOf(g)
     if (!this.imports.length) b.append(empty('Nothing imported from here yet'))
     for (const r of this.imports.slice(0, 12)) {
-      const row = el('button', 'run-open')
+      const row = el('button', 'list-row')
       row.type = 'button'
       row.append(chip(r.state === 'done' ? 'ok' : r.state === 'failed' ? 'danger' : 'warn', r.state), el('span', 'run-title', r.label))
       row.onclick = () => void this.logs.open(r.id)
@@ -548,7 +548,7 @@ class OsmData {
 }
 
 function chip(kind: 'ok' | 'warn' | 'danger' | 'info', text: string): HTMLElement {
-  const c = el('span', `state-chip ${kind}`)
+  const c = el('span', `badge ${kind}`)
   c.append(el('span', '', text))
   return c
 }

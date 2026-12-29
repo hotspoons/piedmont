@@ -23,18 +23,19 @@
          the two touch pads, which exist only on a phone and need no JavaScript to lay out. -->
     <canvas id="gl"></canvas>
 
-    <button class="fsbtn" id="fsbtn" type="button">Full screen</button>
+    <!-- the way into the Escape menu for a hand with no keyboard; three solid bars -->
+    <button class="menubtn" id="menubtn" type="button" aria-label="Menu" title="Menu (Esc)"><svg viewBox="0 0 20 16" width="20" height="16" fill="currentColor" aria-hidden="true"><path d="M1 0h18v3.6H1zM1 6.2h12v3.6H1zM1 12.4h18V16H1z" /></svg></button>
 
     <div class="radpad" id="radpad">
-      <button type="button" data-act="brake" class="zone brake">BRAKE</button>
-      <button type="button" data-act="gas" class="zone gas">GAS</button>
-      <button type="button" data-act="gun" class="zone gun">GUN</button>
-      <button type="button" data-act="missile" class="zone missile">MISSILE</button>
-      <button type="button" data-act="tilt" class="zone tilt">TILT</button>
+      <button type="button" data-act="brake" class="zone brake">Brake</button>
+      <button type="button" data-act="gas" class="zone gas">Go</button>
+      <button type="button" data-act="gun" class="zone gun">Gun</button>
+      <button type="button" data-act="missile" class="zone missile">Missile</button>
+      <button type="button" data-act="tilt" class="zone tilt">Level</button>
     </div>
 
     <div class="drivepad" id="drivepad">
-      <button data-act="drive" aria-label="drive">drive</button>
+      <button data-act="drive" aria-label="drive">Drive</button>
       <button data-act="faster" aria-label="faster">+</button>
       <button data-act="slower" aria-label="slower">−</button>
       <button data-act="photo" aria-label="to the photo">◎</button>

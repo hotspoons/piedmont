@@ -22,8 +22,9 @@ import process from 'node:process'
 import { keyChroma } from '../pipelines/assetgen/generate.mjs'
 import { finish } from '../pipelines/assetgen/finish.mjs'
 
-const FLUX = 'https://high-brine.richard-siomporas.basedweights.com/v1/images/generations'
-const RECON = 'https://recon.richard-siomporas.basedweights.com'
+// your own servers: FLUX_URL is the whole address of the images route, RECON_URL the reconstruction server
+const FLUX = process.env.FLUX_URL, RECON = process.env.RECON_URL
+if (!FLUX || !RECON) { console.error('set FLUX_URL and RECON_URL'); process.exit(2) }
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..')
 const WORK = process.env.PIEDMONT_ASSET_WORK ?? '/tmp/piedmont-assets'
 const DEST = path.join(ROOT, 'apps/game/public/assets')
