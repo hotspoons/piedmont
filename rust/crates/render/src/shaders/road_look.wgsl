@@ -38,7 +38,8 @@ fn overgrown(c: vec3f, v: Lay, d: Dot, edge: f32, reach: f32) -> vec3f {
   // in tongues, long ones and short ones, frayed by every tuft
   let q = textureSampleGrad(wear_map, repeated, d.w * 0.83, vec2f(d.px * 0.83, 0), vec2f(0, d.px * 0.83));
   let far = reach * clamp(0.05 + 0.75 * smoothstep(0.38, 0.95, d.m2.g * 0.6 + d.m2.r * 0.4) + 0.5 * (q.g - 0.42) + 0.35 * (q.a - 0.5), 0.0, 1.0);
-  let in_ = within(edge - far, max(d.px, 0.03)) * there;
+  // (and where it reaches nowhere there is not even a seam of it)
+  let in_ = within(edge - far, max(d.px, 0.03)) * there * smoothstep(0.0, 0.08, reach);
   if (in_ <= 0.0) { return c; }
   let earth = mix(vec3f(0.115, 0.094, 0.068), vec3f(0.17, 0.15, 0.12), d.st.g) * (0.55 + 0.9 * d.st.r);
   let turf = painted(v.at, vec2f(d.px, 0), vec2f(0, d.px), 0.07);
@@ -53,6 +54,8 @@ fn asphalt(v: Lay, d: Dot) -> vec3f {
   let how = vec3f(v.kind.yzw) / 255.0;
   let age = how.x; let st = d.st; let m1 = d.m1; let m2 = d.m2; let px = d.px;
   let edge = min(v.road.z, v.road.w);
+  // where it opens into another street, how far the joint with that one's asphalt is: 64 m are added to it there
+  let mouth = min(select(9.0, v.road.z - 64.0, v.road.z > 63.5), select(9.0, v.road.w - 64.0, v.road.w > 63.5));
   // across the lanes from the left, and how wide they are: `road.zw` say how far the edge is, which is not the same where a street comes in
   let across = lat + select(0.3, v.lane.x * 0.5 + 0.3, two); let width = v.lane.x + 0.6;
   // the travelled lanes, and where in one this is
@@ -162,6 +165,12 @@ fn asphalt(v: Lay, d: Dot) -> vec3f {
     let along = line(da, 0.003 + 0.009 * m2.g, d.pl) * open * smoothstep(0.45, 0.62, w1.g + 0.3 * (how.z - 0.5));
     if (poured_) { tar = max(tar, line(da, 0.009 + 0.016 * m2.a, d.pl) * open * smoothstep(0.55, 0.62, w1.g + 0.25 * (how.z - 0.5))); }
     hole = max(hole, along);
+    // One street was paved after the other: the joint was cut by eye and sealed, and has opened here and there since; along it the mat is loose and dirt stays.
+    if (mouth < 1.0) {
+      let dm = mouth - 0.16 - (m2.r - 0.5) * 0.2 - (m2.a - 0.5) * 0.05;
+      c *= 1.0 - 0.2 * (1.0 - smoothstep(0.0, 0.3, abs(dm + 0.05))) * (0.4 + 0.9 * m2.g);
+      tar = max(tar, line(dm, 0.02 + 0.035 * m2.a, pp) * smoothstep(0.3, 0.45, m2.g + 0.15 * st.r)); hole = max(hole, line(dm - 0.012, 0.003 + 0.006 * m2.g, pp) * smoothstep(0.45, 0.6, m2.r));
+    }
     // manholes and valve boxes: a cast cover in its ring, in a collar of newer asphalt
     let cm = floor(s / 57.0); let hm = hash2(vec2f(cm, own + 73.0));
     if (hm.x < 0.62 && open > 0.5) {
@@ -246,6 +255,13 @@ fn laid_on(c: vec3f, d: Dot, tone: vec3f, ink: f32, worn_: f32, broken: f32, los
   inked = much; rough = mix(rough, 0.72, much); low *= 1.0 - much;
   return mix(c, tone * grime * (0.78 + 0.2 * d.m1.r + 0.14 * (d.st.r - 0.5)), much);
 }
+/// The earth at the side of a walk, which stands a little over its lawn: bare and crumbled against the slab, and grown over from the lawn's side, here all the way up and there not at all. `t`: 0 at the slab to 1 deep in the ground, of which the upper third is seen
+fn shoulder(v: Lay, d: Dot, t: f32, fine: vec4f) -> vec3f {
+  let earth = mix(vec3f(0.092, 0.073, 0.05), vec3f(0.14, 0.118, 0.088), d.st.g) * (0.5 + 0.8 * d.st.r) * (0.6 + 0.4 * smoothstep(0.0, 0.2, t));
+  let turf = painted(v.at, vec2f(d.px, 0), vec2f(0, d.px), 0.05);
+  let green = smoothstep(0.34, 0.5, t * 1.8 + 0.6 * d.m2.g + 0.5 * (fine.r - 0.5) - 0.1);
+  rough = 0.97; return mix(earth, mix(frame.sward.rgb * (0.45 + 0.5 * fine.g), turf.rgb, smoothstep(0.1, 0.5, turf.a)) * 0.9, green);
+}
 /// Concrete that was poured: a walk's flags, five feet long, a kerb with its gutter in ten foot lengths, or a drive. Every one of them was floated, broomed and cured on another day, and has sunk or been heaved a little since.
 fn poured(v: Lay, d: Dot, what: u32) -> vec3f {
   let uv = v.road.xy; let m1 = d.m1; let m2 = d.m2; let kerb = what == 3u;
@@ -315,7 +331,7 @@ fn poured(v: Lay, d: Dot, what: u32) -> vec3f {
   }
   rough = mix(0.92, 0.8, border * 0.5);
   // (its side is in the earth; and at a ramp there is no verge: `lane.z`)
-  if (!kerb && !up) { c = mix(vec3f(0.1, 0.082, 0.058), vec3f(0.05, 0.07, 0.025), m2.g) * (0.6 + 0.7 * d.st.r); }
+  if (!kerb && !up) { c = mix(shoulder(v, d, (abs(uv.x) - v.lane.x) / 0.1, fine), c * 0.55, step(0.5, v.lane.z)); }
   else if (!kerb && v.lane.x > 0.3) { c = overgrown(c, v, d, v.lane.x - abs(uv.x), select(0.15, 0.12, what == 1u) * (1.0 - v.lane.z)); }
   return c;
 }
@@ -416,7 +432,12 @@ fn road_look(v: Lay, d: Dot) -> Surface {
   var c: vec3f;
   switch (v.kind.x) {
     case 0u: { c = asphalt(v, d); }
-    case 4u: { c = laid_on(vec3f(0.085) * (0.5 + 0.9 * d.st.r), d, vec3f(0.42, 0.415, 0.39), 1.0, 1.1 + 0.7 * noise(v.at.xz * 0.7), line((d.m2.b - 0.006) * 0.55, 0.004, d.px) * 0.9, 0.0); }
+    case 4u: {
+      // the bars of a crossing: `road.y` goes across the street, so some lie where wheels go and wear, and the others keep their paint; one was done over since. (0: a line, which has no such place.)
+      let bar = floor(v.road.y / 1.2 + 0.5); let track = exp(-pow((abs(fract(v.road.y / LANE) - 0.5) * LANE - 0.86) / 0.34, 2.0));
+      let worn_ = select(1.1 + 0.7 * noise(v.at.xz * 0.7), -0.3 + 1.7 * track + 0.9 * hash(vec2f(bar, 3.0)) + 0.7 * noise(v.at.xz * 0.7), v.road.y > 0.0) - select(0.0, 1.4, v.road.y > 0.0 && hash(vec2f(bar, 17.0)) > 0.86);
+      c = laid_on(vec3f(0.085) * (0.5 + 0.9 * d.st.r), d, vec3f(0.42, 0.415, 0.39), 1.0, worn_, line((d.m2.b - 0.006) * 0.55, 0.004, d.px) * 0.9, 0.0);
+    }
     case 5u: { c = laid(v, d); }
     case 6u: { let own = vec3f(v.kind.yzw) / 255.0; c = laid_on(vec3f(0.085) * (0.5 + 0.9 * d.st.r), d, own * own, 1.0, 0.3, line((d.m2.b - 0.006) * 0.55, 0.004, d.px) * 0.9, neglect()); }
     case 7u: { let top = v.lane.x < 0.01 && v.n.y > 0.5; c = select(vec3f(0.11, 0.062, 0.038) * (0.7 + 0.6 * d.m2.g), vec3f(0.42, 0.42, 0.43), top); rough = select(0.85, 0.3, top); metal = select(0.1, 0.9, top); }

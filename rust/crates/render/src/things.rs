@@ -10,13 +10,15 @@ impl Things {
     pub fn new(g: &Gpu, kit: &Kit, shade: &Shade, s: &Shapes) -> Things {
         let d = &g.device;
         let buffer = |b: &[u8], usage| { let to = d.create_buffer(&wgpu::BufferDescriptor { label: Some("shapes"), size: (b.len() as u64).max(4), usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); g.queue.write_buffer(&to, 0, b); to };
-        let (corner, point) = (attrs![0 => Float32x3, 1 => Snorm8x4, 2 => Unorm8x4, 3 => Unorm8x4], attrs![0 => Float32x3]);
+        let corner = attrs![0 => Float32x3, 1 => Snorm8x4, 2 => Unorm8x4, 3 => Unorm8x4];
+        // (a shadow needs to know where a car was pressed in, and which of its corners give)
+        let point = [corner[0], corner[3]];
         let row = attrs![4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Uint32x4];
         let (rows, bare) = (Buffer { array_stride: 64, step_mode: Instance, attributes: &row }, Buffer { array_stride: 64, step_mode: Instance, attributes: &row[..3] });
         Things {
             corners: buffer(bytes(&s.corners), wgpu::BufferUsages::VERTEX), idx: buffer(bytes(&s.idx), wgpu::BufferUsages::INDEX), parts: s.parts.clone(),
-            pipe: kit.pipeline(d, "thing.wgsl", How { buffers: &[Some(Buffer { array_stride: 24, step_mode: Vertex, attributes: &corner }), Some(rows)], ..Default::default() }),
-            cast: shade.pipe(d, "cast.wgsl", &["THING"], None, &[Some(Buffer { array_stride: 24, step_mode: Vertex, attributes: &point }), Some(bare.clone())], false),
+            pipe: kit.pipeline(d, "thing.wgsl", How { buffers: &[Some(Buffer { array_stride: 24, step_mode: Vertex, attributes: &corner }), Some(rows.clone())], ..Default::default() }),
+            cast: shade.pipe(d, "cast.wgsl", &["THING"], None, &[Some(Buffer { array_stride: 24, step_mode: Vertex, attributes: &point }), Some(rows)], false),
             dark: kit.pipeline(d, "thing.wgsl", How { flags: &["DARK"], buffers: &[None, Some(bare)], behind: true, blend: true, bias: 8, ..Default::default() }),
             rows: Room::default(), seen: vec![], thrown: vec![],
         }

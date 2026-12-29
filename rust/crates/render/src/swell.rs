@@ -20,7 +20,7 @@ impl Bands {
     pub fn kind() -> BindingType { BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: D2Array, multisampled: false } }
     pub fn new(d: &wgpu::Device, kit: &Kit) -> Bands {
         let t = d.create_texture(&wgpu::TextureDescriptor { label: Some("waves"), size: wgpu::Extent3d { width: SIDE, height: SIDE, depth_or_array_layers: BANDS + 2 }, mip_level_count: LEVELS, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: HDR, usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[], texture_binding_view_dimension: None });
-        let shore_map = crate::kit::texture(d, "shore", [SHORE; 2], wgpu::TextureFormat::Rg8Unorm, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, 1);
+        let shore_map = crate::kit::texture(d, "shore", [SHORE; 2], wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, 1);
         let c = ShaderStages::COMPUTE;
         let layout = |label, e| d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries: &[e] });
         let frame = layout("frame", entry(0, c, BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }));
@@ -61,9 +61,9 @@ impl Bands {
         }
     }
     pub fn tell(&mut self, q: &wgpu::Queue, s: Option<&Shore>) {
-        let Some(s) = s.filter(|s| s.stamp != self.stamp && s.side == SHORE && s.dots.len() == (SHORE * SHORE * 2) as usize) else { return };
+        let Some(s) = s.filter(|s| s.stamp != self.stamp && s.side == SHORE && s.dots.len() == (SHORE * SHORE * 4) as usize) else { return };
         self.stamp = s.stamp;
-        q.write_texture(self.shore_map.as_image_copy(), &s.dots, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(SHORE * 2), rows_per_image: None }, self.shore_map.size());
+        q.write_texture(self.shore_map.as_image_copy(), &s.dots, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(SHORE * 4), rows_per_image: None }, self.shore_map.size());
     }
     /// what boats do to the water in this picture; gives back where the maps of it lie, for the water
     pub fn wash(&mut self, g: &Gpu, w: &Washes) -> [[f32; 4]; 2] {

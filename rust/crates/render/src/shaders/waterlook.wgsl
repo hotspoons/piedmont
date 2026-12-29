@@ -8,6 +8,8 @@ const RUNS = 0.0; const LIES = 1.0; const FALLS = 2.0;
 /// what whoever draws it may ask for: how far off the finest ripples end, m, and how much farther one sees into it
 var<private> fine_to: f32 = 40.0;
 var<private> clearer: f32 = 1.0;
+/// how the tide or the river carries open water along, m/s
+var<private> current: vec2f = vec2f(0);
 struct Water { /// how it leans, east and south
   lean: vec2f, /// how much more it does unseen, squared, along both
   more: f32, /// what comes back of white light out of deep water
@@ -80,7 +82,18 @@ fn water_surface(p: vec2f, own: vec4f, dx: vec2f, dy: vec2f, far: f32) -> Water 
       sum += band_there(3u, long, dx, dy, calm) * (1.0 - abs(age * 2.0 - 1.0));
     }
   } else {
-    for (var i = 0u; i < 4u; i++) { sum += band_there(i, p, dx, dy, g[i]); }
+    for (var i = 0u; i < 3u; i++) { sum += band_there(i, p, dx, dy, g[i]); }
+    let fast = length(current);
+    if (fast < 0.02) { sum += band_there(3u, p, dx, dy, g.w); } else {
+      // a current takes the ripples along; and it runs in threads, where the water boils up smooth and between them does not
+      let w = current / fast; let much = smoothstep(0.03, 0.25, fast) * (1.0 - smoothstep(150.0, 500.0, far));
+      for (var k = 0; k < 2; k++) {
+        let age = fract(frame.eye.w / 7.0 + f32(k) * 0.5); let q = p - current * (age - 0.5) * 7.0;
+        var thread = 0.0;
+        if (much > 0.0) { for (var i = 0; i < 4; i++) { let o = q + w * (f32(i) * 7.0 - 10.5); thread += 0.25 * (0.65 * noise(o * 0.33) + 0.35 * noise(o * 0.9 + 31.0)); } }
+        sum += band_there(3u, q + f32(k) * 4.3, dx, dy, g.w * mix(1.0, mix(0.3, 1.5, smoothstep(0.4, 0.6, thread)), much)) * (1.0 - abs(age * 2.0 - 1.0));
+      }
+    }
     // close by there are finer ones still, down to a finger's width: the ripples once more, five times as small
     if (far < fine_to) { let t = mat2x2f(3.1, 3.9, -3.9, 3.1); let v = band_there(3u, t * p, t * dx, t * dy, 0.75 * g.w * (1.0 - smoothstep(0.375 * fine_to, fine_to, far))); sum += vec3f(v.xy * t / 4.98, v.z); }
   }
