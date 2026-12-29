@@ -12,7 +12,7 @@ struct V {
   @location(2) road: vec4f,
   /// how wide the lanes are together (half of it on both sides of a two-way street's zero), the road's own number, 1 two-way and 2 kerbed, and 1 on the open road, 0 in a junction
   @location(3) lane: vec4f,
-  /// what it is (0 a road, 1 a drive, 2 a walk, 3 a kerb, 4 a painted bar), how old, how patched and how cracked
+  /// what it is (0 a road, 1 a drive, 2 a walk, 3 a kerb, 4 a painted bar, 8 a line on a lot), how old, how patched and how cracked; or 5 what lies loose, 6 paint, each with the root of its colour, and 7 a rail
   @location(4) @interpolate(flat) kind: vec4u,
 }
 @vertex fn vertex(@location(0) p: vec3f, @location(1) n: vec4f, @location(2) road: vec4f, @location(3) lane: vec4f, @location(4) kind: vec4u) -> V {
@@ -25,6 +25,7 @@ struct V {
 const LANE = 3.66;
 var<private> tilt: vec2f = vec2f(0);
 var<private> rough: f32 = 0.94;
+var<private> metal: f32 = 0.0;
 
 /// the stone without its tile: two places of the same picture, chosen by a slow field
 fn stone(w: vec2f, dx: vec2f, dy: vec2f, field: f32) -> vec4f {
@@ -195,13 +196,26 @@ fn sealed(v: V, d: Dot) -> vec3f {
   c *= 1.0 - 0.4 * smoothstep(0.62, 0.8, d.m2.r) * smoothstep(0.55, 0.7, d.m1.g);
   return mix(c, vec3f(0.018), 0.8 * line((d.m1.b - 0.004) * 1.6, 0.004, d.px) * step(0.45, tone));
 }
+/// earth, stones, bark: `lane.x` half the width of a way that is trodden, and `lane.z` 1 where it is all stones
+fn laid(v: V, d: Dot) -> vec3f {
+  let own = vec3f(v.kind.yzw) / 255.0; let stones = 0.25 + 0.75 * v.lane.z;
+  var c = own * own * (1.0 + (d.m1.r - 0.5) * 0.45 + (d.m2.g - 0.5) * 0.5) * mix(1.0, 0.45 + 1.1 * d.st.r, stones * d.near);
+  c *= 1.0 - 0.35 * smoothstep(0.55, 0.8, d.m2.r) * (1.0 - v.lane.z);
+  // where feet go it is bare and pale, and at the edge last year's leaves lie
+  if (v.lane.x > 0.0 && v.lane.z == 0.0) {
+    let x = abs(v.road.x) / v.lane.x;
+    c = mix(c * 1.12, vec3f(0.085, 0.064, 0.035) * (0.6 + 0.8 * d.st.r), smoothstep(0.35, 1.05, x + (d.m2.a - 0.5) * 0.9) * 0.75);
+  }
+  rough = 0.97; tilt = (d.st.ba - 0.5) * 1.2 * d.near * stones;
+  return c;
+}
 @fragment fn fragment(v: V) -> @location(0) vec4f {
   // from a corner near the eye, so that a place is not kilometres of metres
   let w = v.at.xz - floor(frame.eye.xz / 64.0) * 64.0;
   let dx = dpdx(w); let dy = dpdy(w); let r = fwidth(v.road.xy);
   var d: Dot;
   d.w = w; d.px = max(1e-4, max(length(dx), length(dy))); d.pl = max(r.x, 1e-4); d.ps = max(r.y, 1e-4);
-  let flags = v.kind.x != 0u;
+  let flags = v.kind.x != 0u && v.kind.x != 8u;
   let far = select(64.0, 32.0, flags); let near = select(16.0, 4.0, flags);
   d.m1 = textureSampleGrad(wear_map, repeated, w / far, dx / far, dy / far);
   d.m2 = textureSampleGrad(wear_map, repeated, w / near, dx / near, dy / near);
@@ -213,6 +227,14 @@ fn sealed(v: V, d: Dot) -> vec3f {
   switch (v.kind.x) {
     case 0u: { c = asphalt(v, d); }
     case 4u: { c = mix(vec3f(0.62, 0.62, 0.6), vec3f(0.1), smoothstep(0.75, 0.95, d.st.g * 0.6 + d.m2.a * 0.45)); }
+    case 5u: { c = laid(v, d); }
+    case 6u: { let own = vec3f(v.kind.yzw) / 255.0; c = mix(own * own, vec3f(0.1), 0.85 * smoothstep(0.72, 0.95, d.st.g * 0.6 + d.m2.a * 0.45)); rough = 0.8; }
+    case 7u: { let top = v.lane.x < 0.01 && v.n.y > 0.5; c = select(vec3f(0.11, 0.062, 0.038) * (0.7 + 0.6 * d.m2.g), vec3f(0.42, 0.42, 0.43), top); rough = select(0.85, 0.3, top); metal = select(0.1, 0.9, top); }
+    case 8u: {
+      var under = v; under.lane.x = 0.0; c = asphalt(under, d);
+      let gone = smoothstep(0.62, 0.95, d.m1.g * 0.55 + d.m2.r * 0.3 + d.st.g * 0.25);
+      c = mix(c, vec3f(0.6, 0.6, 0.58) * (0.8 + 0.2 * d.m1.r), line(v.lane.x, 0.06, max(fwidth(v.lane.x), 1e-4)) * (1.0 - 0.8 * gone));
+    }
     case 1u: { if (v.lane.y < 0.45) { c = sealed(v, d); } else { c = poured(v, d, 1u); } }
     default: { c = poured(v, d, v.kind.x); }
   }
@@ -221,7 +243,7 @@ fn sealed(v: V, d: Dot) -> vec3f {
   let sun = sunlit(v.at, vec3f(0, 1, 0));
   // a kerb's face, a hand high, stands in the light that the street before it sends back
   let sent = select(0.0, 0.17 * smoothstep(0.95, 0.6, v.n.y) * max(frame.lamp.y, 0.0) * sun, flags);
-  if (flags || frame.wet.x <= 0.001) { return vec4f(hazed(lit(rained_on(Surface(c, n, rough, 0.0, 1.0), v.at), v.at, sun) + c * frame.sun.rgb * sent, v.at), 1); }
+  if (flags || frame.wet.x <= 0.001) { return vec4f(hazed(lit(rained_on(Surface(c, n, rough, metal, 1.0), v.at), v.at, sun) + c * frame.sun.rgb * sent, v.at), 1); }
   // where it is low the film is a pool, still as a mirror
   let pool = smoothstep(0.55, 0.75, d.m1.g * 0.6 + d.m1.b * 0.4) * frame.wet.x; let film = frame.wet.x * (0.55 + 0.45 * pool);
   let flat_ = normalize(mix(n, vec3f(0, 1, 0), pool));

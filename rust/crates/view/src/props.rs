@@ -96,7 +96,7 @@ pub fn signals(w: &World) -> (Vec<Thing>, Vec<Lamp>) {
     let eye = w.camera.eye;
     let net = w.traffic.as_ref().map(|t| (&t.t.d.net, t.t.d.clock.unwrap_or(t.t.d.now)));
     let nodes: Vec<&Node> = net.iter().flat_map(|n| &n.0.nodes).filter(|n| n.signals && (n.x - eye[0]).long(-n.y - eye[2]) < SEEN + 50.0).collect();
-    for (at, b) in site.tiles.values().filter_map(|t| t.heads.get()).flatten() {
+    for (at, b) in site.drawn.values().filter_map(|t| t.heads.get()).flatten() {
         if (at[0] - eye[0]).long(at[2] - eye[2]) > SEEN { continue }
         // the arm of the nearest junction that comes the way this one looks against
         let (sin, cos) = b.to_radians().sin_cos();

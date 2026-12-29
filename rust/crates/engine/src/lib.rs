@@ -11,11 +11,14 @@ pub mod car;
 pub mod clock;
 pub mod files;
 pub mod fly;
+pub mod hand;
 pub mod held;
 pub mod input;
+pub mod lots;
 pub mod modes;
 pub mod meet;
 pub mod outer;
+pub mod parked;
 pub mod part;
 pub mod people;
 pub mod physics;
@@ -89,7 +92,7 @@ pub struct World {
     /// the WebAssembly modules and the scripts
     pub host: Box<dyn Host>,
     extra: HashMap<TypeId, Box<dyn Any>>,
-    /** what of the map is solid near by */ pub solid: solid::Solid, stuck: f64,
+    /** what of the map is solid near by */ pub solid: solid::Solid, /** the parked cars that are, and those that are not where they were */ pub standing: parked::Standing, stuck: f64,
     /// what somebody should know, oldest first; whoever has a screen or a terminal empties it
     pub said: Vec<String>,
 }
@@ -125,7 +128,7 @@ impl Default for World {
     fn default() -> Self {
         World {
             date: by_the_sun(20_741, 14.0, -76.7), rate: 1.0, time: 0.0, steps: 0, frames: 0, alpha: 1.0, paused: false, patient: false, seed: 1, board: Board::default(), input: Input::default(), hands: None, controls: Controls::default(), library: Default::default(), site: None, physics: Default::default(), terrain: Default::default(),
-            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, fly: None, seated: false, lamps: None, left: vec![], rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), before_walk: "drive".into(), count: 0, worn: HashMap::new(), weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), stuck: 0.0, said: vec![],
+            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, fly: None, seated: false, lamps: None, left: vec![], rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), before_walk: "drive".into(), count: 0, worn: HashMap::new(), weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), standing: parked::Standing::default(), stuck: 0.0, said: vec![],
         }
     }
 }
@@ -205,7 +208,8 @@ impl World {
         let far = 7.0 + c.state.speed.abs() * 0.6;
         let ahead = [p[0] + f[0] * far, p[2] + f[2] * far];
         let Some((half, mid, dir)) = s.decks.line(ahead[0], ahead[1], p[1]).map(|(r, half)| (half, r.p, r.d)).or_else(|| s.road_at(ahead[0], ahead[1], 40.0).map(|(r, _, mid, dir)| (s.roads[r].half, mid, dir))) else { return Controls { brake: 0.5, ..Default::default() } };
-        let (way, off) = (if dir[0] * f[0] + dir[1] * f[2] < 0.0 { -1.0 } else { 1.0 }, half / 2.0);
+        let way = if dir[0] * f[0] + dir[1] * f[2] < 0.0 { -1.0 } else { 1.0 };
+        let off = self.room_beside(mid, [dir[0] * way, dir[1] * way], half / 2.0);
         let (dx, dz) = (mid[0] - dir[1] * way * off - p[0], mid[1] + dir[0] * way * off - p[2]);
         let by = (f[0] * dz - f[2] * dx).atan2(f[0] * dx + f[2] * dz);
         let want = fast * (1.0 - by.abs() * 1.2).max(0.3);
@@ -330,11 +334,12 @@ fn systems(r: &mut Registry) -> Result<(), String> {
         car.weather = weather.look.grip;
         let site = site.as_ref();
         // a ramp a metre wide at the edge of the road, 0.3 m past it
-        let grip = |x: f64, y: f64, z: f64| site.and_then(|s| s.edge(x, z)).map_or(if site.is_some() { 0.0 } else { 1.0 }, |d| 1.0 - (d - 0.3).clamp(0.0, 1.0)).max(if site.is_some_and(|s| s.decks.over(x, z, 0.6).any(|d| (d.1 - y).abs() < 1.0)) { 1.0 } else { 0.0 });
+        let grip = |x: f64, y: f64, z: f64| site.and_then(|s| s.edge(x, z)).map_or(if site.is_some() { 0.0 } else { 1.0 }, |d| 1.0 - (d - 0.3).clamp(0.0, 1.0)).max(if site.is_some_and(|s| s.parked(x, z)) { 1.0 } else { 0.0 }).max(if site.is_some_and(|s| s.decks.over(x, z, 0.6).any(|d| (d.1 - y).abs() < 1.0)) { 1.0 } else { 0.0 });
         car.tick(physics, dt, Some(&grip));
     })?;
     r.lens("vehicle.step", Lens { sub: VEHICLE_STEP, lay: lay_car, take: take_car })?;
     r.add("rider.step", 150, Rate::Step, |w, dt| { w.walk(dt); w.idle(dt) })?;
+    r.add("parked.step", 190, Rate::Step, |w, _| { w.standing(); w.tell_drivers() })?;
     r.add("traffic.step", 200, Rate::Step, |w, dt| {
         let at = w.here();
         let afoot = w.rider.as_ref().filter(|r| r.state.grounded && r.row.medium != modes::row::Medium::Water).map(|r| Obstacle { x: at[0], z: at[2], vx: r.state.vel[0], vz: r.state.vel[2], length: (r.row.body.radius * 2.4).max(1.0) });
