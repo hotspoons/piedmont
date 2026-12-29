@@ -2,6 +2,7 @@
 //! card's own ray tracing. `able` says whether a card can, `Rays` is put into `Scene::tracer`, and from then on the
 //! scene hands it every piece and has it fill each picture. Off unless somebody asks for it.
 mod panes;
+mod ready;
 mod arena;
 mod clock;
 mod even;
@@ -10,12 +11,13 @@ mod knobs;
 mod text;
 mod world;
 pub use knobs::{Knob, Knobs, KNOBS, PRESETS};
+pub use ready::{prepare, Preparing, Programs};
 use arena::CHUNKS;
 use clock::Clock;
-use even::{Even, LIGHT, SURFACE};
+use even::{LIGHT, SURFACE};
 use grass::Grass;
-use piedmont_render::{clip, DRY, Bud, Corner, Gpu, Piece, Plant, Seen, Shapes, Shot, Tracer, DEPTH, HDR, SAMPLES};
-use std::{cell::{OnceCell, RefCell}, num::NonZeroU32, rc::Rc};
+use piedmont_render::{clip, DRY, Bud, Corner, Gpu, House, Inner, Piece, Plant, Seen, Shapes, Shot, Tracer};
+use std::{cell::RefCell, num::NonZeroU32, rc::Rc};
 use wgpu::{BindGroupEntry as Entry, BindGroupLayoutEntry, BindingResource as Res, BindingType, Buffer, Features, Limits, ShaderStages, TextureView, TextureViewDimension as Dim};
 use panes::Panes;
 use world::{Row, World};
@@ -40,20 +42,22 @@ pub fn able(a: &wgpu::Adapter) -> Result<(Features, Limits), String> {
     let mut over = None;
     l.check_limits_with_fail_fn(&can, false, |n, want, has| { over.get_or_insert(format!("{n} of {want} (it has {has})")); });
     if let Some(o) = over { return no(o) }
-    Ok((NEEDS.iter().fold(Features::empty(), |f, n| f | n.0), l))
+    Ok((NEEDS.iter().fold(has & Features::PIPELINE_CACHE, |f, n| f | n.0), l))
 }
 
 /// `Told` of hit.wgsl, of which denoise.wgsl and show.wgsl know the beginning
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Told { size: [u32; 2], before: u32, seed: u32, bounces: u32, reach: f32, mirrors: f32, spread: f32, jitter: [f32; 2], moving: u32, rays: u32, was_clip: [f32; 16], was_eye: [f32; 4], whole: [u32; 2], smooth: f32, lights: u32, lens: [f32; 4], panes: u32, spare: [u32; 7], dry: [u32; 4], dry_at: [[f32; 8]; DRY] }
+struct Told { size: [u32; 2], before: u32, seed: u32, bounces: u32, reach: f32, mirrors: f32, spread: f32, jitter: [f32; 2], moving: u32, rays: u32, was_clip: [f32; 16], was_eye: [f32; 4], whole: [u32; 2], smooth: f32, lights: u32, lens: [f32; 4], panes: u32, beams: u32, spare: [u32; 6], dry: [u32; 4], dry_at: [[f32; 8]; DRY] }
 const TOLD: u64 = std::mem::size_of::<Told>() as u64;
 /// what stays the same while a map is played, and the settings, which somebody else may hold too
 pub struct Rays {
-    pub knobs: Rc<RefCell<Knobs>>, world: World, grass: Grass, panes: Panes, /** Gathers for as long as nothing changes; one picture of many; plants; and asks windows for their light. Each is made when it is first asked for, which may take a while */ pipes: [OnceCell<wgpu::ComputePipeline>; 4], whole: wgpu::PipelineLayout, even: Even, show: ([wgpu::RenderPipeline; 2], wgpu::BindGroupLayout), layouts: [wgpu::BindGroupLayout; 4],
+    pub knobs: Rc<RefCell<Knobs>>, world: World, grass: Grass, panes: Panes, does: Programs,
     /// for what is not there: a buffer, a table of kinds, a picture and a row of them
     none: (Buffer, Buffer, TextureView, TextureView, wgpu::Sampler),
     told: Buffer, /** for a sum there is not, which is written to */ idle: Buffer, /** what is gathered, how large that is, and how far its last rays went */ sum: Option<(Buffer, [u32; 2], TextureView)>, /** what is planted, on its way: the jobs and room for the blades */ sown: Option<[Buffer; 2]>, /** the buffers of corners, and which there were */ chunks: Option<(wgpu::BindGroup, u64)>,
+    /// how it was set for the last picture
+    set: Option<Knobs>,
     /// what the last picture was of, and how many samples it has
     key: u64, pub gathered: u32, seed: u32, /** where the picture before was taken from */ before: Option<([f32; 16], [f64; 3])>, clock: Clock, size: [[u32; 2]; 2],
 }
@@ -66,34 +70,14 @@ fn storage_picture(format: wgpu::TextureFormat) -> BindingType { BindingType::St
 fn see(binding: u32, v: &TextureView) -> Entry<'_> { Entry { binding, resource: Res::TextureView(v) } }
 
 impl Rays {
-    /// `g`: opened with what `able` asked for; `shapes`: all that can stand about, as the scene has it
-    pub fn new(g: &Gpu, shapes: &Shapes, knobs: Rc<RefCell<Knobs>>) -> Rays {
+    /// `g`: opened with what `able` asked for; `shapes`: all that can stand about, as the scene has it; `does`: its programs, if somebody made them ready (`prepare`), or each is made when it is first asked for
+    pub fn new(g: &Gpu, shapes: &Shapes, knobs: Rc<RefCell<Knobs>>, does: Option<Programs>) -> Rays {
         let d = &g.device;
-        let layout = |entries: &[BindGroupLayoutEntry]| d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("rays"), entries });
-        let mut frame = vec![entry(0, UNIFORM), entry(1, SAMPLER), entry(2, SAMPLER)];
-        frame.extend([3, 4, 5, 6, 7, 10, 11, 12, 13].map(|i| entry(i, picture(Dim::D2))));
-        frame.extend([entry(14, storage(true)), entry(15, storage(true))]);
-        let flora = [entry(0, UNIFORM), entry(1, SAMPLER), entry(2, picture(Dim::D2Array)), entry(3, picture(Dim::D2Array)), entry(4, picture(Dim::D2Array)), entry(5, picture(Dim::D2))];
-        let whole = BindingType::AccelerationStructure { vertex_return: false };
-        let scene = [entry(0, whole), entry(1, storage(true)), entry(2, storage(true)), entry(3, storage(false)), BindGroupLayoutEntry { count: NonZeroU32::new(PHOTOS), ..entry(4, picture(Dim::D2)) }, entry(5, whole), entry(6, storage_picture(LIGHT)), entry(7, storage_picture(LIGHT)), entry(8, storage_picture(LIGHT)), entry(9, storage_picture(SURFACE))];
-        // (a group with an array in it may have no uniform buffer)
-        let chunks: Vec<_> = (0..CHUNKS as u32).map(|i| entry(i, storage(true))).chain([entry(CHUNKS as u32, UNIFORM)]).collect();
-        let layouts = [layout(&frame), layout(&flora), layout(&scene), layout(&chunks)];
-        let module = |label, text: String| d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(text.into()) });
-        let whole = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("rays"), bind_group_layouts: &layouts.each_ref().map(Some), immediate_size: 0 });
-        let seen = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("show"), entries: &[(0, UNIFORM), (1, storage(true)), (2, picture(Dim::D2)), (3, even::WHOLE)].map(|(i, t)| BindGroupLayoutEntry { visibility: ShaderStages::FRAGMENT, ..entry(i, t) }) });
-        let (show, over) = (module("show", text::SHOW.into()), d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("show"), bind_group_layouts: &[Some(&seen)], immediate_size: 0 }));
-        let show = ["fragment", "whole"].map(|f| d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("show"), layout: Some(&over), multiview_mask: None, cache: None, primitive: Default::default(), multisample: wgpu::MultisampleState { count: SAMPLES, ..Default::default() },
-            depth_stencil: Some(wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: Some(true), depth_compare: Some(wgpu::CompareFunction::Always), stencil: Default::default(), bias: Default::default() }),
-            vertex: wgpu::VertexState { module: &show, entry_point: Some("vertex"), compilation_options: Default::default(), buffers: &[] },
-            fragment: Some(wgpu::FragmentState { module: &show, entry_point: Some(f), compilation_options: Default::default(), targets: &[Some(HDR.into())] }),
-        }));
         let buffer = |label, size, usage| d.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let dot = d.create_texture(&wgpu::TextureDescriptor { label: Some("none"), size: Default::default(), mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba8Unorm, usage: wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[], texture_binding_view_dimension: None });
         let of = |dimension| dot.create_view(&wgpu::TextureViewDescriptor { dimension: Some(dimension), ..Default::default() });
         let none = (buffer("none", 256, wgpu::BufferUsages::STORAGE), buffer("no kinds", 4096, wgpu::BufferUsages::UNIFORM), of(Dim::D2), of(Dim::D2Array), d.create_sampler(&Default::default()));
-        Rays { knobs, world: World::new(g, shapes), grass: Grass::default(), panes: Panes::new(d), pipes: Default::default(), whole, even: Even::new(g), show: (show, seen), layouts, none, told: buffer("rays: told", TOLD, wgpu::BufferUsages::UNIFORM), idle: buffer("no sum", 256, wgpu::BufferUsages::STORAGE), sum: None, sown: None, chunks: None, key: 0, gathered: 0, seed: 0, before: None, clock: Clock::new(d, &g.queue), size: [[0; 2]; 2] }
+        Rays { knobs, world: World::new(g, shapes), grass: Grass::default(), panes: Panes::new(d), does: does.unwrap_or_else(|| Programs::new(g, None)), set: None, none, told: buffer("rays: told", TOLD, wgpu::BufferUsages::UNIFORM), idle: buffer("no sum", 256, wgpu::BufferUsages::STORAGE), sum: None, sown: None, chunks: None, key: 0, gathered: 0, seed: 0, before: None, clock: Clock::new(d, &g.queue), size: [[0; 2]; 2] }
     }
     /// what a ray asks of the scene: `more` is the storage the program reads and the one it writes
     fn scene(&self, g: &Gpu, more: [&Buffer; 2], raw: [&TextureView; 4]) -> wgpu::BindGroup {
@@ -102,14 +86,7 @@ impl Rays {
         photos.resize(PHOTOS as usize, &self.none.2);
         let mut v = vec![Entry { binding: 0, resource: w.still.as_ref().unwrap().as_binding() }, Entry { binding: 1, resource: w.rows.as_ref().unwrap().as_entire_binding() }, Entry { binding: 2, resource: more[0].as_entire_binding() }, Entry { binding: 3, resource: more[1].as_entire_binding() }, Entry { binding: 4, resource: Res::TextureViewArray(&photos) }, Entry { binding: 5, resource: w.near.as_ref().unwrap().as_binding() }];
         v.extend((6..).zip(raw).map(|(i, t)| see(i, t)));
-        g.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("rays"), layout: &self.layouts[2], entries: &v })
-    }
-    fn pipe(&self, d: &wgpu::Device, i: usize) -> &wgpu::ComputePipeline {
-        self.pipes[i].get_or_init(|| {
-            let (name, own) = [("trace", text::TRACE), ("play", text::TRACE), ("plant", text::PLANT), ("glow", text::GLOW)][i];
-            let module = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(text::program(own).unwrap_or_else(|e| panic!("{e}")).into()) });
-            d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(name), layout: Some(&self.whole), module: &module, entry_point: Some(name), compilation_options: Default::default(), cache: None })
-        })
+        g.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("rays"), layout: &self.does.layouts[2], entries: &v })
     }
     fn corners(&mut self, g: &Gpu) -> wgpu::BindGroup {
         let stamp = self.world.arena.stamp;
@@ -117,16 +94,16 @@ impl Rays {
             let mut chunks: Vec<&Buffer> = self.world.arena.buffers().collect();
             chunks.resize(CHUNKS, &self.none.0);
             let v: Vec<_> = (0..).zip(&chunks).map(|(binding, b)| Entry { binding, resource: b.as_entire_binding() }).chain([Entry { binding: CHUNKS as u32, resource: self.told.as_entire_binding() }]).collect();
-            self.chunks = Some((g.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("corners"), layout: &self.layouts[3], entries: &v }), stamp));
+            self.chunks = Some((g.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("corners"), layout: &self.does.layouts[3], entries: &v }), stamp));
         }
         self.chunks.as_ref().unwrap().0.clone()
     }
     fn ask(&self, g: &Gpu, b: &panes::Batch, frame: &wgpu::BindGroup, flora: &wgpu::BindGroup) {
-        let (scene, corners) = (self.scene(g, [&b.asks, &b.out], self.even.none()), self.chunks.as_ref().unwrap().0.clone());
+        let (scene, corners) = (self.scene(g, [&b.asks, &b.out], self.does.even.none()), self.chunks.as_ref().unwrap().0.clone());
         let mut e = g.device.create_command_encoder(&Default::default());
         {
             let mut c = e.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("glow"), timestamp_writes: None });
-            c.set_pipeline(self.pipe(&g.device, 3));
+            c.set_pipeline(self.does.pipe(&g.device, 3));
             for (i, b) in [frame, flora, &scene, &corners].into_iter().enumerate() { c.set_bind_group(i as u32, b, &[]) }
             c.dispatch_workgroups(b.count.div_ceil(16), 1, 1);
         }
@@ -135,9 +112,10 @@ impl Rays {
         self.panes.send();
     }
     /// Plants what the eye has come near to; `all`: until nothing is wanting, and else as much as one picture may take.
-    fn plant(&mut self, g: &Gpu, eye: [f64; 3], all: bool, frame: &wgpu::BindGroup, flora: &wgpu::BindGroup) {
+    fn plant(&mut self, g: &Gpu, s: &Shot, frame: &wgpu::BindGroup, flora: &wgpu::BindGroup) {
+        let (eye, all) = (s.eye.eye, s.still);
         self.grass.much(f64::from(self.knobs.borrow().get("grass")));
-        while let Some(b) = self.grass.wants(g, &mut self.world, eye, all) {
+        while let Some(b) = self.grass.wants(g, &mut self.world, eye, all, s.ground) {
             let need = [std::mem::size_of_val(&b.jobs[..]) as u64, u64::from(b.words) * 4];
             if self.sown.as_ref().is_none_or(|s| s[0].size() < need[0] || s[1].size() < need[1]) {
                 let room = |size: u64, usage| g.device.create_buffer(&wgpu::BufferDescriptor { label: Some("rays: sown"), size: size.next_power_of_two().max(4096), usage: wgpu::BufferUsages::STORAGE | usage, mapped_at_creation: false });
@@ -145,11 +123,11 @@ impl Rays {
             }
             let sown = self.sown.clone().unwrap();
             g.queue.write_buffer(&sown[0], 0, bytes(&b.jobs));
-            let (scene, corners) = (self.scene(g, [&sown[0], &sown[1]], self.even.none()), self.corners(g));
+            let (scene, corners) = (self.scene(g, [&sown[0], &sown[1]], self.does.even.none()), self.corners(g));
             let mut e = g.device.create_command_encoder(&Default::default());
             {
                 let mut c = e.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("plant"), timestamp_writes: None });
-                c.set_pipeline(self.pipe(&g.device, 2));
+                c.set_pipeline(self.does.pipe(&g.device, 2));
                 for (i, b) in [frame, flora, &scene, &corners].into_iter().enumerate() { c.set_bind_group(i as u32, b, &[]) }
                 let [x, y] = Grass::groups(&b);
                 c.dispatch_workgroups(x, y, 1);
@@ -175,6 +153,10 @@ impl Tracer for Rays {
     fn plant(&mut self, g: &Gpu, p: &Plant) { self.world.plant(g, p) }
     fn put(&mut self, g: &Gpu, key: (u32, u32), p: &Piece, photo: &TextureView, cover: &TextureView) { self.world.tile(g, key, p, [photo.clone(), cover.clone()]) }
     fn lose(&mut self, key: (u32, u32), part: &piedmont_render::Part) { self.world.lose(key, part) }
+    fn open(&mut self, g: &Gpu, id: [u64; 2], key: (u32, u32), of: [u32; 2], n: &Inner, leaf: &[House]) { self.world.open(g, id, key, of, n, leaf) }
+    fn swing(&mut self, g: &Gpu, id: [u64; 2], leaf: &[House]) { self.world.swing(g, id, leaf) }
+    fn again(&mut self, id: [u64; 2], of: [u32; 2]) { self.world.again(id, of) }
+    fn shut(&mut self, id: [u64; 2], whole: &[House]) { self.world.shut(id, whole) }
     fn houses(&mut self, g: &Gpu, on: bool) { self.world.houses(g, on) }
     fn keep(&mut self, f: &dyn Fn((u32, u32)) -> bool) { self.world.keep(f) }
     fn put_far(&mut self, g: &Gpu, key: (u32, u32, u32), ground: &[Corner], photo: &TextureView, cover: &TextureView) { self.world.land(g, key, ground, [photo.clone(), cover.clone()]) }
@@ -183,11 +165,11 @@ impl Tracer for Rays {
     /// What a card or its driver refuses here is not the end of the game: the usual renderer draws then.
     fn trace(&mut self, g: &Gpu, s: &Shot, seen: &Seen, to: [&TextureView; 2], size: [u32; 2]) -> Result<(), String> { let r = careful(g, || self.follow(g, s, seen, to, size)); if let Err(e) = &r { println!("rays: off, for the card refused a picture: {e}") } r }
     fn took(&self) -> Option<[f64; 3]> { self.clock.now() }
-    fn weight(&self) -> u64 { self.world.arena.weight()[0] + self.sum.as_ref().map_or(0, |s| s.0.size()) + self.even.weight() + self.world.rows.as_ref().map_or(0, Buffer::size) }
+    fn weight(&self) -> u64 { self.world.arena.weight()[0] + self.sum.as_ref().map_or(0, |s| s.0.size()) + self.does.even.weight() + self.world.rows.as_ref().map_or(0, Buffer::size) + self.world.structures() + self.grass.triangles * world::TRIANGLE }
     fn say(&self) -> String {
         let [taken, used] = self.world.arena.weight().map(|b| b / 1_000_000);
         let lost = if self.world.lost > 0 { format!("; {} parts found no room and are not there", self.world.lost) } else { String::new() };
-        format!("rays: {}, {used} MB of corners in {taken}, {} samples in each dot{lost}", self.about(), self.gathered)
+        format!("rays: {}, {used} MB of corners in {taken}, about {} MB on the card in all, {} samples in each dot{lost}", self.about(), self.weight() / 1_000_000, self.gathered)
     }
 }
 /// Runs what asks things of the card, and gives what that had against it.
@@ -202,28 +184,32 @@ pub fn careful<T>(g: &Gpu, f: impl FnOnce() -> T) -> Result<T, String> {
 impl Rays {
     fn follow(&mut self, g: &Gpu, s: &Shot, seen: &Seen, to: [&TextureView; 2], size: [u32; 2]) {
         let (d, k) = (&g.device, *self.knobs.borrow());
+        // (what the card took before says nothing of another setting)
+        if self.set.replace(k).is_some_and(|was| was != k) { self.clock.forget() }
         let small = size.map(|v| ((v as f32 * k.get("scale")).round() as u32).max(1));
-        let (reach, rays, gathers) = (k.get("reach"), k.get("rays") as u32, k.get("gather") >= 0.5);
+        let (reach, rays, gathers) = (k.get("reach"), k.get("rays") as u32, k.get("gather") >= 0.5 && (s.still || self.does.has(g, 0)));
         self.size = [small, size];
         let sampler = |binding, s| Entry { binding, resource: Res::Sampler(s) };
         let mut frame = vec![Entry { binding: 0, resource: seen.frame.as_entire_binding() }, sampler(1, &seen.samplers[0]), sampler(2, &seen.samplers[1])];
         frame.extend((3..).zip(&seen.made[..5]).map(|(i, v)| see(i, v)));
         frame.extend((10..).zip(seen.clouds).map(|(i, v)| see(i, v)));
         frame.extend([Entry { binding: 14, resource: seen.lamps.as_entire_binding() }, Entry { binding: 15, resource: self.panes.buffer.as_entire_binding() }]);
-        let frame = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("frame"), layout: &self.layouts[0], entries: &frame });
+        let frame = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("frame"), layout: &self.does.layouts[0], entries: &frame });
         let sheets: Vec<TextureView> = seen.flora.map_or_else(Vec::new, |f| (0..4).map(|i| f.2[i].create_view(&wgpu::TextureViewDescriptor { dimension: Some(if i == 3 { Dim::D2 } else { Dim::D2Array }), ..Default::default() })).collect());
         let (table, around) = seen.flora.map_or((&self.none.1, &self.none.4), |f| (f.0, f.1));
         let mut flora = vec![Entry { binding: 0, resource: table.as_entire_binding() }, sampler(1, around)];
         flora.extend((0..4).map(|i| see(2 + i as u32, sheets.get(i).unwrap_or(if i == 3 { &self.none.2 } else { &self.none.3 }))));
-        let flora = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("flora"), layout: &self.layouts[1], entries: &flora });
+        flora.extend([see(6, seen.names[0]), see(7, seen.names[1])]);
+        let flora = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("flora"), layout: &self.does.layouts[1], entries: &flora });
         // what stands where; what grows is planted on what stays, and stands with what moves
         let marks = self.clock.begin();
         // (a picture that gathers light stands still)
         let wind = (!gathers && !s.still).then_some(s.seconds);
         self.world.sways(k.get("wind") as usize);
+        self.world.built(g, s.built);
         let mut moved = self.world.stay(g, s.eye.eye, reach, s.still);
-        self.plant(g, s.eye.eye, s.still, &frame, &flora);
-        for _ in 0..3 { moved |= self.world.go(g, s.eye.eye, s.things, s.blocks, seen.fallen, if k.get("smoke") >= 0.5 { s.puffs } else { &[] }, &self.grass, s.sea, wind); if self.world.settled() { break } moved |= self.world.stay(g, s.eye.eye, reach, s.still) }
+        self.plant(g, s, &frame, &flora);
+        for _ in 0..3 { moved |= self.world.go(g, s.eye.eye, s.things, s.blocks, seen.fallen, if k.get("smoke") >= 0.5 { s.puffs } else { &[] }, &self.grass, s.sea, wind, k.get("sway") >= 0.5); if self.world.settled() { break } moved |= self.world.stay(g, s.eye.eye, reach, s.still) }
         // the windows: who is new is asked, and who has answered gives light. A picture on its own waits for them
         let night = if k.get("windows") >= 0.5 { s.sky.light.lamp[3] } else { 0.0 };
         loop {
@@ -244,20 +230,20 @@ impl Rays {
             let (x, tan) = (on(&z, &w[..3]) / on(&w, &w[..3]), (s.eye.fov.to_radians() / 2.0).tan());
             [(tan * f64::from(size[0]) / f64::from(size[1])) as f32, tan as f32, x as f32, (on(&z, &s.eye.eye) + z[3] - x * (on(&w, &s.eye.eye) + w[3])) as f32]
         };
-        let mut told = Told { size: small, before: 0, seed: 0, bounces: k.get("bounces") as u32, reach, mirrors: k.get("reflections"), spread: (2.0 * (s.eye.fov.to_radians() / 2.0).tan()) as f32 / small[1] as f32, jitter: [0.0; 2], moving: self.world.movers, rays, was_clip: sight, was_eye: [0.0; 4], whole: size, smooth: k.get("denoise"), lights: k.get("lights") as u32, lens, panes: if self.panes.count > 0 { k.get("windows") as u32 } else { 0 }, spare: [0; 7], dry: [s.dry.len().min(DRY) as u32, 0, 0, 0], dry_at: [[0.0; 8]; DRY] };
+        let mut told = Told { size: small, before: 0, seed: 0, bounces: k.get("bounces") as u32, reach, mirrors: k.get("reflections"), spread: (2.0 * (s.eye.fov.to_radians() / 2.0).tan()) as f32 / if gathers { small[1] } else { size[1] } as f32, jitter: [0.0; 2], moving: self.world.movers, rays, was_clip: sight, was_eye: [0.0; 4], whole: size, smooth: k.get("denoise"), lights: k.get("lights") as u32, lens, panes: if self.panes.count > 0 { k.get("windows") as u32 } else { 0 }, beams: k.get("beams") as u32, spare: [0; 6], dry: [s.dry.len().min(DRY) as u32, 0, 0, 0], dry_at: [[0.0; 8]; DRY] };
         for (to, d) in told.dry_at.iter_mut().zip(s.dry) { to[..5].copy_from_slice(d) }
         // a sum needs its own buffer, and pictures of many the ones that are handed from one to the next
         if gathers {
-            self.even.gone();
+            self.does.even.gone();
             if self.sum.as_ref().is_none_or(|b| b.1 != small) { self.sum = Some((d.create_buffer(&wgpu::BufferDescriptor { label: Some("rays: gathered"), size: u64::from(small[0]) * u64::from(small[1]) * 16, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false }), small, even::canvas(d, "far", small, SURFACE))); self.gathered = 0 }
-        } else { self.sum = None; if self.even.fit(d, small, size) { self.before = None } }
+        } else { self.sum = None; if self.does.even.fit(d, small, size) { self.before = None } }
         let mark = |a: Option<u32>, b: Option<u32>| marks.as_ref().map(|query_set| wgpu::ComputePassTimestampWrites { query_set, beginning_of_pass_write_index: a, end_of_pass_write_index: b });
         let turn = self.seed as usize % 2;
-        let mut raw = self.even.raw(turn);
+        let mut raw = self.does.even.raw(turn);
         if let Some(s) = &self.sum { raw[3] = &s.2 }
         let far = raw[3].clone();
         let own = (self.scene(g, [&self.world.was, self.sum.as_ref().map_or(&self.idle, |s| &s.0)], raw), self.corners(g));
-        let pipe = self.pipe(d, usize::from(!gathers)).clone();
+        let pipe = self.does.pipe(d, usize::from(!gathers)).clone();
         let trace = |e: &mut wgpu::CommandEncoder, marks| {
             let mut c = e.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("rays"), timestamp_writes: marks });
             c.set_pipeline(&pipe);
@@ -285,14 +271,14 @@ impl Rays {
             g.queue.write_buffer(&self.told, 0, bytes(&[told]));
             e = d.create_command_encoder(&Default::default());
             trace(&mut e, mark(Some(0), Some(1)));
-            ready = self.even.run(d, &mut e, seen, &self.told, turn, told.smooth > 0.0);
+            ready = self.does.even.run(d, &mut e, seen, &self.told, turn, told.smooth > 0.0);
             self.gathered = rays;
         }
-        let b = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("show"), layout: &self.show.1, entries: &[Entry { binding: 0, resource: self.told.as_entire_binding() }, Entry { binding: 1, resource: self.sum.as_ref().map_or(&self.idle, |s| &s.0).as_entire_binding() }, see(2, ready), see(3, &far)] });
+        let b = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("show"), layout: &self.does.show.1, entries: &[Entry { binding: 0, resource: self.told.as_entire_binding() }, Entry { binding: 1, resource: self.sum.as_ref().map_or(&self.idle, |s| &s.0).as_entire_binding() }, see(2, ready), see(3, &far)] });
         {
             let ends = marks.as_ref().map(|query_set| wgpu::RenderPassTimestampWrites { query_set, beginning_of_pass_write_index: None, end_of_pass_write_index: Some(2) });
             let mut r = e.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("show"), timestamp_writes: ends, depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: to[1], depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }), stencil_ops: None }), color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: to[0], depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })], ..Default::default() });
-            r.set_pipeline(&self.show.0[usize::from(!gathers)]);
+            r.set_pipeline(&self.does.show.0[usize::from(!gathers)]);
             r.set_bind_group(0, &b, &[]);
             r.draw(0..3, 0..1);
         }

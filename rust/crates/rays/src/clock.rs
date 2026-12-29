@@ -38,6 +38,8 @@ impl Clock {
         let s = c.state.clone();
         c.back.slice(..).map_async(wgpu::MapMode::Read, move |r| s.store(if r.is_ok() { 2 } else { 0 }, SeqCst));
     }
+    /// what was before is of something else
+    pub fn forget(&mut self) { self.took.clear(); self.apart.clear(); self.was = None }
     /// ms in the middle of all three: tracing, what comes after it, from one picture to the next
     pub fn now(&self) -> Option<[f64; 3]> {
         if self.took.len() < 5 { return self.was }

@@ -24,7 +24,7 @@ const AT_ONCE: [u32; 2] = [1 << 20, 24 << 20];
 #[derive(Clone, Copy, Debug)]
 pub struct Job { at: [f32; 2], kind: u32, joints: u32, count: u32, to: u32, reach: f32, spare: u32 }
 type Key = (usize, i64, i64);
-struct Patch { which: usize, span: Rc<Span>, blas: wgpu::Blas, row: Row, /** the ground under it is another */ old: bool }
+struct Patch { which: usize, span: Rc<Span>, blas: wgpu::Blas, row: Row, /** its middle, how high the ground is there and how it rises east and south */ at: [f32; 5], /** the ground under it is another */ old: bool }
 /// what is to be planted now
 pub struct Batch { pub jobs: Vec<Job>, news: Vec<(Key, Patch)>, pub words: u32 }
 #[derive(Default)]
@@ -35,13 +35,19 @@ fn count(kind: usize, which: usize) -> (u32, u32, u32) {
     let (s, j) = of(kind)[which];
     match kind { 0 => ((1600.0 * s).round() as u32 * 16, j * 2 + 1, j * 2 - 1), 1 => ((900.0 * s) as u32 * 7, 3, 1), _ => ((170.0 * s) as u32 * 16, 6, 4) }
 }
+/// a patch's middle, how high the ground is there, and how it rises
+fn lies(x: f64, z: f64, r: f64, ground: &dyn Fn(f64, f64) -> Option<f64>) -> [f32; 5] {
+    let y = ground(x, z).unwrap_or(0.0);
+    let at = |x: f64, z: f64| ground(x, z).unwrap_or(y);
+    [x as f32, z as f32, y as f32, ((at(x + r, z) - at(x - r, z)) / (2.0 * r)) as f32, ((at(x, z + r) - at(x, z - r)) / (2.0 * r)) as f32]
+}
 /// the share that is to stand at a distance
 fn need(kind: usize, near: f64) -> f64 { QUALITY * match kind { 0 => (6.0 / near.max(0.01)).powf(1.6), 1 => (near.max(1.0) / (REACH[1] * 0.2083)).powf(-1.2), _ => (5.0 / near.max(0.01)).powf(1.3) }.min(1.0) }
 impl Grass {
     /// another share of all grass: what stands is looked over with the next picture
     pub fn much(&mut self, v: f64) { self.much = v }
     /// what is not there yet and ought to be, the nearest first; none: all is
-    pub fn wants(&mut self, g: &Gpu, w: &mut World, eye: [f64; 3], still: bool) -> Option<Batch> {
+    pub fn wants(&mut self, g: &Gpu, w: &mut World, eye: [f64; 3], still: bool, ground: &dyn Fn(f64, f64) -> Option<f64>) -> Option<Batch> {
         if self.idx.is_empty() {
             let blades = |segs: u32, n: u32| -> Vec<u32> { (0..n).flat_map(|b| { let o = b * (segs * 2 + 1); (0..segs - 1).flat_map(move |k| [0, 1, 2, 1, 3, 2].map(|i| o + k * 2 + i)).chain([0, 1, 2].map(move |i| o + segs * 2 - 2 + i)) }).collect() };
             let leaves = (0..1360).flat_map(|l| [0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4].map(|i| l * 6 + i)).collect();
@@ -78,7 +84,7 @@ impl Grass {
             let blas = g.device.create_blas(&wgpu::CreateBlasDescriptor { label: Some("grass"), flags: Flags::PREFER_FAST_BUILD, update_mode: Mode::Build }, wgpu::BlasGeometrySizeDescriptors::Triangles { descriptors: vec![size] });
             let m = PATCH[key.0];
             b.jobs.push(Job { at: [(key.1 as f64 * m) as f32, (key.2 as f64 * m) as f32], kind: key.0 as u32, joints, count: n, to: b.words, reach: REACH[key.0] as f32, spare: 0 });
-            b.news.push((key, Patch { which, row: row(GRASS, *span, **idx, 0, 0), span, blas, old: false }));
+            b.news.push((key, Patch { which, row: row(GRASS, *span, **idx, 0, 0), span, blas, at: lies(key.1 as f64 * m + m / 2.0, key.2 as f64 * m + m / 2.0, m / 2.0, ground), old: false }));
             b.words += words;
         }
         (!b.jobs.is_empty()).then_some(b)
@@ -98,5 +104,6 @@ impl Grass {
         self.stamp += 1;
     }
     fn drop(&mut self, w: &mut World, p: Patch) { self.triangles -= u64::from(p.span.len / STRIDE); w.free_now(p.span) }
-    pub fn all(&self) -> impl Iterator<Item = (&wgpu::Blas, Row)> { self.patches.values().map(|p| (&p.blas, p.row)) }
+    /// and where each is, and how far wind moves the top of one a metre high
+    pub fn all(&self) -> impl Iterator<Item = (&wgpu::Blas, Row, [f32; 5], f32)> { self.patches.iter().map(|(k, p)| (&p.blas, p.row, p.at, [0.3, 0.22, 0.0][k.0])) }
 }

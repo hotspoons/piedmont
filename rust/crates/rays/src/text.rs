@@ -12,7 +12,10 @@ pub const GLOW: &[&str] = &[HIT[0], HIT[1], include_str!("shaders/glow.wgsl")];
 pub const DENOISE: &[&str] = &[include_str!("shaders/denoise.wgsl")];
 pub const SHOW: &str = include_str!("shaders/show.wgsl");
 /// a file and the names in it that mean something else elsewhere
-const THEIRS: &[(&str, &[(&str, &str)])] = &[("frame", &[]), ("lamps", &[]), ("light", &[]), ("dome", &[]), ("sky", &[("hash", "star_hash"), ("V", "SkyV")]), ("haze", &[]), ("shadow", &[]), ("stuff", &[]), ("sward", &[]), ("spot", &[]), ("bed", &[]), ("room", &[]), ("walls", &[]), ("joinery", &[]), ("front", &[]), ("road_look", &[]), ("flora", &[]), ("ground", &[("V", "GroundV")]), ("water", &[("V", "WaterV")])];
+const THEIRS: &[(&str, &[(&str, &str)])] = &[("frame", &[]), ("lamps", &[]), ("light", &[]), ("dome", &[]), ("sky", &[("hash", "star_hash"), ("V", "SkyV")]), ("haze", &[]), ("shadow", &[]), ("stuff", &[]), ("sward", &[]), ("spot", &[]), ("bed", &[]), ("room", &[]), ("walls", &[]), ("joinery", &[]), ("indoors", &[]), ("front", &[]), ("road_look", &[]), ("flora", &[]), ("ground", &[("V", "GroundV")]), ("water", &[("V", "WaterV")])];
+
+/// what the other renderer reads from a group of its own stands here with what grows
+const MOVED: [(&str, &str, &str); 2] = [("letter_sheet", "@group(1) @binding(0)", "@group(1) @binding(6)"), ("logo_sheet", "@group(1) @binding(1)", "@group(1) @binding(7)")];
 
 fn is_word(c: char) -> bool { c.is_alphanumeric() || c == '_' }
 /// the words of a text, and what is between them
@@ -41,7 +44,7 @@ pub fn program(own: &[&str]) -> Result<String, String> {
     for (file, other) in THEIRS {
         let text = wgsl::alone(&format!("{file}.wgsl"), &[], &["SEA"])?;
         let text: String = split(&text).map(|w| other.iter().find(|o| o.0 == w).map_or(w, |o| o.1)).collect();
-        for (name, item) in items(&text) { if known.get(&name).is_some_and(|was| *was != item) { twice.insert(name.clone()); } known.entry(name).or_insert(item); }
+        for (name, item) in items(&text) { let item = match MOVED.iter().find(|m| m.0 == name) { Some((_, from, to)) => item.replace(from, to), None => item }; if known.get(&name).is_some_and(|was| *was != item) { twice.insert(name.clone()); } known.entry(name).or_insert(item); }
     }
     let own: Vec<(String, String)> = own.iter().flat_map(|t| items(t)).collect();
     if let Some(n) = own.iter().find(|o| known.contains_key(&o.0)) { return Err(format!("{} is somebody else's name", n.0)) }

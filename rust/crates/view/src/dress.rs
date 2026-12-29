@@ -1,7 +1,7 @@
 //! The ground, the roads and the houses of a map as the renderer's pieces, made as the engine's tiles come and go.
 use piedmont_core::Long;
 use image::{imageops::thumbnail, RgbaImage};
-use piedmont_engine::{doors::{self, Home}, bridge::shape, bridgework::rail, lots, parked, part::{Part as Laid, Poi}, files::{breath, doing, Files, Work}, outer::Id, plan::{Building, Plan, Zone}, site::{Key, Site, Tile}, solid::foot, stand::Post, water::Wet};
+use piedmont_engine::{doors::{self, Home, Want}, bridge::shape, bridgework::rail, lots, parked, part::{Part as Laid, Poi}, files::{breath, doing, Files, Work}, outer::Id, plan::{Building, Plan, Zone}, site::{Key, Site, Tile}, solid::foot, stand::Post, water::Wet};
 use crate::{building::{ccw, footing, hash2, storeys, style_of, DECK}, far::Fars, rooms, shops::Row, signs::{Host, Logos}, drives::Town, house::{Build, Detail}, street::Streets, trees::{self, Grove}};
 use piedmont_core::terrain::rim;
 use piedmont_render::{way, Corner, Foot, Form, Gpu, Level, Noise, Part, Inner, Photo, Piece, Plant, Scene};
@@ -84,9 +84,10 @@ impl Dress {
                     self.homes.remove(&id);
                     self.round = Some((key, town));
                     // (not where it was let go meanwhile, or its ground is another by now)
-                    if !site.doors.wants(id) || self.have.get(&key) != Some(&true) { continue }
+                    let stands = site.doors.open.contains_key(&id);
+                    if !(stands || site.doors.wants(id)) || self.have.get(&key) != Some(&true) { continue }
                     let h = h.and_then(|(h, i)| scene.open(g, id, key, &i).then_some(h));
-                    site.doors.give(id, h);
+                    if !stands { site.doors.give(id, h) }
                     if all { continue } break
                 }
                 Made::Noise(n) => { self.growing -= 1; self.sky = true; scene.cut(g, &n); continue }
@@ -108,7 +109,9 @@ impl Dress {
         let gone: Vec<_> = scene.opened().filter(|id| !site.doors.open.contains_key(id)).collect();
         for id in gone { scene.shut(g, id) }
         for (id, o) in &site.doors.open { scene.swing(g, *id, &o.t, site.doors.inside.filter(|i| i.0 == *id).map(|i| i.1)) }
-        for (n, w) in site.doors.want.iter().enumerate() {
+        // (those the engine has hollow and this scene does not, for it is a new one, come first)
+        let new: Vec<Want> = site.doors.open.iter().filter(|(id, _)| !scene.opened().any(|o| o == **id)).map(|(id, o)| Want { id: *id, key: o.home.key, mid: id.map(f64::from_bits) }).collect();
+        for (n, w) in new.iter().chain(&site.doors.want).enumerate() {
             // (two at a time: whoever goes on by did not need the rest)
             if self.homes.len() >= 2 { break }
             if self.homes.contains(&w.id) || self.have.get(&w.key) != Some(&true) { continue }

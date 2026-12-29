@@ -28,8 +28,8 @@ struct Told {
   whole: vec2u, smooth_: f32, lights: u32,
   /// half the picture's width and height a metre ahead; `x + y / m` is the depth of what is so far ahead
   lens: vec4f,
-  /// how many lit windows are asked for their light; none: they are met by chance
-  panes: u32, spare: vec3u,
+  /// how many lit windows are asked for their light; none: they are met by chance. How many places in the air before a dot are asked what lights them
+  panes: u32, beams: u32, spare: vec2u,
   /// how many stretches of road are lower than the sea and dry; from where to where each goes, and then how far beside it there is none
   dry: vec4u, dry_at: array<vec4f, 48>,
 }
@@ -40,9 +40,9 @@ fn word(chunk: u32, i: u32) -> u32 {
     case 4u: { return chunk4[i]; } case 5u: { return chunk5[i]; } case 6u: { return chunk6[i]; } default: { return chunk7[i]; }
   }
 }
-const GROUND_ = 0u; const WAY_ = 1u; const HOUSE_ = 2u; const WATER_ = 3u; const THING_ = 4u; const LEAF_ = 5u; const WOOD_ = 6u; const FAR_ = 7u; const BLOCK_ = 8u; const GRASS_ = 9u; const WIRE_ = 10u; const SEA_ = 11u; const PUFF_ = 12u;
+const GROUND_ = 0u; const WAY_ = 1u; const HOUSE_ = 2u; const WATER_ = 3u; const THING_ = 4u; const LEAF_ = 5u; const WOOD_ = 6u; const FAR_ = 7u; const BLOCK_ = 8u; const GRASS_ = 9u; const WIRE_ = 10u; const SEA_ = 11u; const PUFF_ = 12u; const VEIL_ = 13u;
 /// words to a corner, by kind
-var<private> strides: array<u32, 13> = array(7u, 14u, 16u, 9u, 6u, 8u, 8u, 7u, 3u, 6u, 3u, 3u, 3u);
+var<private> strides: array<u32, 14> = array(7u, 14u, 16u, 9u, 6u, 8u, 8u, 7u, 3u, 6u, 3u, 3u, 3u, 11u);
 
 /// a triangle that was met: where its three corners begin, and how much of each there is
 struct Tri { row: Row, kind: u32, chunk: u32, i: vec3u, w: vec3f }
@@ -62,8 +62,11 @@ fn all_uv(t: Tri) -> vec2f { return unpack2x16unorm(word(t.chunk, t.i.x + 4u)) *
 fn all8(t: Tri, o: u32) -> vec4f { return unpack4x8unorm(word(t.chunk, t.i.x + o)) * t.w.x + unpack4x8unorm(word(t.chunk, t.i.y + o)) * t.w.y + unpack4x8unorm(word(t.chunk, t.i.z + o)) * t.w.z; }
 fn all8s(t: Tri, o: u32) -> vec4f { return unpack4x8snorm(word(t.chunk, t.i.x + o)) * t.w.x + unpack4x8snorm(word(t.chunk, t.i.y + o)) * t.w.y + unpack4x8snorm(word(t.chunk, t.i.z + o)) * t.w.z; }
 
-/// What a place is. `ng`: how the triangle itself faces, to whoever looks; `thin`: what of the light comes through from behind; `open`: how much of it covers what is behind it
-struct Met { at: vec3f, ng: vec3f, n: vec3f, colour: vec3f, f0: vec3f, rough: f32, thin: vec3f, glow: vec3f, open: f32 }
+/// What a place is. `ng`: how the triangle itself faces, to whoever looks; `thin`: what of the light comes through from behind; `open`: how much of it covers what is behind it;
+/// `asked`: 1 a lamp and 2 a lit window, whose light is asked for by itself, 3 something in a room, whose glow is what goes round in there; `bends`: light goes on another way in it
+struct Met { at: vec3f, ng: vec3f, n: vec3f, colour: vec3f, f0: vec3f, rough: f32, thin: vec3f, glow: vec3f, open: f32, asked: u32, bends: bool }
+/// a ray on its way to a light goes through water, and past what is all light itself
+var<private> to_light: bool = false;
 
 /// does a ray meet a leaf there, or go past it? `wide`: of the ray, m
 fn leaf_there(t: Tri, wide: f32) -> bool {
@@ -74,6 +77,8 @@ fn leaf_there(t: Tri, wide: f32) -> bool {
 
 /// Smoke and fire: a ball of it in a cube, met by as many rays as it covers (puff.wgsl). `c` of its row: where, and half its size; `b`: its colour, and how much it covers with how much is its own light
 fn puff_there(t: Tri, at: vec3f, d: vec3f) -> bool {
+  // (a flash or a streak is the box itself)
+  if (t.row.c.w < 0.0) { return !to_light && chance_() < unpack2x16float(t.row.b.w).x * 0.6; }
   let to = at - t.row.c.xyz; if (dot(to, d) > 0.0) { return false; }
   let past = to - d * dot(to, d); let r = length(past) / t.row.c.w; if (r > 1.0) { return false; }
   let q = past / t.row.c.w * 1.7 + t.row.c.xyz * 0.37; let n = noise(q.xy + q.z) * 0.65 + noise(q.zy * 2.3 + q.x) * 0.35;
@@ -83,12 +88,16 @@ fn puff_there(t: Tri, at: vec3f, d: vec3f) -> bool {
 fn is_there(t: Tri, at: vec3f, d: vec3f, wide: f32) -> bool {
   if (t.kind == PUFF_) { return puff_there(t, at, d); }
   if (t.kind == LEAF_) { return leaf_there(t, wide); }
+  if (to_light && (t.kind == WATER_ || t.kind == SEA_)) { return false; }
   if (t.kind == SEA_) { for (var i = 0u; i < told.dry.x; i++) {
     let r = told.dry_at[i * 2u]; let d = r.zw - r.xy; let q = at.xz - r.xy;
     if (length(q - d * clamp(dot(q, d) / max(dot(d, d), 0.01), 0.0, 1.0)) < told.dry_at[i * 2u + 1u].x) { return false; }
   } }
   return true;
 }
+/// The panes of a room are pictures and let no day in. What would have come in, and gone from wall to wall, is what `indoors` of indoors.wgsl says; here a thing in
+/// the room gives it to what it stands by, so that corners are dark and a red sofa makes the wall beside it red.
+fn in_room(colour: vec3f) -> vec3f { return colour * (0.95 * dot(from_sky(vec3f(0, 1, 0)), vec3f(0.2126, 0.7152, 0.0722)) + 0.02) * vec3f(1.3, 1.27, 1.22); }
 /// how deep the ground lies under a place on the sea, m
 fn deep_at(at: vec3f) -> f32 {
   var q: ray_query; rayQueryInitialize(&q, still_, RayDesc(RAY_FLAG_FORCE_OPAQUE, GROUND_MASK, 0.0, 60.0, at, vec3f(0, -1, 0))); while (rayQueryProceed(&q)) {}
@@ -112,18 +121,21 @@ fn meet(r: RayIntersection, o: vec3f, d: vec3f, wide: f32) -> Met {
   let by = vec2f(d22 * dot(ay, e1) - d12 * dot(ay, e2), d11 * dot(ay, e2) - d12 * dot(ay, e1)) / det;
   let far = distance(frame.eye.xyz, at);
   kept = 0.5 + (noise(at.xz * 0.031) - 0.5) * 0.9;
-  var s = Surface(vec3f(0.5), ng, 0.9, 0.0, 1.0); var plain = vec3f(0.04); var glow = vec3f(0); var thin = vec3f(0); var open = 1.0;
+  var s = Surface(vec3f(0.5), ng, 0.9, 0.0, 1.0); var plain = vec3f(0.04); var glow = vec3f(0); var thin = vec3f(0); var open = 1.0; var asked = 0u; var bends = false;
   switch (t.kind) {
     case GROUND_, FAR_: { s = ground_there(t, at, bx, by, ax, ay, far); }
     case WAY_: { s = way_there(t, at, bx, by, ax, ay); }
-    case HOUSE_: { let f = house_there(t, at, d, bx, by, ax, ay, far); s = rained_on(Surface(f.colour, normalize(f.n), f.rough, f.metal, 1.0), at); plain = mix(vec3f(0.04), vec3f(0.12), f.glass); glow = f.glow; }
-    case WATER_: { let c = all4(t, 3u); s = water_there(at, d, c, all2(t, 7u), far, false); plain = vec3f(0.02); open = s.open; }
-    case SEA_: { s = water_there(at, d, vec4f(deep_at(at), 0.7986, 0.6018, 1), vec2f(0.5), far, true); plain = vec3f(0.02); open = s.open; }
+    case HOUSE_: { let f = house_there(t, at, d, bx, by, ax, ay, far); let code = one2(t, 0u, 10u).x; let lit_ = one1(t, 0u, 12u); s = Surface(f.colour, normalize(f.n), f.rough, f.metal, 1.0);
+      // (in a room it does not rain; its lamps are asked, and the day in its windows is met)
+      if (code < 29.5) { s = rained_on(s, at); asked = 2u; } else if (lit_ > 1.5) { asked = 1u; } else if (lit_ < 0.5) { asked = 3u; }
+      plain = mix(vec3f(0.04), vec3f(0.12), f.glass); glow = f.glow; if (asked == 3u) { glow = in_room(s.colour); } }
+    case WATER_: { let c = all4(t, 3u); s = water_there(at, d, c, all2(t, 7u), far, false); plain = vec3f(0.02); open = s.open; bends = c.w < 1.5; }
+    case SEA_: { s = water_there(at, d, vec4f(deep_at(at), 0.7986, 0.6018, 1), vec2f(0.5), far, true); plain = vec3f(0.02); open = s.open; bends = true; }
     case THING_: {
       let slot = u32(round(unpack4x8snorm(word(t.chunk, t.i.x + 3u)).w * 127.0)); let fin = all8(t, 5u);
       let c0 = select(all8(t, 4u).rgb, unpack4x8unorm(t.row.b[max(slot, 1u) - 1u]).rgb, slot > 0u);
       s = rained_on(Surface(c0 * c0, normalize(all8s(t, 3u).xyz * turn), fin.x, fin.y, 1.0), at);
-      glow = c0 * c0 * fin.z * (0.35 + 5.0 * frame.lamp.w);
+      glow = c0 * c0 * fin.z * (0.35 + 5.0 * frame.lamp.w); asked = 1u;
     }
     case LEAF_, WOOD_: {
       let marks = unpack4x8unorm(t.row.b.x); let k = (t.row.b.x & 0xffu) * 2u; let kind = flora.kinds[k]; let share_ = flora.kinds[k + 1u].x;
@@ -155,13 +167,14 @@ fn meet(r: RayIntersection, o: vec3f, d: vec3f, wide: f32) -> Met {
       }
     }
     case PUFF_: { let c = vec3f(bitcast<f32>(t.row.b.x), bitcast<f32>(t.row.b.y), bitcast<f32>(t.row.b.z)); let own = unpack2x16float(t.row.b.w).y; s = Surface(min(c, vec3f(0.95)) * 0.5 * (1.0 - own), -d, 1.0, 0.0, 1.0); thin = s.colour; glow = c * own; ng = -d; }
+    case VEIL_: { let ink = one3(t, 0u, 3u); s = Surface(ink * (0.9 + 0.2 * noise(at.xz * 9.0 + at.y * 5.0)), normalize(one3(t, 0u, 7u) * t.w.x + one3(t, 1u, 7u) * t.w.y + one3(t, 2u, 7u) * t.w.z), 0.9, 0.0, 1.0); }
     case WIRE_: { s = Surface(vec3f(0.012), ng, 0.6, 0.0, 1.0); }
-    default: { s = Surface(t.row.c.rgb, ng, 0.5, 0.0, 1.0); }
+    default: { s = Surface(t.row.c.rgb, ng, 0.5, 0.0, 1.0); if (t.row.b.x == 1u) { asked = 3u; glow = in_room(s.colour); } }
   }
   // whichever side is looked at is the front of it
   if (dot(s.n, ng) < 0.0) { s.n = -s.n; }
   let away = dot(s.n, d); if (away > -0.01) { s.n = normalize(s.n - d * (away + 0.01)); }
-  return Met(at, ng, s.n, s.colour * (1.0 - s.metal), mix(plain, s.colour, s.metal), s.rough, thin, glow, open);
+  return Met(at, ng, s.n, s.colour * (1.0 - s.metal), mix(plain, s.colour, s.metal), s.rough, thin, glow, open, asked, bends);
 }
 
 /// `fragment` of ground.wgsl for a ray, whose slopes come with it and not from its neighbours
@@ -228,8 +241,14 @@ fn house_there(t: Tri, at: vec3f, ray: vec3f, bx: vec2f, by: vec2f, ax: vec3f, a
     case 9u: { f.colour = flat_roof(tint, wall.xz, max(dw.x, dw.z)); }
     case 10u: { f.colour = shingles(tint, vec2f(wall.x, at.y * kind.z), vec2f(dw.x, dy * kind.z), kind.y, n); }
     case 11u: { f.colour = footing(tint, m, w, wall.z, lift, kind.y); }
-    // (names on shops: what they lie on, for no ray reads the letters yet)
-    case 28u, 29u: { if (kind.w >= 0.0) { f = siding(f, m, w, wall, kind.w, m.y, b); } }
+    case 28u, 29u: { let h1 = one2(t, 1u, 14u) - one2(t, 0u, 14u); let h2 = one2(t, 2u, 14u) - one2(t, 0u, 14u); f = lettered(f, kind, hill, h1 * bx.x + h2 * bx.y, h1 * by.x + h2 * by.y, m, w, wall, b); }
+    // a room: a lamp on its ceiling, the day outside its window, or its walls and what its floor is
+    case 30u: {
+      f.rough = 0.8;
+      if (kind.z > 1.5) { f.colour = vec3f(0); f.glow = vec3f(1, 0.93, 0.8) * mix(0.6, 1.2, frame.lamp.w); }
+      else if (kind.z > 0.5) { f.colour = vec3f(0); f.glow = vec3f(0.9, 1, 1.1) * dot(from_sky(vec3f(0, 1, 0)), vec3f(0.3, 0.5, 0.2)) * 0.8; }
+      else if (kind.y > 0.5) { f.colour *= room_floor(u32(kind.y + 0.5), wall.xy, dw.xy); }
+    }
     default: { f = joinery(f, code, wall, dw.xy * max(wall.zw, vec2f(1e-3)), kind.y, at, max(length(dw.xy * wall.zw), dy), d, far, along, b); }
   }
   return f;

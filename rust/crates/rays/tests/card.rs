@@ -23,7 +23,7 @@ impl Lawn {
         knobs.borrow_mut().preset(preset).unwrap();
         let stuff = Stuff { shapes: Arc::default(), ..Default::default() };
         let mut s = Scene::new(&g, COLOR, &stuff);
-        s.tracer = Some(Box::new(Rays::new(&g, &stuff.shapes, knobs.clone())));
+        s.tracer = Some(Box::new(Rays::new(&g, &stuff.shapes, knobs.clone(), None)));
         let ground: Vec<Corner> = [[-20.0, -20.0], [20.0, -20.0], [-20.0, 20.0], [20.0, 20.0]].map(|[x, z]| Corner { at: [x, 0.0, z], n: way([0.0, 1.0, 0.0]), uv: [x / 40.0 + 0.5, z / 40.0 + 0.5] }).into();
         s.put(&g, (0, 0), &bare(ground, vec![0, 2, 1, 1, 2, 3]));
         // (and one more that comes and goes: its room is given to the next)

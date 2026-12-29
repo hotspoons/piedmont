@@ -14,23 +14,26 @@ drawn over the traced one, behind what stands before it. The last column is the 
 | the usual renderer draws | here | what is missing | setting |
 |---|---|---|---|
 | ground, streets, paint, stream beds | traced | | `rays`, `scale`, `reach` |
-| buildings, fronts, windows with a room behind the pane | traced | the room is a picture behind the pane, not a place light goes into | |
+| buildings, fronts, windows with a room behind the pane, names and logos on shops | traced | the room is a picture behind the pane, not a place light goes into; of a hollow building the panes are too | |
+| rooms of a building one can walk into, their doors, furniture and lamps | traced, always and not only while a door is open | the day in their windows is a bright pane, as in the usual renderer: no sunbeam falls through it | `lights`, `bounces` |
+| roads somebody built in the air | traced | | |
+| gates of races, the wake of a boat | over | not mirrored, no shade | |
 | trees and shrubs | traced, near ones lean in the wind | leaves do not flutter by themselves; woods far off are whole trees and not cards | `wind`, `reach` |
-| grass, clumps, fallen leaves | traced | stands still in the wind | `grass` |
+| grass, clumps, fallen leaves | traced, lean in the wind patch by patch | blades do not bend | `grass`, `sway` |
 | cars, people, animals, boats, aircraft, signs, masts, weapons | traced | | |
 | power lines | over, so that thin ones do not break up; their shade and their picture in mirrors are traced, 3 cm thick | | |
-| streams, ponds, foam, the sea | traced: they mirror what stands there, and one sees into them | light is not bent on its way in | `reflections`, `bounces` |
+| streams, ponds, foam, the sea | traced: they mirror what stands there, and one sees into them; light is bent on the way in, and the sun reaches the bed | water takes no light from the sun on its way to the bed | `reflections`, `bounces` |
 | the sun, soft shadows, the clouds' shade | traced | | `rays` |
 | the sky's light, light from wall to wall | traced | | `bounces` |
 | what paint, glass, water and wet streets mirror | traced | | `reflections` |
 | street lamps, headlights, tail lights, signals, fires, tunnels | traced, with shadows | sixteen for each square of 8 m | `lights` |
 | their glass | over; in mirrors traced | | |
 | lit windows | traced, as lights of their size (the usual renderer has them light nothing) | from 22 m on they light nothing | `windows` |
-| fire, smoke, dust | over; mirrored and with a shade | streaks and flashes are not mirrored; over the picture no shade falls on smoke | `smoke` |
-| rain and snow in the air | over | not mirrored | |
+| fire, smoke, dust, flashes, streaks | over; mirrored, and smoke has a shade | over the picture no shade falls on smoke | `smoke` |
+| rain and snow in the air | over | not mirrored: a drop is far thinner than a ray is wide there | |
 | wet ground, puddles, snow that lies | traced | | `reflections` |
 | clouds, stars, sun and moon | over; in mirrors the clouds round about | | |
-| haze and fog | as in the usual renderer, on what the eye sees | no beams of light in it, none in mirrors | |
+| haze and fog | as in the usual renderer on what the eye sees; between what is mirrored and the mirror too; lamps have cones of light in it and what shades the sun leaves it dark | in the sky's part of the picture lamps' cones are only smoothed over time | `beams` |
 | exposure, local tone, bloom, film, map, letters | the same code | | |
 
 ## What wgpu 31.0.1 offers
@@ -175,6 +178,19 @@ For a picture that holds still there is `gather`: the sum goes on until somethin
   cost, or why rays do not run.
 - **Games** read and set them as `engine.settings()` and `engine.set('rays.bounces', 3)` (`script/native.ts`); `rays.on` turns
   rays on and off. What a game sets is not kept. The engine only passes names and numbers on (`engine/src/settings.rs`).
+
+**Starting**: the programs are made beside the game (`ready.rs`), which goes on by the usual renderer; the menu says
+"preparing" and for how long. On Vulkan what the driver made is kept in the cache folder under `programs/`; Metal and D3D12
+have no such door in wgpu, and there it is left to the system.
+
+**Too slow**: if the card takes more than 100 ms a picture for four seconds, rays go down one step (ultra, high, medium,
+low, then fewer dots), and the menu and the log say so. The settings file keeps what was chosen.
+
+**A card that is lost** is opened again with rays off, and they are off in the settings file too. The same holds if the game
+ended within 20 s after rays began to draw (`rays-on-trial` in the cache folder). The menu says why.
+
+**Memory**: the menu and the log say about how much rays take on the card. Corners, pictures and rows are counted; the
+structures over them are reckoned at 64 bytes a triangle and 128 a place, since wgpu does not tell.
 
 A card that lacks something is named with what it lacks, and the usual renderer draws. It also draws if a card refuses
 something later on. The log says either way, in lines that begin with `rays:`; while they are on it says every five
