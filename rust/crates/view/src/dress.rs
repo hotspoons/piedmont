@@ -214,7 +214,9 @@ async fn piece(t: &Tile, town: &Town, wet: &Wet, grove: &Grove, logos: Option<&L
     doing("water");
     let (water, water_idx) = crate::water::lie(t, wet).await;
     doing("trees");
-    let mut trees = trees::stand(t, &town.plan, grove).await;
+    let (mut trees, planted) = trees::stand(t, town, grove).await;
+    if t.fine { trees::off_what_is_laid(&mut trees, &s.ways, &s.idx).await }
+    trees.extend(planted);
     bare.trees(&mut trees);
     for (k, some) in trees.chunks(2048).enumerate() {
         breath().await;
@@ -476,7 +478,7 @@ mod timing {
     #[test]
     fn a_tile_is_no_more_work_than_it_was() {
         const MOST: f64 = 9_000.0;
-        const WAS: &[(&str, f64)] = &[("car parks", 2_432.0), ("corners", 2_223.0), ("cover", 2_608.0), ("drives", 11_720.0), ("ground", 9.0), ("houses", 36_258.0), ("lamps", 3_973.0), ("lanes", 4_802.0), ("parked cars", 4_025.0), ("photograph", 0.0), ("props", 169.0), ("roads", 327_876.0), ("rows of bays", 13_493.0), ("streams", 118_968.0), ("streets", 18_959.0), ("trails", 2_661.0), ("trees", 23_639.0), ("upkeep", 115_611.0), ("upkeep of the streets", 12.0), ("walks", 131_950.0), ("water", 628.0)];
+        const WAS: &[(&str, f64)] = &[("car parks", 2_432.0), ("corners", 2_223.0), ("cover", 2_608.0), ("drives", 11_720.0), ("ground", 9.0), ("houses", 36_258.0), ("lamps", 3_973.0), ("lanes", 4_802.0), ("parked cars", 4_025.0), ("photograph", 0.0), ("props", 169.0), ("roads", 327_876.0), ("rows of bays", 13_493.0), ("streams", 118_968.0), ("streets", 18_959.0), ("trails", 2_661.0), ("trees", 42_501.0), ("upkeep", 115_611.0), ("upkeep of the streets", 12.0), ("walks", 131_950.0), ("water", 628.0)];
         let run = || {
             Work::new(None, move |_| async move {
                 let (t, town, wet) = town().await;
@@ -577,6 +579,50 @@ mod timing {
         println!("the longest breath: {most:.1} ms");
         println!("streets, ground, things and the rest: {look:x?}");
         println!("kB on the card: {:?}", card.iter().map(|(k, n)| (k, n / 1000)).collect::<Vec<_>>());
+    }
+    /// Trunks that stand on what is laid and drawn, whoever laid it, or in a house: counted from the piece itself and not by the rule that keeps them off it.
+    #[test]
+    #[ignore = "reads a baked map; says how many trees stand where none can"]
+    fn no_tree_stands_on_paving() {
+        use crate::street::{DRIVE, LAID, ROAD, WALK};
+        let map = std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/crofton-md".into());
+        let mut s = piedmont_os::site(std::path::Path::new(&map)).unwrap();
+        let grove = Arc::new(Grove::of(s.place));
+        let (mut done, mut trees, mut on, mut some) = (BTreeSet::new(), 0, [0usize; 5], vec![]);
+        for at in [[0.0, 0.0], [600.0, 0.0], [-600.0, 0.0], [0.0, 600.0], [0.0, -600.0]] {
+            s.settle(at[0], at[1]);
+            let town = (!s.pieces()).then(|| Arc::new(Town::new(s.plan.clone())));
+            for t in s.nearest().into_iter().filter(|t| t.fine).cloned().collect::<Vec<_>>() {
+                if !done.insert(t.key) { continue }
+                let (town, laid, grove, wet, of) = (town.clone(), s.laid(t.key), grove.clone(), s.wet.clone(), t.clone());
+                let made = Work::new(None, move |_| async move {
+                    let town = match (town, laid) { (Some(t), _) => t, (_, Some((parts, lo, hi))) => Arc::new(Town::new(Arc::new(Plan::join(&parts, lo, hi).await))), _ => return None };
+                    let p = piece(&of, &town, &wet, &grove, None, None, None, Bare(&[])).await;
+                    Some((p, town))
+                }).make(Ok(vec![])).finish();
+                let Some((p, town)) = made else { continue };
+                let isles: Vec<[f64; 2]> = town.plan.lots.iter().flat_map(|l| l.laid().iter().flat_map(|h| h.isles.iter().map(|i| i.at)).collect::<Vec<_>>()).collect();
+                trees += p.trees.len();
+                for w in &p.trees {
+                    let [x, y, z] = w.at;
+                    // (an island of a car park is a kerb with earth in it, on the asphalt)
+                    if isles.iter().any(|i| (i[0] - f64::from(x)).abs() + (i[1] - f64::from(z)).abs() < 0.1) { continue }
+                    let under = p.way_idx.chunks_exact(3).find_map(|i| {
+                        let c = [0, 1, 2].map(|k| &p.ways[i[k] as usize]);
+                        let kind = [ROAD, DRIVE, WALK, LAID].iter().position(|k| *k == c[0].kind[0])?;
+                        let side = |a: usize, b: usize| (c[b].at[0] - c[a].at[0]) * (z - c[a].at[2]) - (c[b].at[2] - c[a].at[2]) * (x - c[a].at[0]);
+                        let d = [side(0, 1), side(1, 2), side(2, 0)];
+                        // (what goes over it on a bridge is not under it)
+                        ((d.iter().all(|v| *v > 0.0) || d.iter().all(|v| *v < 0.0)) && (c[0].at[1] - y).abs() < 1.2).then_some(kind)
+                    });
+                    let house = town.plan.buildings.iter().any(|b| piedmont_engine::plan::within(&b.ring, f64::from(x), f64::from(z)));
+                    if let Some(k) = under.or(house.then_some(4)) { on[k] += 1; if some.len() < 6 { some.push((k, [x.round(), z.round()])) } }
+                }
+            }
+        }
+        println!("PAVING {}: {} tiles, {trees} trees; on roads and car parks {}, drives {}, walks {}, trails {}, in houses {}", map.rsplit('/').next().unwrap(), done.len(), on[0], on[1], on[2], on[3], on[4]);
+        println!("PAVING some: {some:?}");
+        assert!(std::env::var("COUNT").is_ok() || on.iter().sum::<usize>() == 0, "trees on paving: {on:?}");
     }
     /// A drive along a real street with all that stands beside it, as a page drives: nothing is waited for.
     #[test]
