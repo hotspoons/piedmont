@@ -244,9 +244,13 @@ fn laid_on(c: vec3f, d: Dot, tone: vec3f, ink: f32, worn_: f32, broken: f32) -> 
 fn poured(v: Lay, d: Dot, what: u32) -> vec3f {
   let uv = v.road.xy; let m1 = d.m1; let m2 = d.m2; let kerb = what == 3u;
   var size = array(vec2f(1e3, 1.524), vec2f(2.7, 3.0), vec2f(1e3, 1.524), vec2f(1e3, 3.05), vec2f(1e3))[what];
-  // (a wide one is laid in squares)
-  if (what == 2u && v.lane.x > 1.3) { size.x = 1.524; }
-  let g = uv / size; let id = floor(g); let h = hash2(id + 17.0 * f32(what) + floor(v.lane.y * 91.0));
+  // A walk is one slab wide, and about as long as that. (Its middle is 0: from there half a slab goes each way.) Only what is wider than three metres has a joint along it, and then as many as it takes, all alike.
+  var begin = vec2f(0.5, 0.0);
+  if (what == 2u && v.lane.x > 0.0) {
+    let wide = 2.0 * v.lane.x; size.y = clamp(wide, 1.22, 1.83);
+    if (wide > 100.0) { size = vec2f(1.524); begin.x = 0.0; } else if (wide > 3.0) { let n = floor(wide / 1.524 + 0.5); size = vec2f(wide / n, 1.524); begin.x = 0.5 * n; }
+  } else if (what == 1u) { begin.x = 0.0; }
+  let g = uv / size + begin; let id = floor(g); let h = hash2(id + 17.0 * f32(what) + floor(v.lane.y * 91.0));
   // (a joint is tooled by eye)
   let e = (0.5 - abs(fract(g) - 0.5)) * size;
   let first = fract(g.y) < 0.5;

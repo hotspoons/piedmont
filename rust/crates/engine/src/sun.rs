@@ -33,6 +33,13 @@ pub fn sun(ms: f64, lat: f64, lon: f64) -> (f64, f64) {
     (up + bent / 3600.0, round)
 }
 pub fn way(up: f64, round: f64) -> [f64; 3] { let ((s, h), (e, n)) = (up.to_radians().sin_cos(), round.to_radians().sin_cos()); [h * e, s, -h * n] }
+/// degrees the stars have turned over a place
+fn turned(ms: f64, lon: f64) -> f64 { let d = ms / 86_400_000.0 + 2_440_587.5 - 2_451_545.0; let t = d / 36_525.0; (280.46061837 + 360.98564736629 * d + 0.000387933 * t * t - t * t * t / 38_710_000.0 + lon).rem_euclid(360.0) }
+/// From the stars' own frame (x to where the sun stands when spring begins, z to the pole) to the scene's: three rows, east, up and south.
+pub fn stars(ms: f64, lat: f64, lon: f64) -> [[f64; 3]; 3] {
+    let ((s, c), (sp, cp)) = (turned(ms, lon).to_radians().sin_cos(), lat.to_radians().sin_cos());
+    [[-s, c, 0.0], [cp * c, cp * s, sp], [sp * c, sp * s, -cp]]
+}
 /// which way the moon is, and how much of it is lit
 pub fn moon(ms: f64, lat: f64, lon: f64) -> ([f64; 3], f64) {
     let jd = ms / 86_400_000.0 + 2_440_587.5;
@@ -47,7 +54,6 @@ pub fn moon(ms: f64, lat: f64, lon: f64) -> ([f64; 3], f64) {
     let seen = (280.46646 + 36_000.76983 * t + 0.0003032 * t * t).to_radians() + (1.914602 - 0.004817 * t).to_radians() * s(m) + 0.019993f64.to_radians() * s(2.0 * m);
     let lit = (1.0 - b.cos() * (l - seen).cos()) / 2.0;
     // from the stars' frame to the place's: the hour of the stars there, and its latitude
-    let turn = 280.46061837 + 360.98564736629 * (jd - 2_451_545.0) + 0.000387933 * t * t - t * t * t / 38_710_000.0 + lon;
-    let (h, la) = (turn.rem_euclid(360.0).to_radians() - ra.rem_euclid(2.0 * PI), lat.to_radians());
+    let (h, la) = (turned(ms, lon).to_radians() - ra.rem_euclid(2.0 * PI), lat.to_radians());
     ([-dec.cos() * h.sin(), la.sin() * dec.sin() + la.cos() * dec.cos() * h.cos(), -(la.cos() * dec.sin() - la.sin() * dec.cos() * h.cos())], lit)
 }
