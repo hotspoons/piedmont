@@ -44,6 +44,7 @@ impl Given {
         for (i, j) in self.joints.iter().enumerate() {
             match *j {
                 Joint::Body => put(i, &own, k.dents),
+                Joint::Driver => put(i, &own, [0; 8]),
                 Joint::Wheel(w) | Joint::Still(w) => {
                     let s = self.rig.stand(w.into(), &up, k.steer);
                     let spin = if matches!(j, Joint::Wheel(_)) { k.spin * k.radius / self.rig.wheel(w.into()).0.is.radius } else { 0.0 };

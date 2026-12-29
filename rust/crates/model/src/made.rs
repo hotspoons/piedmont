@@ -5,14 +5,15 @@ use crate::{arms::{Rig, Rigged}, coarse::coarser, find::{find, Found, Told}, fro
 use serde_json::Value;
 use std::collections::HashMap;
 
-/// A corner as the card has it, 28 bytes. The fourth of `n`: what it is on (`words::Mark`); `tint`: roots of the light, as in every shape here
+/// A corner as the card has it, 36 bytes. `uv`, `uv2`: its two places on pictures. The fourth of `n`: what it is on (`words::Mark`); `tint`: roots of the light, as in every shape here
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Point { pub at: [f32; 3], pub n: [i8; 4], pub uv: [f32; 2], pub tint: [u8; 4] }
+pub struct Point { pub at: [f32; 3], pub n: [i8; 4], pub uv: [f32; 2], pub uv2: [f32; 2], pub tint: [u8; 4] }
 /// What a part goes with. A wheel's corners are in its own space: from its middle, its axle to the right (z). `Still` is
 /// what hangs by a wheel and does not turn, in the same space; the bars' are from the middle of the front wheel, unturned.
+/// `Driver` is somebody who came with the model, who can be left out of the picture where one looks through his eyes.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
-pub enum Joint { Body, Bars, Wheel(u8), Still(u8) }
+pub enum Joint { Body, Driver, Bars, Wheel(u8), Still(u8) }
 /// from the nearest to the furthest
 pub const LEVELS: usize = 4;
 /// how many triangles a whole vehicle may have at each
@@ -23,14 +24,22 @@ pub struct Part { pub joint: Joint, pub look: usize, pub levels: [(u32, u32); LE
 /// What somebody is told of it: what was worked out, what was guessed, what was not found, and what was round and is no wheel
 #[derive(Clone, Debug, Default)]
 pub struct Says { pub sure: f64, pub wheels: Vec<String>, pub notes: Vec<String>, pub doubts: Vec<String>, pub missing: Vec<String>, pub passed: Vec<(String, String)> }
+/// A named node with nothing in it, there to say where something is: `at` in the vehicle's space, m, and how it is turned
+/// (x y z w); one that nobody turned in the model has no turn here, whichever way the file lies.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Spot { pub name: String, pub at: V, pub turn: [f64; 4] }
+/// so many are kept
+const SPOTS: usize = 256;
 /// `def`: its vehicle file; `rig`: how its wheels hang; both are none for a thing that does not drive. `bounds`: least and most, m
 #[derive(Clone, Debug)]
-pub struct Model { pub points: Vec<Point>, pub idx: Vec<u32>, pub parts: Vec<Part>, pub looks: Vec<Look>, pub pictures: Vec<Picture>, pub bounds: [[f32; 3]; 2], pub triangles: usize, pub def: Option<Value>, pub rig: Option<Rigged>, pub says: Says }
+pub struct Model { pub points: Vec<Point>, pub idx: Vec<u32>, pub parts: Vec<Part>, pub looks: Vec<Look>, pub pictures: Vec<Picture>, pub bounds: [[f32; 3]; 2], pub triangles: usize, pub def: Option<Value>, pub rig: Option<Rigged>, pub spots: Vec<Spot>, pub says: Says }
 impl Model {
+    /// where a named node with nothing in it stands and how it is turned, wheels as they rest: `eye.driver` is where the driver looks from
+    pub fn point(&self, name: &str) -> Option<(V, [f64; 4])> { self.spots.iter().find(|s| s.name.eq_ignore_ascii_case(name)).map(|s| (s.at, s.turn)) }
     /// everything in it that goes by itself, each once
     pub fn joints(&self) -> Vec<Joint> { self.parts.iter().map(|p| p.joint).collect::<std::collections::BTreeSet<_>>().into_iter().collect() }
     /// how much of the card it takes, bytes
-    pub fn weight(&self) -> usize { self.points.len() * 28 + self.idx.len() * 4 + self.pictures.iter().map(Picture::weight).sum::<usize>() }
+    pub fn weight(&self) -> usize { self.points.len() * size_of::<Point>() + self.idx.len() * 4 + self.pictures.iter().map(Picture::weight).sum::<usize>() }
 }
 
 /// how a wheel hangs down when nothing is under it, for one whose file does not say
@@ -57,6 +66,38 @@ pub async fn again(bytes: &[u8], def: &Value, budget: usize, unpack: &Unpack, pa
 fn number(v: &Value, or: f64) -> f64 { v.as_f64().filter(|v| v.is_finite() && v.abs() < 1e7).unwrap_or(or) }
 fn fit_of(v: &Value) -> Fit { Fit { up: v["up"].as_str().and_then(Up::called).unwrap_or(Up::Y), turn: number(&v["turn"], 0.0), scale: number(&v["scale"], 1.0).clamp(1e-6, 1e6), middle: [0, 1, 2].map(|i| number(&v["middle"][i], 0.0)) } }
 
+/// a turn as four numbers (x y z w), from the three axes of it
+fn turned([x, y, z]: [V; 3]) -> [f64; 4] {
+    let q = [1.0 + x[0] - y[1] - z[2], 1.0 - x[0] + y[1] - z[2], 1.0 - x[0] - y[1] + z[2], 1.0 + x[0] + y[1] + z[2]];
+    let k = (1..4).fold(0, |b, k| if q[k] > q[b] { k } else { b });
+    let (a, b, c) = (y[2] - z[1], z[0] - x[2], x[1] - y[0]);
+    let (d, e, f) = (y[0] + x[1], z[0] + x[2], z[1] + y[2]);
+    let v = [[q[0], d, e, a], [d, q[1], f, b], [e, f, q[2], c], [a, b, c, q[3]]][k];
+    let l = v.iter().map(|v| v * v).sum::<f64>().sqrt();
+    v.map(|v| v / l)
+}
+/// the three axes of a place without what stretches them; a mirrored one is turned as its first two axes are
+fn axes(m: &M) -> [V; 3] { let x = unit([m[0], m[1], m[2]]); let z = unit(cross(x, [m[4], m[5], m[6]])); [x, cross(z, x), z] }
+/// the named nodes with nothing in them and nothing on them
+fn spots(t: &Tree, m: &M) -> Vec<Spot> {
+    let mut bears = vec![false; t.nodes.len()];
+    for n in &t.nodes { if let Some(p) = n.parent { bears[p] = true } }
+    let fit = axes(m);
+    t.nodes.iter().enumerate().filter(|(i, n)| !bears[*i] && n.prims.is_empty() && !n.name.is_empty()).take(SPOTS).map(|(_, n)| {
+        let w = times(m, &n.world);
+        let own = axes(&w);
+        // (as it is turned in the model, seen from the vehicle: turn it back as the file lies, then as the node says)
+        let turn = [0, 1, 2].map(|c| std::array::from_fn(|r| (0..3).map(|k| own[k][r] * fit[k][c]).sum::<f64>()));
+        Spot { name: n.name.clone(), at: [w[12], w[13], w[14]], turn: turned(turn) }
+    }).filter(|s| s.at.iter().chain(&s.turn).all(|v| v.is_finite())).collect()
+}
+/// somebody who sits in it, and not his seat or his door
+fn somebody(name: &str) -> bool {
+    let l = name.to_ascii_lowercase();
+    let mut w = l.split(|c: char| !c.is_ascii_alphabetic()).filter(|w| !w.is_empty());
+    matches!(w.next(), Some("driver" | "rider" | "pilot")) && w.all(|w| matches!(w, "head" | "body" | "helmet" | "hair" | "mesh" | "figure"))
+}
+
 /// where each triangle goes: all of a node's together, or one by one where a wheel is cut out of it
 struct Goes { node: Vec<Option<Joint>>, one: HashMap<(usize, usize), Vec<Joint>> }
 async fn sorted(t: &Tree, all: Vec<Piece>, m: &M, rig: Option<&Rigged>, leave: &[&str], pace: &Pace) -> Goes {
@@ -69,7 +110,7 @@ async fn sorted(t: &Tree, all: Vec<Piece>, m: &M, rig: Option<&Rigged>, leave: &
     // (a node stands after the one it hangs on)
     let (mut node, mut own): (Vec<Option<Joint>>, Vec<bool>) = (vec![], vec![]);
     for n in &t.nodes {
-        let (j, o) = match (said.get(n.name_in_file.as_str()), n.parent) { (Some(j), _) => (*j, true), (None, Some(p)) => (node[p], own[p]), _ => (Some(Joint::Body), false) };
+        let (j, o) = match (said.get(n.name_in_file.as_str()), n.parent) { (Some(j), _) => (*j, true), _ if somebody(&n.name) => (Some(Joint::Driver), true), (None, Some(p)) => (node[p], own[p]), _ => (Some(Joint::Body), false) };
         node.push(j);
         own.push(o)
     }
@@ -162,7 +203,7 @@ async fn remake(file: &mut File, all: Vec<Piece>, def: &Value, budget: usize, un
                         let mark = match mark { Mark::Lamp => if x > 0.0 { Mark::Head } else { Mark::Tail }, Mark::Plain if glows && j == Joint::Body && x.abs() > 0.15 => if x > 0.0 { Mark::Head } else { Mark::Tail }, Mark::Plain if clear => Mark::Glass, Mark::Blink => if at[2] > 0.0 { Mark::Right } else { Mark::Left }, m => m };
                         seen.insert(mark as u8);
                         new[c] = points.len() as u32;
-                        points.push(Point { at: axes.map(|a| dot(a, d) as f32), n: { let n = axes.map(|a| (dot(a, f) * 127.0).round() as i8); [n[0], n[1], n[2], mark as i8] }, uv: q.uv.get(c).copied().unwrap_or([0.0; 2]), tint: q.tint.get(c).copied().unwrap_or([255; 4]) })
+                        points.push(Point { at: axes.map(|a| dot(a, d) as f32), n: { let n = axes.map(|a| (dot(a, f) * 127.0).round() as i8); [n[0], n[1], n[2], mark as i8] }, uv: q.uv.get(c).copied().unwrap_or([0.0; 2]), uv2: q.uv2.get(c).copied().unwrap_or([0.0; 2]), tint: q.tint.get(c).copied().unwrap_or([255; 4]) })
                     }
                     bin.idx.push(new[c])
                 }
@@ -204,8 +245,31 @@ async fn remake(file: &mut File, all: Vec<Piece>, def: &Value, budget: usize, un
         if !has(Mark::Glass) { says.missing.push("No glass was found in it.".into()) }
     }
     if triangles > TRIANGLES[0] { says.notes.push(format!("It has {triangles} triangles; {} of them are drawn when it is near.", parts.iter().map(|p| p.levels[0].1 as usize / 3).sum::<usize>())) }
+    let spots = spots(&file.tree, &m);
     file.materials.push(Material::plain());
     let (looks, pictures, more) = skins(&file.materials, std::mem::take(&mut file.images), budget, unpack, pace).await;
     says.notes.extend(more);
-    Ok(Model { points, idx, parts, looks, pictures, bounds: [b.0.map(|v| v as f32), b.1.map(|v| v as f32)], triangles, def: def.is_object().then(|| def.clone()).filter(|_| rig.is_some()), rig, says })
+    Ok(Model { points, idx, parts, looks, pictures, bounds: [b.0.map(|v| v as f32), b.1.map(|v| v as f32)], triangles, def: def.is_object().then(|| def.clone()).filter(|_| rig.is_some()), rig, spots, says })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_place_in_the_model_is_one_in_the_vehicle() {
+        // a file that lies on its side, a hundred times too large, ahead along its -y: what nobody turned looks ahead
+        let fit = Fit { up: Up::Z, turn: 0.7, scale: 0.01, middle: [3.0, 5.0, -2.0] }.matrix();
+        let node = |name: &str, world: M| Node { name_in_file: name.into(), name: name.into(), parent: None, world, prims: vec![] };
+        let a = 0.3f64;
+        // turned about the axis of the file that is to the right in the vehicle: it looks up or down, and nowhere else
+        let right = { let f = axes(&fit); [0, 1, 2].map(|c| f[c][2]) };
+        let (s, c) = (a / 2.0).sin_cos();
+        let t = Tree { nodes: vec![node("eye.driver", crate::glb::placed([10.0, 20.0, 30.0], [0.0, 0.0, 0.0, 1.0], [2.0; 3])), node("eye.2", crate::glb::placed([0.0; 3], [right[0] * s, right[1] * s, right[2] * s, c], [1.0; 3]))], ..Tree::default() };
+        let l = spots(&t, &fit);
+        assert!(l[0].turn.iter().zip([0.0, 0.0, 0.0, 1.0]).all(|(a, b)| (a - b).abs() < 1e-9), "{l:?}");
+        let at = through(&fit, [10.0, 20.0, 30.0]);
+        assert!(len(sub(l[0].at, at)) < 1e-9);
+        assert!(l[1].turn.iter().zip([0.0, 0.0, s, c]).all(|(a, b)| (a - b).abs() < 1e-9), "{l:?}");
+        assert!(somebody("Driver_Head.001") && somebody("rider") && !somebody("driver_seat") && !somebody("screwdriver"));
+    }
 }

@@ -67,7 +67,7 @@ mod tests {
         for i in 0..=n { for k in 0..=n {
             let (a, b) = (std::f32::consts::PI * i as f32 / n as f32, std::f32::consts::TAU * k as f32 / n as f32);
             let d = [a.sin() * b.cos(), a.cos(), a.sin() * b.sin()];
-            at.push(Point { at: d, n: [(d[0] * 127.0) as i8, (d[1] * 127.0) as i8, (d[2] * 127.0) as i8, 0], uv: [k as f32 / n as f32, i as f32 / n as f32], tint: [255; 4] });
+            at.push(Point { at: d, n: [(d[0] * 127.0) as i8, (d[1] * 127.0) as i8, (d[2] * 127.0) as i8, 0], uv: [k as f32 / n as f32, i as f32 / n as f32], uv2: [0.0; 2], tint: [255; 4] });
             if i < n && k < n { let o = i * (n + 1) + k; idx.extend([o, o + 1, o + n + 1, o + 1, o + n + 2, o + n + 1]) }
         } }
         let mut was = idx.len() / 3;

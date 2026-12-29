@@ -8,9 +8,9 @@ pub type V = [f64; 3];
 pub type M = [f64; 16];
 pub const ONE: M = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
 
-/// Triangles of one node, all of one material. `n` and `uv` are as many as `at` or none.
+/// Triangles of one node, all of one material. `n`, `uv` and `uv2` are as many as `at` or none.
 #[derive(Clone, Debug, Default)]
-pub struct Prim { pub at: Vec<[f32; 3]>, pub n: Vec<[f32; 3]>, pub uv: Vec<[f32; 2]>, pub tint: Vec<[u8; 4]>, pub idx: Vec<u32>, pub material: Option<usize> }
+pub struct Prim { pub at: Vec<[f32; 3]>, pub n: Vec<[f32; 3]>, pub uv: Vec<[f32; 2]>, pub uv2: Vec<[f32; 2]>, pub tint: Vec<[u8; 4]>, pub idx: Vec<u32>, pub material: Option<usize> }
 #[derive(Clone, Debug)]
 pub struct Node {
     /// how a vehicle file names it: its own name, or `#12` for the node of that number in the glTF, or `#12:3` for its fourth copy

@@ -1,7 +1,7 @@
 //! Vehicles from somebody's own files (crates/model). They come to the card a little in every picture, and are drawn once
 //! all of one is there; how fine, by how large each is in the picture.
 use crate::{data::{bytes, Thing}, kit::{entry, picture, How, Kit}, scene::{in_view, Room}, shade::Shade, Gpu};
-use piedmont_model::{glb::Cover, made::{Point, LEVELS}, skin::Look, Joint, Model};
+use piedmont_model::{glb::Cover, made::{Point, LEVELS}, skin::{Laid, Look}, Joint, Model};
 use std::{collections::BTreeMap, sync::Arc};
 use wgpu::{util::DeviceExt, vertex_attr_array as attrs, ShaderStages, VertexBufferLayout as Buffer, VertexStepMode::{Instance, Vertex}};
 
@@ -11,7 +11,7 @@ struct Row { m: [[f32; 4]; 3], tint: [[u8; 4]; 4] }
 /// `Look` of shaders/body.wgsl
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Numbers { colour: [f32; 4], how: [f32; 4], glow: [f32; 4], has: [u32; 4] }
+struct Numbers { colour: [f32; 4], how: [f32; 4], glow: [f32; 4], lies: [[f32; 4]; 10] }
 /// bytes that go to the card in one picture
 const A_PICTURE: usize = 3 << 20;
 /// dots high in the picture, above which it is drawn as fine as this
@@ -28,8 +28,8 @@ pub const GIVEN: u32 = 1 << 31;
 impl Bodies {
     pub fn new(g: &Gpu, kit: &Kit, shade: &Shade) -> Bodies {
         let d = &g.device;
-        let own = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("body"), entries: &[entry(0, ShaderStages::FRAGMENT, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }), entry(1, ShaderStages::FRAGMENT, picture()), entry(2, ShaderStages::FRAGMENT, picture()), entry(3, ShaderStages::FRAGMENT, picture()), entry(4, ShaderStages::FRAGMENT, picture())] });
-        let corner = attrs![0 => Float32x3, 1 => Snorm8x4, 2 => Float32x2, 3 => Unorm8x4];
+        let own = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("body"), entries: &[entry(0, ShaderStages::FRAGMENT, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }), entry(1, ShaderStages::FRAGMENT, picture()), entry(2, ShaderStages::FRAGMENT, picture()), entry(3, ShaderStages::FRAGMENT, picture()), entry(4, ShaderStages::FRAGMENT, picture()), entry(5, ShaderStages::FRAGMENT, picture())] });
+        let corner = attrs![0 => Float32x3, 1 => Snorm8x4, 2 => Float32x4, 3 => Unorm8x4];
         let row = attrs![4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Uint32x4];
         let point = Buffer { array_stride: size_of::<Point>() as u64, step_mode: Vertex, attributes: &corner };
         let rows = Buffer { array_stride: 64, step_mode: Instance, attributes: &row };
@@ -67,9 +67,13 @@ impl Bodies {
     pub fn there(&self, id: u32) -> bool { self.all.get(&id).is_some_and(|h| h.from.is_none()) }
     pub fn weight(&self) -> u64 { self.all.values().map(|h| h.weight).sum::<u64>() + self.rows.size() }
     fn group(&self, g: &Gpu, l: &Look, pictures: &[wgpu::Texture]) -> wgpu::BindGroup {
-        let n = Numbers { colour: l.colour, how: [l.metal, l.rough, l.bumps, l.coat], glow: [l.glow[0], l.glow[1], l.glow[2], if let Cover::Holes(h) = l.cover { f32::from(h) / 255.0 } else { 0.0 }], has: [u32::from(l.shaded), 0, 0, 0] };
+        let all = [l.base, l.how, l.normal, l.glows, l.shade];
+        let mut lies = [[0.0; 4]; 10];
+        for (o, l) in lies.chunks_exact_mut(2).zip(all) { if let Some(Laid { lies: l, .. }) = l { let (s, c) = l.turn.sin_cos(); (o[0], o[1]) = ([c * l.scale[0], s * l.scale[1], -s * l.scale[0], c * l.scale[1]], [l.by[0], l.by[1], if l.set == 1 { 1.0 } else { 0.0 }, 0.0]) } }
+        lies[9][3] = if l.shade.is_some() { l.shades } else { 0.0 };
+        let n = Numbers { colour: l.colour, how: [l.metal, l.rough, l.bumps, l.coat], glow: [l.glow[0], l.glow[1], l.glow[2], if let Cover::Holes(h) = l.cover { f32::from(h) / 255.0 } else { 0.0 }], lies };
         let b = g.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("body"), contents: bytes(&[n]), usage: wgpu::BufferUsages::UNIFORM });
-        let views = [(l.base, 0), (l.how, 0), (l.normal, 1), (l.glows, 0)].map(|(p, or)| p.map_or_else(|| self.none[or].clone(), |p| pictures[p].create_view(&Default::default())));
+        let views = [(0, 0), (1, 0), (2, 1), (3, 0), (4, 0)].map(|(i, or): (usize, usize)| all[i].map_or_else(|| self.none[or].clone(), |p| pictures[p.picture].create_view(&Default::default())));
         let mut entries = vec![wgpu::BindGroupEntry { binding: 0, resource: b.as_entire_binding() }];
         entries.extend((1..).zip(&views).map(|(binding, v)| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) }));
         g.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("body"), layout: &self.own, entries: &entries })
@@ -111,7 +115,7 @@ impl Bodies {
         let mut fine: Vec<(u32, usize, bool, &Thing)> = things.iter().filter_map(|t| {
             let h = self.all.get(&((t.shape & !GIVEN) >> 8)).filter(|h| h.from.is_none() && ((t.shape & 255) as usize) < h.joints.len())?;
             // (a wheel is as far off as it is, and as large as the whole: all of one is drawn alike, or nearly)
-            let c = if h.joints[(t.shape & 255) as usize] == Joint::Body { h.middle } else { [0.0; 3] };
+            let c = if matches!(h.joints[(t.shape & 255) as usize], Joint::Body | Joint::Driver) { h.middle } else { [0.0; 3] };
             let at = [0, 1, 2].map(|i| t.m[i][3] + (0..3).map(|k| t.m[i][k] * c[k]).sum::<f32>());
             let far = [0, 1, 2].map(|i| f64::from(at[i]) - eye[i]).iter().map(|v| v * v).sum::<f64>().sqrt() as f32;
             let high = h.round * dots / far.max(0.5);

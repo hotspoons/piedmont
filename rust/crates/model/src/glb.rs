@@ -17,8 +17,8 @@ pub struct Lies { pub image: usize, pub set: u8, pub by: [f32; 2], pub scale: [f
 pub enum Cover { Whole, /** in holes, below so much of 255 */ Holes(u8), /** seen through */ Clear }
 /// A material as glTF has it, in linear light. `clear`: how much light comes through it (KHR_materials_transmission)
 #[derive(Clone, Debug)]
-pub struct Material { pub name: String, pub colour: [f32; 4], pub metal: f32, pub rough: f32, pub glow: [f32; 3], pub bumps: f32, pub coat: f32, pub clear: f32, pub cover: Cover, pub both_sides: bool, pub base: Option<Lies>, pub how: Option<Lies>, pub normal: Option<Lies>, pub shade: Option<Lies>, pub glows: Option<Lies> }
-impl Material { pub fn plain() -> Material { Material { name: String::new(), colour: [1.0; 4], metal: 0.0, rough: 0.6, glow: [0.0; 3], bumps: 1.0, coat: 0.0, clear: 0.0, cover: Cover::Whole, both_sides: false, base: None, how: None, normal: None, shade: None, glows: None } } }
+pub struct Material { pub name: String, pub colour: [f32; 4], pub metal: f32, pub rough: f32, pub glow: [f32; 3], pub bumps: f32, pub coat: f32, pub clear: f32, pub cover: Cover, /** how much of the picture of what the sky reaches counts */ pub shades: f32, pub both_sides: bool, pub base: Option<Lies>, pub how: Option<Lies>, pub normal: Option<Lies>, pub shade: Option<Lies>, pub glows: Option<Lies> }
+impl Material { pub fn plain() -> Material { Material { name: String::new(), colour: [1.0; 4], metal: 0.0, rough: 0.6, glow: [0.0; 3], bumps: 1.0, coat: 0.0, clear: 0.0, cover: Cover::Whole, shades: 1.0, both_sides: false, base: None, how: None, normal: None, shade: None, glows: None } } }
 /// `images`: a picture's bytes as they are in the file, not unpacked; `notes`: what was left out, in words
 #[derive(Clone, Debug, Default)]
 pub struct File { pub tree: Tree, pub materials: Vec<Material>, pub images: Vec<Vec<u8>>, pub triangles: usize, pub notes: Vec<String> }
@@ -165,12 +165,12 @@ fn material(g: &Value, m: &Value, images: usize, notes: &mut Vec<String>) -> Res
         name: m["name"].as_str().unwrap_or("").chars().take(200).collect(), colour: numbers(&p["baseColorFactor"], [1.0; 4])?.map(|v| v.clamp(0.0, 1.0) as f32), metal: f(&p["metallicFactor"], 1.0).clamp(0.0, 1.0), rough: f(&p["roughnessFactor"], 1.0).clamp(0.0, 1.0),
         glow: numbers(&m["emissiveFactor"], [0.0; 3])?.map(|v| v.clamp(0.0, 1.0) as f32 * shines), bumps: f(&m["normalTexture"]["scale"], 1.0).clamp(-8.0, 8.0), coat: f(&e["KHR_materials_clearcoat"]["clearcoatFactor"], 0.0).clamp(0.0, 1.0), clear,
         cover: match m["alphaMode"].as_str() { Some("BLEND") => Cover::Clear, Some("MASK") => Cover::Holes((f(&m["alphaCutoff"], 0.5).clamp(0.0, 1.0) * 255.0) as u8), _ => Cover::Whole },
-        both_sides: m["doubleSided"] == true, base: lies(&p["baseColorTexture"])?, how: lies(&p["metallicRoughnessTexture"])?, normal: lies(&m["normalTexture"])?, shade: lies(&m["occlusionTexture"])?, glows: lies(&m["emissiveTexture"])?,
+        shades: f(&m["occlusionTexture"]["strength"], 1.0).clamp(0.0, 1.0), both_sides: m["doubleSided"] == true, base: lies(&p["baseColorTexture"])?, how: lies(&p["metallicRoughnessTexture"])?, normal: lies(&m["normalTexture"])?, shade: lies(&m["occlusionTexture"])?, glows: lies(&m["emissiveTexture"])?,
     };
     // (an older way to say it: its colour, and how smooth it is)
     if p.is_null() && old.is_object() { (o.colour, o.metal, o.rough, o.base) = (numbers(&old["diffuseFactor"], [1.0; 4])?.map(|v| v.clamp(0.0, 1.0) as f32), 0.0, 1.0 - f(&old["glossinessFactor"], 1.0).clamp(0.0, 1.0), lies(&old["diffuseTexture"])?) }
     // what lets light through and does not say how much it covers
-    if clear > 0.3 && o.cover == Cover::Whole { o.cover = Cover::Clear; o.colour[3] *= 1.0 - 0.85 * clear }
+    if clear > 0.3 && o.cover == Cover::Whole { o.cover = Cover::Clear; o.colour[3] *= 1.0 - 0.85 * clear; for c in &mut o.colour[..3] { *c *= 1.0 - 0.9 * clear } }
     Ok(o)
 }
 
@@ -232,25 +232,19 @@ pub async fn read(bytes: &[u8], most: &Limits, pace: &Pace) -> Result<File, Stri
             if pos.iter().flatten().any(|v| !v.is_finite() || v.abs() > 1e9) { return bad("some of its corners are nowhere") }
             pace.did(pos.len() / 8).await;
             let material = place(&p["material"], out.materials.len(), "material")?;
-            let look = material.map(|m| &out.materials[m]);
-            // (one set of places on pictures: that of its colours, or of whatever it has)
-            let lies = look.and_then(|m| m.base.or(m.normal).or(m.how).or(m.glows));
-            let set = lies.map_or(0, |l| l.set);
             let n = match at("NORMAL")? { Some(i) => trios::<3>(&r.read(i, &["VEC3"], pace).await?.0), None => vec![] };
-            let uv = match at(&format!("TEXCOORD_{set}"))? { Some(i) => trios::<2>(&r.read(i, &["VEC2"], pace).await?.0), None => vec![] };
+            // (a picture may lie by the first set of places or by the second: one is often its shade, of all of it at once)
+            let mut uvs = [vec![], vec![]];
+            for (set, uv) in uvs.iter_mut().enumerate() { if let Some(i) = at(&format!("TEXCOORD_{set}"))? { *uv = trios::<2>(&r.read(i, &["VEC2"], pace).await?.0) } }
             let tint = match at("COLOR_0")? { Some(i) => { let (v, n) = r.read(i, &["VEC3", "VEC4"], pace).await?; v.chunks_exact(n).map(|c| [0, 1, 2, 3].map(|i| (c.get(i).copied().unwrap_or(1.0).clamp(0.0, 1.0).powf(if i < 3 { 1.0 / 2.2 } else { 1.0 }) * 255.0).round() as u8)).collect() } None => vec![] };
             let same = |l: usize| l == pos.len();
             let mut idx = match place(&p["indices"], accessors.len(), "list")? { Some(i) => r.whole(i, pos.len(), pace).await?, None => (0..pos.len() as u32).collect() };
             if mode > 4 { idx = (2..idx.len()).flat_map(|i| if mode == 6 { [idx[0], idx[i - 1], idx[i]] } else if i % 2 == 0 { [idx[i - 2], idx[i - 1], idx[i]] } else { [idx[i - 1], idx[i - 2], idx[i]] }).collect() }
             idx.truncate(idx.len() / 3 * 3);
             if idx.is_empty() { continue }
-            let mut uv = if same(uv.len()) && uv.iter().flatten().all(|v| v.is_finite() && v.abs() < 1e5) { uv } else { vec![] };
-            if let Some(l) = lies.filter(|l| (l.by, l.scale, l.turn) != ([0.0; 2], [1.0; 2], 0.0)) {
-                let (s, c) = l.turn.sin_cos();
-                for u in &mut uv { let q = [u[0] * l.scale[0], u[1] * l.scale[1]]; *u = [c * q[0] + s * q[1] + l.by[0], c * q[1] - s * q[0] + l.by[1]] }
-            }
+            let [uv, uv2] = uvs.map(|uv| if same(uv.len()) && uv.iter().flatten().all(|v| v.is_finite() && v.abs() < 1e5) { uv } else { vec![] });
             let bones = match (at("JOINTS_0")?, at("WEIGHTS_0")?) { (Some(j), Some(w)) => Some([j, w]), _ => None };
-            let q = Prim { n: if same(n.len()) && n.iter().flatten().all(|v| v.is_finite()) { n } else { vec![] }, tint: if same(tint.len()) { tint } else { vec![] }, uv, at: pos, idx, material };
+            let q = Prim { n: if same(n.len()) && n.iter().flatten().all(|v| v.is_finite()) { n } else { vec![] }, tint: if same(tint.len()) { tint } else { vec![] }, uv, uv2, at: pos, idx, material };
             own.push((out.tree.prims.len(), bones));
             out.tree.prims.push(q);
         }
@@ -327,6 +321,7 @@ pub async fn read(bytes: &[u8], most: &Limits, pace: &Pace) -> Result<File, Stri
                         new.at.push(crate::shape::through(&m, q).map(|v| v as f32));
                         if let Some(n) = own.n.get(v) { new.n.push(std::array::from_fn(|c| (flip * (0..3).map(|a| o[a][c] * f64::from(n[a])).sum::<f64>()) as f32)) }
                         if let Some(u) = own.uv.get(v) { new.uv.push(*u) }
+                        if let Some(u) = own.uv2.get(v) { new.uv2.push(*u) }
                         if let Some(t) = own.tint.get(v) { new.tint.push(*t) }
                     }
                     new.idx.push(k);

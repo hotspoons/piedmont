@@ -2860,6 +2860,7 @@ dependencies = [
  "objc2-foundation 0.2.2",
  "piedmont-engine",
  "piedmont-host",
+ "piedmont-model",
  "piedmont-os",
  "piedmont-rays",
  "piedmont-render",
@@ -2983,6 +2984,7 @@ name = "piedmont-render"
 version = "0.0.0"
 dependencies = [
  "naga",
+ "piedmont-model",
  "piedmont-tune",
  "wgpu",
 ]
@@ -3039,6 +3041,7 @@ dependencies = [
  "libc",
  "piedmont-core",
  "piedmont-engine",
+ "piedmont-model",
  "piedmont-os",
  "piedmont-render",
  "piedmont-tune",
