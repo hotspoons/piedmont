@@ -22,6 +22,7 @@ mod pylon;
 pub mod hud;
 mod letters;
 mod menu;
+mod night;
 pub mod light;
 pub mod map;
 mod street;
@@ -60,7 +61,8 @@ pub fn draw(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &World, words: Option<&Wor
     sun.look = w.numbers();
     s.houses = !w.hides("buildings");
     sun.weather = light::Weather { grey, tint: k.look.tint, fog: k.look.fog };
-    let sky = sun.sky(w.date, w.site.as_ref().map_or([-76.7, 39.0], |s| s.place), d.map(|v| v / l), floor, dt);
+    let mut sky = sun.sky(w.date, w.site.as_ref().map_or([-76.7, 39.0], |s| s.place), d.map(|v| v / l), floor, dt);
+    sky.night = night::over(w, up, grey, sky.light.sun_dir[3]);
     let mut weather = sun.over.falling(k, at, up, dt.unwrap_or(0.0));
     let holes = tunnels::holes(w);
     if holes.is_some() || w.site.as_ref().is_some_and(|s| s.doors.room(c.eye).is_some()) { weather.count = 0 }

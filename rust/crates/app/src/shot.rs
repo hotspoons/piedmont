@@ -48,7 +48,8 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
     let from = Instant::now();
     let mut s = scene(&gpu, COLOR, &traced, &o.rays);
     let made = from.elapsed().as_secs_f64();
-    dress(o).sync(&gpu, &mut s, g.world.site.as_mut(), true);
+    let mut dress = dress(o);
+    dress.sync(&gpu, &mut s, g.world.site.as_mut(), true);
     println!("made for the card in {:.2} s: {made:.2} s what everything is made of, and then all that can be seen from here", from.elapsed().as_secs_f64());
     let size = o.size.map(|v| v.min(gpu.most()));
     let canvas = gpu.canvas(size);
@@ -62,6 +63,8 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
         let t = Instant::now();
         piedmont_view::draw(&gpu, &mut s, &mut sun, &g.world, (o.look.is_none() && !map.open).then_some(&Words { news: &news.lines(), panel: &[], menu: None, aside, gear: None }), None, &view, size);
         finish(&gpu)?;
+        // (only a picture tells that it takes the Milky Way)
+        if i == 0 && s.wants_band() { dress.sync(&gpu, &mut s, g.world.site.as_mut(), true) }
         for ms in s.took().into_iter().flatten() { card.add(ms / 1000.0) }
         // (the first one makes things)
         if i > 0 { times.add(t.elapsed().as_secs_f64()) }

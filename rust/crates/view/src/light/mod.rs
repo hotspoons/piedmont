@@ -138,7 +138,7 @@ impl Sun {
             tone: [(k[Knob::LocalLight] * day) as f32, k[Knob::LocalDetail] as f32, 0.0, 0.0], tint: v4(hex(s.ground), 0.0),
             blade: v4(grade(hex(foot)), dry), tip: v4(grade(hex(tip)), dead), sward: v4(mean, 1.35 + 0.24 / lamp[1].max(0.16)), rule: [0.0756, (tall * 1.05 * 1.3 * 1.5) as f32, 1.0, 0.7],
         };
-        Sky { light, table: self.table.1.clone(), stamp: self.stamp }
+        Sky { light, table: self.table.1.clone(), stamp: self.stamp, night: None }
     }
 }
 

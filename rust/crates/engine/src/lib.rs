@@ -35,6 +35,7 @@ pub mod registry;
 pub mod rides;
 pub mod roads;
 pub mod net;
+pub mod night;
 pub mod route;
 pub mod site;
 pub mod solid;

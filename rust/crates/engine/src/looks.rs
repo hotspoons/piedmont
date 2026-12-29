@@ -7,11 +7,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// a number of the light, by its place in `KNOBS`
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Knob { Exposure, Contrast, Saturation, SkyBlue, WhiteBalance, LocalLight, LocalDetail, FogHeight, SunGlow, LowSun, NightAmbient, MoonLight, SkyLight, Ambient, Fall, FallOpacity }
+pub enum Knob { Exposure, Contrast, Saturation, SkyBlue, WhiteBalance, LocalLight, LocalDetail, FogHeight, SunGlow, LowSun, NightAmbient, MoonLight, SkyLight, Ambient, Fall, FallOpacity, Stars, MilkyWay }
 /// its name, what it is where nobody said anything, and from where to where it goes
-const KNOBS: [(&str, f64, f64, f64); 16] = [
+const KNOBS: [(&str, f64, f64, f64); 18] = [
     ("EXPOSURE", 1.35, 0.2, 4.0), ("CONTRAST", 1.4, 0.8, 1.8), ("SATURATION", 1.2, 0.0, 2.0), ("SKY_BLUE", 0.1, 0.0, 1.0), ("WHITE_BALANCE", 0.7, 0.0, 1.0), ("LOCAL_LIGHT", 0.2, 0.0, 0.8), ("LOCAL_DETAIL", 0.4, 0.0, 1.0), ("FOG_HEIGHT_M", 900.0, 50.0, 5000.0), ("AERIAL_SUN_GLOW", 0.25, 0.0, 1.0), ("LOW_SUN_GRADE", 1.0, 0.0, 1.0),
-    ("NIGHT_AMBIENT", 0.12, 0.0, 1.0), ("MOON_LIGHT", 0.06, 0.0, 0.3), ("SKY_LIGHT", 1.7, 0.0, 3.0), ("AMBIENT_GAIN", 1.0, 0.1, 5.0), ("WEATHER_RATE", 1.0, 0.0, 4.0), ("WEATHER_OPACITY", 1.0, 0.0, 2.0),
+    ("NIGHT_AMBIENT", 0.12, 0.0, 1.0), ("MOON_LIGHT", 0.06, 0.0, 0.3), ("SKY_LIGHT", 1.7, 0.0, 3.0), ("AMBIENT_GAIN", 1.0, 0.1, 5.0), ("WEATHER_RATE", 1.0, 0.0, 4.0), ("WEATHER_OPACITY", 1.0, 0.0, 2.0), ("SKY_STARS", 26.0, 0.0, 48.0), ("SKY_MILKYWAY", 0.07, 0.0, 0.5),
 ];
 /// and those that are the world's own and no number of the light; the first two are one thing or another, with nothing between
 const WORLDS: [(&str, f64, f64); 3] = [("WEATHER", 0.0, 9.0), ("SEASON", -1.0, 3.0), ("TIME_RATE", 0.0, 3600.0)];
@@ -132,7 +132,7 @@ pub fn sun_moment(when: &str, ms: f64, north: f64, east: f64) -> Option<f64> {
     Some(a + by * 60_000.0)
 }
 /// year, month from 1 and day of a day counted from 1970
-fn civil(day: i64) -> (i64, i64, i64) {
+pub(crate) fn civil(day: i64) -> (i64, i64, i64) {
     let z = day + 719_468;
     let e = z.rem_euclid(146_097);
     let y = (e - e / 1460 + e / 36_524 - e / 146_096) / 365;
