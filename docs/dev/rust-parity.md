@@ -12,7 +12,7 @@ The order of the work, who has what, and what must land in both versions: [rust-
 
 | | By |
 |---|---|
-| Rooms by night and on other maps; then makers, step 1 ([makers.md](makers.md)): houses and rooms through the table; then loading and memory of large maps | `look/rust` |
+| Makers, step 2 ([makers.md](makers.md)): vehicles, then trees, signs and poles (step 1, houses and rooms, is there for native Rust); then loading and memory of large maps | `look/rust` |
 | The map and routes; then things that break; then weapons | `look/rust-people` |
 | What stands about a place: walls by class of building, upkeep; then undergrowth, shrubs, crops, litter; then rocks, retaining walls, guard rails, masts, more road signs | `look/rust-places` |
 | Ray traced renderer, off unless chosen: reflections, lamps, insides (`ray-tracing.md`) | `look/rust-rays` |

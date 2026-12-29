@@ -9,6 +9,8 @@ pub const RED: [u8; 4] = [201, 7, 9, 255];
 pub const PALE: [u8; 4] = [225, 215, 190, 255];
 const HALF: f64 = 3.0;
 const HIGH: f64 = 3.2;
+/// how thick its walls are: a face inside must not lie in the one outside, or the two are seen in stripes
+const THICK: f64 = 0.15;
 /// half its door's width, and its height
 const DOOR: [f64; 2] = [0.6, 2.2];
 
@@ -27,8 +29,10 @@ impl Maker for Boxes {
         Box::pin(async move {
             let [x, z] = ask.facts.mid;
             let at = |x, z| ask.near.ground.at(x, z);
-            // (it stands on the higher ground of its middle and its door, and its walls go down into the rest)
-            let floor = at(x, z).ok_or("no ground there")?.max(at(x, z + HALF + 0.5).unwrap_or(f64::MIN)) + 0.05;
+            // (it stands on the highest ground under it, or grass comes through its floor; its walls go down into the rest)
+            let mut floor = at(x, z).ok_or("no ground there")?;
+            for i in 0..25 { floor = floor.max(at(x + HALF * (f64::from(i % 5) / 2.0 - 1.0), z + HALF * (f64::from(i / 5) / 2.0 - 1.0)).unwrap_or(floor)) }
+            floor += 0.05;
             let (foot, top) = (floor - 2.0, floor + HIGH);
             let [nw, ne, se, sw] = [[x - HALF, z - HALF], [x + HALF, z - HALF], [x + HALF, z + HALF], [x - HALF, z + HALF]];
             let [left, right] = [[x - DOOR[0], z + HALF], [x + DOOR[0], z + HALF]];
@@ -44,12 +48,18 @@ impl Maker for Boxes {
             let mut show = triangles(&[wall(sw, left, [foot, top], RED), wall(right, se, [foot, top], RED), wall(left, right, [foot, floor], RED), wall(left, right, [floor + DOOR[1], top], RED)]);
             show.extend(triangles(&rest));
             let up = [floor, top - 0.1];
-            let mut lid = flat(up[1], PALE);
-            lid.reverse();
-            for c in &mut lid { c.n[1] = -i16::MAX }
-            let faces = triangles(&[flat(floor, PALE), lid, wall(ne, se, up, PALE), wall(nw, ne, up, PALE), wall(sw, nw, up, PALE), wall(left, sw, up, PALE), wall(se, right, up, PALE), wall(right, left, [floor + DOOR[1], up[1]], PALE)]);
+            let down = |y: f64, a: [f64; 2], b: [f64; 2]| face([[a[0], y, a[1]], [b[0], y, a[1]], [b[0], y, b[1]], [a[0], y, b[1]]], PALE);
+            let [n, e, s, w] = [z - HALF + THICK, x + HALF - THICK, z + HALF - THICK, x - HALF + THICK];
+            let (l, r, sill) = (left[0], right[0], [floor, floor + DOOR[1]]);
+            let faces = triangles(&[
+                flat(floor, PALE), down(up[1], [w, n], [e, s]),
+                wall([w, n], [e, n], up, PALE), wall([e, n], [e, s], up, PALE), wall([w, s], [w, n], up, PALE),
+                wall([e, s], [r, s], up, PALE), wall([l, s], [w, s], up, PALE), wall([r, s], [l, s], [sill[1], up[1]], PALE),
+                // (and the way through the wall)
+                wall(left, [l, s], sill, PALE), wall([r, s], right, sill, PALE), down(sill[1], [l, s], [r, z + HALF]),
+            ]);
             let solid = |p: [f64; 3], half: [f64; 3]| Solid::Box { at: p.map(|v| v as f32), turn: 0.0, half: half.map(|v| v as f32) };
-            let (mid, tall, side) = (floor + HIGH / 2.0, HIGH / 2.0, (HALF - DOOR[0]) / 2.0);
+            let (mid, tall, side, thin) = (floor + HIGH / 2.0, HIGH / 2.0, (HALF - DOOR[0]) / 2.0, THICK / 2.0);
             out.inside = Some(Box::new(Inside {
                 plain: show.len(), show, faces, leaves: vec![vec![]],
                 // (a table)
@@ -57,8 +67,8 @@ impl Maker for Boxes {
                 doors: vec![Door { kind: Opens::Hinge, at: [x, floor, z + HALF], out: [0.0, 1.0], wide: 2.0 * DOOR[0], high: DOOR[1], garage: false, room: 0 }],
                 rooms: vec![Room { ring: vec![nw, ne, se, sw], holes: vec![], floor, ceiling: up[1], level: 0 }],
                 solids: vec![
-                    solid([x, mid, z - HALF], [HALF, tall, 0.05]), solid([x - HALF, mid, z], [0.05, tall, HALF]), solid([x + HALF, mid, z], [0.05, tall, HALF]),
-                    solid([x - DOOR[0] - side, mid, z + HALF], [side, tall, 0.05]), solid([x + DOOR[0] + side, mid, z + HALF], [side, tall, 0.05]),
+                    solid([x, mid, z - HALF + thin], [HALF, tall, thin]), solid([x - HALF + thin, mid, z], [thin, tall, HALF]), solid([x + HALF - thin, mid, z], [thin, tall, HALF]),
+                    solid([x - DOOR[0] - side, mid, z + HALF - thin], [side, tall, thin]), solid([x + DOOR[0] + side, mid, z + HALF - thin], [side, tall, thin]),
                     solid([x, floor + 0.4, z - 1.5], [0.6, 0.4, 0.4]),
                 ],
                 floors: vec![solid([x, floor - 0.1, z], [HALF, 0.1, HALF])],
