@@ -69,7 +69,7 @@ fn asphalt(v: Lay, d: Dot) -> vec3f {
   let streak = textureSampleGrad(wear_map, repeated, vec2f(lat / 3.1 + seed * 5.0, s / 46.0), vec2f(d.pl / 3.1, 0), vec2f(0, d.ps / 46.0));
   let drip = exp(-pow((x + sway) / 0.36, 2.0)) * in_lane;
   let oil = drip * smoothstep(0.2, 0.75, drag * 0.6 + streak.r * 0.4);
-  let grit = amount(GRIT);
+  let grit = amount(GRIT); let worse = neglect();
 
   // stone standing out of binder: a new mat is all binder, and age strips it off
   let binder = vec3f(mix(0.032, 0.07, age));
@@ -144,7 +144,7 @@ fn asphalt(v: Lay, d: Dot) -> vec3f {
       let ct = floor(so / far); let hc = hash2(vec2f(ct, own + 41.0 + f32(k) * 7.0));
       let n = textureSampleGrad(wear_map, repeated, vec2f(lat / 11.0, seed * 5.0 + ct * 0.137), vec2f(d.pl / 11.0, 0), vec2f(0));
       let dt = so - (ct + 0.25 + 0.5 * hc.x) * far - (n.r - 0.5) * 1.1 - (m2.r - 0.5) * 0.22 - (m2.a - 0.5) * 0.05;
-      let there = step(hc.y, how.z * (0.45 + 0.6 * age) * select(0.6, 1.0, k == 0));
+      let there = step(hc.y, how.z * (0.45 + 0.6 * age) * select(0.6, 1.0, k == 0) + 0.3 * worse);
       // (from one side, as far as it got)
       let got = select(1.0, smoothstep(0.0, 0.4, (fract(hc.y * 37.0) * 1.4 + 0.2) * width - select(across, width - across, hc.x > 0.5)), hc.x < 0.7);
       if (poured_ && k == 0) { tar = max(tar, there * got * line(dt, 0.009 + 0.017 * m2.a, d.ps) * smoothstep(0.12, 0.3, m2.r + 0.12)); }
@@ -187,7 +187,7 @@ fn asphalt(v: Lay, d: Dot) -> vec3f {
       c = mix(c, vec3f(0.07, 0.062, 0.054), line(r - size - 0.04, 0.02, pp) * 0.7 * fine);
     }
     // the net that spreads through an old mat, first where the wheels go and where the edge gives
-    let net = smoothstep(0.62, 0.86, m1.g + 0.2 * wheel + 0.18 * (1.0 - smoothstep(0.3, 1.4, edge)) * open + 0.25 * (how.z * age - 0.5));
+    let net = smoothstep(0.62, 0.86, m1.g + 0.2 * wheel + 0.18 * (1.0 - smoothstep(0.3, 1.4, edge)) * open + 0.25 * (how.z * age - 0.5) + 0.2 * worse);
     hole = max(hole, line((m2.b - 0.006) * 0.55, 0.0028, px * 0.8) * net);
     // (dirt washes into a crack, and its lips crumble: it is wider and paler round than it is deep)
     c = mix(c, c * vec3f(0.72, 0.68, 0.62), clamp(net * fine * 0.35 * (1.0 - smoothstep(0.0, 0.06, m2.b)), 0.0, 1.0));
@@ -203,6 +203,11 @@ fn asphalt(v: Lay, d: Dot) -> vec3f {
     c = mix(c, vec3f(0.021, 0.021, 0.022) * (1.0 + 0.8 * m2.a), tar * 0.86);
     rough = mix(rough, 0.6, tar); relief *= 1.0 - 0.75 * tar;
     c = mix(c, vec3f(0.017, 0.015, 0.013), hole * 0.9);
+    // and once nobody pours them any more things grow in them, but not where wheels go
+    if (worse > 0.0) {
+      let sown = line((m2.b - 0.01) * 0.55, 0.004 + 0.03 * worse * m2.a, px * 0.8) * net * smoothstep(0.62 - 0.3 * worse, 0.8 - 0.25 * worse, m2.g * 0.7 + m2.a * 0.3) * (1.0 - 0.9 * wheel) * worse;
+      c = mix(c, mix(vec3f(0.034, 0.058, 0.015), vec3f(0.1, 0.112, 0.04), m2.a) * (0.6 + 0.8 * st.r), sown * 0.85); rough = mix(rough, 1.0, sown);
+    }
     low = max(low, hole);
   }
   tilt = (st.ba - 0.5) * relief * d.near;
@@ -224,7 +229,7 @@ fn asphalt(v: Lay, d: Dot) -> vec3f {
   if (each > 1.5) { white += dash * line(at - clamp(floor(at / LANE + 0.5), 1.0, each - 1.0) * LANE, 0.075, pl); }
   let ink = min(1.0, white + yellow) * open;
   if (ink > 0.0) {
-    c = laid_on(c, d, select(vec3f(0.56, 0.56, 0.535), vec3f(0.56, 0.33, 0.045), yellow > white), ink, max(wheel, oil * 0.5), max(hole, tar * 0.8));
+    c = laid_on(c, d, select(vec3f(0.56, 0.56, 0.535), vec3f(0.56, 0.33, 0.045), yellow > white), ink, max(wheel, oil * 0.5), max(hole, tar * 0.8), worse);
   }
   if (!kerbed && open > 0.0) {
     // the last of it has broken away in bites, and what lies beside it has come in over it
@@ -240,8 +245,9 @@ fn asphalt(v: Lay, d: Dot) -> vec3f {
   return c;
 }
 /// Paint on a mat: thick in its middle, thin over the stones' tops, gone where tyres cross it, broken where the road broke after it, and dirty.
-fn laid_on(c: vec3f, d: Dot, tone: vec3f, ink: f32, worn_: f32, broken: f32) -> vec3f {
-  let gone = 0.14 + 0.52 * smoothstep(0.35, 0.95, d.m1.g * 0.55 + d.m2.r * 0.3 + 0.22 * worn_);
+/// `lost`: how much more of it is gone for want of care; nothing where whoever asks has worn it by that already
+fn laid_on(c: vec3f, d: Dot, tone: vec3f, ink: f32, worn_: f32, broken: f32, lost: f32) -> vec3f {
+  let gone = 0.14 + 0.3 * lost + 0.52 * smoothstep(0.35, 0.95, d.m1.g * 0.55 + d.m2.r * 0.3 + 0.22 * worn_);
   let bare = smoothstep(1.02 - gone, 1.12 - gone, d.st.g * 0.5 + d.m2.a * 0.32 + d.m2.g * 0.28);
   let much = ink * (1.0 - bare * 0.92) * (1.0 - 0.85 * broken);
   let grime = mix(vec3f(1), vec3f(0.66, 0.63, 0.57), clamp(0.25 + 0.7 * (d.m2.g - 0.3) + 0.35 * worn_, 0.0, 1.0));
@@ -302,7 +308,7 @@ fn poured(v: Lay, d: Dot, what: u32) -> vec3f {
   c = mix(c, vec3f(0.05, 0.046, 0.039), 0.85 * gap); low = gap;
   // what years of not being swept leave: the damp's black bloom, sand in the pan, and what roots in the joints
   let stains = amount(STAINS); let grit = amount(GRIT); let joints = amount(JOINTS);
-  c = mix(c, c * vec3f(0.4, 0.39, 0.335), smoothstep(0.56 - 0.3 * stains, 0.88 - 0.26 * stains, m1.g * 0.55 + m2.r * 0.38 + 0.07 * fine.g) * (0.3 + 0.6 * stains) * select(1.0, 0.55, kerb));
+  c = mix(c, c * vec3f(0.4, 0.39, 0.335), smoothstep(0.56 - 0.3 * stains, 0.88 - 0.26 * stains, m1.g * 0.55 + m2.r * 0.38 + 0.07 * fine.g) * (0.3 + 0.6 * stains) * select(1.0, 0.55 + 0.45 * neglect(), kerb));
   c *= mix(vec3f(1), vec3f(0.76, 0.735, 0.67), stains) * (1.0 + 0.22 * stains * (m2.a - 0.5));
   if (kerb) { c = kerbstone(c, v, d, fine, e, grit); }
   let lies = smoothstep(0.76 - 0.34 * grit, 0.96 - 0.28 * grit, m2.g * 0.6 + m1.r * 0.4) * select(1.0, 0.0, kerb);
@@ -331,9 +337,9 @@ fn poured(v: Lay, d: Dot, what: u32) -> vec3f {
 /// What a street does to its kerb. `uv.x` goes over it: 0 to 0.4 the pan, then up the face, over the nose at 0.4 and its height, the top, and down behind.
 fn kerbstone(c0: vec3f, v: Lay, d: Dot, fine: vec4f, e: vec2f, grit: f32) -> vec3f {
   var c = c0; let u = v.road.x; let s = v.road.y; let h = max(v.lane.x, 0.02); let m2 = d.m2; let pl = d.pl;
-  let up = u - 0.4; let nose = up - h; let face = step(0.0, up) * step(nose, 0.0);
+  let up = u - 0.4; let nose = up - h; let face = step(0.0, up) * step(nose, 0.0); let worse = neglect();
   // broken bits along the nose, where a plough or a rim caught it: pale and rough while they are new
-  let bite = smoothstep(0.62, 0.72, m2.r * 0.5 + fine.g * 0.35 + 0.15 * m2.a) * within(abs(nose) - 0.012 - 0.03 * fine.r, max(pl, 0.004));
+  let bite = smoothstep(0.62 - 0.14 * worse, 0.72 - 0.12 * worse, m2.r * 0.5 + fine.g * 0.35 + 0.15 * m2.a) * within(abs(nose) - 0.012 - (0.03 + 0.03 * worse) * fine.r, max(pl, 0.004));
   c = mix(c, mix(vec3f(0.24, 0.225, 0.2), vec3f(0.36, 0.34, 0.31), d.st.r) * (0.55 + 0.6 * d.st.g), bite * step(0.05, h));
   c *= 1.0 - 0.45 * bite * step(nose, -0.01);
   tilt += (d.st.ba - 0.5) * bite * d.near;
@@ -361,6 +367,13 @@ fn kerbstone(c0: vec3f, v: Lay, d: Dot, fine: vec4f, e: vec2f, grit: f32) -> vec
   // where asphalt meets the pan the two have parted, and the black has crept over the grey
   let part = u - 0.012 - 0.03 * m2.a;
   c = mix(c, vec3f(0.045, 0.043, 0.04), 0.85 * within(part, max(pl, 0.004)));
+  // what nobody pulls out: grass along both seams of the pan, in lengths, thickest against the stone
+  if (worse > 0.0 && d.px < 0.25) {
+    let lengths = smoothstep(0.66 - 0.36 * worse, 0.8 - 0.3 * worse, much + 0.25 * (fine.g - 0.5));
+    let tall = (0.02 + 0.13 * worse) * (0.15 + fine.a * fine.g * 1.9);
+    let grown = max(within(abs(u - 0.4) - tall, max(pl, 0.006)), within(abs(part) - 0.45 * tall, max(pl, 0.006)) * 0.8) * lengths;
+    c = mix(c, mix(vec3f(0.036, 0.062, 0.016), vec3f(0.12, 0.132, 0.048), fine.a) * (0.55 + 0.9 * d.st.r), grown * 0.9); low *= 1.0 - grown;
+  }
   return c;
 }
 /// sealed asphalt, a small job: finer than a street's, blacker the year it was sealed, grey later
@@ -422,17 +435,17 @@ fn road_look(v: Lay, d: Dot) -> Surface {
       // the bars of a crossing: `road.y` goes across the street, so some lie where wheels go and wear, and the others keep their paint; one was done over since. (0: a line, which has no such place.)
       let bar = floor(v.road.y / 1.2 + 0.5); let track = exp(-pow((abs(fract(v.road.y / LANE) - 0.5) * LANE - 0.86) / 0.34, 2.0));
       let worn_ = select(1.1 + 0.7 * noise(v.at.xz * 0.7), -0.3 + 1.7 * track + 0.9 * hash(vec2f(bar, 3.0)) + 0.7 * noise(v.at.xz * 0.7), v.road.y > 0.0) - select(0.0, 1.4, v.road.y > 0.0 && hash(vec2f(bar, 17.0)) > 0.86);
-      c = laid_on(vec3f(0.085) * (0.5 + 0.9 * d.st.r), d, vec3f(0.42, 0.415, 0.39), 1.0, worn_, line((d.m2.b - 0.006) * 0.55, 0.004, d.px) * 0.9);
+      c = laid_on(vec3f(0.085) * (0.5 + 0.9 * d.st.r), d, vec3f(0.42, 0.415, 0.39), 1.0, worn_, line((d.m2.b - 0.006) * 0.55, 0.004, d.px) * 0.9, 0.0);
     }
     case 5u: { c = laid(v, d); }
-    case 6u: { let own = vec3f(v.kind.yzw) / 255.0; c = laid_on(vec3f(0.085) * (0.5 + 0.9 * d.st.r), d, own * own, 1.0, 0.3, line((d.m2.b - 0.006) * 0.55, 0.004, d.px) * 0.9); }
+    case 6u: { let own = vec3f(v.kind.yzw) / 255.0; c = laid_on(vec3f(0.085) * (0.5 + 0.9 * d.st.r), d, own * own, 1.0, 0.3, line((d.m2.b - 0.006) * 0.55, 0.004, d.px) * 0.9, neglect()); }
     case 7u: { let top = v.lane.x < 0.01 && v.n.y > 0.5; c = select(vec3f(0.11, 0.062, 0.038) * (0.7 + 0.6 * d.m2.g), vec3f(0.42, 0.42, 0.43), top); rough = select(0.85, 0.3, top); metal = select(0.1, 0.9, top); }
     case 8u: {
       var under = v; under.lane.x = 0.0; c = asphalt(under, d);
       // (four inches wide when it was new; it goes in patches, sooner on one lot than on another)
       let years = 0.45 * hash(vec2f(floor(v.lane.y * 997.0), 53.0)) + 0.4 * kept;
       let patchy = smoothstep(0.62, 0.36, noise(v.road.xy * 0.8 + 11.0) * 0.5 + noise(v.road.xy * 3.7) * 0.3 + d.st.g * 0.2 + 0.17 - 0.4 * years);
-      c = laid_on(c, d, vec3f(0.47, 0.465, 0.44), line(v.lane.x, 0.046, d.pa) * (1.0 - 0.85 * patchy), 0.5 + 0.5 * years, low);
+      c = laid_on(c, d, vec3f(0.47, 0.465, 0.44), line(v.lane.x, 0.046, d.pa) * (1.0 - 0.85 * patchy), 0.5 + 0.5 * years, low, 0.0);
     }
     case 1u: { if (v.lane.y < 0.45) { c = sealed(v, d); } else { c = poured(v, d, 1u); } }
     default: { c = poured(v, d, v.kind.x); }

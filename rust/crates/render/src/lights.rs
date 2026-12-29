@@ -8,7 +8,7 @@ const WIDE: f32 = 8.0;
 const EACH: usize = 16;
 /// lamps that light something, at most: a number of 16 bits, and 0 is none
 const MOST: usize = 1024;
-const HEAD: usize = 16;
+const HEAD: usize = 32;
 const CELLS: usize = SIDE * SIDE * EACH * 2;
 /// bytes on the card
 pub const WEIGHT: u64 = (HEAD + CELLS + MOST * 48) as u64;
@@ -44,7 +44,7 @@ impl Lights {
         self.cells.clear(); self.cells.resize(SIDE * SIDE * EACH, 0);
         self.held.clear(); self.held.resize(SIDE * SIDE, 0);
         self.rows.clear();
-        let mut bulbs = vec![];
+        let (mut bulbs, mut mine) = (vec![], 0);
         let mut standing: Vec<(f32, &Lamp)> = standing.filter(|_| dark).flatten().map(|l| ((0..3).map(|i| (l.at[i] - e[i]).powi(2)).sum::<f32>().sqrt(), l)).collect();
         standing.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
         for (i, (far, l)) in moving.iter().map(|l| ((0..3).map(|i| (l.at[i] - e[i]).powi(2)).sum::<f32>().sqrt(), l)).chain(standing.iter().copied()).enumerate() {
@@ -57,9 +57,11 @@ impl Lights {
             if self.spread(l, from, id) {
                 let k = night * near / std::f32::consts::PI;
                 self.rows.push(Row { at: [l.at[0], l.at[1], l.at[2], l.range], dir: [l.dir[0], l.dir[1], l.dir[2], l.inner], colour: [l.colour[0] * k, l.colour[1] * k, l.colour[2] * k, l.outer] });
+                // (they come first, so that their rows do)
+                if i < own.0 { mine += 1 }
             }
         }
-        g.queue.write_buffer(to, 0, bytes(&[from[0], from[1], 1.0 / WIDE, self.rows.len() as f32]));
+        g.queue.write_buffer(to, 0, bytes(&[from[0], from[1], 1.0 / WIDE, self.rows.len() as f32, mine as f32, own.1, 0.0, 0.0]));
         g.queue.write_buffer(to, HEAD as u64, bytes(&self.cells));
         if !self.rows.is_empty() { g.queue.write_buffer(to, (HEAD + CELLS) as u64, bytes(&self.rows)) }
         self.count = bulbs.len() as u32;

@@ -86,7 +86,7 @@ pub struct Bud { pub leaves: usize, pub barks: usize, pub kinds: usize, pub leaf
 /// what every ground and street is made of: shaders/stuff.wgsl
 #[derive(Default)]
 pub struct Stuff { /** the brightest first */ pub stars: Vec<Star>, pub stone: Vec<Level>, pub wear: Vec<Level>, pub litter: Vec<Level>, pub sward: Vec<Level>, /** the letters of shop signs, a byte a dot */ pub letters: Vec<Level>, /** all that can stand about and move */ pub shapes: Arc<Shapes> }
-/// A corner of something that moves. The fourth of `n`: 0, or which of its thing's own colours it has, 1 to 4; `tint`: the root of the light it sends back; `finish`: how rough, how much of a metal, how much of a lamp, and how it gets dirty: `mark` of shaders/dirt.wgsl.
+/// A corner of something that moves. The fourth of `n`: 0, or which of its thing's own colours it has, 1 to 4; `tint`: the root of the light it sends back; `finish`: how rough, how much of a metal, how much of a lamp, and how it gets dirty: `mark` of shaders/dirt.wgsl, or 6 for the sheeting of a sign.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Point { pub at: [f32; 3], pub n: [i8; 4], pub tint: [u8; 4], pub finish: [u8; 4] }

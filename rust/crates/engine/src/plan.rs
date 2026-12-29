@@ -290,6 +290,7 @@ pub enum Zone { Kept, Rural }
 /// how land is looked after of which nobody says what it is (`placeOf` of world/upkeep.ts)
 pub(crate) const UNSAID: f64 = 0.02;
 /// `zone`: none where it only says how it is looked after, which is `care`: the higher, the less
+#[derive(Debug)]
 pub struct Land { pub(crate) zone: Option<Zone>, pub(crate) care: f64, pub(crate) ring: Vec<P>, pub(crate) lo: P, pub(crate) hi: P, pub(crate) size: f64 }
 
 #[derive(Default)]

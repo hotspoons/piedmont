@@ -22,6 +22,12 @@ piedmont_tune::knobs! {
         lamps: "Lamps give light", "m", [70.0, 250.0, 5.0], 235.0, "From further off only the lamp itself is seen, and not what it lights." in "night";
     }
 }
+piedmont_tune::knobs! {
+    /// how well places are kept
+    pub struct Worn "worn", "Upkeep" in "street" {
+        shows: "Neglect shows", "x", [0.6, 2.5, 0.1], 1.1, "How much faster what is worse kept than most gets dirty. What is kept as most places are, or better, stays as it is.";
+    }
+}
 pub struct Scene {
     pub far: Far, pub sees: Sees,
     kit: Kit, wire: wgpu::RenderPipeline, shade: Shade, post: Post, ground: wgpu::RenderPipeline, road: wgpu::RenderPipeline, house: wgpu::RenderPipeline, front: wgpu::RenderPipeline, block: wgpu::RenderPipeline, sky: wgpu::RenderPipeline, flat: wgpu::RenderPipeline,
@@ -68,9 +74,11 @@ impl Scene {
         let of = |array_stride, step_mode, attributes| [Some(Buffer { array_stride, step_mode, attributes })];
         let meadow = Meadow::new(g, &kit, &own);
         let falling = {
-            let one = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("falling"), entries: &[entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None })] });
+            let told = wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None };
+            let (box_, map) = meadow.over();
+            let one = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("falling"), entries: &[entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT, told), entry(1, wgpu::ShaderStages::VERTEX, told), entry(2, wgpu::ShaderStages::VERTEX, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false })] });
             let b = d.create_buffer(&wgpu::BufferDescriptor { label: Some("falling"), size: 64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-            let group = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("falling"), layout: &one, entries: &[wgpu::BindGroupEntry { binding: 0, resource: b.as_entire_binding() }] });
+            let group = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("falling"), layout: &one, entries: &[wgpu::BindGroupEntry { binding: 0, resource: b.as_entire_binding() }, wgpu::BindGroupEntry { binding: 1, resource: box_.as_entire_binding() }, wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(map) }] });
             (kit.pipeline(d, "falling.wgsl", How { own: Some(&one), behind: true, blend: true, ..Default::default() }), b, group)
         };
         let wave = attrs![0 => Float32x3, 1 => Float32x4, 2 => Float32x2];
@@ -110,7 +118,7 @@ impl Scene {
         self.letters.2 = l.stamp
     }
     /// the same pieces, to be drawn on another format
-    pub fn like(&self, g: &Gpu, format: wgpu::TextureFormat, stuff: &Stuff) -> Self { let new = Scene::new(g, format, stuff); Scene { far: self.far, sees: self.sees, meadow: { let mut m = new.meadow; m.sward = self.meadow.sward; m }, pieces: self.pieces.clone(), inners: self.inners.clone(), lands: self.lands.clone(), grove: self.grove.clone(), names: (new.names.0.clone(), new.names.1.clone(), self.names.2.clone(), self.names.3), clouds: new.clouds.like(&g.device, &self.clouds), stars: new.stars.like(g, &self.stars), chart: self.chart.like(g, format), gone: self.gone.clone(), loose: self.loose.clone(), fallen: self.fallen.clone(), ..new } }
+    pub fn like(&self, g: &Gpu, format: wgpu::TextureFormat, stuff: &Stuff) -> Self { let mut new = Scene::new(g, format, stuff); new.kit.worn = self.kit.worn; Scene { far: self.far, sees: self.sees, meadow: { let mut m = new.meadow; m.sward = self.meadow.sward; m }, pieces: self.pieces.clone(), inners: self.inners.clone(), lands: self.lands.clone(), grove: self.grove.clone(), names: (new.names.0.clone(), new.names.1.clone(), self.names.2.clone(), self.names.3), clouds: new.clouds.like(&g.device, &self.clouds), stars: new.stars.like(g, &self.stars), chart: self.chart.like(g, format), gone: self.gone.clone(), loose: self.loose.clone(), fallen: self.fallen.clone(), ..new } }
     /// bytes on the card for one piece
     pub fn weight(&self, key: (u32, u32)) -> u64 { self.pieces.get(&key).map_or(0, |u| u.weight) }
     /// bytes on the card: the pieces of the map, and all the rest, the pictures in the making with it
@@ -119,9 +127,9 @@ impl Scene {
         [self.pieces.values().map(|u| u.weight).sum(), self.fixed + self.names.3 + rooms + self.lands.all.values().map(|l| l.weight).sum::<u64>() + self.target.as_ref().map_or(0, Target::weight)]
     }
     /// everybody in here with numbers to be turned
-    pub fn tuned(&mut self, f: &mut dyn FnMut(&mut dyn piedmont_tune::Tuned)) { f(&mut self.far); f(&mut self.sees.wet); f(&mut self.meadow.sward); f(&mut self.clouds.march) }
+    pub fn tuned(&mut self, f: &mut dyn FnMut(&mut dyn piedmont_tune::Tuned)) { f(&mut self.far); f(&mut self.sees.wet); f(&mut self.kit.worn); f(&mut self.meadow.sward); f(&mut self.clouds.march) }
     /// the same as they come, for whoever has no card
-    pub fn tuned_ones(f: &mut dyn FnMut(&mut dyn piedmont_tune::Tuned)) { f(&mut Far::default()); f(&mut Wet::default()); f(&mut crate::meadow::Sward::default()); f(&mut crate::clouds::March::default()) }
+    pub fn tuned_ones(f: &mut dyn FnMut(&mut dyn piedmont_tune::Tuned)) { f(&mut Far::default()); f(&mut Wet::default()); f(&mut Worn::default()); f(&mut crate::meadow::Sward::default()); f(&mut crate::clouds::March::default()) }
     /// what clouds are cut from; until it is there none are drawn
     pub fn cut(&mut self, g: &Gpu, n: &Noise) { self.clouds.cut(g, n) }
     /// is the Milky Way to be seen, and nobody has brought it?

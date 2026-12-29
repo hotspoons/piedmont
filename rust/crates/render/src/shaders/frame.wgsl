@@ -36,6 +36,8 @@ struct Frame {
   cloud_at: vec4f, cloud_sun: vec4f,
   /// what has settled: its colour, and how much of it; how wet it is, how much water stands, how well all is kept: -1 spotless, 0 lived in, more is let go; and from how near by streets show what is fine, 1 as made and less nearer (`Far::close` of scene.rs)
   lies: vec4f, wet: vec4f,
+  /// how much neglect shows (stuff.wgsl)
+  worn: vec4f,
   /// the water: the way the wind blows, how fast, m/s, and how young that leaves the waves (wave.wgsl); how high the sea stands, less than -1e8: there is none, how hard it rains, 0 to 1, how much a full sea leans to and fro, squared, and how far the wind blows over the sea, m
   breeze: vec4f, tide: vec4f,
   /// where the map of the shore (water.wgsl) begins, and one over how wide it is; w: 1 if there is one
