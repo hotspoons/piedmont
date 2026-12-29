@@ -146,6 +146,8 @@ def bundle(exe: Path, app: Path, version: str, sites: list[Path]) -> None:
         (inside / "Resources" / "sites" / "CREDITS.txt").write_text(CREDITS)
     for f in ("LICENSE", "NOTICE"):
         shutil.copy(RUST.parent / f, inside / "Resources" / f)
+    for f in (RUST / "crates" / "view" / "fonts").glob("LICENSE-*.txt"):
+        shutil.copy(f, inside / "Resources" / f.name)
     shutil.copy(README, inside / "Resources" / README.name)
     plist = {
         "CFBundleName": "Piedmont", "CFBundleDisplayName": "Piedmont", "CFBundleIdentifier": ID, "CFBundleExecutable": "piedmont", "CFBundleIconFile": "Piedmont",

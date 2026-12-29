@@ -213,9 +213,12 @@ Ours is the repository's, Apache-2.0. The rules the drivers follow are from slop
 | MIT or Apache-2.0 | `evdev`, `gilrs`, `wgpu`, `png`, `image`, `rayon`, `serde_json`, `pollster` |
 | Apache-2.0 | `rapier3d`, `winit` |
 | Apache-2.0 with the LLVM exception | `wasmtime`; `wat`, for tests |
-| MIT | `font8x8`, `v8`, `rquickjs`, `oxc_*`, `libm` |
+| Apache-2.0 | `ab_glyph` |
+| MIT | `v8`, `rquickjs`, `oxc_*`, `libm` |
 | MIT or Apache-2.0 | `lewton` |
 | Zlib, Apache-2.0 or MIT | `wide` |
+
+The letters on the picture are IBM Plex Sans and those on signs Overpass, both under the SIL Open Font License 1.1 (`crates/view/fonts`).
 
 The clips are from many hands: `apps/game/public/sounds/CREDITS.md`, which goes with them. The engine simulator is under MIT (`LICENSE-engine-sim.txt`); it is taken from `node_modules` and is not in this repository.
 

@@ -12,14 +12,14 @@ struct Land { weight: u64, round: ([f32; 3], f32), ground: wgpu::Buffer, own: wg
 struct Lands { all: BTreeMap<(u32, u32, u32), Land>, shown: Vec<((u32, u32, u32), [bool; 4])>, idx: Option<(wgpu::Buffer, u32)> }
 pub struct Scene {
     kit: Kit, wire: wgpu::RenderPipeline, shade: Shade, post: Post, ground: wgpu::RenderPipeline, road: wgpu::RenderPipeline, house: wgpu::RenderPipeline, front: wgpu::RenderPipeline, block: wgpu::RenderPipeline, sky: wgpu::RenderPipeline, flat: wgpu::RenderPipeline,
-    own: wgpu::BindGroupLayout, pieces: BTreeMap<(u32, u32), Up>, lands: Lands, blocks: Room, rects: Room, grove: Option<Grove>, meadow: Meadow, things: Things, lights: Lights, clouds: Clouding, falling: (wgpu::RenderPipeline, wgpu::Buffer, wgpu::BindGroup), /** streams and ponds, the sea, what they read, and the sea's numbers */ water: (wgpu::RenderPipeline, wgpu::RenderPipeline, wgpu::BindGroupLayout, wgpu::Buffer), /** another whenever what lies on the ground is */ stamp: u64, target: Option<Target>, timer: Option<Timer>, fixed: u64,
+    own: wgpu::BindGroupLayout, pieces: BTreeMap<(u32, u32), Up>, lands: Lands, blocks: Room, rects: Room, /** the sheet of letters, and which it is */ letters: (wgpu::BindGroupLayout, Option<(wgpu::Texture, wgpu::BindGroup)>, u64), grove: Option<Grove>, meadow: Meadow, things: Things, lights: Lights, clouds: Clouding, falling: (wgpu::RenderPipeline, wgpu::Buffer, wgpu::BindGroup), /** streams and ponds, the sea, what they read, and the sea's numbers */ water: (wgpu::RenderPipeline, wgpu::RenderPipeline, wgpu::BindGroupLayout, wgpu::Buffer), /** another whenever what lies on the ground is */ stamp: u64, target: Option<Target>, timer: Option<Timer>, fixed: u64,
     /// of the last picture
     pub triangles: u32, pub draws: u32,
 }
 /// stretches of road that are lower than the sea and dry, at most (shaders/water.wgsl)
 pub const DRY: usize = 24;
 /// what is in a picture and is another in every one
-pub struct Shot<'a> { pub eye: Eye, pub sky: &'a Sky, pub clouds: Option<&'a Clouds>, pub weather: Weather, /** a picture on its own: what is built up over several is built up for it */ pub still: bool, pub blocks: &'a [Block], pub things: &'a [Thing], /** the lights of what drives, the most wanted first */ pub lamps: &'a [Lamp], /** how many of them have a switch of their own, and how lit those are */ pub own: (usize, f32), pub rects: &'a [Rect], pub seconds: f64, /** how high the sea stands, if any can be seen, and how far it is drawn, m */ pub sea: Option<[f32; 2]>, /** where there is none, though the ground is lower: roads into a tunnel, `DRY` at most, each from where to where, and how far beside it */ pub dry: &'a [[f32; 5]], /** under a roof: all that is seen of the open is seen through these */ pub holes: Option<&'a [[[f32; 3]; 4]]>, /** how high the ground is, by metres east and south */ pub ground: &'a dyn Fn(f64, f64) -> Option<f64> }
+pub struct Shot<'a> { pub eye: Eye, pub sky: &'a Sky, pub clouds: Option<&'a Clouds>, pub weather: Weather, /** a picture on its own: what is built up over several is built up for it */ pub still: bool, pub blocks: &'a [Block], pub things: &'a [Thing], /** the lights of what drives, the most wanted first */ pub lamps: &'a [Lamp], /** how many of them have a switch of their own, and how lit those are */ pub own: (usize, f32), pub rects: &'a [Rect], pub letters: Option<Letters<'a>>, pub seconds: f64, /** how high the sea stands, if any can be seen, and how far it is drawn, m */ pub sea: Option<[f32; 2]>, /** where there is none, though the ground is lower: roads into a tunnel, `DRY` at most, each from where to where, and how far beside it */ pub dry: &'a [[f32; 5]], /** under a roof: all that is seen of the open is seen through these */ pub holes: Option<&'a [[[f32; 3]; 4]]>, /** how high the ground is, by metres east and south */ pub ground: &'a dyn Fn(f64, f64) -> Option<f64> }
 /// a buffer that is made anew when it is too small
 #[derive(Default, Clone)]
 pub(crate) struct Room(pub(crate) Option<wgpu::Buffer>);
@@ -41,7 +41,8 @@ impl Scene {
         let clouds = Clouding::new(g, &kit);
         kit.clouds(d, [&clouds.shaded, &clouds.picture(), clouds.far(), &clouds.around]);
         let own = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("photo"), entries: &[entry(0, wgpu::ShaderStages::FRAGMENT, picture()), entry(1, wgpu::ShaderStages::FRAGMENT, picture())] });
-        let (corner, house, row, rect) = (attrs![0 => Float32x3, 1 => Snorm16x4, 2 => Float32x2], attrs![0 => Float32x3, 1 => Snorm16x4, 2 => Unorm8x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x2], attrs![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4], attrs![0 => Float32x4, 1 => Float32x4]);
+        let (corner, house, row, rect) = (attrs![0 => Float32x3, 1 => Snorm16x4, 2 => Float32x2], attrs![0 => Float32x3, 1 => Snorm16x4, 2 => Unorm8x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x2], attrs![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4], attrs![0 => Float32x4, 1 => Float32x4, 2 => Float32x4]);
+        let sheet = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("letters"), entries: &[entry(0, wgpu::ShaderStages::FRAGMENT, picture())] });
         let way = attrs![0 => Float32x3, 1 => Snorm16x4, 2 => Float32x4, 3 => Float32x4, 4 => Uint8x4];
         let of = |array_stride, step_mode, attributes| [Some(Buffer { array_stride, step_mode, attributes })];
         let meadow = Meadow::new(g, &kit, &own);
@@ -67,9 +68,23 @@ impl Scene {
             block: kit.pipeline(d, "block.wgsl", How { buffers: &of(80, Instance, &row), ..Default::default() }),
             wire: kit.pipeline(d, "wire.wgsl", How { buffers: &of(24, Instance, &attrs![0 => Float32x3, 1 => Float32x3]), behind: true, blend: true, ..Default::default() }),
             sky: kit.pipeline(d, "sky.wgsl", How { behind: true, ..Default::default() }),
-            flat: kit.pipeline(d, "rect.wgsl", How { buffers: &of(32, Instance, &rect), flat: Some(format), blend: true, ..Default::default() }),
-            lights: Lights::new(g, &kit), things: Things::new(g, &kit, &shade, &stuff.shapes), post: Post::new(d, &kit, format), kit, shade, own, pieces: BTreeMap::new(), lands: Lands::default(), blocks: Room::default(), rects: Room::default(), grove: None, meadow, clouds, falling, water, stamp: 0, target: None, timer: Timer::new(d, &g.queue), fixed: crate::shade::WEIGHT + [&stuff.stone, &stuff.wear, &stuff.litter, &stuff.sward].iter().map(|l| weight(l)).sum::<u64>(), triangles: 0, draws: 0,
+            flat: kit.pipeline(d, "rect.wgsl", How { own: Some(&sheet), buffers: &of(48, Instance, &rect), flat: Some(format), blend: true, ..Default::default() }),
+            lights: Lights::new(g, &kit), things: Things::new(g, &kit, &shade, &stuff.shapes), post: Post::new(d, &kit, format), kit, shade, own, pieces: BTreeMap::new(), lands: Lands::default(), blocks: Room::default(), rects: Room::default(), letters: (sheet, None, 0), grove: None, meadow, clouds, falling, water, stamp: 0, target: None, timer: Timer::new(d, &g.queue), fixed: crate::shade::WEIGHT + [&stuff.stone, &stuff.wear, &stuff.litter, &stuff.sward].iter().map(|l| weight(l)).sum::<u64>(), triangles: 0, draws: 0,
         }
+    }
+    /// the sheet of letters, where it is another than it was; one empty dot when there is none
+    fn write(&mut self, g: &Gpu, l: Option<Letters>) {
+        let l = l.unwrap_or(Letters { side: 1, ink: &[0], stamp: 0 });
+        let had = self.letters.1.as_ref().map(|t| t.0.width());
+        if had.is_some() && (l.stamp == 0 || self.letters.2 == l.stamp) { return }
+        if had != Some(l.side) {
+            let t = crate::kit::texture(&g.device, "letters", [l.side; 2], wgpu::TextureFormat::R8Unorm, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, 1);
+            let group = g.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("letters"), layout: &self.letters.0, entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&t.create_view(&Default::default())) }] });
+            self.letters.1 = Some((t, group))
+        }
+        let t = &self.letters.1.as_ref().unwrap().0;
+        g.queue.write_texture(t.as_image_copy(), l.ink, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(l.side), rows_per_image: None }, t.size());
+        self.letters.2 = l.stamp
     }
     /// the same pieces, to be drawn on another format
     pub fn like(&self, g: &Gpu, format: wgpu::TextureFormat, stuff: &Stuff) -> Self { let new = Scene::new(g, format, stuff); Scene { pieces: self.pieces.clone(), lands: self.lands.clone(), grove: self.grove.clone(), clouds: new.clouds.like(&g.device, &self.clouds), ..new } }
@@ -171,6 +186,7 @@ impl Scene {
         }
         // (under a hill all of it would be drawn, and none seen)
         let open = s.holes.map_or(sight, |h| through(&sight, h));
+        self.write(g, s.letters);
         let (at_blocks, at_rects) = (self.blocks.fill(g, s.blocks), self.rects.fill(g, s.rects));
         if let Some(w) = &mut self.grove { let within = w.within(&s.eye, size[1]); w.aim(g, &s.eye, size[1], &open, &self.shade, s.sky.light.lamp, s.seconds, self.pieces.values().filter_map(|t| t.trees.as_ref().map(|w| (t.round, &w.0))).filter(|t| near(&s.eye, t.0) < within).map(|t| &t.1[..])) }
         let fields = self.meadow.aim(g, &s.eye, size[1], &open, self.stamp, s.ground);
@@ -304,6 +320,7 @@ impl Scene {
             self.post.develop(&mut r, &self.kit, to);
             if !s.rects.is_empty() {
                 r.set_pipeline(&self.flat);
+                r.set_bind_group(1, &self.letters.1.as_ref().unwrap().1, &[]);
                 r.set_vertex_buffer(0, at_rects.slice(..));
                 r.draw(0..6, 0..s.rects.len() as u32);
                 self.draws += 1;
@@ -386,5 +403,5 @@ mod tests {
         assert!(sees(&[[[-1.0, -2.0, -4.0], [3.0, -2.0, 4.0], [3.0, 4.0, 4.0], [-1.0, 4.0, -4.0]]], [500.0, 0.0, 100.0]));
     }
     #[test]
-    fn a_corner_is_as_long_as_its_pipeline_says() { assert_eq!((core::mem::size_of::<Corner>(), core::mem::size_of::<House>(), core::mem::size_of::<Block>(), core::mem::size_of::<Rect>(), core::mem::size_of::<Way>(), core::mem::size_of::<Wave>(), core::mem::size_of::<Point>()), (28, 64, 80, 32, 56, 36, 24)) }
+    fn a_corner_is_as_long_as_its_pipeline_says() { assert_eq!((core::mem::size_of::<Corner>(), core::mem::size_of::<House>(), core::mem::size_of::<Block>(), core::mem::size_of::<Rect>(), core::mem::size_of::<Way>(), core::mem::size_of::<Wave>(), core::mem::size_of::<Point>()), (28, 64, 80, 48, 56, 36, 24)) }
 }

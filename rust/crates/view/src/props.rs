@@ -241,9 +241,8 @@ fn names(t: &Tile, plan: &Plan, j: &Named) -> Vec<Thing> {
     let Some((p, y)) = spot.filter(|p| t.ground(p[0], p[1]).is_some()).and_then(|p| Some((p, t.beside(p[0], p[1])?))) else { return vec![] };
     let mut out = vec![put(k.pole, [p[0], y, p[1]], 0.0, [1.0; 3], [0.5; 3])];
     let cap = HIGH * 0.5;
-    let (gap, space) = (cap / 7.0, cap * 0.45);
     for (i, (name, bearing)) in j.blades.iter().enumerate() {
-        let wide: f64 = name.chars().map(|c| k.letters.get(&c).map_or(space, |l| l.1 * cap) + gap).sum::<f64>() - gap;
+        let wide: f64 = name.chars().filter_map(|c| k.letters.get(&c)).map(|l| l.1 * cap).sum();
         let (sin, cos) = bearing.to_radians().sin_cos();
         let yaw = (-cos).atan2(-sin);
         let high = y + POLE_HIGH + i as f64 * (HIGH + 0.035) + HIGH / 2.0;
@@ -255,9 +254,9 @@ fn names(t: &Tile, plan: &Plan, j: &Named) -> Vec<Thing> {
             let (s, c) = yaw.sin_cos();
             let mut x = -wide / 2.0;
             for ch in name.chars() {
-                let l = k.letters.get(&ch);
-                if let Some(l) = l { out.push(put(l.0, [p[0] + c * x + s * 0.011, high - cap / 2.0, p[1] - s * x + c * 0.011], yaw, [cap; 3], [0.5; 3])) }
-                x += l.map_or(space, |l| l.1 * cap) + gap;
+                let Some(l) = k.letters.get(&ch) else { continue };
+                if l.0 > 0 { out.push(put(l.0, [p[0] + c * x + s * 0.011, high - cap / 2.0, p[1] - s * x + c * 0.011], yaw, [cap; 3], [0.5; 3])) }
+                x += l.1 * cap;
             }
         }
     }

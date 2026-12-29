@@ -10,7 +10,7 @@ description = "What the engine's world looks like, as the renderer's plain data.
 piedmont-core = { path = "../core" }
 piedmont-engine = { path = "../engine" }
 piedmont-render = { path = "../render" }
-font8x8 = "0.3.1"
+ab_glyph = "0.2.33"
 image = { version = "0.25.10", default-features = false, features = ["jpeg"] }
 serde_json = "1"
 
