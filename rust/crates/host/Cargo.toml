@@ -31,4 +31,5 @@ oxc_transformer = "0.164.0"
 rquickjs = { version = "0.15.0", features = ["loader", "bindgen"], optional = true }
 
 [dev-dependencies]
+piedmont-os = { path = "../os" }
 wat = "1"

@@ -2909,6 +2909,7 @@ dependencies = [
  "oxc_transformer",
  "piedmont-core",
  "piedmont-engine",
+ "piedmont-os",
  "piedmont-script",
  "rquickjs",
  "serde_json",
