@@ -81,7 +81,8 @@ import { Wake } from './game/modes/wake'
 import { neverMirrored } from './visuals/unmirrored'
 import { HoldSign, ModeName, RidePrompt } from './ui/modename'
 import { ProgramMenuView } from './ui/programmenuview'
-import type { Landing } from './game/map/route'
+import { isPlace, type Landing } from './game/map/route'
+import { FirmGround, floorBelow, type GroundHere } from './game/world/firmground'
 import { GameMap } from './game/map/gamemap'
 import { jobMarks } from './game/map/jobmarks'
 import type { MapMark } from './game/map/mapink'
@@ -190,7 +191,7 @@ import { ProgramMenus } from './game/session/programmenu'
 import { GamePolicy, resolveUiMode, type HudPart, type UiMode } from './game/session/gamepolicy'
 import { GameHud, type Waypoint } from './ui/gamehud'
 import { markIcon, modeIcon } from './ui/gamepics'
-import { GameMenu, clock as clockText, placeName } from './ui/gamemenu'
+import { GameMenu, clock as clockText, namePlaces, placeName } from './ui/gamemenu'
 import { UiSound } from './ui/uisound'
 import { Sfx } from './game/audio/sfx'
 import { checkPage, isUnattended, onPageState } from './world/pageactive'
@@ -370,6 +371,8 @@ const anyTraffic = () => T.TRAFFIC_DENSITY > 0 || (T.TRAFFIC_ROAM > 0 && T.TRAFF
  * rather than a live-looking object that simulates nothing (see physics.ts).
  */
 let physics: WorldPhysics | null = null
+/** holds the player after a jump until the ground is solid, and tells when they are under it */
+const firm = new FirmGround()
 /** this site's stunt fixtures, read before the physics so it knows whether it is needed */
 let stuntDoc: StuntDoc | null = null
 /** the world's loops and corkscrews, when it has any — for a probe and for a program */
@@ -1847,6 +1850,7 @@ resize()
 // loading
 async function loadIndex() {
   const idx = await fetchJSON<{ sites: IndexEntry[] }>('/sites/index.json')
+  namePlaces(idx.sites)
   const want = readStanceParam()?.site || url.worldSlug() || idx.sites[0]?.slug
   ui.setSites(idx.sites, want ?? '')
   if (want) await loadSite(want)
@@ -1908,6 +1912,7 @@ async function loadSite(slug: string) {
   fixtures = null
   physics?.free()
   physics = null
+  firm.reset()
   stuntDoc = null
   openMap(false)
   minimap?.dispose()
@@ -3826,11 +3831,12 @@ function programHost(): ProgramHost {
     },
     say: (text, kind) => { toast(text, kind ?? 'info', 4000); gameHud.note(text, kind ?? 'info') },
     waypoint: (at, text) => {
+      if (at && !isPlace(at)) return
       programWaypoint = at ? { x: at.x, y: at.y, text } : null
       if (!at) zoneMarks.remove('goal')
       else zoneMarks.set('goal', at, 'goal', site?.groundAt(at.x, -at.y) ?? 0)
     },
-    mark: (id, at, kind) => zoneMarks.set(`mark:${id}`, at, kind || 'pickup', site?.groundAt(at.x, -at.y) ?? 0),
+    mark: (id, at, kind) => isPlace(at) && zoneMarks.set(`mark:${id}`, at, kind || 'pickup', site?.groundAt(at.x, -at.y) ?? 0),
     unmark: (id) => zoneMarks.remove(`mark:${id}`),
     // the finish screen when the program's ending asks for one; otherwise on to the next stage as before
     onFinish: (outcome, result) => { if (result?.screen) void showFinish(result); else advanceStage(outcome) },
@@ -4710,7 +4716,7 @@ function inOrOut(): boolean {
 /** a vehicle put down for the player to find: its number, or 0 */
 function placeVehicle(id: ModeId, at: ModePlace, keep = false): number {
   const row = modeRow(id)
-  if (!site || !me || !row.board) return 0
+  if (!site || !me || !row.board || !isPlace(at)) return 0
   const x = at.x, z = -at.y, y = site.groundAt(x, z)
   if (y === null) return 0
   const yaw = Math.PI / 2 - ((at.yaw_deg ?? 0) * Math.PI) / 180
@@ -4746,7 +4752,7 @@ const modesApi: ModesApi = {
   current: () => currentMode(),
   offered: () => modesOffered(),
   set: (id, at) => {
-    if (!site || !me) return false
+    if (!site || !me || (at && !isPlace(at))) return false
     const from = at ? { at: { x: at.x, y: Math.max(site.groundAt(at.x, -at.y) ?? 0, site.interiors.floorAt(at.x, at.y) ?? -Infinity) + 0.5, z: -at.y }, yaw: Math.PI / 2 - ((at.yaw_deg ?? 0) * Math.PI) / 180, vel: { x: 0, y: 0, z: 0 } } : undefined
     setMode(id, from, false)
     if (id && isCar(id) && at) drive.car?.place(at.x, -at.y, (-(at.yaw_deg ?? 0) * Math.PI) / 180)
@@ -4778,6 +4784,8 @@ function setDrive(on: boolean) {
   if (drive.car instanceof RapierCar) drive.car.park(false)
   if (!on) carMove?.({ phase: carRolled, steer: 0, effort: 0, rider: false }, 0)
   coasting = on ? 0 : 6
+  // left while it still waits for its ground: it stays nailed down
+  if (!on && firm.held && drive.car instanceof RapierCar) { drive.car.park(true); coasting = 0 }
   drive.on = on
   // the chase camera may have rolled with the car; everything else expects the horizon
   chaseUp.set(0, 1, 0)
@@ -6359,6 +6367,40 @@ function driveHere(e: PointerEvent): boolean {
   toast(edge.d < 30 ? 'Starting here, on the road' : 'Starting here', 'info', 2000)
   return true
 }
+/** on the nearest road the game knows, along it; no further off than `most` metres. The yaw is a car's */
+function besideRoad(x: number, z: number, most = 60): { x: number; z: number; yaw: number; d: number } | null {
+  let e = site!.edgeInfo(x, z)
+  if (e.who < 0) e = site!.edgeInfo(x, z, -1, true)
+  if (!Number.isFinite(e.d) || e.who < 0) return null
+  // step back along the gradient onto the pavement; the road runs across it
+  const back = Math.min(e.d + 1.8, most)
+  return { x: x - e.gx * back, z: z - e.gz * back, yaw: Math.atan2(e.gx, -e.gz), d: e.d }
+}
+const groundHere: GroundHere = {
+  low: (x, z) => site?.physGroundAt(x, z) ?? null,
+  top: (x, z, from) => site?.groundAt(x, z, from) ?? null,
+  floor: (x, y, z) => (physics ? floorBelow(physics.phys, x, y, z) : null),
+  fine: (x, z) => site?.groundFine(x, z) ?? false,
+}
+/** after a jump the player waits for the ground, and out from under it they are put back on the nearest road (world/firmground.ts) */
+function keepFirm(dt: number): void {
+  const car = drive.on && drive.car instanceof RapierCar ? drive.car : null
+  if (!site || !physics || !(car || (me?.held && me.row))) { firm.reset(); return }
+  if (car) { if (firm.car(dt, car, groundHere) === 'lost') putBack(car.pos.x, car.pos.z); return }
+  const s = me!.state, row = me!.row!
+  const say = firm.step(dt, { x: s.at.x, foot: s.at.y, z: s.at.z, speed: Math.hypot(s.vel.x, s.vel.y, s.vel.z), flying: row.medium === 'air' && !s.grounded }, groundHere)
+  if (say === 'lost') { putBack(s.at.x, s.at.z); return }
+  if (say === 'go') return
+  // the ground came up; and if it went down they step or drop onto it
+  const top = groundHere.top(s.at.x, s.at.z, s.at.y)
+  if (top !== null && s.at.y < top) s.at.y = top
+}
+function putBack(x: number, z: number): void {
+  if (!Number.isFinite(x + z) || site!.groundAt(x, z) === null) { const g = firm.good ?? startPose(); x = g.x; z = g.z }
+  const boat = me?.held && me.row?.medium === 'water', to = (boat ? null : besideRoad(x, z, 400)) ?? { x, z, yaw: drive.car?.yaw || 0 }
+  if (drive.on && drive.car) { drive.car.place(to.x, to.z, to.yaw); drive.snapCam = true }
+  else if (me?.id) setMode(me.id, { at: { x: to.x, y: (site!.groundAt(to.x, to.z) ?? 0) + 1, z: to.z }, yaw: to.yaw + Math.PI / 2, vel: { x: 0, y: 0, z: 0 } }, false)
+}
 /**
  * PUT THE PLAYER HERE, from the whole map (Rich, 2026-09-30 and 2026-12-28). Site metres in. What goes by road or on
  * foot stands on the nearest road, along it; `road` is that place where the map has found it, since the game itself
@@ -6366,7 +6408,7 @@ function driveHere(e: PointerEvent): boolean {
  * fast. `teleportAllowed` is asked by the map before this is ever called.
  */
 function teleportTo(sx: number, sy: number, road: Landing | null = null): boolean {
-  if (!site) return false
+  if (!site || !isPlace({ x: sx, y: sy }) || (road && !isPlace(road))) return false
   const x = sx, z = -sy
   if (site.groundAt(x, z) === null) { toast('That is off the edge of the world', 'warn', 1800); return false }
   if (me?.held && me.id) {
@@ -6382,14 +6424,8 @@ function teleportTo(sx: number, sy: number, road: Landing | null = null): boolea
   let px = x, pz = z, yaw = drive.car.yaw, onRoad = !!road
   if (road) { px = road.x; pz = -road.y; yaw = -road.heading }
   else {
-    const edge = site.edgeInfo(x, z)
-    if (Number.isFinite(edge.d) && edge.who >= 0) {
-      const back = Math.min(edge.d + 1.8, 60)
-      px = x - edge.gx * back
-      pz = z - edge.gz * back
-      yaw = Math.atan2(edge.gx, -edge.gz)
-      onRoad = edge.d < 30
-    }
+    const near = besideRoad(x, z)
+    if (near) { px = near.x; pz = near.z; yaw = near.yaw; onRoad = near.d < 30 }
   }
   drive.car.place(px, pz, yaw)
   drive.yaw = 0
@@ -6411,18 +6447,8 @@ function gotoHit(h: { label: string; x: number; z: number; kind: string }) {
   if (!site) return
   const g = site.groundAt(h.x, h.z) ?? 0
   if (drive.on && drive.car) {
-    const edge = site.edgeInfo(h.x, h.z)
-    let x = h.x
-    let z = h.z
-    let yaw = drive.car.yaw
-    if (Number.isFinite(edge.d) && edge.who >= 0) {
-      // step back along the gradient onto the pavement; the road runs across it
-      const back = Math.min(edge.d + 1.8, 60)
-      x = h.x - edge.gx * back
-      z = h.z - edge.gz * back
-      yaw = Math.atan2(edge.gx, -edge.gz)
-    }
-    drive.car.place(x, z, yaw)
+    const to = besideRoad(h.x, h.z) ?? { x: h.x, z: h.z, yaw: drive.car.yaw }
+    drive.car.place(to.x, to.z, to.yaw)
     drive.yaw = 0
     drive.pitch = 0
     toast(`${h.label}, on the road`, 'ok', 2200)
@@ -6636,6 +6662,7 @@ function frame() {
   gameHud.tick()
   fpMark('waypoint')
   if (physics && !paused) {
+    keepFirm(real)
     // the tiles ahead first: the car's own velocity, STREAM_LEAD_S of travel out
     const c = drive.car
     const leadS = Math.min(2, T.STREAM_LEAD_S)
@@ -6904,7 +6931,7 @@ function frame() {
     const look = input.look()
     if (look.active && !paused) me.lookBy(look.x * 2.6 * dt, -look.y * 1.9 * dt)
     if (row.scheme === 'foot' && !paused) people.hands(dt, want, fistsNow(), me)
-    me.update(dt, want, !paused)
+    me.update(dt, want, !paused && !firm.held)
     if (me.state.bump > 2 && !paused) input.haptics.rumble(Math.min(0.7, me.state.bump / 12), 0.3, 120)
     const r = me.readout()
     const air = row.medium === 'air' && !r.grounded

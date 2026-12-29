@@ -1,4 +1,5 @@
 // Short and long on the opened map: a tap marks and unmarks, a hold goes there, with every hand.
+import { isPlace } from '../src/game/map/route'
 import { describe, expect, it, vi } from 'vitest'
 import { GameMap, MAP_HOLD_S } from '../src/game/map/gamemap'
 import { DoorButton } from '../src/game/move/doorbutton'
@@ -54,4 +55,8 @@ describe('a press on the opened map', () => {
     expect(m.waypoint).not.toBeNull()
     expect(Math.max(0, ...ring)).toBe(0)
   })
+})
+
+it('knows a place from what is none', () => {
+  expect([{ x: 1, y: -2 }, { x: NaN, y: 0 }, { x: 1 }, { x: '1', y: 2 }, {}, null, undefined, { x: Infinity, y: 0 }].map(isPlace)).toEqual([true, false, false, false, false, false, false, false])
 })

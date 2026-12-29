@@ -440,6 +440,8 @@ export interface VectorTileIndex {
 
 export interface IndexEntry {
   slug: string
+  /** what the place is called; without one the slug is written as words */
+  name?: string
   ident: Record<string, string> | null
   length_m: number
   structures: number

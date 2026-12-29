@@ -39,6 +39,9 @@ function lineOfRoad(r: MapRoad, index: number): Line {
   }
 }
 
+/** is this a place at all? What a game hands in may be anything, and one NaN stops the map, the car and the sound */
+export const isPlace = (at: unknown): at is { x: number; y: number } => !!at && Number.isFinite((at as { x: number }).x) && Number.isFinite((at as { y: number }).y)
+
 /** where to put somebody down who asked for (x, y): on the nearest road, the right way along it. No road near: null */
 export interface Landing { x: number; y: number; /** radians counter-clockwise from east */ heading: number }
 /** m: further than this from any road the place itself is meant */

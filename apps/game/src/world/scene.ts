@@ -325,6 +325,8 @@ export interface Site {
    * two agree exactly.
    */
   physGroundAt: (x: number, z: number) => number | null
+  /** is the ground there as fine as it is going to be for somebody standing on it? False until its tile has come */
+  groundFine: (x: number, z: number) => boolean
   /** the water at world x, z: where its surface stands and how deep it gets; null on dry land */
   waterAt: (x: number, z: number) => { y: number; depth: number; /** a bridge is over it */ under?: boolean } | null
   /** the terrain as it is drawn there, which away from roads and streams is a coarse mesh and not `groundAt` */
@@ -6317,6 +6319,11 @@ if (uLodOn > 0.5) {
     groundAt: groundAtWorld,
     terrainCut: (level, x, z) => { if (!pyr) return false; const c = sheetCellAt(x, groundAtWorld(x, z) ?? 0, z); return pyr.cover.levelAt(c[0], c[1]) > Math.max(-1, level) },
     physGroundAt: (x, z) => physGroundAtOut(x, z),
+    groundFine: (x, z) => {
+      if (!pyrSet || !pyr) return true
+      const want = pyr.wantedZ(x, -z), has = pyrSet.levelAt(x, -z)
+      return want !== null && has !== null && has >= want
+    },
     waterAt: (x, z) => water.at(x, -z),
     drawnAt: drawnGround,
     waveAt: (x, z) => water.wave(x, -z),

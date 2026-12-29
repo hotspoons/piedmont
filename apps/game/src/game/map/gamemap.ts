@@ -18,7 +18,7 @@ import { DoorButton } from '../move/doorbutton'
 import type { FromMap, MapNav, ToMap } from './mapcore'
 import { FILLS, LINES, PLACE_WORDS, type PlaceIcon } from './mapcells'
 import type { MapMark } from './mapink'
-import type { Landing } from './route'
+import { isPlace, type Landing } from './route'
 import { clampScale, drift, handsOf, keepIn, type Limits, MOST_LEAN, roamBox, within, zoomAt } from './mapeye'
 import { followScale, hold, type MapView, turn, unproject } from './mapview'
 
@@ -202,6 +202,8 @@ export class GameMap {
   /** what the game wants found when the player has marked nothing themselves */
   setGoal(at: { x: number; y: number } | null): void { this.goal = at }
   setWaypoint(at: { x: number; y: number } | null): void {
+    // a game may hand in anything
+    if (at && !isPlace(at)) return
     this.waypoint = at
     const m = this.marks
     this.marksKey = ''

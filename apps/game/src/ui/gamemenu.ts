@@ -450,8 +450,15 @@ export class GameMenu {
   }
 }
 
-/** a slug as words: crofton-world is Crofton world */
+const NAMES = new Map<string, string>()
+/** the maps that have a name of their own, from sites/index.json */
+export function namePlaces(sites: readonly { slug: string; name?: string }[]): void {
+  for (const s of sites) if (typeof s.name === 'string' && s.name.trim()) NAMES.set(s.slug, s.name.trim())
+}
+/** a map's own name, or its slug as words: crofton-world is Crofton world */
 export function placeName(slug: string): string {
+  const own = NAMES.get(slug)
+  if (own) return own
   // DC, and the state at the end of a name: Annapolis MD
   return cap(slug.replace(/[-_]+/g, ' ').trim().replace(/^dc\b|(?<= )[a-z]{2}$/g, (w) => w.toUpperCase()))
 }
