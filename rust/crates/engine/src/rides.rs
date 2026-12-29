@@ -44,7 +44,7 @@ pub struct Rider {
 }
 /// a vehicle with nobody in it
 pub enum Empty { Car(Box<(Car, CarDef)>), Mode(Box<(Row, State)>) }
-pub struct Left { pub n: u32, pub what: Empty, pub stood: Stood, body: Option<RigidBodyHandle>, collider: ColliderHandle, /** the game's, and not one the player got off */ pub kept: bool, /** s it still runs from a bite, and which way */ flee: Option<(f64, f64)> }
+pub struct Left { pub n: u32, pub what: Empty, pub stood: Stood, pub(crate) body: Option<RigidBodyHandle>, pub(crate) collider: ColliderHandle, /** the game's, and not one the player got off */ pub kept: bool, /** s it still runs from a bite, and which way */ pub(crate) flee: Option<(f64, f64)>, pub(crate) down: crate::knock::Knocked }
 impl Left {
     pub fn id(&self) -> &str { match &self.what { Empty::Car(c) => &c.1.id, Empty::Mode(m) => &m.0.id } }
     pub fn name(&self) -> &str { match &self.what { Empty::Car(c) => &c.1.name, Empty::Mode(m) => &m.0.name } }
@@ -179,7 +179,7 @@ fn stand(p: &mut Physics, n: u32, row: Row, mut s: State, kept: bool) -> Left {
     if let Motion::Wheels(w) = &row.motion { s.roll = if w.lean > 0.0 { -0.13 } else { 0.0 } }
     let c = ColliderBuilder::cuboid(stood.half[0] as f32, (stood.height / 2.0) as f32, stood.half[1] as f32).friction(0.6).restitution(0.3);
     let (body, collider) = p.carried(Vector::new(s.at[0] as f32, (s.at[1] + stood.height / 2.0) as f32, s.at[2] as f32), Rotation::from_rotation_y((FRAC_PI_2 - s.yaw) as f32), Physics::describe(c, Layer::Vehicle, true));
-    Left { n, what: Empty::Mode(Box::new((row, s))), stood, body: Some(body), collider, kept, flee: None }
+    Left { n, what: Empty::Mode(Box::new((row, s))), stood, body: Some(body), collider, kept, flee: None, down: Default::default() }
 }
 pub(crate) fn car_box(p: &Physics, car: &Car, def: &CarDef) -> Stood {
     let (at, q) = car.pose(p);
@@ -307,7 +307,7 @@ impl World {
     }
     fn park(&mut self, n: u32, car: Car, def: CarDef, kept: bool) {
         car.park(&mut self.physics, true);
-        self.left.push(Left { n, stood: car_box(&self.physics, &car, &def), collider: car.collider, what: Empty::Car(Box::new((car, def))), body: None, kept, flee: None });
+        self.left.push(Left { n, stood: car_box(&self.physics, &car, &def), collider: car.collider, what: Empty::Car(Box::new((car, def))), body: None, kept, flee: None, down: Default::default() });
     }
     /// one that `leave` made goes again, if nobody has taken it
     pub fn unleave(&mut self, n: u32) { if let Some(i) = self.left.iter().position(|l| l.n == n) { let l = self.left.remove(i); self.scrap(l) } }
@@ -334,9 +334,10 @@ impl World {
                 let l = self.left.remove(i);
                 let said = self.lamps.filter(|_| l.n == self.lamps_of);
                 self.shed();
+                let up = if let Empty::Mode(m) = &l.what { Some(l.stood_up(m.1)) } else { None };
                 match l.what {
                     Empty::Car(c) => { c.0.park(&mut self.physics, false); self.wheel(*c) }
-                    Empty::Mode(m) => { if let Some(b) = l.body { self.physics.remove(b) } self.ride(m.0, m.1) }
+                    Empty::Mode(m) => { if let Some(b) = l.body { self.physics.remove(b) } self.ride(m.0, up.unwrap_or(m.1)) }
                 }
                 self.lamps = said;
             }
@@ -613,7 +614,7 @@ impl World {
     }
     /// Something that stands about on its legs runs straight away from a place. False: this one does not.
     pub(crate) fn startle(&mut self, n: u32, from: V) -> bool {
-        let Some(l) = self.left.iter_mut().find(|l| l.n == n && l.legs()) else { return false };
+        let Some(l) = self.left.iter_mut().find(|l| l.n == n && l.legs() && !l.busy()) else { return false };
         l.flee = Some((FLEES, (l.stood.at[0] - from[0]).atan2(from[2] - l.stood.at[2])));
         true
     }
@@ -633,7 +634,7 @@ impl World {
             if let Some(b) = l.body.and_then(|b| physics.bodies.get_mut(b)) { b.set_next_kinematic_position(Pose::from_parts(Vector::new(s.at[0] as f32, (s.at[1] + l.stood.height / 2.0) as f32, s.at[2] as f32), Rotation::from_rotation_y((FRAC_PI_2 - s.yaw) as f32))) }
         }
         let ground = Ground(site.as_ref(), at[1]);
-        for l in left.iter_mut() { if let Empty::Mode(m) = &mut l.what { if let (Motion::Boat(b), true) = (&m.0.motion, flat(l.stood.at, at) < 250.0) {
+        for l in left.iter_mut().filter(|l| !l.busy()) { if let Empty::Mode(m) = &mut l.what { if let (Motion::Boat(b), true) = (&m.0.motion, flat(l.stood.at, at) < 250.0) {
             boat::lie_afloat(b, &mut m.1, dt, &PhysicsAround { physics, land: &ground, skip: [Some(l.collider), None] });
         } } }
         if left.iter().filter(|l| !l.kept).count() > KEEP {

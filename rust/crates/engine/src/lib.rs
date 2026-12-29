@@ -20,6 +20,7 @@ pub mod hand;
 pub mod held;
 pub mod input;
 pub mod hits;
+pub mod knock;
 pub mod looks;
 pub mod settings;
 pub mod lots;
@@ -404,7 +405,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
     })?;
     r.lens("vehicle.step", Lens { sub: VEHICLE_STEP, lay: lay_car, take: take_car })?;
     r.add("wreck.ram", 140, Rate::Step, |w, dt| { w.ram(dt); w.fall(dt) })?;
-    r.add("rider.step", 150, Rate::Step, |w, dt| { w.walk(dt); w.idle(dt) })?;
+    r.add("rider.step", 150, Rate::Step, |w, dt| { w.walk(dt); w.knocked(dt); w.idle(dt) })?;
     r.add("arms.fly", 160, Rate::Step, |w, dt| w.fly_on(dt))?;
     r.add("parked.step", 190, Rate::Step, |w, _| { w.standing(); w.tell_drivers() })?;
     r.add("traffic.step", 200, Rate::Step, |w, dt| {

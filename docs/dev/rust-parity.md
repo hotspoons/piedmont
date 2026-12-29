@@ -86,7 +86,7 @@ Each is nearly alone in its files.
 | Dents | `vehicle/dents.ts` | There: every car, driven, left, parked or thrown, is pressed in where it was hit, deeper each time, by what it runs into, by other cars, by rounds and by blasts; R straightens the player's. The card does it, and a car costs eight bytes. Not in the ray traced picture; one that is far off is straight again once nobody keeps it solid | - | `engine/dents.rs`, `render/shaders/dent.wgsl` |
 | Get in and out, horses, motorcycles, aircraft; traffic cars | `modes/rides.ts` | There | | |
 | Put the driver out, their gear stays in the car | `modes/gear.ts` | Missing | M | `engine/rides.rs`, `engine/people.rs` |
-| Things left standing can be knocked over | `modes/knock.ts`, `vehicle/stoodcars.ts` | Missing | M | `engine/rides.rs`, `engine/physics.rs` |
+| Things left standing can be knocked over | `modes/knock.ts`, `vehicle/stoodcars.ts` | There: whatever the player got off or a level put there has its own weight once something heavy, a blast or a burst reaches it; an animal gets up again, a bicycle lies until somebody gets on, a boat drifts off, a car rolls and is parked where it stops | - | `engine/knock.rs` |
 | Boats at the shores | `modes/moorings.ts` | Missing | S | `engine/rides.rs`, `engine/water.rs` |
 | Wake and spray | `modes/wake.ts` | There | – | `engine/wake.rs` (where the boat was, and its drops), `view/wake.rs`, `shaders/wash.wgsl`: the waves and the foam are part of the water, not a strip over it. Not yet: other boats do not rock in it, and it does not turn back from a bank |
 | Boats ride the drawn waves | `visuals/waterReflect.ts` | There: one list of waves (`engine/waves.rs`) for what is drawn and what floats | | |

@@ -36,7 +36,11 @@ fn slot<'a>(n: &'a mut Numbers, key: &str) -> Option<&'a mut f64> {
     let b = &mut n.blast;
     Some(match key { "speed" => &mut n.speed, "reach" => &mut b.reach, "throw" => &mut b.push, "lift" => &mut b.lift, "harm" => &mut b.harm, "energy" => &mut b.energy, "rate" => &mut n.rate, "range" => &mut n.range, "push" => &mut n.push, "dent" => &mut n.dent, "spread" => &mut n.spread, "hand" => &mut n.hand, _ => return None })
 }
-impl Arms { pub(crate) fn chance(&mut self) -> f64 { self.luck.next() } }
+impl Arms {
+    pub(crate) fn chance(&mut self) -> f64 { self.luck.next() }
+    /// is that parked car on the move?
+    pub(crate) fn rolls(&self, n: u32) -> bool { self.rolling.iter().any(|r| r.0 == n) }
+}
 impl Tuned for Arms {
     fn id(&self) -> &'static str { "arms" }
     fn title(&self) -> &'static str { "Guns and missiles" }
@@ -284,6 +288,8 @@ impl World {
                 self.warm(i, dir, push, dent)
             }
             (_, Who::Solid(c)) => {
+                // (what the player left there is let go by it)
+                let still = self.physics.colliders.get(c).and_then(|c| c.parent()).is_some_and(|b| !self.physics.bodies[b].is_dynamic());
                 if self.solid.who.contains_key(&c) { self.knock(c, 5000.0, dir.map(|v| v * 4.0)); }
                 else if let Some(b) = self.physics.colliders.get(c).and_then(|c| c.parent()) {
                     if what == What::Car { self.arms.dents.press(&self.physics, b, end, dent * HOLE) }
@@ -291,6 +297,7 @@ impl World {
                     // (its weight in a fair part: a wreck is pushed along by a burst)
                     if b.is_dynamic() { let p = b.mass() * push as f32 * 0.35; b.apply_impulse_at_point(vec(dir) * p, vec(end), true) }
                 }
+                if still { self.shot_at(c, dir, push); }
             }
             _ => {}
         }
@@ -401,6 +408,8 @@ impl World {
         // parked ones are let go
         let parked: Vec<_> = self.left.iter().filter_map(|l| if let Empty::Car(c) = &l.what { let (k, d) = part(c.0.pose(&self.physics).0); (k > 0.05).then_some((l.n, way(d, k, b.push), k)) } else { None }).collect();
         for (i, v, k) in parked { if let Some(h) = self.roll(i, v, b.harm * k) { self.arms.dents.press(&self.physics, h, at, b.harm * k * CAVE); done.push(h) } }
+        // whatever else was got off, too
+        done.extend(self.topple(at, &b));
         n += done.len();
         // everything that is loose already, the player's own car as well
         let mine = self.car.as_ref().map(|c| c.body);
@@ -465,9 +474,14 @@ impl World {
     /// a parked car is let go and thrown; it stands wherever it comes to rest
     fn roll(&mut self, n: u32, v: V, harm: f64) -> Option<RigidBodyHandle> {
         let Empty::Car(c) = &mut self.left.iter_mut().find(|l| l.n == n)?.what else { return None };
-        if !self.arms.rolling.iter().any(|r| r.0 == n) { c.0.park(&mut self.physics, false); self.arms.rolling.push((n, 0.0)) }
         c.0.state.damage = (c.0.state.damage + harm).min(1.0);
-        c.0.shove(&mut self.physics, v, [v[2] * 0.16, 0.4, -v[0] * 0.16]);
+        self.loosen(n, v, -1.0)
+    }
+    /// The same with no harm done: it rolls until it stands still again. `spin`: rad/s about its own height; below 0: over, the way it was thrown.
+    pub(crate) fn loosen(&mut self, n: u32, v: V, spin: f64) -> Option<RigidBodyHandle> {
+        let Empty::Car(c) = &mut self.left.iter_mut().find(|l| l.n == n)?.what else { return None };
+        if !self.arms.rolls(n) { c.0.park(&mut self.physics, false); self.arms.rolling.push((n, 0.0)) }
+        c.0.shove(&mut self.physics, v, if spin < 0.0 { [v[2] * 0.16, 0.4, -v[0] * 0.16] } else { [0.0, spin, 0.0] });
         Some(c.0.body)
     }
     /// What was thrown comes to rest, and is forgotten once it is old and nobody is near.
