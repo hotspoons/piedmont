@@ -7,6 +7,13 @@ use serde_json::{json, Value};
 
 /// the maps that come with the program, by the name of their folder and as people call them; the first is where one begins
 pub fn ours() -> Vec<(String, String)> { serde_json::from_str(include_str!("../../../tools/maps.json")).expect("tools/maps.json") }
+/// a map's folder as people would write it: odenton-md is Odenton, MD
+fn words(slug: &str) -> String {
+    let mut w: Vec<String> = slug.split(['-', '_']).filter(|w| !w.is_empty()).map(String::from).collect();
+    let state = w.pop_if(|s| s.len() == 2 && !slug.starts_with(s.as_str()));
+    if let Some(f) = w.first_mut() { let up = f.chars().next().map_or(0, char::len_utf8); let head = f[..up].to_uppercase(); f.replace_range(..up, &head) }
+    w.join(" ") + &state.map_or(String::new(), |s| format!(", {}", s.to_uppercase()))
+}
 /// what is kept between runs
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings { pub map: Option<String>, pub vehicle: String, pub weather: Choice, /** by the sun; none: never chosen */ pub hour: Option<f64>, /** which of SEASONS */ pub season: usize, /** 0 to 1 each */ pub volume: f64, pub engine: f64, pub effects: f64, /** s the press that got into a vehicle is held for a new one */ pub hold: f64 }
@@ -79,9 +86,9 @@ impl Menu {
     }
     fn here(&mut self) { self.map = self.maps.iter().position(|m| Some(&m.0) == self.now.map.as_ref()).unwrap_or(0) }
     /// the maps there are, once they are known
-    pub fn know(&mut self, names: Vec<String>) {
+    pub fn know(&mut self, maps: Vec<(String, Option<String>)>) {
         let ours = ours();
-        self.maps = names.into_iter().map(|n| { let t = ours.iter().find(|o| o.0 == n).map_or(n.clone(), |o| o.1.clone()); (n, t) }).collect();
+        self.maps = maps.into_iter().map(|(n, t)| { let t = t.or_else(|| ours.iter().find(|o| o.0 == n).map(|o| o.1.clone())).unwrap_or_else(|| words(&n)); (n, t) }).collect();
         self.here()
     }
     /// A key by the browser's name for it, as it goes down, or down again by being held. True: it was the menu's, and nobody else is to have it.
@@ -253,12 +260,13 @@ mod tests {
     #[test]
     fn a_pad_alone_is_enough() {
         let (mut w, mut m) = (world(), Menu::new(Settings::default(), true));
-        m.know(vec!["a".into(), "b".into()]);
+        m.know(vec![("a".into(), None), ("b".into(), Some("B town".into()))]);
+        assert_eq!((words("odenton-md"), words("crofton-world"), m.maps[1].1.as_str()), ("Odenton, MD".into(), "Crofton world".into(), "B town"));
         m.now.map = Some("a".into());
         press(&mut m, &mut w, 9);
         assert!(m.open && w.paused);
         press(&mut m, &mut w, 13); press(&mut m, &mut w, 15);
-        assert!(m.lines(&w).iter().any(|l| l.on && l.cells[2].1 == "b"));
+        assert!(m.lines(&w).iter().any(|l| l.on && l.cells[2].1 == "B town"));
         press(&mut m, &mut w, 0);
         assert!(!m.open && !w.paused && m.asks == [Ask::Map("b".into())] && m.changed);
         // down to the weather, one on

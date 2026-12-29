@@ -43,7 +43,7 @@ fn play(mut o: Options, extend: Extend) -> Result<(), String> {
 /// The map that is asked for, or the one of that name that came with the program where the other cannot be had.
 fn map(m: &str, data: Option<&str>) -> Result<(Site, Place), String> {
     Place::find(m, data).and_then(|p| piedmont_os::map(&p)).or_else(|e| {
-        let ours = options::packed().filter(|p| place::maps(p).iter().any(|n| n == m)).ok_or_else(|| e.clone())?;
+        let ours = options::packed().filter(|p| place::maps(p).iter().any(|n| n.0 == m)).ok_or_else(|| e.clone())?;
         // (without --data nobody asked for another)
         if data.is_some() { eprintln!("piedmont: {e}; the {m} that came with the program is used") }
         piedmont_os::map(&Place::find(m, Some(&ours))?)

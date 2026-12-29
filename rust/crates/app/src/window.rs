@@ -38,15 +38,15 @@ fn listen(o: &Options) -> Option<Speaker> {
     s.ears.sfx.volumes(o.volumes);
     Some(s)
 }
-struct Play<'a> { speaker: Option<Speaker>, /** nobody can see the window */ behind: bool, again: Again<'a>, menu: Menu, /** where the mouse is in the picture, 0 to 1 */ mouse: [f64; 2], maps: Vec<Map>, find: mpsc::Receiver<Vec<Map>>, /** the map to open, once a picture has said so */ next: Option<(Map, bool)>, meter: Meter, game: Game, o: Options, display: OwnedDisplayHandle, screen: Option<Screen>, pads: Pads, last: Instant, news: News, times: Times, dragging: bool, held: bool, /** the key beside the space bar is down */ alt: bool, failed: Option<String> }
+struct Play<'a> { speaker: Option<Speaker>, /** nobody can see the window */ behind: bool, again: Again<'a>, menu: Menu, /** where the mouse is in the picture, 0 to 1 */ mouse: [f64; 2], maps: Vec<Map>, find: mpsc::Receiver<Vec<(Map, Option<String>)>>, /** the map to open, once a picture has said so */ next: Option<(Map, bool)>, meter: Meter, game: Game, o: Options, display: OwnedDisplayHandle, screen: Option<Screen>, pads: Pads, last: Instant, news: News, times: Times, dragging: bool, held: bool, /** the key beside the space bar is down */ alt: bool, failed: Option<String> }
 
 /// every map there is: those where the player says maps are, and those that came with the program
-fn maps(data: Option<String>) -> mpsc::Receiver<Vec<Map>> {
+fn maps(data: Option<String>) -> mpsc::Receiver<Vec<(Map, Option<String>)>> {
     let (tell, hear) = mpsc::channel();
     // (an address may take its time)
     std::thread::spawn(move || {
-        let mut v: Vec<Map> = vec![];
-        for d in [data, packed()].into_iter().flatten() { for n in place::maps(&d) { if v.iter().all(|m| m.0 != n) { v.push((n, Some(d.clone()))) } } }
+        let mut v: Vec<(Map, Option<String>)> = vec![];
+        for d in [data, packed()].into_iter().flatten() { for (n, called) in place::maps(&d) { if v.iter().all(|m| m.0.0 != n) { v.push(((n, Some(d.clone())), called)) } } }
         let _ = tell.send(v);
     });
     hear
@@ -172,7 +172,7 @@ impl Play<'_> {
         if !on { for b in ["Mouse0", "Mouse1", "Mouse2"] { self.game.world.input.release(b) } }
     }
     fn picture(&mut self, l: &ActiveEventLoop) {
-        if let Ok(v) = self.find.try_recv() { self.menu.know(v.iter().map(|m| m.0.clone()).collect()); self.maps = v }
+        if let Ok(v) = self.find.try_recv() { self.menu.know(v.iter().map(|m| (m.0.0.clone(), m.1.clone())).collect()); self.maps = v.into_iter().map(|m| m.0).collect() }
         if self.next.as_ref().is_some_and(|n| n.1) { let m = self.next.take().unwrap().0; self.open(m) }
         let panel = self.next.as_mut().map(|n| { n.1 = true; vec![format!("opening {} ...", n.0 .0)] }).unwrap_or_else(|| self.panel());
         let (now, w) = (Instant::now(), &mut self.game.world);
