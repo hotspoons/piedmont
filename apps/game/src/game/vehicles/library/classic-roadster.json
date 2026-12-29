@@ -5,6 +5,7 @@
   "note": "Light, rear drive, not much power and not much grip. Slides at sensible speeds.",
   "order": 330,
   "suits": ["hero-car"],
+  "places": { "traffic": 0.3 },
   "tab": false,
   "icon": "m-car",
   "mass": 960,

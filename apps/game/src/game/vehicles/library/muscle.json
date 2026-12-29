@@ -5,6 +5,7 @@
   "note": "Heavy, rear drive, enormous torque and not enough tyre. Lights them up in three gears.",
   "order": 350,
   "suits": ["hero-car"],
+  "places": { "traffic": 1.2 },
   "tab": false,
   "icon": "m-car",
   "mass": 1740,

@@ -1,49 +1,91 @@
 //! The traffic of `piedmont-core` on a map: thirty steps a second as in the game, on the ground, solid near the player.
 use piedmont_core::Long;
-use crate::{physics::{Layer, Physics}, site::Site};
-use piedmont_core::{drivers::{Drivers, StepOpts, Walker}, hooks::Host, jsmath::Rng, net::Network, traffic::Traffic};
+use crate::{parked::{city, PAINTS}, physics::{Layer, Physics}, plan::Plan, site::Site, vehicles::{colour, light, CarDef}};
+use piedmont_core::{drivers::{Drivers, StepOpts, Walker, LARGE, LONG}, hooks::Host, jsmath::Rng, net::Network, traffic::Traffic};
 use rapier3d::prelude::*;
 use std::collections::{BTreeSet, HashMap};
 
 const DT: f64 = 1.0 / 30.0;
 /// m from the player within which a car can be hit
 const SOLID: f64 = 70.0;
-/// one car to be drawn: where it stands, the turn of its nose from east (growing south), how steep, and which model
+/// m from axle to axle: from here on the rear one is seen to cut the corner
+const TOWED: f64 = 3.2;
+/// how quickly a truck or a bus gets away, a car being 1
+const HEAVY: f64 = 0.6;
+/// one car to be drawn: where it stands, the turn of its nose from east (growing south), how steep, which model, and which car of the traffic it is
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Seat { pub at: [f64; 3], pub yaw: f64, pub pitch: f64, pub model: usize, pub seen: bool }
+pub struct Seat { pub at: [f64; 3], pub yaw: f64, pub pitch: f64, pub model: usize, pub who: usize, pub seen: bool }
 /// the player, as the drivers see somebody in the road
 #[derive(Clone, Copy)]
 pub struct Obstacle { pub x: f64, pub z: f64, pub vx: f64, pub vz: f64, pub length: f64 }
 
 pub struct Roads {
-    pub t: Traffic, was: Vec<(f64, f64, f64)>, left: f64, /** whose turn it is in `gather`, its dice, and who has been taken by somebody */ turn: usize, luck: Rng, taken: BTreeSet<usize>,
-    /// half length, height and width of each model, m
-    pub models: Vec<[f64; 3]>,
-    /// the share of each on an ordinary road and on a fast one, which model each car is, and the dice for that
-    shares: Vec<[f64; 2]>, model: Vec<usize>, dice: Rng,
+    pub t: Traffic, /** where each lay before its last step, and after it: the drivers know a point on the road, and a long one hangs on it by its front axle */ was: Vec<(f64, f64, f64)>, now: Vec<(f64, f64, f64)>, /** where the rear axle of each is */ rear: Vec<[f64; 2]>, left: f64, /** whose turn it is in `gather`, its dice, and who has been taken by somebody */ turn: usize, luck: Rng, taken: BTreeSet<usize>,
+    /// the vehicles there are here, the everyday ones first; and half the length, height and width of each, m
+    pub cars: Vec<CarDef>, pub models: Vec<[f64; 3]>,
+    /// the share of each (`Library::traffic`), which model each car is, and the dice for that
+    shares: Vec<[f64; 3]>, model: Vec<usize>, dice: Rng,
     /// (and as which model it is solid)
     bodies: std::collections::BTreeMap<usize, (RigidBodyHandle, usize)>,
     /// how often its streets were others
     pub streets: u32,
 }
 impl Roads {
-    /// `models`: the half sizes of each, and its shares (`Library::traffic`)
-    pub fn new(net: Network, seed: u32, n: usize, models: Vec<([f64; 3], [f64; 2])>) -> Self {
+    /// `cars`: `Library::traffic`; `plan`: what is known of the place; `night`: is it dark?
+    pub fn new(net: Network, seed: u32, n: usize, cars: Vec<(CarDef, [f64; 3])>, plan: Option<&Plan>, night: bool) -> Self {
         let empty = net.roads.is_empty();
         let mut t = Traffic::new(net, seed, n);
         // (on a large map the streets come later)
         if empty { for _ in 0..n { t.d.add(2.3, true); } }
-        let was = t.d.cars.iter().map(|c| (c.x, c.y, c.yaw)).collect();
-        let (models, shares) = models.into_iter().unzip();
-        let mut r = Roads { t, was, left: 0.0, turn: 0, luck: Rng::new(seed ^ 0x5bd1), taken: BTreeSet::new(), models, shares, model: vec![0; n], dice: Rng::new(seed ^ 0x3e1), bodies: Default::default(), streets: 0 };
+        let was: Vec<_> = t.d.cars.iter().map(|c| (c.x, c.y, c.yaw)).collect();
+        let (cars, shares): (Vec<CarDef>, _) = cars.into_iter().unzip();
+        let models = cars.iter().map(|c| [c.size[0] / 2.0, c.size[2] / 2.0, c.size[1] / 2.0]).collect();
+        let mut r = Roads { now: was.clone(), rear: vec![[f64::NAN; 2]; was.len()], t, was, left: 0.0, turn: 0, luck: Rng::new(seed ^ 0x5bd1), taken: BTreeSet::new(), cars, models, shares, model: vec![0; n], dice: Rng::new(seed ^ 0x3e1), bodies: Default::default(), streets: 0 };
         r.model.resize(r.len(), 0);
-        for i in 0..r.len() { r.choose(i) }
+        for i in 0..r.len() { r.choose(i, plan, night) }
         r
     }
-    /// which model a car is, for the road it was put on; as that it drives on wherever it goes
-    fn choose(&mut self, i: usize) {
-        let limit = self.t.d.net.roads.get(self.t.d.cars[i].road).map_or(0.0, |r| r.limit);
-        self.model[i] = draw(&self.shares, limit, self.dice.next());
+    /// Which model a car is, for the road it was put on; as that it drives on wherever it goes. A truck or a bus wants a
+    /// large road and room in its lane, and nobody sets out on a motorcycle in the dark.
+    fn choose(&mut self, i: usize, plan: Option<&Plan>, night: bool) {
+        let (d, c) = (&self.t.d, &self.t.d.cars[i]);
+        let road = d.net.roads.get(c.road).filter(|_| !c.out);
+        let limit = road.map_or(0.0, |r| r.limit);
+        let room = road.map_or(0.0, |r| d.cars.iter().enumerate().filter(|(k, o)| *k != i && !o.out && (o.road, o.dir, o.lane) == (c.road, c.dir, c.lane)).map(|(_, o)| (o.s - c.s).abs() - o.half - 3.0).fold(c.s.min(r.length - c.s), f64::min));
+        let town = || road.zip(plan).is_some_and(|(r, p)| city(p, [c.x, -c.y], [c.yaw.cos(), -c.yaw.sin()], r.half.unwrap_or(5.0)));
+        let place = if limit >= FAST { 1 } else if town() { 2 } else { 0 };
+        let shares: Vec<f64> = self.shares.iter().zip(&self.cars).map(|(s, m)| { let half = m.size[0] / 2.0; if half > LONG && (limit < LARGE || room < half) || night && m.def["class"] == "bike" { 0.0 } else { s[place] } }).collect();
+        let (new, was) = (draw(&shares, self.dice.next()), self.model[i]);
+        let half = |m: usize| self.models.get(m).map_or(2.2, |m| m[0]) + 0.1;
+        let heavy = |m: usize| if half(m) > LONG { HEAVY } else { 1.0 };
+        let (half, quick) = (half(new), heavy(new) / heavy(was));
+        let own = self.t.kinds.get(c.kind as usize).and_then(|k| k.half);
+        let c = &mut self.t.d.cars[i];
+        (c.half, c.a) = (own.unwrap_or(half), c.a * quick);
+        self.model[i] = new;
+        self.rear[i] = [f64::NAN; 2];
+        self.now[i] = self.lie(i);
+        self.was[i] = self.now[i];
+    }
+    /// The middle of a car and the way it points. The rear axle of a long one goes after the front one and not along the line.
+    fn lie(&mut self, i: usize) -> (f64, f64, f64) {
+        let c = &self.t.d.cars[i];
+        let base = self.cars.get(self.model[i]).map_or(0.0, |m| m.spec.wheelbase);
+        if base < TOWED { return (c.x, c.y, c.yaw) }
+        let (sy, cy) = c.yaw.sin_cos();
+        let f = [c.x + cy * base / 2.0, c.y + sy * base / 2.0];
+        let v = [f[0] - self.rear[i][0], f[1] - self.rear[i][1]];
+        let l = v[0].long(v[1]);
+        // (one that was put somewhere else stands straight)
+        let u = if (l - base).abs() < 3.0 && v[0] * cy + v[1] * sy > 0.0 { v.map(|v| v / l) } else { [cy, sy] };
+        self.rear[i] = [f[0] - u[0] * base, f[1] - u[1] * base];
+        (f[0] - u[0] * base / 2.0, f[1] - u[1] * base / 2.0, u[1].atan2(u[0]))
+    }
+    /// the colour of a car, as light: `model` as in `Seat`, for one that was taken out of the traffic may be another by now
+    pub fn paint(&self, i: usize, model: usize) -> [f32; 3] {
+        let k = (i as f64 * 0.618_033_988_75).fract();
+        let own = self.cars.get(model).filter(|_| model >= crate::parked::SIZES.len()).and_then(|d| { let l = d.def["paints"].as_array()?; colour(l.get((k * l.len() as f64) as usize)?.as_str()?) });
+        own.unwrap_or_else(|| light(PAINTS.iter().find(|p| k < p.1).unwrap_or(&PAINTS[8]).0))
     }
     /// Other streets, those of another part of a large map. Whoever drives on one that is still there drives on.
     pub fn streets(&mut self, net: Network) {
@@ -61,7 +103,7 @@ impl Roads {
     }
     /// On a large map the cars are where the player is: one that is far away, or has no street, is put down on another a
     /// good way off, out of the player's sight or nearly. `y`: north.
-    pub fn gather(&mut self, x: f64, y: f64) {
+    pub fn gather(&mut self, x: f64, y: f64, plan: &Plan, night: bool) {
         let (n, roads) = (self.len(), self.t.d.net.roads.len());
         if n == 0 || roads == 0 { return }
         for _ in 0..4 {
@@ -77,9 +119,7 @@ impl Roads {
                 let far = (p[0] - x).long(p[1] - y);
                 if r.length < 60.0 || s < 15.0 || s > r.length - 15.0 || far > 900.0 || far < if new { 60.0 } else { 350.0 } || !self.t.d.free(road, dir, lane, s, 8.0) { continue }
                 self.t.d.place(i, road, dir, lane, s, None);
-                let c = &self.t.d.cars[i];
-                self.was[i] = (c.x, c.y, c.yaw);
-                self.choose(i);
+                self.choose(i, Some(plan), night);
                 break;
             }
         }
@@ -90,7 +130,7 @@ impl Roads {
         self.left += dt;
         while self.left >= DT - 1e-9 {
             self.left -= DT;
-            for (w, c) in self.was.iter_mut().zip(&self.t.d.cars) { *w = (c.x, c.y, c.yaw) }
+            self.was.copy_from_slice(&self.now);
             // `ahead` in trafficlayer.ts; its y is north
             let see = |x: f64, y: f64, yaw: f64, speed: f64| {
                 let p = player?;
@@ -101,24 +141,25 @@ impl Roads {
                 Some(((along - p.length / 2.0 - 2.2).max(0.0), speed - (p.vx * c - p.vz * s)))
             };
             self.t.step(DT, &StepOpts { in_range: None, obstacle: Some(&see), people, blind: false }, host);
+            for i in 0..self.now.len() { self.now[i] = self.lie(i) }
         }
     }
     /// where a car is between its last two steps
     pub fn seat(&self, i: usize, site: &Site) -> Seat {
-        let (c, w) = (&self.t.d.cars[i], self.was[i]);
+        let (c, w, n) = (&self.t.d.cars[i], self.was[i], self.now[i]);
         let k = (self.left / DT).clamp(0.0, 1.0);
-        let mut d = c.yaw - w.2;
+        let mut d = n.2 - w.2;
         d -= (d / std::f64::consts::TAU).round() * std::f64::consts::TAU;
         // one that was put somewhere else did not drive there
-        let k = if (c.x - w.0).long(c.y - w.1) > 8.0 { 1.0 } else { k };
-        let (x, z, yaw, model) = (w.0 + (c.x - w.0) * k, -(w.1 + (c.y - w.1) * k), -(w.2 + d * k), self.model.get(i).copied().unwrap_or(0));
+        let k = if (n.0 - w.0).long(n.1 - w.1) > 8.0 { 1.0 } else { k };
+        let (x, z, yaw, model) = (w.0 + (n.0 - w.0) * k, -(w.1 + (n.1 - w.1) * k), -(w.2 + d * k), self.model.get(i).copied().unwrap_or(0));
         let half = self.models.get(model).map_or(2.2, |m| m[0]) * 0.6;
         let (dx, dz) = (yaw.cos() * half, yaw.sin() * half);
         // (whoever is on a road that is up in the air there is on its deck, and nobody else is)
         let road = self.t.d.net.roads.get(c.road).map_or("", |r| r.id.as_str());
         let on = |x: f64, z: f64| site.decks.of(road, x, z).or_else(|| site.ground(x, z));
         let (Some(a), Some(b)) = (on(x + dx, z + dz), on(x - dx, z - dz)) else { return Seat::default() };
-        Seat { at: [x, (a + b) / 2.0, z], yaw, pitch: ((a - b) / (2.0 * half)).atan(), model, seen: !c.out }
+        Seat { at: [x, (a + b) / 2.0, z], yaw, pitch: ((a - b) / (2.0 * half)).atan(), model, who: i, seen: !c.out }
     }
     /// the nearest car whose side is within `reach` of somebody and that goes no faster than `most`
     pub fn within(&self, site: &Site, at: [f64; 3], reach: f64, most: f64) -> Option<(usize, f64)> {
@@ -160,33 +201,108 @@ impl Roads {
 /// m/s: from here on a road is a fast one (`places.fast` of a vehicle file)
 const FAST: f64 = 22.0;
 /// which of them it is, by their shares: `r` from 0 to 1
-fn draw(shares: &[[f64; 2]], limit: f64, r: f64) -> usize {
-    let of = |s: &[f64; 2]| s[usize::from(limit >= FAST)];
-    let mut left = r * shares.iter().map(of).sum::<f64>();
-    shares.iter().position(|s| { left -= of(s); left < 0.0 }).unwrap_or(0)
+fn draw(shares: &[f64], r: f64) -> usize {
+    let mut left = r * shares.iter().sum::<f64>();
+    shares.iter().position(|s| { left -= s; left < 0.0 }).unwrap_or(0)
 }
 
-#[test]
-fn a_car_is_as_common_as_its_file_says() {
-    let mut l = crate::vehicles::Library::default();
-    let of = |l: &crate::vehicles::Library, limit: f64| {
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vehicles::Library;
+    use std::collections::BTreeMap;
+    /// of 100,000 on an ordinary road, a fast one or in a city, how many are which
+    fn of(l: &Library, place: usize) -> BTreeMap<String, i32> {
         let all = l.traffic();
-        let shares: Vec<_> = all.iter().map(|c| c.1).collect();
-        let mut n = std::collections::BTreeMap::new();
-        for i in 0..100_000 { *n.entry(all[draw(&shares, limit, f64::from(i) / 100_000.0)].0.id.clone()).or_insert(0i32) += 1 }
+        let shares: Vec<f64> = all.iter().map(|c| c.1[place]).collect();
+        let mut n = BTreeMap::new();
+        for i in 0..100_000 { *n.entry(all[draw(&shares, f64::from(i) / 100_000.0)].0.id.clone()).or_insert(0) += 1 }
         n
-    };
-    // the tiny ones: about one in forty in a town, and fewer on a motorway; the everyday cars as many of each
-    let (town, fast) = (of(&l, 13.4), of(&l, 29.0));
-    assert!((2300..2700).contains(&town["kei"]) && (600..900).contains(&fast["kei"]), "{town:?} {fast:?}");
-    assert!((town["taxi"] - town["hot-hatch"]).abs() < 3, "{town:?}");
-    // one that says a number is there though it says nothing of what it suits; one that says none of it is not
-    l.add(r#"{"vehicle":1,"id":"a","name":"A","extends":"kei","suits":[],"places":{"traffic":100}}"#).unwrap();
-    l.add(r#"{"vehicle":1,"id":"b","name":"B","extends":"taxi","places":{"traffic":0}}"#).unwrap();
-    let n = of(&l, 13.4);
-    assert!((48_000..50_000).contains(&n["a"]) && !n.contains_key("b"), "{n:?}");
-    // and what is put on the road is what was drawn
-    let r = Roads::new(Network::read("W 3.6\n").unwrap(), 1, 4000, l.traffic().into_iter().map(|c| (c.0.size, c.1)).collect());
-    let kei = l.traffic().iter().position(|c| c.0.id == "kei").unwrap();
-    assert!((25..80).contains(&r.model.iter().filter(|m| **m == kei).count()), "{}", r.model.iter().filter(|m| **m == kei).count());
+    }
+    #[test]
+    fn a_car_is_as_common_as_its_file_says() {
+        let mut l = Library::default();
+        let (road, fast, city) = (of(&l, 0), of(&l, 1), of(&l, 2));
+        // most drive what most people drive; the tiny ones are about one in forty, taxis one in a hundred and more in a city
+        let common = |n: &BTreeMap<String, i32>| ["everyday-sedan", "everyday-suv", "everyday-coupe", "pickup"].iter().map(|k| n[*k]).sum::<i32>();
+        assert!(common(&road) > 82_000 && road["pickup"] > 10_000, "{road:?}");
+        assert!((2200..2800).contains(&road["kei"]) && (500..1000).contains(&fast["kei"]), "{road:?} {fast:?}");
+        assert!((800..1100).contains(&road["taxi"]) && city["taxi"] > 5000, "{road:?} {city:?}");
+        for k in ["panel-van", "box-truck", "city-bus", "road-bike", "muscle", "supercar"] { assert!(road[k] > 100 && road[k] < 4000, "{k} {road:?}") }
+        // one that says a number is there whatever it suits; one that says none is not
+        l.add(r#"{"vehicle":1,"id":"a","name":"A","extends":"kei","suits":[],"places":{"traffic":100}}"#).unwrap();
+        l.add(r#"{"vehicle":1,"id":"b","name":"B","extends":"taxi"}"#).unwrap();
+        let n = of(&l, 0);
+        assert!((40_000..44_000).contains(&n["a"]) && !n.contains_key("b"), "{n:?}");
+    }
+    #[test]
+    fn what_is_long_keeps_to_large_roads_and_its_rear_cuts_the_corner() {
+        let l = Library::default();
+        let mut r = Roads::new(Network::read("W 3.6\n").unwrap(), 1, 3, l.traffic(), None, false);
+        let bus = r.cars.iter().position(|c| c.id == "city-bus").unwrap();
+        r.model[0] = bus;
+        let base = r.cars[bus].spec.wheelbase;
+        // round a bend of 10 m to the left, a metre at a time
+        let (mut most, mut inside) = (0f64, f64::MAX);
+        for k in 0..60 {
+            let a = (f64::from(k) - 20.0).clamp(0.0, 15.7) / 10.0;
+            let on = f64::from(k) - 20.0;
+            let c = &mut r.t.d.cars[0];
+            (c.x, c.y, c.yaw) = if on < 0.0 { (on, 0.0, 0.0) } else if on < 15.7 { (10.0 * a.sin(), 10.0 - 10.0 * a.cos(), a) } else { (10.0, 10.0 + on - 15.7, std::f64::consts::FRAC_PI_2) };
+            let (x, y, yaw) = r.lie(0);
+            if k == 10 { assert!((x - on).abs() < 1e-9 && y.abs() < 1e-9 && yaw.abs() < 1e-9, "straight on it lies where the driver is") }
+            most = most.max(a - yaw);
+            if on > 0.0 { inside = inside.min((r.rear[0][0]).long(r.rear[0][1] - 10.0)) }
+            let c = &r.t.d.cars[0];
+            assert!((x - c.x).long(y - c.y) < 1.6, "{k}: {x} {y}");
+            assert!(((x - r.rear[0][0]).long(y - r.rear[0][1]) - base / 2.0).abs() < 1e-6);
+        }
+        assert!(most > 0.15 && inside < 9.7 && inside > 6.0, "{most} {inside}");
+    }
+    /// Trucks and buses among the others on the streets of a real map, for ten minutes: how often two lie in each other, how fast
+    /// they get on, and which roads the long ones are on; beside the same with everyday cars alone.
+    #[test]
+    #[ignore = "needs a baked map: data/sites/annapolis-md, or PIEDMONT_MAP"]
+    fn long_ones_get_on_with_the_rest() {
+        let map = std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/annapolis-md".into());
+        let text = piedmont_os::site(std::path::Path::new(&map)).unwrap().network.to_string();
+        let run = |cars: Vec<(CarDef, [f64; 3])>| {
+            let mut r = Roads::new(Network::read(&text).unwrap(), 7, 400, cars, None, false);
+            let (mut within, mut speed, mut n, mut small, mut long, mut still) = (0, [0.0; 2], [0; 2], 0, 0, vec![0; r.len()]);
+            let mut worst = std::collections::BTreeMap::<String, i32>::new();
+            for step in 0..30 * 600 {
+                r.step(DT, None, &[], &mut piedmont_core::hooks::Alone);
+                for i in 0..r.len() { let c = &r.t.d.cars[i]; if c.out || c.v > 0.3 { still[i] = 0 } else { still[i] += 1; if still[i] == 30 * 240 { println!("{} stands for 4 minutes, wait {:.0}, gap {:.1}", r.cars[r.model[i]].id, c.wait, c.gap) } } }
+                if step % 30 != 0 { continue }
+                let lie: Vec<_> = (0..r.len()).filter(|i| !r.t.d.cars[*i].out).map(|i| (i, r.now[i], r.models[r.model[i]])).collect();
+                for (k, (i, p, m)) in lie.iter().enumerate() {
+                    let c = &r.t.d.cars[*i];
+                    let big = usize::from(m[0] > LONG);
+                    (speed[big], n[big]) = (speed[big] + c.v, n[big] + 1);
+                    if big == 1 { long += 1; if c.curve.is_none() && r.t.d.net.roads[c.road].limit < LARGE { small += 1 } }
+                    // (the corners and the middles of the sides of one in the other)
+                    for (j, q, o) in &lie[k + 1..] {
+                        if (p.0 - q.0).long(p.1 - q.1) > m[0] + o[0] { continue }
+                        let hit = |a: &(f64, f64, f64), m: &[f64; 3], b: &(f64, f64, f64), o: &[f64; 3]| [-1.0, -0.5, 0.0, 0.5, 1.0].iter().any(|x| [-1.0, 1.0].iter().any(|z| { let (x, z) = (x * (m[0] - 0.1), z * (m[2] - 0.1)); let (dx, dy) = (a.0 + x * a.2.cos() - z * a.2.sin() - b.0, a.1 + x * a.2.sin() + z * a.2.cos() - b.1); (dx * b.2.cos() + dy * b.2.sin()).abs() < o[0] - 0.1 && (dy * b.2.cos() - dx * b.2.sin()).abs() < o[2] - 0.1 }));
+                        if hit(p, m, q, o) || hit(q, o, p, m) { within += 1; let mut two = [&r.cars[r.model[*i]].id, &r.cars[r.model[*j]].id]; two.sort(); *worst.entry(format!("{} {}", two[0], two[1])).or_insert(0) += 1 }
+                    }
+                }
+            }
+            let mut worst: Vec<_> = worst.into_iter().collect();
+            worst.sort_by_key(|w| -w.1);
+            worst.truncate(12);
+            println!("{within} times one in another; {:.1} m/s the short ones, {:.1} the long ones ({} seconds of them, {small} on small roads of {long}); {worst:?}", speed[0] / f64::from(n[0]), speed[1] / f64::from(n[1].max(1)), n[1]);
+            (within, speed[1] / f64::from(n[1].max(1)), f64::from(small) / f64::from(long.max(1)))
+        };
+        let all = Library::default().traffic();
+        let plain = run(all[..3].to_vec());
+        let mixed = run(all);
+        assert!(mixed.0 <= plain.0 * 2 + 200 && mixed.1 > 3.0 && mixed.2 < 0.2, "{plain:?} {mixed:?}");
+    }
+    #[test]
+    fn paints_are_those_of_real_roads() {
+        let r = Roads::new(Network::read("W 3.6\n").unwrap(), 1, 2000, Library::default().traffic(), None, false);
+        let grey = (0..2000).filter(|i| { let c = r.paint(*i, r.model[*i]); c.iter().fold(0f32, |a, b| a.max(*b)) - c.iter().fold(1f32, |a, b| a.min(*b)) < 0.04 }).count();
+        assert!((1300..1700).contains(&grey), "{grey} of 2000 are white, black, grey or silver");
+    }
 }

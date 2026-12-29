@@ -20,7 +20,7 @@ export interface CarBody {
 }
 
 /** where in KINDS each of the street's bodies is (world/parkedcars.ts), as the share that finds it */
-const LOFT = { sedan: 0.2, suv: 0.7, coupe: 0.97 } as const
+const LOFT = { sedan: 0.2, suv: 0.7, coupe: 0.97, pickup: 1.5, van: 2.5 } as const
 
 /** `n`: which of its paints, 0 the one it has by itself */
 export function carBody(one: Vehicle, n = 0): CarBody {

@@ -10,6 +10,7 @@
   "//order": "Where it stands in lists. With tab false it is in the menu, and Tab passes it by.",
   "order": 340,
   "suits": ["hero-car", "traffic"],
+  "places": { "traffic": 4 },
   "tab": false,
   "icon": "m-car",
 
@@ -18,7 +19,7 @@
   "size": { "length": 4.62, "width": 1.85, "height": 1.42 },
 
   "//paints": "The first is the colour you get. Those standing about the world and in the traffic take any of them.",
-  "paints": ["#34507a", "#a9aeb2", "#22262a"],
+  "paints": ["#34507a", "#a9aeb2", "#22262a", "#e4e5e4", "#55595e"],
   "//movement": "How it moves: the car model has springs, tyres and an engine with gears. Every number has a usual value; these are the ones that make it this car.",
   "movement": {
     "model": "car",
