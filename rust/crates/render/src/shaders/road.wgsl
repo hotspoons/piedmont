@@ -212,7 +212,7 @@ fn laid(v: V, d: Dot) -> vec3f {
 @fragment fn fragment(v: V) -> @location(0) vec4f {
   // from a corner near the eye, so that a place is not kilometres of metres
   let w = v.at.xz - floor(frame.eye.xz / 64.0) * 64.0;
-  let dx = dpdx(w); let dy = dpdy(w); let r = fwidth(v.road.xy);
+  let dx = dpdx(w); let dy = dpdy(w); let r = fwidth(v.road.xy); let across = max(fwidth(v.lane.x), 1e-4);
   var d: Dot;
   d.w = w; d.px = max(1e-4, max(length(dx), length(dy))); d.pl = max(r.x, 1e-4); d.ps = max(r.y, 1e-4);
   let flags = v.kind.x != 0u && v.kind.x != 8u;
@@ -233,7 +233,7 @@ fn laid(v: V, d: Dot) -> vec3f {
     case 8u: {
       var under = v; under.lane.x = 0.0; c = asphalt(under, d);
       let gone = smoothstep(0.62, 0.95, d.m1.g * 0.55 + d.m2.r * 0.3 + d.st.g * 0.25);
-      c = mix(c, vec3f(0.6, 0.6, 0.58) * (0.8 + 0.2 * d.m1.r), line(v.lane.x, 0.06, max(fwidth(v.lane.x), 1e-4)) * (1.0 - 0.8 * gone));
+      c = mix(c, vec3f(0.6, 0.6, 0.58) * (0.8 + 0.2 * d.m1.r), line(v.lane.x, 0.06, across) * (1.0 - 0.8 * gone));
     }
     case 1u: { if (v.lane.y < 0.45) { c = sealed(v, d); } else { c = poured(v, d, 1u); } }
     default: { c = poured(v, d, v.kind.x); }
