@@ -49,6 +49,7 @@ pub mod waves;
 pub mod weather;
 pub mod wreck;
 
+use crate::modes::{place::{open_way, water_room}, row::Medium};
 use camera::{Camera, Seen};
 use car::{turn, Car, Controls, Quat, V};
 use clock::Clock;
@@ -276,7 +277,9 @@ impl Game {
         let Some(mut site) = site else { return Ok(g) };
         let at = s.at.unwrap_or([0.0, 0.0]);
         // (on a large map the roads there are only read once somebody is there)
-        let (at, yaw) = if site.pieces() { (at, f64::NAN) } else { beside(&site, at).unwrap_or((at, 0.0)) };
+        // (and a boat is looked for from the place itself)
+        let afloat = w.library.row(&s.vehicle).is_ok_and(|r| r.medium == Medium::Water);
+        let (at, yaw) = if site.pieces() || afloat { (at, f64::NAN) } else { beside(&site, at).unwrap_or((at, 0.0)) };
         w.camera.eye = [at[0], 0.0, at[1]];
         if s.traffic > 0 {
             let net = if site.pieces() { "W 3.6\n" } else { &site.network };
@@ -292,14 +295,18 @@ impl Game {
     /// all of the ground is there; without it this is asked again for every picture.
     pub fn ready(&mut self, wait: bool) -> Result<bool, String> {
         let Game { world: w, begin, .. } = self;
-        let Some((_, at, _)) = begin else { return Ok(true) };
+        let Some((start, at, _)) = begin else { return Ok(true) };
         if let Some(s) = w.site.as_mut() { if wait { s.settle(at[0], at[1]) } else { s.stream(at[0], at[1]); if !s.near(at[0], at[1]) { return Ok(false) } } }
-        let Some((s, mut at, mut yaw)) = begin.take() else { return Ok(true) };
-        if let (true, Some(site)) = (yaw.is_nan(), w.site.as_mut()) {
-            (at, yaw) = beside(site, at).unwrap_or((at, 0.0));
-            w.camera.eye = [at[0], 0.0, at[1]];
-            if wait { site.settle(at[0], at[1]) }
-        }
+        // (a boat waits for its water: whether the sea is near is only known by the ground round it)
+        let boat = w.library.row(&start.vehicle).ok().filter(|r| r.medium == Medium::Water);
+        let room = boat.as_ref().and_then(|b| w.around(None, |a| water_room(b, [at[0], w.ground(at[0], at[1]).unwrap_or(0.0), at[1]], a, rides::COAST).map(|p| (p, open_way(p, a)))));
+        if !wait && boat.is_some() && w.site.as_ref().is_some_and(|s| !s.known(at[0], at[1], room.map_or(site::SEEN, |(p, _)| (p[0] - at[0]).hypot(p[2] - at[1]) + 50.0))) { return Ok(false) }
+        let Some((mut s, mut at, mut yaw)) = begin.take() else { return Ok(true) };
+        // (and where there is none they stand by the road, and are told)
+        match (room, boat) { (Some((p, way)), _) => (at, yaw) = ([p[0], p[2]], way - std::f64::consts::FRAC_PI_2), (_, Some(b)) => { w.said.push(rides::no_water(&b)); s.vehicle = w.last_foot.clone(); yaw = f64::NAN } _ => {} }
+        if let (true, Some(site)) = (yaw.is_nan(), w.site.as_mut()) { (at, yaw) = beside(site, at).unwrap_or((at, 0.0)) }
+        w.camera.eye = [at[0], 0.0, at[1]];
+        if let (true, Some(site)) = (wait, w.site.as_mut()) { site.settle(at[0], at[1]) }
         solid::solid(w, usize::MAX);
         if w.library.is_car(&s.vehicle) {
             w.enter(&s.vehicle, s.handling.as_deref())?;
