@@ -193,8 +193,6 @@ found, and check it off (or delete it) when it is fixed, with the commit or link
 - **Turn restrictions are not baked** — `roadgraph.bin` has empty tables for them ([roadgraph.md](../roadgraph.md)). They are
   relations in the source, which the road query does not ask for.
 - **Maps that touch are not joined** while running; what is in the way is in [joining-maps.md](../joining-maps.md).
-- **Some roads of the old `crofton-world` lie at height 0** — 19 junctions, up to 52 m under the ground. An export with the
-  newer code, or `crofton-bowie-md` in its place, puts them right.
 - **Two-cascade sun shadows** — audited, not started; the route and its traps are in
   [specs/PLAN-CITY-LOOK.md](../specs/PLAN-CITY-LOOK.md) item 5. The one slop-newyork item from
   Rich's list (#3, lighting) still open.
