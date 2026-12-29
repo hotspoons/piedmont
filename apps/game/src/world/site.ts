@@ -342,7 +342,7 @@ export interface Manifest {
     /** `on`: what the line hangs from at each vertex, [kind, height, yaw] (bake/powerdoc.py); absent in an old bake */
     lines: { kind: string; voltage?: string | null; coords: [number, number, number][]; on?: [string, number, number][] }[]
     /** `inferred`: the map has the line and not the tower */
-    supports: { kind: string; x: number; y: number; z: number; height_m: number; yaw?: number; inferred?: boolean }[]
+    supports: { kind: string; x: number; y: number; z: number; height_m: number; mapped_m?: number; yaw?: number; inferred?: boolean }[]
   } | null
   /** retaining walls where a row of shops is cut into its hill (bake/pads.py): x, y, the ground at the foot, the top; and the way it faces */
   walls?: { pts: [number, number, number, number][]; n: [number, number] }[] | null

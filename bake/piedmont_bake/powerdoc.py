@@ -204,16 +204,24 @@ def again(web, write: bool = True) -> tuple[int, int]:
     return fused(power), fused(new)
 
 
+def _as_mapped(s: dict) -> dict:
+    """A support as the map has it: before a voltage or a road made it taller, and before a line turned it."""
+    s = {k: v for k, v in s.items() if k not in ("yaw", "mapped_m")} | {"height_m": s.get("mapped_m", s.get("height_m"))}
+    return s | {"_was": s["height_m"]}
+
+
 def hang(power: dict | None) -> dict | None:
-    """`{lines, supports}` with every line on its supports. The input is not changed."""
+    """
+    `{lines, supports}` with every line on its supports. The input is not changed. What comes out can go in again
+    and gives the same: it says what the map had (`mapped` on a line, `mapped_m` on a support made taller), and
+    neither the order of things nor a line that is left out has a say in the rest.
+    """
     if not power:
         return power
-    supports = [dict(s) for s in power.get("supports") or [] if not s.get("inferred")]
-    near = _Near(supports)
-    lines, todo, seen = [], [], set()
+    todo, seen = [], set()
     # a line that has been through here is put back as it was mapped first
-    raw = [{**ln, "coords": ln.get("mapped") or ln["coords"]} for ln in power.get("lines") or []]
-    raw.sort(key=lambda ln: 0 if ln.get("kind") == "line" else 1)
+    raw = [{**{k: v for k, v in ln.items() if k not in ("mapped", "on")}, "coords": ln.get("mapped") or ln["coords"]} for ln in power.get("lines") or []]
+    raw.sort(key=lambda ln: (0 if ln.get("kind") == "line" else 1, [list(p[:2]) for p in ln["coords"]]))
     for ln in raw:
         pts = ln.get("coords") or []
         key = tuple((p[0], p[1]) for p in pts)
@@ -221,6 +229,20 @@ def hang(power: dict | None) -> dict | None:
             continue
         seen.add(key)
         todo.append(ln)
+    while True:
+        out = _hang(power, todo)
+        if len(out["lines"]) == len(todo):
+            return out
+        # a line left out has claimed supports all the same: again without it, as the next run would have it
+        stays = {tuple((p[0], p[1]) for p in ln.get("mapped") or ln["coords"]) for ln in out["lines"]}
+        todo = [ln for ln in todo if tuple((p[0], p[1]) for p in ln["coords"]) in stays]
+
+
+def _hang(power: dict, todo: list) -> dict:
+    supports = [_as_mapped(s) for s in power.get("supports") or [] if not s.get("inferred")]
+    supports.sort(key=lambda s: (s["x"], s["y"], s["kind"]))
+    near = _Near(supports)
+    lines = []
     _whose(todo, supports)
     for n, ln in enumerate(todo):
         pts = ln["coords"]
@@ -278,7 +300,9 @@ def hang(power: dict | None) -> dict | None:
             del ln["mapped"]
         out.append(ln)
     for s in supports:
-        for k in ("_by", "_of", "_free"):
+        if s.get("_was") not in (None, s["height_m"]):
+            s["mapped_m"] = s["_was"]
+        for k in ("_by", "_of", "_free", "_was"):
             s.pop(k, None)
     # an inferred support nobody ended up hanging from (its line was dropped) does not stand
     used = {(p[0], p[1]) for ln in out for p in ln["coords"]}
@@ -323,7 +347,8 @@ def clear(power: dict | None, roads: list) -> int:
             if not 1 <= span <= 600:  # the viewer hangs no wire there
                 continue
             wire = LineString([(a[0], a[1]), (b[0], b[1])])
-            for k in sorted(tree.query(wire, predicate="intersects")):
+            over_roads = []
+            for k in tree.query(wire, predicate="intersects"):
                 hit = wire.intersection(flat[k])
                 for p in getattr(hit, "geoms", [hit]):
                     x, y = p.coords[0][:2]
@@ -331,18 +356,20 @@ def clear(power: dict | None, roads: list) -> int:
                     if k not in cum:
                         c = np.asarray([q[:3] for q in roads[k]], float)
                         cum[k] = (np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(c[:, :2], axis=0).T))]), c[:, 2])
-                    z = float(np.interp(flat[k].project(p.centroid), *cum[k]))
-                    drop = min(SAG_MAX, span * SAG) * 4 * t * (1 - t)
-                    lack = z + OVER_ROAD[kind] - ((a[2] + low[i] * tall[i]) * (1 - t) + (b[2] + low[i + 1] * tall[i + 1]) * t - drop)
-                    if lack <= 0:
-                        continue
-                    # the nearer support does the more of it; where it can do no more, the other one does the rest
-                    wa, wb = (1 - t) * low[i], t * low[i + 1]
-                    up = min(most[i] - tall[i], lack * wa / (wa * wa + wb * wb))
-                    over = min(most[i + 1] - tall[i + 1], max(0.0, lack - up * wa) / wb) if wb > 1e-6 else 0.0
-                    up = min(most[i] - tall[i], max(up, (lack - over * wb) / wa)) if wa > 1e-6 else 0.0
-                    tall[i] = min(most[i], math.ceil((tall[i] + up) * 2) / 2)
-                    tall[i + 1] = min(most[i + 1], math.ceil((tall[i + 1] + over) * 2) / 2)
+                    over_roads.append((t, float(np.interp(flat[k].project(p.centroid), *cum[k]))))
+            # along the wire, whatever order the roads came in: what one asks for is there for the next
+            for t, z in sorted(over_roads):
+                drop = min(SAG_MAX, span * SAG) * 4 * t * (1 - t)
+                lack = z + OVER_ROAD[kind] - ((a[2] + low[i] * tall[i]) * (1 - t) + (b[2] + low[i + 1] * tall[i + 1]) * t - drop)
+                if lack <= 0:
+                    continue
+                # the nearer support does the more of it; where it can do no more, the other one does the rest
+                wa, wb = (1 - t) * low[i], t * low[i + 1]
+                up = min(most[i] - tall[i], lack * wa / (wa * wa + wb * wb))
+                over = min(most[i + 1] - tall[i + 1], max(0.0, lack - up * wa) / wb) if wb > 1e-6 else 0.0
+                up = min(most[i] - tall[i], max(up, (lack - over * wb) / wa)) if wa > 1e-6 else 0.0
+                tall[i] = min(most[i], math.ceil((tall[i] + up) * 2) / 2)
+                tall[i + 1] = min(most[i + 1], math.ceil((tall[i + 1] + over) * 2) / 2)
         for p, o, h in zip(at, ln["on"], tall):
             if h > o[1]:
                 grown[(p[0], p[1])] = max(h, grown.get((p[0], p[1]), 0.0))
@@ -351,5 +378,9 @@ def clear(power: dict | None, roads: list) -> int:
         for p, o in zip(ln["coords"], ln.get("on") or []):
             o[1] = max(o[1], grown.get((p[0], p[1]), 0.0))
     for s in power.get("supports") or []:
-        s["height_m"] = max(s.get("height_m") or 0.0, grown.get((s["x"], s["y"]), 0.0))
+        h = max(s.get("height_m") or 0.0, grown.get((s["x"], s["y"]), 0.0))
+        if h != s.get("height_m"):
+            if not s.get("inferred"):
+                s.setdefault("mapped_m", s.get("height_m"))
+            s["height_m"] = h
     return len(grown)

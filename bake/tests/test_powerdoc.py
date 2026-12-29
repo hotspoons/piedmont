@@ -137,6 +137,28 @@ class ClearTest(unittest.TestCase):
         self.assertEqual(powerdoc.clear(d, [[[20, -50, 0.0], [20, 50, 0.0]]]), 0)
         self.assertEqual(d, was)
 
+    def test_the_whole_step_twice_is_once_whatever_the_order(self):
+        import json
+        import random
+
+        roads = [[[20, -50, 6.0], [20, 50, 6.0]], [[30, -50, 8.0], [30, 50, 8.0]], [[-60, -50, 5.0], [-60, 50, 5.0]], [[300, -50, 14.0], [300, 90, 14.0]]]
+
+        def step(d, roads):
+            n = powerdoc.hang({"lines": d["lines"], "supports": d["supports"]})
+            powerdoc.clear(n, roads)
+            return json.loads(json.dumps(n))
+
+        one = step({"supports": [pole(0, 0), pole(40, 0), pole(250, 0, "tower", 26.0), pole(420, 4, "tower", 26.0), pole(405, 30)],
+                    "lines": [{"kind": "minor_line", "coords": [[-90, 0, 0], [0, 0, 0], [40, 0, 0], [90, 0, 0]]},
+                              {"kind": "line", "coords": [[400, 30, 0], [440, 30, 0]]},  # a busbar: left out, whatever pole it had
+                              {"kind": "minor_line", "coords": [[404, 40, 0], [404, 41, 0]]},
+                              {"kind": "line", "voltage": "230000", "coords": [[250, 0, 0], [420, 0, 0], [700, 0, 0]]}]}, roads)
+        self.assertTrue(any("mapped_m" in s for s in one["supports"]))
+        self.assertEqual(step(one, roads), one)
+        r = random.Random(3)
+        mixed = {k: r.sample(one[k], len(one[k])) for k in one}
+        self.assertEqual(step(mixed, r.sample(roads, len(roads))), one)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -26,7 +26,7 @@ def look_over(site: Path, staged: Path, live: Path) -> list[str]:
     """Print what the staged map has against the live one, and give back why it should not go live."""
     from . import compare, levels, powerdoc
 
-    if powerdoc.again(staged, write=False)[0]:  # (only then: a second time over moves the tops of the poles a little)
+    if powerdoc.again(staged, write=False)[0]:
         was, now = powerdoc.again(staged)
         print(f"{site.name}: {was} m on another line's wires -> {now} m", flush=True)
     rows, why = {}, []
