@@ -59,7 +59,7 @@ only the viewer knows where the asphalt ends. Truncation keeps the suffix ("This
 **Sidewalks** that nobody mapped are guessed street by street (`walkguess.py`, `walkways.py`). Each side of a street
 between two crossings has its own answer where one is mapped or tagged. A side without one takes the answer of the
 streets of its kind that connect to it within 1,500 m, the nearer counting more, and not across a main road. Where no
-such street has an answer there is no sidewalk. `bake/piedmont_bake/sidewalk_zones.json` names areas the map does not
+such street has an answer, a street with a quarter of the ground beside it under roofs has one, and any other has none. `bake/piedmont_bake/sidewalk_zones.json` names areas the map does not
 know about, with or without sidewalks; it adds to the rest, and never overrules what is mapped. `walks <slug>` does this
 step alone on an exported map.
 

@@ -4,7 +4,8 @@ Which street has a sidewalk that nobody mapped: asked of the streets it connects
 A street is cut into BLOCKS at its crossings, and each side of a block has an answer of its own: yes where a sidewalk is
 mapped beside it or its way is tagged with one, no where its way is tagged without, or none. A side without an answer
 takes that of the streets of its own kind it can be walked to from within REACH_M, along streets and not across a main
-road; the nearer has more to say. Where none of them has an answer there is no sidewalk: better none than made up.
+road; the nearer has more to say. Where none of them has an answer, a street built up as only a town is has one, and any
+other has none: better none than made up.
 """
 from __future__ import annotations
 
@@ -24,6 +25,9 @@ MAIN = {"motorway", "trunk", "primary", "secondary"}
 REACH_M = 1500.0
 #: an answer this far off counts half
 HALF_M = 300.0
+#: this share of the SIDE_M to either side of a street under roofs is a town. Of the streets whose answer is known, 92 to
+#: 96 % of those have a sidewalk, on six maps, and 65 % of those with next to nothing beside them.
+TOWN, SIDE_M = 0.25, 40.0
 STEP_M = 8.0
 #: a mapped sidewalk this near to where one would lie is it
 NEAR_M = 7.0
@@ -189,8 +193,30 @@ def evidence(roads: list[dict], B: list[Block], walks: list, ways: list[tuple]) 
                 b.bare[side] = [(b.s0 + k * step, b.s0 + (k + 1) * step) for k in np.where(~here)[0]]
 
 
-def guess(B: list[Block], main: set, says=None, only=None) -> list[list[int]]:
-    """An answer for each side of each block: its own, or that of the streets like it round about; NONE is no sidewalk."""
+def town(roads: list[dict], B: list[Block], buildings: list[dict]) -> set:
+    """The blocks that are built up as only a town is."""
+    from shapely import STRtree, points
+    from shapely.geometry import LineString
+    from shapely.ops import substring
+
+    at, roof = [], []
+    for b in buildings:
+        ring = b.get("ring") or []
+        if len(ring) > 2:
+            x, y = np.asarray([p[0] for p in ring], float), np.asarray([p[1] for p in ring], float)
+            # one great hall is not a town
+            roof.append(min(abs(float(np.dot(x - x[0], np.roll(y - y[0], -1)) - np.dot(np.roll(x - x[0], -1), y - y[0]))) / 2, 3000.0))
+            at.append((x.mean(), y.mean()))
+    if not at or not B:
+        return set()
+    lines = {b.road: LineString(roads[b.road]["line"]) for b in B}
+    i, j = STRtree(points(at)).query(np.asarray([substring(lines[b.road], b.s0, b.s1) for b in B], object), predicate="dwithin", distance=SIDE_M)
+    under = np.bincount(i, np.asarray(roof)[j], minlength=len(B))
+    return {n for n, b in enumerate(B) if under[n] >= TOWN * (b.s1 - b.s0 + SIDE_M) * 2 * SIDE_M}
+
+
+def guess(B: list[Block], main: set, says=None, only=None, dense=frozenset()) -> list[list[int]]:
+    """An answer for each side of each block: its own, or that of the streets like it round about, or of the town (`dense`); NONE is no sidewalk."""
     says = says or [b.says for b in B]
     at = defaultdict(list)
     for i, b in enumerate(B):
@@ -202,6 +228,7 @@ def guess(B: list[Block], main: set, says=None, only=None) -> list[list[int]]:
             continue
         # the streets it leads to, by how far it is to walk
         cost, heap, been, vote = {b.a: 0.0, b.b: 0.0}, [(0.0, b.a), (0.0, b.b)], {i}, 0.0
+        heard = False
         while heap:
             c, n = heapq.heappop(heap)
             if c > cost.get(n, 1e18):
@@ -216,6 +243,7 @@ def guess(B: list[Block], main: set, says=None, only=None) -> list[list[int]]:
                 long = q.s1 - q.s0
                 been.add(j)
                 if q.kind == b.kind and any(says[j]):
+                    heard = True
                     vote += sum(says[j]) / 2 * min(long, 200.0) * 0.5 ** (c / HALF_M)
                 far = c + long
                 o = q.b if q.a == n else q.a
@@ -223,6 +251,6 @@ def guess(B: list[Block], main: set, says=None, only=None) -> list[list[int]]:
                     cost[o] = far
                     heapq.heappush(heap, (far, o))
         for side in (0, 1):
-            if says[i][side] == NONE and vote > 0:
+            if says[i][side] == NONE and (vote > 0 or (not heard and i in dense)):
                 out[i][side] = YES
     return out

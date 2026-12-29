@@ -113,3 +113,17 @@ def test_nobody_walks_between_the_halves_of_a_divided_street(tmp_path):
     roads = [road("up", [(0, 0), (0, 300)], oneway="yes"), road("down", [(-14, 300), (-14, 0)], oneway="yes"), road("side", [(0, 0), (100, 0)])]
     got = laid(walkways.build(site(tmp_path, [(((0, 0), (100, 0)), {"sidewalk": "both"})]), Frame(), roads, []))
     assert ("up", "right") in got and ("up", "left") not in got
+
+
+def test_a_street_in_a_town_has_one_where_no_neighbour_answers(tmp_path):
+    rows = [{"ring": [[x, y], [x + 10, y], [x + 10, y + 20], [x, y + 20]]} for x in range(0, 150, 10) for y in (110, 70)]
+    got = laid(walkways.build(site(tmp_path), Frame(), ROADS, [], rows))
+    assert got["oak", "left"] == got["oak", "right"] == 150
+    assert not any(k[0] in ("far", "collector") for k in got)
+    got = laid(walkways.build(site(tmp_path, [(((0, 200), (150, 200)), {"sidewalk": "no"})]), Frame(), ROADS, [], rows))
+    assert not got  # the neighbour's word goes before it
+
+
+def test_a_house_here_and_there_is_no_town(tmp_path):
+    rows = [{"ring": [[x, 115], [x + 10, 115], [x + 10, 125], [x, 125]]} for x in range(0, 150, 40)]
+    assert not laid(walkways.build(site(tmp_path), Frame(), ROADS, [], rows))

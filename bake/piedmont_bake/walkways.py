@@ -21,7 +21,7 @@ Rich's answer, which is the right one: "can we add them to customizations and ma
 both zones and line all roads with sidewalks?"
 
 So a street without an answer of its own takes that of the streets like it that it connects to, along streets and not
-across a main road (walkguess.py). It was one polygon round every built-up area once, kept or dropped as a whole for
+across a main road, or of the town it stands in (walkguess.py). It was one polygon round every built-up area once, kept or dropped as a whole for
 one mapped sidewalk in it: that guessed a hundred streets from one, and moved with every road that cut the area. Held
 against streets whose answer was known and hidden from it, a tenth at a time, on ten maps, the area was right for 63 %
 of the metres and this for 79 %; it finds 88 % of the sidewalks (70), and leaves alone 45 % of the streets tagged as
@@ -139,7 +139,7 @@ def circle_walks(roads: list[dict]) -> tuple[set, list]:
     return skip, out
 
 
-def build(site_dir: Path, frame, roads: list[dict], existing: list[dict] | None) -> dict:
+def build(site_dir: Path, frame, roads: list[dict], existing: list[dict] | None, buildings: list[dict] | None = None) -> dict:
     """Sidewalk runs for every walkable street that has them by its own word or its neighbours', minus what is mapped."""
     from shapely.geometry import LineString, Polygon
     from shapely.ops import substring, unary_union
@@ -149,7 +149,7 @@ def build(site_dir: Path, frame, roads: list[dict], existing: list[dict] | None)
     tree = STRtree(have) if have else None
     B, main = walkguess.blocks(roads)
     walkguess.evidence(roads, B, have, _ways(site_dir, frame))
-    said = walkguess.guess(B, main)
+    said = walkguess.guess(B, main, dense=walkguess.town(roads, B, buildings or []))
     areas = named(site_dir, frame)
     lines = {b.road: LineString(roads[b.road]["line"]) for b in B}
     counts = {"streets": 0, "sides": 0, "metres": 0.0, "known_km": 0.0, "guessed_km": 0.0, "named_km": 0.0}
@@ -219,7 +219,7 @@ def merge_into(out: dict, site_dir: Path, frame) -> dict | None:
     if not roads:
         return None
     mapped = [q for q in out.get("sidewalks") or [] if q.get("source") != "zone"]
-    R = build(site_dir, frame, roads, mapped)
+    R = build(site_dir, frame, roads, mapped, out.get("buildings"))
     out["sidewalks"] = mapped + R["runs"]
     out["sidewalk_zones"] = [[[round(x, 1), round(y, 1)] for x, y in z] for z in R["zones"]]
     return R["counts"]
@@ -236,8 +236,9 @@ def again(site_dir: Path, web: Path) -> dict | None:
     tiled = bool((m.get("vt") or {}).get("cells"))
     names = ("sidewalks", "sidewalk_zones")
     has = export._load_tiled(web, m["vt"]) if tiled else m
-    out = {k: has.get(k) or [] for k in names}
+    out = {k: has.get(k) or [] for k in (*names, "buildings")}
     counts = merge_into(out, site_dir, frame)
+    del out["buildings"]
     if counts is None:
         return None
     if not tiled:
