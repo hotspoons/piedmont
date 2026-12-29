@@ -104,6 +104,8 @@ impl Menu {
     /// Once a picture, with the pad as it is: gives back what the game is to have of it, which is nothing while this is open.
     pub fn pad(&mut self, w: &mut World, p: Pad, dt: f64) -> Pad {
         w.input.patience = self.now.hold;
+        // (a game's own season is for the game, and not kept)
+        if let Some(s) = w.season_asked().filter(|s| *s != self.now.season) { self.now.season = s; self.asks.push(Ask::Season) }
         let was = std::mem::replace(&mut self.was, p);
         let down = |p: &Pad, a: Act| p.connected && match a {
             Act::Up => p.buttons[12] > 0.5 || p.axes[1] < -0.6, Act::Down => p.buttons[13] > 0.5 || p.axes[1] > 0.6,
