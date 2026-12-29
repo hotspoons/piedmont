@@ -335,6 +335,8 @@ impl Atlas {
         v.extend(self.goal.map(|at| Mark { at, kind: Kind::Own, label: String::new(), held: true }));
         v
     }
+    /// can any of it be drawn, or will it never be?
+    pub fn begun(&self) -> bool { self.squares.index.is_some() || self.squares.why.is_some() }
     /// is anything of it still being made
     pub fn busy(&self) -> bool { self.squares.busy() }
     /// for whoever asks how things stand: the races there are and where each begins, metres east and north, or how far the making of them is

@@ -3,6 +3,7 @@
 #include "shadow.wgsl"
 #include "haze.wgsl"
 #include "dirt.wgsl"
+#include "car_look.wgsl"
 // Cars, people, animals, boats and aircraft: a shape, and the place, turn and size of each that stands somewhere, as three rows.
 fn put(a: vec4f, b: vec4f, c: vec4f, p: vec4f) -> vec3f { return vec3f(dot(a, p), dot(b, p), dot(c, p)); }
 #if DARK
@@ -19,7 +20,9 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) 
   return vec4f(hazed(vec3f(0), v.at), 0.78 * a * a);
 }
 #else
-struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) n: vec3f, @location(2) tint: vec3f, @location(3) finish: vec4f, @location(4) @interpolate(flat) keep: f32 }
+struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) n: vec3f, @location(2) tint: vec3f, @location(3) finish: vec4f,
+  /// of a car: where on it, how that faces and the way to the eye, in its own metres; which part (0: it is none), its own number, which is how whoever drives it keeps it, and are its lamps lit
+  @location(4) p: vec3f, @location(5) pn: vec3f, @location(6) see: vec3f, @location(7) @interpolate(flat) car: vec3f }
 @vertex fn vertex(@location(0) p: vec3f, @location(1) n: vec4f, @location(2) tint: vec4f, @location(3) finish: vec4f, @location(4) a: vec4f, @location(5) b: vec4f, @location(6) c: vec4f, @location(7) own: vec4u) -> V {
   let at = put(a, b, c, vec4f(p, 1));
   // the way it faces, for one that is stretched as well
@@ -27,15 +30,26 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) 
   // (eight bits are the root of the light; a place for somebody's own colour takes that)
   let slot = u32(round(n.w * 127.0));
   let c0 = select(tint.rgb, unpack4x8unorm(own[max(slot, 1u) - 1u]).rgb, slot > 0u);
-  return V(frame.clip * vec4f(at, 1), at, put(a, b, c, vec4f(n.xyz / long, 0)), c0 * c0, finish, unpack4x8unorm(own.x).a);
+  let e = frame.eye.xyz - at; let see = (a.xyz * e.x + b.xyz * e.y + c.xyz * e.z) / long;
+  let car = vec3f(car_part(u32(round(finish.w * 255.0))), unpack4x8unorm(own.x).w, unpack4x8unorm(own.y).x);
+  return V(frame.clip * vec4f(at, 1), at, put(a, b, c, vec4f(n.xyz / long, 0)), c0 * c0, finish, p, n.xyz, see, car);
 }
 @fragment fn fragment(v: V, @builtin(front_facing) front: bool) -> @location(0) vec4f {
   let see = normalize(frame.eye.xyz - v.at);
   var n = normalize(v.n);
+  // (how large a dot is: asked before any branch, a browser takes it only there)
+  let ax = dpdx(v.at); let ay = dpdy(v.at);
+  let px = max(max(length(dpdx(v.p)), length(dpdy(v.p))), 1e-4);
+  if (v.car.x > 0.0) {
+    let k = Car(v.p, normalize(v.pn), normalize(v.see), u32(v.car.x), v.tint, v.car.y, v.car.z, px);
+    var o = car_look(k); o.n = n; o = rained_on(o, v.at);
+    let sun = sunlit(v.at, n);
+    return vec4f(hazed(max(coated(lit(o, v.at, sun) + shines, n, see, v.at, sun, o.open), vec3f(0)), v.at), 1);
+  }
   // (a cloth's and a wing's other side)
   if (dot(n, see) < -0.2) { n = -n; }
-  let ax = dpdx(v.at); let ay = dpdy(v.at); var cut = normalize(cross(ax, ay) + vec3f(0, 1e-12, 0)); if (dot(cut, n) < 0.0) { cut = -cut; }
-  kept = select(v.keep, anyhow(v.at.xz), v.keep > 0.999);
+  var cut = normalize(cross(ax, ay) + vec3f(0, 1e-12, 0)); if (dot(cut, n) < 0.0) { cut = -cut; }
+  kept = select(v.car.y, anyhow(v.at.xz), v.car.y > 0.999);
   let s = rained_on(soiled(Surface(v.tint, n, v.finish.x, v.finish.y, mix(0.45, 1.0, smoothstep(-0.6, 0.5, n.y))), v.at, cut, round(v.finish.w * 255.0), max(length(ax), length(ay))), v.at);
   let sun = sunlit(v.at, n);
   var c = lit(s, v.at, sun);

@@ -3,6 +3,7 @@
 use crate::bank::{family, Bank, Clip, Family, Own};
 use piedmont_core::Long;
 use piedmont_mixer::order;
+use piedmont_tune::{Row, Tuned};
 use std::{collections::HashMap, sync::Arc};
 
 /// that many sounds that are heard once, and that many loops, at a time
@@ -67,7 +68,7 @@ pub struct Sfx {
     pub out: Vec<f32>,
     /// the clips that are wanted: a number for each, and its file. `came` answers
     pub asks: Vec<(u32, Clip)>,
-    ear: At, pub now: f64, next: u32, clips: HashMap<Arc<str>, Held>, voices: Vec<Voice>, late: Vec<(f64, f64, Arc<str>, Play, Family)>, rounds: Vec<Option<Round>>, luck: u32, swept: f64, quiet: bool, muffled: f64, volume: [f64; 6],
+    ear: At, pub now: f64, next: u32, clips: HashMap<Arc<str>, Held>, voices: Vec<Voice>, late: Vec<(f64, f64, Arc<str>, Play, Family)>, rounds: Vec<Option<Round>>, luck: u32, swept: f64, quiet: bool, muffled: f64, volume: [f64; 6], volumes: Volumes, /** how far all of it carries, against how far it should */ carry: f64,
     pub played: u32, pub bad: u32,
 }
 /// how loud each is, 0 to 1 (Settings, Audio): all, all but the engine, the four families, and the engine
@@ -75,16 +76,37 @@ pub struct Sfx {
 pub struct Volumes { pub all: f64, pub effects: f64, pub families: [f64; 4], pub engine: f64, pub mute: bool }
 impl Default for Volumes { fn default() -> Self { Volumes { all: 0.8, effects: 0.7, families: [1.0; 4], engine: 1.0, mute: false } } }
 
+const fn row(key: &'static str, name: &'static str, help: &'static str) -> Row { Row { key, name, unit: "x", range: [0.0, 3.0, 0.05], base: 1.0, help, scene: "heard" } }
+/// (all, the engine and the effects are in the menu)
+const ROWS: &[Row] = &[
+    row("world", "Loudness: the world", "Steps, animals, doors, water, a town."),
+    row("weather", "Loudness: the weather", "Rain, wind and thunder."),
+    row("vehicles", "Loudness: vehicles", "Tyres, crashes, horns and cars that pass. The engine has its own in the menu."),
+    row("weapons", "Loudness: weapons", "Guns, missiles and what they hit."),
+    Row { range: [0.2, 4.0, 0.1], ..row("carry", "How far sounds carry", "Against how far each should. One that goes on all the time has it from when it next begins.") },
+];
+impl Sfx {
+    fn number(&mut self, key: &str) -> Option<&mut f64> { let f = &mut self.volumes.families; Some(match key { "world" => &mut f[0], "weather" => &mut f[1], "vehicles" => &mut f[2], "weapons" => &mut f[3], "carry" => &mut self.carry, _ => return None }) }
+}
+impl Tuned for Sfx {
+    fn id(&self) -> &'static str { "sound" }
+    fn title(&self) -> &'static str { "Sound" }
+    fn rows(&self) -> &'static [Row] { ROWS }
+    fn get(&self, key: &str) -> Option<f64> { let f = &self.volumes.families; Some(match key { "world" => f[0], "weather" => f[1], "vehicles" => f[2], "weapons" => f[3], "carry" => self.carry, _ => return None }) }
+    fn set(&mut self, key: &str, v: f64) { if let Some(n) = self.number(key) { *n = v; if key != "carry" { self.volumes(self.volumes) } } }
+}
+
 impl Default for Sfx { fn default() -> Self { Self::new() } }
 impl Sfx {
     pub fn new() -> Self {
-        let mut s = Sfx { bank: None, out: vec![], asks: vec![], ear: [0.0; 3], now: 0.0, next: (VOICES + SPARE) as u32, clips: HashMap::new(), voices: vec![Voice::default(); VOICES + SPARE], late: vec![], rounds: vec![], luck: 0x2545_f491, swept: 0.0, quiet: false, muffled: 0.0, volume: [1.0; 6], played: 0, bad: 0 };
+        let mut s = Sfx { bank: None, out: vec![], asks: vec![], ear: [0.0; 3], now: 0.0, next: (VOICES + SPARE) as u32, clips: HashMap::new(), voices: vec![Voice::default(); VOICES + SPARE], late: vec![], rounds: vec![], luck: 0x2545_f491, swept: 0.0, quiet: false, muffled: 0.0, volume: [1.0; 6], volumes: Volumes::default(), carry: 1.0, played: 0, bad: 0 };
         s.volumes(Volumes::default());
         s
     }
     pub fn chance(&mut self) -> f64 { let l = &mut self.luck; *l ^= *l << 13; *l ^= *l >> 17; *l ^= *l << 5; f64::from(*l) / 4_294_967_296.0 }
     fn say(&mut self, o: u32, v: &[f64]) { debug_assert_eq!(order::takes(o), v.len()); self.out.push(o as f32); self.out.extend(v.iter().map(|v| *v as f32)) }
     pub fn volumes(&mut self, v: Volumes) {
+        self.volumes = v;
         let on = f64::from(u8::from(!v.mute)) * v.all;
         // (as the web game's `sfxGain` and `engineGain` have it)
         self.volume = [on * v.effects * MASTER, v.families[0], v.families[1], v.families[2], v.families[3], on * v.engine * 0.9];
@@ -136,7 +158,7 @@ impl Sfx {
         self.late.push((self.now, rate, c.file, p, fam));
         true
     }
-    fn loudness(&self, p: &Play, f: Family) -> f64 { let g = p.gain.clamp(0.0, 2.0) * self.volume[1 + f as usize]; p.at.map_or(g, |a| at_ear(g, self.far(a), p.near)) }
+    fn loudness(&self, p: &Play, f: Family) -> f64 { let g = p.gain.clamp(0.0, 2.0) * self.volume[1 + f as usize]; p.at.map_or(g, |a| at_ear(g, self.far(a), p.near * self.carry)) }
     fn start(&mut self, file: &Arc<str>, rate: f64, p: &Play, f: Family) -> bool {
         let (now, loud) = (self.now, self.loudness(p, f));
         let rank = p.rank.unwrap_or(if p.at.is_some() { Rank::Normal } else { Rank::Mine }) as i32;
@@ -153,7 +175,7 @@ impl Sfx {
         let (id, s) = (h.id, h.s);
         self.voices[i] = Voice { till: now + s / rate.max(0.05) + 0.05, rank, loud, since: now, clip: id };
         let a = p.at.unwrap_or_default();
-        self.say(order::START, &[i as f64, f64::from(id), 0.0, 0.0, p.gain.clamp(0.0, 2.0), rate, f as usize as f64, f64::from(u8::from(p.at.is_some())), p.near, f64::from(u8::from(p.at.is_some())), a[0], a[1], a[2]]);
+        self.say(order::START, &[i as f64, f64::from(id), 0.0, 0.0, p.gain.clamp(0.0, 2.0), rate, f as usize as f64, f64::from(u8::from(p.at.is_some())), p.near * self.carry, f64::from(u8::from(p.at.is_some())), a[0], a[1], a[2]]);
         self.played += 1;
         true
     }
@@ -173,7 +195,7 @@ impl Sfx {
     }
     fn turn(&mut self, r: &mut Round, level: f64, at: Option<At>, rate: f64, mix: Option<f64>) {
         if r.on.is_empty() && level <= 0.0 || self.quiet { return }
-        r.loud = at.map_or(level, |a| at_ear(level, self.far(a), r.o.near));
+        r.loud = at.map_or(level, |a| at_ear(level, self.far(a), r.o.near * self.carry));
         let on = r.loud > INAUDIBLE * 0.5;
         if on { r.heard = self.now }
         if r.on.is_empty() { if on { self.build(r, at) } return }
@@ -209,7 +231,7 @@ impl Sfx {
             self.next += 1;
             // from anywhere in it: two of the same are not in step
             let (v, from, a) = (self.next, self.chance(), at.unwrap_or_default());
-            self.say(order::START, &[f64::from(v), f64::from(id), 1.0, from, 0.0, 1.0, family(r.slot) as usize as f64, f64::from(u8::from(!r.o.inside)), r.o.near, f64::from(u8::from(at.is_some())), a[0], a[1], a[2]]);
+            self.say(order::START, &[f64::from(v), f64::from(id), 1.0, from, 0.0, 1.0, family(r.slot) as usize as f64, f64::from(u8::from(!r.o.inside)), r.o.near * self.carry, f64::from(u8::from(at.is_some())), a[0], a[1], a[2]]);
             r.on.push((v, id, 0.0));
         }
         (r.rate, r.at) = (1.0, at);

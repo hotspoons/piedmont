@@ -111,10 +111,10 @@ impl Dots {
         for k in (0..h).step_by(8) { for i in (0..w).step_by(8) {
             let mid = [l.lo[0] + (i as f64 + 3.5) * DOT, l.lo[1] + (k as f64 + 3.5) * DOT];
             let mine = |d: &Dots| (k..(k + 8).min(h)).any(|b| d.at[b * w + i..b * w + (i + 8).min(w)].iter().any(|v| *v > 0));
-            if !mine(&d) || plan.kerb(mid[0], mid[1]).is_none_or(|e| e > 4.5) && houses.far(mid[0], mid[1], 4.5) >= 4.5 { continue }
+            if !mine(&d) || plan.kerb_in(mid[0], mid[1], 4.5).is_none() && houses.far(mid[0], mid[1], 4.5) >= 4.5 { continue }
             for b in k..(k + 8).min(h) { for a in i..(i + 8).min(w) {
                 let (x, z) = (l.lo[0] + a as f64 * DOT, l.lo[1] + b as f64 * DOT);
-                if d.at[b * w + a] > 0 && (plan.kerb(x, z).is_some_and(|e| e < 0.75) || houses.far(x, z, 1.0) < 1.0) { d.at[b * w + a] |= OFF }
+                if d.at[b * w + a] > 0 && (plan.kerb_in(x, z, 0.75).is_some() || houses.far(x, z, 1.0) < 1.0) { d.at[b * w + a] |= OFF }
             } }
             breath().await;
         } }
@@ -198,7 +198,7 @@ async fn layout(l: &Lot, plan: &Plan) -> Layout {
     let step = (size.long(l.hi[1] - l.lo[1]) / 12.0).clamp(2.0, 12.0);
     let (mut all, mut on) = (0, 0);
     let mut x = l.lo[0];
-    while x <= l.hi[0] { let mut z = l.lo[1]; while z <= l.hi[1] { if within(&l.ring, x, z) { all += 1; on += usize::from(plan.kerb(x, z).is_some_and(|e| e < 0.0)) } z += step } breath().await; x += step }
+    while x <= l.hi[0] { let mut z = l.lo[1]; while z <= l.hi[1] { if within(&l.ring, x, z) { all += 1; on += usize::from(plan.kerb_in(x, z, 0.0).is_some_and(|e| e < 0.0)) } z += step } breath().await; x += step }
     if all >= 4 && on as f64 > OVERLAP * all as f64 { return Layout { road: true, ..Layout::default() } }
     let much = area(&l.ring).abs();
     let edges: Vec<(P, P)> = (0..l.ring.len()).map(|i| (l.ring[i], l.ring[(i + 1) % l.ring.len()])).collect();
@@ -233,7 +233,7 @@ async fn layout(l: &Lot, plan: &Plan) -> Layout {
     let mut out = draw(&f, much >= PLANTED, &houses).await;
     let mid = [0, 1].map(|i| l.ring.iter().map(|p| p[i]).sum::<f64>() / l.ring.len() as f64);
     out.busy = 0.22 + 0.4 * hash(&format!("busy:{:.0},{:.0}", mid[0], mid[1]));
-    let clear = |p: P| plan.kerb(p[0], p[1]).is_none_or(|e| e > 1.0) && houses.far(p[0], p[1], 1.2) >= 1.2;
+    let clear = |p: P| plan.kerb_in(p[0], p[1], 1.0).is_none() && houses.far(p[0], p[1], 1.2) >= 1.2;
     let has = poles(&mut out, clear);
     for (i, s) in out.isles.iter_mut().enumerate() { let h = hash(&format!("isle:{:.1},{:.1}", s.at[0], s.at[1])); if h < 0.55 && !has.contains(&i) { s.tree = Some(5.0 + h * 6.0) } }
     out

@@ -69,8 +69,8 @@ fn built(s: &mut Shapes, parts: &[Value], mut turning: impl FnMut(&mut Shapes, V
     let mut o = Shape::new(s);
     boxes(&mut o);
     drop(o);
-    for (at, r, wide, _) in &wheels { turning(s, *at, *r, *wide) }
     risen(&mut s.corners[first as usize..], lo);
+    for (at, r, wide, _) in &wheels { turning(s, *at, *r, *wide) }
     Some(Built { body, still: s.end(first, start), wheels })
 }
 pub struct Models { pub figures: BTreeMap<String, Figure>, /** by its kind and how near it is */ cars: [[u32; 5]; 5], wheels: [u32; 3], /** by the id of the vehicle */ built: BTreeMap<String, Built>, pub kit: crate::props::Kit }
@@ -115,27 +115,37 @@ fn read() -> (Models, Arc<Shapes>) {
         (f["name"].as_str().unwrap_or("").to_string(), Figure { by, reach: n(&f["reach"]), round: n(&f["round"]), slow: n(&f["slow"]), fast: n(&f["fast"]), tints: [0, 1, 2, 3].map(|i| root(v3(&f["tints"][i]))), nodes })
     }).collect();
     // cars: the paint is the first of the places for a colour of one's own
-    let wheel_of = |s: &mut Shapes, at: V, r: f64, wide: f64, detail: f64| { let (v, idx) = wheel(r, wide, detail); let base = s.corners.len() as u32; s.corners.extend(v.iter().map(|(p, n, c)| point([p[0] + at[0], p[1] + at[1], p[2] + at[2]], *n, 0, *c, [0.55, 0.2, 0.0]))); s.idx.extend(idx.iter().map(|i| base + i)) };
+    let wheel_of = |s: &mut Shapes, at: V, r: f64, wide: f64, detail: f64| { let (v, idx) = wheel(r, wide, detail); let base = s.corners.len() as u32; s.corners.extend(v.iter().map(|(p, n, c)| point([p[0] + at[0], p[1] + at[1], p[2] + at[2]], *n, 0, *c, [0.55, 0.2, 0.0], if c[0] > 0.2 { RIM } else { RUBBER }))); s.idx.extend(idx.iter().map(|i| base + i)) };
     let cars = SPECS.map(|spec| LEVELS.map(|(detail, _)| {
         let b = body(spec, detail);
         let (base, start) = (s.corners.len() as u32, s.idx.len() as u32);
         let mut seen: BTreeMap<(usize, u8), u32> = BTreeMap::new();
+        // a lamp's and a plate's corners say where on it they are, and not a colour
+        let field = |part: Part| {
+            let across = |v: &usize| if part == Part::Plate { b.at[*v][2] } else { b.at[*v][2].abs() };
+            let (mut lo, mut hi) = ([9.0f64; 2], [-9.0f64; 2]);
+            for (_, f) in b.faces.iter().filter(|f| f.0 == part) { for v in f { for (i, x) in [across(v), b.at[*v][1]].into_iter().enumerate() { (lo[i], hi[i]) = (lo[i].min(x), hi[i].max(x)) } } }
+            move |p: V| [((if part == Part::Plate { p[2] } else { p[2].abs() }) - lo[0]) / (hi[0] - lo[0]).max(1e-6), (p[1] - lo[1]) / (hi[1] - lo[1]).max(1e-6), 0.0]
+        };
+        let (head, tail, plate) = (field(Part::Head), field(Part::Tail), field(Part::Plate));
         for (part, face) in &b.faces { for v in face {
             let next = s.corners.len() as u32;
             let i = *seen.entry((*v, *part as u8)).or_insert(next);
-            if i == next { let (slot, tint, finish) = look(*part); s.corners.push(point(b.at[*v], b.n[*v], slot, tint, finish)) }
+            if i == next { let (slot, tint, finish) = look(*part); let tint = match part { Part::Head => head(b.at[*v]), Part::Tail => tail(b.at[*v]), Part::Plate => plate(b.at[*v]), _ => tint }; s.corners.push(point(b.at[*v], b.n[*v], slot, tint, finish, *part as u8 + 11)) }
             s.idx.push(i);
         } }
         if detail <= LEVELS[STANDING].0 { for x in spec.axles { for z in [-1.0, 1.0] { wheel_of(&mut s, [x, spec.wheel, z * (spec.wide - 0.15)], spec.wheel, 0.23, detail) } } }
-        risen(&mut s.corners[base as usize..], 0.0);
         s.end(base, start)
     }));
-    let wheels = [0, 1, 2].map(|i| { let (base, start) = (s.corners.len() as u32, s.idx.len() as u32); wheel_of(&mut s, [0.0; 3], 1.0, 0.23, LEVELS[i].0); /* (as high as its middle is on a car) */ for p in &mut s.corners[base as usize..] { p.finish[3] = 134 } s.end(base, start) });
+    let wheels = [0, 1, 2].map(|i| { let (base, start) = (s.corners.len() as u32, s.idx.len() as u32); wheel_of(&mut s, [0.0; 3], 1.0, 0.23, LEVELS[i].0); s.end(base, start) });
     let kit = crate::props::shapes(&mut s);
     let built = Library::default().drawn().filter_map(|(id, parts)| Some((id.to_string(), built(&mut s, parts, |s, at, r, wide| wheel_of(s, at, r, wide, LEVELS[STANDING].0))?))).collect();
     (Models { figures, cars, wheels, built, kit }, Arc::new(s))
 }
-fn point(at: V, n: V, slot: i8, tint: V, finish: V) -> Point { let b = |v: f64| (v * 255.0).round() as u8; Point { at: at.map(|v| v as f32), n: [(n[0] * 127.0) as i8, (n[1] * 127.0) as i8, (n[2] * 127.0) as i8, slot], tint: root(tint), finish: [b(finish[0]), b(finish[1]), b(finish[2]), 0] } }
+/// `part`: which of a car it is, for `car_look` (car_look.wgsl): eleven more than its `Part`, and these two
+const RUBBER: u8 = 17;
+const RIM: u8 = 18;
+fn point(at: V, n: V, slot: i8, tint: V, finish: V, part: u8) -> Point { let b = |v: f64| (v * 255.0).round() as u8; Point { at: at.map(|v| v as f32), n: [(n[0] * 127.0) as i8, (n[1] * 127.0) as i8, (n[2] * 127.0) as i8, slot], tint: root(tint), finish: [b(finish[0]), b(finish[1]), b(finish[2]), part] } }
 /// a place for paint or not, its colour as light, and how rough, how much of a metal and how much of a lamp it is: `PART` of world/parkedcars.ts
 fn look(p: Part) -> (i8, V, V) {
     match p {
@@ -215,12 +225,14 @@ pub fn figure(out: &mut Vec<Thing>, f: &Figure, s: &State, base: &M, time: f64, 
 }
 pub fn times(a: Quat, b: Quat) -> Quat { let ([x, y, z, w], [i, j, k, r]) = (a, b); [w * i + x * r + y * k - z * j, w * j - x * k + y * r + z * i, w * k + x * j - y * i + z * r, w * r - x * i - y * j - z * k] }
 
-/// how a car goes: its paint, the radius of its wheels, how they are steered and how far they have turned; and whether somebody is on it, if it is a motorcycle
+/// how a car goes: its paint, with a number of its own in the fourth, by which it is kept and which its plate says, the radius of its wheels, how they are steered and how far they have turned; and whether somebody is on it, if it is a motorcycle
 #[derive(Clone, Copy)]
 pub struct Look { pub paint: [u8; 4], pub radius: f64, pub steer: f64, pub spin: f64, pub speed: f64, pub aboard: bool }
 /// A car: `half` its length, height and width; `off`: how far the eye is. What is only blocks is not drawn here.
 pub fn car(out: &mut Vec<Thing>, m: &Models, what: Body, (at, q): (V, Quat), half: V, k: Look, off: f64) {
-    let ([l, h, w], tints) = (half, [k.paint; 4]);
+    let ([l, h, w], paint) = (half, k.paint);
+    // (its lamps are lit while somebody drives it)
+    let tints = [paint, [if k.aboard { 255 } else { 0 }, 0, 0, 0], paint, paint];
     let level = LEVELS.iter().position(|v| off < v.1).unwrap_or(4);
     let own = matrix((q, at), [1.0; 3]);
     let turned = |steers: bool| times(about(1, if steers { -k.steer } else { 0.0 }), about(2, -k.spin.rem_euclid(std::f64::consts::TAU)));

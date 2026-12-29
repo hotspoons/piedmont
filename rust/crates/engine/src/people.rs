@@ -40,6 +40,12 @@ pub struct People { /** to a kilometre of walk, at noon; 0: nobody */ pub each: 
     pub sparks: Vec<([f64; 3], f64, f64)>,
     now: f64, movers: Vec<Mover>,
 }
+piedmont_tune::knobs! {
+    for People "people", "People" in "town" {
+        each: "On the walks", "/km", [0.0, 80.0, 1.0], 14.0, "To a kilometre of walk at noon, sixty in all at most. Fewer at night and in the rain.";
+        dodge: "Jump clear", "", [0.0, 1.0, 0.05], 0.0, "The share of them that jump out of the way of a car they see coming." in "people";
+    }
+}
 impl People {
     pub fn new(seed: u32) -> Self { People { each: 14.0, all: vec![], want: 0, spots: vec![], from: None, due: 0.0, fresh: true, luck: Rng::new(seed ^ 0x9e01), dodge: 0.0, unheard: vec![], sparks: vec![], now: 0.0, movers: vec![] } }
     /// somebody who stands at a place, looking `yaw`

@@ -9,13 +9,22 @@ pub struct Falls { pub density: f64, pub side: f64, pub fall: f64, pub drift: f6
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look { pub falls: Falls, pub fog: f64, pub tint: u32, pub wet: f64, pub settles: f64, pub lies: u32, pub grip: f64, pub thaw: f64, pub dry: f64 }
 
-/// a second: how fast ground soaks and dries, and what falls lies and melts
-const SOAK: f64 = 0.5;
-const DRY: f64 = 0.006;
-/// pools go long after the rest is dry
-const DRAIN: f64 = 0.0015;
-const SETTLE: f64 = 0.012;
-const MELT: f64 = 0.06;
+piedmont_tune::knobs! {
+    /// what falls and what it leaves, against what the weather itself says
+    pub struct Falling "rain", "Rain and snow" in "weather" {
+        much: "How much falls", "x", [0.0, 4.0, 0.05], 1.0, "Drops or flakes in the air, against what the weather has." in "rain";
+        seen: "How plainly it is seen", "x", [0.0, 4.0, 0.05], 1.0, "How much each drop or flake covers." in "rain";
+        drift: "Blown along", "x", [0.0, 5.0, 0.1], 1.0, "How far the wind carries it as it falls." in "rain";
+        side: "How far round the eye", "x", [0.3, 2.0, 0.05], 1.0, "The box it falls in goes with the eye. A larger one needs more drops." in "rain";
+        soak: "Ground gets wet", "/s", [0.01, 2.0, 0.01], 0.5, "How fast. 0.5 is two seconds.";
+        dry: "Ground dries", "/s", [0.0, 0.2, 0.001], 0.006, "How fast, on a mild day. 0 keeps it wet.";
+        drain: "Pools drain", "/s", [0.0, 0.1, 0.0005], 0.0015, "How fast, long after the rest is dry.";
+        settle: "Snow settles", "/s", [0.0, 0.5, 0.002], 0.012, "How fast.";
+        melt: "Snow melts", "/s", [0.0, 0.5, 0.005], 0.06, "How fast, on a mild day.";
+        lies: "How much comes to lie", "x", [0.0, 2.0, 0.05], 1.0, "Against what the weather has.";
+        grip: "Grip in the wet", "x", [0.2, 1.5, 0.05], 1.0, "What a tyre keeps in this weather, against what it should.";
+    }
+}
 
 /// what falls of each kind, and what it does when it falls as hard as the weather of that name has it
 fn kind(k: Kind) -> (Falls, Look) {
@@ -47,11 +56,14 @@ pub fn look(air: &Air, grey: f64) -> Look {
 impl Weather {
     /// the ground takes up what falls, and gives it off, a little in every picture
     pub(super) fn soak(&mut self, dt: f64) {
-        let l = look(&self.air, self.grey);
+        let (mut l, k) = (look(&self.air, self.grey), self.falling);
+        let f = &mut l.falls;
+        (f.density, f.opacity, f.drift, f.side) = (f.density * k.much, (f.opacity * k.seen).min(1.0), f.drift * k.drift, f.side * k.side);
+        (l.settles, l.grip) = ((l.settles * k.lies).min(1.0), l.grip * k.grip);
         let go = |v: f64, to: f64, up: f64, down: f64| v + (to - v).clamp(-down * dt, up * dt);
-        self.wet = go(self.wet, l.wet, SOAK, DRY * l.dry);
-        self.pool = go(self.pool, self.wet, SOAK, DRAIN);
-        self.lain = go(self.lain, l.settles, SETTLE, MELT * l.thaw);
+        self.wet = go(self.wet, l.wet, k.soak, k.dry * l.dry);
+        self.pool = go(self.pool, self.wet, k.soak, k.drain);
+        self.lain = go(self.lain, l.settles, k.settle, k.melt * l.thaw);
         if l.settles > 0.0 { self.lies = l.lies }
         self.look = l;
     }

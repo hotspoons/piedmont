@@ -1,7 +1,7 @@
 //! A baked map: its manifest, its ground streamed round the player, and what lies on it (plan.rs).
 //! `x` is metres east of the map's anchor, `z` metres south, `y` up.
 use piedmont_core::Long;
-use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, pack, terrain::{bytes_slowly, grid_slowly, heights_slowly, rim, stride_for, wall, Grid}};
+use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, pack, terrain::{bytes_slowly, grid_slowly, heights_slowly, rim, stride_for, wall, Grid, Raster}};
 use crate::{doors::Doors, bridge::Bridges, files::{breath, Files, Work}, outer::{self, Id, Lie, Outer}, parked::Group, part::Part, reach::Reach, plan::{network_of, Floors, Plan}, solid::Posts, streams::Beds, water::{fall, Waters, Wet}};
 use serde_json::Value;
 use std::{collections::{BTreeMap, BTreeSet, VecDeque}, ops::Deref, sync::{atomic::{AtomicI32, Ordering::Relaxed}, Arc, OnceLock}};
@@ -28,8 +28,13 @@ impl Tile {
         let mut dem = heights_slowly(pack::file(&bytes, "dem.png").ok_or_else(|| format!("{} has no dem.png", e.pack))?, e.zmin, e.zscale, breath).await?;
         breath().await;
         outer::meet(&mut dem, &TileFrame { bounds: tile_bounds(e.z, key.0, key.1), anchor }, seam).await;
+        let crowns = match pack::file(&bytes, "chm.png") { Some(b) => bytes_slowly(b, breath).await.ok().map(|(w, h, data)| Crowns { w, h, data }), None => None };
+        Ok(Tile::of(key, dem, &TileFrame { bounds: tile_bounds(e.z, key.0, key.1), anchor }, e.photo.clone(), crowns, fine).await)
+    }
+    /// out of its heights and where they stand
+    pub async fn of(key: Key, dem: Raster, at: &TileFrame, photo: Option<String>, crowns: Option<Crowns>, fine: bool) -> Tile {
         let stride = if fine { 1 } else { stride_for(dem.w, dem.h, 14_000) };
-        let mut mesh = grid_slowly::<f64x2, f32x4, _>(&dem, &TileFrame { bounds: tile_bounds(e.z, key.0, key.1), anchor }, stride, breath).await;
+        let mut mesh = grid_slowly::<f64x2, f32x4, _>(&dem, at, stride, breath).await;
         drop(dem);
         breath().await;
         let (cols, rows) = (mesh.cols, mesh.rows);
@@ -40,8 +45,7 @@ impl Tile {
         wall(&mut mesh);
         hang(&mut mesh);
         breath().await;
-        let crowns = match pack::file(&bytes, "chm.png") { Some(b) => bytes_slowly(b, breath).await.ok().map(|(w, h, data)| Crowns { w, h, data }), None => None };
-        Ok(Tile { beds: OnceLock::new(), posts: OnceLock::new(), heads: OnceLock::new(), cars: OnceLock::new(), key, fine, mesh, photo: e.photo.clone(), crowns, cols, rows, from: o, along, down })
+        Tile { beds: OnceLock::new(), posts: OnceLock::new(), heads: OnceLock::new(), cars: OnceLock::new(), key, fine, mesh, photo, crowns, cols, rows, from: o, along, down }
     }
     /// The height at a place, if it is this tile's. A tile is almost a parallelogram in metres; what it is not is
     /// taken up by looking where the post next to the first guess really stands.
@@ -58,6 +62,7 @@ impl Tile {
     /// and up to `edge` posts past its last ones
     fn near(&self, x: f64, z: f64, edge: f64) -> Option<f64> { self.find(x, z, edge).map(|f| f.2) }
     fn find(&self, x: f64, z: f64, edge: f64) -> Option<(f64, f64, f64)> {
+        crate::files::looked(1);
         let det = self.along[0] * self.down[1] - self.along[1] * self.down[0];
         let steps = |dx: f64, dz: f64| [(dx * self.down[1] - dz * self.down[0]) / det, (self.along[0] * dz - self.along[1] * dx) / det];
         let [mut u, mut v] = steps(x - self.from[0], z - self.from[1]);

@@ -41,7 +41,7 @@ impl Sky {
         let k = (0.55 / lean[0].long(lean[1]).max(1e-9)).min(1.0);
         self.storms(air, &w.cells, eye);
         Clouds {
-            layers: four.map(put), broken: [air.low.broken, air.mid.broken, air.high.broken].map(|v| v as f32), speed: [wind_at(air, 1200.0), wind_at(air, air.mid.base), wind_at(air, air.high.base)], lean: lean.map(|v| (v * k) as f32), under: under as f32,
+            layers: four.map(put), broken: [air.low.broken, air.mid.broken, air.high.broken].map(|v| v as f32), speed: [wind_at(air, 1200.0), wind_at(air, air.mid.base), wind_at(air, air.high.base)].map(|v| v.map(|v| v * w.clouds.speed)), lean: lean.map(|v| (v * k) as f32), under: under as f32,
             lowest: four.iter().filter(|l| l.cover > 0.01).map(|l| l.base).chain(w.cells.iter().map(|c| c.base)).fold(f64::INFINITY, f64::min), floor,
             lamp: lit.lamp, sun: lit.sun, sky: lit.sky, bounce: lit.ground, flash: [0.0; 4], storm: self.storm.clone(),
         }
@@ -126,6 +126,13 @@ mod tests {
         let n = Work::new(None, |_| noise()).make(Ok(vec![])).finish();
         assert_eq!((n.shape.len(), n.detail.len(), n.field.len(), n.levels.len()), (128 * 128 * 128 * 2, 32 * 32 * 32 * 4, 512 * 512 * 4, 65));
         assert_eq!((n.field, n.levels), noise::cloud_field(512, 48_000.0));
+    }
+    #[test]
+    fn clouds_can_be_held() {
+        let mut w = Weather::new(Choice::Clear, [-76.7, 39.0]);
+        w.tick(0.0, 0.0, [0.0; 2], 0.0);
+        let mut of = |v: f64| { w.clouds.speed = v; Sky::default().clouds(&w, [0.0; 2], 40.0, &crate::light::Lit::default()).speed };
+        assert!(of(0.0) == [[0.0; 2]; 3] && of(1.0)[0][0] != 0.0 && of(2.0)[0][0] == 2.0 * of(1.0)[0][0]);
     }
     #[test]
     fn a_storm_has_a_map_and_a_fine_day_has_none() {

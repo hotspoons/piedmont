@@ -69,7 +69,7 @@ fn stand(plan: &Plan, r: &Road, s: f64, side: f64, back: f64, clear: f64) -> Opt
         let right = [-d[1], d[0]];
         let out = r.off + side * (r.half + back);
         let at = [p[0] + right[0] * out, p[1] + right[1] * out];
-        (plan.edge(at[0], at[1]).is_none_or(|e| e >= clear) && !plan.inside(at[0], at[1], 0.4)).then_some((at, [-side * right[0], -side * right[1]], p))
+        (plan.edge_in(at[0], at[1], clear).is_none_or(|e| e >= clear) && !plan.inside(at[0], at[1], 0.4)).then_some((at, [-side * right[0], -side * right[1]], p))
     })
 }
 async fn beside(plan: &Plan, lo: P, hi: P) -> Vec<May> {
@@ -102,7 +102,7 @@ async fn beside(plan: &Plan, lo: P, hi: P) -> Vec<May> {
         if local { for (k, end) in [0.0, long].into_iter().enumerate() {
             let p = if k == 0 { r.line[0] } else { r.line[r.line.len() - 1] };
             if !near(&p, 40.0) { continue }
-            let Some(other) = plan.roads.edge(p[0], p[1], |w| w != i).filter(|h| h.d < 0.5) else { continue };
+            let Some(other) = plan.roads.edge_in(p[0], p[1], 0.5, |w| w != i).filter(|h| h.d < 0.5) else { continue };
             let s = 12.0f64.max(plan.roads[other.who].half + 4.0);
             if s > long * 0.6 || !lived_in(plan, p) { continue }
             if let Some((at, arm, road)) = stand(plan, r, (end - s).abs(), if own(r.mark() ^ k ^ 5) < 0.5 { -1.0 } else { 1.0 }, 0.75, 0.5) { all.push(May { at, arm, road, kind: Kind::Lantern, apart: 32.0, first: (r.rank + 10.0, r.mark(), k as i64) }) }
@@ -111,7 +111,7 @@ async fn beside(plan: &Plan, lo: P, hi: P) -> Vec<May> {
     }
     // and where the map has one: over a wide road an arm, and else a globe
     for s in plan.stood.stands.iter().filter(|s| s.what == piedmont_engine::stand::What::Lamp && near(&s.at, 40.0)) {
-        if plan.edge(s.at[0], s.at[1]).is_some_and(|e| e < 0.2) || plan.inside(s.at[0], s.at[1], 0.2) { continue }
+        if plan.edge_in(s.at[0], s.at[1], 0.2).is_some_and(|e| e < 0.2) || plan.inside(s.at[0], s.at[1], 0.2) { continue }
         let road = plan.road_at(s.at[0], s.at[1], 14.0);
         let (arm, kind) = road.map_or(([1.0, 0.0], Kind::Globe), |(r, far, p, _)| { let l = far.max(0.01); ([(p[0] - s.at[0]) / l, (p[1] - s.at[1]) / l], if plan.roads[r].half > 4.2 { Kind::Cobra } else { Kind::Globe }) });
         all.push(May { at: s.at, arm, road: s.at, kind, apart: 9.0, first: (-2.0, (s.at[0] * 10.0) as i64 as usize, (s.at[1] * 10.0) as i64) });

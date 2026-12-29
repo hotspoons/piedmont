@@ -437,7 +437,7 @@ impl World {
         if !self.rules.cross && !self.paused { for i in 1..4 { if self.input.game[i] { self.cross(i) } } }
         if self.fly.is_some() {
             if self.input.tapped("drive") { let id = self.mode().to_string(); self.pick(&id) } else if self.input.tapped("walk") { let id = self.last_foot.clone(); self.pick(&id) }
-            if let Some(mut f) = self.fly.take() { f.go(&self.input, dt, &|x, z| self.ground(x, z)); self.fly = Some(f) }
+            if let Some(mut f) = self.fly.take() { f.go(&self.flying, &self.input, dt, &|x, z| self.ground(x, z)); self.fly = Some(f) }
             if let Some(r) = &mut self.rider { r.want = Intent::default() }
             self.board.prompt = None;
             return
