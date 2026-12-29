@@ -31,9 +31,12 @@ A block describes one tile's five levels below it.
 | middle | z4 tile | z5 to z9 | some tens |
 | leaf | z9 tile, about 30 x 39 km | z10 to z14, at most 1,364 tiles | about 8,000 |
 
-- **A block says for each tile:** which files it has (kind, hash, bytes), its lowest height and height step, and flags. That is about 80 bytes a tile, so at most about 110 kB for a full block. A player needs the root, 1 to 4 middle blocks and 1 to 4 leaves: **at most nine files and 1 MB**, usually far less.
+- **A block says for each tile:** which files it has (kind, hash, bytes), its lowest height and height step, and flags. That is about 80 bytes a tile, so at most about 110 kB for a full block. To drive, a player needs the root, 1 to 4 middle blocks and 1 to 4 leaves: **at most nine files and 1 MB**, usually far less.
+- **Far ground wants more leaves:** z10 is drawn out to about 50 km, which touches up to about 20 of them, some 2 MB in all. They are asked for after the nine and nobody waits for them. The number does not grow with the world.
 - **Form:** `world.json` is JSON. Blocks are named tables like `roadgraph.bin` ([roadgraph.md](roadgraph.md)); a reader skips tables it does not know.
 - **Three answers, never two.** Asked for a tile, the index says *there is one*, *there is none* or *not known yet*. The third, while a block is on its way, must never be taken for the second: today a missing tile means the edge of the world, and the player would fall through ground that is only unread.
+- **Until the answer is there, the next coarser tile stands in,** drawn and stood on. The coarse levels come first, so there always is one.
+- **Fast flight needs no rule of its own.** The leaves for far ground are asked for 50 km ahead. At 300 m/s that is nearly three minutes before a z14 tile in them is wanted. When a slow line falls behind, what is drawn gets coarser, and nothing stops.
 
 ## 4. Files named by what is in them
 
@@ -44,6 +47,14 @@ A block describes one tile's five levels below it.
 - **The cache is one `by/` folder for all addresses.** It keeps the last root with its tag, for play without a network. Blocks count as used whenever a tile under them is, so they are not tidied away before their tiles.
 - **Publishing:** first the files, then leaves, middle blocks, and the root last. Who has the old root goes on seeing the whole old world. Only one publisher may replace the root at a time (compare the ETag). Files that no root of the last 30 days names may be swept.
 - **Servers:** plain files. A static server and R2 both do. Headers: `by/` immutable, `world.json` no-cache. No ranges are needed. If the number of files becomes a burden, a file's row can name a place in an archive instead; that is a new `needs` (section 8).
+
+**The root is the only file without a hash.** What protects it:
+
+- It is fetched over HTTPS only, except from the player's own machine.
+- It may be 1 MB at most. It can name only blocks and tiles by 24 hex digits, never a path or an address. Anything else in those places makes the whole root invalid.
+- A file is refused when it is longer than its row in the index says, or when its hash is wrong. Counts, levels and positions are checked before memory is set aside for them.
+- A new root that fails a check is not used. The kept one stays, and the player is told.
+- This does not help against somebody who controls the server itself. A signature can be added to the root later without a new format.
 
 ## 5. What a tile has
 
@@ -125,14 +136,45 @@ Two tiles baked on different days by different machines fit because each of thes
 
 **When the source has changed between two bakes** (a road moved in OSM, a newer survey), the edge may not fit. Each tile says the date of its sources. The publisher compares the edges of what it replaces, and asks for the neighbour to be baked again if they differ.
 
-## 11. Still to be measured
+## 11. Layers: what people put on the world
+
+Points, zones, courses, stunts and signs placed by hand are **never written into the baked tiles**. They are a layer over them, so a new bake cannot overwrite them.
+
+- **A layer is made like the world:** a root of its own, `layers/<name>.json`, asked for afresh, with blocks and files by hash. The world's root lists the layers that belong to it. A game or a level brings its own, by address or in its own folder. A maker can so publish without touching the world.
+- **A thing has a lasting id and a place on the world's lattice.** It is written once, in the z14 tile of its place.
+- **What is larger than a tile** (a course, a zone, a chain of stunts) is a document of its own, by hash. Every tile it touches names it: id, kind, area and hash, and for a course its entry. So the smallest zone at a place can be told without reading any, and a course's gates are read when it is begun.
+- **A level's document** is read whole at the start: its start, its finish, its goals with id, name and place. No table from ids to tiles is needed, because whoever names a thing gives its place too. A level that starts far away waits while the start's tile is "not known yet".
+- **Heights are over the ground.** Where a maker gave an absolute one, the ground's height at that time is kept beside it.
+
+**A thing may refer to the baked world:** a stretch and metres along it, a building, a bridge, by its id. It keeps the place and the way it faced as well. After a new bake:
+
+1. The id is still there: it is used.
+2. It is gone: the nearest thing of the same kind that fits, within 30 m of the kept place, takes over.
+3. None fits: the thing stays at its kept place, is marked as loose, and the maker is told. **Nothing is ever deleted silently.** An absolute height is also marked when the ground has moved by more than 0.5 m.
+
+**Several layers at once** add up, in the order world, plugins, game, level. For the same id the last one counts. A layer may also change or hide a baked thing by its id, and hiding wins over changing. Taking a layer off brings back what was under it. A level may say that it replaces all points or all zones while it is played.
+
+**Damage by weapons is a layer as well:** craters, broken walls, felled trees. It is written while the game runs, not by a maker, and is part of the saved game. Each piece lies in the z14 tile of its place and names what it changed (a building and the wall of it, a tree) by id and place, so it is put on when that tile is loaded and costs nothing elsewhere. It lies over all other layers. After a new bake, rule 2 does not hold for it: a hole is never moved to a neighbour's house. If its building is gone, the hole is kept and not shown; a crater stays at its place.
+
+## 12. Several players on one machine
+
+Split screen for 2 to 4 players, miles apart, is planned. So nothing may assume one centre:
+
+- **Loading takes a list of centres.** A tile is as urgent as it is to the nearest of them, and is loaded once. The memory budget is one for all. When it is short, everybody's reach shrinks alike.
+- **An origin belongs to a group:** the players within 4 km of each other. Each group has its own origin and **its own physics world**; one frame could not serve two that lean against each other and need 32-bit numbers. A picture is drawn from the origin of its player's group.
+- **Two groups become one** when players of both are within 3 km, and part again at 5 km, so that nobody goes back and forth. Bodies move over with their place, turn and speed, turned as in section 2.
+- **Between groups,** and in all that is saved or sent, positions are longitude, latitude and height, or steps on the lattice. Never metres from some origin.
+
+One player is a list of one and a single group. The interfaces are made for the list from the start; more than one is built when split screen is.
+
+## 13. Still to be measured
 
 1. **The margin for heights.** With 400 m, heights came out 0.1 to 0.3 m off the whole-map solve in five places. That is not good enough. 1.5 km plus pins is a guess; 0.5, 1, 2 and 4 km are to be compared.
 2. **Sidewalks** are guessed from neighbouring streets over many hops, with no limit. They need one that fits in the margin.
 3. **Sizes** of blocks and `graph` tiles are worked out from today's maps, not measured on written files.
 4. **Whole-site checks** of the bake (road levels, lidar and travel audits, medians, logos) have to be made per block.
 
-## 12. Why: what whole-map files cost
+## 14. Why: what whole-map files cost
 
 Measured 2026-12-29 with the engine's own code in a native build, on a busy machine. Country figures are estimates for 8 million km2, by the density of suburb and city, so upper bounds.
 
