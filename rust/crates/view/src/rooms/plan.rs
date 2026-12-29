@@ -5,7 +5,7 @@ use super::{inset, partitions::{self, divide, Split, DOORWAY}, stairs::{self, St
 use crate::building::*;
 use crate::house::{Mass, Note, What};
 use piedmont_core::Long;
-use piedmont_engine::{doors::Kind, plan::within};
+use piedmont_engine::{doors::Kind, files::breath, plan::within};
 
 /// m: an outside wall
 pub const WALL: f64 = 0.22;
@@ -150,9 +150,10 @@ fn buried(ring: &[P], floor: f64, ground: Ground) -> bool {
     let n = [0, 1].map(|i| ((hi[i] - lo[i]) / 1.5).ceil().clamp(3.0, 24.0));
     (0..=n[1] as usize).any(|j| (0..=n[0] as usize).any(|i| { let p = [lo[0] + (hi[0] - lo[0]) * i as f64 / n[0], lo[1] + (hi[1] - lo[1]) * j as f64 / n[1]]; within(ring, p[0], p[1]) && ground(p[0], p[1]).is_some_and(|g| g > floor - 0.02) }))
 }
-pub fn rooms(m: &Mass, notes: &[Note], ground: Ground, blocked: Blocked) -> Option<Rooms> {
+pub async fn rooms<G: Fn(f64, f64) -> Option<f64> + Sync, B: Fn(f64, f64) -> bool + Sync>(m: &Mass, notes: &[Note], ground: &G, blocked: &B) -> Option<Rooms> {
     if m.ring.len() < 3 { return None }
     let planned = doors(m, notes, ground, blocked);
+    breath().await;
     let whole = inset(&m.ring, WALL);
     let inner = whole.as_deref().unwrap_or(&m.ring);
     let kind = class(m.height, m.area);
@@ -182,14 +183,17 @@ pub fn rooms(m: &Mass, notes: &[Note], ground: Ground, blocked: Blocked) -> Opti
             r.doors.extend(rest.iter().enumerate().filter(|(i, _)| full || *i == 0).map(|(_, d)| Door { room: k, ..*d }));
             if full {
                 let up = if home { home_floors(floor, m.eaves) } else if m.style >= 0 && m.style != SHED && m.style != DECK { let n = ((m.floors[3] as usize).min(MOST_FLOORS)).max(1) - 1; (0..n).map(|i| m.base + m.floors[0] + i as f64 * m.floors[1]).collect() } else { vec![] };
-                upstairs(m, notes, &mut r, k, &up);
+                breath().await;
+                upstairs(m, notes, &mut r, k, &up).await;
                 if usage == Use::Lobby { r.lift = lift(m, notes, &r, k, &rest); if let Some(l) = &r.lift { for q in r.rooms.iter_mut().filter(|q| q.usage != Use::Garage) { q.holes.push(l.core.clone()) } } }
             }
         }
     }
     if r.doors.is_empty() { return None }
     if home { r.ways = into_house(&mut r) }
+    breath().await;
     r.panes = panes(m, notes, &r.rooms);
+    breath().await;
     r.steps = r.doors.iter().flat_map(|d| steps_to(d, ground)).collect();
     r.aprons = r.doors.iter().filter_map(|d| apron(d, ground)).collect();
     Some(r)
@@ -205,7 +209,7 @@ fn home_floors(floor: f64, eaves: f64) -> Vec<f64> {
     out
 }
 /// the storeys over room `k` and the flights up to them; none where no flight fits
-fn upstairs(m: &Mass, notes: &[Note], r: &mut Rooms, k: usize, floors: &[f64]) {
+async fn upstairs(m: &Mass, notes: &[Note], r: &mut Rooms, k: usize, floors: &[f64]) {
     let (home, ring) = (r.rooms[k].usage == Use::Home, r.rooms[k].ring.clone());
     let size = if home { stairs::HOME } else { stairs::PUBLIC };
     let low = r.rooms[k].floor;
@@ -218,13 +222,16 @@ fn upstairs(m: &Mass, notes: &[Note], r: &mut Rooms, k: usize, floors: &[f64]) {
     let first = r.rooms.len();
     let next: Vec<Room> = up.iter().enumerate().map(|(i, z)| finish(m, if home { Use::Upstairs } else if flat { Use::Home } else { Use::Office }, i + 1, ring.clone(), vec![], *z, up.get(i + 1).map_or((m.eaves - 0.05).min(z + if home { 2.6 } else { 3.6 }), |n| n - BETWEEN))).collect();
     let all: Vec<Room> = r.rooms.iter().cloned().chain(next).collect();
+    breath().await;
     let seen = panes(m, notes, &all);
+    breath().await;
     let shut: Vec<Vec<P>> = r.rooms.iter().enumerate().filter(|q| q.0 != k).filter_map(|q| inset(&q.1.ring, -partitions::THICK - 0.02)).collect();
     let ways: Vec<(P, P, f64)> = r.doors.iter().filter(|d| d.room == k).map(|d| (d.at, d.n, d.w)).collect();
-    let Some(place) = stairs::find(&ring, &shut, &ways, &seen.iter().map(|w| (w.at, w.w)).collect::<Vec<_>>(), size.w, run) else { return };
+    let Some(place) = stairs::find(&ring, &shut, &ways, &seen.iter().map(|w| (w.at, w.w)).collect::<Vec<_>>(), size.w, run).await else { return };
+    breath().await;
     r.rooms = all;
     r.rooms[k].ceiling = r.rooms[k].ceiling.min(up[0] - BETWEEN);
-    if home { for i in first..r.rooms.len() { let mine: Vec<(P, P, f64)> = seen.iter().filter(|w| w.room == i).map(|w| (w.at, w.n, w.w)).collect(); r.rooms[i].split = divide(&ring, &mine, &place, size.w, run) } }
+    if home { for i in first..r.rooms.len() { let mine: Vec<(P, P, f64)> = seen.iter().filter(|w| w.room == i).map(|w| (w.at, w.n, w.w)).collect(); r.rooms[i].split = divide(&ring, &mine, &place, size.w, run).await } }
     r.stairs = up.iter().enumerate().map(|(i, z)| Stair { place, from: if i > 0 { first + i - 1 } else { k }, to: first + i, w: size.w, run, z: [zs[i], *z], above: i + 1 < up.len(), below: i > 0 }).collect();
 }
 /// is a place clear of a flight, by so much at its ends and beside it

@@ -58,7 +58,7 @@ pub fn shell(it: &Rooms, ground: Ground) -> Shell {
     let (doors, garage) = (it.doors.iter().map(|d| hole(d, 0.1, WALL + 0.12)).collect::<Vec<_>>(), it.rooms.iter().position(|r| r.usage == Use::Garage));
     let yard = garage.and_then(|g| prism(&it.rooms[g]));
     for (k, r) in it.rooms.iter().enumerate() {
-        let (mut mine, mut under, mut above, run) = (vec![], vec![], vec![], along(&r.ring));
+        let (mut mine, mut under, mut above, run) = (vec![], vec![], vec![], super::plan::along(&r.ring));
         for (i, ring) in std::iter::once(&r.ring).chain(&r.holes).enumerate() { for j in 0..ring.len() {
             let (a, c) = (ring[j], ring[(j + 1) % ring.len()]);
             let l = (c[0] - a[0]).long(c[1] - a[1]);
@@ -69,7 +69,7 @@ pub fn shell(it: &Rooms, ground: Ground) -> Shell {
             // a skirting board
             if ![Use::Garage, Use::Hall, Use::Shop].contains(&r.usage) { let q = |p: P, z: f64| [p[0] + n[0] * 0.014, p[1] + n[1] * 0.014, z]; face(&mut mine, &[q(a, r.floor), q(c, r.floor), q(c, r.floor + 0.11), q(a, r.floor + 0.11)], n, TRIM, 0.0) }
         } }
-        let mut floor = |out: &mut Vec<Tri>, t: [P; 3], up: f64, tint: S, laid: Laid| Face { v: t.map(|p| lift3(p, r.at(p[0], p[1]) + up)).to_vec(), n: [0.0, 0.0, 1.0], tint, glow: 0.0, laid: Some((laid, run)), inside: true }.cut_up(out);
+        let floor = |out: &mut Vec<Tri>, t: [P; 3], up: f64, tint: S, laid: Laid| Face { v: t.map(|p| lift3(p, r.at(p[0], p[1]) + up)).to_vec(), n: [0.0, 0.0, 1.0], tint, glow: 0.0, laid: Some((laid, run)), inside: true }.cut_up(out);
         for t in flat(&r.ring, &r.holes) {
             floor(&mut under, t, 0.0, r.floors, r.laid);
             face(&mut above, &t.map(|p| lift3(p, r.ceiling)), [0.0, 0.0, -1.0], over(r.usage), 0.0)

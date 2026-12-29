@@ -9,6 +9,7 @@ mod drives;
 mod far;
 mod figures;
 mod house;
+mod rooms;
 mod lamps;
 mod lots;
 mod tunnels;
@@ -59,7 +60,7 @@ pub fn draw(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &World, words: Option<&Wor
     let sky = sun.sky(w.date, w.site.as_ref().map_or([-76.7, 39.0], |s| s.place), d.map(|v| v / l), floor, dt);
     let mut weather = sun.over.falling(k, at, up, dt.unwrap_or(0.0));
     let holes = tunnels::holes(w);
-    if holes.is_some() { weather.count = 0 }
+    if holes.is_some() || w.site.as_ref().is_some_and(|s| s.doors.room(c.eye).is_some()) { weather.count = 0 }
     (weather.count, weather.cover) = (((f64::from(weather.count) * sun.look[Knob::Fall]) as u32).min(60_000), weather.cover * sun.look[Knob::FallOpacity] as f32);
     let clouds = sun.over.clouds(k, at, base, &sun.lit);
     let (mut all, (mut lamps, own), signals) = (things(w), lights(w), if w.hides("signals") { Default::default() } else { props::signals(w) });
