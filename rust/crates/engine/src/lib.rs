@@ -16,6 +16,7 @@ pub mod fly;
 pub mod hand;
 pub mod held;
 pub mod input;
+pub mod hits;
 pub mod looks;
 pub mod settings;
 pub mod lots;
@@ -122,6 +123,8 @@ pub struct Board {
     pub waypoint: Option<([f64; 2], String)>,
     /// what there is to do, and whether it is done
     pub todo: Vec<(String, bool)>,
+    /// a word or a hint about each of them, and which one is in hand; none: the first that is not done
+    pub hints: Vec<String>, pub pick: Option<usize>,
     /// the way it ended, once it has
     pub end: Option<String>,
     pub marks: Vec<Mark>,

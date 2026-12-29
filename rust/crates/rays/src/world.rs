@@ -109,6 +109,9 @@ fn whole(g: &Gpu, a: &Arena, m: &Mesh, none: Option<&Rc<Span>>) -> wgpu::Blas {
     }).collect();
     blas(g, a, &parts)
 }
+const PAIRS: usize = crate::PHOTOS as usize / 2;
+/// the first place of `most` where nothing is, but for the last
+fn place_for<T>(all: &[Option<T>], most: usize) -> Option<usize> { Some(all.iter().position(Option::is_none).unwrap_or(all.len())).filter(|i| i + 1 < most) }
 pub fn row(kind: u32, corners: Span, idx: Span, from: u32, photo: u32) -> Row { Row { a: [kind | corners.chunk << 8 | idx.chunk << 16, corners.from, idx.from + from, photo], ..Row::default() } }
 /// the three rows of a place that is only somewhere
 const HERE: [f32; 12] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
@@ -148,10 +151,12 @@ impl World {
     fn free(&mut self, spans: Vec<Rc<Span>>) { for s in spans { if let Ok(s) = Rc::try_unwrap(s) { self.given.push(s) } } }
     /// the same for what only `near` had, which is another with every picture
     pub fn free_now(&mut self, s: Rc<Span>) { if let Ok(s) = Rc::try_unwrap(s) { self.arena.free(s) } }
-    /// a place for a pair of pictures
+    /// A place for a pair of pictures. The program has room for so many, and no card looks whether a number is one of them: whoever finds no room
+    /// gets the last place, which is always empty, and is drawn without its photograph.
     fn slot(&mut self, pair: [wgpu::TextureView; 2]) -> u32 {
         self.stamp += 1;
-        let i = self.photos.iter().position(Option::is_none).unwrap_or_else(|| { self.photos.push(None); self.photos.len() - 1 });
+        let Some(i) = place_for(&self.photos, PAIRS) else { self.lost += 1; return PAIRS as u32 - 1 };
+        if i == self.photos.len() { self.photos.push(None) }
         self.photos[i] = Some(pair);
         i as u32
     }
@@ -381,7 +386,7 @@ impl World {
         self.must = false;
         for s in std::mem::take(&mut self.given) { self.arena.free(s) }
         if !self.idle.is_empty() { self.stamp += 1 }
-        for i in std::mem::take(&mut self.idle) { self.photos[i as usize] = None }
+        for i in std::mem::take(&mut self.idle) { if let Some(p) = self.photos.get_mut(i as usize) { *p = None } }
         (self.built, self.took, self.times) = (Some(from), from.elapsed().as_secs_f64() * 1000.0, self.times + 1);
         true
     }
@@ -525,6 +530,14 @@ fn bytes_of(things: &[Thing], blocks: &[Block], fallen: &[Tree], puffs: &[Puff],
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn there_is_no_more_room_than_the_program_has() {
+        let mut all: Vec<Option<()>> = vec![];
+        while let Some(i) = super::place_for(&all, 4) { assert_eq!(i, all.len()); all.push(Some(())) }
+        assert_eq!(all.len(), 3);
+        all[1] = None;
+        assert_eq!(super::place_for(&all, 4), Some(1));
+    }
     #[test]
     fn grass_leans_and_its_foot_stays() {
         let at = [100.0, -50.0, 7.0, 0.2, -0.1];

@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import importlib.util
 import json
 import math
 import os
@@ -40,6 +41,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import link  # noqa: E402
+
+spec = importlib.util.spec_from_file_location("pack_map", Path(__file__).resolve().parents[1] / "pack-map.py")
+pack_map = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(pack_map)
 
 RUST = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
@@ -168,6 +173,7 @@ def bundle(exe: Path, app: Path, version: str, sites: list[Path]) -> None:
         "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
     }
     (inside / "Info.plist").write_bytes(plistlib.dumps(plist))
+    pack_map.no_logos(app)
 
 
 def zipped(app: Path, to: Path) -> None:

@@ -14,21 +14,31 @@ pub use knobs::{Knob, Knobs, KNOBS, PRESETS};
 pub use ready::{prepare, Preparing, Programs};
 use arena::CHUNKS;
 use clock::Clock;
-use even::{LIGHT, SURFACE};
+use even::SURFACE;
 use grass::Grass;
 use piedmont_render::{clip, DRY, Bud, Corner, Gpu, House, Inner, Piece, Plant, Seen, Shapes, Shot, Tracer};
-use std::{cell::RefCell, num::NonZeroU32, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 use wgpu::{BindGroupEntry as Entry, BindGroupLayoutEntry, BindingResource as Res, BindingType, Buffer, Features, Limits, ShaderStages, TextureView, TextureViewDimension as Dim};
 use panes::Panes;
 use world::{Row, World};
 
+/// The software driver of Mesa 25.2.8 falls down in its own program that builds a structure: a program with nothing of ours or of wgpu
+/// in it does so too, over one triangle and with sixteen times the scratch that the driver asks for. 25.0.7 builds with other code and is sound.
+fn breaks(name: &str, driver: &str) -> Option<String> {
+    let at = driver.split("Mesa ").nth(1)?;
+    let mut n = at.split(|c: char| !c.is_ascii_digit()).map(|n| n.parse::<u32>().unwrap_or(0));
+    let version = (n.next()?, n.next()?);
+    (name.starts_with("llvmpipe") && version > (25, 0)).then(|| format!("the software driver of Mesa {}.{} is not asked for ray tracing, because that of 25.2 crashes at it; the usual renderer draws", version.0, version.1))
+}
 pub(crate) fn bytes<T: Copy>(v: &[T]) -> &[u8] { unsafe { core::slice::from_raw_parts(v.as_ptr().cast(), core::mem::size_of_val(v)) } }
 /// how many photographs the shader can tell apart (`photos` of hit.wgsl), two to a piece
 const PHOTOS: u32 = 1024;
 const NEEDS: [(Features, &str); 3] = [(Features::EXPERIMENTAL_RAY_QUERY, "ray queries"), (Features::TEXTURE_BINDING_ARRAY, "arrays of textures"), (Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING, "choosing any of them at any time")];
 /// What to ask a card for, for `Gpu::open_with`; or, in words for whoever asked, why it cannot be done with this one.
 pub fn able(a: &wgpu::Adapter) -> Result<(Features, Limits), String> {
-    let (has, can, name) = (a.features(), a.limits(), a.get_info().name);
+    let info = a.get_info();
+    if let Some(why) = breaks(&info.name, &info.driver_info) { return Err(why) }
+    let (has, can, name) = (a.features(), a.limits(), info.name);
     let lacks: Vec<&str> = NEEDS.iter().filter(|n| !has.contains(n.0)).map(|n| n.1).collect();
     let no = |what: String| Err(format!("ray tracing needs a card and a driver with {what}, and {name} has not; the usual renderer draws"));
     if !lacks.is_empty() { return no(lacks.join(", ")) }
@@ -169,7 +179,7 @@ impl Tracer for Rays {
     fn say(&self) -> String {
         let [taken, used] = self.world.arena.weight().map(|b| b / 1_000_000);
         let lost = if self.world.lost > 0 { format!("; {} parts found no room and are not there", self.world.lost) } else { String::new() };
-        format!("rays: {}, {used} MB of corners in {taken}, about {} MB on the card in all, {} samples in each dot{lost}", self.about(), self.weight() / 1_000_000, self.gathered)
+        format!("rays: {}, {} of 511 photographs, {used} MB of corners in {taken}, about {} MB on the card in all, {} samples in each dot{lost}", self.about(), self.world.photos.iter().flatten().count(), self.weight() / 1_000_000, self.gathered)
     }
 }
 /// Runs what asks things of the card, and gives what that had against it.
@@ -292,5 +302,15 @@ impl Rays {
     fn about(&self) -> String {
         let (k, [small, whole], [still, near]) = (self.knobs.borrow(), self.size, self.world.count);
         format!("{} of {} dots wide, quality {}, {} paths of {} bounces, {still} places that stay (put together {} times, {:.0} ms the last time) and {near} that do not, {:.1} million triangles of the map and {:.1} of grass", small[0], whole[0], k.named().unwrap_or("of its own"), k.get("rays"), k.get("bounces"), self.world.times, self.world.took, self.world.triangles as f64 / 1e6, self.grass.triangles as f64 / 1e6)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_driver_that_falls_down_is_not_asked() {
+        assert!(super::breaks("llvmpipe (LLVM 20.1.2, 128 bits)", "Mesa 25.2.8-0ubuntu0.24.04.5 (LLVM 20.1.2)").is_some());
+        assert!(super::breaks("llvmpipe (LLVM 15.0.6, 128 bits)", "Mesa 25.0.7-2~bpo12+1 (LLVM 15.0.6)").is_none());
+        assert!(super::breaks("AMD Radeon RX 7800 XT (RADV NAVI32)", "Mesa 25.2.8").is_none() && super::breaks("Apple M3", "").is_none());
     }
 }

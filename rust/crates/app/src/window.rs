@@ -332,7 +332,7 @@ impl Play<'_> {
         let lost = self.screen.as_ref().is_some_and(|s| s.lost.load(SeqCst));
         if let Err(e) = if lost { self.found() } else { self.turn() } { self.failed = Some(e); l.exit(); return }
         let panel = self.next.as_mut().map(|n| { n.1 = true; vec![format!("opening {} ...", n.0 .0)] }).unwrap_or_else(|| self.panel());
-        let (now, w) = (Instant::now(), &mut self.game.world);
+        let now = Instant::now();
         let dt = (now - self.last).as_secs_f64();
         self.last = now;
         self.times.add(dt);

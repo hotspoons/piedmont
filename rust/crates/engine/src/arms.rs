@@ -70,13 +70,15 @@ pub struct Arms {
     pub streaks: Vec<(V, V, f64)>, pub flashes: Vec<(V, f64, f64)>, pub fires: Vec<(V, f64, f64)>,
     pub unheard: Vec<(Noise, V)>,
     /// fired and landed, and where the last one did
+    /// by whom the traffic is hit just now, for `hits.rs`
+    by: &'static str,
     pub fired: u32, pub landed: u32, pub last: Option<V>,
     /// how far round and up the weapons of a car stand now
     turned: [f64; 2],
     /// parked cars that were thrown, and s they have been still
     rolling: Vec<(u32, f64)>, heat: Vec<(usize, f64)>, turn: [usize; 2], wait: [f64; 2], count: u32, luck: Rng, alarm: f64,
 }
-impl Default for Arms { fn default() -> Self { Arms { numbers: Numbers::default(), on: true, bare: None, missiles: vec![], flung: vec![], streaks: vec![], flashes: vec![], fires: vec![], unheard: vec![], fired: 0, landed: 0, last: None, turned: [0.0; 2], rolling: vec![], heat: vec![], turn: [0; 2], wait: [0.0; 2], count: 0, luck: Rng::new(0x3a75), alarm: 0.0 } } }
+impl Default for Arms { fn default() -> Self { Arms { numbers: Numbers::default(), on: true, bare: None, missiles: vec![], flung: vec![], streaks: vec![], flashes: vec![], fires: vec![], unheard: vec![], by: "blast", fired: 0, landed: 0, last: None, turned: [0.0; 2], rolling: vec![], heat: vec![], turn: [0; 2], wait: [0.0; 2], count: 0, luck: Rng::new(0x3a75), alarm: 0.0 } } }
 
 fn vec(v: V) -> Vector { Vector::new(v[0] as f32, v[1] as f32, v[2] as f32) }
 fn of(v: Vector) -> V { [v.x, v.y, v.z].map(f64::from) }
@@ -305,7 +307,7 @@ impl World {
         });
         all.append(&mut self.arms.missiles);
         self.arms.missiles = all;
-        for h in hits { (self.arms.landed, self.arms.last) = (self.arms.landed + 1, Some(h)); let b = self.arms.numbers.blast; self.blast(h, b); }
+        for h in hits { (self.arms.landed, self.arms.last) = (self.arms.landed + 1, Some(h)); let b = self.arms.numbers.blast; self.arms.by = "missile"; self.blast(h, b); self.arms.by = "blast" }
     }
     /// Something goes off at a place. The traffic within reach is knocked loose and thrown, and so are people; what stands
     /// there breaks if this is enough for it. Says how many it moved. A program and a missile both end here.
@@ -329,7 +331,7 @@ impl World {
         }
         // (what is thrown by itself is not thrown again with all the rest)
         let mut done = vec![];
-        for (i, v, k) in thrown { if let Some(h) = self.fling(i, v, b.harm * k) { done.push(h) } }
+        for (i, v, k) in thrown { self.tell_thrown(i, v, b.push * k); if let Some(h) = self.fling(i, v, b.harm * k) { done.push(h) } }
         // parked ones are let go
         let parked: Vec<_> = self.left.iter().filter_map(|l| if let Empty::Car(c) = &l.what { let (k, d) = part(c.0.pose(&self.physics).0); (k > 0.05).then_some((l.n, way(d, k, b.push), k)) } else { None }).collect();
         for (i, v, k) in parked { if let Some(h) = self.roll(i, v, b.harm * k) { done.push(h) } }
@@ -362,7 +364,7 @@ impl World {
         n
     }
     /// A car of the traffic is nobody's from now on: a body like any other, that goes off at `v`.
-    fn fling(&mut self, i: usize, v: V, harm: f64) -> Option<RigidBodyHandle> {
+    pub(crate) fn fling(&mut self, i: usize, v: V, harm: f64) -> Option<RigidBodyHandle> {
         let World { traffic: Some(t), site: Some(s), physics: p, arms: a, .. } = self else { return None };
         let (seat, c) = (t.seat(i, s), &t.t.d.cars[i]);
         let (fast, yaw) = (c.v, seat.yaw);
@@ -379,11 +381,20 @@ impl World {
         a.flung.push(Flung { i, model: seat.model, body: b, half, harm: harm.min(1.0), age: 0.0 });
         Some(b)
     }
+    fn tell_thrown(&mut self, car: usize, v: V, force: f64) {
+        let Some(at) = self.traffic.as_ref().zip(self.site.as_ref()).map(|(t, s)| t.seat(car, s).at) else { return };
+        let effect = if v[1] >= crate::hits::LAUNCH { crate::hits::Effect::Launched } else { crate::hits::Effect::Loose };
+        self.tell_hit(crate::hits::Hit { car, effect, force, by: self.arms.by, at })
+    }
     /// A round lands on a car of the traffic: it warms, and a burst knocks it loose.
     fn warm(&mut self, i: usize, dir: V, push: f64, dent: f64) {
         let a = &mut self.arms;
         let h = match a.heat.iter_mut().find(|h| h.0 == i) { Some(h) => { h.1 += push; h.1 } None => { a.heat.push((i, push)); push } };
-        if h >= LOOSE { a.heat.retain(|h| h.0 != i); self.fling(i, [dir[0] * push, 2.5, dir[2] * push], dent * 3.0); }
+        if h < LOOSE { self.hit_car(i, dir, push, 0.55, Some(dent), "gun"); return }
+        a.heat.retain(|h| h.0 != i);
+        let kick = [dir[0] * push, 2.5, dir[2] * push];
+        self.tell_thrown(i, kick, push);
+        self.fling(i, kick, dent * 3.0);
     }
     /// a parked car is let go and thrown; it stands wherever it comes to rest
     fn roll(&mut self, n: u32, v: V, harm: f64) -> Option<RigidBodyHandle> {
