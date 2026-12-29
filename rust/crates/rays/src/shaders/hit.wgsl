@@ -125,6 +125,13 @@ fn meet(r: RayIntersection, o: vec3f, d: vec3f, wide: f32) -> Met {
       let keep = unpack4x8unorm(t.row.b.x).a; if (keep < 0.999) { kept = keep; }
       s = rained_on(soiled(Surface(c0 * c0, normalize(all8s(t, 3u).xyz * turn), fin.x, fin.y, 1.0), at, ng, round(fin.w * 255.0), wide), at);
       glow = c0 * c0 * fin.z * (0.35 + 5.0 * frame.lamp.w);
+      let part = u32(car_part(u32(round(fin.w * 255.0))));
+      if (part > 0u) {
+        let p = one3(t, 0u, 0u) * t.w.x + one3(t, 1u, 0u) * t.w.y + one3(t, 2u, 0u) * t.w.z;
+        var o = car_look(Car(p, normalize(all8s(t, 3u).xyz), normalize(turn * -d), part, c0 * c0, unpack4x8unorm(t.row.b.x).w, unpack4x8unorm(t.row.b.y).x, max(wide, 1e-4)));
+        // (one surface has one gloss here: a coat's is what is seen of it)
+        o.n = s.n; o.rough = mix(o.rough, 0.05, coat); s = rained_on(o, at); glow = shines;
+      }
     }
     case LEAF_, WOOD_: {
       let marks = unpack4x8unorm(t.row.b.x); let k = (t.row.b.x & 0xffu) * 2u; let kind = flora.kinds[k]; let share_ = flora.kinds[k + 1u].x;
