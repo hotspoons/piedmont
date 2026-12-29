@@ -308,6 +308,55 @@ async fn decks(t: &Tile, town: &Town, deep: bool, out: &mut Build, feet: &mut Ve
 mod timing {
     use super::*;
     use std::time::Instant;
+    /// Where the ground is laid bare because its photograph is pale (`paved` in shaders/spot.wgsl), and trees were measured in the
+    /// same place: the photograph lies wrong there, or it is older or younger than the trees. How many such places there are, and how many if
+    /// the photograph lay with its north down.
+    #[test]
+    #[ignore = "reads a baked map's photographs"]
+    fn pale_ground_has_no_trees_on_it() {
+        let map = std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/crofton-md".into());
+        let mut s = piedmont_os::site(std::path::Path::new(&map)).unwrap();
+        let (mut found, mut seen) = ([(0, 0.0); 2], BTreeSet::new());
+        for i in 0..21 * 21 {
+        s.settle(f64::from(i % 21 - 10) * 1200.0, f64::from(i / 21 - 10) * 1200.0);
+        for t in s.nearest().into_iter().filter(|t| t.fine) {
+            if !seen.insert(t.key) { continue }
+            let (Some(c), Some(p)) = (&t.crowns, &t.photo) else { continue };
+            let photo = std::fs::read(format!("{map}/web/{p}")).map_err(|e| e.to_string());
+            let photo = Work::new(None, |b| async move { photograph(b, Form::Dots).await }).make(photo).finish();
+            // (the shader asks for a copy between two and three times halved)
+            let l = &photo.levels[2];
+            let [w, h] = l.size.map(|v| v as usize);
+            let (o, a, b) = (t.spot(0.0, 0.0), t.spot(1.0, 0.0), t.spot(0.0, 1.0));
+            let each = (a[0] - o[0]).long(a[1] - o[1]) * (b[0] - o[0]).long(b[1] - o[1]) / (w * h) as f64;
+            for (turned, found) in found.iter_mut().enumerate() {
+                let bare: Vec<bool> = (0..w * h).map(|i| {
+                    let (x, y) = (i % w, i / w);
+                    let k = (if turned == 1 { h - 1 - y } else { y } * w + x) * 4;
+                    let c3 = [0, 1, 2].map(|j| { let v = f64::from(l.rgba[k + j]) / 255.0; ((if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }) * 1.7).min(0.75) });
+                    let (hi, lo) = (c3.iter().copied().fold(0.0, f64::max), c3.iter().copied().fold(1.0, f64::min));
+                    let step = |a: f64, b: f64, v: f64| { let t = ((v - a) / (b - a)).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) };
+                    let crown = c.data[((y * 2 + 1) * c.h / (2 * h)) * c.w + (x * 2 + 1) * c.w / (2 * w)];
+                    step(0.2, 0.3, hi) * step(0.16, 0.08, (hi - lo) / hi.max(0.02)) > 0.5 && f64::from(crown) / 4.0 > 3.5
+                }).collect();
+                let mut seen = vec![false; w * h];
+                for i in 0..w * h {
+                    if !bare[i] || seen[i] { continue }
+                    let (mut more, mut n) = (vec![i], 0);
+                    seen[i] = true;
+                    while let Some(i) = more.pop() {
+                        n += 1;
+                        let (x, y) = (i % w, i / w);
+                        for (ok, k) in [(x > 0, i.wrapping_sub(1)), (x + 1 < w, i + 1), (y > 0, i.wrapping_sub(w)), (y + 1 < h, i + w)] { if ok && bare[k] && !seen[k] { seen[k] = true; more.push(k) } }
+                    }
+                    if f64::from(n) * each >= 400.0 { *found = (found.0 + 1, found.1 + f64::from(n) * each / 1e4) }
+                }
+            }
+        }
+        }
+        println!("{} tiles, pale places of 400 m2 and more under trees: {} ({:.1} ha); with the photographs upside down {} ({:.1} ha)", seen.len(), found[0].0, found[0].1, found[1].0, found[1].1);
+        assert!(found[0].1 * 4.0 < found[1].1);
+    }
     /// Every piece of a real map, and the longest that any goes on without a breath: a page has a few milliseconds.
     #[test]
     #[ignore = "reads a baked map; says how long each piece takes"]

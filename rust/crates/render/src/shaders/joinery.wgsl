@@ -75,7 +75,8 @@ fn inked(f0: Face, kind: vec4f, uv: vec2f, gx: vec2f, gy: vec2f, m: vec2f, w: ve
     a = clamp((c - 0.5 + clamp(dots * 0.05, 0.0, 0.2)) * clamp(1.0 / max(dots, 1e-3), 1.0, 5.0) + 0.5, 0.0, 1.0);
     let n = u32(kind.y); ink = vec3f(f32(n >> 16u), f32((n >> 8u) & 255u), f32(n & 255u)) / 255.0; ink *= ink;
   }
-  f.colour = mix(f.colour, ink, a); f.glow = ink * a * kind.z * frame.lamp.w * 1.6;
+  // (less than the page gives them: brighter, a red or a blue name is a blur in its own bloom)
+  f.colour = mix(f.colour, ink, a); f.glow = ink * a * kind.z * frame.lamp.w * 0.55;
   return f;
 }
 
