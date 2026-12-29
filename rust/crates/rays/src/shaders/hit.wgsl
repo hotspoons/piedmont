@@ -106,7 +106,7 @@ fn meet(r: RayIntersection, o: vec3f, d: vec3f, wide: f32) -> Met {
     case WAY_: { s = way_there(t, at, bx, by, ax, ay); }
     case HOUSE_: { let f = house_there(t, at, d, bx, by, ax, ay, far); s = rained_on(Surface(f.colour, normalize(f.n), f.rough, f.metal, 1.0), at); plain = mix(vec3f(0.04), vec3f(0.12), f.glass); glow = f.glow; }
     case WATER_: { let c = all4(t, 3u); s = water_there(at, d, c, all2(t, 7u), wide / slant, far, false); plain = vec3f(0.02); open = s.open; }
-    case SEA_: { s = water_there(at, d, vec4f(deep_at(at), frame.tide.w, 0, LIES), vec2f(0), wide / slant, far, true); plain = vec3f(0.02); open = s.open; }
+    case SEA_: { s = water_there(at, d, vec4f(deep_at(at), frame.tide.w, 200, LIES), vec2f(0), wide / slant, far, true); plain = vec3f(0.02); open = s.open; }
     case THING_: {
       let slot = u32(round(unpack4x8snorm(word(t.chunk, t.i.x + 3u)).w * 127.0)); let fin = all8(t, 5u);
       let c0 = select(all8(t, 4u).rgb, unpack4x8unorm(t.row.b[max(slot, 1u) - 1u]).rgb, slot > 0u);

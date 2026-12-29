@@ -151,7 +151,7 @@ fn band_there(b: u32, p: vec2f, dx: vec2f, dy: vec2f, much: f32) -> vec3f {
 #endif
   var own = v.own;
 #if SEA
-  own = vec4f(own.x, shore_there(p), own.w);
+  own = vec4f(own.x, max(shore_there(p), vec2f(1)), own.w);
 #endif
   let w = water_surface(p, own, dx, dy, far);
   let n = normalize(vec3f(-w.lean.x, 1.0, -w.lean.y));
@@ -171,7 +171,7 @@ fn band_there(b: u32, p: vec2f, dx: vec2f, dy: vec2f, much: f32) -> vec3f {
   var out = mix(body, bed, lost);
   // the white line where it laps at the bank, coming and going
   let froth = noise(p * 2.7) * 0.6 + noise(p * 7.3 + frame.eye.w * 0.3) * 0.4; let lap = 0.05 + 0.03 * sin(frame.eye.w * 1.3 + noise(p * 0.4) * 9.0);
-  let white = (1.0 - smoothstep(lap * 0.5, lap * 1.6, depth)) * smoothstep(0.004, 0.02, depth) * smoothstep(0.5, 0.75, froth) * 0.5 * smoothstep(150.0, 2500.0, own.y) * (1.0 - smoothstep(60.0, 200.0, far));
+  let white = max((1.0 - smoothstep(lap * 0.5, lap * 1.6, depth)) * smoothstep(0.004, 0.02, depth) * smoothstep(0.5, 0.75, froth) * 0.5 * smoothstep(150.0, 2500.0, own.y) * (1.0 - smoothstep(60.0, 200.0, far)), w.foam);
   out = mix(out, vec3f(0.62, 0.63, 0.6) * day, white);
 
   let s = sqrt(w.more * 0.5);
