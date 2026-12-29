@@ -128,7 +128,9 @@ For a picture that holds still there is `gather`: the sum goes on until somethin
 
 - `--rays high`, `--rays off`, and `--ray bounces=5` for one setting, as often as wanted.
 - `"rays": { "on": true, "bounces": 3 }` in the settings file. Runs without a window do not read it.
-- Settings hold from the next picture on. Turning rays on or off needs the card opened again: at present, a restart.
+- The menu's row "Ray tracing" is off or one of the presets. It holds at once: if the card was opened without rays, the
+  window stays and the card is opened again. The lines below say which card, how many dots, and what tracing and denoising
+  cost, or why rays do not run.
 - `lights` is kept but does nothing yet.
 
 A card that lacks something is named with what it lacks, and the usual renderer draws. It also draws if a card refuses

@@ -18,6 +18,8 @@ pub struct Scene {
     pub tracer: Option<Box<dyn traced::Tracer>>,
     /// the buildings are drawn
     pub houses: bool,
+    /// why there is none, although somebody asked for it
+    pub refused: Option<String>,
     /// of the last picture
     pub triangles: u32, pub draws: u32,
 }
@@ -74,7 +76,7 @@ impl Scene {
             wire: kit.pipeline(d, "wire.wgsl", How { buffers: &of(24, Instance, &attrs![0 => Float32x3, 1 => Float32x3]), behind: true, blend: true, ..Default::default() }),
             sky: kit.pipeline(d, "sky.wgsl", How { behind: true, ..Default::default() }),
             flat: kit.pipeline(d, "rect.wgsl", How { own: Some(&sheet), buffers: &of(48, Instance, &rect), flat: Some(format), blend: true, ..Default::default() }),
-            lights: Lights::new(g, &kit), puffs: Puffs::new(g, &kit), things: Things::new(g, &kit, &shade, &stuff.shapes), post: Post::new(d, &kit, format), kit, shade, own, pieces: BTreeMap::new(), lands: Lands::default(), blocks: Room::default(), rects: Room::default(), letters: (sheet, None, 0), grove: None, meadow, clouds, falling, water, stamp: 0, houses: true, tracer: None, target: None, chart: Chart::new(g, format), gone: HashSet::new(), loose: HashMap::new(), fallen: vec![], timer: Timer::new(d, &g.queue), fixed: crate::shade::WEIGHT + [&stuff.stone, &stuff.wear, &stuff.litter, &stuff.sward].iter().map(|l| weight(l)).sum::<u64>(), triangles: 0, draws: 0,
+            lights: Lights::new(g, &kit), puffs: Puffs::new(g, &kit), things: Things::new(g, &kit, &shade, &stuff.shapes), post: Post::new(d, &kit, format), kit, shade, own, pieces: BTreeMap::new(), lands: Lands::default(), blocks: Room::default(), rects: Room::default(), letters: (sheet, None, 0), grove: None, meadow, clouds, falling, water, stamp: 0, houses: true, tracer: None, refused: None, target: None, chart: Chart::new(g, format), gone: HashSet::new(), loose: HashMap::new(), fallen: vec![], timer: Timer::new(d, &g.queue), fixed: crate::shade::WEIGHT + [&stuff.stone, &stuff.wear, &stuff.litter, &stuff.sward].iter().map(|l| weight(l)).sum::<u64>(), triangles: 0, draws: 0,
         }
     }
     /// the sheet of letters, where it is another than it was; one empty dot when there is none
@@ -150,6 +152,8 @@ impl Scene {
         // (what was broken off stays off, also where a finer piece comes)
         if !self.gone.is_empty() { let up = self.pieces.get_mut(&key).unwrap(); for at in p.feet.iter().map(|f| f.at).filter(|f| self.gone.contains(f)).collect::<HashSet<_>>() { up.lose(g, at); tell(&mut self.tracer, key, &p.feet, at) } }
     }
+    /// the same game on another card, or drawn in another way: what is broken there stays broken
+    pub fn after(self, was: &Scene) -> Self { Scene { gone: was.gone.clone(), loose: was.loose.clone(), fallen: was.fallen.clone(), ..self } }
     /// another game: nothing is broken in it
     pub fn forget(&mut self) { self.gone.clear(); self.loose.clear(); self.fallen.clear() }
     /// What stands at a place is broken off: no piece has it from now on. It is given back as it stood, for whoever draws it on its way.

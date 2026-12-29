@@ -1,14 +1,15 @@
 //! The game in a window: a picture for each the screen takes.
-use crate::{atlas, dress, gpu::{list, name, open, scene, ways}, hear, options::{keep, packed, press, sounds, volumes, Options}, pad::Pads, table};
+use crate::{atlas, dress, gpu::{list, name, open, scene, ways, Can}, hear, options::{keep, keep_rays, packed, press, sounds, volumes, Options}, pad::Pads, table};
 use piedmont_engine::{clock::Times, held::held, site::{Site, MB}, Game};
 use piedmont_os::place;
+use piedmont_rays::PRESETS;
 use piedmont_render::{Gpu, Scene};
 use piedmont_speaker::Speaker;
-use piedmont_view::{light::{Sun, SEASONS}, map::{aside, Mouse}, Ask, Atlas, Dress, Menu, News, Words};
+use piedmont_view::{light::{Sun, SEASONS}, map::{aside, Mouse}, Ask, Atlas, Dress, Menu, News, Pick, Words};
 use std::{collections::VecDeque, sync::{mpsc, Arc}, time::Instant};
 use winit::{application::ApplicationHandler, dpi::LogicalSize, event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent}, event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle}, keyboard::PhysicalKey, window::{CursorGrabMode, Fullscreen, Window, WindowId}};
 
-struct Screen { window: Arc<Window>, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, gpu: Gpu, scene: Scene, dress: Dress, atlas: Atlas, card: Times, sun: Sun }
+struct Screen { instance: wgpu::Instance, /** has the card what rays need? */ can: Can, window: Arc<Window>, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, gpu: Gpu, scene: Scene, dress: Dress, atlas: Atlas, card: Times, sun: Sun }
 /// makes a game on the map the options name
 type Again<'a> = &'a dyn Fn(&mut Options) -> Result<Game, String>;
 /// a map one can open: its name, and the folder or address that has it
@@ -38,7 +39,7 @@ fn listen(o: &Options) -> Option<Speaker> {
     s.ears.sfx.volumes(o.volumes);
     Some(s)
 }
-struct Play<'a> { speaker: Option<Speaker>, /** nobody can see the window */ behind: bool, again: Again<'a>, menu: Menu, /** where the mouse is in the picture, 0 to 1 */ mouse: [f64; 2], maps: Vec<Map>, find: mpsc::Receiver<Vec<(Map, Option<String>)>>, /** the map to open, once a picture has said so */ next: Option<(Map, bool)>, meter: Meter, game: Game, o: Options, display: OwnedDisplayHandle, screen: Option<Screen>, pads: Pads, last: Instant, news: News, times: Times, dragging: bool, held: bool, /** the key beside the space bar is down */ alt: bool, failed: Option<String> }
+struct Play<'a> { speaker: Option<Speaker>, /** nobody can see the window */ behind: bool, again: Again<'a>, menu: Menu, /** where the mouse is in the picture, 0 to 1 */ mouse: [f64; 2], maps: Vec<Map>, find: mpsc::Receiver<Vec<(Map, Option<String>)>>, /** the map to open, once a picture has said so */ next: Option<(Map, bool)>, /** rays are to be turned on, once a picture has said so */ turn: Option<bool>, meter: Meter, game: Game, o: Options, display: OwnedDisplayHandle, screen: Option<Screen>, pads: Pads, last: Instant, news: News, times: Times, dragging: bool, held: bool, /** the key beside the space bar is down */ alt: bool, failed: Option<String> }
 
 /// every map there is: those where the player says maps are, and those that came with the program
 fn maps(data: Option<String>) -> mpsc::Receiver<Vec<(Map, Option<String>)>> {
@@ -55,7 +56,8 @@ pub fn run(mut game: Game, o: Options, again: Again) -> Result<(), String> {
     game.world.said.push("Escape or Start: the menu".into());
     let l = EventLoop::new().map_err(|e| format!("no window can be opened here ({e}); --shot draws without one"))?;
     l.set_control_flow(ControlFlow::Poll);
-    let mut p = Play { speaker: None, behind: false, again, menu: Menu::new(o.kept.clone(), true), mouse: [0.0; 2], maps: vec![], find: maps(o.data.clone()), next: None, meter: Meter::default(), game, o, display: l.owned_display_handle(), screen: None, pads: Pads::new(), last: Instant::now(), news: News::default(), times: Times::default(), dragging: false, held: false, alt: false, failed: None };
+    let mut p = Play { speaker: None, behind: false, again, menu: Menu::new(o.kept.clone(), true), mouse: [0.0; 2], maps: vec![], find: maps(o.data.clone()), next: None, turn: None, meter: Meter::default(), game, o, display: l.owned_display_handle(), screen: None, pads: Pads::new(), last: Instant::now(), news: News::default(), times: Times::default(), dragging: false, held: false, alt: false, failed: None };
+    p.menu.picks.push(p.light());
     l.run_app(&mut p).map_err(|e| e.to_string())?;
     if let Some(e) = p.failed { return Err(e) }
     let [mid, slow, slower, most] = p.times.say();
@@ -70,22 +72,22 @@ impl Screen {
         #[cfg(windows)] // (the picture that tools/windows/app.py puts into the program under this number)
         let look = { use winit::platform::windows::IconExtWindows; look.with_window_icon(winit::window::Icon::from_resource(1, None).ok()) };
         let window = Arc::new(l.create_window(look).map_err(|e| e.to_string())?);
-        let one = |backends| -> Result<(wgpu::Surface<'static>, (Gpu, bool)), String> {
+        let one = |backends| -> Result<(wgpu::Surface<'static>, wgpu::Instance, (Gpu, Can)), String> {
             let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends, ..wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(p.display.clone())) });
             if cfg!(windows) { list(&instance, backends) }
             let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
-            let gpu = open(instance, Some(&surface), p.o.rays.borrow().on)?;
-            Ok((surface, gpu))
+            let gpu = open(instance.clone(), Some(&surface), p.o.rays.borrow().on)?;
+            Ok((surface, instance, gpu))
         };
         // the first way to a graphics card; a driver that only computes the picture is taken when there is none
         let (mut has, mut why) = (None, String::new());
         for b in ways(p.o.backend.as_deref())? {
             match one(b) {
-                Ok(g) => { let card = g.1.0.adapter.get_info().device_type != wgpu::DeviceType::Cpu; if card || has.is_none() { has = Some(g) } if card { break } }
+                Ok(g) => { let card = g.2.0.adapter.get_info().device_type != wgpu::DeviceType::Cpu; if card || has.is_none() { has = Some(g) } if card { break } }
                 Err(e) => { println!("not by {}: {e}", name(b)); why += &format!("\n{}: {e}", name(b)) }
             }
         }
-        let (surface, (gpu, traced)) = has.ok_or_else(|| format!("No graphics card could be used. A newer driver for it may help.{why}"))?;
+        let (surface, instance, (gpu, can)) = has.ok_or_else(|| format!("No graphics card could be used. A newer driver for it may help.{why}"))?;
         println!("{}", gpu.say());
         let (size, most) = (window.inner_size(), gpu.most());
         let mut config = surface.get_default_config(&gpu.adapter, size.width.clamp(1, most), size.height.clamp(1, most)).ok_or("this graphics driver cannot draw in a window")?;
@@ -94,8 +96,18 @@ impl Screen {
         let view = config.format.add_srgb_suffix();
         if view != config.format { config.view_formats.push(view) }
         surface.configure(&gpu.device, &config);
-        let (scene, dress) = (scene(&gpu, view, traced, &p.o.rays), dress(&p.o));
-        Ok(Screen { window, surface, config, view, gpu, scene, dress, atlas: atlas(&p.o), card: Times::default(), sun: p.o.sun() })
+        let (scene, dress) = (scene(&gpu, view, &can, &p.o.rays), dress(&p.o));
+        Ok(Screen { instance, can, window, surface, config, view, gpu, scene, dress, atlas: atlas(&p.o), card: Times::default(), sun: p.o.sun() })
+    }
+    /// The same window with rays in it: they need every piece told to them, and of the card things that nobody asked it for before. If it cannot, all stays as it is.
+    fn trace(&mut self, o: &Options) -> Result<(), String> {
+        if self.can != Ok(true) {
+            if let Err(e) = piedmont_rays::able(&self.gpu.adapter) { println!("rays: off: {e}"); self.scene.refused = Some(e); return Ok(()) }
+            (self.gpu, self.can) = open(self.instance.clone(), Some(&self.surface), true)?;
+            self.surface.configure(&self.gpu.device, &self.config);
+        }
+        (self.scene, self.dress, self.atlas, self.sun, self.card) = (scene(&self.gpu, self.view, &self.can, &o.rays).after(&self.scene), dress(o), atlas(o), o.sun(), Times::default());
+        Ok(())
     }
     /// how long it worked, without the wait for the screen
     fn draw(&mut self, g: &mut Game, words: &Words, dt: f64, card: &mut VecDeque<f64>) -> Result<f64, String> {
@@ -129,10 +141,31 @@ impl Play<'_> {
         if let Some(s) = &self.speaker { v.push(s.say()) }
         v
     }
+    /// the ray tracer as the menu has it: which quality, whether it runs, and what it takes or what is in the way
+    fn light(&self) -> Pick {
+        let k = self.o.rays.borrow();
+        let mut of: Vec<String> = std::iter::once("off").chain(PRESETS.iter().map(|p| p.0)).map(String::from).collect();
+        let now = if !k.on { 0 } else { k.named().and_then(|n| of.iter().position(|o| o == n)).unwrap_or(of.len()) };
+        if now == of.len() { of.push("as set".into()) }
+        let s = self.screen.as_ref();
+        let says = if !k.on { vec!["Ray tracing: off".into()] } else if self.turn.is_some() { vec!["Ray tracing: starting, which may take a while the first time ...".into()] } else if let Some((t, s)) = s.and_then(|s| Some((s.scene.tracer.as_ref()?, s))) {
+            let took = t.took().map_or("How long the card takes is not known yet".into(), |[a, b, c]| format!("Tracing {a:.1} ms, denoising {b:.1} ms, {c:.1} ms from picture to picture"));
+            let (by, dots) = (s.gpu.adapter.get_info().name, (k.get("scale") * s.config.width as f32).round());
+            vec![format!("Ray tracing: on, by {by}, {dots} of {} dots wide", s.config.width), took, "By day only: lamps are not traced yet, nights are black".into()]
+        } else { vec![format!("Ray tracing: not running. {}", s.and_then(|s| s.scene.refused.clone()).unwrap_or_default())] };
+        Pick { name: "Ray tracing".into(), of, now, says }
+    }
     /// what the menu asks for
     fn asked(&mut self, l: &ActiveEventLoop) {
         for a in std::mem::take(&mut self.menu.asks) { match a {
             Ask::Quit => l.exit(),
+            Ask::Pick(i) => {
+                let n = self.menu.picks[i].now;
+                { let mut k = self.o.rays.borrow_mut(); k.on = n > 0; if let Some(p) = n.checked_sub(1).and_then(|n| PRESETS.get(n)) { let _ = k.preset(p.0); } keep_rays(&k) }
+                let Some(s) = &mut self.screen else { continue };
+                if n == 0 { if s.scene.tracer.take().is_some() { println!("rays: off, by the menu") } s.scene.refused = None; self.turn = None }
+                else if s.scene.tracer.is_none() && self.turn.is_none() { self.turn = Some(false) }
+            }
             Ask::Volumes => { self.o.volumes = volumes(&self.menu.now); if let Some(s) = &mut self.speaker { s.ears.sfx.volumes(self.o.volumes) } }
             Ask::Season => {
                 self.o.season = SEASONS[self.menu.now.season].1;
@@ -174,6 +207,19 @@ impl Play<'_> {
     fn picture(&mut self, l: &ActiveEventLoop) {
         if let Ok(v) = self.find.try_recv() { self.menu.know(v.iter().map(|m| (m.0.0.clone(), m.1.clone())).collect()); self.maps = v.into_iter().map(|m| m.0).collect() }
         if self.next.as_ref().is_some_and(|n| n.1) { let m = self.next.take().unwrap().0; self.open(m) }
+        match self.turn {
+            Some(false) => self.turn = Some(true),
+            Some(true) => {
+                self.turn = None;
+                if let Some(s) = &mut self.screen {
+                    let from = Instant::now();
+                    if let Err(e) = s.trace(&self.o) { self.failed = Some(e); l.exit(); return }
+                    if s.scene.tracer.is_some() { s.dress.sync(&s.gpu, &mut s.scene, self.game.world.site.as_mut(), true); println!("rays: started in {:.1} s", from.elapsed().as_secs_f64()) }
+                }
+                self.last = Instant::now()
+            }
+            None => {}
+        }
         let panel = self.next.as_mut().map(|n| { n.1 = true; vec![format!("opening {} ...", n.0 .0)] }).unwrap_or_else(|| self.panel());
         let (now, w) = (Instant::now(), &mut self.game.world);
         let dt = (now - self.last).as_secs_f64();
@@ -190,6 +236,8 @@ impl Play<'_> {
         if let Some(s) = &mut self.speaker { s.tick(w, dt, &self.o.sky(w), self.behind) }
         hear(&mut self.news, w);
         self.asked(l);
+        // (after what was asked: a choice that nobody has seen yet would be lost)
+        if self.menu.open && !self.menu.picks.is_empty() { self.menu.picks[0] = self.light() }
         let w = &mut self.game.world;
         if w.paused || w.board.end.is_some() || !w.rider.as_ref().is_some_and(|r| r.row.on_foot()) { self.hold(false) }
         let w = &mut self.game.world;

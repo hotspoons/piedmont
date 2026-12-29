@@ -35,6 +35,9 @@ The Rust engine becomes the only version: as an app on macOS and Windows, later 
 | The headlight switch goes with the vehicle it was pressed in; another or a new one follows the night | live | in |
 | Tires on dry road from recordings; their pitch by slip, speed and load | live | in |
 | Signals, car parks and all else keep up with the ground as it loads | queued | to check, then as in the web |
+| No edge of the world; only a level's `bounds` | live | in |
+| Built nearest first after a jump, squares of 250 m | ready, waits for a look on a real card | to check |
+| Turns barred over several edges, in routes | later | to do |
 | What is fired never meets the body it comes from | live | in: `engine/arms.rs`; `engine/tests/arms.rs` fires every rail of every armed craft, standing, fast and turning |
 | A jump to a pin on a bridge ends on the bridge | later | later |
 | Trees, poles, barriers and railings that break by one rule | in | `engine/wreck.rs`; what cannot move sends a vehicle over end over end |
@@ -66,6 +69,8 @@ Beside the waves, never in their way: the ray traced renderer (opt in), worlds f
 | Tuning panel: dead values out, live ones in Rust | look/rust-tune |
 | Stars, Milky Way, lightning, puddles, settled snow, wet film | look/rust-sky |
 | Levels, choosing a game, races, stunts | look/rust-games |
+| Close up, driving and on foot: kerbs, pavements, asphalt, concrete, cars; worn where life wears it, polished where it shines | look/rust-close |
+| Water: sea, rivers, streams; boats on the drawn waves | look/rust-water |
 | Fixes in the web game | look/animals |
 | Maps and their data | look/bridges |
 
