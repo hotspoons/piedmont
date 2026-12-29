@@ -14,6 +14,7 @@ const ROOF: f64 = 9.0;
 const SHINGLE: f64 = 10.0;
 const FOUNDATION: f64 = 11.0;
 const PLAIN: f64 = 12.0;
+const CAST: f64 = 13.0;
 const WINDOW: f64 = 22.0;
 const DOOR: f64 = 23.0;
 const GARAGE: f64 = 24.0;
@@ -62,6 +63,8 @@ impl Build {
         for i in 2..p.len() as u32 { to.extend([first, first + i - 1, first + i]) }
     }
     pub fn plain(&mut self, p: &[S], tint: S) { self.face(p, tint, |_| ([0.0; 4], [PLAIN, 0.0, 0.0, 0.0], NOWHERE)) }
+    /// concrete or cut stone; `say`: `along`, `below`, `over` and `each` of each corner, and `what` (cast_look.wgsl)
+    pub fn cast(&mut self, p: &[S], tint: S, what: u8, say: impl Fn(usize) -> [f64; 4]) { self.face(p, tint, |i| (say(i), [CAST, f64::from(what), 0.0, 0.0], NOWHERE)) }
     /// a stretch of wall `w` wide from one height to another; `hill`: the ground at its two ends
     fn wall(&mut self, a: P, b: P, [z0, z1]: P, tint: S, kind: [f64; 4], hill: Option<P>) {
         let w = (b[0] - a[0]).long(b[1] - a[1]);
