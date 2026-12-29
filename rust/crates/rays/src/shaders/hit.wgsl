@@ -228,6 +228,8 @@ fn house_there(t: Tri, at: vec3f, ray: vec3f, bx: vec2f, by: vec2f, ax: vec3f, a
     case 9u: { f.colour = flat_roof(tint, wall.xz, max(dw.x, dw.z)); }
     case 10u: { f.colour = shingles(tint, vec2f(wall.x, at.y * kind.z), vec2f(dw.x, dy * kind.z), kind.y, n); }
     case 11u: { f.colour = footing(tint, m, w, wall.z, lift, kind.y); }
+    // (names on shops: what they lie on, for no ray reads the letters yet)
+    case 28u, 29u: { if (kind.w >= 0.0) { f = siding(f, m, w, wall, kind.w, m.y, b); } }
     default: { f = joinery(f, code, wall, dw.xy * max(wall.zw, vec2f(1e-3)), kind.y, at, max(length(dw.xy * wall.zw), dy), d, far, along, b); }
   }
   return f;

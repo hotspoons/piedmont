@@ -14,7 +14,7 @@ The order of the work, who has what, and what must land in both versions: [rust-
 |---|---|
 | Steps, doors, rooms and stairs; then macOS menus and full screen, the HUD, first person in the car, choosing a game in the menu; then loading and memory of large maps | `look/rust` |
 | The map and routes; then things that break; then weapons | `look/rust-people` |
-| What stands about a place: rows of shops and their names, photographed walls, upkeep; then undergrowth, shrubs, crops, litter; then rocks, retaining walls, guard rails, masts, more road signs | `look/rust-places` |
+| What stands about a place: walls by class of building, upkeep; then undergrowth, shrubs, crops, litter; then rocks, retaining walls, guard rails, masts, more road signs | `look/rust-places` |
 | Ray traced renderer, off unless chosen: reflections, lamps, insides (`ray-tracing.md`) | `look/rust-rays` |
 
 ## Parts that can be given away
@@ -31,7 +31,6 @@ Each is nearly alone in its files.
 | Stars, Milky Way, sky glow | M | `render/shaders/sky.wgsl`, `view/light/`, a file of stars |
 | Lightning | S | `render/shaders/trace.wgsl`, new `engine/weather/strike.rs`, `view/light/` |
 | Stunts | L | new `engine/stunts.rs`, `engine/car.rs`, new `view/stunts.rs` |
-| Shop signs and logos | M | new `view/shops.rs`, `engine/part.rs` (names), `view/dress.rs` (one call) |
 | Masts, guard rails by rule | S | `view/pylon.rs`, `view/props.rs` |
 
 ## Input and the player's own settings
@@ -135,7 +134,7 @@ Each is nearly alone in its files.
 | Trails, tracks, railways | `world/trail.ts` | There | | |
 | Bridges, tunnels, streams | `world/bridges/`, `tunnels.ts`, `streambed.ts`, `streammesh.ts` | There | | |
 | Rock on cut faces, outcrops | `world/rocks.ts` | Missing | M | new `view/rocks.rs`, `engine/site.rs` |
-| Retaining wall behind a row of shops | `world/retaining.ts` | Missing | S | `view/building.rs` |
+| Retaining wall behind a row of shops | `world/retaining.ts` | Partly: the low wall at the end of a row's walk | S | `view/shops.rs` |
 | Guard rail where a road is due one | `world/guardrail.ts` | Missing: only mapped ones | S | `view/props.rs` |
 | Corrections drawn in the editor: areas, structures, relief | `world/adjust.ts`, `structures.ts`, `visuals/relief.ts` | Missing | M | `engine/site.rs`, `engine/plan.rs` |
 
@@ -157,8 +156,8 @@ Each is nearly alone in its files.
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
 | Shapes, roofs, windows, doors, garages, drives, steps | `world/massing.ts`, `dressing.ts`, `drives.ts` | There, by tests against the web's numbers. Not: fire escapes, ridge vents, courtyards | S | `view/house.rs`, `view/building.rs` |
-| Rows of shops with one floor and one roof line | `world/stripmall.ts` | Missing | M | `view/building.rs` |
-| Names on shops, logos | `world/shopsigns.ts`, `logosigns.ts` | Missing | M | see above |
+| Rows of shops with one floor and one roof line | `world/stripmall.ts` | There. The covered walk and its piers are drawn, not solid | S | `view/shops.rs` |
+| Names on shops, logos | `world/shopsigns.ts`, `logosigns.ts` | There, in this game's own letters. An office has a plate where the page has bare letters. A logo is drawn only if the map's folder has it already; no map that is handed out does | | `view/signs.rs` |
 | Walls of other than houses, rooms behind windows | `visuals/facadeproc.ts`, `windows.ts` | There | | |
 | Photographed walls by class of building | `world/facades.ts`, `facadesrt.ts` | Missing | M | `render/shaders/walls.wgsl`, `view/building.rs` |
 | Upkeep: dirt, wear, weeds | `world/upkeep.ts`, `visuals/upkeep.ts` | Missing: all is as kept as the middle | M | shaders |
