@@ -15,6 +15,28 @@ pub struct Part {
     /// bridges that no road is on
     pub loose: Vec<Arc<Deck>>, pub power: Power, pub stood: Stood,
 }
+/// Where people walk beside roads: a place in every eight metres of every pavement a map has.
+#[derive(Default)]
+struct Footways { at: HashMap<[i32; 2], Vec<P>>, lo: P, hi: P }
+impl Footways {
+    fn of<'a>(walks: impl Iterator<Item = &'a Arc<Road>>) -> Self {
+        let mut f = Footways { at: HashMap::new(), lo: [f64::MAX; 2], hi: [f64::MIN; 2] };
+        for w in walks.filter(|w| w.name == "sidewalk") { for (p, ..) in crate::bridge::stations(&w.line, 6.0) {
+            f.at.entry(p.map(|v| (v / 16.0).floor() as i32)).or_default().push(p);
+            for i in 0..2 { f.lo[i] = f.lo[i].min(p[i]); f.hi[i] = f.hi[i].max(p[i]) }
+        } }
+        f
+    }
+    /// A larger road is a street of a town, with kerbs and no shoulders, where a pavement goes beside it nearly all of its way. (Between towns one in ten metres has one.) Asked where this piece of the map knows of any.
+    fn street(&self, b: &Value) -> bool {
+        const NEAR: f64 = 16.0;
+        if !matches!(b["highway"].as_str(), Some("primary" | "secondary" | "primary_link" | "secondary_link")) { return false }
+        let l: Vec<P> = points(&b["coords"]).into_iter().filter(|p| (0..2).all(|i| p[i] > self.lo[i] - NEAR && p[i] < self.hi[i] + NEAR)).collect();
+        let beside = |p: &&P| { let c = p.map(|v| (v / NEAR).floor() as i32); (-1..=1).any(|x| (-1..=1).any(|z| self.at.get(&[c[0] + x, c[1] + z]).is_some_and(|q| q.iter().any(|q| (q[0] - p[0]).hypot(q[1] - p[1]) < NEAR)))) };
+        l.len() > 1 && l.iter().filter(beside).count() * 20 >= l.len() * 17
+    }
+    fn say(&self, b: &mut Value) { if self.street(b) { b["kerb"] = Value::Bool(true) } }
+}
 fn n(v: &Value) -> f64 { v.as_f64().unwrap_or(0.0) }
 fn points(v: &Value) -> Vec<P> { v.as_array().into_iter().flatten().map(|c| [n(&c[0]), -n(&c[1])]).collect() }
 fn line(b: &Value) -> Option<Vec<P>> { Some(points(&b["coords"])).filter(|l| l.len() > 1) }
@@ -54,11 +76,13 @@ impl Part {
     pub fn of(m: &Value, up: &Bridges) -> Part {
         let mut p = Part { whole: true, loose: up.loose.clone(), ..Part::default() };
         // the road the map was baked along is kept apart from the others
+        for b in m["sidewalks"].as_array().into_iter().flatten() { p.take("sidewalks", b, up) }
+        let feet = Footways::of(p.walks.iter());
         p.take("branches", &m["spine"], up);
         let mut roads = m["branches"].as_array().cloned().unwrap_or_default();
         meet(&mut roads, &m["intersections"]["list"], &up.main);
-        for b in &roads { p.take("branches", b, up) }
-        for (k, ..) in &KINDS[1..] { match &m[*k] { Value::Array(a) => for b in a { p.take(k, b, up) }, Value::Null => {} o if *k != "intersections" => p.take(k, o, up), _ => {} } }
+        for b in &mut roads { feet.say(b); p.take("branches", b, up) }
+        for (k, ..) in KINDS[1..].iter().filter(|k| k.0 != "sidewalks") { match &m[*k] { Value::Array(a) => for b in a { p.take(k, b, up) }, Value::Null => {} o if *k != "intersections" => p.take(k, o, up), _ => {} } }
         p.stood.take("names", &m["intersections"]);
         p
     }
@@ -83,7 +107,9 @@ impl Part {
         }
         meet(&mut roads, &crossings, &up.main);
         breath().await;
-        for (i, b) in roads.iter().enumerate() { p.take("branches", b, up); if i % 16 == 15 { breath().await } }
+        let feet = Footways::of(p.walks.iter());
+        breath().await;
+        for (i, b) in roads.iter_mut().enumerate() { feet.say(b); p.take("branches", b, up); if i % 16 == 15 { breath().await } }
         Ok(p)
     }
     /// bytes it holds, nearly
@@ -186,6 +212,13 @@ mod tests {
     use super::*;
     use crate::files::Work;
     fn read(t: &str, whole: bool) -> Result<Part, String> { let b = t.as_bytes().to_vec(); Work::new(None, move |_| async move { Part::read(&b, whole, &Bridges::default()).await }).make(Ok(vec![])).finish() }
+    #[test]
+    fn a_street_of_a_town_has_kerbs() {
+        let t = |walk: f64| format!(r#"{{ "sidewalks": [{{"kind": "sidewalk", "width_m": 2, "coords": [[0, 9, 0], [{walk}, 9, 0]]}}, {{"kind": "sidewalk", "coords": [[0, 500, 0], [100, 500, 0]]}}], "branches": [{{"id": "r1", "highway": "secondary", "lanes": 2, "coords": [[0, 0, 1], [20, 0, 1], [40, 0, 1], [60, 0, 1], [80, 0, 1], [100, 0, 1]]}}] }}"#);
+        for (walk, town) in [(100.0, true), (30.0, false)] { for p in [read(&t(walk), true).unwrap(), Part::of(&serde_json::from_str(&t(walk)).unwrap(), &Bridges::default())] {
+            assert_eq!((p.roads[0].kerbed, p.roads[0].half < 4.5, p.walks.len()), (town, town, 2));
+        } }
+    }
     #[test]
     fn a_file_says_the_same_as_a_manifest() {
         let t = r#"{ "pois": [{"name": "a \"]} b", "x": [1, {"y": []}]}], "branches": [{"id": "r1", "name": "Main \u00c4 Street", "highway": "residential", "lanes": 2, "profile": [[1, 2], [3, 4]], "length_m": 100, "coords": [[0, 0, 1], [100, 0, 1]]}, {"id": "r2", "highway": "primary", "coords": [[0, 5, 1]]}],

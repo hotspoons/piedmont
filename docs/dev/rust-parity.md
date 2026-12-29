@@ -130,7 +130,7 @@ Each is nearly alone in its files.
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
 | Streamed ground, photographs, far ground to the horizon | `lod/`, `world/outerground.ts` | There. What is nearest is made first, ground or scenery, and lit signals and parked cars belong to the tile that is drawn. `--pace` measures what is late. On one thread, downtown Washington at 150 m/s is still more than it can do | | `engine/hand.rs`, `engine/site.rs`, `app/pace.rs` |
-| Asphalt, wear, kerbs, gutters, walks, ramps, paint, stop bars | `visuals/pavement.ts`, `flags.ts`, `world/kerbs.ts`, `strip.ts` | There | | |
+| Asphalt, wear, kerbs, gutters, walks, ramps, paint, stop bars | `visuals/pavement.ts`, `flags.ts`, `world/kerbs.ts`, `strip.ts` | There, and more of it: kerbs with a round nose, chips and tyre marks, silt in the gutter, oil, patches, ragged edges where there is no kerb. A larger road with pavements along it is a street with kerbs. No drains in the gutter | S | `view/street.rs`, `render/shaders/road_look.wgsl` |
 | Ends of streets: bulbs of a cul-de-sac | `world/scene.ts`, `kerbs.ts` | There, and the asphalt goes on between a street and a road that was baked short of its crossing. Left: kerbs are uneven where two roads meet at a sharp angle | S | `view/street.rs`, `engine/plan.rs` |
 | Car parks with bays and islands | `world/parking.ts`, `parkinglayout.ts` | There. Islands and wheel stops are not solid. A service road of another tone shows a patch where it runs in | S | `engine/lots.rs`, `view/lots.rs` |
 | Trails, tracks, railways | `world/trail.ts` | There | | |
@@ -184,7 +184,7 @@ Each is nearly alone in its files.
 | Clouds with height | `visuals/clouds.ts` | There | | |
 | Shadows in cascades | `visuals/csm.ts` | There | | |
 | Many lamps at night, windows lit, signs that shine back | `lightgrid.ts`, `windows.ts`, `retro.ts` | Partly: signs and paint do not shine back | S | `render/shaders/thing.wgsl`, `road.wgsl` |
-| Bounced light and contact shade | `visuals/ssgi.ts` | Missing | L | `render/post.rs`, new shaders. Costs the card |
+| Bounced light and contact shade | `visuals/ssgi.ts` | Partly: contact shade, from the picture's depth (`contact.wgsl`). No bounced light but with ray tracing | L | `render/post.rs`, new shaders. Costs the card |
 | Reflections of the street | `visuals/ssr.ts`, `carProbe.ts`, `waterProbes.ts`, `waterReflect.ts` | Partly: the sky alone | L | `render/`. Costs the card |
 | Rain, sleet, snow in the air | `visuals/weather.ts` | There | | |
 | Snow lying, puddles, wet film | `settled.ts`, `puddles.ts` | Partly: snow on the ground, dark wet roads. No puddles, none on roofs | M | see above |
