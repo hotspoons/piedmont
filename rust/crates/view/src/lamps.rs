@@ -238,7 +238,8 @@ pub async fn all(t: &Tile, plan: &Plan, out: &mut Build) -> Vec<(Lamp, Post, Of)
         let i = KINDS.iter().position(|k| *k == m.kind).unwrap();
         let (high, kj, kg) = [(4.6, 35.0, 160.0), (8.6, 45.0, 180.0), (3.6, 12.0, 50.0), (8.4, 380.0, 220.0)][i];
         let loose = put(crate::figures::models().kit.lamps[i], [m.at[0], y, m.at[1]], (-m.arm[1]).atan2(m.arm[0]), [1.0; 3], [0.5; 3]);
-        lamps.push((lamp, Post::new(m.at, y, 0.14, high).breaks(kj, kg), Of { at: foot(m.at), part: Part::Walls(first, out.v.len() as u32, Some(loose)) }));
+        let arm = if m.kind == Kind::Cobra { [m.arm[0] * 2.2, 8.4, m.arm[1] * 2.2] } else { [0.0; 3] };
+        lamps.push((lamp, Post { arm, ..Post::new(m.at, y, 0.14, high).breaks(kj, kg) }, Of { at: foot(m.at), part: Part::Walls(first, out.v.len() as u32, Some(loose)) }));
         breath().await;
     }
     lamps

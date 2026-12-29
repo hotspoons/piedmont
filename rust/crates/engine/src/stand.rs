@@ -5,6 +5,7 @@ use serde_json::Value;
 use std::sync::Arc;
 
 type P = [f64; 2];
+type S = [f64; 3];
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum What { Stop, GiveWay, School, SchoolEnd, Exit, Signal, Bench, Bin, Hydrant, BusStop, Shelter, Bollard, Rack, Table, Flagpole, Fountain, PostBox, Machine, Clock, Lamp, Stone }
 /// `yaw`: the way it faces, clockwise from north, where the map says it; `arm`: how far a signal reaches out, over so many `lanes`
@@ -80,11 +81,12 @@ impl Stood {
 }
 /// Something that stops whoever runs into it: how thick and how high it is, from the ground at `y`; `run`: half the way
 /// it goes along, if it is no post but a piece of a wall; `hold`: J of a vehicle that it takes to break it (`wreck.rs`), and
-/// what then comes off weighs `mass` kg; `tree`: how high it is, if it is one
+/// what then comes off weighs `mass` kg; `tree`: how high it is, if it is one; `arm`: the end
+/// of what sticks out of it: east, up and south of its foot
 #[derive(Clone, Copy, Debug)]
-pub struct Post { pub at: P, pub y: f64, pub r: f64, pub high: f64, pub run: P, pub hold: f64, pub mass: f64, pub tree: f64 }
+pub struct Post { pub at: P, pub y: f64, pub r: f64, pub high: f64, pub run: P, pub hold: f64, pub mass: f64, pub tree: f64, pub arm: S }
 impl Post {
-    pub fn new(at: P, y: f64, r: f64, high: f64) -> Post { Post { at, y, r, high, run: [0.0; 2], hold: f64::INFINITY, mass: 100.0, tree: 0.0 } }
+    pub fn new(at: P, y: f64, r: f64, high: f64) -> Post { Post { at, y, r, high, run: [0.0; 2], hold: f64::INFINITY, mass: 100.0, tree: 0.0, arm: [0.0; 3] } }
     /// one that breaks: how many kJ of a vehicle that takes, and how many kg come off
     pub fn breaks(self, kj: f64, mass: f64) -> Post { Post { hold: kj * 1000.0, mass, ..self } }
     /// from a little under the ground

@@ -141,6 +141,8 @@ impl Scene {
         // (what was broken off stays off, also where a finer piece comes)
         if !self.gone.is_empty() { let up = self.pieces.get_mut(&key).unwrap(); for at in p.feet.iter().map(|f| f.at).filter(|f| self.gone.contains(f)).collect::<HashSet<_>>() { up.lose(g, at); } }
     }
+    /// another game: nothing is broken in it
+    pub fn forget(&mut self) { self.gone.clear(); self.loose.clear(); self.fallen.clear() }
     /// What stands at a place is broken off: no piece has it from now on. It is given back as it stood, for whoever draws it on its way.
     pub fn lose(&mut self, g: &Gpu, at: [i32; 2]) -> (Vec<Thing>, Option<Tree>) {
         self.gone.insert(at);

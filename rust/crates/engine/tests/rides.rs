@@ -128,7 +128,8 @@ fn a_tap_is_the_last_car_and_a_hold_a_new_one() {
     assert!((a[0] - b[0]).hypot(a[2] - b[2]) > 3.0, "{a:?} {b:?}");
     let v = &w.left[0];
     assert!(matches!(&v.what, piedmont_engine::rides::Empty::Car(c) if c.0.state.damage == 0.6));
-    play(&mut g, &["KeyW"], 2.0);
+    // (not as far as the wall: at that speed it would go over)
+    play(&mut g, &["KeyW"], 1.3);
     assert!(g.world.here()[1] < 1.5 && (g.world.here()[0] - a[0]).hypot(g.world.here()[2] - a[2]) > 5.0);
 }
 #[test]

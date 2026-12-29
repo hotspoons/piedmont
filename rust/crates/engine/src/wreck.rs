@@ -71,6 +71,12 @@ impl World {
             let c = if post.run == [0.0; 2] { ColliderBuilder::cylinder(half as f32, r) } else { ColliderBuilder::cuboid((post.run[0].hypot(post.run[1]) * 0.94) as f32, half as f32, r) };
             let c = self.physics.colliders.insert_with_parent(c.mass(post.mass as f32).friction(0.7).restitution(0.15).collision_groups(to).solver_groups(to), b, &mut self.physics.bodies);
             self.physics.show(c);
+            // (an arm lies on the ground too, and not in it)
+            if post.arm != [0.0; 3] {
+                let at = vec([post.arm[0], post.arm[1] - half, post.arm[2]]);
+                let c = self.physics.colliders.insert_with_parent(ColliderBuilder::ball(0.15).translation(at).mass(post.mass as f32 * 0.1).friction(0.7).collision_groups(to).solver_groups(to), b, &mut self.physics.bodies);
+                self.physics.show(c);
+            }
             f.body = Some(b);
         }
         self.solid.wreck.all.push(f);

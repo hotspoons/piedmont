@@ -172,6 +172,7 @@ pub async fn stood(t: &Tile, plan: &Plan, solid: &mut Vec<Post>, feet: &mut Vec<
             let first = out.len();
             if !had.iter().any(|q| (q[0] - p[0]).abs() + (q[1] - p[1]).abs() < 0.6) { had.push(p); out.push(facing(k.mast, at, b)); solid.push(Post::new(p, y, 0.2, 6.4).breaks(450.0, 420.0)) }
             out.push(drawn(k.arm, at, if own { b } else { b + 180.0 }, long));
+            if let Some(p) = solid.last_mut().filter(|q| q.at == p) { let (sin, cos) = (if own { b } else { b + 180.0 }).to_radians().sin_cos(); p.arm = [cos * long, 6.0, sin * long] }
             for i in 0..s.lanes {
                 let f = long * if s.lanes == 1 { 0.62 } else { 0.3 + 0.66 * f64::from(i) / f64::from(s.lanes - 1) };
                 let at = [p[0] + over[0] * f, y + HEAD, p[1] + over[1] * f];
@@ -325,6 +326,7 @@ pub fn slab(p: &Post, tint: S) -> Thing {
 /// Everything that was broken off, on its way or lying there: its shapes, and the trees go to the scene.
 pub fn fallen(g: &Gpu, s: &mut Scene, w: &World) -> Vec<Thing> {
     let all = &w.solid.wreck.all;
+    if w.solid.gone.is_empty() { s.forget(); return vec![] }
     if all.is_empty() && s.loose.is_empty() { return vec![] }
     for f in all { if !s.loose.contains_key(&f.n) { let had = s.lose(g, foot(f.post.at)); s.loose.insert(f.n, had); } }
     let mut out = vec![];
