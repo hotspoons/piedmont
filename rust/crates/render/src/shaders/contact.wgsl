@@ -64,5 +64,6 @@ fn place(p: vec2f, far: f32) -> vec3f { let q = p * frame.size.zw * vec2f(2, -2)
     let w = (select(f.x, 1.0 - f.x, i == 0) * select(f.y, 1.0 - f.y, j == 0) + 0.01) / (1.0 + pow((v.y - far) / (0.02 * far + 0.01), 2.0));
     sum += v.x * w; all += w;
   } }
-  return vec4f(0, 0, 0, 1.0 - sum / max(all, 1e-6));
+  // (where none is anywhere near as far off, as round a leaf before the sky, there is no shade)
+  return vec4f(0, 0, 0, 1.0 - (sum + 1e-4) / (all + 1e-4));
 }

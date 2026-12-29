@@ -128,9 +128,9 @@ impl Scene {
         [self.pieces.values().map(|u| u.weight).sum(), self.fixed + self.names.3 + rooms + self.lands.all.values().map(|l| l.weight).sum::<u64>() + self.target.as_ref().map_or(0, Target::weight)]
     }
     /// everybody in here with numbers to be turned
-    pub fn tuned(&mut self, f: &mut dyn FnMut(&mut dyn piedmont_tune::Tuned)) { f(&mut self.far); f(&mut self.sees.wet); f(&mut self.kit.worn); f(&mut self.meadow.sward); f(&mut self.clouds.march); if let Some(t) = &mut self.tracer { t.tuned(f) } }
+    pub fn tuned(&mut self, f: &mut dyn FnMut(&mut dyn piedmont_tune::Tuned)) { f(&mut self.far); f(&mut self.sees.wet); f(&mut self.kit.worn); f(&mut self.meadow.sward); f(&mut self.clouds.march); f(&mut self.stars.shine); if let Some(t) = &mut self.tracer { t.tuned(f) } }
     /// the same as they come, for whoever has no card
-    pub fn tuned_ones(f: &mut dyn FnMut(&mut dyn piedmont_tune::Tuned)) { f(&mut Far::default()); f(&mut Wet::default()); f(&mut Worn::default()); f(&mut crate::meadow::Sward::default()); f(&mut crate::clouds::March::default()) }
+    pub fn tuned_ones(f: &mut dyn FnMut(&mut dyn piedmont_tune::Tuned)) { f(&mut Far::default()); f(&mut Wet::default()); f(&mut Worn::default()); f(&mut crate::meadow::Sward::default()); f(&mut crate::clouds::March::default()); f(&mut crate::stars::Shine::default()) }
     /// what clouds are cut from; until it is there none are drawn
     pub fn cut(&mut self, g: &Gpu, n: &Noise) { self.clouds.cut(g, n) }
     /// is the Milky Way to be seen, and nobody has brought it?
@@ -535,6 +535,7 @@ mod tests {
         let mut bad = piedmont_tune::faults(&mut Far::default());
         bad.extend(piedmont_tune::faults(&mut crate::meadow::Sward::default()));
         bad.extend(piedmont_tune::faults(&mut crate::clouds::March::default()));
+        bad.extend(piedmont_tune::faults(&mut crate::stars::Shine::default()));
         assert_eq!(bad, Vec::<String>::new());
     }
     #[test]
