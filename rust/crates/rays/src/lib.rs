@@ -12,7 +12,7 @@ mod text;
 mod world;
 pub use knobs::{Knob, Knobs, KNOBS, PRESETS};
 pub use ready::{prepare, Preparing, Programs};
-use arena::CHUNKS;
+use arena::{CHUNKS, MANY, TOLD_AT};
 use clock::Clock;
 use even::SURFACE;
 use grass::Grass;
@@ -31,8 +31,11 @@ fn breaks(name: &str, driver: &str) -> Option<String> {
     (name.starts_with("llvmpipe") && version > (25, 0)).then(|| format!("the software driver of Mesa {}.{} is not asked for ray tracing, because that of 25.2 crashes at it; the usual renderer draws", version.0, version.1))
 }
 pub(crate) fn bytes<T: Copy>(v: &[T]) -> &[u8] { unsafe { core::slice::from_raw_parts(v.as_ptr().cast(), core::mem::size_of_val(v)) } }
-/// how many photographs the shader can tell apart (`photos` of hit.wgsl), two to a piece
-const PHOTOS: u32 = 1024;
+/// how many pictures the shader is to tell apart, two to a piece of ground; a card with fewer does as well, and shares more of them
+const PHOTOS: u32 = 4096;
+const FEW: u32 = 64;
+/// and how many it can on this card
+fn photos(d: &wgpu::Device) -> u32 { d.limits().max_binding_array_elements_per_shader_stage.min(PHOTOS) }
 const NEEDS: [(Features, &str); 3] = [(Features::EXPERIMENTAL_RAY_QUERY, "ray queries"), (Features::TEXTURE_BINDING_ARRAY, "arrays of textures"), (Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING, "choosing any of them at any time")];
 /// What to ask a card for, for `Gpu::open_with`; or, in words for whoever asked, why it cannot be done with this one.
 pub fn able(a: &wgpu::Adapter) -> Result<(Features, Limits), String> {
@@ -44,7 +47,7 @@ pub fn able(a: &wgpu::Adapter) -> Result<(Features, Limits), String> {
     if !lacks.is_empty() { return no(lacks.join(", ")) }
     let least = Limits::default().using_minimum_supported_acceleration_structure_values();
     let l = Limits {
-        max_storage_buffers_per_shader_stage: CHUNKS as u32 + 5, max_acceleration_structures_per_shader_stage: 2, max_binding_array_elements_per_shader_stage: PHOTOS,
+        max_storage_buffers_per_shader_stage: if can.max_storage_buffer_binding_size >= 256 << 20 { CHUNKS as u32 + 5 } else { can.max_storage_buffers_per_shader_stage.clamp(CHUNKS as u32 + 5, MANY as u32 + 5) }, max_acceleration_structures_per_shader_stage: 2, max_binding_array_elements_per_shader_stage: can.max_binding_array_elements_per_shader_stage.clamp(FEW, PHOTOS),
         max_storage_buffer_binding_size: can.max_storage_buffer_binding_size.min(1 << 30), max_buffer_size: can.max_buffer_size.min(1 << 30),
         max_tlas_instance_count: least.max_tlas_instance_count.min(can.max_tlas_instance_count), max_blas_primitive_count: least.max_blas_primitive_count.min(can.max_blas_primitive_count), max_blas_geometry_count: least.max_blas_geometry_count.min(can.max_blas_geometry_count),
         ..least
@@ -92,8 +95,9 @@ impl Rays {
     /// what a ray asks of the scene: `more` is the storage the program reads and the one it writes
     fn scene(&self, g: &Gpu, more: [&Buffer; 2], raw: [&TextureView; 4]) -> wgpu::BindGroup {
         let w = &self.world;
-        let mut photos: Vec<&TextureView> = w.photos.iter().take(PHOTOS as usize / 2).flat_map(|p| match p { Some(p) => [&p[0], &p[1]], None => [&self.none.2; 2] }).collect();
-        photos.resize(PHOTOS as usize, &self.none.2);
+        let most = photos(&g.device) as usize;
+        let mut photos: Vec<&TextureView> = w.photos.iter().flatten().take(most).collect();
+        photos.resize(most, &self.none.2);
         let mut v = vec![Entry { binding: 0, resource: w.still.as_ref().unwrap().as_binding() }, Entry { binding: 1, resource: w.rows.as_ref().unwrap().as_entire_binding() }, Entry { binding: 2, resource: more[0].as_entire_binding() }, Entry { binding: 3, resource: more[1].as_entire_binding() }, Entry { binding: 4, resource: Res::TextureViewArray(&photos) }, Entry { binding: 5, resource: w.near.as_ref().unwrap().as_binding() }];
         v.extend((6..).zip(raw).map(|(i, t)| see(i, t)));
         g.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("rays"), layout: &self.does.layouts[2], entries: &v })
@@ -102,8 +106,8 @@ impl Rays {
         let stamp = self.world.arena.stamp;
         if self.chunks.as_ref().is_none_or(|c| c.1 != stamp) {
             let mut chunks: Vec<&Buffer> = self.world.arena.buffers().collect();
-            chunks.resize(CHUNKS, &self.none.0);
-            let v: Vec<_> = (0..).zip(&chunks).map(|(binding, b)| Entry { binding, resource: b.as_entire_binding() }).chain([Entry { binding: CHUNKS as u32, resource: self.told.as_entire_binding() }]).collect();
+            chunks.resize(arena::chunks(&g.device), &self.none.0);
+            let v: Vec<_> = (0..).zip(&chunks).map(|(binding, b)| Entry { binding, resource: b.as_entire_binding() }).chain([Entry { binding: TOLD_AT, resource: self.told.as_entire_binding() }]).collect();
             self.chunks = Some((g.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("corners"), layout: &self.does.layouts[3], entries: &v }), stamp));
         }
         self.chunks.as_ref().unwrap().0.clone()
@@ -169,6 +173,9 @@ impl Tracer for Rays {
     fn shut(&mut self, id: [u64; 2], whole: &[House]) { self.world.shut(id, whole) }
     fn houses(&mut self, g: &Gpu, on: bool) { self.world.houses(g, on) }
     fn keep(&mut self, f: &dyn Fn((u32, u32)) -> bool) { self.world.keep(f) }
+    fn from(&mut self, finest: u32, at: [f64; 3]) -> Vec<(u32, u32)> { self.world.most = self.knobs.borrow().get("memory") as u64 * 1_000_000; self.world.from(finest, at) }
+    fn coarse(&self) -> Vec<(u32, u32)> { self.world.coarse() }
+    fn short(&self) -> Option<String> { self.world.short() }
     fn put_far(&mut self, g: &Gpu, key: (u32, u32, u32), ground: &[Corner], photo: &TextureView, cover: &TextureView) { self.world.land(g, key, ground, [photo.clone(), cover.clone()]) }
     fn keep_far(&mut self, f: &dyn Fn((u32, u32, u32)) -> bool) { self.world.keep_far(f) }
     fn show_far(&mut self, s: &[((u32, u32, u32), [bool; 4])]) { self.world.show_far(s) }
@@ -178,8 +185,9 @@ impl Tracer for Rays {
     fn weight(&self) -> u64 { self.world.arena.weight()[0] + self.sum.as_ref().map_or(0, |s| s.0.size()) + self.does.even.weight() + self.world.rows.as_ref().map_or(0, Buffer::size) + self.world.structures() + self.grass.triangles * world::TRIANGLE }
     fn say(&self) -> String {
         let [taken, used] = self.world.arena.weight().map(|b| b / 1_000_000);
-        let lost = if self.world.lost > 0 { format!("; {} parts found no room and are not there", self.world.lost) } else { String::new() };
-        format!("rays: {}, {} of 511 photographs, {used} MB of corners in {taken}, about {} MB on the card in all, {} samples in each dot{lost}", self.about(), self.world.photos.iter().flatten().count(), self.weight() / 1_000_000, self.gathered)
+        let lost = self.world.short().map_or("; 0 parts left over".into(), |s| format!("; {s}"));
+        let [own, shared, room] = self.world.pictures;
+        format!("rays: {}, {own} of {room} photographs and {shared} pieces that share one, {used} MB of corners in {taken}, the map {} of {} MB (all of it would take {}, of that {} of corners), about {} MB on the card in all, {} samples in each dot{lost}", self.about(), self.world.takes() / 1_000_000, self.world.most / 1_000_000, self.world.wants()[0] / 1_000_000, self.world.wants()[1] / 1_000_000, self.weight() / 1_000_000, self.gathered)
     }
 }
 /// Runs what asks things of the card, and gives what that had against it.
@@ -217,6 +225,7 @@ impl Rays {
         let wind = (!gathers && !s.still).then_some(s.seconds);
         self.world.sways(k.get("wind") as usize);
         self.world.built(g, s.built);
+        self.world.most = k.get("memory") as u64 * 1_000_000;
         let mut moved = self.world.stay(g, s.eye.eye, reach, s.still);
         self.plant(g, s, &frame, &flora);
         for _ in 0..3 { moved |= self.world.go(g, s.eye.eye, s.things, s.blocks, seen.fallen, if k.get("smoke") >= 0.5 { s.puffs } else { &[] }, &self.grass, s.sea, wind, k.get("sway") >= 0.5); if self.world.settled() { break } moved |= self.world.stay(g, s.eye.eye, reach, s.still) }

@@ -77,7 +77,7 @@ impl Grass {
             let (n, corners, triangles) = count(key.0, which);
             let words = n * corners * STRIDE;
             if b.words + words > AT_ONCE[usize::from(still)] { break }
-            let Some(span) = w.arena.room(g, words, STRIDE).map(Rc::new) else { w.lost += 1; break };
+            let Some(span) = w.arena.room(g, words, STRIDE).map(Rc::new) else { w.tight = true; break };
             let joints = of(key.0)[which].1;
             let idx = &self.idx[if key.0 == 2 { 3 } else { joints as usize - 1 }];
             let size = wgpu::BlasTriangleGeometrySizeDescriptor { vertex_format: wgpu::VertexFormat::Float32x3, vertex_count: n * corners, index_format: Some(wgpu::IndexFormat::Uint32), index_count: Some(n * triangles * 3), flags: wgpu::AccelerationStructureGeometryFlags::OPAQUE };

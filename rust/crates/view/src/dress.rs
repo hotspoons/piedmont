@@ -28,6 +28,8 @@ impl Dress {
         drawn.retain(|k, _| tiles.contains_key(k));
         self.have.retain(|k, fine| tiles.get(k).is_some_and(|t| t.fine != *fine || drawn.get(k).is_some_and(|d| Arc::ptr_eq(d, t))));
         scene.keep(|k| tiles.contains_key(&k));
+        let [x, z] = site.last();
+        for k in scene.from(site.outer.finest(), [x, z, self.up]) { self.have.remove(&k); }
         if self.grove.is_none() {
             let (w, [_, lat], day) = (Arc::new(Grove::of(site.place)), site.place, self.day);
             scene.bud(g, &w.bud(day, lat));
@@ -130,7 +132,7 @@ impl Dress {
             }).off(n as f64));
         }
     }
-    fn far(&mut self, scene: &mut Scene, site: &mut Site, all: bool) { let up = self.up; self.far.sync(scene, site, &mut *self.files, self.have.keys().copied(), self.asked.len() + self.growing, up, all) }
+    fn far(&mut self, scene: &mut Scene, site: &mut Site, all: bool) { let (up, coarse) = (self.up, scene.coarse()); self.far.sync(scene, site, &mut *self.files, self.have.keys().copied().filter(|k| !coarse.contains(k)), self.asked.len() + self.growing, up, all) }
     /// is what grows here ready, and every piece one stands on or sees before one within `r` as it is to be seen? (The clouds may come later.)
     pub fn ready(&self, site: &Site, x: f64, z: f64, way: [f64; 2], r: f64) -> bool { self.growing <= usize::from(self.cut && !self.sky) && site.ahead(x, z, way, r).all(|k| self.have.contains_key(&k) && self.have.get(&k) == site.tiles.get(&k).map(|t| &t.fine)) }
     /// is this one on the card, and is it whole?

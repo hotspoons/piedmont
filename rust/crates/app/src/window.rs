@@ -179,7 +179,7 @@ impl Play<'_> {
         let says = if !k.on { vec!["Ray tracing: off".into()] } else if let Some(t) = &self.turn { vec![format!("Ray tracing: preparing, {:.0} s. The first time may take minutes; the usual renderer draws until then", if let Turn::Preparing(p) = t { p.secs() } else { 0.0 })] } else if let Some((t, s)) = s.and_then(|s| Some((s.scene.tracer.as_ref()?, s))) {
             let took = t.took().map_or("How long the card takes is not known yet".into(), |[a, b, c]| format!("Tracing {a:.1} ms, denoising {b:.1} ms, {c:.1} ms from picture to picture"));
             let (by, dots) = (s.gpu.adapter.get_info().name, (k.get("scale") * s.config.width as f32).round());
-            vec![format!("Ray tracing: on, by {by}, {dots} of {} dots wide", s.config.width), format!("{took}. About {} MB on the card for it", t.weight() / 1_000_000)]
+            vec![format!("Ray tracing: on, by {by}, {dots} of {} dots wide", s.config.width), format!("{took}. About {} MB on the card for it", t.weight() / 1_000_000)].into_iter().chain(t.short()).collect()
         } else { vec![format!("Ray tracing: not running. {}", s.and_then(|s| s.scene.refused.clone()).unwrap_or_default())] };
         let says = says.into_iter().chain(self.went.clone()).collect();
         Pick { name: "Ray tracing".into(), of, now, says }

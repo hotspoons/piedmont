@@ -6,15 +6,7 @@ struct Row { a: vec4u, b: vec4u, c: vec4f }
 @group(2) @binding(5) var near_: acceleration_structure;
 @group(2) @binding(1) var<storage, read> rows: array<Row>;
 /// two to a piece: its photograph and what grows on it
-@group(2) @binding(4) var photos: binding_array<texture_2d<f32>, 1024>;
-@group(3) @binding(0) var<storage, read> chunk0: array<u32>;
-@group(3) @binding(1) var<storage, read> chunk1: array<u32>;
-@group(3) @binding(2) var<storage, read> chunk2: array<u32>;
-@group(3) @binding(3) var<storage, read> chunk3: array<u32>;
-@group(3) @binding(4) var<storage, read> chunk4: array<u32>;
-@group(3) @binding(5) var<storage, read> chunk5: array<u32>;
-@group(3) @binding(6) var<storage, read> chunk6: array<u32>;
-@group(3) @binding(7) var<storage, read> chunk7: array<u32>;
+@group(2) @binding(4) var photos: binding_array<texture_2d<f32>, PHOTOS>;
 struct Told {
   /// how many dots are traced, how many pictures are in the sum before this one, and another number for every one
   size: vec2u, before: u32, seed: u32,
@@ -33,13 +25,7 @@ struct Told {
   /// how many stretches of road are lower than the sea and dry; from where to where each goes, and then how far beside it there is none
   dry: vec4u, dry_at: array<vec4f, 48>,
 }
-@group(3) @binding(8) var<uniform> told: Told;
-fn word(chunk: u32, i: u32) -> u32 {
-  switch (chunk) {
-    case 0u: { return chunk0[i]; } case 1u: { return chunk1[i]; } case 2u: { return chunk2[i]; } case 3u: { return chunk3[i]; }
-    case 4u: { return chunk4[i]; } case 5u: { return chunk5[i]; } case 6u: { return chunk6[i]; } default: { return chunk7[i]; }
-  }
-}
+@group(3) @binding(16) var<uniform> told: Told;
 const GROUND_ = 0u; const WAY_ = 1u; const HOUSE_ = 2u; const WATER_ = 3u; const THING_ = 4u; const LEAF_ = 5u; const WOOD_ = 6u; const FAR_ = 7u; const BLOCK_ = 8u; const GRASS_ = 9u; const WIRE_ = 10u; const SEA_ = 11u; const PUFF_ = 12u; const VEIL_ = 13u;
 /// words to a corner, by kind
 var<private> strides: array<u32, 14> = array(7u, 14u, 16u, 9u, 6u, 8u, 8u, 7u, 3u, 6u, 3u, 3u, 3u, 11u);
@@ -180,12 +166,14 @@ fn meet(r: RayIntersection, o: vec3f, d: vec3f, wide: f32) -> Met {
   return Met(at, ng, s.n, s.colour * (1.0 - s.metal), mix(plain, s.colour, s.metal), s.rough, thin, glow, open, asked, bends);
 }
 
+/// Where a place of the ground is on its photograph, and how much of that is its own: a piece far off may have no picture to itself and look at its part of the one of the coarse ground there.
+fn on_photo(r: Row, uv: vec2f) -> vec3f { if (r.c.x > 0.0) { return vec3f((uv + r.c.yz) * r.c.x, r.c.x); } return vec3f(uv, 1.0); }
 /// `fragment` of ground.wgsl for a ray, whose slopes come with it and not from its neighbours
 fn ground_there(t: Tri, p: vec3f, bx: vec2f, by: vec2f, ax: vec3f, ay: vec3f, far: f32) -> Surface {
-  let raw = all16(t, 3u); let n = normalize(raw.xyz); let w = p.xz; let uv = all2(t, 5u);
+  let raw = all16(t, 3u); let n = normalize(raw.xyz); let w = p.xz; let on = on_photo(t.row, all2(t, 5u)); let uv = on.xy;
   let marks = vec3f(sixteen(t, 0u, 3u).w, sixteen(t, 1u, 3u).w, sixteen(t, 2u, 3u).w); let nw = dot(max(marks, vec3f(0)), t.w);
   let beds = round(max(-marks, vec3f(0)) * 32767.0); let kind = floor(beds.x / 8191.0); let bed = dot((beds - floor(beds / 8191.0) * 8191.0) / 8190.0, t.w);
-  let u1 = one2(t, 1u, 5u) - one2(t, 0u, 5u); let u2 = one2(t, 2u, 5u) - one2(t, 0u, 5u); let ux = u1 * bx.x + u2 * bx.y; let uy = u1 * by.x + u2 * by.y;
+  let u1 = one2(t, 1u, 5u) - one2(t, 0u, 5u); let u2 = one2(t, 2u, 5u) - one2(t, 0u, 5u); let ux = (u1 * bx.x + u2 * bx.y) * on.z; let uy = (u1 * by.x + u2 * by.y) * on.z;
   let dx = ax.xz; let dy = ay.xz; let px = max(length(dx), length(dy)); let slot = t.row.a.w * 2u;
   let shot = bright(textureSampleGrad(photos[slot], held, uv, ux, uy).rgb); let low = bright(textureSampleGrad(photos[slot], held, uv, ux * 5.66, uy * 5.66).rgb);
   let m = paved(cared(textureSampleGrad(photos[slot + 1u], held, uv, ux, uy), w), low); let about = textureSampleGrad(photos[slot + 1u], held, uv, ux * 8.0, uy * 8.0).r;

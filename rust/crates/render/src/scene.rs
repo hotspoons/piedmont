@@ -188,6 +188,10 @@ impl Scene {
         if let Some(t) = &mut self.tracer { t.put_far(g, key, ground, &photo, &cover) }
         self.lands.all.insert(key, Land { weight: weight(&p.levels) + bytes(ground).len() as u64, round: ([0, 1, 2].map(|i| (lo[i] + hi[i]) / 2.0), (0..3).map(|i| (hi[i] - lo[i]).powi(2)).sum::<f32>().sqrt() / 2.0), ground: buffer(bytes(ground), wgpu::BufferUsages::VERTEX), own });
     }
+    /// Where one looks from, before pieces are put: metres east and south, and how high over the ground; `finest`: the level they are of. Which of them are to be put once more.
+    pub fn from(&mut self, finest: u32, at: [f64; 3]) -> Vec<(u32, u32)> { self.tracer.as_mut().map_or(vec![], |t| t.from(finest, at)) }
+    /// pieces that show no ground of their own
+    pub fn coarse(&self) -> Vec<(u32, u32)> { self.tracer.as_ref().map_or(vec![], |t| t.coarse()) }
     pub fn keep_far(&mut self, f: impl Fn((u32, u32, u32)) -> bool) { self.lands.all.retain(|k, _| f(*k)); if let Some(t) = &mut self.tracer { t.keep_far(&f) } }
     pub fn show_far(&mut self, s: Vec<((u32, u32, u32), [bool; 4])>) { if let Some(t) = &mut self.tracer { t.show_far(&s) } self.lands.shown = s }
     /// what the card itself took for pictures drawn a moment ago, in milliseconds; none: it does not tell

@@ -89,9 +89,25 @@ and a triangle; `rows[custom_data + part]` says what the corners of that part me
 - **Moving parts** (wheels, limbs) are shapes of their own in the engine already, so nothing needs a refit. The nearest trees (`wind` of them) stand with what moves and lean with the gusts, each as a whole; the rest stand still.
 - **Coplanar things.** The usual renderer draws one of two streets on the same place as if nearer to the eye. A ray cannot do that, so it is laid 2 cm higher, and 35 cm on the coarse ground far off.
 
+**What there is room for.** A map may be larger than the card, so what is given its room is chosen by how far off it is:
+
+- *Corners and structures.* `memory` says how many MB the map's pieces may take; an eighth of the arena is kept free for the coarse
+  ground, trees and grass. When a piece finds no room, whatever is farthest makes way: first its ground, streets, water and wires, and the
+  coarse ground of the horizon, which is always there, is shown in their place (`Tracer::coarse`, `view/src/far.rs`); its houses
+  stay until they are three times as far off as the ground that went. Trees and what stands about always stay. When there is
+  room again, or the eye has come nearer, the piece is asked for once more (`Tracer::from`), a few at a time.
+- *Photographs.* A program knows as many pictures as the card lets it, 4 096 at most, two to a piece. Whenever what stays is put
+  together, the pieces that are largest in the picture get their own, and the rest look at their part of the photograph of the coarse
+  ground over them (`share` in `world.rs`, `on_photo` in `hit.wgsl`).
+- *Numbers.* A place has 24 bits for the number of its first row: the nearest are counted first, and the farthest trees are left out past that.
+- What is left out is said in the menu's line and in the log ("0 parts left over" where nothing is).
+
+Tables of a fixed size and what is past their end: lamps 1 024, the nearest, 16 to a square of 8 m; lit windows 2 048, the nearest, 16 to a
+square of 4 m; dry roads below the sea 24; puffs 2 048; kinds of trees 64. `tests/card.rs` fills all of them over their edge but the last.
+
 **Memory.** At present all geometry is on the card twice: in the usual renderer's buffers and in the arena, with the
-structures on top (wgpu does not say how large those are). Turning rays on should in the end not upload the first, and
-the structures of pieces should be compacted. For crofton-world, 7.0 million triangles, the arena holds 397 MB. Until then `--card` counts only the usual renderer's share.
+structures on top (wgpu does not say how large those are; 64 bytes for a triangle are reckoned with). Turning rays on should in the end not upload the first, and
+the structures of pieces should be compacted. Until then `--card` counts only the usual renderer's share.
 
 ## What a place is made of (`shaders/hit.wgsl`, `text.rs`)
 

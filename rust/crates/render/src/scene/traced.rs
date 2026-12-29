@@ -26,6 +26,12 @@ pub trait Tracer {
     fn shut(&mut self, _id: [u64; 2], _whole: &[House]) {}
     /// are buildings shown? Said before every picture
     fn houses(&mut self, _g: &Gpu, _on: bool) {}
+    /// Said before pieces are given: which level of the map's tiles they are of, and from where one looks, metres east and south and how high over the ground. The pieces that are to be given once more: they were left out for want of room, and now there is some.
+    fn from(&mut self, _finest: u32, _at: [f64; 3]) -> Vec<(u32, u32)> { vec![] }
+    /// the pieces whose own ground is left out: the far ground is to be shown there
+    fn coarse(&self) -> Vec<(u32, u32)> { vec![] }
+    /// what is left out of the picture for want of room; none: nothing
+    fn short(&self) -> Option<String> { None }
     fn put_far(&mut self, g: &Gpu, key: (u32, u32, u32), ground: &[Corner], photo: &TextureView, cover: &TextureView);
     fn keep_far(&mut self, f: &dyn Fn((u32, u32, u32)) -> bool);
     fn show_far(&mut self, s: &[((u32, u32, u32), [bool; 4])]);

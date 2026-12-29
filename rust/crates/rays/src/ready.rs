@@ -1,7 +1,7 @@
 //! The programs, which take a while to be made: seconds on a card, and the first time perhaps much longer. `prepare` makes
 //! them beside the game, which goes on by the usual renderer meanwhile, and keeps what the driver made of them for the next
 //! time where a driver gives it (Vulkan; Apple's and Microsoft's keep such things by themselves).
-use crate::{arena::CHUNKS, entry, even::{self, Even, LIGHT, SURFACE}, picture, storage, storage_picture, text, PHOTOS, SAMPLER, UNIFORM};
+use crate::{arena::{chunks, TOLD_AT}, entry, even::{self, Even, LIGHT, SURFACE}, picture, storage, storage_picture, photos, text, SAMPLER, UNIFORM};
 use piedmont_render::{Gpu, DEPTH, HDR, SAMPLES};
 use std::{cell::{OnceCell, RefCell}, num::NonZeroU32, path::{Path, PathBuf}, sync::mpsc::{channel, Receiver, TryRecvError}, time::Instant};
 use wgpu::{BindGroupLayoutEntry, BindingType, ComputePipeline, Device, ShaderStages, TextureViewDimension as Dim};
@@ -11,7 +11,7 @@ const NAMES: [(&str, &[&str]); 4] = [("trace", text::TRACE), ("play", text::TRAC
 pub struct Programs { /** each is made when it is first asked for, if it is not there */ pipes: [OnceCell<ComputePipeline>; 4], /** one that is being made beside the game */ later: RefCell<Option<(usize, Receiver<ComputePipeline>)>>, whole: wgpu::PipelineLayout, pub(crate) even: Even, pub(crate) show: ([wgpu::RenderPipeline; 2], wgpu::BindGroupLayout), pub(crate) layouts: [wgpu::BindGroupLayout; 4], kept: Option<(wgpu::PipelineCache, PathBuf)> }
 fn make(d: &Device, whole: &wgpu::PipelineLayout, cache: Option<&wgpu::PipelineCache>, i: usize) -> ComputePipeline {
     let (name, own) = NAMES[i];
-    let module = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(text::program(own).unwrap_or_else(|e| panic!("{e}")).into()) });
+    let module = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(text::program(own, chunks(d), photos(d)).unwrap_or_else(|e| panic!("{e}")).into()) });
     d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(name), layout: Some(whole), module: &module, entry_point: Some(name), compilation_options: Default::default(), cache })
 }
 impl Programs {
@@ -24,9 +24,9 @@ impl Programs {
         frame.extend([entry(14, storage(true)), entry(15, storage(true))]);
         let flora = [entry(0, UNIFORM), entry(1, SAMPLER), entry(2, picture(Dim::D2Array)), entry(3, picture(Dim::D2Array)), entry(4, picture(Dim::D2Array)), entry(5, picture(Dim::D2)), entry(6, picture(Dim::D2)), entry(7, picture(Dim::D2))];
         let whole = BindingType::AccelerationStructure { vertex_return: false };
-        let scene = [entry(0, whole), entry(1, storage(true)), entry(2, storage(true)), entry(3, storage(false)), BindGroupLayoutEntry { count: NonZeroU32::new(PHOTOS), ..entry(4, picture(Dim::D2)) }, entry(5, whole), entry(6, storage_picture(LIGHT)), entry(7, storage_picture(LIGHT)), entry(8, storage_picture(LIGHT)), entry(9, storage_picture(SURFACE))];
+        let scene = [entry(0, whole), entry(1, storage(true)), entry(2, storage(true)), entry(3, storage(false)), BindGroupLayoutEntry { count: NonZeroU32::new(photos(d)), ..entry(4, picture(Dim::D2)) }, entry(5, whole), entry(6, storage_picture(LIGHT)), entry(7, storage_picture(LIGHT)), entry(8, storage_picture(LIGHT)), entry(9, storage_picture(SURFACE))];
         // (a group with an array in it may have no uniform buffer)
-        let chunks: Vec<_> = (0..CHUNKS as u32).map(|i| entry(i, storage(true))).chain([entry(CHUNKS as u32, UNIFORM)]).collect();
+        let chunks: Vec<_> = (0..chunks(d) as u32).map(|i| entry(i, storage(true))).chain([entry(TOLD_AT, UNIFORM)]).collect();
         let layouts = [layout(&frame), layout(&flora), layout(&scene), layout(&chunks)];
         let module = |label, text: String| d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(text.into()) });
         let whole = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("rays"), bind_group_layouts: &layouts.each_ref().map(Some), immediate_size: 0 });

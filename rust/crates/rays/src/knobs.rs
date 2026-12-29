@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Knob { pub key: &'static str, pub name: &'static str, pub help: &'static str, pub least: f32, pub most: f32, pub step: f32, pub works: bool }
 const fn knob(key: &'static str, name: &'static str, help: &'static str, [least, most, step]: [f32; 3], works: bool) -> Knob { Knob { key, name, help, least, most, step, works } }
-pub const KNOBS: [Knob; 14] = [
+pub const KNOBS: [Knob; 15] = [
     knob("rays", "Rays per pixel", "Paths followed for each dot of every picture. Twice as many cost twice the time and leave seven tenths of the noise.", [1.0, 64.0, 1.0], true),
     knob("bounces", "Bounces", "How often light is followed from one surface to the next. 0 is sun and sky alone.", [0.0, 12.0, 1.0], true),
     knob("scale", "Render scale", "How much of the picture's width and height is traced; the rest is filled in.", [0.25, 1.0, 0.05], true),
@@ -20,19 +20,20 @@ pub const KNOBS: [Knob; 14] = [
     knob("beams", "Beams in the air", "In haze and fog, how many places before each dot are asked whether lamps and the sun reach them. 0: the air is as if nothing stood in it.", [0.0, 4.0, 1.0], true),
     knob("denoise", "Denoise strength", "How hard noise is smoothed away; 0 only takes along what earlier pictures found.", [0.0, 1.0, 0.05], true),
     knob("gather", "Still picture", "Goes on gathering light for as long as nothing in the picture changes.", [0.0, 1.0, 1.0], true),
+    knob("memory", "Memory for the map", "How many MB the map's pieces may take on the card for rays. What does not fit is the farthest: its ground is the coarse one then, and at last its houses are gone.", [256.0, 8192.0, 128.0], true),
 ];
 /// each a value for every one of `KNOBS`, in their order
-pub const PRESETS: [(&str, [f32; 14]); 5] = [
-    ("low", [1.0, 1.0, 0.5, 0.3, 1500.0, 1.0, 1.0, 0.0, 0.5, 0.0, 0.0, 0.0, 1.0, 0.0]),
-    ("medium", [1.0, 2.0, 0.65, 0.5, 3000.0, 1.0, 1.0, 1.0, 1.0, 50.0, 1.0, 1.0, 0.8, 0.0]),
-    ("high", [2.0, 3.0, 0.75, 0.7, 6000.0, 2.0, 1.0, 1.0, 1.0, 100.0, 1.0, 1.0, 0.6, 0.0]),
-    ("ultra", [4.0, 5.0, 1.0, 1.0, 12_000.0, 4.0, 2.0, 1.0, 1.0, 200.0, 1.0, 2.0, 0.4, 0.0]),
-    ("still", [8.0, 8.0, 1.0, 1.0, 12_000.0, 2.0, 2.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0]),
+pub const PRESETS: [(&str, [f32; 15]); 5] = [
+    ("low", [1.0, 1.0, 0.5, 0.3, 1500.0, 1.0, 1.0, 0.0, 0.5, 0.0, 0.0, 0.0, 1.0, 0.0, 2048.0]),
+    ("medium", [1.0, 2.0, 0.65, 0.5, 3000.0, 1.0, 1.0, 1.0, 1.0, 50.0, 1.0, 1.0, 0.8, 0.0, 3072.0]),
+    ("high", [2.0, 3.0, 0.75, 0.7, 6000.0, 2.0, 1.0, 1.0, 1.0, 100.0, 1.0, 1.0, 0.6, 0.0, 3072.0]),
+    ("ultra", [4.0, 5.0, 1.0, 1.0, 12_000.0, 4.0, 2.0, 1.0, 1.0, 200.0, 1.0, 2.0, 0.4, 0.0, 4096.0]),
+    ("still", [8.0, 8.0, 1.0, 1.0, 12_000.0, 2.0, 2.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 4096.0]),
 ];
 
 /// What was chosen. It is off until somebody turns it on.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Knobs { pub on: bool, values: [f32; 14] }
+pub struct Knobs { pub on: bool, values: [f32; 15] }
 impl Default for Knobs { fn default() -> Self { Knobs { on: false, values: PRESETS[1].1 } } }
 impl Knobs {
     pub fn preset(&mut self, name: &str) -> Result<(), String> {
