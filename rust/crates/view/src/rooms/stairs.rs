@@ -32,7 +32,7 @@ impl Place {
 }
 /// The best place along the walls for a flight this long: its foot a few steps in from the door, off the windows, with a
 /// way round it. `shut`: outlines it may not touch; `doors`: where, the way out and how wide.
-pub fn find(ring: &[P], shut: &[Vec<P>], doors: &[(P, P, f64)], windows: &[(P, f64)], w: f64, run: f64) -> Option<Place> {
+pub async fn find(ring: &[P], shut: &[Vec<P>], doors: &[(P, P, f64)], windows: &[(P, f64)], w: f64, run: f64) -> Option<Place> {
     let (mut best, mut least) = (None, f64::INFINITY);
     let long = run + 2.0 * LANDING;
     for i in 0..ring.len() {
@@ -41,7 +41,7 @@ pub fn find(ring: &[P], shut: &[Vec<P>], doors: &[(P, P, f64)], windows: &[(P, f
         if len < long { continue }
         let u = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
         let n = ((len - long) / 0.4).floor().min(40.0);
-        for way in [1.0, -1.0] { for k in 0..=n as usize {
+        for way in [1.0, -1.0] { piedmont_engine::files::breath().await; for k in 0..=n as usize {
             let foot = LANDING + if n > 0.0 { (len - long) * k as f64 / n } else { 0.0 };
             let t = if way > 0.0 { foot } else { len - foot };
             let s = Place { at: [a[0] + u[0] * t - u[1] * (w / 2.0), a[1] + u[1] * t + u[0] * (w / 2.0)], up: u.map(|v| v * way), open: -way };

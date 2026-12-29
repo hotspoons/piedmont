@@ -6,6 +6,7 @@
 #include "front.wgsl"
 #else
 #include "joinery.wgsl"
+#include "indoors.wgsl"
 #endif
 // Buildings (world/massing.ts, world/dressing.ts). What a corner's numbers mean goes by the first of `kind`:
 //   0 to 7   a front with windows drawn in it, by its style (front.wgsl)       wall: metres along, wide, high, and where its foot is
@@ -13,6 +14,7 @@
 //   10       shingles: metres along the ridge; kind.z: how much longer the slope is than high
 //   9        a flat roof: metres east and north in wall.x and wall.z
 //   12       plain painted wood or stone
+//   30       in a room; kind.y: what the floor is (indoors.wgsl) or 0, and wall.xy metres on it; kind.z: 1 the day outside a window, 2 a lamp
 //   21 on    a pane, a window, a door, a garage door, a shutter, a lamp and one that is out (joinery.wgsl): wall is where on it, 0 to 1, and its size
 struct V {
   @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) n: vec3f, @location(2) wall: vec4f, @location(3) @interpolate(flat) kind: vec4f,
@@ -44,6 +46,17 @@ struct V {
     default: { f = joinery(f, u32(v.kind.x + 0.5), v.wall, dw.xy * max(v.wall.zw, vec2f(1e-3)), v.kind.y, v.at, max(length(dw.xy * v.wall.zw), dy), d, far, t, b); }
   }
 #endif
+  let sun = sunlit(v.at, n);
+#if FRONT
+#else
+  if (v.kind.x > 29.5) {
+    if (v.kind.z > 1.5) { return vec4f(hazed(vec3f(1, 0.93, 0.8) * mix(0.6, 1.2, frame.lamp.w), v.at), 1); }
+    if (v.kind.z > 0.5) { return vec4f(hazed(vec3f(0.9, 1, 1.1) * dot(from_sky(vec3f(0, 1, 0)), vec3f(0.3, 0.5, 0.2)) * 0.8, v.at), 1); }
+    var c = v.tint;
+    if (v.kind.y > 0.5) { c *= room_floor(u32(v.kind.y + 0.5), v.wall.xy, dw.xy); }
+    return vec4f(hazed(indoors(c, n, 0.8, v.at, sun), v.at), 1);
+  }
+#endif
   let s = Surface(f.colour, normalize(f.n), f.rough, f.metal, 1.0);
-  return vec4f(hazed(lit_as(rained_on(s, v.at), mix(vec3f(0.04), vec3f(0.12), f.glass), v.at, sunlit(v.at, n)) + f.glow, v.at), 1);
+  return vec4f(hazed(lit_as(rained_on(s, v.at), mix(vec3f(0.04), vec3f(0.12), f.glass), v.at, sun) + f.glow, v.at), 1);
 }

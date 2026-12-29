@@ -5,7 +5,7 @@
 use super::{clip, stairs::{Place, LANDING}, Doorway};
 use crate::building::{ccw, P};
 use piedmont_core::Long;
-use piedmont_engine::plan::{area, from_ring, within};
+use piedmont_engine::{files::breath, plan::{area, from_ring, within}};
 use std::collections::HashMap;
 
 pub const THICK: f64 = 0.1;
@@ -29,9 +29,9 @@ struct Line { along: usize, at: f64, from: f64, to: f64, doors: Vec<f64> }
 struct Pane { p: f64, q: f64, half: f64, facing: usize }
 
 /// `windows`: where, the way out, how wide
-pub fn divide(ring: &[P], windows: &[(P, P, f64)], s: &Place, w: f64, run: f64) -> Option<Split> { plan(ring, windows, s, w, run, true).or_else(|| plan(ring, windows, s, w, run, false)) }
+pub async fn divide(ring: &[P], windows: &[(P, P, f64)], s: &Place, w: f64, run: f64) -> Option<Split> { if let Some(s) = plan(ring, windows, s, w, run, true).await { return Some(s) } breath().await; plan(ring, windows, s, w, run, false).await }
 
-fn plan(ring: &[P], windows: &[(P, P, f64)], s: &Place, w: f64, run: f64, bathroom: bool) -> Option<Split> {
+async fn plan(ring: &[P], windows: &[(P, P, f64)], s: &Place, w: f64, run: f64, bathroom: bool) -> Option<Split> {
     let local = |v: P| { let [u, v] = s.of(v); [v, u * s.open] };
     let site = |p: f64, q: f64| s.on(q * s.open, p);
     let pq: Vec<P> = ring.iter().map(|v| local(*v)).collect();
@@ -163,7 +163,8 @@ fn plan(ring: &[P], windows: &[(P, P, f64)], s: &Place, w: f64, run: f64, bathro
         let v = clip(&clip(&clip(&clip(&pq, |c| p[0] - c[0]), |c| c[0] - p[1]), |c| q[0] - c[1]), |c| c[1] - q[1]);
         if v.len() >= 3 { out.parts.push((kind, ccw(&v.iter().map(|c| site(c[0], c[1])).collect::<Vec<_>>()))) }
     }
-    reached(ring, &mut out, s, w, run).then_some(out)
+    breath().await;
+    reached(ring, &mut out, s, w, run).await.then_some(out)
 }
 /// the pieces of a wall that stand: from the floor to the ceiling, and (true) over a doorway
 pub fn pieces(w: &Partition) -> Vec<(P, P, bool)> {
@@ -187,7 +188,7 @@ fn off(x: f64, y: f64, a: P, b: P) -> f64 {
 }
 /// From the head of the stairs, somebody with shoulders has to get to every part. `split` is mended where they cannot:
 /// a doorway more, or the part left out when it is a nook. False when that does not do it.
-fn reached(ring: &[P], split: &mut Split, s: &Place, w: f64, run: f64) -> bool {
+async fn reached(ring: &[P], split: &mut Split, s: &Place, w: f64, run: f64) -> bool {
     const R: f64 = 0.3;
     const G: f64 = 0.15;
     const ROOM: f64 = 1.5;
@@ -223,6 +224,7 @@ fn reached(ring: &[P], split: &mut Split, s: &Place, w: f64, run: f64) -> bool {
         let Some(c) = next else { break };
         spread(free, c)
     };
+    breath().await;
     let head = s.on(0.0, run + 0.5);
     let Some(start) = cell(head[0], head[1]).filter(|c| free[*c] > 0) else { return false };
     let part: Vec<Option<usize>> = (0..n).map(|c| floor[c].then(|| { let v = at(c); split.parts.iter().position(|q| within(&q.1, v[0], v[1])) }).flatten()).collect();
@@ -231,6 +233,7 @@ fn reached(ring: &[P], split: &mut Split, s: &Place, w: f64, run: f64) -> bool {
     spread(&mut free, start);
     through(&mut free, &split.walls);
     for _ in 0..12 {
+        breath().await;
         // the floor of each piece of a part they have not got to
         let mut seen: HashMap<usize, usize> = HashMap::new();
         let mut size: HashMap<usize, f64> = HashMap::new();
@@ -280,18 +283,20 @@ fn reached(ring: &[P], split: &mut Split, s: &Place, w: f64, run: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use piedmont_engine::files::Work;
     #[test]
     fn a_house_has_bedrooms_that_can_be_walked_to() {
         for ring in [vec![[0.0, 0.0], [11.0, 0.0], [11.0, 8.5], [0.0, 8.5]], vec![[0.0, 0.0], [14.0, 0.0], [14.0, 6.0], [8.0, 6.0], [8.0, 12.0], [0.0, 12.0]], vec![[0.0, 0.0], [13.0, 0.0], [13.0, 13.0], [0.0, 13.0]]] {
             let (w, run) = (1.0, super::super::stairs::run_for(3.0, super::super::stairs::HOME));
-            let s = super::super::stairs::find(&ring, &[], &[([5.0, 0.0], [0.0, -1.0], 0.9)], &[], w, run).unwrap();
-            let split = divide(&ring, &[([2.0, 0.0], [0.0, -1.0], 0.9), ([9.0, 0.0], [0.0, -1.0], 0.9)], &s, w, run).unwrap();
+            let outline = ring.clone();
+            let split = Work::new(None, move |_| async move { let s = super::super::stairs::find(&outline, &[], &[([5.0, 0.0], [0.0, -1.0], 0.9)], &[], w, run).await.unwrap(); divide(&outline, &[([2.0, 0.0], [0.0, -1.0], 0.9), ([9.0, 0.0], [0.0, -1.0], 0.9)], &s, w, run).await }).make(Ok(vec![])).finish().unwrap();
             let n = |k: Part| split.parts.iter().filter(|p| p.0 == k).count();
             assert!(n(Part::Landing) == 1 && n(Part::Bedroom) >= 2, "{:?}", split.parts);
             // all of it together is no more than the house, and most of it
             let sum: f64 = split.parts.iter().map(|p| area(&p.1)).sum();
             assert!(sum < area(&ring) && sum > 0.85 * area(&ring), "{sum} of {}", area(&ring));
-            assert!(split.walls.iter().map(|w| w.doors.len()).sum::<usize>() >= split.parts.len() - 1);
+            // (a passage is open to the landing: what has a door is what one can shut oneself up in)
+            assert!(split.walls.iter().map(|w| w.doors.len()).sum::<usize>() >= n(Part::Bedroom) + n(Part::Bath), "{split:?}");
         }
     }
 }

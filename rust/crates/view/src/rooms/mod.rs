@@ -11,7 +11,7 @@ mod plan;
 mod shell;
 mod stairs;
 mod things;
-use crate::{building::*, drives::{floor, Garage, Town}, house::{offset, sound, Build, Detail, Mass, Told, What}};
+use crate::{building::*, drives::{floor, Garage, Town}, house::{offset, sound, Build, Detail, Told}};
 use cut::{carve, corners, sew, Hole, Tri, Vert};
 use piedmont_core::Long;
 use piedmont_engine::{doors::{self, Home, Id, Kind}, files::breath, plan::ears, site::Tile};
@@ -91,13 +91,15 @@ pub async fn open(t: &Tile, town: &Town, i: usize) -> Option<(Arc<Home>, Box<Inn
     // the very faces that are drawn, and what they are
     let mut out = Build { told: Some(Told::default()), ..Build::default() };
     out.building(b, &ground, h.street, garage, Detail::Whole);
+    // (a hall of a thousand windows stays shut)
+    if out.v.len() > 60_000 { return None }
     let Told { mass: Some(mut mass), notes } = out.told.take()? else { return None };
     if mass.street.is_none() { let c = [b.mid[0], b.mid[1]]; mass.street = town.plan.road_at(c[0], c[1], 90.0).map(|r| [r.2[0], -r.2[1]]) }
     breath().await;
     // (its own outline is no obstacle: what is asked for is in front of a wall)
     let near: Vec<Vec<P>> = town.plan.homes(b.mid[0], b.mid[1], 80.0).filter(|o| o.mid != b.mid).map(|o| o.ring.iter().map(|p| [p[0], -p[1]]).collect()).collect();
     let blocked = |x: f64, y: f64| piedmont_engine::plan::within(&mass.ring, x, y) || near.iter().any(|r| piedmont_engine::plan::within(r, x, y));
-    let it = plan::rooms(&mass, &notes, &ground, &blocked)?;
+    let it = plan::rooms(&mass, &notes, &ground, &blocked).await?;
     breath().await;
     let shell = shell::shell(&it, &ground);
     breath().await;
@@ -161,9 +163,9 @@ pub async fn open(t: &Tile, town: &Town, i: usize) -> Option<(Arc<Home>, Box<Inn
         rooms: it.rooms.iter().map(|r| doors::Room { ring: turn(&r.ring), holes: r.holes.iter().map(|h| turn(h)).collect(), floor: r.floor, ceiling: r.ceiling, level: r.level }).collect(),
         walls, floor, lift: it.lift.as_ref().and_then(|l| Some(doors::Lift { low: stand(l.at, l.n, it.rooms.iter().find(|r| r.level == 0 && !r.holes.is_empty())?.floor), roof: stand(l.roof.0, l.roof.1, l.roof.2) })),
     };
-    let lamps = it.rooms.iter().map(|r| (r.level, lit(r))).collect::<Vec<_>>();
+    let lamps = it.rooms.iter().flat_map(|r| lit(r).into_iter().map(|l| (r.level, l))).collect::<Vec<_>>();
     let round = { let (m, z) = ([(home.lo[0] + home.hi[0]) / 2.0, (home.lo[1] + home.hi[1]) / 2.0], (mass.foot + mass.base + mass.height) / 2.0); ([m[0] as f32, z as f32, m[1] as f32], ((home.hi[0] - home.lo[0]).long(home.hi[1] - home.lo[1]) / 2.0).long(mass.height / 2.0 + 3.0) as f32) };
-    let inner = Inner { show, plain: ground_floor, rooms, leaves: it.doors.iter().zip(leaves).map(|(d, l)| hang(&it, d, l)).collect(), things: boxes, lamps, round };
+    let inner = Inner { show, plain: ground_floor, rooms, leaves: it.doors.iter().zip(leaves).map(|(d, l)| hang(&it, d, l)).collect(), things: boxes, lamps, round, whole: out.v };
     Some((Arc::new(home), Box::new(inner)))
 }
 /// a thing's boxes, as the renderer has them: a cube by its matrix, and its colour in linear light
@@ -218,4 +220,49 @@ fn slab(h: &Hole, d: &plan::Door, z: P, out: &mut Vec<Tri>) {
     put([p(-1.0, -1.0, z[0]), p(1.0, -1.0, z[0]), p(1.0, 1.0, z[0]), p(-1.0, 1.0, z[0])], back(n), true);
     for s in [-1.0, 1.0] { put([p(s, -1.0, z[0]), p(s, -1.0, z[1]), p(s, 1.0, z[1]), p(s, 1.0, z[0])], if s > 0.0 { m } else { back(m) }, false) }
     for s in [-1.0, 1.0] { put([p(-1.0, s, z[0]), p(1.0, s, z[0]), p(1.0, s, z[1]), p(-1.0, s, z[1])], [0.0, 0.0, s], false) }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use piedmont_engine::{files::Work, plan::Plan};
+    use std::time::Instant;
+    /// Every building round the start of a real map: how many can be gone into, that nothing holds a picture up, that one stands on a floor behind each door, and that a door's leaf fills its doorway.
+    #[test]
+    #[ignore = "reads a baked map; says how long the rooms take"]
+    fn no_house_holds_its_breath() {
+        let map = std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/crofton-md".into());
+        let at: Vec<f64> = std::env::var("AT").map_or(vec![0.0, 0.0], |a| a.split(',').map(|v| v.parse().unwrap()).collect());
+        let mut s = piedmont_os::site(std::path::Path::new(&map)).unwrap();
+        s.settle(at[0], at[1]);
+        let (mut all, mut open_, mut doors, mut bare, mut most, mut size, mut worst) = (0, 0, 0, 0, (0.0, 0, ""), (0usize, 0usize), vec![]);
+        for t in s.nearest().into_iter().filter(|t| t.fine).cloned().collect::<Vec<_>>() {
+            let laid = s.laid(t.key);
+            let town = if s.pieces() { let Some((p, lo, hi)) = laid else { continue }; Arc::new(Town::new(Arc::new(Work::new(None, move |_| async move { Plan::join(&p, lo, hi).await }).make(Ok(vec![])).finish()))) } else { Arc::new(Town::new(s.plan.clone())) };
+            for i in 0..town.plan.buildings.len() {
+                let mid = town.plan.buildings[i].mid;
+                if t.ground(mid[0], mid[1]).is_none() { continue }
+                all += 1;
+                let (t2, town2) = (t.clone(), town.clone());
+                let mut w = Work::new(None, move |_| async move { super::open(&t2, &town2, i).await }).make(Ok(vec![]));
+                let (mut n, mut sum) = (0, 0.0);
+                if std::env::var_os("EACH").is_some() { eprintln!("{mid:.1?}") }
+                let got = loop { let at = Instant::now(); let r = w.more(); let ms = at.elapsed().as_secs_f64() * 1e3; n += 1; sum += ms; if ms > 2.0 { worst.push((ms, n, mid)) } if ms > most.0 { most = (ms, n, piedmont_engine::files::did()) } if let Some(r) = r { break r } };
+                let Some((h, n)) = got else { continue };
+                open_ += 1;
+                doors += h.doors.len();
+                let bytes = (n.show.len() + n.rooms.len() + n.leaves.iter().flatten().map(|l| l.v.len()).sum::<usize>()) * 64 + n.things.len() * 80;
+                size = (size.0 + bytes, size.1.max(bytes));
+                if sum > 60.0 { println!("{mid:.0?}: {sum:.0} ms, {} rooms, {} kB", h.rooms.len(), bytes / 1000) }
+                for (d, l) in h.doors.iter().zip(&n.leaves) {
+                    let p = [d.at[0] - d.out[0] * 0.6, d.at[1] + 0.05, d.at[2] - d.out[1] * 0.6];
+                    if h.room(p).is_none() { bare += 1; if bare < 12 { println!("no room behind {d:?}") } }
+                    assert!(!l.is_empty() && l.iter().all(|l| l.v.len() >= 36), "{mid:?} {d:?}");
+                }
+                assert!(n.show.iter().chain(&n.rooms).chain(n.leaves.iter().flatten().flat_map(|l| &l.v)).all(|v| v.at.iter().all(|a| a.is_finite())), "{mid:?}");
+            }
+        }
+        worst.sort_by(|a, b| b.0.total_cmp(&a.0));
+        println!("{open_} of {all} buildings can be gone into by {doors} doors, {bare} of them with no room behind; {} kB each, {} at most; the longest breath {most:.1?}; {} over 2 ms: {:.1?}", size.0 / open_.max(1) / 1000, size.1 / 1000, worst.len(), &worst[..worst.len().min(12)]);
+        assert!(bare * 50 <= doors);
+    }
 }
