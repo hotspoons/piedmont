@@ -48,6 +48,9 @@ const A_LAT: f64 = 2.6;
 const B_MAX: f64 = 8.0;
 const LANES: usize = 16;
 const INF: f64 = f64::INFINITY;
+/// m, half: a vehicle longer than this is a truck or a bus, and keeps to roads where more than this is allowed, m/s
+pub const LONG: f64 = 3.5;
+pub const LARGE: f64 = 13.0;
 
 pub struct Drivers {
     pub net: Network, pub cars: Vec<Car>, pub now: f64,
@@ -134,7 +137,9 @@ impl Drivers {
             let lane = self.net.lane_for(a, m);
             let over = if lane < 0 { 0 } else { (lane - c.lane).abs() };
             if from_lane && over != 0 { continue }
-            let w = if m.turn == Turn::S { 3.0 } else { 1.0 } * if f64::from(over) * 30.0 > left { 0.03 } else { 1.0 } * (0.5 + self.net.roads[self.net.arms[m.arm].road].limit / 18.0);
+            let limit = self.net.roads[self.net.arms[m.arm].road].limit;
+            let w = if m.turn == Turn::S { 3.0 } else { 1.0 } * if f64::from(over) * 30.0 > left { 0.03 } else { 1.0 } * (0.5 + limit / 18.0);
+            let w = if c.half > LONG && limit < LARGE { w * 0.02 } else { w };
             sum += w;
             if self.rand.next() * sum < w { best = Some(m) }
         }

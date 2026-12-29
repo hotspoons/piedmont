@@ -6,6 +6,7 @@
   "class": "bike",
   "order": 300,
   "suits": ["motorcycle", "traffic"],
+  "places": { "traffic": 0.8 },
   "tab": false,
   "icon": "m-motorcycle",
   "mass": 190,

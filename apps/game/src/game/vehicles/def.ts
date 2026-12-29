@@ -113,7 +113,7 @@ export interface VehicleDef {
     /** One of the engine's own moving models, by name: motorcycle, atv, bicycle, tricycle, scooter, skateboard, skates, jetski, motorboat, rowboat, kayak, helicopter, plane, jet, ornithopter, drone, ufo, horse, deer, fox, bird, winged, person. */
     figure?: string
     /** One of the street's car bodies, in your paint. For the car model. */
-    loft?: 'coupe' | 'sedan' | 'suv' | 'hero'
+    loft?: 'coupe' | 'sedan' | 'suv' | 'pickup' | 'van' | 'hero'
     /** A model made of simple shapes, written here. See Drawing one from shapes. */
     parts?: Part[]
     /** A glTF model: `asset:<id>` for one in the asset library, or the .glb file itself as a `data:` address, which the editor writes when you drop a file in. Never a web address. */
@@ -336,6 +336,8 @@ export interface VehicleDef {
     traffic?: number
     /** How much of its share of the traffic there is on roads of 80 km/h and faster: 0 is none, 2 is twice as much. Left out: as much as on any other road. */
     fast?: number
+    /** How much of its share there is on streets between the tall buildings of a city: 8 is eight times as much. The native engine goes by it; the web game takes the usual share everywhere. Left out: as much as on any other road. */
+    city?: number
     /** Its share of the cars parked at the kerb and in lots, where the everyday cars together are 100. For what goes on the ground. */
     parked?: number
     /** Its share of the boats at the shores. The built-in boats together are 7. */
