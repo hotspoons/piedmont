@@ -1506,7 +1506,7 @@ def export_branches(site_dir: Path, frame) -> list[dict] | None:
             "coords": coords_curved,
             "junctions": js, "dead_ends": [track.record(d) for d in (sib.get("dead_ends") or b.get("dead_ends") or [])], "s_on_primary": b.get("s_on_primary"),
             "profile": {"s": np.round(prof_s, 1)[::5].tolist(), "road_z": prof_road_z[::5].tolist()} if prof_road_z is not None else None,
-            "structures": structs, "surface": None, **({"circle": True} if sib.get("circle") else {}),
+            "structures": structs, "surface": None, **({"circle": True} if sib.get("circle") else {}), **({"closed": True} if sib.get("closed") else {}),
         })
         # where a narrower way carries the road on, the viewer tapers to it (props.laneEnds)
         ends = [sibs[joints[(si, e)][0]].get("lanes") if (si, e) in joints else None for e in (0, -1)]

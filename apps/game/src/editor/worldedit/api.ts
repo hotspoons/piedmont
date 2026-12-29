@@ -109,6 +109,8 @@ export interface World {
   primary?: string | null
   roads?: string[]
   all_streets?: boolean
+  /** roads closed for works: drawn open where the survey shows one (absent is open), or left out */
+  closed_roads?: 'open' | 'as_mapped'
   /** a `route` world: the roads it follows, and the region it is bounded to */
   refs?: string[]
   clip?: [number, number][]

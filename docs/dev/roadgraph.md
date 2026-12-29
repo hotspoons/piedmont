@@ -65,7 +65,7 @@ An edge is a stretch of one road between two nodes. It runs the way the road's l
 | `edge_class` | u8 | index into `class_name` |
 | `edge_lanes` | u8 | lanes, both ways together. 0 = not known |
 | `edge_kmh` | u8 | speed in km/h: the limit where it is mapped, else the usual speed of the class |
-| `edge_flags` | u8 | 1 bridge, 2 tunnel, 4 traffic circle, 8 the speed is a mapped limit, 16 private or closed to cars, 32 not a drawn road (see below) |
+| `edge_flags` | u8 | 1 bridge, 2 tunnel, 4 traffic circle, 8 the speed is a mapped limit, 16 private or closed to cars, 32 not a drawn road (see below), 64 closed for works in the real world and drawn open |
 | `edge_layer` | i8 | the mapped layer, 0 = ground |
 | `edge_name` `edge_ref` | u32 | strings: the street's name, its number (`US 50`) |
 | `edge_road` | u32 | string: the road's id in the manifest and the tiles (`r28756153`) |

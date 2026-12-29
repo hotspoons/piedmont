@@ -40,6 +40,24 @@ junctions) baked into a pyramid.
 A site in `sites.json` can have a `name`, the title people read ("DC Beltway"). The bake writes it
 into `sites/index.json` as `name`. A map without one has no `name` there.
 
+## Roads closed for works
+
+OpenStreetMap maps a closed road as `highway=construction`. At the start of an export `closedroads.py` draws such a way as
+the open road it is, when its class is tertiary or larger or a link of those, its chain joins drawn roads at both ends, and
+a road can be seen there:
+
+- in the survey: the bare earth is even to 3.2 cm over 6 x 4 m, and not steeper than 14 %. On a bridge there is an even
+  deck at least 1.5 m over the earth.
+- in the photograph: the line is neither green nor the red of bare soil. Where trees hide the line, the way is left out.
+
+The limits are measured on known roads and on lines beside them (the numbers are in the file). What was opened, and what was
+refused and why, is in the map's `closed_roads.json`. A road that was opened has `closed: true` in the manifest and the
+tiles, and flag 64 in `roadgraph.bin`.
+
+`closed_roads` in the map's entry in `sites.json` is the setting: `open` (also when it is not there) or `as_mapped`, which
+draws none of them. The world editor shows it under Roads. It takes effect at the next export; OpenStreetMap is not asked again.
+A map whose survey was cleared away (`prune`) keeps too little to look at the ground, and opens none.
+
 ## Making a finished map anew
 
 When the rules of the bake have changed, a finished map gets them with one command. It asks for nothing that is

@@ -211,6 +211,8 @@ export interface Branch {
   dead_ends?: DeadEnd[] | null
   /** a traffic circle: a closed one-way ring */
   circle?: boolean
+  /** closed for works in the real world, drawn open (bake/closedroads.py): where cones and signs could stand */
+  closed?: boolean
   /** the lane count of the narrower way that carries this one on past its start / its end */
   end_lanes?: (number | null)[]
   /** the lane count of the wider road this one splits off at its start / its end: it starts that wide */

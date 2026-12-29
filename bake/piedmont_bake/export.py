@@ -1923,6 +1923,12 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
     web = Path(web) if web is not None else site_dir / "web"
     web.mkdir(parents=True, exist_ok=True)
     layers: dict = {}
+    try:  # roads closed for works, before anything reads the roads (closedroads.py)
+        from . import closedroads
+
+        closedroads.apply(site_dir)
+    except Exception as exc:
+        print(f"  closed  SKIPPED: {exc.__class__.__name__}: {exc}", flush=True)
     # ONE frame, built from the authoritative stored origin rather than re-derived from lon/lat
     # seven times. Every helper below takes it, so every layer lands in the same ENU tangent plane.
     frame = Frame(site["frame"]["epsg"], (ox, oy))

@@ -35,7 +35,7 @@ LOOP_M = 6.0
 #: km/h where no limit is mapped
 KMH = {"motorway": 104, "motorway_link": 72, "trunk": 90, "trunk_link": 65, "primary": 72, "primary_link": 50, "secondary": 65, "secondary_link": 50,
        "tertiary": 56, "tertiary_link": 45, "residential": 40, "living_street": 24, "service": 24}
-BRIDGE, TUNNEL, CIRCLE, LIMIT, CLOSED, UNDRAWN = 1, 2, 4, 8, 16, 32
+BRIDGE, TUNNEL, CIRCLE, LIMIT, CLOSED, UNDRAWN, WORKS = 1, 2, 4, 8, 16, 32, 64
 TYPES = {"u1": 1, "i1": 2, "u4": 3, "i4": 4, "f4": 5}
 
 
@@ -143,7 +143,7 @@ def _facts(src: Source | None, a: float, b: float, road: dict) -> dict:
     own = road.get("lanes") if isinstance(road.get("lanes"), int) else None
     return {"oneway": 0 if fwd and back else 1 if fwd else 2, "class": cls, "lanes": most(lanes) or own or 0,
             "kmh": limit or KMH.get(cls, 48), "layer": layer,
-            "flags": (BRIDGE if bridge else 0) | (TUNNEL if tunnel else 0) | (CIRCLE if road.get("circle") else 0) | (LIMIT if limit else 0) | (CLOSED if most(lambda t: closed(t)) else 0)}
+            "flags": (BRIDGE if bridge else 0) | (TUNNEL if tunnel else 0) | (CIRCLE if road.get("circle") else 0) | (LIMIT if limit else 0) | (CLOSED if most(lambda t: closed(t)) else 0) | (WORKS if road.get("closed") else 0)}
 
 
 def _sources(site_dir: Path, frame) -> tuple[dict, list]:
