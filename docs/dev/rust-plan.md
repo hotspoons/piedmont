@@ -26,12 +26,14 @@ The Rust engine becomes the only version: as an app on macOS and Windows, later 
 | Map without walls; tap marks, hold teleports | live | in |
 | Held after a jump until the finest ground is solid; safety net for whoever is under the ground (`game/world/firmground.ts`) | live | in (`engine/net.rs`) |
 | Map names from `sites/index.json` | live | in |
-| Hold "next vehicle" for a new one | in work | in |
-| Left trigger opens no map on an animal | in work | in; to check with the map merged |
-| No separate first person mode; the view key does it | in work | to do, with first person in the car |
-| Animals: X bites what is near or grazes, B does its business | in work | to do, from the note the web work leaves |
+| Hold "next vehicle" for a new one | live | in, with the web's distances; what is free is judged by the vehicles' own boxes |
+| Left trigger opens no map | live | in |
+| No separate first person mode; the view key does it | live | to do, with first person in the car |
+| Animals bite, graze and leave heaps (controls-port.md, "Animals") | live | to do, for whoever is free first |
+| The headlight switch goes with the vehicle it was pressed in; another or a new one follows the night | live | in |
+| Tires on dry road from recordings; their pitch by slip, speed and load | live | in |
 | Signals, car parks and all else keep up with the ground as it loads | queued | to check, then as in the web |
-| Missiles leave the helicopter's tube every time | queued | with the weapons; the test comes along |
+| What is fired never meets the body it comes from | live | with the weapons, on look/rust-people; the test comes along |
 | A jump to a pin on a bridge ends on the bridge | later | later |
 | Trees, poles, barriers and railings that break by one rule | not planned | next on look/rust-people |
 
