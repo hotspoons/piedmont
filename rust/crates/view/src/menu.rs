@@ -286,9 +286,9 @@ fn hour(w: &World) -> (i64, f64) { let h = w.date / 3_600_000.0 + east(w) / 15.0
 
 /// What does what, as the game has it now and not as somebody once wrote it down.
 fn table(w: &World) -> Vec<[String; 3]> {
-    const ALL: [(&str, &str); 26] = [
+    const ALL: [(&str, &str); 28] = [
         ("Drive, walk", "throttle"), ("Brake, back", "brake"), ("Left", "steerLeft"), ("Right", "steerRight"), ("Handbrake", "handbrake"), ("Get in or out", "enter"), ("Back on the road", "recover"), ("Next vehicle", "drive"), ("The one before", "before"), ("A new one of it", "fresh"), ("On foot", "walk"), ("Camera", "camera"), ("Fly freely", "freefly"), ("Lights", "lights"), ("Hide the display", "interface"), ("Horn", "horn"),
-        ("Jump", "jump"), ("Up, in the air", "rise"), ("Down, in the air", "sink"), ("Strike", "strike"), ("Heavy blow", "heavy"), ("Guard", "guard"), ("Dodge", "dodge"), ("Cast the spell", "cast"), ("Next weapon", "nextWeapon"), ("Menu", "pause"),
+        ("Jump", "jump"), ("Up, in the air", "rise"), ("Down, in the air", "sink"), ("Strike", "strike"), ("Heavy blow", "heavy"), ("Guard", "guard"), ("Dodge", "dodge"), ("Cast the spell", "cast"), ("Next weapon", "nextWeapon"), ("Bite, graze", "bite"), ("Leave a heap", "poop"), ("Menu", "pause"),
     ];
     let name = |c: &str| -> String {
         const PAD: [&str; 17] = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View", "Menu", "left stick in", "right stick in", "cross up", "cross down", "cross left", "cross right", "Home"];

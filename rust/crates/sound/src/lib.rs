@@ -12,7 +12,7 @@ pub mod sfx;
 use bank::{crash, own, Own};
 use gears::{Drivetrain, Gears, How, Load, Riding};
 use piedmont_core::Long;
-use piedmont_engine::{arms::Noise, car::Event, modes::row::Motion, plan::Zone, rides::{Empty, Rider}, site::Site, stand::Made, wreck::Broke, weather::{relations::falling_at, wind_at, Kind as Falls}, World};
+use piedmont_engine::{arms::Noise, car::Event, modes::row::Motion, mouth::Heard, plan::Zone, rides::{Empty, Rider}, site::Site, stand::Made, wreck::Broke, weather::{relations::falling_at, wind_at, Kind as Falls}, World};
 use piedmont_mixer::order;
 use recipe::Recipe;
 use ride::{Ground, Kind};
@@ -77,6 +77,7 @@ impl Ears {
         let blows = std::mem::take(&mut w.people.unheard);
         let shots = std::mem::take(&mut w.arms.unheard);
         let broke = std::mem::take(&mut w.solid.wreck.unheard);
+        let beasts = std::mem::take(&mut w.heaps.unheard);
         if quiet { self.stop(); return }
         self.sit(w);
         if w.input.tapped("horn") { self.horn(w) }
@@ -87,6 +88,11 @@ impl Ears {
         self.hits(w, &news);
         // somebody was hit: `heard` in npclayer.ts
         for b in &blows { self.sfx.play("crash.soft", Play { rate: 0.95, vary: 0.08, ..Play::at(b.at, 0.8) }); }
+        // an animal's teeth, its grass and what falls behind it: `toBite` and `tickBeast` in main.ts
+        for (what, at) in beasts {
+            let (slot, gain, rate, near) = match what { Heard::Bite => ("crash.soft", 0.35, 1.4, 6.0), Heard::Metal => ("crash.light", 0.6, 1.0, 8.0), Heard::Crop => ("step.grass", 0.25, 1.5, 4.0), Heard::Heap => ("step.dirt", 0.3, 0.75, 4.0) };
+            self.sfx.play(slot, Play { rate, near, ..Play::at(at, gain) });
+        }
         for (what, at) in shots {
             let far = (0..3).map(|i| (at[i] - eye[i]).powi(2)).sum::<f64>().sqrt();
             let p = |gain, near, rank| Play { near, rank: Some(rank), ..Play::at(at, gain) };

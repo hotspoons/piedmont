@@ -21,6 +21,7 @@ pub mod looks;
 pub mod settings;
 pub mod lots;
 pub mod modes;
+pub mod mouth;
 pub mod meet;
 pub mod outer;
 pub mod parked;
@@ -110,6 +111,8 @@ pub struct World {
     /** what of the map is solid near by */ pub solid: solid::Solid, /** the parked cars that are, and those that are not where they were */ pub standing: parked::Standing, stuck: f64, /** holds after a jump, and catches who is under the ground */ pub net: net::Net,
     /// guns and missiles, and what they did
     pub arms: arms::Arms,
+    /// what animals leave behind
+    pub heaps: mouth::Heaps,
     /// what somebody should know, oldest first; whoever has a screen or a terminal empties it
     pub said: Vec<String>,
 }
@@ -149,7 +152,7 @@ impl Default for World {
     fn default() -> Self {
         World {
             date: by_the_sun(20_741, 14.0, -76.7), rate: 1.0, time: 0.0, steps: 0, frames: 0, alpha: 1.0, paused: false, patient: false, seed: 1, board: Board::default(), input: Input::default(), hands: None, controls: Controls::default(), library: Default::default(), site: None, physics: Default::default(), terrain: Default::default(),
-            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, fly: None, seated: false, lamps: None, lamps_of: 0, left: vec![], rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), before_walk: "drive".into(), count: 0, worn: HashMap::new(), weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), standing: parked::Standing::default(), stuck: 0.0, arms: arms::Arms::default(), net: net::Net::default(), said: vec![],
+            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, fly: None, seated: false, lamps: None, lamps_of: 0, left: vec![], rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), before_walk: "drive".into(), count: 0, worn: HashMap::new(), weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), standing: parked::Standing::default(), stuck: 0.0, arms: arms::Arms::default(), heaps: mouth::Heaps::default(), net: net::Net::default(), said: vec![],
         }
     }
 }
@@ -401,6 +404,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
 
     r.add("net.catch", 40, Rate::Frame, |w, dt| w.catch(dt))?;
     r.add("arms.fire", 45, Rate::Frame, |w, dt| if !w.paused { w.fade(dt); w.triggers(dt) })?;
+    r.add("heaps.fall", 48, Rate::Frame, |w, dt| if !w.paused { w.heaps.step(dt) })?;
     r.add("people.walk", 50, Rate::Frame, |w, dt| if !w.paused { w.stroll(dt) })?;
     r.add("camera.place", 100, Rate::Frame, |w, dt| {
         if w.camera.taken { return }

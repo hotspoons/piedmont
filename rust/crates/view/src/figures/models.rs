@@ -11,10 +11,10 @@ use std::{collections::BTreeMap, sync::{Arc, OnceLock}};
 type Pose = (Quat, V);
 /// three rows
 pub type M = [[f64; 4]; 3];
-struct Node { up: Option<usize>, rest: Pose, size: V, mesh: Option<u32>, /** it goes when nobody is on it */ rider: bool, roll: f64, turn: Option<(usize, f64, f64)>, go: Vec<Pose>, run: Vec<Pose>, swim: Vec<Pose>, air: Option<Pose>, steer: Option<[Quat; 2]>, /** by `engine::fight::Pose` */ blow: Vec<Pose> }
+struct Node { up: Option<usize>, rest: Pose, size: V, mesh: Option<u32>, /** it goes when nobody is on it */ rider: bool, roll: f64, turn: Option<(usize, f64, f64)>, go: Vec<Pose>, run: Vec<Pose>, swim: Vec<Pose>, air: Option<Pose>, steer: Option<[Quat; 2]>, /** by `engine::fight::Pose` */ blow: Vec<Pose>, /** with the mouth at so many heights, from the ground to `Figure::reach` */ bite: Vec<Pose>, /** that comes on top of how it goes */ adds: bool, /** its share of a turn to a side, and of a mouthful, rad */ aside: f64, chew: f64 }
 #[derive(Clone, Copy, PartialEq)]
 enum By { Phase, Metres, Seconds }
-pub struct Figure { by: By, round: f64, slow: f64, fast: f64, pub tints: [[u8; 4]; 4], nodes: Vec<Node> }
+pub struct Figure { by: By, /** m: how high the last of `Node::bite` is */ reach: f64, round: f64, slow: f64, fast: f64, pub tints: [[u8; 4]; 4], nodes: Vec<Node> }
 /// how many metres off each of a car's shapes gives way to the next
 const LEVELS: [(f64, f64); 5] = [(1.0, 9.0), (0.65, 22.0), (0.35, 60.0), (0.2, 150.0), (0.05, f64::INFINITY)];
 /// the first of them that has its wheels in it
@@ -108,11 +108,11 @@ fn read() -> (Models, Arc<Shapes>) {
             let list = |k: &str| o[k].as_array().into_iter().flatten().map(both).collect::<Vec<_>>();
             Node {
                 up: (n(&o["up"]) >= 0.0).then(|| n(&o["up"]) as usize), rest: (v4(&o["q"]), v3(&o["p"])), size: if o["s"].is_array() { v3(&o["s"]) } else { [1.0; 3] }, mesh: o["mesh"].as_f64().map(|m| m as u32), rider: o["rider"] == true, roll: n(&o["roll"]),
-                turn: o["turn"].is_array().then(|| (n(&o["turn"][0]) as usize, n(&o["turn"][1]), n(&o["turn"][2]))), go: list("go"), run: list("run"), swim: list("swim"), air: o["air"].is_array().then(|| both(&o["air"])), steer: o["steer"].is_array().then(|| [v4(&o["steer"][0]), v4(&o["steer"][1])]), blow: list("blow"),
+                turn: o["turn"].is_array().then(|| (n(&o["turn"][0]) as usize, n(&o["turn"][1]), n(&o["turn"][2]))), go: list("go"), run: list("run"), swim: list("swim"), air: o["air"].is_array().then(|| both(&o["air"])), steer: o["steer"].is_array().then(|| [v4(&o["steer"][0]), v4(&o["steer"][1])]), blow: list("blow"), bite: list("bite"), adds: o["adds"] == true, aside: n(&o["aside"]), chew: n(&o["chew"]),
             }
         }).collect();
         let by = match f["by"].as_str() { Some("phase") => By::Phase, Some("metres") => By::Metres, _ => By::Seconds };
-        (f["name"].as_str().unwrap_or("").to_string(), Figure { by, round: n(&f["round"]), slow: n(&f["slow"]), fast: n(&f["fast"]), tints: [0, 1, 2, 3].map(|i| root(v3(&f["tints"][i]))), nodes })
+        (f["name"].as_str().unwrap_or("").to_string(), Figure { by, reach: n(&f["reach"]), round: n(&f["round"]), slow: n(&f["slow"]), fast: n(&f["fast"]), tints: [0, 1, 2, 3].map(|i| root(v3(&f["tints"][i]))), nodes })
     }).collect();
     // cars: the paint is the first of the places for a colour of one's own
     let wheel_of = |s: &mut Shapes, at: V, r: f64, wide: f64, detail: f64| { let (v, idx) = wheel(r, wide, detail); let base = s.corners.len() as u32; s.corners.extend(v.iter().map(|(p, n, c)| point([p[0] + at[0], p[1] + at[1], p[2] + at[2]], *n, 0, *c, [0.55, 0.2, 0.0]))); s.idx.extend(idx.iter().map(|i| base + i)) };
@@ -178,6 +178,17 @@ pub fn struck(out: &mut Vec<Thing>, f: &Figure, (a, b, k): (Blow, Blow, f64), ba
         all.push(m);
     }
 }
+/// A part of an animal that has its mouth somewhere (`reach` in animals.ts), from how it would be without that.
+fn bitten(f: &Figure, n: &Node, p: Pose, s: &State, flies: bool) -> Pose {
+    let m = &s.mouth;
+    // (a hawk in the air only nods)
+    if flies && !s.grounded { return if n.aside > 0.9 { (times(p.0, about(2, -0.5 * m.k)), p.1) } else { p } }
+    let x = (m.y / f.reach).clamp(0.0, 1.0) * (n.bite.len() - 1) as f64;
+    let i = (x as usize).min(n.bite.len() - 2);
+    let (q, at) = mix(n.bite[i], n.bite[i + 1], x - i as f64);
+    if n.adds { return (times(p.0, blend([0.0, 0.0, 0.0, 1.0], q, m.k)), p.1) }
+    mix(p, (times(about(1, -m.yaw * n.aside), times(q, about(2, m.chew * n.chew))), at), m.k)
+}
 /// One of them as it stands at a moment. `base`: where, how it is turned and how large; `time`: s, for what turns by itself; `tints`: somebody's own shirt, trousers, skin and hair.
 pub fn figure(out: &mut Vec<Thing>, f: &Figure, s: &State, base: &M, time: f64, aboard: bool, tints: Option<[[u8; 4]; 4]>) {
     let speed = s.speed.abs();
@@ -192,6 +203,7 @@ pub fn figure(out: &mut Vec<Thing>, f: &Figure, s: &State, base: &M, time: f64, 
         if s.wet && !n.swim.is_empty() { p = round(&n.swim, time / 1.75, n.rest) }
         else if let (Some(a), false, false) = (n.air, s.grounded, flies || s.wet) { p = a }
         if let Some(q) = &n.steer { p.0 = times(p.0, blend([0.0, 0.0, 0.0, 1.0], q[usize::from(s.steer > 0.0)], (s.steer.abs() / 0.5).min(1.4))) }
+        if s.mouth.k > 0.0 && !n.bite.is_empty() { p = bitten(f, n, p, s, flies) }
         if n.roll != 0.0 { p.0 = times(p.0, about(2, (n.roll * s.phase).rem_euclid(std::f64::consts::TAU))) }
         if let Some((k, idle, busy)) = n.turn { p.0 = times(p.0, about(k, (if s.grounded && s.effort < 0.05 { if aboard { idle } else { 0.0 } } else { busy } * time).rem_euclid(std::f64::consts::TAU))) }
         let own = matrix(p, n.size);
@@ -249,6 +261,35 @@ fn whatever_drives_here_is_drawn_in_its_size() {
             assert!(lo[1].abs() < 0.06 && (bike || (hi[1] - d.size[2] as f32).abs() < 0.12), "{} {off}: {lo:?} {hi:?}", d.id);
             assert!(((hi[0] - lo[0]) - d.size[0] as f32).abs() < 0.25 && hi[2] - lo[2] < d.size[1] as f32 + 0.35, "{} {off}: {lo:?} {hi:?}", d.id);
         }
+    }
+}
+/// the foremost of an animal, how low that and the lowest on its midline are, where no foot is but a muzzle may be, and to which side it looks
+#[cfg(test)]
+fn muzzle(name: &str, y: Option<f64>, yaw: f64, speed: f64, phase: f64) -> [f64; 5] {
+    let (f, mut out) = (&models().figures[name], vec![]);
+    let mut s = State { grounded: true, speed, phase, effort: 0.35, ..State::new([0.0; 3], 0.0) };
+    if let Some(y) = y { s.mouth = piedmont_engine::modes::Mouthing { k: 1.0, y, yaw, chew: 0.0 } }
+    figure(&mut out, f, &s, &matrix(([0.0, 0.0, 0.0, 1.0], [0.0; 3]), [1.0; 3]), 0.0, false, None);
+    let all: Vec<V> = out.iter().flat_map(|t| { let (first, n, _) = shapes().parts[t.shape as usize]; (first..first + n).map(|i| { let p = shapes().corners[shapes().idx[i as usize] as usize].at; [0, 1, 2].map(|a| f64::from(t.m[a][0] * p[0] + t.m[a][1] * p[1] + t.m[a][2] * p[2] + t.m[a][3])) }).collect::<Vec<_>>() }).collect();
+    let front = all.iter().map(|p| p[0]).fold(f64::MIN, f64::max);
+    let nose: Vec<&V> = all.iter().filter(|p| p[0] > front * 0.88).collect();
+    let least = |v: &mut dyn Iterator<Item = f64>| v.fold(f64::MAX, f64::min);
+    [front, least(&mut nose.iter().map(|p| p[1])), least(&mut all.iter().filter(|p| p[2].abs() < 0.03 * Library::default().row(name).unwrap().body.height).map(|p| p[1])), least(&mut all.iter().map(|p| p[1])), nose.iter().map(|p| p[2]).sum::<f64>() / nose.len() as f64]
+}
+#[test]
+fn the_head_of_every_animal_goes_to_the_ground_and_to_what_it_bites() {
+    let l = Library::default();
+    for name in ["horse", "deer", "fox", "bird"] {
+        let tall = l.row(name).unwrap().body.height;
+        let ([_, up, clear, ..], [_, _, mid, low, _]) = (muzzle(name, None, 0.0, 0.0, 0.0), muzzle(name, Some(0.0), 0.0, 0.0, 0.0));
+        assert!(up > tall * 0.25 && clear > tall * 0.2 && mid < tall * 0.06 && low > -tall * 0.05, "{name}: {up} {clear} {mid} {low} of {tall}");
+    }
+    for name in ["horse", "deer"] {
+        let nose = |y: f64, yaw: f64| muzzle(name, Some(y), yaw, 0.0, 0.0);
+        assert!(nose(1.1, 0.0)[1] > nose(0.5, 0.0)[1] + 0.35, "{name}");
+        assert!(nose(1.0, 0.8)[4] > 0.1 && nose(1.0, -0.8)[4] < -0.1, "{name}");
+        // as it walks its feet go on, and stay out of the ground
+        for k in 0..8 { let low = muzzle(name, Some(1.0), 0.0, 1.0, f64::from(k) / 8.0)[3]; assert!(low > -0.08, "{name} {k} {low}") }
     }
 }
 #[test]

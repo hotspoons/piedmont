@@ -242,7 +242,7 @@ impl World {
         Some((what, end))
     }
     /// The first thing on a way, how far off it is, m, and which one. `r`: half the thickness of what flies, against what stands free.
-    fn met(&self, from: V, dir: V, far: f64, r: f64, own: [Option<ColliderHandle>; 2]) -> Option<(What, f64, Who)> {
+    pub(crate) fn met(&self, from: V, dir: V, far: f64, r: f64, own: [Option<ColliderHandle>; 2]) -> Option<(What, f64, Who)> {
         let p = &self.physics;
         let other = |h: ColliderHandle, c: &Collider| !own.contains(&Some(h)) && !c.is_sensor();
         let ask = |bits: u32| QueryFilter { groups: Some(InteractionGroups::new(Group::from_bits_truncate(0xffff), Group::from_bits_truncate(bits), InteractionTestMode::And)), predicate: Some(&other), ..Default::default() };
@@ -444,7 +444,7 @@ impl World {
     fn shots(&mut self, at: V) { if self.arms.alarm <= 0.0 { self.arms.alarm = 0.4; self.people.scare([at[0], at[2]], 38.0) } }
 }
 #[derive(Clone, Copy, Debug)]
-enum Who { Solid(ColliderHandle), Person(usize), Traffic(usize) }
+pub(crate) enum Who { Solid(ColliderHandle), Person(usize), Traffic(usize) }
 
 fn foot_of(p: &Post) -> [i32; 2] { crate::solid::foot(p.at) }
 /// the place of a post, or of a piece of a wall, that is nearest to another

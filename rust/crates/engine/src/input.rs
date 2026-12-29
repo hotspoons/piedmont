@@ -21,6 +21,8 @@ pub struct Input {
     pub afoot: bool,
     /// there is somebody to hit; somebody is at arm's length; there is something to get into. The pad's Y goes by these
     pub hands: bool, pub fight: bool, pub door: bool,
+    /// an animal: what it bites with means nothing else then, and neither does what it leaves a heap with
+    pub beast: bool,
     /// running goes on until the stick has rested (a click of it switches it)
     pub running: bool, rested: f64,
     held: Option<Held>, claimed: Option<String>, answer: Option<&'static str>,
@@ -48,15 +50,16 @@ const KEYS: Table = &[
     ("throttle", &["KeyW", "ArrowUp"]), ("brake", &["KeyS", "ArrowDown"]), ("steerLeft", &["KeyA", "ArrowLeft"]), ("steerRight", &["KeyD", "ArrowRight"]), ("handbrake", &["ShiftLeft"]),
     ("drive", &["Tab"]), ("freefly", &["KeyV"]), ("lights", &["KeyL"]), ("map", &["KeyN"]), ("interface", &["KeyM"]), ("walk", &["KeyB"]), ("enter", &["KeyG"]), ("recover", &["KeyR"]), ("camera", &["KeyC"]), ("horn", &["KeyF"]), ("fire", &["ControlLeft"]), ("gun", &["Space"]), ("sprint", &["ShiftLeft"]), ("run", &[]), ("jump", &["Space"]),
     ("turnLeft", &["KeyQ"]), ("turnRight", &["KeyE"]), ("rise", &["KeyR"]), ("sink", &["KeyF"]), ("noseUp", &["ArrowDown"]), ("noseDown", &["ArrowUp"]), ("rollLeft", &["ArrowLeft"]), ("rollRight", &["ArrowRight"]),
-    ("yawLeft", &["KeyQ"]), ("yawRight", &["KeyE"]), ("airFire", &["ControlLeft"]), ("airRocket", &["KeyX"]), ("strike", &["KeyJ", "Mouse0"]), ("heavy", &["KeyK", "Mouse1"]), ("guard", &["KeyI", "Mouse2"]), ("dodge", &["KeyX"]),
+    ("yawLeft", &["KeyQ"]), ("yawRight", &["KeyE"]), ("airFire", &["ControlLeft"]), ("airRocket", &["KeyX"]), ("strike", &["KeyJ", "Mouse0"]), ("heavy", &["KeyK", "Mouse1"]), ("guard", &["KeyI", "Mouse2"]), ("dodge", &["KeyX"]), ("bite", &["KeyJ", "Mouse0"]), ("poop", &["KeyX"]),
     ("cast", &["KeyT"]), ("nextSpell", &["KeyZ"]), ("nextWeapon", &["KeyY"]), ("objPrev", &["KeyQ"]), ("objNext", &["KeyE"]), ("objList", &["KeyO"]),
     ("mapIn", &["Equal", "NumpadAdd"]), ("mapOut", &["Minus", "NumpadSubtract"]), ("mapReset", &["Digit0", "Numpad0"]), ("pause", &["Escape"]), ("confirm", &["Enter"]),
 ];
 const PADS: Table = &[
     ("throttle", &["b7"]), ("brake", &["b6"]), ("steerLeft", &["a0-"]), ("steerRight", &["a0+"]), ("handbrake", &["b0"]), ("enter", &["b3"]), ("recover", &["b3"]), ("camera", &["b8"]), ("lights", &["b2"]), ("horn", &[]), ("fire", &["b5"]), ("gun", &["b4"]), ("run", &["b10"]), ("jump", &["b0"]),
-    ("yawLeft", &["b4"]), ("yawRight", &["b5"]), ("airFire", &["b2"]), ("airRocket", &["b1"]), ("airLights", &["b10"]), ("strike", &["b2"]), ("heavy", &["b3"]), ("guard", &["b4"]), ("dodge", &["b1"]), ("cast", &["b11"]), ("nextWeapon", &["b5"]), ("pause", &["b9"]), ("confirm", &["b0"]),
+    ("yawLeft", &["b4"]), ("yawRight", &["b5"]), ("airFire", &["b2"]), ("airRocket", &["b1"]), ("airLights", &["b10"]), ("strike", &["b2"]), ("heavy", &["b3"]), ("guard", &["b4"]), ("dodge", &["b1"]), ("bite", &["b2"]), ("poop", &["b1"]), ("cast", &["b11"]), ("nextWeapon", &["b5"]), ("pause", &["b9"]), ("confirm", &["b0"]),
 ];
 const FIGHT: &[&str] = &["strike", "heavy", "guard", "dodge"];
+const BEAST: [&str; 2] = ["bite", "poop"];
 const AIR: &[&str] = &["sprint", "jump", "rise", "sink", "noseUp", "noseDown", "rollLeft", "rollRight", "yawLeft", "yawRight", "airFire", "airRocket", "airLights"];
 /// the controls that mean something only out of the car, and only to the schemes that have them
 fn special(a: &str) -> bool { AIR.contains(&a) || FIGHT.contains(&a) || matches!(a, "run" | "turnLeft" | "turnRight") }
@@ -73,7 +76,7 @@ impl Default for Input {
     fn default() -> Self {
         let table = |t: Table| t.iter().map(|(a, c)| (a.to_string(), c.iter().map(|c| c.to_string()).collect())).collect();
         Input {
-            down: HashSet::new(), edges: HashSet::new(), now: HashSet::new(), pad: Pad::default(), was: Pad::default(), keys: table(KEYS), pads: table(PADS), drag: [0.0; 2], scheme: "car".into(), afoot: false, hands: false, fight: false, door: false,
+            down: HashSet::new(), edges: HashSet::new(), now: HashSet::new(), pad: Pad::default(), was: Pad::default(), keys: table(KEYS), pads: table(PADS), drag: [0.0; 2], scheme: "car".into(), afoot: false, hands: false, fight: false, door: false, beast: false,
             running: false, rested: 0.0, held: None, claimed: None, answer: None, game: [false; 6], again: None, menu: false, spent: HashSet::new(), map: false, patience: 0.5,
         }
     }
@@ -166,6 +169,8 @@ impl Input {
     /// Is this control's to hear: not one of another scheme's, and not a code that the scheme has for something of its own.
     fn hears(&self, t: &BTreeMap<String, Vec<String>>, action: &str, code: &str) -> bool {
         if self.claimed.as_deref() == Some(code) || !self.free(code) { return false }
+        if BEAST.contains(&action) { return self.beast }
+        if self.beast && BEAST.iter().any(|a| Self::codes(t, a).any(|c| c == code)) { return false }
         if own(&self.scheme, action) || (action == "run" && self.afoot) { return self.hands || !FIGHT.contains(&action) }
         !special(action) && !t.iter().any(|(a, c)| c.iter().any(|c| c == code) && own(&self.scheme, a) && (self.hands || !FIGHT.contains(&a.as_str())))
     }
@@ -343,6 +348,22 @@ mod tests {
         hold(&mut i, 1, &[], |_| ());
         (i.scheme, i.afoot, i.hands) = ("foot".into(), true, true);
         hold(&mut i, 1, &[(2, 1.0), (6, 1.0)], |i| assert!(!i.tapped("lights") && !i.tapped("map") && i.tapped("strike")));
+    }
+    #[test]
+    fn an_animals_mouth_has_its_buttons_to_itself() {
+        let mut i = Input::default();
+        let set = [(1, 1.0), (2, 1.0)];
+        for (scheme, afoot) in [("foot", true), ("flap", false), ("flap", true)] {
+            (i.scheme, i.afoot, i.beast) = (scheme.into(), afoot, true);
+            hold(&mut i, 1, &set, |i| assert!(i.tapped("bite") && i.tapped("poop") && !["lights", "airFire", "airRocket", "dodge", "strike"].iter().any(|a| i.tapped(a))));
+            hold(&mut i, 1, &[], |_| ());
+            i.press("KeyX");
+            hold(&mut i, 1, &[], |i| assert!(i.tapped("poop") && !i.tapped("airRocket")));
+            i.release("KeyX");
+        }
+        // and nobody else has one
+        (i.scheme, i.beast) = ("car".into(), false);
+        hold(&mut i, 1, &set, |i| assert!(!i.tapped("bite") && !i.tapped("poop") && i.tapped("lights")));
     }
     #[test]
     fn one_key_is_two_things() {
