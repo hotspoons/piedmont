@@ -106,6 +106,8 @@ impl Grove {
         entries.extend(v.iter().enumerate().map(|(i, v)| wgpu::BindGroupEntry { binding: 2 + i as u32, resource: TextureView(v) }));
         d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("flora"), layout, entries: &entries })
     }
+    /// the table of kinds, its sampler and the six sheets, for a `Tracer`
+    pub(crate) fn seen(&self) -> (&wgpu::Buffer, &wgpu::Sampler, &[wgpu::Texture; 6]) { (&self.table, &self.sampler, &self.sheets) }
     /// bytes on the card
     pub fn weight(&self) -> u64 { self.weight + self.rows.size() + self.cast_rows.size() }
     /// a kind of bark, with all its smaller ones

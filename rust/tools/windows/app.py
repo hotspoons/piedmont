@@ -53,7 +53,7 @@ def load(name: str, at: Path):
 
 
 mac = load("macos_app", RUST / "tools" / "macos" / "app.py")  # the icon's picture, the maps and their credits
-run, MAPS = mac.run, mac.MAPS
+run, MAPS, MAKER, RIGHTS = mac.run, mac.MAPS, mac.MAKER, mac.RIGHTS
 
 
 def said(*a: str | Path, **k) -> str:
@@ -151,7 +151,8 @@ BEGIN
     VALUE "FileVersion", "{v}"
     VALUE "ProductVersion", "{v}"
     VALUE "OriginalFilename", "Piedmont.exe"
-    VALUE "LegalCopyright", "The Piedmont authors. Apache License 2.0"
+    VALUE "CompanyName", "{MAKER}"
+    VALUE "LegalCopyright", "{RIGHTS}"
   END END
   BLOCK "VarFileInfo" BEGIN VALUE "Translation", 0x409, 1200 END
 END
@@ -277,10 +278,8 @@ def bundle(exe: Path, to: Path, sites: list[Path]) -> None:
     # (crates/app/src/options.rs looks for these beside the program)
     for d in ("lib", "games"):
         shutil.copytree(RUST / "dist" / d, to / "dist" / d)
-    # (the clips under old/ are not played, and may not be handed on)
-    shutil.copytree(REPO / "apps/game/public/sounds", to / "sounds", ignore=shutil.ignore_patterns("*.mp3", "old"))
-    credit = re.sub(r" The clips under `old/`.*", "", (to / "sounds" / "CREDITS.md").read_text())
-    crlf(to / "sounds" / "CREDITS.md", "\n".join(l for l in credit.split("\n") if not any(w in l.lower() for w in ours())))
+    mac.sounds(to / "sounds")
+    crlf(to / "sounds" / "CREDITS.md", (to / "sounds" / "CREDITS.md").read_text())
     for f in ("enginesim.wasm", "LICENSE-engine-sim.txt"):
         shutil.copy(REPO / "node_modules/@apex/enginesim/wasm" / f, to / "sounds" / f)
     for s in sites:
@@ -288,7 +287,8 @@ def bundle(exe: Path, to: Path, sites: list[Path]) -> None:
     if sites:
         crlf(to / "sites" / "CREDITS.txt", mac.CREDITS.replace("The map in this folder is", "The maps in this folder are"))
     (to / "licenses").mkdir()
-    crlf(to / "licenses" / "LICENSE.txt", "Piedmont, by the Piedmont authors, is under this licence.\n\n" + (REPO / "LICENSE").read_text().split("   APPENDIX: How to apply")[0].rstrip() + "\n")
+    crlf(to / "licenses" / "LICENSE.txt", f"Piedmont, by {MAKER}, is under this licence.\n\n" + (REPO / "LICENSE").read_text().split("   APPENDIX: How to apply")[0].rstrip() + "\n")
+    crlf(to / "licenses" / "NOTICE.txt", (REPO / "NOTICE").read_text())
     third(to / "licenses" / "THIRD-PARTY.txt")
     crlf(to / "README.txt", (HERE / "README.txt").read_text())
     for f in to.rglob("*"):
@@ -330,11 +330,13 @@ def private(host: str) -> bool:
 def search(d: Path) -> None:
     """Stops at what must not be handed out. The hosts that are named are printed, for somebody to look at."""
     wrong, hosts, names = [], collections.defaultdict(set), [w.encode() for w in ours()]
+    rights = re.search(r"^Copyright .*", (REPO / "NOTICE").read_text(), re.M)[0].lower().encode()
     for f in sorted(p for p in d.rglob("*") if p.is_file()):
         at, b = str(f.relative_to(d)), f.read_bytes()
         texts = [b, b[::2] if f.suffix != ".exe" else b"\n".join(m[0].replace(b"\0", b"") for m in re.finditer(rb"(?:[\x20-\x7e]\0){5,}", b))]
-        small = [t.lower() for t in texts]
-        wrong += [f"{at}: {w.decode()}" for w in [*names, b"logo.dev"] if any(w in s for s in small)]
+        # (the maker's name is meant to be there, in those words; and NOTICE says whose the rights are)
+        small = [t.lower().replace(MAKER.lower().encode(), b"") for t in texts]
+        wrong += [f"{at}: {w.decode()}" for w in [*names, b"logo.dev"] if any(w in s for s in small) and not (f.name == "NOTICE.txt" and w in rights)]
         # (chance writes what looks like a name or a number into a picture)
         if f.suffix in (".ogg", ".ktx2", ".webp", ".jpg", ".png", ".pack"):
             continue
@@ -377,7 +379,7 @@ def installer(d: Path, out: Path, work: Path) -> None:
     kb = sum((d / f).stat().st_size for f in files) // 1000
     nsis = tool("NSIS")
     e = os.environ | {"NSISDIR": str(nsis), "NSISCONFDIR": str(nsis)}
-    run(nsis / "bin" / "makensis", "-V2", "-WX", f"-DVERSION={version()}", f"-DKB={kb}", f"-DOUT={out}", f"-DWORK={work}", HERE / "installer.nsi", env=e)
+    run(nsis / "bin" / "makensis", "-V2", "-WX", f"-DVERSION={version()}", f"-DKB={kb}", f"-DMAKER={MAKER}", f"-DRIGHTS={RIGHTS}", f"-DOUT={out}", f"-DWORK={work}", HERE / "installer.nsi", env=e)
     if out.stat().st_size > MOST:
         raise SystemExit(f"{out.name} is {out.stat().st_size / 1e9:.2f} GB, and NSIS's own data must be under 2 GB: fewer maps, or a data file beside it")
 

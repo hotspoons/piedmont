@@ -788,6 +788,7 @@ export class ViewerUI {
         ...(this.allow('controls.gamepad') ? [toggle({ label: 'Gamepad', value: st.data.gamepad, note: 'the first connected pad: triggers are the pedals, the left stick steers, Start pauses', onChange: (v) => { st.update((d) => (d.gamepad = v)); this.o.onBindings?.() } })] : []),
         ...(this.allow('controls.map') ? [toggle({ label: 'Map leans back', value: !st.data.mapFlat, note: 'you see further ahead. Off looks straight down', onChange: (v) => { st.update((d) => (d.mapFlat = !v)); this.o.onBindings?.() } })] : []),
         ...(this.allow('controls.map') ? [toggle({ label: 'Map turns with you', value: !st.data.mapNorth, note: 'ahead is up. Off keeps north at the top', onChange: (v) => { st.update((d) => (d.mapNorth = !v)); this.o.onBindings?.() } })] : []),
+        ...(this.allow('controls.map') ? [toggle({ label: 'Teleport from the map', value: st.data.mapTeleport, note: 'hold the button on a place on the whole map to go there', onChange: (v) => { st.update((d) => (d.mapTeleport = v)); this.o.onBindings?.() } })] : []),
         ...(this.allow('controls.haptics') ? [slider({ label: 'Rumble', value: st.data.haptics, min: 0, max: 1, step: 0.1, percent: true, note: 'Bumps, grass and impacts, on a pad that can', onInput: (v) => { st.update((d) => (d.haptics = v)); this.o.onBindings?.() } })] : []),
       ]
       if (pad.length) {

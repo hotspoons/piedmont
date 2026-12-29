@@ -88,3 +88,12 @@ test('a route region with a stray two-point ring is refused', () => {
   assert.equal(v.ok, false)
   assert.match(v.errors.join(' '), /at least three points/)
 })
+
+test('roads closed for works: open unless it is said, and nothing else is taken', () => {
+  const base = { name: 'Works', centre: { lat: 39, lon: -76.7 }, radius_m: 2000, primary: 'MD 3' }
+  assert.equal(fromDraw(base).closed_roads, undefined)
+  const w = fromDraw({ ...base, closed_roads: 'as_mapped' })
+  assert.equal(w.closed_roads, 'as_mapped')
+  assert.deepEqual(validate(w).errors, [])
+  assert.match(validate({ ...w, closed_roads: 'no' }).errors.join(), /closed_roads/)
+})

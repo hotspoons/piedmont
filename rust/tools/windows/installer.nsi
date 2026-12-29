@@ -22,7 +22,8 @@ VIAddVersionKey "ProductName" "Piedmont"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "FileDescription" "Piedmont, installer"
 VIAddVersionKey "FileVersion" "${VERSION}"
-VIAddVersionKey "LegalCopyright" "The Piedmont authors. Apache License 2.0"
+VIAddVersionKey "CompanyName" "${MAKER}"
+VIAddVersionKey "LegalCopyright" "${RIGHTS}"
 
 !define MUI_ICON "${WORK}/piedmont.ico"
 !define MUI_UNICON "${WORK}/piedmont.ico"
@@ -94,7 +95,7 @@ Section
   WriteRegStr HKCU "${KEY}" "DisplayName" "Piedmont"
   WriteRegStr HKCU "${KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${KEY}" "DisplayIcon" "$INSTDIR\Piedmont.exe"
-  WriteRegStr HKCU "${KEY}" "Publisher" "The Piedmont authors"
+  WriteRegStr HKCU "${KEY}" "Publisher" "${MAKER}"
   WriteRegStr HKCU "${KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
   WriteRegStr HKCU "${KEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'

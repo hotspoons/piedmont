@@ -162,6 +162,13 @@ class MergeTest(unittest.TestCase):
             out = json.loads((dest / "geology.json").read_text())
             self.assertEqual(len(out["units"]), 2)
             self.assertEqual(out["named_formations"], ["A", "B"])
+            # which rock lies where along the primary is the same in every shard, and the cuttings need it
+            (b / "geology.json").write_text(json.dumps({"units": [{"map_id": 2}], "samples": [{"s": 0.0, "map_ids": [2]}], "credit": "c"}))
+            (b / "geology.geojson").write_text("{}")
+            shards.merge_geology([a, b], dest)
+            out = json.loads((dest / "geology.json").read_text())
+            self.assertEqual((out["samples"], out["credit"]), ([{"s": 0.0, "map_ids": [2]}], "c"))
+            self.assertTrue((dest / "geology.geojson").exists())
 
 
 class RebuildLidarVrtsTest(unittest.TestCase):

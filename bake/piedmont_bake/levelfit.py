@@ -32,6 +32,8 @@ VERSION = 1
 EDITS = "structures.json"
 #: two roads that share a node this near where their lines cross do not cross, they join: a ramp's line runs over its road's first
 JOIN_M, JOIN_ALONG_M = 15.0, 60.0
+#: how far a junction's own metres may be from those of the road's points
+DRIFT_M = 25.0
 #: how deep under open water a tunnel's road is
 UNDER_WATER_M = 14.0
 
@@ -49,6 +51,21 @@ def _water(features, frame):
                     p = Polygon(_enu(frame, poly[0]))
                     out.append(p if p.is_valid else p.buffer(0))
     return STRtree(out)
+
+
+def joint_at(r, j: dict) -> float:
+    """
+    Metres along a road's points where a junction is. Its own `s` is of the curve the points were taken from, which is
+    longer in every bend: five metres after a kilometre of Audrey Lane, and on its hill that was a step of 0.4 m.
+    """
+    from shapely.geometry import Point
+
+    s = float(r.line.project(Point(j["x"], j["y"])))
+    if r.id == "spine" or j.get("s") is None or abs(s - float(j["s"])) < DRIFT_M:
+        return s
+    # the road comes by there twice: the nearest of what is about where it says
+    at = np.arange(max(0.0, float(j["s"]) - DRIFT_M), min(float(r.cum[-1]), float(j["s"]) + DRIFT_M) + 1e-6, 0.5)
+    return float(at[np.argmin(np.hypot(*(_at(r.cum, r.c[:, :2], at) - [j["x"], j["y"]]).T))]) if len(at) else min(float(j["s"]), float(r.cum[-1]))
 
 
 def gather(man: dict, site_dir: Path, frame, web: Path) -> tuple[list[Line], list[Crossing], list, list, dict]:
@@ -92,7 +109,7 @@ def gather(man: dict, site_dir: Path, frame, web: Path) -> tuple[list[Line], lis
     mine: list[dict] = [{} for _ in roads]  # node -> metres along the road
     for i, js in enumerate(_joints(man, roads)):
         for j in js:
-            s = float(roads[i].line.project(Point(j["x"], j["y"]))) if roads[i].id == "spine" or j.get("s") is None else min(float(j["s"]), float(roads[i].cum[-1]))
+            s = joint_at(roads[i], j)
             if j.get("node") is not None and np.hypot(*(_at(roads[i].cum, roads[i].c[:, :2], [s])[0] - [j["x"], j["y"]])) < 6:
                 nodes[j["node"]].append((i, s))
                 mine[i].setdefault(j["node"], []).append(s)

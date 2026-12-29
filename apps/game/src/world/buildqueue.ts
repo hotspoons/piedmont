@@ -41,8 +41,12 @@ export function landingTurn(line: readonly number[], eye: { x: number; y: number
   return best
 }
 
-/** the slice of a frame just after a jump: most of it while the road is missing, still a good part while its surroundings are */
-export const landingSlice = (roadDue: boolean): number => (roadDue ? 48 : 32)
+/**
+ * The slice of a frame `since` ms after a jump: most of it while the road is missing, a good part while its surroundings
+ * are. After two seconds one stands on a road and looks round, and 48 ms on top of the frame itself were 10 pictures a
+ * second (at an interchange there is always one more road within reach): less of both then.
+ */
+export const landingSlice = (roadDue: boolean, since: number): number => (since < 2000 ? (roadDue ? 48 : 32) : roadDue ? 32 : 20)
 
 /** a square kilometre and the like: x0, z0, x1, z1 */
 export type Box = [number, number, number, number]

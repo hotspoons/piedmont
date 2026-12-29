@@ -502,8 +502,8 @@ def write_credits() -> None:
              'come from the descriptions in `pipelines/sounds/slots.json` alone. The project claims no rights in them beyond its own licence.', '',
              '## Recordings', '',
              'These are cut by `pipelines/sounds/build.py` from CC0 (public domain) recordings. The cuts are CC0 too, and attribution is '
-             'given because it is deserved. The clips under `old/` are cut from recordings Rich Siomporas made and holds the rights to. '
-             'They are there to compare with, the game does not play them, and they are not free for anything else.', '']
+             'given because it is deserved. The clips under `old/` are cut from recordings Rich Siomporas made, and he is glad to share them. '
+             'They are there to compare with; the game does not play them.', '']
     for key, s in SOURCES.items():
         lines.append(f'- **{s["title"]}** — {s["author"]}, {s["licence"]}. <{s["url"]}>')
         for fid, f in s.get('files', {}).items():

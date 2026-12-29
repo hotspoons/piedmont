@@ -211,6 +211,8 @@ export interface Branch {
   dead_ends?: DeadEnd[] | null
   /** a traffic circle: a closed one-way ring */
   circle?: boolean
+  /** closed for works in the real world, drawn open (bake/closedroads.py): where cones and signs could stand */
+  closed?: boolean
   /** the lane count of the narrower way that carries this one on past its start / its end */
   end_lanes?: (number | null)[]
   /** the lane count of the wider road this one splits off at its start / its end: it starts that wide */
@@ -440,6 +442,8 @@ export interface VectorTileIndex {
 
 export interface IndexEntry {
   slug: string
+  /** what the place is called; without one the slug is written as words */
+  name?: string
   ident: Record<string, string> | null
   length_m: number
   structures: number
@@ -476,6 +480,15 @@ let _vtileMax = 48
 /** the cap, for a tuning readout; a value below 1 means unbounded (the old behaviour) */
 export function setVectorTileCacheMax(n: number) { _vtileMax = n }
 export function vectorTileCacheSize(): number { return _vtiles.size }
+/** forget the tiles nobody is near enough to want again soon: `far` says so of a tile by its place */
+export function dropVectorTiles(slug: string, dir: string, far: (x: number, y: number) => boolean): void {
+  const at = `${DATA_BASE}/sites/${slug}/web/${dir}/`
+  for (const k of _vtiles.keys()) {
+    if (!k.startsWith(at)) continue
+    const [x, y] = k.slice(at.length, -5).split('_').map(Number)
+    if (far(x, y)) _vtiles.delete(k)
+  }
+}
 
 /** One vector tile, fetched once and cached. A missing tile is `{}`.
  *  A tile is a partial manifest: arrays (`buildings`, `sidewalks`) and nested objects

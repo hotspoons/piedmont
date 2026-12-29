@@ -12,11 +12,14 @@ physics, traffic, the bake and the services. Set-up, the dev servers and the tes
 | [frames.md](frames.md) | coordinate frames: WGS84 authority, ENU about a geodetic anchor, three.js axes, rebasing, what was measured |
 | [terrain.md](terrain.md) | road-band, network and world bakes; the LOD pyramid and how it streams; the graded ground; "one surface, one height function"; budgets and the frame governor |
 | [rust-plan.md](rust-plan.md) | the Rust engine: from two versions to one, in what order and who has what |
+| [ray-tracing.md](ray-tracing.md) | the Rust engine's second renderer, which traces rays: what wgpu has for it on each kind of card, how it works, what is still missing |
 | [rust-parity.md](rust-parity.md) | the web game and the Rust engine, feature by feature: what is there and what is missing |
 | [wishlist.md](wishlist.md) | ideas for after that |
 | [rendering.md](rendering.md) | the renderer and reversed depth, the look pipeline (season, weather, style), materials, Detail and the tuning panel, shader traps |
 | [flora.md](flora.md) | canopy height, LANDFIRE and FIA species, ground cover; near trees, impostors, grass |
 | [roads.md](roads.md) | the road network from OSM, junction control and signals, lanes, furniture, sign conventions |
+| [roadgraph.md](roadgraph.md) | the file with every road of a map as one graph, for finding a way: its format, for the web game and the Rust engine |
+| [joining-maps.md](joining-maps.md) | notes: what it would take to run two maps that touch as one world |
 | [physics.md](physics.md) | Rapier in the shared engine, the five handling profiles, how the game binds it to a world |
 | [modes.md](modes.md) | the ways of getting about: the table, the motion models, adding one, getting in and out, the programs' API |
 | [vehicles.md](vehicles.md) | what a vehicle definition goes through: the format's one table, the registry, bodies, hooks |

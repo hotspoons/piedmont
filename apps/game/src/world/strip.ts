@@ -24,6 +24,8 @@ export const CITY_LIP_RUN = 0.3
 const RIM_OVER = 0.05, RIM_RISE_MAX = 5
 /** how far from the asphalt the ground drops to a channel that comes up to the road (m) */
 const SKIRT_OUT = 0.5
+/** `aPaved` at the foot of that drop: far over 1, so that all of its face is over it */
+const WALL = 40
 
 export interface Edge {
   /** whose edge it is: 0 up a road, below 0 a drive or a lot */
@@ -222,6 +224,7 @@ export async function buildStrip(
         uv[b * 2 + 1] = (-z - by0) / (by1 - by0)
         dead[b] = 0
         carved[b] = 2
+        paved[b] = WALL
         break
       }
     }
@@ -337,7 +340,13 @@ export async function buildStrip(
             // photo's brightness kept as a large-scale stain. The sidewalk meshes draw over this
             // where OSM has a walk; this is the ground between and behind them. W6 owns slop's
             // full recipe (gum, cracks, replacement flags); this is the plain version.
-            if (vPaved > 0.5) {
+            if (vPaved > 1.05) {
+              // the drop to a stream right at the road's edge is held by a wall: boards' marks, runs of damp, and wet at its foot
+              float up_ = vWorldXZ.y, on_ = vWorldXZ.x + vWorldXZ.z;
+              vec3 wall = vec3(0.33, 0.32, 0.3) * (0.9 + 0.2 * upNoise(vec2(on_ * 0.5, up_ * 0.5)));
+              wall *= 1.0 - 0.16 * smoothstep(0.4, 0.8, upNoise(vec2(on_ * 2.3, up_ * 0.25)));
+              ground = vec4(wall, 1.0);
+            } else if (vPaved > 0.5) {
               vec2 fp = vWorldXZ.xz / 1.524;
               vec2 cellId = floor(fp);
               vec2 inFlag = fract(fp);

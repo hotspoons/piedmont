@@ -126,7 +126,7 @@ Everything is allowed by default, and every restriction ends when the program st
 ```ts
 api.ui.mode('game')                         // this run is in game view whatever the player chose
 api.ui.developer(false)                     // no developer view from the menu
-api.ui.teleport(false)                      // the map's double-click does nothing
+api.ui.teleport(false)                      // a long press on the map goes nowhere
 api.ui.transport(false)                     // no getting out of the car
 api.ui.settings.hide('display', 'controls.reset', 'game.tuning')
 api.ui.hud.hide('gear')                     // speed, gear, heading, road, elevation, objectives, waypoint, health

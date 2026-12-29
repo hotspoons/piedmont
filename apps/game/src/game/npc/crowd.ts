@@ -712,7 +712,7 @@ export class Crowd implements View {
   }
 
   /** the share of people who jump clear of a car they see coming, 0…1; nobody in a fight does */
-  dodges = 1
+  dodges = 0
 
   /**
    * Cars and people. Somebody who sees one coming gets out of the way; one that arrives anyway throws

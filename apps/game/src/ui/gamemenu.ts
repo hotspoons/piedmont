@@ -261,6 +261,7 @@ export class GameMenu {
       items.push(
         flag('Map turns with you', { get: () => !s().mapNorth, set: (v) => { h.settings.update((d) => (d.mapNorth = !v)); h.applyBindings() } }, 'Ahead is up. Off keeps north at the top'),
         flag('Map leans back', { get: () => !s().mapFlat, set: (v) => { h.settings.update((d) => (d.mapFlat = !v)); h.applyBindings() } }, 'You see further ahead. Off looks straight down'),
+        ...(p.teleport ? [flag('Teleport from the map', { get: () => s().mapTeleport, set: (v) => { h.settings.update((d) => (d.mapTeleport = v)); h.applyBindings() } }, 'Hold the button on a place on the whole map to go there')] : []),
         choice('Map size', { options: [{ value: 'small', label: 'small' }, { value: 'medium', label: 'medium' }, { value: 'large', label: 'large' }], get: () => s().mapSize, set: (v) => { h.settings.update((d) => (d.mapSize = v as 'small' | 'medium' | 'large')); h.applyBindings() } }),
       )
     }
@@ -449,8 +450,15 @@ export class GameMenu {
   }
 }
 
-/** a slug as words: crofton-world is Crofton world */
+const NAMES = new Map<string, string>()
+/** the maps that have a name of their own, from sites/index.json */
+export function namePlaces(sites: readonly { slug: string; name?: string }[]): void {
+  for (const s of sites) if (typeof s.name === 'string' && s.name.trim()) NAMES.set(s.slug, s.name.trim())
+}
+/** a map's own name, or its slug as words: crofton-world is Crofton world */
 export function placeName(slug: string): string {
+  const own = NAMES.get(slug)
+  if (own) return own
   // DC, and the state at the end of a name: Annapolis MD
   return cap(slug.replace(/[-_]+/g, ' ').trim().replace(/^dc\b|(?<= )[a-z]{2}$/g, (w) => w.toUpperCase()))
 }

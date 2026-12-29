@@ -81,6 +81,8 @@ import { Wake } from './game/modes/wake'
 import { neverMirrored } from './visuals/unmirrored'
 import { HoldSign, ModeName, RidePrompt } from './ui/modename'
 import { ProgramMenuView } from './ui/programmenuview'
+import { isPlace, type Landing } from './game/map/route'
+import { FirmGround, floorBelow, type GroundHere } from './game/world/firmground'
 import { GameMap } from './game/map/gamemap'
 import { jobMarks } from './game/map/jobmarks'
 import type { MapMark } from './game/map/mapink'
@@ -158,6 +160,7 @@ import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import { SSRPass } from './visuals/ssr'
 import { openGpu } from './gpu/open'
+import { alone, warmup } from './gpu/warmup'
 import { glassUniforms, installGlossChunk } from './visuals/gloss'
 import { setPuddles } from './visuals/puddles'
 import { setWindowKnobs, setWindowNight } from './visuals/windows'
@@ -188,7 +191,7 @@ import { ProgramMenus } from './game/session/programmenu'
 import { GamePolicy, resolveUiMode, type HudPart, type UiMode } from './game/session/gamepolicy'
 import { GameHud, type Waypoint } from './ui/gamehud'
 import { markIcon, modeIcon } from './ui/gamepics'
-import { GameMenu, clock as clockText, placeName } from './ui/gamemenu'
+import { GameMenu, clock as clockText, namePlaces, placeName } from './ui/gamemenu'
 import { UiSound } from './ui/uisound'
 import { Sfx } from './game/audio/sfx'
 import { checkPage, isUnattended, onPageState } from './world/pageactive'
@@ -368,6 +371,8 @@ const anyTraffic = () => T.TRAFFIC_DENSITY > 0 || (T.TRAFFIC_ROAM > 0 && T.TRAFF
  * rather than a live-looking object that simulates nothing (see physics.ts).
  */
 let physics: WorldPhysics | null = null
+/** holds the player after a jump until the ground is solid, and tells when they are under it */
+const firm = new FirmGround()
 /** this site's stunt fixtures, read before the physics so it knows whether it is needed */
 let stuntDoc: StuntDoc | null = null
 /** the world's loops and corkscrews, when it has any — for a probe and for a program */
@@ -1143,13 +1148,19 @@ const field: Field = {
     blastThings({ x: at.x + way.x * k, y: at.z + way.z * k, z: -(at.y + way.y * k) }, { radius: range * 0.8, impulse: force * 0.8, lift: 0.25, damage: 0.05 })
   },
 }
+// a program is made for the target that is bound: the post chain's, which the world is drawn into
+warmup.by = (o) => {
+  const was = renderer.getRenderTarget()
+  if (composer) renderer.setRenderTarget(composer.readBuffer)
+  try { renderer.compile(alone(o), camera, scene) } finally { renderer.setRenderTarget(was) }
+}
 /** the people about on foot, and the player's own fists (game/npc) */
 const people = new PeopleLayer({
   scene, actors,
   physics: () => physics,
   site: () => site,
   play: (slot, o) => { sfx.play(slot, { at: o.at, gain: o.gain, rate: o.rate, ref: 8 }) },
-  warm: (o) => { void renderer.compileAsync(o, camera, scene).catch(() => {}) },
+  warm: (o) => { void warmup.add(o, true) },
   jolt: (k) => input.haptics.rumble(Math.min(1, k), k * 0.6, 140),
   field,
 })
@@ -1157,7 +1168,7 @@ const people = new PeopleLayer({
 const powers = new PowersLayer({
   scene, people,
   play: (slot, o) => { sfx.play(slot, { at: o.at, gain: o.gain, rate: o.rate, ref: 12 }) },
-  warm: (o) => { void renderer.compileAsync(o, camera, scene).catch(() => {}) },
+  warm: (o) => { void warmup.add(o, true) },
   say: (text) => toast(text, 'info', 1200),
 })
 /** everybody else who is out: on the sidewalks, while nothing is being played (game/npc/passersby.ts) */
@@ -1839,6 +1850,7 @@ resize()
 // loading
 async function loadIndex() {
   const idx = await fetchJSON<{ sites: IndexEntry[] }>('/sites/index.json')
+  namePlaces(idx.sites)
   const want = readStanceParam()?.site || url.worldSlug() || idx.sites[0]?.slug
   ui.setSites(idx.sites, want ?? '')
   if (want) await loadSite(want)
@@ -1900,6 +1912,7 @@ async function loadSite(slug: string) {
   fixtures = null
   physics?.free()
   physics = null
+  firm.reset()
   stuntDoc = null
   openMap(false)
   minimap?.dispose()
@@ -2380,8 +2393,11 @@ async function loadSite(slug: string) {
   attribution.set(manifest)
   minimap = new GameMap(document.body, manifest, placeName(manifest.slug))
   applyHud()
-  minimap.onTeleport = (x, y) => teleportTo(x, y)
-  minimap.teleportAllowed = () => policy.teleport
+  minimap.onTeleport = (x, y, road) => teleportTo(x, y, road)
+  minimap.teleportAllowed = () => policy.teleport && settings.data.mapTeleport
+  minimap.onNoWay = () => toast('No way there by road', 'warn', 3500)
+  minimap.onArrive = () => toast('You are there', 'ok', 1800)
+  minimap.onHold = (k, at) => holdSign.show(k, 'Hold: go there', at)
   minimap.onWant = (on) => openMap(on)
   mapOptions()
   // Per-site knob overrides FIRST — before the car is built, because a knob read at spawn
@@ -2467,6 +2483,8 @@ async function loadSite(slug: string) {
     if (id) await openLevel(id)
   }
   if (!level) { people.open(await loadPeople(slug), null); powers.open(await loadPickups(slug), null) }
+  // there will be passers-by: their bodies and shaders are made now and not on the first street
+  if (site?.walks && T.PEOPLE_ROAM > 0) people.need()
   // a BARE world with the knob already on: the switch is a world setting, so bring traffic up
   // without waiting for the slider to move (a stage's own openLevel call has handled it above)
   if (!level && !traffic && anyTraffic() && site) {
@@ -2733,7 +2751,7 @@ async function buildTraffic(want: TrafficSpec): Promise<void> {
   scene.add(traffic.group)
   // each car model's shaders, compiled in the background as the model loads rather than on the
   // frame its first car is drawn (KHR_parallel_shader_compile where the driver has it)
-  traffic.warm = (o) => { void renderer.compileAsync(o, camera, scene).catch(() => {}) }
+  traffic.warm = (o) => { void warmup.add(o) }
   // every hit on a car goes to whatever program is listening, in the program's frame (site metres)
   traffic.onHit(tellHit)
   /*
@@ -3733,7 +3751,7 @@ const modelsHost: ModelHost = {
       if (!warmedAssets.has(key)) {
         rec.compiling = true
         holder.visible = false
-        void renderer.compileAsync(holder, camera, scene).catch(() => {}).then(() => {
+        void warmup.add(holder).then(() => {
           warmedAssets.add(key)
           rec.compiling = false
           holder.visible = rec.shown
@@ -3813,11 +3831,12 @@ function programHost(): ProgramHost {
     },
     say: (text, kind) => { toast(text, kind ?? 'info', 4000); gameHud.note(text, kind ?? 'info') },
     waypoint: (at, text) => {
+      if (at && !isPlace(at)) return
       programWaypoint = at ? { x: at.x, y: at.y, text } : null
       if (!at) zoneMarks.remove('goal')
       else zoneMarks.set('goal', at, 'goal', site?.groundAt(at.x, -at.y) ?? 0)
     },
-    mark: (id, at, kind) => zoneMarks.set(`mark:${id}`, at, kind || 'pickup', site?.groundAt(at.x, -at.y) ?? 0),
+    mark: (id, at, kind) => isPlace(at) && zoneMarks.set(`mark:${id}`, at, kind || 'pickup', site?.groundAt(at.x, -at.y) ?? 0),
     unmark: (id) => zoneMarks.remove(`mark:${id}`),
     // the finish screen when the program's ending asks for one; otherwise on to the next stage as before
     onFinish: (outcome, result) => { if (result?.screen) void showFinish(result); else advanceStage(outcome) },
@@ -4697,7 +4716,7 @@ function inOrOut(): boolean {
 /** a vehicle put down for the player to find: its number, or 0 */
 function placeVehicle(id: ModeId, at: ModePlace, keep = false): number {
   const row = modeRow(id)
-  if (!site || !me || !row.board) return 0
+  if (!site || !me || !row.board || !isPlace(at)) return 0
   const x = at.x, z = -at.y, y = site.groundAt(x, z)
   if (y === null) return 0
   const yaw = Math.PI / 2 - ((at.yaw_deg ?? 0) * Math.PI) / 180
@@ -4733,7 +4752,7 @@ const modesApi: ModesApi = {
   current: () => currentMode(),
   offered: () => modesOffered(),
   set: (id, at) => {
-    if (!site || !me) return false
+    if (!site || !me || (at && !isPlace(at))) return false
     const from = at ? { at: { x: at.x, y: Math.max(site.groundAt(at.x, -at.y) ?? 0, site.interiors.floorAt(at.x, at.y) ?? -Infinity) + 0.5, z: -at.y }, yaw: Math.PI / 2 - ((at.yaw_deg ?? 0) * Math.PI) / 180, vel: { x: 0, y: 0, z: 0 } } : undefined
     setMode(id, from, false)
     if (id && isCar(id) && at) drive.car?.place(at.x, -at.y, (-(at.yaw_deg ?? 0) * Math.PI) / 180)
@@ -4765,6 +4784,8 @@ function setDrive(on: boolean) {
   if (drive.car instanceof RapierCar) drive.car.park(false)
   if (!on) carMove?.({ phase: carRolled, steer: 0, effort: 0, rider: false }, 0)
   coasting = on ? 0 : 6
+  // left while it still waits for its ground: it stays nailed down
+  if (!on && firm.held && drive.car instanceof RapierCar) { drive.car.park(true); coasting = 0 }
   drive.on = on
   // the chase camera may have rolled with the car; everything else expects the horizon
   chaseUp.set(0, 1, 0)
@@ -6346,37 +6367,72 @@ function driveHere(e: PointerEvent): boolean {
   toast(edge.d < 30 ? 'Starting here, on the road' : 'Starting here', 'info', 2000)
   return true
 }
+/** on the nearest road the game knows, along it; no further off than `most` metres. The yaw is a car's */
+function besideRoad(x: number, z: number, most = 60): { x: number; z: number; yaw: number; d: number } | null {
+  let e = site!.edgeInfo(x, z)
+  if (e.who < 0) e = site!.edgeInfo(x, z, -1, true)
+  if (!Number.isFinite(e.d) || e.who < 0) return null
+  // step back along the gradient onto the pavement; the road runs across it
+  const back = Math.min(e.d + 1.8, most)
+  return { x: x - e.gx * back, z: z - e.gz * back, yaw: Math.atan2(e.gx, -e.gz), d: e.d }
+}
+const groundHere: GroundHere = {
+  low: (x, z) => site?.physGroundAt(x, z) ?? null,
+  top: (x, z, from) => site?.groundAt(x, z, from) ?? null,
+  floor: (x, y, z) => (physics ? floorBelow(physics.phys, x, y, z) : null),
+  fine: (x, z) => site?.groundFine(x, z) ?? false,
+}
+/** after a jump the player waits for the ground, and out from under it they are put back on the nearest road (world/firmground.ts) */
+function keepFirm(dt: number): void {
+  const car = drive.on && drive.car instanceof RapierCar ? drive.car : null
+  if (!site || !physics || !(car || (me?.held && me.row))) { firm.reset(); return }
+  if (car) { if (firm.car(dt, car, groundHere) === 'lost') putBack(car.pos.x, car.pos.z); return }
+  const s = me!.state, row = me!.row!
+  const say = firm.step(dt, { x: s.at.x, foot: s.at.y, z: s.at.z, speed: Math.hypot(s.vel.x, s.vel.y, s.vel.z), flying: row.medium === 'air' && !s.grounded }, groundHere)
+  if (say === 'lost') { putBack(s.at.x, s.at.z); return }
+  if (say === 'go') return
+  // the ground came up; and if it went down they step or drop onto it
+  const top = groundHere.top(s.at.x, s.at.z, s.at.y)
+  if (top !== null && s.at.y < top) s.at.y = top
+}
+function putBack(x: number, z: number): void {
+  if (!Number.isFinite(x + z) || site!.groundAt(x, z) === null) { const g = firm.good ?? startPose(); x = g.x; z = g.z }
+  const boat = me?.held && me.row?.medium === 'water', to = (boat ? null : besideRoad(x, z, 400)) ?? { x, z, yaw: drive.car?.yaw || 0 }
+  if (drive.on && drive.car) { drive.car.place(to.x, to.z, to.yaw); drive.snapCam = true }
+  else if (me?.id) setMode(me.id, { at: { x: to.x, y: (site!.groundAt(to.x, to.z) ?? 0) + 1, z: to.z }, yaw: to.yaw + Math.PI / 2, vel: { x: 0, y: 0, z: 0 } }, false)
+}
 /**
- * DROP THE CAR HERE — the map's double-click (Rich, 2026-09-30). Site metres in; the car on the
- * nearest road out, facing along it, the same gradient step `gotoHit` and `driveHere` take. If
- * you were flying you are driving now, and the full-screen map closes so you can see where you
- * landed. `policy.teleport` is asked by the map before this is ever called.
+ * PUT THE PLAYER HERE, from the whole map (Rich, 2026-09-30 and 2026-12-28). Site metres in. What goes by road or on
+ * foot stands on the nearest road, along it; `road` is that place where the map has found it, since the game itself
+ * knows only the roads about the player. What was in the air stays in the air, as high over the ground there and as
+ * fast. `teleportAllowed` is asked by the map before this is ever called.
  */
-function teleportTo(sx: number, sy: number): boolean {
-  if (!site) return false
+function teleportTo(sx: number, sy: number, road: Landing | null = null): boolean {
+  if (!site || !isPlace({ x: sx, y: sy }) || (road && !isPlace(road))) return false
   const x = sx, z = -sy
   if (site.groundAt(x, z) === null) { toast('That is off the edge of the world', 'warn', 1800); return false }
   if (me?.held && me.id) {
-    // whatever you are in goes there, at its own height
-    setMode(me.id, { at: { x, y: (site.groundAt(x, z) ?? 0) + 1, z }, yaw: me.from().yaw, vel: { x: 0, y: 0, z: 0 } }, false)
+    const from = me.from(), medium = me.row?.medium, up = me.pos.y - (site.groundAt(me.pos.x, me.pos.z) ?? me.pos.y)
+    const flying = medium === 'air' && !me.state.grounded && up > 2, on = road && medium !== 'water' && !flying ? road : null
+    const px = on?.x ?? x, pz = on ? -on.y : z
+    setMode(me.id, { at: { x: px, y: (site.groundAt(px, pz) ?? 0) + (flying ? Math.max(30, up) : 1), z: pz }, yaw: on ? Math.PI / 2 - on.heading : from.yaw, vel: flying ? from.vel : { x: 0, y: 0, z: 0 } }, false)
     openMap(false)
     return true
   }
   if (!drive.on) setDrive(true)
   if (!drive.car) return false
-  const edge = site.edgeInfo(x, z)
-  let px = x, pz = z, yaw = drive.car.yaw
-  if (Number.isFinite(edge.d) && edge.who >= 0) {
-    const back = Math.min(edge.d + 1.8, 60)
-    px = x - edge.gx * back
-    pz = z - edge.gz * back
-    yaw = Math.atan2(edge.gx, -edge.gz)
+  let px = x, pz = z, yaw = drive.car.yaw, onRoad = !!road
+  if (road) { px = road.x; pz = -road.y; yaw = -road.heading }
+  else {
+    const near = besideRoad(x, z)
+    if (near) { px = near.x; pz = near.z; yaw = near.yaw; onRoad = near.d < 30 }
   }
   drive.car.place(px, pz, yaw)
   drive.yaw = 0
   drive.pitch = 0
+  drive.snapCam = true
   openMap(false)
-  toast(Number.isFinite(edge.d) && edge.d < 30 ? 'Moved to the road' : 'Moved here', 'ok', 1600)
+  toast(onRoad ? 'Moved to the road' : 'Moved here', 'ok', 1600)
   return true
 }
 /**
@@ -6391,18 +6447,8 @@ function gotoHit(h: { label: string; x: number; z: number; kind: string }) {
   if (!site) return
   const g = site.groundAt(h.x, h.z) ?? 0
   if (drive.on && drive.car) {
-    const edge = site.edgeInfo(h.x, h.z)
-    let x = h.x
-    let z = h.z
-    let yaw = drive.car.yaw
-    if (Number.isFinite(edge.d) && edge.who >= 0) {
-      // step back along the gradient onto the pavement; the road runs across it
-      const back = Math.min(edge.d + 1.8, 60)
-      x = h.x - edge.gx * back
-      z = h.z - edge.gz * back
-      yaw = Math.atan2(edge.gx, -edge.gz)
-    }
-    drive.car.place(x, z, yaw)
+    const to = besideRoad(h.x, h.z) ?? { x: h.x, z: h.z, yaw: drive.car.yaw }
+    drive.car.place(to.x, to.z, to.yaw)
     drive.yaw = 0
     drive.pitch = 0
     toast(`${h.label}, on the road`, 'ok', 2200)
@@ -6532,7 +6578,7 @@ function frame() {
       else if (b === 'down' && !padTaken('b13')) { if (minimap) { openMap(true); break } }
       else if ((b === 'left' || b === 'right') && mayPick() && !padTaken(b === 'left' ? 'b14' : 'b15')) hotkey('drive', b === 'left')
     }
-  } else { door.drop(); gearHold.drop(); input.claim('door', null); input.claim('gear', null); holdSign.show(0, '') }
+  } else { door.drop(); gearHold.drop(); input.claim('door', null); input.claim('gear', null); if (!minimap?.open) holdSign.show(0, '') }
   // the frame's own clock, for the performance panel: `real` is the gap between frames, and the
   // work we do inside this function is measured separately so the two can be compared
   const cpu0 = performance.now()
@@ -6616,6 +6662,7 @@ function frame() {
   gameHud.tick()
   fpMark('waypoint')
   if (physics && !paused) {
+    keepFirm(real)
     // the tiles ahead first: the car's own velocity, STREAM_LEAD_S of travel out
     const c = drive.car
     const leadS = Math.min(2, T.STREAM_LEAD_S)
@@ -6884,7 +6931,7 @@ function frame() {
     const look = input.look()
     if (look.active && !paused) me.lookBy(look.x * 2.6 * dt, -look.y * 1.9 * dt)
     if (row.scheme === 'foot' && !paused) people.hands(dt, want, fistsNow(), me)
-    me.update(dt, want, !paused)
+    me.update(dt, want, !paused && !firm.held)
     if (me.state.bump > 2 && !paused) input.haptics.rumble(Math.min(0.7, me.state.bump / 12), 0.3, 120)
     const r = me.readout()
     const air = row.medium === 'air' && !r.grounded
@@ -7013,6 +7060,7 @@ function frame() {
     camera.updateMatrixWorld()
     lodVP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     setLodView(camera.position, lodVP.elements, renderer.domElement.clientHeight * Math.min(1.25, sceneSize.ratio), camera.fov, camera.zoom)
+    { const p = playerPos(); site.standsBy(p.x, p.z) }
     site.updateNear(camera.position, clock.elapsedTime, fwd, pitch, vel)
     tickParkedCars(camera.position.x, camera.position.z)
     // splat tiles stream by locality like the imagery; site frame is x east, y north = -z

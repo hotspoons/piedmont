@@ -53,6 +53,7 @@ TAKING IT AWAY
   want nothing left.
 
 WHO MADE WHAT
+  Piedmont is made by Richard Siomporas and patapsco.ai.
   Map data (c) OpenStreetMap contributors, under the Open Database License,
   https://www.openstreetmap.org/copyright. The rest of the maps' sources are
   in sites\CREDITS.txt, the sounds' in sounds\CREDITS.md, and the licences of

@@ -1,12 +1,15 @@
 // The low retaining wall where a row of shops is cut into its hill (bake/piedmont_bake/pads.py): a face of
 // split block from the lot up, a course of capstones along the top, and its two ends.
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { upkeep } from '../visuals/upkeep'
 import { rained } from '../visuals/settled'
 
 export interface RetainingWall { /** x, y, the ground at its foot, its top; site metres */ pts: [number, number, number, number][]; /** the way it faces */ n: [number, number] }
 
 const BLOCK: [number, number, number] = [0.46, 0.43, 0.38], CAP: [number, number, number] = [0.58, 0.56, 0.51]
+/** m */
+const SQUARE_M = 1500
 const THICK = 0.35, COURSE = 0.2, DEEP = 0.5
 
 export function retainingGeometry(w: RetainingWall): THREE.BufferGeometry | null {
@@ -47,9 +50,16 @@ export function retainingGeometry(w: RetainingWall): THREE.BufferGeometry | null
 export function buildRetaining(walls: RetainingWall[]): THREE.Group {
   const group = new THREE.Group(), mat = upkeep(rained(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 })), 'stone')
   group.name = 'retaining-walls'
+  // one shape for all the walls of a square: a wall is a few hundred triangles and there were 110 draws of them in one picture
+  const squares = new Map<string, THREE.BufferGeometry[]>()
   for (const w of walls) {
     const g = retainingGeometry(w)
     if (!g) continue
+    const k = `${Math.floor(w.pts[0][0] / SQUARE_M)},${Math.floor(w.pts[0][1] / SQUARE_M)}`, at = squares.get(k)
+    if (at) at.push(g); else squares.set(k, [g])
+  }
+  for (const list of squares.values()) {
+    const g = list.length > 1 ? mergeGeometries(list) : list[0]
     const m = new THREE.Mesh(g, mat)
     m.name = 'retaining-wall'
     m.castShadow = m.receiveShadow = true

@@ -95,7 +95,7 @@ the car, hold LB (U on the keyboard) for a list of what is in it and pick one to
 it back. The car keeps it all, however often you take something out. Motorcycles, bicycles and everything bigger do not fit.
 In a fight LB is still the guard.
 
-Y answers when you let it go; held, a small bar fills and then the vehicle is reset. On foot Y is also
+Y answers when you let it go; held, a ring fills and then the vehicle is reset. On foot Y is also
 the heavy blow. With somebody after you at arm's length it is the blow, even beside a car. Otherwise,
 beside anything you can get into, it is the door. With nothing to get into and people about it is the blow.
 
@@ -141,12 +141,17 @@ still while it is up.
 | Zoom | wheel, pinch | + / − | triggers |
 | Turn | right drag, twist | Q / E | right stick |
 | Lean | right drag | R / F | right stick |
-| Mark a place, or take the mark off | click | Enter (at the ring in the middle) | A |
+| Mark a place, or take the mark off | click | Enter (at the ring in the middle) | A or X |
+| Go there | hold the button | hold Enter | hold A or X |
 | Back to you, north up | button | 0 | Y |
 | Close | the cross | Escape, N | B |
 
+The map does not stop at its edge: you can move well past it, and zoom all the way in anywhere.
+
 A mark of your own is where the way leads until you get there or remove it. **Move there** on its card
-puts you on the nearest road to it; a level can turn that off. A dashed line is a stretch no road was
+puts you on the nearest road to it, and so does a long press on any place of the map, with whatever you are in; a ring
+fills while you hold. On the water, or where no road is near, you come down on the spot itself, and what was flying goes
+on flying. **Teleport from the map** in **Playing** turns that off, and a level can too. A dashed line is a stretch no road was
 found for.
 
 **On screen** there is little on purpose. The strip over the map is the job in hand: which way, what, how

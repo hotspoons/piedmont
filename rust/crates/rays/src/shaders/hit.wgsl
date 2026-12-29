@@ -1,0 +1,204 @@
+// What a ray met: a number and a triangle, turned into a place in the scene and what it is made of. The scene's numbers lie
+// in a few large buffers (arena.rs); a `Row` says what those of one part mean (world.rs).
+struct Row { a: vec4u, b: vec4u, c: vec4f }
+@group(2) @binding(0) var world_: acceleration_structure;
+@group(2) @binding(1) var<storage, read> rows: array<Row>;
+/// two to a piece: its photograph and what grows on it
+@group(2) @binding(4) var photos: binding_array<texture_2d<f32>, 1024>;
+@group(3) @binding(0) var<storage, read> chunk0: array<u32>;
+@group(3) @binding(1) var<storage, read> chunk1: array<u32>;
+@group(3) @binding(2) var<storage, read> chunk2: array<u32>;
+@group(3) @binding(3) var<storage, read> chunk3: array<u32>;
+@group(3) @binding(4) var<storage, read> chunk4: array<u32>;
+@group(3) @binding(5) var<storage, read> chunk5: array<u32>;
+@group(3) @binding(6) var<storage, read> chunk6: array<u32>;
+@group(3) @binding(7) var<storage, read> chunk7: array<u32>;
+fn word(chunk: u32, i: u32) -> u32 {
+  switch (chunk) {
+    case 0u: { return chunk0[i]; } case 1u: { return chunk1[i]; } case 2u: { return chunk2[i]; } case 3u: { return chunk3[i]; }
+    case 4u: { return chunk4[i]; } case 5u: { return chunk5[i]; } case 6u: { return chunk6[i]; } default: { return chunk7[i]; }
+  }
+}
+const GROUND_ = 0u; const WAY_ = 1u; const HOUSE_ = 2u; const WATER_ = 3u; const THING_ = 4u; const LEAF_ = 5u; const WOOD_ = 6u; const FAR_ = 7u; const BLOCK_ = 8u;
+/// words to a corner, by kind
+var<private> strides: array<u32, 9> = array(7u, 14u, 16u, 9u, 6u, 8u, 8u, 7u, 3u);
+
+/// a triangle that was met: where its three corners begin, and how much of each there is
+struct Tri { row: Row, kind: u32, chunk: u32, i: vec3u, w: vec3f }
+fn tri_of(index: u32, prim: u32, bary: vec2f) -> Tri {
+  let r = rows[index]; let kind = r.a.x & 0xffu; let chunk = r.a.x >> 8u & 0xffu; let ic = r.a.x >> 16u; let first = r.a.z + prim * 3u; let s = strides[kind];
+  return Tri(r, kind, chunk, r.a.y + s * vec3u(word(ic, first), word(ic, first + 1u), word(ic, first + 2u)), vec3f(1.0 - bary.x - bary.y, bary));
+}
+fn one1(t: Tri, k: u32, o: u32) -> f32 { return bitcast<f32>(word(t.chunk, t.i[k] + o)); }
+fn one2(t: Tri, k: u32, o: u32) -> vec2f { return vec2f(one1(t, k, o), one1(t, k, o + 1u)); }
+fn one3(t: Tri, k: u32, o: u32) -> vec3f { return vec3f(one2(t, k, o), one1(t, k, o + 2u)); }
+fn one4(t: Tri, k: u32, o: u32) -> vec4f { return vec4f(one2(t, k, o), one2(t, k, o + 2u)); }
+fn sixteen(t: Tri, k: u32, o: u32) -> vec4f { return vec4f(unpack2x16snorm(word(t.chunk, t.i[k] + o)), unpack2x16snorm(word(t.chunk, t.i[k] + o + 1u))); }
+fn all2(t: Tri, o: u32) -> vec2f { return one2(t, 0u, o) * t.w.x + one2(t, 1u, o) * t.w.y + one2(t, 2u, o) * t.w.z; }
+fn all4(t: Tri, o: u32) -> vec4f { return one4(t, 0u, o) * t.w.x + one4(t, 1u, o) * t.w.y + one4(t, 2u, o) * t.w.z; }
+fn all16(t: Tri, o: u32) -> vec4f { return sixteen(t, 0u, o) * t.w.x + sixteen(t, 1u, o) * t.w.y + sixteen(t, 2u, o) * t.w.z; }
+fn all_uv(t: Tri) -> vec2f { return unpack2x16unorm(word(t.chunk, t.i.x + 4u)) * t.w.x + unpack2x16unorm(word(t.chunk, t.i.y + 4u)) * t.w.y + unpack2x16unorm(word(t.chunk, t.i.z + 4u)) * t.w.z; }
+fn all8(t: Tri, o: u32) -> vec4f { return unpack4x8unorm(word(t.chunk, t.i.x + o)) * t.w.x + unpack4x8unorm(word(t.chunk, t.i.y + o)) * t.w.y + unpack4x8unorm(word(t.chunk, t.i.z + o)) * t.w.z; }
+fn all8s(t: Tri, o: u32) -> vec4f { return unpack4x8snorm(word(t.chunk, t.i.x + o)) * t.w.x + unpack4x8snorm(word(t.chunk, t.i.y + o)) * t.w.y + unpack4x8snorm(word(t.chunk, t.i.z + o)) * t.w.z; }
+
+/// What a place is. `ng`: how the triangle itself faces, to whoever looks; `thin`: what of the light comes through from behind; `clear`: it is not there for this ray
+struct Met { at: vec3f, ng: vec3f, n: vec3f, colour: vec3f, f0: vec3f, rough: f32, thin: vec3f, glow: vec3f, clear: bool }
+
+/// does a ray meet a leaf there, or go past it? `wide`: of the ray, m
+fn leaf_there(t: Tri, wide: f32) -> bool {
+  let kind = flora.kinds[(t.row.b.x & 0xffu) * 2u];
+  // (some two hundred dots of a sheet to a metre of twig)
+  return textureSampleLevel(leaf_sheet, around, all_uv(t), i32(kind.z), clamp(log2(max(wide * 200.0, 1.0)), 0.0, 4.0)).a > 0.5;
+}
+
+/// `d`: the way the ray came; `wide`: of it where it met this, m; `far`: of the eye from here
+fn meet(r: RayIntersection, o: vec3f, d: vec3f, wide: f32) -> Met {
+  let t = tri_of(r.instance_custom_data + r.geometry_index, r.primitive_index, r.barycentrics);
+  let p0 = r.object_to_world * vec4f(one3(t, 0u, 0u), 1); let e1 = r.object_to_world * vec4f(one3(t, 1u, 0u), 1) - p0; let e2 = r.object_to_world * vec4f(one3(t, 2u, 0u), 1) - p0;
+  let turn = mat3x3f(r.world_to_object[0], r.world_to_object[1], r.world_to_object[2]);
+  let at = p0 + e1 * t.w.y + e2 * t.w.z;
+  var ng = normalize(cross(e1, e2) + vec3f(0, 1e-12, 0)); if (dot(ng, d) > 0.0) { ng = -ng; }
+  // a dot of the picture as it lies on this surface: across, and along the way one looks, where it is longer
+  let slant = max(-dot(ng, d), 0.06);
+  let ax = normalize(cross(ng, d) + vec3f(1e-6, 0, 0)) * wide; let ay = normalize(cross(ax, ng) + vec3f(0, 1e-9, 0)) * wide / slant;
+  // how much of the second and third corner a step that way is
+  let d11 = dot(e1, e1); let d12 = dot(e1, e2); let d22 = dot(e2, e2); let det = max(d11 * d22 - d12 * d12, 1e-12);
+  let bx = vec2f(d22 * dot(ax, e1) - d12 * dot(ax, e2), d11 * dot(ax, e2) - d12 * dot(ax, e1)) / det;
+  let by = vec2f(d22 * dot(ay, e1) - d12 * dot(ay, e2), d11 * dot(ay, e2) - d12 * dot(ay, e1)) / det;
+  let far = distance(frame.eye.xyz, at);
+  kept = 0.5 + (noise(at.xz * 0.031) - 0.5) * 0.9;
+  var s = Surface(vec3f(0.5), ng, 0.9, 0.0, 1.0); var plain = vec3f(0.04); var glow = vec3f(0); var thin = vec3f(0); var clear = false;
+  switch (t.kind) {
+    case GROUND_, FAR_: { s = ground_there(t, at, bx, by, ax, ay, far); }
+    case WAY_: { s = way_there(t, at, bx, by, ax, ay); }
+    case HOUSE_: { let f = house_there(t, at, d, bx, by, ax, ay, far); s = rained_on(Surface(f.colour, normalize(f.n), f.rough, f.metal, 1.0), at); plain = mix(vec3f(0.04), vec3f(0.12), f.glass); glow = f.glow; }
+    case WATER_: { let c = all4(t, 3u); s = water_there(at, d, c, all2(t, 7u), far); plain = vec3f(0.02); clear = roll() >= s.open; }
+    case THING_: {
+      let slot = u32(round(unpack4x8snorm(word(t.chunk, t.i.x + 3u)).w * 127.0)); let fin = all8(t, 5u);
+      let c0 = select(all8(t, 4u).rgb, unpack4x8unorm(t.row.b[max(slot, 1u) - 1u]).rgb, slot > 0u);
+      s = rained_on(Surface(c0 * c0, normalize(all8s(t, 3u).xyz * turn), fin.x, fin.y, 1.0), at);
+      glow = c0 * c0 * fin.z * (0.35 + 5.0 * frame.lamp.w);
+    }
+    case LEAF_, WOOD_: {
+      let marks = unpack4x8unorm(t.row.b.x); let k = (t.row.b.x & 0xffu) * 2u; let kind = flora.kinds[k]; let share_ = flora.kinds[k + 1u].x;
+      let own = all8(t, 7u); let uv = all_uv(t); let uv0 = unpack2x16unorm(word(t.chunk, t.i.x + 4u)); let u1 = unpack2x16unorm(word(t.chunk, t.i.y + 4u)) - uv0; let u2 = unpack2x16unorm(word(t.chunk, t.i.z + 4u)) - uv0;
+      let ux = u1 * bx.x + u2 * bx.y; let uy = u1 * by.x + u2 * by.y;
+      s.n = normalize(all8s(t, 3u).xyz * turn); s.rough = 0.95;
+      if (t.kind == LEAF_) {
+        let q = textureSampleGrad(leaf_sheet, around, uv, i32(kind.z), ux, uy); let l = textureSampleGrad(leaf_side, around, uv, i32(kind.z), ux, uy);
+        // (no light or dark for how deep in the crown it hangs: the rays find that out)
+        s.colour = colour(kind.z, 0.5 * q.g + 0.25 * own.z + 0.25 * own.x + (marks.z - 0.62) * 0.7, q.b, q.r, 0.0);
+        // half the way the card lies, half the way the crown does there
+        s.n = normalize(s.n + ng * select(-0.6, 0.6, dot(s.n, ng) >= 0.0)); s.rough = 0.6;
+        thin = s.colour * vec3f(1.25, 1.08, 0.42) * 0.6 * l.b * step(0.6, q.b) * (0.2 + 0.8 * smoothstep(0.0, 0.5, share_));
+      } else {
+        let q = textureSampleGrad(bark_sheet, around, uv * 64.0, i32(kind.w), ux * 64.0, uy * 64.0);
+        let w = textureSampleGrad(bark_sheet, around, uv * 8.32 + 0.37, i32(kind.w), ux * 8.32, uy * 8.32).g;
+        s.colour = colour(kind.z, 0.0, 0.0, q.r * (0.75 + 0.5 * w), q.g) * (0.85 + 0.3 * marks.z);
+      }
+      s.colour = mix(s.colour * (1.0 - 0.2 * frame.wet.x), frame.lies.rgb, lain(s.n, at, 0.75));
+    }
+    default: { s = Surface(t.row.c.rgb, ng, 0.5, 0.0, 1.0); }
+  }
+  // whichever side is looked at is the front of it
+  if (dot(s.n, ng) < 0.0) { s.n = -s.n; }
+  let away = dot(s.n, d); if (away > -0.01) { s.n = normalize(s.n - d * (away + 0.01)); }
+  return Met(at, ng, s.n, s.colour * (1.0 - s.metal), mix(plain, s.colour, s.metal), s.rough, thin, glow, clear);
+}
+
+/// `fragment` of ground.wgsl for a ray, whose slopes come with it and not from its neighbours
+fn ground_there(t: Tri, p: vec3f, bx: vec2f, by: vec2f, ax: vec3f, ay: vec3f, far: f32) -> Surface {
+  let raw = all16(t, 3u); let n = normalize(raw.xyz); let w = p.xz; let uv = all2(t, 5u);
+  let marks = vec3f(sixteen(t, 0u, 3u).w, sixteen(t, 1u, 3u).w, sixteen(t, 2u, 3u).w); let nw = dot(max(marks, vec3f(0)), t.w);
+  let beds = round(max(-marks, vec3f(0)) * 32767.0); let kind = floor(beds.x / 8191.0); let bed = dot((beds - floor(beds / 8191.0) * 8191.0) / 8190.0, t.w);
+  let u1 = one2(t, 1u, 5u) - one2(t, 0u, 5u); let u2 = one2(t, 2u, 5u) - one2(t, 0u, 5u); let ux = u1 * bx.x + u2 * bx.y; let uy = u1 * by.x + u2 * by.y;
+  let dx = ax.xz; let dy = ay.xz; let px = max(length(dx), length(dy)); let slot = t.row.a.w * 2u;
+  let shot = bright(textureSampleGrad(photos[slot], held, uv, ux, uy).rgb); let low = bright(textureSampleGrad(photos[slot], held, uv, ux * 5.66, uy * 5.66).rgb);
+  let m = paved(textureSampleGrad(photos[slot + 1u], held, uv, ux, uy), low); let about = textureSampleGrad(photos[slot + 1u], held, uv, ux * 8.0, uy * 8.0).r;
+  let wide = textureSampleGrad(litter_map, repeated, TURN * w * 0.115 + 0.31, TURN * dx * 0.115, TURN * dy * 0.115).rgb;
+  let s = spot_of(p, n, m, about, wide.g, far, px);
+  var c = mix(shot, low * (0.82 + 0.36 * wide.g), (1.0 - smoothstep(70.0, 240.0, far)) * s.known) * frame.tint.rgb;
+  let most = max(c.r, max(c.g, c.b)); c *= select(1.0, (0.3 + (most - 0.3) * 0.25) / most, most > 0.3);
+  let lum = dot(c, vec3f(0.3, 0.55, 0.15)); let green = smoothstep(0.0, 0.16, (c.g - 0.5 * c.r - 0.5 * min(c.b, c.g)) / max(lum, 0.02));
+  let near = s.known * (1.0 - smoothstep(180.0, 340.0, far));
+  let across = mat2x2f(0.6, 0.6, 0.8, -0.8);
+  let patch_ = textureSampleGrad(litter_map, repeated, w * 0.023, dx * 0.023, dy * 0.023).g + 1.5 * textureSampleGrad(litter_map, repeated, vec2f(0.6 * w.x + 0.8 * w.y, 0.6 * w.y - 0.8 * w.x) * 0.09, across * dx * 0.09, across * dy * 0.09).g;
+  let open = smoothstep(0.02, 0.5, s.grass);
+  c = mix(c, frame.sward.rgb * (0.35 + 0.65 * clamp(lum / 0.16, 0.4, 1.8)) * (0.6 + 1.25 * patch_), select(0.85, 0.5, nw > 0.2) * mix(green, max(green * 0.6, open), near));
+  let litter = textureSampleGrad(litter_map, repeated, w * 0.42, dx * 0.42, dy * 0.42).rgb; let leaves = vec3f(1.55, 1.5, 1.45);
+  if (near > 0.0 && open > 0.0) {
+    let turf = painted(p, dx, dy, s.tall); let soil = mix(c, leaves * vec3f(0.05, 0.042, 0.03), 0.35) * mix(0.55, 1.0, smoothstep(8.0, 60.0, far));
+    c = mix(c, mix(soil, turf.rgb * (0.75 + 0.25 * clamp(lum / 0.16, 0.5, 1.6)), 0.92 * turf.a), near * open);
+  }
+  if (s.earth > 0.0) {
+    let fine = mix(0.5, noise(w * 31.0), 1.0 - smoothstep(0.01, 0.04, px));
+    c = mix(c, mix(vec3f(0.088, 0.064, 0.042), vec3f(0.17, 0.13, 0.088), noise(w * 2.3 + 8.0) * 0.6 + 0.4 * fine) * (0.8 + 0.4 * fine), s.earth * near * 0.92);
+  }
+  var floor_ = litter * (0.55 + 1.5 * wide) * leaves * (0.5 + 1.55 * patch_);
+  floor_ = mix(floor_, vec3f(dot(floor_, vec3f(0.3, 0.55, 0.15))) * vec3f(1.02, 0.96, 0.82), clamp(1.5 - 3.6 * patch_, 0.0, 0.6));
+  c = mix(c, floor_, min(1.0, s.litter) * s.known);
+  if (bed > 0.004) { c = mix(c, stream_bed(p, n, px, bed, kind), smoothstep(0.15, 0.6, bed + 0.25 * (noise(w * 1.7) - 0.5))); }
+  var o = rained_on(Surface(c, n, 1.0, 0.0, 1.0), p); let sea_ = step(0.75, nw) * painted_sea(shot);
+  o.colour = mix(o.colour, vec3f(0.010, 0.027, 0.042), sea_); o.rough = mix(o.rough, 0.35, sea_);
+  return o;
+}
+/// `fragment` of road.wgsl
+fn way_there(t: Tri, at: vec3f, bx: vec2f, by: vec2f, ax: vec3f, ay: vec3f) -> Surface {
+  let v = RoadV(vec4f(0), at, all16(t, 3u).xyz, all4(t, 5u), all4(t, 9u), unpack4xU8(word(t.chunk, t.i.x + 13u)));
+  let r1 = one2(t, 1u, 5u) - one2(t, 0u, 5u); let r2 = one2(t, 2u, 5u) - one2(t, 0u, 5u); let r = abs(r1 * bx.x + r2 * bx.y) + abs(r1 * by.x + r2 * by.y);
+  let w = at.xz - floor(frame.eye.xz / 64.0) * 64.0; let dx = ax.xz; let dy = ay.xz;
+  var d: Dot;
+  d.w = w; d.px = max(1e-4, max(length(dx), length(dy))); d.pl = max(r.x, 1e-4); d.ps = max(r.y, 1e-4);
+  let flags = v.kind.x != 0u; let far = select(64.0, 32.0, flags); let near = select(16.0, 4.0, flags);
+  d.m1 = textureSampleGrad(wear_map, repeated, w / far, dx / far, dy / far); d.m2 = textureSampleGrad(wear_map, repeated, w / near, dx / near, dy / near);
+  d.near = 1.0 - smoothstep(0.012, 0.03, d.px); d.st = vec4f(0.5, 0.42, 0.5, 0.5);
+  if (d.near > 0.0) { d.st = mix(d.st, stone(w * 2.0, dx * 2.0, dy * 2.0, d.m2.r), d.near); }
+  tilt = vec2f(0); rough = 0.94; var c: vec3f;
+  switch (v.kind.x) {
+    case 0u: { c = asphalt(v, d); }
+    case 4u: { c = mix(vec3f(0.62, 0.62, 0.6), vec3f(0.1), smoothstep(0.75, 0.95, d.st.g * 0.6 + d.m2.a * 0.45)); }
+    case 1u: { if (v.lane.y < 0.45) { c = sealed(v, d); } else { c = poured(v, d, 1u); } }
+    default: { c = poured(v, d, v.kind.x); }
+  }
+  let n = normalize(normalize(v.n) + vec3f(tilt.x, 0, tilt.y)); let s = Surface(c, n, rough, 0.0, 1.0);
+  if (flags || frame.wet.x <= 0.001) { return rained_on(s, at); }
+  let pool = smoothstep(0.55, 0.75, d.m1.g * 0.6 + d.m1.b * 0.4) * frame.wet.x; let film = frame.wet.x * (0.55 + 0.45 * pool);
+  return Surface(c * (1.0 - 0.45 * film), normalize(mix(n, vec3f(0, 1, 0), pool)), mix(rough, mix(0.18, 0.04, pool), film), 0.0, 1.0);
+}
+/// `fragment` of house.wgsl, fronts and plain houses in one
+fn house_there(t: Tri, at: vec3f, ray: vec3f, bx: vec2f, by: vec2f, ax: vec3f, ay: vec3f, far: f32) -> Face {
+  let wall = all4(t, 6u); let kind = one4(t, 0u, 10u); let hill = all2(t, 14u); let c0 = unpack4x8unorm(word(t.chunk, t.i.x + 5u)).rgb; let tint = c0 * c0;
+  let w1 = one4(t, 1u, 6u) - one4(t, 0u, 6u); let w2 = one4(t, 2u, 6u) - one4(t, 0u, 6u);
+  let dw = abs(w1 * bx.x + w2 * bx.y) + abs(w1 * by.x + w2 * by.y) + 1e-4; let dy = abs(ax.y) + abs(ay.y) + 1e-4;
+  var n = normalize(all16(t, 3u).xyz); if (dot(n, ray) > 0.0) { n = -n; }
+  let along = normalize(cross(vec3f(0, 1, 0), n) + vec3f(1e-6, 0, 0)); let b = cross(n, along); lean = vec2f(0);
+  let d = vec3f(dot(ray, along), dot(ray, b), max(-dot(ray, n), 0.04)); let m = vec2f(wall.x, at.y - wall.w); let w = vec2f(dw.x, dy);
+  let lift = select(m.y, at.y - hill.x, hill.x > -5000.0);
+  var f = Face(tint, n, 0.92, 0.0, 0.0, vec3f(0)); let code = u32(kind.x + 0.5);
+  if (code < 8u) { return front(tint, wall, kind, hill, at.y, m, w, d, far, n, along, b); }
+  switch (code) {
+    case 8u: { f = siding(f, m, w, wall, kind.y, lift, b); }
+    case 9u: { f.colour = flat_roof(tint, wall.xz, max(dw.x, dw.z)); }
+    case 10u: { f.colour = shingles(tint, vec2f(wall.x, at.y * kind.z), vec2f(dw.x, dy * kind.z), kind.y, n); }
+    case 11u: { f.colour = footing(tint, m, w, wall.z, lift, kind.y); }
+    default: { f = joinery(f, code, wall, dw.xy * max(wall.zw, vec2f(1e-3)), kind.y, at, max(length(dw.xy * wall.zw), dy), d, far, along, b); }
+  }
+  return f;
+}
+/// `fragment` of water.wgsl without what it mirrors; `open`: how much of it covers what is under it
+fn water_there(at: vec3f, d: vec3f, own: vec4f, uv: vec2f, far: f32) -> Surface {
+  let up = vec3f(0, 1, 0);
+  if (own.w > 1.5) {
+    let along = uv.y * 6.0 - frame.eye.w * 2.2; let n = noise(vec2f(uv.x * 9.0, along)) * 0.7 + noise(vec2f(uv.x * 23.0, along * 2.0)) * 0.3;
+    return Surface(vec3f(0.85, 0.89, 0.91), up, 0.9, 0.0, 0.85 * clamp(n * 1.6 - 0.35, 0.0, 1.0) * smoothstep(0.0, 0.25, uv.x) * (1.0 - smoothstep(0.75, 1.0, uv.x)));
+  }
+  let ribbon = own.w < 0.5; let long = length(own.yz); let size = select(clamp(long, 0.12, 1.0), 1.0, long < 1e-3 || ribbon); let flow = select(vec2f(1, 0), own.yz / max(long, 1e-3), long > 1e-3);
+  let calm = mix(0.35, 1.0, 1.0 - smoothstep(300.0 * size, 2600.0 * size, far));
+  let n = normalize(mix(up, waves(at.xz, flow, size), WAVE * select(1.0, 0.35, ribbon) * calm)); let depth = max(own.x, 0.0);
+  let c = select(vec3f(0.0612, 0.162, 0.1946), vec3f(0.045, 0.062, 0.045), ribbon); let band = select(1.5, 0.3, ribbon);
+  var body = mix(mix(c, vec3f(0.738, 0.8148, 0.738), select(0.5, 0.2, ribbon)), mix(c, c * vec3f(0.3, 0.52, 0.74), 1.0 - exp(-depth / EXTINCT.g)), smoothstep(0.0, 0.55 * band, depth));
+  let froth = noise(at.xz * 2.7 + flow * frame.eye.w * 0.6) * 0.6 + noise(at.xz * 7.3 - flow * frame.eye.w * 0.9) * 0.4;
+  body = mix(body, vec3f(0.847, 0.913, 0.913), (1.0 - smoothstep(0.06, max(0.5 * band, 0.07), depth)) * smoothstep(0.42, 0.8, froth) * FOAM * (1.0 - smoothstep(140.0, 420.0, far)));
+  let wander = noise(at.xz * 0.9) * 0.6 + noise(at.xz * 3.1) * 0.4;
+  return Surface(body, n, 0.06, 0.0, select(0.87, 0.7, ribbon) * smoothstep(0.02, 0.09, depth - 0.1 * wander));
+}

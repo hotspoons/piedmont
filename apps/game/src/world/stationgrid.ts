@@ -29,9 +29,16 @@ export class StationGrid<T extends Reach> extends Map<string, T[]> {
   /** goes up when a station is altered or taken out */
   turn = 0
   private drop(): void { this.near?.clear(); this.cells?.clear() }
+  /** one cell is another now: only those within ROUND of it saw it. (All were forgotten for every new cell, and while roads stream in there is one at every turn) */
+  private dropAt(key: string): void {
+    if (!this.near) return
+    this.cells.delete(key)
+    const i = key.indexOf(','), cx = +key.slice(0, i), cz = +key.slice(i + 1)
+    for (let a = -ROUND; a <= ROUND; a++) for (let b = -ROUND; b <= ROUND; b++) this.near.delete((cx + a) * 4_194_304 + cz + b)
+  }
   /** a cell's list may grow where it is; a new cell, or another list for one, changes what its neighbours see */
-  override set(k: string, v: T[]): this { this.drop(); return super.set(k, v) }
-  override delete(k: string): boolean { this.drop(); return super.delete(k) }
+  override set(k: string, v: T[]): this { this.dropAt(k); return super.set(k, v) }
+  override delete(k: string): boolean { this.dropAt(k); return super.delete(k) }
   override clear(): void { this.drop(); super.clear() }
   /** stations were changed where they are, or taken out of a list */
   touched(): void { this.turn++ }

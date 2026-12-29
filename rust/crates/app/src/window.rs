@@ -1,5 +1,5 @@
 //! The game in a window: a picture for each the screen takes.
-use crate::{atlas, dress, gpu::{list, name, open, ways}, hear, options::{keep, packed, press, sounds, volumes, Options}, pad::Pads, table};
+use crate::{atlas, dress, gpu::{list, name, open, scene, ways}, hear, options::{keep, packed, press, sounds, volumes, Options}, pad::Pads, table};
 use piedmont_engine::{clock::Times, held::held, site::{Site, MB}, Game};
 use piedmont_os::place;
 use piedmont_render::{Gpu, Scene};
@@ -70,22 +70,22 @@ impl Screen {
         #[cfg(windows)] // (the picture that tools/windows/app.py puts into the program under this number)
         let look = { use winit::platform::windows::IconExtWindows; look.with_window_icon(winit::window::Icon::from_resource(1, None).ok()) };
         let window = Arc::new(l.create_window(look).map_err(|e| e.to_string())?);
-        let one = |backends| -> Result<(wgpu::Surface<'static>, Gpu), String> {
+        let one = |backends| -> Result<(wgpu::Surface<'static>, (Gpu, bool)), String> {
             let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends, ..wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(p.display.clone())) });
             if cfg!(windows) { list(&instance, backends) }
             let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
-            let gpu = open(instance, Some(&surface))?;
+            let gpu = open(instance, Some(&surface), p.o.rays.borrow().on)?;
             Ok((surface, gpu))
         };
         // the first way to a graphics card; a driver that only computes the picture is taken when there is none
         let (mut has, mut why) = (None, String::new());
         for b in ways(p.o.backend.as_deref())? {
             match one(b) {
-                Ok(g) => { let card = g.1.adapter.get_info().device_type != wgpu::DeviceType::Cpu; if card || has.is_none() { has = Some(g) } if card { break } }
+                Ok(g) => { let card = g.1.0.adapter.get_info().device_type != wgpu::DeviceType::Cpu; if card || has.is_none() { has = Some(g) } if card { break } }
                 Err(e) => { println!("not by {}: {e}", name(b)); why += &format!("\n{}: {e}", name(b)) }
             }
         }
-        let (surface, gpu) = has.ok_or_else(|| format!("No graphics card could be used. A newer driver for it may help.{why}"))?;
+        let (surface, (gpu, traced)) = has.ok_or_else(|| format!("No graphics card could be used. A newer driver for it may help.{why}"))?;
         println!("{}", gpu.say());
         let (size, most) = (window.inner_size(), gpu.most());
         let mut config = surface.get_default_config(&gpu.adapter, size.width.clamp(1, most), size.height.clamp(1, most)).ok_or("this graphics driver cannot draw in a window")?;
@@ -94,7 +94,7 @@ impl Screen {
         let view = config.format.add_srgb_suffix();
         if view != config.format { config.view_formats.push(view) }
         surface.configure(&gpu.device, &config);
-        let (scene, dress) = (Scene::new(&gpu, view, &piedmont_view::stuff()), dress(&p.o));
+        let (scene, dress) = (scene(&gpu, view, traced, &p.o.rays), dress(&p.o));
         Ok(Screen { window, surface, config, view, gpu, scene, dress, atlas: atlas(&p.o), card: Times::default(), sun: p.o.sun() })
     }
     /// how long it worked, without the wait for the screen

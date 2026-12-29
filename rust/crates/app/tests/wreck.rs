@@ -9,7 +9,7 @@ const DT: f64 = 1.0 / 60.0;
 #[ignore = "needs data/sites/dc-beltway and a card, or VK_DRIVER_FILES with one of software"]
 fn a_tree_a_lamp_and_a_parapet_leave_their_place_and_lie_there() {
     let (site, files) = piedmont_os::map(&Place::find(&std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/dc-beltway".into()), None).unwrap()).unwrap();
-    let gpu = gpu::open(gpu::instance(gpu::backends(None).unwrap()), None).unwrap();
+    let (gpu, _) = gpu::open(gpu::instance(gpu::backends(None).unwrap()), None, false).unwrap();
     let mut s = Scene::new(&gpu, COLOR, &piedmont_view::stuff());
     let mut dress = Dress::new(Box::new(Disk::new(&files, "scene")), SEASONS[0].1.day, 1);
     let mut sun = Sun::default();

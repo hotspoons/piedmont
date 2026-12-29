@@ -1,9 +1,10 @@
 //! The command line.
 use piedmont_engine::{site::{Budget, MB}, weather::Choice, Start, World};
 use piedmont_os::{place, Place};
+use piedmont_rays::Knobs;
 use piedmont_sound::{sfx::Volumes, Sky};
 use piedmont_view::{light::{Season, Sun, SEASONS}, Settings};
-use std::path::PathBuf;
+use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 pub const HELP: &str = "\
 piedmont [map] [options]
@@ -35,6 +36,9 @@ piedmont [map] [options]
   --keys <plan>       somebody at the keys, for so many seconds each: W:4,WA:1.5,S:2,-:1 (small letters: g for G)
   --auto <m/s>        nobody at the keys: it keeps to its lane, that fast
   --seconds <n>       stop after that many
+  --rays <quality>    light followed by the card's ray tracing: low, medium, high, ultra or still; off for not (off).
+                      A card that cannot draws as usual, and says so
+  --ray <key=value>   one of its settings: rays, bounces, scale, reflections, reach, lights, denoise, gather
 without a window:
   --shot <file.png>   play to the end of --keys or --seconds, and draw the last picture
   --look <east,north,up,heading,pitch,fov>  the camera stands there, in metres (+2 up is 2 m over the ground) and degrees, and nothing is written on the picture
@@ -51,7 +55,7 @@ pub struct Options {
     pub keys: Vec<(Vec<&'static str>, f64)>, pub auto: Option<f64>, pub seconds: Option<f64>, pub shot: Option<PathBuf>, pub headless: bool, /** no map, whatever else is known */ pub empty: bool,
     /** what is kept between runs, and with what the command line says instead */ pub kept: Settings, pub volumes: Volumes, /** where to write what was heard */ pub sound: Option<PathBuf>,
     /// an hour by the sun, or an instant
-    pub time: Result<f64, f64>, pub season: Season, pub look: Option<[f64; 6]>, /** its height is over the ground */ pub over: bool,
+    pub time: Result<f64, f64>, pub season: Season, pub look: Option<[f64; 6]>, /** its height is over the ground */ pub over: bool, /** the ray tracer's settings, which it reads for every picture */ pub rays: Rc<RefCell<Knobs>>,
     /// metres east and north: a mark on the map; and what of the whole map a picture shows
     pub to: Option<[f64; 2]>, pub whole: Option<[f64; 3]>,
 }
@@ -111,7 +115,7 @@ pub fn bundled() -> bool { cfg!(windows) && option_env!("PIEDMONT_PACKED").is_so
 impl Options {
     /// none: only help was asked for
     pub fn read(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> {
-        let mut o = Options { kept: Settings::default(), volumes: Volumes::default(), sound: None, start: Start::default(), map: None, data: None, files: None, budget: Budget { here: 512 * MB, card: 1536 * MB }, vehicles: vec![], modules: vec![], program: None, dist: dist(), engine: if cfg!(feature = "v8") { "v8" } else { "quickjs" }.into(), size: [1280, 720], full: cfg!(windows) && bundled(), backend: None, keys: vec![], auto: None, seconds: None, shot: None, headless: false, empty: false, time: Ok(14.0), season: SEASONS[2].1, look: None, over: false, to: None, whole: None };
+        let mut o = Options { kept: Settings::default(), volumes: Volumes::default(), sound: None, start: Start::default(), map: None, data: None, files: None, budget: Budget { here: 512 * MB, card: 1536 * MB }, vehicles: vec![], modules: vec![], program: None, dist: dist(), engine: if cfg!(feature = "v8") { "v8" } else { "quickjs" }.into(), size: [1280, 720], full: cfg!(windows) && bundled(), backend: None, keys: vec![], auto: None, seconds: None, shot: None, headless: false, empty: false, time: Ok(14.0), season: SEASONS[2].1, look: None, over: false, rays: Default::default(), to: None, whole: None };
         let kept: serde_json::Value = std::fs::read_to_string(place::settings()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         // (a run without a window is the same every time, whatever somebody chose in the menu)
         let args: Vec<String> = args.collect();
@@ -120,6 +124,7 @@ impl Options {
             (o.start.vehicle, o.start.weather, o.season) = (k.vehicle.clone(), k.weather, SEASONS[k.season].1);
             if let Some(h) = k.hour { o.time = Ok(h) }
             o.volumes = volumes(&k);
+            *o.rays.borrow_mut() = Knobs::read(&kept["rays"]);
         }
         let mut a = args.into_iter();
         let mut seed = None;
@@ -136,6 +141,8 @@ impl Options {
                 "--seed" => seed = Some(num(v()?)? as u32),
                 "--time" => { let s = v()?; o.time = match s.parse() { Ok(h) => Ok(h), Err(_) => Err(instant(&s).ok_or_else(|| format!("--time: {s} is neither an hour nor a date as 2026-10-15T14:00Z"))?) } }
                 "--look" => { let s = v()?; o.over = s.split(',').nth(2).is_some_and(|h| h.starts_with('+')); let n = s.split(',').map(|v| num(v.into())).collect::<Result<Vec<_>, _>>()?; o.look = Some(n.try_into().map_err(|_| "--look wants six numbers")?) }
+                "--rays" => { let s = v()?; let mut r = o.rays.borrow_mut(); r.on = s != "off"; if r.on { r.preset(&s)? } }
+                "--ray" => o.rays.borrow_mut().say(&v()?)?,
                 "--season" => { let s = v()?; o.season = SEASONS.iter().find(|x| x.0 == s).ok_or_else(|| format!("no season is called {s}"))?.1 }
                 "--weather" => { let s = v()?; o.start.weather = Choice::named(&s).ok_or_else(|| format!("no weather is called {s}"))? }
                 "--traffic" => o.start.traffic = num(v()?)? as usize,
@@ -216,6 +223,8 @@ mod tests {
     fn a_wrong_line_says_so() {
         assert!(read("--nothing").err().unwrap().contains("--help"));
         assert!(read("--keys Q:1").err().unwrap().contains("not Q"));
+        assert!(read("--rays best").is_err() && read("--ray bounces").is_err());
+        assert!(!read("map").unwrap().unwrap().rays.borrow().on && read("map --headless --rays high --ray bounces=5").unwrap().unwrap().rays.borrow().get("bounces") == 5.0);
         assert!(read("--at here").is_err() && read("--size").is_err());
     }
 }

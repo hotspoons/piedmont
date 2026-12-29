@@ -15,7 +15,7 @@ fn open(at: [f64; 2]) -> (Game, Atlas, Gpu, Scene) {
     let mut g = Game::new(Start { at: Some([at[0], -at[1]]), ..Start::default() }, Some(site)).unwrap();
     g.registry.now = piedmont_os::now;
     g.ready(true).unwrap();
-    let gpu = gpu::open(gpu::instance(gpu::backends(None).unwrap()), None).unwrap();
+    let gpu = gpu::open(gpu::instance(gpu::backends(None).unwrap()), None, false).unwrap().0;
     let scene = Scene::new(&gpu, COLOR, &piedmont_view::stuff());
     (g, Atlas::new(Box::new(Disk::new(&files, "map"))), gpu, scene)
 }
