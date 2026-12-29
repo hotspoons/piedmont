@@ -186,6 +186,8 @@ impl<'a> Streets<'a> {
         let side = [self.side(who, r, p, d, -1.0), self.side(who, r, p, d, 1.0)];
         let joined = [0, 1].map(|i| {
             if !self.t.fine || side[i].kerb { return 0.0 }
+            // (a street with kerbs that has none here opens into another: no dirt gathers in the middle of that)
+            if r.kerbed { return 3.0 }
             let o = r.off + (side[i].out + 0.3) * if i == 0 { -1.0 } else { 1.0 };
             self.plan.roads.beside_in(p[0] - d[1] * o, p[1] + d[0] * o, 0.0, |w| w != who).map_or(0.0, |h| 3.0 * (-h.d / 0.5).clamp(0.0, 1.0))
         });
