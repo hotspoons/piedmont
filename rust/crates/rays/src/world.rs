@@ -70,7 +70,7 @@ struct Part { corners: Rc<Span>, stride: u64, idx: Rc<Span>, from: u32, count: u
 
 pub struct World {
     pub arena: Arena, tiles: BTreeMap<(u32, u32), Tile>, lands: BTreeMap<(u32, u32, u32), Land>, shown: Vec<((u32, u32, u32), [bool; 4])>, far: Option<Rc<Span>>, grids: BTreeMap<(u64, usize), Rc<Span>>,
-    kinds: Vec<Option<Kind>>, shapes: Vec<Option<Mesh>>, reach: Vec<f32>, cube: Option<Mesh>, /** the same for smoke, asked at every ray */ ball: Option<Mesh>, /** another whenever a piece's walls are */ pub walls: u64,
+    kinds: Vec<Option<Kind>>, shapes: Vec<Option<Mesh>>, reach: Vec<f32>, cube: Option<Mesh>, /** the same for smoke, asked at every ray */ ball: Option<Mesh>, /** another whenever a piece's walls are */ pub walls: u64, /** while buildings are hidden */ none: Option<Rc<Span>>,
     /// the photographs and what grows on them, by twice the slot and the one after
     pub photos: Vec<Option<[wgpu::TextureView; 2]>>, /** another whenever they are */ pub stamp: u64,
     /// what stays and what does not, and how many places each has room for
@@ -93,6 +93,15 @@ fn blas(g: &Gpu, a: &Arena, parts: &[Part]) -> wgpu::Blas {
     g.queue.submit([e.finish()]);
     b
 }
+/// The structure of all of a piece's parts. `none`: triangles of no size, for walls that are not to be there (as many as there is room for: no wall has more)
+fn whole(g: &Gpu, a: &Arena, m: &Mesh, none: Option<&Rc<Span>>) -> wgpu::Blas {
+    let parts: Vec<Part> = m.rows.iter().zip(m.spans.chunks_exact(2)).map(|(r, s)| {
+        let what = r.a[0] & 0xff;
+        let hidden = none.filter(|n| what == kind::HOUSE && n.len >= 3);
+        Part { corners: s[0].clone(), stride: STRIDES[what as usize], count: hidden.map_or(s[1].len, |n| s[1].len.min(n.len / 3 * 3)), idx: hidden.unwrap_or(&s[1]).clone(), from: 0, solid: true }
+    }).collect();
+    blas(g, a, &parts)
+}
 pub fn row(kind: u32, corners: Span, idx: Span, from: u32, photo: u32) -> Row { Row { a: [kind | corners.chunk << 8 | idx.chunk << 16, corners.from, idx.from + from, photo], ..Row::default() } }
 /// the three rows of a place that is only somewhere
 const HERE: [f32; 12] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
@@ -101,7 +110,7 @@ fn far(at: [f32; 3], eye: [f64; 3]) -> f32 { (0..3).map(|i| (at[i] - eye[i] as f
 
 impl World {
     pub fn new(g: &Gpu, s: &Shapes) -> World {
-        let mut w = World { arena: Arena::new(&g.device), tiles: BTreeMap::new(), lands: BTreeMap::new(), shown: vec![], far: None, grids: BTreeMap::new(), kinds: vec![], shapes: vec![], reach: s.parts.iter().map(|p| p.2).collect(), cube: None, ball: None, walls: 1, photos: vec![], stamp: 0, still: None, room: 0, near: None, near_room: 0, rows: None, first: 0, chosen: None, built: None, took: 0.0, times: 0, moving: 1, count: [0; 2], placed: vec![], sway: vec![], swaying: 0, was: g.device.create_buffer(&wgpu::BufferDescriptor { label: Some("rays: was"), size: 48, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }), rests: false, movers: 0, sea: None, turned: vec![], must: true, torn: BTreeMap::new(), given: vec![], idle: vec![], triangles: 0, lost: 0 };
+        let mut w = World { arena: Arena::new(&g.device), tiles: BTreeMap::new(), lands: BTreeMap::new(), shown: vec![], far: None, grids: BTreeMap::new(), kinds: vec![], shapes: vec![], reach: s.parts.iter().map(|p| p.2).collect(), cube: None, ball: None, walls: 1, none: None, photos: vec![], stamp: 0, still: None, room: 0, near: None, near_room: 0, rows: None, first: 0, chosen: None, built: None, took: 0.0, times: 0, moving: 1, count: [0; 2], placed: vec![], sway: vec![], swaying: 0, was: g.device.create_buffer(&wgpu::BufferDescriptor { label: Some("rays: was"), size: 48, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }), rests: false, movers: 0, sea: None, turned: vec![], must: true, torn: BTreeMap::new(), given: vec![], idle: vec![], triangles: 0, lost: 0 };
         if let (Some(c), Some(i)) = (w.put(g, &s.corners, 6), w.put(g, &s.idx, 1)) {
             for (from, count, _) in &s.parts {
                 let mesh = (*count > 0).then(|| Mesh { blas: blas(g, &w.arena, &[Part { corners: c.clone(), stride: 24, idx: i.clone(), from: *from, count: *count, solid: true }]), rows: vec![row(kind::THING, *c, *i, *from, 0)], spans: vec![] });
@@ -193,7 +202,7 @@ impl World {
         for at in p.ground.iter().map(|c| c.at) { for i in 0..3 { lo[i] = lo[i].min(at[i]); hi[i] = hi[i].max(at[i]) } }
         let round = ([0, 1, 2].map(|i| (lo[i] + hi[i]) / 2.0), (0..3).map(|i| (hi[i] - lo[i]).powi(2)).sum::<f32>().sqrt() / 2.0);
         self.turned.push(round);
-        let mesh = (!parts.is_empty()).then(|| Mesh { blas: blas(g, &self.arena, &parts), rows, spans });
+        let mesh = (!parts.is_empty()).then(|| { let mut m = Mesh { blas: blas(g, &self.arena, &parts), rows, spans }; if self.none.is_some() { m.blas = whole(g, &self.arena, &m, self.none.as_ref()) } m });
         let at = mesh.as_ref().and_then(|m: &Mesh| m.rows.iter().find(|r| r.a[0] & 0xff == kind::HOUSE)).map(|r| (r.a[0] >> 8 & 0xff, r.a[1]));
         let panes = if at.is_some() { panes::walls(&p.houses, &p.house_idx) } else { vec![] };
         self.walls += 1;
@@ -201,7 +210,7 @@ impl World {
         self.tiles.insert(key, Tile { mesh, slot, trees: p.trees.clone(), props: p.props.clone(), round, panes, chunk, first, born: self.walls as u32 });
     }
     /// the pieces that have something as near to a place as that
-    pub fn windows(&self, at: [f32; 3], within: f32) -> impl Iterator<Item = ((u32, u32), &Tile)> { self.tiles.iter().filter(move |t| far(t.1.round.0, at.map(f64::from)) < t.1.round.1 + within).map(|(k, t)| (*k, t)) }
+    pub fn windows(&self, at: [f32; 3], within: f32) -> impl Iterator<Item = ((u32, u32), &Tile)> { let shown = self.none.is_none(); self.tiles.iter().filter(move |t| shown && far(t.1.round.0, at.map(f64::from)) < t.1.round.1 + within).map(|(k, t)| (*k, t)) }
     /// what a window answered, if its piece is still the one that was asked
     pub fn lit(&mut self, key: (u32, u32), born: u32, i: u32, glow: [f32; 4]) { if let Some(p) = self.tiles.get_mut(&key).filter(|t| t.born == born).and_then(|t| t.panes.get_mut(i as usize)) { p.says(glow) } }
     fn drop_tile(&mut self, key: (u32, u32)) {
@@ -230,9 +239,20 @@ impl World {
             let gone: Vec<[f32; 16]> = all.iter().flat_map(|(a, b)| *a..*b).map(|_| std::array::from_fn(|k| t.round.0.get(k).copied().unwrap_or(0.0))).collect();
             let mut from = 0;
             for (a, b) in all { let n = (b - a) as usize; g.queue.write_buffer(self.arena.buffer(*m.spans[i * 2]), (u64::from(m.spans[i * 2].from) + u64::from(a) * 16) * 4, bytes(&gone[from..from + n])); from += n }
-            let parts: Vec<Part> = m.rows.iter().zip(m.spans.chunks_exact(2)).map(|(r, s)| Part { corners: s[0].clone(), stride: STRIDES[(r.a[0] & 0xff) as usize], count: s[1].len, idx: s[1].clone(), from: 0, solid: true }).collect();
-            m.blas = blas(g, &self.arena, &parts);
+            m.blas = whole(g, &self.arena, m, self.none.as_ref());
         }
+    }
+    /// Buildings are there or, for a game that hides them, not. A piece is one structure, so all are made anew: their walls' triangles then all lie in one corner.
+    pub fn houses(&mut self, g: &Gpu, on: bool) {
+        if on == self.none.is_none() { return }
+        if on { self.none = None } else {
+            let most = self.tiles.values().filter_map(|t| t.mesh.as_ref()).flat_map(|m| m.rows.iter().zip(m.spans.chunks_exact(2))).filter(|(r, _)| r.a[0] & 0xff == kind::HOUSE).map(|(_, s)| s[1].len).max().unwrap_or(3);
+            self.none = self.put(g, &vec![0u32; most.max(300_000) as usize], 1);
+            if self.none.is_none() { return }
+        }
+        for t in self.tiles.values_mut() { if let Some(m) = &mut t.mesh { m.blas = whole(g, &self.arena, m, self.none.as_ref()) } }
+        (self.chosen, self.must) = (None, true);
+        self.walls += 1;
     }
     pub fn keep(&mut self, f: &dyn Fn((u32, u32)) -> bool) { for k in self.tiles.keys().copied().filter(|k| !f(*k)).collect::<Vec<_>>() { self.drop_tile(k) } }
     pub fn land(&mut self, g: &Gpu, key: (u32, u32, u32), ground: &[Corner], pair: [wgpu::TextureView; 2]) {

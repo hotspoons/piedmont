@@ -136,6 +136,7 @@ impl Rays {
     }
     /// Plants what the eye has come near to; `all`: until nothing is wanting, and else as much as one picture may take.
     fn plant(&mut self, g: &Gpu, eye: [f64; 3], all: bool, frame: &wgpu::BindGroup, flora: &wgpu::BindGroup) {
+        self.grass.much(f64::from(self.knobs.borrow().get("grass")));
         while let Some(b) = self.grass.wants(g, &mut self.world, eye, all) {
             let need = [std::mem::size_of_val(&b.jobs[..]) as u64, u64::from(b.words) * 4];
             if self.sown.as_ref().is_none_or(|s| s[0].size() < need[0] || s[1].size() < need[1]) {
@@ -174,6 +175,7 @@ impl Tracer for Rays {
     fn plant(&mut self, g: &Gpu, p: &Plant) { self.world.plant(g, p) }
     fn put(&mut self, g: &Gpu, key: (u32, u32), p: &Piece, photo: &TextureView, cover: &TextureView) { self.world.tile(g, key, p, [photo.clone(), cover.clone()]) }
     fn lose(&mut self, key: (u32, u32), part: &piedmont_render::Part) { self.world.lose(key, part) }
+    fn houses(&mut self, g: &Gpu, on: bool) { self.world.houses(g, on) }
     fn keep(&mut self, f: &dyn Fn((u32, u32)) -> bool) { self.world.keep(f) }
     fn put_far(&mut self, g: &Gpu, key: (u32, u32, u32), ground: &[Corner], photo: &TextureView, cover: &TextureView) { self.world.land(g, key, ground, [photo.clone(), cover.clone()]) }
     fn keep_far(&mut self, f: &dyn Fn((u32, u32, u32)) -> bool) { self.world.keep_far(f) }

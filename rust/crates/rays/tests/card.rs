@@ -59,6 +59,13 @@ fn a_block_on_a_lawn_has_a_shadow_and_a_sky() {
     let wall = [[8.0, 0.0, -6.0], [8.0, 0.0, 6.0], [8.0, 6.0, 6.0], [8.0, 6.0, -6.0]].map(|at| House { at, n: way([-1.0, 0.0, 0.0]), tint: [200; 4], wall: [at[2], 0.0, 6.0, 0.0], kind: [9.0, 0.0, 0.0, 0.0], hill: [0.0, -9000.0] });
     l.s.put(&l.g, (2, 0), &Piece { houses: wall.into(), house_idx: vec![0, 1, 2, 0, 2, 3], plain: 6, feet: vec![Foot { at: [8, 0], part: Part::Walls(0, 4, None) }], ..bare(vec![Corner { at: [8.0, -9.0, 0.0], n: way([0.0, 1.0, 0.0]), uv: [0.0; 2] }; 3], vec![0, 1, 2]) });
     let [dark] = l.see(0.0, None, [places[2]]);
+    // (hidden by a game it throws no shade either, and shown again it does)
+    l.s.houses = false;
+    let [hidden] = l.see(0.0, None, [places[2]]);
+    l.s.houses = true;
+    let [again] = l.see(0.0, None, [places[2]]);
+    println!("the wall hidden {hidden:?}, shown again {again:?}");
+    assert!((hidden[1] - open[1]).abs() < 6.0 && (again[1] - dark[1]).abs() < 6.0);
     l.s.lose(&l.g, [8, 0]);
     let [free] = l.see(0.0, None, [places[2]]);
     println!("behind a wall {dark:?}, without it {free:?}");

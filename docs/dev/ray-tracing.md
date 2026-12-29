@@ -16,7 +16,7 @@ drawn over the traced one, behind what stands before it. The last column is the 
 | ground, streets, paint, stream beds | traced | | `rays`, `scale`, `reach` |
 | buildings, fronts, windows with a room behind the pane | traced | the room is a picture behind the pane, not a place light goes into | |
 | trees and shrubs | traced, near ones lean in the wind | leaves do not flutter by themselves; woods far off are whole trees and not cards | `wind`, `reach` |
-| grass, clumps, fallen leaves | traced | stands still in the wind | none yet |
+| grass, clumps, fallen leaves | traced | stands still in the wind | `grass` |
 | cars, people, animals, boats, aircraft, signs, masts, weapons | traced | | |
 | power lines | over, so that thin ones do not break up; their shade and their picture in mirrors are traced, 3 cm thick | | |
 | streams, ponds, foam, the sea | traced: they mirror what stands there, and one sees into them | light is not bent on its way in | `reflections`, `bounces` |
@@ -32,7 +32,6 @@ drawn over the traced one, behind what stands before it. The last column is the 
 | clouds, stars, sun and moon | over; in mirrors the clouds round about | | |
 | haze and fog | as in the usual renderer, on what the eye sees | no beams of light in it, none in mirrors | |
 | exposure, local tone, bloom, film, map, letters | the same code | | |
-| buildings that a game hides | still there | `api.hide('buildings')` does nothing yet | |
 
 ## What wgpu 31.0.1 offers
 

@@ -15,6 +15,8 @@ pub trait Tracer {
     /// some of a piece is broken off, and is among the things of the picture from now on
     fn lose(&mut self, _key: (u32, u32), _part: &Part) {}
     fn keep(&mut self, f: &dyn Fn((u32, u32)) -> bool);
+    /// are buildings shown? Said before every picture
+    fn houses(&mut self, _g: &Gpu, _on: bool) {}
     fn put_far(&mut self, g: &Gpu, key: (u32, u32, u32), ground: &[Corner], photo: &TextureView, cover: &TextureView);
     fn keep_far(&mut self, f: &dyn Fn((u32, u32, u32)) -> bool);
     fn show_far(&mut self, s: &[((u32, u32, u32), [bool; 4])]);
@@ -30,6 +32,7 @@ pub trait Tracer {
 impl Scene {
     pub(super) fn draw_traced(&mut self, g: &Gpu, s: &Shot, view: &TextureView, size: [u32; 2]) {
         let Some(mut t) = self.tracer.take() else { return };
+        t.houses(g, self.houses);
         if self.target.as_ref().is_none_or(|t| t.size != size) { self.target = Some(self.post.target(&g.device, size, None)) }
         if self.clouds.size(g, size) { let c = &self.clouds; self.kit.clouds(&g.device, [&c.shaded, &c.picture(), c.far(), &c.around]) }
         // (a picture on its own is the sixteenth of a row of them, as in `draw`)
