@@ -47,7 +47,7 @@ pub fn far_idx() -> Vec<u16> {
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Way { pub at: [f32; 3], pub n: [i16; 4], pub road: [f32; 4], pub lane: [f32; 4], pub kind: [u8; 4] }
-/// A corner of water; `own`: how deep it is taken to be, m, which way it goes, as long as its waves are big, and what it is (shaders/water.wgsl); `uv`: across and along
+/// A corner of water; `own`: how deep it is taken to be, m, which way and how fast it runs, or how far the wind blows over it, m, and what it is (shaders/water.wgsl); `uv`: across and along, and of a sheet how far past its edge, 0 to 1
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Wave { pub at: [f32; 3], pub own: [f32; 4], pub uv: [f32; 2] }
@@ -150,7 +150,12 @@ pub struct Noise { pub shape: Vec<u8>, pub detail: Vec<u8>, pub field: Vec<f32>,
 pub struct Clouds { pub layers: [[f32; 4]; 4], pub broken: [f32; 3], pub speed: [[f64; 2]; 3], pub lean: [f32; 2], pub under: f32, pub lowest: f64, pub floor: f64, pub lamp: [f32; 4], pub sun: [f32; 4], pub sky: [f32; 4], pub bounce: [f32; 4], pub flash: [f32; 4], pub storm: Option<Storm> }
 /// What is in the air and on the ground. `side`: of the box round the eye that `count` of them are in; `way`: metres a second, and `gone`: how far they have come at that; `long` and `wide`: of one, m.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Weather { pub side: f32, pub count: u32, pub way: [f32; 3], pub gone: [f32; 3], pub long: f32, pub wide: f32, pub wander: f32, pub cover: f32, pub tint: [f32; 3], /** what has settled: its colour, and how much of it, 0 to 1; and how wet all is */ pub lies: [f32; 4], pub wet: f32 }
+pub struct Weather { pub side: f32, pub count: u32, pub way: [f32; 3], pub gone: [f32; 3], pub long: f32, pub wide: f32, pub wander: f32, pub cover: f32, pub tint: [f32; 3], /** what has settled: its colour, and how much of it, 0 to 1; and how wet all is */ pub lies: [f32; 4], pub wet: f32, /** how hard it rains, 0 to 1 */ pub rain: f32 }
+/// The waves there are now, as the engine tells them (`Waves::told`): the wind, the four bands of their lengths, and each wave (shaders/frame.wgsl); and how far the wind has blown over the sea, m.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Swell { pub breeze: [f32; 4], pub band: [[f32; 4]; 4], pub row: [[f32; 4]; 64], pub fetch: f32 }
+impl Default for Swell { fn default() -> Self { Swell { breeze: [1.0, 0.0, 0.0, 1e9], band: [[1.0, 0.0, 1.0, 0.0]; 4], row: [[0.0; 4]; 64], fetch: 1.0 } } }
 /// Storms on a map of their own, `STORM` dots and metres wide: how much tower, its top in parts of 18 km, how much anvil, and rain. `stamp` is another when the map is.
 #[derive(Clone, Debug)]
 pub struct Storm { pub map: Arc<Vec<u8>>, pub at: [f64; 2], pub base: f32, pub top: f32, pub wet: bool, pub stamp: u64 }

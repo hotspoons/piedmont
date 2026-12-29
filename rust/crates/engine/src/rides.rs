@@ -15,6 +15,7 @@ impl Land for Ground<'_> {
     fn height(&self, x: f64, z: f64) -> Option<f64> { self.0?.level(x, z, self.1) }
     fn edge(&self, x: f64, z: f64) -> f64 { self.0.map_or(0.0, |s| s.edge(x, z).unwrap_or(f64::INFINITY)) }
     fn water(&self, x: f64, z: f64) -> Option<Water> { let s = self.0?; if s.under(x, z, self.1).is_some() { None } else { s.water(x, z) } }
+    fn wave(&self, x: f64, z: f64) -> Option<f64> { self.0?.wave(x, z) }
 }
 /// The same for somebody who moves about on it: where there is no ground at all it is so far down that they fall, and do not stand on nothing.
 struct Bottomless<'a>(Ground<'a>);
@@ -22,6 +23,7 @@ impl Land for Bottomless<'_> {
     fn height(&self, x: f64, z: f64) -> Option<f64> { self.0.height(x, z).or_else(|| self.0.0.filter(|s| s.nothing(x, z)).map(|_| -1e6)) }
     fn edge(&self, x: f64, z: f64) -> f64 { self.0.edge(x, z) }
     fn water(&self, x: f64, z: f64) -> Option<Water> { self.0.water(x, z) }
+    fn wave(&self, x: f64, z: f64) -> Option<f64> { self.0.wave(x, z) }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum View { #[default] Behind, /** bolted to what flies: it is the world that rolls */ Locked, First }
