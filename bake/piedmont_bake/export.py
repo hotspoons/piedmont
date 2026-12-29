@@ -2407,9 +2407,14 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
         print(f"  branches failed: {exc}")
     # who is above whom, and the heights of all roads together (levelfit.py): before the ground is graded to them
     if out.get("branches"):
-        from . import levelfit
+        from . import levelfit, medians
 
         levelfit.bake(out, site_dir, frame, web)
+        # and the concrete between the halves of a motorway, level with them
+        try:
+            medians.bake(out, site_dir, frame)
+        except Exception as exc:
+            print(f"  medians failed: {exc}")
         # and the wires over them, now that it is known how high they are
         grew = powerdoc.clear(out.get("power"), [c for c in [(out.get("spine") or {}).get("coords") or [], *(b.get("coords") or [] for b in out["branches"])] if c])
         print(f"  power   {grew} supports taller, for their wires to clear a road", flush=True)

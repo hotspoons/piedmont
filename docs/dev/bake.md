@@ -127,6 +127,7 @@ when a map is fetched anew. They are its origin, and every coordinate in program
 | junctions, sidewalks, buildings | `intersections.py`, `walkways.py`, `buildings.py` | junction control and signal phases ([roads.md](roads.md)); sidewalk zones; footprints with measured heights and points of interest |
 | surface | `surface.py` | pavement class every 20 m from lidar intensity, imagery brightness and OSM |
 | levels | `tiers.py`, `levelfit.py` | who is above whom at every crossing, and the heights of all roads together, before the ground is graded; `web/levels.json` ([roads.md](roads.md#levels)) |
+| medians | `medians.py` | the concrete barriers between the halves of a motorway that nobody mapped, `inferred` ([roads.md](roads.md#the-barrier-in-a-motorways-median)) |
 | bridges | `bridgedoc.py` | what every bridge stands over, as `web/bridges.json` ([roads.md](roads.md#bridges)); `python -m piedmont_bake bridges <slug\|all>` adds it to finished maps |
 | routes | `roadgraph.py` | every road as one graph to find a way over, as `web/roadgraph.bin` ([roadgraph.md](roadgraph.md)); `python -m piedmont_bake routes <slug\|all>` adds it to finished maps |
 | brand logos | `logos.py` | the known brands’ own logos for their signs, as `web/logos.*` ([below](#brand-logos)) |

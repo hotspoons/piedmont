@@ -112,6 +112,14 @@ bridged, ends lead in before the danger, and a run opens for every drive and sid
 nothing is added. It is built with the road, a chunk at a time, by the mapped barriers' own builder
 (`buildBarriers`), so it is solid to the car.
 
+## The barrier in a motorway's median
+
+Few of these concrete barriers are mapped. `bake/piedmont_bake/medians.py` puts one where the two halves of a motorway
+run side by side, level within 1.2 m, with 1 to 8 m between their lanes. It gives way to a mapped barrier, wall or
+hedge, to mapped grass, to a median that is green in the photograph, and to a bridge or a tunnel. It goes into
+`barriers` as a `jersey_barrier` with `inferred: true`, so both engines draw it like a mapped one. The export does this
+after the heights of the roads are set.
+
 ## Levels
 
 `world/levels.ts` answers which level a thing is on. It is pure, and nothing else decides it.
