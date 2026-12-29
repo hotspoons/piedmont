@@ -120,7 +120,7 @@ fn meet(r: RayIntersection, o: vec3f, d: vec3f, wide: f32) -> Met {
   let bx = vec2f(d22 * dot(ax, e1) - d12 * dot(ax, e2), d11 * dot(ax, e2) - d12 * dot(ax, e1)) / det;
   let by = vec2f(d22 * dot(ay, e1) - d12 * dot(ay, e2), d11 * dot(ay, e2) - d12 * dot(ay, e1)) / det;
   let far = distance(frame.eye.xyz, at);
-  kept = 0.5 + (noise(at.xz * 0.031) - 0.5) * 0.9;
+  kept = anyhow(at.xz);
   var s = Surface(vec3f(0.5), ng, 0.9, 0.0, 1.0); var plain = vec3f(0.04); var glow = vec3f(0); var thin = vec3f(0); var open = 1.0; var asked = 0u; var bends = false;
   switch (t.kind) {
     case GROUND_, FAR_: { s = ground_there(t, at, bx, by, ax, ay, far); }
@@ -129,12 +129,13 @@ fn meet(r: RayIntersection, o: vec3f, d: vec3f, wide: f32) -> Met {
       // (in a room it does not rain; its lamps are asked, and the day in its windows is met)
       if (code < 29.5) { s = rained_on(s, at); asked = 2u; } else if (lit_ > 1.5) { asked = 1u; } else if (lit_ < 0.5) { asked = 3u; }
       plain = mix(vec3f(0.04), vec3f(0.12), f.glass); glow = f.glow; if (asked == 3u) { glow = in_room(s.colour); } }
-    case WATER_: { let c = all4(t, 3u); s = water_there(at, d, c, all2(t, 7u), far, false); plain = vec3f(0.02); open = s.open; bends = c.w < 1.5; }
-    case SEA_: { s = water_there(at, d, vec4f(deep_at(at), 0.7986, 0.6018, 1), vec2f(0.5), far, true); plain = vec3f(0.02); open = s.open; bends = true; }
+    case WATER_: { let c = all4(t, 3u); s = water_there(at, d, c, all2(t, 7u), wide / slant, far, false); plain = vec3f(0.02); open = s.open; bends = c.w < 1.5; }
+    case SEA_: { s = water_there(at, d, vec4f(deep_at(at), frame.tide.w, 200, LIES), vec2f(0), wide / slant, far, true); plain = vec3f(0.02); open = s.open; bends = true; }
     case THING_: {
       let slot = u32(round(unpack4x8snorm(word(t.chunk, t.i.x + 3u)).w * 127.0)); let fin = all8(t, 5u);
       let c0 = select(all8(t, 4u).rgb, unpack4x8unorm(t.row.b[max(slot, 1u) - 1u]).rgb, slot > 0u);
-      s = rained_on(Surface(c0 * c0, normalize(all8s(t, 3u).xyz * turn), fin.x, fin.y, 1.0), at);
+      let keep = unpack4x8unorm(t.row.b.x).a; if (keep < 0.999) { kept = keep; }
+      s = rained_on(soiled(Surface(c0 * c0, normalize(all8s(t, 3u).xyz * turn), fin.x, fin.y, 1.0), at, ng, round(fin.w * 255.0), wide), at);
       glow = c0 * c0 * fin.z * (0.35 + 5.0 * frame.lamp.w); asked = 1u;
     }
     case LEAF_, WOOD_: {
@@ -187,7 +188,7 @@ fn ground_there(t: Tri, p: vec3f, bx: vec2f, by: vec2f, ax: vec3f, ay: vec3f, fa
   let u1 = one2(t, 1u, 5u) - one2(t, 0u, 5u); let u2 = one2(t, 2u, 5u) - one2(t, 0u, 5u); let ux = u1 * bx.x + u2 * bx.y; let uy = u1 * by.x + u2 * by.y;
   let dx = ax.xz; let dy = ay.xz; let px = max(length(dx), length(dy)); let slot = t.row.a.w * 2u;
   let shot = bright(textureSampleGrad(photos[slot], held, uv, ux, uy).rgb); let low = bright(textureSampleGrad(photos[slot], held, uv, ux * 5.66, uy * 5.66).rgb);
-  let m = paved(textureSampleGrad(photos[slot + 1u], held, uv, ux, uy), low); let about = textureSampleGrad(photos[slot + 1u], held, uv, ux * 8.0, uy * 8.0).r;
+  let m = paved(cared(textureSampleGrad(photos[slot + 1u], held, uv, ux, uy), w), low); let about = textureSampleGrad(photos[slot + 1u], held, uv, ux * 8.0, uy * 8.0).r;
   let wide = textureSampleGrad(litter_map, repeated, TURN * w * 0.115 + 0.31, TURN * dx * 0.115, TURN * dy * 0.115).rgb;
   let s = spot_of(p, n, m, about, wide.g, far, px);
   var c = mix(shot, low * (0.82 + 0.36 * wide.g), (1.0 - smoothstep(70.0, 240.0, far)) * s.known) * frame.tint.rgb;
@@ -222,12 +223,14 @@ fn way_there(t: Tri, at: vec3f, bx: vec2f, by: vec2f, ax: vec3f, ay: vec3f) -> S
   let l1 = one1(t, 1u, 9u) - one1(t, 0u, 9u); let l2 = one1(t, 2u, 9u) - one1(t, 0u, 9u);
   let w = at.xz - floor(frame.eye.xz / 64.0) * 64.0;
   let d = dot_of(v.kind.x, w, ax.xz, ay.xz, r, abs(l1 * bx.x + l2 * bx.y) + abs(l1 * by.x + l2 * by.y));
+  kept = kept_of(v);
   let s = road_look(v, d);
   return way_wet(s, v.kind.x, at, low, d.px);
 }
 /// `fragment` of house.wgsl, fronts and plain houses in one
 fn house_there(t: Tri, at: vec3f, ray: vec3f, bx: vec2f, by: vec2f, ax: vec3f, ay: vec3f, far: f32) -> Face {
-  let wall = all4(t, 6u); let kind = one4(t, 0u, 10u); let hill = all2(t, 14u); let c0 = unpack4x8unorm(word(t.chunk, t.i.x + 5u)).rgb; let tint = c0 * c0;
+  let wall = all4(t, 6u); let kind = one4(t, 0u, 10u); let hill = all2(t, 14u); let own = unpack4x8unorm(word(t.chunk, t.i.x + 5u)); let c0 = own.rgb; let tint = c0 * c0;
+  if (own.a < 0.999) { kept = own.a; }
   let w1 = one4(t, 1u, 6u) - one4(t, 0u, 6u); let w2 = one4(t, 2u, 6u) - one4(t, 0u, 6u);
   let dw = abs(w1 * bx.x + w2 * bx.y) + abs(w1 * by.x + w2 * by.y) + 1e-4; let dy = abs(ax.y) + abs(ay.y) + 1e-4;
   var n = normalize(all16(t, 3u).xyz); if (dot(n, ray) > 0.0) { n = -n; }
@@ -253,20 +256,18 @@ fn house_there(t: Tri, at: vec3f, ray: vec3f, bx: vec2f, by: vec2f, ax: vec3f, a
   }
   return f;
 }
+/// one band of waves at a place, added up here where water.wgsl reads what was drawn before
+fn band_there(b: u32, p: vec2f, dx: vec2f, dy: vec2f, much: f32) -> vec3f { let v = band_at(b, into_band(b, p), max(length(dx), length(dy)) * length(frame.band[b].xy)); return vec3f(out_of_band(b, v.yz) * much, v.w * much * much); }
 /// `fragment` of water.wgsl without what it mirrors; `open`: how much of it covers what is under it
-fn water_there(at: vec3f, d: vec3f, own: vec4f, uv: vec2f, far: f32, sea_: bool) -> Surface {
+fn water_there(at: vec3f, d: vec3f, own: vec4f, uv: vec2f, wide: f32, far: f32, sea_: bool) -> Surface {
   let up = vec3f(0, 1, 0);
   if (own.w > 1.5) {
     let along = uv.y * 6.0 - frame.eye.w * 2.2; let n = noise(vec2f(uv.x * 9.0, along)) * 0.7 + noise(vec2f(uv.x * 23.0, along * 2.0)) * 0.3;
-    return Surface(vec3f(0.85, 0.89, 0.91), up, 0.9, 0.0, 0.85 * clamp(n * 1.6 - 0.35, 0.0, 1.0) * smoothstep(0.0, 0.25, uv.x) * (1.0 - smoothstep(0.75, 1.0, uv.x)));
+    return Surface(vec3f(0.8, 0.83, 0.84), up, 0.9, 0.0, 0.85 * clamp(n * 1.6 - 0.35, 0.0, 1.0) * smoothstep(0.0, 0.25, uv.x) * (1.0 - smoothstep(0.75, 1.0, uv.x)));
   }
-  let ribbon = own.w < 0.5; let long = length(own.yz); let size = select(clamp(long, 0.12, 1.0), 1.0, long < 1e-3 || ribbon); let flow = select(vec2f(1, 0), own.yz / max(long, 1e-3), long > 1e-3);
-  let calm = mix(0.35, 1.0, 1.0 - smoothstep(300.0 * size, 2600.0 * size, far));
-  let n = normalize(mix(up, waves(at.xz, flow, size), WAVE * select(1.0, 0.35, ribbon) * calm)); let depth = max(own.x, 0.0);
-  let c = select(select(vec3f(0.0612, 0.162, 0.1946), vec3f(0.045, 0.062, 0.045), ribbon), vec3f(0.0284, 0.1095, 0.147), sea_); let band = select(1.5, 0.3, ribbon);
-  var body = mix(mix(c, vec3f(0.738, 0.8148, 0.738), select(0.5, 0.2, ribbon)), mix(c, c * vec3f(0.3, 0.52, 0.74), 1.0 - exp(-depth / EXTINCT.g)), smoothstep(0.0, 0.55 * band, depth));
-  let froth = noise(at.xz * 2.7 + flow * frame.eye.w * 0.6) * 0.6 + noise(at.xz * 7.3 - flow * frame.eye.w * 0.9) * 0.4;
-  body = mix(body, vec3f(0.847, 0.913, 0.913), (1.0 - smoothstep(0.06, max(0.5 * band, 0.07), depth)) * smoothstep(0.42, 0.8, froth) * FOAM * (1.0 - smoothstep(140.0, 420.0, far)));
-  let wander = noise(at.xz * 0.9) * 0.6 + noise(at.xz * 3.1) * 0.4;
-  return Surface(body, n, 0.06, 0.0, select(select(0.87, 0.7, ribbon), 0.9, sea_) * smoothstep(0.02, 0.09, depth - 0.1 * wander));
+  if (!sea_ && own.w > 0.5 && at.y < tide_at(at.xz) + 0.02) { return Surface(vec3f(0), up, 0.06, 0.0, 0.0); }
+  let w = water_surface(at.xz, own, vec2f(wide, 0), vec2f(0, wide), far);
+  let wander = noise(at.xz * 0.9) * 0.6 + noise(at.xz * 3.1) * 0.4; let edge = select(1.0 - smoothstep(0.55, 1.0, uv.x + 0.25 * (wander - 0.5)), smoothstep(0.02, 0.09, own.x - 0.1 * wander), own.w < 0.5);
+  // (white where a wave breaks: that is seen, and not what is under it)
+  return Surface(mix(w.body, vec3f(0.62, 0.63, 0.6), w.foam), normalize(vec3f(-w.lean.x, 1.0, -w.lean.y)), mix(clamp(pow(w.more, 0.25), 0.06, 0.6), 0.9, w.foam), 0.0, max(1.0 - exp(-w.dim.g * max(own.x, 0.0) * 2.2), w.foam) * select(edge, 1.0, sea_));
 }

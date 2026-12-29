@@ -12,8 +12,9 @@ pub enum What { Stop, GiveWay, School, SchoolEnd, Exit, Signal, Bench, Bin, Hydr
 #[derive(Clone, Copy, Debug)]
 pub struct Stand { pub what: What, pub at: P, pub yaw: Option<f64>, pub arm: f64, pub lanes: u8 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Run { Boards, Mesh, Bars, Rails, Wall, Holds, Hedge, Guard }
-pub struct Barrier { pub run: Run, pub line: Vec<P>, pub high: f64 }
+pub enum Run { Boards, Mesh, Bars, Rails, Wall, Holds, Hedge, Guard, Jersey, Cable }
+/// `up`: how high the map says the foot of it is at each of its corners, for what stands on a deck; nothing where it does not say
+pub struct Barrier { pub run: Run, pub line: Vec<P>, pub up: Vec<f64>, pub high: f64 }
 /// The names on a junction's post: each with the bearing its street runs at, and the corners it may stand at, the best first.
 pub struct Named { pub at: P, pub corners: Vec<P>, pub blades: Vec<(String, f64)> }
 #[derive(Default)]
@@ -68,25 +69,29 @@ impl Stood {
                 let line: Vec<P> = b["coords"].as_array().into_iter().flatten().map(|c| [n(&c[0]), -n(&c[1])]).collect();
                 let of = b["material"].as_str().unwrap_or("");
                 let run = match b["kind"].as_str().unwrap_or("") {
-                    "wall" => Run::Wall, "retaining_wall" => Run::Holds, "hedge" => Run::Hedge, "guard_rail" => Run::Guard,
+                    "wall" => Run::Wall, "retaining_wall" => Run::Holds, "hedge" => Run::Hedge, "guard_rail" => Run::Guard, "jersey_barrier" => Run::Jersey, "cable_barrier" => Run::Cable,
                     "fence" => match of { "chain_link" | "wire" | "chain" | "net" | "barbed_wire" | "grate" => Run::Mesh, "wood" | "slatted" | "plastic" | "ipe;steel;stainless_steel" => Run::Boards, "split_rail" => Run::Rails, "stone" | "concrete" => Run::Wall, "" => if (line.first().map_or(0.0, |p| p[0]) * 10.0) as i64 % 3 == 0 { Run::Bars } else { Run::Mesh }, _ => Run::Bars },
                     _ => return,
                 };
-                if line.len() > 1 { self.barriers.push(Arc::new(Barrier { run, line, high: b["height_m"].as_f64().unwrap_or(1.5).clamp(0.4, 6.0) })) }
+                let up: Vec<f64> = if matches!(run, Run::Guard | Run::Jersey | Run::Cable) { b["coords"].as_array().into_iter().flatten().filter_map(|c| c[2].as_f64()).collect() } else { vec![] };
+                if line.len() > 1 { self.barriers.push(Arc::new(Barrier { run, up: if up.len() == line.len() { up } else { vec![] }, line, high: b["height_m"].as_f64().unwrap_or(match run { Run::Jersey => 0.81, Run::Cable => 0.75, _ => 1.5 }).clamp(0.4, 6.0) })) }
             }
             _ => {}
         }
     }
-    pub fn weight(&self) -> usize { self.stands.len() * 56 + self.barriers.iter().map(|b| 60 + b.line.len() * 16).sum::<usize>() + self.names.iter().map(|b| 90 + b.corners.len() * 16 + b.blades.len() * 56).sum::<usize>() }
+    pub fn weight(&self) -> usize { self.stands.len() * 56 + self.barriers.iter().map(|b| 84 + b.line.len() * 16 + b.up.len() * 8).sum::<usize>() + self.names.iter().map(|b| 90 + b.corners.len() * 16 + b.blades.len() * 56).sum::<usize>() }
 }
 /// Something that stops whoever runs into it: how thick and how high it is, from the ground at `y`; `run`: half the way
 /// it goes along, if it is no post but a piece of a wall; `hold`: J of a vehicle that it takes to break it (`wreck.rs`), and
 /// what then comes off weighs `mass` kg; `tree`: how high it is, if it is one; `arm`: the end
-/// of what sticks out of it: east, up and south of its foot
+/// of what sticks out of it: east, up and south of its foot; `made`: what is heard when it breaks
 #[derive(Clone, Copy, Debug)]
-pub struct Post { pub at: P, pub y: f64, pub r: f64, pub high: f64, pub run: P, pub hold: f64, pub mass: f64, pub tree: f64, pub arm: S }
+pub struct Post { pub at: P, pub y: f64, pub r: f64, pub high: f64, pub run: P, pub hold: f64, pub mass: f64, pub tree: f64, pub arm: S, pub made: Made }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Made { Wood, #[default] Metal, Stone, Glass }
 impl Post {
-    pub fn new(at: P, y: f64, r: f64, high: f64) -> Post { Post { at, y, r, high, run: [0.0; 2], hold: f64::INFINITY, mass: 100.0, tree: 0.0, arm: [0.0; 3] } }
+    pub fn new(at: P, y: f64, r: f64, high: f64) -> Post { Post { at, y, r, high, run: [0.0; 2], hold: f64::INFINITY, mass: 100.0, tree: 0.0, arm: [0.0; 3], made: Made::default() } }
+    pub fn of(self, made: Made) -> Post { Post { made, ..self } }
     /// one that breaks: how many kJ of a vehicle that takes, and how many kg come off
     pub fn breaks(self, kj: f64, mass: f64) -> Post { Post { hold: kj * 1000.0, mass, ..self } }
     /// from a little under the ground
@@ -110,4 +115,6 @@ fn what_stands_is_read() {
     assert_eq!((s.names.len(), s.names[0].corners[0], &s.names[0].blades[..]), (1, [9.0, -9.0], &[("N Capitol St NW".to_string(), 5.0), ("K St".to_string(), 90.0)][..]));
     assert_eq!(["West Street", "The Alley", "Court", "East West Highway"].map(sign_name), ["West St", "The Aly", "Court", "E West Hwy"]);
     assert_eq!((s.barriers.len(), s.barriers[0].run, s.barriers[0].high), (1, Run::Boards, 1.5));
+    for kind in ["jersey_barrier", "cable_barrier", "of tomorrow"] { s.take("barriers", &serde_json::json!({ "kind": kind, "material": null, "inferred": true, "coords": [[0, 0, 7], [2, 0, 7.5]] })) }
+    assert_eq!(s.barriers[1..].iter().map(|b| (b.run, b.high, &b.up[..])).collect::<Vec<_>>(), [(Run::Jersey, 0.81, &[7.0, 7.5][..]), (Run::Cable, 0.75, &[7.0, 7.5][..])]);
 }

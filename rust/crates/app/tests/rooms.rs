@@ -71,7 +71,7 @@ fn one_can_walk_in_at_the_doors() {
                 if let Some(r) = &mut g.world.rider { r.state.look = [yaw, 0.0] }
                 g.frame(DT);
                 dress.sync(&gpu, &mut s, g.world.site.as_mut(), true);
-                if i == 60 && first { look(&mut g, &mut s, format!("{tried:02}-open.png"), [spot(6.0)[0], d.at[1] + 1.8, spot(6.0)[2]], [d.at[0], d.at[1] + 1.2, d.at[2]]) }
+                if i == (if garage { 110 } else { 60 }) && first { look(&mut g, &mut s, format!("{tried:02}-open.png"), [spot(6.0)[0], d.at[1] + 1.8, spot(6.0)[2]], [d.at[0], d.at[1] + 1.2, d.at[2]]) }
                 let p = g.world.here();
                 if g.world.site.as_ref().unwrap().doors.room(p).is_some() && (p[0] - d.at[0]) * d.out[0] + (p[2] - d.at[2]) * d.out[1] < -0.8 { got = true; break }
             }

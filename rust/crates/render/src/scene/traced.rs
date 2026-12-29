@@ -47,7 +47,7 @@ impl Scene {
         // (a picture on its own is the sixteenth of a row of them, as in `draw`)
         for i in 0..if s.still && s.clouds.is_some() { 17 } else { 1 } {
             let seen = self.clouds.tick(g, s.clouds, &s.eye, s.seconds);
-            let sight = self.kit.tell(&g.queue, &s.eye, s.sky, self.shade.now, seen, &s.weather, size, s.seconds);
+            let sight = self.kit.tell(&g.queue, &s.eye, s.sky, self.shade.now, seen, &s.weather, (s.swell, s.sea), size, s.seconds);
             if i < 16 { self.clouds.draw(g, &self.kit, &s.eye, sight, None) }
         }
         let sight = clip(&s.eye, size).0;

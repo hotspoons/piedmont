@@ -1,9 +1,10 @@
 // What is in a room (world/interiors/interiors.ts): the sun where it comes in, the room's lamps, and as much of the day as
 // comes round the corner; nothing that falls from the sky lies on it.
 fn indoors(colour: vec3f, n: vec3f, rough: f32, at: vec3f, sun: f32) -> vec3f {
+  indoor = true;
   let day = dot(from_sky(vec3f(0, 1, 0)), vec3f(0.2126, 0.7152, 0.0722));
   let round = (0.95 * day + 0.02) * vec3f(1.02, 1, 0.96) * (0.88 + 0.12 * n.y + 0.09 * n.x * n.x);
-  return lit(Surface(colour, n, rough, 0.0, 0.0), at, sun) + colour * round;
+  return lit(Surface(colour, n, rough, 0.0, 0.0), at, sun) + colour * (round + lamps_round(at) * (0.9 + 0.1 * n.y + 0.08 * n.x * n.x));
 }
 fn room_hash(p: vec2f) -> f32 { let c = p - 4093.0 * floor(p / 4093.0); var q = fract(vec3f(c.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 fn room_noise(p: vec2f) -> f32 {

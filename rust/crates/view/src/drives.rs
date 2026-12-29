@@ -3,7 +3,7 @@
 //! or else from the street, and the cheapest way that touches no building wins.
 //! In the web game's frame: x east, y NORTH. A house's answer never changes, so it is worked out once, when it is asked for.
 use piedmont_core::Long;
-use crate::building::*;
+use crate::{building::*, kept::Kept};
 use piedmont_engine::plan::{from_ring, within, Building, Plan};
 use std::{collections::HashMap, sync::{Arc, OnceLock}};
 
@@ -36,7 +36,7 @@ fn len(a: P) -> f64 { a[0].long(a[1]) }
 fn mix(h: u32, k: u32) -> f64 { let v = (h ^ (k + 1).wrapping_mul(0x9e37_79b1)).wrapping_mul(0x85eb_ca6b); let v = (v ^ (v >> 13)).wrapping_mul(0xc2b2_ae35); f64::from(v ^ (v >> 16)) / 4_294_967_296.0 }
 
 /// a map's houses and their drives
-pub struct Town { pub plan: Arc<Plan>, rings: Vec<Vec<P>>, houses: Vec<OnceLock<House>>, owners: Vec<OnceLock<Option<u32>>>, at: Cells, lines: Cells }
+pub struct Town { pub plan: Arc<Plan>, /** how well each lot is looked after */ pub kept: Kept, rings: Vec<Vec<P>>, houses: Vec<OnceLock<House>>, owners: Vec<OnceLock<Option<u32>>>, at: Cells, lines: Cells }
 /// the nearest point of a line, how far it is, the way the line was heading there, and whether that is one of its ends
 struct Near { p: P, d: f64, dir: P, end: bool }
 fn nearest(l: &[P], p: P) -> Near {
@@ -65,7 +65,7 @@ impl Town {
         let of = |r: &[P], i: usize, f: fn(f64, f64) -> f64| r.iter().map(|p| p[i]).reduce(f).unwrap_or(0.0);
         for (i, r) in rings.iter().enumerate() { file(&mut at, i as u32, [of(r, 0, f64::min) - 3.0, of(r, 1, f64::min) - 3.0], [of(r, 0, f64::max) + 3.0, of(r, 1, f64::max) + 3.0]) }
         for (i, r) in plan.paths.iter().enumerate() { if r.name != "parking_aisle" { for w in r.line.windows(2) { let w = [w[0], w[1]].map(|p| [p[0], -p[1]]); file(&mut lines, i as u32, [of(&w, 0, f64::min), of(&w, 1, f64::min)], [of(&w, 0, f64::max), of(&w, 1, f64::max)]) } } }
-        Town { houses: rings.iter().map(|_| OnceLock::new()).collect(), owners: plan.paths.iter().map(|_| OnceLock::new()).collect(), plan, rings, at, lines }
+        Town { kept: Kept::new(&plan), houses: rings.iter().map(|_| OnceLock::new()).collect(), owners: plan.paths.iter().map(|_| OnceLock::new()).collect(), plan, rings, at, lines }
     }
     /// the nearest point of any road, drive or lane within `r` of a place
     pub fn lane(&self, p: P, r: f64) -> Option<P> { [&self.plan.roads, &self.plan.paths].into_iter().filter_map(|w| w.line(p[0], -p[1], r)).min_by(|a, b| a.to.total_cmp(&b.to)).map(|h| [h.at[0], -h.at[1]]) }
