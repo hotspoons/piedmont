@@ -89,7 +89,9 @@ fn compass(f: [f64; 2]) -> &'static str { ["N", "NE", "E", "SE", "S", "SW", "W",
 fn round(v: f64, to: f64) -> String { let v = (v / to).round() * to; let n = format!("{:.0}", v.abs()); let mut s = String::new(); for (i, c) in n.chars().enumerate() { if i > 0 && (n.len() - i) % 3 == 0 { s.push(',') } s.push(c) } if v < 0.0 { s.insert(0, '-') } s }
 /// The job in hand, one line on `at` (its left, its foot, its width): which way, what, how far. What else there is to say of it stands over it for a few seconds when it is new.
 fn job(p: &mut Page, w: &World, mind: &mut Mind, [x, foot, wide]: [f32; 3]) {
-    let (b, goal, race, d) = (&w.board, w.goal(), w.race_line(), p.dot);
+    let (none, d) = (piedmont_engine::Board::default(), p.dot);
+    // (without the goals there is still the way to them)
+    let (b, goal, race) = if w.hides("goals") { (&none, w.goal().filter(|_| !w.hides("way")), None) } else { (&w.board, w.goal(), w.race_line()) };
     let pick = b.pick.filter(|i| *i < b.todo.len()).or_else(|| b.todo.iter().position(|t| !t.1));
     let next = pick.map(|i| b.todo[i].0.as_str());
     let hint = |i: usize| b.hints.get(i).map_or("", String::as_str);
@@ -99,11 +101,11 @@ fn job(p: &mut Page, w: &World, mind: &mut Mind, [x, foot, wide]: [f32; 3]) {
     if words != mind.words { (mind.words, mind.until) = (words, w.time + OPEN) }
     if title.is_empty() { return }
     let inside = wide - 2.0 * SIDE * d;
-    let far = goal.as_ref().map(|(to, _)| {
+    let far = goal.as_ref().filter(|_| !w.hides("way")).map(|(to, _)| {
         let (at, c) = (w.here(), &w.camera);
         // the camera's way and not the car's: it is read on the screen
         let (dx, dz, f) = (to[0] - at[0], to[1] - at[2], [c.at[0] - c.eye[0], c.at[2] - c.eye[2]]);
-        (arrow((f[0] * dz - f[1] * dx).atan2(f[0] * dx + f[1] * dz)), crate::map::far_text(dx.long(dz)))
+        (arrow((f[0] * dz - f[1] * dx).atan2(f[0] * dx + f[1] * dz)), crate::map::far_text(dx.long(dz), w.wishes.metric))
     });
     let mut rows: Vec<(String, Ink, bool)> = vec![];
     // (a clock may have run past what it was opened for: then it is a new world)
@@ -151,11 +153,13 @@ fn read(p: &mut Page, w: &World, words: &Words, x: f32, foot: f32) -> f32 {
     let flies = r.is_some_and(|r| r.row.medium == Medium::Air && !r.state.grounded);
     const BIG: f32 = 25.0;
     let mut y = foot;
-    if !foot_ {
-        let (n, em) = (format!("{:.0}", speed * 2.236_936), BIG * d);
+    let metric = w.wishes.metric;
+    let high = |m: f64, to: f64| if metric { format!("{} m", round(m, if to > 1.0 { 5.0 } else { 1.0 })) } else { format!("{} ft", round(m * 3.280_84, to)) };
+    if !foot_ && !w.hides("speed") {
+        let (n, em) = (format!("{:.0}", speed * if metric { 3.6 } else { 2.236_936 }), BIG * d);
         let end = p.ink(x, y, &n, WHITE, true, em);
-        let end = p.ink(end + 3.0 * d, y, "mph", WHITE, false, EM * d);
-        if let Some((gear, hot)) = words.gear.filter(|_| c.is_some()) {
+        let end = p.ink(end + 3.0 * d, y, if metric { "km/h" } else { "mph" }, WHITE, false, EM * d);
+        if let Some((gear, hot)) = words.gear.filter(|_| c.is_some() && !w.hides("gear")) {
             let g = if c.is_some_and(|c| c.state.speed < -0.3) { "R".into() } else if gear > 0 { gear.to_string() } else { "N".into() };
             p.ink(end + 5.0 * d, y, &g, if hot > 0.93 { [1.0, 0.25, 0.16] } else { WHITE }, true, EM * d);
         }
@@ -163,10 +167,10 @@ fn read(p: &mut Page, w: &World, words: &Words, x: f32, foot: f32) -> f32 {
     }
     let mut tags: Vec<String> = if foot_ { vec![] } else { vec![w.name().into()] };
     if let Some(c) = c { if c.state.slide.abs() > 1.0 { tags.push("sliding".into()) } if c.state.airborne { tags.push("in the air".into()) } }
-    if flies { if let Some(g) = w.level(at[0], at[2], at[1]) { tags.push(format!("{} ft up", round((at[1] - g) * 3.280_84, 10.0))) } }
+    if flies { if let Some(g) = w.level(at[0], at[2], at[1]) { tags.push(high(at[1] - g, 10.0) + " up") } }
     if w.paused { tags.push("paused".into()) }
     let road = w.site.as_ref().filter(|_| !flies && !w.hides("street-names")).and_then(|s| s.road_at(at[0], at[2], 20.0).map(|(r, off, ..)| (&s.roads[r], off))).filter(|(r, off)| *off < r.half + 3.0).map_or(String::new(), |(r, _)| r.name.clone());
-    let place = if w.site.is_some() { format!("{} ft   {}", round(at[1] * 3.280_84, if flies { 10.0 } else { 1.0 }), compass(f)) } else { compass(f).into() };
+    let place = [(w.site.is_some() && !w.hides("height")).then(|| high(at[1], if flies { 10.0 } else { 1.0 })), (!w.hides("heading")).then(|| compass(f).into())].into_iter().flatten().collect::<Vec<String>>().join("   ");
     for (s, bold) in [(tags.join("   "), false), (place, false), (road, true)] { if !s.is_empty() { p.ink(x, y, &s, WHITE, bold, EM * d); y -= STEP * d } }
     y - STEP * d
 }

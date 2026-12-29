@@ -27,8 +27,8 @@ pub struct Scene {
     own: wgpu::BindGroupLayout, /** what is read for names on buildings: letters and the map's logos */ names: (wgpu::BindGroupLayout, wgpu::TextureView, wgpu::BindGroup, u64), pieces: BTreeMap<(u32, u32), Up>, /** the buildings that are drawn hollow, and what furniture is drawn with */ inners: BTreeMap<[u64; 2], inner::In>, stuff: wgpu::RenderPipeline, lands: Lands, blocks: Room, rects: Room, /** the sheet of letters, and which it is */ letters: (wgpu::BindGroupLayout, Option<(wgpu::Texture, wgpu::BindGroup)>, u64), grove: Option<Grove>, meadow: Meadow, things: Things, lights: Lights, puffs: Puffs, stars: Stars, bolt: Bolt, veils: Veils, clouds: Clouding, falling: (wgpu::RenderPipeline, wgpu::Buffer, wgpu::BindGroup), /** streams and ponds, the sea, what they read, and the sea's numbers */ water: (wgpu::RenderPipeline, wgpu::RenderPipeline, wgpu::BindGroupLayout, wgpu::Buffer), /** the waves, drawn once a picture */ bands: Option<(Bands, Round)>, /** another whenever what lies on the ground is */ stamp: u64, target: Option<Target>, timer: Option<Timer>, fixed: u64, /** the map */ pub chart: Chart, /** what was broken off, and is in no piece any more */ gone: HashSet<[i32; 2]>, /** what is loose, by its number: its things and its tree as they stood */ pub loose: HashMap<u32, (Vec<Thing>, Option<Tree>)>, /** trees that have fallen or do */ pub fallen: Vec<Tree>,
     /// draws in the place of all below, from the same pieces (`piedmont-rays`); none unless somebody asked for it
     pub tracer: Option<Box<dyn traced::Tracer>>,
-    /// the buildings are drawn
-    pub houses: bool,
+    /// the buildings are drawn, the trees, and the grass
+    pub houses: bool, pub trees: bool, pub grass: bool,
     /// why there is none, although somebody asked for it
     pub refused: Option<String>,
     /// of the last picture
@@ -91,7 +91,7 @@ impl Scene {
             wire: kit.pipeline(d, "wire.wgsl", How { buffers: &of(24, Instance, &attrs![0 => Float32x3, 1 => Float32x3]), behind: true, blend: true, ..Default::default() }),
             sky: kit.pipeline(d, "sky.wgsl", How { behind: true, ..Default::default() }),
             flat: kit.pipeline(d, "rect.wgsl", How { own: Some(&sheet), buffers: &of(48, Instance, &rect), flat: Some(format), blend: true, ..Default::default() }),
-            lights: Lights::new(g, &kit), puffs: Puffs::new(g, &kit), stars: Stars::new(g, &kit, &stuff.stars), bolt: Bolt::new(g, &kit), veils: Veils::new(g, &kit), things: Things::new(g, &kit, &shade, &stuff.shapes), post: Post::new(d, &kit, format), kit, shade, own, names: (many, letters, none, 0), pieces: BTreeMap::new(), inners: BTreeMap::new(), lands: Lands::default(), blocks: Room::default(), rects: Room::default(), letters: (sheet, None, 0), grove: None, meadow, clouds, falling, water, bands: None, stamp: 0, houses: true, tracer: None, refused: None, target: None, chart: Chart::new(g, format), gone: HashSet::new(), loose: HashMap::new(), fallen: vec![], timer: Timer::new(d, &g.queue), fixed: crate::shade::WEIGHT + [&stuff.stone, &stuff.wear, &stuff.litter, &stuff.sward, &stuff.letters].iter().map(|l| weight(l)).sum::<u64>(), triangles: 0, draws: 0,
+            lights: Lights::new(g, &kit), puffs: Puffs::new(g, &kit), stars: Stars::new(g, &kit, &stuff.stars), bolt: Bolt::new(g, &kit), veils: Veils::new(g, &kit), things: Things::new(g, &kit, &shade, &stuff.shapes), post: Post::new(d, &kit, format), kit, shade, own, names: (many, letters, none, 0), pieces: BTreeMap::new(), inners: BTreeMap::new(), lands: Lands::default(), blocks: Room::default(), rects: Room::default(), letters: (sheet, None, 0), grove: None, meadow, clouds, falling, water, bands: None, stamp: 0, houses: true, trees: true, grass: true, tracer: None, refused: None, target: None, chart: Chart::new(g, format), gone: HashSet::new(), loose: HashMap::new(), fallen: vec![], timer: Timer::new(d, &g.queue), fixed: crate::shade::WEIGHT + [&stuff.stone, &stuff.wear, &stuff.litter, &stuff.sward, &stuff.letters].iter().map(|l| weight(l)).sum::<u64>(), triangles: 0, draws: 0,
         }
     }
     /// the sheet of letters, where it is another than it was; one empty dot when there is none
@@ -294,7 +294,7 @@ impl Scene {
             r.set_pipeline(&self.shade.house);
             for (b, i, _, n) in self.pieces.values().filter(|t| self.shade.holds(c, t.round)).filter_map(|t| t.houses.as_ref().filter(|_| self.houses)) { r.set_vertex_buffer(0, b.slice(..)); r.set_index_buffer(i.slice(..), wgpu::IndexFormat::Uint32); r.draw_indexed(0..*n, 0, 0..1); self.draws += 1 }
             for (b, n) in Scene::walls(&self.inners, |t| self.shade.holds(c, t)).filter(|_| self.houses) { r.set_vertex_buffer(0, b.slice(..)); r.draw(0..n, 0..1); self.draws += 1 }
-            if let Some(w) = &self.grove { self.draws += w.cast(&mut r, c, self.pieces.values().filter(|t| t.trees.is_some() && self.shade.holds(c, t.round)).map(|t| &t.trees.as_ref().unwrap().1)) }
+            if let Some(w) = self.grove.as_ref().filter(|_| self.trees) { self.draws += w.cast(&mut r, c, self.pieces.values().filter(|t| t.trees.is_some() && self.shade.holds(c, t.round)).map(|t| &t.trees.as_ref().unwrap().1)) }
         }
         // (the nearest first: what they hide is not painted)
         let mut seen: Vec<&Up> = self.pieces.values().filter(|t| in_view(&sight, t.round)).collect();
@@ -353,8 +353,8 @@ impl Scene {
                     while i < 4 { let from = i; while i < 4 && q[i] { i += 1 } if i > from { r.draw_indexed(from as u32 * n..i as u32 * n, 0, 0..1); self.triangles += (i - from) as u32 * n / 3; self.draws += 1 } else { i += 1 } }
                 }
             }
-            if let Some(w) = &self.grove { let [t, n] = w.draw(&mut r, seen.iter().filter(|t| in_view(&open, t.round)).filter_map(|t| t.trees.as_ref()).map(|t| &t.1)); self.triangles += t; self.draws += n }
-            let [t, n] = self.meadow.draw(&mut r); self.triangles += t; self.draws += n;
+            if let Some(w) = self.grove.as_ref().filter(|_| self.trees) { let [t, n] = w.draw(&mut r, seen.iter().filter(|t| in_view(&open, t.round)).filter_map(|t| t.trees.as_ref()).map(|t| &t.1)); self.triangles += t; self.draws += n }
+            if self.grass { let [t, n] = self.meadow.draw(&mut r); self.triangles += t; self.draws += n }
             self.things.under(&mut r);
             // last, so that only what is left open is painted
             r.set_pipeline(&self.sky);

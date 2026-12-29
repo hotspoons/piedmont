@@ -65,7 +65,7 @@ impl Sky {
         let count = f.density * piedmont_engine::weather::falling_at(&w.air, &w.cells, eye[0], eye[1], up.max(0.0)) * size[0] * size[1] * size[2];
         let light = |c| crate::light::hex(c).map(|v| v as f32);
         let l = light(w.lies);
-        piedmont_render::Weather { side: f.side as f32, count: count.min(60_000.0) as u32, way: v.map(|v| v as f32), gone: self.gone.map(|v| v as f32), long: f.long as f32, wide: f.wide as f32, wander: f.flutter as f32, cover: f.opacity as f32, tint: light(f.tint), lies: [l[0], l[1], l[2], w.lain as f32], wet: [w.wet as f32, w.pool as f32], rain: if matches!(w.air.kind, piedmont_engine::weather::Kind::Rain | piedmont_engine::weather::Kind::Ice) { (w.air.rain / 8.0).clamp(0.0, 1.0) as f32 } else { 0.0 } }
+        piedmont_render::Weather { kept: 0.0, side: f.side as f32, count: count.min(60_000.0) as u32, way: v.map(|v| v as f32), gone: self.gone.map(|v| v as f32), long: f.long as f32, wide: f.wide as f32, wander: f.flutter as f32, cover: f.opacity as f32, tint: light(f.tint), lies: [l[0], l[1], l[2], w.lain as f32], wet: [w.wet as f32, w.pool as f32], rain: if matches!(w.air.kind, piedmont_engine::weather::Kind::Rain | piedmont_engine::weather::Kind::Ice) { (w.air.rain / 8.0).clamp(0.0, 1.0) as f32 } else { 0.0 } }
     }
     /// towers, and anvils blown out along the wind up there
     fn storms(&mut self, air: &Air, cells: &[Cell], eye: [f64; 2]) {

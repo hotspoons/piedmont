@@ -110,7 +110,7 @@ impl Kit {
         let t = (cam.fov.to_radians() / 2.0).tan();
         let v = |a: [f64; 3], k: f64, w: f64| [(a[0] * k) as f32, (a[1] * k) as f32, (a[2] * k) as f32, w as f32];
         let (w, h) = (size[0] as f32, size[1] as f32);
-        let f = Frame { clip, right: v(x, t * f64::from(w / h), 0.0), up: v(y, t, 0.0), ahead: v(z, -1.0, 0.0), eye: v(cam.eye, 1.0, seconds % 3600.0), size: [w, h, 1.0 / w, 1.0 / h], light: sky.light, shade, clouds, lies: weather.lies, wet: [weather.wet[0], weather.wet[1], 0.0, 0.0], breeze: swell.breeze, tide: [sea.map_or(-1e9, |s| s[0]), weather.rain, swell.lean(), swell.fetch], shore: swell.shore.as_ref().filter(|s| s.stamp > 0).map_or([0.0; 4], |s| [s.corner[0] - s.step / 2.0, s.corner[1] - s.step / 2.0, 1.0 / (s.step * s.side as f32), 1.0]), band: swell.band, row: swell.row };
+        let f = Frame { clip, right: v(x, t * f64::from(w / h), 0.0), up: v(y, t, 0.0), ahead: v(z, -1.0, 0.0), eye: v(cam.eye, 1.0, seconds % 3600.0), size: [w, h, 1.0 / w, 1.0 / h], light: sky.light, shade, clouds, lies: weather.lies, wet: [weather.wet[0], weather.wet[1], weather.kept, 0.0], breeze: swell.breeze, tide: [sea.map_or(-1e9, |s| s[0]), weather.rain, swell.lean(), swell.fetch], shore: swell.shore.as_ref().filter(|s| s.stamp > 0).map_or([0.0; 4], |s| [s.corner[0] - s.step / 2.0, s.corner[1] - s.step / 2.0, 1.0 / (s.step * s.side as f32), 1.0]), band: swell.band, row: swell.row };
         q.write_buffer(&self.frame, 0, bytes(&[f]));
         if self.stamp != sky.stamp && sky.table.len() == (SKY[0] * SKY[1] * 3) as usize {
             self.stamp = sky.stamp;
