@@ -568,7 +568,7 @@ mod timing {
     #[test]
     fn a_tile_is_no_more_work_than_it_was() {
         const MOST: f64 = 9_000.0;
-        const WAS: &[(&str, f64)] = &[("car parks", 2_432.0), ("corners", 2_223.0), ("cover", 2_608.0), ("drives", 15_052.0), ("ground", 9.0), ("houses", 36_258.0), ("lamps", 3_973.0), ("lanes", 6_846.0), ("parked cars", 4_025.0), ("photograph", 0.0), ("props", 169.0), ("roads", 327_876.0), ("rows of bays", 13_493.0), ("streams", 118_968.0), ("streets", 18_959.0), ("trails", 2_661.0), ("trees", 42_501.0), ("upkeep", 115_611.0), ("upkeep of the streets", 12.0), ("walks", 167_682.0), ("water", 628.0)];
+        const WAS: &[(&str, f64)] = &[("car parks", 2_432.0), ("corners", 2_223.0), ("cover", 2_608.0), ("drives", 15_052.0), ("ground", 9.0), ("houses", 36_258.0), ("lamps", 3_973.0), ("lanes", 6_846.0), ("litter", 319_763.0), ("parked cars", 4_025.0), ("photograph", 0.0), ("props", 169.0), ("roads", 327_876.0), ("rows of bays", 13_493.0), ("streams", 118_968.0), ("streets", 18_959.0), ("trails", 2_661.0), ("trees", 42_501.0), ("undergrowth", 155_401.0), ("upkeep", 115_611.0), ("upkeep of the streets", 12.0), ("walks", 167_682.0), ("water", 628.0)];
         let run = || {
             Work::new(None, move |_| async move {
                 let (t, town, wet) = town().await;

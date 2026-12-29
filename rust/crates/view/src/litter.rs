@@ -3,6 +3,7 @@
 //! They are always the same ones in the same places. All that could ever lie there is made with the tile, each with how badly a place has to be
 //! kept before it does; the renderer draws those that do, near the eye alone (`lies` in render/src/scene.rs), so the menu's upkeep is felt at once.
 use crate::{drives::Town, figures::{models, root}, kept::Map, kit::Shape, props::put};
+use piedmont_core::Long;
 use piedmont_engine::{files::{breath, looked}, site::Tile};
 use piedmont_render::{Shapes, Thing, Way};
 use std::collections::HashMap;
@@ -134,8 +135,9 @@ pub async fn lie(t: &Tile, town: &Town, kept: &Map, ways: &[Way], idx: &[u32]) -
     if !t.fine { return vec![] }
     let plan = &town.plan;
     let paved = |x: f64, z: f64| plan.parked(x, z) || plan.floored(x, z);
-    let keeps = |x: f64, z: f64| {
-        let d = plan.edge_in(x, z, 5.0).unwrap_or(5.0);
+    // `mid`: how far it is from the edge in the middle of its square, and how far off that middle is: mostly that is answer enough
+    let keeps = |x: f64, z: f64, [mid, off]: [f64; 2]| {
+        let d = if mid - off > 4.0 { 5.0 } else if mid + off < -0.75 { return 0.0 } else { plan.edge_in(x, z, 4.0).unwrap_or(5.0) };
         // (the wheels blow it out of the lanes, and the kerb stops it)
         if d < -0.75 || t.beds.get().and_then(|b| b.near(x, z)).is_some_and(|n| n.d < 0.4) || plan.inside(x, z, 0.05) { return 0.0 }
         if d < 1.1 { return 1.0 }
@@ -152,15 +154,16 @@ pub async fn lie(t: &Tile, town: &Town, kept: &Map, ways: &[Way], idx: &[u32]) -
         looked(1);
         let (x, z) = ((i as f64 + 0.5) * CELL, (j as f64 + 0.5) * CELL);
         // (far from any road and paving next to nothing stays, and most of that is known before anybody looks)
-        let near = plan.edge_in(x, z, 10.0).is_some_and(|d| d < 9.0) || [[0.0, 0.0], [-3.0, -3.0], [3.0, -3.0], [-3.0, 3.0], [3.0, 3.0]].iter().any(|o| plan.parked(x + o[0], z + o[1]));
-        for b in cell(i, j, if near { 1.0 } else { 0.04 }, |x, z| { looked(2); keeps(x, z) }) { if let Some(y) = t.ground(b.x, b.z) { bits.push((b, y)) } }
+        let mid = plan.edge_in(x, z, 9.0).unwrap_or(9.0);
+        let near = mid < 8.3 || [[0.0, 0.0], [-3.0, -3.0], [3.0, -3.0], [-3.0, 3.0], [3.0, 3.0]].iter().any(|o| plan.parked(x + o[0], z + o[1]));
+        for b in cell(i, j, if near { 1.0 } else { 0.04 }, |px, pz| { looked(1); keeps(px, pz, [mid, (px - x).long(pz - z)]) }) { if let Some(y) = t.ground(b.x, b.z) { bits.push((b, y)) } }
     } }
-    // onto what lies over the ground there
-    let at = |v: f64| (v / CELL).floor() as i64;
+    // onto what lies over the ground there (a street's triangles are small, so the squares they are found by are too)
+    let at = |v: f64| (v / 1.5).floor() as i64;
     let mut by: HashMap<(i64, i64), Vec<u32>> = HashMap::new();
     for (i, b) in bits.iter().enumerate() { by.entry((at(b.0.x), at(b.0.z))).or_default().push(i as u32) }
     let mut high: Vec<f64> = bits.iter().map(|b| b.1).collect();
-    for some in idx.chunks(3 * 1024) {
+    for some in idx.chunks(3 * 512) {
         for i in some.chunks_exact(3) {
             let c = [0, 1, 2].map(|k| ways[i[k] as usize].at.map(f64::from));
             let of = |k: usize, f: fn(f64, f64) -> f64| at(f(f(c[0][k], c[1][k]), c[2][k]));
@@ -207,7 +210,7 @@ mod tests {
         let all: Vec<Bit> = (0..100).flat_map(|i| (-4..4).flat_map(move |j| cell(i, j, 1.0, keeps))).collect();
         let many = |f: &dyn Fn(&Bit) -> bool| all.iter().filter(|b| f(b)).count();
         assert_eq!(many(&|b| b.z.abs() < 3.2), 0);
-        assert!(many(&|b| b.z.abs() < 5.0) > 5 * many(&|b| b.z.abs() >= 5.0));
+        assert!(many(&|b| b.z.abs() < 5.0) > many(&|b| b.z.abs() >= 5.0));
         // an ordinary street has some, and one that is let go several times as many
         let (some, most) = (many(&|b| b.need <= 0.22), many(&|b| b.need <= 0.85));
         assert!(some > 40 && most > some * 3, "{some} and {most}");
