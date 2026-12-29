@@ -4,7 +4,7 @@
 //!
 //! Three things go between them: `NOW` numbers both can read and write, so that a frame costs no call for each; `num`,
 //! a question with a number for an answer; and `ask`, anything rarer, as JSON. `ABI` there and here is their version.
-use piedmont_engine::{car::{turn, Controls}, modes::{place::From, row::Body, Intent}, physics::{only, Layer}, registry::Rate, rides, vehicles::colour, Game, Kind, Mark, World};
+use piedmont_engine::{car::{turn, Controls}, looks::Ease, modes::{place::From, row::Body, Intent}, physics::{only, Layer}, registry::Rate, rides, Board, vehicles::colour, weather::Choice, Game, Kind, Mark, World};
 use serde_json::{json, Value};
 use std::{cell::{Cell, RefCell}, ptr::NonNull, rc::Rc};
 
@@ -110,13 +110,14 @@ impl Door for Hands<'_> {
                 Some(s) => serde_json::from_str::<Value>(&s.text).ok().map_or(Value::Null, |mut m| json!({ "bbox": m["bbox"].take(), "spine": m["spine"].take(), "branches": m["branches"].take(), "buildings": m["buildings"].take() })),
                 None => json!({ "bbox": [-1000, -1000, 1000, 1000] }),
             },
-            "vehicle" => json!(w.mode()),
+            "vehicle" => json!(mode(w)),
             "offered" => json!(w.offered()),
             "dodges" => json!(w.people.dodge),
             "rules" => {
                 if let Some(o) = v.get("offer") { w.rules.offer = o.as_array().filter(|a| !a.is_empty()).map(|a| a.iter().map(text).collect()) }
                 if let Some(on) = v["lock"].as_bool() { w.rules.locked = on }
                 if let Some(on) = v["keys"].as_bool() { w.rules.keys = on }
+                if let Some(b) = v.get("bounds") { w.rules.bounds = b.as_array().and_then(|b| <[f64; 4]>::try_from(b.iter().filter_map(Value::as_f64).collect::<Vec<_>>()).ok()).filter(|b| b.iter().all(|v| v.is_finite()) && b[0] < b[2] && b[1] < b[3]) }
                 if let Some(on) = v["cross"].as_bool() { w.rules.cross = on }
                 Value::Null
             }
@@ -133,17 +134,19 @@ impl Door for Hands<'_> {
                     "set" => {
                         let from = at.map(|(x, z, d)| From { at: [x, w.ground(x, z).unwrap_or(0.0) + 0.5, z], yaw: north(d, w.whence().yaw), vel: [0.0; 3], exact: false });
                         // the car they are in already is only moved
-                        if w.car.is_some() && w.mode() == id { if let Some(f) = from { w.place(f.at[0], f.at[2], f.yaw - std::f64::consts::FRAC_PI_2) } Ok(()) } else { w.set_mode(&id, from) }
+                        if w.car.is_some() && w.fly.is_none() && w.mode() == id { if let Some(f) = from { w.place(f.at[0], f.at[2], f.yaw - std::f64::consts::FRAC_PI_2) } Ok(()) } else { w.set_mode(&id, from) }
                     }
                     "place" => { let (x, z, d) = at.ok_or("where?")?; w.leave(&id, [x, z], north(d, 0.0)).map(|n| made = json!(n)) }
                     // a new one on the nearest road, as when the key is held
                     "fresh" => { let id = if id.is_empty() { w.mode().to_string() } else { id.clone() }; w.fresh(&id) }
+                    // the free camera
+                    "fly" => { w.fly_free(true); Ok(()) }
                     "enter" => w.board().then_some(()).ok_or_else(|| "nothing here to get into".into()),
                     "exit" => w.alight().map_err(String::from),
                     _ => Ok(()),
                 });
                 let told: Vec<Value> = w.told.drain(..).map(|t| json!({ "kind": t.kind, "mode": t.mode, "was": t.was, "vehicle": t.vehicle, "traffic": t.traffic, "x": t.at[0], "y": -t.at[2] })).collect();
-                json!({ "id": w.mode(), "told": told, "no": r.err(), "n": made })
+                json!({ "id": mode(w), "told": told, "no": r.err(), "n": made })
             }
             "handling" => told((|| {
                 let (d, c) = (w.car_def.as_ref().ok_or("nobody is in a car")?, w.car.as_mut().ok_or("nobody is in a car")?);
@@ -167,6 +170,13 @@ impl Door for Hands<'_> {
             "say" => { w.said.push(text(&v)); Value::Null }
             "title" => { w.board.title = text(&v); Value::Null }
             "board" => { (w.board.goal, w.board.score) = (text(&v[0]), text(&v[1])); Value::Null }
+            // what is not shown from now on, and what is again
+            "hide" => { w.hide(&text(&v[0]), v[1] == true); Value::Null }
+            "time" => json!(w.set_time(&text(&v))),
+            "weather" => { let t = text(&v); match Choice::named(match t.as_str() { "cloud" => "cloudy", "wet" => "overcast", "real" => "simulated", t => t }) { Some(c) => { w.weather.choose(c); json!(true) } None => json!(false) } }
+            "preset" => json!(w.look(&v["to"], n(&v["over"]), Ease::named(v["ease"].as_str().unwrap_or("")))),
+            // posts at places, as a level's start has one
+            "pins" => { w.board.pins = v.as_array().into_iter().flatten().map(|p| ([n(&p[0]), -n(&p[1])], colour(p[2].as_str().unwrap_or("")).unwrap_or([1.0; 3]))).collect(); Value::Null }
             // what the program did nothing with
             "spare" => { if !w.paused { w.cross(n(&v) as usize) } Value::Null }
             "menu" => {
@@ -193,6 +203,8 @@ impl Door for Hands<'_> {
     }
 }
 
+/// what the player is in; nothing while the camera flies free
+fn mode(w: &World) -> &str { if w.fly.is_some() { "" } else { w.mode() } }
 /// how much of the way is clear for something the size of a fist, 0 to 1: `field` in main.ts
 fn block(w: &World, from: [f64; 3], d: [f64; 3]) -> Option<f64> {
     use piedmont_engine::rapier3d::prelude::{Group, InteractionGroups, InteractionTestMode};
@@ -240,7 +252,11 @@ fn show(w: &World, link: &Link) {
 fn hear(w: &mut World, link: &Link) { w.said.append(&mut link.log.borrow_mut()) }
 
 /// a game that is running; whoever holds it can ask how it stands
-pub struct Program { script: Box<dyn Script>, link: Rc<Link>, dead: bool }
+pub struct Program { script: Box<dyn Script>, link: Rc<Link>, dead: bool, /** how many people were about before it began, for each road */ each: f64 }
+/// the one that runs in this world
+struct Running(Rc<RefCell<Program>>);
+/// Ends the game that runs, if one does, and gives back what it changed. The hour and the weather stay as it left them.
+pub fn leave(w: &mut World) { if let Some(r) = w.take::<Running>() { r.0.borrow_mut().stop(w) } }
 impl Program {
     fn call(&mut self, w: &mut World, what: u32, dt: f64) -> Option<String> {
         if self.dead { return None }
@@ -251,23 +267,29 @@ impl Program {
     }
     /// outcome, error, score, goal and what it said, or null
     pub fn state(&mut self, w: &mut World) -> Value { self.call(w, 2, 0.0).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null) }
-    pub fn stop(&mut self, w: &mut World) { self.call(w, 3, 0.0); self.dead = true; w.board = Default::default(); w.rules.cross = false; w.input.claim(false) }
+    pub fn stop(&mut self, w: &mut World) { self.call(w, 3, 0.0); self.dead = true; let b = &w.board; w.board = Board { hidden: b.hidden, folded: b.folded, ..Board::default() }; w.rules = Default::default(); w.people.each = self.each; w.show_all(); w.fly_free(false); w.told.clear(); w.input.claim(false); (w.input.hands, w.input.fight) = (false, false) }
 }
 
 /// Hangs a game on the loop: after `input.read`, where its vehicle's hooks see the keys, and as `program.frame`, before
 /// the camera. `open` makes the script engine and begins the game in it (`MAIN`), with the door open.
 pub fn hang(g: &mut Game, open: impl FnOnce(Rc<Link>, &mut dyn Door) -> Result<Box<dyn Script>, String>) -> Result<Rc<RefCell<Program>>, String> {
+    // (one at a time)
+    leave(&mut g.world);
+    g.registry.unhook("program");
+    g.registry.remove("program.frame");
     let link = Link::new();
+    let each = g.world.people.each;
     // (whose people are out is the program's business)
     g.world.people.each = 0.0;
     show(&g.world, &link);
     let w = &mut g.world;
     let script = open(link.clone(), &mut Hands(w));
     hear(w, &link);
-    let mut p = Program { script: script?, link, dead: false };
+    let mut p = Program { script: script?, link, dead: false, each };
     let abi = p.call(w, 4, 0.0);
     if abi != Some(ABI.to_string()) { return Err(format!("its modules are of version {} and this is {ABI}: build them again", abi.unwrap_or_default())) }
     let p = Rc::new(RefCell::new(p));
+    g.world.put(Running(p.clone()));
     let (a, b) = (p.clone(), p.clone());
     g.registry.after("input.read", "program", 0, move |w, dt| {
         if w.paused || a.borrow_mut().call(w, 0, dt).is_none() { return }

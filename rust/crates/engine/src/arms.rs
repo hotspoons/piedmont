@@ -1,0 +1,475 @@
+//! Guns and missiles on whatever the player is in, and what a blast does: `game/combat/` of the web game and the part of
+//! its `main.ts` that joins it to the rest. A missile is no body of the physics but a point that is moved in every step,
+//! with a ball sent ahead of it over the way it is about to go. Nothing that is fired ever meets what fired it, for as
+//! long as it flies: a helicopter's rails are inside its own body, and in a turn every other missile went off in there.
+use crate::{camera::{add, cross, unit}, car::{dot, hypot3, turn, Quat, V}, modes::{air::axes, row::Mounts}, physics::{Layer, Physics}, rides::Empty, site::Site, stand::Post, World};
+use piedmont_core::{jsmath::Rng, Long};
+use rapier3d::{parry::query::ShapeCastOptions, prelude::*};
+
+/// The numbers of `tuning.ts`, for a game to change: m, s, m/s.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Numbers { pub speed: f64, pub blast: Blast, /** rounds a second */ pub rate: f64, pub range: f64, /** m/s that a round gives a car */ pub push: f64, /** the dent it makes, 0 to 1 */ pub dent: f64, pub spread: f64 }
+impl Default for Numbers { fn default() -> Self { Numbers { speed: 120.0, blast: Blast::default(), rate: 14.0, range: 180.0, push: 7.0, dent: 0.12, spread: 0.015 } } }
+/// A blast: how far it reaches, m; m/s it gives a car in the middle of it; how much of that goes up; what it does to people
+/// and to metal, 0 to 1; and J that it brings to bear on what can break (`wreck.rs`), in the middle of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Blast { pub reach: f64, pub push: f64, pub lift: f64, pub harm: f64, pub energy: f64 }
+impl Default for Blast { fn default() -> Self { Blast { reach: 11.0, push: 30.0, lift: 1.1, harm: 0.9, energy: 3e6 } } }
+
+/// half the thickness of a missile where it meets cars and people, and where it meets the ground and walls: it starts 0.4 m over a road
+const BALL: f64 = 0.45;
+const NOSE: f64 = 0.1;
+/// s it flies at most; m/s² that it falls: enough to be seen, not enough to aim by; m that one from a car goes, and one from the air
+const LIFE: f64 = 12.0;
+const DROP: f64 = 2.5;
+const FAR: f64 = 500.0;
+const HIGH: f64 = 3000.0;
+/// s between two missiles from the air, and between two from a car
+const AGAIN: [f64; 2] = [0.22, 0.15];
+/// rad up and down that a car's weapons turn
+const TILT: f64 = std::f64::consts::FRAC_PI_4;
+/// a car's heat of rounds (m/s) at which it is knocked loose, and s in which it cools
+const LOOSE: f64 = 24.0;
+const COOL: f64 = 0.6;
+/// cars of the traffic that were thrown and lie about: so many, for s, and m from the player
+const WRECKS: usize = 24;
+const LIES: f64 = 90.0;
+const GONE: f64 = 220.0;
+/// s: how long a flash of a muzzle, a streak of a round and the fire of a blast are there
+pub const FLASH: f64 = 0.06;
+pub const STREAK: f64 = 0.09;
+pub const FIRE: f64 = 5.0;
+/// rad/s that the launcher and the guns of a car turn, as they are drawn
+const SLEW: f64 = 9.0;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Missile { pub n: u32, pub at: V, pub vel: V, /** m */ pub flown: f64, age: f64, range: f64, own: [Option<ColliderHandle>; 2] }
+/// a car of the traffic that nobody drives any more. Its middle and its turn are its body's
+pub struct Flung { pub i: usize, pub model: usize, pub body: RigidBodyHandle, pub half: V, /** 0 to 1 */ pub harm: f64, pub age: f64 }
+/// what is to be heard, for whoever plays sounds; `metal`: it hit something, and not the ground
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Noise { Gun, Launch, Hit { metal: bool }, Blast { reach: f64, walls: bool } }
+/// a piece of hardware that is to be seen on what the player is in
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hung { Launcher, Gun, Missile }
+/// Where something leaves what the player is in: from there, and `nose` is the way that points; `cone`: rad off it that it
+/// may be fired; `vel`: how fast it goes itself; `own`: what it never meets.
+#[derive(Clone, Copy, Debug)]
+pub struct Barrel { pub from: V, pub nose: V, pub up: V, pub cone: f64, pub vel: V, pub own: [Option<ColliderHandle>; 2] }
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum What { Car, Person, Thing, Ground }
+
+pub struct Arms {
+    pub numbers: Numbers,
+    /// false: nothing here is armed
+    pub on: bool,
+    /// a car somebody stopped in the street has no guns on it
+    pub bare: Option<RigidBodyHandle>,
+    pub missiles: Vec<Missile>, pub flung: Vec<Flung>,
+    /// what is to be seen: rounds, from where to where; flashes, how large; and blasts, how far they reach. The last number is how old each is, s
+    pub streaks: Vec<(V, V, f64)>, pub flashes: Vec<(V, f64, f64)>, pub fires: Vec<(V, f64, f64)>,
+    pub unheard: Vec<(Noise, V)>,
+    /// fired and landed, and where the last one did
+    pub fired: u32, pub landed: u32, pub last: Option<V>,
+    /// how far round and up the weapons of a car stand now
+    turned: [f64; 2],
+    /// parked cars that were thrown, and s they have been still
+    rolling: Vec<(u32, f64)>, heat: Vec<(usize, f64)>, turn: [usize; 2], wait: [f64; 2], count: u32, luck: Rng, alarm: f64,
+}
+impl Default for Arms { fn default() -> Self { Arms { numbers: Numbers::default(), on: true, bare: None, missiles: vec![], flung: vec![], streaks: vec![], flashes: vec![], fires: vec![], unheard: vec![], fired: 0, landed: 0, last: None, turned: [0.0; 2], rolling: vec![], heat: vec![], turn: [0; 2], wait: [0.0; 2], count: 0, luck: Rng::new(0x3a75), alarm: 0.0 } } }
+
+fn vec(v: V) -> Vector { Vector::new(v[0] as f32, v[1] as f32, v[2] as f32) }
+fn of(v: Vector) -> V { [v.x, v.y, v.z].map(f64::from) }
+fn less(a: V, b: V) -> V { add(a, b, -1.0) }
+fn long(a: V) -> f64 { hypot3(a[0], a[1], a[2]) }
+
+/// Where a car's weapons sit, in its own frame from the ground under its middle: the launcher on the roof, and a gun on
+/// each side of the bonnet (`mountWeapons`). `size`: its length, width and height.
+pub fn on_a_car(size: V) -> (V, [V; 2]) { let [l, w, h] = size; ([-l * 0.08, h * 0.95, 0.0], [-1.0, 1.0].map(|s| [l * 0.28, h * 0.62, s * w * 0.3])) }
+/// from its mount to the mouth of a gun
+const MUZZLE: V = [0.85, 0.12, 0.0];
+/// m its tubes are over the foot of the launcher
+const TUBE: f64 = 0.22;
+
+/// who sends something off: its place and turn, how fast it goes, and the colliders that are its own
+struct Mine { at: V, turn: Quat, vel: V, own: [Option<ColliderHandle>; 2] }
+impl Mine {
+    fn out(&self, p: V) -> V { add(self.at, turn(self.turn, p), 1.0) }
+    fn way(&self, yaw: f64, pitch: f64) -> V { unit(turn(self.turn, [pitch.cos() * yaw.cos(), pitch.sin(), pitch.cos() * yaw.sin()])) }
+}
+impl World {
+    /// The car the player drives, if it has weapons.
+    fn armed_car(&self) -> Option<Mine> {
+        let c = self.car.as_ref().filter(|c| self.arms.on && self.fly.is_none() && self.arms.bare != Some(c.body))?;
+        let (at, turn) = self.car_pose();
+        Some(Mine { at, turn, vel: c.velocity(&self.physics), own: [Some(c.collider), None] })
+    }
+    /// and what they fly
+    fn armed_craft(&self) -> Option<(Mine, Option<Mounts>, Option<Mounts>)> {
+        let r = self.rider.as_ref().filter(|r| self.arms.on && self.fly.is_none() && (r.row.guns.is_some() || r.row.rockets.is_some()))?;
+        let s = r.seen(self.alpha);
+        let [f, right, up] = axes(s.yaw, s.pitch, s.roll);
+        // (it turns about its middle, as it is drawn)
+        let mid = r.row.body.height * 0.5;
+        let at = [0, 1, 2].map(|i| s.at[i] - up[i] * mid + if i == 1 { mid } else { 0.0 });
+        Some((Mine { at, turn: crate::arms::basis(f, up, right), vel: s.vel, own: [r.solid(), None] }, r.row.guns.clone(), r.row.rockets.clone()))
+    }
+    /// How far off its nose the weapons of a car point: as far as whoever drives looks round.
+    pub fn aim(&self) -> [f64; 2] { let [yaw, pitch] = self.camera.look(); [-yaw, (-pitch).clamp(-TILT, TILT)] }
+    /// From a rail or a barrel of what flies to where the view looks, but no further off its nose than it swings (`airAim`).
+    fn sight(&self, m: &Mine, from: V, cone: f64) -> V {
+        let (nose, c) = (m.way(0.0, 0.0), &self.camera);
+        let eye = unit(less(c.at, c.eye));
+        let to = unit(less(add(c.eye, eye, 60.0 + long(less(c.eye, m.at))), from));
+        let off = dot(nose, to).clamp(-1.0, 1.0).acos();
+        if off <= cone { return to }
+        unit(add(nose.map(|v| v * (off - cone).sin()), to, cone.sin()))
+    }
+    /// The rails of its missiles, or the barrels of its guns.
+    pub fn barrels(&self, missiles: bool) -> Vec<Barrel> {
+        let one = |m: &Mine, p: V, cone: f64| Barrel { from: m.out(p), nose: m.way(0.0, 0.0), up: turn(m.turn, [0.0, 1.0, 0.0]), cone, vel: m.vel, own: m.own };
+        if let Some(m) = self.armed_car() {
+            let (roof, guns) = on_a_car(self.car_size());
+            return if missiles { vec![one(&m, [roof[0], roof[1] + TUBE, roof[2]], std::f64::consts::PI)] } else { guns.iter().map(|g| one(&m, add(*g, MUZZLE, 1.0), std::f64::consts::PI)).collect() }
+        }
+        let Some((m, guns, rockets)) = self.armed_craft() else { return vec![] };
+        if missiles { rockets } else { guns }.map_or(vec![], |r| r.at.iter().map(|p| one(&m, *p, r.cone)).collect())
+    }
+    fn car_size(&self) -> V { self.car_def.as_ref().map_or([4.5, 1.9, 1.5], |d| d.size) }
+    /// What is to be seen of all that: where each piece sits, and how it is turned.
+    pub fn hardware(&self) -> Vec<(Hung, V, Quat)> {
+        if let Some(m) = self.armed_car() {
+            let (roof, guns) = on_a_car(self.car_size());
+            let [yaw, pitch] = self.arms.turned;
+            let (f, r) = (m.way(yaw, pitch), turn(m.turn, [-yaw.sin(), 0.0, yaw.cos()]));
+            let q = basis(f, cross(r, f), r);
+            return std::iter::once((Hung::Launcher, roof)).chain(guns.map(|g| (Hung::Gun, g))).map(|(h, p)| (h, m.out(p), q)).collect()
+        }
+        let Some((m, guns, rockets)) = self.armed_craft() else { return vec![] };
+        [(Hung::Gun, guns), (Hung::Missile, rockets)].into_iter().filter_map(|(h, r)| Some((h, r.filter(|r| r.hung)?))).flat_map(|(h, r)| r.at.into_iter().map(move |p| (h, p))).map(|(h, p)| (h, m.out(p), m.turn)).collect()
+    }
+    /// The triggers, once a picture; none while the game stands still.
+    pub(crate) fn triggers(&mut self, dt: f64) {
+        self.arms.wait[0] = (self.arms.wait[0] - dt).max(0.0);
+        self.arms.alarm -= dt;
+        // (a gun that is let go is ready again after the pause of one round, and saves none up)
+        if !self.input.held("gun") && !self.input.held("airFire") { self.arms.wait[1] = (self.arms.wait[1] - dt).max(0.0) }
+        if let Some(m) = self.armed_car() {
+            let ((roof, guns), [yaw, pitch]) = (on_a_car(self.car_size()), self.aim());
+            // (drawn, they come round a moment after the look; what they fire goes where one looks)
+            let t = &mut self.arms.turned;
+            for (i, (now, to)) in t.iter_mut().zip([yaw, pitch]).enumerate() { let d = if i == 0 { crate::modes::wrap(to - *now) } else { to - *now }; *now += d.clamp(-SLEW * dt, SLEW * dt) }
+            if self.input.tapped("fire") && self.arms.wait[0] <= 0.0 {
+                let dir = m.way(yaw, pitch);
+                self.launch(add(m.out([roof[0], roof[1] + TUBE, roof[2]]), dir, 1.0), dir, dot(m.vel, dir).max(0.0), FAR, m.own);
+                self.arms.wait[0] = AGAIN[1];
+            }
+            if self.input.held("gun") {
+                let (s, c) = yaw.sin_cos();
+                let mouths = guns.map(|g| m.out([g[0] + MUZZLE[0] * c, g[1] + MUZZLE[1] + MUZZLE[0] * pitch.sin(), g[2] + MUZZLE[0] * s]));
+                self.shoot(&mouths, m.way(yaw, pitch), dt, &m)
+            }
+            return
+        }
+        let Some((m, guns, rockets)) = self.armed_craft() else { return };
+        if let (Some(r), true) = (rockets, self.input.tapped("airRocket") && self.arms.wait[0] <= 0.0) {
+            let i = self.arms.turn[0] % r.at.len();
+            self.arms.turn[0] += 1;
+            let from = m.out(r.at[i]);
+            let dir = self.sight(&m, from, r.cone);
+            self.launch(from, dir, dot(m.vel, dir).max(0.0), HIGH, m.own);
+            self.arms.wait[0] = AGAIN[0];
+        }
+        if let (Some(g), true) = (guns, self.input.held("airFire")) {
+            let mouths: Vec<V> = g.at.iter().map(|p| m.out(*p)).collect();
+            let dir = self.sight(&m, mouths[0], g.cone);
+            self.shoot(&mouths, dir, dt, &m)
+        }
+    }
+    /// A missile goes off from a place along a way, `carry` m/s faster than it does by itself. `own`: what it was fired
+    /// from; it never meets that.
+    pub fn launch(&mut self, from: V, dir: V, carry: f64, range: f64, own: [Option<ColliderHandle>; 2]) {
+        let a = &mut self.arms;
+        (a.count, a.fired) = (a.count + 1, a.fired + 1);
+        a.missiles.push(Missile { n: a.count, at: from, vel: unit(dir).map(|v| v * (a.numbers.speed + carry)), flown: 0.0, age: 0.0, range, own });
+        a.flashes.push((from, 1.1, 0.0));
+        a.unheard.push((Noise::Launch, from));
+        self.shots(from)
+    }
+    /// The guns are held: rounds from each mouth in turn.
+    fn shoot(&mut self, mouths: &[V], dir: V, dt: f64, m: &Mine) {
+        let n = self.arms.numbers;
+        self.arms.wait[1] -= dt;
+        let mut shots = 0;
+        while self.arms.wait[1] <= 0.0 && shots < 4 {
+            self.arms.wait[1] += 1.0 / n.rate.max(1.0);
+            shots += 1;
+            let from = mouths[self.arms.turn[1] % mouths.len()];
+            self.arms.turn[1] += 1;
+            let l = &mut self.arms.luck;
+            let to = unit([0, 1, 2].map(|i| dir[i] + (l.next() - 0.5) * n.spread));
+            self.bullet(from, to, n.range, n.push, n.dent, m.own);
+            self.arms.unheard.push((Noise::Gun, from));
+        }
+        // (a picture that took long is no burst afterwards)
+        self.arms.wait[1] = self.arms.wait[1].max(0.0);
+        self.shots(m.at)
+    }
+    /// One round, which is there at once: what it met, and where.
+    pub fn bullet(&mut self, from: V, dir: V, range: f64, push: f64, dent: f64, own: [Option<ColliderHandle>; 2]) -> Option<(What, V)> {
+        self.arms.flashes.push((from, 0.9, 0.0));
+        let met = self.met(from, dir, range, 0.0, own);
+        let end = met.map_or(add(from, dir, range), |m| add(from, dir, m.1));
+        if self.arms.streaks.len() < 64 { self.arms.streaks.push((from, end, 0.0)) }
+        let (what, _, who) = met?;
+        self.arms.flashes.push((end, 0.5, 0.0));
+        match (what, who) {
+            (What::Person, Who::Person(i)) => self.people.shot(i, dir, 100.0 * dent, end),
+            (What::Car, Who::Traffic(i)) => self.warm(i, dir, push, dent),
+            (_, Who::Solid(c)) => {
+                if self.solid.who.contains_key(&c) { self.knock(c, 5000.0, dir.map(|v| v * 4.0)); }
+                else if let Some(b) = self.physics.colliders.get(c).and_then(|c| c.parent()) {
+                    let b = &mut self.physics.bodies[b];
+                    // (its weight in a fair part: a wreck is pushed along by a burst)
+                    if b.is_dynamic() { let p = b.mass() * push as f32 * 0.35; b.apply_impulse_at_point(vec(dir) * p, vec(end), true) }
+                }
+            }
+            _ => {}
+        }
+        self.arms.unheard.push((Noise::Hit { metal: what != What::Ground }, end));
+        Some((what, end))
+    }
+    /// The first thing on a way, how far off it is, m, and which one. `r`: half the thickness of what flies, against what stands free.
+    fn met(&self, from: V, dir: V, far: f64, r: f64, own: [Option<ColliderHandle>; 2]) -> Option<(What, f64, Who)> {
+        let p = &self.physics;
+        let other = |h: ColliderHandle, c: &Collider| !own.contains(&Some(h)) && !c.is_sensor();
+        let ask = |bits: u32| QueryFilter { groups: Some(InteractionGroups::new(Group::from_bits_truncate(0xffff), Group::from_bits_truncate(bits), InteractionTestMode::And)), predicate: Some(&other), ..Default::default() };
+        let (free, fast) = (1 << Layer::Vehicle as u32 | 1 << Layer::Character as u32 | 1 << Layer::Prop as u32, 1 << Layer::Terrain as u32 | 1 << Layer::Structure as u32);
+        let mut best: Option<(What, f64, Who)> = None;
+        let mut near = |what: What, t: f64, who: Who| if t <= far && best.is_none_or(|b| t < b.1) { best = Some((what, t, who)) };
+        let sort = |c: ColliderHandle| p.colliders.get(c).map_or(What::Thing, |c| { let g = c.collision_groups().memberships.bits(); if g == 1 << Layer::Terrain as u32 { What::Ground } else if g == 1 << Layer::Vehicle as u32 { What::Car } else { What::Thing } });
+        if r > 0.0 {
+            let how = |r: f64| (Ball::new(r as f32), ShapeCastOptions { max_time_of_impact: far as f32, target_distance: 0.0, stop_at_penetration: true, compute_impact_geometry_on_penetration: false });
+            for (bits, r) in [(free, r), (fast, NOSE)] {
+                let (ball, how) = how(r);
+                if let Some((c, h)) = p.broad.as_query_pipeline(p.narrow.query_dispatcher(), &p.bodies, &p.colliders, ask(bits)).cast_shape(&Pose::from_translation(vec(from)), vec(dir), &ball, how) { near(sort(c), f64::from(h.time_of_impact), Who::Solid(c)) }
+            }
+        } else if let Some((c, t)) = p.broad.as_query_pipeline(p.narrow.query_dispatcher(), &p.bodies, &p.colliders, ask(free | fast)).cast_ray(&Ray::new(vec(from), vec(dir)), far as f32, true) { near(sort(c), f64::from(t), Who::Solid(c)) }
+        for (i, q) in self.people.all.iter().enumerate() {
+            let wide = crate::fight::GIRTH + r.max(0.08);
+            // (most are nowhere near its way, and how high the ground is under those is not asked)
+            if through(q.at, wide, f64::MIN, f64::MAX, from, dir, far).is_none() { continue }
+            let Some(y) = self.footing(q.at).or(self.site.is_none().then_some(0.0)) else { continue };
+            // (as a post as high as they are, or as they lie)
+            let (low, high) = (y + q.body.up, y + q.body.up + if q.body.floored() { 0.5 } else { 1.8 });
+            if let Some(t) = through(q.at, wide, low, high, from, dir, far) { near(What::Person, t, Who::Person(i)) }
+        }
+        // the traffic beyond where it is solid, and as itself where it is
+        if let (Some(t), Some(s)) = (&self.traffic, &self.site) {
+            let end = add(from, dir, far);
+            let (lo, hi) = ([0, 2].map(|i| from[i].min(end[i]) - 4.0), [0, 2].map(|i| from[i].max(end[i]) + 4.0));
+            for (i, c) in t.t.d.cars.iter().enumerate() {
+                let (x, z) = (c.x, -c.y);
+                if c.out || x < lo[0] || x > hi[0] || z < lo[1] || z > hi[1] { continue }
+                let seat = t.seat(i, s);
+                if !seat.seen { continue }
+                let h = t.models.get(seat.model).copied().unwrap_or([2.2, 0.7, 0.9]);
+                if let Some(d) = boxed(seat.at, seat.yaw, [h[0] + r, h[1] * 2.0 + 0.15 + r, h[2] + r], from, dir, far) { near(What::Car, (d - 0.05).max(0.0), Who::Traffic(i)) }
+            }
+        }
+        best
+    }
+    /// what flies goes on, and what was thrown comes to rest: once a step
+    pub(crate) fn fly_on(&mut self, dt: f64) {
+        self.settle(dt);
+        if self.arms.missiles.is_empty() { return }
+        let here = self.here();
+        let mut all = std::mem::take(&mut self.arms.missiles);
+        let mut hits = vec![];
+        all.retain_mut(|m| {
+            let far = long(m.vel) * dt;
+            let dir = unit(m.vel);
+            let next = add(m.at, dir, far);
+            let mut hit = self.met(m.at, dir, far, BALL, m.own).map(|h| add(m.at, dir, h.1));
+            // what is solid is round the player; where one from the air goes there are the ground's heights and the outlines of houses
+            if hit.is_none() { if let Some(s) = &self.site {
+                if let Some(g) = s.level(next[0], next[2], m.at[1]).filter(|g| next[1] < *g + 0.05) { hit = Some([next[0], g, next[2]]) }
+                else if (next[0] - here[0]).long(next[2] - here[2]) > 120.0 && house(s, next) { hit = Some(next) }
+            } }
+            m.vel[1] -= DROP * dt;
+            m.age += dt;
+            m.flown += far;
+            if let Some(h) = hit { hits.push(h); return false }
+            m.at = next;
+            m.flown < m.range && m.age < LIFE
+        });
+        all.append(&mut self.arms.missiles);
+        self.arms.missiles = all;
+        for h in hits { (self.arms.landed, self.arms.last) = (self.arms.landed + 1, Some(h)); let b = self.arms.numbers.blast; self.blast(h, b); }
+    }
+    /// Something goes off at a place. The traffic within reach is knocked loose and thrown, and so are people; what stands
+    /// there breaks if this is enough for it. Says how many it moved. A program and a missile both end here.
+    pub fn blast(&mut self, at: V, b: Blast) -> usize {
+        let part = |p: V| { let d = less(p, at); let l = long(d); (1.0 - l / b.reach.max(0.1), if l > 0.05 { d.map(|v| v / l) } else { [0.0, 1.0, 0.0] }) };
+        // a share of it goes up, whichever way it is
+        let way = |d: V, k: f64, push: f64| [d[0] * k * push, (d[1].max(0.0) * 0.5 + b.lift * 0.55) * k * push, d[2] * k * push];
+        let mut n = self.people.blown(at, b.reach, b.push, 100.0 * b.harm, self.site.as_ref());
+        // the traffic
+        let mut thrown = vec![];
+        if let (Some(t), Some(s)) = (&self.traffic, &self.site) {
+            for (i, c) in t.t.d.cars.iter().enumerate() {
+                if c.out || (c.x - at[0]).abs() > b.reach + 3.0 || (-c.y - at[2]).abs() > b.reach + 3.0 { continue }
+                let seat = t.seat(i, s);
+                if !seat.seen { continue }
+                let (k, d) = part([seat.at[0], seat.at[1] + 0.7, seat.at[2]]);
+                // (from the side of it, and not from its middle)
+                let k = (k + 1.6 / b.reach).min(1.0);
+                if k > 0.08 { thrown.push((i, way(d, k, b.push), k)) }
+            }
+        }
+        // (what is thrown by itself is not thrown again with all the rest)
+        let mut done = vec![];
+        for (i, v, k) in thrown { if let Some(h) = self.fling(i, v, b.harm * k) { done.push(h) } }
+        // parked ones are let go
+        let parked: Vec<_> = self.left.iter().filter_map(|l| if let Empty::Car(c) = &l.what { let (k, d) = part(c.0.pose(&self.physics).0); (k > 0.05).then_some((l.n, way(d, k, b.push), k)) } else { None }).collect();
+        for (i, v, k) in parked { if let Some(h) = self.roll(i, v, b.harm * k) { done.push(h) } }
+        n += done.len();
+        // everything that is loose already, the player's own car as well
+        let mine = self.car.as_ref().map(|c| c.body);
+        let mut own = 0.0;
+        for (h, body) in self.physics.bodies.iter_mut() {
+            if !body.is_dynamic() || done.contains(&h) { continue }
+            let (k, d) = part(of(body.translation()));
+            if k <= 0.0 { continue }
+            let light = (900.0 / f64::from(body.mass()).max(900.0)).sqrt();
+            let v = way(d, k, b.push * light);
+            let spin = [d[2] * k * 5.0 * light, 0.0, -d[0] * k * 5.0 * light];
+            body.set_linvel(body.linvel() + vec(v), true);
+            body.set_angvel(body.angvel() + vec(spin), true);
+            if mine == Some(h) { own = k }
+            n += 1
+        }
+        if own > 0.0 { if let Some(c) = &mut self.car { c.state.damage = (c.state.damage + b.harm * own * 0.5).min(1.0) } }
+        // and what stands about and can break, as near as it comes
+        let mut near: Vec<_> = self.solid.who.iter().filter(|(_, w)| w.0.hold.is_finite()).filter_map(|(c, w)| { let q = beside(&w.0, at); let (k, d) = part(q); (k > 0.0 && b.energy * k * k >= w.0.hold).then_some((foot_of(&w.0), *c, b.energy * k * k, way(d, k, b.push * 0.6))) }).collect();
+        near.sort_by_key(|n| n.0);
+        for (_, c, j, v) in near { if self.knock(c, j, v).is_some() { n += 1 } }
+        let walls = self.site.as_ref().is_some_and(|s| s.inside(at[0], at[2], b.reach.min(6.0)));
+        let a = &mut self.arms;
+        if a.fires.len() >= 12 { a.fires.remove(0); }
+        a.fires.push((at, b.reach, 0.0));
+        a.unheard.push((Noise::Blast { reach: b.reach, walls }, at));
+        n
+    }
+    /// A car of the traffic is nobody's from now on: a body like any other, that goes off at `v`.
+    fn fling(&mut self, i: usize, v: V, harm: f64) -> Option<RigidBodyHandle> {
+        let World { traffic: Some(t), site: Some(s), physics: p, arms: a, .. } = self else { return None };
+        let (seat, c) = (t.seat(i, s), &t.t.d.cars[i]);
+        let (fast, yaw) = (c.v, seat.yaw);
+        let half = t.models.get(seat.model).copied().unwrap_or([2.2, 0.7, 0.9]);
+        t.take(i, p);
+        if a.flung.len() >= WRECKS { let f = a.flung.remove(0); p.remove(f.body); t.back(f.i) }
+        let l = &mut a.luck;
+        let spin = [v[2] * 0.16 + (l.next() - 0.5) * 2.0, (l.next() - 0.5) * 3.0, -v[0] * 0.16 + (l.next() - 0.5) * 2.0];
+        let b = p.bodies.insert(RigidBodyBuilder::dynamic().ccd_enabled(true)
+            .pose(Pose::from_parts(vec([seat.at[0], seat.at[1] + half[1] + 0.05, seat.at[2]]), Rotation::from_rotation_y(-yaw as f32) * Rotation::from_rotation_z(seat.pitch as f32)))
+            .linvel(vec([v[0] + yaw.cos() * fast, v[1], v[2] + yaw.sin() * fast])).angvel(vec(spin)).angular_damping(0.4));
+        let c = p.colliders.insert_with_parent(Physics::describe(ColliderBuilder::cuboid(half[0] as f32, half[1] as f32, half[2] as f32).mass((half[0] * half[1] * half[2] * 1010.0) as f32).friction(0.55).restitution(0.2), Layer::Vehicle, true), b, &mut p.bodies);
+        p.show(c);
+        a.flung.push(Flung { i, model: seat.model, body: b, half, harm: harm.min(1.0), age: 0.0 });
+        Some(b)
+    }
+    /// A round lands on a car of the traffic: it warms, and a burst knocks it loose.
+    fn warm(&mut self, i: usize, dir: V, push: f64, dent: f64) {
+        let a = &mut self.arms;
+        let h = match a.heat.iter_mut().find(|h| h.0 == i) { Some(h) => { h.1 += push; h.1 } None => { a.heat.push((i, push)); push } };
+        if h >= LOOSE { a.heat.retain(|h| h.0 != i); self.fling(i, [dir[0] * push, 2.5, dir[2] * push], dent * 3.0); }
+    }
+    /// a parked car is let go and thrown; it stands wherever it comes to rest
+    fn roll(&mut self, n: u32, v: V, harm: f64) -> Option<RigidBodyHandle> {
+        let Empty::Car(c) = &mut self.left.iter_mut().find(|l| l.n == n)?.what else { return None };
+        if !self.arms.rolling.iter().any(|r| r.0 == n) { c.0.park(&mut self.physics, false); self.arms.rolling.push((n, 0.0)) }
+        c.0.state.damage = (c.0.state.damage + harm).min(1.0);
+        c.0.shove(&mut self.physics, v, [v[2] * 0.16, 0.4, -v[0] * 0.16]);
+        Some(c.0.body)
+    }
+    /// What was thrown comes to rest, and is forgotten once it is old and nobody is near.
+    fn settle(&mut self, dt: f64) {
+        let here = self.here();
+        let World { arms: a, physics: p, traffic, left, .. } = self;
+        for h in &mut a.heat { h.1 -= LOOSE / COOL * dt * 0.5 }
+        a.heat.retain(|h| h.1 > 0.0);
+        a.flung.retain_mut(|f| {
+            f.age += dt;
+            let q = of(p.bodies[f.body].translation());
+            let off = (q[0] - here[0]).long(q[2] - here[2]);
+            let keep = off < GONE && (f.age < LIES || off < 60.0) && q[1] > here[1] - 300.0;
+            if !keep { p.remove(f.body); if let Some(t) = traffic { t.back(f.i) } }
+            keep
+        });
+        a.rolling.retain_mut(|(n, still)| {
+            let Some(l) = left.iter_mut().find(|l| l.n == *n) else { return false };
+            let Empty::Car(c) = &mut l.what else { return false };
+            c.0.control(crate::car::Controls { handbrake: true, ..Default::default() });
+            c.0.tick(p, dt, None);
+            let b = &p.bodies[c.0.body];
+            *still = if long(of(b.linvel())) < 0.15 && long(of(b.angvel())) < 0.15 { *still + dt } else { 0.0 };
+            if *still < 0.6 { return true }
+            c.0.park(p, true);
+            l.stood = crate::rides::car_box(p, &c.0, &c.1);
+            false
+        });
+    }
+    /// how old what is to be seen is, and whether anybody listens: once a picture
+    pub(crate) fn fade(&mut self, dt: f64) {
+        let a = &mut self.arms;
+        a.streaks.retain_mut(|s| { s.2 += dt; s.2 < STREAK });
+        a.flashes.retain_mut(|s| { s.2 += dt; s.2 < FLASH });
+        a.fires.retain_mut(|s| { s.2 += dt; s.2 < FIRE });
+        // (a program with no sound does not gather them for ever)
+        if a.unheard.len() > 200 { a.unheard.clear() }
+    }
+    /// The player shoots: whoever is on foot near by runs.
+    fn shots(&mut self, at: V) { if self.arms.alarm <= 0.0 { self.arms.alarm = 0.4; self.people.scare([at[0], at[2]], 38.0) } }
+}
+#[derive(Clone, Copy, Debug)]
+enum Who { Solid(ColliderHandle), Person(usize), Traffic(usize) }
+
+fn foot_of(p: &Post) -> [i32; 2] { crate::solid::foot(p.at) }
+/// the place of a post, or of a piece of a wall, that is nearest to another
+fn beside(p: &Post, at: V) -> V {
+    let l = p.run[0] * p.run[0] + p.run[1] * p.run[1];
+    let t = if l > 0.0 { (((at[0] - p.at[0]) * p.run[0] + (at[2] - p.at[1]) * p.run[1]) / l).clamp(-1.0, 1.0) } else { 0.0 };
+    [p.at[0] + p.run[0] * t, at[1].clamp(p.y, p.y + p.high), p.at[1] + p.run[1] * t]
+}
+/// is this in a house?
+fn house(s: &Site, at: V) -> bool { s.homes(at[0], at[2], 60.0).any(|b| crate::plan::within(&b.ring, at[0], at[2]) && s.ground(b.mid[0], b.mid[1]).is_some_and(|g| at[1] < g + b.height)) }
+/// how far along a way it meets a post that stands from `low` to `high`
+fn through(p: [f64; 2], r: f64, low: f64, high: f64, from: V, dir: V, far: f64) -> Option<f64> {
+    let (x, z) = (from[0] - p[0], from[2] - p[1]);
+    let (a, b, c) = (dir[0] * dir[0] + dir[2] * dir[2], x * dir[0] + z * dir[2], x * x + z * z - r * r);
+    let t = if c <= 0.0 { 0.0 } else { let d = b * b - a * c; if d < 0.0 || a < 1e-9 { return None } (-b - d.sqrt()) / a };
+    let y = from[1] + dir[1] * t;
+    (t >= 0.0 && t <= far && y > low && y < high).then_some(t)
+}
+/// and a box that stands on the ground at `at` and looks `yaw`; half its length, its height and half its width
+fn boxed(at: V, yaw: f64, [l, h, w]: V, from: V, dir: V, far: f64) -> Option<f64> {
+    let (s, c) = yaw.sin_cos();
+    let into = |v: V| [v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c];
+    let (o, d) = (into(less(from, at)), into(dir));
+    let (mut a, mut b) = (0.0f64, far);
+    for (i, (lo, hi)) in [(-l, l), (0.0, h), (-w, w)].into_iter().enumerate() {
+        if d[i].abs() < 1e-9 { if o[i] < lo || o[i] > hi { return None } continue }
+        let (p, q) = ((lo - o[i]) / d[i], (hi - o[i]) / d[i]);
+        (a, b) = (a.max(p.min(q)), b.min(p.max(q)));
+    }
+    (a <= b).then_some(a)
+}
+/// the turn whose x is `f`, whose y is `u` and whose z is `r`
+pub fn basis(f: V, u: V, r: V) -> Quat {
+    let t = f[0] + u[1] + r[2];
+    if t > 0.0 { let s = (t + 1.0).sqrt() * 2.0; [(u[2] - r[1]) / s, (r[0] - f[2]) / s, (f[1] - u[0]) / s, s / 4.0] }
+    else if f[0] > u[1] && f[0] > r[2] { let s = (1.0 + f[0] - u[1] - r[2]).sqrt() * 2.0; [s / 4.0, (u[0] + f[1]) / s, (r[0] + f[2]) / s, (u[2] - r[1]) / s] }
+    else if u[1] > r[2] { let s = (1.0 + u[1] - f[0] - r[2]).sqrt() * 2.0; [(u[0] + f[1]) / s, s / 4.0, (r[1] + u[2]) / s, (r[0] - f[2]) / s] }
+    else { let s = (1.0 + r[2] - f[0] - u[1]).sqrt() * 2.0; [(r[0] + f[2]) / s, (r[1] + u[2]) / s, s / 4.0, (f[1] - u[0]) / s] }
+}

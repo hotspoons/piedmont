@@ -346,7 +346,7 @@ impl Atlas {
         let scale = l.scale / u;
         let mut sheets = self.squares.sync(g, s, &l, l.scale, wait);
         if !s.chart.ready() { return }
-        if !self.open && (hidden || w.board.hidden || !self.shown || self.squares.index.is_none()) { s.chart.hide(); return }
+        if !self.open && (hidden || w.board.hidden || w.hides("minimap") || !self.shown || self.squares.index.is_none()) { s.chart.hide(); return }
         if self.squares.index.is_none() { sheets.clear() }
         let mut p = Pen { out: std::mem::take(&mut self.ink), u };
         p.out.clear();

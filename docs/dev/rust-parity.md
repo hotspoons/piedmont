@@ -15,7 +15,7 @@ The order of the work, who has what, and what must land in both versions: [rust-
 | Steps, doors, rooms and stairs; then macOS menus and full screen, the HUD, first person in the car, choosing a game in the menu; then loading and memory of large maps | `look/rust` |
 | The map and routes; then things that break; then weapons | `look/rust-people` |
 | What stands about a place: walls by class of building, upkeep; then undergrowth, shrubs, crops, litter; then rocks, retaining walls, guard rails, masts, more road signs | `look/rust-places` |
-| Ray traced renderer, off unless chosen | `look/rust-rays` |
+| Ray traced renderer, off unless chosen: reflections, lamps, insides (`ray-tracing.md`) | `look/rust-rays` |
 
 ## Parts that can be given away
 
@@ -23,7 +23,7 @@ Each is nearly alone in its files.
 
 | | Size | Touches |
 |---|---|---|
-| Weapons on vehicles, and what they hit | L | new `engine/arms.rs`, `view/figures/`, `engine/lib.rs` (one system), `sound/sfx.rs` |
+| A weapon in the hand, a gun out of the window, dents | L | `engine/arms.rs`, `view/arms.rs`, `view/figures/` |
 | Undergrowth, tufts, shrubs at houses, crops, strays | L | new `view/under.rs`, `render/grove.rs`, `view/trees/species.rs` |
 | Air traffic | L | new `engine/flights.rs`, new `view/flights.rs`, `render/things.rs` |
 | Real weather | M | new `engine/weather/real.rs`, `engine/weather/mod.rs`; needs a rule for asking outside services |
@@ -110,7 +110,7 @@ Each is nearly alone in its files.
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
 | Things that break: trees, poles, signs, fences, barriers, railings | `world/physics.ts`, `worldbodies.ts` | In, by one rule of energy; a loose piece does not touch vehicles; it is not heard as what it is | - | `engine/wreck.rs`, `view/props.rs` |
-| Missiles, machine gun, explosions | `game/combat/` | Missing | L | see above |
+| Missiles, machine gun, explosions | `game/combat/` | In, for cars, aircraft and what else has mounts; a missile passes what it is carried by until it is clear of it. Fire and smoke are not drawn with ray tracing; a missile's smoke goes when it does; houses, roads and earth take no harm | - | `engine/arms.rs`, `view/arms.rs`, `render/puffs.rs` |
 | Races: gates, countdown, times | `game/race/` | Missing | M | see above |
 | Loops and ramps on real roads | `game/stunt/` | Missing | L | see above |
 
@@ -199,14 +199,14 @@ Each is nearly alone in its files.
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
 | Engine simulator, tyres, wind, surroundings, steps, horn, thunder, passing cars | `game/audio/`, `vehicle/enginesound.ts` | There. Within 0.1 dB of the web game's own path over one drive. Nobody has judged it by ear for certain |  |  |
-| Flags, crossing signals, aircraft overhead, trains, weapons, things that break | `audio/worldsounds.ts`, `things.ts`, `roar.ts` | Missing | M | `sound/place.rs`, `sound/others.rs` |
+| Flags, crossing signals, aircraft overhead, trains, things that break | `audio/worldsounds.ts`, `things.ts`, `roar.ts` | Missing. Weapons are heard | M | `sound/place.rs`, `sound/others.rs` |
 | Volumes by family | `session/gamesettings.ts` | Missing | S | `sound/sfx.rs`, `view/menu.rs` |
 
 ## Levels and games
 
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
-| Games in TypeScript, unchanged | `session/program.ts` | Partly: the whole API answers. Looks, time, weather, hiding and the free camera do nothing | M | `script/lib.rs`, `rust/script/native.ts` |
+| Games in TypeScript, unchanged | `session/program.ts` | Partly: the API answers, and looks, hour, weather, hiding and the free camera do what they do in the page. A look changes the 16 numbers of the light this engine has, weather, season and the clock's speed; its other knobs are left alone. The clocks of the United States have their summer time, elsewhere it is the hour by the sun. Not: `api.upkeep`, `audio`, `models`, `placed`, blasts and hits on traffic from a program; `ui.mode`, `ui.settings` and `ui.hud` | M | `engine/looks.rs`, `script/lib.rs`, `rust/script/native.ts` |
 | Choosing a game from the menu | `session/builtin.ts` | Missing: by the command line or the address | S | `view/menu.rs`, `app/lib.rs`, `web/lib.rs` |
 | Levels: start points, goals, zones, people, pick-ups, looks | `game/world/level.ts`, `points.ts`, `session/ecsconfig.ts`, `objectives.ts` | Missing | L | new `engine/level.rs`, `script/lib.rs` |
 | Detail levels, and a governor that holds the frame rate | `session/detail.ts`, `governor.ts` | Missing: one level | M | `view/lib.rs`, `render/scene.rs` |

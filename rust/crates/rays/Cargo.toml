@@ -4,14 +4,14 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "The second renderer: the same scene, its light followed by a graphics card's own ray tracing. No window, files, threads or clock"
+description = "The second renderer: the same scene, its light followed by a graphics card's own ray tracing. No window, files or threads"
 
 [dependencies]
+pollster = "1.0.3"
 piedmont-render = { path = "../render" }
 serde_json = "1"
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl"] }
 
 [dev-dependencies]
 naga = { version = "31.0.1", features = ["wgsl-in", "msl-out", "hlsl-out", "spv-out"] }
-pollster = "1.0.3"
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl", "vulkan"] }

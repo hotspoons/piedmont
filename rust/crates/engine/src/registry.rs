@@ -65,6 +65,8 @@ impl Registry {
     pub fn unhook(&mut self, who: &str) {
         for s in &mut self.systems { s.before.retain(|h| h.who != who); s.after.retain(|h| h.who != who); s.instead.retain(|h| h.who != who) }
     }
+    /// takes a subsystem out; false: there was none of that name
+    pub fn remove(&mut self, name: &str) -> bool { let n = self.systems.len(); self.systems.retain(|s| s.name != name); n > self.systems.len() }
     pub fn switch(&mut self, name: &str, on: bool) -> Result<(), String> { self.at(name)?.off = !on; Ok(()) }
 
     /// runs every subsystem of one rate, in order

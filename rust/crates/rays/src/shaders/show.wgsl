@@ -9,3 +9,6 @@ fn at(p: vec2i) -> vec3f { let q = vec2u(clamp(p, vec2i(0), vec2i(told.size) - 1
   let p = v.uv * vec2f(told.size) - 0.5; let i = vec2i(floor(p + 1e-3)); let f = clamp(p - vec2f(i), vec2f(0), vec2f(1));
   return vec4f(mix(mix(at(i), at(i + vec2i(1, 0)), f.x), mix(at(i + vec2i(0, 1)), at(i + 1), f.x), f.y), 1);
 }
+@group(0) @binding(2) var ready: texture_2d<f32>;
+/// the same of a picture that has every dot
+@fragment fn whole(v: Out) -> @location(0) vec4f { return vec4f(textureLoad(ready, vec2i(v.clip.xy), 0).rgb, 1); }

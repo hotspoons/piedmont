@@ -1,10 +1,14 @@
-//! The tracer's program: its own two files, and of the other renderer's shaders whatever those ask for. So a wall, a street
+//! The tracer's program: its own files, and of the other renderer's shaders whatever those ask for. So a wall, a street
 //! or a lawn is described once, and is the same in both. The other files are taken apart into functions, structures and
 //! constants, and only what somebody uses comes along: no textures nobody reads, and none of their entry points.
 use piedmont_render::wgsl;
 use std::collections::{BTreeMap, BTreeSet};
 
-const OWN: [&str; 2] = [include_str!("shaders/hit.wgsl"), include_str!("shaders/path.wgsl")];
+const HIT: [&str; 2] = [include_str!("shaders/hit.wgsl"), include_str!("shaders/chance.wgsl")];
+/// one that follows light, one that plants grass, and one that makes a picture of what the first found
+pub const TRACE: &[&str] = &[HIT[0], HIT[1], include_str!("shaders/path.wgsl")];
+pub const PLANT: &[&str] = &[HIT[0], HIT[1], include_str!("shaders/plant.wgsl")];
+pub const DENOISE: &[&str] = &[include_str!("shaders/denoise.wgsl")];
 pub const SHOW: &str = include_str!("shaders/show.wgsl");
 /// a file and the names in it that mean something else elsewhere
 const THEIRS: &[(&str, &[(&str, &str)])] = &[("frame", &[]), ("lamps", &[]), ("light", &[]), ("dome", &[]), ("sky", &[("hash", "star_hash"), ("V", "SkyV")]), ("haze", &[]), ("shadow", &[]), ("stuff", &[]), ("sward", &[]), ("spot", &[]), ("bed", &[]), ("room", &[]), ("walls", &[]), ("joinery", &[]), ("front", &[]), ("road", &[("V", "RoadV")]), ("flora", &[]), ("ground", &[("V", "GroundV")]), ("water", &[("V", "WaterV")])];
@@ -30,7 +34,7 @@ fn items(text: &str) -> Vec<(String, String)> {
     }
     out
 }
-pub fn program() -> Result<String, String> {
+pub fn program(own: &[&str]) -> Result<String, String> {
     let mut known: BTreeMap<String, String> = BTreeMap::new();
     let mut twice = BTreeSet::new();
     for (file, other) in THEIRS {
@@ -38,7 +42,7 @@ pub fn program() -> Result<String, String> {
         let text: String = split(&text).map(|w| other.iter().find(|o| o.0 == w).map_or(w, |o| o.1)).collect();
         for (name, item) in items(&text) { if known.get(&name).is_some_and(|was| *was != item) { twice.insert(name.clone()); } known.entry(name).or_insert(item); }
     }
-    let own: Vec<(String, String)> = OWN.iter().flat_map(|t| items(t)).collect();
+    let own: Vec<(String, String)> = own.iter().flat_map(|t| items(t)).collect();
     if let Some(n) = own.iter().find(|o| known.contains_key(&o.0)) { return Err(format!("{} is somebody else's name", n.0)) }
     let mut out = String::from("enable wgpu_ray_query;\nenable wgpu_binding_array;\n");
     let mut open: Vec<String> = own.into_iter().map(|o| o.1).collect();
@@ -61,9 +65,11 @@ mod tests {
     /// The program is sound, and can be written for each of the three ways that have ray queries. (Whether their own compilers take it only they can say.)
     #[test]
     fn it_is_sound_and_can_be_written_for_every_card() {
-        let text = program().unwrap();
-        let m = read::parse_str(&text).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
-        let info = Validator::new(ValidationFlags::all(), Capabilities::all()).validate(&m).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
+        for own in [TRACE, PLANT, DENOISE] { sound(&program(own).unwrap()) }
+    }
+    fn sound(text: &str) {
+        let m = read::parse_str(text).unwrap_or_else(|e| panic!("{}", e.emit_to_string(text)));
+        let info = Validator::new(ValidationFlags::all(), Capabilities::all()).validate(&m).unwrap_or_else(|e| panic!("{}", e.emit_to_string(text)));
         back::spv::write_vec(&m, &info, &back::spv::Options { lang_version: (1, 4), ..Default::default() }, None).unwrap();
         let mut msl = back::msl::Options { lang_version: (2, 4), fake_missing_bindings: true, ..Default::default() };
         msl.zero_initialize_workgroup_memory = false;

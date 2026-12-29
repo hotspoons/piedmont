@@ -130,7 +130,8 @@ const CELLS: usize = 64;
 const RADIUS: f64 = 180.0;
 const COVER: f64 = 0.15;
 /// `cut`: how many tunnels' mouths it is cut open for
-struct Patch { body: RigidBodyHandle, at: [f64; 2], cut: usize }
+/// `whole`: it was all there when this was made
+struct Patch { body: RigidBodyHandle, at: [f64; 2], cut: usize, whole: bool }
 /// The ground under the player as height fields, 64 m square with a height each metre: `terrain.ts`. It is sampled from
 /// whatever `height` answers, so the drawn ground and the solid one are the same.
 #[derive(Default)]
@@ -138,16 +139,19 @@ pub struct Terrain { tiles: BTreeMap<(i32, i32), Patch>, /** the one that is bei
 /// heights along a side
 const N: usize = CELLS + 1;
 /// a height field as far as it is made
-struct Half { key: (i32, i32), h: Vec<f32>, good: usize, sum: f64, at: usize }
+/// `gone`: posts with nothing under them; `open`: some were not there yet
+struct Half { key: (i32, i32), h: Vec<f32>, good: usize, sum: f64, at: usize, gone: Vec<usize>, open: bool }
 impl Half {
-    fn new(key: (i32, i32)) -> Half { Half { key, h: vec![f32::NAN; N * N], good: 0, sum: 0.0, at: 0 } }
+    fn new(key: (i32, i32)) -> Half { Half { key, h: vec![f32::NAN; N * N], good: 0, sum: 0.0, at: 0, gone: vec![], open: false } }
     /// so many more rows; how many there were left to make
     fn rows(&mut self, most: usize, height: &dyn Fn(f64, f64) -> Option<f64>) -> usize {
         let (x0, z0) = (f64::from(self.key.0) * TILE, f64::from(self.key.1) * TILE);
         let to = (self.at + most.min(N)).min(N);
         // rapier's columns are x and its rows z
         for a in self.at..to { for b in 0..N {
-            let Some(y) = height(x0 + (a as f64 / CELLS as f64) * TILE, z0 + (b as f64 / CELLS as f64) * TILE).filter(|y| y.is_finite()) else { continue };
+            let Some(y) = height(x0 + (a as f64 / CELLS as f64) * TILE, z0 + (b as f64 / CELLS as f64) * TILE) else { self.open = true; continue };
+            // (not a number: there is nothing there, and there will not be)
+            if !y.is_finite() { self.gone.push(a * N + b); continue }
             self.h[a * N + b] = y as f32;
             self.good += 1;
             self.sum += y;
@@ -193,8 +197,8 @@ impl Terrain {
         let cuts = |k: (i32, i32)| -> Vec<Mouth> { let at = [(f64::from(k.0) + 0.5) * TILE, (f64::from(k.1) + 0.5) * TILE]; mouths.iter().filter(|m| m.near(at, TILE * 0.71 + 1.0)).copied().collect() };
         if self.mark != mark {
             (self.mark, self.none, self.half) = (mark, Default::default(), None);
-            // (one that was made before the road into the hill was there is made again)
-            if !mouths.is_empty() { self.tiles.retain(|k, t| { let keep = cuts(*k).len() <= t.cut; if !keep { p.remove(t.body) } keep }) }
+            // (one that was made before the road into the hill was there is made again, and so is one that some ground was missing of)
+            if !mouths.is_empty() || self.tiles.values().any(|t| !t.whole) { self.tiles.retain(|k, t| { let keep = t.whole && cuts(*k).len() <= t.cut; if !keep { p.remove(t.body) } keep }) }
         }
         self.tiles.retain(|k, t| { let keep = away(*k) < RADIUS + TILE * 1.5; if !keep { p.remove(t.body) } keep });
         let mut made = 0;
@@ -212,7 +216,7 @@ impl Terrain {
             if !self.finish(p, h, &cuts(k)) { self.none.insert(k); }
         }
     }
-    fn finish(&mut self, p: &mut Physics, Half { key: (i, j), mut h, good, sum, .. }: Half, mouths: &[Mouth]) -> bool {
+    fn finish(&mut self, p: &mut Physics, Half { key: (i, j), mut h, good, sum, gone: none, open: some, .. }: Half, mouths: &[Mouth]) -> bool {
         let (x0, z0) = (f64::from(i) * TILE, f64::from(j) * TILE);
         if (good as f64) < (N * N) as f64 * COVER { return false }
         let mean = (sum / good as f64) as f32;
@@ -221,11 +225,12 @@ impl Terrain {
         // a square that reaches into a tunnel's mouth is no ground
         let open = |a: usize, b: usize| [(0, 0), (0, 1), (1, 0), (1, 1)].iter().any(|(k, l)| { let q = [x0 + (a + k) as f64, f64::from(h[(a + k) * N + b + l]), z0 + (b + l) as f64]; mouths.iter().any(|m| m.has(q)) });
         let gone: Vec<(usize, usize)> = if mouths.is_empty() { vec![] } else { (0..CELLS * CELLS).map(|i| (i / CELLS, i % CELLS)).filter(|c| open(c.0, c.1)).collect() };
+        let gone: Vec<(usize, usize)> = if none.is_empty() { gone } else { let none: BTreeSet<usize> = none.into_iter().collect(); (0..CELLS * CELLS).map(|i| (i / CELLS, i % CELLS)).filter(|(a, b)| gone.contains(&(*a, *b)) || [(0, 0), (0, 1), (1, 0), (1, 1)].iter().any(|(k, l)| none.contains(&((a + k) * N + b + l)))).collect() };
         let mut field = HeightField::new(Array2::new(N, N, h), Vector::new(TILE as f32, 1.0, TILE as f32));
         for (a, b) in gone { field.set_cell_status(b, a, HeightFieldCellStatus::CELL_REMOVED) }
         let c = ColliderBuilder::new(SharedShape::new(field)).friction(1.0);
         let body = p.fixed([at[0], 0.0, at[1]], Physics::describe(c, Layer::Terrain, false));
-        self.tiles.insert((i, j), Patch { body, at, cut: mouths.len() });
+        self.tiles.insert((i, j), Patch { body, at, cut: mouths.len(), whole: !some });
         true
     }
 }

@@ -56,7 +56,7 @@ pub fn things(w: &World) -> Vec<Thing> {
         for c in &g.cars { if !w.standing.left(&c.key()) { let far = off(c.at); if far < PARKED { car(&mut out, m, (c.at, c.turn), c.half(), hex(c.paint), 0.33, 0.0, 0.0, far * PLAIN) } } }
     }
     for l in w.standing.loose.values() { let far = off(l.at); if far < PARKED { car(&mut out, m, ([l.at[0], l.at[1] + 0.02, l.at[2]], l.turn), l.car.half(), hex(l.car.paint), 0.33, 0.0, 0.0, far * PLAIN) } }
-    if let Some(t) = &w.traffic {
+    if let Some(t) = w.traffic.as_ref().filter(|_| !w.hides("traffic")) {
         for (i, s) in w.seats().into_iter().enumerate() {
             let far = off(s.at);
             if far > 1500.0 { continue }
@@ -65,6 +65,15 @@ pub fn things(w: &World) -> Vec<Thing> {
             let gone = s.at[0] * s.yaw.cos() + s.at[2] * s.yaw.sin();
             car(&mut out, m, yaw_pose(s.at, s.yaw, s.pitch), half, painted(i), 0.33, 0.0, gone / 0.33, far);
         }
+    }
+    // what was thrown lies about as it fell
+    for f in &w.arms.flung {
+        let Some(b) = w.physics.bodies.get(f.body) else { continue };
+        let (p, r) = (b.translation(), b.rotation());
+        let q = [r.x, r.y, r.z, r.w].map(f64::from);
+        let (d, dark) = (turn(q, [0.0, -f.half[1], 0.0]), 1.0 - 0.6 * f.harm);
+        let at = [f64::from(p.x) + d[0], f64::from(p.y) + d[1], f64::from(p.z) + d[2]];
+        car(&mut out, m, (at, q), f.half, painted(f.i).map(|v| (f64::from(v) * dark) as u8), 0.33, 0.0, 0.0, off(at));
     }
     if let Some(f) = m.figures.get("person") { for p in &w.people.all {
         let Some(y) = w.footing(p.at) else { continue };
@@ -116,7 +125,7 @@ pub fn lights(w: &World) -> (Vec<Lamp>, usize) {
         if l.red { for s in sides(l.tail[2]) { out.push(Lamp { at: put(l.tail, s), ..two[2] }) } }
     }
     let own = out.len();
-    if let Some(t) = &w.traffic {
+    if let Some(t) = w.traffic.as_ref().filter(|_| !w.hides("traffic")) {
         let mut near: Vec<_> = w.seats().into_iter().map(|s| ((0..3).map(|i| (s.at[i] - w.camera.eye[i]).powi(2)).sum::<f64>().sqrt(), s)).filter(|s| s.0 < 1500.0).collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         for (far, s) in near {
@@ -157,6 +166,16 @@ fn stand(out: &mut Vec<Thing>, row: &Row, s: &State, time: f64, aboard: bool) {
 /// What has no shape, as blocks: what a game marks, a vehicle that is drawn as none of ours, and whatever is longer than a car.
 pub fn blocks(w: &World) -> Vec<Block> {
     let mut out: Vec<Block> = w.board.marks.iter().map(|m| block(yaw_pose(m.at, m.yaw, 0.0), [0.0; 3], m.half, m.tint)).collect();
+    // a post in a ring with a ball on it (`markers.ts`)
+    for (p, tint) in &w.board.pins {
+        let y = w.ground(p[0], p[1]).unwrap_or(0.0);
+        let at = [p[0], y, p[1]];
+        let glow = tint.map(|c| c * 1.6);
+        out.push(block(yaw_pose(at, 0.0, 0.0), [0.0, 1.5, 0.0], [0.1, 1.5, 0.1], *tint));
+        for turned in [0.0, std::f64::consts::FRAC_PI_4] { out.push(block(yaw_pose(at, turned + w.time, 0.0), [0.0, 3.2, 0.0], [0.42, 0.42, 0.42], glow)) }
+        const N: i32 = 20;
+        for i in 0..N { let a = f64::from(i) * std::f64::consts::TAU / f64::from(N); out.push(block(yaw_pose(at, a, 0.0), [2.5, 0.15, 0.0], [0.3, 0.03, 0.41], glow)) }
+    }
     // the mark of a blow: a star that opens and is gone in a sixth of a second (`flashes` in crowdmesh.ts)
     for (at, t, turned) in &w.people.sparks {
         let (k, c) = (t / SPARK, &w.camera);

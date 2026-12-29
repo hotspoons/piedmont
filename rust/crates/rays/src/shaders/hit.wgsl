@@ -1,7 +1,9 @@
 // What a ray met: a number and a triangle, turned into a place in the scene and what it is made of. The scene's numbers lie
 // in a few large buffers (arena.rs); a `Row` says what those of one part mean (world.rs).
 struct Row { a: vec4u, b: vec4u, c: vec4f }
-@group(2) @binding(0) var world_: acceleration_structure;
+/// what stands still, and what moves or is near by only for now
+@group(2) @binding(0) var still_: acceleration_structure;
+@group(2) @binding(5) var near_: acceleration_structure;
 @group(2) @binding(1) var<storage, read> rows: array<Row>;
 /// two to a piece: its photograph and what grows on it
 @group(2) @binding(4) var photos: binding_array<texture_2d<f32>, 1024>;
@@ -13,15 +15,30 @@ struct Row { a: vec4u, b: vec4u, c: vec4f }
 @group(3) @binding(5) var<storage, read> chunk5: array<u32>;
 @group(3) @binding(6) var<storage, read> chunk6: array<u32>;
 @group(3) @binding(7) var<storage, read> chunk7: array<u32>;
+struct Told {
+  /// how many dots are traced, how many pictures are in the sum before this one, and another number for every one
+  size: vec2u, before: u32, seed: u32,
+  /// from surface to surface; m; how rough a thing may be and still have what it mirrors followed; how wide a dot is, a metre away
+  bounces: u32, reach: f32, mirrors: f32, spread: f32,
+  /// how far from the middle of a dot its ray goes; how many of the first rows moved; paths to a dot
+  jitter: vec2f, moving: u32, rays: u32,
+  /// the picture before: `clip` of its frame, and where its eye was; w: 1 if there was one
+  was_clip: mat4x4f, was_eye: vec4f,
+  /// how many dots the whole picture has, how hard noise is smoothed away
+  whole: vec2u, smooth_: f32, spare: f32,
+  /// how many stretches of road are lower than the sea and dry; from where to where each goes, and then how far beside it there is none
+  dry: vec4u, dry_at: array<vec4f, 48>,
+}
+@group(3) @binding(8) var<uniform> told: Told;
 fn word(chunk: u32, i: u32) -> u32 {
   switch (chunk) {
     case 0u: { return chunk0[i]; } case 1u: { return chunk1[i]; } case 2u: { return chunk2[i]; } case 3u: { return chunk3[i]; }
     case 4u: { return chunk4[i]; } case 5u: { return chunk5[i]; } case 6u: { return chunk6[i]; } default: { return chunk7[i]; }
   }
 }
-const GROUND_ = 0u; const WAY_ = 1u; const HOUSE_ = 2u; const WATER_ = 3u; const THING_ = 4u; const LEAF_ = 5u; const WOOD_ = 6u; const FAR_ = 7u; const BLOCK_ = 8u;
+const GROUND_ = 0u; const WAY_ = 1u; const HOUSE_ = 2u; const WATER_ = 3u; const THING_ = 4u; const LEAF_ = 5u; const WOOD_ = 6u; const FAR_ = 7u; const BLOCK_ = 8u; const GRASS_ = 9u; const WIRE_ = 10u; const SEA_ = 11u;
 /// words to a corner, by kind
-var<private> strides: array<u32, 9> = array(7u, 14u, 16u, 9u, 6u, 8u, 8u, 7u, 3u);
+var<private> strides: array<u32, 12> = array(7u, 14u, 16u, 9u, 6u, 8u, 8u, 7u, 3u, 6u, 3u, 3u);
 
 /// a triangle that was met: where its three corners begin, and how much of each there is
 struct Tri { row: Row, kind: u32, chunk: u32, i: vec3u, w: vec3f }
@@ -41,8 +58,8 @@ fn all_uv(t: Tri) -> vec2f { return unpack2x16unorm(word(t.chunk, t.i.x + 4u)) *
 fn all8(t: Tri, o: u32) -> vec4f { return unpack4x8unorm(word(t.chunk, t.i.x + o)) * t.w.x + unpack4x8unorm(word(t.chunk, t.i.y + o)) * t.w.y + unpack4x8unorm(word(t.chunk, t.i.z + o)) * t.w.z; }
 fn all8s(t: Tri, o: u32) -> vec4f { return unpack4x8snorm(word(t.chunk, t.i.x + o)) * t.w.x + unpack4x8snorm(word(t.chunk, t.i.y + o)) * t.w.y + unpack4x8snorm(word(t.chunk, t.i.z + o)) * t.w.z; }
 
-/// What a place is. `ng`: how the triangle itself faces, to whoever looks; `thin`: what of the light comes through from behind; `clear`: it is not there for this ray
-struct Met { at: vec3f, ng: vec3f, n: vec3f, colour: vec3f, f0: vec3f, rough: f32, thin: vec3f, glow: vec3f, clear: bool }
+/// What a place is. `ng`: how the triangle itself faces, to whoever looks; `thin`: what of the light comes through from behind; `open`: how much of it covers what is behind it
+struct Met { at: vec3f, ng: vec3f, n: vec3f, colour: vec3f, f0: vec3f, rough: f32, thin: vec3f, glow: vec3f, open: f32 }
 
 /// does a ray meet a leaf there, or go past it? `wide`: of the ray, m
 fn leaf_there(t: Tri, wide: f32) -> bool {
@@ -51,6 +68,22 @@ fn leaf_there(t: Tri, wide: f32) -> bool {
   return textureSampleLevel(leaf_sheet, around, all_uv(t), i32(kind.z), clamp(log2(max(wide * 200.0, 1.0)), 0.0, 4.0)).a > 0.5;
 }
 
+/// is a triangle there that has to be asked? `at`: where the ray goes through it
+fn is_there(t: Tri, at: vec3f, wide: f32) -> bool {
+  if (t.kind == LEAF_) { return leaf_there(t, wide); }
+  if (t.kind == SEA_) { for (var i = 0u; i < told.dry.x; i++) {
+    let r = told.dry_at[i * 2u]; let d = r.zw - r.xy; let q = at.xz - r.xy;
+    if (length(q - d * clamp(dot(q, d) / max(dot(d, d), 0.01), 0.0, 1.0)) < told.dry_at[i * 2u + 1u].x) { return false; }
+  } }
+  return true;
+}
+/// how deep the ground lies under a place on the sea, m
+fn deep_at(at: vec3f) -> f32 {
+  var q: ray_query; rayQueryInitialize(&q, still_, RayDesc(RAY_FLAG_FORCE_OPAQUE, GROUND_MASK, 0.0, 60.0, at, vec3f(0, -1, 0))); while (rayQueryProceed(&q)) {}
+  let r = rayQueryGetCommittedIntersection(&q); return select(r.t, 60.0, r.kind == RAY_QUERY_INTERSECTION_NONE);
+}
+/// `mask` of world.rs: the map's own pieces
+const GROUND_MASK = 1u;
 /// `d`: the way the ray came; `wide`: of it where it met this, m; `far`: of the eye from here
 fn meet(r: RayIntersection, o: vec3f, d: vec3f, wide: f32) -> Met {
   let t = tri_of(r.instance_custom_data + r.geometry_index, r.primitive_index, r.barycentrics);
@@ -67,12 +100,13 @@ fn meet(r: RayIntersection, o: vec3f, d: vec3f, wide: f32) -> Met {
   let by = vec2f(d22 * dot(ay, e1) - d12 * dot(ay, e2), d11 * dot(ay, e2) - d12 * dot(ay, e1)) / det;
   let far = distance(frame.eye.xyz, at);
   kept = 0.5 + (noise(at.xz * 0.031) - 0.5) * 0.9;
-  var s = Surface(vec3f(0.5), ng, 0.9, 0.0, 1.0); var plain = vec3f(0.04); var glow = vec3f(0); var thin = vec3f(0); var clear = false;
+  var s = Surface(vec3f(0.5), ng, 0.9, 0.0, 1.0); var plain = vec3f(0.04); var glow = vec3f(0); var thin = vec3f(0); var open = 1.0;
   switch (t.kind) {
     case GROUND_, FAR_: { s = ground_there(t, at, bx, by, ax, ay, far); }
     case WAY_: { s = way_there(t, at, bx, by, ax, ay); }
     case HOUSE_: { let f = house_there(t, at, d, bx, by, ax, ay, far); s = rained_on(Surface(f.colour, normalize(f.n), f.rough, f.metal, 1.0), at); plain = mix(vec3f(0.04), vec3f(0.12), f.glass); glow = f.glow; }
-    case WATER_: { let c = all4(t, 3u); s = water_there(at, d, c, all2(t, 7u), far); plain = vec3f(0.02); clear = roll() >= s.open; }
+    case WATER_: { let c = all4(t, 3u); s = water_there(at, d, c, all2(t, 7u), far, false); plain = vec3f(0.02); open = s.open; }
+    case SEA_: { s = water_there(at, d, vec4f(deep_at(at), 0.7986, 0.6018, 1), vec2f(0.5), far, true); plain = vec3f(0.02); open = s.open; }
     case THING_: {
       let slot = u32(round(unpack4x8snorm(word(t.chunk, t.i.x + 3u)).w * 127.0)); let fin = all8(t, 5u);
       let c0 = select(all8(t, 4u).rgb, unpack4x8unorm(t.row.b[max(slot, 1u) - 1u]).rgb, slot > 0u);
@@ -87,10 +121,10 @@ fn meet(r: RayIntersection, o: vec3f, d: vec3f, wide: f32) -> Met {
       if (t.kind == LEAF_) {
         let q = textureSampleGrad(leaf_sheet, around, uv, i32(kind.z), ux, uy); let l = textureSampleGrad(leaf_side, around, uv, i32(kind.z), ux, uy);
         // (no light or dark for how deep in the crown it hangs: the rays find that out)
-        s.colour = colour(kind.z, 0.5 * q.g + 0.25 * own.z + 0.25 * own.x + (marks.z - 0.62) * 0.7, q.b, q.r, 0.0);
+        s.colour = colour(kind.z, 0.5 * q.g + 0.25 * own.z + 0.15 + (marks.z - 0.62) * 0.7, q.b, q.r, 0.0);
         // half the way the card lies, half the way the crown does there
         s.n = normalize(s.n + ng * select(-0.6, 0.6, dot(s.n, ng) >= 0.0)); s.rough = 0.6;
-        thin = s.colour * vec3f(1.25, 1.08, 0.42) * 0.6 * l.b * step(0.6, q.b) * (0.2 + 0.8 * smoothstep(0.0, 0.5, share_));
+        thin = s.colour * vec3f(1.25, 1.08, 0.42) * 0.85 * l.b * step(0.6, q.b) * (0.2 + 0.8 * smoothstep(0.0, 0.5, share_));
       } else {
         let q = textureSampleGrad(bark_sheet, around, uv * 64.0, i32(kind.w), ux * 64.0, uy * 64.0);
         let w = textureSampleGrad(bark_sheet, around, uv * 8.32 + 0.37, i32(kind.w), ux * 8.32, uy * 8.32).g;
@@ -98,12 +132,23 @@ fn meet(r: RayIntersection, o: vec3f, d: vec3f, wide: f32) -> Met {
       }
       s.colour = mix(s.colour * (1.0 - 0.2 * frame.wet.x), frame.lies.rgb, lain(s.n, at, 0.75));
     }
+    case GRASS_: {
+      let own = all8(t, 5u); s.n = normalize(all16(t, 3u).xyz); s.rough = 0.55;
+      if (own.w > 0.5) {
+        let old = textureSampleLevel(litter_map, repeated, vec2f(own.z * 7.3, own.y * 3.7), 5.0).rgb;
+        s.colour = mix(old * vec3f(1.7, 1.5, 1.3), vec3f(0.21, 0.125, 0.06) * (0.5 + own.z), 0.55) * (0.75 + 0.35 * abs(own.x - 0.5)); thin = s.colour * vec3f(0.5, 0.35, 0.15);
+      } else {
+        // (as blade.wgsl has it, without what it says of the light between the blades)
+        s.colour = mix(grass(at.xz, own.x, own.y, 0.01) * (0.8 + 0.4 * own.y) * (1.0 - 0.25 * frame.wet.x), frame.lies.rgb, 0.6 * frame.lies.w * smoothstep(0.3, 1.0, own.x)); thin = s.colour * vec3f(1.3, 1.22, 0.42) * 0.7;
+      }
+    }
+    case WIRE_: { s = Surface(vec3f(0.012), ng, 0.6, 0.0, 1.0); }
     default: { s = Surface(t.row.c.rgb, ng, 0.5, 0.0, 1.0); }
   }
   // whichever side is looked at is the front of it
   if (dot(s.n, ng) < 0.0) { s.n = -s.n; }
   let away = dot(s.n, d); if (away > -0.01) { s.n = normalize(s.n - d * (away + 0.01)); }
-  return Met(at, ng, s.n, s.colour * (1.0 - s.metal), mix(plain, s.colour, s.metal), s.rough, thin, glow, clear);
+  return Met(at, ng, s.n, s.colour * (1.0 - s.metal), mix(plain, s.colour, s.metal), s.rough, thin, glow, open);
 }
 
 /// `fragment` of ground.wgsl for a ray, whose slopes come with it and not from its neighbours
@@ -186,7 +231,7 @@ fn house_there(t: Tri, at: vec3f, ray: vec3f, bx: vec2f, by: vec2f, ax: vec3f, a
   return f;
 }
 /// `fragment` of water.wgsl without what it mirrors; `open`: how much of it covers what is under it
-fn water_there(at: vec3f, d: vec3f, own: vec4f, uv: vec2f, far: f32) -> Surface {
+fn water_there(at: vec3f, d: vec3f, own: vec4f, uv: vec2f, far: f32, sea_: bool) -> Surface {
   let up = vec3f(0, 1, 0);
   if (own.w > 1.5) {
     let along = uv.y * 6.0 - frame.eye.w * 2.2; let n = noise(vec2f(uv.x * 9.0, along)) * 0.7 + noise(vec2f(uv.x * 23.0, along * 2.0)) * 0.3;
@@ -195,10 +240,10 @@ fn water_there(at: vec3f, d: vec3f, own: vec4f, uv: vec2f, far: f32) -> Surface 
   let ribbon = own.w < 0.5; let long = length(own.yz); let size = select(clamp(long, 0.12, 1.0), 1.0, long < 1e-3 || ribbon); let flow = select(vec2f(1, 0), own.yz / max(long, 1e-3), long > 1e-3);
   let calm = mix(0.35, 1.0, 1.0 - smoothstep(300.0 * size, 2600.0 * size, far));
   let n = normalize(mix(up, waves(at.xz, flow, size), WAVE * select(1.0, 0.35, ribbon) * calm)); let depth = max(own.x, 0.0);
-  let c = select(vec3f(0.0612, 0.162, 0.1946), vec3f(0.045, 0.062, 0.045), ribbon); let band = select(1.5, 0.3, ribbon);
+  let c = select(select(vec3f(0.0612, 0.162, 0.1946), vec3f(0.045, 0.062, 0.045), ribbon), vec3f(0.0284, 0.1095, 0.147), sea_); let band = select(1.5, 0.3, ribbon);
   var body = mix(mix(c, vec3f(0.738, 0.8148, 0.738), select(0.5, 0.2, ribbon)), mix(c, c * vec3f(0.3, 0.52, 0.74), 1.0 - exp(-depth / EXTINCT.g)), smoothstep(0.0, 0.55 * band, depth));
   let froth = noise(at.xz * 2.7 + flow * frame.eye.w * 0.6) * 0.6 + noise(at.xz * 7.3 - flow * frame.eye.w * 0.9) * 0.4;
   body = mix(body, vec3f(0.847, 0.913, 0.913), (1.0 - smoothstep(0.06, max(0.5 * band, 0.07), depth)) * smoothstep(0.42, 0.8, froth) * FOAM * (1.0 - smoothstep(140.0, 420.0, far)));
   let wander = noise(at.xz * 0.9) * 0.6 + noise(at.xz * 3.1) * 0.4;
-  return Surface(body, n, 0.06, 0.0, select(0.87, 0.7, ribbon) * smoothstep(0.02, 0.09, depth - 0.1 * wander));
+  return Surface(body, n, 0.06, 0.0, select(select(0.87, 0.7, ribbon), 0.9, sea_) * smoothstep(0.02, 0.09, depth - 0.1 * wander));
 }

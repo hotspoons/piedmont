@@ -1,6 +1,6 @@
 //! The shapes of what stands about a street, each made once (`world/furniture.ts`, `world/streetkit.ts`, `world/signs.ts`,
 //! much abridged). x is to the right of whoever looks a thing in the face, y up, and z towards them; metres.
-use crate::props::Shape;
+pub use crate::props::Shape;
 use crate::letters::Signs;
 use piedmont_render::Shapes;
 use std::collections::HashMap;
@@ -75,6 +75,7 @@ pub struct Kit {
     /** a street sign's post, its plate a metre each way, and its letters: capitals a metre high, with how wide each is; no shape: nothing to draw */ pub pole: u32, pub blade: u32, pub letters: HashMap<char, (u32, f64)>,
     /** two metres of each kind of `Run` */ pub runs: [u32; 8], /** a sleeper, across x */ pub tie: u32,
     /** each kind of street lamp, for when it has been run down */ pub lamps: [u32; 4],
+    /** a launcher, a gun and a missile */ pub arms: [u32; 3],
 }
 /// how high a signal's arm is, and the middle of its head under it
 pub const ARM: f64 = 6.15;

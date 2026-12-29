@@ -66,6 +66,25 @@ impl Body {
         self.up += self.rise * dt - floor;
         if self.up <= 0.0 { (self.up, self.rise) = (0.0, 0.0) }
     }
+    /// Something other than a vehicle hits them: a round, or a blast. `vel`: the way it throws them, m/s, and `up` as fast;
+    /// `hurt` and `topple`: of what they can take, and of what it takes to knock them over.
+    pub fn strike(&mut self, vel: P, up: f64, hurt: f64, topple: f64, yaw: f64) {
+        self.vel = vel;
+        self.health = (self.health - hurt).max(0.0);
+        self.balance -= topple;
+        if up > 0.5 { self.rise = self.rise.max(up) }
+        let out = self.health <= 0.001;
+        match self.act {
+            // (whoever lies there does not fall again)
+            Act::Down if out => self.act = Act::Out,
+            Act::Down | Act::Out => {}
+            _ if out || self.balance <= 0.0 => {
+                self.fell = if wrap((-vel[1]).atan2(-vel[0]) - yaw).abs() > std::f64::consts::FRAC_PI_2 { -1.0 } else { 1.0 };
+                self.become_(if out { Act::Out } else { Act::Down })
+            }
+            _ => {}
+        }
+    }
     /// how far over they are, radians: 0 on their feet, a quarter turn flat on the back or the face (`fightPose` in poses.ts)
     pub fn over(&self) -> f64 {
         let k = match self.act { Act::Down | Act::Out => (self.t / 0.42).min(1.0).powf(1.6), Act::Up => 1.0 - smooth(self.t / UP * 1.7), _ => 0.0 };

@@ -48,6 +48,39 @@ impl People {
         self.all.push(Person { at, yaw, speed: 0.0, phase: 0.0, who: 1 + self.all.len() as u32, jogs: false, way: Arc::new(way), s: 5e-4, dir: 1.0, side: 0.0, pace: 0.0, waits: 0.0, body: Body::default(), minds: 0.0, lost: 0.0 });
     }
 }
+impl People {
+    fn mark(&mut self, at: [f64; 3]) { if self.sparks.len() < 24 { let turn = self.luck.next() * std::f64::consts::PI; self.sparks.push((at, 0.0, turn)) } }
+    /// a round hits somebody
+    pub(crate) fn shot(&mut self, i: usize, dir: [f64; 3], hurt: f64, at: [f64; 3]) {
+        let now = self.now;
+        let Some(p) = self.all.get_mut(i) else { return };
+        p.body.strike([dir[0] * 2.5, dir[2] * 2.5], 0.0, hurt, 22.0, p.yaw);
+        p.minds = now + MINDS;
+        self.mark(at)
+    }
+    /// Something goes off: whoever is within `reach` is thrown at up to `push` m/s. How many there were.
+    pub(crate) fn blown(&mut self, at: [f64; 3], reach: f64, push: f64, hurt: f64, site: Option<&Site>) -> usize {
+        let (now, mut n) = (self.now, 0);
+        for p in &mut self.all {
+            let d = [p.at[0] - at[0], p.at[1] - at[2]];
+            if d[0].abs().max(d[1].abs()) > reach { continue }
+            let y = site.map_or(Some(0.0), |s| footing(s, p.at)).unwrap_or(at[1]) + p.body.up + 0.9 - at[1];
+            let k = 1.0 - (d[0] * d[0] + d[1] * d[1] + y * y).sqrt() / reach.max(0.1);
+            if k <= 0.0 { continue }
+            let (l, v) = (d[0].hypot(d[1]).max(0.1), (push * k * 0.6).min(16.0));
+            p.body.strike([d[0] / l * v, d[1] / l * v], (push * k * 0.35).min(8.0), hurt * k, 300.0, p.yaw);
+            p.minds = now + MINDS;
+            n += 1
+        }
+        self.scare([at[0], at[2]], (reach * 4.0).max(38.0));
+        n
+    }
+    /// something loud: the timid among those within `r` run
+    pub(crate) fn scare(&mut self, at: P, r: f64) {
+        let now = self.now;
+        for p in &mut self.all { if p.timid() && now >= p.minds && !p.body.thrown() && (p.at[0] - at[0]).hypot(p.at[1] - at[1]) < r { p.minds = now + SCARED + self.luck.next() * 5.0 } }
+    }
+}
 /// how high what somebody stands on is
 fn footing(s: &Site, at: P) -> Option<f64> { Some(s.ground(at[0], at[1])? + if s.kerb(at[0], at[1]).is_some_and(|d| d < 0.0) { 0.03 } else { 0.06 }) }
 /// One step at `v` m/s, and not through a wall: along it. `v` loses what went into the wall.
@@ -257,7 +290,7 @@ impl World {
             true
         });
         // whoever saw it gets away from there
-        if let Some(q) = alarm { for p in &mut me.all { if p.timid() && now >= p.minds && !p.body.thrown() && (p.at[0] - q[0]).hypot(p.at[1] - q[1]) < ALARM { p.minds = now + SCARED + me.luck.next() * 5.0 } } }
+        if let Some(q) = alarm { me.scare(q, ALARM) }
         let Some(plan) = plan else { return };
         // the first time a street is looked at they are all there; after that one comes round a corner now and then
         for _ in 0..if me.fresh { 400 } else { 1 } {

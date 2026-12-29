@@ -43,6 +43,8 @@ pub fn chase_look(pitch: f64, up: f64) -> (f64, f64) {
     (low, LIMIT * ((stop - p) / (stop + LIMIT).max(1e-3)))
 }
 impl Camera {
+    /// how far round (to the left) and down one looks from straight behind the car, rad: its weapons point there
+    pub fn look(&self) -> [f64; 2] { [self.yaw + self.stick[0], (self.pitch + self.stick[1]).clamp(-0.8, 0.8)] }
     /// Looking round the car, and back: `session/looksettle.ts`. Once it has driven on a little the view swings home.
     pub fn settle(&mut self, speed: f64, holding: bool, dt: f64) {
         const AFTER: f64 = 12.0;

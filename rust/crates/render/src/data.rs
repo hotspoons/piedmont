@@ -105,6 +105,11 @@ impl Shapes {
 #[derive(Clone, Copy, Debug)]
 pub struct Thing { pub shape: u32, pub m: [[f32; 4]; 3], pub tint: [[u8; 4]; 4] }
 pub const DARK: u32 = u32::MAX;
+/// A soft dot of fire, smoke or dust: where, how large (half of it, m), its colour and how much it covers; with an `axis` it is a
+/// ribbon, so far to each side of its middle. `own`: how much of its colour is light of its own; `seed`: which one it is, 0 to 1.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Puff { pub at: [f32; 3], pub size: f32, pub colour: [f32; 3], pub alpha: f32, pub axis: [f32; 4], pub own: f32, pub seed: f32, pub more: [f32; 2] }
 /// a block to be drawn: a cube of 1 m each way from its middle, turned and stretched (columns), and its colour
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]

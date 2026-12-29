@@ -23,7 +23,7 @@ impl Atlas {
     pub(super) fn hop(&mut self, w: &mut World, at: [f64; 2]) {
         if self.going.is_some() || !self.teleport { return }
         let to = [at[0], -at[1]];
-        if self.squares.index.as_ref().is_none_or(|i| at[0] < i.bbox[0] || at[1] < i.bbox[1] || at[0] > i.bbox[2] || at[1] > i.bbox[3]) || (w.car.is_none() && w.rider.is_none()) { return self.say(w, "There is no ground there") }
+        if !w.site.as_ref().is_some_and(|s| s.land(to[0], to[1])) || w.rules.bounds.is_some_and(|b| at[0] < b[0] || at[1] < b[1] || at[0] > b[2] || at[1] > b[3]) || (w.car.is_none() && w.rider.is_none()) { return self.say(w, "There is no ground there") }
         let from = w.whence();
         let was = w.rider.as_ref().map(|r| r.state);
         let up = w.rider.as_ref().filter(|r| r.row.medium == Medium::Air && !r.state.grounded).and_then(|r| Some((r.state.at[1] - w.ground(from.at[0], from.at[2])?).max(0.0)));
