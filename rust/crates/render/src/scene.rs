@@ -60,7 +60,7 @@ impl Scene {
         let own = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("photo"), entries: &[entry(0, wgpu::ShaderStages::FRAGMENT, picture()), entry(1, wgpu::ShaderStages::FRAGMENT, picture())] });
         let (many, letters) = (d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("names"), entries: &[entry(0, wgpu::ShaderStages::FRAGMENT, picture()), entry(1, wgpu::ShaderStages::FRAGMENT, picture())] }), levels(d, &g.queue, "names", &stuff.letters, wgpu::TextureFormat::R8Unorm, [0; 4]));
         let none = named(d, &many, &letters, &levels(d, &g.queue, "logos", &[], wgpu::TextureFormat::Rgba8UnormSrgb, [0; 4]));
-        let (corner, house, row, rect) = (attrs![0 => Float32x3, 1 => Snorm16x4, 2 => Float32x2], attrs![0 => Float32x3, 1 => Snorm16x4, 2 => Unorm8x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x2], attrs![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4], attrs![0 => Float32x4, 1 => Float32x4, 2 => Float32x4]);
+        let (corner, house, row, rect) = (attrs![0 => Float32x3, 1 => Snorm16x4, 2 => Float32x2], attrs![0 => Float32x3, 1 => Snorm16x4, 2 => Unorm8x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x2], attrs![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4], attrs![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4]);
         let sheet = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("letters"), entries: &[entry(0, wgpu::ShaderStages::FRAGMENT, picture())] });
         let way = attrs![0 => Float32x3, 1 => Snorm16x4, 2 => Float32x4, 3 => Float32x4, 4 => Uint8x4];
         let of = |array_stride, step_mode, attributes| [Some(Buffer { array_stride, step_mode, attributes })];
@@ -89,7 +89,7 @@ impl Scene {
             stuff: kit.pipeline(d, "block.wgsl", How { flags: &["ROOM"], buffers: &of(80, Instance, &row), ..Default::default() }),
             wire: kit.pipeline(d, "wire.wgsl", How { buffers: &of(24, Instance, &attrs![0 => Float32x3, 1 => Float32x3]), behind: true, blend: true, ..Default::default() }),
             sky: kit.pipeline(d, "sky.wgsl", How { behind: true, ..Default::default() }),
-            flat: kit.pipeline(d, "rect.wgsl", How { own: Some(&sheet), buffers: &of(48, Instance, &rect), flat: Some(format), blend: true, ..Default::default() }),
+            flat: kit.pipeline(d, "rect.wgsl", How { own: Some(&sheet), buffers: &of(64, Instance, &rect), flat: Some(format), blend: true, ..Default::default() }),
             lights: Lights::new(g, &kit), puffs: Puffs::new(g, &kit), veils: Veils::new(g, &kit), things: Things::new(g, &kit, &shade, &stuff.shapes), post: Post::new(d, &kit, format), kit, shade, own, names: (many, letters, none, 0), pieces: BTreeMap::new(), inners: BTreeMap::new(), lands: Lands::default(), blocks: Room::default(), rects: Room::default(), letters: (sheet, None, 0), grove: None, meadow, clouds, falling, water, bands: None, stamp: 0, houses: true, trees: true, grass: true, tracer: None, refused: None, target: None, chart: Chart::new(g, format), gone: HashSet::new(), loose: HashMap::new(), fallen: vec![], timer: Timer::new(d, &g.queue), fixed: crate::shade::WEIGHT + [&stuff.stone, &stuff.wear, &stuff.litter, &stuff.sward, &stuff.letters].iter().map(|l| weight(l)).sum::<u64>(), triangles: 0, draws: 0,
         }
     }

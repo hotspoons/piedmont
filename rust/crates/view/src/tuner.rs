@@ -405,7 +405,7 @@ mod tests {
         let (mut w, mut m, mut sun) = (World::default(), Menu::new(Settings::default(), true), Sun::default());
         let mut press = |m: &mut Menu, w: &mut World, i: usize| { let mut p = Pad { connected: true, ..Pad::default() }; (p.buttons[i], p.buttons[7], p.axes[0]) = (1.0, 0.8, 0.9); let had = m.pad(w, p, 0.016); p.buttons[i] = 0.0; m.pad(w, p, 0.016); picture(m, w, &mut sun); had };
         press(&mut m, &mut w, 9);
-        for _ in 0..30 { if m.lines(&w).iter().any(|l| l.on && l.cells[0].1 == "Tuning") { break } press(&mut m, &mut w, 13); }
+        for _ in 0..30 { { let f = m.face(&w); if f.nav[f.at].name == "Tuning" { break } } press(&mut m, &mut w, 13); }
         press(&mut m, &mut w, 0);
         assert!(m.tuner.open && !m.open && !w.paused);
         // (the menu keeps a pad to itself until it is let go of)

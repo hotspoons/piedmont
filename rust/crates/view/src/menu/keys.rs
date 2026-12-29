@@ -1,13 +1,9 @@
 //! The menu's page of keys and buttons: what does what, as the game has it now, and another for whatever one likes. Two
 //! that ask for the same are shown and not forbidden: whoever wants it so has it so.
-use super::{line, wrapped, Act, Line};
+use super::Act;
+use crate::style::{Caps, Card, Item, Kind, Pane};
 use piedmont_engine::input::{Binds, Input, Pad};
 
-/// where in a line the keys begin, and where the pad's buttons
-const KEYS: f32 = 142.0;
-const PADS: f32 = 252.0;
-/// how many of its rows are seen at once
-const SEEN: usize = 25;
 /// how many keys one thing can have
 const MOST: usize = 4;
 /// what belongs to the program or to the system, and never to a game
@@ -47,7 +43,7 @@ pub(super) fn name(c: &str) -> String {
 
 /// What the page is doing. It has nothing of its own of what the keys are: that is the game's (`Input`) and what is kept (`Binds`).
 #[derive(Default)]
-pub(super) struct Page { pub open: bool, row: usize, from: usize, /** the next key or button is for this row; true: besides those it has */ wait: Option<bool>, /** the key that was taken, while it is still down */ last: String, says: String }
+pub(super) struct Page { pub open: bool, row: usize, /** the next key or button is for this row; true: besides those it has */ wait: Option<bool>, /** the key that was taken, while it is still down */ last: String, says: String }
 impl Page {
     pub fn show(&mut self, on: bool) { *self = Page { open: on, row: 1, ..Page::default() } }
     pub fn waits(&self) -> bool { self.wait.is_some() }
@@ -56,12 +52,10 @@ impl Page {
     fn go(&mut self, by: isize) {
         let n = ALL.len() as isize;
         loop { self.row = (self.row as isize + by).rem_euclid(n) as usize; if matches!(ALL[self.row], Does(..) | Back) { break } }
-        self.says.clear();
-        self.seen()
+        self.says.clear()
     }
-    /// the row is among those that are seen, and its title too when it is the first under one
-    fn seen(&mut self) { self.from = self.from.min(self.row.saturating_sub(1)).max((self.row + 1).saturating_sub(SEEN)) }
-    pub fn wheel(&mut self, by: f64) { if !self.waits() && by != 0.0 { self.from = (self.from as isize + 3 * by.signum() as isize).clamp(0, (ALL.len() - SEEN) as isize) as usize } }
+    /// the row in hand, among all of them
+    pub fn at(&self) -> usize { self.row }
     /// True: `b` is another now.
     pub fn act(&mut self, b: &mut Binds, a: Act) -> bool {
         if self.waits() { return false }
@@ -115,51 +109,41 @@ impl Page {
         let stick = || (0..2).flat_map(|n| [(n, 1.0, '+'), (n, -1.0, '-')]).find(|(n, s, _)| p.axes[*n] * s > 0.6 && was.axes[*n] * s <= 0.6).map(|(n, _, c)| format!("a{n}{c}"));
         button.or_else(stick).is_some_and(|c| self.take(i, b, &c, true))
     }
-    /// the mouse over one of its lines, counted from the first that scrolls
-    pub fn over(&mut self, at: usize) -> bool {
-        let i = self.from + at;
-        if self.waits() || at >= SEEN || !matches!(ALL.get(i), Some(Does(..) | Back)) { return false }
+    /// the mouse over one of its rows
+    pub fn over(&mut self, i: usize) -> bool {
+        if self.waits() || !matches!(ALL.get(i), Some(Does(..) | Back)) { return false }
         if self.row != i { self.row = i; self.says.clear() }
         true
     }
-    pub fn high() -> usize { SEEN + 5 }
-    pub fn lines(&self, i: &Input) -> Vec<Line> {
-        let mut v = vec![Line { cells: vec![(0.0, "Keys and pad".into()), (KEYS, "Keys".into()), (PADS, "Pad".into())], head: true, ..Line::default() }, line("")];
+    /// what is asked for, while it is
+    pub fn card(&self) -> Option<Card> { let Some(Does(name, _)) = ALL.get(self.row).filter(|_| self.waits()) else { return None }; Some(Card { title: name.to_string(), ask: "Press a key, or a button of the pad".into(), help: if self.says.is_empty() { "Escape, or the pad's Menu: leave it as it was".into() } else { self.says.clone() } }) }
+    pub fn pane(&self, i: &Input) -> Pane {
         let codes = |a: &str, pad: bool| {
             let all = i.of(a, pad);
-            let s = all.iter().map(|c| name(c)).collect::<Vec<_>>().join(", ");
-            let s = match a {
-                "recover" if pad && all.iter().any(|c| i.of("enter", true).contains(c)) => s + ", held",
-                "drive" | "map" if pad && s.is_empty() => { let c = if a == "map" { "b13" } else { "b15" }; if i.taken(c) { s } else { name(c) } }
-                _ => s,
-            };
-            if i.clashes(a, pad).is_empty() { s } else { format!("! {s}") }
+            let mut c = Caps { caps: all.iter().map(|c| name(c)).collect(), words: String::new(), twice: !i.clashes(a, pad).is_empty() };
+            match a {
+                "recover" if pad && all.iter().any(|c| i.of("enter", true).contains(c)) => c.words = "held".into(),
+                "drive" | "map" if pad && all.is_empty() => { let b = if a == "map" { "b13" } else { "b15" }; if !i.taken(b) { c.caps.push(name(b)) } }
+                _ => {}
+            }
+            c
         };
-        for (n, is) in ALL.iter().enumerate().skip(self.from).take(SEEN) {
-            let on = n == self.row;
-            let cells = match is {
-                Over(s) => { v.push(Line { head: true, ..line(*s) }); continue }
-                Does(l, _) if on && self.waits() => vec![(0.0, l.to_string()), (KEYS, "press a key, or a button of the pad".into())],
-                Does(l, a) => vec![(0.0, l.to_string()), (KEYS, codes(a, false)), (PADS, codes(a, true))],
-                Fixed("The one before", k, _) if i.taken("b14") => vec![(0.0, "The one before".into()), (KEYS, k.to_string())],
-                Fixed(l, k, p) => vec![(0.0, l.to_string()), (KEYS, k.to_string()), (PADS, p.to_string())],
-                Back => vec![(0.0, "Put every key back".into())],
-            };
-            v.push(Line { cells, on, ..Line::default() });
-        }
-        let mut help = wrapped(&self.help(i));
-        help.resize(2, String::new());
-        v.push(line(""));
-        v.extend(help.into_iter().map(line));
-        v
+        let row = |name: &str, kind: Kind| Item { name: name.into(), kind, ..Item::default() };
+        let words = |s: &str| Caps { words: s.into(), ..Caps::default() };
+        let rows = ALL.iter().map(|is| match is {
+            Over(s) => row(s, Kind::Head),
+            Does(l, a) => row(l, Kind::Keys([codes(a, false), codes(a, true)])),
+            Fixed(l, k, p) => row(l, Kind::Keys([words(k), words(if *l == "The one before" && i.taken("b14") { "" } else { p })])),
+            Back => row("Put every key back", Kind::Act),
+        }).collect();
+        Pane { title: "Keys and pad".into(), rows, help: Some(self.help(i)).filter(|s| !s.is_empty()), ..Pane::default() }
     }
     fn help(&self, i: &Input) -> String {
-        if self.waits() { return if self.says.is_empty() { "Escape, or the pad's Menu: leave it as it was".into() } else { self.says.clone() } }
         let two: Vec<String> = self.action().into_iter().flat_map(|a| [false, true].into_iter().flat_map(move |pad| i.clashes(a, pad))).map(|(c, a)| format!("{} is also: {}", name(&c), called(a))).collect();
         if !two.is_empty() { return format!("! {}", two.join("; ")) }
         if !self.says.is_empty() { return self.says.clone() }
-        if self.action().is_none() { return "Enter, A: all of them as they came".into() }
-        "Enter, A: another. Right: one more. Left: as it came. Backspace, X: none. Escape, B: back".into()
+        // (what a hand can do here stands under the whole menu)
+        String::new()
     }
 }
 

@@ -23,7 +23,7 @@ pub fn credits(m: &Value, any: bool) -> Vec<Credit> {
     if used("glo") { say("Far elevation", "Copernicus DEM © DLR, Airbus DS, ESA", "", true) }
     if used("dem") { say("Far elevation", "USGS 3DEP", "", false) }
     if used("naip") { say("Far imagery", "USDA NAIP", "", false) }
-    say("Map icons", "game-icons.net, by Lorc, Delapouite and contributors", "CC BY 3.0", true);
+    say("Icons of the map and the menu", "game-icons.net, by Lorc, Delapouite and contributors", "CC BY 3.0", true);
     out
 }
 

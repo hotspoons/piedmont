@@ -1,9 +1,9 @@
-// node rust/tools/map-icons.mjs : the icons of the web game's map (apps/game/src/ui/gameicons.ts; game-icons.net, CC BY 3.0) as outlines
-// without curves, for crates/view/src/map/icons.txt: a name, and then its rings, "x,y x,y;x,y ...", in a box of 512.
+// node rust/tools/map-icons.mjs : the icons of the web game's map and of its menu (apps/game/src/ui/gameicons.ts; game-icons.net, CC BY 3.0) as
+// outlines without curves, for crates/view/src/map/icons.txt and crates/view/src/style/icons.txt: a name, and then its rings, "x,y x,y;x,y ...", in a box of 512.
 import { readFileSync, writeFileSync } from 'node:fs'
 
 const at = (p) => new URL(p, import.meta.url), text = readFileSync(at('../../apps/game/src/ui/gameicons.ts'), 'utf8')
-const icons = [...text.matchAll(/^ {2}'(p-[a-z]+)': '([^']+)'/gm)].map((m) => [m[1], m[2]])
+const icons = (kind) => [...text.matchAll(/^ {2}'([pg]-[a-z]+)': '([^']+)'/gm)].map((m) => [m[1], m[2]]).filter((i) => i[0].startsWith(kind))
 /** how far a chord may be from its curve, of 512 */
 const FINE = 1.2
 
@@ -52,7 +52,9 @@ function rings(d) {
   if (ring.length > 2) out.push(ring)
   return out
 }
-const lines = icons.map(([name, d]) => `${name.slice(2)} ${rings(d).map((r) => r.map((p) => p.map((v) => Math.round(v * 2) / 2).join(',')).filter((p, i, a) => p !== a[i - 1]).join(' ')).join(';')}`)
-if (lines.some((l) => /NaN/.test(l))) throw new Error('an outline has a place that is no number')
-writeFileSync(at('../crates/view/src/map/icons.txt'), `${lines.join('\n')}\n`)
-console.log(`${lines.length} icons, ${(lines.join('\n').length / 1024).toFixed(0)} KB`)
+for (const [kind, to] of [['p-', 'map'], ['g-', 'style']]) {
+  const lines = icons(kind).map(([name, d]) => `${name.slice(2)} ${rings(d).map((r) => r.map((p) => p.map((v) => Math.round(v * 2) / 2).join(',')).filter((p, i, a) => p !== a[i - 1]).join(' ')).join(';')}`)
+  if (lines.some((l) => /NaN/.test(l))) throw new Error('an outline has a place that is no number')
+  writeFileSync(at(`../crates/view/src/${to}/icons.txt`), `${lines.join('\n')}\n`)
+  console.log(`${to}: ${lines.length} icons, ${(lines.join('\n').length / 1024).toFixed(0)} KB`)
+}

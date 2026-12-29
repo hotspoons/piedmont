@@ -1,6 +1,6 @@
 //! What is written over the picture. The frame of it is the web game's (`ui/gamehud.ts`): everything stands round the small map, and nothing
 //! else is there until it matters.
-use crate::{letters::{Pen, SHEET}, map::corner, menu, Words};
+use crate::{letters::{Pen, SHEET}, map::corner, menu, style::Brush, Words};
 use piedmont_core::Long;
 use piedmont_engine::{modes::row::Medium, World};
 use piedmont_render::{Letters, Rect};
@@ -32,7 +32,7 @@ impl Page<'_> {
     /// whole dots of the picture, so that no edge is a blur
     fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, ink: [f32; 4]) {
         let ([sx, sy], [x, y, r, b]) = (self.size, [x, y, x + w, y + h].map(f32::round));
-        self.out.push(Rect { at: [x / sx, y / sy, (r - x) / sx, (b - y) / sy], ink, uv: [0.0; 4] })
+        self.out.push(Rect { at: [x / sx, y / sy, (r - x) / sx, (b - y) / sy], ink, uv: [r - x, b - y, 0.0, 0.0], shape: [0.0; 4] })
     }
     fn wide(&self, s: &str, bold: bool) -> f32 { self.pen.wide(s, bold, EM * self.dot) }
     /// `y`: the top of the line; gives back where it ends
@@ -41,7 +41,7 @@ impl Page<'_> {
         let (foot, [sx, sy]) = (foot.round(), self.size);
         for c in s.chars() {
             let (cut, next) = self.pen.put(c, bold, em, x);
-            if let Some((c, at)) = cut { let [w, h] = c.size.map(f32::from); self.out.push(Rect { at: [(at + c.off[0]) / sx, (foot + c.off[1]) / sy, w / sx, h / sy], ink, uv: [f32::from(c.from[0]), f32::from(c.from[1]), w, h] }) }
+            if let Some((c, at)) = cut { let [w, h] = c.size.map(f32::from); self.out.push(Rect { at: [(at + c.off[0]) / sx, (foot + c.off[1]) / sy, w / sx, h / sy], ink, uv: [f32::from(c.from[0]), f32::from(c.from[1]), w, h], shape: [0.0; 4] }) }
             x = next
         }
         x
@@ -180,7 +180,8 @@ fn page(w: &World, words: &Words, size: [u32; 2], pen: &mut Pen, mind: &mut Mind
     let (left, step) = (14.0 * dot, STEP * dot);
     let most = (p.size[0] - 2.0 * left).min(420.0 * dot);
     let b = &w.board;
-    if b.hidden || w.hides("hud") { menu(&mut p, w, words, size); return p.out }
+    // (the menu has the picture to itself)
+    if b.hidden || w.hides("hud") || words.menu.is_some_and(|m| m.open) { menu(&mut p, w, words); return p.out }
     let a = &w.aloft;
     if a.left > 0.0 && !a.name.is_empty() {
         let em = 26.0 * dot;
@@ -190,7 +191,7 @@ fn page(w: &World, words: &Words, size: [u32; 2], pen: &mut Pen, mind: &mut Mind
     }
     if a.on {
         if !a.hint.is_empty() { p.amid(p.size[1] * 0.88, &a.hint, WHITE) }
-        menu(&mut p, w, words, size);
+        menu(&mut p, w, words);
         return p.out
     }
     if let Some(e) = &b.end { p.amid(p.size[1] * 0.4, e, SAND) }
@@ -241,14 +242,13 @@ fn page(w: &World, words: &Words, size: [u32; 2], pen: &mut Pen, mind: &mut Mind
         p.strip(x, y, wide);
         p.text(x, y, if m.depth > 0 { "A  choose     B  back" } else { "A  choose     B  close" }, DIM, false);
     }
-    menu(&mut p, w, words, size);
+    menu(&mut p, w, words);
     if let Some(m) = words.menu.filter(|m| m.turns()) { let (at, lines) = m.tuner.sheet(&m.now.tuning, size); sheet(&mut p, at, &lines) }
     p.out
 }
-fn menu(p: &mut Page, w: &World, words: &Words, size: [u32; 2]) {
+fn menu(p: &mut Page, w: &World, words: &Words) {
     let Some(m) = words.menu.filter(|m| m.open) else { return };
-    p.rect(0.0, 0.0, p.size[0], p.size[1], [0.0, 0.0, 0.0, 0.35]);
-    sheet(p, m.place(size), &m.lines(w))
+    m.draw(&mut Brush::new(&mut p.out, p.size, p.pen), w)
 }
 /// lines on a dark sheet: a place and a size in dots of the picture
 fn sheet(p: &mut Page, [x, y, wide, h]: [f32; 4], lines: &[menu::Line]) {
