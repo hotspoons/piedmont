@@ -88,9 +88,11 @@ impl End {
     }
 }
 /// The walks round the circles, where the street has one: on both sides, and it goes all the way round; on one, and it goes as far
-/// as the middle of the far side. What of it the map has already is left out.
-pub(crate) async fn walks(ends: &[(std::sync::Arc<Road>, End)], walks: &Ways) -> Vec<Road> {
-    let mut out = vec![];
+/// as the middle of the far side. The walk of the street runs into it in one curve, along the kerb's: what the map draws past where
+/// that begins, straight on to the asphalt of the circle, is cut off. What the map has round the circle itself is left as it is.
+/// Gives the new ones, and those of the old that are shorter now.
+pub(crate) async fn walks(ends: &[(std::sync::Arc<Road>, End)], walks: &Ways) -> (Vec<Road>, std::collections::BTreeMap<usize, Road>) {
+    let (mut out, mut cut) = (vec![], std::collections::BTreeMap::<usize, Road>::new());
     for (r, e) in ends.iter().filter(|e| e.1.circle && e.1.r >= e.0.half + WIDER - 1e-6) {
         breath().await;
         let mut line = r.line.clone();
@@ -104,40 +106,75 @@ pub(crate) async fn walks(ends: &[(std::sync::Arc<Road>, End)], walks: &Ways) ->
             }
             None
         };
-        let walk = |p: P, reach: f64| walks.edge_in(p[0], p[1], reach, |w| walks[w].name != "crossing");
-        // on each side of the street: how far its walk is from the kerb, and half its width
+        let near = |p: P, reach: f64, not: &[usize]| walks.edge_in(p[0], p[1], reach, |w| walks[w].name != "crossing" && !not.contains(&w));
+        // on each side of the street: how far its walk is from the kerb, half its width, and the nearest place of it: which, where, and the way on
         let found = [-1.0, 1.0].map(|k| {
-            let (mut gap, mut wide, mut n) = (0.0, 0.0, 0.0);
-            for i in 0..8 {
-                let Some((p, d)) = back(e.r + 3.0 + 3.0 * f64::from(i)) else { break };
+            let (mut gap, mut wide, mut n, mut first) = (0.0, 0.0, 0.0, None);
+            for i in 0..16 {
+                let Some((p, d)) = back(e.r + 1.5 * f64::from(i)) else { break };
                 let q = [p[0] - d[1] * k * (r.half + 2.0), p[1] + d[0] * k * (r.half + 2.0)];
-                let Some(h) = walk(q, 3.0).filter(|h| (h.dir[0] * d[0] + h.dir[1] * d[1]).abs() > 0.8) else { continue };
+                let Some(h) = near(q, 3.0, &[]).filter(|h| (h.dir[0] * d[0] + h.dir[1] * d[1]).abs() > 0.8) else { continue };
                 let aside = ((h.at[0] - p[0]) * -d[1] + (h.at[1] - p[1]) * d[0]) * k;
+                let on = if h.dir[0] * d[0] + h.dir[1] * d[1] > 0.0 { h.dir } else { [-h.dir[0], -h.dir[1]] };
                 (gap, wide, n) = (gap + aside - r.half, wide + walks[h.who].half, n + 1.0);
+                first = first.or(Some((h.who, h.at, on)));
             }
-            (n >= 2.0).then(|| (f64::max(gap / n, wide / n + 0.2).min(3.5), wide / n))
+            first.filter(|_| n >= 3.0).map(|f| (f64::max(gap / n, wide / n + 0.2).min(3.5), wide / n, f))
         });
-        let Some((gap, half)) = found.iter().flatten().copied().reduce(|a, b| (a.0.min(b.0), a.1.max(b.1))) else { continue };
-        let (far, aside) = (e.r + gap, r.half + gap);
-        // The kerb goes from the street into the circle on a radius, and the walk along it: `turn` is round what, `m` back and aside.
-        // `from`: where that ends, by the angle round the middle from the way back.
-        let turn = [((e.r + TURN).powi(2) - (r.half + TURN).powi(2)).max(0.0).sqrt(), r.half + TURN];
-        let (from, tight) = (turn[1].atan2(turn[0]), (TURN - gap).max(0.0));
-        let lead = |k: f64| {
-            let mut l: Vec<P> = (1..=7).rev().filter_map(|i| back(turn[0] + 2.0 * f64::from(i)).map(|(p, d)| [p[0] - d[1] * k * aside, p[1] + d[0] * k * aside])).collect();
-            // (from straight at the street to straight at the middle)
-            let sweep = std::f64::consts::FRAC_PI_2 - from;
-            for i in 0..4 { let a = sweep * f64::from(i) / 4.0; let (b, o) = (turn[0] - tight * a.sin(), turn[1] - tight * a.cos()); l.push([e.at[0] - e.out[0] * b - e.out[1] * k * o, e.at[1] - e.out[1] * b + e.out[0] * k * o]) }
-            l
+        let Some((gap, half)) = found.iter().flatten().map(|f| (f.0, f.1)).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1))) else { continue };
+        let far = e.r + gap;
+        // The curve from the walk of the street, which goes from `a` along `u`, into the one round the circle: its points, and the angle
+        // it comes in at, round the middle from the way back. It is as far from the kerb's own curve as the walk is from the kerb.
+        let tight = (TURN - gap).max(1.5);
+        let turn = |k: f64, a: P, u: P| {
+            let n = [-u[1] * k, u[0] * k];
+            let v = [e.at[0] - a[0] - n[0] * tight, e.at[1] - a[1] - n[1] * tight];
+            let (on, off) = (v[0] * u[0] + v[1] * u[1], (v[1] * u[0] - v[0] * u[1]).abs());
+            let t = on - ((far + tight).powi(2) - off * off).max(0.0).sqrt();
+            let c = [a[0] + u[0] * t + n[0] * tight, a[1] + u[1] * t + n[1] * tight];
+            // (from straight at the walk to straight at the middle)
+            let (to, from) = ([e.at[0] - c[0], e.at[1] - c[1]], [-n[0], -n[1]]);
+            let l = to[0].long(to[1]).max(1e-6);
+            let sweep = (from[0] * to[1] / l - from[1] * to[0] / l).atan2(from[0] * to[0] / l + from[1] * to[1] / l);
+            let m = (sweep.abs() * tight / 0.7).ceil().max(3.0) as usize;
+            let arc: Vec<P> = (0..=m).map(|i| { let (s, x) = (sweep * i as f64 / m as f64).sin_cos(); [c[0] + (from[0] * x - from[1] * s) * tight, c[1] + (from[0] * s + from[1] * x) * tight] }).collect();
+            let v = [c[0] - e.at[0], c[1] - e.at[1]];
+            (t, arc, ((v[1] * e.out[0] - v[0] * e.out[1]) * k).atan2(-(v[0] * e.out[0] + v[1] * e.out[1])))
         };
-        let round = |k: f64, a: f64| { let (s, c) = a.sin_cos(); [e.at[0] - e.out[0] * far * c - e.out[1] * k * far * s, e.at[1] - e.out[1] * far * c + e.out[0] * k * far * s] };
+        // a walk of the map that ends at the circle: it stops where the curve begins, and is one line with that
+        let mut ours: Vec<usize> = vec![];
+        let mut lead = |k: f64, f: &Option<(f64, f64, (usize, P, P))>| -> (Vec<P>, f64, bool) {
+            let plain = (vec![], ((r.half + gap) / far).min(1.0).asin(), false);
+            let Some((_, _, (who, a, u))) = *f else { return plain };
+            let mut old = cut.get(&who).map_or_else(|| walks[who].line.clone(), |r| r.line.clone());
+            let gone = |p: &P| (p[0] - a[0]) * u[0] + (p[1] - a[1]) * u[1];
+            let side = |p: &P| ((p[0] - a[0]) * -u[1] + (p[1] - a[1]) * u[0]).abs();
+            let at = |p: &P| (p[0] - e.at[0]).long(p[1] - e.at[1]);
+            let first = at(&old[0]) < at(&old[old.len() - 1]);
+            if first { old.reverse() }
+            let (t, arc, angle) = turn(k, a, u);
+            let last = old[old.len() - 1];
+            // (it goes on round the circle by itself, or somewhere else)
+            if at(&last) > far + 4.0 || side(&last) > 2.0 || gone(&last) < t - 8.0 || !t.is_finite() { return plain }
+            while old.len() > 1 && gone(&old[old.len() - 1]) > t - 0.5 && at(&old[old.len() - 1]) < far + 25.0 { old.pop(); }
+            if old.len() < 2 && gone(&old[0]) > t - 0.5 { return plain }
+            old.push([a[0] + u[0] * t, a[1] + u[1] * t]);
+            if first { old.reverse() }
+            cut.insert(who, Road { line: old, ..(*walks[who]).clone() });
+            ours.push(who);
+            (arc, angle, true)
+        };
         let (one, both) = (if found[1].is_some() { 1.0 } else { -1.0 }, found.iter().all(|f| f.is_some()));
-        let to = if both { std::f64::consts::TAU - from } else { std::f64::consts::PI };
+        let side = |k: f64| &found[usize::from(k > 0.0)];
+        let (mut path, from, joined) = lead(one, side(one));
+        let (tail, end, shut) = if both { lead(-one, side(-one)) } else { (vec![], std::f64::consts::PI, false) };
+        let to = if both { std::f64::consts::TAU - end } else { end };
+        let round = |a: f64| { let (s, c) = a.sin_cos(); [e.at[0] - e.out[0] * far * c - e.out[1] * one * far * s, e.at[1] - e.out[1] * far * c + e.out[0] * one * far * s] };
         let n = ((to - from) * far / 1.5).ceil().max(4.0) as usize;
-        let mut path = lead(one);
-        path.extend((0..=n).map(|i| round(one, from + (to - from) * i as f64 / n as f64)));
-        if both { path.extend(lead(-one).into_iter().rev()) }
+        path.extend((usize::from(joined)..=n - usize::from(shut)).map(|i| round(from + (to - from) * i as f64 / n as f64)));
+        path.extend(tail.into_iter().rev());
         // (up to the middle of the mapped one, so that no gap is left)
+        let walk = |p: P, reach: f64| near(p, reach, &ours);
         let free: Vec<bool> = path.iter().map(|p| walk(*p, 0.6).is_none()).collect();
         let mut i = 0;
         while i < path.len() {
@@ -146,10 +183,10 @@ pub(crate) async fn walks(ends: &[(std::sync::Arc<Road>, End)], walks: &Ways) ->
             while i < path.len() && free[i] { i += 1 }
             let mut run = path[first..i].to_vec();
             let meet = |p: P| walk(p, 3.0).map(|h| h.at);
-            if let Some(q) = meet(run[0]) { run.insert(0, q) }
-            if let Some(q) = meet(run[run.len() - 1]) { run.push(q) }
+            if !(first == 0 && joined) { if let Some(q) = meet(run[0]) { run.insert(0, q) } }
+            if !(i == path.len() && shut) { if let Some(q) = meet(run[run.len() - 1]) { run.push(q) } }
             if run.windows(2).map(|w| (w[1][0] - w[0][0]).long(w[1][1] - w[0][1])).sum::<f64>() > 3.0 { out.push(Road { name: "sidewalk".into(), line: run, half, ..Road::default() }) }
         }
     }
-    out
+    (out, cut)
 }

@@ -452,7 +452,25 @@ impl<'a> Streets<'a> {
             let side = self.side(who, r, m, [s, -c], 1.0);
             spokes.push(([c, s], side));
         }
-        self.fan(goes.unwrap_or(r), m, &spokes, if self.t.fine { 4 } else { 1 }, on, r.isle);
+        // (where the kerb begins, up to there, or it and the street's would leave a gap between them; and more of them where it turns)
+        let mut all = Vec::with_capacity(spokes.len() + 16);
+        for i in 0..=n {
+            if i > 0 && self.t.fine {
+                let (a, b): (Side, Side) = (spokes[i - 1].1, spokes[i].1);
+                let cut = |me: &Self, t: f64| { let (s, c) = (from + (i as f64 - 1.0 + t) * step).sin_cos(); ([c, s], me.side(who, r, m, [s, -c], 1.0)) };
+                if a.kerb != b.kerb {
+                    let (mut lo, mut hi) = (0.0, 1.0);
+                    for _ in 0..6 { let t = (lo + hi) / 2.0; if cut(self, t).1.kerb == a.kerb { lo = t } else { hi = t } }
+                    if lo > 0.4 { all.push(cut(self, lo / 2.0)) }
+                    if lo > 0.0 { all.push(cut(self, lo)) }
+                    if hi < 1.0 { all.push(cut(self, hi)) }
+                    if hi < 0.6 { all.push(cut(self, (hi + 1.0) / 2.0)) }
+                } else if (a.out - b.out).abs() > 0.1 { for t in [1.0 / 3.0, 2.0 / 3.0] { all.push(cut(self, t)) } }
+                breath().await;
+            }
+            all.push(spokes[i]);
+        }
+        self.fan(goes.unwrap_or(r), m, &all, if self.t.fine { 4 } else { 1 }, on, r.isle);
         if self.t.fine { let far = r.half + 6.0; self.sink([m[0] - far, m[1] - far], [m[0] + far, m[1] + far], |q| {
             let v = [q[0] - m[0], q[1] - m[1]];
             let i = ((v[1].atan2(v[0]) - from).rem_euclid(std::f64::consts::TAU) / step).round() as usize;

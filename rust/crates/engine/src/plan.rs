@@ -352,7 +352,9 @@ impl Plan {
         if ends.iter().any(|e| e.1.circle) {
             let known = Ways::between(walks.clone(), lo, hi);
             breath().await;
-            walks.extend(crate::ends::walks(&ends, &known).await.into_iter().map(Arc::new));
+            let (more, cut) = crate::ends::walks(&ends, &known).await;
+            for (i, r) in cut { walks[i] = Arc::new(r) }
+            walks.extend(more.into_iter().map(Arc::new));
         }
         let links = Road::links(&roads);
         roads.extend(circles);
