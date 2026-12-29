@@ -15,7 +15,7 @@ The order of the work, who has what, and what must land in both versions: [rust-
 | Steps, doors, rooms and stairs; then macOS menus and full screen, the HUD, first person in the car, choosing a game in the menu; then loading and memory of large maps | `look/rust` |
 | The map and routes; then things that break; then weapons | `look/rust-people` |
 | What stands about a place: rows of shops and their names, photographed walls, upkeep; then undergrowth, shrubs, crops, litter; then rocks, retaining walls, guard rails, masts, more road signs | `look/rust-places` |
-| Ray traced renderer, off unless chosen | `look/rust-rays` |
+| Ray traced renderer, off unless chosen: reflections, lamps, insides (`ray-tracing.md`) | `look/rust-rays` |
 
 ## Parts that can be given away
 

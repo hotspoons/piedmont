@@ -62,7 +62,11 @@ fn alpha_of(rough: f32) -> f32 { return max(rough, 0.0525) * max(rough, 0.0525);
 fn sheen(m: Met, c: f32) -> vec3f { return m.f0 + (mix(1.0, 0.25, m.rough * m.rough) - m.f0) * pow(1.0 - c, 5.0); }
 fn mirrors_(m: Met) -> bool { return m.rough <= max(told.mirrors, 0.05); }
 /// what a surface makes of light it does not mirror, whichever side it goes on to
-fn own_of(m: Met, v: vec3f) -> vec3f { let f = sheen(m, max(dot(m.n, v), 1e-3)); return m.colour * (1.0 - f) + select(f, vec3f(0), mirrors_(m)); }
+fn own_of(m: Met, v: vec3f) -> vec3f {
+  let c = max(dot(m.n, v), 1e-3); if (mirrors_(m)) { return m.colour * (1.0 - sheen(m, c)); }
+  // (what is mirrored and not followed is taken with the rest, and is as much as gets out from between the grains: at a flat angle that is far less than of a smooth thing)
+  let g = gloss(m.f0, m.rough, c); return m.colour * (1.0 - g) + g;
+}
 
 struct Lit { soft: vec3f, shiny: vec3f }
 /// the sun, or by night the moon, on a place that is seen from `v`
@@ -77,7 +81,7 @@ fn by_sun(m: Met, v: vec3f, mirrors: bool) -> Lit {
     let nv = max(dot(m.n, v), 1e-3); let h = normalize(v + l); let f = sheen(m, max(dot(v, h), 0.0));
     r.soft = m.colour * (1.0 - f) * nl;
     if (mirrors) { let a = alpha_of(m.rough); let nh = max(dot(m.n, h), 0.0); let e = nh * nh * (a * a - 1.0) + 1.0; r.shiny = f * nl * a * a / (e * e) * 0.5 / max(nl * sqrt(a * a + (1.0 - a * a) * nv * nv) + nv * sqrt(a * a + (1.0 - a * a) * nl * nl), 1e-5); }
-    else { r.soft += f * nl; }
+    else { r.soft += gloss(m.f0, m.rough, nv) * nl; }
   } else if (!front_) { r.soft = m.thin * abs(nl); }
   let most = r.soft + r.shiny; if (max(most.r, max(most.g, most.b)) <= 0.0) { return none; }
   let lit_ = cloud_lit(m.at); if (lit_ <= 0.001 || !free_way(off(m.at, select(-m.ng, m.ng, front_)), l, told.reach)) { return none; }
