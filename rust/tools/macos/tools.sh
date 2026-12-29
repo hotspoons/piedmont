@@ -32,4 +32,14 @@ if [ ! -x bin/dmg ] || [ ! -x bin/hfsplus ]; then
   cmake -S dmg -B dmg/build -DCMAKE_BUILD_TYPE=Release >dmg.log 2>&1 && make -C dmg/build >>dmg.log 2>&1 || { tail dmg.log >&2; exit 1; }
   mkdir -p bin && cp dmg/build/hfs/hfsplus dmg/build/dmg/dmg bin/ && rm -rf dmg dmg.log
 fi
+if [ ! -d py/ds_store ] || [ ! -d py/mac_alias ]; then
+  # what the disk image's window is written with (finder.py)
+  mkdir -p py
+  for w in "47/bf/b1c10362a0d670ee8ae086d92c3ab795fca2a927e4ff25e7cd15224d3863/ds_store-1.3.1 fbacbb0bd5193ab3e66e5a47fff63619f15e374ffbec8ae29744251a6c8f05b5" \
+           "39/a1/4136777ed6a56df83e7c748ad28892f0672cbbcdc3b3d15a57df6ba72443/mac_alias-2.2.2 504ab8ac546f35bbd75ad014d6ad977c426660aa721f2cd3acf3dc2f664141bd"; do
+    curl -fsSLo one.whl "https://files.pythonhosted.org/packages/${w% *}-py3-none-any.whl"
+    echo "${w#* }  one.whl" | sha256sum -c - >/dev/null
+    python3 -m zipfile -e one.whl py && rm one.whl
+  done
+fi
 echo "export ZIG=$PWD/ziglang/zig CODESIGN=$PWD/rcodesign DMG_TOOLS=$PWD/bin"

@@ -26,5 +26,9 @@ oxc_semantic = "0.164.0"
 oxc_span = "0.164.0"
 oxc_transformer = "0.164.0"
 
+# (rquickjs has no list of QuickJS's functions for this one, and has it made by libclang)
+[target.'cfg(all(windows, target_env = "gnu", target_abi = "llvm"))'.dependencies]
+rquickjs = { version = "0.15.0", features = ["loader", "bindgen"], optional = true }
+
 [dev-dependencies]
 wat = "1"

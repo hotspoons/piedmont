@@ -81,18 +81,20 @@ impl Place {
     /// how many threads read here: a disk is quick, and an address is waited for
     pub fn hands(&self) -> usize { let n = std::thread::available_parallelism().map_or(2, |n| n.get() / 2); match self { Place::Folder(..) => n.clamp(1, 6), Place::Web(_) => n.clamp(6, 10) } }
 }
-/// The names of the maps a folder or an address has: those this engine can read, as far as that shows. An address says it in its `sites/index.json`.
-pub fn maps(data: &str) -> Vec<String> {
-    let mut v: Vec<String> = if web(data) {
+/// The maps a folder or an address has, those this engine can read, as far as that shows: what each is asked for by, and what people call it, if `sites/index.json` says so. An address has only what is in that file.
+pub fn maps(data: &str) -> Vec<(String, Option<String>)> {
+    let named = |list: &serde_json::Value| -> Vec<(String, Option<String>)> { list["sites"].as_array().into_iter().flatten().filter(|s| s["layers"].as_array().is_none_or(|l| l.iter().any(|l| l == "pyramid"))).filter_map(|s| Some((s["slug"].as_str()?.to_string(), s["name"].as_str().map(String::from)))).collect() };
+    let mut v = if web(data) {
         let w = Web::new(&format!("{}/sites/", data.trim_end_matches('/')));
         let list = w.get("index.json", None).ok().flatten().and_then(|(b, _)| serde_json::from_slice::<serde_json::Value>(&b).ok()).unwrap_or_default();
-        list["sites"].as_array().into_iter().flatten().filter(|s| s["layers"].as_array().is_none_or(|l| l.iter().any(|l| l == "pyramid"))).filter_map(|s| Some(s["slug"].as_str()?.to_string())).collect()
+        named(&list)
     } else {
         let d = Path::new(data);
         let d = if d.join("sites").is_dir() { d.join("sites") } else { d.to_path_buf() };
-        fs::read_dir(d).into_iter().flatten().flatten().filter(|e| { let at = inner(&e.path()); at.join(INDEX).is_file() || at.join("manifest.json").is_file() && at.join("pyr").is_dir() }).map(|e| e.file_name().to_string_lossy().into()).collect()
+        let known = fs::read(d.join("index.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).map_or(vec![], |l| named(&l));
+        fs::read_dir(d).into_iter().flatten().flatten().filter(|e| { let at = inner(&e.path()); at.join(INDEX).is_file() || at.join("manifest.json").is_file() && at.join("pyr").is_dir() }).map(|e| { let n: String = e.file_name().to_string_lossy().into(); let called = known.iter().find(|k| k.0 == n).and_then(|k| k.1.clone()); (n, called) }).collect()
     };
-    v.retain(|n| plain(n));
+    v.retain(|n| plain(&n.0));
     v.sort();
     v
 }
@@ -243,7 +245,7 @@ mod tests {
         let d = std::env::temp_dir().join(format!("piedmont-maps-{}", std::process::id()));
         for f in ["sites/town/web/pyr", "sites/city/web/pyr", "sites/old/web"] { fs::create_dir_all(d.join(f)).unwrap() }
         for f in ["town", "city", "old"] { fs::write(d.join("sites").join(f).join("web/manifest.json"), "{}").unwrap() }
-        assert_eq!((maps(&d.to_string_lossy()), maps(&d.join("sites").to_string_lossy()), maps("/nowhere")), (vec!["city".to_string(), "town".into()], vec!["city".to_string(), "town".into()], vec![]));
+        assert_eq!((maps(&d.to_string_lossy()), maps(&d.join("sites").to_string_lossy()), maps("/nowhere")), (vec![("city".to_string(), None), ("town".into(), None)], vec![("city".to_string(), None), ("town".into(), None)], vec![]));
         let _ = fs::remove_dir_all(d);
     }
     #[test]

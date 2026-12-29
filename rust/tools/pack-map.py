@@ -2,7 +2,7 @@
 
     python3 rust/tools/pack-map.py data/sites/crofton-md <folder>      # writes <folder>/sites/crofton-md/web
 
-Its tiles stay, and of each its ground and its trees' heights (dem.png, chm.png) and its photograph; its bridges; of the ground
+Its tiles stay, and of each its ground and its trees' heights (dem.png, chm.png) and its photograph; its bridges and road graph; of the ground
 round it what can be seen from anywhere on it; of the manifest the parts the engine and its games ask for. The map plays as
 the whole one does: at the end the engine opens both and compares them at many places (crates/os/examples/same-map.rs), and this
 fails if they differ. When the engine reads more, add it here. `--unchecked` leaves the comparison out, where there is no cargo.
@@ -22,6 +22,8 @@ from pathlib import Path
 # crates/engine/src: part.rs (KINDS), site.rs, bridge.rs, meet.rs; crates/script/src/lib.rs, "map"
 READ = ["slug", "frame", "bbox", "spine", "branches", "buildings", "driveways", "stubs", "sidewalks", "parking", "landuse", "intersections", "water", "power", "street", "barriers", "signals", "vt"]
 FILES = ["dem.png", "chm.png"]
+# as they are: the bridges, and the road graph a way is looked for in
+WHOLE = ["bridges.json", "roadgraph.bin"]
 # a tile is taken apart when it is nearer than so many of its sides (outer.rs, NEAR), and a little more
 NEAR = 1.3 * 1.15 * 1.05
 
@@ -92,8 +94,9 @@ def trim(site: Path, to: Path) -> Path:
     own = copy(web, out, p, [t for t in p["list"] if t.get("dem") and (t["z"], t["x"], t["y"]) not in theirs])
     small = {k: m[k] for k in READ if k in m} | {"layers": {"pyramid": own}}
     (out / "manifest.json").write_text(json.dumps(small, separators=(",", ":"), ensure_ascii=False))
-    if (web / "bridges.json").exists():
-        shutil.copyfile(web / "bridges.json", out / "bridges.json")
+    for f in WHOLE:
+        if (web / f).exists():
+            shutil.copyfile(web / f, out / f)
     # what lies on a large map is in files of a square kilometre each (site.rs, Cells)
     if vt := m.get("vt"):
         at = vt.get("dir", "vt/0")

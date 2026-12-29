@@ -4,6 +4,8 @@ pub mod gpu;
 mod log;
 #[cfg(target_os = "macos")]
 mod mac;
+#[cfg(windows)]
+mod win;
 pub mod options;
 pub mod pad;
 mod shot;
@@ -27,6 +29,8 @@ type Extend<'a> = &'a dyn Fn(&mut Game) -> Result<(), String>;
 
 /// Reads the command line, makes the game, hands it to `extend`, and plays it.
 pub fn main(extend: impl Fn(&mut Game) -> Result<(), String>) -> ExitCode {
+    #[cfg(windows)]
+    win::terminal();
     let o = match Options::read(std::env::args().skip(1)) { Ok(Some(o)) => o, Ok(None) => { print!("{}", options::HELP); return ExitCode::SUCCESS } Err(e) => { eprintln!("piedmont: {e}"); return ExitCode::from(2) } };
     log::begin();
     match play(o, &extend) { Ok(()) => ExitCode::SUCCESS, Err(e) => { eprintln!("piedmont: {e}"); log::tell(&e); ExitCode::FAILURE } }
@@ -39,7 +43,7 @@ fn play(mut o: Options, extend: Extend) -> Result<(), String> {
 /// The map that is asked for, or the one of that name that came with the program where the other cannot be had.
 fn map(m: &str, data: Option<&str>) -> Result<(Site, Place), String> {
     Place::find(m, data).and_then(|p| piedmont_os::map(&p)).or_else(|e| {
-        let ours = options::packed().filter(|p| place::maps(p).iter().any(|n| n == m)).ok_or_else(|| e.clone())?;
+        let ours = options::packed().filter(|p| place::maps(p).iter().any(|n| n.0 == m)).ok_or_else(|| e.clone())?;
         // (without --data nobody asked for another)
         if data.is_some() { eprintln!("piedmont: {e}; the {m} that came with the program is used") }
         piedmont_os::map(&Place::find(m, Some(&ours))?)

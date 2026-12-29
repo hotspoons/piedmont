@@ -4,13 +4,14 @@
 // one of the page's, `?mute` is without sound, `?program=<name>` which TypeScript game of games/ is played, and `?memory=` and `?card=` how many MB the game may take of the computer's memory and of the card's.
 import init, { ask, num as number, Page, prepare } from './piedmont_web.js'
 import { sound } from './sound.js'
+import ours from '../tools/maps.json'
 
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const canvas = el<HTMLCanvasElement>('view'), words = el('say'), cost = el('cost')
 const say = (s: string) => { words.textContent = s; words.hidden = !s }
 const asked = new URLSearchParams(location.search)
 const num = (k: string) => { const v = asked.get(k); return v === null || v === '' || !Number.isFinite(+v) ? undefined : +v }
-const map = /^[\w-]+$/.exec(location.hash.slice(1))?.[0] ?? 'crofton-world'
+const map = /^[\w-]+$/.exec(location.hash.slice(1))?.[0] ?? ours[0][0]
 const base = `${asked.get('data') ?? ''}/sites/${map}/web/`
 
 /** the middle, the slow and the slowest of some milliseconds */

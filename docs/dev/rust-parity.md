@@ -2,6 +2,8 @@
 
 What `apps/game/src` has, and what of it `rust/crates` has. Written on 2026-12-28 by going through the web game's source folders: the head of every file, and the code of those that were in doubt. Change a row in the same commit that changes the fact.
 
+The order of the work, who has what, and what must land in both versions: [rust-plan.md](rust-plan.md). Ideas for afterwards: [wishlist.md](wishlist.md).
+
 **State.** There: a player would not miss it. Partly: what is left is named. Missing: nothing of it.
 **Size**, of what is left, in lines of Rust: S under 150, M to 500, L to 1500, XL more.
 **Touches**: the files that work would change, under `rust/crates`, without `src/`. Two people should not have the same file at once. The crowded ones are `view/dress.rs`, `view/lib.rs`, `view/props.rs`, `engine/lib.rs`, `engine/rides.rs`, `engine/input.rs`, `render/scene.rs`.
@@ -10,8 +12,10 @@ What `apps/game/src` has, and what of it `rust/crates` has. Written on 2026-12-2
 
 | | By |
 |---|---|
-| HUD font, controls, ends of streets, steps and doors and rooms, macOS menu bar; then loading and memory of large maps, and the card's time | the Rust helper on `look/rust` |
-| Windows: packaging, installer, platform code | the main agent on `look/rust-windows` |
+| Steps, doors, rooms and stairs; then macOS menus and full screen, the HUD, first person in the car, choosing a game in the menu; then loading and memory of large maps | `look/rust` |
+| The map and routes; then things that break; then weapons | `look/rust-people` |
+| Parked cars, car parks, and what stands about a place | `look/rust-places` |
+| Ray traced renderer, off unless chosen | `look/rust-rays` |
 
 ## Parts that can be given away
 
@@ -51,7 +55,7 @@ Each is nearly alone in its files.
 
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
-| Letters of the HUD | page fonts | Partly: 8 by 8 dots | M | `render/post.rs`, `render/shaders/rect.wgsl`, `view/hud.rs`, `view/menu.rs` |
+| Letters of the HUD | page fonts | There: IBM Plex Sans, drawn dot for dot; no kerning | | `view/letters.rs`, `view/hud.rs`, `view/menu.rs` |
 | Escape menu | `ui/gamemenu.ts`, `ui/menuview.ts` | Partly: map, vehicle, weather, hour, season, sound, keys. Not: restart, games, levels, date and year, real clock, detail, reflections, upkeep, style, hills, layers, units, volumes by family, mute, HUD rows, full screen | L | `view/menu.rs`, `app/window.rs`, `web/lib.rs` |
 | HUD: speed, gear, street, height, heading, health, goals, waypoint | `ui/gamehud.ts` | Partly: speed, street, prompt, a program's lines | M | `view/hud.rs` |
 | Pictures for modes, spells, weapons | `ui/gamepics.ts`, `ui/gameicons.ts` | Missing | M | `view/hud.rs`, `render/post.rs` |
@@ -128,7 +132,7 @@ Each is nearly alone in its files.
 |---|---|---|---|---|
 | Streamed ground, photographs, far ground to the horizon | `lod/`, `world/outerground.ts` | There | | |
 | Asphalt, wear, kerbs, gutters, walks, ramps, paint, stop bars | `visuals/pavement.ts`, `flags.ts`, `world/kerbs.ts`, `strip.ts` | There | | |
-| Ends of streets: bulbs of a cul-de-sac | `world/scene.ts`, `kerbs.ts` | Partly: wrong shape (reported by the player) | M | `view/street.rs`, `engine/plan.rs` |
+| Ends of streets: bulbs of a cul-de-sac | `world/scene.ts`, `kerbs.ts` | There, and the asphalt goes on between a street and a road that was baked short of its crossing. Left: kerbs are uneven where two roads meet at a sharp angle | S | `view/street.rs`, `engine/plan.rs` |
 | Car parks with bays and islands | `world/parking.ts`, `parkinglayout.ts` | Partly: asphalt and lamps. No islands, few bays | M | `view/street.rs` |
 | Trails, tracks, railways | `world/trail.ts` | Missing | M | see above |
 | Bridges, tunnels, streams | `world/bridges/`, `tunnels.ts`, `streambed.ts`, `streammesh.ts` | There | | |
@@ -208,6 +212,47 @@ Each is nearly alone in its files.
 | Choosing a game from the menu | `session/builtin.ts` | Missing: by the command line or the address | S | `view/menu.rs`, `app/lib.rs`, `web/lib.rs` |
 | Levels: start points, goals, zones, people, pick-ups, looks | `game/world/level.ts`, `points.ts`, `session/ecsconfig.ts`, `objectives.ts` | Missing | L | new `engine/level.rs`, `script/lib.rs` |
 | Detail levels, and a governor that holds the frame rate | `session/detail.ts`, `governor.ts` | Missing: one level | M | `view/lib.rs`, `render/scene.rs` |
+
+## Worlds that touch
+
+`docs/dev/joining-maps.md` (it comes with look/bridges) was measured over more maps and says what the bake could do.
+
+A wish for after this list: neighbouring maps are loaded side by side and joined at their edges while the game runs, with nothing baked again. This is what is there, what is missing, and what new code must not do.
+
+### What the maps say today
+
+Measured on odenton-md with gambrills-md and with crofton-world, which overlap.
+
+- **Each map is its own flat plane.** `frame.anchor` gives a longitude, latitude and height, and every coordinate is metres east, north and up from there. The plane touches the earth at the anchor, so the same crossing is up to 3.4 m higher in one map than in the other.
+- **The move from one plane to the other is exact and rigid.** Through earth-centred coordinates (WGS 84), 373 and 374 shared crossings land within 0.17 m of each other on the flat. In height half of them agree within 0.01 m, and the worst is 0.33 m off. A shift alone is not enough: the planes tilt by about 1 mm in a metre and turn by up to 0.4 m in a kilometre.
+- **Ground tiles are shared already.** The pyramid is one grid over the whole earth, so two maps name the same tile the same way: 64 finest tiles for odenton-md and gambrills-md, 72 for odenton-md and crofton-world. What is in the tile can differ, since each map grades the ground for its own roads.
+- **Roads are partly shared.** `r` ids come from OpenStreetMap ways, so the same road has the same id in both maps, but it can be cut at another place and then has another length and another start. A crossing carries its OpenStreetMap node (`junctions[].node`, `intersections.list[].nodes`), and that number is the same everywhere.
+- **Square-kilometre cells (`vt`) are not shared.** They are counted from each map's own anchor.
+
+### What the format needs
+
+| Need | Why | Can it be had without a rebake |
+|---|---|---|
+| The anchor with its height, and the word `enu` | To move one map onto another | It is there |
+| Ids that hold across maps | Houses, signs, water and signals are named by their place in a list; roads repeat | Yes: the engine puts the map's name in front. A road in both maps is the same if way and node agree |
+| The node at each end of a road that is cut at the edge | A car must find the road that goes on. Today a cut end has no node | Mostly: match the cut end with the other map's road of the same way, nearest point. Writing the node, or the way with the distance along it, makes it certain |
+| Who owns a place | Houses, trees, signs and traffic must not stand twice where maps overlap | Yes, by a rule: a tile belongs to the map whose anchor is nearest, and a thing to the tile its middle is in. It needs an outline of what was really baked, not only `bbox` |
+| Heights that agree at the edge | Else there is a step in the ground and the road | Partly: the engine can blend over the last tile. A border strip graded from both maps' roads would be better, with a mark (`grade_rev`) that says both have it |
+| One water level | A lake or river over the edge has a level from each map | Yes, if the owner of the larger part decides. An id from OpenStreetMap on the water would make it certain |
+| A list of neighbours | To know what to fetch before the player gets there | A small file beside the maps: name, anchor, outline, version |
+
+### What new code must keep to
+
+- Nothing takes the origin for the middle of the only world. Places are kept with their map, or in the session's frame, and the change is made in one function.
+- The session's frame is the first map's plane. Other maps get one matrix. Down differs by 1 mm in a metre, which nobody feels, so physics keeps one gravity. Far from the first anchor (some 50 km) the frame must move with the player, for the tilt and for the precision of 32-bit numbers.
+- Keys of caches, saved places, damage and network messages hold the map's name with the id.
+- `Site`, `Roads`, `Plan` and the water are one per map. Whoever asks for the ground, a road or the water asks one place, which picks the map. They do not reach into the one `Site`.
+- The memory budget is for the session, not for a map.
+- A place goes to other players as longitude, latitude and height, or with the name of the map.
+
+### In what order
+
+1. The frame, and two maps drawn side by side, each tile once. 2. Heights blended, and physics over the edge. 3. Road graphs joined, then traffic and lights. 4. Water. 5. Neighbours fetched ahead and dropped behind.
 
 ## Not to be ported as things stand
 

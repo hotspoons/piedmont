@@ -41,14 +41,15 @@ impl Scene {
             let c = &self.clouds;
             t.trace(g, s, &Seen { frame, samplers, made, clouds: [&c.shaded, &c.picture(), c.far(), &c.around], lamps: &self.kit.lamps, flora: self.grove.as_ref().map(crate::grove::Grove::seen) }, &to.one, size);
         }
-        let rects = self.rects.fill(g, s.rects);
+        self.write(g, s.letters);
+        let (rects, to) = (self.rects.fill(g, s.rects), self.target.as_ref().unwrap());
         let mut e = g.device.create_command_encoder(&Default::default());
         self.post.measure(&mut e, &self.kit, to, None);
         self.post.bloom(&mut e, &self.kit, to);
         {
             let mut r = e.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("film"), color_attachments: &[Some(whole(view))], ..Default::default() });
             self.post.develop(&mut r, &self.kit, to);
-            if !s.rects.is_empty() { r.set_pipeline(&self.flat); r.set_vertex_buffer(0, rects.slice(..)); r.draw(0..6, 0..s.rects.len() as u32) }
+            if !s.rects.is_empty() { r.set_pipeline(&self.flat); r.set_bind_group(0, &self.kit.common, &[]); r.set_bind_group(1, &self.letters.1.as_ref().unwrap().1, &[]); r.set_vertex_buffer(0, rects.slice(..)); r.draw(0..6, 0..s.rects.len() as u32) }
         }
         g.queue.submit([e.finish()]);
         let _ = g.device.poll(wgpu::PollType::Poll);
