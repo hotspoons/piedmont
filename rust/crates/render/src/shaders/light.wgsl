@@ -27,7 +27,11 @@ fn rained_on(s: Surface, at: vec3f) -> Surface {
     o.colour *= 1.0 - wet * 0.45 * mix(0.3, 0.8, up);
     o.rough = mix(s.rough, min(s.rough, 0.18), 0.5 * wet * up);
   }
-  let on = lain(s.n, at, 1.0);
+  return snowed(o, at);
+}
+/// what settled on it
+fn snowed(s: Surface, at: vec3f) -> Surface {
+  var o = s; let on = lain(s.n, at, 1.0);
   o.colour = mix(o.colour, frame.lies.rgb, on);
   o.rough = mix(o.rough, 0.95, on);
   o.metal *= 1.0 - on;

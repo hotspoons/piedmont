@@ -82,6 +82,13 @@ def part(of: dict, keys: list[str]) -> dict:
     return {k: of[k] for k in keys if k in of}
 
 
+def no_logos(d: Path) -> None:
+    """Brands' logos are shown by our own page and are not ours to hand out: a package has the shops' names alone. `trim` takes none along,
+    and whoever packs a program asks this of the whole folder when it is done (macos/app.py, windows/app.py)."""
+    if found := sorted(str(f.relative_to(d)) for f in d.rglob("*") if f.name.lower().startswith("logos.")):
+        raise SystemExit(f"brands' logos must not be handed out: {', '.join(found)}")
+
+
 def trim(site: Path, to: Path) -> Path:
     web = site / "web" if (site / "web" / "manifest.json").exists() else site
     m = json.loads((web / "manifest.json").read_text())
@@ -117,6 +124,7 @@ def trim(site: Path, to: Path) -> Path:
             (out / "vt" / z).mkdir(parents=True, exist_ok=True)
             for c in level.get("tiles") or []:
                 shutil.copyfile(web / "vt" / z / f"{c['x']}_{c['y']}.json", out / "vt" / z / f"{c['x']}_{c['y']}.json")
+    no_logos(out)
     return out
 
 
