@@ -264,7 +264,8 @@ step in front of it, or wait for the lights. Its driver gets out and runs. The c
 and it stays where you left it. You have to be nearly stopped, an aircraft has to have landed, and there
 has to be room to stand. From a boat you step on to a pier or a bank if one is beside you, else into the water;
 swim up to a boat to get back in. The car, the motorcycle, the ATV, the bicycle, the tricycle, the kick scooter, the helicopter,
-the prop plane and the jet have lights (**L**).
+the prop plane and the jet have lights (**L**). Lights you switch by hand go back
+to automatic when you change vehicles.
 
 Where there is anybody to fight, J, K, I and X (or the mouse buttons) do it: see
 [People and fighting](people.md#playing-hand-to-hand).
