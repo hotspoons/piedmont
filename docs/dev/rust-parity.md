@@ -38,7 +38,7 @@ Each is nearly alone in its files.
 |---|---|---|---|---|
 | Keys and pad for car, foot, wheels, boats, aircraft | `game/move/gameinput.ts`, `session/gamesettings.ts` | There. The left trigger opens no map: the D-pad's down does. The page reads pads a browser has no mapping for (Chrome on a Mac) by the web game's own rules, `web/pads.ts`; tried with made-up pads, not yet with a real one | | |
 | D-pad left and right go through vehicles, unless a game has them | `main.ts`, `session/programmenu.ts` | There |  |  |
-| Rebinding, "put every key back" | `ui/gamemenu.ts` | Missing | M | `view/menu.rs`, `engine/input.rs`, `app/window.rs` |
+| Rebinding, "put every key back" | `ui/gamemenu.ts` | Same: every key and button, more than one of each, two that ask for the same are shown; the mouse's buttons stay as they are | | `view/menu/keys.rs`, `engine/input.rs` |
 | Rumble | `@apex/engine` Haptics | Missing. The library for pads has none on a Mac | S | `app/pad.rs`, `web/main.ts` |
 | Look round the car and back | `session/looksettle.ts`, `move/chaselook.ts` | There | | |
 | View widens with speed, trembles | `move/speedfeel.ts` | Partly: no trembling | S | `engine/camera.rs` |
@@ -88,7 +88,7 @@ Each is nearly alone in its files.
 | Put the driver out, their gear stays in the car | `modes/gear.ts` | Missing | M | `engine/rides.rs`, `engine/people.rs` |
 | Things left standing can be knocked over | `modes/knock.ts`, `vehicle/stoodcars.ts` | Missing | M | `engine/rides.rs`, `engine/physics.rs` |
 | Boats at the shores | `modes/moorings.ts` | Missing | S | `engine/rides.rs`, `engine/water.rs` |
-| Wake and spray | `modes/wake.ts` | Missing | M | new `view/wake.rs` |
+| Wake and spray | `modes/wake.ts` | There | – | `engine/wake.rs` (where the boat was, and its drops), `view/wake.rs`, `shaders/wash.wgsl`: the waves and the foam are part of the water, not a strip over it. Not yet: other boats do not rock in it, and it does not turn back from a bank |
 | Boats ride the drawn waves | `visuals/waterReflect.ts` | There: one list of waves (`engine/waves.rs`) for what is drawn and what floats | | |
 
 ## On foot, buildings, people
@@ -112,7 +112,7 @@ Each is nearly alone in its files.
 | Things that break: trees, poles, signs, fences, barriers, railings | `world/physics.ts`, `worldbodies.ts` | In, by one rule of energy, jersey and cable barriers too, and heard as wood, metal, stone or glass. A thick trunk that came down and a heavy piece that came to rest are in the way; a loose piece that still moves does not touch vehicles; the wires of a wooden pole that breaks are gone and do not fall | S | `engine/wreck.rs`, `view/props.rs` |
 | Missiles, machine gun, explosions | `game/combat/` | In, for cars, aircraft and what else has mounts; a missile passes what it is carried by until it is clear of it. Fire and smoke are not drawn with ray tracing; a missile's smoke goes when it does; houses, roads and earth take no harm | - | `engine/arms.rs`, `view/arms.rs`, `render/puffs.rs` |
 | Races: gates, countdown, times | `game/race/` | Done: `engine/race.rs`, drawn in `view/veil.rs`; a map's `courses.json` beside its `web` directory (`engine/papers.rs`). A map without one gets up to eight circuits and stages by rule from its graph of roads (`engine/route/rule.rs`, new here), made while playing so that maps already baked have them too; their rings are on the map, and they rest while a game is on. Three and more on every map but two that are a few hundred metres of motorway. Not: chosen models for gates and rings (`fixtures.json`), giving up from the menu | S | `view/menu.rs` |
-| Loops and ramps on real roads | `game/stunt/` | Missing | L | see above |
+| Loops and ramps on real roads | `game/stunt/` | Done: `engine/stunts.rs`, `view/bare.rs`, drawn in `view/veil.rs`; a map's `stunts.json` beside its `web` directory, and no map that comes with the game has one. All pieces, the curves that join them to roads and to each other, the hold on a car, which gets round a loop at 22 to 52 m/s; the road, trees, lamps, signs and parked cars under one are taken away. Not: its road is one plain grey, and the tool that puts them up | M | `view/dress.rs`, `engine/solid.rs` |
 
 ## Traffic
 
@@ -189,6 +189,7 @@ Each is nearly alone in its files.
 | Bounced light and contact shade | `visuals/ssgi.ts` | Partly: contact shade, from the picture's depth (`contact.wgsl`). No bounced light but with ray tracing | L | `render/post.rs`, new shaders. Costs the card |
 | Reflections of the street | `visuals/ssr.ts`, `carProbe.ts`, `waterProbes.ts`, `waterReflect.ts` | Partly: water mirrors its banks, houses and lamps, also those out of the picture if they were seen before (`render/round.rs`); streets and cars mirror the sky alone | L | `render/`. Costs the card |
 | Water: colour by depth and mud, waves by the wind and how far it has blown, glitter, white caps, the bed in the shallows, rain rings | `world/water.ts`, `world/waterShader.ts` | There, and more than the web has. Not yet: currents in tidal rivers and round piers | | `render/shaders/waterlook.wgsl`, `water.wgsl` |
+| The shore of ponds and rivers above the tide: mud, pebbles, drift lines, reeds and rushes by rule, the lawn thins out toward it | | There (the web has a clean cut) | | `view/water.rs` (`shores`), `render/shaders/spot.wgsl` (`banked`) |
 | Rain, sleet, snow in the air | `visuals/weather.ts` | There | | |
 | Snow lying, puddles, wet film | `settled.ts`, `puddles.ts` | There: snow on ground, walks, roofs, trees and cars and none on a street; a film of water while it rains; pools where the web game has them, which stand on for some ten minutes after. They mirror the sky and the lamps, and no houses yet ("Reflections of the street"). Not: "Puddles all the time" in the menu | | `render/shaders/puddles.wgsl`. No pass and no memory of its own; nothing is worked out when it is dry |
 | Lightning | `visuals/lightning.ts`, `weather/lightning.ts` | Partly: thunder is heard | S | see above |
