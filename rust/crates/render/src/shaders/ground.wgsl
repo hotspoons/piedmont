@@ -1,6 +1,7 @@
 #include "spot.wgsl"
 #include "bed.wgsl"
 #include "puddles.wgsl"
+#include "road_look.wgsl"
 #include "shadow.wgsl"
 #include "haze.wgsl"
 #include "deep.wgsl"
@@ -21,7 +22,7 @@ fn painted_sea(c: vec3f) -> f32 { return smoothstep(1.9, 3.2, c.b / max(c.r, 0.0
   let dx = dpdx(w); let dy = dpdy(w); let px = max(length(dx), length(dy));
   let shot = bright(textureSample(photo, held, v.uv).rgb);
   let low = bright(textureSampleBias(photo, held, v.uv, 2.5).rgb);
-  let m = paved(cared(textureSample(cover_map, held, v.uv), w), low);
+  let cover_ = textureSample(cover_map, held, v.uv); let m = paved(cared(cover_, w), low);
   let about = textureSampleBias(cover_map, held, v.uv, 3.0).r;
   let wide = textureSample(litter_map, repeated, TURN * w * 0.115 + 0.31).rgb;
   let far = distance(frame.eye.xyz, p);
@@ -61,6 +62,11 @@ fn painted_sea(c: vec3f) -> f32 { return smoothstep(1.9, 3.2, c.b / max(c.r, 0.0
   if (over < 0.6 && v.n.w < 0.2) { let ragged = 0.1 * noise(w * 0.6) + 0.05 * noise(w * 3.0); c = mix(c, stream_bed(p, n, px, 1.0, 0.0), 1.0 - smoothstep(0.02, 0.12, over - ragged)); c *= mix(0.62, 1.0, smoothstep(0.05, 0.22, over - 2.0 * ragged)); }
   // (earth drinks what falls: it is darker and does not shine)
   var o = snowed(soaked(Surface(c, n, 1.0, 0.0, 1.0), frame.wet.x, 1.0), p);
+  let town = towned(cover_) * (1.0 - smoothstep(180.0, 340.0, far));
+  if (town > 0.0) {
+    let f = town_floor(p, n, dx, dy, turned_of(textureLoad(cover_map, vec2i(v.uv * vec2f(textureDimensions(cover_map))), 0)));
+    o = Surface(mix(o.colour, f.colour, town), normalize(mix(o.n, f.n, town)), mix(o.rough, f.rough, town), 0.0, 1.0);
+  }
   // (the same water as the sea near by is, whatever the photograph's blocks made of it, in every season)
   let sea = step(0.75, v.n.w) * painted_sea(shot);
   let sun = sunlit(p, n); var out = lit(o, p, sun);

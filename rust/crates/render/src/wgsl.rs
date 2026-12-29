@@ -17,6 +17,7 @@ files!(
     "bloom.wgsl",
     "bulb.wgsl",
     "car_look.wgsl",
+    "cast_look.wgsl",
     "card.wgsl",
     "cast.wgsl",
     "chart.wgsl",
@@ -169,10 +170,13 @@ mod tests {
     #[test]
     fn every_variant_is_good() {
         let mut n = 0;
+        // (for tools/shaders.mjs, which shows them to a browser)
+        let out = std::env::var_os("SHADERS").map(std::path::PathBuf::from);
         for (p, flags) in PROGRAMS {
             for bits in 0..1u32 << flags.len() {
                 let on: Vec<&str> = flags.iter().enumerate().filter(|(i, _)| bits >> i & 1 == 1).map(|(_, f)| *f).collect();
                 let text = variant(p, &on).unwrap();
+                if let Some(d) = &out { std::fs::write(d.join(format!("{}-{}.wgsl", p.trim_end_matches(".wgsl").replace('/', "-"), if on.is_empty() { "plain".into() } else { on.join("-") })), &text).unwrap() }
                 let m = naga::front::wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{p} with {on:?}: {}", e.emit_to_string(&text)));
                 // (nothing beyond what every WebGPU device has)
                 let info = Validator::new(ValidationFlags::all(), Capabilities::empty()).validate(&m).unwrap_or_else(|e| panic!("{p} with {on:?}: {}", e.emit_to_string(&text)));

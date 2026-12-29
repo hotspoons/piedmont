@@ -9,7 +9,7 @@ fn noise_in(p: vec3f) -> f32 {
   let i = floor(p); var f = fract(p); f = f * f * (3.0 - 2.0 * f); let o = vec2f(1, 0);
   return mix(mix(mix(hash_in(i), hash_in(i + o.xyy), f.x), mix(hash_in(i + o.yxy), hash_in(i + o.xxy), f.x), f.y), mix(mix(hash_in(i + o.yyx), hash_in(i + o.xyx), f.x), mix(hash_in(i + o.yxx), hash_in(i + 1.0), f.x), f.y), f.z);
 }
-/// `mark`: 0 always clean, 1 a thing of metal or board, 2 concrete, stone and wood, 100 to 255 a vehicle made of blocks, from the road to its roof; 11 to 18 the parts of a car, which car_look.wgsl looks after;
+/// `mark`: 0 always clean, 1 a thing of metal or board, 2 concrete, stone and wood, 3 to 5 what cast_look.wgsl looks after, 100 to 255 a vehicle made of blocks, from the road to its roof; 11 to 18 the parts of a car, which car_look.wgsl looks after;
 /// `cut`: how the face itself lies, whatever its corners say; `px`: metres to a dot
 fn soiled(s0: Surface, at: vec3f, cut: vec3f, mark: f32, px: f32) -> Surface {
   var s = s0;
