@@ -116,6 +116,7 @@ fn film(gpu: &Gpu, s: &mut Scene, g: &mut Game, o: &Options, dress: &mut piedmon
     // (two seconds in the first place, so that eyes are used to it)
     let (first, n, every) = ((2.0 * each).round() as i64, (long * each).round() as i64, (each / 2.0).round().max(1.0) as i64);
     let mut took = [(); 3].map(|()| Times::default());
+    let (mut slow, mut made) = (vec![], [0; 3]);
     for i in -first..=n {
         let from = Instant::now();
         if all.is_empty() { press(o, &mut g.world, (i + first) as f64 * dt); g.frame(dt); } else {
@@ -128,7 +129,10 @@ fn film(gpu: &Gpu, s: &mut Scene, g: &mut Game, o: &Options, dress: &mut piedmon
         dress.sync(gpu, s, g.world.site.as_mut(), true);
         let t = Instant::now();
         piedmont_view::draw(gpu, s, &mut sun, &g.world, None, Some(dt), &view, size);
+        let here = t.elapsed().as_secs_f64();
         finish(gpu)?;
+        let before = std::mem::replace(&mut made, s.tracer.as_ref().map_or([0; 3], |t| t.made()));
+        if i >= 0 { slow.push((t.elapsed().as_secs_f64(), here, i as f64 * dt, std::array::from_fn::<u64, 3, _>(|k| made[k] - before[k]))) }
         // (the first ones make things)
         if i >= 0 { took[0].add(t.elapsed().as_secs_f64()); if let Some([a, b, _]) = s.tracer.as_ref().and_then(|t| t.took()) { took[1].add(a / 1000.0); took[2].add(b / 1000.0) } }
         if i < 0 || i % every != 0 { continue }
@@ -138,6 +142,9 @@ fn film(gpu: &Gpu, s: &mut Scene, g: &mut Game, o: &Options, dress: &mut piedmon
     }
     let [all, traced, rest] = took.map(|t| if t.is_empty() { "nobody tells".into() } else { format!("{:.1} ms, {:.1} at 95 %", t.say()[0], t.say()[1]) });
     println!("a picture in play, waited for: {all}; of it tracing by the card's clock {traced}; denoising {rest}; by parts, of the rest: {:.2?}", s.parts());
+    slow.sort_by(|a, b| b.0.total_cmp(&a.0));
+    println!("the slowest: {}", slow.iter().take(10).map(|(all, here, at, [w, s, g])| format!("at {at:.2} s {:.1} ms, {:.1} of them here ({w} wholes, {s} structures, {g} times grass)", all * 1e3, here * 1e3)).collect::<Vec<_>>().join("; "));
+    println!("without any of these in it: {:.1} ms in the middle, {} of {} pictures", { let mut v: Vec<f64> = slow.iter().filter(|s| s.3 == [0; 3]).map(|s| s.0 * 1e3).collect(); v.sort_by(f64::total_cmp); v.get(v.len() / 2).copied().unwrap_or(0.0) }, slow.iter().filter(|s| s.3 == [0; 3]).count(), slow.len());
     if let Some(t) = &s.tracer { println!("{}", t.say()) }
     lacks(s)
 }

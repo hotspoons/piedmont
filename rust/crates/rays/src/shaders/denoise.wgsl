@@ -151,20 +151,23 @@ fn old_whole(uv: vec2f) -> vec3f {
   if (any(id.xy >= told.whole)) { return; }
   let uv = (vec2f(id.xy) + 0.5) / vec2f(told.whole); let at = uv * vec2f(told.size) - 0.5 - told.jitter; let mid = vec2i(round(at)); let most = vec2i(told.size) - 1;
   var sum = vec4f(0); var m1 = vec3f(0); var m2 = vec3f(0); var near = 0.0; var far = 1e30; var from_ = vec2f(0); var known = 0.0; var deep = 0.0; var fine = false; var leafy = false;
-  var nine: array<vec3f, 9>; var most3 = vec3f(0);
+  var nine: array<vec3f, 9>; var most3 = vec3f(0); var least3 = vec3f(1e9); var ahead = 0; var fars: array<f32, 9>;
   for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
     let q = clamp(mid + vec2i(x, y), vec2i(0), most); let v = less(textureLoad(a, q, 0).rgb); nine[(y + 1) * 3 + x + 1] = v; let l = lum(v);
     if (l > most3.x) { most3 = vec3f(l, most3.xy); } else if (l > most3.y) { most3 = vec3f(most3.x, l, most3.y); } else { most3.z = max(most3.z, l); }
+    if (l < least3.x) { least3 = vec3f(l, least3.xy); } else if (l < least3.y) { least3 = vec3f(least3.x, l, least3.y); } else { least3.z = min(least3.z, l); }
     // (an edge goes with what is in front)
-    let s = textureLoad(surface, q, 0); let f = far_of(s); if (f < far) { far = f; from_ = unpack2x16float(s.w); }
+    let s = textureLoad(surface, q, 0); let f = far_of(s); fars[(y + 1) * 3 + x + 1] = f; if (f < far) { far = f; from_ = unpack2x16float(s.w); }
     deep = max(deep, f); let sort = sort_of(s); fine = fine || sort == 2u; leafy = leafy || sort > 0u; if (f < NOTHING) { known = max(known, textureLoad(b, q, 0).w); }
   } }
   let moved = length(from_ * vec2f(told.whole)); let edge = deep > 1.3 * far;
   // While one moves, what is seen between leaves is there for one picture only: a lone bright dot among them is no better than chance, and is held to what more than two of nine have.
-  // (Who stands sees each hole again and again, and it is as bright as it is.)
-  let cap = select(1e9, mix(most3.x, most3.z, clamp(moved, 0.0, 1.0)), leafy || edge) + 1e-4;
+  // (Who stands sees each hole again and again, and it is as bright as it is.) And a lone dark dot against the sky is a twig that is far thinner than it: that is held as well.
+  for (var i = 0; i < 9; i++) { if (fars[i] < 1.3 * far) { ahead++; } }
+  let thin = edge && ahead <= 4; let going = clamp(moved, 0.0, 1.0); let floor_ = select(0.0, mix(least3.x, least3.z, going), leafy || edge); var mean = vec3f(0); for (var i = 0; i < 9; i++) { mean += nine[i] / 9.0; }
+  let cap = select(1e9, mix(most3.x, most3.z, going), leafy || edge) + 1e-4;
   for (var i = 0; i < 9; i++) {
-    let v = split(nine[i] * min(1.0, cap / max(lum(nine[i]), 1e-4))); let o = vec2f(mid + vec2i(i % 3 - 1, i / 3 - 1)) - at; let w = exp(-2.2 * dot(o, o));
+    let l = lum(nine[i]); let held_ = select(nine[i] * min(1.0, cap / max(l, 1e-4)), mean * floor_ / max(lum(mean), 1e-4), l < floor_); let v = split(held_); let o = vec2f(mid + vec2i(i % 3 - 1, i / 3 - 1)) - at; let w = exp(-2.2 * dot(o, o));
     sum += vec4f(v, 1) * w; near = max(near, w); m1 += v; m2 += v * v;
   }
   var v = sum.rgb / sum.a; m1 /= 9.0; let spread = sqrt(max(m2 / 9.0 - m1 * m1, vec3f(0))); let was = uv + from_;
@@ -174,8 +177,8 @@ fn old_whole(uv: vec2f) -> vec3f {
     // another of them, and none is ever known for long: taken for new every time, one picture's hole stands there as a white dot. There only how many pictures there have been counts.
     // (While one moves the old one is of other leaves, and soon has to go; and what a trunk uncovers is new, or the old would stand round it in blocks.)
     var least = 0.0;
-    if (fine || edge) { if (known < 4.0) { least = select(1.0, 0.5, fine) * clamp(moved, 0.0, 1.0); } known = f32(told.before) + 1.0; }
-    v = mix(old, v, max(max(least, mix(0.08, 0.16, clamp(moved * 0.1, 0.0, 1.0)) * near), select(1.0 / max(known - 1.0, 1.0), 0.0, known < 0.5 || known > 8.0)));
+    if (fine || edge) { if (known < 4.0) { least = select(1.0, select(0.5, 0.35, thin), fine || thin) * going; } known = f32(told.before) + 1.0; }
+    v = mix(old, v, max(max(least, mix(0.08, select(0.16, 0.4, leafy), clamp(moved * 0.1, 0.0, 1.0)) * mix(near, 1.0, select(0.0, clamp(moved * 0.05, 0.0, 0.7), leafy))), select(1.0 / max(known - 1.0, 1.0), 0.0, known < 0.5 || known > 8.0)));
   }
   textureStore(out_a, vec2i(id.xy), vec4f(more(joined(v)), 1));
 }

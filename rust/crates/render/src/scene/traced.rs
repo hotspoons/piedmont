@@ -52,6 +52,8 @@ pub trait Tracer {
     fn small(&mut self, _wide: Option<u32>, _longest: f64) {}
     /// ms of each picture the card has done since this was last asked, from when it was begun
     fn real(&mut self) -> Vec<f64> { vec![] }
+    /// what it has put together so far: wholes, structures, patches of grass. A picture that took long may have had one more
+    fn made(&self) -> [u64; 3] { [0; 3] }
     /// is nothing on its way that belongs into the picture?
     fn built(&self) -> bool { true }
     /// how often as bright the film is to have the next picture, because eyes got used to where they are

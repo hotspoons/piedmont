@@ -227,6 +227,7 @@ impl Tracer for Rays {
     fn trace(&mut self, g: &Gpu, s: &Shot, seen: &Seen, _kept: &mut Option<Box<dyn std::any::Any>>, to: [&TextureView; 2], size: [u32; 2]) -> Result<(), String> { if let Some(e) = &self.poor { println!("rays: off: {e}"); return Err(e.clone()) } let r = careful(g, || self.follow(g, s, seen, to, size)).and_then(|r| r); if let Err(e) = &r { println!("rays: off, for {}{e}", if e.starts_with(pace::LATE) { "" } else { "the card refused a picture: " }) } r }
     fn small(&mut self, wide: Option<u32>, longest: f64) { self.small = (wide, longest) }
     fn real(&mut self) -> Vec<f64> { self.pace.took() }
+    fn made(&self) -> [u64; 3] { [self.world.times as u64, self.world.arena.works.sent(), self.grass.stamp] }
     fn built(&self) -> bool { self.world.quiet() && !self.sows }
     fn took(&self) -> Option<[f64; 3]> { self.clock.now() }
     fn waits(&self) -> Option<String> { self.world.waits() }
