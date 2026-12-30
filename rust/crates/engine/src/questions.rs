@@ -110,7 +110,7 @@ impl World {
         }
         let Some(s) = &self.site else { return Some(No(NoMap)) };
         let (about, within, found, none) = match q {
-            Question::Ground([x, y]) => return match s.known(*x, -y) {
+            Question::Ground([x, y]) => return match s.footing(*x, -y) {
                 Some(Ok(h)) => Some(Yes(json!({ "x": x, "y": y, "z": h }))),
                 Some(Err(bad)) => Some(if bad { Unknown(NotLoaded) } else { No(NoGround) }),
                 None if { let at = self.seen_from(); (x - at[0]).long(y + at[2]) > s.reach } => Some(Unknown(TooFar)),
