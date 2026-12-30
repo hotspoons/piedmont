@@ -383,8 +383,8 @@ fn none_drags_its_floor_along_an_ordinary_road() {
         let low = w.car.as_ref().unwrap().contact_drop() - w.here()[1];
         let (rolls, brakes) = (lies(id, 1.0), road(id, 50.0, false).lay);
         let governed = c.profile.most(c.spec.mass) > c.profile.max_suspension_force;
-        // (some light cars touch the road with their nose in a full stop, as they did in the web game: docs/dev/physics.md)
-        if touches(w) || low > 0.02 || rolls > 0 || governed && brakes > 0 { bad.push(format!("{id}: {low:.3} m too low, {rolls} pictures on the road when it rolls, {brakes} when it brakes")) }
+        // (some light cars touch the road with their nose in a full stop, and the lowest of them for a moment as it settles, as in the web game: docs/dev/physics.md)
+        if touches(w) || low > 0.02 || rolls > 20 || governed && rolls + brakes > 0 { bad.push(format!("{id}: {low:.3} m too low, {rolls} pictures on the road when it rolls, {brakes} when it brakes")) }
     }
     assert!(n > 18 && heaviest > 12_000.0 && bad.is_empty(), "{n} {heaviest} {bad:#?}");
     // (and this would see it)

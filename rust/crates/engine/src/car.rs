@@ -64,9 +64,9 @@ pub struct Car {
     input: Controls, controller: DynamicRayCastVehicleController,
 }
 /// What a wheel stood on a step ago: how long its spring was, m, which way the road looked, how much of the rubber was at work, 0 to 1, and
-/// whether a fall has crushed that.
+/// whether a fall has crushed that; and how long the spring is where the rubber begins.
 #[derive(Clone, Copy)]
-struct Reach { long: f64, road: V, on: f64, crushed: bool }
+struct Reach { long: f64, road: V, on: f64, crushed: bool, least: f64 }
 /// How hard the rubber at the end of the springs is, 1/s: the square of it is m/s² for each m. It gives nothing back.
 pub const STOP: f64 = 60.0;
 /// m between the floor and the road under a wheel where the rubber begins: a hollow comes nearer to the floor between the wheels.
@@ -75,6 +75,8 @@ const CLEAR: f64 = 0.11;
 const CRUSHED: f64 = 11.0;
 /// s in which the rubber comes and goes when a wheel rolls from one kind of surface to the other
 const FADE: f64 = 0.1;
+/// m/s: a spring that is pressed further than to the rubber when it comes on to such a surface is held there, and let up so slowly
+const RISE: f64 = 0.05;
 /// front left, front right, rear left, rear right
 const DRIVEN: [&[usize]; 3] = [&[2, 3], &[0, 1], &[0, 1, 2, 3]];
 
@@ -191,12 +193,14 @@ impl Car {
             let long = hypot3(down[0], down[1], down[2]) - s.wheel_radius;
             let go = of(lin + ang.cross(r.contact_point_ws - b.center_of_mass()));
             let falls = -dot(go, n);
-            let old = was.unwrap_or(Reach { long: long + falls * dt, road: n, on: if carries && falls < CRUSHED { 1.0 } else { 0.0 }, crushed: falls >= CRUSHED });
+            let old = was.unwrap_or(Reach { long: long + falls * dt, road: n, on: if carries && falls < CRUSHED { 1.0 } else { 0.0 }, crushed: falls >= CRUSHED, least });
             // (until the fall is over and the floor off the road again)
             let crushed = old.crushed && (long < least || long < old.long);
             let aim = if carries && !crushed { 1.0 } else { 0.0 };
             let on = old.on + clamp(aim - old.on, -dt / FADE, dt / FADE);
-            *was = Some(Reach { long, road: n, on, crushed });
+            // (or it would throw the car up by that much, all at once)
+            let from = if old.on <= 0.0 { least.min(long) } else { least.min(old.least + RISE * dt) };
+            *was = Some(Reach { long, road: n, on, crushed, least: from });
             if on <= 0.0 || !p.stops() { continue }
             // (against the road as it lay on the way from there to here, which in a hollow is neither how it lies here nor there)
             let (into, shorter) = ((falls - dot(go, old.road)) / 2.0, (old.long - long) / dt);
@@ -208,8 +212,10 @@ impl Car {
             // (a spring does not pull at the road)
             let mut push = spring + (if sinks > 0.0 { p.compression } else { p.relaxation } * s.mass * sinks).max(-spring);
             // (as much against the speed as takes all of it, and no more than one step can take)
-            if long < least { push += (hard * hard * (least - long) + (2.0 * hard).min(1.0 / dt) * sinks).max(0.0) * s.mass / 4.0 }
-            b.apply_impulse_at_point(to(n.map(|v| v * (push - given) * on * dt)), r.contact_point_ws, true);
+            push = (push - given) * on;
+            // (the rubber holds from the first moment, for it begins where the spring is; and lets go little by little)
+            if long < from { push += (hard * hard * (from - long) + (2.0 * hard).min(1.0 / dt) * sinks).max(0.0) * s.mass / 4.0 * if aim > 0.0 { 1.0 } else { on } }
+            b.apply_impulse_at_point(to(n.map(|v| v * push * dt)), r.contact_point_ws, true);
         }
         any
     }
