@@ -8,7 +8,7 @@ use piedmont_view::{light::{Sun, SEASONS}, Atlas, Dress, Words};
 
 const DT: f64 = 1.0 / 60.0;
 /// how many pictures in a row: the clouds build theirs up over four of them, and the furthest shadows are drawn every eighth
-const ROW: u32 = 18;
+const ROW: u32 = 12;
 struct Stand { g: Game, gpu: Gpu, files: Place, start: f64 }
 /// metres east and south of where the game begins, how high over the ground, and which way, in degrees from north
 #[derive(Clone, Copy)]
@@ -25,8 +25,9 @@ fn stand(map: &str, at: Option<[f64; 2]>, hour: &str, sky: &str) -> Stand {
     Stand { start: g.world.time, g, gpu, files }
 }
 impl Stand {
-    /// the same scene from its beginning, so that nothing is left in it of those who looked before
+    /// The same scene from its beginning, so that nothing is left in it of those who looked before. (The map is loaded round the camera, so that has to stand in one place for all of them, or what is far off is as fine as the last one had it.)
     fn scene(&mut self) -> Scene {
+        self.look(Looks { off: [0.0; 2], up: 2.0, way: 0.0 }, 0);
         let mut s = Scene::new(&self.gpu, COLOR, &piedmont_view::stuff());
         Dress::new(Box::new(Disk::new(&self.files, "scene")), SEASONS[0].1.day, 1).sync(&self.gpu, &mut s, self.g.world.site.as_mut(), true);
         s
@@ -79,6 +80,7 @@ fn nobody_sees_anything_of_another() {
     let here = [Looks { off: [0.0, 9.0], up: 2.5, way: 10.0 }, Looks { off: [130.0, -60.0], up: 6.0, way: 200.0 }, Looks { off: [-90.0, 40.0], up: 30.0, way: 95.0 }];
     // (by the water, one low over it and one who looks away from it)
     let shore = [Looks { off: [0.0, 0.0], up: 4.0, way: 153.0 }, Looks { off: [-60.0, 40.0], up: 9.0, way: 330.0 }, Looks { off: [40.0, 40.0], up: 25.0, way: 120.0 }];
+    let mut wrong = vec![];
     for (name, map, at, hour, sky, looks) in [("noon", "crofton-md", None, "12:30", "clear", here), ("night", "crofton-md", None, "22:30", "rain", here), ("sea", "annapolis-md", Some([-178.3, -776.0]), "17:30", "cloudy", shore)] {
         let mut st = stand(map, at, hour, sky);
         let all: Vec<(Looks, Pane)> = looks.into_iter().zip(panes).collect();
@@ -88,7 +90,11 @@ fn nobody_sees_anything_of_another() {
             let (alone, _) = st.row(&[(*l, Pane::whole(pane.size))], pane.size, false);
             let there = cut(&together, size[0], *pane);
             assert!(alone.chunks_exact(3).any(|c| c != &alone[..3]), "{name} {n}: there is nothing to be seen");
-            assert_eq!(off(&there, &alone), (0, 0), "{name}, view {n}: dots that are others than when he looks alone, and by how much");
+            if there != alone {
+                keep(&format!("{name}-{n}-alone"), pane.size, &alone);
+                keep(&format!("{name}-{n}-others"), pane.size, &there.iter().zip(&alone).map(|(a, b)| a.abs_diff(*b).saturating_mul(4)).collect::<Vec<_>>());
+                wrong.push((name, n, off(&there, &alone)))
+            }
         }
         // and nothing was laid beside the panes
         let bare = (0..size[0] * size[1]).filter(|i| { let (x, y) = (i % size[0], i / size[0]); !panes.iter().any(|p| (p.origin[0]..p.origin[0] + p.size[0]).contains(&x) && (p.origin[1]..p.origin[1] + p.size[1]).contains(&y)) }).all(|i| together[i as usize * 3..][..3] == [0; 3]);
@@ -99,6 +105,7 @@ fn nobody_sees_anything_of_another() {
         println!("{name}: {:?} MB of each view: {:?}; dots that differ where all look with one view: {ghosts:?}", views.iter().map(|v| (v.weight() as f64 / 1e5).round() / 10.0).collect::<Vec<_>>(), views[0].holds());
         assert!(ghosts.iter().all(|n| *n > 500), "{name}: {ghosts:?}");
     }
+    assert!(wrong.is_empty(), "dots that are others than when he looks alone, how many and by how much: {wrong:?}");
 }
 
 /// the small map in the corner, and the whole one

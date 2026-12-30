@@ -42,7 +42,7 @@ target/play/piedmont $W --at -1108,-1326          # drive
 target/play/piedmont $W --program dist/games/lamplighters.ts
 target/play/piedmont $W --module dist/hover.wasm --module dist/governor.wasm:1
 target/play/piedmont $W --keys W:4,WA:1 --shot out.png      # no window: drive, then draw one picture
-target/play/piedmont $W --shot four.png --panes --look 0,0,+2,0,0,60 --look 40,0,+2,90,0,60 --look 0,40,+9,180,-10,60 --look -40,0,+30,270,-20,60   # four who look, and what each costs in time and memory
+target/play/piedmont $W --shot four.png --panes --look 0,0,+2,0,0,60 --look 40,0,+14,90,-10,60 --look 0,40,+9,180,-10,60 --look -40,0,+30,270,-20,60   # four who look, and what each costs in time and memory
 target/play/piedmont --help
 ```
 
