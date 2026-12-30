@@ -4,7 +4,7 @@
 //! Looked at on the photographs of a town with 349 such ends: where the map says turning circle, the street's last point is the
 //! middle of it, and it reaches 10 to 13 m, half of them 12 and more. Where the map says nothing there is seldom one: most of
 //! those are courts and car parks that end where the paving does.
-use crate::{files::breath, plan::{from_ring, Building, Road, Ways}};
+use crate::{bridge::stations, files::breath, lots::Lot, plan::{from_ring, within, Building, Road, Ways}};
 use piedmont_core::Long;
 use serde_json::Value;
 
@@ -41,6 +41,72 @@ pub(crate) fn of(b: &Value, line: &[P], class: usize, half: f64) -> Vec<End> {
         if !circle && comes_home(line, at, half) { return None }
         Some(End { at, out: [d[0] / l, d[1] / l], r: if circle { (r * REACH / 9.0).max(half + WIDER) } else { half }, circle, isle: if e["osm"] == "turning_loop" { ISLE } else { 0.0 } })
     }).collect()
+}
+/// Both ends of a street of which nobody has said how it ends: round, until something is found that goes on there.
+pub(crate) fn both(r: &Road) -> Vec<End> {
+    // (`of` has none for a larger road either)
+    if r.rank.ceil() < 4.0 { return vec![] }
+    let n = r.line.len();
+    [(r.line[0], r.line[1]), (r.line[n - 1], r.line[n - 2])].into_iter().map(|(at, from)| {
+        let (d, l) = ([at[0] - from[0], at[1] - from[1]], (at[0] - from[0]).long(at[1] - from[1]).max(1e-6));
+        End { at, out: [d[0] / l, d[1] / l], r: r.half, circle: false, isle: 0.0 }
+    }).collect()
+}
+/// m: what is between a kerb and the walk of the bake beside it, and at least; and how far from a street's own edge its walk is looked for
+const VERGE: f64 = 1.7;
+const TIGHT: f64 = 0.2;
+const BY: f64 = 6.0;
+/// The walks of the stubs. The bake lays walks only beside the roads it has whole, so a street that comes off one with a walk stood there
+/// without any. It has one on both sides where the street it comes off has one: behind a verge, or at the kerb where there is no room for that,
+/// and none on asphalt, on a lot, in a house, or where the map has one already.
+pub(crate) async fn along(roads: &Ways, paths: &Ways, walks: &Ways, lots: &[std::sync::Arc<Lot>], houses: &[std::sync::Arc<Building>]) -> Vec<Road> {
+    let mut out = vec![];
+    for (i, r) in roads.iter().enumerate().filter(|(_, r)| r.stub && r.kerbed && !r.round) {
+        breath().await;
+        let from = [r.line[0], r.line[r.line.len() - 1]].into_iter().filter_map(|p| {
+            let on = roads.edge_in(p[0], p[1], 2.5, |w| w != i && !roads[w].stub && !roads[w].round)?;
+            walks.edge_in(p[0], p[1], roads[on.who].half + BY, |w| walks[w].name != "crossing").map(|h| walks[h.who].half)
+        }).next();
+        let Some(half) = from else { continue };
+        let line = stations(&r.line, 1.0);
+        let (lo, hi) = r.line.iter().fold(([f64::MAX; 2], [f64::MIN; 2]), |(a, b), p| ([a[0].min(p[0]), a[1].min(p[1])], [b[0].max(p[0]), b[1].max(p[1])]));
+        let far = r.half + VERGE + half * 2.0 + 1.0;
+        let lots: Vec<_> = lots.iter().filter(|l| l.near(lo, hi, far)).collect();
+        let houses: Vec<_> = houses.iter().filter(|b| b.ring.iter().any(|p| (0..2).all(|i| p[i] > lo[i] - 80.0 && p[i] < hi[i] + 80.0))).collect();
+        for k in [-1.0, 1.0] {
+            // each place of it: may it be there, and which walk does it come to
+            let mut best: Option<(usize, Vec<(P, bool, Option<P>)>)> = None;
+            for verge in [VERGE, TIGHT] {
+                let o = (r.half + verge + half) * k;
+                let row: Vec<_> = line.iter().map(|(p, d, _)| {
+                    let q = [p[0] - d[1] * (r.off + o), p[1] + d[0] * (r.off + o)];
+                    let there = walks.edge_in(q[0], q[1], 2.0, |w| walks[w].name != "crossing");
+                    let same = there.is_some_and(|h| (h.dir[0] * d[0] + h.dir[1] * d[1]).abs() > 0.8);
+                    let free = !same && roads.edge_in(q[0], q[1], half, |w| w != i).is_none() && paths.edge_in(q[0], q[1], 0.0, |w| paths[w].name != "driveway").is_none()
+                        && !lots.iter().any(|l| l.has(q[0], q[1])) && !houses.iter().any(|b| within(&b.ring, q[0], q[1]) || from_ring(&b.ring, q[0], q[1]) < half + 0.2);
+                    (q, free, there.filter(|h| !same && h.d <= 0.0).map(|h| h.at))
+                }).collect();
+                let n = row.iter().filter(|p| p.1).count();
+                // (the narrow one only where the other has clearly less room)
+                if best.as_ref().is_none_or(|b| n * 5 > b.0 * 6) { best = Some((n, row)) }
+                breath().await;
+            }
+            let Some((_, row)) = best else { continue };
+            let mut run: Vec<P> = vec![];
+            let mut end = |run: &mut Vec<P>| {
+                let run = std::mem::take(run);
+                if run.windows(2).map(|w| (w[1][0] - w[0][0]).long(w[1][1] - w[0][1])).sum::<f64>() > 4.0 { out.push(Road { name: "sidewalk".into(), line: run, half, ..Road::default() }) }
+            };
+            for (q, free, meets) in row {
+                if !free { end(&mut run); continue }
+                // (it is one with the walk it comes to, and begins again at that on the other side)
+                if let Some(at) = meets { if !run.is_empty() { run.push(at); end(&mut run) } run = vec![at]; continue }
+                run.push(q);
+            }
+            end(&mut run);
+        }
+    }
+    out
 }
 /// Does a line come by its own end again, on the asphalt that is `half` to each side of it?
 fn comes_home(line: &[P], at: P, half: f64) -> bool {
