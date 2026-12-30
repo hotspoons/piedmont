@@ -191,7 +191,7 @@ fn names(p: &mut Pen, l: &Lens, cells: &[(&[Name], &[Place])], room: &mut Room) 
         } else if n.room * k < w * 0.8 { continue }
         if !room.claim(q.x, q.y, w + 8.0 * u, size + 5.0 * u, a) { continue }
         let ink = match n.kind { Of::Water => 0x7fb3cf, Of::Area => 0x86917f, Of::Road if n.rank >= 8 => 0xfbfaf5, Of::Road => 0xdadcd8 };
-        let (ink, edge) = if p.paper { (match n.kind { Of::Water => 0x2f7d86, Of::Area => 0x7b8a4e, Of::Road => 0x5a4a36 }, [0xf7, 0xf0, 0xe0, 230]) } else { (ink, EDGE) };
+        let (ink, edge) = if p.paper { (match n.kind { Of::Water => 0x86b3ba, Of::Area => 0xa3ad7c, Of::Road => 0xcdbd9f }, [0x1c, 0x18, 0x14, 230]) } else { (ink, EDGE) };
         p.turned(&n.text, q.x, q.y, size, a, Side::Middle, rgba(ink, 1.0), Some((1.5 * u, edge)));
         said.entry(&n.text).or_default().push([q.x, q.y]);
         left -= 1;

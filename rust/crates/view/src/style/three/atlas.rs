@@ -1,16 +1,20 @@
 //! Atlas: a road atlas lies open at where the player is. The menu is a road along its edge and each line of it a stop; the vehicles are the map's key.
 use super::*;
 
-const PAPER: Tone = Tone(0xf8f0de, 1.0);
-const INK: Tone = Tone(0x2a2018, 1.0);
-const BROWN: Tone = Tone(0x66553f, 1.0);
-const RULE: Tone = Tone(0xcdbb99, 1.0);
-const RED: Tone = Tone(0xc22f18, 1.0);
-const DARK: Tone = Tone(0x8f2212, 1.0);
+/// dark paper, what is written on it, and what is written smaller; `RED` is what the pin and the road are, `CORAL` the same for letters on the paper
+const PAPER: Tone = Tone(0x1f1b17, 1.0);
+const INK: Tone = Tone(0xf1e6d0, 1.0);
+const BROWN: Tone = Tone(0xbcab8e, 1.0);
+const RULE: Tone = Tone(0x4d4336, 1.0);
+const RED: Tone = Tone(0xbd2e18, 1.0);
+const CORAL: Tone = Tone(0xf47a5c, 1.0);
+const CREAM: Tone = Tone(0xfff4e2, 1.0);
+const DARK: Tone = Tone(0x741a0d, 1.0);
+const WARN: Tone = Tone(0xffb58a, 1.0);
 pub(super) const SKIN: Skin = Skin {
-    plain: READ, bold: READ, grow: 1.06, round: 6.0, lean: 0.0, over: RED, soft: BROWN, board: PAPER, edge: Tone(0xa8926c, 1.0), night: INK, on_board: RED, heads: false,
-    rest: Paint { plate: NONE, stripe: NONE, name: INK, hint: BROWN, says: BROWN, value: RED, danger: Tone(0x9c2a12, 1.0), warn: Tone(0x9c2a12, 1.0), well: Tone(0xefe4cc, 1.0), line: RULE, track: Tone(0xc2ad85, 1.0), fill: RED, knob: INK, picked: Tone(0x4a3c2e, 1.0), on_picked: PAPER, other: BROWN, arrow: BROWN, cap: Tone(0xfffaf0, 1.0), edge: Tone(0xa8926c, 1.0), key: INK, button: DARK },
-    hand: Paint { plate: RED, stripe: NONE, name: PAPER, hint: PAPER, says: PAPER, value: PAPER, danger: PAPER, warn: PAPER, well: DARK, line: Tone(0xdf7f68, 1.0), track: DARK, fill: PAPER, knob: PAPER, picked: PAPER, on_picked: INK, other: Tone(0xffe7da, 1.0), arrow: PAPER, cap: PAPER, edge: PAPER, key: INK, button: DARK },
+    plain: READ, bold: READ, grow: 1.06, round: 6.0, lean: 0.0, over: RED, soft: BROWN, board: PAPER, edge: Tone(0x6b5c49, 1.0), night: Tone(0x0e0c0a, 1.0), on_board: CORAL, heads: false,
+    rest: Paint { plate: NONE, stripe: NONE, name: INK, hint: BROWN, says: BROWN, value: CORAL, danger: WARN, warn: WARN, well: Tone(0x14110e, 1.0), line: RULE, track: Tone(0x5a4d3e, 1.0), fill: RED, knob: CREAM, picked: Tone(0xd9c9a9, 1.0), on_picked: PAPER, other: BROWN, arrow: BROWN, cap: Tone(0x2f2821, 1.0), edge: Tone(0x7a6a54, 1.0), key: INK, button: CORAL },
+    hand: Paint { plate: RED, stripe: NONE, name: CREAM, hint: CREAM, says: CREAM, value: CREAM, danger: CREAM, warn: CREAM, well: DARK, line: Tone(0xdf7f68, 1.0), track: DARK, fill: CREAM, knob: CREAM, picked: CREAM, on_picked: PAPER, other: Tone(0xffe7da, 1.0), arrow: CREAM, cap: CREAM, edge: CREAM, key: PAPER, button: DARK },
 };
 /// the sheet that is written on: left, top, width and height; the map has what it leaves
 fn sheet(w: f32, h: f32, inside: bool, vehicles: bool) -> At {
@@ -26,7 +30,7 @@ pub(super) fn page(p: &mut Page, f: &Face, m: &mut Motion, hand: f32) {
     let (at, map) = (sheet(w, h, inside, vehicles), free(w, h, inside, vehicles));
     let [x, y, sw, sh] = at;
     // (its paper, until its streets are there)
-    if p.shown.chart.is_none() { p.fill([0.0, 0.0, w, h], Tone(0xf3ead6, 1.0)) }
+    if p.shown.chart.is_none() { p.fill([0.0, 0.0, w, h], Tone(0x27221c, 1.0)) }
     if map[2] - map[0] > 60.0 {
         frame(p, map);
         if let Some((spot, dots)) = p.shown.chart {
@@ -39,12 +43,12 @@ pub(super) fn page(p: &mut Page, f: &Face, m: &mut Motion, hand: f32) {
     // the sheet, which was folded once
     p.draw([x + 30.0, y - 24.0, sw + 30.0, sh + 60.0], BLACK.of(0.34), How { soft: 44.0, round: 30.0, ..How::default() });
     p.fill(at, PAPER);
-    for (dx, wide) in [(0.0, 26.0), (sw / 2.0, 34.0)] { p.draw([x + dx, y, wide, sh], Tone(0x8f7648, 0.10), How { right: 1.0, ..How::default() }) }
+    for (dx, wide) in [(0.0, 26.0), (sw / 2.0, 34.0)] { p.draw([x + dx, y, wide, sh], BLACK.of(0.30), How { right: 1.0, ..How::default() }) }
     let low = sh < 640.0;
     if vehicles { key(p, f, m, at, low) } else if inside {
         let (head, title) = (if low { 52.0 } else { 74.0 }, f.pane.as_ref().map_or("", |p| p.title.as_str()));
         let edge = if sw < 700.0 { 34.0 } else { 62.0 };
-        if !low { p.caps(x + edge + 4.0, y + 58.0, &f.title, 14.0, BOLD, RED, 3.0); }
+        if !low { p.caps(x + edge + 4.0, y + 58.0, &f.title, 14.0, BOLD, CORAL, 3.0); }
         let em = p.fitting(title, head, SERIF, sw - 2.0 * edge);
         p.say(x + edge, y + if low { 62.0 } else { 126.0 }, title, em, SERIF, INK);
         let top = y + if low { 84.0 } else { 156.0 };
@@ -84,7 +88,7 @@ fn scale(p: &mut Page, metre: f32) {
     let long = feet * 0.3048 * metre;
     let (x, y) = (p.w - 72.0 - long, p.h - 62.0);
     p.draw([x - 22.0, y - 32.0, long + 44.0, 48.0], PAPER, How { round: 5.0, ..How::default() });
-    for i in 0..4 { p.fill([x + long * i as f32 / 4.0, y, long / 4.0, 6.0], if i % 2 == 0 { INK } else { WHITE }) }
+    for i in 0..4 { p.fill([x + long * i as f32 / 4.0, y, long / 4.0, 6.0], if i % 2 == 0 { INK } else { PAPER }) }
     p.draw([x - 1.0, y - 1.0, long + 2.0, 8.0], INK, How { line: 1.0, ..How::default() });
     p.say(x, y - 9.0, &format!("{feet:.0} feet"), 16.0, READ, INK);
 }
@@ -113,14 +117,14 @@ fn pin(p: &mut Page, x: f32, y: f32, sign: Option<char>, k: f32) {
     for s in [-1.0, 1.0] { let out = r - w / 2.0; p.draw([x + s * out / 2.0 - w / 2.0, from, w, high], RED, How { lean: s * out, ..How::default() }) }
     p.disc(x, y, w / 2.0, RED);
     p.disc(x, top, 42.0 * k, RED);
-    p.disc(x, top, 34.0 * k, PAPER);
-    if let Some(c) = sign { p.sign(x, top, c, 44.0 * k, INK) }
+    p.disc(x, top, 34.0 * k, INK);
+    if let Some(c) = sign { p.sign(x, top, c, 44.0 * k, PAPER) }
 }
 /// the list, as a road that has been driven as far as the hand is
 fn road(p: &mut Page, f: &Face, m: &mut Motion, hand: f32, [x0, y0, sw, sh]: At, low: bool) {
     let right = x0 + sw - 44.0;
     let em = p.fitting(&f.place, if low { 46.0 } else { 74.0 }, SERIF, sw - 62.0 - 40.0);
-    p.caps(x0 + 66.0, y0 + if low { 40.0 } else { 66.0 }, if f.place.is_empty() { &f.title } else { "Paused in" }, 14.0, BOLD, RED, 3.0);
+    p.caps(x0 + 66.0, y0 + if low { 40.0 } else { 66.0 }, if f.place.is_empty() { &f.title } else { "Paused in" }, 14.0, BOLD, CORAL, 3.0);
     p.say(x0 + 62.0, y0 + if low { 46.0 } else { 74.0 } + em * 0.86, &f.place, em, SERIF, INK);
     let (top, foot) = (y0 + if low { 104.0 } else { 172.0 }, y0 + sh - 84.0);
     let n = f.nav.len();
@@ -149,7 +153,7 @@ fn road(p: &mut Page, f: &Face, m: &mut Motion, hand: f32, [x0, y0, sw, sh]: At,
         p.zone(m, [x0 + 40.0, y - high / 2.0, sw - 80.0, high], Hit::Nav(i));
         if near < 0.6 { p.disc(x, y, 7.5, INK); p.disc(x, y, 4.5, PAPER) }
         let em = small + (large - small) * near;
-        let tone = if on { RED } else if item.danger { Tone(0x9c2a12, 1.0) } else { INK };
+        let tone = if on { CORAL } else if item.danger { WARN } else { INK };
         let (from, foot, serif) = (x0 + 128.0 + 14.0 * near, y + em * 0.34, near > 0.5);
         let em = if serif { p.fitting(&item.name, em, SERIF, right - from) } else { em };
         let end = if near > 0.0 && near < 1.0 { p.grown(from, foot, &item.name, em, if serif { large } else { small }, if serif { SERIF } else { READ }, tone) } else { p.say(from, foot, &item.name, em, if serif { SERIF } else { READ }, tone) };
@@ -157,16 +161,16 @@ fn road(p: &mut Page, f: &Face, m: &mut Motion, hand: f32, [x0, y0, sw, sh]: At,
     }
     p.draw([x - 34.0, here - 22.0, 68.0, 60.0], BLACK.of(0.3), How { round: 30.0, soft: 16.0, ..How::default() });
     p.disc(x, here, 27.0, RED);
-    p.disc(x, here, 22.5, PAPER);
+    p.disc(x, here, 22.5, CREAM);
     p.disc(x, here, 20.5, RED);
-    if let Some(c) = p.of(&f.nav[f.at]) { p.sign(x, here, c, 25.0, PAPER) }
+    if let Some(c) = p.of(&f.nav[f.at]) { p.sign(x, here, c, 25.0, CREAM) }
     if let Some(i) = f.nav.get(f.at).filter(|i| !i.value.is_empty()) { let s = p.cut(&i.value, 17.0, READ, right - x - 55.0); p.say(x + 55.0, here + (step * 0.8).min(40.0).max(large * 0.34 + 20.0), &s, 17.0, READ, BROWN); }
 }
 /// the vehicles, as a map explains its signs
 fn key(p: &mut Page, f: &Face, m: &mut Motion, [x0, y0, sw, sh]: At, low: bool) {
     let (Some(pane), Some(row)) = (&f.pane, f.row) else { return };
     let edge = if sw < 700.0 { 34.0 } else { 64.0 };
-    if !low { p.caps(x0 + edge + 2.0, y0 + 58.0, "Key to", 14.0, BOLD, RED, 3.0); }
+    if !low { p.caps(x0 + edge + 2.0, y0 + 58.0, "Key to", 14.0, BOLD, CORAL, 3.0); }
     p.say(x0 + edge - 2.0, y0 + if low { 58.0 } else { 126.0 }, &pane.title, if low { 48.0 } else { 74.0 }, SERIF, INK);
     let all = groups(&pane.rows);
     let columns = (((sw - 2.0 * edge) / 230.0) as usize).clamp(1, 3);
@@ -199,22 +203,22 @@ fn key(p: &mut Page, f: &Face, m: &mut Motion, [x0, y0, sw, sh]: At, low: bool) 
         let (x, y) = (x0 + edge + c * wide, top + y - m.far[1]);
         let w = wide - 26.0;
         if y < top - 2.0 || y + step > top + room + 2.0 { continue }
-        let Some(r) = r else { p.say(x, y + step * 0.86, &all[g].0, em * 1.25, SERIF, RED); p.fill([x, y + step * 1.12, w, 1.5], RULE); continue };
+        let Some(r) = r else { p.say(x, y + step * 0.86, &all[g].0, em * 1.25, SERIF, CORAL); p.fill([x, y + step * 1.12, w, 1.5], RULE); continue };
         let (i, mid, on) = (&pane.rows[r], y + step / 2.0, r == row);
         p.zone(m, [x, y, w, step], Hit::Row(r));
         if on {
             p.draw([x - 14.0, mid - step * 0.56 + 5.0, w + 24.0, step * 1.12 + 6.0], BLACK.of(0.35), How { round: 12.0, soft: 14.0, ..How::default() });
             p.draw([x - 10.0, mid - step * 0.56, w + 16.0, step * 1.12], RED, How { round: 7.0, ..How::default() })
         }
-        if let Some(c) = i.pic { p.sign(x + step * 0.42, mid, c, step * if on { 0.86 } else { 0.74 }, if on { PAPER } else { INK }) }
+        if let Some(c) = i.pic { p.sign(x + step * 0.42, mid, c, step * if on { 0.86 } else { 0.74 }, if on { CREAM } else { INK }) }
         let from = x + step * 1.02;
         let hand = if on { SERIF } else { READ };
         let size = p.fitting(&i.name, if on { em * 1.16 } else { em }, hand, x + w - from - if i.value.is_empty() { 0.0 } else { 16.0 });
-        p.say(from, mid + size * 0.34, &i.name, size, hand, if on { PAPER } else { INK });
+        p.say(from, mid + size * 0.34, &i.name, size, hand, if on { CREAM } else { INK });
         // (the one that is driven now)
-        if !i.value.is_empty() { p.disc(x + w - 6.0, mid, 5.0, if on { PAPER } else { RED }) }
+        if !i.value.is_empty() { p.disc(x + w - 6.0, mid, 5.0, if on { CREAM } else { CORAL }) }
     }
-    if let Some(w) = pane.rows[row].wrong.then(|| pane.rows[row].hint.clone()) { let s = p.cut(&w, 17.0, READ, sw - 2.0 * edge); p.say(x0 + edge, y0 + sh - 64.0, &s, 17.0, READ, DARK); }
+    if let Some(w) = pane.rows[row].wrong.then(|| pane.rows[row].hint.clone()) { let s = p.cut(&w, 17.0, READ, sw - 2.0 * edge); p.say(x0 + edge, y0 + sh - 64.0, &s, 17.0, READ, WARN); }
     // the one in hand, large, on the map
     let [l, t, r, b] = free(p.w, p.h, true, true);
     let (wide, high) = (r - l - 30.0, b - t);

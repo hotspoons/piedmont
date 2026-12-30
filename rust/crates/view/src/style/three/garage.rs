@@ -31,8 +31,7 @@ pub(super) fn page(p: &mut Page, f: &Face, m: &mut Motion, hand: f32) {
     // the turning floor; in a low picture it is as large as leaves room for what stands on it, over the kinds
     let (tight, rx) = (vehicles && low && !up, ((right - left) * 0.52).min(560.0));
     let rx = if tight { rx.min((h - 275.0) / 0.95) } else { rx };
-    let ry = rx * 0.19;
-    let floor = if tight { h - 215.0 - ry } else { floor };
+    let floor = if tight { h - 215.0 - rx * SLANT } else { floor };
     p.fill([0.0, 0.0, w, h], p.paint(WALL));
     // light from above on the wall, and the floor before it
     p.draw([mid - 900.0, -h * 0.55, 1800.0, h * 1.44], p.paint(LAMP), How { ellipse: true, soft: 420.0, ..How::default() });
@@ -43,6 +42,8 @@ pub(super) fn page(p: &mut Page, f: &Face, m: &mut Motion, hand: f32) {
         let word = on.to_uppercase();
         let (long, sky) = (right - left - if vehicles { 60.0 } else { 0.0 }, if tight { 60.0 } else if vehicles && !up { 86.0 } else if up { 104.0 } else { 40.0 });
         // (in a low picture it ends over the far edge of the floor, whose white line would cross it)
+        let stand = p.stand(rx, (floor - sky) * if tight { 0.98 } else if vehicles { 0.78 } else if up { 0.95 } else { 0.8 });
+        let [rx, ry, ..] = stand;
         let em = p.fitting(&word, if tight { (floor - ry - 8.0 - sky) / 0.72 } else { (floor - sky) * if vehicles { 0.66 } else { 0.8 } }, BROAD, long);
         // (and where there is height to spare it stands close behind the vehicle all the same)
         let foot = if tight { sky + em * 0.72 } else if vehicles { (sky + 24.0 + em * 0.72).max(floor - rx * 0.73 + em * 0.12) } else if up { sky + em * 0.72 } else { h * 0.278 + em * 0.52 };
@@ -55,9 +56,8 @@ pub(super) fn page(p: &mut Page, f: &Face, m: &mut Motion, hand: f32) {
         p.draw([mid - rx * 0.9, floor - ry * 0.9, 1.8 * rx, 1.8 * ry], p.paint(LAMP), How { ellipse: true, soft: ry * 0.55, ..How::default() });
         p.draw([mid - rx, floor - ry, 2.0 * rx, 2.0 * ry], WHITE.of(0.75), How { ellipse: true, line: 2.0, ..How::default() });
         p.draw([mid - rx * 0.93, floor - ry * 0.93, 1.86 * rx, 1.86 * ry], WHITE.of(0.22), How { ellipse: true, line: 1.5, ..How::default() });
-        let (long, high) = (rx * 1.62, (floor - sky) * if tight { 0.95 } else if vehicles { 0.66 } else if up { 0.8 } else { 0.66 });
         let sign = if let (true, Some(pane), Some(r)) = (vehicles, &f.pane, f.row) { pane.rows[r].pic } else { f.nav.iter().find(|i| i.icon == "playing").and_then(|i| i.pic) };
-        p.vehicle([mid - long / 2.0, floor + ry * 0.42 - high, long, high], sign.or_else(|| icon("playing")), WHITE)
+        p.vehicle(mid, floor, stand, sign.or_else(|| icon("playing")), WHITE)
     }
     if vehicles { row(p, f, m, hand) } else if inside {
         let title = f.pane.as_ref().map_or("", |p| p.title.as_str());

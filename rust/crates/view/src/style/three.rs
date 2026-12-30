@@ -2,7 +2,7 @@
 //! stops; Garage, a room in the paint of what is in hand; Wide shot, the game itself and one line of very large words. They draw what `Face` says and know no
 //! page by its name; the rows of a page are `style::pane`'s, in their own colours (`Skin`). Places are in points: `spread`.
 use super::{does, ease, near, Brush, Face, Hit, Item, Kind, Motion, Paint, Skin, Tone, NONE, OPENS, TURNS};
-use crate::{letters::{icon, Hand}, stage::{Pose, GREY, WIDE}};
+use crate::{letters::{icon, Hand}, stage::{Pose, GREY, SLANT, WIDE}};
 use piedmont_render::Rect;
 use std::sync::Arc;
 mod atlas;
@@ -90,18 +90,21 @@ impl Page<'_, '_> {
     /// the picture of a line of the list: that of what is ridden, or its own
     fn of(&self, i: &Item) -> Option<char> { i.pic.or_else(|| icon(i.icon)) }
     fn disc(&mut self, x: f32, y: f32, r: f32, tone: Tone) { self.draw([x - r, y - r, 2.0 * r, 2.0 * r], tone, How { round: r, ..How::default() }) }
-    /// The vehicle by itself, as large as fits: it stands in the middle of `at` on its lower edge, on its own shadow. Until it is there its sign has its place.
-    fn vehicle(&mut self, at: At, sign: Option<char>, tone: Tone) {
+    /// How large a round floor is and the vehicle on it, if the floor is to be `rx` at most each way and the vehicle to end `high` over the middle of the floor. How far it reaches to a side and up, how high the vehicle's picture is, and where in that the floor has its middle.
+    fn stand(&self, rx: f32, high: f32) -> [f32; 4] {
+        let Some(p) = &self.shown.pose else { return [rx, rx * SLANT, high, 0.5] };
+        let ([l, t, r, b], wide) = (p.stands(), WIDE as f32);
+        let mid = (t + b) / 2.0;
+        let all = (2.0 * rx / ((r - l) * wide)).min(high / (mid - p.bounds[1]).max(0.05));
+        [(r - l) / 2.0 * wide * all, (b - t) / 2.0 * all, all, mid]
+    }
+    /// The vehicle by itself on a floor with its middle there (`stand`). Until it is there its sign has its place.
+    fn vehicle(&mut self, x: f32, floor: f32, [rx, ry, all, mid]: [f32; 4], sign: Option<char>, tone: Tone) {
         let shown = self.shown;
-        if let Some(c) = sign.filter(|_| self.here < 1.0) { let side = at[3].min(at[2]) * 0.6; self.sign(at[0] + at[2] / 2.0, at[1] + at[3] - side * 0.42, c, side, tone.of(if shown.pose.is_some() { 1.0 - self.here } else { 1.0 })) }
-        let Some(p) = &shown.pose else { return };
-        let ([l, t, r, b], here, wide) = (p.bounds, self.here, WIDE as f32);
-        let high = (at[2] / ((r - l) * wide)).min(at[3] / (b - t));
-        let ([w, h], low) = ([(r - l) * wide * high, (b - t) * high], at[1] + at[3]);
-        let x = at[0] + (at[2] - w) / 2.0;
-        self.draw([x - w * 0.05, low - h * 0.30, w * 1.10, h * 0.42], BLACK.of(0.85 * here), How { ellipse: true, soft: h * 0.17, ..How::default() });
-        self.draw([x + w * 0.04, low - h * 0.20, w * 0.92, h * 0.22], BLACK.of(0.8 * here), How { ellipse: true, soft: h * 0.07, ..How::default() });
-        self.draw([x - l * wide * high, low - b * high, wide * high, high], WHITE.of(here), How { vehicle: true, ..How::default() })
+        if let Some(c) = sign.filter(|_| self.here < 1.0) { let side = (rx * 0.9).min(260.0); self.sign(x, floor + ry * 0.4 - side * 0.42, c, side, tone.of(if shown.pose.is_some() { 1.0 - self.here } else { 1.0 })) }
+        if shown.pose.is_none() { return }
+        let wide = WIDE as f32 * all;
+        self.draw([x - wide / 2.0, floor - mid * all, wide, all], WHITE.of(self.here), How { vehicle: true, ..How::default() })
     }
     fn zone(&self, m: &mut Motion, at: At, h: Hit) { if self.b.fade > 0.3 { m.zones.push((at.map(|v| v * self.k), h)) } }
     /// what the hands can do, as keys or as buttons, as far as there is room; the last of them can be pressed on. `skin`: a cap, what is on it, and the words

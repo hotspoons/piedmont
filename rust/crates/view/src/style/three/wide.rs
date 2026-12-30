@@ -34,11 +34,14 @@ pub(super) fn page(p: &mut Page, f: &Face, m: &mut Motion, hand: f32) {
     // what is in hand is in a light of its own
     let (top, foot) = (head + 24.0, bar - if up { 40.0 } else { 14.0 });
     let (mid, long) = (w / 2.0, (w - 2.0 * edge).min(1180.0));
-    if vehicles { p.draw([mid - long * 0.7, foot - (foot - top) * 0.42, long * 1.4, (foot - top) * 0.62], Tone(0xaab6c4, 0.30 * p.here), How { ellipse: true, soft: (foot - top) * 0.28, ..How::default() }) }
+    // (all of its floor is over the lower bar)
+    let stand = p.stand((long * 0.5).min((foot - top) * 1.5), (foot - top) * 0.76);
+    let floor = foot - stand[1].min((foot - top) * 0.24);
+    if vehicles { p.draw([mid - stand[0] * 1.5, floor - stand[1] * 1.5, stand[0] * 3.0, stand[1] * 3.0], Tone(0xaab6c4, 0.42 * p.here), How { ellipse: true, soft: stand[1] * 1.3, ..How::default() }) }
     p.draw([0.0, bar - 90.0 * k, w, 90.0 * k], NIGHT.of(0.8), How { down: -1.0, ..How::default() });
     p.fill([0.0, bar, w, h - bar], NIGHT);
     if vehicles {
-        p.vehicle([mid - long / 2.0, top, long, foot - top], items[first].1.pic, SOFT);
+        p.vehicle(mid, floor, stand, items[first].1.pic, SOFT);
         let i = items[first].1;
         if i.wrong { let s = p.cut(&i.hint, 24.0, SLIM, w - 2.0 * edge - 36.0); let l = p.wide(&s, 24.0, SLIM) + 36.0; p.fill([mid - l / 2.0, head + 18.0, l, 40.0], NIGHT); p.mid(mid, head + 46.0, &s, 24.0, SLIM, Tone(0xffb765, 1.0)) }
     }

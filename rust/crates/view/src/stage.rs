@@ -2,33 +2,46 @@
 //! for each, and that is kept. It is done by whoever has time for it (`Menu::wants`): another thread, or a little in every picture.
 use crate::figures::{shapes, things};
 use piedmont_engine::{files::Nobody, modes::place::From, site::{Beside, Site}, vehicles::Group, Game};
-use piedmont_render::{Eye, Shapes, Sitter, Thing, DARK};
+use piedmont_engine::turn;
+use piedmont_render::{Eye, Floor, Shapes, Sitter, Thing, CELLS, DARK};
 use std::{cell::RefCell, collections::HashSet, sync::Arc};
 
 type V = [f64; 3];
 /// its picture is so much wider than high, and so many degrees high
 pub(crate) const WIDE: f64 = 16.0 / 9.0;
-const FOV: f64 = 26.0;
+const FOV: f64 = 17.0;
 /// it is seen from so far round its nose, goes to and fro by so much, and from so much above
 const ROUND: f64 = 0.62;
 const SWAY: f64 = 0.11;
-const OVER: f64 = 0.15;
+const OVER: f64 = 0.24;
+/// a round on its ground is so much less high than wide, as good as exactly: what is drawn round it before it is there
+pub(crate) const SLANT: f32 = 0.235;
 /// how much of its picture it has at most, each way from the middle
 const PART: f64 = 0.95;
 
-/// One as it stands, its nose along x and its middle at nothing. `far`: m to who looks; `bounds`: left, top, right and lower edge of it in parts of its picture, however it sways; `paint`: the light its paint sends back
+/// One as it stands, its nose along x and its middle at nothing. `far`: m to who looks; `bounds`: left, top, right and lower edge of it in parts of its picture, however it sways; `paint`: the light its paint sends back; `low`: how high its ground lies, under nothing; `round`: m, a floor it has room on
 #[derive(Clone, Debug)]
-pub struct Pose { things: Arc<Vec<Thing>>, far: f64, pub(crate) bounds: [f32; 4], pub(crate) paint: [f32; 3] }
+pub struct Pose { things: Arc<Vec<Thing>>, far: f64, pub(crate) bounds: [f32; 4], pub(crate) paint: [f32; 3], low: f64, round: f64, floor: Option<Arc<Floor>> }
 impl Pose {
-    pub(crate) fn sitter(&self, seconds: f64, high: u32) -> Sitter { Sitter { things: self.things.clone(), eye: from(self.far, ROUND + SWAY * (seconds * 0.45).sin()), size: [(f64::from(high) * WIDE) as u32, high] } }
+    /// The round floor it stands on, as its picture would have it: left, top, right and lower edge in parts of it. Whoever draws a floor under it draws this one and no other, or its wheels are over the ground.
+    pub(crate) fn stands(&self) -> [f32; 4] {
+        let w = way(ROUND);
+        (0..96).map(|i| f64::from(i) * std::f64::consts::TAU / 96.0).map(|a| put(&[self.round * a.cos(), self.low, self.round * a.sin()], &w, self.far)).fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, (x, y)| [b[0].min(x as f32), b[1].min(y as f32), b[2].max(x as f32), b[3].max(y as f32)])
+    }
+    pub(crate) fn sitter(&self, seconds: f64, high: u32) -> Sitter { Sitter { things: self.things.clone(), eye: from(self.far, ROUND + SWAY * (seconds * 0.45).sin()), size: [(f64::from(high) * WIDE) as u32, high], floor: self.floor.clone() } }
     #[cfg(test)]
     pub(crate) fn triangles(&self) -> u32 { self.things.iter().filter_map(|t| shapes().parts.get(t.shape as usize)).map(|p| p.1 / 3).sum() }
 }
 fn from(far: f64, turn: f64) -> Eye { let (s, c) = turn.sin_cos(); let l = (1.0 + OVER * OVER).sqrt(); Eye { eye: [c * far / l, OVER * far / l, s * far / l], at: [0.0; 3], up: [0.0, 1.0, 0.0], fov: FOV } }
+/// from where it is seen: towards who looks, right, and up
+fn way(turn: f64) -> [V; 3] { let e = from(1.0, turn).eye; let l = e[0].hypot(e[2]); [e, [e[2] / l, 0.0, -e[0] / l], [-e[1] * e[0] / l, l, -e[1] * e[2] / l]] }
+fn dot(a: &V, b: &V) -> f64 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
+/// where on the picture a place is, in parts of it
+fn put(p: &V, [e, r, up]: &[V; 3], far: f64) -> (f64, f64) { let k = 0.5 / (far - dot(p, e)) / (FOV.to_radians() / 2.0).tan(); (0.5 + dot(p, r) * k / WIDE, 0.5 - dot(p, up) * k) }
 /// what came of it: none where it cannot stand by itself, and then its sign is all there is
 pub struct Posed { pub(crate) id: String, pub(crate) pose: Option<Pose> }
 /// One vehicle to be put there. `own`: the vehicle files that are not of the library.
-pub struct Job { pub(crate) id: String, pub(crate) own: Vec<String>, done: u32, /** all of it as it came to rest, where, and its nose */ still: Option<(Vec<Thing>, V, [f64; 2])>, /** and as it is seen, but for its paint */ seen: Option<Pose> }
+pub struct Job { pub(crate) id: String, pub(crate) own: Vec<String>, done: u32, /** all of it as it came to rest, where, which way its nose is, and which way is up for it */ still: Option<(Vec<Thing>, V, [V; 2])>, /** and as it is seen, but for its paint */ seen: Option<Pose> }
 /// pictures until its springs have come to rest
 const RESTS: u32 = 40;
 /// what has nothing to do where there is nobody else; some of it reads all the vehicles there are when it begins
@@ -42,8 +55,12 @@ impl Job {
     /// a small part of it; what came of it with the last
     pub fn step(&mut self) -> Option<Posed> {
         self.done += 1;
-        // (the end of it is three steps, so that none of them is long)
-        if let Some(mut p) = self.seen.take() { p.paint = paint(&p.things, shapes()); return Some(Posed { id: self.id.clone(), pose: Some(p) }) }
+        // (the end of it is four steps, so that none of them is long)
+        if let Some(mut p) = self.seen.take() {
+            if p.floor.is_none() { p.floor = Some(Arc::new(floor(&p.things, shapes()))); self.seen = Some(p); return None }
+            p.paint = paint(&p.things, shapes());
+            return Some(Posed { id: self.id.clone(), pose: Some(p) })
+        }
         if let Some((all, at, nose)) = self.still.take() { self.seen = pose(all, at, nose, shapes()); return self.seen.is_none().then(|| Posed { id: self.id.clone(), pose: None }) }
         ROOM.with_borrow_mut(|room| {
             let out = |pose| Some(Posed { id: self.id.clone(), pose });
@@ -63,7 +80,10 @@ impl Job {
             let (p, (f, _)) = (w.here(), w.heading());
             // (from near by it has all of its parts)
             w.camera.eye = [p[0] + 4.0, p[1] + 1.0, p[2]];
-            self.still = Some((things(w), p, f));
+            // (what floats leans as the waves had it; on a floor it stands straight)
+            let q = w.car_pose().1;
+            let stands = if floats && w.car.is_some() { [turn(q, [1.0, 0.0, 0.0]), turn(q, [0.0, 1.0, 0.0])] } else { [[f[0], 0.0, f[1]], [0.0, 1.0, 0.0]] };
+            self.still = Some((things(w), p, stands));
             None
         })
     }
@@ -76,17 +96,23 @@ fn sea() -> Option<Site> {
     Some(s)
 }
 /// turned so that its nose is along x and its middle at nothing, and seen from as near as all of it is in the picture
-fn pose(mut all: Vec<Thing>, at: V, nose: [f64; 2], s: &Shapes) -> Option<Pose> {
+fn pose(mut all: Vec<Thing>, at: V, [nose, up]: [V; 2], s: &Shapes) -> Option<Pose> {
     all.retain(|t| t.shape != DARK && (t.shape as usize) < s.parts.len());
-    let (c, n) = (nose[0] as f32, nose[1] as f32);
-    for t in &mut all { let m = t.m; for i in 0..4 { let to = |k: usize| m[k][i] - if i == 3 { at[k] as f32 } else { 0.0 }; (t.m[0][i], t.m[1][i], t.m[2][i]) = (c * to(0) + n * to(2), to(1), c * to(2) - n * to(0)) } }
+    let to = [nose, up, [nose[1] * up[2] - nose[2] * up[1], nose[2] * up[0] - nose[0] * up[2], nose[0] * up[1] - nose[1] * up[0]]].map(|a| a.map(|v| v as f32));
+    for t in &mut all { let m = t.m; for i in 0..4 { let v = |k: usize| m[k][i] - if i == 3 { at[k] as f32 } else { 0.0 }; for k in 0..3 { t.m[k][i] = to[k][0] * v(0) + to[k][1] * v(1) + to[k][2] * v(2) } } }
     let place = |t: &Thing, p: [f32; 3]| -> [f32; 3] { std::array::from_fn(|k| t.m[k][0] * p[0] + t.m[k][1] * p[1] + t.m[k][2] * p[2] + t.m[k][3]) };
     let corners = |t: &Thing| { let (a, n, _) = s.parts[t.shape as usize]; s.idx[a as usize..(a + n) as usize].iter().map(|i| &s.corners[*i as usize]).collect::<Vec<_>>() };
     let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
     let mut points = vec![];
     for t in &all { for p in corners(t) { let p = place(t, p.at); for k in 0..3 { lo[k] = lo[k].min(p[k]); hi[k] = hi[k].max(p[k]) } points.push(p) } }
     if points.is_empty() || !(0..3).all(|k| hi[k] - lo[k] < 200.0) { return None }
-    let mid: [f32; 3] = std::array::from_fn(|k| (lo[k] + hi[k]) / 2.0);
+    // (over the middle of what it stands on, so that it is in the middle of its floor; a round floor has room for that and for most of its length)
+    let feet: Vec<_> = points.iter().filter(|p| p[1] < lo[1] + 0.03).collect();
+    let edge = |k: usize| feet.iter().fold([f32::MAX, f32::MIN], |e, p| [e[0].min(p[k]), e[1].max(p[k])]);
+    let foot = [edge(0), edge(2)].map(|e| (e[0] + e[1]) / 2.0);
+    let long = (hi[0] - lo[0]).max(hi[2] - lo[2]);
+    let mid = [foot[0].clamp(lo[0] + long * 0.35, (hi[0] - long * 0.35).max(lo[0] + long * 0.35)).clamp(lo[0], hi[0]), (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0];
+    let round = feet.iter().map(|p| (p[0] - mid[0]).hypot(p[2] - mid[2]) * 1.2).fold((0.6 * long.min(6.0) + 0.3 * (long - 6.0).max(0.0)).max(0.4 * (hi[1] - lo[1])), f32::max);
     for t in &mut all { for k in 0..3 { t.m[k][3] -= mid[k] } }
     // (one of all that are in the same small box is enough)
     let step = (0..3).map(|k| hi[k] - lo[k]).fold(0.1, f32::max) / 60.0;
@@ -94,12 +120,41 @@ fn pose(mut all: Vec<Thing>, at: V, nose: [f64; 2], s: &Shapes) -> Option<Pose> 
     points.retain(|p| seen.insert(p.map(|v| (v / step) as i32)));
     let points: Vec<V> = points.iter().map(|p| std::array::from_fn(|k| f64::from(p[k] - mid[k]))).collect();
     let half = (FOV.to_radians() / 2.0).tan();
-    let ways = [-1.0, -0.5, 0.0, 0.5, 1.0].map(|k| { let e = from(1.0, ROUND + SWAY * k).eye; let l = e[0].hypot(e[2]); let r = [e[2] / l, 0.0, -e[0] / l]; let up = [-e[1] * e[0] / l, l, -e[1] * e[2] / l]; (e, r, up) });
-    let dot = |a: &V, b: &V| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let far = ways.iter().flat_map(|w| points.iter().map(move |p| dot(p, &w.0) + (dot(p, &w.1).abs() / WIDE).max(dot(p, &w.2).abs()) / half / PART)).fold(1.0, f64::max);
+    let ways = [-1.0, -0.5, 0.0, 0.5, 1.0].map(|k| way(ROUND + SWAY * k));
+    let far = ways.iter().flat_map(|w| points.iter().map(move |p| dot(p, &w[0]) + (dot(p, &w[1]).abs() / WIDE).max(dot(p, &w[2]).abs()) / half / PART)).fold(1.0, f64::max);
     let mut b = [1.0f64, 1.0, 0.0, 0.0];
-    for (e, r, up) in &ways { for p in &points { let k = 0.5 / (far - dot(p, e)) / half; let (x, y) = (0.5 + dot(p, r) * k / WIDE, 0.5 - dot(p, up) * k); b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)] } }
-    Some(Pose { far, bounds: b.map(|v| v as f32), paint: GREY, things: Arc::new(all) })
+    for w in &ways { for p in &points { let (x, y) = put(p, w, far); b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)] } }
+    Some(Pose { far, bounds: b.map(|v| v as f32), paint: GREY, low: f64::from(lo[1] - mid[1]), round: f64::from(round), floor: None, things: Arc::new(all) })
+}
+/// How dark the ground is under it, in a light that comes from everywhere: how much of the sky it takes from each place. Dark where a wheel stands, and faint under what hangs high.
+fn floor(all: &[Thing], s: &Shapes) -> Floor {
+    let mut at = vec![];
+    for t in all { let (a, n, _) = s.parts[t.shape as usize]; for i in &s.idx[a as usize..(a + n) as usize] { let p = s.corners[*i as usize].at; at.push([0, 1, 2].map(|k: usize| t.m[k][0] * p[0] + t.m[k][1] * p[1] + t.m[k][2] * p[2] + t.m[k][3])) } }
+    let (lo, hi) = at.iter().fold(([f32::MAX; 3], [f32::MIN; 3]), |(l, h), p| (std::array::from_fn(|k| l[k].min(p[k])), std::array::from_fn(|k| h[k].max(p[k]))));
+    let pad = 0.2 + 0.12 * (hi[0] - lo[0]).max(hi[2] - lo[2]);
+    let (x, z, w, d) = (lo[0] - pad, lo[2] - pad, hi[0] - lo[0] + 2.0 * pad, hi[2] - lo[2] + 2.0 * pad);
+    let (nx, nz, sx, sz) = (CELLS[0], CELLS[1], w / CELLS[0] as f32, d / CELLS[1] as f32);
+    // the lowest there is over each cell
+    let mut low = vec![f32::MAX; nx * nz];
+    for t in at.chunks_exact(3) {
+        let q = [0, 1, 2].map(|i: usize| [(t[i][0] - x) / sx - 0.5, (t[i][2] - z) / sz - 0.5]);
+        for i in 0..3 { let n = q[i][1].round() as usize * nx + q[i][0].round() as usize; low[n] = low[n].min(t[i][1] - lo[1]) }
+        let twice = (q[1][0] - q[0][0]) * (q[2][1] - q[0][1]) - (q[2][0] - q[0][0]) * (q[1][1] - q[0][1]);
+        if twice.abs() < 1e-6 { continue }
+        let edge = |k: usize| (q.iter().map(|p| p[k]).fold(f32::MAX, f32::min).ceil() as usize, q.iter().map(|p| p[k]).fold(f32::MIN, f32::max).floor() as i32);
+        let ((x0, x1), (z0, z1)) = (edge(0), edge(1));
+        for j in z0 as i32..=z1 { for i in x0 as i32..=x1 {
+            let p = [i as f32, j as f32];
+            let part = |a: usize, b: usize| ((q[b][0] - q[a][0]) * (p[1] - q[a][1]) - (p[0] - q[a][0]) * (q[b][1] - q[a][1])) / twice;
+            let (u, v, w) = (part(1, 2), part(2, 0), part(0, 1));
+            if u < 0.0 || v < 0.0 || w < 0.0 { continue }
+            let n = j as usize * nx + i as usize;
+            low[n] = low[n].min(u * t[0][1] + v * t[1][1] + w * t[2][1] - lo[1])
+        } }
+    }
+    let over: Vec<[f32; 3]> = low.iter().enumerate().filter(|c| *c.1 < f32::MAX).map(|(n, h)| [(n % nx) as f32 * sx, (n / nx) as f32 * sz, (h + 0.03).max(0.5 * sx.max(sz)).powi(2)]).collect();
+    let cells = (0..nx * nz).map(|n| { let (a, b) = ((n % nx) as f32 * sx, (n / nx) as f32 * sz); (over.iter().map(|o| o[2] / ((a - o[0]).powi(2) + (b - o[1]).powi(2) + o[2]).powi(2)).sum::<f32>() * sx * sz / std::f32::consts::PI).min(1.0) }).collect();
+    Floor { at: [x, z, w, d], y: lo[1], cells }
 }
 /// the colour most of it is painted in: of all that has one, by how much there is of it; what is known to be a car's paint counts first
 fn paint(all: &[Thing], s: &Shapes) -> [f32; 3] {
@@ -134,6 +189,24 @@ pub(crate) const GREY: [f32; 3] = [0.105, 0.165, 0.26];
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// the lowest of it in each quarter: front left, front right, rear left, rear right, over the lowest of all
+    fn feet(p: &Pose) -> ([f32; 4], [f32; 3]) {
+        let (s, mut points) = (shapes(), vec![]);
+        for t in p.things.iter() {
+            let (a, n, _) = s.parts[t.shape as usize];
+            for i in &s.idx[a as usize..(a + n) as usize] { let c = s.corners[*i as usize].at; points.push([0, 1, 2].map(|k: usize| t.m[k][0] * c[0] + t.m[k][1] * c[1] + t.m[k][2] * c[2] + t.m[k][3])) }
+        }
+        let edge = |k: usize| points.iter().fold([f32::MAX, f32::MIN], |e, p| [e[0].min(p[k]), e[1].max(p[k])]);
+        let (x, y, z) = (edge(0), edge(1), edge(2));
+        let low = |front: bool, left: bool| points.iter().filter(|p| (p[0] > (x[0] + x[1]) / 2.0) == front && (p[2] < (z[0] + z[1]) / 2.0) == left).map(|p| p[1]).fold(f32::MAX, f32::min) - y[0];
+        ([low(true, true), low(true, false), low(false, true), low(false, false)], [x[1] - x[0], y[1] - y[0], z[1] - z[0]])
+    }
+    #[test]
+    fn feet_of_all() {
+        for id in Game::new(Start { traffic: 0, ..Start::default() }, None).unwrap().world.library.tabs() {
+            if let Some(p) = Job::new(id.clone(), vec![]).run().pose { let (f, l) = feet(&p); println!("{id:14} feet {f:.3?} size {l:.2?}") }
+        }
+    }
     use piedmont_engine::Start;
     #[test]
     fn whatever_is_offered_stands_there_with_all_of_it_in_the_picture() {
