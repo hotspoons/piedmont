@@ -83,7 +83,7 @@ fn a_pad_does_what_the_keys_do_on_foot_and_in_everything() {
     }
     // a boat needs water, which is not here: what it hears and how it steers
     for (keys, pad, _) in pairs("boat", false).into_iter().filter(|p| !matches!(p.0[p.0.len() - 1], "Tab" | "KeyH" | "KeyG" | "KeyR")) {
-        let [a, b] = [keys, pad].map(|c| { let mut i = Input { scheme: "boat".into(), ..Input::default() }; i.pad.connected = true; for c in c { code(&mut i, c, true) } i.begin(DT); (TAPS.iter().filter(|a| i.tapped(a)).collect::<Vec<_>>(), steers(&i)) });
+        let [a, b] = [keys, pad].map(|c| { let mut i = Input::default(); i.scheme = "boat".into(); i.pad.connected = true; for c in c { code(&mut i, c, true) } i.begin(DT); (TAPS.iter().filter(|a| i.tapped(a)).collect::<Vec<_>>(), steers(&i)) });
         if a != b { bad.push(format!("boat, {keys:?} and {pad:?}: {a:?} {b:?}")) }
     }
     println!("{tried} in all");
