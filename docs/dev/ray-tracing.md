@@ -210,6 +210,13 @@ For a picture that holds still there is `gather`: the sum goes on until somethin
 **Starting**: the programs are made beside the game (`ready.rs`), which goes on by the usual renderer; the menu says
 "preparing" and for how long. On Vulkan what the driver made is kept in the cache folder under `programs/`; Metal and D3D12
 have no such door in wgpu, and there it is left to the system.
+Some drivers make a program only when it is first used, and whatever else is asked of the same device waits meanwhile: Mesa's
+software driver takes over five minutes, in which the window hears no key. So the first use is on a second device, on the
+thread that prepares (`used` in `ready.rs`): it draws a small lawn that nobody sees, and the game's device then finds what the driver kept.
+The log says how many pictures the game drew meanwhile and how long the slowest took. After that the game's own device draws one picture
+16 dots wide that is not judged by its speed. If the driver has kept nothing the game stands still for it, up to 20 s ("Longest start"
+in the tuning panel); if the driver holds up the call itself that limit cannot cut in, and what remains is the file below.
+The program that asks windows for their light is not used beforehand, so on such a driver it is made at the first dusk.
 
 **A trial first** (`rays/src/trial.rs`, `pace.rs`): turning rays on, or up a level, is a trial. While the usual renderer goes on
 drawing, rays draw eight small pictures (160 and then 320 dots wide, all else as set); from the quickest of each width it
@@ -218,7 +225,7 @@ the menu, the news on the picture and the log say what was measured and which le
 After that every picture is timed from when it is begun until the driver says the card has done it: two or more in a row
 that are slower than 5 a second for 1 s, or one that takes over 2 s, turn rays off at once. This goes on for as long as they
 are on. After 10 s of pictures the trial is passed, and only then is the level written to the settings file. While the map is still being
-built after it was changed the rate does not count, for 10 s at most, and one picture may take five times as long. What the card builds before the small pictures is waited for and not measured. The three limits are in the
+built after it was changed the rate does not count, for 10 s at most, and one picture may take five times as long. What the card builds before the small pictures is waited for and not measured. The limits are in the
 tuning panel ("Ray tracing: safety limits").
 
 **The way out**: F9 turns rays off, before the menu and everything else hears of the key. `--rays off` starts without them whatever the settings
@@ -235,7 +242,10 @@ low, then fewer dots), and the menu and the log say so.
 
 **To try all this**: `PIEDMONT_RAYS_SLOW=<ms>[@<s>][x<n>]` makes each whole traced picture really take so much longer, from so
 many seconds after the first one on, and only so many of them: `600` is too slow at once, `400@15` later, `1500@15x1` one
-hitch, which is borne. `PIEDMONT_RAYS_LIMITS=<least a second>,<s>,<longest s>` sets other limits (`0,1,60` for the software driver).
+hitch, which is borne. `PIEDMONT_RAYS_LIMITS=<least a second>,<s>,<longest s>[,<longest start, s>]` sets other limits (`0,1,60` for the software driver).
+`PIEDMONT_RAYS_MAKES=<s>` is a driver that takes so much longer over the programs.
+
+**A build without them**: `OFFERED` in `app/src/window.rs` set to `false`. The menu says so, and the settings keep what was chosen.
 
 **Memory**: the menu and the log say about how much rays take on the card. Corners, pictures and rows are counted; the
 structures over them are reckoned at 64 bytes a triangle and 128 a place, since wgpu does not tell.
