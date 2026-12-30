@@ -22,11 +22,11 @@ pub struct Obstacle { pub x: f64, pub z: f64, pub vx: f64, pub vz: f64, pub leng
 piedmont_tune::knobs! {
     /// how the traffic drives, against how each of them does by itself
     pub struct Driving "traffic", "Traffic" in "traffic" {
-        speed: "Speed", "x", [0.2, 2.0, 0.05], 1.0, "How fast they go, against what each makes of the limit.";
-        behind: "Time to the one ahead", "x", [0.3, 3.0, 0.05], 1.0, "How long they stay behind another car, against their own second or two.";
-        gap: "Room in a queue", "x", [0.3, 4.0, 0.05], 1.0, "How far off they stop behind another car, against their own two metres.";
-        bend: "Round bends", "x", [0.2, 3.0, 0.05], 1.0, "How hard they go round them. The speed there goes with its root.";
-        start: "Setting off", "x", [0.3, 3.0, 0.05], 1.0, "How hard they press on when the way is free.";
+        speed: "Traffic speed", "x", [0.2, 2.0, 0.05], 1.0, "Relative to each driver's own speed.";
+        behind: "Following distance", "x", [0.3, 3.0, 0.05], 1.0, "Time kept to the car ahead, relative to the usual second or two.";
+        gap: "Gap when stopped", "x", [0.3, 4.0, 0.05], 1.0, "Space to the car ahead in a line, relative to the usual 2 meters.";
+        bend: "Cornering", "x", [0.2, 3.0, 0.05], 1.0, "How hard cars take curves.";
+        start: "Acceleration", "x", [0.3, 3.0, 0.05], 1.0, "How hard cars accelerate when the road is clear.";
     }
 }
 pub struct Roads {
@@ -41,6 +41,8 @@ pub struct Roads {
     shares: Vec<[f64; 3]>, model: Vec<usize>, dice: Rng,
     /// (and as which model it is solid)
     bodies: std::collections::BTreeMap<usize, (RigidBodyHandle, usize)>,
+    /// how those are dented that have no body just now
+    pub(crate) dents: std::collections::BTreeMap<usize, [f32; 16]>,
     /// how often its streets were others
     pub streets: u32,
     /// how busy it is where, on a large map: `gather` puts them there
@@ -58,7 +60,7 @@ impl Roads {
         let was: Vec<_> = t.d.cars.iter().map(|c| (c.x, c.y, c.yaw)).collect();
         let (cars, shares): (Vec<CarDef>, _) = cars.into_iter().unzip();
         let models = cars.iter().map(|c| [c.size[0] / 2.0, c.size[2] / 2.0, c.size[1] / 2.0]).collect();
-        let mut r = Roads { driving: Driving::default(), swerves: Default::default(), now: was.clone(), rear: vec![[f64::NAN; 2]; was.len()], t, was, left: 0.0, turn: 0, luck: Rng::new(seed ^ 0x5bd1), taken: BTreeSet::new(), cars, models, shares, model: vec![0; n], dice: Rng::new(seed ^ 0x3e1), bodies: Default::default(), streets: 0, busy: None, begun: n };
+        let mut r = Roads { driving: Driving::default(), swerves: Default::default(), now: was.clone(), rear: vec![[f64::NAN; 2]; was.len()], t, was, left: 0.0, turn: 0, luck: Rng::new(seed ^ 0x5bd1), taken: BTreeSet::new(), cars, models, shares, model: vec![0; n], dice: Rng::new(seed ^ 0x3e1), bodies: Default::default(), dents: Default::default(), streets: 0, busy: None, begun: n };
         r.model.resize(r.len(), 0);
         for i in 0..r.len() { r.choose(i, built, night) }
         r
@@ -81,6 +83,7 @@ impl Roads {
         let c = &mut self.t.d.cars[i];
         (c.half, c.a) = (own.unwrap_or(half), c.a * quick);
         self.model[i] = new;
+        self.dents.remove(&i);
         self.rear[i] = [f64::NAN; 2];
         self.now[i] = self.lie(i);
         self.was[i] = self.now[i];
@@ -230,16 +233,17 @@ impl Roads {
     /// out of the traffic: somebody has it now
     /// what is solid of it, near the player
     pub fn body(&self, i: usize) -> Option<RigidBodyHandle> { self.bodies.get(&i).map(|b| b.0) }
-    pub fn take(&mut self, i: usize, p: &mut Physics) { self.t.d.cars[i].out = true; self.swerves.remove(&i); self.taken.insert(i); if let Some(b) = self.bodies.remove(&i) { p.remove(b.0) } }
+    pub fn take(&mut self, i: usize, p: &mut Physics) { self.t.d.cars[i].out = true; self.swerves.remove(&i); self.taken.insert(i); self.dents.remove(&i); if let Some(b) = self.bodies.remove(&i) { p.remove(b.0) } }
     /// Nobody has it any more: it may be put on a road again, out of sight.
     pub fn back(&mut self, i: usize) { self.taken.remove(&i); let c = &mut self.t.d.cars[i]; (c.out, c.x, c.y) = (true, 0.0, 0.0) }
     /// the cars near the player as things that can be hit: they push, and nothing pushes them
-    pub fn solid(&mut self, p: &mut Physics, site: &Site, x: f64, z: f64) {
+    pub fn solid(&mut self, p: &mut Physics, site: &Site, x: f64, z: f64, dents: &mut crate::dents::Dents) {
         for i in 0..self.len() {
             let c = &self.t.d.cars[i];
             let near = !c.out && (c.x - x).long(-c.y - z) < SOLID;
             // (one that was put somewhere else may be another car by now)
-            if !near || self.bodies.get(&i).is_some_and(|b| b.1 != self.model[i]) { if let Some(b) = self.bodies.remove(&i) { p.remove(b.0) } }
+            let other = self.bodies.get(&i).is_some_and(|b| b.1 != self.model[i]);
+            if !near || other { if let Some(b) = self.bodies.remove(&i) { if let Some(d) = dents.take(b.0).filter(|_| !other) { self.dents.insert(i, d); } p.remove(b.0) } }
             if !near { continue }
             let s = self.seat(i, site);
             if !s.seen { continue }
@@ -248,6 +252,7 @@ impl Roads {
             if let Some(b) = self.bodies.get(&i) { p.bodies[b.0].set_next_kinematic_position(at); continue }
             let b = p.bodies.insert(RigidBodyBuilder::kinematic_position_based().pose(at).ccd_enabled(true));
             p.colliders.insert_with_parent(Physics::describe(ColliderBuilder::cuboid(m[0] as f32, m[1] as f32, m[2] as f32).friction(0.6).restitution(0.3), Layer::Vehicle, true), b, &mut p.bodies);
+            dents.give(b, self.dents.remove(&i));
             self.bodies.insert(i, (b, s.model));
         }
     }

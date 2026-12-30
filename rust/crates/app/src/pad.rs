@@ -81,7 +81,7 @@ impl Pads {
     pub fn still(&self) -> Option<&'static str> { None }
     /// (gilrs has force feedback for Linux and for Windows by XInput, and none for a Mac)
     #[cfg(not(windows))]
-    pub fn still(&self) -> Option<&'static str> { Some("On a Mac this program can read a pad and not shake it. The page can, where the browser does") }
+    pub fn still(&self) -> Option<&'static str> { Some("Not supported by the Mac app. The browser version can, if the browser does") }
     #[cfg(not(windows))]
     pub fn shake(&mut self, _: Shake) {}
     /// The same pad that is read, by XInput. It counts time in pieces of 50 ms.
@@ -98,7 +98,7 @@ impl Pads {
 #[cfg(not(any(target_os = "linux", windows, target_vendor = "apple")))]
 pub struct Pads;
 #[cfg(not(any(target_os = "linux", windows, target_vendor = "apple")))]
-impl Pads { pub fn new() -> Self { Pads } pub fn read(&mut self) -> Pad { Pad::default() } pub fn still(&self) -> Option<&'static str> { Some("Pads are not read here") } pub fn shake(&mut self, _: Shake) {} }
+impl Pads { pub fn new() -> Self { Pads } pub fn read(&mut self) -> Pad { Pad::default() } pub fn still(&self) -> Option<&'static str> { Some("Controllers are not supported here") } pub fn shake(&mut self, _: Shake) {} }
 
 #[cfg(test)]
 mod tests {

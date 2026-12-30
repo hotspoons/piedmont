@@ -77,7 +77,7 @@ pub struct Volumes { pub all: f64, pub effects: f64, pub families: [f64; 4], pub
 impl Default for Volumes { fn default() -> Self { Volumes { all: 0.8, effects: 0.7, families: [1.0; 4], engine: 1.0, menus: 1.0, mute: false } } }
 
 /// (how loud everything is, is in the menu)
-const ROWS: &[Row] = &[Row { key: "carry", name: "How far sounds carry", unit: "x", range: [0.2, 4.0, 0.1], base: 1.0, help: "Against how far each should. One that goes on all the time has it from when it next begins.", scene: "heard" }];
+const ROWS: &[Row] = &[Row { key: "carry", name: "Sound distance", unit: "x", range: [0.2, 4.0, 0.1], base: 1.0, help: "How far sounds carry, relative to normal. A continuous sound changes the next time it starts.", scene: "heard" }];
 impl Tuned for Sfx {
     fn id(&self) -> &'static str { "sound" }
     fn title(&self) -> &'static str { "Sound" }

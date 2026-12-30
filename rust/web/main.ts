@@ -36,7 +36,7 @@ const kept = (() => { try { return JSON.parse(localStorage.getItem(KEPT) ?? 'nul
 const go = (to: string) => { const u = new URL(location.href); for (const k of ['at', 'vehicle', 'weather', 'time', 'season']) u.searchParams.delete(k); u.hash = to; history.replaceState(null, '', u); location.reload() }
 
 async function main() {
-  if (!(await navigator.gpu?.requestAdapter())) return say(navigator.gpu ? 'This game draws with WebGPU. This browser has it, but no graphics card it will use it on.' : 'This game draws with WebGPU, and this browser does not offer it here.\nA current Chrome, Edge or Safari does, over https.')
+  if (!(await navigator.gpu?.requestAdapter())) return say(navigator.gpu ? 'This game needs WebGPU. Your browser supports it but found no graphics card it can use.' : 'This game needs WebGPU, which this browser does not offer here.\nUse a current Chrome, Edge or Safari over https.')
   say(`Loading ${map}`)
   /** ms since the page was opened: its first files were here, the engine stood, the first picture could be seen */
   const began: Record<string, number> = {}, note = (what: string) => { began[what] = Math.round(performance.now()) }
@@ -108,7 +108,7 @@ async function main() {
     if (id) u.searchParams.set('program', id); else u.searchParams.delete('program')
     history.replaceState(null, '', u)
     if (!id || page.level(id)) return
-    try { const begin = await load(id); if (mine === turn && !stopped) begin() } catch (e) { console.error(e); if (mine === turn) page.tell(`${id} cannot be played: ${e instanceof Error ? e.message : e}`) }
+    try { const begin = await load(id); if (mine === turn && !stopped) begin() } catch (e) { console.error(e); if (mine === turn) page.tell(`${id} could not be started: ${e instanceof Error ? e.message : e}`) }
   }
 
   /* ---- hands ---- */
@@ -170,12 +170,12 @@ async function main() {
         if (card) all.card.push(...card); else tells = false
         for (const v of Object.values(all)) if (v.length > 7200) v.splice(0, v.length - 7200)
       }
-    } catch (e) { stopped = true; say(`The game stopped.\n${e instanceof Error ? e.message : e}`); throw e }
+    } catch (e) { stopped = true; say(`The game stopped working. Reload the page to continue.\n${e instanceof Error ? e.message : e}`); throw e }
     if (on && from - told > 500) {
       told = from
       const s = JSON.parse(page.state()), m = memory(), a = spread(all.apart.slice(-120)), h = spread(all.here.slice(-120)), c = spread(all.card.slice(-120))
       cost.hidden = false
-      cost.textContent = `${(1000 / Math.max(a.mid, 0.001)).toFixed(0)} pictures a second at ${s.size.join(' x ')}\npage ${h.mid.toFixed(1)} ms, at most ${h.most.toFixed(1)}\n${tells ? `card ${c.mid.toFixed(2)} ms, at most ${c.most.toFixed(2)}` : 'card: this browser does not say'}\nmemory ${s.mb.held.toFixed(0)} of ${s.mb.most[0]} MB (${m.wasm} taken), script ${m.script || '?'} MB\ncard ${s.mb.card.toFixed(0)} of ${s.mb.most[1]} MB, ground to ${(s.reach / 1000).toFixed(1)} km\n${s.triangles} triangles, ${s.draws} draws${s.waiting ? `\n${s.waiting} pieces on their way` : ''}`
+      cost.textContent = `${(1000 / Math.max(a.mid, 0.001)).toFixed(0)} frames per second at ${s.size.join(' x ')}\npage ${h.mid.toFixed(1)} ms, at most ${h.most.toFixed(1)}\n${tells ? `GPU ${c.mid.toFixed(2)} ms, at most ${c.most.toFixed(2)}` : 'GPU: not reported by this browser'}\nmemory ${s.mb.held.toFixed(0)} of ${s.mb.most[0]} MB (${m.wasm} taken), script ${m.script || '?'} MB\nGPU memory ${s.mb.card.toFixed(0)} of ${s.mb.most[1]} MB, ground to ${(s.reach / 1000).toFixed(1)} km\n${s.triangles} triangles, ${s.draws} draws${s.waiting ? `\n${s.waiting} pieces loading` : ''}`
     }
     requestAnimationFrame(picture)
   }
@@ -196,4 +196,4 @@ async function main() {
   Object.assign(window, { piedmont: { page, state, measure } })
   requestAnimationFrame(picture)
 }
-main().catch((e) => { say(`This did not work.\n${e instanceof Error ? e.message : e}`); throw e })
+main().catch((e) => { say(`The game could not start.\n${e instanceof Error ? e.message : e}`); throw e })

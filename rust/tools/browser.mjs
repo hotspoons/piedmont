@@ -79,7 +79,7 @@ export async function open({ dist, data, address = '', size = [960, 540], scale 
     page, url, log, said, errors,
     /** the Rust page has its first picture; or says why not */
     ready: async () => {
-      const r = await page.waitForFunction(() => { const s = document.getElementById('say'); if (s && !s.hidden && /stopped|did not work/.test(s.textContent)) return s.textContent; return globalThis.piedmont?.state?.()?.began?.seen !== undefined && 'on' }, null, { polling: 500 }).then((h) => h.jsonValue())
+      const r = await page.waitForFunction(() => { const s = document.getElementById('say'); if (s && !s.hidden && /stopped|could not start|needs WebGPU/.test(s.textContent)) return s.textContent; return globalThis.piedmont?.state?.()?.began?.seen !== undefined && 'on' }, null, { polling: 500 }).then((h) => h.jsonValue())
       if (r !== 'on') throw new Error(r)
       log('the first picture')
     },

@@ -5,13 +5,13 @@ use crate::{camera::{add, cross, unit}, car::{dot, V}, input::Input};
 piedmont_tune::knobs! {
     /// how the camera flies when nobody is under it
     pub struct Flying "fly", "Free camera" in "fly" {
-        speed: "Speed", "/s", [0.05, 5.0, 0.05], 0.8, "Of the distance to what it looks at, in a second.";
-        speed_floor: "Slowest as if from", "m", [1.0, 200.0, 1.0], 12.0, "Nearer than this it goes no slower.";
-        sprint: "Haste", "x", [1.0, 20.0, 0.5], 3.0, "With Shift held.";
-        lift: "Up and down", "/s", [0.05, 5.0, 0.05], 0.6, "Of the distance to what it looks at, in a second.";
-        lift_floor: "Slowest lift as if from", "m", [1.0, 400.0, 1.0], 60.0, "Nearer than this it rises no slower.";
-        zoom: "Nearer and further", "/s", [0.1, 5.0, 0.05], 0.9, "With T and G.";
-        look: "Turns", "rad/s", [0.1, 6.0, 0.1], 1.2, "With Q and E.";
+        speed: "Speed", "/s", [0.05, 5.0, 0.05], 0.8, "Per second, relative to the distance of what the camera looks at.";
+        speed_floor: "Minimum speed distance", "m", [1.0, 200.0, 1.0], 12.0, "Closer than this, the camera gets no slower.";
+        sprint: "Sprint multiplier", "x", [1.0, 20.0, 0.5], 3.0, "While Shift is held.";
+        lift: "Vertical speed", "/s", [0.05, 5.0, 0.05], 0.6, "Per second, relative to the distance of what the camera looks at.";
+        lift_floor: "Minimum vertical distance", "m", [1.0, 400.0, 1.0], 60.0, "Closer than this, it rises no slower.";
+        zoom: "Zoom speed", "/s", [0.1, 5.0, 0.05], 0.9, "With T and G.";
+        look: "Turn speed", "rad/s", [0.1, 6.0, 0.1], 1.2, "With Q and E.";
     }
 }
 /// m over the ground at least
@@ -36,12 +36,12 @@ impl Fly {
         let d = dt.min(0.1);
         let on = |a: &str, b: &str| if i.is_down(a) || i.is_down(b) { 1.0 } else { 0.0 };
         let haste = d * if on("ShiftLeft", "ShiftRight") > 0.0 { k.sprint } else { 1.0 };
-        let (stick, eyes) = (i.moves(), i.look());
+        let (stick, eyes, drag) = (i.moves(), i.look(), i.dragged());
         let ahead = on("KeyW", "ArrowUp") - on("KeyS", "ArrowDown") + stick[1];
         let side = on("KeyD", "ArrowRight") - on("KeyA", "ArrowLeft") + stick[0];
         let lift = on("KeyR", "KeyR") - on("KeyF", "KeyF") + stick[2];
         let zoom = on("KeyG", "KeyG") - on("KeyT", "KeyT");
-        self.look((on("KeyE", "KeyE") - on("KeyQ", "KeyQ")) * k.look * haste + eyes[0] * 2.0 * d + i.drag[0] * 0.0035, eyes[1] * 1.5 * d - i.drag[1] * 0.0035);
+        self.look((on("KeyE", "KeyE") - on("KeyQ", "KeyQ")) * k.look * haste + eyes[0] * 2.0 * d + drag[0] * 0.0035, eyes[1] * 1.5 * d + drag[1] * 0.0035);
         if zoom != 0.0 { self.eye = add(self.at, add(self.eye, self.at, -1.0), (zoom * k.zoom * haste).exp()) }
         let off = add(self.at, self.eye, -1.0);
         let far = dot(off, off).sqrt();

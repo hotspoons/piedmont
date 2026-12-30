@@ -124,21 +124,21 @@ impl Screen {
         let view = config.format.add_srgb_suffix();
         if view != config.format { config.view_formats.push(view) }
         surface.configure(&gpu.device, &config);
-        let (scene, dress, lost) = (plain(&gpu, view, &can), dress(&p.o), watch(&gpu));
+        let (scene, dress, lost) = (plain(&gpu, view, &can), dress(&p.o, &p.game), watch(&gpu));
         Ok(Screen { instance, can, window, surface, config, view, gpu, lost, scene, dress, atlas: atlas(&p.o), card: Times::default(), sun: p.o.sun() })
     }
     /// The card opened again, `traced` with what rays need of it, which nobody asked it for before. The usual renderer draws on it.
-    fn again(&mut self, o: &Options, traced: bool) -> Result<(), String> {
+    fn again(&mut self, o: &Options, g: &Game, traced: bool) -> Result<(), String> {
         (self.gpu, self.can) = open(self.instance.clone(), Some(&self.surface), traced)?;
         self.lost = watch(&self.gpu);
         self.surface.configure(&self.gpu.device, &self.config);
-        self.anew(o);
+        self.anew(o, g);
         Ok(())
     }
     /// a scene that has nothing yet
-    fn anew(&mut self, o: &Options) { (self.scene, self.dress, self.atlas, self.sun, self.card) = (plain(&self.gpu, self.view, &self.can).after(&self.scene), dress(o), atlas(o), o.sun(), Times::default()) }
+    fn anew(&mut self, o: &Options, g: &Game) { (self.scene, self.dress, self.atlas, self.sun, self.card) = (plain(&self.gpu, self.view, &self.can).after(&self.scene), dress(o, g), atlas(o), o.sun(), Times::default()) }
     /// The same window with rays in it: they need every piece told to them.
-    fn trace(&mut self, o: &Options, does: Programs) { self.anew(o); traced(&self.gpu, &mut self.scene, &o.rays, Some(does)) }
+    fn trace(&mut self, o: &Options, g: &Game, does: Programs) { self.anew(o, g); traced(&self.gpu, &mut self.scene, &o.rays, Some(does)) }
     /// how long it worked, without the wait for the screen
     fn draw(&mut self, g: &mut Game, words: &Words, dt: f64, card: &mut VecDeque<f64>) -> Result<f64, String> {
         use wgpu::CurrentSurfaceTexture as C;
@@ -176,13 +176,13 @@ impl Play<'_> {
         let k = self.o.rays.borrow();
         let mut of: Vec<String> = std::iter::once("off").chain(PRESETS.iter().map(|p| p.0)).map(String::from).collect();
         let now = if !k.on { 0 } else { k.named().and_then(|n| of.iter().position(|o| o == n)).unwrap_or(of.len()) };
-        if now == of.len() { of.push("as set".into()) }
+        if now == of.len() { of.push("custom".into()) }
         let s = self.screen.as_ref();
-        let says = if !k.on { vec!["Ray tracing: off".into()] } else if let Some(t) = &self.turn { vec![format!("Ray tracing: preparing, {:.0} s. The first time may take minutes; the usual renderer draws until then", if let Turn::Preparing(p) = t { p.secs() } else { 0.0 })] } else if let Some((t, s)) = s.and_then(|s| Some((s.scene.tracer.as_ref()?, s))) {
-            let took = t.took().map_or("How long the card takes is not known yet".into(), |[a, b, c]| format!("Tracing {a:.1} ms, denoising {b:.1} ms, {c:.1} ms from picture to picture"));
+        let says = if !k.on { vec![] } else if let Some(t) = &self.turn { vec![format!("Preparing, {:.0} s. The first time can take minutes; the game uses normal graphics until then", if let Turn::Preparing(p) = t { p.secs() } else { 0.0 })] } else if let Some((t, s)) = s.and_then(|s| Some((s.scene.tracer.as_ref()?, s))) {
+            let took = t.took().map_or("Measuring frame time".into(), |[a, b, c]| format!("Tracing {a:.1} ms, denoising {b:.1} ms, {c:.1} ms per frame"));
             let (by, dots) = (s.gpu.adapter.get_info().name, (k.get("scale") * s.config.width as f32).round());
-            vec![format!("Ray tracing: on, by {by}, {dots} of {} dots wide", s.config.width), format!("{took}. About {} MB on the card for it{}", t.weight() / 1_000_000, t.room().map_or(String::new(), |[has, may]| format!(", {} for the map of {} it may have", has / 1_000_000, may / 1_000_000)))].into_iter().chain(t.short()).chain(t.waits().map(|w| format!("Structures: {w}"))).collect()
-        } else { vec![format!("Ray tracing: not running. {}", s.and_then(|s| s.scene.refused.clone()).unwrap_or_default())] };
+            vec![format!("Running on {by} at {dots} of {} pixels wide", s.config.width), format!("{took}. About {} MB of graphics memory{}", t.weight() / 1_000_000, t.room().map_or(String::new(), |[has, may]| format!(", {} of {} allowed for the world", has / 1_000_000, may / 1_000_000)))].into_iter().chain(t.short()).chain(t.waits().map(|w| format!("Loading: {w}"))).collect()
+        } else { vec![format!("Not running. {}", s.and_then(|s| s.scene.refused.clone()).unwrap_or_default())] };
         let says = says.into_iter().chain(self.went.clone()).collect();
         Pick { name: "Ray tracing".into(), of, now, says }
     }
@@ -215,7 +215,7 @@ impl Play<'_> {
             Turn::Said => {
                 if s.can != Ok(true) {
                     if let Err(e) = piedmont_rays::able(&s.gpu.adapter) { println!("rays: off: {e}"); s.scene.refused = Some(e); return Ok(()) }
-                    s.again(&self.o, true)?;
+                    s.again(&self.o, &self.game, true)?;
                     site(&mut self.game, s);
                 }
                 // (it may have been opened without them after all, and says why)
@@ -227,7 +227,7 @@ impl Play<'_> {
                 Some(Ok(does)) => {
                     let (from, made) = (Instant::now(), p.secs());
                     let _ = std::fs::create_dir_all(place::cache()).and_then(|()| std::fs::write(trial(), ""));
-                    s.trace(&self.o, does);
+                    s.trace(&self.o, &self.game, does);
                     site(&mut self.game, s);
                     println!("rays: ready after {made:.1} s, and started in {:.1} s", from.elapsed().as_secs_f64());
                     (self.begun, self.slow) = (s.scene.tracer.is_some().then(Instant::now), None);
@@ -251,7 +251,7 @@ impl Play<'_> {
         }
         (self.begun, self.slow) = (None, None);
         let _ = std::fs::remove_file(trial());
-        s.again(&self.o, false)?;
+        s.again(&self.o, &self.game, false)?;
         s.dress.sync(&s.gpu, &mut s.scene, self.game.world.site.as_mut(), true);
         self.last = Instant::now();
         Ok(())
@@ -294,7 +294,7 @@ impl Play<'_> {
             Ask::Volumes => { self.o.volumes = volumes(&self.menu.now); if let Some(s) = &mut self.speaker { s.ears.sfx.volumes(self.o.volumes) } }
             Ask::Season => {
                 self.o.season = SEASONS[self.menu.now.season].1;
-                if let Some(s) = &mut self.screen { s.sun = self.o.sun(); s.scene.keep(|_| false); s.scene.keep_far(|_| false); s.dress = dress(&self.o) }
+                if let Some(s) = &mut self.screen { s.sun = self.o.sun(); s.scene.keep(|_| false); s.scene.keep_far(|_| false); s.dress = dress(&self.o, &self.game) }
             }
             Ask::Map(n) => {
                 let k = &self.menu.now;
@@ -313,7 +313,7 @@ impl Play<'_> {
                 self.speaker = None;
                 self.speaker = listen(&self.o);
                 self.news = News::default();
-                if let Some(s) = &mut self.screen { s.scene.keep(|_| false); s.scene.keep_far(|_| false); (s.dress, s.atlas) = (dress(&self.o), atlas(&self.o)); s.dress.sync(&s.gpu, &mut s.scene, self.game.world.site.as_mut(), true) }
+                if let Some(s) = &mut self.screen { s.scene.keep(|_| false); s.scene.keep_far(|_| false); (s.dress, s.atlas) = (dress(&self.o, &self.game), atlas(&self.o)); s.dress.sync(&s.gpu, &mut s.scene, self.game.world.site.as_mut(), true) }
                 // (a level goes on with the map, as a program does)
                 self.game.world.play_level(&self.menu.playing);
             }

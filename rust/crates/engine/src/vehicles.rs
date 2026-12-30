@@ -10,6 +10,16 @@ mod files { include!(concat!(env!("OUT_DIR"), "/library.rs")); }
 type Fields = Map<String, Value>;
 const DEEP: usize = 8;
 
+/// What vehicles are sorted by where one chooses among them. It comes out of the file (`Library::group`), so that one of a
+/// game or a mod is where it belongs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Group { Land, Air, Water, /** on one's own feet, or by one's own strength on wheels */ Own }
+impl Group {
+    pub fn name(self) -> &'static str { match self { Group::Land => "Land", Group::Air => "Air", Group::Water => "Water", Group::Own => "On foot and pedal" } }
+}
+/// m/s: whatever has wheels, no engine to be heard and does not get faster than this is worked by whoever is on it
+const LEGS: f64 = 16.0;
+
 /// every vehicle there is, as written
 pub struct Library { schema: Value, raw: BTreeMap<String, Value>, /** those that were filled in already: it takes a third of a millisecond each, and Tab asks for all of them */ whole: RefCell<BTreeMap<String, Result<Value, String>>> }
 impl Default for Library {
@@ -36,8 +46,25 @@ impl Library {
     pub fn parent(&self, id: &str) -> Option<String> { self.raw.get(id)?["extends"].as_str().map(String::from) }
     /// does it move by the car model
     pub fn is_car(&self, id: &str) -> bool { self.resolve(id).is_ok_and(|d| d["movement"]["model"] == "car") }
-    /// what Tab goes round
-    pub fn tabs(&self) -> Vec<String> { self.ids().filter(|i| self.resolve(i).is_ok_and(|d| d["tab"] != false && d["abstract"] != true)).map(String::from).collect() }
+    /// what Tab goes round, sorted
+    pub fn tabs(&self) -> Vec<String> { self.sorted(self.ids().filter(|i| self.resolve(i).is_ok_and(|d| d["tab"] != false && d["abstract"] != true)).map(String::from).collect()) }
+    /// What flies, what floats, whoever moves by their own strength, and the rest, which is cars and whatever else has an
+    /// engine or a saddle: by how it moves, and not by its name.
+    pub fn group(&self, id: &str) -> Group {
+        let Ok(d) = self.resolve(id) else { return Group::Land };
+        let (model, silent) = (d["movement"]["model"].as_str().unwrap_or(""), d["sounds"]["recipe"].is_null() && d["sounds"]["engine"].is_null());
+        match self.model(model)["medium"].as_str() { Some("air") => return Group::Air, Some("water") => return Group::Water, _ => {} }
+        let own = d["person"] == true || d["class"] == "board" || (model == "legs" && d["enter"].is_null()) || (model == "wheels" && silent && d["movement"]["top"].as_f64().is_some_and(|t| t <= LEGS));
+        if own { Group::Own } else { Group::Land }
+    }
+    /// by group, those on foot first in theirs, and then by the `order` of their files
+    pub fn sorted(&self, mut v: Vec<String>) -> Vec<String> {
+        v.sort_by_cached_key(|i| {
+            let d = self.resolve(i).unwrap_or_default();
+            (self.group(i), !(d["person"] == true && d["movement"]["model"] == "legs"), (d["order"].as_f64().unwrap_or(1000.0) * 1000.0) as i64, i.clone())
+        });
+        v
+    }
     pub fn ids(&self) -> impl Iterator<Item = &str> { self.raw.keys().map(String::as_str) }
 
     /// what the schema says of a movement model

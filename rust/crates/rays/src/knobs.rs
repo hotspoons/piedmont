@@ -9,22 +9,22 @@ const fn knob(key: &'static str, name: &'static str, help: &'static str, [least,
 /// how many there are
 const N: usize = 16;
 pub const KNOBS: [Knob; N] = [
-    knob("rays", "Rays per pixel", "Paths followed for each dot of every picture. Twice as many cost twice the time and leave seven tenths of the noise.", [1.0, 64.0, 1.0], true),
-    knob("bounces", "Bounces", "How often light is followed from one surface to the next. 0 is sun and sky alone.", [0.0, 12.0, 1.0], true),
-    knob("scale", "Render scale", "How much of the picture's width and height is traced; the rest is filled in.", [0.25, 1.0, 0.05], true),
-    knob("reflections", "Reflection quality", "How rough a surface may be and still have what it mirrors traced.", [0.0, 1.0, 0.05], true),
-    knob("reach", "Trace distance", "How far light, shadows and what is mirrored are followed before it is the sky's, metres. The eye itself sees as far as there is land.", [200.0, 12_000.0, 100.0], true),
-    knob("woods", "Trees seen to", "How far off trees stand, metres. Past that a wood is only its photograph on the ground.", [500.0, 20_000.0, 500.0], true),
-    knob("lights", "Lamps asked", "At night, how many of the lamps that reach a place are asked whether anything stands before them. More of them have less noise.", [1.0, 8.0, 1.0], true),
-    knob("windows", "Lit windows asked", "At night, how many of the lit windows round a place are asked for their light. 0: they light nothing but by chance.", [0.0, 8.0, 1.0], true),
-    knob("smoke", "Smoke in mirrors", "Smoke and fire are mirrored, and throw a shade.", [0.0, 1.0, 1.0], true),
-    knob("grass", "Grass", "How much of the grass, clumps and fallen leaves near by rays can meet, and how far off it ends. 0: bare ground.", [0.0, 1.0, 0.1], true),
-    knob("wind", "Trees in the wind", "How many of the nearest trees move. All that move are put in their places again for every picture.", [0.0, 400.0, 10.0], true),
-    knob("sway", "Grass in the wind", "The grass near by moves. It is put in its places again for every picture.", [0.0, 1.0, 1.0], true),
-    knob("beams", "Beams in the air", "In haze and fog, how many places before each dot are asked whether lamps and the sun reach them. 0: the air is as if nothing stood in it.", [0.0, 4.0, 1.0], true),
-    knob("denoise", "Denoise strength", "How hard noise is smoothed away; 0 only takes along what earlier pictures found.", [0.0, 1.0, 0.05], true),
-    knob("gather", "Still picture", "Goes on gathering light for as long as nothing in the picture changes.", [0.0, 1.0, 1.0], true),
-    knob("memory", "Share of the memory", "How much of what the card has, in hundredths, the whole game may take while rays are on. What does not fit of the map is the farthest: its ground is the coarse one then, and at last its houses are gone.", [5.0, 80.0, 5.0], true),
+    knob("rays", "Rays per pixel", "Light paths per pixel per frame. Twice as many takes twice the time and leaves about 70% of the noise.", [1.0, 64.0, 1.0], true),
+    knob("bounces", "Bounces", "How often light bounces between surfaces. 0 is sun and sky only.", [0.0, 12.0, 1.0], true),
+    knob("scale", "Render scale", "Share of the width and height that is traced. The rest is filled in.", [0.25, 1.0, 0.05], true),
+    knob("reflections", "Reflection quality", "How rough a surface can be and still get traced reflections.", [0.0, 1.0, 0.05], true),
+    knob("reach", "Trace distance", "How far light, shadows and reflections are traced, in meters. Does not limit how far you can see.", [200.0, 12_000.0, 100.0], true),
+    knob("woods", "Tree distance", "How far away trees are drawn, in meters. Beyond that, woods are only the aerial photo on the ground.", [500.0, 20_000.0, 500.0], true),
+    knob("lights", "Light samples", "At night, how many nearby lamps are checked for shadows. More means less noise.", [1.0, 8.0, 1.0], true),
+    knob("windows", "Window light samples", "At night, how many lit windows nearby are checked for their light. 0: they light almost nothing.", [0.0, 8.0, 1.0], true),
+    knob("smoke", "Smoke reflections", "Smoke and fire show up in reflections and cast shadows.", [0.0, 1.0, 1.0], true),
+    knob("grass", "Grass", "How much nearby grass and fallen leaves is traced, and how far. 0: bare ground.", [0.0, 1.0, 0.1], true),
+    knob("wind", "Moving trees", "How many of the nearest trees sway. Each one costs time every frame.", [0.0, 400.0, 10.0], true),
+    knob("sway", "Moving grass", "Nearby grass sways. Costs time every frame.", [0.0, 1.0, 1.0], true),
+    knob("beams", "Light beams", "In haze and fog, samples per pixel for beams from lamps and the sun. 0: no beams.", [0.0, 4.0, 1.0], true),
+    knob("denoise", "Denoise strength", "How strongly noise is smoothed. 0 only reuses earlier frames.", [0.0, 1.0, 0.05], true),
+    knob("gather", "Still image", "Keeps gathering light as long as nothing on screen changes.", [0.0, 1.0, 1.0], true),
+    knob("memory", "Memory limit", "Share of graphics memory the game may use with ray tracing on, in percent. Beyond it, distant ground turns coarse first and then distant buildings disappear.", [5.0, 80.0, 5.0], true),
 ];
 /// each a value for every one of `KNOBS`, in their order
 pub const PRESETS: [(&str, [f32; N]); 5] = [
@@ -74,7 +74,7 @@ impl Knobs {
     /// `key=value` or a preset's name, as the command line has them
     pub fn say(&mut self, s: &str) -> Result<(), String> { match s.split_once('=') { Some((k, v)) => self.set(k, v.parse().map_err(|_| format!("{v} is not a number"))?), None => self.preset(s) } }
     /// name, help, bounds and value of each, and of whether rays are on at all, for whoever shows or turns them
-    pub fn all(&self) -> Vec<(Knob, f32)> { std::iter::once((knob("on", "Ray tracing", "Light is followed by the graphics card's own ray tracing.", [0.0, 1.0, 1.0], true), f32::from(u8::from(self.on)))).chain(KNOBS.into_iter().zip(self.values)).collect() }
+    pub fn all(&self) -> Vec<(Knob, f32)> { std::iter::once((knob("on", "Ray tracing", "Uses the ray tracing hardware of the graphics card.", [0.0, 1.0, 1.0], true), f32::from(u8::from(self.on)))).chain(KNOBS.into_iter().zip(self.values)).collect() }
     /// out of a settings file; whatever in it is not what it should be is as if it were not there
     pub fn read(v: &Value) -> Knobs {
         let mut k = Knobs { on: v["on"].as_bool().unwrap_or(false), ..Knobs::default() };

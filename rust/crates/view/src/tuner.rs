@@ -226,7 +226,8 @@ impl Tuner {
     fn lay(&self, size: [u32; 2]) -> ([f32; 4], usize) {
         let [w, h] = size.map(|v| v as f32 / unit(size));
         let wide = WIDE.min(w - 16.0);
-        let room = (((h - 24.0 - BROW - LEG) / THIN).max(3.0) as usize).min(40).min(self.items().len());
+        // (what one drives and how fast stands under it, where there is the height)
+        let room = (((h - if h < 600.0 { 24.0 } else { 122.0 } - BROW - LEG) / THIN).max(3.0) as usize).min(40).min(self.items().len());
         ([20.0f32.min((w - wide) / 2.0), 12.0, wide, BROW + room as f32 * THIN + LEG], room)
     }
     /// what it looks like: its place, and what is on it
@@ -236,14 +237,14 @@ impl Tuner {
         let over = self.from.min(items.len().saturating_sub(room));
         let moved = |s: &Shelf| s.rows.iter().filter(|r| t.moved.contains_key(&key(s.id, r))).count();
         let row = |name: &str, kind: Kind| style::Item { name: name.into(), kind, ..Default::default() };
-        let many = |n: usize| if n == 0 { String::new() } else { format!("{n} moved") };
+        let many = |n: usize| if n == 0 { String::new() } else { format!("{n} changed") };
         let rows = items.iter().skip(over).take(room).map(|item| match *item {
-            Item::Load => row("Preset", Kind::Step(t.presets.keys().nth(self.preset).cloned().unwrap_or("None yet".into()))),
-            Item::Find => row("Look for", Kind::Field { says: self.find.clone(), typing: self.typing }),
-            Item::Only => row("Show", Kind::Choice { of: vec!["All".into(), "What was moved".into()], at: usize::from(self.only) }),
-            Item::Keep => row("Keep all that is moved as a preset", Kind::Act), Item::Forget => row("Forget that preset", Kind::Act), Item::Clear => row("All as it came", Kind::Act),
+            Item::Load => row("Preset", Kind::Step(t.presets.keys().nth(self.preset).cloned().unwrap_or("None saved".into()))),
+            Item::Find => row("Search", Kind::Field { says: self.find.clone(), typing: self.typing }),
+            Item::Only => row("Show", Kind::Choice { of: vec!["All".into(), "Changed".into()], at: usize::from(self.only) }),
+            Item::Keep => row("Save changes as a preset", Kind::Act), Item::Forget => row("Delete this preset", Kind::Act), Item::Clear => row("Reset all to defaults", Kind::Act),
             Item::Shelf(i) => { let s = &self.shelves[i]; style::Item { value: many(moved(s)), ..row(s.title, Kind::Fold(self.narrow() || self.out == Some(s.id))) } }
-            Item::Set(i) => row("Set", Kind::Step(self.shelves[i].presets[self.set.min(self.shelves[i].presets.len() - 1)].0.into())),
+            Item::Set(i) => row("Built-in preset", Kind::Step(self.shelves[i].presets[self.set.min(self.shelves[i].presets.len() - 1)].0.into())),
             Item::Row(i, k) => {
                 let s = &self.shelves[i];
                 let (r, v) = (&s.rows[k], s.now[k]);
@@ -253,12 +254,12 @@ impl Tuner {
             Item::Say(i, k) => row(&self.shelves[i].says[k], Kind::Info(String::new())),
         }).collect();
         let help = match items[self.at.min(items.len() - 1)] {
-            Item::Find => [if self.typing { "Type a word of it. Enter: done. Escape: all again." } else { "Enter, or /: type a word. Left: all again." }.to_string(), String::new()], Item::Only => ["All numbers, or those that are not as they came.".into(), String::new()],
-            Item::Load => ["Left and right: another. Enter, A: what is moved is what it says.".to_string(), String::new()], Item::Keep => ["It gets a number for a name.".into(), String::new()], Item::Forget => ["What is moved stays as it is.".into(), String::new()], Item::Clear => ["Presets stay.".into(), String::new()],
-            Item::Shelf(_) | Item::Say(..) => ["Enter, A: open or shut it".into(), String::new()], Item::Set(_) => ["Enter, A: all of its numbers at once".into(), String::new()],
-            Item::Row(i, k) => { let (s, r) = (&self.shelves[i], &self.shelves[i].rows[k]); [r.help.into(), if r.switch() { format!("Comes {}", number(r, s.base[k])) } else { format!("{} to {}, comes with {}. Enter, A: that again", number(r, r.range[0]), number(r, r.range[1]), number(r, s.base[k])) }] }
+            Item::Find => [if self.typing { "Type part of a name. Enter: done. Escape: clear." } else { "Enter or /: type to search. Left: clear." }.to_string(), String::new()], Item::Only => ["All settings, or only those you changed.".into(), String::new()],
+            Item::Load => ["Left and right: pick one. Enter or A: load it.".to_string(), String::new()], Item::Keep => ["Saves it under the next free number.".into(), String::new()], Item::Forget => ["Your current changes stay.".into(), String::new()], Item::Clear => ["Saved presets are kept.".into(), String::new()],
+            Item::Shelf(_) | Item::Say(..) => ["Enter or A: open or close".into(), String::new()], Item::Set(_) => ["Left and right: pick one. Enter or A: apply it to this group.".into(), String::new()],
+            Item::Row(i, k) => { let (s, r) = (&self.shelves[i], &self.shelves[i].rows[k]); [r.help.into(), if r.switch() { format!("Default: {}", number(r, s.base[k])) } else { format!("{} to {}, default {}. Enter or A: reset", number(r, r.range[0]), number(r, r.range[1]), number(r, s.base[k])) }] }
         };
-        (place, Sheet { title: "Tuning".into(), value: if t.moved.is_empty() { "All as it came".into() } else { many(t.moved.len()) }, rows, on: self.at.checked_sub(over).filter(|i| *i < room), over, all: items.len(), help })
+        (place, Sheet { title: "Tuning panel".into(), value: if t.moved.is_empty() { "Defaults".into() } else { many(t.moved.len()) }, rows, on: self.at.checked_sub(over).filter(|i| *i < room), over, all: items.len(), help })
     }
 }
 
@@ -280,7 +281,7 @@ mod tests {
         picture(&mut m, &mut w, &mut sun);
         // (who drives goes on driving)
         assert!(!m.key(&mut w, "KeyW", false));
-        go(&mut m, &mut w, "Light and picture");
+        go(&mut m, &mut w, "Lighting and color");
         assert!(m.key(&mut w, "Enter", false));
         go(&mut m, &mut w, "Exposure");
         m.key(&mut w, "ArrowRight", false); m.key(&mut w, "ArrowRight", false);
@@ -299,7 +300,7 @@ mod tests {
         assert!((sun.film.exposure - 1.45).abs() < 1e-9);
         m.key(&mut w, "F6", false);
         picture(&mut m, &mut w, &mut sun);
-        go(&mut m, &mut w, "All as it came");
+        go(&mut m, &mut w, "Reset all");
         m.key(&mut w, "Enter", false);
         picture(&mut m, &mut w, &mut sun);
         assert!(sun.film == Default::default() && m.now.tuning.moved.is_empty());
@@ -312,7 +313,7 @@ mod tests {
         assert!(sun.film.exposure == 2.0 && sun.film.contrast == 1.4);
         m.key(&mut w, "F6", false);
         picture(&mut m, &mut w, &mut sun);
-        go(&mut m, &mut w, "Keep all");
+        go(&mut m, &mut w, "Save changes");
         m.key(&mut w, "Enter", false);
         assert_eq!(m.now.tuning.presets.keys().collect::<Vec<_>>(), ["Dusk", "Preset 1"]);
         m.key(&mut w, "ArrowUp", false); m.key(&mut w, "ArrowLeft", false); m.key(&mut w, "Enter", false);
@@ -321,7 +322,7 @@ mod tests {
         m.key(&mut w, "ArrowRight", false); m.key(&mut w, "Enter", false);
         picture(&mut m, &mut w, &mut sun);
         assert!(sun.film.saturation == 1.2 && sun.film.exposure == 2.0);
-        go(&mut m, &mut w, "Forget");
+        go(&mut m, &mut w, "Delete");
         m.key(&mut w, "Enter", false);
         assert_eq!(m.now.tuning.presets.keys().collect::<Vec<_>>(), ["Dusk"]);
     }
@@ -370,11 +371,11 @@ mod tests {
         m.key(&mut w, "F6", false);
         picture(&mut m, &mut w, &mut sun);
         let on = |m: &Menu, i: usize, x: f32| { let b = m.tuner.lay(SIZE).0; [f64::from((b[0] + x) / 1280.0), f64::from((b[1] + BROW + ((i - m.tuner.from) as f32 + 0.5) * THIN) / 720.0)] };
-        let i = at(&m, "Light and picture");
+        let i = at(&m, "Lighting and color");
         assert!(!m.point(&mut w, [0.9, 0.5], SIZE, true));
         assert!(m.point(&mut w, on(&m, i, 20.0), SIZE, true));
         picture(&mut m, &mut w, &mut sun);
-        let i = at(&m, "Colour");
+        let i = at(&m, "Saturation");
         m.point(&mut w, on(&m, i, thin(WIDE).0 + thin(WIDE).1 / 2.0), SIZE, true);
         picture(&mut m, &mut w, &mut sun);
         assert!((sun.film.saturation - 1.25).abs() < 0.051 && !m.changed, "{}", sun.film.saturation);
@@ -394,7 +395,7 @@ mod tests {
         let (mut w, mut m, mut sun) = (World::default(), Menu::new(Settings::default(), true), Sun::default());
         let mut press = |m: &mut Menu, w: &mut World, i: usize| { let mut p = Pad { connected: true, ..Pad::default() }; (p.buttons[i], p.buttons[7], p.axes[0]) = (1.0, 0.8, 0.9); let had = m.pad(w, p, 0.016); p.buttons[i] = 0.0; m.pad(w, p, 0.016); picture(m, w, &mut sun); had };
         press(&mut m, &mut w, 9);
-        for _ in 0..30 { { let f = m.face(&w); if f.nav[f.at].name == "Tuning" { break } } press(&mut m, &mut w, 13); }
+        for _ in 0..30 { { let f = m.face(&w); if f.nav[f.at].name == "Tuning panel" { break } } press(&mut m, &mut w, 13); }
         press(&mut m, &mut w, 0);
         assert!(m.tuner.open && !m.open && !w.paused);
         // (the menu keeps a pad to itself until it is let go of)
