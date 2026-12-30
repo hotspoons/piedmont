@@ -13,6 +13,19 @@ var<private> shines: vec3f = vec3f(0);
 
 /// which part a corner's mark means (`mark` of dirt.wgsl): 11 to 22 are those of a car, a lorry and a bus, and all else is none
 fn car_part(mark: u32) -> f32 { return select(0.0, f32(mark) - 10.0, mark > 10u && mark < 23u); }
+/// The letters a bus has for its sign, 0123456789ACDEILNOPRSTWX, each five dots across and six down, the upper row first; and its words, eight letters each at five bits (31: none).
+const LETTERS = array<u32, 24>(488162862u, 146935950u, 487657759u, 1008141374u, 623475778u, 1057949230u, 487540270u, 1041305732u, 488064558u, 488160302u, 488177201u, 520634895u, 1025033790u, 1057964575u, 474091662u, 554189343u, 597350001u, 488162862u, 1025047056u, 1025047121u, 520553534u, 1044516996u, 588961649u, 581046609u);
+const WORDS = array<vec2u, 4>(vec2u(547372u, 547381u), vec2u(641773u, 1036941u), vec2u(704939u, 1031507u), vec2u(699060u, 1032750u));
+/// is a dot of the sign lit: a number, a space, and where it goes. `d`: which dot from the left and from above
+fn sign_dot(d: vec2f, own: f32) -> f32 {
+  if (d.x < 0.0 || d.y < 0.0 || d.y > 5.5) { return 0.0; }
+  let i = u32(d.x / 6.0); let x = u32(d.x) - i * 6u; if (x > 4u || i > 10u) { return 0.0; }
+  let line_ = 1u + u32(own * 88.0); var which = 31u;
+  if (i == 0u) { which = select(line_ / 10u, 31u, line_ < 10u); } else if (i == 1u) { which = line_ % 10u; }
+  else if (i > 2u) { var words = WORDS; let w = words[u32(own * 397.0) % 4u]; let n = i - 3u; which = (select(w.x, w.y, n > 3u) >> (5u * (n % 4u))) & 31u; }
+  if (which >= 24u) { return 0.0; }
+  var letters = LETTERS; return f32((letters[which] >> (29u - u32(d.y) * 5u - x)) & 1u);
+}
 fn car_look(k: Car) -> Surface {
   coat = 0.0; shines = vec3f(0);
   let p = k.at; let night = frame.lamp.w;
@@ -98,12 +111,10 @@ fn car_look(k: Car) -> Surface {
       return Surface(c, normalize(k.n + way), mix(0.45, 0.9, max(soot, grime)), 0.1 * (1.0 - soot), open);
     }
     case 12u: {
-      // rows of small lamps behind a dark pane, some of which are lit: two words nobody can read
+      // rows of small lamps behind a dark pane, some of which are lit: its number and where it goes
       coat = 1.0 - 0.6 * dust; let wide = max(k.tint.z * 4.0, 0.2);
-      let g = vec2f((1.0 - k.tint.x) * wide, k.tint.y * 0.3) / 0.017; let dot_ = floor(g); let soft = max(k.px / 0.017, 0.15);
-      let i = floor((dot_.x - 4.0) / 8.0); let q = vec2f(dot_.x - 4.0 - i * 8.0, dot_.y - 4.0); let h = hash2(vec2f(i, floor(k.own * 97.0)));
-      let bar = vec4f(step(0.25, h.x), step(0.3, h.y), step(0.3, fract(h.x * 7.0)), step(0.45, fract(h.y * 7.0)));
-      let ink = max(max(step(q.x, 0.5) * bar.x, step(4.5, q.x) * bar.y), max(step(8.5, q.y) * bar.z, max(step(abs(q.y - 5.0), 0.6), step(q.y, 0.5)) * bar.w)) * step(q.x, 5.5) * step(0.0, q.y) * step(q.y, 9.5) * step(0.0, i) * step((i + 1.0) * 8.0 + 4.0, wide / 0.017) * step(0.16, hash(vec2f(i, 3.0 + floor(k.own * 31.0))));
+      let size = wide / 72.0; let g = vec2f((1.0 - k.tint.x) * wide, (1.0 - k.tint.y) * 0.3) / size; let soft = max(k.px / size, 0.15);
+      let ink = sign_dot(floor(g) - vec2f(3.0, floor((0.3 / size - 6.0) * 0.5)), k.own);
       let lit_ = ink * mix(within(length(fract(g) - 0.5) - 0.36, soft), 0.4, smoothstep(0.4, 1.0, soft));
       shines = k.on * lit_ * vec3f(1.0, 0.42, 0.04) * (1.6 + 1.6 * night) * (1.0 - dust);
       return Surface(mix(vec3f(0.008), earth, 0.4 * dust), k.n, 0.3, 0.0, open);

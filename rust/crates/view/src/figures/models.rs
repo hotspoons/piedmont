@@ -477,3 +477,22 @@ fn everything_reads_and_stands_on_its_feet() {
     (s.speed, s.effort) = (1.5, 0.35);
     for k in 0..40 { s.phase = f64::from(k) / 40.0; let (lo, hi) = stands(&m.figures["person"], &s); assert!(lo > -0.06 && lo < 0.09 && hi > 1.7 && hi < 1.85, "{k} {lo} {hi}") }
 }
+/// A street full of lorries is no more to draw than one full of cars: how many triangles each is, wheels and all, from as near as each of `LEVELS` begins
+#[test]
+fn how_many_triangles_a_vehicle_is_from_how_far() {
+    let (m, s) = (models(), shapes());
+    let mut all = vec![];
+    for name in m.built.keys().map(String::as_str).chain(["coupe", "sedan", "suv", "pickup", "van"]) {
+        let what = m.built.get(name).map_or_else(|| Body::Loft(["coupe", "sedan", "suv", "pickup", "van"].iter().position(|n| *n == name).unwrap()), Body::Built);
+        let n = LEVELS.map(|(_, to)| {
+            let mut out = vec![];
+            let k = Look { paint: [128; 4], radius: 0.4, steer: 0.0, spin: 0.0, speed: 0.0, aboard: true, says: 0, dents: [0; 8] };
+            car(&mut out, m, what, ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), [2.4, 0.7, 0.95], k, if to.is_finite() { to - 0.5 } else { 400.0 });
+            out.iter().filter(|t| t.shape != piedmont_render::DARK).map(|t| s.parts[t.shape as usize].1 / 3).sum::<u32>()
+        });
+        println!("{name}: {n:?}");
+        all.push((matches!(what, Body::Built(_)), n));
+    }
+    let most = |built: bool, i: usize| all.iter().filter(|a| a.0 == built).map(|a| a.1[i]).max().unwrap_or(0);
+    for i in 0..LEVELS.len() { assert!(most(true, i) <= most(false, i).max(1200), "from step {i} on what is large is more to draw than a car") }
+}

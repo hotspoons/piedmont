@@ -12,7 +12,7 @@ fn above(p: vec3f) -> vec4f { return vec4f((p.x - box_.x) / box_.z, (box_.y - p.
   let m = cared(textureSample(cover_map, held, v.uv), v.at.xz);
   let about = textureSampleBias(cover_map, held, v.uv, 3.0).r;
   let wide = textureSample(litter_map, repeated, TURN * v.at.xz * 0.115 + 0.31).g;
-  let over = over_water(v.at, v.told); let s = banked(spot_of(v.at, normalize(v.n.xyz), paved(m, low), about, wide, 0.0, 0.02), v.at, over).spot;
+  let over = over_water(v.at, v.told); let s = banked(spot_of(v.at, normalize(v.n.xyz), paved_at(m, low, v.at.xz), about, wide, 0.0, 0.02), v.at, over).spot;
   let dry = 1.0 - smoothstep(0.1, 0.4, v.n.w);
   return vec4f(v.at.y - box_.w, s.grass * s.known * dry, s.tall, clamp(s.litter, 0.0, 1.0) * s.known * dry);
 }

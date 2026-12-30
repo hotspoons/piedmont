@@ -114,7 +114,7 @@ fn pane(o: &mut Shape, q: [V; 4], n: V, wide: f64) {
 pub(super) fn wheel(o: &mut Shape, at: V, side: f64, (r, wide, steers): (f64, f64, bool), n: usize, fine: bool) {
     let h = wide / 2.0; let twin = wide > 0.8 * r;
     // (how far out in halves of its width, how far from its middle in radii: from the hub outwards and round to the back)
-    let mut turn = |o: &mut Shape, mark: u8, tint: V, line: &[P2]| {
+    let turn = |o: &mut Shape, mark: u8, tint: V, line: &[P2]| {
         (o.mark, o.tint, o.finish, o.slot) = (mark, tint, if mark == RIM { [140, 51, 0] } else { [230, 0, 0] }, 0);
         let way: Vec<P2> = line.windows(2).map(|w| { let (z, q) = ((w[1][0] - w[0][0]) * h, (w[1][1] - w[0][1]) * r); let l = z.hypot(q).max(1e-9); [q / l, -z / l] }).collect();
         let n_at = |i: usize| { let (a, b) = (way[i.saturating_sub(1)], way[i.min(way.len() - 1)]); let v = [a[0] + b[0], a[1] + b[1]]; let l = v[0].hypot(v[1]).max(1e-9); [v[0] / l, v[1] / l] };
@@ -127,6 +127,14 @@ pub(super) fn wheel(o: &mut Shape, at: V, side: f64, (r, wide, steers): (f64, f6
         } }
     };
     let (disc, ring) = if steers { (0.9, 0.3) } else if twin { (0.12, 0.33) } else { (0.2, 0.33) };
+    let black = [0.017, 0.017, 0.018];
+    // (from farther off than its spokes can be told: a dish in a ring)
+    if n <= 10 {
+        turn(o, RIM, STEEL, &[[disc, 0.0], [1.0, 0.575]]);
+        turn(o, RUBBER, black, &[[1.0, 0.575], [0.97, 0.955], [0.84, 1.0]]);
+        turn(o, RUBBER, black, &[[0.84, 1.0], [-0.84, 1.0], [-0.7, 0.0]]);
+        return
+    }
     if steers {
         turn(o, RIM, STEEL, &[[1.12, 0.0], [1.12, 0.12], [1.04, 0.15]]);
         turn(o, RIM, STEEL, &[[1.04, 0.15], [disc, 0.155]]);
@@ -138,7 +146,6 @@ pub(super) fn wheel(o: &mut Shape, at: V, side: f64, (r, wide, steers): (f64, f6
         turn(o, RIM, STEEL, &[[disc, 0.19], [disc - 0.02, 0.43], [disc + 0.05, 0.5]]);
         turn(o, RIM, STEEL, &[[disc + 0.05, 0.5], [0.92, 0.53], [1.0, 0.575]]);
     }
-    let black = [0.017, 0.017, 0.018];
     turn(o, RUBBER, black, &[[1.0, 0.575], [1.05, 0.7], [1.04, 0.86], [0.97, 0.955], [0.84, 1.0]]);
     if twin { turn(o, RUBBER, black, &[[0.84, 1.0], [0.16, 1.0], [0.05, 0.94], [0.03, 0.75], [-0.03, 0.75], [-0.05, 0.94], [-0.16, 1.0], [-0.84, 1.0]]) } else { turn(o, RUBBER, black, &[[0.84, 1.0], [-0.84, 1.0]]) }
     turn(o, RUBBER, black, &[[-0.84, 1.0], [-1.0, 0.9], [-1.0, 0.56], [-0.7, 0.0]]);

@@ -427,6 +427,20 @@ fn dot_of(kind: u32, w: vec2f, dx: vec2f, dy: vec2f, r: vec2f, across: f32) -> D
   if (d.near > 0.0) { d.st = mix(d.st, stone(w * STONES, dx * STONES, dy * STONES, d.m2.r), d.near); }
   return d;
 }
+/// The plate at the foot of a ramp: rows of flat bumps, brick red in one town and yellow in the next street, worn pale on top and dirty between them. `road`: metres from its corner
+fn bumps(v: Lay, d: Dot) -> vec3f {
+  let each = 0.06; let q = v.road.xy / each; let e = (fract(q) - 0.5) * each; let r = length(e); let seen = 1.0 - smoothstep(0.2, 0.6, max(d.pl, d.ps) / each);
+  let top = smoothstep(0.013, 0.009, r); let flank = smoothstep(0.016, 0.0125, r) * (1.0 - smoothstep(0.0115, 0.0085, r)); let ring = smoothstep(0.024, 0.015, r) * (1.0 - smoothstep(0.016, 0.012, r));
+  let hue = select(vec3f(0.23, 0.075, 0.045), vec3f(0.46, 0.29, 0.045), fract(v.lane.y * 7.0) > 0.5);
+  let worn_ = smoothstep(0.35, 0.75, 0.6 * noise(v.at.xz * 2.3) + 0.4 * noise(v.at.xz * 11.0)); let dirt = 0.35 + 0.65 * noise(v.at.xz * 5.0 + 7.0);
+  var c = hue * (0.75 + 0.5 * d.st.g) * (0.85 + 0.3 * noise(v.at.xz * 1.7));
+  c = mix(c, vec3f(0.24, 0.225, 0.2) * (0.7 + 0.6 * d.st.r), 0.35 * worn_);
+  c = mix(c, vec3f(0.075, 0.066, 0.054), 0.5 * dirt * (1.0 - 0.6 * top * seen) + 0.25 * ring * seen);
+  // (a joint round it, where it was let into the concrete)
+  let rim = min(min(v.road.x, 2.0 * v.lane.x - v.road.x), min(v.road.y, 0.6 - v.road.y)); c *= 1.0 - 0.6 * (1.0 - smoothstep(0.004, 0.012 + d.px, rim));
+  tilt = (e / max(r, 1e-4)) * flank * 0.8 * seen; rough = 0.8;
+  return c;
+}
 fn road_look(v: Lay, d: Dot) -> Surface {
   tilt = vec2f(0); rough = 0.94; metal = 0.0; low = 0.0; inked = 0.0;
   var c: vec3f;
@@ -448,6 +462,7 @@ fn road_look(v: Lay, d: Dot) -> Surface {
       let patchy = smoothstep(0.62, 0.36, noise(v.road.xy * 0.8 + 11.0) * 0.5 + noise(v.road.xy * 3.7) * 0.3 + d.st.g * 0.2 + 0.17 - 0.4 * years);
       c = laid_on(c, d, vec3f(0.47, 0.465, 0.44), line(v.lane.x, 0.046, d.pa) * (1.0 - 0.85 * patchy), 0.5 + 0.5 * years, low, 0.0);
     }
+    case 9u: { c = bumps(v, d); }
     case 1u: { if (v.lane.y < 0.45) { c = sealed(v, d); } else { c = poured(v, d, 1u); } }
     default: { c = poured(v, d, v.kind.x); }
   }

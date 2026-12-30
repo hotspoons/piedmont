@@ -30,6 +30,35 @@ fn banked(s0: Spot, p: vec3f, over: f32) -> Bank {
   s.tall = mix(s.tall, 0.85 + 0.55 * noise(w * 0.5 + 9.0), step(0.02, reeds)); s.grass = max(s.grass, 0.85 * reeds);
   return Bank(s, 1.0 - smoothstep(0.0, 0.26, o), 1.0 - smoothstep(0.05, 0.3, o + 0.05), reeds);
 }
+/// How much a place is a bank too steep for a mower and for soil to lie still: none under some 28 degrees, all of it from 48
+fn steep_of(n: vec3f) -> f32 { return smoothstep(0.53, 1.1, length(n.xz) / max(n.y, 0.05)); }
+/// What a steep bank wears, `cover` of it rough grass and the rest earth that rain has run down. It is painted on the bank itself and not from above, or it would be drawn out as long as the bank is high. `dx`, `dy`: how much of `p` a dot is
+fn bank_look(p: vec3f, n: vec3f, dx: vec3f, dy: vec3f, cover: f32) -> vec3f {
+  let side = smoothstep(0.38, 0.62, abs(n.x) / max(abs(n.x) + abs(n.z), 1e-4)); let px = max(length(dx), length(dy));
+  var c = vec3f(0);
+  for (var i = 0; i < 2; i++) {
+    let share = select(1.0 - side, side, i == 1); if (share <= 0.0) { continue; }
+    let q = select(p.xy, p.zy, i == 1) * vec2f(1, -1); let u = select(dx.xy, dx.zy, i == 1) * vec2f(1, -1); let v = select(dy.xy, dy.zy, i == 1) * vec2f(1, -1);
+    // rills that go straight down, clods and stones between them, darker where a sod came off
+    let rill = noise(vec2f(q.x * 2.1 + 0.5 * noise(q * 1.3), q.y * 0.35)) * 0.6 + noise(vec2f(q.x * 6.3, q.y * 1.1 + 4.0)) * 0.4;
+    let clod = textureSampleGrad(litter_map, repeated, q * 0.55, u * 0.55, v * 0.55).g; let fine = mix(0.5, noise(q * 29.0), 1.0 - smoothstep(0.01, 0.04, px));
+    let earth = mix(vec3f(0.05, 0.036, 0.021), vec3f(0.155, 0.11, 0.062), clamp(0.45 * rill + 0.4 * fine + 0.35 * (noise(q * 9.0) - 0.4) + 1.6 * clod, 0.0, 1.0)) * (0.6 + 0.6 * smoothstep(0.25, 0.6, rill));
+    // grass nobody cuts: two layers of blades at two sizes, that hang down, and dead stalks among them
+    let a = textureSampleGrad(sward_map, repeated, q * vec2f(0.42, 0.3), u * vec2f(0.42, 0.3), v * vec2f(0.42, 0.3)); let b = textureSampleGrad(sward_map, repeated, TURN * q * 0.21 + 0.37, TURN * u * 0.21, TURN * v * 0.21);
+    let t = select(b, a, a.b > b.b);
+    let turf = mix(grass(q, t.r, t.g, px), vec3f(0.2, 0.165, 0.09), 0.45 * step(0.72, t.g)) * (0.75 + 0.5 * t.g) * exp(-(1.0 - t.b) * 1.8) * frame.sward.w * vec3f(1, 1, 0.74);
+    c += share * mix(earth, turf, smoothstep(0.3, 0.6, cover + 0.9 * (t.b - 0.5)));
+  }
+  return c;
+}
+/// The same as `paved`, with the edge that a photograph with dots half a metre wide has lost: broken off here and there, and no more than a hand of it soft
+fn paved_at(m: vec4f, low: vec3f, w: vec2f) -> vec4f {
+  let part = 1.0 - paved(vec4f(m.r, 1.0, m.ba), low).g;
+  let edge = part + 0.16 * (noise(w * 0.9 + 3.0) - 0.5) + 0.07 * (noise(w * 4.3) - 0.5) ;
+  return vec4f(m.r, m.g * (1.0 - smoothstep(0.47, 0.53, edge)), m.ba);
+}
+/// Where the sod of a steep bank held and where it slid: `q` is along the bank and up, and what slid went down
+fn worn_off(q: vec2f) -> f32 { return noise(q * vec2f(0.5, 0.3) + 8.0) * 0.4 + noise(q * vec2f(1.9, 1.1)) * 0.3 + noise(q * 5.3) * 0.18 + noise(q * 14.0) * 0.12; }
 struct Spot { grass: f32, tall: f32, litter: f32, known: f32, earth: f32 }
 fn spot_of(p: vec3f, n: vec3f, m: vec4f, about: f32, wide: f32, far: f32, px: f32) -> Spot {
   // a wood has a ragged edge
@@ -52,7 +81,15 @@ fn spot_of(p: vec3f, n: vec3f, m: vec4f, about: f32, wide: f32, far: f32, px: f3
   let gone = smoothstep(150.0, 260.0, far); let thin = amount(LAWN);
   s.earth = mix(worn(p.xz), 0.22 * thin * thin, 0.85 * smoothstep(0.12, 0.6, px)) * lawn * (1.0 - 0.7 * under) * (1.0 - gone);
   s.grass *= 1.0 - 0.96 * s.earth;
-  let mow = amount(MOWING); let low = 1.0 - smoothstep(0.14, 0.34, s.tall);
+  // a steep bank is let go: rough grass in tufts and tongues, the less of it the steeper, and earth between them
+  let steep = steep_of(n);
+  if (steep > 0.0) {
+    let q = p.xz + p.y * vec2f(0.83, 0.61); let side = smoothstep(0.38, 0.62, abs(n.x) / max(abs(n.x) + abs(n.z), 1e-4));
+    let lies = mix(worn_off(p.xy), worn_off(p.zy), side);
+    let bare = smoothstep(1.0, 2.6, length(n.xz) / max(n.y, 0.05)); let grown = smoothstep(0.18 + 0.26 * bare, 0.46 + 0.26 * bare, lies) * frame.rule.z;
+    s.grass = mix(s.grass, 0.9 * grown, steep); s.earth = mix(s.earth, 1.0 - grown, steep); s.tall = mix(s.tall, 0.24 + 0.3 * noise(q * 0.8 + 31.0), steep); s.litter *= 1.0 - 0.7 * steep;
+  }
+  let mow = amount(MOWING) * (1.0 - steep); let low = 1.0 - smoothstep(0.14, 0.34, s.tall);
   let tuft = noise(p.xz * 0.75 + 60.0) * 0.55 + noise(p.xz * 3.4) * 0.45;
   s.tall += low * mow * (0.02 + 0.2 * mow * mow + 0.24 * smoothstep(0.62 - 0.1 * mow, 0.86, tuft) * mow) * (1.0 - gone);
   s.litter = max(s.litter, 0.3 * mow * smoothstep(0.6, 0.85, tuft) * (1.0 - gone) * smoothstep(0.6, 2.0, edge));

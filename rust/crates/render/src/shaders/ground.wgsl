@@ -40,9 +40,10 @@ fn shore(p: vec3f, n: vec3f, px: f32, told: f32, floor_: vec3f) -> vec3f {
 @fragment fn fragment(v: V) -> @location(0) vec4f {
   let p = v.at; let n = normalize(v.n.xyz); let w = p.xz;
   let dx = dpdx(w); let dy = dpdy(w); let px = max(length(dx), length(dy));
+  let ux = dpdx(p); let uy = dpdy(p);
   let shot = bright(textureSample(photo, held, v.uv).rgb);
   let low = bright(textureSampleBias(photo, held, v.uv, 2.5).rgb);
-  let cover_ = textureSample(cover_map, held, v.uv); let m = paved(cared(cover_, w), low);
+  let cover_ = textureSample(cover_map, held, v.uv); let known = cared(cover_, w); let m = paved_at(known, low, w);
   let about = textureSampleBias(cover_map, held, v.uv, 3.0).r;
   let wide = textureSample(litter_map, repeated, TURN * w * 0.115 + 0.31).rgb;
   let far = distance(frame.eye.xyz, p);
@@ -76,6 +77,11 @@ fn shore(p: vec3f, n: vec3f, px: f32, told: f32, floor_: vec3f) -> vec3f {
   var floor_ = litter * (0.55 + 1.5 * wide) * leaves * (0.5 + 1.55 * patch_);
   floor_ = mix(floor_, vec3f(dot(floor_, vec3f(0.3, 0.55, 0.15))) * vec3f(1.02, 0.96, 0.82), clamp(1.5 - 3.6 * patch_, 0.0, 0.6));
   c = mix(c, floor_, min(1.0, s.litter) * s.known);
+  // paving nobody mapped is as pale as its photograph, and has grit in it, stains, and earth along its edge
+  let pave = (known.g - m.g) * near;
+  if (pave > 0.0) { let g = stone(w * 3.1, dx * 3.1, dy * 3.1, wide.r); c = mix(c, c * (0.62 + 0.62 * mix(0.6, g.r, 1.0 - smoothstep(0.01, 0.04, px))) * (0.8 + 0.4 * noise(w * 0.7 + 5.0)) * mix(0.75, 1.0, smoothstep(0.0, 0.9, known.g - m.g)), pave); }
+  let steep = steep_of(n) * near;
+  if (steep > 0.0) { c = mix(c, bank_look(p, n, ux, uy, s.grass), steep); }
   if (v.bed > 0.004) { c = mix(c, stream_bed(p, n, px, v.bed, v.kind), smoothstep(0.15, 0.6, v.bed + 0.25 * (noise(w * 1.7) - 0.5))); }
   // the shore of the sea and of ponds: mud and stones under it, and dark as far up as it laps
   if (bank.mud > 0.0) {

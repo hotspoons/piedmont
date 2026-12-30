@@ -13,7 +13,7 @@ struct V {
   @location(2) road: vec4f,
   /// how wide the lanes are together (half of it on both sides of a two-way street's zero), the road's own number, 1 two-way and 2 kerbed, and 1 on the open road, 0 in a junction
   @location(3) lane: vec4f,
-  /// what it is (0 a road, 1 a drive, 2 a walk, 3 a kerb, 4 a painted bar, 8 a line on a lot), how old, how patched and how cracked; or 5 what lies loose, 6 paint, each with the root of its colour, and 7 a rail
+  /// what it is (0 a road, 1 a drive, 2 a walk, 3 a kerb, 4 a painted bar, 8 a line on a lot), how old, how patched and how cracked; or 5 what lies loose, 6 paint, each with the root of its colour, 7 a rail and 9 the plate at a ramp
   @location(4) @interpolate(flat) kind: vec4u,
 }
 @vertex fn vertex(@location(0) p: vec3f, @location(1) n: vec4f, @location(2) road: vec4f, @location(3) lane: vec4f, @location(4) kind: vec4u) -> V {
