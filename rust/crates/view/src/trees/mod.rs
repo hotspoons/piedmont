@@ -177,44 +177,49 @@ fn off_ring(r: &[[f64; 2]], p: [f64; 2], inside: bool, by: f64) -> [f64; 2] {
     let k = if inside { -by } else { by } / d;
     [q[0] + (p[0] - q[0]) * k, q[1] + (p[1] - q[1]) * k]
 }
-/// Leaves out every tree whose trunk comes up through what is drawn on the ground: a walk is laid beside a kerb and not where the map has it.
-pub async fn off_what_is_laid(trees: &mut Vec<Tree>, ways: &[Way], idx: &[u32]) {
-    // by squares: the first that is in each, and by tree the next that is in the same
-    const NONE: u32 = u32::MAX;
-    const EACH: f32 = 3.0;
-    if trees.is_empty() { return }
-    let end = |k: usize, f: fn(f32, f32) -> f32| trees.iter().map(|t| t.at[k]).reduce(f).unwrap();
-    let (from, to) = ([end(0, f32::min), end(2, f32::min)], [end(0, f32::max), end(2, f32::max)]);
+/// Does its trunk come up through this triangle of what is drawn on the ground? A walk is laid beside a kerb and not where the map has it.
+pub fn through(p: [f32; 3], c: [&Way; 3]) -> bool {
+    if !matches!(c[0].kind[0], ROAD | DRIVE | WALK | LAID) { return false }
+    let side = |a: usize, b: usize| (c[b].at[0] - c[a].at[0]) * (p[2] - c[a].at[2]) - (c[b].at[2] - c[a].at[2]) * (p[0] - c[a].at[0]);
+    let d = [side(0, 1), side(1, 2), side(2, 0)];
+    // (not under a bridge)
+    (d.iter().all(|v| *v >= 0.0) || d.iter().all(|v| *v <= 0.0)) && (c[0].at[1] - p[1]).abs() < 1.2
+}
+/// Goes once through all triangles of a tile's streets and says of each which of many places it may lie at: `hit` gets the place's number and the three corners.
+pub async fn over_streets(all: &[[f32; 2]], ways: &[Way], idx: &[u32], mut hit: impl FnMut(usize, [&Way; 3])) {
+    // by squares: which places are in each, one square after another (a street's triangles are small, so these are too)
+    const EACH: f32 = 1.5;
+    if all.is_empty() { return }
+    let end = |k: usize, f: fn(f32, f32) -> f32| all.iter().map(|p| p[k]).reduce(f).unwrap();
+    let (from, to) = ([end(0, f32::min), end(1, f32::min)], [end(0, f32::max), end(1, f32::max)]);
     let wide = [0, 1].map(|i| ((to[i] - from[i]) / EACH) as usize + 1);
-    let cell = |v: f32, i: usize| (((v - from[i]) / EACH).max(0.0) as usize).min(wide[i] - 1);
-    let (mut first, mut next) = (vec![NONE; wide[0] * wide[1]], vec![NONE; trees.len()]);
-    for (i, t) in trees.iter().enumerate() { let to = &mut first[cell(t.at[2], 1) * wide[0] + cell(t.at[0], 0)]; next[i] = std::mem::replace(to, i as u32) }
+    let cell = |v: f32, i: usize| (((v - from[i]) * (1.0 / EACH)).max(0.0) as usize).min(wide[i] - 1);
+    let mut first = vec![0u32; wide[0] * wide[1] + 1];
+    for p in all { first[cell(p[1], 1) * wide[0] + cell(p[0], 0) + 1] += 1 }
     breath().await;
-    let mut gone = vec![false; trees.len()];
-    for some in idx.chunks(3 * 1024) {
+    for i in 1..first.len() { first[i] += first[i - 1] }
+    let (mut next, mut own) = (first.clone(), vec![0u32; all.len()]);
+    breath().await;
+    for (i, p) in all.iter().enumerate() { let n = &mut next[cell(p[1], 1) * wide[0] + cell(p[0], 0)]; own[*n as usize] = i as u32; *n += 1 }
+    breath().await;
+    // (what is asked is asked in other numbers than these, so a hair more than the triangle)
+    const HAIR: f32 = 0.01;
+    for some in idx.chunks(3 * 512) {
         for i in some.chunks_exact(3) {
             let c = [0, 1, 2].map(|k| &ways[i[k] as usize]);
-            if !matches!(c[0].kind[0], ROAD | DRIVE | WALK | LAID) { continue }
-            let of = |k: usize, f: fn(f32, f32) -> f32| f(f(c[0].at[k], c[1].at[k]), c[2].at[k]);
-            if of(0, f32::max) < from[0] || of(0, f32::min) > to[0] || of(2, f32::max) < from[1] || of(2, f32::min) > to[1] { continue }
-            for z in cell(of(2, f32::min), 1)..=cell(of(2, f32::max), 1) { for x in cell(of(0, f32::min), 0)..=cell(of(0, f32::max), 0) {
-                let mut n = first[z * wide[0] + x];
-                while n != NONE {
-                    looked(1);
-                    let own = n as usize;
-                    n = next[own];
-                    let p = trees[own].at;
-                    let side = |a: usize, b: usize| (c[b].at[0] - c[a].at[0]) * (p[2] - c[a].at[2]) - (c[b].at[2] - c[a].at[2]) * (p[0] - c[a].at[0]);
-                    let d = [side(0, 1), side(1, 2), side(2, 0)];
-                    // (not under a bridge)
-                    if (d.iter().all(|v| *v >= 0.0) || d.iter().all(|v| *v <= 0.0)) && (c[0].at[1] - p[1]).abs() < 1.2 { gone[own] = true }
-                }
-            } }
+            let (x0, x1) = (c[0].at[0].min(c[1].at[0]).min(c[2].at[0]) - HAIR, c[0].at[0].max(c[1].at[0]).max(c[2].at[0]) + HAIR);
+            let (z0, z1) = (c[0].at[2].min(c[1].at[2]).min(c[2].at[2]) - HAIR, c[0].at[2].max(c[1].at[2]).max(c[2].at[2]) + HAIR);
+            if x1 < from[0] || x0 > to[0] || z1 < from[1] || z0 > to[1] { continue }
+            let (a, b) = (cell(x0, 0), cell(x1, 0));
+            for z in cell(z0, 1)..=cell(z1, 1) {
+                let row = z * wide[0];
+                let some = &own[first[row + a] as usize..first[row + b + 1] as usize];
+                looked(some.len());
+                for n in some { let p = all[*n as usize]; if p[0] >= x0 && p[0] <= x1 && p[1] >= z0 && p[1] <= z1 { hit(*n as usize, c) } }
+            }
         }
         breath().await;
     }
-    let mut gone = gone.into_iter();
-    trees.retain(|_| !gone.next().unwrap());
 }
 /// How far a trunk may stand out in the water, m, and how deep; how far it goes back to where it may, and from how near by one leans out over it.
 const OUT: f64 = 1.0;
