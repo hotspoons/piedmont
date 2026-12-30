@@ -8,7 +8,7 @@
 # with its size and sum. A package is put there only when all of it went well. The Mac's is not signed by a developer Apple knows.
 # It builds in a tree of its own ($TREE) that keeps its target folder, so the next commit takes only what changed.
 # The tools: macos/tools.sh and windows/tools.sh, and what they say to export in $TOOLS/env.sh.
-REPO=${REPO:-/workspace/piedmont}; TREE=${TREE:-/workspace/wt/builds-release}; 
+REPO=${REPO:-/workspace/piedmont}; TREE=${TREE:-/workspace/wt/builds-release}
 [ -n "$SITES" ] || { SITES=/workspace/maps/live; [ -d "$SITES" ] || SITES=$REPO/data/sites; }
 OUT=${OUT:-/workspace/scratch/builds}; TOOLS=${TOOLS:-/workspace/tools}; LOCKS=${LOCKS:-/workspace/locks}; JOBS=${JOBS:-16}
 MAPS=${MAPS:-crofton-bowie-md}
@@ -46,6 +46,7 @@ say "begins: $(git log -1 --format=%s | cut -c1-100)"
 M=(); for m in $MAPS; do [ -f "$SITES/$m/web/manifest.json" ] || fail "no map $SITES/$m"; M+=(--map "$SITES/$m"); say "map $m, manifest $(sha256sum < "$SITES/$m/web/manifest.json" | cut -c1-16)"; done
 maps() { for m in $MAPS; do (cd "$SITES/$m/web" && find . -type f -printf '%P %s %T@\n' | sort); done | sha256sum; }
 M0=$(maps)
+grep -q 'It is trimmed already' rust/tools/pack-map.py || say "NOTE: this commit's pack-map.py trims a trimmed map again: some far ground at the map's edges stays out"
 # <what was made> <its name in $OUT>
 give() {
   [ "$(maps)" = "$M0" ] || fail "a map changed meanwhile"
