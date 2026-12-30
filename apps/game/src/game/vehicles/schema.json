@@ -139,6 +139,14 @@
         "tailCount": { "type": "integer", "min": 0, "max": 6, "says": "How many across the back, for the car model." }
       }
     },
+    "flames": {
+      "type": "object", "group": "seen", "says": "The flame out of each of its jet engines while the burner is lit; without the burner the nozzles only glow.",
+      "fields": {
+        "at": { "type": "list", "of": { "type": "vector", "length": 3 }, "max": 8, "unit": "m", "says": "The middle of each nozzle's end: forward, up, right." },
+        "wide": { "type": "number", "min": 0.02, "max": 5, "unit": "m", "says": "Half as wide as a nozzle is." },
+        "long": { "type": "number", "min": 0.1, "max": 60, "unit": "m", "says": "How long the flame is at full burner." }
+      }
+    },
 
     "enter": { "type": "text", "group": "seat", "max": 24, "example": "Get in", "says": "What the prompt says to somebody beside it: Get in, Get on, Mount. Without it nobody can get out of it or into it: it is the player's own body." },
     "person": { "type": "flag", "group": "seat", "default": false, "says": "It is somebody on foot, who can get into the others." },

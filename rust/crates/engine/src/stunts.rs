@@ -232,6 +232,30 @@ pub fn strip(path: &[Pose], from: f64, to: f64, over: f64) -> Vec<(V, V, f64)> {
     out
 }
 
+/// how many pieces of what is driven on lie under one of what is seen
+const FINER: usize = 5;
+/// The same way in shorter pieces, round where it is round: at every edge of a hollow a wheel is thrown up a little, which costs speed.
+fn finer(path: &[Pose]) -> Vec<Pose> {
+    let mut out = vec![];
+    for w in path.windows(2) {
+        let [a, b] = [w[0], w[1]];
+        let d = less(b.at, a.at);
+        let (l, along) = (long(d), unit(d));
+        out.push(a);
+        // (a corner that is meant stays one)
+        if l < 1e-6 || dot(a.way, along).min(dot(b.way, along)) < 0.98 { continue }
+        for k in 1..FINER {
+            let t = k as f64 / FINER as f64;
+            let (t2, t3) = (t * t, t * t * t);
+            let (h, g) = ([2.0 * t3 - 3.0 * t2 + 1.0, t3 - 2.0 * t2 + t, 3.0 * t2 - 2.0 * t3, t3 - t2], [6.0 * t2 - 6.0 * t, 3.0 * t2 - 4.0 * t + 1.0, 6.0 * t - 6.0 * t2, 3.0 * t2 - 2.0 * t]);
+            let of = |k: [f64; 4]| [0, 1, 2].map(|i| k[0] * a.at[i] + k[1] * a.way[i] * l + k[2] * b.at[i] + k[3] * b.way[i] * l);
+            out.push(Pose { at: of(h), way: unit(of(g)), up: unit([0, 1, 2].map(|i| a.up[i] + (b.up[i] - a.up[i]) * t)) })
+        }
+    }
+    out.extend(path.last());
+    out
+}
+
 /// what a face of a poured way is: its top with lines at the edges, or between kerbs; a side; what is seen from below; a kerb
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum What { Lined, Top, Side, Under, Kerb }
@@ -444,7 +468,8 @@ fn ahead(lane: &[Pose], from: usize, metres: f64, way: V) -> V {
 }
 impl Car {
     /// Turns the car for a surface that looks `up`, where its wheels cannot, and presses it on: `align` a spring, `pull` in m/s² (`Vehicle.stick`).
-    pub fn stick(&self, p: &mut Physics, up: V, dt: f64, strength: f64, align: f64, pull: f64) {
+    /// `with`: how the surface itself turns under it, rad/s. Whatever turns with a loop is not held back.
+    pub fn stick(&self, p: &mut Physics, up: V, dt: f64, strength: f64, align: f64, pull: f64, with: V) {
         /// how much of the turning is left while all four wheels stand: more of it fights the tyres, which is a brake
         const FLOOR: f64 = 0.12;
         let u = turn(self.pose(p).1, [0.0, 1.0, 0.0]);
@@ -454,11 +479,16 @@ impl Car {
         let to = |v: V| Vector::new(v[0] as f32, v[1] as f32, v[2] as f32);
         if sin > 1e-6 {
             let (n, w, gain) = (axis.map(|v| v / sin), b.angvel(), align * strength * (FLOOR + (1.0 - FLOOR) * (1.0 - down)));
-            let along = f64::from(w.x) * n[0] + f64::from(w.y) * n[1] + f64::from(w.z) * n[2];
+            let along = dot(less([w.x, w.y, w.z].map(f64::from), with), n);
             let k = (sin.atan2(dot(u, up)) * gain - along * gain * 0.35) * mass * dt;
             b.apply_torque_impulse(to(n.map(|v| v * k)), true)
         }
-        b.apply_impulse(to(up.map(|v| -v * pull * strength * mass * dt)), true)
+        // (square to where it goes: what presses it on neither drives nor brakes it)
+        let v = b.linvel();
+        let v = [v.x, v.y, v.z].map(f64::from);
+        let on = up.map(|u| -u * pull * strength * mass * dt);
+        let along = if long(v) > 1.0 { dot(on, v) / dot(v, v) } else { 0.0 };
+        b.apply_impulse(to([0, 1, 2].map(|i| on[i] - v[i] * along)), true)
     }
 }
 impl World {
@@ -529,12 +559,12 @@ pub(crate) fn build(w: &mut World, _: f64) {
     let joins = [&c.approach, &c.departure].into_iter().flat_map(|l| { let n = (l.len() / 8).max(1); (0..l.len().saturating_sub(1)).step_by(n).map(move |i| [&l[i], &l[(i + n).min(l.len() - 1)]]) }).map(|e| { let [a, b] = e.map(|p| { let a = frame(p).0; [p.at, a] }); let side = |[p, a]: [V; 2], k: f64| [p[0] + a[0] * k, p[1] + a[1] * k]; let k = HALF + 1.5; Bare { at: [side(a, k), side(b, k), side(b, -k), side(a, -k)], road: false } }).collect();
     let lanes: Vec<Vec<Pose>> = [c.approach, c.through, c.departure].into_iter().filter(|p| p.len() > 1).collect();
     let (mut at, mut span): (Vec<Vector>, [V; 2]) = (vec![], [[f64::MAX; 3], [f64::MIN; 3]]);
-    for (v, ..) in lanes.iter().flat_map(|l| strip(l, -HALF, HALF, 0.0)) { at.push(Vector::new(v[0] as f32, v[2] as f32, -v[1] as f32)); for i in 0..3 { span[0][i] = span[0][i].min(v[i]); span[1][i] = span[1][i].max(v[i]) } }
+    for (v, ..) in lanes.iter().flat_map(|l| strip(&finer(l), -HALF, HALF, 0.0)) { at.push(Vector::new(v[0] as f32, v[2] as f32, -v[1] as f32)); for i in 0..3 { span[0][i] = span[0][i].min(v[i]); span[1][i] = span[1][i].max(v[i]) } }
     let faces: Vec<Face> = { let g = |x: f64, y: f64| w.ground(x, -y).unwrap_or(f64::MIN); let kerbs = s.list[which].kerbs; lanes.iter().flat_map(|l| poured(l, kerbs, Some(&g))).collect() };
     // (what is solid is so for a car that comes from the side)
     for f in faces.iter().filter(|f| f.what == What::Side && f.on[2][2] < HUNG) { for i in [0, 1, 2, 0, 2, 3] { let v = f.at[i]; at.push(Vector::new(v[0] as f32, v[2] as f32, -v[1] as f32)) } }
     let idx: Vec<[u32; 3]> = (0..at.len() as u32 / 3).map(|i| [i * 3, i * 3 + 1, i * 3 + 2]).collect();
-    let body = match ColliderBuilder::trimesh(at, idx) { Ok(c) => w.physics.fixed([0.0; 3], Physics::describe(c.friction(1.1), Layer::Structure, false)), Err(e) => { bad.push(format!("a stunt cannot be driven on: {e}")); w.physics.fixed([0.0, -1.0e4, 0.0], ColliderBuilder::ball(0.1)) } };
+    let body = match ColliderBuilder::trimesh(at, idx) { Ok(c) => w.physics.fixed([0.0; 3], Physics::describe(c.friction(1.1).user_data(crate::physics::CARRIES), Layer::Structure, false)), Err(e) => { bad.push(format!("a stunt cannot be driven on: {e}")); w.physics.fixed([0.0, -1.0e4, 0.0], ColliderBuilder::ball(0.1)) } };
     w.said.extend(bad);
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let s = w.get_mut::<Stunts>().unwrap();
@@ -544,6 +574,7 @@ pub(crate) fn build(w: &mut World, _: f64) {
 }
 /// Holds the player's car to a way it is on: nothing where the surface is level, and on its head all of it.
 pub(crate) fn hold(w: &mut World, dt: f64) {
+    if let Some(c) = &mut w.car { c.stands_on = None }
     let Some(s) = w.get::<Stunts>() else { return };
     let Some(c) = &w.car else { return };
     let (p, q) = c.pose(&w.physics);
@@ -553,8 +584,16 @@ pub(crate) fn hold(w: &mut World, dt: f64) {
     let f = turn(q, [1.0, 0.0, 0.0]);
     let up = ahead(lane, i, (c.state.speed.abs() * AHEAD[0]).clamp(AHEAD[1], AHEAD[2]), [f[0], -f[2], f[1]]);
     let up = [up[0], up[2], -up[1]];
+    let under = { let u = frame(&lane[i]).1; [u[0], u[2], -u[1]] };
+    // (how it turns: from here to the next place of the way, as fast as that is come to)
+    let (a, b) = (i.saturating_sub(1), (i + 1).min(lane.len() - 1));
+    let v = c.velocity(&w.physics);
+    let fast = dot([v[0], -v[2], v[1]], lane[i].way) / long(less(lane[b].at, lane[a].at)).max(0.01);
+    let with = cross(frame(&lane[a]).1, frame(&lane[b]).1).map(|v| v * fast);
+    let with = [with[0], with[2], -with[1]];
     let World { car: Some(c), physics, .. } = w else { return };
-    c.stick(physics, up, dt, strength, ALIGN, (PULL * (1.0 - up[1]).clamp(0.0, 2.0)).min(9.81 * 2.5))
+    if d < HOLD { c.stands_on = Some(under) }
+    c.stick(physics, up, dt, strength, ALIGN, (PULL * (1.0 - up[1]).clamp(0.0, 2.0)).min(9.81 * 2.5), with)
 }
 
 #[cfg(test)]

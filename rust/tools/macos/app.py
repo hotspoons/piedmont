@@ -124,6 +124,7 @@ Roads, buildings, water, names   (c) OpenStreetMap contributors, under the Open 
                                  The maps' data (manifest.json) are available under the same licence.
 Ground, tree heights             U.S. Geological Survey, 3D Elevation Program
 Tree heights without lidar       Meta and World Resources Institute, global canopy height, CC BY 4.0
+The year's green, the night sky  NASA: MODIS vegetation indices (MOD13Q1, LP DAAC), VIIRS night radiance (GIBS), and haze (POWER)
 Aerial photographs               U.S. Department of Agriculture, National Agriculture Imagery Program
 The ground round the map         Photographs: ESA WorldCover Sentinel-2 composite 2021 and WorldCover 2021, CC BY 4.0,
                                  https://esa-worldcover.org/ (contains modified Copernicus Sentinel data), and NAIP as above
