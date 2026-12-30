@@ -231,6 +231,14 @@ tells it of every piece that comes and goes, and `Scene::draw` lets it fill the 
 tone, bloom and film after are the scene's own. With none, the usual renderer does what it did, but for one look at an
 empty field.
 
+**One who looks, not several.** The scene can be looked at by several, each with a `View` of his own
+(`render/src/scene/view.rs`), and `Tracer::trace` is handed a place in that view, `kept`, for whatever must stay from one
+picture to the next. The tracer does not use it yet: its history and `before` are still its own, so two views would
+smear into each other. That is the smaller part. Its world goes by one eye as well: which pieces are chosen and how
+finely, what is still and what is near, where grass is sown, the chunks and the grid of panes, and the clock of what
+moved since the last picture. Until each of these is another for every eye, or is right for all of them, rays stay off
+where more than one looks, and `--panes` refuses them.
+
 `cargo test -p piedmont-rays` checks the program and has naga write it for Vulkan, Metal and D3D12. That is not yet a
 proof that Apple's or Microsoft's compiler takes it. `tests/card.rs` traces a triangle and a block on a lawn on whatever
 card there is, and says so and passes where none can.

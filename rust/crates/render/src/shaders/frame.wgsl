@@ -44,6 +44,8 @@ struct Frame {
   shore: vec4f,
   /// of each band of waves: the turn into its square over how wide that is, and how late it comes up; and every wave: how often it fits in, both ways, how high it is and where it is by now
   band: array<vec4f, 4>, row: array<vec4f, 64>,
+  /// Where on the surface the developed picture is laid, dots from its left and top, and one over how wide and high it is there. Only what draws on the surface itself (film.wgsl) needs it: everywhere else a dot's place is its place in the view, and `size` goes with it
+  pane: vec4f,
 }
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var repeated: sampler;
