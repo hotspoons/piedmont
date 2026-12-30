@@ -310,7 +310,7 @@ impl Rays {
         let own = (self.scene(g, [&self.world.was, self.sum.as_ref().map_or(&self.idle, |s| &s.0)], raw), self.corners(g));
         let pipe = self.does.pipe(d, usize::from(!gathers)).clone();
         let rows = small[1].div_ceil(8);
-        let bands = if s.still { 1 } else { self.pace.bands(work).min(rows) };
+        let bands = if s.still || small[0] <= trial::TINY { 1 } else { self.pace.bands(work).min(rows) };
         let trace = |e: &mut wgpu::CommandEncoder, marks, rows: u32| {
             let mut c = e.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("rays"), timestamp_writes: marks });
             c.set_pipeline(&pipe);

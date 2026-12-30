@@ -10,6 +10,7 @@ piedmont_tune::knobs! {
         least: "Turn off below", "frames per second", [0.0, 30.0, 0.5], 5.0, "Ray tracing that runs slower than this is turned off. It is not turned on at all if small test frames show it would be that slow. 0: never.";
         bears: "Slower for", "s", [0.25, 10.0, 0.25], 1.0, "How long it may run that slowly before it is turned off.";
         longest: "Longest frame", "s", [0.25, 10.0, 0.25], 2.0, "A single frame that takes longer than this turns ray tracing off at once, and is stopped halfway.";
+        first: "Longest start", "s", [1.0, 300.0, 1.0], 20.0, "Some graphics drivers finish preparing ray tracing only when the first frame is drawn. The game stands still and waits this long for that first frame, then turns ray tracing off.";
     }
 }
 /// ms a picture may take, by the rate alone
@@ -17,6 +18,8 @@ impl Guard { fn most(&self) -> f64 { if self.least > 0.0 { 1000.0 / self.least }
 
 /// how wide the small pictures are, how many of each, and how many go before them that nobody counts
 const WIDE: [u32; 2] = [160, 320];
+/// and the very first, for drivers that make a program only when it is first used: next to nothing to draw, and whatever it takes is no speed
+pub const TINY: u32 = 16;
 const TIMES: u32 = 3;
 const FIRST: u32 = 2;
 /// ms after which it is measured although something is still being built
@@ -30,30 +33,36 @@ pub fn work(k: &Knobs, size: [u32; 2]) -> f64 {
     w * h * f64::from(k.get("scale")).powi(2) * f64::from(k.get("rays")) * f64::from(1.0 + k.get("bounces"))
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-enum State { #[default] Off, /** small pictures: how many there were, and the quickest of each width */ Small { n: u32, waited: f64, best: [f64; 2] }, /** ms it has drawn */ Whole(f64), Works }
+enum State { #[default] Off, /** the tiny one: is it at the card? */ First(bool), /** small pictures: how many there were, and the quickest of each width */ Small { n: u32, waited: f64, best: [f64; 2] }, /** ms it has drawn */ Whole(f64), Works }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Verdict { /** the small pictures were quick enough */ Draw, /** the trial is passed */ Works, /** whole ones would be too slow: not to be begun */ No(String), /** too slow: off now */ Off(String) }
 /// The one that watches. `begin` when rays are ready, or are to do more; `saw` for each picture they gave.
 #[derive(Clone, Debug, Default)]
 pub struct Safe { pub guard: Guard, state: State, /** ms in a row, and pictures, that were too slow */ slow: (f64, u32), /** what comes with any picture, ms, and what so much work adds to it */ knows: Option<[f64; 2]>, /** ms since the map was another, while it is still being built */ fresh: Option<f64> }
 impl Safe {
-    /// `PIEDMONT_RAYS_LIMITS=<least>,<bears>,<longest>`: other limits than those, for a run that nobody plays
+    /// `PIEDMONT_RAYS_LIMITS=<least>,<bears>,<longest>[,<first>]`: other limits than those, for a run that nobody plays
     pub fn new() -> Safe {
         let mut s = Safe::default();
-        if let Some(v) = std::env::var("PIEDMONT_RAYS_LIMITS").ok().and_then(|v| v.split(',').map(|n| n.parse().ok()).collect::<Option<Vec<f64>>>()) { if let [least, bears, longest] = v[..] { s.guard = Guard { least, bears, longest } } }
+        if let Some(v) = std::env::var("PIEDMONT_RAYS_LIMITS").ok().and_then(|v| v.split(',').map(|n| n.parse().ok()).collect::<Option<Vec<f64>>>()) { if let [least, bears, longest, ref first @ ..] = v[..] { s.guard = Guard { least, bears, longest, first: first.first().copied().unwrap_or(s.guard.first) } } }
         s
     }
-    pub fn begin(&mut self) { (self.state, self.slow, self.knows, self.fresh) = (State::Small { n: 0, waited: 0.0, best: [f64::INFINITY; 2] }, (0.0, 0), None, None) }
+    pub fn begin(&mut self) { (self.state, self.slow, self.knows, self.fresh) = (State::First(false), (0.0, 0), None, None) }
+    /// is the tiny picture still to come or on its way? Nothing else is drawn until it is there
+    pub fn first(&self) -> bool { matches!(self.state, State::First(_)) }
+    /// true once: it is to be handed in now
+    pub fn sends(&mut self) -> bool { let now = self.state == State::First(false); if now { self.state = State::First(true) } now }
+    /// `ms`: how long the tiny one has been on its way. Says so if that is too long
+    pub fn late(&mut self, ms: f64, k: &Knobs, size: [u32; 2]) -> Option<Verdict> { if self.first() && ms > self.guard.first * 1000.0 { self.over(true, format!("the first test frame was not finished after {}", said(ms)), k, size) } else { None } }
     pub fn end(&mut self) { (self.state, self.slow, self.fresh) = (State::Off, (0.0, 0), None) }
     /// it goes on with a level that had passed
     pub fn back(&mut self) { self.end(); self.state = State::Works }
     /// another map: until it is built nothing is said of how slow it goes
     pub fn fresh(&mut self) { self.fresh = Some(0.0); self.slow = (0.0, 0) }
     /// how wide the picture that is to be measured is; none: they are whole
-    pub fn small(&self) -> Option<u32> { if let State::Small { n, .. } = self.state { Some(WIDE[usize::from(n >= FIRST + TIMES)]) } else { None } }
+    pub fn small(&self) -> Option<u32> { match self.state { State::First(_) => Some(TINY), State::Small { n, .. } => Some(WIDE[usize::from(n >= FIRST + TIMES)]), _ => None } }
     pub fn passed(&self) -> bool { self.state == State::Works }
     /// ms after which one picture is too long: five times as many while another map is being built
-    pub fn longest(&self) -> f64 { self.guard.longest * if self.fresh.is_some() { 5000.0 } else { 1000.0 } }
+    pub fn longest(&self) -> f64 { if self.first() { return self.guard.first * 1000.0 } self.guard.longest * if self.fresh.is_some() { 5000.0 } else { 1000.0 } }
     /// is there anything to be watched?
     pub fn on(&self) -> bool { self.state != State::Off }
     /// A picture took `ms` from its beginning until the card had done it. `built`: nothing is on its way that belongs to it; `size`: of the whole picture
@@ -61,6 +70,7 @@ impl Safe {
         let longest = self.longest();
         match self.state {
             State::Off => None,
+            State::First(_) => { let v = self.late(ms, k, size); if v.is_none() { self.state = State::Small { n: 0, waited: 0.0, best: [f64::INFINITY; 2] } } v }
             State::Small { n, waited, mut best } => {
                 // (what is built for the first ones is no part of what one takes)
                 if ms > longest * if !built || n < FIRST { 5.0 } else { 1.0 } { return self.over(true, format!("even a small test frame took {}", said(ms)), k, size) }
@@ -114,7 +124,7 @@ fn said(ms: f64) -> String { if ms >= 1000.0 { format!("{:.1} s", ms / 1000.0) }
 /// A file that is there from before a trial until after it: a game that ends in between leaves it.
 pub struct Mark(pub PathBuf);
 impl Mark {
-    pub fn set(&self, level: &str) { let _ = self.0.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&self.0, level)); }
+    pub fn set(&self, level: &str) { let _ = self.0.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| { use std::io::Write; let mut f = std::fs::File::create(&self.0)?; f.write_all(level.as_bytes())?; /* (the whole machine may stop) */ f.sync_all() }); if let Some(d) = self.0.parent() { let _ = std::fs::File::open(d).and_then(|d| d.sync_all()); } }
     pub fn clear(&self) { let _ = std::fs::remove_file(&self.0); }
     /// why rays are to stay off, if the last game ended in the middle of trying them. It says so once
     pub fn left(&self) -> Option<String> {
@@ -136,7 +146,20 @@ mod tests {
         fn draws(&self, s: &mut Safe, k: &Knobs, most: usize) -> (Option<Verdict>, usize) { for i in 0..most { let ms = self.takes(s, k); if let Some(v) = s.saw(ms, true, k, SIZE) { return (Some(v), i + 1) } } (None, most) }
     }
     fn level(n: &str) -> Knobs { let mut k = Knobs::default(); k.preset(n).unwrap(); k }
-    fn begun() -> Safe { let mut s = Safe::default(); s.begin(); s }
+    /// begun, and the tiny picture is there
+    fn begun() -> Safe { let mut s = Safe::default(); s.begin(); assert!(s.sends() && !s.sends() && s.saw(5.0, false, &level("medium"), SIZE).is_none() && !s.first()); s }
+    #[test]
+    fn a_driver_that_makes_programs_at_first_use_is_not_slow() {
+        let (mut s, k, c) = (Safe::default(), level("medium"), Card { any: 3.0, each: 8.0 });
+        s.begin();
+        assert!(s.first() && s.small() == Some(TINY) && s.longest() == 20_000.0 && s.sends() && s.late(15_000.0, &k, SIZE).is_none());
+        assert_eq!(s.saw(15_000.0, true, &k, SIZE), None);
+        assert!(!s.first() && s.longest() == 2000.0);
+        assert_eq!(c.draws(&mut s, &k, 100), (Some(Verdict::Draw), 8));
+        // but it is not waited for without end
+        s.begin();
+        assert!(s.sends() && matches!(s.late(21_000.0, &k, SIZE), Some(Verdict::No(_))) && !s.on());
+    }
     #[test]
     fn a_card_that_is_too_slow_is_not_begun_with() {
         let (mut s, k) = (begun(), level("medium"));

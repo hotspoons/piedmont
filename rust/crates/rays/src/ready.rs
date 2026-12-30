@@ -2,8 +2,9 @@
 //! them beside the game, which goes on by the usual renderer meanwhile, and keeps what the driver made of them for the next
 //! time where a driver gives it (Vulkan; Apple's and Microsoft's keep such things by themselves).
 use crate::{arena::{chunks, TOLD_AT}, entry, even::{self, Even, LIGHT, SURFACE}, picture, storage, storage_picture, photos, text, SAMPLER, UNIFORM};
-use piedmont_render::{Gpu, DEPTH, HDR, SAMPLES};
-use std::{cell::{OnceCell, RefCell}, num::NonZeroU32, path::{Path, PathBuf}, sync::mpsc::{channel, Receiver, TryRecvError}, time::Instant};
+use crate::{able, Knobs, Rays};
+use piedmont_render::{way, Corner, Eye, Gpu, Light, Photo, Piece, Scene, Shot, Sky, Stuff, Weather, COLOR, DEPTH, HDR, SAMPLES};
+use std::{cell::{OnceCell, RefCell}, num::NonZeroU32, path::{Path, PathBuf}, rc::Rc, sync::{mpsc::{channel, Receiver, TryRecvError}, Arc}, time::{Duration, Instant}};
 use wgpu::{BindGroupLayoutEntry, BindingType, ComputePipeline, Device, ShaderStages, TextureViewDimension as Dim};
 
 /// what follows light and gathers it, what does so for one picture of many, what plants, and what asks windows for their light
@@ -77,11 +78,45 @@ impl Preparing {
     /// none: not yet
     pub fn done(&self) -> Option<Result<Programs, String>> { match self.hear.try_recv() { Ok(r) => Some(r), Err(TryRecvError::Empty) => None, Err(TryRecvError::Disconnected) => Some(Err("their programs could not be made".into())) } }
 }
+/// Some drivers make a program only when it is first used, and all else that is asked of the same device waits meanwhile, for minutes
+/// if it comes to that. So the first use is not the game's: a second device draws a lawn that nobody sees, and what the driver made for
+/// it is kept, by the driver or in `folder`. If there is no second device the game's own finds out (`trial.rs`).
+fn used(g: &Gpu, folder: Option<&Path>, gathers: bool) -> Result<(), String> {
+    // `PIEDMONT_RAYS_MAKES=<s>`: a driver that takes that much longer over it, pretended
+    if let Some(s) = std::env::var("PIEDMONT_RAYS_MAKES").ok().and_then(|s| s.parse().ok()) { std::thread::sleep(Duration::from_secs_f64(s)) }
+    let (features, limits) = able(&g.adapter)?;
+    // SAFETY: as in `Gpu::open_with`: only for a player who asked for ray tracing
+    let what = wgpu::DeviceDescriptor { label: Some("rays: first use"), required_features: features, required_limits: limits, experimental_features: unsafe { wgpu::ExperimentalFeatures::enabled() }, ..Default::default() };
+    let (device, queue) = pollster::block_on(g.adapter.request_device(&what)).map_err(|e| e.to_string())?;
+    let g = Gpu { instance: g.instance.clone(), adapter: g.adapter.clone(), device, queue };
+    crate::careful(&g, || {
+        let mut knobs = Knobs::default();
+        let _ = knobs.preset("low");
+        let (knobs, stuff, does) = (Rc::new(RefCell::new(knobs)), Stuff { shapes: Arc::default(), ..Default::default() }, Programs::new(&g, folder));
+        let mut s = Scene::new(&g, COLOR, &stuff);
+        s.tracer = Some(Box::new(Rays::new(&g, &stuff.shapes, knobs.clone(), Some(does)).with(Some(64 << 30))));
+        let ground = [[-20.0, -20.0], [20.0, -20.0], [-20.0, 20.0], [20.0, 20.0]].map(|[x, z]| Corner { at: [x, 0.0, z], n: way([0.0, 1.0, 0.0]), uv: [x / 40.0 + 0.5, z / 40.0 + 0.5] }).into();
+        s.put(&g, (0, 0), &Piece { ground, idx: vec![0, 2, 1, 1, 2, 3], photo: Some(Photo::default()), ..Default::default() });
+        let light = Light { lamp: [0.6, 0.8, 0.0, 0.0], sun: [3.0, 3.0, 3.0, 0.0], sun_dir: [0.6, 0.8, 0.0, 1.0], haze: [0.0, 100.0, 0.0, 0.0], film: [1.0; 4], grade: [0.0, 1.0, 1.0, 0.0], tint: [1.0; 4], rule: [0.07, 0.5, 1.0, 1.0], ..Default::default() };
+        let sky = Sky { light, table: Arc::new((0..48 * 32).flat_map(|_| [0.2, 0.4, 0.9]).collect()), stamp: 1, night: None };
+        let (size, eye) = ([32, 32], Eye { eye: [0.0, 4.0, 12.0], at: [0.0, 1.0, 0.0], up: [0.0, 1.0, 0.0], fov: 50.0 });
+        let to = g.canvas(size).create_view(&Default::default());
+        for sum in [false, true] {
+            if sum && !gathers { continue }
+            let _ = knobs.borrow_mut().set("gather", f32::from(u8::from(sum)));
+            s.draw(&g, &Shot { eye, sky: &sky, clouds: None, weather: Weather::default(), still: false, blocks: &[], things: &[], puffs: &[], veils: &[], built: (0, &[]), lamps: &[], own: (0, 0.0), rects: &[], letters: None, seconds: 0.0, sea: None, swell: &Default::default(), dry: &[], holes: None, ground: &|_, _| Some(0.0) }, &to, size);
+            let _ = g.device.poll(wgpu::PollType::wait_indefinitely());
+        }
+        s.refused.clone().map_or(Ok(()), Err)
+    }).and_then(|r| r)
+}
 /// Makes all that a game needs while it goes on. `gathers`: for a still picture as well
 pub fn prepare(g: &Gpu, folder: Option<PathBuf>, gathers: bool) -> Preparing {
     let (tell, hear) = channel();
     let g = Gpu { instance: g.instance.clone(), adapter: g.adapter.clone(), device: g.device.clone(), queue: g.queue.clone() };
     std::thread::spawn(move || {
+        let from = Instant::now();
+        match used(&g, folder.as_deref(), gathers) { Ok(()) => println!("rays: the driver had made their programs after {:.1} s, beside the game", from.elapsed().as_secs_f64()), Err(e) => println!("rays: not used beside the game first: {e}") }
         let made = crate::careful(&g, || {
             let p = Programs::new(&g, folder.as_deref());
             for i in if gathers { 0..4 } else { 1..4 } { p.pipe(&g.device, i); }
