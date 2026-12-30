@@ -246,7 +246,8 @@ impl World {
     /// the same, on something that is that high: a bridge
     pub fn set_down(&mut self, [x, y, z]: V, yaw: f64) {
         let World { car: Some(car), physics, .. } = self else { return };
-        car.place(physics, [x, y + 0.35 + 0.4, z], yaw);
+        // (as high as it stands: a bus put down as low as a car would be thrown out of the ground)
+        car.place(physics, [x, y + car.contact_drop() + 0.02, z], yaw);
         self.now = car.pose(&self.physics);
         self.was = self.now;
         self.camera.snap = true;

@@ -58,8 +58,8 @@ pub struct Car {
     pub weather: f64,
     /// Which way the surface of a stunt looks that it is on: level is what that is, and not what the horizon is.
     pub stands_on: Option<V>,
-    /// how long each spring was a step ago, m; none while its wheel hangs
-    reach: [Option<f64>; 4],
+    /// how long each spring was a step ago, m, and which way the road under it looked; none while its wheel hangs
+    reach: [Option<(f64, V)>; 4],
     /// put somewhere and not driven yet: its brake holds even when another car runs into it on a hill
     untouched: bool,
     input: Controls, controller: DynamicRayCastVehicleController,
@@ -178,8 +178,9 @@ impl Car {
             let n = of(r.contact_normal_ws.into());
             let down = of(r.contact_point_ws - r.hard_point_ws);
             let long = hypot3(down[0], down[1], down[2]) - s.wheel_radius;
-            let into = -dot(of(lin + ang.cross(r.contact_point_ws - b.center_of_mass())), n);
-            let shorter = was.replace(long).map_or(into, |was| (was - long) / dt);
+            let go = of(lin + ang.cross(r.contact_point_ws - b.center_of_mass()));
+            // (against the road as it lay on the way from there to here, which in a hollow is neither how it lies here nor there)
+            let (into, shorter) = match was.replace((long, n)) { Some((was, m)) => (-(dot(go, n) + dot(go, m)) / 2.0, (was - long) / dt), None => (-dot(go, n), -dot(go, n)) };
             let sinks = if into * shorter <= 0.0 { 0.0 } else if shorter.abs() < into.abs() { shorter } else { into };
             // (a spring does not pull at the road)
             let spring = f64::from(w.wheel_suspension_force.min(w.max_suspension_force));

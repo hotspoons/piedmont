@@ -59,8 +59,7 @@ fn drive(vehicle: &str, fixtures: &[Value], fast: f64, off: f64, coast: bool) ->
     w.physics.unheard.clear();
     let (mut d, mut next, mut air, mut roll) = (Drive { slowest: f64::MAX, high: f64::MIN, ..Drive::default() }, 0, 0.0, 0.0);
     let (mut low, mut fell) = (f64::MAX, false);
-    let (p, _) = w.car_pose();
-    let from = fast * fast / 2.0 + 9.81 * p[1];
+    let from = fast * fast / 2.0 + 9.81 * w.car.as_ref().unwrap().pose(&w.physics).0[1];
     let kg = w.car.as_ref().unwrap().spec.mass;
     for i in 0..60 * 25 {
         let w = &mut g.world;
@@ -99,7 +98,7 @@ fn drive(vehicle: &str, fixtures: &[Value], fast: f64, off: f64, coast: bool) ->
         // past the end of it: down, and up again?
         let past = at[0] - way[way.len() - 1].at[0];
         if past > 0.0 { fell |= c.state.grounded > 0; if fell { low = low.min(at[1]); d.bounce = d.bounce.max(at[1] - low) } }
-        if std::env::var("STUNT_TRACE").is_ok() && i % 3 == 0 { println!("      {:.2} s {past:7.1} past, {:.2} up, {s:.1} m/s, {} wheels, upright {:.2}, off {:.1}, energy {left:.0}", f64::from(i) / 60.0, at[1], c.state.grounded, turn(q, [0.0, 1.0, 0.0])[1], long(less([at[0], -at[2], at[1]], way[next].at))) }
+        if std::env::var("STUNT_TRACE").is_ok() && i % 3 == 0 { println!("      {:.2} s {past:7.1} past, {:.2} up, {s:.1} m/s, {} wheels, upright {:.2}, off {:.1}, energy {left:.1}, air {air:.1}, roll {roll:.1}", f64::from(i) / 60.0, at[1], c.state.grounded, turn(q, [0.0, 1.0, 0.0])[1], long(less([at[0], -at[2], at[1]], way[next].at))) }
         if next + 2 >= way.len() && past > 60.0 { d.through = turn(w.car_pose().1, [0.0, 1.0, 0.0])[1] > 0.9 && c.state.grounded > 2; break }
         if s < 0.5 && i > 30 { break }
     }
@@ -164,7 +163,7 @@ fn hill(vehicle: &str, slope: f64, foot: f64, crest: f64, fast: f64) -> Drive {
     if std::env::var("NOSTOP").is_ok() { let mut f = w.car.as_ref().unwrap().profile.clone(); f.bump_stop = Some(0.0); let World { car: Some(c), physics, .. } = w else { panic!() }; c.apply_profile(physics, f) }
     w.car.as_ref().unwrap().shove(&mut w.physics, [fast, 0.0, 0.0], [0.0; 3]);
     w.hands = Some(Controls::default());
-    let from_e = fast * fast / 2.0 + 9.81 * w.car_pose().0[1];
+    let from_e = fast * fast / 2.0 + 9.81 * w.car.as_ref().unwrap().pose(&w.physics).0[1];
     let end = from + foot * 2.0 + crest + up * 2.0 + 60.0;
     let mut d = Drive { slowest: f64::MAX, high: f64::MIN, ..Drive::default() };
     let (mut air, mut roll, mut low, mut fell) = (0.0, 0.0, f64::MAX, false);
