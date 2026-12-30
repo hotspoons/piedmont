@@ -11,9 +11,18 @@ const STEP: f64 = 0.25;
 /// m: a wheel goes over less than this, up or down
 const LEAST: f64 = 0.45;
 /// what is no fault of the rule, or not one that is understood: the map, the road, and what is there
-const KNOWN: [(&str, &str, &str); 2] = [
+const FALL: &str = "the map's own ground falls away under this street beside the underpass: OPEN, for the bake";
+const KNOWN: [(&str, &str, &str); 10] = [
     ("annapolis-md", "the bridge of r11507733 ", "the map has a round house of 7 m at the edge of this drawbridge, on its shoulder"),
-    ("dc-beltway", "the bridge of r696198853 ", "half a metre down at the outer edge of the circle, right over the mouth of the underpass"),
+    ("dc-beltway", "the street r24224799 over the tunnel ", FALL),
+    ("dc-beltway", "the street r48018638 over the tunnel ", FALL),
+    ("dc-beltway", "the street r48018639 over the tunnel ", FALL),
+    ("dc-beltway", "the street r48018646 over the tunnel ", FALL),
+    ("dc-beltway", "the street r48018661 over the tunnel ", FALL),
+    ("dc-beltway", "the street r50008441 over the tunnel ", FALL),
+    ("dc-beltway", "the street r495699231 over the tunnel ", FALL),
+    ("dc-beltway", "the street r49887371 over the tunnel ", FALL),
+    ("dc-beltway", "the street r6058800 over the tunnel ", FALL),
 ];
 type P = [f64; 2];
 /// a place so many metres along a line, and the way it goes there
