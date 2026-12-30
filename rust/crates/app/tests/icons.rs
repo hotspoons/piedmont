@@ -55,7 +55,6 @@ fn stunts_by_rule_are_on_the_map() {
     // (or right beside it, where a race begins in the same place)
     let near = |rgb: &[u8], [x, y]: [f64; 2], side: f64| { let own = lilac(rgb, [x, y]); if own >= 60 { return (own, false) } let most = (1..4).flat_map(|r| (0..8).map(move |i| { let (s, c) = (f64::from(i) * std::f64::consts::FRAC_PI_4).sin_cos(); [x + c * side * 1.05 * f64::from(r), y + s * side * 1.05 * f64::from(r)] })).map(|p| lilac(rgb, p)).max().unwrap(); (most, true) };
     let dots = |a: &Atlas, g: &Game| a.stunts(&g.world).as_array().unwrap().iter().map(|v| ([v["dot"][0].as_f64().unwrap_or(-1e6), v["dot"][1].as_f64().unwrap_or(-1e6)], [v["at"][0].as_f64().unwrap(), v["at"][1].as_f64().unwrap()])).collect::<Vec<_>>();
-    if begun > 0 { look(&mut g, &mut atlas, Some("placed-begin-small")); let h = g.world.here(); atlas.see(&mut g.world, [h[0], -h[2], 0.25]); look(&mut g, &mut atlas, Some("placed-begin-whole")); atlas.show(&mut g.world, false) }
     // the whole map is gone over meanwhile, or has a list already: all of them are there without anybody going anywhere
     let [w, so, e, n] = g.world.site.as_ref().unwrap().bbox;
     let (from, mut most) = (std::time::Instant::now(), 0.0f64);
@@ -74,6 +73,11 @@ fn stunts_by_rule_are_on_the_map() {
     let list = g.world.stunts().unwrap().list.clone();
     println!("{} on {:.1} by {:.1} km", list.len(), (e - w) / 1000.0, (n - so) / 1000.0);
     assert!(list.len() >= begun && !list.is_empty());
+    look(&mut g, &mut atlas, Some("placed-begin-small"));
+    let h = g.world.here();
+    atlas.see(&mut g.world, [h[0], -h[2], 0.25]);
+    look(&mut g, &mut atlas, Some("placed-begin-whole"));
+    atlas.show(&mut g.world, false);
     let (mut kinds, mut bad) = (std::collections::BTreeSet::new(), vec![]);
     for (i, f) in list.iter().enumerate() {
         // it is come to by the road, and looked at on the small map; and it stands where its mark is

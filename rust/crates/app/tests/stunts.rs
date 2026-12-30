@@ -77,6 +77,7 @@ fn the_list_of_a_map_is_what_one_finds_there() {
     let found = g.world.stunts().map_or(vec![], |s| s.list.clone());
     println!("{} found on {} squares, {:.0} s", found.len(), squares.len(), began.elapsed().as_secs_f64());
     for (what, a, b) in [("is in the list and not there", &list, &found), ("is there and not in the list", &found, &list)] { for f in a.iter().filter(|f| !b.contains(f)) { println!("{} {} at {:?} {what}", f.id, f.piece, f.at) } }
+    for p in [[-3339.31, 3819.31], [-112.68, 14555.38], [5124.63, -1806.69]] { g.world.place(p[0] + 200.0, -p[1], 0.0); for _ in 0..60 { g.frame(DT); } let s = g.world.site.as_ref().unwrap(); println!("DIAG {p:?}: wet at {:?}, wooded {:.2}", (-60..=60).step_by(10).flat_map(|i| (-60..=60).step_by(10).map(move |j| [f64::from(i), f64::from(j)])).filter(|q| s.water(p[0] + q[0], -p[1] + q[1]).is_some()).count(), s.wooded(p[0], -p[1], 45.0)) }
     assert!(list.len() == found.len() && list.iter().all(|f| found.contains(f)));
 }
 /// `PIEDMONT_SHOTS`: a folder for the pictures

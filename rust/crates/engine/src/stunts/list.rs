@@ -15,7 +15,8 @@ const FORMAT: &str = "piedmont-stunts-by-rule-1";
 /// Is a place good for one? None: what has to be known of it is not here yet. `here`: where others are on the same square.
 pub(super) fn judge(site: &Site, s: &Spot, here: &[[f64; 2]], rule: &Rule) -> Option<bool> {
     // (coarse ground is some decimetres off, and what it says would depend on where somebody came from)
-    if !s.feet.iter().all(|p| site.fine(p[0], p[1])) { return None }
+    // (and from further off no pond is known)
+    if !s.feet.iter().all(|p| site.fine(p[0], p[1]) && site.water_known(p[0], p[1])) { return None }
     let even = rule::even(s, |x, z| site.ground(x, z))?;
     if !s.lies && !site.woods_known(s.at[0], s.at[1]) { return None }
     Some(even && here.iter().all(|p| (p[0] - s.at[0]).hypot(p[1] + s.at[1]) >= rule.apart) && s.feet.iter().all(|p| site.water(p[0], p[1]).is_none()) && (s.lies || site.wooded(s.at[0], s.at[1], 45.0) <= 0.4))

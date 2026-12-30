@@ -102,7 +102,8 @@ impl Room {
         self.mine.clear();
         for p in steps(w) {
             for q in steps(h) {
-                let (i, j) = (((x + p * c - q * s) / side).floor() as i32 + BESIDE, ((y + p * s + q * c) / side).floor() as i32 + BESIDE);
+                // (what is almost beside the eye of a leaning map is as far out as a number goes)
+                let [i, j] = [x + p * c - q * s, y + p * s + q * c].map(|v| ((v / side).floor() as i32).saturating_add(BESIDE));
                 // (far outside of the picture there is room for all)
                 if i < 0 || j < 0 || i >= self.wide || j >= self.high { continue }
                 let k = (j * self.wide + i) as usize;
@@ -335,6 +336,17 @@ mod tests {
                 assert_eq!(n(&told), n(&all), "{whole} {scale}");
             }
         }
+    }
+    #[test]
+    fn a_mark_may_be_as_far_out_as_it_likes() {
+        let l = Lens { x: 0.0, y: 0.0, yaw: 0.4, pitch: 1.0, scale: 1.6, ax: 0.5, ay: 0.5, w: 800.0, h: 600.0 };
+        // (across the ground through the place under the eye, where nothing is any distance in front of it)
+        let row: Vec<Mark> = (0..200_000).map(|i| Mark { at: [-(f64::from(i) * 0.005), 0.0], kind: Kind::Thing, icon: "", label: "A race".into(), held: false }).collect();
+        let far = row.iter().map(|m| l.project(m.at[0], m.at[1])).filter(|q| q.deep > 0.0).map(|q| q.x.abs().max(q.y.abs())).fold(0.0, f64::max);
+        assert!(far > 1e4, "{far}");
+        let mut room = Room::new(&l, 1.0);
+        for v in [far, 1e12, -1e12, f64::MAX, f64::NAN] { assert!(room.claim(v, v, 20.0, 20.0, 0.3)) }
+        write(&mut Pen { out: vec![], u: 1.0 }, &l, None, &row[..2000], &[], None, true);
     }
     #[test]
     fn a_stunt_where_a_race_begins_is_seen_beside_it() {

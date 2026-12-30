@@ -436,6 +436,8 @@ impl Site {
         }).off(FAR));
         true
     }
+    /// is it known what water there is at a place, and what streams run there? On a large map only near whoever is on it
+    pub fn water_known(&self, x: f64, z: f64) -> bool { self.cells.as_ref().is_none_or(|c| c.laid && !c.making && c.near.is_some_and(|(a, _)| (a[0] - x).abs() <= NEAR && (a[1] - z).abs() <= NEAR)) }
     /// all squares of the map there is anything on
     pub fn squares(&self) -> Vec<Cell> {
         if let Some(c) = &self.cells { return c.there.iter().copied().collect() }
