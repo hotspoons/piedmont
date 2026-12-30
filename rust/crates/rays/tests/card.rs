@@ -206,7 +206,7 @@ fn coarse_ground_is_left_out_where_there_is_finer() {
         // from above: the piece in the middle, and those to its west and east
         let places = [[46, 30], [23, 30], [69, 30]];
         let what = |c: [f32; 3]| if c[0] > c[1] * 1.3 { 'f' } else if c[1] > c[0] * 1.15 && c[1] > c[2] * 1.15 { 'c' } else { '-' };
-        let mut look = |l: &mut Lawn, name: &str, eye: Eye, want: &str| {
+        let look = |l: &mut Lawn, name: &str, eye: Eye, want: &str| {
             l.eye = Some(eye);
             let seen = l.see(-300.0, None, places);
             let is: String = seen.iter().map(|c| what(*c)).collect();

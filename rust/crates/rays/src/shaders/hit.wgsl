@@ -154,15 +154,17 @@ fn meet(r: RayIntersection, o: vec3f, d: vec3f, wide: f32) -> Met {
       } else {
         let q = textureSampleGrad(bark_sheet, around, uv * 64.0, i32(kind.w), ux * 64.0, uy * 64.0);
         let w = textureSampleGrad(bark_sheet, around, uv * 8.32 + 0.37, i32(kind.w), ux * 8.32, uy * 8.32).g;
-        s.colour = colour(kind.z, 0.0, 0.0, q.r * (0.75 + 0.5 * w), q.g) * (0.85 + 0.3 * marks.z);
+        // (a photograph of bark is of all it sends back. With a gloss on top, which is white, dark bark would be gray: half of what it had would be that)
+        s.colour = colour(kind.z, 0.0, 0.0, q.r * (0.75 + 0.5 * w), q.g) * (0.85 + 0.3 * marks.z); plain = vec3f(0);
       }
       s.colour = mix(s.colour * (1.0 - 0.2 * frame.wet.x), frame.lies.rgb, lain(s.n, at, 0.75));
     }
     case GRASS_: {
       let own = all8(t, 5u); s.n = normalize(all16(t, 3u).xyz); s.rough = 0.55;
       if (own.w > 0.5) {
-        let old = textureSampleLevel(litter_map, repeated, vec2f(own.z * 7.3, own.y * 3.7), 5.0).rgb;
-        s.colour = mix(old * vec3f(1.7, 1.5, 1.3), vec3f(0.21, 0.125, 0.06) * (0.5 + own.z), 0.55) * (0.75 + 0.35 * abs(own.x - 0.5)); thin = s.colour * vec3f(0.5, 0.35, 0.15); lies = true;
+        // (its outline is six corners here, and only its colour knows of lobes; its number is of one byte, and the same on all of it)
+        let p = vec2f(own.y - 0.5, own.x); let number = round(own.z * 255.0) / 255.0;
+        s.colour = leaf_look(number, p, max(leaf_edge(leaf_kind(number), p, 0.0), 0.0), far, 1.0); plain = vec3f(0); thin = s.colour * vec3f(0.5, 0.35, 0.15); lies = true;
       } else {
         // (as blade.wgsl has it, without what it says of the light between the blades)
         s.colour = mix(grass(at.xz, own.x, own.y, 0.01) * (0.8 + 0.4 * own.y) * (1.0 - 0.4 * frame.wet.x), frame.lies.rgb, 0.6 * frame.lies.w * smoothstep(0.3, 1.0, own.x)); thin = s.colour * vec3f(1.3, 1.22, 0.42) * 0.7;
@@ -213,6 +215,13 @@ fn ground_there(t: Tri, p: vec3f, bx: vec2f, by: vec2f, ax: vec3f, ay: vec3f, fa
   if (s.earth > 0.0) {
     let fine = mix(0.5, noise(w * 31.0), 1.0 - smoothstep(0.01, 0.04, px));
     c = mix(c, mix(vec3f(0.088, 0.064, 0.042), vec3f(0.17, 0.13, 0.088), noise(w * 2.3 + 8.0) * 0.6 + 0.4 * fine) * (0.8 + 0.4 * fine), s.earth * near * 0.92);
+  }
+  // (a field between its rows, as in ground.wgsl)
+  let till = tilled(cover_) * near;
+  if (till > 0.0) {
+    let sharp = 1.0 - smoothstep(0.015, 0.06, px); let clod = mix(0.5, noise(w * 9.0) * 0.55 + noise(w * 23.0) * 0.45, sharp);
+    let soil = mix(vec3f(0.082, 0.057, 0.037), vec3f(0.185, 0.137, 0.092), clamp(0.55 * clod + 0.75 * (noise(w * 0.35) - 0.2), 0.0, 1.0)) * (0.7 + 0.6 * clod);
+    c = mix(c, mix(soil, litter * vec3f(1.9, 1.75, 1.3), 0.45 * smoothstep(0.52, 0.72, noise(w * 1.9 + 4.0) * 0.6 + noise(w * 7.0) * 0.4) * sharp), till);
   }
   var floor_ = vec3f(0.05, 0.04, 0.03); if (s.litter * s.known > 0.004 || bank.mud > 0.0) { floor_ = wood_floor(w, dx, dy, wide, patch_, px); }
   c = mix(c, floor_, min(1.0, s.litter) * s.known);

@@ -150,22 +150,31 @@ fn old_whole(uv: vec2f) -> vec3f {
 @compute @workgroup_size(8, 8) fn settle(@builtin(global_invocation_id) id: vec3u) {
   if (any(id.xy >= told.whole)) { return; }
   let uv = (vec2f(id.xy) + 0.5) / vec2f(told.whole); let at = uv * vec2f(told.size) - 0.5 - told.jitter; let mid = vec2i(round(at)); let most = vec2i(told.size) - 1;
-  var sum = vec4f(0); var m1 = vec3f(0); var m2 = vec3f(0); var near = 0.0; var far = 1e30; var from_ = vec2f(0); var known = 0.0; var deep = 0.0; var fine = false;
+  var sum = vec4f(0); var m1 = vec3f(0); var m2 = vec3f(0); var near = 0.0; var far = 1e30; var from_ = vec2f(0); var known = 0.0; var deep = 0.0; var fine = false; var leafy = false;
+  var nine: array<vec3f, 9>; var most3 = vec3f(0);
   for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
-    let q = clamp(mid + vec2i(x, y), vec2i(0), most); let v = split(less(textureLoad(a, q, 0).rgb)); let o = vec2f(mid + vec2i(x, y)) - at; let w = exp(-2.2 * dot(o, o));
-    sum += vec4f(v, 1) * w; near = max(near, w); m1 += v; m2 += v * v;
+    let q = clamp(mid + vec2i(x, y), vec2i(0), most); let v = less(textureLoad(a, q, 0).rgb); nine[(y + 1) * 3 + x + 1] = v; let l = lum(v);
+    if (l > most3.x) { most3 = vec3f(l, most3.xy); } else if (l > most3.y) { most3 = vec3f(most3.x, l, most3.y); } else { most3.z = max(most3.z, l); }
     // (an edge goes with what is in front)
     let s = textureLoad(surface, q, 0); let f = far_of(s); if (f < far) { far = f; from_ = unpack2x16float(s.w); }
-    deep = max(deep, f); fine = fine || sort_of(s) == 2u; if (f < NOTHING) { known = max(known, textureLoad(b, q, 0).w); }
+    deep = max(deep, f); let sort = sort_of(s); fine = fine || sort == 2u; leafy = leafy || sort > 0u; if (f < NOTHING) { known = max(known, textureLoad(b, q, 0).w); }
   } }
+  let moved = length(from_ * vec2f(told.whole)); let edge = deep > 1.3 * far;
+  // While one moves, what is seen between leaves is there for one picture only: a lone bright dot among them is no better than chance, and is held to what more than two of nine have.
+  // (Who stands sees each hole again and again, and it is as bright as it is.)
+  let cap = select(1e9, mix(most3.x, most3.z, clamp(moved, 0.0, 1.0)), leafy || edge) + 1e-4;
+  for (var i = 0; i < 9; i++) {
+    let v = split(nine[i] * min(1.0, cap / max(lum(nine[i]), 1e-4))); let o = vec2f(mid + vec2i(i % 3 - 1, i / 3 - 1)) - at; let w = exp(-2.2 * dot(o, o));
+    sum += vec4f(v, 1) * w; near = max(near, w); m1 += v; m2 += v * v;
+  }
   var v = sum.rgb / sum.a; m1 /= 9.0; let spread = sqrt(max(m2 / 9.0 - m1 * m1, vec3f(0))); let was = uv + from_;
   if (told.was_eye.w > 0.5 && all(was > vec2f(0)) && all(was < vec2f(1))) {
-    let old = clamp(split(less(old_whole(was))), m1 - spread * 1.25, m1 + spread * 1.25); let moved = length(from_ * vec2f(told.whole));
+    let old = clamp(split(less(old_whole(was))), m1 - spread * 1.25, m1 + spread * 1.25);
     // What has only just come into view has no old picture: what was there was of something else. But where the sky is seen through twigs and between leaves, each picture's rays meet
     // another of them, and none is ever known for long: taken for new every time, one picture's hole stands there as a white dot. There only how many pictures there have been counts.
-    // (While one moves the old one is of other leaves, and soon has to go.)
+    // (While one moves the old one is of other leaves, and soon has to go; and what a trunk uncovers is new, or the old would stand round it in blocks.)
     var least = 0.0;
-    if (fine || deep > 1.3 * far) { if (known < 4.0) { least = 0.25 * clamp(moved, 0.0, 1.0); } known = f32(told.before) + 1.0; }
+    if (fine || edge) { if (known < 4.0) { least = select(1.0, 0.5, fine) * clamp(moved, 0.0, 1.0); } known = f32(told.before) + 1.0; }
     v = mix(old, v, max(max(least, mix(0.08, 0.16, clamp(moved * 0.1, 0.0, 1.0)) * near), select(1.0 / max(known - 1.0, 1.0), 0.0, known < 0.5 || known > 8.0)));
   }
   textureStore(out_a, vec2i(id.xy), vec4f(more(joined(v)), 1));
