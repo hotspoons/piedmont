@@ -2387,7 +2387,7 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
         _wc = _walkways.merge_into(out, site_dir, frame)
         if _wc and _wc.get("sides"):
             print(f"  walks   {_wc['metres'] / 1000:.1f} km on {_wc['streets']} streets nobody mapped them on: {_wc['known_km']:.0f} km by the street's own word, "
-                  f"{_wc['guessed_km']:.0f} by its neighbours', {_wc['named_km']:.0f} in named areas", flush=True)
+                  f"{_wc['guessed_km']:.0f} by its neighbours', {_wc['silent_km']:.0f} by the roofs beside it (silent_walks), {_wc['named_km']:.0f} in named areas", flush=True)
     except Exception as exc:
         print(f"  walks   failed: {exc}", flush=True)
     # network sites (cadre §6): every other road as a first-class branch — coords with lidar grade,

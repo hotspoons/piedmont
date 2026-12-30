@@ -124,6 +124,36 @@ def test_a_street_in_a_town_has_one_where_no_neighbour_answers(tmp_path):
     assert not got  # the neighbour's word goes before it
 
 
+def test_silent_walks_gives_a_built_up_street_one_whatever_its_neighbours_say(tmp_path, monkeypatch):
+    monkeypatch.delenv("PIEDMONT_SITES", raising=False)
+    here = tmp_path / "sites" / "made-up"
+    here.mkdir(parents=True)
+    # oak has a row of houses on both sides, ash is tagged as having no sidewalk, and nobody has mapped the rest
+    rows = [{"ring": [[x, y], [x + 10, y], [x + 10, y + 20], [x, y + 20]]} for x in range(0, 150, 10) for y in (110, 70)]
+    ways = [(((0, 200), (150, 200)), {"sidewalk": "no"})]
+
+    def got(where=None, **k):
+        for p in (tmp_path / "sites.json", here / "site.json"):
+            p.unlink(missing_ok=True)
+        if where:
+            where.write_text(json.dumps([{"slug": "another", "silent_walks": 0}, {"slug": "made-up", **k}] if where.name == "sites.json" else k))
+        R = walkways.build(site(here, ways), Frame(), ROADS, [], rows)
+        return laid(R), R["counts"]["silent_km"]
+
+    off = got()
+    assert off == ({}, 0)
+    # not set, no share, or more than there is of roofs: as without it
+    for v in (None, True, "0.15", -1, 2, 1):
+        assert got(here / "site.json", silent_walks=v) == off, v
+    for where in (tmp_path / "sites.json", here / "site.json"):
+        walks, km = got(where, silent_walks=0.15)
+        assert walks["oak", "left"] == walks["oak", "right"] == 150 and km > 0.2
+        assert not any(k[0] in ("ash", "far", "collector") for k in walks)
+    # and with 0 every street has one, but that which is tagged as having none
+    walks, _ = got(here / "site.json", silent_walks=0)
+    assert {k[0] for k in walks} == {"elm", "oak", "main", "far", "collector"}
+
+
 def test_a_house_here_and_there_is_no_town(tmp_path):
     rows = [{"ring": [[x, 115], [x + 10, 115], [x + 10, 125], [x, 125]]} for x in range(0, 150, 40)]
     assert not laid(walkways.build(site(tmp_path), Frame(), ROADS, [], rows))

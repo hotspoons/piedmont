@@ -30,6 +30,11 @@ having none (41).
 `sidewalk_zones.json` says what the map does not know: areas by name, with `sidewalks` true or false, for the streets in
 them that nobody mapped. It adds to the rest. There is one beside the code for all maps, and a map may have its own.
 
+A map's `silent_walks`, in the list of maps or in its site.json, is for a game that would rather have a sidewalk too many than a town without:
+a street nobody mapped has one, whatever its neighbours say, where at least this share of the ground beside it is under roofs. Without the
+setting nothing of this is done, and 0 is every such street. Of 30 places where the neighbours had taken a sidewalk away, on three maps in
+December 2026, photographs showed one at 4 of the 11 with 0.15 and more under roofs, and at none of the 18 seen of the rest.
+
 What is emitted goes into the manifest's existing `sidewalks` list with `source: "zone"`, so
 `furniture.buildSidewalks` draws it with the kerb, the dropped kerb and the crossing logic it
 already has, and a real OSM sidewalk always wins where there is one.
@@ -38,6 +43,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from pathlib import Path
 
 from . import walkguess, write_atomic
@@ -68,6 +74,19 @@ def named(site_dir: Path, frame) -> list[tuple]:
                 pts = [frame.to_enu(*frame.from_wgs(lon, lat)) for lon, lat in ring]
                 out.append((Polygon([(float(e), float(n)) for e, n in pts]).buffer(0), z.get("sidewalks", True) is not False))
     return out
+
+
+def silent(site_dir: Path) -> float | None:
+    """The map's `silent_walks`: from the list of maps, else from its own site.json, else none. What is no share is none either."""
+    site_dir = Path(site_dir)
+    for p in (Path(os.environ.get("PIEDMONT_SITES") or site_dir.parent.parent / "sites.json"), site_dir / "site.json"):
+        if p.exists():
+            d = json.loads(p.read_text())
+            for r in d if isinstance(d, list) else [{**d, "slug": site_dir.name}]:
+                v = r.get("silent_walks") if r.get("slug") == site_dir.name else None
+                if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1:
+                    return float(v)
+    return None
 
 
 def _ways(site_dir: Path, frame) -> list[tuple]:
@@ -149,12 +168,14 @@ def build(site_dir: Path, frame, roads: list[dict], existing: list[dict] | None,
     tree = STRtree(have) if have else None
     B, main = walkguess.blocks(roads)
     walkguess.evidence(roads, B, have, _ways(site_dir, frame))
-    said = walkguess.guess(B, main, dense=walkguess.town(roads, B, buildings or []))
+    share = walkguess.roofs(roads, B, buildings or [])
+    guessed = walkguess.guess(B, main, dense=set((share >= walkguess.TOWN).nonzero()[0].tolist()))
+    said = walkguess.fill(guessed, share, silent(site_dir))
     areas = named(site_dir, frame)
     lines = {b.road: LineString(roads[b.road]["line"]) for b in B}
-    counts = {"streets": 0, "sides": 0, "metres": 0.0, "known_km": 0.0, "guessed_km": 0.0, "named_km": 0.0}
+    counts = {"streets": 0, "sides": 0, "metres": 0.0, "known_km": 0.0, "guessed_km": 0.0, "silent_km": 0.0, "named_km": 0.0}
     want: dict = {}
-    for b, answer in zip(B, said):
+    for b, answer, asked in zip(B, said, guessed):
         mid = lines[b.road].interpolate((b.s0 + b.s1) / 2)
         here = [has for area, has in areas if area.contains(mid)]
         for side in (0, 1):
@@ -163,7 +184,7 @@ def build(site_dir: Path, frame, roads: list[dict], existing: list[dict] | None,
                 yes = here[-1]
             if yes:
                 want.setdefault((b.road, side), []).extend(b.bare[side])
-                counts["known_km" if b.says[side] else "named_km" if here else "guessed_km"] += (b.s1 - b.s0) / 1000
+                counts["known_km" if b.says[side] else "named_km" if here else "guessed_km" if asked[side] else "silent_km"] += (b.s1 - b.s0) / 1000
 
     runs = []
     round_circles, arcs = circle_walks(roads)

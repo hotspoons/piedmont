@@ -69,7 +69,9 @@ between two crossings has its own answer where one is mapped or tagged. A side w
 streets of its kind that connect to it within 1,500 m, the nearer counting more, and not across a main road. Where no
 such street has an answer, a street with a quarter of the ground beside it under roofs has one, and any other has none. `bake/piedmont_bake/sidewalk_zones.json` names areas the map does not
 know about, with or without sidewalks; it adds to the rest, and never overrules what is mapped. `walks <slug>` does this
-step alone on an exported map.
+step alone on an exported map. `silent_walks` of a map (in `sites.json` or its `site.json`; not set: off) gives a sidewalk to
+every street nobody mapped where at least that share of the ground beside it is under roofs, whatever its neighbours say:
+0.15 for towns, 0 for every such street. More than half of what it adds at 0.15 is likely not there in the world.
 
 ## Drawing it (viewer)
 

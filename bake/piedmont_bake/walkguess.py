@@ -193,8 +193,8 @@ def evidence(roads: list[dict], B: list[Block], walks: list, ways: list[tuple]) 
                 b.bare[side] = [(b.s0 + k * step, b.s0 + (k + 1) * step) for k in np.where(~here)[0]]
 
 
-def town(roads: list[dict], B: list[Block], buildings: list[dict]) -> set:
-    """The blocks that are built up as only a town is."""
+def roofs(roads: list[dict], B: list[Block], buildings: list[dict]) -> np.ndarray:
+    """For each block the share of the SIDE_M to either side of it that is under roofs."""
     from shapely import STRtree, points
     from shapely.geometry import LineString
     from shapely.ops import substring
@@ -208,11 +208,24 @@ def town(roads: list[dict], B: list[Block], buildings: list[dict]) -> set:
             roof.append(min(abs(float(np.dot(x - x[0], np.roll(y - y[0], -1)) - np.dot(np.roll(x - x[0], -1), y - y[0]))) / 2, 3000.0))
             at.append((x.mean(), y.mean()))
     if not at or not B:
-        return set()
+        return np.zeros(len(B))
     lines = {b.road: LineString(roads[b.road]["line"]) for b in B}
     i, j = STRtree(points(at)).query(np.asarray([substring(lines[b.road], b.s0, b.s1) for b in B], object), predicate="dwithin", distance=SIDE_M)
     under = np.bincount(i, np.asarray(roof)[j], minlength=len(B))
-    return {n for n, b in enumerate(B) if under[n] >= TOWN * (b.s1 - b.s0 + SIDE_M) * 2 * SIDE_M}
+    return under / np.array([(b.s1 - b.s0 + SIDE_M) * 2 * SIDE_M for b in B])
+
+
+def town(roads: list[dict], B: list[Block], buildings: list[dict]) -> set:
+    """The blocks that are built up as only a town is."""
+    return set(np.flatnonzero(roofs(roads, B, buildings) >= TOWN).tolist())
+
+
+def fill(said: list[list[int]], share, silent: float | None) -> list[list[int]]:
+    """The same answers, and a sidewalk on every side that has none for want of an answer, where at least `silent` of the ground beside it
+    is under roofs. A side that is tagged as having none keeps its word. None: the answers as they are."""
+    if silent is None:
+        return said
+    return [[YES if v == NONE and s >= silent else v for v in a] for a, s in zip(said, share)]
 
 
 def guess(B: list[Block], main: set, says=None, only=None, dense=frozenset()) -> list[list[int]]:
