@@ -590,9 +590,10 @@ impl<'a> Streets<'a> {
         let a = near.and_then(|h| if roads[h.who].kerbed { Some(h) } else { roads.edge_in(p[0], p[1], TURN, |w| roads[w].kerbed) }).filter(|h| h.d > 0.0 && h.d < TURN)?;
         // (the next length of the same street makes no corner; a road is many stretches, and that is asked once for them all)
         let last = std::cell::Cell::new((usize::MAX, false));
-        let crosses = |w: usize| { if last.get().0 != w { last.set((w, roads.line_of(w, a.at, 12.0).is_none_or(|d| (d[0] * a.dir[0] + d[1] * a.dir[1]).abs() < 0.9))) } last.get().1 };
+        let crosses = |w: usize| { if last.get().0 != w { last.set((w, roads.line_of(w, a.at, 12.0).is_none_or(|d| (d[0] * a.dir[0] + d[1] * a.dir[1]).abs() < 0.9) && !opposite(&roads[w], &a, roads[a.who].half, p))) } last.get().1 };
         let other = roads.edge_in(p[0], p[1], TURN, |w| w != a.who && roads[w].kerbed && crosses(w) && !tip(&roads[a.who], &roads[w]) && !apart(&roads[a.who], &roads[w], p));
-        other.filter(|h| h.d > 0.0 && h.d < TURN).map(|b| TURN - (TURN - a.d).long(TURN - b.d))
+        // (nor is there one where the nearer of the two is what ends on the other)
+        other.filter(|h| h.d > 0.0 && h.d < TURN && !opposite(&roads[a.who], h, roads[h.who].half, p)).map(|b| TURN - (TURN - a.d).long(TURN - b.d))
     }
     /// a plain ribbon that ends where a road begins
     async fn strip(&mut self, r: &Road, half: &(dyn Fn(f64) -> f64 + Sync), lift: f64, kind: u8, seed: f64) {
@@ -822,10 +823,52 @@ impl<'a> Streets<'a> {
         }
     }
 }
+/// Does a street end on the road whose edge is `a`, `half` wide to each side, and come to it from the other side than `p` is on? Then it has
+/// no corner here, however wide it is: its asphalt only reaches through under that road.
+fn opposite(r: &Road, a: &Hit, half: f64, p: P) -> bool {
+    let side = |q: P| a.dir[0] * (q[1] - a.at[1]) - a.dir[1] * (q[0] - a.at[0]);
+    let far = |a: P, b: P| (a[0] - b[0]).long(a[1] - b[1]);
+    let from = |l: &mut dyn Iterator<Item = &P>| {
+        let Some(&e) = l.next() else { return false };
+        if side(e).abs() > half + 1.0 || far(e, p) > half * 2.0 + r.half + TURN { return false }
+        let mut back = e;
+        for &q in l { back = q; if far(e, q) >= half + 2.0 { break } }
+        side(back) * side(p) < 0.0
+    };
+    !r.round && (from(&mut r.line.iter()) || from(&mut r.line.iter().rev()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::{collections::HashMap, sync::Arc};
+    /// A wide street that comes off a narrow one has two corners on its own side, and none on the other: the walk there goes on past its mouth.
+    #[test]
+    fn a_street_has_no_corner_across_the_road_it_ends_on() {
+        use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, terrain::Raster};
+        let (z, key) = (16, (37_610, 46_970));
+        let [w, s, e, n] = tile_bounds(z, key.0, key.1);
+        let make = move |_| async move {
+            let t = Tile::of(key, Raster { w: 65, h: 65, data: vec![40.0; 65 * 65] }, &TileFrame { bounds: [w, s, e, n], anchor: Anchor::new((w + e) / 2.0, (s + n) / 2.0, 0.0) }, None, None, true).await;
+            let m = serde_json::json!({ "branches": [
+                { "id": "narrow", "name": "narrow", "highway": "residential", "lanes": 1, "oneway": "yes", "coords": [[-90.0, 0.0], [90.0, 0.0]] },
+                { "id": "wide", "name": "wide", "highway": "residential", "lanes": 4, "coords": [[0.0, 0.0], [0.0, 40.0], [0.0, 80.0]] },
+            ] });
+            let part = Arc::new(piedmont_engine::part::Part::of(&m, &Default::default()));
+            let town = Arc::new(Town::new(Arc::new(Plan::join(&[part], [-500.0; 2], [500.0; 2]).await)));
+            let kept = Map::of(&t, &town).await;
+            let s = Streets::new(&t, &town, &kept).await;
+            let of = |id: &str| town.plan.roads.iter().find(|r| r.name == id && !r.round).unwrap().half;
+            let (a, b) = (of("narrow"), of("wide"));
+            // (north is less: the wide one goes up from it)
+            let at = |x: f64, y: f64| { let near = town.plan.roads.edge_in(x, y, TURN, |_| true); s.bend([x, y], near).is_some() };
+            let past: Vec<bool> = (-12..=12).map(|x| at(f64::from(x), a + 0.9)).collect();
+            (past, at(b + 0.9, -a - 0.9), at(-b - 0.9, -a - 0.9), [a, b])
+        };
+        let (past, right, left, wide) = piedmont_engine::files::Work::new(None, make).make(Ok(vec![])).finish();
+        assert!(wide[0] < wide[1] && right && left, "{wide:?} {right} {left}");
+        assert!(past.iter().all(|b| !b), "{past:?}");
+    }
     struct Lain { idx: Vec<u32>, ways: Vec<Way> }
     /// the asphalt of some tiles by where it lies, and the places of their kerbs
     #[derive(Default)]
