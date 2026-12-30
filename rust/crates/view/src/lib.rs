@@ -33,12 +33,14 @@ mod menu;
 mod night;
 mod tuner;
 pub mod light;
+pub mod markers;
 pub mod map;
 mod street;
 mod style;
 mod stuff;
 mod walls;
 mod water;
+mod ways;
 pub mod trees;
 pub use dress::{Dress, Made};
 pub use makers::built_in;
@@ -97,8 +99,13 @@ pub fn draw(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &World, words: Option<&Wor
     all.extend(arms::things(w));
     all.extend(heaps::things(w));
     lamps.splice(own..own, arms::lamps(w));
+    // (each who looks has markers of their own: these are of the one there is)
+    thread_local! { static MARKS: std::cell::RefCell<markers::Markers> = std::cell::RefCell::default() }
+    let marked = MARKS.with_borrow_mut(|m| m.see(w));
+    all.extend(marked.things);
+    lamps.splice(own..own, marked.lamps);
     let swell = w.site.as_ref().map(|s| { let (breeze, band, row) = s.waves.told(w.time); Swell { piers: water::piers(w), wash: wake::washes(w), breeze, band, row, fetch: OPEN as f32, shore: s.sea.then(|| Shore { corner: s.lee.corner.map(|v| v as f32), step: reach::STEP as f32, side: reach::SIDE as u32, dots: s.lee.dots.clone(), stamp: s.lee.stamp }) } }).unwrap_or_default();
-    veil::with_built(w, |built| hud::with(w, words, size, |rects, letters| s.draw(g, &Shot { eye: c, sky: &sky, clouds: Some(&clouds), weather, still: dt.is_none(), blocks: &blocks(w), things: &all, puffs: &arms::puffs(w).into_iter().chain(wake::spray(w)).collect::<Vec<_>>(), veils: &veil::all(w), built, lamps: &lamps, own: (own, w.lit() as f32), rects, letters, seconds: w.time, sea: w.site.as_ref().filter(|s| s.sea).map(|_| [SEA as f32, SEEN]), swell: &swell, dry: &tunnels::dry(w), holes: holes.as_deref(), ground: &|x, z| w.ground(x, z) }, to, size)))
+    veil::with_built(w, |built| hud::with(w, words, size, |rects, letters| s.draw(g, &Shot { eye: c, sky: &sky, clouds: Some(&clouds), weather, still: dt.is_none(), blocks: &blocks(w), things: &all, puffs: &arms::puffs(w).into_iter().chain(wake::spray(w)).chain(marked.puffs).collect::<Vec<_>>(), veils: &[], built, lamps: &lamps, own: (own, w.lit() as f32), rects, letters, seconds: w.time, sea: w.site.as_ref().filter(|s| s.sea).map(|_| [SEA as f32, SEEN]), swell: &swell, dry: &tunnels::dry(w), holes: holes.as_deref(), ground: &|x, z| w.ground(x, z) }, to, size)))
 }
 
 /// Everybody who has numbers to be turned (`piedmont_tune`): a host hands this to `Menu::turn`, and the test of the rows goes through it.
