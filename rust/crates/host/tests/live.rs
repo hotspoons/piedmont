@@ -279,7 +279,7 @@ fn a_games_questions_wait_for_the_map_in_both_engines() {
                 g
             };
             let turn = |g: &mut Game| { now.set(now.get() + 1.0 / 30.0); g.frame(1.0 / 30.0); };
-            let answers = |g: &Game| { let mut v: Vec<String> = g.world.said.iter().filter(|s| s.contains(" yes ") || s.contains(" no ") || s.contains(" unknown ")).cloned().collect(); v.sort(); v };
+            let answers = |g: &Game| { let mut v: Vec<String> = g.world.said.iter().filter(|s| matches!(s.split(' ').nth(1), Some("yes" | "no" | "unknown"))).cloned().collect(); v.sort(); v };
             let mut g = start();
             while now.get() < 200.0 && !g.world.said.iter().any(|s| s == "all answered") { turn(&mut g) }
             let mut want = want.clone();
