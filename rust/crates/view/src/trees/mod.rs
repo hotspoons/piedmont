@@ -6,6 +6,7 @@ pub mod sheet;
 pub mod small;
 mod species;
 use piedmont_core::Long;
+use piedmont_engine::water::Drawn;
 use piedmont_engine::{files::{breath, looked}, plan::{from_ring, within, Plan}, site::Tile, stand::Post};
 use piedmont_render::{Bud, Level, Plant, Tree, Way};
 use crate::street::{DRIVE, LAID, ROAD, WALK};
@@ -195,8 +196,24 @@ pub async fn off_what_is_laid(trees: &mut Vec<Tree>, ways: &[Way], idx: &[u32]) 
     let mut gone = gone.into_iter();
     trees.retain(|_| !gone.next().unwrap());
 }
+/// How far a trunk may stand out in the water, m, and how deep; how far it goes back to where it may, and from how near by one leans out over it.
+const OUT: f64 = 1.0;
+const DEEP: f64 = 0.2;
+const BACK: f64 = 3.0;
+const EDGE: f64 = 2.5;
+/// Is it in the water where no tree is? `at`: how deep it is at a place, none where it is dry
+pub fn drowned(at: &dyn Fn(f64, f64) -> Option<f64>, x: f64, z: f64) -> bool { at(x, z).is_some_and(|d| d > DEEP || round(OUT).all(|o| at(x + o[0], z + o[1]).is_some())) }
+fn round(r: f64) -> impl Iterator<Item = [f64; 2]> { (0..12).map(move |i| { let (b, a) = (f64::from(i) * std::f64::consts::PI / 6.0).sin_cos(); [a * r, b * r] }) }
+/// Where a tree stands that was measured at a place: there; or on the shore, if that is near; or nowhere, for its crown hangs over the water from somewhere else. And the way to the water from it, which its trunk goes, or nought.
+fn ashore(at: &dyn Fn(f64, f64) -> Option<f64>, x: f64, z: f64) -> Option<([f64; 2], [f64; 2])> {
+    let mut to = [x, z];
+    if drowned(at, x, z) { to = (1..=(BACK / 0.5) as i32).flat_map(|k| round(f64::from(k) * 0.5)).map(|o| [x + o[0], z + o[1]]).find(|p| at(p[0], p[1]).is_none())? }
+    let sum = round(EDGE).filter(|o| at(to[0] + o[0], to[1] + o[1]).is_some()).fold([0.0; 2], |s, o| [s[0] + o[0], s[1] + o[1]]);
+    let l = sum[0].long(sum[1]);
+    Some((to, if l < 0.5 { [0.0; 2] } else { [sum[0] / l, sum[1] / l] }))
+}
 /// Every tree of a tile, and those that were planted on the islands of its car parks. Far off one stands for the four squares it is the tallest of, and is wider for it.
-pub async fn stand(t: &Tile, town: &crate::drives::Town, g: &Grove) -> (Vec<Tree>, Vec<Tree>) {
+pub async fn stand(t: &Tile, town: &crate::drives::Town, g: &Grove, water: &Drawn) -> (Vec<Tree>, Vec<Tree>) {
     let plan: &Plan = &town.plan;
     let Some(c) = &t.crowns else { return Default::default() };
     let high = |x: f64, z: f64| t.over(x, z).map_or(0.0, |[u, v]| c.at(u, v));
@@ -299,6 +316,9 @@ pub async fn stand(t: &Tile, town: &crate::drives::Town, g: &Grove) -> (Vec<Tree
             let best = (0..step * step).filter_map(|n| at(i + n % step, k + n / step)).max_by(|a, b| all[*a].as_ref().unwrap().tall.total_cmp(&all[*b].as_ref().unwrap().tall));
             let Some(n) = best else { continue };
             let o = all[n].as_ref().unwrap();
+            let Some((to, lean)) = ashore(&|x, z| water.deep(x, z, t.ground(x, z)?), o.x, o.z) else { continue };
+            if to != [o.x, o.z] && plan.inside(to[0], to[1], 0.5) { continue }
+            let o = &One { x: to[0], z: to[1], tall: o.tall };
             let Some(y) = t.ground(o.x, o.z) else { continue };
             // (on a bank its foot goes down to the lowest of the ground round it, or it hangs in the air on that side)
             let y = if t.fine { let r = 0.02 * o.tall + 0.1; [[r, 0.0], [-r, 0.0], [0.0, r], [0.0, -r]].iter().filter_map(|d| t.ground(o.x + d[0], o.z + d[1])).fold(y, f64::min).max(y - 0.9) } else { y };
@@ -306,7 +326,11 @@ pub async fn stand(t: &Tile, town: &crate::drives::Town, g: &Grove) -> (Vec<Tree
             if t.beds.get().and_then(|b| b.near(o.x, o.z)).is_some_and(|n| n.d < 0.4) { continue }
             // how deep in a wood it stands: crowns all round it
             let round = (0..10).filter(|q| { let (a, r) = (f64::from(*q) * 0.628, if q & 1 == 1 { 9.0 } else { 15.0 }); high(o.x + a.cos() * r, o.z + a.sin() * r) > 6.0 }).count() as f64;
-            out.push(one(g, [o.x, y, o.z], o.tall, crowd(n, o), round, t.fine));
+            let mut tree = one(g, [o.x, y, o.z], o.tall, crowd(n, o), round, t.fine);
+            // (four to thirteen degrees out over the water, where the light is)
+            let by = (0.022 + 0.05 * own(o.x + 2.1, o.z)) * 32767.0;
+            tree.lean = lean.map(|v| (v * by) as i16);
+            out.push(tree);
         }
     }
     let mut planted = vec![];

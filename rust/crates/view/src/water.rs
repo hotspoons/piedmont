@@ -1,15 +1,13 @@
 //! The water on one tile of ground (`world/water.ts`): streams as ribbons as wide as they were measured, with foam where
 //! they fall, and ponds as flat sheets, both cut at the tile's edge so that they come and go with the ground they lie on.
 use piedmont_core::Long;
-use piedmont_engine::{files::breath, site::Tile, streams::mid_depth, site::SEA, water::{fall, Pond, Stream, Wet, STANDS}};
+use piedmont_engine::{files::breath, site::Tile, streams::mid_depth, site::SEA, water::{fall, Pond, Stream, Wet, PAST, STANDS}};
 use piedmont_render::{Corner, Wave};
 
 type P = [f64; 2];
 /// as the web game draws water unless a map says otherwise: its `swamp` look, how deep a stream's middle and a pond are taken to be, m
 const CROWN: f32 = 0.5;
 const POND: f32 = 0.9;
-/// a sheet goes on under its bank so far, m, so that the ground cuts it off and not the map's line
-const PAST: f64 = 2.5;
 /// a stream is lifted to this little under the ground that a road's bank has raised over it, m, but no more than so much
 const UNDER: f64 = 0.3;
 const LIFT: f64 = 1.5;

@@ -4,7 +4,7 @@
 //! What each of them looks like is in trees/small.rs; the grass between them is the meadow's (render/src/meadow.rs), and none of it is solid.
 use piedmont_core::Long;
 use crate::{building::{class, front, house_hash, walls, Class, P}, drives::Town, kept::Map, trees::{hash, own, small::{Low, PIECE}, Grove}};
-use piedmont_engine::{files::{breath, looked}, plan::{from_ring, within, Building, Crop, Land, Zone}, site::Tile, stand::{Made, Post}};
+use piedmont_engine::{files::{breath, looked}, plan::{from_ring, within, Building, Crop, Land, Zone}, site::Tile, stand::{Made, Post}, water::Drawn};
 use piedmont_render::{House, Tree};
 
 /// m: the squares that are asked what grows on them, and those within which plants follow each other in the list
@@ -163,13 +163,13 @@ fn along(s: &Stray, a: P, b: P, side: f64, kept: &Map, mut put: impl FnMut(Low, 
 }
 
 /// Every low plant of a tile. `houses`, `stood`: the corners of its buildings and which are whose, for where their doors are; `posts`: what stands about.
-pub async fn grow(t: &Tile, town: &Town, g: &Grove, kept: &Map, houses: &[House], stood: &[([u64; 2], [u32; 2])], posts: &[Post]) -> Vec<Tree> {
+pub async fn grow(t: &Tile, town: &Town, g: &Grove, kept: &Map, water: &Drawn, houses: &[House], stood: &[([u64; 2], [u32; 2])], posts: &[Post]) -> Vec<Tree> {
     let mut out = vec![];
     if !t.fine { return out }
     let plan = &town.plan;
     // nothing of it on what is laid, in a house, on a car park or in a stream
     let free = |x: f64, z: f64, by: f64| {
-        !plan.parked(x, z) && !t.beds.get().is_some_and(|b| b.wet(x, z, 0.3)) && plan.edge_in(x, z, by + 0.1).is_none_or(|d| d > by) && plan.walks.edge_in(x, z, by + 0.1, |_| true).is_none_or(|h| h.d > by) && plan.trails.edge_in(x, z, 2.0, |_| true).is_none_or(|h| h.d > if plan.trails[h.who].name == "rail" { 1.6 } else { by * 0.6 })
+        !plan.parked(x, z) && t.ground(x, z).is_some_and(|y| water.deep(x, z, y).is_none()) && !t.beds.get().is_some_and(|b| b.wet(x, z, 0.3)) && plan.edge_in(x, z, by + 0.1).is_none_or(|d| d > by) && plan.walks.edge_in(x, z, by + 0.1, |_| true).is_none_or(|h| h.d > by) && plan.trails.edge_in(x, z, 2.0, |_| true).is_none_or(|h| h.d > if plan.trails[h.who].name == "rail" { 1.6 } else { by * 0.6 })
     };
     crops(t, town, g, &mut out).await;
     for (i, b) in plan.buildings.iter().enumerate() {

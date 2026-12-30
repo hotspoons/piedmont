@@ -4,7 +4,7 @@
 //! kept before it does; the renderer draws those that do, near the eye alone (`lies` in render/src/scene.rs), so the menu's upkeep is felt at once.
 use crate::{drives::Town, figures::{models, root}, kept::Map, kit::Shape, props::put};
 use piedmont_core::Long;
-use piedmont_engine::{files::{breath, looked}, site::Tile};
+use piedmont_engine::{files::{breath, looked}, site::Tile, water::Drawn};
 use piedmont_render::{Shapes, Thing, Way};
 
 type S = [f64; 3];
@@ -131,7 +131,7 @@ fn cell(i: i64, j: i64, best: f64, keeps: impl Fn(f64, f64, f64) -> f64) -> Vec<
     out
 }
 /// All that may lie on a tile, by squares; on what is drawn there (`ways`), for a road is not where the ground is.
-pub async fn lie(t: &Tile, town: &Town, kept: &Map, ways: &[Way], idx: &[u32]) -> Vec<Thing> {
+pub async fn lie(t: &Tile, town: &Town, kept: &Map, water: &Drawn, ways: &[Way], idx: &[u32]) -> Vec<Thing> {
     if !t.fine { return vec![] }
     let plan = &town.plan;
     // `mid`: how far it is from the edge in the middle of its square, and how far off that middle is: mostly that is answer enough; `dense`: the town there
@@ -161,7 +161,7 @@ pub async fn lie(t: &Tile, town: &Town, kept: &Map, ways: &[Way], idx: &[u32]) -
         let mid = plan.edge_in(x, z, 9.0).unwrap_or(9.0);
         let near = mid < 8.3 || [[0.0, 0.0], [-3.0, -3.0], [3.0, -3.0], [-3.0, 3.0], [3.0, 3.0]].iter().any(|o| plan.parked(x + o[0], z + o[1]));
         let dense = plan.density(x, z);
-        for b in cell(i, j, if near { 1.0 } else { 0.04 }, |px, pz, least| { looked(1); keeps(px, pz, least, [mid, (px - x).long(pz - z)], dense) }) { if let Some(y) = t.ground(b.x, b.z) { bits.push((b, y)) } }
+        for b in cell(i, j, if near { 1.0 } else { 0.04 }, |px, pz, least| { looked(1); keeps(px, pz, least, [mid, (px - x).long(pz - z)], dense) }) { if let Some(y) = t.ground(b.x, b.z).filter(|y| water.deep(b.x, b.z, *y).is_none()) { bits.push((b, y)) } }
     } }
     // onto what lies over the ground there (a street's triangles are small, so the squares they are found by are too)
     
