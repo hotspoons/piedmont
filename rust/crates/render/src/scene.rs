@@ -23,10 +23,17 @@ fn lies(kept: f32, menu: f32, shows: f32) -> f32 {
 pub(crate) const LOW: f32 = 260.0;
 /// a tile of the far ground
 #[derive(Clone)]
-struct Land { weight: u64, round: ([f32; 3], f32), ground: wgpu::Buffer, own: wgpu::BindGroup }
+struct Land { weight: u64, round: ([f32; 3], f32), ground: wgpu::Buffer, own: wgpu::BindGroup, /** where its posts are, for the walls round what is left out of it */ posts: Arc<Vec<[f32; 3]>>, /** m: how deep a wall hangs */ deep: f32, /** the trees that stand on each quarter until finer ground brings its own; none: nobody looked for any */ trees: Option<Arc<[Wood; 4]>> }
+/// here too: only near by is each looked at
+type Wood = (Vec<Tree>, Option<(wgpu::Buffer, u32)>);
+/// A tile of which something is left out: what, its own triangles, and the walls round that
+#[derive(Clone)]
+struct Hollow { quarters: [bool; 4], cut: Vec<(u32, u32, u32)>, idx: wgpu::Buffer, n: u32, walls: wgpu::Buffer, m: u32 }
 /// `all`: by level, column and row; `shown`: which quarters of which are drawn; `idx`: the triangles they all have, a quarter after the other, and how many of a quarter
+/// the corners of a tile of the far ground that are its posts; those of its walls follow
+const POSTS: usize = ((QUADS + 1) * (QUADS + 1)) as usize;
 #[derive(Clone, Default)]
-struct Lands { all: BTreeMap<(u32, u32, u32), Land>, shown: Vec<((u32, u32, u32), [bool; 4])>, idx: Option<(wgpu::Buffer, u32)> }
+struct Lands { all: BTreeMap<(u32, u32, u32), Land>, shown: Vec<((u32, u32, u32), [bool; 4], Vec<(u32, u32, u32)>)>, hollow: BTreeMap<(u32, u32, u32), Hollow>, idx: Option<(wgpu::Buffer, u32)> }
 piedmont_tune::knobs! {
     /// from how far off things are drawn
     pub struct Far "far", "Draw distance" in "day" {
@@ -48,7 +55,7 @@ pub struct Scene {
     /// Who looks when nobody else is named (`draw`). Whoever draws several may take it for one of them, and then it is not there twice.
     pub first: Option<View>,
     kit: Kit, wire: wgpu::RenderPipeline, shade: Shade, post: Post, ground: wgpu::RenderPipeline, road: wgpu::RenderPipeline, house: wgpu::RenderPipeline, front: wgpu::RenderPipeline, block: wgpu::RenderPipeline, sky: wgpu::RenderPipeline, flat: wgpu::RenderPipeline,
-    own: wgpu::BindGroupLayout, /** what is read for names on buildings: letters and the map's logos */ names: (wgpu::BindGroupLayout, wgpu::TextureView, wgpu::BindGroup, u64, wgpu::TextureView), pieces: BTreeMap<(u32, u32), Up>, /** the buildings that are drawn hollow, and what furniture is drawn with */ inners: BTreeMap<[u64; 2], inner::In>, stuff: wgpu::RenderPipeline, lands: Lands, blocks: Room, rects: Room, /** the sheet of letters, and which it is */ letters: (wgpu::BindGroupLayout, Option<(wgpu::Texture, wgpu::BindGroup)>, u64), grove: Option<Grove>, meadow: Meadow, things: Things, lights: Lights, puffs: Puffs, stars: Stars, bolt: Bolt, veils: Veils, clouds: Clouding, falling: (wgpu::RenderPipeline, wgpu::Buffer, wgpu::BindGroupLayout), /** streams and ponds, the sea, what they read, and the sea's numbers */ water: (wgpu::RenderPipeline, wgpu::RenderPipeline, wgpu::BindGroupLayout, wgpu::Buffer), /** the waves, drawn once a picture */ bands: Option<(Bands, Rounds)>, /** another whenever what lies on the ground is */ stamp: u64, fixed: u64, /** the map */ pub chart: Chart, /** what was broken off, and is in no piece any more */ pub gone: HashSet<[i32; 2]>, /** `Solid::raised` as it was seen last */ pub raised: u64, /** pieces that are to be made anew: something stands on them again */ stale: std::collections::BTreeSet<(u32, u32)>, /** what is loose, by its number: its things and its tree as they stood */ pub loose: HashMap<u32, (Vec<Thing>, Option<Tree>)>, /** trees that have fallen or do */ pub fallen: Vec<Tree>,
+    own: wgpu::BindGroupLayout, /** what is read for names on buildings: letters and the map's logos */ names: (wgpu::BindGroupLayout, wgpu::TextureView, wgpu::BindGroup, u64, wgpu::TextureView), pieces: BTreeMap<(u32, u32), Up>, /** those that are here and not drawn */ veiled: BTreeMap<(u32, u32), Up>, /** the buildings that are drawn hollow, and what furniture is drawn with */ inners: BTreeMap<[u64; 2], inner::In>, stuff: wgpu::RenderPipeline, lands: Lands, blocks: Room, rects: Room, /** the sheet of letters, and which it is */ letters: (wgpu::BindGroupLayout, Option<(wgpu::Texture, wgpu::BindGroup)>, u64), grove: Option<Grove>, meadow: Meadow, things: Things, lights: Lights, puffs: Puffs, stars: Stars, bolt: Bolt, veils: Veils, clouds: Clouding, falling: (wgpu::RenderPipeline, wgpu::Buffer, wgpu::BindGroupLayout), /** streams and ponds, the sea, what they read, and the sea's numbers */ water: (wgpu::RenderPipeline, wgpu::RenderPipeline, wgpu::BindGroupLayout, wgpu::Buffer), /** the waves, drawn once a picture */ bands: Option<(Bands, Rounds)>, /** another whenever what lies on the ground is */ stamp: u64, fixed: u64, /** the map */ pub chart: Chart, /** what was broken off, and is in no piece any more */ pub gone: HashSet<[i32; 2]>, /** `Solid::raised` as it was seen last */ pub raised: u64, /** pieces that are to be made anew: something stands on them again */ stale: std::collections::BTreeSet<(u32, u32)>, /** what is loose, by its number: its things and its tree as they stood */ pub loose: HashMap<u32, (Vec<Thing>, Option<Tree>)>, /** trees that have fallen or do */ pub fallen: Vec<Tree>,
     /// draws in the place of all below, from the same pieces (`piedmont-rays`); none unless somebody asked for it
     pub tracer: Option<Box<dyn traced::Tracer>>,
     /// the buildings are drawn, the trees, and the grass
@@ -115,7 +122,7 @@ impl Scene {
             wire: kit.pipeline(d, "wire.wgsl", How { buffers: &of(24, Instance, &attrs![0 => Float32x3, 1 => Float32x3]), behind: true, blend: true, ..Default::default() }),
             sky: kit.pipeline(d, "sky.wgsl", How { behind: true, ..Default::default() }),
             flat: kit.pipeline(d, "rect.wgsl", How { own: Some(&sheet), buffers: &of(64, Instance, &rect), flat: Some(format), blend: true, ..Default::default() }),
-            lights: Lights::new(g, &kit), puffs: Puffs::new(g, &kit), stars: Stars::new(g, &kit, &stuff.stars), bolt: Bolt::new(g, &kit), veils: Veils::new(g, &kit), things: Things::new(g, &kit, &shade, &stuff.shapes), post: Post::new(d, &kit, format), kit, shade, own, names: (many, letters, none, 0, logos), pieces: BTreeMap::new(), inners: BTreeMap::new(), lands: Lands::default(), blocks: Room::default(), rects: Room::default(), letters: (sheet, None, 0), grove: None, meadow, clouds, falling, water, bands: None, stamp: 0, houses: true, trees: true, grass: true, tracer: None, refused: None, first: None, chart: Chart::new(g, format), gone: HashSet::new(), raised: 0, stale: Default::default(), loose: HashMap::new(), fallen: vec![], fixed: [&stuff.stone, &stuff.wear, &stuff.litter, &stuff.sward, &stuff.letters].iter().map(|l| weight(l)).sum::<u64>(), triangles: 0, draws: 0,
+            lights: Lights::new(g, &kit), puffs: Puffs::new(g, &kit), stars: Stars::new(g, &kit, &stuff.stars), bolt: Bolt::new(g, &kit), veils: Veils::new(g, &kit), things: Things::new(g, &kit, &shade, &stuff.shapes), post: Post::new(d, &kit, format), kit, shade, own, names: (many, letters, none, 0, logos), pieces: BTreeMap::new(), veiled: BTreeMap::new(), inners: BTreeMap::new(), lands: Lands::default(), blocks: Room::default(), rects: Room::default(), letters: (sheet, None, 0), grove: None, meadow, clouds, falling, water, bands: None, stamp: 0, houses: true, trees: true, grass: true, tracer: None, refused: None, first: None, chart: Chart::new(g, format), gone: HashSet::new(), raised: 0, stale: Default::default(), loose: HashMap::new(), fallen: vec![], fixed: [&stuff.stone, &stuff.wear, &stuff.litter, &stuff.sward, &stuff.letters].iter().map(|l| weight(l)).sum::<u64>(), triangles: 0, draws: 0,
         };
         new.first = Some(new.view(g));
         new
@@ -135,15 +142,15 @@ impl Scene {
         self.letters.2 = l.stamp
     }
     /// the same pieces, to be drawn on another format
-    pub fn like(&self, g: &Gpu, format: wgpu::TextureFormat, stuff: &Stuff) -> Self { let mut new = Scene::new(g, format, stuff); new.kit.worn = self.kit.worn; Scene { far: self.far, sees: self.sees, meadow: { let mut m = new.meadow; m.sward = self.meadow.sward; m }, pieces: self.pieces.clone(), inners: self.inners.clone(), lands: self.lands.clone(), grove: self.grove.clone(), names: (new.names.0.clone(), new.names.1.clone(), self.names.2.clone(), self.names.3, self.names.4.clone()), clouds: new.clouds.like(&self.clouds), stars: new.stars.like(g, &self.stars), chart: self.chart.like(g, format), gone: self.gone.clone(), loose: self.loose.clone(), fallen: self.fallen.clone(), ..new } }
+    pub fn like(&self, g: &Gpu, format: wgpu::TextureFormat, stuff: &Stuff) -> Self { let mut new = Scene::new(g, format, stuff); new.kit.worn = self.kit.worn; Scene { far: self.far, sees: self.sees, meadow: { let mut m = new.meadow; m.sward = self.meadow.sward; m }, pieces: self.pieces.clone(), veiled: self.veiled.clone(), inners: self.inners.clone(), lands: self.lands.clone(), grove: self.grove.clone(), names: (new.names.0.clone(), new.names.1.clone(), self.names.2.clone(), self.names.3, self.names.4.clone()), clouds: new.clouds.like(&self.clouds), stars: new.stars.like(g, &self.stars), chart: self.chart.like(g, format), gone: self.gone.clone(), loose: self.loose.clone(), fallen: self.fallen.clone(), ..new } }
     /// bytes on the card for one piece
-    pub fn weight(&self, key: (u32, u32)) -> u64 { self.pieces.get(&key).map_or(0, |u| u.weight) }
+    pub fn weight(&self, key: (u32, u32)) -> u64 { self.pieces.get(&key).or(self.veiled.get(&key)).map_or(0, |u| u.weight) }
     fn shadows(&self) -> u64 { self.first.as_ref().map_or(0, |_| crate::shade::WEIGHT) }
     fn pictures(&self) -> u64 { self.first.as_ref().and_then(|v| v.target.as_ref()).map_or(0, Target::weight) }
     /// bytes on the card (of those who look only the scene's own view is in it): the pieces of the map, and all the rest, the pictures in the making with it
     pub fn weights(&self) -> [u64; 2] {
         let rooms = self.blocks.size() + self.rects.size() + self.chart.weight() + self.grove.as_ref().map_or(0, Grove::weight) + self.meadow.weight() + self.first.as_ref().map_or(0, |_| crate::meadow::FIELDS) + self.things.weight() + self.lights.weight() + self.puffs.weight() + self.stars.weight() + self.bolt.weight() + self.veils.weight() + self.clouds.weight() + self.first.as_ref().map_or(0, |v| v.clouds.weight()) + self.inners.values().map(|i| i.weight).sum::<u64>();
-        [self.pieces.values().map(|u| u.weight).sum(), self.shadows() + self.fixed + self.names.3 + rooms + self.lands.all.values().map(|l| l.weight).sum::<u64>() + self.pictures()]
+        [self.pieces.values().chain(self.veiled.values()).map(|u| u.weight).sum(), self.shadows() + self.fixed + self.names.3 + rooms + self.lands.all.values().map(|l| l.weight).sum::<u64>() + self.pictures()]
     }
     /// everybody in here with numbers to be turned
     pub fn tuned(&mut self, f: &mut dyn FnMut(&mut dyn piedmont_tune::Tuned)) { f(&mut self.far); f(&mut self.sees.wet); f(&mut self.kit.worn); f(&mut self.meadow.sward); f(&mut self.clouds.march); f(&mut self.stars.shine); if let Some(t) = &mut self.tracer { t.tuned(f) } }
@@ -167,11 +174,21 @@ impl Scene {
         self.names.2 = named(&g.device, &self.names.0, &self.names.1, &self.names.4);
         self.names.3 = weight(&p.levels);
     }
-    pub fn has(&self, key: (u32, u32)) -> bool { self.pieces.contains_key(&key) }
-    pub fn keep(&mut self, f: impl Fn((u32, u32)) -> bool) { self.pieces.retain(|k, _| f(*k)); if let Some(t) = &mut self.tracer { t.keep(&f) } }
+    /// is it here, drawn or not?
+    pub fn has(&self, key: (u32, u32)) -> bool { self.pieces.contains_key(&key) || self.veiled.contains_key(&key) }
+    /// is it here, and drawn?
+    pub fn shows(&self, key: (u32, u32)) -> bool { self.pieces.contains_key(&key) }
+    /// These of the pieces are not drawn, for coarser ground lies where they are; all others are.
+    pub fn veil(&mut self, w: &std::collections::BTreeSet<(u32, u32)>) {
+        let back: Vec<_> = self.veiled.keys().filter(|k| !w.contains(k)).copied().collect();
+        for k in back { if let Some(u) = self.veiled.remove(&k) { self.pieces.insert(k, u); } }
+        for k in w { if let Some(u) = self.pieces.remove(k) { self.veiled.insert(*k, u); } }
+    }
+    pub fn keep(&mut self, f: impl Fn((u32, u32)) -> bool) { self.pieces.retain(|k, _| f(*k)); self.veiled.retain(|k, _| f(*k)); if let Some(t) = &mut self.tracer { t.keep(&f) } }
     /// Puts a piece in its place, in the stead of the one that was there. One without a photograph is grass.
     pub fn put(&mut self, g: &Gpu, key: (u32, u32), p: &Piece) {
         if p.cover.is_some() { self.stamp += 1 }
+        if let Some(u) = self.veiled.remove(&key) { self.pieces.insert(key, u); }
         let d = &g.device;
         let (photo, photo_weight) = match (&p.photo, self.pieces.get(&key)) {
             (None, Some(old)) => (old.photo.clone(), old.photo_weight),
@@ -225,7 +242,7 @@ impl Scene {
     pub fn raise(&mut self, all: &[[i32; 2]]) {
         for k in all { self.gone.remove(k); }
         let all: HashSet<_> = all.iter().collect();
-        self.stale.extend(self.pieces.iter().filter(|(_, u)| u.feet.iter().any(|f| all.contains(&f.at))).map(|p| *p.0));
+        self.stale.extend(self.pieces.iter().chain(&self.veiled).filter(|(_, u)| u.feet.iter().any(|f| all.contains(&f.at))).map(|p| *p.0));
     }
     /// which are to be made anew, each once
     pub fn stale(&mut self) -> std::collections::BTreeSet<(u32, u32)> { std::mem::take(&mut self.stale) }
@@ -237,11 +254,11 @@ impl Scene {
     pub fn lose(&mut self, g: &Gpu, at: [i32; 2]) -> (Vec<Thing>, Option<Tree>) {
         self.gone.insert(at);
         let mut out = (vec![], None);
-        for (key, up) in self.pieces.iter_mut().filter(|(_, u)| u.feet.iter().any(|f| f.at == at)) { tell(&mut self.tracer, *key, &up.feet, at); let (things, tree) = up.lose(g, at); if out.0.is_empty() { out.0 = things } out.1 = out.1.or(tree) }
+        for (key, up) in self.pieces.iter_mut().chain(&mut self.veiled).filter(|(_, u)| u.feet.iter().any(|f| f.at == at)) { tell(&mut self.tracer, *key, &up.feet, at); let (things, tree) = up.lose(g, at); if out.0.is_empty() { out.0 = things } out.1 = out.1.or(tree) }
         out
     }
     /// a tile of the far ground, its corners in the order of `far_idx`; it is drawn when `show_far` says so
-    pub fn put_far(&mut self, g: &Gpu, key: (u32, u32, u32), ground: &[Corner], p: &Photo) {
+    pub fn put_far(&mut self, g: &Gpu, key: (u32, u32, u32), ground: &[Corner], p: &Photo, trees: Option<&[Vec<Tree>; 4]>) {
         let d = &g.device;
         let buffer = |b: &[u8], usage| { let to = d.create_buffer(&wgpu::BufferDescriptor { label: Some("far"), size: b.len() as u64, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); g.queue.write_buffer(&to, 0, b); to };
         self.lands.idx.get_or_insert_with(|| { let i = far_idx(); (buffer(bytes(&i), wgpu::BufferUsages::INDEX), i.len() as u32 / 4) });
@@ -251,14 +268,42 @@ impl Scene {
         let (photo, cover) = (photo(d, &g.queue, Some(p)), levels(d, &g.queue, "cover", &[], wgpu::TextureFormat::Rgba8Unorm, [0; 4]));
         let own = d.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.own, entries: &[view(0, &photo), view(1, &cover)] });
         if let Some(t) = &mut self.tracer { t.put_far(g, key, ground, &photo, &cover) }
-        self.lands.all.insert(key, Land { weight: weight(&p.levels) + bytes(ground).len() as u64, round: ([0, 1, 2].map(|i| (lo[i] + hi[i]) / 2.0), (0..3).map(|i| (hi[i] - lo[i]).powi(2)).sum::<f32>().sqrt() / 2.0), ground: buffer(bytes(ground), wgpu::BufferUsages::VERTEX), own });
+        self.lands.all.insert(key, Land { weight: weight(&p.levels) + bytes(ground).len() as u64 + trees.map_or(0, |t| t.iter().map(|t| std::mem::size_of_val(&t[..]) as u64).sum()), trees: trees.map(|t| Arc::new([0, 1, 2, 3].map(|i| (t[i].clone(), (!t[i].is_empty()).then(|| (buffer(bytes(&t[i]), wgpu::BufferUsages::VERTEX), t[i].len() as u32)))))), round: ([0, 1, 2].map(|i| (lo[i] + hi[i]) / 2.0), (0..3).map(|i| (hi[i] - lo[i]).powi(2)).sum::<f32>().sqrt() / 2.0), ground: buffer(bytes(ground), wgpu::BufferUsages::VERTEX), own, posts: Arc::new(ground[..POSTS].iter().map(|c| c.at).collect()), deep: ground.get(POSTS).map_or(5.0, |c| ground[0].at[1] - c.at[1]) });
+        self.lands.hollow.remove(&key);
+        self.hollow(g);
+    }
+    /// the trees that stand on the far ground that is drawn, and the ball round all of that tile
+    fn wood(lands: &Lands) -> impl Iterator<Item = (([f32; 3], f32), &Wood)> { lands.shown.iter().filter_map(|(k, q, _)| { let l = lands.all.get(k)?; Some((l.round, q, l.trees.as_ref()?)) }).flat_map(|(r, q, t)| t.iter().zip(q).filter(|t| *t.1).map(move |t| (r, t.0))) }
+    /// where its posts are, row by row from its north-west corner
+    pub fn posts(&self, key: (u32, u32, u32)) -> Option<Arc<Vec<[f32; 3]>>> { self.lands.all.get(&key).map(|l| l.posts.clone()) }
+    /// does a tile of the far ground have its trees with it?
+    pub fn wooded(&self, key: (u32, u32, u32)) -> bool { self.lands.all.get(&key).is_some_and(|l| l.trees.is_some()) }
+    /// what has something left out of it gets triangles of its own
+    fn hollow(&mut self, g: &Gpu) {
+        let Lands { all, shown, hollow, .. } = &mut self.lands;
+        hollow.retain(|k, h| all.contains_key(k) && shown.iter().any(|s| s.0 == *k && s.1 == h.quarters && s.2 == h.cut));
+        for (key @ (z, x, y), quarters, cut) in shown.iter().filter(|s| !s.2.is_empty()) {
+            let Some(l) = all.get(key).filter(|_| !hollow.contains_key(key)) else { continue };
+            let squares: Vec<[u32; 3]> = cut.iter().map(|c| { let up = c.0 - z; let n = QUADS >> up; [(c.1 - (x << up)) * n, (c.2 - (y << up)) * n, n] }).collect();
+            let (idx, edge) = far_cut(*quarters, &squares);
+            let row = QUADS + 1;
+            let corner = |i: u32, down: f32| { let p = l.posts[i as usize]; Corner { at: [p[0], p[1] - down, p[2]], n: [0, i16::MAX, 0, i16::MAX / 2], uv: [(i % row) as f32 / QUADS as f32, (i / row) as f32 / QUADS as f32] } };
+            // (it is seen from both sides)
+            let walls: Vec<Corner> = edge.iter().flat_map(|[a, b]| { let [a, b, c, e] = [corner(*a, 0.0), corner(*b, 0.0), corner(*a, l.deep), corner(*b, l.deep)]; [a, c, b, b, c, e, a, b, c, b, e, c] }).collect();
+            let buffer = |b: &[u8], usage| { let to = g.device.create_buffer(&wgpu::BufferDescriptor { label: Some("far, in part"), size: (b.len() as u64).next_multiple_of(4).max(4), usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); if !b.is_empty() { g.queue.write_buffer(&to, 0, b) } to };
+            hollow.insert(*key, Hollow { quarters: *quarters, cut: cut.clone(), n: idx.len() as u32, idx: buffer(bytes(&idx), wgpu::BufferUsages::INDEX), m: walls.len() as u32, walls: buffer(bytes(&walls), wgpu::BufferUsages::VERTEX) });
+        }
     }
     /// Where one looks from, before pieces are put: metres east and south, and how high over the ground; `finest`: the level they are of. Which of them are to be put once more.
     pub fn from(&mut self, finest: u32, at: [f64; 3]) -> Vec<(u32, u32)> { { let held = if self.tracer.is_some() { self.weights().iter().sum() } else { 0 }; self.tracer.as_mut().map_or(vec![], |t| t.from(finest, at, held)) } }
     /// pieces that show no ground of their own
     pub fn coarse(&self) -> Vec<(u32, u32)> { self.tracer.as_ref().map_or(vec![], |t| t.coarse()) }
     pub fn keep_far(&mut self, f: impl Fn((u32, u32, u32)) -> bool) { self.lands.all.retain(|k, _| f(*k)); if let Some(t) = &mut self.tracer { t.keep_far(&f) } }
-    pub fn show_far(&mut self, s: Vec<((u32, u32, u32), [bool; 4])>) { if let Some(t) = &mut self.tracer { t.show_far(&s) } self.lands.shown = s }
+    /// Which tiles of the far ground are drawn, which of their quarters, and which finer ones, at most four levels, are left out of those.
+    /// (Rays know quarters only: they meet the coarse ground there as well.)
+    pub fn show_far(&mut self, g: &Gpu, s: Vec<((u32, u32, u32), [bool; 4], Vec<(u32, u32, u32)>)>) { if let Some(t) = &mut self.tracer { t.show_far(&s.iter().map(|s| (s.0, s.1)).collect::<Vec<_>>()) } self.lands.shown = s; self.hollow(g) }
+    /// the tiles of the far ground that are drawn, which of their quarters, north-west, north-east, south-west, south-east, and what is left out of those
+    pub fn lands(&self) -> impl Iterator<Item = &((u32, u32, u32), [bool; 4], Vec<(u32, u32, u32)>)> + '_ { self.lands.shown.iter().filter(|s| self.lands.all.contains_key(&s.0)) }
     /// what the card itself took for pictures drawn a moment ago, in milliseconds; none: it does not tell
     pub fn took(&mut self) -> Option<Vec<f64>> { self.first.as_mut().and_then(View::took) }
     /// ms of one of the last pictures by what was drawn, each once; it comes with `took`
@@ -324,7 +369,7 @@ impl Scene {
         self.rects.fill(g, s.rects);
         let rooms = self.room_lamps();
         let at_blocks = self.blocks.fill(g, s.blocks);
-        if let Some(w) = &mut self.grove { (w.swap, w.low) = (self.far.trees as f32, self.far.low as f32); let thick = LOW * (4.0 * w.low).min(1.0); let within = w.within(&s.eye, size[1]); w.aim(g, &s.eye, size[1], &open, &v.shade, s.sky.light.lamp, s.seconds, self.pieces.values().filter_map(|t| t.trees.as_ref().map(|w| (t.round, &w.0))).filter(|t| near(&s.eye, t.0) < within).map(|t| &t.1[..]).chain([&self.fallen[..]]).chain(self.pieces.values().filter(|t| near(&s.eye, t.round) < within.min(thick)).filter_map(|t| t.low.as_ref()).flat_map(|w| w.0.chunks(HEAP).zip(w.1.iter())).filter(|(_, b)| near(&s.eye, **b) < within.min(thick)).map(|t| t.0))) }
+        if let Some(w) = &mut self.grove { (w.swap, w.low) = (self.far.trees as f32, self.far.low as f32); let thick = LOW * (4.0 * w.low).min(1.0); let within = w.within(&s.eye, size[1]); w.aim(g, &s.eye, size[1], &open, &v.shade, s.sky.light.lamp, s.seconds, self.pieces.values().filter_map(|t| t.trees.as_ref().map(|w| (t.round, &w.0))).filter(|t| near(&s.eye, t.0) < within).map(|t| &t.1[..]).chain(Self::wood(&self.lands).filter(|t| near(&s.eye, t.0) < within).map(|t| &t.1.0[..])).chain([&self.fallen[..]]).chain(self.pieces.values().filter(|t| near(&s.eye, t.round) < within.min(thick)).filter_map(|t| t.low.as_ref()).flat_map(|w| w.0.chunks(HEAP).zip(w.1.iter())).filter(|(_, b)| near(&s.eye, **b) < within.min(thick)).map(|t| t.0))) }
         let fields = self.meadow.aim(g, &mut v.fields, &s.eye, size[1], &open, self.stamp ^ (u64::from(s.sea.is_some()) << 63), s.ground);
         let props: Vec<&[Thing]> = self.pieces.values().filter(|t| !t.props.is_empty() && near(&s.eye, t.round) < self.far.props as f32).map(|t| &t.props[..]).collect();
         let (menu, shows) = (s.weather.kept, self.kit.worn.shows as f32);
@@ -421,15 +466,24 @@ impl Scene {
             }
             if let Some((idx, n)) = &self.lands.idx {
                 r.set_index_buffer(idx.slice(..), wgpu::IndexFormat::Uint16);
-                for (l, q) in self.lands.shown.iter().filter_map(|(k, q)| Some((self.lands.all.get(k)?, q))).filter(|l| in_view(&open, l.0.round)) {
+                for (l, q) in self.lands.shown.iter().filter(|s| !self.lands.hollow.contains_key(&s.0)).filter_map(|(k, q, _)| Some((self.lands.all.get(k)?, q))).filter(|l| in_view(&open, l.0.round)) {
                     r.set_bind_group(1, &l.own, &[]);
                     r.set_vertex_buffer(0, l.ground.slice(..));
                     // (quarters that follow each other are one draw)
                     let mut i = 0;
                     while i < 4 { let from = i; while i < 4 && q[i] { i += 1 } if i > from { r.draw_indexed(from as u32 * n..i as u32 * n, 0, 0..1); self.triangles += (i - from) as u32 * n / 3; self.draws += 1 } else { i += 1 } }
                 }
+                for (l, h) in self.lands.hollow.iter().filter_map(|(k, h)| Some((self.lands.all.get(k)?, h))).filter(|l| in_view(&open, l.0.round)) {
+                    r.set_bind_group(1, &l.own, &[]);
+                    r.set_vertex_buffer(0, l.ground.slice(..));
+                    r.set_index_buffer(h.idx.slice(..), wgpu::IndexFormat::Uint16);
+                    r.draw_indexed(0..h.n, 0, 0..1);
+                    if h.m > 0 { r.set_vertex_buffer(0, h.walls.slice(..)); r.draw(0..h.m, 0..1) }
+                    self.triangles += (h.n + h.m) / 3;
+                    self.draws += 2;
+                }
             }
-            if let Some(w) = self.grove.as_ref().filter(|_| self.trees) { let [t, n] = w.draw(&mut r, seen.iter().filter(|t| in_view(&open, t.round)).flat_map(|t| t.trees.iter().map(|t| &t.1).chain(t.low.iter().filter(|_| near(&s.eye, t.round) < LOW * (4.0 * self.far.low as f32).min(1.0)).map(|t| &t.2)))); self.triangles += t; self.draws += n }
+            if let Some(w) = self.grove.as_ref().filter(|_| self.trees) { let [t, n] = w.draw(&mut r, seen.iter().filter(|t| in_view(&open, t.round)).flat_map(|t| t.trees.iter().map(|t| &t.1).chain(t.low.iter().filter(|_| near(&s.eye, t.round) < LOW * (4.0 * self.far.low as f32).min(1.0)).map(|t| &t.2))).chain(Self::wood(&self.lands).filter(|t| in_view(&open, t.0)).filter_map(|t| t.1.1.as_ref()))); self.triangles += t; self.draws += n }
             if self.grass { let [t, n] = self.meadow.draw(&v.fields, &mut r); self.triangles += t; self.draws += n }
             self.things.under(&mut r);
             // last, so that only what is left open is painted
