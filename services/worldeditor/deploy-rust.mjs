@@ -116,15 +116,29 @@ export async function live({ url, assets, version, log = console.log, fetch = gl
   }
   if (has !== version) wrong.push(`it says it is version ${has}, and not ${version}`)
   const some = assets.filter((a) => a.map), few = some.filter((_, i) => i % Math.max(1, Math.floor(some.length / 12)) === 0)
-  for (const a of [...assets.filter((a) => ['/index.html', '/main.js', '/favicon.ico'].includes(a.path)), ...few]) {
-    const r = await fetch(url + (a.path === '/index.html' ? '/' : a.path)).catch((e) => ({ ok: false, status: e.message, headers: new Headers() }))
-    if (!r.ok) { wrong.push(`${a.path}: ${r.status}`); continue }
-    if (md5(Buffer.from(await r.arrayBuffer())) !== md5(a.body ?? await readFile(a.file))) wrong.push(`${a.path} is another file there`)
-    if (r.headers.get('x-answered-by')) wrong.push(`${a.path} was answered by the script, which counts`)
-    if (a.map && !/immutable/.test(r.headers.get('cache-control') ?? '')) wrong.push(`${a.path} is not kept by browsers`)
+  /** what is wrong with one file; nothing: it is as it was sent */
+  const faults = async (a) => {
+    try {
+      const r = await fetch(url + (a.path === '/index.html' ? '/' : a.path), { cache: 'no-store' }), out = []
+      if (!r.ok) return [`${a.path}: ${r.status}`]
+      if (md5(Buffer.from(await r.arrayBuffer())) !== md5(a.body ?? await readFile(a.file))) out.push(`${a.path} is another file there`)
+      if (r.headers.get('x-answered-by')) out.push(`${a.path} was answered by the script, which counts`)
+      if (a.map && !/immutable/.test(r.headers.get('cache-control') ?? '')) out.push(`${a.path} is not kept by browsers`)
+      return out
+    } catch (e) { return [`${a.path}: ${e.message}`] }
   }
-  if (wrong.length) throw new Error(`${url} is not as it should be: ${wrong.slice(0, 5).join('; ')}. \`--back\` puts the version before online again`)
-  log(`live: ${url} is version ${version}; ${few.length} of the maps' files looked at, none of them answered by the script`)
+  // (one place may have the new version.json while another still answers with the old files: each has as long as the version had.
+  // Where the version itself never came, once is enough)
+  let late = 0
+  const looked = await Promise.all([...assets.filter((a) => ['/index.html', '/main.js', '/favicon.ico'].includes(a.path)), ...few].map(async (a) => {
+    let bad = await faults(a)
+    if (bad.length && has === version) late++
+    for (let i = 1; i < tries && bad.length && has === version; i++) { await new Promise((y) => setTimeout(y, wait)); bad = await faults(a) }
+    return bad
+  }))
+  wrong.push(...looked.flat())
+  if (wrong.length) throw new Error(`${url} is not as it should be, after ${Math.round((tries - 1) * wait / 1000)} s of asking again: ${wrong.slice(0, 5).join('; ')}. \`--back\` puts the version before online again`)
+  log(`live: ${url} is version ${version}; ${few.length} of the maps' files looked at, none of them answered by the script${late ? `; ${late} files were there only when asked again` : ''}`)
 }
 
 /** `n` hands that take from one list, none sooner than `every` ms after the one before; the first that fails ends all */
