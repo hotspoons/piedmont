@@ -91,7 +91,7 @@ pub fn rocks(beds: &Beds, plan: &Plan, points: &[[f32; 3]], each: f64) -> Vec<Th
         if c > 0.2 * each { continue }
         let Some(n) = beds.near(x, z).filter(|n| n.whole >= 1.0 && n.share() > 0.25) else { continue };
         let wild = (0.35 + n.rough / 9.0 + n.slope * 12.0).min(1.8);
-        if c >= MANY[usize::from(n.bed.min(3))] * wild * each || plan.edge_in(x, z, 1.0).is_some_and(|d| d < 1.0) { continue }
+        if c >= MANY[usize::from(n.bed.min(3))] * n.stones * wild * each || plan.edge_in(x, z, 1.0).is_some_and(|d| d < 1.0) { continue }
         let (a, b) = (chance(z, x + 7.0), chance(x + 31.0, z));
         // many small and few big; the big ones where it is wild, and none wider than a third of the stream
         let size = if n.bed == 3 { 0.4 + 1.9 * a * a * wild } else { 0.2 + 0.5 * a * a }.min(0.3 + n.half * 0.6);
@@ -409,15 +409,19 @@ pub fn scars(w: &World) -> Vec<Thing> {
             Thing { shape, m: [[(cos * w) as f32, (sin * out * l) as f32, (sin * d) as f32, (x + sin * off) as f32], [0.0, l as f32, 0.0, foot as f32], [(-sin * w) as f32, (cos * out * l) as f32, (cos * d) as f32, (z + cos * off) as f32]], tint: [root(c); 4] }
         };
         let (dark, open) = ((1.0 + 1.6 * s.took).min(s.high * 1.9), (0.5 + 1.1 * s.took).min(s.high * 1.6));
-        let mut all = vec![put(burnt, to, 0.0, y - dark / 2.0, [r * 1.06, dark, r * 1.06], 0.0, [0.035, 0.03, 0.026])];
+        let mut all = vec![put(burnt, to, 0.0, y - dark / 2.0, [r * 1.05, dark, r * 1.05], 0.0, [1.0; 3])];
         // (what hardly reached it only blackened it)
         if s.took < 0.2 { return all }
-        all.push(put(torn, to, 0.0, y - open / 2.0, [r * 1.085, open, r * 1.085], 0.0, [0.34, 0.23, 0.13]));
-        for i in 0..4 + (s.took * 10.0) as usize {
+        all.push(put(torn, to, 0.0, y - open / 2.0, [r * 1.085, open, r * 1.085], 0.0, [1.0; 3]));
+        // (long and thin, as wood breaks: they stand out all round the edge of the hollow, the lower ones the furthest)
+        let n = 10 + (s.took * 16.0) as usize;
+        for i in 0..n {
             let c = |k: f64| chance(x + i as f64 * 3.7 + k, z - i as f64 * 1.9 - k);
-            let (wide, long) = (r * (0.10 + 0.16 * c(1.0)), (0.14 + 0.34 * c(2.0)) * (0.6 + 0.6 * s.took));
-            let k = 0.7 + 0.5 * c(5.0);
-            all.push(put(splinter, to + (c(0.0) - 0.5) * 1.3, r, y + (c(4.0) - 0.6) * open * 0.8, [wide, long, wide * 0.5], 0.1 + 0.5 * c(3.0), [0.46 * k, 0.31 * k, 0.17 * k]))
+            let round = (i as f64 + 0.7 * c(0.0)) / n as f64 * std::f64::consts::TAU;
+            let (side, up) = round.sin_cos();
+            let (wide, long) = (r * (0.04 + 0.07 * c(1.0)), (0.14 + 0.36 * c(2.0) * c(6.0)) * (0.7 + 0.5 * s.took));
+            let k = 0.65 + 0.5 * c(5.0);
+            all.push(put(splinter, to + side * 0.7, r * 1.02, y + up * open * 0.4 - if up > 0.0 { long * 0.5 } else { 0.0 }, [wide, long, wide * 0.9], 0.15 + 0.35 * c(3.0) + 0.3 * (-up).max(0.0), [0.42 * k, 0.26 * k, 0.13 * k]))
         }
         all
     }).collect()
@@ -425,6 +429,8 @@ pub fn scars(w: &World) -> Vec<Thing> {
 /// Everything that was broken off, on its way or lying there: its shapes, and the trees go to the scene.
 pub fn fallen(g: &Gpu, s: &mut Scene, w: &World) -> Vec<Thing> {
     let all = &w.solid.wreck.all;
+    // (what was repaired since the last picture)
+    if s.raised != w.solid.raised { s.raised = w.solid.raised; let back: Vec<_> = s.gone.iter().filter(|k| !w.solid.gone.contains(*k)).copied().collect(); s.raise(&back) }
     if w.solid.gone.is_empty() { s.forget(); return vec![] }
     if all.is_empty() && s.loose.is_empty() { return vec![] }
     for f in all { if !s.loose.contains_key(&f.n) { let had = s.lose(g, foot(f.post.at)); s.loose.insert(f.n, had); } }

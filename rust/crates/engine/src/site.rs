@@ -2,7 +2,7 @@
 //! `x` is metres east of the map's anchor, `z` metres south, `y` up.
 use piedmont_core::Long;
 use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, pack, terrain::{bytes_slowly, grid_slowly, heights_slowly, rim, stride_for, wall, Grid, Raster}};
-use crate::{doors::Doors, bridge::Bridges, files::{breath, Files, Work}, outer::{self, Id, Lie, Look, Outer}, parked::Group, part::Part, reach::Reach, plan::{network_of, Building, Floors, Plan, Road}, solid::Posts, streams::Beds, water::{fall, Waters, Wet}};
+use crate::{doors::Doors, bridge::Bridges, files::{breath, Files, Work}, outer::{self, Id, Lie, Look, Outer}, parked::Group, part::Part, reach::Reach, regions::Regions, plan::{network_of, Building, Floors, Plan, Road}, solid::Posts, streams::Beds, water::{fall, Waters, Wet}};
 use serde_json::Value;
 use std::{collections::{BTreeMap, BTreeSet, VecDeque}, ops::Deref, sync::{Arc, Mutex, OnceLock}};
 use wide::{f32x4, f64x2};
@@ -229,6 +229,8 @@ pub struct Site {
     pub wet: Arc<Wet>, pub sea: bool, sea_at: Option<[f64; 2]>,
     /// `place`: how many degrees east and north the map's middle is
     pub name: String, pub bbox: [f64; 4], pub place: [f64; 2], pub plan: Arc<Plan>,
+    /// how nature looks here
+    pub regions: Arc<Regions>,
     /// the roads and crossings as the traffic's network reads them
     pub network: String,
     pub tiles: BTreeMap<Key, Arc<Tile>>,
@@ -331,11 +333,17 @@ impl Site {
         let vt = &m["vt"];
         let there: BTreeSet<Cell> = ["cells", "buildings", "branch"].iter().flat_map(|k| vt[*k].as_array().into_iter().flatten()).map(|c| (n(&c["x"]) as i32, n(&c["y"]) as i32)).collect();
         let up = Arc::new(Bridges::read(beside.bridges, &m));
-        let base = Arc::new(Part::of(&m, &up));
+        let bbox_ = [0, 1, 2, 3].map(|i| n(&m["bbox"][i]));
+        // (a map may have files of its own over ours)
+        let own: Vec<_> = m["regions"].as_array().into_iter().flatten().map(|f| (crate::regions::By::Plugin, f.clone())).collect();
+        let regions = Arc::new(Regions::of([n(&a["lon"]), n(&a["lat"])], bbox_, &m["geology"]["units"], &own));
+        let mut base = Part::of(&m, &up);
+        base.water.settle(&regions);
+        let base = Arc::new(base);
         let cells = (!there.is_empty()).then(|| Cells { size: vt["size_m"].as_f64().unwrap_or(1000.0), dir: vt["dir"].as_str().unwrap_or("vt/0").into(), base: base.clone(), up: up.clone(), there, have: BTreeMap::new(), out: BTreeSet::new(), near: None, making: false, laid: false, net: None, netting: false });
-        let wet = Arc::new(Wet::read(&m["water"]));
+        let wet = Arc::new(base.water.clone());
         let plan = Arc::new(Plan::of(vec![base]));
-        Ok(Site { waves: Default::default(), lee: Reach::default(), now: 0.0, water: Waters::of(&wet), beds: Beds::of(&wet, &plan), doors: Doors::default(), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan, network: network_of(&m), text, papers: vec![], night: None, green: None, bare: Arc::default(), ramps: Arc::default(), spots: vec![], tiles: BTreeMap::new(), drawn: BTreeMap::new(), broken: BTreeMap::new(), tries: BTreeMap::new(), calls: 0, eye: None, outer, anchor, past, files, out: BTreeSet::new(), todo: VecDeque::new(), here: Here::default(), quiet: None, last: [0.0; 2], looks: vec![Look::default()], then: 0.0, refused: 0, thrown: 0, waits: false, seen: vec![], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, built: None, wide: None, reach: FAR, wanted: vec![], entries })
+        Ok(Site { regions, waves: Default::default(), lee: Reach::default(), now: 0.0, water: Waters::of(&wet), beds: Beds::of(&wet, &plan), doors: Doors::default(), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan, network: network_of(&m), text, papers: vec![], night: None, green: None, bare: Arc::default(), ramps: Arc::default(), spots: vec![], tiles: BTreeMap::new(), drawn: BTreeMap::new(), broken: BTreeMap::new(), tries: BTreeMap::new(), calls: 0, eye: None, outer, anchor, past, files, out: BTreeSet::new(), todo: VecDeque::new(), here: Here::default(), quiet: None, last: [0.0; 2], looks: vec![Look::default()], then: 0.0, refused: 0, thrown: 0, waits: false, seen: vec![], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, built: None, wide: None, reach: FAR, wanted: vec![], entries })
     }
     /// Is a piece that failed asked for once more? Not at once: a network that is gone for a moment is not back in a millisecond.
     fn again(&mut self, p: Piece) -> bool {
@@ -715,7 +723,8 @@ impl Site {
                 c.out.remove(&k);
                 if r.is_err() && c.have.get(&k).is_some_and(|p| p.whole) { return false }
                 // (one that cannot be read is empty until it can be)
-                let p = r.unwrap_or_else(|e| { self.broken.insert((k.0 as u32, k.1 as u32), e); Part { whole: true, ..Part::default() } });
+                let mut p = r.unwrap_or_else(|e| { self.broken.insert((k.0 as u32, k.1 as u32), e); Part { whole: true, ..Part::default() } });
+                p.water.settle(&self.regions);
                 if whole || !c.have.get(&k).is_some_and(|p| p.whole) { c.have.insert(k, Arc::new(p)); }
                 return true;
             }

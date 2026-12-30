@@ -29,7 +29,7 @@ pub fn photo(d: &wgpu::Device, q: &wgpu::Queue, p: Option<&Photo>) -> wgpu::Text
     levels(d, q, "photo", &p.levels, match p.form { Form::Dots => wgpu::TextureFormat::Rgba8UnormSrgb, Form::Etc => wgpu::TextureFormat::Etc2Rgb8UnormSrgb, Form::Bc => wgpu::TextureFormat::Bc1RgbaUnormSrgb }, [0; 4])
 }
 /// What all views share. `frame` and `lamps` are written anew for each picture of each view, which is why each has a submit of its own.
-pub struct Kit { pub layout: wgpu::BindGroupLayout, least: wgpu::BindGroupLayout, pub(crate) frame: wgpu::Buffer, /** the lamps round the eye */ pub lamps: wgpu::Buffer, pub(crate) samplers: [wgpu::Sampler; 3], /** stone, wear, litter, sward */ made: [wgpu::TextureView; 4], /** how well places are kept */ pub(crate) worn: crate::scene::Worn, /** `Far::close` of scene.rs */ pub close: f32 }
+pub struct Kit { pub layout: wgpu::BindGroupLayout, least: wgpu::BindGroupLayout, pub(crate) frame: wgpu::Buffer, /** the lamps round the eye */ pub lamps: wgpu::Buffer, pub(crate) samplers: [wgpu::Sampler; 3], /** stone, wear, litter, sward */ made: [wgpu::TextureView; 4], /** how well places are kept */ pub(crate) worn: crate::scene::Worn, /** `Far::close` of scene.rs */ pub close: f32, /** how often as bright the film has the next picture: `Tracer::eyes`, and 1 for all others */ pub(crate) opened: f32 }
 /// What the programs read of one view. `common`: every program of the scene; `plain`: the least of it, for what draws what the others read; `table`: the sky as it is from up there, and which that is
 pub struct Reads { pub common: wgpu::BindGroup, pub plain: wgpu::BindGroup, table: wgpu::Texture, made: [wgpu::TextureView; 6], stamp: u64 }
 /// bytes of a view's sky on the card
@@ -70,7 +70,7 @@ impl Kit {
         let (plain, srgb) = (wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureFormat::Rgba8UnormSrgb);
         let made = [levels(d, q, "stone", &stuff.stone, plain, [128; 4]), levels(d, q, "wear", &stuff.wear, plain, [128; 4]), levels(d, q, "litter", &stuff.litter, srgb, [96, 80, 60, 255]), levels(d, q, "sward", &stuff.sward, plain, [128; 4])];
         let samplers = [repeated, held, shade.sampler.clone()];
-        Kit { layout, least, frame, lamps, samplers, made, worn: Default::default(), close: 1.0 }
+        Kit { layout, least, frame, lamps, samplers, made, worn: Default::default(), close: 1.0, opened: 1.0 }
     }
     /// what one more view reads, with the shadows and the clouds that are its own
     pub fn reads(&self, d: &wgpu::Device, shade: &wgpu::TextureView, clouds: [&wgpu::TextureView; 4]) -> Reads {
@@ -120,7 +120,9 @@ impl Kit {
         let t = (cam.fov.to_radians() / 2.0).tan();
         let v = |a: [f64; 3], k: f64, w: f64| [(a[0] * k) as f32, (a[1] * k) as f32, (a[2] * k) as f32, w as f32];
         let (w, h) = (size[0] as f32, size[1] as f32);
-        let f = Frame { clip, right: v(x, t * f64::from(w / h), 0.0), up: v(y, t, 0.0), ahead: v(z, -1.0, 0.0), eye: v(cam.eye, 1.0, seconds % 3600.0), size: [w, h, 1.0 / w, 1.0 / h], light: sky.light, shade, clouds, lies: weather.lies, wet: [weather.wet[0], weather.wet[1], weather.kept, self.close], worn: [self.worn.shows as f32, 0.0, 0.0, 0.0], breeze: swell.breeze, tide: [sea.map_or(-1e9, |s| s[0]), weather.rain, swell.lean(), swell.fetch], shore: swell.shore.as_ref().filter(|s| s.stamp > 0).map_or([0.0; 4], |s| [s.corner[0] - s.step / 2.0, s.corner[1] - s.step / 2.0, 1.0 / (s.step * s.side as f32), 1.0]), band: swell.band, row: swell.row, pane: [pane.origin[0] as f32, pane.origin[1] as f32, 1.0 / w, 1.0 / h] };
+        let mut light = sky.light;
+        light.film[3] *= self.opened;
+        let f = Frame { clip, right: v(x, t * f64::from(w / h), 0.0), up: v(y, t, 0.0), ahead: v(z, -1.0, 0.0), eye: v(cam.eye, 1.0, seconds % 3600.0), size: [w, h, 1.0 / w, 1.0 / h], light, shade, clouds, lies: weather.lies, wet: [weather.wet[0], weather.wet[1], weather.kept, self.close], worn: [self.worn.shows as f32, 0.0, 0.0, 0.0], breeze: swell.breeze, tide: [sea.map_or(-1e9, |s| s[0]), weather.rain, swell.lean(), swell.fetch], shore: swell.shore.as_ref().filter(|s| s.stamp > 0).map_or([0.0; 4], |s| [s.corner[0] - s.step / 2.0, s.corner[1] - s.step / 2.0, 1.0 / (s.step * s.side as f32), 1.0]), band: swell.band, row: swell.row, pane: [pane.origin[0] as f32, pane.origin[1] as f32, 1.0 / w, 1.0 / h] };
         q.write_buffer(&self.frame, 0, bytes(&[f]));
         if r.stamp != sky.stamp && sky.table.len() == (SKY[0] * SKY[1] * 3) as usize {
             r.stamp = sky.stamp;

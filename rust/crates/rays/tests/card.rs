@@ -9,13 +9,19 @@ fn gpu_with(less: fn(&mut wgpu::Limits)) -> Option<Gpu> {
     let mut why = String::new();
     let i = wgpu::Instance::new(wgpu::InstanceDescriptor { backends: wgpu::Backends::VULKAN, ..wgpu::InstanceDescriptor::new_without_display_handle_from_env() });
     let g = pollster::block_on(Gpu::open_with(i, None, |a| able(a).map(|(f, mut l)| { less(&mut l); (f, l) }).map_err(|e| why = e).ok())).map_err(|e| why = e).ok();
-    if !why.is_empty() { eprintln!("not tried: {why}"); return None }
+    if !why.is_empty() { eprintln!("not tried: {why}"); untried(&why); return None }
     g
+}
+/// A test that found no card passes, and nobody is shown what one that passes has to say: so it is written down for `land.sh`, which tells it.
+fn untried(why: &str) {
+    let Some(to) = std::env::var_os("PIEDMONT_UNTRIED") else { return };
+    let line = format!("{}: {}\n", std::thread::current().name().unwrap_or("?"), why.replace('\n', " "));
+    std::io::Write::write_all(&mut std::fs::OpenOptions::new().create(true).append(true).open(to).unwrap(), line.as_bytes()).unwrap();
 }
 /// a piece of nothing but ground
 fn bare(ground: Vec<Corner>, idx: Vec<u32>) -> Piece { Piece { ground, idx, photo: Some(Photo::default()), ..Default::default() } }
 /// forty metres of flat ground, the block two metres high that stands on it, and the light of a clear day
-struct Lawn { g: Gpu, s: Scene, knobs: Rc<RefCell<Knobs>>, sky: Sky, lamps: Vec<Lamp>, puffs: Vec<Puff>, dry: Vec<[f32; 5]>, eye: Option<Eye>, /** each picture on its own, or one of a row */ still: bool }
+struct Lawn { g: Gpu, s: Scene, knobs: Rc<RefCell<Knobs>>, sky: Sky, lamps: Vec<Lamp>, puffs: Vec<Puff>, dry: Vec<[f32; 5]>, eye: Option<Eye>, /** each picture on its own, or one of a row */ still: bool, /** when the next picture is, and how long after it the one after it, s */ when: [f64; 2] }
 const SIZE: [u32; 2] = [96, 64];
 impl Lawn {
     fn new(preset: &str) -> Option<Lawn> { Lawn::on(gpu()?, preset) }
@@ -33,7 +39,7 @@ impl Lawn {
         s.keep(|k| k == (0, 0));
         let side = 0.6f32;
         let light = Light { lamp: [side, 0.8, 0.0, 0.0], sun: [3.0, 3.0, 3.0, 0.0], sun_dir: [side, 0.8, 0.0, 1.0], haze: [0.0, 100.0, 0.0, 0.0], film: [1.0, 1.0, 1.0, 1.0], grade: [0.0, 1.0, 1.0, 0.0], zenith: [0.0, 0.0, 0.0, 0.25], tint: [1.0; 4], rule: [0.07, 0.5, 1.0, 1.0], blade: [0.05, 0.1, 0.02, 0.0], tip: [0.1, 0.15, 0.04, 0.0], sward: [0.05, 0.1, 0.02, 1.0], ..Default::default() };
-        Some(Lawn { g, s, knobs, sky: Sky { light, table: Arc::new((0..48 * 32).flat_map(|_| [0.2, 0.4, 0.9]).collect()), stamp: 1, night: None }, lamps: vec![], puffs: vec![], dry: vec![], eye: None, still: true })
+        Some(Lawn { g, s, knobs, sky: Sky { light, table: Arc::new((0..48 * 32).flat_map(|_| [0.2, 0.4, 0.9]).collect()), stamp: 1, night: None }, lamps: vec![], puffs: vec![], dry: vec![], eye: None, still: true, when: [0.0; 2] })
     }
     /// From the south, a little up: the block's shadow lies to the left. The mean colour of four by four dots at each place.
     fn see<const N: usize>(&mut self, x: f32, sea: Option<[f32; 2]>, at: [[usize; 2]; N]) -> [[f32; 3]; N] {
@@ -41,7 +47,8 @@ impl Lawn {
         let eye = Eye { eye: [0.0, 4.0, 12.0], at: [0.0, 1.0, 0.0], up: [0.0, 1.0, 0.0], fov: 50.0 };
         let eye = self.eye.unwrap_or(eye);
         let t = self.g.canvas(SIZE);
-        self.s.draw(&self.g, &Shot { eye, sky: &self.sky, clouds: None, weather: Weather::default(), still: self.still, blocks: &[block], things: &[], puffs: &self.puffs, veils: &[], built: (0, &[]), lamps: &self.lamps, own: (0, 0.0), rects: &[], letters: None, seconds: 0.0, sea, swell: &Default::default(), dry: &self.dry, holes: None, ground: &|_, _| Some(0.0) }, &t.create_view(&Default::default()), SIZE);
+        self.s.draw(&self.g, &Shot { eye, sky: &self.sky, clouds: None, weather: Weather::default(), still: self.still, blocks: &[block], things: &[], puffs: &self.puffs, veils: &[], built: (0, &[]), lamps: &self.lamps, own: (0, 0.0), rects: &[], letters: None, seconds: self.when[0], sea, swell: &Default::default(), dry: &self.dry, holes: None, ground: &|_, _| Some(0.0) }, &t.create_view(&Default::default()), SIZE);
+        self.when[0] += self.when[1];
         let c = self.g.copy(&t, |_| ());
         self.g.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         let rgb = c.rgb().unwrap();
@@ -186,6 +193,54 @@ fn under() -> Vec<Corner> {
 const LAND: (u32, u32, u32) = (FINEST - 4, 1, 1);
 /// Shows the coarse ground where pieces have none of their own: a sixteenth of its side is a piece, so a quarter of it is hidden only while all in it are whole.
 fn lay(l: &mut Lawn) { let coarse = l.s.coarse(); l.s.show_far(&l.g, vec![(LAND, std::array::from_fn(|q| coarse.iter().any(|(x, y)| (x - EACH >= EACH / 2) == (q % 2 == 1) && (y - EACH >= EACH / 2) == (q > 1))), vec![])]) }
+/// Coarse ground lies over the fine here, so that one sees which of the two is there: finer tiles are left out of it one by one, a wall hangs from the edge, a piece that
+/// goes before anybody says so leaves no hole, and one that waits for its neighbours is not there. Once as it is, and once with a card that is late.
+#[test]
+fn coarse_ground_is_left_out_where_there_is_finer() {
+    for late in [0, 3] {
+        let Some(mut l) = Lawn::new("still") else { return };
+        { let mut k = l.knobs.borrow_mut(); k.set("rays", 2.0).unwrap(); k.set("bounces", 1.0).unwrap(); k.set("grass", 0.0).unwrap(); }
+        if late > 0 { l.s.tracer = Some(Box::new(Rays::new(&l.g, &Default::default(), l.knobs.clone(), None).with(Some(64 << 30)).late(late))) }
+        l.s.keep(|_| false);
+        l.s.from(FINEST, [0.0, 0.0, 60.0]);
+        let (red, green) = ([200, 40, 40], [40, 160, 40]);
+        let high = |up: f32| -> Vec<Corner> { under().into_iter().map(|c| Corner { at: [c.at[0], c.at[1] + up, c.at[2]], ..c }).collect() };
+        l.s.put_far(&l.g, LAND, &high(3.0), &plain(green, green), None);
+        for y in 7..10 { for x in 7..10 { l.s.put(&l.g, (EACH + x, EACH + y), &Piece { houses: vec![], house_idx: vec![], plain: 0, ..field(x, y, Some(plain(red, red))) }) } }
+        let id = |x: u32, y: u32| (FINEST, EACH + x, EACH + y);
+        let above = Eye { eye: [25.0, 120.0, 25.0], at: [25.0, 0.0, 25.0], up: [0.0, 0.0, -1.0], fov: 60.0 };
+        // from above: the piece in the middle, and those to its west and east
+        let places = [[46, 30], [23, 30], [69, 30]];
+        let what = |c: [f32; 3]| if c[0] > c[1] * 1.3 { 'f' } else if c[1] > c[0] * 1.15 && c[1] > c[2] * 1.15 { 'c' } else { '-' };
+        let look = |l: &mut Lawn, name: &str, eye: Eye, want: &str| {
+            l.eye = Some(eye);
+            let seen = l.see(-300.0, None, places);
+            let is: String = seen.iter().map(|c| what(*c)).collect();
+            println!("late {late}, {name}: {is} {seen:?}");
+            assert_eq!(is, want, "late {late}, {name}");
+        };
+        l.s.show_far(&l.g, vec![(LAND, [true; 4], vec![])]);
+        look(&mut l, "nothing left out", above, "ccc");
+        l.s.show_far(&l.g, vec![(LAND, [true; 4], vec![id(8, 8)])]);
+        look(&mut l, "one", above, "fcc");
+        // from inside of it, a metre under the coarse ground: its wall, and not the sky below it
+        look(&mut l, "the wall", Eye { eye: [25.0, 1.5, 25.0], at: [25.0, 1.5, 0.0], up: [0.0, 1.0, 0.0], fov: 4.0 }, "ccc");
+        l.s.show_far(&l.g, vec![(LAND, [true; 4], vec![id(8, 8), id(9, 8), id(7, 8)])]);
+        look(&mut l, "three, in two quarters", above, "fff");
+        l.s.show_far(&l.g, vec![(LAND, [true; 4], vec![id(9, 8), id(7, 8)])]);
+        look(&mut l, "two", above, "cff");
+        l.s.keep(|k| k != (EACH + 9, EACH + 8));
+        look(&mut l, "a piece is gone and nobody said so", above, "cfc");
+        // and with the coarse ground under it
+        l.s.put_far(&l.g, LAND, &high(0.0), &plain(green, green), None);
+        l.s.show_far(&l.g, vec![(LAND, [true; 4], vec![])]);
+        look(&mut l, "under it", above, "ffc");
+        l.s.veil(&[(EACH + 8, EACH + 8)].into());
+        look(&mut l, "one that waits", above, "cfc");
+        l.s.veil(&Default::default());
+        look(&mut l, "it waits no more", above, "ffc");
+    }
+}
 /// More pieces than the program can tell photographs apart: the near ones have their own, and the far ones look at their part of the coarse ground's.
 #[test]
 fn more_pieces_than_pictures() {
@@ -322,7 +377,97 @@ fn late(beside: usize) {
     assert!(fine[10..].iter().sum::<usize>() * 2 > fine[10..].len() * 4, "what is new is shown before long");
     assert_eq!(stops(&l), before, "nothing stood still for it");
 }
-
+/// The card may lose all the ground of a whole, as Metal did (sees.rs). That is noticed, and mended before a picture on its own is taken or before the whole is handed on by
+/// another thread; where a picture of many had to be made at once it is there again after a few.
+#[test]
+fn ground_that_is_lost_comes_back() {
+    for (still, beside, bears) in [(true, usize::MAX, 0), (false, 0, 0), (false, usize::MAX, 9)] {
+        let Some(mut l) = Lawn::new("low") else { return };
+        { let mut k = l.knobs.borrow_mut(); k.set("scale", 1.0).unwrap(); k.set("bounces", 0.0).unwrap(); k.set("grass", 0.0).unwrap(); }
+        l.s.keep(|_| false);
+        l.s.tracer = Some(Box::new(Rays::new(&l.g, &Default::default(), l.knobs.clone(), None).with(Some(64 << 30)).beside(beside).holes(3)));
+        l.still = still;
+        let red = plain([200, 40, 40], [200, 40, 40]);
+        l.s.put(&l.g, (EACH + 8, EACH + 8), &Piece { houses: vec![], house_idx: vec![], plain: 0, ..field(8, 8, Some(red)) });
+        l.eye = Some(Eye { eye: [25.0, 10.0, 40.0], at: [25.0, 0.0, 25.0], up: [0.0, 1.0, 0.0], fov: 50.0 });
+        let mut seen = vec![];
+        for i in 0..30 {
+            // (in play the first whole is sound, and the next one is not)
+            if i == 3 { l.s.put(&l.g, (0, 0), &field(0, 0, None)) }
+            let [c] = l.see(-300.0, None, [[46, 34]]); seen.push(c[0] > c[2] * 1.3); std::thread::sleep(std::time::Duration::from_millis(60));
+        }
+        let t = l.s.tracer.as_ref().unwrap();
+        println!("still {still}, beside {beside}: ground in each picture {seen:?}\n{}", t.say());
+        assert!(t.missing().is_none() && seen.iter().filter(|s| !**s).count() <= bears && seen[24..].iter().all(|s| *s), "still {still}, beside {beside}: {seen:?}");
+        assert!(t.say().contains("ground and trees met at 2 of 2 places"));
+        assert!(!t.say().contains("put together again 0 times"), "the test took no ground away");
+    }
+}
+/// Under a roof that lets in a twentieth of the sky, as a wood's crowns do, one ray in twenty finds any light and most pictures say black everywhere round a dot. Pictures in play are as light there as
+/// one that gathers thousands of rays, within a sixth, at `low` and at `medium`; and eyes get used to it, so that none of them is black.
+#[test]
+fn under_a_roof_with_holes_play_is_as_light_as_the_reference() {
+    let place = |l: &mut Lawn| {
+        let light = &mut l.sky.light;
+        (light.sun, light.sky, light.film[3]) = ([0.0; 4], [1.0; 4], 2.0);
+        // (boards a metre wide, and five centimetres between them)
+        let boards: Vec<House> = (0..38).flat_map(|i| { let x = i as f32 * 1.05 - 20.0; [[x, 5.0, -20.0], [x + 1.0, 5.0, -20.0], [x + 1.0, 5.0, 20.0], [x, 5.0, 20.0]].map(|at| House { at, n: way([0.0, -1.0, 0.0]), tint: [60; 4], wall: [at[0], 5.0, 6.0, 0.0], kind: [9.0, 0.0, 0.0, 0.0], hill: [0.0, -9000.0] }) }).collect();
+        let sides: Vec<House> = [[-20.0, -20.0, 20.0, -20.0], [20.0, -20.0, 20.0, 20.0], [20.0, 20.0, -20.0, 20.0], [-20.0, 20.0, -20.0, -20.0]].iter().flat_map(|[a, b, c, d]: &[f32; 4]| { let n = way([(d - b) / -40.0, 0.0, (c - a) / 40.0]); [[*a, 0.0, *b], [*c, 0.0, *d], [*c, 5.0, *d], [*a, 5.0, *b]].map(|at| House { at, n, tint: [60; 4], wall: [0.0, at[1], 6.0, 0.0], kind: [9.0, 0.0, 0.0, 0.0], hill: [0.0, -9000.0] }) }).collect();
+        let houses: Vec<House> = boards.into_iter().chain(sides).collect();
+        let idx: Vec<u32> = (0..houses.len() as u32 / 4).flat_map(|i| [0, 1, 2, 0, 2, 3].map(|k| i * 4 + k)).collect();
+        l.s.put(&l.g, (2, 0), &Piece { plain: idx.len() as u32, houses, house_idx: idx, ..bare(vec![Corner { at: [8.0, -9.0, 0.0], n: way([0.0, 1.0, 0.0]), uv: [0.0; 2] }; 3], vec![0, 1, 2]) });
+        l.eye = Some(Eye { eye: [0.0, 4.5, 6.0], at: [0.0, 0.0, 2.0], up: [0.0, 1.0, 0.0], fov: 45.0 });
+        l.knobs.borrow_mut().set("grass", 0.0).unwrap();
+    };
+    // the lawn from above, all of it, in squares of four: nothing of the holes themselves is in the picture, and a dot is no longer than it is wide
+    let places: [[usize; 2]; 48] = std::array::from_fn(|i| [4 + (i % 12) * 7, 6 + (i / 12) * 15]);
+    let mean = |v: &[[f32; 3]]| v.iter().flatten().sum::<f32>() / v.len() as f32 / 3.0;
+    let Some(mut l) = Lawn::new("still") else { return };
+    place(&mut l);
+    l.knobs.borrow_mut().set("rays", 64.0).unwrap();
+    for _ in 0..7 { l.see(-300.0, None, places); }
+    let sum = mean(&l.see(-300.0, None, places));
+    println!("{}\ngathered {sum}", l.s.tracer.as_ref().unwrap().say());
+    assert!(sum > 20.0, "eyes are used to it");
+    for preset in ["low", "medium"] {
+        let mut l = Lawn::new(preset).unwrap();
+        place(&mut l);
+        (l.still, l.when) = (false, [1.0, 0.1]);
+        for _ in 0..60 { l.see(-300.0, None, places); }
+        // (what is left of noise is not what is asked about)
+        let many: Vec<f32> = (0..12).map(|_| mean(&l.see(-300.0, None, places))).collect();
+        let play = many.iter().sum::<f32>() / 12.0;
+        println!("{preset}: {play}, {many:?}\n{}", l.s.tracer.as_ref().unwrap().say());
+        assert!((play - sum).abs() < sum / 6.0, "{preset} has {play}, and the reference {sum}");
+        assert!(many.iter().all(|m| (m - play).abs() < play / 10.0), "{preset} is now light and now dark: {many:?}");
+    }
+}
+/// A tree keeps the sun off the lawn, and so does what grows lower than a tree.
+#[test]
+fn undergrowth_stands_there() {
+    use piedmont_render::{Bud, Grown, Plant, Sprig, Tree};
+    let Some(mut l) = Lawn::new("still") else { return };
+    { let mut k = l.knobs.borrow_mut(); k.set("rays", 32.0).unwrap(); k.set("grass", 0.0).unwrap(); k.set("wind", 0.0).unwrap(); }
+    l.s.bud(&l.g, &Bud { leaves: 1, barks: 1, kinds: 1, leaf: 4, bark: 4, colours: Level { size: [64, 1], rgba: vec![200; 256] } });
+    // some layers of leaves four metres up, and a trunk
+    let card = |y: f32, half: f32, rank: f32| [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]].map(|[x, z]: [f32; 2]| Sprig { at: [x * half, y, z * half], n: [0, 127, 0, 0], uv: [32768; 2], off: [0, 0, 0, (rank * 32767.0) as i16], own: [255, 0, 128, 0] });
+    let quads = |n: u32, from: u32| (0..n).flat_map(move |i| [0, 1, 2, 0, 2, 3].map(|k| from + i * 4 + k)).collect::<Vec<u32>>();
+    let tree = || {
+        let leaves: Vec<Sprig> = (1..10).flat_map(|i| card(4.0 + i as f32 * 0.05, 2.0, 0.05 + i as f32 / 10.0)).collect();
+        let trunk = [[-0.1, 0.0], [0.1, 0.0], [0.1, 4.0], [-0.1, 4.0]].map(|[x, y]| Sprig { at: [x, y, 0.0], n: [0, 0, 127, 0], uv: [0; 2], off: [0; 4], own: [255, 0, 128, 0] });
+        let idx = [quads(9, 0), quads(1, 36)].concat();
+        Plant { row: 0, bark: 0, leaf: vec![255; 84], thin: vec![128; 20], soon: 1.0, rows: false, grown: vec![(0, Grown { corners: leaves.into_iter().chain(trunk).collect(), idx, leaf_to: [54; 4], bark: 54, bark_to: [6; 4], coarse: 54, coarse_to: [6; 4], height: 5.0, radius: 2.0, share: 1.0 })] }
+    };
+    let one = Tree { at: [0.0; 3], tall: 5.0, set: [0, 0, 128, 0], turn: [0, 16384], lean: [0; 2] };
+    // (the sun stands to the right: the shade is on the lawn to the left of the foot)
+    l.eye = Some(Eye { eye: [-3.0, 3.0, 9.0], at: [-3.2, 0.0, 0.0], up: [0.0, 1.0, 0.0], fov: 40.0 });
+    let far = [[46, 31]];
+    let mut look = |trees: Vec<Tree>, low: Vec<Tree>| { l.s.plant(&l.g, &tree()); l.s.put(&l.g, (2, 0), &Piece { trees, low, ..bare(vec![Corner { at: [8.0, -9.0, 0.0], n: way([0.0, 1.0, 0.0]), uv: [0.0; 2] }; 3], vec![0, 1, 2]) }); l.see(-300.0, None, far)[0][1] };
+    let (open, high, low) = (look(vec![], vec![]), look(vec![one], vec![]), look(vec![], vec![one]));
+    println!("the lawn {open}, under a tree {high}, under one that counts as undergrowth {low}");
+    assert!(high * 1.3 < open, "leaves keep the sun off");
+    assert!((low - high).abs() < 6.0, "undergrowth is there");
+}
 /// Traced light is laid on a part of a surface as on all of one: dot for dot, and nothing beside it.
 #[test]
 fn a_pane_shows_what_a_whole_surface_does() {
