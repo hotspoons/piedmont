@@ -324,6 +324,12 @@ impl World {
                 let was = (l.at[0] - l.car.at[0]).long(l.at[2] - l.car.at[2]) < BESIDE;
                 (l.at, l.turn) = pose(physics, b, l.car.half());
                 if was != ((l.at[0] - l.car.at[0]).long(l.at[2] - l.car.at[2]) < BESIDE) { s.changes += 1 }
+                // (Who is under the ground fell through it where it was let go of, and would fall for ever: it lies where that was.)
+                if let Some(g) = self.site.as_ref().filter(|_| physics.bodies[b].linvel().y < -5.0).and_then(|s| s.level(l.at[0], l.at[2], l.at[1])).filter(|g| l.at[1] < g - 1.0) {
+                    (l.at[1], l.turn, l.dents, l.body) = (g, l.car.turn, arms.dents.take(b), None);
+                    physics.remove(b);
+                    continue
+                }
                 // (On uneven ground a box trembles for ever, a few cm/s, and the physics never says that it lies still: this does,
                 // when it has gone nowhere for a second. Whatever touches it wakes it.)
                 let o = &mut physics.bodies[b];

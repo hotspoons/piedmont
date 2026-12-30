@@ -82,7 +82,13 @@ fn over_the_limit_none_comes_back_before_ones_eyes() {
     stay(&mut f, [0.0, 320.0], [0.0, -120.0], 10.0);
     assert_eq!(back(&f), 0, "of {} came back while one looked", struck.len());
     stay(&mut f, [0.0, 320.0], [0.0, 2000.0], 10.0);
-    assert_eq!(back(&f), struck.len(), "and all of them once nobody does");
+    // (who was thrown so far this way that it lies nearer than that stays, and its place with it)
+    let w = &f.g.world;
+    let far = |p: [f64; 3]| p[0].hypot(p[2] - 320.0);
+    let stuck: Vec<_> = w.standing.loose.values().filter(|l| far(l.at).min(far(l.car.at)) > 305.0).map(|l| (l.car.at, l.at, l.body().map(|b| (w.physics.bodies[b].is_sleeping(), w.physics.bodies[b].linvel().length(), w.physics.bodies[b].angvel().length())))).collect();
+    assert!(stuck.is_empty(), "{} of {} left never come back: {:.1?}", stuck.len(), w.standing.loose.len(), &stuck[..stuck.len().min(12)]);
+    assert_eq!(back(&f) + w.standing.loose.len(), struck.len());
+    println!("{} back, {} lie within 305 m", back(&f), w.standing.loose.len());
 }
 /// The map near by is made again when one goes on, and then the same car may stand a hand's breadth from where it did.
 #[test]

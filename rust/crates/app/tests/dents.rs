@@ -89,7 +89,7 @@ fn a_far_car_keeps_its_dents() {
     let had = g.world.dents_lying(&g.world.standing.loose[&k]);
     assert!(had.iter().any(|d| *d > 0), "{had:?}");
     // (it has a body until it has come to rest, however far off one is)
-    go(&mut g, c.at[0] + 300.0, c.at[2] + 60.0, 90);
+    go(&mut g, c.at[0] + 270.0, c.at[2] + 60.0, 90);
     let mut n = 90;
     while g.world.standing.loose[&k].body().is_some() && n < 900 { g.frame(DT); n += 1; }
     println!("it lay still after {n} pictures");
