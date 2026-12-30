@@ -87,7 +87,12 @@ pub struct Network {
 impl Network {
     pub fn new(roads: Vec<Road>, junctions: &[Junction], width: f64) -> Self {
         let mut net = Network { nodes: vec![], arms: vec![], ahead: vec![vec![]; roads.len() * 2], curves: vec![], moves: vec![], curve_of: Map::default(), cross: Map::default(), roads, width };
-        let by_id: HashMap<String, usize> = net.roads.iter().enumerate().map(|(i, r)| (r.id.clone(), i)).collect();
+        // (a junction names its streets: of two by one name it would get the wrong one, and cars would jump there. The first is the street)
+        let mut by_id: HashMap<String, usize> = HashMap::with_capacity(net.roads.len());
+        for (i, r) in net.roads.iter().enumerate() {
+            let first = *by_id.entry(r.id.clone()).or_insert(i);
+            debug_assert!(first == i, "two streets of the traffic are called {}: {:.1} m and {:.1} m long", r.id, net.roads[first].length, r.length);
+        }
         for j in junctions {
             let mut node = Node { x: j.x, y: j.y, signals: j.control == "signals" && !j.phases.is_empty(), all_way: j.control == "all_way_stop", arms: vec![], phases: j.phases.clone(), cycle: 0.0, offset: 0.0 };
             for p in &node.phases { node.cycle += p.green + p.amber + p.all_red }
@@ -96,7 +101,9 @@ impl Network {
                 let Some(&road) = by_id.get(&a.road) else { continue };
                 let r = &net.roads[road];
                 let (c, _) = r.line.get(a.s.clamp(0.0, r.length));
-                net.arm(&mut node, i, road, a.s, usize::from(a.sgn <= 0.0), hypot(a.at[0] - c[0], a.at[1] - c[1]).clamp(3.0, 26.0), a.stop, a.superior);
+                // (a street that was bent to meet another may be some metres shorter than when the junction was measured along it)
+                let s = if a.s > r.length + 1.0 { r.length } else { a.s };
+                net.arm(&mut node, i, road, s, usize::from(a.sgn <= 0.0), hypot(a.at[0] - c[0], a.at[1] - c[1]).clamp(3.0, 26.0), a.stop, a.superior);
             }
             if node.arms.len() > 1 { net.keep(node) }
         }
@@ -322,4 +329,17 @@ fn meet(p: Ray, q: Ray) -> (f64, f64) {
     let det = p.dx * q.dy - p.dy * q.dx;
     let (x, y) = (q.x - p.x, q.y - p.y);
     if det.abs() < 0.2 { (f64::INFINITY, f64::INFINITY) } else { ((x * q.dy - y * q.dx) / det, -(x * p.dy - y * p.dx) / det) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Network;
+    const TWICE: &str = "W 3.6\nR a 2 1 11 3.6 0 0 200 0\nR b 2 1 11 3.6 100 0 100 200\nR a 2 1 11 3.6 200 0 200.1 0\nJ 100 0 none -\nA a 100 1 0 1 94 0\nA a 100 -1 0 1 106 0\nA b 0 -1 1 0 100 6\n";
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "two streets of the traffic are called a")]
+    fn two_streets_by_one_name_are_told_of() { let _ = Network::read(TWICE); }
+    #[test]
+    #[cfg(not(debug_assertions))]
+    fn of_two_streets_by_one_name_the_first_has_the_junctions() { assert!(Network::read(TWICE).unwrap().arms.iter().all(|a| a.road != 2)) }
 }
