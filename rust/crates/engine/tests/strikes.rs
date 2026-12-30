@@ -32,7 +32,9 @@ impl Field {
     /// Five flat tiles a side, each about a kilometre wide, the player in the middle, and one of these at each place, metres east and south.
     fn new(all: &[(Kind, [f64; 2])]) -> Field { Field::full(all, vec![]) }
     /// and trees at these places as well
-    fn full(all: &[(Kind, [f64; 2])], wood: Vec<[f64; 2]>) -> Field {
+    fn full(all: &[(Kind, [f64; 2])], wood: Vec<[f64; 2]>) -> Field { Field::with(all, wood.into_iter().map(|at| oak(at, 0.2)).collect()) }
+    /// and these, whose feet are put on the ground
+    fn with(all: &[(Kind, [f64; 2])], more: Vec<Post>) -> Field {
         let list: Vec<_> = (0..25).map(|i| serde_json::json!({ "z": 14, "x": 9400 + i % 5, "y": 4640 + i / 5, "dem": { "zmin": 20, "zscale": 1 }, "naip": false })).collect();
         let b = piedmont_core::geo::tile_bounds(14, 9402, 4642);
         let houses: Vec<_> = all.iter().filter(|a| a.0 == House).map(|(_, [x, z])| serde_json::json!({ "ring": [[x - 6.0, -z - 6.0], [x + 6.0, -z - 6.0], [x + 6.0, -z + 6.0], [x - 6.0, -z + 6.0]], "height_m": 9.0, "area_m2": 144.0 })).collect();
@@ -49,7 +51,7 @@ impl Field {
             Pole => Some(Post::new(at, y(at[0], at[1]), 0.14, 8.6).breaks(45.0, 180.0)),
             _ => None,
         }).collect();
-        posts.extend(wood.into_iter().map(|at| Post { tree: 14.0, ..Post::new(at, y(at[0], at[1]), 0.2, 5.0).breaks(tree(0.2, 1.4) / 1000.0, 700.0).of(Made::Wood) }));
+        posts.extend(more.into_iter().map(|p| Post { y: y(p.at[0], p.at[1]), ..p }));
         let cars = all.iter().filter(|a| a.0 == Car).map(|(_, [x, z])| Parked { at: [*x, y(*x, *z) + 0.03, *z], turn: [0.0, 0.0, 0.0, 1.0], kind: 1, paint: 0, kerb: None }).collect();
         let mut f = Field { g, posts, cars, thrown: false };
         for _ in 0..5 { f.turn() }
@@ -112,6 +114,8 @@ impl Field {
         }
     }
 }
+/// a tree of hard wood, its trunk so thick, m from the middle to the bark
+fn oak(at: [f64; 2], r: f64) -> Post { Post { tree: 8.0 + r * 25.0, ..Post::new(at, 0.0, r, 5.0).breaks(tree(r, 1.4) / 1000.0, 1400.0 * r * r * 20.0).of(Made::Wood) } }
 /// where on it one aims
 fn aim(k: Kind) -> f64 { match k { House => 5.0, Person | Car => 0.6, _ => 0.4 } }
 
@@ -294,4 +298,69 @@ fn nothing_stands_in_the_middle_of_the_map() {
     for _ in 0..200 { f.turn() }
     look(&f, "after one went there", 2);
     assert_eq!(f.g.world.steps, steps);
+}
+/// How many missiles a trunk takes, each right into it: a small one goes with the first, just about any with the second,
+/// and only the very thickest there are take a third.
+#[test]
+fn two_direct_hits_fell_just_about_any_tree() {
+    let mut say = vec![];
+    for (r, most) in [(0.1, 1), (0.3, 1), (0.45, 1), (0.6, 2), (0.75, 2), (0.9, 3)] { for (h, off) in [(0.0, 60.0), (60.0, 80.0), (250.0, 200.0)] {
+        let at = [0.0, -off];
+        let mut f = Field::with(&[], vec![oak(at, r)]);
+        let hover = f.ground([0.0, 0.0]) + h;
+        if h > 0.0 { for _ in 0..20 { f.hang([0.0, hover, 0.0], 0.0); f.turn() } }
+        let mut n = 0;
+        while !f.g.world.solid.gone.contains(&foot(at)) && n < 9 {
+            n += 1;
+            let to = [at[0], f.ground(at) + 1.2, at[1]];
+            f.fire(to, 0.0);
+            // (a scar for each that did not fell it, and none when it lies)
+            let left = f.g.world.solid.wreck.scars.len();
+            assert_eq!(left, usize::from(!f.g.world.solid.gone.contains(&foot(at))));
+        }
+        say.push(format!("{:.0} cm through, from {h} m up: {n}", r * 200.0));
+        assert!(n <= most && (r < 0.7 || n > 1), "{}", say.join("\n"));
+    } }
+    println!("{}", say.join("\n"));
+}
+/// It is remembered by where the tree stands: also when the player was so far off that its ground was let go. Those round
+/// about that were not reached are as they were.
+#[test]
+fn a_tree_remembers_what_hit_it_when_one_comes_back() {
+    let at = [0.0, -80.0];
+    let mut f = Field::with(&[], vec![oak(at, 0.75), oak([30.0, -80.0], 0.75)]);
+    let y = f.ground([0.0, 0.0]);
+    let hold = |f: &Field, i: usize| f.g.world.holds(&f.posts[i]) / f.posts[i].hold;
+    for _ in 0..20 { f.hang([0.0, y + 40.0, 0.0], 0.0); f.turn() }
+    let to = [at[0], y + 1.2, at[1]];
+    f.fire(to, 0.0);
+    let left = hold(&f, 0);
+    assert!(left > 0.2 && left < 0.7 && hold(&f, 1) == 1.0, "{left}");
+    for i in 0..400 { f.hang([f64::from(i.min(300)) * 8.0, y + 60.0, 0.0], 0.0); f.turn() }
+    assert!(!f.g.world.site.as_ref().unwrap().fine(at[0], at[1]) && f.g.world.solid.posts() == 0, "it is still there");
+    assert_eq!(hold(&f, 0), left);
+    for _ in 0..60 { f.hang([0.0, y + 40.0, 0.0], 0.0); f.turn() }
+    f.fire(to, 0.0);
+    assert!(f.g.world.solid.gone.contains(&foot(at)) && f.g.world.solid.wreck.scars.is_empty());
+}
+/// Only what was hit is kept, and no more of it than there is room for: the one hit longest ago is whole again.
+#[test]
+fn what_is_remembered_has_a_limit() {
+    use piedmont_engine::{arms::Blast, wreck::SCARS};
+    let at = |i: usize| [(i % 60) as f64 * 8.0 - 240.0, (i / 60) as f64 * -8.0 - 40.0];
+    let n = SCARS + 200;
+    let mut f = Field::with(&[], (0..n).map(|i| oak(at(i), 0.75)).collect());
+    let b = Blast { reach: 4.0, push: 0.0, lift: 0.0, harm: 0.0, energy: 5e6 };
+    for i in 0..n {
+        let p = f.posts[i];
+        f.g.world.blast([p.at[0] + 1.0, p.y + 1.0, p.at[1]], b);
+        assert_eq!(f.g.world.solid.wreck.scars.len(), (i + 1).min(SCARS));
+    }
+    let whole: Vec<usize> = (0..n).filter(|i| f.g.world.holds(&f.posts[*i]) == f.posts[*i].hold).collect();
+    assert_eq!(whole, (0..200).collect::<Vec<_>>());
+    // (a shove that brings nothing to bear leaves nothing, and neither does what is next to nothing)
+    let mut f = Field::with(&[], vec![oak([0.0, -40.0], 0.75)]);
+    let y = f.posts[0].y + 1.0;
+    for energy in [0.0, 1e4] { f.g.world.blast([1.0, y, -40.0], Blast { energy, ..b }); }
+    assert!(f.g.world.solid.wreck.scars.is_empty());
 }

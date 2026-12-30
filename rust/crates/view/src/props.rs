@@ -389,6 +389,38 @@ pub fn slab(p: &Post, tint: S) -> Thing {
     let light = tint.map(|c| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) });
     put(models().kit.blade, [p.at[0], p.y + p.high / 2.0, p.at[1]], (-dz).atan2(dx), [l * 1.94, p.high, if p.mass > 100.0 * l { p.r * 1.8 } else { 0.05 }], light)
 }
+/// What a blast did to the trees that still stand: burnt bark on the side it came from, and pale wood torn out of it, the
+/// more the less they hold. Those nearest to the eye, so many at most.
+pub fn scars(w: &World) -> Vec<Thing> {
+    const FAR: f64 = 200.0;
+    const MOST: usize = 150;
+    let eye = w.camera.eye;
+    let mut near: Vec<_> = w.solid.wreck.scars.values().filter(|s| s.post.tree > 0.0 && s.took > 0.08).map(|s| ((s.post.at[0] - eye[0]).long(s.post.at[1] - eye[2]), s)).filter(|s| s.0 < FAR).collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0));
+    near.truncate(MOST);
+    let (splinter, [burnt, torn]) = (models().kit.splinter, models().kit.wounds);
+    near.iter().flat_map(|(_, s)| {
+        let ([x, z], r, y) = (s.post.at, if s.post.bark > 0.0 { s.post.bark } else { s.post.r }, s.post.y + s.high);
+        let to = s.way[0].atan2(s.way[1]);
+        // (`size`: across, up and out of the trunk; `out`: how far its top leans away from it)
+        let put = |shape: u32, a: f64, off: f64, foot: f64, size: S, out: f64, c: S| {
+            let ((sin, cos), [w, l, d]) = (a.sin_cos(), size);
+            Thing { shape, m: [[(cos * w) as f32, (sin * out * l) as f32, (sin * d) as f32, (x + sin * off) as f32], [0.0, l as f32, 0.0, foot as f32], [(-sin * w) as f32, (cos * out * l) as f32, (cos * d) as f32, (z + cos * off) as f32]], tint: [root(c); 4] }
+        };
+        let (dark, open) = ((1.0 + 1.6 * s.took).min(s.high * 1.9), (0.5 + 1.1 * s.took).min(s.high * 1.6));
+        let mut all = vec![put(burnt, to, 0.0, y - dark / 2.0, [r * 1.06, dark, r * 1.06], 0.0, [0.035, 0.03, 0.026])];
+        // (what hardly reached it only blackened it)
+        if s.took < 0.2 { return all }
+        all.push(put(torn, to, 0.0, y - open / 2.0, [r * 1.085, open, r * 1.085], 0.0, [0.34, 0.23, 0.13]));
+        for i in 0..4 + (s.took * 10.0) as usize {
+            let c = |k: f64| chance(x + i as f64 * 3.7 + k, z - i as f64 * 1.9 - k);
+            let (wide, long) = (r * (0.10 + 0.16 * c(1.0)), (0.14 + 0.34 * c(2.0)) * (0.6 + 0.6 * s.took));
+            let k = 0.7 + 0.5 * c(5.0);
+            all.push(put(splinter, to + (c(0.0) - 0.5) * 1.3, r, y + (c(4.0) - 0.6) * open * 0.8, [wide, long, wide * 0.5], 0.1 + 0.5 * c(3.0), [0.46 * k, 0.31 * k, 0.17 * k]))
+        }
+        all
+    }).collect()
+}
 /// Everything that was broken off, on its way or lying there: its shapes, and the trees go to the scene.
 pub fn fallen(g: &Gpu, s: &mut Scene, w: &World) -> Vec<Thing> {
     let all = &w.solid.wreck.all;

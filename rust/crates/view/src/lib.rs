@@ -91,6 +91,7 @@ pub fn draw(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &World, words: Option<&Wor
     let (mut all, (mut lamps, own), signals) = (things(w), lights(w), if w.hides("signals") { Default::default() } else { props::signals(w) });
     all.extend(signals.0);
     all.extend(props::fallen(g, s, w));
+    if !w.hides("trees") { all.extend(props::scars(w)) }
     lamps.extend(signals.1);
     // (a blast lights what is round it before any car does)
     all.extend(arms::things(w));

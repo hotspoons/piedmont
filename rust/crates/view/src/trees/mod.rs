@@ -334,7 +334,12 @@ pub fn trunks(all: &[Tree], g: &Grove) -> Vec<Post> {
         let (tall, f) = (f64::from(t.tall), &s.form);
         let r = (f.trunk * tall / f.height).clamp(0.06, 0.9);
         let p = Post::new([f64::from(t.at[0]), f64::from(t.at[2])], f64::from(t.at[1]), r, 5.0);
-        Post { tree: tall, ..p.breaks(piedmont_engine::wreck::tree(r, if s.evergreen { 1.0 } else { 1.4 }) / 1000.0, 1400.0 * r * r * tall).of(piedmont_engine::stand::Made::Wood) }
+        // (in a wood they are slimmer, each is as wide as it is, and the foot of a large one is still wide where it is hit: `one`, `grow`)
+        let (slim, long) = if g.kinds[usize::from(t.set[0])].wood { (0.74, 1.12) } else { (1.0, 1.0) };
+        let (trunk, by) = (f.trunk * slim, tall / (f.height * long));
+        let foot = if f.palm { 0.0 } else { (-1.2 / by / ((trunk * 3.2).max(0.35) * 0.42)).exp() * (f.flare + f.buttress * 0.8) };
+        let bark = trunk * by * (1.0 + foot) * f64::from(t.turn[1]) / 65535.0 * 4.0 * 1.06;
+        Post { tree: tall, bark, ..p.breaks(piedmont_engine::wreck::tree(r, if s.evergreen { 1.0 } else { 1.4 }) / 1000.0, 1400.0 * r * r * tall).of(piedmont_engine::stand::Made::Wood) }
     }).collect()
 }
 
