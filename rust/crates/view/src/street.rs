@@ -644,7 +644,7 @@ impl<'a> Streets<'a> {
     async fn walk(&mut self, r: &Road) {
         // (what of a crossing is not on a road is the way from the walk to the kerb, a hair under any walk that is there already)
         let over = r.name == "crossing";
-        let w = (r.half * 2.0).max(0.9).min(if over { 1.9 } else { 99.0 });
+        let w = (r.half * 2.0).max(0.9).min(if over { 1.8 } else { 99.0 });
         let mut st = stations(&r.line, 2.0);
         if st.len() < 2 { return }
         let plan = self.plan;
@@ -804,7 +804,6 @@ impl<'a> Streets<'a> {
     /// Where a walk ends and just one other goes on: the place, what the line that halves the corner faces, and the tangent of half the turn. None where it goes on in none or in several, or all but back.
     fn joint(&self, r: &Road, first: bool) -> Option<(P, P, f64)> {
         const SAME: f64 = 0.6;
-        if r.name == "crossing" { return None }
         let walks = &self.plan.walks;
         // (which way it goes from that end of it, a step on)
         let way = |l: &[P], first: bool| -> Option<P> {
@@ -816,7 +815,6 @@ impl<'a> Streets<'a> {
         let mut other: Option<(P, P)> = None;
         for w in walks.within(p[0], p[1], SAME) {
             let o = &walks[w];
-            if o.name == "crossing" { continue }
             // (one that goes all the way round meets itself)
             let own = std::ptr::eq(&**o, r);
             let ends = [(o.line[0], true), (o.line[o.line.len() - 1], false)].into_iter().filter(|(q, f)| (!own || *f != first) && (q[0] - p[0]).long(q[1] - p[1]) < SAME);
@@ -858,11 +856,8 @@ impl<'a> Streets<'a> {
                 if found { break }
             }
             if !found || (p[0] - e[0]).long(p[1] - e[1]) > 5.0 || !self.mine(p) { continue }
-            let half = r.half.clamp(0.6, 0.9);
+            let half = r.half.clamp(0.6, 0.75);
             let at = |o: f64, a: f64| [p[0] - out[1] * o + out[0] * a, p[1] + out[0] * o + out[1] * a];
-            // (where there is a walk to stand on)
-            let walked = |q: P| plan.walks.edge_in(q[0], q[1], 0.5, |w| plan.walks[w].name != "crossing").is_some_and(|h| h.d < 0.1) || plan.floored(q[0], q[1]);
-            if !walked(at(-half, 0.2)) || !walked(at(half, 0.2)) { continue }
             let c = [(-half, -DEEP / 2.0), (half, -DEEP / 2.0), (-half, DEEP / 2.0), (half, DEEP / 2.0)];
             let q = c.map(|(o, a)| at(o, a));
             let [Some(y0), Some(y1), Some(y2), Some(y3)] = q.map(|q| self.high(q)) else { continue };
