@@ -278,6 +278,28 @@ mod tests {
         assert_eq!((d.under(50.0, 2.0, 4.5), d.under(50.0, 2.0, 0.0), d.under(20.0, 0.0, 9.0), d.under(50.0, 9.0, 9.0)), (Some(5.0), None, None, None));
         assert_eq!((d.of("r1", 50.0, 0.0), d.of("r2", 50.0, 0.0)), (Some(5.0), None));
     }
+    /// The circle over an underpass is a bridge, and the streets that leave it go out through its side: no parapet stands across them.
+    #[test]
+    fn no_parapet_stands_across_a_road_that_leaves_the_bridge() {
+        let (b, mut r) = road();
+        let said = r#"{"bridges":[{"on":"road","road":"r1","s":[30.0,70.0],"high":5.0,"length":40.0}]}"#;
+        Bridges::read(Some(said), &Value::Null).of(&b, &mut r);
+        let d = r.decks[0].clone();
+        let mut plan = Plan::default();
+        plan.decks = Decks::new(r.decks.clone());
+        // (it ends in the middle of the bridge, and is wider than that: the far side stays shut)
+        plan.roads = crate::plan::Ways::new(vec![r, Road { id: "r2".into(), line: vec![[50.0, 0.0], [50.0, 40.0]], half: 6.0, ..Road::default() }]);
+        // where along it there is a parapet, on its left and on its right
+        let walls = |level: f64| {
+            let all = shape(&plan, &d, &|_| true, &|_| Some(level));
+            [0, 1].map(|side| { let mut k: Vec<u32> = all.iter().filter_map(|f| f.rail).filter(|f| f.1 == side).map(|f| f.0).collect(); k.dedup(); k.iter().map(|k| (d.rows[*k as usize].p[0] + d.rows[*k as usize + 1].p[0]) / 2.0).collect::<Vec<_>>() })
+        };
+        let [left, right] = walls(5.0);
+        assert_eq!(left.len(), d.rows.len() - 1, "the side nobody leaves by is shut: {left:?}");
+        assert!(right.iter().all(|x| (x - 50.0).abs() > 6.0) && right.iter().any(|x| *x < 44.0) && right.iter().any(|x| *x > 56.0), "{right:?}");
+        // and a road that passes below opens nothing
+        assert!(walls(0.0).iter().all(|w| w.len() == d.rows.len() - 1));
+    }
     #[test]
     fn all_its_faces_look_out() {
         let (b, mut r) = road();

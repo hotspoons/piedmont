@@ -137,6 +137,8 @@ fn along(q: &Row, dir: P) -> f64 { let t = (dir[0] * q.d[0] + dir[1] * q.d[1]).a
 /// The shape of a deck between those of its cuts that are `mine`, with what holds it up. `ground`: the earth, where somebody knows it.
 pub fn shape(plan: &Plan, d: &Deck, mine: &dyn Fn(usize) -> bool, ground: &dyn Fn(P) -> Option<f64>) -> Vec<Face> {
     const PARAPET: f64 = 0.3;
+    /// m: a road no further from the height of the deck is on one level with it
+    const LEVEL: f64 = 0.6;
     let mut out = Out(vec![]);
     let (work, kind, path, rail) = (&d.work, d.work.kind, d.on == On::Path, d.on == On::Rail);
     let last = d.rows.len() - 1;
@@ -174,6 +176,8 @@ pub fn shape(plan: &Plan, d: &Deck, mine: &dyn Fn(usize) -> bool, ground: &dyn F
     let v = |q: &Row, o: f64, y: f64| { let p = q.across(o); [p[0], q.y + y, p[1]] };
     // where another deck goes on beside this one there is no wall between them
     let open = |q: &Row, o: f64| { let p = q.across(o); plan.decks.over(p[0], p[1], 0.3).any(|(e, y)| e.road != d.road && (y - q.y).abs() < 1.2) };
+    // nor where another road comes on to it or leaves it: the ground of that one is as high as the deck, and its paving lies where the wall would stand
+    let joined = |q: &Row, o: f64| { let p = q.across(o); ground(p).is_some_and(|g| (g - q.y).abs() < LEVEL) && [&plan.roads, &plan.paths].iter().any(|w| w.beside_in(p[0], p[1], 0.5, |i| w[i].id != d.road).is_some_and(|h| h.d < -0.3)) };
     let (body, light, under) = match kind { Timber => (WOOD, WOOD, SHADE), Arch => (STONE, STONE, STONE), Cable | Suspension => (WHITE, WHITE, CONCRETE), _ => (CONCRETE, PALE, SHADE) };
     let wide = r - l + 2.0 * PARAPET;
     let (pl, pr) = (d.off - d.half, d.off + d.half);
@@ -186,7 +190,8 @@ pub fn shape(plan: &Plan, d: &Deck, mine: &dyn Fn(usize) -> bool, ground: &dyn F
         for (i, (side, edge, pave, walk)) in [(-1.0, l, pl, d.walk[0]), (1.0, r, pr, d.walk[1])].into_iter().enumerate() {
             // (turned round for the other side, so that every face looks out)
             let both = |f: [S; 4]| if side > 0.0 { f } else { [f[1], f[0], f[3], f[2]] };
-            let shut = !(open(a, edge + side * 0.1) || open(b, edge + side * 0.1));
+            let half = Row { p: [(a.p[0] + b.p[0]) / 2.0, (a.p[1] + b.p[1]) / 2.0], y: (a.y + b.y) / 2.0, ..*a };
+            let shut = !(open(a, edge + side * 0.1) || open(b, edge + side * 0.1) || d.on == On::Road && [a, &half, b].iter().any(|q| joined(q, edge + side * 0.15)));
             shuts[i] = shut;
             let up = if walk > 0.0 { 0.15 } else { 0.0 };
             if up > 0.0 { out.face(both([v(a, pave, 0.0), v(a, pave, up), v(b, pave, up), v(b, pave, 0.0)]), PALE, true) }
