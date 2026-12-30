@@ -100,14 +100,14 @@ fn tile(s: &Site, x: f64, z: f64) -> Key {
 struct Seen { rays: u64, /** met no ground */ holes: u64, /** pictures with any */ holed: u64, pictures: u64, /** met the map's own ground where things should stand and none do */ near: u64, bare: u64, /** two grounds in one place */ twice: u64, /** pieces that came where they were seen to */ popped: BTreeSet<Key>, came: usize, /** s: the longest without a break that there was a hole */ long: f64, now: f64, /** ms */ longest: f64, over: u64, worst: f64, /** the first holes: how far off, and what the map has there */ where_: Vec<String> }
 impl Seen {
     fn look(&mut self, s: &Site, scene: &Scene, eye: [f64; 2], way: f64, f: &Flight) {
-        let shown: BTreeMap<_, _> = scene.lands().collect();
+        let shown: BTreeMap<_, _> = scene.lands().map(|(k, q, cut)| (*k, (*q, cut.clone()))).collect();
         let (d, c) = (f.down.to_radians().sin(), f.down.to_radians().cos());
         let (mut hole, mut all) = (0, 0);
         let mut meet = |x: f64, z: f64, far: f64| {
             let k = tile(s, x, z);
-            let own = scene.has(k);
+            let own = scene.shows(k);
             // (the coarser ones over it, and the quarter it is in)
-            let by = (1..=14).filter(|up| shown.get(&(14 - up, k.0 >> up, k.1 >> up)).is_some_and(|q| q[((k.1 >> (up - 1) & 1) * 2 + (k.0 >> (up - 1) & 1)) as usize])).count();
+            let by = (1..=14).filter(|up| shown.get(&(14 - up, k.0 >> up, k.1 >> up)).is_some_and(|(q, cut)| q[((k.1 >> (up - 1) & 1) * 2 + (k.0 >> (up - 1) & 1)) as usize] && !cut.iter().any(|c| (c.1, c.2) == (k.0 >> (14 - c.0), k.1 >> (14 - c.0))))).count();
             all += 1;
             hole += u64::from(!own && by == 0);
             if !own && by == 0 && self.where_.len() < 8 { self.where_.push(format!("    {far:.0} m off, tile {k:?}: the map {} it; over it the map has levels {:?}, drawn are {:?}", if s.off(x, z, 0.0_f64.next_up()).any(|o| o.0 == k) { "has" } else { "has not" }, (1..=14).filter(|up| s.outer.tiles.contains_key(&(14 - up, k.0 >> up, k.1 >> up))).map(|up| 14 - up).collect::<Vec<_>>(), (1..=14).filter(|up| shown.contains_key(&(14 - up, k.0 >> up, k.1 >> up))).map(|up| 14 - up).collect::<Vec<_>>())) }

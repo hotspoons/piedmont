@@ -74,7 +74,7 @@ impl Dress {
                 Made::Piece { of: t, piece }
             }).off(off).unless(gone));
         }
-        self.far(scene, site, all);
+        self.far(g, scene, site, all);
         self.rooms(g, scene, site);
         let mut put = 0;
         while let Some(m) = self.files.arrived(all && !(self.asked.is_empty() && self.growing == 0 && self.far.waiting() == 0 && self.homes.is_empty())) {
@@ -126,7 +126,7 @@ impl Dress {
             put += 1;
             if !all && put >= self.at_once { break }
         }
-        self.far(scene, site, all);
+        self.far(g, scene, site, all);
     }
     /// The buildings somebody is near: their rooms are asked for, their doors stand as the engine says, and those that were left are as they were.
     fn rooms(&mut self, g: &Gpu, scene: &mut Scene, site: &mut Site) {
@@ -154,7 +154,7 @@ impl Dress {
             }).off(n as f64));
         }
     }
-    fn far(&mut self, scene: &mut Scene, site: &mut Site, all: bool) { let (up, coarse) = (self.up, scene.coarse()); self.far.sync(scene, site, &mut *self.files, self.have.keys().copied().filter(|k| !coarse.contains(k)), self.asked.len() + self.growing, up, all) }
+    fn far(&mut self, g: &Gpu, scene: &mut Scene, site: &mut Site, all: bool) { let (up, coarse) = (self.up, scene.coarse()); self.far.sync(g, scene, site, &mut *self.files, self.have.keys().copied().filter(|k| !coarse.contains(k)), self.asked.len() + self.growing, up, all) }
     /// is what grows here ready, and every piece one stands on or sees before one within `r` as it is to be seen? (The clouds may come later.)
     pub fn ready(&self, site: &Site, x: f64, z: f64, way: [f64; 2], r: f64) -> bool { self.growing <= usize::from(self.cut && !self.sky) && site.ahead(x, z, way, r).all(|k| self.have.contains_key(&k) && self.have.get(&k) == site.tiles.get(&k).map(|t| &t.fine)) }
     /// is this one on the card, and is it whole?

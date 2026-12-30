@@ -11,16 +11,14 @@ const AHEAD: usize = 6;
 const BUSY: usize = 3;
 /// m round the place somebody flies to: what lies under the fine tiles there is asked for before all others
 const UNDER: f64 = 1500.0;
-/// m over the ground: from there on coarse ground is drawn over a few fine tiles rather than a hole beside them
-const ALOFT: f64 = 250.0;
 #[derive(Default)]
-pub(crate) struct Fars { /** the map was told that somebody new asks */ begun: bool, wanted: Vec<Id>, asked: BTreeSet<Id>, have: BTreeSet<Id>, /** would not load */ broken: BTreeSet<Id>, /** what is drawn is to be thought over */ stale: bool, near: BTreeSet<(u32, u32)>, /** what is wanted from where the eye is */ seen: Vec<Id>, /** somebody flies to a far place; and is high up */ aloft: bool, high: bool }
+pub(crate) struct Fars { /** the map was told that somebody new asks */ begun: bool, wanted: Vec<Id>, asked: BTreeSet<Id>, have: BTreeSet<Id>, /** would not load */ broken: BTreeSet<Id>, /** what is drawn is to be thought over */ stale: bool, near: BTreeSet<(u32, u32)>, /** what is wanted from where the eye is */ seen: Vec<Id>, /** somebody flies to a far place */ aloft: bool, /** the fine ones that wait for what lies beside them */ veiled: BTreeSet<(u32, u32)> }
 impl Fars {
     pub fn waiting(&self) -> usize { self.asked.len() }
     pub fn done(&self) -> usize { self.have.len() }
     /// `near`: the tiles one drives on that are on the card; `busy`: how many more are being made; `up`: how high over the ground one is, m
     #[allow(clippy::too_many_arguments)]
-    pub fn sync(&mut self, scene: &mut Scene, site: &mut Site, files: &mut dyn Files<Made>, near: impl Iterator<Item = (u32, u32)>, busy: usize, up: f64, all: bool) {
+    pub fn sync(&mut self, g: &Gpu, scene: &mut Scene, site: &mut Site, files: &mut dyn Files<Made>, near: impl Iterator<Item = (u32, u32)>, busy: usize, up: f64, all: bool) {
         if !std::mem::replace(&mut self.begun, true) { site.outer.forget() }
         // (whoever flies over the map to a far place sees the far ground first, and from where they are)
         let [x, z] = site.eye.unwrap_or(site.last());
@@ -40,8 +38,6 @@ impl Fars {
             self.wanted = under.into_iter().chain(self.seen.iter().copied()).filter(|i| had.insert(*i)).collect();
             (self.aloft, self.stale) = (aloft, true)
         }
-        let high = aloft && up > ALOFT;
-        if high != self.high { (self.high, self.stale) = (high, true) }
         for id in &self.wanted {
             if !all && (self.asked.len() >= AHEAD || busy > BUSY && site.eye.is_none()) { break }
             if self.have.contains(id) || self.asked.contains(id) || self.broken.contains(id) { continue }
@@ -53,8 +49,11 @@ impl Fars {
             self.stale = false;
             // (what is not wanted any more stays until what takes its place is there)
             if self.asked.is_empty() { let w: BTreeSet<_> = self.wanted.iter().copied().collect(); self.have.retain(|i| w.contains(i)); scene.keep_far(|i| w.contains(&i)) }
-            scene.show_far(site.outer.shown(|i| self.have.contains(&i), &self.near, !self.high));
+            let s = site.outer.shown(|i| self.have.contains(&i), &self.near);
+            self.veiled = s.wait;
+            scene.show_far(g, s.far);
         }
+        scene.veil(&self.veiled);
     }
     /// the shape of one is here: now its photograph is asked for
     pub fn land(&mut self, id: Id, l: Result<(Vec<Corner>, Option<String>), String>, form: Form, files: &mut dyn Files<Made>) {
