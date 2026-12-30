@@ -148,9 +148,9 @@ const TILE: f64 = 64.0;
 const CELLS: usize = 64;
 const RADIUS: f64 = 180.0;
 const COVER: f64 = 0.15;
-/// `cut`: how many tunnels' mouths it is cut open for
+/// `cut`: the tunnels' mouths it is cut open for
 /// `whole`: it was all there when this was made
-struct Patch { body: RigidBodyHandle, at: [f64; 2], cut: usize, whole: bool }
+struct Patch { body: RigidBodyHandle, at: [f64; 2], cut: Vec<Mouth>, whole: bool }
 /// The ground under the player as height fields, 64 m square with a height each metre: `terrain.ts`. It is sampled from
 /// whatever `height` answers, so the drawn ground and the solid one are the same.
 #[derive(Default)]
@@ -192,7 +192,7 @@ impl Terrain {
         let away = |i: i32, j: i32| piedmont_core::jsmath::hypot((f64::from(i) + 0.5) * TILE - x, (f64::from(j) + 0.5) * TILE - z);
         let cuts = |i: i32, j: i32| -> Vec<Mouth> { let at = [(f64::from(i) + 0.5) * TILE, (f64::from(j) + 0.5) * TILE]; mouths.iter().filter(|m| m.near(at, TILE * 0.71 + 1.0)).copied().collect() };
         // (one that was made before the road into the hill was there is made again)
-        self.tiles.retain(|k, t| { let keep = mouths.is_empty() || cuts(k.0, k.1).len() <= t.cut; if !keep { p.remove(t.body) } keep });
+        self.tiles.retain(|k, t| { let keep = mouths.is_empty() || cuts(k.0, k.1).iter().all(|m| t.cut.contains(m)); if !keep { p.remove(t.body) } keep });
         let mut todo = vec![];
         for i in to(x - RADIUS)..=to(x + RADIUS) { for j in to(z - RADIUS)..=to(z + RADIUS) { if away(i, j) <= RADIUS + TILE && !self.tiles.contains_key(&(i, j)) { todo.push((away(i, j), i, j)) } } }
         todo.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -219,7 +219,7 @@ impl Terrain {
         if self.mark != mark {
             (self.mark, self.none, self.half) = (mark, Default::default(), None);
             // (one that was made before the road into the hill was there is made again, and so is one that some ground was missing of)
-            if !mouths.is_empty() || self.tiles.values().any(|t| !t.whole) { self.tiles.retain(|k, t| { let keep = t.whole && cuts(*k).len() <= t.cut; if !keep { p.remove(t.body) } keep }) }
+            if !mouths.is_empty() || self.tiles.values().any(|t| !t.whole) { self.tiles.retain(|k, t| { let keep = t.whole && cuts(*k).iter().all(|m| t.cut.contains(m)); if !keep { p.remove(t.body) } keep }) }
         }
         self.tiles.retain(|k, t| { let keep = away(*k) < RADIUS + TILE * 1.5; if !keep { p.remove(t.body) } keep });
         let mut made = 0;
@@ -281,7 +281,7 @@ impl Terrain {
             let c = p.colliders.insert_with_parent(Physics::describe(c.friction(1.0).density(0.0), Layer::Terrain, false), body, &mut p.bodies);
             p.show(c);
         }
-        self.tiles.insert((i, j), Patch { body, at, cut: mouths.len(), whole: !some });
+        self.tiles.insert((i, j), Patch { body, at, cut: mouths.to_vec(), whole: !some });
         true
     }
 }

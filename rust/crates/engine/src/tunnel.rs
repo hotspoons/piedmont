@@ -34,7 +34,7 @@ const FACE: S = [0.77, 0.755, 0.73];
 
 /// Where the ground is cut open: the middle of the hole, the way in, how high the road lies there and how it climbs going in, half how wide the hole is, how high,
 /// and from where to where along the way in. Inside it is cut as high as the roof, and outside as high as the headwall, which the earth would hang down before.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mouth { pub at: P, pub way: P, pub y: f64, pub slope: f64, pub half: f64, pub high: f64, pub long: P }
 impl Mouth {
     /// A place is in the hole where all of these are more than nothing: they are how far it is from each of its six sides.

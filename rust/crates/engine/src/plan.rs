@@ -351,6 +351,17 @@ impl Plan {
         // the smaller first: a lawn in a quarter says more of itself than the quarter does
         land.sort_by(|a: &Arc<Land>, b| a.size.total_cmp(&b.size));
         let [mut roads, paths, walks, trails] = ways;
+        // (a tunnel's road is in every piece it goes through, and the street over its end may be in one of them only)
+        if parts.len() > 1 { for r in &mut roads {
+            if r.decks.iter().all(|d| d.under.is_none()) { continue }
+            let same: Vec<&Arc<Road>> = parts.iter().flat_map(|p| &p.roads).filter(|o| o.id == r.id && who(o) == who(r)).collect();
+            let decks: Vec<Arc<Deck>> = r.decks.iter().map(|d| {
+                let over = [0, 1].map(|k| same.iter().flat_map(|o| &o.decks).filter(|o| o.under == d.under && o.s == d.s).map(|o| o.over[k]).fold(d.over[k], f64::min));
+                if over == d.over { d.clone() } else { Arc::new(Deck { over, ..(**d).clone() }) }
+            }).collect();
+            if decks.iter().zip(&r.decks).any(|(a, b)| !Arc::ptr_eq(a, b)) { *r = Arc::new(Road { decks, ..(**r).clone() }) }
+            breath().await
+        } }
         let mut ends: Vec<(Arc<Road>, End)> = vec![];
         for i in 0..roads.len() { if roads[i].stub { if let Some(r) = crate::ends::met(&roads[i], &roads) { roads[i] = Arc::new(r) } breath().await } }
         // (a street that the map says nothing of but that it ends, and which ends on another one, only meets that)
@@ -513,6 +524,17 @@ pub fn network_of(m: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_tunnel_hears_of_the_street_over_it_from_whichever_piece_has_it() {
+        let b = |x: f64, y: f64| serde_json::json!({ "id": format!("a{x}"), "highway": "residential", "lanes": 2, "coords": [[x, -50.0, y], [x, 50.0, y]] });
+        let t = serde_json::json!({ "id": "r1", "highway": "primary", "lanes": 2, "under_s": [[40.0, 100.0]], "coords": (0..21).map(|i| [f64::from(i) * 10.0, 0.0, 0.0]).collect::<Vec<_>>() });
+        let piece = |l: Vec<Value>| Arc::new(Part::of(&serde_json::json!({ "branches": l }), &Bridges::default()));
+        for all in [vec![piece(vec![t.clone()]), piece(vec![t.clone(), b(106.0, 6.0)])], vec![piece(vec![t.clone(), b(106.0, 6.0)]), piece(vec![t.clone()])]] {
+            let p = Plan::of(all);
+            assert_eq!(p.decks.all.iter().map(|d| d.over).collect::<Vec<_>>(), [[f64::MAX, 6.0]]);
+            assert!(!p.decks.mouths.iter().any(|m| m.has([104.0, 5.8, 0.0])) && p.decks.mouths.iter().any(|m| m.has([104.0, 4.0, 0.0])));
+        }
+    }
     #[test]
     fn a_town_is_as_dense_as_all_that_is_built_there() {
         let b = |x: f64, z: f64, area: f64, height: f64| Building { mid: [x, z], area, height, ..Building::default() };
