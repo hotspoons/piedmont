@@ -1,9 +1,9 @@
 //! The menu, which the native game and the page have in common: it is drawn with the picture (`hud.rs`), and played with
 //! the keys, a pad or the mouse. What is of the world it does itself, at once: vehicle, weather, the hour. For the rest,
 //! which are the host's, it asks (`asks`). What was chosen is `now`, for the host to keep between runs.
-use crate::{style::{self, cap, Face, Hit, Item, Kind, Motion, Pane}, govern::{Governor, Took, HIGH, LEVELS, RATES}, light::SEASONS, tuner::{Tuner, Tuning}};
+use crate::{style::{self, cap, Face, Hit, Item, Kind, Motion, Pane}, govern::{Governor, Took, HIGH, LEVELS, RATES}, light::{Season, SEASONS}, tuner::{Tuner, Tuning}};
 use keys::Page;
-use piedmont_engine::{vehicles::Group, by_the_sun, input::{self, Binds, Pad}, looks::{civil, day_of, season_on, Wishes}, weather::Choice, World};
+use piedmont_engine::{vehicles::Group, by_the_sun, input::{self, Binds, Pad}, looks::{civil, day_of, day_there, season_on, Wishes}, weather::Choice, World};
 use serde_json::{json, Value};
 use std::{cell::RefCell, collections::BTreeSet};
 mod keys;
@@ -33,9 +33,9 @@ fn words(slug: &str) -> String {
 const YEARS: std::ops::RangeInclusive<i64> = 1900..=2100;
 const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 /// what stands beside the small map and round it, by the names of `World::hides`
-const SHOWN: &[(&str, &str)] = &[("minimap", "Minimap"), ("street-names", "Street name"), ("height", "Elevation"), ("heading", "Heading"), ("speed", "Speed"), ("gear", "Gear"), ("goals", "Goals and score"), ("way", "Directions to the next goal")];
+const SHOWN: &[(&str, &str)] = &[("minimap", "Minimap"), ("street-names", "Street name"), ("height", "Elevation"), ("heading", "Heading"), ("speed", "Speed"), ("gear", "Gear"), ("goals", "Goals and score"), ("way", "Directions to the next goal"), ("arrow", "Direction arrow"), ("beacon", "Marker over your car"), ("race-card", "Race details and split times"), ("race-sounds", "Race sounds")];
 /// what the world is made of, by the same
-const LAYERS: &[(&str, &str)] = &[("trees", "Trees"), ("grass", "Grass"), ("buildings", "Buildings"), ("traffic", "Traffic"), ("signals", "Traffic lights")];
+const LAYERS: &[(&str, &str)] = &[("trees", "Trees"), ("grass", "Grass"), ("buildings", "Buildings"), ("traffic", "Traffic"), ("signals", "Traffic lights"), ("gates", "Race gates"), ("road-guides", "Chevrons on the road")];
 /// how well a place is kept (world/upkeep.ts), and what the shaders make of it (`amount` of stuff.wgsl)
 const UPKEEP: [(&str, f64); 4] = [("idyllic", -1.0), ("lived in", 0.0), ("worn", 0.28), ("neglected", 0.65)];
 /// what the water mirrors, by `mirror` of the water's numbers
@@ -43,8 +43,8 @@ const REFLECTS: [&str; 3] = ["sky only", "simple", "full"];
 const FAMILIES: [&str; 4] = ["Ambience", "Weather", "Tires and traffic", "Weapons"];
 /// what is kept between runs
 #[derive(Clone, Debug, PartialEq)]
-pub struct Settings { pub map: Option<String>, pub vehicle: String, pub weather: Choice, /** by the sun; none: never chosen */ pub hour: Option<f64>, /** which of SEASONS */ pub season: usize, /** 0 to 1 each */ pub volume: f64, pub engine: f64, pub effects: f64, /** s the press that got into a vehicle is held for a new one */ pub hold: f64, /** the whole screen; none: never chosen */ pub full: Option<bool>, /** what was turned in the tuning panel */ pub tuning: Tuning, /** the keys and buttons that are not as they came */ pub binds: Binds, /** the day, counted from 1970; none: never chosen */ pub day: Option<i64>, /** date and hour are what they are there now */ pub clock: bool, pub puddles: bool, pub mute: bool, /** the world, the weather, vehicles, weapons */ pub families: [f64; 4], /** metres and km/h */ pub metric: bool, /** what is not shown, by the names of `World::hides` */ pub hidden: BTreeSet<String>, /** which of UPKEEP */ pub upkeep: usize, /** which of REFLECTS */ pub reflects: usize, /** which of LEVELS */ pub detail: usize, /** pictures a second to be held, one of RATES; 0: none */ pub rate: u32, /** 0 to 1 each: the menu's own sounds, and how hard a pad is shaken */ pub menus: f64, pub rumble: f64, /** loops and ramps by rule */ pub stunts: bool, /** the camera goes up for down, by the mouse and by the pad */ pub invert_mouse: bool, pub invert_pad: bool }
-impl Default for Settings { fn default() -> Self { Settings { map: None, vehicle: "drive".into(), weather: Choice::Clear, hour: None, season: 2, volume: 0.8, engine: 1.0, effects: 0.7, hold: 0.5, full: None, tuning: Tuning::default(), binds: Binds::default(), day: None, clock: false, puddles: false, mute: false, families: [1.0; 4], metric: false, hidden: BTreeSet::new(), upkeep: 1, reflects: 2, detail: HIGH, rate: 60, menus: 1.0, rumble: 1.0, stunts: false, invert_mouse: false, invert_pad: false } } }
+pub struct Settings { pub map: Option<String>, pub vehicle: String, pub weather: Choice, /** by the sun; none: never chosen */ pub hour: Option<f64>, /** which of SEASONS */ pub season: usize, /** 0 to 1 each */ pub volume: f64, pub engine: f64, pub effects: f64, /** s the press that got into a vehicle is held for a new one */ pub hold: f64, /** the whole screen; none: never chosen */ pub full: Option<bool>, /** what was turned in the tuning panel */ pub tuning: Tuning, /** the keys and buttons that are not as they came */ pub binds: Binds, /** the day, counted from 1970; none: never chosen */ pub day: Option<i64>, /** date and hour are what they are there now */ pub clock: bool, pub puddles: bool, pub mute: bool, /** the world, the weather, vehicles, weapons */ pub families: [f64; 4], /** metres and km/h */ pub metric: bool, /** what is not shown, by the names of `World::hides` */ pub hidden: BTreeSet<String>, /** which of UPKEEP */ pub upkeep: usize, /** which of REFLECTS */ pub reflects: usize, /** which of LEVELS */ pub detail: usize, /** pictures a second to be held, one of RATES; 0: none */ pub rate: u32, /** 0 to 1 each: the menu's own sounds, and how hard a pad is shaken */ pub menus: f64, pub rumble: f64, /** loops and ramps by rule */ pub stunts: bool, /** simulated air traffic */ pub flights: bool, /** the camera goes up for down, by the mouse and by the pad */ pub invert_mouse: bool, pub invert_pad: bool }
+impl Default for Settings { fn default() -> Self { Settings { map: None, vehicle: "drive".into(), weather: Choice::Clear, hour: None, season: 2, volume: 0.8, engine: 1.0, effects: 0.7, hold: 0.5, full: None, tuning: Tuning::default(), binds: Binds::default(), day: None, clock: false, puddles: false, mute: false, families: [1.0; 4], metric: false, hidden: BTreeSet::new(), upkeep: 1, reflects: 2, detail: HIGH, rate: 60, menus: 1.0, rumble: 1.0, stunts: false, flights: false, invert_mouse: false, invert_pad: false } } }
 impl Settings {
     /// whatever in it is not what it should be is as if it were not there
     pub fn read(v: &Value) -> Settings {
@@ -61,7 +61,7 @@ impl Settings {
             upkeep: UPKEEP.iter().position(|u| v["upkeep"] == u.0).unwrap_or(d.upkeep), reflects: REFLECTS.iter().position(|u| v["reflections"] == *u).unwrap_or(d.reflects),
             detail: LEVELS.iter().position(|u| v["detail"] == *u).unwrap_or(d.detail), rate: v["rate"].as_u64().and_then(|r| RATES.into_iter().find(|x| u64::from(*x) == r)).unwrap_or(d.rate),
             menus: of("menus", d.menus), rumble: of("rumble", d.rumble),
-            stunts: v["stunts"] == true, invert_mouse: v["invertMouse"] == true, invert_pad: v["invertPad"] == true,
+            stunts: v["stunts"] == true, flights: v["flights"] == true, invert_mouse: v["invertMouse"] == true, invert_pad: v["invertPad"] == true,
         }
     }
     /// writes them into what is kept already, and leaves the rest of that alone
@@ -69,7 +69,7 @@ impl Settings {
         if !v.is_object() { *v = json!({}) }
         for (k, x) in [("vehicle", json!(self.vehicle)), ("weather", json!(self.weather.name())), ("season", json!(SEASONS[self.season].0)), ("volume", json!(self.volume)), ("engine", json!(self.engine)), ("effects", json!(self.effects)), ("hold", json!(self.hold))] { v[k] = x }
         self.tuning.write(v);
-        for (k, x) in [("clock", json!(self.clock)), ("puddles", json!(self.puddles)), ("mute", json!(self.mute)), ("metric", json!(self.metric)), ("families", json!(self.families)), ("hidden", json!(self.hidden)), ("upkeep", json!(UPKEEP[self.upkeep].0)), ("reflections", json!(REFLECTS[self.reflects])), ("detail", json!(LEVELS[self.detail])), ("rate", json!(self.rate)), ("menus", json!(self.menus)), ("rumble", json!(self.rumble)), ("stunts", json!(self.stunts)), ("invertMouse", json!(self.invert_mouse)), ("invertPad", json!(self.invert_pad))] { v[k] = x }
+        for (k, x) in [("clock", json!(self.clock)), ("puddles", json!(self.puddles)), ("mute", json!(self.mute)), ("metric", json!(self.metric)), ("families", json!(self.families)), ("hidden", json!(self.hidden)), ("upkeep", json!(UPKEEP[self.upkeep].0)), ("reflections", json!(REFLECTS[self.reflects])), ("detail", json!(LEVELS[self.detail])), ("rate", json!(self.rate)), ("menus", json!(self.menus)), ("rumble", json!(self.rumble)), ("stunts", json!(self.stunts)), ("flights", json!(self.flights)), ("invertMouse", json!(self.invert_mouse)), ("invertPad", json!(self.invert_pad))] { v[k] = x }
         if let Some(d) = self.day { v["day"] = json!(d) }
         (v["keys"], v["pads"]) = (json!(self.binds.keys), json!(self.binds.pads));
         if let Some(m) = &self.map { v["map"] = json!(m) }
@@ -93,7 +93,7 @@ pub struct Pick { pub name: String, pub of: Vec<String>, pub now: usize, pub say
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ask { Map(String), /** a game by the name of its file, from its beginning; empty: none */ Game(String), /** the whole screen, or a window */ Full(bool), Season, Volumes, /** another of `Menu::picks` was chosen */ Pick(usize), Quit }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Row { On, Race, Again, Map, Game, Vehicle, Stunts, Open(Part), Weather, Puddles, Hour, Clock, Season, Day, Month, Year, Mute, Volume, Engine, Effects, Family(usize), Menus, Rumble, Pick(usize), Detail, Rate, Reflects, Upkeep, Layer(usize), Full, Metric, Hide, Shown(usize), Tuning, /** the mouse's, and the pad's: they stand on the page of keys */ Invert(bool), Keys, Quit, /** one of the maps, the games, the vehicles, each on a page of its own */ AMap(usize), AGame(usize), AVehicle(usize), /** a title over some of them */ Over(Group), /** to the page this one was opened from */ Up }
+enum Row { On, Race, Again, Map, Game, Vehicle, Stunts, Open(Part), Weather, Puddles, Hour, Clock, Season, Flights, Day, Month, Year, Mute, Volume, Engine, Effects, Family(usize), Menus, Rumble, Pick(usize), Detail, Rate, Reflects, Upkeep, Layer(usize), Full, Metric, Hide, Shown(usize), Tuning, /** the mouse's, and the pad's: they stand on the page of keys */ Invert(bool), Keys, Quit, /** one of the maps, the games, the vehicles, each on a page of its own */ AMap(usize), AGame(usize), AVehicle(usize), /** a title over some of them */ Over(Group), /** to the page this one was opened from */ Up }
 /// a page of rows, and what stands over it
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Part { #[default] Main, Maps, Games, Vehicles, Sky, Picture, Sound, Screen }
@@ -137,12 +137,12 @@ pub struct Menu {
     /// the tuning panel; open while the menu is not
     pub(crate) tuner: Tuner,
     governor: Governor,
-    games: Vec<Played>, game: usize, /** a race is on */ race: bool, vehicles: Vec<(String, String, Group)>, map: usize, vehicle: usize, part: Part, row: usize, /** another season is wanted once whoever goes through the months has come to rest: all that grows is made anew for it */ due: Option<(Part, usize)>, keys: Page, /** which of the player's keys these are, for a world that has not got them yet */ bound: u32, was: Pad, held: Option<(Act, f64)>, /** a pad's button that closed it is still down */ rests: bool, why: String,
+    games: Vec<Played>, /** those that cannot be played here, and why; and s until that is looked at again */ lacks: Vec<(String, &'static str)>, asked: f64, game: usize, /** a race is on */ race: bool, vehicles: Vec<(String, String, Group)>, /** and their pictures */ pics: Vec<Option<char>>, map: usize, vehicle: usize, part: Part, row: usize, /** the day of the year all that grows was made for */ leafed: Option<f64>, /** another season is wanted once whoever goes through the months has come to rest: all that grows is made anew for it */ due: Option<(Part, usize)>, keys: Page, /** which of the player's keys these are, for a world that has not got them yet */ bound: u32, was: Pad, held: Option<(Act, f64)>, /** a pad's button that closed it is still down */ rests: bool, why: String,
     /// how it stood when it was drawn last, where the mouse was, the slider it holds, and whether a pad was the last to choose
     look: RefCell<Motion>, mouse: [f32; 2], grip: Option<(usize, [f32; 2])>, padded: bool,
 }
 impl Menu {
-    pub fn new(now: Settings, quits: bool) -> Menu { Menu { open: false, now, asks: vec![], changed: false, maps: vec![], playing: String::new(), full: None, picks: vec![], quits, tuner: Tuner::default(), governor: Governor::default(), games: games(), game: 0, race: false, vehicles: vec![], map: 0, vehicle: 0, part: Part::Main, row: 0, due: None, clock: None, blip: None, still: None, keys: Page::default(), bound: 1, was: Pad::default(), held: None, rests: false, why: String::new(), look: RefCell::default(), mouse: [-1.0; 2], grip: None, padded: false } }
+    pub fn new(now: Settings, quits: bool) -> Menu { Menu { open: false, now, asks: vec![], changed: false, maps: vec![], playing: String::new(), full: None, picks: vec![], quits, tuner: Tuner::default(), governor: Governor::default(), games: games(), lacks: vec![], asked: 0.0, game: 0, race: false, vehicles: vec![], pics: vec![], map: 0, vehicle: 0, part: Part::Main, row: 0, leafed: None, due: None, clock: None, blip: None, still: None, keys: Page::default(), bound: 1, was: Pad::default(), held: None, rests: false, why: String::new(), look: RefCell::default(), mouse: [-1.0; 2], grip: None, padded: false } }
     fn rows(&self) -> Vec<Row> { self.of(self.part) }
     fn of(&self, part: Part) -> Vec<Row> {
         use Row::*;
@@ -151,7 +151,7 @@ impl Menu {
             Part::Maps => (0..self.maps.len()).map(AMap).chain([Up]).collect(),
             Part::Games => (0..self.games.len()).map(AGame).chain([Up]).collect(),
             Part::Vehicles => (0..self.vehicles.len()).flat_map(|i| { let g = self.vehicles[i].2; [(i == 0 || self.vehicles[i - 1].2 != g).then_some(Over(g)), Some(AVehicle(i))] }).flatten().chain([Up]).collect(),
-            Part::Sky => vec![Weather, Puddles, Hour, Clock, Season, Day, Month, Year, Up],
+            Part::Sky => vec![Weather, Puddles, Hour, Clock, Season, Day, Month, Year, Flights, Up],
             Part::Picture => [Detail, Rate, Reflects, Upkeep].into_iter().chain((0..self.picks.len()).map(Pick)).chain((0..LAYERS.len()).map(Layer)).chain([Up]).collect(),
             Part::Sound => [Mute, Volume, Engine, Effects].into_iter().chain((0..4).map(Family)).chain([Menus, Rumble, Up]).collect(),
             Part::Screen => [Full, Metric, Hide].into_iter().chain((0..SHOWN.len()).map(Shown)).chain([Up]).collect(),
@@ -169,6 +169,7 @@ impl Menu {
         if !on { return }
         w.input.let_go();
         self.vehicles = w.offered().into_iter().filter_map(|i| { let n = w.library.resolve(&i).ok()?["name"].as_str().map_or(i.clone(), String::from); let g = w.library.group(&i); Some((i, n, g)) }).collect();
+        self.pics = self.vehicles.iter().map(|v| w.library.row(&v.0).ok().and_then(|r| crate::ways::of(&r))).collect();
         self.vehicle = self.vehicles.iter().position(|v| v.0 == w.mode()).unwrap_or(0);
         self.here();
         self.game = self.games.iter().position(|g| g.id == self.playing).unwrap_or(0);
@@ -185,7 +186,7 @@ impl Menu {
         let (n, new) = (&self.now, w.input.bound == 0);
         w.input.bind(&n.binds);
         w.input.bound = self.bound;
-        w.wishes = Wishes { metric: n.metric, hidden: n.hidden.clone(), upkeep: UPKEEP[n.upkeep].1, stunts: n.stunts };
+        w.wishes = Wishes { metric: n.metric, hidden: n.hidden.clone(), upkeep: UPKEEP[n.upkeep].1, stunts: n.stunts, flights: n.flights.then_some(piedmont_engine::flights::Choice::Simulated) };
         w.weather.puddle(n.puddles);
         if let (true, Some(d)) = (new, n.day) { w.date = by_the_sun(d, hour(w).1, east(w)) }
     }
@@ -210,12 +211,23 @@ impl Menu {
     /// Once a picture, with the pad as it is: gives back what the game is to have of it, which is nothing while this is open.
     pub fn pad(&mut self, w: &mut World, p: Pad, dt: f64) -> Pad {
         (w.input.patience, w.input.invert) = (self.now.hold, [self.now.invert_mouse, self.now.invert_pad]);
+        let day = |w: &World, s: usize| Season::on(s, w.date, w.whereabouts()).day;
+        let was = *self.leafed.get_or_insert(day(w, self.now.season));
         self.binds(w, false);
+        // (a level that was waited for has come to nothing)
+        if w.level_gone() { self.playing.clear() }
+        self.asked = if self.open && self.part == Part::Games { self.asked - dt } else { 0.0 };
+        if self.open && self.part == Part::Games && self.asked <= 0.0 { self.asked = 1.0; self.lacks = self.games.iter().filter_map(|g| Some((g.id.clone(), w.level_lacks(&g.id)?))).collect() }
         // (a game has its own hour)
         if let Some(now) = self.clock.filter(|_| self.now.clock && self.playing.is_empty()) { w.date = now() }
         if self.due.is_some_and(|d| !self.open || d != (self.part, self.row)) { self.due = None; self.asks.push(Ask::Season) }
         // (a game's own season is for the game, and not kept)
         if let Some(s) = w.season_asked().filter(|s| *s != self.now.season) { self.now.season = s; self.asks.push(Ask::Season) }
+        // what grows is as it is on its day: it is made anew where that is another by some days, but not while somebody goes through them
+        let now = day(w, self.now.season);
+        let off = (now - was).abs();
+        if !self.open && self.due.is_none() && off.min(365.0 - off) >= 5.0 && !self.asks.contains(&Ask::Season) { self.asks.push(Ask::Season) }
+        if self.asks.contains(&Ask::Season) { self.leafed = Some(now) }
         self.look.get_mut().now += dt;
         let was = std::mem::replace(&mut self.was, p);
         if self.open && p.connected && (0..p.buttons.len()).any(|i| p.buttons[i] > 0.5 && was.buttons[i] <= 0.5) { self.padded = true }
@@ -338,10 +350,10 @@ impl Menu {
                 Row::Quit => self.asks.push(Ask::Quit),
                 Row::Open(p) => self.go(p),
                 Row::Up => self.go(Part::Main),
-                Row::Again => { self.show(w, false); self.asks.push(Ask::Game(self.playing.clone())) }
+                Row::Again => { if let Some(e) = w.level_lacks(&self.playing) { self.why = e.into(); return } self.show(w, false); self.asks.push(Ask::Game(self.playing.clone())) }
                 Row::Race => { self.show(w, false); if let Some(r) = w.races_mut() { r.abandon() } }
                 Row::Map | Row::Game | Row::Vehicle => if let Some(p) = behind(row) { self.go(p) },
-                Row::AGame(i) => { self.game = i; let id = self.games[i].id.clone(); self.show(w, false); if !(id.is_empty() && self.playing.is_empty()) { self.asks.push(Ask::Game(id)) } }
+                Row::AGame(i) => { let id = self.games[i].id.clone(); if let Some(e) = w.level_lacks(&id) { self.why = e.into(); return } self.game = i; self.show(w, false); if !(id.is_empty() && self.playing.is_empty()) { self.asks.push(Ask::Game(id)) } }
                 Row::AMap(i) => { let m = self.maps[i].0.clone(); self.show(w, false); if self.now.map.as_ref() != Some(&m) { self.map = i; self.now.map = Some(m.clone()); self.changed = true; self.asks.push(Ask::Map(m)) } }
                 Row::AVehicle(i) => {
                     let id = self.vehicles[i].0.clone();
@@ -377,13 +389,14 @@ impl Menu {
                 if !YEARS.contains(&civil(to).0) { return }
                 w.date = by_the_sun(to, h, east(w));
                 (self.now.day, self.now.clock) = (Some(to), false);
-                self.grows(to)
+                self.grows(w)
             }
             Row::Clock => {
                 self.now.clock = !self.now.clock;
-                if let Some(now) = self.clock.filter(|_| self.now.clock) { w.date = now(); self.grows(hour(w).0) } else { let (d, h) = hour(w); (self.now.day, self.now.hour) = (Some(d), Some(h)) }
+                if let Some(now) = self.clock.filter(|_| self.now.clock) { w.date = now(); self.grows(w) } else { let (d, h) = hour(w); (self.now.day, self.now.hour) = (Some(d), Some(h)) }
             }
             Row::Puddles => { self.now.puddles = !self.now.puddles; self.binds(w, true) }
+            Row::Flights => { self.now.flights = !self.now.flights; self.binds(w, true) }
             Row::Stunts => { self.now.stunts = !self.now.stunts; self.binds(w, true) }
             Row::Invert(pad) => { let on = if pad { &mut self.now.invert_pad } else { &mut self.now.invert_mouse }; *on = !*on }
             Row::Metric => { self.now.metric = !self.now.metric; self.binds(w, true) }
@@ -397,7 +410,7 @@ impl Menu {
             Row::Family(i) => { self.now.families[i] = part(self.now.families[i]); self.asks.push(Ask::Volumes) }
             Row::Menus => { self.now.menus = part(self.now.menus); self.asks.push(Ask::Volumes) }
             Row::Rumble => { if self.still.is_some() { return } self.now.rumble = part(self.now.rumble) }
-            Row::Season => { self.due = None; self.now.season = on(self.now.season, SEASONS.len()); self.asks.push(Ask::Season) }
+            Row::Season => { self.due = None; self.now.season = on(self.now.season, SEASONS.len()); self.leafed = Some(Season::on(self.now.season, w.date, w.whereabouts()).day); self.asks.push(Ask::Season) }
             Row::Volume => { self.now.volume = part(self.now.volume); self.asks.push(Ask::Volumes) }
             Row::Engine => { self.now.engine = part(self.now.engine); self.asks.push(Ask::Volumes) }
             Row::Effects => { self.now.effects = part(self.now.effects); self.asks.push(Ask::Volumes) }
@@ -407,7 +420,7 @@ impl Menu {
         self.changed = true;
     }
     /// the season goes with the date
-    fn grows(&mut self, day: i64) { let s = season_on((day - day_of(civil(day).0, 1, 1)) as f64) as usize; if s != self.now.season { self.now.season = s; self.due = Some((self.part, self.row)) } }
+    fn grows(&mut self, w: &World) { let s = season_on(day_there(w.date, w.whereabouts())) as usize; if s != self.now.season { self.now.season = s; self.due = Some((self.part, self.row)) } }
     /// what the row in hand says: its name, and what it is at
     pub fn reads(&self, w: &World) -> String {
         let f = self.face(w);
@@ -434,11 +447,12 @@ impl Menu {
             Row::Quit => Item { danger: true, ..i("stop", "Quit", Kind::Act, "") },
             Row::Up => i("", "Back", Kind::Act, ""),
             Row::AMap(k) => Item { value: if Some(&self.maps[k].0) == n.map.as_ref() { "Current".into() } else { String::new() }, ..i("", &self.maps[k].1, Kind::Act, "") },
-            Row::AGame(k) => { let g = &self.games[k]; let on = g.id == self.playing; Item { value: if on { "Current".into() } else { String::new() }, ..i("", &g.title, Kind::Act, &if on && !g.id.is_empty() { format!("{} Select it to start over.", g.about) } else { g.about.clone() }) } }
+            Row::AGame(k) => { let g = &self.games[k]; let on = g.id == self.playing; if let Some(l) = self.lacks.iter().find(|l| l.0 == g.id && !on) { return Item { value: "Not here".into(), ..i("", &g.title, Kind::Act, l.1) } } Item { value: if on { "Current".into() } else { String::new() }, ..i("", &g.title, Kind::Act, &if on && !g.id.is_empty() { format!("{} Select it to start over.", g.about) } else { g.about.clone() }) } }
             Row::Over(g) => i("", g.name(), Kind::Head, ""),
             Row::Invert(pad) => i("", if pad { "Invert camera Y (controller)" } else { "Invert camera Y (mouse)" }, Kind::Switch(if pad { n.invert_pad } else { n.invert_mouse }), "Affects only the camera, not flight controls"),
-            Row::AVehicle(k) => { let v = &self.vehicles[k]; Item { value: if v.0 == w.mode() { "Current".into() } else { String::new() }, ..i("", &v.1, Kind::Act, "") } }
+            Row::AVehicle(k) => { let v = &self.vehicles[k]; Item { pic: self.pics.get(k).copied().flatten(), value: if v.0 == w.mode() { "Current".into() } else { String::new() }, ..i("", &v.1, Kind::Act, "") } }
             Row::Weather => i("", "Weather", Kind::Step(cap(w.weather.choice.name())), ""),
+            Row::Flights => i("", "Air traffic", Kind::Switch(n.flights), "Simulated aircraft on their way to and from the airports around here"),
             Row::Puddles => i("", "Always show puddles", Kind::Switch(n.puddles), "Standing water on the streets in any weather, not just after rain"),
             Row::Hour => { let h = hour(w).1; i("", "Time of day", Kind::Step(format!("{:02}:{:02}", h as u32, (h.fract() * 60.0) as u32)), "Solar time: the sun is highest at 12:00") }
             Row::Clock => i("", "Real time", Kind::Switch(n.clock), "Uses the actual date and time at this place. Games set their own"),
@@ -667,6 +681,17 @@ mod tests {
         assert!(m.asks == [Ask::Full(true)] && m.now.full == Some(true) && m.changed);
     }
     #[test]
+    fn a_level_that_cannot_be_here_says_so_before_it_is_chosen() {
+        let (mut w, mut m) = (world(), Menu::new(Settings::default(), true));
+        press(&mut m, &mut w, 9); to(&mut m, &mut w, Row::Game); press(&mut m, &mut w, 0);
+        let k = m.games.iter().position(|g| g.id == "evening").unwrap();
+        while m.row != k { press(&mut m, &mut w, 13) }
+        let i = hand(&m, &w);
+        assert!(i.value == "Not here" && i.hint.starts_with("There are no two streets"), "{} {}", i.value, i.hint);
+        press(&mut m, &mut w, 0);
+        assert!(m.open && m.asks.is_empty() && m.playing.is_empty() && m.why == i.hint);
+    }
+    #[test]
     fn maps_games_and_vehicles_have_pages() {
         let (mut w, mut m) = (world(), Menu::new(Settings::default(), true));
         m.know(["a", "b", "c"].map(|n| (n.to_string(), None)).into());
@@ -828,6 +853,29 @@ mod tests {
         assert!(!m.now.clock && date(&w) == (2027, 2, 28));
     }
     #[test]
+    fn a_season_that_is_chosen_is_asked_for_and_so_is_a_date_further_on() {
+        let (mut w, mut m) = (world(), Menu::new(Settings { season: 0, ..Settings::default() }, true));
+        w.date = by_the_sun(day_of(2027, 1, 20), 12.0, -76.7);
+        m.pad(&mut w, Pad::default(), 0.016);
+        assert!(m.asks.is_empty());
+        press(&mut m, &mut w, 9);
+        to(&mut m, &mut w, Row::Season);
+        for want in [1, 2, 3, 0] {
+            press(&mut m, &mut w, 15);
+            m.pad(&mut w, Pad::default(), 0.016);
+            assert_eq!((std::mem::take(&mut m.asks), m.now.season), (vec![Ask::Season], want));
+        }
+        press(&mut m, &mut w, 9);
+        assert!(!m.open);
+        // a day later all that grows is as it was; a week later it is made anew, once
+        w.date += 86_400_000.0; m.pad(&mut w, Pad::default(), 0.016);
+        assert!(m.asks.is_empty());
+        w.date += 6.0 * 86_400_000.0; m.pad(&mut w, Pad::default(), 0.016);
+        assert_eq!(std::mem::take(&mut m.asks), [Ask::Season]);
+        m.pad(&mut w, Pad::default(), 0.016);
+        assert!(m.asks.is_empty());
+    }
+    #[test]
     fn the_menus_reflections_are_under_the_panel() {
         let mut m = Menu::new(Settings { reflects: 0, ..Settings::default() }, true);
         let mut water = piedmont_render::Sees::default().wet;
@@ -863,7 +911,7 @@ mod tests {
     }
     #[test]
     fn settings_come_back() {
-        let s = Settings { stunts: true, invert_mouse: true, invert_pad: true, day: Some(11_016), clock: true, puddles: true, mute: true, families: [0.1, 0.2, 0.3, 0.4], metric: true, hidden: ["speed".to_string(), "trees".into()].into(), upkeep: 3, reflects: 0, detail: 1, rate: 30, menus: 0.3, rumble: 0.4, binds: Binds { keys: [("horn".to_string(), vec!["KeyP".to_string()])].into(), pads: [("gun".to_string(), vec![])].into() }, full: Some(true), tuning: Tuning { moved: [("rain.much".to_string(), 2.0)].into(), presets: [("Wet".to_string(), [("rain.much".to_string(), 3.0)].into())].into() }, hold: 0.8, map: Some("x-md".into()), vehicle: "boat".into(), weather: Choice::Snow, hour: Some(21.0), season: 0, volume: 0.3, engine: 0.5, effects: 0.0 };
+        let s = Settings { stunts: true, flights: true, invert_mouse: true, invert_pad: true, day: Some(11_016), clock: true, puddles: true, mute: true, families: [0.1, 0.2, 0.3, 0.4], metric: true, hidden: ["speed".to_string(), "trees".into()].into(), upkeep: 3, reflects: 0, detail: 1, rate: 30, menus: 0.3, rumble: 0.4, binds: Binds { keys: [("horn".to_string(), vec!["KeyP".to_string()])].into(), pads: [("gun".to_string(), vec![])].into() }, full: Some(true), tuning: Tuning { moved: [("rain.much".to_string(), 2.0)].into(), presets: [("Wet".to_string(), [("rain.much".to_string(), 3.0)].into())].into() }, hold: 0.8, map: Some("x-md".into()), vehicle: "boat".into(), weather: Choice::Snow, hour: Some(21.0), season: 0, volume: 0.3, engine: 0.5, effects: 0.0 };
         let mut v = json!({ "data": "/maps" });
         s.write(&mut v);
         assert!(v["data"] == "/maps" && Settings::read(&v) == s);

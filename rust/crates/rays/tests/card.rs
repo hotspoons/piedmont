@@ -1,6 +1,6 @@
 //! On whatever card there is; where none can trace rays the test says so and passes.
 use piedmont_rays::{able, Knobs, Rays};
-use piedmont_render::{far_rim, way, Level, Form, QUADS, Block, Foot, House, Part, Corner, Eye, Gpu, Light, Photo, Piece, Shot, Sky, Stuff, Weather, Lamp, Puff, Scene, COLOR};
+use piedmont_render::{Pane, far_rim, way, Level, Form, QUADS, Block, Foot, House, Part, Corner, Eye, Gpu, Light, Photo, Piece, Shot, Sky, Stuff, Weather, Lamp, Puff, Scene, COLOR};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 fn gpu() -> Option<Gpu> { gpu_with(|_| {}) }
@@ -185,7 +185,7 @@ fn under() -> Vec<Corner> {
 }
 const LAND: (u32, u32, u32) = (FINEST - 4, 1, 1);
 /// Shows the coarse ground where pieces have none of their own: a sixteenth of its side is a piece, so a quarter of it is hidden only while all in it are whole.
-fn lay(l: &mut Lawn) { let coarse = l.s.coarse(); l.s.show_far(vec![(LAND, std::array::from_fn(|q| coarse.iter().any(|(x, y)| (x - EACH >= EACH / 2) == (q % 2 == 1) && (y - EACH >= EACH / 2) == (q > 1))))]) }
+fn lay(l: &mut Lawn) { let coarse = l.s.coarse(); l.s.show_far(&l.g, vec![(LAND, std::array::from_fn(|q| coarse.iter().any(|(x, y)| (x - EACH >= EACH / 2) == (q % 2 == 1) && (y - EACH >= EACH / 2) == (q > 1))), vec![])]) }
 /// More pieces than the program can tell photographs apart: the near ones have their own, and the far ones look at their part of the coarse ground's.
 #[test]
 fn more_pieces_than_pictures() {
@@ -196,7 +196,7 @@ fn more_pieces_than_pictures() {
     l.s.from(FINEST, [0.0, 380.0, 60.0]);
     let (red, green, blue) = ([200, 40, 40], [40, 160, 40], [40, 40, 200]);
     // (pieces are red; the ground under them is green, and blue north and west)
-    l.s.put_far(&l.g, LAND, &under(), &plain(green, blue));
+    l.s.put_far(&l.g, LAND, &under(), &plain(green, blue), None);
     for y in 0..EACH { for x in 0..EACH { l.s.put(&l.g, (EACH + x, EACH + y), &Piece { houses: vec![], house_idx: vec![], plain: 0, ..field(x, y, Some(plain(red, red))) }) } }
     lay(&mut l);
     // from the south over all of it: the nearest pieces, and two far ones to either side of the middle
@@ -217,7 +217,7 @@ fn more_map_than_room() {
         l.s.keep(|_| false);
         let grey = || plain([110, 110, 110], [110, 110, 110]);
         l.s.from(FINEST, [0.0, 380.0, 60.0]);
-        l.s.put_far(&l.g, LAND, &under(), &grey());
+        l.s.put_far(&l.g, LAND, &under(), &grey(), None);
         // (the farthest first: they have to make way)
         for y in 0..EACH { for x in 0..EACH { l.s.put(&l.g, (EACH + x, EACH + y), &field(x, y, Some(grey()))) } }
         lay(&mut l);
@@ -233,7 +233,7 @@ fn more_map_than_room() {
             for (x, y) in again { l.s.put(&l.g, (x, y), &field(x - EACH, y - EACH, None)) }
         }
         // (whoever shows the coarse ground has not heard of it yet: there is no hole meanwhile)
-        l.s.show_far(vec![(LAND, [false; 4])]);
+        l.s.show_far(&l.g, vec![(LAND, [false; 4], vec![])]);
         let early = l.see(0.0, None, [[46, 56], [30, 30], [64, 22], [34, 22], [20, 24]]);
         println!("{name}, before anybody knows: {early:?}");
         for (a, b) in seen.iter().zip(&early) { for i in 0..3 { assert!((a[i] - b[i]).abs() < 10.0 + 0.1 * a[i], "{a:?} became {b:?}") } }
@@ -290,7 +290,7 @@ fn late(beside: usize) {
     for y in 0..EACH / 2 { for x in 0..EACH / 2 {
         let at = |v: u32| (v as f32 * 2.0 - EACH as f32 / 2.0 + 1.0) * WIDE;
         let ground: Vec<Corner> = under().into_iter().map(|c| Corner { at: [at(x) + c.at[0] / (EACH / 2) as f32, c.at[1], at(y) + c.at[2] / (EACH / 2) as f32], ..c }).collect();
-        l.s.put_far(&l.g, (FINEST - 1, (EACH + x * 2) / 2, (EACH + y * 2) / 2), &ground, &plain(green, green));
+        l.s.put_far(&l.g, (FINEST - 1, (EACH + x * 2) / 2, (EACH + y * 2) / 2), &ground, &plain(green, green), None);
     } }
     let piece = |x: u32, y: u32, photo: bool| Piece { feet: vec![Foot { at: [x as i32, y as i32], part: Part::Walls(0, 4, None) }], ..field(x, y, photo.then(|| plain(red, red))) };
     let mut have = std::collections::BTreeSet::new();
@@ -309,7 +309,7 @@ fn late(beside: usize) {
         for (x, y) in all.iter().copied().chain([near[i as usize % 3]]) { let new = have.insert((x, y)); l.s.put(&l.g, (EACH + x, EACH + y), &piece(x, y, new)) }
         if i % 20 == 10 { l.s.lose(&l.g, [near[0].0 as i32, near[0].1 as i32]); }
         // (as the game has it: the coarse ground goes as soon as the piece is given)
-        l.s.show_far((0..EACH / 2).flat_map(|y| (0..EACH / 2).map(move |x| (x, y))).map(|(x, y)| ((FINEST - 1, EACH / 2 + x, EACH / 2 + y), std::array::from_fn(|q| !have.contains(&(x * 2 + q as u32 % 2, y * 2 + q as u32 / 2))))).collect());
+        l.s.show_far(&l.g, (0..EACH / 2).flat_map(|y| (0..EACH / 2).map(move |x| (x, y))).map(|(x, y)| ((FINEST - 1, EACH / 2 + x, EACH / 2 + y), std::array::from_fn(|q| !have.contains(&(x * 2 + q as u32 % 2, y * 2 + q as u32 / 2))), vec![])).collect());
         l.eye = Some(Eye { eye: [20.0, 14.0, f64::from(z)], at: [20.0, 0.0, f64::from(z) - 30.0], up: [0.0, 1.0, 0.0], fov: 60.0 });
         let seen = l.see(-300.0, None, [[46, 56], [20, 44], [76, 44], [46, 34]]);
         if i == 0 { before = stops(&l) }
@@ -321,4 +321,31 @@ fn late(beside: usize) {
     assert!(holes.is_empty(), "{} holes, the first in picture {}", holes.len(), holes[0].0);
     assert!(fine[10..].iter().sum::<usize>() * 2 > fine[10..].len() * 4, "what is new is shown before long");
     assert_eq!(stops(&l), before, "nothing stood still for it");
+}
+
+/// Traced light is laid on a part of a surface as on all of one: dot for dot, and nothing beside it.
+#[test]
+fn a_pane_shows_what_a_whole_surface_does() {
+    let see = |whole: [u32; 2], origin: [u32; 2]| {
+        let mut l = Lawn::new("medium")?;
+        let block = Block { m: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0], tint: [0.8, 0.1, 0.1, 1.0] };
+        let eye = Eye { eye: [0.0, 4.0, 12.0], at: [0.0, 1.0, 0.0], up: [0.0, 1.0, 0.0], fov: 50.0 };
+        let (t, mut v) = (l.g.canvas(whole), l.s.view(&l.g));
+        let shot = Shot { eye, sky: &l.sky, clouds: None, weather: Weather::default(), still: true, blocks: &[block], things: &[], puffs: &[], veils: &[], built: (0, &[]), lamps: &[], own: (0, 0.0), rects: &[], letters: None, seconds: 0.0, sea: None, swell: &Default::default(), dry: &[], holes: None, ground: &|_, _| Some(0.0) };
+        l.s.draw_in(&l.g, &mut v, &shot, &t.create_view(&Default::default()), Pane { origin, size: SIZE }, true);
+        assert!(l.s.tracer.is_some(), "rays did not draw it: {:?}", l.s.refused);
+        let c = l.g.copy(&t, |_| ());
+        l.g.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        Some(c.rgb().unwrap())
+    };
+    let (wide, [x0, y0]) = (171usize, [37usize, 23]);
+    let Some(alone) = see(SIZE, [0, 0]) else { return };
+    let there = see([wide as u32, 109], [x0 as u32, y0 as u32]).unwrap();
+    let [w, h] = SIZE.map(|v| v as usize);
+    let part: Vec<u8> = (0..h).flat_map(|y| there[((y + y0) * wide + x0) * 3..][..w * 3].to_vec()).collect();
+    assert!(alone.chunks_exact(3).any(|c| c != &alone[..3]), "there is nothing to be seen");
+    let off = part.chunks_exact(3).zip(alone.chunks_exact(3)).filter(|(a, b)| a != b).count();
+    assert_eq!(off, 0, "dots that are others in the pane");
+    let beside = there.chunks_exact(3).enumerate().filter(|(i, c)| { let (x, y) = (i % wide, i / wide); !((x0..x0 + w).contains(&x) && (y0..y0 + h).contains(&y)) && **c != [0; 3] }).count();
+    assert_eq!(beside, 0, "dots beside the pane");
 }

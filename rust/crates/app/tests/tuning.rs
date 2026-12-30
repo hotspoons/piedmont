@@ -6,7 +6,7 @@
 //! SwiftShader an hour. Without them they say so and pass, so whoever adds a row with a scene to be seen runs its test with one:
 //!   VK_DRIVER_FILES=<lvp_icd.json> sh rust/tools/test.sh app -- -E 'binary(tuning)' --no-capture
 //! $PIEDMONT_SHOTS, a folder, gets the pictures.
-use piedmont::{engine::{by_the_sun, car::Controls, fly::Fly, physics::{Layer, Physics}, stand::Post, weather::Choice, Game, Start}, gpu};
+use piedmont::{engine::{by_the_sun, car::Controls, fly::Fly, physics::{Layer, Physics, CARRIES}, stand::Post, weather::Choice, Game, Start}, gpu};
 use piedmont_os::{Disk, Place};
 use piedmont_render::{Gpu, Scene, COLOR};
 use piedmont_sound::{bank::Bank, Ears, Sky};
@@ -27,7 +27,8 @@ fn plane(g: &mut Game) { g.world.physics.fixed([0.0; 3], Physics::describe(rapie
 fn play(scene: &str, car: &str, set: &mut dyn FnMut(&mut dyn Tuned)) -> String {
     let (mut g, mut s) = (Game::bare(), String::new());
     match scene {
-        // off, round a bend, round another on the handbrake, to a stop and backwards; then with two wheels on grass, thrown up, and along a wall
+        // off, round a bend, round another on the handbrake, to a stop and backwards; then with two wheels on grass, thrown up, and along a wall;
+        // and at last a fall on to what carries it as the way of a stunt does, which is where a car has its bump stops
         "drive" => {
             g.world.set_mode(car, None).unwrap();
             plane(&mut g);
@@ -52,6 +53,15 @@ fn play(scene: &str, car: &str, set: &mut dyn FnMut(&mut dyn Tuned)) -> String {
                 car.tick(p, DT / 2.0, Some(&|_, _, z| if z > 0.0 { 0.0 } else { 1.0 }));
                 p.step();
                 if i % 20 == 0 { s += &format!("{:?}", car.pose(p)) }
+            }
+            p.fixed([0.0, 0.5, 200.0], Physics::describe(rapier3d::prelude::ColliderBuilder::cuboid(100.0, 0.5, 20.0).user_data(CARRIES), Layer::Structure, false));
+            car.place(p, [0.0, 4.0, 200.0], 0.0);
+            car.shove(p, [15.0, 0.0, 0.0], [0.0; 3]);
+            for i in 0..180 {
+                car.control(c(0.2, 0.0, 0.0, false));
+                car.tick(p, DT / 2.0, None);
+                p.step();
+                if i % 5 == 0 { s += &format!("{:?}", car.pose(p)) }
             }
         }
         "fly" => for key in ["KeyW", "KeyR", "KeyG", "KeyE"] {
@@ -177,13 +187,22 @@ fn stage(scene: &'static str) -> Result<Stage, String> {
     let far = |c: &piedmont::engine::weather::Cell, at: [f64; 3]| (c.x - at[0]).hypot(c.z - at[2]);
     let here = w.here();
     let cell = w.weather.cells.iter().filter(|c| (3000.0..25_000.0).contains(&far(c, here))).max_by(|a, b| a.rain.total_cmp(&b.rain)).map(|c| [(c.x - here[0]) / far(c, here), (c.z - here[2]) / far(c, here)]);
-    let (at, c) = (w.here(), &mut w.camera);
+    let at = w.here();
+    // a metre over the nearest road, ahead of the car, and along it the way the camera looked: near enough to tell its stones, wherever the map begins
+    let low = if scene == "street" {
+        let (_, _, p, d) = w.site.as_ref().and_then(|s| s.road_at(at[0], at[2], 400.0)).expect("a town has a road near where it begins");
+        let ahead = if d[0] * (w.camera.at[0] - w.camera.eye[0]) + d[1] * (w.camera.at[2] - w.camera.eye[2]) < 0.0 { -1.0 } else { 1.0 };
+        let on = |far: f64, up: f64| { let (x, z) = (p[0] + d[0] * ahead * far, p[1] + d[1] * ahead * far); [x, w.ground(x, z).expect("ground under the road") + up, z] };
+        Some((on(6.0, 1.0), on(12.0, 0.0)))
+    } else { None };
+    let c = &mut w.camera;
     match scene {
+        "street" => (c.eye, c.at) = low.unwrap(),
         "clouds" | "sky" => (c.eye, c.at) = ([at[0], at[1] + 6.0, at[2]], [at[0] + 10.0, at[1] + 11.0, at[2]]),
         // over the houses, as far as one sees
         "high" => (c.eye, c.at) = ([at[0], at[1] + 90.0, at[2]], [at[0] + 100.0, at[1] + 80.0, at[2] + 30.0]),
-        // at a river, with the sun on it and houses beyond
-        "shore" => (c.eye, c.at) = ([30.4, 2.1, 458.8], [30.4 - 7.55, 0.3, 458.8 + 6.56]),
+        // at a river, with houses beyond, and down enough that the sun, which is high, glitters in it: over level water only two squares did
+        "shore" => (c.eye, c.at) = ([30.4, 2.1, 458.8], [30.4 - 7.55, -2.4, 458.8 + 6.56]),
         "storm" => { let to = cell.unwrap_or_else(|| panic!("no storm in reach: {:?}", w.weather.cells.iter().map(|c| (c.x - at[0], c.z - at[2], c.rain)).collect::<Vec<_>>())); (c.eye, c.at) = ([at[0], at[1] + 60.0, at[2]], [at[0] + 100.0 * to[0], at[1] + 68.0, at[2] + 100.0 * to[1]]) }
         // to where it goes down, over the houses
         "sun" => (c.eye, c.at) = ([at[0], at[1] + 40.0, at[2]], [at[0] - 100.0, at[1] + 70.0, at[2] - 25.0]),
@@ -277,6 +296,23 @@ fn busy_rows() {
     let bad: Vec<String> = rows().iter().filter(|t| t.r.scene == "traffic" && go(&mut put(t.id, t.r.key, t.r.range[0])) == go(&mut put(t.id, t.r.key, t.r.range[1]))).map(|t| format!("{}.{}", t.id, t.r.key)).collect();
     assert_eq!(bad, Vec::<String>::new(), "they change nothing in \"traffic\"");
 }
+/// the nearest parked car is struck, and then one is so far off for ten seconds and looks away: how many are still gone
+fn away_from_struck(g: &mut Game, far: f64, set: &mut dyn FnMut(&mut dyn Tuned)) -> usize {
+    g.world.tuned(set);
+    let home = g.world.here();
+    let c = g.world.parked(home[0], home[2], 400.0).min_by(|a, b| { let d = |c: &piedmont::engine::parked::Parked| (c.at[0] - home[0]).hypot(c.at[2] - home[2]); d(a).total_cmp(&d(b)) }).expect("nobody has parked here").at;
+    let b = g.world.arms.numbers.blast;
+    g.world.blast([c[0] + 1.0, c[1] + 0.3, c[2]], b);
+    for _ in 0..180 { g.frame(DT); }
+    assert!(!g.world.standing.loose.is_empty(), "it was not struck");
+    g.world.place(c[0] + far, c[2], 0.0);
+    for _ in 0..600 { let at = g.world.here(); let v = &mut g.world.camera; (v.taken, v.eye, v.at) = (true, [at[0], at[1] + 2.0, at[2]], [at[0] + 100.0, at[1] + 2.0, at[2]]); g.frame(DT); }
+    let n = g.world.standing.loose.len();
+    g.world.camera.taken = false;
+    g.world.place(home[0], home[2], 0.0);
+    for _ in 0..60 { g.frame(DT); }
+    n
+}
 fn seen(scene: &'static str) {
     let from = Instant::now();
     if scene == "traffic" { return busy_rows() }
@@ -287,6 +323,14 @@ fn seen(scene: &'static str) {
     if scene == "town" {
         // who is about, once the game has seen to it
         for t in mine {
+            // (how far off one has to be until a place is filled again, no walker knows: a car is struck where some are parked, among houses, and then one is 350 m off)
+            if t.id == "parked" {
+                let mut st = stage("parked").unwrap();
+                let [a, b] = [t.r.range[0], t.r.range[1]].map(|v| away_from_struck(&mut st.g, 350.0, &mut put(t.id, t.r.key, v)));
+                println!("{}.{}: {a} struck cars still gone and {b}", t.id, t.r.key);
+                if a == b { bad.push(format!("{}.{}", t.id, t.r.key)) }
+                continue
+            }
             let [a, b] = [t.r.range[0], t.r.range[1]].map(|v| { st.g.world.tuned(&mut put(t.id, t.r.key, v)); for _ in 0..600 { st.g.frame(DT); } st.g.world.people.all.len() });
             println!("{}.{}: {a} people and {b}", t.id, t.r.key);
             if a == b { bad.push(format!("{}.{}", t.id, t.r.key)) }

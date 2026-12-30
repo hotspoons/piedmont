@@ -77,8 +77,10 @@ pub fn tick(w: &mut World, dt: f64) {
 }
 
 impl Flights {
+    /// what there is to be: as the player wants it, or else as whoever runs the world has it
+    pub fn now(&self, w: &World) -> Choice { w.wishes.flights.unwrap_or(self.choice) }
     fn tick(&mut self, w: &World, dt: f64) {
-        let Some(site) = w.site.as_ref().filter(|_| self.choice != Choice::Off) else { self.shown.clear(); self.sim = Simulated::default(); self.last = None; return };
+        let Some(site) = w.site.as_ref().filter(|_| self.now(w) != Choice::Off) else { self.shown.clear(); self.sim = Simulated::default(); self.last = None; return };
         self.frame += 1;
         let (ms, eye) = (w.date, w.camera.eye);
         let wind = wind_at(&w.weather.air, 10.0);
