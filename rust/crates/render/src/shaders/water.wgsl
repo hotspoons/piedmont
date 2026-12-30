@@ -31,7 +31,9 @@ fn far_bank(at: vec3f, d: vec3f) -> f32 {
   var t = 3000.0;
   for (var i = 0; i < 2; i++) {
     let size = textureDimensions(around_); let q = vec2u(clamp(to_round(o + d * t), vec2f(0), vec2f(0.9999)) * vec2f(size)); let f = around_far[q.y * size.x + q.x];
-    if (f > 0.0) { t = max(sqrt(max(b * b - dot(o, o) + f * f, 0.0)) - b, 1.0); }
+    // (from high up one looks down through that ray and on to the ground under the water, or to low land: that is no bank. It has to rise over the water by more than such a cell is high)
+    let rises = seen_from.now.y + normalize(o + d * t).y * f - at.y;
+    if (f > 0.0 && rises > 0.2 + 0.006 * f) { t = max(sqrt(max(b * b - dot(o, o) + f * f, 0.0)) - b, 1.0); } else if (i == 0) { break; }
   }
   return t;
 }
