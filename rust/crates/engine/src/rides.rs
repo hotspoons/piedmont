@@ -73,7 +73,7 @@ const SLOWS: f64 = 0.8;
 
 impl Rider {
     fn new(row: Row, state: State) -> Self {
-        let view = if row.view.first { View::First } else { View::Behind };
+        let view = if row.view.first { View::First } else { row.view.round[0].unwrap_or_default() };
         Rider { row, state, was: state, want: Intent::default(), view, body: None, collider: None, turn: [0.0; 2], cam: [0.0; 2], back: 0.0, snap: true, hung: [[0.0; 3]; 3], time: 0.0, moved: false, mouth: Mouth::default() }
     }
     /// on its own feet: a person, an animal, and a bird that has landed
@@ -97,7 +97,9 @@ impl Rider {
         else { self.turn = [wrap(self.turn[0] + yaw), clamp(self.turn[1] + pitch, -1.1, if first { 1.1 } else { UP })] }
     }
     pub fn next_view(&mut self) {
-        self.view = match self.view { View::Behind if self.row.medium == Medium::Air => View::Locked, View::Behind | View::Locked => View::First, View::First => View::Behind };
+        let round = self.row.view.round;
+        let next = round.iter().position(|v| *v == Some(self.view)).map_or(0, |i| i + 1);
+        self.view = round.get(next).copied().flatten().or(round[0]).unwrap_or_default();
         (self.turn, self.snap) = ([0.0; 2], true);
     }
     fn carry(&mut self, p: &mut Physics) {
@@ -206,7 +208,7 @@ impl World {
         let first = |i: &str| self.library.row(i).is_ok_and(|r| r.person && r.view.first);
         v.iter().filter(|i| !(first(i) && v.iter().any(|o| o != *i && !first(o) && (up(o).as_ref() == Some(i) || up(i).as_ref() == Some(o))))).cloned().collect()
     }
-    fn may(&self, id: &str) -> bool { self.rules.offer.as_ref().is_none_or(|o| o.iter().any(|x| x == id)) }
+    pub(crate) fn may(&self, id: &str) -> bool { self.rules.offer.as_ref().is_none_or(|o| o.iter().any(|x| x == id)) }
     /// `f` with the world as the modes ask it; `skip` a collider it is not to see besides the player's own
     pub fn around<T>(&self, skip: Option<ColliderHandle>, f: impl FnOnce(&dyn Around) -> T) -> T {
         f(&PhysicsAround { physics: &self.physics, land: &Ground(self.site.as_ref(), self.here()[1]), skip: [self.rider.as_ref().and_then(|r| r.collider), skip] })
@@ -283,7 +285,7 @@ impl World {
         // (what was said of the lamps goes with the vehicle it was said in; on foot that is still the one they got out of)
         if !row.person { self.lamps = None }
         let mut r = Rider::new(row, state);
-        if let Some(v) = self.views.get(&r.row.id) { r.view = *v }
+        if let Some(v) = self.views.get(&r.row.id).filter(|v| r.row.view.round.contains(&Some(**v))) { r.view = *v }
         self.rider = Some(r);
     }
     /// a vehicle for the player to find; its number

@@ -6,7 +6,10 @@ pub use rapier3d;
 pub use piedmont_make as make;
 pub mod zones;
 pub mod points;
+pub mod legs;
 pub mod level;
+pub mod hunt;
+pub mod moorings;
 pub mod armout;
 pub mod arms;
 pub mod doors;
@@ -397,6 +400,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
     r.add("races", 60, Rate::Frame, race::tick)?;
     r.add("stunts.build", 61, Rate::Frame, stunts::build)?;
     r.add("level", 62, Rate::Frame, level::tick)?;
+    r.add("moorings", 63, Rate::Frame, moorings::tick)?;
     r.add("looks", 880, Rate::Frame, |w, dt| if !w.paused { w.looks_on(dt) })?;
     r.add("wake", 890, Rate::Frame, |w, dt| if !w.paused { wake::tick(w, dt) })?;
     r.add("weather.tick", 900, Rate::Frame, |w, dt| { let (at, dt) = (w.camera.eye, if w.paused { 0.0 } else { dt }); w.weather.tick(w.date, dt, [at[0], at[2]], w.time); if let Some(s) = &mut w.site { s.waves.tick(weather::wind_at(&w.weather.air, 10.0), dt); s.now = w.time; s.reach_out([at[0], at[2]], w.patient) } })?;
@@ -432,6 +436,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
     r.add("rider.step", 150, Rate::Step, |w, dt| { w.walk(dt); w.knocked(dt); w.idle(dt) })?;
     r.add("arms.fly", 160, Rate::Step, |w, dt| w.fly_on(dt))?;
     r.add("parked.step", 190, Rate::Step, |w, _| { w.standing(); w.tell_drivers() })?;
+    r.add("solid.floors", 195, Rate::Step, |w, _| w.floors())?;
     r.add("traffic.step", 200, Rate::Step, |w, dt| {
         let at = w.here();
         let afoot = w.rider.as_ref().filter(|r| r.state.grounded && r.row.medium != modes::row::Medium::Water).map(|r| Obstacle { x: at[0], z: at[2], vx: r.state.vel[0], vz: r.state.vel[2], length: (r.row.body.radius * 2.4).max(1.0) });

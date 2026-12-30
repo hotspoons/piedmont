@@ -5,14 +5,14 @@ pub const BACK: f64 = 7.5;
 pub const UP: f64 = 2.6;
 piedmont_tune::knobs! {
     /// how a car is followed
-    pub struct Chase "camera", "Camera behind the car" in "drive" {
-        back: "Distance", "x", [0.3, 5.0, 0.05], 1.0, "How far behind the car, against what its file says.";
-        up: "Height", "x", [0.3, 5.0, 0.05], 1.0, "How far over it, against what its file says.";
-        ahead: "Looks ahead", "m", [0.0, 25.0, 0.5], 6.0, "How far in front of the car the picture's middle is.";
-        lag: "Follows", "/s", [1.0, 40.0, 0.5], 8.0, "How closely. Small is loose, large is stiff.";
-        roll: "Leans along", "/s", [0.0, 30.0, 0.5], 6.0, "How quickly it takes the car's tilt.";
-        after: "Looks round until", "m", [0.0, 80.0, 1.0], 12.0, "Driven this far after the mouse let go, the view swings home.";
-        home: "Swings home", "/s", [0.0, 10.0, 0.1], 2.6, "How fast it does. 0 stays where it was turned to.";
+    pub struct Chase "camera", "Chase camera" in "drive" {
+        back: "Distance", "x", [0.3, 5.0, 0.05], 1.0, "How far behind the car, relative to the car's own setting.";
+        up: "Height", "x", [0.3, 5.0, 0.05], 1.0, "How far above the car, relative to the car's own setting.";
+        ahead: "Look ahead", "m", [0.0, 25.0, 0.5], 6.0, "How far in front of the car the camera aims.";
+        lag: "Follow stiffness", "/s", [1.0, 40.0, 0.5], 8.0, "Low is loose, high is stiff.";
+        roll: "Tilt with car", "/s", [0.0, 30.0, 0.5], 6.0, "How quickly the camera takes on the car's tilt.";
+        after: "Recenter after", "m", [0.0, 80.0, 1.0], 12.0, "Distance driven after you stop looking around before the view swings back.";
+        home: "Recenter speed", "/s", [0.0, 10.0, 0.1], 2.6, "How fast the view swings back. 0 leaves it where you turned it.";
     }
 }
 /// m over the wheels that it stays, whatever it is asked

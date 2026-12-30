@@ -1,15 +1,16 @@
 //! What is written and marked on the map: street names, places, where to go, the player (`game/map/mapink.ts`). Marks
 //! stand upright and keep their size; the player's arrow lies on the ground, so it leans with the map.
 use super::{cells::{Name, Of, Place}, lens::{to_edge, Lens, Spot, FAR}, shapes};
+use crate::style;
 use piedmont_render::Ink;
 use std::collections::HashMap;
 
 /// colours as a page has them, and how much of it
 pub fn rgba(c: u32, a: f32) -> [u8; 4] { [(c >> 16) as u8, (c >> 8) as u8, c as u8, (a * 255.0) as u8] }
 pub const DARK: u32 = 0x0f1215;
-pub const SAND: u32 = 0xffc533;
+pub const SAND: u32 = style::ACCENT.0;
 pub const ROSE: u32 = 0xff6f91;
-pub const PALE: u32 = 0xf2f1ea;
+pub const PALE: u32 = style::INK.0;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Side { Left, Middle, Right }
 
@@ -28,9 +29,14 @@ impl Pen {
         let at = |i: usize, r: f64| { let (s, c) = (i as f64 / n as f64 * part * std::f64::consts::TAU).sin_cos(); [x + s * r, y - c * r] };
         for i in 0..n { let (a, b) = (r - wide / 2.0, r + wide / 2.0); self.poly(&[at(i, a), at(i, b), at(i + 1, b), at(i + 1, a)], ink) }
     }
+    /// a board with a line round it, as the menu's are
+    pub fn board(&mut self, x: f64, y: f64, w: f64, h: f64) { let l = self.u.round().max(1.0); self.rounded([x, y, w, h], 10.0 * self.u, rgba(style::EDGE.0, 1.0)); self.rounded([x + l, y + l, w - 2.0 * l, h - 2.0 * l], 10.0 * self.u - l, rgba(style::BOARD.0, 1.0)) }
+    /// a key on a board
+    pub fn cap(&mut self, x: f64, y: f64, w: f64, h: f64) { let l = self.u.round().max(1.0); self.rounded([x, y, w, h], 5.0 * self.u, rgba(style::EDGE.0, 1.0)); self.rounded([x + l, y + l, w - 2.0 * l, h - 2.0 * l], 5.0 * self.u - l, rgba(style::RAISED.0, 1.0)) }
     /// a box with round corners
-    pub fn panel(&mut self, x: f64, y: f64, w: f64, h: f64, ink: [u8; 4]) {
-        let r = (6.0 * self.u).min(w / 2.0).min(h / 2.0);
+    pub fn panel(&mut self, x: f64, y: f64, w: f64, h: f64, ink: [u8; 4]) { self.rounded([x, y, w, h], 6.0 * self.u, ink) }
+    fn rounded(&mut self, [x, y, w, h]: [f64; 4], r: f64, ink: [u8; 4]) {
+        let r = r.min(w / 2.0).min(h / 2.0);
         let mut p = vec![];
         for (cx, cy, from) in [(x + w - r, y + r, 0.75), (x + w - r, y + h - r, 0.0), (x + r, y + h - r, 0.25), (x + r, y + r, 0.5)] { for i in 0..=5 { let (s, c) = ((from + f64::from(i) / 20.0) * std::f64::consts::TAU).sin_cos(); p.push([cx + c * r, cy + s * r]) } }
         self.poly(&p, ink)
