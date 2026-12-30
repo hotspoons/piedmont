@@ -53,6 +53,36 @@ fn maps_have_some_by_rule() {
     }
     assert!(all > 0);
 }
+/// The list of a whole map, which nobody has been on, has what the game puts up for somebody who comes by, and nothing else:
+/// each at the same place, turned the same way. Somebody goes to every square of the map for that, with no list to go by.
+#[test]
+#[ignore = "needs a map in PIEDMONT_MAP"]
+fn the_list_of_a_map_is_what_one_finds_there() {
+    let at = Place::find(&std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/crofton-md".into()), None).unwrap();
+    let began = std::time::Instant::now();
+    let text = piedmont_os::survey(&at, at.hands(), |_, _| true).unwrap().unwrap();
+    let (mut site, _) = piedmont_os::map(&at).unwrap();
+    let list = piedmont::engine::stunts::list::read(text.as_bytes(), &piedmont::engine::stunts::list::mark(&site.text)).unwrap();
+    println!("{} in the list, {} bytes, {:.1} s", list.len(), text.len(), began.elapsed().as_secs_f64());
+    assert!(!list.is_empty());
+    (site.surveyor, site.streets) = (None, false);
+    let (wide, squares) = (site.square(), site.squares());
+    let mut g = Game::new(Start { traffic: 0, ..Start::default() }, Some(site)).unwrap();
+    g.world.patient = true;
+    g.world.wishes.stunts = true;
+    g.ready(true).unwrap();
+    // (from two places each: none is put up where one is. Somebody who stays until what lies there has come, and then a little)
+    for k in &squares { for d in [-200.0, 200.0] {
+        for _ in 0..2 { g.world.place((f64::from(k.0) + 0.5) * wide + d, -(f64::from(k.1) + 0.5) * wide - d, 0.0); g.frame(DT); }
+        for i in 0..4000 { g.frame(DT); let s = g.world.site.as_ref().unwrap(); if i > 3 && s.waiting() == 0 && !s.laying() { break } }
+        for _ in 0..150 { g.frame(DT); }
+    } }
+    assert!(g.world.site.as_mut().unwrap().listing().is_none(), "there is a list with this map: it proves nothing here");
+    let found = g.world.stunts().map_or(vec![], |s| s.list.clone());
+    println!("{} found on {} squares, {:.0} s", found.len(), squares.len(), began.elapsed().as_secs_f64());
+    for (what, a, b) in [("is in the list and not there", &list, &found), ("is there and not in the list", &found, &list)] { for f in a.iter().filter(|f| !b.contains(f)) { println!("{} {} at {:?} {what}", f.id, f.piece, f.at) } }
+    assert!(list.len() == found.len() && list.iter().all(|f| found.contains(f)));
+}
 /// `PIEDMONT_SHOTS`: a folder for the pictures
 #[test]
 #[ignore = "needs a map in PIEDMONT_MAP and a card, or VK_DRIVER_FILES with one of software"]
