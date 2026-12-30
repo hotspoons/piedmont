@@ -82,8 +82,11 @@ fn stunts_by_rule_are_on_the_map() {
     for (i, f) in list.iter().enumerate() {
         // it is come to by the road, and looked at on the small map; and it stands where its mark is
         let (si, c) = f.yaw.to_radians().sin_cos();
-        g.world.place(f.at[0] - c * 60.0, -(f.at[1] - si * 60.0), -f.yaw.to_radians());
-        for _ in 0..90 { g.frame(DT); }
+        // (twice: how high the ground is there is known once it has come, and who is under it is put on the nearest road, which is not near every car park)
+        for n in [1, 90] { g.world.place(f.at[0] - c * 60.0, -(f.at[1] - si * 60.0), -f.yaw.to_radians()); for _ in 0..n { g.frame(DT); } }
+        let h = g.world.here();
+        let off = (h[0] - f.at[0]).hypot(h[2] + f.at[1]);
+        assert!(off < 90.0, "{} at {:?} is not come to: {off:.0} m from it", f.name, f.at);
         let there = g.world.stunts().unwrap().lanes().flat_map(|(l, _)| l).any(|p| f.covers(p.at[0], p.at[1]));
         let new = kinds.insert(f.piece.clone());
         let name = |of: &str| new.then(|| format!("placed-{}-{of}", f.piece));

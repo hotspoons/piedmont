@@ -73,7 +73,7 @@ fn the_list_of_a_map_is_what_one_finds_there() {
     g.ready(true).unwrap();
     // (from two places each: none is put up where one is. Somebody who stays until what lies there has come, and then a little)
     for k in &squares { for d in [-200.0, 200.0] {
-        g.world.place((f64::from(k.0) + 0.5) * wide + d, -(f64::from(k.1) + 0.5) * wide - d, 0.0);
+        for _ in 0..2 { g.world.place((f64::from(k.0) + 0.5) * wide + d, -(f64::from(k.1) + 0.5) * wide - d, 0.0); g.frame(DT); }
         for i in 0..4000 { g.frame(DT); let s = g.world.site.as_ref().unwrap(); if i > 3 && s.waiting() == 0 && !s.laying() { break } }
         for _ in 0..150 { g.frame(DT); }
     } }
