@@ -74,7 +74,7 @@ pub async fn build(bytes: &[u8], t: &Tile, anchor: Anchor, map: Box4) -> Result<
     }
     let mid = [(s[0] + s[2]) / 2.0, (s[1] + s[3]) / 2.0];
     let fills = wet(&g, LINE as f32, &at, mid).await;
-    Ok(Cell { mid, reach: s, sheet: Sheet { fills, ..Sheet::default() }, names: vec![], places: vec![] })
+    Ok(Cell { mid, own: s, reach: s, sheet: Sheet { fills, ..Sheet::default() }, names: vec![], places: vec![] })
 }
 /// The ground under `line`, as triangles: the shore runs between the samples, where the ground crosses it. `at` takes a
 /// share of the picture, from its north-west, to metres.
