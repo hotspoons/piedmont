@@ -185,12 +185,7 @@ pub fn kit(s: &mut Shapes, rocks: [u32; 4]) -> Kit {
     k.pole = one(s, |o| { o.finish = [120, 120, 0]; o.block([-0.0275, -0.4, -0.0275], [0.0275, POLE_HIGH + 0.02, 0.0275], ZINC); o.block([-0.011, POLE_HIGH, -0.011], [0.011, POLE_HIGH + 0.59, 0.011], ZINC) });
     k.blade = one(s, |o| { (o.finish, o.slot, o.mark) = ([130, 0, 0], 1, SHEETING); o.block([-0.5; 3], [0.5; 3], WHITE) });
     k.splinter = one(s, |o| { (o.slot, o.finish) = (1, [235, 0, 0]); let (a, b, c, t) = ([-0.5, 0.0, 0.5], [0.5, 0.0, 0.5], [0.0, 0.0, -0.5], [0.1, 1.0, 0.0]); for f in [[a, b, t], [b, c, t], [c, a, t]] { o.face(&f, WHITE) } });
-    k.wounds = [(1.25, 10), (0.7, 7)].map(|(half, n)| one(s, |o| {
-        (o.slot, o.finish) = (1, [240, 0, 0]);
-        let end = |i: usize, up: bool| { let t = i as f64 / n as f64 * 2.0 - 1.0; let k = 0.5 * (1.0 - t * t).sqrt() * (0.72 + 0.28 * ((i * 7 + usize::from(up) * 3) % 5) as f64 / 4.0); if up { 0.5 + k } else { 0.5 - k } };
-        let at = |i: usize, y: f64| { let a = (i as f64 / n as f64 * 2.0 - 1.0) * half; [a.sin(), y, a.cos()] };
-        for i in 0..n { o.face(&[at(i, end(i, false)), at(i + 1, end(i + 1, false)), at(i + 1, end(i + 1, true)), at(i, end(i, true))], WHITE) }
-    }));
+    k.wounds = [false, true].map(|torn| one(s, |o| wound(o, torn)));
     // (a space is as wide as it is, and nothing to draw)
     k.letters = (32u8..127).map(char::from).chain('\u{c0}'..='\u{ff}').chain(['\u{2019}', '\u{2013}', '\u{bd}']).filter_map(|c| {
         let (pieces, wide) = SIGNS.with(|s| s.cut(c))?;
@@ -223,4 +218,46 @@ pub fn kit(s: &mut Shapes, rocks: [u32; 4]) -> Kit {
         run(s, &|o| { o.finish = [120, 130, 0]; post(o, 0.0, 0.035, ZINC); for y in [0.6, 0.77, 0.94] { o.tube([0.0, y, 0.045], [1.0, y, 0.045], [0.012, 0.012], 4, ZINC) } }),
     ];
     k
+}
+
+/// What a blast leaves on a trunk of radius 1, a metre high, on the side that looks south. Burnt: tongues of soot that lie on
+/// the bark, darkest in the middle. `torn`: a hollow. The trunk behind it is whole, so nothing can go into it: instead the bark
+/// stands far out round it, broken off unevenly, and the light wood within is a dish: it rises to the edge, so that its upper
+/// part looks down and its lower one up, and it is the darker the nearer to the edge, most of all under the upper one.
+fn wound(o: &mut Shape, torn: bool) {
+    // (its colours are its own: one given where it is put would take the place of all of them)
+    (o.slot, o.finish) = (0, [240, 0, 0]);
+    let (half, n, rows) = if torn { (0.8, 18, 12) } else { (1.35, 18, 5) };
+    let die = |i: usize, k: f64| ((i as f64 * 12.9898 + k * 78.233).sin() * 43758.5453).rem_euclid(1.0);
+    // (every other tongue is a long one)
+    let end = |i: usize, up: bool| {
+        let t = i as f64 / n as f64 * 2.0 - 1.0;
+        let k = 0.5 * (1.0 - t * t).max(0.0).sqrt() * (if i % 2 == 0 { 0.8 } else { 0.55 } + 0.2 * die(i, if up { 1.0 } else { 2.0 }));
+        if up { 0.5 + k } else { 0.5 - k }
+    };
+    let deep = |i: usize, j: usize| i.min(n - i).min(j).min(rows - j);
+    // (how far from the middle, 1 at the edge, and how far up, -1 to 1)
+    let off = |i: f64, j: f64| { let (u, v) = (i / n as f64 * 2.0 - 1.0, j / rows as f64 * 2.0 - 1.0); ((u * u + v * v).sqrt().min(1.0), v) };
+    let at = |i: usize, j: usize| {
+        let even = (i as f64 + if i == 0 || i == n { 0.0 } else { (die(i, 3.0) - 0.5) * 0.5 }) / n as f64 * 2.0 - 1.0;
+        // (its side walls are steep)
+        let a = half * if !torn { even } else { match i { 0 => -1.0, 1 => -0.94, 2 => -0.84, i if i == n => 1.0, i if i + 1 == n => 0.94, i if i + 2 == n => 0.84, _ => even * 0.95 } };
+        let (lo, hi) = (end(i, false), end(i, true));
+        // (the lip is as wide everywhere, and what is within it shares the rest)
+        let t = match j { 0 => 0.0, 1 => 0.05, j if j + 1 == rows => 0.95, j if j == rows => 1.0, j => 0.1 + 0.8 * (j - 2) as f64 / (rows - 4) as f64 };
+        let r = if !torn { 1.0 } else { match deep(i, j) { 0 => 0.86, 1 => 1.12 + 0.18 * die(i * 7 + j, 4.0), 2 => 1.06, _ => 0.985 + 0.2 * off(i as f64, j as f64).0.powi(2) + 0.035 * die(i, 5.0) + 0.015 * die(i + j * 31, 6.0) } };
+        [a.sin() * r, lo + (hi - lo) * t, a.cos() * r]
+    };
+    for i in 0..n { for j in 0..rows {
+        let k = deep(i, j).min(deep(i + 1, j + 1)).min(deep(i, j + 1)).min(deep(i + 1, j));
+        let shade = die(i, 7.0) * 0.7 + die(i + j * 17, 8.0) * 0.3;
+        let tint = if !torn { [0.055, 0.049, 0.043].map(|v| v * if k == 0 { 0.6 + 0.4 * shade } else { 0.22 + 0.2 * shade }) } else { match k {
+            // the bark outside, its dark inner side, the shade at its foot, and the wood
+            0 => [0.085, 0.075, 0.066].map(|v| v * (0.7 + 0.6 * shade)),
+            1 => [0.075, 0.045, 0.025].map(|v| v * (0.7 + 0.6 * shade)),
+            2 => [0.13, 0.072, 0.035].map(|v| v * (0.75 + 0.5 * shade)),
+            _ => { let (q, v) = off(i as f64 + 0.5, j as f64 + 0.5); let d = (0.62 + 0.38 * shade) * (1.0 - 0.6 * q * q - 0.45 * v.max(0.0)).max(0.15); [0.52 * d, 0.33 * d * (0.9 + 0.1 * shade), 0.17 * d * (0.8 + 0.2 * shade)] }
+        } };
+        o.face(&[at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)], tint)
+    } }
 }

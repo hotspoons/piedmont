@@ -1,11 +1,11 @@
 #!/bin/sh
 # Brings what is committed here onto look/rust, one worktree after another, so that nobody is overtaken while testing:
-#   sh rust/tools/land.sh           waits its turn, merges look/rust, tests, opens the page where that is needed, pushes
+#   sh rust/tools/land.sh           waits its turn, merges look/rust, tests, tries real maps and the page where that is needed, pushes
 #   sh rust/tools/land.sh who       who is at it, and since when
 # It is the only way onto look/rust. Commit first; a merge that does not go by itself is left for you to finish: commit it and
 # start again. All worktrees of one repository share the lock (land.lock in its .git). The kernel holds it, and frees it when
 # whoever has it ends, dies or is stopped. Nobody keeps it longer than $LIMIT s (2700) or waits longer than $WAIT s (10800).
-#   ALL=1    every test and the page, whatever was changed
+#   ALL=1    every test, the real maps and the page, whatever was changed
 #   DATA=    where the maps are, in sites/ (default: data beside the repository's .git); MAP=dc-core  the one the page opens
 # Ends with 0 when it is on look/rust, 75 when its turn never came, 124 after $LIMIT, and with something else when a merge, a test
 # or the page went wrong: then nothing was pushed.
@@ -25,6 +25,16 @@ page() {
   node tools/browser.mjs dist/land/web "${DATA:-$(dirname "$GIT")/data}" "?mute=1#${MAP:-dc-core}" dist/land/page.png || no "the page does not run. Nothing was pushed"
   say "its picture: $PWD/dist/land/page.png"
 }
+# What is fired and thrown on real maps, all at once (2 minutes): streets, traffic, weapons and levels decide what is hit there
+maps() {
+  SITES="${DATA:-$(dirname "$GIT")/data}/sites"
+  for m in crofton-md crofton-bowie-md dc-beltway; do [ -d "$SITES/$m" ] || no "streets, traffic, weapons or levels were changed, and the map $m is not in $SITES to try them on. Nothing was pushed"; done
+  say "real maps"
+  mkdir -p dist/land/maps
+  VK_DRIVER_FILES="${VK_DRIVER_FILES:-/usr/share/vulkan/icd.d/lvp_icd.json}" PIEDMONT_SITES="$SITES" PIEDMONT_SHOTS="$PWD/dist/land/maps" nice cargo nextest run -j 5 --build-jobs "${JOBS:-16}" --no-fail-fast --run-ignored only \
+    -E 'package(piedmont) & (test(struck_cars_stay_struck) | test(a_far_car_keeps) | test(a_helicopter_hits) | test(trees_take_so_many) | test(many_missiles))' || no "a test on a real map failed. Nothing was pushed"
+}
+FIRED='^rust/crates/engine/src/(ends|net|plan|part|roads|route|stunts|lots|bridge|bridgework|tunnel|parked|arms|armout|hits|knock|dents|wreck|solid|stand|level|race|hunt|points|zones)(\.rs|/)|^rust/crates/app/tests/(strikes|parked|dents)\.rs$'
 # with the lock
 inside() {
   echo "$ME" > "$LOCK.who"
@@ -37,6 +47,7 @@ inside() {
     [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/look/rust)" ] || { say "there is nothing that look/rust has not"; return 0; }
     CHANGED=$(git diff --name-only origin/look/rust HEAD)
     (cd rust && nice sh tools/test.sh ${ALL:+all}) || no "a test failed. Nothing was pushed"
+    if [ -n "$ALL" ] || echo "$CHANGED" | grep -qE "$FIRED"; then (cd rust && maps) || exit 1; fi
     if [ -n "$ALL" ] || echo "$CHANGED" | grep -qE '\.wgsl$|^rust/crates/(web|render)/|^rust/web/|^rust/tools/(build-web\.sh|browser\.mjs)$'; then (cd rust && page) || exit 1; fi
     clean
     mine || no "somebody else has the lock now. Nothing was pushed"
