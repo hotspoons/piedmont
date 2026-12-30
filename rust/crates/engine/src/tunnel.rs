@@ -4,7 +4,6 @@
 //! a roof, with lamps, and a headwall round the hole. Two roads that share a tunnel have no wall between them.
 use crate::{bridge::{Deck, Decks, Row}, bridgework::Face, plan::Plan, site::SEA, water::fall};
 use piedmont_core::Long;
-use serde_json::Value;
 
 type P = [f64; 2];
 type S = [f64; 3];
@@ -76,61 +75,6 @@ pub(crate) fn dry(line: &[(P, f64, f64)], up: f64, half: f64, over: impl Fn(f64)
         }
     }
     out.into_iter().map(|d| d.0).collect()
-}
-
-/// m: a tunnel is made no longer than this at either end
-const ON: f64 = 60.0;
-/// A map may have a tunnel end where streets still pass over the way into it, beside a circle above all. The ground is cut open there, and whoever is on such a
-/// street falls in or runs into the headwall. So the tunnel goes on under them, for as long as there is room for it below. `roads`: as the map writes them.
-pub(crate) fn on_under_streets(roads: &mut [Value]) {
-    let n = |v: &Value| v.as_f64().unwrap_or(0.0);
-    let spans = |b: &Value| -> Vec<P> { b["under_s"].as_array().into_iter().flatten().map(|e| [n(&e[0]), n(&e[1])]).filter(|u| u[1] - u[0] > 4.0).collect() };
-    if roads.iter().all(|b| spans(b).is_empty()) { return }
-    // (its points with how far along and how high each is)
-    let line = |b: &Value| -> Vec<(P, f64, f64)> {
-        let mut out: Vec<(P, f64, f64)> = vec![];
-        for c in b["coords"].as_array().into_iter().flatten() {
-            let (p, Some(y)) = ([n(&c[0]), -n(&c[1])], c[2].as_f64()) else { return vec![] };
-            let s = out.last().map_or(0.0, |l| l.1 + (p[0] - l.0[0]).long(p[1] - l.0[1]));
-            out.push((p, s, y))
-        }
-        out
-    };
-    let lines: Vec<_> = roads.iter().map(line).collect();
-    let wide: Vec<f64> = roads.iter().zip(&lines).map(|(b, l)| if l.len() < 2 { 0.0 } else { let r = crate::plan::road(b, l.iter().map(|p| p.0).collect()); r.half + r.off.abs() }).collect();
-    let under: Vec<Vec<P>> = roads.iter().map(spans).collect();
-    for i in 0..roads.len() {
-        if under[i].is_empty() || lines[i].len() < 2 { continue }
-        let (l, long) = (&lines[i], lines[i][lines[i].len() - 1].1);
-        let place = |s: f64| { let k = l.partition_point(|a| a.1 < s).clamp(1, l.len() - 1); let (a, b) = (l[k - 1], l[k]); let t = ((s - a.1) / (b.1 - a.1).max(1e-6)).clamp(0.0, 1.0); ([a.0[0] + (b.0[0] - a.0[0]) * t, a.0[1] + (b.0[1] - a.0[1]) * t], a.2 + (b.2 - a.2) * t) };
-        // the stretches of others that come near its ends at all
-        let ends: Vec<P> = under[i].iter().flatten().map(|s| place(*s).0).collect();
-        let mut near = vec![];
-        for (j, o) in lines.iter().enumerate() { if j != i { for w in o.windows(2) {
-            let reach = ON + CUT + wide[i] + wide[j] + LEDGE;
-            if !ends.iter().any(|e| (0..2).all(|k| e[k] > w[0].0[k].min(w[1].0[k]) - reach && e[k] < w[0].0[k].max(w[1].0[k]) + reach)) { continue }
-            // (another tunnel beside it is no street)
-            let mid = (w[0].1 + w[1].1) / 2.0;
-            if under[j].iter().any(|u| mid > u[0] && mid < u[1]) { continue }
-            near.push((w[0], w[1], wide[i] + LEDGE + wide[j]))
-        } } }
-        let over = |s: f64| { let (p, y) = place(s); near.iter().any(|(a, b, wide)| {
-            let d = [b.0[0] - a.0[0], b.0[1] - a.0[1]];
-            let t = (((p[0] - a.0[0]) * d[0] + (p[1] - a.0[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(1e-6)).clamp(0.0, 1.0);
-            a.2 + (b.2 - a.2) * t - y > ROOM_LEAST + 0.3 && (p[0] - a.0[0] - d[0] * t).long(p[1] - a.0[1] - d[1] * t) < *wide
-        }) };
-        let on = |from: f64, way: f64| {
-            let mut to = from;
-            while (to - from).abs() < ON {
-                let Some(s) = (0..=CUT as usize).rev().map(|k| to + way * k as f64).find(|s| *s >= 0.0 && *s <= long && over(*s)) else { break };
-                to = (s + way).clamp(0.0, long);
-                if to == 0.0 || to == long { break }
-            }
-            to
-        };
-        let new: Vec<Value> = under[i].iter().map(|u| serde_json::json!([on(u[0], -1.0), on(u[1], 1.0)])).collect();
-        roads[i]["under_s"] = Value::Array(new);
-    }
 }
 
 fn at(d: &Deck, s: f64) -> Row {
@@ -254,7 +198,7 @@ pub(crate) fn shape(plan: &Plan, d: &Deck, mine: &dyn Fn(usize) -> bool, ground:
 mod tests {
     use super::*;
     use crate::{bridge::Bridges, plan::Road};
-    use serde_json::json;
+    use serde_json::{json, Value};
     fn hill(p: P) -> Option<f64> { Some(if (100.0..200.0).contains(&p[0]) { 14.0 } else { 5.0 }) }
     fn plan() -> Plan {
         let b = json!({ "id": "r1", "highway": "primary", "under_s": [[100.0, 200.0]], "coords": (0..31).map(|i| [f64::from(i) * 10.0, 0.0, 5.0]).collect::<Vec<_>>() });
@@ -280,24 +224,6 @@ mod tests {
         assert_eq!(m.iter().filter_map(|m| m.from_inside([95.0, 6.0, 0.0])).count(), 1);
         assert!(p.decks.roofed(150.0, 1.0, 6.5) && !p.decks.roofed(95.0, 1.0, 6.5) && !p.decks.roofed(150.0, 1.0, 14.5));
         assert!(cut([102.0, 9.0, 1.0]) && cut([98.0, 6.0, 1.0]) && cut([98.0, 13.0, 1.0]) && !cut([102.0, 14.0, 1.0]) && !cut([102.0, 9.0, 6.0]) && !cut([110.0, 9.0, 0.0]));
-    }
-    #[test]
-    fn it_goes_on_under_the_streets_that_pass_over_it() {
-        // a road that climbs out of the ground from 100 on, one across it at 106, one at 130 where it is nearly up, and one that lies beside it down there
-        let across = |x: f64, y: f64| json!({ "id": format!("a{x}"), "highway": "residential", "lanes": 2, "coords": [[x, -50.0, y], [x, 50.0, y]] });
-        let mut all = vec![
-            json!({ "id": "r1", "highway": "primary", "lanes": 2, "under_s": [[40.0, 100.0]], "coords": (0..21).map(|i| { let x = f64::from(i) * 10.0; [x, 0.0, ((x - 110.0) / 10.0).clamp(0.0, 6.0)] }).collect::<Vec<_>>() }),
-            across(106.0, 6.0), across(150.0, 6.0), across(36.0, 0.0),
-        ];
-        on_under_streets(&mut all);
-        let [a, b] = [0, 1].map(|i| all[0]["under_s"][0][i].as_f64().unwrap());
-        assert!(a == 40.0 && b > 109.0 && b < 122.0, "{a} {b}");
-        assert!(all[1]["under_s"].is_null());
-        // and where none does, it stays as the map has it
-        let mut one = vec![all[0].clone(), across(150.0, 6.0)];
-        one[0]["under_s"] = json!([[40.0, 100.0]]);
-        on_under_streets(&mut one);
-        assert_eq!(one[0]["under_s"], json!([[40.0, 100.0]]));
     }
     #[test]
     fn nothing_stands_in_its_way() {
