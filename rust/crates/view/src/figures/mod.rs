@@ -33,7 +33,7 @@ fn basis(f: V, u: V, r: V) -> Quat {
     q
 }
 /// m: from further off a parked car is not seen
-const PARKED: f64 = 700.0;
+const PARKED: f64 = piedmont_engine::parked::SEEN;
 /// everything that moves and has a shape of its own
 pub fn things(w: &World) -> Vec<Thing> {
     let (m, mut out) = (models(), vec![]);
@@ -165,7 +165,7 @@ fn worn(who: u32) -> [[u8; 4]; 4] {
     [of(&TOPS, 1), of(&LEGS, 10), of(&SKINS, 50), of(&HAIRS, 300)]
 }
 fn hex(c: u32) -> [u8; 4] { root([16, 8, 0].map(|s| { let v = f64::from(c >> s & 255) / 255.0; if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } })) }
-fn pose(row: &Row, s: &State) -> (V, Quat) {
+pub(crate) fn pose(row: &Row, s: &State) -> (V, Quat) {
     let [f, r, u] = axes(s.yaw, s.pitch, s.roll);
     // what flies turns about its middle; what rolls leans about its tyres
     let mid = if row.medium == Medium::Air { row.body.height * 0.5 } else { 0.0 };

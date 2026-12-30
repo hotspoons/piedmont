@@ -54,6 +54,29 @@ because a loop is held by speed.
 **Traffic cars** are kinematic bodies moved each frame, so the player hits a moving car rather than
 a ghost; a car that is hit hard becomes dynamic and can be thrown (`traffic.hit`, `onHit`).
 
+## The Rust version: what carries a car through a loop
+
+`rust/crates/engine/src/car.rs` drives with Rapier's ray-cast vehicle. On every ordinary road it is the web game's car, to the
+bit (`tests/car.rs`). On a surface whose collider has the mark `physics::CARRIES` the springs also do two things (`Car::stops`):
+
+- They end in rubber. A loop taken at 30 m/s presses a car on with some 6 g, and its springs carry about 3.
+- They are damped by how fast they really get shorter. Rapier goes by the speed of the car into the road under the wheel, which in a
+  hollow is never nothing, so that a loop was a brake.
+
+The ways of stunts have the mark. A surface of a game's own gets it with `.user_data(CARRIES)` or `Physics::carries(body, true)`.
+The setting `bumpStop` says how firm the rubber is; 0 is none. When a wheel rolls from one kind of surface to the other the rubber
+comes or goes within a tenth of a second. A fall of more than six metres crushes it: then the floor comes down, and that is a blow.
+
+**Why not on every road.** Rubber that holds a car in a loop at 54 m/s throws it up at a curb of 12 cm. 54 choices of its limit, its
+rebound, its firmness and how long it waits at an edge were tried with every car, and none was good at both.
+
+What was measured, all cars and vans, mean damage before and with it: loop 0.89 and 0.00, corkscrew 0.62 and 0.00, ramps 0.18 and
+0.00, jump 0.29 and 0.06. `tests/stunts.rs` holds it; its `table` prints every drive, and `tests/trail.rs` prints drives on ordinary
+roads as bits, to compare two versions.
+
+Known and not mended: the body of buses and box trucks lies on an ordinary road, so they come to a stunt dragging; a sharp crest of an
+ordinary hill scrapes; landings after the jump leave a little; what is driven as a car and is narrow as a motorcycle falls over in a loop.
+
 ## Checking physics without a GPU
 
 The engine's physics tests run headlessly in the arcade. In piedmont, probes exercise it in a

@@ -82,8 +82,11 @@ fn stunts_by_rule_are_on_the_map() {
     for (i, f) in list.iter().enumerate() {
         // it is come to by the road, and looked at on the small map; and it stands where its mark is
         let (si, c) = f.yaw.to_radians().sin_cos();
-        g.world.place(f.at[0] - c * 60.0, -(f.at[1] - si * 60.0), -f.yaw.to_radians());
-        for _ in 0..90 { g.frame(DT); }
+        // (twice: how high the ground is there is known once it has come, and who is under it is put on the nearest road, which is not near every car park)
+        for n in [1, 90] { g.world.place(f.at[0] - c * 60.0, -(f.at[1] - si * 60.0), -f.yaw.to_radians()); for _ in 0..n { g.frame(DT); } }
+        let h = g.world.here();
+        let off = (h[0] - f.at[0]).hypot(h[2] + f.at[1]);
+        assert!(off < 90.0, "{} at {:?} is not come to: {off:.0} m from it", f.name, f.at);
         let there = g.world.stunts().unwrap().lanes().flat_map(|(l, _)| l).any(|p| f.covers(p.at[0], p.at[1]));
         let new = kinds.insert(f.piece.clone());
         let name = |of: &str| new.then(|| format!("placed-{}-{of}", f.piece));
@@ -103,9 +106,12 @@ fn stunts_by_rule_are_on_the_map() {
     atlas.see(&mut g.world, [(w + e) / 2.0, (so + n) / 2.0, scale]);
     let rgb = look(&mut g, &mut atlas, Some("placed-all"));
     let all = dots(&atlas, &g);
-    let marked: Vec<_> = all.iter().filter(|d| lilac(&rgb, d.0) >= 60).collect();
-    println!("{} of {} have their mark on the picture of the whole map", marked.len(), all.len());
-    assert!(all.iter().all(|d| near(&rgb, d.0, 26.0).0 >= 60 || marked.iter().any(|q| (q.0[0] - d.0[0]).hypot(q.0[1] - d.0[1]) < 26.0 * 3.3)), "one is not to be seen from far off");
+    println!("{} of {} have their mark on the picture of the whole map", all.iter().filter(|d| lilac(&rgb, d.0) >= 60).count(), all.len());
+    // (the other's may stand beside a race as well, and not in its own place: it is the mark that has to be near)
+    let reach = 26.0 * 3.3;
+    let told = |p: [f64; 2]| (-7..=7).flat_map(|j| (-7..=7).map(move |i| [f64::from(i) * 12.0, f64::from(j) * 12.0])).filter(|o| o[0].hypot(o[1]) < reach).any(|o| lilac(&rgb, [p[0] + o[0], p[1] + o[1]]) >= 60);
+    let lost: Vec<_> = all.iter().zip(&list).filter(|(d, _)| !told(d.0)).map(|(d, f)| (f.name.clone(), d.0)).collect();
+    assert!(lost.is_empty(), "not to be seen from far off: {lost:?}");
     assert!(bad.is_empty(), "{bad:?}");
     // and without the wish there are none: no mark, and no word of them in the legend, which has what there is
     atlas.show(&mut g.world, false);

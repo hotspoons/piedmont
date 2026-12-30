@@ -63,7 +63,7 @@ fn one(piece: &str, name: String, at: P, d: P, more: Value) -> Value {
     v
 }
 /// quiet enough: from a secondary road down to a residential street, on the ground, and no slip road
-fn quiet(r: &Road, rule: &Rule) -> bool { (2.55..=6.0).contains(&r.rank) && r.half >= if r.rank < 5.6 { rule.beside } else { rule.wide } && !r.round && !r.link && r.decks.is_empty() && r.low.is_empty() && r.line.len() > 1 }
+fn quiet(r: &Road, rule: &Rule) -> bool { (2.55..=6.0).contains(&r.rank) && r.half >= if r.rank < 5.6 { rule.beside } else { rule.wide } && !r.round && !r.link && !r.stub && r.decks.is_empty() && r.low.is_empty() && r.line.len() > 1 }
 
 impl Rule {
     /// is nothing there that one would not have in the way? `own`: the road it is on or beside, `road` m from others

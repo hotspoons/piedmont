@@ -15,12 +15,14 @@ const FORMAT: &str = "piedmont-stunts-by-rule-1";
 /// Is a place good for one? None: what has to be known of it is not here yet. `here`: where others are on the same square.
 pub(super) fn judge(site: &Site, s: &Spot, here: &[[f64; 2]], rule: &Rule) -> Option<bool> {
     // (coarse ground is some decimetres off, and what it says would depend on where somebody came from)
-    // (and from further off no pond is known)
-    if !s.feet.iter().all(|p| site.fine(p[0], p[1]) && site.water_known(p[0], p[1])) { return None }
+    if !s.feet.iter().all(|p| site.whole(p[0], p[1])) { return None }
     let even = rule::even(s, |x, z| site.ground(x, z))?;
-    if !s.lies && !site.woods_known(s.at[0], s.at[1]) { return None }
-    Some(even && here.iter().all(|p| (p[0] - s.at[0]).hypot(p[1] + s.at[1]) >= rule.apart) && s.feet.iter().all(|p| site.water(p[0], p[1]).is_none()) && (s.lies || site.wooded(s.at[0], s.at[1], 45.0) <= 0.4))
+    // (`look_over` has left out what is in a pond or by a stream: only the sea is still asked for)
+    if !s.lies && !site.woods_known(s.at[0], s.at[1], WOODS) { return None }
+    Some(even && here.iter().all(|p| (p[0] - s.at[0]).hypot(p[1] + s.at[1]) >= rule.apart) && s.feet.iter().all(|p| site.water(p[0], p[1]).is_none()) && (s.lies || site.wooded(s.at[0], s.at[1], WOODS) <= 0.4))
 }
+/// m about a loop where most of the ground may not be under trees
+const WOODS: f64 = 45.0;
 /// Goes over a whole map, square by square, and waits for its files: for a thread or a program of its own, with a map
 /// nobody plays on. `go_on` is asked before each square and told how many there are; false ends it, and there is no list.
 pub fn survey(site: &mut Site, mut go_on: impl FnMut(usize, usize) -> bool) -> Option<Vec<Value>> {

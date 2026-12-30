@@ -26,8 +26,9 @@ READ = ["slug", "frame", "bbox", "spine", "branches", "buildings", "driveways", 
 FILES = ["dem.png", "chm.png"]
 # m: where the ground goes lower than this, the map on the screen looks for the sea in it, and under its bridges too (view/src/map/sea.rs)
 SEA = 0.25
-# as they are: the bridges, and the road graph a way is looked for in
-WHOLE = ["bridges.json", "roadgraph.bin"]
+# as they are: the bridges, the road graph a way is looked for in, and what was measured of the place (view/src/dress.rs):
+# its year of green, and how dark and clear its nights are
+WHOLE = ["bridges.json", "roadgraph.bin", "greenness.json", "nightsky.json"]
 # all stunts the engine puts up on the map by rule; not the stunts.json that people make
 STUNTS = "stunts-by-rule.json"
 # a tile is taken apart when it is nearer than so many of its sides (outer.rs, NEAR), and a little more

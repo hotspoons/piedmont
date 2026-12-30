@@ -96,3 +96,116 @@ fn a_helicopter_hits_what_it_fires_at() {
     println!("{shots} shots; ms of the game a picture, hovering: {:?}; with a missile on its way: {:?}", calm.say(), busy.say());
     assert!(shots >= 8 && bad.is_empty(), "{shots} shots, {}", bad.join("\n"));
 }
+/// What stands on a real map, by how many missiles it takes; whether a tree is known by the same place from far off as
+/// from near by; and one of the thick ones before, after a hit and after the next.
+#[test]
+#[ignore = "needs data/sites/dc-beltway and a card, or VK_DRIVER_FILES with one of software"]
+fn trees_take_so_many() {
+    let (site, files) = piedmont_os::map(&Place::find(&std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/dc-beltway".into()), None).unwrap()).unwrap();
+    let (gpu, _) = gpu::open(gpu::instance(gpu::backends(None).unwrap()), None, false).unwrap();
+    let mut s = Scene::new(&gpu, COLOR, &piedmont_view::stuff());
+    let mut dress = Dress::new(Box::new(Disk::new(&files, "scene")), SEASONS[0].1.day, 1);
+    let mut sun = Sun::default();
+    let mut g = Game::new(Start { traffic: 0, at: Some([-1322.0, 1604.0]), ..Start::default() }, Some(site)).unwrap();
+    g.world.patient = true;
+    g.ready(true).unwrap();
+    let mid = g.world.here();
+    let near = |g: &Game, fine: bool| -> Vec<Post> { g.world.site.as_ref().unwrap().tiles.values().filter(|t| t.fine == fine).filter_map(|t| t.posts.get()).flat_map(|p| p.all()).filter(|p| p.tree > 0.0 && (p.at[0] - mid[0]).hypot(p.at[1] - mid[2]) < 250.0).copied().collect() };
+    let mut go = |g: &mut Game, at: V, n: u32| { g.world.set_mode("helicopter", Some(From { at, yaw: 0.0, vel: [0.0; 3], exact: true })).unwrap(); for _ in 0..n { hang(g, at); g.frame(DT); dress.sync(&gpu, &mut s, g.world.site.as_mut(), true); } };
+    go(&mut g, [mid[0], mid[1] + 40.0, mid[2]], 120);
+    let fine = near(&g, true);
+    go(&mut g, [mid[0] + 2500.0, mid[1] + 200.0, mid[2]], 200);
+    let coarse = near(&g, false);
+    let feet: std::collections::HashSet<_> = fine.iter().map(|p| foot(p.at)).collect();
+    let same = coarse.iter().filter(|p| feet.contains(&foot(p.at))).count();
+    println!("{} trees from near by, {} from far off, {same} of those at the same place", fine.len(), coarse.len());
+    let e = piedmont::engine::arms::Numbers::default().blast.energy;
+    for n in 1..=4 { println!("{:.2} % are felled by {n}", fine.iter().filter(|p| p.hold <= e * 0.93 * f64::from(n)).count() as f64 / fine.len() as f64 * 100.0) }
+    println!("the thickest: {:.0} cm through, {:.1} MJ", fine.iter().map(|p| p.r).fold(0.0, f64::max) * 200.0, fine.iter().map(|p| p.hold).fold(0.0, f64::max) / 1e6);
+    for (from, to) in [(0.0, 30.0), (30.0, 60.0), (60.0, 90.0), (90.0, 120.0), (120.0, 150.0), (150.0, 181.0)] {
+        let some: Vec<u32> = fine.iter().filter(|p| (from..to).contains(&(p.r * 200.0))).map(|p| (p.hold / (e * 0.93)).ceil() as u32).collect();
+        println!("{from:.0} to {to:.0} cm: {} trees; felled by the first {}, the second {}, the third {}, later {}", some.len(), some.iter().filter(|n| **n <= 1).count(), some.iter().filter(|n| **n == 2).count(), some.iter().filter(|n| **n == 3).count(), some.iter().filter(|n| **n > 3).count());
+    }
+    // (`PIEDMONT_COUNT`: only what stands there, without a blast or a picture)
+    if std::env::var_os("PIEDMONT_COUNT").is_some() { assert!(!fine.is_empty(), "no trees"); return }
+    let at = [mid[0], mid[1] + 60.0, mid[2] + 110.0];
+    go(&mut g, at, 200);
+    let site = g.world.site.as_ref().unwrap();
+    let p = fine.iter().filter(|p| !site.inside(p.at[0], p.at[1], 6.0)).max_by(|a, b| a.hold.total_cmp(&b.hold)).copied().expect("no tree near");
+    println!("one of {:.0} cm at {:.0?}", p.r * 200.0, p.at);
+    // (where a missile is enough for all there are, one that is not: how it looks in between is to be seen)
+    let blast = piedmont::engine::arms::Blast { energy: e.min(p.hold * 0.75), ..g.world.arms.numbers.blast };
+    println!("each blast brings {:.1} MJ, a missile {:.1}", blast.energy / 1e6, e / 1e6);
+    let to = [p.at[0], p.y + 1.2, p.at[1]];
+    // (`PIEDMONT_TURN`: from which side, if a bush is in the way; three pictures each time)
+    let turn: f64 = std::env::var("PIEDMONT_TURN").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
+    let mut look = |g: &mut Game, when: &str| {
+        for (i, a) in [-0.5, 0.2, 0.9].into_iter().enumerate() {
+            let c = &mut g.world.camera;
+            let (sin, cos) = f64::sin_cos(turn + a);
+            (c.eye, c.at, c.up, c.fov) = ([to[0] + sin * (p.r + 2.6), to[1] + 0.5, to[2] + cos * (p.r + 2.6)], to, [0.0, 1.0, 0.0], 50.0);
+            let canvas = gpu.canvas([960, 540]);
+            for _ in 0..3 { piedmont_view::draw(&gpu, &mut s, &mut sun, &g.world, None, None, &canvas.create_view(&Default::default()), [960, 540]); gpu::finish(&gpu).unwrap() }
+            let dir = std::env::var("PIEDMONT_SHOTS").unwrap_or(std::env::temp_dir().display().to_string());
+            gpu::shot(&gpu, &canvas, std::path::Path::new(&format!("{dir}/thick-{when}-{i}.png"))).unwrap();
+        }
+    };
+    look(&mut g, "0");
+    let most = (p.hold / (blast.energy * 0.9)).ceil() as u32;
+    for n in 1..=most {
+        // (straight into it: what is between them on this map is not the matter here)
+        g.world.blast([to[0] + turn.sin() * (p.r + 0.45), to[1], to[2] + turn.cos() * (p.r + 0.45)], blast);
+        for _ in 0..400 { hang(&mut g, at); g.frame(DT); }
+        look(&mut g, &n.to_string());
+        assert_eq!(g.world.solid.gone.contains(&foot(p.at)), n == most, "after {n} of {most}");
+    }
+}
+/// s this thread has had a core, and s it stood in line for one: another program's work is not the game's
+fn cores() -> [f64; 2] {
+    let t = std::fs::read_to_string("/proc/thread-self/schedstat").unwrap_or_default();
+    let mut n = t.split_whitespace().map(|v| v.parse::<f64>().unwrap_or(0.0) / 1e9);
+    [n.next().unwrap_or(0.0), n.next().unwrap_or(0.0)]
+}
+/// Eighty missiles into a town, three times over the same: which picture takes longest, and whether it is the same one.
+#[test]
+#[ignore = "needs data/sites/dc-beltway and a card, or VK_DRIVER_FILES with one of software"]
+fn many_missiles_into_a_town() {
+    let map = std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/dc-beltway".into());
+    let (gpu, _) = gpu::open(gpu::instance(gpu::backends(None).unwrap()), None, false).unwrap();
+    for round in 0..3 {
+        let (site, files) = piedmont_os::map(&Place::find(&map, None).unwrap()).unwrap();
+        let mut s = Scene::new(&gpu, COLOR, &piedmont_view::stuff());
+        let mut dress = Dress::new(Box::new(Disk::new(&files, "scene")), SEASONS[0].1.day, 1);
+        let mut g = Game::new(Start { at: Some([-1322.0, 1604.0]), ..Start::default() }, Some(site)).unwrap();
+        g.world.patient = true;
+        g.ready(true).unwrap();
+        let mid = g.world.here();
+        let at = [mid[0], mid[1] + 150.0, mid[2] + 160.0];
+        g.world.set_mode("helicopter", Some(From { at, yaw: 0.0, vel: [0.0; 3], exact: true })).unwrap();
+        for _ in 0..150 { hang(&mut g, at); g.frame(DT); dress.sync(&gpu, &mut s, g.world.site.as_mut(), true); }
+        let own = g.world.barrels(true)[0].own;
+        let (mut wall, mut core, mut slow) = (Times::default(), Times::default(), vec![]);
+        for i in 0..1500 {
+            // (one in every eighth picture)
+            if i % 8 == 0 && i < 640 {
+                let k = i / 8;
+                let to = [mid[0] + f64::from(k % 10) * 30.0 - 135.0, mid[1], mid[2] + f64::from(k / 10) * 30.0 - 105.0];
+                let d = [0, 1, 2].map(|j| to[j] - at[j]);
+                let l = d.iter().map(|v| v * v).sum::<f64>().sqrt();
+                g.world.launch(at, d.map(|v| v / l), 0.0, 600.0, own);
+            }
+            hang(&mut g, at);
+            let (now, had) = (Instant::now(), cores());
+            g.frame(DT);
+            let (w, c) = (now.elapsed().as_secs_f64(), cores());
+            wall.add(w);
+            core.add(c[0] - had[0]);
+            slow.push((c[0] - had[0], w, c[1] - had[1], i, g.world.arms.landed, g.world.solid.gone.len()));
+            dress.sync(&gpu, &mut s, g.world.site.as_mut(), true);
+        }
+        println!("round {round}: {} landed, {} down; ms a picture {:.2?}, of that on a core {:.2?}", g.world.arms.landed, g.world.solid.gone.len(), wall.say(), core.say());
+        slow.sort_by(|a, b| b.1.total_cmp(&a.1));
+        for (c, w, l, i, n, down) in &slow[..6] { println!("  picture {i}: {:.2} ms, {:.2} on a core, {:.2} in line for one; {n} landed, {down} down", w * 1e3, c * 1e3, l * 1e3) }
+        assert!(g.world.arms.landed >= 80);
+    }
+}
