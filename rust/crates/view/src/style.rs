@@ -4,6 +4,7 @@
 use crate::letters::{icon, Pen};
 use piedmont_render::Rect;
 use std::collections::HashMap;
+pub mod three;
 
 /// a colour as a page has it, and how much of it there is
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -140,7 +141,7 @@ impl<'a> Brush<'a> {
         ink[3] *= self.fade;
         if ink[3] <= 0.002 || r <= x || b <= y { return }
         let size = [r - x, b - y];
-        self.out.push(Rect { at: [x / sx, y / sy, size[0] / sx, size[1] / sy], ink, uv: [size[0], size[1], 0.0, 0.0], shape: [(round * u).min(size[0].min(size[1]) / 2.0), if line > 0.0 { (line * u).round().max(1.0) } else { 0.0 }, soft * u, less] })
+        self.out.push(Rect { at: [x / sx, y / sy, size[0] / sx, size[1] / sy], ink, uv: [size[0], size[1], 0.0, 0.0], shape: [(round * u).min(size[0].min(size[1]) / 2.0), if line > 0.0 { (line * u).round().max(1.0) } else { 0.0 }, soft * u, less], ..Rect::default() })
     }
     pub fn fill(&mut self, at: Box4, round: f32, tone: Tone) { self.shape(at, tone, [round, 0.0, 0.0, 0.0]) }
     pub fn edge(&mut self, at: Box4, round: f32, tone: Tone) { self.shape(at, tone, [round, 1.0, 0.0, 0.0]) }
@@ -155,7 +156,7 @@ impl<'a> Brush<'a> {
     fn sign(&mut self, kind: u8, [x, y, w, h]: Box4, tone: Tone, how: [f32; 2]) {
         let (u, [sx, sy], mut ink) = (self.u, self.size, tone.ink());
         ink[3] *= self.fade;
-        self.out.push(Rect { at: [x * u / sx, y * u / sy, w * u / sx, h * u / sy], ink, uv: [w * u, h * u, -f32::from(kind), 0.0], shape: [how[0], how[1], 0.0, 0.0] })
+        self.out.push(Rect { at: [x * u / sx, y * u / sy, w * u / sx, h * u / sy], ink, uv: [w * u, h * u, -f32::from(kind), 0.0], shape: [how[0], how[1], 0.0, 0.0], ..Rect::default() })
     }
     /// letters with a dark edge, in the middle at `x`, on nothing
     fn bare(&mut self, x: f32, mid: f32, s: &str, em: f32, tone: Tone) {
@@ -169,7 +170,7 @@ impl<'a> Brush<'a> {
         let (u, mut ink, [sx, sy]) = (self.u, tone.ink(), self.size);
         ink[3] *= self.fade;
         let (out, foot) = (&mut *self.out, ((mid + 0.35 * em) * u).round());
-        self.pen.put(s, bold, em * u, x * u, |c, [x, y]| { let [w, h] = c.size.map(f32::from); out.push(Rect { at: [x / sx, (foot + y) / sy, w / sx, h / sy], ink, uv: [f32::from(c.from[0]), f32::from(c.from[1]), w, h], shape: [0.0; 4] }) }) / u
+        self.pen.put(s, bold, em * u, x * u, |c, [x, y]| { let [w, h] = c.size.map(f32::from); out.push(Rect { at: [x / sx, (foot + y) / sy, w / sx, h / sy], ink, uv: [f32::from(c.from[0]), f32::from(c.from[1]), w, h], shape: [0.0; 4], ..Rect::default() }) }) / u
     }
     fn icon(&mut self, x: f32, mid: f32, name: &str, side: f32, tone: Tone) { if let Some(c) = icon(name) { self.text(x, mid + side * 0.15, c.encode_utf8(&mut [0; 4]), side, false, tone); } }
     /// as much of a line as there is room for

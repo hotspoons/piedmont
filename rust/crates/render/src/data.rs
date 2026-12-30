@@ -112,7 +112,8 @@ pub struct Veil { pub at: [f32; 3], pub ink: [f32; 4], pub more: [f32; 4] }
 /// Left, top, width and height in parts of the picture, and a colour with its cover. `uv`: what of the sheet of letters says how much of it there is, left, top, width and height in dots. Where that has no width the first two are its own size in dots, and `shape` is how round its corners are, how wide a line along its edge is (0: it is filled), how soft its edge is, and how much less of its colour there is at its right.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct Rect { pub at: [f32; 4], pub ink: [f32; 4], pub uv: [f32; 4], pub shape: [f32; 4] }
+#[derive(Default)]
+pub struct Rect { pub at: [f32; 4], pub ink: [f32; 4], pub uv: [f32; 4], pub shape: [f32; 4], /** for one without letters: how many dots its top is further right than its foot; 0, -1 for an ellipse, or the number of one of `Scene::pictures` from 1 on; which of that one's sizes, 0 the largest; and how much less there is at its foot, or under nothing at its top */ pub more: [f32; 4], /** what of the picture, left, top, width and height in parts of it; with no width it lies under all of the screen, which is so many dots wide and high */ pub src: [f32; 4] }
 /// the sheet letters are on: `side` by `side`, a byte a dot; `stamp` is another whenever it is; `since`: whoever has the one with that stamp needs only the rows from there on
 #[derive(Clone, Copy)]
 pub struct Letters<'a> { pub side: u32, pub ink: &'a [u8], pub stamp: u64, pub since: (u64, u32) }

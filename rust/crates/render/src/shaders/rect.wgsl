@@ -3,13 +3,18 @@
 // it is filled), how soft its edge is, all in dots, and how much less of its colour there is at its right than at its left.
 // Where the letter's width is less than nothing it is a sign: -1 an arrow that lies in space, turned (0 straight on, more to the right) and tilted by the
 // first two of its shape, -2 a dart that points the way the first says.
+// `more`: how far it leans, dots; 0, -1: an ellipse, 1 and on: which picture; which of its sizes; how much less there is at its foot (under
+// nothing: at its top). `src`: what of that picture; with no width it lies under the whole screen, which has so many dots
 @group(1) @binding(0) var letters: texture_2d<f32>;
-struct V { @builtin(position) clip: vec4f, @location(0) ink: vec4f, @location(1) uv: vec2f, @location(2) @interpolate(flat) plain: u32, @location(3) @interpolate(flat) size: vec2f, @location(4) @interpolate(flat) shape: vec4f }
-@vertex fn vertex(@builtin(vertex_index) i: u32, @location(0) at: vec4f, @location(1) ink: vec4f, @location(2) uv: vec4f, @location(3) shape: vec4f) -> V {
+@group(1) @binding(1) var pictures: texture_2d_array<f32>;
+@group(1) @binding(2) var held: sampler;
+struct V { @builtin(position) clip: vec4f, @location(0) ink: vec4f, @location(1) uv: vec2f, @location(2) @interpolate(flat) plain: u32, @location(3) @interpolate(flat) size: vec2f, @location(4) @interpolate(flat) shape: vec4f, @location(5) @interpolate(flat) more: vec4f, @location(6) @interpolate(flat) src: vec4f }
+@vertex fn vertex(@builtin(vertex_index) i: u32, @location(0) at: vec4f, @location(1) ink: vec4f, @location(2) uv: vec4f, @location(3) shape: vec4f, @location(4) more: vec4f, @location(5) src: vec4f) -> V {
   let corner = vec2f(f32((0x32u >> i) & 1u), f32((0x2cu >> i) & 1u));
-  let p = at.xy + at.zw * corner;
   let plain = uv.z == 0;
-  return V(vec4f(p.x * 2 - 1, 1 - p.y * 2, 0, 1), ink, select(uv.xy + uv.zw * corner, uv.xy * corner, plain || uv.z < 0), select(0u, 1u + u32(max(-round(uv.z), 0.0)), plain || uv.z < 0), uv.xy, shape);
+  var p = at.xy + at.zw * corner;
+  if (plain && more.x != 0) { p.x += more.x * (0.5 - corner.y) * at.z / uv.x; }
+  return V(vec4f(p.x * 2 - 1, 1 - p.y * 2, 0, 1), ink, select(uv.xy + uv.zw * corner, uv.xy * corner, plain || uv.z < 0), select(0u, 1u + u32(max(-round(uv.z), 0.0)), plain || uv.z < 0), uv.xy, shape, more, src);
 }
 /// how far outside of a dart that points up one is, about; it reaches from -1 to 1
 fn dart(p0: vec2f) -> f32 { let p = vec2f(abs(p0.x), p0.y); return max(dot(p - vec2f(0, 0.95), vec2f(0.923, 0.385)), dot(p - vec2f(0, -0.38), vec2f(-0.44, -0.898))); }
@@ -53,10 +58,17 @@ fn seen(cover: f32, ink: vec3f) -> f32 {
   if (v.plain == 0u) { return vec4f(v.ink.rgb, v.ink.a * seen(textureLoad(letters, vec2i(v.uv), 0).r, v.ink.rgb)); }
   // how far outside of its edge, dots
   let q = abs(v.uv - v.size / 2) - v.size / 2 + v.shape.x;
-  let far = length(max(q, vec2f(0))) + min(max(q.x, q.y), 0) - v.shape.x;
+  var far = length(max(q, vec2f(0))) + min(max(q.x, q.y), 0) - v.shape.x;
+  if (v.more.y < 0) { let e = (v.uv - v.size / 2) / (v.size / 2); let l = length(e); far = (l - 1) * l / max(length(e / (v.size / 2)), 1e-6); }
+  if (v.more.x != 0) { far /= sqrt(1 + v.more.x * v.more.x / (v.size.y * v.size.y)); }
   var cover = select(saturate(0.5 - far), 1 - smoothstep(-v.shape.z, 0, far), v.shape.z > 0);
   if (v.shape.y > 0) { cover *= saturate(0.5 + far + v.shape.y); }
   // (a hard edge only: a soft one is a shadow, and is as it was asked for)
   if (v.shape.z == 0) { cover = seen(cover, v.ink.rgb); }
-  return vec4f(v.ink.rgb, v.ink.a * cover * (1 - v.shape.w * v.uv.x / max(v.size.x, 1)));
+  let down = v.uv.y / max(v.size.y, 1);
+  cover *= (1 - v.shape.w * v.uv.x / max(v.size.x, 1)) * (1 - select(-v.more.w * (1 - down), v.more.w * down, v.more.w > 0));
+  if (v.more.y < 0.5) { return vec4f(v.ink.rgb, v.ink.a * cover); }
+  let at = select(v.src.xy + v.src.zw * v.uv / v.size, v.clip.xy / v.src.xy, v.src.z == 0);
+  let c = textureSampleLevel(pictures, held, at, i32(v.more.y) - 1, v.more.z);
+  return vec4f(c.rgb * v.ink.rgb, c.a * v.ink.a * cover);
 }

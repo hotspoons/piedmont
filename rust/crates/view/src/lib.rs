@@ -36,6 +36,7 @@ pub mod light;
 pub mod markers;
 pub mod map;
 mod street;
+pub mod still;
 mod style;
 mod stuff;
 mod walls;
@@ -64,6 +65,7 @@ pub use govern::{levers, Took};
 pub use tuner::Tuning;
 pub use menu::{ours, Ask, Menu, Settings, Pick};
 pub use map::Atlas;
+pub use style::three::{Prints, NAMES as STYLES};
 /// One picture of the world, with words on it; none: nothing at all is written. `dt`: seconds since the last; none: this one stands alone.
 #[allow(clippy::too_many_arguments)]
 pub fn draw(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &World, words: Option<&Words>, dt: Option<f64>, to: &TextureView, size: [u32; 2]) {

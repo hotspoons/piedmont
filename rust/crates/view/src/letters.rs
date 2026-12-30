@@ -33,13 +33,33 @@ enum Sign { Letter(u16), Icon(char) }
 #[derive(Debug, Default)]
 struct Line { signs: Vec<(Sign, [f32; 2])>, long: f32 }
 /// Writes on the sheet what is asked for the first time, row under row. When it is full the next picture has a larger one, or begins it again.
-pub struct Pen { fonts: [FontRef<'static>; 2], faces: [rustybuzz::Face<'static>; 2], lines: RefCell<[HashMap<String, Rc<Line>>; 2]>, cuts: HashMap<(Sign, bool, u32, u8), Option<Cut>>, at: [u32; 3], full: bool, pub side: u32, pub sheet: Vec<u8>, /** another whenever the sheet is */ pub stamp: u64, /** the stamp this picture began with, and the first row that is new since */ pub since: (u64, u32) }
+pub struct Pen { fonts: Vec<FontRef<'static>>, faces: Vec<rustybuzz::Face<'static>>, lines: RefCell<Vec<HashMap<String, Rc<Line>>>>, cuts: HashMap<(Sign, Hand, u32, u8), Option<Cut>>, at: [u32; 3], full: bool, pub side: u32, pub sheet: Vec<u8>, /** another whenever the sheet is */ pub stamp: u64, /** the stamp this picture began with, and the first row that is new since */ pub since: (u64, u32) }
 impl Default for Pen {
     fn default() -> Self {
-        let own = [&include_bytes!("../fonts/IBMPlexSans-Regular.ttf")[..], SEMI];
-        Pen { fonts: own.map(|b| FontRef::try_from_slice(b).expect("a font of ours")), faces: own.map(|b| rustybuzz::Face::from_slice(b, 0).expect("a font of ours")), lines: RefCell::default(), cuts: HashMap::new(), at: [0; 3], full: false, side: SHEET, sheet: vec![0; (SHEET * SHEET) as usize], stamp: 1, since: (0, 0) }
+        let (mut fonts, mut faces) = (vec![], vec![]);
+        for (bytes, axes) in HANDS {
+            let (mut f, mut r) = (FontRef::try_from_slice(bytes).expect("a font of ours"), rustybuzz::Face::from_slice(bytes, 0).expect("a font of ours"));
+            for (tag, v) in *axes { f.set_variation(tag, *v); }
+            r.set_variations(&axes.iter().map(|(tag, v)| rustybuzz::Variation { tag: rustybuzz::ttf_parser::Tag::from_bytes(tag), value: *v }).collect::<Vec<_>>());
+            fonts.push(f);
+            faces.push(r)
+        }
+        Pen { lines: RefCell::new(fonts.iter().map(|_| HashMap::new()).collect()), fonts, faces, cuts: HashMap::new(), at: [0; 3], full: false, side: SHEET, sheet: vec![0; (SHEET * SHEET) as usize], stamp: 1, since: (0, 0) }
     }
 }
+/// Which of the fonts: the plain one and the heavier one, as true and false have them, and those of the three looks (`style/three.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Hand(pub u8);
+impl From<bool> for Hand { fn from(b: bool) -> Hand { Hand(u8::from(b)) } }
+/// how those that can be drawn in many ways are drawn
+type Axes = &'static [(&'static [u8; 4], f32)];
+const HANDS: &[(&[u8], Axes)] = &[
+    (include_bytes!("../fonts/IBMPlexSans-Regular.ttf"), &[]), (SEMI, &[]),
+    (include_bytes!("../fonts/Fraunces.ttf"), &[(b"opsz", 144.0), (b"wght", 800.0), (b"SOFT", 0.0), (b"WONK", 0.0)]), (include_bytes!("../fonts/Fraunces.ttf"), &[(b"opsz", 24.0), (b"wght", 600.0), (b"SOFT", 0.0), (b"WONK", 0.0)]),
+    (include_bytes!("../fonts/Archivo.ttf"), &[(b"wdth", 125.0), (b"wght", 850.0)]), (include_bytes!("../fonts/Archivo.ttf"), &[(b"wdth", 118.0), (b"wght", 650.0)]), (include_bytes!("../fonts/Archivo.ttf"), &[(b"wdth", 105.0), (b"wght", 480.0)]),
+    (include_bytes!("../fonts/LeagueGothic.ttf"), &[(b"wdth", 100.0)]),
+    (include_bytes!("../fonts/BarlowCondensed-Medium.ttf"), &[]), (include_bytes!("../fonts/BarlowCondensed-SemiBold.ttf"), &[]),
+];
 impl Pen {
     /// before a picture is written on
     pub fn begin(&mut self) {
@@ -54,14 +74,14 @@ impl Pen {
         self.since = (0, 0)
     }
     /// (a letter's height is measured from the font's own square, as everywhere else, and not from its highest and lowest letters)
-    fn scale(&self, bold: bool, em: f32) -> PxScale { let f = &self.fonts[usize::from(bold)]; PxScale::from(em * f.height_unscaled() / f.units_per_em().unwrap_or(1000.0)) }
+    fn scale(&self, bold: Hand, em: f32) -> PxScale { let f = &self.fonts[usize::from(bold.0)]; PxScale::from(em * f.height_unscaled() / f.units_per_em().unwrap_or(1000.0)) }
     /// what a font has not is a question mark
-    fn known(&self, c: char, bold: bool) -> char { if (c as u32) < FIRST && self.fonts[usize::from(bold)].glyph_id(c).0 == 0 { '?' } else { c } }
+    fn known(&self, c: char, bold: Hand) -> char { if (c as u32) < FIRST && self.fonts[usize::from(bold.0)].glyph_id(c).0 == 0 { '?' } else { c } }
     #[cfg(test)]
-    pub(crate) fn has(&self, c: char, bold: bool) -> bool { self.fonts[usize::from(bold)].glyph_id(c).0 != 0 }
-    fn set(&self, s: &str, bold: bool) -> Rc<Line> {
-        if let Some(l) = self.lines.borrow()[usize::from(bold)].get(s) { return l.clone() }
-        let (face, mut line, mut run) = (&self.faces[usize::from(bold)], Line::default(), String::new());
+    pub(crate) fn has(&self, c: char, bold: bool) -> bool { let bold = Hand::from(bold); self.fonts[usize::from(bold.0)].glyph_id(c).0 != 0 }
+    fn set(&self, s: &str, bold: Hand) -> Rc<Line> {
+        if let Some(l) = self.lines.borrow()[usize::from(bold.0)].get(s) { return l.clone() }
+        let (face, mut line, mut run) = (&self.faces[usize::from(bold.0)], Line::default(), String::new());
         let part = 1.0 / face.units_per_em() as f32;
         let end = |line: &mut Line, run: &mut String| {
             if run.is_empty() { return }
@@ -78,14 +98,15 @@ impl Pen {
         for c in s.chars() { if drawn(c).is_some() { end(&mut line, &mut run); line.signs.push((Sign::Icon(c), [line.long, 0.0])); line.long += 1.0 } else { run.push(self.known(c, bold)) } }
         end(&mut line, &mut run);
         let (line, mut all) = (Rc::new(line), self.lines.borrow_mut());
-        let all = &mut all[usize::from(bold)];
+        let all = &mut all[usize::from(bold.0)];
         if all.len() >= LINES { all.clear() }
         all.insert(s.into(), line.clone());
         line
     }
-    pub fn wide(&self, s: &str, bold: bool, em: f32) -> f32 { self.set(s, bold).long * em }
+    pub fn wide(&self, s: &str, bold: impl Into<Hand>, em: f32) -> f32 { self.set(s, bold.into()).long * em }
     /// a line written from `x`: `f` is told what of the sheet goes where, from `x` = 0 and from where it stands; gives back where it ends
-    pub fn put(&mut self, s: &str, bold: bool, em: f32, x: f32, mut f: impl FnMut(Cut, [f32; 2])) -> f32 {
+    pub fn put(&mut self, s: &str, bold: impl Into<Hand>, em: f32, x: f32, mut f: impl FnMut(Cut, [f32; 2])) -> f32 {
+        let bold = bold.into();
         let line = self.set(s, bold);
         for (sign, [off, up]) in &line.signs {
             let at = ((x + off * em) * PARTS).round() / PARTS;
@@ -96,7 +117,7 @@ impl Pen {
         }
         x + line.long * em
     }
-    fn cut(&mut self, sign: Sign, bold: bool, em: f32, part: f32) -> Option<Cut> {
+    fn cut(&mut self, sign: Sign, bold: Hand, em: f32, part: f32) -> Option<Cut> {
         let position = ab_glyph::point(part, 0.0);
         let o = match sign {
             Sign::Icon(c) => {
@@ -107,7 +128,7 @@ impl Pen {
                 }
                 OutlinedGlyph::new(Glyph { id: ab_glyph::GlyphId(0), scale: PxScale::from(em), position }, Outline { bounds: ab_glyph::Rect { min: ab_glyph::point(0.0, 512.0), max: ab_glyph::point(512.0, 0.0) }, curves }, PxScaleFactor { horizontal: em / 512.0, vertical: em / 512.0 })
             }
-            Sign::Letter(id) => self.fonts[usize::from(bold)].outline_glyph(Glyph { id: ab_glyph::GlyphId(id), scale: self.scale(bold, em), position })?,
+            Sign::Letter(id) => self.fonts[usize::from(bold.0)].outline_glyph(Glyph { id: ab_glyph::GlyphId(id), scale: self.scale(bold, em), position })?,
         };
         let (b, side) = (o.px_bounds(), self.side);
         let size = [b.width().ceil() as u32, b.height().ceil() as u32];

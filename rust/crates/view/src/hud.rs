@@ -33,7 +33,7 @@ impl Page<'_> {
     /// whole dots of the picture, so that no edge is a blur
     fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, ink: [f32; 4]) {
         let ([sx, sy], [x, y, r, b]) = (self.size, [x, y, x + w, y + h].map(f32::round));
-        self.out.push(Rect { at: [x / sx, y / sy, (r - x) / sx, (b - y) / sy], ink, uv: [r - x, b - y, 0.0, 0.0], shape: [0.0; 4] })
+        self.out.push(Rect { at: [x / sx, y / sy, (r - x) / sx, (b - y) / sy], ink, uv: [r - x, b - y, 0.0, 0.0], shape: [0.0; 4], ..Rect::default() })
     }
     fn wide(&self, s: &str, bold: bool) -> f32 { self.pen.wide(s, bold, EM * self.dot) }
     /// `y`: the top of the line; gives back where it ends
@@ -41,7 +41,7 @@ impl Page<'_> {
     fn at(&mut self, x: f32, foot: f32, s: &str, ink: [f32; 4], bold: bool, em: f32) -> f32 {
         let (foot, [sx, sy]) = (foot.round(), self.size);
         let out = &mut self.out;
-        self.pen.put(s, bold, em, x, |c, [x, y]| { let [w, h] = c.size.map(f32::from); out.push(Rect { at: [x / sx, (foot + y) / sy, w / sx, h / sy], ink, uv: [f32::from(c.from[0]), f32::from(c.from[1]), w, h], shape: [0.0; 4] }) })
+        self.pen.put(s, bold, em, x, |c, [x, y]| { let [w, h] = c.size.map(f32::from); out.push(Rect { at: [x / sx, (foot + y) / sy, w / sx, h / sy], ink, uv: [f32::from(c.from[0]), f32::from(c.from[1]), w, h], shape: [0.0; 4], ..Rect::default() }) })
     }
     /// The same on nothing at all, with a dark edge round every letter; `foot`: where they stand.
     fn ink(&mut self, x: f32, foot: f32, s: &str, ink: Ink, bold: bool, em: f32) -> f32 {
