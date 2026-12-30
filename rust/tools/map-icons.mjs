@@ -1,9 +1,9 @@
-// node rust/tools/map-icons.mjs : the icons of the web game's map, of its menu and of its ways to get about (apps/game/src/ui/gameicons.ts; game-icons.net, CC BY 3.0) as
+// node rust/tools/map-icons.mjs : the icons of the web game's map, of its menu, of its ways to get about, its spells and its weapons (apps/game/src/ui/gameicons.ts; game-icons.net, CC BY 3.0) as
 // outlines without curves, for crates/view/src/map/icons.txt and crates/view/src/style/icons.txt: a name, and then its rings, "x,y x,y;x,y ...", in a box of 512.
 import { readFileSync, writeFileSync } from 'node:fs'
 
 const at = (p) => new URL(p, import.meta.url), text = readFileSync(at('../../apps/game/src/ui/gameicons.ts'), 'utf8')
-const icons = (kind) => [...text.matchAll(/^ {2}'([pgm]-[a-z]+)': '([^']+)'/gm)].map((m) => [m[1], m[2]]).filter((i) => i[0].startsWith(kind))
+const icons = (kind) => [...text.matchAll(/^ {2}'([pgmsw]-[a-z]+)': '([^']+)'/gm)].map((m) => [m[1], m[2]]).filter((i) => i[0].startsWith(kind))
 /** how far a chord may be from its curve, of 512 */
 const FINE = 1.2
 
@@ -80,8 +80,8 @@ const STUNTS = {
   tunnel: [stroke([[78, 452], [78, 256], ...round(256, 256, 178, 270, 90), [434, 452]], 72), [[176, 452], [240, 270], [272, 270], [336, 452]]],
 }
 for (const [kind, to] of [['p-', 'map'], ['g-', 'style']]) {
-  // (a way to get about keeps its whole name)
-  const made = kind === 'p-' ? [...icons(kind).map(([name, d]) => [name.slice(2), rings(d)]), ...Object.entries(STUNTS)] : [...icons(kind).map(([name, d]) => [name.slice(2), rings(d)]), ...icons('m-').map(([name, d]) => [name, rings(d)])]
+  // (a way to get about, a spell and a weapon keep their whole names)
+  const made = kind === 'p-' ? [...icons(kind).map(([name, d]) => [name.slice(2), rings(d)]), ...Object.entries(STUNTS)] : [...icons(kind).map(([name, d]) => [name.slice(2), rings(d)]), ...['m-', 's-', 'w-'].flatMap(icons).map(([name, d]) => [name, rings(d)])]
   const lines = made.map(([name, all]) => `${name} ${all.map((r) => r.map((p) => p.map((v) => Math.round(v * 2) / 2).join(',')).filter((p, i, a) => p !== a[i - 1]).join(' ')).join(';')}`)
   if (lines.some((l) => /NaN/.test(l))) throw new Error('an outline has a place that is no number')
   writeFileSync(at(`../crates/view/src/${to}/icons.txt`), `${lines.join('\n')}\n`)

@@ -177,10 +177,10 @@ pub struct Board {
 }
 /// How somebody is and what they have, in a game that has fights or magic. `health` and `breath` go from 0 to 1; none: nothing here could change it.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Person { pub health: Option<f64>, pub breath: Option<f64>, /** somebody means them harm just now */ pub danger: bool, pub spells: Vec<Spell>, /** what is in the hand, and what is left in it */ pub weapon: Option<(String, String)> }
+pub struct Person { pub health: Option<f64>, pub breath: Option<f64>, /** somebody means them harm just now */ pub danger: bool, pub spells: Vec<Spell>, /** what is in the hand, and what is left in it */ pub weapon: Option<(String, String)>, /** what the weapon is called in the game's files and of what kind it is, which its picture goes by; empty: it goes by its name */ pub arm: [String; 2] }
 /// `cooling`: 1 when it has only just been cast, 0 when it can be again; `dear`: there is not breath enough for it
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Spell { pub name: String, pub cooling: f64, pub picked: bool, pub dear: bool }
+pub struct Spell { pub name: String, pub cooling: f64, pub picked: bool, pub dear: bool, /** what it is called in the game's files, and what it does */ pub what: [String; 2] }
 /// A game's menu: its rows with a quieter word at the end of each, whether that one can be had, and which one is chosen.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Choices { pub title: String, pub rows: Vec<(String, String, bool)>, pub at: usize, /** how many are under it */ pub depth: usize }

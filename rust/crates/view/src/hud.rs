@@ -233,19 +233,24 @@ fn hand(p: &mut Page, w: &World, mind: &mut Mind, foot: f32) {
     let (live, right) = (me.danger || before(w, mind.hand, HAND), p.size[0] - 14.0 * d);
     let mut y = foot;
     if let Some((name, rounds)) = &me.weapon {
-        let mut end = right;
+        let (mut end, side) = (right, 22.0 * d);
+        // (its picture stays when its name has gone)
+        if let Some(c) = crate::ways::weapon(if me.arm[0].is_empty() { name } else { &me.arm[0] }, &me.arm[1]) { p.ink(end - side, y + 4.0 * d, c.encode_utf8(&mut [0; 4]), WHITE, false, side); end -= side + 6.0 * d }
         if !rounds.is_empty() { end -= p.pen.wide(rounds, true, 17.0 * d); p.ink(end, y, rounds, WHITE, true, 17.0 * d); end -= 7.0 * d }
         if live || rounds.is_empty() { p.ink(end - p.wide(name, false), y, name, WHITE, false, EM * d); }
         y -= 22.0 * d
     }
-    let wide = me.spells.iter().filter(|s| live || s.picked).map(|s| p.wide(&s.name, true)).fold(0.0, f32::max);
+    // (a picture is as wide as it is high, and stands before the name)
+    let (side, gap) = (11.0 * d, 4.0 * d);
+    let wide = side + gap + me.spells.iter().filter(|s| live || s.picked).map(|s| p.wide(&s.name, true)).fold(0.0, f32::max);
     let step = (STEP + 2.0) * d;
     for s in me.spells.iter().rev().filter(|s| live || s.picked) {
         let (x, top, long, high) = (right - wide - 2.0 * SIDE * d, y - step + 3.0 * d, wide + 2.0 * SIDE * d, STEP * d);
         let on = live && s.picked;
         p.rect(x, top, long, high, if on { [SAND[0], SAND[1], SAND[2], 0.95] } else { DARK });
         let ink = if on { [0.03, 0.025, 0.02] } else if s.dear { DIM } else { WHITE };
-        p.text(x + SIDE * d, top + 2.0 * d, &s.name, ink, s.picked);
+        if let Some(c) = crate::ways::spell(&s.what[0], &s.what[1]) { p.at(x + SIDE * d, top + 12.0 * d, c.encode_utf8(&mut [0; 4]), [ink[0], ink[1], ink[2], 1.0], false, side); }
+        p.text(x + SIDE * d + side + gap, top + 2.0 * d, &s.name, ink, s.picked);
         // (the shade goes from it as it can be cast again)
         if s.cooling > 0.0 { p.rect(x, top, long * s.cooling as f32, high, [0.0, 0.0, 0.0, 0.55]) }
         y -= step

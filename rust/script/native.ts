@@ -379,8 +379,8 @@ class Session {
     const trouble = me.f.since < 12 || me.f.hp < me.f.max || c.list.some((o) => !o.extra || o.foe === me.e)
     return {
       health: this.allowed ?? trouble ? part(me.f.hp / me.f.max) : null, danger: me.f.since < 8 || c.list.some((o) => o.foe === me.e && o.gap < 40),
-      breath: h?.spells.length ? part(h.breath / h.max) : null, spells: h?.spells.map((s, i) => [s.name, part(p!.cooling(me.e, s.id)), i === h.picked, h.breath < s.cost]) ?? [],
-      weapon: a ? [named(a.id), a.doc.kind === 'melee' || a.doc.magazine <= 0 ? '' : a.reloadAt ? 'reloading' : a.spare === Infinity ? `${a.rounds}` : `${a.rounds} / ${a.spare}`] : null,
+      breath: h?.spells.length ? part(h.breath / h.max) : null, spells: h?.spells.map((s, i) => [s.name, part(p!.cooling(me.e, s.id)), i === h.picked, h.breath < s.cost, s.id, s.does]) ?? [],
+      weapon: a ? [named(a.id), a.doc.kind === 'melee' || a.doc.magazine <= 0 ? '' : a.reloadAt ? 'reloading' : a.spare === Infinity ? `${a.rounds}` : `${a.rounds} / ${a.spare}`, a.id, a.doc.kind] : null,
     }
   }
 

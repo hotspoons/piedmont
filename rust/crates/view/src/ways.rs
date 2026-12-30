@@ -1,4 +1,4 @@
-//! Which picture stands for a way to get about (`ui/gamepics.ts`). Asked by what its file names, then by its id, by the figure it is drawn as and by how
+//! Which picture stands for a way to get about, a spell or a weapon (`ui/gamepics.ts`). Asked by what its file names, then by its id, by the figure it is drawn as and by how
 //! it is steered, so that one somebody adds has a fitting picture before anybody has drawn one for it.
 use crate::letters::{icon, named};
 use piedmont_engine::{modes::row::Row, rides::{Empty, Left}, World};
@@ -25,10 +25,33 @@ pub(crate) fn now(w: &World) -> Option<char> {
     if let Some(r) = &w.rider { return of(&r.row) }
     w.library.row(w.mode()).ok().and_then(|r| of(&r)).or_else(|| icon("m-car"))
 }
+/// of a spell: its own, or the one of what it does; `id`: what the game's files call it
+pub(crate) fn spell(id: &str, does: &str) -> Option<char> {
+    icon(&format!("s-{id}")).or_else(|| icon(match does { "bolt" => "s-spark", "burst" => "s-nova", "push" => "s-gust", "pull" => "s-tether", "shield" => "s-ward", "haste" => "s-haste", "mend" => "s-mend", "call" => "s-stag", _ => "s-other" }))
+}
+/// words in what a weapon is called, and its picture; the first that fits (a shotgun is a gun as well)
+const ARMS: [(&[&str], &str); 9] = [
+    (&["rocket", "bazooka", "launcher", "grenade", "bomb"], "w-rocket"), (&["smg", "uzi", "minigun", "submachine"], "w-smg"), (&["shotgun"], "w-shotgun"), (&["bow"], "w-crossbow"), (&["rifle", "sniper", "laser", "carbine"], "w-rifle"),
+    (&["sword", "blade", "knife", "sabre", "machete"], "w-sword"), (&["axe", "hatchet"], "w-axe"), (&["bat", "crowbar", "club", "hammer", "pipe", "wrench"], "w-bat"), (&["pistol", "revolver", "gun"], "w-pistol"),
+];
+/// of what is in the hand, by what it is called and by its kind
+pub(crate) fn weapon(id: &str, kind: &str) -> Option<char> {
+    let id = id.to_lowercase();
+    icon(ARMS.iter().find(|a| a.0.iter().any(|w| id.contains(w))).map_or(match kind { "melee" => "w-bat", "thrown" => "w-rocket", _ => "w-pistol" }, |a| a.1))
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn spells_and_weapons_have_the_webs_pictures() {
+        for s in ["spark", "flare", "nova", "gust", "tether", "ward", "haste", "mend", "stag"] { assert!(icon(&format!("s-{s}")).is_some() && spell(s, "") == icon(&format!("s-{s}")), "{s}") }
+        // one that somebody made up has the picture of what it does
+        assert_eq!([spell("wings", "call"), spell("wings", "?")], [icon("s-stag"), icon("s-other")]);
+        for (id, kind, to) in [("pistol", "gun", "pistol"), ("Rifle", "", "rifle"), ("shotgun", "gun", "shotgun"), ("submachine-gun", "gun", "smg"), ("crossbow", "gun", "crossbow"), ("crowbar", "melee", "bat"), ("grenade", "thrown", "rocket"), ("hatchet", "melee", "axe"), ("katana", "melee", "bat"), ("snowball", "thrown", "rocket"), ("thing", "gun", "pistol"), ("sabre", "melee", "sword")] {
+            assert!(weapon(id, kind).is_some() && weapon(id, kind) == icon(&format!("w-{to}")), "{id}");
+        }
+    }
     #[test]
     fn every_way_has_the_picture_its_file_names() {
         let w = World::default();
