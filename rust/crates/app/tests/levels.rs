@@ -19,7 +19,7 @@ fn every_map_has_an_evening() {
         g.ready(true).unwrap();
         g.frame(DT);
         let (here, large) = (g.world.here(), g.world.site.as_ref().unwrap().pieces());
-        let Some(l) = level::evening(&g.world.site.as_ref().unwrap().plan, g.world.traffic.as_ref().map(|t| &t.t.d.net), [here[0], -here[2]], 1500.0) else {
+        let Some(l) = level::evening(g.world.site.as_ref().unwrap().around(), g.world.traffic.as_ref().map(|t| &t.t.d.net), [here[0], -here[2]], 1500.0) else {
             let s = g.world.site.as_ref().unwrap();
             let r = &s.plan.roads;
             let mut ranks = std::collections::BTreeMap::new();
@@ -45,7 +45,7 @@ fn every_map_has_an_evening() {
         let place = |v: &serde_json::Value| [v[0].as_f64().unwrap(), v[1].as_f64().unwrap()];
         println!("  home: {}", ways(l["points"]["points"].as_array().unwrap().iter().map(|p| place(&p["at"])).collect()));
         let t = std::time::Instant::now();
-        let e = level::errands(&g.world.site.as_ref().unwrap().plan, g.world.traffic.as_ref().map(|t| &t.t.d.net), [here[0], -here[2]], 6, 1800.0);
+        let e = level::errands(g.world.site.as_ref().unwrap().around(), g.world.traffic.as_ref().map(|t| &t.t.d.net), [here[0], -here[2]], 6, 1800.0);
         if let Some(l) = &e { println!("  errands made in {:.0} ms: {}", t.elapsed().as_secs_f64() * 1000.0, ways(std::iter::once(place(&l["points"]["points"][0]["at"])).chain(l["hunt"]["targets"].as_array().unwrap().iter().map(|t| place(&t["at"]))).collect())) }
         match e { Some(l) => println!("  errands: {}", l["hunt"]["targets"].as_array().unwrap().iter().map(|t| format!("{} ({})", t["what"].as_str().unwrap(), t["on"].as_str().unwrap())).collect::<Vec<_>>().join("; ")), None => println!("  no errands") }
     }
@@ -181,7 +181,7 @@ fn nobody_stands_for_ever() {
     let busy: Vec<f64> = std::env::var("PIEDMONT_BUSY").unwrap_or_default().split(',').filter_map(|v| v.parse().ok()).collect();
     if busy != [0.0] {
         let h = g.world.here();
-        let mut l = level::evening(&g.world.site.as_ref().unwrap().plan, g.world.traffic.as_ref().map(|t| &t.t.d.net), [h[0], -h[2]], 1500.0).unwrap();
+        let mut l = level::evening(g.world.site.as_ref().unwrap().around(), g.world.traffic.as_ref().map(|t| &t.t.d.net), [h[0], -h[2]], 1500.0).unwrap();
         if let [a, b] = busy[..] { let t = &mut l["zones"]["zones"][0]["traffic"]; (t["density"], t["densityMax"]) = (a.into(), b.into()) }
         g.world.open_level(&l);
     }
@@ -196,6 +196,35 @@ fn nobody_stands_for_ever() {
             let all = t.t.d.cars.iter().filter(|c| !c.out).count();
             let over = |m: f64| stood.values().filter(|s| **s > m).count();
             println!("{:.0} min: {all} cars, {} standing, {} for over a minute, {} for over three", f64::from(i) * DT / 60.0, over(0.0), over(60.0), over(180.0));
+        }
+    }
+}
+/// On a map in squares the shops of all the squares that are loaded count, not only those next door; and a level says that it cannot begin before anybody chooses it.
+#[test]
+#[ignore = "needs maps in PIEDMONT_SITES"]
+fn a_level_begins_or_says_beforehand_that_it_cannot() {
+    let dir = std::env::var("PIEDMONT_SITES").unwrap_or("/workspace/piedmont/data/sites".into());
+    let only = std::env::var("PIEDMONT_ONLY").unwrap_or("crofton-bowie-md,crofton-md,dc-beltway,columbia-md".into());
+    for m in only.split(',') {
+        let (site, _) = piedmont_os::map(&Place::find(&format!("{dir}/{m}"), None).unwrap()).unwrap();
+        let mut g = Game::new(Start::default(), Some(site)).unwrap();
+        g.world.patient = true;
+        g.ready(true).unwrap();
+        for _ in 0..5 { g.frame(DT); }
+        for (id, title, _) in level::OURS {
+            let t = std::time::Instant::now();
+            let why = g.world.level_lacks(id);
+            let ms = t.elapsed().as_secs_f64() * 1000.0;
+            g.world.said.clear();
+            assert!(g.world.play_level(id));
+            let b = &g.world.board;
+            println!("{m} {id}: {why:?}, asked in {ms:.0} ms, said {:?}", g.world.said);
+            assert_eq!(why.is_none(), b.title == *title, "{m} {id}");
+            assert_eq!(why.map(String::from).into_iter().collect::<Vec<_>>(), g.world.said, "{m} {id}");
+            for _ in 0..5 { g.frame(DT); }
+            println!("  {:?} to {:?}", g.world.board.hints, g.world.board.waypoint);
+            g.world.close_level();
+            g.frame(DT);
         }
     }
 }

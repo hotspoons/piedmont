@@ -88,15 +88,25 @@ impl World {
         self.camera.snap = true;
         Ok(())
     }
+    /// one of `OURS` as it would be from here; none: there is nothing here to make it of
+    fn made(&self, id: &str) -> Option<Value> {
+        let (s, net, h) = (self.site.as_ref()?, self.traffic.as_ref().map(|t| &t.t.d.net), self.here());
+        let (plan, at) = (s.around(), [h[0], -h[2]]);
+        match id { "errands" => errands(plan, net, at, 6, 1800.0), "evening" => evening(plan, net, at, 1500.0), _ => None }
+    }
+    /// Why a level cannot begin here, in a sentence for whoever is about to choose it; none: it can. It is made to find out, which takes some ms.
+    pub fn level_lacks(&self, id: &str) -> Option<&'static str> {
+        let known = self.get::<Places>().is_some_and(|p| p.known.contains_key(id));
+        (!known && OURS.iter().any(|o| o.0 == id) && self.made(id).is_none()).then(|| lacks(id))
+    }
     /// Plays one of `OURS` and leaves the level that was played. False: there is none of that name, it may be a program's.
     pub fn play_level(&mut self, id: &str) -> bool {
         self.close_level();
-        let (ours, known, h) = (OURS.iter().any(|o| o.0 == id), self.places().known.get(id).cloned(), self.here());
+        let (ours, known) = (OURS.iter().any(|o| o.0 == id), self.places().known.get(id).cloned());
         if !ours && known.is_none() { return false }
-        let at = [h[0], -h[2]];
-        match known.or_else(|| self.site.as_ref().and_then(|s| { let net = self.traffic.as_ref().map(|t| &t.t.d.net); if id == "errands" { errands(&s.plan, net, at, 6, 1800.0) } else { evening(&s.plan, net, at, 1500.0) } })) {
+        match known.or_else(|| self.made(id)) {
             Some(l) => for (part, why) in self.open_level(&l).skipped { self.said.push(format!("{part}: {why}")) },
-            None => self.said.push(if id == "errands" { "There are no shops here that one can drive to" } else { "There are no two streets here that one can drive between" }.into()),
+            None => self.said.push(lacks(id).into()),
         }
         true
     }
@@ -362,6 +372,8 @@ pub fn evening(plan: &Plan, net: Option<&Network>, about: [f64; 2], far: f64) ->
     })
     })
 }
+/// what a level of `OURS` did not find
+fn lacks(id: &str) -> &'static str { if id == "errands" { "There are no shops here that one can drive to" } else { "There are no two streets here that one can drive between" } }
 /// a road with a name of its own (the maps write one without as «unnamed»)
 fn named(name: &str) -> bool { !name.is_empty() && !name.starts_with('«') }
 
