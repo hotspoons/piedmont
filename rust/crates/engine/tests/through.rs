@@ -59,3 +59,20 @@ fn nobody_goes_through_the_ground() {
     }
     assert_eq!(bad, 0, "went under the ground");
 }
+/// Thrown over each other, and on their sides: all of them come to rest, and what rests stays where it is.
+#[test]
+fn a_heap_of_them_comes_to_rest() {
+    let all: Vec<_> = (0..60).map(|i| (Car, [f64::from(i % 6) * 2.6 - 6.0, -40.0 - f64::from(i / 6) * 5.0])).collect();
+    let mut f = Field::new(&all);
+    let own = f.g.world.barrels(true)[0].own;
+    let y = f.ground([0.0, -40.0]);
+    for i in 0..30 { f.g.world.launch([f64::from(i % 3) * 5.0 - 5.0, y + 40.0, -40.0 - f64::from(i / 3) * 5.0], [0.0, -1.0, 0.0], 0.0, 200.0, own); for _ in 0..20 { f.turn() } }
+    let lie = |f: &Field| f.g.world.standing.loose.values().map(|l| (l.at, l.body().and_then(|b| f.g.world.physics.bodies.get(b)).is_none_or(|b| b.is_sleeping()))).collect::<Vec<_>>();
+    let mut s = 0;
+    while lie(&f).iter().any(|l| !l.1) { for _ in 0..60 { f.turn() } s += 1; assert!(s < 60, "{} of {} are awake after a minute", lie(&f).iter().filter(|l| !l.1).count(), lie(&f).len()) }
+    let was = lie(&f);
+    println!("{} lie still after {s} s", was.len());
+    assert!(was.len() > 40);
+    for _ in 0..900 { f.turn() }
+    for (a, b) in was.iter().zip(lie(&f)) { assert!((0..3).all(|i| (a.0[i] - b.0[i]).abs() < 0.05), "{:?} went to {:?}", a.0, b.0) }
+}
