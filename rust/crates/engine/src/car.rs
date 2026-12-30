@@ -71,8 +71,8 @@ struct Reach { long: f64, road: V, on: f64, crushed: bool }
 pub const STOP: f64 = 60.0;
 /// m between the floor and the road under a wheel where the rubber begins: a hollow comes nearer to the floor between the wheels.
 const CLEAR: f64 = 0.11;
-/// m/s into the road, a fall of three metres: who comes down harder has the floor on the road, and that is a blow
-const CRUSHED: f64 = 7.7;
+/// m/s into the road, a fall of six metres: who comes down harder has the floor on the road, and that is a blow
+const CRUSHED: f64 = 11.0;
 /// s in which the rubber comes and goes when a wheel rolls from one kind of surface to the other
 const FADE: f64 = 0.1;
 /// front left, front right, rear left, rear right
@@ -191,7 +191,8 @@ impl Car {
             let go = of(lin + ang.cross(r.contact_point_ws - b.center_of_mass()));
             let falls = -dot(go, n);
             let old = was.unwrap_or(Reach { long: long + falls * dt, road: n, on: if carries && falls < CRUSHED { 1.0 } else { 0.0 }, crushed: falls >= CRUSHED });
-            let crushed = old.crushed && long < least;
+            // (until the fall is over and the floor off the road again)
+            let crushed = old.crushed && (long < least || long < old.long);
             let aim = if carries && !crushed { 1.0 } else { 0.0 };
             let on = old.on + clamp(aim - old.on, -dt / FADE, dt / FADE);
             *was = Some(Reach { long, road: n, on, crushed });

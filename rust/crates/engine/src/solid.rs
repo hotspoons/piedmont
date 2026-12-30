@@ -89,6 +89,8 @@ impl World {
                 let (_, h, n) = s.posts.entry(k).or_insert_with(|| ([x, z].map(|v| (f64::from(v) + 0.5) * WIDE), vec![], 0));
                 while *n < all.len() { if !s.gone.contains(&foot(all[*n].at)) {
                     let b = stand(physics, &mut s.who, &all[*n]);
+                    // (it is asked for in this very step)
+                    if let Some(c) = physics.bodies[b].colliders().first().copied() { physics.show_there(c) }
                     h.push(b)
                 } *n += 1 }
             } }
@@ -137,8 +139,7 @@ impl World {
 /// Once all is there, it is looked at again when the player has gone some metres or the ground has changed.
 fn stand(p: &mut Physics, who: &mut HashMap<ColliderHandle, (Post, RigidBodyHandle)>, post: &Post) -> RigidBodyHandle {
     let b = p.fixed([0.0; 3], Physics::describe(post.collider().friction(if post.run == [0.0; 2] { 0.6 } else { 0.3 }).user_data(marks(post)), physics::Layer::Structure, true));
-    // (where it stands, and from now on: until the next step it would be in the middle of the map, and whoever drives there would break it)
-    if let Some(c) = p.bodies[b].colliders().first().copied() { p.show_there(c); who.insert(c, (*post, b)); }
+    if let Some(c) = p.bodies[b].colliders().first() { who.insert(*c, (*post, b)); }
     b
 }
 fn away_with(p: &mut Physics, who: &mut HashMap<ColliderHandle, (Post, RigidBodyHandle)>, all: Vec<RigidBodyHandle>) {
