@@ -14,8 +14,11 @@ git worktree remove --force "$W" 2>/dev/null
 git worktree add -q --detach "$W" "$WAS" || exit 1
 trap 'git worktree remove --force "$W"; rm -rf "$S/target"' EXIT
 trap 'exit 1' INT TERM HUP
+# (unwinding everywhere: a test unwinds and the program of this profile does not, and the mixer, whose file has no hash in its name,
+# would be made twice into one place)
+export CARGO_PROFILE_PLAY_PANIC=unwind
 build() { # where, its target, name
-  P=$(cd "$1" && CARGO_INCREMENTAL=0 CARGO_TARGET_DIR=$2 cargo build --profile play -j "$JOBS" -p piedmont --test row --message-format=json 2>"$S/$3.build" | sed -n 's/.*"executable":"\([^"]*\/row-[^"]*\)".*/\1/p' | tail -1)
+  P=$(cd "$1" && CARGO_INCREMENTAL=0 CARGO_TARGET_DIR=$2 cargo build --profile play -j "$JOBS" -p piedmont --test row --message-format=json-render-diagnostics 2>"$S/$3.build" | sed -n 's/.*"executable":"\([^"]*\/row-[^"]*\)".*/\1/p' | tail -1)
   [ -n "$P" ] && cp "$P" "$S/$3/row" || { grep -E -A 9 '^error' "$S/$3.build" | head -40; echo "$3 does not build"; exit 1; }
 }
 # (the test itself may be younger than that commit)
