@@ -440,6 +440,11 @@ if self.part != Part::Picture { return vec![] }
 }
 /// what is written on the key that does it, as the player has it
 pub(crate) fn key_of(w: &World, action: &str) -> String { w.input.of(action, false).first().or(w.input.of(action, true).first()).map_or(String::new(), |c| keys::name(c)) }
+/// the key, and while there is a pad its button too, with what is done to it
+pub(crate) fn either(w: &World, action: &str, how: &str) -> String {
+    let first = |pad: bool| w.input.of(action, pad).first().map(|c| keys::name(c));
+    [first(false), first(true).filter(|_| w.input.pad.connected).map(|c| format!("{how} {c}"))].into_iter().flatten().collect::<Vec<_>>().join(", ")
+}
 /// in lines that are no longer than there is room for
 fn wrapped(s: &str) -> Vec<String> {
     let (mut v, mut l) = (vec![], String::new());
@@ -632,8 +637,8 @@ mod tests {
         press(&mut m, &mut w, 2);
         assert_eq!(on(&m, &w)[2], "");
         find(&mut m, &mut w, "Strike");
-        key(&mut m, &mut w, "Enter"); key(&mut m, &mut w, "KeyU");
-        assert_eq!(on(&m, &w)[1], "U, left click");
+        key(&mut m, &mut w, "Enter"); key(&mut m, &mut w, "Semicolon");
+        assert_eq!(on(&m, &w)[1], ";, left click");
         find(&mut m, &mut w, "Put every key back");
         press(&mut m, &mut w, 0);
         assert!(m.now.binds == Binds::default() && w.input.of("horn", false) == ["KeyF"]);

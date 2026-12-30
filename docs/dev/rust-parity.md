@@ -8,6 +8,27 @@ The order of the work, who has what, and what must land in both versions: [rust-
 **Size**, of what is left, in lines of Rust: S under 150, M to 500, L to 1500, XL more.
 **Touches**: the files that work would change, under `rust/crates`, without `src/`. Two people should not have the same file at once. The crowded ones are `view/dress.rs`, `view/lib.rs`, `view/props.rs`, `engine/lib.rs`, `engine/rides.rs`, `engine/input.rs`, `render/scene.rs`.
 
+## Between here and retiring the web version
+
+What a player still misses in menus, controls, map and settings, most missed first. Found by reading both versions' sources, not by playing them side by side; the order is a judgement. Whoever lands one takes it off this list.
+
+| | Who |
+|---|---|
+| The end of a race or a game: the car on a turntable, next stage, restart, leave | menus, a second piece |
+| Levels in the menu: the stages of a world, and a level from a file | menus, a second piece |
+| The small map: its size, turning with the player or north up, leaning or flat; the leap from the map on or off | `look/rust-tune` |
+| A game's own menu, vehicles, spells and weapons as pictures; the vehicle's neighbours and its line of help | `look/rust-tune` |
+| Weather there really is, by date and time | waits: the owner decides which service may be asked |
+| Air traffic | waits for the owner |
+| The page opening again by itself after the graphics card was reset | `look/rust-tune` |
+| Switches: people jump clear, solid world, pad on or off, season by today's date; style, height of hills, smooth edges, the other layers | `look/rust-tune` |
+| Vehicles and people as pictures on the map; searching with a pad | `look/rust-tune` |
+| Playing on a phone | `look/rust-tune` |
+| Trembling of the camera with speed, "drive here" from the free camera, a view for photographs, rumble on a Mac | `look/rust-tune` |
+| The beacon over the car | `look/rust` |
+| House numbers in the search | come with maps baked anew |
+| Flags, crossing signals, trains and aircraft heard | nobody |
+
 ## Being worked on now
 
 | | By |
@@ -84,7 +105,8 @@ Each is nearly alone in its files.
 | Lamps: beams, tail, brake, indicators | `vehicle/lamprig.ts` | There: beams and tail by a key or by themselves at dusk; brake lamps on the player's car and the traffic, indicators on the traffic before it turns, a white lamp for going back. The player's own car has no indicators, as on the web; vehicles drawn as plain blocks and motorcycles have none of the three | - | `view/figures/`, `render/shaders/car_look.wgsl` |
 | Dents | `vehicle/dents.ts` | There: every car, driven, left, parked or thrown, is pressed in where it was hit, deeper each time, by what it runs into, by other cars, by rounds and by blasts; R straightens the player's. The card does it, and a car costs eight bytes. Kept with the car while nobody keeps it solid. Not in the ray traced picture | - | `engine/dents.rs`, `render/shaders/dent.wgsl` |
 | Get in and out, horses, motorcycles, aircraft; traffic cars | `modes/rides.ts` | There | | |
-| Put the driver out, their gear stays in the car | `modes/gear.ts` | Missing | M | `engine/rides.rs`, `engine/people.rs` |
+| What one wears or rides goes into a car, and is put on again beside it | `modes/gear.ts` | There: skates, board, scooter and wings (`fits` in their files); LB held, or U. More than the web has: a thing is in one car at a time, and whatever is changed for another goes into the car | | `engine/gear.rs`, `view/hud.rs` |
+| Whoever drove a car in the traffic that is taken stands beside it, says something and runs | `turnedOut` in `main.ts` | Missing: nobody was in it | S | `engine/rides.rs`, `engine/people.rs` |
 | Things left standing can be knocked over | `modes/knock.ts`, `vehicle/stoodcars.ts` | There: whatever the player got off or a level put there has its own weight once something heavy, a blast or a burst reaches it; an animal gets up again, a bicycle lies until somebody gets on, a boat drifts off, a car rolls and is parked where it stops | - | `engine/knock.rs` |
 | Boats at the shores | `modes/moorings.ts` | Missing | S | `engine/rides.rs`, `engine/water.rs` |
 | Wake and spray | `modes/wake.ts` | There | – | `engine/wake.rs` (where the boat was, and its drops), `view/wake.rs`, `shaders/wash.wgsl`: the waves and the foam are part of the water, not a strip over it. Not yet: other boats do not rock in it, and it does not turn back from a bank |
@@ -205,7 +227,7 @@ Each is nearly alone in its files.
 |---|---|---|---|---|
 | Engine simulator, tyres, wind, surroundings, steps, horn, thunder, passing cars | `game/audio/`, `vehicle/enginesound.ts` | There. Within 0.1 dB of the web game's own path over one drive. Nobody has judged it by ear for certain |  |  |
 | Flags, crossing signals, aircraft overhead, trains | `audio/worldsounds.ts`, `things.ts`, `roar.ts` | Missing. Weapons and what breaks are heard | M | `sound/place.rs`, `sound/others.rs` |
-| Volumes by family | `session/gamesettings.ts` | Missing | S | `sound/sfx.rs`, `view/menu.rs` |
+| Volumes by family | `session/gamesettings.ts` | There | | `sound/sfx.rs`, `view/menu.rs` |
 
 ## Levels and games
 

@@ -276,7 +276,7 @@ pub const DEFAULT_SPEC: Spec = Spec { mass: 1400.0, half_length: 2.2, half_heigh
 
 /// a vehicle whose movement is `car`, ready to be built
 #[derive(Clone, Debug)]
-pub struct CarDef { pub id: String, pub name: String, pub spec: Spec, pub profile: Profile, pub back: f64, pub up: f64, /** where the driver's eyes are: ahead of the middle, and up */ pub eye: [f64; 2], pub size: [f64; 3], /** m/s it gets to */ pub vmax: f64, pub paint: [f32; 3], pub def: Value }
+pub struct CarDef { pub id: String, pub name: String, pub spec: Spec, pub profile: Profile, pub back: f64, pub up: f64, /** where the driver's eyes are: ahead of the middle, and up */ pub eye: [f64; 2], pub size: [f64; 3], /** m/s it gets to */ pub vmax: f64, pub paint: [f32; 3], pub def: Value, /** what its drivers left in it */ pub gear: Vec<crate::gear::Packed> }
 
 impl CarDef {
     /// Where the driver's eyes are, from the ground under the middle of the car: ahead, up, and to the right. The file says it from
@@ -298,7 +298,7 @@ impl Library {
             id: id.into(), name: d["name"].as_str().unwrap_or(id).into(), spec: vehicle_spec(&d, &p), vmax: p.vmax(front_share(m)), profile: p,
             back: d["camera"]["back"].as_f64().unwrap_or(7.5), up: d["camera"]["up"].as_f64().unwrap_or(2.6),
             eye: if id == "drive" { [0.35, 1.15] } else { [(0, 0.35), (1, 1.15)].map(|(i, or)| d["camera"]["eye"][i].as_f64().unwrap_or(or)) },
-            size: ["length", "width", "height"].map(|k| num(&d["size"], k)), paint, def: d,
+            size: ["length", "width", "height"].map(|k| num(&d["size"], k)), paint, def: d, gear: vec![],
         })
     }
     /// The three cars most people drive, which no file describes (`parked::SIZES`): a coupe, a sedan, and something higher.

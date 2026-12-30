@@ -206,7 +206,7 @@ impl World {
         let first = |i: &str| self.library.row(i).is_ok_and(|r| r.person && r.view.first);
         v.iter().filter(|i| !(first(i) && v.iter().any(|o| o != *i && !first(o) && (up(o).as_ref() == Some(i) || up(i).as_ref() == Some(o))))).cloned().collect()
     }
-    fn may(&self, id: &str) -> bool { self.rules.offer.as_ref().is_none_or(|o| o.iter().any(|x| x == id)) }
+    pub(crate) fn may(&self, id: &str) -> bool { self.rules.offer.as_ref().is_none_or(|o| o.iter().any(|x| x == id)) }
     /// `f` with the world as the modes ask it; `skip` a collider it is not to see besides the player's own
     pub fn around<T>(&self, skip: Option<ColliderHandle>, f: impl FnOnce(&dyn Around) -> T) -> T {
         f(&PhysicsAround { physics: &self.physics, land: &Ground(self.site.as_ref(), self.here()[1]), skip: [self.rider.as_ref().and_then(|r| r.collider), skip] })
@@ -234,18 +234,19 @@ impl World {
     /// nobody is in the car, or on whatever else it was: it is gone
     fn shed(&mut self) {
         if let Some(r) = self.rider.take() { r.drop(&mut self.physics) }
-        if let Some(c) = self.car.take() { if let Some(d) = &self.car_def { self.worn.insert(d.id.clone(), c.state.damage); } c.free(&mut self.physics) }
+        if let Some(c) = self.car.take() { if let Some(d) = &self.car_def { self.worn.insert(d.id.clone(), (c.state.damage, d.gear.clone())); } c.free(&mut self.physics) }
         self.car_def = None;
     }
     /// Get about this way from now on. The ground there has to be loaded.
     pub fn set_mode(&mut self, id: &str, from: Option<From>) -> Result<(), String> {
         let (was, from) = (self.mode().to_string(), from.unwrap_or_else(|| self.whence()));
         if self.library.is_car(id) {
-            let def = self.library.car(id, None)?;
+            let mut def = self.library.car(id, None)?;
             let mut car = Car::new(&mut self.physics, def.spec.clone(), def.profile.clone())?;
             self.shed();
+            self.from_car = None;
             // (it is the one they were in last)
-            car.state.damage = self.worn.get(id).copied().unwrap_or(0.0);
+            if let Some((damage, gear)) = self.worn.get(id) { (car.state.damage, def.gear) = (*damage, gear.clone()) }
             (self.car, self.car_def) = (Some(car), Some(def));
             // (out of the air it comes down on a road, when there is one near)
             let road = self.fly.as_ref().and(self.site.as_ref()).and_then(|s| s.road_at(from.at[0], from.at[2], 60.0).map(|(r, _, p, d)| {
@@ -279,7 +280,8 @@ impl World {
     }
     fn ride(&mut self, row: Row, mut state: State) {
         state.look = [state.yaw, 0.0];
-        if row.person { self.last_foot = row.id.clone() }
+        if row.person && !row.fits { self.last_foot = row.id.clone() }
+        self.from_car = None;
         // (what was said of the lamps goes with the vehicle it was said in; on foot that is still the one they got out of)
         if !row.person { self.lamps = None }
         let mut r = Rider::new(row, state);
@@ -315,9 +317,10 @@ impl World {
 
     /// the nearest thing that can be got into from here: which, and what the key would do
     pub fn reach(&self) -> Option<(Near, String)> {
-        let r = self.rider.as_ref().filter(|r| self.fly.is_none() && r.row.person && r.state.grounded && !self.rules.locked)?;
-        let at = r.state.at;
-        let left = self.left.iter().enumerate().filter(|(_, l)| self.may(l.id())).map(|(i, l)| (apart(at, &l.stood), Near::Left(i))).filter(|n| n.0 <= REACH).min_by(|a, b| a.0.total_cmp(&b.0));
+        let r = self.rider.as_ref().filter(|r| self.fly.is_none() && (r.row.person || r.row.fits) && r.state.grounded && !self.rules.locked)?;
+        // (on a board or with wings there are the cars, which it fits into; for anything else they get off first)
+        let (at, only) = (r.state.at, r.row.fits);
+        let left = self.left.iter().enumerate().filter(|(_, l)| self.may(l.id()) && (!only || matches!(l.what, Empty::Car(_)))).map(|(i, l)| (apart(at, &l.stood), Near::Left(i))).filter(|n| n.0 <= REACH).min_by(|a, b| a.0.total_cmp(&b.0));
         let road = self.traffic.as_ref().zip(self.site.as_ref()).filter(|_| self.may("drive")).and_then(|(t, s)| t.within(s, at, REACH, TAKE)).map(|(i, d)| (d, Near::Traffic(i)));
         let stood = self.car_at(at, REACH).filter(|_| self.may("drive")).map(|(d, k)| (d, Near::Parked(k)));
         let best = left.into_iter().chain(road).chain(stood).min_by(|a, b| a.0.total_cmp(&b.0))?;
@@ -328,6 +331,7 @@ impl World {
     pub fn board(&mut self) -> bool {
         let Some((near, _)) = self.reach() else { return false };
         let was = self.mode().to_string();
+        let (gear, from) = (self.gear(), self.from_car.take());
         let road = !matches!(near, Near::Left(_));
         match near {
             Near::Left(i) => {
@@ -337,7 +341,7 @@ impl World {
                 let up = if let Empty::Mode(m) = &l.what { Some(l.stood_up(m.1)) } else { None };
                 match l.what {
                     Empty::Car(c) => { c.0.park(&mut self.physics, false); self.wheel(*c) }
-                    Empty::Mode(m) => { if let Some(b) = l.body { self.physics.remove(b) } self.ride(m.0, up.unwrap_or(m.1)) }
+                    Empty::Mode(m) => { if let Some(b) = l.body { self.physics.remove(b) } let of = self.found(l.n); self.ride(m.0, up.unwrap_or(m.1)); self.from_car = of }
                 }
                 self.lamps = said;
             }
@@ -379,6 +383,7 @@ impl World {
                 self.wheel((car, CarDef { id: "drive".into(), paint, ..def }));
             }
         }
+        self.stow(gear, from);
         let now = self.mode().to_string();
         self.tell("enter", &was, Some(&now), road);
         self.tell("change", &was, Some(&now), road);
@@ -388,15 +393,19 @@ impl World {
     fn wheel(&mut self, c: (Car, CarDef)) {
         self.now = c.0.pose(&self.physics);
         self.was = self.now;
-        self.lamps = None;
+        (self.lamps, self.from_car) = (None, None);
         (self.car, self.car_def, self.camera.snap) = (Some(c.0), Some(c.1), true);
+    }
+    /// the way of walking last used, or another there is here; nobody's own feet have anything on
+    pub(crate) fn feet(&self) -> Option<String> {
+        let feet: Vec<String> = self.offered().into_iter().filter(|i| self.library.row(i).is_ok_and(|r| r.person && r.on_foot() && !r.fits)).collect();
+        if feet.contains(&self.last_foot) { Some(self.last_foot.clone()) } else { feet.first().cloned() }
     }
     /// out of whatever this is, onto your feet beside it; why not, when that is not to be
     pub fn alight(&mut self) -> Result<(), &'static str> {
         if self.rules.locked { return Err("this level keeps you where you are") }
         let id = self.mode().to_string();
-        let feet: Vec<String> = self.offered().into_iter().filter(|i| self.library.row(i).is_ok_and(|r| r.person && r.on_foot())).collect();
-        let foot = if feet.contains(&self.last_foot) { Some(self.last_foot.clone()) } else { feet.first().cloned() };
+        let foot = self.feet();
         let (stood, speed, water, skip) = if let (Some(c), Some(d)) = (&self.car, &self.car_def) { (car_box(&self.physics, c, d), c.state.speed, false, Some(c.collider)) }
             else if let Some(r) = self.rider.as_ref().filter(|r| r.row.board.is_some()) { if !r.state.grounded { return Err("land first") } (boxed(&r.row, &r.state), r.state.speed, r.row.medium == Medium::Water, None) }
             else { return Err("there is nothing to get out of") };
@@ -408,7 +417,7 @@ impl World {
         let n = self.count;
         self.lamps_of = n;
         if let (Some(c), Some(d)) = (self.car.take(), self.car_def.take()) { self.park(n, c, d, false) }
-        else if let Some(r) = self.rider.take() { let l = stand(&mut self.physics, n, r.row.clone(), r.state, false); r.drop(&mut self.physics); self.left.push(l) }
+        else if let Some(r) = self.rider.take() { let l = stand(&mut self.physics, n, r.row.clone(), r.state, false); r.drop(&mut self.physics); self.left.push(l); let from = self.from_car.take(); self.left_out(from, n) }
         let mut s = State::new(spot, stood.yaw);
         s.grounded = true;
         self.ride(row, s);
@@ -429,13 +438,16 @@ impl World {
         let (s, row) = (&r.state, r.row.clone());
         let from = From { at: [s.at[0] - s.yaw.sin() * 3.0, s.at[1] + 1.0, s.at[2] + s.yaw.cos() * 3.0], yaw: s.yaw, vel: [0.0; 3], exact: false };
         let to = self.around(None, |w| place(&row, &from, w, &|x, z| self.inside(x, z)));
+        let from = self.from_car.take();
         self.shed();
         self.ride(row, to);
+        self.from_car = from;
     }
     /// what the keys ask, once a picture
     pub(crate) fn keys(&mut self, dt: f64) {
         self.say_and_show();
-        self.board.hold = self.input.holding().map(|(what, part)| (if what == "fresh" { "a new one" } else { "back on the road" }, part));
+        self.board.hold = self.input.holding().map(|(what, part)| (match what { "fresh" => "a new one", "gear" => "what is in the car", _ => "back on the road" }, part));
+        self.tick_gear();
         if self.input.tapped("fresh") && !self.paused && self.may_pick() { let id = self.mode().to_string(); match self.fresh(&id) { Ok(()) => { let s = format!("New: {}", self.name()); self.said.push(s) } Err(e) => self.said.push(e) } return }
         if self.input.tapped("freefly") && self.may_pick() { self.fly_free(self.fly.is_none()) }
         if !self.rules.cross && !self.paused { for i in 0..4 { if self.input.game[i] { self.cross(i) } } }
@@ -556,7 +568,7 @@ impl World {
             if c.state.grounded == 0 { let b = car_box(&self.physics, &c, &d); let y = down(self, b.at); if y < b.at[1] { c.place(&mut self.physics, [b.at[0], y + c.contact_drop() + 0.03, b.at[2]], b.yaw - FRAC_PI_2) } }
             self.park(n, c, d, false)
         } else if let Some(r) = self.rider.take() {
-            if r.row.board.is_some() { let mut s = r.state; s.at[1] = if r.row.medium == Medium::Water { s.at[1] } else { down(self, s.at) }; (s.pitch, s.roll) = (0.0, 0.0); let l = stand(&mut self.physics, n, r.row.clone(), s, false); self.left.push(l) }
+            if r.row.board.is_some() { let mut s = r.state; s.at[1] = if r.row.medium == Medium::Water { s.at[1] } else { down(self, s.at) }; (s.pitch, s.roll) = (0.0, 0.0); let l = stand(&mut self.physics, n, r.row.clone(), s, false); self.left.push(l); let from = self.from_car.take(); self.left_out(from, n) }
             r.drop(&mut self.physics)
         }
         self.fly = None;
@@ -608,7 +620,7 @@ impl World {
     }
     /// What a pad's cross does when no game has it: up is another group of vehicles, down is the map, left and right the vehicle before and the next.
     pub fn cross(&mut self, i: usize) {
-        if self.input.taken(["b12", "b13", "b14", "b15"][i]) { return }
+        if self.input.taken(["b12", "b13", "b14", "b15"][i]) || self.trunk.is_some() { return }
         // (up goes on by itself while it is held, for a game's menu)
         match i { 0 if self.input.went_down("b12") => self.kind(false), 1 => self.input.map = true, 2 | 3 => self.next(i == 2), _ => {} }
     }

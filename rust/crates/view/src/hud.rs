@@ -267,12 +267,13 @@ fn page(w: &World, words: &Words, size: [u32; 2], pen: &mut Pen, mind: &mut Mind
         p.amid(y + r + 8.0 * dot, what, WHITE)
     }
     if let Some(t) = &b.prompt { p.amid(p.size[1] * 0.7, &format!("{}   {t}", menu::key_of(w, "enter")), SAND) }
+    if b.packed { p.amid(p.size[1] * 0.7 + step, &format!("{}   What is in the car", menu::either(w, "gear", "hold")), SAND) }
     for l in words.news.iter().rev().take(4).flat_map(|n| { let mut v = p.wrap(n, false, (most - aside).max(120.0 * dot)); v.reverse(); v }).collect::<Vec<_>>() { p.line(x + SIDE * dot, foot, &l, WHITE, false); foot -= step }
     // all lines of the box are as wide as the widest, so that it is one box
     let wide = words.panel.iter().map(|l| p.wide(l, false)).fold(0.0, f32::max).min(most).ceil();
     let mut y = left;
     for l in words.panel { let (x, l) = (p.size[0] - left - wide, p.cut(l, false, most)); p.strip(x, y, wide); p.text(x, y, &l, WHITE, false); y += step }
-    if let Some(m) = &b.menu {
+    if let Some(m) = b.trunk.as_ref().or(b.menu.as_ref()) {
         let gap = 14.0 * dot;
         let wide = m.rows.iter().map(|r| p.wide(&r.0, false) + p.wide(&r.1, false) + gap).chain([p.wide(&m.title, true), 150.0 * dot]).fold(0.0, f32::max).min(most).ceil();
         let (x, mut y) = (p.size[0] - left - wide, p.size[1] * 0.25);
@@ -336,6 +337,20 @@ mod tests {
     }
     #[test]
     fn the_font_has_what_is_written() { let pen = Pen::default(); for c in "↑↗→↘↓↙←↖✓–…".chars() { for bold in [false, true] { assert!(pen.has(c, bold), "{c}") } } }
+    #[test]
+    fn what_is_in_the_car_is_said_and_then_listed() {
+        let (mut w, mut pen, mut mind) = (World::default(), Pen::default(), Mind::default());
+        let words = Words { news: &[], panel: &[], menu: None, aside: 0.0, gear: None };
+        let mut n = |w: &World| page(w, &words, [1280, 720], &mut pen, &mut mind).len();
+        let none = n(&w);
+        w.board.packed = true;
+        let said = n(&w);
+        w.input.pad.connected = true;
+        assert!(said > none + 10 && n(&w) > said + 4, "a pad's button is said too");
+        w.board.packed = false;
+        w.board.trunk = Some(piedmont_engine::Choices { title: "In the car".into(), rows: vec![("Skates".into(), String::new(), true)], ..Default::default() });
+        assert!(n(&w) > none + 15);
+    }
     #[test]
     fn a_new_job_opens_and_folds_again() {
         let (mut w, mut pen, mut mind) = (World::default(), Pen::default(), Mind::default());

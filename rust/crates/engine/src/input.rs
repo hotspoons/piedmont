@@ -71,14 +71,14 @@ const REST: f64 = 0.2;
 type Table = &'static [(&'static str, &'static [&'static str])];
 const KEYS: Table = &[
     ("throttle", &["KeyW", "ArrowUp"]), ("brake", &["KeyS", "ArrowDown"]), ("steerLeft", &["KeyA", "ArrowLeft"]), ("steerRight", &["KeyD", "ArrowRight"]), ("handbrake", &["ShiftLeft"]),
-    ("drive", &["Tab"]), ("kind", &["KeyH"]), ("freefly", &["KeyV"]), ("lights", &["KeyL"]), ("map", &["KeyN"]), ("interface", &["KeyM"]), ("walk", &["KeyB"]), ("enter", &["KeyG"]), ("recover", &["KeyR"]), ("camera", &["KeyC"]), ("horn", &["KeyF"]), ("fire", &["ControlLeft"]), ("gun", &["Space"]), ("sprint", &["ShiftLeft"]), ("run", &[]), ("jump", &["Space"]),
+    ("drive", &["Tab"]), ("kind", &["KeyH"]), ("freefly", &["KeyV"]), ("lights", &["KeyL"]), ("map", &["KeyN"]), ("interface", &["KeyM"]), ("walk", &["KeyB"]), ("enter", &["KeyG"]), ("gear", &["KeyU"]), ("recover", &["KeyR"]), ("camera", &["KeyC"]), ("horn", &["KeyF"]), ("fire", &["ControlLeft"]), ("gun", &["Space"]), ("sprint", &["ShiftLeft"]), ("run", &[]), ("jump", &["Space"]),
     ("turnLeft", &["KeyQ"]), ("turnRight", &["KeyE"]), ("rise", &["KeyR"]), ("sink", &["KeyF"]), ("noseUp", &["ArrowDown"]), ("noseDown", &["ArrowUp"]), ("rollLeft", &["ArrowLeft"]), ("rollRight", &["ArrowRight"]),
     ("yawLeft", &["KeyQ"]), ("yawRight", &["KeyE"]), ("airFire", &["ControlLeft"]), ("airRocket", &["KeyX"]), ("strike", &["KeyJ", "Mouse0"]), ("heavy", &["KeyK", "Mouse1"]), ("guard", &["KeyI", "Mouse2"]), ("dodge", &["KeyX"]), ("bite", &["KeyJ", "Mouse0"]), ("poop", &["KeyX"]),
     ("cast", &["KeyT"]), ("nextSpell", &["KeyZ"]), ("nextWeapon", &["KeyY"]), ("objPrev", &["KeyQ"]), ("objNext", &["KeyE"]), ("objList", &["KeyO"]),
     ("mapIn", &["Equal", "NumpadAdd"]), ("mapOut", &["Minus", "NumpadSubtract"]), ("mapReset", &["Digit0", "Numpad0"]), ("pause", &["Escape"]), ("confirm", &["Enter"]),
 ];
 const PADS: Table = &[
-    ("throttle", &["b7"]), ("brake", &["b6"]), ("steerLeft", &["a0-"]), ("steerRight", &["a0+"]), ("handbrake", &["b0"]), ("enter", &["b3"]), ("recover", &["b3"]), ("camera", &["b8"]), ("lights", &["b2"]), ("horn", &[]), ("fire", &["b5"]), ("gun", &["b4"]), ("run", &["b10"]), ("jump", &["b0"]),
+    ("throttle", &["b7"]), ("brake", &["b6"]), ("steerLeft", &["a0-"]), ("steerRight", &["a0+"]), ("handbrake", &["b0"]), ("enter", &["b3"]), ("gear", &["b4"]), ("recover", &["b3"]), ("camera", &["b8"]), ("lights", &["b2"]), ("horn", &[]), ("fire", &["b5"]), ("gun", &["b4"]), ("run", &["b10"]), ("jump", &["b0"]),
     ("yawLeft", &["b4"]), ("yawRight", &["b5"]), ("airFire", &["b2"]), ("airRocket", &["b1"]), ("airLights", &["b10"]), ("strike", &["b2"]), ("heavy", &["b3"]), ("guard", &["b4"]), ("dodge", &["b1"]), ("bite", &["b2"]), ("poop", &["b1"]), ("cast", &["b11"]), ("nextWeapon", &["b5"]), ("pause", &["b9"]), ("confirm", &["b0"]),
 ];
 const SCHEMES: [&str; 7] = ["car", "foot", "ground", "boat", "rotor", "wing", "flap"];
@@ -212,6 +212,13 @@ impl Input {
     }
     /// What went down of these in this picture is kept down from now on, and `tapped(what)` says when it has been for `need` seconds.
     pub fn hold(&mut self, what: &'static str, codes: &[String], need: f64) { if let Some(c) = codes.iter().find(|c| self.went_down(c)) { self.held = Some(Held { what, code: c.clone(), t: 0.0, need, spent: false }) } }
+    /// The same, and while it is down it is nothing else.
+    pub fn hold_alone(&mut self, what: &'static str, codes: &[String], need: f64) {
+        // (one that was let go for a single picture is still claimed, and may begin again)
+        if self.claimed.as_ref().is_some_and(|c| !codes.contains(c) || !self.went_down(c)) { return }
+        self.hold(what, codes, need);
+        self.claimed = self.held.as_ref().filter(|h| h.what == what).map(|h| h.code.clone())
+    }
     /// what is being held at the moment, and how much of its time is over, 0 to 1
     pub fn holding(&self) -> Option<(&'static str, f64)> { self.held.as_ref().filter(|h| !h.spent && h.t > TAP).map(|h| (h.what, h.t / h.need)) }
     fn button(p: &Pad, code: &str) -> f64 {
@@ -242,6 +249,8 @@ impl Input {
     pub fn tapped(&self, action: &str) -> bool {
         if action == "map" && self.map { return true }
         if action == "fresh" { return self.answer == Some(action) }
+        // (on a pad it is held, and shares its button with the guard)
+        if action == "gear" { return self.answer == Some(action) || Self::codes(&self.keys, action).any(|c| self.went_down(c) && self.free(c)) }
         // (these two share a button, and `door` has the answer)
         if matches!(action, "enter" | "recover") { return self.answer == Some(action) || Self::codes(&self.keys, action).any(|c| self.went_down(c) && self.hears(&self.keys, action, c)) }
         Self::codes(&self.keys, action).any(|c| self.went_down(c) && self.hears(&self.keys, action, c)) || Self::codes(&self.pads, action).any(|c| self.went_down(c) && self.hears(&self.pads, action, c))

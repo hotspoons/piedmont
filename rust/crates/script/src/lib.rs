@@ -255,7 +255,7 @@ impl Door for Hands<'_> {
             "spare" => { if !w.paused { w.cross(n(&v) as usize) } Value::Null }
             "menu" => {
                 w.board.menu = v.is_object().then(|| piedmont_engine::Choices { title: text(&v["title"]), at: n(&v["at"]) as usize, depth: n(&v["depth"]) as usize, rows: v["rows"].as_array().into_iter().flatten().map(|r| (text(&r[0]), text(&r[1]), r[2] != true)).collect() });
-                w.input.claim(w.board.menu.is_some());
+                w.input.claim(w.board.menu.is_some() || w.board.trunk.is_some());
                 Value::Null
             }
             "waypoint" => { w.board.waypoint = v["at"].is_array().then(|| ([n(&v["at"][0]), -n(&v["at"][1])], text(&v["text"]))); Value::Null }

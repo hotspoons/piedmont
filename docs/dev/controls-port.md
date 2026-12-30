@@ -29,7 +29,7 @@ once; letting go earlier is a tap.
 |---|---|---|
 | Y: reset, or set free on foot | 0.7 | in or out |
 | the switch between vehicles: a new one | 0.5 | the switch alone |
-| D-pad up at a car with things in it (web; in Rust it is the next group) | 0.35 | nothing |
+| LB on foot at a car with things in it (U: at once); in a fight it is the guard | 0.35 | nothing |
 | the map: go there | 0.7 | sets or removes the mark |
 
 ## A new vehicle

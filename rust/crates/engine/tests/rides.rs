@@ -308,3 +308,92 @@ fn the_light_switch_goes_with_its_vehicle() {
     g.world.fresh("drive").unwrap();
     assert_eq!(g.world.lit(), by_night);
 }
+/// somebody on something beside a car that is parked, and nobody has been in it
+fn beside(id: &str) -> Game {
+    let mut g = slab();
+    g.world.set_mode("drive", Some(From { at: [3.0, 0.0, 6.0], yaw: std::f64::consts::FRAC_PI_2, vel: [0.0; 3], exact: true })).unwrap();
+    play(&mut g, &[], 1.0);
+    g.world.alight().unwrap();
+    g.world.set_mode(id, None).unwrap();
+    play(&mut g, &[], 0.5);
+    g
+}
+fn listed(g: &Game) -> Vec<(String, bool)> { g.world.board.trunk.as_ref().map_or(vec![], |t| t.rows.iter().map(|r| (r.0.clone(), r.2)).collect()) }
+#[test]
+fn what_was_worn_is_in_the_car_and_can_be_put_on_beside_it() {
+    for id in ["skates", "skateboard", "scooter", "winged"] {
+        let mut g = beside(id);
+        let name = g.world.name().to_string();
+        assert!(!g.world.board.packed && listed(&g).is_empty());
+        // in, with it on, and out on one's own feet
+        play(&mut g, &["KeyG"], 0.1);
+        assert_eq!(g.world.mode(), "drive", "{id}: {:?}", g.world.said);
+        play(&mut g, &["KeyG"], 0.1);
+        assert_eq!((g.world.mode(), g.world.left.len(), g.world.board.packed), ("walk-third", 1, true), "{id}");
+        // the list, by the key
+        play(&mut g, &["KeyU"], 0.05);
+        assert_eq!(listed(&g), [(name.clone(), true)]);
+        // (while it is open the cross is the list's)
+        button(&mut g, 15, 2);
+        assert_eq!(g.world.mode(), "walk-third");
+        play(&mut g, &["Enter"], 0.05);
+        assert_eq!((g.world.mode(), listed(&g).len()), (id, 0));
+        // and off again, back into the car
+        play(&mut g, &[], 0.5);
+        play(&mut g, &["KeyU"], 0.05);
+        assert_eq!(listed(&g), [("On foot".into(), true), (name.clone(), false)], "{id}");
+        play(&mut g, &["ArrowDown"], 0.05);
+        play(&mut g, &["Enter"], 0.05);
+        assert_eq!((g.world.mode(), g.world.left.len()), ("walk-third", 1), "{id}");
+        play(&mut g, &["KeyU"], 0.05);
+        assert_eq!(listed(&g), [(name, true)]);
+        play(&mut g, &["Backspace"], 0.05);
+        assert!(listed(&g).is_empty() && g.world.mode() == "walk-third");
+    }
+}
+#[test]
+fn there_is_one_of_each_thing_and_not_two() {
+    let mut g = beside("skateboard");
+    play(&mut g, &["KeyG"], 0.1);
+    play(&mut g, &["KeyG"], 0.1);
+    let at = g.world.here();
+    let back = |g: &mut Game| { g.world.set_mode("walk-third", Some(From { at, yaw: 0.0, vel: [0.0; 3], exact: true })).unwrap(); play(g, &[], 0.3) };
+    // put on, got off a way from the car, and put on from the car once more: the one that stood about is gone
+    play(&mut g, &["KeyU"], 0.05);
+    play(&mut g, &["Enter"], 0.05);
+    g.world.alight().unwrap();
+    assert_eq!(g.world.left.len(), 2);
+    back(&mut g);
+    play(&mut g, &["KeyU"], 0.05);
+    play(&mut g, &["Enter"], 0.05);
+    assert_eq!((g.world.mode(), g.world.left.len()), ("skateboard", 1));
+    // whoever goes away has no list any more
+    back(&mut g);
+    play(&mut g, &["KeyU"], 0.05);
+    assert_eq!(listed(&g).len(), 1);
+    g.world.set_mode("walk-third", Some(From { at: [at[0] + 40.0, at[1], at[2]], yaw: 0.0, vel: [0.0; 3], exact: true })).unwrap();
+    play(&mut g, &[], 0.1);
+    assert!(listed(&g).is_empty() && !g.world.board.packed);
+    // changed for another by the list and back, the car still has it
+    back(&mut g);
+    play(&mut g, &["KeyG"], 0.1);
+    for id in ["horse", "drive"] { g.world.set_mode(id, None).unwrap(); }
+    assert_eq!(g.world.car_def.as_ref().unwrap().gear.len(), 1);
+    // and a new one is empty
+    g.world.fresh("drive").unwrap();
+    assert!(g.world.car_def.as_ref().unwrap().gear.is_empty());
+}
+#[test]
+fn on_a_pad_the_list_is_a_hold() {
+    let mut g = beside("scooter");
+    play(&mut g, &["KeyG"], 0.1);
+    play(&mut g, &["KeyG"], 0.1);
+    button(&mut g, 4, 10);
+    assert!(listed(&g).is_empty());
+    button(&mut g, 4, 26);
+    assert_eq!(listed(&g).len(), 1);
+    // the A that chose is not also a jump
+    button(&mut g, 0, 5);
+    assert_eq!(g.world.mode(), "scooter");
+    assert!(g.world.here()[1] < 0.3, "{:?}", g.world.here());
+}

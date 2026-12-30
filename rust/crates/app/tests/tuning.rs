@@ -166,7 +166,7 @@ fn stage(scene: &'static str) -> Result<Stage, String> {
     let gpu = gpu::open(i, None, false)?.0;
     println!("{scene}: {}", gpu.say());
     // 21 June 2026 is day 20,625, and the moon is full eight days on
-    let (day, hour, season) = match scene { "evening" | "sun" => (20_625, 19.0, 2), "night" => (20_625 - 6, 23.0, 2), "moon" => (20_625 + 8, 23.5, 2), "autumn" => (20_752, 14.0, 3), _ => (20_625, 14.0, 2) };
+    let (day, hour, season) = match scene { "evening" | "sun" => (20_625, 19.0, 2), "night" => (20_625 - 6, 23.0, 2), "moon" => (20_625 + 8, 23.5, 2), "autumn" => (20_752, 14.0, 3), "shore" => (20_752, 14.5, 2), _ => (20_625, 14.0, 2) };
     let weather = match scene { "rain" => Choice::Rain, "clouds" | "sky" => Choice::Cloudy, "storm" => Choice::Storm, _ => Choice::Clear };
     let mut g = Game::new(Start { traffic: 0, weather, date: Some(by_the_sun(day, hour, site.place[0])), ..Start::default() }, Some(site))?;
     g.world.patient = true;
@@ -182,7 +182,14 @@ fn stage(scene: &'static str) -> Result<Stage, String> {
         "clouds" | "sky" => (c.eye, c.at) = ([at[0], at[1] + 6.0, at[2]], [at[0] + 10.0, at[1] + 11.0, at[2]]),
         // over the houses, as far as one sees
         "high" => (c.eye, c.at) = ([at[0], at[1] + 90.0, at[2]], [at[0] + 100.0, at[1] + 80.0, at[2] + 30.0]),
-        // at a river, with the sun on it and houses beyond
+        // beside the car and a metre over the street: from behind the car a dot of so small a picture is too wide for a crack
+        "street" => {
+            let l = (c.at[0] - c.eye[0]).hypot(c.at[2] - c.eye[2]);
+            let d = [(c.at[0] - c.eye[0]) / l, (c.at[2] - c.eye[2]) / l];
+            c.eye = [at[0] - 2.5 * d[1], at[1] + 0.9, at[2] + 2.5 * d[0]];
+            c.at = [c.eye[0] + 6.0 * d[0], c.eye[1] - 1.8, c.eye[2] + 6.0 * d[1]];
+        }
+        // at a river, with houses beyond and a low sun over them, so that it glitters in the picture
         "shore" => (c.eye, c.at) = ([30.4, 2.1, 458.8], [30.4 - 7.55, 0.3, 458.8 + 6.56]),
         "storm" => { let to = cell.unwrap_or_else(|| panic!("no storm in reach: {:?}", w.weather.cells.iter().map(|c| (c.x - at[0], c.z - at[2], c.rain)).collect::<Vec<_>>())); (c.eye, c.at) = ([at[0], at[1] + 60.0, at[2]], [at[0] + 100.0 * to[0], at[1] + 68.0, at[2] + 100.0 * to[1]]) }
         // to where it goes down, over the houses
