@@ -6,12 +6,12 @@ use wgpu::{BindGroupEntry, BindingResource::TextureView as Seen, BindingType, Sh
 piedmont_tune::knobs! {
     /// how the water looks, and what it may cost
     pub struct Wet "water", "Water" in "shore" {
-        mirror: "Reflections", "", [0.0, 2.0, 1.0], 2.0, "2: all that is seen, and what was seen before; 1: only what was seen before, and the sky; 0: only the sky.";
-        steps: "Steps to what is mirrored", "", [12.0, 24.0, 1.0], 24.0, "With fewer of them thin things go missing in the water.";
-        taps: "Looks at what is mirrored", "", [3.0, 5.0, 1.0], 5.0, "How many of them, one over the other, make up what rough water mirrors.";
-        fine: "Finest ripples", "m", [5.0, 40.0, 1.0], 40.0, "Farther off than this there are none of a finger's width.";
-        clear: "How far one sees into it", "x", [0.2, 4.0, 0.1], 1.0, "More is clear water, less is mud.";
-        spark: "The sun on the ripples", "x", [0.0, 3.0, 0.1], 1.0, "How bright the sun and the moon glitter in it.";
+        mirror: "Reflections", "", [0.0, 2.0, 1.0], 2.0, "2: everything on screen. 1: the last frame and the sky. 0: the sky only.";
+        steps: "Reflection steps", "", [12.0, 24.0, 1.0], 24.0, "With fewer, thin objects go missing in reflections.";
+        taps: "Reflection samples", "", [3.0, 5.0, 1.0], 5.0, "How many samples make up a reflection on rough water.";
+        fine: "Fine ripple distance", "m", [5.0, 40.0, 1.0], 40.0, "How far away the smallest ripples are drawn.";
+        clear: "Water clarity", "x", [0.2, 4.0, 0.1], 1.0, "Higher is clear water, lower is muddy.";
+        spark: "Sun glitter", "x", [0.0, 3.0, 0.1], 1.0, "How bright the sun and moon sparkle on the water.";
     }
 }
 /// `Wet` as the water is told it. What it mirrors comes and goes in a second, not at once; `every`: in one of how many pictures the banks all round are looked

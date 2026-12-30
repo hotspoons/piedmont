@@ -146,7 +146,7 @@ fn the_next_is_of_the_same_group_and_another_group_is_where_one_was() {
     let mode = |g: &Game| g.world.mode().to_string();
     // the cross: up another group, right the next in it, left the one before
     button(&mut g, 12, 2);
-    assert_eq!((mode(&g).as_str(), g.world.said.last().map(String::as_str)), ("drive", Some(format!("On land: {}", g.world.name()).as_str())));
+    assert_eq!((mode(&g).as_str(), g.world.said.last().map(String::as_str)), ("drive", Some(format!("Land: {}", g.world.name()).as_str())));
     button(&mut g, 14, 2);
     assert_eq!(mode(&g), "horse");
     button(&mut g, 15, 2); button(&mut g, 15, 2);

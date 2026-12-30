@@ -28,10 +28,10 @@ const ORDER: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 1.0], [1.0, 0.0], [0.0, 1.0]];
 
 piedmont_tune::knobs! {
     /// how finely the clouds are looked through
-    pub struct March "march", "Clouds, how finely" in "clouds" {
-        steps: "Looks along a ray", "", [8.0, 160.0, 4.0], 56.0, "Fewer cost less and show bands." in "sky";
-        toward: "Looks toward the sun", "", [1.0, 12.0, 1.0], 5.0, "From each of those. Fewer cost less and flatten them." in "sky";
-        shafts: "Rain under storms", "x", [0.0, 4.0, 0.1], 1.0, "How thick the rain looks that hangs under a storm far off. It changes no rain." in "storm";
+    pub struct March "march", "Cloud quality" in "clouds" {
+        steps: "Cloud samples", "", [8.0, 160.0, 4.0], 56.0, "Fewer is faster but shows bands." in "sky";
+        toward: "Cloud light samples", "", [1.0, 12.0, 1.0], 5.0, "Samples toward the sun. Fewer is faster but makes clouds flatter." in "sky";
+        shafts: "Distant rain", "x", [0.0, 4.0, 0.1], 1.0, "How thick the rain under a faraway storm looks. Does not change the rain itself." in "storm";
     }
 }
 /// `Told` of shaders/cloudset.wgsl
