@@ -51,7 +51,7 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
     let from = Instant::now();
     let mut s = scene(&gpu, COLOR, &traced, &o.rays);
     let made = from.elapsed().as_secs_f64();
-    let mut dress = dress(o);
+    let mut dress = dress(o, &g);
     dress.sync(&gpu, &mut s, g.world.site.as_mut(), true);
     println!("made for the card in {:.2} s: {made:.2} s what everything is made of, and then all that can be seen from here", from.elapsed().as_secs_f64());
     let size = o.size.map(|v| v.min(gpu.most()));

@@ -21,9 +21,9 @@ piedmont_tune::knobs! {
         deep: "Dent depth", "x", [0.0, 4.0, 0.05], 1.0, "How far bodywork is pushed in where it is hit. Never more than 35 cm.";
     }
 }
-/// loose pieces at a time, and m from the player that they are let go
+/// loose pieces at a time, and m from the player that they are let go: as far as they are seen from the air
 const MANY: usize = 60;
-const FAR: f64 = 200.0;
+const FAR: f64 = 1000.0;
 /// what is loose: neither a wheel nor a car meets it
 const LOOSE: u32 = 7;
 /// m: a trunk so thick stays in the way when it has come down, so much of its length and of its thickness: the rest is twigs

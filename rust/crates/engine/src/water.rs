@@ -10,7 +10,7 @@ use std::{collections::{HashMap, HashSet}, sync::Arc};
 #[derive(Debug)]
 pub struct Stream { id: String, pub pts: Vec<[f64; 4]>, pub falls: Vec<(usize, usize, bool)>, /** where the channel was measured; its third number is then how high the water stands, and not its bed */ pub banks: Option<Banks> }
 #[derive(Debug)]
-pub struct Pond { id: String, pub ring: Vec<[f64; 2]>, pub z: f64, pub area: f64, /** a great lake follows the earth: how much lower than at its middle the middle of the map would be */ mid: Option<f64> }
+pub struct Pond { id: String, pub ring: Vec<[f64; 2]>, pub z: f64, pub area: f64, /** a great lake follows the earth: how much lower than at its middle the middle of the map would be */ mid: Option<f64>, /** the map says it is a marsh or a swamp, and no open water */ pub wetland: bool }
 /// how far the ground falls away with the earth
 pub fn fall(x: f64, y: f64) -> f64 { -(x * x + y * y) / (2.0 * 6_371_000.0) }
 impl Pond {
@@ -33,7 +33,7 @@ impl Wet {
             ponds: list("areas").filter_map(|a| {
                 let ring: Vec<[f64; 2]> = a["ring"].as_array().into_iter().flatten().map(|p| [n(&p[0]), n(&p[1])]).collect();
                 let (k, area) = (ring.len() as f64, n(&a["area_m2"]));
-                (ring.len() > 2).then(|| Arc::new(Pond { id: id(a), z: n(&a["z"]), area, mid: (area > 1e6).then(|| fall(ring.iter().map(|p| p[0]).sum::<f64>() / k, ring.iter().map(|p| p[1]).sum::<f64>() / k)), ring }))
+                (ring.len() > 2).then(|| Arc::new(Pond { id: id(a), z: n(&a["z"]), area, wetland: a["kind"] == "wetland", mid: (area > 1e6).then(|| fall(ring.iter().map(|p| p[0]).sum::<f64>() / k, ring.iter().map(|p| p[1]).sum::<f64>() / k)), ring }))
             }).collect(),
             streams: list("lines").filter(|l| l["culvert"] != true).filter_map(|l| {
                 let pts: Vec<[f64; 4]> = l["pts"].as_array().into_iter().flatten().map(|v| [n(&v[0]), n(&v[1]), n(&v[2]), 0.6f64.max(v[3].as_f64().unwrap_or(n(&l["width_m"])))]).collect();
@@ -148,4 +148,9 @@ fn a_lake_in_two_pieces_is_one() {
     assert!(Wet::join([&w].into_iter(), [100.0, 10.0], [200.0, 20.0]).ponds.is_empty());
     // and it is lower the farther it is from the map's middle
     assert!(w.ponds[0].at(2000.0, 2000.0) < w.ponds[0].at(0.0, 0.0) - 0.6);
+}
+#[test]
+fn a_wetland_is_told_from_a_pond() {
+    let w = Wet::read(&serde_json::json!({ "areas": [{ "kind": "wetland", "ring": [[0, 0], [9, 0], [9, 9]], "z": 5 }, { "kind": "pond", "ring": [[0, 0], [9, 0], [9, 9]], "z": 5 }, { "ring": [[0, 0], [9, 0], [9, 9]], "z": 5 }] }));
+    assert_eq!(w.ponds.iter().map(|p| p.wetland).collect::<Vec<_>>(), [true, false, false]);
 }
