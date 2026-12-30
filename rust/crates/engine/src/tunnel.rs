@@ -145,7 +145,7 @@ fn at(d: &Deck, s: f64) -> Row {
 /// Is there another tunnel's road at that place, about as high? (It may be the same road on its way back: a map may have both carriageways of an underpass as one line.)
 fn shared(all: &Decks, but: &Deck, p: P, y: f64) -> bool { all.over(p[0], p[1], 0.0).any(|(e, h)| e.under.is_some() && !std::ptr::eq(&**e, but) && (h - y).abs() < SAME) }
 /// Is that place in another tunnel, about as high, with the hill over it? (Before its mouth its road is a tunnel's as well, and yet lies in the open.)
-pub fn inside(all: &Decks, but: &Deck, p: P, y: f64) -> bool {
+fn inside(all: &Decks, but: &Deck, p: P, y: f64) -> bool {
     all.over(p[0], p[1], 0.0).any(|(e, h)| !std::ptr::eq(&**e, but) && (h - y).abs() < SAME && e.under.is_some_and(|[a, b]| {
         let far = |r: &&Row| (r.p[0] - p[0]).long(r.p[1] - p[1]);
         e.rows.windows(2).min_by(|v, w| far(&&v[0]).min(far(&&v[1])).total_cmp(&far(&&w[0]).min(far(&&w[1])))).is_some_and(|w| {
@@ -155,10 +155,12 @@ pub fn inside(all: &Decks, but: &Deck, p: P, y: f64) -> bool {
         })
     }))
 }
+/// Does another tunnel go on under the hill where this one ends? `out`: the way out of it. (One that ends within the length of a cut itself is only a little longer: a carriageway beside this one.)
+pub fn goes_on(all: &Decks, d: &Deck, p: P, out: P, y: f64) -> bool { [2.0, CUT].iter().all(|k| inside(all, d, [p[0] + out[0] * k, p[1] + out[1] * k], y)) }
 /// its two ends, and whether each is in the open: where it is, and the way in, along the road or against it
 fn ends(all: &Decks, d: &Deck) -> [(f64, f64, bool); 2] {
     let [a, b] = d.under.unwrap_or(d.s);
-    [(a, 1.0), (b, -1.0)].map(|(s, way)| { let q = at(d, s); (s, way, !inside(all, d, [q.p[0] - q.d[0] * way * 2.0, q.p[1] - q.d[1] * way * 2.0], q.y)) })
+    [(a, 1.0), (b, -1.0)].map(|(s, way)| { let q = at(d, s); (s, way, !goes_on(all, d, q.p, q.d.map(|v| -v * way), q.y)) })
 }
 fn sides(d: &Deck) -> P { [d.off - d.half - LEDGE, d.off + d.half + LEDGE] }
 /// where the ground is cut for all of these
@@ -307,6 +309,8 @@ mod tests {
         let m = |far: f64, z: f64| { let d = Decks::new([tube("a", 0.0, 100.0), tube("b", z, far)].concat()); move |x: f64, z: f64| d.mouths.iter().any(|m| m.has([x, 2.0, z])) };
         let open = m(103.0, 6.0);
         assert!(open(105.0, 10.0) && open(105.0, 0.0) && open(38.0, 0.0) && open(38.0, 10.0));
+        let open = m(103.0, 4.0);
+        assert!(open(105.0, -4.0) && open(105.0, 0.0) && open(105.0, 8.0));
         // but where the other goes on under the hill there is no way out
         let open = m(160.0, 4.0);
         assert!(!open(105.0, 0.0) && open(162.0, 4.0));
