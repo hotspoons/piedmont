@@ -13,7 +13,9 @@ fn hands(t: f64, way: f64) -> Controls {
     match (t.floor() as usize - 1) % 8 { 0 => c(1.0, 0.0, 0.0, false), 1 => c(1.0, 0.0, 0.4 * way, false), 2 => c(0.6, 0.0, -0.7 * way, false), 3 => c(0.0, 1.0, 0.0, false), 4 => c(1.0, 0.0, way, true), 5 => c(0.0, 0.0, 0.0, false), 6 => c(0.0, 1.0, 0.3, false), _ => c(1.0, 0.0, 0.0, false) }
 }
 fn drive(id: &str, way: f64, rows: usize, wall: bool) -> Vec<[f64; 16]> {
-    let d = Library::default().car(id, None).unwrap();
+    let mut d = Library::default().car(id, None).unwrap();
+    // (the page's car has no rubber at the end of its springs)
+    d.profile.bump_stop = Some(0.0);
     let (mut p, mut t, mut out) = (Physics::default(), Terrain::default(), vec![]);
     t.update(&mut p, 0.0, 0.0, 1000, &|x, z| Some(hill(x, z)), &[]);
     if wall { p.fixed([60.0, 0.0, 0.0], Physics::describe(rapier3d::prelude::ColliderBuilder::cuboid(1.0, 20.0, 60.0).friction(0.8).restitution(0.0), Layer::Structure, true)); }

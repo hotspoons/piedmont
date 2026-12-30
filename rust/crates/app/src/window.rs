@@ -5,9 +5,12 @@ use piedmont_os::place;
 use piedmont_rays::{prepare, work, Knobs, Mark, Preparing, Programs, Safe, Verdict, PRESETS};
 use piedmont_render::{Gpu, Scene};
 use piedmont_speaker::Speaker;
-use piedmont_view::{light::{Sun, SEASONS}, map::{aside, Mouse}, Ask, Atlas, Dress, Menu, News, Pick, Words};
+use piedmont_view::{light::Sun, map::{aside, Mouse}, Ask, Atlas, Dress, Menu, News, Pick, Words};
 use std::{collections::VecDeque, sync::{atomic::{AtomicBool, Ordering::SeqCst}, mpsc, Arc}, time::{Duration, Instant}};
 use winit::{application::ApplicationHandler, dpi::LogicalSize, event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent}, event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle}, keyboard::PhysicalKey, window::{CursorGrabMode, Fullscreen, Window, WindowId}};
+
+#[path = "check.rs"]
+mod check;
 
 struct Screen { instance: wgpu::Instance, /** has the card what rays need? */ can: Can, window: Arc<Window>, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, gpu: Gpu, /** the card stopped, or its driver did */ lost: Arc<AtomicBool>, scene: Scene, dress: Dress, atlas: Atlas, card: Times, sun: Sun }
 /// Rays on their way: asked for, said so in a picture, and their programs being made while the usual renderer draws.
@@ -55,7 +58,7 @@ fn listen(o: &Options) -> Option<Speaker> {
     s.ears.sfx.volumes(o.volumes);
     Some(s)
 }
-struct Play<'a> { speaker: Option<Speaker>, /** nobody can see the window */ behind: bool, again: Again<'a>, menu: Menu, /** where the mouse is in the picture, 0 to 1 */ mouse: [f64; 2], maps: Vec<Map>, find: mpsc::Receiver<Vec<(Map, Option<String>)>>, /** the map to open, once a picture has said so */ next: Option<(Map, bool)>, /** the ray tracer's settings as games know them */ shown: Option<Knobs>, turn: Option<Turn>, /** since when pictures take too long */ slow: Option<Instant>, /** whether this card can bear rays */ safe: Safe, /** since when that is asked */ tried: Instant, /** ms: the slowest picture while rays were being prepared, and how many there were */ beside: (f64, u32), /** the level that worked before the one that is tried */ before: Option<Knobs>, /** it was chosen in the menu, and is kept when it has passed */ chose: bool, /** what was done about it, for the menu */ went: Option<String>, meter: Meter, game: Game, o: Options, display: OwnedDisplayHandle, screen: Option<Screen>, pads: Pads, feel: Feel, last: Instant, news: News, times: Times, dragging: bool, held: bool, /** the key beside the space bar is down */ alt: bool, failed: Option<String> }
+struct Play<'a> { /** a package that is being looked over */ check: Option<check::Check>, speaker: Option<Speaker>, /** nobody can see the window */ behind: bool, again: Again<'a>, menu: Menu, /** where the mouse is in the picture, 0 to 1 */ mouse: [f64; 2], maps: Vec<Map>, find: mpsc::Receiver<Vec<(Map, Option<String>)>>, /** the map to open, once a picture has said so */ next: Option<(Map, bool)>, /** the ray tracer's settings as games know them */ shown: Option<Knobs>, turn: Option<Turn>, /** since when pictures take too long */ slow: Option<Instant>, /** whether this card can bear rays */ safe: Safe, /** since when that is asked */ tried: Instant, /** ms: the slowest picture while rays were being prepared, and how many there were */ beside: (f64, u32), /** the level that worked before the one that is tried */ before: Option<Knobs>, /** it was chosen in the menu, and is kept when it has passed */ chose: bool, /** what was done about it, for the menu */ went: Option<String>, meter: Meter, game: Game, o: Options, display: OwnedDisplayHandle, screen: Option<Screen>, pads: Pads, feel: Feel, last: Instant, news: News, times: Times, dragging: bool, held: bool, /** the key beside the space bar is down */ alt: bool, failed: Option<String> }
 
 /// every map there is: those where the player says maps are, and those that came with the program
 fn maps(data: Option<String>) -> mpsc::Receiver<Vec<(Map, Option<String>)>> {
@@ -69,10 +72,11 @@ fn maps(data: Option<String>) -> mpsc::Receiver<Vec<(Map, Option<String>)>> {
     hear
 }
 pub fn run(mut game: Game, o: Options, again: Again) -> Result<(), String> {
+    let check = check::Check::new(&o)?;
     game.world.said.push("Escape or Start: the menu".into());
     let l = EventLoop::new().map_err(|e| format!("no window can be opened here ({e}); --shot draws without one"))?;
     l.set_control_flow(ControlFlow::Poll);
-    let mut p = Play { speaker: None, behind: false, again, menu: Menu::new(o.kept.clone(), true), mouse: [0.0; 2], maps: vec![], find: maps(o.data.clone()), next: None, shown: None, turn: None, slow: None, safe: Safe::new(), tried: Instant::now(), beside: (0.0, 0), before: None, chose: false, went: None, meter: Meter::default(), game, o, display: l.owned_display_handle(), screen: None, pads: Pads::new(), feel: Feel::default(), last: Instant::now(), news: News::default(), times: Times::default(), dragging: false, held: false, alt: false, failed: None };
+    let mut p = Play { check, speaker: None, behind: false, again, menu: Menu::new(o.kept.clone(), true), mouse: [0.0; 2], maps: vec![], find: maps(o.data.clone()), next: None, shown: None, turn: None, slow: None, safe: Safe::new(), tried: Instant::now(), beside: (0.0, 0), before: None, chose: false, went: None, meter: Meter::default(), game, o, display: l.owned_display_handle(), screen: None, pads: Pads::new(), feel: Feel::default(), last: Instant::now(), news: News::default(), times: Times::default(), dragging: false, held: false, alt: false, failed: None };
     if !OFFERED { p.o.rays.borrow_mut().on = false }
     if let Some(says) = mark().left() {
         p.o.rays.borrow_mut().on = false;
@@ -126,7 +130,7 @@ impl Screen {
         if view != config.format { config.view_formats.push(view) }
         surface.configure(&gpu.device, &config);
         let (scene, dress, lost) = (plain(&gpu, view, &can), dress(&p.o, &p.game), watch(&gpu));
-        Ok(Screen { instance, can, window, surface, config, view, gpu, lost, scene, dress, atlas: atlas(&p.o), card: Times::default(), sun: p.o.sun() })
+        Ok(Screen { instance, can, window, surface, config, view, gpu, lost, scene, dress, atlas: atlas(&p.o), card: Times::default(), sun: p.o.sun(&p.game.world) })
     }
     /// The card opened again, `traced` with what rays need of it, which nobody asked it for before. The usual renderer draws on it.
     fn again(&mut self, o: &Options, g: &Game, traced: bool) -> Result<(), String> {
@@ -137,7 +141,7 @@ impl Screen {
         Ok(())
     }
     /// a scene that has nothing yet
-    fn anew(&mut self, o: &Options, g: &Game) { (self.scene, self.dress, self.atlas, self.sun, self.card) = (plain(&self.gpu, self.view, &self.can).after(&self.scene), dress(o, g), atlas(o), o.sun(), Times::default()) }
+    fn anew(&mut self, o: &Options, g: &Game) { (self.scene, self.dress, self.atlas, self.sun, self.card) = (plain(&self.gpu, self.view, &self.can).after(&self.scene), dress(o, g), atlas(o), o.sun(&g.world), Times::default()) }
     /// The same window with rays in it: they need every piece told to them.
     fn trace(&mut self, o: &Options, g: &Game, does: Programs) { self.anew(o, g); traced(&self.gpu, &mut self.scene, &o.rays, Some(does)) }
     /// Rays draw a tiny picture that nobody sees: a driver that makes its programs when they are first used does so now. It is not waited for here
@@ -385,8 +389,8 @@ impl Play<'_> {
             Ask::Volumes => { self.o.volumes = volumes(&self.menu.now); if let Some(s) = &mut self.speaker { s.ears.sfx.volumes(self.o.volumes) } }
             Ask::Season => {
                 self.safe.fresh();
-                self.o.season = SEASONS[self.menu.now.season].1;
-                if let Some(s) = &mut self.screen { s.sun = self.o.sun(); s.scene.keep(|_| false); s.scene.keep_far(|_| false); s.dress = dress(&self.o, &self.game) }
+                self.o.season = self.menu.now.season;
+                if let Some(s) = &mut self.screen { s.sun = self.o.sun(&self.game.world); s.scene.keep(|_| false); s.scene.keep_far(|_| false); s.dress = dress(&self.o, &self.game) }
             }
             Ask::Map(n) => {
                 let k = &self.menu.now;
@@ -424,7 +428,23 @@ impl Play<'_> {
         s.window.set_cursor_visible(!self.held);
         if !on { for b in ["Mouse0", "Mouse1", "Mouse2"] { self.game.world.input.release(b) } }
     }
+    /// a key goes down or up, by the browser's name for it
+    fn key(&mut self, c: &str, down: bool, repeat: bool) {
+        // (before the menu and all else that could be in the way: this is the way out)
+        if c == "F9" && down { if self.o.rays.borrow().on || self.turn.is_some() { self.stop("Ray tracing is off (F9)".into()) } return }
+        let w = &mut self.game.world;
+        if !down { w.input.release(c); if let Some(s) = &mut self.screen { s.atlas.key_up(c) } return }
+        if c == "F11" || c == "Enter" && self.alt {
+            if let (Some(s), false) = (&self.screen, repeat) { s.window.set_fullscreen(s.window.fullscreen().is_none().then_some(Fullscreen::Borderless(None))) }
+            return
+        }
+        if self.screen.as_mut().is_some_and(|s| s.atlas.key(w, c, repeat)) { return }
+        if self.menu.key(w, c, repeat) { return }
+        w.input.press(c);
+        if c == "Backquote" && !repeat { self.meter.on = !self.meter.on }
+    }
     fn picture(&mut self, l: &ActiveEventLoop) {
+        if self.looks() { l.exit(); return }
         if let Ok(v) = self.find.try_recv() { self.menu.know(v.iter().map(|m| (m.0.0.clone(), m.1.clone())).collect()); self.maps = v.into_iter().map(|m| m.0).collect() }
         if self.next.as_ref().is_some_and(|n| n.1) { let m = self.next.take().unwrap().0; self.open(m) }
         let lost = self.screen.as_ref().is_some_and(|s| s.lost.load(SeqCst));
@@ -489,20 +509,7 @@ impl ApplicationHandler for Play<'_> {
             WindowEvent::Focused(false) => { w.input.let_go(); self.dragging = false; self.hold(false) }
             WindowEvent::ModifiersChanged(m) => self.alt = m.state().alt_key(),
             // winit's names for the keys are the browser's
-            WindowEvent::KeyboardInput { event, .. } => if let PhysicalKey::Code(c) = event.physical_key {
-                let c = format!("{c:?}");
-                // (before the menu and all else that could be in the way: this is the way out)
-                if c == "F9" && event.state == ElementState::Pressed { if self.o.rays.borrow().on || self.turn.is_some() { self.stop("Ray tracing is off (F9)".into()) } return }
-                if event.state == ElementState::Released { w.input.release(&c); if let Some(s) = &mut self.screen { s.atlas.key_up(&c) } return }
-                if c == "F11" || c == "Enter" && self.alt {
-                    if let (Some(s), false) = (&self.screen, event.repeat) { s.window.set_fullscreen(s.window.fullscreen().is_none().then_some(Fullscreen::Borderless(None))) }
-                    return
-                }
-                if self.screen.as_mut().is_some_and(|s| s.atlas.key(w, &c, event.repeat)) { return }
-                if self.menu.key(w, &c, event.repeat) { return }
-                w.input.press(&c);
-                if c == "Backquote" && !event.repeat { self.meter.on = !self.meter.on }
-            },
+            WindowEvent::KeyboardInput { event, .. } => if let PhysicalKey::Code(c) = event.physical_key { self.key(&format!("{c:?}"), event.state == ElementState::Pressed, event.repeat) },
             WindowEvent::CursorMoved { position, .. } => if let Some(s) = &mut self.screen {
                 let size = [s.config.width, s.config.height];
                 self.mouse = [position.x / f64::from(size[0]), position.y / f64::from(size[1])];

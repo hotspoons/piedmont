@@ -22,11 +22,11 @@ pub mod wgsl;
 pub use chart::{Chart, Ink, Look, Mesh, Patch, Sheet, Stroke, RUNS};
 pub use clouds::STORM;
 pub use data::{Band, Night, Star};
-pub use data::{Foot, Wash, Washes, Part, far_idx, far_rim, way, Block, Bud, Clouds, Corner, Eye, Form, Grown, House, Lamp, Level, Light, Noise, Photo, Piece, Plant, Point, Puff, Veil, Letters, Rect, Shapes, Sky, Sprig, Storm, Stuff, Thing, Tree, Wave, Way, Weather, Shore, Swell, DARK, OFF, QUADS, ROUND};
+pub use data::{Foot, Wash, Washes, Part, far_cut, far_idx, far_rim, way, Block, Bud, Clouds, Corner, Eye, Form, Grown, House, Lamp, Level, Light, Noise, Photo, Piece, Plant, Point, Puff, Veil, Letters, Rect, Shapes, Sky, Sprig, Storm, Stuff, Thing, Tree, Wave, Way, Weather, Shore, Swell, DARK, OFF, QUADS, ROUND};
 pub use round::{Sees, Wet};
 /// how many piers the water goes round
 pub const PIERS: usize = 16;
-pub use scene::{clip, inner::{Inner, Leaf}, traced::{Seen, Tracer}, Scene, Shot, DRY};
+pub use scene::{clip, inner::{Inner, Leaf}, traced::{Seen, Tracer}, view::{Pane, View}, Scene, Shot, DRY};
 pub use timer::Timer;
 pub use wgpu;
 
@@ -76,14 +76,14 @@ impl Gpu {
         e.copy_texture_to_buffer(t.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &back, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(line), rows_per_image: None } }, t.size());
         self.queue.submit([e.finish()]);
         back.slice(..).map_async(wgpu::MapMode::Read, move |r| done(r.is_ok()));
-        Copy { back, line, size }
+        Copy { back, line, size, red: if matches!(t.format(), wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Rgba8UnormSrgb) { 0 } else { 2 } }
     }
 }
-pub struct Copy { back: wgpu::Buffer, line: u32, pub size: [u32; 2] }
+pub struct Copy { back: wgpu::Buffer, line: u32, pub size: [u32; 2], /** which of a dot's bytes is red: a window may have them the other way round */ red: usize }
 impl Copy {
     /// red, green and blue of each dot, from the top left
     pub fn rgb(&self) -> Result<Vec<u8>, String> {
         let data = self.back.slice(..).get_mapped_range().map_err(|e| format!("{e:?}"))?;
-        Ok(data.chunks(self.line as usize).flat_map(|l| l[..(self.size[0] * 4) as usize].chunks(4).flat_map(|p| [p[2], p[1], p[0]])).collect())
+        Ok(data.chunks(self.line as usize).flat_map(|l| l[..(self.size[0] * 4) as usize].chunks(4).flat_map(|p| [p[self.red], p[1], p[2 - self.red]])).collect())
     }
 }

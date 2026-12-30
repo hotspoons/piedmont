@@ -308,7 +308,7 @@ fn wait(w: &mut World, dt: f64) {
 /// `net`: the streets of the traffic; then only shops one can drive to and come back from, or one would be sent where no road goes.
 pub fn errands(plan: &Plan, net: Option<&Network>, about: [f64; 2], many: usize, reach: f64) -> Option<Value> {
     // it begins on the road that is nearest, or on the next where that one leads nowhere
-    let mut near: Vec<_> = plan.roads.iter().enumerate().filter(|(_, r)| (1.0..=7.5).contains(&r.rank) && !r.link && !r.round && r.decks.is_empty() && r.low.is_empty()).flat_map(|(i, r)| r.line.windows(2).filter_map(move |w| {
+    let mut near: Vec<_> = plan.roads.iter().enumerate().filter(|(_, r)| (1.0..=7.5).contains(&r.rank) && !r.link && !r.stub && !r.round && r.decks.is_empty() && r.low.is_empty()).flat_map(|(i, r)| r.line.windows(2).filter_map(move |w| {
         let d = [w[1][0] - w[0][0], w[1][1] - w[0][1]];
         let l = d[0].long(d[1]);
         let t = (((about[0] - w[0][0]) * d[0] + (-about[1] - w[0][1]) * d[1]) / (l * l).max(1e-9)).clamp(0.0, 1.0);
@@ -377,7 +377,7 @@ pub fn evening(plan: &Plan, net: Option<&Network>, about: [f64; 2], far: f64) ->
     };
     // (some maps have main roads only, and of a large one only the squares about the player are known: then a larger road, or less far)
     [(5.0, 0.5), (5.0, 0.2), (2.0, 0.5), (2.0, 0.2)].into_iter().find_map(|(rank, least)| {
-    let streets: Vec<_> = plan.roads.iter().filter(|r| (rank..=7.5).contains(&r.rank) && !r.link && named(&r.name) && !r.round && r.decks.is_empty() && r.low.is_empty() && len(&r.line) > 80.0).filter_map(|r| mid(r).map(|m| (r, m))).collect();
+    let streets: Vec<_> = plan.roads.iter().filter(|r| (rank..=7.5).contains(&r.rank) && !r.link && !r.stub && named(&r.name) && !r.round && r.decks.is_empty() && r.low.is_empty() && len(&r.line) > 80.0).filter_map(|r| mid(r).map(|m| (r, m))).collect();
     let off = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).long(a[1] - b[1]);
     // (a street that is shut to cars at both ends, or that leads nowhere on this map, is no place to begin or to end)
     let joined = |r: &crate::plan::Road| [r.line[0], r.line[r.line.len() - 1]].iter().any(|e| plan.roads.iter().any(|o| o.id != r.id && o.rank <= 7.5 && o.line.windows(2).any(|w| {
@@ -399,7 +399,7 @@ pub fn evening(plan: &Plan, net: Option<&Network>, about: [f64; 2], far: f64) ->
     let away = (to.1 .0[0] - from.1 .0[0]) * u.1 + (to.1 .0[1] - from.1 .0[1]) * u.0 < 0.0;
     let begin = if away && from.0.two_way { ([from.1 .0[0] - u.0 * o, from.1 .0[1] + u.1 * o], from.1 .1 + 180.0) } else { from.1 };
     // a large road where it comes nearest to the middle of the way: a somewhat smaller one that is nearer goes before it
-    let main = plan.roads.iter().filter(|r| (1.0..4.6).contains(&r.rank) && !r.link && len(&r.line) > 150.0).filter_map(|r| r.line.windows(2).flat_map(|w| { let n = ((w[1][0] - w[0][0]).long(w[1][1] - w[0][1]) / 40.0).ceil().max(1.0); (0..=n as usize).map(move |i| { let t = i as f64 / n; [w[0][0] + (w[1][0] - w[0][0]) * t, -(w[0][1] + (w[1][1] - w[0][1]) * t)] }) }).min_by(|a, b| off(*a, half).total_cmp(&off(*b, half))).map(|p| (r, p))).filter(|m| off(m.1, half) < far).min_by(|a, b| { let of = |m: &(_, [f64; 2])| { let (r, p): (&std::sync::Arc<crate::plan::Road>, _) = *m; r.rank + off(p, half) / far * 8.0 }; of(a).total_cmp(&of(b)) });
+    let main = plan.roads.iter().filter(|r| (1.0..4.6).contains(&r.rank) && !r.link && !r.stub && len(&r.line) > 150.0).filter_map(|r| r.line.windows(2).flat_map(|w| { let n = ((w[1][0] - w[0][0]).long(w[1][1] - w[0][1]) / 40.0).ceil().max(1.0); (0..=n as usize).map(move |i| { let t = i as f64 / n; [w[0][0] + (w[1][0] - w[0][0]) * t, -(w[0][1] + (w[1][1] - w[0][1]) * t)] }) }).min_by(|a, b| off(*a, half).total_cmp(&off(*b, half))).map(|p| (r, p))).filter(|m| off(m.1, half) < far).min_by(|a, b| { let of = |m: &(_, [f64; 2])| { let (r, p): (&std::sync::Arc<crate::plan::Road>, _) = *m; r.rank + off(p, half) / far * 8.0 }; of(a).total_cmp(&of(b)) });
     let zones: Vec<Value> = main.iter().map(|(r, m)| { let [x, y] = m.map(f64::round); let s = 250.0; json!({ "id": "rush", "name": if !named(&r.name) { "Rush hour".into() } else { format!("Rush hour on {}", r.name) }, "kind": "traffic", "polygon": [[x - s, y - s], [x + s, y - s], [x + s, y + s], [x - s, y + s]], "traffic": { "density": 0.4, "densityMax": 0.55, "obeyRate": 0.95 } }) }).collect();
     let point = |id: &str, kind: &str, name: &str, m: ([f64; 2], f64)| json!({ "id": id, "kind": kind, "name": name, "mode": "drive", "at": m.0.map(|v| (v * 10.0).round() / 10.0), "yaw_deg": m.1.round() });
     Some(json!({

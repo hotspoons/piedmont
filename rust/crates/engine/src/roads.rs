@@ -251,7 +251,8 @@ impl Roads {
             let at = Pose::from_parts(Vector::new(s.at[0] as f32, (s.at[1] + m[1] + 0.15) as f32, s.at[2] as f32), Rotation::from_rotation_y(-s.yaw as f32) * Rotation::from_rotation_z(s.pitch as f32));
             if let Some(b) = self.bodies.get(&i) { p.bodies[b.0].set_next_kinematic_position(at); continue }
             let b = p.bodies.insert(RigidBodyBuilder::kinematic_position_based().pose(at).ccd_enabled(true));
-            p.colliders.insert_with_parent(Physics::describe(ColliderBuilder::cuboid(m[0] as f32, m[1] as f32, m[2] as f32).friction(0.6).restitution(0.3), Layer::Vehicle, true), b, &mut p.bodies);
+            let c = p.colliders.insert_with_parent(Physics::describe(ColliderBuilder::cuboid(m[0] as f32, m[1] as f32, m[2] as f32).friction(0.6).restitution(0.3), Layer::Vehicle, true), b, &mut p.bodies);
+            p.show(c);
             dents.give(b, self.dents.remove(&i));
             self.bodies.insert(i, (b, s.model));
         }
@@ -334,8 +335,20 @@ mod tests {
             let mut r = Roads::new(Network::read(&text).unwrap(), 7, 400, cars, None, false);
             let (mut within, mut speed, mut n, mut small, mut long, mut still) = (0, [0.0; 2], [0; 2], 0, 0, vec![0; r.len()]);
             let mut worst = std::collections::BTreeMap::<String, i32>::new();
+            // (how hard they brake, short and long: steps while rolling, steps at more than 3, 5, 6.3 and 7.5 m/s², and the hardest)
+            let (mut brake, mut hardest) = ([[0; 5]; 2], [0f64; 2]);
             for step in 0..30 * 600 {
+                let was: Vec<_> = r.t.d.cars.iter().map(|c| (c.v, c.out)).collect();
                 r.step(DT, None, &[], &mut piedmont_core::hooks::Alone);
+                for (i, (v, out)) in was.into_iter().enumerate() {
+                    let c = &r.t.d.cars[i];
+                    let a = (v - c.v) / DT;
+                    // (more than any driver may is one that was put elsewhere)
+                    if out || c.out || v < 0.3 || a > 8.01 { continue }
+                    let big = usize::from(r.models[r.model[i]][0] > LONG);
+                    hardest[big] = hardest[big].max(a);
+                    for (k, m) in [f64::MIN, 3.0, 5.0, 6.3, 7.5].into_iter().enumerate() { brake[big][k] += i32::from(a > m) }
+                }
                 for i in 0..r.len() { let c = &r.t.d.cars[i]; if c.out || c.v > 0.3 { still[i] = 0 } else { still[i] += 1; if still[i] == 30 * 240 { println!("{} stands for 4 minutes, wait {:.0}, gap {:.1}", r.cars[r.model[i]].id, c.wait, c.gap) } } }
                 if step % 30 != 0 { continue }
                 let lie: Vec<_> = (0..r.len()).filter(|i| !r.t.d.cars[*i].out).map(|i| (i, r.now[i], r.models[r.model[i]])).collect();
@@ -355,6 +368,7 @@ mod tests {
             let mut worst: Vec<_> = worst.into_iter().collect();
             worst.sort_by_key(|w| -w.1);
             worst.truncate(12);
+            println!("BRAKES short {:?}, hardest {:.2} m/s2; long {:?}, hardest {:.2}", brake[0], hardest[0], brake[1], hardest[1]);
             println!("{within} times one in another; {:.1} m/s the short ones, {:.1} the long ones ({} seconds of them, {small} on small roads of {long}); {worst:?}", speed[0] / f64::from(n[0]), speed[1] / f64::from(n[1].max(1)), n[1]);
             (within, speed[1] / f64::from(n[1].max(1)), f64::from(small) / f64::from(long.max(1)))
         };
