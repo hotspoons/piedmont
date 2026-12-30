@@ -372,6 +372,8 @@ impl Menu {
     }
     /// the season goes with the date
     fn grows(&mut self, day: i64) { let s = season_on((day - day_of(civil(day).0, 1, 1)) as f64) as usize; if s != self.now.season { self.now.season = s; self.due = Some((self.part, self.row)) } }
+    /// what the row in hand says
+    pub fn reads(&self, w: &World) -> String { self.lines(w).iter().filter(|l| l.on).flat_map(|l| &l.cells).map(|c| c.1.as_str()).collect::<Vec<_>>().join(" ") }
     pub(crate) fn lines(&self, w: &World) -> Vec<Line> {
         if self.keys.open { return self.keys.lines(&w.input) }
         let mut v = vec![Line { head: true, ..line(self.part.title()) }, line("")];

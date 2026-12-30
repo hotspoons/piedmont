@@ -211,6 +211,8 @@ export interface VehicleDef {
     eye?: [number, number]
     /** Opens in the view from inside. */
     first?: boolean
+    /** What the camera key goes round, in this order: behind it and level, locked to it as in a flight simulator (aircraft only), from inside. Without it, aeroplanes and helicopters have locked and first, whatever else flies has all three, and the rest has behind and first. */
+    views?: ('behind' | 'locked' | 'first')[]
   }
   /** Which set of keys drives it. Without it, the usual one for how it moves. */
   controls?: 'car' | 'ground' | 'foot' | 'boat' | 'rotor' | 'wing' | 'flap'

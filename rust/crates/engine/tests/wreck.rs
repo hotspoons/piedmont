@@ -143,7 +143,7 @@ fn what_breaks_is_heard_and_a_trunk_that_came_down_is_in_the_way() {
     fell(&mut g, [20.0, 0.0], [8.0, 0.0, 0.0]);
     for _ in 0..60 * 8 { g.frame(1.0 / 60.0); }
     assert_eq!(g.world.physics.bodies.len(), n);
-    g.world.place(500.0, 0.0, 0.0);
+    g.world.place(1500.0, 0.0, 0.0);
     for _ in 0..60 { g.frame(1.0 / 60.0); }
     assert_eq!(g.world.physics.bodies.len(), n - 1);
 }
