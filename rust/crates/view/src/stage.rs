@@ -28,22 +28,27 @@ fn from(far: f64, turn: f64) -> Eye { let (s, c) = turn.sin_cos(); let l = (1.0 
 /// what came of it: none where it cannot stand by itself, and then its sign is all there is
 pub struct Posed { pub(crate) id: String, pub(crate) pose: Option<Pose> }
 /// One vehicle to be put there. `own`: the vehicle files that are not of the library.
-pub struct Job { pub(crate) id: String, pub(crate) own: Vec<String>, done: u32 }
+pub struct Job { pub(crate) id: String, pub(crate) own: Vec<String>, done: u32, /** all of it as it came to rest, where, and its nose */ still: Option<(Vec<Thing>, V, [f64; 2])>, /** and as it is seen, but for its paint */ seen: Option<Pose> }
 /// pictures until its springs have come to rest
 const RESTS: u32 = 40;
+/// what has nothing to do where there is nobody else; some of it reads all the vehicles there are when it begins
+const IDLE: [&str; 14] = ["races", "stunts.build", "stunts.hold", "level", "moorings", "wake", "weather.tick", "wreck.ram", "arms.fly", "arms.fire", "parked.step", "traffic.step", "heaps.fall", "people.walk"];
 // (what a vehicle file is read with takes longest, and is the same for all)
 thread_local! { static ROOM: RefCell<Option<(Vec<String>, Game)>> = const { RefCell::new(None) } }
 impl Job {
-    pub(crate) fn new(id: String, own: Vec<String>) -> Job { Job { id, own, done: 0 } }
+    pub(crate) fn new(id: String, own: Vec<String>) -> Job { Job { id, own, done: 0, still: None, seen: None } }
     /// all of it at once, for a thread that has nothing else to do
     pub fn run(mut self) -> Posed { loop { if let Some(p) = self.step() { break p } } }
     /// a small part of it; what came of it with the last
     pub fn step(&mut self) -> Option<Posed> {
         self.done += 1;
+        // (the end of it is three steps, so that none of them is long)
+        if let Some(mut p) = self.seen.take() { p.paint = paint(&p.things, shapes()); return Some(Posed { id: self.id.clone(), pose: Some(p) }) }
+        if let Some((all, at, nose)) = self.still.take() { self.seen = pose(all, at, nose, shapes()); return self.seen.is_none().then(|| Posed { id: self.id.clone(), pose: None }) }
         ROOM.with_borrow_mut(|room| {
             let out = |pose| Some(Posed { id: self.id.clone(), pose });
             if self.done == 1 {
-                if room.as_ref().is_none_or(|r| r.0 != self.own) { let mut g = Game::bare(); *room = self.own.iter().try_for_each(|f| g.world.library.add(f)).is_ok().then(|| (self.own.clone(), g)) }
+                if room.as_ref().is_none_or(|r| r.0 != self.own) { let mut g = Game::bare(); for s in IDLE { g.registry.remove(s); } *room = self.own.iter().try_for_each(|f| g.world.library.add(f)).is_ok().then(|| (self.own.clone(), g)) }
                 return None
             }
             let Some((_, game)) = room else { return out(None) };
@@ -58,7 +63,8 @@ impl Job {
             let (p, (f, _)) = (w.here(), w.heading());
             // (from near by it has all of its parts)
             w.camera.eye = [p[0] + 4.0, p[1] + 1.0, p[2]];
-            out(pose(things(w), p, f, shapes()))
+            self.still = Some((things(w), p, f));
+            None
         })
     }
 }
@@ -93,7 +99,7 @@ fn pose(mut all: Vec<Thing>, at: V, nose: [f64; 2], s: &Shapes) -> Option<Pose> 
     let far = ways.iter().flat_map(|w| points.iter().map(move |p| dot(p, &w.0) + (dot(p, &w.1).abs() / WIDE).max(dot(p, &w.2).abs()) / half / PART)).fold(1.0, f64::max);
     let mut b = [1.0f64, 1.0, 0.0, 0.0];
     for (e, r, up) in &ways { for p in &points { let k = 0.5 / (far - dot(p, e)) / half; let (x, y) = (0.5 + dot(p, r) * k / WIDE, 0.5 - dot(p, up) * k); b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)] } }
-    Some(Pose { far, bounds: b.map(|v| v as f32), paint: paint(&all, s), things: Arc::new(all) })
+    Some(Pose { far, bounds: b.map(|v| v as f32), paint: GREY, things: Arc::new(all) })
 }
 /// the colour most of it is painted in: of all that has one, by how much there is of it; what is known to be a car's paint counts first
 fn paint(all: &[Thing], s: &Shapes) -> [f32; 3] {
