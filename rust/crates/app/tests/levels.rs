@@ -29,7 +29,11 @@ fn every_map_has_an_evening() {
             let r = &s.plan.roads;
             let mut ranks = std::collections::BTreeMap::new();
             for x in r.iter() { *ranks.entry(format!("{:.1}{}", x.rank, if x.name.is_empty() { "-" } else { "" })).or_insert(0) += 1 }
-            println!("{name}: none; pieces {}, {} roads, bbox {:?}, at {here:?}, {ranks:?}", s.pieces(), r.len(), s.bbox); none.push(name); continue };
+            // A map that has streets one can live in ought to have an evening. One that was baked with a few main roads only may have none, and is named.
+            let streets = r.iter().filter(|x| (5.0..=7.5).contains(&x.rank) && !x.link && !x.round && !x.name.is_empty() && !x.name.starts_with('«')).map(|x| &x.name).collect::<std::collections::BTreeSet<_>>().len();
+            println!("{name}: NONE, {streets} streets with a name; pieces {}, {} roads, bbox {:?}, at {here:?}, {ranks:?}", s.pieces(), r.len(), s.bbox);
+            if streets > 1 { none.push(name) }
+            continue };
         let d = g.world.open_level(&l);
         assert!(d.ok && d.skipped.is_empty(), "{name}: {d:?}");
         let mut slow = 0.0f64;
@@ -54,7 +58,7 @@ fn every_map_has_an_evening() {
         if let Some(l) = &e { println!("  errands made in {:.0} ms: {}", t.elapsed().as_secs_f64() * 1000.0, ways(std::iter::once(place(&l["points"]["points"][0]["at"])).chain(l["hunt"]["targets"].as_array().unwrap().iter().map(|t| place(&t["at"]))).collect())) }
         match e { Some(l) => println!("  errands: {}", l["hunt"]["targets"].as_array().unwrap().iter().map(|t| format!("{} ({})", t["what"].as_str().unwrap(), t["on"].as_str().unwrap())).collect::<Vec<_>>().join("; ")), None => println!("  no errands") }
     }
-    assert!(none.len() < 4, "{none:?}");
+    assert!(none.is_empty(), "these have streets, and no way home between any two: {none:?}");
 }
 
 /// "Home through the rush hour", as somebody plays it: out of the menu, home, and back to the menu.

@@ -68,9 +68,12 @@ fn one_gets_on_and_off_every_deck() {
                     let mut say = |what: String| { bad.push(format!("{name}: {} of {} at {:.0} {:.0}, {along:.1} m past its end, {o:.1} m aside: {what}", if d.under.is_some() { "the tunnel" } else { "the bridge" }, d.road, q[0], -q[1])); found += 1 };
                     if let Some(b) = was {
                         let l = (q[0] - b[0]).hypot(q[1] - b[1]).max(1e-6);
-                        if let Some((_, _, c)) = w.physics.ray([b[0], y + 0.75, b[1]], [(q[0] - b[0]) / l, 0.0, (q[1] - b[1]) / l], l, ground_query(), None) {
+                        if let Some((_, n, c)) = w.physics.ray([b[0], y + 0.75, b[1]], [(q[0] - b[0]) / l, 0.0, (q[1] - b[1]) / l], l, ground_query(), None) {
                             let c = &w.physics.colliders[c];
-                            say(format!("{:?} of layers {:b} stands across it", c.shape().shape_type(), c.collision_groups().memberships.bits()));
+                            let (mut up, m) = (0.75, [(b[0] + q[0]) / 2.0, (b[1] + q[1]) / 2.0]);
+                            while up < 9.0 && w.physics.ray([b[0], y + up, b[1]], [(q[0] - b[0]) / l, 0.0, (q[1] - b[1]) / l], l, ground_query(), None).is_some() { up += 0.25 }
+                            let decks: Vec<String> = w.site.as_ref().unwrap().plan.decks.over(m[0], m[1], 1.0).map(|(e, h)| format!("{}{} at {h:.1}", e.road, if e.under.is_some() { ", a tunnel" } else { "" })).collect();
+                            say(format!("{:?} of layers {:b} stands across it, {up:.1} m high over {y:.1}, facing {n:.1?}; decks there: {decks:?}", c.shape().shape_type(), c.collision_groups().memberships.bits()));
                             break
                         }
                     }
