@@ -4,6 +4,7 @@
 mod pace;
 mod panes;
 mod ready;
+mod sees;
 mod arena;
 mod clock;
 mod even;
@@ -111,6 +112,8 @@ impl Rays {
     pub fn late(mut self, pictures: usize) -> Rays { self.world.arena.works = Works::late(pictures); self }
     /// For a test: from so many places on what stays is put together on another thread.
     pub fn beside(mut self, places: usize) -> Rays { self.world.many = places; self }
+    /// For a test: what stays is at first put together without any ground, so many times one after the other, as if the card had lost it.
+    pub fn holes(mut self, times: usize) -> Rays { self.world.holes = times; self }
     fn allow(&mut self) { let much = self.knobs.borrow().get("memory"); match share(self.has, much, self.held) { Ok(most) => { self.world.most = most; self.poor = None } Err(e) => self.poor = Some(e) } }
     /// `g`: opened with what `able` asked for; `shapes`: all that can stand about, as the scene has it; `does`: its programs, if somebody made them ready (`prepare`), or each is made when it is first asked for
     pub fn new(g: &Gpu, shapes: &Shapes, knobs: Rc<RefCell<Knobs>>, does: Option<Programs>) -> Rays {
@@ -220,11 +223,12 @@ impl Tracer for Rays {
     fn took(&self) -> Option<[f64; 3]> { self.clock.now() }
     fn waits(&self) -> Option<String> { self.world.waits() }
     fn weight(&self) -> u64 { self.world.arena.weight()[0] + self.sum.as_ref().map_or(0, |s| s.0.size()) + self.does.even.weight() + self.world.rows.as_ref().map_or(0, Buffer::size) + self.world.structures() + self.grass.triangles * world::TRIANGLE }
+    fn missing(&self) -> Option<String> { let [_, n, all] = self.world.bare; (n > 0).then(|| format!("no ray meets the ground at {n} of {all} places")) }
     fn say(&self) -> String {
         let [taken, used] = self.world.arena.weight().map(|b| b / 1_000_000);
         let lost = self.world.short().map_or("; 0 parts left over".into(), |s| format!("; {s}"));
         let [own, shared, room] = self.world.pictures;
-        format!("rays: {}, {own} of {room} photographs and {shared} pieces that share one, {used} MB of corners in {taken}, the map {} of {} MB (all of it would take {}, of that {} of corners), about {} MB on the card in all, {} samples in each dot{lost}", self.about(), self.world.takes() / 1_000_000, self.world.most() / 1_000_000, self.world.wants()[0] / 1_000_000, self.world.wants()[1] / 1_000_000, self.weight() / 1_000_000, self.gathered)
+        format!("rays: {}, {own} of {room} photographs and {shared} pieces that share one, {used} MB of corners in {taken}, the map {} of {} MB (all of it would take {}, of that {} of corners), about {} MB on the card in all, {} samples in each dot, ground met at {} of {} places and put together again {} times for want of it{lost}", self.about(), self.world.takes() / 1_000_000, self.world.most() / 1_000_000, self.world.wants()[0] / 1_000_000, self.world.wants()[1] / 1_000_000, self.weight() / 1_000_000, self.gathered, self.world.bare[2] - self.world.bare[1], self.world.bare[2], self.world.bare[0])
     }
 }
 /// Runs what asks the card for room, and says whether it had none.

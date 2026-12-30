@@ -9,6 +9,8 @@ use piedmont_view::{News, Words};
 use std::{cell::RefCell, rc::Rc, time::Instant};
 
 const DT: f64 = 1.0 / 60.0;
+/// A picture that lacks what was given to it is none, and whoever asked hears of it: it is not written, and the program says so by its exit code
+fn lacks(s: &piedmont_render::Scene) -> Result<(), String> { s.tracer.as_ref().and_then(|t| t.missing()).map_or(Ok(()), |m| Err(format!("the picture is not whole: {m}"))) }
 pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> Result<(), String> {
     g.world.patient = true;
     let (mut news, mut times) = (News::default(), Times::default());
@@ -79,7 +81,10 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
     }
     let [mid, .., most] = times.say();
     println!("{} triangles in {} draws at {}x{}: {mid:.1} ms a picture, {most:.1} at most", s.triangles, s.draws, size[0], size[1]);
+    // (whatever is still on its way belongs into the picture)
+    for _ in 0..100 { if s.tracer.as_ref().is_none_or(|t| t.built()) { break } piedmont_view::draw(&gpu, &mut s, &mut sun, &g.world, None, None, &view, size); finish(&gpu)? }
     if let Some(t) = &s.tracer { println!("{}", t.say()) }
+    lacks(&s)?;
     if !card.is_empty() { println!("{:.2} ms of it on the card, by its own clock: {:.2?}", card.say()[0], s.parts()) }
     println!("MB on the card: {:?}", s.holds().map(|(k, b)| (k, b / 1_000_000)));
     shot(&gpu, &canvas, out)?;
@@ -93,6 +98,8 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
             finish(&gpu)?;
             for ms in s.took().into_iter().flatten() { card.add(ms / 1000.0) }
         }
+        for _ in 0..100 { if s.tracer.as_ref().is_none_or(|t| t.built()) { break } piedmont_view::draw(&gpu, &mut s, &mut sun, &g.world, None, None, &view, size); finish(&gpu)? }
+        lacks(&s)?;
         let out = out.with_file_name(format!("{}-{}.png", out.file_stem().unwrap_or_default().to_string_lossy(), n + 1));
         shot(&gpu, &canvas, &out)?;
         println!("{}: {} triangles in {} draws, {:.2} ms on the card", out.display(), s.triangles, s.draws, card.say()[0]);

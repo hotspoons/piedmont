@@ -51,6 +51,8 @@ pub trait Tracer {
     fn real(&mut self) -> Vec<f64> { vec![] }
     /// is nothing on its way that belongs into the picture?
     fn built(&self) -> bool { true }
+    /// what is not in the picture although it was given: a fault, and not a want of room
+    fn missing(&self) -> Option<String> { None }
     /// what the card has not finished building yet, where that matters
     fn waits(&self) -> Option<String> { None }
     /// what there is to say of it: names and numbers
