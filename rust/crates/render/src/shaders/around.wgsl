@@ -23,6 +23,8 @@ fn stands(uv: vec2f) -> f32 { let d = textureLoad(deep, vec2i(clamp(uv, vec2f(0)
   let q = to_round(mid.now.xyz + d * select(off, 3000.0, off <= 0.0) - mid.was.xyz);
   var c = textureSampleLevel(was, held, q, 0.0) * mid.now.w; c = vec4f(c.rgb * mid.was.w, c.a);
   let o = vec2u(clamp(q, vec2f(0), vec2f(0.9999)) * size); off = was_far[o.y * row + o.x];
+  // (0: nobody has looked there; less than nothing: the sky)
+  if (mid.now.w <= 0.0) { off = 0.0; }
   // is it in this picture? How far off it stands says where to look for it, and that says how far off it stands
   let a = frame.clip * vec4f(mid.now.xyz, 1); let b = frame.clip * vec4f(d, 0);
   var t = select(off, 3000.0, off <= 0.0); var uv = vec2f(-1); var edge = 0.0;
@@ -39,7 +41,7 @@ fn stands(uv: vec2f) -> f32 { let d = textureLoad(deep, vec2i(clamp(uv, vec2f(0)
     var land = 0.0;
     for (var i = 0; i < 4; i++) { let o = vec2f(f32(i & 1) - 0.5, f32(i >> 1u) - 0.5) * 6.0 * frame.size.zw; land += 0.25 * select(0.0, 1.0, stands(uv + o) < 6000.0); }
     c = mix(c, vec4f(min(textureSampleLevel(dim_, held, uv, 0.5).rgb, vec3f(8)) * land, land), edge);
-    if (edge > 0.5) { off = select(0.0, t, land > 0.4); }
+    if (edge > 0.5) { off = select(-1.0, t, land > 0.4); }
   }
   textureStore(into, id.xy, c); into_far[me] = off;
 }

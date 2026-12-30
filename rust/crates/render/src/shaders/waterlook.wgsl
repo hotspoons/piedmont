@@ -73,17 +73,17 @@ fn water_surface(p: vec2f, own: vec4f, dx: vec2f, dy: vec2f, far: f32) -> Water 
   var sum = vec3f(0);
   if (runs) {
     // It is carried along, faster than any wave of its size runs: two looks that each go with it for a while and then begin anew, one while the other is at its best
-    let fast = length(own.yz); let calm = clamp(fast * 0.9, 0.12, 1.3);
+    let fast = length(own.yz); let calm = clamp(fast * 0.45, 0.1, 0.55);
     // They are drawn out along the stream, but only ever along one of eight ways, the two nearest to its own at once: turned with the stream itself, ripples
     // some kilometres from the middle of a map would be dragged along by metres wherever it bends a little, and close up to stripes
     let way = atan2(own.z, own.y) / PI * 8.0; let one = floor(way); let on = way - one; let both = inverseSqrt(on * on + (1.0 - on) * (1.0 - on));
     for (var j = 0; j < 2; j++) {
       let a = (one + f32(j)) * PI / 8.0; let w = vec2f(cos(a), sin(a)); let much = select(1.0 - on, on, j == 1) * both;
-      let dx1 = dx - w * dot(dx, w) * 0.45; let dy1 = dy - w * dot(dy, w) * 0.45;
+      let dx1 = 2.0 * (dx - w * dot(dx, w) * 0.45); let dy1 = 2.0 * (dy - w * dot(dy, w) * 0.45);
       for (var k = 0; k < 2; k++) {
         let age = fract(frame.eye.w / 3.0 + f32(k) * 0.5);
         let q = p - own.yz * (age - 0.5) * 3.0 + f32(k) * 4.3;
-        sum += band_there(3u, q - w * dot(q, w) * 0.45, dx1, dy1, calm * much) * (1.0 - abs(age * 2.0 - 1.0));
+        sum += band_there(3u, 2.0 * (q - w * dot(q, w) * 0.45), dx1, dy1, calm * much) * (1.0 - abs(age * 2.0 - 1.0));
       }
     }
   } else {
