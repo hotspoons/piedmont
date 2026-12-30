@@ -165,11 +165,12 @@ impl Play<'_> {
                     return None
                 };
                 if w.time - since < 2.0 { return None }
-                // the picture is of the car that was struck last
+                // the picture is of the car that was struck last, where it is by now
                 let (f, o) = (turn(s.car.turn, [1.0, 0.0, 0.0]), turn(s.car.turn, [0.0, 0.0, s.side]));
-                let moved = w.standing.loose.get(&s.car.key()).map(|l| long(less(l.at, s.car.at)));
+                let now_at = w.standing.loose.get(&s.car.key()).map(|l| l.at);
+                let (moved, at) = (now_at.map(|a| long(less(a, s.car.at))), now_at.unwrap_or(s.car.at));
                 let k = &mut w.camera;
-                (k.taken, k.at, k.eye) = (true, plus(s.car.at, [0.0, 1.0, 0.0], 0.7), plus(plus(plus(s.car.at, [0.0, 1.0, 0.0], 5.0), f, 6.0), o, 9.0));
+                (k.taken, k.at, k.eye) = (true, plus(at, [0.0, 1.0, 0.0], 0.7), plus(plus(plus(at, [0.0, 1.0, 0.0], 4.0), f, 5.0), o, 7.0));
                 *early = (*early + m - BESIDE).clamp(-NEAR, NEAR);
                 let Some(moved) = moved else { return Some(Err(format!("a missile went off {m:.1} m from the side of a parked car and the car was not struck ({} were before it)", done.len()))) };
                 println!("check: a blast {m:.2} m from a parked car moved it {moved:.2} m");
