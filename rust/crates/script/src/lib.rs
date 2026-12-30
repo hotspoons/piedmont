@@ -366,6 +366,14 @@ impl Program {
         hear(w, &self.link);
         match r { Ok(s) => Some(s), Err(e) => { self.dead = true; w.rules.cross = false; w.board.menu = None; w.input.claim(false); w.said.push(format!("the game's program stopped: {e}")); None } }
     }
+    /// `f` with the door open, for what a script asks after it has waited. V8 and QuickJS go on with whoever waited inside the call that brought
+    /// the answer; a browser only does when that call is over and the door is shut.
+    pub fn late<T>(&self, w: &mut World, f: impl FnOnce(&Link) -> T) -> Option<T> {
+        if self.dead { return None }
+        let r = self.link.open(&mut Hands(w), || f(&self.link));
+        hear(w, &self.link);
+        Some(r)
+    }
     /// outcome, error, score, goal and what it said, or null
     pub fn state(&mut self, w: &mut World) -> Value { self.call(w, 2, 0.0).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null) }
     pub fn stop(&mut self, w: &mut World) { self.call(w, 3, 0.0); self.dead = true; let b = &w.board; w.board = Board { hidden: b.hidden, folded: b.folded, ..Board::default() }; w.rules = Default::default(); w.arms.out = ArmOut::default(); w.arms.craft = true; w.arms.glows.clear(); w.people.each = self.each; w.show_all(); w.fly_free(false); w.told.clear(); w.forget_questions(); w.input.claim(false); w.input.hands = false }

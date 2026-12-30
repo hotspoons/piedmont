@@ -280,6 +280,10 @@ impl Page {
     pub fn let_go(&mut self) { self.menu.let_go(); self.game.world.input.let_go() }
     /// Begins a TypeScript game, once there is a world to play in (`frame` said true). `call` and `now`: `Played::open`.
     pub fn play(&mut self, call: Function, now: Float64Array) -> Result<(), String> { self.program = Some(hang(&mut self.game, |l, door| played::Played::open(call, now, l, door).map(|p| Box::new(p) as _))?); Ok(()) }
+    /// `__ask` and `__num` for a game that goes on after it has waited: no call of ours is being made then, so these are the page's own
+    pub fn late_ask(&mut self, what: &str, json: &str) -> String { self.program.as_ref().and_then(|p| p.borrow().late(&mut self.game.world, |l| l.ask(what, json))).unwrap_or_else(|| "null".into()) }
+    #[allow(clippy::too_many_arguments)]
+    pub fn late_num(&mut self, now: &Float64Array, q: f64, a: f64, b: f64, c: f64, d: f64, e: f64) -> f64 { self.program.as_ref().and_then(|p| p.borrow().late(&mut self.game.world, |l| played::through(l, now, &[q, a, b, c, d, e]))).unwrap_or(f64::NAN) }
     /// ends it, and gives back what it changed
     pub fn leave(&mut self) { self.menu.playing.clear(); self.game.world.close_level(); if self.program.take().is_some() { piedmont_script::leave(&mut self.game.world) } }
     /// how that game stands, as JSON
