@@ -150,7 +150,7 @@ impl Scene {
     pub fn wants_band(&self) -> bool { self.stars.wants() }
     pub fn unroll(&mut self, g: &Gpu, b: &Band) { self.stars.unroll(g, b) }
     /// makes room for all that grows on a map
-    pub fn bud(&mut self, g: &Gpu, b: &Bud) { self.grove = Some(Grove::new(g, &self.kit, &self.shade, b)); if let Some(t) = &mut self.tracer { t.bud(g, b) } }
+    pub fn bud(&mut self, g: &Gpu, b: &Bud) { self.shade.anew(); self.grove = Some(Grove::new(g, &self.kit, &self.shade, b)); if let Some(t) = &mut self.tracer { t.bud(g, b) } }
     pub fn bark(&self, g: &Gpu, i: usize, rgba: &[u8]) { if let Some(w) = &self.grove { w.bark(g, i, rgba) } }
     pub fn plant(&mut self, g: &Gpu, p: &Plant) {
         if let Some(w) = &mut self.grove { w.plant(g, p) }

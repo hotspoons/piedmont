@@ -53,6 +53,8 @@ impl Shade {
             sights, house: pipe(&[], &[Some(Buffer { array_stride: core::mem::size_of::<crate::House>() as u64, step_mode: Vertex, attributes: &point })]), ground: pipe(&[], &[Some(Buffer { array_stride: core::mem::size_of::<crate::Corner>() as u64, step_mode: Vertex, attributes: &point })]), block: pipe(&["BLOCK"], &[Some(Buffer { array_stride: 80, step_mode: Instance, attributes: &four })]), layout, boxes: Default::default(), now: Sights::default(), frame: 0, sun: [0.0; 3], eye: [f64::MAX; 3],
         }
     }
+    /// What throws shadows is another all at once: every box is drawn for the next picture, and none waits its turn with what stood there before.
+    pub fn anew(&mut self) { self.eye = [f64::MAX; 3] }
     /// Which boxes are to be drawn for this picture, and where they are from now on.
     pub fn aim(&mut self, q: &wgpu::Queue, e: &Eye, sun: [f32; 4]) -> Vec<usize> {
         let z = unit([0, 1, 2].map(|i| f64::from(sun[i])));
