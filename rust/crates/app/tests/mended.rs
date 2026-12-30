@@ -15,13 +15,20 @@ fn over(mid: V) -> V { [mid[0], mid[1] + 45.0, mid[2] + 30.0] }
 fn off(a: [f64; 2], mid: V) -> f64 { (a[0] - mid[0]).hypot(a[1] - mid[2]) }
 impl Stage {
     fn turn(&mut self) { self.g.frame(DT); self.dress.sync(&self.gpu, &mut self.s, self.g.world.site.as_mut(), true); }
-    /// it hangs there for so many pictures
+    /// a small picture: what fell is taken off the scene, and what was repaired put back, as one is drawn
+    fn look(&mut self) {
+        let canvas = self.gpu.canvas([320, 180]);
+        piedmont_view::draw(&self.gpu, &mut self.s, &mut Sun::default(), &self.g.world, None, None, &canvas.create_view(&Default::default()), [320, 180]);
+        gpu::finish(&self.gpu).unwrap()
+    }
+    /// it hangs there for so many steps
     fn hang(&mut self, at: V, n: usize) {
-        for _ in 0..n {
+        for i in 0..n {
             let r = self.g.world.rider.as_mut().unwrap();
             r.moved = true;
             (r.state.at, r.state.yaw, r.state.roll, r.state.pitch, r.state.vel, r.state.speed, r.state.grounded) = (at, 0.0, 0.0, 0.0, [0.0; 3], 0.0, false);
-            self.turn()
+            self.turn();
+            if n > 1 && (i % 50 == 0 || i + 1 == n) { self.look() }
         }
     }
     fn posts(&self, mid: V, r: f64) -> Vec<Post> {
@@ -63,6 +70,7 @@ impl Stage {
             self.g.world.launch(from, d.map(|v| v / l), 0.0, 600.0, own);
             for _ in 0..200 { self.hang(from, 1); if self.g.world.arms.landed > was { break } }
             assert!(self.g.world.arms.landed > was);
+            self.look()
         }
         self.hang(over(mid), 240);
         let struck: Vec<Post> = posts.into_iter().filter(|p| self.g.world.solid.gone.contains(&foot(p.at))).collect();
@@ -154,6 +162,7 @@ fn a_real_map_is_repaired_near_and_where_one_came_from() {
     let is = t.g.world.play_level("evening");
     assert!(matches!(is, Begun::Yes | Begun::Soon), "{:?}", t.g.world.said);
     for _ in 0..3600 { if !t.g.world.level_waits() { break } t.turn() }
+    t.look();
     assert!(!t.g.world.level_waits() && !t.g.world.level_gone() && t.g.world.board.waypoint.is_some(), "{:?}", t.g.world.said);
     println!("\"{}\" began", t.g.world.board.title);
     assert!(t.clear());
