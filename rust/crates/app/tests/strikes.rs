@@ -122,6 +122,12 @@ fn trees_take_so_many() {
     let e = piedmont::engine::arms::Numbers::default().blast.energy;
     for n in 1..=4 { println!("{:.2} % are felled by {n}", fine.iter().filter(|p| p.hold <= e * 0.93 * f64::from(n)).count() as f64 / fine.len() as f64 * 100.0) }
     println!("the thickest: {:.0} cm through, {:.1} MJ", fine.iter().map(|p| p.r).fold(0.0, f64::max) * 200.0, fine.iter().map(|p| p.hold).fold(0.0, f64::max) / 1e6);
+    for (from, to) in [(0.0, 30.0), (30.0, 60.0), (60.0, 90.0), (90.0, 120.0), (120.0, 150.0), (150.0, 181.0)] {
+        let some: Vec<u32> = fine.iter().filter(|p| (from..to).contains(&(p.r * 200.0))).map(|p| (p.hold / (e * 0.93)).ceil() as u32).collect();
+        println!("{from:.0} to {to:.0} cm: {} trees; felled by the first {}, the second {}, the third {}, later {}", some.len(), some.iter().filter(|n| **n <= 1).count(), some.iter().filter(|n| **n == 2).count(), some.iter().filter(|n| **n == 3).count(), some.iter().filter(|n| **n > 3).count());
+    }
+    // (`PIEDMONT_COUNT`: only what stands there, without a blast or a picture)
+    if std::env::var_os("PIEDMONT_COUNT").is_some() { assert!(!fine.is_empty(), "no trees"); return }
     let at = [mid[0], mid[1] + 60.0, mid[2] + 110.0];
     go(&mut g, at, 200);
     let site = g.world.site.as_ref().unwrap();
