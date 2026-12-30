@@ -60,6 +60,7 @@ impl Table {
         all.corners.extend_from_slice(&sheet.corners);
         all.plain.extend(sheet.plain.iter().map(|i| first + i));
         all.fronts.extend(sheet.fronts.iter().map(|i| first + i));
+        all.openings.extend_from_slice(&sheet.openings);
         who
     }
     fn failed(&self, r: &Row, e: String) {

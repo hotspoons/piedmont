@@ -26,7 +26,7 @@ const NOWHERE: P = [-1e4, 0.0];
 
 pub use piedmont_make::{Detail, Mass, Opening as Note, What};
 #[derive(Default)]
-pub struct Build { pub v: Vec<House>, /** plain faces, those of tunnels first */ pub idx: Vec<u32>, /** how many of them are of tunnels */ pub deep: u32, /** the fronts of larger buildings */ pub fronts: Vec<u32>, /** what is being told of the building, where somebody asked: for its rooms */ pub told: Option<Told>, /** without what is on a house's walls: for the tests */ pub bare: bool }
+pub struct Build { pub v: Vec<House>, /** plain faces, those of tunnels first */ pub idx: Vec<u32>, /** how many of them are of tunnels */ pub deep: u32, /** the fronts of larger buildings */ pub fronts: Vec<u32>, /** what is being told of the building, where somebody asked: for its rooms */ pub told: Option<Told>, /** without what is on a house's walls: for the tests */ pub bare: bool, /** what one can stand on or run into in front of the last building that was made */ pub steps: Vec<Note> }
 
 #[derive(Default)]
 pub struct Told { pub mass: Option<Mass>, pub notes: Vec<Note> }
@@ -37,6 +37,8 @@ impl Build {
         let mut all = piedmont_make::Made { corners: take(&mut self.v), plain: take(&mut self.idx), fronts: take(&mut self.fronts), ..Default::default() };
         let who = makers.add(ask, &mut all, sheet).await;
         (self.v, self.idx, self.fronts) = (all.corners, all.plain, all.fronts);
+        self.steps = all.openings;
+        self.steps.retain(|n| n.what == What::Solid);
         who
     }
     fn note(&mut self, what: What, at: P, n: P, w: f64, z: P, out: P, tint: S) { if let Some(t) = &mut self.told { t.notes.push(Note { what, at, n, w, z, out, tint }) } }

@@ -378,6 +378,8 @@ async fn stands(makers: &Table, t: &Tile, town: &Town, logos: Option<&Logos>, po
         let near = near(town, i, &lie, detail, &[]);
         let who = out.made(makers, &Ask { kind: kind(b), id: b.mid.map(f64::to_bits), detail, facts: b, near, shell: None }, &mut made).await;
         if t.fine {
+            // (a porch and its steps are solid with all else that stands here, whether or not the house is ever opened up)
+            posts.extend(out.steps.iter().filter_map(step));
             // (its own corners, without the names on it: they stay when it is walked into)
             stood.push((b.mid.map(f64::to_bits), [first, out.v.len() as u32]));
             let first = out.v.len();
@@ -391,6 +393,14 @@ async fn stands(makers: &Table, t: &Tile, town: &Town, logos: Option<&Logos>, po
     doing("lamps");
     let lamps = crate::lamps::all(t, &town.plan, &mut out).await;
     (out, wires, lamps, feet, windows, stood)
+}
+/// a step or a post of a porch as the engine has what is solid; none where it has no size (`y` of a note goes north)
+fn step(n: &crate::house::Note) -> Option<Post> {
+    let (half, deep, high) = (n.w / 2.0, (n.out[1] - n.out[0]) / 2.0, n.z[1] - n.z[0]);
+    let mid = (n.out[0] + n.out[1]) / 2.0;
+    let at = [n.at[0] + n.n[0] * mid, -(n.at[1] + n.n[1] * mid)];
+    let sound = at.iter().chain(&n.n).chain(&n.z).all(|v| v.is_finite()) && [half, deep, high].iter().all(|v| v.is_finite() && *v > 1e-3);
+    sound.then(|| Post { run: [-n.n[1] * half, -n.n[0] * half], ..Post::new(at, n.z[0], deep, high) }.of(piedmont_engine::stand::Made::Stone))
 }
 /// puts up the names of whoever is in a building
 #[allow(clippy::too_many_arguments)]
@@ -577,6 +587,25 @@ mod timing {
         let part = Arc::new(piedmont_engine::part::Part::of(&m, &Default::default()));
         let wet = Arc::new(Wet::read(&m["water"]));
         (t, Arc::new(Town::new(Arc::new(Plan::join(&[part], [-500.0; 2], [500.0; 2]).await))), wet)
+    }
+    /// A porch and its steps are solid with the tile, no house opened up: where each of them is, something is drawn that is as high.
+    #[test]
+    fn porches_and_steps_are_solid_with_the_tile() {
+        let (posts, houses) = Work::new(None, |_| async {
+            let (t, town, _) = town().await;
+            let mut posts = vec![];
+            let (b, ..) = stands(&crate::built_in(), &t, &town, None, &mut posts).await;
+            (posts, b.v)
+        }).make(Ok(vec![])).finish();
+        let steps: Vec<_> = posts.iter().filter(|p| p.made == piedmont_engine::stand::Made::Stone && p.run != [0.0; 2]).collect();
+        // (66 houses, and each has a step before its door at least)
+        assert!(steps.len() >= 60, "{}", steps.len());
+        for p in steps {
+            let l = p.run[0].long(p.run[1]);
+            let u = p.run.map(|v| v / l);
+            let on = |c: &piedmont_render::House| { let d = [f64::from(c.at[0]) - p.at[0], f64::from(c.at[2]) - p.at[1]]; (d[0] * u[0] + d[1] * u[1]).abs() < l + 0.02 && (d[1] * u[0] - d[0] * u[1]).abs() < p.r + 0.02 && (f64::from(c.at[1]) - p.y - p.high).abs() < 0.01 };
+            assert!(houses.iter().filter(|c| on(c)).count() >= 4, "nothing is drawn on {p:?}");
+        }
     }
     /// How much work each kind of thing on a tile is, in what is looked at for it (`files::looked`), and how much of that at
     /// most between two breaths. Work and not time, so that a busy machine changes nothing. Where this fails, look first

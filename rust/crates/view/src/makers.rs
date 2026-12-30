@@ -40,7 +40,7 @@ struct Buildings;
 impl Maker for Buildings {
     fn make<'a>(&'a self, ask: &'a Ask<'a>, _: Inner<'a>, out: &'a mut Made) -> Making<'a> {
         Box::pin(async move {
-            let mut b = Build { v: take(&mut out.corners), idx: take(&mut out.plain), fronts: take(&mut out.fronts), told: (ask.detail == Detail::Inside).then(Told::default), ..Build::default() };
+            let mut b = Build { v: take(&mut out.corners), idx: take(&mut out.plain), fronts: take(&mut out.fronts), told: (ask.detail != Detail::Far).then(Told::default), ..Build::default() };
             b.stands(ask.facts, &ask.near, &|x, y| ask.near.ground.at(x, -y), ask.detail);
             (out.corners, out.plain, out.fronts) = (b.v, b.idx, b.fronts);
             if let Some(t) = b.told { (out.shell, out.openings) = (t.mass, t.notes) }

@@ -91,3 +91,61 @@ fn one_can_walk_in_at_the_doors() {
     println!("{inside} of {tried} doors let somebody in; not: {stuck:?}");
     assert!(tried > 0 && inside * 10 >= tried * 9);
 }
+
+/// Up the steps to a porch with W, at houses that nobody opens up: their rooms are never asked for here. `false`: with the steps taken away, how it was when they came with the rooms.
+#[test]
+#[ignore = "needs a baked map and a card, or VK_DRIVER_FILES with one of software"]
+fn a_porch_carries_whoever_walks_up_to_it() {
+    let map = std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/crofton-md".into());
+    let walk = |solid: bool| -> (usize, usize) {
+        let (site, files): (Site, Place) = piedmont_os::map(&Place::find(&map, None).unwrap()).unwrap();
+        let mut g = Game::new(Start { traffic: 0, at: Some([-14.0, 368.0]), vehicle: "walk-third".into(), ..Start::default() }, Some(site)).unwrap();
+        g.world.patient = true;
+        g.ready(true).unwrap();
+        let knobs = std::rc::Rc::new(std::cell::RefCell::new(piedmont_rays::Knobs::default()));
+        let (gpu, can) = gpu::open(gpu::instance(gpu::backends(None).unwrap()), None, false).unwrap();
+        let mut s = gpu::scene(&gpu, COLOR, &can, &knobs);
+        let mut dress = Dress::new(Box::new(Disk::new(&files, "scene")), 200.0, 1).with(&g.world.makers);
+        dress.sync(&gpu, &mut s, g.world.site.as_mut(), true);
+        let (here, site) = (g.world.here(), g.world.site.as_ref().unwrap());
+        let near = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]);
+        let stone: Vec<_> = site.tiles.values().filter_map(|t| t.posts.get()).flat_map(|p| p.all().copied()).filter(|p| p.made == piedmont::engine::stand::Made::Stone && p.run != [0.0; 2] && p.hold.is_infinite() && near(p.at, [here[0], here[2]]) < 220.0).collect();
+        // a porch's floor, with the steps that go down from it
+        let mut ways = vec![];
+        for p in stone.iter().filter(|p| (p.r - 0.85).abs() < 1e-6) {
+            let l = p.run[0].hypot(p.run[1]);
+            let side = |q: [f64; 2]| ((q[1] - p.at[1]) * p.run[0] - (q[0] - p.at[0]) * p.run[1]) / l;
+            let Some(low) = stone.iter().filter(|q| (q.r - 0.15).abs() < 1e-6 && near(q.at, p.at) < 5.0 && q.y + q.high < p.y + p.high).max_by(|a, b| side(a.at).abs().total_cmp(&side(b.at).abs())) else { continue };
+            let o = side(low.at).signum();
+            ways.push((*p, low.at, [-p.run[1] / l * o, p.run[0] / l * o]))
+        }
+        ways.sort_by(|a, b| near(a.0.at, [here[0], here[2]]).total_cmp(&near(b.0.at, [here[0], here[2]])));
+        if !solid { g.world.solid.gone.extend(stone.iter().map(|p| piedmont::engine::solid::foot(p.at))) }
+        let (mut tried, mut up) = (0, 0);
+        for (p, low, out) in ways.into_iter().take(12) {
+            let from = [low[0] + out[0] * 1.6, low[1] + out[1] * 1.6];
+            let Some(y) = g.world.ground(from[0], from[1]) else { continue };
+            let yaw = (-out[0]).atan2(out[1]);
+            if let Some(r) = &mut g.world.rider { r.state.at = [from[0], y + 0.05, from[1]]; r.state.vel = [0.0; 3]; r.state.look = [yaw, 0.0]; r.state.yaw = yaw }
+            for _ in 0..30 { g.frame(DT); }
+            tried += 1;
+            let mut best = f64::MIN;
+            for _ in 0..180 {
+                g.world.input.press("KeyW");
+                if let Some(r) = &mut g.world.rider { r.state.look = [yaw, 0.0] }
+                g.frame(DT);
+                let h = g.world.here();
+                let along = (h[0] - p.at[0]) * out[0] + (h[2] - p.at[1]) * out[1];
+                if along.abs() < 0.6 { best = best.max(h[1]) }
+            }
+            g.world.input.release("KeyW");
+            assert!(g.world.site.as_ref().unwrap().doors.open.is_empty(), "nobody opens a house here");
+            println!("solid {solid}: {:.2} m under the porch's floor", p.y + p.high - best);
+            if (p.y + p.high - best).abs() < 0.06 { up += 1 }
+        }
+        (up, tried)
+    };
+    let (without, with) = (walk(false), walk(true));
+    println!("on the porch: {} of {} without its steps, {} of {} with them", without.0, without.1, with.0, with.1);
+    assert!(with.1 >= 5 && with.0 * 10 >= with.1 * 9 && without.0 * 4 < without.1);
+}

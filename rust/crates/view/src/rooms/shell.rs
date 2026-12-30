@@ -249,9 +249,9 @@ pub fn solids(m: &Mass, notes: &[Note], it: &Rooms) -> (Vec<Boxed>, P) {
     // a parapet, and what stands on the roof
     if m.style >= 0 { for i in 0..ring.len() { out.push(beam(ring[i], ring[(i + 1) % ring.len()], 0.34, -1.0, [m.deck - 0.1, top])) } }
     if let Some(l) = &it.lift { let c = &l.core; out.push(Boxed { c: [(c[0][0] + c[2][0]) / 2.0, (c[0][1] + c[2][1]) / 2.0], ..beam(c[0], c[1], (c[2][0] - c[1][0]).long(c[2][1] - c[1][1]), 0.0, [it.rooms[0].floor - 0.3, over]) }) }
-    // the porch and its steps, as they are drawn
+    // what stands on the roof (the porch and its steps are solid already: dress.rs)
     for n in notes { match n.what {
-        What::Solid | What::Plant => { let v = (n.out[0] + n.out[1]) / 2.0; let deep = (n.out[1] - n.out[0]) / 2.0; let (c, u) = if n.what == What::Plant { (n.at, n.n) } else { ([n.at[0] + n.n[0] * v, n.at[1] + n.n[1] * v], [-n.n[1], n.n[0]]) }; out.push(Boxed { c, u, half: [n.w / 2.0, deep], z: n.z }) }
+        What::Plant => out.push(Boxed { c: n.at, u: n.n, half: [n.w / 2.0, (n.out[1] - n.out[0]) / 2.0], z: n.z }),
         _ => {}
     } }
     out.retain(|b| b.half.iter().all(|h| *h > 1e-3) && b.z[1] - b.z[0] > 1e-3);
