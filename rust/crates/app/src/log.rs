@@ -49,7 +49,8 @@ fn redirect() -> bool {
 fn redirect() -> bool { file().is_some_and(crate::win::to) }
 /// A box with what went wrong and where the rest of it is, for somebody without a terminal.
 pub fn tell(e: &str) {
-    if !FILE.load(Relaxed) || !cfg!(any(windows, target_os = "macos")) { return }
+    // (nobody is there to close it while a package is looked over)
+    if std::env::args().any(|a| a == "--check") || !FILE.load(Relaxed) || !cfg!(any(windows, target_os = "macos")) { return }
     let words = format!("{}\n\nMore is in {}\nPlease send that file to whoever gave you the game.", e.chars().take(900).collect::<String>(), place::log().display());
     #[cfg(windows)]
     crate::win::tell(&words);

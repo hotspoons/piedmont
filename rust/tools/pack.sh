@@ -10,7 +10,7 @@
 # The tools: macos/tools.sh and windows/tools.sh, and what they say to export in $TOOLS/env.sh.
 REPO=${REPO:-/workspace/piedmont}; TREE=${TREE:-/workspace/wt/builds-release}
 [ -n "$SITES" ] || { SITES=/workspace/maps/live; [ -d "$SITES" ] || SITES=$REPO/data/sites; }
-OUT=${OUT:-/workspace/scratch/builds}; TOOLS=${TOOLS:-/workspace/tools}; LOCKS=${LOCKS:-/workspace/locks}; JOBS=${JOBS:-16}
+OUT=${OUT:-/workspace/scratch/builds}; TOOLS=${TOOLS:-/workspace/tools}; LOCKS=${LOCKS:-/workspace/locks}; JOBS=${JOBS:-12}
 MAPS=${MAPS:-crofton-bowie-md}
 [ -n "$1" ] || { sed -n '2,12p' "$0"; exit 2; }
 C=$(git -C "$REPO" rev-parse --verify -q "$1^{commit}") || { git -C "$REPO" fetch -q origin; C=$(git -C "$REPO" rev-parse --verify -q "$1^{commit}"); } || { echo "there is no commit $1"; exit 2; }
@@ -33,9 +33,19 @@ for v in $(compgen -e); do case $v in APPLE_*|RCODESIGN_*|CARGO_TARGET_DIR|PIEDM
 . "$TOOLS/env.sh" || fail "no tools in $TOOLS"
 export CARGO_INCREMENTAL=0
 exec 7> "$TREE.lock"; say "waits for the other packing"; flock 7
-# one of the two places for heavy runs
-exec 8>> "$LOCKS/heavy1" 9>> "$LOCKS/heavy2"
-say "waits for a place"; until flock -n 8 || flock -w 5 9; do :; done
+# one of the five places for heavy runs, whichever is free first
+heavy() { local n; say "waits for a place"; while :; do for n in 1 2 3 4 5; do exec 9>> "$LOCKS/heavy$n"; flock -n 9 && { say "has place $n"; return; }; done; sleep 3; done; }
+light() { flock -u 9; }
+# <the packer ...>: it holds a place while it compiles, and what comes after (one core, and the disk) goes on without
+packs() {
+  heavy; local from; from=$(($(wc -l < "$LOG") + 1))
+  nice python3 -I "$@" --jobs "$JOBS" "${M[@]}" & local p=$!
+  while kill -0 $p 2> /dev/null; do
+    if tail -n +$from "$LOG" | grep -q '^ *Finished .* profile'; then light; say "compiled, its place is free"; break; fi
+    sleep 2
+  done
+  wait $p; local r=$?; light; return $r
+}
 T0=$SECONDS
 [ -e "$TREE/.git" ] || git -C "$REPO" worktree add -f --detach "$TREE" "$C" > /dev/null || fail "no tree"
 cd "$TREE" || fail "no tree"
@@ -58,10 +68,10 @@ cd rust || fail "no rust"
 for w in $WHAT; do
   T1=$SECONDS; rm -rf dist/macos dist/windows; say "$w begins"
   case $w in
-  mac) nice python3 -I tools/macos/app.py --jobs "$JOBS" "${M[@]}" || fail "the Mac's"
+  mac) packs tools/macos/app.py || fail "the Mac's"
     (cd dist/macos && sha256sum --quiet -c SHA256SUMS) && [ -f dist/macos/Piedmont-macos-arm64.dmg ] || fail "the Mac's disk image"
     give dist/macos/Piedmont-macos-arm64.dmg "Piedmont-$S-macos-arm64.dmg" ;;
-  windows) nice python3 -I tools/windows/app.py --jobs "$JOBS" "${M[@]}" || fail "the one for Windows"
+  windows) packs tools/windows/app.py || fail "the one for Windows"
     (cd dist/windows && sha256sum --quiet -c SHA256SUMS) || fail "the sum of the one for Windows"
     give "$(ls dist/windows/Piedmont-*-setup.exe)" "Piedmont-$S-windows-setup.exe" ;;
   esac
