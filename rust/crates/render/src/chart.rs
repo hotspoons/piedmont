@@ -160,6 +160,8 @@ impl Chart {
         if !l.ink.is_empty() { self.written.fill(g, l.ink); }
         self.plan = Some(Plan { sheets: there.iter().map(|s| s.0).collect(), runs: l.runs, blocks: l.roof[3] > 0.0, shadow: l.shadow, way: l.way.is_some() && self.way.is_some(), ink: l.ink.len() as u32, ground: l.ground, whole: l.whole });
     }
+    /// Where the pane begins that it is laid on. (Its numbers are the last picture's own, so a map in each of two panes is told what it looks at before each.)
+    pub(crate) fn pane(&self, g: &Gpu, origin: [u32; 2]) { if self.plan.is_some() { g.queue.write_buffer(&self.place, 40, bytes(&origin.map(|v| v as f32))) } }
     /// draws the map's own picture
     pub(crate) fn draw(&mut self, e: &mut wgpu::CommandEncoder) {
         let (Some(p), Some(to), Some(spots)) = (&self.plan, &self.paper, &self.spots.0) else { return };

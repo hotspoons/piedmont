@@ -76,6 +76,24 @@ impl Skin {
 }
 #[derive(Clone, Default)]
 struct Ring { p: V, d: V, r: f64, /** at a joint: the parent's axis there, how far to take its roundness, and where its skin lies */ joint: Option<std::sync::Arc<(V, f64, Skin)>> }
+impl Plant {
+    /// Leaves it a share of its foliage, 0 to 1, each card of that a little larger. Here alone a season takes leaves: the mesh, its shadow, the
+    /// picture of it far off and the rays are all made of what is left, so none of them can have a leaf that another has not.
+    pub fn shed(&mut self, share: f64) {
+        if share >= 0.999 { return }
+        debug_assert_eq!(self.leaves.len(), self.cards * 4);
+        let n = (self.cards as f64 * share.max(0.0)).round() as usize;
+        self.leaves.truncate(n * 4);
+        self.leaf.truncate(n * 6);
+        let more = (1.0 / share.max(1e-3).sqrt()).min(1.25) as f32;
+        for (i, c) in self.leaves.iter_mut().enumerate() {
+            c.rank = ((i / 4) as f32 + 0.5) / n as f32;
+            for k in 0..3 { c.at[k] += c.off[k] * (more - 1.0); c.off[k] *= more }
+        }
+        self.cards = n;
+        self.leaf_to = BUCKETS.map(|b| (n as f64 * b).ceil() as usize * 6);
+    }
+}
 struct Branch { rings: Vec<Ring>, segs: usize, rank: f64, level: u8, flex: f64 }
 
 fn ring(rings: &[Ring], t: f64) -> Ring {

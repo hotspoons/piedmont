@@ -78,7 +78,7 @@ fn begin(o: &mut Options, extend: Extend) -> Result<(Game, Option<Rc<RefCell<Pro
 const FUEL: u64 = 10_000_000;
 
 /// what dresses the map for the renderer, with threads of its own
-fn dress(o: &Options, g: &Game) -> Dress { Dress::new(match &o.files { Some(f) => Box::new(Disk::new(f, "scene")), None => Box::new(Nobody) }, o.season.day, 1).with(&g.world.makers) }
+fn dress(o: &Options, g: &Game) -> Dress { Dress::new(match &o.files { Some(f) => Box::new(Disk::new(f, "scene")), None => Box::new(Nobody) }, o.grown(&g.world).day, 1).with(&g.world.makers) }
 /// and the map one looks at, with one more
 fn atlas(o: &Options) -> Atlas { let mut a = Atlas::new(match &o.files { Some(f) => Box::new(Disk::new(f, "map")), None => Box::new(Nobody) }); a.goal = o.to; a }
 /// what somebody was told, on the terminal too

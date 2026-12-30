@@ -7,6 +7,11 @@ final-status-level = "slow"
 slow-timeout = { period = "30s", terminate-after = 8 }
 # (each draws one place many times, with all the processors a driver of software can get)
 [[profile.default.overrides]]
+# (every kind of tree in every month, near and far)
+filter = "binary(leaves)"
+slow-timeout = { period = "600s", terminate-after = 6 }
+threads-required = "num-test-threads"
+[[profile.default.overrides]]
 filter = "binary(tuning) and not test(/_|^(driving|flying|weather|people)$/)"
 slow-timeout = { period = "120s", terminate-after = 5 }
 threads-required = "num-test-threads"
