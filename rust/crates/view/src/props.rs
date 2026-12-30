@@ -409,10 +409,10 @@ pub fn scars(w: &World) -> Vec<Thing> {
             Thing { shape, m: [[(cos * w) as f32, (sin * out * l) as f32, (sin * d) as f32, (x + sin * off) as f32], [0.0, l as f32, 0.0, foot as f32], [(-sin * w) as f32, (cos * out * l) as f32, (cos * d) as f32, (z + cos * off) as f32]], tint: [root(c); 4] }
         };
         let (dark, open) = ((1.0 + 1.6 * s.took).min(s.high * 1.9), (0.5 + 1.1 * s.took).min(s.high * 1.6));
-        let mut all = vec![put(burnt, to, 0.0, y - dark / 2.0, [r * 1.05, dark, r * 1.05], 0.0, [0.085, 0.075, 0.066])];
+        let mut all = vec![put(burnt, to, 0.0, y - dark / 2.0, [r * 1.05, dark, r * 1.05], 0.0, [1.0; 3])];
         // (what hardly reached it only blackened it)
         if s.took < 0.2 { return all }
-        all.push(put(torn, to, 0.0, y - open / 2.0, [r * 1.085, open, r * 1.085], 0.0, [0.64, 0.47, 0.29]));
+        all.push(put(torn, to, 0.0, y - open / 2.0, [r * 1.085, open, r * 1.085], 0.0, [1.0; 3]));
         // (long and thin, as wood breaks: they stand out all round the edge of the hollow, the lower ones the furthest)
         let n = 10 + (s.took * 16.0) as usize;
         for i in 0..n {
@@ -421,7 +421,7 @@ pub fn scars(w: &World) -> Vec<Thing> {
             let (side, up) = round.sin_cos();
             let (wide, long) = (r * (0.04 + 0.07 * c(1.0)), (0.14 + 0.36 * c(2.0) * c(6.0)) * (0.7 + 0.5 * s.took));
             let k = 0.65 + 0.5 * c(5.0);
-            all.push(put(splinter, to + side * 0.7, r * 1.02, y + up * open * 0.4 - if up > 0.0 { long * 0.5 } else { 0.0 }, [wide, long, wide * 0.9], 0.15 + 0.35 * c(3.0) + 0.3 * (-up).max(0.0), [0.6 * k, 0.43 * k, 0.25 * k]))
+            all.push(put(splinter, to + side * 0.7, r * 1.02, y + up * open * 0.4 - if up > 0.0 { long * 0.5 } else { 0.0 }, [wide, long, wide * 0.9], 0.15 + 0.35 * c(3.0) + 0.3 * (-up).max(0.0), [0.42 * k, 0.26 * k, 0.13 * k]))
         }
         all
     }).collect()
