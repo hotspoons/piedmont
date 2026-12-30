@@ -158,8 +158,6 @@ fn light(c: [f32; 3]) -> f32 { 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] }
 /// a colour of the same kind that sends back so much light: what is written on it is as easy to read whatever it was
 fn lit(c: [f32; 3], y: f32) -> Tone {
     let l = light(c).max(1e-4);
-    let c = c.map(|v| (l + (v - l) * 1.25).max(0.0));
-    let l = light(c).max(1e-4);
     let c = c.map(|v| v * y / l);
     let most = c[0].max(c[1]).max(c[2]);
     let k = if most > 0.9 { (0.9 - y) / (most - y).max(1e-4) } else { 1.0 };

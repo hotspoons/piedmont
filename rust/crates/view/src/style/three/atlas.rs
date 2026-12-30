@@ -3,7 +3,7 @@ use super::*;
 
 const PAPER: Tone = Tone(0xf8f0de, 1.0);
 const INK: Tone = Tone(0x2a2018, 1.0);
-const BROWN: Tone = Tone(0x6d5c46, 1.0);
+const BROWN: Tone = Tone(0x66553f, 1.0);
 const RULE: Tone = Tone(0xcdbb99, 1.0);
 const RED: Tone = Tone(0xc22f18, 1.0);
 const DARK: Tone = Tone(0x8f2212, 1.0);
@@ -39,7 +39,7 @@ pub(super) fn page(p: &mut Page, f: &Face, m: &mut Motion, hand: f32) {
     // the sheet, which was folded once
     p.draw([x + 30.0, y - 24.0, sw + 30.0, sh + 60.0], BLACK.of(0.34), How { soft: 44.0, round: 30.0, ..How::default() });
     p.fill(at, PAPER);
-    for (dx, wide) in [(0.0, 26.0), (sw / 2.0, 34.0)] { p.draw([x + dx, y, wide, sh], Tone(0x8f7648, 0.13), How { right: 1.0, ..How::default() }) }
+    for (dx, wide) in [(0.0, 26.0), (sw / 2.0, 34.0)] { p.draw([x + dx, y, wide, sh], Tone(0x8f7648, 0.10), How { right: 1.0, ..How::default() }) }
     let low = sh < 640.0;
     if vehicles { key(p, f, m, at, low) } else if inside {
         let (head, title) = (if low { 52.0 } else { 74.0 }, f.pane.as_ref().map_or("", |p| p.title.as_str()));

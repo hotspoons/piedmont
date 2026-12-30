@@ -39,7 +39,7 @@ pub(super) fn page(p: &mut Page, f: &Face, m: &mut Motion, hand: f32) {
         let (long, sky) = (right - left - if vehicles { 60.0 } else { 0.0 }, if vehicles && !up { 86.0 } else if up { 104.0 } else { 40.0 });
         let em = p.fitting(&word, (floor - sky) * if vehicles { 0.66 } else { 0.8 }, BROAD, long);
         let foot = if vehicles { sky + 24.0 + em * 0.72 } else if up { sky + em * 0.72 } else { h * 0.278 + em * 0.52 };
-        p.draw([mid - 760.0f32.min(w * 0.7), floor - 130.0, 1520.0f32.min(w * 1.4), 330.0], p.paint(0.20).of(0.8), How { ellipse: true, soft: 130.0, ..How::default() });
+        p.draw([mid - 760.0f32.min(w * 0.7), floor - 130.0, 1520.0f32.min(w * 1.4), 330.0], p.paint(LAMP).of(0.8), How { ellipse: true, soft: 130.0, ..How::default() });
         p.mid(mid, foot, &word, em, BROAD, WHITE);
         // the turning floor
         let rx = ((right - left) * 0.52).min(560.0);
@@ -47,12 +47,12 @@ pub(super) fn page(p: &mut Page, f: &Face, m: &mut Motion, hand: f32) {
         p.draw([mid - rx - 6.0, floor - ry + 16.0, 2.0 * rx + 12.0, 2.0 * ry + 18.0], BLACK.of(0.55), How { ellipse: true, soft: 26.0, ..How::default() });
         p.draw([mid - rx, floor - ry + 12.0, 2.0 * rx, 2.0 * ry], p.paint(0.018), How { ellipse: true, ..How::default() });
         p.draw([mid - rx, floor - ry, 2.0 * rx, 2.0 * ry], p.paint(0.07), How { ellipse: true, ..How::default() });
-        p.draw([mid - rx * 0.9, floor - ry * 0.9, 1.8 * rx, 1.8 * ry], p.paint(0.20), How { ellipse: true, soft: ry * 0.55, ..How::default() });
+        p.draw([mid - rx * 0.9, floor - ry * 0.9, 1.8 * rx, 1.8 * ry], p.paint(LAMP), How { ellipse: true, soft: ry * 0.55, ..How::default() });
         p.draw([mid - rx, floor - ry, 2.0 * rx, 2.0 * ry], WHITE.of(0.75), How { ellipse: true, line: 2.0, ..How::default() });
         p.draw([mid - rx * 0.93, floor - ry * 0.93, 1.86 * rx, 1.86 * ry], WHITE.of(0.22), How { ellipse: true, line: 1.5, ..How::default() });
         let (long, high) = (rx * 1.62, (floor - sky) * if vehicles { 0.66 } else if up { 0.8 } else { 0.66 });
         let sign = if let (true, Some(pane), Some(r)) = (vehicles, &f.pane, f.row) { pane.rows[r].pic } else { f.nav.iter().find(|i| i.icon == "playing").and_then(|i| i.pic) };
-        p.vehicle([mid - long / 2.0, floor + ry * 0.42 - high, long, high], sign.or_else(|| icon("playing")), PALE)
+        p.vehicle([mid - long / 2.0, floor + ry * 0.42 - high, long, high], sign.or_else(|| icon("playing")), WHITE)
     }
     if vehicles { row(p, f, m, hand) } else if inside {
         let title = f.pane.as_ref().map_or("", |p| p.title.as_str());
@@ -139,7 +139,7 @@ fn row(p: &mut Page, f: &Face, m: &mut Motion, hand: f32) {
         let shift = ((n as f32 - pos).clamp(0.0, 1.0)) * (big - step);
         let x = from + n as f32 * step + shift;
         if on || x + step < -20.0 || x > w + 20.0 { continue }
-        p.draw([x + 4.0, h - 144.0, step - 8.0, 84.0], WHITE.of(0.15), How { round: 5.0, lean: LEAN, ..How::default() });
+        p.draw([x + 4.0, h - 144.0, step - 8.0, 84.0], p.paint(0.10), How { round: 5.0, lean: LEAN, ..How::default() });
         if let Some(c) = i.pic { p.sign(x + step / 2.0, h - 102.0, c, 50.0, PALE) }
         p.zone(m, [x, h - 150.0, step, 96.0], Hit::Row(*r))
     }

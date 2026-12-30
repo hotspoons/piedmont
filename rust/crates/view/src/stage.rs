@@ -1,7 +1,7 @@
 //! How a vehicle stands that the menu shows by itself: the engine puts it on bare ground in a world of its own and lets it come to rest, once
 //! for each, and that is kept. It is done by whoever has time for it (`Menu::wants`): another thread, or a little in every picture.
 use crate::figures::{shapes, things};
-use piedmont_engine::{files::Nobody, modes::place::From, site::{Beside, Site}, vehicles::Group, Game, Start};
+use piedmont_engine::{files::Nobody, modes::place::From, site::{Beside, Site}, vehicles::Group, Game};
 use piedmont_render::{Eye, Shapes, Sitter, Thing, DARK};
 use std::{cell::RefCell, collections::HashSet, sync::Arc};
 
@@ -43,7 +43,7 @@ impl Job {
         ROOM.with_borrow_mut(|room| {
             let out = |pose| Some(Posed { id: self.id.clone(), pose });
             if self.done == 1 {
-                if room.as_ref().is_none_or(|r| r.0 != self.own) { *room = Game::new(Start { traffic: 0, vehicles: self.own.clone(), ..Start::default() }, None).ok().map(|g| (self.own.clone(), g)) }
+                if room.as_ref().is_none_or(|r| r.0 != self.own) { let mut g = Game::bare(); *room = self.own.iter().try_for_each(|f| g.world.library.add(f)).is_ok().then(|| (self.own.clone(), g)) }
                 return None
             }
             let Some((_, game)) = room else { return out(None) };
@@ -128,6 +128,7 @@ pub(crate) const GREY: [f32; 3] = [0.105, 0.165, 0.26];
 #[cfg(test)]
 mod tests {
     use super::*;
+    use piedmont_engine::Start;
     #[test]
     fn whatever_is_offered_stands_there_with_all_of_it_in_the_picture() {
         let ids = Game::new(Start { traffic: 0, ..Start::default() }, None).unwrap().world.library.tabs();

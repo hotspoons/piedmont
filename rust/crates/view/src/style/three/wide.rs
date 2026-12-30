@@ -21,7 +21,7 @@ pub(super) fn page(p: &mut Page, f: &Face, m: &mut Motion, hand: f32) {
     if inside && !vehicles { return column(p, f, m, k, edge, head, up) }
     // (until the vehicle is there its sign has its place, and that is to be seen before a white sky too)
     if vehicles { p.fill([0.0, 0.0, w, h], NIGHT.of(0.6 + 0.35 * (1.0 - p.here))) }
-    over(p, f, k, edge, head, w - edge);
+    over(p, f, k, edge, head, w - edge, w);
     // what stands on the line
     let empty = vec![];
     let rows = f.pane.as_ref().filter(|_| vehicles).map_or(&empty, |p| &p.rows);
@@ -93,9 +93,9 @@ pub(super) fn page(p: &mut Page, f: &Face, m: &mut Motion, hand: f32) {
     p.hints(m, [edge, h - 28.0 * k.max(0.8), w - edge], f, SLIM, 22.0, [WHITE, NIGHT, SOFT])
 }
 /// the upper bar: where one is, and what is on
-fn over(p: &mut Page, f: &Face, k: f32, edge: f32, head: f32, right: f32) {
+fn over(p: &mut Page, f: &Face, k: f32, edge: f32, head: f32, right: f32, wide: f32) {
     let (foot, em) = (head * 0.65, 34.0 * k.max(0.75));
-    p.fill([0.0, 0.0, right + edge, head], NIGHT);
+    p.fill([0.0, 0.0, wide, head], NIGHT);
     let title = f.pane.as_ref().filter(|_| f.row.is_some()).map_or(&f.title, |p| &p.title);
     let more = p.caps_wide(title, em, SLIM, 1.5) + 34.0;
     let most = right - edge - more;
@@ -135,7 +135,7 @@ fn column(p: &mut Page, f: &Face, m: &mut Motion, k: f32, edge: f32, head: f32, 
     let left = w - wide;
     let beside = left > 300.0;
     let (x, top) = if beside {
-        over(p, f, k, edge, head, left - 30.0);
+        over(p, f, k, edge, head, left - 30.0, left);
         let bar = h - 236.0 * k;
         p.draw([0.0, bar - 90.0 * k, left, 90.0 * k], NIGHT.of(0.8), How { down: -1.0, ..How::default() });
         p.fill([0.0, bar, left, h - bar], NIGHT);

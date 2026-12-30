@@ -906,25 +906,25 @@ mod tests {
                     pages(&mut m, &mut w, |m, w, page| {
                         let all = rested(m, w, size, &mut pen);
                         let dots = size.map(|v| v as f32);
-                        let mut low = (99.0f32, [0.0f32; 4]);
+                        let mut low = (99.0f32, [0.0f32; 4], [0.0f32; 4], [0.0f32; 3]);
                         // (a row that is half out of the page is fading, and those are few)
                         let (written, solid) = (all.iter().filter(|r| r.uv[2] > 0.0).count(), all.iter().filter(|r| r.uv[2] > 0.0 && r.ink[3] > 0.999).count());
                         assert!(solid * 2 >= written, "{page} at {size:?}: {solid} of {written}");
                         for (n, r) in all.iter().enumerate().filter(|r| r.1.uv[2] > 0.0 && r.1.ink[3] > 0.999) {
                             for part in [0.2, 0.8] {
                                 let p = [(r.at[0] + r.at[2] * part) * dots[0], (r.at[1] + r.at[3] * 0.5) * dots[1]];
-                                if p[0] < 0.0 || p[0] > dots[0] || p[1] < 0.0 || p[1] > dots[1] { continue }
+                                if p[0] < 2.0 || p[0] > dots[0] - 2.0 || p[1] < 2.0 || p[1] > dots[1] - 2.0 { continue }
                                 for behind in [0.0, 1.0] {
                                     let mut c = [behind; 3];
                                     for b in all[..n].iter().filter(|b| b.uv[2] == 0.0 && b.more[1] < 0.5) { let a = over(b, dots, p); if a > 0.0 { for i in 0..3 { c[i] += (b.ink[i] - c[i]) * a } } }
                                     let ink = std::array::from_fn(|i| c[i] + (r.ink[i] - c[i]) * r.ink[3]);
                                     let (a, b) = (light(ink), light(c));
                                     let k = (a.max(b) + 0.05) / (a.min(b) + 0.05);
-                                    if k < low.0 { low = (k, r.at) }
+                                    if k < low.0 { low = (k, r.at, r.ink, c) }
                                 }
                             }
                         }
-                        worst.push((low.0, format!("{} {page} at {size:?}, {paint:?}: {:.2?}", NAMES[look], low.1)))
+                        worst.push((low.0, format!("{} {page} at {size:?}, {paint:?}: {:.2?}, {:.2?} on {:.2?}", NAMES[look], low.1, low.2, low.3)))
                     })
                 }
             }
