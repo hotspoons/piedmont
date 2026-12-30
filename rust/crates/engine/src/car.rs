@@ -64,9 +64,10 @@ pub struct Car {
     input: Controls, controller: DynamicRayCastVehicleController,
 }
 /// What a wheel stood on a step ago: how long its spring was, m, which way the road looked, how much of the rubber was at work, 0 to 1, and
-/// whether a fall has crushed that; and how long the spring is where the rubber begins.
+/// whether a fall has crushed that; and how long the spring is where the rubber
+/// begins, and how fast that rises, m/s.
 #[derive(Clone, Copy)]
-struct Reach { long: f64, road: V, on: f64, crushed: bool, least: f64 }
+struct Reach { long: f64, road: V, on: f64, crushed: bool, least: f64, rise: f64 }
 /// How hard the rubber at the end of the springs is, 1/s: the square of it is m/s² for each m. It gives nothing back.
 pub const STOP: f64 = 60.0;
 /// m between the floor and the road under a wheel where the rubber begins: a hollow comes nearer to the floor between the wheels.
@@ -75,8 +76,10 @@ const CLEAR: f64 = 0.11;
 const CRUSHED: f64 = 11.0;
 /// s in which the rubber comes and goes when a wheel rolls from one kind of surface to the other
 const FADE: f64 = 0.1;
-/// m/s: a spring that is pressed further than to the rubber when it comes on to such a surface is held there, and let up so slowly
-const RISE: f64 = 0.05;
+/// m/s²: a spring that is pressed further than to the rubber when it comes on to such a surface is held there, and let up as gently as this
+const RISE: f64 = 1.5;
+/// m: and no further than so much below where the rubber usually begins, or the floor of a low one would be on the road before it is let up
+const DEEP: f64 = 0.06;
 /// front left, front right, rear left, rear right
 const DRIVEN: [&[usize]; 3] = [&[2, 3], &[0, 1], &[0, 1, 2, 3]];
 
@@ -193,14 +196,15 @@ impl Car {
             let long = hypot3(down[0], down[1], down[2]) - s.wheel_radius;
             let go = of(lin + ang.cross(r.contact_point_ws - b.center_of_mass()));
             let falls = -dot(go, n);
-            let old = was.unwrap_or(Reach { long: long + falls * dt, road: n, on: if carries && falls < CRUSHED { 1.0 } else { 0.0 }, crushed: falls >= CRUSHED, least });
+            let old = was.unwrap_or(Reach { long: long + falls * dt, road: n, on: if carries && falls < CRUSHED { 1.0 } else { 0.0 }, crushed: falls >= CRUSHED, least, rise: 0.0 });
             // (until the fall is over and the floor off the road again)
             let crushed = old.crushed && (long < least || long < old.long);
             let aim = if carries && !crushed { 1.0 } else { 0.0 };
             let on = old.on + clamp(aim - old.on, -dt / FADE, dt / FADE);
             // (or it would throw the car up by that much, all at once)
-            let from = if old.on <= 0.0 { least.min(long) } else { least.min(old.least + RISE * dt) };
-            *was = Some(Reach { long, road: n, on, crushed, least: from });
+            let rise = if old.on <= 0.0 || old.least >= least { 0.0 } else { (old.rise + RISE * dt).min((2.0 * RISE * (least - old.least)).sqrt()) };
+            let from = if old.on <= 0.0 { least.min(long.max(least - DEEP)) } else { least.min(old.least + rise * dt) };
+            *was = Some(Reach { long, road: n, on, crushed, least: from, rise });
             if on <= 0.0 || !p.stops() { continue }
             // (against the road as it lay on the way from there to here, which in a hollow is neither how it lies here nor there)
             let (into, shorter) = ((falls - dot(go, old.road)) / 2.0, (old.long - long) / dt);
