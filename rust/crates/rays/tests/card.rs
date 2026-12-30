@@ -9,8 +9,14 @@ fn gpu_with(less: fn(&mut wgpu::Limits)) -> Option<Gpu> {
     let mut why = String::new();
     let i = wgpu::Instance::new(wgpu::InstanceDescriptor { backends: wgpu::Backends::VULKAN, ..wgpu::InstanceDescriptor::new_without_display_handle_from_env() });
     let g = pollster::block_on(Gpu::open_with(i, None, |a| able(a).map(|(f, mut l)| { less(&mut l); (f, l) }).map_err(|e| why = e).ok())).map_err(|e| why = e).ok();
-    if !why.is_empty() { eprintln!("not tried: {why}"); return None }
+    if !why.is_empty() { eprintln!("not tried: {why}"); untried(&why); return None }
     g
+}
+/// A test that found no card passes, and nobody is shown what one that passes has to say: so it is written down for `land.sh`, which tells it.
+fn untried(why: &str) {
+    let Some(to) = std::env::var_os("PIEDMONT_UNTRIED") else { return };
+    let line = format!("{}: {}\n", std::thread::current().name().unwrap_or("?"), why.replace('\n', " "));
+    std::io::Write::write_all(&mut std::fs::OpenOptions::new().create(true).append(true).open(to).unwrap(), line.as_bytes()).unwrap();
 }
 /// a piece of nothing but ground
 fn bare(ground: Vec<Corner>, idx: Vec<u32>) -> Piece { Piece { ground, idx, photo: Some(Photo::default()), ..Default::default() } }

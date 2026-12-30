@@ -25,10 +25,19 @@ page() {
   node tools/browser.mjs dist/land/web "${DATA:-$(dirname "$GIT")/data}" "?mute=1#${MAP:-dc-core}" dist/land/page.png || no "the page does not run. Nothing was pushed"
   say "its picture: $PWD/dist/land/page.png"
 }
+# Which of the ray tracer's card tests found no card that can trace rays: they pass and have looked at nothing. That is no reason not to
+# land, but nobody is to take it for a pass.
+untried() {
+  [ -s "$PIEDMONT_UNTRIED" ] || return 0
+  say "NOT TESTED: $(cut -d: -f1 "$PIEDMONT_UNTRIED" | sort -u | wc -l) card tests of the ray tracer were skipped, as no card here can trace rays:"
+  sort -u "$PIEDMONT_UNTRIED" | sed 's/^/land:     /'
+  say "a driver of software can (64-bit Arm): \". rust/tools/rays-driver.sh\" in this shell, then land.sh"
+}
 # with the lock
 inside() {
   echo "$ME" > "$LOCK.who"
-  trap 'mine && rm -f "$LOCK.who"' EXIT
+  PIEDMONT_UNTRIED=$(mktemp) || exit 1; export PIEDMONT_UNTRIED
+  trap 'rm -f "$PIEDMONT_UNTRIED"; mine && rm -f "$LOCK.who"' EXIT
   trap 'exit 124' TERM INT HUP
   say "it is our turn"
   # (once is enough, unless somebody pushes without this script)
@@ -36,11 +45,13 @@ inside() {
     clean; merge
     [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/look/rust)" ] || { say "there is nothing that look/rust has not"; return 0; }
     CHANGED=$(git diff --name-only origin/look/rust HEAD)
+    : > "$PIEDMONT_UNTRIED"
     (cd rust && nice sh tools/test.sh ${ALL:+all}) || no "a test failed. Nothing was pushed"
+    untried
     if [ -n "$ALL" ] || echo "$CHANGED" | grep -qE '\.wgsl$|^rust/crates/(web|render)/|^rust/web/|^rust/tools/(build-web\.sh|browser\.mjs)$'; then (cd rust && page) || exit 1; fi
     clean
     mine || no "somebody else has the lock now. Nothing was pushed"
-    if git push -q origin HEAD:look/rust; then say "on look/rust: $(git log -1 --format='%h %s')"; return 0; fi
+    if git push -q origin HEAD:look/rust; then say "on look/rust: $(git log -1 --format='%h %s')"; untried; return 0; fi
     say "somebody pushed without this script; once more"
   done
   no "overtaken three times. Nothing was pushed"
