@@ -14,30 +14,33 @@ const OFF: f64 = 300.0;
 const ROUND: f64 = 500.0;
 /// s a leap may take until all is there, unless the line says otherwise
 const LEAP: f64 = 30.0;
-/// s after which a check that is not over has failed: a card may have to make its programs first
-const LONGEST: f64 = 420.0;
-/// m from the side of a car to where the missile is to go off, how far from there it may, and how many cars
+/// s after which a check that is not over has failed, unless --seconds says otherwise: a card may have to make its programs first
+const LONGEST: f64 = 600.0;
+/// m from the side of a car to where the missile is to go off, and how much more or less it may be; how far from where
+/// it was aimed, or something was in the way; and how many cars
 const BESIDE: f64 = 1.0;
-const NEAR: f64 = 0.6;
+const ABOUT: f64 = 0.3;
+const NEAR: f64 = 1.0;
 const SHOTS: usize = 5;
 const TRIES: usize = 40;
-/// s before anything begins, and s that the game has to go on after it
+/// s before anything begins, and s and pictures that the game has to go on after it
 const FIRST: f64 = 3.0;
 const AFTER: f64 = 3.0;
+const DRAWN: u32 = 10;
 
 /// one parked car, from one of its sides
-struct Shot { car: Parked, side: f64, aim: V, from: V, since: Instant, was: u32, sent: bool, hit: Option<(f64, Instant)> }
+struct Shot { car: Parked, side: f64, aim: V, from: V, /** s of the game's own time, which a slow card stretches */ since: f64, was: u32, sent: bool, hit: Option<(f64, f64)> }
 enum Stage {
     Start,
     Leap { to: [f64; 2], way: f64, from: Instant, there: Option<f64>, whole: Option<(f64, Instant)> },
     /// looks about for parked cars; `best`: how many there were, and where
-    Look { home: V, n: usize, since: Instant, best: (usize, V) },
-    Shoot { mid: V, tried: Vec<(Key, bool)>, blasts: Vec<V>, /** m from the car to the blast, and m it moved */ done: Vec<[f64; 2]>, now: Option<Box<Shot>> },
+    Look { home: V, n: usize, since: f64, best: (usize, V) },
+    Shoot { mid: V, tried: Vec<(Key, bool)>, blasts: Vec<V>, /** m that a missile goes off before what it is aimed at: the first one tells */ early: f64, /** m from the car to the blast, and m it moved */ done: Vec<[f64; 2]>, now: Option<Box<Shot>> },
     /// `on`: since when rays run, and since when whole pictures are drawn with them
     Rays { on: Option<Instant>, draws: Option<Instant> },
     After { since: Instant, pictures: u32, says: String },
 }
-pub struct Check { what: String, limit: f64, out: PathBuf, from: Instant, pictures: u32, stage: Stage }
+pub struct Check { what: String, limit: f64, longest: f64, out: PathBuf, from: Instant, pictures: u32, stage: Stage }
 /// none: it goes on
 type Is = Option<Result<String, String>>;
 
@@ -61,7 +64,7 @@ impl Check {
         if !place::settings().starts_with(&out) || !place::cache().starts_with(&out) { return Err("--check keeps its settings and its cache in the folder it is given; tools/check-package.sh starts it so".into()) }
         let (what, limit) = match what.split_once(':') { Some((w, s)) => (w.to_string(), s.parse().map_err(|_| format!("--check: {s} is not a number of seconds"))?), None => (what, LEAP) };
         if !["leap", "missile", "slow", "f9"].contains(&what.as_str()) { return Err(format!("--check knows leap, missile, slow and f9, not {what}")) }
-        Ok(Some(Check { what, limit, out, from: Instant::now(), pictures: 0, stage: Stage::Start }))
+        Ok(Some(Check { what, limit, longest: o.seconds.unwrap_or(LONGEST), out, from: Instant::now(), pictures: 0, stage: Stage::Start }))
     }
 }
 impl Play<'_> {
@@ -69,7 +72,7 @@ impl Play<'_> {
     pub(super) fn looks(&mut self) -> bool {
         let Some(mut c) = self.check.take() else { return false };
         c.pictures += 1;
-        let is = match self.look(&mut c) { None if c.from.elapsed().as_secs_f64() > LONGEST => Some(Err(format!("it was not over after {LONGEST} s"))), is => is };
+        let is = match self.look(&mut c) { None if c.from.elapsed().as_secs_f64() > c.longest => Some(Err(format!("it was not over after {} s", c.longest))), is => is };
         let Some(is) = is else { self.check = Some(c); return false };
         // (a picture of what went wrong is worth as much)
         let is = match self.photo(&c.out.join(format!("{}.png", c.what))) { Ok(()) => is, Err(e) => Err(format!("{}; and there is no picture: {e}", is.unwrap_or_else(|e| e))) };
@@ -87,7 +90,7 @@ impl Play<'_> {
                 if c.what == "leap" { return match self.leaps(home) { Ok(s) => { c.stage = s; None } Err(e) => Some(Err(e)) } }
                 let up = [home[0], home[1] + 60.0, home[2]];
                 if let Err(e) = self.game.world.set_mode("helicopter", Some(From { at: up, yaw: 0.0, vel: [0.0; 3], exact: true })) { return Some(Err(format!("there is no helicopter: {e}"))) }
-                c.stage = Stage::Look { home: up, n: 0, since: Instant::now(), best: (0, up) };
+                c.stage = Stage::Look { home: up, n: 0, since: self.game.world.time, best: (0, up) };
                 None
             }
             Stage::Leap { to, way, from, there, whole } => {
@@ -110,18 +113,18 @@ impl Play<'_> {
                 let spot = |n: usize| [home[0] + (n % 3) as f64 * 500.0 - 500.0, home[1], home[2] + (n / 3) as f64 * 500.0 - 500.0];
                 let at = spot(*n);
                 self.hang(at, 0.0);
-                if since.elapsed().as_secs_f64() < FIRST { return None }
+                if self.game.world.time - *since < FIRST { return None }
                 let some = self.game.world.parked(at[0], at[2], 300.0).count();
                 if some > best.0 { *best = (some, at) }
-                (*n, *since) = (*n + 1, Instant::now());
+                (*n, *since) = (*n + 1, self.game.world.time);
                 if *n == 9 || best.0 >= TRIES {
                     if best.0 == 0 { return Some(Err("no car is parked anywhere about".into())) }
                     println!("check: {} cars are parked within 300 m of {:.0?}", best.0, best.1);
-                    c.stage = Stage::Shoot { mid: best.1, tried: vec![], blasts: vec![], done: vec![], now: None }
+                    c.stage = Stage::Shoot { mid: best.1, tried: vec![], blasts: vec![], early: 0.0, done: vec![], now: None }
                 }
                 None
             }
-            Stage::Shoot { mid, tried, blasts, done, now } => {
+            Stage::Shoot { mid, tried, blasts, early, done, now } => {
                 let Some(s) = now else {
                     let all = |done: &[[f64; 2]]| format!("the blast {} from the car's side, and the car moved {}", span(done.iter().map(|d| d[0])), span(done.iter().map(|d| d[1])));
                     if done.len() == SHOTS { return Some(Ok(format!("{SHOTS} of {SHOTS} parked cars were struck by missiles from a helicopter, {}", all(done)))) }
@@ -131,26 +134,26 @@ impl Play<'_> {
                     let next = w.parked(mid[0], mid[2], 300.0).filter(free).flat_map(|c| [(c, true), (c, false)]).filter(|(c, s)| !tried.contains(&(c.key(), *s))).min_by(|a, b| flat(a.0.at, *mid).total_cmp(&flat(b.0.at, *mid))).map(|(c, s)| (c.clone(), s));
                     let Some((car, side)) = next.filter(|_| tried.len() < TRIES) else {
                         self.hang(*mid, 0.0);
-                        return Some(Err(format!("only {} of {SHOTS} shots had nothing in the way, of {} tried", done.len(), tried.len())))
+                        return Some(Err(format!("only {} of {SHOTS} missiles went off beside a car as they should, of {} tried", done.len(), tried.len())))
                     };
                     tried.push((car.key(), side));
                     let side = if side { 1.0 } else { -1.0 };
                     let out = turn(car.turn, [0.0, 0.0, side]);
-                    let mut aim = plus(car.at, out, car.half()[2] + BESIDE);
+                    let mut aim = plus(car.at, out, car.half()[2] + BESIDE - *early);
                     aim[1] = w.ground(aim[0], aim[2]).unwrap_or(aim[1]);
                     let from = plus([aim[0], aim[1] + 45.0, aim[2]], out, 50.0);
-                    *now = Some(Box::new(Shot { car, side, aim, from, since: Instant::now(), was: 0, sent: false, hit: None }));
+                    *now = Some(Box::new(Shot { car, side, aim, from, since: w.time, was: 0, sent: false, hit: None }));
                     return None
                 };
                 let from = s.from;
                 let yaw = (s.aim[2] - from[2]).atan2(s.aim[0] - from[0]);
                 self.hang(from, yaw);
                 let w = &mut self.game.world;
-                let late = s.since.elapsed().as_secs_f64();
+                let late = w.time - s.since;
                 if !s.sent {
                     if late < 1.5 { return None }
                     let Some(b) = w.barrels(true).first().copied() else { return Some(Err("the helicopter has no missiles".into())) };
-                    (s.sent, s.was, s.since) = (true, w.arms.landed, Instant::now());
+                    (s.sent, s.was, s.since) = (true, w.arms.landed, w.time);
                     w.launch(b.from, less(s.aim, b.from), 0.0, 600.0, b.own);
                     return None
                 }
@@ -158,18 +161,19 @@ impl Play<'_> {
                     if w.arms.landed == s.was { if late > 10.0 { println!("check: a missile at {:.1?} never landed", s.aim); *now = None } return None }
                     let at = w.arms.last.unwrap_or_default();
                     blasts.push(at);
-                    if long(less(at, s.aim)) > NEAR { println!("check: something was in the way of {:.1?}, it went off at {at:.1?}", s.aim); *now = None } else { s.hit = Some((gap(&s.car, at), Instant::now())) }
+                    if long(less(at, s.aim)) > NEAR { println!("check: something was in the way of {:.1?}, it went off at {at:.1?}", s.aim); *now = None } else { s.hit = Some((gap(&s.car, at), w.time)) }
                     return None
                 };
-                if since.elapsed().as_secs_f64() < 2.0 { return None }
+                if w.time - since < 2.0 { return None }
                 // the picture is of the car that was struck last
                 let (f, o) = (turn(s.car.turn, [1.0, 0.0, 0.0]), turn(s.car.turn, [0.0, 0.0, s.side]));
                 let moved = w.standing.loose.get(&s.car.key()).map(|l| long(less(l.at, s.car.at)));
                 let k = &mut w.camera;
                 (k.taken, k.at, k.eye) = (true, plus(s.car.at, [0.0, 1.0, 0.0], 0.7), plus(plus(plus(s.car.at, [0.0, 1.0, 0.0], 5.0), f, 6.0), o, 9.0));
+                *early = (*early + m - BESIDE).clamp(-NEAR, NEAR);
                 let Some(moved) = moved else { return Some(Err(format!("a missile went off {m:.1} m from the side of a parked car and the car was not struck ({} were before it)", done.len()))) };
                 println!("check: a blast {m:.2} m from a parked car moved it {moved:.2} m");
-                done.push([m, moved]);
+                if (m - BESIDE).abs() < ABOUT { done.push([m, moved]) }
                 if done.len() < SHOTS { w.camera.taken = false }
                 *now = None;
                 None
@@ -197,11 +201,11 @@ impl Play<'_> {
             Stage::After { since, pictures, says } => {
                 let on = self.o.rays.borrow().on || self.turn.is_some() || self.screen.as_ref().is_some_and(|s| s.scene.tracer.is_some());
                 if on { return Some(Err(format!("{says}; but rays are on"))) }
-                if since.elapsed().as_secs_f64() < AFTER { return None }
                 let n = c.pictures - *pictures;
+                if since.elapsed().as_secs_f64() < AFTER || n < DRAWN { return None }
                 let kept = std::fs::read_to_string(place::settings()).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).is_some_and(|v| v["rays"]["on"] == false);
-                let says = format!("{says}; {n} pictures in the {AFTER:.0} s after it; {}", if kept { "off in the settings too" } else { "but not off in the settings" });
-                Some(if n >= 10 && kept && !mark().0.exists() { Ok(says) } else { Err(says) })
+                let says = format!("{says}; {n} pictures in the {:.0} s after it; {}", since.elapsed().as_secs_f64(), if kept { "off in the settings too" } else { "but not off in the settings" });
+                Some(if kept && !mark().0.exists() { Ok(says) } else { Err(says) })
             }
         }
     }

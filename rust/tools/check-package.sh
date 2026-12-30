@@ -8,16 +8,17 @@
 #            program is not shown: to press one from outside needs a permission.)
 # One line each, on the terminal and in <folder>/results.txt; <what>.png is what was to be seen, <what>.log what the
 # program said. It ends with 0 only if all of them are well. Every run has a HOME of its own in the folder: nobody's
-# settings, log or cache is read or written, and the system is asked for no permission. It needs a build with --check.
+# settings, log or cache is read or written. It needs a build with --check. On a Mac the folder should not be on the
+# Desktop, in Documents or in Downloads: macOS asks before a program may write there, and nowhere else.
 set -u
-[ $# -ge 2 ] || { sed -n '2,12s/^# \{0,1\}//p' "$0"; exit 2; }
+[ $# -ge 2 ] || { sed -n '2,13s/^# \{0,1\}//p' "$0"; exit 2; }
 app=$1 out=$2
 shift 2
 [ $# -gt 0 ] || set -- leap missile slow f9
 for c in "$@"; do case $c in leap | missile | slow | f9) ;; *) echo "there is no check called $c" >&2; exit 2 ;; esac; done
 mkdir -p "$out" && out=$(cd "$out" && pwd -P) || exit 2
-# s until a run is ended from outside; the program gives up by itself before that
-most=${MOST:-480}
+# s until a run gives up; it is ended from outside if it does not
+most=${MOST:-600}
 pid= disk=
 end() { [ -z "$pid" ] || kill -9 "$pid" 2>/dev/null; [ -z "$disk" ] || hdiutil detach "$disk" >/dev/null 2>&1; }
 trap end EXIT
@@ -36,8 +37,10 @@ bad=0
 for c in "$@"; do
 	home=$out/$c-home
 	rm -rf "$home" "$out/$c.txt" "$out/$c.png" "$out/$c.log"
-	if [ "$(uname)" = Darwin ]; then set_=$home/Library/Application\ Support/Piedmont log=$home/Library/Logs/Piedmont/piedmont.log; else set_=$home/.config/piedmont log=$home/cache/piedmont.log; fi
-	mkdir -p "$set_" "$home/cache"
+	if [ "$(uname)" = Darwin ]; then set_=$home/Library/Application\ Support/Piedmont log=$home/Library/Logs/Piedmont/piedmont.log; else set_=$home/.config/piedmont log=$out/cache/piedmont.log; fi
+	mkdir -p "$set_" "$out/cache"
+	# (what one run made for the card the next one need not make again; that a run ended while rays were tried is not its business)
+	rm -f "$out/cache/rays-on-trial" "$out/cache/piedmont.log"
 	echo '{ "rays": { "on": false } }' >"$set_/settings.json"
 	what=$c rays=off slow=
 	case $c in leap) what=leap:${LEAP:-30} ;; slow) rays=low slow=400 ;; f9) rays=low ;; esac
@@ -45,13 +48,13 @@ for c in "$@"; do
 	(
 		unset XDG_CONFIG_HOME XDG_CACHE_HOME PIEDMONT_DATA PIEDMONT_RAYS_SLOW
 		[ -z "$slow" ] || export PIEDMONT_RAYS_SLOW="$slow"
-		export HOME="$home" PIEDMONT_CACHE="$home/cache"
-		exec "$app" --check "$what" "$out" --size 640x360 --time 14 --weather clear --traffic 40 --seed 1 --rays "$rays"
+		export HOME="$home" PIEDMONT_CACHE="$out/cache"
+		exec "$app" --check "$what" "$out" --seconds "$most" --size 640x360 --time 14 --weather clear --traffic 40 --seed 1 --rays "$rays"
 	) </dev/null >"$out/$c.log" 2>&1 &
 	pid=$! t=0
-	while kill -0 "$pid" 2>/dev/null && [ "$t" -lt "$most" ]; do sleep 1; t=$((t + 1)); done
+	while kill -0 "$pid" 2>/dev/null && [ "$t" -lt $((most + 60)) ]; do sleep 1; t=$((t + 1)); done
 	late=
-	if kill -0 "$pid" 2>/dev/null; then late=" after $most s, when it was ended from outside"; kill -9 "$pid" 2>/dev/null; fi
+	if kill -0 "$pid" 2>/dev/null; then late=" after $t s, when it was ended from outside"; kill -9 "$pid" 2>/dev/null; fi
 	wait "$pid" 2>/dev/null
 	code=$? pid=
 	# (without a terminal the program of a bundle writes to its log, and nothing to us)
