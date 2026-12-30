@@ -1,0 +1,5 @@
+{
+  "id": "piedmont", "kind": "ground", "in": "us", "name": "Piedmont",
+  "rock": ["greenstone", "phyllite", "schist", "granite", "sandstone", "shale", "limestone"], "province": ["PIEDMONT"],
+  "bed": { "rocky": 1.0 }
+}

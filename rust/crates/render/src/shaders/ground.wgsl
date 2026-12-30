@@ -11,7 +11,7 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) 
   @location(3) bed: f32, @location(4) @interpolate(flat, first) kind: f32 }
 @vertex fn vertex(@location(0) p: vec3f, @location(1) n: vec4f, @location(2) uv: vec2f) -> V {
   let bed = u32(round(max(-n.w, 0.0) * 32767.0));
-  return V(frame.clip * vec4f(p, 1), p, vec4f(n.xyz, max(n.w, 0.0)), uv, f32(bed % 8191u) / 8190.0, f32(bed / 8191u));
+  return V(frame.clip * vec4f(p, 1), p, vec4f(n.xyz, max(n.w, 0.0)), uv, f32(bed % 1023u) / 1022.0, f32(bed / 1023u));
 }
 
 /// Open water past the map is painted one blue, bluer than any ground (bake/piedmont_bake/outer.py SEA): how much of a dot is that.

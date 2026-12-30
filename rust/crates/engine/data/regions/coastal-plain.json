@@ -1,0 +1,10 @@
+{
+  "id": "coastal-plain", "kind": "ground", "in": "us", "name": "Coastal plain",
+  "rock": ["sand"], "province": ["COASTAL PLAIN"],
+  "bed": {
+    "rocky": 0.25, "stones": 0.1,
+    "mud": { "dark": "#3a2a20", "light": "#5c4636", "stain": "#69645c", "stained": 0.45 },
+    "sand": { "dark": "#5a3622", "light": "#91593a", "stain": "#736d65", "stained": 0.4 },
+    "gravel": { "dark": "#573d2e", "light": "#8d6a50", "stain": "#6e6a63", "stained": 0.3 }
+  }
+}
