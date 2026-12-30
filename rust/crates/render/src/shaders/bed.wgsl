@@ -13,12 +13,12 @@ fn bed_stones(p: vec2f) -> vec3f {
 /// `px`: metres to a dot; `much`: how much of the ground is the stream's own; `row`: of `frame.beds`, 0 mud, 1 sand, 2 gravel and 3 rock of the ground that most of the map has, and four more for each other sort
 fn stream_bed(at: vec3f, n: vec3f, px: f32, much: f32, row: f32) -> vec3f {
   let r = min(u32(row + 0.5), 31u); let kind = r % 4u;
-  let dark = frame.beds[r * 3u].rgb; let light = frame.beds[r * 3u + 1u].rgb; let stain = frame.beds[r * 3u + 2u];
+  let dark = frame.beds[r * 3u]; let light = frame.beds[r * 3u + 1u]; let stain = frame.beds[r * 3u + 2u];
   // a steep face is looked at from the side: its stones lie along it
   let p = select(vec2f(at.x + at.z, at.y * 1.6), at.xz, n.y > 0.6);
   let coarse = noise(at.xz * 0.37 + 11.0); let fine = noise(p * 9.0);
   let near = 1.0 - smoothstep(0.015, 0.07, px);
-  var c = mix(dark, light, select(coarse * 0.7 + 0.3 * fine, coarse * 0.6 + 0.4 * fine, kind == 1u));
+  var c = mix(dark.rgb, light.rgb, select(coarse * 0.7 + 0.3 * fine, coarse * 0.6 + 0.4 * fine, kind == 1u));
   if (kind > 1u) {
     let g = (r - kind + 2u) * 3u;
     // cobbles of a hand and of a head, gone to their mean where they are smaller than a dot
@@ -33,13 +33,18 @@ fn stream_bed(at: vec3f, n: vec3f, px: f32, much: f32, row: f32) -> vec3f {
       let q = p + 0.9 * vec2f(noise(p * 0.8 + 5.0), noise(p * 0.8 + 23.0)) + 0.16 * vec2f(noise(p * 4.0), noise(p * 4.0 + 9.0));
       let r = bed_stones(vec2f(q.x * 0.42 + q.y * 0.16, q.y * 1.25 - q.x * 0.2));
       let joint = (1.0 - r.x) * smoothstep(0.35, 0.65, noise(p * 0.6 + 70.0));
-      var rock = mix(dark, light, 0.35 * r.y + 0.35 * coarse + 0.3 * fine) * (1.0 - 0.45 * joint);
+      var rock = mix(dark.rgb, light.rgb, 0.35 * r.y + 0.35 * coarse + 0.3 * fine) * (1.0 - 0.45 * joint);
       rock = mix(rock, vec3f(0.06, 0.085, 0.03), 0.55 * smoothstep(0.55, 0.8, coarse) * smoothstep(0.7, 0.95, n.y));
       c = mix(rock, gravel, smoothstep(0.35, 0.6, noise(at.xz * 0.9 + 40.0)) * 0.7);
     }
   }
-  // in patches of some metres it is of another colour
-  c = mix(c, stain.rgb * (0.7 + 0.6 * fine), stain.a * smoothstep(0.42, 0.68, noise(at.xz * 0.55 + 53.0) * 0.7 + noise(at.xz * 2.3 + 29.0) * 0.3));
+  // The bank that has dried has another colour in patches of some metres, in one stretch of 5 to 20 m more and in the next less; there, and where it is wet, it is grayer.
+  let wet = smoothstep(0.55, 1.0, much); let reach = smoothstep(0.36, 0.64, noise(at.xz * 0.065 + 19.0) * 0.6 + noise(at.xz * 0.17 + 83.0) * 0.4);
+  let patch_ = smoothstep(0.42, 0.68, noise(at.xz * 0.55 + 53.0) * 0.7 + noise(at.xz * 2.3 + 29.0) * 0.3);
+  c = mix(c, stain.rgb * (0.7 + 0.6 * fine), min(stain.a * mix(0.25, 1.4, reach) * mix(0.45, 1.0, patch_) * (1.0 - 0.85 * wet), 1.0));
+  c = mix(c, dot(c, vec3f(0.3, 0.55, 0.15)) * vec3f(1.04, 1.0, 0.94), dark.a * max(wet, 0.75 * (1.0 - reach)));
+  // sand and clods, as fine as a dot lets one see
+  if (light.a > 0.0 && kind < 2u) { c *= 1.0 + light.a * (near * 0.9 * (noise(p * 27.0) * 0.6 + noise(p * 5.3 + 3.0) * 0.4 - 0.5) + (1.0 - smoothstep(0.003, 0.014, px)) * 0.7 * (noise(p * 95.0) - 0.5)); }
   // wet to a little over the water
-  return c * mix(1.0, 0.55, smoothstep(0.55, 1.0, much));
+  return c * mix(1.0, 0.55, wet);
 }

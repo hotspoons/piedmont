@@ -61,7 +61,7 @@ Within 2 and 3 the more exact file wins too. The general file has every field, s
   "rock": ["sand"], "province": ["COASTAL PLAIN"],
   "bed": {
     "rocky": 0.25, "stones": 0.1,
-    "sand": { "dark": "#43372d", "light": "#6f5d4c", "stain": "#694431", "stained": 0.45 }
+    "sand": { "dark": "#41372e", "light": "#6c5f51", "stain": "#654838", "stained": 0.6, "grayed": 0.65, "grain": 0.7 }
   }
 }
 ```
@@ -70,7 +70,9 @@ Within 2 and 3 the more exact file wins too. The general file has every field, s
 - `where`: boxes of latitude and longitude, for a region.
 - `rock`, `province`: which of the bake's rock types, and which provinces, mean this ground.
 - `bed`: for `mud`, `sand`, `gravel` and `rock` a `dark` and a `light` colour that it varies between, and a `stain` that
-  lies in it in patches, `stained` 0 to 1 of the way. `rocky`: how much of the measured roughness counts, 0 to 1.
+  lies on its dry bank in patches, `stained` 0 to 1 of the way, in one stretch of 5 to 20 m more and in the next less.
+  `grayed`: how gray it goes under water, just above it, and in the stretches with little stain. `grain`: how much of a grain it
+  has close up. `rocky`: how much of the measured roughness counts, 0 to 1.
   `stones`: how many lie in it against the usual number.
 - `shore`, `soil`: colours. The shore draws on the same colours of mud and sand as the beds (`shore_soil`).
 - `rock`-on-slopes: `slope`, the least in degrees (45), and its colour.

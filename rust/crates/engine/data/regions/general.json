@@ -2,9 +2,9 @@
   "id": "general", "kind": "region", "name": "Anywhere",
   "bed": {
     "rocky": 0.25, "stones": 1.0,
-    "mud": { "dark": "#4d4337", "light": "#65594b", "stain": "#4d4337", "stained": 0.0 },
-    "sand": { "dark": "#7c6f5d", "light": "#998e79", "stain": "#7c6f5d", "stained": 0.0 },
-    "gravel": { "dark": "#65635f", "light": "#958e82", "stain": "#65635f", "stained": 0.0 },
-    "rock": { "dark": "#5b5b59", "light": "#84817c", "stain": "#5b5b59", "stained": 0.0 }
+    "mud": { "dark": "#4d4337", "light": "#65594b", "stain": "#4d4337", "stained": 0.0, "grayed": 0.0, "grain": 0.0 },
+    "sand": { "dark": "#7c6f5d", "light": "#998e79", "stain": "#7c6f5d", "stained": 0.0, "grayed": 0.0, "grain": 0.0 },
+    "gravel": { "dark": "#65635f", "light": "#958e82", "stain": "#65635f", "stained": 0.0, "grayed": 0.0, "grain": 0.0 },
+    "rock": { "dark": "#5b5b59", "light": "#84817c", "stain": "#5b5b59", "stained": 0.0, "grayed": 0.0, "grain": 0.0 }
   }
 }

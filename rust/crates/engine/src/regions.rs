@@ -14,7 +14,7 @@ pub enum By { Ours, /** a plugin, or the map itself */ Plugin, Game }
 /// how many sorts of ground one map can show, and what a stream runs over: mud, sand, gravel, rock
 pub const GROUPS: usize = 8;
 const BEDS: [&str; 4] = ["mud", "sand", "gravel", "rock"];
-/// For the shaders (`beds` of frame.wgsl), four to a sort of ground: dark, light, and a stain with how much of it there is. Linear light.
+/// For the shaders (`beds` of frame.wgsl), four to a sort of ground: dark with how gray it goes where it is wet, light with how much grain it has, and a stain with how much of it there is. Linear light.
 pub type Table = [[[f32; 4]; 3]; GROUPS * 4];
 
 /// the bake's words for a rock (`ROCK_TYPES` of bake/piedmont_bake/cuts.py, which counts them in the same way)
@@ -36,7 +36,7 @@ impl Look {
     fn read(v: &Value) -> Look {
         let b = &v["bed"];
         let c = |v: &Value, w: f32| { let [r, g, b] = colour(v).unwrap_or([0.1; 3]); [r, g, b, w] };
-        Look { rocky: b["rocky"].as_f64().unwrap_or(0.0), stones: b["stones"].as_f64().unwrap_or(1.0), beds: BEDS.map(|k| { let b = &b[k]; [c(&b["dark"], 0.0), c(&b["light"], 0.0), c(&b["stain"], b["stained"].as_f64().unwrap_or(0.0) as f32)] }) }
+        Look { rocky: b["rocky"].as_f64().unwrap_or(0.0), stones: b["stones"].as_f64().unwrap_or(1.0), beds: BEDS.map(|k| { let b = &b[k]; [("dark", "grayed"), ("light", "grain"), ("stain", "stained")].map(|(k, much)| c(&b[k], b[much].as_f64().unwrap_or(0.0) as f32)) }) }
     }
     fn mix(&self, o: &Look, t: f64) -> Look {
         let m = |a: f64, b: f64| a + (b - a) * t;
@@ -59,7 +59,7 @@ fn clean(v: &mut Value, id: &str, notes: &mut Vec<String>) {
     drop(v, "", &|k, v| match k { "id" | "kind" | "in" | "name" | "climate" => v.is_string(), "where" | "rock" | "province" => v.is_array(), "bed" => v.is_object(), _ => false });
     if v.get("bed").is_none() { return }
     drop(&mut v["bed"], "bed.", &|k, v| match k { "rocky" => within(v, 1.0), "stones" => within(v, 10.0), _ => BEDS.contains(&k) && v.is_object() });
-    for k in BEDS { if v["bed"].get(k).is_some() { drop(&mut v["bed"][k], &format!("bed.{k}."), &|k, v| match k { "dark" | "light" | "stain" => colour(v).is_some(), "stained" => within(v, 1.0), _ => false }) } }
+    for k in BEDS { if v["bed"].get(k).is_some() { drop(&mut v["bed"][k], &format!("bed.{k}."), &|k, v| match k { "dark" | "light" | "stain" => colour(v).is_some(), "stained" | "grayed" | "grain" => within(v, 1.0), _ => false }) } }
 }
 fn lay(over: &mut Value, v: &Value) {
     match (over, v) { (Value::Object(a), Value::Object(b)) => for (k, v) in b { lay(a.entry(k.clone()).or_insert(Value::Null), v) }, (a, b) => *a = b.clone() }
@@ -204,7 +204,7 @@ mod tests {
     fn our_files_have_nothing_wrong_and_the_general_one_has_everything() {
         assert_eq!(Regions::default().notes, Vec::<String>::new());
         let g: Value = serde_json::from_str(FILES[0]).unwrap();
-        for k in BEDS { for c in ["dark", "light", "stain"] { assert!(colour(&g["bed"][k][c]).is_some(), "{k} {c}") } assert!(g["bed"][k]["stained"].is_number()) }
+        for k in BEDS { for c in ["dark", "light", "stain"] { assert!(colour(&g["bed"][k][c]).is_some(), "{k} {c}") } for much in ["stained", "grayed", "grain"] { assert!(g["bed"][k][much].is_number(), "{k} {much}") } }
         assert!(g["bed"]["rocky"].is_number() && g["bed"]["stones"].is_number());
         assert!(FILES.iter().all(|t| serde_json::from_str::<Value>(t).unwrap()["id"].is_string()));
     }
@@ -257,9 +257,9 @@ mod tests {
         let dark = |more: &[(By, Value)]| { let r = of(HERE, Value::Null, more); r.table()[usize::from(r.bed(Some("sand"), 0.25, [0.0; 2]).group) * 4 + 1] };
         let ours = dark(&[]);
         let (plugin, game) = (dark(&[(By::Plugin, red("#ff0000"))]), dark(&[(By::Game, red("#0000ff")), (By::Plugin, red("#ff0000"))]));
-        assert_eq!((plugin[0], game[0]), ([1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]));
+        assert_eq!((&plugin[0][..3], &game[0][..3]), (&[1.0, 0.0, 0.0][..], &[0.0, 0.0, 1.0][..]));
         // what they do not say stays
-        assert_eq!((plugin[1], plugin[2]), (ours[1], ours[2]));
+        assert_eq!((plugin[0][3], plugin[1], plugin[2]), (ours[0][3], ours[1], ours[2]));
         // a game's word on a whole region goes before ours on a kind of ground
         assert_eq!(dark(&[(By::Game, json!({ "id": "general", "bed": { "sand": { "dark": "#ffffff" } } }))])[0][0], 1.0);
     }

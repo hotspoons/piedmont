@@ -2,9 +2,9 @@
   "id": "coastal-plain", "kind": "ground", "in": "us", "name": "Coastal plain", "rock": ["sand"], "province": ["COASTAL PLAIN"],
   "bed": {
     "rocky": 0.25, "stones": 0.1,
-    "mud": { "dark": "#3a3129", "light": "#564a40", "stain": "#5c5953", "stained": 0.5 },
-    "sand": { "dark": "#43372d", "light": "#6f5d4c", "stain": "#694431", "stained": 0.45 },
-    "gravel": { "dark": "#483d34", "light": "#74624f", "stain": "#644231", "stained": 0.4 },
-    "rock": { "dark": "#4a4038", "light": "#70614f", "stain": "#644231", "stained": 0.35 }
+    "mud": { "dark": "#39312a", "light": "#554b42", "stain": "#584437", "stained": 0.4, "grayed": 0.65, "grain": 0.4 },
+    "sand": { "dark": "#41372e", "light": "#6c5f51", "stain": "#654838", "stained": 0.6, "grayed": 0.65, "grain": 0.7 },
+    "gravel": { "dark": "#473d35", "light": "#726352", "stain": "#60473a", "stained": 0.5, "grayed": 0.6, "grain": 0.5 },
+    "rock": { "dark": "#4a4139", "light": "#6e6152", "stain": "#60473a", "stained": 0.4, "grayed": 0.6, "grain": 0.0 }
   }
 }
