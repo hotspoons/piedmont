@@ -57,6 +57,8 @@ impl Tile {
     pub fn place(&self, x: f64, z: f64) -> Option<([f64; 2], f64)> { self.find(x, z, 10.0).map(|(u, v, h)| ([u / (self.cols - 1) as f64, v / (self.rows - 1) as f64], self.cut(x, z, h))) }
     /// the same without asking how high it is there, which near a stream takes long
     pub fn over(&self, x: f64, z: f64) -> Option<[f64; 2]> { self.find(x, z, 10.0).map(|(u, v, _)| [u / (self.cols - 1) as f64, v / (self.rows - 1) as f64]) }
+    /// the lowest of its posts
+    pub fn lowest(&self) -> f64 { f64::from(self.mesh.pos.iter().skip(1).step_by(3).copied().fold(f32::MAX, f32::min)) }
     /// how much further on `over` is for each metre east, and for each metre south, all over the tile nearly
     pub fn paces(&self) -> [[f64; 2]; 2] {
         let det = self.along[0] * self.down[1] - self.along[1] * self.down[0];

@@ -98,6 +98,28 @@ fn a_barrier_that_stops_a_car_gives_way_to_a_lorry() {
     let w = go(&mut g, 4.0);
     assert!(!g.world.solid.wreck.all.is_empty() && w.at[0] > 24.0 && w.up > 0.8, "{id} {:?} {:?} {}", w.at, w.fast, w.up);
 }
+/// What a car does at a barrier, by its speed, planted just now and half a second before: `--ignored --nocapture barrier`
+#[test]
+#[ignore = "a table to read"]
+fn barrier() {
+    for id in ["drive", "everyday-car", "plain-van", "supercar"] {
+        for tenth in (80..=340).step_by(10) {
+            let fast = f64::from(tenth) / 10.0;
+            for wait in [0, 30] {
+                let mut g = road(id, [0.01, 0.0], &across(600.0));
+                for _ in 0..wait { g.frame(1.0 / 60.0); }
+                let w = &mut g.world;
+                let c = w.car.as_ref().unwrap();
+                let was = c.velocity(&w.physics);
+                c.shove(&mut w.physics, [fast - was[0], 0.0, -was[2]], [0.0; 3]);
+                let went = go(&mut g, 4.0);
+                let c = g.world.car.as_ref().unwrap();
+                let up = (*g.world.physics.bodies[c.body].rotation() * piedmont_engine::rapier3d::math::Vector::new(0.0, 1.0, 0.0)).y;
+                println!("BARRIER {id} {fast} wait {wait}: x {:.1} y {:.1} over {:.1} worst {:.2} last {up:.2} broke {} damage {:.2}", went.at[0], went.at[1], went.over, went.up, g.world.solid.wreck.all.len(), c.state.damage);
+            }
+        }
+    }
+}
 #[test]
 fn against_what_cannot_move_it_goes_over_end_over_end() {
     let mut wall = Post::new([24.0, 0.0], 0.1, 0.5, 9.0);

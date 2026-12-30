@@ -2,7 +2,7 @@
 //! same on a flat one, from everywhere, is engine/tests/strikes.rs.
 use piedmont::{engine::{car::V, clock::Times, modes::place::From, solid::foot, stand::Post, Game, Start}, gpu};
 use piedmont_os::{Disk, Place};
-use piedmont_render::{Scene, COLOR};
+use piedmont_render::{way, Corner, Foot, Part, Photo, Piece, Scene, Tree, COLOR};
 use piedmont_view::{light::{Sun, SEASONS}, Dress};
 use std::time::Instant;
 const DT: f64 = 1.0 / 60.0;
@@ -15,7 +15,8 @@ fn hang(g: &mut Game, at: V) {
 }
 /// the key, with that in the middle of the picture; where it went off
 fn fire(g: &mut Game, at: V, to: V, t: &mut Times) -> Option<V> {
-    let was = g.world.arms.landed;
+    let (was, fired) = (g.world.arms.landed, g.world.arms.fired);
+    assert!(g.world.reaches(true, to), "nobody could fire at {to:.0?} from {at:.0?}");
     let c = &mut g.world.camera;
     (c.taken, c.eye, c.at) = (true, [at[0], at[1] + 4.0, at[2] + 13.0], to);
     hang(g, at);
@@ -30,6 +31,7 @@ fn fire(g: &mut Game, at: V, to: V, t: &mut Times) -> Option<V> {
         hang(g, at);
         if g.world.arms.landed > was { break }
     }
+    assert_eq!(g.world.arms.fired, fired + 1);
     (g.world.arms.landed > was).then_some(g.world.arms.last).flatten()
 }
 /// `PIEDMONT_SHOTS`: a folder for the pictures
@@ -77,12 +79,18 @@ fn a_helicopter_hits_what_it_fires_at() {
         }
         // somebody in the traffic, wherever it is by the time the missile is there: it is led by where it will be
         let seat = |g: &Game, i: usize| g.world.traffic.as_ref().unwrap().seat(i, g.world.site.as_ref().unwrap());
-        let slow = (0..g.world.traffic.as_ref().unwrap().len()).filter(|i| { let q = seat(&g, *i); q.seen && !g.world.traffic.as_ref().unwrap().t.d.cars[*i].out && (q.at[0] - mid[0]).hypot(q.at[2] - mid[2]) < 250.0 }).min_by(|a, b| { let v = |i: usize| g.world.traffic.as_ref().unwrap().t.d.cars[i].v; v(*a).total_cmp(&v(*b)) });
+        let ahead = |g: &Game, i: usize| {
+            let (q, v) = (seat(g, i), g.world.traffic.as_ref().unwrap().t.d.cars[i].v);
+            let far = (0..3).map(|k| (q.at[k] - at[k]).powi(2)).sum::<f64>().sqrt() / 120.0 * v;
+            [q.at[0] + q.yaw.cos() * far, q.at[1] + 0.5, q.at[2] + q.yaw.sin() * far]
+        };
+        // (the slowest that it can fire at from there: not one far behind it)
+        let slow = (0..g.world.traffic.as_ref().unwrap().len()).filter(|i| { let q = seat(&g, *i); q.seen && !g.world.traffic.as_ref().unwrap().t.d.cars[*i].out && g.world.reaches(true, ahead(&g, *i)) && (q.at[0] - mid[0]).hypot(q.at[2] - mid[2]) < 250.0 }).min_by(|a, b| { let v = |i: usize| g.world.traffic.as_ref().unwrap().t.d.cars[i].v; v(*a).total_cmp(&v(*b)) });
         if let Some(i) = slow {
             shots += 1;
             let (q, v) = (seat(&g, i), g.world.traffic.as_ref().unwrap().t.d.cars[i].v);
-            let far = (0..3).map(|k| (q.at[k] - at[k]).powi(2)).sum::<f64>().sqrt() / 120.0 * v;
-            let landed = fire(&mut g, at, [q.at[0] + q.yaw.cos() * far, q.at[1] + 0.5, q.at[2] + q.yaw.sin() * far], &mut busy);
+            let to = ahead(&g, i);
+            let landed = fire(&mut g, at, to, &mut busy);
             if !g.world.arms.flung.iter().any(|f| f.i == i) { bad.push(format!("a car at {v:.1} m/s from {high} m up, {:.0?}: it went off at {landed:.1?}", q.at)) }
         } else { println!("no traffic near") }
         let car = g.world.parked(mid[0], mid[2], 250.0).next().cloned();
@@ -184,6 +192,7 @@ fn many_missiles_into_a_town() {
         g.world.set_mode("helicopter", Some(From { at, yaw: 0.0, vel: [0.0; 3], exact: true })).unwrap();
         for _ in 0..150 { hang(&mut g, at); g.frame(DT); dress.sync(&gpu, &mut s, g.world.site.as_mut(), true); }
         let own = g.world.barrels(true)[0].own;
+        let whole = s.standing();
         let (mut wall, mut core, mut slow) = (Times::default(), Times::default(), vec![]);
         for i in 0..1500 {
             // (one in every eighth picture)
@@ -207,5 +216,52 @@ fn many_missiles_into_a_town() {
         slow.sort_by(|a, b| b.1.total_cmp(&a.1));
         for (c, w, l, i, n, down) in &slow[..6] { println!("  picture {i}: {:.2} ms, {:.2} on a core, {:.2} in line for one; {n} landed, {down} down", w * 1e3, c * 1e3, l * 1e3) }
         assert!(g.world.arms.landed >= 80);
+        // repaired: all that is drawn stands as before, and what is solid too
+        let mut look = |g: &Game, s: &mut Scene, when: &str| {
+            let canvas = gpu.canvas([960, 540]);
+            for _ in 0..3 { piedmont_view::draw(&gpu, s, &mut Sun::default(), &g.world, None, None, &canvas.create_view(&Default::default()), [960, 540]); gpu::finish(&gpu).unwrap() }
+            let dir = std::env::var("PIEDMONT_SHOTS").unwrap_or(std::env::temp_dir().display().to_string());
+            if round == 0 { gpu::shot(&gpu, &canvas, std::path::Path::new(&format!("{dir}/town-{when}.png"))).unwrap() }
+        };
+        let c = &mut g.world.camera;
+        (c.taken, c.eye, c.at, c.up, c.fov) = (true, [mid[0], mid[1] + 60.0, mid[2] + 110.0], mid, [0.0, 1.0, 0.0], 60.0);
+        look(&g, &mut s, "struck");
+        let (down, left) = (g.world.solid.gone.len(), s.standing());
+        let now = Instant::now();
+        assert_eq!(g.world.mend(None), down);
+        println!("  {down} raised in {:.2} ms; trees and things drawn: {whole:?} before, {left:?} after the missiles", now.elapsed().as_secs_f64() * 1e3);
+        look(&g, &mut s, "asked");
+        for _ in 0..30 { hang(&mut g, at); g.frame(DT); dress.sync(&gpu, &mut s, g.world.site.as_mut(), true); }
+        look(&g, &mut s, "mended");
+        assert!(down > 0 && left[0] < whole[0], "nothing fell");
+        assert_eq!(s.standing(), whole, "not all of it is drawn again");
+        assert!(g.world.solid.gone.is_empty() && s.gone.is_empty() && g.world.solid.wreck.all.is_empty() && g.world.standing.loose.is_empty());
     }
+}
+/// A piece of the map can be there and not be drawn, for coarser ground lies over it. A tree that is broken goes from it too, and once
+/// it is repaired that piece is made anew like the others: it would have come back without its tree.
+#[test]
+#[ignore = "needs a card, or VK_DRIVER_FILES with one of software"]
+fn what_is_repaired_stands_also_where_nothing_was_drawn() {
+    let (gpu, _) = gpu::open(gpu::instance(gpu::backends(None).unwrap()), None, false).unwrap();
+    let mut s = Scene::new(&gpu, COLOR, &piedmont_view::stuff());
+    let (seen, veiled, at) = ((1, 1), (1, 2), [80, 0]);
+    let piece = || Piece {
+        ground: vec![Corner { at: [0.0; 3], n: way([0.0, 1.0, 0.0]), uv: [0.0; 2] }; 3], idx: vec![0, 1, 2], photo: Some(Photo::default()),
+        trees: vec![Tree { at: [8.0, 0.0, 0.0], tall: 10.0, set: [0; 4], turn: [0; 2], lean: [0; 2] }], feet: vec![Foot { at, part: Part::Tree(0) }], ..Piece::default()
+    };
+    for k in [seen, veiled] { s.put(&gpu, k, &piece()) }
+    assert_eq!(s.standing()[0], 2);
+    s.veil(&[veiled].into());
+    s.lose(&gpu, at);
+    s.veil(&Default::default());
+    assert_eq!(s.standing()[0], 0, "it is gone from both");
+    s.veil(&[veiled].into());
+    s.raise(&[at]);
+    // (as `Dress` does it)
+    let anew = s.stale();
+    assert_eq!(anew, [seen, veiled].into(), "these are made anew");
+    for k in anew { s.put(&gpu, k, &piece()) }
+    s.veil(&Default::default());
+    assert_eq!(s.standing()[0], 2, "and it stands on both");
 }
