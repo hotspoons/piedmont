@@ -277,6 +277,23 @@ fn busy_rows() {
     let bad: Vec<String> = rows().iter().filter(|t| t.r.scene == "traffic" && go(&mut put(t.id, t.r.key, t.r.range[0])) == go(&mut put(t.id, t.r.key, t.r.range[1]))).map(|t| format!("{}.{}", t.id, t.r.key)).collect();
     assert_eq!(bad, Vec::<String>::new(), "they change nothing in \"traffic\"");
 }
+/// the nearest parked car is struck, and then one is so far off for ten seconds and looks away: how many are still gone
+fn away_from_struck(g: &mut Game, far: f64, set: &mut dyn FnMut(&mut dyn Tuned)) -> usize {
+    g.world.tuned(set);
+    let home = g.world.here();
+    let c = g.world.parked(home[0], home[2], 400.0).min_by(|a, b| { let d = |c: &piedmont::engine::parked::Parked| (c.at[0] - home[0]).hypot(c.at[2] - home[2]); d(a).total_cmp(&d(b)) }).expect("nobody has parked here").at;
+    let b = g.world.arms.numbers.blast;
+    g.world.blast([c[0] + 1.0, c[1] + 0.3, c[2]], b);
+    for _ in 0..180 { g.frame(DT); }
+    assert!(!g.world.standing.loose.is_empty(), "it was not struck");
+    g.world.place(c[0] + far, c[2], 0.0);
+    for _ in 0..600 { let at = g.world.here(); let v = &mut g.world.camera; (v.taken, v.eye, v.at) = (true, [at[0], at[1] + 2.0, at[2]], [at[0] + 100.0, at[1] + 2.0, at[2]]); g.frame(DT); }
+    let n = g.world.standing.loose.len();
+    g.world.camera.taken = false;
+    g.world.place(home[0], home[2], 0.0);
+    for _ in 0..60 { g.frame(DT); }
+    n
+}
 fn seen(scene: &'static str) {
     let from = Instant::now();
     if scene == "traffic" { return busy_rows() }
@@ -287,6 +304,13 @@ fn seen(scene: &'static str) {
     if scene == "town" {
         // who is about, once the game has seen to it
         for t in mine {
+            // (how far off one has to be until a place is filled again, no walker knows: a car is struck, and then one is between the two)
+            if t.id == "parked" {
+                let [a, b] = [t.r.range[0], t.r.range[1]].map(|v| away_from_struck(&mut st.g, (t.r.range[0] + t.r.range[1]) / 2.0, &mut put(t.id, t.r.key, v)));
+                println!("{}.{}: {a} struck cars still gone and {b}", t.id, t.r.key);
+                if a == b { bad.push(format!("{}.{}", t.id, t.r.key)) }
+                continue
+            }
             let [a, b] = [t.r.range[0], t.r.range[1]].map(|v| { st.g.world.tuned(&mut put(t.id, t.r.key, v)); for _ in 0..600 { st.g.frame(DT); } st.g.world.people.all.len() });
             println!("{}.{}: {a} people and {b}", t.id, t.r.key);
             if a == b { bad.push(format!("{}.{}", t.id, t.r.key)) }
