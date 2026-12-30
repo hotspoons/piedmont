@@ -82,7 +82,7 @@ and a triangle; `rows[custom_data + part]` says what the corners of that part me
 | | structure | cut out | made again |
 |---|---|---|---|
 | ground, streets, buildings, water of a piece | one for a piece, a part for each | no | when the piece comes |
-| ground far off | one for each quarter of a tile, because pieces near by take the place of a quarter | no | when it comes |
+| ground far off | one for each quarter of a tile, because pieces near by take the place of a quarter; where finer ground covers only some of its squares, another for that quarter without those (`World::cut`) | no | when it comes, and when what covers it is another |
 | trees | one for a kind, leaves and wood as parts | leaves | when the kind has grown |
 | cars, people, animals, signs, masts | one for a shape | no | never: they move as a whole |
 | grass, clumps, fallen leaves | one for a patch of 4 m or 16 m, planted on the card | no | when the eye comes near, and with each step of its density |
@@ -249,6 +249,9 @@ is sent only when one is done; if the time is up in between, the rest is never s
 
 **Slower than one would like**: if the card takes more than 100 ms a picture for four seconds, rays go down one step (ultra, high, medium,
 low, then fewer dots), and the menu and the log say so.
+
+**To see it as in play**: `--film 8,20 --look <from> --look <to> --shot x.png` goes from place to place in 8 s at 20 pictures a second (without `--look` it drives, by `--auto` or `--keys`), writes
+every half second's picture, and says at the end how long a picture took and, by the card's clock, its tracing and denoising. `--shot` alone draws the clouds seventeen times and gathers many pictures, so its time says nothing of play.
 
 **To measure light**: `PIEDMONT_RAYS_SHOW=` `light` shows in place of the picture what light falls on what one sees, as white walls would send it back; `around` the same without
 the sun and lamps, which is what other renderers call ambient light and its occlusion; `floor` that of level ground alone, whose mean the log then says (with `--rays still`);
