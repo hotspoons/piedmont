@@ -59,6 +59,9 @@ COVERED = 0.8
 #: m: how far off the line its polygon may still be, and the side of a reach of a wide river that falls
 OFF_BANK_M = 12.0
 REACH_M = 400.0
+#: how much of a stream's roughness counts where its rock is not known: no more than on sand. The game's regions know
+#: better (docs/dev/regions.md), and see by `rocky` in the file what was counted here
+UNKNOWN = 0.25
 
 
 def _num(v) -> float | None:
@@ -246,9 +249,9 @@ def _inside(hz: _Heights, g) -> np.ndarray:
 
 def _rock_at(cache: Path | None, frame: Frame, x: float, y: float) -> tuple[str | None, float]:
     """The rock kit's type under a point and how much the ground there lets a stream be rocky (1 on rock, a
-    quarter on the sand of the coastal plain, between them where nobody knows)."""
+    quarter on the sand of the coastal plain, and `UNKNOWN` where nobody knows). Whatever goes wrong is not knowing."""
     if cache is None:
-        return None, 0.8
+        return None, UNKNOWN
     from . import geology
     from .cuts import rock_type
 
@@ -256,13 +259,13 @@ def _rock_at(cache: Path | None, frame: Frame, x: float, y: float) -> tuple[str 
     try:
         # to a hundredth of a degree: a kilometre is finer than the maps are, and neighbours share an answer
         units = geology._get({"lat": f"{lat:.2f}", "lng": f"{lon:.2f}"}, cache)["success"]["data"]
+        # the map that is drawn finest says it; what a stream has cut through is under the loose cover that is named first
+        said = [t for t in (rock_type(u.get("lith"), u.get("descrip")) for u in units) if t != "unknown"]
     except Exception:
-        return None, 0.8
-    # the map that is drawn finest says it; what a stream has cut through is under the loose cover that is named first
-    said = [t for t in (rock_type(u.get("lith"), u.get("descrip")) for u in units) if t != "unknown"]
+        return None, UNKNOWN
     hard = [t for t in said if t != "sand"]
     if not said:
-        return None, 0.8
+        return None, UNKNOWN
     if len(hard) * 2 >= len(said):
         return max(set(hard), key=hard.count), 1.0
     return "sand", 0.25
@@ -358,7 +361,7 @@ def measure(site_dir: Path, cache: Path | None = None, out_dir: Path | None = No
                 ends = P[[0, -1]].copy()
                 P = np.column_stack([_soft(P[:, 0], 1.0), _soft(P[:, 1], 1.0)])
                 P[[0, -1]] = ends
-        rock, sand, got = None, 0.8, None
+        rock, sand, got = None, UNKNOWN, None
         if not culvert:
             mid = P[len(P) // 2]
             rock, sand = _rock_at(cache, frame, float(mid[0]), float(mid[1]))
@@ -437,7 +440,7 @@ def measure(site_dir: Path, cache: Path | None = None, out_dir: Path | None = No
 
     n_falls = sum(sum(f["kind"] == "falls" for f in ln["falls"]) for ln in lines)
     n_rapids = sum(sum(f["kind"] == "rapids" for f in ln["falls"]) for ln in lines)
-    out = {"thresholds": {"step_m": STEP_M, "snap_m": SNAP_M, "fall_window_m": FALL_WINDOW, "fall_drop_m": FALL_DROP, "widths": WIDTHS}, "lines": lines, "areas": areas, "summary": {"lines": len(lines), "length_m": round(sum(ln["length_m"] for ln in lines), 1), "falls": n_falls, "rapids": n_rapids, "areas": len(areas), "kinds": sorted({ln["kind"] for ln in lines})}}
+    out = {"thresholds": {"step_m": STEP_M, "snap_m": SNAP_M, "fall_window_m": FALL_WINDOW, "fall_drop_m": FALL_DROP, "widths": WIDTHS}, "lines": lines, "areas": areas, "summary": {"lines": len(lines), "length_m": round(sum(ln["length_m"] for ln in lines), 1), "falls": n_falls, "rapids": n_rapids, "areas": len(areas), "unknown_rock": sum(bool(ln.get("bed")) and not ln.get("rock") for ln in lines), "kinds": sorted({ln["kind"] for ln in lines})}}
     hz.close()
     write_atomic((out_dir or site_dir) / "water.json", json.dumps(out))
     return out

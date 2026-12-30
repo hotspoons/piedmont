@@ -7,7 +7,9 @@ from pathlib import Path
 import numpy as np
 
 from piedmont_bake import streambed as S
-from piedmont_bake.water import _course, held, put
+from piedmont_bake import geology
+from piedmont_bake.geo import Frame
+from piedmont_bake.water import UNKNOWN, _course, _rock_at, held, put
 
 
 class Survey:
@@ -71,6 +73,42 @@ class Channel(unittest.TestCase):
         self.assertTrue(all(isinstance(v, int) and v >= 0 for v in f["banks"]))
         self.assertEqual(len(f["rough"]), len(c["P"]))
         self.assertIn(f["bed"], ("rocky", "gravel", "sandy", "muddy"))
+
+
+class Rock(unittest.TestCase):
+    def said(self, answer):
+        """What `_rock_at` makes of an answer of the geology service, or of its failing."""
+        def get(params, cache):
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        was, geology._get = geology._get, get
+        try:
+            return _rock_at(Path("."), Frame.at(-100.0, 40.0), 0.0, 0.0)
+        finally:
+            geology._get = was
+
+    def units(self, *lith):
+        return {"success": {"data": [{"lith": q} for q in lith]}}
+
+    def test_what_nobody_knows_is_no_rock_and_stops_nothing(self):
+        for a in (OSError("no network"), {}, {"success": None}, {"success": {"data": None}}, {"success": {"data": ["?"]}}, self.units(), self.units(None, "")):
+            self.assertEqual(self.said(a), (None, UNKNOWN), a)
+        self.assertEqual(_rock_at(None, None, 0.0, 0.0), (None, UNKNOWN))
+        self.assertLessEqual(UNKNOWN, self.said(self.units("sand"))[1])
+
+    def test_rock_and_sand_are_what_they_were(self):
+        self.assertEqual(self.said(self.units("schist")), ("schist", 1.0))
+        self.assertEqual(self.said(self.units("sand, clay", "silt")), ("sand", 0.25))
+        # what the largest map lists of the Potomac Group
+        self.assertEqual(self.said(self.units("Major:{sand}, Minor:{gravel,silt,clay}")), ("sand", 0.25))
+
+    def test_a_steep_stream_is_rocky_on_rock_alone(self):
+        def bed(sand, rock):
+            f = S.fields(S.measure_channel(LINE, Survey(fall=0.03), "stream", 4.0, _course, None, sand), sand, rock)
+            return f["bed"], f["rocky"]
+        self.assertEqual(bed(1.0, "schist"), ("rocky", 1.0))
+        self.assertEqual(bed(UNKNOWN, None), ("sandy", UNKNOWN))
 
 
 class Installed(unittest.TestCase):
