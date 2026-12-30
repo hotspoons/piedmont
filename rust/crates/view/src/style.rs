@@ -154,13 +154,8 @@ impl<'a> Brush<'a> {
     pub fn text(&mut self, x: f32, mid: f32, s: &str, em: f32, bold: bool, tone: Tone) -> f32 {
         let (u, mut ink, [sx, sy]) = (self.u, tone.ink(), self.size);
         ink[3] *= self.fade;
-        let (mut at, foot) = (x * u, ((mid + 0.35 * em) * u).round());
-        for c in s.chars() {
-            let (cut, next) = self.pen.put(c, bold, em * u, at);
-            if let Some((c, at)) = cut { let [w, h] = c.size.map(f32::from); self.out.push(Rect { at: [(at + c.off[0]) / sx, (foot + c.off[1]) / sy, w / sx, h / sy], ink, uv: [f32::from(c.from[0]), f32::from(c.from[1]), w, h], shape: [0.0; 4] }) }
-            at = next
-        }
-        at / u
+        let (out, foot) = (&mut *self.out, ((mid + 0.35 * em) * u).round());
+        self.pen.put(s, bold, em * u, x * u, |c, [x, y]| { let [w, h] = c.size.map(f32::from); out.push(Rect { at: [x / sx, (foot + y) / sy, w / sx, h / sy], ink, uv: [f32::from(c.from[0]), f32::from(c.from[1]), w, h], shape: [0.0; 4] }) }) / u
     }
     fn icon(&mut self, x: f32, mid: f32, name: &str, side: f32, tone: Tone) { if let Some(c) = icon(name) { self.text(x, mid + side * 0.15, c.encode_utf8(&mut [0; 4]), side, false, tone); } }
     /// as much of a line as there is room for

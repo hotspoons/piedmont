@@ -54,6 +54,7 @@ def third(target: str, features: list[str], more: list[tuple[str, list[Path]]], 
     add("the way traffic drives (slop-newyork)", [RUST / "crates/core/src/LICENSE-slop-newyork"])
     add("the way trees grow (ez-tree)", [RUST / "crates/view/src/trees/LICENSE-ez-tree"])
     add("the letters IBM Plex Sans", [RUST / "crates/view/fonts/LICENSE-IBM-Plex.txt"])
+    add("the menu's icons, Phosphor", [RUST / "crates/view/fonts/LICENSE-Phosphor.txt"])
     add("the letters Overpass", [RUST / "crates/view/fonts/LICENSE-Overpass.txt"])
     # what the TypeScript games' modules were bundled from
     for n in sorted({n for f in (RUST / "dist" / "lib").rglob("*.js") for n in re.findall(r"node_modules/((?:@[\w.-]+/)?[\w.-]+)/", f.read_text())}):

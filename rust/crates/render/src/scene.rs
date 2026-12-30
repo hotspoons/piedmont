@@ -119,7 +119,7 @@ impl Scene {
     }
     /// the sheet of letters, where it is another than it was; one empty dot when there is none
     fn write(&mut self, g: &Gpu, l: Option<Letters>) {
-        let l = l.unwrap_or(Letters { side: 1, ink: &[0], stamp: 0 });
+        let l = l.unwrap_or(Letters { side: 1, ink: &[0], stamp: 0, since: (0, 0) });
         let had = self.letters.1.as_ref().map(|t| t.0.width());
         if had.is_some() && (l.stamp == 0 || self.letters.2 == l.stamp) { return }
         if had != Some(l.side) {
@@ -128,7 +128,9 @@ impl Scene {
             self.letters.1 = Some((t, group))
         }
         let t = &self.letters.1.as_ref().unwrap().0;
-        g.queue.write_texture(t.as_image_copy(), l.ink, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(l.side), rows_per_image: None }, t.size());
+        // (one more letter is a few rows, and not the whole sheet)
+        let from = if had == Some(l.side) && self.letters.2 == l.since.0 { l.since.1.min(l.side - 1) } else { 0 };
+        g.queue.write_texture(wgpu::TexelCopyTextureInfo { origin: wgpu::Origin3d { x: 0, y: from, z: 0 }, ..t.as_image_copy() }, &l.ink[(from * l.side) as usize..], wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(l.side), rows_per_image: None }, wgpu::Extent3d { width: l.side, height: l.side - from, depth_or_array_layers: 1 });
         self.letters.2 = l.stamp
     }
     /// the same pieces, to be drawn on another format

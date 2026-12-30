@@ -190,6 +190,7 @@ for a font, or for anything else.
 |---|---|---|---|
 | [IBM Plex Sans](https://fonts.google.com/specimen/IBM+Plex+Sans) | OFL 1.1 | IBM / Mike Abbink, Bold Monday | the game's interface |
 | [IBM Plex Mono](https://fonts.google.com/specimen/IBM+Plex+Mono) | OFL 1.1 | IBM / Mike Abbink, Bold Monday | the game's interface |
+| [Phosphor Icons](https://github.com/phosphor-icons/core) | MIT | Phosphor Icons | the icons of the Rust game's menu |
 
 The OFL's one real condition is that the licence text travel with the font, and
 it does — `LICENSES.txt` sits in the same directory as the `woff2` files and is

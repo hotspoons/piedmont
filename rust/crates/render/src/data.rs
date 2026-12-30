@@ -113,9 +113,9 @@ pub struct Veil { pub at: [f32; 3], pub ink: [f32; 4], pub more: [f32; 4] }
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Rect { pub at: [f32; 4], pub ink: [f32; 4], pub uv: [f32; 4], pub shape: [f32; 4] }
-/// the sheet letters are on: `side` by `side`, a byte a dot; `stamp` is another whenever it is
+/// the sheet letters are on: `side` by `side`, a byte a dot; `stamp` is another whenever it is; `since`: whoever has the one with that stamp needs only the rows from there on
 #[derive(Clone, Copy)]
-pub struct Letters<'a> { pub side: u32, pub ink: &'a [u8], pub stamp: u64 }
+pub struct Letters<'a> { pub side: u32, pub ink: &'a [u8], pub stamp: u64, pub since: (u64, u32) }
 pub(crate) type V = [f64; 3];
 /// where a picture is taken from, what is in its middle, what is up in it, and how many degrees it is high
 #[derive(Clone, Copy, Debug)]
