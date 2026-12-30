@@ -17,7 +17,7 @@ use std::{path::Path, time::Instant};
 const DT: f64 = 1.0 / 60.0;
 const SIZE: [u32; 2] = [320, 180];
 const PLAYED: [&str; 6] = ["drive", "fly", "weather", "people", "arms", "heard"];
-const SEEN: [&str; 16] = ["shore", "traffic", "sky", "storm", "day", "street", "high", "sun", "evening", "night", "moon", "rain", "clouds", "meadow", "autumn", "town"];
+const SEEN: [&str; 17] = ["burner", "shore", "traffic", "sky", "storm", "day", "street", "high", "sun", "evening", "night", "moon", "rain", "clouds", "meadow", "autumn", "town"];
 
 /// sets one number wherever its owner is
 fn put(id: &'static str, key: &'static str, v: f64) -> impl FnMut(&mut dyn Tuned) { move |o: &mut dyn Tuned| if o.id() == id { o.set(key, v) } }
@@ -166,12 +166,23 @@ fn stage(scene: &'static str) -> Result<Stage, String> {
     let gpu = gpu::open(i, None, false)?.0;
     println!("{scene}: {}", gpu.say());
     // 21 June 2026 is day 20,625, and the moon is full eight days on
-    let (day, hour, season) = match scene { "evening" | "sun" => (20_625, 19.0, 2), "night" => (20_625 - 6, 23.0, 2), "moon" => (20_625 + 8, 23.5, 2), "autumn" => (20_752, 14.0, 3), _ => (20_625, 14.0, 2) };
+    let (day, hour, season) = match scene { "evening" | "sun" => (20_625, 19.0, 2), "night" | "burner" => (20_625 - 6, 23.0, 2), "moon" => (20_625 + 8, 23.5, 2), "autumn" => (20_752, 14.0, 3), _ => (20_625, 14.0, 2) };
     let weather = match scene { "rain" => Choice::Rain, "clouds" | "sky" => Choice::Cloudy, "storm" => Choice::Storm, _ => Choice::Clear };
     let mut g = Game::new(Start { traffic: 0, weather, date: Some(by_the_sun(day, hour, site.place[0])), ..Start::default() }, Some(site))?;
     g.world.patient = true;
     g.ready(true)?;
     for _ in 0..30 { g.frame(DT); }
+    // a jet on its burner, from beside it and behind
+    let jet = (scene == "burner").then(|| {
+        g.world.set_mode("jet", None).unwrap();
+        g.world.input.press("KeyW"); g.world.input.press("ShiftLeft");
+        for _ in 0..240 { g.frame(DT); }
+        let was = g.world.here();
+        g.frame(DT);
+        let at = g.world.here();
+        let d = [at[0] - was[0], at[2] - was[2]].map(|v| v / (at[0] - was[0]).hypot(at[2] - was[2]));
+        ([at[0] - d[0] * 17.0 - d[1] * 9.0, at[1] + 3.5, at[2] - d[1] * 17.0 + d[0] * 9.0], [at[0] - d[0] * 8.0, at[1] + 1.0, at[2] - d[1] * 8.0])
+    });
     let w = &mut g.world;
     // the storm that it rains from hardest, not over one's head and not beyond the haze
     let far = |c: &piedmont::engine::weather::Cell, at: [f64; 3]| (c.x - at[0]).hypot(c.z - at[2]);
@@ -179,6 +190,7 @@ fn stage(scene: &'static str) -> Result<Stage, String> {
     let cell = w.weather.cells.iter().filter(|c| (3000.0..25_000.0).contains(&far(c, here))).max_by(|a, b| a.rain.total_cmp(&b.rain)).map(|c| [(c.x - here[0]) / far(c, here), (c.z - here[2]) / far(c, here)]);
     let (at, c) = (w.here(), &mut w.camera);
     match scene {
+        "burner" => (c.eye, c.at) = jet.unwrap(),
         "clouds" | "sky" => (c.eye, c.at) = ([at[0], at[1] + 6.0, at[2]], [at[0] + 10.0, at[1] + 11.0, at[2]]),
         // over the houses, as far as one sees
         "high" => (c.eye, c.at) = ([at[0], at[1] + 90.0, at[2]], [at[0] + 100.0, at[1] + 80.0, at[2] + 30.0]),
@@ -324,6 +336,7 @@ fn seen(scene: &'static str) {
 #[test] fn heard() { played("heard") }
 #[test] fn arms() { played("arms") }
 #[test] fn people() { played("people") }
+#[test] fn burner() { seen("burner") }
 #[test] fn day() { seen("day") }
 #[test] fn traffic() { seen("traffic") }
 #[test] fn shore() { seen("shore") }
