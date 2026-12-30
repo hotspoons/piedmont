@@ -85,7 +85,7 @@ fn one_gets_on_and_off_every_deck() {
                 let Some(q) = d.rows.iter().min_by(|x, y| (x.s - s).abs().total_cmp(&(y.s - s).abs())) else { continue };
                 // (another deck goes on from there, or the road ends)
                 let on = [q.p[0] + q.d[0] * way * 2.0, q.p[1] + q.d[1] * way * 2.0];
-                if plan.decks.over(on[0], on[1], 0.0).any(|(e, y)| e.road != d.road && (y - q.y).abs() < 1.5) { continue }
+                if if d.under.is_some() { piedmont::engine::tunnel::inside(&plan.decks, d, on, q.y) } else { plan.decks.over(on[0], on[1], 0.0).any(|(e, y)| e.road != d.road && (y - q.y).abs() < 1.5) } { continue }
                 ends.push(((q.p[0] - h[0]).hypot(q.p[1] - h[2]), r.line.clone(), s, way, d.clone()));
             }
         }

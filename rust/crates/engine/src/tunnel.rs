@@ -144,10 +144,21 @@ fn at(d: &Deck, s: f64) -> Row {
 }
 /// Is there another tunnel's road at that place, about as high? (It may be the same road on its way back: a map may have both carriageways of an underpass as one line.)
 fn shared(all: &Decks, but: &Deck, p: P, y: f64) -> bool { all.over(p[0], p[1], 0.0).any(|(e, h)| e.under.is_some() && !std::ptr::eq(&**e, but) && (h - y).abs() < SAME) }
+/// Is that place in another tunnel, about as high, with the hill over it? (Before its mouth its road is a tunnel's as well, and yet lies in the open.)
+pub fn inside(all: &Decks, but: &Deck, p: P, y: f64) -> bool {
+    all.over(p[0], p[1], 0.0).any(|(e, h)| !std::ptr::eq(&**e, but) && (h - y).abs() < SAME && e.under.is_some_and(|[a, b]| {
+        let far = |r: &&Row| (r.p[0] - p[0]).long(r.p[1] - p[1]);
+        e.rows.windows(2).min_by(|v, w| far(&&v[0]).min(far(&&v[1])).total_cmp(&far(&&w[0]).min(far(&&w[1])))).is_some_and(|w| {
+            let d = [w[1].p[0] - w[0].p[0], w[1].p[1] - w[0].p[1]];
+            let s = w[0].s + (w[1].s - w[0].s) * ((p[0] - w[0].p[0]) * d[0] + (p[1] - w[0].p[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(1e-9);
+            s > a && s < b
+        })
+    }))
+}
 /// its two ends, and whether each is in the open: where it is, and the way in, along the road or against it
 fn ends(all: &Decks, d: &Deck) -> [(f64, f64, bool); 2] {
     let [a, b] = d.under.unwrap_or(d.s);
-    [(a, 1.0), (b, -1.0)].map(|(s, way)| { let q = at(d, s); (s, way, !shared(all, d, [q.p[0] - q.d[0] * way * 2.0, q.p[1] - q.d[1] * way * 2.0], q.y)) })
+    [(a, 1.0), (b, -1.0)].map(|(s, way)| { let q = at(d, s); (s, way, !inside(all, d, [q.p[0] - q.d[0] * way * 2.0, q.p[1] - q.d[1] * way * 2.0], q.y)) })
 }
 fn sides(d: &Deck) -> P { [d.off - d.half - LEDGE, d.off + d.half + LEDGE] }
 /// where the ground is cut for all of these
@@ -283,6 +294,22 @@ mod tests {
         assert_eq!(m.iter().filter_map(|m| m.from_inside([95.0, 6.0, 0.0])).count(), 1);
         assert!(p.decks.roofed(150.0, 1.0, 6.5) && !p.decks.roofed(95.0, 1.0, 6.5) && !p.decks.roofed(150.0, 1.0, 14.5));
         assert!(cut([102.0, 9.0, 1.0]) && cut([98.0, 6.0, 1.0]) && cut([98.0, 13.0, 1.0]) && !cut([102.0, 14.0, 1.0]) && !cut([102.0, 9.0, 6.0]) && !cut([110.0, 9.0, 0.0]));
+    }
+    #[test]
+    fn two_that_come_out_beside_each_other_are_both_open() {
+        // (one goes on for three metres more; their asphalt overlaps, as that of two carriageways may)
+        let tube = |id: &str, z: f64, to: f64| {
+            let b = json!({ "id": id, "highway": "primary", "lanes": 3, "oneway": "yes", "under_s": [[40.0, to]], "coords": (0..21).map(|i| [f64::from(i) * 10.0, -z, 0.0]).collect::<Vec<_>>() });
+            let mut r = crate::plan::road(&b, (0..21).map(|i| [f64::from(i) * 10.0, z]).collect());
+            crate::bridge::Bridges::default().of(&b, &mut r);
+            r.decks.clone()
+        };
+        let m = |far: f64, z: f64| { let d = Decks::new([tube("a", 0.0, 100.0), tube("b", z, far)].concat()); move |x: f64, z: f64| d.mouths.iter().any(|m| m.has([x, 2.0, z])) };
+        let open = m(103.0, 6.0);
+        assert!(open(105.0, 10.0) && open(105.0, 0.0) && open(38.0, 0.0) && open(38.0, 10.0));
+        // but where the other goes on under the hill there is no way out
+        let open = m(160.0, 4.0);
+        assert!(!open(105.0, 0.0) && open(162.0, 4.0));
     }
     #[test]
     fn a_street_that_passes_over_the_way_in_keeps_its_ground() {
