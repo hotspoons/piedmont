@@ -4,7 +4,7 @@
 //! kept before it does; the renderer draws those that do, near the eye alone (`lies` in render/src/scene.rs), so the menu's upkeep is felt at once.
 use crate::{drives::Town, figures::{models, root}, kept::Map, kit::Shape, props::put};
 use piedmont_core::Long;
-use piedmont_engine::{files::{breath, looked}, plan::Dense, site::Tile, water::Drawn};
+use piedmont_engine::{files::{breath, looked}, plan::{Close, Dense}, site::Tile, water::Drawn};
 use piedmont_render::{Shapes, Thing, Way};
 
 type S = [f64; 3];
@@ -109,7 +109,7 @@ pub fn shapes(s: &mut Shapes) -> [u32; 10] {
 
 /// one that may lie there: where, which kind, a number of its own, and how much has to lie about for it to
 #[derive(Clone, Copy, Debug)]
-pub struct Bit { x: f64, z: f64, kind: usize, own: f64, need: f64 }
+pub struct Bit { pub x: f64, pub z: f64, kind: usize, own: f64, need: f64 }
 /// What may lie in a square of the map. `keeps`: how likely it is to stay at a place, 1 in a gutter or against a wall and 0 in a lane or a house, and 0 too where it is less than whoever asks has use for; `best`: the most that it is anywhere in the square.
 fn cell(i: i64, j: i64, best: f64, keeps: impl Fn(f64, f64, f64) -> f64) -> Vec<Bit> {
     let mut out = vec![];
@@ -130,16 +130,27 @@ fn cell(i: i64, j: i64, best: f64, keeps: impl Fn(f64, f64, f64) -> f64) -> Vec<
     }
     out
 }
-/// All that may lie on a tile, by squares; on what is drawn there (`ways`), for a road is not where the ground is.
-pub async fn lie(t: &Tile, town: &Town, kept: &Map, water: &Drawn, ways: &[Way], idx: &[u32]) -> Vec<Thing> {
+/// how high a triangle of a street lies where a thing is, if it is under it at all
+pub fn on(b: &Bit, ground: f64, c: [&Way; 3]) -> Option<f64> {
+    let c = c.map(|w| w.at.map(f64::from));
+    let side = |p: usize, q: usize| (c[q][0] - c[p][0]) * (b.z - c[p][2]) - (c[q][2] - c[p][2]) * (b.x - c[p][0]);
+    let d = [side(1, 2), side(2, 0), side(0, 1)];
+    let sum: f64 = d.iter().sum();
+    if sum.abs() < 1e-9 || !(d.iter().all(|v| *v >= 0.0) || d.iter().all(|v| *v <= 0.0)) { return None }
+    let y = (0..3).map(|k| c[k][1] * d[k]).sum::<f64>() / sum;
+    // (not up on a bridge)
+    ((y - ground).abs() < 1.2).then_some(y)
+}
+/// Where all lies that may lie on a tile, by squares, and how high the ground is there.
+pub async fn strew(t: &Tile, town: &Town, water: &Drawn) -> Vec<(Bit, f64)> {
     if !t.fine { return vec![] }
     let plan = &town.plan;
     // `mid`: how far it is from the edge in the middle of its square, and how far off that middle is: mostly that is answer enough; `dense`: the town there
-    let keeps = |x: f64, z: f64, least: f64, [mid, off]: [f64; 2], dense: f64, alone: bool| {
+    let keeps = |x: f64, z: f64, least: f64, [mid, off]: [f64; 2], dense: f64, alone: bool, close: &Close| {
         let paved = |x: f64, z: f64| plan.parked(x, z) || plan.floored_at(x, z, dense);
         // (nor is there any use in how far off exactly a lawn's kerb is, for what would only lie at it)
         if least > 0.2 && mid - off > 1.1 && !paved(x, z) { return 0.0 }
-        let d = if mid - off > 4.0 { 5.0 } else if mid + off < -0.75 { return 0.0 } else { plan.edge_in(x, z, 4.0).unwrap_or(5.0) };
+        let d = if mid - off > 4.0 { 5.0 } else if mid + off < -0.75 { return 0.0 } else { close.edge_in(x, z, 4.0).unwrap_or(5.0) };
         // (the wheels blow it out of the lanes, and the kerb stops it)
         if d < -0.75 { return 0.0 }
         let shut = || !alone && (plan.inside(x, z, 0.05) || t.beds.get().is_some_and(|b| b.wet(x, z, 0.4)));
@@ -154,57 +165,28 @@ pub async fn lie(t: &Tile, town: &Town, kept: &Map, water: &Drawn, ways: &[Way],
     let n = [0, 1].map(|i| (lo[i] / CELL).floor() as i64..=(hi[i] / CELL).floor() as i64);
     let mut bits: Vec<(Bit, f64)> = vec![];
     let town_there = Dense::of(plan, lo, hi).await;
-    let wide = (n[0].end() - n[0].start()) / 2 + 1;
-    let mut empty: Vec<Option<bool>> = vec![None; (wide * ((n[1].end() - n[1].start()) / 2 + 1)) as usize];
+    // the roads near are found for a block of squares at once
+    const BLOCK: i64 = 4;
+    let wide = (n[0].end() - n[0].start()) / BLOCK + 1;
+    let mut close: Vec<Option<Close>> = (0..wide * ((n[1].end() - n[1].start()) / BLOCK + 1)).map(|_| None).collect();
     for j in n[1].clone() { for i in n[0].clone() {
         if (i - n[0].start()) % 2 == 1 { breath().await }
         looked(1);
         let (x, z) = ((i as f64 + 0.5) * CELL, (j as f64 + 0.5) * CELL);
         // (far from any road and paving next to nothing stays, and most of that is known before anybody looks)
-        // (of four squares at once, where there is none near any of them)
-        let eight = ((j - n[1].start()) / 2 * wide + (i - n[0].start()) / 2) as usize;
-        let nothing = *empty[eight].get_or_insert_with(|| plan.edge_in((i + 1) as f64 * CELL, (j + 1) as f64 * CELL, 9.0 + CELL * 0.7072).is_none());
-        let mid = if nothing { 9.0 } else { plan.edge_in(x, z, 9.0).unwrap_or(9.0) };
+        let (a, b) = ((i - n[0].start()) / BLOCK, (j - n[1].start()) / BLOCK);
+        let close = &*close[(b * wide + a) as usize].get_or_insert_with(|| { let at = [n[0].start() + a * BLOCK, n[1].start() + b * BLOCK]; plan.close(at.map(|v| v as f64 * CELL), at.map(|v| (v + BLOCK) as f64 * CELL), 9.0) });
+        let mid = close.edge_in(x, z, 9.0).unwrap_or(9.0);
         let near = mid < 8.3 || [[0.0, 0.0], [-3.0, -3.0], [3.0, -3.0], [-3.0, 3.0], [3.0, 3.0]].iter().any(|o| plan.parked(x + o[0], z + o[1]));
         let dense = town_there.at(x, z);
         // (no house in all of the square, nor a brook)
         let alone = !plan.inside(x, z, 4.4) && !t.beds.get().is_some_and(|b| b.wet(x, z, 4.7));
-        for b in cell(i, j, if near { 1.0 } else { 0.04 }, |px, pz, least| { looked(1); keeps(px, pz, least, [mid, (px - x).long(pz - z)], dense, alone) }) { if let Some(y) = t.ground(b.x, b.z).filter(|y| water.deep(b.x, b.z, *y).is_none()) { bits.push((b, y)) } }
+        for b in cell(i, j, if near { 1.0 } else { 0.04 }, |px, pz, least| { looked(1); keeps(px, pz, least, [mid, (px - x).long(pz - z)], dense, alone, close) }) { if let Some(y) = t.ground(b.x, b.z).filter(|y| water.deep(b.x, b.z, *y).is_none()) { bits.push((b, y)) } }
     } }
-    // onto what lies over the ground there (a street's triangles are small, so the squares they are found by are too)
-    
-    const NONE: u32 = u32::MAX;
-    let from = [0, 1].map(|i| (lo[i] / CELL).floor() * CELL);
-    let wide = [0, 1].map(|i| ((hi[i] - from[i] + CELL) / 1.5).ceil() as usize + 1);
-    // (negative ones go to the first, which costs a look and no more)
-    let at = |v: f64, i: usize| (((v - from[i]) / 1.5).max(0.0) as usize).min(wide[i] - 1);
-    // by square: the first that is in it; and by each: the next that is in the same
-    let (mut first, mut next) = (vec![NONE; wide[0] * wide[1]], vec![NONE; bits.len()]);
-    for (i, b) in bits.iter().enumerate() { let to = &mut first[at(b.0.z, 1) * wide[0] + at(b.0.x, 0)]; next[i] = std::mem::replace(to, i as u32) }
-    let mut high: Vec<f64> = bits.iter().map(|b| b.1).collect();
-    for some in idx.chunks(3 * 256) {
-        for i in some.chunks_exact(3) {
-            let c = [0, 1, 2].map(|k| ways[i[k] as usize].at.map(f64::from));
-            let of = |k: usize, f: fn(f64, f64) -> f64| at(f(f(c[0][k], c[1][k]), c[2][k]), k / 2);
-            for z in of(2, f64::min)..=of(2, f64::max) { for x in of(0, f64::min)..=of(0, f64::max) {
-                let mut n = first[z * wide[0] + x];
-                while n != NONE {
-                    looked(1);
-                    let (b, ground) = &bits[n as usize];
-                    let one = n as usize;
-                    n = next[one];
-                    let side = |p: usize, q: usize| (c[q][0] - c[p][0]) * (b.z - c[p][2]) - (c[q][2] - c[p][2]) * (b.x - c[p][0]);
-                    let d = [side(1, 2), side(2, 0), side(0, 1)];
-                    let sum: f64 = d.iter().sum();
-                    if sum.abs() < 1e-9 || !(d.iter().all(|v| *v >= 0.0) || d.iter().all(|v| *v <= 0.0)) { continue }
-                    let y = (0..3).map(|k| c[k][1] * d[k]).sum::<f64>() / sum;
-                    // (not up on a bridge)
-                    if (y - ground).abs() < 1.2 { let to = &mut high[one]; *to = to.max(y) }
-                }
-            } }
-        }
-        breath().await;
-    }
+    bits
+}
+/// It lies on what is drawn over the ground (`high`: how high that is at each, by `on`), for a road is not where the ground is.
+pub async fn put_down(bits: Vec<(Bit, f64)>, high: Vec<f64>, kept: &Map) -> Vec<Thing> {
     let shapes = models().kit.litter;
     let mut out = Vec::with_capacity(bits.len());
     for (k, ((b, _), y)) in bits.iter().zip(high).enumerate() {

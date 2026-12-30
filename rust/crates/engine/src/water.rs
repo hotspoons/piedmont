@@ -78,32 +78,31 @@ impl Sheet {
 /// Metres east and SOUTH.
 #[derive(Default)]
 pub struct Drawn { ponds: Vec<Sheet>, lines: Vec<[[f64; 4]; 2]>, by: Squares }
-/// which of the lines may come to each square of the ground: there are hundreds on a wide tile, and every tree asks at a dozen places
+/// m: from so near `Drawn::dry` knows of water
+pub const NEAR: f64 = 4.0;
+/// Which of many things may come to each square of the ground, by the box round each: a wide tile has hundreds of brooks, and every tree asks at a dozen places
 #[derive(Default)]
-struct Squares { from: P, each: f64, wide: [usize; 2], has: Vec<Vec<u32>> }
+pub struct Squares { from: P, each: f64, wide: [usize; 2], has: Vec<Vec<u32>> }
 impl Squares {
-    /// m: a square, unless that would be more than `MANY` to a side
-    const EACH: f64 = 16.0;
+    /// so many to a side at most
     const MANY: f64 = 96.0;
-    fn of(lines: &[[[f64; 4]; 2]], lo: P, hi: P) -> Squares {
-        if lines.is_empty() { return Squares::default() }
-        let each = Squares::EACH.max((hi[0] - lo[0]).max(hi[1] - lo[1]) / Squares::MANY);
+    /// `least`: a square, m, unless that would be too many
+    pub fn of(boxes: impl Iterator<Item = [P; 2]>, lo: P, hi: P, least: f64) -> Squares {
+        let each = least.max((hi[0] - lo[0]).max(hi[1] - lo[1]) / Squares::MANY);
         // (whoever plants asks a few steps past the corners too)
         let from = lo.map(|v| v - each);
         let wide = [0, 1].map(|i| ((hi[i] + each - from[i]) / each).ceil().max(1.0) as usize);
         let mut has = vec![vec![]; wide[0] * wide[1]];
-        for (n, [a, b]) in lines.iter().enumerate() {
-            let by = a[3].max(b[3]) / 2.0;
+        for (n, [a, b]) in boxes.enumerate() {
             let at = |v: f64, i: usize| (((v - from[i]) / each).floor().max(0.0) as usize).min(wide[i] - 1);
-            let of = |p: f64, q: f64, i: usize| at(p.min(q) - by, i)..=at(p.max(q) + by, i);
-            for k in of(-a[1], -b[1], 1) { for i in of(a[0], b[0], 0) { has[k * wide[0] + i].push(n as u32) } }
+            for k in at(a[1], 1)..=at(b[1], 1) { for i in at(a[0], 0)..=at(b[0], 0) { has[k * wide[0] + i].push(n as u32) } }
         }
         Squares { from, each, wide, has }
     }
-    /// none: it is outside, and nobody knows
-    fn at(&self, x: f64, z: f64) -> Option<&[u32]> {
+    /// the square a place is in, by its number, and what may come there; none: it is outside, and nobody knows
+    pub fn at(&self, x: f64, z: f64) -> Option<(usize, &[u32])> {
         let [i, k] = [(x - self.from[0]) / self.each, (z - self.from[1]) / self.each];
-        (i >= 0.0 && k >= 0.0 && (i as usize) < self.wide[0] && (k as usize) < self.wide[1]).then(|| &self.has[k as usize * self.wide[0] + i as usize][..])
+        (i >= 0.0 && k >= 0.0 && (i as usize) < self.wide[0] && (k as usize) < self.wide[1]).then(|| { let n = k as usize * self.wide[0] + i as usize; (n, &self.has[n][..]) })
     }
 }
 impl Drawn {
@@ -136,8 +135,13 @@ impl Drawn {
             }
         }
         breath().await;
-        out.by = Squares::of(&out.lines, lo, hi);
+        if !out.lines.is_empty() { out.by = Squares::of(out.lines.iter().map(|[a, b]| { let by = a[3].max(b[3]) / 2.0 + NEAR; [[a[0].min(b[0]) - by, (-a[1]).min(-b[1]) - by], [a[0].max(b[0]) + by, (-a[1]).max(-b[1]) + by]] }), lo, hi, 16.0) }
         out
+    }
+    /// Is there surely none within `NEAR` of a place, however the ground lies there? `lowest`: the lowest there is of it, streams apart. Most places are, and need not ask on.
+    pub fn dry(&self, x: f64, z: f64, lowest: f64) -> bool {
+        lowest > crate::site::SEA + 12.0 && !self.ponds.iter().any(|s| x > s.lo[0] - NEAR && x < s.hi[0] + NEAR && z > s.lo[1] - NEAR && z < s.hi[1] + NEAR)
+            && (self.lines.is_empty() || self.by.at(x, z).is_some_and(|(_, some)| some.is_empty()))
     }
     /// how deep it is there, m, where the ground is so high; none where it is dry
     pub fn deep(&self, x: f64, z: f64, ground: f64) -> Option<f64> {
@@ -152,7 +156,7 @@ impl Drawn {
             let (d, t) = near(x, -z, [a[0], a[1]], [b[0], b[1]]);
             if d < (a[3] + (b[3] - a[3]) * t) / 2.0 { top = top.max(a[2] + (b[2] - a[2]) * t + STANDS) }
         };
-        match self.by.at(x, z) { Some(some) => some.iter().for_each(|n| line(&self.lines[*n as usize])), None => self.lines.iter().for_each(line) }
+        match self.by.at(x, z) { Some((_, some)) => some.iter().for_each(|n| line(&self.lines[*n as usize])), None => self.lines.iter().for_each(line) }
         (top > ground).then_some(top - ground)
     }
 }
@@ -249,6 +253,10 @@ fn squares_leave_no_stream_out() {
     let spots: Vec<P> = (0..20_000).map(|_| [some(560.0) - 30.0, some(560.0) - 30.0]).collect();
     let ask = |d: &Drawn| spots.iter().map(|p| d.deep(p[0], p[1], 9.0)).collect::<Vec<_>>();
     let with = ask(&d);
+    let round = |p: &P| (0..16).any(|i| { let (b, a) = (f64::from(i) * std::f64::consts::FRAC_PI_8).sin_cos(); d.deep(p[0] + a * NEAR * 0.99, p[1] + b * NEAR * 0.99, 99.0 - 90.0).is_some() });
+    let dry: Vec<_> = spots.iter().filter(|p| d.dry(p[0], p[1], 99.0)).collect();
+    assert!(dry.len() > 1000 && !dry.iter().any(|p| d.deep(p[0], p[1], 9.0).is_some() || round(p)));
+    assert!(!spots.iter().any(|p| d.dry(p[0], p[1], 1.0)), "the sea may be anywhere low");
     d.by = Squares::default();
     assert!(with == ask(&d) && with.iter().filter(|v| v.is_some()).count() > 500);
 }
