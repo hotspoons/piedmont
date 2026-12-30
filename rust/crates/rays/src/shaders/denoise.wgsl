@@ -163,8 +163,10 @@ fn old_whole(uv: vec2f) -> vec3f {
     let old = clamp(split(less(old_whole(was))), m1 - spread * 1.25, m1 + spread * 1.25); let moved = length(from_ * vec2f(told.whole));
     // What has only just come into view has no old picture: what was there was of something else. But where the sky is seen through twigs and between leaves, each picture's rays meet
     // another of them, and none is ever known for long: taken for new every time, one picture's hole stands there as a white dot. There only how many pictures there have been counts.
-    if (fine || deep > 1.3 * far) { known = f32(told.before) + 1.0; }
-    v = mix(old, v, max(mix(0.08, 0.16, clamp(moved * 0.1, 0.0, 1.0)) * near, select(1.0 / max(known - 1.0, 1.0), 0.0, known < 0.5 || known > 8.0)));
+    // (While one moves the old one is of other leaves, and soon has to go.)
+    var least = 0.0;
+    if (fine || deep > 1.3 * far) { if (known < 4.0) { least = 0.25 * clamp(moved, 0.0, 1.0); } known = f32(told.before) + 1.0; }
+    v = mix(old, v, max(max(least, mix(0.08, 0.16, clamp(moved * 0.1, 0.0, 1.0)) * near), select(1.0 / max(known - 1.0, 1.0), 0.0, known < 0.5 || known > 8.0)));
   }
   textureStore(out_a, vec2i(id.xy), vec4f(more(joined(v)), 1));
 }

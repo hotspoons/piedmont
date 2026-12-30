@@ -113,8 +113,6 @@ fn stand(g: &mut Game, ([x, y, up, round, pitch, fov], over): ([f64; 6], bool), 
 #[allow(clippy::too_many_arguments)]
 fn film(gpu: &Gpu, s: &mut Scene, g: &mut Game, o: &Options, dress: &mut piedmont_view::Dress, canvas: &wgpu::Texture, size: [u32; 2], out: &std::path::Path, [long, each]: [f64; 2]) -> Result<(), String> {
     let (view, mut sun, dt, all) = (canvas.create_view(&Default::default()), o.sun(&g.world), 1.0 / each, &o.looks);
-    // DECKS
-    if std::env::var_os("PIEDMONT_DECKS").is_some() { let s = g.world.site.as_ref().unwrap(); for d in &s.decks.all { let r = &d.rows[d.rows.len() / 2]; let h = s.ground(r.p[0], r.p[1]).unwrap_or(0.0); println!("DECK {} {:.0},{:.0} long {:.0} wide {:.0} over the ground {:.1} way {:.2},{:.2} under {}", d.road, r.p[0], -r.p[1], d.s[1] - d.s[0], d.half * 2.0, r.y - h, r.d[0], -r.d[1], d.under.is_some()) } return Ok(()) }
     // (two seconds in the first place, so that eyes are used to it)
     let (first, n, every) = ((2.0 * each).round() as i64, (long * each).round() as i64, (each / 2.0).round().max(1.0) as i64);
     let mut took = [(); 3].map(|()| Times::default());
