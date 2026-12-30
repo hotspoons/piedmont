@@ -45,14 +45,14 @@ impl Even {
     pub fn raw(&self, turn: usize) -> [&TextureView; 4] { match &self.has { Some(h) => [&h.raw[0], &h.raw[1], &h.raw[2], &h.surface[turn]], None => self.none() } }
     pub fn none(&self) -> [&TextureView; 4] { let n = &self.none; [&n.2[0], &n.2[1], &n.2[2], &n.1] }
     /// All passes for the picture whose turn it is; gives what it became. `looks`: whether neighbours are asked.
-    pub fn run(&self, d: &wgpu::Device, e: &mut wgpu::CommandEncoder, seen: &Seen, told: &wgpu::Buffer, turn: usize, looks: bool, ends: Option<wgpu::ComputePassTimestampWrites>) -> &TextureView {
+    pub fn run<'a>(&self, d: &wgpu::Device, e: &mut wgpu::CommandEncoder, seen: &Seen, told: &wgpu::Buffer, turn: usize, looks: bool, ends: impl Fn(u32) -> Option<wgpu::ComputePassTimestampWrites<'a>>) -> &TextureView {
         let h = self.has.as_ref().unwrap();
         let (now, old, none) = (turn, 1 - turn, &self.none.0);
-        let mut c = e.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("denoise"), timestamp_writes: ends });
         let sampler = |binding, s| Entry { binding, resource: Res::Sampler(s) };
         let frame = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("denoise"), layout: &self.layouts[0], entries: &[Entry { binding: 0, resource: seen.frame.as_entire_binding() }, sampler(1, &seen.samplers[0]), sampler(2, &seen.samplers[1]), see(11, seen.clouds[1]), see(12, seen.clouds[2])] });
-        c.set_bind_group(0, &frame, &[]);
-        let mut pass = |pipe: usize, look: usize, reads: [&TextureView; 6], writes: [Option<&TextureView>; 3], size: [u32; 2]| {
+        // (each in a pass of its own, as a card only says when a pass ends)
+        let mut begin = |i: usize| { let mut c = e.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some(PASSES[i]), timestamp_writes: ends(i as u32) }).forget_lifetime(); c.set_bind_group(0, &frame, &[]); c };
+        let pass = |c: &mut wgpu::ComputePass, pipe: usize, look: usize, reads: [&TextureView; 6], writes: [Option<&TextureView>; 3], size: [u32; 2]| {
             let mut v = vec![Entry { binding: 0, resource: told.as_entire_binding() }, Entry { binding: 1, resource: self.turns[look].as_entire_binding() }];
             v.extend((2..).zip(reads).map(|(i, t)| see(i, t)));
             // (the first pass looks at the picture before, and the rest only at this one)
@@ -65,16 +65,18 @@ impl Even {
         };
         let [small, whole] = h.sizes;
         let kept = [&h.light[now], &h.mirror[now]];
-        pass(0, 0, [&h.raw[1], &h.raw[2], none, &h.light[old], &h.mirror[old], &h.sums[old]], [Some(kept[0]), Some(kept[1]), Some(&h.sums[now])], small);
+        pass(&mut begin(0), 0, 0, [&h.raw[1], &h.raw[2], none, &h.light[old], &h.mirror[old], &h.sums[old]], [Some(kept[0]), Some(kept[1]), Some(&h.sums[now])], small);
         let mut at = kept;
+        let mut c = begin(1);
         if looks { for i in 0..LOOKS {
             let w = &h.work[(i + 1) % 2];
             let to = [&w[0], &w[1]];
-            pass(1, i, [at[0], at[1], &h.raw[1], none, none, none], [Some(to[0]), Some(to[1]), None], small);
+            pass(&mut c, 1, i, [at[0], at[1], &h.raw[1], none, none, none], [Some(to[0]), Some(to[1]), None], small);
             at = to;
         } }
-        pass(2, 0, [at[0], at[1], &h.raw[0], none, none, none], [Some(&h.lit), None, None], small);
-        pass(3, 0, [&h.lit, &h.sums[now], none, &h.whole[old], none, none], [Some(&h.whole[now]), None, None], whole);
+        drop(c);
+        pass(&mut begin(2), 2, 0, [at[0], at[1], &h.raw[0], none, none, none], [Some(&h.lit), None, None], small);
+        pass(&mut begin(3), 3, 0, [&h.lit, &h.sums[now], none, &h.whole[old], none, none], [Some(&h.whole[now]), None, None], whole);
         &h.whole[now]
     }
 }

@@ -43,12 +43,13 @@ impl Meter {
         let mid = |v: &mut Vec<f64>| { v.sort_by(f64::total_cmp); [v.get(v.len() / 2), v.last()].map(|v| v.copied().unwrap_or(0.0)) };
         let [every, work] = [0, 1].map(|i| mid(&mut self.every.iter().map(|e| e[i]).collect()));
         let ([map, rest], card) = (s.scene.weights(), mid(&mut self.card.iter().copied().collect()));
-        let took = if self.card.is_empty() { "the card does not tell".into() } else { format!("card {:.1} ms, most {:.1}", card[0], card[1]) };
+        let rays = s.scene.tracer.as_ref().map_or(vec![], |t| t.parts());
+        let took = if !rays.is_empty() { format!("card, rays {:.1} ms", rays.iter().map(|p| p.1).sum::<f64>()) } else if self.card.is_empty() { "the card does not tell".into() } else { format!("card {:.1} ms, most {:.1}", card[0], card[1]) };
         vec![
             format!("{:.0} pictures a second, most {:.1} ms", 1000.0 / every[0].max(0.1), every[1]), format!("game {:.1} ms, most {:.1}", work[0], work[1]), took,
             format!("memory {} MB, of it ground {}", held() / MB, w.held() / MB), format!("on the card {} MB, of it map {}", (map + rest) / MB, map / MB),
             format!("{} of {} pieces, {} coming", w.tiles.len(), w.count(), w.waiting() + s.dress.waiting()), format!("{:.1} M triangles, {} draws", s.scene.triangles as f64 / 1e6, s.scene.draws),
-        ]
+        ].into_iter().chain(rays.iter().map(|(n, ms)| format!("{n} {ms:.1} ms"))).collect()
     }
 }
 /// The game is played without sound where there is none.
@@ -202,7 +203,7 @@ impl Play<'_> {
         if now == of.len() { of.push("custom".into()) }
         let s = self.screen.as_ref();
         let says = if !k.on { vec![] } else if let Some(t) = &self.turn { vec![format!("Preparing, {:.0} s. The first time can take minutes; the game uses normal graphics until then", if let Turn::Preparing(p) = t { p.secs() } else { 0.0 })] } else if self.safe.small().is_some() { vec!["Testing this graphics card with small frames. The game uses normal graphics until then".into()] } else if let Some((t, s)) = s.and_then(|s| Some((s.scene.tracer.as_ref()?, s))) {
-            let took = t.took().map_or("Measuring frame time".into(), |[a, b, c]| format!("Tracing {a:.1} ms, denoising {b:.1} ms, {c:.1} ms per frame"));
+            let took = t.took().map_or("Measuring frame time".into(), |[a, b, c]| format!("Tracing {a:.1} ms, denoising {b:.1} ms ({}), {c:.1} ms per frame", t.parts().iter().skip(1).map(|(n, ms)| format!("{n} {ms:.1}")).collect::<Vec<_>>().join(", ")));
             let (by, dots) = (s.gpu.adapter.get_info().name, (k.get("scale") * s.config.width as f32).round());
             vec![format!("Running{} on {by} at {dots} of {} pixels wide. F9 turns it off", if self.safe.passed() { "" } else { " as a trial" }, s.config.width), format!("{took}. About {} MB of graphics memory{}", t.weight() / 1_000_000, t.room().map_or(String::new(), |[has, may]| format!(", {} of {} allowed for the world", has / 1_000_000, may / 1_000_000)))].into_iter().chain(t.short()).chain(t.waits().map(|w| format!("Loading: {w}"))).collect()
         } else { vec![format!("Not running. {}", s.and_then(|s| s.scene.refused.clone()).unwrap_or_default())] };

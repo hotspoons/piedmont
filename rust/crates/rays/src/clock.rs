@@ -2,12 +2,14 @@
 //! known of a card one cannot look at.
 use std::{sync::{atomic::{AtomicU8, Ordering::SeqCst}, Arc}, time::Instant};
 
-/// marks: where tracing begins and ends, and where the picture is ready
-pub const MARKS: u32 = 3;
+/// what lies between one mark and the next
+pub const PARTS: [&str; 5] = ["tracing", "earlier frames", "smoothing", "color and haze", "full size"];
+/// marks: where tracing begins (0) and ends (1), and where each pass of the denoiser ends (`Even::run`); the last is where the picture is ready
+pub const MARKS: u32 = 6;
 const EVERY: f64 = 5.0;
 struct Card { set: wgpu::QuerySet, sum: wgpu::Buffer, back: wgpu::Buffer, state: Arc<AtomicU8>, unit: f64 }
 #[derive(Default)]
-pub struct Clock { card: Option<Card>, /** of each picture since the last line: tracing, and all else, ms */ took: Vec<[f64; 2]>, /** from one picture to the next, ms */ apart: Vec<f64>, last: Option<Instant>, said: Option<Instant>, /** the middle of all three when the last line was due */ was: Option<[f64; 3]> }
+pub struct Clock { card: Option<Card>, /** of each picture since the last line, by `PARTS`, ms */ took: Vec<[f64; 5]>, /** from one picture to the next, ms */ apart: Vec<f64>, last: Option<Instant>, said: Option<Instant>, /** the middle of all parts when the last line was due, and from one picture to the next */ was: Option<([f64; 5], f64)> }
 fn mid(mut v: Vec<f64>) -> f64 { v.sort_by(f64::total_cmp); v.get(v.len() / 2).copied().unwrap_or(0.0) }
 impl Clock {
     pub fn new(d: &wgpu::Device, q: &wgpu::Queue) -> Clock {
@@ -23,7 +25,7 @@ impl Clock {
         if c.state.load(SeqCst) == 2 {
             if let Ok(m) = c.back.slice(..).get_mapped_range() {
                 let at = |i: usize| u64::from_le_bytes(m[i * 8..i * 8 + 8].try_into().unwrap());
-                self.took.push([at(1).saturating_sub(at(0)), at(2).saturating_sub(at(1))].map(|t| t as f64 * c.unit));
+                self.took.push(std::array::from_fn(|i| at(i + 1).saturating_sub(at(i)) as f64 * c.unit));
             }
             c.back.unmap();
             c.state.store(0, SeqCst);
@@ -42,20 +44,23 @@ impl Clock {
     pub fn forget(&mut self) { self.took.clear(); self.apart.clear(); self.was = None }
     /// ms in the middle of all three: tracing, what comes after it, from one picture to the next
     pub fn now(&self) -> Option<[f64; 3]> {
-        if self.took.len() < 5 { return self.was }
-        let [traced, rest] = [0, 1].map(|i| mid(self.took.iter().map(|t| t[i]).collect()));
-        Some([traced, rest, mid(self.apart.clone())])
+        let (p, apart) = self.mids()?;
+        Some([p[0], p[1..].iter().sum(), apart])
     }
+    /// ms in the middle by `PARTS`
+    pub fn parts(&self) -> Vec<(&'static str, f64)> { self.mids().map_or(vec![], |(p, _)| PARTS.into_iter().zip(p).collect()) }
+    fn mids(&self) -> Option<([f64; 5], f64)> { if self.took.len() < 5 { self.was } else { Some((self.each(), mid(self.apart.clone()))) } }
+    fn each(&self) -> [f64; 5] { std::array::from_fn(|i| mid(self.took.iter().map(|t| t[i]).collect())) }
     /// ms in the middle of what came since the last time, when a line is due
     pub fn due(&mut self) -> Option<String> {
         let now = Instant::now();
         let from = *self.said.get_or_insert(now);
         if (now - from).as_secs_f64() < EVERY || self.apart.is_empty() { return None }
         self.said = Some(now);
-        let [traced, rest] = [0, 1].map(|i| mid(self.took.iter().map(|t| t[i]).collect()));
+        let each = self.each();
         let (apart, n) = (mid(std::mem::take(&mut self.apart)), self.took.len());
         self.took.clear();
-        let card = if n > 0 { self.was = Some([traced, rest, apart]); format!("{:.1} ms a picture on the card (tracing {traced:.1}, denoising {rest:.1})", traced + rest) } else { "the card does not tell how long it takes".into() };
+        let card = if n > 0 { self.was = Some((each, apart)); format!("{:.1} ms a picture on the card (tracing {:.1}, denoising {:.1}: {})", each.iter().sum::<f64>(), each[0], each[1..].iter().sum::<f64>(), PARTS.iter().zip(each).skip(1).map(|(n, t)| format!("{n} {t:.2}")).collect::<Vec<_>>().join(", ")) } else { "the card does not tell how long it takes".into() };
         Some(format!("{card}, {apart:.1} ms from one picture to the next"))
     }
 }

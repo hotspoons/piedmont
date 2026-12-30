@@ -137,7 +137,7 @@ fn film(gpu: &Gpu, s: &mut Scene, g: &mut Game, o: &Options, dress: &mut piedmon
         println!("{}: {:.1} s, {:.0} ms to get there and draw it, eyes {:.2}", to.display(), i as f64 * dt, from.elapsed().as_secs_f64() * 1000.0, s.tracer.as_ref().map_or(1.0, |t| t.eyes()));
     }
     let [all, traced, rest] = took.map(|t| if t.is_empty() { "nobody tells".into() } else { format!("{:.1} ms, {:.1} at 95 %", t.say()[0], t.say()[1]) });
-    println!("a picture in play, waited for: {all}; of it tracing by the card's clock {traced}; denoising {rest}; by parts, of the rest: {:.2?}", s.parts());
+    println!("a picture in play, waited for: {all}; of it tracing by the card's clock {traced}; denoising {rest}; by parts: {:.2?}, and of the rest: {:.2?}", s.tracer.as_ref().map_or(vec![], |t| t.parts()), s.parts());
     if let Some(t) = &s.tracer { println!("{}", t.say()) }
     lacks(s)
 }

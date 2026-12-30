@@ -229,6 +229,7 @@ impl Tracer for Rays {
     fn real(&mut self) -> Vec<f64> { self.pace.took() }
     fn built(&self) -> bool { self.world.quiet() && !self.sows }
     fn took(&self) -> Option<[f64; 3]> { self.clock.now() }
+    fn parts(&self) -> Vec<(&'static str, f64)> { self.clock.parts() }
     fn waits(&self) -> Option<String> { self.world.waits() }
     fn weight(&self) -> u64 { self.world.arena.weight()[0] + self.sum.as_ref().map_or(0, |s| s.0.size()) + self.does.even.weight() + self.world.rows.as_ref().map_or(0, Buffer::size) + self.world.structures() + self.grass.triangles * world::TRIANGLE }
     fn eyes(&self) -> f32 { self.eyes.open() }
@@ -380,14 +381,17 @@ impl Rays {
             if gathers { self.gathered += 1 }
         }
         if !gathers {
-            ready = self.does.even.run(d, &mut e, seen, &self.told, turn, told.smooth > 0.0, mark(None, Some(2)));
+            ready = self.does.even.run(d, &mut e, seen, &self.told, turn, told.smooth > 0.0, |i| mark(None, Some(2 + i)));
             self.gathered = rays;
+        } else if marks.is_some() {
+            // (nothing is evened out, and those marks have to be made all the same)
+            for i in 2..clock::MARKS - 1 { drop(e.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("none"), timestamp_writes: mark(None, Some(i)) })) }
         }
         let looks = self.eyes.look(d, &mut e, &self.told, self.sum.as_ref().map_or(&self.idle, |s| &s.0), ready);
         let b = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("show"), layout: &self.does.show.1, entries: &[Entry { binding: 0, resource: self.told.as_entire_binding() }, Entry { binding: 1, resource: self.sum.as_ref().map_or(&self.idle, |s| &s.0).as_entire_binding() }, see(2, ready), see(3, &far)] });
         {
             // (a Mac's clock says nothing at the end of a pass that draws, so in play the mark is at the end of the denoiser)
-            let ends = marks.as_ref().filter(|_| gathers).map(|query_set| wgpu::RenderPassTimestampWrites { query_set, beginning_of_pass_write_index: None, end_of_pass_write_index: Some(2) });
+            let ends = marks.as_ref().filter(|_| gathers).map(|query_set| wgpu::RenderPassTimestampWrites { query_set, beginning_of_pass_write_index: None, end_of_pass_write_index: Some(clock::MARKS - 1) });
             let mut r = e.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("show"), timestamp_writes: ends, depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: to[1], depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }), stencil_ops: None }), color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: to[0], depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })], ..Default::default() });
             r.set_pipeline(&self.does.show.0[usize::from(!gathers)]);
             r.set_bind_group(0, &b, &[]);

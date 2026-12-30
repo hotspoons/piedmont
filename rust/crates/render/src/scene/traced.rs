@@ -48,6 +48,8 @@ pub trait Tracer {
     fn weight(&self) -> u64;
     /// ms, if the card tells: tracing, what comes after it, and from one picture to the next
     fn took(&self) -> Option<[f64; 3]> { None }
+    /// ms of each of its passes by name, if the card tells
+    fn parts(&self) -> Vec<(&'static str, f64)> { vec![] }
     /// The next pictures of many are traced `wide` dots across, to be measured; none: as wide as was set. One that takes longer than `longest` ms is given up, and `trace` says so
     fn small(&mut self, _wide: Option<u32>, _longest: f64) {}
     /// ms of each picture the card has done since this was last asked, from when it was begun
