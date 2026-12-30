@@ -27,7 +27,8 @@ FILES = ["dem.png", "chm.png"]
 # m: where the ground goes lower than this, the map on the screen looks for the sea in it, and under its bridges too (view/src/map/sea.rs)
 SEA = 0.25
 # as they are: the bridges, and the road graph a way is looked for in
-WHOLE = ["bridges.json", "roadgraph.bin"]
+# and the airfields round the map, for the air traffic (engine/src/flights/airports.rs)
+WHOLE = ["bridges.json", "roadgraph.bin", "airports.json"]
 # a tile is taken apart when it is nearer than so many of its sides (outer.rs, NEAR), and a little more
 NEAR = 1.3 * 1.15 * 1.05
 

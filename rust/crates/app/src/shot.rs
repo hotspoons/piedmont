@@ -11,6 +11,7 @@ use std::{cell::RefCell, rc::Rc, time::Instant};
 const DT: f64 = 1.0 / 60.0;
 pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> Result<(), String> {
     g.world.patient = true;
+    if let Some(c) = o.flights { g.world.flights.choice = c }
     let (mut news, mut times) = (News::default(), Times::default());
     let (n, from) = ((o.end().unwrap_or(2.0) / DT).round() as u64, g.world.here());
     let mut tape = o.sound.is_some().then(|| Tape::new(&sounds())).transpose()?;
@@ -44,6 +45,7 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
         (w.camera.eye, w.camera.at, w.camera.up, w.camera.fov) = ([x, up, -y], [x + s * cp, up + sp, -y - c * cp], [0.0, 1.0, 0.0], fov);
         // (it may rain here and not there)
         w.weather.tick(w.date, 0.0, [x, -y], w.time + 1.0);
+        piedmont_engine::flights::tick(w, 0.0);
     };
     if let Some(l) = o.looks.first() { stand(&mut g, *l) }
     let (gpu, traced) = open(instance(backends(o.backend.as_deref())?), None, o.rays.borrow().on)?;
