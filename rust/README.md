@@ -42,6 +42,7 @@ target/play/piedmont $W --at -1108,-1326          # drive
 target/play/piedmont $W --program dist/games/lamplighters.ts
 target/play/piedmont $W --module dist/hover.wasm --module dist/governor.wasm:1
 target/play/piedmont $W --keys W:4,WA:1 --shot out.png      # no window: drive, then draw one picture
+target/play/piedmont $W --shot four.png --panes --look 0,0,+2,0,0,60 --look 40,0,+14,90,-10,60 --look 0,40,+9,180,-10,60 --look -40,0,+30,270,-20,60   # four who look, and what each costs in time and memory
 target/play/piedmont --help
 ```
 
@@ -64,7 +65,7 @@ Rust 1.99 or later, and `npm install` in the repository for the scripts. Output 
 ```sh
 cd rust
 sh tools/machine.sh <dir>                    # once a machine, or after a container started anew: a compiler cache for all worktrees, a fast linker, nextest, wasm-bindgen; what it fetches goes into <dir>
-sh tools/test.sh                             # the tests of the crates you changed and of what uses them, and whether the page compiles; `all`: every one
+sh tools/test.sh                             # the tests of the crates you changed and of what uses them, and whether the page compiles; a changed shader is shown to a browser (none here: NO_BROWSER=1); `all`: every one
 QUICK=1 sh tools/build-web.sh                # the page while working, in seconds; without QUICK it is optimized, and only that one says how fast it is
 cargo test                                   # core and car against the TypeScript's own answers, the loop, what a module may not do
 cargo test -p piedmont-host -- --ignored     # a TypeScript game in both engines; needs build-script.mjs

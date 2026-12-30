@@ -4,7 +4,7 @@ use crate::{atlas, dress, gpu::{backends, finish, instance, open, scene, shot}, 
 use piedmont_engine::{clock::Times, Game};
 use piedmont_host::live::Program;
 use piedmont_speaker::Tape;
-use piedmont_render::COLOR;
+use piedmont_render::{Gpu, Pane, Scene, COLOR};
 use piedmont_view::{News, Words};
 use std::{cell::RefCell, rc::Rc, time::Instant};
 
@@ -38,16 +38,7 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
     table(&g);
     if let Some(p) = program { println!("the game: {}", p.borrow_mut().state(&mut g.world)) }
     let Some(out) = &o.shot else { return Ok(()) };
-    let stand = |g: &mut Game, ([x, y, up, round, pitch, fov], over): ([f64; 6], bool)| {
-        let ((s, c), (sp, cp)) = (round.to_radians().sin_cos(), pitch.to_radians().sin_cos());
-        let w = &mut g.world;
-        if let Some(s) = &mut w.site { s.settle(x, -y); s.reach_out([x, -y], true) }
-        let up = up + if over { w.site.as_ref().and_then(|s| s.ground(x, -y)).unwrap_or(0.0) } else { 0.0 };
-        (w.camera.eye, w.camera.at, w.camera.up, w.camera.fov) = ([x, up, -y], [x + s * cp, up + sp, -y - c * cp], [0.0, 1.0, 0.0], fov);
-        // (it may rain here and not there)
-        w.weather.tick(w.date, 0.0, [x, -y], w.time + 1.0);
-    };
-    if let Some(l) = o.looks.first() { stand(&mut g, *l) }
+    if let Some(l) = o.looks.first() { stand(&mut g, *l, true) }
     let (gpu, traced) = open(instance(backends(o.backend.as_deref())?), None, o.rays.borrow().on)?;
     println!("{}", gpu.say());
     let from = Instant::now();
@@ -59,7 +50,7 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
     let size = o.size.map(|v| v.min(gpu.most()));
     let canvas = gpu.canvas(size);
     let (view, mut times) = (canvas.create_view(&Default::default()), Times::default());
-    let (mut card, mut sun) = (Times::default(), o.sun());
+    let (mut card, mut sun) = (Times::default(), o.sun(&g.world));
     let mut map = atlas(o);
     if let Some(at) = o.whole { map.see(&mut g.world, at) }
     if o.look.is_none() || map.open { let t = Instant::now(); map.settle(&gpu, &mut s, &mut g.world, size); println!("the map: {:.2} s", t.elapsed().as_secs_f64()) }
@@ -68,6 +59,8 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
         piedmont_view::owners(&mut sun, &mut s, &mut g.world, &mut |t| if let Some(r) = k.strip_prefix(t.id()).and_then(|k| k.strip_prefix('.')).and_then(|k| t.rows().iter().find(|r| r.key == k)) { if let Some(v) = r.fit(*v) { t.set(r.key, v); done = true } });
         if !done { return Err(format!("--set: nobody has a number called {k}")) }
     }
+    if o.panes { return panes(&gpu, &mut s, &mut g, o, size, out) }
+    if let Some(l) = o.film { return film(&gpu, &mut s, &mut g, o, &mut dress, &canvas, size, out, l) }
     let aside = piedmont_view::map::aside(size);
     for i in 0..11 {
         let t = Instant::now();
@@ -90,7 +83,7 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
     shot(&gpu, &canvas, out)?;
     println!("{}", out.display());
     for (n, l) in o.looks.iter().enumerate().skip(1) {
-        stand(&mut g, *l);
+        stand(&mut g, *l, true);
         dress.sync(&gpu, &mut s, g.world.site.as_mut(), true);
         let mut card = Times::default();
         for _ in 0..4 {
@@ -104,5 +97,84 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
         shot(&gpu, &canvas, &out)?;
         println!("{}: {} triangles in {} draws, {:.2} ms on the card", out.display(), s.triangles, s.draws, card.say()[0]);
     }
+    Ok(())
+}
+/// The camera stands there. `load`: the map comes to be round it too
+fn stand(g: &mut Game, ([x, y, up, round, pitch, fov], over): ([f64; 6], bool), load: bool) {
+    let ((s, c), (sp, cp)) = (round.to_radians().sin_cos(), pitch.to_radians().sin_cos());
+    let w = &mut g.world;
+    if let Some(s) = w.site.as_mut().filter(|_| load) { s.settle(x, -y); s.reach_out([x, -y], true) }
+    let up = up + if over { w.site.as_ref().and_then(|s| s.ground(x, -y)).unwrap_or(0.0) } else { 0.0 };
+    (w.camera.eye, w.camera.at, w.camera.up, w.camera.fov) = ([x, up, -y], [x + s * cp, up + sp, -y - c * cp], [0.0, 1.0, 0.0], fov);
+    // (it may rain here and not there)
+    if load { w.weather.tick(w.date, 0.0, [x, -y], w.time + 1.0); }
+}
+/// A row of pictures as in play, along the places of `--look`, or without any from behind who drives as `--keys` and `--auto` say: what is built up from one to the next, and eyes that get used to where one is, are as whoever plays has them.
+#[allow(clippy::too_many_arguments)]
+fn film(gpu: &Gpu, s: &mut Scene, g: &mut Game, o: &Options, dress: &mut piedmont_view::Dress, canvas: &wgpu::Texture, size: [u32; 2], out: &std::path::Path, [long, each]: [f64; 2]) -> Result<(), String> {
+    let (view, mut sun, dt, all) = (canvas.create_view(&Default::default()), o.sun(&g.world), 1.0 / each, &o.looks);
+    // DECKS
+    if std::env::var_os("PIEDMONT_DECKS").is_some() { let s = g.world.site.as_ref().unwrap(); for d in &s.decks.all { let r = &d.rows[d.rows.len() / 2]; let h = s.ground(r.p[0], r.p[1]).unwrap_or(0.0); println!("DECK {} {:.0},{:.0} long {:.0} wide {:.0} over the ground {:.1} way {:.2},{:.2} under {}", d.road, r.p[0], -r.p[1], d.s[1] - d.s[0], d.half * 2.0, r.y - h, r.d[0], -r.d[1], d.under.is_some()) } return Ok(()) }
+    // (two seconds in the first place, so that eyes are used to it)
+    let (first, n, every) = ((2.0 * each).round() as i64, (long * each).round() as i64, (each / 2.0).round().max(1.0) as i64);
+    let mut took = [(); 3].map(|()| Times::default());
+    for i in -first..=n {
+        let from = Instant::now();
+        if all.is_empty() { press(o, &mut g.world, (i + first) as f64 * dt); g.frame(dt) } else {
+            let at = (i.max(0) as f64 / n.max(1) as f64) * (all.len() - 1) as f64;
+            let k = (at as usize).min(all.len().saturating_sub(2));
+            let (a, b) = (all[k], all[(k + 1).min(all.len() - 1)]);
+            g.world.time += dt;
+            stand(g, (std::array::from_fn(|i| a.0[i] + (b.0[i] - a.0[i]) * (at - k as f64)), a.1), true);
+        }
+        dress.sync(gpu, s, g.world.site.as_mut(), true);
+        let t = Instant::now();
+        piedmont_view::draw(gpu, s, &mut sun, &g.world, None, Some(dt), &view, size);
+        finish(gpu)?;
+        // (the first ones make things)
+        if i >= 0 { took[0].add(t.elapsed().as_secs_f64()); if let Some([a, b, _]) = s.tracer.as_ref().and_then(|t| t.took()) { took[1].add(a / 1000.0); took[2].add(b / 1000.0) } }
+        if i < 0 || i % every != 0 { continue }
+        let to = out.with_file_name(format!("{}-f{:02}.png", out.file_stem().unwrap_or_default().to_string_lossy(), i / every + 1));
+        shot(gpu, canvas, &to)?;
+        println!("{}: {:.1} s, {:.0} ms to get there and draw it, eyes {:.2}", to.display(), i as f64 * dt, from.elapsed().as_secs_f64() * 1000.0, s.tracer.as_ref().map_or(1.0, |t| t.eyes()));
+    }
+    let [all, traced, rest] = took.map(|t| if t.is_empty() { "nobody tells".into() } else { format!("{:.1} ms, {:.1} at 95 %", t.say()[0], t.say()[1]) });
+    println!("a picture in play, waited for: {all}; of it tracing by the card's clock {traced}; denoising {rest}; by parts, of the rest: {:.2?}", s.parts());
+    if let Some(t) = &s.tracer { println!("{}", t.say()) }
+    lacks(s)
+}
+/// All the places of `--look` in one picture, as a split screen has them, and what each view costs: a row of pictures, a sixtieth of a second apart.
+fn panes(gpu: &Gpu, s: &mut Scene, g: &mut Game, o: &Options, size: [u32; 2], out: &std::path::Path) -> Result<(), String> {
+    let n = o.looks.len();
+    if !(1..=4).contains(&n) { return Err(format!("--panes wants one to four --look, and there are {n}")) }
+    if s.tracer.is_some() { return Err("--panes: the ray tracer keeps what it knows for one who looks, not for several".into()) }
+    let ([w, h], across, down) = (size, if n > 1 { 2 } else { 1 }, if n > 2 { 2 } else { 1 });
+    let canvas = gpu.canvas(size);
+    let to = canvas.create_view(&Default::default());
+    // whose it is, where he looks, how long he took here, and on the card
+    let mut all: Vec<_> = (0..n as u32).map(|i| (s.first.take().unwrap_or_else(|| s.view(gpu)), o.sun(&g.world), Pane { origin: [i % across * (w / across), i / across * (h / down)], size: [w / across, h / down] }, Times::default(), Times::default())).collect();
+    let mut whole = Times::default();
+    for i in 0..150 {
+        g.world.time += DT;
+        let from = Instant::now();
+        for (n, ((v, sun, pane, here, card), l)) in all.iter_mut().zip(&o.looks).enumerate() {
+            stand(g, *l, false);
+            let t = Instant::now();
+            piedmont_view::draw_in(gpu, s, v, sun, &g.world, None, Some(DT), &to, *pane, n == 0);
+            // (the first ones make things)
+            if i >= 30 { here.add(t.elapsed().as_secs_f64()) }
+            for ms in v.took().into_iter().flatten() { if i >= 30 { card.add(ms / 1000.0) } }
+        }
+        finish(gpu)?;
+        if i >= 30 { whole.add(from.elapsed().as_secs_f64()) }
+    }
+    let mb = |b: u64| (b as f64 / 1e5).round() / 10.0;
+    for (n, (v, _, pane, here, card)) in all.iter().enumerate() {
+        let on = if card.is_empty() { "the card does not tell its time".into() } else { format!("{:.2} ms on the card, {:.2} at 95 %", card.say()[0], card.say()[1]) };
+        println!("view {}, {}x{}: {:.2} ms here, {:.2} at 95 %; {on}; {} MB: {:?}", n + 1, pane.size[0], pane.size[1], here.say()[0], here.say()[1], mb(v.weight()), v.holds().map(|(k, b)| (k, mb(b))));
+    }
+    println!("all of it: {:.2} ms a picture, waited for; and what all views share, MB: {:?}", whole.say()[0], s.holds().map(|(k, b)| (k, mb(b))));
+    shot(gpu, &canvas, out)?;
+    println!("{}", out.display());
     Ok(())
 }

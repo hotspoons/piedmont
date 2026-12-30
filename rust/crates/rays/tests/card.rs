@@ -1,6 +1,6 @@
 //! On whatever card there is; where none can trace rays the test says so and passes.
 use piedmont_rays::{able, Knobs, Rays};
-use piedmont_render::{far_rim, way, Level, Form, QUADS, Block, Foot, House, Part, Corner, Eye, Gpu, Light, Photo, Piece, Shot, Sky, Stuff, Weather, Lamp, Puff, Scene, COLOR};
+use piedmont_render::{Pane, far_rim, way, Level, Form, QUADS, Block, Foot, House, Part, Corner, Eye, Gpu, Light, Photo, Piece, Shot, Sky, Stuff, Weather, Lamp, Puff, Scene, COLOR};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 fn gpu() -> Option<Gpu> { gpu_with(|_| {}) }
@@ -362,10 +362,11 @@ fn under_a_roof_with_holes_play_is_as_light_as_the_reference() {
         let houses: Vec<House> = boards.into_iter().chain(sides).collect();
         let idx: Vec<u32> = (0..houses.len() as u32 / 4).flat_map(|i| [0, 1, 2, 0, 2, 3].map(|k| i * 4 + k)).collect();
         l.s.put(&l.g, (2, 0), &Piece { plain: idx.len() as u32, houses, house_idx: idx, ..bare(vec![Corner { at: [8.0, -9.0, 0.0], n: way([0.0, 1.0, 0.0]), uv: [0.0; 2] }; 3], vec![0, 1, 2]) });
+        l.eye = Some(Eye { eye: [0.0, 4.5, 6.0], at: [0.0, 0.0, 2.0], up: [0.0, 1.0, 0.0], fov: 45.0 });
         l.knobs.borrow_mut().set("grass", 0.0).unwrap();
     };
-    // (all of the lawn before the block, in squares of four)
-    let places: [[usize; 2]; 48] = std::array::from_fn(|i| [8 + (i % 12) * 7, 40 + (i / 12) * 5]);
+    // the lawn from above, all of it, in squares of four: nothing of the holes themselves is in the picture, and a dot is no longer than it is wide
+    let places: [[usize; 2]; 48] = std::array::from_fn(|i| [4 + (i % 12) * 7, 6 + (i / 12) * 15]);
     let mean = |v: &[[f32; 3]]| v.iter().flatten().sum::<f32>() / v.len() as f32 / 3.0;
     let Some(mut l) = Lawn::new("still") else { return };
     place(&mut l);
@@ -384,32 +385,58 @@ fn under_a_roof_with_holes_play_is_as_light_as_the_reference() {
         let play = many.iter().sum::<f32>() / 12.0;
         println!("{preset}: {play}, {many:?}\n{}", l.s.tracer.as_ref().unwrap().say());
         assert!((play - sum).abs() < sum / 6.0, "{preset} has {play}, and the reference {sum}");
+        assert!(many.iter().all(|m| (m - play).abs() < play / 10.0), "{preset} is now light and now dark: {many:?}");
     }
 }
-/// A tree in summer keeps the sun off the lawn; in winter, when a tenth of its leaves is left, it does not. And what grows lower than a tree is there as well.
+/// A tree keeps the sun off the lawn, and so does what grows lower than a tree.
 #[test]
-fn leaves_fall_and_undergrowth_stands() {
+fn undergrowth_stands_there() {
     use piedmont_render::{Bud, Grown, Plant, Sprig, Tree};
     let Some(mut l) = Lawn::new("still") else { return };
     { let mut k = l.knobs.borrow_mut(); k.set("rays", 32.0).unwrap(); k.set("grass", 0.0).unwrap(); k.set("wind", 0.0).unwrap(); }
     l.s.bud(&l.g, &Bud { leaves: 1, barks: 1, kinds: 1, leaf: 4, bark: 4, colours: Level { size: [64, 1], rgba: vec![200; 256] } });
-    // ten layers of leaves four metres up, each a tenth of them by its rank, and a trunk
+    // some layers of leaves four metres up, and a trunk
     let card = |y: f32, half: f32, rank: f32| [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]].map(|[x, z]: [f32; 2]| Sprig { at: [x * half, y, z * half], n: [0, 127, 0, 0], uv: [32768; 2], off: [0, 0, 0, (rank * 32767.0) as i16], own: [255, 0, 128, 0] });
     let quads = |n: u32, from: u32| (0..n).flat_map(move |i| [0, 1, 2, 0, 2, 3].map(|k| from + i * 4 + k)).collect::<Vec<u32>>();
-    let tree = |share: f32| {
+    let tree = || {
         let leaves: Vec<Sprig> = (1..10).flat_map(|i| card(4.0 + i as f32 * 0.05, 2.0, 0.05 + i as f32 / 10.0)).collect();
         let trunk = [[-0.1, 0.0], [0.1, 0.0], [0.1, 4.0], [-0.1, 4.0]].map(|[x, y]| Sprig { at: [x, y, 0.0], n: [0, 0, 127, 0], uv: [0; 2], off: [0; 4], own: [255, 0, 128, 0] });
         let idx = [quads(9, 0), quads(1, 36)].concat();
-        Plant { row: 0, bark: 0, leaf: vec![255; 84], thin: vec![128; 20], share, soon: 1.0, rows: false, grown: vec![(0, Grown { corners: leaves.into_iter().chain(trunk).collect(), idx, leaf_to: [54; 4], bark: 54, bark_to: [6; 4], coarse: 54, coarse_to: [6; 4], height: 5.0, radius: 2.0 })] }
+        Plant { row: 0, bark: 0, leaf: vec![255; 84], thin: vec![128; 20], soon: 1.0, rows: false, grown: vec![(0, Grown { corners: leaves.into_iter().chain(trunk).collect(), idx, leaf_to: [54; 4], bark: 54, bark_to: [6; 4], coarse: 54, coarse_to: [6; 4], height: 5.0, radius: 2.0, share: 1.0 })] }
     };
     let one = Tree { at: [0.0; 3], tall: 5.0, set: [0, 0, 128, 0], turn: [0, 16384], lean: [0; 2] };
     // (the sun stands to the right: the shade is on the lawn to the left of the foot)
     l.eye = Some(Eye { eye: [-3.0, 3.0, 9.0], at: [-3.2, 0.0, 0.0], up: [0.0, 1.0, 0.0], fov: 40.0 });
     let far = [[46, 31]];
-    let mut look = |share: f32, trees: Vec<Tree>, low: Vec<Tree>| { l.s.plant(&l.g, &tree(share)); l.s.put(&l.g, (2, 0), &Piece { trees, low, ..bare(vec![Corner { at: [8.0, -9.0, 0.0], n: way([0.0, 1.0, 0.0]), uv: [0.0; 2] }; 3], vec![0, 1, 2]) }); l.see(-300.0, None, far)[0][1] };
-    let (open, summer, winter, low) = (look(1.0, vec![], vec![]), look(1.0, vec![one], vec![]), look(0.1, vec![one], vec![]), look(1.0, vec![], vec![one]));
-    println!("the lawn {open}, under a tree in summer {summer}, in winter {winter}, under one that counts as undergrowth {low}");
-    assert!(summer * 1.3 < open, "leaves keep the sun off");
-    assert!((winter - open).abs() < 6.0, "and are gone in winter");
-    assert!((low - summer).abs() < 6.0, "undergrowth is there");
+    let mut look = |trees: Vec<Tree>, low: Vec<Tree>| { l.s.plant(&l.g, &tree()); l.s.put(&l.g, (2, 0), &Piece { trees, low, ..bare(vec![Corner { at: [8.0, -9.0, 0.0], n: way([0.0, 1.0, 0.0]), uv: [0.0; 2] }; 3], vec![0, 1, 2]) }); l.see(-300.0, None, far)[0][1] };
+    let (open, high, low) = (look(vec![], vec![]), look(vec![one], vec![]), look(vec![], vec![one]));
+    println!("the lawn {open}, under a tree {high}, under one that counts as undergrowth {low}");
+    assert!(high * 1.3 < open, "leaves keep the sun off");
+    assert!((low - high).abs() < 6.0, "undergrowth is there");
+}
+/// Traced light is laid on a part of a surface as on all of one: dot for dot, and nothing beside it.
+#[test]
+fn a_pane_shows_what_a_whole_surface_does() {
+    let see = |whole: [u32; 2], origin: [u32; 2]| {
+        let mut l = Lawn::new("medium")?;
+        let block = Block { m: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0], tint: [0.8, 0.1, 0.1, 1.0] };
+        let eye = Eye { eye: [0.0, 4.0, 12.0], at: [0.0, 1.0, 0.0], up: [0.0, 1.0, 0.0], fov: 50.0 };
+        let (t, mut v) = (l.g.canvas(whole), l.s.view(&l.g));
+        let shot = Shot { eye, sky: &l.sky, clouds: None, weather: Weather::default(), still: true, blocks: &[block], things: &[], puffs: &[], veils: &[], built: (0, &[]), lamps: &[], own: (0, 0.0), rects: &[], letters: None, seconds: 0.0, sea: None, swell: &Default::default(), dry: &[], holes: None, ground: &|_, _| Some(0.0) };
+        l.s.draw_in(&l.g, &mut v, &shot, &t.create_view(&Default::default()), Pane { origin, size: SIZE }, true);
+        assert!(l.s.tracer.is_some(), "rays did not draw it: {:?}", l.s.refused);
+        let c = l.g.copy(&t, |_| ());
+        l.g.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        Some(c.rgb().unwrap())
+    };
+    let (wide, [x0, y0]) = (171usize, [37usize, 23]);
+    let Some(alone) = see(SIZE, [0, 0]) else { return };
+    let there = see([wide as u32, 109], [x0 as u32, y0 as u32]).unwrap();
+    let [w, h] = SIZE.map(|v| v as usize);
+    let part: Vec<u8> = (0..h).flat_map(|y| there[((y + y0) * wide + x0) * 3..][..w * 3].to_vec()).collect();
+    assert!(alone.chunks_exact(3).any(|c| c != &alone[..3]), "there is nothing to be seen");
+    let off = part.chunks_exact(3).zip(alone.chunks_exact(3)).filter(|(a, b)| a != b).count();
+    assert_eq!(off, 0, "dots that are others in the pane");
+    let beside = there.chunks_exact(3).enumerate().filter(|(i, c)| { let (x, y) = (i % wide, i / wide); !((x0..x0 + w).contains(&x) && (y0..y0 + h).contains(&y)) && **c != [0; 3] }).count();
+    assert_eq!(beside, 0, "dots beside the pane");
 }

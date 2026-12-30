@@ -1,7 +1,7 @@
 //! The trees on the card. Near by each is a mesh, thinner with distance; far off it is one card with a picture of that
 //! mesh, taken here once, from 24 sides. Both are light and dark and which way it faces, and no light, so that a season or
 //! an evening reaches both alike (flora/impostor.ts and flora/plantmaterial.ts of the web game).
-use crate::{data::{bytes, Bud, Eye, Plant, Sprig, Tree}, kit::{entry, How, Kit}, scene::{in_view, Room}, shade::Shade, wgsl, Gpu};
+use crate::{data::{bytes, Bud, Eye, Plant, Sprig, Tree}, kit::{entry, How, Kit}, scene::{in_view, Room}, shade::{Boxes, Shade}, wgsl, Gpu};
 use wgpu::{vertex_attr_array as attrs, BindingResource::TextureView, ShaderStages, VertexBufferLayout as Buffer, VertexStepMode::{Instance, Vertex}};
 
 /// dots of a tree's picture, and how many there are across and down
@@ -126,7 +126,7 @@ impl Grove {
             let idx = if small { bytes(&short) } else { bytes(&t.idx) };
             self.weight += (idx.len() + core::mem::size_of_val(&t.corners[..])) as u64;
             self.kinds[*k] = Some(Up { corners: buffer(bytes::<Sprig>(&t.corners), wgpu::BufferUsages::VERTEX), idx: buffer(idx, wgpu::BufferUsages::INDEX), small, leaf_to: t.leaf_to, bark: t.bark, bark_to: t.bark_to, coarse: t.coarse, coarse_to: t.coarse_to, size: [t.height, t.radius], soon: p.soon, rows: p.rows });
-            (self.told.kinds[k * 2], self.told.kinds[k * 2 + 1]) = ([t.height, t.radius, p.row as f32, p.bark as f32], [p.share, 1.0, p.soon, f32::from(u8::from(p.rows))]);
+            (self.told.kinds[k * 2], self.told.kinds[k * 2 + 1]) = ([t.height, t.radius, p.row as f32, p.bark as f32], [t.share, 1.0, p.soon, f32::from(u8::from(p.rows))]);
         }
         g.queue.write_buffer(&self.table, 0, bytes(&[self.told]));
         self.photograph(g, p);
@@ -171,7 +171,7 @@ impl Grove {
         g.queue.submit([e.finish()]);
     }
     /// Sorts the trees near by into what each is drawn as. `all`: the trees of each piece near enough to have any; `sight`: what is seen.
-    pub fn aim<'a>(&mut self, g: &Gpu, eye: &Eye, high: u32, sight: &[f32; 16], shade: &Shade, sun: [f32; 4], seconds: f64, all: impl Iterator<Item = &'a [Tree]>) {
+    pub fn aim<'a>(&mut self, g: &Gpu, eye: &Eye, high: u32, sight: &[f32; 16], shade: &Boxes, sun: [f32; 4], seconds: f64, all: impl Iterator<Item = &'a [Tree]>) {
         let at = eye.eye.map(|v| v as f32);
         let px = high as f32 / (2.0 * (eye.fov.to_radians() / 2.0).tan() as f32);
         self.told.eye = [at[0], at[1], at[2], (seconds % 3600.0) as f32];
@@ -228,7 +228,7 @@ impl Grove {
             r.set_vertex_buffer(1, rows.slice(..));
             for leaf in [true, false] {
                 r.set_pipeline(&self.cast[usize::from(!leaf)]);
-                for (k, part) in &self.casts[c] { let t = self.kinds[*k].as_ref().unwrap(); t.bind(r); r.draw_indexed(if leaf { t.leaf(CAST[c]) } else { t.wood(CAST[c]) }, 0, part.clone()); n += 1 }
+                for (k, part) in &self.casts[c] { let t = self.kinds[*k].as_ref().unwrap(); let of = if leaf { t.leaf(CAST[c]) } else { t.wood(CAST[c]) }; if of.is_empty() { continue } t.bind(r); r.draw_indexed(of, 0, part.clone()); n += 1 }
             }
         } else {
             r.set_pipeline(&self.cast[2]);
@@ -247,6 +247,8 @@ impl Grove {
                 for (k, l, w, part) in &self.near {
                     let t = self.kinds[*k].as_ref().unwrap();
                     let of = if leaf { t.leaf(*l) } else { t.wood(*w) };
+                    // (a bare one has no leaves to draw)
+                    if of.is_empty() { continue }
                     t.bind(r);
                     r.draw_indexed(of.clone(), 0, part.clone());
                     n = [n[0] + of.len() as u32 / 3 * part.len() as u32, n[1] + 1];

@@ -1,11 +1,11 @@
 //! What every pipeline is made with: the shaders' variants, the layouts they share, and the picture's own numbers.
-use crate::{clouds::Seen, lights::Lights, shade::{Shade, Sights}, data::{bytes, half, Eye, Form, Level, Light, Photo, Sky, Stuff, Swell, Weather, SKY}, wgsl, DEPTH, HDR, SAMPLES};
+use crate::{clouds::Seen, lights::Lights, scene::view::Pane, shade::{Shade, Sights}, data::{bytes, half, Eye, Form, Level, Light, Photo, Sky, Stuff, Swell, Weather, SKY}, wgsl, DEPTH, HDR, SAMPLES};
 use wgpu::{BindGroupLayoutEntry, BindingType, ShaderStages, TextureViewDimension::D2};
 
 /// `Frame` of shaders/frame.wgsl
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Frame { clip: [f32; 16], right: [f32; 4], up: [f32; 4], ahead: [f32; 4], eye: [f32; 4], size: [f32; 4], light: Light, shade: Sights, clouds: Seen, lies: [f32; 4], wet: [f32; 4], worn: [f32; 4], breeze: [f32; 4], tide: [f32; 4], shore: [f32; 4], band: [[f32; 4]; 4], row: [[f32; 4]; 64] }
+struct Frame { clip: [f32; 16], right: [f32; 4], up: [f32; 4], ahead: [f32; 4], eye: [f32; 4], size: [f32; 4], light: Light, shade: Sights, clouds: Seen, lies: [f32; 4], wet: [f32; 4], worn: [f32; 4], breeze: [f32; 4], tide: [f32; 4], shore: [f32; 4], band: [[f32; 4]; 4], row: [[f32; 4]; 64], pane: [f32; 4] }
 
 pub fn entry(binding: u32, visibility: ShaderStages, ty: BindingType) -> BindGroupLayoutEntry { BindGroupLayoutEntry { binding, visibility, ty, count: None } }
 pub fn picture() -> BindingType { BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: D2, multisampled: false } }
@@ -28,8 +28,12 @@ pub fn photo(d: &wgpu::Device, q: &wgpu::Queue, p: Option<&Photo>) -> wgpu::Text
     let Some(p) = p.filter(|p| !p.levels.is_empty()) else { return levels(d, q, "photo", &[], wgpu::TextureFormat::Rgba8UnormSrgb, [96, 112, 72, 255]) };
     levels(d, q, "photo", &p.levels, match p.form { Form::Dots => wgpu::TextureFormat::Rgba8UnormSrgb, Form::Etc => wgpu::TextureFormat::Etc2Rgb8UnormSrgb, Form::Bc => wgpu::TextureFormat::Bc1RgbaUnormSrgb }, [0; 4])
 }
-/// `common`: what every program of the scene reads; `plain`: the least of it, for what draws what the others read
-pub struct Kit { pub common: wgpu::BindGroup, pub layout: wgpu::BindGroupLayout, pub plain: wgpu::BindGroup, least: wgpu::BindGroupLayout, pub(crate) frame: wgpu::Buffer, /** the lamps round the eye */ pub lamps: wgpu::Buffer, table: wgpu::Texture, samplers: [wgpu::Sampler; 3], made: [wgpu::TextureView; 6], stamp: u64, /** how well places are kept */ pub(crate) worn: crate::scene::Worn, /** `Far::close` of scene.rs */ pub close: f32, /** how often as bright the film has the next picture: `Tracer::eyes`, and 1 for all others */ pub(crate) opened: f32 }
+/// What all views share. `frame` and `lamps` are written anew for each picture of each view, which is why each has a submit of its own.
+pub struct Kit { pub layout: wgpu::BindGroupLayout, least: wgpu::BindGroupLayout, pub(crate) frame: wgpu::Buffer, /** the lamps round the eye */ pub lamps: wgpu::Buffer, pub(crate) samplers: [wgpu::Sampler; 3], /** stone, wear, litter, sward */ made: [wgpu::TextureView; 4], /** how well places are kept */ pub(crate) worn: crate::scene::Worn, /** `Far::close` of scene.rs */ pub close: f32, /** how often as bright the film has the next picture: `Tracer::eyes`, and 1 for all others */ pub(crate) opened: f32 }
+/// What the programs read of one view. `common`: every program of the scene; `plain`: the least of it, for what draws what the others read; `table`: the sky as it is from up there, and which that is
+pub struct Reads { pub common: wgpu::BindGroup, pub plain: wgpu::BindGroup, table: wgpu::Texture, made: [wgpu::TextureView; 6], stamp: u64 }
+/// bytes of a view's sky on the card
+pub const TABLE: u64 = SKY[0] as u64 * SKY[1] as u64 * 8;
 const ADDS: wgpu::BlendState = { let c = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add }; wgpu::BlendState { color: c, alpha: c } };
 /// how a pipeline is unlike the others
 #[derive(Clone, Copy, Default)]
@@ -63,18 +67,23 @@ impl Kit {
         let l = wgpu::FilterMode::Linear;
         let sampler = |address, anisotropy_clamp| d.create_sampler(&wgpu::SamplerDescriptor { address_mode_u: address, address_mode_v: address, mag_filter: l, min_filter: l, mipmap_filter: wgpu::MipmapFilterMode::Linear, anisotropy_clamp, ..Default::default() });
         let (repeated, held) = (sampler(wgpu::AddressMode::Repeat, 8), sampler(wgpu::AddressMode::ClampToEdge, 8));
-        let table = texture(d, "sky", SKY, HDR, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, 1);
         let (plain, srgb) = (wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureFormat::Rgba8UnormSrgb);
-        let made = [table.create_view(&Default::default()), levels(d, q, "stone", &stuff.stone, plain, [128; 4]), levels(d, q, "wear", &stuff.wear, plain, [128; 4]), levels(d, q, "litter", &stuff.litter, srgb, [96, 80, 60, 255]), levels(d, q, "sward", &stuff.sward, plain, [128; 4]), shade.map.clone()];
+        let made = [levels(d, q, "stone", &stuff.stone, plain, [128; 4]), levels(d, q, "wear", &stuff.wear, plain, [128; 4]), levels(d, q, "litter", &stuff.litter, srgb, [96, 80, 60, 255]), levels(d, q, "sward", &stuff.sward, plain, [128; 4])];
         let samplers = [repeated, held, shade.sampler.clone()];
-        let none = levels(d, q, "none", &[], plain, [0; 4]);
-        let (common, plain) = (group(d, &layout, &frame, &samplers, &made, Some(([&none; 4], &lamps))), group(d, &least, &frame, &samplers, &made, None));
-        Kit { common, layout, plain, least, frame, lamps, table, samplers, made, stamp: u64::MAX, worn: Default::default(), close: 1.0, opened: 1.0 }
+        Kit { layout, least, frame, lamps, samplers, made, worn: Default::default(), close: 1.0, opened: 1.0 }
+    }
+    /// what one more view reads, with the shadows and the clouds that are its own
+    pub fn reads(&self, d: &wgpu::Device, shade: &wgpu::TextureView, clouds: [&wgpu::TextureView; 4]) -> Reads {
+        let table = texture(d, "sky", SKY, HDR, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, 1);
+        let [stone, wear, litter, sward] = self.made.clone();
+        let made = [table.create_view(&Default::default()), stone, wear, litter, sward, shade.clone()];
+        let (common, plain) = (group(d, &self.layout, &self.frame, &self.samplers, &made, Some((clouds, &self.lamps))), group(d, &self.least, &self.frame, &self.samplers, &made, None));
+        Reads { common, plain, table, made, stamp: u64::MAX }
     }
     /// the clouds are drawn on something else from now on: their shade, their picture, how far off they are, and all round
-    pub fn clouds(&mut self, d: &wgpu::Device, v: [&wgpu::TextureView; 4]) { self.common = group(d, &self.layout, &self.frame, &self.samplers, &self.made, Some((v, &self.lamps))) }
+    pub fn clouds(&self, d: &wgpu::Device, r: &mut Reads, v: [&wgpu::TextureView; 4]) { r.common = group(d, &self.layout, &self.frame, &self.samplers, &r.made, Some((v, &self.lamps))) }
     /// what `common` is made of, for somebody who reads it by another way than a fragment shader (`Tracer`): the frame, the three samplers, sky, stone, wear, litter, sward and shadow
-    pub(crate) fn seen(&self) -> (&wgpu::Buffer, &[wgpu::Sampler; 3], &[wgpu::TextureView; 6]) { (&self.frame, &self.samplers, &self.made) }
+    pub(crate) fn seen<'a>(&'a self, r: &'a Reads) -> (&'a wgpu::Buffer, &'a [wgpu::Sampler; 3], &'a [wgpu::TextureView; 6]) { (&self.frame, &self.samplers, &r.made) }
     /// draws all over pictures of these kinds, and reads only what `plain` has
     pub fn flat(&self, d: &wgpu::Device, program: &str, h: How, onto: &[wgpu::TextureFormat]) -> wgpu::RenderPipeline {
         let module = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(program), source: wgpu::ShaderSource::Wgsl(wgsl::variant(program, h.flags).unwrap_or_else(|e| panic!("{e}")).into()) });
@@ -105,19 +114,20 @@ impl Kit {
         })
     }
     /// what the shaders are told of this picture; gives back what is seen in it
-    pub fn tell(&mut self, q: &wgpu::Queue, cam: &Eye, sky: &Sky, shade: Sights, clouds: Seen, weather: &Weather, (swell, sea): (&Swell, Option<[f32; 2]>), size: [u32; 2], seconds: f64) -> [f32; 16] {
+    pub fn tell(&self, q: &wgpu::Queue, r: &mut Reads, cam: &Eye, sky: &Sky, shade: Sights, clouds: Seen, weather: &Weather, (swell, sea): (&Swell, Option<[f32; 2]>), pane: Pane, seconds: f64) -> [f32; 16] {
+        let size = pane.size;
         let (clip, [x, y, z]) = crate::scene::clip(cam, size);
         let t = (cam.fov.to_radians() / 2.0).tan();
         let v = |a: [f64; 3], k: f64, w: f64| [(a[0] * k) as f32, (a[1] * k) as f32, (a[2] * k) as f32, w as f32];
         let (w, h) = (size[0] as f32, size[1] as f32);
         let mut light = sky.light;
         light.film[3] *= self.opened;
-        let f = Frame { clip, right: v(x, t * f64::from(w / h), 0.0), up: v(y, t, 0.0), ahead: v(z, -1.0, 0.0), eye: v(cam.eye, 1.0, seconds % 3600.0), size: [w, h, 1.0 / w, 1.0 / h], light, shade, clouds, lies: weather.lies, wet: [weather.wet[0], weather.wet[1], weather.kept, self.close], worn: [self.worn.shows as f32, 0.0, 0.0, 0.0], breeze: swell.breeze, tide: [sea.map_or(-1e9, |s| s[0]), weather.rain, swell.lean(), swell.fetch], shore: swell.shore.as_ref().filter(|s| s.stamp > 0).map_or([0.0; 4], |s| [s.corner[0] - s.step / 2.0, s.corner[1] - s.step / 2.0, 1.0 / (s.step * s.side as f32), 1.0]), band: swell.band, row: swell.row };
+        let f = Frame { clip, right: v(x, t * f64::from(w / h), 0.0), up: v(y, t, 0.0), ahead: v(z, -1.0, 0.0), eye: v(cam.eye, 1.0, seconds % 3600.0), size: [w, h, 1.0 / w, 1.0 / h], light, shade, clouds, lies: weather.lies, wet: [weather.wet[0], weather.wet[1], weather.kept, self.close], worn: [self.worn.shows as f32, 0.0, 0.0, 0.0], breeze: swell.breeze, tide: [sea.map_or(-1e9, |s| s[0]), weather.rain, swell.lean(), swell.fetch], shore: swell.shore.as_ref().filter(|s| s.stamp > 0).map_or([0.0; 4], |s| [s.corner[0] - s.step / 2.0, s.corner[1] - s.step / 2.0, 1.0 / (s.step * s.side as f32), 1.0]), band: swell.band, row: swell.row, pane: [pane.origin[0] as f32, pane.origin[1] as f32, 1.0 / w, 1.0 / h] };
         q.write_buffer(&self.frame, 0, bytes(&[f]));
-        if self.stamp != sky.stamp && sky.table.len() == (SKY[0] * SKY[1] * 3) as usize {
-            self.stamp = sky.stamp;
+        if r.stamp != sky.stamp && sky.table.len() == (SKY[0] * SKY[1] * 3) as usize {
+            r.stamp = sky.stamp;
             let t: Vec<u16> = sky.table.chunks_exact(3).flat_map(|c| [half(c[0]), half(c[1]), half(c[2]), half(1.0)]).collect();
-            q.write_texture(self.table.as_image_copy(), bytes(&t), wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(SKY[0] * 8), rows_per_image: None }, self.table.size());
+            q.write_texture(r.table.as_image_copy(), bytes(&t), wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(SKY[0] * 8), rows_per_image: None }, r.table.size());
         }
         clip
     }
