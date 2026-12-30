@@ -975,6 +975,17 @@ def cmd_routes(a: argparse.Namespace) -> None:
         raise SystemExit(f"no road graph for {', '.join(failed)}")
 
 
+def cmd_coarse(a: argparse.Namespace) -> None:
+    """The coarse levels of baked maps anew (vtiles.py)."""
+    from . import vtiles
+
+    for s in a.slugs:
+        web, out = Path(a.sites) / s / "web", (Path(a.out) if a.out else Path(a.sites)) / s / "web"
+        for z, l in sorted(vtiles.again(web, out).items(), key=lambda i: int(i[0])):
+            size = [(out / "vt" / z / f"{t['x']}_{t['y']}.json").stat().st_size for t in l["tiles"]]
+            print(f"  {s}: z{z}, {len(size)} squares of {l['cell_m'] / 1e3:.0f} km, {l['count']} things, {sum(size) / 1e6:.2f} MB, the largest {max(size, default=0) / 1e3:.0f} kB", flush=True)
+
+
 def cmd_joint(a: argparse.Namespace) -> None:
     """Join baked maps that touch (joint.py)."""
     from . import joint
@@ -1096,6 +1107,11 @@ def main() -> None:
     rg.add_argument("slug", nargs="?", default="all")
     rg.add_argument("--out", help="write to DIR/<slug>/web/ instead of the map's own web/")
     rg.set_defaults(fn=cmd_routes)
+    co = sub.add_parser("coarse", help="make the coarse levels of the vector squares anew for maps already baked (web/vt/<z> and the list of them in the manifest), without baking again")
+    co.add_argument("slugs", nargs="+")
+    co.add_argument("--sites", default=str(DATA / "sites"))
+    co.add_argument("--out", default=None, help="another folder of maps to write into")
+    co.set_defaults(fn=cmd_coarse)
     jo = sub.add_parser("joint", help="join baked maps that touch, so that one drives from one into the next without a stop (web/joint), without baking again")
     jo.add_argument("slugs", nargs="+", help="the maps, the one that counts most where two have the same ground first")
     jo.add_argument("--sites", default=str(DATA / "sites"), help="where the maps are")

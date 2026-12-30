@@ -38,7 +38,9 @@ def line_feat(field, kind, name=None, ref=None, length=100.0, rid=None):
 class PolicyTest(unittest.TestCase):
     def test_fine_levels_keep_every_class(self):
         self.assertIsNone(vl.classes_for("roads", 14))
-        self.assertIsNone(vl.classes_for("roads", 12))
+        # below the leaf the streets of a town stay for two levels, and what leads to a door does not
+        self.assertTrue({"residential", "motorway_link"} <= vl.classes_for("roads", 12) <= vl.classes_for("roads", 13))
+        self.assertNotIn("service", vl.classes_for("roads", 13))
         self.assertEqual(vl.min_len_for("roads", 14), 0.0)
 
     def test_road_classes_narrow_with_the_tile(self):

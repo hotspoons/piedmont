@@ -37,8 +37,10 @@ RANK: dict[str, int] = {
     "unclassified": 5, "residential": 6, "living_street": 7, "service": 8,
 }
 
-#: Levels >= this keep every class in every layer (the leaf and its neighbours).
-FINEST_FULL_LEVEL = 12
+#: Levels >= this keep every class in every layer: the leaf alone. (12 and 13 were left to the leaf once. Whoever saw more
+#: of a map than some 64 squares of 1 km then got those of 8 km at once, which have no street in them: a map in the corner
+#: of the screen is that far out from a jet, and it was empty between the main roads.)
+FINEST_FULL_LEVEL = 14
 #: Levels <= this apply the coarsest rule; the tables below are keyed on the levels between.
 COARSEST_LEVEL = 8
 #: From this level up (coarser), a line must carry a `name` or a `ref` — a nameless fragment does not
@@ -48,6 +50,10 @@ NAME_ONLY_FROM = 11
 #: How a coarse tile is rasterised for the simplify budget: a vector tile drawn this many pixels a
 #: side, so the tolerance is about one pixel of the drawn tile.
 VECTOR_PX = 512.0
+
+
+#: The roads of every size of map above a town's own streets, and what joins them.
+_MAIN = {c + e for c in ("motorway", "trunk", "primary", "secondary", "tertiary") for e in ("", "_link")}
 
 
 @dataclass(frozen=True)
@@ -70,21 +76,24 @@ SPEC: dict[str, LayerSpec] = {
             9: {"motorway", "trunk"},
             10: {"motorway", "trunk", "primary"},
             11: {"motorway", "trunk", "primary", "secondary"},
+            # (with the slip roads: at this scale a junction without them is a cross)
+            12: _MAIN | {"tertiary", "unclassified", "residential"},
+            13: _MAIN | {"tertiary", "unclassified", "residential", "living_street"},
         },
         ("ref", "name"),
-        {8: 12000.0, 9: 5000.0, 10: 2000.0, 11: 750.0},
+        {8: 12000.0, 9: 5000.0, 10: 2000.0, 11: 750.0, 12: 120.0},
     ),
     "trails": LayerSpec(
         "kind", {}, ("name",),
-        {8: 8000.0, 9: 3000.0, 10: 1500.0, 11: 500.0},
+        {8: 8000.0, 9: 3000.0, 10: 1500.0, 11: 500.0, 12: 200.0},
     ),
     "rail": LayerSpec(
         "kind", {}, ("name", "ref"),
-        {8: 8000.0, 9: 3000.0, 10: 1500.0, 11: 500.0},
+        {8: 8000.0, 9: 3000.0, 10: 1500.0, 11: 500.0, 12: 200.0},
     ),
     "streams": LayerSpec(
         "kind", {}, ("name",),
-        {8: 30000.0, 9: 10000.0, 10: 4000.0, 11: 1500.0},
+        {8: 30000.0, 9: 10000.0, 10: 4000.0, 11: 1500.0, 12: 400.0, 13: 200.0},
     ),
 }
 
@@ -200,7 +209,7 @@ def coarse_layer(layer: str, features: list[dict], level: int, edge_m: float) ->
     """The features of `layer` to ship in a tile at `level` (`edge_m` a side).
 
     Fine levels (`>= FINEST_FULL_LEVEL`) return the input simplified and otherwise untouched, so a
-    leaf tile and the existing 1 km `vt/0` agree. Coarse levels gate by class (roads), require a name,
+    leaf tile and the existing 1 km `vt/0` agree. Coarse levels gate by class (roads), require a name (from `NAME_ONLY_FROM` on),
     dissolve the survivors by identity, drop anything now shorter than the level's minimum, and
     decimate to the tile's scale. Order is stable so two bakes are identical.
     """

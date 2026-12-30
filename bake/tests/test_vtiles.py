@@ -144,12 +144,35 @@ class BuildLevelTest(unittest.TestCase):
 
 class LevelsTest(unittest.TestCase):
     def test_coarse_levels_stop_below_the_finest_full_level(self):
-        self.assertEqual(vt.levels_for(9, 14), [9, 10, 11])
-        self.assertEqual(vt.levels_for(11, 14), [11])
+        self.assertEqual(vt.levels_for(9, 14), [9, 10, 11, 12, 13])
+        self.assertEqual(vt.levels_for(11, 14), [11, 12, 13])
 
     def test_a_leaf_only_pyramid_gets_no_coarse_bundle(self):
-        self.assertEqual(vt.levels_for(13, 14), [])
-        self.assertEqual(vt.levels_for(12, 14), [])
+        self.assertEqual(vt.levels_for(14, 14), [])
+
+    def test_the_streets_of_a_town_are_there_until_they_are_too_far_off_to_be_drawn(self):
+        arrays = {"branches": [road("residential", 0, 500, name="Oak Ct"), road("residential", 0, 90, y=50, name="Elm Ct"), road("service", 0, 500, y=90), road("primary_link", 0, 300, y=70)]}
+        kinds = {z: sorted(b["highway"] for c in vt.build_level(vt.gather(arrays), z).values() for b in c.get("branches", [])) for z in (11, 12, 13)}
+        self.assertEqual(kinds, {11: [], 12: ["primary_link", "residential"], 13: ["primary_link", "residential", "residential"]})
+
+
+class AgainTest(unittest.TestCase):
+    def test_a_baked_map_gets_its_coarse_levels_from_its_own_squares(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            web, out = Path(tmp) / "a", Path(tmp) / "b"
+            long = road("residential", 0, 1900, name="Oak St")
+            m = {"slug": "x", "layers": {"pyramid": {"zmin": 12, "zmax": 14}}, "vt": {"dir": "vt/0", "size_m": 1000.0, "cells": [{"x": 0, "y": 0}, {"x": 1, "y": 0}]}}
+            (web / "vt" / "0").mkdir(parents=True)
+            (web / "manifest.json").write_text(json.dumps(m))
+            for x in (0, 1):
+                (web / "vt" / "0" / f"{x}_0.json").write_text(json.dumps({"branches": [long], "buildings": [{"ring": []}]}))
+            index = vt.again(web, out)
+            self.assertEqual(sorted(index), ["12", "13"])
+            # the street is in two squares and yet once in the coarse one
+            cell = json.loads((out / "vt" / "13" / "0_0.json").read_text())
+            self.assertEqual([len(cell["branches"]), list(cell)], [1, ["branches"]])
+            self.assertEqual(json.loads((out / "manifest.json").read_text())["vt"]["levels"], index)
+            self.assertEqual(json.loads((web / "manifest.json").read_text()), m)
 
 
 class WriteLevelsTest(unittest.TestCase):

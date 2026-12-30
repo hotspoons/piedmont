@@ -198,8 +198,8 @@ def build_level(features: dict[str, list[dict]], z: int, size_m: float = 1000.0)
 def levels_for(zmin: int, zmax: int) -> list[int]:
     """The levels that get a coarse bundle: the pyramid's coarse end, below `FINEST_FULL_LEVEL`.
 
-    The leaf and its neighbours (`>= FINEST_FULL_LEVEL`) are the full `vt/0` population; a coarse
-    bundle there would be a second copy of it. A site whose pyramid is all leaf returns nothing.
+    The leaf (`>= FINEST_FULL_LEVEL`) is the full `vt/0` population; a coarse bundle there would be a
+    second copy of it. A site whose pyramid is all leaf returns nothing.
     """
     top = min(zmax, vectorlod.FINEST_FULL_LEVEL - 1)
     return [z for z in range(zmin, top + 1)] if top >= zmin else []
@@ -235,6 +235,47 @@ def put_water(web: Path, vt: dict, water: dict) -> bool:
         level["tiles"] = [rows[at] for at in sorted(rows)]
         level["count"] = sum(t["n"] for t in level["tiles"])
     return changed
+
+
+def again(web: Path, out: Path | None = None) -> dict:
+    """The coarse levels of a map that is baked already, made anew from its own squares, or from its manifest where that
+    has everything. `out`: another `web` to write them and the manifest into. Returns the index."""
+    from . import write_atomic
+
+    out = out or web
+    m = json.loads((web / "manifest.json").read_text())
+    vt = m.get("vt") or {}
+    arrays: dict = {k: list(m.get(k) or []) for k in ("branches", "trails", "rail")}
+    arrays["water"] = {k: list((m.get("water") or {}).get(k) or []) for k in ("lines", "areas")}
+    had: dict[str, set] = {}
+
+    def take(name: str, into: list, items) -> None:
+        # (what crosses several squares is in each of them, whole)
+        seen = had.setdefault(name, {json.dumps(i, sort_keys=True) for i in into})
+        for i in items or []:
+            k = json.dumps(i, sort_keys=True)
+            if k not in seen:
+                seen.add(k)
+                into.append(i)
+
+    cells = sorted({(c["x"], c["y"]) for k in ("cells", "branch") for c in vt.get(k) or []})
+    for x, y in cells:
+        f = web / vt.get("dir", "vt/0") / f"{x}_{y}.json"
+        if not f.exists():
+            continue
+        d = json.loads(f.read_text())
+        for k in ("branches", "trails", "rail"):
+            take(k, arrays[k], d.get(k))
+        for k in ("lines", "areas"):
+            take("water." + k, arrays["water"][k], (d.get("water") or {}).get(k))
+    pyr = (m.get("layers") or {}).get("pyramid") or {}
+    if pyr.get("zmin") is None or pyr.get("zmax") is None:
+        return {}
+    levels = write_levels(out, arrays, pyr["zmin"], pyr["zmax"], vt.get("size_m", 1000.0))
+    if levels:
+        m["vt"] = {**vt, "size_m": vt.get("size_m", 1000.0), "dir": vt.get("dir", "vt/0"), "levels": levels}
+        write_atomic(out / "manifest.json", json.dumps(m, separators=(",", ":")))
+    return levels
 
 
 def write_levels(web: Path, arrays: dict, zmin: int, zmax: int, size_m: float = 1000.0) -> dict:
