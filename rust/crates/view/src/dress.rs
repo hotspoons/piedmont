@@ -306,7 +306,7 @@ async fn cover(t: &Tile, town: &Town, kept: &crate::kept::Map) -> Option<Vec<Lev
     let mut urban = dense.iter().any(|d| *d >= PAVED[2]);
     for i in &near { if plan.fronts(*i).is_some() { urban = true } breath().await }
     let (mut kerb, mut wall) = if urban { (vec![(99f32, 0u8); ALL], vec![(99f32, false); ALL]) } else { (vec![], vec![]) };
-    let turned = |d: P| (d[1].atan2(d[0]).rem_euclid(std::f64::consts::FRAC_PI_2) / std::f64::consts::FRAC_PI_2 * 128.0) as u8 & 127;
+    let turned = |d: [f64; 2]| (d[1].atan2(d[0]).rem_euclid(std::f64::consts::FRAC_PI_2) / std::f64::consts::FRAC_PI_2 * 128.0) as u8 & 127;
     for r in plan.roads.iter() {
         let reach = r.half + r.off.abs() + if urban { FRONT } else { REACH } + askew;
         for (n, w) in r.line.windows(2).enumerate() {
