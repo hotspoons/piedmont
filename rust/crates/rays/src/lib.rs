@@ -213,7 +213,7 @@ impl Tracer for Rays {
     fn keep_far(&mut self, f: &dyn Fn((u32, u32, u32)) -> bool) { self.world.keep_far(f) }
     fn show_far(&mut self, s: &[((u32, u32, u32), [bool; 4])]) { self.world.show_far(s) }
     /// What a card or its driver refuses here is not the end of the game: the usual renderer draws then.
-    fn trace(&mut self, g: &Gpu, s: &Shot, seen: &Seen, to: [&TextureView; 2], size: [u32; 2]) -> Result<(), String> { if let Some(e) = &self.poor { println!("rays: off: {e}"); return Err(e.clone()) } let r = careful(g, || self.follow(g, s, seen, to, size)).and_then(|r| r); if let Err(e) = &r { println!("rays: off, for {}{e}", if e.starts_with(pace::LATE) { "" } else { "the card refused a picture: " }) } r }
+    fn trace(&mut self, g: &Gpu, s: &Shot, seen: &Seen, _kept: &mut Option<Box<dyn std::any::Any>>, to: [&TextureView; 2], size: [u32; 2]) -> Result<(), String> { if let Some(e) = &self.poor { println!("rays: off: {e}"); return Err(e.clone()) } let r = careful(g, || self.follow(g, s, seen, to, size)).and_then(|r| r); if let Err(e) = &r { println!("rays: off, for {}{e}", if e.starts_with(pace::LATE) { "" } else { "the card refused a picture: " }) } r }
     fn small(&mut self, wide: Option<u32>, longest: f64) { self.small = (wide, longest) }
     fn real(&mut self) -> Vec<f64> { self.pace.took() }
     fn built(&self) -> bool { self.world.quiet() && !self.sows }

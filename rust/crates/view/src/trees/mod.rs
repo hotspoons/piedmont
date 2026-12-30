@@ -61,9 +61,9 @@ fn draw(m: Mix, u: f64) -> usize {
 }
 fn smooth(t: f64) -> f64 { let u = t.clamp(0.0, 1.0); u * u * (3.0 - 2.0 * u) }
 
-/// A species as it grows in the open or in a wood: one row of what the card has.
+/// A species as it grows in the open or in a wood: one row of what the card has. `holds`: a young one that keeps some dead leaves until the spring.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Kind { pub species: usize, pub wood: bool }
+pub struct Kind { pub species: usize, pub wood: bool, pub holds: bool }
 /// what grows on a map, all of it, the commonest first; each is made once
 pub struct Grove { region: &'static Region, pub kinds: Vec<Kind>, /** the species of them, a sheet of leaves each */ pub leaves: Vec<usize>, barks: Vec<Bark> }
 impl Grove {
@@ -74,9 +74,12 @@ impl Grove {
         for (m, wood) in [(region.forest, true), (region.street, false), (region.small, false)] {
             let mut m = m.to_vec();
             m.sort_by(|a, b| b.1.total_cmp(&a.1));
-            for (species, _) in m { let k = Kind { species, wood: wood && SPECIES[species].forest }; if !kinds.contains(&k) { kinds.push(k) } }
+            for (species, _) in m { let k = Kind { species, wood: wood && SPECIES[species].forest, holds: false }; if !kinds.contains(&k) { kinds.push(k) } }
         }
+        let held: Vec<Kind> = kinds.iter().filter(|k| k.wood && keeps(of(k.species).id) > 0.0).map(|k| Kind { holds: true, ..*k }).collect();
         kinds.extend(small::ALL.map(small::Low::kind));
+        // (last: a plant grows from its number, and those of all others stay as they are)
+        kinds.extend(held);
         let (mut leaves, mut barks) = (vec![], vec![]);
         for k in &kinds { let s = of(k.species); if !leaves.contains(&k.species) { leaves.push(k.species) } if !barks.contains(&s.bark) { barks.push(s.bark) } }
         debug_assert!(barks.len() <= BARKS.len());
@@ -89,14 +92,16 @@ impl Grove {
         let (u, u2) = (own(x + 31.7, z - 12.3), own(z + 5.1, x));
         // below 8 m a hardwood is a young tree, and half of them are of the kinds that stay small
         let species = draw(if tall < 8.0 && u2 < 0.6 { self.region.small } else if stand { self.region.forest } else { self.region.street }, u);
-        self.kinds.iter().position(|k| k.species == species && k.wood == stand).or_else(|| self.kinds.iter().position(|k| k.species == species)).unwrap_or(0)
+        // (every other young beech or oak of a wood, no higher than some three fifths of what it will be)
+        let holds = stand && keeps(of(species).id) > 0.0 && tall < 0.6 * of(species).form.height && own(x - 3.3, z + 14.9) < 0.5;
+        self.kinds.iter().position(|k| k.species == species && k.wood == stand && k.holds == holds).or_else(|| self.kinds.iter().position(|k| k.species == species)).unwrap_or(0)
     }
     /// a row of 64 colours to a species, sRGB: 32 of its leaves, 16 of its flowers, 8 of its wood from dark to light and 8 toward the wood's other colour (palette.ts)
     fn colours(&self, day: f64, shift: [f64; 2]) -> Level {
         let mut rgba = vec![];
         for &i in &self.leaves {
             let s = of(i);
-            let ramp = leaves_on(s, day, shift).1.map(rgb);
+            let ramp = leaves_on(s, day, shift, true).1.map(rgb);
             let wood = s.wood.map(rgb);
             let flower = s.flower.map_or_else(|| mix(tone(ramp[1]), wood[1], 0.4), rgb);
             let mut put = |c: [f64; 3]| { rgba.extend(c.map(|v| (v + 0.5) as u8)); rgba.push(255) };
@@ -111,11 +116,15 @@ impl Grove {
         let s = of(species);
         let twig = small::twig(s, day);
         let sheet = sheet::leaves(&twig).await;
-        let mut out = Plant { soon: if small::low(species) { SOON } else { 1.0 }, rows: small::sown(species), row, bark, leaf: sheet.main, thin: sheet.aux, share: leaves_on(s, day, shift).0 as f32, grown: vec![] };
-        for (at, k) in kinds {
+        let mut out = Plant { soon: if small::low(species) { SOON } else { 1.0 }, rows: small::sown(species), row, bark, leaf: sheet.main, thin: sheet.aux, grown: vec![] };
+        for &(at, k) in &kinds {
             breath().await;
-            let p = if let Some(p) = small::rows(s.id, day).await { p } else { grow::grow(&if k.wood { grow::forest(&s.form) } else { s.form }, s.twig.card, 1 + at as u32, 1.0, sheet.cover).await };
-            out.grown.push((at, packed(p).await));
+            // one that holds its leaves is the same tree as its twin that does not
+            let from = kinds.iter().find(|o| o.1 == Kind { holds: false, ..k }).map_or(at, |o| o.0);
+            let share = leaves_on(s, day, shift, k.holds).0;
+            let mut p = if let Some(p) = small::rows(s.id, day).await { p } else { grow::grow(&if k.wood { grow::forest(&s.form) } else { s.form }, s.twig.card, 1 + from as u32, 1.0, sheet.cover).await };
+            p.shed(share);
+            out.grown.push((at, packed(p, share as f32).await));
         }
         out
     }
@@ -129,7 +138,7 @@ impl Grove {
     pub fn sapling(&self, at: [f64; 3], tall: f64) -> Tree { one(self, at, tall, true, 8.0, true) }
     pub fn barks(&self) -> &[Bark] { &self.barks }
 }
-async fn packed(p: grow::Plant) -> piedmont_render::Grown {
+async fn packed(p: grow::Plant, share: f32) -> piedmont_render::Grown {
     let mut corners = Vec::with_capacity(p.leaves.len() + p.wood.len());
     let one = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
     for (list, per) in [(&p.leaves, 1.0f32), (&p.wood, piedmont_render::ROUND)] {
@@ -148,7 +157,7 @@ async fn packed(p: grow::Plant) -> piedmont_render::Grown {
     let bark = idx.len() as u32;
     idx.extend(p.bark.iter().map(|i| i + first));
     let to = |v: [usize; 4]| v.map(|n| n as u32);
-    piedmont_render::Grown { corners, idx, leaf_to: to(p.leaf_to), bark, bark_to: to(p.bark_to), coarse: bark + p.coarse as u32, coarse_to: to(p.coarse_to), height: p.height as f32, radius: p.radius as f32 }
+    piedmont_render::Grown { corners, idx, leaf_to: to(p.leaf_to), bark, bark_to: to(p.bark_to), coarse: bark + p.coarse as u32, coarse_to: to(p.coarse_to), height: p.height as f32, radius: p.radius as f32, share }
 }
 
 /// the place `by` outside of a ring that is nearest to one in it, or too near to it
@@ -338,26 +347,28 @@ pub fn trunks(all: &[Tree], g: &Grove) -> Vec<Post> {
     }).collect()
 }
 
-/// days of the year on which a species begins to turn, is at its height and is bare; the share of leaves it keeps; when it leafs out (phenology.ts)
-fn year(id: &str) -> [f64; 5] {
-    const YEAR: [(&str, [f64; 5]); 20] = [
-        ("dogwood", [252., 288., 318., 0., 106.]), ("redbud", [260., 292., 315., 0., 104.]), ("red-maple", [260., 294., 318., 0., 104.]), ("sweetgum", [268., 302., 326., 0.02, 110.]),
-        ("tulip-poplar", [258., 294., 316., 0., 108.]), ("hickory", [264., 294., 315., 0., 117.]), ("sycamore", [264., 298., 325., 0.02, 114.]), ("elm", [268., 300., 320., 0., 109.]),
-        ("river-birch", [260., 292., 314., 0., 108.]), ("honeylocust", [264., 293., 311., 0., 118.]), ("ginkgo", [278., 308., 318., 0., 112.]), ("zelkova", [270., 302., 325., 0., 110.]),
-        ("beech", [272., 306., 334., 0.16, 115.]), ("white-oak", [276., 310., 332., 0.03, 116.]), ("red-oak", [278., 312., 334., 0.04, 114.]), ("willow-oak", [280., 316., 336., 0.04, 112.]),
-        ("willow", [282., 316., 332., 0., 100.]), ("crape-myrtle", [272., 304., 320., 0., 122.]), ("aspen", [252., 282., 302., 0., 112.]), ("larch", [272., 300., 316., 0., 108.])];
-    YEAR.iter().find(|y| y.0 == id).map_or([264., 298., 322., 0., 111.], |y| y.1)
+/// the share of its leaves a young tree of a kind keeps through the winter, dead and brown; all others have none
+fn keeps(id: &str) -> f64 { match id { "beech" => 0.16, "white-oak" => 0.08, "red-oak" => 0.1, _ => 0.0 } }
+/// Days of the year on which a species begins to turn, is at its height and is bare; when it leafs out (phenology.ts, where the last of them hold on into December: here none does after 24 November)
+fn year(id: &str) -> [f64; 4] {
+    const YEAR: [(&str, [f64; 4]); 20] = [
+        ("dogwood", [252., 288., 318., 106.]), ("redbud", [260., 292., 315., 104.]), ("red-maple", [260., 294., 318., 104.]), ("sweetgum", [268., 302., 326., 110.]),
+        ("tulip-poplar", [258., 294., 316., 108.]), ("hickory", [264., 294., 315., 117.]), ("sycamore", [264., 298., 325., 114.]), ("elm", [268., 300., 320., 109.]),
+        ("river-birch", [260., 292., 314., 108.]), ("honeylocust", [264., 293., 311., 118.]), ("ginkgo", [278., 308., 318., 112.]), ("zelkova", [270., 302., 325., 110.]),
+        ("beech", [272., 304., 327., 115.]), ("white-oak", [276., 305., 327., 116.]), ("red-oak", [278., 306., 328., 114.]), ("willow-oak", [280., 308., 328., 112.]),
+        ("willow", [282., 308., 326., 100.]), ("crape-myrtle", [272., 304., 320., 122.]), ("aspen", [252., 282., 302., 112.]), ("larch", [272., 300., 316., 108.])];
+    YEAR.iter().find(|y| y.0 == id).map_or([264., 298., 322., 111.], |y| y.1)
 }
 fn rgb(h: u32) -> [f64; 3] { [16, 8, 0].map(|s| f64::from(h >> s & 255)) }
 fn mix(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] { [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t) }
 fn hex(a: u32, b: u32, t: f64) -> u32 { mix(rgb(a), rgb(b), t).iter().fold(0, |h, v| h << 8 | v.round() as u32) }
-/// the share of its leaves a species has on a day, and their colours; `shift`: by how many days this place is ahead in autumn and behind in spring
-fn leaves_on(s: &Species, day: f64, shift: [f64; 2]) -> (f64, [u32; 4]) {
+/// The share of its leaves a species has on a day, and their colours, for whatever is drawn of it: nothing else knows of a season. `holds`: `Kind`; `shift`: by how many days this place is ahead in autumn and behind in spring
+fn leaves_on(s: &Species, day: f64, shift: [f64; 2], holds: bool) -> (f64, [u32; 4]) {
     if let Some(r) = small::colours(s, day) { return (1.0, r) }
     if s.evergreen { return (1.0, s.ramp) }
     const WINTER: [u32; 4] = [0x5c4636, 0x6e4e36, 0x7a5638, 0x4e3c30];
     const BROWN: u32 = 0x745638;
-    let [turn, peak, bare, keep, out] = year(s.id);
+    let ([turn, peak, bare, out], keep) = (year(s.id), if holds { keeps(s.id) } else { 0.0 });
     let blend = |a: [u32; 4], b: [u32; 4], t: f64| if t <= 0.0 { a } else if t >= 1.0 { b } else { [0, 1, 2, 3].map(|i| hex(a[i], b[i], t)) };
     let (late, early) = (day + shift[0], day - shift[1]);
     let held = if day < 200.0 { keep * (1.0 - 0.9 * smooth((day - 20.0) / 65.0)) } else { keep };
@@ -391,3 +402,68 @@ fn region(lat: f64, lon: f64) -> usize {
 }
 /// what stands how high, by the hundred: for whoever wants to know a map
 pub fn census(all: &[Tree], g: &Grove) -> HashMap<&'static str, usize> { let mut n = HashMap::new(); for t in all { *n.entry(of(g.kinds[t.set[0] as usize].species).id).or_default() += 1 } n }
+
+#[cfg(test)]
+mod seasons {
+    use super::*;
+    use piedmont_engine::files::Work;
+    /// days of the year at the end of each month
+    const ENDS: [f64; 12] = [30., 58., 89., 119., 150., 180., 211., 242., 272., 303., 331., 364.];
+    fn all() -> impl Iterator<Item = &'static Species> { (0..SPECIES.len() + small::ALL.len()).map(of) }
+    #[test]
+    fn a_wood_is_bare_from_late_november_to_early_april() {
+        for s in all().filter(|s| !s.evergreen) {
+            for day in (328..365).chain(0..96) { let day = f64::from(day); assert_eq!(leaves_on(s, day, [0.0; 2], false).0, 0.0, "{} on day {day}", s.id); let h = leaves_on(s, day, [0.0; 2], true).0; assert!(h <= keeps(s.id) + 1e-9 && (h > 0.0) == (keeps(s.id) > 0.0), "{} on day {day}: {h}", s.id) }
+            assert!(leaves_on(s, 180.0, [0.0; 2], false).0 == 1.0 && leaves_on(s, 285.0, [0.0; 2], false).0 > 0.4, "{}", s.id);
+        }
+        // further north it is sooner, and what is green all year has all of it
+        let maple = all().find(|s| s.id == "red-maple").unwrap();
+        assert!(leaves_on(maple, 300.0, [16.0; 2], false).0 < leaves_on(maple, 300.0, [0.0; 2], false).0 && leaves_on(maple, 112.0, [16.0; 2], false).0 == 0.0);
+        assert!(all().filter(|s| s.evergreen).all(|s| ENDS.iter().all(|d| leaves_on(s, *d, [0.0; 2], false).0 == 1.0)));
+    }
+    #[test]
+    fn in_summer_a_tree_has_every_leaf_whatever_the_day() {
+        // (it was drawn on one day of July, always; now on the day it is)
+        for s in (0..SPECIES.len()).map(of) { for holds in [false, true] { for day in 160..245 {
+            assert_eq!(leaves_on(s, f64::from(day), [0.0; 2], holds), leaves_on(s, 200.0, [0.0; 2], false), "{} on day {day}", s.id);
+            assert_eq!(leaves_on(s, f64::from(day), [0.0; 2], holds).0, 1.0);
+        } } }
+    }
+    #[test]
+    fn what_holds_its_leaves_is_the_same_tree_as_its_twin_in_summer() {
+        let g = Grove::of([-76.7, 39.0]);
+        let mut twins = 0;
+        for (row, species, kinds, bark) in g.all().into_iter().filter(|a| a.2.iter().any(|k| k.1.holds)) {
+            let of = kinds.clone();
+            let p = Work::new(None, move |_| async move { Grove::grow(row, species, kinds, bark, 196.0, [0.0; 2]).await }).make(Ok(vec![])).finish();
+            let one = |k: Kind| { let at = of.iter().find(|o| o.1 == k).unwrap().0; &p.grown.iter().find(|g| g.0 == at).unwrap().1 };
+            for (_, k) in of.iter().filter(|k| k.1.holds) {
+                let (a, b) = (one(*k), one(Kind { holds: false, ..*k }));
+                assert!(a.idx == b.idx && a.leaf_to == b.leaf_to && a.corners.len() == b.corners.len() && a.corners.iter().zip(&b.corners).all(|(a, b)| a.at == b.at && a.off == b.off));
+                twins += 1;
+            }
+        }
+        assert!(twins >= 2, "{twins}");
+    }
+    #[test]
+    fn what_holds_its_leaves_in_winter_has_brown_ones() {
+        for s in all().filter(|s| !s.evergreen) { for d in [331.0, 345.0, 20.0, 58.0, 89.0] { for c in leaves_on(s, d, [0.0; 2], true).1 { let [r, g, b] = rgb(c); assert!(r > g && g > b, "{} on day {d}: {c:06x}", s.id) } } }
+    }
+    #[test]
+    fn a_plant_has_no_leaves_but_those_of_its_day() {
+        // (the mesh, its shadow, its picture and the rays all draw what is in here, so this is the season for all four)
+        let [every, bare] = ["red-maple", "holly"].map(|id| (0..SPECIES.len()).find(|i| SPECIES[*i].id == id).unwrap());
+        for (species, holds) in [(every, false), (bare, false), ((0..SPECIES.len()).find(|i| SPECIES[*i].id == "beech").unwrap(), true)] {
+            let grown = |day: f64| Work::new(None, move |_| async move { Grove::grow(0, species, vec![(0, Kind { species, wood: holds, holds })], 0, day, [0.0; 2]).await }).make(Ok(vec![])).finish().grown.remove(0).1;
+            let whole = grown(180.0);
+            for day in ENDS {
+                let (g, share) = (grown(day), leaves_on(of(species), day, [0.0; 2], holds).0);
+                let many = f64::from(g.leaf_to[0]) / f64::from(whole.leaf_to[0]);
+                assert!((many - share).abs() < 2e-3 && g.leaf_to[0] == g.bark && g.leaf_to[1] <= g.leaf_to[0], "{} on day {day}: {many} of its leaves and not {share}", of(species).id);
+                assert_eq!((g.bark_to, g.coarse_to, g.height), (whole.bark_to, whole.coarse_to, whole.height));
+                // (the shaders thin by rank: the last there is has the last rank)
+                if g.leaf_to[0] > 0 { let r = g.idx[..g.leaf_to[0] as usize].iter().map(|i| g.corners[*i as usize].off[3]).max().unwrap(); assert!(f32::from(r) / 32767.0 > 0.98, "{r}") }
+            }
+        }
+    }
+}

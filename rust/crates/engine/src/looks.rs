@@ -48,8 +48,16 @@ fn numbers(v: &Value) -> BTreeMap<String, f64> {
 }
 /// 0 to 3 from winter, by the day of the year (`seasonOn` in season.ts)
 pub fn season_on(day: f64) -> i32 { if !(80.0..335.0).contains(&day) { 0 } else if day < 145.0 { 1 } else if day < 287.0 { 2 } else { 3 } }
+/// The day of the year at a moment and a place, degrees east and north, as the seasons north of the equator have it: south of that they are half a year ahead.
+pub fn day_there(ms: f64, [east, north]: [f64; 2]) -> f64 {
+    let day = ((ms / 3_600_000.0 + east / 15.0) / 24.0).floor() as i64;
+    let d = (day - day_of(civil(day).0, 1, 1)) as f64;
+    if north < 0.0 { (d + 182.0) % 365.0 } else { d }
+}
 
 impl World {
+    /// degrees east and north of the map
+    pub fn whereabouts(&self) -> [f64; 2] { self.site.as_ref().map_or([-76.7, 39.0], |s| s.place) }
     fn has_looks(&mut self) -> &mut Looks { if self.get::<Looks>().is_none() { self.put(Looks { asked: -2, ..Looks::default() }) } self.get_mut().unwrap() }
     /// the light's numbers as they are now
     pub fn numbers(&self) -> Numbers { self.get::<Looks>().map_or_else(Numbers::default, |l| l.now) }
@@ -58,7 +66,7 @@ impl World {
     pub fn hide(&mut self, what: &str, on: bool) { let l = self.has_looks(); if on { l.hidden.insert(what.into()); } else { l.hidden.remove(what); } }
     pub fn show_all(&mut self) { if let Some(l) = self.get_mut::<Looks>() { l.hidden.clear() } }
     /// the season somebody asked for since this was last asked, 0 to 3 from winter
-    pub fn season_asked(&mut self) -> Option<usize> { let s = self.get_mut::<Looks>()?.season.take()?; Some(if s < 0 { season_on((self.date / 86_400_000.0).rem_euclid(365.2425)) as usize } else { s as usize }) }
+    pub fn season_asked(&mut self) -> Option<usize> { let s = self.get_mut::<Looks>()?.season.take()?; Some(if s < 0 { season_on(day_there(self.date, self.whereabouts())) as usize } else { s as usize }) }
 
     fn knob(&self, name: &str) -> Option<f64> {
         if let Some(i) = KNOBS.iter().position(|k| k.0 == name) { return Some(self.numbers().0[i]) }

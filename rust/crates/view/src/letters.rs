@@ -12,8 +12,13 @@ fn parts(em: f32) -> f32 { if em <= 20.0 { 4.0 } else if em <= 30.0 { 2.0 } else
 /// the pictures of the menu, which are written as letters no font has: outlines in a box of 512 (tools/map-icons.mjs; game-icons.net, CC BY 3.0)
 const ICONS: &str = include_str!("style/icons.txt");
 const FIRST: u32 = 0xe000;
-pub(crate) fn icon(name: &str) -> Option<char> { ICONS.lines().position(|l| l.split(' ').next() == Some(name)).and_then(|n| char::from_u32(FIRST + n as u32)) }
-fn drawn(c: char) -> Option<&'static str> { (c as u32).checked_sub(FIRST).and_then(|n| ICONS.lines().nth(n as usize)) }
+fn icons() -> &'static [&'static str] { static ALL: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new(); ALL.get_or_init(|| ICONS.lines().collect()) }
+/// the lines of those that stand for ways to get about, which the map has too
+pub(crate) fn ways() -> impl Iterator<Item = &'static str> { icons().iter().copied().filter(|l| l.starts_with("m-")) }
+/// its own name, if there is one that is called so
+pub(crate) fn named(name: &str) -> Option<&'static str> { icons().iter().filter_map(|l| l.split(' ').next()).find(|n| *n == name) }
+pub(crate) fn icon(name: &str) -> Option<char> { icons().iter().position(|l| l.split(' ').next() == Some(name)).and_then(|n| char::from_u32(FIRST + n as u32)) }
+fn drawn(c: char) -> Option<&'static str> { (c as u32).checked_sub(FIRST).and_then(|n| icons().get(n as usize).copied()) }
 
 /// `from` and `size` on the sheet, and where its top left corner is from where it is written
 #[derive(Clone, Copy, Debug)]
