@@ -652,6 +652,7 @@ mod timing {
                 for c in &p.props { for r in c.m { for v in r { mix(2, v.to_bits()) } } }
                 for c in &p.houses { for v in c.at.iter().chain(&c.wall).chain(&c.kind).chain(&c.hill) { mix(3, v.to_bits()) } mix(3, u32::from_le_bytes(c.tint)); for v in c.n { mix(3, v as u32) } }
                 for v in &p.house_idx { mix(3, *v) }
+                for w in p.trees.iter().chain(&p.low) { for v in w.at { mix(3, v.to_bits()) } mix(3, w.tall.to_bits()); mix(3, u32::from_le_bytes(w.set)); for v in w.lean { mix(3, v as u32) } }
                 mix(3, p.trees.len() as u32); mix(3, p.houses.len() as u32); mix(3, p.feet.len() as u32); mix(3, p.lamps.len() as u32);
             }
             let size = |l: &[Level]| l.iter().map(|l| l.rgba.len()).sum::<usize>();
