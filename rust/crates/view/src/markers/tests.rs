@@ -18,7 +18,7 @@ fn what_each_state_shows() {
     let mut m = Markers::default();
     let all = m.see(&w);
     // it can be entered: a ring, a flag and a light, and gates that are rolled up
-    assert_eq!([count(&all, Form::Dash), count(&all, Form::Emblem), all.puffs.len(), count(&all, Form::Banner), count(&all, Form::Crest)], [24, 1, 2, 0, 0]);
+    assert_eq!([count(&all, Form::Dash), count(&all, Form::Emblem), all.puffs.len(), count(&all, Form::Banner), count(&all, Form::Crest)], [24, 1, 6, 0, 0]);
     assert_eq!([count(&all, Form::Mast), count(&all, Form::Post), count(&all, Form::Board)], [4, 4, 2]);
     // START and FINISH
     assert_eq!(all.things.iter().filter(|t| "STARFINH".chars().any(|c| f.letter(c) == Some(t.shape))).count(), 11);
@@ -72,16 +72,24 @@ fn boards_stand_on_bends_and_on_nothing_else() {
     assert!(guide::bends(&a, 0.0, 500.0).len() < 3);
 }
 #[test]
-fn few_chevrons_lie_on_a_way_and_more_before_a_bend() {
-    let v = guide::few(600.0, &[300.0], 0.0, 450.0);
-    let (bend, few): (Vec<(f64, bool)>, Vec<(f64, bool)>) = v.iter().partition(|c| c.1);
-    assert!(bend.len() == 5 && bend.iter().all(|c| (238.0..=286.0).contains(&c.0)), "{v:?}");
-    // none of the others there, and none where the gate has its own
-    assert!(few.len() > 7 && few.iter().all(|c| !(238.0..308.0).contains(&c.0) && c.0 <= 500.0), "{v:?}");
-    // looked for anew from 90 m further on: the same places
-    let again = guide::few(510.0, &[210.0], 0.0, 360.0);
-    assert!(again.iter().all(|c| v.iter().any(|o| (o.0 - 90.0 - c.0).abs() < 1e-9 && o.1 == c.1)), "{again:?}");
-    assert!(guide::few(80.0, &[], 0.0, 450.0).is_empty());
+fn chevrons_lie_before_a_bend_and_not_on_a_straight() {
+    let v = guide::rows(600.0, &[300.0], 0.0, 450.0);
+    assert!(v.len() == 5 && v.iter().all(|d| (238.0..=286.0).contains(d)) && v.windows(2).all(|p| p[0] - p[1] == 12.0), "{v:?}");
+    // none where the gate has its own
+    let near = guide::rows(330.0, &[300.0], 0.0, 450.0);
+    assert!(near.iter().all(|d| *d <= 230.0), "{near:?}");
+    assert!(guide::rows(600.0, &[], 0.0, 450.0).is_empty());
+}
+#[test]
+fn what_lies_on_a_road_is_not_under_its_middle() {
+    // a road that climbs, and is higher in its middle than at its sides
+    let ground = |x: f64, z: f64| 0.05 * z - 0.025 * x.abs();
+    let t = lay(0, [0.0, 0.0], [0.0, -1.0], [8.4; 2], 0.06, &ground, [1.0; 3]);
+    for i in 0..81 {
+        let (p, q) = (f64::from(i % 9) / 8.0 - 0.5, f64::from(i / 9) / 8.0 - 0.5);
+        let at = [0, 1, 2].map(|k| f64::from(t.m[k][0]) * p + f64::from(t.m[k][2]) * q + f64::from(t.m[k][3]));
+        assert!(at[1] > ground(at[0], at[2]) + 0.05, "{at:?}")
+    }
 }
 #[test]
 fn a_gate_is_seen_from_afar_and_does_not_move() {
@@ -93,12 +101,12 @@ fn a_gate_is_seen_from_afar_and_does_not_move() {
     let n = models().kit.marks.of(Form::Crest);
     let mut of = |x: f64| { w.camera.eye = [x, 3.0, -20.0]; let all = Markers::default().see(&w); let t = *all.things.iter().find(|t| t.shape == n).unwrap(); ([0, 1, 2].map(|i| t.m[i][3]), t.m[1][1], all.puffs.len()) };
     let (near, far) = (of(0.0), of(-160.0));
-    assert!(near.0 == far.0 && near.1 == 1.0 && far.1 > 2.2 && (near.2, far.2) == (0, 1), "{near:?} {far:?}");
+    assert!(near.0 == far.0 && near.1 == 1.0 && far.1 > 2.2 && (near.2, far.2) == (0, 3), "{near:?} {far:?}");
 }
 #[test]
 fn a_pin_has_its_own_colour() {
     let mut w = World::default();
     w.board.pins = vec![([5.0, 5.0], [1.0, 0.2, 0.1]), ([9.0, 5.0], [0.1, 0.5, 1.0])];
     let all = Markers::default().see(&w);
-    assert_eq!([count(&all, Form::Gem), count(&all, Form::Pin), all.puffs.len()], [2, 2, 2]);
+    assert_eq!([count(&all, Form::Gem), count(&all, Form::Pin), all.puffs.len()], [2, 2, 6]);
 }

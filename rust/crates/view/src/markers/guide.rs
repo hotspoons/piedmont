@@ -22,11 +22,9 @@ const AHEAD: f64 = 450.0;
 const TURN: f64 = 22.0;
 
 fn long(v: P) -> f64 { v[0].hypot(v[1]) }
-/// m before a gate the few chevrons of the way begin, for from there on it has its own; from one of them to the next; how large one is
-const FEW: f64 = 100.0;
-const SPARSE: f64 = 24.0;
-const SMALL: P = [1.5, 3.2];
-/// m before a bend: from where to where there are more of them, one behind the other so far, and larger
+/// m before a gate from where on it has its own chevrons
+const OWN: f64 = 100.0;
+/// m before a bend: from where to where they lie, one behind the other so far, and how large
 const BEFORE: P = [62.0, 14.0];
 const CLOSE: f64 = 12.0;
 const LARGE: P = [2.1, 4.4];
@@ -94,31 +92,26 @@ pub(super) fn bends(a: &Ahead, from: f64, to: f64) -> Vec<Sign> {
     close(&mut run);
     out
 }
-/// Where on a way that is `end` long a chevron lies, m along it, and is it one of those before a bend? The others are counted from its end, so that they lie where they
-/// lay when the way is looked for anew from another place.
-pub(super) fn few(end: f64, bends: &[f64], from: f64, to: f64) -> Vec<(f64, bool)> {
-    let before = |d: f64| bends.iter().any(|b| (b - BEFORE[0]..b + 8.0).contains(&d));
-    let mut out: Vec<(f64, bool)> = (0..).map(|i| end - FEW - f64::from(i) * SPARSE).take_while(|d| *d >= from).filter(|d| *d <= to && !before(*d)).map(|d| (d, false)).collect();
-    for b in bends { let mut d = b - BEFORE[1]; while d >= b - BEFORE[0] { if (from..=to.min(end - FEW)).contains(&d) { out.push((d, true)) } d -= CLOSE } }
-    out
+/// Where on a way that is `end` long a chevron lies, m along it: some in a row before each bend. On a straight there are none, for one alone looks like something lost.
+pub(super) fn rows(end: f64, bends: &[f64], from: f64, to: f64) -> Vec<f64> {
+    let n = ((BEFORE[0] - BEFORE[1]) / CLOSE) as i32;
+    bends.iter().flat_map(|b| (0..=n).map(move |i| b - BEFORE[1] - f64::from(i) * CLOSE)).filter(|d| (from..=to.min(end - OWN)).contains(d)).collect()
 }
 /// one of them: in the middle of the lanes that go that way, and nowhere that another road, a crossing or the end of this one is
-fn lies(w: &World, site: &Site, f: &Forms, a: &Ahead, d: f64, bend: bool) -> Option<Thing> {
+fn lies(w: &World, site: &Site, f: &Forms, a: &Ahead, d: f64) -> Option<Thing> {
     let (p, q) = (a.at(d)?, a.at(d + 4.0)?);
     let (go, l) = ([q[0] - p[0], p[1] - q[1]], (q[0] - p[0]).hypot(q[1] - p[1]));
     if l < 0.5 { return None }
     let h = site.plan.roads.line(p[0], -p[1], 9.0)?;
     let k = (h.dir[0] * go[0] + h.dir[1] * go[1]) / l;
     if k.abs() < 0.8 { return None }
-    let (dir, road, size) = (h.dir.map(|v| v * k.signum()), &site.plan.roads[h.who], if bend { LARGE } else { SMALL });
+    let (dir, road) = (h.dir.map(|v| v * k.signum()), &site.plan.roads[h.who]);
     // (what is paved beside the lanes is none of them)
     let by = if road.two_way { (road.half / 2.0).min((road.lanes / 2.0).max(1.0) * LANE / 2.0) } else { 0.0 };
     let at = [h.at[0] - dir[1] * by, h.at[1] + dir[0] * by];
-    if road.half - by < size[0] / 2.0 + 0.2 || crossed(&site.plan, at, dir, h.who, 5.0) { return None }
+    if road.half - by < LARGE[0] / 2.0 + 0.2 || crossed(&site.plan, at, dir, h.who, 5.0) { return None }
     let y = floor(w, at[0], at[1])?;
-    // (it is there for whoever looks for it: no brighter than the paint of the road, but before a bend)
-    let c = super::times(super::AMBER, if bend { 0.8 } else { 0.42 });
-    Some(lay(f.of(Form::Chevron), at, dir, size, 0.05, &|x, z| floor(w, x, z).unwrap_or(y), c))
+    Some(lay(f.of(Form::Chevron), at, dir, LARGE, 0.05, &|x, z| floor(w, x, z).unwrap_or(y), super::times(super::AMBER, 0.8)))
 }
 /// The place for one beside its road: outside of the bend, off all that is driven and walked on, and not in a house. None: there is no such place near by.
 fn beside(site: &Site, s: &Sign) -> Option<P> {
@@ -130,7 +123,7 @@ fn beside(site: &Site, s: &Sign) -> Option<P> {
     let clear = if plan.roads[road.who].kerbed { 2.7 } else { 1.3 };
     (3..18).map(f64::from).map(|d| [s.at[0] + out[0] * d, s.at[1] + out[1] * d]).find(|p| plan.edge_in(p[0], p[1], clear).is_none() && !plan.parked(p[0], p[1]) && !plan.inside(p[0], p[1], 1.0))
 }
-/// the boards of a way and the few chevrons on it, put up once for each stretch of it
+/// the boards of a way and the chevrons on it, put up once for each stretch of it
 #[derive(Default)]
 pub(super) struct Bends { of: Option<(u32, i64, usize)>, all: Vec<Thing> }
 impl Bends {
@@ -150,7 +143,7 @@ impl Bends {
                 let y = floor(w, p[0], p[1])?;
                 Some(put(f.of(if s.right { Form::BendRight } else { Form::BendLeft }), [p[0], y, p[1]], (-s.dir[0]).atan2(-s.dir[1]), [1.0; 3], [0.5; 3]))
             }).collect();
-            self.all.extend(few(a.s.last().copied().unwrap_or(0.0), &begin, (a.along - 60.0).max(4.0), a.along + AHEAD).into_iter().filter_map(|(d, bend)| lies(w, site, f, a, d, bend)))
+            self.all.extend(rows(a.s.last().copied().unwrap_or(0.0), &begin, (a.along - 60.0).max(4.0), a.along + AHEAD).into_iter().filter_map(|d| lies(w, site, f, a, d)))
         }
         &self.all
     }

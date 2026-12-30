@@ -66,7 +66,11 @@ const round = (x, y, r, from, to) => dots(40, (t) => { const a = ((from + (to - 
 const STUNTS = {
   // round once, over the way out
   loop: [stroke([[20, 420], [140, 420], ...round(256, 245, 175, 0, 296)], 62), [[432, 389], [492, 389], [492, 451], [330, 451], [392, 425]]],
-  corkscrew: [0, 1, 2].map((i) => stroke(dots(24, (t) => [50 + i * 135 + 142 * t, 256 + 165 * Math.cos(Math.PI * t)]), 58)),
+  // round twice on the way, each time over the way in
+  corkscrew: (() => {
+    const at = (t) => [90 + 26.4 * t + 95 * Math.sin(t), 256 + 165 * Math.cos(t)], piece = (a, b) => dots(40, (k) => at(a + (b - a) * k)), over = 5.56, gap = 0.29
+    return [[[20, 421], ...piece(0, over - gap)], piece(over + gap, over + 2 * Math.PI - gap), [...piece(over + 2 * Math.PI + gap, 4 * Math.PI), [492, 421]]].map((p) => stroke(p, 48))
+  })(),
   jump: [[[20, 440], [20, 424], [110, 396], [196, 316], [196, 440]], [[316, 440], [316, 316], [402, 396], [492, 424], [492, 440]], stroke(dots(24, (t) => [150 + 190 * t, 236 - 130 * Math.sin(Math.PI * (0.12 + t * 0.7))]), 44, 56)],
   ramp: [[[20, 440], [492, 236], [492, 440]], stroke([[84, 320], [330, 214]], 48, 62)],
   hump: [[[20, 440], ...dots(40, (t) => [40 + 432 * t, 432 - 150 * Math.sin(Math.PI * t) ** 2]), [492, 440]], stroke(dots(40, (t) => [70 + 330 * t, 330 - 150 * Math.sin(Math.PI * (0.06 + t * 0.78)) ** 2]), 44, 54)],

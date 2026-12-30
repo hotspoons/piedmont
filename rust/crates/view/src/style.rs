@@ -58,6 +58,8 @@ const TURNS: f64 = 0.12;
 /// How many dots a point has: one where the picture is 720 high, and more on a larger one but not as much more, so that it also shows more. Never so many that a narrow one has less than 400 of them.
 pub(crate) fn unit(size: [u32; 2]) -> f32 { let [w, h] = size.map(|v| v as f32); (if h <= 720.0 { (h / 720.0).max(0.85) } else { 1.0 + (h - 720.0) / 960.0 }).min(w / 400.0).max(0.4) }
 pub(crate) fn cap(s: &str) -> String { let mut c = s.chars(); c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect()) }
+/// how much of its line a picture before a name takes
+const PIC: f32 = 36.0;
 
 /// keys or buttons, and words beside them or instead
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -83,7 +85,7 @@ pub(crate) enum Kind {
     Head, Info(String),
 }
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Item { pub icon: &'static str, pub name: String, /** a word at its end */ pub value: String, /** what there is to say of it */ pub hint: String, /** and that is that something went wrong */ pub wrong: bool, pub kind: Kind, pub danger: bool, /** a new block begins with it */ pub gap: bool, /** it is not as it came */ pub moved: bool }
+pub(crate) struct Item { pub icon: &'static str, /** a picture before its name, on a page */ pub pic: Option<char>, pub name: String, /** a word at its end */ pub value: String, /** what there is to say of it */ pub hint: String, /** and that is that something went wrong */ pub wrong: bool, pub kind: Kind, pub danger: bool, /** a new block begins with it */ pub gap: bool, /** it is not as it came */ pub moved: bool }
 /// one page
 #[derive(Debug, Default)]
 pub(crate) struct Pane { pub title: String, pub note: String, pub rows: Vec<Item>, /** what is to be said of the row in hand, where the rows are too low for it */ pub help: Option<String> }
@@ -256,7 +258,8 @@ impl<'a> Brush<'a> {
     fn plan(&self, i: &Item, wide: f32) -> Plan {
         if i.kind == Kind::Head { return Plan { high: if i.name.is_empty() { 14.0 } else { 40.0 }, name: vec![i.name.clone()], ..Plan::default() } }
         if let Kind::Keys(_) = i.kind { return Plan { high: 36.0, name: vec![i.name.clone()], ..Plan::default() } }
-        let (all, end) = (wide - 2.0 * PAD, self.end(i).min(wide - 2.0 * PAD));
+        let all = wide - 2.0 * PAD - if i.pic.is_some() { PIC } else { 0.0 };
+        let end = self.end(i).min(all);
         // (where there is not room for both, what is chosen stands under its name)
         let under = all - end - GAP < 150.0;
         let room = if under { all } else { all - end - GAP };
@@ -285,8 +288,10 @@ impl<'a> Brush<'a> {
             return
         }
         let mut line = y + (tall - p.text) / 2.0;
-        for s in &p.name { self.text(x + PAD, line + 10.0, s, BODY, false, if i.danger { DANGER } else if matches!(i.kind, Kind::Info(_)) { SOFT } else { INK }); line += 20.0 }
-        for s in &p.hint { self.text(x + PAD, line + 9.0, s, SMALL, false, if i.wrong { WARN } else if on { SOFT } else { FAINT }); line += LEAD }
+        let from = x + PAD + if i.pic.is_some() { PIC } else { 0.0 };
+        if let Some(c) = i.pic { self.text(x + PAD, y + tall / 2.0 + 3.6, c.encode_utf8(&mut [0; 4]), 24.0, false, if on { INK } else { SOFT }) }
+        for s in &p.name { self.text(from, line + 10.0, s, BODY, false, if i.danger { DANGER } else if matches!(i.kind, Kind::Info(_)) { SOFT } else { INK }); line += 20.0 }
+        for s in &p.hint { self.text(from, line + 9.0, s, SMALL, false, if i.wrong { WARN } else if on { SOFT } else { FAINT }); line += LEAD }
         let most = w - 2.0 * PAD;
         match &i.kind {
             Kind::Act | Kind::Open => {

@@ -20,6 +20,8 @@ const TRUST: f64 = 2.0;
 const FORGET: f64 = 10.0;
 /// the colours of a gate by its state, as light: what is next is bright, what comes after it a dim blue, what was missed red
 const AMBER: S = [1.0, 0.62, 0.03];
+/// the same as light in the air, which is deeper: before a bright sky it stays a colour
+const GLOW: S = [1.0, 0.42, 0.01];
 const STEEL: S = [0.1, 0.24, 0.4];
 const ALARM: S = [0.62, 0.008, 0.006];
 const OFF: S = [0.045, 0.05, 0.06];
@@ -65,9 +67,14 @@ fn lay(shape: u32, [x, z]: P, ahead: P, [wide, long]: P, lift: f64, ground: &dyn
     let right = [-ahead[1], ahead[0]];
     let h = |r: f64, a: f64| ground(x + right[0] * wide * r + ahead[0] * long * a, z + right[1] * wide * r + ahead[1] * long * a);
     let (l, r, b, f) = (h(-0.5, 0.0), h(0.5, 0.0), h(0.0, -0.5), h(0.0, 0.5));
-    let m = [[right[0] * wide, 0.0, -ahead[0] * long, x], [r - l, 1.0, b - f, (l + r + b + f) / 4.0 + lift], [right[1] * wide, 0.0, -ahead[1] * long, z]];
+    let mid = (l + r + b + f) / 4.0;
+    // (what is large lies on the crown of a road, and not under it)
+    let over = if wide.max(long) < 2.0 { 0.0 } else { (0..25).map(|i| { let (p, q) = (f64::from(i % 5) / 4.0 - 0.5, f64::from(i / 5) / 4.0 - 0.5); h(p, q) - mid - (r - l) * p - (f - b) * q }).fold(0.0, f64::max).min(0.12) };
+    let m = [[right[0] * wide, 0.0, -ahead[0] * long, x], [r - l, 1.0, b - f, mid + over + lift], [right[1] * wide, 0.0, -ahead[1] * long, z]];
     Thing { shape, m: m.map(|r| r.map(|v| v as f32)), tint: [crate::figures::root(tint); 4] }
 }
+/// how much less of the light in the air there is by night, when nothing outshines it
+fn dark(w: &World) -> f64 { 1.0 - 0.55 * w.night() }
 /// how high the ground is; none: it is not there yet. A world with no map is flat.
 fn floor(w: &World, x: f64, z: f64) -> Option<f64> { if w.site.is_none() { Some(0.0) } else { w.ground(x, z) } }
 fn key(p: P) -> [i64; 2] { p.map(|v| (v * 4.0).round() as i64) }
@@ -193,7 +200,7 @@ impl Markers {
         k.used = w.time;
         let far = [0, 1, 2].map(|i| w.camera.eye[i] - k.top[i]).iter().map(|v| v * v).sum::<f64>().sqrt();
         let great = l.grown * if stand == Stand::Next { afar(far) } else { 1.0 };
-        if stand == Stand::Next { light_over(out, [k.top[0], k.top[1] + 4.0 * great, k.top[2]], far) }
+        if stand == Stand::Next { light_over(out, [k.top[0], k.top[1] + 4.0 * great, k.top[2]], far, dark(w)) }
         let drop = l.sunk * (MAST + 4.0);
         let sunk = |mut t: Thing| { t.m[1][3] -= drop as f32; t };
         let counts = own && s.phase == Phase::Countdown;
@@ -240,8 +247,9 @@ impl Markers {
         }) { out.things.push(dyed(t, [times(AMBER, wave); 4])) }
         // (whoever stands in it sees through it)
         let far = (w.camera.eye[0] - at[0]).hypot(w.camera.eye[2] - at[1]);
-        column(out, [at[0], y, at[1]], AMBER, r * 0.55, 26.0, (0.05 + 0.03 * wave) * ease(far, r * 0.6, r * 2.5));
-        column(out, [at[0], y, at[1]], mix(AMBER, [1.0; 3], 0.45), r * 0.13, 34.0, 0.26 * wave * ease(far, r * 0.5, r * 2.0));
+        let dark = dark(w);
+        column(out, [at[0], y, at[1]], GLOW, r * 0.55, 26.0, (0.08 + 0.04 * wave) * dark * dark * ease(far, r * 0.6, r * 2.5));
+        column(out, [at[0], y, at[1]], GLOW, r * 0.16, 36.0, 0.3 * wave * dark * ease(far, r * 0.5, r * 2.0));
     }
     /// chevrons on the road before the next gate, and boards on the bends of the way there
     fn ahead(&mut self, w: &World, f: &Forms, out: &mut Marked) {
@@ -265,25 +273,28 @@ impl Markers {
             let ground = |x: f64, z: f64| floor(w, x, z).unwrap_or(y);
             for t in self.laid(3, *p, w.time, || {
                 const N: usize = 14;
-                let mut v: Vec<Thing> = (0..N).map(|i| { let (s, c) = (i as f64 / N as f64 * TAU).sin_cos(); lay(f.of(Form::Dash), [p[0] + c * 2.2, p[1] + s * 2.2], [-c, -s], [TAU * 2.2 / N as f64 * 0.62, 0.24], 0.06, &ground, tint) }).collect();
+                let mut v: Vec<Thing> = (0..N).map(|i| { let (s, c) = (i as f64 / N as f64 * TAU).sin_cos(); lay(f.of(Form::Dash), [p[0] + c * 2.2, p[1] + s * 2.2], [-c, -s], [TAU * 2.2 / N as f64 * 0.62, 0.4], 0.06, &ground, tint) }).collect();
                 v.push(put(f.of(Form::Pin), at, 0.0, [1.0; 3], tint));
                 v
             }) { out.things.push(dyed(t, [tint; 4])) }
             let bob = 0.12 * (w.time * 2.1 + p[0]).sin();
             out.things.push(put(f.of(Form::Gem), [p[0], y + 2.5 + bob, p[1]], w.time * 0.9, [1.0; 3], tint));
-            column(out, [at[0], y + 5.6, at[2]], tint, 0.4, 13.0, 0.13);
+            column(out, [at[0], y + 4.4, at[2]], tint, 0.45, 13.0, 0.16 * dark(w));
         }
     }
 }
-/// light that stands on a place, soft at its sides and above
+/// Light that stands on a place, soft at its sides and fading upwards: three clouds of it one in the other, of which the narrowest goes up highest.
 fn column(out: &mut Marked, at: S, tint: S, wide: f64, high: f64, much: f64) {
     if much < 0.004 { return }
     // (its lower end is soft as well, and is under the ground)
-    let (low, half) = (high * 0.2, high * 0.6);
-    out.puffs.push(Puff { at: [at[0], at[1] - low + half, at[2]].map(|v| v as f32), size: wide as f32, colour: tint.map(|v| (v * 1.5) as f32), alpha: much as f32, axis: [0.0, half as f32, 0.0, 0.0], own: 1.0, seed: 0.0, more: [0.0; 2] })
+    let (low, half) = (high * 0.08, high * 0.6);
+    for (k, up) in [(1.0, 0.5), (0.66, 0.75), (0.36, 1.0)] {
+        let half = half * up;
+        out.puffs.push(Puff { at: [at[0], at[1] - low + half, at[2]].map(|v| v as f32), size: (wide * k) as f32, colour: tint.map(|v| v as f32), alpha: (much * 0.4) as f32, axis: [0.0, half as f32, 0.0, 0.0], own: 1.0, seed: 0.0, more: [0.0; 2] })
+    }
 }
 /// a light over what one goes for, seen from afar and gone when one is near
-fn light_over(out: &mut Marked, at: S, far: f64) { column(out, at, AMBER, 1.3, 30.0, 0.34 * ease(far, 60.0, 150.0)) }
+fn light_over(out: &mut Marked, at: S, far: f64, dark: f64) { column(out, at, GLOW, 1.8, 34.0, 0.4 * dark * ease(far, 60.0, 150.0)) }
 /// a gate in the air: a hoop with darts of light that fly through it the way one has to
 fn ring(w: &World, f: &Forms, s: &Session, g: &Gate, stand: Stand, l: &Look, out: &mut Marked) {
     let (Some(a), m, n) = (g.air, g.mid(), g.way()) else { return };
@@ -296,7 +307,7 @@ fn ring(w: &World, f: &Forms, s: &Session, g: &Gate, stand: Stand, l: &Look, out
     if r < 0.2 { return }
     out.things.push(set(f.of(Form::Hoop), at, [r; 3], l.strip));
     if l.crossed { let k = a.radius / 3.2; out.things.push(set(f.of(Form::Cross), at, [k; 3], l.crest)) }
-    if stand == Stand::Next { light_over(out, [at[0], at[1] + r + 1.0, at[2]], [0, 1, 2].map(|i| w.camera.eye[i] - at[i]).iter().map(|v| v * v).sum::<f64>().sqrt()) }
+    if stand == Stand::Next { light_over(out, [at[0], at[1] + r + 1.0, at[2]], [0, 1, 2].map(|i| w.camera.eye[i] - at[i]).iter().map(|v| v * v).sum::<f64>().sqrt(), dark(w)) }
     // three when it is next, one when it is after that
     let darts = match stand { Stand::Next => 3, Stand::After => 1, _ => 0 };
     for i in 0..darts {

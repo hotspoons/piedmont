@@ -246,14 +246,14 @@ fn dash(o: &mut Shape) {
 /// where a race begins: a chequered flag on its staff, lying on the ground, about two metres each way
 fn emblem(o: &mut Shape) {
     let wave = |x: f64| 0.09 * (x * 4.2).sin();
-    let at = |i: i32, k: i32| { let x = -0.55 + f64::from(i) * 0.3; [x, 0.9 - f64::from(k) * 0.3 + wave(x)] };
+    let at = |i: i32, k: i32| { let x = -0.55 + f64::from(i) * 0.3; [x, 0.9 - f64::from(k) * 0.3 + wave(x)].map(|v| v / 2.0) };
     (o.finish, o.mark) = ([170, 0, 170], LIT);
     for i in 0..5 { for k in 0..4 {
         (o.slot, o.finish[2]) = if (i + k) % 2 == 0 { (1, 170) } else { (0, 0) };
         flat(o, &[at(i, k + 1), at(i + 1, k + 1), at(i + 1, k), at(i, k)], 0.0, DARK)
     } }
     (o.slot, o.finish[2]) = (1, 170);
-    flat(o, &[[-0.7, -1.0], [-0.58, -1.0], [-0.58, 1.0], [-0.7, 1.0]], 0.0, CHALK);
+    flat(o, &[[-0.35, -0.5], [-0.29, -0.5], [-0.29, 0.5], [-0.35, 0.5]], 0.0, CHALK);
 }
 /// what holds a pin's head up, and the ring at its foot
 fn pin(o: &mut Shape) {

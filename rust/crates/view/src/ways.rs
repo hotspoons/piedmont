@@ -13,7 +13,7 @@ pub(crate) fn picture(id: &str, named: Option<&str>, figure: Option<&str>, schem
         "car" => "m-car", "ground" => "m-scooter", "rotor" => "m-helicopter", "wing" => "m-plane", "flap" => "m-bird", "boat" => "m-motorboat", _ => "m-walk",
     }))
 }
-fn of(r: &Row) -> Option<char> { picture(&r.id, r.icon.as_deref(), r.figure.as_deref(), &r.scheme) }
+pub(crate) fn of(r: &Row) -> Option<char> { picture(&r.id, r.icon.as_deref(), r.figure.as_deref(), &r.scheme) }
 /// of what one is in or on now, or of nobody at all
 pub(crate) fn now(w: &World) -> Option<char> {
     if w.fly.is_some() { return known("fly") }
