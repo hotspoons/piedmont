@@ -22,7 +22,7 @@ use card::{Act, Button};
 use find::{Finder, Named};
 use ink::{Kind, Mark, Me, Pen};
 use lens::{follow, turn, Lens, FAR};
-use piedmont_engine::{files::Files, input::{Input, Pad}, modes::row::Motion, race::Phase, route::Guide, World};
+use piedmont_engine::{files::Files, input::{Input, Pad}, modes::row::Motion, race::Phase, route::{Ahead, Guide}, World};
 use piedmont_render::{Gpu, Look, Mesh, Scene};
 use squares::Squares;
 use std::{collections::HashSet, f64::consts::FRAC_PI_2};
@@ -322,6 +322,10 @@ impl Atlas {
         let to = self.aim(w).filter(|_| self.going.is_none() && (road || self.open && self.goal.is_some()));
         if let Some((a, r)) = self.squares.way.take() { if self.guide.found(&a, r) { self.say(w, "No road goes there from here") } }
         if let Some(a) = self.guide.step(to, [me.at[0], me.at[1], w.here()[1]], me.yaw, dt) { self.squares.seek(a) }
+        // (whoever draws the road ahead reads it from the world)
+        let (stamp, aim) = (self.guide.stamp, self.aim(w));
+        if w.get::<Ahead>().is_none_or(|a| a.stamp != stamp || a.to != aim) { w.put(Ahead::of(&self.guide, aim)) }
+        else if let (Some(a), Some(f)) = (w.get_mut::<Ahead>(), &self.guide.follow) { a.along = f.along }
     }
     /// what is left of the way, on the card whenever it is another or some of it is behind the player
     fn lay(&mut self, g: &Gpu, s: &mut Scene, me: Me) {

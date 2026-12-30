@@ -78,7 +78,7 @@ impl Page<'_> {
 }
 /// What the next picture has to know of this one: the words of the job in hand, and until when its list stands open.
 #[derive(Default)]
-struct Mind { words: String, until: f64, /** the same for health, for breath and for what is in the hand; and what that was */ health: f64, breath: f64, hand: f64, has: String }
+struct Mind { words: String, until: f64, /** the same for health, for breath and for what is in the hand; and what that was */ health: f64, breath: f64, hand: f64, has: String, /** what a race and a way put on the picture */ signs: crate::markers::signs::Signs }
 /// letters about a thing to do that fit beside it
 const SHORT: usize = 14;
 /// s the list stands open when it has changed
@@ -127,8 +127,10 @@ fn job(p: &mut Page, w: &World, mind: &mut Mind, [x, foot, wide]: [f32; 3]) {
         } }
     }
     let end = if let Some((_, far)) = &far { far.clone() } else { String::new() };
+    // (the arrow that lies in space says which way: none in letters beside it)
+    let far = far.filter(|_| !mind.signs.arrow);
     let score = !b.score.is_empty() && b.score != title;
-    if score && (!rows.is_empty() || far.is_some()) { rows.push((b.score.clone(), SAND, false)) }
+    if score && (!rows.is_empty() || !end.is_empty()) { rows.push((b.score.clone(), SAND, false)) }
     let end = if score && end.is_empty() && rows.is_empty() { b.score.clone() } else { end };
     // (a name that is too long for the line it has begins in the one above)
     let room = inside - p.wide(&end, false) - 4.0 * d - far.as_ref().map_or(0.0, |(way, _)| p.wide(&way.to_string(), true) + 4.0 * d);
@@ -247,6 +249,7 @@ fn page(w: &World, words: &Words, size: [u32; 2], pen: &mut Pen, mind: &mut Mind
         menu(&mut p, w, words);
         return p.out
     }
+    crate::markers::signs::draw(&mut Brush::new(&mut p.out, p.size, p.pen), w, &mut mind.signs);
     if let Some(e) = &b.end { p.amid(0.4, "", e, style::ACCENT, true) }
     // the small map, if there is one: the job in hand stands on top of it, and what one drives, how fast and where beside it
     let map = (words.aside > 0.0 && w.site.is_some() && !w.hides("minimap")).then(|| corner(size).map(|v| v as f32));

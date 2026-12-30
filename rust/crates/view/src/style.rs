@@ -149,6 +149,18 @@ impl<'a> Brush<'a> {
         self.fill(at, R3, BOARD.of(0.97));
         self.edge(at, R3, EDGE)
     }
+    /// One of the signs that the picture's own program draws (rect.wgsl): 1 an arrow that lies in space, turned and tilted by the first two of `how`, 2 a dart that points the way the first says, 0 up.
+    fn sign(&mut self, kind: u8, [x, y, w, h]: Box4, tone: Tone, how: [f32; 2]) {
+        let (u, [sx, sy], mut ink) = (self.u, self.size, tone.ink());
+        ink[3] *= self.fade;
+        self.out.push(Rect { at: [x * u / sx, y * u / sy, w * u / sx, h * u / sy], ink, uv: [w * u, h * u, -f32::from(kind), 0.0], shape: [how[0], how[1], 0.0, 0.0] })
+    }
+    /// letters with a dark edge, in the middle at `x`, on nothing
+    fn bare(&mut self, x: f32, mid: f32, s: &str, em: f32, tone: Tone) {
+        let x = x - self.wide(s, true, em) / 2.0;
+        for (i, j) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] { self.text(x + i, mid + j, s, em, true, Tone(0, 0.55)); }
+        self.text(x, mid, s, em, true, tone);
+    }
     pub fn wide(&self, s: &str, bold: bool, em: f32) -> f32 { self.pen.wide(s, bold, em * self.u) / self.u }
     /// `mid`: half the height of its capitals; gives back where it ends
     pub fn text(&mut self, x: f32, mid: f32, s: &str, em: f32, bold: bool, tone: Tone) -> f32 {
@@ -602,6 +614,86 @@ pub(crate) fn choices(b: &mut Brush, title: &str, rows: &[(String, String, bool)
     b.bar(x + wide - 6.0, y + BROW, seen as f32 * HIGH, from as f32 * HIGH, rows.len().saturating_sub(seen) as f32 * HIGH);
     let (mut to, mid) = (x + 16.0, y + BROW + seen as f32 * HIGH + 26.0);
     for (k, what) in [("A", "Choose"), ("B", if deep { "Back" } else { "Close" })] { to = b.cap(to, mid, k, true) + 8.0; to = b.text(to, mid, what, SMALL, false, FAINT) + 18.0 }
+}
+/// m of points: where the arrow's lower edge is, under which the times of a race begin
+const UNDER: f32 = 118.0;
+/// the way to go, over the game at its upper edge: an arrow that lies in space, and how far it is
+pub(crate) fn way(b: &mut Brush, turn: f32, tilt: f32, far: &str) {
+    let x = b.room()[0] / 2.0;
+    b.sign(1, [x - 46.0, 8.0, 92.0, 80.0], ACCENT, [turn, tilt]);
+    b.bare(x, 99.0, far, BODY, INK)
+}
+/// what one goes to is out of sight that way; and the same for one's car, with how far that is
+pub(crate) fn aside(b: &mut Brush, [x, y, a]: [f32; 3]) { b.sign(2, [x - 22.0, y - 22.0, 44.0, 44.0], ACCENT, [a, 0.0]) }
+pub(crate) fn beside(b: &mut Brush, [x, y, a]: [f32; 3], far: &str) {
+    b.sign(2, [x - 14.0, y - 14.0, 28.0, 28.0], INK, [a, 0.0]);
+    let (long, w) = (b.wide(far, true, SMALL), b.room()[0]);
+    b.bare(x.clamp(long / 2.0 + 8.0, w - long / 2.0 - 8.0), if y > 60.0 { y - 26.0 } else { y + 26.0 }, far, SMALL, INK)
+}
+/// one's car, from afar: a dart that points down at it
+pub(crate) fn beacon(b: &mut Brush, [x, y]: [f32; 2], far: &str) { b.sign(2, [x - 20.0, y - 40.0, 40.0, 40.0], ACCENT, [std::f32::consts::PI, 0.0]); b.bare(x, y - 50.0, far, SMALL, INK) }
+/// how a start stands: so many lamps are lit and so many s are left, or it is green
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Start { Count(usize, u32), Go }
+/// The lamps of a start: one more for each second, and all of them at the end, with the word for it.
+pub(crate) fn start(b: &mut Brush, s: Start) {
+    const R: f32 = 15.0;
+    let word = match s { Start::Count(_, left) => left.to_string(), Start::Go => "GO".into() };
+    let (long, y) = (3.0 * (2.0 * R + 10.0) + 62.0, 24.0);
+    let x = (b.room()[0] - long) / 2.0;
+    let at = [x, y, long, 54.0];
+    b.fill(at, R3, BOARD.of(0.92));
+    b.edge(at, R3, EDGE);
+    for i in 0..3 {
+        let on = match s { Start::Count(n, _) => (i < n).then_some(Tone(0xff4a38, 1.0)), Start::Go => Some(Tone(0x35e07f, 1.0)) };
+        let c = [x + 14.0 + i as f32 * (2.0 * R + 10.0), y + 27.0 - R, 2.0 * R, 2.0 * R];
+        if let Some(t) = on { b.shape([c[0] - 9.0, c[1] - 9.0, c[2] + 18.0, c[3] + 18.0], t.of(0.4), [R + 9.0, 0.0, 14.0, 0.0]) }
+        b.fill(c, R, on.unwrap_or(WELL));
+        b.edge(c, R, EDGE)
+    }
+    let w = b.wide(&word, true, HEAD);
+    b.text(x + long - 36.0 - w / 2.0, y + 27.0, &word, HEAD, true, INK);
+}
+/// The time at a gate, and against the best there was: an arrow and a word say so as well as a colour. `age`: s since then.
+pub(crate) fn split(b: &mut Brush, name: &str, time: &str, diff: Option<(bool, String)>, age: f32) {
+    // (it comes at once, a little larger, and goes softly)
+    let (was, k) = (b.fade, (1.0 - age / 0.25).max(0.0));
+    b.fade *= ((3.2 - age) / 0.5).clamp(0.0, 1.0);
+    let end = diff.map(|(faster, s)| (if faster { format!("↑ {s} faster") } else { format!("↓ {s} slower") }, if faster { Tone(0x7fd8a4, 1.0) } else { WARN }));
+    let name = b.fit(name, false, BODY, 220.0);
+    let all = [b.wide(&name, false, BODY), b.wide(time, true, TITLE), end.as_ref().map_or(0.0, |e| b.wide(&e.0, true, BODY) + GAP)];
+    let long = all.iter().sum::<f32>() + GAP + 32.0;
+    let (x, mid) = ((b.room()[0] - long) / 2.0, UNDER + 21.0);
+    let at = [x - 6.0 * k, mid - 21.0 - 3.0 * k, long + 12.0 * k, 42.0 + 6.0 * k];
+    b.fill(at, R3, BOARD.of(0.92));
+    b.edge(at, R3, if k > 0.0 { ACCENT } else { EDGE });
+    let to = b.text(x + 16.0, mid, &name, BODY, false, SOFT) + GAP;
+    let to = b.text(to, mid, time, TITLE, true, INK) + GAP;
+    if let Some((s, tone)) = end { b.text(to, mid, &s, BODY, true, tone); }
+    b.fade = was
+}
+/// A race one can enter: its name, what kind it is, a few numbers of it, and what to do.
+pub(crate) fn race(b: &mut Brush, name: &str, kind: &str, rows: &[(&str, String)], todo: &str) {
+    const HIGH: f32 = 25.0;
+    let room = b.room();
+    let wide = [b.wide(name, true, TITLE) + 32.0, b.wide(todo, false, SMALL) + 52.0].into_iter().fold(264.0, f32::max).min(360.0).min(room[0] - 32.0).ceil();
+    let (x, y) = (room[0] - 20.0 - wide, 20.0);
+    b.board([x, y, wide, 78.0 + rows.len() as f32 * HIGH + 42.0]);
+    // (a chequered edge says what it is before one has read it)
+    for i in 0..((wide - 32.0) / 6.0) as i32 { b.fill([x + 16.0 + i as f32 * 6.0, y + if i % 2 == 0 { 10.0 } else { 13.0 }, 6.0, 3.0], 0.0, SOFT) }
+    let s = b.fit(name, true, TITLE, wide - 32.0);
+    b.text(x + 16.0, y + 34.0, &s, TITLE, true, INK);
+    b.text(x + 16.0, y + 57.0, kind, SMALL, false, ACCENT);
+    let mut mid = y + 84.0;
+    for (what, s) in rows {
+        b.text(x + 16.0, mid, what, BODY, false, SOFT);
+        let w = b.wide(s, true, BODY);
+        b.text(x + wide - 16.0 - w, mid, s, BODY, true, INK);
+        mid += HIGH
+    }
+    b.fill([x + 16.0, mid - 9.0, wide - 32.0, 1.0], 0.0, LINE);
+    b.sign(2, [x + 13.0, mid + 5.0, 18.0, 18.0], ACCENT, [std::f32::consts::FRAC_PI_2, 0.0]);
+    b.text(x + 36.0, mid + 14.0, todo, SMALL, false, INK);
 }
 
 #[cfg(test)]

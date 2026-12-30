@@ -33,9 +33,9 @@ fn words(slug: &str) -> String {
 const YEARS: std::ops::RangeInclusive<i64> = 1900..=2100;
 const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 /// what stands beside the small map and round it, by the names of `World::hides`
-const SHOWN: &[(&str, &str)] = &[("minimap", "Small map"), ("street-names", "Street name"), ("height", "Height"), ("heading", "Heading"), ("speed", "Speed"), ("gear", "Gear"), ("goals", "Goals and score"), ("way", "The way there")];
+const SHOWN: &[(&str, &str)] = &[("minimap", "Small map"), ("street-names", "Street name"), ("height", "Height"), ("heading", "Heading"), ("speed", "Speed"), ("gear", "Gear"), ("goals", "Goals and score"), ("way", "The way there"), ("arrow", "Direction arrow"), ("beacon", "Beacon over the car"), ("race-card", "Race card and times"), ("race-sounds", "Race sounds")];
 /// what the world is made of, by the same
-const LAYERS: &[(&str, &str)] = &[("trees", "Trees"), ("grass", "Grass"), ("buildings", "Buildings"), ("traffic", "Traffic"), ("signals", "Traffic lights")];
+const LAYERS: &[(&str, &str)] = &[("trees", "Trees"), ("grass", "Grass"), ("buildings", "Buildings"), ("traffic", "Traffic"), ("signals", "Traffic lights"), ("gates", "Race gates"), ("road-guides", "Chevrons on the road")];
 /// how well a place is kept (world/upkeep.ts), and what the shaders make of it (`amount` of stuff.wgsl)
 const UPKEEP: [(&str, f64); 4] = [("idyllic", -1.0), ("lived in", 0.0), ("worn", 0.28), ("neglected", 0.65)];
 /// what the water mirrors, by `mirror` of the water's numbers
