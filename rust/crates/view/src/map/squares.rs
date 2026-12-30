@@ -287,7 +287,8 @@ mod tests {
     fn what_is_out_of_sight_makes_room_and_what_failed_is_asked_for_again() {
         use piedmont_engine::hand::{Fetched, Post};
         use std::{cell::RefCell, rc::Rc};
-        let post = Rc::new(RefCell::new(Post { until: 1.0, ..Post::default() }));
+        let post = Rc::new(RefCell::new(Post::default()));
+        post.borrow_mut().until = 1.0;
         let mut s = Squares::new(Box::new(Fetched::new(post.clone(), || 0.0, false).within(250.0)));
         let l = Level { dir: "vt/0".into(), side: 1000.0, there: HashSet::new(), coarse: false };
         for x in 0..3 { s.fetch(&l, key(0, x, 0), (x, 0), 1e6) }
