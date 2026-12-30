@@ -39,7 +39,7 @@ const go = (to: string) => { const u = new URL(location.href); for (const k of [
 async function main() {
   // (the page's own script is here: index.html counts how often it was not)
   try { sessionStorage.removeItem('again') } catch { /* it keeps nothing */ }
-  if (!(await navigator.gpu?.requestAdapter())) return say(navigator.gpu ? 'This game needs WebGPU. Your browser supports it but found no graphics card it can use.' : 'This game needs WebGPU, which this browser does not offer here.\nUse a current Chrome, Edge or Safari over https.')
+  if (!(await navigator.gpu?.requestAdapter())) return say(navigator.gpu ? 'This game needs WebGPU to draw. This browser has it, but found no graphics card it can use.\nTurn on hardware acceleration in the browser\'s settings, or try another computer.' : 'This game needs WebGPU to draw, and this browser does not have it.\nOpen the page in an up-to-date Chrome, Edge or Safari.')
   say(`Loading ${titled(map)} ...`)
   /** ms since the page was opened: its first files were here, the engine stood, the first picture could be seen */
   const began: Record<string, number> = {}, note = (what: string) => { began[what] = Math.round(performance.now()) }

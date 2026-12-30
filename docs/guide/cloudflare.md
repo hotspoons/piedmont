@@ -141,6 +141,20 @@ browser, sends only the files Cloudflare does not have, and then reads some of w
 it. If a step fails before the last one, nothing online has changed. If the last look fails, the new version
 is online and the message says how to go back.
 
+Two longer tries of the finished folder, `rust/dist/online/site`, need no token either:
+
+```bash
+FULL=1 node rust/tools/online-check.mjs rust/dist/online/site /tmp/pictures   # also a second visit, a phone's size, a browser without WebGPU
+FAIL=5 node rust/tools/online-check.mjs rust/dist/online/site /tmp/pictures   # every fifth request fails
+```
+
+`FAIL=5` lets every fifth request fail, by turns with no answer, "busy" and half a file, and passes only if every
+file of the map that was asked for came whole in the end. The page asks up to seven times for each file, over 16 seconds.
+
+**What players need.** A browser with WebGPU: an up-to-date Chrome, Edge or Safari. Any other is told so in a plain
+sentence. The box with frames per second and memory is hidden; the key above Tab shows it, and so does `?numbers`
+at the end of the address.
+
 **Visits are free.** Cloudflare counts what a Worker's *script* answers: 100,000 requests a day on the free
 plan, for all Workers of the account together. What is answered from a Worker's *static files* is free and
 not counted. So the page and its maps are all static files, and the script is left with addresses that do not exist.

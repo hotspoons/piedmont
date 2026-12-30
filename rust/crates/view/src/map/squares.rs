@@ -31,6 +31,8 @@ pub struct Squares {
     pub why: Option<String>,
     /// none: there is nothing in that one
     held: HashMap<u64, Option<Held>>, asked: HashSet<u64>, shown: Vec<u64>, wet: Vec<u64>, turn: u64,
+    /// of what is looked at itself nothing has come yet
+    bare: bool,
     /// the roads of the whole map, once somebody has wanted to go somewhere; none in it: it has none
     graph: Option<Option<Arc<Graph>>>, reading: bool, seek: Option<Ask>, seeking: bool,
     /// a way that was looked for
@@ -59,11 +61,13 @@ fn choose(levels: &[Level], b: Box4, sees: &dyn Fn(Box4) -> bool, most: usize) -
 }
 
 impl Squares {
-    pub fn new(files: Box<dyn Files<Made>>) -> Self { Squares { files, stage: Stage::New, index: None, why: None, held: HashMap::new(), asked: HashSet::new(), shown: vec![], wet: vec![], turn: 0, graph: None, reading: false, seek: None, seeking: false, way: None, races: None, raced: None, racing: false, names: vec![], unread: None, naming: 0 } }
+    pub fn new(files: Box<dyn Files<Made>>) -> Self { Squares { files, stage: Stage::New, index: None, why: None, held: HashMap::new(), asked: HashSet::new(), shown: vec![], wet: vec![], turn: 0, bare: false, graph: None, reading: false, seek: None, seeking: false, way: None, races: None, raced: None, racing: false, names: vec![], unread: None, naming: 0 } }
     /// is anything still to come for the last picture
     pub fn waiting(&self) -> bool { self.stage == Stage::Asked && self.why.is_none() || !self.asked.is_empty() || self.seeking }
     /// is anything being made, for a picture or not
     pub fn busy(&self) -> bool { self.waiting() || self.racing }
+    /// is there still nothing to draw of the place that is looked at?
+    pub fn bare(&self) -> bool { self.bare }
     /// how far the map is, and where races were asked for
     pub fn stands(&self) -> (&'static str, Option<[f64; 2]>) { (match self.stage { Stage::New => "new", Stage::Asked if self.why.is_some() => "none", Stage::Asked => "asked", Stage::Ready => "ready" }, self.raced) }
     /// looks for a way; it is in `way` once it is there
@@ -156,6 +160,7 @@ impl Squares {
         }).collect();
         base.sort_by(|a, b| a.2.total_cmp(&b.2));
         want.sort_by(|a, b| near(a.1).total_cmp(&near(b.1)));
+        self.bare = [base.first().map(|b| b.0), want.first().map(|w| w.0)].iter().flatten().any(|k| !self.held.contains_key(k));
         for (id, k, _) in &base {
             if self.asked.len() >= ASKED { break }
             if self.held.contains_key(id) || !self.asked.insert(*id) { continue }

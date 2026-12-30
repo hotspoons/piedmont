@@ -373,6 +373,8 @@ impl Atlas {
     }
     /// can any of it be drawn, or will it never be?
     pub fn begun(&self) -> bool { self.squares.index.is_some() || self.squares.why.is_some() }
+    /// is there nothing yet of the place it looks at, as after a leap?
+    pub fn bare(&self) -> bool { self.squares.bare() }
     /// is anything of it still being made
     pub fn busy(&self) -> bool { self.squares.busy() }
     /// for whoever asks how things stand: the races there are and where each begins, metres east and north, or how far the making of them is
