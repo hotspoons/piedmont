@@ -231,6 +231,30 @@ pub fn strip(path: &[Pose], from: f64, to: f64, over: f64) -> Vec<(V, V, f64)> {
     out
 }
 
+/// how many pieces of what is driven on lie under one of what is seen
+const FINER: usize = 5;
+/// The same way in shorter pieces, round where it is round: at every edge of a hollow a wheel is thrown up a little, which costs speed.
+fn finer(path: &[Pose]) -> Vec<Pose> {
+    let mut out = vec![];
+    for w in path.windows(2) {
+        let [a, b] = [w[0], w[1]];
+        let d = less(b.at, a.at);
+        let (l, along) = (long(d), unit(d));
+        out.push(a);
+        // (a corner that is meant stays one)
+        if l < 1e-6 || dot(a.way, along).min(dot(b.way, along)) < 0.98 { continue }
+        for k in 1..FINER {
+            let t = k as f64 / FINER as f64;
+            let (t2, t3) = (t * t, t * t * t);
+            let (h, g) = ([2.0 * t3 - 3.0 * t2 + 1.0, t3 - 2.0 * t2 + t, 3.0 * t2 - 2.0 * t3, t3 - t2], [6.0 * t2 - 6.0 * t, 3.0 * t2 - 4.0 * t + 1.0, 6.0 * t - 6.0 * t2, 3.0 * t2 - 2.0 * t]);
+            let of = |k: [f64; 4]| [0, 1, 2].map(|i| k[0] * a.at[i] + k[1] * a.way[i] * l + k[2] * b.at[i] + k[3] * b.way[i] * l);
+            out.push(Pose { at: of(h), way: unit(of(g)), up: unit([0, 1, 2].map(|i| a.up[i] + (b.up[i] - a.up[i]) * t)) })
+        }
+    }
+    out.extend(path.last());
+    out
+}
+
 /// what a face of a poured way is: its top with lines at the edges, or between kerbs; a side; what is seen from below; a kerb
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum What { Lined, Top, Side, Under, Kerb }
@@ -521,7 +545,7 @@ pub(crate) fn build(w: &mut World, _: f64) {
     let joins = [&c.approach, &c.departure].into_iter().flat_map(|l| { let n = (l.len() / 8).max(1); (0..l.len().saturating_sub(1)).step_by(n).map(move |i| [&l[i], &l[(i + n).min(l.len() - 1)]]) }).map(|e| { let [a, b] = e.map(|p| { let a = frame(p).0; [p.at, a] }); let side = |[p, a]: [V; 2], k: f64| [p[0] + a[0] * k, p[1] + a[1] * k]; let k = HALF + 1.5; Bare { at: [side(a, k), side(b, k), side(b, -k), side(a, -k)], road: false } }).collect();
     let lanes: Vec<Vec<Pose>> = [c.approach, c.through, c.departure].into_iter().filter(|p| p.len() > 1).collect();
     let (mut at, mut span): (Vec<Vector>, [V; 2]) = (vec![], [[f64::MAX; 3], [f64::MIN; 3]]);
-    for (v, ..) in lanes.iter().flat_map(|l| strip(l, -HALF, HALF, 0.0)) { at.push(Vector::new(v[0] as f32, v[2] as f32, -v[1] as f32)); for i in 0..3 { span[0][i] = span[0][i].min(v[i]); span[1][i] = span[1][i].max(v[i]) } }
+    for (v, ..) in lanes.iter().flat_map(|l| strip(&finer(l), -HALF, HALF, 0.0)) { at.push(Vector::new(v[0] as f32, v[2] as f32, -v[1] as f32)); for i in 0..3 { span[0][i] = span[0][i].min(v[i]); span[1][i] = span[1][i].max(v[i]) } }
     let faces: Vec<Face> = { let g = |x: f64, y: f64| w.ground(x, -y).unwrap_or(f64::MIN); let kerbs = s.list[which].kerbs; lanes.iter().flat_map(|l| poured(l, kerbs, Some(&g))).collect() };
     // (what is solid is so for a car that comes from the side)
     for f in faces.iter().filter(|f| f.what == What::Side && f.on[2][2] < HUNG) { for i in [0, 1, 2, 0, 2, 3] { let v = f.at[i]; at.push(Vector::new(v[0] as f32, v[2] as f32, -v[1] as f32)) } }

@@ -54,7 +54,7 @@ fn drive(vehicle: &str, fixtures: &[Value], fast: f64, off: f64, coast: bool) ->
     // (one that nobody has driven yet has its brake on)
     w.car.as_mut().unwrap().control(Controls { throttle: 1.0, ..Controls::default() });
     w.car.as_mut().unwrap().state.damage = 0.0;
-    if std::env::var("NOSTOP").is_ok() { w.car.as_mut().unwrap().profile.bump_stop = Some(0.0) }
+    if std::env::var("NOSTOP").is_ok() { let mut f = w.car.as_ref().unwrap().profile.clone(); f.bump_stop = Some(0.0); let World { car: Some(c), physics, .. } = w else { panic!() }; c.apply_profile(physics, f) }
     w.car.as_ref().unwrap().shove(&mut w.physics, [fast, 0.0, 0.0], [0.0; 3]);
     w.physics.unheard.clear();
     let (mut d, mut next, mut air, mut roll) = (Drive { slowest: f64::MAX, high: f64::MIN, ..Drive::default() }, 0, 0.0, 0.0);
@@ -161,7 +161,7 @@ fn hill(vehicle: &str, slope: f64, foot: f64, crest: f64, fast: f64) -> Drive {
     let w = &mut g.world;
     w.car.as_mut().unwrap().control(Controls { throttle: 1.0, ..Controls::default() });
     w.car.as_mut().unwrap().state.damage = 0.0;
-    if std::env::var("NOSTOP").is_ok() { w.car.as_mut().unwrap().profile.bump_stop = Some(0.0) }
+    if std::env::var("NOSTOP").is_ok() { let mut f = w.car.as_ref().unwrap().profile.clone(); f.bump_stop = Some(0.0); let World { car: Some(c), physics, .. } = w else { panic!() }; c.apply_profile(physics, f) }
     w.car.as_ref().unwrap().shove(&mut w.physics, [fast, 0.0, 0.0], [0.0; 3]);
     w.hands = Some(Controls::default());
     let from_e = fast * fast / 2.0 + 9.81 * w.car_pose().0[1];

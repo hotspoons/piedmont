@@ -247,6 +247,8 @@ profile!(
     air_pitch "airPitch", air_roll "airRoll", air_yaw "airYaw", air_damping "airDamping", anti_roll_per_kg "antiRollPerKg", roll_resist "rollResist", landing_tolerance "landingTolerance",
 );
 impl Profile {
+    /// has it rubber at the end of its springs? Without, it is the web game's car.
+    pub fn stops(&self) -> bool { self.bump_stop != Some(0.0) }
     /// Where a car really runs out of speed, m/s: `computeVmax` in `vehicle/vehicles.ts`. The engine, or what the driven
     /// tyres hold, against the air. `front`: the share of the weight on the front wheels.
     pub fn vmax(&self, front: f64) -> f64 {

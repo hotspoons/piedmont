@@ -58,6 +58,8 @@ pub struct Car {
     pub weather: f64,
     /// Which way the surface of a stunt looks that it is on: level is what that is, and not what the horizon is.
     pub stands_on: Option<V>,
+    /// how long each spring was a step ago, m; none while its wheel hangs
+    reach: [Option<f64>; 4],
     /// put somewhere and not driven yet: its brake holds even when another car runs into it on a hill
     untouched: bool,
     input: Controls, controller: DynamicRayCastVehicleController,
@@ -84,19 +86,21 @@ impl Car {
         for (x, z) in [(wb, -tr), (wb, tr), (-wb, -tr), (-wb, tr)] {
             controller.add_wheel(to([x, s.axle_y, z]), to([0.0, -1.0, 0.0]), to([0.0, 0.0, 1.0]), profile.suspension_rest as f32, s.wheel_radius as f32, &WheelTuning::default());
         }
-        let mut car = Car { body, collider, spec, profile, state: State { grounded: 4, ..Default::default() }, weather: 1.0, stands_on: None, untouched: true, input: Controls::default(), controller };
+        let mut car = Car { body, collider, spec, profile, state: State { grounded: 4, ..Default::default() }, weather: 1.0, stands_on: None, reach: [None; 4], untouched: true, input: Controls::default(), controller };
         car.apply_profile(p, car.profile.clone());
         Ok(car)
     }
     pub fn apply_profile(&mut self, p: &mut Physics, f: Profile) {
         if let Some(c) = p.colliders.get_mut(self.collider) { c.set_friction(f.chassis_friction.unwrap_or(0.4) as f32) }
+        // (a bus of 12 t would lie on its floor: what one spring of a car may push is not enough for it)
+        let (own, most) = if f.stops() { (0.0, f.max_suspension_force.max(self.spec.mass * 9.81 * 1.5)) } else { (1.0, f.max_suspension_force) };
         for (i, w) in self.controller.wheels_mut().iter_mut().enumerate() {
             w.suspension_rest_length = f.suspension_rest as f32;
             w.max_suspension_travel = f.suspension_travel as f32;
             w.suspension_stiffness = f.suspension_stiffness as f32;
-            w.damping_compression = f.compression as f32;
-            w.damping_relaxation = f.relaxation as f32;
-            w.max_suspension_force = f.max_suspension_force as f32;
+            w.damping_compression = (f.compression * own) as f32;
+            w.damping_relaxation = (f.relaxation * own) as f32;
+            w.max_suspension_force = most as f32;
             w.friction_slip = (if i < 2 { f.grip_front } else { f.grip_rear } * self.weather) as f32;
             w.side_friction_stiffness = f.side_stiffness as f32;
             w.radius = self.spec.wheel_radius as f32;
@@ -114,6 +118,7 @@ impl Car {
         let s = &mut self.state;
         (s.speed, s.slide, s.slip, s.air_time, s.airborne, s.event) = (0.0, 0.0, 0.0, 0.0, false, Event::None);
         self.untouched = true;
+        self.reach = [None; 4];
     }
     /// how far the body's origin is above the road when it stands
     pub fn contact_drop(&self) -> f64 { -(self.spec.axle_y - (self.profile.suspension_rest - sag(&self.profile)) - self.spec.wheel_radius) }
@@ -156,23 +161,32 @@ impl Car {
     /// The springs give no more at the end of their way than just before it. In the foot of a loop and of a ramp a car weighs many
     /// times its own weight, and the floor would lie on the road, which is a brake and a blow at every step. Rubber takes over there,
     /// as it does in a car: it pushes at the wheel, out of the road, and only ever away from it.
-    fn stops(&self, b: &mut RigidBody, dt: f64) {
+    ///
+    /// It also damps the springs, for Rapier goes by the speed of the car against the road under the wheel at one moment. In a
+    /// hollow that points into the road at every step though the spring does not move, and all of a loop is a brake. What is damped
+    /// here is how fast the spring really gets shorter or longer, and never more than that speed is, or a damper could push.
+    /// `lin`, `ang`: how the car went before its springs pushed.
+    fn stops(&mut self, b: &mut RigidBody, lin: Vector, ang: Vector, dt: f64) {
+        if !self.profile.stops() { return }
         let hard = self.profile.bump_stop.unwrap_or(STOP);
-        if hard <= 0.0 { return }
         let (s, p) = (&self.spec, &self.profile);
         // how far a wheel's hub is under where it hangs when the floor is as near to the road as it may be, or the spring at its end
         let least = (s.half_height + s.axle_y + CLEAR - s.wheel_radius).min(p.suspension_rest - sag(p)).max(p.suspension_rest - p.suspension_travel);
-        for w in self.controller.wheels() {
+        for (w, was) in self.controller.wheels().iter().zip(&mut self.reach) {
             let r = w.raycast_info();
-            if !r.is_in_contact { continue }
-            let (at, n) = (of(r.contact_point_ws.into()), of(r.contact_normal_ws.into()));
-            let hub = of(r.hard_point_ws.into());
-            let deep = least - (hypot3(at[0] - hub[0], at[1] - hub[1], at[2] - hub[2]) - s.wheel_radius);
-            if deep <= 0.0 { continue }
-            let into = -dot(of(b.velocity_at_point(r.contact_point_ws)), n);
+            if !r.is_in_contact { *was = None; continue }
+            let n = of(r.contact_normal_ws.into());
+            let down = of(r.contact_point_ws - r.hard_point_ws);
+            let long = hypot3(down[0], down[1], down[2]) - s.wheel_radius;
+            let into = -dot(of(lin + ang.cross(r.contact_point_ws - b.center_of_mass())), n);
+            let shorter = was.replace(long).map_or(into, |was| (was - long) / dt);
+            let sinks = if into * shorter <= 0.0 { 0.0 } else if shorter.abs() < into.abs() { shorter } else { into };
+            // (a spring does not pull at the road)
+            let spring = f64::from(w.wheel_suspension_force.min(w.max_suspension_force));
+            let mut push = (if sinks > 0.0 { p.compression } else { p.relaxation } * s.mass * sinks).max(-spring);
             // (as much against the speed as takes all of it, and no more than one step can take)
-            let push = (hard * hard * deep + (2.0 * hard).min(1.0 / dt) * into).max(0.0) * s.mass / 4.0 * dt;
-            b.apply_impulse_at_point(to(n.map(|v| v * push)), r.contact_point_ws, true);
+            if long < least { push += (hard * hard * (least - long) + (2.0 * hard).min(1.0 / dt) * sinks).max(0.0) * s.mass / 4.0 }
+            b.apply_impulse_at_point(to(n.map(|v| v * push * dt)), r.contact_point_ws, true);
         }
     }
     /// one step of the car, before the world's own
@@ -245,8 +259,9 @@ impl Car {
 
         let filter = QueryFilter { groups: Some(ground_query()), exclude_rigid_body: Some(self.body), ..Default::default() };
         let Physics { broad, narrow, bodies, colliders, .. } = phys;
+        let before = (bodies[self.body].linvel(), bodies[self.body].angvel());
         self.controller.update_vehicle(dt as f32, broad.as_query_pipeline_mut(narrow.query_dispatcher(), bodies, colliders, filter));
-        self.stops(&mut bodies[self.body], dt);
+        self.stops(&mut bodies[self.body], before.0, before.1, dt);
         let (p, s, st) = (&self.profile, &self.spec, &mut self.state);
 
         let grounded = self.controller.wheels().iter().filter(|w| w.raycast_info().is_in_contact).count() as u32;
