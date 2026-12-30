@@ -9,6 +9,9 @@ import http from 'node:http'
 import { createHash } from 'node:crypto'
 import { Cloudflare, CloudflareError, TokenStore, assetHash, sigv4 } from './cloudflare.mjs'
 
+/** how many keys the stand-in lists at once */
+const PAGE = 2
+
 /** a Cloudflare that answers like Cloudflare and keeps every request */
 function fake() {
   const reqs = []
@@ -40,7 +43,7 @@ function fake() {
       if (req.method === 'GET') { const o = store.get(key); if (!o) { res.writeHead(404); return res.end('{"success":false,"errors":[{"code":10007,"message":"no such object"}]}') } res.writeHead(200, { 'content-type': o.type }); return res.end(o.body) }
       if (req.method === 'DELETE') { const had = store.delete(key); res.writeHead(had ? 200 : 404); return res.end('{}') }
     }
-    if (p === '/accounts/acc1/r2/buckets/games/objects' && req.method === 'GET') return ok([...store.keys()].filter((k) => k.startsWith(u.searchParams.get('prefix') ?? '')).map((k) => ({ key: k, size: store.get(k).body.length })), { result_info: { cursor: '' } })
+    if (p === '/accounts/acc1/r2/buckets/games/objects' && req.method === 'GET') return ok([...store.keys()].filter((k) => k.startsWith(u.searchParams.get('prefix') ?? '')).sort().filter((k) => k > (u.searchParams.get('cursor') ?? '')).slice(0, PAGE).map((k) => ({ key: k, size: store.get(k).body.length, etag: createHash('md5').update(store.get(k).body).digest('hex') })), { result_info: { cursor: [...store.keys()].filter((k) => k.startsWith(u.searchParams.get('prefix') ?? '')).sort().filter((k) => k > (u.searchParams.get('cursor') ?? ''))[PAGE - 1] ?? '' } })
     if (p === '/accounts/acc1/workers/scripts/w1/assets-upload-session') {
       const manifest = JSON.parse(body).manifest
       const hashes = Object.values(manifest).map((m) => m.hash)
@@ -125,6 +128,19 @@ test('objects: put with the content type, get back the same bytes, delete, and a
   }
 })
 
+test('a bucket with more objects than one answer has is listed whole', async () => {
+  const f = await fake()
+  try {
+    const cf = new Cloudflare('t', { base: f.base, objectsVia: 'rest' })
+    for (const k of ['a', 'b', 'c', 'd', 'e']) await cf.putObject('acc1', 'games', `x/${k}`, k)
+    const all = await cf.listObjects('acc1', 'games', 'x/')
+    assert.deepEqual(all.map((o) => o.key), ['x/a', 'x/b', 'x/c', 'x/d', 'x/e'])
+    assert.deepEqual(all[0], { key: 'x/a', size: 1, etag: createHash('md5').update('a').digest('hex') })
+  } finally {
+    f.close()
+  }
+})
+
 test('a worker deploy: the manifest hashes, the upload of only what is missing, the script with its bindings, the subdomain and the domain', async () => {
   const f = await fake()
   try {
@@ -163,7 +179,7 @@ test('a worker deploy: the manifest hashes, the upload of only what is missing, 
     await cf.enableSubdomain('acc1', 'w1')
     assert.deepEqual(JSON.parse(f.reqs.at(-1).body), { enabled: true, previews_enabled: false })
     await cf.attachDomain('acc1', { zoneId: 'z1', hostname: 'play.siomporas.com', service: 'w1' })
-    assert.deepEqual(JSON.parse(f.reqs.at(-1).body), { zone_id: 'z1', hostname: 'play.siomporas.com', service: 'w1', environment: 'production' })
+    assert.deepEqual(JSON.parse(f.reqs.at(-1).body), { zone_id: 'z1', hostname: 'play.siomporas.com', service: 'w1', environment: 'production', override_existing_origin: false, override_existing_dns_record: false }, 'nothing of somebody else is taken over')
   } finally {
     f.close()
   }

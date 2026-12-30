@@ -186,6 +186,15 @@ export interface VehicleDef {
     /** How many across the back, for the car model. */
     tailCount?: number
   }
+  /** The flame out of each of its jet engines while the burner is lit; without the burner the nozzles only glow. */
+  flames?: {
+    /** The middle of each nozzle's end: forward, up, right. (m) */
+    at?: [number, number, number][]
+    /** Half as wide as a nozzle is. (m) */
+    wide?: number
+    /** How long the flame is at full burner. (m) */
+    long?: number
+  }
   /** What the prompt says to somebody beside it: Get in, Get on, Mount. Without it nobody can get out of it or into it: it is the player's own body. */
   enter?: string
   /** It is somebody on foot, who can get into the others. */

@@ -45,6 +45,8 @@ fn gloss(f0: vec3f, rough: f32, seen: f32) -> vec3f {
   let ab = vec2f(-1.04, 1.04) * a + r.zw;
   return f0 * ab.x + ab.y;
 }
+/// which way the piece itself faces that is being drawn, however round it is made to look; nothing: nobody said. A lamp behind it lights none of it, or the thin edge of a fin glitters
+var<private> facet: vec3f = vec3f(0);
 /// the lamps of the night on a surface (GRID_LOOP of visuals/lightgrid.ts)
 fn by_lamps(s: Surface, own: vec3f, f0: vec3f, v: vec3f, nv: f32, at: vec3f) -> vec3f {
   let c = lamp_cell(at); var out = vec3f(0);
@@ -54,7 +56,7 @@ fn by_lamps(s: Surface, own: vec3f, f0: vec3f, v: vec3f, nv: f32, at: vec3f) -> 
     if (k == 0u) { break; }
     let l = lamps.all[k - 1u];
     if (l.at.w < 0.0 && !indoor) { continue; }
-    let w = lamp_way(l, at); let nl = dot(s.n, w.xyz);
+    let w = lamp_way(l, at); let nl = dot(s.n, w.xyz) * smoothstep(-0.25, 0.0, dot(facet, w.xyz));
     if (w.w <= 0.0 || nl <= 0.0) { continue; }
     // (a lamp is no point: near by its glare is as wide as it is)
     let r2 = min(1.0, s.rough * s.rough + 0.06 / max(distance(l.at.xyz, at), 0.5)); let a = max(r2, 0.0028);
