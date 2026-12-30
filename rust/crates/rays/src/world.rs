@@ -912,6 +912,15 @@ mod tests {
         assert!(with.len() == 10 && of[9] == Some((9, 0)) && of[10].is_none());
     }
     #[test]
+    fn leaves_that_have_fallen_do_not_hang() {
+        let leaf = |rank: f32| super::Sprig { at: [0.0; 3], n: [0; 4], uv: [0; 2], off: [0, 0, 0, (rank * 32767.0) as i16], own: [0; 4] };
+        let corners: Vec<_> = [0.1, 0.5, 0.9].iter().flat_map(|r| [leaf(*r); 3]).collect();
+        let idx: Vec<u32> = (0..9).collect();
+        assert_eq!(super::hanging(&corners, &idx, 1.0), idx);
+        assert_eq!(super::hanging(&corners, &idx, 0.6), idx[..6]);
+        assert!(super::hanging(&corners, &idx, 0.0).is_empty());
+    }
+    #[test]
     fn grass_leans_and_its_foot_stays() {
         let at = [100.0, -50.0, 7.0, 0.2, -0.1];
         let m = super::lean(at, 0.3, 4.0);
