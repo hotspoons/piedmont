@@ -287,6 +287,7 @@ fn past_the_edge_nobody_gets_below_what_is_drawn() {
             let lie = lies.entry(id).or_insert_with(|| { let (t, pack, _) = s.far_tile(id).expect("what is drawn is in the index"); let anchor = s.anchor; Work::new(None, move |b| async move { Lie::read(b, id, &t, &anchor).await }).make(std::fs::read(dir.join(&pack)).map_err(|e| e.to_string())).finish().unwrap() });
             let Some(h) = lie.height(x, z) else { continue };
             seen += 1;
+            if h - y > 0.1 { println!("    {:.2} s: {:.2} m below {id:?}, {:.0} m past the edge; the map's own there: {}, what it takes for the ground {:?}, for what is drawn {:?}", net.t, h - y, x - east, s.own(x, z), s.ground(x, z), s.floor(x, z)) }
             under = under.max(h - y);
             low = low.min(y - fall(x, z));
         }

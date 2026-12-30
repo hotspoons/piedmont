@@ -18,12 +18,12 @@ impl Land for Ground<'_> {
     fn wave(&self, x: f64, z: f64) -> Option<f64> { self.0?.wave(x, z) }
 }
 /// The same for somebody who moves about on it: where there is no ground at all it is so far down that they fall, and do not stand on nothing.
-/// Past the map's own ground nobody who flies gets below what is drawn there: what is underfoot may still be on its way.
+/// Nobody who flies gets below the far ground where that is what is drawn: what is underfoot may still be on its way, or here and not drawn yet.
 struct Bottomless<'a>(Ground<'a>, bool);
 impl Land for Bottomless<'_> {
     fn height(&self, x: f64, z: f64) -> Option<f64> {
         let h = self.0.height(x, z);
-        let seen = self.0.0.filter(|s| self.1 && !s.own(x, z)).and_then(|s| s.floor(x, z));
+        let seen = self.0.0.filter(|_| self.1).and_then(|s| s.floor(x, z));
         match (h, seen) { (Some(h), Some(s)) => Some(h.max(s)), (h, s) => h.or(s).or_else(|| self.0.0.filter(|s| s.nothing(x, z)).map(|_| -1e6)) }
     }
     fn edge(&self, x: f64, z: f64) -> f64 { self.0.edge(x, z) }

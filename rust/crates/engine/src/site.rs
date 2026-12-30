@@ -244,7 +244,7 @@ pub struct Site {
     /// somebody waits for all of it: there is time for the finest ground however fast they go
     waits: bool,
     /// the far ground as it is drawn at present, for whoever flies: the finest first (`floor`)
-    pub seen: Vec<([f64; 2], f64, Lie)>,
+    pub seen: Vec<Shape>,
     /// `tiles` again, the fine ones first and with where they are: what is asked for the ground, some hundred times a picture
     flat: Vec<([f64; 2], f64, Arc<Tile>)>,
     /// has anything come since all was last gone through, and how often it was asked since
@@ -264,6 +264,11 @@ pub struct Site {
 /// `unread`: where it is not known yet whether there are any. Coarser ground, where there is some, stands in for those.
 #[derive(Default)]
 struct Past { unread: Vec<([f64; 2], f64)>, /** what would not load, and why */ broken: BTreeMap<Id, String>, here: BTreeMap<Id, Option<Arc<Lie>>>, out: BTreeSet<Id>, near: Vec<([f64; 2], f64, Option<Option<Arc<Lie>>>)>, own: Vec<([f64; 2], f64)> }
+/// A far tile as it is drawn: where it lies, which of its quarters are drawn (`outer::Drawn`), the squares that are left out of those, and how it lies.
+pub struct Shape { pub mid: [f64; 2], pub half: f64, pub show: [bool; 4], pub cut: Vec<([f64; 2], f64)>, pub lie: Lie }
+impl Shape {
+    fn on(&self, x: f64, z: f64) -> bool { square(self.mid, self.half + askew(self.half), x, z) == 0.0 && self.show[usize::from(z >= self.mid[1]) * 2 + usize::from(x >= self.mid[0])] && !self.cut.iter().any(|c| square(c.0, c.1, x, z) == 0.0) }
+}
 /// what is under a place that no tile of the map's own is under: ground, some that is on its way, or nothing at all
 enum Under { Ground(f64), Coming, Nothing }
 /// m: how near it is asked for, and how much further off before it is let go
@@ -747,8 +752,8 @@ impl Site {
     pub fn ground(&self, x: f64, z: f64) -> Option<f64> { self.bare(x, z).map(|h| self.beds.carve(x, z, h)).or_else(|| match self.beneath(x, z) { Under::Ground(h) => Some(h), _ => None }) }
     /// is the map's own ground there, and here?
     pub fn own(&self, x: f64, z: f64) -> bool { self.bare(x, z).is_some() }
-    /// How high the far ground is that is drawn at a place past the map's own: what lies there may be on its way still, or be finer than what is drawn.
-    pub fn floor(&self, x: f64, z: f64) -> Option<f64> { self.seen.iter().filter(|(mid, half, _)| square(*mid, half + askew(*half), x, z) == 0.0).find_map(|(_, _, l)| l.height(x, z)) }
+    /// How high the far ground is where it is drawn at a place. What lies there may be on its way still, or be here and finer than what is drawn, or its picture may be missing yet.
+    pub fn floor(&self, x: f64, z: f64) -> Option<f64> { self.seen.iter().filter(|s| s.on(x, z)).find_map(|s| s.lie.height(x, z)) }
     /// the map's own, without its streams
     fn bare(&self, x: f64, z: f64) -> Option<f64> {
         // the fine tiles first: where a coarse one overlaps, the fine one is what is drawn
