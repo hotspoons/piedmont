@@ -38,6 +38,7 @@ const HEAVY: f64 = 300.0;
 /// Something that broke off. `from`: the middle of it and its turn when it did; a tree has no body and leans over instead,
 /// so many radians towards `way`.
 pub struct Fallen { pub n: u32, pub post: Post, pub from: Pose, pub body: Option<RigidBodyHandle>, pub lean: f64, pub way: [f64; 2], spin: f64, end: f64, /** the trunk as something to run into, once it lies */ log: Option<RigidBodyHandle>, /** nothing more becomes of it */ done: bool }
+impl Fallen { /** nothing solid is left of it */ pub(crate) fn leave(&self, p: &mut Physics) { for b in self.body.into_iter().chain(self.log) { p.remove(b) } } }
 /// Something to be heard: what it is made of and how much it took to break. `lands`: it is a tree, and this is when it comes down.
 #[derive(Clone, Copy, Debug)]
 pub struct Broke { pub made: Made, pub at: V, pub hold: f64, pub lands: bool }
@@ -92,7 +93,7 @@ impl World {
         let (post, body) = *self.solid.who.get(&who).filter(|w| energy >= self.holds(&w.0))?;
         self.solid.wreck.scars.remove(&foot(post.at));
         self.solid.who.remove(&who);
-        self.solid.gone.insert(foot(post.at));
+        self.solid.down(&post, body);
         self.physics.remove(body);
         let fast = push[0].hypot(push[2]).max(0.1);
         let (d, v) = ([push[0] / fast, push[2] / fast], fast.min(22.0));
@@ -208,6 +209,7 @@ impl World {
     }
     /// what is on its way down goes on, and what is far off or too much is forgotten
     pub(crate) fn fall(&mut self, dt: f64) {
+        self.tidy();
         let at = self.here();
         let World { solid, physics, .. } = self;
         let Wreck { all: w, unheard, .. } = &mut solid.wreck;
@@ -247,7 +249,7 @@ impl World {
             i += 1;
             let p = f.body.and_then(|b| physics.bodies.get(b)).map_or([f.post.at[0], f.post.y, f.post.at[1]], |b| of(b.translation()));
             let keep = i > over && (p[0] - at[0]).hypot(p[2] - at[2]) < FAR && p[1] > f.post.y - 80.0;
-            if !keep { for b in f.body.into_iter().chain(f.log) { physics.remove(b) } }
+            if !keep { f.leave(physics) }
             keep
         });
     }

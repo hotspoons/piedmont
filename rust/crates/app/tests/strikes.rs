@@ -184,6 +184,7 @@ fn many_missiles_into_a_town() {
         g.world.set_mode("helicopter", Some(From { at, yaw: 0.0, vel: [0.0; 3], exact: true })).unwrap();
         for _ in 0..150 { hang(&mut g, at); g.frame(DT); dress.sync(&gpu, &mut s, g.world.site.as_mut(), true); }
         let own = g.world.barrels(true)[0].own;
+        let whole = s.standing();
         let (mut wall, mut core, mut slow) = (Times::default(), Times::default(), vec![]);
         for i in 0..1500 {
             // (one in every eighth picture)
@@ -207,5 +208,25 @@ fn many_missiles_into_a_town() {
         slow.sort_by(|a, b| b.1.total_cmp(&a.1));
         for (c, w, l, i, n, down) in &slow[..6] { println!("  picture {i}: {:.2} ms, {:.2} on a core, {:.2} in line for one; {n} landed, {down} down", w * 1e3, c * 1e3, l * 1e3) }
         assert!(g.world.arms.landed >= 80);
+        // repaired: all that is drawn stands as before, and what is solid too
+        let mut look = |g: &Game, s: &mut Scene, when: &str| {
+            let canvas = gpu.canvas([960, 540]);
+            for _ in 0..3 { piedmont_view::draw(&gpu, s, &mut Sun::default(), &g.world, None, None, &canvas.create_view(&Default::default()), [960, 540]); gpu::finish(&gpu).unwrap() }
+            let dir = std::env::var("PIEDMONT_SHOTS").unwrap_or(std::env::temp_dir().display().to_string());
+            if round == 0 { gpu::shot(&gpu, &canvas, std::path::Path::new(&format!("{dir}/town-{when}.png"))).unwrap() }
+        };
+        let c = &mut g.world.camera;
+        (c.taken, c.eye, c.at, c.up, c.fov) = (true, [mid[0], mid[1] + 60.0, mid[2] + 110.0], mid, [0.0, 1.0, 0.0], 60.0);
+        look(&g, &mut s, "struck");
+        let (down, left) = (g.world.solid.gone.len(), s.standing());
+        let now = Instant::now();
+        assert_eq!(g.world.mend(None), down);
+        println!("  {down} raised in {:.2} ms; trees and things drawn: {whole:?} before, {left:?} after the missiles", now.elapsed().as_secs_f64() * 1e3);
+        look(&g, &mut s, "asked");
+        for _ in 0..30 { hang(&mut g, at); g.frame(DT); dress.sync(&gpu, &mut s, g.world.site.as_mut(), true); }
+        look(&g, &mut s, "mended");
+        assert!(down > 0 && left[0] < whole[0], "nothing fell");
+        assert_eq!(s.standing(), whole, "not all of it is drawn again");
+        assert!(g.world.solid.gone.is_empty() && s.gone.is_empty() && g.world.solid.wreck.all.is_empty() && g.world.standing.loose.is_empty());
     }
 }

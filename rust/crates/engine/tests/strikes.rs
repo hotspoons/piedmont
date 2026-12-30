@@ -249,3 +249,40 @@ fn what_is_remembered_has_a_limit() {
     for energy in [0.0, 1e4] { f.g.world.blast([1.0, y, -40.0], Blast { energy, ..b }); }
     assert!(f.g.world.solid.wreck.scars.is_empty());
 }
+/// Repaired, all stands as it did: what fell, what only remembers a hit, and the parked cars; and only so far as was asked for.
+#[test]
+fn what_is_mended_stands_again() {
+    use piedmont_engine::arms::Blast;
+    // (two that fall, a pole, one that only remembers it and a car; and a tree and a car far off)
+    let woods = vec![oak([0.0, -40.0], 0.2), oak([6.0, -40.0], 0.2), oak([-8.0, -46.0], 0.75), oak([0.0, -240.0], 0.2)];
+    let mut f = Field::with(&[(Pole, [3.0, -44.0]), (Car, [-3.0, -42.0]), (Car, [4.0, -240.0])], woods);
+    let y = f.ground([0.0, -40.0]);
+    let b = Blast { reach: 14.0, energy: 3e6, ..f.g.world.arms.numbers.blast };
+    let solid = |f: &Field| -> Vec<[i32; 2]> { let mut v: Vec<_> = f.g.world.solid.who.values().map(|w| foot(w.0.at)).collect(); v.sort(); v };
+    let cars = |f: &Field| f.g.world.parked(0.0, -140.0, 200.0).count();
+    for _ in 0..60 { f.turn() }
+    let (had, bodies) = (solid(&f), f.g.world.physics.bodies.len());
+    assert_eq!(cars(&f), 2);
+    for z in [-42.0, -242.0] { f.g.world.blast([0.0, y + 1.0, z], b); }
+    for _ in 0..300 { f.turn() }
+    let w = &f.g.world;
+    assert!(w.solid.gone.len() == 4 && w.solid.wreck.scars.len() == 1 && w.standing.loose.len() == 2, "{} down, {} remember it, {} cars", w.solid.gone.len(), w.solid.wreck.scars.len(), w.standing.loose.len());
+    // near by: the far ones stay as they lie
+    assert_eq!(f.g.world.mend(Some(([0.0, -42.0], 60.0))), 3);
+    for _ in 0..60 { f.turn() }
+    let w = &f.g.world;
+    assert!(w.solid.gone.len() == 1 && w.solid.gone.contains(&foot([0.0, -240.0])) && w.solid.wreck.scars.is_empty() && w.standing.loose.len() == 1);
+    assert_eq!((solid(&f), cars(&f)), (had.clone(), 1));
+    assert_eq!(f.g.world.holds(&f.posts[2]), f.posts[2].hold);
+    // and all; twice is as good as once
+    assert_eq!(f.g.world.mend(None), 1);
+    assert_eq!(f.g.world.mend(None), 0);
+    for _ in 0..60 { f.turn() }
+    let w = &f.g.world;
+    assert!(w.solid.gone.is_empty() && w.solid.wreck.all.is_empty() && w.standing.loose.is_empty());
+    assert_eq!((solid(&f), cars(&f)), (had, 2));
+    assert_eq!(f.g.world.physics.bodies.len(), bodies, "something was left behind");
+    // it falls again as it did before
+    f.g.world.blast([0.0, y + 1.0, -42.0], b);
+    assert!(f.g.world.solid.gone.contains(&foot([0.0, -40.0])));
+}

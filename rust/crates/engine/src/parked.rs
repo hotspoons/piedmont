@@ -381,6 +381,14 @@ impl World {
         s.armed.iter().map(|(k, (c, _))| (k, boxed(c.at, c.turn, c.half()))).chain(s.loose.iter().filter(|l| turn(l.1.turn, [0.0, 1.0, 0.0])[1] > 0.7).map(|(k, l)| (k, boxed(l.at, l.turn, l.car.half())))).map(|(k, b)| (apart(at, &b), *k)).filter(|n| n.0 <= reach).min_by(|a, b| a.0.total_cmp(&b.0))
     }
     pub(crate) fn standing_half(&self, k: Key) -> Option<V> { let s = &self.standing; s.armed.get(&k).map(|a| &a.0).or_else(|| s.loose.get(&k).map(|l| &l.car)).map(Parked::half) }
+    /// Who was struck or pushed there, or lies there, is whole and in its bay again.
+    pub(crate) fn mend_cars(&mut self, near: impl Fn(P) -> bool) {
+        let World { physics, standing: s, arms, .. } = self;
+        let had = s.loose.len();
+        s.loose.retain(|_, l| { let keep = !near([l.car.at[0], l.car.at[2]]) && !near([l.at[0], l.at[2]]); if !keep { if let Some(b) = l.body { arms.dents.take(b); physics.remove(b) } } keep });
+        for (c, b) in s.armed.values() { if near([c.at[0], c.at[2]]) { arms.dents.mend(*b) } }
+        if s.loose.len() != had { s.changes += 1; s.looked = None }
+    }
     /// Somebody has it from now on: where it is, its half sizes, and its paint.
     pub(crate) fn take_car(&mut self, k: Key) -> Option<(V, f64, V, u32)> {
         let s = &mut self.standing;

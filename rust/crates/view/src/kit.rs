@@ -185,12 +185,7 @@ pub fn kit(s: &mut Shapes, rocks: [u32; 4]) -> Kit {
     k.pole = one(s, |o| { o.finish = [120, 120, 0]; o.block([-0.0275, -0.4, -0.0275], [0.0275, POLE_HIGH + 0.02, 0.0275], ZINC); o.block([-0.011, POLE_HIGH, -0.011], [0.011, POLE_HIGH + 0.59, 0.011], ZINC) });
     k.blade = one(s, |o| { (o.finish, o.slot, o.mark) = ([130, 0, 0], 1, SHEETING); o.block([-0.5; 3], [0.5; 3], WHITE) });
     k.splinter = one(s, |o| { (o.slot, o.finish) = (1, [235, 0, 0]); let (a, b, c, t) = ([-0.5, 0.0, 0.5], [0.5, 0.0, 0.5], [0.0, 0.0, -0.5], [0.1, 1.0, 0.0]); for f in [[a, b, t], [b, c, t], [c, a, t]] { o.face(&f, WHITE) } });
-    k.wounds = [(1.25, 10), (0.7, 7)].map(|(half, n)| one(s, |o| {
-        (o.slot, o.finish) = (1, [240, 0, 0]);
-        let end = |i: usize, up: bool| { let t = i as f64 / n as f64 * 2.0 - 1.0; let k = 0.5 * (1.0 - t * t).sqrt() * (0.72 + 0.28 * ((i * 7 + usize::from(up) * 3) % 5) as f64 / 4.0); if up { 0.5 + k } else { 0.5 - k } };
-        let at = |i: usize, y: f64| { let a = (i as f64 / n as f64 * 2.0 - 1.0) * half; [a.sin(), y, a.cos()] };
-        for i in 0..n { o.face(&[at(i, end(i, false)), at(i + 1, end(i + 1, false)), at(i + 1, end(i + 1, true)), at(i, end(i, true))], WHITE) }
-    }));
+    k.wounds = [false, true].map(|torn| one(s, |o| wound(o, torn)));
     // (a space is as wide as it is, and nothing to draw)
     k.letters = (32u8..127).map(char::from).chain('\u{c0}'..='\u{ff}').chain(['\u{2019}', '\u{2013}', '\u{bd}']).filter_map(|c| {
         let (pieces, wide) = SIGNS.with(|s| s.cut(c))?;
@@ -223,4 +218,39 @@ pub fn kit(s: &mut Shapes, rocks: [u32; 4]) -> Kit {
         run(s, &|o| { o.finish = [120, 130, 0]; post(o, 0.0, 0.035, ZINC); for y in [0.6, 0.77, 0.94] { o.tube([0.0, y, 0.045], [1.0, y, 0.045], [0.012, 0.012], 4, ZINC) } }),
     ];
     k
+}
+
+/// What a blast leaves on a trunk of radius 1, a metre high, on the side that looks south. Burnt: tongues of soot that lie on
+/// the bark, darkest in the middle. `torn`: a hollow with a lip of bark that stands up round it, and in it the fibres of the
+/// wood, each at its own depth and of its own shade. The light finds the edges, so it is no patch that was stuck on.
+fn wound(o: &mut Shape, torn: bool) {
+    (o.slot, o.finish) = (1, [240, 0, 0]);
+    let (half, n, rows) = if torn { (0.78, 16, 7) } else { (1.35, 18, 5) };
+    let die = |i: usize, k: f64| ((i as f64 * 12.9898 + k * 78.233).sin() * 43758.5453).rem_euclid(1.0);
+    // (every other tongue is a long one)
+    let end = |i: usize, up: bool| {
+        let t = i as f64 / n as f64 * 2.0 - 1.0;
+        let k = 0.5 * (1.0 - t * t).max(0.0).sqrt() * (if i % 2 == 0 { 0.8 } else { 0.55 } + 0.2 * die(i, if up { 1.0 } else { 2.0 }));
+        if up { 0.5 + k } else { 0.5 - k }
+    };
+    let deep = |i: usize, j: usize| i.min(n - i).min(j).min(rows - j);
+    let at = |i: usize, j: usize| {
+        let a = ((i as f64 + if i == 0 || i == n { 0.0 } else { (die(i, 3.0) - 0.5) * 0.5 }) / n as f64 * 2.0 - 1.0) * half;
+        let (lo, hi) = (end(i, false), end(i, true));
+        // (the lip is as wide everywhere, and what is within it shares the rest)
+        let t = match j { 0 => 0.0, 1 => 0.05, j if j + 1 == rows => 0.95, j if j == rows => 1.0, j => 0.1 + 0.8 * (j - 2) as f64 / (rows - 4) as f64 };
+        let r = if !torn { 1.0 } else { match deep(i, j) { 0 => 0.86, 1 => 1.07 + 0.11 * die(i * 7 + j, 4.0), _ => 0.99 + 0.045 * die(i, 5.0) + 0.012 * die(i + j * 31, 6.0) } };
+        [a.sin() * r, lo + (hi - lo) * t, a.cos() * r]
+    };
+    for i in 0..n { for j in 0..rows {
+        let k = deep(i, j).min(deep(i + 1, j + 1)).min(deep(i, j + 1)).min(deep(i + 1, j));
+        let shade = die(i, 7.0) * 0.7 + die(i + j * 17, 8.0) * 0.3;
+        let tint = if !torn { [1.0, 0.92, 0.84].map(|v| v * if k == 0 { 0.6 + 0.4 * shade } else { 0.22 + 0.2 * shade }) } else { match k {
+            // the bark outside, its broken edge, and the wood
+            0 => [0.20, 0.19, 0.19].map(|v| v * (0.7 + 0.6 * shade)),
+            1 => [0.34, 0.27, 0.22].map(|v| v * (0.7 + 0.6 * shade)),
+            _ => { let d = 0.52 + 0.48 * shade; [d, d * (0.9 + 0.1 * shade), d * (0.8 + 0.2 * shade)] }
+        } };
+        o.face(&[at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)], tint)
+    } }
 }

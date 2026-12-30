@@ -408,15 +408,16 @@ pub fn scars(w: &World) -> Vec<Thing> {
             Thing { shape, m: [[(cos * w) as f32, (sin * out * l) as f32, (sin * d) as f32, (x + sin * off) as f32], [0.0, l as f32, 0.0, foot as f32], [(-sin * w) as f32, (cos * out * l) as f32, (cos * d) as f32, (z + cos * off) as f32]], tint: [root(c); 4] }
         };
         let (dark, open) = ((1.0 + 1.6 * s.took).min(s.high * 1.9), (0.5 + 1.1 * s.took).min(s.high * 1.6));
-        let mut all = vec![put(burnt, to, 0.0, y - dark / 2.0, [r * 1.06, dark, r * 1.06], 0.0, [0.035, 0.03, 0.026])];
+        let mut all = vec![put(burnt, to, 0.0, y - dark / 2.0, [r * 1.05, dark, r * 1.05], 0.0, [0.085, 0.075, 0.066])];
         // (what hardly reached it only blackened it)
         if s.took < 0.2 { return all }
-        all.push(put(torn, to, 0.0, y - open / 2.0, [r * 1.085, open, r * 1.085], 0.0, [0.34, 0.23, 0.13]));
-        for i in 0..4 + (s.took * 10.0) as usize {
+        all.push(put(torn, to, 0.0, y - open / 2.0, [r * 1.085, open, r * 1.085], 0.0, [0.46, 0.31, 0.17]));
+        // (long and thin, as wood breaks: most hang on at the edge of the hollow)
+        for i in 0..6 + (s.took * 16.0) as usize {
             let c = |k: f64| chance(x + i as f64 * 3.7 + k, z - i as f64 * 1.9 - k);
-            let (wide, long) = (r * (0.10 + 0.16 * c(1.0)), (0.14 + 0.34 * c(2.0)) * (0.6 + 0.6 * s.took));
+            let (wide, long) = (r * (0.035 + 0.075 * c(1.0)), (0.12 + 0.5 * c(2.0) * c(6.0)) * (0.6 + 0.6 * s.took));
             let k = 0.7 + 0.5 * c(5.0);
-            all.push(put(splinter, to + (c(0.0) - 0.5) * 1.3, r, y + (c(4.0) - 0.6) * open * 0.8, [wide, long, wide * 0.5], 0.1 + 0.5 * c(3.0), [0.46 * k, 0.31 * k, 0.17 * k]))
+            all.push(put(splinter, to + (c(0.0) - 0.5) * 1.35, r, y - open * (0.42 - 0.6 * c(4.0) * c(7.0)), [wide, long, wide * 0.9], 0.04 + 0.45 * c(3.0) * c(3.0), [0.46 * k, 0.31 * k, 0.17 * k]))
         }
         all
     }).collect()
@@ -424,6 +425,8 @@ pub fn scars(w: &World) -> Vec<Thing> {
 /// Everything that was broken off, on its way or lying there: its shapes, and the trees go to the scene.
 pub fn fallen(g: &Gpu, s: &mut Scene, w: &World) -> Vec<Thing> {
     let all = &w.solid.wreck.all;
+    // (what was repaired since the last picture)
+    if s.raised != w.solid.raised { s.raised = w.solid.raised; let back: Vec<_> = s.gone.iter().filter(|k| !w.solid.gone.contains(*k)).copied().collect(); s.raise(&back) }
     if w.solid.gone.is_empty() { s.forget(); return vec![] }
     if all.is_empty() && s.loose.is_empty() { return vec![] }
     for f in all { if !s.loose.contains_key(&f.n) { let had = s.lose(g, foot(f.post.at)); s.loose.insert(f.n, had); } }
