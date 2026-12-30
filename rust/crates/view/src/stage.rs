@@ -1,8 +1,7 @@
 //! How a vehicle stands that the menu shows by itself: the engine puts it on bare ground in a world of its own and lets it come to rest, once
 //! for each, and that is kept. It is done by whoever has time for it (`Menu::wants`): another thread, or a little in every picture.
 use crate::figures::{shapes, things};
-use piedmont_engine::{files::Nobody, modes::place::From, site::{Beside, Site}, vehicles::Group, Game};
-use piedmont_engine::turn;
+use piedmont_engine::{car::turn, files::Nobody, modes::place::From, site::{Beside, Site}, vehicles::Group, Game};
 use piedmont_render::{Eye, Floor, Shapes, Sitter, Thing, CELLS, DARK};
 use std::{cell::RefCell, collections::HashSet, sync::Arc};
 
@@ -189,25 +188,30 @@ pub(crate) const GREY: [f32; 3] = [0.105, 0.165, 0.26];
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// the lowest of it in each quarter: front left, front right, rear left, rear right, over the lowest of all
-    fn feet(p: &Pose) -> ([f32; 4], [f32; 3]) {
-        let (s, mut points) = (shapes(), vec![]);
-        for t in p.things.iter() {
-            let (a, n, _) = s.parts[t.shape as usize];
-            for i in &s.idx[a as usize..(a + n) as usize] { let c = s.corners[*i as usize].at; points.push([0, 1, 2].map(|k: usize| t.m[k][0] * c[0] + t.m[k][1] * c[1] + t.m[k][2] * c[2] + t.m[k][3])) }
-        }
-        let edge = |k: usize| points.iter().fold([f32::MAX, f32::MIN], |e, p| [e[0].min(p[k]), e[1].max(p[k])]);
-        let (x, y, z) = (edge(0), edge(1), edge(2));
-        let low = |front: bool, left: bool| points.iter().filter(|p| (p[0] > (x[0] + x[1]) / 2.0) == front && (p[2] < (z[0] + z[1]) / 2.0) == left).map(|p| p[1]).fold(f32::MAX, f32::min) - y[0];
-        ([low(true, true), low(true, false), low(false, true), low(false, false)], [x[1] - x[0], y[1] - y[0], z[1] - z[0]])
+    fn points(p: &Pose) -> Vec<V> {
+        let s = shapes();
+        p.things.iter().flat_map(|t| { let (a, n, _) = s.parts[t.shape as usize]; s.idx[a as usize..(a + n) as usize].iter().map(move |i| { let c = s.corners[*i as usize].at; [0, 1, 2].map(|k: usize| f64::from(t.m[k][0] * c[0] + t.m[k][1] * c[1] + t.m[k][2] * c[2] + t.m[k][3])) }) }).collect()
     }
+    /// It stands level on wheels, skids, hull or feet, and the floor that is drawn is the one these are on, however it sways.
     #[test]
-    fn feet_of_all() {
+    fn whatever_it_stands_on_is_on_the_floor_that_is_drawn() {
         for id in Game::new(Start { traffic: 0, ..Start::default() }, None).unwrap().world.library.tabs() {
-            if let Some(p) = Job::new(id.clone(), vec![]).run().pose { let (f, l) = feet(&p); println!("{id:14} feet {f:.3?} size {l:.2?}") }
+            let Some(p) = Job::new(id.clone(), vec![]).run().pose else { continue };
+            let all = points(&p);
+            let feet: Vec<_> = all.iter().filter(|q| q[1] < p.low + 0.03).collect();
+            let span = |k: usize, v: &[&V]| v.iter().fold([f64::MAX, f64::MIN], |e, q| [e[0].min(q[k]), e[1].max(q[k])]);
+            let whole: Vec<_> = all.iter().collect();
+            println!("{id:14} stands on x {:.2?} z {:.2?} of x {:.2?} z {:.2?}, floor {:.2} m", span(0, &feet), span(2, &feet), span(0, &whole), span(2, &whole), p.round);
+            let ([l, t, r, b], half) = (p.stands().map(f64::from), |v: [f64; 2]| (v[1] - v[0]) / 2.0);
+            let (rx, ry) = (half([l, r]), half([t, b]));
+            let far = |q: &V, k: f64| { let (x, y) = put(q, &way(ROUND + SWAY * k), p.far); (((x - l) / rx - 1.0).powi(2) + ((y - t) / ry - 1.0).powi(2)).sqrt() };
+            for k in [-1.0, 0.0, 1.0] {
+                for i in 0..36 { let a = f64::from(i) * 0.1745; let d = far(&[p.round * a.cos(), p.low, p.round * a.sin()], k); assert!((d - 1.0).abs() < 0.03, "{id}: the round that is drawn is not the floor: {d}") }
+                for q in &feet { let d = far(q, k); assert!(d < 1.0, "{id}: what it stands on is beside its floor: {d}") }
+            }
+            assert!((f64::from(ry / rx * 9.0 / 16.0) - f64::from(SLANT)).abs() < 0.03, "{id}: {}", ry / rx * 9.0 / 16.0)
         }
     }
-    use piedmont_engine::Start;
     #[test]
     fn whatever_is_offered_stands_there_with_all_of_it_in_the_picture() {
         let ids = Game::new(Start { traffic: 0, ..Start::default() }, None).unwrap().world.library.tabs();
