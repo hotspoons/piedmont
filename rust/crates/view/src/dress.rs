@@ -3,7 +3,7 @@ use piedmont_core::Long;
 use image::{imageops::thumbnail, RgbaImage};
 use piedmont_engine::plan::{from_ring, paves, within, Crop, PAVED};
 use piedmont_engine::{doors::{self, Home, Want}, bridge::{shape, Deck}, bridgework::{cast, rail, Face, Rail}, lots, parked, part::{Part as Laid, Poi}, files::{breath, doing, Files, Work}, outer::Id, plan::{Building, Plan, Zone}, site::{Key, Site, Tile}, solid::foot, stand::Post, water::Wet};
-use piedmont_engine::{green::{self, Green}, night::Town as Town_};
+use piedmont_engine::{green::{self, Green}, night::Town as Town_, regions::Regions};
 use crate::{bare::Bare, building::{ccw, footing, hash2, storeys, style_of, DECK}, far::{Fars, Shape}, rooms, shops::Row, signs::{Host, Logos}, drives::Town, house::{Build, Detail}, street::Streets, trees::{self, Grove}};
 use crate::makers::{kind, near};
 use piedmont_core::terrain::rim;
@@ -67,11 +67,11 @@ impl Dress {
             self.asked.insert((t.key, t.fine));
             let ((off, left), gone) = (site.far(t.key), site.far(t.key).1);
             let off = if self.need.contains(&t.key) { 0.0 } else { off };
-            let (t, new, grove, form, bare, makers) = (t.clone(), !scene.has(t.key), self.grove.clone().unwrap(), g.form(), site.bare.clone(), self.makers.clone());
+            let (t, new, grove, form, bare, makers, regions) = (t.clone(), !scene.has(t.key), self.grove.clone().unwrap(), g.form(), site.bare.clone(), self.makers.clone(), site.regions.clone());
             self.files.want(Work::new(t.photo.clone().filter(|_| new), move |b| async move {
                 if left() { return Made::Left(t.key, t.fine) }
                 let (town, wet, more) = match (town, laid) { (Some(t), _) => (t, wet, None), (None, Some((parts, lo, hi))) => { doing("plan"); let (p, w) = (Plan::join(&parts, lo, hi).await, Wet::join(parts.iter().map(|p| &p.water), lo, hi)); (Arc::new(Town::new(Arc::new(p))), Arc::new(w), Some((parts, [lo, hi]))) } _ => unreachable!("there is one or the other") };
-                let piece = Box::new(piece(&makers, &t, &town, &wet, &grove, logos.as_deref(), new.then_some((b, form)), more, Bare(&bare)).await);
+                let piece = Box::new(piece(&makers, &t, &town, &wet, &grove, logos.as_deref(), new.then_some((b, form)), more, Bare(&bare), &regions).await);
                 Made::Piece { of: t, piece }
             }).off(off).unless(gone));
         }
@@ -169,7 +169,7 @@ impl Dress {
 }
 /// `photo`: the photograph's bytes, or why there are none; none at all where the card has it already
 /// `more`: of a large map, the pieces round about, and between which corners `town` has them
-async fn piece(makers: &Table, t: &Tile, town: &Town, wet: &Wet, grove: &Grove, logos: Option<&Logos>, photo: Option<(Result<Vec<u8>, String>, Form)>, more: Option<(Vec<Arc<Laid>>, [[f64; 2]; 2])>, bare: Bare<'_>) -> Piece {
+async fn piece(makers: &Table, t: &Tile, town: &Town, wet: &Wet, grove: &Grove, logos: Option<&Logos>, photo: Option<(Result<Vec<u8>, String>, Form)>, more: Option<(Vec<Arc<Laid>>, [[f64; 2]; 2])>, bare: Bare<'_>, regions: &Regions) -> Piece {
     if t.fine {
         doing("rows of bays");
         let c = [t.spot(0.0, 0.0), t.spot(1.0, 0.0), t.spot(0.0, 1.0), t.spot(1.0, 1.0)];
@@ -203,7 +203,7 @@ async fn piece(makers: &Table, t: &Tile, town: &Town, wet: &Wet, grove: &Grove, 
     doing("streams");
     let mut props = crate::brook::cut(t, &town.plan, &s.sunk, &mut ground, &mut idx).await;
     if t.fine { crate::water::shores(t, wet, &mut ground).await }
-    if t.fine { doing("rock"); props.extend(crate::props::outcrops(t, &town.plan).await) }
+    if t.fine { doing("rock"); props.extend(crate::props::outcrops(t, &town.plan, regions).await) }
     doing("houses");
     let mut posts = vec![];
     let (Build { v: mut houses, idx: mut house_idx, deep, fronts, .. }, wires, mut lamps, mut feet, windows, stood) = stands(makers, t, town, logos, &mut posts).await;
@@ -629,7 +629,7 @@ pub(crate) mod timing {
                 let grove = Grove::of([-76.7, 39.0]);
                 piedmont_engine::files::slice(piedmont_engine::files::work, f64::INFINITY);
                 let before = piedmont_engine::files::long();
-                let p = piece(&crate::built_in(), &t, &town, &wet, &grove, None, None, None, Bare(&[])).await;
+                let p = piece(&crate::built_in(), &t, &town, &wet, &grove, None, None, None, Bare(&[]), &Regions::default()).await;
                 assert!(p.ways.len() > 1000 && p.houses.len() > 1000 && !p.trees.is_empty() && !p.props.is_empty() && !p.water.is_empty());
                 assert!(before.is_empty());
                 piedmont_engine::files::long()
@@ -675,7 +675,7 @@ pub(crate) mod timing {
             let first = run(&mut || { out = w.more(); out.is_some() });
             let Some(town) = out.flatten() else { println!("{key:?} has no plan"); continue };
             let mut p = None;
-            let mut w = Work::new(None, move |b| async move { piece(&crate::built_in(), &t, &town, &wet, &grove, None, Some((b, Form::Etc)), None, Bare(&[])).await }).make(photo);
+            let mut w = Work::new(None, move |b| async move { piece(&crate::built_in(), &t, &town, &wet, &grove, None, Some((b, Form::Etc)), None, Bare(&[]), &Regions::default()).await }).make(photo);
             let (all, worst, n) = run(&mut || { p = w.more(); p.is_some() });
             let p = p.unwrap();
             {
@@ -709,7 +709,7 @@ pub(crate) mod timing {
                         Work::new(None, move |b| async move {
                             piedmont_engine::files::doing("plan");
                             let town = match (town, laid) { (Some(t), _) => t, (_, Some((parts, lo, hi))) => Arc::new(Town::new(Arc::new(Plan::join(&parts, lo, hi).await))), _ => return };
-                            piece(&crate::built_in(), &t, &town, &wet, &grove, None, Some((b, Form::Etc)), None, Bare(&[])).await;
+                            piece(&crate::built_in(), &t, &town, &wet, &grove, None, Some((b, Form::Etc)), None, Bare(&[]), &Regions::default()).await;
                         }).make(photo).finish();
                         for (k, v) in piedmont_engine::files::long() { let e = now.entry(k).or_default(); *e = [e[0].max(v[0]), e[1] + v[1]] }
                         now
@@ -744,7 +744,7 @@ pub(crate) mod timing {
                 let (town, laid, grove, wet, of) = (town.clone(), s.laid(t.key), grove.clone(), s.wet.clone(), t.clone());
                 let made = Work::new(None, move |_| async move {
                     let town = match (town, laid) { (Some(t), _) => t, (_, Some((parts, lo, hi))) => Arc::new(Town::new(Arc::new(Plan::join(&parts, lo, hi).await))), _ => return None };
-                    let p = piece(&crate::built_in(), &of, &town, &wet, &grove, None, None, None, Bare(&[])).await;
+                    let p = piece(&crate::built_in(), &of, &town, &wet, &grove, None, None, None, Bare(&[]), &Regions::default()).await;
                     Some((p, town))
                 }).make(Ok(vec![])).finish();
                 let Some((p, town)) = made else { continue };
@@ -791,7 +791,7 @@ pub(crate) mod timing {
                 let (town, laid, grove, wet, of) = (town.clone(), s.laid(t.key), grove.clone(), s.wet.clone(), t.clone());
                 let made = Work::new(None, move |_| async move {
                     let (town, wet) = match (town, laid) { (Some(t), _) => (t, wet), (_, Some((parts, lo, hi))) => { let w = Wet::join(parts.iter().map(|p| &p.water), lo, hi); (Arc::new(Town::new(Arc::new(Plan::join(&parts, lo, hi).await))), Arc::new(w)) } _ => return None };
-                    let p = piece(&crate::built_in(), &of, &town, &wet, &grove, None, None, None, Bare(&[])).await;
+                    let p = piece(&crate::built_in(), &of, &town, &wet, &grove, None, None, None, Bare(&[]), &Regions::default()).await;
                     let c = [of.spot(0.0, 0.0), of.spot(1.0, 1.0)];
                     let drawn = piedmont_engine::water::Drawn::of(&wet, [0, 1].map(|i| c[0][i].min(c[1][i]) - 30.0), [0, 1].map(|i| c[0][i].max(c[1][i]) + 30.0)).await;
                     Some((p, drawn))
@@ -870,7 +870,7 @@ pub(crate) mod timing {
                 let (town, laid, grove, wet) = (town.clone(), s.laid(t.key), grove.clone(), s.wet.clone());
                 let mut w = Work::new(None, move |_| async move {
                     let town = match (town, laid) { (Some(t), _) => t, (_, Some((parts, lo, hi))) => Arc::new(Town::new(Arc::new(Plan::join(&parts, lo, hi).await))), _ => return };
-                    piece(&crate::built_in(), &t, &town, &wet, &grove, None, None, None, Bare(&[])).await;
+                    piece(&crate::built_in(), &t, &town, &wet, &grove, None, None, None, Bare(&[]), &Regions::default()).await;
                 }).make(Ok(vec![]));
                 while w.more().is_none() {}
             } }

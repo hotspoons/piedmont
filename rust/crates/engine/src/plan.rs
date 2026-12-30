@@ -91,6 +91,10 @@ fn law(b: &Value) -> (String, [f64; 3]) {
 }
 /// m from the edge of a ramp, or from a bridge, and from that of a motorway or a trunk road, as far as what was heaped up for them goes
 const FILL: [f64; 2] = [60.0, 25.0];
+/// m from pavement or rails, from a house, and from a car park, as far as the ground was made to fit them
+const BESIDE: [f64; 3] = [15.0, 20.0, 25.0];
+/// how little land is looked after (`Plan::care`) that somebody digs or dumps on: works, quarries, building sites, dumps
+const DUG: f64 = 0.24;
 /// one of `Ways` near a place: which, how far past the edge of it (less than nothing: on it), the nearest point of its line, the way it runs there, and how far along it that is
 #[derive(Clone, Copy, Debug)]
 pub struct Hit { pub who: usize, pub d: f64, pub to: f64, pub at: P, pub dir: P }
@@ -527,6 +531,12 @@ impl Plan {
             }
         } } }
         Close(out)
+    }
+    /// Was the ground there heaped up, cut or walled by somebody: at an interchange, by a road, a drive or a railway, round a car park or a house, or where one digs or dumps?
+    pub fn made(&self, x: f64, z: f64) -> bool {
+        self.edge_in(x, z, BESIDE[0]).is_some_and(|d| d < BESIDE[0]) || self.trails.edge_in(x, z, BESIDE[0], |w| self.trails[w].name == "rail").is_some_and(|h| h.d < BESIDE[0])
+            || self.inside(x, z, BESIDE[1]) || self.lots.iter().any(|l| l.near([x, z], [x, z], BESIDE[2]) && (l.has(x, z) || from_ring(&l.ring, x, z) < BESIDE[2]))
+            || self.care(x, z) >= DUG || self.interchange(x, z)
     }
     /// is it a car park there?
     pub fn parked(&self, x: f64, z: f64) -> bool { self.paved.has(x, z) }

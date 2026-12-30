@@ -122,7 +122,13 @@ and `unknown_rock` in the summary of `water.json` says for how many streams it w
 
 ## Rock on slopes
 
-- Only on an outcrop of the bake (`rock.polygons`) whose mean slope is over 45 degrees. One without a slope has none.
+- Only where it is steeper than 45 degrees. The game looks at the ground it draws, post by post (`Slopes`), so woods and gorges have it too
+  and no map needs another bake; a slope is at least 4 m high there, or every brook's bank would count. The places the bake lists
+  (`rock.polygons`: open ground and road cuts, none of it in the woods) count by their mean slope, and one without a slope has none.
+- None on what people made (`Plan::made`): within 15 m of a road, a drive or a railway, 20 m of a house, 25 m of a car park, or on land
+  where one digs, builds or dumps. So the walls of terraces and car parks have none, and neither have road cuts, even real ones:
+  mark those in OpenStreetMap.
+- None past what was surveyed, where the ground has a step at the border.
 - None at an interchange (`Plan::interchange`): not within 60 m of a ramp or a bridge, nor 25 m of a motorway or a trunk road, however
   steep the fill. The stones of a stream keep to that too.
 - What OpenStreetMap marks as rock (`natural=bare_rock`, `cliff`, `scree`, `rock`, `stone`) stays, at any slope and in any place but on

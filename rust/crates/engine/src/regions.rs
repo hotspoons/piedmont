@@ -106,7 +106,7 @@ pub struct Regions {
     pub chain: Vec<String>,
     /// what was left out of the files, and why
     pub notes: Vec<String>,
-    place: [f64; 2], grounds: Vec<Kind>, main: Option<usize>, groups: Vec<(Sort, Look)>,
+    place: [f64; 2], bbox: [f64; 4], grounds: Vec<Kind>, main: Option<usize>, groups: Vec<(Sort, Look)>,
 }
 struct Kind { id: String, rock: Vec<String>, province: Vec<String>, look: Look }
 impl Default for Regions { fn default() -> Self { Regions::of([-76.7, 39.0], [0.0; 4], &Value::Null, &[]) } }
@@ -141,7 +141,7 @@ impl Regions {
         let said: Vec<Option<usize>> = units.as_array().into_iter().flatten().filter_map(rock_of).map(|r| grounds.iter().position(|g| g.rock.iter().any(|o| o == r))).collect();
         let main = (0..grounds.len()).find(|g| said.len() >= 3 && said.iter().filter(|s| **s == Some(*g)).count() * 10 >= said.len() * 9);
         let none = look(None);
-        let mut r = Regions { chain, notes, place, grounds, main, groups: vec![] };
+        let mut r = Regions { chain, notes, place, bbox, grounds, main, groups: vec![] };
         let first = if main.is_some() { (main, None, 0) } else { r.province(place, provinces) };
         let alone = |g| (g, None, 0);
         let mut sorts = vec![first];
@@ -197,6 +197,10 @@ impl Regions {
         let l = &self.groups[usize::from(self.bed(rock, 0.0, at).group)].1;
         Slope { from: l.from, many: l.many, tint: std::array::from_fn(|i| f64::from(l.beds[3][0][i] + l.beds[3][1][i]) / 2.0) }
     }
+    /// from how many degrees on anything can be rock on this map; none: nothing is
+    pub fn steepest(&self) -> Option<f64> { self.groups.iter().filter(|g| g.1.many > 0.0).map(|g| g.1.from).reduce(f64::min) }
+    /// Is a place, metres east and north, at least `by` within what was surveyed? Past that the ground is drawn from something coarser, and there is a step between the two.
+    pub fn surveyed(&self, [x, y]: [f64; 2], by: f64) -> bool { let b = self.bbox; b[0] >= b[2] || x > b[0] + by && x < b[2] - by && y > b[1] + by && y < b[3] - by }
     /// the names of the sorts of ground this map can show, for whoever wants to know
     pub fn shown(&self) -> Vec<String> { let name = |g: Option<usize>| g.map_or("region", |g| &self.grounds[g].id).to_string(); self.groups.iter().map(|((a, b, t), _)| if *t > 0 { format!("{} and {}/4 {}", name(*a), t, name(*b)) } else { name(*a) }).collect() }
     pub fn table(&self) -> Table { std::array::from_fn(|i| self.groups.get(i / 4).unwrap_or(&self.groups[0]).1.beds[i % 4]) }

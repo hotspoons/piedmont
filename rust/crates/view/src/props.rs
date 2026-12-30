@@ -3,7 +3,7 @@ use crate::figures::{models, root};
 pub use crate::kit::Kit;
 use crate::kit::{HEAD, LENSES, POLE_HIGH};
 use piedmont_core::{net::{Light, Node}, Long};
-use piedmont_engine::{World, files::breath, plan::Plan, rapier3d::math::Pose, site::Tile, solid::foot, stand::{Made, Named, Post, Run, What}, streams::Beds, wreck::Fallen};
+use piedmont_engine::{World, files::breath, outcrops::{Slopes, Stone}, regions::Regions, plan::Plan, rapier3d::math::Pose, site::Tile, solid::foot, stand::{Made, Named, Post, Run, What}, streams::Beds, wreck::Fallen};
 use piedmont_render::{Foot, Gpu, Lamp, Part, Point, Scene, Shapes, Thing, Tree};
 
 type S = [f64; 3];
@@ -104,14 +104,20 @@ pub fn rocks(beds: &Beds, plan: &Plan, points: &[[f32; 3]], each: f64) -> Vec<Th
 }
 
 /// The rock of steep places and what the map marks as rock, as far as it is on this tile (outcrops.rs of the engine).
-pub async fn outcrops(t: &Tile, plan: &Plan) -> Vec<Thing> {
+pub async fn outcrops(t: &Tile, plan: &Plan, r: &Regions) -> Vec<Thing> {
     let mut out = vec![];
+    // (deeper in the ground than a loose one: it is the hill itself that shows there)
+    let put_ = |s: &Stone, y: f64, deep: f64| put(models().kit.rocks[(s.own * 997.0) as usize % 4], [s.at[0], y - deep * s.size, s.at[1]], s.own * 6.283, [s.size; 3], s.tint);
+    if let Some(mut s) = Slopes::of(t, plan, r) {
+        for k in s.rows() { s.row(k); if k % 8 == 7 { breath().await } }
+        for (i, s) in s.done().iter().enumerate() { if let Some(y) = t.beside(s.at[0], s.at[1]) { out.push(put_(s, y, 0.16)) } if i % 256 == 255 { breath().await } }
+    }
     for o in &plan.outcrops {
         breath().await;
         for s in o.stones(plan) {
             if t.ground(s.at[0], s.at[1]).is_none() { continue }
             let Some(y) = t.beside(s.at[0], s.at[1]) else { continue };
-            out.push(put(models().kit.rocks[(s.own * 997.0) as usize % 4], [s.at[0], y - 0.12 * s.size, s.at[1]], s.own * 6.283, [s.size; 3], s.tint))
+            out.push(put_(&s, y, 0.12))
         }
     }
     out
