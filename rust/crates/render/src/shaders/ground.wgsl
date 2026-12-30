@@ -18,6 +18,20 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) 
 /// Open water past the map is painted one blue, bluer than any ground (bake/piedmont_bake/outer.py SEA): how much of a dot is that.
 fn painted_sea(c: vec3f) -> f32 { return smoothstep(1.9, 3.2, c.b / max(c.r, 0.002)) * smoothstep(1.02, 1.22, c.b / max(c.g, 0.002)) * (1.0 - smoothstep(0.12, 0.2, c.b)); }
 
+/// The shore of that water. The photograph has it in the squares of a land cover some ten metres wide, and in blocks: so it is looked at in nine places round about, and the line runs where half
+/// of what is seen is water. Colour: what the land there looks like, without the water that is painted in it; w: how much of the dot is water. `texels`: of the photograph to a dot of the picture
+fn far_shore(uv: vec2f, texels: f32) -> vec4f {
+  let one = 1.0 / vec2f(textureDimensions(photo)); let level = max(log2(max(texels, 1e-3)), 1.0); let wide = 2.2 * exp2(level - 1.0);
+  var wet = 0.0; var land = vec3f(0); var dry = 1e-4;
+  for (var i = 0; i < 9; i++) {
+    let o = vec2f(f32(i % 3) - 1.0, f32(i / 3) - 1.0); let much = 0.25 * (1.0 - 0.5 * abs(o.x)) * (1.0 - 0.5 * abs(o.y));
+    let c = bright(textureSampleLevel(photo, held, uv + o * wide * one, level).rgb); let m = painted_sea(c);
+    wet += much * m; land += much * (1.0 - m) * (1.0 - m) * c; dry += much * (1.0 - m) * (1.0 - m);
+  }
+  let soft = clamp(0.06 * texels, 0.05, 0.5);
+  return vec4f(land / dry, smoothstep(0.5 - soft, 0.5 + soft, wet));
+}
+
 /// What the ground of a shore is made of, wet, and all of its colours: brown mud, clay with rust in it, and sand where the water has washed that out. The one place for a region with other ground.
 /// `px`: metres to a dot; `above`: how high it lies over the water, m, under it less than 0
 fn shore_soil(p: vec3f, n: vec3f, px: f32, above: f32) -> vec3f {
@@ -53,8 +67,15 @@ fn shore(p: vec3f, n: vec3f, px: f32, told: f32, floor_: vec3f) -> vec3f {
 @fragment fn fragment(v: V) -> @location(0) vec4f {
   let p = v.at; let n = normalize(v.n.xyz); let w = p.xz;
   let dx = dpdx(w); let dy = dpdy(w); let px = max(length(dx), length(dy));
-  let shot = bright(textureSample(photo, held, v.uv).rgb);
-  let low = bright(textureSampleBias(photo, held, v.uv, 2.5).rgb);
+  var shot = bright(textureSample(photo, held, v.uv).rgb);
+  var low = bright(textureSampleBias(photo, held, v.uv, 2.5).rgb);
+  // (open water past the map: the same as the sea near by is, whatever the photograph's blocks made of it, in every season)
+  var sea = 0.0; let texel = vec2f(textureDimensions(photo)); let texels = max(length(dpdx(v.uv) * texel), length(dpdy(v.uv) * texel));
+  if (v.n.w >= 0.75 && max(shot.b / max(shot.r, 0.002), low.b / max(low.r, 0.002)) > 1.2) {
+    let there = far_shore(v.uv, texels); sea = there.w;
+    // (what is blue on the land's side of the line is land)
+    shot = mix(shot, there.rgb, painted_sea(shot)); low = mix(low, there.rgb, painted_sea(low));
+  }
   let cover_ = textureSample(cover_map, held, v.uv); let m = paved(cared(cover_, w), low);
   let about = textureSampleBias(cover_map, held, v.uv, 3.0).r;
   let wide = textureSample(litter_map, repeated, TURN * w * 0.115 + 0.31).rgb;
@@ -109,8 +130,6 @@ fn shore(p: vec3f, n: vec3f, px: f32, told: f32, floor_: vec3f) -> vec3f {
     let f = town_floor(p, n, dx, dy, turned_of(textureLoad(cover_map, vec2i(v.uv * vec2f(textureDimensions(cover_map))), 0)));
     o = Surface(mix(o.colour, f.colour, town), normalize(mix(o.n, f.n, town)), mix(o.rough, f.rough, town), 0.0, 1.0);
   }
-  // (the same water as the sea near by is, whatever the photograph's blocks made of it, in every season)
-  let sea = step(0.75, v.n.w) * painted_sea(shot);
   let sun = sunlit(p, n); var out = lit(o, p, sun);
   if (sea > 0.0) { out = mix(out, far_water(normalize(frame.eye.xyz - p), sun), sea); }
   return vec4f(hazed(out, p), 1);

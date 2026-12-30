@@ -136,17 +136,20 @@ fn met(at: vec3f, d: vec3f, start: f32, s: f32) -> vec3f {
   let low = max(mid - 1.4 * wide, min(mid, 0.012));
   var there = -1.0; let picture = clamp(sea.how[0].x - 1.0, 0.0, 1.0); let looks = i32(sea.how[0].y);
   if (picture > 0.0) { there = meets(at, normalize(level + vec3f(0, low, 0)), start) * inverseSqrt(1.0 + low * low); }
-  // (nothing stands there: then it is the sky, and the picture has that too)
-  if (there < 0.0) { there = 4000.0; }
+  var bank = -1.0;
+  // (that one may slip through between the trunks of a wood, under its crowns: then they are as far off as whatever was seen to stand that way)
+  if (there < 0.0) { bank = far_bank(at, normalize(level + vec3f(0, 0.02, 0))); there = bank; }
   // (each of the five is as blurred as they are far apart, or they would be five pictures)
   let blur = log2(max(0.7 * wide * frame.size.y * 0.5 / length(frame.up.xyz) * 0.14, 1e-3));
-  var sum = vec3f(0); var all = 0.0; var bank = -1.0; let kept_ = clamp(sea.how[0].x, 0.0, 1.0);
+  var sum = vec3f(0); var all = 0.0; let kept_ = clamp(sea.how[0].x, 0.0, 1.0);
   for (var k = 0; k < looks; k++) {
     let o = 2.8 * f32(k) / f32(looks - 1) - 1.4; let much = exp(-o * o * 0.9); let up = mid + o * wide;
     // (a wave cannot throw back what comes from under the water: that part of it sees another wave's back)
     let ray = level + vec3f(0, max(up, 0.012), 0);
     var c = vec3f(0); var in_ = 0.0;
-    let q = frame.clip * vec4f(at + ray * there, 1);
+    var q = frame.clip * vec4f(at + ray * there, 1);
+    // (nothing stands there: then it is the sky, which is as far off as can be, and the picture has that too)
+    if (q.w > 0.1 && there < 3000.0 && stands(q.xy / q.w * vec2f(0.5, -0.5) + 0.5) > 1e8) { q = frame.clip * vec4f(at + ray * 4000.0, 1); }
     if (q.w > 0.1) {
       let uv = q.xy / q.w * vec2f(0.5, -0.5) + 0.5;
       let edge = min(min(uv.x, 1.0 - uv.x) * 8.0, min(uv.y * 14.0, (1.0 - uv.y) * 14.0));
