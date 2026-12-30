@@ -1,5 +1,5 @@
 //! Rock on the slopes of a real map (outcrops.rs): in a gorge there is some, and on what people made there is none.
-use piedmont_engine::{outcrops::{Slopes, Stone}, Site};
+use piedmont_engine::{outcrops::{Slopes, Stone}, site::Site};
 use std::path::Path;
 
 fn here(s: &mut Site, x: f64, z: f64, r: f64) -> Vec<Stone> {
@@ -27,6 +27,15 @@ fn a_gorge_has_rock_and_a_car_parks_wall_has_none() {
             let all = here(&mut s, x, -y, r);
             let made = all.iter().filter(|p| s.around().interchange(p.at[0], p.at[1]) || s.around().parked(p.at[0], p.at[1])).count();
             println!("{map} {x} {y}: {} stones within {r} m, {made} of them on what was made; {:?}", all.len(), s.regions.shown());
+            // (where most of them are, seen from below, for a picture: `--look`)
+            let most = all.iter().map(|p| (all.iter().filter(|q| (q.at[0] - p.at[0]).hypot(q.at[1] - p.at[1]) < 14.0).count(), p.at)).max_by_key(|m| m.0);
+            if let Some((n, [x, z])) = most.filter(|_| some) {
+                let h = |dx: f64, dz: f64| s.ground(x + dx, z + dz).unwrap_or(0.0);
+                let up = [h(8.0, 0.0) - h(-8.0, 0.0), h(0.0, 8.0) - h(0.0, -8.0)];
+                let l = up[0].hypot(up[1]).max(1e-9);
+                let up = up.map(|v| v / l);
+                println!("VIEW {map} {:.1},{:.1},+3,{:.0},14,65 ({n} stones)", x - up[0] * 24.0, -(z - up[1] * 24.0), up[0].atan2(-up[1]).to_degrees().rem_euclid(360.0));
+            }
             if made > 0 || some && all.len() < 60 || !some && !all.is_empty() { few.push((map, x, y, all.len(), made)) }
         }
     }
