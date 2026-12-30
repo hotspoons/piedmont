@@ -8,6 +8,7 @@ mod sees;
 mod arena;
 mod clock;
 mod even;
+mod eyes;
 mod grass;
 mod knobs;
 mod text;
@@ -20,6 +21,7 @@ pub use trial::{work, Guard, Mark, Safe, Verdict};
 use arena::{CHUNKS, MANY, TOLD_AT};
 use clock::Clock;
 use even::SURFACE;
+use eyes::Eyes;
 use grass::Grass;
 use piedmont_render::{clip, DRY, Bud, Corner, Gpu, House, Inner, Piece, Plant, Seen, Shapes, Shot, Tracer};
 use std::{cell::RefCell, collections::VecDeque, rc::Rc, time::Instant};
@@ -70,7 +72,7 @@ pub fn able(a: &wgpu::Adapter) -> Result<(Features, Limits), String> {
 /// `Told` of hit.wgsl, of which denoise.wgsl and show.wgsl know the beginning
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Told { size: [u32; 2], before: u32, seed: u32, bounces: u32, reach: f32, mirrors: f32, spread: f32, jitter: [f32; 2], moving: u32, rays: u32, was_clip: [f32; 16], was_eye: [f32; 4], whole: [u32; 2], smooth: f32, lights: u32, lens: [f32; 4], panes: u32, beams: u32, /** the first row of dots of this band */ first: u32, spare: u32, dry: [u32; 4], dry_at: [[f32; 8]; DRY] }
+struct Told { size: [u32; 2], before: u32, seed: u32, bounces: u32, reach: f32, mirrors: f32, spread: f32, jitter: [f32; 2], moving: u32, rays: u32, was_clip: [f32; 16], was_eye: [f32; 4], whole: [u32; 2], smooth: f32, lights: u32, lens: [f32; 4], panes: u32, beams: u32, /** the first row of dots of this band */ first: u32, /** see `Look` */ show: u32, dry: [u32; 4], dry_at: [[f32; 8]; DRY] }
 const TOLD: u64 = std::mem::size_of::<Told>() as u64;
 /// what stays the same while a map is played, and the settings, which somebody else may hold too
 pub struct Rays {
@@ -83,8 +85,11 @@ pub struct Rays {
     /// how it was set for the last picture
     set: Option<Knobs>,
     /// what the last picture was of, and how many samples it has
-    key: u64, pub gathered: u32, seed: u32, /** where the picture before was taken from */ before: Option<([f32; 16], [f64; 3])>, clock: Clock, size: [[u32; 2]; 2],
+    key: u64, pub gathered: u32, seed: u32, /** where the picture before was taken from */ before: Option<([f32; 16], [f64; 3])>, clock: Clock, eyes: Eyes, /** what is shown in place of the picture (`shown`), and what the ground in it had of light, over how many dots */ show: u32, floor: Option<([f32; 3], f32)>, size: [[u32; 2]; 2],
 }
+/// `PIEDMONT_RAYS_SHOW`, for whoever measures: words of these with a comma between them. `light`: the light on things, without their colour; `around`: that without what comes straight from
+/// the sun or a lamp; `floor`: only on what is ground, and its mean is said; `open`: as if nothing stood in its way.
+fn shown() -> [u32; 2] { std::env::var("PIEDMONT_RAYS_SHOW").map_or([0; 2], |v| v.split(',').fold([0; 2], |[s, o], w| match w { "light" => [s | 1, o], "around" => [s | 3, o], "floor" => [s | 5, o], "open" => [s | 1, 1], _ => [s, o] })) }
 fn entry(binding: u32, ty: BindingType) -> BindGroupLayoutEntry { BindGroupLayoutEntry { binding, visibility: ShaderStages::COMPUTE, ty, count: None } }
 fn storage(read_only: bool) -> BindingType { BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only }, has_dynamic_offset: false, min_binding_size: None } }
 const UNIFORM: BindingType = BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None };
@@ -122,7 +127,7 @@ impl Rays {
         let dot = d.create_texture(&wgpu::TextureDescriptor { label: Some("none"), size: Default::default(), mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba8Unorm, usage: wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[], texture_binding_view_dimension: None });
         let of = |dimension| dot.create_view(&wgpu::TextureViewDescriptor { dimension: Some(dimension), ..Default::default() });
         let none = (buffer("none", 256, wgpu::BufferUsages::STORAGE), buffer("no kinds", 4096, wgpu::BufferUsages::UNIFORM), of(Dim::D2), of(Dim::D2Array), d.create_sampler(&Default::default()));
-        Rays { knobs, pace: Pace::new(), small: (None, f64::INFINITY), world: World::new(g, shapes, Works::new(g.adapter.get_info().backend == wgpu::Backend::Metal || std::env::var_os("PIEDMONT_RAYS_APART").is_some())), grass: Grass::default(), panes: Panes::new(d), does: does.unwrap_or_else(|| Programs::new(g, None)), has: None, held: 0, poor: None, set: None, none, told: buffer("rays: told", TOLD, wgpu::BufferUsages::UNIFORM), idle: buffer("no sum", 256, wgpu::BufferUsages::STORAGE), sum: None, sown: None, sows: false, chunks: None, key: 0, gathered: 0, seed: 0, before: None, clock: Clock::new(d, &g.queue), size: [[0; 2]; 2] }
+        Rays { knobs, pace: Pace::new(), small: (None, f64::INFINITY), world: World::new(g, shapes, Works::new(g.adapter.get_info().backend == wgpu::Backend::Metal || std::env::var_os("PIEDMONT_RAYS_APART").is_some())), grass: Grass::default(), panes: Panes::new(d), does: does.unwrap_or_else(|| Programs::new(g, None)), has: None, held: 0, poor: None, set: None, none, told: buffer("rays: told", TOLD, wgpu::BufferUsages::UNIFORM), idle: buffer("no sum", 256, wgpu::BufferUsages::STORAGE), sum: None, sown: None, sows: false, chunks: None, key: 0, gathered: 0, seed: 0, before: None, clock: Clock::new(d, &g.queue), eyes: Eyes::new(d), show: shown()[0], floor: None, size: [[0; 2]; 2] }
     }
     /// what a ray asks of the scene: `more` is the storage the program reads and the one it writes
     fn scene(&self, g: &Gpu, more: [&Buffer; 2], raw: [&TextureView; 4]) -> wgpu::BindGroup {
@@ -223,13 +228,27 @@ impl Tracer for Rays {
     fn took(&self) -> Option<[f64; 3]> { self.clock.now() }
     fn waits(&self) -> Option<String> { self.world.waits() }
     fn weight(&self) -> u64 { self.world.arena.weight()[0] + self.sum.as_ref().map_or(0, |s| s.0.size()) + self.does.even.weight() + self.world.rows.as_ref().map_or(0, Buffer::size) + self.world.structures() + self.grass.triangles * world::TRIANGLE }
+    fn eyes(&self) -> f32 { self.eyes.open() }
     fn missing(&self) -> Option<String> { let [_, n, all] = self.world.bare; (n > 0).then(|| format!("no ray meets the ground or a tree at {n} of {all} places")) }
     fn say(&self) -> String {
         let [taken, used] = self.world.arena.weight().map(|b| b / 1_000_000);
         let lost = self.world.short().map_or("; 0 parts left over".into(), |s| format!("; {s}"));
         let [own, shared, room] = self.world.pictures;
-        format!("rays: {}, {own} of {room} photographs and {shared} pieces that share one, {used} MB of corners in {taken}, the map {} of {} MB (all of it would take {}, of that {} of corners), about {} MB on the card in all, {} samples in each dot, ground and trees met at {} of {} places and put together again {} times for want of them{lost}", self.about(), self.world.takes() / 1_000_000, self.world.most() / 1_000_000, self.world.wants()[0] / 1_000_000, self.world.wants()[1] / 1_000_000, self.weight() / 1_000_000, self.gathered, self.world.bare[2] - self.world.bare[1], self.world.bare[2], self.world.bare[0])
+        format!("rays: {}, {own} of {room} photographs and {shared} pieces that share one, {used} MB of corners in {taken}, the map {} of {} MB (all of it would take {}, of that {} of corners), about {} MB on the card in all, {} samples in each dot, ground and trees met at {} of {} places and put together again {} times for want of them, eyes {:.2} times as open as in a field{}{lost}", self.about(), self.world.takes() / 1_000_000, self.world.most() / 1_000_000, self.world.wants()[0] / 1_000_000, self.world.wants()[1] / 1_000_000, self.weight() / 1_000_000, self.gathered, self.world.bare[2] - self.world.bare[1], self.world.bare[2], self.world.bare[0], self.eyes.open(), self.floor.map_or(String::new(), |([r, g, b], n)| format!(", light on the ground {r:.4} {g:.4} {b:.4} over {n:.0} dots")))
     }
+}
+/// what a sum has in it, of the dots that have any
+fn mean(g: &Gpu, sum: &Buffer) -> Option<([f32; 3], f32)> {
+    let back = g.device.create_buffer(&wgpu::BufferDescriptor { label: Some("rays: floor"), size: sum.size(), usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+    let mut e = g.device.create_command_encoder(&Default::default());
+    e.copy_buffer_to_buffer(sum, 0, &back, 0, sum.size());
+    g.queue.submit([e.finish()]);
+    back.slice(..).map_async(wgpu::MapMode::Read, |_| ());
+    g.device.poll(wgpu::PollType::wait_indefinitely()).ok()?;
+    let v = back.slice(..).get_mapped_range().ok()?;
+    let (mut all, mut n) = ([0f64; 3], 0f64);
+    for c in v.chunks_exact(16) { let c: [f32; 4] = std::array::from_fn(|i| f32::from_le_bytes([c[i * 4], c[i * 4 + 1], c[i * 4 + 2], c[i * 4 + 3]])); if c[3] > 0.0 { for i in 0..3 { all[i] += f64::from(c[i] / c[3]) } n += 1.0 } }
+    (n > 0.0).then(|| (all.map(|a| (a / n) as f32), n as f32))
 }
 /// Runs what asks the card for room, and says whether it had none.
 pub(crate) fn full<T>(d: &wgpu::Device, f: impl FnOnce() -> T) -> (T, bool) { let s = d.push_error_scope(wgpu::ErrorFilter::OutOfMemory); let v = f(); (v, pollster::block_on(s.pop()).is_some()) }
@@ -275,6 +294,10 @@ impl Rays {
         let wind = (!gathers && !s.still).then_some(s.seconds);
         self.world.sways(k.get("wind") as usize);
         self.world.built(g, s.built);
+        // (they are used to what the picture before was; one on its own waits for that)
+        if s.still { let _ = d.poll(wgpu::PollType::wait_indefinitely()); }
+        self.eyes.hear();
+        self.eyes.used(&s.sky.light, if self.show > 0 { 0.0 } else { k.get("eyes") }, (!s.still).then_some(s.seconds));
         self.allow();
         let mut moved = self.world.stay(g, s.eye.eye, woods, s.still);
         self.plant(g, s, &frame, &flora);
@@ -299,12 +322,12 @@ impl Rays {
             let (x, tan) = (on(&z, &w[..3]) / on(&w, &w[..3]), (s.eye.fov.to_radians() / 2.0).tan());
             [(tan * f64::from(size[0]) / f64::from(size[1])) as f32, tan as f32, x as f32, (on(&z, &s.eye.eye) + z[3] - x * (on(&w, &s.eye.eye) + w[3])) as f32]
         };
-        let mut told = Told { size: small, before: 0, seed: 0, bounces: k.get("bounces") as u32, reach, mirrors: k.get("reflections"), spread: (2.0 * (s.eye.fov.to_radians() / 2.0).tan()) as f32 / if gathers { small[1] } else { size[1] } as f32, jitter: [0.0; 2], moving: self.world.movers, rays, was_clip: sight, was_eye: [0.0; 4], whole: size, smooth: k.get("denoise"), lights: k.get("lights") as u32, lens, panes: if self.panes.count > 0 { k.get("windows") as u32 } else { 0 }, beams: k.get("beams") as u32, first: 0, spare: 0, dry: [s.dry.len().min(DRY) as u32, 0, 0, 0], dry_at: [[0.0; 8]; DRY] };
+        let mut told = Told { size: small, before: 0, seed: 0, bounces: k.get("bounces") as u32, reach: if shown()[1] > 0 { 0.02 } else { reach }, mirrors: k.get("reflections"), spread: (2.0 * (s.eye.fov.to_radians() / 2.0).tan()) as f32 / if gathers { small[1] } else { size[1] } as f32, jitter: [0.0; 2], moving: self.world.movers, rays, was_clip: sight, was_eye: [0.0; 4], whole: size, smooth: k.get("denoise"), lights: k.get("lights") as u32, lens, panes: if self.panes.count > 0 { k.get("windows") as u32 } else { 0 }, beams: k.get("beams") as u32, first: 0, show: self.show, dry: [s.dry.len().min(DRY) as u32, 0, 0, 0], dry_at: [[0.0; 8]; DRY] };
         for (to, d) in told.dry_at.iter_mut().zip(s.dry) { to[..5].copy_from_slice(d) }
         // a sum needs its own buffer, and pictures of many the ones that are handed from one to the next
         if gathers {
             self.does.even.gone();
-            if self.sum.as_ref().is_none_or(|b| b.1 != small) { self.sum = Some((d.create_buffer(&wgpu::BufferDescriptor { label: Some("rays: gathered"), size: u64::from(small[0]) * u64::from(small[1]) * 16, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false }), small, even::canvas(d, "far", small, SURFACE))); self.gathered = 0 }
+            if self.sum.as_ref().is_none_or(|b| b.1 != small) { self.sum = Some((d.create_buffer(&wgpu::BufferDescriptor { label: Some("rays: gathered"), size: u64::from(small[0]) * u64::from(small[1]) * 16, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }), small, even::canvas(d, "far", small, SURFACE))); self.gathered = 0 }
         } else { self.sum = None; if self.does.even.fit(d, small, size) { self.before = None } }
         let mark = |a: Option<u32>, b: Option<u32>| marks.as_ref().map(|query_set| wgpu::ComputePassTimestampWrites { query_set, beginning_of_pass_write_index: a, end_of_pass_write_index: b });
         let turn = self.seed as usize % 2;
@@ -352,6 +375,7 @@ impl Rays {
             ready = self.does.even.run(d, &mut e, seen, &self.told, turn, told.smooth > 0.0);
             self.gathered = rays;
         }
+        let looks = self.eyes.look(d, &mut e, &self.told, self.sum.as_ref().map_or(&self.idle, |s| &s.0), ready);
         let b = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("show"), layout: &self.does.show.1, entries: &[Entry { binding: 0, resource: self.told.as_entire_binding() }, Entry { binding: 1, resource: self.sum.as_ref().map_or(&self.idle, |s| &s.0).as_entire_binding() }, see(2, ready), see(3, &far)] });
         {
             let ends = marks.as_ref().map(|query_set| wgpu::RenderPassTimestampWrites { query_set, beginning_of_pass_write_index: None, end_of_pass_write_index: Some(2) });
@@ -362,6 +386,8 @@ impl Rays {
         }
         if marks.is_some() { self.clock.close(&mut e) }
         let i = g.queue.submit([e.finish()]);
+        if looks { self.eyes.listen() }
+        self.floor = if self.show & 4 > 0 && s.still { self.sum.as_ref().and_then(|s| mean(g, &s.0)) } else { None };
         if let Some(i) = i.filter(|_| !s.still) { self.pace.sent(g, i, from, work, dots(small) / dots(set)) }
         if marks.is_some() { self.clock.send() }
         self.before = Some((sight, s.eye.eye));

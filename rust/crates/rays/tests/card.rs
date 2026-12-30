@@ -322,10 +322,11 @@ fn late(beside: usize) {
     assert!(fine[10..].iter().sum::<usize>() * 2 > fine[10..].len() * 4, "what is new is shown before long");
     assert_eq!(stops(&l), before, "nothing stood still for it");
 }
-/// The card may lose all the ground of a whole, as Metal did (sees.rs). That is noticed, and mended before a picture on its own is taken; in play it is there again after a few.
+/// The card may lose all the ground of a whole, as Metal did (sees.rs). That is noticed, and mended before a picture on its own is taken or before the whole is handed on by
+/// another thread; where a picture of many had to be made at once it is there again after a few.
 #[test]
 fn ground_that_is_lost_comes_back() {
-    for (still, beside, first) in [(true, usize::MAX, 0), (false, 0, 0), (false, usize::MAX, 8)] {
+    for (still, beside, bears) in [(true, usize::MAX, 0), (false, 0, 0), (false, usize::MAX, 9)] {
         let Some(mut l) = Lawn::new("low") else { return };
         { let mut k = l.knobs.borrow_mut(); k.set("scale", 1.0).unwrap(); k.set("bounces", 0.0).unwrap(); k.set("grass", 0.0).unwrap(); }
         l.s.keep(|_| false);
@@ -335,11 +336,15 @@ fn ground_that_is_lost_comes_back() {
         l.s.put(&l.g, (EACH + 8, EACH + 8), &Piece { houses: vec![], house_idx: vec![], plain: 0, ..field(8, 8, Some(red)) });
         l.eye = Some(Eye { eye: [25.0, 10.0, 40.0], at: [25.0, 0.0, 25.0], up: [0.0, 1.0, 0.0], fov: 50.0 });
         let mut seen = vec![];
-        for _ in 0..12 { let [c] = l.see(-300.0, None, [[46, 34]]); seen.push(c[0] > c[2] * 1.3); std::thread::sleep(std::time::Duration::from_millis(60)); }
+        for i in 0..30 {
+            // (in play the first whole is sound, and the next one is not)
+            if i == 3 { l.s.put(&l.g, (0, 0), &field(0, 0, None)) }
+            let [c] = l.see(-300.0, None, [[46, 34]]); seen.push(c[0] > c[2] * 1.3); std::thread::sleep(std::time::Duration::from_millis(60));
+        }
         let t = l.s.tracer.as_ref().unwrap();
         println!("still {still}, beside {beside}: ground in each picture {seen:?}\n{}", t.say());
-        assert!(t.missing().is_none() && seen[first..].iter().all(|s| *s), "still {still}, beside {beside}: {seen:?}");
-        assert!(t.say().contains("ground and trees met at 1 of 1 places"));
+        assert!(t.missing().is_none() && seen.iter().filter(|s| !**s).count() <= bears && seen[24..].iter().all(|s| *s), "still {still}, beside {beside}: {seen:?}");
+        assert!(t.say().contains("ground and trees met at 2 of 2 places"));
         assert!(!t.say().contains("put together again 0 times"), "the test took no ground away");
     }
 }

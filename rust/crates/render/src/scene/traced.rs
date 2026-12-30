@@ -51,6 +51,8 @@ pub trait Tracer {
     fn real(&mut self) -> Vec<f64> { vec![] }
     /// is nothing on its way that belongs into the picture?
     fn built(&self) -> bool { true }
+    /// how often as bright the film is to have the next picture, because eyes got used to where they are
+    fn eyes(&self) -> f32 { 1.0 }
     /// what is not in the picture although it was given: a fault, and not a want of room
     fn missing(&self) -> Option<String> { None }
     /// what the card has not finished building yet, where that matters
@@ -62,6 +64,7 @@ impl Scene {
     pub(super) fn draw_traced(&mut self, g: &Gpu, s: &Shot, view: &TextureView, size: [u32; 2]) {
         let Some(mut t) = self.tracer.take() else { return };
         t.houses(g, self.houses);
+        self.kit.opened = t.eyes();
         if self.target.as_ref().is_none_or(|t| t.size != size) { self.target = Some(self.post.target(&g.device, size, None)) }
         if self.clouds.size(g, size) { let c = &self.clouds; self.kit.clouds(&g.device, [&c.shaded, &c.picture(), c.far(), &c.around]) }
         // (a picture on its own is the sixteenth of a row of them, as in `draw`)
@@ -70,6 +73,8 @@ impl Scene {
             let sight = self.kit.tell(&g.queue, &s.eye, s.sky, self.shade.now, seen, &s.weather, (s.swell, s.sea), size, s.seconds);
             if i < 16 { self.clouds.draw(g, &self.kit, &s.eye, sight, None) }
         }
+        // (whoever draws the next one without rays has it as ever)
+        self.kit.opened = 1.0;
         let sight = clip(&s.eye, size).0;
         let rooms = self.room_lamps();
         self.veils.aim(g, s.veils, s.built);

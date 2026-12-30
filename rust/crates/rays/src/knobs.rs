@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 pub struct Knob { pub key: &'static str, pub name: &'static str, pub help: &'static str, pub least: f32, pub most: f32, pub step: f32, pub works: bool }
 const fn knob(key: &'static str, name: &'static str, help: &'static str, [least, most, step]: [f32; 3], works: bool) -> Knob { Knob { key, name, help, least, most, step, works } }
 /// how many there are
-const N: usize = 16;
+const N: usize = 17;
 pub const KNOBS: [Knob; N] = [
     knob("rays", "Rays per pixel", "Light paths per pixel per frame. Twice as many takes twice the time and leaves about 70% of the noise.", [1.0, 64.0, 1.0], true),
     knob("bounces", "Bounces", "How often light bounces between surfaces. 0 is sun and sky only.", [0.0, 12.0, 1.0], true),
@@ -25,14 +25,15 @@ pub const KNOBS: [Knob; N] = [
     knob("denoise", "Denoise strength", "How strongly noise is smoothed. 0 only reuses earlier frames.", [0.0, 1.0, 0.05], true),
     knob("gather", "Still image", "Keeps gathering light as long as nothing on screen changes.", [0.0, 1.0, 1.0], true),
     knob("memory", "Memory limit", "Share of graphics memory the game may use with ray tracing on, in percent. Beyond it, distant ground turns coarse first and then distant buildings disappear.", [5.0, 80.0, 5.0], true),
+    knob("eyes", "Eye adaptation", "How much your eyes get used to dark places such as deep woods and tunnels. 0: the picture stays exposed for open ground.", [0.0, 1.0, 0.05], true),
 ];
 /// each a value for every one of `KNOBS`, in their order
 pub const PRESETS: [(&str, [f32; N]); 5] = [
-    ("low", [1.0, 1.0, 0.5, 0.3, 1500.0, 20_000.0, 1.0, 1.0, 0.0, 0.5, 0.0, 0.0, 0.0, 1.0, 0.0, 20.0]),
-    ("medium", [1.0, 2.0, 0.65, 0.5, 3000.0, 20_000.0, 1.0, 1.0, 1.0, 1.0, 50.0, 1.0, 1.0, 0.8, 0.0, 25.0]),
-    ("high", [2.0, 3.0, 0.75, 0.7, 6000.0, 20_000.0, 2.0, 1.0, 1.0, 1.0, 100.0, 1.0, 1.0, 0.6, 0.0, 35.0]),
-    ("ultra", [4.0, 5.0, 1.0, 1.0, 12_000.0, 20_000.0, 4.0, 2.0, 1.0, 1.0, 200.0, 1.0, 2.0, 0.4, 0.0, 50.0]),
-    ("still", [8.0, 8.0, 1.0, 1.0, 12_000.0, 20_000.0, 2.0, 2.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 50.0]),
+    ("low", [1.0, 1.0, 0.5, 0.3, 1500.0, 20_000.0, 1.0, 1.0, 0.0, 0.5, 0.0, 0.0, 0.0, 1.0, 0.0, 20.0, 1.0]),
+    ("medium", [1.0, 2.0, 0.65, 0.5, 3000.0, 20_000.0, 1.0, 1.0, 1.0, 1.0, 50.0, 1.0, 1.0, 0.8, 0.0, 25.0, 1.0]),
+    ("high", [2.0, 3.0, 0.75, 0.7, 6000.0, 20_000.0, 2.0, 1.0, 1.0, 1.0, 100.0, 1.0, 1.0, 0.6, 0.0, 35.0, 1.0]),
+    ("ultra", [4.0, 5.0, 1.0, 1.0, 12_000.0, 20_000.0, 4.0, 2.0, 1.0, 1.0, 200.0, 1.0, 2.0, 0.4, 0.0, 50.0, 1.0]),
+    ("still", [8.0, 8.0, 1.0, 1.0, 12_000.0, 20_000.0, 2.0, 2.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 50.0, 1.0]),
 ];
 
 /// What was chosen. It is off until somebody turns it on.

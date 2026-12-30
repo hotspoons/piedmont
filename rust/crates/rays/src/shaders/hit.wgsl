@@ -22,7 +22,8 @@ struct Told {
   lens: vec4f,
   /// how many lit windows are asked for their light; none: they are met by chance. How many places in the air before a dot are asked what lights them
   /// `first`: the row of dots with which this band of the picture begins
-  panes: u32, beams: u32, first: u32, spare: u32,
+  /// `show`: what is shown in place of the picture (`shown` of lib.rs)
+  panes: u32, beams: u32, first: u32, show: u32,
   /// how many stretches of road are lower than the sea and dry; from where to where each goes, and then how far beside it there is none
   dry: vec4u, dry_at: array<vec4f, 48>,
 }

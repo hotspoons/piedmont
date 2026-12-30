@@ -651,7 +651,9 @@ impl World {
         let given = self.given.len();
         let next = |took| Next { photos, sway, given, took };
         let (device, queue) = (g.device.clone(), g.queue.clone());
-        let (sees, holes) = (self.sees.clone(), std::mem::take(&mut self.holes));
+        let (sees, holes) = (self.sees.clone(), if now || self.still.is_some() { std::mem::take(&mut self.holes) } else { 0 });
+        // (the first of all is waited for as well: there is nothing to show meanwhile)
+        let waits = now || self.still.is_none();
         let work = move |mut tlas: Option<wgpu::Tlas>, mut room: u32, waits: bool| {
             let from = Instant::now();
             wood(&mut all, &mut rows, first, &stands, &kinds, eye, reach, &mut ground);
@@ -673,7 +675,7 @@ impl World {
             match std::thread::Builder::new().name("rays: what stays".into()).spawn(move || work(None, 0, true)) { Ok(h) => self.next = Some((h, next(from.elapsed().as_secs_f64() * 1000.0))), Err(_) => self.chosen = None }
             return false
         }
-        let w = work(self.still.take(), self.room, now);
+        let w = work(self.still.take(), self.room, waits);
         self.must = false;
         let took = from.elapsed().as_secs_f64() * 1000.0 - w.took;
         self.takes_its_place(g, w, next(took));
