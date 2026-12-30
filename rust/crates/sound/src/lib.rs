@@ -34,6 +34,9 @@ pub enum Source { Named(String), Script(String) }
 /// what a car without a recipe has: number 5 of the simulator's own, which is what the web game's tuning says
 /// m from which nobody hears the car they left running
 const IDLES: f64 = 90.0;
+/// Times as loud as the web game has a jet. The same noise by the same numbers is there 10 dB under a car's engine, and with the
+/// burner lit no louder than without: measured in both, and nobody heard it. This puts it over the car.
+const ROARS: f64 = 5.0;
 const USUAL: &str = "engines/atg-video-1/06_subaru_ej25.mr";
 
 /// what is known of the thing the player is in, looked up when they get into it
@@ -300,7 +303,7 @@ impl Ears {
         let jet = w.rider.as_ref().zip(seat.roar);
         if let Some((r, [body, burner])) = jet {
             let (p, lit) = (r.state.lever.clamp(0.0, 1.0), r.state.lit);
-            s.out.extend([order::ROAR as f32, 1.0, (body * (0.45 + p * 0.55) * if lit { 0.8 } else { 1.0 }) as f32, burner as f32, (0.1 + p * 0.2) as f32, if lit { 0.75 } else { p as f32 * 0.12 }, if lit { 0.08 } else { 0.3 }]);
+            s.out.extend([order::ROAR as f32, 1.0, (body * (0.45 + p * 0.55) * if lit { 0.8 } else { 1.0 }) as f32, burner as f32, ((0.1 + p * 0.2) * ROARS) as f32, (if lit { 0.75 } else { p * 0.12 } * ROARS) as f32, if lit { 0.08 } else { 0.3 }]);
             // faster than its own noise
             let over = f.air > 340.0;
             if over && !self.boom { s.play("sonic.boom", Play { gain: 0.9, ..Default::default() }); }

@@ -4,7 +4,7 @@
 //! Looked at on the photographs of a town with 349 such ends: where the map says turning circle, the street's last point is the
 //! middle of it, and it reaches 10 to 13 m, half of them 12 and more. Where the map says nothing there is seldom one: most of
 //! those are courts and car parks that end where the paving does.
-use crate::{files::breath, plan::{from_ring, Building, Road, Ways}};
+use crate::{bridge::stations, files::breath, lots::Lot, plan::{from_ring, within, Building, Road, Ways}};
 use piedmont_core::Long;
 use serde_json::Value;
 
@@ -41,6 +41,101 @@ pub(crate) fn of(b: &Value, line: &[P], class: usize, half: f64) -> Vec<End> {
         if !circle && comes_home(line, at, half) { return None }
         Some(End { at, out: [d[0] / l, d[1] / l], r: if circle { (r * REACH / 9.0).max(half + WIDER) } else { half }, circle, isle: if e["osm"] == "turning_loop" { ISLE } else { 0.0 } })
     }).collect()
+}
+/// Both ends of a street of which nobody has said how it ends: round, until something is found that goes on there.
+pub(crate) fn both(r: &Road) -> Vec<End> {
+    // (`of` has none for a larger road either)
+    if r.rank.ceil() < 4.0 { return vec![] }
+    let n = r.line.len();
+    [(r.line[0], r.line[1]), (r.line[n - 1], r.line[n - 2])].into_iter().map(|(at, from)| {
+        let (d, l) = ([at[0] - from[0], at[1] - from[1]], (at[0] - from[0]).long(at[1] - from[1]).max(1e-6));
+        End { at, out: [d[0] / l, d[1] / l], r: r.half, circle: false, isle: 0.0 }
+    }).collect()
+}
+/// A stub is as the map has it, and the road it comes off was smoothed by the bake: so it may run on past the middle of that, and would have
+/// a corner on the far side, where there is none. It ends in the middle of the road, as every other street does. None: it does already.
+pub(crate) fn met(r: &Road, all: &[std::sync::Arc<Road>]) -> Option<Road> {
+    let mut line = r.line.clone();
+    let mut cut = false;
+    for _ in 0..2 {
+        line.reverse();
+        // from its end back: how far that is, and where it crosses the middle of another
+        let (mut gone, mut at) = (0.0, None);
+        for (i, w) in line.windows(2).enumerate().rev() {
+            let (q, p) = (w[0], w[1]);
+            let (d, l) = ([q[0] - p[0], q[1] - p[1]], (q[0] - p[0]).long(q[1] - p[1]));
+            if gone > 12.0 || l < 1e-9 { break }
+            for o in all.iter().filter(|o| !o.stub && !o.round && o.decks.is_empty()) { for v in o.line.windows(2) {
+                if (0..2).any(|k| v[0][k].max(v[1][k]) < p[k].min(q[k]) || v[0][k].min(v[1][k]) > p[k].max(q[k])) { continue }
+                let e = [v[1][0] - v[0][0], v[1][1] - v[0][1]];
+                let x = d[0] * e[1] - d[1] * e[0];
+                if x.abs() < 1e-9 { continue }
+                let f = [v[0][0] - p[0], v[0][1] - p[1]];
+                let (t, u) = ((f[0] * e[1] - f[1] * e[0]) / x, (f[0] * d[1] - f[1] * d[0]) / x);
+                // (what goes on past its asphalt is the street on the other side)
+                if (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u) && (0.05..o.half + 1.0).contains(&(gone + t * l)) { at = Some((i, [p[0] + d[0] * t, p[1] + d[1] * t])) }
+            } }
+            gone += l;
+        }
+        if let Some((i, p)) = at.filter(|a| a.0 > 0) { line.truncate(i + 1); line.push(p); cut = true }
+    }
+    cut.then(|| Road { line, ..r.clone() })
+}
+/// m: what is between a kerb and the walk of the bake beside it, and at least; and how far from a street's own edge its walk is looked for
+const VERGE: f64 = 1.7;
+const TIGHT: f64 = 0.2;
+const BY: f64 = 6.0;
+/// The walks of the stubs. The bake lays walks only beside the roads it has whole, so a street that comes off one with a walk stood there
+/// without any. It has one on both sides where the street it comes off has one: behind a verge, or at the kerb where there is no room for that,
+/// and none on asphalt, on a lot, in a house, or where the map has one already.
+pub(crate) async fn along(roads: &Ways, paths: &Ways, walks: &Ways, lots: &[std::sync::Arc<Lot>], houses: &[std::sync::Arc<Building>]) -> Vec<Road> {
+    let mut out = vec![];
+    for (i, r) in roads.iter().enumerate().filter(|(_, r)| r.stub && r.kerbed && !r.round) {
+        breath().await;
+        let from = [r.line[0], r.line[r.line.len() - 1]].into_iter().filter_map(|p| {
+            let on = roads.edge_in(p[0], p[1], 2.5, |w| w != i && !roads[w].stub && !roads[w].round)?;
+            walks.edge_in(p[0], p[1], roads[on.who].half + BY, |w| walks[w].name != "crossing").map(|h| walks[h.who].half)
+        }).next();
+        let Some(half) = from else { continue };
+        let line = stations(&r.line, 1.0);
+        let (lo, hi) = r.line.iter().fold(([f64::MAX; 2], [f64::MIN; 2]), |(a, b), p| ([a[0].min(p[0]), a[1].min(p[1])], [b[0].max(p[0]), b[1].max(p[1])]));
+        let far = r.half + VERGE + half * 2.0 + 1.0;
+        let lots: Vec<_> = lots.iter().filter(|l| l.near(lo, hi, far)).collect();
+        let houses: Vec<_> = houses.iter().filter(|b| b.ring.iter().any(|p| (0..2).all(|i| p[i] > lo[i] - 80.0 && p[i] < hi[i] + 80.0))).collect();
+        for k in [-1.0, 1.0] {
+            // each place of it: may it be there, and which walk does it come to
+            let mut best: Option<(usize, Vec<(P, bool, Option<P>)>)> = None;
+            for verge in [VERGE, TIGHT] {
+                let o = (r.half + verge + half) * k;
+                let row: Vec<_> = line.iter().map(|(p, d, _)| {
+                    let q = [p[0] - d[1] * (r.off + o), p[1] + d[0] * (r.off + o)];
+                    let there = walks.edge_in(q[0], q[1], 2.0, |w| walks[w].name != "crossing");
+                    let same = there.is_some_and(|h| (h.dir[0] * d[0] + h.dir[1] * d[1]).abs() > 0.8);
+                    let free = !same && roads.edge_in(q[0], q[1], half, |w| w != i).is_none() && paths.edge_in(q[0], q[1], 0.0, |w| paths[w].name != "driveway").is_none()
+                        && !lots.iter().any(|l| l.has(q[0], q[1])) && !houses.iter().any(|b| within(&b.ring, q[0], q[1]) || from_ring(&b.ring, q[0], q[1]) < half + 0.2);
+                    (q, free, there.filter(|h| !same && h.d <= 0.0).map(|h| h.at))
+                }).collect();
+                let n = row.iter().filter(|p| p.1).count();
+                // (the narrow one only where the other has clearly less room)
+                if best.as_ref().is_none_or(|b| n * 5 > b.0 * 6) { best = Some((n, row)) }
+                breath().await;
+            }
+            let Some((_, row)) = best else { continue };
+            let mut run: Vec<P> = vec![];
+            let mut end = |run: &mut Vec<P>| {
+                let run = std::mem::take(run);
+                if run.windows(2).map(|w| (w[1][0] - w[0][0]).long(w[1][1] - w[0][1])).sum::<f64>() > 4.0 { out.push(Road { name: "sidewalk".into(), line: run, half, ..Road::default() }) }
+            };
+            for (q, free, meets) in row {
+                if !free { end(&mut run); continue }
+                // (it is one with the walk it comes to, and begins again at that on the other side)
+                if let Some(at) = meets { if !run.is_empty() { run.push(at); end(&mut run) } run = vec![at]; continue }
+                run.push(q);
+            }
+            end(&mut run);
+        }
+    }
+    out
 }
 /// Does a line come by its own end again, on the asphalt that is `half` to each side of it?
 fn comes_home(line: &[P], at: P, half: f64) -> bool {
@@ -189,4 +284,81 @@ pub(crate) async fn walks(ends: &[(std::sync::Arc<Road>, End)], walks: &Ways) ->
         }
     }
     (out, cut)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::plan::{Plan, Road};
+    use piedmont_core::Long;
+    use serde_json::json;
+    /// A made-up place: a street from west to east with a walk on both sides, and off it, to the north, what the bake has only as stubs: a
+    /// street of two carriageways into a car park, a short court, one that is cut off, and a track.
+    fn place(walk: bool) -> Plan {
+        let up = |x: f64, to: f64| (0..=(to / 4.0) as i32).map(|i| json!([x, f64::from(i) * 4.0, 0.0])).collect::<Vec<_>>();
+        let stub = |x: f64, to: f64, class: &str, one: bool| json!({ "highway": class, "name": "Made Up Way", "lanes": 2, "oneway": if one { json!("yes") } else { json!(null) }, "coords": up(x, to) });
+        let beside = |y: f64| json!({ "kind": "sidewalk", "width_m": 1.5, "coords": [[-200.0, y, 0.0], [200.0, y, 0.0]] });
+        Plan::read(&json!({
+            "branches": [{ "id": "r1", "name": "Long Street", "highway": "residential", "lanes": 2, "coords": [[-200.0, 0.0, 0.0], [200.0, 0.0, 0.0]] }],
+            "stubs": [stub(-3.7, 36.0, "unclassified", true), stub(3.7, 36.0, "unclassified", true), stub(80.0, 40.0, "residential", false), stub(-80.0, 60.0, "residential", false), stub(-140.0, 40.0, "track", false)],
+            "sidewalks": if walk { json!([beside(6.4), beside(-6.4)]) } else { json!([]) },
+            "driveways": [{ "service": "parking_aisle", "width_m": 5, "coords": [[-30.0, 37.0, 0.0], [30.0, 37.0, 0.0]] }],
+            "parking": [{ "kind": "surface", "ring": [[-30.0, 34.5], [30.0, 34.5], [30.0, 90.0], [-30.0, 90.0]] }],
+        }))
+    }
+    fn stubs(p: &Plan) -> Vec<&Road> { p.roads.iter().map(|r| &**r).filter(|r| r.stub && !r.round).collect() }
+    #[test]
+    fn a_street_that_is_only_a_stub_is_a_street() {
+        let p = place(true);
+        let all = stubs(&p);
+        assert_eq!(all.len(), 4);
+        // as wide as another of its class, and kerbed; the track is the lane it was
+        assert!(all.iter().all(|r| r.kerbed && (r.half - 3.96).abs() < 1e-9), "{all:?}");
+        assert_eq!(p.paths.iter().filter(|r| r.name.is_empty()).count(), 1);
+        // the two carriageways are one street, with no strip of grass between them
+        for y in 8..34 { for x in -7..=7 { assert!(p.kerb(f64::from(x), -f64::from(y)).is_some_and(|d| d <= 0.0), "{x} {y}") } }
+        // and the traffic is not told of a way that leads nowhere
+        let mut said = String::new();
+        for r in p.roads.iter() { r.say(&mut said) }
+        assert_eq!(said.lines().count(), 1, "{said}");
+    }
+    #[test]
+    fn a_stub_is_round_only_where_nothing_goes_on() {
+        // the court's far end: not where it meets the street, not at the car park, and not where the bake cut it off
+        let round: Vec<[f64; 2]> = place(true).roads.iter().filter(|r| r.round).map(|r| r.line[0].map(f64::round)).collect();
+        assert_eq!(round, [[80.0, -40.0]]);
+    }
+    #[test]
+    fn a_stub_ends_in_the_middle_of_the_road_it_comes_off() {
+        let of = |from: f64| { let p = Plan::read(&json!({ "branches": [{ "id": "r1", "highway": "residential", "lanes": 2, "coords": [[-90.0, 0.0, 0.0], [90.0, 0.0, 0.0]] }],
+            "stubs": [{ "highway": "residential", "lanes": 2, "coords": [[0.0, from, 0.0], [0.0, 4.0, 0.0], [0.0, 20.0, 0.0], [0.0, 40.0, 0.0]] }] })); let r = stubs(&p)[0].clone(); (r.line[0][1], r.line[r.line.len() - 1][1]) };
+        assert_eq!(of(-1.5), (0.0, -40.0));
+        assert_eq!(of(0.0), (0.0, -40.0));
+        // one that comes short of it, and one that goes on on the other side, are left as they are
+        assert_eq!(of(1.0), (-1.0, -40.0));
+        assert_eq!(of(-11.0), (11.0, -40.0));
+    }
+    #[test]
+    fn a_street_ends_open_where_a_car_park_lies_before_it() {
+        let of = |more: serde_json::Value| { let mut m = json!({ "branches": [{ "id": "r1", "highway": "residential", "lanes": 2, "coords": [[0.0, 0.0, 0.0], [100.0, 0.0, 0.0]], "dead_ends": [{ "s": 100.0, "kind": "cul_de_sac", "radius_m": 9, "source": "assumed" }] }] }); for (k, v) in more.as_object().unwrap() { m[k] = v.clone() } Plan::read(&m).roads.iter().filter(|r| r.round).count() };
+        assert_eq!(of(json!({})), 1);
+        assert_eq!(of(json!({ "parking": [{ "kind": "surface", "ring": [[101.0, -20.0], [150.0, -20.0], [150.0, 20.0], [101.0, 20.0]] }] })), 0);
+        assert_eq!(of(json!({ "driveways": [{ "service": "alley", "width_m": 5, "coords": [[100.0, 0.0, 0.0], [140.0, 0.0, 0.0]] }] })), 0);
+        // (the drive of a house at the end is only a drive)
+        assert_eq!(of(json!({ "driveways": [{ "service": "driveway", "width_m": 3, "coords": [[100.0, 0.0, 0.0], [120.0, 0.0, 0.0]] }] })), 1);
+    }
+    #[test]
+    fn the_walk_goes_on_along_a_stub() {
+        let p = place(true);
+        let more: Vec<&Road> = p.walks.iter().map(|w| &**w).filter(|w| (w.line[0][0] - w.line[w.line.len() - 1][0]).abs() < 3.0).collect();
+        let at = |x: f64| more.iter().filter(|w| (w.line[1][0] - x).abs() < 0.1).map(|w| w.length()).sum::<f64>();
+        // on the outer sides of the two carriageways, as far as the car park, and on both sides of the others
+        for x in [-10.1, 10.1, 73.6, 86.4, -86.4, -73.6] { assert!(at(x) > 25.0, "{x}: {} of {more:?}", at(x)) }
+        assert_eq!(more.len(), 6);
+        for w in &more { for q in &w.line { assert!(!p.parked(q[0], q[1]) && p.kerb(q[0], q[1]).is_none_or(|d| d > 0.7), "{q:?}") } }
+        // none on the asphalt between them, none by a track, and none where the street has none
+        assert!(more.iter().all(|w| w.line[1][0].abs() > 9.0 && (w.line[1][0] + 140.0).abs() > 20.0));
+        assert!(place(false).walks.is_empty());
+        // each begins at the walk it comes off, so that there is no gap
+        for w in &more { assert!(w.line.iter().any(|q| [6.4f64, -6.4].iter().any(|y| (q[1] + y).abs().long(0.0) < 0.01)), "{w:?}") }
+    }
 }

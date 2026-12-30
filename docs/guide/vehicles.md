@@ -371,6 +371,10 @@ They are in [`apps/game/src/game/vehicles/library`](../../apps/game/src/game/veh
 | `lamps.noRed` | true or false |  | No red light behind: a boat has none. |
 | `lamps.headCount` | whole number |  | How many across the front, for the car model. |
 | `lamps.tailCount` | whole number |  | How many across the back, for the car model. |
+| `flames` | group |  | The flame out of each of its jet engines while the burner is lit; without the burner the nozzles only glow. |
+| `flames.at` | list of 3 numbers |  | The middle of each nozzle's end: forward, up, right. |
+| `flames.wide` | number, m, 0.02 to 5 |  | Half as wide as a nozzle is. |
+| `flames.long` | number, m, 0.1 to 60 |  | How long the flame is at full burner. |
 
 ### Getting in, the view and the controls
 
