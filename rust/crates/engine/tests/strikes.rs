@@ -285,4 +285,15 @@ fn what_is_mended_stands_again() {
     // it falls again as it did before
     f.g.world.blast([0.0, y + 1.0, -42.0], b);
     assert!(f.g.world.solid.gone.contains(&foot([0.0, -40.0])));
+    // a level that cannot begin leaves it lying, and so does going back to no game at all; one that begins, or a program, has it whole
+    let down = f.g.world.solid.gone.len();
+    assert!(!f.g.world.open_level(&serde_json::json!({ "world": "elsewhere" })).ok);
+    f.g.world.play_level("");
+    assert_eq!(f.g.world.solid.gone.len(), down);
+    f.g.world.open_level(&serde_json::json!({ "name": "One" }));
+    assert!(f.g.world.solid.gone.is_empty() && f.g.world.standing.loose.is_empty());
+    f.g.world.blast([0.0, y + 1.0, -42.0], b);
+    assert!(!f.g.world.solid.gone.is_empty());
+    f.g.world.play_level("a-program");
+    assert!(f.g.world.solid.gone.is_empty());
 }

@@ -126,7 +126,7 @@ impl World {
         self.stop_waiting();
         self.places().gone = false;
         if let Some(l) = self.places().known.get(id).cloned() { return self.begin(&l) }
-        let Some(name) = OURS.iter().find(|o| o.0 == id).map(|o| o.1) else { self.close_level(); return Begun::Unknown };
+        let Some(name) = OURS.iter().find(|o| o.0 == id).map(|o| o.1) else { self.close_level(); /* (a program of that name may begin now) */ if !id.is_empty() { self.mend(None); } return Begun::Unknown };
         if let Some(l) = self.made(id) { return self.begin(&l) }
         match self.surveyed() {
             Some(false) => { self.said.push(lacks(id).into()); let p = self.places(); p.gone = p.before.is_none(); return Begun::No }
@@ -176,6 +176,8 @@ impl World {
         // (a level by rule is for whatever map it was made on, and says none)
         if let Some(world) = text(&level["world"]).filter(|w| *w != here) { return Done { skipped: vec![("world".into(), format!("this level is for \"{world}\" and \"{here}\" is loaded"))], ..Done::default() } }
         self.close_level();
+        // (a level begins in a whole world, whatever was broken before it)
+        self.mend(None);
         let (date, weather, looks) = (self.date, self.weather.choice, self.looks_now());
         let p = self.places();
         p.before = Some(Before { points: p.points.clone(), own: p.own.clone(), floor: p.floor, date: Some(date), last: date, weather, rains: weather, looks });
