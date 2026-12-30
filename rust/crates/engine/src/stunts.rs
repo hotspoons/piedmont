@@ -550,7 +550,7 @@ pub(crate) fn build(w: &mut World, _: f64) {
     // (what is solid is so for a car that comes from the side)
     for f in faces.iter().filter(|f| f.what == What::Side && f.on[2][2] < HUNG) { for i in [0, 1, 2, 0, 2, 3] { let v = f.at[i]; at.push(Vector::new(v[0] as f32, v[2] as f32, -v[1] as f32)) } }
     let idx: Vec<[u32; 3]> = (0..at.len() as u32 / 3).map(|i| [i * 3, i * 3 + 1, i * 3 + 2]).collect();
-    let body = match ColliderBuilder::trimesh(at, idx) { Ok(c) => w.physics.fixed([0.0; 3], Physics::describe(c.friction(1.1), Layer::Structure, false)), Err(e) => { bad.push(format!("a stunt cannot be driven on: {e}")); w.physics.fixed([0.0, -1.0e4, 0.0], ColliderBuilder::ball(0.1)) } };
+    let body = match ColliderBuilder::trimesh(at, idx) { Ok(c) => w.physics.fixed([0.0; 3], Physics::describe(c.friction(1.1).user_data(crate::physics::CARRIES), Layer::Structure, false)), Err(e) => { bad.push(format!("a stunt cannot be driven on: {e}")); w.physics.fixed([0.0, -1.0e4, 0.0], ColliderBuilder::ball(0.1)) } };
     w.said.extend(bad);
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let s = w.get_mut::<Stunts>().unwrap();

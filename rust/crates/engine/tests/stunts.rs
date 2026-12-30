@@ -261,7 +261,7 @@ fn steps() {
 }
 
 /// An ordinary road, driven with these springs: how far to a stop, where a slalom ends and how it leans, and a curb of 12 cm taken straight.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct Road { stop: f64, /** pictures in which the body lay on the road while it braked */ lay: usize, slalom: [f64; 3], curb: [f64; 4], /** the same on ground as a map has it, a height for each metre */ own: [f64; 4] }
 fn road(vehicle: &str, kmh: f64, web: bool) -> Road {
     let start = |curb: bool, cell: f64| {
@@ -293,7 +293,7 @@ fn road(vehicle: &str, kmh: f64, web: bool) -> Road {
     let mut g = start(true, cell);
     let y = g.world.here()[1];
     let (mut high, mut tilt) = (0f64, 0f64);
-    for _ in 0..(40.0 / (kmh / 3.6) * 60.0) as usize { g.world.hands = Some(Controls { throttle: 0.2, ..Controls::default() }); g.frame(1.0 / 60.0); high = high.max(g.world.here()[1] - y); tilt = tilt.max(lean(&g)); if !web && std::env::var("CURB_TRACE").is_ok_and(|t| t == format!("{vehicle} {kmh} {cell}")) { let w = &g.world; let c = w.car.as_ref().unwrap(); println!("CURB x {:.2} up {:.3} v {:.2} {:.2} lean {:.1} touches {} wheels {:?}", w.here()[0], w.here()[1] - y, c.velocity(&w.physics)[0], c.velocity(&w.physics)[1], lean(&g), touches(w), (0..4).map(|i| (c.wheel(i).0[1] * 100.0).round()).collect::<Vec<_>>()) } }
+    for _ in 0..(40.0 / (kmh / 3.6) * 60.0) as usize { let slow = g.world.car.as_ref().unwrap().state.speed < kmh / 3.6; g.world.hands = Some(Controls { throttle: if slow { 0.3 } else { 0.03 }, ..Controls::default() }); g.frame(1.0 / 60.0); high = high.max(g.world.here()[1] - y); tilt = tilt.max(lean(&g)); if !web && std::env::var("CURB_TRACE").is_ok_and(|t| t == format!("{vehicle} {kmh} {cell}")) { let w = &g.world; let c = w.car.as_ref().unwrap(); println!("CURB x {:.2} up {:.3} v {:.2} {:.2} lean {:.1} touches {} wheels {:?}", w.here()[0], w.here()[1] - y, c.velocity(&w.physics)[0], c.velocity(&w.physics)[1], lean(&g), touches(w), (0..4).map(|i| (c.wheel(i).0[1] * 100.0).round()).collect::<Vec<_>>()) } }
     [high, tilt, g.world.car.as_ref().unwrap().state.speed, g.world.car.as_ref().unwrap().state.damage]
     };
     Road { stop, slalom: [p[0], p[2], most], lay, curb: up(0.1), own: up(1.0) }
@@ -389,6 +389,9 @@ fn too_long(vehicle: &str, fast: f64) -> [f64; 5] {
     w.physics.fixed([1000.0, 0.0, -500.0], Physics::describe(ColliderBuilder::heightfield(Array2::repeat(65, 65, 0.0), Vector::new(2400.0, 1.0, 1200.0)), Layer::Terrain, false));
     w.enter(vehicle, None).unwrap();
     assert!(w.set_stunts(&json!({ "fixtures": course("loop") })).is_empty());
+    w.place(850.0, -500.0, 0.0);
+    for _ in 0..30 { g.frame(1.0 / 60.0); }
+    let w = &mut g.world;
     let a = w.stunts().unwrap().lanes().next().unwrap().0[0];
     w.place(a.at[0] - a.way[0] * 40.0, -(a.at[1] - a.way[1] * 40.0), 0.0);
     for _ in 0..90 { g.frame(1.0 / 60.0); }
@@ -413,4 +416,35 @@ fn too_long(vehicle: &str, fast: f64) -> [f64; 5] {
 #[ignore = "a table to read"]
 fn buses() {
     for v in ["city-bus", "plain-bus"] { for fast in [15.0, 28.0, 38.0, 54.0] { let n = too_long(v, fast); println!("  {v} {fast} m/s: {:.1} m/s at most, {:.1} upward, turned at {:.2} rad/s; {:.1} m away in reverse in 20 s; upright {:.2}", n[0], n[1], n[2], n[3], n[4]) } }
+}
+
+/// The rubber is for what carries it: on every other ground each car drives as it does without, to the last digit.
+#[test]
+fn an_ordinary_road_knows_nothing_of_it() {
+    let g = Game::bare();
+    let l = &g.world.library;
+    let all: Vec<&str> = l.ids().filter(|i| l.is_car(i) && l.car(i, None).is_ok()).collect();
+    assert!(all.len() > 18);
+    for v in all { for kmh in [25.0, 50.0] { assert_eq!(road(v, kmh, false), road(v, kmh, true), "{v} at {kmh} km/h") } }
+}
+/// A slab with the mark and one without, side by side, and a fall of a metre and a half on each.
+#[test]
+fn any_surface_can_carry() {
+    let low = |on: bool| {
+        let mut g = Game::bare();
+        let b = g.world.physics.fixed([0.0; 3], Physics::describe(ColliderBuilder::cuboid(100.0, 0.5, 100.0), Layer::Structure, false));
+        g.world.physics.carries(b, on);
+        g.world.enter("everyday-car", None).unwrap();
+        g.world.set_down([0.0, 0.5, 0.0], 0.0);
+        for _ in 0..90 { g.frame(1.0 / 60.0); }
+        let w = &mut g.world;
+        let at = w.here();
+        w.car.as_mut().unwrap().place(&mut w.physics, [at[0], at[1] + 1.5, at[2]], 0.0);
+        let (mut low, mut lay) = (f64::MAX, 0);
+        for _ in 0..90 { g.frame(1.0 / 60.0); low = low.min(g.world.here()[1] - at[1]); lay += usize::from(touches(&g.world)) }
+        (low, lay)
+    };
+    let (with, without) = (low(true), low(false));
+    println!("falls 1.5 m: with {with:?}, without {without:?}");
+    assert!(with.1 == 0 && without.1 > 0, "{with:?} {without:?}");
 }

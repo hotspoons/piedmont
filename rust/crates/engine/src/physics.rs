@@ -102,6 +102,10 @@ impl Physics {
         self.show(c);
         b
     }
+    /// a surface is one that carries a car through a hollow from now on, or no longer
+    pub fn carries(&mut self, body: RigidBodyHandle, on: bool) {
+        for c in self.bodies.get(body).map_or(vec![], |b| b.colliders().to_vec()) { if let Some(c) = self.colliders.get_mut(c) { c.user_data = if on { c.user_data | CARRIES } else { c.user_data & !CARRIES } } }
+    }
     /// a body that is moved by hand and pushes what is in its way
     pub fn carried(&mut self, at: Vector, turn: Rotation, collider: ColliderBuilder) -> (RigidBodyHandle, ColliderHandle) {
         let b = self.bodies.insert(RigidBodyBuilder::kinematic_position_based().pose(Pose::from_parts(at, turn)));
@@ -141,6 +145,9 @@ impl Physics {
 
 /// what a collider says that a camera looks past
 pub const THIN: u128 = 1;
+/// What a collider says that carries a car at many times its weight, as a loop does: its springs end in rubber there (`Car::stops`).
+/// The ways of stunts have it, and whoever makes a surface of its own can give it that: `.user_data(CARRIES)`, or `Physics::carries`.
+pub const CARRIES: u128 = 4;
 
 /* ---- the ground ---- */
 

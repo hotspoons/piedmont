@@ -35,7 +35,7 @@ const ROWS: &[Row] = &[
     row("compression", "Compression damping", "", [0.0, 20.0, 0.1], "Too low and the car bounces."),
     row("relaxation", "Rebound damping", "", [0.0, 20.0, 0.1], "How much the car bounces afterward."),
     row("maxSuspensionForce", "Maximum suspension force", "N", [5000.0, 500000.0, 1000.0], "The most one corner can push, over a curb or after a jump."),
-    row("bumpStop", "Bump stops", "/s", [0.0, 100.0, 1.0], "How firmly the wheels hold the car up when the springs are fully pressed. At 0 the floor scrapes on loops and steep ramps."),
+    row("bumpStop", "Bump stops", "/s", [0.0, 100.0, 1.0], "How firmly the wheels hold the car up when the springs are fully pressed. Works on loops, ramps and other stunts only. At 0 the floor scrapes there."),
     row("rollingPerKg", "Rolling resistance", "m/s²", [0.0, 3.0, 0.05], "Slows the car at any speed."),
     row("dragPerKg", "Air drag", "/m", [0.0, 0.01, 0.00005], "Grows with the square of the speed."),
     row("downforcePerKg", "Downforce", "/m", [0.0, 0.02, 0.00005], "How hard the air presses the car onto the road."),
