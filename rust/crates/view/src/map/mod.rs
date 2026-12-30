@@ -397,6 +397,7 @@ impl Atlas {
     #[allow(clippy::too_many_arguments)]
     fn picture(&mut self, g: &Gpu, s: &mut Scene, w: &mut World, size: [u32; 2], dt: f64, hidden: bool, wait: bool) {
         if w.site.is_none() { if s.chart.ready() { s.chart.hide() } return }
+        if let Some(m) = w.site.as_mut().and_then(|s| s.manifest.take()) { self.squares.manifest = Some(m) }
         self.step(w, size, dt);
         // (when all else that a map begins with has been asked for)
         if w.time > 6.0 && w.wants_races() { let at = w.here(); self.squares.race([at[0], -at[2]]) }

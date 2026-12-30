@@ -38,7 +38,7 @@ impl Dress {
         self.have.retain(|k, fine| tiles.get(k).is_some_and(|t| t.fine != *fine || drawn.get(k).is_some_and(|d| Arc::ptr_eq(d, t))));
         scene.keep(|k| tiles.contains_key(&k));
         let [x, z] = site.last();
-        for k in scene.from(site.outer.finest(), [x, z, self.up]) { self.have.remove(&k); }
+        for k in scene.from(site.finest(), [x, z, self.up]) { self.have.remove(&k); }
         // (what is on the trees goes by it)
         if !std::mem::replace(&mut self.green, true) { let lat = site.place[1]; self.growing += 1; self.files.want(Work::new(Some("greenness.json".into()), move |b| async move { Made::Green(b.ok().and_then(|b| Green::read(&b, lat))) }).first()) }
         if self.grove.is_none() {

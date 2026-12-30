@@ -2,7 +2,7 @@
 //! is chosen is chosen in the engine (outer.rs).
 use crate::{dress::{photograph, Made}, trees::{woods, Grove}};
 use piedmont_core::{geo::Anchor, ktx2, pack, terrain::bytes_slowly};
-use piedmont_engine::{files::{breath, doing, Files, Work}, site::Crowns, outer::{posts, Far, Id, Lie, Look}, site::Site};
+use piedmont_engine::{files::{breath, doing, Files, Work}, index::Row, site::Crowns, outer::{posts, Id, Lie, Look}, site::Site};
 use piedmont_render::{way, Corner, Form, Gpu, Photo, Scene, Tree, QUADS};
 use std::{collections::{BTreeMap, BTreeSet}, sync::Arc};
 
@@ -26,12 +26,12 @@ impl Fars {
     /// `near`: the tiles one drives on that are on the card; `up`: how high over the ground one is, m
     #[allow(clippy::too_many_arguments)]
     pub fn sync(&mut self, g: &Gpu, scene: &mut Scene, site: &mut Site, files: &mut dyn Files<Made>, near: impl Iterator<Item = (u32, u32)>, grove: Option<&Arc<Grove>>, up: f64, all: bool) {
-        if !std::mem::replace(&mut self.begun, true) { site.outer.forget() }
+        if !std::mem::replace(&mut self.begun, true) { site.far_forget() }
         // (whoever flies over the map to a far place sees the far ground first, and from where they are)
         site.high(up);
         self.calls += 1;
         let by = match site.eye { Some(at) => vec![Look::still(at, up)], None => site.looks().to_vec() };
-        let (near, aloft, wanted): (BTreeSet<_>, _, _) = (near.collect(), site.eye.is_some(), site.outer.wanted(&by));
+        let (near, aloft, wanted): (BTreeSet<_>, _, _) = (near.collect(), site.eye.is_some(), site.far_wanted(&by));
         let (moved, other) = (wanted.is_some(), near != self.near);
         if let Some(w) = wanted { self.seen = w }
         if other { self.near = near; self.stale = true }
@@ -41,10 +41,10 @@ impl Fars {
             let mut under: Vec<_> = if aloft { site.off(to[0], to[1], UNDER).collect() } else { vec![] };
             under.sort_by(|a, b| a.1.total_cmp(&b.1));
             // (the coarsest first: one of them is ground as far as one sees)
-            let mut under: Vec<_> = under.iter().map(|o| o.0).chain(self.near.iter().copied().filter(|_| aloft)).flat_map(|k| site.outer.above(k)).collect();
+            let mut under: Vec<_> = under.iter().map(|o| o.0).chain(self.near.iter().copied().filter(|_| aloft)).flat_map(|k| site.far_above(k)).collect();
             under.sort_by_key(|i| i.0);
             // (and whatever lies under a fine tile, however far off: beside it the coarse one is drawn)
-            let below: BTreeSet<Id> = self.near.iter().flat_map(|k| site.outer.above(*k)).collect();
+            let below: BTreeSet<Id> = self.near.iter().flat_map(|k| site.far_above(*k)).collect();
             self.wanted = under.into_iter().map(|i| (i, 0.0)).chain(self.seen.iter().copied()).chain(below.into_iter().map(|i| (i, 5e3))).filter(|i| had.insert(i.0)).collect();
             (self.aloft, self.stale) = (aloft, true)
         }
@@ -54,15 +54,16 @@ impl Fars {
             if self.have.contains(id) && due != Some(true) || self.asked.contains(id) || due == Some(false) { continue }
             let bare = !self.have.contains(id) && !(1..=id.0).any(|up| self.have.contains(&(id.0 - up, id.1 >> up, id.2 >> up)));
             let off = if aloft || bare { 0.0 } else { d * COVERED };
+            let Some((t, pack, photo)) = site.far_tile(*id) else { continue };
             self.asked.insert(*id);
             // (a quarter of one of these is a finest tile: until that has its own trees, these stand there)
-            let grove = grove.filter(|_| id.0 + 1 == site.outer.finest()).cloned();
-            let (id, t, anchor) = (*id, site.outer.tiles[id].clone(), site.anchor);
-            files.want(Work::new(Some(t.pack.clone()), move |b| async move { doing("far ground"); Made::Land(id, off, land(b, id, &t, &anchor, grove).await.map(|l| (l, t.photo))) }).off(off));
+            let grove = grove.filter(|_| id.0 + 1 == site.finest()).cloned();
+            let (id, anchor) = (*id, site.anchor);
+            files.want(Work::new(Some(pack), move |b| async move { doing("far ground"); Made::Land(id, off, land(b, id, &t, &anchor, grove).await.map(|l| (l, photo))) }).off(off));
         }
         if self.stale && (self.asked.is_empty() || !all) {
             self.stale = false;
-            let s = site.outer.shown(|i| self.have.contains(&i), &self.near);
+            let s = site.far_shown(&self.have, &self.near);
             self.veiled = s.wait;
             // (what is not wanted any more stays until what takes its place is there)
             let w: BTreeSet<Id> = self.wanted.iter().map(|w| w.0).chain(s.far.iter().map(|d| d.0)).collect();
@@ -70,7 +71,7 @@ impl Fars {
             self.tries.retain(|i, _| w.contains(i));
             let mut seen: Vec<Id> = s.far.iter().map(|d| d.0).collect();
             seen.sort_by_key(|i| std::cmp::Reverse(i.0));
-            site.seen = seen.into_iter().filter_map(|i| { let t = &site.outer.tiles[&i]; Some((t.mid, t.half, Lie::of(scene.posts(i)?))) }).collect();
+            site.seen = seen.into_iter().filter_map(|i| { let (t, ..) = site.far_tile(i)?; Some((t.mid, t.half, Lie::of(scene.posts(i)?))) }).collect();
             scene.show_far(g, s.far);
             scene.keep_far(|i| w.contains(&i));
         }
@@ -91,7 +92,7 @@ impl Fars {
 const _: () = assert!(QUADS as usize == piedmont_engine::outer::QUADS, "what is drawn is what is stood on");
 /// Its corners: the posts of all four quarters row by row, and then for each quarter the foot of the wall that hangs
 /// from its edge, as `piedmont_render` counts them (`far_idx`).
-async fn land(b: Result<Vec<u8>, String>, (z, x, y): Id, t: &Far, anchor: &Anchor, grove: Option<Arc<Grove>>) -> Result<Shape, String> {
+async fn land(b: Result<Vec<u8>, String>, (z, x, y): Id, t: &Row, anchor: &Anchor, grove: Option<Arc<Grove>>) -> Result<Shape, String> {
     let b = b?;
     const N: usize = QUADS as usize;
     let at = posts(&b, (z, x, y), t.zmin, t.zscale, anchor).await?;

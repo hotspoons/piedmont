@@ -72,15 +72,20 @@ interface House { ring: number[][]; area_m2?: number; height_m?: number; roof?: 
 interface Manifest { bbox: [number, number, number, number]; spine?: Baked; branches?: Baked[]; buildings?: House[] }
 
 /** `siteplaces.ts`, on the Rust map. */
-function placesOf(): PlacesHost {
+export function placesOf(): PlacesHost {
   let made: Manifest | null = null, roads: PlaceRoad[] | null = null, roofs: PlaceRoof[] | null = null
-  const map = () => (made ??= ask<Manifest>('map'))
+  // (on a map that comes in squares there is nothing until those round the player have: an empty answer is not kept, nor what was made of it)
+  const map = () => {
+    if (made && (made.spine || made.branches?.length)) return made
+    roads = roofs = null
+    return (made = ask<Manifest>('map'))
+  }
   const road = (b: Baked, urban: boolean): PlaceRoad => {
     const c = b.coords!, along = [0]
     for (let i = 1; i < c.length; i++) along.push(along[i - 1] + Math.hypot(c[i][0] - c[i - 1][0], c[i][1] - c[i - 1][1]))
     const lanes = b.lanes ?? 2, length = along[along.length - 1]
     return {
-      name: b.name ?? b.ref ?? b.ident ?? '', length, half: lanes * 1.8, lanes, urban,
+      key: `${b.ident}|${c.length}|${c[0]}`, name: b.name ?? b.ref ?? b.ident ?? '', length, half: lanes * 1.8, lanes, urban,
       at: (s) => {
         let lo = 0, hi = c.length - 2
         while (lo < hi) { const m = (lo + hi + 1) >> 1; if (along[m] <= s) lo = m; else hi = m - 1 }
@@ -90,19 +95,22 @@ function placesOf(): PlacesHost {
       },
     }
   }
-  return {
+  const host: PlacesHost = {
     bounds: () => map().bbox,
+    again: () => { made = null; return host.roads() },
     roads: () => {
+      const m = map()
       if (roads) return roads
-      const m = map(), ix = urbanIndex(m.buildings as Parameters<typeof urbanIndex>[0])
+      const ix = urbanIndex(m.buildings as Parameters<typeof urbanIndex>[0])
       return (roads = [m.spine, ...(m.branches ?? [])].filter((b): b is Baked => (b?.coords?.length ?? 0) > 1).map((b) => road(b, ix.branch(b.coords as Parameters<typeof ix.branch>[0]))).filter((r) => r.length > 1))
     },
-    roofs: () => (roofs ??= (map().buildings ?? []).filter((b) => b.roof === 'flat' && (b.area_m2 ?? 0) > 90).flatMap((b) => {
+    roofs: () => { const m = map(); return (roofs ??= (m.buildings ?? []).filter((b) => b.roof === 'flat' && (b.area_m2 ?? 0) > 90).flatMap((b) => {
       const x = b.ring.reduce((s, p) => s + p[0], 0) / b.ring.length, y = b.ring.reduce((s, p) => s + p[1], 0) / b.ring.length, g = ground(x, y), up = Math.max(2.5, b.height_m ?? 6)
       return g !== null && inside(x, y, 0.01) ? [{ x, y, z: g + up, up, yaw_deg: b.rect?.yaw_deg ?? 0 }] : []
-    })),
+    })) },
     ground, edge: (x, y) => __num(Q.edge, x, y), shut: inside,
   }
+  return host
 }
 
 /* ---- the session ---- */

@@ -125,7 +125,7 @@ impl Seen {
             let by = (1..=14).filter(|up| shown.get(&(14 - up, k.0 >> up, k.1 >> up)).is_some_and(|(q, cut)| q[((k.1 >> (up - 1) & 1) * 2 + (k.0 >> (up - 1) & 1)) as usize] && !cut.iter().any(|c| (c.1, c.2) == (k.0 >> (14 - c.0), k.1 >> (14 - c.0))))).count();
             all += 1;
             hole += u64::from(!own && by == 0);
-            if !own && by == 0 && self.where_.len() < 8 { self.where_.push(format!("    {far:.0} m off, tile {k:?}: the map {} it; over it the map has levels {:?}, drawn are {:?}", if s.off(x, z, 0.0_f64.next_up()).any(|o| o.0 == k) { "has" } else { "has not" }, (1..=14).filter(|up| s.outer.tiles.contains_key(&(14 - up, k.0 >> up, k.1 >> up))).map(|up| 14 - up).collect::<Vec<_>>(), (1..=14).filter(|up| shown.contains_key(&(14 - up, k.0 >> up, k.1 >> up))).map(|up| 14 - up).collect::<Vec<_>>())) }
+            if !own && by == 0 && self.where_.len() < 8 { self.where_.push(format!("    {far:.0} m off, tile {k:?}: the map {} it; over it the map has levels {:?}, drawn are {:?}", if s.off(x, z, 0.0_f64.next_up()).any(|o| o.0 == k) { "has" } else { "has not" }, (1..=14).filter(|up| s.far_tile((14 - up, k.0 >> up, k.1 >> up)).is_some()).map(|up| 14 - up).collect::<Vec<_>>(), (1..=14).filter(|up| shown.contains_key(&(14 - up, k.0 >> up, k.1 >> up))).map(|up| 14 - up).collect::<Vec<_>>())) }
             if far.hypot(f.up) < SHARP { let z = if own { Some(14) } else { (1..=14).map(|up| 14 - up).find(|z| shown.contains_key(&(*z, k.0 >> (14 - z), k.1 >> (14 - z)))) }; self.dots.push(z.and_then(|z| dots.get(&z)).copied().unwrap_or(1e3)) }
             self.twice += u64::from(usize::from(own) + by > 1);
             if far < STANDS && s.off(x, z, 0.0_f64.next_up()).any(|o| o.0 == k) { self.near += 1; self.bare += u64::from(!own); let up = (13, k.0 >> 1, k.1 >> 1); self.empty += u64::from(!own && !(shown.contains_key(&up) && scene.wooded(up))) }
@@ -284,7 +284,7 @@ fn past_the_edge_nobody_gets_below_what_is_drawn() {
             let k = tile(s, x, z);
             let by = scene.lands().filter(|(i, q, cut)| { let up = 14 - i.0; (i.1, i.2) == (k.0 >> up, k.1 >> up) && q[((k.1 >> (up - 1) & 1) * 2 + (k.0 >> (up - 1) & 1)) as usize] && !cut.iter().any(|c| (c.1, c.2) == (k.0 >> (14 - c.0), k.1 >> (14 - c.0))) }).map(|l| l.0).next();
             let Some(id) = by else { continue };
-            let lie = lies.entry(id).or_insert_with(|| { let t = s.outer.tiles[&id].clone(); let anchor = s.anchor; Work::new(None, move |b| async move { Lie::read(b, id, &t, &anchor).await }).make(std::fs::read(dir.join(&s.outer.tiles[&id].pack)).map_err(|e| e.to_string())).finish().unwrap() });
+            let lie = lies.entry(id).or_insert_with(|| { let (t, pack, _) = s.far_tile(id).expect("what is drawn is in the index"); let anchor = s.anchor; Work::new(None, move |b| async move { Lie::read(b, id, &t, &anchor).await }).make(std::fs::read(dir.join(&pack)).map_err(|e| e.to_string())).finish().unwrap() });
             let Some(h) = lie.height(x, z) else { continue };
             seen += 1;
             under = under.max(h - y);

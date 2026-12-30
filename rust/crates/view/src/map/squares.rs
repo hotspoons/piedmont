@@ -26,7 +26,7 @@ struct Held { cell: Cell, used: u64 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage { New, Asked, Ready }
 pub struct Squares {
-    files: Box<dyn Files<Made>>, stage: Stage, pub index: Option<Arc<Index>>,
+    files: Box<dyn Files<Made>>, stage: Stage, /** the manifest, where somebody has it already */ pub manifest: Option<String>, pub index: Option<Arc<Index>>,
     /// why there is no map
     pub why: Option<String>,
     /// none: there is nothing in that one
@@ -38,7 +38,7 @@ pub struct Squares {
     /// races made by rule, for whoever takes them; and where the last were asked for
     pub races: Option<serde_json::Value>, raced: Option<[f64; 2]>, racing: bool,
     /// what has a name, as it comes, once somebody has wanted to find something; the files that are still to be read for that, the last first, and how many are on their way
-    pub names: Vec<Vec<Named>>, unread: Option<Vec<String>>, naming: usize,
+    pub names: Vec<Vec<Named>>, known: Vec<Named>, unread: Option<Vec<String>>, naming: usize,
 }
 fn meets(a: Box4, b: Box4) -> bool { a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1] }
 fn of(side: f64, x: i32, y: i32) -> Box4 { let (x, y) = (f64::from(x) * side, f64::from(y) * side); [x, y, x + side, y + side] }
@@ -59,7 +59,7 @@ fn choose(levels: &[Level], b: Box4, sees: &dyn Fn(Box4) -> bool, most: usize) -
 }
 
 impl Squares {
-    pub fn new(files: Box<dyn Files<Made>>) -> Self { Squares { files, stage: Stage::New, index: None, why: None, held: HashMap::new(), asked: HashSet::new(), shown: vec![], wet: vec![], turn: 0, graph: None, reading: false, seek: None, seeking: false, way: None, races: None, raced: None, racing: false, names: vec![], unread: None, naming: 0 } }
+    pub fn new(files: Box<dyn Files<Made>>) -> Self { Squares { files, stage: Stage::New, manifest: None, index: None, why: None, held: HashMap::new(), asked: HashSet::new(), shown: vec![], wet: vec![], turn: 0, graph: None, reading: false, seek: None, seeking: false, way: None, races: None, raced: None, racing: false, names: vec![], known: vec![], unread: None, naming: 0 } }
     /// is anything still to come for the last picture
     pub fn waiting(&self) -> bool { self.stage == Stage::Asked && self.why.is_none() || !self.asked.is_empty() || self.seeking }
     /// is anything being made, for a picture or not
@@ -83,7 +83,9 @@ impl Squares {
     /// Reads what has a name, from here outwards; asked again it does nothing.
     pub fn name(&mut self, about: [f64; 2]) {
         let (Some(ix), None) = (&self.index, &self.unread) else { return };
-        let mut v = vec!["manifest.json".to_string()];
+        // (what the manifest itself has came with it)
+        self.names.push(std::mem::take(&mut self.known));
+        let mut v = vec![];
         for (i, l) in ix.levels.iter().enumerate() {
             let far = |k: &(i32, i32)| ((f64::from(k.0) + 0.5) * l.side - about[0]).hypot((f64::from(k.1) + 0.5) * l.side - about[1]);
             let mut all: Vec<_> = l.there.iter().collect();
@@ -115,7 +117,9 @@ impl Squares {
     fn take(&mut self, g: &Gpu, s: &mut Scene, wait: bool) {
         if self.stage == Stage::New {
             self.files.want(Work::new(None, |_| async { doing("map"); Made::Shapes(shapes::make().await) }));
-            self.files.want(Work::new(Some("manifest.json".into()), |b| async move { doing("map"); Made::Index(Box::new(match b { Ok(b) => index::read(&b).await, Err(e) => Err(e) })) }));
+            // (it is not read a second time where the ground's own copy is still here)
+            let has = self.manifest.take();
+            self.files.want(Work::new(has.is_none().then(|| "manifest.json".into()), |b| async move { doing("map"); Made::Index(Box::new(match has.map_or(b, |t| Ok(t.into_bytes())) { Ok(b) => index::read(&b).await, Err(e) => Err(e) })) }));
             self.stage = Stage::Asked;
         }
         for i in 0..TAKEN {
@@ -126,7 +130,7 @@ impl Squares {
                 Made::Graph(g) => self.graph = Some(g),
                 Made::Way(a, r) => { self.seeking = self.seek.is_some(); self.way = Some((a, r)) }
                 Made::Shapes(v) => { s.chart.shapes(g, &v, shapes::SIZE); s.chart.clear(); if self.index.is_some() { self.stage = Stage::Ready } }
-                Made::Index(i) => match *i { Ok(i) => { self.index = Some(Arc::new(i)); if s.chart.ready() { self.stage = Stage::Ready } } Err(e) => self.why = Some(e) },
+                Made::Index(i) => match *i { Ok(mut i) => { self.known = std::mem::take(&mut i.names); self.index = Some(Arc::new(i)); if s.chart.ready() { self.stage = Stage::Ready } } Err(e) => self.why = Some(e) },
                 Made::Cell(k, c) => {
                     self.asked.remove(&k);
                     let held = c.map(|mut c| { let sheet = std::mem::take(&mut c.sheet); if sheet_there(&sheet) { s.chart.put(g, k, &sheet) } Held { cell: *c, used: self.turn } });
