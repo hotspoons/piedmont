@@ -259,6 +259,8 @@ impl Scene {
     }
     /// the trees that stand on the far ground that is drawn, and the ball round all of that tile
     fn wood(lands: &Lands) -> impl Iterator<Item = (([f32; 3], f32), &Wood)> { lands.shown.iter().filter_map(|(k, q, _)| { let l = lands.all.get(k)?; Some((l.round, q, l.trees.as_ref()?)) }).flat_map(|(r, q, t)| t.iter().zip(q).filter(|t| *t.1).map(move |t| (r, t.0))) }
+    /// where its posts are, row by row from its north-west corner
+    pub fn posts(&self, key: (u32, u32, u32)) -> Option<Arc<Vec<[f32; 3]>>> { self.lands.all.get(&key).map(|l| l.posts.clone()) }
     /// does a tile of the far ground have its trees with it?
     pub fn wooded(&self, key: (u32, u32, u32)) -> bool { self.lands.all.get(&key).is_some_and(|l| l.trees.is_some()) }
     /// what has something left out of it gets triangles of its own

@@ -242,6 +242,10 @@ pub struct Site {
     looks: Vec<Look>, then: f64,
     /// tiles in reach that there was no room for when all was last gone through, and those that were let go for want of it, ever
     pub refused: usize, pub thrown: u64,
+    /// somebody waits for all of it: there is time for the finest ground however fast they go
+    waits: bool,
+    /// the far ground as it is drawn at present, for whoever flies: the finest first (`floor`)
+    pub seen: Vec<([f64; 2], f64, Lie)>,
     /// `tiles` again, the fine ones first and with where they are: what is asked for the ground, some hundred times a picture
     flat: Vec<([f64; 2], f64, Arc<Tile>)>,
     /// has anything come since all was last gone through, and how often it was asked since
@@ -313,7 +317,7 @@ impl Site {
         let cells = (!there.is_empty()).then(|| Cells { size: vt["size_m"].as_f64().unwrap_or(1000.0), dir: vt["dir"].as_str().unwrap_or("vt/0").into(), base: base.clone(), up: up.clone(), there, have: BTreeMap::new(), out: BTreeSet::new(), near: None, making: false, laid: false, net: None, netting: false });
         let wet = Arc::new(Wet::read(&m["water"]));
         let plan = Arc::new(Plan::of(vec![base]));
-        Ok(Site { waves: Default::default(), lee: Reach::default(), now: 0.0, water: Waters::of(&wet), beds: Beds::of(&wet, &plan), doors: Doors::default(), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan, network: network_of(&m), text, papers: vec![], night: None, green: None, bare: Arc::default(), ramps: Arc::default(), spots: vec![], tiles: BTreeMap::new(), drawn: BTreeMap::new(), broken: BTreeMap::new(), tries: BTreeMap::new(), calls: 0, eye: None, outer, anchor, past, files, out: BTreeSet::new(), todo: VecDeque::new(), here: Here::default(), quiet: None, last: [0.0; 2], looks: vec![Look::default()], then: 0.0, refused: 0, thrown: 0, changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, built: None, reach: FAR, entries })
+        Ok(Site { waves: Default::default(), lee: Reach::default(), now: 0.0, water: Waters::of(&wet), beds: Beds::of(&wet, &plan), doors: Doors::default(), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan, network: network_of(&m), text, papers: vec![], night: None, green: None, bare: Arc::default(), ramps: Arc::default(), spots: vec![], tiles: BTreeMap::new(), drawn: BTreeMap::new(), broken: BTreeMap::new(), tries: BTreeMap::new(), calls: 0, eye: None, outer, anchor, past, files, out: BTreeSet::new(), todo: VecDeque::new(), here: Here::default(), quiet: None, last: [0.0; 2], looks: vec![Look::default()], then: 0.0, refused: 0, thrown: 0, waits: false, seen: vec![], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, built: None, reach: FAR, entries })
     }
     /// Is a piece that failed asked for once more? Not at once: a network that is gone for a moment is not back in a millisecond.
     fn again(&mut self, p: Piece) -> bool {
@@ -448,7 +452,7 @@ impl Site {
     fn away(e: &Entry, x: f64, z: f64) -> f64 { square(e.mid, e.half, x, z) }
     /// how soon anybody wants it, and anybody who has a use for the finest
     fn soon(&self, e: &Entry) -> f64 { self.looks.iter().map(|l| l.soon(e.mid, e.half)).fold(f64::INFINITY, f64::min) }
-    fn close(&self, e: &Entry) -> f64 { self.looks.iter().filter(|l| l.speed() < FAST).map(|l| l.soon(e.mid, e.half)).fold(f64::INFINITY, f64::min) }
+    fn close(&self, e: &Entry) -> f64 { self.looks.iter().filter(|l| self.waits || l.speed() < FAST).map(|l| l.soon(e.mid, e.half)).fold(f64::INFINITY, f64::min) }
     /// who looks, as they were last asked for: the player first
     pub fn looks(&self) -> &[Look] { &self.looks }
     /// how high over the ground the player looks from
@@ -571,7 +575,7 @@ impl Site {
         let Some(c) = &mut self.cells else { return };
         let (mut want, mut list) = (BTreeMap::new(), vec![]);
         for (d, k) in order.iter().filter(|o| o.0 < reach || self.tiles.contains_key(&o.1)) {
-            let whole = self.looks.iter().any(|l| l.speed() < FAST && l.soon(self.entries[k].mid, self.entries[k].half) < FINE) || self.tiles.get(k).is_some_and(|t| t.fine);
+            let whole = self.looks.iter().any(|l| (self.waits || l.speed() < FAST) && l.soon(self.entries[k].mid, self.entries[k].half) < FINE) || self.tiles.get(k).is_some_and(|t| t.fine);
             let (lo, hi) = Self::round(&self.entries[k]);
             for cell in c.over(lo, hi) { let w = want.entry(cell).or_insert_with(|| { list.push((cell, *d)); false }); *w |= whole }
         }
@@ -657,7 +661,8 @@ impl Site {
         }
     }
     /// waits for everything that was asked for, where one can wait
-    pub fn settle(&mut self, x: f64, z: f64) {
+    pub fn settle(&mut self, x: f64, z: f64) { self.waits = true; self.come_to(x, z); self.waits = false }
+    fn come_to(&mut self, x: f64, z: f64) {
         self.asked = LULL;
         self.stream(x, z);
         loop {
@@ -672,6 +677,10 @@ impl Site {
     }
     /// The map's own ground, and past it what was baked round it.
     pub fn ground(&self, x: f64, z: f64) -> Option<f64> { self.bare(x, z).map(|h| self.beds.carve(x, z, h)).or_else(|| match self.beneath(x, z) { Under::Ground(h) => Some(h), _ => None }) }
+    /// is the map's own ground there, and here?
+    pub fn own(&self, x: f64, z: f64) -> bool { self.bare(x, z).is_some() }
+    /// How high the far ground is that is drawn at a place past the map's own: what lies there may be on its way still, or be finer than what is drawn.
+    pub fn floor(&self, x: f64, z: f64) -> Option<f64> { self.seen.iter().filter(|(mid, half, _)| square(*mid, half + askew(*half), x, z) == 0.0).find_map(|(_, _, l)| l.height(x, z)) }
     /// the map's own, without its streams
     fn bare(&self, x: f64, z: f64) -> Option<f64> {
         // the fine tiles first: where a coarse one overlaps, the fine one is what is drawn

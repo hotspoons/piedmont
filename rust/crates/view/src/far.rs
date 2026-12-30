@@ -2,7 +2,7 @@
 //! is chosen is chosen in the engine (outer.rs).
 use crate::{dress::{photograph, Made}, trees::{woods, Grove}};
 use piedmont_core::{geo::Anchor, ktx2, pack, terrain::bytes_slowly};
-use piedmont_engine::{files::{breath, doing, Files, Work}, site::Crowns, outer::{posts, Far, Id, Look}, site::Site};
+use piedmont_engine::{files::{breath, doing, Files, Work}, site::Crowns, outer::{posts, Far, Id, Lie, Look}, site::Site};
 use piedmont_render::{way, Corner, Form, Gpu, Photo, Scene, Tree, QUADS};
 use std::{collections::{BTreeMap, BTreeSet}, sync::Arc};
 
@@ -68,6 +68,9 @@ impl Fars {
             let w: BTreeSet<Id> = self.wanted.iter().map(|w| w.0).chain(s.far.iter().map(|d| d.0)).collect();
             self.have.retain(|i| w.contains(i));
             self.tries.retain(|i, _| w.contains(i));
+            let mut seen: Vec<Id> = s.far.iter().map(|d| d.0).collect();
+            seen.sort_by_key(|i| std::cmp::Reverse(i.0));
+            site.seen = seen.into_iter().filter_map(|i| { let t = &site.outer.tiles[&i]; Some((t.mid, t.half, Lie::of(scene.posts(i)?))) }).collect();
             scene.show_far(g, s.far);
             scene.keep_far(|i| w.contains(&i));
         }

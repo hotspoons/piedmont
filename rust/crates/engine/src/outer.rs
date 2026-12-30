@@ -79,12 +79,14 @@ pub async fn posts(b: &[u8], (z, x, y): Id, zmin: f64, zscale: f64, anchor: &Anc
     Ok(at)
 }
 /// How one of them lies, for whoever stands on it: the triangles that are drawn.
-pub struct Lie { at: Vec<[f32; 3]> }
+pub struct Lie { at: Arc<Vec<[f32; 3]>>, /** how many posts there are all round it that are not its own */ ring: usize }
 impl Lie {
-    pub async fn read(b: Result<Vec<u8>, String>, id: Id, t: &Far, anchor: &Anchor) -> Result<Lie, String> { Ok(Lie { at: posts(&b?, id, t.zmin, t.zscale, anchor).await?.into_iter().map(|p| p.map(|v| v as f32)).collect() }) }
+    pub async fn read(b: Result<Vec<u8>, String>, id: Id, t: &Far, anchor: &Anchor) -> Result<Lie, String> { Ok(Lie { at: Arc::new(posts(&b?, id, t.zmin, t.zscale, anchor).await?.into_iter().map(|p| p.map(|v| v as f32)).collect()), ring: 1 }) }
+    /// out of its own posts alone
+    pub fn of(at: Arc<Vec<[f32; 3]>>) -> Lie { Lie { at, ring: 0 } }
     /// how high it is at a place, if that is on this tile
     pub fn height(&self, x: f64, z: f64) -> Option<f64> {
-        let p = |i: usize, k: usize| self.at[(k + 1) * (QUADS + 3) + i + 1].map(f64::from);
+        let p = |i: usize, k: usize| self.at[(k + self.ring) * (QUADS + 1 + 2 * self.ring) + i + self.ring].map(f64::from);
         // how many steps from a post, by the steps to the next one east and the next one south
         let steps = |q: [f64; 3], e: [f64; 3], s: [f64; 3], n: f64| {
             let (a, b, d) = ([(e[0] - q[0]) / n, (e[2] - q[2]) / n], [(s[0] - q[0]) / n, (s[2] - q[2]) / n], [x - q[0], z - q[2]]);
@@ -209,7 +211,8 @@ impl Outer {
         while let Some(id) = open.pop() {
             let t = &self.tiles[&id];
             let far = l.least(|p| { let d = [0, 1].map(|i| ((t.mid[i] - p[i]).abs() - t.half).max(0.0)); d[0].hypot(d[1]).hypot(l.up) });
-            all.push((far / t.half, far, id));
+            // (how high they are says how fine it is to be, and not how soon they are there)
+            all.push((far / t.half, l.soon(t.mid, t.half), id));
             // (a little more to take one apart than to keep it so)
             if far < 2.0 * t.half * NEAR * if was.is_some_and(|w| w.contains(&id)) { 1.15 } else { 1.0 } && (id.0 + 1 == self.finest || kids(id).iter().any(|k| self.tiles.contains_key(k))) {
                 split.insert(id);
@@ -256,7 +259,7 @@ mod tests {
         // twenty metres a square, a little askew, on a slope that is bent in every square
         let q = 20.0;
         let at = (0..(QUADS + 3) * (QUADS + 3)).map(|n| { let (c, r) = ((n % (QUADS + 3)) as f32 - 1.0, (n / (QUADS + 3)) as f32 - 1.0); [c * q + r * 0.1, c * 2.0 + (n % 2) as f32, r * q - c * 0.1] }).collect();
-        let l = Lie { at };
+        let l = Lie { at: Arc::new(at), ring: 1 };
         let p = |c: usize, r: usize| l.at[(r + 1) * (QUADS + 3) + c + 1].map(f64::from);
         for (c, r) in [(0, 0), (7, 11), (47, 3), (48, 48)] { let a = p(c, r); assert!((l.height(a[0], a[2]).unwrap() - a[1]).abs() < 1e-3) }
         let (a, b, c) = (p(5, 5), p(6, 5), p(5, 6));
@@ -280,7 +283,7 @@ mod tests {
             let p = g.to_enu(c, r, 6.0);
             [p[0] as f32, p[2] as f32, -p[1] as f32]
         }).collect();
-        let seam = [((0, -1), Arc::new(Lie { at }))];
+        let seam = [((0, -1), Arc::new(Lie { at: Arc::new(at), ring: 1 }))];
         let mut m = Box::pin(meet(&mut dem, &f, &seam));
         while std::future::Future::poll(m.as_mut(), &mut std::task::Context::from_waker(std::task::Waker::noop())).is_pending() {}
         drop(m);
@@ -350,7 +353,8 @@ mod tests {
     fn what_one_flies_to_is_wanted_sooner() {
         let l = Look { at: [0.0; 2], up: 100.0, vel: [300.0, 0.0] };
         let (ahead, beside, behind) = (l.soon([3000.0, 0.0], 500.0), l.soon([0.0, 3000.0], 500.0), l.soon([-3000.0, 0.0], 500.0));
-        assert!(ahead < 0.5 * beside && beside == behind && behind == 2500.0, "{ahead} {beside} {behind}");
+        // (in six seconds they have flown 1800 m, and 700 are left)
+        assert_eq!((ahead, beside, behind), (700.0 + 1800.0 * FLOWN, 2500.0, 2500.0));
         assert_eq!(Look::still([0.0; 2], 100.0).soon([3000.0, 0.0], 500.0), 2500.0);
         assert_eq!(l.soon([0.0, 0.0], 500.0), 0.0);
     }

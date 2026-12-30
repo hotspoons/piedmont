@@ -3,7 +3,7 @@
 //! to the ground, and what they meet is counted: ground, no ground at all, ground without what stands on it. Time is
 //! counted and not waited for, and what is made is timed by what this thread itself was busy, so a busy machine changes little.
 #![cfg(unix)]
-use piedmont::{engine::{files::{long, Files, Work}, hand::{Fetched, Post}, site::{Beside, Budget, Ground, Key, Site, MB}}, gpu};
+use piedmont::{engine::{files::{long, Files, Work}, hand::{Fetched, Post}, modes::place::From, outer::Lie, water::fall, Game, Start, site::{Beside, Budget, Ground, Key, Site, MB}}, gpu};
 use piedmont_render::{Gpu, Scene, COLOR};
 use piedmont_view::{light::SEASONS, Dress, Made};
 use std::{cell::RefCell, collections::{BTreeMap, BTreeSet, HashMap}, path::PathBuf, rc::Rc};
@@ -241,3 +241,58 @@ fn nor_with_a_slow_network() { all(LINES[1]) }
 #[test]
 #[ignore = "needs data/sites/crofton-bowie-md and a card, or VK_DRIVER_FILES with one of software"]
 fn nor_with_one_that_fails() { all(LINES[2]) }
+/// A jet goes out over the edge of the map as low as it can, its nose down, on every network: it is never below the ground that is
+/// drawn under it, and its height over the sea is that of the ground there.
+#[test]
+#[ignore = "needs data/sites/crofton-bowie-md and a card, or VK_DRIVER_FILES with one of software"]
+fn past_the_edge_nobody_gets_below_what_is_drawn() {
+    let gpu = gpu::open(gpu::instance(gpu::backends(None).unwrap()), None, false).unwrap().0;
+    for line in LINES {
+        let dir = PathBuf::from(map()).join("web");
+        let read = |f: &str| std::fs::read_to_string(dir.join(f)).ok();
+        let post = Rc::new(RefCell::new(Post::default()));
+        let site = Site::read(read("manifest.json").expect("a map"), Beside { bridges: read("bridges.json").as_deref(), outer: read("outer/index.json").as_deref() }, Box::new(Fetched::new(post.clone(), busy, true))).unwrap();
+        let mut g = Game::new(Start::default(), Some(site)).unwrap();
+        let mut scene = Scene::new(&gpu, COLOR, &piedmont_view::stuff());
+        let mut dress = Dress::new(Box::new(Fetched::new(post.clone(), busy, false)), SEASONS[2].1.day, 1);
+        let mut net = Net { post: post.clone(), dir: dir.clone(), line: LINES[0], open: vec![], bytes: 0.0, asked: 0, t: 0.0, sizes: HashMap::new() };
+        for n in 0.. { assert!(n < 60 * 600, "it never came"); post.borrow_mut().until = busy() + 0.2; let up = g.ready(false).unwrap(); net.tick(DT); if up { break } }
+        let [_, _, east, north] = g.world.site.as_ref().unwrap().bbox;
+        let from = [east - 1500.0, 300.0, -(north - 4000.0)];
+        g.world.set_mode("jet", Some(From { at: from, yaw: std::f64::consts::FRAC_PI_2, vel: [370.0, 0.0, 0.0], exact: true })).unwrap();
+        (net.line, net.t) = (line, 0.0);
+        let mut lies: BTreeMap<(u32, u32, u32), Lie> = BTreeMap::new();
+        let (mut under, mut past, mut none, mut low, mut seen) = (0f64, 0, 0, f64::MAX, 0);
+        for _ in 0..(number("LONG", 90.0) / DT) as usize {
+            post.borrow_mut().until = busy() + 0.004;
+            {
+                let s = &mut g.world.rider.as_mut().unwrap().state;
+                (s.yaw, s.pitch, s.roll, s.path) = (std::f64::consts::FRAC_PI_2, -0.15, 0.0, -0.15);
+                s.vel = [370.0, -40.0, 0.0];
+            }
+            g.frame(DT);
+            dress.up = g.world.height();
+            dress.sync(&gpu, &mut scene, g.world.site.as_mut(), false);
+            gpu.queue.submit([]);
+            let _ = gpu.device.poll(wgpu::PollType::Poll);
+            net.tick(DT);
+            let ([x, y, z], s) = (g.world.here(), g.world.site.as_ref().unwrap());
+            if x < east + 300.0 { continue }
+            past += 1;
+            none += u32::from(s.ground(x, z).is_none());
+            // (what is drawn there is read once more from the map, and not taken from whoever draws it)
+            let k = tile(s, x, z);
+            let by = scene.lands().filter(|(i, q, cut)| { let up = 14 - i.0; (i.1, i.2) == (k.0 >> up, k.1 >> up) && q[((k.1 >> (up - 1) & 1) * 2 + (k.0 >> (up - 1) & 1)) as usize] && !cut.iter().any(|c| (c.1, c.2) == (k.0 >> (14 - c.0), k.1 >> (14 - c.0))) }).map(|l| l.0).next();
+            let Some(id) = by else { continue };
+            let lie = lies.entry(id).or_insert_with(|| { let t = s.outer.tiles[&id].clone(); let anchor = s.anchor; Work::new(None, move |b| async move { Lie::read(b, id, &t, &anchor).await }).make(std::fs::read(dir.join(&s.outer.tiles[&id].pack)).map_err(|e| e.to_string())).finish().unwrap() });
+            let Some(h) = lie.height(x, z) else { continue };
+            seen += 1;
+            under = under.max(h - y);
+            low = low.min(y - fall(x, z));
+        }
+        println!("{:<8} past the edge for {:.0} s, {:.0} s of it before the ground there had come: at most {under:.2} m below what is drawn; {low:.0} m over the sea at least", line.name, f64::from(past) * DT, f64::from(none) * DT);
+        assert!(past > 600 && seen > past / 2, "it was not there, or nothing was drawn: {past} {seen}");
+        assert!(under < 0.5, "{}: {under} m below the ground that is drawn", line.name);
+        assert!(low > -30.0, "{}: {low} m over the sea", line.name);
+    }
+}
