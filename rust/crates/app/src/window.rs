@@ -362,7 +362,8 @@ impl Play<'_> {
                 self.o.program = (!id.is_empty()).then(|| self.o.dist.join("games").join(format!("{id}.ts")));
                 piedmont_host::live::leave(&mut self.game.world);
                 self.menu.playing = String::new();
-                if self.game.world.play_level(&id) { self.o.program = None; self.menu.playing = id }
+                let is = self.game.world.play_level(&id);
+                if is != piedmont_engine::level::Begun::Unknown { self.o.program = None; if is != piedmont_engine::level::Begun::No { self.menu.playing = id } }
                 else if let Some(f) = &self.o.program { match piedmont_host::live::attach(&mut self.game, f, &self.o.dist, &self.o.engine) { Ok(_) => self.menu.playing = id, Err(e) => { eprintln!("piedmont: {e}"); self.game.world.said.push(e); self.o.program = None } } }
                 self.last = Instant::now()
             }
