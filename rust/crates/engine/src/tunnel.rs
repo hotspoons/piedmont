@@ -85,8 +85,8 @@ fn at(d: &Deck, s: f64) -> Row {
     let m = |x: f64, y: f64| x + (y - x) * t;
     Row { p: [m(a.p[0], b.p[0]), m(a.p[1], b.p[1])], d: if t < 0.5 { a.d } else { b.d }, s, y: m(a.y, b.y) }
 }
-/// is there another tunnel's road at that place, about as high?
-fn shared(all: &Decks, but: &Deck, p: P, y: f64) -> bool { all.over(p[0], p[1], 0.0).any(|(e, h)| e.under.is_some() && e.road != but.road && (h - y).abs() < SAME) }
+/// Is there another tunnel's road at that place, about as high? (It may be the same road on its way back: a map may have both carriageways of an underpass as one line.)
+fn shared(all: &Decks, but: &Deck, p: P, y: f64) -> bool { all.over(p[0], p[1], 0.0).any(|(e, h)| e.under.is_some() && !std::ptr::eq(&**e, but) && (h - y).abs() < SAME) }
 /// its two ends, and whether each is in the open: where it is, and the way in, along the road or against it
 fn ends(all: &Decks, d: &Deck) -> [(f64, f64, bool); 2] {
     let [a, b] = d.under.unwrap_or(d.s);

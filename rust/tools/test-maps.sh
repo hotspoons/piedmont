@@ -11,8 +11,8 @@ ulimit -d "${MEM:-25165824}"
 [ -d "${PIEDMONT_SITES:-/workspace/piedmont/data/sites}" ] || { echo "test-maps.sh: there are no maps in ${PIEDMONT_SITES:-/workspace/piedmont/data/sites}"; exit 3; }
 [ -n "$VK_DRIVER_FILES" ] || for f in /usr/share/vulkan/icd.d/lvp_icd*.json; do [ -f "$f" ] && export VK_DRIVER_FILES="$f"; done
 node tools/build-script.mjs > /dev/null
-WHICH="(${1:-all()})"
-[ $# = 0 ] || shift
+WHICH="(all())"
+case "$1" in ''|-*) ;; *) WHICH="($1)"; shift ;; esac
 # what a map alone is not enough for
 without() { echo "left out: $1 ($2)"; WHICH="$WHICH & not test(/(^|::)$1\$/)"; }
 [ -n "$PIEDMONT_MODELS" ] || without it_finds_what_the_web_game_finds "needs PIEDMONT_MODELS"
