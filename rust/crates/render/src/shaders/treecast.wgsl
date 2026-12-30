@@ -21,10 +21,10 @@ struct V { @builtin(position) clip: vec4f, @location(0) uv: vec2f, @location(1) 
 @vertex fn vertex(@location(0) p: vec3f, @location(1) n: vec4f, @location(2) uv: vec2f, @location(3) off: vec4f, @location(4) own: vec4f, @location(5) place: vec4f, @location(6) marks: vec4u, @location(7) turn: vec2f, @location(8) lean: vec2f) -> V {
   var t = tree(place, marks, turn); t.lean = lean;
 #if LEAF
-  let k = keep(dots(t.at, t.own), 90.0, 20.0, 0.12);
+  let k = keep(dots(t), 90.0, 20.0, 0.12);
   return V(sight * vec4f(sprig(t, p, off, own, k, true, sqrt(max(k, 0.4))), 1), uv, t.kind);
 #else
-  return V(sight * vec4f(sprig(t, p, off, own, keep(dots(t.at, t.own), 110.0, 20.0, 0.12), false, 1.0), 1), uv, t.kind);
+  return V(sight * vec4f(sprig(t, p, off, own, keep(dots(t), 110.0, 20.0, 0.12), false, 1.0), 1), uv, t.kind);
 #endif
 }
 #if LEAF

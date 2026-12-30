@@ -3,12 +3,14 @@
 //! tree, near and far (flora/lattice.ts, flora/choose.ts of the web game).
 pub mod grow;
 pub mod sheet;
+pub mod small;
 mod species;
 use piedmont_core::Long;
 use piedmont_engine::{files::{breath, looked}, plan::{from_ring, within, Plan}, site::Tile, stand::Post};
 use piedmont_render::{Bud, Level, Plant, Tree, Way};
 use crate::street::{DRIVE, LAID, ROAD, WALK};
 use species::{BARKS, REGIONS, SPECIES};
+use small::of;
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -16,7 +18,7 @@ pub enum Profile { Dome, Round, Cone, Spire, Vase, Column, Flat, Open }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Bark { Furrowed, Blocky, Plated, Smooth, Mottled, Stringy, Lenticel, Ringed, Shallow }
 #[derive(Clone, Copy, PartialEq)]
-pub enum TwigKind { Broad, Needles, Scales, Fan, Pinnate }
+pub enum TwigKind { Broad, Needles, Scales, Fan, Pinnate, /** a whole stalk of corn, `leaf` high; no `count`: what is left of it when it was cut */ Corn, /** long grass from one root */ Grass }
 /// How a species grows (`TreeForm` of treegen.ts, where each is explained): metres, degrees from straight up, and shares.
 #[derive(Clone, Copy)]
 pub struct Form { pub height: f64, pub trunk: f64, pub base: f64, pub crown: f64, pub profile: Profile, pub fork: f64, pub limbs: f64, pub angle: [f64; 2], pub lift: f64, pub gnarl: f64, pub subs: f64, pub sub_length: f64, pub twigs: f64, pub cards: f64, pub hang: f64, pub flare: f64, pub buttress: f64, pub stems: u32, pub whorl: u32, pub palm: bool, pub stubs: u32 }
@@ -33,16 +35,18 @@ pub struct Region { pub forest: Mix, pub street: Mix, pub small: Mix }
 const CELL: f64 = 6.0;
 /// m: a trunk is put so far aside at most to be off what is laid
 const ASIDE: f64 = 2.0;
+/// how much sooner than a tree a low plant is let go: it is thinned, and becomes a card, where a tree would so many times further off
+const SOON: f32 = 2.5;
 /// lower than this is no tree
 const LOW: f32 = 3.0;
 
-fn hash(i: i64, j: i64, salt: i64) -> f64 {
+pub(crate) fn hash(i: i64, j: i64, salt: i64) -> f64 {
     let n = (i.wrapping_mul(73_856_093) as i32) ^ (j.wrapping_mul(19_349_663) as i32) ^ (salt.wrapping_mul(83_492_791) as i32);
     let n = (n ^ ((n as u32) >> 13) as i32) as u32;
     (n.wrapping_mul(1_274_126_177) ^ (n >> 16)) as f64 / 4_294_967_296.0
 }
 /// a plant's own number, from where it stands (lodmath.ts)
-fn own(x: f64, z: f64) -> f64 {
+pub(crate) fn own(x: f64, z: f64) -> f64 {
     let fr = |v: f64| v - v.floor();
     let (x, z) = (x as f32 as f64, z as f32 as f64);
     let (mut a, mut b, mut c) = (fr(x * 0.1031), fr(z * 0.103), fr(x * 0.0973));
@@ -72,8 +76,9 @@ impl Grove {
             m.sort_by(|a, b| b.1.total_cmp(&a.1));
             for (species, _) in m { let k = Kind { species, wood: wood && SPECIES[species].forest }; if !kinds.contains(&k) { kinds.push(k) } }
         }
+        kinds.extend(small::ALL.map(small::Low::kind));
         let (mut leaves, mut barks) = (vec![], vec![]);
-        for k in &kinds { let s = &SPECIES[k.species]; if !leaves.contains(&k.species) { leaves.push(k.species) } if !barks.contains(&s.bark) { barks.push(s.bark) } }
+        for k in &kinds { let s = of(k.species); if !leaves.contains(&k.species) { leaves.push(k.species) } if !barks.contains(&s.bark) { barks.push(s.bark) } }
         debug_assert!(barks.len() <= BARKS.len());
         Grove { region, kinds, leaves, barks }
     }
@@ -90,7 +95,7 @@ impl Grove {
     fn colours(&self, day: f64, shift: [f64; 2]) -> Level {
         let mut rgba = vec![];
         for &i in &self.leaves {
-            let s = &SPECIES[i];
+            let s = of(i);
             let ramp = leaves_on(s, day, shift).1.map(rgb);
             let wood = s.wood.map(rgb);
             let flower = s.flower.map_or_else(|| mix(tone(ramp[1]), wood[1], 0.4), rgb);
@@ -103,20 +108,25 @@ impl Grove {
     }
     /// Makes one species: its sheet of leaves, and it as it grows in the open and in a wood, whichever there is.
     pub async fn grow(row: usize, species: usize, kinds: Vec<(usize, Kind)>, bark: usize, day: f64, shift: [f64; 2]) -> Plant {
-        let s = &SPECIES[species];
-        let sheet = sheet::leaves(&s.twig).await;
-        let mut out = Plant { row, bark, leaf: sheet.main, thin: sheet.aux, share: leaves_on(s, day, shift).0 as f32, grown: vec![] };
+        let s = of(species);
+        let twig = small::twig(s, day);
+        let sheet = sheet::leaves(&twig).await;
+        let mut out = Plant { soon: if small::low(species) { SOON } else { 1.0 }, rows: small::sown(species), row, bark, leaf: sheet.main, thin: sheet.aux, share: leaves_on(s, day, shift).0 as f32, grown: vec![] };
         for (at, k) in kinds {
             breath().await;
-            let p = grow::grow(&if k.wood { grow::forest(&s.form) } else { s.form }, s.twig.card, 1 + at as u32, 1.0, sheet.cover).await;
+            let p = if let Some(p) = small::rows(s.id, day).await { p } else { grow::grow(&if k.wood { grow::forest(&s.form) } else { s.form }, s.twig.card, 1 + at as u32, 1.0, sheet.cover).await };
             out.grown.push((at, packed(p).await));
         }
         out
     }
     /// all that there is to be made of it: the row, the species, and the kinds it has
     pub fn all(&self) -> Vec<(usize, usize, Vec<(usize, Kind)>, usize)> {
-        self.leaves.iter().enumerate().map(|(row, s)| (row, *s, self.kinds.iter().copied().enumerate().filter(|(_, k)| k.species == *s).collect(), self.barks.iter().position(|b| *b == SPECIES[*s].bark).unwrap())).collect()
+        self.leaves.iter().enumerate().map(|(row, s)| (row, *s, self.kinds.iter().copied().enumerate().filter(|(_, k)| k.species == *s).collect(), self.barks.iter().position(|b| *b == of(*s).bark).unwrap())).collect()
     }
+    /// which row of the card's kinds a low plant is
+    pub fn low(&self, l: small::Low) -> usize { self.kinds.iter().position(|k| *k == l.kind()).expect("every map has all of them") }
+    /// a young tree of the woods here: what is under the others
+    pub fn sapling(&self, at: [f64; 3], tall: f64) -> Tree { one(self, at, tall, true, 8.0, true) }
     pub fn barks(&self) -> &[Bark] { &self.barks }
 }
 async fn packed(p: grow::Plant) -> piedmont_render::Grown {
@@ -306,7 +316,7 @@ pub async fn stand(t: &Tile, town: &crate::drives::Town, g: &Grove) -> (Vec<Tree
 /// `stand`: it grew up among others; `round`: of ten places round it, over how many there are crowns
 fn one(g: &Grove, [x, y, z]: [f64; 3], tall: f64, stand: bool, round: f64, fine: bool) -> Tree {
     let kind = g.choose(x, z, tall, stand);
-    let native = SPECIES[g.kinds[kind].species].form.height * if g.kinds[kind].wood { 1.12 } else { 1.0 };
+    let native = of(g.kinds[kind].species).form.height * if g.kinds[kind].wood { 1.12 } else { 1.0 };
     // (what the measurement took for a tree may be a mast)
     let tall = tall.min(native * 1.7);
     // a tree half its species' height is not half as wide
@@ -320,7 +330,7 @@ fn one(g: &Grove, [x, y, z]: [f64; 3], tall: f64, stand: bool, round: f64, fine:
 pub fn trunks(all: &[Tree], g: &Grove) -> Vec<Post> {
     looked(all.len());
     all.iter().map(|t| {
-        let s = &SPECIES[g.kinds[usize::from(t.set[0])].species];
+        let s = of(g.kinds[usize::from(t.set[0])].species);
         let (tall, f) = (f64::from(t.tall), &s.form);
         let r = (f.trunk * tall / f.height).clamp(0.06, 0.9);
         let p = Post::new([f64::from(t.at[0]), f64::from(t.at[2])], f64::from(t.at[1]), r, 5.0);
@@ -343,6 +353,7 @@ fn mix(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] { [0, 1, 2].map(|i| a[i] + 
 fn hex(a: u32, b: u32, t: f64) -> u32 { mix(rgb(a), rgb(b), t).iter().fold(0, |h, v| h << 8 | v.round() as u32) }
 /// the share of its leaves a species has on a day, and their colours; `shift`: by how many days this place is ahead in autumn and behind in spring
 fn leaves_on(s: &Species, day: f64, shift: [f64; 2]) -> (f64, [u32; 4]) {
+    if let Some(r) = small::colours(s, day) { return (1.0, r) }
     if s.evergreen { return (1.0, s.ramp) }
     const WINTER: [u32; 4] = [0x5c4636, 0x6e4e36, 0x7a5638, 0x4e3c30];
     const BROWN: u32 = 0x745638;
@@ -379,4 +390,4 @@ fn region(lat: f64, lon: f64) -> usize {
     if lon > -98.0 { if lat < 30.5 { 1 } else if lat < 36.5 { 2 } else if lat > 42.5 { 3 } else { 0 } } else if lon < -116.0 && lat > 42.0 { 4 } else if lon < -114.0 && lat <= 42.0 { 5 } else { 6 }
 }
 /// what stands how high, by the hundred: for whoever wants to know a map
-pub fn census(all: &[Tree], g: &Grove) -> HashMap<&'static str, usize> { let mut n = HashMap::new(); for t in all { *n.entry(SPECIES[g.kinds[t.set[0] as usize].species].id).or_default() += 1 } n }
+pub fn census(all: &[Tree], g: &Grove) -> HashMap<&'static str, usize> { let mut n = HashMap::new(); for t in all { *n.entry(of(g.kinds[t.set[0] as usize].species).id).or_default() += 1 } n }
