@@ -24,7 +24,9 @@ fn shore_soil(p: vec3f, n: vec3f, px: f32, above: f32) -> vec3f {
   let w = p.xz; let dry = smoothstep(-0.03, 0.08, above);
   let clay = smoothstep(0.45, 0.75, noise(w * 0.13 + 61.0) * 0.6 + noise(w * 0.7 + 17.0) * 0.4);
   let sand = smoothstep(0.56, 0.7, noise(w * 0.17 + 23.0) * 0.6 + noise(w * 0.9 + 35.0) * 0.4);
-  let mud = stream_bed(p, n, px, 0.6, 0.0) * mix(vec3f(1.12, 0.98, 0.84), vec3f(1.4, 1.03, 0.74), clay * dry);
+  // (where the region has its own rust in it, it needs no more)
+  let more = 1.0 - min(1.0, 2.0 * frame.beds[2].a);
+  let mud = stream_bed(p, n, px, 0.6, 0.0) * mix(vec3f(1.0), mix(vec3f(1.12, 0.98, 0.84), vec3f(1.4, 1.03, 0.74), clay * dry), more);
   return mix(mud, stream_bed(p, n, px, 0.6, 1.0) * vec3f(0.74, 0.7, 0.6), 0.6 * sand * dry);
 }
 /// The mud of a shore, with what the water left on it. `told`: how high it lies over its pond, as its corners have it; `floor_`: the litter that lies there
