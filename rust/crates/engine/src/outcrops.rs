@@ -175,7 +175,7 @@ mod tests {
             (stones, stood, nearest)
         };
         let (own, all) = (run(&of(&[])), run(&of(&hard)));
-        println!("{} ramps. As it is: {} stones on {} outcrops, the nearest {:.0} m from a ramp. As if all were hard: {} on {}, {:.0} m", ramps.len(), own.0, own.1, own.2, all.0, all.1, all.2);
+        println!("{} ramps. As it is: {} stones on {} outcrops, the nearest {:.0?} m from a ramp. As if all were hard: {} on {}, {:.0} m", ramps.len(), own.0, own.1, (own.2 < 1e9).then_some(own.2), all.0, all.1, all.2);
         assert!(ramps.len() > 500 && all.0 > 200 && all.1 > own.1);
         // (a file knows the ramps of its own square and those that go into it)
         assert!(own.2 > 60.0 && all.2 > 60.0);

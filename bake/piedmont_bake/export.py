@@ -2268,9 +2268,10 @@ def export_site(site_dir: Path, web: Path | None = None) -> dict:
             traceback.print_exc()
             print(f"  {name} failed: {exc}")
             features[name] = None
-    from .rock import with_marked
+        if name == "rock":
+            from .rock import with_marked
 
-    features["rock"] = with_marked(features["rock"], site_dir)
+            features[name] = with_marked(features[name], site_dir)
         if features[name] and features[name].get("summary"):
             print(f"  {name:7s} {features[name]['summary']}", flush=True)
 

@@ -33,6 +33,7 @@ from pathlib import Path
 
 import numpy as np
 import rasterio
+import shapely
 from rasterio.features import rasterize, shapes
 from scipy import ndimage
 from shapely.geometry import LineString, Polygon, shape
@@ -328,8 +329,6 @@ def with_marked(rock: dict | None, site_dir: Path) -> dict | None:
     try:
         site = json.loads((site_dir / "site.json").read_text())
         found = json.loads((site_dir / "osm.geojson").read_text())["features"]
-        from shapely.ops import transform
-
         from .geo import Frame
 
         frame, (ox, oy) = Frame.at(site["lon"], site["lat"]), site["frame"]["origin"]
@@ -342,7 +341,7 @@ def with_marked(rock: dict | None, site_dir: Path) -> dict | None:
         if kind not in MARKED or not f.get("geometry"):
             continue
         try:
-            g = transform(lambda x, y, z=None: frame.from_wgs(x, y), shape(f["geometry"]))
+            g = shapely.transform(shape(f["geometry"]), lambda c: np.array([frame.from_wgs(x, y) for x, y in c]))
             if g.geom_type in ("Point", "LineString", "MultiLineString"):
                 g = g.buffer(1.5 if g.geom_type == "Point" else 2.0, quad_segs=2)
             for k, p in enumerate(q for q in getattr(g, "geoms", [g]) if q.geom_type == "Polygon" and q.area > 0.0):

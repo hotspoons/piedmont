@@ -143,7 +143,7 @@ impl Ways {
     pub fn within(&self, x: f64, z: f64, reach: f64) -> std::collections::BTreeSet<usize> { self.round(x, z, (reach / CELL).ceil() as i32).flat_map(|q| q.1.all.iter().map(|s| s.who as usize)).collect() }
     /// the one whose edge is nearest, among those that `may`, within 32 m of it
     pub fn edge(&self, x: f64, z: f64, may: impl Fn(usize) -> bool) -> Option<Hit> { self.nearest(x, z, CELL, may, true) }
-    /// The same for who only wants to know of what lies within `reach` of its edge, 32 m at most. That is much less work: most who ask mean a metre or two, and ask some hundred thousand times for a tile.
+    /// The same for who only wants to know of what lies within `reach` of its edge. Up to 32 m that is much less work: most who ask mean a metre or two, and ask some hundred thousand times for a tile.
     pub fn edge_in(&self, x: f64, z: f64, reach: f64, may: impl Fn(usize) -> bool) -> Option<Hit> { self.nearest(x, z, reach, may, true) }
     /// the same of what lies beside a road and not past its end: a road ends in the middle of the one it comes to, and is not beyond it
     pub fn beside(&self, x: f64, z: f64, may: impl Fn(usize) -> bool) -> Option<Hit> { self.nearest(x, z, CELL, may, false) }
@@ -151,7 +151,7 @@ impl Ways {
     pub fn beside_in(&self, x: f64, z: f64, reach: f64, may: impl Fn(usize) -> bool) -> Option<Hit> { self.nearest(x, z, reach, may, false) }
     fn nearest(&self, x: f64, z: f64, reach: f64, may: impl Fn(usize) -> bool, past: bool) -> Option<Hit> {
         let mut best: Option<Hit> = None;
-        for (gap, q) in self.round(x, z, 1) {
+        for (gap, q) in self.round(x, z, ((reach / CELL).ceil() as i32).max(1)) {
             // (nothing in it can be nearer than what there is, or near enough)
             if gap - q.wide > best.map_or(reach, |b| b.d) { looked(1); continue }
             looked(1 + q.all.len());
