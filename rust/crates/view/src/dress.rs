@@ -141,7 +141,7 @@ impl Dress {
     }
     fn later(&mut self, key: Key) { let t = self.plain.entry(key).or_default(); *t = ((t.0 + 1).min(AGAIN_AT.len() - 1), self.calls + AGAIN_AT[t.0]) }
     /// the pieces that lie there without their photograph, because it did not come
-    pub fn plain(&self) -> impl Iterator<Item = Key> { self.plain.keys().copied() }
+    pub fn plain(&self) -> impl Iterator<Item = Key> + '_ { self.plain.keys().copied() }
     /// The buildings somebody is near: their rooms are asked for, their doors stand as the engine says, and those that were left are as they were.
     fn rooms(&mut self, g: &Gpu, scene: &mut Scene, site: &mut Site) {
         let gone: Vec<_> = scene.opened().filter(|id| !site.doors.open.contains_key(id)).collect();
