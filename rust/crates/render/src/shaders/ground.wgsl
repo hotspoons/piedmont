@@ -99,8 +99,8 @@ fn shore(p: vec3f, n: vec3f, px: f32, told: f32, floor_: vec3f) -> vec3f {
   var floor_ = vec3f(0.05, 0.04, 0.03); if (s.litter * s.known > 0.004 || bank.mud > 0.0 || v.bed > 0.004) { floor_ = wood_floor(w, dx, dy, wide, patch_, px); }
   c = mix(c, floor_, min(1.0, s.litter) * s.known);
   if (v.bed > 0.004) {
-    // (what falls from the trees lies on the bank too, here and there, down to where the water takes it)
-    let lies = smoothstep(0.47, 0.56, noise(w * 0.45 + 88.0) * 0.35 + noise(w * 1.9 + 12.0) * 0.35 + noise(w * 7.0 + 5.0) * 0.3) * (1.0 - smoothstep(0.75, 0.97, v.bed)) * mix(0.4, 0.9, min(1.0, s.litter)) * s.known;
+    // (what falls from the trees lies on the bank too, here and there, and less and less towards the water, which takes it)
+    let least = 0.45 + 0.32 * smoothstep(0.1, 0.95, v.bed); let lies = smoothstep(least, least + 0.09, noise(w * 0.45 + 88.0) * 0.35 + noise(w * 1.9 + 12.0) * 0.35 + noise(w * 7.0 + 5.0) * 0.3) * (1.0 - smoothstep(0.9, 1.0, v.bed)) * mix(0.4, 0.9, min(1.0, s.litter)) * s.known;
     c = mix(c, mix(stream_bed(p, n, px, v.bed, v.kind), floor_, lies), smoothstep(0.15, 0.6, v.bed + 0.25 * (noise(w * 1.7) - 0.5)));
   }
   // the shore of the sea and of ponds: mud and stones under it, and dark as far up as it laps

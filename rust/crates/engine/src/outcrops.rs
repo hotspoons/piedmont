@@ -6,8 +6,8 @@ use serde_json::Value;
 
 type P = [f64; 2];
 /// m between two places where a stone may lie, and how many of them have one
-const STEP: f64 = 1.6;
-const SHARE: f64 = 0.3;
+const STEP: f64 = 1.3;
+const SHARE: f64 = 0.4;
 /// stones on one outcrop at most, nearly: a large one has them farther apart
 const MOST: f64 = 500.0;
 /// m past any pavement, and from a house
