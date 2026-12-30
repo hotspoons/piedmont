@@ -24,7 +24,7 @@ impl Even {
         // (of what every program reads only what the haze asks for: a stage may see sixteen pictures and no more)
         let frame = [entry(0, UNIFORM), entry(1, SAMPLER), entry(2, SAMPLER), entry(11, picture(Dim::D2)), entry(12, picture(Dim::D2))];
         let layouts = [&frame[..], &entries].map(|entries| d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("denoise"), entries }));
-        let module = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("denoise"), source: wgpu::ShaderSource::Wgsl(text::program(text::DENOISE, 1, 1).unwrap_or_else(|e| panic!("{e}")).into()) });
+        let module = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("denoise"), source: wgpu::ShaderSource::Wgsl(text::program(text::DENOISE, 1, 1).unwrap_or_else(|e| panic!("{e}")).replace("const TRY = 0u", &format!("const TRY = {}u", std::env::var("PIEDMONT_RAYS_TRY").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0))).into()) });
         let all = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("denoise"), bind_group_layouts: &layouts.each_ref().map(Some), immediate_size: 0 });
         let pipes = PASSES.map(|p| d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(p), layout: Some(&all), module: &module, entry_point: Some(p), compilation_options: Default::default(), cache: None })).into();
         let turns = (0..LOOKS).map(|i| { let b = d.create_buffer(&wgpu::BufferDescriptor { label: Some("denoise: step"), size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); g.queue.write_buffer(&b, 0, crate::bytes(&[1u32 << i, 0, 0, 0])); b }).collect();
