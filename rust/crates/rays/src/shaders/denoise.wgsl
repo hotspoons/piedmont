@@ -109,7 +109,7 @@ fn old_at(uv: vec2f, want: f32, n: vec3f, sort: u32, loose: bool, slant: f32) ->
     if (sort > 0u) { w *= exp(-abs(far_q - far) / (0.03 * far + 0.2)); }
     else { w *= exp(-abs(dot(n, way_at(vec2f(q)) * far_q - at)) * plane) * pow(max(dot(n, unfolded(t.y)), 0.0), 48.0); }
     if (w < 1e-3) { continue; }
-    let u = textureLoad(a, q, 0); let v = textureLoad(b, q, 0); let r = w * exp(-abs(lum(u.rgb) - la) * ea);
+    let u = textureLoad(a, q, 0); let v = textureLoad(b, q, 0); let ea_ = select(ea, 1.0 / (told.smooth_ * array(4.0, 1.5, 2.5)[sort] * sqrt(max(va, u.a)) + 1e-3), (TRY & 16u) != 0u); let r = w * exp(-abs(lum(u.rgb) - la) * ea_);
     let k = w * exp(-abs(lum(v.rgb) - lb) * eb - dot(vec2f(o), vec2f(o)) / (blur * blur) - abs(unpack4x8unorm(t.z).w - rough) * 12.0);
     sum_a += vec4f(u.rgb * r, u.a * r * r); wa += r; sum_b += vec4f(v.rgb * k, v.a * k * k); wb += k;
   } }
@@ -172,7 +172,7 @@ fn old_whole(uv: vec2f) -> vec3f {
   }
   var v = sum.rgb / sum.a; m1 /= 9.0; let spread = sqrt(max(m2 / 9.0 - m1 * m1, vec3f(0))); let was = uv + from_;
   if (told.was_eye.w > 0.5 && all(was > vec2f(0)) && all(was < vec2f(1))) {
-    let old_ = split(less(old_whole(was))); let old = select(clamp(old_, m1 - spread * 1.25, m1 + spread * 1.25), old_, (TRY & 8u) != 0u);
+    let old_ = split(less(old_whole(was))); let sure = select(0.0, smoothstep(3.0, 10.0, known), (TRY & 32u) != 0u); let old = select(mix(clamp(old_, m1 - spread * 1.25, m1 + spread * 1.25), old_, sure), old_, (TRY & 8u) != 0u);
     // What has only just come into view has no old picture: what was there was of something else. But where the sky is seen through twigs and between leaves, each picture's rays meet
     // another of them, and none is ever known for long: taken for new every time, one picture's hole stands there as a white dot. There only how many pictures there have been counts.
     // (While one moves the old one is of other leaves, and soon has to go; and what a trunk uncovers is new, or the old would stand round it in blocks.)
