@@ -474,7 +474,7 @@ impl World {
             if mine == Some(h) { own = k }
             n += 1
         }
-        if b.push > 0.0 || b.harm > 0.0 { self.struck(at, b.reach * 0.95) }
+        if b.push > 0.0 || b.harm > 0.0 { self.unpark(at, b.reach * 0.95) }
         if own > 0.0 { if let Some(c) = &mut self.car { c.state.damage = (c.state.damage + b.harm * own * 0.5).min(1.0); self.arms.dents.press(&self.physics, c.body, at, b.harm * own * CAVE) } }
         // and what stands about and can break, as near as it comes: it breaks, or remembers what it took
         let mut near: Vec<_> = self.solid.who.iter().filter(|(_, w)| w.0.hold.is_finite()).filter_map(|(c, w)| { let q = beside(&w.0, at); let (k, d) = part(q); let k = (k + w.0.r / b.reach.max(0.1)).min(1.0); (k > 0.0 && b.energy > 0.0).then_some((foot_of(&w.0), *c, w.0, b.energy * k * k, way(d, k, b.push * 0.6))) }).collect();

@@ -252,7 +252,7 @@ impl World {
         for l in s.loose.values_mut().filter(|l| l.body.is_none() && (l.at[0] - at[0]).long(l.at[2] - at[1]) < r) { let b = body(physics, l.at, l.turn, l.car.half()); arms.dents.give(b, l.dents.take()); l.body = Some(b) }
     }
     /// A blast at `at` reached so far: whoever stood there was struck, also one that comes down again just where it stood.
-    pub(crate) fn struck(&mut self, at: V, r: f64) {
+    pub(crate) fn unpark(&mut self, at: V, r: f64) {
         let World { physics, standing: s, .. } = self;
         let all: Vec<Key> = s.armed.iter().filter(|(_, (_, b))| { let p = physics.bodies[*b].translation(); (0..3).map(|i| (f64::from(p[i]) - at[i]).powi(2)).sum::<f64>().sqrt() < r }).map(|a| *a.0).collect();
         for k in all { let Some((car, b)) = s.armed.remove(&k) else { continue }; let (at, turn) = pose(physics, b, car.half()); s.loose.insert(k, Loose { car, at, turn, body: Some(b), dents: None, rest: Default::default() }); s.changes += 1 }
@@ -337,7 +337,7 @@ impl World {
         let back = s.back;
         if s.loose.len() > MOST { if let Some(k) = s.loose.iter().filter(|l| away(l.1.at) > back && away(l.1.car.at) > back).max_by(|a, b| away(a.1.at).total_cmp(&away(b.1.at))).map(|l| *l.0) { if let Some(b) = s.loose.remove(&k).and_then(|l| l.body) { physics.remove(b) } s.changes += 1 } }
         // nobody sees a place filled again, nor who stood there go
-        let filled: Vec<Key> = s.loose.iter().filter(|(_, l)| [l.car.at, l.at].iter().all(|p| away(*p) > back && !sees(*p))).map(|l| *l.0).collect();
+        let filled: Vec<Key> = s.loose.iter().filter(|(_, l)| l.body.is_none_or(|b| physics.bodies[b].is_sleeping()) && [l.car.at, l.at].iter().all(|p| away(*p) > back && !sees(*p))).map(|l| *l.0).collect();
         for k in filled { if let Some(b) = s.loose.remove(&k).and_then(|l| l.body) { arms.dents.take(b); physics.remove(b) } s.changes += 1 }
 
         if s.looked.is_some_and(|(p, c, t)| (c, t) == (changes, n) && (p[0] - at[0]).long(p[1] - at[2]) < 3.0) { return }
