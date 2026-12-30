@@ -822,6 +822,8 @@ impl Site {
     }
     /// The map's own ground, and past it what was baked round it.
     pub fn ground(&self, x: f64, z: f64) -> Option<f64> { self.bare(x, z).map(|h| self.beds.carve(x, z, h)).or_else(|| match self.beneath(x, z) { Under::Ground(h) => Some(h), _ => None }) }
+    /// which of several maps a place is on, 0 being the one that was begun in (`joined.rs`); none: on none of them, or there is but one
+    pub fn map_of(&self, x: f64, z: f64) -> Option<i32> { self.index.owners()?.of(x, z) }
     /// is the map's own ground there, and here?
     pub fn own(&self, x: f64, z: f64) -> bool { self.bare(x, z).is_some() }
     /// How high the far ground is where it is drawn at a place. What lies there may be on its way still, or be here and finer than what is drawn, or its picture may be missing yet.

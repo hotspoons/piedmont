@@ -27,6 +27,8 @@ const LINES: [Line; 3] = [
     Line { name: "slow", rate: 12.0, late: 0.12, fails: None, gone: [0.0; 2] },
     Line { name: "failing", rate: 40.0, late: 0.08, fails: Some(7), gone: [20.0, 26.0] },
 ];
+/// a file of a map, or by `@name/file` one of a map beside it (`engine::joined`)
+fn file(dir: &std::path::Path, name: &str) -> PathBuf { match name.strip_prefix('@').and_then(|n| n.split_once('/')) { Some((map, f)) => dir.join("../..").join(map).join("web").join(f), None => dir.join(name) } }
 struct Net { post: Rc<RefCell<Post>>, dir: PathBuf, line: Line, open: Vec<(u32, String, f64, f64)>, bytes: f64, asked: u64, t: f64, sizes: HashMap<String, f64> }
 impl Net {
     fn tick(&mut self, dt: f64) {
@@ -35,7 +37,7 @@ impl Net {
         for id in post.cut() { if let Some(i) = self.open.iter().position(|o| o.0 == id) { self.open.remove(i); post.arrived(id, Err("left".into())) } }
         for l in post.wanted().lines() {
             let (id, name) = l.split_once(' ').unwrap();
-            let size = *self.sizes.entry(name.into()).or_insert_with(|| std::fs::metadata(self.dir.join(name)).map_or(0, |m| m.len()) as f64);
+            let size = *self.sizes.entry(name.into()).or_insert_with(|| std::fs::metadata(file(&self.dir, name)).map_or(0, |m| m.len()) as f64);
             self.open.push((id.parse().unwrap(), name.into(), self.line.late, size))
         }
         if (self.line.gone[0]..self.line.gone[1]).contains(&self.t) { for o in self.open.drain(..) { post.arrived(o.0, Err("no network".into())) } return }
@@ -51,7 +53,7 @@ impl Net {
         let (dir, asked, line) = (&self.dir, &mut self.asked, self.line);
         self.open.retain(|(id, name, late, size)| {
             let done = *late <= 0.0 && *size <= 0.0;
-            if done { *asked += 1; let bad = line.fails.is_some_and(|n| *asked % n == 0); post.arrived(*id, if bad { Err("it failed".into()) } else { std::fs::read(dir.join(name)).map_err(|e| e.to_string()) }) }
+            if done { *asked += 1; let bad = line.fails.is_some_and(|n| *asked % n == 0); post.arrived(*id, if bad { Err("it failed".into()) } else { std::fs::read(file(dir, name)).map_err(|e| e.to_string()) }) }
             !done
         })
     }
@@ -79,6 +81,14 @@ const FLIGHTS: [Flight; 4] = [
     Flight { name: "low, turning", at: [-1000.0, 0.0], way: 0.0, turn: 6.0, speed: 300.0, up: 120.0, down: 6.0 },
     Flight { name: "high, straight", at: [-3000.0, -12_500.0], way: 5.0, turn: 0.0, speed: 340.0, up: 1500.0, down: 22.0 },
     Flight { name: "high, turning", at: [-1000.0, 0.0], way: 0.0, turn: 6.0, speed: 340.0, up: 1500.0, down: 22.0 },
+];
+/// the same over the borders of crofton-md, where that is a map with others beside it (web/joint)
+const SEAMS: [Flight; 5] = [
+    Flight { name: "low, Crofton to Gambrills", at: [500.0, -3000.0], way: 9.0, turn: 0.0, speed: 300.0, up: 120.0, down: 6.0 },
+    Flight { name: "low, Crofton to Bowie", at: [4000.0, 2000.0], way: 225.0, turn: 0.0, speed: 300.0, up: 120.0, down: 6.0 },
+    Flight { name: "low, round and round over the border", at: [-2900.0, 1500.0], way: 0.0, turn: 6.0, speed: 300.0, up: 120.0, down: 6.0 },
+    Flight { name: "high, Crofton to Gambrills", at: [500.0, -3000.0], way: 9.0, turn: 0.0, speed: 340.0, up: 1500.0, down: 22.0 },
+    Flight { name: "high, Crofton to Bowie", at: [4000.0, 2000.0], way: 225.0, turn: 0.0, speed: 340.0, up: 1500.0, down: 22.0 },
 ];
 /// what a page may take, here and on the card, for all it has (`share` of the page)
 fn share(s: &mut Site, scene: &Scene) { s.allow(Budget { here: 256 * MB, card: ((number("CARD", 768.0) as u64) * MB).saturating_sub(scene.weights()[1]) }) }
@@ -152,7 +162,7 @@ fn fly(gpu: &Gpu, f: &Flight, line: Line) -> Seen {
     let dir = PathBuf::from(map()).join("web");
     let read = |f: &str| std::fs::read_to_string(dir.join(f)).ok();
     let (post, tally) = (Rc::new(RefCell::new(Post::default())), Tally::default());
-    let mut site = Site::read(read("manifest.json").expect("a map"), Beside { bridges: read("bridges.json").as_deref(), outer: read("outer/index.json").as_deref() }, Box::new(Counted { inner: Fetched::new(post.clone(), busy, true), tally: tally.clone(), what: of_ground })).unwrap();
+    let mut site = Site::read_among(read("manifest.json").expect("a map"), Beside { bridges: read("bridges.json").as_deref(), outer: read("outer/index.json").as_deref() }, read("joint/around.json").as_deref(), Box::new(Counted { inner: Fetched::new(post.clone(), busy, true), tally: tally.clone(), what: of_ground })).unwrap();
     let mut scene = Scene::new(gpu, COLOR, &piedmont_view::stuff());
     let mut dress = Dress::new(Box::new(Counted { inner: Fetched::new(post.clone(), busy, false), tally: tally.clone(), what: of_made }), SEASONS[2].1.day, 1);
     dress.up = f.up;
@@ -175,6 +185,7 @@ fn fly(gpu: &Gpu, f: &Flight, line: Line) -> Seen {
         if calm > 60 { break }
     }
     let mut seen = Seen::default();
+    let mut on: BTreeSet<i32> = BTreeSet::new();
     seen.look(&site, &scene, at, way, f, &sharp);
     if seen.holes > 0 { println!("{:<8} {:<15} before it begins, with all that is wanted there, {} of {} rays meet no ground", line.name, f.name, seen.holes, seen.rays); println!("{}", seen.where_.join("\n")) }
     println!("{:<8} {:<15} before it begins: {} MB of pieces on the card and {} of all else, ground to {:.1} km, no room for {} tiles", line.name, f.name, scene.weights()[0] / MB, scene.weights()[1] / MB, site.reach / 1000.0, site.refused);
@@ -192,6 +203,7 @@ fn fly(gpu: &Gpu, f: &Flight, line: Line) -> Seen {
         let from = busy();
         post.borrow_mut().until = from + [0.003, 0.005][usize::from(dress.waiting() >= 12)] / slow;
         site.now += DT;
+        on.extend(site.map_of(at[0], at[1]));
         share(&mut site, &scene);
         site.stream(at[0], at[1]);
         dress.sync(gpu, &mut scene, Some(&mut site), false);
@@ -208,6 +220,7 @@ fn fly(gpu: &Gpu, f: &Flight, line: Line) -> Seen {
     }
     println!("{:<8} {:<15} holes {:6.2} % of what is seen, {:5.1} % of the pictures, at worst {:5.1} %, {:4.1} s on end; nothing of its own stands on {:5.1} % of the near ground, no trees either on {:5.1} %; {} of {} pieces popped up; {:.2} % twice; the longest {:.0} ms, {} pictures over 10; {:.0} MB; broken {}",
         line.name, f.name, seen.share(seen.holes, seen.rays), seen.share(seen.holed, seen.pictures), seen.worst * 100.0, seen.long, seen.share(seen.bare, seen.near), seen.share(seen.empty, seen.near), seen.popped.len(), seen.came, seen.share(seen.twice, seen.rays), seen.longest, seen.over, net.bytes / 1e6, site.lacks().count());
+    if !on.is_empty() { println!("    over {} maps: {on:?}", on.len()); assert!(on.len() > 1, "it never came to another map") }
     seen.thrown = site.thrown - thrown;
     seen.dots.sort_by(f64::total_cmp);
     let at = |q: f64| seen.dots.get((seen.dots.len() as f64 * q) as usize).copied().unwrap_or(0.0);
@@ -224,7 +237,8 @@ fn all(line: Line) {
     let gpu = gpu::open(gpu::instance(gpu::backends(None).unwrap()), None, false).unwrap().0;
     let only = std::env::var("FLIGHT").unwrap_or_default();
     let mut bad = vec![];
-    for f in FLIGHTS.iter().filter(|f| f.name.contains(&only)) {
+    let joined = PathBuf::from(map()).join("web/joint/around.json").exists();
+    for f in if joined { &SEAMS[..] } else { &FLIGHTS[..] }.iter().filter(|f| f.name.contains(&only)) {
         let s = fly(&gpu, f, line);
         assert!(s.pictures > 0 && s.rays > 0 && s.near > 0, "nothing was looked at");
         if s.holes > 0 { bad.push(format!("{}: {} rays met no ground", f.name, s.holes)) }
@@ -254,7 +268,7 @@ fn the_small_map_keeps_up_with_a_jet() {
         let read = |f: &str| std::fs::read_to_string(dir.join(f)).ok();
         let post = Rc::new(RefCell::new(Post::default()));
         let of = |ground| Fetched::new(post.clone(), busy, ground);
-        let site = Site::read(read("manifest.json").expect("a map"), Beside { bridges: read("bridges.json").as_deref(), outer: read("outer/index.json").as_deref() }, Box::new(of(true))).unwrap();
+        let site = Site::read_among(read("manifest.json").expect("a map"), Beside { bridges: read("bridges.json").as_deref(), outer: read("outer/index.json").as_deref() }, read("joint/around.json").as_deref(), Box::new(of(true))).unwrap();
         let mut g = Game::new(Start::default(), Some(site)).unwrap();
         let mut scene = Scene::new(&gpu, COLOR, &piedmont_view::stuff());
         let mut dress = Dress::new(Box::new(Fetched::new(post.clone(), busy, false)), SEASONS[2].1.day, 1);
@@ -318,7 +332,7 @@ fn past_the_edge_nobody_gets_below_what_is_drawn() {
         let dir = PathBuf::from(map()).join("web");
         let read = |f: &str| std::fs::read_to_string(dir.join(f)).ok();
         let post = Rc::new(RefCell::new(Post::default()));
-        let site = Site::read(read("manifest.json").expect("a map"), Beside { bridges: read("bridges.json").as_deref(), outer: read("outer/index.json").as_deref() }, Box::new(Fetched::new(post.clone(), busy, true))).unwrap();
+        let site = Site::read_among(read("manifest.json").expect("a map"), Beside { bridges: read("bridges.json").as_deref(), outer: read("outer/index.json").as_deref() }, read("joint/around.json").as_deref(), Box::new(Fetched::new(post.clone(), busy, true))).unwrap();
         let mut g = Game::new(Start::default(), Some(site)).unwrap();
         let mut scene = Scene::new(&gpu, COLOR, &piedmont_view::stuff());
         let mut dress = Dress::new(Box::new(Fetched::new(post.clone(), busy, false)), SEASONS[2].1.day, 1);
@@ -351,7 +365,7 @@ fn past_the_edge_nobody_gets_below_what_is_drawn() {
             let k = tile(s, x, z);
             let by = scene.lands().filter(|(i, q, cut)| { let up = 14 - i.0; (i.1, i.2) == (k.0 >> up, k.1 >> up) && q[((k.1 >> (up - 1) & 1) * 2 + (k.0 >> (up - 1) & 1)) as usize] && !cut.iter().any(|c| (c.1, c.2) == (k.0 >> (14 - c.0), k.1 >> (14 - c.0))) }).map(|l| l.0).next();
             let Some(id) = by else { continue };
-            let lie = lies.entry(id).or_insert_with(|| { let (t, pack, _) = s.far_tile(id).expect("what is drawn is in the index"); let anchor = s.anchor; Work::new(None, move |b| async move { Lie::read(b, id, &t, &anchor).await }).make(std::fs::read(dir.join(&pack)).map_err(|e| e.to_string())).finish().unwrap() });
+            let lie = lies.entry(id).or_insert_with(|| { let (t, pack, _) = s.far_tile(id).expect("what is drawn is in the index"); let anchor = s.anchor; Work::new(None, move |b| async move { Lie::read(b, id, &t, &anchor).await }).make(std::fs::read(file(&dir, &pack)).map_err(|e| e.to_string())).finish().unwrap() });
             let Some(h) = lie.height(x, z) else { continue };
             seen += 1;
             if h - y > 0.1 { println!("    {:.2} s: {:.2} m below {id:?}, {:.0} m past the edge; the map's own there: {}, what it takes for the ground {:?}, for what is drawn {:?}", net.t, h - y, x - east, s.own(x, z), s.ground(x, z), s.floor(x, z)) }
