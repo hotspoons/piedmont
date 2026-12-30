@@ -6,7 +6,7 @@
 //! SwiftShader an hour. Without them they say so and pass, so whoever adds a row with a scene to be seen runs its test with one:
 //!   VK_DRIVER_FILES=<lvp_icd.json> sh rust/tools/test.sh app -- -E 'binary(tuning)' --no-capture
 //! $PIEDMONT_SHOTS, a folder, gets the pictures.
-use piedmont::{engine::{by_the_sun, car::Controls, fly::Fly, physics::{Layer, Physics}, stand::Post, weather::Choice, Game, Start}, gpu};
+use piedmont::{engine::{by_the_sun, car::Controls, fly::Fly, physics::{Layer, Physics, CARRIES}, stand::Post, weather::Choice, Game, Start}, gpu};
 use piedmont_os::{Disk, Place};
 use piedmont_render::{Gpu, Scene, COLOR};
 use piedmont_sound::{bank::Bank, Ears, Sky};
@@ -27,7 +27,8 @@ fn plane(g: &mut Game) { g.world.physics.fixed([0.0; 3], Physics::describe(rapie
 fn play(scene: &str, car: &str, set: &mut dyn FnMut(&mut dyn Tuned)) -> String {
     let (mut g, mut s) = (Game::bare(), String::new());
     match scene {
-        // off, round a bend, round another on the handbrake, to a stop and backwards; then with two wheels on grass, thrown up, and along a wall
+        // off, round a bend, round another on the handbrake, to a stop and backwards; then with two wheels on grass, thrown up, and along a wall;
+        // and at last a fall on to what carries it as the way of a stunt does, which is where a car has its bump stops
         "drive" => {
             g.world.set_mode(car, None).unwrap();
             plane(&mut g);
@@ -52,6 +53,15 @@ fn play(scene: &str, car: &str, set: &mut dyn FnMut(&mut dyn Tuned)) -> String {
                 car.tick(p, DT / 2.0, Some(&|_, _, z| if z > 0.0 { 0.0 } else { 1.0 }));
                 p.step();
                 if i % 20 == 0 { s += &format!("{:?}", car.pose(p)) }
+            }
+            p.fixed([0.0, 0.5, 200.0], Physics::describe(rapier3d::prelude::ColliderBuilder::cuboid(100.0, 0.5, 20.0).user_data(CARRIES), Layer::Structure, false));
+            car.place(p, [0.0, 4.0, 200.0], 0.0);
+            car.shove(p, [15.0, 0.0, 0.0], [0.0; 3]);
+            for i in 0..180 {
+                car.control(c(0.2, 0.0, 0.0, false));
+                car.tick(p, DT / 2.0, None);
+                p.step();
+                if i % 5 == 0 { s += &format!("{:?}", car.pose(p)) }
             }
         }
         "fly" => for key in ["KeyW", "KeyR", "KeyG", "KeyE"] {
@@ -191,8 +201,8 @@ fn stage(scene: &'static str) -> Result<Stage, String> {
         "clouds" | "sky" => (c.eye, c.at) = ([at[0], at[1] + 6.0, at[2]], [at[0] + 10.0, at[1] + 11.0, at[2]]),
         // over the houses, as far as one sees
         "high" => (c.eye, c.at) = ([at[0], at[1] + 90.0, at[2]], [at[0] + 100.0, at[1] + 80.0, at[2] + 30.0]),
-        // at a river, with the sun on it and houses beyond
-        "shore" => (c.eye, c.at) = ([30.4, 2.1, 458.8], [30.4 - 7.55, 0.3, 458.8 + 6.56]),
+        // at a river, with houses beyond, and down enough that the sun, which is high, glitters in it: over level water only two squares did
+        "shore" => (c.eye, c.at) = ([30.4, 2.1, 458.8], [30.4 - 7.55, -2.4, 458.8 + 6.56]),
         "storm" => { let to = cell.unwrap_or_else(|| panic!("no storm in reach: {:?}", w.weather.cells.iter().map(|c| (c.x - at[0], c.z - at[2], c.rain)).collect::<Vec<_>>())); (c.eye, c.at) = ([at[0], at[1] + 60.0, at[2]], [at[0] + 100.0 * to[0], at[1] + 68.0, at[2] + 100.0 * to[1]]) }
         // to where it goes down, over the houses
         "sun" => (c.eye, c.at) = ([at[0], at[1] + 40.0, at[2]], [at[0] - 100.0, at[1] + 70.0, at[2] - 25.0]),

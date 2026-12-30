@@ -1,15 +1,13 @@
 //! The water on one tile of ground (`world/water.ts`): streams as ribbons as wide as they were measured, with foam where
 //! they fall, and ponds as flat sheets, both cut at the tile's edge so that they come and go with the ground they lie on.
 use piedmont_core::Long;
-use piedmont_engine::{files::breath, site::Tile, streams::mid_depth, site::SEA, water::{fall, Pond, Stream, Wet, STANDS}};
+use piedmont_engine::{files::breath, site::Tile, streams::mid_depth, site::SEA, water::{fall, Pond, Stream, Wet, PAST, STANDS}};
 use piedmont_render::{Corner, Wave};
 
 type P = [f64; 2];
 /// as the web game draws water unless a map says otherwise: its `swamp` look, how deep a stream's middle and a pond are taken to be, m
 const CROWN: f32 = 0.5;
 const POND: f32 = 0.9;
-/// a sheet goes on under its bank so far, m, so that the ground cuts it off and not the map's line
-const PAST: f64 = 2.5;
 /// a stream is lifted to this little under the ground that a road's bank has raised over it, m, but no more than so much
 const UNDER: f64 = 0.3;
 const LIFT: f64 = 1.5;
@@ -65,6 +63,9 @@ const LESS: f64 = 6.0;
 const HIGH: f64 = 1.0;
 /// what that is at most in the fourth number of the way a corner faces (`over_pond` of shaders/spot.wgsl): 0 is dry land
 const TOLD: f64 = 0.15;
+/// How high a spot lies over a pond, m, that is `over` higher than its level and `far` from its bank. Outside its ring, and further than its sheet is drawn, there is
+/// none of its water, however low the ground: the slope from a marsh down to a pond is dry.
+fn stands_over(over: f64, far: f64, inside: impl Fn() -> bool) -> f64 { let dry = (far - PAST) * 0.3; if far > PAST && over < dry && !inside() { dry } else { over } }
 /// Tells the posts of a tile round each pond how high they lie over it, so that whoever paints the ground and whoever plants it finds the waterline to the hand's breadth.
 /// `ground`: its posts first; what a stream's bed was told stays.
 pub async fn shores(t: &Tile, wet: &Wet, ground: &mut [Corner]) {
@@ -82,6 +83,7 @@ pub async fn shores(t: &Tile, wet: &Wet, ground: &mut [Corner]) {
             let over = y - p.at(x, -z);
             if over >= HIGH || c.n[3] < 0 { continue }
             let far = near.iter().map(|[a, b]| { let d = [b[0] - a[0], b[1] - a[1]]; let k = (((x - a[0]) * d[0] + (z - a[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(1e-9)).clamp(0.0, 1.0); (x - a[0] - d[0] * k).long(z - a[1] - d[1] * k) }).fold(f64::MAX, f64::min);
+            let over = stands_over(over, far, || p.has(x, -z));
             let here = if far < ROUND || p.has(x, -z) { 1.0 } else { 1.0 - (far - ROUND) / LESS };
             if here > 0.0 { c.n[3] = c.n[3].max((((HIGH - over) / 2.0 / HIGH).min(1.0) * here * TOLD * 32767.0) as i16) }
         }
@@ -221,6 +223,12 @@ async fn slices(ring: &[P], tile: &[P], mut put: impl FnMut([P; 4]) + Send) {
             put([[x(&l, c[0]), c[0]], [x(&r, c[0]), c[0]], [x(&l, c[1]), c[1]], [x(&r, c[1]), c[1]]]);
         }
     }
+}
+#[test]
+fn a_slope_below_a_marsh_is_dry() {
+    // under its water inside its ring, and as far out as its sheet goes; further out no more, and where it lies high anyway nothing changes
+    assert_eq!([(-0.8, 9.0, true), (-0.8, 1.0, false), (0.6, 3.0, false)].map(|(over, far, inside)| stands_over(over, far, || inside)), [-0.8, -0.8, 0.6]);
+    assert!(stands_over(-0.8, 4.0, || false) > 0.4 && stands_over(-0.8, PAST + 0.01, || false) >= 0.0);
 }
 #[test]
 fn a_pond_is_cut_at_the_edge_of_its_tile() {
