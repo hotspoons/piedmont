@@ -33,9 +33,9 @@ fn words(slug: &str) -> String {
 const YEARS: std::ops::RangeInclusive<i64> = 1900..=2100;
 const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 /// what stands beside the small map and round it, by the names of `World::hides`
-const SHOWN: &[(&str, &str)] = &[("minimap", "Minimap"), ("street-names", "Street name"), ("height", "Elevation"), ("heading", "Heading"), ("speed", "Speed"), ("gear", "Gear"), ("goals", "Goals and score"), ("way", "Directions to the next goal")];
+const SHOWN: &[(&str, &str)] = &[("minimap", "Minimap"), ("street-names", "Street name"), ("height", "Elevation"), ("heading", "Heading"), ("speed", "Speed"), ("gear", "Gear"), ("goals", "Goals and score"), ("way", "Directions to the next goal"), ("arrow", "Direction arrow"), ("beacon", "Marker over your car"), ("race-card", "Race details and split times"), ("race-sounds", "Race sounds")];
 /// what the world is made of, by the same
-const LAYERS: &[(&str, &str)] = &[("trees", "Trees"), ("grass", "Grass"), ("buildings", "Buildings"), ("traffic", "Traffic"), ("signals", "Traffic lights")];
+const LAYERS: &[(&str, &str)] = &[("trees", "Trees"), ("grass", "Grass"), ("buildings", "Buildings"), ("traffic", "Traffic"), ("signals", "Traffic lights"), ("gates", "Race gates"), ("road-guides", "Chevrons on the road")];
 /// how well a place is kept (world/upkeep.ts), and what the shaders make of it (`amount` of stuff.wgsl)
 const UPKEEP: [(&str, f64); 4] = [("idyllic", -1.0), ("lived in", 0.0), ("worn", 0.28), ("neglected", 0.65)];
 /// what the water mirrors, by `mirror` of the water's numbers
@@ -137,12 +137,12 @@ pub struct Menu {
     /// the tuning panel; open while the menu is not
     pub(crate) tuner: Tuner,
     governor: Governor,
-    games: Vec<Played>, game: usize, /** a race is on */ race: bool, vehicles: Vec<(String, String, Group)>, map: usize, vehicle: usize, part: Part, row: usize, /** another season is wanted once whoever goes through the months has come to rest: all that grows is made anew for it */ due: Option<(Part, usize)>, keys: Page, /** which of the player's keys these are, for a world that has not got them yet */ bound: u32, was: Pad, held: Option<(Act, f64)>, /** a pad's button that closed it is still down */ rests: bool, why: String,
+    games: Vec<Played>, game: usize, /** a race is on */ race: bool, vehicles: Vec<(String, String, Group)>, /** and their pictures */ pics: Vec<Option<char>>, map: usize, vehicle: usize, part: Part, row: usize, /** another season is wanted once whoever goes through the months has come to rest: all that grows is made anew for it */ due: Option<(Part, usize)>, keys: Page, /** which of the player's keys these are, for a world that has not got them yet */ bound: u32, was: Pad, held: Option<(Act, f64)>, /** a pad's button that closed it is still down */ rests: bool, why: String,
     /// how it stood when it was drawn last, where the mouse was, the slider it holds, and whether a pad was the last to choose
     look: RefCell<Motion>, mouse: [f32; 2], grip: Option<(usize, [f32; 2])>, padded: bool,
 }
 impl Menu {
-    pub fn new(now: Settings, quits: bool) -> Menu { Menu { open: false, now, asks: vec![], changed: false, maps: vec![], playing: String::new(), full: None, picks: vec![], quits, tuner: Tuner::default(), governor: Governor::default(), games: games(), game: 0, race: false, vehicles: vec![], map: 0, vehicle: 0, part: Part::Main, row: 0, due: None, clock: None, blip: None, still: None, keys: Page::default(), bound: 1, was: Pad::default(), held: None, rests: false, why: String::new(), look: RefCell::default(), mouse: [-1.0; 2], grip: None, padded: false } }
+    pub fn new(now: Settings, quits: bool) -> Menu { Menu { open: false, now, asks: vec![], changed: false, maps: vec![], playing: String::new(), full: None, picks: vec![], quits, tuner: Tuner::default(), governor: Governor::default(), games: games(), game: 0, race: false, vehicles: vec![], pics: vec![], map: 0, vehicle: 0, part: Part::Main, row: 0, due: None, clock: None, blip: None, still: None, keys: Page::default(), bound: 1, was: Pad::default(), held: None, rests: false, why: String::new(), look: RefCell::default(), mouse: [-1.0; 2], grip: None, padded: false } }
     fn rows(&self) -> Vec<Row> { self.of(self.part) }
     fn of(&self, part: Part) -> Vec<Row> {
         use Row::*;
@@ -169,6 +169,7 @@ impl Menu {
         if !on { return }
         w.input.let_go();
         self.vehicles = w.offered().into_iter().filter_map(|i| { let n = w.library.resolve(&i).ok()?["name"].as_str().map_or(i.clone(), String::from); let g = w.library.group(&i); Some((i, n, g)) }).collect();
+        self.pics = self.vehicles.iter().map(|v| w.library.row(&v.0).ok().and_then(|r| crate::ways::of(&r))).collect();
         self.vehicle = self.vehicles.iter().position(|v| v.0 == w.mode()).unwrap_or(0);
         self.here();
         self.game = self.games.iter().position(|g| g.id == self.playing).unwrap_or(0);
@@ -437,7 +438,7 @@ impl Menu {
             Row::AGame(k) => { let g = &self.games[k]; let on = g.id == self.playing; Item { value: if on { "Current".into() } else { String::new() }, ..i("", &g.title, Kind::Act, &if on && !g.id.is_empty() { format!("{} Select it to start over.", g.about) } else { g.about.clone() }) } }
             Row::Over(g) => i("", g.name(), Kind::Head, ""),
             Row::Invert(pad) => i("", if pad { "Invert camera Y (controller)" } else { "Invert camera Y (mouse)" }, Kind::Switch(if pad { n.invert_pad } else { n.invert_mouse }), "Affects only the camera, not flight controls"),
-            Row::AVehicle(k) => { let v = &self.vehicles[k]; Item { value: if v.0 == w.mode() { "Current".into() } else { String::new() }, ..i("", &v.1, Kind::Act, "") } }
+            Row::AVehicle(k) => { let v = &self.vehicles[k]; Item { pic: self.pics.get(k).copied().flatten(), value: if v.0 == w.mode() { "Current".into() } else { String::new() }, ..i("", &v.1, Kind::Act, "") } }
             Row::Weather => i("", "Weather", Kind::Step(cap(w.weather.choice.name())), ""),
             Row::Puddles => i("", "Always show puddles", Kind::Switch(n.puddles), "Standing water on the streets in any weather, not just after rain"),
             Row::Hour => { let h = hour(w).1; i("", "Time of day", Kind::Step(format!("{:02}:{:02}", h as u32, (h.fract() * 60.0) as u32)), "Solar time: the sun is highest at 12:00") }
