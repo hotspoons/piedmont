@@ -2890,6 +2890,7 @@ name = "piedmont-engine"
 version = "0.0.0"
 dependencies = [
  "piedmont-core",
+ "piedmont-make",
  "piedmont-os",
  "piedmont-tune",
  "rapier3d",
@@ -2929,6 +2930,10 @@ dependencies = [
  "piedmont",
  "piedmont-guest",
 ]
+
+[[package]]
+name = "piedmont-make"
+version = "0.0.0"
 
 [[package]]
 name = "piedmont-mixer"
@@ -2983,6 +2988,7 @@ name = "piedmont-render"
 version = "0.0.0"
 dependencies = [
  "naga",
+ "piedmont-make",
  "piedmont-tune",
  "wgpu",
 ]
@@ -3039,6 +3045,7 @@ dependencies = [
  "libc",
  "piedmont-core",
  "piedmont-engine",
+ "piedmont-make",
  "piedmont-os",
  "piedmont-render",
  "piedmont-tune",

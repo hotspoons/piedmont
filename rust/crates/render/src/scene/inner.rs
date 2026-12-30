@@ -3,9 +3,7 @@
 //! nothing while this is drawn in its stead, and are written back when it is shut.
 use super::*;
 
-/// a door's leaf, or half of one, or one section; `kind`: 0 on hinges, 1 slides, 2 goes up in sections. `part`: which half, -1 or 1, or how high a section's middle is, m. `at`: the middle of the sill, `out`: the way out of the wall, x and z; `size`: of the whole door; `head`: m of room over it
-#[derive(Clone, Debug)]
-pub struct Leaf { pub v: Vec<House>, pub kind: u8, pub part: f32, pub at: [f32; 3], pub out: [f32; 2], pub size: [f32; 2], pub head: f32 }
+pub use piedmont_make::Leaf;
 /// All of these are triangles, corner by corner. `show`: what is seen from the street, the first `plain` of it as a house is painted and the rest as a front; `leaves`: of each door; `lamps`: with the storey each is on; `whole`: its corners as the piece has them.
 #[derive(Clone, Debug)]
 pub struct Inner { pub show: Vec<House>, pub plain: u32, pub rooms: Vec<House>, pub leaves: Vec<Vec<Leaf>>, pub things: Vec<Block>, pub lamps: Vec<(usize, Lamp)>, pub round: ([f32; 3], f32), pub whole: Vec<House> }
