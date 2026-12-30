@@ -1,7 +1,7 @@
 //! What is written on the map is made of: its icons, which are the web game's (icons.txt, rust/tools/map-icons.mjs), and
 //! the letters of the HUD's heavier font. Each is a square of numbers that say how far a place is from the edge of
 //! the shape, so that one serves every size and its edge is sharp in all of them.
-use crate::letters::SEMI;
+use crate::letters::{self, SEMI};
 use ab_glyph::{Font, FontRef, OutlineCurve};
 use piedmont_engine::files::breath;
 use std::sync::OnceLock;
@@ -10,9 +10,9 @@ use std::sync::OnceLock;
 const ICON: usize = 64;
 const LETTER: usize = 48;
 const WIDE: usize = 1024;
-const TOP: usize = 192;
+const TOP: usize = 256;
 const ACROSS: usize = WIDE / LETTER;
-pub const SIZE: [u32; 2] = [WIDE as u32, 704];
+pub const SIZE: [u32; 2] = [WIDE as u32, 768];
 /// dots of an icon's square, and of a letter's, from the edge of a shape to nothing at all
 const SOFT: f32 = 8.0;
 /// the part of an icon's square that its box of 512 is, and the same for a letter's box
@@ -20,13 +20,14 @@ const PART: f32 = 0.8;
 /// how large a letter's box is, in ems, and how high over the line its middle is: half way up a capital
 pub const BOX: f32 = 1.28;
 const MID: f32 = 0.35;
-const NAMES: &str = include_str!("icons.txt");
+/// the map's own, and then those of the ways to get about
+fn names() -> impl Iterator<Item = &'static str> { include_str!("icons.txt").lines().chain(letters::ways()) }
 
 /// the letters there are: as they are written, from the space on, and what the maps of Europe need
 fn letters() -> impl Iterator<Item = char> { (' '..='~').chain('\u{a0}'..='\u{ff}') }
 pub async fn make() -> Vec<u8> {
     let mut out = vec![0u8; WIDE * SIZE[1] as usize];
-    for (n, l) in NAMES.lines().enumerate() {
+    for (n, l) in names().enumerate() {
         let rings: Vec<Vec<[f32; 2]>> = l.split_once(' ').map_or("", |l| l.1).split(';').map(|r| r.split(' ').filter_map(|p| { let (x, y) = p.split_once(',')?; Some([x.parse().ok()?, y.parse().ok()?]) }).collect()).collect();
         let edges: Vec<[[f32; 2]; 2]> = rings.iter().flat_map(|r| (0..r.len()).map(|i| [r[i], r[(i + 1) % r.len()]])).collect();
         let (x0, y0) = (n * ICON % WIDE, n * ICON / WIDE * ICON);
@@ -90,7 +91,7 @@ fn far(edges: &[[[f32; 2]; 2]], p: [f32; 2]) -> f32 {
 /// where on the shapes one is, its middle and half its side, 0 to 1; and how large that square is beside the thing in it
 fn square(x: usize, y: usize, side: usize) -> ([f32; 2], [f32; 2]) { let s = side as f32 / 2.0; ([(x as f32 + s) / WIDE as f32, (y as f32 + s) / SIZE[1] as f32], [s / WIDE as f32, s / SIZE[1] as f32]) }
 pub const ROUND: f32 = 1.0 / PART;
-pub fn icon(name: &str) -> Option<([f32; 2], [f32; 2])> { NAMES.lines().position(|l| l.split(' ').next() == Some(name)).map(|n| square(n * ICON % WIDE, n * ICON / WIDE * ICON, ICON)) }
+pub fn icon(name: &str) -> Option<([f32; 2], [f32; 2])> { names().position(|l| l.split(' ').next() == Some(name)).map(|n| square(n * ICON % WIDE, n * ICON / WIDE * ICON, ICON)) }
 /// which of the letters it is; what is not among them is a question mark
 fn number(c: char) -> usize {
     let c = match c { '\u{2019}' | '\u{2018}' => '\'', '\u{2013}' | '\u{2014}' | '\u{2212}' => '-', c => c };
@@ -113,7 +114,7 @@ mod tests {
         assert!(at(i, -1.0, 0.0) > 128 && at(i, 16.0, 0.0) < 100);
         assert!(wide('W') > 1.5 * wide('i') && wide('\u{4e00}') == wide('?'));
         assert!(icon("health").is_some() && icon("pin").is_some() && icon("nothing").is_none());
-        for l in NAMES.lines() { let n = l.split(' ').next().unwrap(); let (m, h) = icon(n).unwrap(); let (x, y) = (((m[0] - h[0]) * WIDE as f32) as usize, ((m[1] - h[1]) * SIZE[1] as f32) as usize); let ink = (0..ICON * ICON).filter(|k| v[(y + k / ICON) * WIDE + x + k % ICON] > 128).count(); assert!((ICON * ICON / 24..ICON * ICON * 3 / 5).contains(&ink), "{n}: {ink}") }
-        assert!(NAMES.lines().count() * ICON * ICON <= WIDE * TOP && letters().count().div_ceil(ACROSS) * LETTER <= SIZE[1] as usize - TOP);
+        for l in names() { let n = l.split(' ').next().unwrap(); let (m, h) = icon(n).unwrap(); let (x, y) = (((m[0] - h[0]) * WIDE as f32) as usize, ((m[1] - h[1]) * SIZE[1] as f32) as usize); let ink = (0..ICON * ICON).filter(|k| v[(y + k / ICON) * WIDE + x + k % ICON] > 128).count(); assert!((ICON * ICON / 24..ICON * ICON * 3 / 5).contains(&ink), "{n}: {ink}") }
+        assert!(names().count() * ICON * ICON <= WIDE * TOP && letters().count().div_ceil(ACROSS) * LETTER <= SIZE[1] as usize - TOP);
     }
 }

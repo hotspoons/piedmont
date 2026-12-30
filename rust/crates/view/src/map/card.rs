@@ -61,7 +61,7 @@ pub fn panels(p: &mut Pen, a: &Atlas, w: &World, marks: &[Mark]) -> Vec<Button> 
     let edge = Some((2.0 * u, rgba(0x1b1f22, 0.9)));
     if let Some(s) = &w.site { p.turned(&crate::menu::called(&s.name), e, e + 14.0 * u, 24.0 * u, 0.0, Side::Left, rgba(PALE, 1.0), edge) }
     let you = super::place(w).0;
-    let rows = std::iter::once(("You", you.at, None)).chain(marks.iter().filter(|m| !m.label.is_empty() && m.kind != Kind::Stunt).take(9).map(|m| (m.label.as_str(), m.at, Some(m.kind))));
+    let rows = std::iter::once(("You", you.at, None)).chain(marks.iter().filter(|m| !m.label.is_empty() && m.kind != Kind::Stunt).take(9).map(|m| (m.label.as_str(), m.at, Some((m.kind, m.icon)))));
     if !narrow { for (i, (s, at, kind)) in rows.enumerate() {
         let (x, y) = (e - 8.0 * u, e + 38.0 * u + i as f64 * 31.0 * u);
         let s: String = s.chars().take(34).collect();
@@ -69,8 +69,9 @@ pub fn panels(p: &mut Pen, a: &Atlas, w: &World, marks: &[Mark]) -> Vec<Button> 
         let (cx, cy) = (x + 16.0 * u, y + 15.0 * u);
         match kind {
             None => p.poly(&[[cx, cy - 7.0 * u], [cx + 6.0 * u, cy + 6.0 * u], [cx - 6.0 * u, cy + 6.0 * u]], rgba(0xffffff, 1.0)),
-            Some(Kind::Goal | Kind::Own | Kind::Other) => { let r = 6.0 * u; p.poly(&[[cx, cy - r], [cx + r, cy], [cx, cy + r], [cx - r, cy]], rgba(SAND, 1.0)) }
-            Some(k) => p.disc(cx, cy, 5.0 * u, rgba(if k == Kind::Yours { 0xffffff } else { 0x7fd6a2 }, 1.0)),
+            Some((Kind::Goal | Kind::Own | Kind::Other, _)) => { let r = 6.0 * u; p.poly(&[[cx, cy - r], [cx + r, cy], [cx, cy + r], [cx - r, cy]], rgba(SAND, 1.0)) }
+            Some((_, pic)) if !pic.is_empty() => p.icon(pic, cx, cy, 18.0 * u, rgba(0xffffff, 1.0), Some((2.0 * u, rgba(0x1b1f22, 0.9)))),
+            Some((k, _)) => p.disc(cx, cy, 5.0 * u, rgba(if k == Kind::Yours { 0xffffff } else { 0x7fd6a2 }, 1.0)),
         }
         p.turned(&s, x + 32.0 * u, cy, 14.0 * u, 0.0, Side::Left, rgba(PALE, 1.0), edge);
     } }
