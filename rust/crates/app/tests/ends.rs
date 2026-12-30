@@ -44,7 +44,7 @@ fn drive(w: &World, all: &[Option<P>], mut y: f64) -> Option<(usize, String)> {
             Some((far, _, _)) if far - 0.75 < LEAST => { (y, deep) = (y + 0.75 - far, 0.0) }
             // (a gap that a wheel does not go down)
             _ if deep < 0.3 => deep += STEP,
-            hole => return Some((i, hole.map_or("there is no floor".into(), |h| format!("it goes down {:.1} m from {y:.1}, and the ground is at {:.1?}", h.0 - 0.75, w.ground(q[0], q[1]))))),
+            hole => return Some((i, hole.map_or("there is no floor".into(), |h| format!("it goes down {:.1} m from {y:.1}, and the map's ground, each half metre from there on, is at {:.1?}", h.0 - 0.75, all[i..].iter().step_by(2).take(8).map_while(|q| q.and_then(|q| w.ground(q[0], q[1]))).collect::<Vec<_>>())))),
         }
     }
     None

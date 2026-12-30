@@ -104,13 +104,17 @@ pub(crate) fn streets_over(roads: &mut [Value]) {
         let l = &lines[i];
         if l.len() < 2 { continue }
         let mut said = vec![];
-        for s in spans(&roads[i], "under_s").into_iter().flatten() {
+        for (s, other) in spans(&roads[i], "under_s").into_iter().flat_map(|[a, b]| [(a, b), (b, a)]) {
             let k = l.partition_point(|a| a.1 < s).clamp(1, l.len() - 1);
             let (a, b) = (l[k - 1], l[k]);
             let t = ((s - a.1) / (b.1 - a.1).max(1e-6)).clamp(0.0, 1.0);
             let (p, y) = ([a.0[0] + (b.0[0] - a.0[0]) * t, a.0[1] + (b.0[1] - a.0[1]) * t], a.2 + (b.2 - a.2) * t);
             let e = (b.1 - a.1).max(1e-6);
             let d = [(b.0[0] - a.0[0]) / e, (b.0[1] - a.0[1]) / e];
+            // (the hole leans as the road does behind its end: `mouths`)
+            let high = |s: f64| { let k = l.partition_point(|a| a.1 < s).clamp(1, l.len() - 1); let (a, b) = (l[k - 1], l[k]); a.2 + (b.2 - a.2) * ((s - a.1) / (b.1 - a.1).max(1e-6)).clamp(0.0, 1.0) };
+            let inner = if other > s { (s + CUT).min(other) } else { (s - CUT).max(other) };
+            let slope = (high(inner) - y) / (if inner < s { -1.0 } else { 1.0 } * (inner - s).abs().max(1.0));
             let mut least = f64::MAX;
             for (j, o) in lines.iter().enumerate() { if j != i { for w in o.windows(2) {
                 let (reach, half) = (CUT + wide[j], wide[i] + LEDGE + wide[j]);
@@ -119,6 +123,7 @@ pub(crate) fn streets_over(roads: &mut [Value]) {
                     let t = (m as f64 / (w[1].1 - w[0].1).max(1e-6)).min(1.0);
                     let q = [0, 1].map(|k| w[0].0[k] + (w[1].0[k] - w[0].0[k]) * t - p[k]);
                     let (s, h) = (w[0].1 + (w[1].1 - w[0].1) * t, w[0].2 + (w[1].2 - w[0].2) * t - y);
+                    let h = h - slope * (q[0] * d[0] + q[1] * d[1]);
                     let near = (q[0] * d[0] + q[1] * d[1]).abs() < reach && (q[1] * d[0] - q[0] * d[1]).abs() < half;
                     if near && h > ROOM_LEAST + 0.3 && !off[j].iter().any(|u| s > u[0] && s < u[1]) { least = least.min(h) }
                 }
@@ -282,6 +287,11 @@ mod tests {
     #[test]
     fn a_street_that_passes_over_the_way_in_keeps_its_ground() {
         let across = |x: f64, y: f64| json!({ "id": format!("a{x}"), "highway": "residential", "lanes": 2, "coords": [[x, -50.0, y], [x, 50.0, y]] });
+        // (one that climbs out at a slope: the hole leans with it, and stays below the street all the same)
+        let mut steep = vec![json!({ "id": "r1", "highway": "primary", "lanes": 2, "under_s": [[40.0, 100.0]], "coords": (0..21).map(|i| [f64::from(i) * 10.0, 0.0, f64::from(i)]).collect::<Vec<_>>() }), across(106.0, 16.0)];
+        streets_over(&mut steep);
+        let least = steep[0]["over_s"][0][1].as_f64().unwrap();
+        assert!((least - 5.4).abs() < 0.01, "{least}");
         // one at its end, 6 m up; one that is far off; one that crosses it as low as it lies
         let mut all = vec![
             json!({ "id": "r1", "highway": "primary", "lanes": 2, "under_s": [[40.0, 100.0]], "coords": (0..21).map(|i| [f64::from(i) * 10.0, 0.0, 0.0]).collect::<Vec<_>>() }),
