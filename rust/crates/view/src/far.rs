@@ -14,13 +14,14 @@ const UNDER: f64 = 1500.0;
 /// m over the ground: from there on coarse ground is drawn over a few fine tiles rather than a hole beside them
 const ALOFT: f64 = 250.0;
 #[derive(Default)]
-pub(crate) struct Fars { wanted: Vec<Id>, asked: BTreeSet<Id>, have: BTreeSet<Id>, /** would not load */ broken: BTreeSet<Id>, /** what is drawn is to be thought over */ stale: bool, near: BTreeSet<(u32, u32)>, /** what is wanted from where the eye is */ seen: Vec<Id>, /** somebody flies to a far place; and is high up */ aloft: bool, high: bool }
+pub(crate) struct Fars { /** the map was told that somebody new asks */ begun: bool, wanted: Vec<Id>, asked: BTreeSet<Id>, have: BTreeSet<Id>, /** would not load */ broken: BTreeSet<Id>, /** what is drawn is to be thought over */ stale: bool, near: BTreeSet<(u32, u32)>, /** what is wanted from where the eye is */ seen: Vec<Id>, /** somebody flies to a far place; and is high up */ aloft: bool, high: bool }
 impl Fars {
     pub fn waiting(&self) -> usize { self.asked.len() }
     pub fn done(&self) -> usize { self.have.len() }
     /// `near`: the tiles one drives on that are on the card; `busy`: how many more are being made; `up`: how high over the ground one is, m
     #[allow(clippy::too_many_arguments)]
     pub fn sync(&mut self, scene: &mut Scene, site: &mut Site, files: &mut dyn Files<Made>, near: impl Iterator<Item = (u32, u32)>, busy: usize, up: f64, all: bool) {
+        if !std::mem::replace(&mut self.begun, true) { site.outer.forget() }
         // (whoever flies over the map to a far place sees the far ground first, and from where they are)
         let [x, z] = site.eye.unwrap_or(site.last());
         let off = if site.eye.is_some() { 0.0 } else { 1e6 };

@@ -84,3 +84,23 @@ fn no_sky_shows_between_two_tiles() {
     println!("borders of two coarse tiles, of a coarse and a fine one, of two fine ones: {looked:?}; pictures with a crack: {}, the worst (dots, tile, side, fine ones, where) {:?}", bad.len(), &bad[..bad.len().min(8)]);
     assert!(looked.iter().sum::<usize>() > 8 && bad.is_empty());
 }
+
+/// One who makes a scene anew of a map that is open already, as a page does after its card was lost, and has not moved since.
+#[test]
+#[ignore = "needs a baked map and a card, or VK_DRIVER_FILES with one of software"]
+fn a_second_scene_has_the_far_ground_too() {
+    let map = std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/crofton-md".into());
+    let (site, files): (Site, Place) = piedmont_os::map(&Place::find(&map, None).unwrap()).unwrap();
+    let mut g = Game::new(Start { traffic: 0, ..Start::default() }, Some(site)).unwrap();
+    g.registry.now = piedmont_os::now;
+    g.ready(true).unwrap();
+    let gpu = gpu::open(gpu::instance(gpu::backends(None).unwrap()), None, false).unwrap().0;
+    let mut far = || {
+        let mut s = Scene::new(&gpu, COLOR, &piedmont_view::stuff());
+        Dress::new(Box::new(Disk::new(&files, "scene")), 200.0, 1).sync(&gpu, &mut s, g.world.site.as_mut(), true);
+        s.holds().iter().find(|h| h.0 == "far").unwrap().1
+    };
+    let (first, second) = (far(), far());
+    assert!(first > 0, "the map has no far ground");
+    assert_eq!(first, second, "bytes of far ground in the first scene and in the second");
+}
