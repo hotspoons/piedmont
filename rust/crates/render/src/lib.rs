@@ -76,14 +76,14 @@ impl Gpu {
         e.copy_texture_to_buffer(t.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &back, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(line), rows_per_image: None } }, t.size());
         self.queue.submit([e.finish()]);
         back.slice(..).map_async(wgpu::MapMode::Read, move |r| done(r.is_ok()));
-        Copy { back, line, size }
+        Copy { back, line, size, red: if matches!(t.format(), wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Rgba8UnormSrgb) { 0 } else { 2 } }
     }
 }
-pub struct Copy { back: wgpu::Buffer, line: u32, pub size: [u32; 2] }
+pub struct Copy { back: wgpu::Buffer, line: u32, pub size: [u32; 2], /** which of a dot's bytes is red: a window may have them the other way round */ red: usize }
 impl Copy {
     /// red, green and blue of each dot, from the top left
     pub fn rgb(&self) -> Result<Vec<u8>, String> {
         let data = self.back.slice(..).get_mapped_range().map_err(|e| format!("{e:?}"))?;
-        Ok(data.chunks(self.line as usize).flat_map(|l| l[..(self.size[0] * 4) as usize].chunks(4).flat_map(|p| [p[2], p[1], p[0]])).collect())
+        Ok(data.chunks(self.line as usize).flat_map(|l| l[..(self.size[0] * 4) as usize].chunks(4).flat_map(|p| [p[self.red], p[1], p[2 - self.red]])).collect())
     }
 }
