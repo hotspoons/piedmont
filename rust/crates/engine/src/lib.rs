@@ -5,7 +5,9 @@
 pub use rapier3d;
 pub mod zones;
 pub mod points;
+pub mod legs;
 pub mod level;
+pub mod hunt;
 pub mod moorings;
 pub mod armout;
 pub mod arms;
