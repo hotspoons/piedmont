@@ -197,7 +197,7 @@ impl Input {
         for c in codes {
             if self.held.as_ref().is_some_and(|h| h.what == "recover") || self.claimed.is_some() || !self.went_down(&c) { continue }
             let has = |a: &str| Self::codes(&self.pads, a).any(|k| *k == c);
-            let blow = self.scheme == "foot" && has("heavy") && self.hands && !self.door;
+            let blow = self.scheme == "foot" && has("heavy") && self.fists() && !self.door;
             match (has("enter"), has("recover")) {
                 (true, _) if blow => {}
                 (true, _) if self.door => { self.claimed = Some(c); self.answer = Some("enter") }
@@ -225,13 +225,21 @@ impl Input {
     pub fn is_down(&self, code: &str) -> bool { if Self::is_pad(code) { Self::button(&self.pad, code) > 0.5 } else { self.down.contains(code) } }
     pub fn went_down(&self, code: &str) -> bool { if Self::is_pad(code) { Self::button(&self.pad, code) > 0.5 && Self::button(&self.was, code) <= 0.5 } else { self.now.contains(code) } }
     fn codes<'a>(t: &'a BTreeMap<String, Vec<String>>, action: &str) -> impl Iterator<Item = &'a String> + use<'a> { t.get(action).into_iter().flatten() }
+    /// there is somebody to hit, and something to do it with: whoever is an animal, or sits on one, has the buttons for other things
+    fn fists(&self) -> bool { self.hands && !self.beast }
+    /// Is this what a button is for that is two things? A gun is held out of a car or from a saddle with the one that is the next weapon on foot.
+    fn meant(&self, a: &str) -> bool {
+        let saddle = self.beast && self.scheme == "foot";
+        match a { "pause" | "confirm" => false, "fire" | "gun" if saddle => true, "nextWeapon" if saddle => false, _ => used(&self.scheme, a) && (self.fists() || !FIGHT.contains(&a)) }
+    }
     /// Is this control's to hear: not one of another scheme's, and not a code that the scheme has for something of its own.
     fn hears(&self, t: &BTreeMap<String, Vec<String>>, action: &str, code: &str) -> bool {
         if self.claimed.as_deref() == Some(code) || !self.free(code) { return false }
         if BEAST.contains(&action) { return self.beast }
         if self.beast && BEAST.iter().any(|a| Self::codes(t, a).any(|c| c == code)) { return false }
-        if own(&self.scheme, action) || (action == "run" && self.afoot) { return self.hands || !FIGHT.contains(&action) }
-        !special(action) && !t.iter().any(|(a, c)| c.iter().any(|c| c == code) && own(&self.scheme, a) && (self.hands || !FIGHT.contains(&a.as_str())))
+        if own(&self.scheme, action) || (action == "run" && self.afoot) { return self.fists() || !FIGHT.contains(&action) }
+        if !self.meant(action) && t.iter().any(|(a, c)| c.iter().any(|c| c == code) && self.meant(a)) { return false }
+        !special(action) && !t.iter().any(|(a, c)| c.iter().any(|c| c == code) && own(&self.scheme, a) && (self.fists() || !FIGHT.contains(&a.as_str())))
     }
     fn key(&self, action: &str) -> bool { Self::codes(&self.keys, action).any(|c| self.down.contains(c) && self.free(c)) }
     /// the pad's share, whoever else has the button
