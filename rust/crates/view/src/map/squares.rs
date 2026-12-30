@@ -42,6 +42,8 @@ pub struct Squares {
     bare: bool,
     /// what did not come: how often, and from which picture on it is asked for again
     lost: HashMap<u64, (usize, u64)>,
+    /// of the last picture: the size of its squares and which they are, each with its middle; and what was drawn
+    sought_for: (usize, Vec<(u64, [f64; 2])>), drawn: Vec<u64>,
     /// the roads of the whole map, once somebody has wanted to go somewhere; none in it: it has none
     graph: Option<Option<Arc<Graph>>>, reading: bool, seek: Option<Ask>, seeking: bool,
     /// a way that was looked for
@@ -57,6 +59,7 @@ pub struct Squares {
     pub part: bool, /** how often the roads' file did not come */ roadless: usize,
 }
 fn meets(a: Box4, b: Box4) -> bool { a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1] }
+fn inside(b: Box4, p: [f64; 2]) -> bool { p[0] >= b[0] && p[0] < b[2] && p[1] >= b[1] && p[1] < b[3] }
 fn of(side: f64, x: i32, y: i32) -> Box4 { let (x, y) = (f64::from(x) * side, f64::from(y) * side); [x, y, x + side, y + side] }
 /// the squares there are of one size that a box touches; none: more than `most`
 fn across(l: &Level, b: Box4, sees: &dyn Fn(Box4) -> bool, most: usize) -> Option<Vec<(i32, i32)>> {
@@ -75,7 +78,7 @@ fn choose(levels: &[Level], b: Box4, sees: &dyn Fn(Box4) -> bool, most: usize) -
 }
 
 impl Squares {
-    pub fn new(files: Box<dyn Files<Made>>) -> Self { Squares { files, stage: Stage::New, index: None, why: None, held: HashMap::new(), asked: HashSet::new(), shown: vec![], wet: vec![], turn: 0, bare: false, lost: HashMap::new(), graph: None, reading: false, seek: None, seeking: false, way: None, races: None, raced: None, racing: false, names: vec![], unread: vec![], naming: 0, about: vec![], named: HashMap::new(), streets: false, part: false, roadless: 0 } }
+    pub fn new(files: Box<dyn Files<Made>>) -> Self { Squares { files, stage: Stage::New, index: None, why: None, held: HashMap::new(), asked: HashSet::new(), shown: vec![], wet: vec![], turn: 0, sought_for: (0, vec![]), drawn: vec![], bare: false, lost: HashMap::new(), graph: None, reading: false, seek: None, seeking: false, way: None, races: None, raced: None, racing: false, names: vec![], unread: vec![], naming: 0, about: vec![], named: HashMap::new(), streets: false, part: false, roadless: 0 } }
     /// is anything still to come for the last picture
     pub fn waiting(&self) -> bool { self.stage == Stage::Asked && self.why.is_none() || !self.asked.is_empty() || self.seeking }
     /// is anything being made, for a picture or not
@@ -231,6 +234,7 @@ impl Squares {
                 Made::Cell(id, Some(Box::new(build(&items, b, coarse).await)))
             }));
         }
+        self.sought_for = (level, base.iter().filter(|b| !ix.whole.is_empty() && b.0 >> 56 == WHOLE).map(|b| { let q = of(ix.side, b.1.0, b.1.1); (b.0, [(q[0] + q[2]) / 2.0, (q[1] + q[3]) / 2.0]) }).chain(want.iter().copied()).collect());
         let mut list: Vec<u64> = base.iter().map(|b| b.0).collect();
         list.extend(Self::over(&self.held, &mut self.shown, want.iter().map(|w| w.0).collect()));
         // last, so that it lies over the woods and lawns that reach into it, and under everything built
@@ -256,7 +260,16 @@ impl Squares {
             if meets(h.cell.reach, b) { out.push((k, [(h.cell.mid[0] - l.x) as f32, (h.cell.mid[1] - l.y) as f32])) }
         }
         self.trim(s);
+        self.drawn = out.iter().map(|o| o.0).collect();
         out
+    }
+    /// for whoever asks how things stand: the size of the squares in the last picture (0: the finest), how many of them the map has there, how many of those are not here, and for how many of these nothing else is drawn either
+    pub fn lacks(&self) -> [usize; 4] {
+        let held = |k: &u64| self.held.contains_key(k);
+        let over = |p: [f64; 2]| self.drawn.iter().filter(|k| **k >> 56 < WHOLE).filter_map(|k| self.held.get(k)?.as_ref()).any(|h| inside(h.cell.own, p));
+        let (level, all) = &self.sought_for;
+        let none: Vec<_> = all.iter().filter(|w| !held(&w.0)).collect();
+        [*level, all.len(), none.len(), none.iter().filter(|w| !over(w.1)).count()]
     }
     /// what is drawn of the wanted ones: they alone once all of them are there, else the last ones too, under them
     fn over(held: &HashMap<u64, Option<Held>>, shown: &mut Vec<u64>, want: Vec<u64>) -> Vec<u64> {

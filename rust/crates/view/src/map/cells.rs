@@ -145,7 +145,7 @@ pub enum Of { Road, Area, Water }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Place { pub at: [f64; 2], pub icon: &'static str, pub name: Option<Arc<str>>, pub rank: u8 }
 /// `mid`: what its corners are told from; `reach`: how far its drawing really goes, for a wood begins here and ends three squares on
-pub struct Cell { pub mid: [f64; 2], pub reach: Box4, pub sheet: Sheet, pub names: Vec<Name>, pub places: Vec<Place> }
+pub struct Cell { pub mid: [f64; 2], /** the square itself */ pub own: Box4, pub reach: Box4, pub sheet: Sheet, pub names: Vec<Name>, pub places: Vec<Place> }
 
 /// the parts of squares that a map of one piece is cut into: a line goes to every square it crosses, by the middles of its pieces, everything else to one
 pub async fn cut(items: Vec<Item>, side: f64) -> HashMap<(i32, i32), Vec<Arc<Item>>> {
@@ -336,7 +336,7 @@ impl Making {
 /// a square as it is drawn; `coarse`: of the far levels, whose lines are thinned already
 pub async fn build<I: std::borrow::Borrow<Item>>(items: &[I], b: Box4, coarse: bool) -> Cell {
     let o = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
-    let mut m = Making { b, o, coarse, tol: if coarse { 4.0 } else { 0.35 }, ears: earcut::Earcut::new(), flat: vec![], found: vec![], done: 0, c: Cell { mid: o, reach: b, sheet: Sheet::default(), names: vec![], places: vec![] } };
+    let mut m = Making { b, o, coarse, tol: if coarse { 4.0 } else { 0.35 }, ears: earcut::Earcut::new(), flat: vec![], found: vec![], done: 0, c: Cell { mid: o, own: b, reach: b, sheet: Sheet::default(), names: vec![], places: vec![] } };
     let all = || items.iter().map(|i| i.borrow());
     // (a breath whenever some hundred corners more have been made)
     macro_rules! rest { ($n:expr) => {{ m.done += $n; if m.done > 400 { m.done = 0; breath().await } }} }
