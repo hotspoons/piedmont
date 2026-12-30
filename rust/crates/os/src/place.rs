@@ -7,7 +7,7 @@
 //! A map whose files are named by what is in them (tools/name-files.py) has an `index.json` that says which is which. Then
 //! only that is asked for each time, and what is kept is kept for good: it is the same file in the next bake.
 use piedmont_engine::papers::PAPERS;
-use std::{collections::HashMap, fs, io::Write, path::{Path, PathBuf}, sync::Arc, time::{Duration, SystemTime}};
+use std::{collections::HashMap, fs, io::Write, path::{Path, PathBuf}, sync::{Arc, Mutex, OnceLock}, time::{Duration, SystemTime}};
 
 /// bytes: what all maps together may keep on the disk
 pub const KEEP: u64 = 6 << 30;
@@ -64,7 +64,22 @@ impl Place {
             }
         }
     }
+    /// Another map in the same place, opened once: one drives into it (`piedmont_engine::joined`).
+    fn other(&self, map: &str) -> Result<Place, String> {
+        type All = Mutex<HashMap<String, Arc<Mutex<Option<Place>>>>>;
+        static ALL: OnceLock<All> = OnceLock::new();
+        if !plain(map) { return Err(format!("{map} is no name of a map")) }
+        let at = match self {
+            Place::Folder(d, _) => Place::Folder(d.ancestors().nth(2).ok_or_else(|| format!("no maps beside {}", d.display()))?.join(map).join("web"), Names::default()),
+            Place::Web(w) => Place::Web(Arc::new(Web::new(&format!("{}/{map}/web/", w.base.strip_suffix("/web/").and_then(|b| b.rsplit_once('/')).ok_or_else(|| format!("no maps beside {}", w.base))?.0)))),
+        };
+        let one = ALL.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner()).entry(at.to_string()).or_default().clone();
+        let mut one = one.lock().unwrap_or_else(|e| e.into_inner());
+        if one.is_none() { *one = Some(at.open()?.1) }
+        one.clone().ok_or_else(|| format!("no map called {map}"))
+    }
     pub fn read(&self, name: &str) -> Result<Vec<u8>, String> {
+        if let Some((map, file)) = name.strip_prefix('@').and_then(|n| n.split_once('/')) { return self.other(map)?.read(file) }
         match self {
             Place::Folder(d, names) => { let f = d.join(names.at(name)); fs::read(&f).map_err(|e| format!("{}: {e}", f.display())) }
             Place::Web(w) => {
@@ -228,6 +243,10 @@ mod tests {
         assert_eq!((text.as_str(), p.read("p/a.pack").unwrap(), p.read("p/a.pack").unwrap()), ("{\"a\":1}", b"ground".to_vec(), b"ground".to_vec()));
         // (its index, which it has not, its manifest and one file)
         assert_eq!(asked.load(SeqCst), 3);
+        // (a map beside it by its name, and nothing else that is beside it)
+        assert_eq!(p.read("@town/p/a.pack").unwrap(), b"ground");
+        assert!(p.read("@city/p/a.pack").is_err() && p.read("@../x").is_err() && p.read("@town/../../x").is_err());
+        asked.store(3, SeqCst);
         assert!(p.read("nothing").unwrap_err().ends_with("404") && p.read("page").unwrap_err().contains("web page") && p.read("../../x").unwrap_err().contains("not a file"));
         // it has not changed, and is not sent again
         let n = asked.load(SeqCst);

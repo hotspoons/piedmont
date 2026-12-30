@@ -119,7 +119,10 @@ impl Part {
         p
     }
     /// one square kilometre's file, a few things at a time
-    pub async fn read(bytes: &[u8], whole: bool, up: &Bridges) -> Result<Part, String> {
+    pub async fn read(bytes: &[u8], whole: bool, up: &Bridges) -> Result<Part, String> { Self::read_of(bytes, whole, up, None).await }
+    /// the same of a square of another map, whose places are turned into ours before anything is made of them
+    pub async fn read_of(bytes: &[u8], whole: bool, up: &Bridges, way: Option<&crate::joined::Way>) -> Result<Part, String> {
+        let turn = |mut b: Value| { if let Some(w) = way { w.turn(&mut b) } b };
         let mut p = Part { whole, ..Part::default() };
         let mut j = Json { b: bytes, i: 0 };
         let mut done = 0;
@@ -131,11 +134,11 @@ impl Part {
             if j.peek() == Some(b'[') {
                 j.want(b'[')?;
                 while j.item()? {
-                    let b = j.pick(keys)?;
+                    let b = turn(j.pick(keys)?);
                     if *kind == "branches" { roads.push(b) } else if *kind == "stubs" { stubs.push(b) } else { p.take(kind, &b, up) }
                     if j.i - done > READ { done = j.i; breath().await }
                 }
-            } else { let mut b = j.pick(keys)?; p.take(kind, &b, up); if *kind == "intersections" { crossings = b["list"].take() } done = j.i; breath().await }
+            } else { let mut b = turn(j.pick(keys)?); p.take(kind, &b, up); if *kind == "intersections" { crossings = b["list"].take() } done = j.i; breath().await }
         }
         meet(&mut roads, &crossings, &up.main);
         breath().await;
@@ -143,6 +146,7 @@ impl Part {
         breath().await;
         for (i, b) in roads.iter_mut().enumerate() { feet.say(b); p.take("branches", b, up); if i % 16 == 15 { breath().await } }
         for (i, b) in stubs.iter_mut().enumerate() { feet.say(b); p.take("stubs", b, up); if i % 16 == 15 { breath().await } }
+        if let Some(w) = way { w.name(&mut p) }
         Ok(p)
     }
     /// bytes it holds, nearly

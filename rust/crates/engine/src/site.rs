@@ -2,7 +2,7 @@
 //! `x` is metres east of the map's anchor, `z` metres south, `y` up.
 use piedmont_core::Long;
 use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, pack, terrain::{bytes_slowly, grid_slowly, heights_slowly, rim, stride_for, wall, Grid, Raster}};
-use crate::{doors::Doors, bridge::Bridges, files::{breath, Files, Work}, outer::{self, open, seam, Id, Lie, Look, Outer, Shown}, parked::Group, part::Part, reach::Reach, plan::{network_of, Building, Floors, Plan, Road}, index::{place, Index, Is, Row, Whole}, solid::Posts, streams::Beds, water::{fall, Waters, Wet}};
+use crate::{doors::Doors, bridge::Bridges, files::{breath, Files, Work}, outer::{self, open, seam, Id, Lie, Look, Outer, Shown}, parked::Group, part::Part, reach::Reach, plan::{network_of, Building, Floors, Plan, Road}, index::{place, Found, Index, Is, Row, Whole}, joined::{slot_of, Joined, Owners}, solid::Posts, streams::Beds, water::{fall, Waters, Wet}};
 use serde_json::Value;
 use std::{collections::{BTreeMap, BTreeSet, VecDeque}, ops::Deref, sync::{Arc, Mutex, OnceLock}};
 use wide::{f32x4, f64x2};
@@ -147,7 +147,7 @@ const AGAIN_AT: [u32; 3] = [60, 180, 420];
 /// and what is broken once in so many: a network that was gone for long comes back too
 const ONCE_IN: u32 = 1200;
 /// what was made for the map: a tile of its bytes, or why it was not; what lies on a square kilometre; all that lies near a place; the streets round it as the traffic reads them
-pub enum Ground { Tile(Job, Result<Tile, String>), Cell(Cell, bool, Result<Part, String>), Near(Arc<Plan>, Waters, Beds), Net(String, Floors, Arc<Plan>), /** where on a square there is room for a stunt */ Spots(Cell, Vec<crate::stunts::rule::Spot>), /** how far ground lies that is not the map's own */ Lie(Id, Result<Lie, String>), /** a part of the index */ Index(Id, Result<piedmont_world::block::Block, String>), /** by the time its turn came nobody was near it any more: a tile, or what lies on a cell */ Left(Option<Job>, Option<Cell>) }
+pub enum Ground { Tile(Job, Result<Tile, String>), Cell(Cell, bool, Result<Part, String>), Near(Arc<Plan>, Waters, Beds), Net(String, Floors, Arc<Plan>), /** where on a square there is room for a stunt */ Spots(Cell, Vec<crate::stunts::rule::Spot>), /** how far ground lies that is not the map's own */ Lie(Id, Result<Lie, String>), /** a part of the index */ Index(Id, Result<Found, String>), /** by the time its turn came nobody was near it any more: a tile, or what lies on a cell */ Left(Option<Job>, Option<Cell>) }
 /// something to be asked for: a tile, or what lies on a cell (all of it?); and how far off it is
 enum Ask { Tile(Job, f64), Cell(Cell, bool, f64), Lie(Id, f64) }
 /// how much of the ground is asked for at a time. The rest waits here, where the nearest is still known when somebody has gone on.
@@ -167,7 +167,7 @@ pub type Cell = (i32, i32);
 /// What lies on a map that is too large to be read at once. Files of one square kilometre each come and go with the
 /// ground they lie on, and `Site::plan` is what is within some hundred metres of the player.
 struct Cells {
-    base: Arc<Part>, up: Arc<Bridges>,
+    base: Arc<Part>, up: Arc<Bridges>, /** the map one began in is in one piece, and all of it is in `base`: only others that touch it come in squares */ one: bool,
     have: BTreeMap<Cell, Arc<Part>>, out: BTreeSet<Cell>,
     /// for which place, and of which pieces, the plan and the traffic's streets were made last, and whether they are being made
     near: Option<([f64; 2], u64)>, making: bool, /** has `plan` ever been made? */ laid: bool, net: Option<([f64; 2], u64)>, netting: bool,
@@ -184,11 +184,19 @@ const ROUND: f64 = 200.0;
 impl Cells {
     /// a number that is another one when other pieces are here
     fn mark(&self, ix: &dyn Index, lo: [f64; 2], hi: [f64; 2]) -> u64 { ix.land(lo, hi).there().unwrap_or_default().iter().filter_map(|k| self.have.get(k)).fold(1, |h, p| (h ^ Arc::as_ptr(p) as usize as u64).wrapping_mul(0x100_0000_01b3)) }
-    /// all pieces between two corners, if it is known which there are and they are here; `whole`: with everything in them
-    fn parts(&self, ix: &dyn Index, lo: [f64; 2], hi: [f64; 2], whole: bool) -> Option<Vec<Arc<Part>>> {
-        std::iter::once(Some(self.base.clone())).chain(ix.land(lo, hi).there()?.iter().map(|k| self.have.get(k).filter(|p| p.whole || !whole).cloned())).collect()
+    /// All pieces between two corners, if it is known which there are and they are here, and the number of the map each is of;
+    /// `whole`: with everything in them; `only`: those of one map
+    fn parts(&self, ix: &dyn Index, lo: [f64; 2], hi: [f64; 2], whole: bool, only: Option<i32>) -> Option<Vec<(i32, Arc<Part>)>> {
+        let cells = match only.map_or_else(|| ix.land(lo, hi), |s| ix.land_of(s, lo, hi)) { Is::There(v) => v, Is::Nothing => vec![], Is::Unread => return None };
+        let mut maps: BTreeSet<i32> = cells.iter().map(|k| slot_of(*k)).collect();
+        maps.insert(only.unwrap_or(0));
+        let base = maps.into_iter().map(|s| Some((s, if s == 0 { self.base.clone() } else { ix.guest(s)?.base.clone() })));
+        base.chain(cells.iter().map(|k| Some((slot_of(*k), self.have.get(k).filter(|p| p.whole || !whole)?.clone())))).collect()
     }
 }
+
+/// pieces of several maps, each with what lies on its own tiles
+async fn trimmed(own: Option<Arc<Owners>>, parts: Vec<(i32, Arc<Part>)>) -> Vec<Arc<Part>> { match own { Some(o) => o.trim(parts).await, None => parts.into_iter().map(|p| p.1).collect() } }
 
 /// while much is on its way, all is gone through again this often, in times it is asked
 const LULL: u32 = 12;
@@ -316,7 +324,9 @@ fn chains(m: &Value) -> Vec<Vec<[f64; 2]>> {
 impl Deref for Site { type Target = Plan; fn deref(&self) -> &Plan { &self.plan } }
 impl Site {
     /// `text` is the manifest.json of a map's `web` directory; its other files come by `files`
-    pub fn read(text: String, beside: Beside, files: Box<dyn Files<Ground>>) -> Result<Site, String> {
+    pub fn read(text: String, beside: Beside, files: Box<dyn Files<Ground>>) -> Result<Site, String> { Self::read_among(text, beside, None, files) }
+    /// The same with the maps that touch it, into which one comes without a stop (`joined.rs`). `around`: what its `joined::AROUND` says
+    pub fn read_among(text: String, beside: Beside, around: Option<&str>, files: Box<dyn Files<Ground>>) -> Result<Site, String> {
         let m: Value = serde_json::from_str(&text).map_err(|e| format!("the manifest: {e}"))?;
         let n = |v: &Value| v.as_f64().unwrap_or(0.0);
         let (p, a) = (&m["layers"]["pyramid"], &m["frame"]["anchor"]);
@@ -328,10 +338,14 @@ impl Site {
         let bbox = [0, 1, 2, 3].map(|i| n(&m["bbox"][i]));
         let up = Arc::new(Bridges::read(beside.bridges, &m));
         let base = Arc::new(Part::of(&m, &up));
-        let cells = (index.land([0.0; 2], [0.0; 2]) != Is::Nothing).then(|| Cells { base: base.clone(), up: up.clone(), have: BTreeMap::new(), out: BTreeSet::new(), near: None, making: false, laid: false, net: None, netting: false });
-        let (pieces, wet) = (cells.is_some(), Arc::new(Wet::read(&m["water"])));
+        let one = index.land([0.0; 2], [0.0; 2]) == Is::Nothing;
+        let (many, side) = (index.count(), if one { 1000.0 } else { index.side() });
+        let around: Option<Value> = around.and_then(|t| serde_json::from_str(t).ok());
+        let (index, joined): (Box<dyn Index>, bool) = match around { None => (Box::new(index), false), Some(v) => match Joined::new(index, &v, m["slug"].as_str().unwrap_or(""), anchor) { Ok(j) => (Box::new(j), true), Err(w) => (Box::new(w), false) } };
+        let cells = (!one || joined).then(|| Cells { base: base.clone(), up: up.clone(), one, have: BTreeMap::new(), out: BTreeSet::new(), near: None, making: false, laid: false, net: None, netting: false });
+        let wet = Arc::new(Wet::read(&m["water"]));
         let plan = Arc::new(Plan::of(vec![base]));
-        Ok(Site { waves: Default::default(), lee: Reach::default(), now: 0.0, water: Waters::of(&wet), beds: Beds::of(&wet, &plan), doors: Doors::default(), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan, network: network_of(&m), chains: chains(&m), manifest: Some(text), papers: vec![], night: None, green: None, bare: Arc::default(), ramps: Arc::default(), spots: vec![], tiles: BTreeMap::new(), drawn: BTreeMap::new(), broken: BTreeMap::new(), lost: BTreeMap::new(), coming: BTreeMap::new(), tries: BTreeMap::new(), calls: 0, eye: None, outer: Outer::default(), anchor, past: Past::default(), files, out: BTreeSet::new(), todo: VecDeque::new(), here: Here::default(), quiet: None, last: [0.0; 2], looks: vec![Look::default()], then: 0.0, refused: 0, thrown: 0, waits: false, seen: vec![], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, built: None, wide: None, reach: FAR, many: index.count(), side: if pieces { index.side() } else { 1000.0 }, index: Box::new(index) })
+        Ok(Site { waves: Default::default(), lee: Reach::default(), now: 0.0, water: Waters::of(&wet), beds: Beds::of(&wet, &plan), doors: Doors::default(), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan, network: network_of(&m), chains: chains(&m), manifest: Some(text), papers: vec![], night: None, green: None, bare: Arc::default(), ramps: Arc::default(), spots: vec![], tiles: BTreeMap::new(), drawn: BTreeMap::new(), broken: BTreeMap::new(), lost: BTreeMap::new(), coming: BTreeMap::new(), tries: BTreeMap::new(), calls: 0, eye: None, outer: Outer::default(), anchor, past: Past::default(), files, out: BTreeSet::new(), todo: VecDeque::new(), here: Here::default(), quiet: None, last: [0.0; 2], looks: vec![Look::default()], then: 0.0, refused: 0, thrown: 0, waits: false, seen: vec![], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, built: None, wide: None, reach: FAR, many, side, index })
     }
     /// A world in tiles (docs/dev/world-format.md): `root` is its world.json, all else comes by `files`. `at`: where somebody
     /// begins, degrees east and north, or else at the first of its starts. So far only its ground is read.
@@ -430,16 +444,19 @@ impl Site {
         let Some(c) = &self.cells else { return (self.roads.iter().filter(|r| !r.link).cloned().collect(), self.buildings.clone()) };
         let (lo, hi) = ([x - r, z - r], [x + r, z + r]);
         let on = |p: &[f64; 2]| (0..2).all(|i| p[i] >= lo[i] && p[i] <= hi[i]);
-        let parts: Vec<_> = std::iter::once(&c.base).chain(self.index.land(lo, hi).there().unwrap_or_default().iter().filter_map(|k| c.have.get(k))).collect();
+        let own = self.index.owners();
+        let mine = |s: i32, p: &[f64; 2]| own.as_ref().is_none_or(|o| o.of(p[0], p[1]).is_none_or(|o| o == s));
+        let parts: Vec<_> = std::iter::once((0, &c.base)).chain(self.index.land(lo, hi).there().unwrap_or_default().iter().filter_map(|k| Some((slot_of(*k), c.have.get(k)?)))).collect();
         let mut seen = std::collections::HashSet::new();
-        let roads = parts.iter().flat_map(|p| &p.roads).filter(|r| r.line.iter().any(on) && seen.insert((r.id.as_str(), r.mark(), r.line.len()))).cloned().collect();
-        (roads, parts.iter().flat_map(|p| &p.buildings).filter(|b| on(&b.mid)).cloned().collect())
+        let roads = parts.iter().flat_map(|(s, p)| p.roads.iter().map(move |r| (*s, r))).filter(|(s, r)| r.line.iter().any(|p| on(p) && mine(*s, p))).map(|r| r.1).filter(|r| seen.insert((r.id.as_str(), r.mark(), r.line.len()))).cloned().collect();
+        (roads, parts.iter().flat_map(|(s, p)| p.buildings.iter().map(move |b| (*s, b))).filter(|(s, b)| on(&b.mid) && mine(*s, &b.mid)).map(|b| b.1.clone()).collect())
     }
     /// what lies on a tile and round it, for whoever builds it; none: it is still being read
     pub fn laid(&self, k: Key) -> Option<(Vec<Arc<Part>>, [f64; 2], [f64; 2])> {
         let (c, fine) = (self.cells.as_ref()?, self.tiles.get(&k)?.fine);
         let (lo, hi) = Self::round(self.row(k));
-        Some((c.parts(&*self.index, lo, hi, fine)?, lo, hi))
+        // (of the map whose tile it is, and of no other: that has the same streets again, some centimetres off)
+        Some((c.parts(&*self.index, lo, hi, fine, Some(self.index.slot(k)))?.into_iter().map(|p| p.1).collect(), lo, hi))
     }
     fn round(e: &Row) -> ([f64; 2], [f64; 2]) { ([0, 1].map(|i| e.mid[i] - e.half - ROUND), [0, 1].map(|i| e.mid[i] + e.half + ROUND)) }
     /// what a tile turned out to take on the card
@@ -511,7 +528,7 @@ impl Site {
         let s = self.square();
         let (lo, hi) = ([f64::from(k.0) * s, -f64::from(k.1 + 1) * s], [f64::from(k.0 + 1) * s, -f64::from(k.1) * s]);
         // (what is a hair inside is on no other)
-        let parts = match &self.cells { Some(_) if !self.index.land(lo.map(|v| v + 0.01), hi.map(|v| v - 0.01)).there().is_some_and(|v| v.contains(&k)) => return false, Some(c) => match c.parts(&*self.index, lo.map(|v| v + 0.01), hi.map(|v| v - 0.01), true) { Some(p) => Some(p), None => return false }, None => None };
+        let parts = match &self.cells { Some(c) if !c.one && !self.index.land_of(0, lo.map(|v| v + 0.01), hi.map(|v| v - 0.01)).there().is_some_and(|v| v.contains(&k)) => return false, Some(c) => match c.parts(&*self.index, lo.map(|v| v + 0.01), hi.map(|v| v - 0.01), true, Some(0)) { Some(p) => Some(p.into_iter().map(|p| p.1).collect::<Vec<_>>()), None => return false }, None => None };
         let (whole, edge) = (self.plan.clone(), self.bbox);
         self.files.want(Work::new(None, move |_| async move {
             crate::files::doing("stunts");
@@ -614,7 +631,11 @@ impl Site {
         for id in ready {
             let Some(c) = self.coming.get_mut(&id) else { continue };
             c.2 = true;
-            self.files.want(Work::new(Some(c.0.clone()), move |b| async move { crate::files::doing("index"); Ground::Index(id, b.and_then(|b| piedmont_world::block::Block::read(b, id))) }).off(c.1));
+            let way = self.index.reads(id);
+            self.files.want(Work::new(Some(c.0.clone()), move |b| async move {
+                crate::files::doing("index");
+                Ground::Index(id, match (b, way) { (Err(e), _) => Err(e), (Ok(b), None) => piedmont_world::block::Block::read(b, id).map(Found::Block), (Ok(b), Some(w)) => crate::joined::Land::read(b, w).await.map(|l| Found::Map(Box::new(l))) })
+            }).off(c.1));
         }
     }
     /// what somebody else has fetched for it
@@ -641,11 +662,12 @@ impl Site {
                 }
                 Ask::Cell(k, whole, d) => {
                     let Some(c) = &mut self.cells else { return };
+                    let (up, way) = match (slot_of(k), self.index.guest(slot_of(k))) { (0, _) => (c.up.clone(), None), (_, Some(l)) => (l.up.clone(), Some(l.way.clone())), _ => continue };
                     c.out.insert(k);
-                    let (up, p) = (c.up.clone(), self.index.piece(k));
+                    let p = self.index.piece(k);
                     let (mid, half) = middle(&p);
                     let (left, gone) = (self.here.left(mid, half), self.here.left(mid, half));
-                    self.files.want(Work::new(Some(p.file), move |b| async move { if left() { return Ground::Left(None, Some(k)) } crate::files::doing("pieces"); let r = match b { Ok(b) => Part::read(&b, whole, &up).await, Err(e) => Err(e) }; Ground::Cell(k, whole, r) }).off(d).unless(gone));
+                    self.files.want(Work::new(Some(p.file), move |b| async move { if left() { return Ground::Left(None, Some(k)) } crate::files::doing("pieces"); let r = match b { Ok(b) => Part::read_of(&b, whole, &up, way.as_deref()).await, Err(e) => Err(e) }; Ground::Cell(k, whole, r) }).off(d).unless(gone));
                 }
             }
         }
@@ -693,7 +715,7 @@ impl Site {
             let e = row(&*self.index, *k);
             let whole = self.looks.iter().any(|l| (self.waits || l.speed() < FAST) && l.soon(e.mid, e.half) < FINE) || self.tiles.get(k).is_some_and(|t| t.fine);
             let (lo, hi) = Self::round(e);
-            for cell in self.index.land(lo, hi).there().unwrap_or_default() { let w = want.entry(cell).or_insert_with(|| { list.push((cell, *d)); false }); *w |= whole }
+            for cell in self.index.land_of(self.index.slot(*k), lo, hi).there().unwrap_or_default() { let w = want.entry(cell).or_insert_with(|| { list.push((cell, *d)); false }); *w |= whole }
         }
         c.have.retain(|k, _| want.contains_key(k));
         for (k, d) in list {
@@ -715,9 +737,11 @@ impl Site {
         let stale = |c: &Cells, was: Option<([f64; 2], u64)>, r: f64, far: f64| was.is_none_or(|(p, n)| (p[0] - x).long(p[1] - z) > far || { let (lo, hi) = round(p, r); n != c.mark(ix, lo, hi) });
         if !c.making && stale(c, c.near, NEAR, AGAIN) {
             let (lo, hi) = round([x, z], NEAR);
-            if let Some(parts) = c.parts(ix, lo, hi, true) {
+            if let Some(parts) = c.parts(ix, lo, hi, true, None) {
+                let own = ix.owners();
                 (c.making, c.near) = (true, Some(([x, z], c.mark(ix, lo, hi))));
                 self.files.want(Work::new(None, move |_| async move {
+                    let parts = trimmed(own, parts).await;
                     let wet = Wet::join(parts.iter().map(|p| &p.water), lo, hi);
                     breath().await;
                     let plan = Arc::new(Plan::join(&parts, lo, hi).await);
@@ -732,9 +756,11 @@ impl Site {
         }
         if !c.netting && stale(c, c.net, STREETS, STREETS / 3.0) {
             let (lo, hi) = round([x, z], STREETS);
-            if let Some(parts) = c.parts(ix, lo, hi, false) {
+            if let Some(parts) = c.parts(ix, lo, hi, false, None) {
+                let own = ix.owners();
                 (c.netting, c.net) = (true, Some(([x, z], c.mark(ix, lo, hi))));
                 self.files.want(Work::new(None, move |_| async move {
+                    let parts = trimmed(own, parts).await;
                     let Plan { roads, floors, pois, .. } = Plan::join(&parts, lo, hi).await;
                     let mut text = String::from("W 3.6\n");
                     for (i, r) in roads.iter().enumerate() { r.say(&mut text); if i % 16 == 15 { breath().await } }

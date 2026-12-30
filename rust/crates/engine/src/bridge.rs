@@ -43,10 +43,11 @@ pub struct Bridges { by: HashMap<String, Vec<Said>>, /** those that are on no ro
 fn n(v: &Value) -> f64 { v.as_f64().unwrap_or(0.0) }
 impl Bridges {
     /// `text`: the file, if there is one; `m`: the manifest
-    pub fn read(text: Option<&str>, m: &Value) -> Bridges {
+    pub fn read(text: Option<&str>, m: &Value) -> Bridges { Self::of_list(&text.and_then(|t| serde_json::from_str::<Value>(t).ok()).map_or(Value::Null, |mut v| v["bridges"].take()), m) }
+    /// the same out of the list of them that is in such a file
+    pub fn of_list(all: &Value, m: &Value) -> Bridges {
         let mut out = Bridges { up: n(&m["layers"]["pyramid"]["road_lift_m"]), main: Main::read(m), ..Bridges::default() };
-        let all: Value = text.and_then(|t| serde_json::from_str(t).ok()).unwrap_or(Value::Null);
-        for b in all["bridges"].as_array().into_iter().flatten() {
+        for b in all.as_array().into_iter().flatten() {
             let pair = |v: &Value| [n(&v[0]), n(&v[1])];
             if let (Some(road), true) = (b["road"].as_str(), b["on"] == "road") {
                 let lift = b["lift"].as_array().into_iter().flatten().map(pair).collect();

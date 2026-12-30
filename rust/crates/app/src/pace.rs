@@ -35,8 +35,8 @@ pub fn run(mut g: Game, o: &Options) -> Result<(), String> {
     let mut d = Dress::new(match &hand { Some(h) => Box::new(Fetched::new(h.post.clone(), now, false)), None => Box::new(Disk::new(place, "scene")) }, o.grown(&g.world).day, 1).with(&g.world.makers);
     if let Some(h) = &mut hand {
         let (text, p) = place.open()?;
-        let [bridges, outer] = ["bridges.json", OUTER].map(|f| p.read(f).ok().and_then(|b| String::from_utf8(b).ok()));
-        let mut site = Site::read(text, Beside { bridges: bridges.as_deref(), outer: outer.as_deref() }, Box::new(Fetched::new(h.post.clone(), now, true)))?;
+        let [bridges, outer, around] = ["bridges.json", OUTER, piedmont_engine::joined::AROUND].map(|f| p.read(f).ok().and_then(|b| String::from_utf8(b).ok()));
+        let mut site = Site::read_among(text, Beside { bridges: bridges.as_deref(), outer: outer.as_deref() }, around.as_deref(), Box::new(Fetched::new(h.post.clone(), now, true)))?;
         site.allow(Budget { here: 256 * MB, card: 640 * MB });
         // (until all that is near is there and dressed, as fast as it goes)
         let ms = std::mem::replace(&mut h.ms, 200.0);

@@ -975,6 +975,14 @@ def cmd_routes(a: argparse.Namespace) -> None:
         raise SystemExit(f"no road graph for {', '.join(failed)}")
 
 
+def cmd_joint(a: argparse.Namespace) -> None:
+    """Join baked maps that touch (joint.py)."""
+    from . import joint
+
+    for k in joint.bake(Path(a.sites), a.slugs, Path(a.out) if a.out else None):
+        print(f"  {k['slug']}: ground.json {k['ground'] / 1e6:.2f} MB, squares {k['squares'] / 1e6:.2f} MB, around.json {k['around'] / 1e3:.0f} kB", flush=True)
+
+
 def cmd_publish(a: argparse.Namespace) -> None:
     from . import publish
 
@@ -1088,6 +1096,11 @@ def main() -> None:
     rg.add_argument("slug", nargs="?", default="all")
     rg.add_argument("--out", help="write to DIR/<slug>/web/ instead of the map's own web/")
     rg.set_defaults(fn=cmd_routes)
+    jo = sub.add_parser("joint", help="join baked maps that touch, so that one drives from one into the next without a stop (web/joint), without baking again")
+    jo.add_argument("slugs", nargs="+", help="the maps, the one that counts most where two have the same ground first")
+    jo.add_argument("--sites", default=str(DATA / "sites"), help="where the maps are")
+    jo.add_argument("--out", default=None, help="another folder of maps to write web/joint into")
+    jo.set_defaults(fn=cmd_joint)
     lv = sub.add_parser("levels", help="list what is wrong with the levels of a baked map: crossings without room, wrong order, steep grades, steps at joints, railings between decks, buried roads, tunnels; reads only")
     lv.add_argument("slug", nargs="?", default="all")
     lv.add_argument("--out", help="write everything found to DIR/<slug>.json")

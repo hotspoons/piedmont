@@ -39,8 +39,8 @@ fn volumes(s: &Settings) -> Volumes { Volumes { all: s.volume, engine: s.engine,
 pub struct Page { ears: Ears, menu: Menu, atlas: Atlas, raw: Pad, feel: Feel, /** what a pad is to be told */ shakes: Option<Shake>, /** the map that was chosen */ goes: Option<String>, /** and the game; empty: none */ plays: Option<String>, game: Game, gpu: Gpu, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, scene: Scene, dress: Dress, post: Rc<RefCell<Post>>, news: News, on: bool, auto: Option<f64>, driven: f64, /** ms each part of a picture has taken at most */ worst: std::collections::BTreeMap<&'static str, f64>, /** ms: what making all this ready took, and when the ground was ready to be begun with and when there was enough */ opened: Vec<(&'static str, f64)>, /** pictures drawn before anybody sees one */ warm: u32, sun: Sun, most: Budget, /** ms of a picture that go to making things, when it is not the usual */ slice: Option<f64>, rest: u64, program: Option<Rc<RefCell<Program>>>, fault: Arc<Mutex<Option<String>>>, /** bytes: the most that were ever in use at once, and what was being made then */ peak: (u64, &'static str) }
 #[wasm_bindgen]
 impl Page {
-    /// `manifest`: the map's, as text, and its bridges.json and outer/index.json if it has them; `options`: {vehicle, handling, at: [east, north], traffic, seed, day and hour (by the sun) or date (ms, UTC), season, memory and card (MB, both of everything)}, each of them if wanted
-    pub async fn open(canvas: web_sys::HtmlCanvasElement, manifest: String, bridges: Option<String>, outer: Option<String>, options: String) -> Result<Page, String> {
+    /// `manifest`: the map's, as text, and its bridges.json, outer/index.json and joint/around.json if it has them; `options`: {vehicle, handling, at: [east, north], traffic, seed, day and hour (by the sun) or date (ms, UTC), season, memory and card (MB, both of everything)}, each of them if wanted
+    pub async fn open(canvas: web_sys::HtmlCanvasElement, manifest: String, bridges: Option<String>, outer: Option<String>, around: Option<String>, options: String) -> Result<Page, String> {
         console_error_panic_hook::set_once();
         let (mut opened, mut from) = (vec![], now());
         let mut peak = (0, "");
@@ -77,7 +77,7 @@ impl Page {
         surface.configure(&gpu.device, &config);
         lap("card");
         let post = Rc::new(RefCell::new(Post::default()));
-        let mut site = Site::read(manifest, Beside { bridges: bridges.as_deref(), outer: outer.as_deref() }, Box::new(Fetched::new(post.clone(), now, true)))?;
+        let mut site = Site::read_among(manifest, Beside { bridges: bridges.as_deref(), outer: outer.as_deref() }, around.as_deref(), Box::new(Fetched::new(post.clone(), now, true)))?;
         site.papers = o["papers"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect();
         s.date = n(&o["date"]).or(Some(piedmont_engine::by_the_sun(n(&o["day"]).unwrap_or(20_741.0) as i64, kept.hour.unwrap_or(14.0), site.place[0])));
         let sun = Sun::of(Season::on(kept.season, s.date.unwrap_or_default(), site.place));

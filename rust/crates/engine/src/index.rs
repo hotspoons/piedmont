@@ -21,6 +21,9 @@ pub struct Row { pub zmin: f64, pub zscale: f64, pub photo: bool, pub past: bool
 #[derive(Clone, Debug, PartialEq)]
 pub struct Piece { pub file: String, pub lo: [f64; 2], pub hi: [f64; 2] }
 
+/// a part of an index as it was read
+pub enum Found { Block(piedmont_world::block::Block), /** another map that touches this one */ Map(Box<crate::joined::Land>) }
+
 pub trait Index {
     /// the finest level, which is what one drives on
     fn finest(&self) -> u32;
@@ -42,7 +45,16 @@ pub trait Index {
     /// The parts of the index that are wanted since it was last asked: the tile each hangs on, its file, and how far off it is, m.
     fn asks(&mut self) -> Vec<(Id, String, f64)> { vec![] }
     /// one of them has come, or it cannot be had
-    fn take(&mut self, _: Id, _: Result<piedmont_world::block::Block, String>) {}
+    fn take(&mut self, _: Id, _: Result<Found, String>) {}
+    /// The same as `land` of one of several maps that are joined (`joined.rs`), by its number: the one that was opened is 0.
+    fn land_of(&self, slot: i32, lo: [f64; 2], hi: [f64; 2]) -> Is<Vec<Cell>> { if slot == 0 { self.land(lo, hi) } else { Is::Nothing } }
+    /// which of them a tile of the finest level is of, and what lies on it
+    fn slot(&self, _: crate::site::Key) -> i32 { 0 }
+    /// what there is of another for all of it, if it is read
+    fn guest(&self, _: i32) -> Option<&crate::joined::Land> { None }
+    fn owners(&self) -> Option<std::sync::Arc<crate::joined::Owners>> { None }
+    /// a part that is wanted and is no block, but another map; and how its places become ours
+    fn reads(&self, _: Id) -> Option<std::sync::Arc<crate::joined::Way>> { None }
 }
 /// where a tile lies, whether there is one or not: its middle and half its width
 pub fn place((z, x, y): Id, a: &Anchor) -> ([f64; 2], f64) {
@@ -76,6 +88,8 @@ impl Whole {
     }
     /// how many tiles of the finest level there are
     pub fn count(&self) -> usize { self.round[self.finest as usize].len() }
+    /// all tiles of a level
+    pub fn level(&self, z: u32) -> Vec<Id> { self.rows.range((z, 0, 0)..(z + 1, 0, 0)).map(|r| *r.0).collect() }
     /// m: a side of a piece
     pub fn side(&self) -> f64 { self.vt.1 }
 }

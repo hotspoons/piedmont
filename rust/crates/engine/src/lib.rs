@@ -52,6 +52,7 @@ pub mod registry;
 pub mod rides;
 pub mod roads;
 pub mod index;
+pub mod joined;
 pub mod blocks;
 pub mod round;
 pub mod net;

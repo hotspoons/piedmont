@@ -22,6 +22,7 @@ const NAMED: &[(&str, &str)] = &[
     ("manifest.json", "the index of a map as it was baked until now: GROWS"),
     ("bridges.json", "GROWS"),
     ("outer/index.json", "GROWS"),
+    ("joint/around.json", "the maps that touch this one, and the numbers of their tiles; to be the blocks of the index"),
     ("roadgraph.bin", "GROWS; it is also read for races, without anybody asking for a way"),
     ("courses.json", "what somebody put on the map by hand; to be by place"),
     ("stunts.json", "the same"),
@@ -187,7 +188,7 @@ fn no_other_file_is_one_for_a_whole_map() {
     let page = root.join("web/main.ts");
     all.extend(said(&std::fs::read_to_string(&page).unwrap(), '\'').into_iter().map(|s| ("web/main.ts".to_string(), s)));
     // (built into the game, the player's own, or a part of a file)
-    const OURS: &[&str] = &["profiles.json", "schema.json", "settings.json", "bank.json", "games.json", "maps.json", "figures.bin", "milkyway.bin", "stars.bin", "icons.txt", "slots.txt", ".json"];
+    const OURS: &[&str] = &["profiles.json", "schema.json", "settings.json", "bank.json", "games.json", "maps.json", "figures.bin", "milkyway.bin", "stars.bin", "icons.txt", "slots.txt", "edge.bin", ".json"];
     let map = |s: &str| [".json", ".bin", ".ktx2", ".webp", ".csv", ".txt"].iter().any(|e| s.ends_with(e)) && !s.contains('{') && !s.contains(' ') && !OURS.iter().any(|o| s.ends_with(o) && (o.len() > 5 || s == *o));
     let new: Vec<_> = all.iter().filter(|(_, s)| map(s) && !NAMED.iter().any(|n| s == n.0 || s.strip_prefix("web/") == Some(n.0))).collect();
     assert!(new.is_empty(), "files for a whole map that are not in NAMED: {new:#?}");

@@ -1,7 +1,7 @@
 //! What there is in a world of any size, of which only the parts of the index near somebody are read (docs/dev/world-format.md,
 //! section 3). The root says what there is down to level 4, a block on each of its tiles what there is down to 9, and a
 //! block on each of those the rest. What lies under a tile whose block has not come is `Unread`.
-use crate::{files::{breath, looked}, index::{place, Index, Is, Piece, Row}, outer::Id, site::Cell};
+use crate::{files::{breath, looked}, index::{place, Found, Index, Is, Piece, Row}, outer::Id, site::Cell};
 use piedmont_core::{geo::{tile_bounds, Anchor}, Long};
 use piedmont_world::{block::Block, ground::Ground, proof::Proof, unhex, File, Tile, GROUND, INDEX, PHOTO, PHOTO_CARD};
 use std::collections::{BTreeMap, BTreeSet};
@@ -131,7 +131,7 @@ impl Index for Blocks {
         std::mem::take(&mut self.more)
     }
     fn asks(&mut self) -> Vec<(Id, String, f64)> { std::mem::take(&mut self.asks) }
-    fn take(&mut self, id: Id, b: Result<Block, String>) { Blocks::take(self, id, b) }
+    fn take(&mut self, id: Id, b: Result<Found, String>) { Blocks::take(self, id, b.and_then(|f| match f { Found::Block(b) => Ok(b), Found::Map(_) => Err("a map, and no block".into()) })) }
 }
 
 /// Bytes of a file that is named by what is in it (`by/…`) are looked at before anybody has them: they are those of its name,

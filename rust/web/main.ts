@@ -22,9 +22,19 @@ const spread = (v: number[]) => { const s = [...v].sort((a, b) => a - b), at = (
 
 /** a map whose files are named by what is in them has an index of them (tools/name-files.py): it is asked for afresh, and all else is kept for good */
 let names: Record<string, string> = {}
-const called = (name: string) => { const h = names[name]; return /^\w{9,}$/.test(h ?? '') ? `by/${h.slice(0, 2)}/${h}${name.slice(name.lastIndexOf('.'))}` : name }
+const called = (name: string, names: Record<string, string>) => { const h = names[name]; return /^\w{9,}$/.test(h ?? '') ? `by/${h.slice(0, 2)}/${h}${name.slice(name.lastIndexOf('.'))}` : name }
+const index = (at: string) => fetch(`${at}index.json`, { cache: 'no-cache' }).then((r) => r.json()).then((x: { format?: string; files?: Record<string, string> }) => (x.format === 'piedmont-files-1' ? x.files ?? {} : {})).catch(() => ({}))
+/** the names of the files of the maps that touch this one (engine/src/joined.rs), whose files are asked for as `@<map>/<file>` */
+const others = new Map<string, Promise<Record<string, string>>>()
+async function where(name: string) {
+  const [, of, file] = /^@([\w-]+)\/(.*)$/.exec(name) ?? []
+  if (!of) return base + called(name, names)
+  const at = `${asked.get('data') ?? ''}/sites/${of}/web/`
+  if (!others.has(of)) others.set(of, index(at))
+  return at + called(file, await others.get(of)!)
+}
 async function get(name: string, how?: RequestInit) {
-  const r = await fetch(base + called(name), how)
+  const r = await fetch(await where(name), how)
   if (!r.ok) throw new Error(`${name}: ${r.status}`)
   // a server that answers every address with its front page has no such file
   if (r.headers.get('content-type')?.startsWith('text/html')) throw new Error(`${name}: not there`)
@@ -43,11 +53,11 @@ async function main() {
   /** ms since the page was opened: its first files were here, the engine stood, the first picture could be seen */
   const began: Record<string, number> = {}, note = (what: string) => { began[what] = Math.round(performance.now()) }
   // (a map may have no list of its bridges, and no ground round it)
-  await get('index.json', { cache: 'no-cache' }).then((r) => r.json()).then((x: { format?: string; files?: Record<string, string> }) => { if (x.format === 'piedmont-files-1') names = x.files ?? {} }).catch(() => {})
+  names = await index(base)
   const text = (name: string) => get(name).then((r) => r.text()), maybe = (name: string) => text(name).catch(() => undefined)
   // what people have put beside the map (engine/src/papers.rs); most maps have nothing
   const beside = (f: string) => fetch(new URL(`../${f}`, new URL(base, location.href))).then((r) => (r.ok ? r.text() : '')).then((t): [string, string][] => (t.trimStart().startsWith('{') ? [[f, t]] : [])).catch(() => [])
-  const [manifest, bridges, outer, wasm, ...papers] = await Promise.all([text('manifest.json'), maybe('bridges.json'), maybe('outer/index.json'), init().then((w) => { prepare(); return w }), ...['courses.json', 'stunts.json', 'points.json', 'zones.json'].map(beside)])
+  const [manifest, bridges, outer, around, wasm, ...papers] = await Promise.all([text('manifest.json'), maybe('bridges.json'), maybe('outer/index.json'), maybe('joint/around.json'), init().then((w) => { prepare(); return w }), ...['courses.json', 'stunts.json', 'points.json', 'zones.json'].map(beside)])
   note('files')
   const dots = () => {
     const by = num('scale') ?? devicePixelRatio
@@ -55,7 +65,7 @@ async function main() {
   }
   ;[canvas.width, canvas.height] = dots()
   const at = asked.get('at')?.split(',').map(Number)
-  const page = await Page.open(canvas, manifest, bridges, outer, JSON.stringify({ kept, map, papers: Object.fromEntries(papers.flat()), vehicle: asked.get('vehicle'), handling: asked.get('handling'), at, traffic: num('traffic'), seed: num('seed'), season: asked.get('season'), weather: asked.get('weather'), making: num('making'), memory: num('memory'), card: num('card'), hour: num('time'), date: num('time') === undefined ? Date.parse(asked.get('time') ?? '') || undefined : undefined, day: Math.floor(Date.now() / 864e5) }))
+  const page = await Page.open(canvas, manifest, bridges, outer, around, JSON.stringify({ kept, map, papers: Object.fromEntries(papers.flat()), vehicle: asked.get('vehicle'), handling: asked.get('handling'), at, traffic: num('traffic'), seed: num('seed'), season: asked.get('season'), weather: asked.get('weather'), making: num('making'), memory: num('memory'), card: num('card'), hour: num('time'), date: num('time') === undefined ? Date.parse(asked.get('time') ?? '') || undefined : undefined, day: Math.floor(Date.now() / 864e5) }))
   note('engine')
   // the maps there are, for the menu; without that list it has none to choose from
   void fetch(`${asked.get('data') ?? ''}/sites/index.json`).then((r) => (r.ok ? r.text() : '')).then((t) => { if (t.startsWith('{')) page.maps(t) }).catch(() => {})
