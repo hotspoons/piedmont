@@ -374,3 +374,103 @@ impl Index for Joined {
         self.more = true;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::index::Found;
+    use piedmont_core::geo::tile_bounds;
+    use serde_json::json;
+    use std::{future::Future, pin::pin, task::{Context, Poll, Waker}};
+    fn finish<T>(f: impl Future<Output = T>) -> T { let mut f = pin!(f); loop { if let Poll::Ready(t) = f.as_mut().poll(&mut Context::from_waker(Waker::noop())) { return t } } }
+    const HERE: Id = (14, 4000, 6000);
+    const THERE: Id = (14, 4001, 6000);
+    fn corner((z, x, y): Id) -> Anchor { let b = tile_bounds(z, x, y); Anchor::new(b[0], b[1], 0.0) }
+    fn row((z, x, y): Id) -> Value { json!({ "z": z, "x": x, "y": y, "dem": { "zmin": 1, "zscale": 0.5 } }) }
+    fn squares() -> Value { json!({ "size_m": 1000, "dir": "vt/0", "cells": [{ "x": 0, "y": 0 }, { "x": 1, "y": 0 }] }) }
+    fn pyramid(id: Id) -> Value { json!({ "zmax": 14, "dir": "pyr", "texture": "jpg", "list": [row(id), row((13, 2000, 3000))] }) }
+    /// a map of one tile, and east of it another
+    fn two() -> Joined {
+        let (a, b) = (corner(HERE), tile_bounds(14, 4001, 6000));
+        let around = json!({ "format": "piedmont-joint-1", "maps": [{ "slug": "east", "finest": 14, "anchor": [b[0], b[1], 0.0], "tiles": { "14": [[4001, 6000]] }, "edge": [] }] });
+        Joined::new(Whole::read(&pyramid(HERE), None, &squares(), &a), &around, "west", a).ok().unwrap()
+    }
+    fn east(j: &Joined) -> Result<Found, String> {
+        let m = json!({ "format": "piedmont-joint-1", "layers": { "pyramid": pyramid(THERE) }, "vt": squares() });
+        finish(Land::read(serde_json::to_vec(&m).unwrap(), j.sides[0].way.clone())).map(|l| Found::Map(Box::new(l)))
+    }
+    #[test]
+    fn a_place_of_another_map_is_the_same_place_on_the_earth() {
+        let (a, b) = (Anchor::new(10.0, 50.0, 30.0), Anchor::new(10.2, 50.1, 80.0));
+        let (to, back) = (Way::new("b", 1, a, b), Way::new("a", 1, b, a));
+        for p in [[0.0, 0.0], [9000.0, -7000.0], [-12_000.0, 15_000.0]] {
+            let (q, up) = to.at(p);
+            let (r, down) = back.at(q);
+            assert!((r[0] - p[0]).abs() < 1e-4 && (r[1] - p[1]).abs() < 1e-4 && (up + down).abs() < 1e-4, "{p:?} {q:?} {r:?} {up} {down}");
+            let (l, m) = (lonlat(&a, p, 5), lonlat(&b, q, 5));
+            assert!((l[0] - m[0]).abs() < 1e-9 && (l[1] - m[1]).abs() < 1e-9);
+        }
+        // what stands on a line is turned with it, and only once
+        let ([p, up], mut v) = ([to.at([100.0, 200.0]).0, [to.at([100.0, 200.0]).1; 2]], json!({ "coords": [[100.0, 200.0, 5.0]], "yaw_deg": 90.0, "parts": [{ "z": 7.0 }], "elev_s": [3.0] }));
+        to.turn(&mut v);
+        assert_eq!(v["coords"][0], json!([p[0], p[1], 5.0 + up[0]]));
+        assert_eq!((&v["parts"][0]["z"], &v["elev_s"][0]), (&json!(7.0 + up[0]), &json!(3.0)));
+        assert!((v["yaw_deg"].as_f64().unwrap() - 90.0 - to.angle).abs() < 1e-9 && to.angle.abs() > 0.05 && to.angle.abs() < 0.5, "{}", to.angle);
+    }
+    #[test]
+    fn the_next_map_is_unread_until_it_comes_and_nothing_if_it_cannot_be_had() {
+        let mut j = two();
+        assert!(j.at(HERE).there().is_some() && j.at(THERE).unread() && j.at((14, 4002, 6000)) == Is::Nothing);
+        assert!(j.land([1200.0, -500.0], [1500.0, -400.0]).unread() && j.files(THERE).is_none());
+        assert!(j.near(14, 1500.0, -500.0, 10.0).contains(&THERE));
+        // nobody is near
+        assert!(!j.seek(&[[-30_000.0, 0.0]]) && j.asks().is_empty());
+        assert!(!j.seek(&[[100.0, -100.0]]));
+        let asks = j.asks();
+        assert_eq!((asks.len(), asks[0].1.as_str()), (1, "@east/joint/ground.json"));
+        assert!(j.reads(asks[0].0).is_some() && j.reads(HERE).is_none());
+        // it is asked for once
+        assert!(!j.seek(&[[100.0, -100.0]]) && j.asks().is_empty());
+        j.take(asks[0].0, Err("no such file".into()));
+        assert!(j.seek(&[[100.0, -100.0]]) && j.at(THERE) == Is::Nothing && j.at(HERE).there().is_some());
+        assert_eq!(j.land([10.0, -500.0], [20.0, -400.0]), Is::There(vec![(0, 0)]));
+        // whoever comes back later may find it
+        assert!(j.seek(&[[-30_000.0, 0.0]]) && j.at(THERE).unread());
+        j.seek(&[[100.0, -100.0]]);
+        let (id, _, _) = j.asks()[0].clone();
+        let land = east(&j);
+        j.take(id, land);
+        assert!(j.seek(&[[100.0, -100.0]]) && j.at(THERE).there().is_some());
+        assert_eq!(j.files(THERE), Some(("@east/pyr/14/4001_6000.pack".into(), Some("@east/pyr/14/4001_6000.jpg".into()))));
+        assert_eq!((j.slot((4000, 6000)), j.slot((4001, 6000)), j.guest(1).is_some()), (0, 1, true));
+        // the squares of both, each with its map
+        let c = j.land([10.0, -500.0], [1500.0, -400.0]).there().unwrap();
+        assert_eq!(c.iter().map(|c| slot_of(*c)).collect::<BTreeSet<_>>(), BTreeSet::from([0, 1]));
+        let p = j.piece(*c.iter().find(|c| slot_of(**c) == 1).unwrap());
+        let edge = j.sides[0].way.at([0.0, 0.0]).0[0];
+        assert!(p.file == "@east/vt/0/0_0.json" && (p.lo[0] - edge).abs() < 1.0, "{p:?} {edge}");
+        // it is let go only a good way off
+        assert!(!j.seek(&[[-13_000.0, 0.0]]) && j.at(THERE).there().is_some());
+        assert!(j.seek(&[[-30_000.0, 0.0]]) && j.at(THERE).unread());
+    }
+    #[test]
+    fn a_road_that_both_maps_have_is_there_once_and_goes_on_at_the_border() {
+        let j = two();
+        let o = j.owners().unwrap();
+        let line: Vec<P> = (0..=20).map(|i| [f64::from(i) * 100.0, -300.0]).collect();
+        let road = |id: &str| Arc::new(Road { id: id.into(), line: line.clone(), half: 4.0, ..Road::default() });
+        let part = |id: &str, js: &str| Arc::new(Part { roads: vec![road(id)], junctions: js.into(), ..Part::default() });
+        let js = |id: &str| format!("J 200 300 0\nA {id} 200 1\nJ 1800 300 0\nA {id} 1800 1\n");
+        let out = finish(o.trim(vec![(0, part("r", &js("r"))), (1, part("1:r", &js("1:r")))]));
+        let (a, b) = (&out[0].roads[..], &out[1].roads[..]);
+        assert_eq!((a.len(), b.len()), (1, 1));
+        let (end, begin) = (a[0].line[a[0].line.len() - 1], b[0].line[0]);
+        assert!((end[0] - begin[0]).abs() < 0.01 && end[0] > 1000.0 && end[0] < 1200.0, "{end:?} {begin:?}");
+        assert_eq!((o.of(end[0] - 1.0, -300.0), o.of(end[0] + 1.0, -300.0)), (Some(0), Some(1)));
+        assert!(a[0].id == "r" && b[0].id == format!("1:r~{:.0}", begin[0]), "{}", b[0].id);
+        // each junction is of one map, and says how far along its own piece it is
+        assert_eq!(out[0].junctions, "J 200 300 0\nA r 200 1\n");
+        let arm: Vec<&str> = out[1].junctions.lines().nth(1).unwrap().split(' ').collect();
+        assert!(out[1].junctions.starts_with("J 1800 300 0\n") && arm[1] == b[0].id && (arm[2].parse::<f64>().unwrap() - (1800.0 - begin[0])).abs() < 0.01, "{arm:?}");
+    }
+}
