@@ -89,7 +89,7 @@ pub struct Rays {
 }
 /// `PIEDMONT_RAYS_SHOW`, for whoever measures: words of these with a comma between them. `light`: the light on things, without their colour; `around`: that without what comes straight from
 /// the sun or a lamp; `floor`: only on what is ground, and its mean is said; `open`: as if nothing stood in its way.
-fn shown() -> [u32; 2] { std::env::var("PIEDMONT_RAYS_SHOW").map_or([0; 2], |v| v.split(',').fold([0; 2], |[s, o], w| match w { "light" => [s | 1, o], "around" => [s | 3, o], "floor" => [s | 5, o], "roofs" => [s | 8, o], "ends" => [s | 16, o], "open" => [s | 1, 1], _ => [s, o] })) }
+fn shown() -> [u32; 2] { std::env::var("PIEDMONT_RAYS_SHOW").map_or([0; 2], |v| v.split(',').fold([0; 2], |[s, o], w| match w { "light" => [s | 1, o], "around" => [s | 3, o], "floor" => [s | 5, o], "open" => [s | 1, 1], _ => [s, o] })) }
 fn entry(binding: u32, ty: BindingType) -> BindGroupLayoutEntry { BindGroupLayoutEntry { binding, visibility: ShaderStages::COMPUTE, ty, count: None } }
 fn storage(read_only: bool) -> BindingType { BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only }, has_dynamic_offset: false, min_binding_size: None } }
 const UNIFORM: BindingType = BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None };

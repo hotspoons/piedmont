@@ -90,6 +90,8 @@ fn share(want: &[Id], room: usize, has: &dyn Fn(Id) -> bool) -> (Vec<Id>, Vec<Op
     let of = want.iter().enumerate().map(|(n, i)| if n < own { at.get(i).map(|s| (*s, 0)) } else { let o = over(*i, least)?; Some((*at.get(&o)?, i.0 - o.0)) }).collect();
     (with, of)
 }
+/// The corners of the leaves that hang on a day on which a crown has this share of them: those whose rank is within it, as bake.wgsl and `sprig` of flora.wgsl have it
+fn hanging(corners: &[Sprig], idx: &[u32], share: f32) -> Vec<u32> { idx.chunks_exact(3).filter(|t| share >= 0.999 || f32::from(corners[t[0] as usize].off[3]) / 32767.0 <= share).flatten().copied().collect() }
 /// a kind of tree: its size, and the share its leaves grew by
 struct Kind { /** its number (works.rs) */ made: u64, blas: wgpu::Blas, rows: Vec<Row>, size: [f32; 2], wood: u32, /** just outside its largest triangle of bark, and from there to just inside */ bark: Option<[[f32; 3]; 2]> }
 /// The largest triangle, as `Kind::bark` has it.
@@ -316,23 +318,27 @@ impl World {
     pub fn bud(&mut self, kinds: usize) { self.kinds = (0..kinds).map(|_| None).collect(); self.chosen = None }
     pub fn plant(&mut self, g: &Gpu, p: &Plant) {
         for (k, t) in &p.grown {
-            // what is left of a thin crown's leaves is drawn a little larger (`sprig` of flora.wgsl)
+            // What is left of a thin crown's leaves is drawn a little larger (`sprig` of flora.wgsl), and what has fallen is not there: a card with all its leaves in winter
+            // is a roof over a wood that has none
             let mut corners = t.corners.clone();
+            let mut idx = hanging(&t.corners, &t.idx[..t.leaf_to[0] as usize], p.share);
+            let leaves = idx.len() as u32;
+            idx.extend(&t.idx[t.bark as usize..(t.bark + t.bark_to[0]) as usize]);
             if p.share < 0.999 {
                 let more = (1.0 / p.share.max(1e-3).sqrt()).min(1.25) - 1.0;
                 let mut leaf = vec![false; corners.len()];
                 for i in &t.idx[..t.leaf_to[0] as usize] { leaf[*i as usize] = true }
                 for (c, _) in corners.iter_mut().zip(leaf).filter(|c| c.1) { for i in 0..3 { c.at[i] += f32::from(c.off[i]) / 32767.0 * OFF * more } }
             }
-            let (Some(c), Some(i)) = (self.put::<Sprig>(g, &corners, 8), self.put(g, &t.idx, 1)) else { continue };
+            let (Some(c), Some(i)) = (self.put::<Sprig>(g, &corners, 8), self.put(g, &idx, 1)) else { continue };
             let part = |from, count, solid| Part { corners: c.clone(), stride: 32, idx: i.clone(), from, count, solid };
             let (mut parts, mut rows) = (vec![], vec![]);
-            if t.leaf_to[0] > 0 { parts.push(part(0, t.leaf_to[0], false)); rows.push(row(kind::LEAF, *c, *i, 0, 0)) }
-            if t.bark_to[0] > 0 { parts.push(part(t.bark, t.bark_to[0], true)); rows.push(row(kind::WOOD, *c, *i, t.bark, 0)) }
+            if leaves > 0 { parts.push(part(0, leaves, false)); rows.push(row(kind::LEAF, *c, *i, 0, 0)) }
+            if t.bark_to[0] > 0 { parts.push(part(leaves, t.bark_to[0], true)); rows.push(row(kind::WOOD, *c, *i, leaves, 0)) }
             if parts.is_empty() { continue }
             let (made, blas) = blas(g, &self.arena, &parts);
             if self.kinds.len() <= *k { self.kinds.resize_with(k + 1, || None) }
-            self.kinds[*k] = Some(Arc::new(Kind { made, blas, rows, size: [t.height, t.radius], wood: t.bark, bark: on_bark(&corners, &t.idx[t.bark as usize..(t.bark + t.bark_to[0]) as usize]) }));
+            self.kinds[*k] = Some(Arc::new(Kind { made, blas, rows, size: [t.height, t.radius], wood: leaves, bark: on_bark(&corners, &t.idx[t.bark as usize..(t.bark + t.bark_to[0]) as usize]) }));
         }
         self.chosen = None;
     }

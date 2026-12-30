@@ -216,13 +216,11 @@ struct First { met: bool, m: Met, r: RayIntersection }
 fn follow(way: vec3f, paths: u32) -> First {
   var f: First; f.met = false; var o = frame.eye.xyz; var d = way; var m: Met; var left = vec3f(1); var wide = 0.0; var spread = told.spread; var b = 0u; var passed = 0u; var turned = false; var by_mirror = false; var path = 0u; var thrown = false;
   loop {
-    // (Only the eye's own ray is as wide as a dot. A wide look at a twig says whether more than half of it is leaf, so for a ray from below that is taken to be wide a crown is one roof;
-    // light that goes round goes through the holes, as the sun's does)
-    let r = cast_ray(o, d, select(told.reach, SIGHT, b == 0u), select(wide, 0.004, b > 0u && (told.show & 8u) == 0u), select(spread, 0.0, b > 0u && (told.show & 8u) == 0u), select(11u, 7u, b > 0u)); let none = r.kind == RAY_QUERY_INTERSECTION_NONE; var on = !none;
+    let r = cast_ray(o, d, select(told.reach, SIGHT, b == 0u), wide, spread, select(11u, 7u, b > 0u)); let none = r.kind == RAY_QUERY_INTERSECTION_NONE; var on = !none;
     if (f.met) {
       if (by_mirror && !turned) { mirror_far += select(r.t, 5000.0, none); }
       turned = turned || b > 0u;
-      if (none) { bring(by_mirror, min(left * select(mirrored(d), sky_light(d), thrown), vec3f(12.0))); } else if (b > told.bounces && (told.bounces == 0u || b > 24u || (told.show & 16u) != 0u)) { on = false; }
+      if (none) { bring(by_mirror, min(left * select(mirrored(d), sky_light(d), thrown), vec3f(12.0))); } else if (b > told.bounces) { on = false; }
     } else if (none) { return f; }
     if (on) { wide += r.t * spread; m = meet(r, o, d, wide);
       // the air on a way that is not the eye's own
@@ -264,9 +262,9 @@ fn follow(way: vec3f, paths: u32) -> First {
         d = over(n); spread = 0.25; thrown = true;
       }
       o = off(m.at, side); on = all > 1e-5 && dot(n, d) > 0.0 && dot(side, d) > 0.0;
-      // What brings little is mostly given up, and the rest counts for it. `bounces` are gone in any case (more than two only of what brings much); a path that simply ended
-      // after them would lose what is left of the light, which under trees and between walls is a good part of all there is.
-      if (on && b > min(told.bounces, 2u)) { let stay = clamp(max(left.r, max(left.g, left.b)), 0.05, 0.95); on = roll() < stay; left /= stay; }
+      // What brings little is mostly given up, and the rest counts for it. (Nothing stands in for what comes after the last bounce: in a closed wood, where most of it is,
+      // one bounce brings 98 % of the light that eight do.)
+      if (on && b > 2u) { let stay = clamp(max(left.r, max(left.g, left.b)), 0.05, 0.95); on = roll() < stay; left /= stay; }
       if (on) { break; }
     }
   }
@@ -309,8 +307,9 @@ fn uv_was(at: vec4f) -> vec2f { let q = told.was_clip * at; return q.xy / max(q.
   }
   // (What is no plane has no neighbours to be compared with by the way it faces. And a blade that is dark at its foot also has little light there: colour and light
   // of many blades in one dot are not to be made a mean of each by itself, so what is kept of them is what the eye gets, and white is what says so)
-  // Leaves that lie on the ground are lit as it is, so they are smoothed with it and as if they faced where it does
-  let kind = rows[r.instance_custom_data + r.geometry_index].a.x & 0xffu; let ragged = kind == LEAF_ || kind == GRASS_ && !m.lies || kind == WIRE_;
+  // Leaves that lie on the ground are lit as it is, so they are smoothed with it and as if they faced where it does. Those of a crown face anywhere, but the light in it is much the
+  // same from one to the next: their own colour stays out of what is smoothed, and a roughness of 1 (which nothing else says) is their mark
+  let kind = rows[r.instance_custom_data + r.geometry_index].a.x & 0xffu; let ragged = kind == GRASS_ && !m.lies || kind == WIRE_;
   let n = 1.0 / f32(told.rays); let own = select(clamp(own_of(m, -d) + m.thin, vec3f(0.01), vec3f(0.98)), vec3f(1), ragged);
   var before = m.at; let which = r.instance_custom_data;
   if (which < told.moving) { let q = vec4f(r.world_to_object * vec4f(m.at, 1), 1); before = vec3f(dot(was[which * 3u], q), dot(was[which * 3u + 1u], q), dot(was[which * 3u + 2u], q)); }
@@ -321,5 +320,5 @@ fn uv_was(at: vec4f) -> vec2f { let q = told.was_clip * at; return q.xy / max(q.
   textureStore(to_plain, p, vec4f(sound(m.glow * m.open, 200.0), in_air.w));
   textureStore(to_soft, p, vec4f(sound(soft * n / own, 200.0), distance(before, told.was_eye.xyz)));
   textureStore(to_shiny, p, vec4f(sound(shiny * n + in_air.rgb, 60.0), mirror_far * n));
-  textureStore(to_surface, p, vec4u(bitcast<u32>(r.t), pack2x16snorm(folded(select(m.n, vec3f(0, 1, 0), m.lies))), pack4x8unorm(vec4f(sqrt(own), m.rough)), pack2x16float(uv_was(vec4f(before, 1)) - uv)));
+  textureStore(to_surface, p, vec4u(bitcast<u32>(r.t), pack2x16snorm(folded(select(m.n, vec3f(0, 1, 0), m.lies))), pack4x8unorm(vec4f(sqrt(own), select(min(m.rough, 0.99), 1.0, kind == LEAF_))), pack2x16float(uv_was(vec4f(before, 1)) - uv)));
 }

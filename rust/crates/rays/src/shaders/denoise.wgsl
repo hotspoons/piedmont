@@ -28,16 +28,18 @@ fn far_of(s: vec4u) -> f32 { return bitcast<f32>(s.x); }
 const NOTHING = 1e8;
 /// a blade or a leaf: what is kept of it is what the eye gets, and not the light on it (path.wgsl)
 fn is_ragged(s: vec4u) -> bool { return (s.z & 0xffffffu) == 0xffffffu; }
+/// 1: those; 2: a leaf of a crown, whose light is that of the crown round it, whichever way it faces itself; 0: all else. Only what is of one sort is compared
+fn sort_of(s: vec4u) -> u32 { return select(select(0u, 2u, (s.z >> 24u) == 255u), 1u, is_ragged(s)); }
 
 struct Old { a: vec4f, b: vec4f, c: vec4f, share: f32 }
 /// What the picture before had at `uv`, out of the four dots round it that show the same surface: `want` m from its eye, facing `n`.
-fn old_at(uv: vec2f, want: f32, n: vec3f, ragged: bool, loose: bool, slant: f32) -> Old {
+fn old_at(uv: vec2f, want: f32, n: vec3f, sort: u32, loose: bool, slant: f32) -> Old {
   let size = vec2f(told.size); let p = uv * size - 0.5; let i = vec2i(floor(p)); let f = p - floor(p); var r = Old(vec4f(0), vec4f(0), vec4f(0), 0.0);
   if (told.was_eye.w < 0.5 || any(uv < vec2f(0)) || any(uv > vec2f(1))) { return r; }
   let most = select(0.015 * want / max(slant, 0.08) + 0.02, 0.08 * want + 0.4, loose);
   for (var k = 0; k < 4; k++) {
     let q = i + vec2i(k & 1, k >> 1u); if (any(q < vec2i(0)) || any(q >= vec2i(told.size))) { continue; }
-    let s = textureLoad(before, q, 0); if (is_ragged(s) != ragged || abs(far_of(s) - want) > most || !loose && dot(unfolded(s.y), n) < 0.8) { continue; }
+    let s = textureLoad(before, q, 0); if (sort_of(s) != sort || abs(far_of(s) - want) > most || !loose && dot(unfolded(s.y), n) < 0.8) { continue; }
     let w = select(f.x, 1.0 - f.x, (k & 1) == 0) * select(f.y, 1.0 - f.y, k < 2) + 1e-4;
     r.a += textureLoad(old_a, q, 0) * w; r.b += textureLoad(old_b, q, 0) * w; r.c += textureLoad(old_c, q, 0) * w; r.share += w;
   }
@@ -50,20 +52,20 @@ fn old_at(uv: vec2f, want: f32, n: vec3f, ragged: bool, loose: bool, slant: f32)
   if (any(id.xy >= told.size)) { return; }
   let p = vec2i(id.xy); let s = textureLoad(surface, p, 0); let far = far_of(s);
   if (far > NOTHING) { textureStore(out_a, p, vec4f(0)); textureStore(out_b, p, vec4f(0)); textureStore(out_c, p, vec4f(0)); return; }
-  let soft = textureLoad(a, p, 0); let shiny = textureLoad(b, p, 0); let n = unfolded(s.y); let ragged = is_ragged(s); let d = way_at(vec2f(p)); let slant = abs(dot(n, d)); let rough = unpack4x8unorm(s.z).w;
-  let uv = (vec2f(p) + 0.5) / vec2f(told.size); let here = old_at(uv + unpack2x16float(s.w), soft.a, n, ragged, ragged, slant);
+  let soft = textureLoad(a, p, 0); let shiny = textureLoad(b, p, 0); let n = unfolded(s.y); let sort = sort_of(s); let d = way_at(vec2f(p)); let slant = abs(dot(n, d)); let rough = unpack4x8unorm(s.z).w;
+  let uv = (vec2f(p) + 0.5) / vec2f(told.size); let here = old_at(uv + unpack2x16float(s.w), soft.a, n, sort, sort > 0u, slant);
   // what is mirrored moves as what stands behind the mirror does, the more so the smoother that is
   var there = here;
-  if (rough < 0.45 && !ragged) {
+  if (rough < 0.45 && sort == 0u) {
     let q = told.was_clip * vec4f(frame.eye.xyz + d * (far + shiny.a * (1.0 - rough * 2.2)), 1);
-    let o = old_at(q.xy / max(q.w, 1e-4) * vec2f(0.5, -0.5) + 0.5, soft.a, n, false, true, slant); if (o.share > 0.0) { there = o; }
+    let o = old_at(q.xy / max(q.w, 1e-4) * vec2f(0.5, -0.5) + 0.5, soft.a, n, 0u, true, slant); if (o.share > 0.0) { there = o; }
   }
   // Light that is another now than it was is not to hang about: what is old is brought to within what the neighbours have now.
   var m1 = vec3f(0); var m2 = vec3f(0); var k1 = vec3f(0); var k2 = vec3f(0); var sum = 0.0; var then = vec2f(0); let back = vec2i(round(unpack2x16float(s.w) * vec2f(told.size)));
   for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) {
-    let q = clamp(p + vec2i(x, y), vec2i(0), vec2i(told.size) - 1); let t = textureLoad(surface, q, 0); if (far_of(t) > NOTHING || is_ragged(t) != ragged) { continue; }
+    let q = clamp(p + vec2i(x, y), vec2i(0), vec2i(told.size) - 1); let t = textureLoad(surface, q, 0); if (far_of(t) > NOTHING || sort_of(t) != sort) { continue; }
     let u = textureLoad(a, q, 0).rgb; let v = textureLoad(b, q, 0).rgb; m1 += u; m2 += u * u; k1 += v; k2 += v * v; sum += 1.0;
-    let o = clamp(q + back, vec2i(0), vec2i(told.size) - 1); let w = textureLoad(before, o, 0); if (far_of(w) < NOTHING && is_ragged(w) == ragged) { then += vec2f(lum(textureLoad(old_a, o, 0).rgb), 1); }
+    let o = clamp(q + back, vec2i(0), vec2i(told.size) - 1); let w = textureLoad(before, o, 0); if (far_of(w) < NOTHING && sort_of(w) == sort) { then += vec2f(lum(textureLoad(old_a, o, 0).rgb), 1); }
   } }
   m1 /= sum; k1 /= sum; let spread = sqrt(max(m2 / sum - m1 * m1, vec3f(0))); let spread_k = sqrt(max(k2 / sum - k1 * k1, vec3f(0)));
   // Under a crown one ray in ten or twenty finds a hole with the sky in it, and in most pictures none of twenty-five neighbours does: they all say black and are at one about it. So how far
@@ -72,7 +74,7 @@ fn old_at(uv: vec2f, want: f32, n: vec3f, ragged: bool, loose: bool, slant: f32)
   let old_soft = clamp(here.a.rgb, m1 - spread * 1.5 - 0.02 - 3.0 * rare, m1 + spread * 1.5 + 0.02 + 3.0 * rare); let old_shiny = clamp(there.b.rgb, k1 - spread_k * 1.25, k1 + spread_k * 1.25);
   // Is all of it lighter or darker than it was, by more than chance would have it? Then a shadow came or went, and what is old says little.
   let chance = lum(spread) / sqrt(sum) + rare + 0.01 * lum(m1) + 1e-3; let other = select(0.0, smoothstep(2.0, 5.0, abs(then.x / max(then.y, 1.0) - lum(m1)) / chance), then.y > 4.0);
-  let count = select(1.0, min(here.c.w, mix(select(31.0, 11.0, ragged), 2.0, other)) + 1.0, here.share > 0.0); let count_k = select(1.0, min(there.c.w + 1.0, mix(8.0, 32.0, smoothstep(0.05, 0.4, rough))), there.share > 0.0);
+  let count = select(1.0, min(here.c.w, mix(select(31.0, 11.0, sort == 1u), 2.0, other)) + 1.0, here.share > 0.0); let count_k = select(1.0, min(there.c.w + 1.0, mix(8.0, 32.0, smoothstep(0.05, 0.4, rough))), there.share > 0.0);
   let light = mix(old_soft, soft.rgb, 1.0 / count); let mirror = mix(old_shiny, shiny.rgb, 1.0 / count_k); let l = lum(soft.rgb); let k = lum(shiny.rgb);
   // (and how uneven it was is held to how uneven it is here now: a shadow that came is no noise, and is not to be smoothed for it)
   let even_ = lum(spread) * 1.5 + 0.02 + 3.0 * rare; let mean = clamp(here.c.x, lum(m1) - even_, lum(m1) + even_); let square = mean * mean + min(max(here.c.y - here.c.x * here.c.x, 0.0), even_ * even_);
@@ -86,22 +88,22 @@ fn old_at(uv: vec2f, want: f32, n: vec3f, ragged: bool, loose: bool, slant: f32)
 @compute @workgroup_size(8, 8) fn smooth_(@builtin(global_invocation_id) id: vec3u) {
   if (any(id.xy >= told.size)) { return; }
   let p = vec2i(id.xy); let s = textureLoad(surface, p, 0); let far = far_of(s); let a0 = textureLoad(a, p, 0); let b0 = textureLoad(b, p, 0);
-  // (among blades and leaves only the nearest are alike)
-  let ragged = is_ragged(s); let wide = i32(turn.x);
-  if (far > NOTHING || ragged && wide > 1) { textureStore(out_a, p, a0); textureStore(out_b, p, b0); return; }
+  // (among blades only the nearest are alike)
+  let sort = sort_of(s); let wide = i32(turn.x);
+  if (far > NOTHING || sort == 1u && wide > 1) { textureStore(out_a, p, a0); textureStore(out_b, p, b0); return; }
   let n = unfolded(s.y); let d = way_at(vec2f(p)); let at = d * far; let rough = unpack4x8unorm(s.z).w;
   // (what may differ is itself uneven: a mean of the nearest)
   var va = 0.0; var vb = 0.0;
   for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { let q = clamp(p + vec2i(x, y), vec2i(0), vec2i(told.size) - 1); let w = 1.0 / f32((1 + abs(x)) * (1 + abs(y)) * 4); va += textureLoad(a, q, 0).a * w; vb += textureLoad(b, q, 0).a * w; } }
-  let la = lum(a0.rgb); let lb = lum(b0.rgb); let ea = 1.0 / (told.smooth_ * select(4.0, 1.5, ragged) * sqrt(va) + 1e-3); let eb = 1.0 / (told.smooth_ * 5.0 * sqrt(vb) + 1e-3); let plane = 1.0 / (0.004 * far + 0.01);
+  let la = lum(a0.rgb); let lb = lum(b0.rgb); let ea = 1.0 / (told.smooth_ * array(4.0, 1.5, 2.5)[sort] * sqrt(va) + 1e-3); let eb = 1.0 / (told.smooth_ * 5.0 * sqrt(vb) + 1e-3); let plane = 1.0 / (0.004 * far + 0.01);
   // what is mirrored sharply is only evened out close by
   let blur = smoothstep(0.02, 0.5, rough) * 24.0 + 0.3;
   var sum_a = a0 * vec4f(1, 1, 1, 1); var sum_b = b0; var wa = 1.0; var wb = 1.0;
   for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) {
     let o = vec2i(x, y) * wide; let q = p + o; if (x == 0 && y == 0 || any(q < vec2i(0)) || any(q >= vec2i(told.size))) { continue; }
-    let t = textureLoad(surface, q, 0); let far_q = far_of(t); if (far_q > NOTHING || is_ragged(t) != ragged) { continue; }
+    let t = textureLoad(surface, q, 0); let far_q = far_of(t); if (far_q > NOTHING || sort_of(t) != sort) { continue; }
     let g = array(1.0, 0.6667, 0.1667)[abs(x)] * array(1.0, 0.6667, 0.1667)[abs(y)]; var w = g;
-    if (ragged) { w *= exp(-abs(far_q - far) / (0.03 * far + 0.2)); }
+    if (sort > 0u) { w *= exp(-abs(far_q - far) / (0.03 * far + 0.2)); }
     else { w *= exp(-abs(dot(n, way_at(vec2f(q)) * far_q - at)) * plane) * pow(max(dot(n, unfolded(t.y)), 0.0), 48.0); }
     if (w < 1e-3) { continue; }
     let u = textureLoad(a, q, 0); let v = textureLoad(b, q, 0); let r = w * exp(-abs(lum(u.rgb) - la) * ea);
