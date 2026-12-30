@@ -52,18 +52,29 @@ await new Promise((y) => srv.listen(0, '127.0.0.1', y))
 const url = `http://127.0.0.1:${srv.address().port}/`, hash = process.env.MAP ? `#${process.env.MAP}` : '', wrong = []
 const must = (is, what) => { console.log(is ? '  ok  ' : '  NO  ', what); if (!is) wrong.push(what) }
 const boxed = (page) => page.evaluate(() => { const c = document.getElementById('cost'); return !c.hidden && c.textContent })
-/** until nothing is on its way; `making`: ms of work a picture, for a software card draws too few of them */
-const settled = async (page, most = 900) => { let still = 0; for (const from = Date.now(); still < 3 && Date.now() - from < most * 1000;) { await page.waitForTimeout(3000); still = (await page.evaluate(() => piedmont.state().waiting)) ? 0 : still + 1 } return still >= 3 }
+/** until nothing is on its way, the ground out to the horizon too (`far`, which `waiting` does not count): what is still out then;
+ *  `making`: ms of work a picture, for a software card draws too few of them */
+const settled = async (page, most = 3000) => {
+  let still = 0, s, near
+  for (const from = Date.now(); still < 3 && Date.now() - from < most * 1000;) {
+    await page.waitForTimeout(3000)
+    s = await page.evaluate(() => { const { waiting, far } = piedmont.state(); return { waiting, far } })
+    if (!s.waiting && !near) { near = { ...count }; console.log(`  after ${((Date.now() - from) / 1000).toFixed(0)} s all is there but the far ground (${s.far[1]} of it waiting): ${near.maps} files of the map, ${near.bytes} bytes in all`) }
+    still = s.waiting || s.far[1] ? 0 : still + 1
+  }
+  return { is: still >= 3, ...s }
+}
 
 const whole = !!(process.env.FULL || fail), profile = mkdtempSync(join(tmpdir(), 'piedmont-browser-'))
 process.on('exit', () => rmSync(profile, { recursive: true, force: true }))
-const b = await open({ profile, address: `${url}?mute${whole ? '&making=2000' : ''}${hash}`, size: [960, 540], seconds: +(process.env.SECONDS ?? (whole ? 2400 : 600)) })
+const b = await open({ profile, address: `${url}?mute${whole ? '&making=2000' : ''}${hash}`, size: [960, 540], seconds: +(process.env.SECONDS ?? (whole ? 5400 : 600)) })
 await b.ready()
 await b.page.waitForTimeout(3000)
 must(!(await boxed(b.page)), 'the box of numbers is not there')
 await b.shot(join(out, 'first.png'))
 if (whole) {
-  must(await settled(b.page), 'all round the first place came')
+  const s = await settled(b.page)
+  must(s.is, `all round the first place came, to the horizon (${s.waiting} waiting; far ground: ${s.far[0]} there, ${s.far[1]} waiting)`)
   must(!(await b.page.evaluate(() => piedmont.state().broken.length)), 'no piece is broken')
   await b.shot(join(out, 'settled.png'))
 }
