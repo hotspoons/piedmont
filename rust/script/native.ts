@@ -10,13 +10,13 @@ import { weaponPresetDoc } from '../../apps/game/src/game/combat/weaponpresets'
 import { ModeEvents, type ModePlace, type ModesApi } from '../../apps/game/src/game/modes/api'
 import { modeState, STILL, type Around, type Intent, type ModeState } from '../../apps/game/src/game/modes/motion'
 import type { ModeId } from '../../apps/game/src/game/modes/registry'
-import { inFight } from '../../apps/game/src/game/move/doorbutton'
 import { Crowd, type Mover, type NpcEvent } from '../../apps/game/src/game/npc/crowd'
 import { Fists } from '../../apps/game/src/game/npc/hands'
 import { heldOf } from '../../apps/game/src/game/npc/held'
 import { Pickups } from '../../apps/game/src/game/powers/pickups'
 import { Powers, type PowerEvent } from '../../apps/game/src/game/powers/powers'
 import type { PlaceRoad, PlaceRoof, PlacesHost } from '../../apps/game/src/game/session/places'
+import { unanswered, type Answer, type Question } from '../../apps/game/src/game/session/questions'
 import type { PickupTaken } from '../../apps/game/src/game/session/powersapi'
 import { type GameDef, GameRun, type ProgramHost, type TrafficCar, type TrafficHitInfo } from '../../apps/game/src/game/session/program'
 import { hooksOf, Ridden } from '../../apps/game/src/game/vehicles/hooks'
@@ -27,7 +27,7 @@ declare const __now: Float64Array, __num: (q: number, a?: number, b?: number, c?
 
 /** goes up when a number in `N` or `Q`, or an answer of `ask`, changes its meaning; new ones go at the end */
 export const ABI = 1
-const N = { x: 0, y: 1, z: 2, heading: 3, speed: 4, slide: 5, slip: 6, wheelslip: 7, grounded: 8, damage: 9, yaw: 10, pitch: 11, roll: 12, vx: 13, vy: 14, vz: 15, throttle: 16, brake: 17, steer: 18, hand: 19, wallX: 20, wallY: 21, car: 22, rider: 23, foot: 24, first: 25, lookYaw: 26, lookPitch: 27, facing: 28, want: 29, quick: 38, taps: 39, hands: 40, fight: 41, eye: 42, way: 45, girth: 48, skip: 49, told: 50, at: 51, phase: 54, effort: 55, turned: 56, path: 57, lever: 58, off: 59, cross: 60, mouth: 61 } as const
+const N = { x: 0, y: 1, z: 2, heading: 3, speed: 4, slide: 5, slip: 6, wheelslip: 7, grounded: 8, damage: 9, yaw: 10, pitch: 11, roll: 12, vx: 13, vy: 14, vz: 15, throttle: 16, brake: 17, steer: 18, hand: 19, wallX: 20, wallY: 21, car: 22, rider: 23, foot: 24, first: 25, lookYaw: 26, lookPitch: 27, facing: 28, want: 29, quick: 38, taps: 39, hands: 40, /* 41 was `fight` */ eye: 42, way: 45, girth: 48, skip: 49, told: 50, at: 51, phase: 54, effort: 55, turned: 56, path: 57, lever: 58, off: 59, cross: 60, mouth: 61 } as const
 const Q = { ground: 0, edge: 1, inside: 2, wall: 3, push: 4, support: 5, sweep: 6, block: 7, room: 8, soft: 11, wet: 12 } as const
 /** the controls that are presses, by their bit in `N.taps` */
 const TAP = { strike: 1, heavy: 2, guard: 4, dodge: 8, cast: 16, nextSpell: 32, nextWeapon: 64, fire: 128, objPrev: 256, objNext: 512, seat: 1024, out: 2048, pull: 4096 } as const
@@ -136,6 +136,8 @@ class Session {
   /** a program's word on fighting on foot; null: whenever there is somebody there */
   private allowed: boolean | null = null
   private state: ModeState | null = null
+  /** what a program asked and the engine has not answered yet, by the engine's number */
+  private readonly asked = new Map<number, (a: Answer<unknown>) => void>()
   private readonly pins = new Map<string, [x: number, y: number, colour: string]>()
 
   constructor(def: GameDef) {
@@ -199,6 +201,7 @@ class Session {
     }
     return {
       actors: this.actors, places: this.places, modes, ground,
+      questions: { ask: (q: Question) => new Promise((tell) => { const k = ask<number | null>('query', q); if (k) this.asked.set(k, tell); else tell(unanswered('not-known')) }) },
       hide: (what, hidden) => { ask('hide', [what, hidden]) },
       preset: (to, o) => { if (!ask<boolean>('preset', { to, over: o?.over ?? 0, ease: (o as { ease?: string } | undefined)?.ease ?? 'inOut' }) && typeof to === 'string') missing(`a look called ${to}`, 'this world') },
       setTime: (when) => { ask('time', when) }, setWeather: (w) => { ask('weather', w) },
@@ -408,9 +411,9 @@ class Session {
       }
     }
     n[N.hands] = c && (this.fighting || c.powers?.gun(c.me.e)) ? 1 : 0
-    n[N.fight] = c && this.allowed !== false && inFight(c.list.map((p) => ({ gap: p.gap, foe: p.foe === c.me.e || p.grudge === c.me.e, out: p.f.act === 'out' })), c.me.f.since) ? 1 : 0
     this.was = at
     if (this.struck.size) for (const e of ask<TrafficHitInfo[]>('hits', true)) for (const fn of this.struck) fn(e)
+    if (this.asked.size) for (const [k, a] of ask<[number, Answer<unknown>][]>('answers')) { this.asked.get(k)?.(a); this.asked.delete(k) }
     r.tick(dt)
     // things and people as blocks: middle, half sizes, turn, colour, and what it is (`Kind`)
     const marks: number[][] = []

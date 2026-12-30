@@ -36,7 +36,9 @@ export type { MovementStep, VehicleDef, VehicleGauge, VehicleHooks, VehicleNow, 
 import type { Freedom, HudPart, SettingId, UiMode } from './gamepolicy'
 import { ProgramMenus, type GameMenuHandle, type GameMenuSpec, type GameMenuView, type PadDirection } from './programmenu'
 import { RunPeople, type FightApi, type HealthApi, type NpcApi, type PeopleHost } from './peopleapi'
-import { Places, type PlacesApi, type PlacesHost } from './places'
+import { Places, TOWN, type PlacesApi, type PlacesHost } from './places'
+import { questionsApi, type AskApi, type QuestionsHost } from './questions'
+export type { Answer, AskApi, AskNear } from './questions'
 import { RunPowers, type MagicApi, type PickupsApi, type PowersHost, type WeaponsApi } from './powersapi'
 
 /* ---- what a program can ask the world to do ---------------------------------------------- */
@@ -159,6 +161,8 @@ export interface ProgramHost {
   powers?: PowersHost
   /** the map by rule: roads, roofs, open ground. Absent: a small town on a flat field */
   places?: PlacesHost
+  /** who answers what may have to wait for the map; absent: `places` does, at once, for all of it is there */
+  questions?: QuestionsHost
 }
 
 /** Where the player is and what they are doing, in site metres. */
@@ -832,6 +836,12 @@ export interface GameApi {
   readonly pickups: PickupsApi
   /** somewhere of a kind on whatever map this is: a road, a roof, rough ground, up in the air */
   readonly places: PlacesApi
+  /**
+   * WHAT THE MAP HAS, ASKED ONCE. `await api.ask.street()`: the answer comes when that part of the map has been
+   * read, so nothing here is asked again and again. It is yes with what was found, no with a reason that has a
+   * name, or unknown, where nobody can know. The game goes on meanwhile; one that is stopped hears no more.
+   */
+  readonly ask: AskApi
 
   /**
    * COMBAT: arm something, and make it fire.
@@ -1060,6 +1070,8 @@ export class GameRun {
   private readonly people: RunPeople
   private readonly powers: RunPowers
   private readonly places: Places
+  private readonly questions: AskApi
+  private stopped = false
   /** its own menus and its D-pad: the app sends presses in (programmenu.ts) */
   readonly menus = new ProgramMenus((fn) => this.guard(fn))
   private readonly resetWeapons = (): void => { this.host.physics?.weapons?.(null) }
@@ -1100,6 +1112,7 @@ export class GameRun {
     this.menus.spare = (d) => this.spareDirection(d)
     this.people = new RunPeople(host.people, host.actors, (fn) => this.guard(fn))
     this.powers = new RunPowers(host.powers, this.people, (fn) => this.guard(fn))
+    this.questions = questionsApi(host.questions, host.places ?? TOWN, () => host.playerAt(), () => !this.stopped && !this.error)
     this.places = new Places(host.places, () => host.playerAt(), host.places ? 1 + Math.floor(Math.random() * 1e6) : 1)
   }
 
@@ -1210,6 +1223,7 @@ export class GameRun {
       weapons: this.powers.weapons,
       pickups: this.powers.pickups,
       places: this.places.api,
+      ask: this.questions,
 
       arm: (e, id) => (typeof id === 'string' && id ? (P.knows(e) ? P.arm(e, id) : H.combat?.arm?.(e, id) ?? false) : false),
       armed: (e) => (P.knows(e) ? P.armed(e) : H.combat?.armed?.(e) ?? null),
@@ -1677,6 +1691,7 @@ export class GameRun {
   }
 
   stop(): void {
+    this.stopped = true
     if (!this.outcome) this.finishWith({ outcome: 'abandoned' }, false)
     this.guard(() => this.def.teardown?.(this.api))
     for (const fn of this.cleanups.splice(0)) this.guard(fn)
@@ -1691,7 +1706,9 @@ export class GameRun {
   /** Run a program's callback; a throw stops the program and says so, and takes nothing with it. */
   private guard(fn: (...a: never[]) => void, ...args: unknown[]): void {
     try {
-      ;(fn as (...a: unknown[]) => void)(...args)
+      // (one that waits for an answer may fail later)
+      const r = (fn as (...a: unknown[]) => unknown)(...args)
+      if (r instanceof Promise) r.catch((e) => this.fault(e))
     } catch (e) {
       this.fault(e)
     }

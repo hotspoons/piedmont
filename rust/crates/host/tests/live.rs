@@ -235,3 +235,64 @@ fn a_game_hits_the_traffic_and_hears_of_it() {
     assert_eq!(g.world.arms.numbers, Default::default());
     std::fs::remove_file(file).unwrap();
 }
+
+/// Every file comes `late` s after it was asked for. Two squares: a bakery and a street, and a street further on; `bad`: what never does well
+struct Shelf { now: std::rc::Rc<std::cell::Cell<f64>>, late: f64, bad: &'static str, out: Vec<(f64, piedmont_engine::files::Work<piedmont_engine::site::Ground>)> }
+impl piedmont_engine::files::Files<piedmont_engine::site::Ground> for Shelf {
+    fn want(&mut self, w: piedmont_engine::files::Work<piedmont_engine::site::Ground>) { let late = if w.name.is_none() { 0.0 } else { self.late }; self.out.push((self.now.get() + late, w)) }
+    fn arrived(&mut self, _: bool) -> Option<piedmont_engine::site::Ground> {
+        let w = self.out.remove(self.out.iter().position(|o| o.0 <= self.now.get())?).1;
+        let road = |id: &str, x: f64, l: f64| serde_json::json!({ "id": id, "name": id, "highway": "residential", "lanes": 2, "coords": [[x, 100, 30], [x + l, 100, 30]], "length_m": l });
+        let b = match w.name.as_deref() {
+            None => Ok(vec![]),
+            Some(n) if !n.starts_with("vt/") || !self.bad.is_empty() && n.contains(self.bad) => Err("no answer".into()),
+            Some(n) if n.ends_with("/0_0.json") => Ok(serde_json::json!({ "branches": [road("First", 100.0, 300.0), road("Join", 400.0, 590.0)], "pois": [{ "kind": "shop=bakery", "name": "Crumb", "x": 250, "y": 130 }] })),
+            Some(_) => Ok(serde_json::json!({ "branches": [road("Second", 1000.0, 300.0)] })),
+        };
+        Some(w.make(b.map(|v| v.to_string().into_bytes())).finish())
+    }
+}
+/// A program asks once and has its answers when the map has come, in both engines; it plays on meanwhile, and one that is left hears no more
+#[test]
+#[ignore = "needs rust/dist, from tools/build-script.mjs"]
+fn a_games_questions_wait_for_the_map_in_both_engines() {
+    use serde_json::json;
+    let dist = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../dist"));
+    let file = std::env::temp_dir().join(format!("piedmont-questions-{}.ts", std::process::id()));
+    std::fs::write(&file, "import { defineGame } from '@apex/program'\nexport default defineGame({ title: 'Questions', async setup(api) {\n  let n = 0; api.each(() => { n++ })\n  const tell = async (what, q) => { const a = await q; api.say(`${what} ${a.is} ${a.is === 'yes' ? (a.found.name ?? 'ground') : a.reason} ${n > 60 ? 'later' : 'at once'}`) }\n  await Promise.all([tell('street', api.ask.street()), tell('shop', api.ask.shop({ kind: 'bakery' })), tell('bank', api.ask.shop({ kind: 'bank' })), tell('far', api.ask.street({ near: { x: 90000, y: 0 } })), tell('rush', api.ask.level('evening')), tell('errands', api.ask.level('errands')), tell('none', api.ask.level('nonsense')), tell('sea', api.ask.ground({ x: 1e6, y: 0 }))])\n  api.say('all answered')\n} })\n").unwrap();
+    let b = piedmont_core::geo::tile_bounds(14, 9401, 4641);
+    let list: Vec<_> = (0..9).map(|i| json!({ "z": 14, "x": 9400 + i % 3, "y": 4640 + i / 3, "dem": { "zmin": 20, "zscale": 1 }, "naip": false })).collect();
+    let map = json!({ "slug": "x", "bbox": [-2000, -2000, 2000, 2000], "frame": { "anchor": { "lon": (b[0] + b[2]) / 2.0, "lat": (b[1] + b[3]) / 2.0, "h": 0 } }, "layers": { "pyramid": { "dir": "pyr", "zmax": 14, "zmin": 14, "list": list } }, "vt": { "dir": "vt/0", "size_m": 1000, "cells": [{ "x": 0, "y": 0 }, { "x": 1, "y": 0 }] } }).to_string();
+    for (bad, want) in [
+        ("", vec!["street yes First later", "shop yes Crumb later", "bank no no-shop later", "far unknown too-far later", "rush yes Home through the rush hour later", "errands no no-errands later", "none no no-level at once", "sea no no-ground at once"]),
+        // (nothing of it can be read: nobody knows, and it is not waited for for ever)
+        ("vt/", vec!["street unknown not-loaded later", "shop unknown not-loaded later", "bank unknown not-loaded later", "far unknown not-loaded later", "rush unknown not-loaded later", "errands unknown not-loaded later", "none no no-level at once", "sea no no-ground at once"]),
+    ] {
+        for engine in ["v8", "quickjs"] {
+            let now = std::rc::Rc::new(std::cell::Cell::new(0.0));
+            let start = || {
+                let mut g = slab();
+                now.set(0.0);
+                g.world.site = Some(piedmont_engine::site::Site::read(map.clone(), Default::default(), Box::new(Shelf { now: now.clone(), late: 3.0, bad, out: vec![] })).unwrap());
+                live::attach(&mut g, &file, dist, engine).unwrap();
+                g
+            };
+            let turn = |g: &mut Game| { now.set(now.get() + 1.0 / 30.0); g.frame(1.0 / 30.0) };
+            let answers = |g: &Game| { let mut v: Vec<String> = g.world.said.iter().filter(|s| s.contains(" yes ") || s.contains(" no ") || s.contains(" unknown ")).cloned().collect(); v.sort(); v };
+            let mut g = start();
+            while now.get() < 200.0 && !g.world.said.iter().any(|s| s == "all answered") { turn(&mut g) }
+            let mut want = want.clone();
+            want.sort_unstable();
+            println!("{engine}, bad \"{bad}\": answered after {:.1} s", now.get());
+            assert_eq!(answers(&g), want, "{engine}, bad \"{bad}\": {:?}", g.world.said);
+            // one that is left before the map has come is told nothing
+            let mut g = start();
+            for _ in 0..30 { turn(&mut g) }
+            let before = answers(&g).len();
+            live::leave(&mut g.world);
+            for _ in 0..600 { turn(&mut g) }
+            assert_eq!((before, answers(&g).len()), (2, 2), "{engine}: {:?}", g.world.said);
+        }
+    }
+    std::fs::remove_file(file).unwrap();
+}

@@ -369,6 +369,15 @@ impl Site {
         let made = missing == 0 && !c.netting && self.wide.is_some() && c.net.is_some_and(|(p, n)| (p[0] - x).long(p[1] - z) <= STREETS / 3.0 && { let (lo, hi) = round(p); n == c.mark(lo, hi) });
         Streets { missing, made, failed: c.over(lo, hi).any(|k| self.broken.contains_key(&(k.0 as u32, k.1 as u32))) }
     }
+    /// Is all that is within `r` of a place among what `around` has, once `streets` are made?
+    pub fn covers(&self, x: f64, z: f64, r: f64) -> bool { self.cells.as_ref().is_none_or(|c| c.net.is_some_and(|(p, _)| (p[0] - x).abs().max((p[1] - z).abs()) + r <= STREETS)) }
+    /// What is known of the ground at a place: how high it is, or that there is none; `true`: it could not be read. None: it is on its way.
+    pub fn known(&self, x: f64, z: f64) -> Option<Result<f64, bool>> {
+        if let Some(h) = self.ground(x, z) { return Some(Ok(h)) }
+        if self.land(x, z) || !self.nothing(x, z) { return None }
+        let on = |mid: [f64; 2], half: f64| square(mid, half + askew(half), x, z) == 0.0;
+        Some(Err(self.entries.iter().any(|(k, e)| self.broken.contains_key(k) && on(e.mid, e.half)) || self.past.rim.iter().any(|i| { let t = &self.outer.tiles[i]; matches!(self.past.here.get(i), Some(None)) && on(t.mid, t.half) })))
+    }
     /// what lies on a tile and round it, for whoever builds it; none: it is still being read
     pub fn laid(&self, k: Key) -> Option<(Vec<Arc<Part>>, [f64; 2], [f64; 2])> {
         let (c, fine) = (self.cells.as_ref()?, self.tiles.get(&k)?.fine);

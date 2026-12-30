@@ -45,6 +45,7 @@ pub mod stand;
 pub mod plan;
 pub mod ends;
 pub mod reach;
+pub mod questions;
 pub mod race;
 pub mod stunts;
 pub mod papers;
@@ -400,6 +401,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
     r.add("races", 60, Rate::Frame, race::tick)?;
     r.add("stunts.build", 61, Rate::Frame, stunts::build)?;
     r.add("level", 62, Rate::Frame, level::tick)?;
+    r.add("questions", 63, Rate::Frame, questions::tick)?;
     r.add("moorings", 63, Rate::Frame, moorings::tick)?;
     r.add("looks", 880, Rate::Frame, |w, dt| if !w.paused { w.looks_on(dt) })?;
     r.add("wake", 890, Rate::Frame, |w, dt| if !w.paused { wake::tick(w, dt) })?;

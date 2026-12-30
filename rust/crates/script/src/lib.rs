@@ -4,7 +4,7 @@
 //!
 //! Three things go between them: `NOW` numbers both can read and write, so that a frame costs no call for each; `num`,
 //! a question with a number for an answer; and `ask`, anything rarer, as JSON. `ABI` there and here is their version.
-use piedmont_engine::{armout::{ArmOut, Held, IDS}, arms::{Blast, Glow, Noise, Numbers}, car::{turn, Controls}, looks::Ease, modes::{place::From, row::Body, Intent}, physics::{only, Layer}, registry::Rate, rides, Board, Person, Spell, vehicles::colour, weather::Choice, Game, Kind, Mark, World};
+use piedmont_engine::{armout::{ArmOut, Held, IDS}, arms::{Blast, Glow, Noise, Numbers}, car::{turn, Controls}, looks::Ease, modes::{place::From, row::Body, Intent}, physics::{only, Layer}, questions::Question, registry::Rate, rides, Board, Person, Spell, vehicles::colour, weather::Choice, Game, Kind, Mark, World};
 use serde_json::{json, Value};
 use std::{cell::{Cell, RefCell}, ptr::NonNull, rc::Rc};
 
@@ -205,6 +205,9 @@ impl Door for Hands<'_> {
                     _ => w.race_state(),
                 }
             }
+            // a question that may have to wait for the map: its number, and later what was answered, with the numbers
+            "query" => { let h = w.here(); json!(w.ask(Question::read(&v, [h[0], -h[2]]))) }
+            "answers" => Value::Array(w.answers().into_iter().map(|(n, a)| json!([n, a.json()])).collect()),
             "say" => { w.said.push(text(&v)); Value::Null }
             "title" => { w.board.title = text(&v); Value::Null }
             "board" => { (w.board.goal, w.board.score) = (text(&v[0]), text(&v[1])); Value::Null }
@@ -348,7 +351,7 @@ impl Program {
     }
     /// outcome, error, score, goal and what it said, or null
     pub fn state(&mut self, w: &mut World) -> Value { self.call(w, 2, 0.0).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null) }
-    pub fn stop(&mut self, w: &mut World) { self.call(w, 3, 0.0); self.dead = true; let b = &w.board; w.board = Board { hidden: b.hidden, folded: b.folded, ..Board::default() }; w.rules = Default::default(); w.arms.out = ArmOut::default(); w.arms.craft = true; w.arms.glows.clear(); w.people.each = self.each; w.show_all(); w.fly_free(false); w.told.clear(); w.input.claim(false); w.input.hands = false }
+    pub fn stop(&mut self, w: &mut World) { self.call(w, 3, 0.0); self.dead = true; let b = &w.board; w.board = Board { hidden: b.hidden, folded: b.folded, ..Board::default() }; w.rules = Default::default(); w.arms.out = ArmOut::default(); w.arms.craft = true; w.arms.glows.clear(); w.people.each = self.each; w.show_all(); w.fly_free(false); w.told.clear(); w.forget_questions(); w.input.claim(false); w.input.hands = false }
 }
 
 /// Hangs a game on the loop: after `input.read`, where its vehicle's hooks see the keys, and as `program.frame`, before
