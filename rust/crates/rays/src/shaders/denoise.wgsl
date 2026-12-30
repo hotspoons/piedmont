@@ -66,13 +66,16 @@ fn old_at(uv: vec2f, want: f32, n: vec3f, ragged: bool, loose: bool, slant: f32)
     let o = clamp(q + back, vec2i(0), vec2i(told.size) - 1); let w = textureLoad(before, o, 0); if (far_of(w) < NOTHING && is_ragged(w) == ragged) { then += vec2f(lum(textureLoad(old_a, o, 0).rgb), 1); }
   } }
   m1 /= sum; k1 /= sum; let spread = sqrt(max(m2 / sum - m1 * m1, vec3f(0))); let spread_k = sqrt(max(k2 / sum - k1 * k1, vec3f(0)));
-  let old_soft = clamp(here.a.rgb, m1 - spread * 1.5 - 0.02, m1 + spread * 1.5 + 0.02); let old_shiny = clamp(there.b.rgb, k1 - spread_k * 1.25, k1 + spread_k * 1.25);
+  // Under a crown one ray in ten or twenty finds a hole with the sky in it, and in most pictures none of twenty-five neighbours does: they all say black and are at one about it. So how far
+  // their mean may be off is also asked of what this place saw over time; or the little light there is would be taken for old and thrown away, picture after picture.
+  let rare = sqrt(max(here.c.y - here.c.x * here.c.x, 0.0) / sum);
+  let old_soft = clamp(here.a.rgb, m1 - spread * 1.5 - 0.02 - 3.0 * rare, m1 + spread * 1.5 + 0.02 + 3.0 * rare); let old_shiny = clamp(there.b.rgb, k1 - spread_k * 1.25, k1 + spread_k * 1.25);
   // Is all of it lighter or darker than it was, by more than chance would have it? Then a shadow came or went, and what is old says little.
-  let chance = lum(spread) / sqrt(sum) + 0.01 * lum(m1) + 1e-3; let other = select(0.0, smoothstep(2.0, 5.0, abs(then.x / max(then.y, 1.0) - lum(m1)) / chance), then.y > 4.0);
+  let chance = lum(spread) / sqrt(sum) + rare + 0.01 * lum(m1) + 1e-3; let other = select(0.0, smoothstep(2.0, 5.0, abs(then.x / max(then.y, 1.0) - lum(m1)) / chance), then.y > 4.0);
   let count = select(1.0, min(here.c.w, mix(select(31.0, 11.0, ragged), 2.0, other)) + 1.0, here.share > 0.0); let count_k = select(1.0, min(there.c.w + 1.0, mix(8.0, 32.0, smoothstep(0.05, 0.4, rough))), there.share > 0.0);
   let light = mix(old_soft, soft.rgb, 1.0 / count); let mirror = mix(old_shiny, shiny.rgb, 1.0 / count_k); let l = lum(soft.rgb); let k = lum(shiny.rgb);
   // (and how uneven it was is held to how uneven it is here now: a shadow that came is no noise, and is not to be smoothed for it)
-  let even_ = lum(spread) * 1.5 + 0.02; let mean = clamp(here.c.x, lum(m1) - even_, lum(m1) + even_); let square = mean * mean + min(max(here.c.y - here.c.x * here.c.x, 0.0), even_ * even_);
+  let even_ = lum(spread) * 1.5 + 0.02 + 3.0 * rare; let mean = clamp(here.c.x, lum(m1) - even_, lum(m1) + even_); let square = mean * mean + min(max(here.c.y - here.c.x * here.c.x, 0.0), even_ * even_);
   let m = vec3f(mix(mean, l, 1.0 / count), mix(square, l * l, 1.0 / count), mix(there.c.z, k * k, 1.0 / count_k));
   // how far off the mean may still be; of a place seen only just now nobody knows, and it is taken to be far
   let young = 1.0 - smoothstep(1.0, 5.0, count); let lit = lum(light); let lit_k = lum(mirror);

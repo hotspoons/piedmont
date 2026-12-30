@@ -89,7 +89,7 @@ pub struct Rays {
 }
 /// `PIEDMONT_RAYS_SHOW`, for whoever measures: words of these with a comma between them. `light`: the light on things, without their colour; `around`: that without what comes straight from
 /// the sun or a lamp; `floor`: only on what is ground, and its mean is said; `open`: as if nothing stood in its way.
-fn shown() -> [u32; 2] { std::env::var("PIEDMONT_RAYS_SHOW").map_or([0; 2], |v| v.split(',').fold([0; 2], |[s, o], w| match w { "light" => [s | 1, o], "around" => [s | 3, o], "floor" => [s | 5, o], "open" => [s | 1, 1], _ => [s, o] })) }
+fn shown() -> [u32; 2] { std::env::var("PIEDMONT_RAYS_SHOW").map_or([0; 2], |v| v.split(',').fold([0; 2], |[s, o], w| match w { "light" => [s | 1, o], "around" => [s | 3, o], "floor" => [s | 5, o], "roofs" => [s | 8, o], "ends" => [s | 16, o], "open" => [s | 1, 1], _ => [s, o] })) }
 fn entry(binding: u32, ty: BindingType) -> BindGroupLayoutEntry { BindGroupLayoutEntry { binding, visibility: ShaderStages::COMPUTE, ty, count: None } }
 fn storage(read_only: bool) -> BindingType { BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only }, has_dynamic_offset: false, min_binding_size: None } }
 const UNIFORM: BindingType = BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None };
@@ -234,7 +234,7 @@ impl Tracer for Rays {
         let [taken, used] = self.world.arena.weight().map(|b| b / 1_000_000);
         let lost = self.world.short().map_or("; 0 parts left over".into(), |s| format!("; {s}"));
         let [own, shared, room] = self.world.pictures;
-        format!("rays: {}, {own} of {room} photographs and {shared} pieces that share one, {used} MB of corners in {taken}, the map {} of {} MB (all of it would take {}, of that {} of corners), about {} MB on the card in all, {} samples in each dot, ground and trees met at {} of {} places and put together again {} times for want of them, eyes {:.2} times as open as in a field{}{lost}", self.about(), self.world.takes() / 1_000_000, self.world.most() / 1_000_000, self.world.wants()[0] / 1_000_000, self.world.wants()[1] / 1_000_000, self.weight() / 1_000_000, self.gathered, self.world.bare[2] - self.world.bare[1], self.world.bare[2], self.world.bare[0], self.eyes.open(), self.floor.map_or(String::new(), |([r, g, b], n)| format!(", light on the ground {r:.4} {g:.4} {b:.4} over {n:.0} dots")))
+        format!("rays: {}, {own} of {room} photographs and {shared} pieces that share one, {used} MB of corners in {taken}, the map {} of {} MB (all of it would take {}, of that {} of corners), about {} MB on the card in all, {} samples in each dot, ground and trees met at {} of {} places and put together again {} times for want of them, eyes {:.2} times as open as in a field, mean light of the picture {:.5} ({:.2} stops){}{lost}", self.about(), self.world.takes() / 1_000_000, self.world.most() / 1_000_000, self.world.wants()[0] / 1_000_000, self.world.wants()[1] / 1_000_000, self.weight() / 1_000_000, self.gathered, self.world.bare[2] - self.world.bare[1], self.world.bare[2], self.world.bare[0], self.eyes.open(), self.eyes.sees.map_or(0.0, |s| s[1]), self.eyes.sees.map_or(0.0, |s| s[0]), self.floor.map_or(String::new(), |([r, g, b], n)| format!(", light on the ground {r:.4} {g:.4} {b:.4} over {n:.0} dots")))
     }
 }
 /// what a sum has in it, of the dots that have any

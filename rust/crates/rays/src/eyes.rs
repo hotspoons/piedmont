@@ -19,29 +19,33 @@ const MOST: f32 = 12.0;
 /// s until most of it is done: into the dark, and out of it
 const OPENS: f64 = 1.1;
 const SHUTS: f64 = 0.4;
-/// The mean brightness of the picture, each step of a stop as much as another, out of 64 by 64 places in it. `have`: is it in `ready`, or in the sum?
+/// The mean brightness of the picture, each step of a stop as much as another, out of 64 by 64 places in it, each a mean of some dots, so that a noisy picture is no darker
+/// than a clean one; and the plain mean.
 const TEXT: &str = "struct Told { size: vec2u, before: u32, seed: u32 }
 @group(0) @binding(0) var<uniform> told: Told;
 @group(0) @binding(1) var<storage, read> sum: array<vec4f>;
 @group(0) @binding(2) var ready: texture_2d<f32>;
-@group(0) @binding(3) var<storage, read_write> mean: array<atomic<u32>, 2>;
+@group(0) @binding(3) var<storage, read_write> mean: array<atomic<u32>, 4>;
+fn at(uv: vec2f, whole: vec2u) -> vec3f {
+  if (whole.x > 1u) { return textureLoad(ready, vec2i(uv * vec2f(whole)), 0).rgb; }
+  let p = min(vec2u(uv * vec2f(told.size)), told.size - 1u); let s = sum[p.y * told.size.x + p.x]; return s.rgb / max(s.a, 1.0);
+}
 @compute @workgroup_size(8, 8) fn look(@builtin(global_invocation_id) id: vec3u) {
-  let whole = textureDimensions(ready); var c: vec3f;
-  if (whole.x > 1u) { c = textureLoad(ready, vec2i((vec2f(id.xy) + 0.5) / 64.0 * vec2f(whole)), 0).rgb; }
-  else { let p = vec2u((vec2f(id.xy) + 0.5) / 64.0 * vec2f(told.size)); let s = sum[p.y * told.size.x + p.x]; c = s.rgb / max(s.a, 1.0); }
-  // (between a millionth and a thousand, in 4096ths of a stop)
-  let stops = clamp(log2(max(dot(c, vec3f(0.2126, 0.7152, 0.0722)), 1e-6)), -20.0, 10.0);
-  atomicAdd(&mean[0], u32((stops + 20.0) * 4096.0)); atomicAdd(&mean[1], 1u);
+  let whole = textureDimensions(ready); var c = vec3f(0);
+  for (var i = 0u; i < 16u; i++) { c += min(at((vec2f(id.xy) + (vec2f(f32(i & 3u), f32(i >> 2u)) + 0.5) / 4.0) / 64.0, whole), vec3f(64.0)) / 16.0; }
+  let l = dot(c, vec3f(0.2126, 0.7152, 0.0722));
+  // (in 4096ths of a stop, and of one)
+  atomicAdd(&mean[0], u32((clamp(log2(max(l, 1e-6)), -13.0, 7.0) + 20.0) * 4096.0)); atomicAdd(&mean[1], 1u); atomicAdd(&mean[2], u32(l * 4096.0));
 }";
 
-pub struct Eyes { layout: wgpu::BindGroupLayout, pipe: wgpu::ComputePipeline, mean: Buffer, back: Buffer, state: Arc<AtomicU8>, /** the mean of the last picture that said, in stops */ pub sees: Option<f32>, /** how often as bright they have it now, in stops */ open: f32, /** the time of the last picture */ then: Option<f64> }
+pub struct Eyes { layout: wgpu::BindGroupLayout, pipe: wgpu::ComputePipeline, mean: Buffer, back: Buffer, state: Arc<AtomicU8>, /** the mean of the last picture that said, in stops, and its plain mean */ pub sees: Option<[f32; 2]>, /** how often as bright they have it now, in stops */ open: f32, /** the time of the last picture */ then: Option<f64> }
 impl Eyes {
     pub fn new(d: &Device) -> Eyes {
         let layout = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("rays: eyes"), entries: &[crate::entry(0, crate::UNIFORM), crate::entry(1, crate::storage(true)), crate::entry(2, crate::picture(wgpu::TextureViewDimension::D2)), crate::entry(3, crate::storage(false))] });
         let module = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("rays: eyes"), source: wgpu::ShaderSource::Wgsl(TEXT.into()) });
         let whole = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("rays: eyes"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
         let pipe = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("rays: eyes"), layout: Some(&whole), module: &module, entry_point: Some("look"), compilation_options: Default::default(), cache: None });
-        let buffer = |usage| d.create_buffer(&wgpu::BufferDescriptor { label: Some("rays: eyes"), size: 8, usage: usage | BufferUsages::COPY_DST, mapped_at_creation: false });
+        let buffer = |usage| d.create_buffer(&wgpu::BufferDescriptor { label: Some("rays: eyes"), size: 16, usage: usage | BufferUsages::COPY_DST, mapped_at_creation: false });
         Eyes { layout, pipe, mean: buffer(BufferUsages::STORAGE | BufferUsages::COPY_SRC), back: buffer(BufferUsages::MAP_READ), state: Arc::default(), sees: None, open: 0.0, then: None }
     }
     /// Has a picture looked at, if the last one has answered. True: `listen` is to be called once it was sent. `ready`: the picture, or something of one dot if it is in `sum`
@@ -56,7 +60,7 @@ impl Eyes {
             c.set_bind_group(0, &b, &[]);
             c.dispatch_workgroups(8, 8, 1);
         }
-        e.copy_buffer_to_buffer(&self.mean, 0, &self.back, 0, 8);
+        e.copy_buffer_to_buffer(&self.mean, 0, &self.back, 0, 16);
         true
     }
     /// 1: on its way, 2: there, 3: never
@@ -64,15 +68,15 @@ impl Eyes {
     pub fn hear(&mut self) {
         if self.state.load(Ordering::Acquire) != 2 { return }
         if let Ok(v) = self.back.slice(..).get_mapped_range() {
-            let [sum, n] = [0, 4].map(|i| u32::from_le_bytes([v[i], v[i + 1], v[i + 2], v[i + 3]]));
-            if n > 0 { self.sees = Some((f64::from(sum) / f64::from(n) / 4096.0) as f32 - 20.0) }
+            let [sum, n, all] = [0, 4, 8].map(|i| u32::from_le_bytes([v[i], v[i + 1], v[i + 2], v[i + 3]]));
+            if n > 0 { self.sees = Some([(f64::from(sum) / f64::from(n) / 4096.0) as f32 - 20.0, (f64::from(all) / f64::from(n) / 4096.0) as f32]) }
         }
         self.back.unmap();
         self.state.store(0, Ordering::Release);
     }
     /// They get used to what they saw last. `much`: 0 not at all, 1 as eyes do; `now`: s, or none for a picture on its own, which nobody has waited for
     pub fn used(&mut self, l: &Light, much: f32, now: Option<f64>) {
-        let want = self.sees.map_or(0.0, |s| wants(l, s)) * much;
+        let want = self.sees.map_or(0.0, |s| wants(l, s[0])) * much;
         let share = match (now, self.then) { (Some(t), Some(was)) => { let dt = (t - was).clamp(0.0, 0.5); 1.0 - (-dt / if want > self.open { OPENS } else { SHUTS }).exp() } _ => 1.0 };
         self.then = now;
         self.open += (want - self.open) * share as f32;

@@ -18,7 +18,7 @@ fn lies(kept: f32, menu: f32, shows: f32) -> f32 {
     (a + ((kept - 0.5) * 0.6 + (kept - 0.44).max(0.0) * (shows - 0.6)) * (a * 3.0).min(1.0)).clamp(0.0, 0.85)
 }
 /// (`spared` of shaders/flora.wgsl has the same)
-pub(crate) const LOW: f32 = 260.0;
+pub const LOW: f32 = 260.0;
 /// a tile of the far ground
 #[derive(Clone)]
 struct Land { weight: u64, round: ([f32; 3], f32), ground: wgpu::Buffer, own: wgpu::BindGroup }

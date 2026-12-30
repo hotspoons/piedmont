@@ -52,7 +52,7 @@ fn all8s(t: Tri, o: u32) -> vec4f { return unpack4x8snorm(word(t.chunk, t.i.x + 
 
 /// What a place is. `ng`: how the triangle itself faces, to whoever looks; `thin`: what of the light comes through from behind; `open`: how much of it covers what is behind it;
 /// `asked`: 1 a lamp and 2 a lit window, whose light is asked for by itself, 3 something in a room, whose glow is what goes round in there; `bends`: light goes on another way in it
-struct Met { at: vec3f, ng: vec3f, n: vec3f, colour: vec3f, f0: vec3f, rough: f32, thin: vec3f, glow: vec3f, open: f32, asked: u32, bends: bool }
+struct Met { at: vec3f, ng: vec3f, n: vec3f, colour: vec3f, f0: vec3f, rough: f32, thin: vec3f, glow: vec3f, open: f32, asked: u32, bends: bool, lies: bool }
 /// a ray on its way to a light goes through water, and past what is all light itself
 var<private> to_light: bool = false;
 
@@ -109,7 +109,7 @@ fn meet(r: RayIntersection, o: vec3f, d: vec3f, wide: f32) -> Met {
   let by = vec2f(d22 * dot(ay, e1) - d12 * dot(ay, e2), d11 * dot(ay, e2) - d12 * dot(ay, e1)) / det;
   let far = distance(frame.eye.xyz, at);
   kept = anyhow(at.xz);
-  var s = Surface(vec3f(0.5), ng, 0.9, 0.0, 1.0); var plain = vec3f(0.04); var glow = vec3f(0); var thin = vec3f(0); var open = 1.0; var asked = 0u; var bends = false;
+  var s = Surface(vec3f(0.5), ng, 0.9, 0.0, 1.0); var plain = vec3f(0.04); var glow = vec3f(0); var thin = vec3f(0); var open = 1.0; var asked = 0u; var bends = false; var lies = false;
   switch (t.kind) {
     case GROUND_, FAR_: { s = ground_there(t, at, bx, by, ax, ay, far); }
     case WAY_: { s = way_there(t, at, bx, by, ax, ay); }
@@ -162,7 +162,7 @@ fn meet(r: RayIntersection, o: vec3f, d: vec3f, wide: f32) -> Met {
       let own = all8(t, 5u); s.n = normalize(all16(t, 3u).xyz); s.rough = 0.55;
       if (own.w > 0.5) {
         let old = textureSampleLevel(litter_map, repeated, vec2f(own.z * 7.3, own.y * 3.7), 5.0).rgb;
-        s.colour = mix(old * vec3f(1.7, 1.5, 1.3), vec3f(0.21, 0.125, 0.06) * (0.5 + own.z), 0.55) * (0.75 + 0.35 * abs(own.x - 0.5)); thin = s.colour * vec3f(0.5, 0.35, 0.15);
+        s.colour = mix(old * vec3f(1.7, 1.5, 1.3), vec3f(0.21, 0.125, 0.06) * (0.5 + own.z), 0.55) * (0.75 + 0.35 * abs(own.x - 0.5)); thin = s.colour * vec3f(0.5, 0.35, 0.15); lies = true;
       } else {
         // (as blade.wgsl has it, without what it says of the light between the blades)
         s.colour = mix(grass(at.xz, own.x, own.y, 0.01) * (0.8 + 0.4 * own.y) * (1.0 - 0.4 * frame.wet.x), frame.lies.rgb, 0.6 * frame.lies.w * smoothstep(0.3, 1.0, own.x)); thin = s.colour * vec3f(1.3, 1.22, 0.42) * 0.7;
@@ -178,7 +178,7 @@ fn meet(r: RayIntersection, o: vec3f, d: vec3f, wide: f32) -> Met {
   // whichever side is looked at is the front of it
   if (dot(s.n, ng) < 0.0) { s.n = -s.n; }
   let away = dot(s.n, d); if (away > -0.01) { s.n = normalize(s.n - d * (away + 0.01)); }
-  return Met(at, ng, s.n, s.colour * (1.0 - s.metal), mix(plain, s.colour, s.metal), s.rough, thin, glow, open, asked, bends);
+  return Met(at, ng, s.n, s.colour * (1.0 - s.metal), mix(plain, s.colour, s.metal), s.rough, thin, glow, open, asked, bends, lies);
 }
 
 /// Where a place of the ground is on its photograph, and how much of that is its own: a piece far off may have no picture to itself and look at its part of the one of the coarse ground there.

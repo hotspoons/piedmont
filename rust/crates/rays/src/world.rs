@@ -6,7 +6,7 @@
 //! Beside each stands a row that says what its corners mean (`Row` of hit.wgsl): a ray gives back a number and a triangle,
 //! and the row turns that into a place in the `Arena`.
 use crate::{arena::{Arena, Span}, bytes, grass::Grass, panes::{self, Pane}, sees::{Asked, Look, Sees, PLACES}, works::{Made, Works}};
-use piedmont_render::{far_idx, Block, Corner, Gpu, House, Inner, Part as Loss, Piece, Puff, Plant, Shapes, Sprig, Thing, Tree, Veil, Way, DARK, OFF};
+use piedmont_render::{far_idx, LOW, Block, Corner, Gpu, House, Inner, Part as Loss, Piece, Puff, Plant, Shapes, Sprig, Thing, Tree, Veil, Way, DARK, OFF};
 use std::{collections::{BTreeMap, BTreeSet, HashMap}, rc::Rc, sync::Arc, thread::JoinHandle, time::Instant};
 use wgpu::{AccelerationStructureFlags as Flags, AccelerationStructureGeometryFlags as Geometry, AccelerationStructureUpdateMode as Mode, BlasTriangleGeometrySizeDescriptor as Size};
 
@@ -51,7 +51,7 @@ const LEAP: f32 = 6.0;
 
 /// triangles in the arena and the structure over them
 struct Mesh { blas: Made, rows: Vec<Row>, spans: Vec<Rc<Span>>, /** a place on its ground, which a ray from above has to meet (sees.rs) */ ground: Option<Look> }
-pub struct Tile { mesh: Option<Mesh>, /** what stood here before, until `mesh` is finished */ was: Option<Mesh>, pair: [wgpu::TextureView; 2], /** what there was no room for: 1 its ground with all that lies on it, 2 its houses as well */ less: u8, /** what all of it takes, and what is there */ whole: Cost, has: Cost, trees: Arc<Vec<Tree>>, props: Vec<Thing>, round: ([f32; 3], f32), /** what of its walls can have windows, in which chunk and from which word on their corners are, and which piece this is of all there were */ pub panes: Vec<Pane>, pub chunk: u32, pub first: u32, pub born: u32 }
+pub struct Tile { mesh: Option<Mesh>, /** what stood here before, until `mesh` is finished */ was: Option<Mesh>, pair: [wgpu::TextureView; 2], /** what there was no room for: 1 its ground with all that lies on it, 2 its houses as well */ less: u8, /** what all of it takes, and what is there */ whole: Cost, has: Cost, trees: Arc<Vec<Tree>>, /** shrubs, ferns and crops, which are only there near by */ low: Arc<Vec<Tree>>, props: Vec<Thing>, round: ([f32; 3], f32), /** what of its walls can have windows, in which chunk and from which word on their corners are, and which piece this is of all there were */ pub panes: Vec<Pane>, pub chunk: u32, pub first: u32, pub born: u32 }
 impl Mesh { fn triangles(&self) -> u64 { self.spans.iter().skip(1).step_by(2).map(|i| u64::from(i.len) / 3).sum() } }
 impl Tile {
     /// what of it a ray can meet: it, or while it is not finished what stood here before
@@ -362,7 +362,7 @@ impl World {
         let panes = if at.is_some() { panes::walls(&p.houses, &p.house_idx) } else { vec![] };
         self.walls += 1;
         let (chunk, first) = at.unwrap_or_default();
-        self.tiles.insert(key, Tile { mesh, was, pair, less, whole: cost(p, 0), has: cost(p, less), trees: Arc::new(p.trees.clone()), props: p.props.clone(), round, panes, chunk, first, born: self.walls as u32 });
+        self.tiles.insert(key, Tile { mesh, was, pair, less, whole: cost(p, 0), has: cost(p, less), trees: Arc::new(p.trees.clone()), low: Arc::new(p.low.clone()), props: p.props.clone(), round, panes, chunk, first, born: self.walls as u32 });
     }
     /// The triangles of a piece in the arena and the structure over them, without what is left out of it. Not if one part of it finds no room.
     fn lay(&mut self, g: &Gpu, p: &Piece, less: u8) -> Result<Option<Mesh>, ()> {
@@ -637,6 +637,7 @@ impl World {
             if let Some(Some(m)) = self.shapes.get(t.shape as usize) { add(&mut all, &mut rows, first, m.blas.newest(), flat(&t.m), &[thing(m, t)], REST) }
         }
         let stands: Vec<Stand> = tiles.iter().filter(|t| far(t.1.round.0, eye) - t.1.round.1 < reach).map(|(k, t)| (t.trees.clone(), sway.iter().filter(|s| s.0 == **k).map(|s| s.1).collect())).collect();
+        let lows: Vec<Stand> = tiles.iter().filter(|t| !t.1.low.is_empty() && far(t.1.round.0, eye) - t.1.round.1 < LOW).map(|t| (t.1.low.clone(), vec![])).collect();
         let many = all.len() + stands.iter().map(|s| s.0.len()).sum::<usize>() >= self.many;
         let works = &self.arena.works;
         let kinds: Vec<Option<Arc<Kind>>> = self.kinds.iter().map(|k| k.clone().filter(|k| k.ready(works).is_some())).collect();
@@ -656,6 +657,7 @@ impl World {
         let waits = now || self.still.is_none();
         let work = move |mut tlas: Option<wgpu::Tlas>, mut room: u32, waits: bool| {
             let from = Instant::now();
+            wood(&mut all, &mut rows, first, &lows, &kinds, eye, LOW, &mut ground);
             wood(&mut all, &mut rows, first, &stands, &kinds, eye, reach, &mut ground);
             let places = all.len();
             let (other, mut asked) = build(&device, &queue, &mut tlas, &mut room, all, "what stays", Flags::PREFER_FAST_TRACE, Some(&sees), &ground, holes > 0);
