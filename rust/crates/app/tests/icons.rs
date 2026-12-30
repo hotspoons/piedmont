@@ -103,9 +103,12 @@ fn stunts_by_rule_are_on_the_map() {
     atlas.see(&mut g.world, [(w + e) / 2.0, (so + n) / 2.0, scale]);
     let rgb = look(&mut g, &mut atlas, Some("placed-all"));
     let all = dots(&atlas, &g);
-    let marked: Vec<_> = all.iter().filter(|d| lilac(&rgb, d.0) >= 60).collect();
-    println!("{} of {} have their mark on the picture of the whole map", marked.len(), all.len());
-    assert!(all.iter().all(|d| near(&rgb, d.0, 26.0).0 >= 60 || marked.iter().any(|q| (q.0[0] - d.0[0]).hypot(q.0[1] - d.0[1]) < 26.0 * 3.3)), "one is not to be seen from far off");
+    println!("{} of {} have their mark on the picture of the whole map", all.iter().filter(|d| lilac(&rgb, d.0) >= 60).count(), all.len());
+    // (the other's may stand beside a race as well, and not in its own place: it is the mark that has to be near)
+    let reach = 26.0 * 3.3;
+    let told = |p: [f64; 2]| (-7..=7).flat_map(|j| (-7..=7).map(move |i| [f64::from(i) * 12.0, f64::from(j) * 12.0])).filter(|o| o[0].hypot(o[1]) < reach).any(|o| lilac(&rgb, [p[0] + o[0], p[1] + o[1]]) >= 60);
+    let lost: Vec<_> = all.iter().zip(&list).filter(|(d, _)| !told(d.0)).map(|(d, f)| (f.name.clone(), d.0)).collect();
+    assert!(lost.is_empty(), "not to be seen from far off: {lost:?}");
     assert!(bad.is_empty(), "{bad:?}");
     // and without the wish there are none: no mark, and no word of them in the legend, which has what there is
     atlas.show(&mut g.world, false);

@@ -443,18 +443,21 @@ impl Site {
         let (lo, hi) = ([f64::from(k.0) * s, -f64::from(k.1 + 1) * s], [f64::from(k.0 + 1) * s, -f64::from(k.1) * s]);
         // (what is a hair inside is on no other)
         let parts = match &self.cells { Some(c) if !c.there.contains(&k) => return false, Some(c) => match c.parts(lo.map(|v| v + 0.01), hi.map(|v| v - 0.01), true) { Some(p) => Some(p), None => return false }, None => None };
-        let (whole, edge) = (self.plan.clone(), self.bbox);
+        let (whole, all, edge) = (self.plan.clone(), self.wet.clone(), self.bbox);
         self.files.want(Work::new(None, move |_| async move {
             crate::files::doing("stunts");
-            let plan = match parts { Some(p) => Arc::new(Plan::join(&p, lo, hi).await), None => whole };
+            let (plan, wet) = match parts { Some(p) => (Arc::new(Plan::join(&p, lo, hi).await), Arc::new(Wet::join(p.iter().map(|p| &p.water), lo, hi))), None => (whole, all) };
+            breath().await;
+            let (waters, beds) = (Waters::of(&wet), Beds::of(&wet, &plan));
             // (roads go on past the edge of the map, and nothing is put up there)
             let (lo, hi) = ([lo[0].max(edge[0]), lo[1].max(-edge[3])], [hi[0].min(edge[2]), hi[1].min(-edge[1])]);
-            Ground::Spots(k, crate::stunts::rule::spots(&plan, lo, hi, Default::default()).await)
+            let mut spots = crate::stunts::rule::spots(&plan, lo, hi, Default::default()).await;
+            // (What lies on a square says what water there is under a place on it. The site itself knows that only near whoever is on it, and the bed a stream has in the ground as well: what is by one would depend on where somebody came from.)
+            spots.retain(|s| s.feet.iter().all(|p| waters.at(p[0], -p[1]).is_none() && !beds.wet(p[0], p[1], crate::streams::REACH)));
+            Ground::Spots(k, spots)
         }).off(FAR));
         true
     }
-    /// is it known what water there is at a place, and what streams run there? On a large map only near whoever is on it
-    pub fn water_known(&self, x: f64, z: f64) -> bool { self.cells.as_ref().is_none_or(|c| c.laid && !c.making && c.near.is_some_and(|(a, _)| (a[0] - x).abs() <= NEAR && (a[1] - z).abs() <= NEAR)) }
     /// all squares of the map there is anything on
     pub fn squares(&self) -> Vec<Cell> {
         if let Some(c) = &self.cells { return c.there.iter().copied().collect() }
