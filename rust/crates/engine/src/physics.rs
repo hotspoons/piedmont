@@ -113,6 +113,14 @@ impl Physics {
         let a = k.compute_aabb();
         self.broad.set_aabb(&self.params, c, a);
     }
+    /// The same for one that has a place of its own on its body, as a post has: until the next step `show` has it where the
+    /// body is, which for what stands on the map is its middle.
+    pub fn show_there(&mut self, c: ColliderHandle) {
+        let Some(k) = self.colliders.get_mut(c) else { return };
+        if let (Some(b), Some(own)) = (k.parent().and_then(|b| self.bodies.get(b)), k.position_wrt_parent().copied()) { k.set_position(*b.position() * own) }
+        let a = k.compute_aabb();
+        self.broad.set_aabb(&self.params, c, a);
+    }
     /// How much of the way to a place can be seen along, 0 to 1, for a camera: walls and roofs are in its way, and a trunk or a post is not.
     pub fn sight(&self, from: [f64; 3], way: [f64; 3]) -> Option<f64> {
         let v = |a: [f64; 3]| Vector::new(a[0] as f32, a[1] as f32, a[2] as f32);

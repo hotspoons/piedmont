@@ -432,6 +432,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
     r.add("rider.step", 150, Rate::Step, |w, dt| { w.walk(dt); w.knocked(dt); w.idle(dt) })?;
     r.add("arms.fly", 160, Rate::Step, |w, dt| w.fly_on(dt))?;
     r.add("parked.step", 190, Rate::Step, |w, _| { w.standing(); w.tell_drivers() })?;
+    r.add("solid.floors", 195, Rate::Step, |w, _| w.floors())?;
     r.add("traffic.step", 200, Rate::Step, |w, dt| {
         let at = w.here();
         let afoot = w.rider.as_ref().filter(|r| r.state.grounded && r.row.medium != modes::row::Medium::Water).map(|r| Obstacle { x: at[0], z: at[2], vx: r.state.vel[0], vz: r.state.vel[2], length: (r.row.body.radius * 2.4).max(1.0) });
