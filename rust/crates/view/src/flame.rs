@@ -69,7 +69,7 @@ mod tests {
     #[test]
     fn a_jet_burns_as_hard_as_it_pushes_and_a_plane_does_not() {
         let start = |id: &str| { let mut g = Game::bare(); g.world.set_mode(id, Some(From { at: [0.0, 900.0, 0.0], yaw: 0.0, vel: [120.0, 0.0, 0.0], exact: true })).unwrap(); g };
-        let run = |g: &mut Game, s: f64| for _ in 0..(s * 60.0) as u32 { g.frame(1.0 / 60.0) };
+        let run = |g: &mut Game, s: f64| for _ in 0..(s * 60.0) as u32 { g.frame(1.0 / 60.0); };
         let mut g = start("jet");
         g.world.input.press("KeyS"); run(&mut g, 3.0);
         let idle = seen(&g);

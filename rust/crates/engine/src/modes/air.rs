@@ -274,6 +274,7 @@ pub fn step(m: &Air, body: &Body, s: &mut State, c: &Intent, dt: f64, w: &dyn Ar
     s.lit = stick.boost && s.lever > 0.4;
     // (as the jet of figures.ts is posed: the burner lights fast and goes out slowly)
     s.hot += ((if s.lit { 1.7 } else { 0.12 + s.lever * 0.22 }) - s.hot) * (dt * if s.lit { 7.0 } else { 3.0 }).min(1.0);
+    s.gear = if s.grounded { 1.0 } else { (s.gear - dt * 0.6).max(0.0) };
     s.look[0] = s.yaw;
     s.wet = false;
 }
