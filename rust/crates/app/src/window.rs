@@ -148,7 +148,7 @@ impl Screen {
         piedmont_view::draw(&self.gpu, &mut self.scene, &mut self.sun, &g.world, None, Some(0.0), &t.create_view(&Default::default()), size);
     }
     /// The pictures that a look of the menu shows: taken when it opens, and again once the hand rests on another vehicle. Whether it did.
-    fn stills(&mut self, menu: &mut Menu, w: &mut World, dt: f64) -> bool {
+    fn stills(&mut self, menu: &mut Menu, w: &mut piedmont_engine::World, dt: f64) -> bool {
         let Some(id) = menu.shows().map(String::from) else {
             if self.studio.1 { (self.studio.1, menu.prints) = (false, Default::default()) }
             return false
