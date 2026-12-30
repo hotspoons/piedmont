@@ -39,7 +39,8 @@ even when parked. The rule only changes vehicles over 3,058 kg.
 | Stops from 50 km/h | 10.1 m | 15.3 m | 11.7 m | 13.9 m |
 | Leans in a slalom | 3.8° | 0.8° | 3.3° | 0.8° |
 
-They stop later because the floor no longer helps to brake: 6.3 m/s² for the bus, as a real one does.
+They stop later because the floor no longer helps to brake: 6.3 m/s² for the bus. Buses and trucks in the traffic do not drive by this. In
+ten minutes on a real map they braked harder than that for 0.8 s out of 4,044 s of rolling (test `long_ones_get_on_with_the_rest`).
 
 **On a surface that carries**, one whose collider has the mark `physics::CARRIES`, the springs do two things more (`Car::stops`):
 
@@ -88,7 +89,7 @@ some of it may be wanted: this is a game.
 | Nose of small cars in a full stop | touches the road: classic-roadster, hot-hatch, interceptor, kei | it does not |
 | A dip of 60 m radius at 72 km/h | the everyday car's floor scrapes | the springs take it |
 | A sharp crest on an ordinary hill, 126 km/h | scrapes, 134 to 204 J/kg lost | a hard jolt |
-| Loop, coasting, at 38 and 54 m/s | 7 and 9 % of the energy is lost beyond air and tires | about none |
+| Loop, coasting, the everyday car at 38 and 54 m/s | 4 and 14 % of the energy is lost beyond air and tires | about none |
 | Motorcycles driven as cars | fall over in loop and corkscrew | a real one leans |
 
 ## Checking
