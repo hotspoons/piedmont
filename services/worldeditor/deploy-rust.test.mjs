@@ -100,6 +100,26 @@ test('what is online is looked at: the version, the files, and that the script h
   } finally { await f.end() }
 })
 
+test('a file that is the old one still, or not there yet, though the version is new, is asked for again; one that stays wrong is said', async () => {
+  const f = await folder(undefined, { 'main.js': 'new' }), { assets } = await checkFolder(f.at), { readFile } = await import('node:fs/promises')
+  /** `late`: how often each of these is answered as before the deploy */
+  const site = (late, asked = {}) => [asked, async (u) => {
+    const p = new URL(u).pathname, a = assets.find((a) => a.path === (p === '/' ? '/index.html' : p)), n = asked[p] = (asked[p] ?? 0) + 1
+    if (n <= (late[p] ?? 0)) return p === '/main.js' ? new Response('old') : p === '/' ? Promise.reject(new Error('no line')) : new Response('', { status: 404, headers: { 'x-answered-by': 'script' } })
+    return new Response(a.body ?? await readFile(a.file), { headers: a.map ? { 'cache-control': 'public, max-age=31536000, immutable' } : {} })
+  }]
+  const said = [], ask = (fetch) => live({ url: 'https://x.example', assets, version: 'v1', log: (l) => said.push(l), wait: 0, tries: 4, fetch })
+  try {
+    const [asked, some] = site({ '/favicon.ico': 1, '/main.js': 3, '/': 2 })
+    await ask(some)
+    assert.deepEqual([asked['/version.json'], asked['/favicon.ico'], asked['/main.js'], asked['/']], [1, 2, 4, 3], 'each on its own, and no oftener than it needs')
+    assert.match(said[0], /3 files were there only when asked again/)
+    const [often, never] = site({ '/main.js': 4 })
+    await assert.rejects(ask(never), (e) => /main\.js is another file there/.test(e.message) && !/favicon/.test(e.message))
+    assert.equal(often['/main.js'], 4)
+  } finally { await f.end() }
+})
+
 test('with a bucket: the first time everything goes up, the page last; the second time only what is new', async () => {
   const f = await folder(), cf = account(), o = (cf, f, more = {}) => ({ cf, accountId: 'a', name: 'piedmont-game', folder: f?.at, ...quiet, r2: 'town', ...more })
   try {
