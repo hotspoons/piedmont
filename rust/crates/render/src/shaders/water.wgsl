@@ -162,14 +162,14 @@ fn met(at: vec3f, d: vec3f, start: f32, s: f32) -> vec3f {
       let edge = min(min(uv.x, 1.0 - uv.x) * 8.0, min(uv.y * 14.0, (1.0 - uv.y) * 14.0));
       in_ = clamp(edge, 0.0, 1.0) * picture;
       // what lies beside the picture and was never seen is taken to be as its edge is
-      if (in_ < 1.0 && uv.y > 0.0 && uv.y < 1.0 && unseen(at + ray * min(there, 3000.0) - seen_from.now.xyz)) { beside = vec4f(textureSampleLevel(dim_, held, vec2f(clamp(uv.x, 0.02, 0.98), uv.y), max(blur, 1.0)).rgb, picture * clamp(min(uv.y, 1.0 - uv.y) * 14.0, 0.0, 1.0)); }
+      if (in_ < 1.0 && uv.y > 0.0 && uv.y < 1.0 && unseen(select(at + ray * there - seen_from.now.xyz, ray, there >= 3000.0))) { beside = vec4f(textureSampleLevel(dim_, held, vec2f(clamp(uv.x, 0.02, 0.98), uv.y), max(blur, 1.0)).rgb, picture * clamp(min(uv.y, 1.0 - uv.y) * 14.0, 0.0, 1.0)); }
       // (the sun itself is counted elsewhere)
       if (in_ > 0.0) { c = textureSampleLevel(dim_, held, uv, max(blur, 0.0)).rgb; if (blur < 0.0) { c = mix(min(textureSampleLevel(under, held, uv, 0.0).rgb, vec3f(4)), c, max(blur + 1.0, 0.0)); } }
     }
     if (in_ < 1.0) {
       // it is not in the picture: then it was in an earlier one, or it is taken for sky
       if (bank < 0.0) { bank = far_bank(at, normalize(level + vec3f(0, 0.02, 0))); }
-      let g = textureSampleLevel(around_, tiled, to_round(at + ray * bank - seen_from.now.xyz), max(log2(0.7 * wide / 0.0082), 0.0)) * kept_;
+      let g = textureSampleLevel(around_, tiled, to_round(select(at + ray * bank - seen_from.now.xyz, ray, bank >= 3000.0)), max(log2(0.7 * wide / 0.0082), 0.0)) * kept_;
       c = mix(mix(mirrored(normalize(ray)) * (1.0 - g.a) + g.rgb, beside.rgb, beside.a), c, in_);
     }
     sum += c * much; all += much;

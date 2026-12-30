@@ -132,6 +132,6 @@ fn shore(p: vec3f, n: vec3f, px: f32, told: f32, floor_: vec3f) -> vec3f {
   }
   let sun = sunlit(p, n); var out = lit(o, p, sun);
   if (sea > 0.0) { out = mix(out, far_water(normalize(frame.eye.xyz - p), sun), sea); }
-  // (land that its coarse heights would drown is told to the water: water.wgsl)
-  return vec4f(hazed(out, p), select(1.0, 0.5, v.n.w >= 0.75 && sea < 0.5 && p.y < tide_at(w) + 0.5));
+  // (Land that its coarse heights would drown is told to the water: water.wgsl. What lies level down there was laid under the sea by the bake, whatever colour its photograph has.)
+  return vec4f(hazed(out, p), select(1.0, 0.5, v.n.w >= 0.75 && sea < 0.5 && p.y < tide_at(w) + 0.5 && length(n.xz) > 0.004));
 }
