@@ -169,6 +169,9 @@ struct Cells {
 const NEAR: f64 = 460.0;
 const AGAIN: f64 = 120.0;
 const STREETS: f64 = 1500.0;
+/// see `Site::streets`
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Streets { pub missing: usize, pub made: bool, pub failed: bool }
 /// m past a tile that what is built on it may need to know of
 const ROUND: f64 = 200.0;
 impl Cells {
@@ -356,6 +359,16 @@ impl Site {
     pub fn pieces(&self) -> bool { self.cells.is_some() }
     /// The roads and the shops as far as the traffic's streets go: all of a small map, of a large one the squares about the player. Nothing else of a plan is in it for certain.
     pub fn around(&self) -> &Plan { self.wide.as_deref().unwrap_or(&self.plan) }
+    /// How much is known of the streets round a place, as far as `around` is to go. `missing`: squares that are not here yet; `made`: they
+    /// are all here, and `around` and `fresh` are made of them; `failed`: one of them could not be read, and counts as empty
+    pub fn streets(&self, x: f64, z: f64) -> Streets {
+        let Some(c) = &self.cells else { return Streets { missing: 0, made: true, failed: false } };
+        let round = |[x, z]: [f64; 2]| ([x - STREETS, z - STREETS], [x + STREETS, z + STREETS]);
+        let (lo, hi) = round([x, z]);
+        let missing = c.over(lo, hi).filter(|k| !c.have.contains_key(k)).count();
+        let made = missing == 0 && !c.netting && self.wide.is_some() && c.net.is_some_and(|(p, n)| (p[0] - x).long(p[1] - z) <= STREETS / 3.0 && { let (lo, hi) = round(p); n == c.mark(lo, hi) });
+        Streets { missing, made, failed: c.over(lo, hi).any(|k| self.broken.contains_key(&(k.0 as u32, k.1 as u32))) }
+    }
     /// what lies on a tile and round it, for whoever builds it; none: it is still being read
     pub fn laid(&self, k: Key) -> Option<(Vec<Arc<Part>>, [f64; 2], [f64; 2])> {
         let (c, fine) = (self.cells.as_ref()?, self.tiles.get(&k)?.fine);
