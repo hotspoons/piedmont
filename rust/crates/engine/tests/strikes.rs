@@ -255,3 +255,43 @@ fn many_at_once_from_high_up() {
     // (64 squares of 16 m that were fired into, and those round the player)
     assert!(most < 2000, "{most}");
 }
+/// What becomes solid stands where it stands from the first moment: nothing is ever in the middle of the map, where the
+/// bodies of all that does not move are, not until the next step either.
+#[test]
+fn nothing_stands_in_the_middle_of_the_map() {
+    use piedmont_engine::{physics::{ground_query, only, Layer}, rapier3d::prelude::Pose};
+    let look = |f: &Field, when: &str, least: usize| {
+        let p = &f.g.world.physics;
+        for (_, c) in p.colliders.iter() {
+            let b = &p.bodies[c.parent().unwrap()];
+            let to = *b.position() * c.position_wrt_parent().copied().unwrap_or(Pose::IDENTITY);
+            assert!((c.position().translation - to.translation).length() < 1e-3, "{when}: it is at {:?}, and belongs at {:?}", c.position().translation, to.translation);
+        }
+        // (and that is where it is met)
+        let y = f.ground([0.0, 0.0]);
+        for (x, z) in [(0.0, 0.0), (0.1, 0.1), (-0.1, 0.1)] { assert_eq!(p.ray([x, y + 60.0, z], [0.0, -1.0, 0.0], 59.0, only(Layer::Structure), None).map(|h| h.0), None, "{when}") }
+        let all: Vec<_> = f.posts.iter().filter(|q| p.ray([q.at[0], q.y + 20.0, q.at[1]], [0.0, -1.0, 0.0], 19.0, only(Layer::Structure), None).is_some()).collect();
+        assert!(all.len() >= least, "{when}: {} are met of {}", all.len(), f.posts.len());
+        // (the ground is solid round the player)
+        let [x, _, z] = f.g.world.here();
+        let y = f.ground([x, z]);
+        assert!(p.ray([x, y + 60.0, z], [0.0, -1.0, 0.0], 70.0, ground_query(), None).is_some_and(|h| (h.0 - 60.0).abs() < 0.1), "{when}: the ground");
+    };
+    let mut f = Field::new(&[(Tree, [20.0, -30.0]), (Pole, [-25.0, 30.0]), (House, [40.0, -60.0]), (Car, [15.0, 30.0]), (Pole, [300.0, 300.0]), (Tree, [310.0, 300.0]), (Car, [300.0, 306.0])]);
+    look(&f, "at first", 2);
+    // no step is made from here on
+    f.g.world.paused = true;
+    let steps = f.g.world.steps;
+    let y = f.ground([300.0, 290.0]);
+    f.g.world.plant(&Post { run: [1.5, 0.0], ..Post::new([5.0, 5.0], y, 0.2, 0.9) });
+    look(&f, "planted", 2);
+    let w = &mut f.g.world;
+    w.car.as_mut().unwrap().place(&mut w.physics, [-10.0, y + 1.0, 10.0], 1.0);
+    look(&f, "a car that is put somewhere", 2);
+    f.g.world.blast([300.0, y, 300.0], piedmont_engine::arms::Blast { reach: 5.0, push: 0.0, lift: 0.0, harm: 0.0, energy: 0.0 });
+    look(&f, "far off, where something went off", 3);
+    f.hang([290.0, y + 5.0, 290.0], 0.0);
+    for _ in 0..200 { f.turn() }
+    look(&f, "after one went there", 2);
+    assert_eq!(f.g.world.steps, steps);
+}

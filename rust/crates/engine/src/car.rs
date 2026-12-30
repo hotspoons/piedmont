@@ -108,6 +108,7 @@ impl Car {
         let s = &mut self.state;
         (s.speed, s.slide, s.slip, s.air_time, s.airborne, s.event) = (0.0, 0.0, 0.0, 0.0, false, Event::None);
         self.untouched = true;
+        p.show(self.collider);
     }
     /// how far the body's origin is above the road when it stands
     pub fn contact_drop(&self) -> f64 { -(self.spec.axle_y - (self.profile.suspension_rest - sag(&self.profile)) - self.spec.wheel_radius) }
