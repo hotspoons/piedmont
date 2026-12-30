@@ -35,7 +35,7 @@ pub mod order {
     pub const DROP: u32 = 9;
     /// a tone of a menu's: Hz, s until it begins, s it lasts, how loud. It is under nobody's volume
     pub const BLIP: u32 = 10;
-    pub const fn takes(o: u32) -> usize { match o { EAR => 9, LOUD => 3, MUFFLE => 2, START => 13, SET => 9, STOP => 2, ENGINE => 4, ROAR => 13, DROP => 1, BLIP => 4, _ => 0 } }
+    pub const fn takes(o: u32) -> usize { match o { EAR => 9, LOUD => 3, MUFFLE => 2, START => 13, SET => 9, STOP => 2, ENGINE => 4, ROAR => 14, DROP => 1, BLIP => 4, _ => 0 } }
 }
 
 /// a number on its way to another
@@ -126,21 +126,19 @@ struct Engine { place: Option<Place>, body: Low, inner: Eased, outer: Eased, sid
 /// A jet (`game/audio/roar.ts`): noise through a filter that opens with the engine, and under it a rumble for the burner. What it
 /// makes is kept (`past`), and is heard as long after as the way to the ears takes: so one that passes is heard behind where it is
 /// seen, and falls in pitch as it goes by. (From one that is flown along with there is no such fall: the way stays as long as it is.)
-struct Roar { body: Low, deep: Low, loud: [Eased; 2], dice: u32, on: bool, /** where it is from the ears and the way it faces, twice eased: a picture comes sixty times a second, and its steps would be a buzz */ rel: [Place; 2], nose: Place, inside: Eased, past: [Vec<f32>; 2], marks: Vec<Mark>, /** blocks made */ made: usize, heard: Heard, thin: [f32; 2], air: Low, wall: Low }
+struct Roar { body: Low, deep: Low, loud: [Eased; 2], dice: u32, on: bool, /** where it is from the ears and the way it faces, twice eased: a picture comes sixty times a second, and its steps would be a buzz */ rel: [Place; 2], nose: Place, inside: Eased, /** how fast it grows quieter with the way */ falls: f32, past: [Vec<f32>; 2], marks: Vec<Mark>, /** blocks made */ made: usize, heard: Heard, thin: [f32; 2], air: Low, wall: Low }
 /// a block that was made: where the nozzles were from the ears, and how far one was behind them, 0 to 1
 #[derive(Clone, Copy, Default)]
 struct Mark { rel: [f32; 3], behind: f32 }
 /// what was heard a block ago: samples since it was made, and how loud the two noises were on each side; none: nothing had come yet
 type Heard = Option<(f64, [f32; 4])>;
-/// blocks of it that are kept: 12 s, the way from 4 km off. (One that comes at 230 m/s and is heard at 600 m was 1800 m off
-/// then; with 4 s it came out of nothing at 450 m.)
-const KEPT: usize = 4500;
+/// blocks of it that are kept: 20 s, the way from 7 km off. (One that comes at 230 m/s and is heard at 600 m was 1800 m off then;
+/// with 4 s it came out of nothing at 440 m.)
+const KEPT: usize = 7500;
 /// m/s
 const SOUND: f32 = 343.0;
 /// m from the nozzles that a jet is at its full loudness within: the camera that follows it is there
 const ROAR_NEAR: f32 = 26.0;
-/// (it carries further than an engine: see `ENGINE_FALLS`)
-const ROAR_FALLS: f32 = 0.6;
 /// what is left of the hiss and of the rumble right ahead of it, and Hz that the hiss begins at there and behind it
 const AHEAD: [f32; 2] = [0.55, 0.2];
 const THIN: [f32; 2] = [300.0, 20.0];
@@ -174,7 +172,7 @@ impl Mixer {
             blips: vec![], rate, clips: HashMap::new(), voices: vec![], ear: Ear { at: Place::at([0.0; 3]), ahead: Place::at([0.0, 0.0, -1.0]), up: Place::at([0.0, 1.0, 0.0]), now: [[0.0; 3], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]] },
             loud: [Eased::at(1.0); FAMILIES + 2], outside: [0; FAMILIES].map(|_| Low::new(OPEN, 0.3)), through: Eased::at(1.0),
             engine: Engine { place: None, body: Low::new(OPEN, 1.0), inner: Eased::at(0.0), outer: Eased::at(0.0), sides: None },
-            roar: Roar { body: Low::new(400.0, 0.8), deep: Low::new(75.0, 2.5), loud: [Eased::at(0.0); 2], dice: 0x9e37_79b9, on: false, rel: [Place::at([0.0; 3]); 2], nose: Place::at([0.0; 3]), inside: Eased::at(0.0), past: [vec![], vec![]], marks: vec![], made: 0, heard: None, thin: [0.0; 2], air: Low::new(OPEN, 0.0), wall: Low::new(CANOPY, 0.0) }, peak: 0.0,
+            roar: Roar { body: Low::new(400.0, 0.8), deep: Low::new(75.0, 2.5), loud: [Eased::at(0.0); 2], dice: 0x9e37_79b9, on: false, rel: [Place::at([0.0; 3]); 2], nose: Place::at([0.0; 3]), inside: Eased::at(0.0), falls: 1.0, past: [vec![], vec![]], marks: vec![], made: 0, heard: None, thin: [0.0; 2], air: Low::new(OPEN, 0.0), wall: Low::new(CANOPY, 0.0) }, peak: 0.0,
         }
     }
     pub fn rate(&self) -> f32 { self.rate }
@@ -225,14 +223,14 @@ impl Mixer {
                 let (rel, nose, inside) = (three(7), three(10), f32::from(u8::from(a[6] > 0.5)));
                 if !r.on {
                     // (nothing of the one before it is still on its way)
-                    for p in &mut r.past { p.clear(); p.resize(KEPT * BLOCK, 0.0) }
+                    r.past = [(); 2].map(|_| vec![0.0; KEPT * BLOCK]);
                     r.marks.clear(); r.marks.resize(KEPT, Mark::default());
                     (r.made, r.heard, r.rel, r.nose, r.inside) = (0, None, [Place::at(rel); 2], Place::at(nose), Eased::at(inside));
                 }
                 r.on = true;
                 // (a cut to another camera, and not a way that was gone)
                 if dot(rel, rel).sqrt() < 60.0 && r.inside.to != inside { r.rel = [Place::at(rel); 2] }
-                r.rel[0].go(rel, 0.04); r.nose.go(nose, 0.04); r.inside.go(inside, 0.05);
+                r.rel[0].go(rel, 0.04); r.nose.go(nose, 0.04); r.inside.go(inside, 0.05); r.falls = a[13].clamp(0.05, 2.0);
                 r.body.hz.go(a[1], 0.2); r.deep.hz.go(a[2], 0.2);
                 r.loud[0].go(a[3], 0.15); r.loud[1].go(a[4], a[5]);
             }
@@ -341,7 +339,7 @@ impl Mixer {
             // as far off, and one that goes twice as loud, and nothing would be heard of it until it is there)
             let d = dot(rel, rel).sqrt();
             let end = ((((KEPT - 2) * BLOCK) as f64 - *lag) as f32 / (0.5 * self.rate)).clamp(0.0, 1.0);
-            let far = away(d, ROAR_NEAR, ROAR_FALLS) * end * (1.0 - cabin.1);
+            let far = away(d, ROAR_NEAR, r.falls) * end * (1.0 - cabin.1);
             let from = [0, 1, 2].map(|i| self.ear.now[0][i] + mark.rel[i]);
             let [l, _, g, _] = pan(self.ear.side(from), false).map(|v| v * std::f32::consts::SQRT_2);
             let much = [0, 1].map(|i| (AHEAD[i] + (1.0 - AHEAD[i]) * mark.behind) * far);
@@ -484,7 +482,7 @@ mod tests {
         assert!((174..=177).contains(&n), "{n}");
     }
     /// a jet `x` m to the east and `z` south of the ears, that faces north
-    fn roar(x: f32, z: f32, inside: bool, lit: bool) -> Vec<f32> { vec![order::ROAR as f32, 1.0, 900.0, 75.0, 1.5, if lit { 3.75 } else { 0.6 }, 0.08, f32::from(u8::from(inside)), x, 0.0, z, 0.0, 0.0, -1.0] }
+    fn roar(x: f32, z: f32, inside: bool, lit: bool) -> Vec<f32> { vec![order::ROAR as f32, 1.0, 900.0, 75.0, 1.5, if lit { 3.75 } else { 0.6 }, 0.08, f32::from(u8::from(inside)), x, 0.0, z, 0.0, 0.0, -1.0, 0.6] }
     fn db(v: [f32; 2]) -> f32 { 10.0 * ((v[0] * v[0] + v[1] * v[1]) / 2.0).max(1e-12).log10() }
     #[test]
     fn a_jet_is_loudest_from_behind_and_dull_from_within() {
@@ -524,7 +522,7 @@ mod tests {
         let each: Vec<f32> = (0..12).map(|_| db(loud(&mut m, 180))).collect();
         assert!(each.iter().all(|v| (v - each[0]).abs() < 1.5), "{each:?}");
         // out: it dies away
-        m.take(&[order::ROAR as f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        m.take(&[order::ROAR as f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
         loud(&mut m, 700);
         assert!(!m.roar.on && loud(&mut m, 10)[0] < 1e-4);
     }

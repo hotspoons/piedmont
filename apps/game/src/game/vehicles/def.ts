@@ -290,6 +290,8 @@ export interface VehicleDef {
       body?: number
       /** The pitch of the crackle on the burner. (Hz) */
       burner?: number
+      /** How fast it grows quieter with the way: 1 as by the way alone, less and it is heard from further off. Beside the nozzles it changes nothing. */
+      falls?: number
     }
     /** Its own crashes, squeals and guns in place of the usual ones, by the name of the sound. */
     slots?: Record<string, string[]>

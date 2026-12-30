@@ -431,6 +431,7 @@ They are in [`apps/game/src/game/vehicles/library`](../../apps/game/src/game/veh
 | `sounds.roar` | group |  | A jet's noise. |
 | `sounds.roar.body` | number, Hz, 20 to 8000 |  | The pitch of the roar. |
 | `sounds.roar.burner` | number, Hz, 5 to 2000 |  | The pitch of the crackle on the burner. |
+| `sounds.roar.falls` | number, 0.05 to 2 |  | How fast it grows quieter with the way: 1 as by the way alone, less and it is heard from further off. Beside the nozzles it changes nothing. |
 | `sounds.slots` | lists of clips by name |  | Its own crashes, squeals and guns in place of the usual ones, by the name of the sound. |
 | `sounds.horn` | text |  | The clip of its horn, in place of the usual one for its size. |
 

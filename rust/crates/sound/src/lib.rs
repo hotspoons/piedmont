@@ -45,7 +45,7 @@ const CANOPY: f64 = 0.4;
 const USUAL: &str = "engines/atg-video-1/06_subaru_ej25.mr";
 
 /// what is known of the thing the player is in, looked up when they get into it
-struct Seat { id: String, own: Own, tonnes: f64, kind: Kind, /** and not a machine one sits on */ car: bool, bike: bool, /** there is a roof or a canopy over whoever is in it */ closed: bool, source: Option<Source>, gears: Drivetrain, revs: [f64; 2], roar: Option<[f64; 2]>, strokes: Option<bool>, legs: Option<f64>, person: bool }
+struct Seat { id: String, own: Own, tonnes: f64, kind: Kind, /** and not a machine one sits on */ car: bool, bike: bool, /** there is a roof or a canopy over whoever is in it */ closed: bool, source: Option<Source>, gears: Drivetrain, revs: [f64; 2], roar: Option<[f64; 3]>, strokes: Option<bool>, legs: Option<f64>, person: bool }
 #[derive(Default)]
 pub struct Ears {
     pub sfx: Sfx, pub motor: Motor, pub changes: gears::Changes,
@@ -178,7 +178,7 @@ impl Ears {
         let gears = recipe.as_ref().and_then(|_| Gears::of(&def, w.car.as_ref().map_or(0.34, |c| c.spec.wheel_radius))).unwrap_or_else(|| Gears::to(w.car_def.as_ref().map_or(0.0, |d| d.vmax)));
         let pair = |v: &serde_json::Value| Some([v[0].as_f64()?, v[1].as_f64()?]);
         let revs = recipe.as_ref().map(|r| [r.idle, r.redline]).or(pair(&def["sounds"]["revs"])).unwrap_or([900.0, 6000.0]);
-        let roar = def["sounds"]["roar"].as_object().map(|r| ["body", "burner"].map(|k| r.get(k).and_then(|v| v.as_f64()).unwrap_or(300.0)));
+        let roar = def["sounds"]["roar"].as_object().map(|r| [("body", 300.0), ("burner", 300.0), ("falls", 0.6)].map(|(k, usual)| r.get(k).and_then(|v| v.as_f64()).unwrap_or(usual)));
         let legs = match &motion { Motion::Legs(l) => Some(l.base), Motion::Air(a) => a.legs.map(|l| l.base), _ => None };
         let bike = id.contains("motorcycle") || id.contains("bike") || id.contains("atv");
         let kind = ride::kind_of(&motion, mass);
@@ -308,7 +308,7 @@ impl Ears {
         // (at the bonnet's height, and not under the wheels)
         s.out.extend([order::ENGINE as f32, f32::from(u8::from(self.motor.source.is_some())), at[0] as f32, at[1] as f32 + 0.6, at[2] as f32]);
         let jet = w.rider.as_ref().zip(seat.roar);
-        if let Some((r, [body, burner])) = jet {
+        if let Some((r, [body, burner, falls])) = jet {
             let (p, lit) = (r.state.lever.clamp(0.0, 1.0), r.state.lit);
             // where its nozzles are from the ears, as it is drawn: what is steady to the eye has to be steady here, or it wavers
             let (t, eye) = (r.seen(w.alpha), w.camera.eye);
@@ -316,10 +316,12 @@ impl Ears {
             let ends = r.row.flames.as_ref().filter(|f| !f.at.is_empty()).map_or([0.0; 2], |f| [0, 1].map(|i| f.at.iter().map(|a| a[i]).sum::<f64>() / f.at.len() as f64));
             let rel = [0, 1, 2].map(|i| (t.at[i] + nose[i] * ends[0] + over[i] * ends[1] - eye[i]) as f32);
             let nose = nose.map(|v| v as f32);
-            s.out.extend([order::ROAR as f32, 1.0, (body * (0.45 + p * 0.55)) as f32, burner as f32, ((0.1 + p * 0.2) * ROARS * if lit { BURNS[0] } else { 1.0 }) as f32, (if lit { 0.75 * BURNS[1] } else { p * 0.12 } * ROARS) as f32, if lit { 0.08 } else { 0.3 }, f32::from(u8::from(f.cabin)), rel[0], rel[1], rel[2], nose[0], nose[1], nose[2]]);
+            s.out.extend([order::ROAR as f32, 1.0, (body * (0.45 + p * 0.55)) as f32, burner as f32, ((0.1 + p * 0.2) * ROARS * if lit { BURNS[0] } else { 1.0 }) as f32, (if lit { 0.75 * BURNS[1] } else { p * 0.12 } * ROARS) as f32, if lit { 0.08 } else { 0.3 }, f32::from(u8::from(f.cabin)), rel[0], rel[1], rel[2], nose[0], nose[1], nose[2], falls as f32]);
             // faster than its own noise
             let over = f.air > 340.0;
-            if over && !self.boom { s.play("sonic.boom", Play { gain: 0.9, ..Default::default() }); }
+            // (in one's own ears as long as they are with it; from the ground it is where the jet is)
+            let away = rel.iter().map(|v| v * v).sum::<f32>() > 100.0 * 100.0;
+            if over && !self.boom { s.play("sonic.boom", Play { gain: 0.9, at: away.then_some(t.at), near: 26.0, ..Default::default() }); }
             self.boom = over;
         } else if self.roars { s.out.extend([order::ROAR as f32].into_iter().chain([0.0; order::takes(order::ROAR)])) }
         self.roars = jet.is_some();

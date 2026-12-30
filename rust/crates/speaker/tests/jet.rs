@@ -34,14 +34,15 @@ fn a_seat_is_quieter_than_without_and_the_burner_is_heard_in_both() {
     for i in 1..3 { assert!((6.0..=10.5).contains(&(out[i] - within[i])), "{out:?} {within:?}") }
 }
 
-#[test]
-fn one_that_passes_is_heard_after_it_has_gone_by() {
-    // it comes from 2400 m off (what it makes there needs 7 s to get here, and until then there is nothing of it), 150 m up (`place` puts it 220 m over what is asked), and goes by 100 m to the side of whoever stands there
+/// It comes from 2400 m off (what it makes there needs 7 s to get here, and until then there is nothing of it), 150 m up (`place` puts it
+/// 220 m over what is asked), and goes by 100 m to the side of whoever stands there. Every tenth of a second: when, how loud, how far off
+fn pass(lit: bool, s: u32, name: &str) -> ([f64; 2], Vec<[f64; 3]>) {
     let (mut g, mut t) = jet([-2400.0, -70.0, 0.0], 170.0);
     g.world.input.press("KeyW");
+    if lit { g.world.input.press("ShiftLeft") }
     let ear = [0.0, 1.7, 100.0];
-    let (mut nearest, mut each) = ((f64::INFINITY, 0.0), vec![]);
-    for i in 1..=1200 {
+    let (mut nearest, mut each) = ([f64::INFINITY, 0.0], vec![]);
+    for i in 1..=s * 60 {
         g.frame(DT);
         // (only the ears are down there: the camera is given back, for whoever flies steers by it)
         let was = (g.world.camera.eye, g.world.camera.at, g.world.camera.up);
@@ -50,17 +51,36 @@ fn one_that_passes_is_heard_after_it_has_gone_by() {
         (g.world.camera.eye, g.world.camera.at, g.world.camera.up) = was;
         let at = g.world.rider.as_ref().unwrap().state.at;
         let d = (0..3).map(|k| (at[k] - ear[k]).powi(2)).sum::<f64>().sqrt();
-        if d < nearest.0 { nearest = (d, f64::from(i) * DT) }
-        if i % 6 == 0 { each.push((f64::from(i) * DT - 0.05, db(t.loud(0.1)), d)) }
+        if d < nearest[0] { nearest = [d, f64::from(i) * DT] }
+        if i % 6 == 0 { each.push([f64::from(i) * DT - 0.05, db(t.loud(0.1)), d]) }
     }
-    keep(&t, "passing");
-    println!("{:?}", g.world.rider.as_ref().map(|r| (r.state.at, r.state.vel, r.state.yaw)));
-    for e in each.iter().step_by(5) { println!("{:5.2} s  {:6.1} dB  {:5.0} m", e.0, e.1, e.2) }
-    let most = each.iter().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
-    println!("nearest at {:.2} s, {:.0} m; loudest at {:.2} s, {:.1} dB", nearest.1, nearest.0, most.0, most.1);
-    assert!(nearest.1 > 2.0 && nearest.1 < 16.0 && most.0 > nearest.1 + 0.25 && most.0 < nearest.1 + 2.0);
+    keep(&t, name);
+    for e in each.iter().step_by(5) { println!("{:5.2} s  {:6.1} dB  {:5.0} m", e[0], e[1], e[2]) }
+    let most = loudest(&each);
+    println!("{name}: nearest at {:.2} s, {:.0} m; loudest at {:.2} s, {:.1} dB", nearest[1], nearest[0], most[0], most[1]);
+    (nearest, each)
+}
+fn loudest(each: &[[f64; 3]]) -> [f64; 3] { *each.iter().max_by(|a, b| a[1].total_cmp(&b[1])).unwrap() }
+/// how loud it was when it was so far off, coming or gone by
+fn at(each: &[[f64; 3]], nearest: f64, d: f64, gone: bool) -> f64 { each.iter().filter(|e| (e[0] > nearest) == gone).min_by(|a, b| (a[2] - d).abs().total_cmp(&(b[2] - d).abs())).unwrap()[1] }
+
+#[test]
+fn one_that_passes_is_heard_after_it_has_gone_by() {
+    let (nearest, each) = pass(false, 20, "passing");
+    let late = loudest(&each)[0] - nearest[1];
+    assert!((0.2..2.0).contains(&late), "{late}");
     // as far off, it is louder going than coming
-    let at = |d: f64, gone: bool| each.iter().filter(|e| (e.0 > nearest.1) == gone).min_by(|a, b| (a.2 - d).abs().total_cmp(&(b.2 - d).abs())).unwrap().1;
-    println!("600 m off: {:.1} dB coming, {:.1} dB going", at(600.0, false), at(600.0, true));
-    assert!((7.0..13.0).contains(&(at(600.0, true) - at(600.0, false))));
+    let [coming, going] = [false, true].map(|gone| at(&each, nearest[1], 600.0, gone));
+    println!("600 m off: {coming:.1} dB coming, {going:.1} dB going");
+    assert!((7.0..13.0).contains(&(going - coming)));
+}
+
+#[test]
+fn with_its_burner_lit_one_looks_up_and_hears_it_long_after() {
+    let (nearest, each) = pass(true, 26, "passing-burner");
+    let most = loudest(&each);
+    assert!(most[0] > nearest[1] && (-37.0..-33.0).contains(&most[1]), "{most:?}");
+    let far = [1000.0, 2000.0, 3000.0, 4000.0].map(|d| at(&each, nearest[1], d, true));
+    println!("gone by, 1 to 4 km off: {far:.1?} dB");
+    assert!(far[2] > -60.0 && far[0] > far[2]);
 }

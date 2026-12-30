@@ -58,8 +58,8 @@ struct Held { id: u32, state: State, bytes: usize, used: f64, users: u32, s: f64
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hand(usize);
 #[derive(Clone, Copy)]
-pub struct Loops { pub near: f64, /** s of silence after which it is let go */ pub linger: f64, /** s it takes to come most of the way to a new loudness */ pub ease: f64, /** it is heard in the car itself */ pub inside: bool }
-impl Default for Loops { fn default() -> Self { Loops { near: NEAR, linger: 3.0, ease: 0.05, inside: false } } }
+pub struct Loops { pub near: f64, /** s of silence after which it is let go */ pub linger: f64, /** s it takes to come most of the way to a new loudness */ pub ease: f64, /** it is heard in the car itself */ pub inside: bool, /** times as loud as its clip, at its loudest */ pub over: f64 }
+impl Default for Loops { fn default() -> Self { Loops { near: NEAR, linger: 3.0, ease: 0.05, inside: false, over: 1.0 } } }
 struct Round { slot: &'static str, own: Own, o: Loops, loud: f64, heard: f64, open: bool, rate: f64, at: Option<At>, waits: Vec<Clip>, on: Vec<(u32, u32, f64)> }
 
 pub struct Sfx {
@@ -191,7 +191,8 @@ impl Sfx {
     }
     fn turn(&mut self, r: &mut Round, level: f64, at: Option<At>, rate: f64, mix: Option<f64>) {
         if r.on.is_empty() && level <= 0.0 || self.quiet { return }
-        r.loud = at.map_or(level, |a| at_ear(level, self.far(a), r.o.near * self.carry));
+        let full = level * r.o.over;
+        r.loud = at.map_or(full, |a| at_ear(full, self.far(a), r.o.near * self.carry));
         let on = r.loud > INAUDIBLE * 0.5;
         if on { r.heard = self.now }
         if r.on.is_empty() { if on { self.build(r, at) } return }
@@ -201,7 +202,7 @@ impl Sfx {
         let t = mix.unwrap_or(level).clamp(0.0, 1.0);
         for i in 0..n {
             let (v, _, was) = r.on[i];
-            let g = if on { level * share(i, n, t) } else { 0.0 };
+            let g = if on { full * share(i, n, t) } else { 0.0 };
             // the mixer is only told of what can be heard to have changed
             if !turned && place.is_none() && !((g - was).abs() > 0.004 + was * 0.01 || (g == 0.0 && was != 0.0)) { continue }
             r.on[i].2 = g;
