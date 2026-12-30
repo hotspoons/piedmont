@@ -13,6 +13,8 @@ const LANE: f64 = 3.66;
 pub const ROAD: u8 = 0;
 pub const DRIVE: u8 = 1;
 pub const WALK: u8 = 2;
+/// the second number of a walk that is the pavement before a house: trees stand in it
+pub const PAVEMENT: u8 = 1;
 pub const EDGE: u8 = 3;
 pub const BAR: u8 = 4;
 /// what lies loose, in a colour of its own; paint of a colour; a rail; and a bay's line on a lot
@@ -110,7 +112,8 @@ impl<'a> Streets<'a> {
         for (i, b) in plan.buildings.iter().enumerate() {
             if i % 64 == 63 { breath().await }
             if (0..2).any(|k| b.mid[k] < self.lo[k] - 150.0 || b.mid[k] > self.hi[k] + 150.0) { continue }
-            if let Some(f) = plan.fronts(i) { self.front(&b.ring, f).await }
+            // (in a town the ground itself is paved, all round and up to the next house)
+            if let Some(f) = plan.fronts(i).filter(|f| !f.town()) { self.front(&b.ring, f).await }
         }
         doing("walks");
         looked(plan.stops.len());
@@ -801,6 +804,11 @@ impl<'a> Streets<'a> {
             let out = [u[1] * round, -u[0] * round];
             // (round a corner it goes on as far as the pavement of the next side is deep)
             let more = |next: usize, end: f64, way: f64| { let (_, v, _) = side(next); let o = [v[1] * round, -v[0] * round]; if (o[0] * u[0] + o[1] * u[1]) * way > 0.3 { f.out(next % n, end).unwrap_or(0.0) } else { 0.0 } };
+            // (and past the end of a wall up to a car park that begins there, or a sliver of lawn is left between the two)
+            let more = |next: usize, end: f64, way: f64| more(next, end, way).max({
+                let (s, deep) = (if way > 0.0 { l } else { 0.0 }, f.out(i, if way > 0.0 { 1.0 } else { 0.0 }).unwrap_or(0.0) / 2.0);
+                (1..=10).map(|k| f64::from(k) * 0.5).find(|t| { let s = s + t * way; self.plan.parked(a[0] + u[0] * s + out[0] * deep, a[1] + u[1] * s + out[1] * deep) }).map_or(0.0, |t| t + 0.5)
+            });
             let (from, to) = (-more(i + n - 1, 1.0, -1.0), l + more(i + 1, 0.0, 1.0));
             let many = ((to - from) / 1.5).ceil().max(1.0) as usize;
             // how deep it is at each row: up to the kerb, straight out of the wall
@@ -831,21 +839,25 @@ impl<'a> Streets<'a> {
             // (where two sides of a house look at each other's pavement, one of them lies over the other)
             let lift = 0.016 + 0.004 * (i % 3) as f64;
             let right = -u[1] * out[0] + u[0] * out[1] > 0.0;
-            let mut was: Option<Vec<u32>> = None;
+            // (each with whether any of it is not on a car park, which has asphalt of its own)
+            let mut was: Option<(Vec<u32>, bool)> = None;
             for (k, (p, deep)) in rows.into_iter().enumerate() {
                 if k % 4 == 3 { breath().await }
                 let s = from + (to - from) * k as f64 / many as f64;
                 if deep < 0.05 || !self.mine(p) && was.is_none() { was = None; continue }
+                let mut bare = false;
                 let row: Option<Vec<u32>> = (0..=across).map(|c| {
                     let o = deep * if right { c } else { across - c } as f64 / across as f64;
                     let q = [p[0] + out[0] * o, p[1] + out[1] * o];
                     // (it comes up to the kerb, but where a car park or a drive is)
-                    let up = if self.plan.parked(q[0], q[1]) { 0.0 } else { let r = self.raised(q); if r > 0.0 { r * self.drive(q).clamp(0.0, 1.0) } else { 0.0 } };
+                    let lot = self.plan.parked(q[0], q[1]);
+                    bare |= !lot;
+                    let up = if lot { -0.06 } else { let r = self.raised(q); if r > 0.0 { r * self.drive(q).clamp(0.0, 1.0) } else { 0.0 } };
                     let y = self.high(q)? + lift + up;
-                    Some(self.corner(q, y, [0.0, 1.0, 0.0], [o, s, 9.0, 9.0], [1e4, 0.37, 1.0, 1.0], [WALK, 0, 0, 0]))
+                    Some(self.corner(q, y, [0.0, 1.0, 0.0], [o, s, 9.0, 9.0], [1e4, 0.37, 1.0, 1.0], [WALK, PAVEMENT, 0, 0]))
                 }).collect();
-                if let (Some(a), Some(b)) = (&was, &row) { for c in 0..across { self.quad([a[c], a[c + 1], b[c], b[c + 1]]) } }
-                was = row.filter(|_| self.mine(p));
+                if let (Some((a, _)), Some(b)) = (&was, &row) && (bare || was.as_ref().is_some_and(|w| w.1)) { for c in 0..across { self.quad([a[c], a[c + 1], b[c], b[c + 1]]) } }
+                was = row.filter(|_| self.mine(p)).map(|r| (r, bare));
             }
         }
     }

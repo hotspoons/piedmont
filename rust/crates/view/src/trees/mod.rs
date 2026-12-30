@@ -177,7 +177,8 @@ fn off_ring(r: &[[f64; 2]], p: [f64; 2], inside: bool, by: f64) -> [f64; 2] {
     [q[0] + (p[0] - q[0]) * k, q[1] + (p[1] - q[1]) * k]
 }
 /// Leaves out every tree whose trunk comes up through what is drawn on the ground: a walk is laid beside a kerb and not where the map has it.
-pub async fn off_what_is_laid(trees: &mut Vec<Tree>, ways: &[Way], idx: &[u32]) {
+/// `street`: they are trees, which stand in a pavement before a house as they do in any town
+pub async fn off_what_is_laid(trees: &mut Vec<Tree>, ways: &[Way], idx: &[u32], street: bool) {
     let cell = |v: f32| (f64::from(v) / CELL).floor() as i32;
     let mut at: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
     for (i, t) in trees.iter().enumerate() { at.entry((cell(t.at[0]), cell(t.at[2]))).or_default().push(i as u32) }
@@ -185,7 +186,7 @@ pub async fn off_what_is_laid(trees: &mut Vec<Tree>, ways: &[Way], idx: &[u32]) 
     for some in idx.chunks(3 * 1024) {
         for i in some.chunks_exact(3) {
             let c = [0, 1, 2].map(|k| &ways[i[k] as usize]);
-            if !matches!(c[0].kind[0], ROAD | DRIVE | WALK | LAID) { continue }
+            if !matches!(c[0].kind[0], ROAD | DRIVE | WALK | LAID) || street && c[0].kind[..2] == [WALK, crate::street::PAVEMENT] { continue }
             let of = |k: usize, f: fn(f32, f32) -> f32| f(f(c[0].at[k], c[1].at[k]), c[2].at[k]);
             for x in cell(of(0, f32::min))..=cell(of(0, f32::max)) { for z in cell(of(2, f32::min))..=cell(of(2, f32::max)) {
                 let Some(near) = at.get(&(x, z)) else { continue };

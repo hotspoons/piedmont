@@ -228,14 +228,14 @@ async fn piece(makers: &Table, t: &Tile, town: &Town, wet: &Wet, grove: &Grove, 
     let (water, water_idx) = crate::water::lie(t, wet).await;
     doing("trees");
     let (mut trees, planted) = trees::stand(t, town, grove).await;
-    if t.fine { trees::off_what_is_laid(&mut trees, &s.ways, &s.idx).await }
+    if t.fine { trees::off_what_is_laid(&mut trees, &s.ways, &s.idx, true).await }
     trees.extend(planted);
     bare.trees(&mut trees);
     doing("litter");
     let litter = crate::litter::lie(t, town, &kept, &s.ways, &s.idx).await;
     doing("undergrowth");
     let mut low = crate::under::grow(t, town, grove, &kept, &houses, &stood, &posts).await;
-    if t.fine { trees::off_what_is_laid(&mut low, &s.ways, &s.idx).await }
+    if t.fine { trees::off_what_is_laid(&mut low, &s.ways, &s.idx, false).await }
     bare.trees(&mut low);
     for (k, some) in trees.chunks(2048).enumerate() {
         breath().await;
@@ -599,7 +599,7 @@ mod timing {
             // (every third house sells something)
             let (t, town, _) = town_with(|m| for b in m["buildings"].as_array_mut().unwrap().iter_mut().step_by(3) { b["tags"]["building"] = "retail".into() }).await;
             let kept = crate::kept::Map::of(&t, &town).await;
-            let s = Streets::new(&t, &town, &kept).all().await;
+            let s = Streets::new(&t, &town, &kept).await.all().await;
             let on = |x: f64, z: f64, walk: bool| s.idx.chunks_exact(3).any(|i| {
                 let c = [0, 1, 2].map(|k| s.ways[i[k] as usize]);
                 if (c[0].kind[0] == crate::street::WALK) != walk { return false }
@@ -760,7 +760,7 @@ mod timing {
                     if isles.iter().any(|i| (i[0] - f64::from(x)).abs() + (i[1] - f64::from(z)).abs() < 0.1) { continue }
                     let under = p.way_idx.chunks_exact(3).find_map(|i| {
                         let c = [0, 1, 2].map(|k| &p.ways[i[k] as usize]);
-                        let kind = [ROAD, DRIVE, WALK, LAID].iter().position(|k| *k == c[0].kind[0])?;
+                        let kind = [ROAD, DRIVE, WALK, LAID].iter().position(|k| *k == c[0].kind[0] && c[0].kind[..2] != [WALK, crate::street::PAVEMENT])?;
                         let side = |a: usize, b: usize| (c[b].at[0] - c[a].at[0]) * (z - c[a].at[2]) - (c[b].at[2] - c[a].at[2]) * (x - c[a].at[0]);
                         let d = [side(0, 1), side(1, 2), side(2, 0)];
                         // (what goes over it on a bridge is not under it)
