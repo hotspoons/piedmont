@@ -22,6 +22,8 @@ import numpy as np
 TRAVEL_M, CLASS_M, LANES_M = 6.0, 30.0, 200.0
 #: a cut for class or lanes does not lie in a turn of more degrees than this, but this many metres past it
 CORNER_DEG, PAST_M = 45.0, (12.0, 60.0)
+#: a bridge that turns by more than this at one point is two roads, if both are this long
+HAIRPIN_DEG, HAIRPIN_M = 130.0, 25.0
 #: the audit lets this much of one road be wrong: what the three above leave
 LEFT_M = {"travel": 2 * TRAVEL_M, "class": 3 * CLASS_M}
 
@@ -86,7 +88,35 @@ def split(chain: list[dict], lanes: bool = True) -> list[list[dict]]:
     for k in range(1, len(out)):
         if most(out[k - 1], heading) == most(out[k], heading):
             out[k - 1], out[k] = _past_the_corner(out[k - 1], out[k])
-    return out
+    return [q for p in out for q in _at_hairpins(p)]
+
+
+def _at_hairpins(ways: list[dict]) -> list[list[dict]]:
+    """
+    A bridge that goes back at one point the way it came is two roads that meet there, as two ramps do at their merge. As
+    one it lies beside itself, and the parapet of its one half stands across the other.
+    """
+    if any(len(w.get("nodes") or []) != len(w["geometry"]) for w in ways):
+        return [ways]
+    k = math.cos(math.radians(ways[0]["geometry"][0]["lat"]))
+    way = lambda q, r: math.atan2(r["lat"] - q["lat"], (r["lon"] - q["lon"]) * k)  # noqa: E731
+    for n, w in enumerate(ways):
+        g = w["geometry"]
+        for i in range(0 if n else 1, len(g) - 1):
+            if not any((v.get("tags") or {}).get("bridge", "no") != "no" for v in ways[n if i else n - 1:n + 1]):
+                continue
+            p = g[i - 1] if i else ways[n - 1]["geometry"][-2]
+            if abs((way(g[i], g[i + 1]) - way(p, g[i]) + math.pi) % (2 * math.pi) - math.pi) < math.radians(HAIRPIN_DEG):
+                continue
+            a = [*ways[:n], *([{**w, "geometry": g[:i + 1], "nodes": w["nodes"][:i + 1]}] if i else [])]
+            b = [{**w, "geometry": g[i:], "nodes": w["nodes"][i:]}, *ways[n + 1:]]
+            if min(_long(a), _long(b)) >= HAIRPIN_M:
+                return [a, *_at_hairpins(b)]
+    return [ways]
+
+
+def _long(ways: list[dict]) -> float:
+    return sum(map(_metres, ways))
 
 
 def _past_the_corner(a: list[dict], b: list[dict]) -> tuple[list[dict], list[dict]]:

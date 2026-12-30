@@ -90,6 +90,18 @@ def test_no_cut_for_lanes_in_a_corner(monkeypatch, tmp_path):
     assert [j["node"] for j in got["r11"]["junctions"]] == [300] and 300 in [j["node"] for j in got["r10"]["junctions"]]
 
 
+@pytest.mark.parametrize("bridge", ["yes", "no"])
+def test_a_bridge_that_doubles_back_is_two_roads(monkeypatch, tmp_path, bridge):
+    """Dorothea Dix Avenue: two ramps meet on a bridge, and are one way in OSM."""
+    a = way(10, 0, 10, bridge=bridge, oneway="yes")
+    back = [{"lat": LAT + (1000 - 100 * j) * M, "lon": LON + 12 * M * 1.2868} for j in range(1, 6)]
+    w = {**a, "nodes": [*a["nodes"], *range(300, 305)], "geometry": [*a["geometry"], *back]}
+    got = [c for c in roads(monkeypatch, [MAIN, w], tmp_path)["chains"] if not c["id"].startswith("r1_") and c["id"] != "r1"]
+    assert sorted(round(c["length_m"], -1) for c in got) == ([500, 1000] if bridge == "yes" else [1500])
+    if bridge == "yes":
+        assert len({c["id"] for c in got}) == 2 and all(10 in [j["node"] for j in c["junctions"]] for c in got)
+
+
 def test_two_roads_joined_at_both_ends_are_no_circle(monkeypatch, tmp_path):
     """The inner and the outer half of Dupont Circle: both run from west to east, so together they go round nothing."""
     def half(i, r, ks):

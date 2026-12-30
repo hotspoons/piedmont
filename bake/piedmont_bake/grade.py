@@ -106,7 +106,8 @@ STATION_REACH_M = 5.0
 DECK_MIN_STATIONS = 3
 DECK_GAP_STATIONS = 2
 JOIN_REACH_M = 12.0      # a street that joins this near the end of a high stretch joins the stretch: it comes in askew, and the game takes decks this near for one
-STUB_M = 4.0             # a street on the ground that joins a deck is a deck itself for this much past the deck's edge
+STUB_REACH_M = 60.0      # a street that joins a deck is a deck itself for as long as their paving touches, at most so far from the junction
+STUB_ROUNDS = 3
 
 #: props.ts: road classes kerbed in an American suburb — a gutter, no shoulder, no edge line
 KERBED = frozenset({"residential", "living_street", "unclassified", "service", "tertiary", "tertiary_link"})
@@ -887,28 +888,43 @@ class RoadModel:
 
     def _stubs(self, st, joins: dict) -> None:
         """
-        A deck has a parapet wherever no other deck goes on beside it. So whatever joins one is a deck too, as far as
-        past its edge, or the wall would stand across it.
+        A deck has a parapet wherever no other deck goes on beside it. So whatever joins a road near a deck of it is a deck too,
+        for as long as their paving touches, or the wall would stand across it: a few metres at a square corner, more where it
+        comes in askew. What that makes longer may reach the next junction, so it goes on until nothing changes.
         """
-        self.stubs = 0
         own = {w: np.flatnonzero(st.who == w) for w in {w for l in joins.values() for w, _ in l}}
-        far = lambda w: np.asarray([v for q in self._own(w)[0].get("structures") or [] if q.get("kind") == "bridge" for v in [(float(q["s_start"]), float(q["s_end"]))]], float).reshape(-1, 2)  # noqa: E731
-        todo = []
+        near = []
         for l in joins.values():
-            up = []
-            for w, s in l:
-                m = own[w]
-                k = m[int(np.argmin(np.abs(st.s[m] - s)))]
-                near = m[np.abs(st.s[m] - s) <= 6.0]
-                spans = far(w)
-                if st.elev[near].any() or (st.elev[m].any() and any(a - 6 <= s <= b + 6 for a, b in spans)):
-                    up.append(float(st.half[k]))
-            if up and len(l) > 1:
-                todo += [(own[w], s, max(up) + STUB_M) for w, s in l]
-        for m, s, reach in todo:
-            on = m[np.abs(st.s[m] - s) <= reach]
-            self.stubs += int(not st.elev[on].all())
-            st.elev[on] = True
+            at = [m[np.abs(st.s[m] - s) <= STUB_REACH_M] for m, s in ((own[w], s) for w, s in dict(l).items())]
+            # a road that ends where it began is there twice
+            for w in {w for w, _ in l}:
+                ends = [s for v, s in l if v == w]
+                if len(ends) > 1:
+                    at.append(own[w][np.min([np.abs(st.s[own[w]] - s) for s in ends], axis=0) <= STUB_REACH_M])
+            at += [m for w, s in l for m in [own[w]] if len(m) > 2 and np.hypot(st.x[m[0]] - st.x[m[-1]], st.z[m[0]] - st.z[m[-1]]) < 2 * ST_STEP for m in [m[(st.s[m] <= STUB_REACH_M) | (st.s[m] >= st.s[m[-1]] - STUB_REACH_M)]]]
+            if len(at) > 1:
+                near.append([m for m in at if len(m)])
+        was = st.elev.copy()
+        for _ in range(STUB_ROUNDS):
+            before = int(st.elev.sum())
+            for at in near:
+                if not any(st.elev[m].any() for m in at):
+                    continue
+                for m in at:
+                    on = np.concatenate([q[st.elev[q]] for q in at if st.who[q[0]] != st.who[m[0]]] or [m[:0]])
+                    if len(on):
+                        d = np.hypot(st.x[m][:, None] - st.x[on], st.z[m][:, None] - st.z[on])
+                        st.elev[m[((d < st.half[m][:, None] + st.half[on] + 1.0) & (np.abs(st.y[m][:, None] - st.y[on]) < 1.2)).any(axis=1)]] = True
+            if int(st.elev.sum()) == before:
+                break
+        # one station alone is no deck for the game
+        for m in own.values():
+            e = st.elev[m]
+            lone = np.flatnonzero(e & ~np.r_[False, e[:-1]] & ~np.r_[e[1:], False])
+            lone = lone[~was[m[lone]]]
+            st.elev[m[np.clip(np.r_[lone - 1, lone + 1], 0, len(m) - 1)]] = True if len(lone) else st.elev[m[:0]]
+        new = st.elev & ~was
+        self.stubs = int((new & ~np.r_[False, new[:-1] & (st.who[1:] == st.who[:-1])]).sum())
 
     def assert_grades_on_the_dem(self) -> dict:
         """
