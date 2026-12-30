@@ -9,17 +9,7 @@ use std::{collections::{BTreeMap, BTreeSet}, sync::Arc};
 
 /// a building, by the bits of its middle
 pub type Id = [u64; 2];
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Kind { Hinge, /** in two halves */ Slide, /** up under the ceiling, for a car */ Lift }
-/// `at`: the middle of its sill on the outside of the wall; `out`: the way out of it, x and z; `room`: which one it opens on
-#[derive(Clone, Copy, Debug)]
-pub struct Door { pub kind: Kind, pub at: V, pub out: [f64; 2], pub wide: f64, pub high: f64, pub garage: bool, pub room: usize }
-/// Outlines in x and z; `level`: storeys over the one the doors are on.
-#[derive(Clone, Debug)]
-pub struct Room { pub ring: Vec<[f64; 2]>, pub holes: Vec<Vec<[f64; 2]>>, pub floor: f64, pub ceiling: f64, pub level: usize }
-/// where one stands before a lift's doors and which way one comes out of them (yaw 0 is north): in the lobby and on the roof
-#[derive(Clone, Copy, Debug)]
-pub struct Lift { pub low: (V, f64), pub roof: (V, f64) }
+pub use piedmont_make::{Door, Lift, Opens as Kind, Room};
 /// What of a building is solid once it is hollow. The shapes are made with it: here they are only put in their place.
 pub struct Home { pub id: Id, pub key: Key, pub lo: [f64; 2], pub hi: [f64; 2], pub doors: Vec<Door>, pub rooms: Vec<Room>, pub walls: Vec<SharedShape>, pub floor: Option<SharedShape>, pub lift: Option<Lift> }
 impl Home {
