@@ -11,7 +11,7 @@ type P = [f64; 2];
 /// `rank`: the less, the more a road counts; where two meet, the one that counts more keeps its shape. A drive or a walk
 /// has the line and the width and nothing else.
 #[derive(Clone, Default, Debug)]
-pub struct Road { pub name: String, pub line: Vec<P>, pub half: f64, pub off: f64, pub rank: f64, pub lanes: f64, pub two_way: bool, pub kerbed: bool, /** a crossing with bars painted on it */ pub marked: bool, /** what the map calls it, and for the traffic its lanes, whether it is driven both ways, and how fast, m/s */ pub id: String, pub law: [f64; 3], /** where it is up in the air: none of that is on the ground, and `Ways` does not find it there */ pub decks: Vec<Arc<Deck>>, /** where it lies lower than the sea */ pub low: Vec<Dry>, /** the turning circles at its ends: their middle, the way one comes in, and how far round it is paved */ pub ends: Vec<End>, /** m: how far the island in the middle of a circle reaches, or 0 */ pub isle: f64, /** it is such a circle itself, and its line only says where the middle is */ pub round: bool, /** it is what is missing between the end of a street and the road that runs past it (`links`) */ pub link: bool, /** crossings the map says it goes through and its line cuts short of: where they are, and the nearest point of the line */ pub missed: Vec<(P, P)> }
+pub struct Road { pub name: String, pub line: Vec<P>, pub half: f64, pub off: f64, pub rank: f64, pub lanes: f64, pub two_way: bool, pub kerbed: bool, /** a crossing with bars painted on it */ pub marked: bool, /** what the map calls it, and for the traffic its lanes, whether it is driven both ways, and how fast, m/s */ pub id: String, pub law: [f64; 3], /** where it is up in the air: none of that is on the ground, and `Ways` does not find it there */ pub decks: Vec<Arc<Deck>>, /** where it lies lower than the sea */ pub low: Vec<Dry>, /** the turning circles at its ends: their middle, the way one comes in, and how far round it is paved */ pub ends: Vec<End>, /** m: how far the island in the middle of a circle reaches, or 0 */ pub isle: f64, /** it is such a circle itself, and its line only says where the middle is */ pub round: bool, /** it is what is missing between the end of a street and the road that runs past it (`links`) */ pub link: bool, /** the bake has only this much of it, as what comes off another road: a street to look at and to drive on, and no way for the traffic */ pub stub: bool, /** crossings the map says it goes through and its line cuts short of: where they are, and the nearest point of the line */ pub missed: Vec<(P, P)> }
 impl Road {
     /// a number of its own, the same whichever piece of a map it came from
     pub fn mark(&self) -> usize { self.line.first().map_or(0, |p| ((p[0] * 10.0) as i64 as u32).wrapping_mul(73_856_093) ^ ((p[1] * 10.0) as i64 as u32).wrapping_mul(19_349_663)) as usize }
@@ -40,6 +40,7 @@ impl Road {
     }
     /// as the traffic's network reads it
     pub fn say(&self, out: &mut String) {
+        if self.stub { return }
         let _ = write!(out, "R {} {} {} {} 3.6", self.id, self.law[0], self.law[1], self.law[2]);
         for p in &self.line { let _ = write!(out, " {} {}", p[0], 0.0 - p[1]); }
         out.push('\n');
@@ -333,9 +334,16 @@ impl Plan {
         land.sort_by(|a: &Arc<Land>, b| a.size.total_cmp(&b.size));
         let [mut roads, paths, walks, trails] = ways;
         let mut ends: Vec<(Arc<Road>, End)> = vec![];
+        for i in 0..roads.len() { if roads[i].stub { if let Some(r) = crate::ends::met(&roads[i], &roads) { roads[i] = Arc::new(r) } breath().await } }
         // (a street that the map says nothing of but that it ends, and which ends on another one, only meets that)
         for i in 0..roads.len() {
             let on = |e: &End| !e.circle && roads.iter().enumerate().any(|(k, o)| k != i && o.id != roads[i].id && o.line.windows(2).any(|w| (0..2).all(|k| w[0][k].min(w[1][k]) - o.half < e.at[k] && w[0][k].max(w[1][k]) + o.half > e.at[k]) && from_ring(w, e.at[0], e.at[1]) < o.half));
+            // (nor has it one where a lane goes on from there, or a car park lies before it: a kerb would shut that off)
+            let goes_on = |e: &End| !e.circle && {
+                let q = [e.at[0] + e.out[0] * 2.0, e.at[1] + e.out[1] * 2.0];
+                lots.iter().any(|l: &Arc<Lot>| l.has(q[0], q[1])) || paths.iter().any(|o| o.name != "driveway" && o.line.windows(2).any(|w| from_ring(w, e.at[0], e.at[1]) < o.half.max(roads[i].half * 0.6)))
+            };
+            let on = |e: &End| on(e) || goes_on(e);
             if roads[i].ends.iter().any(on) { let left = roads[i].ends.iter().filter(|e| !on(e)).copied().collect(); roads[i] = Arc::new(Road { ends: left, ..(*roads[i]).clone() }) }
             if !roads[i].ends.is_empty() { breath().await }
         }
@@ -359,6 +367,12 @@ impl Plan {
             breath().await;
             let (more, cut) = crate::ends::walks(&ends, &known).await;
             for (i, r) in cut { walks[i] = Arc::new(r) }
+            walks.extend(more.into_iter().map(Arc::new));
+        }
+        if !walks.is_empty() && roads.iter().any(|r| r.stub && r.kerbed) {
+            let [r, p, w] = [&roads, &paths, &walks].map(|l| Ways::between(l.clone(), lo, hi));
+            breath().await;
+            let more = crate::ends::along(&r, &p, &w, &lots, &buildings).await;
             walks.extend(more.into_iter().map(Arc::new));
         }
         let links = Road::links(&roads);
