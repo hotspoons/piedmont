@@ -92,7 +92,7 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) 
   return vec4f(hazed(c, v.at), a);
 }
 #else
-struct V { @builtin(position) clip: vec4f, @location(0) on: vec2f, @location(1) @interpolate(flat) light: vec4f }
+struct V { @builtin(position) clip: vec4f, @location(0) on: vec2f, @location(1) @interpolate(flat) light: vec4f, @location(2) @interpolate(flat) near: f32 }
 /// at.w: how many dots it is wide; round that a faint glow, so that it has no edge
 @vertex fn vertex(@builtin(vertex_index) i: u32, @location(0) at: vec4f, @location(1) light: vec4f) -> V {
   let q = vec2f(f32((0x1au >> i) & 1u), f32((0x34u >> i) & 1u)) * 2.0 - 1.0;
@@ -102,12 +102,14 @@ struct V { @builtin(position) clip: vec4f, @location(0) on: vec2f, @location(1) 
   let mean = select(ea, (ea - exp(-b / high)) * high / (b - a), abs(b - a) > 1.0);
   // (a hand nearer than the skin it sits on)
   let p = at.xyz + to * min(0.5, 0.6 / max(far, 1.0)) + (normalize(frame.right.xyz) * q.x + normalize(frame.up.xyz) * q.y) * at.w * dot_at(far) * 0.75;
-  return V(frame.clip * vec4f(p, 1), q, vec4f(light.rgb * exp(-frame.haze.x * far * mean), far));
+  return V(frame.clip * vec4f(p, 1), q, vec4f(light.rgb * exp(-frame.haze.x * far * mean), far), smoothstep(5.0, 12.0, at.w));
 }
 @fragment fn fragment(v: V) -> @location(0) vec4f {
   let r = 1.0 - dot(v.on, v.on);
   if (r <= 0.0) { discard; }
-  return vec4f(shown(v.light.rgb * 0.9 * pow(r, 5.0) * through(v.clip, v.light.w, false)), 0);
+  // far off it is a point; near, a small bright one with its colour round it
+  let bright = mix(0.9 * pow(r, 5.0), pow(r, 40.0) + 0.1 * r * r * r, v.near);
+  return vec4f(shown(v.light.rgb * bright * through(v.clip, v.light.w, false)), 0);
 }
 #endif
 #endif
