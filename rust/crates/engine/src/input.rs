@@ -21,8 +21,8 @@ pub struct Input {
     pub scheme: String,
     /// on its own feet, whatever else it can do
     pub afoot: bool,
-    /// there is somebody to hit; somebody is at arm's length; there is something to get into. The pad's Y goes by these
-    pub hands: bool, pub fight: bool, pub door: bool,
+    /// there is somebody to hit; there is something to get into, or a lift, and they are told so. The pad's Y goes by these
+    pub hands: bool, pub door: bool,
     /// an animal: what it bites with means nothing else then, and neither does what it leaves a heap with
     pub beast: bool,
     /// running goes on until the stick has rested (a click of it switches it)
@@ -109,7 +109,7 @@ fn table(t: Table) -> BTreeMap<String, Vec<String>> { t.iter().map(|(a, c)| (a.t
 impl Default for Input {
     fn default() -> Self {
         Input {
-            down: HashSet::new(), edges: HashSet::new(), now: HashSet::new(), pad: Pad::default(), was: Pad::default(), keys: table(KEYS), pads: table(PADS), drag: [0.0; 2], invert: [false; 2], scheme: "car".into(), afoot: false, hands: false, fight: false, door: false, beast: false,
+            down: HashSet::new(), edges: HashSet::new(), now: HashSet::new(), pad: Pad::default(), was: Pad::default(), keys: table(KEYS), pads: table(PADS), drag: [0.0; 2], invert: [false; 2], scheme: "car".into(), afoot: false, hands: false, door: false, beast: false,
             running: false, rested: 0.0, held: None, claimed: None, answer: None, game: [false; 6], again: None, menu: false, spent: HashSet::new(), map: false, patience: 0.5, bound: 0,
         }
     }
@@ -188,7 +188,8 @@ impl Input {
         self.rested = if going { 0.0 } else { self.rested + dt };
         if self.rested > REST || !self.afoot { self.running = false }
     }
-    /// The pad's Y: pressed it is the door, held it is the reset, and in a fight on foot it is the blow.
+    /// The pad's Y: pressed it is the door, held it is the reset. On foot, where they are told of a door, it is that at once and nothing
+    /// else, as the key is, whoever they are fighting; with no door there and somebody to hit it is the blow.
     fn door(&mut self, dt: f64) {
         self.answer = None;
         if self.claimed.as_ref().is_some_and(|c| self.held.is_none() && !self.is_down(c)) { self.claimed = None }
@@ -196,9 +197,10 @@ impl Input {
         for c in codes {
             if self.held.as_ref().is_some_and(|h| h.what == "recover") || self.claimed.is_some() || !self.went_down(&c) { continue }
             let has = |a: &str| Self::codes(&self.pads, a).any(|k| *k == c);
-            let blow = self.scheme == "foot" && has("heavy") && (self.fight || (!self.door && self.hands));
+            let blow = self.scheme == "foot" && has("heavy") && self.hands && !self.door;
             match (has("enter"), has("recover")) {
                 (true, _) if blow => {}
+                (true, _) if self.door => { self.claimed = Some(c); self.answer = Some("enter") }
                 (true, true) => { self.claimed = Some(c.clone()); self.held = Some(Held { what: "recover", code: c, t: 0.0, need: HOLD, spent: false }) }
                 (true, false) => self.answer = Some("enter"),
                 _ => self.answer = Some("recover"),
@@ -345,12 +347,12 @@ mod tests {
         hold(&mut i, 2, &[], &mut hear);
         hold(&mut i, 80, &[(3, 1.0)], &mut hear);
         hold(&mut i, 2, &[], &mut hear);
-        // on foot in a fight it is the heavy blow, and beside a horse with nobody near it is the door
-        (i.scheme, i.afoot, i.hands, i.fight, i.door) = ("foot".into(), true, true, true, true);
+        // on foot with somebody to hit it is the heavy blow, and beside a horse it is the door, once, however long it is held
+        (i.scheme, i.afoot, i.hands, i.door) = ("foot".into(), true, true, false);
         hold(&mut i, 10, &[(3, 1.0)], &mut hear);
         hold(&mut i, 2, &[], &mut hear);
-        i.fight = false;
-        hold(&mut i, 10, &[(3, 1.0)], &mut hear);
+        i.door = true;
+        hold(&mut i, 80, &[(3, 1.0)], &mut hear);
         hold(&mut i, 2, &[], &mut hear);
         assert_eq!(said, ["enter", "recover", "heavy", "enter"]);
     }
