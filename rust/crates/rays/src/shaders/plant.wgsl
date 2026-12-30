@@ -16,7 +16,7 @@ fn field_at(p: vec2f) -> vec4f {
   let t = tri_of(r.instance_custom_data + r.geometry_index, r.primitive_index, r.barycentrics); let at = vec3f(p.x, from_.y - r.t, p.y);
   if (t.kind != GROUND_) { return vec4f(at.y, 0, 0, 0); }
   let raw = all16(t, 3u); let n = normalize(raw.xyz); let on = on_photo(t.row, all2(t, 5u)); let uv = on.xy; let slot = t.row.a.w * 2u;
-  let beds = round(max(-vec3f(sixteen(t, 0u, 3u).w, sixteen(t, 1u, 3u).w, sixteen(t, 2u, 3u).w), vec3f(0)) * 32767.0); let bed = dot((beds - floor(beds / 8191.0) * 8191.0) / 8190.0, t.w);
+  let beds = round(max(-vec3f(sixteen(t, 0u, 3u).w, sixteen(t, 1u, 3u).w, sixteen(t, 2u, 3u).w), vec3f(0)) * 32767.0); let bed = dot((beds - floor(beds / 1023.0) * 1023.0) / 1022.0, t.w);
   // as wide as a hand, and then as the other renderer has it
   let step_ = length(one2(t, 1u, 5u) - one2(t, 0u, 5u)) / max(distance(one3(t, 1u, 0u), one3(t, 0u, 0u)), 0.01) * 0.2 * on.z;
   let ux = vec2f(step_, 0); let uy = vec2f(0, step_);
@@ -54,13 +54,13 @@ fn sow(to: u32, at: vec3f, n: vec3f, own: vec4f) {
     if (first <= 0.0) { return; }
     let g = field_at(root2); let stay = first * smoothstep(0.0, 0.1, g.w - rnd2); if (stay <= 0.0) { return; }
     let up = normalize(vec3f(field_at(root2 - vec2f(0.5, 0)).x - field_at(root2 + vec2f(0.5, 0)).x, 1, field_at(root2 - vec2f(0, 0.5)).x - field_at(root2 + vec2f(0, 0.5)).x));
-    let yaw = rnd3 * 2.0 * PI; let size = (0.055 + 0.065 * rnd) * stay * pow(max(keep, 0.05), -0.3);
+    let yaw = rnd3 * 2.0 * PI; let size = leaf_size(rnd2, leaf_kind(rnd), keep / share_) * stay;
     var along = vec3f(cos(yaw), 0, sin(yaw)); along = normalize(along - up * dot(along, up)); let turn = (rnd2 - 0.5) * abs(rnd2 - 0.5) * 3.4;
     let across = normalize(cross(up, along) * cos(turn) + up * sin(turn)); let face = normalize(cross(along, across)); let curl = 0.15 + 0.95 * rnd * rnd;
     var q = array(vec2f(0, -0.5), vec2f(-0.3, -0.12), vec2f(0.3, -0.12), vec2f(-0.24, 0.22), vec2f(0.24, 0.22), vec2f(0, 0.5));
     for (var k = 0u; k < 6u; k++) {
       let c = q[k]; let at = vec3f(root2.x, g.x + 0.008 + size * 0.12 * abs(turn) + 0.012 * rnd3, root2.y) + along * c.y * size + across * c.x * size + face * size * curl * (c.y * c.y + 1.6 * c.x * c.x);
-      sow(to + k * 6u, at, normalize(face - along * c.y * 2.0 * curl - across * c.x * 3.0 * curl), vec4f(c.y + 0.5, rnd2, rnd, 1));
+      sow(to + k * 6u, at, normalize(face - along * c.y * 2.0 * curl - across * c.x * 3.0 * curl), vec4f(c.y + 0.5, c.x + 0.5, rnd, 1));
     }
     return;
   }
