@@ -195,7 +195,7 @@ impl Sun {
             glow: v4(by(l.sun, day / PI), 0.0), sun_dir: v4(dir, day), disc: v4(disc, 1.0), moon: v4(moon, phase),
             haze: [(s.fog * w.fog * 2.2 * k.haze) as f32, k.haze_high as f32, floor as f32, 0.0],
             film: v4(balance, k.exposure * self.iris), grade: [(k.low_sun * low * open) as f32, (1.0 + (k.contrast - 1.0) * (1.0 - 0.7 * night)) as f32, k.saturation as f32, k.sky_blue as f32],
-            tone: [(k.local_light * day) as f32, k.local_detail as f32, 0.0, 0.0], tint: v4(tint, 0.0),
+            tone: [(k.local_light * day) as f32, k.local_detail as f32, 0.0, 0.0], tint: v4(tint, crate::trees::lying(s.day)),
             blade: v4(grade(foot), dry), tip: v4(grade(tip), dead), sward: v4(mean, 1.35 + 0.24 / lamp[1].max(0.16)), rule: [0.0756, (tall * 1.05 * 1.3 * 1.5) as f32, 1.0, 0.7], ..Default::default()
         };
         Sky { light, table: self.table.1.clone(), stamp: self.stamp, night: None }

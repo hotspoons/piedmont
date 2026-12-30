@@ -94,10 +94,17 @@ impl Physics {
     }
     pub fn remove(&mut self, body: RigidBodyHandle) { self.bodies.remove(body, &mut self.islands, &mut self.colliders, &mut self.impulse_joints, &mut self.multibody_joints, &mut self.soft, true); }
     pub fn fixed(&mut self, at: [f64; 3], collider: ColliderBuilder) -> RigidBodyHandle {
+        // A mesh is not closed, and what Rapier takes for its weight may be a few grams. The wheels ask for that weight before they
+        // brake, and on a stunt or a bridge neither the brake nor the rolling of the tyres did anything. Without one it is as firm as the ground.
+        let collider = if collider.shape.as_trimesh().is_some() { collider.density(0.0) } else { collider };
         let b = self.bodies.insert(RigidBodyBuilder::fixed().translation(Vector::new(at[0] as f32, at[1] as f32, at[2] as f32)));
         let c = self.colliders.insert_with_parent(collider, b, &mut self.bodies);
         self.show(c);
         b
+    }
+    /// a surface is one that carries a car through a hollow from now on, or no longer
+    pub fn carries(&mut self, body: RigidBodyHandle, on: bool) {
+        for c in self.bodies.get(body).map_or(vec![], |b| b.colliders().to_vec()) { if let Some(c) = self.colliders.get_mut(c) { c.user_data = if on { c.user_data | CARRIES } else { c.user_data & !CARRIES } } }
     }
     /// a body that is moved by hand and pushes what is in its way
     pub fn carried(&mut self, at: Vector, turn: Rotation, collider: ColliderBuilder) -> (RigidBodyHandle, ColliderHandle) {
@@ -131,6 +138,9 @@ impl Physics {
 
 /// what a collider says that a camera looks past
 pub const THIN: u128 = 1;
+/// What a collider says that carries a car at many times its weight, as a loop does: its springs end in rubber there (`Car::stops`).
+/// The ways of stunts have it, and whoever makes a surface of its own can give it that: `.user_data(CARRIES)`, or `Physics::carries`.
+pub const CARRIES: u128 = 4;
 
 /* ---- the ground ---- */
 

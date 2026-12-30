@@ -412,11 +412,11 @@ fn systems(r: &mut Registry) -> Result<(), String> {
     r.add("site.stream", 200, Rate::Poll, |w, _| {
         let (at, night) = (w.seen_from(), w.night() > 0.5);
         let Some(s) = &mut w.site else { return };
-        let bad = s.broken.len();
+        let bad = s.lacks().count();
         if w.patient { s.settle(at[0], at[2]) } else { s.stream(at[0], at[2]); }
         if let (Some(t), Some(text)) = (&mut w.traffic, s.fresh.take()) { match Network::read(&text) { Ok(n) => t.streets(n), Err(e) => w.said.push(format!("the streets here cannot be read: {e}")) } }
         if s.pieces() { if let Some(t) = &mut w.traffic { t.gather(at[0], -at[2], s.built.as_ref().unwrap_or(&s.plan.floors), night) } }
-        w.said.extend(s.broken.values().skip(bad).map(|e| format!("a piece of the ground is missing: {e}")));
+        w.said.extend(s.lacks().skip(bad).map(|e| format!("a piece of the ground is missing: {e}")));
     })?;
     r.add("site.solid", 300, Rate::Poll, |w, _| solid::solid(w, if w.patient { usize::MAX } else { solid::STEP }))?;
 

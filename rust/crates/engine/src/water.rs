@@ -1,7 +1,7 @@
 //! The streams and ponds of a map as the bake measured them, and what stands at a place: is there water here, how high
 //! does it stand and how deep is it (`world/waterindex.ts`). Site metres: x east, y north.
 //! Not here: waves.
-use crate::{modes::Water, regions::Regions, streams::{depth_at, mid_depth, Banks}};
+use crate::{files::breath, modes::Water, regions::Regions, streams::{depth_at, mid_depth, Banks}};
 use piedmont_core::jsmath::hypot;
 use serde_json::Value;
 use std::{collections::{HashMap, HashSet}, sync::Arc};
@@ -83,6 +83,100 @@ impl Wet {
     pub fn weight(&self) -> usize { self.ponds.iter().map(|p| 120 + p.ring.len() * 16).sum::<usize>() + self.streams.iter().map(|l| 120 + l.pts.len() * if l.banks.is_some() { 41 } else { 32 }).sum::<usize>() }
 }
 
+/// m: a sheet goes on so far under its bank, so that the ground cuts it off and not the map's line (view/src/water.rs draws it so)
+pub const PAST: f64 = 2.5;
+/// m: from one line across a pond that is known to the next
+const LINE: f64 = 0.5;
+type P = [f64; 2];
+/// a pond, and where each line from west to east, `LINE` apart, goes over its shore
+struct Sheet { pond: Arc<Pond>, lo: P, hi: P, first: i64, rows: Vec<Vec<f32>> }
+impl Sheet {
+    fn has(&self, x: f64, z: f64) -> bool { usize::try_from((z / LINE).round() as i64 - self.first).ok().and_then(|k| self.rows.get(k)).is_some_and(|r| r.iter().filter(|v| f64::from(**v) < x).count() % 2 == 1) }
+}
+/// The water between two corners as it is DRAWN, for whoever must not stand in it: ponds and a little past the line the map has for them, the sea and what
+/// the tide comes up, and streams nobody measured the banks of. (Those that were measured are `Beds`.) A wetland is none: there things stand in it.
+/// Metres east and SOUTH.
+#[derive(Default)]
+pub struct Drawn { ponds: Vec<Sheet>, lines: Vec<[[f64; 4]; 2]>, by: Squares }
+/// which of the lines may come to each square of the ground: there are hundreds on a wide tile, and every tree asks at a dozen places
+#[derive(Default)]
+struct Squares { from: P, each: f64, wide: [usize; 2], has: Vec<Vec<u32>> }
+impl Squares {
+    /// m: a square, unless that would be more than `MANY` to a side
+    const EACH: f64 = 16.0;
+    const MANY: f64 = 96.0;
+    fn of(lines: &[[[f64; 4]; 2]], lo: P, hi: P) -> Squares {
+        if lines.is_empty() { return Squares::default() }
+        let each = Squares::EACH.max((hi[0] - lo[0]).max(hi[1] - lo[1]) / Squares::MANY);
+        // (whoever plants asks a few steps past the corners too)
+        let from = lo.map(|v| v - each);
+        let wide = [0, 1].map(|i| ((hi[i] + each - from[i]) / each).ceil().max(1.0) as usize);
+        let mut has = vec![vec![]; wide[0] * wide[1]];
+        for (n, [a, b]) in lines.iter().enumerate() {
+            let by = a[3].max(b[3]) / 2.0;
+            let at = |v: f64, i: usize| (((v - from[i]) / each).floor().max(0.0) as usize).min(wide[i] - 1);
+            let of = |p: f64, q: f64, i: usize| at(p.min(q) - by, i)..=at(p.max(q) + by, i);
+            for k in of(-a[1], -b[1], 1) { for i in of(a[0], b[0], 0) { has[k * wide[0] + i].push(n as u32) } }
+        }
+        Squares { from, each, wide, has }
+    }
+    /// none: it is outside, and nobody knows
+    fn at(&self, x: f64, z: f64) -> Option<&[u32]> {
+        let [i, k] = [(x - self.from[0]) / self.each, (z - self.from[1]) / self.each];
+        (i >= 0.0 && k >= 0.0 && (i as usize) < self.wide[0] && (k as usize) < self.wide[1]).then(|| &self.has[k as usize * self.wide[0] + i as usize][..])
+    }
+}
+impl Drawn {
+    pub async fn of(wet: &Wet, lo: P, hi: P) -> Drawn {
+        let mut out = Drawn::default();
+        let mut work = 0;
+        for p in wet.ponds.iter().filter(|p| !p.wetland) {
+            work += p.ring.len();
+            if work > 2000 { work = 0; breath().await }
+            let b = p.ring.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, q| [b[0].min(q[0]), b[1].min(-q[1]), b[2].max(q[0]), b[3].max(-q[1])]);
+            if b[0] > hi[0] + PAST || b[2] < lo[0] - PAST || b[1] > hi[1] + PAST || b[3] < lo[1] - PAST { continue }
+            let (first, last) = (((lo[1] - 2.0 * PAST).max(b[1]) / LINE).floor() as i64, ((hi[1] + 2.0 * PAST).min(b[3]) / LINE).ceil() as i64);
+            let mut rows = vec![vec![]; (last - first + 1).max(0) as usize];
+            for i in 0..p.ring.len() {
+                if i % 256 == 255 { breath().await }
+                let (a, b) = (p.ring[i], p.ring[(i + 1) % p.ring.len()]);
+                let (az, bz) = (-a[1], -b[1]);
+                for k in ((az.min(bz) / LINE).ceil() as i64).max(first)..=((az.max(bz) / LINE).floor() as i64).min(last) {
+                    let z = k as f64 * LINE;
+                    if (az > z) != (bz > z) { rows[(k - first) as usize].push((a[0] + (b[0] - a[0]) * (z - az) / (bz - az)) as f32) }
+                }
+            }
+            out.ponds.push(Sheet { pond: p.clone(), lo: [b[0] - PAST, b[1] - PAST], hi: [b[2] + PAST, b[3] + PAST], first, rows });
+        }
+        for s in wet.streams.iter().filter(|s| s.banks.is_none()) {
+            for w in s.pts.windows(2) {
+                let by = w[0][3].max(w[1][3]) / 2.0;
+                if w[0][0].min(w[1][0]) - by > hi[0] || w[0][0].max(w[1][0]) + by < lo[0] || (-w[0][1]).min(-w[1][1]) - by > hi[1] || (-w[0][1]).max(-w[1][1]) + by < lo[1] { continue }
+                out.lines.push([w[0], w[1]]);
+            }
+        }
+        breath().await;
+        out.by = Squares::of(&out.lines, lo, hi);
+        out
+    }
+    /// how deep it is there, m, where the ground is so high; none where it is dry
+    pub fn deep(&self, x: f64, z: f64, ground: f64) -> Option<f64> {
+        let mut top = fall(x, z) + crate::site::SEA;
+        for s in &self.ponds {
+            if x < s.lo[0] || x > s.hi[0] || z < s.lo[1] || z > s.hi[1] { continue }
+            let y = s.pond.at(x, -z);
+            if y <= ground || y <= top { continue }
+            if s.has(x, z) || (0..8).any(|i| { let (b, a) = (f64::from(i) * std::f64::consts::FRAC_PI_4).sin_cos(); s.has(x + a * PAST, z + b * PAST) }) { top = y }
+        }
+        let mut line = |[a, b]: &[[f64; 4]; 2]| {
+            let (d, t) = near(x, -z, [a[0], a[1]], [b[0], b[1]]);
+            if d < (a[3] + (b[3] - a[3]) * t) / 2.0 { top = top.max(a[2] + (b[2] - a[2]) * t + STANDS) }
+        };
+        match self.by.at(x, z) { Some(some) => some.iter().for_each(|n| line(&self.lines[*n as usize])), None => self.lines.iter().for_each(line) }
+        (top > ground).then_some(top - ground)
+    }
+}
+
 const CELL: f64 = 64.0;
 /// `WATER_DEPTH` in tuning.ts: how high a stream stands over its bed
 pub const STANDS: f64 = 0.25;
@@ -153,6 +247,30 @@ fn near(x: f64, y: f64, a: [f64; 2], b: [f64; 2]) -> (f64, f64) {
     let l = dx * dx + dy * dy;
     let t = (((x - a[0]) * dx + (y - a[1]) * dy) / if l == 0.0 { 1.0 } else { l }).clamp(0.0, 1.0);
     (hypot(x - a[0] - dx * t, y - a[1] - dy * t), t)
+}
+#[test]
+fn a_pond_is_wet_as_far_as_it_is_drawn() {
+    let wet = Wet::read(&serde_json::json!({ "areas": [{ "ring": [[0, 0], [40, 0], [40, 40], [0, 40]], "z": 5 }, { "kind": "wetland", "ring": [[100, 0], [140, 0], [140, 40], [100, 40]], "z": 5 }] }));
+    let d = crate::files::Work::new(None, move |_| async move { Drawn::of(&wet, [-50.0, -100.0], [200.0, 50.0]).await }).make(Ok(vec![])).finish();
+    // (z is south: the pond is north of the middle)
+    assert!(d.deep(20.0, -20.0, 5.0).is_some_and(|d| (d - 0.125).abs() < 1e-9), "its middle");
+    assert!(d.deep(-2.0, -20.0, 5.0).is_some() && d.deep(-2.0, -20.0, 5.2).is_none(), "under its bank, and on it");
+    assert!(d.deep(-3.0, -20.0, 5.0).is_none() && d.deep(20.0, 20.0, 5.0).is_none(), "beside it");
+    assert!(d.deep(120.0, -20.0, 5.0).is_none(), "a wetland");
+    assert!(d.deep(-40.0, 20.0, -1.0).is_some_and(|d| d > 1.0), "the sea");
+}
+#[test]
+fn squares_leave_no_stream_out() {
+    let mut seed = 7u32;
+    let mut some = |to: f64| { seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); f64::from(seed >> 8) / 16_777_216.0 * to };
+    let lines: Vec<_> = (0..60).map(|_| { let (x, y) = (some(700.0) - 100.0, some(700.0) - 600.0); let mut one = || serde_json::json!([x + some(80.0) - 40.0, y + some(80.0) - 40.0, 10.0 + some(5.0), 1.0 + some(12.0)]); serde_json::json!({ "pts": [one(), one(), one()] }) }).collect();
+    let wet = Wet::read(&serde_json::json!({ "lines": lines }));
+    let mut d = crate::files::Work::new(None, move |_| async move { Drawn::of(&wet, [0.0, 0.0], [500.0, 500.0]).await }).make(Ok(vec![])).finish();
+    let spots: Vec<P> = (0..20_000).map(|_| [some(560.0) - 30.0, some(560.0) - 30.0]).collect();
+    let ask = |d: &Drawn| spots.iter().map(|p| d.deep(p[0], p[1], 9.0)).collect::<Vec<_>>();
+    let with = ask(&d);
+    d.by = Squares::default();
+    assert!(with == ask(&d) && with.iter().filter(|v| v.is_some()).count() > 500);
 }
 #[test]
 fn a_pond_and_a_stream() {
