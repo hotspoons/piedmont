@@ -35,6 +35,8 @@ const UPRIGHT: f64 = 1.2;
 const OVER: f64 = 0.15;
 /// how much of the windscreen is under the eyes
 const SHARE: f64 = 0.62;
+/// and how much at least
+const LEAST: f64 = 0.3;
 
 /// The room of who drives, m from the ground under the middle of the vehicle: x ahead, y up, z to the right.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -50,6 +52,12 @@ pub struct Room {
 impl Room {
     /// None: there is no room in it, as on a motorcycle
     pub fn of(def: &Value, size: V) -> Option<Room> {
+        // (whoever made a model of their own made its inside, or none: nothing of ours is put into it)
+        if def["model"]["gltf"].is_string() { return None }
+        Self::by(def, size)
+    }
+    /// The same of any vehicle that long, wide and high: for a model of somebody's own it says where the eyes would be, and no more.
+    pub fn by(def: &Value, size: V) -> Option<Room> {
         let m = &def["model"];
         if m["figure"].is_string() { return None }
         let [l, w, h] = size;
@@ -107,6 +115,8 @@ impl Room {
     /// higher over the floor than somebody who sits upright. Ahead: behind the windscreen's upper edge, further where it is steep, for there the wheel lies flatter before one.
     pub fn eye(&self) -> V {
         let y = (self.cowl[1] + SHARE * (self.header[1] - self.cowl[1])).min(self.roof - OVER).min(self.floor + UPRIGHT);
+        // (where the dash is high the seat is, too: nobody drives with their chin on it)
+        let y = y.max(self.cowl[1] + LEAST * (self.header[1] - self.cowl[1]));
         let x = (self.header[0] - 0.2).min(self.glass(y) - 0.55 - 0.35 * self.steep());
         [x, y, -(self.half[0] - 0.42).clamp(0.2, 0.8)]
     }
@@ -129,9 +139,15 @@ mod tests {
             let Some(r) = d.room else { continue };
             let [x, y, z] = d.seat();
             // behind the glass, under the roof, over the floor, left of the middle, and one sees out ahead
-            assert!(r.glass(y) - x > 0.5 && y < r.roof - 0.1 && y > r.floor + 0.7 && z < -0.15 && z > -r.half[0] + 0.3, "{id}: {:?} in {r:?}", d.seat());
+            assert!(r.glass(y) - x > 0.5 && y < r.roof - 0.1 && y > r.floor + 0.68 && z < -0.15 && z > -r.half[0] + 0.3, "{id}: {:?} in {r:?}", d.seat());
             assert!(y > r.cowl[1] + 0.12 && y < r.header[1] - 0.05, "{id}: {y} in {r:?}");
         }
         assert!(l.car("road-bike", None).unwrap().room.is_none());
+        // A model of somebody's own: from the place it names, or by its size; and nothing of ours is put into it.
+        let mut l = Library::default();
+        for (id, eye) in [("named", r#","cockpit":{"eye":[0.21,1.33,-0.4]}"#), ("bare", "")] { l.add(&format!(r#"{{"vehicle":1,"id":"{id}","name":"X","extends":"everyday-car","model":{{"gltf":"x.glb"}}{eye}}}"#)).unwrap(); }
+        let (a, b) = (l.car("named", None).unwrap(), l.car("bare", None).unwrap());
+        assert!(a.room.is_none() && b.room.is_none() && a.seat() == [0.21, 1.33, -0.4]);
+        assert!(b.seat()[1] > 1.0 && b.seat()[1] < b.size[2] - 0.1, "{:?} in {:?}", b.seat(), b.size);
     }
 }

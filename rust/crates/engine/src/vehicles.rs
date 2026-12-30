@@ -283,11 +283,13 @@ impl CarDef {
     /// Where the driver's eyes are, from the ground under the middle of the car: ahead, up, and to the right. The file says it from
     /// the middle of the body as the web game has it, which rides that much over the ground; the seat is on the left.
     pub fn head(&self) -> [f64; 3] { [self.eye[0], (self.eye[1] + 0.35).min(self.size[2] - 0.08).max(0.6), -0.2 * self.size[1]] }
+    /// it looks as a model file of somebody's own does: whoever draws it draws it from within as well, for its inside is in it
+    pub fn modelled(&self) -> bool { self.def["model"]["gltf"].is_string() }
     /// The same by the room that is round them (`seat.rs`), if their file does not say it (`cockpit.eye`).
     pub fn seat(&self) -> [f64; 3] {
         let said = &self.def["cockpit"]["eye"];
         if let (Some(x), Some(y), Some(z)) = (said[0].as_f64(), said[1].as_f64(), said[2].as_f64()) { return [x, y, z] }
-        self.room.map_or_else(|| self.head(), |r| r.eye())
+        self.room.or_else(|| self.modelled().then(|| Room::by(&self.def, self.size)).flatten()).map_or_else(|| self.head(), |r| r.eye())
     }
 }
 impl Library {

@@ -28,6 +28,8 @@ pub mod hits;
 pub mod knock;
 pub mod looks;
 pub mod seat;
+pub mod gears;
+pub mod panel;
 pub mod settings;
 pub mod lots;
 pub mod modes;
@@ -108,6 +110,8 @@ pub struct World {
     pub hands: Option<Controls>,
     /// what the driver asks for in this step
     pub controls: Controls,
+    /// what the dials say
+    pub panel: panel::Panel,
     pub library: vehicles::Library, pub site: Option<Site>, pub physics: Physics, pub terrain: Terrain,
     pub car: Option<Car>, pub car_def: Option<vehicles::CarDef>, was: (V, Quat), now: (V, Quat),
     /// the player in anything that is not a car; then `car` is none
@@ -190,7 +194,7 @@ impl Default for World {
     fn default() -> Self {
         World {
             makers: Default::default(),
-            date: by_the_sun(20_741, 14.0, -76.7), rate: 1.0, time: 0.0, steps: 0, frames: 0, alpha: 1.0, paused: false, patient: false, seed: 1, board: Board::default(), wishes: Default::default(), input: Input::default(), hands: None, controls: Controls::default(), library: Default::default(), site: None, physics: Default::default(), terrain: Default::default(),
+            date: by_the_sun(20_741, 14.0, -76.7), rate: 1.0, time: 0.0, steps: 0, frames: 0, alpha: 1.0, paused: false, patient: false, seed: 1, board: Board::default(), wishes: Default::default(), input: Input::default(), hands: None, controls: Controls::default(), panel: Default::default(), library: Default::default(), site: None, physics: Default::default(), terrain: Default::default(),
             car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, fly: None, last_of: Default::default(), aloft: Aloft::default(), flying: Default::default(), seated: false, lamps: None, lamps_of: 0, left: vec![], wake: Default::default(), rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), before_walk: "drive".into(), count: 0, worn: HashMap::new(), weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), standing: parked::Standing::default(), stuck: 0.0, arms: arms::Arms::default(), heaps: mouth::Heaps::default(), net: net::Net::default(), said: vec![],
         }
     }
@@ -464,6 +468,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
     })?;
     r.lens("physics.step", Lens { sub: PHYSICS_STEP, lay: |w, _, b| b.copy_from_slice(&w.physics.gravity), take: |w, _, b| if let Ok(g) = b.try_into() { w.physics.gravity = g } })?;
 
+    r.add("panel.read", 400, Rate::Step, panel::tick)?;
     r.add("net.catch", 40, Rate::Frame, |w, dt| w.catch(dt))?;
     r.add("arms.fire", 45, Rate::Frame, |w, dt| if !w.paused { w.fade(dt); w.triggers(dt); w.arm_out(dt) })?;
     r.add("heaps.fall", 48, Rate::Frame, |w, dt| if !w.paused { w.heaps.step(dt) })?;
@@ -486,7 +491,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
         // (round a car, more is further up, and from there one looks down)
         let (mut c, look) = (w.camera.clone(), { let [x, y] = w.input.look(); [x, -y] });
         if w.seated {
-            if w.cockpit() == Cockpit::Off { c.seat(&seen, def.head(), look, dt); w.camera = c; return }
+            if w.cockpit() == Cockpit::Off && !def.modelled() { c.seat(&seen, def.head(), look, dt); w.camera = c; return }
             // The head only turns: where it is, it is in the car, whichever way that leans, or what is round it would go through it. And one looks at the road, not at the sky.
             c.seat(&seen, def.seat(), look, dt);
             let e = turn(q, def.seat());

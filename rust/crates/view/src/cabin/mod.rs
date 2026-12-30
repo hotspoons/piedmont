@@ -43,7 +43,7 @@ impl Made {
 }
 thread_local! { static KEPT: RefCell<(String, u64, Option<Made>)> = const { RefCell::new((String::new(), 0, None)) }; }
 /// how bright a dial's lamp is by night
-const LAMP: f64 = 0.055;
+const LAMP: f64 = 0.11;
 /// The inside of what the player drives, if they see it from there; `gear`: as `Words::gear`.
 pub fn with<R>(w: &World, gear: Option<(usize, f64)>, rain: f32, f: impl FnOnce(Option<Within>) -> R) -> R {
     let show = w.cockpit();
@@ -55,7 +55,8 @@ pub fn with<R>(w: &World, gear: Option<(usize, f64)>, rain: f32, f: impl FnOnce(
         let (_, q) = w.car_pose();
         let per = if w.wishes.metric { 3.6 } else { 2.236_94 };
         let redline = d.def["movement"]["engine"]["redline_rpm"].as_f64().unwrap_or(REDLINE);
-        // (the revolutions are the sound's own; where nobody listens to it they are not known, and the needle rests)
+        // (the revolutions are the sound's own, and where nobody listens those of the same gearbox: `panel.rs`)
+        let gear = gear.or_else(|| w.panel.now.turns.map(|t| (t.gear.unwrap_or(0), t.share)));
         let parts = m.parts(&Now { steer: c.state.steer, speed: c.state.speed.abs() * per, revs: gear.map_or(0.0, |g| g.1 * redline), wipes: rain > 0.02, seconds: w.time });
         f(Some(Within { inside: &m.inside, eye: d.seat(), axes: [turn(q, [1.0, 0.0, 0.0]), turn(q, [0.0, 1.0, 0.0]), turn(q, [0.0, 0.0, 1.0])], parts: &parts, dials: (w.lit() * LAMP) as f32, rain, seconds: w.time, wipes: rain > 0.02 }))
     })
@@ -85,11 +86,23 @@ mod tests {
             assert!(n > 5000 && n < 120_000, "{} {n}", d.id);
             assert!(i.corners.iter().all(|c| c.at.iter().all(|v| v.is_finite() && v.abs() < 9.0) && usize::from(c.n[3].unsigned_abs()) <= m.rest.len()), "{}", d.id);
             assert!(m.rest.len() < 40 && i.panes.len() <= piedmont_render::PANES && i.boxes.len() <= 8, "{} {} {} {}", d.id, m.rest.len(), i.panes.len(), i.boxes.len());
-            let now = m.parts(&Now { steer: 0.3, speed: 30.0, revs: 2000.0, wipes: false, seconds: 0.0 });
+            let now = m.parts(&Now { steer: 0.0, speed: 30.0, revs: 2000.0, wipes: false, seconds: 0.0 });
             let at = |k: u32| { let c = &i.corners[k as usize]; let p = c.at.map(f64::from); if c.n[3] == 0 { p } else { let t = now[c.n[3] as usize - 1]; [0, 1, 2].map(|j| (0..3).map(|q| f64::from(t[j][q]) * p[q]).sum::<f64>() + f64::from(t[j][3])) } };
             // the first solid thing along a look from the eyes, ahead (1) and down (rad) and to the side
             let hit = |yaw: f64, down: f64| { let v = [yaw.cos() * down.cos(), -down.sin(), yaw.sin() * down.cos()]; let mut far = f64::MAX; for t in i.idx[..i.glass as usize].chunks_exact(3) { let (a, b, c) = (at(t[0]), at(t[1]), at(t[2])); let (u, w) = (kit::sub(b, a), kit::sub(c, a)); let h = kit::cross(v, w); let det = kit::dot(u, h); if det.abs() < 1e-12 { continue } let s = kit::sub(e, a); let x = kit::dot(s, h) / det; if !(0.0..=1.0).contains(&x) { continue } let q = kit::cross(s, u); let y = kit::dot(v, q) / det; if y < 0.0 || x + y > 1.0 { continue } let k = kit::dot(w, q) / det; if k > 0.01 { far = far.min(k) } } far };
             for (yaw, down) in [(0.0, 0.0), (0.0, 0.1), (0.35, 0.03), (-0.2, 0.0), (0.0, -0.08), (0.6, 0.05)] { let l = hit(yaw, down); assert!(l > 2.0 || l > (r.cowl[0] - e[0]) + 0.02, "{}: {l:.2} m before the eyes at {yaw} {down}", d.id) }
+            // of the paint outside nothing stands in the room, wherever one looks
+            let narrow = |x: f64| if matches!(r.shell, Shell::Loft(_)) { 1.0 - 0.2 * kit::smooth(r.cowl[0] - 0.24, r.cowl[0] + 0.02, x) } else { 1.0 };
+            for t in i.idx[..i.glass as usize].chunks_exact(3).filter(|t| i.corners[t[0] as usize].finish[3] == 10) {
+                let q = [at(t[0]), at(t[1]), at(t[2])];
+                for a in 0..=6 { for b in 0..=6 - a {
+                    let (u, v) = (f64::from(a) / 6.0, f64::from(b) / 6.0);
+                    let p = [0, 1, 2].map(|k| q[0][k] * (1.0 - u - v) + q[1][k] * u + q[2][k] * v);
+                    if p[0] > r.cowl[0] - 0.03 || p[0] < r.back + 0.2 || p[1] < r.floor || p[1] > r.cowl[1] - 0.03 || p[2].abs() > r.half[0] * narrow(p[0]) - 0.03 { continue }
+                    let to = kit::sub(p, e); let far = kit::dot(to, to).sqrt();
+                    assert!(hit(to[2].atan2(to[0]), -(to[1] / far).asin()) < far - 0.003, "{}: paint is seen in the room at {p:.2?}, of {q:.2?}", d.id);
+                } }
+            }
             // the face of the dials is the first thing down there, or the wheel that stands before it
             let c = &m.car.speed; let to = kit::sub(c.at, e); let far = kit::dot(to, to).sqrt();
             let l = hit(to[2].atan2(to[0]), -(to[1] / far).asin());

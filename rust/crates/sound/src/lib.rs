@@ -2,7 +2,7 @@
 //! it opens no file and no device, so the native game and the page hear the same. The clips and the numbers are the web
 //! game's (`apps/game/public/sounds`, `src/game/audio`), which `tests/sheet.rs` holds this to.
 pub mod bank;
-pub mod gears;
+pub use piedmont_engine::gears;
 pub mod others;
 pub mod place;
 pub mod recipe;

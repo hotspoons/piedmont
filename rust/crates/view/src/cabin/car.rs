@@ -19,7 +19,7 @@ impl Plan {
         let lip = (eye[0] + 0.66).min(r.cowl[0] - 0.13);
         // (a dash that lies too low to be seen is raised before who drives a lorry)
         let top = (r.cowl[1] - 0.012).max(eye[1] - if loft { 0.40 } else { 0.36 }).min(eye[1] - 0.2);
-        let (lean, size) = match r.shell { Shell::Loft(4) => (0.62, 0.195), Shell::Loft(_) => (0.42, 0.184), Shell::Cab => (0.72, 0.222), Shell::Hall => (0.95, 0.232) };
+        let (lean, size): (f64, f64) = match r.shell { Shell::Loft(4) => (0.62, 0.195), Shell::Loft(_) => (0.42, 0.184), Shell::Cab => (0.72, 0.222), Shell::Hall => (0.95, 0.232) };
         let cluster = [lip - 0.012, top - 0.012, eye[2]];
         // in a car the dials are read under the wheel's upper edge: a look over their tops goes by just beneath it
         let look = (eye[1] - cluster[1] - 0.074) / (cluster[0] - eye[0]);
@@ -98,8 +98,8 @@ fn middle(k: &mut Kit, r: &Room, p: &Plan, cushion: f64) {
     // a screen that is off: what would be on it is on the map
     let q = tilt(-lean);
     let at = [x - 0.02, y - 0.015, 0.03];
-    k.pad(&SATIN, at, [0.006, 0.0735, 0.1235], 0.006, q);
-    k.pad(&SHINY, add(at, piedmont_engine::car::turn(q, [-0.003, 0.0, 0.0])), [0.0055, 0.072, 0.122], 0.005, q);
+    k.pad(&HARD, at, [0.006, 0.0735, 0.1235], 0.006, q);
+    k.pad(&SHINY.rough(0.3), add(at, piedmont_engine::car::turn(q, [-0.003, 0.0, 0.0])), [0.0055, 0.072, 0.122], 0.005, q);
     let f = |dy: f64, z: f64, out: f64| Flat::back([x + 0.028 - out, y + dy, z], 0.12);
     for z in [-0.045, 0.105] { vent(k, &f(-0.117, z, 0.004), 0.058, 0.021) }
     let low = Flat::back([x + 0.004, y - 0.232, 0.03], 0.16);
@@ -126,7 +126,7 @@ fn sides(k: &mut Kit, r: &Room, p: &Plan, belt: &dyn Fn(f64) -> f64, pillar: f64
         let all: Vec<Vec<V>> = (0..=n).map(|i| {
             let x = lerp(x0, x1, i as f64 / n as f64); let (b, w) = (belt(x), r.half[0]);
             let arm = smooth(pillar + 0.12, pillar + 0.2, x) * (1.0 - smooth(p.lip - 0.16, p.lip - 0.02, x));
-            let q = [[b + 0.03, w + 0.012], [b + 0.022, w - 0.012], [b + 0.012, w - 0.030], [b - 0.012, w - 0.040], [b - 0.05, w - 0.040], [b - 0.075, w - 0.032], [b - 0.085, w - 0.024], [b - 0.17, w - 0.018], [b - 0.205, w - 0.022 - 0.012 * arm], [b - 0.218, w - 0.028 - 0.055 * arm], [b - 0.232, w - 0.032 - 0.066 * arm], [b - 0.268, w - 0.032 - 0.060 * arm], [b - 0.30, w - 0.026 - 0.02 * arm], [(b - 0.42).max(r.floor + 0.12), w - 0.02], [r.floor + 0.06, w - 0.022], [r.floor, w - 0.05]];
+            let q = [[b + 0.024, w + 0.045], [b + 0.022, w - 0.012], [b + 0.012, w - 0.030], [b - 0.012, w - 0.040], [b - 0.05, w - 0.040], [b - 0.075, w - 0.032], [b - 0.085, w - 0.024], [b - 0.17, w - 0.018], [b - 0.205, w - 0.022 - 0.012 * arm], [b - 0.218, w - 0.028 - 0.055 * arm], [b - 0.232, w - 0.032 - 0.066 * arm], [b - 0.268, w - 0.032 - 0.060 * arm], [b - 0.30, w - 0.026 - 0.02 * arm], [(b - 0.42).max(r.floor + 0.12), w - 0.02], [r.floor + 0.06, w - 0.022], [r.floor, w - 0.05]];
             q.iter().map(|q| [x, q[0].max(r.floor), s * q[1] * end(x)]).collect()
         }).collect();
         let part = |a: usize, b: usize| all.iter().map(|l| l[a..=b].to_vec()).collect::<Vec<_>>();
@@ -233,7 +233,7 @@ fn shell(k: &mut Kit, r: &Room, kind: usize, t: &Told) {
     // (what is over the belt, within the glasshouse, and is no egg of a mirror)
     let line = |x: f64| { let t = ((spec.cabin[0] - x) / (spec.cabin[0] - spec.cabin[1] * 0.6)).clamp(0.0, 1.0); lerp(spec.belt[1], spec.belt[2], t) };
     let house = |m: &V| m[1] > line(m[0]) + 0.02 + 0.03 * (1.0 - (m[2].abs() / spec.wide).powi(2)) && m[0] < spec.cabin[0] + 0.05 && m[0] > spec.cabin[1] - 0.05 && m[2].abs() < spec.waist + 0.05;
-    let egg = |m: &V| m[2].abs() > spec.wide - 0.12 && m[1] > line(m[0]) + 0.01 && m[0] < spec.cabin[0] - 0.3;
+    let egg = |m: &V| m[2].abs() > (spec.wide - 0.12).max(spec.waist) && m[1] > line(m[0]) + 0.01 && m[0] < spec.cabin[0] - 0.3;
     let (mut within, mut without, mut dark) = (vec![], vec![], vec![]);
     let mut edges = std::collections::BTreeSet::new();
     for (part, f) in &b.faces {
@@ -254,7 +254,7 @@ fn shell(k: &mut Kit, r: &Room, kind: usize, t: &Told) {
     // The body goes on under the glass, where the room is: there it ends, and at the glass's foot it goes down behind the dash.
     let room = |p: &V| p[0] < spec.cabin[0] - 0.03 && p[0] > spec.cabin[1] + 0.03 && p[2].abs() < (spec.waist - 0.03) * (1.0 - 0.2 * smooth(spec.cabin[0] - 0.24, spec.cabin[0] + 0.02, p[0]));
     let in_it: Vec<bool> = b.at.iter().map(room).collect();
-    for l in [&mut without, &mut dark] { l.retain(|f| !f.iter().all(|i| in_it[*i])) }
+    for l in [&mut without, &mut dark] { l.retain(|f| { let m = mid_of(f); let beside = m[0] < spec.cabin[0] - 0.01 && m[1] < line(m[0]) + 0.02 && f.iter().any(|i| in_it[*i]); !beside && !f.iter().all(|i| in_it[*i]) }) }
     let at_all = at.clone();
     let at: Vec<V> = at.iter().zip(&in_it).map(|(p, i)| if *i { add(*p, [0.0, -0.09, 0.0]) } else { *p }).collect();
     let paint = Stuff { tint: t.paint, rough: 0.32, metal: 0.3, glow: 0.0, kind: 10 };

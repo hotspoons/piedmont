@@ -75,7 +75,7 @@ fn drops(p: vec2f, wide: f32, many: f32, since: f32) -> vec3f {
   for (var j = -1; j <= 1; j++) { for (var i = -1; i <= 1; i++) {
     let q = c + vec2f(f32(i), f32(j)); let h = hash(q + 7.0);
     // (each falls when its turn comes: just after the wiper there are few)
-    if (hash(q * 1.7 + 3.0) > many * (1.0 - exp(-since * 0.9))) { continue; }
+    if (hash(q * 1.7 + 3.0) > many * (1.0 - exp(-since * 0.22))) { continue; }
     let mid = (q + 0.5 + 0.7 * (vec2f(h, hash(q + 19.0)) - 0.5)) * wide; let r = wide * (0.16 + 0.26 * hash(q + 41.0));
     let d = (p - mid) * vec2f(1.0, 0.85); let l = length(d) / r;
     if (l < 1.0) { out = vec3f(d / r, smoothstep(1.0, 0.72, l)); }
@@ -163,7 +163,8 @@ fn wiped(p: vec3f) -> f32 {
   let open = v.tint.a;
   if (v.kind == 5u) { // a mirror
     let r = reflect(-turned(see), out);
-    let far = select(from_sky(vec3f(r.x, -1.0, r.z)) * 0.22, mirrored(vec3f(r.x, abs(r.y) + 0.01, r.z)), r.y > 0.0);
+    let road = (frame.sky.rgb + frame.side.rgb + frame.sun.rgb * 0.25) * 0.5 * mix(vec3f(0.035, 0.050, 0.026), vec3f(0.075, 0.076, 0.078), smoothstep(-0.02, -0.12, r.y));
+    let far = mix(road, mirrored(vec3f(r.x, abs(r.y) + 0.01, r.z)), smoothstep(0.035, 0.05, r.y + 0.012 * noise(vec3f(r.x, 0.0, r.z) * 40.0)));
     return vec4f(far * 0.85 + vec3f(0.002), 1);
   }
   let l = cabin.sun.xyz; let nl = max(dot(n, l), 0.0);

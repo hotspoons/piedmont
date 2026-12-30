@@ -12,6 +12,7 @@ pub mod arms;
 pub mod coarse;
 pub mod find;
 pub mod from;
+pub mod places;
 mod fused;
 pub mod glb;
 pub mod made;

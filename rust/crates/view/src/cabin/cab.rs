@@ -57,7 +57,10 @@ pub fn cab(mut kit: Kit, r: &Room, p: &Plan, t: &Told) -> (Kit, Moving) {
         let all: Vec<[[f64; 2]; 2]> = windows(r).into_iter().map(|w| [w, r.side[1]]).collect();
         let doors = [[r.side[0][1] + 0.1, front(r.floor) - 0.12], [r.floor - 0.18, r.side[1][1] + 0.05]];
         let at = k.panes.len();
-        wall(k, &PALE, -half, (r.back, &front), y, &all);
+        let own = [[r.side[0][1] + 0.1, front(c[1]) - 0.1], [c[1] + 0.04, r.side[1][1]]];
+        let mut left = all.clone();
+        if own[0][1] > own[0][0] + 0.3 { left.push(own) }
+        wall(k, &PALE, -half, (r.back, &front), y, &left);
         wall(k, &PALE, half, (r.back, &front), y, &[&all[..], &[doors]].concat());
         // (all windows of a side are one to the light, which knows few)
         k.panes.truncate(at);
@@ -75,7 +78,7 @@ pub fn cab(mut kit: Kit, r: &Room, p: &Plan, t: &Told) -> (Kit, Moving) {
         let rows: Vec<Vec<V>> = (0..=6).map(|i| { let y = lerp(c[1], h[1], f64::from(i) / 6.0); let x = r.glass(y); let g = lerp(w[0], w[1], f64::from(i) / 6.0); [[x, g], [x - 0.012, g + 0.012], [x - 0.04, half - 0.045], [x - 0.052, half - 0.012], [x - 0.09, half]].iter().map(|q| [q[0], y, s * q[1]]).collect() }).collect();
         k.sheet(if hall { &PALE } else { &WALL }, &rows, None);
         k.tube(&RUBBER, &[[c[0] - 0.004, c[1], s * w[0]], [h[0] - 0.004, h[1], s * w[1]]], &|_| 0.011, 6, false);
-        k.plate(&WALL, &[[front(r.floor), r.floor, s * half], [c[0] - 0.04, r.floor, s * (half - 0.04)], [c[0] - 0.04, c[1], s * (half - 0.04)], [front(c[1]), c[1], s * half]]);
+        k.plate(&WALL, &[[front(r.floor), r.floor, s * half], [c[0] - 0.04, r.floor, s * (half - 0.04)], [c[0] - 0.04, c[1] + 0.03, s * (half - 0.038)], [front(c[1]), c[1] + 0.03, s * (half - 0.001)]]);
     }
     for (a, b) in [(c, w[0]), (h, w[1])] { k.tube(&RUBBER, &[[a[0] - 0.004, a[1], -b], [a[0] - 0.004, a[1], b]], &|_| 0.011, 6, false) }
     k.plate(&WALL, &[[c[0] - 0.02, r.floor, -half], [c[0] - 0.02, r.floor, half], [c[0] - 0.02, c[1], half], [c[0] - 0.02, c[1], -half]]);

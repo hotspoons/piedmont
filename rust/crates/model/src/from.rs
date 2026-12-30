@@ -77,6 +77,10 @@ pub fn vehicle(t: &Tree, f: &Found, o: &Wish) -> Result<(Value, Vec<String>), St
     let seat: V = f.seat.filter(|s| s[1] > radius && s[1] < height * 1.02).map_or([r3(-base * 0.1), r3((height * 0.75).min(0.85)), 0.0], |s| [s[0], s[1].min(1.1), 0.0]);
     let two = |v: f64| r(v, 100.0);
     let mut def = json!({ "vehicle": 1, "id": o.id, "name": o.name, "tab": true, "mass": mass, "size": { "length": two(length), "width": two(width), "height": two(height) }, "model": model, "rig": rig.write() });
+    // (a place somebody named in the model: from there one looks out, and what of the model is round it is seen)
+    let (named, wrong) = crate::places::places(t, f);
+    why.extend(wrong);
+    if let Some((_, at)) = named.iter().find(|p| p.0 == "eye.driver") { def["cockpit"] = json!({ "eye": at }); why.push("Whoever drives looks out from the place the model calls eye.driver.".into()) }
     let mut put = |k: &str, v: Value| { def[k] = v };
     if matches!(layout, Motorcycle | Bicycle | Trike) {
         let z = if layout == Trike { width * 0.3 } else { 0.03 };
