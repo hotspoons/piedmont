@@ -244,6 +244,8 @@ impl Scene {
     pub fn coarse(&self) -> Vec<(u32, u32)> { self.tracer.as_ref().map_or(vec![], |t| t.coarse()) }
     pub fn keep_far(&mut self, f: impl Fn((u32, u32, u32)) -> bool) { self.lands.all.retain(|k, _| f(*k)); if let Some(t) = &mut self.tracer { t.keep_far(&f) } }
     pub fn show_far(&mut self, s: Vec<((u32, u32, u32), [bool; 4])>) { if let Some(t) = &mut self.tracer { t.show_far(&s) } self.lands.shown = s }
+    /// the tiles of the far ground that are drawn, and which of their quarters: north-west, north-east, south-west, south-east
+    pub fn lands(&self) -> impl Iterator<Item = ((u32, u32, u32), [bool; 4])> + '_ { self.lands.shown.iter().filter(|s| self.lands.all.contains_key(&s.0)).copied() }
     /// what the card itself took for pictures drawn a moment ago, in milliseconds; none: it does not tell
     pub fn took(&mut self) -> Option<Vec<f64>> { self.timer.as_mut().map(Timer::take) }
     /// ms of one of the last pictures by what was drawn, each once; it comes with `took`
