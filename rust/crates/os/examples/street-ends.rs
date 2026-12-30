@@ -1,7 +1,8 @@
 //! Counts the streets of maps that the bake has only as what comes off another road (`stubs`), and how many of them are no street to look at:
 //!   cargo run --profile play -p piedmont-os --example street-ends -- data/sites/*
 //! `narrow`: its asphalt is not as wide as the web game's; `bare`: no kerb where its class has one; `no walk`: the street it comes off
-//! has a walk there, and it has none on either side; `square`: all of it is there, nothing goes on at its end, and that is not round.
+//! has a walk there, and it has none on either side; `square`: all of it is there, nothing goes on at its end, and that is not round;
+//! `under`: less than 8 m of it is off the asphalt of other roads and of car parks, and nothing can be said of it.
 //! It says numbers only, and no names and no places.
 use piedmont_engine::{files::Work, part::Part, plan::Plan};
 use serde_json::Value;
@@ -20,7 +21,7 @@ fn places(l: &[P]) -> Vec<(P, P)> {
     out
 }
 #[derive(Default)]
-struct Count { all: usize, narrow: usize, bare: usize, unwalked: usize, square: usize, any: usize, metres: f64 }
+struct Count { all: usize, under: usize, narrow: usize, bare: usize, unwalked: usize, square: usize, any: usize, metres: f64 }
 
 fn look(plan: &Plan, b: &Value, n: &mut Count) {
     let class = b["highway"].as_str().unwrap_or("");
@@ -33,7 +34,8 @@ fn look(plan: &Plan, b: &Value, n: &mut Count) {
     let kerbed = matches!(class, "residential" | "living_street" | "unclassified" | "tertiary");
     // (what lies on the asphalt of another road says nothing of this one; nor does what is on a car park)
     let free: Vec<_> = places(&line).into_iter().filter(|(p, _)| plan.roads.edge_in(p[0], p[1], 0.5, |w| !me(w)).is_none() && !plan.parked(p[0], p[1])).collect();
-    if free.len() < 4 { return }
+    n.all += 1;
+    if free.len() < 4 { n.under += 1; return }
     let at = |(p, d): &(P, P), o: f64| [p[0] - d[1] * o, p[1] + d[0] * o];
     let most = |f: &dyn Fn(&(P, P)) -> bool| free.iter().filter(|q| f(q)).count() * 2 > free.len();
     let paved = |q: P| plan.edge_in(q[0], q[1], 0.0).is_some() || plan.parked(q[0], q[1]);
@@ -51,14 +53,13 @@ fn look(plan: &Plan, b: &Value, n: &mut Count) {
         let on = plan.paths.edge_in(e[0], e[1], 0.0, |w| plan.paths[w].name != "driveway" && !(own(plan.paths[w].line[0]) && plan.paths[w].line.len() == line.len())).is_some();
         !meets[i] && !on && !plan.parked(o[0], o[1]) && !plan.roads.iter().any(|r| r.round && (r.line[0][0] - e[0]).hypot(r.line[0][1] - e[1]) < 2.0)
     });
-    n.all += 1;
     for (is, to) in [(narrow, &mut n.narrow), (bare, &mut n.bare), (unwalked, &mut n.unwalked), (square, &mut n.square)] { *to += usize::from(is) }
     if narrow || bare || unwalked || square { n.any += 1; n.metres += long }
 }
 fn join(parts: Vec<Arc<Part>>, lo: P, hi: P) -> Plan { Work::new(None, move |_| async move { Plan::join(&parts, lo, hi).await }).make(Ok(vec![])).finish() }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    println!("{:<20} {:>7} {:>7} {:>7} {:>8} {:>7} {:>7} {:>8}", "map", "stubs", "narrow", "bare", "no walk", "square", "any", "metres");
+    println!("{:<20} {:>7} {:>7} {:>7} {:>7} {:>8} {:>7} {:>7} {:>8}", "map", "stubs", "under", "narrow", "bare", "no walk", "square", "any", "metres");
     let mut sum = Count::default();
     for map in std::env::args().skip(1).filter(|m| Path::new(m).join("web/manifest.json").exists()) {
         let web = Path::new(&map).join("web");
@@ -85,9 +86,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let parts = (-1..=1).flat_map(|i| (-1..=1).map(move |k| (x + i, y + k))).filter_map(|k| squares.get(&k)).map(|s| s.0.clone()).chain([first.clone()]).collect();
             some(parts, all, &mut n);
         }
-        let say = |name: &str, n: &Count| println!("{name:<20} {:>7} {:>7} {:>7} {:>8} {:>7} {:>7} {:>8.0}", n.all, n.narrow, n.bare, n.unwalked, n.square, n.any, n.metres);
+        let say = |name: &str, n: &Count| println!("{name:<20} {:>7} {:>7} {:>7} {:>7} {:>8} {:>7} {:>7} {:>8.0}", n.all, n.under, n.narrow, n.bare, n.unwalked, n.square, n.any, n.metres);
         say(web.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()).unwrap_or("?"), &n);
-        sum = Count { all: sum.all + n.all, narrow: sum.narrow + n.narrow, bare: sum.bare + n.bare, unwalked: sum.unwalked + n.unwalked, square: sum.square + n.square, any: sum.any + n.any, metres: sum.metres + n.metres };
+        sum = Count { all: sum.all + n.all, under: sum.under + n.under, narrow: sum.narrow + n.narrow, bare: sum.bare + n.bare, unwalked: sum.unwalked + n.unwalked, square: sum.square + n.square, any: sum.any + n.any, metres: sum.metres + n.metres };
         if std::env::args().next_back().as_ref() == Some(&map) { say("all", &sum) }
     }
     Ok(())
