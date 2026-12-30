@@ -231,12 +231,12 @@ fn follow(way: vec3f, paths: u32) -> First {
       if (thrown && dot(m.glow, vec3f(1)) > 0.0) {
         if (m.asked == 1u && lamps.mid.w >= 0.5) { m.glow = vec3f(0); } else if (m.asked == 2u && told.panes > 0u) { m.glow *= smoothstep(PANE_EYE - 25.0, PANE_EYE - 5.0, distance(m.at, frame.eye.xyz)); }
       }
-      if (!f.met) { f.met = true; f.m = m; f.r = r; } }
+      if (!f.met) { f.met = true; f.m = m; f.r = r; } m.at.y += m.hangs; }
     // what is met is lit, and where a path ends the next one begins with what the eye saw
     loop {
       if (!on) {
         path++; if (path >= paths) { return f; }
-        m = f.m; d = way; left = vec3f(1); wide = f.r.t * told.spread; spread = told.spread; b = 0u; passed = 0u; turned = false; by_mirror = false; thrown = false;
+        m = f.m; m.at.y += m.hangs; d = way; left = vec3f(1); wide = f.r.t * told.spread; spread = told.spread; b = 0u; passed = 0u; turned = false; by_mirror = false; thrown = false;
       }
       let v = -d;
       if (m.open < 1.0 && roll() >= m.open && passed < 6u) { passed++; o = off(m.at, -m.ng);
@@ -246,7 +246,7 @@ fn follow(way: vec3f, paths: u32) -> First {
       if (lamps.mid.w >= 0.5) { let n = select(1u, told.lights, b == 0u); for (var i = 0u; i < n; i++) { let l = by_lamp(m, v, mirrors); sun.soft += l.soft / f32(n); sun.shiny += l.shiny / f32(n); } }
       if (told.panes > 0u) { let n = select(1u, told.panes, b == 0u); for (var i = 0u; i < n; i++) { sun.soft += by_pane(m, v) / f32(n); } }
       // (one path in thousands would otherwise be a white dot that stays)
-      if (b == 0u) { soft += left * sun.soft; if (passed == 0u) { shiny += sun.shiny; } else { soft += left * (sun.shiny + m.glow); } }
+      if (b == 0u) { if ((told.show & 2u) != 0u) { sun = Lit(vec3f(0), vec3f(0)); } soft += left * sun.soft; if (passed == 0u) { shiny += sun.shiny; } else { soft += left * (sun.shiny + m.glow); } }
       else { bring(by_mirror, left * min(m.glow + sun.soft + sun.shiny, vec3f(12.0) / max(left, vec3f(1e-3)))); }
       b++;
       // on it goes: mirrored, thrown about, or through
@@ -262,7 +262,8 @@ fn follow(way: vec3f, paths: u32) -> First {
         d = over(n); spread = 0.25; thrown = true;
       }
       o = off(m.at, side); on = all > 1e-5 && dot(n, d) > 0.0 && dot(side, d) > 0.0;
-      // what brings little is mostly given up, and the rest counts for it
+      // What brings little is mostly given up, and the rest counts for it. (Nothing stands in for what comes after the last bounce: in a closed wood, where most of it is,
+      // one bounce brings 98 % of the light that eight do.)
       if (on && b > 2u) { let stay = clamp(max(left.r, max(left.g, left.b)), 0.05, 0.95); on = roll() < stay; left /= stay; }
       if (on) { break; }
     }
@@ -280,7 +281,15 @@ fn sound(c: vec3f, most: f32) -> vec3f { return select(vec3f(0), clamp(c, vec3f(
   let j = vec2f(roll() + roll(), roll() + roll()) - 0.5; let uv = (vec2f(id.xy) + j) / vec2f(told.size); let d = way_of(uv);
   let f = follow(d, 1u); var c: vec3f; textureStore(to_surface, vec2i(id.xy), vec4u(bitcast<u32>(select(1e9, f.r.t, f.met)), 0u, 0u, 0u)); let in_air = beams(d, select(1e4, f.r.t, f.met));
   if (f.met) { c = max(hazed(soft + shiny + f.m.glow * f.m.open, f.m.at) - sun_in_air(f.m.at) * in_air.w, vec3f(0)) + in_air.rgb; } else { c = sky_seen(d, uv) + in_air.rgb; }
+  if ((told.show & 7u) != 0u) { sum[i] = select(sum[i], vec4f(0), told.before == 0u) + light_of(f, d); return; }
   sum[i] = select(sum[i], vec4f(0), told.before == 0u) + vec4f(sound(c, 1000.0), 1);
+}
+/// for whoever measures: the light on what the eye met, as a white wall there would send it back; w: 0 where it is not wanted
+fn light_of(f: First, d: vec3f) -> vec4f {
+  if (!f.met) { return vec4f(0, 0, 0, select(1.0, 0.0, (told.show & 4u) != 0u)); }
+  let kind = rows[f.r.instance_custom_data + f.r.geometry_index].a.x & 0xffu;
+  if ((told.show & 4u) != 0u && (f.m.ng.y < 0.8 || kind != GROUND_ && kind != WAY_ && kind != FAR_)) { return vec4f(0); }
+  return vec4f(sound(soft / max(own_of(f.m, -d) + f.m.thin, vec3f(0.005)), 1000.0), 1);
 }
 fn folded(n: vec3f) -> vec2f { let p = n.xz / (abs(n.x) + abs(n.y) + abs(n.z)); return select((1.0 - abs(p.yx)) * select(vec2f(-1), vec2f(1), p >= vec2f(0)), p, n.y >= 0.0); }
 /// where in the picture before a place was; w = 0: a direction
@@ -298,12 +307,18 @@ fn uv_was(at: vec4f) -> vec2f { let q = told.was_clip * at; return q.xy / max(q.
   }
   // (What is no plane has no neighbours to be compared with by the way it faces. And a blade that is dark at its foot also has little light there: colour and light
   // of many blades in one dot are not to be made a mean of each by itself, so what is kept of them is what the eye gets, and white is what says so)
-  let kind = rows[r.instance_custom_data + r.geometry_index].a.x & 0xffu; let ragged = kind == LEAF_ || kind == GRASS_ || kind == WIRE_;
+  // Leaves that lie on the ground are lit as it is, so they are smoothed with it and as if they faced where it does. Those of a crown face anywhere, but the light in it is much the
+  // same from one to the next: their own colour stays out of what is smoothed, and a roughness of 1 (which nothing else says) is their mark
+  let kind = rows[r.instance_custom_data + r.geometry_index].a.x & 0xffu; let ragged = kind == GRASS_ && !m.lies || kind == WIRE_;
   let n = 1.0 / f32(told.rays); let own = select(clamp(own_of(m, -d) + m.thin, vec3f(0.01), vec3f(0.98)), vec3f(1), ragged);
   var before = m.at; let which = r.instance_custom_data;
   if (which < told.moving) { let q = vec4f(r.world_to_object * vec4f(m.at, 1), 1); before = vec3f(dot(was[which * 3u], q), dot(was[which * 3u + 1u], q), dot(was[which * 3u + 2u], q)); }
+  if ((told.show & 7u) != 0u) {
+    textureStore(to_plain, p, vec4f(0)); textureStore(to_shiny, p, vec4f(0)); textureStore(to_soft, p, vec4f(light_of(f, d).rgb * n, distance(before, told.was_eye.xyz)));
+    textureStore(to_surface, p, vec4u(bitcast<u32>(r.t), pack2x16snorm(folded(m.n)), pack4x8unorm(vec4f(0.99, 0.99, 0.99, 1.0)), pack2x16float(uv_was(vec4f(before, 1)) - uv))); return;
+  }
   textureStore(to_plain, p, vec4f(sound(m.glow * m.open, 200.0), in_air.w));
   textureStore(to_soft, p, vec4f(sound(soft * n / own, 200.0), distance(before, told.was_eye.xyz)));
   textureStore(to_shiny, p, vec4f(sound(shiny * n + in_air.rgb, 60.0), mirror_far * n));
-  textureStore(to_surface, p, vec4u(bitcast<u32>(r.t), pack2x16snorm(folded(m.n)), pack4x8unorm(vec4f(sqrt(own), m.rough)), pack2x16float(uv_was(vec4f(before, 1)) - uv)));
+  textureStore(to_surface, p, vec4u(bitcast<u32>(r.t), pack2x16snorm(folded(select(m.n, vec3f(0, 1, 0), m.lies))), pack4x8unorm(vec4f(sqrt(own), select(min(m.rough, 0.99), 1.0, kind == LEAF_))), pack2x16float(uv_was(vec4f(before, 1)) - uv)));
 }

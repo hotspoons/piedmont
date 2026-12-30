@@ -41,6 +41,8 @@ piedmont_tune::knobs! {
 }
 /// m: one that went no further than this in a second lies still
 const REST: f64 = 0.03;
+/// m/s below which one that has gone nowhere for a second is still, as the physics counts it
+const CALM: f32 = 0.3;
 /// made solid in one step at most
 const STEP: usize = 6;
 
@@ -330,12 +332,14 @@ impl World {
                     physics.remove(b);
                     continue
                 }
-                // (On uneven ground a box trembles for ever, a few cm/s, and the physics never says that it lies still: this does,
-                // when it has gone nowhere for a second. Whatever touches it wakes it.)
+                // (On uneven ground a box trembles for ever, a few cm/s, and the physics never says that it lies still: for one that has
+                // gone nowhere for a second it asks less. It must not be put to sleep from here: all that touch each other sleep together
+                // or not at all, and one that sleeps among those awake falls, for its weight still counts and what it lies on does not.)
                 let o = &mut physics.bodies[b];
                 let gone = (0..3).map(|i| (l.at[i] - l.rest.0[i]).powi(2)).sum::<f64>();
                 if gone > REST * REST || o.angvel().length() > 0.3 { l.rest = (l.at, 0) } else { l.rest.1 += 1 }
-                if l.rest.1 >= 60 && !o.is_sleeping() { o.sleep(); l.rest.1 = 0 }
+                let calm = if l.rest.1 >= 60 { CALM } else { RigidBodyActivation::default_normalized_linear_threshold() };
+                if !o.is_sleeping() && o.activation().normalized_linear_threshold != calm { o.activation_mut().normalized_linear_threshold = calm }
                 // (one that was thrown there comes to rest first)
                 if far > STILL && physics.bodies[b].is_sleeping() { l.dents = arms.dents.take(b); physics.remove(b); l.body = None }
             } else if far < STILL - 20.0 && self.terrain.has(l.at[0], l.at[2]) { let b = body(physics, l.at, l.turn, l.car.half()); arms.dents.give(b, l.dents.take()); l.body = Some(b) }
