@@ -610,7 +610,8 @@ mod timing {
             let (mut all, mut bare, mut over) = (0, 0, 0);
             for i in 0..90 { for k in 0..110 {
                 let p = t.spot((f64::from(i) + 0.5) / 90.0, (f64::from(k) + 0.5) / 110.0);
-                if town.plan.inside(p[0], p[1], 0.0) { continue }
+                // (a car park has asphalt of its own)
+                if town.plan.inside(p[0], p[1], 0.0) || town.plan.parked(p[0], p[1]) { continue }
                 let road = town.plan.roads.edge_in(p[0], p[1], 1.0, |_| true).map_or(1.0, |h| h.d);
                 if town.plan.floored(p[0], p[1]) && road > 0.3 { all += 1; bare += usize::from(!on(p[0], p[1], true) && !on(p[0], p[1], false)) }
                 if road < -0.3 { over += usize::from(on(p[0], p[1], true)) }

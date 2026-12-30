@@ -809,7 +809,9 @@ impl<'a> Streets<'a> {
                 let (s, deep) = (if way > 0.0 { l } else { 0.0 }, f.out(i, if way > 0.0 { 1.0 } else { 0.0 }).unwrap_or(0.0) / 2.0);
                 (1..=10).map(|k| f64::from(k) * 0.5).find(|t| { let s = s + t * way; self.plan.parked(a[0] + u[0] * s + out[0] * deep, a[1] + u[1] * s + out[1] * deep) }).map_or(0.0, |t| t + 0.5)
             });
-            let (from, to) = (-more(i + n - 1, 1.0, -1.0), l + more(i + 1, 0.0, 1.0));
+            // (as far as the plan has it paved, but not into the house itself or the one next to it)
+            let past = |s: f64| if self.plan.inside(a[0] + u[0] * s + out[0] * 0.5, a[1] + u[1] * s + out[1] * 0.5, 0.0) { 0.0 } else { piedmont_engine::plan::PAST };
+            let (from, to) = (-more(i + n - 1, 1.0, -1.0).max(past(-piedmont_engine::plan::PAST)), l + more(i + 1, 0.0, 1.0).max(past(l + piedmont_engine::plan::PAST)));
             let many = ((to - from) / 1.5).ceil().max(1.0) as usize;
             // how deep it is at each row: up to the kerb, straight out of the wall
             let mut rows: Vec<(P, f64)> = Vec::with_capacity(many + 1);

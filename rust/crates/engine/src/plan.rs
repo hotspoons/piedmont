@@ -279,7 +279,7 @@ const MORE: f64 = 4.0;
 /// m: nothing further than that from its kerb is paved
 pub const FRONT: f64 = FORE + MORE;
 /// m: so far past the end of a front its pavement goes
-const PAST: f64 = 1.5;
+pub const PAST: f64 = 1.5;
 /// m: a walk so near a shop's wall has pavement up to that wall, where there is no street as well
 const BESIDE: f64 = 5.0;
 /// m: a pavement goes a little under the kerb or the walk that it comes to
