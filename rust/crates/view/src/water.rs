@@ -65,7 +65,7 @@ const HIGH: f64 = 1.0;
 const TOLD: f64 = 0.15;
 /// How high a spot lies over a pond, m, that is `over` higher than its level and `far` from its bank. Outside its ring, and further than its sheet is drawn, there is
 /// none of its water, however low the ground: the slope from a marsh down to a pond is dry.
-fn stands_over(over: f64, far: f64, inside: impl Fn() -> bool) -> f64 { let dry = (far - PAST) * 0.3; if over < dry && !inside() { dry } else { over } }
+fn stands_over(over: f64, far: f64, inside: impl Fn() -> bool) -> f64 { let dry = (far - PAST) * 0.3; if far > PAST && over < dry && !inside() { dry } else { over } }
 /// Tells the posts of a tile round each pond how high they lie over it, so that whoever paints the ground and whoever plants it finds the waterline to the hand's breadth.
 /// `ground`: its posts first; what a stream's bed was told stays.
 pub async fn shores(t: &Tile, wet: &Wet, ground: &mut [Corner]) {
