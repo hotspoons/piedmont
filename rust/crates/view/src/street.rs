@@ -824,7 +824,8 @@ impl<'a> Streets<'a> {
                 let askew = self.plan.roads.edge_in(p[0], p[1], near + 1.0, |w| self.plan.roads[w].kerbed).is_some_and(|h| h.d <= near + 1.0);
                 let least = near * 1.1 + 0.3;
                 let most = if askew { (near * 1.7 + 0.3).min(piedmont_engine::plan::FRONT) } else { least };
-                let free = |t: f64| self.plan.roads.edge_in(p[0] + out[0] * t, p[1] + out[1] * t, 0.2, |_| true).is_none_or(|h| h.d >= 0.18);
+                // (the kerb is turned round the corner of two streets, further in than the edge of either)
+                let free = |t: f64| { let q = [p[0] + out[0] * t, p[1] + out[1] * t]; let near = self.plan.roads.edge_in(q[0], q[1], TURN, |_| true); near.is_none_or(|h| h.d >= 0.18) && self.bend(q, near).is_none_or(|d| d >= 0.18) };
                 let mut deep = 0.0;
                 while deep < most && free((deep + 1.0).min(most)) { deep = (deep + 1.0).min(most) }
                 if deep < most { let (mut lo, mut hi) = (deep, (deep + 1.0).min(most)); for _ in 0..5 { let m = (lo + hi) / 2.0; if free(m) { lo = m } else { hi = m } } deep = lo } else { deep = least }

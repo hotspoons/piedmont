@@ -620,13 +620,14 @@ pub(crate) mod timing {
             let (t, town, _) = town_with(|m| for b in m["buildings"].as_array_mut().unwrap().iter_mut().step_by(3) { b["tags"]["building"] = "retail".into() }).await;
             let kept = crate::kept::Map::of(&t, &town).await;
             let s = Streets::new(&t, &town, &kept).await.all().await;
-            let on = |x: f64, z: f64, walk: bool| s.idx.chunks_exact(3).any(|i| {
+            let under = |x: f64, z: f64, which: &dyn Fn([u8; 4]) -> bool| s.idx.chunks_exact(3).any(|i| {
                 let c = [0, 1, 2].map(|k| s.ways[i[k] as usize]);
-                if (c[0].kind[0] == crate::street::WALK) != walk { return false }
+                if !which(c[0].kind) { return false }
                 let p = c.map(|c| [f64::from(c.at[0]), f64::from(c.at[2])]);
                 let side = [0, 1, 2].map(|k| { let (a, b) = (p[k], p[(k + 1) % 3]); (b[0] - a[0]) * (z - a[1]) - (b[1] - a[1]) * (x - a[0]) });
                 side.iter().all(|v| *v >= -1e-6) || side.iter().all(|v| *v <= 1e-6)
             });
+            let on = |x: f64, z: f64, walk: bool| under(x, z, &|k| (k[0] == crate::street::WALK) == walk);
             let (mut all, mut bare, mut over) = (0, 0, 0);
             for i in 0..90 { for k in 0..110 {
                 let p = t.spot((f64::from(i) + 0.5) / 90.0, (f64::from(k) + 0.5) / 110.0);
@@ -635,6 +636,8 @@ pub(crate) mod timing {
                 let road = town.plan.roads.edge_in(p[0], p[1], 1.0, |_| true).map_or(1.0, |h| h.d);
                 if town.plan.floored(p[0], p[1]) && road > 0.3 { all += 1; bare += usize::from(!on(p[0], p[1], true) && !on(p[0], p[1], false)) }
                 if road < -0.3 { over += usize::from(on(p[0], p[1], true)) }
+                // (nor on what is asphalt between two streets, inside the kerb round their corner)
+                else if under(p[0], p[1], &|k| k[..2] == [crate::street::WALK, crate::street::PAVEMENT]) { over += usize::from(under(p[0], p[1], &|k| k[0] == crate::street::ROAD)) }
             } }
             (all, bare, over)
         }).make(Ok(vec![])).finish();
