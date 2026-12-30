@@ -46,7 +46,7 @@ fn stream_bed(at: vec3f, n: vec3f, px: f32, much: f32, row: f32) -> vec3f {
   // sand and clods, as fine as a dot lets one see
   if (light.a > 0.0 && kind < 2u) {
     let q = vec2f(0.8 * p.x - 0.6 * p.y, 0.6 * p.x + 0.8 * p.y); let sharp = 1.0 - smoothstep(0.004, 0.02, px);
-    c *= 1.0 + light.a * (near * 1.1 * (noise(p * 4.1 + 3.0) * 0.45 + noise(q * 11.0) * 0.55 - 0.5) + sharp * (0.8 * (noise(p * 37.0 + 5.0) * noise(q * 61.0) - 0.25) - 0.5 * smoothstep(0.7, 0.85, noise(q * 23.0 + 9.0))));
+    c *= 1.0 + light.a * (near * 1.1 * (noise(p * 4.1 + 3.0) * 0.45 + noise(q * 11.0) * 0.55 - 0.5) + sharp * 0.9 * (noise(p * 37.0 + 5.0) * 0.45 + noise(q * 83.0) * 0.55 - 0.5));
   }
   // wet to a little over the water
   return c * mix(1.0, 0.55, wet);
