@@ -33,7 +33,7 @@ fn basis(f: V, u: V, r: V) -> Quat {
     q
 }
 /// m: from further off a parked car is not seen
-const PARKED: f64 = 700.0;
+const PARKED: f64 = piedmont_engine::parked::SEEN;
 /// everything that moves and has a shape of its own
 pub fn things(w: &World) -> Vec<Thing> {
     let (m, mut out) = (models(), vec![]);

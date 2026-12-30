@@ -140,7 +140,7 @@ enum Piece { Tile(Key), Cell(Cell), Lie(Id) }
 /// After so many calls of `stream`, sixty a second, what failed is asked for once more. After the last of them it is broken.
 const AGAIN_AT: [u32; 3] = [60, 180, 420];
 /// what was made for the map: a tile of its bytes, or why it was not; what lies on a square kilometre; all that lies near a place; the streets round it as the traffic reads them
-pub enum Ground { Tile(Job, Result<Tile, String>), Cell(Cell, bool, Result<Part, String>), Near(Arc<Plan>, Waters, Beds), Net(String, Floors), /** where on a square there is room for a stunt */ Spots(Cell, Vec<crate::stunts::rule::Spot>), /** those of the whole map, or why there is no list of them */ Listed(Result<Vec<Fixture>, String>), /** how far ground lies that is not the map's own */ Lie(Id, Result<Lie, String>), /** by the time its turn came nobody was near it any more: a tile, or what lies on a cell */ Left(Option<Job>, Option<Cell>) }
+pub enum Ground { Tile(Job, Result<Tile, String>), Cell(Cell, bool, Result<Part, String>), Near(Arc<Plan>, Waters, Beds), Net(String, Floors, Arc<Plan>), /** where on a square there is room for a stunt */ Spots(Cell, Vec<crate::stunts::rule::Spot>), /** those of the whole map, or why there is no list of them */ Listed(Result<Vec<Fixture>, String>), /** how far ground lies that is not the map's own */ Lie(Id, Result<Lie, String>), /** by the time its turn came nobody was near it any more: a tile, or what lies on a cell */ Left(Option<Job>, Option<Cell>) }
 /// what somebody sends who goes over the map: that they are still at it (and whether anybody still listens), and at last what they found
 pub type Survey = Receiver<Option<Result<Vec<Fixture>, String>>>;
 /// how far it has come with the list of a map's stunts by rule (stunts/list.rs)
@@ -174,6 +174,9 @@ struct Cells {
 const NEAR: f64 = 460.0;
 const AGAIN: f64 = 120.0;
 const STREETS: f64 = 1500.0;
+/// see `Site::streets`
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Streets { pub missing: usize, pub made: bool, pub failed: bool }
 /// m past a tile that what is built on it may need to know of
 const ROUND: f64 = 200.0;
 impl Cells {
@@ -255,6 +258,8 @@ pub struct Site {
     pub fresh: Option<String>,
     /// how much is built round the streets of `fresh`; none: `plan` knows all of the map
     pub built: Option<Floors>,
+    /// the roads and the shops as far as `fresh` goes, on a map of which `plan` has only what is near by (`around`)
+    wide: Option<Arc<Plan>>,
     /// m: how far ground is drawn at present, which is less than `FAR` where the budget is short
     pub reach: f64,
 }
@@ -314,7 +319,7 @@ impl Site {
         let cells = (!there.is_empty()).then(|| Cells { size: vt["size_m"].as_f64().unwrap_or(1000.0), dir: vt["dir"].as_str().unwrap_or("vt/0").into(), base: base.clone(), up: up.clone(), there, have: BTreeMap::new(), out: BTreeSet::new(), near: None, making: false, laid: false, net: None, netting: false });
         let wet = Arc::new(Wet::read(&m["water"]));
         let plan = Arc::new(Plan::of(vec![base]));
-        Ok(Site { waves: Default::default(), lee: Reach::default(), now: 0.0, water: Waters::of(&wet), beds: Beds::of(&wet, &plan), doors: Doors::default(), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan, network: network_of(&m), mark: list::mark(&text), listed: Listed::default(), surveyor: None, streets: true, text, papers: vec![], night: None, green: None, bare: Arc::default(), ramps: Arc::default(), spots: vec![], tiles: BTreeMap::new(), drawn: BTreeMap::new(), broken: BTreeMap::new(), tries: BTreeMap::new(), calls: 0, eye: None, outer, anchor, past, files, out: BTreeSet::new(), todo: VecDeque::new(), here: Here::default(), quiet: None, last: [0.0; 2], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, built: None, reach: FAR, entries })
+        Ok(Site { waves: Default::default(), lee: Reach::default(), now: 0.0, water: Waters::of(&wet), beds: Beds::of(&wet, &plan), doors: Doors::default(), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan, network: network_of(&m), mark: list::mark(&text), listed: Listed::default(), surveyor: None, streets: true, text, papers: vec![], night: None, green: None, bare: Arc::default(), ramps: Arc::default(), spots: vec![], tiles: BTreeMap::new(), drawn: BTreeMap::new(), broken: BTreeMap::new(), tries: BTreeMap::new(), calls: 0, eye: None, outer, anchor, past, files, out: BTreeSet::new(), todo: VecDeque::new(), here: Here::default(), quiet: None, last: [0.0; 2], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, built: None, wide: None, reach: FAR, entries })
     }
     /// Is a piece that failed asked for once more? Not at once: a network that is gone for a moment is not back in a millisecond.
     fn again(&mut self, p: Piece) -> bool {
@@ -362,6 +367,18 @@ impl Site {
     fn lying(&self) -> u64 { self.cells.as_ref().map_or(0, |c| c.have.values().map(|p| p.weight()).sum()) }
     /// does this map read what lies on it a piece at a time? Then `plan` is only what is near, and `laid` has the rest
     pub fn pieces(&self) -> bool { self.cells.is_some() }
+    /// The roads and the shops as far as the traffic's streets go: all of a small map, of a large one the squares about the player. Nothing else of a plan is in it for certain.
+    pub fn around(&self) -> &Plan { self.wide.as_deref().unwrap_or(&self.plan) }
+    /// How much is known of the streets round a place, as far as `around` is to go. `missing`: squares that are not here yet; `made`: they
+    /// are all here, and `around` and `fresh` are made of them; `failed`: one of them could not be read, and counts as empty
+    pub fn streets(&self, x: f64, z: f64) -> Streets {
+        let Some(c) = &self.cells else { return Streets { missing: 0, made: true, failed: false } };
+        let round = |[x, z]: [f64; 2]| ([x - STREETS, z - STREETS], [x + STREETS, z + STREETS]);
+        let (lo, hi) = round([x, z]);
+        let missing = c.over(lo, hi).filter(|k| !c.have.contains_key(k)).count();
+        let made = missing == 0 && !c.netting && self.wide.is_some() && c.net.is_some_and(|(p, n)| (p[0] - x).long(p[1] - z) <= STREETS / 3.0 && { let (lo, hi) = round(p); n == c.mark(lo, hi) });
+        Streets { missing, made, failed: c.over(lo, hi).any(|k| self.broken.contains_key(&(k.0 as u32, k.1 as u32))) }
+    }
     /// what lies on a tile and round it, for whoever builds it; none: it is still being read
     pub fn laid(&self, k: Key) -> Option<(Vec<Arc<Part>>, [f64; 2], [f64; 2])> {
         let (c, fine) = (self.cells.as_ref()?, self.tiles.get(&k)?.fine);
@@ -620,13 +637,13 @@ impl Site {
             if let Some(parts) = c.parts(lo, hi, false) {
                 (c.netting, c.net) = (true, Some(([x, z], c.mark(lo, hi))));
                 self.files.want(Work::new(None, move |_| async move {
-                    let Plan { roads, floors, .. } = Plan::join(&parts, lo, hi).await;
+                    let Plan { roads, floors, pois, .. } = Plan::join(&parts, lo, hi).await;
                     let mut text = String::from("W 3.6\n");
                     for (i, r) in roads.iter().enumerate() { r.say(&mut text); if i % 16 == 15 { breath().await } }
                     // (one that belongs to a street in two pieces is in both)
                     let mut seen = std::collections::HashSet::new();
                     for p in &parts { for j in p.junctions.split_inclusive("\n").collect::<Vec<_>>().chunk_by(|_, b| !b.starts_with("J ")) { if seen.insert(j[0]) { text.extend(j.iter().copied()) } } breath().await }
-                    Ground::Net(text, floors)
+                    Ground::Net(text, floors, Arc::new(Plan::sparse(roads, pois)))
                 }).first());
             }
         }
@@ -653,7 +670,7 @@ impl Site {
             (Ground::Listed(l), _) => { self.listed = match (l, self.surveyor.take()) { (Ok(l), _) => Listed::Known(l), (_, Some(f)) => Listed::Making(f()), _ => Listed::Nowhere }; return false }
             (Ground::Left(t, k), c) => { if let Some(t) = t { self.out.remove(&t); } if let (Some(c), Some(k)) = (c, k) { c.out.remove(&k); } self.dirty = true; return false }
             (Ground::Lie(i, l), _) => { self.past.out.remove(&i); if let Err(e) = &l { self.broken.insert((i.1, i.2), format!("past the map: {e}")); } self.past.here.insert(i, l.ok().map(Arc::new)); self.changes += 1; self.near_again(); return true }
-            (Ground::Net(t, f), Some(c)) => { c.netting = false; (self.fresh, self.built) = (Some(t), Some(f)); return false }
+            (Ground::Net(t, f, w), Some(c)) => { c.netting = false; (self.fresh, self.built, self.wide) = (Some(t), Some(f), Some(w)); return false }
             _ => return false,
         };
         self.out.remove(&job);

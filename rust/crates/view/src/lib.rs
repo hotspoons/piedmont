@@ -50,7 +50,7 @@ use piedmont_engine::{camera::Camera, looks::Knob, World};
 pub use figures::blinks;
 use figures::lights;
 use light::Sun;
-use piedmont_render::{wgpu::TextureView, Eye, Gpu, Scene, Shore, Shot, Swell};
+use piedmont_render::{wgpu::TextureView, Eye, Gpu, Pane, Scene, Shore, Shot, Swell, View};
 use piedmont_engine::{reach::{self, OPEN}, site::SEA, weather::overcast};
 use std::collections::VecDeque;
 
@@ -66,7 +66,12 @@ pub use menu::{ours, Ask, Menu, Settings, Pick};
 pub use map::Atlas;
 /// One picture of the world, with words on it; none: nothing at all is written. `dt`: seconds since the last; none: this one stands alone.
 #[allow(clippy::too_many_arguments)]
-pub fn draw(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &World, words: Option<&Words>, dt: Option<f64>, to: &TextureView, size: [u32; 2]) {
+pub fn draw(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &World, words: Option<&Words>, dt: Option<f64>, to: &TextureView, size: [u32; 2]) { paint(g, s, None, sun, w, words, dt, to, Pane::whole(size), true) }
+/// What one of several sees, who looks by `w.camera`, on his part of the surface; `fresh`: the first on this surface, which wipes it. `v` and `sun` are his own: what he saw last, how his eyes have got used to the light, and the storms over him.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_in(g: &Gpu, s: &mut Scene, v: &mut View, sun: &mut Sun, w: &World, words: Option<&Words>, dt: Option<f64>, to: &TextureView, pane: Pane, fresh: bool) { paint(g, s, Some(v), sun, w, words, dt, to, pane, fresh) }
+#[allow(clippy::too_many_arguments)]
+fn paint(g: &Gpu, s: &mut Scene, v: Option<&mut View>, sun: &mut Sun, w: &World, words: Option<&Words>, dt: Option<f64>, to: &TextureView, pane: Pane, fresh: bool) {
     let c = eye(&w.camera);
     let d = [0, 1, 2].map(|i| c.at[i] - c.eye[i]);
     let l = d.iter().map(|v| v * v).sum::<f64>().sqrt().max(1e-9);
@@ -94,6 +99,7 @@ pub fn draw(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &World, words: Option<&Wor
     let (mut all, (mut lamps, own), signals) = (things(w), lights(w), if w.hides("signals") { Default::default() } else { props::signals(w) });
     all.extend(signals.0);
     all.extend(props::fallen(g, s, w));
+    if !w.hides("trees") { all.extend(props::scars(w)) }
     lamps.extend(signals.1);
     // (a blast lights what is round it before any car does)
     all.extend(arms::things(w));
@@ -105,7 +111,10 @@ pub fn draw(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &World, words: Option<&Wor
     all.extend(marked.things);
     lamps.splice(own..own, marked.lamps);
     let swell = w.site.as_ref().map(|s| { let (breeze, band, row) = s.waves.told(w.time); Swell { piers: water::piers(w), wash: wake::washes(w), breeze, band, row, fetch: OPEN as f32, shore: s.sea.then(|| Shore { corner: s.lee.corner.map(|v| v as f32), step: reach::STEP as f32, side: reach::SIDE as u32, dots: s.lee.dots.clone(), stamp: s.lee.stamp }) } }).unwrap_or_default();
-    veil::with_built(w, |built| hud::with(w, words, size, |rects, letters| s.draw(g, &Shot { eye: c, sky: &sky, clouds: Some(&clouds), weather, still: dt.is_none(), blocks: &blocks(w), things: &all, puffs: &arms::puffs(w).into_iter().chain(wake::spray(w)).chain(marked.puffs).collect::<Vec<_>>(), veils: &[], built, lamps: &lamps, own: (own, w.lit() as f32), rects, letters, seconds: w.time, sea: w.site.as_ref().filter(|s| s.sea).map(|_| [SEA as f32, SEEN]), swell: &swell, dry: &tunnels::dry(w), holes: holes.as_deref(), ground: &|x, z| w.ground(x, z) }, to, size)))
+    veil::with_built(w, |built| hud::with(w, words, pane.size, |rects, letters| {
+        let shot = Shot { eye: c, sky: &sky, clouds: Some(&clouds), weather, still: dt.is_none(), blocks: &blocks(w), things: &all, puffs: &arms::puffs(w).into_iter().chain(wake::spray(w)).chain(marked.puffs).collect::<Vec<_>>(), veils: &[], built, lamps: &lamps, own: (own, w.lit() as f32), rects, letters, seconds: w.time, sea: w.site.as_ref().filter(|s| s.sea).map(|_| [SEA as f32, SEEN]), swell: &swell, dry: &tunnels::dry(w), holes: holes.as_deref(), ground: &|x, z| w.ground(x, z) };
+        match v { Some(v) => s.draw_in(g, v, &shot, to, pane, fresh), None => s.draw(g, &shot, to, pane.size) }
+    }))
 }
 
 /// Everybody who has numbers to be turned (`piedmont_tune`): a host hands this to `Menu::turn`, and the test of the rows goes through it.
