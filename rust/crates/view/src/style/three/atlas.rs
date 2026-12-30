@@ -64,8 +64,11 @@ fn pin(p: &mut Page, x: f32, y: f32, sign: Option<char>, k: f32) {
     // (its point, whose sides go on from the round without a corner)
     let (r, from) = (36.7 * k, top + 20.5 * k);
     let (high, n) = (y - from, (24.0 * k) as usize);
-    for i in 0..n { let t = i as f32 / n as f32; let r = r * (1.0 - t - 1.0 / n as f32) - 1.0; if r > 0.0 { p.fill([x - r, from + t * high, 2.0 * r, high / n as f32 + 0.7], RED) } }
-    for s in [-1.0, 1.0] { let w = 5.0 * k; p.draw([x + s * (r / 2.0 - w / 2.0) - w / 2.0, from, w, high], RED, How { lean: s * r, ..How::default() }) }
+    for i in 0..n { let t = i as f32 / n as f32; let r = r * (1.0 - t - 1.0 / n as f32); if r > 0.0 { p.fill([x - r, from + t * high, 2.0 * r, high / n as f32 + 0.7], RED) } }
+    // (both sides end in the middle, on a small round: further in they would cross)
+    let w = 4.0 * k;
+    for s in [-1.0, 1.0] { let out = r - w / 2.0; p.draw([x + s * out / 2.0 - w / 2.0, from, w, high], RED, How { lean: s * out, ..How::default() }) }
+    p.disc(x, y, w / 2.0, RED);
     p.disc(x, top, 42.0 * k, RED);
     p.disc(x, top, 34.0 * k, PAPER);
     if let Some(c) = sign { p.sign(x, top, c, 44.0 * k, INK) }

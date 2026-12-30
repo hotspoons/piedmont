@@ -11,7 +11,7 @@ pub(super) fn page(p: &mut Page, f: &Face, m: &mut Motion, hand: f32) {
     // out of focus and dark where one reads, and nowhere else
     if p.prints.have[print - 1] { for (from, small) in [(500.0, 3.0), (620.0, 3.0)] { p.draw([0.0, from, w, 900.0 - from], Tone(0x8a8f96, 1.0), How { print, small, down: -1.0, ..How::default() }) } }
     p.draw([0.0, 440.0, w, 460.0], NIGHT.of(0.92), How { down: -1.0, ..How::default() });
-    p.draw([0.0, 0.0, w, 190.0], NIGHT.of(0.6), How { down: 1.0, ..How::default() });
+    p.draw([0.0, 0.0, w, 260.0], NIGHT.of(0.85), How { down: 1.0, ..How::default() });
     let end = p.caps(84.0, 82.0, &f.place, 34.0, SLIMMER, WHITE, 1.5);
     p.fill([end + 16.0, 56.0, 2.0, 28.0], WHITE.of(0.5));
     p.caps(end + 34.0, 82.0, if vehicles { "Vehicles" } else { &f.title }, 34.0, SLIM, WHITE.of(0.75), 1.5);

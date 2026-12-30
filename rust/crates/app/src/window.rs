@@ -9,7 +9,7 @@ use piedmont_view::{light::{Sun, SEASONS}, map::{aside, Mouse}, Ask, Atlas, Dres
 use std::{collections::VecDeque, sync::{atomic::{AtomicBool, Ordering::SeqCst}, mpsc, Arc}, time::{Duration, Instant}};
 use winit::{application::ApplicationHandler, dpi::LogicalSize, event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent}, event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle}, keyboard::PhysicalKey, window::{CursorGrabMode, Fullscreen, Window, WindowId}};
 
-struct Screen { instance: wgpu::Instance, /** has the card what rays need? */ can: Can, window: Arc<Window>, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, gpu: Gpu, /** the card stopped, or its driver did */ lost: Arc<AtomicBool>, scene: Scene, dress: Dress, atlas: Atlas, card: Times, sun: Sun }
+struct Screen { /** what the menu's look shows (`Screen::stills`): the room a vehicle is taken in, whether they are of this scene, and how long another vehicle has been in hand */ studio: (Option<Scene>, bool, f64), instance: wgpu::Instance, /** has the card what rays need? */ can: Can, window: Arc<Window>, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, gpu: Gpu, /** the card stopped, or its driver did */ lost: Arc<AtomicBool>, scene: Scene, dress: Dress, atlas: Atlas, card: Times, sun: Sun }
 /// Rays on their way: asked for, said so in a picture, and their programs being made while the usual renderer draws.
 enum Turn { Asked, Said, Preparing(Preparing), /** they are there, and a picture says that it takes a moment now */ Ready(Programs, f64) }
 /// Can a player turn rays on? `false` for a build that goes out without them: the row in the menu says so, and what was chosen before stays in the settings
@@ -126,7 +126,7 @@ impl Screen {
         if view != config.format { config.view_formats.push(view) }
         surface.configure(&gpu.device, &config);
         let (scene, dress, lost) = (plain(&gpu, view, &can), dress(&p.o, &p.game), watch(&gpu));
-        Ok(Screen { instance, can, window, surface, config, view, gpu, lost, scene, dress, atlas: atlas(&p.o), card: Times::default(), sun: p.o.sun() })
+        Ok(Screen { instance, can, window, surface, config, view, gpu, lost, scene, dress, atlas: atlas(&p.o), card: Times::default(), sun: p.o.sun(), studio: (None, false, 0.0) })
     }
     /// The card opened again, `traced` with what rays need of it, which nobody asked it for before. The usual renderer draws on it.
     fn again(&mut self, o: &Options, g: &Game, traced: bool) -> Result<(), String> {
@@ -137,7 +137,7 @@ impl Screen {
         Ok(())
     }
     /// a scene that has nothing yet
-    fn anew(&mut self, o: &Options, g: &Game) { (self.scene, self.dress, self.atlas, self.sun, self.card) = (plain(&self.gpu, self.view, &self.can).after(&self.scene), dress(o, g), atlas(o), o.sun(), Times::default()) }
+    fn anew(&mut self, o: &Options, g: &Game) { (self.scene, self.dress, self.atlas, self.sun, self.card, self.studio) = (plain(&self.gpu, self.view, &self.can).after(&self.scene), dress(o, g), atlas(o), o.sun(), Times::default(), (None, false, 0.0)) }
     /// The same window with rays in it: they need every piece told to them.
     fn trace(&mut self, o: &Options, g: &Game, does: Programs) { self.anew(o, g); traced(&self.gpu, &mut self.scene, &o.rays, Some(does)) }
     /// Rays draw a tiny picture that nobody sees: a driver that makes its programs when they are first used does so now. It is not waited for here
@@ -146,6 +146,26 @@ impl Screen {
         let t = self.gpu.device.create_texture(&wgpu::TextureDescriptor { label: Some("unseen"), size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: self.view, usage: wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[], texture_binding_view_dimension: None });
         if let Some(t) = &mut self.scene.tracer { t.small(wide, longest) }
         piedmont_view::draw(&self.gpu, &mut self.scene, &mut self.sun, &g.world, None, Some(0.0), &t.create_view(&Default::default()), size);
+    }
+    /// The pictures that a look of the menu shows: taken when it opens, and again once the hand rests on another vehicle. Whether it did.
+    fn stills(&mut self, menu: &mut Menu, w: &mut World, dt: f64) -> bool {
+        let Some(id) = menu.shows().map(String::from) else {
+            if self.studio.1 { (self.studio.1, menu.prints) = (false, Default::default()) }
+            return false
+        };
+        if self.studio.1 && menu.prints.of == id { self.studio.2 = 0.0; return false }
+        self.studio.2 += dt;
+        if self.studio.1 && self.studio.2 < 0.3 { return false }
+        let (wide, high) = (self.config.width.max(1), self.config.height.max(1));
+        let k = (1920.0 / f64::from(wide)).min(1.0);
+        let size = [wide, high].map(|v| ((f64::from(v) * k) as u32).max(16));
+        // (they are for the usual renderer, and only in the colours it is made for)
+        let rays = self.scene.tracer.take();
+        let new = if self.view == piedmont_render::COLOR { piedmont_view::still::take(&self.gpu, &mut self.scene, &mut self.sun, w, &mut self.atlas, &mut self.studio.0, &id, size) } else { Err(format!("this window has other colours, {:?}", self.view)) };
+        self.scene.tracer = rays;
+        menu.prints = new.unwrap_or_else(|e| { println!("menu: no pictures: {e}"); piedmont_view::Prints { of: id, ..Default::default() } });
+        (self.studio.1, self.studio.2) = (true, 0.0);
+        true
     }
     /// How long it worked, without the wait for the screen. `small`: rays draw a picture so wide first, to be measured, and the usual renderer this one
     fn draw(&mut self, g: &mut Game, words: &Words, dt: f64, card: &mut VecDeque<f64>, small: Option<u32>, longest: f64) -> Result<f64, String> {
@@ -463,6 +483,9 @@ impl Play<'_> {
         if self.o.end().is_some_and(|e| w.time >= e) { l.exit() }
         let Some(s) = &mut self.screen else { return };
         self.menu.took(piedmont_view::Took { every: dt * 1000.0, card: s.scene.last(), night: w.night() > 0.1, traced: s.scene.tracer.is_some() });
+        // (they take their time, which says nothing of how fast the game is)
+        let from = Instant::now();
+        if s.stills(&mut self.menu, w, dt) { println!("menu: its pictures took {:.0} ms", from.elapsed().as_secs_f64() * 1000.0); self.last = Instant::now() }
         let (ears, guard) = (&mut self.speaker, &mut self.safe.guard);
         self.menu.turn(&mut |f| { piedmont_view::owners(&mut s.sun, &mut s.scene, w, f); f(&mut *guard); if let Some(s) = ears { s.ears.tuned(f) } });
         let work = now.elapsed().as_secs_f64();
