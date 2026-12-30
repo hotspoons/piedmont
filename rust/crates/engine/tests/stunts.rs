@@ -1,6 +1,6 @@
 //! Every stunt driven cleanly, by several vehicles, at several speeds and a little off the line: what touches the body, what
 //! that leaves on it, and where the speed goes. `--nocapture` prints a line for each drive, `STUNT_LOG=1` one for each blow.
-use piedmont_engine::{car::{turn, Controls, V}, physics::{Layer, Physics, CARRIES}, rapier3d::{parry::utils::Array2, prelude::{ColliderBuilder, Vector}}, stunts::Pose, Game, World};
+use piedmont_engine::{car::{turn, Controls, V}, physics::{Layer, Physics, CARRIES}, rapier3d::{math::Rotation, parry::utils::Array2, prelude::{ColliderBuilder, Vector}}, stunts::Pose, Game, World};
 use serde_json::{json, Value};
 
 fn dot(a: V, b: V) -> f64 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
@@ -59,6 +59,7 @@ fn drive(vehicle: &str, fixtures: &[Value], fast: f64, off: f64, coast: bool) ->
     w.car.as_mut().unwrap().control(Controls { throttle: 1.0, ..Controls::default() });
     w.car.as_mut().unwrap().state.damage = 0.0;
     if std::env::var("NOSTOP").is_ok() { let mut f = w.car.as_ref().unwrap().profile.clone(); f.bump_stop = Some(0.0); let World { car: Some(c), physics, .. } = w else { panic!() }; c.apply_profile(physics, f) }
+    if let Ok(l) = std::env::var("SPRING_LOAD") { let World { car: Some(c), physics, .. } = &mut *w else { panic!() }; let mut f = c.profile.clone(); f.spring_load = l.parse().ok(); c.apply_profile(physics, f) }
     w.car.as_ref().unwrap().shove(&mut w.physics, [fast, 0.0, 0.0], [0.0; 3]);
     w.physics.unheard.clear();
     let (mut d, mut next, mut air, mut roll) = (Drive { slowest: f64::MAX, high: f64::MIN, ..Drive::default() }, 0, 0.0, 0.0);
@@ -344,7 +345,9 @@ fn a_loop_is_no_scrape_and_no_brake() {
     }
 }
 /// Does its body lie on an ordinary road when it does nothing but roll along? Some of the heavy ones hang that low.
-fn drags(vehicle: &str) -> bool {
+fn drags(vehicle: &str) -> bool { lies(vehicle, 1.0) > 20 }
+/// In how many of the 180 pictures of three seconds at 72 km/h.
+fn lies(vehicle: &str, load: f64) -> usize {
     let mut g = Game::bare();
     let w = &mut g.world;
     w.physics.fixed([0.0; 3], Physics::describe(ColliderBuilder::heightfield(Array2::repeat(65, 65, 0.0), Vector::new(1600.0, 1.0, 1600.0)), Layer::Terrain, false));
@@ -352,22 +355,51 @@ fn drags(vehicle: &str) -> bool {
     w.place(-300.0, 0.0, 0.0);
     for _ in 0..90 { g.frame(1.0 / 60.0); }
     let w = &mut g.world;
+    { let World { car: Some(c), physics, .. } = &mut *w else { panic!() }; let mut f = c.profile.clone(); f.spring_load = Some(load); c.apply_profile(physics, f) }
     w.car.as_ref().unwrap().shove(&mut w.physics, [20.0, 0.0, 0.0], [0.0; 3]);
     w.hands = Some(Controls { throttle: 0.1, ..Controls::default() });
     let mut lay = 0;
     for _ in 0..180 { g.frame(1.0 / 60.0); lay += usize::from(touches(&g.world)) }
-    lay > 20
+    lay
 }
-/// Every car and van there is. Not asked are those that come to it with their floor on the road already, and what is driven as a car and is
-/// as narrow as a motorcycle, which falls over in it; both are named here, so that nobody gets out of it unseen.
+/// Whatever it weighs, it stands and drives on its wheels: at rest its floor is where its springs are meant to hold it, and no part of its body
+/// lies on a level road when it rolls along; nor when a heavy one brakes as hard as it can.
+#[test]
+fn none_drags_its_floor_along_an_ordinary_road() {
+    let g = Game::bare();
+    let l = &g.world.library;
+    let (mut n, mut heaviest, mut bad) = (0, 0.0, vec![]);
+    for id in l.ids().filter(|i| l.is_car(i)) {
+        let Ok(c) = l.car(id, None) else { continue };
+        n += 1;
+        heaviest = f64::max(heaviest, c.spec.mass);
+        let mut g = Game::bare();
+        let w = &mut g.world;
+        w.physics.fixed([0.0, -1.0, 0.0], Physics::describe(ColliderBuilder::cuboid(600.0, 1.0, 600.0), Layer::Terrain, false));
+        w.enter(id, None).unwrap();
+        w.place(0.0, 0.0, 0.0);
+        for _ in 0..240 { g.frame(1.0 / 60.0); }
+        let w = &g.world;
+        let low = w.car.as_ref().unwrap().contact_drop() - w.here()[1];
+        let (rolls, brakes) = (lies(id, 1.0), road(id, 50.0, false).lay);
+        let governed = c.profile.most(c.spec.mass) > c.profile.max_suspension_force;
+        // (some light cars touch the road with their nose in a full stop, and the lowest of them for a moment as it settles, as in the web game: docs/dev/physics.md)
+        if touches(w) || low > 0.02 || rolls > 20 || governed && rolls + brakes > 0 { bad.push(format!("{id}: {low:.3} m too low, {rolls} pictures on the road when it rolls, {brakes} when it brakes")) }
+    }
+    assert!(n > 18 && heaviest > 12_000.0 && bad.is_empty(), "{n} {heaviest} {bad:#?}");
+    // (and this would see it)
+    assert!(lies("city-bus", 0.0) > 100);
+}
+/// Every car and van there is. Not asked is what is longer than ten metres, whose ends reach the way before its wheels do, and what is driven
+/// as a car and is as narrow as a motorcycle, which falls over in it; both are named here, so that nobody gets out of it unseen.
 #[test]
 fn a_loop_leaves_nothing_on_any_car() {
     let g = Game::bare();
     let l = &g.world.library;
     let (mut all, mut not) = (vec![], vec![]);
-    for id in l.ids().filter(|i| l.is_car(i)) { let Ok(c) = l.car(id, None) else { continue }; if c.spec.half_width < 0.5 || drags(id) { not.push(id.to_string()) } else { all.push(id.to_string()) } }
+    for id in l.ids().filter(|i| l.is_car(i)) { let Ok(c) = l.car(id, None) else { continue }; if c.spec.half_width < 0.5 || c.spec.half_length > 5.0 || drags(id) { not.push(id.to_string()) } else { all.push(id.to_string()) } }
     not.sort();
-    assert_eq!(not, ["box-truck", "city-bus", "plain-bus", "plain-motorcycle", "plain-truck", "road-bike"]);
+    assert_eq!(not, ["city-bus", "plain-bus", "plain-motorcycle", "road-bike"]);
     assert!(all.len() >= 15, "{all:?}");
     let f = course("loop");
     // (the lowest of them brushes the edge of the way when it drives on to it, and the road before that)
@@ -449,6 +481,144 @@ fn an_ordinary_road_knows_nothing_of_it() {
     let all: Vec<&str> = l.ids().filter(|i| l.is_car(i) && l.car(i, None).is_ok()).collect();
     assert!(all.len() > 18);
     for v in all { for kmh in [25.0, 50.0] { assert_eq!(road(v, kmh, false), road(v, kmh, true), "{v} at {kmh} km/h") } }
+}
+/// Through a hollow of 150 m radius whose two halves are surfaces of their own, with the mark or without: how hard the car is pushed upward in
+/// each step of the physics, m/s², and whether its body lay on the road.
+fn hollow(vehicle: &str, marked: [bool; 2], fast: f64) -> (Vec<f64>, usize) {
+    let mut g = Game::bare();
+    let w = &mut g.world;
+    let (half, wide, round, cells) = (100.0f64, 30.0f64, 150.0f64, 800);
+    let high = |x: f64| { let a = x.abs().min(wide); round - (round * round - a * a).sqrt() + (x.abs() - a) * wide / (round * round - wide * wide).sqrt() };
+    for (k, on) in marked.into_iter().enumerate() {
+        let from = if k == 0 { -half } else { 0.0 };
+        let field = Array2::new(3, cells + 1, (0..=cells).flat_map(|i| [high(from + half * i as f64 / cells as f64) as f32; 3]).collect());
+        let b = w.physics.fixed([from + half / 2.0, 0.0, 0.0], Physics::describe(ColliderBuilder::heightfield(field, Vector::new(half as f32, 1.0, 40.0)), Layer::Structure, false));
+        w.physics.carries(b, on);
+    }
+    w.enter(vehicle, None).unwrap();
+    // (down the slope with the brake off: it is let go on it, and has its speed before the hollow begins)
+    let slope = (high(-61.0) - high(-60.0)).atan();
+    let up = w.car.as_ref().unwrap().contact_drop();
+    w.car.as_mut().unwrap().place(&mut w.physics, [-60.0 + up * slope.sin(), high(-60.0) + up * slope.cos(), 0.0], 0.0);
+    let body = w.car.as_ref().unwrap().body;
+    w.physics.bodies[body].set_rotation(Rotation::from_xyzw(0.0, 0.0, (-slope / 2.0).sin() as f32, (slope / 2.0).cos() as f32), true);
+    w.hands = Some(Controls { throttle: 0.02, ..Controls::default() });
+    for _ in 0..30 { g.frame(1.0 / 120.0); }
+    let w = &mut g.world;
+    let was = w.car.as_ref().unwrap().velocity(&w.physics);
+    w.car.as_ref().unwrap().shove(&mut w.physics, [fast * slope.cos() - was[0], -fast * slope.sin() - was[1], 0.0], [0.0; 3]);
+    let (mut all, mut lay) = (vec![], 0);
+    loop {
+        let w = &g.world;
+        let before = w.car.as_ref().unwrap().velocity(&w.physics)[1];
+        g.frame(1.0 / 120.0);
+        let w = &g.world;
+        let (x, v) = (w.here()[0], w.car.as_ref().unwrap().velocity(&w.physics)[1]);
+        if x > 12.0 { return (all, lay) }
+        if x > -12.0 { all.push((v - before) * 120.0); lay += usize::from(touches(w)) }
+        if std::env::var("STUNT_TRACE").is_ok() { println!("HOLLOW {vehicle} {marked:?} x {x:.2} y {:.2} over {:.2}, up {v:.3}, wheels {}, touches {}", w.here()[1], w.here()[1] - high(x), w.car.as_ref().unwrap().state.grounded, touches(w)) }
+        assert!(all.len() < 600, "{vehicle} does not come through");
+    }
+}
+/// Where a surface with the mark begins or ends in the middle of a hollow, no spring gives the car a knock.
+#[test]
+fn nothing_jumps_where_the_mark_begins_and_ends() {
+    let mut differ = 0.0;
+    let most = |a: &[f64]| a.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f64::max);
+    for v in ["everyday-car", "drive", "muscle", "plain-van", "city-bus"] { for fast in [15.0, 20.0] {
+        let [(none, a), (all, b), (begins, c), (ends, d)] = [[false; 2], [true; 2], [false, true], [true, false]].map(|m| hollow(v, m, fast));
+        let apart = none.iter().zip(&all).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+        println!("BORDER {v} {fast} m/s: from step to step at most {:.2} m/s2 without the mark, {:.2} with it, {:.2} where it begins, {:.2} where it ends; the two kinds are {apart:.2} apart; body on the road {a} {b} {c} {d}", most(&none), most(&all), most(&begins), most(&ends));
+        // (a body that lies on the road is a jump of its own: this is about the springs)
+        assert_eq!([a, b, c, d], [0; 4], "{v} at {fast} m/s: its body lies on the road");
+        // (0.3 of its weight, and within a second it is gone. It was one weight, and five where the rubber came all at once)
+        let here = most(&begins).max(most(&ends));
+        assert!(here < 3.0, "{v} at {fast} m/s: {here} m/s2 from one step to the next at the border");
+        differ = f64::max(differ, apart);
+    } }
+    // (or there would be nothing to see)
+    assert!(differ > 0.2, "{differ}");
+}
+/// How each stands on a level road, and how much its springs could carry: `--ignored --nocapture stands`
+#[test]
+#[ignore = "a table to read"]
+fn stands() {
+    let g = Game::bare();
+    let l = &g.world.library;
+    for id in l.ids().filter(|i| l.is_car(i)) {
+        let Ok(c) = l.car(id, None) else { continue };
+        let (s, p) = (&c.spec, &c.profile);
+        let mut g = Game::bare();
+        let w = &mut g.world;
+        w.physics.fixed([0.0, -1.0, 0.0], Physics::describe(ColliderBuilder::cuboid(600.0, 1.0, 600.0), Layer::Terrain, false));
+        w.enter(id, None).unwrap();
+        w.place(0.0, 0.0, 0.0);
+        for _ in 0..240 { g.frame(1.0 / 60.0); }
+        let w = &g.world;
+        let c = w.car.as_ref().unwrap();
+        println!("STANDS {id}: {:.0} kg, half height {:.2}, axle {:.2}, wheel {:.2}; spring {} m, travel {}, stiffness {}, at most {:.0} N, four of them {:.2} times its weight; meant to hang {:.3} m up, floor then {:.3}; stands with its middle at {:.3}, floor {:.3} over the road, springs {:?}, touches {}, drags {}", s.mass, s.half_height, s.axle_y, s.wheel_radius, p.suspension_rest, p.suspension_travel, p.suspension_stiffness, p.max_suspension_force, p.max_suspension_force * 4.0 / (s.mass * 9.81), c.contact_drop(), c.contact_drop() - s.half_height, w.here()[1], w.here()[1] - s.half_height, (0..4).map(|i| ((s.axle_y - c.wheel(i).0[1]) * 1000.0).round() / 1000.0).collect::<Vec<_>>(), touches(w), drags(id));
+    }
+}
+/// What it does to one on an ordinary road that a spring can push its whole weight; `load` 0: only what its profile says, as it was.
+#[test]
+#[ignore = "a table to read"]
+fn heavy() {
+    let ids = std::env::var("STUNT_VEHICLES").unwrap_or("city-bus,plain-bus,box-truck,plain-truck,panel-van".into());
+    for id in ids.split(',') { for load in [0.0, 1.0] {
+        let start = |fast: f64, curb: bool| {
+            let mut g = Game::bare();
+            let w = &mut g.world;
+            let (n, long) = if curb { (120, 120.0) } else { (64, 1600.0) };
+            let field = Array2::new(3, n + 1, (0..=n).flat_map(|i| [if curb && i as f64 * long / n as f64 > 60.0 { 0.12 } else { 0.0f32 }; 3]).collect());
+            w.physics.fixed([long / 2.0 - 60.0, 0.0, 0.0], Physics::describe(ColliderBuilder::heightfield(field, Vector::new(long as f32, 1.0, if curb { 40.0 } else { 1600.0 })), Layer::Terrain, false));
+            w.enter(id, None).unwrap();
+            let World { car: Some(c), physics, .. } = &mut *w else { panic!() };
+            let mut f = c.profile.clone();
+            f.spring_load = Some(load);
+            c.apply_profile(physics, f);
+            w.place(-20.0, 0.0, 0.0);
+            for _ in 0..180 { g.frame(1.0 / 60.0); }
+            let w = &mut g.world;
+            w.car.as_mut().unwrap().state.damage = 0.0;
+            w.car.as_ref().unwrap().shove(&mut w.physics, [fast / 3.6, 0.0, 0.0], [0.0; 3]);
+            g
+        };
+        let pose = |g: &Game| { let (p, q) = g.world.car.as_ref().unwrap().pose(&g.world.physics); (p, turn(q, [0.0, 1.0, 0.0]), turn(q, [1.0, 0.0, 0.0])) };
+        let mut said = format!("HEAVY {id} {load}: stands {:.3}", pose(&start(0.0, false)).0[1]);
+        // rolling along at 72 km/h
+        let mut g = start(72.0, false);
+        let (mut lay, mut nose, mut low) = (0, [0f64; 2], f64::MAX);
+        for i in 0..180 {
+            g.world.hands = Some(Controls { throttle: 0.1, ..Controls::default() });
+            g.frame(1.0 / 60.0);
+            let (p, _, f) = pose(&g);
+            lay += usize::from(touches(&g.world));
+            nose = [nose[0].min(f[1]), nose[1].max(f[1])];
+            low = low.min(p[1]);
+            if load == 0.0 && std::env::var("STUNT_TRACE").is_ok() && i % 3 == 0 { let c = g.world.car.as_ref().unwrap(); println!("ROLL {id} {i} v {:.2} y {:.3} nose {:.4} touches {} springs {:?}", c.state.speed, p[1], f[1], touches(&g.world), (0..4).map(|i| ((c.spec.axle_y - c.wheel(i).0[1]) * 1000.0).round()).collect::<Vec<_>>()) }
+        }
+        said += &format!("; rolls: body on the road {lay} of 180, lowest {low:.3}, nose {:.1} to {:.1} deg, {:.1} m/s after", nose[0].asin().to_degrees(), nose[1].asin().to_degrees(), g.world.car.as_ref().unwrap().state.speed);
+        for fast in [50.0, 80.0] {
+            let mut g = start(fast, false);
+            let x = g.world.here()[0];
+            g.world.hands = Some(Controls { brake: 1.0, ..Controls::default() });
+            let (mut lay, mut dive) = (0, 0f64);
+            for _ in 0..900 { g.frame(1.0 / 60.0); lay += usize::from(touches(&g.world)); dive = dive.min(pose(&g).2[1]); if g.world.car.as_ref().unwrap().state.speed < 0.5 { break } }
+            said += &format!("; stops from {fast} in {:.1} m, body {lay}, dives {:.1} deg", g.world.here()[0] - x, -dive.asin().to_degrees());
+        }
+        let mut g = start(50.0, false);
+        let (mut lean, mut lay) = (0f64, 0);
+        for i in 0..360 { g.world.hands = Some(Controls { throttle: 0.3, steer: if i / 45 % 2 == 0 { 0.4 } else { -0.4 }, ..Controls::default() }); g.frame(1.0 / 60.0); lay += usize::from(touches(&g.world)); lean = lean.max(pose(&g).1[1].clamp(-1.0, 1.0).acos()) }
+        said += &format!("; slalom leans {:.1} deg, body {lay}", lean.to_degrees());
+        for fast in [25.0, 50.0] {
+            let mut g = start(fast, true);
+            let y = pose(&g).0[1];
+            let (mut high, mut lay, mut tilt) = (0f64, 0, 0f64);
+            for _ in 0..(40.0 / (fast / 3.6) * 60.0) as usize { let slow = g.world.car.as_ref().unwrap().state.speed < fast / 3.6; g.world.hands = Some(Controls { throttle: if slow { 0.3 } else { 0.03 }, ..Controls::default() }); g.frame(1.0 / 60.0); let p = pose(&g); high = high.max(p.0[1] - y - 0.12); tilt = tilt.max(p.1[1].clamp(-1.0, 1.0).acos()); lay += usize::from(touches(&g.world)) }
+            said += &format!("; curb at {fast}: {high:.3} m over its height, tilts {:.1}, body {lay}, damage {:.2}", tilt.to_degrees(), g.world.car.as_ref().unwrap().state.damage);
+        }
+        println!("{said}");
+    } }
 }
 /// A slab with the mark and one without, side by side, and a fall of a metre and a half on each.
 #[test]
