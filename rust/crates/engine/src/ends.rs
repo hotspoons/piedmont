@@ -52,6 +52,35 @@ pub(crate) fn both(r: &Road) -> Vec<End> {
         End { at, out: [d[0] / l, d[1] / l], r: r.half, circle: false, isle: 0.0 }
     }).collect()
 }
+/// A stub is as the map has it, and the road it comes off was smoothed by the bake: so it may run on past the middle of that, and would have
+/// a corner on the far side, where there is none. It ends in the middle of the road, as every other street does. None: it does already.
+pub(crate) fn met(r: &Road, all: &[std::sync::Arc<Road>]) -> Option<Road> {
+    let mut line = r.line.clone();
+    let mut cut = false;
+    for _ in 0..2 {
+        line.reverse();
+        // from its end back: how far that is, and where it crosses the middle of another
+        let (mut gone, mut at) = (0.0, None);
+        for (i, w) in line.windows(2).enumerate().rev() {
+            let (q, p) = (w[0], w[1]);
+            let (d, l) = ([q[0] - p[0], q[1] - p[1]], (q[0] - p[0]).long(q[1] - p[1]));
+            if gone > 12.0 || l < 1e-9 { break }
+            for o in all.iter().filter(|o| !o.stub && !o.round && o.decks.is_empty()) { for v in o.line.windows(2) {
+                if (0..2).any(|k| v[0][k].max(v[1][k]) < p[k].min(q[k]) || v[0][k].min(v[1][k]) > p[k].max(q[k])) { continue }
+                let e = [v[1][0] - v[0][0], v[1][1] - v[0][1]];
+                let x = d[0] * e[1] - d[1] * e[0];
+                if x.abs() < 1e-9 { continue }
+                let f = [v[0][0] - p[0], v[0][1] - p[1]];
+                let (t, u) = ((f[0] * e[1] - f[1] * e[0]) / x, (f[0] * d[1] - f[1] * d[0]) / x);
+                // (what goes on past its asphalt is the street on the other side)
+                if (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u) && (0.05..o.half + 1.0).contains(&(gone + t * l)) { at = Some((i, [p[0] + d[0] * t, p[1] + d[1] * t])) }
+            } }
+            gone += l;
+        }
+        if let Some((i, p)) = at.filter(|a| a.0 > 0) { line.truncate(i + 1); line.push(p); cut = true }
+    }
+    cut.then(|| Road { line, ..r.clone() })
+}
 /// m: what is between a kerb and the walk of the bake beside it, and at least; and how far from a street's own edge its walk is looked for
 const VERGE: f64 = 1.7;
 const TIGHT: f64 = 0.2;
@@ -297,6 +326,16 @@ mod tests {
         // the court's far end: not where it meets the street, not at the car park, and not where the bake cut it off
         let round: Vec<[f64; 2]> = place(true).roads.iter().filter(|r| r.round).map(|r| r.line[0].map(f64::round)).collect();
         assert_eq!(round, [[80.0, -40.0]]);
+    }
+    #[test]
+    fn a_stub_ends_in_the_middle_of_the_road_it_comes_off() {
+        let of = |from: f64| { let p = Plan::read(&json!({ "branches": [{ "id": "r1", "highway": "residential", "lanes": 2, "coords": [[-90.0, 0.0, 0.0], [90.0, 0.0, 0.0]] }],
+            "stubs": [{ "highway": "residential", "lanes": 2, "coords": [[0.0, from, 0.0], [0.0, 4.0, 0.0], [0.0, 20.0, 0.0], [0.0, 40.0, 0.0]] }] })); let r = stubs(&p)[0].clone(); (r.line[0][1], r.line[r.line.len() - 1][1]) };
+        assert_eq!(of(-1.5), (0.0, -40.0));
+        assert_eq!(of(0.0), (0.0, -40.0));
+        // one that comes short of it, and one that goes on on the other side, are left as they are
+        assert_eq!(of(1.0), (-1.0, -40.0));
+        assert_eq!(of(-11.0), (11.0, -40.0));
     }
     #[test]
     fn a_street_ends_open_where_a_car_park_lies_before_it() {

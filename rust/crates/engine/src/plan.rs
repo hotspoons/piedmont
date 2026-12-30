@@ -332,6 +332,7 @@ impl Plan {
         land.sort_by(|a: &Arc<Land>, b| a.size.total_cmp(&b.size));
         let [mut roads, paths, walks, trails] = ways;
         let mut ends: Vec<(Arc<Road>, End)> = vec![];
+        for i in 0..roads.len() { if roads[i].stub { if let Some(r) = crate::ends::met(&roads[i], &roads) { roads[i] = Arc::new(r) } breath().await } }
         // (a street that the map says nothing of but that it ends, and which ends on another one, only meets that)
         for i in 0..roads.len() {
             let on = |e: &End| !e.circle && roads.iter().enumerate().any(|(k, o)| k != i && o.id != roads[i].id && o.line.windows(2).any(|w| (0..2).all(|k| w[0][k].min(w[1][k]) - o.half < e.at[k] && w[0][k].max(w[1][k]) + o.half > e.at[k]) && from_ring(w, e.at[0], e.at[1]) < o.half));

@@ -28,7 +28,7 @@ fn look(plan: &Plan, b: &Value, n: &mut Count) {
     if line.len() < 2 || matches!(class, "track" | "service" | "") { return }
     let own = |p: P| (0..2).all(|i| (p[i] - line[0][i]).abs() < 0.01);
     // (which of the roads of the plan is this one, where it is one)
-    let me = |w: usize| own(plan.roads[w].line[0]) && plan.roads[w].line.len() == line.len();
+    let me = |w: usize| { let r = &plan.roads[w]; r.round || r.line.len() > 1 && r.line.len() + 2 > line.len() && r.line.len() <= line.len() && [r.line[0], r.line[r.line.len() - 1]].iter().any(|p| own(*p) || (0..2).all(|i| (p[i] - line[line.len() - 1][i]).abs() < 0.01)) };
     let half = f64::max(5.5, b["lanes"].as_f64().unwrap_or(2.0) * 3.1 + 0.8) / 2.0 - 0.4;
     let kerbed = matches!(class, "residential" | "living_street" | "unclassified" | "tertiary");
     // (what lies on the asphalt of another road says nothing of this one; nor does what is on a car park)
