@@ -13,6 +13,8 @@ const KEEP_SEA: usize = 48;
 /// how many may be on their way at once, and how many that have come go to the card in one picture
 const ASKED: usize = 8;
 const TAKEN: usize = 2;
+/// After so many pictures a square whose file did not come is asked for once more. After the last of them it is empty.
+const AGAIN_AT: [u64; 4] = [60, 180, 420, 1800];
 /// how many squares are read for their names, of the finest size and of each other, the nearest first; and how many at once. (A square of a large map is most of a megabyte.)
 const NAMED: [usize; 2] = [40, 12];
 const NAMING: usize = 3;
@@ -21,7 +23,7 @@ const WHOLE: u64 = 254;
 const SEA: u64 = 255;
 fn key(kind: u64, x: i32, y: i32) -> u64 { const M: u32 = 0x0fff_ffff; kind << 56 | u64::from(x as u32 & M) << 28 | u64::from(y as u32 & M) }
 
-pub enum Made { Index(Box<Result<Index, String>>), Shapes(Vec<u8>), Cell(u64, Option<Box<Cell>>), Graph(Option<Arc<Graph>>), Way(Ask, Option<Route>), Races(Option<serde_json::Value>), Names(Vec<Named>) }
+pub enum Made { Index(Box<Result<Index, String>>), Shapes(Vec<u8>), Cell(u64, Option<Box<Cell>>), /** its file did not come */ Lost(u64), Graph(Option<Arc<Graph>>), Way(Ask, Option<Route>), Races(Option<serde_json::Value>), Names(Vec<Named>) }
 struct Held { cell: Cell, used: u64 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage { New, Asked, Ready }
@@ -31,6 +33,10 @@ pub struct Squares {
     pub why: Option<String>,
     /// none: there is nothing in that one
     held: HashMap<u64, Option<Held>>, asked: HashSet<u64>, shown: Vec<u64>, wet: Vec<u64>, turn: u64,
+    /// of what is looked at itself nothing has come yet
+    bare: bool,
+    /// what did not come: how often, and from which picture on it is asked for again
+    lost: HashMap<u64, (usize, u64)>,
     /// the roads of the whole map, once somebody has wanted to go somewhere; none in it: it has none
     graph: Option<Option<Arc<Graph>>>, reading: bool, seek: Option<Ask>, seeking: bool,
     /// a way that was looked for
@@ -59,11 +65,13 @@ fn choose(levels: &[Level], b: Box4, sees: &dyn Fn(Box4) -> bool, most: usize) -
 }
 
 impl Squares {
-    pub fn new(files: Box<dyn Files<Made>>) -> Self { Squares { files, stage: Stage::New, index: None, why: None, held: HashMap::new(), asked: HashSet::new(), shown: vec![], wet: vec![], turn: 0, graph: None, reading: false, seek: None, seeking: false, way: None, races: None, raced: None, racing: false, names: vec![], unread: None, naming: 0 } }
+    pub fn new(files: Box<dyn Files<Made>>) -> Self { Squares { files, stage: Stage::New, index: None, why: None, held: HashMap::new(), asked: HashSet::new(), shown: vec![], wet: vec![], turn: 0, bare: false, lost: HashMap::new(), graph: None, reading: false, seek: None, seeking: false, way: None, races: None, raced: None, racing: false, names: vec![], unread: None, naming: 0 } }
     /// is anything still to come for the last picture
     pub fn waiting(&self) -> bool { self.stage == Stage::Asked && self.why.is_none() || !self.asked.is_empty() || self.seeking }
     /// is anything being made, for a picture or not
     pub fn busy(&self) -> bool { self.waiting() || self.racing }
+    /// is there still nothing to draw of the place that is looked at?
+    pub fn bare(&self) -> bool { self.bare }
     /// how far the map is, and where races were asked for
     pub fn stands(&self) -> (&'static str, Option<[f64; 2]>) { (match self.stage { Stage::New => "new", Stage::Asked if self.why.is_some() => "none", Stage::Asked => "asked", Stage::Ready => "ready" }, self.raced) }
     /// looks for a way; it is in `way` once it is there
@@ -127,14 +135,23 @@ impl Squares {
                 Made::Way(a, r) => { self.seeking = self.seek.is_some(); self.way = Some((a, r)) }
                 Made::Shapes(v) => { s.chart.shapes(g, &v, shapes::SIZE); s.chart.clear(); if self.index.is_some() { self.stage = Stage::Ready } }
                 Made::Index(i) => match *i { Ok(i) => { self.index = Some(Arc::new(i)); if s.chart.ready() { self.stage = Stage::Ready } } Err(e) => self.why = Some(e) },
+                Made::Lost(k) => { self.asked.remove(&k); self.miss(k) }
                 Made::Cell(k, c) => {
                     self.asked.remove(&k);
+                    self.lost.remove(&k);
                     let held = c.map(|mut c| { let sheet = std::mem::take(&mut c.sheet); if sheet_there(&sheet) { s.chart.put(g, k, &sheet) } Held { cell: *c, used: self.turn } });
                     self.held.insert(k, held);
                 }
             }
         }
     }
+    /// it did not come: another time, or never
+    fn miss(&mut self, k: u64) {
+        let n = self.lost.get(&k).map_or(0, |l| l.0);
+        match AGAIN_AT.get(n) { Some(wait) => { self.lost.insert(k, (n + 1, self.turn + wait)); } None => { self.lost.remove(&k); self.held.insert(k, None); } }
+    }
+    /// is it to be asked for: it is not here, not on its way, and did not fail just now
+    fn free(&self, k: u64) -> bool { !self.held.contains_key(&k) && !self.asked.contains(&k) && self.lost.get(&k).is_none_or(|l| l.1 <= self.turn) }
     /// What there is to draw for this picture, in the order it is drawn in, and how far each is from what is looked at.
     /// `wait`: somebody who waits for one more piece that is on its way.
     pub fn sync(&mut self, g: &Gpu, s: &mut Scene, l: &Lens, scale: f64, wait: bool) -> Vec<(u64, [f32; 2])> {
@@ -156,6 +173,7 @@ impl Squares {
         }).collect();
         base.sort_by(|a, b| a.2.total_cmp(&b.2));
         want.sort_by(|a, b| near(a.1).total_cmp(&near(b.1)));
+        self.bare = [base.first().map(|b| b.0), want.first().map(|w| w.0)].iter().flatten().any(|k| !self.held.contains_key(k));
         for (id, k, _) in &base {
             if self.asked.len() >= ASKED { break }
             if self.held.contains_key(id) || !self.asked.insert(*id) { continue }
@@ -164,13 +182,14 @@ impl Squares {
         }
         for (id, mid) in &want {
             if self.asked.len() >= ASKED { break }
-            if self.held.contains_key(id) || !self.asked.insert(*id) { continue }
+            if !self.free(*id) { continue }
+            self.asked.insert(*id);
             let l = &ix.levels[level];
             let (id, coarse, (x, y)) = (*id, l.coarse, ((mid[0] / l.side).floor() as i32, (mid[1] / l.side).floor() as i32));
             let b = of(l.side, x, y);
             self.files.want(Work::new(Some(format!("{}/{x}_{y}.json", l.dir)), move |bytes| async move {
                 doing("map");
-                let Ok(bytes) = bytes else { return Made::Cell(id, None) };
+                let Ok(bytes) = bytes else { return Made::Lost(id) };
                 let Ok(items) = read(&bytes).await else { return Made::Cell(id, None) };
                 Made::Cell(id, Some(Box::new(build(&items, b, coarse).await)))
             }));
@@ -182,11 +201,13 @@ impl Squares {
         for i in &wet {
             let id = key(SEA, *i as i32, 0);
             if self.asked.iter().filter(|k| **k >> 56 == SEA).count() >= 3 { break }
-            if self.held.contains_key(&id) || !self.asked.insert(id) { continue }
+            if !self.free(id) { continue }
+            self.asked.insert(id);
             let (ix, i) = (ix.clone(), *i);
             self.files.want(Work::new(Some(ix.sea.file(i)), move |bytes| async move {
                 doing("map");
-                let c = match bytes { Ok(b) => sea::build(&b, &ix.sea.tiles[i], ix.anchor, ix.bbox).await.ok(), Err(_) => None };
+                let Ok(b) = bytes else { return Made::Lost(id) };
+                let c = sea::build(&b, &ix.sea.tiles[i], ix.anchor, ix.bbox).await.ok();
                 Made::Cell(id, c.map(Box::new))
             }));
         }
@@ -223,6 +244,22 @@ fn sheet_there(s: &Sheet) -> bool { !(s.fills.i.is_empty() && s.blocks.i.is_empt
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_square_that_did_not_come_is_asked_for_again_and_not_for_ever() {
+        let mut s = Squares::new(Box::new(piedmont_engine::files::Nobody));
+        let k = key(0, 3, 4);
+        assert!(s.free(k));
+        for wait in AGAIN_AT {
+            s.miss(k);
+            s.turn += wait - 1;
+            assert!(!s.free(k) && !s.held.contains_key(&k));
+            s.turn += 1;
+            assert!(s.free(k));
+        }
+        // (then it is empty, so that nothing waits for it)
+        s.miss(k);
+        assert!(!s.free(k) && s.held.contains_key(&k) && s.lost.is_empty());
+    }
     #[test]
     fn the_finest_squares_that_are_few_enough() {
         let level = |side: f64, n: i32| Level { dir: String::new(), side, there: (-n..n).flat_map(|x| (-n..n).map(move |y| (x, y))).collect(), coarse: side > 1000.0 };
