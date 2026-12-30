@@ -380,13 +380,14 @@ impl Rays {
             if gathers { self.gathered += 1 }
         }
         if !gathers {
-            ready = self.does.even.run(d, &mut e, seen, &self.told, turn, told.smooth > 0.0);
+            ready = self.does.even.run(d, &mut e, seen, &self.told, turn, told.smooth > 0.0, mark(None, Some(2)));
             self.gathered = rays;
         }
         let looks = self.eyes.look(d, &mut e, &self.told, self.sum.as_ref().map_or(&self.idle, |s| &s.0), ready);
         let b = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("show"), layout: &self.does.show.1, entries: &[Entry { binding: 0, resource: self.told.as_entire_binding() }, Entry { binding: 1, resource: self.sum.as_ref().map_or(&self.idle, |s| &s.0).as_entire_binding() }, see(2, ready), see(3, &far)] });
         {
-            let ends = marks.as_ref().map(|query_set| wgpu::RenderPassTimestampWrites { query_set, beginning_of_pass_write_index: None, end_of_pass_write_index: Some(2) });
+            // (a Mac's clock says nothing at the end of a pass that draws, so in play the mark is at the end of the denoiser)
+            let ends = marks.as_ref().filter(|_| gathers).map(|query_set| wgpu::RenderPassTimestampWrites { query_set, beginning_of_pass_write_index: None, end_of_pass_write_index: Some(2) });
             let mut r = e.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("show"), timestamp_writes: ends, depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: to[1], depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }), stencil_ops: None }), color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: to[0], depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })], ..Default::default() });
             r.set_pipeline(&self.does.show.0[usize::from(!gathers)]);
             r.set_bind_group(0, &b, &[]);
