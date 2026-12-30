@@ -301,11 +301,12 @@ fn page(w: &World, words: &Words, size: [u32; 2], pen: &mut Pen, mind: &mut Mind
         style::choices(&mut Brush::new(&mut p.out, p.size, p.pen), &m.title, &m.rows, m.at, m.depth > 0)
     }
     menu(&mut p, w, words);
-    if let Some(m) = words.menu.filter(|m| m.turns()) { let (at, s) = m.tuner.sheet(&m.now.tuning, size); style::sheet(&mut Brush::new(&mut p.out, p.size, p.pen), at, &s) }
+    if let Some(m) = words.menu.filter(|m| m.turns()) { let (at, s) = m.tuner.sheet(&m.now.tuning, size); style::sheet(&mut Brush::new(&mut p.out, p.size, p.pen).worn(m.skin()), at, &s) }
     p.out
 }
 fn menu(p: &mut Page, w: &World, words: &Words) {
-    let Some(m) = words.menu.filter(|m| m.open) else { return };
+    let Some(m) = words.menu else { return };
+    if !m.open { return m.warm(p.pen, p.size, w) }
     m.draw(&mut Brush::new(&mut p.out, p.size, p.pen), w)
 }
 

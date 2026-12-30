@@ -9,7 +9,7 @@ use piedmont_engine::{feel::{Feel, Shake}, input::Pad, held::{held, most, Counte
 use piedmont_render::{Gpu, Scene, COLOR};
 use piedmont_script::{hang, Program};
 use piedmont_sound::{bank::Bank, sfx::Volumes, Ears, Sky, Source};
-use piedmont_view::{light::{Season, Sun, SEASONS}, map::{aside, Mouse}, Ask, Atlas, Dress, Menu, News, Settings, Words};
+use piedmont_view::{light::{Season, Sun, SEASONS}, map::{aside, Mouse}, Ask, Atlas, Dress, Job, Menu, News, Settings, Words};
 use std::{cell::RefCell, rc::Rc, sync::{Arc, Mutex}};
 use wasm_bindgen::prelude::*;
 
@@ -36,7 +36,7 @@ thread_local! { static STUFF: RefCell<Option<piedmont_render::Stuff>> = const { 
 pub fn prepare() { STUFF.set(Some(piedmont_view::stuff())) }
 fn volumes(s: &Settings) -> Volumes { Volumes { all: s.volume, engine: s.engine, effects: s.effects, families: s.families, menus: s.menus, mute: s.mute } }
 #[wasm_bindgen]
-pub struct Page { ears: Ears, menu: Menu, atlas: Atlas, raw: Pad, feel: Feel, /** what a pad is to be told */ shakes: Option<Shake>, /** the map that was chosen */ goes: Option<String>, /** and the game; empty: none */ plays: Option<String>, game: Game, gpu: Gpu, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, scene: Scene, dress: Dress, post: Rc<RefCell<Post>>, news: News, on: bool, auto: Option<f64>, driven: f64, /** ms each part of a picture has taken at most */ worst: std::collections::BTreeMap<&'static str, f64>, /** ms: what making all this ready took, and when the ground was ready to be begun with and when there was enough */ opened: Vec<(&'static str, f64)>, /** pictures drawn before anybody sees one */ warm: u32, sun: Sun, most: Budget, /** ms of a picture that go to making things, when it is not the usual */ slice: Option<f64>, rest: u64, program: Option<Rc<RefCell<Program>>>, fault: Arc<Mutex<Option<String>>>, /** bytes: the most that were ever in use at once, and what was being made then */ peak: (u64, &'static str) }
+pub struct Page { /** the vehicle that is made ready for the menu to show, a little in every picture */ stand: Option<Job>, ears: Ears, menu: Menu, atlas: Atlas, raw: Pad, feel: Feel, /** what a pad is to be told */ shakes: Option<Shake>, /** the map that was chosen */ goes: Option<String>, /** and the game; empty: none */ plays: Option<String>, game: Game, gpu: Gpu, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, scene: Scene, dress: Dress, post: Rc<RefCell<Post>>, news: News, on: bool, auto: Option<f64>, driven: f64, /** ms each part of a picture has taken at most */ worst: std::collections::BTreeMap<&'static str, f64>, /** ms: what making all this ready took, and when the ground was ready to be begun with and when there was enough */ opened: Vec<(&'static str, f64)>, /** pictures drawn before anybody sees one */ warm: u32, sun: Sun, most: Budget, /** ms of a picture that go to making things, when it is not the usual */ slice: Option<f64>, rest: u64, program: Option<Rc<RefCell<Program>>>, fault: Arc<Mutex<Option<String>>>, /** bytes: the most that were ever in use at once, and what was being made then */ peak: (u64, &'static str) }
 #[wasm_bindgen]
 impl Page {
     /// `manifest`: the map's, as text, and its bridges.json and outer/index.json if it has them; `options`: {vehicle, handling, at: [east, north], traffic, seed, day and hour (by the sun) or date (ms, UTC), season, memory and card (MB, both of everything)}, each of them if wanted
@@ -94,7 +94,7 @@ impl Page {
         ears.sfx.volumes(volumes(&kept));
         let mut menu = Menu::new(kept, false);
         menu.clock = Some(js_sys::Date::now);
-        Ok(Page { ears, menu, atlas: Atlas::new(Box::new(Fetched::new(post.clone(), now, false).within(250.0))), raw: Pad::default(), feel: Feel::default(), shakes: None, goes: None, plays: None, scene, opened, dress: Dress::new(Box::new(Fetched::new(post.clone(), now, false)), sun.season.day, if n(&o["making"]).is_some() { 12 } else { 1 }).with(&game.world.makers), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, worst: Default::default(), warm: 0, sun, most, slice: n(&o["making"]), rest: 0, program: None, fault, peak })
+        Ok(Page { stand: None, ears, menu, atlas: Atlas::new(Box::new(Fetched::new(post.clone(), now, false).within(250.0))), raw: Pad::default(), feel: Feel::default(), shakes: None, goes: None, plays: None, scene, opened, dress: Dress::new(Box::new(Fetched::new(post.clone(), now, false)), sun.season.day, if n(&o["making"]).is_some() { 12 } else { 1 }).with(&game.world.makers), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, worst: Default::default(), warm: 0, sun, most, slice: n(&o["making"]), rest: 0, program: None, fault, peak })
     }
     /// the bytes wanted since this was last asked: a number and a file's name to a line, the most wanted first
     pub fn wanted(&mut self) -> String { self.post.borrow_mut().wanted() }
@@ -102,7 +102,9 @@ impl Page {
     pub fn unwanted(&mut self) -> Vec<u32> { self.post.borrow_mut().cut() }
     /// the bytes that were wanted by that number; none, and why not
     pub fn arrived(&mut self, id: u32, bytes: Option<Vec<u8>>, why: String) { self.post.borrow_mut().arrived(id, bytes.ok_or(why)) }
-    pub fn resize(&mut self, w: u32, h: u32) {
+    /// `dense`: how many of these dots a point of the page has
+    pub fn resize(&mut self, w: u32, h: u32, dense: f32) {
+        self.menu.dense = dense;
         (self.config.width, self.config.height) = (w.clamp(1, self.gpu.most()), h.clamp(1, self.gpu.most()));
         self.surface.configure(&self.gpu.device, &self.config);
     }
@@ -150,7 +152,7 @@ impl Page {
         self.lap("dress", &mut from);
         let size = [self.config.width, self.config.height];
         if part > 0.0 { let mut p = self.post.borrow_mut(); p.until = p.until.max(now() + part) }
-        if self.on { self.atlas.draw(&self.gpu, &mut self.scene, &mut self.game.world, size, dt, self.menu.open) }
+        if self.on { self.menu.under(&mut self.atlas, size); self.atlas.draw(&self.gpu, &mut self.scene, &mut self.game.world, size, dt, self.menu.open) }
         self.lap("map", &mut from);
         self.turn(Some(dt));
         let words = Words { news: &self.news.lines(), panel: &[], menu: Some(&self.menu), aside: if self.menu.open || !self.atlas.shown { 0.0 } else { aside(size) }, gear: self.ears.gear() };
@@ -166,6 +168,9 @@ impl Page {
         self.lap("draw", &mut from);
         self.gpu.queue.present(t);
         self.lap("present", &mut from);
+        if self.on { self.stand = self.stand.take().or_else(|| self.menu.wants()) }
+        if let Some(p) = self.stand.as_mut().and_then(Job::step) { self.stand = None; self.menu.posed(p) }
+        self.lap("stand", &mut from);
         Ok(self.on)
     }
     /// what was moved in the tuning panel is so, for the next picture

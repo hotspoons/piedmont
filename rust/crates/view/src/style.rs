@@ -127,6 +127,10 @@ pub(crate) struct Motion {
 }
 impl Motion {
     pub fn open(&mut self) { (self.since, self.turned, self.far, self.want, self.follow) = (self.now, self.now, [0.0; 2], [0.0; 2], true); self.over.clear(); self.page.clear(); (self.look, self.across) = (0, false) }
+    /// that of a menu which has been open for a while
+    pub fn rested() -> Motion { Motion { now: 10.0, drew: 10.0, ..Motion::default() } }
+    /// the colour of the room of the look that has one
+    pub fn room(&self) -> Option<[f32; 3]> { self.room }
     pub fn hit(&self, p: [f32; 2]) -> Option<Hit> { self.zones.iter().rev().find(|(b, _)| p[0] >= b[0] && p[1] >= b[1] && p[0] < b[0] + b[2] && p[1] < b[1] + b[3]).map(|z| z.1) }
     #[cfg(test)]
     pub fn find(&self, what: impl Fn(Hit) -> bool) -> Option<[f32; 2]> { self.zones.iter().find(|z| what(z.1)).map(|([x, y, w, h], _)| [x + w / 2.0, y + h / 2.0]) }
@@ -148,7 +152,10 @@ type Box4 = [f32; 4];
 pub(crate) struct Brush<'a> { out: &'a mut Vec<Rect>, size: [f32; 2], u: f32, pen: &'a mut Pen, /** how much there is of all that is drawn */ fade: f32, skin: Skin }
 impl<'a> Brush<'a> {
     pub fn new(out: &'a mut Vec<Rect>, size: [f32; 2], pen: &'a mut Pen) -> Self { Brush { out, size, u: unit(size.map(|v| v as u32)), pen, fade: 1.0, skin: USUAL } }
+    /// in the colours of a look
+    pub fn worn(self, skin: Skin) -> Self { Brush { skin, ..self } }
     pub fn room(&self) -> [f32; 2] { self.size.map(|v| v / self.u) }
+    pub fn dots(&self) -> [u32; 2] { self.size.map(|v| v as u32) }
     /// whole dots of the picture, so that no edge is a blur
     fn shape(&mut self, at: Box4, tone: Tone, how: Box4) { self.leaning(at, tone, how, 0.0) }
     fn leaning(&mut self, [x, y, w, h]: Box4, tone: Tone, [round, line, soft, less]: Box4, lean: f32) {

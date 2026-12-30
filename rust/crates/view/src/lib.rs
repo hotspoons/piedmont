@@ -36,7 +36,7 @@ pub mod light;
 pub mod markers;
 pub mod map;
 mod street;
-pub mod still;
+mod stage;
 mod style;
 mod stuff;
 mod walls;
@@ -65,7 +65,8 @@ pub use govern::{levers, Took};
 pub use tuner::Tuning;
 pub use menu::{ours, Ask, Menu, Settings, Pick};
 pub use map::Atlas;
-pub use style::three::{Prints, NAMES as STYLES};
+pub use stage::{Job, Posed};
+pub use style::three::NAMES as STYLES;
 /// One picture of the world, with words on it; none: nothing at all is written. `dt`: seconds since the last; none: this one stands alone.
 #[allow(clippy::too_many_arguments)]
 pub fn draw(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &World, words: Option<&Words>, dt: Option<f64>, to: &TextureView, size: [u32; 2]) { paint(g, s, None, sun, w, words, dt, to, Pane::whole(size), true) }
@@ -96,7 +97,7 @@ fn paint(g: &Gpu, s: &mut Scene, v: Option<&mut View>, sun: &mut Sun, w: &World,
     if holes.is_some() { weather.count = 0 }
     (weather.count, weather.cover) = (((f64::from(weather.count) * sun.look[Knob::Fall]) as u32).min(60_000), weather.cover * sun.look[Knob::FallOpacity] as f32);
     weather.kept = w.wishes.upkeep as f32;
-    if let Some(m) = words.and_then(|w| w.menu) { s.sees.every = m.every() }
+    if let Some(m) = words.and_then(|w| w.menu) { s.sees.every = m.every(); s.sitter = m.sitter(pane.size) }
     let clouds = sun.over.clouds(k, at, base, &sun.lit, sun.look[Knob::Lightning]);
     let (mut all, (mut lamps, own), signals) = (things(w), lights(w), if w.hides("signals") { Default::default() } else { props::signals(w) });
     all.extend(signals.0);

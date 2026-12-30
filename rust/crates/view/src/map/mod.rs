@@ -64,8 +64,8 @@ pub struct Atlas {
     pub teleport: bool,
     /// is the small one there
     pub shown: bool,
-    /// on paper, and without its panels: as the menu may have it under itself
-    pub paper: bool,
+    /// The whole of it on paper and without its panels, as the menu has it under itself (`Menu::under`): where on the picture the player is, in parts of it, and points to a metre. The hands have nothing of it.
+    pub paper: Option<[f64; 3]>,
     squares: Squares, view: Lens, want: Want, zoom: f64, pace: f64, started: bool,
     press: Option<Press>, drag: Option<Drag>, mouse: [f64; 2], hands: Hands, down: HashSet<String>, raw: Pad, /** a button that closed it is still down */ rests: bool, /** the triggers have been let go since it was opened */ eased: bool,
     buttons: Vec<Button>, news: Option<(String, f64)>, going: Option<hop::Going>, /** 0 folded, 1 those that ask to be named, 2 all */ credits: u8, fold: f64, ink: Vec<piedmont_render::Ink>, find: Finder, /** what was found where the player's mark is */ found: Option<([f64; 2], String)>,
@@ -92,7 +92,7 @@ impl Atlas {
     pub fn new(files: Box<dyn Files<Made>>) -> Atlas {
         let view = Lens { x: 0.0, y: 0.0, yaw: FRAC_PI_2, pitch: LEAN, scale: 1.0, ax: 0.5, ay: 0.8, w: 1.0, h: 1.0 };
         Atlas {
-            open: false, goal: None, teleport: true, shown: true, paper: false, squares: Squares::new(files), view, want: Want { x: 0.0, y: 0.0, yaw: FRAC_PI_2, pitch: OPEN_LEAN, scale: OPEN_SCALE }, zoom: 1.0, pace: 0.0, started: false,
+            open: false, goal: None, teleport: true, shown: true, paper: None, squares: Squares::new(files), view, want: Want { x: 0.0, y: 0.0, yaw: FRAC_PI_2, pitch: OPEN_LEAN, scale: OPEN_SCALE }, zoom: 1.0, pace: 0.0, started: false,
             press: None, drag: None, mouse: [0.0; 2], hands: Hands::Mouse, down: HashSet::new(), raw: Pad::default(), rests: false, eased: false, buttons: vec![], news: None, going: None, credits: 1, fold: 14.0, ink: vec![], find: Finder::default(), found: None, guide: Guide::default(), way: vec![], drawn: (0, 0.0), from: [0.0; 2],
         }
     }
@@ -116,8 +116,6 @@ impl Atlas {
         let u = self.view.w / SMALL[0];
         self.want = Want { x: at.0.at[0], y: at.0.at[1], yaw: self.view.yaw + turn(self.view.yaw, FRAC_PI_2), pitch: OPEN_LEAN, scale: (self.view.scale / u.max(0.1) * 0.6).max(OPEN_SCALE) };
     }
-    /// where a place is on it, in parts of the picture
-    pub fn spot(&self, at: [f64; 2], [w, h]: [u32; 2]) -> [f32; 2] { let q = self.view.project(at[0], at[1]); [(q.x / f64::from(w)) as f32, (q.y / f64::from(h)) as f32] }
     /// the whole of it, and looking at a place: metres east and north, and points to a metre
     pub fn see(&mut self, w: &mut World, [x, y, scale]: [f64; 3]) { self.show(w, true); (self.want.x, self.want.y, self.want.scale) = (x, y, scale.clamp(FURTHEST, CLOSEST)) }
     /// A key by the browser's name, as it goes down, or down again by being held. True: it was the map's. Asked before the menu.
@@ -297,7 +295,14 @@ impl Atlas {
         for v in std::mem::take(&mut self.squares.names) { self.find.learn(v, me.at) }
         let u = unit(size);
         let [_, _, sw, sh] = corner(size);
-        (self.view.w, self.view.h) = if self.open { (f64::from(size[0]), f64::from(size[1])) } else { (sw, sh) };
+        (self.view.w, self.view.h) = if self.whole() { (f64::from(size[0]), f64::from(size[1])) } else { (sw, sh) };
+        if let Some([x, y, scale]) = self.paper.filter(|_| !self.open) {
+            let v = &mut self.view;
+            (v.yaw, v.pitch, v.scale, v.ax, v.ay) = (FRAC_PI_2, OPEN_LEAN, scale * u, 0.5, 0.5);
+            v.hold(me.at, x * v.w, y * v.h);
+            self.started = false;
+            return
+        }
         if !self.open {
             let k = |rate: f64| if self.started { 1.0 - (-rate * dt).exp() } else { 1.0 };
             // speed is taken in slowly: a map that breathes with the pedal cannot be read
@@ -387,6 +392,10 @@ impl Atlas {
         v.extend(w.stunts().into_iter().flat_map(|s| &s.list).filter(|f| (f.at[0] - l.x).hypot(f.at[1] - l.y) < far).filter_map(|f| Some(Mark { at: f.at, kind: Kind::Stunt, icon: ink::stunt(&f.piece)?.0, label: f.name.clone(), held: false })));
         v
     }
+    /// it has all of the picture
+    fn whole(&self) -> bool { self.open || self.paper.is_some() }
+    /// is there any of it to be drawn
+    pub fn there(&self) -> bool { self.squares.index.is_some() }
     /// can any of it be drawn, or will it never be?
     pub fn begun(&self) -> bool { self.squares.index.is_some() || self.squares.why.is_some() }
     /// is anything of it still being made
@@ -413,25 +422,26 @@ impl Atlas {
         let scale = l.scale / u;
         let mut sheets = self.squares.sync(g, s, &l, l.scale, wait);
         if !s.chart.ready() { return }
-        if !self.open && (hidden || w.aloft.on || w.board.hidden || w.hides("minimap") || !self.shown || self.squares.index.is_none()) { s.chart.hide(); return }
+        if !self.whole() && (hidden || w.aloft.on || w.board.hidden || w.hides("minimap") || !self.shown || self.squares.index.is_none()) { s.chart.hide(); return }
         if self.squares.index.is_none() { sheets.clear() }
-        let mut p = Pen { out: std::mem::take(&mut self.ink), u, paper: self.paper };
+        let mut p = Pen { out: std::mem::take(&mut self.ink), u, paper: self.paper.is_some() };
         p.out.clear();
         let (marks, me) = (self.marks(w), place(w).0);
         self.lay(g, s, me);
         // straight on from where the road ends, or all of it where there is no road
         let line = self.aim(w).and_then(|to| match &self.guide.follow { Some(f) => f.route.line.last().filter(|_| f.route.short > 40.0).map(|e| [[e[0], e[1]], to]), None => (self.goal.is_some() || self.guide.none).then_some([me.at, to]) });
-        ink::write(&mut p, &l, Some(me), &marks, &self.squares.written(&sheets), line, self.open);
-        if self.paper { self.buttons.clear() } else if self.open { self.buttons = card::panels(&mut p, self, w, &marks) } else { card::small(&mut p, &l, self.guide.follow.as_ref().and_then(|f| f.next()).map(|(t, far)| (t.left, far)), w.wishes.metric) }
+        ink::write(&mut p, &l, Some(me), &marks, &self.squares.written(&sheets), line, self.whole());
+        if self.paper.is_some() { self.buttons.clear() } else if self.open { self.buttons = card::panels(&mut p, self, w, &marks) } else { card::small(&mut p, &l, self.guide.follow.as_ref().and_then(|f| f.next()).map(|(t, far)| (t.left, far)), w.wishes.metric) }
         let far = l.away();
         let haze = if l.pitch > 0.3 { [far * (1.0 + (FAR - 1.0) * 0.35), far * FAR * 0.86] } else { [far * 40.0, far * 50.0] };
-        let at = if self.open { [0, 0, size[0], size[1]] } else { corner(size).map(|v| v as u32) };
+        let whole = self.whole();
+        let at = if whole { [0, 0, size[0], size[1]] } else { corner(size).map(|v| v as u32) };
         let with = |c: u32, a: f32| { let [r, g, b] = rgb(c); [r, g, b, a] };
-        let (lines, fills, roof, casing, ground) = if self.paper { (PAPER, SHEET, 0xd8c7a6, 0xc9b48c, 0xf3ead6) } else { (cells::LINES.map(|l| l.0), cells::FILLS, 0x343a40, 0x14171a, 0x1b1f22) };
+        let (lines, fills, roof, casing, ground) = if self.paper.is_some() { (PAPER, SHEET, 0xd8c7a6, 0xc9b48c, 0xf3ead6) } else { (cells::LINES.map(|l| l.0), cells::FILLS, 0x343a40, 0x14171a, 0x1b1f22) };
         s.chart.look(g, &Look {
-            clip: l.clip(), at, round: if self.open { 0.0 } else { (7.0 * u) as f32 }, dot: u as f32, focal: l.focal() as f32, haze: [haze[0], haze[1], haze[1], haze[1] * 1.6].map(|v| v as f32),
+            clip: l.clip(), at, round: if whole { 0.0 } else { (7.0 * u) as f32 }, dot: u as f32, focal: l.focal() as f32, haze: [haze[0], haze[1], haze[1], haze[1] * 1.6].map(|v| v as f32),
             lines: std::array::from_fn(|i| with(lines[i], seen(scale, cells::LINES[i].2))), least: cells::LINES.map(|l| l.1), fills: fills.map(|c| with(c, 1.0)), roof: with(roof, seen(scale, 0.16)), casing: rgb(casing), ground: rgb(ground),
-            sheets: &sheets, runs: cells::ORDER.map(|k| k.iter().any(|k| seen(scale, cells::LINES[*k as usize].2) > 0.0)), shadow: scale > 0.08, way: self.guide.follow.is_some().then(|| [(self.from[0] - l.x) as f32, (self.from[1] - l.y) as f32]), ink: &p.out, whole: self.open, veil: !self.open,
+            sheets: &sheets, runs: cells::ORDER.map(|k| k.iter().any(|k| seen(scale, cells::LINES[*k as usize].2) > 0.0)), shadow: scale > 0.08, way: self.guide.follow.is_some().then(|| [(self.from[0] - l.x) as f32, (self.from[1] - l.y) as f32]), ink: &p.out, whole, veil: !whole,
         }, size);
         self.ink = p.out;
     }

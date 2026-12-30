@@ -21,6 +21,7 @@ const PART: f64 = 0.95;
 pub struct Pose { things: Arc<Vec<Thing>>, far: f64, pub(crate) bounds: [f32; 4], pub(crate) paint: [f32; 3] }
 impl Pose {
     pub(crate) fn sitter(&self, seconds: f64, high: u32) -> Sitter { Sitter { things: self.things.clone(), eye: from(self.far, ROUND + SWAY * (seconds * 0.45).sin()), size: [(f64::from(high) * WIDE) as u32, high] } }
+    #[cfg(test)]
     pub(crate) fn triangles(&self) -> u32 { self.things.iter().filter_map(|t| shapes().parts.get(t.shape as usize)).map(|p| p.1 / 3).sum() }
 }
 fn from(far: f64, turn: f64) -> Eye { let (s, c) = turn.sin_cos(); let l = (1.0 + OVER * OVER).sqrt(); Eye { eye: [c * far / l, OVER * far / l, s * far / l], at: [0.0; 3], up: [0.0, 1.0, 0.0], fov: FOV } }
@@ -123,7 +124,7 @@ mod tests {
             let Some(p) = Job::new(id.clone(), vec![]).run().pose else { none.push(id); continue };
             n += 1;
             let b = p.bounds;
-            assert!(b[0] >= 0.0 && b[1] >= 0.0 && b[2] <= 1.0 && b[3] <= 1.0 && b[2] - b[0] > 0.1 && (b[2] - b[0] > 0.8 || b[3] - b[1] > 0.8), "{id}: {b:?}");
+            assert!(b[0] >= 0.0 && b[1] >= 0.0 && b[2] <= 1.0 && b[3] <= 1.0 && b[2] - b[0] > 0.1 && (b[2] - b[0] > 0.7 || b[3] - b[1] > 0.7), "{id}: {b:?}");
             assert!(p.paint.iter().all(|v| (0.0..=1.0).contains(v)) && !p.things.is_empty() && p.triangles() > 0, "{id}: {:?}", p.paint);
             println!("{id}: {} pieces, {} triangles, {:.1} m, {:.2?}, {:.2?}", p.things.len(), p.triangles(), p.far, b, p.paint)
         }

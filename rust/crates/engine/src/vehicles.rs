@@ -21,11 +21,12 @@ impl Group {
 const LEGS: f64 = 16.0;
 
 /// every vehicle there is, as written
-pub struct Library { schema: Value, raw: BTreeMap<String, Value>, /** those that were filled in already: it takes a third of a millisecond each, and Tab asks for all of them */ whole: RefCell<BTreeMap<String, Result<Value, String>>> }
+pub struct Library { /** the files that did not come with the program, as they were written */ pub given: Vec<String>, schema: Value, raw: BTreeMap<String, Value>, /** those that were filled in already: it takes a third of a millisecond each, and Tab asks for all of them */ whole: RefCell<BTreeMap<String, Result<Value, String>>> }
 impl Default for Library {
     fn default() -> Self {
-        let mut l = Library { schema: serde_json::from_str(files::SCHEMA).expect("schema.json"), raw: BTreeMap::new(), whole: RefCell::default() };
+        let mut l = Library { given: vec![], schema: serde_json::from_str(files::SCHEMA).expect("schema.json"), raw: BTreeMap::new(), whole: RefCell::default() };
         for f in files::LIBRARY { l.add(f).expect("a vehicle of the library") }
+        l.given.clear();
         l
     }
 }
@@ -40,6 +41,7 @@ impl Library {
             if v["vehicle"].as_f64().unwrap_or(1.0) > 1.0 { return Err(format!("{id} is written for version {} of the format, and this is version 1.", v["vehicle"])) }
             self.raw.insert(id, v);
         }
+        self.given.push(text.into());
         Ok(())
     }
     /// what a vehicle is built on

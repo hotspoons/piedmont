@@ -1,7 +1,7 @@
 //! Three looks the menu can have besides the usual one, for all of its pages and any size of picture: Atlas, the map on paper with the menu as a road with
 //! stops; Garage, a room in the paint of what is in hand; Wide shot, the game itself and one line of very large words. They draw what `Face` says and know no
 //! page by its name; the rows of a page are `style::pane`'s, in their own colours (`Skin`). Places are in points: `spread`.
-use super::{does, ease, near, Brush, Face, Hit, Item, Kind, Motion, Paint, Pane, Skin, Tone, NONE, OPENS, TURNS};
+use super::{does, ease, near, Brush, Face, Hit, Item, Kind, Motion, Paint, Skin, Tone, NONE, OPENS, TURNS};
 use crate::{letters::{icon, Hand}, stage::{Pose, GREY, WIDE}};
 use piedmont_render::Rect;
 use std::sync::Arc;
@@ -82,7 +82,7 @@ impl Page<'_, '_> {
     /// in lines, two at most
     fn lines(&self, s: &str, em: f32, hand: Hand, most: f32) -> Vec<String> {
         let mut out = vec![String::new()];
-        for w in s.split(' ') { let l = out.last_mut().unwrap(); let to = if l.is_empty() { w.to_string() } else { format!("{l} {w}") }; if out.len() > 1 || self.wide(&to, em, hand) <= most || l.is_empty() { *l = to } else { out.push(w.into()) } }
+        for w in s.split(' ') { let late = out.len() > 1; let l = out.last_mut().unwrap(); let to = if l.is_empty() { w.to_string() } else { format!("{l} {w}") }; if late || self.wide(&to, em, hand) <= most || l.is_empty() { *l = to } else { out.push(w.into()) } }
         out.iter().map(|l| self.cut(l, em, hand, most)).collect()
     }
     /// a picture among the letters, its middle at a place

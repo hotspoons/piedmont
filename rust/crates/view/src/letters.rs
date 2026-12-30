@@ -1,4 +1,5 @@
-//! Letters, from the outlines of two fonts: IBM Plex Sans on the picture, as dots on a sheet the card keeps, and Overpass on\n//! signs, as flat shapes that stand in the world. Both are under the SIL Open Font License (fonts/).
+//! Letters, from the outlines of two fonts: IBM Plex Sans on the picture, as dots on a sheet the card keeps, and Overpass on
+//! signs, as flat shapes that stand in the world. Both are under the SIL Open Font License (fonts/).
 use ab_glyph::{Font, FontRef, Glyph, Outline, OutlineCurve, OutlinedGlyph, PxScale, PxScaleFactor, VariableFont};
 use piedmont_render::Rect;
 use std::{cell::{Cell, RefCell}, collections::HashMap, rc::Rc};
