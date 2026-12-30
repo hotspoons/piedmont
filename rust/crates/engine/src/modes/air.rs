@@ -250,11 +250,26 @@ fn rotor(m: &Air, s: &State, c: &Intent) -> Stick {
     out
 }
 
+/// m/s into the ground that an aircraft takes without harm, a hard landing; and how many more make a wreck of it
+const HARD: f64 = 6.0;
+const WRECKS: f64 = 8.0;
+/// Whoever holds the key for down comes down with so much of what a rotor sinks at, and that is a landing.
+const SINKS: f64 = 1.15;
+/// How much of what it can take a blow of `into` m/s is. With a wing or the nose down first, what it flies along at counts too: all of `off`
+/// is on its side or its back.
+fn strike(m: &Air, s: &State, into: f64, fast: f64) -> f64 {
+    let off = clamp(((s.roll.abs() - 0.35) / 0.7).max((-s.pitch - 0.17) / 0.6), 0.0, 1.0);
+    let safe = if matches!(m.craft.flight, Flight::Rotor | Flight::Omni) { HARD.max(m.rise * SINKS) } else { HARD };
+    ((into.max(0.0) + off * 0.35 * fast - safe) / WRECKS).max(0.0)
+}
+
 /// `stepAir`
 pub fn step(m: &Air, body: &Body, s: &mut State, c: &Intent, dt: f64, w: &dyn Around) {
     let sp = &m.craft;
     let has_wings = matches!(sp.flight, Flight::Wing | Flight::Flap);
-    let stick = if has_wings { wing(m, s, c, dt) } else { rotor(m, s, c) };
+    // (a wreck does nothing more)
+    let dead = s.damage >= 1.0;
+    let stick = if dead { s.lever = 0.0; Stick { brake: true, ..Default::default() } } else if has_wings { wing(m, s, c, dt) } else { rotor(m, s, c) };
     let foot = s.at[1];
     // it lands on roofs, decks and water as well as on the ground
     let under = |x: f64, z: f64| {
@@ -263,12 +278,22 @@ pub fn step(m: &Air, body: &Body, s: &mut State, c: &Intent, dt: f64, w: &dyn Ar
     };
     let n = fly(sp, &State { at: [s.at[0], foot + sp.clearance, s.at[2]], ..*s }, &stick, dt, &under);
     let d = [n.at[0] - s.at[0], n.at[1] - sp.clearance - foot, n.at[2] - s.at[2]];
-    *s = State { at: s.at, ..n };
+    // what it meets the ground with, and what it meets on the way; nobody harms a saucer, nor what lands on feet
+    let (was, takes) = (*s, sp.flight != Flight::Ufo && m.legs.is_none());
+    if takes && n.grounded && !was.grounded {
+        let along = hypot(was.vel[0], was.vel[2]);
+        let (x, z) = if along > 0.5 { (was.vel[0] / along * 3.0, was.vel[2] / along * 3.0) } else { (0.0, 0.0) };
+        // (into a hill is harder than on to a plain)
+        let rise = under(n.at[0], n.at[2]).zip(under(n.at[0] + x, n.at[2] + z)).map_or(0.0, |(a, b)| clamp((b - a) / 3.0, 0.0, 0.6));
+        s.strike = strike(m, &was, along * rise - was.vel[1], len(was.vel))
+    }
+    *s = State { at: s.at, strike: s.strike, ..n };
     heading(s, dt);
     s.bump = travel(s, d, body, 0.25, w, false);
+    if takes { s.strike = s.strike.max(strike(m, &State { roll: 0.0, pitch: 0.0, ..was }, s.bump, 0.0)) }
     if s.bump > 6.0 && has_wings { s.path = s.path.max(0.1); s.lever *= 0.6 }
     s.speed = hypot(s.vel[0], s.vel[2]) * if sin(s.yaw) * s.vel[0] - cos(s.yaw) * s.vel[2] < -0.5 { -1.0 } else { 1.0 };
-    let works = if s.grounded && stick.throttle == 0.0 { 0.15 } else { (if sp.flight == Flight::Flap && c.nose + c.lift > 0.0 { 0.85 } else { 0.3f64 }).max(clamp(stick.throttle.abs(), 0.0, 1.0)) };
+    let works = if dead { 0.0 } else if s.grounded && stick.throttle == 0.0 { 0.15 } else { (if sp.flight == Flight::Flap && c.nose + c.lift > 0.0 { 0.85 } else { 0.3f64 }).max(clamp(stick.throttle.abs(), 0.0, 1.0)) };
     s.effort += (works - s.effort) * ease(2.0, dt);
     s.steer = stick.yaw * 0.4;
     s.lit = stick.boost && s.lever > 0.4;

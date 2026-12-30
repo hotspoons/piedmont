@@ -19,7 +19,7 @@ impl Hands {
     fn pick(&mut self, of: &[f64]) -> f64 { self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); of[(self.0 >> 8) as usize % of.len()] }
     fn next(&mut self, first: bool, was: Intent) -> Intent {
         if !first { return Intent { jump: false, ..was } }
-        Intent { fwd: self.pick(&[1.0, 1.0, 0.6, 0.0, -0.5, -1.0]), side: self.pick(&[0.0, 0.0, 0.5, -0.4, 1.0, -1.0]), strafe: self.pick(&[0.0, 0.0, 0.0, 1.0, -0.7]), turn: self.pick(&[0.0, 0.0, 0.6, -1.0]), lift: self.pick(&[0.0, 0.0, 1.0, -1.0]), nose: self.pick(&[0.0, 0.0, 0.8, -0.5]), boost: self.pick(&[0.0, 1.0]) > 0.0, jump: self.pick(&[0.0, 0.0, 1.0]) > 0.0, quick: None }
+        Intent { fwd: self.pick(&[1.0, 1.0, 0.6, 0.0, -0.5, -1.0]), side: self.pick(&[0.0, 0.0, 0.5, -0.4, 1.0, -1.0]), strafe: self.pick(&[0.0, 0.0, 0.0, 1.0, -0.7]), turn: self.pick(&[0.0, 0.0, 0.6, -1.0]), lift: self.pick(&[0.0, 0.0, 1.0, -1.0]), nose: self.pick(&[0.0, 0.0, 0.8, -0.5]), boost: self.pick(&[0.0, 1.0]) > 0.0, jump: self.pick(&[0.0, 0.0, 1.0]) > 0.0, quick: None, steep: Default::default() }
     }
 }
 fn ride(lib: &Library, id: &str, seed: u32, from: [f64; 5], lines: usize, first: bool) -> Vec<Vec<f64>> {

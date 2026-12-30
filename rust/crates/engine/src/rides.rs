@@ -62,6 +62,18 @@ pub struct Told { pub kind: &'static str, pub mode: String, pub was: String, pub
 pub struct Rules { /** these and no others; none: whatever the library offers */ pub offer: Option<Vec<String>>, pub locked: bool, /** Tab and B change it */ pub keys: bool, /** a program hears the pad's cross first, and says what it leaves */ pub cross: bool, /** west, south, east and north, m: who has been in there does not get out of it. None: the world has no edge */ pub bounds: Option<[f64; 4]> }
 impl Default for Rules { fn default() -> Self { Rules { offer: None, locked: false, keys: true, cross: false, bounds: None } } }
 
+/// how much an aircraft is harmed by what it hits; 0, which it comes with: not at all
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Harm(pub f64);
+impl piedmont_tune::Tuned for Harm {
+    fn id(&self) -> &'static str { "aircraft" }
+    fn title(&self) -> &'static str { "Aircraft damage" }
+    fn rows(&self) -> &'static [piedmont_tune::Row] { const { &[piedmont_tune::Row { key: "harm", name: "Crash damage", unit: "x", range: [0.0, 2.0, 0.1], base: 0.0, help: "Damage to an aircraft that hits the ground or a wall. At 1 it survives a hard landing and a dive wrecks it. At 0 nothing harms it.", scene: "crash" }] } }
+    fn get(&self, key: &str) -> Option<f64> { (key == "harm").then_some(self.0) }
+    fn set(&mut self, key: &str, v: f64) { if key == "harm" { self.0 = v } }
+}
+/// what is left of an aircraft goes up, and shoves what stands about
+const WRECK: crate::arms::Blast = crate::arms::Blast { reach: 9.0, push: 12.0, lift: 0.8, harm: 0.5, energy: 1e6 };
 /// more than this many got off and the oldest goes, once it is out of sight
 const KEEP: usize = 6;
 const OUT_OF_SIGHT: f64 = 250.0;
@@ -635,13 +647,18 @@ impl World {
 
     /// the player's own step, for everything that is not a car
     pub(crate) fn walk(&mut self, dt: f64) {
-        let World { rider: Some(r), physics, site, .. } = self else { return };
+        let World { rider: Some(r), physics, site, steep, harm, .. } = self else { return };
         r.was = r.state;
         // where there is no ground yet they wait for it
         if r.row.medium != Medium::Air && site.as_ref().is_some_and(|s| { let [x, _, z] = r.state.at; s.ground(x, z).is_none() && !s.nothing(x, z) }) { return }
         let around = PhysicsAround { physics, land: &Bottomless(Ground(site.as_ref(), r.state.at[1])), skip: [r.collider, None] };
-        if !r.moved { modes::step(&r.row, &mut r.state, &r.want, dt, &around, r.view == View::First) }
+        if !r.moved { modes::step(&r.row, &mut r.state, &Intent { steep: *steep, ..r.want }, dt, &around, r.view == View::First) }
         r.carry(physics);
+        // what it takes when it meets the ground or a wall is on the scale of a car's damage; one that has taken it all goes up as if a missile had it
+        let took = if r.moved { 0.0 } else { r.state.strike * harm.0 };
+        if took <= 0.0 || r.state.damage >= 1.0 { return }
+        r.state.damage = (r.state.damage + took).min(1.0);
+        if r.state.damage >= 1.0 { let (at, name) = (r.state.at, r.row.name.to_lowercase()); self.said.push(format!("The {name} is wrecked")); self.blast(at, WRECK); }
     }
     /// Something that stands about on its legs runs straight away from a place. False: this one does not.
     pub(crate) fn startle(&mut self, n: u32, from: V) -> bool {
@@ -652,13 +669,13 @@ impl World {
     /// boats lie on the water, and what was got off long ago and far away goes
     pub(crate) fn idle(&mut self, dt: f64) {
         let at = self.here();
-        let World { left, physics, site, .. } = self;
+        let World { left, physics, site, steep, .. } = self;
         for l in left.iter_mut() {
             let (Some((t, yaw)), Empty::Mode(m)) = (l.flee, &mut l.what) else { continue };
             let (row, s, t) = (&m.0, &mut m.1, t - dt);
             s.look = [yaw, 0.0];
             // (it slows down before it stands)
-            modes::step(row, s, &Intent { fwd: if t > SLOWS { 1.0 } else { 0.0 }, boost: true, ..Intent::default() }, dt, &PhysicsAround { physics, land: &Ground(site.as_ref(), s.at[1]), skip: [Some(l.collider), None] }, false);
+            modes::step(row, s, &Intent { fwd: if t > SLOWS { 1.0 } else { 0.0 }, boost: true, steep: *steep, ..Intent::default() }, dt, &PhysicsAround { physics, land: &Ground(site.as_ref(), s.at[1]), skip: [Some(l.collider), None] }, false);
             l.flee = (t > 0.0 || !s.grounded && t > -5.0).then_some((t, yaw));
             if l.flee.is_none() { (s.vel, s.speed, s.slide, s.effort) = ([0.0; 3], 0.0, 0.0, 0.0) }
             (l.stood.at, l.stood.yaw) = (s.at, s.yaw);

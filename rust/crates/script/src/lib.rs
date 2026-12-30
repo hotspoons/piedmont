@@ -313,7 +313,7 @@ fn show(w: &World, link: &Link) {
     (n[23], n[24]) = (one(w.rider.is_some()), 0.0);
     if let Some(r) = &w.rider {
         let (s, c, half) = (&r.state, &r.want, std::f64::consts::FRAC_PI_2);
-        n[..16].copy_from_slice(&[s.at[0], -s.at[2], s.at[1], s.yaw.to_degrees().rem_euclid(360.0), s.speed, s.slide, 0.0, 0.0, one(s.grounded), 0.0, s.yaw - half, s.pitch, s.roll, s.vel[0], s.vel[1], s.vel[2]]);
+        n[..16].copy_from_slice(&[s.at[0], -s.at[2], s.at[1], s.yaw.to_degrees().rem_euclid(360.0), s.speed, s.slide, 0.0, 0.0, one(s.grounded), s.damage, s.yaw - half, s.pitch, s.roll, s.vel[0], s.vel[1], s.vel[2]]);
         (n[24], n[25]) = (one(r.row.on_foot()), one(r.view == rides::View::First));
         n[26..39].copy_from_slice(&[s.look[0], s.look[1], s.yaw, c.fwd, c.side, c.strafe, c.turn, c.lift, c.nose, one(c.boost), one(c.jump), 0.0, f64::NAN]);
         (n[48], n[54], n[55], n[56], n[57], n[58]) = (r.row.body.radius, s.phase, s.effort, s.steer, s.path, s.lever);

@@ -1,7 +1,7 @@
 //! What everything that gets about can do, in numbers one knows from life: how fast, how soon, how far to a stop, how hard round a
 //! bend, and what a hill, a fall and an engine that is off make of it. `--ignored --nocapture` prints the table for
 //! docs/dev/physics.md; the tests hold what was found wrong and mended.
-use piedmont_engine::{car::{Controls, V}, modes::{row::{Body, Flight, Motion, Row}, step, Around, Hit, Intent, State, Water}, physics::{Layer, Physics}, rapier3d::{parry::utils::Array2, prelude::{ColliderBuilder, Vector}}, vehicles::Library, Game};
+use piedmont_engine::{car::{Controls, V}, modes::{row::{Body, Flight, Motion, Row}, step, Around, Hit, Intent, State, Steep, Water}, physics::{Layer, Physics}, rapier3d::{parry::utils::Array2, prelude::{ColliderBuilder, Vector}}, vehicles::Library, Game};
 
 /// a slope to the north, or water, and nothing else
 struct Plain { slope: f64, sea: bool }
@@ -147,8 +147,149 @@ fn table() {
     let mut ids: Vec<String> = l.ids().filter(|i| l.resolve(i).is_ok_and(|d| d["abstract"] != true)).map(String::from).collect();
     ids.sort();
     for id in ids {
-        if l.is_car(&id) { println!("car {id}: {}", car(&id)); continue }
+        if l.is_car(&id) {
+            let p = l.car(&id, None).unwrap().profile;
+            println!("car {id}: {}; {}", car(&id), ["powerPerKg", "topSpeed", "brakePerKg", "gripFront", "gripRear", "fanPerKg", "rollingPerKg", "dragPerKg"].map(|k| format!("{k} {:.5}", p.get(k).unwrap_or(0.0))).join(", "));
+            continue
+        }
         let Ok(r) = l.row(&id) else { continue };
         match &r.motion { Motion::Legs(_) => println!("legs {id}: {}", legs(&r)), Motion::Wheels(_) => println!("wheels {id}: {}", wheels(&r)), Motion::Boat(_) => println!("boat {id}: {}", boat(&r)), Motion::Air(_) => println!("air {id}: {}", air(&r)), _ => {} }
+    }
+}
+
+/// ground of any shape, x east and z south
+struct Shaped(fn(f64, f64) -> f64);
+impl Around for Shaped {
+    fn support(&self, x: f64, z: f64, y: f64) -> Option<f64> { let h = self.0(x, z); (h <= y + 1e-9).then_some(h) }
+    fn sweep(&self, _: V, _: V, _: &Body, _: f64) -> Option<Hit> { None }
+    fn soft(&self, _: f64, _: f64) -> f64 { 0.0 }
+}
+/// what docs/dev/physics.md says is natural
+const NATURAL: Steep = Steep { slow: 30.0, most: 47.0, slides: 50.0 };
+fn feet() -> Vec<Row> { let l = Library::default(); ["walk", "walk-third", "horse", "deer", "fox"].into_iter().map(|i| l.row(i).unwrap()).collect() }
+/// runs up a slope of so many degrees for six seconds from where it is that steep all round: m further up, and m/s at the end
+fn climbs(r: &Row, degrees: f64, steep: Steep, ask: f64) -> (f64, f64) {
+    let hill = Plain { slope: degrees.to_radians().tan(), sea: false };
+    let mut s = standing([0.0; 3]);
+    let c = Intent { fwd: ask, boost: true, steep, ..Default::default() };
+    for _ in 0..360 { step(r, &mut s, &c, DT, &hill, false) }
+    (s.at[1], s.speed)
+}
+#[test]
+fn nobody_runs_up_a_wall_once_slopes_count() {
+    for r in feet() {
+        let sure = if r.animal { 5.0 } else { 0.0 };
+        let flat = climbs(&r, 0.0, NATURAL, 1.0).1;
+        let up = |a: f64| climbs(&r, a, NATURAL, 1.0);
+        println!("STEEP {}: {flat:.1} m/s on the flat; {}", r.id, [20.0, 29.0, 35.0, 40.0, 45.0, 49.0, 55.0, 63.0].map(|a| format!("{a}: {:.1} m/s, {:.1} m up", up(a).1, up(a).0)).join("; "));
+        // gentle slopes cost nothing, and it gets worse from there on
+        assert_eq!(up(29.0).1, flat, "{}", r.id);
+        let (a, b) = (up(35.0 + sure).1, up(42.0 + sure).1);
+        assert!(a < flat * 0.8 && b < a * 0.6 && b > 0.0, "{}: {flat} {a} {b}", r.id);
+        // no further up than the steepest, still standing there
+        let (h, v) = up(49.0 + sure);
+        assert!(h.abs() < 0.3 && v < 0.05, "{}: {h} m up, {v} m/s", r.id);
+        assert!(climbs(&r, 49.0 + sure, NATURAL, 0.0).0.abs() < 0.05, "{} does not stand", r.id);
+        // down it goes, whatever it asks for
+        for ask in [0.0, 1.0] { assert!(climbs(&r, 60.0, NATURAL, ask).0 < -3.0, "{} holds on to 60 degrees", r.id) }
+        // and as long as nobody turns the rows, all is as it was
+        assert_eq!(climbs(&r, 60.0, Steep::default(), 1.0).1, climbs(&r, 60.0, Steep { slow: 89.0, most: 90.0, slides: 90.0 }, 1.0).1);
+        assert!(climbs(&r, 60.0, Steep::default(), 1.0).0 > 20.0);
+    }
+    // four legs climb what two do not
+    let l = Library::default();
+    assert!(climbs(&l.row("deer").unwrap(), 49.0, NATURAL, 1.0).0 > 3.0 && climbs(&l.row("walk").unwrap(), 49.0, NATURAL, 1.0).0 < 0.3);
+}
+#[test]
+fn nobody_jumps_up_a_wall_either() {
+    let hill = Plain { slope: 60f64.to_radians().tan(), sea: false };
+    for r in feet() {
+        let mut s = standing([0.0; 3]);
+        // (where their feet are down: a deer leaps three metres high)
+        let mut high = 0f64;
+        for i in 0..600 { step(&r, &mut s, &Intent { fwd: 1.0, boost: true, jump: i % 50 == 0, steep: NATURAL, ..Default::default() }, DT, &hill, false); if s.grounded { high = high.max(s.at[1]) } }
+        println!("JUMPS {}: {high:.2} m up, {:.1} m in the end", r.id, s.at[1]);
+        assert!(high < 1.0 && s.at[1] < 4.0, "{} jumped {high} m up", r.id);
+    }
+}
+#[test]
+fn stairs_and_kerbs_are_no_slopes() {
+    // stairs indoors and steep ones, on their own and slantwise; a kerb; a porch with three steps; a porch that the ground was drawn up to; a bank a metre high
+    let all: [(&str, fn(f64, f64) -> f64); 7] = [
+        ("stairs", |_, z| (-z / 0.28).floor().clamp(0.0, 40.0) * 0.17),
+        ("steep stairs", |_, z| (-z / 0.22).floor().clamp(0.0, 40.0) * 0.21),
+        ("stairs slantwise", |x, z| ((x * 0.6 - z * 0.8) / 0.28).floor().clamp(0.0, 40.0) * 0.17),
+        ("kerb", |_, z| if z < -2.0 { 0.15 } else { 0.0 }),
+        ("porch", |_, z| ((-z - 2.0) / 0.3 + 1.0).floor().clamp(0.0, 3.0) * 0.2),
+        ("ground up to a porch", |_, z| ((-z - 2.0) * 0.9).clamp(0.0, 0.9)),
+        ("bank", |_, z| ((-z - 2.0) * 1.2).clamp(0.0, 1.0)),
+    ];
+    for r in feet() { for (name, ground) in all { for boost in [false, true] {
+        let run = |steep: Steep| {
+            let (mut s, w, mut path) = (standing([0.0, 0.0, 0.1]), Shaped(ground), vec![]);
+            // up, and down again
+            for i in 0..600 { step(&r, &mut s, &Intent { fwd: if i < 300 { 1.0 } else { -1.0 }, boost, steep, ..Default::default() }, DT, &w, false); path.push(s.at) }
+            path
+        };
+        let (plain, steep) = (run(Steep::default()), run(NATURAL));
+        assert!(plain[299][1] > 0.1 || r.body.step < 0.21, "{} does not get up the {name} at all", r.id);
+        assert!(plain == steep, "{} goes otherwise on the {name}: {:?} {:?}", r.id, plain[299], steep[299]);
+    } } }
+}
+
+/// an aircraft that comes at the ground at `down` m/s and `along`, with its nose and its wings so: how damaged it is, and where it ends
+fn comes_down(id: &str, harm: f64, [down, along]: [f64; 2], [pitch, roll]: [f64; 2]) -> (f64, State) {
+    let mut g = Game::bare();
+    g.world.physics.fixed([0.0; 3], ground());
+    g.world.set_mode(id, None).unwrap();
+    g.world.tuned(&mut |o| if o.id() == "aircraft" { o.set("harm", harm) });
+    let r = g.world.rider.as_mut().unwrap();
+    let mut s = State::new([0.0, down / 60.0 * 2.0, 0.0], 0.0);
+    (s.vel, s.speed, s.pitch, s.roll, s.lever) = ([0.0, -down, -along], along, pitch, roll, 0.0);
+    r.state = s;
+    for _ in 0..600 { g.frame(DT); }
+    let s = g.world.rider.as_ref().unwrap().state;
+    (s.damage, s)
+}
+#[test]
+fn a_dive_wrecks_an_aircraft_and_a_landing_does_not() {
+    for (id, along) in [("plane", 30.0), ("jet", 70.0), ("helicopter", 5.0), ("omnicopter", 3.0)] {
+        let say = |what: &str, d: f64| println!("CRASH {id} {what}: damage {d:.2}");
+        let (soft, hard) = (comes_down(id, 1.0, [1.5, along], [0.05, 0.0]).0, comes_down(id, 1.0, [4.5, along], [0.05, 0.1]).0);
+        let rough = comes_down(id, 1.0, [if id == "helicopter" { 14.0 } else { 10.0 }, along], [0.0, 0.0]).0;
+        let (dive, s) = comes_down(id, 1.0, [43.0, 43.0], [-0.78, 0.0]);
+        let side = comes_down(id, 1.0, [4.0, 61.0], [0.0, 1.2]).0;
+        for (w, d) in [("softly", soft), ("hard", hard), ("very hard", rough), ("in a dive at 61 m/s", dive), ("on a wing at 61 m/s", side)] { say(w, d) }
+        assert!(soft == 0.0 && hard == 0.0, "{id} {soft} {hard}");
+        assert!(rough > 0.1 && rough < 1.0, "{id} {rough}");
+        assert!(dive == 1.0 && side == 1.0, "{id} {dive} {side}");
+        assert!(s.grounded && s.speed.abs() < 0.5 && s.effort < 0.05, "{id} goes on: {s:?}");
+        // as it comes, nothing harms it
+        assert_eq!(comes_down(id, 0.0, [43.0, 43.0], [-0.78, 0.0]).0, 0.0);
+    }
+}
+#[test]
+fn whoever_only_holds_the_keys_lands_unharmed() {
+    // straight down with the key for it
+    for id in ["helicopter", "omnicopter"] {
+        let l = Library::default();
+        let r = l.row(id).unwrap();
+        let mut s = State::new([0.0, 60.0, 0.0], 0.0);
+        let (mut most, mut fell) = (0f64, 0f64);
+        for _ in 0..1800 { fell = fell.min(s.vel[1]); step(&r, &mut s, &Intent { lift: -1.0, ..Default::default() }, DT, &FLAT, false); most = most.max(s.strike) }
+        println!("LANDS {id}: at {fell:.1} m/s, strike {most:.2}");
+        assert!(s.grounded && most == 0.0, "{id} {most}");
+    }
+    // over a field that is not flat, along the ground as fast as it takes off
+    for id in ["plane", "jet"] {
+        let l = Library::default();
+        let r = l.row(id).unwrap();
+        let w = Shaped(|x, z| (x / 9.0).sin() * 0.15 + (z / 14.0).sin() * 0.25);
+        let mut s = State::new([0.0, 0.3, 0.0], 0.0);
+        s.grounded = true;
+        let mut most = 0f64;
+        for i in 0..900 { step(&r, &mut s, &Intent { fwd: if i < 500 { 1.0 } else { -1.0 }, ..Default::default() }, DT, &w, false); most = most.max(s.strike) }
+        println!("ROLLS {id}: at {:.1} m/s in the end, strike {most:.2}", s.speed);
+        assert_eq!(most, 0.0, "{id}");
     }
 }
