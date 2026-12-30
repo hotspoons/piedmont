@@ -254,7 +254,7 @@ fn what_is_remembered_has_a_limit() {
 fn what_is_mended_stands_again() {
     use piedmont_engine::arms::Blast;
     // (two that fall, a pole, one that only remembers it and a car; and a tree and a car far off)
-    let woods = vec![oak([0.0, -40.0], 0.2), oak([6.0, -40.0], 0.2), oak([-8.0, -46.0], 0.75), oak([0.0, -240.0], 0.2)];
+    let woods = vec![oak([0.0, -40.0], 0.2), oak([6.0, -40.0], 0.2), oak([-4.0, -46.0], 0.75), oak([0.0, -240.0], 0.2)];
     let mut f = Field::with(&[(Pole, [3.0, -44.0]), (Car, [-3.0, -42.0]), (Car, [4.0, -240.0])], woods);
     let y = f.ground([0.0, -40.0]);
     let b = Blast { reach: 14.0, energy: 3e6, ..f.g.world.arms.numbers.blast };
