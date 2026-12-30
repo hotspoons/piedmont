@@ -27,7 +27,7 @@ fn banked(s0: Spot, p: vec3f, over: f32) -> Bank {
   s.tall = mix(min(s.tall, 0.09), max(s.tall, 0.3 * smoothstep(0.35, 0.6, noise(w * 0.8 + 3.0)) * (1.0 - smoothstep(0.35, 0.8, o))), smoothstep(0.1, 0.25 + 1.6 * s.tall, o));
   s.grass *= grown; s.litter *= grown; s.earth *= grown;
   // (and single tufts of rush out on the mud)
-  let tuft = smoothstep(0.66, 0.74, noise(w * 0.9 + 21.0) * 0.6 + noise(w * 2.3 + 2.0) * 0.4) * smoothstep(-0.05, 0.05, o) * (1.0 - grown);
+  let tuft = smoothstep(0.52, 0.62, noise(w * 0.9 + 21.0) * 0.6 + noise(w * 2.3 + 2.0) * 0.4) * smoothstep(-0.05, 0.05, o) * (1.0 - grown);
   s.grass = max(s.grass, 0.8 * tuft); s.tall = max(s.tall, 0.42 * step(0.02, tuft));
   s.tall = mix(s.tall, 0.85 + 0.55 * noise(w * 0.5 + 9.0), step(0.02, reeds)); s.grass = max(s.grass, 0.85 * reeds);
   return Bank(s, 1.0 - smoothstep(0.0, 0.26, o), 1.0 - smoothstep(0.05, 0.3, o + 0.05), reeds);
