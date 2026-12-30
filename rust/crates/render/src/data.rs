@@ -6,11 +6,7 @@ use std::sync::Arc;
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Corner { pub at: [f32; 3], pub n: [i16; 4], pub uv: [f32; 2] }
-/// A corner of a building; what the last four mean goes by the first number of `kind` (shaders/house.wgsl). `tint` is the
-/// root of the light it sends back: eight bits are too few for the light itself where it is dark.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct House { pub at: [f32; 3], pub n: [i16; 4], pub tint: [u8; 4], pub wall: [f32; 4], pub kind: [f32; 4], pub hill: [f32; 2] }
+pub use piedmont_make::{Block, Corner as House, Lamp};
 /// a direction as the corners have it
 pub fn way(n: [f32; 3]) -> [i16; 4] { let w = |v: f32| (v.clamp(-1.0, 1.0) * 32767.0).round() as i16; [w(n[0]), w(n[1]), w(n[2]), 0] }
 /// one size of a photograph: four bytes a dot, sRGB
@@ -51,11 +47,7 @@ pub struct Way { pub at: [f32; 3], pub n: [i16; 4], pub road: [f32; 4], pub lane
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Wave { pub at: [f32; 3], pub own: [f32; 4], pub uv: [f32; 2] }
-/// What gives light of its own at night. `range`: how far it reaches, m, less than nothing for one that hangs in a room and lights nothing that is always outside; `inner`, `outer`: the cosines between which its beam goes out, less than -1.5 for one that shines all round;
-/// `colour`: what falls on a place a metre off; `glass`: how bright it is to look at, and `wide` across, m: less than nothing where a glass is drawn already, and 0 for none.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct Lamp { pub at: [f32; 3], pub range: f32, pub dir: [f32; 3], pub inner: f32, pub colour: [f32; 3], pub outer: f32, pub glass: [f32; 3], pub wide: f32 }
+
 /// A piece of the ground and what stands on it. `photo`: none keeps the one it has; `cover`: what
 /// grows there (shaders/ground.wgsl), none where nobody knows, which is right for what is never seen near by.
 #[derive(Default)]
@@ -116,10 +108,7 @@ pub struct Puff { pub at: [f32; 3], pub size: f32, pub colour: [f32; 3], pub alp
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Veil { pub at: [f32; 3], pub ink: [f32; 4], pub more: [f32; 4] }
-/// a block to be drawn: a cube of 1 m each way from its middle, turned and stretched (columns), and its colour
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct Block { /* tint's fourth: 0 is the inside of what one sits in, which throws no shadow; such come last */ pub m: [f32; 16], pub tint: [f32; 4] }
+
 /// Left, top, width and height in parts of the picture, and a colour with its cover. `uv`: what of the sheet of letters says how much of it there is, left, top, width and height in dots; no width: all of it.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]

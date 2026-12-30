@@ -10,6 +10,7 @@ Why, and what comes next: [PLAN-RUST-ENGINE.md](../docs/dev/specs/PLAN-RUST-ENGI
 | `crates/app` | **the native game**, `piedmont`: a window or a PNG, keys, pads |
 | `crates/tune` | numbers that can be turned while the game runs, each described beside the code that owns it |
 | `crates/web`, `web` | **the page**: engine and renderer in one wasm, and a small script with the canvas, the keys and `fetch` |
+| `crates/make` | what a maker is asked and what it answers, and the table of who makes what: houses and rooms so far ([docs/dev/makers.md](../docs/dev/makers.md)). It depends on nothing |
 | `crates/render` | the renderer: a device, something to draw on and plain data in. No window, files, threads or clock |
 | `crates/rays` | a second renderer for the same data, off unless asked for: light followed by the card's own ray tracing ([docs/dev/ray-tracing.md](../docs/dev/ray-tracing.md)) |
 | `crates/view` | what the world looks like as that data: light, ground, streets, bridges, houses, trees, grass, water, clouds, power lines, people and cars, the ground out to the horizon, a plain HUD |

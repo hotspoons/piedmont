@@ -330,7 +330,7 @@ mod tests {
         for p in [&a, &b] {
             assert_eq!((p.roads.len(), p.walks.len(), p.buildings.len(), p.land.len()), (1, 1, 1, 1));
             assert_eq!((p.roads[0].name.as_str(), p.roads[0].line.clone(), p.walks[0].marked), ("Main \u{c4} Street", vec![[0.0, 0.0], [100.0, 0.0]], true));
-            assert_eq!(p.roads[0].ends, [([105.4, 0.0], [1.0, 0.0], 9.0)]);
+            assert_eq!(p.roads[0].ends, [crate::ends::End { at: [100.0, 0.0], out: [1.0, 0.0], r: 3.96, circle: false, isle: 0.0 }]);
             assert_eq!(p.trails.iter().map(|t| (t.name.as_str(), t.half)).collect::<Vec<_>>(), [("gravel", 0.7), ("dirt", 0.7), ("rail", 1.7)]);
             assert_eq!(p.pois.iter().map(|p| (p.name.as_str(), p.at, p.trade)).collect::<Vec<_>>(), [("Tea", [3.0, 4.0], true)]);
             assert_eq!((p.lots.len(), p.lots[0].len(), p.lots[0].holes.len()), (1, 3, 1));
