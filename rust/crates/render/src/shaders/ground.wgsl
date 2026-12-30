@@ -18,19 +18,26 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) 
 /// Open water past the map is painted one blue, bluer than any ground (bake/piedmont_bake/outer.py SEA): how much of a dot is that.
 fn painted_sea(c: vec3f) -> f32 { return smoothstep(1.9, 3.2, c.b / max(c.r, 0.002)) * smoothstep(1.02, 1.22, c.b / max(c.g, 0.002)) * (1.0 - smoothstep(0.12, 0.2, c.b)); }
 
+/// What the ground of a shore is made of, wet, and all of its colours: brown mud, clay with rust in it, and sand where the water has washed that out. The one place for a region with other ground.
+/// `px`: metres to a dot; `above`: how high it lies over the water, m, under it less than 0
+fn shore_soil(p: vec3f, n: vec3f, px: f32, above: f32) -> vec3f {
+  let w = p.xz; let dry = smoothstep(-0.03, 0.08, above);
+  let clay = smoothstep(0.45, 0.75, noise(w * 0.13 + 61.0) * 0.6 + noise(w * 0.7 + 17.0) * 0.4);
+  let sand = smoothstep(0.56, 0.7, noise(w * 0.17 + 23.0) * 0.6 + noise(w * 0.9 + 35.0) * 0.4);
+  let mud = stream_bed(p, n, px, 0.6, 0.0) * mix(vec3f(1.12, 0.98, 0.84), vec3f(1.4, 1.03, 0.74), clay * dry);
+  return mix(mud, stream_bed(p, n, px, 0.6, 1.0) * vec3f(0.74, 0.7, 0.6), 0.6 * sand * dry);
+}
 /// The mud of a shore, with what the water left on it. `told`: how high it lies over its pond, as its corners have it; `floor_`: the litter that lies there
 fn shore(p: vec3f, n: vec3f, px: f32, told: f32, floor_: vec3f) -> vec3f {
   let w = p.xz;
   let near_ = 1.0 - smoothstep(0.02, 0.12, px);
-  // mud and clay, brown with a little rust in it, and sand where the water has washed it out (one place for all of a shore's colours: a region with other ground has others)
-  let clay = noise(w * 0.13 + 61.0) * 0.6 + noise(w * 0.7 + 17.0) * 0.4;
-  var mud = stream_bed(p, n, px, 0.6, 0.0) * mix(vec3f(1.12, 0.98, 0.84), vec3f(1.5, 1.02, 0.72), smoothstep(0.45, 0.75, clay));
-  let sand = smoothstep(0.56, 0.7, noise(w * 0.17 + 23.0) * 0.6 + noise(w * 0.9 + 35.0) * 0.4);
-  mud = mix(mud, stream_bed(p, n, px, 0.6, 1.0) * vec3f(0.78, 0.7, 0.58), 0.8 * sand);
+  let stood = over_water(p, told); var mud = shore_soil(p, n, px, stood);
+  // (leaves lie about on all that is dry, in heaps and thinly)
+  mud = mix(mud, floor_, 0.85 * smoothstep(0.44, 0.6, noise(w * 0.45 + 88.0) * 0.55 + noise(w * 1.9 + 12.0) * 0.45) * smoothstep(0.02, 0.12, stood));
   // what the water left on it: lines of twigs and leaves along its edge, pebbles, and hollows that stay dark
   let drift = smoothstep(0.5, 0.72, noise(w * 1.3 + 6.0) * 0.45 + noise(vec2f(over_water(p, told) * 22.0, noise(w * 0.4) * 5.0)) * 0.55);
   // (only as far up and down as it laps)
-  let stood = over_water(p, told); mud = mix(mud, floor_ * 0.8, 0.9 * drift * smoothstep(-0.3, -0.05, stood) * (1.0 - smoothstep(0.5, 0.8, stood)));
+  mud = mix(mud, floor_ * 0.8, 0.9 * drift * smoothstep(-0.3, -0.05, stood) * (1.0 - smoothstep(0.5, 0.8, stood)));
   let hollow = noise(w * 4.3) * 0.5 + noise(w * 11.0) * 0.3 + noise(w * 27.0) * 0.2; mud *= mix(1.0, 0.62 + 0.76 * smoothstep(0.25, 0.7, hollow), near_);
   // (in some places many, of every size, and in others none)
   let many = smoothstep(0.42, 0.75, noise(w * 0.21 + 77.0) * 0.6 + noise(w * 0.8 + 13.0) * 0.4);

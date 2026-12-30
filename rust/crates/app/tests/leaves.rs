@@ -1,7 +1,7 @@
 //! A tree has the same leaves near by, where it is a mesh, and far off, where it is a picture of itself: every kind, in every month.
 use piedmont::{engine::{by_the_sun, files::Work, looks::day_of, site::Site, weather::Choice, Game, Start}, gpu};
 use piedmont_os::{Disk, Place};
-use piedmont_render::{Gpu, Piece, Scene, Tree, COLOR};
+use piedmont_render::{Gpu, Pane, Piece, Scene, Tree, COLOR};
 use piedmont_view::{light::{Season, Sun}, trees::{small, Grove}, Dress};
 
 const PLACE: [f64; 2] = [-76.7, 39.0];
@@ -61,6 +61,49 @@ fn near_and_far_a_tree_has_the_same_leaves() {
         }
     }
     assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// Two who look at one scene from two places: when the season is another, each of them has all of his shadows anew, and nothing of the season before.
+#[test]
+#[ignore = "needs a baked map and a card, or VK_DRIVER_FILES with one of software"]
+fn another_season_is_another_for_everybody_who_looks() {
+    let map = std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/crofton-bowie-md".into());
+    let (site, files): (Site, Place) = piedmont_os::map(&Place::find(&map, None).unwrap()).unwrap();
+    let mut g = Game::new(Start { traffic: 0, at: Some([1200.0, 800.0]), ..Start::default() }, Some(site)).unwrap();
+    g.registry.now = piedmont_os::now;
+    g.ready(true).unwrap();
+    let place = g.world.whereabouts();
+    g.world.date = by_the_sun(day_of(2027, 1, 20), 13.0, place[0]);
+    g.world.weather.choose(Choice::Clear);
+    let high = g.world.ground(1200.0, 800.0).unwrap();
+    let gpu = gpu::open(gpu::instance(gpu::backends(None).unwrap()), None, false).unwrap().0;
+    let mut s = Scene::new(&gpu, COLOR, &piedmont_view::stuff());
+    let size = [480, 300];
+    let mut views = [s.view(&gpu), s.view(&gpu)];
+    let canvas = gpu.canvas([size[0] * 2, size[1]]);
+    let mut seen = |season: usize| {
+        let of = Season::on(season, g.world.date, place);
+        s.keep(|_| false); s.keep_far(|_| false);
+        Dress::new(Box::new(Disk::new(&files, "scene")), of.day, 1).with(&g.world.makers).sync(&gpu, &mut s, g.world.site.as_mut(), true);
+        for (n, v) in views.iter_mut().enumerate() {
+            let c = &mut g.world.camera;
+            (c.eye, c.at, c.up, c.fov) = ([1200.0, high + 40.0, 800.0], if n == 0 { [1200.0, high + 10.0, 700.0] } else { [1110.0, high + 10.0, 755.0] }, [0.0, 1.0, 0.0], 55.0);
+            let pane = Pane { origin: [n as u32 * size[0], 0], size };
+            piedmont_view::draw_in(&gpu, &mut s, v, &mut Sun::of(of), &g.world, None, None, &canvas.create_view(&Default::default()), pane, n == 0);
+            gpu::finish(&gpu).unwrap();
+        }
+        let copy = gpu.copy(&canvas, |_| ());
+        gpu::finish(&gpu).unwrap();
+        copy.rgb().unwrap()
+    };
+    let [winter, summer, again] = [0, 2, 0].map(&mut seen);
+    let wide = size[0] as usize * 2;
+    for n in 0..2 {
+        let apart = |a: &[u8], b: &[u8]| a.chunks_exact(3).zip(b.chunks_exact(3)).enumerate().filter(|(i, (a, b))| (i % wide) / size[0] as usize == n && (0..3).any(|k| a[k].abs_diff(b[k]) > 16)).count() as f64 / f64::from(size[0] * size[1]);
+        let (other, same) = (apart(&winter, &summer), apart(&winter, &again));
+        println!("who looks {n}: summer differs from winter in {other:.3} of his picture, winter from the winter before it in {same:.4}");
+        assert!(other > 0.15 && same < 0.002);
+    }
 }
 
 /// What the game does when another season is chosen in the menu (`Ask::Season`), in the scene it has: summer after winter, and winter again.
