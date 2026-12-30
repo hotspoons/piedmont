@@ -592,7 +592,8 @@ impl<'a> Streets<'a> {
         let last = std::cell::Cell::new((usize::MAX, false));
         let crosses = |w: usize| { if last.get().0 != w { last.set((w, roads.line_of(w, a.at, 12.0).is_none_or(|d| (d[0] * a.dir[0] + d[1] * a.dir[1]).abs() < 0.9) && !opposite(&roads[w], &a, roads[a.who].half, p))) } last.get().1 };
         let other = roads.edge_in(p[0], p[1], TURN, |w| w != a.who && roads[w].kerbed && crosses(w) && !tip(&roads[a.who], &roads[w]) && !apart(&roads[a.who], &roads[w], p));
-        other.filter(|h| h.d > 0.0 && h.d < TURN).map(|b| TURN - (TURN - a.d).long(TURN - b.d))
+        // (nor is there one where the nearer of the two is what ends on the other)
+        other.filter(|h| h.d > 0.0 && h.d < TURN && !opposite(&roads[a.who], h, roads[h.who].half, p)).map(|b| TURN - (TURN - a.d).long(TURN - b.d))
     }
     /// a plain ribbon that ends where a road begins
     async fn strip(&mut self, r: &Road, half: &(dyn Fn(f64) -> f64 + Sync), lift: f64, kind: u8, seed: f64) {
@@ -862,10 +863,10 @@ mod tests {
             // (north is less: the wide one goes up from it)
             let at = |x: f64, y: f64| { let near = town.plan.roads.edge_in(x, y, TURN, |_| true); s.bend([x, y], near).is_some() };
             let past: Vec<bool> = (-12..=12).map(|x| at(f64::from(x), a + 0.9)).collect();
-            (past, at(b + 0.9, -a - 0.9), at(-b - 0.9, -a - 0.9), a < b)
+            (past, at(b + 0.9, -a - 0.9), at(-b - 0.9, -a - 0.9), [a, b])
         };
-        let (past, right, left, narrower) = piedmont_engine::files::Work::new(None, make).make(Ok(vec![])).finish();
-        assert!(narrower && right && left);
+        let (past, right, left, wide) = piedmont_engine::files::Work::new(None, make).make(Ok(vec![])).finish();
+        assert!(wide[0] < wide[1] && right && left, "{wide:?} {right} {left}");
         assert!(past.iter().all(|b| !b), "{past:?}");
     }
     struct Lain { idx: Vec<u32>, ways: Vec<Way> }
