@@ -49,6 +49,7 @@ pub mod race;
 pub mod stunts;
 pub mod papers;
 pub mod regions;
+pub mod outcrops;
 pub mod registry;
 pub mod rides;
 pub mod roads;

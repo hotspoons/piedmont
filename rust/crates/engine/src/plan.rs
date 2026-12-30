@@ -2,7 +2,7 @@
 //! `x` is metres east, `z` metres south. It is read once and shared by whoever stands on it and whoever draws it.
 use piedmont_core::Long;
 use crate::ends::End;
-use crate::{bridge::{Bridges, Deck, Decks}, files::{looked, breath, Work}, lots::{Lot, Paved}, part::{Part, Poi}, power::Power, stand::Stood, tunnel::Dry};
+use crate::{outcrops::Outcrop, bridge::{Bridges, Deck, Decks}, files::{looked, breath, Work}, lots::{Lot, Paved}, part::{Part, Poi}, power::Power, stand::Stood, tunnel::Dry};
 use serde_json::Value;
 use std::{collections::{HashMap, HashSet}, fmt::Write, ops::Deref, sync::Arc};
 
@@ -45,6 +45,10 @@ impl Road {
         for p in &self.line { let _ = write!(out, " {} {}", p[0], 0.0 - p[1]); }
         out.push('\n');
     }
+    /// is it a slip road? (Its rank is half a place under that of its class, less what its length counts, `road`.)
+    pub fn ramp(&self) -> bool { self.rank < 3.6 && (0.05..0.56).contains(&self.rank.rem_euclid(1.0)) }
+    /// a motorway or a trunk road
+    pub fn large(&self) -> bool { self.rank < 1.05 && !self.ramp() && !self.law[2].eq(&0.0) }
     pub fn length(&self) -> f64 { self.line.windows(2).map(|w| (w[1][0] - w[0][0]).long(w[1][1] - w[0][1])).sum() }
 }
 /// `branchLine` of world/farroads.ts, with the widths of tuning.ts: lanes, and a gutter at a kerb or else shoulders
@@ -84,6 +88,8 @@ fn law(b: &Value) -> (String, [f64; 3]) {
     let one = b["oneway"] == true || b["oneway"] == "yes";
     (b["id"].as_str().unwrap_or("").replace(' ', "_"), [b["lanes"].as_f64().unwrap_or(2.0), f64::from(!one), limit])
 }
+/// m from the edge of a ramp, or from a bridge, and from that of a motorway or a trunk road, as far as what was heaped up for them goes
+const FILL: [f64; 2] = [60.0, 25.0];
 /// one of `Ways` near a place: which, how far past the edge of it (less than nothing: on it), the nearest point of its line, the way it runs there, and how far along it that is
 #[derive(Clone, Copy, Debug)]
 pub struct Hit { pub who: usize, pub d: f64, pub to: f64, pub at: P, pub dir: P }
@@ -323,6 +329,8 @@ pub struct Plan {
     /// who is in the buildings
     pub pois: Vec<Arc<Poi>>,
     pub stops: Vec<Stop>,
+    /// steep places, and rock that is marked
+    pub outcrops: Vec<Arc<Outcrop>>,
     pub buildings: Vec<Arc<Building>>, /** which of them stand where, by squares */ homes: HashMap<(i32, i32), Vec<u32>, std::hash::BuildHasherDefault<Mix>>, /** and which reach into each square, with the box round each */ boxes: HashMap<(i32, i32), Vec<(u32, [f64; 4])>, std::hash::BuildHasherDefault<Mix>>, pub floors: Floors, land: Vec<Arc<Land>>,
 }
 /// is the same way in two files? Then one of them is enough
@@ -420,6 +428,9 @@ impl Plan {
         let mut stops: Vec<Stop> = vec![];
         for p in parts { stops.extend(p.stops.iter().filter(|s| (0..2).all(|i| s.at[i] >= lo[i] - 60.0 && s.at[i] <= hi[i] + 60.0) && (parts.len() == 1 || seen.insert([once(&s.at), once(&s.dir)])))) }
         breath().await;
+        let mut outcrops: Vec<Arc<Outcrop>> = vec![];
+        for p in parts { outcrops.extend(p.outcrops.iter().filter(|o| o.near(lo, hi) && (parts.len() == 1 || seen.insert([once(&o.ring[0]), [o.ring.len() as u64, 3]]))).cloned()) }
+        breath().await;
         let mut homes: HashMap<(i32, i32), Vec<u32>, std::hash::BuildHasherDefault<Mix>> = HashMap::default();
         for (i, b) in buildings.iter().enumerate() { homes.entry((square(b.mid[0]), square(b.mid[1]))).or_default().push(i as u32) }
         breath().await;
@@ -435,7 +446,7 @@ impl Plan {
         decks.dry = roads.iter().flat_map(|r| r.low.iter().copied()).collect();
         let floors = Floors::of(buildings.iter().map(|b| &**b));
         breath().await;
-        let mut out = Plan { paved: Paved::of(&lots, lo, hi), lots, pois, stops, buildings, homes, boxes, floors, land, power, stood, decks, ..Plan::default() };
+        let mut out = Plan { paved: Paved::of(&lots, lo, hi), outcrops, lots, pois, stops, buildings, homes, boxes, floors, land, power, stood, decks, ..Plan::default() };
         for (to, from) in [(&mut out.roads, roads), (&mut out.paths, paths), (&mut out.walks, walks), (&mut out.trails, trails)] { *to = Ways::between(from, lo, hi); breath().await }
         out
     }
@@ -474,6 +485,11 @@ impl Plan {
     pub fn edge(&self, x: f64, z: f64) -> Option<f64> { match (self.kerb(x, z), self.paths.edge(x, z, |_| true).map(|h| h.d)) { (Some(a), Some(b)) => Some(a.min(b)), (a, b) => a.or(b) } }
     /// the same within `reach`, which is less work (`Ways::edge_in`)
     pub fn edge_in(&self, x: f64, z: f64, reach: f64) -> Option<f64> { let road = self.kerb_in(x, z, reach); self.paths.edge_in(x, z, road.unwrap_or(reach), |_| true).map(|h| h.d).or(road) }
+    /// Is it at an interchange there: near a ramp or a bridge, or beside a motorway or a trunk road? What is steep there was heaped up.
+    pub fn interchange(&self, x: f64, z: f64) -> bool {
+        let by = |reach: f64, may: &dyn Fn(&Road) -> bool| self.roads.edge_in(x, z, reach, |w| may(&self.roads[w])).is_some_and(|h| h.d < reach);
+        by(FILL[0], &Road::ramp) || by(FILL[1], &Road::large) || self.decks.nearest(x, z, FILL[0]).is_some()
+    }
     /// is it a car park there?
     pub fn parked(&self, x: f64, z: f64) -> bool { self.paved.has(x, z) }
     /// the same of roads alone, whatever drives and alleys there are

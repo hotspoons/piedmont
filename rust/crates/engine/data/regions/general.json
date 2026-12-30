@@ -1,5 +1,6 @@
 {
   "id": "general", "kind": "region", "name": "Anywhere",
+  "slope": { "from": 45.0, "many": 1.0 },
   "bed": {
     "rocky": 0.25, "stones": 1.0,
     "mud": { "dark": "#4d4337", "light": "#65594b", "stain": "#4d4337", "stained": 0.0, "grayed": 0.0, "grain": 0.0 },

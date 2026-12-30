@@ -1,6 +1,6 @@
 //! A piece of what lies on a map: the whole of it, as a small map's manifest has it, or one square kilometre of a large
 //! one, which is a file of its own (`vt/0/<x>_<y>.json`, bake/vtiles.py). `Plan::join` puts pieces together again.
-use crate::{meet::meet, bridge::{Bridges, Deck}, files::breath, lots::Lot, power::Power, stand::Stood, plan::{area, guessed, UNSAID, network_of, road, Building, Crop, Land, Road, Stop, Zone}, water::Wet};
+use crate::{meet::meet, bridge::{Bridges, Deck}, files::breath, lots::Lot, outcrops::Outcrop, power::Power, regions::Regions, stand::Stood, plan::{area, guessed, UNSAID, network_of, road, Building, Crop, Land, Road, Stop, Zone}, water::Wet};
 use serde_json::{Map, Value};
 use std::{collections::HashMap, sync::Arc};
 
@@ -12,6 +12,8 @@ pub struct Part {
     pub roads: Vec<Arc<Road>>, pub paths: Vec<Arc<Road>>, pub walks: Vec<Arc<Road>>, /** trails and railways, by `trail` */ pub trails: Vec<Arc<Road>>, pub lots: Vec<Arc<Lot>>, pub buildings: Vec<Arc<Building>>, pub pois: Vec<Arc<Poi>>, pub land: Vec<Arc<Land>>,
     /// the junctions as the traffic's network reads them, and its water
     pub junctions: String, pub water: Wet,
+    /// steep places, and rock that is marked
+    pub outcrops: Vec<Arc<Outcrop>>,
     /// bridges that no road is on
     pub loose: Vec<Arc<Deck>>, pub power: Power, pub stood: Stood,
     /// where traffic stops at its junctions
@@ -74,7 +76,7 @@ const KINDS: &[(&str, bool, &[&str])] = &[
     ("buildings", false, &["ring", "tags", "rect", "area_m2", "height_m", "height_src", "roof"]),
     ("intersections", false, &["list"]),
     ("driveways", true, &["service", "width_m", "coords"]), ("stubs", false, &["highway", "name", "lanes", "oneway", "service", "width_m", "coords"]), ("sidewalks", true, TRAIL),
-    ("landuse", true, &["class", "crop", "ring"]), ("parking", true, &["kind", "surface", "ring", "holes"]), ("trails", true, TRAIL), ("rail", true, TRAIL), ("water", false, &["lines", "areas"]), ("power", false, &["lines", "supports"]),
+    ("landuse", true, &["class", "crop", "ring"]), ("parking", true, &["kind", "surface", "ring", "holes"]), ("trails", true, TRAIL), ("rail", true, TRAIL), ("water", false, &["lines", "areas"]), ("power", false, &["lines", "supports"]), ("rock", true, &["polygons"]),
     ("pois", false, &["kind", "name", "x", "y"]), ("street", true, &["kind", "x", "y", "tags"]), ("barriers", true, &["kind", "height_m", "material", "coords"]), ("signals", true, &["masts", "signs"]),
 ];
 const TRAIL: &[&str] = &["kind", "width_m", "marked", "surface", "trailblazed", "coords"];
@@ -99,9 +101,12 @@ impl Part {
             "intersections" => { if self.whole { self.stood.take("names", b); self.stops.extend(stops(&b["list"])) } self.junctions += network_of(&serde_json::json!({ "intersections": b })).trim_start_matches("W 3.6\n") }
             "power" => self.power = Power::read(b),
             "water" => self.water = Wet::read(b),
+            "rock" => self.outcrops.extend(b["polygons"].as_array().into_iter().flatten().filter_map(Outcrop::read).map(Arc::new)),
             k => self.stood.take(k, b),
         }
     }
+    /// Asks the region how what lies here looks.
+    pub fn settle(&mut self, r: &Regions) { self.water.settle(r); for o in &mut self.outcrops { Arc::make_mut(o).settle(r) } }
     /// all of a manifest
     pub fn of(m: &Value, up: &Bridges) -> Part {
         let mut p = Part { whole: true, loose: up.loose.clone(), ..Part::default() };
@@ -149,7 +154,7 @@ impl Part {
     pub fn weight(&self) -> u64 {
         let ways: usize = [&self.roads, &self.paths, &self.walks, &self.trails].iter().flat_map(|w| w.iter()).map(|r| 200 + r.line.len() * 16).sum();
         let houses: usize = self.buildings.iter().map(|b| 220 + b.ring.len() * 16 + b.tags.len() * 90).sum();
-        (ways + houses + self.land.iter().map(|l| 100 + l.ring.len() * 16).sum::<usize>() + self.lots.iter().map(|l| l.weight()).sum::<usize>() + self.pois.iter().map(|p| 80 + p.name.len()).sum::<usize>() + self.junctions.len() + self.water.weight() + self.stood.weight()) as u64
+        (ways + houses + self.land.iter().map(|l| 100 + l.ring.len() * 16).sum::<usize>() + self.lots.iter().map(|l| l.weight()).sum::<usize>() + self.pois.iter().map(|p| 80 + p.name.len()).sum::<usize>() + self.junctions.len() + self.water.weight() + self.outcrops.iter().map(|o| 120 + o.ring.len() * 16).sum::<usize>() + self.stood.weight()) as u64
     }
 }
 /// bytes that are read between two breaths: a millisecond of a slow machine
@@ -289,12 +294,12 @@ mod tests {
     const LEFT: &[(&str, &[&str])] = &[
         ("the bake's own notes: where along the first road, who said it, how large", &[
             "branches.s_on_primary", "branches.profile", "branches.closed", "buildings.s", "buildings.lat", "pois.s", "pois.lat", "pois.building", "street.id", "street.z", "trails.id", "trails.source", "rail.id", "rail.source",
-            "sidewalks.source", "sidewalks.road", "sidewalks.side", "parking.name", "parking.area_m2", "parking.z", "parking.inferred", "landuse.name", "landuse.area_m2", "intersections.counts", "water.summary", "water.thresholds", "siblings", "roads", "profile", "network", "ident", "slug",
+            "sidewalks.source", "sidewalks.road", "sidewalks.side", "parking.name", "parking.area_m2", "parking.z", "parking.inferred", "landuse.name", "landuse.area_m2", "intersections.counts", "water.summary", "water.thresholds", "rock.summary", "rock.thresholds", "siblings", "roads", "profile", "network", "ident", "slug",
         ]),
-        ("read elsewhere: site.rs, meet.rs, bridge.rs, the map and its credits", &["spine", "layers", "world", "vt", "frame", "bbox", "lidar", "photos", "geology", "junctions", "structures", "branches.structures", "surface"]),
+        ("read elsewhere: site.rs, meet.rs, bridge.rs, the map and its credits", &["spine", "layers", "world", "vt", "frame", "bbox", "lidar", "photos", "geology", "junctions", "structures", "regions", "branches.structures", "surface"]),
         ("the game in the browser has a use for it, and this engine has none so far (docs/dev/rust-parity.md)", &[
             "branches.end_lanes", "branches.fork_lanes", "branches.over_s", "branches.surface", "buildings.holes", "driveways.surface", "landuse_area", "parking.access", "street.h_m", "signals.bars", "intersections.paint", "sidewalk_zones",
-            "crossings", "masts", "walls", "rock", "cuts", "flora",
+            "crossings", "masts", "walls", "cuts", "flora",
         ]),
     ];
     fn squares(map: &str) -> Vec<String> {
@@ -321,7 +326,7 @@ mod tests {
                 let houses = |p: &Part| p.buildings.iter().map(|b| format!("{:?} {:?}", Building { tags: Default::default(), ..(**b).clone() }, b.tags.iter().collect::<std::collections::BTreeMap<_, _>>())).collect::<String>();
                 // (in whatever order the kinds come; the junctions of a map in one piece are read by `network_of`)
                 let stands = |p: &Part| { let mut s: Vec<_> = p.stood.stands.iter().map(|s| format!("{s:?}")).collect(); s.sort(); s.concat() };
-                let say = |p: &Part| [("roads", format!("{:?}", p.roads)), ("paths", format!("{:?}", p.paths)), ("walks", format!("{:?}", p.walks)), ("trails", format!("{:?}", p.trails)), ("buildings", houses(p)), ("pois", format!("{:?}", p.pois)), ("land", format!("{:?}", p.land)), ("lots", format!("{:?}", p.lots)), ("water", format!("{:?}", p.water)), ("power", format!("{:?}", p.power)), ("stands", stands(p)), ("barriers", format!("{:?}{:?}", p.stood.barriers, p.stood.names))];
+                let say = |p: &Part| [("roads", format!("{:?}", p.roads)), ("paths", format!("{:?}", p.paths)), ("walks", format!("{:?}", p.walks)), ("trails", format!("{:?}", p.trails)), ("buildings", houses(p)), ("pois", format!("{:?}", p.pois)), ("land", format!("{:?}", p.land)), ("lots", format!("{:?}", p.lots)), ("water", format!("{:?}", p.water)), ("power", format!("{:?}", p.power)), ("rock", format!("{:?}", p.outcrops)), ("stands", stands(p)), ("barriers", format!("{:?}{:?}", p.stood.barriers, p.stood.names))];
                 for ((k, x), (_, y)) in say(&a).iter().zip(&say(&b)) { if x != y { *bad.entry(k).or_default() += 1 } }
                 for (k, v) in m.as_object().unwrap() {
                     let Some(read) = KINDS.iter().find(|r| r.0 == k) else { if !left(k) { *unread.entry(k.clone()).or_default() += 1 } continue };

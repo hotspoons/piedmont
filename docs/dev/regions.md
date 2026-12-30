@@ -1,7 +1,7 @@
 # Regions: how nature looks where
 
 Status, 30 December 2026: the files, the lookup and the stream beds are written (`engine/src/regions.rs`), and the bake's side of them.
-Rock on slopes, shore and soil, plants, files of a game and painting are a design so far.
+So is rock on slopes (`engine/src/outcrops.rs`). Shore and soil, plants, files of a game and painting are a design so far.
 
 Nature looks by rules that hold for a region, never by hand for one map. The rules are data files that the
 game reads, so a change of colour needs no new bake. The bake writes what was measured or mapped and says
@@ -22,8 +22,7 @@ Read in the code and counted on the 16 baked maps of 29 December 2026.
   that; they need `water.py` run again.
 - **The engine** paints a bed by one of four kinds (mud, sand, gravel, rock) in fixed colours
   (`render/src/shaders/bed.wgsl`) and lays stones by the same kind (`view/src/props.rs`, `rocks`).
-- **Rock on slopes is not in the engine.** `rock` and `cuts` of the bake are not read (`LEFT` in
-  `engine/src/part.rs`). The TypeScript game puts boulders on every cut face, from 31 degrees, and on every
+- **Rock on slopes** was not in the engine; `cuts` of the bake is still not read. The TypeScript game puts boulders on every cut face, from 31 degrees, and on every
   outcrop, from 40. Of 860 outcrops, 446 have a mean slope under 45 degrees or none written.
 - Trees are chosen by seven regions in code (`view/src/trees/species.rs`), told apart by latitude and longitude.
 
@@ -75,7 +74,8 @@ Within 2 and 3 the more exact file wins too. The general file has every field, s
   has close up. `rocky`: how much of the measured roughness counts, 0 to 1.
   `stones`: how many lie in it against the usual number.
 - `shore`, `soil`: colours. The shore draws on the same colours of mud and sand as the beds (`shore_soil`).
-- `rock`-on-slopes: `slope`, the least in degrees (45), and its colour.
+- `slope`: `from`, the least in degrees at which a steep place is rock (45), and `many`, how many stones it has against the usual.
+  Their colour is that of the ground's rock bed.
 - `plants`: species by share, for woods, streets and low growth.
 
 
@@ -122,9 +122,11 @@ and `unknown_rock` in the summary of `water.json` says for how many streams it w
 
 ## Rock on slopes
 
-- Only where the ground is steeper than 45 degrees.
-- None at an interchange: not near a motorway, a trunk road or their ramps, however steep the fill.
-- What OpenStreetMap marks as rock (`natural=bare_rock`, `cliff`, `scree`, `rock`, `stone`) stays, at any slope.
+- Only on an outcrop of the bake (`rock.polygons`) whose mean slope is over 45 degrees. One without a slope has none.
+- None at an interchange (`Plan::interchange`): not within 60 m of a ramp or a bridge, nor 25 m of a motorway or a trunk road, however
+  steep the fill. The stones of a stream keep to that too.
+- What OpenStreetMap marks as rock (`natural=bare_rock`, `cliff`, `scree`, `rock`, `stone`) stays, at any slope and in any place but on
+  a pavement or in a house. The bake writes it as `marked`; no map baked before 30 December 2026 has any.
 - Soft ground has a bank of earth there and no boulders.
 
 ## Maps that need their streams measured

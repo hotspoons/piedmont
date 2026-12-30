@@ -202,6 +202,7 @@ async fn piece(makers: &Table, t: &Tile, town: &Town, wet: &Wet, grove: &Grove, 
     doing("streams");
     let mut props = crate::brook::cut(t, &town.plan, &s.sunk, &mut ground, &mut idx).await;
     if t.fine { crate::water::shores(t, wet, &mut ground).await }
+    if t.fine { doing("rock"); props.extend(crate::props::outcrops(t, &town.plan).await) }
     doing("houses");
     let mut posts = vec![];
     let (Build { v: mut houses, idx: mut house_idx, deep, fronts, .. }, wires, mut lamps, mut feet, windows, stood) = stands(makers, t, town, logos, &mut posts).await;

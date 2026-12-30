@@ -31,16 +31,16 @@ fn rock_of(unit: &Value) -> Option<&'static str> {
 
 /// one sort of ground as it looks here
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Look { rocky: f64, stones: f64, beds: [[[f32; 4]; 3]; 4] }
+struct Look { rocky: f64, stones: f64, from: f64, many: f64, beds: [[[f32; 4]; 3]; 4] }
 impl Look {
     fn read(v: &Value) -> Look {
         let b = &v["bed"];
         let c = |v: &Value, w: f32| { let [r, g, b] = colour(v).unwrap_or([0.1; 3]); [r, g, b, w] };
-        Look { rocky: b["rocky"].as_f64().unwrap_or(0.0), stones: b["stones"].as_f64().unwrap_or(1.0), beds: BEDS.map(|k| { let b = &b[k]; [("dark", "grayed"), ("light", "grain"), ("stain", "stained")].map(|(k, much)| c(&b[k], b[much].as_f64().unwrap_or(0.0) as f32)) }) }
+        Look { rocky: b["rocky"].as_f64().unwrap_or(0.0), stones: b["stones"].as_f64().unwrap_or(1.0), from: v["slope"]["from"].as_f64().unwrap_or(45.0), many: v["slope"]["many"].as_f64().unwrap_or(0.0), beds: BEDS.map(|k| { let b = &b[k]; [("dark", "grayed"), ("light", "grain"), ("stain", "stained")].map(|(k, much)| c(&b[k], b[much].as_f64().unwrap_or(0.0) as f32)) }) }
     }
     fn mix(&self, o: &Look, t: f64) -> Look {
         let m = |a: f64, b: f64| a + (b - a) * t;
-        Look { rocky: m(self.rocky, o.rocky), stones: m(self.stones, o.stones), beds: std::array::from_fn(|k| std::array::from_fn(|c| std::array::from_fn(|i| m(f64::from(self.beds[k][c][i]), f64::from(o.beds[k][c][i])) as f32))) }
+        Look { rocky: m(self.rocky, o.rocky), stones: m(self.stones, o.stones), from: m(self.from, o.from), many: m(self.many, o.many), beds: std::array::from_fn(|k| std::array::from_fn(|c| std::array::from_fn(|i| m(f64::from(self.beds[k][c][i]), f64::from(o.beds[k][c][i])) as f32))) }
     }
 }
 /// `#rrggbb` as light
@@ -56,7 +56,8 @@ fn clean(v: &mut Value, id: &str, notes: &mut Vec<String>) {
         Value::Null => {}
         _ => { notes.push(format!("region {id}: {at} is not understood and left out")); *o = Value::Null }
     };
-    drop(v, "", &|k, v| match k { "id" | "kind" | "in" | "name" | "climate" => v.is_string(), "where" | "rock" | "province" => v.is_array(), "bed" => v.is_object(), _ => false });
+    drop(v, "", &|k, v| match k { "id" | "kind" | "in" | "name" | "climate" => v.is_string(), "where" | "rock" | "province" => v.is_array(), "bed" | "slope" => v.is_object(), _ => false });
+    if v.get("slope").is_some() { drop(&mut v["slope"], "slope.", &|k, v| match k { "from" => within(v, 90.0), "many" => within(v, 10.0), _ => false }) }
     if v.get("bed").is_none() { return }
     drop(&mut v["bed"], "bed.", &|k, v| match k { "rocky" => within(v, 1.0), "stones" => within(v, 10.0), _ => BEDS.contains(&k) && v.is_object() });
     for k in BEDS { if v["bed"].get(k).is_some() { drop(&mut v["bed"][k], &format!("bed.{k}."), &|k, v| match k { "dark" | "light" | "stain" => colour(v).is_some(), "stained" | "grayed" | "grain" => within(v, 1.0), _ => false }) } }
@@ -95,6 +96,9 @@ const DEGREE: f64 = 111.2;
 /// what a stream is told of its bed: which sort of ground, how much of a measured roughness counts there, how many stones lie in it
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bed { pub group: u8, pub rocky: f64, pub stones: f64 }
+/// what a steep place is told: from how many degrees on it is rock, how many stones it has against the usual, and their colour, as light
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Slope { pub from: f64, pub many: f64, pub tint: [f64; 3] }
 /// a sort of ground, or some of one and some of another in quarters; none: what the region says
 type Sort = (Option<usize>, Option<usize>, u8);
 pub struct Regions {
@@ -188,6 +192,11 @@ impl Regions {
         // (what nobody knows never makes a bed rockier than the bake took it for)
         Bed { group: g as u8, rocky: if known.is_some() { l.rocky } else { l.rocky.min(counted) }, stones: l.stones }
     }
+    /// A steep place, by the same ground as a stream there has.
+    pub fn slope(&self, rock: Option<&str>, at: [f64; 2]) -> Slope {
+        let l = &self.groups[usize::from(self.bed(rock, 0.0, at).group)].1;
+        Slope { from: l.from, many: l.many, tint: std::array::from_fn(|i| f64::from(l.beds[3][0][i] + l.beds[3][1][i]) / 2.0) }
+    }
     /// the names of the sorts of ground this map can show, for whoever wants to know
     pub fn shown(&self) -> Vec<String> { let name = |g: Option<usize>| g.map_or("region", |g| &self.grounds[g].id).to_string(); self.groups.iter().map(|((a, b, t), _)| if *t > 0 { format!("{} and {}/4 {}", name(*a), t, name(*b)) } else { name(*a) }).collect() }
     pub fn table(&self) -> Table { std::array::from_fn(|i| self.groups.get(i / 4).unwrap_or(&self.groups[0]).1.beds[i % 4]) }
@@ -205,7 +214,7 @@ mod tests {
         assert_eq!(Regions::default().notes, Vec::<String>::new());
         let g: Value = serde_json::from_str(FILES[0]).unwrap();
         for k in BEDS { for c in ["dark", "light", "stain"] { assert!(colour(&g["bed"][k][c]).is_some(), "{k} {c}") } for much in ["stained", "grayed", "grain"] { assert!(g["bed"][k][much].is_number(), "{k} {much}") } }
-        assert!(g["bed"]["rocky"].is_number() && g["bed"]["stones"].is_number());
+        assert!(g["bed"]["rocky"].is_number() && g["bed"]["stones"].is_number() && g["slope"]["from"].is_number() && g["slope"]["many"].is_number());
         assert!(FILES.iter().all(|t| serde_json::from_str::<Value>(t).unwrap()["id"].is_string()));
     }
     #[test]

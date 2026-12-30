@@ -331,7 +331,7 @@ impl Site {
         let own: Vec<_> = m["regions"].as_array().into_iter().flatten().map(|f| (crate::regions::By::Plugin, f.clone())).collect();
         let regions = Arc::new(Regions::of([n(&a["lon"]), n(&a["lat"])], bbox_, &m["geology"]["units"], &own));
         let mut base = Part::of(&m, &up);
-        base.water.settle(&regions);
+        base.settle(&regions);
         let base = Arc::new(base);
         let cells = (!there.is_empty()).then(|| Cells { size: vt["size_m"].as_f64().unwrap_or(1000.0), dir: vt["dir"].as_str().unwrap_or("vt/0").into(), base: base.clone(), up: up.clone(), there, have: BTreeMap::new(), out: BTreeSet::new(), near: None, making: false, laid: false, net: None, netting: false });
         let wet = Arc::new(base.water.clone());
@@ -677,7 +677,7 @@ impl Site {
                 if r.is_err() && c.have.get(&k).is_some_and(|p| p.whole) { return false }
                 // (one that cannot be read is empty until it can be)
                 let mut p = r.unwrap_or_else(|e| { self.broken.insert((k.0 as u32, k.1 as u32), e); Part { whole: true, ..Part::default() } });
-                p.water.settle(&self.regions);
+                p.settle(&self.regions);
                 if whole || !c.have.get(&k).is_some_and(|p| p.whole) { c.have.insert(k, Arc::new(p)); }
                 return true;
             }

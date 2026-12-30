@@ -319,6 +319,44 @@ def measure(site_dir: Path, dtm_override: Path | None = None, chm_override: Path
     return out
 
 
+#: what OpenStreetMap calls rock: it stays rock in the game, whatever its slope (docs/dev/regions.md)
+MARKED = ("bare_rock", "scree", "cliff", "rock", "stone")
+
+
+def with_marked(rock: dict | None, site_dir: Path) -> dict | None:
+    """What was measured and what is marked, together; without an `osm.geojson` that can be read, what was measured."""
+    try:
+        site = json.loads((site_dir / "site.json").read_text())
+        found = json.loads((site_dir / "osm.geojson").read_text())["features"]
+        from shapely.ops import transform
+
+        from .geo import Frame
+
+        frame, (ox, oy) = Frame.at(site["lon"], site["lat"]), site["frame"]["origin"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print(f"  rock    nothing marked could be read: {exc!r}", flush=True)
+        return rock
+    marked = []
+    for f in found:
+        kind = (f.get("properties") or {}).get("natural")
+        if kind not in MARKED or not f.get("geometry"):
+            continue
+        try:
+            g = transform(lambda x, y, z=None: frame.from_wgs(x, y), shape(f["geometry"]))
+            if g.geom_type in ("Point", "LineString", "MultiLineString"):
+                g = g.buffer(1.5 if g.geom_type == "Point" else 2.0, quad_segs=2)
+            for k, p in enumerate(q for q in getattr(g, "geoms", [g]) if q.geom_type == "Polygon" and q.area > 0.0):
+                marked.append({"id": f"marked-{f.get('id') or len(marked)}-{k}", "ring": [[round(x - ox, 1), round(y - oy, 1)] for x, y in p.exterior.coords[:-1]], "area_m2": round(p.area, 1), "marked": True, "kind": kind})
+        except Exception as exc:  # one odd shape is no reason to have none
+            print(f"  rock    a marked {kind} is left out: {exc}", flush=True)
+    if not marked:
+        return rock
+    out = dict(rock or {"thresholds": _thresholds(), "polygons": [], "summary": {}})
+    out["polygons"] = [*out["polygons"], *marked]
+    out["summary"] = {**out["summary"], "marked": len(marked)}
+    return out
+
+
 def _thresholds() -> dict:
     return {"slope_min_deg": SLOPE_MIN_DEG, "relief_min_m": RELIEF_MIN, "relief_window_m": RELIEF_WIN, "bare_chm_m": BARE_CHM, "area_min_m2": AREA_MIN}
 

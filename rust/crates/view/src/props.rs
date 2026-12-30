@@ -91,7 +91,7 @@ pub fn rocks(beds: &Beds, plan: &Plan, points: &[[f32; 3]], each: f64) -> Vec<Th
         if c > 0.2 * each { continue }
         let Some(n) = beds.near(x, z).filter(|n| n.whole >= 1.0 && n.share() > 0.25) else { continue };
         let wild = (0.35 + n.rough / 9.0 + n.slope * 12.0).min(1.8);
-        if c >= MANY[usize::from(n.bed.min(3))] * n.stones * wild * each || plan.edge_in(x, z, 1.0).is_some_and(|d| d < 1.0) { continue }
+        if c >= MANY[usize::from(n.bed.min(3))] * n.stones * wild * each || plan.edge_in(x, z, 1.0).is_some_and(|d| d < 1.0) || plan.interchange(x, z) { continue }
         let (a, b) = (chance(z, x + 7.0), chance(x + 31.0, z));
         // many small and few big; the big ones where it is wild, and none wider than a third of the stream
         let size = if n.bed == 3 { 0.4 + 1.9 * a * a * wild } else { 0.2 + 0.5 * a * a }.min(0.3 + n.half * 0.6);
@@ -101,6 +101,20 @@ pub fn rocks(beds: &Beds, plan: &Plan, points: &[[f32; 3]], each: f64) -> Vec<Th
     out.sort_by(|a, b| b.0.total_cmp(&a.0));
     out.truncate(MOST);
     out.into_iter().map(|o| o.1).collect()
+}
+
+/// The rock of steep places and what the map marks as rock, as far as it is on this tile (outcrops.rs of the engine).
+pub async fn outcrops(t: &Tile, plan: &Plan) -> Vec<Thing> {
+    let mut out = vec![];
+    for o in &plan.outcrops {
+        breath().await;
+        for s in o.stones(plan) {
+            if t.ground(s.at[0], s.at[1]).is_none() { continue }
+            let Some(y) = t.beside(s.at[0], s.at[1]) else { continue };
+            out.push(put(models().kit.rocks[(s.own * 997.0) as usize % 4], [s.at[0], y - 0.12 * s.size, s.at[1]], s.own * 6.283, [s.size; 3], s.tint))
+        }
+    }
+    out
 }
 
 /// looking at a bearing, clockwise from north

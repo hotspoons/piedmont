@@ -455,7 +455,7 @@ FEATURE_FILTERS = [
     # maps 1 963 street trees, 191 lamps, 272 benches, 82 bins, 128 bollards, 36 flagpoles and
     # ~90 statues in 1.2 km — and until 2026-12-07 no subway entrance at all, because only
     # `way[railway]` was asked for
-    'node[natural~"^(tree|shrub)$"]',
+    'node[natural~"^(tree|shrub|rock|stone)$"]',
     "node[power]",
     'node[highway~"^(street_lamp|traffic_signals|motorway_junction|crossing|stop|give_way|bus_stop)$"]',
     "node[barrier]",
