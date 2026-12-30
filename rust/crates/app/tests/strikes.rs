@@ -2,7 +2,7 @@
 //! same on a flat one, from everywhere, is engine/tests/strikes.rs.
 use piedmont::{engine::{car::V, clock::Times, modes::place::From, solid::foot, stand::Post, Game, Start}, gpu};
 use piedmont_os::{Disk, Place};
-use piedmont_render::{Scene, COLOR};
+use piedmont_render::{way, Corner, Foot, Part, Photo, Piece, Scene, Tree, COLOR};
 use piedmont_view::{light::{Sun, SEASONS}, Dress};
 use std::time::Instant;
 const DT: f64 = 1.0 / 60.0;
@@ -229,4 +229,31 @@ fn many_missiles_into_a_town() {
         assert_eq!(s.standing(), whole, "not all of it is drawn again");
         assert!(g.world.solid.gone.is_empty() && s.gone.is_empty() && g.world.solid.wreck.all.is_empty() && g.world.standing.loose.is_empty());
     }
+}
+/// A piece of the map can be there and not be drawn, for coarser ground lies over it. A tree that is broken goes from it too, and once
+/// it is repaired that piece is made anew like the others: it would have come back without its tree.
+#[test]
+#[ignore = "needs a card, or VK_DRIVER_FILES with one of software"]
+fn what_is_repaired_stands_also_where_nothing_was_drawn() {
+    let (gpu, _) = gpu::open(gpu::instance(gpu::backends(None).unwrap()), None, false).unwrap();
+    let mut s = Scene::new(&gpu, COLOR, &piedmont_view::stuff());
+    let (seen, veiled, at) = ((1, 1), (1, 2), [80, 0]);
+    let piece = || Piece {
+        ground: vec![Corner { at: [0.0; 3], n: way([0.0, 1.0, 0.0]), uv: [0.0; 2] }; 3], idx: vec![0, 1, 2], photo: Some(Photo::default()),
+        trees: vec![Tree { at: [8.0, 0.0, 0.0], tall: 10.0, set: [0; 4], turn: [0; 2], lean: [0; 2] }], feet: vec![Foot { at, part: Part::Tree(0) }], ..Piece::default()
+    };
+    for k in [seen, veiled] { s.put(&gpu, k, &piece()) }
+    assert_eq!(s.standing()[0], 2);
+    s.veil(&[veiled].into());
+    s.lose(&gpu, at);
+    s.veil(&Default::default());
+    assert_eq!(s.standing()[0], 0, "it is gone from both");
+    s.veil(&[veiled].into());
+    s.raise(&[at]);
+    // (as `Dress` does it)
+    let anew = s.stale();
+    assert_eq!(anew, [seen, veiled].into(), "these are made anew");
+    for k in anew { s.put(&gpu, k, &piece()) }
+    s.veil(&Default::default());
+    assert_eq!(s.standing()[0], 2, "and it stands on both");
 }
