@@ -96,6 +96,12 @@ def trim(site: Path, to: Path) -> Path:
     p = m["layers"]["pyramid"]
     out = to / "sites" / m["slug"] / "web"
     shutil.rmtree(out, ignore_errors=True)
+    if set(m) <= {*READ, "layers", "geology", "flora"}:
+        # It is trimmed already, and goes along as it is: a second time would take away far ground, as the squares that the
+        # ground round the map has too are no longer in its list, and what can be seen is reckoned from those.
+        shutil.copytree(web, out)
+        no_logos(out)
+        return out
     out.mkdir(parents=True)
     past, theirs = web / "outer" / "index.json", set()
     if past.exists():
