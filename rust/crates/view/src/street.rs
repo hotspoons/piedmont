@@ -856,7 +856,7 @@ impl<'a> Streets<'a> {
                     let y = self.high(q)? + lift + up;
                     Some(self.corner(q, y, [0.0, 1.0, 0.0], [o, s, 9.0, 9.0], [1e4, 0.37, 1.0, 1.0], [WALK, PAVEMENT, 0, 0]))
                 }).collect();
-                if let (Some((a, _)), Some(b)) = (&was, &row) && (bare || was.as_ref().is_some_and(|w| w.1)) { for c in 0..across { self.quad([a[c], a[c + 1], b[c], b[c + 1]]) } }
+                if let (Some((a, open)), Some(b)) = (&was, &row) { if bare || *open { for c in 0..across { self.quad([a[c], a[c + 1], b[c], b[c + 1]]) } } }
                 was = row.filter(|_| self.mine(p)).map(|r| (r, bare));
             }
         }
