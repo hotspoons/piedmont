@@ -501,7 +501,7 @@ pub(crate) use timing::town;
 #[cfg(test)]
 pub(crate) async fn houses(makers: &Table, t: &Tile, town: &Town) -> (Vec<piedmont_render::House>, Vec<([u64; 2], [u32; 2])>) { let (b, .., stood) = stands(makers, t, town, None, &mut vec![]).await; (b.v, stood) }
 #[cfg(test)]
-mod timing {
+pub(crate) mod timing {
     use super::*;
     use std::time::Instant;
     /// Where the ground is laid bare because its photograph is pale (`paved` in shaders/spot.wgsl), and trees were measured in the
