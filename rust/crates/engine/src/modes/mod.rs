@@ -210,7 +210,8 @@ fn legs(m: &Leg, body: &Body, s: &mut State, c: &Intent, dt: f64, w: &dyn Around
     let (mut vx, mut vz) = (sin(go) * want, -cos(go) * want);
     let mut by = m.accel * (if s.grounded { 1.0 } else { 0.15 }) * dt;
     let mut down = 0.0;
-    if c.steep != Steep::default() && !s.wet && w.support(s.at[0], s.at[2], s.at[1] + body.step).is_some_and(|y| s.at[1] - y < body.height) {
+    // (nor does anybody leap up it: a deer comes three and a half metres off the ground)
+    if c.steep != Steep::default() && !s.wet && w.support(s.at[0], s.at[2], s.at[1] + body.step).is_some_and(|y| s.at[1] - y < 4.0) {
         let (g, sure) = (hill(s, body, w), if m.base > 0.0 { SURE } else { 0.0 });
         let t = hypot(g[0], g[1]);
         let (way, a, hold) = (hypot(vx, vz), atan(t), c.steep.slides + sure);

@@ -379,7 +379,7 @@ pub fn hang(g: &mut Game, open: impl FnOnce(Rc<Link>, &mut dyn Door) -> Result<B
             // what the script did to them, or what it was shown
             let s = &mut r.state;
             (s.at, s.vel, s.yaw, s.pitch, s.roll, s.look, s.speed) = ([n[0], n[2], -n[1]], [n[13], n[14], n[15]], n[28], n[11], n[12], [n[26], n[27]], n[4]);
-            r.want = Intent { fwd: n[29], side: n[30], strafe: n[31], turn: n[32], lift: n[33], nose: n[34], boost: n[35] > 0.5, jump: n[36] > 0.5, quick: Some(n[38]).filter(|q| q.is_finite()) };
+            r.want = Intent { fwd: n[29], side: n[30], strafe: n[31], turn: n[32], lift: n[33], nose: n[34], boost: n[35] > 0.5, jump: n[36] > 0.5, quick: Some(n[38]).filter(|q| q.is_finite()), ..Intent::default() };
             r.moved = n[49] > 0.5;
             return
         }
