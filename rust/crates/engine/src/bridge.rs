@@ -27,7 +27,7 @@ impl Row { /** so many metres to the right */ pub fn across(&self, o: f64) -> P 
 pub enum On { Road, Path, Rail }
 /// `s`: from where to where along its road; `walk`: a walk's width on its left and right; `under`: where along it there is a hill over it, for one that is a tunnel
 #[derive(Clone, Debug)]
-pub struct Deck { pub road: String, pub on: On, pub s: P, pub rows: Vec<Row>, pub half: f64, pub off: f64, pub walk: P, pub work: Work, pub under: Option<P> }
+pub struct Deck { pub road: String, pub on: On, pub s: P, pub rows: Vec<Row>, pub half: f64, pub off: f64, pub walk: P, pub work: Work, pub under: Option<P>, /** how high over a tunnel's road the lowest street passes at either end of it */ pub over: P }
 impl Deck {
     pub fn has(&self, s: f64) -> bool { s > self.s[0] && s < self.s[1] }
     /// has it left the ground there? (Before a tunnel its road is its own already, and yet no grass grows on it.)
@@ -55,7 +55,7 @@ impl Bridges {
                 let line: Vec<(P, f64)> = b["line"].as_array().into_iter().flatten().map(|c| ([n(&c[0]), -n(&c[1])], n(&c[2]))).collect();
                 if line.len() < 2 { continue }
                 let on = if b["on"] == "rail" { On::Rail } else { On::Path };
-                let mut d = Deck { road: b["id"].as_str().unwrap_or("").into(), on, s: [0.0, f64::MAX], rows: rows(&line, 0.0), half: b["width"].as_f64().unwrap_or(3.0).max(1.2) / 2.0, off: 0.0, walk: [0.0; 2], work: Work::default(), under: None };
+                let mut d = Deck { road: b["id"].as_str().unwrap_or("").into(), on, s: [0.0, f64::MAX], rows: rows(&line, 0.0), half: b["width"].as_f64().unwrap_or(3.0).max(1.2) / 2.0, off: 0.0, walk: [0.0; 2], work: Work::default(), under: None, over: [f64::MAX; 2] };
                 d.work = work(&d, &[b], "", out.up);
                 out.loose.push(Arc::new(d));
             }
@@ -104,14 +104,14 @@ impl Bridges {
             let part = part(w);
             if part.len() < 2 { continue }
             let line: Vec<_> = part.iter().map(|a| (a.0, a.2 + self.up)).collect();
-            r.decks.push(Arc::new(Deck { road: r.id.clone(), on: On::Road, s: [part[0].1, part[part.len() - 1].1], rows: rows(&line, part[0].1), half: r.half, off: r.off, walk: [0.0; 2], work: Work::default(), under: Some(u) }));
+            r.decks.push(Arc::new(Deck { road: r.id.clone(), on: On::Road, s: [part[0].1, part[part.len() - 1].1], rows: rows(&line, part[0].1), half: r.half, off: r.off, walk: [0.0; 2], work: Work::default(), under: Some(u), over: u.map(|s| b["over_s"].as_array().into_iter().flatten().filter(|o| (n(&o[0]) - s).abs() < 0.5).map(|o| n(&o[1])).fold(f64::MAX, f64::min)) }));
         }
         for w in whole {
             let part = part(w);
             if part.len() < 2 { continue }
             let of = |k: usize| said.iter().filter(|q| q.s[0] < w[1] && q.s[1] > w[0]).map(|q| q.walk[k]).fold(0.0, f64::max);
             let line: Vec<_> = part.iter().map(|a| (a.0, a.2 + self.up)).collect();
-            let mut d = Deck { road: r.id.clone(), on: On::Road, s: [part[0].1, part[part.len() - 1].1], rows: rows(&line, part[0].1), half: r.half, off: r.off, walk: [of(0), of(1)], work: Work::default(), under: None };
+            let mut d = Deck { road: r.id.clone(), on: On::Road, s: [part[0].1, part[part.len() - 1].1], rows: rows(&line, part[0].1), half: r.half, off: r.off, walk: [of(0), of(1)], work: Work::default(), under: None, over: [f64::MAX; 2] };
             let recs: Vec<&Value> = said.iter().filter(|q| q.s[0] < w[1] && q.s[1] > w[0]).map(|q| &q.rec).collect();
             d.work = work(&d, &recs, b["highway"].as_str().unwrap_or(""), self.up);
             r.decks.push(Arc::new(d));

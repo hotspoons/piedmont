@@ -4,6 +4,7 @@
 //! a roof, with lamps, and a headwall round the hole. Two roads that share a tunnel have no wall between them.
 use crate::{bridge::{Deck, Decks, Row}, bridgework::Face, plan::Plan, site::SEA, water::fall};
 use piedmont_core::Long;
+use serde_json::Value;
 
 type P = [f64; 2];
 type S = [f64; 3];
@@ -77,6 +78,57 @@ pub(crate) fn dry(line: &[(P, f64, f64)], up: f64, half: f64, over: impl Fn(f64)
     out.into_iter().map(|d| d.0).collect()
 }
 
+/// m: this far below the middle of a street its ground is still its own
+const UNDER: f64 = 0.4;
+/// Beside a circle above all, streets pass over the way into a tunnel, where the ground is cut open: whoever was on one fell in. So each end of a tunnel is told
+/// how high over its road the lowest of them lies (`over_s`), and the cut stays below that. `roads`: as the map writes them.
+pub(crate) fn streets_over(roads: &mut [Value]) {
+    let n = |v: &Value| v.as_f64().unwrap_or(0.0);
+    let spans = |b: &Value, k: &str| -> Vec<P> { b[k].as_array().into_iter().flatten().map(|e| [n(&e[0]), n(&e[1])]).collect() };
+    if roads.iter().all(|b| spans(b, "under_s").is_empty()) { return }
+    // its points, with how far along and how high each is
+    let line = |b: &Value| {
+        let mut out: Vec<(P, f64, f64)> = vec![];
+        for c in b["coords"].as_array().into_iter().flatten() {
+            let (p, Some(y)) = ([n(&c[0]), -n(&c[1])], c[2].as_f64()) else { return vec![] };
+            let s = out.last().map_or(0.0, |l| l.1 + (p[0] - l.0[0]).long(p[1] - l.0[1]));
+            out.push((p, s, y))
+        }
+        out
+    };
+    let lines: Vec<_> = roads.iter().map(line).collect();
+    let wide: Vec<f64> = roads.iter().zip(&lines).map(|(b, l)| if l.len() < 2 { 0.0 } else { let r = crate::plan::road(b, l.iter().map(|p| p.0).collect()); r.half + r.off.abs() }).collect();
+    // where each is on no ground of its own
+    let off: Vec<Vec<P>> = roads.iter().map(|b| ["under_s", "elev_s"].iter().flat_map(|k| spans(b, k)).collect()).collect();
+    for i in 0..roads.len() {
+        let l = &lines[i];
+        if l.len() < 2 { continue }
+        let mut said = vec![];
+        for s in spans(&roads[i], "under_s").into_iter().flatten() {
+            let k = l.partition_point(|a| a.1 < s).clamp(1, l.len() - 1);
+            let (a, b) = (l[k - 1], l[k]);
+            let t = ((s - a.1) / (b.1 - a.1).max(1e-6)).clamp(0.0, 1.0);
+            let (p, y) = ([a.0[0] + (b.0[0] - a.0[0]) * t, a.0[1] + (b.0[1] - a.0[1]) * t], a.2 + (b.2 - a.2) * t);
+            let e = (b.1 - a.1).max(1e-6);
+            let d = [(b.0[0] - a.0[0]) / e, (b.0[1] - a.0[1]) / e];
+            let mut least = f64::MAX;
+            for (j, o) in lines.iter().enumerate() { if j != i { for w in o.windows(2) {
+                let (reach, half) = (CUT + wide[j], wide[i] + LEDGE + wide[j]);
+                if (0..2).any(|k| w[0].0[k].min(w[1].0[k]) > p[k] + reach + half || w[0].0[k].max(w[1].0[k]) < p[k] - reach - half) { continue }
+                for m in 0..=((w[1].1 - w[0].1).ceil() as usize) {
+                    let t = (m as f64 / (w[1].1 - w[0].1).max(1e-6)).min(1.0);
+                    let q = [0, 1].map(|k| w[0].0[k] + (w[1].0[k] - w[0].0[k]) * t - p[k]);
+                    let (s, h) = (w[0].1 + (w[1].1 - w[0].1) * t, w[0].2 + (w[1].2 - w[0].2) * t - y);
+                    let near = (q[0] * d[0] + q[1] * d[1]).abs() < reach && (q[1] * d[0] - q[0] * d[1]).abs() < half;
+                    if near && h > ROOM_LEAST + 0.3 && !off[j].iter().any(|u| s > u[0] && s < u[1]) { least = least.min(h) }
+                }
+            } } }
+            if least < f64::MAX { said.push(serde_json::json!([s, least])) }
+        }
+        if !said.is_empty() { roads[i]["over_s"] = Value::Array(said) }
+    }
+}
+
 fn at(d: &Deck, s: f64) -> Row {
     let last = d.rows.len() - 1;
     let k = d.rows.partition_point(|q| q.s < s).clamp(1, last);
@@ -99,8 +151,10 @@ pub(crate) fn mouths(all: &Decks) -> Vec<Mouth> {
         let (q, [l, r]) = (at(d, s), sides(d));
         let [a, b] = d.under.unwrap_or(d.s);
         let inner = (s + way * CUT).clamp(a, b);
-        let m = Mouth { at: q.across((l + r) / 2.0), way: q.d.map(|v| v * way), y: q.y, slope: (at(d, inner).y - q.y) / (inner - s).abs().max(1.0), half: (r - l) / 2.0, high: ROOM, long: [0.0, CUT] };
-        [m, Mouth { high: HEAD + 1.0, long: [-CUT, 0.0], ..m }]
+        // (a street that passes over the hole keeps the ground it lies on)
+        let lid = (d.over[usize::from(way < 0.0)] - UNDER).max(ROOM_LEAST);
+        let m = Mouth { at: q.across((l + r) / 2.0), way: q.d.map(|v| v * way), y: q.y, slope: (at(d, inner).y - q.y) / (inner - s).abs().max(1.0), half: (r - l) / 2.0, high: ROOM.min(lid), long: [0.0, CUT] };
+        [m, Mouth { high: (HEAD + 1.0).min(lid), long: [-CUT, 0.0], ..m }]
     }).collect::<Vec<_>>()).collect()
 }
 /// where its lamps hang, in pairs, and the way the road runs there
@@ -198,7 +252,7 @@ pub(crate) fn shape(plan: &Plan, d: &Deck, mine: &dyn Fn(usize) -> bool, ground:
 mod tests {
     use super::*;
     use crate::{bridge::Bridges, plan::Road};
-    use serde_json::{json, Value};
+    use serde_json::json;
     fn hill(p: P) -> Option<f64> { Some(if (100.0..200.0).contains(&p[0]) { 14.0 } else { 5.0 }) }
     fn plan() -> Plan {
         let b = json!({ "id": "r1", "highway": "primary", "under_s": [[100.0, 200.0]], "coords": (0..31).map(|i| [f64::from(i) * 10.0, 0.0, 5.0]).collect::<Vec<_>>() });
@@ -224,6 +278,24 @@ mod tests {
         assert_eq!(m.iter().filter_map(|m| m.from_inside([95.0, 6.0, 0.0])).count(), 1);
         assert!(p.decks.roofed(150.0, 1.0, 6.5) && !p.decks.roofed(95.0, 1.0, 6.5) && !p.decks.roofed(150.0, 1.0, 14.5));
         assert!(cut([102.0, 9.0, 1.0]) && cut([98.0, 6.0, 1.0]) && cut([98.0, 13.0, 1.0]) && !cut([102.0, 14.0, 1.0]) && !cut([102.0, 9.0, 6.0]) && !cut([110.0, 9.0, 0.0]));
+    }
+    #[test]
+    fn a_street_that_passes_over_the_way_in_keeps_its_ground() {
+        let across = |x: f64, y: f64| json!({ "id": format!("a{x}"), "highway": "residential", "lanes": 2, "coords": [[x, -50.0, y], [x, 50.0, y]] });
+        // one at its end, 6 m up; one that is far off; one that crosses it as low as it lies
+        let mut all = vec![
+            json!({ "id": "r1", "highway": "primary", "lanes": 2, "under_s": [[40.0, 100.0]], "coords": (0..21).map(|i| [f64::from(i) * 10.0, 0.0, 0.0]).collect::<Vec<_>>() }),
+            across(106.0, 6.0), across(150.0, 5.5), across(36.0, 0.0),
+        ];
+        streets_over(&mut all);
+        assert_eq!(all[0]["over_s"], json!([[100.0, 6.0]]));
+        assert!(all[1..].iter().all(|b| b["over_s"].is_null()));
+        let mut r = crate::plan::road(&all[0], (0..21).map(|i| [f64::from(i) * 10.0, 0.0]).collect());
+        crate::bridge::Bridges::default().of(&all[0], &mut r);
+        let m = Decks::new(r.decks.clone()).mouths;
+        // out there it is open for whoever drives, and not up to the street; at the other end it is as high as ever
+        assert!(m.iter().any(|m| m.has([104.0, 4.0, 0.0])) && !m.iter().any(|m| m.has([104.0, 5.8, 0.0])));
+        assert!(m.iter().any(|m| m.has([36.0, 5.8, 0.0])));
     }
     #[test]
     fn nothing_stands_in_its_way() {
