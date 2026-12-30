@@ -431,7 +431,8 @@ fn ahead(lane: &[Pose], from: usize, metres: f64, way: V) -> V {
 }
 impl Car {
     /// Turns the car for a surface that looks `up`, where its wheels cannot, and presses it on: `align` a spring, `pull` in m/s² (`Vehicle.stick`).
-    pub fn stick(&self, p: &mut Physics, up: V, dt: f64, strength: f64, align: f64, pull: f64) {
+    /// `with`: how the surface itself turns under it, rad/s. Whatever turns with a loop is not held back.
+    pub fn stick(&self, p: &mut Physics, up: V, dt: f64, strength: f64, align: f64, pull: f64, with: V) {
         /// how much of the turning is left while all four wheels stand: more of it fights the tyres, which is a brake
         const FLOOR: f64 = 0.12;
         let u = turn(self.pose(p).1, [0.0, 1.0, 0.0]);
@@ -441,7 +442,7 @@ impl Car {
         let to = |v: V| Vector::new(v[0] as f32, v[1] as f32, v[2] as f32);
         if sin > 1e-6 {
             let (n, w, gain) = (axis.map(|v| v / sin), b.angvel(), align * strength * (FLOOR + (1.0 - FLOOR) * (1.0 - down)));
-            let along = f64::from(w.x) * n[0] + f64::from(w.y) * n[1] + f64::from(w.z) * n[2];
+            let along = dot(less([w.x, w.y, w.z].map(f64::from), with), n);
             let k = (sin.atan2(dot(u, up)) * gain - along * gain * 0.35) * mass * dt;
             b.apply_torque_impulse(to(n.map(|v| v * k)), true)
         }
@@ -546,9 +547,15 @@ pub(crate) fn hold(w: &mut World, dt: f64) {
     let up = ahead(lane, i, (c.state.speed.abs() * AHEAD[0]).clamp(AHEAD[1], AHEAD[2]), [f[0], -f[2], f[1]]);
     let up = [up[0], up[2], -up[1]];
     let under = { let u = frame(&lane[i]).1; [u[0], u[2], -u[1]] };
+    // (how it turns: from here to the next place of the way, as fast as that is come to)
+    let (a, b) = (i.saturating_sub(1), (i + 1).min(lane.len() - 1));
+    let v = c.velocity(&w.physics);
+    let fast = dot([v[0], -v[2], v[1]], lane[i].way) / long(less(lane[b].at, lane[a].at)).max(0.01);
+    let with = cross(frame(&lane[a]).1, frame(&lane[b]).1).map(|v| v * fast);
+    let with = [with[0], with[2], -with[1]];
     let World { car: Some(c), physics, .. } = w else { return };
     if d < HOLD { c.stands_on = Some(under) }
-    c.stick(physics, up, dt, strength, ALIGN, (PULL * (1.0 - up[1]).clamp(0.0, 2.0)).min(9.81 * 2.5))
+    c.stick(physics, up, dt, strength, ALIGN, (PULL * (1.0 - up[1]).clamp(0.0, 2.0)).min(9.81 * 2.5), with)
 }
 
 #[cfg(test)]

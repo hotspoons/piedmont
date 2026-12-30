@@ -130,9 +130,7 @@ fn table() {
         let (s, p) = (&c.spec, &c.profile);
         println!("{v}: {:.0} kg, {:.1} x {:.1} x {:.1}, wheelbase {:.1}; springs {} over {} m, power {:.1} to {:.0} m/s, drag {}, rolling {}, fan {}, downforce {}, body friction {:?}", s.mass, s.half_length * 2.0, s.half_width * 2.0, s.half_height * 2.0, s.wheelbase, p.suspension_stiffness, p.suspension_travel, p.power_per_kg, p.top_speed, p.drag_per_kg, p.rolling_per_kg, p.fan_per_kg, p.downforce_per_kg, p.chassis_friction);
         for (name, f, speeds) in courses().into_iter().filter(|c| only.is_empty() || only == c.0) { for &fast in &speeds { for (off, coast) in [(0.0, true), (0.0, false), (1.5, false)] {
-            *piedmont_engine::car::TOOK.lock().unwrap() = [0.0; 8];
             let d = drive(v, &f, fast, off, coast);
-            { let t = *piedmont_engine::car::TOOK.lock().unwrap(); println!("  took: springs and tires {:.0}, stops {:.0}, slide {:.0}, air {:.0}, fan {:.0}", t[0], t[1], t[2], t[3], t[4]); }
             println!("  {name:9} {fast:2.0} m/s {} {off:.1} off: {} damage {:.2}, dents {:2} deep in {:2}, {:3} blows to {:.2} m/s; {:.1} m high at {:.1}, up again {:.2}, out at {:.1}, lost up {:.0} and in all {:.0} J/kg of {:.0}", if coast { "coasts" } else { "driven" }, if d.through { "through," } else { "NOT THROUGH," }, d.damage, d.dent, d.places, d.blows, d.hardest, d.high, d.top, d.bounce, d.end, d.lost_up, d.lost, fast * fast / 2.0);
         } } }
     }
