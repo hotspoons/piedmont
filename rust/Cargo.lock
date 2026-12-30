@@ -2893,6 +2893,7 @@ dependencies = [
  "piedmont-make",
  "piedmont-os",
  "piedmont-tune",
+ "piedmont-world",
  "rapier3d",
  "serde_json",
  "wide",
@@ -3076,6 +3077,15 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "wgpu",
+]
+
+[[package]]
+name = "piedmont-world"
+version = "0.0.0"
+dependencies = [
+ "flate2",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

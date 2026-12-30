@@ -10,6 +10,7 @@ description = "The game itself outside a page: the loop, its subsystems and thei
 piedmont-make = { path = "../make" }
 piedmont-tune = { path = "../tune" }
 piedmont-core = { path = "../core" }
+piedmont-world = { path = "../world" }
 # the version whose TypeScript package (0.21.0) the page has: crates/engine/tests/car.rs holds one to the other
 rapier3d = { version = "=0.36.1", features = ["enhanced-determinism"] }
 serde_json = { version = "1", features = ["preserve_order"] }

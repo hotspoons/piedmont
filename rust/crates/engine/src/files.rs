@@ -66,7 +66,7 @@ pub struct Work<T> {
     make: Box<dyn FnOnce(Result<Vec<u8>, String>) -> Making<T> + Send>,
 }
 impl<T> Work<T> {
-    pub fn new<F: Future<Output = T> + Send + 'static>(name: Option<String>, make: impl FnOnce(Result<Vec<u8>, String>) -> F + Send + 'static) -> Self { Work { name, off: 1e6, left: None, make: Box::new(move |b| Making(Box::pin(make(b)))) } }
+    pub fn new<F: Future<Output = T> + Send + 'static>(name: Option<String>, make: impl FnOnce(Result<Vec<u8>, String>) -> F + Send + 'static) -> Self { let of = name.clone(); Work { name, off: 1e6, left: None, make: Box::new(move |b| Making(Box::pin(async move { make(crate::blocks::proven(of.as_deref(), b).await).await }))) } }
     pub fn first(self) -> Self { self.off(0.0) }
     pub fn off(self, off: f64) -> Self { Work { off, ..self } }
     pub fn unless(self, left: impl Fn() -> bool + Send + 'static) -> Self { Work { left: Some(Box::new(left)), ..self } }

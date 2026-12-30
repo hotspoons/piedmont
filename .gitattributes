@@ -8,3 +8,6 @@
 apps/game/public/assets/*.glb filter=lfs diff=lfs merge=lfs -text
 apps/game/public/surfaces/**/*.jpg filter=lfs diff=lfs merge=lfs -text
 apps/game/public/surfaces/**/*.png filter=lfs diff=lfs merge=lfs -text
+
+# compared to the byte, and named by their hash
+rust/crates/world/example/** -text

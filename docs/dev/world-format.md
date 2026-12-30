@@ -1,6 +1,6 @@
 # The world's files: one world, read in pieces
 
-Status: **being built.** The interface of section 9 is there, with today's maps behind it; reader and writer of the blocks are not. Format name `piedmont-world-1`. Today's maps are `manifest.json` maps; section 9 says how both are read.
+Status: **being built.** The interface of section 9 is there, with today's maps behind it; reader and writer of the blocks are in `rust/crates/world`, not yet joined to the engine. The files to the byte: [world-tables.md](world-tables.md). Format name `piedmont-world-1`. Today's maps are `manifest.json` maps; section 9 says how both are read.
 
 **The rule everything here follows:** no file, and nothing in memory, may grow with the size of the world. What a player loads depends on what is near them. A test holds the engine to it (`rust/crates/engine/tests/no_whole_world.rs`).
 
@@ -68,7 +68,7 @@ A block describes one tile's five levels below it.
 | `over` | z10, z7, z4 | ready times between a cell's edge points, for long ways |
 | `names` | z9, z4 | place search: streets and shops of a region, towns of a large one |
 
-**Lines** (roads, walks, water, rail, power) are **cut exactly at the tile's edge.** Both neighbours have the edge point. There is no margin: whoever builds a tile already waits for what lies within 200 m, and joins the pieces by id.
+**Lines** (roads, walks, water, rail) are **cut exactly at the tile's edge.** Both neighbours have the edge point. There is no margin: whoever builds a tile already waits for what lies within 200 m, and joins the pieces by id. A power line is cut at its supports instead.
 
 **Areas** (woods, ponds, lots) are cut as well. A side made by the cut is marked, so that no shore or fence is drawn there.
 
@@ -83,7 +83,7 @@ A block describes one tile's five levels below it.
 - **Id:** (way, first node, last node), in OSM numbers. If a way passes both nodes twice in that order, a count is added.
 - **A piece in a tile has:** the stretch's id, `s` at its start, the stretch's `s` at both ends, and the facts of its way (name, number, class, lanes, one-way, speed).
 - **`s` is metres from the start of the OSM way.** Everything measured along a road uses it: profile, junctions, dead ends, bridges, what passes over and under. Dashes run on over nodes and tile edges. They may break where one OSM way ends and the next begins.
-- **What is judged over a road's whole length is baked, not worked out by the reader.** Today the engine finds out for itself whether nine tenths of a road have a pavement, which gives it kerbs, and which roads bend to meet (`meet.rs`). With a piece in hand it would answer differently in each tile. A piece also says how far its end is from the next junction, for arrows.
+- **What is judged over a road's whole length is baked, not worked out by the reader.** Today the engine finds out for itself whether nine tenths of a road have a pavement, which gives it kerbs (baked per stretch), and which roads bend to meet (`meet.rs`). With a piece in hand it would answer differently in each tile. A piece also says how far its end is from the next junction, for arrows.
 - **"Runs on into"** is written at each node, by a rule that looks only at the ways at that node (name, number, class, angle). The reader joins what it has loaded.
 - **The drawn curve** at a way's end is smoothed with the next way, so a block reads that one too.
 
@@ -105,10 +105,10 @@ A block describes one tile's five levels below it.
 - `1` becomes `2` only when tiles or positions mean something else. A new root beside the old one, `world-2.json`, then serves both games from one `by/`.
 
 ```json
-{ "format": "piedmont-world-1", "needs": [], "grid": { "scheme": "geo-quadtree", "zmax": 14, "steps": 1048576 },
+{ "format": "piedmont-world-1", "needs": ["draft-2"],
   "heights": "NAVD88", "made": "2027-01-01T00:00:00Z",
-  "blocks": { "4/9_4": "0f3a…" }, "tiles": { "0/0_0": { "ground": "77c1…", "map": "a9d0…" } },
-  "starts": [ { "name": "Crofton", "lon": -76.683, "lat": 39.004 } ], "credits": "c41b…" }
+  "tiles": { "0/0_0": { "low": -3000, "step": 10000, "flags": 0, "files": { "ground": ["77c1…", 48211], "map": ["a9d0…", 90112] } } },
+  "starts": [ { "name": "Crofton", "lon": -76.683, "lat": 39.004 } ], "layers": [], "credits": [] }
 ```
 
 ## 9. Today's maps during the change
@@ -125,14 +125,14 @@ Two tiles baked on different days by different machines fit because each of thes
 | at the edge | why both have the same |
 |---|---|
 | position | whole numbers on one lattice |
-| ids | OSM numbers, whole ways read past the edge |
-| ground | the row of heights on the edge comes from the survey alone; grading round a road uses the pinned heights below |
+| ids | OSM numbers, whole ways read past the edge; what the bake makes up is written by one tile only |
+| ground | both write the edge a second time, in millimetres and by one rule (`edge.bin`, world-tables.md, section 6); grading round a road uses the pinned heights below |
 | road heights | **pinned** at agreed places near the edge |
 | what stands on the edge | written into both, built by the tile of its middle |
 
 **Pinning.** The bake solves all road heights of a block together. Places where a road lies on measured ground, clear of bridges, tunnels and crossings, are held at the survey's height. That depends only on the lidar near by, so the neighbour pins the same number. Where there is none near the edge, as on a long viaduct, both blocks are solved together.
 
-**A bake block is one z11 tile,** about 7.6 x 9.8 km. It reads its own square and a margin, takes in every bridge and tunnel that reaches into it whole, and writes only its own tiles, finished. **No step sees the whole world.** A small last job makes the coarser tiles and the blocks over what changed.
+**A bake block is one z11 tile,** about 7.6 x 9.8 km. It reads its own square and **2 km round it**, takes in every bridge and tunnel that reaches into it whole, and writes only its own tiles, finished. What needs a thing whole (the area of a forest, the length of a way) may read that one thing further out; those facts are marked in world-tables.md, section 8. **No step sees the whole world.** A small last job makes the coarser tiles and the blocks over what changed.
 
 **When the source has changed between two bakes** (a road moved in OSM, a newer survey), the edge may not fit. Each tile says the date of its sources. The publisher compares the edges of what it replaces, and asks for the neighbour to be baked again if they differ.
 
@@ -169,8 +169,12 @@ One player is a list of one and a single group. The interfaces are made for the 
 
 ## 13. Still to be measured
 
-1. **The margin for heights.** With 400 m, heights came out 0.1 to 0.3 m off the whole-map solve in five places. That is not good enough. 1.5 km plus pins is a guess; 0.5, 1, 2 and 4 km are to be compared.
-2. **Sidewalks** are guessed from neighbouring streets over many hops, with no limit. They need one that fits in the margin.
+1. **The margin: decided, 2 km of data round a block for everything, plus pins.** What is known:
+   - **Heights:** on four block edges of dc-beltway with 0.5, 1, 2 and 4 km, neighbours agree within 1 cm at every margin, with crossings in the same order. At 0.5 km a block takes 1 to 5 s and under 1 GB; at 2 km that was not reported.
+   - **Heights, crossings and joints** per block equal those of the whole map on crofton-bowie-md with 1 km. dc-beltway is still being measured.
+   - **Sidewalks** need 1.5 km.
+   - Inside a block of dc-beltway 0.03 to 0.2 % of the points differ from the whole-map solve by more than 1 cm, at most by 0.36 m, whatever the margin. The cause is not known.
+2. **Sidewalks** are guessed along streets for up to 1,500 m. That is what sets the margin at 2 km. The limit has to stay below it.
 3. **Sizes** of blocks and `graph` tiles are worked out from today's maps, not measured on written files.
 4. **Whole-site checks** of the bake (road levels, lidar and travel audits, medians, logos) have to be made per block.
 
