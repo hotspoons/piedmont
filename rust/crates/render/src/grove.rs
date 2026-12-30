@@ -17,7 +17,7 @@ const PLAIN: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 #[derive(Clone, Copy)]
 struct Flora { eye: [f32; 4], view: [f32; 4], sun: [f32; 4], kinds: [[f32; 4]; KINDS * 2] }
 #[derive(Clone)]
-struct Up { corners: wgpu::Buffer, idx: wgpu::Buffer, small: bool, leaf_to: [u32; 4], bark: u32, bark_to: [u32; 4], coarse: u32, coarse_to: [u32; 4], size: [f32; 2] }
+struct Up { corners: wgpu::Buffer, idx: wgpu::Buffer, small: bool, leaf_to: [u32; 4], bark: u32, bark_to: [u32; 4], coarse: u32, coarse_to: [u32; 4], size: [f32; 2], soon: f32, rows: bool }
 impl Up {
     fn leaf(&self, share: usize) -> std::ops::Range<u32> { 0..self.leaf_to[share] }
     /// a branch a dot or two wide needs no roundness
@@ -27,7 +27,7 @@ impl Up {
 pub struct Grove {
     /// at so many dots a metre a mesh has become a card (`flora.view.y`)
     pub swap: f32,
-    layout: wgpu::BindGroupLayout, own: wgpu::BindGroup, table: wgpu::Buffer, told: Flora, sampler: wgpu::Sampler,
+    layout: wgpu::BindGroupLayout, own: wgpu::BindGroup, table: wgpu::Buffer, told: Flora, /** how many of the low plants there are, and to how far off: 1 is all */ pub low: f32, sampler: wgpu::Sampler,
     /// the sheets: of leaves, what lies beside them, of bark, of colours, and the two of the trees' pictures
     sheets: [wgpu::Texture; 6], kinds: Vec<Option<Up>>, weight: u64,
     leaf: wgpu::RenderPipeline, wood: wgpu::RenderPipeline, card: wgpu::RenderPipeline, cast: [wgpu::RenderPipeline; 3], bake: [wgpu::RenderPipeline; 2], half: (wgpu::RenderPipeline, wgpu::BindGroupLayout),
@@ -96,8 +96,8 @@ impl Grove {
             card: kit.pipeline(d, "card.wgsl", How { own: own_, buffers: &card, soft: true, ..Default::default() }),
             cast: [shade.pipe(d, "treecast.wgsl", &["LEAF"], Some(&layout), &mesh, true), shade.pipe(d, "treecast.wgsl", &[], Some(&layout), &mesh, true), shade.pipe(d, "treecast.wgsl", &["CARD"], Some(&layout), &card, true)],
             bake: [two(&["LEAF"], &baking, &mesh[..1], true), two(&[], &baking, &mesh[..1], true)], half: (two(&["HALF"], &[Some(&half)], &[], false), half),
-            told: Flora { eye: [0.0; 4], view: [1000.0, 8.0, 0.35, 0.0], sun: [0.0, 1.0, 0.0, 0.0], kinds: [[0.0; 4]; KINDS * 2] },
-            layout, own, table, sampler, sheets, kinds: vec![None; b.kinds.min(KINDS)], weight, rows: Room::default(), cast_rows: Room::default(), near: vec![], casts: Default::default(),
+            told: Flora { eye: [0.0; 4], view: [1000.0, 8.0, 0.35, 0.0], sun: [0.0, 1.0, 0.0, 0.0], kinds: std::array::from_fn(|i| if i % 2 == 1 { [0.0, 0.0, 1.0, 0.0] } else { [0.0; 4] }) },
+            layout, own, table, low: 1.0, sampler, sheets, kinds: vec![None; b.kinds.min(KINDS)], weight, rows: Room::default(), cast_rows: Room::default(), near: vec![], casts: Default::default(),
         }
     }
     fn group(d: &wgpu::Device, layout: &wgpu::BindGroupLayout, table: &wgpu::Buffer, sampler: &wgpu::Sampler, sheets: &[wgpu::Texture; 6], cards: &[wgpu::Texture]) -> wgpu::BindGroup {
@@ -125,8 +125,8 @@ impl Grove {
             if short.len() % 2 == 1 { short.push(0) }
             let idx = if small { bytes(&short) } else { bytes(&t.idx) };
             self.weight += (idx.len() + core::mem::size_of_val(&t.corners[..])) as u64;
-            self.kinds[*k] = Some(Up { corners: buffer(bytes::<Sprig>(&t.corners), wgpu::BufferUsages::VERTEX), idx: buffer(idx, wgpu::BufferUsages::INDEX), small, leaf_to: t.leaf_to, bark: t.bark, bark_to: t.bark_to, coarse: t.coarse, coarse_to: t.coarse_to, size: [t.height, t.radius] });
-            (self.told.kinds[k * 2], self.told.kinds[k * 2 + 1]) = ([t.height, t.radius, p.row as f32, p.bark as f32], [p.share, 1.0, 0.0, 0.0]);
+            self.kinds[*k] = Some(Up { corners: buffer(bytes::<Sprig>(&t.corners), wgpu::BufferUsages::VERTEX), idx: buffer(idx, wgpu::BufferUsages::INDEX), small, leaf_to: t.leaf_to, bark: t.bark, bark_to: t.bark_to, coarse: t.coarse, coarse_to: t.coarse_to, size: [t.height, t.radius], soon: p.soon, rows: p.rows });
+            (self.told.kinds[k * 2], self.told.kinds[k * 2 + 1]) = ([t.height, t.radius, p.row as f32, p.bark as f32], [p.share, 1.0, p.soon, f32::from(u8::from(p.rows))]);
         }
         g.queue.write_buffer(&self.table, 0, bytes(&[self.told]));
         self.photograph(g, p);
@@ -175,8 +175,9 @@ impl Grove {
         let at = eye.eye.map(|v| v as f32);
         let px = high as f32 / (2.0 * (eye.fov.to_radians() / 2.0).tan() as f32);
         self.told.eye = [at[0], at[1], at[2], (seconds % 3600.0) as f32];
-        self.told.view = [px, self.swap, 0.35, 0.0];
+        self.told.view = [px, self.swap, 0.35, self.low];
         self.told.sun = sun;
+        for i in 0..self.kinds.len() { if let Some(s) = self.kinds[i].as_ref().map(|k| k.soon) { self.told.kinds[i * 2 + 1][2] = self.soon(s) } }
         g.queue.write_buffer(&self.table, 0, bytes(&[self.told]));
         let reach = self.reach(px);
         let (mut near, mut cast): (Vec<(u32, Tree)>, [Vec<(u32, Tree)>; 2]) = Default::default();
@@ -186,13 +187,15 @@ impl Grove {
             if d > reach || t.tall <= 0.0 { continue }
             let kind = t.set[0] as usize;
             let Some(Some(k)) = self.kinds.get(kind) else { continue };
+            // (as `spared` of shaders/flora.wgsl has it for the pictures of them)
+            if k.soon > 1.0 && self.low < 1.0 { let own = f32::from(t.set[2]) / 255.0; let far = if k.rows { (4.0 * self.low).min(1.0) } else { self.low * (0.7 + 0.3 * own) }; if d > crate::scene::LOW * far || !k.rows && own > self.low { continue } }
             let wide = k.size[1] * t.tall / k.size[0] * f32::from(t.turn[1]) / 65535.0 * 4.0;
             let ball = ([t.at[0], t.at[1] + t.tall / 2.0, t.at[2]], t.tall / 2.0 + wide);
             // (one that has fallen lies anywhere round its foot)
             let ball = if t.lean == [0; 2] { ball } else { (t.at, t.tall + wide) };
             for (c, to) in cast.iter_mut().enumerate() { if shade.holds(c, ball) { to.push((kind as u32, *t)) } }
             if !in_view(sight, ball) { continue }
-            let dots = px / d.max(0.1) * (0.88 + 0.24 * f32::from(t.set[2]) / 255.0);
+            let dots = px / d.max(0.1) * (0.88 + 0.24 * f32::from(t.set[2]) / 255.0) / self.soon(k.soon);
             if dots < self.swap * 0.88 { continue }
             let of = |full: f32, thin: f32, least: f32| { let k = (least + (1.0 - least) * ((dots - thin) / (full - thin)).clamp(0.0, 1.0)) * 1.12 + 0.004; [0.13, 0.25, 0.5].iter().position(|b| k <= *b).map_or(0, |i| 3 - i) as u32 };
             near.push(((kind as u32) << 4 | of(17.0, 8.5, 0.3) << 2 | of(45.0, 10.0, 0.12), *t));
@@ -210,6 +213,8 @@ impl Grove {
         }
         self.cast_rows.fill(g, &rows);
     }
+    /// so many times nearer than a tree a kind is let go: a low plant sooner still where fewer are wanted
+    fn soon(&self, s: f32) -> f32 { if s > 1.0 { s / self.low.clamp(0.25, 1.0) } else { s } }
     /// how far a tree is a mesh, or throws its shadow as one
     fn reach(&self, px: f32) -> f32 { (px / self.swap * 1.12 / 0.88).max(130.0) }
     /// how far that is in a picture `high` dots high
