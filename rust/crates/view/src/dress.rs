@@ -656,7 +656,18 @@ pub(crate) mod timing {
     fn no_piece_holds_its_breath() {
         let map = std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/crofton-md".into());
         let mut s = piedmont_os::site(std::path::Path::new(&map)).unwrap();
-        s.settle(0.0, 0.0);
+        // the middle of the map; and where most of its brooks with measured banks run together, within 2.5 km of there
+        let brooks: Vec<[f64; 2]> = s.wet.streams.iter().filter(|b| b.banks.is_some()).flat_map(|b| b.pts.iter().map(|p| [p[0], -p[1]])).filter(|p| p[0].hypot(p[1]) < 2500.0).collect();
+        let round = |a: &[f64; 2]| brooks.iter().filter(|b| (a[0] - b[0]).hypot(a[1] - b[1]) < 300.0).count();
+        let brook = brooks.iter().step_by(8).max_by_key(|a| round(a)).copied();
+        for (what, at) in [("in the middle", Some([0.0; 2])), ("by the brooks", brook)] {
+            let Some(at) = at else { println!("AT no brooks here"); continue };
+            println!("AT {what}, {at:.0?}");
+            timed(&map, &mut s, at);
+        }
+    }
+    fn timed(map: &str, s: &mut Site, at: [f64; 2]) {
+        s.settle(at[0], at[1]);
         let town = (!s.pieces()).then(|| Arc::new(Town::new(s.plan.clone())));
         let grove = Arc::new(Grove::of(s.place));
         let (mut most, mut sums) = (0f64, [(0, 0.0, 0.0); 2]);
