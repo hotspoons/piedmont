@@ -32,7 +32,7 @@ pub(super) fn page(p: &mut Page, f: &Face, m: &mut Motion, hand: f32) {
         if let Some((spot, dots)) = p.shown.chart {
             let (px, py) = (spot[0] * w, spot[1] * h);
             if !vehicles { let k = ((map[3] - map[1]) / 420.0).clamp(0.55, 1.0); pin(p, px, py, f.nav.iter().find(|i| i.pic.is_some()).and_then(|i| i.pic).or_else(|| icon("playing")), k) }
-            if map[3] - map[1] > 400.0 { scale(p, dots / p.b.u) }
+            if map[3] - map[1] > if vehicles { 640.0 } else { 400.0 } { scale(p, dots / p.b.u) }
         }
         if let Some(s) = p.note(f) { label(p, map, s) }
     }
@@ -160,7 +160,7 @@ fn road(p: &mut Page, f: &Face, m: &mut Motion, hand: f32, [x0, y0, sw, sh]: At,
     p.disc(x, here, 22.5, PAPER);
     p.disc(x, here, 20.5, RED);
     if let Some(c) = p.of(&f.nav[f.at]) { p.sign(x, here, c, 25.0, PAPER) }
-    if let Some(i) = f.nav.get(f.at).filter(|i| !i.value.is_empty()) { let s = p.cut(&i.value, 17.0, READ, right - x - 55.0); p.say(x + 55.0, here + (step * 0.8).min(40.0), &s, 17.0, READ, BROWN); }
+    if let Some(i) = f.nav.get(f.at).filter(|i| !i.value.is_empty()) { let s = p.cut(&i.value, 17.0, READ, right - x - 55.0); p.say(x + 55.0, here + (step * 0.8).min(40.0).max(large * 0.34 + 20.0), &s, 17.0, READ, BROWN); }
 }
 /// the vehicles, as a map explains its signs
 fn key(p: &mut Page, f: &Face, m: &mut Motion, [x0, y0, sw, sh]: At, low: bool) {

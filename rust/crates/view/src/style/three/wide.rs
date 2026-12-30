@@ -97,6 +97,8 @@ fn over(p: &mut Page, f: &Face, k: f32, edge: f32, head: f32, right: f32, wide: 
     let (foot, em) = (head * 0.65, 34.0 * k.max(0.75));
     p.fill([0.0, 0.0, wide, head], NIGHT);
     let title = f.pane.as_ref().filter(|_| f.row.is_some()).map_or(&f.title, |p| &p.title);
+    // (all of it stays on the bar: past its end there may be a white sky)
+    let em = em * ((right - edge) / p.caps_wide(title, em, SLIM, 1.5).max(1.0)).min(1.0);
     let more = p.caps_wide(title, em, SLIM, 1.5) + 34.0;
     let most = right - edge - more;
     let mut place = p.cut(&f.place.to_uppercase(), em, SLIMMER, most * 0.9);
