@@ -57,7 +57,7 @@ fn turned(v: vec2f, a: f32) -> vec2f { let c = cos(a); let s = sin(a); return ve
     // some seats read
     glow = glass * (0.45 + 0.55 * step(0.4, fract(sin(floor(v.win.x) * 12.9) * 43758.5)));
   }
-  let c = lit(s, v.at, sunlit(v.at, s.n)) + shown(vec3f(1.0, 0.78, 0.5) * glow * night * 0.5 + vec3f(0.25, 0.3, 0.32) * v.more.z * night * 0.12);
+  let c = lit(s, v.at, sunlit(v.at, s.n)) + shown(vec3f(1.0, 0.78, 0.5) * glow * night * 0.5 + vec3f(0.25, 0.3, 0.32) * v.more.z * night * 0.025);
   let a = v.show * through(v.clip, far, true);
   if (a < 0.004) { discard; }
   return vec4f(hazed(c, v.at), a);
@@ -93,7 +93,7 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) 
 }
 #else
 struct V { @builtin(position) clip: vec4f, @location(0) on: vec2f, @location(1) @interpolate(flat) light: vec4f }
-/// at.w: how many dots it is wide
+/// at.w: how many dots it is wide; round that a faint glow, so that it has no edge
 @vertex fn vertex(@builtin(vertex_index) i: u32, @location(0) at: vec4f, @location(1) light: vec4f) -> V {
   let q = vec2f(f32((0x1au >> i) & 1u), f32((0x34u >> i) & 1u)) * 2.0 - 1.0;
   let to = frame.eye.xyz - at.xyz; let far = length(to);
@@ -101,13 +101,13 @@ struct V { @builtin(position) clip: vec4f, @location(0) on: vec2f, @location(1) 
   let high = frame.haze.y; let a = max(at.y - frame.haze.z, 0.0); let b = max(frame.eye.y - frame.haze.z, 0.0); let ea = exp(-a / high);
   let mean = select(ea, (ea - exp(-b / high)) * high / (b - a), abs(b - a) > 1.0);
   // (a hand nearer than the skin it sits on)
-  let p = at.xyz + to * min(0.5, 0.6 / max(far, 1.0)) + (normalize(frame.right.xyz) * q.x + normalize(frame.up.xyz) * q.y) * at.w * dot_at(far) * 0.5;
+  let p = at.xyz + to * min(0.5, 0.6 / max(far, 1.0)) + (normalize(frame.right.xyz) * q.x + normalize(frame.up.xyz) * q.y) * at.w * dot_at(far) * 0.75;
   return V(frame.clip * vec4f(p, 1), q, vec4f(light.rgb * exp(-frame.haze.x * far * mean), far));
 }
 @fragment fn fragment(v: V) -> @location(0) vec4f {
   let r = 1.0 - dot(v.on, v.on);
   if (r <= 0.0) { discard; }
-  return vec4f(shown(v.light.rgb * r * r * through(v.clip, v.light.w, false)), 0);
+  return vec4f(shown(v.light.rgb * 0.9 * pow(r, 5.0) * through(v.clip, v.light.w, false)), 0);
 }
 #endif
 #endif
