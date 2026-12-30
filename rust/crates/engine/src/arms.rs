@@ -66,9 +66,9 @@ const TILT: f64 = std::f64::consts::FRAC_PI_4;
 /// a car's heat of rounds (m/s) at which it is knocked loose, and s in which it cools
 const LOOSE: f64 = 24.0;
 const COOL: f64 = 0.6;
-/// cars of the traffic that were thrown and lie about: so many, for s, and m from the player
-const WRECKS: usize = 24;
-const LIES: f64 = 90.0;
+/// Cars of the traffic that were thrown and lie about. They go when the player is as far off as for a parked one
+/// (`Standing::back`) and looks another way, and from so many on the furthest first, but none that is nearer than that.
+const WRECKS: usize = 48;
 const GONE: f64 = 1000.0;
 /// s: how long a flash of a muzzle, a streak of a round and the fire of a blast are there
 pub const FLASH: f64 = 0.06;
@@ -474,22 +474,28 @@ impl World {
             if mine == Some(h) { own = k }
             n += 1
         }
+        if b.push > 0.0 || b.harm > 0.0 { self.unpark(at, b.reach * 0.95) }
         if own > 0.0 { if let Some(c) = &mut self.car { c.state.damage = (c.state.damage + b.harm * own * 0.5).min(1.0); self.arms.dents.press(&self.physics, c.body, at, b.harm * own * CAVE) } }
-        // and what stands about and can break, as near as it comes
-        let mut near: Vec<_> = self.solid.who.iter().filter(|(_, w)| w.0.hold.is_finite()).filter_map(|(c, w)| { let q = beside(&w.0, at); let (k, d) = part(q); (k > 0.0 && b.energy * k * k >= w.0.hold * self.solid.wreck.numbers.strong).then_some((foot_of(&w.0), *c, b.energy * k * k, way(d, k, b.push * 0.6))) }).collect();
+        // and what stands about and can break, as near as it comes: it breaks, or remembers what it took
+        let mut near: Vec<_> = self.solid.who.iter().filter(|(_, w)| w.0.hold.is_finite()).filter_map(|(c, w)| { let q = beside(&w.0, at); let (k, d) = part(q); let k = (k + w.0.r / b.reach.max(0.1)).min(1.0); (k > 0.0 && b.energy > 0.0).then_some((foot_of(&w.0), *c, w.0, b.energy * k * k, way(d, k, b.push * 0.6))) }).collect();
         near.sort_by_key(|n| n.0);
-        for (_, c, j, v) in near { if self.knock(c, j, v).is_some() { n += 1 } }
+        for (_, c, p, j, v) in near { if self.knock(c, j, v).is_some() { n += 1 } else { self.scar(&p, j, at) } }
         n
     }
     /// A car of the traffic is nobody's from now on: a body like any other, that goes off at `v`.
     pub(crate) fn fling(&mut self, i: usize, v: V, harm: f64) -> Option<RigidBodyHandle> {
+        let (here, back) = (self.here(), self.standing.back);
         let World { traffic: Some(t), site: Some(s), physics: p, arms: a, .. } = self else { return None };
         let (seat, c) = (t.seat(i, s), &t.t.d.cars[i]);
         let (fast, yaw) = (c.v, seat.yaw);
         let half = t.models.get(seat.model).copied().unwrap_or([2.2, 0.7, 0.9]);
         let was = t.body(i);
         t.take(i, p);
-        if a.flung.len() >= WRECKS { let f = a.flung.remove(0); p.remove(f.body); t.back(f.i) }
+        if a.flung.len() >= WRECKS {
+            let off = |f: &Flung| { let q = p.bodies[f.body].translation(); (f64::from(q.x) - here[0]).long(f64::from(q.z) - here[2]) };
+            let far = a.flung.iter().map(off).enumerate().filter(|o| o.1 > back).max_by(|a, b| a.1.total_cmp(&b.1)).map(|o| o.0);
+            if let Some(k) = far { let f = a.flung.remove(k); p.remove(f.body); t.back(f.i) }
+        }
         let l = &mut a.luck;
         let spin = [v[2] * 0.16 + (l.next() - 0.5) * 2.0, (l.next() - 0.5) * 3.0, -v[0] * 0.16 + (l.next() - 0.5) * 2.0];
         let b = p.bodies.insert(RigidBodyBuilder::dynamic().ccd_enabled(true)
@@ -532,9 +538,9 @@ impl World {
         c.0.shove(&mut self.physics, v, if spin < 0.0 { [v[2] * 0.16, 0.4, -v[0] * 0.16] } else { [0.0, spin, 0.0] });
         Some(c.0.body)
     }
-    /// What was thrown comes to rest, and is forgotten once it is old and nobody is near.
+    /// What was thrown comes to rest, and is forgotten once nobody is near or looks that way.
     fn settle(&mut self, dt: f64) {
-        let here = self.here();
+        let (here, back, sees) = (self.here(), self.standing.back, self.sees());
         let World { arms: a, physics: p, traffic, left, site, .. } = self;
         for h in &mut a.heat { h.1 -= LOOSE / COOL * dt * 0.5 }
         a.heat.retain(|h| h.1 > 0.0);
@@ -542,7 +548,7 @@ impl World {
             f.age += dt;
             let q = of(p.bodies[f.body].translation());
             let off = (q[0] - here[0]).long(q[2] - here[2]);
-            let keep = off < GONE && (f.age < LIES || off < 60.0) && q[1] > site.as_ref().and_then(|s| s.ground(q[0], q[2])).unwrap_or(here[1] - 220.0) - 80.0;
+            let keep = off < GONE && (off < back || sees(q)) && q[1] > site.as_ref().and_then(|s| s.ground(q[0], q[2])).unwrap_or(here[1] - 220.0) - 80.0;
             if !keep { p.remove(f.body); if let Some(t) = traffic { t.back(f.i) } }
             keep
         });

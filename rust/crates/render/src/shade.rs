@@ -16,9 +16,9 @@ pub struct Sights { pub at: [[f32; 4]; BOXES * 3], pub dot: [f32; BOXES], pub sp
 #[derive(Clone, Copy, Default)]
 struct Box_ { x: V, y: V, z: V, mid: V, half: f64 }
 /// what shadows are drawn with, the same for every view
-pub struct Shade { pub sampler: wgpu::Sampler, layout: wgpu::BindGroupLayout, pub house: wgpu::RenderPipeline, pub ground: wgpu::RenderPipeline, pub block: wgpu::RenderPipeline }
+pub struct Shade { /** how many times what stands has been changed for something else */ pub turn: u32, pub sampler: wgpu::Sampler, layout: wgpu::BindGroupLayout, pub house: wgpu::RenderPipeline, pub ground: wgpu::RenderPipeline, pub block: wgpu::RenderPipeline }
 /// the shadows round one eye
-pub struct Boxes { pub map: wgpu::TextureView, layers: Vec<wgpu::TextureView>, sights: Vec<(wgpu::Buffer, wgpu::BindGroup)>, boxes: [Box_; BOXES], pub now: Sights, frame: u32, sun: V, eye: V }
+pub struct Boxes { pub map: wgpu::TextureView, layers: Vec<wgpu::TextureView>, sights: Vec<(wgpu::Buffer, wgpu::BindGroup)>, boxes: [Box_; BOXES], pub now: Sights, frame: u32, /** `Shade::turn` when they were drawn last */ turn: u32, sun: V, eye: V }
 fn dot(a: V, b: V) -> f64 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
 fn unit(a: V) -> V { let l = dot(a, a).sqrt().max(1e-9); a.map(|v| v / l) }
 fn cross(a: V, b: V) -> V { [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]] }
@@ -44,10 +44,13 @@ impl Shade {
         let pipe = |flags: &[&str], buffers: &[Option<Buffer>]| pipe(d, &layout, "cast.wgsl", flags, None, buffers, false);
         let l = wgpu::FilterMode::Linear;
         Shade {
+            turn: 0,
             sampler: d.create_sampler(&wgpu::SamplerDescriptor { mag_filter: l, min_filter: l, compare: Some(wgpu::CompareFunction::LessEqual), ..Default::default() }),
             house: pipe(&[], &[Some(Buffer { array_stride: core::mem::size_of::<crate::House>() as u64, step_mode: Vertex, attributes: &point })]), ground: pipe(&[], &[Some(Buffer { array_stride: core::mem::size_of::<crate::Corner>() as u64, step_mode: Vertex, attributes: &point })]), block: pipe(&["BLOCK"], &[Some(Buffer { array_stride: 80, step_mode: Instance, attributes: &four })]), layout,
         }
     }
+    /// What throws shadows is another all at once: every view draws all of its boxes for its next picture, and none waits its turn with what stood there before.
+    pub fn anew(&mut self) { self.turn += 1 }
     /// room for the shadows of one more view
     pub fn boxes(&self, d: &wgpu::Device) -> Boxes {
         let map = d.create_texture(&wgpu::TextureDescriptor { label: Some("shade"), size: wgpu::Extent3d { width: SIDE, height: SIDE, depth_or_array_layers: BOXES as u32 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: KIND, usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[], texture_binding_view_dimension: None });
@@ -59,16 +62,16 @@ impl Shade {
         Boxes {
             layers: (0..BOXES as u32).map(|i| map.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2), base_array_layer: i, array_layer_count: Some(1), ..Default::default() })).collect(),
             map: map.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() }),
-            sights, boxes: Default::default(), now: Sights::default(), frame: 0, sun: [0.0; 3], eye: [f64::MAX; 3],
+            sights, boxes: Default::default(), now: Sights::default(), frame: 0, turn: 0, sun: [0.0; 3], eye: [f64::MAX; 3],
         }
     }
 }
 impl Boxes {
-    /// Which boxes are to be drawn for this picture, and where they are from now on.
-    pub fn aim(&mut self, q: &wgpu::Queue, e: &Eye, sun: [f32; 4]) -> Vec<usize> {
+    /// Which boxes are to be drawn for this picture, and where they are from now on; `turn`: the scene's `Shade::turn`.
+    pub fn aim(&mut self, q: &wgpu::Queue, e: &Eye, sun: [f32; 4], turn: u32) -> Vec<usize> {
         let z = unit([0, 1, 2].map(|i| f64::from(sun[i])));
         let gone = [0, 1, 2].map(|i| e.eye[i] - self.eye[i]);
-        let all = dot(gone, gone) > 400.0 || dot(z, self.sun) < 0.99999;
+        let all = std::mem::replace(&mut self.turn, turn) != turn || dot(gone, gone) > 400.0 || dot(z, self.sun) < 0.99999;
         if all { self.sun = z }
         self.eye = e.eye;
         self.frame += 1;

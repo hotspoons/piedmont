@@ -32,7 +32,7 @@ pub fn run(mut g: Game, o: &Options) -> Result<(), String> {
     let from = g.world.here();
     let place = o.files.as_ref().ok_or("--pace wants a map")?;
     let mut hand = o.hand.map(|ms| Hand { place: place.clone(), post: Rc::default(), coming: VecDeque::new(), ms });
-    let mut d = Dress::new(match &hand { Some(h) => Box::new(Fetched::new(h.post.clone(), now, false)), None => Box::new(Disk::new(place, "scene")) }, o.season.day, 1).with(&g.world.makers);
+    let mut d = Dress::new(match &hand { Some(h) => Box::new(Fetched::new(h.post.clone(), now, false)), None => Box::new(Disk::new(place, "scene")) }, o.grown(&g.world).day, 1).with(&g.world.makers);
     if let Some(h) = &mut hand {
         let (text, p) = place.open()?;
         let [bridges, outer] = ["bridges.json", OUTER].map(|f| p.read(f).ok().and_then(|b| String::from_utf8(b).ok()));

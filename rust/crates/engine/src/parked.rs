@@ -1,11 +1,12 @@
 //! Cars that stand still, in the bays of a lot and at the kerb (`world/parkedcars.ts`, `world/parking.ts`), and what
 //! becomes of one that is run into or driven off (`game/traffic/loosecars.ts`). Who is parked where comes from the place
 //! alone. Near the player each is a sleeping body of a car's weight; one that was moved is loose from then on and lies where
-//! it was left, and its place is filled again when nobody is near enough to see it.
-use crate::{car::{turn, Quat, V}, files::breath, lots::{hash, Mark}, modes::place::{apart, Stood}, physics::{Layer, Physics}, plan::{Plan, Ways}, site::Tile, stand::What, World};
+//! it was left. Its place is filled again when the player is `back` metres from it and does not look that way: no clock
+//! counts for that. Where a stunt or the start of a race wants the room nobody parks at all.
+use crate::{car::{turn, Quat, V}, files::breath, lots::{hash, Mark}, modes::place::{apart, Stood}, physics::{Layer, Physics}, plan::{Plan, Ways}, race::Session, site::Tile, stand::What, stunts::{self, Stunts}, World};
 use piedmont_core::Long;
 use rapier3d::prelude::*;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 type P = [f64; 2];
 /// a coupe, a sedan, and something higher: half their length, height and width, m
@@ -21,9 +22,25 @@ const STILL: f64 = 150.0;
 /// m: moved so far it is loose; and no further than the second drivers still go round it where it was
 const MOVED: f64 = 0.06;
 const BESIDE: f64 = 0.8;
-/// so many lie about at most; and from so far off their places are filled again, m
-const MOST: usize = 80;
-const FILLED: f64 = 1500.0;
+/// so many are remembered; over that the one furthest off is forgotten first, also while it still rolls, but none that is nearer than `back` or seen
+const MOST: usize = 400;
+/// m: from further off a parked car is not drawn
+pub const SEEN: f64 = 700.0;
+/// m: two places so near each other are the same one, worked out twice; in the next bay the next car is 2.5 m away
+const SAME: f64 = 1.2;
+/// m of the way to a stunt and from it, and before and behind the line of a race, that are kept free; and how far a car's middle keeps from all of it
+const RUN: [f64; 2] = [100.0, 70.0];
+const LINE: [f64; 2] = [45.0, 30.0];
+const ASIDE: f64 = 2.6;
+/// steps from one look at where stunts and races are to the next
+const LOOKS: u32 = 30;
+piedmont_tune::knobs! {
+    for Standing "parked", "Parked cars" in "town" {
+        back: "Come back from", "m", [50.0, 3000.0, 5.0], 305.0, "A parked car or one of the traffic that was hit stays as it lies until you are this far from it and look another way.";
+    }
+}
+/// m: one that went no further than this in a second lies still
+const REST: f64 = 0.03;
 /// made solid in one step at most
 const STEP: usize = 6;
 
@@ -165,14 +182,40 @@ async fn kerb(t: &Tile, plan: &Plan, made: &Ways, who: usize, clear: &[(P, f64)]
 }
 
 /// One that was moved: where it stood, and where it is now.
-pub struct Loose { pub car: Parked, pub at: V, pub turn: Quat, body: Option<RigidBodyHandle>, /** while it has no body: how it is dented */ pub(crate) dents: Option<[f32; 16]> }
+pub struct Loose { pub car: Parked, pub at: V, pub turn: Quat, body: Option<RigidBodyHandle>, /** where it has been, more or less, for so many steps */ rest: (V, u32), /** while it has no body: how it is dented */ pub(crate) dents: Option<[f32; 16]> }
 impl Loose { pub fn body(&self) -> Option<RigidBodyHandle> { self.body } }
 /// Which of them are more than a picture.
-#[derive(Default)]
-pub struct Standing { armed: BTreeMap<Key, (Parked, RigidBodyHandle)>, pub loose: BTreeMap<Key, Loose>, /** driven off by somebody: nobody else parks there */ taken: BTreeSet<Key>, looked: Option<([f64; 2], u64, usize)>, told: Option<(u64, usize, u32, u64)>, changes: u64 }
+pub struct Standing { /** m from the player: from there a place is filled again */ pub back: f64, armed: BTreeMap<Key, (Parked, RigidBodyHandle)>, pub loose: BTreeMap<Key, Loose>, /** driven off by somebody: nobody else parks there */ taken: BTreeSet<Key>, looked: Option<([f64; 2], u64, usize)>, told: Option<(u64, usize, u32, u64)>, changes: u64, /** where nobody parks, and who would */ kept: Vec<Kept>, barred: HashSet<Key>, of: Option<(u64, usize)>, turn: u32 }
+impl Default for Standing { fn default() -> Self { Standing { back: 305.0, armed: BTreeMap::new(), loose: BTreeMap::new(), taken: BTreeSet::new(), looked: None, told: None, changes: 0, kept: vec![], barred: HashSet::new(), of: None, turn: 0 } } }
+/// does one of these have this place, or one so near that it is the same?
+fn has<T>(all: &BTreeMap<Key, T>, k: &Key) -> bool { !all.is_empty() && all.range([k[0] - NEXT, i32::MIN]..=[k[0] + NEXT, i32::MAX]).any(|o| same(o.0, k)) }
+/// `SAME` as keys count
+const NEXT: i32 = (SAME * 50.0) as i32;
+fn same(a: &Key, b: &Key) -> bool { let d = [0, 1].map(|i| (i64::from(a[i]) - i64::from(b[i])).pow(2)); d[0] + d[1] <= i64::from(NEXT).pow(2) }
+/// A place that is kept free, metres east and north: all within `by` of these four corners and what is between them.
+#[derive(Clone, Debug, PartialEq)]
+struct Kept { at: [P; 4], by: f64, mid: P, r: f64 }
+impl Kept {
+    fn new(at: [P; 4], by: f64) -> Kept { let mid = [0, 1].map(|i| at.iter().map(|p| p[i]).sum::<f64>() / 4.0); Kept { at, by, mid, r: at.iter().map(|p| (p[0] - mid[0]).long(p[1] - mid[1])).fold(0.0, f64::max) + by } }
+    /// so far on from a place, or back, and so far to both sides
+    fn along(p: P, way: P, [back, on]: [f64; 2], wide: f64) -> Kept { let q = |a: f64, r: f64| [p[0] + way[0] * a - way[1] * r, p[1] + way[1] * a + way[0] * r]; Kept::new([q(-back, -wide), q(on, -wide), q(on, wide), q(-back, wide)], ASIDE) }
+    fn has(&self, x: f64, z: f64) -> bool {
+        let y = -z;
+        if (x - self.mid[0]).long(y - self.mid[1]) > self.r { return false }
+        let mut turned = self.at; turned.reverse();
+        stunts::inside(&self.at, x, y) || stunts::inside(&turned, x, y) || (0..4).any(|i| {
+            let (a, b) = (self.at[i], self.at[(i + 1) % 4]);
+            let v = [b[0] - a[0], b[1] - a[1]];
+            let t = (((x - a[0]) * v[0] + (y - a[1]) * v[1]) / (v[0] * v[0] + v[1] * v[1]).max(1e-9)).clamp(0.0, 1.0);
+            (x - a[0] - v[0] * t).long(y - a[1] - v[1] * t) < self.by
+        })
+    }
+}
 impl Standing {
     /// is its place empty?
-    pub fn left(&self, k: &Key) -> bool { self.loose.contains_key(k) || self.taken.contains(k) }
+    pub fn left(&self, k: &Key) -> bool { has(&self.loose, k) || self.gone(k) }
+    /// was it driven off, or does nobody park there?
+    fn gone(&self, k: &Key) -> bool { self.barred.contains(k) || !self.taken.is_empty() && self.taken.range([k[0] - NEXT, i32::MIN]..=[k[0] + NEXT, i32::MAX]).any(|o| same(o, k)) }
     pub(crate) fn body(&self, k: Key) -> Option<RigidBodyHandle> { self.loose.get(&k).and_then(|l| l.body) }
     pub fn solid(&self) -> usize { self.armed.len() + self.loose.values().filter(|l| l.body.is_some()).count() }
 }
@@ -203,42 +246,112 @@ impl World {
     /// Those within `r` of a place are more than a picture from now on: something goes off there.
     pub(crate) fn rouse_cars(&mut self, at: P, r: f64) {
         let r = r + 3.0;
-        let next: Vec<Parked> = self.parked(at[0], at[1], r).filter(|c| !self.standing.armed.contains_key(&c.key())).cloned().collect();
+        let next: Vec<Parked> = self.parked(at[0], at[1], r).filter(|c| !has(&self.standing.armed, &c.key())).cloned().collect();
         for c in next { let b = body(&mut self.physics, c.at, c.turn, c.half()); self.standing.armed.insert(c.key(), (c, b)); }
         let World { physics, standing: s, arms, .. } = self;
         for l in s.loose.values_mut().filter(|l| l.body.is_none() && (l.at[0] - at[0]).long(l.at[2] - at[1]) < r) { let b = body(physics, l.at, l.turn, l.car.half()); arms.dents.give(b, l.dents.take()); l.body = Some(b) }
     }
+    /// A blast at `at` reached so far: whoever stood there was struck, also one that comes down again just where it stood.
+    pub(crate) fn unpark(&mut self, at: V, r: f64) {
+        let World { physics, standing: s, .. } = self;
+        let all: Vec<Key> = s.armed.iter().filter(|(_, (_, b))| { let p = physics.bodies[*b].translation(); (0..3).map(|i| (f64::from(p[i]) - at[i]).powi(2)).sum::<f64>().sqrt() < r }).map(|a| *a.0).collect();
+        for k in all { let Some((car, b)) = s.armed.remove(&k) else { continue }; let (at, turn) = pose(physics, b, car.half()); s.loose.insert(k, Loose { car, at, turn, body: Some(b), dents: None, rest: Default::default() }); s.changes += 1 }
+    }
+    /// Could the player see a car there? What stands in between is not asked, and the picture is taken for as wide as any is.
+    pub(crate) fn sees(&self) -> impl Fn(V) -> bool + use<> {
+        const WIDE: f64 = 2.4;
+        let (eye, c) = (self.camera.eye, &self.camera);
+        let ahead = [0, 1, 2].map(|i| c.at[i] - c.eye[i]);
+        let l = ahead.iter().map(|v| v * v).sum::<f64>().sqrt().max(1e-9);
+        let least = ((c.fov.to_radians() / 2.0).tan() * WIDE).atan().cos();
+        move |p| { let d = [0, 1, 2].map(|i| p[i] - eye[i]); let far = d.iter().map(|v| v * v).sum::<f64>().sqrt(); far < SEEN && (0..3).map(|i| d[i] * ahead[i]).sum::<f64>() > least * l * far }
+    }
+    /// Where stunts are, the ways to them and from them, and where races start: whoever comes later, nobody is parked there.
+    fn keep_free(&mut self) {
+        self.standing.turn = self.standing.turn.wrapping_add(1);
+        let mut new = None;
+        if self.standing.turn % LOOKS == 1 {
+            let mut all = vec![];
+            if let Some(s) = self.get::<Stunts>() {
+                for f in &s.list {
+                    all.push(Kept::new(f.under(), ASIDE));
+                    // (one may be driven either way)
+                    for (entry, back) in [(true, RUN), (false, [RUN[1], RUN[0]])] { let p = f.port(entry, 0.0); let l = p.way[0].long(p.way[1]); if l > 1e-6 { all.push(Kept::along([p.at[0], p.at[1]], [p.way[0] / l, p.way[1] / l], if entry { [back[0], 0.0] } else { [0.0, back[1]] }, stunts::HALF)) } }
+                }
+                if let Some(site) = &self.site { all.extend(site.bare.iter().map(|b| Kept::new(b.at, ASIDE))) }
+            }
+            for c in self.get::<Session>().iter().flat_map(|s| &s.courses) {
+                if let Some(e) = &c.entry { all.push(Kept::new([e.at; 4], e.r + ASIDE)) }
+                if let Some(g) = c.start() { all.push(Kept::along(g.mid(), g.way(), LINE, g.wide() / 2.0)) }
+            }
+            if all != self.standing.kept { new = Some(all) }
+        }
+        let Some(site) = &self.site else { return };
+        let of = (site.changes, site.tiles.values().filter(|t| t.cars.get().is_some()).count());
+        if new.is_none() && self.standing.of == Some(of) { return }
+        let sees = self.sees();
+        let at = self.here();
+        let World { site: Some(site), physics, standing: s, .. } = self else { return };
+        let other = new.is_some();
+        if let Some(n) = new { s.kept = n }
+        s.of = Some(of);
+        let kept = |x: f64, z: f64| s.kept.iter().any(|k| k.has(x, z));
+        let barred: HashSet<Key> = if s.kept.is_empty() { HashSet::new() } else { site.tiles.values().filter_map(|t| t.cars.get()).flatten().flat_map(|g| &g.cars).filter(|c| kept(c.at[0], c.at[2])).map(Parked::key).collect() };
+        // (what somebody threw there lies there, unless the stunt came after it and nobody sees it go)
+        let lying: Vec<Key> = if other { s.loose.iter().filter(|(_, l)| kept(l.at[0], l.at[2]) && (l.at[0] - at[0]).long(l.at[2] - at[2]) > 100.0 && !sees(l.at)).map(|l| *l.0).collect() } else { vec![] };
+        for k in lying { if let Some(b) = s.loose.remove(&k).and_then(|l| l.body) { physics.remove(b) } s.taken.insert(k); s.changes += 1 }
+        if barred == s.barred { return }
+        s.barred = barred;
+        s.changes += 1;
+        let Standing { armed, barred, .. } = s;
+        armed.retain(|k, (_, b)| { let keep = !barred.contains(k); if !keep { physics.remove(*b) } keep });
+        s.looked = None;
+    }
     /// what of them is solid, once a step
     pub(crate) fn standing(&mut self) {
-        let at = self.here();
+        self.keep_free();
+        let (at, sees) = (self.here(), self.sees());
         let mark = self.site.as_ref().map(|s| (s.changes, s.tiles.values().filter(|t| t.cars.get().is_some()).count()));
         let Some((changes, n)) = mark else { return };
         let away = |p: V| (p[0] - at[0]).long(p[2] - at[2]);
         let World { physics, standing: s, arms, .. } = self;
         // who was run into
         let moved: Vec<Key> = s.armed.iter().filter(|(_, (c, b))| !physics.bodies[*b].is_sleeping() && { let p = pose(physics, *b, c.half()).0; (p[0] - c.at[0]).long(p[2] - c.at[2]) > MOVED }).map(|a| *a.0).collect();
-        for k in moved { if let Some((car, b)) = s.armed.remove(&k) { let (at, turn) = pose(physics, b, car.half()); s.loose.insert(k, Loose { car, at, turn, body: Some(b), dents: None }); s.changes += 1 } }
+        for k in moved { if let Some((car, b)) = s.armed.remove(&k) { let (at, turn) = pose(physics, b, car.half()); s.loose.insert(k, Loose { car, at, turn, body: Some(b), dents: None, rest: Default::default() }); s.changes += 1 } }
         for l in s.loose.values_mut() {
             let far = away(l.at);
             if let Some(b) = l.body {
                 let was = (l.at[0] - l.car.at[0]).long(l.at[2] - l.car.at[2]) < BESIDE;
                 (l.at, l.turn) = pose(physics, b, l.car.half());
                 if was != ((l.at[0] - l.car.at[0]).long(l.at[2] - l.car.at[2]) < BESIDE) { s.changes += 1 }
+                // (Who is under the ground fell through it where it was let go of, and would fall for ever: it lies where that was.)
+                if let Some(g) = self.site.as_ref().filter(|_| physics.bodies[b].linvel().y < -5.0).and_then(|s| s.level(l.at[0], l.at[2], l.at[1])).filter(|g| l.at[1] < g - 1.0) {
+                    (l.at[1], l.turn, l.dents, l.body) = (g, l.car.turn, arms.dents.take(b), None);
+                    physics.remove(b);
+                    continue
+                }
+                // (On uneven ground a box trembles for ever, a few cm/s, and the physics never says that it lies still: this does,
+                // when it has gone nowhere for a second. Whatever touches it wakes it.)
+                let o = &mut physics.bodies[b];
+                let gone = (0..3).map(|i| (l.at[i] - l.rest.0[i]).powi(2)).sum::<f64>();
+                if gone > REST * REST || o.angvel().length() > 0.3 { l.rest = (l.at, 0) } else { l.rest.1 += 1 }
+                if l.rest.1 >= 60 && !o.is_sleeping() { o.sleep(); l.rest.1 = 0 }
                 // (one that was thrown there comes to rest first)
                 if far > STILL && physics.bodies[b].is_sleeping() { l.dents = arms.dents.take(b); physics.remove(b); l.body = None }
             } else if far < STILL - 20.0 && self.terrain.has(l.at[0], l.at[2]) { let b = body(physics, l.at, l.turn, l.car.half()); arms.dents.give(b, l.dents.take()); l.body = Some(b) }
         }
-        if s.loose.len() > MOST { if let Some(k) = s.loose.iter().max_by(|a, b| away(a.1.at).total_cmp(&away(b.1.at))).map(|l| *l.0) { if let Some(b) = s.loose.remove(&k).and_then(|l| l.body) { physics.remove(b) } s.changes += 1 } }
+        let back = s.back;
+        if s.loose.len() > MOST { if let Some(k) = s.loose.iter().filter(|l| [l.1.at, l.1.car.at].iter().all(|p| away(*p) > back && !sees(*p))).max_by(|a, b| away(a.1.at).total_cmp(&away(b.1.at))).map(|l| *l.0) { if let Some(b) = s.loose.remove(&k).and_then(|l| l.body) { arms.dents.take(b); physics.remove(b) } s.changes += 1 } }
         // nobody sees a place filled again, nor who stood there go
-        let filled: Vec<Key> = s.loose.iter().filter(|(_, l)| away(l.car.at) > FILLED && away(l.at) > FILLED).map(|l| *l.0).collect();
-        for k in filled { s.loose.remove(&k); s.changes += 1 }
+        let filled: Vec<Key> = s.loose.iter().filter(|(_, l)| l.body.is_none_or(|b| physics.bodies[b].is_sleeping()) && [l.car.at, l.at].iter().all(|p| away(*p) > back && !sees(*p))).map(|l| *l.0).collect();
+        for k in filled { if let Some(b) = s.loose.remove(&k).and_then(|l| l.body) { arms.dents.take(b); physics.remove(b) } s.changes += 1 }
 
         if s.looked.is_some_and(|(p, c, t)| (c, t) == (changes, n) && (p[0] - at[0]).long(p[1] - at[2]) < 3.0) { return }
         // (one that was only shot at stands where it stood, and has holes)
         let mut holed = vec![];
-        s.armed.retain(|k, (c, b)| { let keep = away(c.at) < GONE || !physics.bodies[*b].is_sleeping(); if !keep { if let Some(d) = arms.dents.take(*b) { holed.push((*k, Loose { car: c.clone(), at: c.at, turn: c.turn, body: None, dents: Some(d) })) } physics.remove(*b) } keep });
+        s.armed.retain(|k, (c, b)| { let keep = away(c.at) < GONE || !physics.bodies[*b].is_sleeping(); if !keep { if let Some(d) = arms.dents.take(*b) { holed.push((*k, Loose { car: c.clone(), at: c.at, turn: c.turn, body: None, dents: Some(d), rest: Default::default() })) } physics.remove(*b) } keep });
         if !holed.is_empty() { s.changes += 1; s.loose.extend(holed) }
-        let mut next: Vec<(f64, Parked)> = self.parked(at[0], at[2], NEAR).filter(|c| !self.standing.armed.contains_key(&c.key())).map(|c| (away(c.at), c.clone())).collect();
+        let mut next: Vec<(f64, Parked)> = self.parked(at[0], at[2], NEAR).filter(|c| !has(&self.standing.armed, &c.key())).map(|c| (away(c.at), c.clone())).collect();
         next.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut whole = next.len() <= STEP;
         for (_, c) in next.into_iter().take(STEP) {
@@ -263,7 +376,7 @@ impl World {
         for c in site.tiles.values().filter_map(|t| t.cars.get()).flatten().flat_map(|g| &g.cars) {
             let Some((road, along, o)) = &c.kerb else { continue };
             let k = c.key();
-            if s.taken.contains(&k) || s.loose.get(&k).is_some_and(|l| (l.at[0] - c.at[0]).long(l.at[2] - c.at[2]) >= BESIDE) { continue }
+            if s.gone(&k) || has(&s.loose, &k) && !s.loose.iter().any(|(o, l)| same(o, &k) && (l.at[0] - c.at[0]).long(l.at[2] - c.at[2]) < BESIDE) { continue }
             if let Some(i) = ids.get(road.as_str()) { all[*i].push((*along, *o)) }
         }
         t.t.d.parked = all;
