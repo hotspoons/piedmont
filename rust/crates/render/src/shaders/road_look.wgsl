@@ -315,8 +315,10 @@ fn poured(v: Lay, d: Dot, what: u32) -> vec3f {
   let lies = smoothstep(0.76 - 0.34 * grit, 0.96 - 0.28 * grit, m2.g * 0.6 + m1.r * 0.4) * select(1.0, 0.0, kerb);
   c = mix(c, mix(vec3f(0.17, 0.142, 0.104), vec3f(0.082, 0.056, 0.034), smoothstep(0.45, 0.7, m2.r)), lies * min(1.0, grit * 1.3) * 0.45);
   let sprout = smoothstep(0.68 - 0.34 * joints, 0.8 - 0.28 * joints, m2.g * 0.45 + m1.g * 0.25 + 0.3 * m1.b);
-  let root = max(line(e.y + (m2.a - 0.5) * 0.03, 0.018 + 0.05 * joints * m2.a, d.ps), line(e.x + (m2.a - 0.5) * 0.03, 0.018, d.pl)) * sprout * select(1.0, 0.4, kerb);
-  c = mix(c, mix(vec3f(0.034, 0.06, 0.015), vec3f(0.105, 0.125, 0.04), fine.a), root * 0.8);
+  // (moss keeps to the groove; it comes out in pads and is trodden off between them)
+  let pads = smoothstep(0.42, 0.62, 0.5 * m2.a + 0.3 * fine.r + 0.2 * noise(uv * 5.3 + 3.0)); let creep = (fine.g - 0.5) * 0.02 + (m2.a - 0.5) * 0.012;
+  let root = max(line(e.y + creep, 0.004 + (0.006 + 0.026 * joints) * pads, d.ps), line(e.x + creep, 0.004 + 0.012 * pads, d.pl)) * sprout * (0.25 + 0.75 * pads) * select(1.0, 0.4, kerb);
+  c = mix(c, mix(vec3f(0.034, 0.042, 0.02), vec3f(0.085, 0.088, 0.046), fine.a), root * 0.7);
   if (what == 1u) {
     // where the engine stands, two metres apart up the drive, and the two tracks it comes and goes by
     let b = uv.y / 5.2; let bh = hash2(vec2f(floor(b), v.lane.y * 71.0));

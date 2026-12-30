@@ -42,6 +42,38 @@ fn grass(at: vec2f, t: f32, blade: f32, px: f32) -> vec3f {
   return weeds(c, at, blade) * mix(0.62, 1.0, smoothstep(0.0, 0.55, t));
 }
 const TURN = mat2x2f(0.8, -0.6, 0.6, 0.8);
+/// Where a blade or a clump comes up: the place, the number of the crown it grows out of, and which way out of that it leans, rad
+struct Rooted { at: vec2f, crown: f32, out: f32 }
+/// The i-th of a square `wide` metres wide. Any first part of them covers the square, so that fewer can be drawn, but nobody planted them: each lies as far
+/// off its even place as those before it leave it room, more than half are drawn in to crowns of two sizes, and the whole is pushed about, so that
+/// some places are thick and others thin. It may lie outside its square: no edge is seen. For blades (blade.wgsl) and for what rays meet (plant.wgsl of the ray tracer).
+fn rooted(cell: vec2f, i: u32, wide: f32) -> Rooted {
+  let own = hash2(cell + 0.5); let n = f32(i); let h = hash2(vec2f(n * 1.37 + own.x * 611.0, own.y * 577.0));
+  var q = cell + (fract(own + n * vec2f(0.7548777, 0.5698403)) + (h - 0.5) * min(1.1 / sqrt(n + 1.0), 0.6)) * wide;
+  q += (vec2f(noise(q * 2.1 / wide), noise(q * 2.1 / wide + 37.0)) - 0.5) * 0.42 * wide;
+  let kind = fract(h.x * 37.7); var r = Rooted(q, fract(h.y * 91.3), 6.2831853 * fract(h.x * 13.1));
+  if (kind < 0.62) {
+    // (squares turned against each other, and each crown anywhere in its own)
+    let size = select(0.055, 0.17, kind < 0.24) * wide; let g = select(q, TURN * q, kind < 0.24) / size; let id = floor(g); let o = hash2(id + size * 71.0);
+    let mid = (id + 0.12 + 0.76 * o) * size; let crown = select(mid, mid * TURN, kind < 0.24); let to = q - crown;
+    r.crown = fract(o.x * 7.7 + o.y * 3.1); r.at = crown + to * mix(0.3, 0.95, fract(h.y * 17.9)); r.out = atan2(to.y, to.x) + (h.y - 0.5) * 1.6;
+  }
+  return r;
+}
+/// How a blade stands: how high, which way it leans and how far, and how wide it is to others
+struct Stalk { high: f32, yaw: f32, lean: f32, wide: f32 }
+/// `n`: three numbers of its own; `tall`: how high grass stands there; `wild`: 0 on a lawn, 1 where nobody mows
+fn stalk(r: Rooted, n: vec3f, tall: f32, wild: f32) -> Stalk {
+  let tuft = noise(r.at * mix(9.0, 3.1, wild)); let broad = noise(r.at * 0.45 + 31.0); let lie = noise(r.at * mix(1.7, 2.3, wild) + 9.0);
+  // a mower cuts all at one height, but some lie under it, some have grown since, and the ground is not flat; what is wild is as high as its crown is strong
+  let cut = (0.5 + 0.62 * sqrt(n.x)) * (0.72 + 0.42 * r.crown) * (0.82 + 0.4 * tuft) * (1.0 + 0.55 * step(0.9, n.z) * n.y);
+  let grown = (0.24 + 0.72 * n.x) * (0.5 + 0.7 * tuft + 0.35 * r.crown) * (0.65 + 0.7 * broad);
+  // out of its crown, and where the wind and feet have laid them all
+  let yaw = r.out + (lie - 0.5) * 5.0 * mix(0.5, 0.8, wild) + (n.z - 0.5) * 1.2;
+  return Stalk(tall * mix(cut, grown, wild), yaw, mix(0.12 + 1.7 * n.y * n.y + 0.5 * step(0.8, n.z), 0.1 + 0.95 * n.y * n.y + 0.3 * tuft, wild), (0.55 + 0.95 * n.z * n.z) * (0.75 + 0.6 * r.crown));
+}
+/// how dark the foot of a blade is and the ground between blades, which hardly see the sky: `t`, how far up
+fn shaded(t: f32) -> f32 { return mix(0.34, 1.0, smoothstep(-0.05, 0.62, t)); }
 /// The painted blades at a place: their colour, and how much of the ground they hide. Two layers, turned against each
 /// other, the higher blade in front; looked at aslant the tips move over the roots, as they do in a real lawn.
 fn painted(p: vec3f, dx: vec2f, dy: vec2f, tall: f32) -> vec4f {

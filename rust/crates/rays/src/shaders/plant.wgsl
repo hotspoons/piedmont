@@ -35,14 +35,15 @@ fn sow(to: u32, at: vec3f, n: vec3f, own: vec4f) {
 @compute @workgroup_size(64) fn plant(@builtin(global_invocation_id) id: vec3u) {
   let j = jobs[id.y]; let nth = id.x; if (nth >= j.count) { return; }
   let nv = select(j.joints * 2u + 1u, 6u, j.kind == 2u); let to = j.to + nth * nv * 6u; let eye = frame.eye.xyz;
-  var i = nth / 16u; var rnd: f32; var about = 0.0; var root0 = vec2f(0); var root2: vec2f;
+  var i = nth / 16u; var rnd: f32; var about = 0.0; var root0 = vec2f(0); var root2: vec2f; var from_crown: Rooted;
   if (j.kind == 1u) {
-    i = nth / 7u; let mine = nth % 7u; root0 = j.at + quarter(scatter(i), hash(j.at)) * 16.0;
-    let r1 = hash(root0 * 3.1); rnd = fract(r1 * 7.0 + f32(mine) * 0.381); about = 2.0 * PI * fract(f32(mine) * 0.618 + r1);
-    root2 = root0 + vec2f(cos(about), sin(about)) * 0.12 * sqrt(f32(mine) / 7.0);
+    i = nth / 7u; let mine = nth % 7u; from_crown = rooted(j.at, i, 16.0); root0 = from_crown.at;
+    let r1 = hash(root0 * 3.1); rnd = fract(r1 * 7.0 + f32(mine) * 0.381); about = 2.0 * PI * fract(f32(mine) * 0.618 + r1) + (rnd - 0.5) * 1.9;
+    root2 = root0 + vec2f(cos(about), sin(about)) * mix(0.05, 0.26, r1 * r1) * sqrt(f32(mine) / 7.0) * (0.5 + fract(rnd * 19.3));
   } else {
     let sub = nth % 16u; let cell = j.at + vec2f(f32(sub % 4u), f32(sub / 4u)); let ch = hash(cell);
-    root2 = cell + quarter(scatter(i), ch); rnd = fract(hash(vec2f(f32(i) * 0.37, 7.7)) + ch * 7.31);
+    if (j.kind == 0u) { from_crown = rooted(cell, i, 1.0); root2 = from_crown.at; } else { root2 = cell + quarter(scatter(i), ch); }
+    rnd = fract(hash(vec2f(f32(i) * 0.37, 7.7)) + ch * 7.31);
   }
   // What does not stand is a point under the ground, each its own: whoever puts triangles in order by where they are has a hard time with thousands at one place.
   var root = vec3f(root2.x, eye.y - 60.0 - 0.01 * f32(i), root2.y); let gone = root;
@@ -77,10 +78,8 @@ fn sow(to: u32, at: vec3f, n: vec3f, own: vec4f) {
     wild = smoothstep(0.12, 0.4, g.z); let drawn = keep * mix(1.0, 0.28, wild); let ends = j.reach * mix(0.62, 1.0, wild);
     stay = (1.0 - smoothstep(drawn * 0.7, drawn, rank)) * (1.0 - smoothstep(ends * 0.45, ends, far * (0.8 + 0.2 * rnd3)));
     stay *= smoothstep(0.0, 0.18, g.y - 0.92 * mix(smoothstep(0.18, 0.82, noise(root2 * 1.7 + 5.0)) * 0.8 + 0.2 * rnd2, rnd2, smoothstep(0.3, 0.9, g.y))); if (stay <= 0.0) { return; }
-    let tuft = noise(root2 * mix(9.0, 3.1, wild)); let broad = noise(root2 * 0.45 + 31.0);
-    h = g.z * stay * mix(0.72 + 0.4 * rnd, (0.3 + 0.75 * rnd) * (0.55 + 0.9 * tuft) * (0.7 + 0.6 * broad), wild);
-    yaw = 2.0 * PI * mix(rnd3, noise(root2 * mix(6.0, 2.3, wild) + 9.0) * 2.0 + 0.22 * rnd3, 0.62); lean_ = mix(0.2 + 1.1 * rnd2, 0.12 + 0.75 * rnd2 * rnd2 + 0.25 * tuft, wild);
-    wide = 0.0081 * (0.7 + 0.6 * rnd) * pow(max(keep, 0.004), -0.55) * smoothstep(0.0, 0.25, stay);
+    let as_ = stalk(from_crown, vec3f(rnd, rnd2, rnd3), g.z, wild); h = as_.high * stay; yaw = as_.yaw; lean_ = as_.lean;
+    wide = 0.0081 * as_.wide * pow(max(keep, 0.004), mix(-0.36, -0.55, wild)) * smoothstep(0.0, 0.25, stay);
   }
   root = vec3f(root2.x, g.x - 0.012 - 0.05 * frame.lies.w, root2.y);
   let face = vec3f(cos(yaw), 0, sin(yaw)); let side = vec3f(-face.z, 0, face.x); let tip = face * lean_; let high = inverseSqrt(1.0 + dot(tip, tip));
@@ -89,6 +88,6 @@ fn sow(to: u32, at: vec3f, n: vec3f, own: vec4f) {
     let x = select(select(-1.0, 1.0, k % 2u == 1u), 0.0, k == nv - 1u); let t = f32(k / 2u) / f32(j.joints); let it = 1.0 - t;
     let curve = 2.0 * it * t * p1 + t * t * p2; let tangent = normalize(2.0 * it * p1 + 2.0 * t * (p2 - p1) + vec3f(0, 1e-5, 0)); let n = normalize(cross(side, tangent));
     // a blade is a gutter and not a ribbon: its two halves face apart
-    sow(to + k * 6u, root + curve + side * x * wide * 0.5 * (1.0 - pow(t, 1.6) * mix(0.85, 0.95, wild)), normalize(n + side * x * 0.45), vec4f(t, rnd, 1.0 - wild, 0));
+    sow(to + k * 6u, root + curve + side * x * wide * 0.5 * (1.0 - pow(t, 1.6) * mix(0.85, 0.95, wild)), normalize(n + side * x * 0.45), vec4f(t, mix(rnd, from_crown.crown, 0.55), 1.0 - wild, 0));
   }
 }
