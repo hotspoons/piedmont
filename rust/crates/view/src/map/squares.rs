@@ -3,7 +3,7 @@
 use super::{cells::{build, read, Box4, Cell, Name, Place}, find::{self, Named}, index::{self, Index, Level}, lens::Lens, sea, shapes};
 use piedmont_engine::{files::{doing, Files, Work}, route::{look, rule::Rule, Ask, Graph, Route}};
 use piedmont_render::{Gpu, Scene, Sheet};
-use std::{collections::{HashMap, HashSet}, sync::Arc};
+use std::{collections::{HashMap, HashSet}, sync::{atomic::{AtomicBool, Ordering::Relaxed}, Arc}};
 
 /// no more squares than this for one picture of the usual shape: past it, the next coarser size
 const MOST: f64 = 64.0;
@@ -18,10 +18,15 @@ const NAMED: [usize; 2] = [40, 12];
 const NAMING: usize = 3;
 /// what a key begins with, where it is not the number of a size
 const WHOLE: u64 = 254;
+/// the main roads, waters and woods of a map of one piece, in one
+const BROAD: u64 = 253;
+/// pictures until something that failed is asked for again, and how often that is doubled at most
+const AGAIN: u64 = 60;
+const DOUBLED: u32 = 5;
 const SEA: u64 = 255;
 fn key(kind: u64, x: i32, y: i32) -> u64 { const M: u32 = 0x0fff_ffff; kind << 56 | u64::from(x as u32 & M) << 28 | u64::from(y as u32 & M) }
 
-pub enum Made { Index(Box<Result<Index, String>>), Shapes(Vec<u8>), Cell(u64, Option<Box<Cell>>), Graph(Option<Arc<Graph>>), Way(Ask, Option<Route>), Races(Option<serde_json::Value>), Names(Vec<Named>) }
+pub enum Made { Index(Box<Result<Index, String>>), Shapes(Vec<u8>), Cell(u64, Option<Box<Cell>>), /** its file did not come, or cannot be read */ Failed(u64), /** it was out of sight before it was made */ Left(u64), Graph(Option<Arc<Graph>>), Way(Ask, Option<Route>), Races(Option<serde_json::Value>), Names(Vec<Named>) }
 struct Held { cell: Cell, used: u64 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage { New, Asked, Ready }
@@ -30,7 +35,7 @@ pub struct Squares {
     /// why there is no map
     pub why: Option<String>,
     /// none: there is nothing in that one
-    held: HashMap<u64, Option<Held>>, asked: HashSet<u64>, shown: Vec<u64>, wet: Vec<u64>, turn: u64,
+    held: HashMap<u64, Option<Held>>, /** on their way; true: out of sight since */ asked: HashMap<u64, Arc<AtomicBool>>, /** how often each went wrong, and from which picture on it is asked for again */ failed: HashMap<u64, (u32, u64)>, shown: Vec<u64>, wet: Vec<u64>, turn: u64,
     /// of the last picture: the size of its squares and which they are, each with its middle; and what was drawn
     sought_for: (usize, Vec<(u64, [f64; 2])>), drawn: Vec<u64>,
     /// the roads of the whole map, once somebody has wanted to go somewhere; none in it: it has none
@@ -62,7 +67,7 @@ fn choose(levels: &[Level], b: Box4, sees: &dyn Fn(Box4) -> bool, most: usize) -
 }
 
 impl Squares {
-    pub fn new(files: Box<dyn Files<Made>>) -> Self { Squares { files, stage: Stage::New, manifest: None, index: None, why: None, held: HashMap::new(), asked: HashSet::new(), shown: vec![], wet: vec![], turn: 0, sought_for: (0, vec![]), drawn: vec![], graph: None, reading: false, seek: None, seeking: false, way: None, races: None, raced: None, racing: false, names: vec![], known: vec![], unread: None, naming: 0 } }
+    pub fn new(files: Box<dyn Files<Made>>) -> Self { Squares { files, stage: Stage::New, manifest: None, index: None, why: None, held: HashMap::new(), asked: HashMap::new(), failed: HashMap::new(), shown: vec![], wet: vec![], turn: 0, sought_for: (0, vec![]), drawn: vec![], graph: None, reading: false, seek: None, seeking: false, way: None, races: None, raced: None, racing: false, names: vec![], known: vec![], unread: None, naming: 0 } }
     /// is anything still to come for the last picture
     pub fn waiting(&self) -> bool { self.stage == Stage::Asked && self.why.is_none() || !self.asked.is_empty() || self.seeking }
     /// is anything being made, for a picture or not
@@ -134,23 +139,49 @@ impl Squares {
                 Made::Way(a, r) => { self.seeking = self.seek.is_some(); self.way = Some((a, r)) }
                 Made::Shapes(v) => { s.chart.shapes(g, &v, shapes::SIZE); s.chart.clear(); if self.index.is_some() { self.stage = Stage::Ready } }
                 Made::Index(i) => match *i { Ok(mut i) => { self.known = std::mem::take(&mut i.names); self.index = Some(Arc::new(i)); if s.chart.ready() { self.stage = Stage::Ready } } Err(e) => self.why = Some(e) },
+                Made::Left(k) => { self.asked.remove(&k); }
+                Made::Failed(k) => {
+                    self.asked.remove(&k);
+                    let n = self.failed.get(&k).map_or(0, |f| f.0);
+                    self.failed.insert(k, (n + 1, self.turn + (AGAIN << n.min(DOUBLED))));
+                }
                 Made::Cell(k, c) => {
                     self.asked.remove(&k);
+                    self.failed.remove(&k);
                     let held = c.map(|mut c| { let sheet = std::mem::take(&mut c.sheet); if sheet_there(&sheet) { s.chart.put(g, k, &sheet) } Held { cell: *c, used: self.turn } });
                     self.held.insert(k, held);
                 }
             }
         }
     }
+    /// Asks for one, unless it is here, on its way, or went wrong a moment ago.
+    fn ask<F: std::future::Future<Output = Result<Option<Cell>, String>> + Send + 'static>(&mut self, id: u64, file: Option<String>, off: f64, make: impl FnOnce(Vec<u8>) -> F + Send + 'static) {
+        if self.held.contains_key(&id) || self.asked.contains_key(&id) || self.failed.get(&id).is_some_and(|f| f.1 > self.turn) { return }
+        let gone = Arc::new(AtomicBool::new(false));
+        self.asked.insert(id, gone.clone());
+        let (g, named) = (gone.clone(), file.is_some());
+        self.files.want(Work::new(file, move |b| async move {
+            doing("map");
+            // (whoever is told it was left has no bytes for it, and it may be wanted again by now)
+            if g.load(Relaxed) || named && b.as_ref().is_ok_and(Vec::is_empty) { return Made::Left(id) }
+            match b { Ok(b) => make(b).await.map_or(Made::Failed(id), |c| Made::Cell(id, c.map(Box::new))), Err(_) => Made::Failed(id) }
+        }).off(off).unless(move || gone.load(Relaxed)))
+    }
+    /// one of a size of squares, which has a file of its own
+    fn fetch(&mut self, l: &Level, id: u64, (x, y): (i32, i32), off: f64) {
+        let (coarse, b) = (l.coarse, of(l.side, x, y));
+        self.ask(id, Some(format!("{}/{x}_{y}.json", l.dir)), off, move |bytes| async move { Ok(Some(build(&read(&bytes).await?, b, coarse).await)) })
+    }
     /// What there is to draw for this picture, in the order it is drawn in, and how far each is from what is looked at.
     /// `wait`: somebody who waits for one more piece that is on its way.
-    pub fn sync(&mut self, g: &Gpu, s: &mut Scene, l: &Lens, scale: f64, wait: bool) -> Vec<(u64, [f32; 2])> {
+    pub fn sync(&mut self, g: &Gpu, s: &mut Scene, lens: &Lens, scale: f64, wait: bool) -> Vec<(u64, [f32; 2])> {
         self.take(g, s, wait);
         self.sought();
         self.spell();
         // (the chart alone would say yes to that of the map before this one)
         let Some(ix) = self.index.clone().filter(|_| self.stage == Stage::Ready) else { return vec![] };
         self.turn += 1;
+        let l = lens;
         let b = l.sees();
         let most = (MOST * (l.w / l.h / 1.78).max(1.0)) as usize;
         let (level, want) = choose(&ix.levels, b, &|b| l.has(b), most);
@@ -163,40 +194,40 @@ impl Squares {
         }).collect();
         base.sort_by(|a, b| a.2.total_cmp(&b.2));
         want.sort_by(|a, b| near(a.1).total_cmp(&near(b.1)));
+        // What the next coarser size has of the same ground is small and soon here. It is asked for first, and lies under the wanted ones until they are all there.
+        let wide: Vec<(u64, (i32, i32))> = if let Some(l) = ix.levels.get(level + 1) { across(l, b, &|b| lens.has(b), most).unwrap_or_default().into_iter().map(|k| (key(level as u64 + 1, k.0, k.1), k)).collect() } else if !base.is_empty() && ix.broad.is_some() { vec![(key(BROAD, 0, 0), (0, 0))] } else { vec![] };
+        // what is out of sight makes room for what is in it
+        let wet = ix.sea.want(b, scale);
+        let now: HashSet<u64> = base.iter().map(|b| b.0).chain(want.iter().map(|w| w.0)).chain(wide.iter().map(|w| w.0)).chain(wet.iter().map(|i| key(SEA, *i as i32, 0))).collect();
+        for (k, gone) in &self.asked { gone.store(!now.contains(k), Relaxed) }
+        for (id, k) in &wide {
+            if let (BROAD, Some((b, items))) = (*id >> 56, &ix.broad) { let (b, items) = (*b, items.clone()); self.ask(*id, None, 0.0, move |_| async move { Ok(Some(build(&items, b, true).await)) }) }
+            else if let Some(l) = ix.levels.get(level + 1) { self.fetch(l, *id, *k, 0.0) }
+        }
         for (id, k, _) in &base {
             if self.asked.len() >= ASKED { break }
-            if self.held.contains_key(id) || !self.asked.insert(*id) { continue }
-            let (id, items, b) = (*id, ix.whole[k].clone(), of(ix.side, k.0, k.1));
-            self.files.want(Work::new(None, move |_| async move { doing("map"); Made::Cell(id, Some(Box::new(build(&items, b, false).await))) }));
+            let (items, b) = (ix.whole[k].clone(), of(ix.side, k.0, k.1));
+            self.ask(*id, None, 1e6, move |_| async move { Ok(Some(build(&items, b, false).await)) })
         }
         for (id, mid) in &want {
             if self.asked.len() >= ASKED { break }
-            if self.held.contains_key(id) || !self.asked.insert(*id) { continue }
             let l = &ix.levels[level];
-            let (id, coarse, (x, y)) = (*id, l.coarse, ((mid[0] / l.side).floor() as i32, (mid[1] / l.side).floor() as i32));
-            let b = of(l.side, x, y);
-            self.files.want(Work::new(Some(format!("{}/{x}_{y}.json", l.dir)), move |bytes| async move {
-                doing("map");
-                let Ok(bytes) = bytes else { return Made::Cell(id, None) };
-                let Ok(items) = read(&bytes).await else { return Made::Cell(id, None) };
-                Made::Cell(id, Some(Box::new(build(&items, b, coarse).await)))
-            }));
+            self.fetch(l, *id, ((mid[0] / l.side).floor() as i32, (mid[1] / l.side).floor() as i32), 1e6)
         }
         self.sought_for = (level, base.iter().filter(|b| !ix.whole.is_empty() && b.0 >> 56 == WHOLE).map(|b| { let q = of(ix.side, b.1.0, b.1.1); (b.0, [(q[0] + q[2]) / 2.0, (q[1] + q[3]) / 2.0]) }).chain(want.iter().copied()).collect());
-        let mut list: Vec<u64> = base.iter().map(|b| b.0).collect();
-        list.extend(Self::over(&self.held, &mut self.shown, want.iter().map(|w| w.0).collect()));
+        let bare = base.iter().map(|b| &b.0).chain(want.iter().map(|w| &w.0)).any(|k| !self.held.contains_key(k));
+        // (it is kept for as long as it could be of use)
+        for (k, _) in &wide { if let Some(Some(h)) = self.held.get_mut(k) { h.used = self.turn } }
+        let mut list: Vec<u64> = wide.iter().filter(|_| bare).map(|w| w.0).chain(base.iter().map(|b| b.0)).collect();
+        // (the last ones may be of the size that lies under them already)
+        let last: Vec<u64> = Self::over(&self.held, &mut self.shown, want.iter().map(|w| w.0).collect()).into_iter().filter(|k| !list.contains(k)).collect();
+        list.extend(last);
         // last, so that it lies over the woods and lawns that reach into it, and under everything built
-        let wet = ix.sea.want(b, scale);
         for i in &wet {
             let id = key(SEA, *i as i32, 0);
-            if self.asked.iter().filter(|k| **k >> 56 == SEA).count() >= 3 { break }
-            if self.held.contains_key(&id) || !self.asked.insert(id) { continue }
-            let (ix, i) = (ix.clone(), *i);
-            self.files.want(Work::new(Some(ix.sea.file(i)), move |bytes| async move {
-                doing("map");
-                let c = match bytes { Ok(b) => sea::build(&b, &ix.sea.tiles[i], ix.anchor, ix.bbox).await.ok(), Err(_) => None };
-                Made::Cell(id, c.map(Box::new))
-            }));
+            if self.asked.keys().filter(|k| **k >> 56 == SEA).count() >= 3 { break }
+            let (at, i) = (ix.clone(), *i);
+            self.ask(id, Some(ix.sea.file(i)), 1e6, move |b| async move { Ok(sea::build(&b, &at.sea.tiles[i], at.anchor, at.bbox).await.ok()) })
         }
         list.extend(Self::over(&self.held, &mut self.wet, wet.into_iter().map(|i| key(SEA, i as i32, 0)).collect()));
         let mut out = vec![];
@@ -226,7 +257,7 @@ impl Squares {
     }
     fn trim(&mut self, s: &mut Scene) {
         for (sea, keep) in [(false, KEEP), (true, KEEP_SEA)] {
-            let mut v: Vec<(u64, u64)> = self.held.iter().filter(|(k, _)| **k >> 56 != WHOLE && (**k >> 56 == SEA) == sea).filter_map(|(k, h)| Some((h.as_ref()?.used, *k))).collect();
+            let mut v: Vec<(u64, u64)> = self.held.iter().filter(|(k, _)| !matches!(**k >> 56, WHOLE | BROAD) && (**k >> 56 == SEA) == sea).filter_map(|(k, h)| Some((h.as_ref()?.used, *k))).collect();
             if v.len() <= keep { continue }
             v.sort_unstable();
             for (used, k) in &v[..v.len() - keep] { if *used < self.turn { self.held.remove(k); s.chart.drop(*k) } }
@@ -251,5 +282,34 @@ mod tests {
         assert_eq!(choose(&l[..1], [-3e4, -3e4, 3e4, 3e4], &|_| true, 42).1.len(), 1600);
         assert_ne!(key(0, -1, 0), key(0, 0, -1));
         assert_ne!(key(0, 5, 5), key(1, 5, 5));
+    }
+    #[test]
+    fn what_is_out_of_sight_makes_room_and_what_failed_is_asked_for_again() {
+        use piedmont_engine::hand::{Fetched, Post};
+        use std::{cell::RefCell, rc::Rc};
+        let post = Rc::new(RefCell::new(Post { until: 1.0, ..Post::default() }));
+        let mut s = Squares::new(Box::new(Fetched::new(post.clone(), || 0.0, false).within(250.0)));
+        let l = Level { dir: "vt/0".into(), side: 1000.0, there: HashSet::new(), coarse: false };
+        for x in 0..3 { s.fetch(&l, key(0, x, 0), (x, 0), 1e6) }
+        s.fetch(&l, key(1, 0, 0), (9, 9), 0.0);
+        // the coarse one goes first, though it was asked for last
+        let sent = post.borrow_mut().wanted();
+        assert!(sent.lines().next().unwrap().ends_with("vt/0/9_9.json") && sent.lines().count() == 4, "{sent}");
+        s.asked[&key(0, 1, 0)].store(true, Relaxed);
+        let id = |name: &str| sent.lines().find(|l| l.ends_with(name)).unwrap().split(' ').next().unwrap().parse().unwrap();
+        post.borrow_mut().arrived(id("/0_0.json"), Err("no network".into()));
+        post.borrow_mut().arrived(id("/2_0.json"), Ok(b"{\"branches\": []}".to_vec()));
+        let mut got = vec![];
+        while let Some(m) = s.files.arrived(false) { got.push(match m { Made::Left(k) => ("left", k), Made::Failed(k) => ("failed", k), Made::Cell(k, Some(_)) => ("made", k), _ => ("?", 0) }) }
+        got.sort_unstable();
+        assert_eq!(got, [("failed", key(0, 0, 0)), ("left", key(0, 1, 0)), ("made", key(0, 2, 0))]);
+        // one that went wrong rests for a while
+        s.asked.clear();
+        s.failed.insert(key(0, 0, 0), (1, 60));
+        s.fetch(&l, key(0, 0, 0), (0, 0), 1e6);
+        assert!(s.asked.is_empty());
+        s.turn = 60;
+        s.fetch(&l, key(0, 0, 0), (0, 0), 1e6);
+        assert_eq!(s.asked.len(), 1);
     }
 }

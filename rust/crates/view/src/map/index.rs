@@ -10,7 +10,7 @@ use std::{collections::{HashMap, HashSet}, sync::Arc};
 #[derive(Clone, Debug)]
 pub struct Level { pub dir: String, pub side: f64, pub there: HashSet<(i32, i32)>, pub coarse: bool }
 /// `levels`: the finest first; `whole`: what came with the manifest, by squares of `side`
-pub struct Index { pub bbox: Box4, pub anchor: Anchor, pub levels: Vec<Level>, pub side: f64, pub whole: HashMap<(i32, i32), Vec<Arc<Item>>>, pub sea: Sea, pub credits: Vec<Credit>, /** what has a name in the manifest itself, for whoever looks for a place, who takes it */ pub names: Vec<Named> }
+pub struct Index { pub bbox: Box4, pub anchor: Anchor, pub levels: Vec<Level>, pub side: f64, pub whole: HashMap<(i32, i32), Vec<Arc<Item>>>, /** of a map of one piece: all of it, and what is seen of it from far off */ pub broad: Option<(Box4, Vec<Arc<Item>>)>, pub sea: Sea, pub credits: Vec<Credit>, /** what has a name in the manifest itself, for whoever looks for a place, who takes it */ pub names: Vec<Named> }
 
 pub async fn read(bytes: &[u8]) -> Result<Index, String> {
     let mut j = Json { b: bytes, i: 0 };
@@ -63,7 +63,9 @@ pub async fn read(bytes: &[u8]) -> Result<Index, String> {
     let sea = Sea::read(&dir, &tiles, &anchor);
     breath().await;
     let names = find::read(bytes).await.unwrap_or_default();
-    Ok(Index { names, bbox: std::array::from_fn(|i| n(&m["bbox"][i])), anchor, side, sea, credits: credits(&m, any), whole: cut(items, side).await, levels })
+    let whole = cut(items, side).await;
+    let broad = if levels.is_empty() { cells::broad(&whole, side).await } else { None };
+    Ok(Index { names, broad, bbox: std::array::from_fn(|i| n(&m["bbox"][i])), anchor, side, sea, credits: credits(&m, any), whole, levels })
 }
 
 #[cfg(test)]
