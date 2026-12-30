@@ -188,9 +188,18 @@ fn stage(scene: &'static str) -> Result<Stage, String> {
     let far = |c: &piedmont::engine::weather::Cell, at: [f64; 3]| (c.x - at[0]).hypot(c.z - at[2]);
     let here = w.here();
     let cell = w.weather.cells.iter().filter(|c| (3000.0..25_000.0).contains(&far(c, here))).max_by(|a, b| a.rain.total_cmp(&b.rain)).map(|c| [(c.x - here[0]) / far(c, here), (c.z - here[2]) / far(c, here)]);
-    let (at, c) = (w.here(), &mut w.camera);
+    let at = w.here();
+    // a metre over the nearest road, ahead of the car, and along it the way the camera looked: near enough to tell its stones, wherever the map begins
+    let low = if scene == "street" {
+        let (_, _, p, d) = w.site.as_ref().and_then(|s| s.road_at(at[0], at[2], 400.0)).expect("a town has a road near where it begins");
+        let ahead = if d[0] * (w.camera.at[0] - w.camera.eye[0]) + d[1] * (w.camera.at[2] - w.camera.eye[2]) < 0.0 { -1.0 } else { 1.0 };
+        let on = |far: f64, up: f64| { let (x, z) = (p[0] + d[0] * ahead * far, p[1] + d[1] * ahead * far); [x, w.ground(x, z).expect("ground under the road") + up, z] };
+        Some((on(6.0, 1.0), on(12.0, 0.0)))
+    } else { None };
+    let c = &mut w.camera;
     match scene {
         "burner" => (c.eye, c.at) = jet.unwrap(),
+        "street" => (c.eye, c.at) = low.unwrap(),
         "clouds" | "sky" => (c.eye, c.at) = ([at[0], at[1] + 6.0, at[2]], [at[0] + 10.0, at[1] + 11.0, at[2]]),
         // over the houses, as far as one sees
         "high" => (c.eye, c.at) = ([at[0], at[1] + 90.0, at[2]], [at[0] + 100.0, at[1] + 80.0, at[2] + 30.0]),

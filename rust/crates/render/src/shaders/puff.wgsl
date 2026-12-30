@@ -62,9 +62,9 @@ fn flame(v: V) -> vec4f {
     let beat = far / 2.9; let on = (fract(beat) - 0.5) * 4.5; let lens = rr / (size * 0.42 * (1.0 - 0.6 * abs(on) * 0.45));
     let knot = exp(-on * on - 1.6 * lens * lens - 0.3 * floor(beat)) * step(x, 0.86);
     let warm = smoothstep(0.02, 0.5, x + 0.16 * k);
-    let hue = mix(mix(vec3f(1, 0.36, 0.08), vec3f(0.30, 0.26, 1.0), v.colour.g), mix(vec3f(1, 0.40, 0.10), vec3f(0.95, 0.22, 0.05), x), warm);
+    let hue = mix(mix(vec3f(1, 0.30, 0.05), vec3f(0.22, 0.16, 1.0), v.colour.g), mix(vec3f(1, 0.31, 0.055), vec3f(0.95, 0.17, 0.03), x), warm);
     let go = exp(-tau) * ds;
-    sum += (hue * thick * (0.75 + 0.5 * torn * v.more.x) + mix(vec3f(1, 0.80, 0.55), vec3f(0.85, 0.75, 1.0), v.colour.g * (1.0 - warm)) * knot * v.colour.r * 1.8) * go;
+    sum += (hue * thick * (0.75 + 0.5 * torn * v.more.x) + mix(vec3f(1, 0.66, 0.34), vec3f(0.62, 0.55, 1.0), v.colour.g * (1.0 - warm)) * knot * v.colour.r * 2.4) * go;
     tau += (thick + knot * v.colour.r) * v.colour.a * ds;
   }
   let cover = 1.0 - exp(-tau);

@@ -49,7 +49,7 @@ pub fn puffs(w: &World, k: &Burner) -> Vec<Puff> {
         let on = f.on();
         if on > 0.02 {
             let (t, much) = (w.time * 60.0 + f.which * 9.0, 0.03 * k.flicker);
-            put(f.long * k.length * on * (1.0 + much * ((t * 0.83).sin() + (t * 0.31).sin())), f.wide * k.width * (0.6 + 0.4 * on), [k.knots, k.blue, k.bright * 5.0 * on.sqrt()], 0.55 * k.cover, k.flicker);
+            put(f.long * k.length * on * (1.0 + much * ((t * 0.83).sin() + (t * 0.31).sin())), f.wide * k.width * (0.6 + 0.4 * on), [k.knots, k.blue, k.bright * 2.6 * on.sqrt()], 0.42 * k.cover, k.flicker);
         }
     }
     out
