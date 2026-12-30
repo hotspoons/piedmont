@@ -41,6 +41,14 @@ class PackMap(unittest.TestCase):
         self.assertNotIn("logos", m)
         self.pack.no_logos(self.at / "app")
 
+    def test_one_that_is_trimmed_goes_along_as_it_is(self):
+        once = self.pack.trim(self.site(), self.at / "app")
+        # (far ground that would not be asked for by the squares that are left)
+        (once / "far.pack").write_bytes(b"far")
+        twice = self.pack.trim(once.parent, self.at / "again")
+        files = lambda d: {str(f.relative_to(d)): f.read_bytes() for f in d.rglob("*") if f.is_file()}  # noqa: E731
+        self.assertEqual(files(twice), files(once))
+
     def test_a_package_with_one_is_refused(self):
         for f in ("logos.json", "logos.webp", "Logos.KTX2"):
             with self.subTest(f):
