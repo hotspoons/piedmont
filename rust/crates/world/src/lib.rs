@@ -6,6 +6,7 @@ pub mod facts;
 pub mod ground;
 pub mod land;
 pub mod made;
+pub mod proof;
 pub mod root;
 pub mod table;
 

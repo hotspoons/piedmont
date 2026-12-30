@@ -37,6 +37,8 @@ impl Ground {
         Ok(g)
     }
     pub fn file(&self, name: &str) -> Option<&[u8]> { let (a, b) = self.files.get(name)?; self.bytes.get(*a..*b) }
+    /// the file again, which is looked at now
+    pub fn bytes(self) -> Vec<u8> { self.bytes }
     /// none: it was written without
     pub fn edge(&self) -> Option<Edge> { Edge::read(self.file("edge.bin")?, self.dots[0]).ok() }
 }

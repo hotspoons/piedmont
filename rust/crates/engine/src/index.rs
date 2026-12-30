@@ -39,6 +39,10 @@ pub trait Index {
     fn piece(&self, c: Cell) -> Piece;
     /// Somebody is at these places: what is not read yet round them is asked for. True: more is known now than the last time.
     fn seek(&mut self, _: &[[f64; 2]]) -> bool { false }
+    /// The parts of the index that are wanted since it was last asked: the tile each hangs on, its file, and how far off it is, m.
+    fn asks(&mut self) -> Vec<(Id, String, f64)> { vec![] }
+    /// one of them has come, or it cannot be had
+    fn take(&mut self, _: Id, _: Result<piedmont_world::block::Block, String>) {}
 }
 /// where a tile lies, whether there is one or not: its middle and half its width
 pub fn place((z, x, y): Id, a: &Anchor) -> ([f64; 2], f64) {

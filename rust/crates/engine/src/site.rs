@@ -24,6 +24,8 @@ impl Tile {
     async fn read(bytes: Result<Vec<u8>, String>, id: Id, e: &Row, (pack, photo): (String, Option<String>), seam: &[((i32, i32), Arc<Lie>)], anchor: Anchor, fine: bool) -> Result<Tile, String> {
         let (bytes, key) = (bytes?, (id.1, id.2));
         let mut dem = heights_slowly(pack::file(&bytes, "dem.png").ok_or_else(|| format!("{pack} has no dem.png"))?, e.zmin, e.zscale, breath).await?;
+        // (its edge a second time, as its neighbours have it: an old map has none)
+        if let (Some(b), true) = (pack::file(&bytes, "edge.bin"), dem.w == dem.h) { let e = piedmont_world::ground::Edge::read(b, dem.w)?; edge(&mut dem, &e) }
         breath().await;
         outer::meet(&mut dem, &TileFrame { bounds: tile_bounds(id.0, id.1, id.2), anchor }, seam).await;
         let crowns = match pack::file(&bytes, "chm.png") { Some(b) => bytes_slowly(b, breath).await.ok().map(|(w, h, data)| Crowns { w, h, data }), None => None };
@@ -82,6 +84,11 @@ impl Tile {
     }
 }
 
+/// the outermost heights are those that both neighbours have
+fn edge(dem: &mut Raster, e: &piedmont_world::ground::Edge) {
+    let n = dem.w;
+    for i in 0..n { for (side, at) in [i, (n - 1) * n + i, i * n, i * n + n - 1].into_iter().enumerate() { dem.data[at] = (f64::from(e.on[side][i]) / 1000.0) as f32 } }
+}
 /// m: how far along its edge the ground is looked at for how much a tile beside it may differ; a little more than its widest squares
 const SPAN: f64 = 24.0;
 /// m: what the wall hangs down where the ground is flat, and at most
@@ -134,11 +141,11 @@ impl Scale {
 type Job = (Key, bool);
 /// a file that failed
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Piece { Tile(Key), Cell(Cell), Lie(Id) }
+enum Piece { Tile(Key), Cell(Cell), Lie(Id), Index(Id) }
 /// After so many calls of `stream`, sixty a second, what failed is asked for once more. After the last of them it is broken.
 const AGAIN_AT: [u32; 3] = [60, 180, 420];
 /// what was made for the map: a tile of its bytes, or why it was not; what lies on a square kilometre; all that lies near a place; the streets round it as the traffic reads them
-pub enum Ground { Tile(Job, Result<Tile, String>), Cell(Cell, bool, Result<Part, String>), Near(Arc<Plan>, Waters, Beds), Net(String, Floors), /** where on a square there is room for a stunt */ Spots(Cell, Vec<crate::stunts::rule::Spot>), /** how far ground lies that is not the map's own */ Lie(Id, Result<Lie, String>), /** by the time its turn came nobody was near it any more: a tile, or what lies on a cell */ Left(Option<Job>, Option<Cell>) }
+pub enum Ground { Tile(Job, Result<Tile, String>), Cell(Cell, bool, Result<Part, String>), Near(Arc<Plan>, Waters, Beds), Net(String, Floors), /** where on a square there is room for a stunt */ Spots(Cell, Vec<crate::stunts::rule::Spot>), /** how far ground lies that is not the map's own */ Lie(Id, Result<Lie, String>), /** a part of the index */ Index(Id, Result<piedmont_world::block::Block, String>), /** by the time its turn came nobody was near it any more: a tile, or what lies on a cell */ Left(Option<Job>, Option<Cell>) }
 /// something to be asked for: a tile, or what lies on a cell (all of it?); and how far off it is
 enum Ask { Tile(Job, f64), Cell(Cell, bool, f64), Lie(Id, f64) }
 /// how much of the ground is asked for at a time. The rest waits here, where the nearest is still known when somebody has gone on.
@@ -222,6 +229,8 @@ pub struct Site {
     pub changes: u64,
     /// tiles that would not load however often they were asked for (`AGAIN_AT`), and why
     pub broken: BTreeMap<Key, String>,
+    /// parts of the index that could not be had, and why; nothing is under them
+    pub lost: BTreeMap<Id, String>, /** those that are on their way, and their files */ coming: BTreeMap<Id, (String, f64, bool)>,
     /// the ground further off than `tiles`, for whoever draws it
     outer: Outer, pub anchor: Anchor,
     /// what one goes on over past the map's own ground
@@ -299,7 +308,21 @@ impl Site {
         let cells = (index.land([0.0; 2], [0.0; 2]) != Is::Nothing).then(|| Cells { base: base.clone(), up: up.clone(), have: BTreeMap::new(), out: BTreeSet::new(), near: None, making: false, laid: false, net: None, netting: false });
         let (pieces, wet) = (cells.is_some(), Arc::new(Wet::read(&m["water"])));
         let plan = Arc::new(Plan::of(vec![base]));
-        Ok(Site { waves: Default::default(), lee: Reach::default(), now: 0.0, water: Waters::of(&wet), beds: Beds::of(&wet, &plan), doors: Doors::default(), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan, network: network_of(&m), chains: chains(&m), manifest: Some(text), papers: vec![], night: None, green: None, bare: Arc::default(), ramps: Arc::default(), spots: vec![], tiles: BTreeMap::new(), drawn: BTreeMap::new(), broken: BTreeMap::new(), tries: BTreeMap::new(), calls: 0, eye: None, outer: Outer::default(), anchor, past: Past::default(), files, out: BTreeSet::new(), todo: VecDeque::new(), here: Here::default(), quiet: None, last: [0.0; 2], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, built: None, reach: FAR, many: index.count(), side: if pieces { index.side() } else { 1000.0 }, index: Box::new(index) })
+        Ok(Site { waves: Default::default(), lee: Reach::default(), now: 0.0, water: Waters::of(&wet), beds: Beds::of(&wet, &plan), doors: Doors::default(), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan, network: network_of(&m), chains: chains(&m), manifest: Some(text), papers: vec![], night: None, green: None, bare: Arc::default(), ramps: Arc::default(), spots: vec![], tiles: BTreeMap::new(), drawn: BTreeMap::new(), broken: BTreeMap::new(), lost: BTreeMap::new(), coming: BTreeMap::new(), tries: BTreeMap::new(), calls: 0, eye: None, outer: Outer::default(), anchor, past: Past::default(), files, out: BTreeSet::new(), todo: VecDeque::new(), here: Here::default(), quiet: None, last: [0.0; 2], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, built: None, reach: FAR, many: index.count(), side: if pieces { index.side() } else { 1000.0 }, index: Box::new(index) })
+    }
+    /// A world in tiles (docs/dev/world-format.md): `root` is its world.json, all else comes by `files`. `at`: where somebody
+    /// begins, degrees east and north, or else at the first of its starts. So far only its ground is read.
+    pub fn world(root: &[u8], at: Option<[f64; 2]>, files: Box<dyn Files<Ground>>) -> Result<Site, String> {
+        let r = piedmont_world::root::Root::read(root, &[piedmont_world::root::DRAFT]).map_err(|e| format!("world.json: {e}"))?;
+        let first = &r.json["starts"][0];
+        let at = at.or_else(|| Some([first["lon"].as_f64()?, first["lat"].as_f64()?])).filter(|a| a[0].abs() <= 180.0 && a[1].abs() < 89.0).ok_or("world.json: it does not say where one starts")?;
+        let [lon, lat] = crate::blocks::origin(at);
+        // (as an old map that has nothing on it, with the index of a world)
+        let bare = serde_json::json!({ "slug": "world", "bbox": [-1e9, -1e9, 1e9, 1e9], "frame": { "anchor": { "lon": lon, "lat": lat, "h": 0 } }, "layers": { "pyramid": { "dir": "", "list": [{ "z": 14, "x": 0, "y": 0, "dem": {} }] } } });
+        let mut s = Site::read(bare.to_string(), Beside::default(), files)?;
+        s.manifest = None;
+        s.index = Box::new(crate::blocks::Blocks::new(r.tiles, s.anchor));
+        Ok(s)
     }
     /// Is a piece that failed asked for once more? Not at once: a network that is gone for a moment is not back in a millisecond.
     fn again(&mut self, p: Piece) -> bool {
@@ -395,7 +418,7 @@ impl Site {
         f64::INFINITY
     }
     /// tiles asked for and not here yet
-    pub fn waiting(&self) -> usize { self.abreast() + self.todo.len() }
+    pub fn waiting(&self) -> usize { self.abreast() + self.todo.len() + self.coming.len() }
     fn abreast(&self) -> usize { self.out.len() + self.past.out.len() + self.cells.as_ref().map_or(0, |c| c.out.len()) }
     /// m: how far off a tile was from where the ground was last asked for; and whether, some time later, that place has been left for good
     pub fn far(&self, k: Key) -> (f64, impl Fn() -> bool + Send + use<>) {
@@ -480,6 +503,8 @@ impl Site {
         self.dirty |= changed;
         // (what is more known of the index may be more to draw, near and far)
         if self.index.seek(&match self.eye { Some(e) => vec![[x, z], e], None => vec![[x, z]] }) { self.dirty = true; self.outer.anew() }
+        for (id, file, d) in self.index.asks() { self.coming.insert(id, (file, d, false)); }
+        self.ask_index();
         if self.cells.is_some() { self.lay(x, z) }
         // nothing has come and nobody has gone anywhere; or a little has come, and more is about to
         self.asked += 1;
@@ -509,6 +534,18 @@ impl Site {
         self.changes += u64::from(changed);
         changed
     }
+    /// Asks for the parts of the index that are wanted: they are small, and all else waits for them.
+    fn ask_index(&mut self) {
+        let ready: Vec<Id> = self.coming.iter().filter(|(id, c)| !c.2 && !self.rests(Piece::Index(**id))).map(|c| *c.0).collect();
+        for id in ready {
+            let Some(c) = self.coming.get_mut(&id) else { continue };
+            c.2 = true;
+            self.files.want(Work::new(Some(c.0.clone()), move |b| async move { crate::files::doing("index"); Ground::Index(id, b.and_then(|b| piedmont_world::block::Block::read(b, id))) }).off(c.1));
+        }
+    }
+    /// what somebody else has fetched for it
+    #[cfg(test)]
+    pub(crate) fn arrive(&mut self, g: Ground) { self.dirty |= self.take(g) }
     /// Asks for the next of what is wanted, as far as there is room.
     fn feed(&mut self) {
         while self.abreast() < ABREAST {
@@ -636,6 +673,7 @@ impl Site {
         match &g {
             Ground::Tile(j, r) => if r.is_ok() { self.tries.remove(&Piece::Tile(j.0)); } else if self.again(Piece::Tile(j.0)) { self.out.remove(j); return false },
             Ground::Cell(k, _, r) => if r.is_ok() { self.tries.remove(&Piece::Cell(*k)); } else if self.again(Piece::Cell(*k)) { if let Some(c) = &mut self.cells { c.out.remove(k); } return false },
+            Ground::Index(i, r) => if r.is_ok() { self.tries.remove(&Piece::Index(*i)); } else if self.again(Piece::Index(*i)) { if let Some(c) = self.coming.get_mut(i) { c.2 = false } return false },
             Ground::Lie(i, r) => if r.is_ok() { self.tries.remove(&Piece::Lie(*i)); } else if self.again(Piece::Lie(*i)) { self.past.out.remove(i); return false },
             _ => {}
         }
@@ -649,6 +687,7 @@ impl Site {
                 return true;
             }
             (Ground::Near(p, w, b), Some(c)) => { (c.making, c.laid) = (false, true); (self.plan, self.water, self.beds) = (p, w, b); return true }
+            (Ground::Index(i, b), _) => { self.coming.remove(&i); if let Err(e) = &b { self.lost.insert(i, e.clone()); } self.index.take(i, b); self.dirty = true; return false }
             (Ground::Spots(k, s), _) => { self.spots.push((k, s)); return false }
             (Ground::Left(t, k), c) => { if let Some(t) = t { self.out.remove(&t); } if let (Some(c), Some(k)) = (c, k) { c.out.remove(&k); } self.dirty = true; return false }
             (Ground::Lie(i, l), _) => { self.past.out.remove(&i); if let Err(e) = &l { self.broken.insert((i.1, i.2), format!("past the map: {e}")); } self.past.here.insert(i, l.ok().map(Arc::new)); self.changes += 1; self.near_again(); return true }
@@ -666,7 +705,7 @@ impl Site {
         self.asked = LULL;
         self.stream(x, z);
         loop {
-            while self.waiting() > 0 || self.cells.as_ref().is_some_and(|c| c.making || c.netting) { self.feed(); let Some(g) = self.files.arrived(true) else { return }; self.take(g); }
+            while self.waiting() > 0 || self.cells.as_ref().is_some_and(|c| c.making || c.netting) { self.feed(); if self.coming.values().any(|c| !c.2) { for (p, t) in &mut self.tries { if matches!(p, Piece::Index(_)) { t.1 = 0 } } self.ask_index() } let Some(g) = self.files.arrived(true) else { return }; self.take(g); }
             // (what has come may have more to be made of it)
             (self.asked, self.dirty) = (LULL, true);
             // (and who can wait has no use for a pause)
