@@ -3,7 +3,7 @@
 //! long flight. The map is flat and made here. The same on a real map, with traffic, is app/tests/strikes.rs.
 mod field;
 use field::*;
-use piedmont_engine::{modes::place::From, solid::foot, stand::Post};
+use piedmont_engine::{solid::{foot, Posts}, stand::Post};
 #[test]
 fn a_missile_does_the_same_from_wherever_it_is_fired() {
     let mut bad = vec![];
