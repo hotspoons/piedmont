@@ -249,7 +249,7 @@ fn page(w: &World, words: &Words, size: [u32; 2], pen: &mut Pen, mind: &mut Mind
     }
     if let Some(e) = &b.end { p.amid(0.4, "", e, style::ACCENT, true) }
     // the small map, if there is one: the job in hand stands on top of it, and what one drives, how fast and where beside it
-    let map = (words.aside > 0.0 && w.site.is_some() && !w.hides("minimap")).then(|| corner(size).map(|v| v as f32));
+    let map = (words.aside > 0.0 && w.site.is_some() && !w.hides("minimap")).then(|| corner(size, w.wishes.chart.size).map(|v| v as f32));
     let aside = map.map_or(0.0, |m| m[0] + m[2]);
     let (x, low) = map.map_or((left, p.size[1] - 14.0 * dot), |m| (aside + 9.0 * dot, m[1] + m[3]));
     let mut foot = read(&mut p, w, words, x, low);

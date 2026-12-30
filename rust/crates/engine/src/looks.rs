@@ -24,7 +24,11 @@ impl std::ops::Index<Knob> for Numbers { type Output = f64; fn index(&self, k: K
 
 /// What the player has chosen of how things are shown, in the menu. A game has its own (`hide`), and neither undoes the other's.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Wishes { /** metres and km/h */ pub metric: bool, /** by the names of `hides` */ pub hidden: BTreeSet<String>, /** how well all is kept: -1 spotless, 0 as it came, more is let go */ pub upkeep: f64, /** loops and ramps by rule, where a map has none of its own */ pub stunts: bool }
+pub struct Wishes { /** metres and km/h */ pub metric: bool, /** by the names of `hides` */ pub hidden: BTreeSet<String>, /** how well all is kept: -1 spotless, 0 as it came, more is let go */ pub upkeep: f64, /** loops and ramps by rule, where a map has none of its own */ pub stunts: bool, pub chart: Chart }
+/// How the player wants the map: the small one's size (small, medium, large), whether what is ahead is up or north is, whether it leans back or is seen from straight above, and whether a long press on the whole one takes them there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Chart { pub size: usize, pub turns: bool, pub leans: bool, pub leaps: bool }
+impl Default for Chart { fn default() -> Self { Chart { size: 1, turns: true, leans: true, leaps: true } } }
 
 /// how a change begins and ends
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

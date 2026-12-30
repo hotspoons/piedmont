@@ -3,7 +3,7 @@
 //! which are the host's, it asks (`asks`). What was chosen is `now`, for the host to keep between runs.
 use crate::{style::{self, cap, Face, Hit, Item, Kind, Motion, Pane}, govern::{Governor, Took, HIGH, LEVELS, RATES}, light::SEASONS, tuner::{Tuner, Tuning}};
 use keys::Page;
-use piedmont_engine::{vehicles::Group, by_the_sun, input::{self, Binds, Pad}, looks::{civil, day_of, season_on, Wishes}, weather::Choice, World};
+use piedmont_engine::{vehicles::Group, by_the_sun, input::{self, Binds, Pad}, looks::{civil, day_of, season_on, Chart, Wishes}, weather::Choice, World};
 use serde_json::{json, Value};
 use std::{cell::RefCell, collections::BTreeSet};
 mod keys;
@@ -40,11 +40,13 @@ const LAYERS: &[(&str, &str)] = &[("trees", "Trees"), ("grass", "Grass"), ("buil
 const UPKEEP: [(&str, f64); 4] = [("idyllic", -1.0), ("lived in", 0.0), ("worn", 0.28), ("neglected", 0.65)];
 /// what the water mirrors, by `mirror` of the water's numbers
 const REFLECTS: [&str; 3] = ["sky only", "simple", "full"];
+/// the small map's sizes, by `Chart::size`
+const CHARTS: [&str; 3] = ["small", "medium", "large"];
 const FAMILIES: [&str; 4] = ["Ambience", "Weather", "Tires and traffic", "Weapons"];
 /// what is kept between runs
 #[derive(Clone, Debug, PartialEq)]
-pub struct Settings { pub map: Option<String>, pub vehicle: String, pub weather: Choice, /** by the sun; none: never chosen */ pub hour: Option<f64>, /** which of SEASONS */ pub season: usize, /** 0 to 1 each */ pub volume: f64, pub engine: f64, pub effects: f64, /** s the press that got into a vehicle is held for a new one */ pub hold: f64, /** the whole screen; none: never chosen */ pub full: Option<bool>, /** what was turned in the tuning panel */ pub tuning: Tuning, /** the keys and buttons that are not as they came */ pub binds: Binds, /** the day, counted from 1970; none: never chosen */ pub day: Option<i64>, /** date and hour are what they are there now */ pub clock: bool, pub puddles: bool, pub mute: bool, /** the world, the weather, vehicles, weapons */ pub families: [f64; 4], /** metres and km/h */ pub metric: bool, /** what is not shown, by the names of `World::hides` */ pub hidden: BTreeSet<String>, /** which of UPKEEP */ pub upkeep: usize, /** which of REFLECTS */ pub reflects: usize, /** which of LEVELS */ pub detail: usize, /** pictures a second to be held, one of RATES; 0: none */ pub rate: u32, /** 0 to 1 each: the menu's own sounds, and how hard a pad is shaken */ pub menus: f64, pub rumble: f64, /** loops and ramps by rule */ pub stunts: bool, /** the camera goes up for down, by the mouse and by the pad */ pub invert_mouse: bool, pub invert_pad: bool }
-impl Default for Settings { fn default() -> Self { Settings { map: None, vehicle: "drive".into(), weather: Choice::Clear, hour: None, season: 2, volume: 0.8, engine: 1.0, effects: 0.7, hold: 0.5, full: None, tuning: Tuning::default(), binds: Binds::default(), day: None, clock: false, puddles: false, mute: false, families: [1.0; 4], metric: false, hidden: BTreeSet::new(), upkeep: 1, reflects: 2, detail: HIGH, rate: 60, menus: 1.0, rumble: 1.0, stunts: false, invert_mouse: false, invert_pad: false } } }
+pub struct Settings { pub map: Option<String>, pub vehicle: String, pub weather: Choice, /** by the sun; none: never chosen */ pub hour: Option<f64>, /** which of SEASONS */ pub season: usize, /** 0 to 1 each */ pub volume: f64, pub engine: f64, pub effects: f64, /** s the press that got into a vehicle is held for a new one */ pub hold: f64, /** the whole screen; none: never chosen */ pub full: Option<bool>, /** what was turned in the tuning panel */ pub tuning: Tuning, /** the keys and buttons that are not as they came */ pub binds: Binds, /** the day, counted from 1970; none: never chosen */ pub day: Option<i64>, /** date and hour are what they are there now */ pub clock: bool, pub puddles: bool, pub mute: bool, /** the world, the weather, vehicles, weapons */ pub families: [f64; 4], /** metres and km/h */ pub metric: bool, /** what is not shown, by the names of `World::hides` */ pub hidden: BTreeSet<String>, /** which of UPKEEP */ pub upkeep: usize, /** which of REFLECTS */ pub reflects: usize, /** which of LEVELS */ pub detail: usize, /** pictures a second to be held, one of RATES; 0: none */ pub rate: u32, /** 0 to 1 each: the menu's own sounds, and how hard a pad is shaken */ pub menus: f64, pub rumble: f64, /** loops and ramps by rule */ pub stunts: bool, /** the camera goes up for down, by the mouse and by the pad */ pub invert_mouse: bool, pub invert_pad: bool, /** the map */ pub chart: Chart }
+impl Default for Settings { fn default() -> Self { Settings { map: None, vehicle: "drive".into(), weather: Choice::Clear, hour: None, season: 2, volume: 0.8, engine: 1.0, effects: 0.7, hold: 0.5, full: None, tuning: Tuning::default(), binds: Binds::default(), day: None, clock: false, puddles: false, mute: false, families: [1.0; 4], metric: false, hidden: BTreeSet::new(), upkeep: 1, reflects: 2, detail: HIGH, rate: 60, menus: 1.0, rumble: 1.0, stunts: false, invert_mouse: false, invert_pad: false, chart: Chart::default() } } }
 impl Settings {
     /// whatever in it is not what it should be is as if it were not there
     pub fn read(v: &Value) -> Settings {
@@ -62,6 +64,8 @@ impl Settings {
             detail: LEVELS.iter().position(|u| v["detail"] == *u).unwrap_or(d.detail), rate: v["rate"].as_u64().and_then(|r| RATES.into_iter().find(|x| u64::from(*x) == r)).unwrap_or(d.rate),
             menus: of("menus", d.menus), rumble: of("rumble", d.rumble),
             stunts: v["stunts"] == true, invert_mouse: v["invertMouse"] == true, invert_pad: v["invertPad"] == true,
+            // (by the names the web game keeps them by)
+            chart: Chart { size: CHARTS.iter().position(|s| v["mapSize"] == *s).unwrap_or(d.chart.size), turns: v["mapNorth"] != true, leans: v["mapFlat"] != true, leaps: v["mapTeleport"] != false },
         }
     }
     /// writes them into what is kept already, and leaves the rest of that alone
@@ -69,7 +73,7 @@ impl Settings {
         if !v.is_object() { *v = json!({}) }
         for (k, x) in [("vehicle", json!(self.vehicle)), ("weather", json!(self.weather.name())), ("season", json!(SEASONS[self.season].0)), ("volume", json!(self.volume)), ("engine", json!(self.engine)), ("effects", json!(self.effects)), ("hold", json!(self.hold))] { v[k] = x }
         self.tuning.write(v);
-        for (k, x) in [("clock", json!(self.clock)), ("puddles", json!(self.puddles)), ("mute", json!(self.mute)), ("metric", json!(self.metric)), ("families", json!(self.families)), ("hidden", json!(self.hidden)), ("upkeep", json!(UPKEEP[self.upkeep].0)), ("reflections", json!(REFLECTS[self.reflects])), ("detail", json!(LEVELS[self.detail])), ("rate", json!(self.rate)), ("menus", json!(self.menus)), ("rumble", json!(self.rumble)), ("stunts", json!(self.stunts)), ("invertMouse", json!(self.invert_mouse)), ("invertPad", json!(self.invert_pad))] { v[k] = x }
+        for (k, x) in [("clock", json!(self.clock)), ("puddles", json!(self.puddles)), ("mute", json!(self.mute)), ("metric", json!(self.metric)), ("families", json!(self.families)), ("hidden", json!(self.hidden)), ("upkeep", json!(UPKEEP[self.upkeep].0)), ("reflections", json!(REFLECTS[self.reflects])), ("detail", json!(LEVELS[self.detail])), ("rate", json!(self.rate)), ("menus", json!(self.menus)), ("rumble", json!(self.rumble)), ("stunts", json!(self.stunts)), ("invertMouse", json!(self.invert_mouse)), ("invertPad", json!(self.invert_pad)), ("mapSize", json!(CHARTS[self.chart.size.min(2)])), ("mapNorth", json!(!self.chart.turns)), ("mapFlat", json!(!self.chart.leans)), ("mapTeleport", json!(self.chart.leaps))] { v[k] = x }
         if let Some(d) = self.day { v["day"] = json!(d) }
         (v["keys"], v["pads"]) = (json!(self.binds.keys), json!(self.binds.pads));
         if let Some(m) = &self.map { v["map"] = json!(m) }
@@ -93,7 +97,7 @@ pub struct Pick { pub name: String, pub of: Vec<String>, pub now: usize, pub say
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ask { Map(String), /** a game by the name of its file, from its beginning; empty: none */ Game(String), /** the whole screen, or a window */ Full(bool), Season, Volumes, /** another of `Menu::picks` was chosen */ Pick(usize), Quit }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Row { On, Race, Again, Map, Game, Vehicle, Stunts, Open(Part), Weather, Puddles, Hour, Clock, Season, Day, Month, Year, Mute, Volume, Engine, Effects, Family(usize), Menus, Rumble, Pick(usize), Detail, Rate, Reflects, Upkeep, Layer(usize), Full, Metric, Hide, Shown(usize), Tuning, /** the mouse's, and the pad's: they stand on the page of keys */ Invert(bool), Keys, Quit, /** one of the maps, the games, the vehicles, each on a page of its own */ AMap(usize), AGame(usize), AVehicle(usize), /** a title over some of them */ Over(Group), /** to the page this one was opened from */ Up }
+enum Row { On, Race, Again, Map, Game, Vehicle, Stunts, Open(Part), Weather, Puddles, Hour, Clock, Season, Day, Month, Year, Mute, Volume, Engine, Effects, Family(usize), Menus, Rumble, Pick(usize), Detail, Rate, Reflects, Upkeep, Layer(usize), Full, Metric, Hide, Shown(usize), /** the map: its size, turning, leaning, going there */ Size, Turns, Leans, Leaps, Tuning, /** the mouse's, and the pad's: they stand on the page of keys */ Invert(bool), Keys, Quit, /** one of the maps, the games, the vehicles, each on a page of its own */ AMap(usize), AGame(usize), AVehicle(usize), /** a title over some of them */ Over(Group), /** to the page this one was opened from */ Up }
 /// a page of rows, and what stands over it
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Part { #[default] Main, Maps, Games, Vehicles, Sky, Picture, Sound, Screen }
@@ -154,7 +158,7 @@ impl Menu {
             Part::Sky => vec![Weather, Puddles, Hour, Clock, Season, Day, Month, Year, Up],
             Part::Picture => [Detail, Rate, Reflects, Upkeep].into_iter().chain((0..self.picks.len()).map(Pick)).chain((0..LAYERS.len()).map(Layer)).chain([Up]).collect(),
             Part::Sound => [Mute, Volume, Engine, Effects].into_iter().chain((0..4).map(Family)).chain([Menus, Rumble, Up]).collect(),
-            Part::Screen => [Full, Metric, Hide].into_iter().chain((0..SHOWN.len()).map(Shown)).chain([Up]).collect(),
+            Part::Screen => [Full, Metric, Hide].into_iter().chain((0..SHOWN.len()).map(Shown)).chain([Size, Turns, Leans, Leaps, Up]).collect(),
         };
         v.into_iter().filter(|r| match r { Quit => self.quits, Again => !self.playing.is_empty(), Clock => self.clock.is_some(), Race => self.race, Full => self.full.is_some(), Map => !self.maps.is_empty(), Vehicle => !self.vehicles.is_empty(), _ => true }).collect()
     }
@@ -185,7 +189,7 @@ impl Menu {
         let (n, new) = (&self.now, w.input.bound == 0);
         w.input.bind(&n.binds);
         w.input.bound = self.bound;
-        w.wishes = Wishes { metric: n.metric, hidden: n.hidden.clone(), upkeep: UPKEEP[n.upkeep].1, stunts: n.stunts };
+        w.wishes = Wishes { metric: n.metric, hidden: n.hidden.clone(), upkeep: UPKEEP[n.upkeep].1, stunts: n.stunts, chart: n.chart };
         w.weather.puddle(n.puddles);
         if let (true, Some(d)) = (new, n.day) { w.date = by_the_sun(d, hour(w).1, east(w)) }
     }
@@ -387,6 +391,8 @@ impl Menu {
             Row::Stunts => { self.now.stunts = !self.now.stunts; self.binds(w, true) }
             Row::Invert(pad) => { let on = if pad { &mut self.now.invert_pad } else { &mut self.now.invert_mouse }; *on = !*on }
             Row::Metric => { self.now.metric = !self.now.metric; self.binds(w, true) }
+            Row::Size => { self.now.chart.size = on(self.now.chart.size, CHARTS.len()); self.binds(w, true) }
+            Row::Turns | Row::Leans | Row::Leaps => { let c = &mut self.now.chart; let v = match row { Row::Turns => &mut c.turns, Row::Leans => &mut c.leans, _ => &mut c.leaps }; *v = !*v; self.binds(w, true) }
             Row::Upkeep => { self.now.upkeep = on(self.now.upkeep, UPKEEP.len()); self.binds(w, true) }
             Row::Shown(i) | Row::Layer(i) => { let n = if matches!(row, Row::Layer(_)) { LAYERS } else { SHOWN }[i].0; if !self.now.hidden.remove(n) { self.now.hidden.insert(n.into()); } self.binds(w, true) }
             Row::Hide => { w.board.hidden = !w.board.hidden; return }
@@ -460,6 +466,10 @@ impl Menu {
             Row::Rumble => i("", "Controller rumble", if self.still.is_some() { Kind::Step("Not available".into()) } else { slide(n.rumble) }, self.still.unwrap_or("How strongly the controller shakes from hits, guns and rough ground")),
             Row::Full => i("", "Full screen", Kind::Switch(self.full == Some(true)), ""),
             Row::Metric => i("", "Units", among(&["mph, feet", "km/h, meters"], usize::from(n.metric)), ""),
+            Row::Size => i("", "Map size", among(&CHARTS, n.chart.size), "The minimap in the corner"),
+            Row::Turns => i("", "Map turns with you", Kind::Switch(n.chart.turns), "Ahead is up. Off keeps north at the top"),
+            Row::Leans => i("", "Map leans back", Kind::Switch(n.chart.leans), "You see further ahead. Off looks straight down"),
+            Row::Leaps => i("", "Teleport from the map", Kind::Switch(n.chart.leaps), "Hold the button on a place on the whole map to go there"),
             Row::Hide => i("", "Show HUD", Kind::Switch(!w.board.hidden), "When off, nothing covers the world. There is a key for it too"),
         }
     }
@@ -868,7 +878,7 @@ mod tests {
     }
     #[test]
     fn settings_come_back() {
-        let s = Settings { stunts: true, invert_mouse: true, invert_pad: true, day: Some(11_016), clock: true, puddles: true, mute: true, families: [0.1, 0.2, 0.3, 0.4], metric: true, hidden: ["speed".to_string(), "trees".into()].into(), upkeep: 3, reflects: 0, detail: 1, rate: 30, menus: 0.3, rumble: 0.4, binds: Binds { keys: [("horn".to_string(), vec!["KeyP".to_string()])].into(), pads: [("gun".to_string(), vec![])].into() }, full: Some(true), tuning: Tuning { moved: [("rain.much".to_string(), 2.0)].into(), presets: [("Wet".to_string(), [("rain.much".to_string(), 3.0)].into())].into() }, hold: 0.8, map: Some("x-md".into()), vehicle: "boat".into(), weather: Choice::Snow, hour: Some(21.0), season: 0, volume: 0.3, engine: 0.5, effects: 0.0 };
+        let s = Settings { chart: Chart { size: 2, turns: false, leans: false, leaps: false }, stunts: true, invert_mouse: true, invert_pad: true, day: Some(11_016), clock: true, puddles: true, mute: true, families: [0.1, 0.2, 0.3, 0.4], metric: true, hidden: ["speed".to_string(), "trees".into()].into(), upkeep: 3, reflects: 0, detail: 1, rate: 30, menus: 0.3, rumble: 0.4, binds: Binds { keys: [("horn".to_string(), vec!["KeyP".to_string()])].into(), pads: [("gun".to_string(), vec![])].into() }, full: Some(true), tuning: Tuning { moved: [("rain.much".to_string(), 2.0)].into(), presets: [("Wet".to_string(), [("rain.much".to_string(), 3.0)].into())].into() }, hold: 0.8, map: Some("x-md".into()), vehicle: "boat".into(), weather: Choice::Snow, hour: Some(21.0), season: 0, volume: 0.3, engine: 0.5, effects: 0.0 };
         let mut v = json!({ "data": "/maps" });
         s.write(&mut v);
         assert!(v["data"] == "/maps" && Settings::read(&v) == s);

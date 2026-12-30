@@ -52,7 +52,7 @@ impl Atlas {
     pub fn wants_ground(&self) -> bool { self.going.as_ref().is_some_and(|g| g.down.is_none()) }
     /// `at`: metres east and north
     pub(super) fn hop(&mut self, w: &mut World, at: [f64; 2]) {
-        if self.going.is_some() || !self.teleport { return }
+        if self.going.is_some() || !self.leaps(w) { return }
         let to = [at[0], -at[1]];
         if !w.site.as_ref().is_some_and(|s| s.land(to[0], to[1])) || w.rules.bounds.is_some_and(|b| at[0] < b[0] || at[1] < b[1] || at[0] > b[2] || at[1] > b[3]) || (w.car.is_none() && w.rider.is_none()) { return self.say(w, "There is no ground there") }
         let from = w.whence();

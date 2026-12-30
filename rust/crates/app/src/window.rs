@@ -155,7 +155,7 @@ impl Screen {
         let view = t.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(self.view), ..Default::default() });
         let hidden = words.menu.is_some_and(|m| m.open);
         self.atlas.draw(&self.gpu, &mut self.scene, &mut g.world, size, dt, hidden);
-        let words = Words { aside: if hidden || !self.atlas.shown { 0.0 } else { aside(size) }, ..*words };
+        let words = Words { aside: if hidden || !self.atlas.shown { 0.0 } else { aside(size, g.world.wishes.chart.size) }, ..*words };
         piedmont_view::draw(&self.gpu, &mut self.scene, &mut self.sun, &g.world, (!self.atlas.open).then_some(&words), Some(dt), &view, size);
         for ms in self.scene.took().into_iter().flatten() { self.card.add(ms / 1000.0); card.push_back(ms); if card.len() > 120 { card.pop_front(); } }
         self.gpu.queue.present(t);

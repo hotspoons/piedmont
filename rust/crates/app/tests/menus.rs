@@ -74,6 +74,25 @@ fn every_page() {
         look(&mut g, &mut m, "12-a-games-menu");
         (g.world.board.menu, g.world.board.prompt, g.world.board.end) = (None, None, Some("Every lamp is lit".into()));
         look(&mut g, &mut m, "13-the-end");
-        g.world.board.end = None
+        g.world.board.end = None;
+        // what is in a car: beside it, the list, and the list for somebody who has a thing of it on
+        let tap = |g: &mut Game, code: &str| { g.world.input.press(code); g.frame(0.05); g.world.input.release(code); for _ in 0..6 { g.frame(0.05); } };
+        g.world.alight().unwrap();
+        g.world.set_mode("skates", None).unwrap();
+        for _ in 0..20 { g.frame(0.05); }
+        assert!(g.world.board());
+        g.world.alight().unwrap();
+        for _ in 0..20 { g.frame(0.05); }
+        assert!(g.world.board.packed);
+        look(&mut g, &mut m, "14-beside-the-car");
+        g.world.input.pad.connected = true;
+        look(&mut g, &mut m, "15-beside-the-car-with-a-pad");
+        g.world.input.pad.connected = false;
+        tap(&mut g, "KeyU");
+        look(&mut g, &mut m, "16-in-the-car");
+        tap(&mut g, "Enter"); tap(&mut g, "KeyU");
+        look(&mut g, &mut m, "17-in-the-car-and-one-thing-on");
+        tap(&mut g, "Backspace");
+        g.world.set_mode("drive", None).unwrap()
     }
 }

@@ -10,7 +10,7 @@ use piedmont_render::{Gpu, Scene, COLOR};
 use piedmont_script::{hang, Program};
 use piedmont_sound::{bank::Bank, sfx::Volumes, Ears, Sky, Source};
 use piedmont_view::{light::{Sun, SEASONS}, map::{aside, Mouse}, Ask, Atlas, Dress, Menu, News, Settings, Words};
-use std::{cell::RefCell, rc::Rc, sync::{Arc, Mutex}};
+use std::{cell::RefCell, rc::Rc, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex}};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -36,10 +36,10 @@ thread_local! { static STUFF: RefCell<Option<piedmont_render::Stuff>> = const { 
 pub fn prepare() { STUFF.set(Some(piedmont_view::stuff())) }
 fn volumes(s: &Settings) -> Volumes { Volumes { all: s.volume, engine: s.engine, effects: s.effects, families: s.families, menus: s.menus, mute: s.mute } }
 #[wasm_bindgen]
-pub struct Page { ears: Ears, menu: Menu, atlas: Atlas, raw: Pad, feel: Feel, /** what a pad is to be told */ shakes: Option<Shake>, /** the map that was chosen */ goes: Option<String>, /** and the game; empty: none */ plays: Option<String>, game: Game, gpu: Gpu, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, scene: Scene, dress: Dress, post: Rc<RefCell<Post>>, news: News, on: bool, auto: Option<f64>, driven: f64, /** ms each part of a picture has taken at most */ worst: std::collections::BTreeMap<&'static str, f64>, /** ms: what making all this ready took, and when the ground was ready to be begun with and when there was enough */ opened: Vec<(&'static str, f64)>, /** pictures drawn before anybody sees one */ warm: u32, sun: Sun, most: Budget, /** ms of a picture that go to making things, when it is not the usual */ slice: Option<f64>, rest: u64, program: Option<Rc<RefCell<Program>>>, fault: Arc<Mutex<Option<String>>>, /** bytes: the most that were ever in use at once, and what was being made then */ peak: (u64, &'static str) }
+pub struct Page { ears: Ears, menu: Menu, atlas: Atlas, raw: Pad, feel: Feel, /** what a pad is to be told */ shakes: Option<Shake>, /** the map that was chosen */ goes: Option<String>, /** and the game; empty: none */ plays: Option<String>, game: Game, gpu: Gpu, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, scene: Scene, dress: Dress, post: Rc<RefCell<Post>>, news: News, on: bool, auto: Option<f64>, driven: f64, /** ms each part of a picture has taken at most */ worst: std::collections::BTreeMap<&'static str, f64>, /** ms: what making all this ready took, and when the ground was ready to be begun with and when there was enough */ opened: Vec<(&'static str, f64)>, /** pictures drawn before anybody sees one */ warm: u32, sun: Sun, most: Budget, /** ms of a picture that go to making things, when it is not the usual */ slice: Option<f64>, rest: u64, program: Option<Rc<RefCell<Program>>>, fault: Arc<Mutex<Option<String>>>, /** the card was taken away */ gone: Arc<AtomicBool>, /** where somebody was whose card was taken away */ back: Option<serde_json::Value>, /** bytes: the most that were ever in use at once, and what was being made then */ peak: (u64, &'static str) }
 #[wasm_bindgen]
 impl Page {
-    /// `manifest`: the map's, as text, and its bridges.json and outer/index.json if it has them; `options`: {vehicle, handling, at: [east, north], traffic, seed, day and hour (by the sun) or date (ms, UTC), season, memory and card (MB, both of everything)}, each of them if wanted
+    /// `manifest`: the map's, as text, and its bridges.json and outer/index.json if it has them; `options`: {vehicle, handling, at: [east, north], traffic, seed, day and hour (by the sun) or date (ms, UTC), season, memory and card (MB, both of everything), again: what `place` said}, each of them if wanted
     pub async fn open(canvas: web_sys::HtmlCanvasElement, manifest: String, bridges: Option<String>, outer: Option<String>, options: String) -> Result<Page, String> {
         console_error_panic_hook::set_once();
         let (mut opened, mut from) = (vec![], now());
@@ -59,6 +59,9 @@ impl Page {
         (s.vehicle, s.weather) = (kept.vehicle.clone(), kept.weather);
         s.handling = o["handling"].as_str().map(String::from);
         if let (Some(x), Some(y)) = (n(&o["at"][0]), n(&o["at"][1])) { s.at = Some([x, -y]) }
+        // (a page that opens again after the card was reset: `kept` is left as it is, so that nothing of this is chosen for good)
+        let back = Some(o["again"].clone()).filter(|b| (0..3).all(|i| b["at"][i].is_f64()) && b["yaw"].is_f64());
+        if let Some(b) = &back { s.at = Some([b["at"][0].as_f64().unwrap_or(0.0), b["at"][2].as_f64().unwrap_or(0.0)]); if let Some(v) = b["vehicle"].as_str() { s.vehicle = v.into() } }
         if let Some(v) = n(&o["traffic"]) { s.traffic = v as usize }
         if let Some(v) = n(&o["seed"]) { s.seed = v as u32 }
         let size = [canvas.width(), canvas.height()];
@@ -67,9 +70,10 @@ impl Page {
         let gpu = Gpu::open(instance, Some(&surface)).await?;
         // The first thing that goes wrong on the card is told by the next `frame`: what follows it follows from it.
         let fault = Arc::new(Mutex::new(None));
-        let (f, l) = (fault.clone(), fault.clone());
+        let gone = Arc::new(AtomicBool::new(false));
+        let (f, l, g) = (fault.clone(), fault.clone(), gone.clone());
         gpu.device.on_uncaptured_error(Arc::new(move |e: wgpu::Error| { f.lock().unwrap().get_or_insert(format!("the card refused something: {e}")); }));
-        gpu.device.set_device_lost_callback(move |why, s| { l.lock().unwrap().get_or_insert(format!("the graphics card is gone ({why:?}): {s}")); });
+        gpu.device.set_device_lost_callback(move |why, s| { g.store(true, Ordering::Relaxed); l.lock().unwrap().get_or_insert(format!("the graphics card is gone ({why:?}): {s}")); });
         let mut config = surface.get_default_config(&gpu.adapter, size[0].clamp(1, gpu.most()), size[1].clamp(1, gpu.most())).ok_or("this browser cannot draw on a canvas with WebGPU")?;
         // the shaders give light, and the screen takes it as sRGB
         let view = config.format.add_srgb_suffix();
@@ -79,7 +83,7 @@ impl Page {
         let post = Rc::new(RefCell::new(Post::default()));
         let mut site = Site::read(manifest, Beside { bridges: bridges.as_deref(), outer: outer.as_deref() }, Box::new(Fetched::new(post.clone(), now, true)))?;
         site.papers = o["papers"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect();
-        s.date = n(&o["date"]).or(Some(piedmont_engine::by_the_sun(n(&o["day"]).unwrap_or(20_741.0) as i64, kept.hour.unwrap_or(14.0), site.place[0])));
+        s.date = n(&o["date"]).or(back.as_ref().and_then(|b| n(&b["date"]))).or(Some(piedmont_engine::by_the_sun(n(&o["day"]).unwrap_or(20_741.0) as i64, kept.hour.unwrap_or(14.0), site.place[0])));
         let sun = Sun::of(SEASONS[kept.season].1);
         let mb = |k: &str, or: u64| n(&o[k]).map_or(or, |v| v.max(0.0) as u64) * MB;
         let most = Budget { here: mb("memory", 384), card: mb("card", 768) };
@@ -94,7 +98,7 @@ impl Page {
         ears.sfx.volumes(volumes(&kept));
         let mut menu = Menu::new(kept, false);
         menu.clock = Some(js_sys::Date::now);
-        Ok(Page { ears, menu, atlas: Atlas::new(Box::new(Fetched::new(post.clone(), now, false).within(250.0))), raw: Pad::default(), feel: Feel::default(), shakes: None, goes: None, plays: None, scene, opened, dress: Dress::new(Box::new(Fetched::new(post.clone(), now, false)), sun.season.day, if n(&o["making"]).is_some() { 12 } else { 1 }).with(&game.world.makers), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, worst: Default::default(), warm: 0, sun, most, slice: n(&o["making"]), rest: 0, program: None, fault, peak })
+        Ok(Page { ears, menu, atlas: Atlas::new(Box::new(Fetched::new(post.clone(), now, false).within(250.0))), raw: Pad::default(), feel: Feel::default(), shakes: None, goes: None, plays: None, scene, opened, dress: Dress::new(Box::new(Fetched::new(post.clone(), now, false)), sun.season.day, if n(&o["making"]).is_some() { 12 } else { 1 }).with(&game.world.makers), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, worst: Default::default(), warm: 0, sun, most, slice: n(&o["making"]), rest: 0, program: None, fault, gone, back, peak })
     }
     /// the bytes wanted since this was last asked: a number and a file's name to a line, the most wanted first
     pub fn wanted(&mut self) -> String { self.post.borrow_mut().wanted() }
@@ -153,7 +157,7 @@ impl Page {
         if self.on { self.atlas.draw(&self.gpu, &mut self.scene, &mut self.game.world, size, dt, self.menu.open) }
         self.lap("map", &mut from);
         self.turn(Some(dt));
-        let words = Words { news: &self.news.lines(), panel: &[], menu: Some(&self.menu), aside: if self.menu.open || !self.atlas.shown { 0.0 } else { aside(size) }, gear: self.ears.gear() };
+        let words = Words { news: &self.news.lines(), panel: &[], menu: Some(&self.menu), aside: if self.menu.open || !self.atlas.shown { 0.0 } else { aside(size, self.game.world.wishes.chart.size) }, gear: self.ears.gear() };
         use wgpu::CurrentSurfaceTexture as C;
         let t = match self.surface.get_current_texture() {
             C::Success(t) | C::Suboptimal(t) => t,
@@ -173,6 +177,29 @@ impl Page {
         let (sun, scene, w, ears) = (&mut self.sun, &mut self.scene, &mut self.game.world, &mut self.ears);
         if let Some(dt) = dt { self.menu.took(piedmont_view::Took { every: dt * 1000.0, card: scene.last(), night: w.night() > 0.1, traced: false }) }
         self.menu.turn(&mut |f| { piedmont_view::owners(sun, scene, w, f); ears.tuned(f) })
+    }
+    /// whether the browser has taken the card away, and nothing can be drawn any more but by another page
+    pub fn gone(&self) -> bool { self.gone.load(Ordering::Relaxed) }
+    /// Where the player is, in what, and when, for a page that opens again in place of this one: JSON; none: nobody is anywhere yet.
+    pub fn place(&self) -> Option<String> {
+        let w = &self.game.world;
+        if !self.on { return self.back.as_ref().map(|b| b.to_string()) }
+        let (at, f) = (w.here(), w.heading().0);
+        // (what flies goes on as fast as it was; a game puts everybody where it begins, and may have vehicles of its own)
+        let vel = w.rider.as_ref().filter(|r| r.row.medium == piedmont_engine::modes::row::Medium::Air && !r.state.grounded).map(|r| r.state.vel);
+        let vehicle = Some(w.mode()).filter(|_| self.menu.playing.is_empty() && self.program.is_none());
+        Some(serde_json::json!({ "at": at, "yaw": f[1].atan2(f[0]), "vel": vel, "vehicle": vehicle, "date": w.date }).to_string())
+    }
+    /// back to where they were before the page opened again: `ready` has put them beside the nearest road
+    fn go_back(&mut self) {
+        let Some(b) = self.back.take() else { return };
+        let (n, w) = (|v: &serde_json::Value| v.as_f64().unwrap_or(0.0), &mut self.game.world);
+        let ([x, y, z], yaw) = ([0, 1, 2].map(|i| n(&b["at"][i])), n(&b["yaw"]));
+        let r = if b["vel"].is_array() {
+            let id = w.mode().to_string();
+            w.set_mode(&id, Some(piedmont_engine::modes::place::From { at: [x, y, z], yaw: yaw + std::f64::consts::FRAC_PI_2, vel: [0, 1, 2].map(|i| n(&b["vel"][i])), exact: true }))
+        } else { let y = w.level(x, z, y + 1.0).unwrap_or(y); w.put_down([x, y, z], yaw) };
+        w.said.push(r.map_or_else(|e| e, |()| "The graphics card was reset. The game goes on from here".into()))
     }
     /// what the menu asks for
     fn asked(&mut self) {
@@ -195,6 +222,7 @@ impl Page {
         let up = self.game.ready(false)?;
         // (while the first ground is on its way, what grows on it can be made)
         if !up { self.dress.sync(&self.gpu, &mut self.scene, self.game.world.site.as_mut(), false); return Ok(false) }
+        self.go_back();
         let (at, way) = (self.game.world.here(), self.game.world.heading().0);
         let Some(site) = self.game.world.site.as_mut() else { self.on = true; return Ok(true) };
         // Once the ground is here that will be seen first, no more of it is made until it is dressed: one thread does it all.
@@ -338,7 +366,7 @@ impl Page {
         let t = self.gpu.canvas([w, h]);
         // (the scene's pipelines are for the screen's format)
         let mut s = self.scene.like(&self.gpu, COLOR, &piedmont_view::stuff());
-        piedmont_view::draw(&self.gpu, &mut s, &mut self.sun, &self.game.world, (!self.atlas.open).then_some(&Words { news: &self.news.lines(), panel: &[], menu: Some(&self.menu), aside: aside([self.config.width, self.config.height]), gear: self.ears.gear() }), None, &t.create_view(&Default::default()), [w, h]);
+        piedmont_view::draw(&self.gpu, &mut s, &mut self.sun, &self.game.world, (!self.atlas.open).then_some(&Words { news: &self.news.lines(), panel: &[], menu: Some(&self.menu), aside: aside([self.config.width, self.config.height], self.game.world.wishes.chart.size), gear: self.ears.gear() }), None, &t.create_view(&Default::default()), [w, h]);
         let mut go = None;
         let done = Promise::new(&mut |yes, _| go = Some(yes));
         let go = go.unwrap();

@@ -121,7 +121,7 @@ pub fn panels(p: &mut Pen, a: &Atlas, w: &World, marks: &[Mark]) -> Vec<Button> 
     }
 
     // what the hands can do
-    let all = hints(a.hands, a.teleport);
+    let all = hints(a.hands, a.leaps(w));
     let each = |(k, s): &(&str, &str)| Pen::wide(k, 11.5 * u) + Pen::wide(s, 11.5 * u) + 34.0 * u;
     let all: Vec<_> = if wide / u < 760.0 { all.into_iter().take(3).collect() } else { all };
     let sum = all.iter().map(each).sum::<f64>() + 8.0 * u;
@@ -143,14 +143,14 @@ pub fn panels(p: &mut Pen, a: &Atlas, w: &World, marks: &[Mark]) -> Vec<Button> 
     if let Some(g) = a.goal {
         let far = far_text((g[0] - you.at[0]).hypot(g[1] - you.at[1]), w.wishes.metric);
         let s = match &a.guide.follow { Some(f) => format!("{} by road", far_text(f.left(), w.wishes.metric)), None if a.guide.none => format!("{far} away, no road goes there"), None => format!("{far} away") };
-        let (t, go, no) = (Pen::wide(&s, 14.0 * u), if a.teleport { Pen::wide("Teleport", 13.0 * u) + 24.0 * u } else { 0.0 }, Pen::wide("Remove", 13.0 * u) + 24.0 * u);
+        let (t, go, no) = (Pen::wide(&s, 14.0 * u), if a.leaps(w) { Pen::wide("Teleport", 13.0 * u) + 24.0 * u } else { 0.0 }, Pen::wide("Remove", 13.0 * u) + 24.0 * u);
         let w_ = 38.0 * u + t + 14.0 * u + go + no + 6.0 * u;
         let x = (wide - w_) / 2.0;
         p.board(x, y, w_, 42.0 * u);
         p.icon("pin", x + 20.0 * u, y + 21.0 * u, 18.0 * u, rgba(ROSE, 1.0), None);
         p.text(&s, x + 36.0 * u, y + 21.0 * u, 14.0 * u, Side::Left, rgba(PALE, 1.0));
         let mut at = x + 38.0 * u + t + 14.0 * u;
-        if a.teleport {
+        if a.leaps(w) {
             p.panel(at, y + 6.0 * u, go, 30.0 * u, rgba(SAND, 1.0));
             button(p, &mut out, [at, y + 6.0 * u, go, 30.0 * u], Act::Go);
             p.text("Teleport", at + go / 2.0, y + 21.0 * u, 13.0 * u, Side::Middle, rgba(DARK, 1.0));
@@ -168,7 +168,7 @@ pub fn panels(p: &mut Pen, a: &Atlas, w: &World, marks: &[Mark]) -> Vec<Button> 
     // where a mark would go, for a hand without a pointer; and how long a press still has to be
     let c = [wide / 2.0, high / 2.0];
     if a.hands != Hands::Mouse { p.ring(c[0], c[1], 11.0 * u, 5.0 * u, 1.0, rgba(0x000000, 0.6)); p.ring(c[0], c[1], 11.0 * u, 2.0 * u, 1.0, rgba(0xffffff, 1.0)) }
-    if let Some(h) = a.press.as_ref().filter(|h| a.teleport && !h.spent && h.t > 0.12) {
+    if let Some(h) = a.press.as_ref().filter(|h| a.leaps(w) && !h.spent && h.t > 0.12) {
         p.ring(h.at[0], h.at[1], 20.0 * u, 6.0 * u, 1.0, rgba(0x000000, 0.45));
         p.ring(h.at[0], h.at[1], 20.0 * u, 4.0 * u, (h.t / LONG).min(1.0), rgba(SAND, 1.0));
     }

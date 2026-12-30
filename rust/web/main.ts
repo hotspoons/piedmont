@@ -37,8 +37,30 @@ const kept = (() => { try { return JSON.parse(localStorage.getItem(KEPT) ?? 'nul
 /** another map is another page; what the menu has chosen since goes before what the address said at first */
 const go = (to: string) => { const u = new URL(location.href); for (const k of ['at', 'vehicle', 'weather', 'time', 'season']) u.searchParams.delete(k); u.hash = to; history.replaceState(null, '', u); location.reload() }
 
+/** The card was taken away (its driver was reset, or the browser's part that draws ended): the page opens again by itself, and the
+ * player is where they were. This tab keeps where that is until then, and when it happened: a card that is reset over and over must
+ * not open the page for ever. */
+const AGAIN = 'piedmont.again', MOST = 3, WITHIN = 600_000
+type Again = { when: number[]; map?: string; place?: unknown }
+const before = ((): Again => { try { const v = JSON.parse(sessionStorage.getItem(AGAIN) ?? 'null') as Again | null; return { map: v?.map, place: v?.place, when: (Array.isArray(v?.when) ? v.when : []).filter((t) => Date.now() - t < WITHIN) } } catch { return { when: [] } } })()
+const again = before.map === map ? before.place : undefined
+const remember = (a: Again) => { try { sessionStorage.setItem(AGAIN, JSON.stringify(a)); return true } catch { return false } }
+if (before.place) remember({ when: before.when })
+/** true: this page is on its way out */
+const reopen = (place: string | undefined) => {
+  const often = before.when.length >= MOST
+  // (a page that cannot keep the times does not open by itself: nothing would end it)
+  const can = remember({ when: often ? [] : [...before.when, Date.now()], map, place: place ? JSON.parse(place) : undefined })
+  if (often || !can) return false
+  say('The graphics card was reset. Opening the game again ...')
+  setTimeout(() => location.reload(), 1000)
+  return true
+}
+/** a card that was reset a moment ago is not to be had at once */
+const adapter = async () => { for (let i = 0; ; i++) { const a = await navigator.gpu?.requestAdapter(); if (a || !navigator.gpu || !again || i >= 10) return a; await new Promise((r) => setTimeout(r, 1000)) } }
+
 async function main() {
-  if (!(await navigator.gpu?.requestAdapter())) return say(navigator.gpu ? 'This game needs WebGPU. Your browser supports it but found no graphics card it can use.' : 'This game needs WebGPU, which this browser does not offer here.\nUse a current Chrome, Edge or Safari over https.')
+  if (!(await adapter())) return say(navigator.gpu ? 'This game needs WebGPU. Your browser supports it but found no graphics card it can use.' : 'This game needs WebGPU, which this browser does not offer here.\nUse a current Chrome, Edge or Safari over https.')
   say(`Loading ${titled(map)} ...`)
   /** ms since the page was opened: its first files were here, the engine stood, the first picture could be seen */
   const began: Record<string, number> = {}, note = (what: string) => { began[what] = Math.round(performance.now()) }
@@ -55,7 +77,7 @@ async function main() {
   }
   ;[canvas.width, canvas.height] = dots()
   const at = asked.get('at')?.split(',').map(Number)
-  const page = await Page.open(canvas, manifest, bridges, outer, JSON.stringify({ kept, map, papers: Object.fromEntries(papers.flat()), vehicle: asked.get('vehicle'), handling: asked.get('handling'), at, traffic: num('traffic'), seed: num('seed'), season: asked.get('season'), weather: asked.get('weather'), making: num('making'), memory: num('memory'), card: num('card'), hour: num('time'), date: num('time') === undefined ? Date.parse(asked.get('time') ?? '') || undefined : undefined, day: Math.floor(Date.now() / 864e5) }))
+  const page = await Page.open(canvas, manifest, bridges, outer, JSON.stringify({ kept, map, again, papers: Object.fromEntries(papers.flat()), vehicle: asked.get('vehicle'), handling: asked.get('handling'), at, traffic: num('traffic'), seed: num('seed'), season: asked.get('season'), weather: asked.get('weather'), making: num('making'), memory: num('memory'), card: num('card'), hour: num('time'), date: num('time') === undefined ? Date.parse(asked.get('time') ?? '') || undefined : undefined, day: Math.floor(Date.now() / 864e5) }))
   note('engine')
   // the maps there are, for the menu; without that list it has none to choose from
   void fetch(`${asked.get('data') ?? ''}/sites/index.json`).then((r) => (r.ok ? r.text() : '')).then((t) => { if (t.startsWith('{')) page.maps(t) }).catch(() => {})
@@ -172,7 +194,16 @@ async function main() {
         if (card) all.card.push(...card); else tells = false
         for (const v of Object.values(all)) if (v.length > 7200) v.splice(0, v.length - 7200)
       }
-    } catch (e) { stopped = true; say(`The game stopped working. Reload the page to continue.\n${e instanceof Error ? e.message : e}`); throw e }
+    } catch (e) {
+      stopped = true
+      const why = `Reload the page to continue.\n${e instanceof Error ? e.message : e}`
+      // (what goes wrong because the card is gone can be told before that itself is)
+      setTimeout(() => {
+        try { if (page.gone()) { if (!reopen(page.place())) say(`The graphics card was reset several times. ${why}`); return } } catch { /* the game itself is broken */ }
+        say(`The game stopped working. ${why}`)
+      }, 500)
+      throw e
+    }
     if (on && from - told > 500) {
       told = from
       const s = JSON.parse(page.state()), m = memory(), a = spread(all.apart.slice(-120)), h = spread(all.here.slice(-120)), c = spread(all.card.slice(-120))

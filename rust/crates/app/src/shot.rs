@@ -66,7 +66,7 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
         piedmont_view::owners(&mut sun, &mut s, &mut g.world, &mut |t| if let Some(r) = k.strip_prefix(t.id()).and_then(|k| k.strip_prefix('.')).and_then(|k| t.rows().iter().find(|r| r.key == k)) { if let Some(v) = r.fit(*v) { t.set(r.key, v); done = true } });
         if !done { return Err(format!("--set: nobody has a number called {k}")) }
     }
-    let aside = piedmont_view::map::aside(size);
+    let aside = piedmont_view::map::aside(size, g.world.wishes.chart.size);
     for i in 0..11 {
         let t = Instant::now();
         piedmont_view::draw(&gpu, &mut s, &mut sun, &g.world, (o.look.is_none() && !map.open).then_some(&Words { news: &news.lines(), panel: &[], menu: None, aside, gear: None }), None, &view, size);

@@ -27,8 +27,9 @@ use piedmont_render::{Gpu, Look, Mesh, Scene};
 use squares::Squares;
 use std::{collections::HashSet, f64::consts::FRAC_PI_2};
 
-/// the small map, points of the interface: its size, and how far it is from the corner of the screen
-const SMALL: [f64; 4] = [292.0, 180.0, 20.0, 26.0];
+/// the small map, points of the interface: its sizes, by `Chart::size`, and how far it is from the corner of the screen
+const SMALL: [[f64; 2]; 3] = [[230.0, 144.0], [292.0, 180.0], [372.0, 230.0]];
+const EDGE: [f64; 2] = [20.0, 26.0];
 /// how the small map leans back, and how the whole one does at first and at most
 const LEAN: f64 = 54.0 / 180.0 * std::f64::consts::PI;
 const OPEN_LEAN: f64 = 0.62;
@@ -72,10 +73,10 @@ pub struct Atlas {
 }
 /// how many dots one point of the interface has: by the screen's height, and a narrow one by its width
 pub fn unit(size: [u32; 2]) -> f64 { let [w, h] = size.map(f64::from); (h / 1080.0).max(0.75).min((w / 1100.0).max(0.45)) }
-/// left, top, width and height of the small map, dots
-pub(crate) fn corner(size: [u32; 2]) -> [f64; 4] { let u = unit(size); let [w, h, x, y] = SMALL.map(|v| (v * u).round()); [x, f64::from(size[1]) - y - h, w, h] }
+/// left, top, width and height of the small map, dots; `big`: which of its sizes
+pub(crate) fn corner(size: [u32; 2], big: usize) -> [f64; 4] { let u = unit(size); let ([w, h], [x, y]) = (SMALL[big.min(2)].map(|v| (v * u).round()), EDGE.map(|v| (v * u).round())); [x, f64::from(size[1]) - y - h, w, h] }
 /// how much of the screen's width the small map takes from what is written at its bottom left, dots
-pub fn aside(size: [u32; 2]) -> f32 { let [x, _, w, _] = corner(size); (x + w) as f32 }
+pub fn aside(size: [u32; 2], big: usize) -> f32 { let [x, _, w, _] = corner(size, big); (x + w) as f32 }
 fn rgb(c: u32) -> [f32; 3] { [c >> 16, c >> 8 & 255, c & 255].map(|v| v as f32 / 255.0) }
 /// how much of a thing is there at a scale: from `from` on, and at twice that all of it
 fn seen(scale: f64, from: f64) -> f32 { if from <= 0.0 { 1.0 } else { (scale / from - 1.0).clamp(0.0, 1.0) as f32 } }
@@ -108,8 +109,8 @@ impl Atlas {
         // from where the small one looks, and over it from straight behind to north
         let at = place(w);
         (self.view.x, self.view.y) = (at.0.at[0], at.0.at[1]);
-        let u = self.view.w / SMALL[0];
-        self.want = Want { x: at.0.at[0], y: at.0.at[1], yaw: self.view.yaw + turn(self.view.yaw, FRAC_PI_2), pitch: OPEN_LEAN, scale: (self.view.scale / u.max(0.1) * 0.6).max(OPEN_SCALE) };
+        let u = self.view.w / SMALL[w.wishes.chart.size.min(2)][0];
+        self.want = Want { x: at.0.at[0], y: at.0.at[1], yaw: self.view.yaw + turn(self.view.yaw, FRAC_PI_2), pitch: lean(w), scale: (self.view.scale / u.max(0.1) * 0.6).max(OPEN_SCALE) };
     }
     /// the whole of it, and looking at a place: metres east and north, and points to a metre
     pub fn see(&mut self, w: &mut World, [x, y, scale]: [f64; 3]) { self.show(w, true); (self.want.x, self.want.y, self.want.scale) = (x, y, scale.clamp(FURTHEST, CLOSEST)) }
@@ -196,7 +197,7 @@ impl Atlas {
         let at = [at[0] * f64::from(size[0]), at[1] * f64::from(size[1])];
         let u = unit(size);
         if !self.open {
-            let [x, y, w_, h] = corner(size);
+            let [x, y, w_, h] = corner(size, w.wishes.chart.size);
             let over = self.shown && !w.paused && w.site.is_some() && at[0] >= x && at[1] >= y && at[0] < x + w_ && at[1] < y + h;
             match m {
                 Mouse::Down(0, _) if over => self.press = Some(Press { by: By::Mouse, at, t: 0.0, spent: true }),
@@ -250,7 +251,9 @@ impl Atlas {
     fn unit(&self) -> f64 { unit([self.view.w as u32, self.view.h as u32]) }
     fn middle(&self) -> [f64; 2] { [self.view.w / 2.0, self.view.h / 2.0] }
     fn closer(&mut self, by: f64) { if self.open { self.want.scale = (self.want.scale * by).clamp(FURTHEST, CLOSEST) } else { self.zoom = (self.zoom * by).clamp(0.12, 4.0) } }
-    fn back(&mut self, w: &World) { let at = place(w).0.at; self.want = Want { x: at[0], y: at[1], yaw: self.want.yaw + turn(self.want.yaw, FRAC_PI_2), pitch: OPEN_LEAN, scale: OPEN_SCALE } }
+    fn back(&mut self, w: &World) { let at = place(w).0.at; self.want = Want { x: at[0], y: at[1], yaw: self.want.yaw + turn(self.want.yaw, FRAC_PI_2), pitch: lean(w), scale: OPEN_SCALE } }
+    /// may a long press take the player there? Neither the game nor the player has said no
+    pub(crate) fn leaps(&self, w: &World) -> bool { self.teleport && w.wishes.chart.leaps }
     fn unfold(&mut self) { (self.credits, self.fold) = ((self.credits + 1) % 3, f64::INFINITY) }
     fn leave(&mut self, w: &mut World) { if self.going.is_some() { self.stay(w) } self.show(w, false) }
     fn pressing(&mut self, by: By, at: [f64; 2]) { if self.press.is_none() && self.going.is_none() { self.press = Some(Press { by, at, t: 0.0, spent: false }) } }
@@ -289,16 +292,17 @@ impl Atlas {
         if self.find.open { self.squares.name(me.at) }
         for v in std::mem::take(&mut self.squares.names) { self.find.learn(v, me.at) }
         let u = unit(size);
-        let [_, _, sw, sh] = corner(size);
+        let how = w.wishes.chart;
+        let [_, _, sw, sh] = corner(size, how.size);
         (self.view.w, self.view.h) = if self.open { (f64::from(size[0]), f64::from(size[1])) } else { (sw, sh) };
         if !self.open {
             let k = |rate: f64| if self.started { 1.0 - (-rate * dt).exp() } else { 1.0 };
             // speed is taken in slowly: a map that breathes with the pedal cannot be read
             self.pace += (speed - self.pace) * k(1.1);
             let v = &mut self.view;
-            (v.x, v.y, v.ax, v.ay) = (me.at[0], me.at[1], 0.5, 0.8);
-            v.yaw += turn(v.yaw, me.yaw) * k(12.0);
-            v.pitch += (LEAN - v.pitch) * k(8.0);
+            (v.x, v.y, v.ax, v.ay) = (me.at[0], me.at[1], 0.5, if !how.turns { 0.55 } else if how.leans { 0.8 } else { 0.74 });
+            v.yaw += turn(v.yaw, if how.turns { me.yaw } else { FRAC_PI_2 }) * k(12.0);
+            v.pitch += (if how.leans { LEAN } else { 0.0 } - v.pitch) * k(8.0);
             v.scale *= (follow(self.pace, up, self.zoom) * u / v.scale).powf(k(6.0));
             self.started = true;
             return
@@ -308,7 +312,7 @@ impl Atlas {
         self.hold(size, dt);
         if let Some(p) = &mut self.press {
             p.t += dt;
-            if p.t >= LONG && !p.spent && self.teleport { p.spent = true; let at = self.view.ground(p.at[0], p.at[1]); self.hop(w, at) }
+            if p.t >= LONG && !p.spent && self.teleport && how.leaps { p.spent = true; let at = self.view.ground(p.at[0], p.at[1]); self.hop(w, at) }
         }
         let (v, a, k) = (&mut self.view, self.want, 1.0 - (-13.0 * dt).exp());
         for (v, to) in [(&mut v.x, a.x), (&mut v.y, a.y), (&mut v.yaw, a.yaw), (&mut v.pitch, a.pitch), (&mut v.ax, 0.5), (&mut v.ay, 0.5)] { *v += (to - *v) * k }
@@ -409,7 +413,7 @@ impl Atlas {
         if self.open { self.buttons = card::panels(&mut p, self, w, &marks) } else { card::small(&mut p, &l, self.guide.follow.as_ref().and_then(|f| f.next()).map(|(t, far)| (t.left, far)), w.wishes.metric) }
         let far = l.away();
         let haze = if l.pitch > 0.3 { [far * (1.0 + (FAR - 1.0) * 0.35), far * FAR * 0.86] } else { [far * 40.0, far * 50.0] };
-        let at = if self.open { [0, 0, size[0], size[1]] } else { corner(size).map(|v| v as u32) };
+        let at = if self.open { [0, 0, size[0], size[1]] } else { corner(size, w.wishes.chart.size).map(|v| v as u32) };
         let with = |c: u32, a: f32| { let [r, g, b] = rgb(c); [r, g, b, a] };
         s.chart.look(g, &Look {
             clip: l.clip(), at, round: if self.open { 0.0 } else { (7.0 * u) as f32 }, dot: u as f32, focal: l.focal() as f32, haze: [haze[0], haze[1], haze[1], haze[1] * 1.6].map(|v| v as f32),
@@ -425,6 +429,8 @@ fn thin(r: &piedmont_engine::route::Route) -> Vec<cells::P> {
     if v.len() > 2 { v = cells::simplify(&v, 0.5) }
     v
 }
+/// how the whole map leans when it is opened, or looks at the player again
+fn lean(w: &World) -> f64 { if w.wishes.chart.leans { OPEN_LEAN } else { 0.0 } }
 /// how much closer one turn of a wheel goes
 fn wheel(d: f64) -> f64 { (-d.signum() * (d.abs() * 0.0022).min(0.35)).exp() }
 /// where the player is and which way they go, on the map; how fast; and how high over the ground
@@ -464,6 +470,33 @@ mod tests {
         assert_eq!(a.pad(&mut w, pad(&[1])), pad(&[1]));
         let at = [100.0 / 1920.0, 950.0 / 1080.0];
         assert!(!a.pointer(&mut w, [0.5, 0.5], SIZE, Mouse::Down(0, false)) && a.pointer(&mut w, at, SIZE, Mouse::Down(0, false)) && a.pointer(&mut w, at, SIZE, Mouse::Up(0)) && a.open);
+    }
+    #[test]
+    fn it_is_as_the_player_wants_it() {
+        use piedmont_engine::looks::Chart;
+        let (mut a, mut w) = (Atlas::new(Box::new(Nobody)), world());
+        a.step(&mut w, SIZE, 0.0);
+        let (yaw, wide) = (place(&w).0.yaw, a.view.w);
+        assert!((turn(a.view.yaw, yaw)).abs() < 1e-6 && (a.view.pitch - LEAN).abs() < 1e-6 && wide == corner(SIZE, 1)[2]);
+        for size in 0..3 { w.wishes.chart = Chart { size, ..Chart::default() }; a.step(&mut w, SIZE, 0.05); assert_eq!([a.view.w, a.view.h], SMALL[size]); let [x, y, l, h] = corner(SIZE, size); assert!(x == 20.0 && y + h == 1054.0 && f64::from(aside(SIZE, size)) == x + l) }
+        // north is up whichever way they go, and it is seen from above
+        w.wishes.chart = Chart { size: 2, turns: false, leans: false, leaps: false };
+        for _ in 0..200 { a.step(&mut w, SIZE, 0.05) }
+        assert!(turn(a.view.yaw, FRAC_PI_2).abs() < 1e-6 && a.view.pitch.abs() < 1e-6);
+        a.show(&mut w, true);
+        for _ in 0..200 { a.step(&mut w, SIZE, 0.05) }
+        assert!(a.view.pitch.abs() < 1e-6 && !a.leaps(&w));
+        // a long press goes nowhere, and a short one still marks
+        a.pointer(&mut w, [0.4, 0.4], SIZE, Mouse::Down(0, false));
+        for _ in 0..30 { a.step(&mut w, SIZE, 0.05) }
+        assert!(a.going.is_none() && !a.flying());
+        a.pointer(&mut w, [0.4, 0.4], SIZE, Mouse::Up(0));
+        assert!(a.goal.is_some());
+        // and a game's no is as good as the player's
+        (w.wishes.chart.leaps, a.teleport) = (true, false);
+        assert!(!a.leaps(&w));
+        a.teleport = true;
+        assert!(a.leaps(&w))
     }
     #[test]
     fn nothing_holds_it_inside_of_the_map() {
