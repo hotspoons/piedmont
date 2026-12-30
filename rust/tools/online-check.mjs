@@ -19,7 +19,7 @@ const [folder, out] = process.argv.slice(2)
 if (!out) { console.error('node rust/tools/online-check.mjs <folder> <pictures>'); process.exit(2) }
 mkdirSync(out, { recursive: true })
 const KINDS = { html: 'text/html', js: 'text/javascript', wasm: 'application/wasm', json: 'application/json', ico: 'image/x-icon' }
-const { assets } = await checkFolder(folder), at = new Map(assets.map((a) => [a.path, a])), asks = new Set(), came = new Set()
+const { assets } = await checkFolder(folder), at = new Map(assets.map((a) => [a.path, a])), asks = new Set(), came = new Set(), tried = new Map(), began = Date.now()
 let fail = +(process.env.FAIL ?? 0)
 const common = Object.fromEntries(HEADERS.split('\n/sites')[0].split('\n').slice(1).filter(Boolean).map((l) => l.trim().split(': ')))
 let count, files = 0
@@ -35,8 +35,10 @@ const srv = createServer(async (q, r) => {
   const b = a.body ?? readFileSync(a.file), n = p === '/' ? 0 : ++files
   count.static++
   if (a.map) { count.maps++; asks.add(p); if (came.has(p)) count.twice++ }
-  if (fail && n && n % fail === 0) {
-    const how = (count.failed++) % 3
+  const bad = fail && n && n % fail === 0, how = count.failed % 3
+  if (a.map) tried.set(p, [...tried.get(p) ?? [], `${((Date.now() - began) / 1000).toFixed(1)} s ${bad ? ['no answer', 'busy', 'half'][how] : 'whole'} (request ${n})`])
+  if (bad) {
+    count.failed++
     if (how === 0) return q.socket.destroy()
     if (how === 1) return r.writeHead(503).end('busy')
     r.writeHead(200, { ...common, 'content-length': b.length })
@@ -69,8 +71,19 @@ console.log('first visit', JSON.stringify({ ...count, script: count.script.lengt
 if (fail) {
   must(count.failed > 3, `${count.failed} of ${files} requests failed on their way`)
   // (while the finer ground is late the game asks for coarser, and lets that go when the finer comes)
-  const told = await b.page.evaluate(() => { const s = piedmont.state(); return { left: s.left, lost: s.lost } }), missing = [...asks].filter((p) => !came.has(p)), lost = missing.filter((p) => !told.left.includes(p))
-  must(!lost.length && !told.lost.length, `each of the ${asks.size} files of the map that were asked for came whole, but for ${missing.length} the game itself let go ${[...new Set([...lost, ...told.lost])].slice(0, 5).join(', ')}`)
+  // (one that was let go between two tries is neither here nor told of until the wait for the next try is over; and one the
+  // page gave up may be asked for again by the game, so many pictures later)
+  let told, missing, open
+  for (const from = Date.now(); ; await b.page.waitForTimeout(3000)) {
+    told = await b.page.evaluate(() => { const s = piedmont.state(); return { left: s.left, lost: s.lost } })
+    missing = [...asks].filter((p) => !came.has(p)); open = missing.filter((p) => !told.left.includes(p) && !told.lost.includes(p))
+    if (!open.length && !told.lost.length || Date.now() - from > 600_000) { console.log(`  waited ${((Date.now() - from) / 1000).toFixed(0)} s for what was still out`); break }
+  }
+  const index = at.get([...at.keys()].find((p) => p.endsWith('/web/index.json') && [...asks][0].startsWith(p.slice(0, -10))))
+  const names = JSON.parse(index.body ?? readFileSync(index.file)).files
+  const tell = (p) => `\n         ${Object.keys(names).find((n) => p.includes(`/${names[n]}.`)) ?? p}: ${tried.get(p).join(', ')}`
+  must(!told.lost.length, `the page gave up none of the files the game wanted (${told.lost.length})${told.lost.map(tell).join('')}`)
+  must(!open.length, `each of the ${asks.size} files of the map that were asked for came whole, but for ${missing.length - open.length} that were let go or given up (${open.length} neither)${open.map(tell).join('')}`)
   fail = 0
 }
 must(!count.script.length, `no request is the script's ${count.script.slice(0, 8).join(', ')}`)
