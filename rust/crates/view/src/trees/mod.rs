@@ -177,44 +177,49 @@ fn off_ring(r: &[[f64; 2]], p: [f64; 2], inside: bool, by: f64) -> [f64; 2] {
     let k = if inside { -by } else { by } / d;
     [q[0] + (p[0] - q[0]) * k, q[1] + (p[1] - q[1]) * k]
 }
-/// Leaves out every tree whose trunk comes up through what is drawn on the ground: a walk is laid beside a kerb and not where the map has it.
-pub async fn off_what_is_laid(trees: &mut Vec<Tree>, ways: &[Way], idx: &[u32]) {
-    // by squares: the first that is in each, and by tree the next that is in the same
-    const NONE: u32 = u32::MAX;
-    const EACH: f32 = 3.0;
-    if trees.is_empty() { return }
-    let end = |k: usize, f: fn(f32, f32) -> f32| trees.iter().map(|t| t.at[k]).reduce(f).unwrap();
-    let (from, to) = ([end(0, f32::min), end(2, f32::min)], [end(0, f32::max), end(2, f32::max)]);
+/// Does its trunk come up through this triangle of what is drawn on the ground? A walk is laid beside a kerb and not where the map has it.
+pub fn through(p: [f32; 3], c: [&Way; 3]) -> bool {
+    if !matches!(c[0].kind[0], ROAD | DRIVE | WALK | LAID) { return false }
+    let side = |a: usize, b: usize| (c[b].at[0] - c[a].at[0]) * (p[2] - c[a].at[2]) - (c[b].at[2] - c[a].at[2]) * (p[0] - c[a].at[0]);
+    let d = [side(0, 1), side(1, 2), side(2, 0)];
+    // (not under a bridge)
+    (d.iter().all(|v| *v >= 0.0) || d.iter().all(|v| *v <= 0.0)) && (c[0].at[1] - p[1]).abs() < 1.2
+}
+/// Goes once through all triangles of a tile's streets and says of each which of many places it may lie at: `hit` gets the place's number and the three corners.
+pub async fn over_streets(all: &[[f32; 2]], ways: &[Way], idx: &[u32], mut hit: impl FnMut(usize, [&Way; 3])) {
+    // by squares: which places are in each, one square after another (a street's triangles are small, so these are too)
+    const EACH: f32 = 1.5;
+    if all.is_empty() { return }
+    let end = |k: usize, f: fn(f32, f32) -> f32| all.iter().map(|p| p[k]).reduce(f).unwrap();
+    let (from, to) = ([end(0, f32::min), end(1, f32::min)], [end(0, f32::max), end(1, f32::max)]);
     let wide = [0, 1].map(|i| ((to[i] - from[i]) / EACH) as usize + 1);
-    let cell = |v: f32, i: usize| (((v - from[i]) / EACH).max(0.0) as usize).min(wide[i] - 1);
-    let (mut first, mut next) = (vec![NONE; wide[0] * wide[1]], vec![NONE; trees.len()]);
-    for (i, t) in trees.iter().enumerate() { let to = &mut first[cell(t.at[2], 1) * wide[0] + cell(t.at[0], 0)]; next[i] = std::mem::replace(to, i as u32) }
+    let cell = |v: f32, i: usize| (((v - from[i]) * (1.0 / EACH)).max(0.0) as usize).min(wide[i] - 1);
+    let mut first = vec![0u32; wide[0] * wide[1] + 1];
+    for p in all { first[cell(p[1], 1) * wide[0] + cell(p[0], 0) + 1] += 1 }
     breath().await;
-    let mut gone = vec![false; trees.len()];
-    for some in idx.chunks(3 * 1024) {
+    for i in 1..first.len() { first[i] += first[i - 1] }
+    let (mut next, mut own) = (first.clone(), vec![0u32; all.len()]);
+    breath().await;
+    for (i, p) in all.iter().enumerate() { let n = &mut next[cell(p[1], 1) * wide[0] + cell(p[0], 0)]; own[*n as usize] = i as u32; *n += 1 }
+    breath().await;
+    // (what is asked is asked in other numbers than these, so a hair more than the triangle)
+    const HAIR: f32 = 0.01;
+    for some in idx.chunks(3 * 512) {
         for i in some.chunks_exact(3) {
             let c = [0, 1, 2].map(|k| &ways[i[k] as usize]);
-            if !matches!(c[0].kind[0], ROAD | DRIVE | WALK | LAID) { continue }
-            let of = |k: usize, f: fn(f32, f32) -> f32| f(f(c[0].at[k], c[1].at[k]), c[2].at[k]);
-            if of(0, f32::max) < from[0] || of(0, f32::min) > to[0] || of(2, f32::max) < from[1] || of(2, f32::min) > to[1] { continue }
-            for z in cell(of(2, f32::min), 1)..=cell(of(2, f32::max), 1) { for x in cell(of(0, f32::min), 0)..=cell(of(0, f32::max), 0) {
-                let mut n = first[z * wide[0] + x];
-                while n != NONE {
-                    looked(1);
-                    let own = n as usize;
-                    n = next[own];
-                    let p = trees[own].at;
-                    let side = |a: usize, b: usize| (c[b].at[0] - c[a].at[0]) * (p[2] - c[a].at[2]) - (c[b].at[2] - c[a].at[2]) * (p[0] - c[a].at[0]);
-                    let d = [side(0, 1), side(1, 2), side(2, 0)];
-                    // (not under a bridge)
-                    if (d.iter().all(|v| *v >= 0.0) || d.iter().all(|v| *v <= 0.0)) && (c[0].at[1] - p[1]).abs() < 1.2 { gone[own] = true }
-                }
-            } }
+            let (x0, x1) = (c[0].at[0].min(c[1].at[0]).min(c[2].at[0]) - HAIR, c[0].at[0].max(c[1].at[0]).max(c[2].at[0]) + HAIR);
+            let (z0, z1) = (c[0].at[2].min(c[1].at[2]).min(c[2].at[2]) - HAIR, c[0].at[2].max(c[1].at[2]).max(c[2].at[2]) + HAIR);
+            if x1 < from[0] || x0 > to[0] || z1 < from[1] || z0 > to[1] { continue }
+            let (a, b) = (cell(x0, 0), cell(x1, 0));
+            for z in cell(z0, 1)..=cell(z1, 1) {
+                let row = z * wide[0];
+                let some = &own[first[row + a] as usize..first[row + b + 1] as usize];
+                looked(some.len());
+                for n in some { let p = all[*n as usize]; if p[0] >= x0 && p[0] <= x1 && p[1] >= z0 && p[1] <= z1 { hit(*n as usize, c) } }
+            }
         }
         breath().await;
     }
-    let mut gone = gone.into_iter();
-    trees.retain(|_| !gone.next().unwrap());
 }
 /// How far a trunk may stand out in the water, m, and how deep; how far it goes back to where it may, and from how near by one leans out over it.
 const OUT: f64 = 1.0;
@@ -231,6 +236,37 @@ fn ashore(at: &dyn Fn(f64, f64) -> Option<f64>, x: f64, z: f64) -> Option<([f64;
     let sum = round(EDGE).filter(|o| at(to[0] + o[0], to[1] + o[1]).is_some()).fold([0.0; 2], |s, o| [s[0] + o[0], s[1] + o[1]]);
     let l = sum[0].long(sum[1]);
     Some((to, if l < 0.5 { [0.0; 2] } else { [sum[0] / l, sum[1] / l] }))
+}
+/// The crowns at ten places round one. A place is looked for on the tile once, and these are so many dots of the crowns from it; only where that comes near the edge of a dot, or of the tile, is the
+/// place itself looked for. `off`: metres, and dots; `edge`: so many dots in from the tile's edge its outermost posts are left behind, which do not stand as far apart as the rest.
+struct About<'a> { t: &'a Tile, c: &'a piedmont_engine::site::Crowns, off: [([f64; 2], [f64; 2]); 10], dots: [f64; 2], edge: [f64; 2] }
+impl<'a> About<'a> {
+    fn of(t: &'a Tile, c: &'a piedmont_engine::site::Crowns) -> Self {
+        let (m, dots) = (&t.mesh, [c.w as f64, c.h as f64]);
+        // (how far apart the inner posts stand, measured from the third to the third last: `Tile::paces` is the whole tile's mean, and a little less)
+        const IN: usize = 2;
+        let some = m.cols > 2 * IN + 1 && m.rows > 2 * IN + 1;
+        let post = |i: usize, k: usize| { let o = (k * m.cols + i) * 3; [m.pos[o], m.pos[o + 2]].map(f64::from) };
+        let pace = if some {
+            let (o, a, b) = (post(IN, IN), post(m.cols - 1 - IN, IN), post(IN, m.rows - 1 - IN));
+            let [a, b] = [(a, m.cols), (b, m.rows)].map(|(p, n)| [0, 1].map(|i| (p[i] - o[i]) * (n - 1) as f64 / (n - 1 - 2 * IN) as f64));
+            let det = a[0] * b[1] - a[1] * b[0];
+            [[b[1] / det, -a[1] / det], [-b[0] / det, a[0] / det]]
+        } else { [[0.0; 2]; 2] };
+        let off = std::array::from_fn(|q| { let (a, r) = (q as f64 * 0.628, if q & 1 == 1 { 9.0 } else { 15.0 }); let d = [a.cos() * r, a.sin() * r]; (d, [0, 1].map(|i| (d[0] * pace[0][i] + d[1] * pace[1][i]) * dots[i])) });
+        About { t, c, off, dots, edge: if some { [dots[0] / (m.cols - 1) as f64, dots[1] / (m.rows - 1) as f64].map(|v| IN as f64 * v + 1.0) } else { [f64::MAX; 2] } }
+    }
+    /// at the `q`th of them round a place, which is `here` on the tile
+    fn at(&self, x: f64, z: f64, here: Option<[f64; 2]>, q: usize) -> f32 {
+        let (d, by) = &self.off[q];
+        if let Some([u, v]) = here {
+            let from = [u * self.dots[0], v * self.dots[1]];
+            let p = [from[0] + by[0], from[1] + by[1]];
+            let inner = |p: &[f64; 2]| (0..2).all(|i| p[i] > self.edge[i] && p[i] < self.dots[i] - self.edge[i]);
+            if inner(&from) && inner(&p) && p.iter().all(|v| (0.1..0.9).contains(&v.fract())) { return f32::from(self.c.data[p[1] as usize * self.c.w + p[0] as usize]) / 4.0 }
+        }
+        self.t.over(x + d[0], z + d[1]).map_or(0.0, |[u, v]| self.c.at(u, v))
+    }
 }
 /// Every tree of a tile, and those that were planted on the islands of its car parks. Far off one stands for the four squares it is the tallest of, and is wider for it.
 pub async fn stand(t: &Tile, town: &crate::drives::Town, g: &Grove, water: &Drawn) -> (Vec<Tree>, Vec<Tree>) {
@@ -328,6 +364,8 @@ pub async fn stand(t: &Tile, town: &crate::drives::Town, g: &Grove, water: &Draw
     };
     let mut out = vec![];
     let step = if t.fine { 1 } else { 2 };
+    let lowest = t.lowest();
+    let about = About::of(t, c);
     for k in (0..all.len() / wide).step_by(step) {
         breath().await;
         for i in (0..wide).step_by(step) {
@@ -336,16 +374,17 @@ pub async fn stand(t: &Tile, town: &crate::drives::Town, g: &Grove, water: &Draw
             let best = (0..step * step).filter_map(|n| at(i + n % step, k + n / step)).max_by(|a, b| all[*a].as_ref().unwrap().tall.total_cmp(&all[*b].as_ref().unwrap().tall));
             let Some(n) = best else { continue };
             let o = all[n].as_ref().unwrap();
-            let Some((to, lean)) = ashore(&|x, z| water.deep(x, z, t.ground(x, z)?), o.x, o.z) else { continue };
+            let Some((to, lean)) = (if water.dry(o.x, o.z, lowest) { Some(([o.x, o.z], [0.0; 2])) } else { ashore(&|x, z| water.deep(x, z, t.ground(x, z)?), o.x, o.z) }) else { continue };
             if to != [o.x, o.z] && plan.inside(to[0], to[1], 0.5) { continue }
             let o = &One { x: to[0], z: to[1], tall: o.tall };
             let Some(y) = t.ground(o.x, o.z) else { continue };
             // (on a bank its foot goes down to the lowest of the ground round it, or it hangs in the air on that side)
             let y = if t.fine { let r = 0.02 * o.tall + 0.1; [[r, 0.0], [-r, 0.0], [0.0, r], [0.0, -r]].iter().filter_map(|d| t.ground(o.x + d[0], o.z + d[1])).fold(y, f64::min).max(y - 0.9) } else { y };
             // (a crown measured over a stream has its foot on the bank)
-            if t.beds.get().and_then(|b| b.near(o.x, o.z)).is_some_and(|n| n.d < 0.4) { continue }
+            if t.beds.get().is_some_and(|b| b.wet(o.x, o.z, 0.4)) { continue }
             // how deep in a wood it stands: crowns all round it
-            let round = (0..10).filter(|q| { let (a, r) = (f64::from(*q) * 0.628, if q & 1 == 1 { 9.0 } else { 15.0 }); high(o.x + a.cos() * r, o.z + a.sin() * r) > 6.0 }).count() as f64;
+            let here = t.over(o.x, o.z);
+            let round = (0..10).filter(|q| about.at(o.x, o.z, here, *q) > 6.0).count() as f64;
             let mut tree = one(g, [o.x, y, o.z], o.tall, crowd(n, o), round, t.fine);
             // (four to thirteen degrees out over the water, where the light is)
             let by = (0.022 + 0.05 * own(o.x + 2.1, o.z)) * 32767.0;
@@ -473,6 +512,30 @@ pub fn census(all: &[Tree], g: &Grove) -> HashMap<&'static str, usize> { let mut
 #[cfg(test)]
 mod seasons {
     use super::*;
+    /// The short way to the crowns round a tree finds the same as looking for each place, all over a tile and at its edges.
+    #[test]
+    fn crowns_round_a_tree_are_where_they_were() {
+        Work::new(None, move |_| async move {
+            let (mut t, _, _) = crate::dress::timing::town().await;
+            // (every dot another height than those beside it)
+            let n = 512;
+            t.crowns = Some(piedmont_engine::site::Crowns { w: n, h: n, data: (0..n * n).map(|i| (i % n * 7 + i / n * 31) as u8).collect() });
+            let c = t.crowns.as_ref().unwrap();
+            let about = About::of(&t, c);
+            let mut short = 0;
+            for i in 0..=300 { for k in 0..=300 {
+                let [x, z] = t.spot(f64::from(i) / 300.0, f64::from(k) / 300.0);
+                let here = t.over(x, z);
+                for q in 0..10 {
+                    let (a, r) = (q as f64 * 0.628, if q & 1 == 1 { 9.0 } else { 15.0 });
+                    let was = t.over(x + a.cos() * r, z + a.sin() * r).map_or(0.0, |[u, v]| c.at(u, v));
+                    assert_eq!(about.at(x, z, here, q), was, "the {q}th round {x} {z}, {here:?}");
+                    short += 1;
+                }
+            } }
+            assert!(short > 900_000);
+        }).make(Ok(vec![])).finish()
+    }
     use piedmont_engine::files::Work;
     /// days of the year at the end of each month
     const ENDS: [f64; 12] = [30., 58., 89., 119., 150., 180., 211., 242., 272., 303., 331., 364.];
