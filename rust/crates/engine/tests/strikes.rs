@@ -192,6 +192,7 @@ fn two_direct_hits_fell_most_trees() {
     for (r, most) in [(0.1, 1), (0.2, 2), (0.3, 2), (0.45, 3), (0.6, 3), (0.9, 3)] { for (h, off) in [(0.0, 60.0), (60.0, 80.0), (250.0, 200.0)] {
         let at = [0.0, -off];
         let mut f = Field::with(&[], vec![oak(at, r)]);
+        f.g.world.solid.wreck.numbers = Default::default();
         let hover = f.ground([0.0, 0.0]) + h;
         if h > 0.0 { for _ in 0..20 { f.hang([0.0, hover, 0.0], 0.0); f.turn() } }
         let mut n = 0;
@@ -254,7 +255,7 @@ fn what_is_remembered_has_a_limit() {
 fn what_is_mended_stands_again() {
     use piedmont_engine::arms::Blast;
     // (two that fall, a pole, one that only remembers it and a car; and a tree and a car far off)
-    let woods = vec![oak([0.0, -40.0], 0.12), oak([6.0, -40.0], 0.12), oak([-4.0, -46.0], 0.75), oak([0.0, -240.0], 0.12)];
+    let woods = vec![oak([0.0, -40.0], 0.2), oak([6.0, -40.0], 0.2), oak([-4.0, -46.0], 0.75), oak([0.0, -240.0], 0.2)];
     let mut f = Field::with(&[(Pole, [3.0, -44.0]), (Car, [-3.0, -42.0]), (Car, [4.0, -240.0])], woods);
     let y = f.ground([0.0, -40.0]);
     let b = Blast { reach: 14.0, energy: 3e6, ..f.g.world.arms.numbers.blast };
@@ -294,6 +295,7 @@ fn a_tree_takes_as_many_as_its_trunk_is_wide() {
     for (cm, want) in [(10.0, 1), (24.0, 1), (26.0, 2), (40.0, 2), (74.0, 2), (76.0, 3), (110.0, 3)] {
         for off in [0.3, 2.0] {
             let mut f = Field::with(&[], vec![oak(at, cm / 200.0)]);
+            f.g.world.solid.wreck.numbers = Default::default();
             let (p, b) = (f.posts[0], f.g.world.arms.numbers.blast);
             assert_eq!(f.g.world.holds(&p), p.hold);
             let mut n = 0;
