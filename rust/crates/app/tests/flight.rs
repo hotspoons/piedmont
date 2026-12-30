@@ -207,7 +207,7 @@ fn fly(gpu: &Gpu, f: &Flight, line: Line) -> Seen {
         seen.refused = seen.refused.max(site.refused);
     }
     println!("{:<8} {:<15} holes {:6.2} % of what is seen, {:5.1} % of the pictures, at worst {:5.1} %, {:4.1} s on end; nothing of its own stands on {:5.1} % of the near ground, no trees either on {:5.1} %; {} of {} pieces popped up; {:.2} % twice; the longest {:.0} ms, {} pictures over 10; {:.0} MB; broken {}",
-        line.name, f.name, seen.share(seen.holes, seen.rays), seen.share(seen.holed, seen.pictures), seen.worst * 100.0, seen.long, seen.share(seen.bare, seen.near), seen.share(seen.empty, seen.near), seen.popped.len(), seen.came, seen.share(seen.twice, seen.rays), seen.longest, seen.over, net.bytes / 1e6, site.broken.len());
+        line.name, f.name, seen.share(seen.holes, seen.rays), seen.share(seen.holed, seen.pictures), seen.worst * 100.0, seen.long, seen.share(seen.bare, seen.near), seen.share(seen.empty, seen.near), seen.popped.len(), seen.came, seen.share(seen.twice, seen.rays), seen.longest, seen.over, net.bytes / 1e6, site.lacks().count());
     seen.thrown = site.thrown - thrown;
     seen.dots.sort_by(f64::total_cmp);
     let at = |q: f64| seen.dots.get((seen.dots.len() as f64 * q) as usize).copied().unwrap_or(0.0);

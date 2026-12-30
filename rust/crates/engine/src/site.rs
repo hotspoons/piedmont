@@ -261,7 +261,7 @@ pub struct Site {
 /// The ground that is not the map's own, as far as somebody may stand on it. `rim`: all of it, the finest first; `here`: how
 /// it lies, none: it cannot be read; `near`: that of it which is near the player; `own`: the map's own tiles near there that are still to come.
 #[derive(Default)]
-struct Past { rim: Vec<Id>, here: BTreeMap<Id, Option<Arc<Lie>>>, out: BTreeSet<Id>, near: Vec<([f64; 2], f64, Option<Option<Arc<Lie>>>)>, own: Vec<([f64; 2], f64)> }
+struct Past { rim: Vec<Id>, /** what would not load, and why */ broken: BTreeMap<Id, String>, here: BTreeMap<Id, Option<Arc<Lie>>>, out: BTreeSet<Id>, near: Vec<([f64; 2], f64, Option<Option<Arc<Lie>>>)>, own: Vec<([f64; 2], f64)> }
 /// what is under a place that no tile of the map's own is under: ground, some that is on its way, or nothing at all
 enum Under { Ground(f64), Coming, Nothing }
 /// m: how near it is asked for, and how much further off before it is let go
@@ -333,7 +333,7 @@ impl Site {
     pub fn forgive(&mut self) {
         // (a piece of a large map that could not be read is taken for an empty one)
         if let Some(c) = &mut self.cells { let b = &self.broken; c.have.retain(|k, _| !b.contains_key(&(k.0 as u32, k.1 as u32))) }
-        self.broken.clear(); self.tries.clear(); self.past.here.retain(|_, l| l.is_some()); (self.dirty, self.changes) = (true, self.changes + 1)
+        self.broken.clear(); self.past.broken.clear(); self.tries.clear(); self.past.here.retain(|_, l| l.is_some()); (self.dirty, self.changes) = (true, self.changes + 1)
     }
     /// how many of the tiles are here, and as fine as they get, that somebody at a place has about them, and how many there are to be
     pub fn come(&self, x: f64, z: f64) -> [usize; 2] { self.off(x, z, FINE).fold([0, 0], |[a, b], (k, _)| [a + usize::from(self.tiles.get(&k).is_some_and(|t| t.fine)), b + 1]) }
@@ -353,6 +353,8 @@ impl Site {
     pub fn last(&self) -> [f64; 2] { self.last }
     /// what the map can have
     pub fn count(&self) -> usize { self.entries.len() }
+    /// why pieces of the ground are missing, the map's own and what is past it
+    pub fn lacks(&self) -> impl Iterator<Item = &String> { self.broken.values().chain(self.past.broken.values()) }
     /// A new budget; one that is nearly the old one changes nothing.
     pub fn allow(&mut self, b: Budget) {
         let near = |a: u64, b: u64| a.abs_diff(b) <= a / 50;
@@ -634,7 +636,7 @@ impl Site {
         match &g {
             Ground::Tile(j, r) => if r.is_ok() { self.tries.remove(&Piece::Tile(j.0)); self.broken.remove(&j.0); } else if self.again(Piece::Tile(j.0)) { self.out.remove(j); return false },
             Ground::Cell(k, _, r) => if r.is_ok() { self.tries.remove(&Piece::Cell(*k)); self.broken.remove(&(k.0 as u32, k.1 as u32)); } else if self.again(Piece::Cell(*k)) { if let Some(c) = &mut self.cells { c.out.remove(k); } return false },
-            Ground::Lie(i, r) => if r.is_ok() { self.tries.remove(&Piece::Lie(*i)); } else if self.again(Piece::Lie(*i)) { self.past.out.remove(i); return false },
+            Ground::Lie(i, r) => if r.is_ok() { self.tries.remove(&Piece::Lie(*i)); self.past.broken.remove(i); } else if self.again(Piece::Lie(*i)) { self.past.out.remove(i); return false },
             _ => {}
         }
         let (job, r) = match (g, &mut self.cells) {
@@ -650,7 +652,7 @@ impl Site {
             (Ground::Near(p, w, b), Some(c)) => { (c.making, c.laid) = (false, true); (self.plan, self.water, self.beds) = (p, w, b); return true }
             (Ground::Spots(k, s), _) => { self.spots.push((k, s)); return false }
             (Ground::Left(t, k), c) => { if let Some(t) = t { self.out.remove(&t); } if let (Some(c), Some(k)) = (c, k) { c.out.remove(&k); } self.dirty = true; return false }
-            (Ground::Lie(i, l), _) => { self.past.out.remove(&i); if let Err(e) = &l { self.broken.insert((i.1, i.2), format!("past the map: {e}")); } self.past.here.insert(i, l.ok().map(Arc::new)); self.changes += 1; self.near_again(); return true }
+            (Ground::Lie(i, l), _) => { self.past.out.remove(&i); if let Err(e) = &l { self.past.broken.insert(i, format!("past the map: {e}")); } self.past.here.insert(i, l.ok().map(Arc::new)); self.changes += 1; self.near_again(); return true }
             (Ground::Net(t, f), Some(c)) => { c.netting = false; (self.fresh, self.built) = (Some(t), Some(f)); return false }
             _ => return false,
         };
