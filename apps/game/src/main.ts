@@ -180,6 +180,7 @@ import { aaMode, setAAMode, type AAMode } from './visuals/render'
 import { STYLES } from './visuals/style'
 import { settleLook } from './game/session/looksettle'
 import { SpeedFeel } from './game/move/speedfeel'
+import type { VehicleDef } from './game/vehicles/def'
 import { modeHint } from './ui/modehints'
 import { Heaps, Mouth, TALL, WIDE, biteForce, biteHarm, biteReach, heapSize, muzzleOf, type Aim } from './game/modes/mouth'
 import { HeapsMesh } from './game/modes/heapsmesh'
@@ -7103,7 +7104,7 @@ function frame() {
     const on = me?.held && me.row ? me : null, car = drive.on ? drive.car : null, still = paused || menu.open
     const at = on ? on.pos : car?.pos, v = on ? on.vel.length() : car ? Math.abs(car.speed) : 0
     const floor = at && v > 60 ? site?.groundAt(at.x, at.z, at.y) ?? at.y : at?.y ?? 0
-    if (!paused) feel.step(dt, at ? { speed: v, boost: !!on?.state.lit, height: at.y - floor } : null, calm.matches)
+    if (!paused) feel.step(dt, at ? { speed: v, boost: !!on?.state.lit, height: at.y - floor, much: on ? on.row?.camera.feel : car ? (madeFrom.get(car) as VehicleDef | undefined)?.camera?.feel : undefined } : null, calm.matches)
     feel.apply(camera, still)
     const roar = on?.row?.roar ?? null
     sfx.roar(paused ? null : roar, on?.state.lever ?? 0, !!on?.state.lit)

@@ -54,7 +54,7 @@ export function rowOf(d: WholeVehicle, info: MovementInfo): ModeRow {
     note: d.note,
     scheme: d.controls as Scheme,
     body: { radius, height: Math.max(car ? 0 : radius * 2, b.height ?? 1.5), step: b.step ?? 0.25 },
-    camera: some({ back: c.back ?? 7.5, up: c.up ?? 2.6, look: c.look ?? 1, eye: c.eye ?? [0, 1.2], first: c.first || undefined }),
+    camera: some({ back: c.back ?? 7.5, up: c.up ?? 2.6, look: c.look ?? 1, eye: c.eye ?? [0, 1.2], first: c.first || undefined, feel: c.feel }),
     motion: motionOf(d, info),
     medium: info.medium,
     figure: car ? '' : figureKey(d),

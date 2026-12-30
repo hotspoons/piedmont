@@ -152,7 +152,7 @@ mod tests {
         g.world.set_mode("jet", Some(From { at: [0.0, 300.0, 0.0], yaw: 1.0, vel: [250.0, 0.0, 0.0], exact: false })).unwrap();
         g.world.camera.felt.much = 1.0;
         for k in ["KeyW", "ShiftLeft"] { g.world.input.press(k) }
-        for _ in 0..300 { g.frame(DT) }
+        for _ in 0..300 { g.frame(DT); }
         let c = &g.world.camera;
         assert!(c.felt.tremble > 0.03 && c.seen().0 != c.at);
         g.world.paused = true;
