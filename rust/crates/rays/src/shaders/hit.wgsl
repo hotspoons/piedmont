@@ -209,8 +209,7 @@ fn ground_there(t: Tri, p: vec3f, bx: vec2f, by: vec2f, ax: vec3f, ay: vec3f, fa
     let fine = mix(0.5, noise(w * 31.0), 1.0 - smoothstep(0.01, 0.04, px));
     c = mix(c, mix(vec3f(0.088, 0.064, 0.042), vec3f(0.17, 0.13, 0.088), noise(w * 2.3 + 8.0) * 0.6 + 0.4 * fine) * (0.8 + 0.4 * fine), s.earth * near * 0.92);
   }
-  var floor_ = litter * (0.55 + 1.5 * wide) * leaves * (0.5 + 1.55 * patch_);
-  floor_ = mix(floor_, vec3f(dot(floor_, vec3f(0.3, 0.55, 0.15))) * vec3f(1.02, 0.96, 0.82), clamp(1.5 - 3.6 * patch_, 0.0, 0.6));
+  var floor_ = vec3f(0.05, 0.04, 0.03); if (s.litter * s.known > 0.004 || bank.mud > 0.0) { floor_ = wood_floor(w, dx, dy, wide, patch_, px); }
   c = mix(c, floor_, min(1.0, s.litter) * s.known);
   if (bed > 0.004) { c = mix(c, stream_bed(p, n, px, bed, kind), smoothstep(0.15, 0.6, bed + 0.25 * (noise(w * 1.7) - 0.5))); }
   if (bank.mud > 0.0) { c = mix(c, shore(p, n, px, nw, floor_), bank.mud); }

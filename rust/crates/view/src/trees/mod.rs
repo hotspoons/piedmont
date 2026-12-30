@@ -170,24 +170,35 @@ fn off_ring(r: &[[f64; 2]], p: [f64; 2], inside: bool, by: f64) -> [f64; 2] {
 }
 /// Leaves out every tree whose trunk comes up through what is drawn on the ground: a walk is laid beside a kerb and not where the map has it.
 pub async fn off_what_is_laid(trees: &mut Vec<Tree>, ways: &[Way], idx: &[u32]) {
-    let cell = |v: f32| (f64::from(v) / CELL).floor() as i32;
-    let mut at: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
-    for (i, t) in trees.iter().enumerate() { at.entry((cell(t.at[0]), cell(t.at[2]))).or_default().push(i as u32) }
+    // by squares: the first that is in each, and by tree the next that is in the same
+    const NONE: u32 = u32::MAX;
+    const EACH: f32 = 3.0;
+    if trees.is_empty() { return }
+    let end = |k: usize, f: fn(f32, f32) -> f32| trees.iter().map(|t| t.at[k]).reduce(f).unwrap();
+    let (from, to) = ([end(0, f32::min), end(2, f32::min)], [end(0, f32::max), end(2, f32::max)]);
+    let wide = [0, 1].map(|i| ((to[i] - from[i]) / EACH) as usize + 1);
+    let cell = |v: f32, i: usize| (((v - from[i]) / EACH).max(0.0) as usize).min(wide[i] - 1);
+    let (mut first, mut next) = (vec![NONE; wide[0] * wide[1]], vec![NONE; trees.len()]);
+    for (i, t) in trees.iter().enumerate() { let to = &mut first[cell(t.at[2], 1) * wide[0] + cell(t.at[0], 0)]; next[i] = std::mem::replace(to, i as u32) }
+    breath().await;
     let mut gone = vec![false; trees.len()];
     for some in idx.chunks(3 * 1024) {
         for i in some.chunks_exact(3) {
             let c = [0, 1, 2].map(|k| &ways[i[k] as usize]);
             if !matches!(c[0].kind[0], ROAD | DRIVE | WALK | LAID) { continue }
             let of = |k: usize, f: fn(f32, f32) -> f32| f(f(c[0].at[k], c[1].at[k]), c[2].at[k]);
-            for x in cell(of(0, f32::min))..=cell(of(0, f32::max)) { for z in cell(of(2, f32::min))..=cell(of(2, f32::max)) {
-                let Some(near) = at.get(&(x, z)) else { continue };
-                looked(near.len());
-                for n in near {
-                    let p = trees[*n as usize].at;
+            if of(0, f32::max) < from[0] || of(0, f32::min) > to[0] || of(2, f32::max) < from[1] || of(2, f32::min) > to[1] { continue }
+            for z in cell(of(2, f32::min), 1)..=cell(of(2, f32::max), 1) { for x in cell(of(0, f32::min), 0)..=cell(of(0, f32::max), 0) {
+                let mut n = first[z * wide[0] + x];
+                while n != NONE {
+                    looked(1);
+                    let own = n as usize;
+                    n = next[own];
+                    let p = trees[own].at;
                     let side = |a: usize, b: usize| (c[b].at[0] - c[a].at[0]) * (p[2] - c[a].at[2]) - (c[b].at[2] - c[a].at[2]) * (p[0] - c[a].at[0]);
                     let d = [side(0, 1), side(1, 2), side(2, 0)];
                     // (not under a bridge)
-                    if (d.iter().all(|v| *v >= 0.0) || d.iter().all(|v| *v <= 0.0)) && (c[0].at[1] - p[1]).abs() < 1.2 { gone[*n as usize] = true }
+                    if (d.iter().all(|v| *v >= 0.0) || d.iter().all(|v| *v <= 0.0)) && (c[0].at[1] - p[1]).abs() < 1.2 { gone[own] = true }
                 }
             } }
         }

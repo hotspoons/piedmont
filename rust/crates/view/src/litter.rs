@@ -4,7 +4,7 @@
 //! kept before it does; the renderer draws those that do, near the eye alone (`lies` in render/src/scene.rs), so the menu's upkeep is felt at once.
 use crate::{drives::Town, figures::{models, root}, kept::Map, kit::Shape, props::put};
 use piedmont_core::Long;
-use piedmont_engine::{files::{breath, looked}, site::Tile, water::Drawn};
+use piedmont_engine::{files::{breath, looked}, plan::Dense, site::Tile, water::Drawn};
 use piedmont_render::{Shapes, Thing, Way};
 
 type S = [f64; 3];
@@ -135,14 +135,14 @@ pub async fn lie(t: &Tile, town: &Town, kept: &Map, water: &Drawn, ways: &[Way],
     if !t.fine { return vec![] }
     let plan = &town.plan;
     // `mid`: how far it is from the edge in the middle of its square, and how far off that middle is: mostly that is answer enough; `dense`: the town there
-    let keeps = |x: f64, z: f64, least: f64, [mid, off]: [f64; 2], dense: f64| {
+    let keeps = |x: f64, z: f64, least: f64, [mid, off]: [f64; 2], dense: f64, alone: bool| {
         let paved = |x: f64, z: f64| plan.parked(x, z) || plan.floored_at(x, z, dense);
         // (nor is there any use in how far off exactly a lawn's kerb is, for what would only lie at it)
         if least > 0.2 && mid - off > 1.1 && !paved(x, z) { return 0.0 }
         let d = if mid - off > 4.0 { 5.0 } else if mid + off < -0.75 { return 0.0 } else { plan.edge_in(x, z, 4.0).unwrap_or(5.0) };
         // (the wheels blow it out of the lanes, and the kerb stops it)
         if d < -0.75 { return 0.0 }
-        let shut = || plan.inside(x, z, 0.05) || t.beds.get().is_some_and(|b| b.wet(x, z, 0.4));
+        let shut = || !alone && (plan.inside(x, z, 0.05) || t.beds.get().is_some_and(|b| b.wet(x, z, 0.4)));
         let open = if d < 1.1 { 1.0 } else if paved(x, z) { 0.0 } else if d < 4.0 { 0.2 } else { 0.04 };
         if open > 0.0 { return if open < least || shut() { 0.0 } else { open } }
         if least > 0.95 || shut() { return 0.0 }
@@ -153,15 +153,23 @@ pub async fn lie(t: &Tile, town: &Town, kept: &Map, water: &Drawn, ways: &[Way],
     let [lo, hi] = [f64::min, f64::max].map(|f: fn(f64, f64) -> f64| [0, 1].map(|i| c.iter().map(|p| p[i]).reduce(f).unwrap()));
     let n = [0, 1].map(|i| (lo[i] / CELL).floor() as i64..=(hi[i] / CELL).floor() as i64);
     let mut bits: Vec<(Bit, f64)> = vec![];
+    let town_there = Dense::of(plan, lo, hi).await;
+    let wide = (n[0].end() - n[0].start()) / 2 + 1;
+    let mut empty: Vec<Option<bool>> = vec![None; (wide * ((n[1].end() - n[1].start()) / 2 + 1)) as usize];
     for j in n[1].clone() { for i in n[0].clone() {
         if (i - n[0].start()) % 2 == 1 { breath().await }
         looked(1);
         let (x, z) = ((i as f64 + 0.5) * CELL, (j as f64 + 0.5) * CELL);
         // (far from any road and paving next to nothing stays, and most of that is known before anybody looks)
-        let mid = plan.edge_in(x, z, 9.0).unwrap_or(9.0);
+        // (of four squares at once, where there is none near any of them)
+        let eight = ((j - n[1].start()) / 2 * wide + (i - n[0].start()) / 2) as usize;
+        let nothing = *empty[eight].get_or_insert_with(|| plan.edge_in((i + 1) as f64 * CELL, (j + 1) as f64 * CELL, 9.0 + CELL * 0.7072).is_none());
+        let mid = if nothing { 9.0 } else { plan.edge_in(x, z, 9.0).unwrap_or(9.0) };
         let near = mid < 8.3 || [[0.0, 0.0], [-3.0, -3.0], [3.0, -3.0], [-3.0, 3.0], [3.0, 3.0]].iter().any(|o| plan.parked(x + o[0], z + o[1]));
-        let dense = plan.density(x, z);
-        for b in cell(i, j, if near { 1.0 } else { 0.04 }, |px, pz, least| { looked(1); keeps(px, pz, least, [mid, (px - x).long(pz - z)], dense) }) { if let Some(y) = t.ground(b.x, b.z).filter(|y| water.deep(b.x, b.z, *y).is_none()) { bits.push((b, y)) } }
+        let dense = town_there.at(x, z);
+        // (no house in all of the square, nor a brook)
+        let alone = !plan.inside(x, z, 4.4) && !t.beds.get().is_some_and(|b| b.wet(x, z, 4.7));
+        for b in cell(i, j, if near { 1.0 } else { 0.04 }, |px, pz, least| { looked(1); keeps(px, pz, least, [mid, (px - x).long(pz - z)], dense, alone) }) { if let Some(y) = t.ground(b.x, b.z).filter(|y| water.deep(b.x, b.z, *y).is_none()) { bits.push((b, y)) } }
     } }
     // onto what lies over the ground there (a street's triangles are small, so the squares they are found by are too)
     

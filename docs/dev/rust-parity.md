@@ -175,6 +175,8 @@ Each is nearly alone in its files.
 | When it is green there | `flora/greenness.ts` | There: a map's `greenness.json` moves the grass, the ground's tint and the days its trees come into leaf and drop it, each by how the place differs from the one they were drawn for. Not: the leaves on the ground | | `engine/green.rs`, `view/light/mod.rs`, `view/trees/`. Read once; no cost after |
 | Grass blades, fallen leaves | `flora/sward.ts`, `turf.ts` | There | | |
 | Tufts, undergrowth, shrubs at houses, crops | `flora/tufts.ts`, `undergrowth.ts`, `world/beds.ts`, `crops.ts` | There. Corn and soy stand plant by plant and by the day of the year (sown, high, dry, stubble); wheat and hay are long grass; a pumpkin field is a soy field. Not yet: orchards, nurseries, asters, bramble | S | `view/under.rs`, `view/trees/small.rs` |
+| No tree in open water | | There (the web has them standing in ponds): no trunk where the drawn water is over 20 cm deep or more than 1 m out from its edge, nor any low plant; trees at the edge lean out over it. Swamps and marshes as mapped are left as they are. `no_tree_stands_in_water` counts them on any map | | `view/trees/mod.rs`, `engine/water.rs` (`Drawn`) |
+| The floor of a wood | `world/groundcover.ts` (`mixed_litter`) | There, and more than the web has: leaves of several kinds and sizes, laid twice so that no repeat shows, drifts, bare earth, needles, twigs, moss | | `view/stuff.rs`, `render/shaders/wood_floor.wgsl` (the ray tracer reads the same) |
 
 ## Sky, light, weather, picture
 

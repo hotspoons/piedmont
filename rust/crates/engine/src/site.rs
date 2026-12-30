@@ -57,6 +57,12 @@ impl Tile {
     pub fn place(&self, x: f64, z: f64) -> Option<([f64; 2], f64)> { self.find(x, z, 10.0).map(|(u, v, h)| ([u / (self.cols - 1) as f64, v / (self.rows - 1) as f64], self.cut(x, z, h))) }
     /// the same without asking how high it is there, which near a stream takes long
     pub fn over(&self, x: f64, z: f64) -> Option<[f64; 2]> { self.find(x, z, 10.0).map(|(u, v, _)| [u / (self.cols - 1) as f64, v / (self.rows - 1) as f64]) }
+    /// how much further on `over` is for each metre east, and for each metre south, all over the tile nearly
+    pub fn paces(&self) -> [[f64; 2]; 2] {
+        let det = self.along[0] * self.down[1] - self.along[1] * self.down[0];
+        let (c, r) = ((self.cols - 1) as f64, (self.rows - 1) as f64);
+        [[self.down[1] / det / c, -self.along[1] / det / r], [-self.down[0] / det / c, self.along[0] / det / r]]
+    }
     /// the place that is so far, 0 to 1, from its north-west corner
     pub fn spot(&self, u: f64, v: f64) -> [f64; 2] { let (a, b) = (u * (self.cols - 1) as f64, v * (self.rows - 1) as f64); [0, 1].map(|i| self.from[i] + self.along[i] * a + self.down[i] * b) }
     /// and up to `edge` posts past its last ones
