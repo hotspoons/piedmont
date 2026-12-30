@@ -1,7 +1,7 @@
 //! How a vehicle stands that the menu shows by itself: the engine puts it on bare ground in a world of its own and lets it come to rest, once
 //! for each, and that is kept. It is done by whoever has time for it (`Menu::wants`): another thread, or a little in every picture.
 use crate::figures::{shapes, things};
-use piedmont_engine::{modes::place::From, Game, Start};
+use piedmont_engine::{files::Nobody, modes::place::From, site::{Beside, Site}, vehicles::Group, Game, Start};
 use piedmont_render::{Eye, Shapes, Sitter, Thing, DARK};
 use std::{cell::RefCell, collections::HashSet, sync::Arc};
 
@@ -47,8 +47,13 @@ impl Job {
                 return None
             }
             let Some((_, game)) = room else { return out(None) };
-            if self.done == 2 { return if game.world.set_mode(&self.id, Some(From { at: [0.0; 3], yaw: 0.0, vel: [0.0; 3], exact: false })).is_err() { out(None) } else { None } }
-            if self.done < 3 + if game.world.car.is_some() { RESTS } else { 2 } { game.frame(1.0 / 60.0); return None }
+            let floats = game.world.library.group(&self.id) == Group::Water;
+            if self.done == 2 {
+                // (a boat lies on a sea without an end)
+                game.world.site = floats.then(sea).flatten();
+                return if game.world.set_mode(&self.id, Some(From { at: if floats { [OFF, 0.0, OFF] } else { [0.0; 3] }, yaw: 0.0, vel: [0.0; 3], exact: false })).is_err() { out(None) } else { None }
+            }
+            if !floats && self.done < 3 + if game.world.car.is_some() { RESTS } else { 2 } { game.frame(1.0 / 60.0); return None }
             let w = &mut game.world;
             let (p, (f, _)) = (w.here(), w.heading());
             // (from near by it has all of its parts)
@@ -56,6 +61,13 @@ impl Job {
             out(pose(things(w), p, f, shapes()))
         })
     }
+}
+/// a small map, and from there on nothing but water: so far off it is lain on
+const OFF: f64 = 9000.0;
+fn sea() -> Option<Site> {
+    let mut s = Site::read(r#"{"slug": "sea", "bbox": [-1000, -1000, 1000, 1000], "frame": {"anchor": {"lon": -76.7, "lat": 39, "h": 0}}, "layers": {"pyramid": {"dir": "pyr", "zmax": 14, "zmin": 14, "list": [{"z": 14, "x": 4701, "y": 6284, "dem": {"zmin": 0, "zscale": 1}}]}}}"#.into(), Beside { bridges: None, outer: None }, Box::new(Nobody)).ok()?;
+    s.sea = true;
+    Some(s)
 }
 /// turned so that its nose is along x and its middle at nothing, and seen from as near as all of it is in the picture
 fn pose(mut all: Vec<Thing>, at: V, nose: [f64; 2], s: &Shapes) -> Option<Pose> {
@@ -129,6 +141,6 @@ mod tests {
             println!("{id}: {} pieces, {} triangles, {:.1} m, {:.2?}, {:.2?}", p.things.len(), p.triangles(), p.far, b, p.paint)
         }
         println!("none of {none:?}");
-        assert!(n * 10 >= ids.len() * 9, "{n} of {}", ids.len())
+        assert_eq!(n, ids.len())
     }
 }

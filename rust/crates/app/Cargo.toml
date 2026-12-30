@@ -45,5 +45,7 @@ gilrs = { version = "0.11", default-features = false, features = ["xinput"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
+# a card that does nothing, for tests of what the processor does (tests/looks.rs)
+wgpu = { version = "31.0.1", default-features = false, features = ["noop"] }
 piedmont-tune = { path = "../tune" }
 rapier3d = { version = "=0.36.1", features = ["enhanced-determinism"] }

@@ -10,11 +10,16 @@ use std::{path::Path, time::Instant};
 fn env(k: &str, or: &str) -> String { std::env::var(k).unwrap_or(or.into()) }
 struct Stage { gpu: Gpu, s: Scene, dress: Dress, atlas: Atlas, sun: Sun, g: Game, m: Menu }
 impl Stage {
-    fn new() -> Stage {
+    /// `none`: with a card that does nothing, so that what is measured is the program's own part and not a driver's
+    fn new(none: bool) -> Stage {
         let two = |s: String| -> Vec<f64> { s.split(',').filter_map(|v| v.parse().ok()).collect() };
         let (map, at, season) = (env("PIEDMONT_MAP", "/workspace/piedmont/data/sites/dc-core"), two(env("PIEDMONT_AT", "")), env("PIEDMONT_SEASON", "2").parse::<usize>().unwrap());
         let (site, files) = piedmont_os::map(&Place::find(&map, None).unwrap()).unwrap();
-        let (gpu, _) = gpu::open(gpu::instance(gpu::backends(None).unwrap()), None, false).unwrap();
+        let instance = if none {
+            let noop = wgpu::NoopBackendOptions { enable: true, features: Some(wgpu::Features::TEXTURE_COMPRESSION_BC), ..Default::default() };
+            wgpu::Instance::new(wgpu::InstanceDescriptor { backends: wgpu::Backends::NOOP, backend_options: wgpu::BackendOptions { noop, ..Default::default() }, ..wgpu::InstanceDescriptor::new_without_display_handle() })
+        } else { gpu::instance(gpu::backends(None).unwrap()) };
+        let (gpu, _) = gpu::open(instance, None, false).unwrap();
         let mut s = Scene::new(&gpu, COLOR, &piedmont_view::stuff());
         let mut dress = Dress::new(Box::new(Disk::new(&files, "scene")), SEASONS[season].1.day, 1);
         let atlas = Atlas::new(Box::new(Disk::new(&files, "map")));
@@ -51,7 +56,7 @@ impl Stage {
 #[test]
 #[ignore = "needs a map in PIEDMONT_MAP and a card, or VK_DRIVER_FILES with one of software"]
 fn three_looks() {
-    let mut a = Stage::new();
+    let mut a = Stage::new(false);
     let (to, only, picks, pages) = (env("PIEDMONT_SHOTS", &std::env::temp_dir().display().to_string()), env("PIEDMONT_ONLY", ""), env("PIEDMONT_PICK", "helicopter,jet,drive"), env("PIEDMONT_PAGES", "main,Vehicles,Graphics,Controls"));
     for sized in env("PIEDMONT_SIZE", "2560x1440").split(',') {
         let (size, dense) = sized.split_once('@').unwrap_or((sized, "1"));
@@ -75,8 +80,8 @@ fn three_looks() {
                 if page != "main" { a.key("Enter"); for _ in 0..env("PIEDMONT_DOWN", "2").parse().unwrap() { if page != "Vehicles" { a.key("ArrowDown") } } }
                 if page == "Vehicles" { a.picture(&view, size, 0.1); for _ in 0..200 { if a.m.shows() == Some(&pick) { break } next(&mut a) } }
                 a.stand();
-                for _ in 0..40 { a.picture(&view, size, 0.05); if !a.atlas.busy() { break } }
-                for _ in 0..8 { a.picture(&view, size, 0.1); }
+                for _ in 0..40 { a.picture(&view, size, 0.1); if look != 1 || !a.atlas.busy() { break } }
+                for _ in 0..4 { a.picture(&view, size, 0.1); }
                 let out = format!("{to}/{look}-{name}-{}-{sized}.png", page.to_lowercase());
                 gpu::shot(&a.gpu, &canvas, Path::new(&out)).unwrap();
                 println!("{out}: {} draws, {} triangles", a.s.draws, a.s.triangles);
@@ -90,7 +95,7 @@ fn three_looks() {
 #[test]
 #[ignore = "needs a map in PIEDMONT_MAP and a card, or VK_DRIVER_FILES with one of software"]
 fn it_opens_at_once() {
-    let mut a = Stage::new();
+    let mut a = Stage::new(env("PIEDMONT_CARD", "none") == "none");
     let size: Vec<u32> = env("PIEDMONT_SIZE", "1920x1080").split('x').map(|v| v.parse().unwrap()).collect();
     let size = [size[0], size[1]];
     let canvas = a.gpu.canvas(size);

@@ -50,14 +50,8 @@ struct Line { signs: Vec<(Sign, [f32; 2])>, long: f32, /** the font that has all
 pub struct Pen { fonts: Vec<FontRef<'static>>, faces: Vec<rustybuzz::Face<'static>>, lines: RefCell<Vec<HashMap<String, Rc<Line>>>>, cuts: HashMap<(Sign, Hand, u32, u8), Option<Cut>>, at: [u32; 3], full: bool, pub side: u32, pub sheet: Vec<u8>, /** another whenever the sheet is */ pub stamp: u64, /** the stamp this picture began with, and the first row that is new since */ pub since: (u64, u32), /** What may still be made now, in dots of letters: what is asked for before anybody is to see it is made in many small parts. None: all that is needed. */ pub budget: Cell<Option<i64>>, /** something was left out for that */ pub short: Cell<bool> }
 impl Default for Pen {
     fn default() -> Self {
-        let (mut fonts, mut faces) = (vec![], vec![]);
-        for (bytes, axes) in HANDS {
-            let (mut f, mut r) = (FontRef::try_from_slice(bytes).expect("a font of ours"), rustybuzz::Face::from_slice(bytes, 0).expect("a font of ours"));
-            for (tag, v) in *axes { f.set_variation(tag, *v); }
-            r.set_variations(&axes.iter().map(|(tag, v)| rustybuzz::Variation { tag: rustybuzz::ttf_parser::Tag::from_bytes(tag), value: *v }).collect::<Vec<_>>());
-            fonts.push(f);
-            faces.push(r)
-        }
+        let fonts: Vec<_> = HANDS.iter().map(|b| FontRef::try_from_slice(b).expect("a font of ours")).collect();
+        let faces = HANDS.iter().map(|b| rustybuzz::Face::from_slice(b, 0).expect("a font of ours")).collect();
         Pen { lines: RefCell::new(fonts.iter().map(|_| HashMap::new()).collect()), fonts, faces, cuts: HashMap::new(), at: [0; 3], full: false, side: SHEET, sheet: vec![0; (SHEET * SHEET) as usize], stamp: 1, since: (0, 0), budget: Cell::new(None), short: Cell::new(false) }
     }
 }
@@ -65,14 +59,11 @@ impl Default for Pen {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Hand(pub u8);
 impl From<bool> for Hand { fn from(b: bool) -> Hand { Hand(u8::from(b)) } }
-/// how those that can be drawn in many ways are drawn
-type Axes = &'static [(&'static [u8; 4], f32)];
-const HANDS: &[(&[u8], Axes)] = &[
-    (include_bytes!("../fonts/IBMPlexSans-Regular.ttf"), &[]), (SEMI, &[]),
-    (include_bytes!("../fonts/Fraunces.ttf"), &[(b"opsz", 144.0), (b"wght", 800.0), (b"SOFT", 0.0), (b"WONK", 0.0)]), (include_bytes!("../fonts/Fraunces.ttf"), &[(b"opsz", 24.0), (b"wght", 600.0), (b"SOFT", 0.0), (b"WONK", 0.0)]),
-    (include_bytes!("../fonts/Archivo.ttf"), &[(b"wdth", 125.0), (b"wght", 850.0)]), (include_bytes!("../fonts/Archivo.ttf"), &[(b"wdth", 118.0), (b"wght", 650.0)]), (include_bytes!("../fonts/Archivo.ttf"), &[(b"wdth", 105.0), (b"wght", 480.0)]),
-    (include_bytes!("../fonts/LeagueGothic.ttf"), &[(b"wdth", 100.0)]),
-    (include_bytes!("../fonts/BarlowCondensed-Medium.ttf"), &[]), (include_bytes!("../fonts/BarlowCondensed-SemiBold.ttf"), &[]),
+/// (tools/fonts.py makes those of the looks: they have the letters that are used, drawn in one way each)
+const HANDS: &[&[u8]] = &[
+    include_bytes!("../fonts/IBMPlexSans-Regular.ttf"), SEMI, include_bytes!("../fonts/Fraunces-Title.ttf"), include_bytes!("../fonts/Fraunces-Text.ttf"),
+    include_bytes!("../fonts/Archivo-Broad.ttf"), include_bytes!("../fonts/Archivo-Firm.ttf"), include_bytes!("../fonts/Archivo-Even.ttf"),
+    include_bytes!("../fonts/LeagueGothic.ttf"), include_bytes!("../fonts/BarlowCondensed-Medium.ttf"), include_bytes!("../fonts/BarlowCondensed-SemiBold.ttf"),
 ];
 impl Pen {
     /// before a picture is written on

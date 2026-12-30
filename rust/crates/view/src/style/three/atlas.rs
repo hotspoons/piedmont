@@ -172,12 +172,12 @@ fn key(p: &mut Page, f: &Face, m: &mut Motion, [x0, y0, sw, sh]: At, low: bool) 
     let columns = (((sw - 2.0 * edge) / 230.0) as usize).clamp(1, 3);
     let (top, wide) = (y0 + if low { 82.0 } else { 166.0 }, (sw - 2.0 * edge + 26.0) / columns as f32);
     let room = y0 + sh - 76.0 - top;
-    // (a group begins where three of it still fit; the step is the largest with which all have room)
-    let flow = |step: f32, room: f32| -> Option<Vec<(usize, Option<usize>, f32, f32)>> {
+    // (a group stands in one column if that can be, and else begins where three of it still fit; the step is the largest with which all have room)
+    let flow = |step: f32, room: f32, whole: bool| -> Option<Vec<(usize, Option<usize>, f32, f32)>> {
         let (mut out, mut c, mut y) = (vec![], 0, 0.0);
         for (g, (_, rows)) in all.iter().enumerate() {
             if y > 0.0 { y += step * 0.5 }
-            if y + step * (1.4 + rows.len().min(3) as f32) > room { c += 1; y = 0.0 }
+            if y + step * (1.4 + if whole { rows.len() } else { rows.len().min(3) } as f32) > room + 0.5 { c += 1; y = 0.0 }
             out.push((g, None, c as f32, y));
             y += step * 1.4;
             for r in rows { if y + step > room + 0.5 { c += 1; y = step * 1.4 } out.push((g, Some(*r), c as f32, y)); y += step }
@@ -185,12 +185,12 @@ fn key(p: &mut Page, f: &Face, m: &mut Motion, [x0, y0, sw, sh]: At, low: bool) 
         (c < columns).then_some(out)
     };
     // (where there is not room for all of them, they go on under it)
-    let mut step = 46.0;
+    let mut step = (34..=46).rev().map(|s| s as f32).find(|s| flow(*s, room, true).is_some()).unwrap_or(46.0);
     let (places, long) = loop {
-        if let Some(v) = flow(step, room) { break (v, room) }
+        if let Some(v) = flow(step, room, true).or_else(|| flow(step, room, false)) { break (v, room) }
         if step > 32.0 { step -= 1.0; continue }
         let mut long = room;
-        break loop { long += step; if let Some(v) = flow(step, long) { break (v, long) } if long > 9000.0 { return } }
+        break loop { long += step; if let Some(v) = flow(step, long, false) { break (v, long) } if long > 9000.0 { return } }
     };
     let far = places.iter().find(|q| q.1 == Some(row)).map_or(0.0, |q| (q.3 + step / 2.0 - room / 2.0).clamp(0.0, long - room));
     m.far[1] = if m.now - m.turned < 0.02 { far } else { near(m.far[1], far, p.dt) };

@@ -19,7 +19,7 @@ fn pane_of(r: vec3f, to: vec3f, right: vec3f, half_: vec2f, soft: f32) -> f32 {
 }
 /// the room, as something smooth shows it: `soft` for what is not quite smooth
 fn room_seen(r: vec3f, soft: f32) -> vec3f {
-  var c = mix(vec3f(0.10, 0.105, 0.115), vec3f(0.34, 0.36, 0.39), smoothstep(-0.05, 0.85, r.y));
+  var c = mix(vec3f(0.10, 0.105, 0.115), vec3f(0.26, 0.275, 0.30), smoothstep(-0.05, 0.85, r.y));
   c = mix(c, vec3f(0.075, 0.072, 0.07), smoothstep(0.02, -0.16, r.y));
   c += vec3f(3.1, 3.05, 2.95) * pane_of(r, vec3f(0, 1, 0), vec3f(1, 0, 0), vec2f(1.7, 0.42), 0.06 + soft);
   c += vec3f(1.5, 1.52, 1.6) * pane_of(r, normalize(vec3f(0.25, 0.30, 0.92)), normalize(vec3f(0.92, 0, -0.25)), vec2f(1.1, 0.13), 0.05 + soft);
@@ -30,8 +30,8 @@ fn room_seen(r: vec3f, soft: f32) -> vec3f {
 const KEY = vec3f(0.36, 0.74, 0.57);
 fn stands(s: Surface, see: vec3f) -> vec3f {
   let own = s.colour * (1.0 - s.metal); let f0 = mix(vec3f(0.04), s.colour, s.metal); let nv = max(dot(s.n, see), 1e-3);
-  let round_ = mix(mix(vec3f(0.30), vec3f(0.13, 0.125, 0.12), saturate(-s.n.y)), vec3f(0.92, 0.94, 0.98), saturate(s.n.y));
-  let key = vec3f(1.55, 1.5, 1.42) * saturate(dot(s.n, normalize(KEY))) + vec3f(0.30, 0.34, 0.42) * saturate(dot(s.n, normalize(vec3f(0.8, 0.25, -0.55))));
+  let round_ = mix(mix(vec3f(0.17), vec3f(0.07, 0.068, 0.065), saturate(-s.n.y)), vec3f(0.50, 0.51, 0.53), saturate(s.n.y));
+  let key = vec3f(0.98, 0.95, 0.90) * saturate(dot(s.n, normalize(KEY))) + vec3f(0.20, 0.23, 0.28) * saturate(dot(s.n, normalize(vec3f(0.8, 0.25, -0.55))));
   let r = reflect(-see, s.n);
   return (own * (round_ + key) + room_seen(r, s.rough * 0.9) * gloss(f0, s.rough, nv) * mix(1.0, 0.45, s.rough)) * s.open;
 }

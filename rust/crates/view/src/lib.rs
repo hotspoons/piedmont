@@ -97,7 +97,7 @@ fn paint(g: &Gpu, s: &mut Scene, v: Option<&mut View>, sun: &mut Sun, w: &World,
     if holes.is_some() { weather.count = 0 }
     (weather.count, weather.cover) = (((f64::from(weather.count) * sun.look[Knob::Fall]) as u32).min(60_000), weather.cover * sun.look[Knob::FallOpacity] as f32);
     weather.kept = w.wishes.upkeep as f32;
-    if let Some(m) = words.and_then(|w| w.menu) { s.sees.every = m.every(); s.sitter = m.sitter(pane.size) }
+    if let Some(m) = words.and_then(|w| w.menu) { s.sees.every = m.every(); (s.sitter, s.covered) = (m.sitter(pane.size), m.covers()) }
     let clouds = sun.over.clouds(k, at, base, &sun.lit, sun.look[Knob::Lightning]);
     let (mut all, (mut lamps, own), signals) = (things(w), lights(w), if w.hides("signals") { Default::default() } else { props::signals(w) });
     all.extend(signals.0);

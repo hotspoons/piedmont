@@ -575,6 +575,8 @@ impl Menu {
         let [w, h] = size.map(f64::from);
         Some(p.sitter(self.look.borrow().now, (h * 0.62).min(w * 0.9 * 9.0 / 16.0).max(16.0) as u32))
     }
+    /// nothing is seen behind it
+    pub(crate) fn covers(&self) -> bool { self.open && self.now.style == 2 && self.look.borrow().rests() }
     fn at(&self, size: [u32; 2]) -> Option<[f64; 3]> {
         if self.now.style != 1 || !self.open { return None }
         let [x, y] = three::whereabouts(size.map(|v| v as f32), self.dense, self.keys.open || self.part != Part::Main, self.part == Part::Vehicles && !self.keys.open);
@@ -841,6 +843,211 @@ mod tests {
                     assert!(out.len() > 20 && out.len() < 2600, "{} pieces", out.len());
                 }
             }
+        }
+    }
+    /// every page there is, with the hand on the row one comes to first and on the last
+    fn pages(m: &mut Menu, w: &mut World, mut f: impl FnMut(&mut Menu, &mut World, &str)) {
+        for door in m.of(Part::Main) { for end in [false, true] {
+            m.keys.show(false);
+            m.go(Part::Main);
+            m.row = m.rows().iter().position(|r| *r == door).unwrap();
+            if door == Row::Keys { m.keys.show(true) } else if let Some(p) = behind(door) { m.go(p) } else if end { continue }
+            if end { m.look.get_mut().across = false; m.act(w, Act::Down); m.act(w, Act::Up); m.act(w, Act::Up) }
+            m.look.get_mut().follow = true;
+            f(m, w, &format!("{door:?}{}", if end { ", its end" } else { "" }))
+        } }
+    }
+    /// the picture once all of it has come to rest
+    fn rested(m: &Menu, w: &World, size: [u32; 2], pen: &mut crate::letters::Pen) -> Vec<piedmont_render::Rect> {
+        let mut out = vec![];
+        for _ in 0..60 { out.clear(); pen.begin(); m.look.borrow_mut().now += 0.05; m.draw(&mut style::Brush::new(&mut out, size.map(|v| v as f32), pen), w) }
+        out
+    }
+    fn full() -> (Menu, World) {
+        let (mut w, mut m) = (world(), Menu::new(Settings::default(), true));
+        m.know((0..30).map(|i| (format!("map-{i}"), Some(format!("A place with a long name {i}")))).collect());
+        m.picks.push(Pick { name: "Ray tracing".into(), of: ["off", "low", "medium", "high", "ultra"].map(String::from).into(), now: 3, says: vec!["one two three four five ".repeat(4)] });
+        (m.full, m.clock) = (Some(false), Some((|| 0.0) as fn() -> f64));
+        press(&mut m, &mut w, 9);
+        (m, w)
+    }
+    const SIZES: [([u32; 2], f32); 9] = [([1920, 1080], 1.0), ([2560, 1440], 2.0), ([3440, 1440], 1.0), ([1280, 1024], 1.0), ([1024, 768], 1.0), ([640, 400], 1.0), ([780, 1688], 2.0), ([1688, 780], 2.0), ([360, 640], 1.0)];
+    /// how much light a rectangle without a letter leaves of what is behind a place, and what it adds: as rect.wgsl has it
+    fn over(r: &piedmont_render::Rect, size: [f32; 2], p: [f32; 2]) -> f32 {
+        let [w, h] = [r.uv[0], r.uv[1]];
+        let mut q = [p[0] - r.at[0] * size[0], p[1] - r.at[1] * size[1]];
+        q[0] -= r.more[0] * (0.5 - q[1] / h);
+        let [round, line, soft, right] = r.shape;
+        let e = [(q[0] - w / 2.0).abs() - w / 2.0 + round, (q[1] - h / 2.0).abs() - h / 2.0 + round];
+        let mut far = e[0].max(0.0).hypot(e[1].max(0.0)) + e[0].max(e[1]).min(0.0) - round;
+        if r.more[1] < 0.0 { let e = [(q[0] - w / 2.0) / (w / 2.0), (q[1] - h / 2.0) / (h / 2.0)]; let l = e[0].hypot(e[1]); far = (l - 1.0) * l / (e[0] / (w / 2.0)).hypot(e[1] / (h / 2.0)).max(1e-6) }
+        let mut c = if soft > 0.0 { let t = ((far + soft) / soft).clamp(0.0, 1.0); 1.0 - t * t * (3.0 - 2.0 * t) } else { (0.5 - far).clamp(0.0, 1.0) };
+        if line > 0.0 { c *= (0.5 + far + line).clamp(0.0, 1.0) }
+        let (d, k) = ((q[1] / h).clamp(0.0, 1.0), r.more[3]);
+        r.ink[3] * c * (1.0 - right * (q[0] / w).clamp(0.0, 1.0)) * (1.0 - if k > 0.0 { k * d } else { -k * (1.0 - d) })
+    }
+    /// All that is written in a look can be read whatever is behind the menu, whatever the vehicle is painted in: 4.5 to 1 or more, for a sign as for a word.
+    #[test]
+    fn whatever_is_written_can_be_read() {
+        let (mut m, mut w) = full();
+        let pose = Job::new("drive".into(), vec![]).run().pose.unwrap();
+        let light = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        let mut pen = crate::letters::Pen::default();
+        let mut worst: Vec<(f32, String)> = vec![];
+        for look in 1..NAMES.len() {
+            m.now.style = look;
+            for (size, dense) in SIZES {
+                m.dense = dense;
+                for paint in [[0.05, 0.2, 0.75], [0.9, 0.7, 0.02], [0.03, 0.45, 0.08], [0.7, 0.05, 0.03], [0.9, 0.9, 0.9]].into_iter().take(if look == 2 { 5 } else { 1 }) {
+                    let mut p = pose.clone();
+                    p.paint = paint;
+                    let id = m.hand().to_string();
+                    m.had.insert(id, Some(Arc::new(p)));
+                    pages(&mut m, &mut w, |m, w, page| {
+                        let all = rested(m, w, size, &mut pen);
+                        let dots = size.map(|v| v as f32);
+                        let mut low = (99.0f32, [0.0f32; 4]);
+                        // (a row that is half out of the page is fading, and those are few)
+                        let (written, solid) = (all.iter().filter(|r| r.uv[2] > 0.0).count(), all.iter().filter(|r| r.uv[2] > 0.0 && r.ink[3] > 0.999).count());
+                        assert!(solid * 2 >= written, "{page} at {size:?}: {solid} of {written}");
+                        for (n, r) in all.iter().enumerate().filter(|r| r.1.uv[2] > 0.0 && r.1.ink[3] > 0.999) {
+                            for part in [0.2, 0.8] {
+                                let p = [(r.at[0] + r.at[2] * part) * dots[0], (r.at[1] + r.at[3] * 0.5) * dots[1]];
+                                if p[0] < 0.0 || p[0] > dots[0] || p[1] < 0.0 || p[1] > dots[1] { continue }
+                                for behind in [0.0, 1.0] {
+                                    let mut c = [behind; 3];
+                                    for b in all[..n].iter().filter(|b| b.uv[2] == 0.0 && b.more[1] < 0.5) { let a = over(b, dots, p); if a > 0.0 { for i in 0..3 { c[i] += (b.ink[i] - c[i]) * a } } }
+                                    let ink = std::array::from_fn(|i| c[i] + (r.ink[i] - c[i]) * r.ink[3]);
+                                    let (a, b) = (light(ink), light(c));
+                                    let k = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                                    if k < low.0 { low = (k, r.at) }
+                                }
+                            }
+                        }
+                        worst.push((low.0, format!("{} {page} at {size:?}, {paint:?}: {:.2?}", NAMES[look], low.1)))
+                    })
+                }
+            }
+        }
+        worst.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for w in &worst[..12] { println!("{:.2} {}", w.0, w.1) }
+        assert!(worst[0].0 >= 4.5, "{:.2} to 1: {}", worst[0].0, worst[0].1)
+    }
+    /// In every look and size the line in hand and the way back are in the picture and can be pressed on, no letter is cut off by an edge where nothing moves to the side, and the sheet has room for all of them.
+    #[test]
+    fn the_looks_fit_too() {
+        let (mut m, mut w) = full();
+        let mut bad = vec![];
+        for look in 1..NAMES.len() {
+            m.now.style = look;
+            for (size, dense) in SIZES {
+                m.dense = dense;
+                let mut pen = crate::letters::Pen::default();
+                pages(&mut m, &mut w, |m, w, page| {
+                    let all = rested(m, w, size, &mut pen);
+                    let motion = m.look.borrow();
+                    let k = style::unit(size);
+                    let hand = if m.keys.open { m.keys.at() } else { m.row };
+                    let main = m.part == Part::Main && !m.keys.open;
+                    for (what, at) in [("the hand", motion.find(|h| if main { h == Hit::Nav(hand) } else { h == Hit::Row(hand) })), ("the way back", motion.find(|h| h == Hit::Back))] {
+                        if !at.is_some_and(|[x, y]| x > 0.0 && y > 0.0 && x * k < size[0] as f32 && y * k < size[1] as f32) { bad.push(format!("{} {page} at {size:?}: {what} is at {at:?}", NAMES[look])) }
+                    }
+                    for r in all.iter().filter(|r| r.uv[2] > 0.0) {
+                        let [x, y, w, h] = r.at;
+                        if y < -1e-3 || y + h > 1.001 || !motion.across && (x < -1e-3 || x + w > 1.001) { bad.push(format!("{} {page} at {size:?}: a letter at {:.3?}", NAMES[look], r.at)); break }
+                    }
+                    let stamp = pen.stamp;
+                    pen.begin();
+                    if pen.stamp != stamp { bad.push(format!("{} {page} at {size:?}: more letters than the sheet has room for", NAMES[look])) }
+                    if all.len() > 2600 { bad.push(format!("{} {page} at {size:?}: {} pieces", NAMES[look], all.len())) }
+                })
+            }
+        }
+        assert!(bad.is_empty(), "{} of them\n{}", bad.len(), bad[..bad.len().min(40)].join("\n"))
+    }
+    /// The cross alone gets to every line of every page and round its ends, whichever way the lines stand.
+    #[test]
+    fn a_pad_gets_everywhere_in_every_look() {
+        for look in 0..NAMES.len() {
+            for size in [[1920, 1080], [780, 1688]] {
+                let (mut m, mut w) = full();
+                m.now.style = look;
+                let mut pen = crate::letters::Pen::default();
+                for door in m.of(Part::Main) {
+                    while m.row() != door { rested(&m, &w, size, &mut pen); let i = if m.look.borrow().across { 15 } else { 13 }; press(&mut m, &mut w, i) }
+                    let inside = door == Row::Keys || behind(door).is_some();
+                    if inside { press(&mut m, &mut w, 0) }
+                    assert_eq!(inside, m.part != Part::Main || m.keys.open, "{look} {door:?}");
+                    rested(&m, &w, size, &mut pen);
+                    let at = |m: &Menu| if m.keys.open { m.keys.at() } else { m.row };
+                    let all = if m.keys.open { 0 } else { m.rows().iter().filter(|r| !matches!(r, Row::Over(_))).count() };
+                    let mut lengths = vec![];
+                    for back in [false, true] {
+                        let i = match (m.look.borrow().across, back) { (true, false) => 15, (true, true) => 14, (false, false) => 13, _ => 12 };
+                        let (from, mut seen) = (at(&m), BTreeSet::new());
+                        loop { press(&mut m, &mut w, i); assert!(m.open && seen.insert(at(&m)), "{look} {door:?} {size:?}"); if at(&m) == from { break } }
+                        lengths.push(seen.len())
+                    }
+                    assert!(lengths[0] == lengths[1] && (all == 0 && lengths[0] > 20 || lengths[0] == all), "{look} {door:?} {size:?}: {lengths:?} of {all}");
+                    if inside { press(&mut m, &mut w, 1); assert!(m.open && m.part == Part::Main && !m.keys.open && m.row() == door) }
+                }
+                press(&mut m, &mut w, 1);
+                assert!(!m.open)
+            }
+        }
+    }
+    /// Where the lines stand beside each other a mouse that lies over them moves nothing: a press has one come, the next takes it; the wheel goes along them, and the way back can be pressed on.
+    #[test]
+    fn a_mouse_in_every_look() {
+        for look in 1..NAMES.len() {
+            for size in [[1920, 1080], [780, 1688]] {
+                let (mut m, mut w) = full();
+                m.now.style = look;
+                let to = m.row + 1;
+                let at = drawn(&m, &w, size, |h| h == Hit::Nav(to));
+                let across = m.look.borrow().across;
+                assert_eq!(across, look == 3 && size[0] > size[1]);
+                m.point(&mut w, at, size, false);
+                assert_eq!(m.row, if across { to - 1 } else { to });
+                m.wheel(100.0);
+                assert_eq!(m.row, if across { to } else { to + 1 });
+                let sky = m.of(Part::Main).iter().position(|r| *r == Row::Open(Part::Sky)).unwrap();
+                while m.row != sky { m.wheel(1.0) }
+                let at = drawn(&m, &w, size, |h| h == Hit::Nav(sky));
+                m.point(&mut w, at, size, true);
+                assert!(m.part == Part::Sky, "{look} {size:?}");
+                let at = drawn(&m, &w, size, |h| h == Hit::Row(1));
+                m.point(&mut w, at, size, true);
+                assert!(m.row() == Row::Puddles && m.now.puddles, "{look} {size:?}");
+                let at = drawn(&m, &w, size, |h| h == Hit::Back);
+                m.point(&mut w, at, size, false);
+                assert!(m.part == Part::Sky);
+                m.point(&mut w, at, size, true);
+                assert!(m.open && m.part == Part::Main && m.row == sky, "{look} {size:?}");
+                let at = drawn(&m, &w, size, |h| h == Hit::Back);
+                m.point(&mut w, at, size, true);
+                assert!(!m.open)
+            }
+        }
+    }
+    /// The letters it opens with are made while it is shut, so many in a picture and no more.
+    #[test]
+    fn it_is_ready_before_it_opens() {
+        let (mut m, mut w) = full();
+        m.show(&mut w, false);
+        for look in 1..NAMES.len() {
+            m.now.style = look;
+            let (mut pen, size, mut long, mut n) = (crate::letters::Pen::default(), [2560.0, 1440.0], 0.0f64, 0);
+            loop { let t = std::time::Instant::now(); pen.begin(); let was = m.ready.borrow().clone(); m.warm(&mut pen, size, &w); long = long.max(t.elapsed().as_secs_f64() * 1000.0); n += 1; if *m.ready.borrow() != was { break } assert!(n < 400) }
+            let stamp = pen.stamp;
+            let t = std::time::Instant::now();
+            m.show(&mut w, true);
+            let mut out = vec![];
+            pen.begin();
+            m.draw(&mut style::Brush::new(&mut out, size, &mut pen), &w);
+            println!("{}: ready after {n} pictures, {long:.2} ms at most in one; opens in {:.2} ms with {} pieces, {} rows of the sheet", NAMES[look], t.elapsed().as_secs_f64() * 1000.0, out.len(), pen.used());
+            assert_eq!(pen.stamp, stamp, "{}: a letter is new", NAMES[look]);
+            m.show(&mut w, false)
         }
     }
     #[test]

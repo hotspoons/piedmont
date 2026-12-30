@@ -8,7 +8,7 @@ const DIM: Tone = Tone(0x858e99, 1.0);
 const SOFT: Tone = Tone(0xb9c1cb, 1.0);
 const DARK: Tone = Tone(0x20262d, 1.0);
 pub(super) const SKIN: Skin = Skin {
-    plain: SLIM, bold: SLIMMER, grow: 1.2, round: 0.0, lean: 0.0, over: LIME, soft: SOFT, board: Tone(0x0d1115, 1.0), edge: Tone(0x4a525c, 1.0), night: NIGHT, on_board: LIME, heads: true,
+    plain: SLIM, bold: SLIMMER, grow: 1.2, round: 0.0, lean: 0.0, over: LIME, soft: SOFT, board: Tone(0x0d1115, 1.0), edge: Tone(0x4a525c, 1.0), night: NIGHT, on_board: LIME, heads: false,
     rest: Paint { plate: NONE, stripe: NONE, name: WHITE, hint: SOFT, says: SOFT, value: WHITE, danger: Tone(0xff9a8c, 1.0), warn: Tone(0xffb765, 1.0), well: Tone(0x1a2027, 1.0), line: Tone(0x2c343d, 1.0), track: Tone(0x47505a, 1.0), fill: LIME, knob: WHITE, picked: Tone(0x3a434d, 1.0), on_picked: WHITE, other: SOFT, arrow: WHITE, cap: DARK, edge: Tone(0x4a525c, 1.0), key: WHITE, button: LIME },
     hand: Paint { plate: LIME, stripe: NONE, name: NIGHT, hint: DARK, says: DARK, value: NIGHT, danger: Tone(0x9a1408, 1.0), warn: Tone(0x7a3000, 1.0), well: Tone(0xb4d62c, 1.0), line: Tone(0x9dbb28, 1.0), track: Tone(0x8fab22, 1.0), fill: NIGHT, knob: NIGHT, picked: NIGHT, on_picked: LIME, other: DARK, arrow: NIGHT, cap: NIGHT, edge: NIGHT, key: WHITE, button: LIME },
 };
@@ -19,7 +19,8 @@ pub(super) fn page(p: &mut Page, f: &Face, m: &mut Motion, hand: f32) {
     let edge = if w < 900.0 { 30.0 } else { 84.0 };
     let head = (104.0 * k).round();
     if inside && !vehicles { return column(p, f, m, k, edge, head, up) }
-    if vehicles { p.fill([0.0, 0.0, w, h], NIGHT.of(0.6)) }
+    // (until the vehicle is there its sign has its place, and that is to be seen before a white sky too)
+    if vehicles { p.fill([0.0, 0.0, w, h], NIGHT.of(0.6 + 0.35 * (1.0 - p.here))) }
     over(p, f, k, edge, head, w - edge);
     // what stands on the line
     let empty = vec![];
@@ -30,19 +31,19 @@ pub(super) fn page(p: &mut Page, f: &Face, m: &mut Motion, hand: f32) {
     let pos = (first as f32 + hand - items[first].0 as f32).clamp(0.0, items.len() as f32 - 1.0);
     let hit = |n: usize| if vehicles { Hit::Row(items[n].0) } else { Hit::Nav(n) };
     let bar = if up { (h * if vehicles { 0.50 } else { 0.40 }).round() } else { (h - 312.0 * k).round() };
+    // what is in hand is in a light of its own
+    let (top, foot) = (head + 24.0, bar - if up { 40.0 } else { 14.0 });
+    let (mid, long) = (w / 2.0, (w - 2.0 * edge).min(1180.0));
+    if vehicles { p.draw([mid - long * 0.7, foot - (foot - top) * 0.42, long * 1.4, (foot - top) * 0.62], Tone(0xaab6c4, 0.30 * p.here), How { ellipse: true, soft: (foot - top) * 0.28, ..How::default() }) }
     p.draw([0.0, bar - 90.0 * k, w, 90.0 * k], NIGHT.of(0.8), How { down: -1.0, ..How::default() });
     p.fill([0.0, bar, w, h - bar], NIGHT);
     if vehicles {
-        // what is in hand, in a light of its own
-        let (top, foot) = (head + 24.0, bar - if up { 40.0 } else { 14.0 });
-        let (mid, long) = (w / 2.0, (w - 2.0 * edge).min(1180.0));
-        p.draw([mid - long * 0.62, top - 40.0, long * 1.24, foot - top + 120.0], Tone(0xaab6c4, 0.42), How { ellipse: true, soft: (foot - top) * 0.45, ..How::default() });
         p.vehicle([mid - long / 2.0, top, long, foot - top], items[first].1.pic, SOFT);
         let i = items[first].1;
         if i.wrong { let s = p.cut(&i.hint, 24.0, SLIM, w - 2.0 * edge - 36.0); let l = p.wide(&s, 24.0, SLIM) + 36.0; p.fill([mid - l / 2.0, head + 18.0, l, 40.0], NIGHT); p.mid(mid, head + 46.0, &s, 24.0, SLIM, Tone(0xffb765, 1.0)) }
     }
     // over the line: which kinds there are, or what is to be said of the one in hand
-    let line = bar + 44.0 * k;
+    let line = bar + if up { 44.0 } else { 37.0 } * k;
     let (x0, icons) = if up { (edge, 0.0) } else if w < 900.0 { (edge + 84.0 * k, 84.0 * k) } else { ((if vehicles { 300.0 } else { 236.0 }) * k.max(0.8), if vehicles { 150.0 } else { 92.0 } * k) };
     if vehicles {
         let all = groups(rows);

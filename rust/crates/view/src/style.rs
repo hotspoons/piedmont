@@ -127,6 +127,8 @@ pub(crate) struct Motion {
 }
 impl Motion {
     pub fn open(&mut self) { (self.since, self.turned, self.far, self.want, self.follow) = (self.now, self.now, [0.0; 2], [0.0; 2], true); self.over.clear(); self.page.clear(); (self.look, self.across) = (0, false) }
+    /// it has been drawn as it is once it is all there, and will be again
+    pub fn rests(&self) -> bool { self.look > 0 && self.now - self.since > OPENS }
     /// that of a menu which has been open for a while
     pub fn rested() -> Motion { Motion { now: 10.0, drew: 10.0, ..Motion::default() } }
     /// the colour of the room of the look that has one
