@@ -64,7 +64,7 @@ pub struct Atlas {
     pub teleport: bool,
     /// is the small one there
     pub shown: bool,
-    squares: Squares, view: Lens, want: Want, zoom: f64, pace: f64, started: bool,
+    squares: Squares, view: Lens, /** of the screen it was last drawn on */ size: [u32; 2], want: Want, zoom: f64, pace: f64, started: bool,
     press: Option<Press>, drag: Option<Drag>, mouse: [f64; 2], hands: Hands, down: HashSet<String>, raw: Pad, /** a button that closed it is still down */ rests: bool, /** the triggers have been let go since it was opened */ eased: bool,
     buttons: Vec<Button>, news: Option<(String, f64)>, going: Option<hop::Going>, /** 0 folded, 1 those that ask to be named, 2 all */ credits: u8, fold: f64, ink: Vec<piedmont_render::Ink>, find: Finder, /** what was found where the player's mark is */ found: Option<([f64; 2], String)>,
     /// the way there: its points are east, north, and metres along it
@@ -87,7 +87,7 @@ impl Atlas {
     pub fn new(files: Box<dyn Files<Made>>) -> Atlas {
         let view = Lens { x: 0.0, y: 0.0, yaw: FRAC_PI_2, pitch: LEAN, scale: 1.0, ax: 0.5, ay: 0.8, w: 1.0, h: 1.0 };
         Atlas {
-            open: false, goal: None, teleport: true, shown: true, squares: Squares::new(files), view, want: Want { x: 0.0, y: 0.0, yaw: FRAC_PI_2, pitch: OPEN_LEAN, scale: OPEN_SCALE }, zoom: 1.0, pace: 0.0, started: false,
+            open: false, goal: None, teleport: true, shown: true, squares: Squares::new(files), view, size: [1; 2], want: Want { x: 0.0, y: 0.0, yaw: FRAC_PI_2, pitch: OPEN_LEAN, scale: OPEN_SCALE }, zoom: 1.0, pace: 0.0, started: false,
             press: None, drag: None, mouse: [0.0; 2], hands: Hands::Mouse, down: HashSet::new(), raw: Pad::default(), rests: false, eased: false, buttons: vec![], news: None, going: None, credits: 1, fold: 14.0, ink: vec![], find: Finder::default(), found: None, guide: Guide::default(), way: vec![], drawn: (0, 0.0), from: [0.0; 2],
         }
     }
@@ -390,6 +390,11 @@ impl Atlas {
         let starts: Vec<_> = w.races().into_iter().flat_map(|s| &s.courses).map(|c| serde_json::json!([c.name, c.entry.map(|e| e.at)])).collect();
         serde_json::json!({ "there": starts.len(), "starts": starts, "rests": w.race_rests(), "wanted": w.wants_races(), "map": map, "asked": asked })
     }
+    /// the same of the stunts there are: what each is called, its piece, where it is, metres east and north, whether it stands there yet, and where that is on the screen, dots, by the map as it is now
+    pub fn stunts(&self, w: &World) -> serde_json::Value {
+        let [x, y, ..] = if self.open { [0.0; 4] } else { corner([self.size[0], self.size[1]]) };
+        w.stunts().map_or(serde_json::json!([]), |s| s.list.iter().map(|f| { let q = self.view.project(f.at[0], f.at[1]); serde_json::json!({ "name": f.name, "piece": f.piece, "at": f.at, "stands": s.stands(&f.id), "dot": (q.deep > 0.0).then_some([q.x + x, q.y + y]) }) }).collect())
+    }
     /// Once a picture, after the world has moved and before it is drawn. `hidden`: something else is in front of the small one.
     pub fn draw(&mut self, g: &Gpu, s: &mut Scene, w: &mut World, size: [u32; 2], dt: f64, hidden: bool) { self.picture(g, s, w, size, dt, hidden, false) }
     /// the same with all that belongs to it: for a picture that nobody waits for
@@ -397,6 +402,7 @@ impl Atlas {
     #[allow(clippy::too_many_arguments)]
     fn picture(&mut self, g: &Gpu, s: &mut Scene, w: &mut World, size: [u32; 2], dt: f64, hidden: bool, wait: bool) {
         if w.site.is_none() { if s.chart.ready() { s.chart.hide() } return }
+        self.size = size;
         self.step(w, size, dt);
         // (when all else that a map begins with has been asked for)
         if w.time > 6.0 && w.wants_races() { let at = w.here(); self.squares.race([at[0], -at[2]]) }

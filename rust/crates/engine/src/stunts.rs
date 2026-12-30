@@ -6,6 +6,7 @@ use crate::{car::{hypot3, turn, Car}, physics::{Layer, Physics}, World};
 use rapier3d::prelude::{ColliderBuilder, RigidBodyHandle, Vector};
 use serde_json::Value;
 use std::{collections::BTreeMap, f64::consts::{FRAC_PI_2, PI, TAU}, sync::{atomic::{AtomicU64, Ordering}, Arc}};
+pub mod list;
 pub mod rule;
 
 type V = [f64; 3];
@@ -316,7 +317,7 @@ pub struct Bare { pub at: [[f64; 2]; 4], pub road: bool }
 const RULED: &str = "rule";
 /// Those by rule: which squares of the map somebody has looked over, and what there is room for on each that nobody has chosen from yet.
 #[derive(Default)]
-struct Ruled { asked: BTreeMap<crate::site::Cell, bool>, found: Vec<(crate::site::Cell, Vec<rule::Spot>, usize)>, turn: u32 }
+struct Ruled { asked: BTreeMap<crate::site::Cell, bool>, found: Vec<(crate::site::Cell, Vec<rule::Spot>, usize)>, turn: u32, /** all of the map's are there (list.rs), and nobody has to look any more */ whole: bool, /** those that somebody was at when they came: they are stood up when nobody is there */ held: Vec<(String, [f64; 2])> }
 /// m: how far off a square is looked over
 const LOOKED: f64 = 1200.0;
 /// m: none is put up nearer than this to who is there
@@ -332,7 +333,20 @@ fn by_rule(w: &mut World) {
     }
     let mut r = w.take::<Ruled>().unwrap_or_default();
     let at = w.seen_from();
+    let near = |p: [f64; 2]| (p[0] - at[0]).hypot(-p[1] - at[2]) < CLEAR_OF;
+    r.held.retain(|h| near(h.1));
+    if r.whole { w.put(r); return }
     let Some(site) = &mut w.site else { return };
+    if let Some(all) = site.listing().map(<[Fixture]>::to_vec) {
+        if w.get::<Stunts>().is_none() { w.put(Stunts::default()) }
+        let s = w.get_mut::<Stunts>().unwrap();
+        let new: Vec<_> = all.into_iter().filter(|f| s.list.iter().all(|o| o.id != f.id)).collect();
+        r.held = new.iter().filter(|f| near(f.at)).map(|f| (f.id.clone(), f.at)).collect();
+        s.list.extend(new);
+        (r.whole, r.found, r.asked) = (true, vec![], BTreeMap::new());
+        w.put(r);
+        return w.cleared()
+    }
     let wide = site.square();
     r.found.extend(std::mem::take(&mut site.spots).into_iter().map(|(k, s)| (k, s, 0)));
     r.turn = r.turn.wrapping_add(1);
@@ -353,19 +367,18 @@ fn by_rule(w: &mut World) {
     let site = w.site.as_ref().unwrap();
     for (k, spots, next) in &mut r.found {
         // (those of other squares do not count: whichever is looked over first, the same ones stand)
-        let here: Vec<_> = list.iter().filter(|p| ((p[0] / wide).floor() as i32, (p[1] / wide).floor() as i32) == *k).collect();
-        let had = |lies: bool| w.get::<Stunts>().map_or(0, |s| s.list.iter().filter(|f| f.lies == lies && here.iter().any(|p| **p == f.at)).count());
+        let here: Vec<[f64; 2]> = list.iter().filter(|p| ((p[0] / wide).floor() as i32, (p[1] / wide).floor() as i32) == *k).copied().collect();
+        let had = |lies: bool| w.get::<Stunts>().map_or(0, |s| s.list.iter().filter(|f| f.lies == lies && here.contains(&f.at)).count());
         let full = [had(true) >= rule.most[0], had(false) >= rule.most[1]];
         while let Some(s) = spots.get(*next) {
             if full[usize::from(!s.lies)] { *next += 1; continue }
             if looks == 0 { break }
             looks -= 1;
-            // (what is not known yet is waited for)
-            let Some(good) = rule::even(s, |x, z| site.ground(x, z)) else { break };
-            // (nor does one rise where somebody is)
-            if !s.lies && !site.woods_known(s.at[0], s.at[1]) || (s.at[0] - at[0]).hypot(s.at[1] - at[2]) < CLEAR_OF { break }
+            // (what is not known yet is waited for, and none rises where somebody is)
+            if near([s.at[0], -s.at[1]]) { break }
+            let Some(good) = list::judge(site, s, &here, &rule) else { break };
             *next += 1;
-            if !good || here.iter().any(|p| (p[0] - s.at[0]).hypot(p[1] + s.at[1]) < rule.apart) || s.feet.iter().any(|p| site.water(p[0], p[1]).is_some()) || !s.lies && site.wooded(s.at[0], s.at[1], 45.0) > 0.4 { continue }
+            if !good { continue }
             new = Fixture::read(&s.made);
             break
         }
@@ -506,7 +519,8 @@ pub(crate) fn build(w: &mut World, _: f64) {
     let made = {
         let ground = |x: f64, y: f64| w.ground(x, -y).unwrap_or_else(|| { gap.set(w.site.is_some()); 0.0 });
         let road = |d: f64, chain: usize| { let (p, way) = along(s.roads.get(chain).or(s.roads.first())?, d)?; Some(Pose { at: [p[0], p[1], ground(p[0], p[1])], way: [way[0], way[1], 0.0], up: [0.0, 0.0, 1.0] }) };
-        s.list.iter().enumerate().filter(|(i, f)| s.up.iter().all(|u| u.id != f.id) && !s.list[..*i].iter().any(|o| o.id == f.id) && (f.at[0] - at[0]).hypot(-f.at[1] - at[2]) < NEAR).find_map(|(i, f)| { gap.set(false); f.base(&ground); if gap.get() { return None } let c = connect(f, &s.list, &road, Some(&ground)); (!gap.get()).then_some((i, c)) })
+        let held = |id: &str| w.get::<Ruled>().is_some_and(|r| r.held.iter().any(|h| h.0 == id));
+        s.list.iter().enumerate().filter(|(i, f)| !held(&f.id) && s.up.iter().all(|u| u.id != f.id) && !s.list[..*i].iter().any(|o| o.id == f.id) && (f.at[0] - at[0]).hypot(-f.at[1] - at[2]) < NEAR).find_map(|(i, f)| { gap.set(false); f.base(&ground); if gap.get() { return None } let c = connect(f, &s.list, &road, Some(&ground)); (!gap.get()).then_some((i, c)) })
     };
     let Some((which, c)) = made else { return };
     let mut bad: Vec<String> = c.problems.iter().map(|p| format!("stunt {}: {p}", s.list[which].id)).collect();

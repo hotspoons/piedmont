@@ -28,6 +28,8 @@ FILES = ["dem.png", "chm.png"]
 SEA = 0.25
 # as they are: the bridges, and the road graph a way is looked for in
 WHOLE = ["bridges.json", "roadgraph.bin"]
+# all stunts the engine puts up on the map by rule; not the stunts.json that people make
+STUNTS = "stunts-by-rule.json"
 # a tile is taken apart when it is nearer than so many of its sides (outer.rs, NEAR), and a little more
 NEAR = 1.3 * 1.15 * 1.05
 
@@ -89,6 +91,24 @@ def no_logos(d: Path) -> None:
         raise SystemExit(f"brands' logos must not be handed out: {', '.join(found)}")
 
 
+def mark(manifest: bytes) -> str:
+    """which manifest it is, for the list of a map's stunts (crates/engine/src/stunts/list.rs, mark)"""
+    h = 0xCBF29CE484222325
+    for b in manifest:
+        h = (h ^ b) * 0x100000001B3 & 0xFFFFFFFFFFFFFFFF
+    return f"{h:016x}"
+
+
+def stunts(web: Path, out: Path) -> None:
+    """The list says which manifest it is of. The trimmed map has another one and the same stunts, so it is written anew; one
+    that is of an older bake stays behind, and `__main__` has the engine make another."""
+    if not (web / STUNTS).exists():
+        return
+    doc = json.loads((web / STUNTS).read_text())
+    if doc.get("map") == mark((web / "manifest.json").read_bytes()):
+        (out / STUNTS).write_text(json.dumps({**doc, "map": mark((out / "manifest.json").read_bytes())}, separators=(",", ":"), ensure_ascii=False))
+
+
 def trim(site: Path, to: Path) -> Path:
     web = site / "web" if (site / "web" / "manifest.json").exists() else site
     m = json.loads((web / "manifest.json").read_text())
@@ -119,6 +139,7 @@ def trim(site: Path, to: Path) -> Path:
     for f in WHOLE:
         if (web / f).exists():
             shutil.copyfile(web / f, out / f)
+    stunts(web, out)
     # what lies on a large map is in files of a square kilometre each (site.rs, Cells)
     if vt := m.get("vt"):
         at = vt.get("dir", "vt/0")
@@ -143,7 +164,10 @@ if __name__ == "__main__":
     if "--unchecked" not in sys.argv:
         # (for this machine, whatever the program is built for)
         env = {k: v for k, v in os.environ.items() if k not in ("CARGO_BUILD_TARGET", "RUSTFLAGS")}
-        same = ["cargo", "run", "-q", "--profile", "play", "-p", "piedmont-os", "--example", "same-map", "--", str(site), str(made)]
-        if subprocess.run(same, cwd=Path(__file__).resolve().parent.parent, env=env).returncode:
+        run = lambda what, *of: subprocess.run(["cargo", "run", "-q", "--profile", "play", "-p", "piedmont-os", "--example", what, "--", *map(str, of)], cwd=Path(__file__).resolve().parent.parent, env=env).returncode  # noqa: E731
+        if run("same-map", site, made):
             raise SystemExit(f"{made} is not the same map as {site}")
+        # (it leaves a list alone that is of this rule and this map)
+        if run("stunts-by-rule", made):
+            raise SystemExit(f"{made} has no list of its stunts")
     print(f"{sum(f.stat().st_size for f in made.rglob('*') if f.is_file()) / 1e6:.1f} MB  {made}")
