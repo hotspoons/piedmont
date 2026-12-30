@@ -5,6 +5,7 @@
 import init, { ask, num as number, Page, prepare } from './piedmont_web.js'
 import { sound } from './sound.js'
 import { Pads } from './pads'
+import { file, Missing, tries, words as read } from './again'
 import ours from '../tools/maps.json'
 
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
@@ -23,23 +24,10 @@ const spread = (v: number[]) => { const s = [...v].sort((a, b) => a - b), at = (
 /** a map whose files are named by what is in them has an index of them (tools/name-files.py): it is asked for afresh, and all else is kept for good */
 let names: Record<string, string> = {}, whole = false
 const called = (name: string) => { const h = names[name]; return /^\w{9,}$/.test(h ?? '') ? `by/${h.slice(0, 2)}/${h}${name.slice(name.lastIndexOf('.'))}` : name }
-/** once more, and then twice more, when the line broke or the server was busy: not for what is not there, or not wanted any more */
-async function again(at: string, how?: RequestInit) {
-  for (let n = 0; ; n++) {
-    const r = await fetch(at, how).catch((e: unknown) => { if (n >= 3 || how?.signal?.aborted) throw e })
-    if (r && (n >= 3 || (r.status !== 429 && r.status < 500))) return r
-    await new Promise((y) => setTimeout(y, 400 * 3 ** n))
-    how?.signal?.throwIfAborted()
-  }
-}
 async function get(name: string, how?: RequestInit) {
   // (an index that says it is whole has every file there is)
-  if (whole && !(name in names)) throw new Error(`${name}: not there`)
-  const r = await again(base + called(name), how)
-  if (!r.ok) throw new Error(`${name}: ${r.status}`)
-  // a server that answers every address with its front page has no such file
-  if (r.headers.get('content-type')?.startsWith('text/html')) throw new Error(`${name}: not there`)
-  return r
+  if (whole && !(name in names)) throw new Missing(`${name}: not there`)
+  return file(base + called(name), name, how)
 }
 
 /** what was chosen in the menu, as this browser keeps it */
@@ -49,16 +37,20 @@ const kept = (() => { try { return JSON.parse(localStorage.getItem(KEPT) ?? 'nul
 const go = (to: string) => { const u = new URL(location.href); for (const k of ['at', 'vehicle', 'weather', 'time', 'season']) u.searchParams.delete(k); u.hash = to; history.replaceState(null, '', u); location.reload() }
 
 async function main() {
+  // (the page's own script is here: index.html counts how often it was not)
+  try { sessionStorage.removeItem('again') } catch { /* it keeps nothing */ }
   if (!(await navigator.gpu?.requestAdapter())) return say(navigator.gpu ? 'This game needs WebGPU. Your browser supports it but found no graphics card it can use.' : 'This game needs WebGPU, which this browser does not offer here.\nUse a current Chrome, Edge or Safari over https.')
   say(`Loading ${titled(map)} ...`)
   /** ms since the page was opened: its first files were here, the engine stood, the first picture could be seen */
   const began: Record<string, number> = {}, note = (what: string) => { began[what] = Math.round(performance.now()) }
-  // (a map may have no list of its bridges, and no ground round it)
-  await get('index.json', { cache: 'no-cache' }).then((r) => r.json()).then((x: { format?: string; files?: Record<string, string>; whole?: boolean }) => { if (x.format === 'piedmont-files-1') { names = x.files ?? {}; whole = x.whole === true } }).catch(() => {})
-  const text = (name: string) => get(name).then((r) => r.text()), maybe = (name: string) => text(name).catch(() => undefined)
+  // (a map may have no such index, no list of its bridges, and no ground round it. What is there and does not come is another
+  // matter: a game without it would have holes, so it does not start)
+  const none = (e: unknown) => { if (!(e instanceof Missing)) throw e; return undefined }
+  await get('index.json', { cache: 'no-cache' }).then((b) => { try { return JSON.parse(read(b)) } catch { return {} } }).then((x: { format?: string; files?: Record<string, string>; whole?: boolean }) => { if (x.format === 'piedmont-files-1') { names = x.files ?? {}; whole = x.whole === true } }).catch(none)
+  const text = (name: string) => get(name).then(read), maybe = (name: string) => text(name).catch(none)
   // what people have put beside the map (engine/src/papers.rs); most maps have nothing
-  const beside = (f: string) => fetch(new URL(`../${f}`, new URL(base, location.href))).then((r) => (r.ok ? r.text() : '')).then((t): [string, string][] => (t.trimStart().startsWith('{') ? [[f, t]] : [])).catch(() => [])
-  const [manifest, bridges, outer, wasm, ...papers] = await Promise.all([text('manifest.json'), maybe('bridges.json'), maybe('outer/index.json'), init().then((w) => { prepare(); return w }), ...['courses.json', 'stunts.json', 'points.json', 'zones.json'].map(beside)])
+  const beside = (f: string) => file(new URL(`../${f}`, new URL(base, location.href)), f).then(read).then((t): [string, string][] => (t.trimStart().startsWith('{') ? [[f, t]] : [])).catch(() => [])
+  const [manifest, bridges, outer, wasm, ...papers] = await Promise.all([text('manifest.json'), maybe('bridges.json'), maybe('outer/index.json'), tries(() => init(), null, [400, 800, 1600, 3200]).then((w) => { prepare(); return w }), ...['courses.json', 'stunts.json', 'points.json', 'zones.json'].map(beside)])
   note('files')
   const dots = () => {
     const by = num('scale') ?? devicePixelRatio
@@ -69,7 +61,7 @@ async function main() {
   const page = await Page.open(canvas, manifest, bridges, outer, JSON.stringify({ kept, map, papers: Object.fromEntries(papers.flat()), vehicle: asked.get('vehicle'), handling: asked.get('handling'), at, traffic: num('traffic'), seed: num('seed'), season: asked.get('season'), weather: asked.get('weather'), making: num('making'), memory: num('memory'), card: num('card'), hour: num('time'), date: num('time') === undefined ? Date.parse(asked.get('time') ?? '') || undefined : undefined, day: Math.floor(Date.now() / 864e5) }))
   note('engine')
   // the maps there are, for the menu; without that list it has none to choose from
-  void fetch(`${asked.get('data') ?? ''}/sites/index.json`).then((r) => (r.ok ? r.text() : '')).then((t) => { if (t.startsWith('{')) page.maps(t) }).catch(() => {})
+  void file(`${asked.get('data') ?? ''}/sites/index.json`, 'the list of maps').then(read).then((t) => { if (t.startsWith('{')) page.maps(t) }).catch(() => {})
 
   const heard = asked.get('mute') === null ? sound(page) : undefined
 
@@ -78,9 +70,7 @@ async function main() {
   const queue: [number, string][] = []
   /** the files on their way: a place that was left need not come, and what has not come in a minute will not */
   const open = new Map<number, AbortController>()
-  // (a line that breaks in the middle of a file is as good as one that broke before it)
-  const once = async (name: string, signal: AbortSignal) => new Uint8Array(await (await get(name, { signal })).arrayBuffer())
-  const bytes = (name: string, signal: AbortSignal) => once(name, signal).catch((e: unknown) => { if (signal.aborted || !(e instanceof TypeError)) throw e; return once(name, signal) })
+  const bytes = async (name: string, signal: AbortSignal) => new Uint8Array(await get(name, { signal }))
   const next = () => {
     while (out < 12 && queue.length) {
       const [id, name] = queue.shift()!

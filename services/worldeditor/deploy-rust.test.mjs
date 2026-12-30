@@ -184,3 +184,37 @@ test('the Worker: a file of a map, kept for good; nothing beside the map; and wh
   assert.equal((await ask(`/sites/town/web/${key}`, { method: 'PUT', body: 'x' })).status, 405)
   assert.equal(await (await ask(`/sites/town/web/${key}`, { method: 'HEAD' })).text(), '')
 })
+
+/* ---- the page's own part in it: what does not come is asked for again (rust/web/again.ts) ---- */
+
+test('a file that fails in any way is asked for until it is whole, and one that is not there is not', async (t) => {
+  const { createServer } = await import('node:http'), { Missing, file, tries, words } = await import('../../rust/web/again.ts')
+  t.mock.method(globalThis, 'setTimeout', ((real) => (f, _ms, ...a) => real(f, 0, ...a))(setTimeout))
+  const whole = 'a whole file '.repeat(5000)
+  let asked = 0
+  const srv = createServer((q, r) => {
+    asked++
+    if (q.url === '/none') return r.writeHead(404).end()
+    if (q.url === '/front') return r.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end('<p>')
+    if (q.url === '/never' || asked === 1) return r.writeHead(503).end('busy')
+    if (asked === 2) return q.socket.destroy()
+    // (twice in a row: half of it)
+    if (asked < 5) { r.writeHead(200, { 'content-length': whole.length }); return r.write(whole.slice(0, 30000), () => setImmediate(() => q.socket.destroy())) }
+    r.writeHead(200, { 'content-length': whole.length }).end(whole)
+  })
+  await new Promise((y) => srv.listen(0, '127.0.0.1', y))
+  const at = `http://127.0.0.1:${srv.address().port}`
+  try {
+    assert.equal(words(await file(`${at}/some`, 'some')), whole)
+    assert.equal(asked, 5)
+    for (const f of ['none', 'front']) { asked = 0; await assert.rejects(file(`${at}/${f}`, f), Missing); assert.equal(asked, 1) }
+    asked = 0
+    await assert.rejects(file(`${at}/never`, 'never'), /never: 503/)
+    assert.equal(asked, 7)
+    // what is not wanted any more is let go
+    const stop = new AbortController()
+    let n = 0
+    await assert.rejects(tries(async () => { n++; stop.abort(new Error('left')); throw new Error('broke') }, stop.signal), /broke/)
+    assert.equal(n, 1)
+  } finally { srv.closeAllConnections(); srv.close() }
+})

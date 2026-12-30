@@ -32,7 +32,7 @@ function family() {
   return mine
 }
 
-export async function open({ dist = '.', data = '.', address = '', size = [960, 540], scale = 1, mb = +(process.env.MB ?? 24000), seconds = +(process.env.SECONDS ?? 900), flags = [], before, quiet = false }) {
+export async function open({ dist = '.', data = '.', address = '', size = [960, 540], scale = 1, mb = +(process.env.MB ?? 24000), seconds = +(process.env.SECONDS ?? 900), flags = [], before, quiet = false, profile }) {
   const t0 = Date.now(), linux = existsSync('/proc/self/stat'), said = []
   const log = (...a) => { said.push(a.join(' ')); if (!quiet) console.log(((Date.now() - t0) / 1000).toFixed(1).padStart(6), ...a) }
   if (process.env.CORES) execFileSync('taskset', ['-apc', process.env.CORES, String(process.pid)], { stdio: 'ignore' })
@@ -64,8 +64,10 @@ export async function open({ dist = '.', data = '.', address = '', size = [960, 
   const other = root && existsSync(root) ? readdirSync(root).filter((d) => /^chromium-\d+$/.test(d)).map((d) => join(root, d, rest)) : []
   const chrome = process.env.CHROME ?? [has, ...other.reverse()].find((f) => existsSync(f))
   if (!chrome) throw new Error(`no Chromium at ${has}: npx playwright install chromium`)
-  browser = await chromium.launch({ executablePath: chrome, args: [...FLAGS, ...flags] })
-  const page = await browser.newPage({ viewport: { width: size[0], height: size[1] }, deviceScaleFactor: scale })
+  // (`profile`: a folder where it keeps what a browser at home keeps. Without one its cache is in memory, and some 50 MB)
+  const how = { executablePath: chrome, args: [...FLAGS, ...flags] }, view = { viewport: { width: size[0], height: size[1] }, deviceScaleFactor: scale }
+  browser = profile ? await chromium.launchPersistentContext(profile, { ...how, ...view }) : await chromium.launch(how)
+  const page = profile ? browser.pages()[0] ?? await browser.newPage() : await browser.newPage(view)
   page.setDefaultTimeout(seconds * 1000)
   const errors = []
   page.on('pageerror', (e) => { errors.push(e.message); log('ERROR', e.message.slice(0, 1200)) })
