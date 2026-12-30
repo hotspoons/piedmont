@@ -304,9 +304,10 @@ fn seen(scene: &'static str) {
     if scene == "town" {
         // who is about, once the game has seen to it
         for t in mine {
-            // (how far off one has to be until a place is filled again, no walker knows: a car is struck, and then one is between the two)
+            // (how far off one has to be until a place is filled again, no walker knows: a car is struck where some are parked, among houses, and then one is 350 m off)
             if t.id == "parked" {
-                let [a, b] = [t.r.range[0], t.r.range[1]].map(|v| away_from_struck(&mut st.g, (t.r.range[0] + t.r.range[1]) / 2.0, &mut put(t.id, t.r.key, v)));
+                let mut st = stage("parked").unwrap();
+                let [a, b] = [t.r.range[0], t.r.range[1]].map(|v| away_from_struck(&mut st.g, 350.0, &mut put(t.id, t.r.key, v)));
                 println!("{}.{}: {a} struck cars still gone and {b}", t.id, t.r.key);
                 if a == b { bad.push(format!("{}.{}", t.id, t.r.key)) }
                 continue
