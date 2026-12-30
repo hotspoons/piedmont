@@ -79,7 +79,8 @@ fn shore(p: vec3f, n: vec3f, px: f32, told: f32, floor_: vec3f) -> vec3f {
   if (v.bed > 0.004) { c = mix(c, stream_bed(p, n, px, v.bed, v.kind), smoothstep(0.15, 0.6, v.bed + 0.25 * (noise(w * 1.7) - 0.5))); }
   // the shore of the sea and of ponds: mud and stones under it, and dark as far up as it laps
   if (bank.mud > 0.0) {
-    c = mix(c, shore(p, n, px, v.n.w, floor_), bank.mud);
+    // (from some way off one sees the reeds and not what they stand in)
+    c = mix(c, shore(p, n, px, v.n.w, floor_), bank.mud * (1.0 - 0.8 * bank.reeds * smoothstep(14.0, 45.0, far)));
   }
   c *= 1.0 - 0.42 * bank.wet;
   // (earth drinks what falls: it is darker and does not shine)

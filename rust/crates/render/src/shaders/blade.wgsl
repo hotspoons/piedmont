@@ -52,7 +52,9 @@ const NOWHERE = V(vec4f(0, 0, -1, 1), vec3f(0), vec3f(0, 1, 0), vec4f(0));
 #if TUFT && !FALLEN
   // seven blades to a clump, 900 clumps to a patch of 16 m
   let clump = nth / 7u; let mine = nth % 7u;
-  let ch = hash(cell_.xy); let root0 = cell_.xy + quarter(scatter(clump), ch) * 16.0;
+  let ch = hash(cell_.xy); let even = cell_.xy + quarter(scatter(clump), ch) * 16.0;
+  // (an even scatter is a pattern from above, where each stands by itself: they draw together)
+  let root0 = even + 1.7 * (vec2f(noise(even * 0.62), noise(even * 0.62 + 53.0)) - 0.5) + 0.5 * (vec2f(noise(even * 2.1 + 17.0), noise(even * 2.1 + 71.0)) - 0.5);
   let r1 = hash(root0 * 3.1);
   let rnd = fract(r1 * 7.0 + f32(mine) * 0.381);
   let about = 6.2831853 * fract(f32(mine) * 0.618 + r1);
@@ -98,7 +100,8 @@ const NOWHERE = V(vec4f(0, 0, -1, 1), vec3f(0), vec3f(0, 1, 0), vec4f(0));
   let wild = smoothstep(0.12, 0.4, g.z);
 #if TUFT
   let rank = (f32(clump) + 0.5) / 900.0;
-  let keep = min(1.0, pow(max(far, 1.0) / (reach * 0.2083), -1.2)) * min(field.how.y, 1.0);
+  // (reeds stand thick in some places and thin in others)
+  let keep = min(1.0, pow(max(far, 1.0) / (reach * 0.2083), -1.2)) * min(field.how.y, 1.0) * mix(1.0, 0.3 + 1.4 * noise(root0 * 0.33 + 5.0), smoothstep(0.5, 0.8, g.z));
   // each comes and goes at its own distance: there is no line where the blades end or the clumps do
   let own_far = far * (0.75 + 0.5 * rnd2);
   var stay = (1.0 - smoothstep(keep * 0.7, keep, rank)) * smoothstep(14.0, 34.0, own_far) * (1.0 - smoothstep(reach * 0.5, reach, own_far)) * smoothstep(0.14, 0.32, g.z) * smoothstep(0.0, 0.15, g.y - rnd2 * 0.9);
