@@ -38,8 +38,7 @@ fn seen(w: &World, p: S, [wide, high]: [f32; 2]) -> ([f64; 2], bool) {
 /// Where one is to go: what a race wants next, or else what somebody asked for or a game does. m east, up and south; none in the ring's own time, when a race is only on offer.
 fn target(w: &World) -> Option<S> {
     let up = |p: P, y: f64| Some([p[0], floor(w, p[0], p[1]).unwrap_or(0.0) + y, p[1]]);
-    let racing = w.races().filter(|s| matches!(s.phase, Phase::Armed | Phase::Countdown | Phase::Running));
-    if let Some(g) = racing.and_then(Session::next) { let m = g.mid(); return up([m[0], -m[1]], g.air.map_or(6.0, |a| a.height)) }
+    if let Some(g) = w.races().and_then(Session::coming) { let m = g.mid(); return up([m[0], -m[1]], g.air.map_or(6.0, |a| a.height)) }
     let own = w.get::<Ahead>().and_then(|a| a.to).map(|p| [p[0], -p[1]]);
     let of = w.board.waypoint.as_ref().map(|g| g.0);
     let ring = if of.is_none() { w.race_goal().map(|g| g.0) } else { None };
@@ -79,7 +78,7 @@ pub fn draw(b: &mut Brush, w: &World, me: &mut Signs) {
         let (d, f) = ([at[0] - here[0], at[1] - here[1], at[2] - here[2]], [c.at[0] - c.eye[0], c.at[2] - c.eye[2]]);
         // the camera's way and not the car's: it is read on the screen
         let turn = (f[0] * d[2] - f[1] * d[0]).atan2(f[0] * d[0] + f[1] * d[2]);
-        let flies = races.and_then(Session::next).is_some_and(|g| g.air.is_some());
+        let flies = races.and_then(Session::coming).is_some_and(|g| g.air.is_some());
         let tilt = if flies { d[1].atan2(d[0].hypot(d[2])) } else { 0.0 };
         // it comes round, and does not jump
         let dt = w.time - me.at;

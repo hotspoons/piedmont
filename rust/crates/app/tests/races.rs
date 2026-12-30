@@ -1,5 +1,5 @@
 //! A race made by rule on a real map, driven through its gates, and what is seen of it by day and at night; marks, and a look that is come to.
-use piedmont::{engine::{race::{Entry, Phase}, route::{rule::Rule, Graph}, weather::Choice, Game, Start}, gpu};
+use piedmont::{engine::{race::{Entry, Phase, Stand}, route::{rule::Rule, Ahead, Ask, Graph}, weather::Choice, Game, Start}, gpu};
 use piedmont_os::{Disk, Place};
 use piedmont_render::{Scene, COLOR};
 use piedmont_view::{light::{Sun, SEASONS}, Dress, Words};
@@ -173,6 +173,45 @@ fn the_way_to_a_race_and_a_hint_are_written() {
     look(&mut g, "hint");
     assert!(g.world.race_rests());
 }
+/// Each state of a gate, driven through in a world with no map: how it stands, and what is there to be seen of it.
+#[test]
+fn each_state_of_a_gate_is_told_and_shown() {
+    let mut g = Game::new(Start { traffic: 0, ..Start::default() }, None).unwrap();
+    let gate = |id: &str, role: &str, order: i32, x: f64| serde_json::json!({ "id": id, "name": id, "role": role, "order": order, "a": [x, 7], "b": [x, -7] });
+    let doc = serde_json::json!({ "courses": [{ "id": "a", "name": "A", "kind": "stage", "entry": { "x": -40, "y": 0, "r": 8 }, "gates": [gate("Start", "start", 0, 0.0), gate("1", "checkpoint", 1, 100.0), gate("2", "checkpoint", 2, 200.0), gate("3", "checkpoint", 3, 300.0), gate("Finish", "finish", 0, 400.0)] }] });
+    assert!(g.world.set_races(&doc).is_empty());
+    let mut marks = piedmont_view::markers::Markers::default();
+    // (nobody has a car here: whoever plays is where they look from)
+    let to = |g: &mut Game, x: f64, z: f64| { g.world.camera.eye = [x, 2.0, z]; g.frame(DT); };
+    let wait = |g: &mut Game, s: f64| for _ in 0..(s / DT).round() as usize { g.frame(DT); };
+    let of = |g: &Game| { let s = g.world.races().unwrap(); s.courses[0].gates.iter().map(|g| match s.stand(g) { Stand::Next => 'n', Stand::After => 'a', Stand::Later => '.', Stand::Passed(_) => 'p', Stand::Missed(_) => 'm' }).collect::<String>() };
+    let mut seen = |g: &mut Game| { let m = marks.see(&g.world); ["crest", "banner", "furl", "cross", "lamp", "emblem"].map(|n| m.many(&format!("marker.{n}"))) };
+    // on offer: the flag on the ground, and every gate rolled up
+    to(&mut g, -70.0, 0.0);
+    assert_eq!((of(&g).as_str(), seen(&mut g)), (".....", [0, 0, 3 * 3 + 2, 0, 0, 1]));
+    to(&mut g, -44.0, 0.0); to(&mut g, -40.0, 0.0);
+    assert_eq!((g.world.races().unwrap().phase, of(&g).as_str(), seen(&mut g)), (Phase::Armed, "na...", [1, 1 + 3, 2 * 3 + 1, 0, 0, 0]));
+    to(&mut g, -4.0, 0.0); to(&mut g, 2.0, 0.0);
+    // the lamps of the start instead of its crest
+    assert_eq!((g.world.races().unwrap().phase, of(&g).as_str(), seen(&mut g)), (Phase::Countdown, "na...", [0, 1 + 3, 2 * 3 + 1, 0, 3, 0]));
+    wait(&mut g, 3.1);
+    assert_eq!((g.world.races().unwrap().phase, of(&g).as_str(), seen(&mut g)[4]), (Phase::Running, "pna..", 3));
+    to(&mut g, 96.0, 0.0); to(&mut g, 104.0, 0.0);
+    assert_eq!(of(&g), "ppna.");
+    assert!(g.world.races().unwrap().split.as_ref().is_some_and(|s| s.name == "1" && s.diff.is_none()));
+    // past the second and through the third
+    to(&mut g, 190.0, 40.0); to(&mut g, 296.0, 40.0); to(&mut g, 296.0, 0.0); to(&mut g, 304.0, 0.0);
+    assert_eq!((of(&g).as_str(), seen(&mut g)[3]), ("ppmpn", 1));
+    // what is over goes, and the finish is all there is
+    wait(&mut g, 6.0);
+    assert_eq!((of(&g).as_str(), seen(&mut g)), ("ppmpn", [1, 1, 0, 0, 0, 0]));
+    to(&mut g, 396.0, 0.0); to(&mut g, 404.0, 0.0);
+    let s = g.world.races().unwrap();
+    assert!(s.phase == Phase::Finished && s.best(&s.courses[0]).is_some() && s.outcome.as_ref().unwrap().penalties > 0.0);
+    // all of it can be turned off
+    for k in ["gates", "road-guides"] { g.world.wishes.hidden.insert(k.into()); }
+    assert_eq!(seen(&mut g), [0; 6]);
+}
 /// What each state of a race's markers looks like on a real map, always from the same places: 200 m before the next gate by day, at
 /// night, in rain and in snow, and from near by. `PIEDMONT_SHOTS`: a folder for the pictures; `PIEDMONT_ONLY`: only those whose name has this in it
 #[test]
@@ -212,26 +251,37 @@ fn each_state_of_a_race_has_its_picture() {
     assert!(w.set_races(&doc).is_empty());
     w.wishes.hidden.insert("street-names".into());
     let place = |g: &mut Game, d: f64| { let (p, v) = on(&g.world, d); g.world.place(p[0], -p[1], (-v[1]).atan2(v[0])); };
-    let mut look = |g: &mut Game, name: &str, from: f64, to_: f64, [side, up]: [f64; 2]| {
+    let mut snap = |g: &mut Game, name: &str, eye: [f64; 3], at: [f64; 3]| {
         if !name.contains(&only) { return }
         dress.sync(&gpu, &mut s, g.world.site.as_mut(), true);
-        let ((a, v), (b, _)) = (on(&g.world, from), on(&g.world, to_));
-        let a = [a[0] + v[1] * side, a[1] - v[0] * side];
         let w = &mut g.world;
-        let y = |w: &piedmont::engine::World, p: [f64; 2]| w.ground(p[0], -p[1]).unwrap_or(0.0);
-        (w.camera.eye, w.camera.at, w.camera.up, w.camera.fov) = ([a[0], y(w, a) + up, -a[1]], [b[0], y(w, b) + 3.0, -b[1]], [0.0, 1.0, 0.0], 60.0);
+        (w.camera.eye, w.camera.at, w.camera.up, w.camera.fov) = (eye, at, [0.0, 1.0, 0.0], 60.0);
         let canvas = gpu.canvas(size);
         for _ in 0..6 { piedmont_view::draw(&gpu, &mut s, &mut sun, w, Some(&Words::default()), None, &canvas.create_view(&Default::default()), size); gpu::finish(&gpu).unwrap() }
-        println!("{name}: {} triangles, {} draws", s.triangles, s.draws);
+        let mut m = piedmont_view::markers::Markers::default();
+        let cost = m.see(w).cost();
+        let t = std::time::Instant::now();
+        for _ in 0..200 { m.see(w); }
+        println!("{name}: {} triangles, {} draws; markers: {} triangles, {} draws, {:.1} µs", s.triangles, s.draws, cost.0, cost.1, t.elapsed().as_secs_f64() * 1e6 / 200.0);
         gpu::shot(&gpu, &canvas, Path::new(&format!("{to}/{name}.png"))).unwrap();
+    };
+    let mut look = |g: &mut Game, name: &str, from: f64, to_: f64, [side, up]: [f64; 2]| {
+        let ((a, v), (b, _)) = (on(&g.world, from), on(&g.world, to_));
+        let a = [a[0] + v[1] * side, a[1] - v[0] * side];
+        let y = |p: [f64; 2]| g.world.ground(p[0], -p[1]).unwrap_or(0.0);
+        let (eye, at) = ([a[0], y(a) + up, -a[1]], [b[0], y(b) + 3.0, -b[1]]);
+        snap(g, name, eye, at)
     };
     let go = |g: &mut Game, seconds: f64| for _ in 0..(seconds / DT) as usize { g.frame(DT); };
     assert!(g.world.set_time("13:00"));
     place(&mut g, -235.0);
     go(&mut g, 1.0);
+    let quiet = |g: &mut Game, on: bool| for k in ["goals", "way"] { if on { g.world.wishes.hidden.insert(k.into()); } else { g.world.wishes.hidden.remove(k); } };
+    quiet(&mut g, true);
     look(&mut g, "entry-day", -238.0, -205.0, [2.0, 3.2]);
     g.world.set_time("22:30");
     look(&mut g, "entry-night", -238.0, -205.0, [2.0, 3.2]);
+    quiet(&mut g, false);
     g.world.set_time("13:00");
     for d in [-212.0, -208.0, -205.0] { place(&mut g, d); g.frame(DT); }
     assert_eq!(g.world.races().unwrap().phase, Phase::Armed);
@@ -271,9 +321,46 @@ fn each_state_of_a_race_has_its_picture() {
     through(&mut g, 230.0);
     assert_eq!(g.world.races().unwrap().phase, Phase::Finished);
     g.world.races_mut().unwrap().reset();
+    quiet(&mut g, true);
     let up = on(&g.world, -10.0).0;
     g.world.board.pins = vec![([up[0], -up[1]], [1.0, 0.2, 0.1]), ([up[0] + 5.0, -up[1]], [0.1, 0.5, 1.0])];
     look(&mut g, "pins-day", -34.0, -10.0, [1.0, 2.8]);
     g.world.set_time("22:30");
     look(&mut g, "pins-night", -34.0, -10.0, [1.0, 2.8]);
+    g.world.board.pins.clear();
+    quiet(&mut g, false);
+    // one's car from far off, while one flies about
+    g.world.set_time("13:00");
+    place(&mut g, 60.0);
+    go(&mut g, 0.3);
+    g.world.races_mut().unwrap().courses.clear();
+    g.world.fly_free(true);
+    look(&mut g, "beacon-day", -40.0, 60.0, [9.0, 14.0]);
+    g.world.fly_free(false);
+    // gates in the air
+    let mut gates = [gate(&g.world, "Start", "start", 0, -20.0), gate(&g.world, "Ring 1", "checkpoint", 1, 45.0), gate(&g.world, "Ring 2", "checkpoint", 2, 120.0), gate(&g.world, "Finish", "finish", 0, 200.0)];
+    for (i, v) in gates.iter_mut().enumerate() { (v["height"], v["radius"], v["pitch"]) = ((14.0 + 4.0 * i as f64).into(), 7.0.into(), 8.0.into()) }
+    assert!(g.world.set_races(&serde_json::json!({ "courses": [{ "id": "air", "name": "Harbour Rings", "kind": "stage", "gates": gates }] })).is_empty());
+    assert!(g.world.races_mut().unwrap().start("air"));
+    look(&mut g, "air-day", -58.0, -20.0, [3.0, 9.0]);
+    // the first bend on the way of a race that has one, with the way as the map finds it
+    let bend = all.iter().find_map(|c| {
+        let (a, b) = (c.start()?.mid(), c.finish()?.mid());
+        let r = finish(roads.find(Ask { from: [a[0], a[1], 0.0], yaw: 0.0, to: b, again: false }))?;
+        let way = Ahead { to: Some(b), turns: r.turns.iter().map(|t| t.at).collect(), line: r.line, s: r.s, stamp: 1, ..Ahead::default() };
+        let run = |d: f64| { let (p, q) = (way.at(d)?, way.at(d + 6.0)?); Some((q[1] - p[1]).atan2(q[0] - p[0])) };
+        let d = (20..(way.s.last()? / 5.0) as i32 - 10).map(|i| f64::from(i) * 5.0).find(|d| way.turns.iter().all(|t| (t - d).abs() > 60.0) && run(d - 15.0).zip(run(d + 15.0)).is_some_and(|(a, b)| (0.75..2.2).contains(&((b - a + 9.42477796).rem_euclid(6.28318531) - 3.14159265).abs())))?;
+        Some((c.clone(), way, d))
+    });
+    let Some((c, mut way, d)) = bend else { println!("no race here has a bend"); return };
+    let at = |d: f64| { let p = way.at(d).unwrap(); [p[0], p[2], -p[1]] };
+    let (eye, to_) = (at(d - 42.0), at(d + 6.0));
+    way.along = d - 45.0;
+    g.world.set_races(&finish(roads.races(Rule::default())));
+    g.world.site.as_mut().unwrap().settle(eye[0], eye[2]);
+    assert!(g.world.races_mut().unwrap().start(&c.id));
+    quiet(&mut g, true);
+    g.world.put(way);
+    let y = |g: &Game, p: [f64; 3], up: f64| [p[0], g.world.ground(p[0], p[2]).unwrap_or(p[1]) + up, p[2]];
+    for (name, hour) in [("bend-day", "13:00"), ("bend-night", "22:30")] { g.world.set_time(hour); let (a, b) = (y(&g, eye, 2.4), y(&g, to_, 1.0)); snap(&mut g, name, a, b) }
 }

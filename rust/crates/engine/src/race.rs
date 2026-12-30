@@ -246,6 +246,8 @@ impl Session {
     pub fn lap(&self) -> u32 { self.run.as_ref().map_or(0, |r| r.lap) }
     pub fn laps(&self) -> f64 { self.run.as_ref().map_or(1.0, |r| if r.circuit { r.laps } else { 1.0 }) }
     pub fn next(&self) -> Option<&Gate> { self.run.as_ref()?.to() }
+    /// the gate to be driven at: before the start that is the start, which a run does not count among those to come
+    pub fn coming(&self) -> Option<&Gate> { match self.phase { Phase::Armed => self.course().and_then(Course::start), Phase::Countdown | Phase::Running => self.next(), _ => None } }
     /// how a gate of the race one is in stands; of any other they all come later
     pub fn stand(&self, g: &Gate) -> Stand { self.run.as_ref().filter(|_| self.phase != Phase::Idle).map_or(Stand::Later, |r| r.stand(g, self.t)) }
     /// the best time there was in a course since the program began, s, with what was missed
@@ -602,7 +604,7 @@ mod tests {
         let of = |s: &Session| s.courses[0].gates.iter().map(|g| match s.stand(g) { Stand::Next => 'n', Stand::After => 'a', Stand::Later => '.', Stand::Passed(_) => 'p', Stand::Missed(_) => 'm' }).collect::<String>();
         assert_eq!(of(&s), "....");
         at(&mut s, 0.0);
-        assert_eq!(of(&s), "na..");
+        assert_eq!((of(&s).as_str(), s.coming().unwrap().id.as_str()), ("na..", s.courses[0].start().unwrap().id.as_str()));
         along(&mut s, 20.0, 120.0);
         assert!(s.phase == Phase::Countdown && of(&s) == "na.." && s.unheard == [Cue::Count]);
         for _ in 0..3 { at(&mut s, 120.0); }

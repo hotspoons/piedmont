@@ -126,11 +126,11 @@ fn job(p: &mut Page, w: &World, mind: &mut Mind, [x, foot, wide]: [f32; 3]) {
             if long && mine { rows.extend(p.wrap(h, false, inside).into_iter().map(|l| (l, SAND, false))) }
         } }
     }
-    let end = if let Some((_, far)) = &far { far.clone() } else { String::new() };
-    // (the arrow that lies in space says which way: none in letters beside it)
+    // (the arrow that lies in space says which way and how far: that is not written here as well)
     let far = far.filter(|_| !mind.signs.arrow);
+    let end = if let Some((_, far)) = &far { far.clone() } else { String::new() };
     let score = !b.score.is_empty() && b.score != title;
-    if score && (!rows.is_empty() || !end.is_empty()) { rows.push((b.score.clone(), SAND, false)) }
+    if score && (!rows.is_empty() || far.is_some()) { rows.push((b.score.clone(), SAND, false)) }
     let end = if score && end.is_empty() && rows.is_empty() { b.score.clone() } else { end };
     // (a name that is too long for the line it has begins in the one above)
     let room = inside - p.wide(&end, false) - 4.0 * d - far.as_ref().map_or(0.0, |(way, _)| p.wide(&way.to_string(), true) + 4.0 * d);

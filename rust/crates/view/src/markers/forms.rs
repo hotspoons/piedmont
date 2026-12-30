@@ -41,6 +41,7 @@ pub enum Form { Post, Mast, Beam, Banner, Furl, Crest, Cross, Board, Lamp, Chequ
 pub struct Forms { all: Vec<u32>, letters: HashMap<char, u32> }
 impl Forms {
     pub fn of(&self, f: Form) -> u32 { self.all[f as usize] }
+    pub fn at(&self, i: usize) -> u32 { self.all[i] }
     pub fn letter(&self, c: char) -> Option<u32> { self.letters.get(&c).copied() }
 }
 static OTHERS: Mutex<Vec<(String, Maker)>> = Mutex::new(vec![]);

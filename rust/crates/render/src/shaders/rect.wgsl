@@ -23,27 +23,27 @@ fn arrow(v: V) -> vec4f {
   let dots = min(v.size.x, v.size.y) / 2.5; let p = (v.uv - v.size / 2) / dots * vec2f(1, -1);
   // seen from behind and over it
   let ahead = normalize(vec3f(0, -0.62, -0.78)); let up = normalize(vec3f(0, 0.78, -0.62));
-  let from = vec3f(p.x, 0, 0) + up * p.y - ahead * 3.0;
-  var t = 1.4; var near = 9.0; var d = 9.0;
-  for (var i = 0; i < 40; i++) { d = solid(turned(from + ahead * t, v.shape.x, v.shape.y)); near = min(near, d); if (d < 0.002 || t > 5.0) { break; } t += d * 0.85; }
+  let start = vec3f(p.x, 0, 0) + up * p.y - ahead * 3.0;
+  var t = 1.4; var least = 9.0; var d = 9.0;
+  for (var i = 0; i < 40; i++) { d = solid(turned(start + ahead * t, v.shape.x, v.shape.y)); least = min(least, d); if (d < 0.002 || t > 5.0) { break; } t += d * 0.85; }
   // (a dark edge round it, so that it is seen on snow as well)
-  let edge = saturate(1.0 - (near - 0.05) / 0.06) * 0.7;
+  let edge = saturate(1.0 - (least - 0.05) / 0.06) * 0.7;
   if (d > 0.02) { return vec4f(0.01, 0.012, 0.016, v.ink.a * edge); }
-  let h = from + ahead * t; let e = vec2f(0.004, 0); let a = v.shape.x; let b = v.shape.y;
+  let h = start + ahead * t; let e = vec2f(0.004, 0); let a = v.shape.x; let b = v.shape.y;
   let n = normalize(vec3f(solid(turned(h + e.xyy, a, b)) - solid(turned(h - e.xyy, a, b)), solid(turned(h + e.yxy, a, b)) - solid(turned(h - e.yxy, a, b)), solid(turned(h + e.yyx, a, b)) - solid(turned(h - e.yyx, a, b))));
   let light = 0.2 + 0.85 * saturate(dot(n, normalize(vec3f(-0.4, 0.85, 0.3)))) + 0.35 * pow(1.0 - saturate(-dot(n, ahead)), 3.0);
   return vec4f(v.ink.rgb * light, v.ink.a);
 }
-fn sign(v: V) -> vec4f {
+fn shown(v: V) -> vec4f {
   if (v.plain == 2u) { return arrow(v); }
-  let c = cos(v.shape.x); let s = sin(v.shape.x); let half = min(v.size.x, v.size.y) / 2; let p = (v.uv - v.size / 2) / half * vec2f(1, -1) * 1.2;
-  let d = dart(vec2f(p.x * c - p.y * s, p.x * s + p.y * c)) * half / 1.2; let rim = max(half * 0.09, 1.5);
-  let own = saturate(0.5 - d); let all = saturate(0.5 - (d - rim));
-  return vec4f(mix(vec3f(0.01, 0.012, 0.016), v.ink.rgb, own), v.ink.a * all * mix(0.7, 1.0, own));
+  let c = cos(v.shape.x); let s = sin(v.shape.x); let reach = min(v.size.x, v.size.y) / 2; let p = (v.uv - v.size / 2) / reach * vec2f(1, -1) * 1.2;
+  let d = dart(vec2f(p.x * c - p.y * s, p.x * s + p.y * c)) * reach / 1.2; let rim = max(reach * 0.09, 1.5);
+  let own = saturate(0.5 - d); let whole = saturate(0.5 - (d - rim));
+  return vec4f(mix(vec3f(0.01, 0.012, 0.016), v.ink.rgb, own), v.ink.a * whole * mix(0.7, 1.0, own));
 }
 @fragment fn fragment(v: V) -> @location(0) vec4f {
   // (a letter is drawn dot for dot, so nothing is between two of them)
-  if (v.plain > 1u) { return sign(v); }
+  if (v.plain > 1u) { return shown(v); }
   if (v.plain == 0u) { return vec4f(v.ink.rgb, v.ink.a * textureLoad(letters, vec2i(v.uv), 0).r); }
   // how far outside of its edge, dots
   let q = abs(v.uv - v.size / 2) - v.size / 2 + v.shape.x;

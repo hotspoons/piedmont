@@ -29,6 +29,16 @@ const SLATE: S = [0.045, 0.06, 0.085];
 /// everything that marks something in one picture
 #[derive(Default)]
 pub struct Marked { pub things: Vec<Thing>, pub lamps: Vec<Lamp>, pub puffs: Vec<Puff> }
+impl Marked {
+    /// how many triangles all of it is, and how many draws: one for each shape there is, and one for the light
+    pub fn cost(&self) -> (usize, usize) {
+        let parts = &crate::figures::shapes().parts;
+        let kinds: std::collections::BTreeSet<u32> = self.things.iter().map(|t| t.shape).collect();
+        (self.things.iter().map(|t| parts[t.shape as usize].1 as usize / 3).sum::<usize>() + 2 * self.puffs.len(), kinds.len() + usize::from(!self.puffs.is_empty()))
+    }
+    /// how many there are of a marker, by its name in `forms::FORMS`
+    pub fn many(&self, name: &str) -> usize { forms::FORMS.iter().position(|f| f.0 == name).map_or(0, |i| { let n = models().kit.marks.at(i); self.things.iter().filter(|t| t.shape == n).count() }) }
+}
 /// what a piece of a gate is, for what its state does to it
 #[derive(Clone, Copy, PartialEq)]
 enum Part { Frame, Cloth, Roll, Crest, Cross, Board, Lamp(u8), Plain }
@@ -218,7 +228,7 @@ impl Markers {
         for t in self.laid(1, at, w.time, || {
             const N: usize = 24;
             let mut v: Vec<Thing> = (0..N).map(|i| { let (s, c) = (i as f64 / N as f64 * TAU).sin_cos(); lay(f.of(Form::Dash), [at[0] + c * r, at[1] + s * r], [-c, -s], [TAU * r / N as f64 * 0.66, 0.7], 0.06, &ground, AMBER) }).collect();
-            v.push(lay(f.of(Form::Emblem), at, to, [(r * 0.55).clamp(1.8, 4.6); 2], 0.06, &ground, AMBER));
+            v.push(lay(f.of(Form::Emblem), at, to, [(r * 1.05).clamp(2.0, 9.0); 2], 0.06, &ground, AMBER));
             v
         }) { out.things.push(dyed(t, [times(AMBER, wave); 4])) }
         // (whoever stands in it sees through it)
@@ -229,7 +239,7 @@ impl Markers {
     /// chevrons on the road before the next gate, and boards on the bends of the way there
     fn ahead(&mut self, w: &World, f: &Forms, out: &mut Marked) {
         let Some(s) = w.races().filter(|s| s.phase != Phase::Idle) else { return };
-        if let Some(g) = s.next().filter(|g| g.air.is_none() && !matches!(s.phase, Phase::Finished | Phase::Abandoned)) {
+        if let Some(g) = s.coming().filter(|g| g.air.is_none()) {
             let m = g.mid();
             let t = s.t;
             let all = self.laid(2, [m[0], -m[1]], w.time, || guide::chevrons(w, f, g));
