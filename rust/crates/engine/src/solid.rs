@@ -87,12 +87,7 @@ impl World {
                 if s.posts.get(&k).is_some_and(|h| h.2 >= all.len()) { continue }
                 if !s.posts.contains_key(&k) { s.afar.push_back(k) }
                 let (_, h, n) = s.posts.entry(k).or_insert_with(|| ([x, z].map(|v| (f64::from(v) + 0.5) * WIDE), vec![], 0));
-                while *n < all.len() { if !s.gone.contains(&foot(all[*n].at)) {
-                    let b = stand(physics, &mut s.who, &all[*n]);
-                    // (it is asked for in this very step)
-                    if let Some(c) = physics.bodies[b].colliders().first().copied() { physics.show_there(c) }
-                    h.push(b)
-                } *n += 1 }
+                while *n < all.len() { if !s.gone.contains(&foot(all[*n].at)) { h.push(stand(physics, &mut s.who, &all[*n])) } *n += 1 }
             } }
         }
         while s.afar.len() > AFAR {

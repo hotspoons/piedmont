@@ -33,9 +33,9 @@ fn words(slug: &str) -> String {
 const YEARS: std::ops::RangeInclusive<i64> = 1900..=2100;
 const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 /// what stands beside the small map and round it, by the names of `World::hides`
-const SHOWN: &[(&str, &str)] = &[("minimap", "Minimap"), ("street-names", "Street name"), ("height", "Elevation"), ("heading", "Heading"), ("speed", "Speed"), ("gear", "Gear"), ("goals", "Goals and score"), ("way", "Directions to the next goal")];
+const SHOWN: &[(&str, &str)] = &[("minimap", "Minimap"), ("street-names", "Street name"), ("height", "Elevation"), ("heading", "Heading"), ("speed", "Speed"), ("gear", "Gear"), ("goals", "Goals and score"), ("way", "Directions to the next goal"), ("arrow", "Direction arrow"), ("beacon", "Marker over your car"), ("race-card", "Race details and split times"), ("race-sounds", "Race sounds")];
 /// what the world is made of, by the same
-const LAYERS: &[(&str, &str)] = &[("trees", "Trees"), ("grass", "Grass"), ("buildings", "Buildings"), ("traffic", "Traffic"), ("signals", "Traffic lights")];
+const LAYERS: &[(&str, &str)] = &[("trees", "Trees"), ("grass", "Grass"), ("buildings", "Buildings"), ("traffic", "Traffic"), ("signals", "Traffic lights"), ("gates", "Race gates"), ("road-guides", "Chevrons on the road")];
 /// how well a place is kept (world/upkeep.ts), and what the shaders make of it (`amount` of stuff.wgsl)
 const UPKEEP: [(&str, f64); 4] = [("idyllic", -1.0), ("lived in", 0.0), ("worn", 0.28), ("neglected", 0.65)];
 /// what the water mirrors, by `mirror` of the water's numbers
@@ -137,12 +137,12 @@ pub struct Menu {
     /// the tuning panel; open while the menu is not
     pub(crate) tuner: Tuner,
     governor: Governor,
-    games: Vec<Played>, game: usize, /** a race is on */ race: bool, vehicles: Vec<(String, String, Group)>, map: usize, vehicle: usize, part: Part, row: usize, /** the day of the year all that grows was made for */ leafed: Option<f64>, /** another season is wanted once whoever goes through the months has come to rest: all that grows is made anew for it */ due: Option<(Part, usize)>, keys: Page, /** which of the player's keys these are, for a world that has not got them yet */ bound: u32, was: Pad, held: Option<(Act, f64)>, /** a pad's button that closed it is still down */ rests: bool, why: String,
+    games: Vec<Played>, /** those that cannot be played here, and why; and s until that is looked at again */ lacks: Vec<(String, &'static str)>, asked: f64, game: usize, /** a race is on */ race: bool, vehicles: Vec<(String, String, Group)>, /** and their pictures */ pics: Vec<Option<char>>, map: usize, vehicle: usize, part: Part, row: usize, /** the day of the year all that grows was made for */ leafed: Option<f64>, /** another season is wanted once whoever goes through the months has come to rest: all that grows is made anew for it */ due: Option<(Part, usize)>, keys: Page, /** which of the player's keys these are, for a world that has not got them yet */ bound: u32, was: Pad, held: Option<(Act, f64)>, /** a pad's button that closed it is still down */ rests: bool, why: String,
     /// how it stood when it was drawn last, where the mouse was, the slider it holds, and whether a pad was the last to choose
     look: RefCell<Motion>, mouse: [f32; 2], grip: Option<(usize, [f32; 2])>, padded: bool,
 }
 impl Menu {
-    pub fn new(now: Settings, quits: bool) -> Menu { Menu { open: false, now, asks: vec![], changed: false, maps: vec![], playing: String::new(), full: None, picks: vec![], quits, tuner: Tuner::default(), governor: Governor::default(), games: games(), game: 0, race: false, vehicles: vec![], map: 0, vehicle: 0, part: Part::Main, row: 0, leafed: None, due: None, clock: None, blip: None, still: None, keys: Page::default(), bound: 1, was: Pad::default(), held: None, rests: false, why: String::new(), look: RefCell::default(), mouse: [-1.0; 2], grip: None, padded: false } }
+    pub fn new(now: Settings, quits: bool) -> Menu { Menu { open: false, now, asks: vec![], changed: false, maps: vec![], playing: String::new(), full: None, picks: vec![], quits, tuner: Tuner::default(), governor: Governor::default(), games: games(), lacks: vec![], asked: 0.0, game: 0, race: false, vehicles: vec![], pics: vec![], map: 0, vehicle: 0, part: Part::Main, row: 0, leafed: None, due: None, clock: None, blip: None, still: None, keys: Page::default(), bound: 1, was: Pad::default(), held: None, rests: false, why: String::new(), look: RefCell::default(), mouse: [-1.0; 2], grip: None, padded: false } }
     fn rows(&self) -> Vec<Row> { self.of(self.part) }
     fn of(&self, part: Part) -> Vec<Row> {
         use Row::*;
@@ -169,6 +169,7 @@ impl Menu {
         if !on { return }
         w.input.let_go();
         self.vehicles = w.offered().into_iter().filter_map(|i| { let n = w.library.resolve(&i).ok()?["name"].as_str().map_or(i.clone(), String::from); let g = w.library.group(&i); Some((i, n, g)) }).collect();
+        self.pics = self.vehicles.iter().map(|v| w.library.row(&v.0).ok().and_then(|r| crate::ways::of(&r))).collect();
         self.vehicle = self.vehicles.iter().position(|v| v.0 == w.mode()).unwrap_or(0);
         self.here();
         self.game = self.games.iter().position(|g| g.id == self.playing).unwrap_or(0);
@@ -213,6 +214,10 @@ impl Menu {
         let day = |w: &World, s: usize| Season::on(s, w.date, w.whereabouts()).day;
         let was = *self.leafed.get_or_insert(day(w, self.now.season));
         self.binds(w, false);
+        // (a level that was waited for has come to nothing)
+        if w.level_gone() { self.playing.clear() }
+        self.asked = if self.open && self.part == Part::Games { self.asked - dt } else { 0.0 };
+        if self.open && self.part == Part::Games && self.asked <= 0.0 { self.asked = 1.0; self.lacks = self.games.iter().filter_map(|g| Some((g.id.clone(), w.level_lacks(&g.id)?))).collect() }
         // (a game has its own hour)
         if let Some(now) = self.clock.filter(|_| self.now.clock && self.playing.is_empty()) { w.date = now() }
         if self.due.is_some_and(|d| !self.open || d != (self.part, self.row)) { self.due = None; self.asks.push(Ask::Season) }
@@ -345,10 +350,10 @@ impl Menu {
                 Row::Quit => self.asks.push(Ask::Quit),
                 Row::Open(p) => self.go(p),
                 Row::Up => self.go(Part::Main),
-                Row::Again => { self.show(w, false); self.asks.push(Ask::Game(self.playing.clone())) }
+                Row::Again => { if let Some(e) = w.level_lacks(&self.playing) { self.why = e.into(); return } self.show(w, false); self.asks.push(Ask::Game(self.playing.clone())) }
                 Row::Race => { self.show(w, false); if let Some(r) = w.races_mut() { r.abandon() } }
                 Row::Map | Row::Game | Row::Vehicle => if let Some(p) = behind(row) { self.go(p) },
-                Row::AGame(i) => { self.game = i; let id = self.games[i].id.clone(); self.show(w, false); if !(id.is_empty() && self.playing.is_empty()) { self.asks.push(Ask::Game(id)) } }
+                Row::AGame(i) => { let id = self.games[i].id.clone(); if let Some(e) = w.level_lacks(&id) { self.why = e.into(); return } self.game = i; self.show(w, false); if !(id.is_empty() && self.playing.is_empty()) { self.asks.push(Ask::Game(id)) } }
                 Row::AMap(i) => { let m = self.maps[i].0.clone(); self.show(w, false); if self.now.map.as_ref() != Some(&m) { self.map = i; self.now.map = Some(m.clone()); self.changed = true; self.asks.push(Ask::Map(m)) } }
                 Row::AVehicle(i) => {
                     let id = self.vehicles[i].0.clone();
@@ -441,10 +446,10 @@ impl Menu {
             Row::Quit => Item { danger: true, ..i("stop", "Quit", Kind::Act, "") },
             Row::Up => i("", "Back", Kind::Act, ""),
             Row::AMap(k) => Item { value: if Some(&self.maps[k].0) == n.map.as_ref() { "Current".into() } else { String::new() }, ..i("", &self.maps[k].1, Kind::Act, "") },
-            Row::AGame(k) => { let g = &self.games[k]; let on = g.id == self.playing; Item { value: if on { "Current".into() } else { String::new() }, ..i("", &g.title, Kind::Act, &if on && !g.id.is_empty() { format!("{} Select it to start over.", g.about) } else { g.about.clone() }) } }
+            Row::AGame(k) => { let g = &self.games[k]; let on = g.id == self.playing; if let Some(l) = self.lacks.iter().find(|l| l.0 == g.id && !on) { return Item { value: "Not here".into(), ..i("", &g.title, Kind::Act, l.1) } } Item { value: if on { "Current".into() } else { String::new() }, ..i("", &g.title, Kind::Act, &if on && !g.id.is_empty() { format!("{} Select it to start over.", g.about) } else { g.about.clone() }) } }
             Row::Over(g) => i("", g.name(), Kind::Head, ""),
             Row::Invert(pad) => i("", if pad { "Invert camera Y (controller)" } else { "Invert camera Y (mouse)" }, Kind::Switch(if pad { n.invert_pad } else { n.invert_mouse }), "Affects only the camera, not flight controls"),
-            Row::AVehicle(k) => { let v = &self.vehicles[k]; Item { value: if v.0 == w.mode() { "Current".into() } else { String::new() }, ..i("", &v.1, Kind::Act, "") } }
+            Row::AVehicle(k) => { let v = &self.vehicles[k]; Item { pic: self.pics.get(k).copied().flatten(), value: if v.0 == w.mode() { "Current".into() } else { String::new() }, ..i("", &v.1, Kind::Act, "") } }
             Row::Weather => i("", "Weather", Kind::Step(cap(w.weather.choice.name())), ""),
             Row::Puddles => i("", "Always show puddles", Kind::Switch(n.puddles), "Standing water on the streets in any weather, not just after rain"),
             Row::Hour => { let h = hour(w).1; i("", "Time of day", Kind::Step(format!("{:02}:{:02}", h as u32, (h.fract() * 60.0) as u32)), "Solar time: the sun is highest at 12:00") }
@@ -672,6 +677,17 @@ mod tests {
         m.asks.clear();
         press(&mut m, &mut w, 9); to(&mut m, &mut w, Row::Full); press(&mut m, &mut w, 15);
         assert!(m.asks == [Ask::Full(true)] && m.now.full == Some(true) && m.changed);
+    }
+    #[test]
+    fn a_level_that_cannot_be_here_says_so_before_it_is_chosen() {
+        let (mut w, mut m) = (world(), Menu::new(Settings::default(), true));
+        press(&mut m, &mut w, 9); to(&mut m, &mut w, Row::Game); press(&mut m, &mut w, 0);
+        let k = m.games.iter().position(|g| g.id == "evening").unwrap();
+        while m.row != k { press(&mut m, &mut w, 13) }
+        let i = hand(&m, &w);
+        assert!(i.value == "Not here" && i.hint.starts_with("There are no two streets"), "{} {}", i.value, i.hint);
+        press(&mut m, &mut w, 0);
+        assert!(m.open && m.asks.is_empty() && m.playing.is_empty() && m.why == i.hint);
     }
     #[test]
     fn maps_games_and_vehicles_have_pages() {

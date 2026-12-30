@@ -327,6 +327,8 @@ pub struct Plan {
 /// is the same way in two files? Then one of them is enough
 fn who(r: &Road) -> (u64, u64, usize) { let k = |p: &P| (p[0].to_bits().rotate_left(17) ^ p[1].to_bits()).wrapping_mul(0x9e37_79b9_7f4a_7c15); (k(&r.line[0]), k(&r.line[r.line.len() - 1]), r.line.len()) }
 impl Plan {
+    /// roads and who is beside them, and nothing else
+    pub fn sparse(roads: Ways, pois: Vec<Arc<Poi>>) -> Plan { Plan { roads, pois, ..Plan::default() } }
     pub fn read(m: &Value) -> Plan { Self::of(vec![Arc::new(Part::of(m, &Bridges::default()))]) }
     /// all of a map that is one piece
     pub fn of(all: Vec<Arc<Part>>) -> Plan { Work::new(None, move |_| async move { Plan::join(&all, [f64::MIN; 2], [f64::MAX; 2]).await }).make(Ok(vec![])).finish() }

@@ -88,11 +88,11 @@ impl Stood {
 /// what then comes off weighs `mass` kg; `tree`: how high it is, if it is one; `arm`: the end
 /// of what sticks out of it: east, up and south of its foot; `made`: what is heard when it breaks
 #[derive(Clone, Copy, Debug)]
-pub struct Post { pub at: P, pub y: f64, pub r: f64, pub high: f64, pub run: P, pub hold: f64, pub mass: f64, pub tree: f64, pub arm: S, pub made: Made }
+pub struct Post { pub at: P, pub y: f64, pub r: f64, pub high: f64, pub run: P, pub hold: f64, pub mass: f64, /** half of how thick a trunk is where a car meets it, as it is drawn, m; 0: `r` */ pub bark: f64, pub tree: f64, pub arm: S, pub made: Made }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Made { Wood, #[default] Metal, Stone, Glass }
 impl Post {
-    pub fn new(at: P, y: f64, r: f64, high: f64) -> Post { Post { at, y, r, high, run: [0.0; 2], hold: f64::INFINITY, mass: 100.0, tree: 0.0, arm: [0.0; 3], made: Made::default() } }
+    pub fn new(at: P, y: f64, r: f64, high: f64) -> Post { Post { at, y, r, high, run: [0.0; 2], hold: f64::INFINITY, mass: 100.0, bark: 0.0, tree: 0.0, arm: [0.0; 3], made: Made::default() } }
     pub fn of(self, made: Made) -> Post { Post { made, ..self } }
     /// one that breaks: how many kJ of a vehicle that takes, and how many kg come off
     pub fn breaks(self, kj: f64, mass: f64) -> Post { Post { hold: kj * 1000.0, mass, ..self } }
