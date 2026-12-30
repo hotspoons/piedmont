@@ -3,9 +3,9 @@
 //! to the ground, and what they meet is counted: ground, no ground at all, ground without what stands on it. Time is
 //! counted and not waited for, and what is made is timed by what this thread itself was busy, so a busy machine changes little.
 #![cfg(unix)]
-use piedmont::{engine::{hand::{Fetched, Post}, site::{Beside, Key, Site}}, gpu};
+use piedmont::{engine::{files::{long, Files, Work}, hand::{Fetched, Post}, site::{Beside, Ground, Key, Site}}, gpu};
 use piedmont_render::{Gpu, Scene, COLOR};
-use piedmont_view::{light::SEASONS, Dress};
+use piedmont_view::{light::SEASONS, Dress, Made};
 use std::{cell::RefCell, collections::{BTreeMap, BTreeSet, HashMap}, path::PathBuf, rc::Rc};
 
 const DT: f64 = 1.0 / 60.0;
@@ -57,6 +57,20 @@ impl Net {
     }
 }
 
+/// what was asked for, and what became of it
+type Tally = Rc<RefCell<BTreeMap<String, u64>>>;
+struct Counted<T> { inner: Fetched<T>, tally: Tally, what: fn(&T) -> String }
+impl<T> Files<T> for Counted<T> {
+    fn want(&mut self, w: Work<T>) {
+        let kind = match &w.name { None => "nothing but time".into(), Some(n) => { let mut s = n.split('/'); let (dir, level) = (s.next().unwrap_or(""), s.next().unwrap_or("")); let end = n.rsplit('.').next().unwrap_or(""); if matches!(dir, "pyr" | "outer") { format!("{} {}", if level == "14" { "near" } else { "far" }, if end == "pack" { "ground" } else { "photograph" }) } else { dir.to_string() } } };
+        *self.tally.borrow_mut().entry(format!("asked: {kind}")).or_default() += 1;
+        self.inner.want(w)
+    }
+    fn arrived(&mut self, wait: bool) -> Option<T> { let t = self.inner.arrived(wait)?; *self.tally.borrow_mut().entry((self.what)(&t)).or_default() += 1; Some(t) }
+}
+fn of_ground(g: &Ground) -> String { match g { Ground::Tile((_, fine), r) => format!("made: ground {}{}", if *fine { "fine" } else { "coarse" }, if r.is_ok() { "" } else { ", failed" }), Ground::Cell(_, whole, r) => format!("made: square {}{}", if *whole { "whole" } else { "in part" }, if r.is_ok() { "" } else { ", failed" }), Ground::Left(t, _) => format!("given up: {}", if t.is_some() { "ground" } else { "square" }), Ground::Near(..) => "made: plan".into(), Ground::Net(..) => "made: streets".into(), Ground::Lie(..) => "made: ground past the map".into(), Ground::Spots(..) => "made: spots".into() } }
+fn of_made(m: &Made) -> String { match m { Made::Piece { of, .. } => format!("made: piece {}", if of.fine { "fine" } else { "coarse" }), Made::Left(..) => "given up: piece".into(), Made::Land(_, r) => format!("made: far ground{}", if r.is_ok() { "" } else { ", failed" }), Made::Far(..) => "made: far photograph".into(), _ => "made: other".into() } }
+
 /// `at`: metres east and north where it begins; `way`: degrees, clockwise from north; `turn`: degrees a second; `down`: how far below the horizon one looks
 #[derive(Clone, Copy)]
 struct Flight { name: &'static str, at: [f64; 2], way: f64, turn: f64, speed: f64, up: f64, down: f64 }
@@ -83,7 +97,7 @@ fn tile(s: &Site, x: f64, z: f64) -> Key {
     (((at[0] + 180.0) / side) as u32, ((90.0 - at[1]) / side) as u32)
 }
 #[derive(Default, Debug)]
-struct Seen { rays: u64, /** met no ground */ holes: u64, /** pictures with any */ holed: u64, pictures: u64, /** met the map's own ground where things should stand and none do */ near: u64, bare: u64, /** two grounds in one place */ twice: u64, /** pieces that came where they were seen to */ popped: BTreeSet<Key>, came: usize, /** s: the longest without a break that there was a hole */ long: f64, now: f64, /** ms */ longest: f64, over: u64, worst: f64 }
+struct Seen { rays: u64, /** met no ground */ holes: u64, /** pictures with any */ holed: u64, pictures: u64, /** met the map's own ground where things should stand and none do */ near: u64, bare: u64, /** two grounds in one place */ twice: u64, /** pieces that came where they were seen to */ popped: BTreeSet<Key>, came: usize, /** s: the longest without a break that there was a hole */ long: f64, now: f64, /** ms */ longest: f64, over: u64, worst: f64, /** the first holes: how far off, and what the map has there */ where_: Vec<String> }
 impl Seen {
     fn look(&mut self, s: &Site, scene: &Scene, eye: [f64; 2], way: f64, f: &Flight) {
         let shown: BTreeMap<_, _> = scene.lands().collect();
@@ -96,6 +110,7 @@ impl Seen {
             let by = (1..=14).filter(|up| shown.get(&(14 - up, k.0 >> up, k.1 >> up)).is_some_and(|q| q[((k.1 >> (up - 1) & 1) * 2 + (k.0 >> (up - 1) & 1)) as usize])).count();
             all += 1;
             hole += u64::from(!own && by == 0);
+            if !own && by == 0 && self.where_.len() < 8 { self.where_.push(format!("    {far:.0} m off, tile {k:?}: the map {} it; over it the map has levels {:?}, drawn are {:?}", if s.off(x, z, 0.0_f64.next_up()).any(|o| o.0 == k) { "has" } else { "has not" }, (1..=14).filter(|up| s.outer.tiles.contains_key(&(14 - up, k.0 >> up, k.1 >> up))).map(|up| 14 - up).collect::<Vec<_>>(), (1..=14).filter(|up| shown.contains_key(&(14 - up, k.0 >> up, k.1 >> up))).map(|up| 14 - up).collect::<Vec<_>>())) }
             self.twice += u64::from(usize::from(own) + by > 1);
             if far < STANDS && s.off(x, z, 0.0_f64.next_up()).any(|o| o.0 == k) { self.near += 1; self.bare += u64::from(!own) }
         };
@@ -120,10 +135,10 @@ impl Seen {
 fn fly(gpu: &Gpu, f: &Flight, line: Line) -> Seen {
     let dir = PathBuf::from(map()).join("web");
     let read = |f: &str| std::fs::read_to_string(dir.join(f)).ok();
-    let post = Rc::new(RefCell::new(Post::default()));
-    let mut site = Site::read(read("manifest.json").expect("a map"), Beside { bridges: read("bridges.json").as_deref(), outer: read("outer/index.json").as_deref() }, Box::new(Fetched::new(post.clone(), busy, true))).unwrap();
+    let (post, tally) = (Rc::new(RefCell::new(Post::default())), Tally::default());
+    let mut site = Site::read(read("manifest.json").expect("a map"), Beside { bridges: read("bridges.json").as_deref(), outer: read("outer/index.json").as_deref() }, Box::new(Counted { inner: Fetched::new(post.clone(), busy, true), tally: tally.clone(), what: of_ground })).unwrap();
     let mut scene = Scene::new(gpu, COLOR, &piedmont_view::stuff());
-    let mut dress = Dress::new(Box::new(Fetched::new(post.clone(), busy, false)), SEASONS[2].1.day, 1);
+    let mut dress = Dress::new(Box::new(Counted { inner: Fetched::new(post.clone(), busy, false), tally: tally.clone(), what: of_made }), SEASONS[2].1.day, 1);
     dress.up = f.up;
     let mut net = Net { post: post.clone(), dir, line: LINES[0], open: vec![], bytes: 0.0, asked: 0, t: 0.0, sizes: HashMap::new() };
     let (mut at, mut way) = ([f.at[0], -f.at[1]], f.way.to_radians());
@@ -143,7 +158,9 @@ fn fly(gpu: &Gpu, f: &Flight, line: Line) -> Seen {
     }
     let mut seen = Seen::default();
     seen.look(&site, &scene, at, way, f);
-    if seen.holes > 0 { println!("{:<8} {:<15} before it begins, with all that is wanted there, {} of {} rays meet no ground", line.name, f.name, seen.holes, seen.rays) }
+    if seen.holes > 0 { println!("{:<8} {:<15} before it begins, with all that is wanted there, {} of {} rays meet no ground", line.name, f.name, seen.holes, seen.rays); println!("{}", seen.where_.join("\n")) }
+    let took: BTreeMap<&str, f64> = long().into_iter().map(|(k, v)| (k, v[1])).collect();
+    tally.borrow_mut().clear();
     seen = Seen::default();
     (net.line, net.t, net.bytes, net.asked) = (line, 0.0, 0.0, 0);
     let mut had: BTreeSet<Key> = site.off(at[0], at[1], 6000.0).map(|o| o.0).filter(|k| scene.has(*k)).collect();
@@ -169,6 +186,11 @@ fn fly(gpu: &Gpu, f: &Flight, line: Line) -> Seen {
     }
     println!("{:<8} {:<15} holes {:6.2} % of what is seen, {:5.1} % of the pictures, at worst {:5.1} %, {:4.1} s on end; nothing stands on {:5.1} % of the near ground; {} of {} pieces popped up; {:.2} % twice; the longest {:.0} ms, {} pictures over 10; {:.0} MB; broken {}",
         line.name, f.name, seen.share(seen.holes, seen.rays), seen.share(seen.holed, seen.pictures), seen.worst * 100.0, seen.long, seen.share(seen.bare, seen.near), seen.popped.len(), seen.came, seen.share(seen.twice, seen.rays), seen.longest, seen.over, net.bytes / 1e6, site.broken.len());
+    if std::env::var("COUNT").is_ok() {
+        let mut ms: Vec<(&str, f64)> = long().into_iter().map(|(k, v)| (k, v[1] - took.get(k).unwrap_or(&0.0))).filter(|v| v.1 > 50.0).collect();
+        ms.sort_by(|a, b| b.1.total_cmp(&a.1));
+        println!("    {}; waiting at the end: {} of the ground, {} pieces, {:?} far off (there, asked for)\n    ms of making, {:.0} in all: {}", tally.borrow().iter().map(|(k, n)| format!("{k} {n}")).collect::<Vec<_>>().join(", "), site.waiting(), dress.waiting(), dress.horizon(), ms.iter().map(|m| m.1).sum::<f64>(), ms.iter().map(|(k, v)| format!("{} {v:.0}", k.rsplit("::").next().unwrap_or(k))).collect::<Vec<_>>().join(", "));
+    }
     seen
 }
 /// `FLIGHT`: only those with this in their name; `LONG`: s
