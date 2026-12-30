@@ -1,0 +1,63 @@
+{
+  "format": "piedmont-world-1",
+  "needs": [
+    "draft-1"
+  ],
+  "heights": "none",
+  "made": "2027-01-01T00:00:00Z",
+  "road_lift_mm": 100,
+  "starts": [
+    {
+      "name": "Long Road",
+      "lon": -39.378296,
+      "lat": 38.903687,
+      "yaw": 40
+    }
+  ],
+  "layers": [],
+  "credits": [
+    {
+      "of": "all",
+      "line": "Made up",
+      "licence": "Apache-2.0",
+      "href": ""
+    }
+  ],
+  "tiles": {
+    "0/0_0": {
+      "low": 0,
+      "step": 0,
+      "flags": 0,
+      "files": {}
+    },
+    "1/1_0": {
+      "low": 0,
+      "step": 0,
+      "flags": 0,
+      "files": {}
+    },
+    "2/3_1": {
+      "low": 0,
+      "step": 0,
+      "flags": 0,
+      "files": {}
+    },
+    "3/6_2": {
+      "low": 0,
+      "step": 0,
+      "flags": 0,
+      "files": {}
+    },
+    "4/12_4": {
+      "low": 0,
+      "step": 0,
+      "flags": 0,
+      "files": {
+        "index": [
+          "aa7651ad0bdab13bcc5bd835",
+          736
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,12 @@
+[package]
+name = "piedmont-world"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The files of a world in tiles, read and written (docs/dev/world-tables.md). No disk, network, threads or clock"
+
+[dependencies]
+flate2 = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"

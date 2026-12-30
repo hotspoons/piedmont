@@ -1,6 +1,6 @@
 # The world's files: one world, read in pieces
 
-Status: **being built.** The interface of section 9 is there, with today's maps behind it; reader and writer of the blocks are not. Format name `piedmont-world-1`. Today's maps are `manifest.json` maps; section 9 says how both are read.
+Status: **being built.** The interface of section 9 is there, with today's maps behind it; reader and writer of the blocks are in `rust/crates/world`, not yet joined to the engine. The files to the byte: [world-tables.md](world-tables.md). Format name `piedmont-world-1`. Today's maps are `manifest.json` maps; section 9 says how both are read.
 
 **The rule everything here follows:** no file, and nothing in memory, may grow with the size of the world. What a player loads depends on what is near them. A test holds the engine to it (`rust/crates/engine/tests/no_whole_world.rs`).
 
@@ -105,10 +105,10 @@ A block describes one tile's five levels below it.
 - `1` becomes `2` only when tiles or positions mean something else. A new root beside the old one, `world-2.json`, then serves both games from one `by/`.
 
 ```json
-{ "format": "piedmont-world-1", "needs": [], "grid": { "scheme": "geo-quadtree", "zmax": 14, "steps": 1048576 },
+{ "format": "piedmont-world-1", "needs": ["draft-1"],
   "heights": "NAVD88", "made": "2027-01-01T00:00:00Z",
-  "blocks": { "4/9_4": "0f3a…" }, "tiles": { "0/0_0": { "ground": "77c1…", "map": "a9d0…" } },
-  "starts": [ { "name": "Crofton", "lon": -76.683, "lat": 39.004 } ], "credits": "c41b…" }
+  "tiles": { "0/0_0": { "low": -3000, "step": 10000, "flags": 0, "files": { "ground": ["77c1…", 48211], "map": ["a9d0…", 90112] } } },
+  "starts": [ { "name": "Crofton", "lon": -76.683, "lat": 39.004 } ], "layers": [], "credits": [] }
 ```
 
 ## 9. Today's maps during the change
@@ -169,7 +169,10 @@ One player is a list of one and a single group. The interfaces are made for the 
 
 ## 13. Still to be measured
 
-1. **The margin for heights.** With 400 m, heights came out 0.1 to 0.3 m off the whole-map solve in five places. That is not good enough. 1.5 km plus pins is a guess; 0.5, 1, 2 and 4 km are to be compared.
+1. **The margin for heights: decided, 1 km plus pins.** Measured on four block edges of dc-beltway with 0.5, 1, 2 and 4 km: with pins, neighbours agree within 1 cm at every margin, with crossings in the same order. At 0.5 km a block takes 1 to 5 s and under 1 GB. The limits of that:
+   - Only the height solver was tested, and on one map.
+   - Gathering crossings, joints and sidewalks per block is still being proven.
+   - Inside a block 0.03 to 0.2 % of the points differ from the whole-map solve by more than 1 cm, at most by 0.36 m, whatever the margin. The cause is not known.
 2. **Sidewalks** are guessed from neighbouring streets over many hops, with no limit. They need one that fits in the margin.
 3. **Sizes** of blocks and `graph` tiles are worked out from today's maps, not measured on written files.
 4. **Whole-site checks** of the bake (road levels, lidar and travel audits, medians, logos) have to be made per block.
