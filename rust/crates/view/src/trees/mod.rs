@@ -77,8 +77,9 @@ impl Grove {
             for (species, _) in m { let k = Kind { species, wood: wood && SPECIES[species].forest, holds: false }; if !kinds.contains(&k) { kinds.push(k) } }
         }
         let held: Vec<Kind> = kinds.iter().filter(|k| k.wood && keeps(of(k.species).id) > 0.0).map(|k| Kind { holds: true, ..*k }).collect();
-        kinds.extend(held);
         kinds.extend(small::ALL.map(small::Low::kind));
+        // (last: a plant grows from its number, and those of all others stay as they are)
+        kinds.extend(held);
         let (mut leaves, mut barks) = (vec![], vec![]);
         for k in &kinds { let s = of(k.species); if !leaves.contains(&k.species) { leaves.push(k.species) } if !barks.contains(&s.bark) { barks.push(s.bark) } }
         debug_assert!(barks.len() <= BARKS.len());
@@ -116,10 +117,12 @@ impl Grove {
         let twig = small::twig(s, day);
         let sheet = sheet::leaves(&twig).await;
         let mut out = Plant { soon: if small::low(species) { SOON } else { 1.0 }, rows: small::sown(species), row, bark, leaf: sheet.main, thin: sheet.aux, grown: vec![] };
-        for (at, k) in kinds {
+        for &(at, k) in &kinds {
             breath().await;
+            // one that holds its leaves is the same tree as its twin that does not
+            let from = kinds.iter().find(|o| o.1 == Kind { holds: false, ..k }).map_or(at, |o| o.0);
             let share = leaves_on(s, day, shift, k.holds).0;
-            let mut p = if let Some(p) = small::rows(s.id, day).await { p } else { grow::grow(&if k.wood { grow::forest(&s.form) } else { s.form }, s.twig.card, 1 + at as u32, 1.0, sheet.cover).await };
+            let mut p = if let Some(p) = small::rows(s.id, day).await { p } else { grow::grow(&if k.wood { grow::forest(&s.form) } else { s.form }, s.twig.card, 1 + from as u32, 1.0, sheet.cover).await };
             p.shed(share);
             out.grown.push((at, packed(p, share as f32).await));
         }
@@ -425,6 +428,22 @@ mod seasons {
             assert_eq!(leaves_on(s, f64::from(day), [0.0; 2], holds), leaves_on(s, 200.0, [0.0; 2], false), "{} on day {day}", s.id);
             assert_eq!(leaves_on(s, f64::from(day), [0.0; 2], holds).0, 1.0);
         } } }
+    }
+    #[test]
+    fn what_holds_its_leaves_is_the_same_tree_as_its_twin_in_summer() {
+        let g = Grove::of([-76.7, 39.0]);
+        let mut twins = 0;
+        for (row, species, kinds, bark) in g.all().into_iter().filter(|a| a.2.iter().any(|k| k.1.holds)) {
+            let of = kinds.clone();
+            let p = Work::new(None, move |_| async move { Grove::grow(row, species, kinds, bark, 196.0, [0.0; 2]).await }).make(Ok(vec![])).finish();
+            let one = |k: Kind| { let at = of.iter().find(|o| o.1 == k).unwrap().0; &p.grown.iter().find(|g| g.0 == at).unwrap().1 };
+            for (_, k) in of.iter().filter(|k| k.1.holds) {
+                let (a, b) = (one(*k), one(Kind { holds: false, ..*k }));
+                assert!(a.idx == b.idx && a.leaf_to == b.leaf_to && a.corners.len() == b.corners.len() && a.corners.iter().zip(&b.corners).all(|(a, b)| a.at == b.at && a.off == b.off));
+                twins += 1;
+            }
+        }
+        assert!(twins >= 2, "{twins}");
     }
     #[test]
     fn what_holds_its_leaves_in_winter_has_brown_ones() {
