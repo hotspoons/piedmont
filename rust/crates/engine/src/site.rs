@@ -2,9 +2,9 @@
 //! `x` is metres east of the map's anchor, `z` metres south, `y` up.
 use piedmont_core::Long;
 use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, pack, terrain::{bytes_slowly, grid_slowly, heights_slowly, rim, stride_for, wall, Grid, Raster}};
-use crate::{doors::Doors, bridge::Bridges, files::{breath, Files, Work}, outer::{self, Id, Lie, Outer}, parked::Group, part::Part, reach::Reach, plan::{network_of, Floors, Plan}, solid::Posts, streams::Beds, water::{fall, Waters, Wet}};
+use crate::{doors::Doors, bridge::Bridges, files::{breath, Files, Work}, outer::{self, Id, Lie, Look, Outer}, parked::Group, part::Part, reach::Reach, plan::{network_of, Floors, Plan}, solid::Posts, streams::Beds, water::{fall, Waters, Wet}};
 use serde_json::Value;
-use std::{collections::{BTreeMap, BTreeSet, VecDeque}, ops::Deref, sync::{atomic::{AtomicI32, Ordering::Relaxed}, Arc, OnceLock}};
+use std::{collections::{BTreeMap, BTreeSet, VecDeque}, ops::Deref, sync::{Arc, Mutex, OnceLock}};
 use wide::{f32x4, f64x2};
 
 /// a tile of the finest level, by its column and row
@@ -145,19 +145,21 @@ type Job = (Key, bool);
 enum Piece { Tile(Key), Cell(Cell), Lie(Id) }
 /// After so many calls of `stream`, sixty a second, what failed is asked for once more. After the last of them it is broken.
 const AGAIN_AT: [u32; 3] = [60, 180, 420];
+/// and what is broken once in so many: a network that was gone for long comes back too
+const ONCE_IN: u32 = 1200;
 /// what was made for the map: a tile of its bytes, or why it was not; what lies on a square kilometre; all that lies near a place; the streets round it as the traffic reads them
 pub enum Ground { Tile(Job, Result<Tile, String>), Cell(Cell, bool, Result<Part, String>), Near(Arc<Plan>, Waters, Beds), Net(String, Floors, Arc<Plan>), /** where on a square there is room for a stunt */ Spots(Cell, Vec<crate::stunts::rule::Spot>), /** how far ground lies that is not the map's own */ Lie(Id, Result<Lie, String>), /** by the time its turn came nobody was near it any more: a tile, or what lies on a cell */ Left(Option<Job>, Option<Cell>) }
 /// something to be asked for: a tile, or what lies on a cell (all of it?); and how far off it is
 enum Ask { Tile(Job, f64), Cell(Cell, bool, f64), Lie(Id, f64) }
 /// how much of the ground is asked for at a time. The rest waits here, where the nearest is still known when somebody has gone on.
 const ABREAST: usize = 16;
-/// where the player is, whole metres, for work that has to know whether it is still wanted when its turn comes
+/// everybody who looks, for work that has to know whether it is still wanted when its turn comes
 #[derive(Clone, Default)]
-struct Here(Arc<[AtomicI32; 2]>);
+struct Here(Arc<Mutex<Vec<Look>>>);
 impl Here {
-    fn set(&self, x: f64, z: f64) { self.0[0].store(x as i32, Relaxed); self.0[1].store(z as i32, Relaxed) }
-    fn off(&self, mid: [f64; 2], half: f64) -> f64 { [0, 1].map(|i| (f64::from(self.0[i].load(Relaxed)) - mid[i]).abs() - half).iter().fold(0.0, |a, b| a.max(*b)) }
-    /// says, whenever it is asked, whether that square is much further off than it is now
+    fn set(&self, by: &[Look]) { let mut h = self.0.lock().unwrap_or_else(|e| e.into_inner()); h.clear(); h.extend(by) }
+    fn off(&self, mid: [f64; 2], half: f64) -> f64 { self.0.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|l| l.soon(mid, half)).fold(f64::INFINITY, f64::min) }
+    /// says, whenever it is asked, whether that square is wanted by nobody much sooner than now: all are much further off
     fn left(&self, mid: [f64; 2], half: f64) -> impl Fn() -> bool + Send + use<> { let (here, was) = (self.clone(), self.off(mid, half)); move || here.off(mid, half) > was + LEFT }
 }
 const LEFT: f64 = 600.0;
@@ -244,7 +246,15 @@ pub struct Site {
     tries: BTreeMap<Piece, (usize, u32)>, calls: u32,
     /// from where the far ground is looked at while whoever looks is on their way here: metres east and south
     pub eye: Option<[f64; 2]>,
-    entries: BTreeMap<Key, Entry>, files: Box<dyn Files<Ground>>, out: BTreeSet<Job>, todo: VecDeque<Ask>, here: Here, quiet: Option<[f64; 2]>, last: [f64; 2],
+    entries: BTreeMap<Key, Entry>, files: Box<dyn Files<Ground>>, out: BTreeSet<Job>, todo: VecDeque<Ask>, here: Here, /** where each of them was when all was last gone through */ quiet: Option<Vec<Look>>, last: [f64; 2],
+    /// who looks, the player first; and when the player was there, s
+    looks: Vec<Look>, then: f64,
+    /// tiles in reach that there was no room for when all was last gone through, and those that were let go for want of it, ever
+    pub refused: usize, pub thrown: u64,
+    /// somebody waits for all of it: there is time for the finest ground however fast they go
+    waits: bool,
+    /// the far ground as it is drawn at present, for whoever flies: the finest first (`floor`)
+    pub seen: Vec<([f64; 2], f64, Lie)>,
     /// `tiles` again, the fine ones first and with where they are: what is asked for the ground, some hundred times a picture
     flat: Vec<([f64; 2], f64, Arc<Tile>)>,
     /// has anything come since all was last gone through, and how often it was asked since
@@ -262,7 +272,7 @@ pub struct Site {
 /// The ground that is not the map's own, as far as somebody may stand on it. `rim`: all of it, the finest first; `here`: how
 /// it lies, none: it cannot be read; `near`: that of it which is near the player; `own`: the map's own tiles near there that are still to come.
 #[derive(Default)]
-struct Past { rim: Vec<Id>, here: BTreeMap<Id, Option<Arc<Lie>>>, out: BTreeSet<Id>, near: Vec<([f64; 2], f64, Option<Option<Arc<Lie>>>)>, own: Vec<([f64; 2], f64)> }
+struct Past { rim: Vec<Id>, /** what would not load, and why */ broken: BTreeMap<Id, String>, here: BTreeMap<Id, Option<Arc<Lie>>>, out: BTreeSet<Id>, near: Vec<([f64; 2], f64, Option<Option<Arc<Lie>>>)>, own: Vec<([f64; 2], f64)> }
 /// what is under a place that no tile of the map's own is under: ground, some that is on its way, or nothing at all
 enum Under { Ground(f64), Coming, Nothing }
 /// m: how near it is asked for, and how much further off before it is let go
@@ -273,6 +283,9 @@ fn askew(half: f64) -> f64 { half * 0.02 }
 pub const FAR: f64 = 5200.0;
 const FINE: f64 = 500.0;
 const SLACK: f64 = 400.0;
+/// m/s: who is faster has no use for the finest ground, which is behind them before it is made; and what nobody is as fast as, but was put elsewhere
+const FAST: f64 = 90.0;
+const PUT: f64 = 2000.0;
 
 /// m over its level: how high the sea is drawn, for a survey lays it flat at about the tide it was flown at; and how little of it still is its shore
 pub const SEA: f64 = 0.35;
@@ -281,7 +294,7 @@ const SHORE: f64 = 0.1;
 pub const SEEN: f64 = 1700.0;
 
 /// how far a place is from a square, by the longer way
-fn square(mid: [f64; 2], half: f64, x: f64, z: f64) -> f64 { ((mid[0] - x).abs() - half).max((mid[1] - z).abs() - half).max(0.0) }
+pub(crate) fn square(mid: [f64; 2], half: f64, x: f64, z: f64) -> f64 { ((mid[0] - x).abs() - half).max((mid[1] - z).abs() - half).max(0.0) }
 
 /// what lies on it is asked of the map itself
 impl Deref for Site { type Target = Plan; fn deref(&self) -> &Plan { &self.plan } }
@@ -315,13 +328,13 @@ impl Site {
         let cells = (!there.is_empty()).then(|| Cells { size: vt["size_m"].as_f64().unwrap_or(1000.0), dir: vt["dir"].as_str().unwrap_or("vt/0").into(), base: base.clone(), up: up.clone(), there, have: BTreeMap::new(), out: BTreeSet::new(), near: None, making: false, laid: false, net: None, netting: false });
         let wet = Arc::new(Wet::read(&m["water"]));
         let plan = Arc::new(Plan::of(vec![base]));
-        Ok(Site { waves: Default::default(), lee: Reach::default(), now: 0.0, water: Waters::of(&wet), beds: Beds::of(&wet, &plan), doors: Doors::default(), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan, network: network_of(&m), text, papers: vec![], night: None, green: None, bare: Arc::default(), ramps: Arc::default(), spots: vec![], tiles: BTreeMap::new(), drawn: BTreeMap::new(), broken: BTreeMap::new(), tries: BTreeMap::new(), calls: 0, eye: None, outer, anchor, past, files, out: BTreeSet::new(), todo: VecDeque::new(), here: Here::default(), quiet: None, last: [0.0; 2], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, built: None, wide: None, reach: FAR, entries })
+        Ok(Site { waves: Default::default(), lee: Reach::default(), now: 0.0, water: Waters::of(&wet), beds: Beds::of(&wet, &plan), doors: Doors::default(), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan, network: network_of(&m), text, papers: vec![], night: None, green: None, bare: Arc::default(), ramps: Arc::default(), spots: vec![], tiles: BTreeMap::new(), drawn: BTreeMap::new(), broken: BTreeMap::new(), tries: BTreeMap::new(), calls: 0, eye: None, outer, anchor, past, files, out: BTreeSet::new(), todo: VecDeque::new(), here: Here::default(), quiet: None, last: [0.0; 2], looks: vec![Look::default()], then: 0.0, refused: 0, thrown: 0, waits: false, seen: vec![], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, built: None, wide: None, reach: FAR, entries })
     }
     /// Is a piece that failed asked for once more? Not at once: a network that is gone for a moment is not back in a millisecond.
     fn again(&mut self, p: Piece) -> bool {
         let calls = self.calls;
         let t = self.tries.entry(p).or_default();
-        let Some(wait) = AGAIN_AT.get(t.0) else { self.tries.remove(&p); return false };
+        let Some(wait) = AGAIN_AT.get(t.0) else { *t = (AGAIN_AT.len() + 1, calls + ONCE_IN); self.dirty = true; return false };
         *t = (t.0 + 1, calls + wait);
         self.dirty = true;
         true
@@ -331,7 +344,7 @@ impl Site {
     pub fn forgive(&mut self) {
         // (a piece of a large map that could not be read is taken for an empty one)
         if let Some(c) = &mut self.cells { let b = &self.broken; c.have.retain(|k, _| !b.contains_key(&(k.0 as u32, k.1 as u32))) }
-        self.broken.clear(); self.tries.clear(); self.past.here.retain(|_, l| l.is_some()); (self.dirty, self.changes) = (true, self.changes + 1)
+        self.broken.clear(); self.past.broken.clear(); self.tries.clear(); self.past.here.retain(|_, l| l.is_some()); (self.dirty, self.changes) = (true, self.changes + 1)
     }
     /// how many of the tiles are here, and as fine as they get, that somebody at a place has about them, and how many there are to be
     pub fn come(&self, x: f64, z: f64) -> [usize; 2] { self.off(x, z, FINE).fold([0, 0], |[a, b], (k, _)| [a + usize::from(self.tiles.get(&k).is_some_and(|t| t.fine)), b + 1]) }
@@ -351,6 +364,8 @@ impl Site {
     pub fn last(&self) -> [f64; 2] { self.last }
     /// what the map can have
     pub fn count(&self) -> usize { self.entries.len() }
+    /// why pieces of the ground are missing, the map's own and what is past it
+    pub fn lacks(&self) -> impl Iterator<Item = &String> { self.broken.values().chain(self.past.broken.values()) }
     /// A new budget; one that is nearly the old one changes nothing.
     pub fn allow(&mut self, b: Budget) {
         let near = |a: u64, b: u64| a.abs_diff(b) <= a / 50;
@@ -394,7 +409,7 @@ impl Site {
         let most = [self.budget.here, self.budget.card].map(|b| b as f64 * part);
         let mut sum = [0.0; 2];
         for (d, k) in order {
-            let w = self.scale.of((*k, *d < FINE));
+            let w = self.scale.of((*k, self.close(&self.entries[k]) < FINE || self.tiles.get(k).is_some_and(|t| t.fine)));
             for i in 0..2 { sum[i] += w[i] as f64 + [more, 0.0][i] }
             if *d >= FINE + SLACK && (sum[0] > most[0] || sum[1] > most[1]) { return *d }
         }
@@ -403,16 +418,15 @@ impl Site {
     /// tiles asked for and not here yet
     pub fn waiting(&self) -> usize { self.abreast() + self.todo.len() }
     fn abreast(&self) -> usize { self.out.len() + self.past.out.len() + self.cells.as_ref().map_or(0, |c| c.out.len()) }
-    /// m: how far off a tile was from where the ground was last asked for; and whether, some time later, that place has been left for good
+    /// m: how soon a tile is wanted by whoever looks (`Look::soon`); and whether, some time later, that place has been left for good
     pub fn far(&self, k: Key) -> (f64, impl Fn() -> bool + Send + use<>) {
-        let (d, m) = self.entries.get(&k).map_or((0.0, None), |e| (Self::away(e, self.last[0], self.last[1]), Some((e.mid, e.half))));
+        let (d, m) = self.entries.get(&k).map_or((0.0, None), |e| (self.soon(e), Some((e.mid, e.half))));
         let left = m.map(|(mid, half)| self.here.left(mid, half));
         (d, move || left.as_ref().is_some_and(|l| l()))
     }
-    /// the tiles there are, the nearest to where it was last asked for first
+    /// the tiles there are, those that are wanted soonest first
     pub fn nearest(&self) -> Vec<&Arc<Tile>> {
-        let [x, z] = self.last;
-        let mut v: Vec<_> = self.tiles.iter().map(|(k, t)| (Self::away(&self.entries[k], x, z), t)).collect();
+        let mut v: Vec<_> = self.tiles.iter().map(|(k, t)| (self.soon(&self.entries[k]), t)).collect();
         v.sort_by(|a, b| a.0.total_cmp(&b.0));
         v.into_iter().map(|t| t.1).collect()
     }
@@ -461,10 +475,28 @@ impl Site {
     /// is what lies there still being put together? Until it is, the roads are those of the place before
     pub fn laying(&self) -> bool { self.cells.as_ref().is_some_and(|c| c.making) }
     fn away(e: &Entry, x: f64, z: f64) -> f64 { square(e.mid, e.half, x, z) }
-    /// Takes in what has arrived, asks for what is missing round a place, nearest first, and lets go of
-    /// what is far. True if the tiles changed.
+    /// how soon anybody wants it, and anybody who has a use for the finest
+    fn soon(&self, e: &Entry) -> f64 { self.looks.iter().map(|l| l.soon(e.mid, e.half)).fold(f64::INFINITY, f64::min) }
+    fn close(&self, e: &Entry) -> f64 { self.looks.iter().filter(|l| self.waits || l.speed() < FAST).map(|l| l.soon(e.mid, e.half)).fold(f64::INFINITY, f64::min) }
+    /// who looks, as they were last asked for: the player first
+    pub fn looks(&self) -> &[Look] { &self.looks }
+    /// how high over the ground the player looks from
+    pub fn high(&mut self, up: f64) { self.looks[0].up = up }
+    /// The same for the player alone; how fast they go is seen from where they were before (`now`).
     pub fn stream(&mut self, x: f64, z: f64) -> bool {
-        self.here.set(x, z);
+        let (was, dt) = (self.looks[0], self.now - self.then);
+        let by = [x - was.at[0], z - was.at[1]];
+        let vel = if dt <= 0.0 { if by == [0.0; 2] { was.vel } else { [0.0; 2] } } else { let v = by.map(|b| b / dt); if v[0].hypot(v[1]) < PUT { v } else { [0.0; 2] } };
+        self.stream_for(&[Look { at: [x, z], up: was.up, vel }])
+    }
+    /// Takes in what has arrived, asks for what is missing round all who look, what any of them wants soonest first, and lets go of
+    /// what is far from all. The first is the player: what lies about them and the streets there are theirs. True if the tiles changed.
+    pub fn stream_for(&mut self, by: &[Look]) -> bool {
+        let Some(&Look { at: [x, z], .. }) = by.first() else { return false };
+        self.looks.clear();
+        self.looks.extend(by);
+        self.then = self.now;
+        self.here.set(by);
         self.calls = self.calls.wrapping_add(1);
         self.dirty |= self.tries.values().any(|t| t.1 == self.calls);
         let mut changed = false;
@@ -473,24 +505,31 @@ impl Site {
         if self.cells.is_some() { self.lay(x, z) }
         // nothing has come and nobody has gone anywhere; or a little has come, and more is about to
         self.asked += 1;
-        if self.quiet.is_some_and(|q| { let far = (q[0] - x).abs().max((q[1] - z).abs()); far < 4.0 && !self.dirty || far < 32.0 && self.asked < LULL && self.waiting() > 3 }) { self.feed(); return changed }
+        let far = self.quiet.as_ref().filter(|q| q.len() == by.len()).map(|q| q.iter().zip(by).map(|(a, b)| (0..2).map(|i| (a.at[i] - b.at[i]).abs().max((a.vel[i] - b.vel[i]).abs() / 4.0)).fold(0.0, f64::max)).fold(0.0, f64::max));
+        if far.is_some_and(|far| far < 4.0 && !self.dirty || far < 32.0 && self.asked < LULL && self.waiting() > 3) { self.feed(); return changed }
         if self.dirty { self.sea_at = None }
         self.look_for_sea(x, z);
-        (self.quiet, self.last, self.dirty, self.asked) = (Some([x, z]), [x, z], false, 0);
-        let mut order: Vec<(f64, Key)> = self.entries.iter().map(|(k, e)| (Self::away(e, x, z), *k)).filter(|o| o.0 < FAR + SLACK).collect();
+        (self.quiet, self.last, self.dirty, self.asked) = (Some(by.to_vec()), [x, z], false, 0);
+        let mut order: Vec<(f64, Key)> = self.entries.iter().map(|(k, e)| (self.soon(e), *k)).filter(|o| o.0 < FAR + SLACK).collect();
         order.sort_by(|a, b| a.0.total_cmp(&b.0));
         // (more is kept than is asked for, so that nothing at the edge comes and goes)
         let (keep, reach) = (self.within(&order, 1.0).min(FAR + SLACK), self.within(&order, 0.88).min(FAR));
         self.reach = reach;
-        self.tiles.retain(|k, _| { let keep = Self::away(&self.entries[k], x, z) < keep; changed |= !keep; keep });
+        self.refused = order.iter().filter(|o| o.0 >= reach && o.0 < FAR).count();
+        let gone: Vec<(Key, f64)> = self.tiles.keys().map(|k| (*k, self.soon(&self.entries[k]))).filter(|o| o.1 >= keep).collect();
+        self.thrown += gone.iter().filter(|o| o.1 < FAR).count() as u64;
+        changed |= !gone.is_empty();
+        for (k, _) in gone { self.tiles.remove(&k); }
         if self.flat.len() != self.tiles.len() { self.flatten() }
         let mut todo: Vec<Ask> = order.iter().filter_map(|&(d, ref k)| {
             let have = self.tiles.get(k).map(|t| t.fine);
-            let fine = d < if have == Some(true) { FINE + SLACK } else { FINE };
-            (d < reach && have != Some(fine) && !self.broken.contains_key(k) && !self.out.contains(&(*k, fine)) && !self.rests(Piece::Tile(*k))).then_some(Ask::Tile((*k, fine), d))
+            let near = self.close(&self.entries[k]);
+            // (what is fine already is not made again for somebody who is only fast)
+            let fine = near < if have == Some(true) { FINE + SLACK } else { FINE } || have == Some(true) && near == f64::INFINITY;
+            (d < reach && have != Some(fine) && !self.out.contains(&(*k, fine)) && !self.rests(Piece::Tile(*k))).then_some(Ask::Tile((*k, fine), d))
         }).collect();
         self.pieces_for(&order, reach, &mut todo);
-        self.go_on(&order, x, z, &mut todo);
+        self.go_on(&order, &mut todo);
         let off = |a: &Ask| match a { Ask::Tile(_, d) | Ask::Cell(_, _, d) | Ask::Lie(_, d) => *d };
         todo.sort_by(|a, b| off(a).total_cmp(&off(b)));
         self.todo = todo.into();
@@ -528,13 +567,14 @@ impl Site {
         }
     }
     /// Which of the ground past the map's own is near, and what of it is to be asked for.
-    fn go_on(&mut self, order: &[(f64, Key)], x: f64, z: f64, todo: &mut Vec<Ask>) {
-        let Site { past: p, outer, entries, tiles, broken, tries, calls, .. } = self;
+    fn go_on(&mut self, order: &[(f64, Key)], todo: &mut Vec<Ask>) {
+        let Site { past: p, outer, entries, tiles, broken, tries, calls, looks, .. } = self;
         // (a tile at the edge of the map waits for what lies past it: it is made to meet that)
         let mut first: BTreeMap<Id, f64> = BTreeMap::new();
         todo.retain(|a| { let Ask::Tile((k, _), d) = a else { return true }; let mut all = true; for (_, i) in &entries[k].seam { if !p.here.contains_key(i) { all = false; let o = first.entry(*i).or_insert(*d); *o = o.min(*d) } } all });
-        let near: Vec<(Id, f64)> = p.rim.iter().map(|i| { let t = &outer.tiles[i]; (*i, square(t.mid, t.half, x, z)) }).filter(|o| o.1 < ON).collect();
-        p.here.retain(|i, _| { let t = &outer.tiles[i]; square(t.mid, t.half, x, z) < FAR * 1.3 });
+        let soon = |mid: [f64; 2], half: f64| looks.iter().map(|l| l.soon(mid, half)).fold(f64::INFINITY, f64::min);
+        let near: Vec<(Id, f64)> = p.rim.iter().map(|i| { let t = &outer.tiles[i]; (*i, soon(t.mid, t.half)) }).filter(|o| o.1 < ON).collect();
+        p.here.retain(|i, _| { let t = &outer.tiles[i]; soon(t.mid, t.half) < FAR * 1.3 });
         p.near = near.iter().map(|(i, _)| { let t = &outer.tiles[i]; (t.mid, t.half, p.here.get(i).cloned()) }).collect();
         p.own = order.iter().filter(|(d, k)| *d < ON && !tiles.contains_key(k) && !broken.contains_key(k)).map(|(_, k)| (entries[k].mid, entries[k].half)).collect();
         for (i, d) in near { if !p.here.contains_key(&i) { first.entry(i).or_insert(d); } }
@@ -543,7 +583,7 @@ impl Site {
     fn beneath(&self, x: f64, z: f64) -> Under {
         let on = |mid: [f64; 2], half: f64| square(mid, half + askew(half), x, z) == 0.0;
         // (so far off nothing is known of what is here)
-        if (x - self.last[0]).abs().max((z - self.last[1]).abs()) > ON { return if self.land(x, z) { Under::Coming } else { Under::Nothing } }
+        if self.looks.iter().all(|l| (x - l.at[0]).abs().max((z - l.at[1]).abs()) > ON) { return if self.land(x, z) { Under::Coming } else { Under::Nothing } }
         if self.past.own.iter().any(|o| on(o.0, o.1)) { return Under::Coming }
         for (mid, half, lie) in &self.past.near {
             if !on(*mid, *half) { continue }
@@ -560,14 +600,14 @@ impl Site {
         let Some(c) = &mut self.cells else { return };
         let (mut want, mut list) = (BTreeMap::new(), vec![]);
         for (d, k) in order.iter().filter(|o| o.0 < reach || self.tiles.contains_key(&o.1)) {
-            let whole = *d < FINE || self.tiles.get(k).is_some_and(|t| t.fine);
+            let whole = self.looks.iter().any(|l| (self.waits || l.speed() < FAST) && l.soon(self.entries[k].mid, self.entries[k].half) < FINE) || self.tiles.get(k).is_some_and(|t| t.fine);
             let (lo, hi) = Self::round(&self.entries[k]);
             for cell in c.over(lo, hi) { let w = want.entry(cell).or_insert_with(|| { list.push((cell, *d)); false }); *w |= whole }
         }
         c.have.retain(|k, _| want.contains_key(k));
         for (k, d) in list {
-            let whole = want[&k];
-            if self.tries.get(&Piece::Cell(k)).is_some_and(|t| t.1 > self.calls) || c.out.contains(&k) || c.have.get(&k).is_some_and(|p| p.whole || !whole) { continue }
+            let whole = want[&k] || self.broken.contains_key(&(k.0 as u32, k.1 as u32));
+            if self.tries.get(&Piece::Cell(k)).is_some_and(|t| t.1 > self.calls) || c.out.contains(&k) || c.have.get(&k).is_some_and(|p| p.whole || !whole) && !self.tries.contains_key(&Piece::Cell(k)) { continue }
             // (before the tile, which is of no use without it)
             // and before everything what the plan of this place is made of: it says where a road is and a wall
             let half = c.size / 2.0;
@@ -617,16 +657,17 @@ impl Site {
     fn take(&mut self, g: Ground) -> bool {
         // what failed is asked for again a few times before it is broken
         match &g {
-            Ground::Tile(j, r) => if r.is_ok() { self.tries.remove(&Piece::Tile(j.0)); } else if self.again(Piece::Tile(j.0)) { self.out.remove(j); return false },
-            Ground::Cell(k, _, r) => if r.is_ok() { self.tries.remove(&Piece::Cell(*k)); } else if self.again(Piece::Cell(*k)) { if let Some(c) = &mut self.cells { c.out.remove(k); } return false },
-            Ground::Lie(i, r) => if r.is_ok() { self.tries.remove(&Piece::Lie(*i)); } else if self.again(Piece::Lie(*i)) { self.past.out.remove(i); return false },
+            Ground::Tile(j, r) => if r.is_ok() { self.tries.remove(&Piece::Tile(j.0)); self.broken.remove(&j.0); } else if self.again(Piece::Tile(j.0)) { self.out.remove(j); return false },
+            Ground::Cell(k, _, r) => if r.is_ok() { self.tries.remove(&Piece::Cell(*k)); self.broken.remove(&(k.0 as u32, k.1 as u32)); } else if self.again(Piece::Cell(*k)) { if let Some(c) = &mut self.cells { c.out.remove(k); } return false },
+            Ground::Lie(i, r) => if r.is_ok() { self.tries.remove(&Piece::Lie(*i)); self.past.broken.remove(i); } else if self.again(Piece::Lie(*i)) { self.past.out.remove(i); return false },
             _ => {}
         }
         let (job, r) = match (g, &mut self.cells) {
             (Ground::Tile(job, r), _) => (job, r),
             (Ground::Cell(k, whole, r), Some(c)) => {
                 c.out.remove(&k);
-                // (one that cannot be read is empty from now on, and not asked for again)
+                if r.is_err() && c.have.get(&k).is_some_and(|p| p.whole) { return false }
+                // (one that cannot be read is empty until it can be)
                 let p = r.unwrap_or_else(|e| { self.broken.insert((k.0 as u32, k.1 as u32), e); Part { whole: true, ..Part::default() } });
                 if whole || !c.have.get(&k).is_some_and(|p| p.whole) { c.have.insert(k, Arc::new(p)); }
                 return true;
@@ -634,7 +675,7 @@ impl Site {
             (Ground::Near(p, w, b), Some(c)) => { (c.making, c.laid) = (false, true); (self.plan, self.water, self.beds) = (p, w, b); return true }
             (Ground::Spots(k, s), _) => { self.spots.push((k, s)); return false }
             (Ground::Left(t, k), c) => { if let Some(t) = t { self.out.remove(&t); } if let (Some(c), Some(k)) = (c, k) { c.out.remove(&k); } self.dirty = true; return false }
-            (Ground::Lie(i, l), _) => { self.past.out.remove(&i); if let Err(e) = &l { self.broken.insert((i.1, i.2), format!("past the map: {e}")); } self.past.here.insert(i, l.ok().map(Arc::new)); self.changes += 1; self.near_again(); return true }
+            (Ground::Lie(i, l), _) => { self.past.out.remove(&i); if let Err(e) = &l { self.past.broken.insert(i, format!("past the map: {e}")); } self.past.here.insert(i, l.ok().map(Arc::new)); self.changes += 1; self.near_again(); return true }
             (Ground::Net(t, f, w), Some(c)) => { c.netting = false; (self.fresh, self.built, self.wide) = (Some(t), Some(f), Some(w)); return false }
             _ => return false,
         };
@@ -645,7 +686,8 @@ impl Site {
         }
     }
     /// waits for everything that was asked for, where one can wait
-    pub fn settle(&mut self, x: f64, z: f64) {
+    pub fn settle(&mut self, x: f64, z: f64) { self.waits = true; self.come_to(x, z); self.waits = false }
+    fn come_to(&mut self, x: f64, z: f64) {
         self.asked = LULL;
         self.stream(x, z);
         loop {
@@ -653,13 +695,17 @@ impl Site {
             // (what has come may have more to be made of it)
             (self.asked, self.dirty) = (LULL, true);
             // (and who can wait has no use for a pause)
-            for t in self.tries.values_mut() { t.1 = 0 }
+            for t in self.tries.values_mut().filter(|t| t.0 <= AGAIN_AT.len()) { t.1 = 0 }
             self.stream(x, z);
             if self.waiting() == 0 && self.cells.as_ref().is_none_or(|c| !c.making && !c.netting) { return }
         }
     }
     /// The map's own ground, and past it what was baked round it.
     pub fn ground(&self, x: f64, z: f64) -> Option<f64> { self.bare(x, z).map(|h| self.beds.carve(x, z, h)).or_else(|| match self.beneath(x, z) { Under::Ground(h) => Some(h), _ => None }) }
+    /// is the map's own ground there, and here?
+    pub fn own(&self, x: f64, z: f64) -> bool { self.bare(x, z).is_some() }
+    /// How high the far ground is that is drawn at a place past the map's own: what lies there may be on its way still, or be finer than what is drawn.
+    pub fn floor(&self, x: f64, z: f64) -> Option<f64> { self.seen.iter().filter(|(mid, half, _)| square(*mid, half + askew(*half), x, z) == 0.0).find_map(|(_, _, l)| l.height(x, z)) }
     /// the map's own, without its streams
     fn bare(&self, x: f64, z: f64) -> Option<f64> {
         // the fine tiles first: where a coarse one overlaps, the fine one is what is drawn

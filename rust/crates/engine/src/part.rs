@@ -73,7 +73,7 @@ const KINDS: &[(&str, bool, &[&str])] = &[
     ("branches", false, &["id", "name", "ref", "ident", "highway", "lanes", "oneway", "circle", "length_m", "coords", "segments", "elev_s", "under_s", "junctions", "dead_ends"]),
     ("buildings", false, &["ring", "tags", "rect", "area_m2", "height_m", "height_src", "roof"]),
     ("intersections", false, &["list"]),
-    ("driveways", true, &["service", "width_m", "coords"]), ("stubs", true, &["service", "width_m", "coords"]), ("sidewalks", true, TRAIL),
+    ("driveways", true, &["service", "width_m", "coords"]), ("stubs", false, &["highway", "name", "lanes", "oneway", "service", "width_m", "coords"]), ("sidewalks", true, TRAIL),
     ("landuse", true, &["class", "crop", "ring"]), ("parking", true, &["kind", "surface", "ring", "holes"]), ("trails", true, TRAIL), ("rail", true, TRAIL), ("water", false, &["lines", "areas"]), ("power", false, &["lines", "supports"]),
     ("pois", false, &["kind", "name", "x", "y"]), ("street", true, &["kind", "x", "y", "tags"]), ("barriers", true, &["kind", "height_m", "material", "coords"]), ("signals", true, &["masts", "signs"]),
 ];
@@ -86,6 +86,9 @@ impl Part {
         let way = |name: &str, half: f64, marked: bool| Some(Arc::new(Road { name: name.into(), line: line(b)?, half, marked, ..Road::default() }));
         match kind {
             "branches" => self.roads.extend(line(b).map(|l| { let mut r = road(b, l); up.of(b, &mut r); Arc::new(r) })),
+            // (a track is no street: it stays the lane it is)
+            "stubs" if b["highway"].as_str().is_some_and(|h| h != "track" && h != "service") => self.roads.extend(line(b).map(|l| Arc::new(stub(b, l)))),
+            "stubs" if !self.whole => {}
             "driveways" | "stubs" => self.paths.extend(way(b["service"].as_str().unwrap_or(""), b["width_m"].as_f64().unwrap_or(3.6) / 2.0 + 0.4, false)),
             "sidewalks" if matches!(b["kind"].as_str(), Some("sidewalk" | "crossing") | None) => self.walks.extend(way(b["kind"].as_str().unwrap_or(""), b["width_m"].as_f64().unwrap_or(1.5) / 2.0, b["marked"] == true)),
             "sidewalks" | "trails" | "rail" => self.trails.extend(trail(b, kind == "rail").map(Arc::new)),
@@ -109,7 +112,8 @@ impl Part {
         let mut roads = m["branches"].as_array().cloned().unwrap_or_default();
         meet(&mut roads, &m["intersections"]["list"], &up.main);
         for b in &mut roads { feet.say(b); p.take("branches", b, up) }
-        for (k, ..) in KINDS[1..].iter().filter(|k| k.0 != "sidewalks") { match &m[*k] { Value::Array(a) => for b in a { p.take(k, b, up) }, Value::Null => {} o if *k != "intersections" => p.take(k, o, up), _ => {} } }
+        for b in m["stubs"].as_array().into_iter().flatten() { let mut b = b.clone(); feet.say(&mut b); p.take("stubs", &b, up) }
+        for (k, ..) in KINDS[1..].iter().filter(|k| k.0 != "sidewalks" && k.0 != "stubs") { match &m[*k] { Value::Array(a) => for b in a { p.take(k, b, up) }, Value::Null => {} o if *k != "intersections" => p.take(k, o, up), _ => {} } }
         p.stood.take("names", &m["intersections"]);
         p.stops.extend(stops(&m["intersections"]["list"]));
         p
@@ -120,7 +124,7 @@ impl Part {
         let mut j = Json { b: bytes, i: 0 };
         let mut done = 0;
         // (roads are bent to each other, and wait until all of them are here)
-        let (mut roads, mut crossings) = (vec![], Value::Null);
+        let (mut roads, mut stubs, mut crossings) = (vec![], vec![], Value::Null);
         j.want(b'{')?;
         while let Some(key) = j.key()? {
             let Some((kind, _, keys)) = KINDS.iter().find(|k| k.0 == key && (whole || !k.1)) else { j.skip()?; if j.i - done > READ { done = j.i; breath().await } continue };
@@ -128,7 +132,7 @@ impl Part {
                 j.want(b'[')?;
                 while j.item()? {
                     let b = j.pick(keys)?;
-                    if *kind == "branches" { roads.push(b) } else { p.take(kind, &b, up) }
+                    if *kind == "branches" { roads.push(b) } else if *kind == "stubs" { stubs.push(b) } else { p.take(kind, &b, up) }
                     if j.i - done > READ { done = j.i; breath().await }
                 }
             } else { let mut b = j.pick(keys)?; p.take(kind, &b, up); if *kind == "intersections" { crossings = b["list"].take() } done = j.i; breath().await }
@@ -138,6 +142,7 @@ impl Part {
         let feet = Footways::of(p.walks.iter());
         breath().await;
         for (i, b) in roads.iter_mut().enumerate() { feet.say(b); p.take("branches", b, up); if i % 16 == 15 { breath().await } }
+        for (i, b) in stubs.iter_mut().enumerate() { feet.say(b); p.take("stubs", b, up); if i % 16 == 15 { breath().await } }
         Ok(p)
     }
     /// bytes it holds, nearly
@@ -150,6 +155,15 @@ impl Part {
 /// bytes that are read between two breaths: a millisecond of a slow machine
 const READ: usize = 40_000;
 
+/// m: the bake follows a way it has no road for only this far from where it meets one, and then cuts it. A shorter one is all there.
+const CUT: f64 = 59.0;
+/// A street the bake has only as what comes off another: too short to be a road of its own, or not asked for. It is as wide as any of its
+/// class, with its kerbs, and where all of it is there it may have a round end.
+fn stub(b: &Value, line: Vec<P>) -> Road {
+    let r = road(b, line);
+    let ends = if r.length() < CUT { crate::ends::both(&r) } else { vec![] };
+    Road { id: format!("stub:{:.1},{:.1}", r.line[0][0], r.line[0][1]), stub: true, ends, ..r }
+}
 /// what a trail is made of (`trailPaving` of world/trail.ts), or a railway: that is its `name`. What nobody has said anything of is earth: it is nearly always the wild one.
 fn trail(b: &Value, rail: bool) -> Option<Road> {
     let line = line(b)?;
@@ -280,7 +294,7 @@ mod tests {
         ("read elsewhere: site.rs, meet.rs, bridge.rs, the map and its credits", &["spine", "layers", "world", "vt", "frame", "bbox", "lidar", "photos", "geology", "junctions", "structures", "branches.structures", "surface"]),
         ("the game in the browser has a use for it, and this engine has none so far (docs/dev/rust-parity.md)", &[
             "branches.end_lanes", "branches.fork_lanes", "branches.over_s", "branches.surface", "buildings.holes", "driveways.surface", "landuse_area", "parking.access", "street.h_m", "signals.bars", "intersections.paint", "sidewalk_zones",
-            "stubs.highway", "stubs.lanes", "stubs.name", "stubs.oneway", "crossings", "masts", "walls", "rock", "cuts", "flora",
+            "crossings", "masts", "walls", "rock", "cuts", "flora",
         ]),
     ];
     fn squares(map: &str) -> Vec<String> {
@@ -303,7 +317,7 @@ mod tests {
                 let t = m.to_string();
                 let (a, b) = (read(&t, true).unwrap(), Part::of(&m, &Bridges::default()));
                 files += 1;
-                ends += a.roads.iter().map(|r| r.ends.len()).sum::<usize>();
+                ends += a.roads.iter().filter(|r| !r.stub).map(|r| r.ends.len()).sum::<usize>();
                 let houses = |p: &Part| p.buildings.iter().map(|b| format!("{:?} {:?}", Building { tags: Default::default(), ..(**b).clone() }, b.tags.iter().collect::<std::collections::BTreeMap<_, _>>())).collect::<String>();
                 // (in whatever order the kinds come; the junctions of a map in one piece are read by `network_of`)
                 let stands = |p: &Part| { let mut s: Vec<_> = p.stood.stands.iter().map(|s| format!("{s:?}")).collect(); s.sort(); s.concat() };
