@@ -1,6 +1,6 @@
 //! What is written over the picture. The frame of it is the web game's (`ui/gamehud.ts`): everything stands round the small map, and nothing
 //! else is there until it matters.
-use crate::{letters::{Pen, SHEET}, map::corner, menu, Words};
+use crate::{letters::{Pen, SHEET}, map::corner, menu, style::{self, Brush}, Words};
 use piedmont_core::Long;
 use piedmont_engine::{modes::row::Medium, World};
 use piedmont_render::{Letters, Rect};
@@ -19,7 +19,8 @@ pub fn with<T>(w: &World, words: Option<&Words>, size: [u32; 2], f: impl FnOnce(
 
 type Ink = [f32; 3];
 const WHITE: Ink = [0.95, 0.95, 0.92];
-const SAND: Ink = [0.95, 0.72, 0.3];
+/// (the one bright colour of `style`)
+const SAND: Ink = [1.0, 0.558, 0.033];
 const DIM: Ink = [0.55, 0.6, 0.62];
 const DARK: [f32; 4] = [0.01, 0.015, 0.02, 0.6];
 /// in units of `dot`: a letter's size, from a line's top to where its letters stand, from one line to the next, and how much of the strip is beside the letters
@@ -32,7 +33,7 @@ impl Page<'_> {
     /// whole dots of the picture, so that no edge is a blur
     fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, ink: [f32; 4]) {
         let ([sx, sy], [x, y, r, b]) = (self.size, [x, y, x + w, y + h].map(f32::round));
-        self.out.push(Rect { at: [x / sx, y / sy, (r - x) / sx, (b - y) / sy], ink, uv: [0.0; 4] })
+        self.out.push(Rect { at: [x / sx, y / sy, (r - x) / sx, (b - y) / sy], ink, uv: [r - x, b - y, 0.0, 0.0], shape: [0.0; 4] })
     }
     fn wide(&self, s: &str, bold: bool) -> f32 { self.pen.wide(s, bold, EM * self.dot) }
     /// `y`: the top of the line; gives back where it ends
@@ -41,7 +42,7 @@ impl Page<'_> {
         let (foot, [sx, sy]) = (foot.round(), self.size);
         for c in s.chars() {
             let (cut, next) = self.pen.put(c, bold, em, x);
-            if let Some((c, at)) = cut { let [w, h] = c.size.map(f32::from); self.out.push(Rect { at: [(at + c.off[0]) / sx, (foot + c.off[1]) / sy, w / sx, h / sy], ink, uv: [f32::from(c.from[0]), f32::from(c.from[1]), w, h] }) }
+            if let Some((c, at)) = cut { let [w, h] = c.size.map(f32::from); self.out.push(Rect { at: [(at + c.off[0]) / sx, (foot + c.off[1]) / sy, w / sx, h / sy], ink, uv: [f32::from(c.from[0]), f32::from(c.from[1]), w, h], shape: [0.0; 4] }) }
             x = next
         }
         x
@@ -52,12 +53,18 @@ impl Page<'_> {
         for (i, j) in [(by, 0.0), (-by, 0.0), (0.0, by), (0.0, -by)] { self.at(x + i, foot + j, s, [0.0, 0.0, 0.0, 0.5], bold, em); }
         self.at(x, foot, s, [ink[0], ink[1], ink[2], 1.0], bold, em)
     }
+    /// the same, as much of it as `k`
+    fn faint(&mut self, x: f32, foot: f32, s: &str, k: f32, bold: bool, em: f32) {
+        let by = (0.55 * self.dot).round().max(1.0);
+        for (i, j) in [(by, 0.0), (-by, 0.0), (0.0, by), (0.0, -by)] { self.at(x + i, foot + j, s, [0.0, 0.0, 0.0, 0.5 * k], bold, em); }
+        self.at(x, foot, s, [WHITE[0], WHITE[1], WHITE[2], k], bold, em);
+    }
     /// a dark strip behind a line that is so wide
     fn strip(&mut self, x: f32, y: f32, wide: f32) { let d = self.dot; self.rect(x - SIDE * d, y - 2.0 * d, wide + 2.0 * SIDE * d, STEP * d, DARK) }
     /// a line on a strip of its own
     fn line(&mut self, x: f32, y: f32, s: &str, ink: Ink, bold: bool) { let w = self.wide(s, bold); self.strip(x, y, w); self.text(x, y, s, ink, bold); }
-    /// the same, in the middle of the picture
-    fn amid(&mut self, y: f32, s: &str, ink: Ink) { let x = (self.size[0] - self.wide(s, true)) / 2.0; self.line(x, y, s, ink, true) }
+    /// a board with a line in the middle of the picture, that far down
+    fn amid(&mut self, part: f32, key: &str, s: &str, tone: style::Tone, great: bool) { style::pill(&mut Brush::new(&mut self.out, self.size, self.pen), part, key, s, tone, great) }
     /// as much of a line as there is room for
     fn cut(&self, s: &str, bold: bool, most: f32) -> String {
         if self.wide(s, bold) <= most { return s.into() }
@@ -77,7 +84,7 @@ impl Page<'_> {
 }
 /// What the next picture has to know of this one: the words of the job in hand, and until when its list stands open.
 #[derive(Default)]
-struct Mind { words: String, until: f64, /** the same for health, for breath and for what is in the hand; and what that was */ health: f64, breath: f64, hand: f64, has: String }
+struct Mind { words: String, until: f64, /** the same for health, for breath and for what is in the hand; and what that was */ health: f64, breath: f64, hand: f64, has: String, /** what a race and a way put on the picture */ signs: crate::markers::signs::Signs, /** the way one gets about, its picture, and until when it is named */ way: Option<(String, Option<char>)>, named: f64 }
 /// letters about a thing to do that fit beside it
 const SHORT: usize = 14;
 /// s the list stands open when it has changed
@@ -85,6 +92,20 @@ const OPEN: f64 = 7.0;
 /// s the bars stay when they are full again, and the names of what is in the hand when nothing has come of it
 const BARS: f64 = 3.5;
 const HAND: f64 = 4.0;
+/// s a way to get about is named when it is another
+const NAMED: f64 = 1.9;
+/// The way to get about, with its picture, in the middle of the picture for a moment when it changes (`ui/modename.ts`).
+fn way(p: &mut Page, w: &World, mind: &mut Mind) {
+    let id = if w.fly.is_some() { "fly" } else { w.mode() };
+    if mind.way.as_ref().is_none_or(|m| m.0 != id) { if mind.way.is_some() { mind.named = w.time + NAMED } mind.way = Some((id.into(), crate::ways::now(w))) }
+    if !before(w, mind.named, NAMED) { return }
+    let (d, k) = (p.dot, ((mind.named - w.time) / 0.35).clamp(0.0, 1.0) as f32);
+    let (name, em, side) = (if w.fly.is_some() { "Free camera" } else { w.name() }, 17.0 * d, 34.0 * d);
+    let (mid, y) = (p.size[0] / 2.0, p.size[1] * 0.27);
+    if let Some(c) = mind.way.as_ref().and_then(|m| m.1) { p.faint(mid - side / 2.0, y, c.encode_utf8(&mut [0; 4]), k, false, side) }
+    let x = mid - p.pen.wide(name, true, em) / 2.0;
+    p.faint(x, y + 20.0 * d, name, k, true, em)
+}
 /// is it still before then? (a clock may have run past what it was set for: then it is a new world)
 fn before(w: &World, until: f64, long: f64) -> bool { w.time < until && until - w.time <= long + 1.0 }
 /// which of the eight ways an arrow points: `by` is 0 straight on and grows to the right
@@ -125,6 +146,8 @@ fn job(p: &mut Page, w: &World, mind: &mut Mind, [x, foot, wide]: [f32; 3]) {
             if long && mine { rows.extend(p.wrap(h, false, inside).into_iter().map(|l| (l, SAND, false))) }
         } }
     }
+    // (the arrow that lies in space says which way and how far: that is not written here as well)
+    let far = far.filter(|_| !mind.signs.arrow);
     let end = if let Some((_, far)) = &far { far.clone() } else { String::new() };
     let score = !b.score.is_empty() && b.score != title;
     if score && (!rows.is_empty() || far.is_some()) { rows.push((b.score.clone(), SAND, false)) }
@@ -148,7 +171,7 @@ fn job(p: &mut Page, w: &World, mind: &mut Mind, [x, foot, wide]: [f32; 3]) {
     p.text(x + wide - SIDE * d - w, y, &end, DIM, false);
 }
 /// Beside the map, on its lower edge: the street, how high and which way, on what, how fast and in what gear. Gives back the top of the next line over it.
-fn read(p: &mut Page, w: &World, words: &Words, x: f32, foot: f32) -> f32 {
+fn read(p: &mut Page, w: &World, words: &Words, pic: Option<char>, x: f32, foot: f32) -> f32 {
     let d = p.dot;
     if w.fly.is_some() || w.name().is_empty() { return foot - STEP * d }
     let (r, c, at) = (w.rider.as_ref(), w.car.as_ref().filter(|_| w.rider.is_none()), w.here());
@@ -167,14 +190,17 @@ fn read(p: &mut Page, w: &World, words: &Words, x: f32, foot: f32) -> f32 {
             let g = if c.is_some_and(|c| c.state.speed < -0.3) { "R".into() } else if gear > 0 { gear.to_string() } else { "N".into() };
             p.ink(end + 5.0 * d, y, &g, if hot > 0.93 { [1.0, 0.25, 0.16] } else { WHITE }, true, EM * d);
         }
-        y -= BIG * 0.86 * d
+        y -= BIG * 0.86 * d;
+        // what one is in or on, as a picture over how fast it is
+        if let Some(c) = pic { const PIC: f32 = 18.0; p.ink(x, y + 1.0 * d, c.encode_utf8(&mut [0; 4]), WHITE, false, PIC * d); y -= (PIC + 3.0) * d }
     }
     let mut tags: Vec<String> = if foot_ { vec![] } else { vec![w.name().into()] };
     if let Some(c) = c { if c.state.slide.abs() > 1.0 { tags.push("sliding".into()) } if c.state.airborne { tags.push("in the air".into()) } }
     if flies { if let Some(g) = w.level(at[0], at[2], at[1]) { tags.push(high(at[1] - g, 10.0) + " up") } }
     if w.paused { tags.push("paused".into()) }
     let road = w.site.as_ref().filter(|_| !flies && !w.hides("street-names")).and_then(|s| s.road_at(at[0], at[2], 20.0).map(|(r, off, ..)| (&s.roads[r], off))).filter(|(r, off)| *off < r.half + 3.0).map_or(String::new(), |(r, _)| r.name.clone());
-    let place = [(w.site.is_some() && !w.hides("height")).then(|| high(at[1], if flies { 10.0 } else { 1.0 })), (!w.hides("heading")).then(|| compass(f).into())].into_iter().flatten().collect::<Vec<String>>().join("   ");
+    // (the world is flat here and the ground falls away from it as the earth is round: forty kilometres out by more than a hundred metres)
+    let place = [(w.site.is_some() && !w.hides("height")).then(|| high(at[1] - piedmont_engine::water::fall(at[0], at[2]), if flies { 10.0 } else { 1.0 })), (!w.hides("heading")).then(|| compass(f).into())].into_iter().flatten().collect::<Vec<String>>().join("   ");
     for (s, bold) in [(tags.join("   "), false), (place, false), (road, true)] { if !s.is_empty() { p.ink(x, y, &s, WHITE, bold, EM * d); y -= STEP * d } }
     y - STEP * d
 }
@@ -232,7 +258,8 @@ fn page(w: &World, words: &Words, size: [u32; 2], pen: &mut Pen, mind: &mut Mind
     let (left, step) = (14.0 * dot, STEP * dot);
     let most = (p.size[0] - 2.0 * left).min(420.0 * dot);
     let b = &w.board;
-    if b.hidden || w.hides("hud") { menu(&mut p, w, words, size); return p.out }
+    // (the menu has the picture to itself)
+    if b.hidden || w.hides("hud") || words.menu.is_some_and(|m| m.open) { menu(&mut p, w, words); return p.out }
     let a = &w.aloft;
     if a.left > 0.0 && !a.name.is_empty() {
         let em = 26.0 * dot;
@@ -241,16 +268,19 @@ fn page(w: &World, words: &Words, size: [u32; 2], pen: &mut Pen, mind: &mut Mind
         p.ink(x, y, &a.name, WHITE, true, em);
     }
     if a.on {
-        if !a.hint.is_empty() { p.amid(p.size[1] * 0.88, &a.hint, WHITE) }
-        menu(&mut p, w, words, size);
+        if !a.hint.is_empty() { p.amid(0.88, "", &a.hint, style::INK, false) }
+        menu(&mut p, w, words);
         return p.out
     }
-    if let Some(e) = &b.end { p.amid(p.size[1] * 0.4, e, SAND) }
+    crate::markers::signs::draw(&mut Brush::new(&mut p.out, p.size, p.pen), w, &mut mind.signs);
+    if let Some(e) = &b.end { p.amid(0.4, "", e, style::ACCENT, true) }
     // the small map, if there is one: the job in hand stands on top of it, and what one drives, how fast and where beside it
     let map = (words.aside > 0.0 && w.site.is_some() && !w.hides("minimap")).then(|| corner(size).map(|v| v as f32));
     let aside = map.map_or(0.0, |m| m[0] + m[2]);
     let (x, low) = map.map_or((left, p.size[1] - 14.0 * dot), |m| (aside + 9.0 * dot, m[1] + m[3]));
-    let mut foot = read(&mut p, w, words, x, low);
+    way(&mut p, w, mind);
+    let pic = mind.way.as_ref().and_then(|m| m.1);
+    let mut foot = read(&mut p, w, words, pic, x, low);
     job(&mut p, w, mind, map.map_or([left, foot, 190.0 * dot], |m| [m[0], m[1] - 4.0 * dot, m[2].max(150.0 * dot)]));
     if map.is_none() { foot -= step * 1.5 }
     bars(&mut p, w, mind, map.map_or([left, low + 9.0 * dot, 150.0 * dot], |m| [m[0] + 5.0 * dot, m[1] + m[3] - 4.0 * dot, m[2] - 10.0 * dot]));
@@ -264,65 +294,24 @@ fn page(w: &World, words: &Words, size: [u32; 2], pen: &mut Pen, mind: &mut Mind
             let ink = if (i as f64) < part * N as f64 { [SAND[0], SAND[1], SAND[2], 1.0] } else { [0.02, 0.03, 0.04, 0.55] };
             p.rect((x + s * r - 1.5 * dot).round(), (y - c * r - 1.5 * dot).round(), 3.0 * dot, 3.0 * dot, ink)
         }
-        p.amid(y + r + 8.0 * dot, what, WHITE)
+        p.amid((y + r + 8.0 * dot) / p.size[1], "", what, style::INK, false)
     }
-    if let Some(t) = &b.prompt { p.amid(p.size[1] * 0.7, &format!("{}   {t}", menu::key_of(w, "enter")), SAND) }
+    if let Some(t) = &b.prompt { p.amid(0.7, &menu::key_of(w, "enter"), t, style::INK, false) }
     for l in words.news.iter().rev().take(4).flat_map(|n| { let mut v = p.wrap(n, false, (most - aside).max(120.0 * dot)); v.reverse(); v }).collect::<Vec<_>>() { p.line(x + SIDE * dot, foot, &l, WHITE, false); foot -= step }
     // all lines of the box are as wide as the widest, so that it is one box
     let wide = words.panel.iter().map(|l| p.wide(l, false)).fold(0.0, f32::max).min(most).ceil();
     let mut y = left;
     for l in words.panel { let (x, l) = (p.size[0] - left - wide, p.cut(l, false, most)); p.strip(x, y, wide); p.text(x, y, &l, WHITE, false); y += step }
     if let Some(m) = &b.menu {
-        let gap = 14.0 * dot;
-        let wide = m.rows.iter().map(|r| p.wide(&r.0, false) + p.wide(&r.1, false) + gap).chain([p.wide(&m.title, true), 150.0 * dot]).fold(0.0, f32::max).min(most).ceil();
-        let (x, mut y) = (p.size[0] - left - wide, p.size[1] * 0.25);
-        p.strip(x, y, wide);
-        let t = p.cut(&m.title, true, wide);
-        p.text(x, y, &t, SAND, true);
-        // (as many as there is room for, round the one that is chosen)
-        let room = ((p.size[1] * 0.6 / step) as usize).max(3);
-        let from = (m.at + 1).saturating_sub(room);
-        for (i, (l, d, can)) in m.rows.iter().enumerate().skip(from).take(room) {
-            y += step;
-            let ink = if i == m.at { SAND } else if *can { WHITE } else { DIM };
-            p.strip(x, y, wide);
-            if i == m.at { p.rect(x - SIDE * dot, y - 2.0 * dot, wide + 2.0 * SIDE * dot, step, [SAND[0], SAND[1], SAND[2], 0.1]) }
-            let (l, at) = (p.cut(l, false, wide - p.wide(d, false) - gap / 2.0), x + wide - p.wide(d, false));
-            p.text(x, y, &l, ink, false);
-            p.text(at, y, d, ink, false);
-        }
-        y += step;
-        p.strip(x, y, wide);
-        p.text(x, y, if m.depth > 0 { "A  choose     B  back" } else { "A  choose     B  close" }, DIM, false);
+        style::choices(&mut Brush::new(&mut p.out, p.size, p.pen), &m.title, &m.rows, m.at, m.depth > 0)
     }
-    menu(&mut p, w, words, size);
-    if let Some(m) = words.menu.filter(|m| m.turns()) { let (at, lines) = m.tuner.sheet(&m.now.tuning, size); sheet(&mut p, at, &lines) }
+    menu(&mut p, w, words);
+    if let Some(m) = words.menu.filter(|m| m.turns()) { let (at, s) = m.tuner.sheet(&m.now.tuning, size); style::sheet(&mut Brush::new(&mut p.out, p.size, p.pen), at, &s) }
     p.out
 }
-fn menu(p: &mut Page, w: &World, words: &Words, size: [u32; 2]) {
+fn menu(p: &mut Page, w: &World, words: &Words) {
     let Some(m) = words.menu.filter(|m| m.open) else { return };
-    p.rect(0.0, 0.0, p.size[0], p.size[1], [0.0, 0.0, 0.0, 0.35]);
-    sheet(p, m.place(size), &m.lines(w))
-}
-/// lines on a dark sheet: a place and a size in dots of the picture
-fn sheet(p: &mut Page, [x, y, wide, h]: [f32; 4], lines: &[menu::Line]) {
-    let dot = p.dot;
-    p.rect(x - 12.0 * dot, y - 10.0 * dot, wide + 24.0 * dot, h + 16.0 * dot, [0.008, 0.012, 0.016, 0.93]);
-    for (i, l) in lines.iter().enumerate() {
-        let at = y + i as f32 * menu::STEP * dot;
-        if l.on { p.rect(x - 6.0 * dot, at - 2.0 * dot, wide + 12.0 * dot, menu::STEP * dot, [SAND[0], SAND[1], SAND[2], 0.1]) }
-        let ink = if l.on || l.head { SAND } else { WHITE };
-        for (k, (from, s)) in l.cells.iter().enumerate() {
-            let from = x + from * dot;
-            // (up to the next one, or to the end)
-            let s = p.cut(s, l.head, x + l.cells.get(k + 1).map_or(wide, |n| n.0 * dot) - from);
-            p.text(from, at, &s, ink, l.head);
-        }
-        if let Some((from, part)) = l.bar {
-            const LONG: f32 = 120.0;
-            for (part, ink) in [(1.0, [1.0, 1.0, 1.0, 0.14]), (part, [ink[0], ink[1], ink[2], 1.0])] { p.rect(x + from * dot, at + 3.0 * dot, LONG * part * dot, 3.0 * dot, ink) }
-        }
-    }
+    m.draw(&mut Brush::new(&mut p.out, p.size, p.pen), w)
 }
 
 #[cfg(test)]

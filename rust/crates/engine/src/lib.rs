@@ -6,7 +6,10 @@ pub use rapier3d;
 pub use piedmont_make as make;
 pub mod zones;
 pub mod points;
+pub mod legs;
 pub mod level;
+pub mod hunt;
+pub mod moorings;
 pub mod armout;
 pub mod arms;
 pub mod doors;
@@ -198,7 +201,7 @@ impl World {
 
     /// everybody in here with numbers to be turned
     pub fn tuned(&mut self, f: &mut dyn FnMut(&mut dyn piedmont_tune::Tuned)) {
-        f(&mut self.weather.falling); f(&mut self.weather.clouds); f(&mut self.camera.chase); f(&mut self.flying); f(&mut self.people); f(&mut self.arms); f(&mut self.solid.wreck.numbers); f(&mut self.physics);
+        f(&mut self.weather.falling); f(&mut self.weather.clouds); f(&mut self.camera.chase); f(&mut self.flying); f(&mut self.people); f(&mut self.arms); f(&mut self.solid.wreck.numbers); f(&mut self.standing); f(&mut self.physics);
         if let Some(t) = &mut self.traffic { f(&mut t.driving) }
         if let (Some(car), Some(def)) = (&mut self.car, &self.car_def) { f(&mut handling::Handling { car, physics: &mut self.physics, own: &def.profile }) }
     }
@@ -397,6 +400,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
     r.add("races", 60, Rate::Frame, race::tick)?;
     r.add("stunts.build", 61, Rate::Frame, stunts::build)?;
     r.add("level", 62, Rate::Frame, level::tick)?;
+    r.add("moorings", 63, Rate::Frame, moorings::tick)?;
     r.add("looks", 880, Rate::Frame, |w, dt| if !w.paused { w.looks_on(dt) })?;
     r.add("wake", 890, Rate::Frame, |w, dt| if !w.paused { wake::tick(w, dt) })?;
     r.add("weather.tick", 900, Rate::Frame, |w, dt| { let (at, dt) = (w.camera.eye, if w.paused { 0.0 } else { dt }); w.weather.tick(w.date, dt, [at[0], at[2]], w.time); if let Some(s) = &mut w.site { s.waves.tick(weather::wind_at(&w.weather.air, 10.0), dt); s.now = w.time; s.reach_out([at[0], at[2]], w.patient) } })?;
@@ -407,11 +411,11 @@ fn systems(r: &mut Registry) -> Result<(), String> {
     r.add("site.stream", 200, Rate::Poll, |w, _| {
         let (at, night) = (w.seen_from(), w.night() > 0.5);
         let Some(s) = &mut w.site else { return };
-        let bad = s.broken.len();
+        let bad = s.lacks().count();
         if w.patient { s.settle(at[0], at[2]) } else { s.stream(at[0], at[2]); }
         if let (Some(t), Some(text)) = (&mut w.traffic, s.fresh.take()) { match Network::read(&text) { Ok(n) => t.streets(n), Err(e) => w.said.push(format!("the streets here cannot be read: {e}")) } }
         if s.pieces() { if let Some(t) = &mut w.traffic { t.gather(at[0], -at[2], s.built.as_ref().unwrap_or(&s.plan.floors), night) } }
-        w.said.extend(s.broken.values().skip(bad).map(|e| format!("a piece of the ground is missing: {e}")));
+        w.said.extend(s.lacks().skip(bad).map(|e| format!("a piece of the ground is missing: {e}")));
     })?;
     r.add("site.solid", 300, Rate::Poll, |w, _| solid::solid(w, if w.patient { usize::MAX } else { solid::STEP }))?;
 

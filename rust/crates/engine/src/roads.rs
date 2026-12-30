@@ -22,11 +22,11 @@ pub struct Obstacle { pub x: f64, pub z: f64, pub vx: f64, pub vz: f64, pub leng
 piedmont_tune::knobs! {
     /// how the traffic drives, against how each of them does by itself
     pub struct Driving "traffic", "Traffic" in "traffic" {
-        speed: "Speed", "x", [0.2, 2.0, 0.05], 1.0, "How fast they go, against what each makes of the limit.";
-        behind: "Time to the one ahead", "x", [0.3, 3.0, 0.05], 1.0, "How long they stay behind another car, against their own second or two.";
-        gap: "Room in a queue", "x", [0.3, 4.0, 0.05], 1.0, "How far off they stop behind another car, against their own two metres.";
-        bend: "Round bends", "x", [0.2, 3.0, 0.05], 1.0, "How hard they go round them. The speed there goes with its root.";
-        start: "Setting off", "x", [0.3, 3.0, 0.05], 1.0, "How hard they press on when the way is free.";
+        speed: "Traffic speed", "x", [0.2, 2.0, 0.05], 1.0, "Relative to each driver's own speed.";
+        behind: "Following distance", "x", [0.3, 3.0, 0.05], 1.0, "Time kept to the car ahead, relative to the usual second or two.";
+        gap: "Gap when stopped", "x", [0.3, 4.0, 0.05], 1.0, "Space to the car ahead in a line, relative to the usual 2 meters.";
+        bend: "Cornering", "x", [0.2, 3.0, 0.05], 1.0, "How hard cars take curves.";
+        start: "Acceleration", "x", [0.3, 3.0, 0.05], 1.0, "How hard cars accelerate when the road is clear.";
     }
 }
 pub struct Roads {
@@ -251,7 +251,8 @@ impl Roads {
             let at = Pose::from_parts(Vector::new(s.at[0] as f32, (s.at[1] + m[1] + 0.15) as f32, s.at[2] as f32), Rotation::from_rotation_y(-s.yaw as f32) * Rotation::from_rotation_z(s.pitch as f32));
             if let Some(b) = self.bodies.get(&i) { p.bodies[b.0].set_next_kinematic_position(at); continue }
             let b = p.bodies.insert(RigidBodyBuilder::kinematic_position_based().pose(at).ccd_enabled(true));
-            p.colliders.insert_with_parent(Physics::describe(ColliderBuilder::cuboid(m[0] as f32, m[1] as f32, m[2] as f32).friction(0.6).restitution(0.3), Layer::Vehicle, true), b, &mut p.bodies);
+            let c = p.colliders.insert_with_parent(Physics::describe(ColliderBuilder::cuboid(m[0] as f32, m[1] as f32, m[2] as f32).friction(0.6).restitution(0.3), Layer::Vehicle, true), b, &mut p.bodies);
+            p.show(c);
             dents.give(b, self.dents.remove(&i));
             self.bodies.insert(i, (b, s.model));
         }

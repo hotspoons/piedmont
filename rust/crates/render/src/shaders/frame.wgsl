@@ -24,7 +24,7 @@ struct Frame {
   /// how much of an evening's grade; contrast; colour; more of it for blue
   grade: vec4f,
   tone: vec4f,
-  /// what the season does to the ground
+  /// what the season does to the ground; w: how full of fallen leaves the floor of a wood is, from high summer's 0 to winter's 1 (`lying` of view/src/trees/mod.rs)
   tint: vec4f,
   /// the grass: a blade's foot, w: how dry; its tip, w: the share gone dead; from far off, w: how paint is lit against standing blades
   blade: vec4f, tip: vec4f, sward: vec4f,
@@ -44,6 +44,8 @@ struct Frame {
   shore: vec4f,
   /// of each band of waves: the turn into its square over how wide that is, and how late it comes up; and every wave: how often it fits in, both ways, how high it is and where it is by now
   band: array<vec4f, 4>, row: array<vec4f, 64>,
+  /// Where on the surface the developed picture is laid, dots from its left and top, and one over how wide and high it is there. Only what draws on the surface itself (film.wgsl) needs it: everywhere else a dot's place is its place in the view, and `size` goes with it
+  pane: vec4f,
 }
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var repeated: sampler;

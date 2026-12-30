@@ -27,7 +27,7 @@ pub fn credits(m: &Value, any: bool) -> Vec<Credit> {
     say("Milky Way", "NASA/Goddard SVS (Ernie Wright), Gaia DR2: ESA/Gaia/DPAC", "", false);
     say("Night sky glow", "NASA Black Marble (GIBS) and NASA POWER", "", false);
     say("Seasons", "NASA MODIS MOD13Q1 (LP DAAC), by the land cover of © ESA WorldCover 2021, with modified Copernicus Sentinel data", "CC BY 4.0", true);
-    say("Map icons", "game-icons.net, by Lorc, Delapouite and contributors", "CC BY 3.0", true);
+    say("Icons of the map and the menu", "game-icons.net, by Lorc, Delapouite and contributors", "CC BY 3.0", true);
     out
 }
 

@@ -2,7 +2,7 @@
 //! Rapier the page has, compiled for the machine. Why each number is what it is stands in those files; this follows
 //! them line by line, in doubles where they are doubles and in the solver's floats where they are floats, and
 //! `tests/car.rs` holds whole drives of it to the TypeScript's.
-use crate::{physics::{ground_query, Layer, Physics}, vehicles::{sag, Drive, Profile, Spec}};
+use crate::{physics::{CARRIES, ground_query, Layer, Physics}, vehicles::{sag, Drive, Profile, Spec}};
 use piedmont_core::jsmath::{asin, atan2, cos, exp, hypot, sin};
 use rapier3d::{control::{DynamicRayCastVehicleController, WheelTuning}, prelude::*};
 
@@ -56,10 +56,25 @@ pub struct Car {
     pub body: RigidBodyHandle, pub collider: ColliderHandle, pub spec: Spec, pub profile: Profile, pub state: State,
     /// what the weather leaves of the tyres' grip, on any surface: 1 is dry
     pub weather: f64,
+    /// Which way the surface of a stunt looks that it is on: level is what that is, and not what the horizon is.
+    pub stands_on: Option<V>,
+    reach: [Option<Reach>; 4],
     /// put somewhere and not driven yet: its brake holds even when another car runs into it on a hill
     untouched: bool,
     input: Controls, controller: DynamicRayCastVehicleController,
 }
+/// What a wheel stood on a step ago: how long its spring was, m, which way the road looked, how much of the rubber was at work, 0 to 1, and
+/// whether a fall has crushed that.
+#[derive(Clone, Copy)]
+struct Reach { long: f64, road: V, on: f64, crushed: bool }
+/// How hard the rubber at the end of the springs is, 1/s: the square of it is m/s² for each m. It gives nothing back.
+pub const STOP: f64 = 60.0;
+/// m between the floor and the road under a wheel where the rubber begins: a hollow comes nearer to the floor between the wheels.
+const CLEAR: f64 = 0.11;
+/// m/s into the road, a fall of six metres: who comes down harder has the floor on the road, and that is a blow
+const CRUSHED: f64 = 11.0;
+/// s in which the rubber comes and goes when a wheel rolls from one kind of surface to the other
+const FADE: f64 = 0.1;
 /// front left, front right, rear left, rear right
 const DRIVEN: [&[usize]; 3] = [&[2, 3], &[0, 1], &[0, 1, 2, 3]];
 
@@ -78,7 +93,7 @@ impl Car {
         for (x, z) in [(wb, -tr), (wb, tr), (-wb, -tr), (-wb, tr)] {
             controller.add_wheel(to([x, s.axle_y, z]), to([0.0, -1.0, 0.0]), to([0.0, 0.0, 1.0]), profile.suspension_rest as f32, s.wheel_radius as f32, &WheelTuning::default());
         }
-        let mut car = Car { body, collider, spec, profile, state: State { grounded: 4, ..Default::default() }, weather: 1.0, untouched: true, input: Controls::default(), controller };
+        let mut car = Car { body, collider, spec, profile, state: State { grounded: 4, ..Default::default() }, weather: 1.0, stands_on: None, reach: [None; 4], untouched: true, input: Controls::default(), controller };
         car.apply_profile(p, car.profile.clone());
         Ok(car)
     }
@@ -108,6 +123,8 @@ impl Car {
         let s = &mut self.state;
         (s.speed, s.slide, s.slip, s.air_time, s.airborne, s.event) = (0.0, 0.0, 0.0, 0.0, false, Event::None);
         self.untouched = true;
+        self.reach = [None; 4];
+        p.show(self.collider);
     }
     /// how far the body's origin is above the road when it stands
     pub fn contact_drop(&self) -> f64 { -(self.spec.axle_y - (self.profile.suspension_rest - sag(&self.profile)) - self.spec.wheel_radius) }
@@ -147,6 +164,55 @@ impl Car {
         (c, w.raycast_info().is_in_contact)
     }
 
+    /// What the springs do otherwise on a surface that `CARRIES`, as the ways of stunts do; anywhere else nothing at all happens here.
+    ///
+    /// The springs give no more at the end of their way than just before it. In the foot of a loop and of a ramp a car weighs many
+    /// times its own weight, and the floor would lie on the road, which is a brake and a blow at every step. Rubber takes over there.
+    ///
+    /// And Rapier damps a spring by the speed of the car against the road under the wheel at one moment. In a hollow that points into
+    /// the road at every step though the spring does not move, and all of a loop is a brake. What is damped here is how fast the
+    /// spring really gets shorter or longer, and never more than that speed is, or a damper could push.
+    ///
+    /// Not for every road: the same rubber throws a car up at a curb (docs/dev/physics.md).
+    /// `lin`, `ang`: how the car went before its springs pushed. Says whether a wheel is on such a surface.
+    fn stops(&mut self, b: &mut RigidBody, all: &ColliderSet, lin: Vector, ang: Vector, dt: f64) -> bool {
+        let hard = self.profile.bump_stop.unwrap_or(STOP);
+        let (s, p) = (&self.spec, &self.profile);
+        // how far a wheel's hub is under where it hangs when the floor is as near to the road as it may be, or the spring at its end
+        let least = (s.half_height + s.axle_y + CLEAR - s.wheel_radius).min(p.suspension_rest - sag(p)).max(p.suspension_rest - p.suspension_travel);
+        let mut any = false;
+        for (w, was) in self.controller.wheels().iter().zip(&mut self.reach) {
+            let r = w.raycast_info();
+            if !r.is_in_contact { *was = None; continue }
+            let carries = r.ground_object.and_then(|c| all.get(c)).is_some_and(|c| c.user_data & CARRIES != 0);
+            any |= carries;
+            let n = of(r.contact_normal_ws.into());
+            let down = of(r.contact_point_ws - r.hard_point_ws);
+            let long = hypot3(down[0], down[1], down[2]) - s.wheel_radius;
+            let go = of(lin + ang.cross(r.contact_point_ws - b.center_of_mass()));
+            let falls = -dot(go, n);
+            let old = was.unwrap_or(Reach { long: long + falls * dt, road: n, on: if carries && falls < CRUSHED { 1.0 } else { 0.0 }, crushed: falls >= CRUSHED });
+            // (until the fall is over and the floor off the road again)
+            let crushed = old.crushed && (long < least || long < old.long);
+            let aim = if carries && !crushed { 1.0 } else { 0.0 };
+            let on = old.on + clamp(aim - old.on, -dt / FADE, dt / FADE);
+            *was = Some(Reach { long, road: n, on, crushed });
+            if on <= 0.0 || !p.stops() { continue }
+            // (against the road as it lay on the way from there to here, which in a hollow is neither how it lies here nor there)
+            let (into, shorter) = ((falls - dot(go, old.road)) / 2.0, (old.long - long) / dt);
+            let sinks = if into * shorter <= 0.0 { 0.0 } else if shorter.abs() < into.abs() { shorter } else { into };
+            // what Rapier has pushed with, and what the spring alone would (a bus of 12 t lies on its floor by what one spring may push at most)
+            let given = f64::from(w.wheel_suspension_force.min(w.max_suspension_force));
+            let steep = (-dot(n, down) / hypot3(down[0], down[1], down[2]).max(1e-6)).max(0.1);
+            let spring = clamp(p.suspension_stiffness * (p.suspension_rest - f64::from(r.suspension_length)) / steep * s.mass, 0.0, p.max_suspension_force.max(s.mass * 9.81 * 1.5));
+            // (a spring does not pull at the road)
+            let mut push = spring + (if sinks > 0.0 { p.compression } else { p.relaxation } * s.mass * sinks).max(-spring);
+            // (as much against the speed as takes all of it, and no more than one step can take)
+            if long < least { push += (hard * hard * (least - long) + (2.0 * hard).min(1.0 / dt) * sinks).max(0.0) * s.mass / 4.0 }
+            b.apply_impulse_at_point(to(n.map(|v| v * (push - given) * on * dt)), r.contact_point_ws, true);
+        }
+        any
+    }
     /// one step of the car, before the world's own
     pub fn tick(&mut self, phys: &mut Physics, dt: f64, surface: Option<Surface>) {
         let (p, s, st, input) = (&self.profile, &self.spec, &mut self.state, self.input);
@@ -217,7 +283,10 @@ impl Car {
 
         let filter = QueryFilter { groups: Some(ground_query()), exclude_rigid_body: Some(self.body), ..Default::default() };
         let Physics { broad, narrow, bodies, colliders, .. } = phys;
+        let before = (bodies[self.body].linvel(), bodies[self.body].angvel());
         self.controller.update_vehicle(dt as f32, broad.as_query_pipeline_mut(narrow.query_dispatcher(), bodies, colliders, filter));
+        let carried = self.stops(&mut bodies[self.body], colliders, before.0, before.1, dt);
+        let (p, s, st) = (&self.profile, &self.spec, &mut self.state);
 
         let grounded = self.controller.wheels().iter().filter(|w| w.raycast_info().is_in_contact).count() as u32;
         let was = st.airborne;
@@ -227,7 +296,9 @@ impl Car {
         if st.airborne && !was && vf.abs() > 6.0 { st.event = Event::Launch }
         if !st.airborne && was {
             st.event = Event::Land;
-            if -lin[1] > p.landing_tolerance { st.event = Event::Crash; st.damage = 1f64.min(st.damage + 0.35) }
+            // (on a stunt it is how fast into what it lands on: down a slope or the far side of a loop is no fall)
+            let into = if carried { self.controller.wheels().iter().filter(|w| w.raycast_info().is_in_contact).map(|w| -dot(lin, of(w.raycast_info().contact_normal_ws.into()))).fold(0.0, f64::max) } else { -lin[1] };
+            if into > p.landing_tolerance { st.event = Event::Crash; st.damage = 1f64.min(st.damage + 0.35) }
         }
 
         let b = &mut bodies[self.body];
@@ -263,12 +334,15 @@ impl Car {
             }
             b.set_angvel(to(ang), true);
         } else {
-            let roll = || asin(clamp(rgt[1], -1.0, 1.0));
+            let level = self.stands_on;
+            let roll = || asin(clamp(level.map_or(rgt[1], |n| dot(rgt, n)), -1.0, 1.0));
             let right = |b: &mut RigidBody, t: f64| b.apply_torque_impulse(to(fwd.map(|f| f * t)), true);
             if p.anti_roll_per_kg > 0.0 { right(b, -p.anti_roll_per_kg * mass * roll() * dt) }
             const FLOOR: f64 = 13.0;
             if grounded >= 3 && p.anti_roll_per_kg < FLOOR { let roll = roll(); if roll.abs() < 0.4 { right(b, -(FLOOR - p.anti_roll_per_kg) * mass * roll * dt) } }
-            if p.roll_resist > 0.0 {
+            // (nothing keeps it from coming down on its wheels again: it would go on on two of them for a long way)
+            let back = level.is_some() && grounded < 3 && dot(ang, fwd) * roll() > 0.0;
+            if p.roll_resist > 0.0 && !back {
                 let cut = dot(ang, fwd) * p.roll_resist;
                 for i in 0..3 { ang[i] -= fwd[i] * cut }
                 b.set_angvel(to(ang), true);

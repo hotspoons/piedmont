@@ -21,18 +21,18 @@ impl Default for Blast { fn default() -> Self { Blast { reach: 11.0, push: 30.0,
 
 const fn row(key: &'static str, name: &'static str, unit: &'static str, range: [f64; 3], base: f64, help: &'static str) -> Row { Row { key, name, unit, range, base, help, scene: "arms" } }
 const ROWS: &[Row] = &[
-    row("speed", "Missile's speed", "m/s", [20.0, 600.0, 5.0], 120.0, "What it does by itself; what fires it adds its own."),
-    row("reach", "Blast reaches", "m", [2.0, 60.0, 0.5], 13.0, "How far from its middle anything is thrown."),
-    row("throw", "Blast throws", "m/s", [0.0, 120.0, 1.0], 38.0, "The speed it gives a car in the middle of it."),
-    row("lift", "Blast lifts", "x", [0.0, 4.0, 0.05], 1.1, "How much of that goes up."),
-    row("harm", "Blast harms", "", [0.0, 1.0, 0.05], 1.0, "What it does to people and to metal."),
-    row("energy", "Blast breaks", "J", [0.0, 5e7, 1e5], 1e7, "What it brings to bear on poles, trees and fences in the middle of it."),
-    row("rate", "Rounds a second", "/s", [1.0, 60.0, 1.0], 14.0, "How fast the guns fire."),
-    row("range", "Rounds reach", "m", [10.0, 1000.0, 10.0], 180.0, "Further off they hit nothing."),
-    row("push", "A round pushes", "m/s", [0.0, 60.0, 0.5], 7.0, "The speed it gives a car."),
-    row("dent", "A round harms", "", [0.0, 1.0, 0.01], 0.12, "What it does to people and to metal."),
-    row("spread", "Rounds scatter", "", [0.0, 0.3, 0.005], 0.015, "How far apart they go."),
-    row("hand", "A driver's gun", "", [0.0, 3.0, 1.0], 0.0, "Held out of the window of a car that has no guns: 0 nothing, 1 a pistol, 2 a rifle, 3 a shotgun."),
+    row("speed", "Missile speed", "m/s", [20.0, 600.0, 5.0], 120.0, "Added to the speed of the vehicle that fires it."),
+    row("reach", "Blast radius", "m", [2.0, 60.0, 0.5], 13.0, "How far from the center objects are thrown."),
+    row("throw", "Blast force", "m/s", [0.0, 120.0, 1.0], 38.0, "Speed it gives a car at the center."),
+    row("lift", "Blast lift", "x", [0.0, 4.0, 0.05], 1.1, "How much of that force goes up."),
+    row("harm", "Blast damage", "", [0.0, 1.0, 0.05], 1.0, "Damage to people and vehicles."),
+    row("energy", "Blast breaking power", "J", [0.0, 5e7, 1e5], 1e7, "Energy against poles, trees and fences at the center."),
+    row("rate", "Fire rate", "/s", [1.0, 60.0, 1.0], 14.0, "Rounds per second."),
+    row("range", "Gun range", "m", [10.0, 1000.0, 10.0], 180.0, "Rounds hit nothing farther away than this."),
+    row("push", "Bullet push", "m/s", [0.0, 60.0, 0.5], 7.0, "Speed each round gives a car."),
+    row("dent", "Bullet damage", "", [0.0, 1.0, 0.01], 0.12, "Damage to people and vehicles."),
+    row("spread", "Bullet spread", "", [0.0, 0.3, 0.005], 0.015, "How far apart the rounds go."),
+    row("hand", "Driver's gun", "", [0.0, 3.0, 1.0], 0.0, "Fired out the window of a car without guns. 0: none, 1: pistol, 2: rifle, 3: shotgun."),
 ];
 fn slot<'a>(n: &'a mut Numbers, key: &str) -> Option<&'a mut f64> {
     let b = &mut n.blast;
@@ -45,7 +45,7 @@ impl Arms {
 }
 impl Tuned for Arms {
     fn id(&self) -> &'static str { "arms" }
-    fn title(&self) -> &'static str { "Guns and missiles" }
+    fn title(&self) -> &'static str { "Weapons" }
     fn rows(&self) -> &'static [Row] { ROWS }
     fn get(&self, key: &str) -> Option<f64> { slot(&mut { self.numbers }, key).copied() }
     fn set(&mut self, key: &str, v: f64) { if let Some(n) = slot(&mut self.numbers, key) { *n = v } }
@@ -66,9 +66,9 @@ const TILT: f64 = std::f64::consts::FRAC_PI_4;
 /// a car's heat of rounds (m/s) at which it is knocked loose, and s in which it cools
 const LOOSE: f64 = 24.0;
 const COOL: f64 = 0.6;
-/// cars of the traffic that were thrown and lie about: so many, for s, and m from the player
-const WRECKS: usize = 24;
-const LIES: f64 = 90.0;
+/// Cars of the traffic that were thrown and lie about. They go when the player is as far off as for a parked one
+/// (`Standing::back`) and looks another way, and from so many on the furthest first, but none that is nearer than that.
+const WRECKS: usize = 48;
 const GONE: f64 = 1000.0;
 /// s: how long a flash of a muzzle, a streak of a round and the fire of a blast are there
 pub const FLASH: f64 = 0.06;
@@ -474,22 +474,28 @@ impl World {
             if mine == Some(h) { own = k }
             n += 1
         }
+        if b.push > 0.0 || b.harm > 0.0 { self.unpark(at, b.reach * 0.95) }
         if own > 0.0 { if let Some(c) = &mut self.car { c.state.damage = (c.state.damage + b.harm * own * 0.5).min(1.0); self.arms.dents.press(&self.physics, c.body, at, b.harm * own * CAVE) } }
-        // and what stands about and can break, as near as it comes
-        let mut near: Vec<_> = self.solid.who.iter().filter(|(_, w)| w.0.hold.is_finite()).filter_map(|(c, w)| { let q = beside(&w.0, at); let (k, d) = part(q); (k > 0.0 && b.energy * k * k >= w.0.hold * self.solid.wreck.numbers.strong).then_some((foot_of(&w.0), *c, b.energy * k * k, way(d, k, b.push * 0.6))) }).collect();
+        // and what stands about and can break, as near as it comes: it breaks, or remembers what it took
+        let mut near: Vec<_> = self.solid.who.iter().filter(|(_, w)| w.0.hold.is_finite()).filter_map(|(c, w)| { let q = beside(&w.0, at); let (k, d) = part(q); let k = (k + w.0.r / b.reach.max(0.1)).min(1.0); (k > 0.0 && b.energy > 0.0).then_some((foot_of(&w.0), *c, w.0, b.energy * k * k, way(d, k, b.push * 0.6))) }).collect();
         near.sort_by_key(|n| n.0);
-        for (_, c, j, v) in near { if self.knock(c, j, v).is_some() { n += 1 } }
+        for (_, c, p, j, v) in near { if self.knock(c, j, v).is_some() { n += 1 } else { self.scar(&p, j, at) } }
         n
     }
     /// A car of the traffic is nobody's from now on: a body like any other, that goes off at `v`.
     pub(crate) fn fling(&mut self, i: usize, v: V, harm: f64) -> Option<RigidBodyHandle> {
+        let (here, back) = (self.here(), self.standing.back);
         let World { traffic: Some(t), site: Some(s), physics: p, arms: a, .. } = self else { return None };
         let (seat, c) = (t.seat(i, s), &t.t.d.cars[i]);
         let (fast, yaw) = (c.v, seat.yaw);
         let half = t.models.get(seat.model).copied().unwrap_or([2.2, 0.7, 0.9]);
         let was = t.body(i);
         t.take(i, p);
-        if a.flung.len() >= WRECKS { let f = a.flung.remove(0); p.remove(f.body); t.back(f.i) }
+        if a.flung.len() >= WRECKS {
+            let off = |f: &Flung| { let q = p.bodies[f.body].translation(); (f64::from(q.x) - here[0]).long(f64::from(q.z) - here[2]) };
+            let far = a.flung.iter().map(off).enumerate().filter(|o| o.1 > back).max_by(|a, b| a.1.total_cmp(&b.1)).map(|o| o.0);
+            if let Some(k) = far { let f = a.flung.remove(k); p.remove(f.body); t.back(f.i) }
+        }
         let l = &mut a.luck;
         let spin = [v[2] * 0.16 + (l.next() - 0.5) * 2.0, (l.next() - 0.5) * 3.0, -v[0] * 0.16 + (l.next() - 0.5) * 2.0];
         let b = p.bodies.insert(RigidBodyBuilder::dynamic().ccd_enabled(true)
@@ -532,9 +538,9 @@ impl World {
         c.0.shove(&mut self.physics, v, if spin < 0.0 { [v[2] * 0.16, 0.4, -v[0] * 0.16] } else { [0.0, spin, 0.0] });
         Some(c.0.body)
     }
-    /// What was thrown comes to rest, and is forgotten once it is old and nobody is near.
+    /// What was thrown comes to rest, and is forgotten once nobody is near or looks that way.
     fn settle(&mut self, dt: f64) {
-        let here = self.here();
+        let (here, back, sees) = (self.here(), self.standing.back, self.sees());
         let World { arms: a, physics: p, traffic, left, site, .. } = self;
         for h in &mut a.heat { h.1 -= LOOSE / COOL * dt * 0.5 }
         a.heat.retain(|h| h.1 > 0.0);
@@ -542,7 +548,7 @@ impl World {
             f.age += dt;
             let q = of(p.bodies[f.body].translation());
             let off = (q[0] - here[0]).long(q[2] - here[2]);
-            let keep = off < GONE && (f.age < LIES || off < 60.0) && q[1] > site.as_ref().and_then(|s| s.ground(q[0], q[2])).unwrap_or(here[1] - 220.0) - 80.0;
+            let keep = off < GONE && (off < back || sees(q)) && q[1] > site.as_ref().and_then(|s| s.ground(q[0], q[2])).unwrap_or(here[1] - 220.0) - 80.0;
             if !keep { p.remove(f.body); if let Some(t) = traffic { t.back(f.i) } }
             keep
         });

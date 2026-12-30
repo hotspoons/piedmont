@@ -22,11 +22,11 @@ pub mod wgsl;
 pub use chart::{Chart, Ink, Look, Mesh, Patch, Sheet, Stroke, RUNS};
 pub use clouds::STORM;
 pub use data::{Band, Night, Star};
-pub use data::{Foot, Wash, Washes, Part, far_idx, far_rim, way, Block, Bud, Clouds, Corner, Eye, Form, Grown, House, Lamp, Level, Light, Noise, Photo, Piece, Plant, Point, Puff, Veil, Letters, Rect, Shapes, Sky, Sprig, Storm, Stuff, Thing, Tree, Wave, Way, Weather, Shore, Swell, DARK, OFF, QUADS, ROUND};
+pub use data::{Foot, Wash, Washes, Part, far_cut, far_idx, far_rim, way, Block, Bud, Clouds, Corner, Eye, Form, Grown, House, Lamp, Level, Light, Noise, Photo, Piece, Plant, Point, Puff, Veil, Letters, Rect, Shapes, Sky, Sprig, Storm, Stuff, Thing, Tree, Wave, Way, Weather, Shore, Swell, DARK, OFF, QUADS, ROUND};
 pub use round::{Sees, Wet};
 /// how many piers the water goes round
 pub const PIERS: usize = 16;
-pub use scene::{clip, inner::{Inner, Leaf}, traced::{Seen, Tracer}, Scene, Shot, DRY};
+pub use scene::{clip, inner::{Inner, Leaf}, traced::{Seen, Tracer}, view::{Pane, View}, Scene, Shot, DRY};
 pub use timer::Timer;
 pub use wgpu;
 

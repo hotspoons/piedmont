@@ -6,7 +6,7 @@
 //! Beside each stands a row that says what its corners mean (`Row` of hit.wgsl): a ray gives back a number and a triangle,
 //! and the row turns that into a place in the `Arena`.
 use crate::{arena::{Arena, Span}, bytes, grass::Grass, panes::{self, Pane}, works::{Made, Works}};
-use piedmont_render::{far_idx, Block, Corner, Gpu, House, Inner, Part as Loss, Piece, Puff, Plant, Shapes, Sprig, Thing, Tree, Veil, Way, DARK, OFF};
+use piedmont_render::{far_idx, Block, Corner, Gpu, House, Inner, Part as Loss, Piece, Puff, Plant, Shapes, Sprig, Thing, Tree, Veil, Way, DARK};
 use std::{collections::{BTreeMap, BTreeSet, HashMap}, rc::Rc, sync::Arc, thread::JoinHandle, time::Instant};
 use wgpu::{AccelerationStructureFlags as Flags, AccelerationStructureGeometryFlags as Geometry, AccelerationStructureUpdateMode as Mode, BlasTriangleGeometrySizeDescriptor as Size};
 
@@ -275,25 +275,17 @@ impl World {
         let near = |n: u8| self.tiles.values().filter(|t| t.less >= n).map(|t| self.off(t.round)).reduce(f64::min);
         let count = |n: u8| self.tiles.values().filter(|t| t.less >= n).count();
         let mut v = vec![];
-        if let Some(m) = near(1) { v.push(format!("the ground and roads of {} of {} pieces are coarse, from {:.1} km on", count(1), self.tiles.len(), m / 1000.0)) }
-        if let Some(m) = near(2) { v.push(format!("the houses of {} are left out, from {:.1} km on", count(2), m / 1000.0)) }
-        if self.over { v.push("the farthest trees are left out".into()) }
-        if self.tight { v.push("some grass is left out".into()) }
-        if self.lost > 0 { v.push(format!("{} parts found no room and are not there", self.lost)) }
-        (!v.is_empty()).then(|| format!("Not enough memory for all of the map: {}", v.join("; ")))
+        if let Some(m) = near(1) { v.push(format!("ground and roads are coarse in {} of {} areas, from {:.1} km away", count(1), self.tiles.len(), m / 1000.0)) }
+        if let Some(m) = near(2) { v.push(format!("buildings are missing in {} areas, from {:.1} km away", count(2), m / 1000.0)) }
+        if self.over { v.push("the farthest trees are missing".into()) }
+        if self.tight { v.push("some grass is missing".into()) }
+        if self.lost > 0 { v.push(format!("{} parts did not fit", self.lost)) }
+        (!v.is_empty()).then(|| format!("Not enough graphics memory for the whole world: {}", v.join("; ")))
     }
     pub fn bud(&mut self, kinds: usize) { self.kinds = (0..kinds).map(|_| None).collect(); self.chosen = None }
     pub fn plant(&mut self, g: &Gpu, p: &Plant) {
         for (k, t) in &p.grown {
-            // what is left of a thin crown's leaves is drawn a little larger (`sprig` of flora.wgsl)
-            let mut corners = t.corners.clone();
-            if p.share < 0.999 {
-                let more = (1.0 / p.share.max(1e-3).sqrt()).min(1.25) - 1.0;
-                let mut leaf = vec![false; corners.len()];
-                for i in &t.idx[..t.leaf_to[0] as usize] { leaf[*i as usize] = true }
-                for (c, _) in corners.iter_mut().zip(leaf).filter(|c| c.1) { for i in 0..3 { c.at[i] += f32::from(c.off[i]) / 32767.0 * OFF * more } }
-            }
-            let (Some(c), Some(i)) = (self.put::<Sprig>(g, &corners, 8), self.put(g, &t.idx, 1)) else { continue };
+            let (Some(c), Some(i)) = (self.put::<Sprig>(g, &t.corners, 8), self.put(g, &t.idx, 1)) else { continue };
             let part = |from, count, solid| Part { corners: c.clone(), stride: 32, idx: i.clone(), from, count, solid };
             let (mut parts, mut rows) = (vec![], vec![]);
             if t.leaf_to[0] > 0 { parts.push(part(0, t.leaf_to[0], false)); rows.push(row(kind::LEAF, *c, *i, 0, 0)) }
@@ -672,6 +664,8 @@ impl World {
         let (w, [now, met, under]) = (&self.arena.works, self.waits);
         w.apart.then(|| format!("{now} pieces wait for the card; so far {met} were not finished when they were first wanted, coarse ground stood in for {under}, and {} times all had to wait", w.stops.get()))
     }
+    /// is nothing on its way to the card, or being put together?
+    pub fn quiet(&self) -> bool { self.waits[0] == 0 && self.next.is_none() }
     /// is all that there is to know of either in its rows?
     pub fn settled(&self) -> bool { !self.must && self.moving != 1 }
     fn make_rows(&mut self, g: &Gpu, need: u64) {

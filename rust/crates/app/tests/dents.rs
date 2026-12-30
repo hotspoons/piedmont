@@ -88,8 +88,12 @@ fn a_far_car_keeps_its_dents() {
     ram(&mut g, c.at, piedmont::engine::parked::yaw_of(c.turn));
     let had = g.world.dents_lying(&g.world.standing.loose[&k]);
     assert!(had.iter().any(|d| *d > 0), "{had:?}");
-    go(&mut g, c.at[0] + 300.0, c.at[2] + 60.0, 90);
-    assert!(g.world.standing.loose[&k].body().is_none());
+    // (it has a body until it has come to rest, however far off one is)
+    go(&mut g, c.at[0] + 270.0, c.at[2] + 60.0, 90);
+    let mut n = 90;
+    while g.world.standing.loose[&k].body().is_some() && n < 900 { g.frame(DT); n += 1; }
+    println!("it lay still after {n} pictures");
+    assert!(g.world.standing.loose[&k].body().is_none(), "after {n} pictures it still moves, at {:?}", g.world.standing.loose[&k].at);
     assert_eq!(g.world.dents_lying(&g.world.standing.loose[&k]), had);
     go(&mut g, c.at[0] + 12.0, c.at[2] + 12.0, 90);
     assert!(g.world.standing.loose[&k].body().is_some());

@@ -28,9 +28,14 @@ impl Land for Rocked<'_> {
     fn wave(&self, x: f64, z: f64) -> Option<f64> { self.0.wave(x, z).map(|h| h + self.1.height(x, z, self.2)) }
 }
 /// The same for somebody who moves about on it: where there is no ground at all it is so far down that they fall, and do not stand on nothing.
-struct Bottomless<'a>(Ground<'a>);
+/// Past the map's own ground nobody who flies gets below what is drawn there: what is underfoot may still be on its way.
+struct Bottomless<'a>(Ground<'a>, bool);
 impl Land for Bottomless<'_> {
-    fn height(&self, x: f64, z: f64) -> Option<f64> { self.0.height(x, z).or_else(|| self.0.0.filter(|s| s.nothing(x, z)).map(|_| -1e6)) }
+    fn height(&self, x: f64, z: f64) -> Option<f64> {
+        let h = self.0.height(x, z);
+        let seen = self.0.0.filter(|s| self.1 && !s.own(x, z)).and_then(|s| s.floor(x, z));
+        match (h, seen) { (Some(h), Some(s)) => Some(h.max(s)), (h, s) => h.or(s).or_else(|| self.0.0.filter(|s| s.nothing(x, z)).map(|_| -1e6)) }
+    }
     fn edge(&self, x: f64, z: f64) -> f64 { self.0.edge(x, z) }
     fn water(&self, x: f64, z: f64) -> Option<Water> { self.0.water(x, z) }
     fn wave(&self, x: f64, z: f64) -> Option<f64> { self.0.wave(x, z) }
@@ -220,7 +225,7 @@ impl World {
         let first = |i: &str| self.library.row(i).is_ok_and(|r| r.person && r.view.first);
         v.iter().filter(|i| !(first(i) && v.iter().any(|o| o != *i && !first(o) && (up(o).as_ref() == Some(i) || up(i).as_ref() == Some(o))))).cloned().collect()
     }
-    fn may(&self, id: &str) -> bool { self.rules.offer.as_ref().is_none_or(|o| o.iter().any(|x| x == id)) }
+    pub(crate) fn may(&self, id: &str) -> bool { self.rules.offer.as_ref().is_none_or(|o| o.iter().any(|x| x == id)) }
     /// `f` with the world as the modes ask it; `skip` a collider it is not to see besides the player's own
     pub fn around<T>(&self, skip: Option<ColliderHandle>, f: impl FnOnce(&dyn Around) -> T) -> T {
         f(&PhysicsAround { physics: &self.physics, land: &Ground(self.site.as_ref(), self.here()[1]), skip: [self.rider.as_ref().and_then(|r| r.collider), skip] })
@@ -457,7 +462,7 @@ impl World {
             if self.input.tapped("drive") { let id = self.mode().to_string(); self.pick(&id) } else if self.input.tapped("walk") { let id = self.last_foot.clone(); self.pick(&id) }
             if let Some(mut f) = self.fly.take() { f.go(&self.flying, &self.input, dt, &|x, z| self.ground(x, z)); self.fly = Some(f) }
             if let Some(r) = &mut self.rider { r.want = Intent::default() }
-            self.board.prompt = None;
+            (self.board.prompt, self.input.door) = (None, false);
             return
         }
         if self.input.tapped("enter") { if !self.lifted() { self.in_or_out() } }
@@ -487,8 +492,8 @@ impl World {
         if let Some(r) = &mut self.rider { r.want = want }
         if !self.paused { self.beast(dt) }
         let near = self.reach();
-        self.input.door = near.is_some();
         self.board.prompt = near.map(|n| n.1).or_else(|| self.lift().map(|l| if l.2 { "Lift: up to the roof" } else { "Lift: down to the lobby" }.into()));
+        self.input.door = self.board.prompt.is_some();
     }
     fn may_pick(&mut self) -> bool {
         let may = self.rules.keys && !self.rules.locked;
@@ -651,7 +656,7 @@ impl World {
         r.was = r.state;
         // where there is no ground yet they wait for it
         if r.row.medium != Medium::Air && site.as_ref().is_some_and(|s| { let [x, _, z] = r.state.at; s.ground(x, z).is_none() && !s.nothing(x, z) }) { return }
-        let around = PhysicsAround { physics, land: &Bottomless(Ground(site.as_ref(), r.state.at[1])), skip: [r.collider, None] };
+        let around = PhysicsAround { physics, land: &Bottomless(Ground(site.as_ref(), r.state.at[1]), r.row.medium == Medium::Air), skip: [r.collider, None] };
         if !r.moved { modes::step(&r.row, &mut r.state, &r.want, dt, &around, r.view == View::First) }
         r.carry(physics);
     }

@@ -38,6 +38,46 @@ pub fn far_idx() -> Vec<u16> {
     }
     out
 }
+/// The same for one tile alone, of which some of the quarters are drawn and squares are left out: `cut` has the first square of
+/// each, across and down, and how many wide it is. And between which corners what is left has an edge there: a wall hangs from each.
+pub fn far_cut(quarters: [bool; 4], cut: &[[u32; 3]]) -> (Vec<u16>, Vec<[u32; 2]>) {
+    const M: u32 = QUADS / 2;
+    const ROW: u32 = QUADS + 1;
+    let out = |c: u32, r: u32| cut.iter().any(|k| (k[0]..k[0] + k[2]).contains(&c) && (k[1]..k[1] + k[2]).contains(&r));
+    let (all, each) = (far_idx(), (6 * M * M + 48 * M) as usize);
+    let (mut idx, mut edge) = (vec![], vec![]);
+    for q in 0..4u32 {
+        if !quarters[q as usize] { continue }
+        for r in 0..M { for c in 0..M {
+            let (x, y) = (q % 2 * M + c, q / 2 * M + r);
+            if out(x, y) { continue }
+            let a = y * ROW + x;
+            idx.extend([a, a + ROW, a + 1, a + 1, a + ROW, a + ROW + 1].map(|i| i as u16));
+            if y > 0 && out(x, y - 1) { edge.push([a, a + 1]) }
+            if y + 1 < QUADS && out(x, y + 1) { edge.push([a + ROW, a + ROW + 1]) }
+            if x > 0 && out(x - 1, y) { edge.push([a, a + ROW]) }
+            if x + 1 < QUADS && out(x + 1, y) { edge.push([a + 1, a + ROW + 1]) }
+        } }
+        let from = q as usize * each;
+        idx.extend(&all[from + (6 * M * M) as usize..from + each]);
+    }
+    (idx, edge)
+}
+#[cfg(test)]
+mod far_ground {
+    use super::*;
+    #[test]
+    fn what_is_left_out_is_not_drawn_and_has_a_wall() {
+        assert_eq!(far_idx().len(), 4 * (6 * 24 * 24 + 48 * 24));
+        let (all, none) = far_cut([true; 4], &[]);
+        assert!(none.is_empty() && all.len() == far_idx().len());
+        // three wide in the middle of a quarter, six wide in the corner of the tile
+        let (idx, edge) = far_cut([true; 4], &[[27, 3, 3], [0, 0, 6]]);
+        assert_eq!((all.len() - idx.len(), edge.len()), (6 * (9 + 36), 12 + 12));
+        // and what is not drawn at all has none
+        assert_eq!(far_cut([true, false, true, true], &[[27, 3, 3]]).1.len(), 0);
+    }
+}
 /// A corner of a street. The fourth of `n`: which of two streets on the same place is seen, 0 to 1; `road`: metres right of the lanes' zero, along, and to the pavement's left and right edge;
 /// `lane` and `kind`: as shaders/road.wgsl has them.
 #[repr(C)]
@@ -70,9 +110,9 @@ pub const ROUND: f32 = 64.0;
 pub const OFF: f32 = 4.0;
 /// How one kind of tree grew, at its own size. Its leaves are the first of `idx`, then its wood, then the same wood coarser; `.._to`: how much of each
 /// makes the whole, half, a quarter and an eighth of the plant.
-pub struct Grown { pub corners: Vec<Sprig>, pub idx: Vec<u32>, pub leaf_to: [u32; 4], pub bark: u32, pub bark_to: [u32; 4], pub coarse: u32, pub coarse_to: [u32; 4], pub height: f32, pub radius: f32 }
-/// A species: its sheet of leaves with all smaller ones (`leaf`; `thin` begins at half the size), the row of its colours, its bark's number, the share of its leaves it has now, and its kinds by their numbers.
-pub struct Plant { pub row: usize, pub bark: usize, pub leaf: Vec<u8>, pub thin: Vec<u8>, pub share: f32, /** so many times nearer than a tree it is thinned and becomes a card */ pub soon: f32, /** a piece of a field: its own kind is all round it */ pub rows: bool, pub grown: Vec<(usize, Grown)> }
+pub struct Grown { pub corners: Vec<Sprig>, pub idx: Vec<u32>, pub leaf_to: [u32; 4], pub bark: u32, pub bark_to: [u32; 4], pub coarse: u32, pub coarse_to: [u32; 4], pub height: f32, pub radius: f32, /** how much of its foliage the season has left it: these leaves are what is left */ pub share: f32 }
+/// A species: its sheet of leaves with all smaller ones (`leaf`; `thin` begins at half the size), the row of its colours, its bark's number, and its kinds by their numbers.
+pub struct Plant { pub row: usize, pub bark: usize, pub leaf: Vec<u8>, pub thin: Vec<u8>, /** so many times nearer than a tree it is thinned and becomes a card */ pub soon: f32, /** a piece of a field: its own kind is all round it */ pub rows: bool, pub grown: Vec<(usize, Grown)> }
 /// How much room all that grows here takes: sheets of leaves and how wide they are, of bark, and kinds of tree; and every species' colours.
 pub struct Bud { pub leaves: usize, pub barks: usize, pub kinds: usize, pub leaf: u32, pub bark: u32, pub colours: Level }
 /// what every ground and street is made of: shaders/stuff.wgsl
@@ -109,10 +149,10 @@ pub struct Puff { pub at: [f32; 3], pub size: f32, pub colour: [f32; 3], pub alp
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Veil { pub at: [f32; 3], pub ink: [f32; 4], pub more: [f32; 4] }
 
-/// Left, top, width and height in parts of the picture, and a colour with its cover. `uv`: what of the sheet of letters says how much of it there is, left, top, width and height in dots; no width: all of it.
+/// Left, top, width and height in parts of the picture, and a colour with its cover. `uv`: what of the sheet of letters says how much of it there is, left, top, width and height in dots. Where that has no width the first two are its own size in dots, and `shape` is how round its corners are, how wide a line along its edge is (0: it is filled), how soft its edge is, and how much less of its colour there is at its right.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct Rect { pub at: [f32; 4], pub ink: [f32; 4], pub uv: [f32; 4] }
+pub struct Rect { pub at: [f32; 4], pub ink: [f32; 4], pub uv: [f32; 4], pub shape: [f32; 4] }
 /// the sheet letters are on: `side` by `side`, a byte a dot; `stamp` is another whenever it is
 #[derive(Clone, Copy)]
 pub struct Letters<'a> { pub side: u32, pub ink: &'a [u8], pub stamp: u64 }

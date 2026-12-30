@@ -26,8 +26,9 @@ READ = ["slug", "frame", "bbox", "spine", "branches", "buildings", "driveways", 
 FILES = ["dem.png", "chm.png"]
 # m: where the ground goes lower than this, the map on the screen looks for the sea in it, and under its bridges too (view/src/map/sea.rs)
 SEA = 0.25
-# as they are: the bridges, and the road graph a way is looked for in
-WHOLE = ["bridges.json", "roadgraph.bin"]
+# as they are: the bridges, the road graph a way is looked for in, and what was measured of the place (view/src/dress.rs):
+# its year of green, and how dark and clear its nights are
+WHOLE = ["bridges.json", "roadgraph.bin", "greenness.json", "nightsky.json"]
 # a tile is taken apart when it is nearer than so many of its sides (outer.rs, NEAR), and a little more
 NEAR = 1.3 * 1.15 * 1.05
 
@@ -95,6 +96,12 @@ def trim(site: Path, to: Path) -> Path:
     p = m["layers"]["pyramid"]
     out = to / "sites" / m["slug"] / "web"
     shutil.rmtree(out, ignore_errors=True)
+    if set(m) <= {*READ, "layers", "geology", "flora"}:
+        # It is trimmed already, and goes along as it is: a second time would take away far ground, as the squares that the
+        # ground round the map has too are no longer in its list, and what can be seen is reckoned from those.
+        shutil.copytree(web, out)
+        no_logos(out)
+        return out
     out.mkdir(parents=True)
     past, theirs = web / "outer" / "index.json", set()
     if past.exists():

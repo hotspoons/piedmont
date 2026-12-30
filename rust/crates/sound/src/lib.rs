@@ -12,7 +12,7 @@ pub mod sfx;
 use bank::{crash, own, Own};
 use gears::{Drivetrain, Gears, How, Load, Riding};
 use piedmont_core::Long;
-use piedmont_engine::{arms::Noise, car::Event, modes::row::Motion, mouth::Heard, plan::Zone, race::Phase, rides::{Empty, Rider}, site::Site, stand::Made, wreck::Broke, weather::{relations::falling_at, wind_at, Kind as Falls}, World};
+use piedmont_engine::{arms::Noise, car::Event, modes::row::Motion, mouth::Heard, plan::Zone, race::{Cue, Phase}, rides::{Empty, Rider}, site::Site, stand::Made, wreck::Broke, weather::{relations::falling_at, wind_at, Kind as Falls}, World};
 use piedmont_mixer::order;
 use recipe::Recipe;
 use ride::{Ground, Kind};
@@ -34,6 +34,9 @@ pub enum Source { Named(String), Script(String) }
 /// what a car without a recipe has: number 5 of the simulator's own, which is what the web game's tuning says
 /// m from which nobody hears the car they left running
 const IDLES: f64 = 90.0;
+/// Times as loud as the web game has a jet. The same noise by the same numbers is there 10 dB under a car's engine, and with the
+/// burner lit no louder than without: measured in both, and nobody heard it. This puts it over the car.
+const ROARS: f64 = 5.0;
 const USUAL: &str = "engines/atg-video-1/06_subaru_ej25.mr";
 
 /// what is known of the thing the player is in, looked up when they get into it
@@ -81,6 +84,7 @@ impl Ears {
         let broke = std::mem::take(&mut w.solid.wreck.unheard);
         let beasts = std::mem::take(&mut w.heaps.unheard);
         self.ends(w);
+        self.race(w);
         if quiet { self.stop(); return }
         self.sit(w);
         if w.input.tapped("horn") { self.horn(w) }
@@ -128,6 +132,22 @@ impl Ears {
         let new = (0..2).any(|i| now[i] && !self.ended[i]);
         self.ended = now;
         if new { for (i, hz) in [523.25, 659.25, 783.99, 1046.5].into_iter().enumerate() { self.sfx.blip([hz, if i == 3 { 0.52 } else { 0.16 }, 0.2], i as f64 * 0.09) } }
+    }
+    /// what a race has to say: the seconds of its start, each gate, and what went wrong. Tones as the menu's, and as loud as those
+    fn race(&mut self, w: &mut World) {
+        let all = w.races_mut().map(|s| std::mem::take(&mut s.unheard)).unwrap_or_default();
+        if w.hides("race-sounds") { return }
+        for c in all {
+            let tones: &[([f64; 3], f64)] = match c {
+                Cue::Count => &[([440.0, 0.16, 0.24], 0.0)],
+                Cue::Go => &[([880.0, 0.5, 0.26], 0.0), ([1318.5, 0.5, 0.14], 0.0)],
+                Cue::Gate => &[([987.77, 0.09, 0.2], 0.0), ([1318.5, 0.2, 0.2], 0.07)],
+                Cue::Lap => &[([783.99, 0.1, 0.2], 0.0), ([987.77, 0.1, 0.2], 0.09), ([1318.5, 0.26, 0.22], 0.18)],
+                Cue::Missed => &[([233.08, 0.16, 0.26], 0.0), ([174.61, 0.3, 0.26], 0.15)],
+                Cue::Wrong => &[([196.0, 0.14, 0.26], 0.0), ([196.0, 0.22, 0.26], 0.2)],
+            };
+            for (t, wait) in tones { self.sfx.blip(*t, *wait) }
+        }
     }
     fn stop(&mut self) {
         self.car.tick(&mut self.sfx, 0.0, None, &None);
@@ -283,7 +303,7 @@ impl Ears {
         let jet = w.rider.as_ref().zip(seat.roar);
         if let Some((r, [body, burner])) = jet {
             let (p, lit) = (r.state.lever.clamp(0.0, 1.0), r.state.lit);
-            s.out.extend([order::ROAR as f32, 1.0, (body * (0.45 + p * 0.55) * if lit { 0.8 } else { 1.0 }) as f32, burner as f32, (0.1 + p * 0.2) as f32, if lit { 0.75 } else { p as f32 * 0.12 }, if lit { 0.08 } else { 0.3 }]);
+            s.out.extend([order::ROAR as f32, 1.0, (body * (0.45 + p * 0.55) * if lit { 0.8 } else { 1.0 }) as f32, burner as f32, ((0.1 + p * 0.2) * ROARS) as f32, (if lit { 0.75 } else { p * 0.12 } * ROARS) as f32, if lit { 0.08 } else { 0.3 }]);
             // faster than its own noise
             let over = f.air > 340.0;
             if over && !self.boom { s.play("sonic.boom", Play { gain: 0.9, ..Default::default() }); }

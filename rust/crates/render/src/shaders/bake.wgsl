@@ -17,10 +17,7 @@ struct V { @builtin(position) clip: vec4f, @location(0) uv: vec2f, @location(1) 
   let k = i / 24u; let kind = flora.kinds[k * 2u]; let share = flora.kinds[k * 2u + 1u].x;
   let pitch = f32(i % 24u / 8u) * PITCH;
   let f = facing(f32(i % 8u) * YAW, pitch);
-  var at = p - vec3f(0, kind.x * 0.5, 0);
-#if LEAF
-  if (off.w > share) { at -= off.xyz * 4.0; }
-#endif
+  let at = p - vec3f(0, kind.x * 0.5, 0);
   let s = sides(kind, pitch); let near = dot(at, f.to) / kind.y;
   return V(vec4f(dot(at, f.across) / s.x, dot(at, f.up) / s.y, 0.5 - near * kind.y / max(kind.x, 2.0 * kind.y) * 0.9, 1), uv, vec2f(dot(n.xyz, f.across), dot(n.xyz, f.up)), vec3f(mix(1.0, own.x, 0.22 + 0.78 * share), own.z, near * 0.5 + 0.5), k);
 }
