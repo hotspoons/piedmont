@@ -69,6 +69,21 @@ fn a_whole_lot_of_them_stays_empty() {
     assert!(struck.len() > 80, "only {} were struck", struck.len());
     for _ in 0..12 { wait(&mut f, 5.0); let back = struck.iter().filter(|p| stands(&f, **p)).count(); assert_eq!(back, 0, "of {} came back", struck.len()) }
 }
+/// Also over the limit of how many are remembered none comes back while one looks that way, however far off one is.
+#[test]
+fn over_the_limit_none_comes_back_before_ones_eyes() {
+    let all: Vec<_> = (0..560).map(|i| (Car, [f64::from(i % 14) * 6.0 - 40.0, -40.0 - f64::from(i / 14) * 4.0])).collect();
+    let mut f = Field::new(&all);
+    for i in 0..20 { for k in 0..8 { strike(&mut f, [f64::from(k) * 12.0 - 40.0, -40.0 - f64::from(i) * 8.0], [0.0; 3]) } }
+    wait(&mut f, 10.0);
+    let struck: Vec<[f64; 2]> = f.g.world.standing.loose.values().map(|l| [l.car.at[0], l.car.at[2]]).collect();
+    assert!(struck.len() > 420, "only {} were struck", struck.len());
+    let back = |f: &Field| struck.iter().filter(|p| stands(f, **p)).count();
+    stay(&mut f, [0.0, 320.0], [0.0, -120.0], 10.0);
+    assert_eq!(back(&f), 0, "of {} came back while one looked", struck.len());
+    stay(&mut f, [0.0, 320.0], [0.0, 2000.0], 10.0);
+    assert_eq!(back(&f), struck.len(), "and all of them once nobody does");
+}
 /// The map near by is made again when one goes on, and then the same car may stand a hand's breadth from where it did.
 #[test]
 fn it_is_the_same_place_also_when_it_was_worked_out_anew() {

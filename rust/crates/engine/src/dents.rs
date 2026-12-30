@@ -115,6 +115,35 @@ mod tests {
         d.mend(b);
         assert!(d.of(b).is_none());
     }
+    /// There is no place on the floor: what comes from below is not seen on the roof, the bonnet and the boot, whichever way up the car lies.
+    #[test]
+    fn a_blow_under_the_floor_leaves_roof_and_bonnet_alone() {
+        for over in [false, true] {
+            let s = if over { -1.0 } else { 1.0 };
+            for (x, z) in [(0.0, 0.0), (1.0, 0.3), (-1.5, -0.4), (2.0, 0.0), (0.3, 0.8), (2.1, 0.85)] {
+                let mut p = Physics::default();
+                let b = car(&mut p, [0.0, 5.0, 0.0], 0.0);
+                if over { p.bodies[b].set_rotation(Rotation::from_rotation_x(std::f32::consts::PI), true) }
+                for deep in [0.0, 3.0] {
+                    let mut d = Dents::default();
+                    for _ in 0..5 { d.press(&p, b, [x * (1.0 + deep), 5.0 - s * 0.7 * (1.0 + deep), z * (1.0 + deep)], 0.3) }
+                    assert!(d.of(b).is_none_or(|d| d[12..].iter().all(|v| *v == 0.0)), "from below at {x} {z}, over: {over}: {:?}", d.of(b));
+                }
+                // (and from above it is the roof as before)
+                let mut d = Dents::default();
+                d.press(&p, b, [0.0, 5.0 + s * 0.7, 0.0], 0.1);
+                assert!(d.of(b).unwrap()[12] > 0.09);
+            }
+        }
+        // in the middle of the floor nothing is seen at all, and at its edge the side that is near gives
+        let mut p = Physics::default();
+        let b = car(&mut p, [0.0, 5.0, 0.0], 0.0);
+        let mut d = Dents::default();
+        d.press(&p, b, [0.0, 4.3, 0.0], 0.3);
+        assert!(d.of(b).is_none_or(|d| d.iter().all(|v| *v == 0.0)), "{:?}", d.of(b));
+        d.press(&p, b, [0.0, 4.3, 0.88], 0.3);
+        assert!(d.of(b).unwrap()[10] > 0.15, "{:?}", d.of(b));
+    }
     #[test]
     fn a_wall_dents_the_front_that_met_it_and_a_car_that_lies_is_not_dented() {
         let mut p = Physics::default();
