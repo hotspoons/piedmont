@@ -125,6 +125,8 @@ for (const name of ['person', ...Object.keys(FIGURES).filter((k) => k !== 'perso
     if (parts[i] >= 0 && shown[i]) n.mesh = parts[i]
     if (!empty[i].v && rest[i].v) n.rider = true
     if (roll[i]) n.roll = +roll[i].toFixed(4)
+    // (an aircraft's wheels, which go up behind it: flat once it has flown a while)
+    if (air && sets[0][0][i].s[1] < 0.02 && rest[i].s[1] > 0.98) n.folds = true
     // (an arm of whoever is on it, and the forearm: left, right)
     const who = f.person ?? f.aboard
     if (who) { const a = [who.arm[0], who.fore[0], who.arm[1], who.fore[1]].indexOf(o); if (a >= 0) n.arm = a + 1 }

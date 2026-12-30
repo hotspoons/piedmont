@@ -1,7 +1,7 @@
 //! The water on one tile of ground (`world/water.ts`): streams as ribbons as wide as they were measured, with foam where
 //! they fall, and ponds as flat sheets, both cut at the tile's edge so that they come and go with the ground they lie on.
 use piedmont_core::Long;
-use piedmont_engine::{files::breath, site::Tile, streams::mid_depth, site::SEA, water::{fall, Pond, Stream, Wet, PAST, STANDS}};
+use piedmont_engine::{files::breath, site::Tile, streams::mid_depth, site::SEA, water::{fall, Pond, Squares, Stream, Wet, PAST, STANDS}};
 use piedmont_render::{Corner, Wave};
 
 type P = [f64; 2];
@@ -77,14 +77,20 @@ pub async fn shores(t: &Tile, wet: &Wet, ground: &mut [Corner]) {
         // its banks that come near, and none of them: then all of the tile may still lie in it
         let near: Vec<[P; 2]> = (0..n).map(|i| [p.ring[i], p.ring[(i + 1) % n]].map(|q| [q[0], -q[1]])).filter(|e| (0..2).all(|k| e[0][k].min(e[1][k]) < hi[k] && e[0][k].max(e[1][k]) > lo[k])).collect();
         if near.is_empty() { let m = t.spot(0.5, 0.5); if !p.has(m[0], -m[1]) { continue } }
+        // of its banks those that come so near a square that anything is told there; where none does, all of the square is in the pond or none of it
+        let by = Squares::of(near.iter().map(|[a, b]| [[0, 1].map(|k| a[k].min(b[k]) - ROUND - LESS), [0, 1].map(|k| a[k].max(b[k]) + ROUND + LESS)]), lo, hi, 8.0);
+        let mut all = std::collections::HashMap::new();
         for (i, c) in ground.iter_mut().enumerate() {
             if i % 1024 == 1023 { breath().await }
             let (x, y, z) = (f64::from(c.at[0]), f64::from(c.at[1]), f64::from(c.at[2]));
             let over = y - p.at(x, -z);
             if over >= HIGH || c.n[3] < 0 { continue }
-            let far = near.iter().map(|[a, b]| { let d = [b[0] - a[0], b[1] - a[1]]; let k = (((x - a[0]) * d[0] + (z - a[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(1e-9)).clamp(0.0, 1.0); (x - a[0] - d[0] * k).long(z - a[1] - d[1] * k) }).fold(f64::MAX, f64::min);
-            let over = stands_over(over, far, || p.has(x, -z));
-            let here = if far < ROUND || p.has(x, -z) { 1.0 } else { 1.0 - (far - ROUND) / LESS };
+            let Some((square, some)) = by.at(x, z) else { continue };
+            let has = if some.is_empty() { *all.entry(square).or_insert_with(|| p.has(x, -z)) } else { p.has(x, -z) };
+            if some.is_empty() && !has { continue }
+            let far = some.iter().map(|n| near[*n as usize]).map(|[a, b]| { let d = [b[0] - a[0], b[1] - a[1]]; let k = (((x - a[0]) * d[0] + (z - a[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(1e-9)).clamp(0.0, 1.0); (x - a[0] - d[0] * k).long(z - a[1] - d[1] * k) }).fold(f64::MAX, f64::min);
+            let over = stands_over(over, far, || has);
+            let here = if far < ROUND || has { 1.0 } else { 1.0 - (far - ROUND) / LESS };
             if here > 0.0 { c.n[3] = c.n[3].max((((HIGH - over) / 2.0 / HIGH).min(1.0) * here * TOLD * 32767.0) as i16) }
         }
     }
