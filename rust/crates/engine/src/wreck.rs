@@ -1,10 +1,12 @@
 //! One rule for all that a vehicle can run into: a thing breaks when what the vehicle brings against it, half its mass
 //! times the square of how fast it comes straight at it, is more than it takes to break the thing. The vehicle goes on
-//! with what is left of that. What does not break stops it, and whoever comes fast at something that stops them goes over
+//! with what is left of that. What a blast did not break has taken so much of it, and the next one finds the rest (`Scar`).
+//! What does not break stops whoever comes, and whoever comes fast at something that stops them goes over
 //! it end over end. How much a thing takes stands in its `Post`: trees by how thick they are, a pole or a barrier by what
 //! it is made of. Whoever else breaks things, such as an explosion, asks `World::knock`.
 use crate::{car::{dot, Event, V}, modes::row::Medium, physics::{groups, only, Impact, Layer, Physics, THIN}, solid::foot, stand::{Made, Post}, World};
 use rapier3d::{parry::query::ShapeCastOptions, prelude::*};
+use std::collections::HashMap;
 
 /// How much of a vehicle's energy gets into what it hits; the rest goes into its own metal. The numbers here are of the
 /// vehicle's energy, so whatever was measured on the thing itself is divided by it.
@@ -39,10 +41,18 @@ pub struct Fallen { pub n: u32, pub post: Post, pub from: Pose, pub body: Option
 /// Something to be heard: what it is made of and how much it took to break. `lands`: it is a tree, and this is when it comes down.
 #[derive(Clone, Copy, Debug)]
 pub struct Broke { pub made: Made, pub at: V, pub hold: f64, pub lands: bool }
+/// What was hit by a blast and still stands: how much of what it holds that took, 0 to 1; and where it was hit, the way
+/// there from its middle and m over its foot. `n`: which hit that was, counted from the first.
+#[derive(Clone, Copy, Debug)]
+pub struct Scar { pub post: Post, pub took: f64, pub way: [f64; 2], pub high: f64, n: u32 }
+/// so many of them are known, wherever they stand: then the one that was hit longest ago is whole again
+pub const SCARS: usize = 1000;
+/// less than this share of what a thing holds does nothing to it
+const LEAST: f64 = 0.04;
 /// so many wait to be heard at most
 const TOLD: usize = 32;
 #[derive(Default)]
-pub struct Wreck { pub numbers: Crash, pub all: Vec<Fallen>, /** what broke since somebody listened last */ pub unheard: Vec<Broke>, count: u32, /** s until one can go over again */ calm: f64, /** how whoever goes over turns, until it touches something */ over: Option<V> }
+pub struct Wreck { pub numbers: Crash, /** by `foot` */ pub scars: HashMap<[i32; 2], Scar>, hits: u32, pub all: Vec<Fallen>, /** what broke since somebody listened last */ pub unheard: Vec<Broke>, count: u32, /** s until one can go over again */ calm: f64, /** how whoever goes over turns, until it touches something */ over: Option<V> }
 
 fn vec(v: V) -> Vector { Vector::new(v[0] as f32, v[1] as f32, v[2] as f32) }
 fn of(v: Vector) -> V { [v.x, v.y, v.z].map(f64::from) }
@@ -63,9 +73,24 @@ pub const BREAKS: u128 = 2;
 pub(crate) fn marks(p: &Post) -> u128 { if p.hold.is_finite() { THIN | BREAKS } else { THIN } }
 
 impl World {
+    /// J of a vehicle that it takes to break this now
+    pub fn holds(&self, p: &Post) -> f64 { let w = &self.solid.wreck; p.hold * w.numbers.strong * (1.0 - w.scars.get(&foot(p.at)).map_or(0.0, |s| s.took)) }
+    /// a blast at `at` that was not enough for this: it remembers
+    pub(crate) fn scar(&mut self, post: &Post, energy: f64, at: V) {
+        let w = &mut self.solid.wreck;
+        let share = energy / (post.hold * w.numbers.strong);
+        if !(share >= LEAST) { return }
+        w.hits += 1;
+        let (x, z) = (at[0] - post.at[0], at[2] - post.at[1]);
+        let l = x.hypot(z);
+        let s = w.scars.entry(foot(post.at)).or_insert(Scar { post: *post, took: 0.0, way: [1.0, 0.0], high: 0.0, n: 0 });
+        *s = Scar { post: *post, took: (s.took + share).min(1.0), way: if l > 0.01 { [x / l, z / l] } else { s.way }, high: (at[1] - post.y).clamp(0.4, post.high.min(3.0).max(0.4)), n: w.hits };
+        if w.scars.len() > SCARS { if let Some(k) = w.scars.iter().min_by_key(|s| s.1.n).map(|s| *s.0) { w.scars.remove(&k); } }
+    }
     /// Breaks what stands there, if `energy` is enough: it goes off at `push`, m/s. Says what it was.
     pub fn knock(&mut self, who: ColliderHandle, energy: f64, push: V) -> Option<Post> {
-        let (post, body) = *self.solid.who.get(&who).filter(|w| energy >= w.0.hold * self.solid.wreck.numbers.strong)?;
+        let (post, body) = *self.solid.who.get(&who).filter(|w| energy >= self.holds(&w.0))?;
+        self.solid.wreck.scars.remove(&foot(post.at));
         self.solid.who.remove(&who);
         self.solid.gone.insert(foot(post.at));
         self.physics.remove(body);
@@ -127,7 +152,7 @@ impl World {
             let into = -dot(v, n);
             if into <= 0.3 { break }
             // (its own weight is in the way too)
-            let left = (into * into - 2.0 * post.hold * self.solid.wreck.numbers.strong / mass).max(0.0).sqrt() * mass / (mass + post.mass * 0.25);
+            let left = (into * into - 2.0 * self.holds(&post) / mass).max(0.0).sqrt() * mass / (mass + post.mass * 0.25);
             if self.knock(c, 0.5 * mass * into * into, plus([0.0; 3], n, -into)).is_none() { stopped = Some((c, n, into, post.y + post.high)); break }
             v = plus(v, n, into - left);
             let mid = of(at.translation);

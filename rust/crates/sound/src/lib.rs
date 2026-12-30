@@ -12,7 +12,7 @@ pub mod sfx;
 use bank::{crash, own, Own};
 use gears::{Drivetrain, Gears, How, Load, Riding};
 use piedmont_core::Long;
-use piedmont_engine::{arms::Noise, car::Event, modes::row::Motion, mouth::Heard, plan::Zone, race::Phase, rides::{Empty, Rider}, site::Site, stand::Made, wreck::Broke, weather::{relations::falling_at, wind_at, Kind as Falls}, World};
+use piedmont_engine::{arms::Noise, car::Event, modes::row::Motion, mouth::Heard, plan::Zone, race::{Cue, Phase}, rides::{Empty, Rider}, site::Site, stand::Made, wreck::Broke, weather::{relations::falling_at, wind_at, Kind as Falls}, World};
 use piedmont_mixer::order;
 use recipe::Recipe;
 use ride::{Ground, Kind};
@@ -84,6 +84,7 @@ impl Ears {
         let broke = std::mem::take(&mut w.solid.wreck.unheard);
         let beasts = std::mem::take(&mut w.heaps.unheard);
         self.ends(w);
+        self.race(w);
         if quiet { self.stop(); return }
         self.sit(w);
         if w.input.tapped("horn") { self.horn(w) }
@@ -131,6 +132,22 @@ impl Ears {
         let new = (0..2).any(|i| now[i] && !self.ended[i]);
         self.ended = now;
         if new { for (i, hz) in [523.25, 659.25, 783.99, 1046.5].into_iter().enumerate() { self.sfx.blip([hz, if i == 3 { 0.52 } else { 0.16 }, 0.2], i as f64 * 0.09) } }
+    }
+    /// what a race has to say: the seconds of its start, each gate, and what went wrong. Tones as the menu's, and as loud as those
+    fn race(&mut self, w: &mut World) {
+        let all = w.races_mut().map(|s| std::mem::take(&mut s.unheard)).unwrap_or_default();
+        if w.hides("race-sounds") { return }
+        for c in all {
+            let tones: &[([f64; 3], f64)] = match c {
+                Cue::Count => &[([440.0, 0.16, 0.24], 0.0)],
+                Cue::Go => &[([880.0, 0.5, 0.26], 0.0), ([1318.5, 0.5, 0.14], 0.0)],
+                Cue::Gate => &[([987.77, 0.09, 0.2], 0.0), ([1318.5, 0.2, 0.2], 0.07)],
+                Cue::Lap => &[([783.99, 0.1, 0.2], 0.0), ([987.77, 0.1, 0.2], 0.09), ([1318.5, 0.26, 0.22], 0.18)],
+                Cue::Missed => &[([233.08, 0.16, 0.26], 0.0), ([174.61, 0.3, 0.26], 0.15)],
+                Cue::Wrong => &[([196.0, 0.14, 0.26], 0.0), ([196.0, 0.22, 0.26], 0.2)],
+            };
+            for (t, wait) in tones { self.sfx.blip(*t, *wait) }
+        }
     }
     fn stop(&mut self) {
         self.car.tick(&mut self.sfx, 0.0, None, &None);

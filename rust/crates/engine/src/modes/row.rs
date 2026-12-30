@@ -32,7 +32,7 @@ pub enum Medium { Ground, Water, Air }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Board { pub verb: String, pub size: [f64; 3] }
 #[derive(Clone, Debug)]
-pub struct Row { pub id: String, pub name: String, /** the model it is drawn as, if it names one */ pub figure: Option<String>, pub scheme: String, pub body: Body, pub view: View, pub motion: Motion, pub medium: Medium, pub mass: f64, pub board: Option<Board>, /** a person, who can get into things */ pub person: bool, /** it bites and grazes */ pub animal: bool, pub size: [f64; 3], pub paint: [f32; 3], pub lamps: Option<Lamps>, /** what it can fire, and from where */ pub guns: Option<Mounts>, pub rockets: Option<Mounts>, /** its jet engines */ pub flames: Option<Flames> }
+pub struct Row { pub id: String, pub name: String, /** the picture that stands for it, if it names one */ pub icon: Option<String>, /** the model it is drawn as, if it names one */ pub figure: Option<String>, pub scheme: String, pub body: Body, pub view: View, pub motion: Motion, pub medium: Medium, pub mass: f64, pub board: Option<Board>, /** a person, who can get into things */ pub person: bool, /** it bites and grazes */ pub animal: bool, pub size: [f64; 3], pub paint: [f32; 3], pub lamps: Option<Lamps>, /** what it can fire, and from where */ pub guns: Option<Mounts>, pub rockets: Option<Mounts>, /** its jet engines */ pub flames: Option<Flames> }
 /// The nozzles of its jet engines, ahead, up and to the right, half as wide as each is, and how long the flame is at full burner, m.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Flames { pub at: Vec<[f64; 3]>, pub wide: f64, pub long: f64 }
@@ -105,7 +105,7 @@ impl Library {
         let paint = [&d["finish"]["paint"], &d["finish"]["colour"], &d["paints"][0]].iter().find_map(|v| v.as_str().and_then(colour)).unwrap_or([0.3, 0.32, 0.36]);
         let medium = match info["medium"].as_str() { Some("water") => Medium::Water, Some("air") => Medium::Air, _ => Medium::Ground };
         Ok(Row {
-            id: id.into(), name: d["name"].as_str().unwrap_or(id).into(), figure: d["model"]["figure"].as_str().map(str::to_string), scheme: d["controls"].as_str().unwrap_or("ground").into(),
+            id: id.into(), name: d["name"].as_str().unwrap_or(id).into(), icon: d["icon"].as_str().map(str::to_string), figure: d["model"]["figure"].as_str().map(str::to_string), scheme: d["controls"].as_str().unwrap_or("ground").into(),
             body: Body { radius, height: (if car { 0.0 } else { radius * 2.0 }).max(or(b, "height", 1.5)), step: or(b, "step", 0.25) },
             view: View { back: or(c, "back", 7.5), up: or(c, "up", 2.6), look: or(c, "look", 1.0), eye: [c["eye"][0].as_f64().unwrap_or(0.0), c["eye"][1].as_f64().unwrap_or(1.2)], first: c["first"] == true, round: round(&c["views"], medium, &motion) },
             motion, medium, mass: n(&d, "mass"),
