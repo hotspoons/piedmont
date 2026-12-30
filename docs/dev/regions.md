@@ -61,7 +61,7 @@ Within 2 and 3 the more exact file wins too. The general file has every field, s
   "rock": ["sand"], "province": ["COASTAL PLAIN"],
   "bed": {
     "rocky": 0.25, "stones": 0.1,
-    "sand": { "dark": "#41372e", "light": "#6c5f51", "stain": "#654838", "stained": 0.6, "grayed": 0.65, "grain": 0.7 }
+    "sand": { "dark": "#43362a", "light": "#6d5c49", "stain": "#654838", "stained": 0.6, "grayed": 0.5, "grain": 0.7 }
   }
 }
 ```

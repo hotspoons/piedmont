@@ -41,10 +41,13 @@ fn stream_bed(at: vec3f, n: vec3f, px: f32, much: f32, row: f32) -> vec3f {
   // The bank that has dried has another colour in patches of some metres, in one stretch of 5 to 20 m more and in the next less; there, and where it is wet, it is grayer.
   let wet = smoothstep(0.55, 1.0, much); let reach = smoothstep(0.36, 0.64, noise(at.xz * 0.065 + 19.0) * 0.6 + noise(at.xz * 0.17 + 83.0) * 0.4);
   let patch_ = smoothstep(0.42, 0.68, noise(at.xz * 0.55 + 53.0) * 0.7 + noise(at.xz * 2.3 + 29.0) * 0.3);
-  c = mix(c, stain.rgb * (0.7 + 0.6 * fine), min(stain.a * mix(0.25, 1.4, reach) * mix(0.45, 1.0, patch_) * (1.0 - 0.85 * wet), 1.0));
-  c = mix(c, dot(c, vec3f(0.3, 0.55, 0.15)) * vec3f(1.04, 1.0, 0.94), dark.a * max(wet, 0.75 * (1.0 - reach)));
+  c = mix(c, stain.rgb * (0.7 + 0.6 * fine), min(stain.a * mix(0.25, 1.4, reach) * mix(0.45, 1.0, patch_) * (1.0 - 0.9 * smoothstep(0.7, 1.0, much)), 1.0));
+  c = mix(c, dot(c, vec3f(0.3, 0.55, 0.15)) * vec3f(1.13, 1.0, 0.83), dark.a * max(smoothstep(0.75, 1.0, much), 0.6 * (1.0 - reach)));
   // sand and clods, as fine as a dot lets one see
-  if (light.a > 0.0 && kind < 2u) { c *= 1.0 + light.a * (near * 0.9 * (noise(p * 27.0) * 0.6 + noise(p * 5.3 + 3.0) * 0.4 - 0.5) + (1.0 - smoothstep(0.003, 0.014, px)) * 0.7 * (noise(p * 95.0) - 0.5)); }
+  if (light.a > 0.0 && kind < 2u) {
+    let q = vec2f(0.8 * p.x - 0.6 * p.y, 0.6 * p.x + 0.8 * p.y); let sharp = 1.0 - smoothstep(0.004, 0.02, px);
+    c *= 1.0 + light.a * (near * 1.1 * (noise(p * 4.1 + 3.0) * 0.45 + noise(q * 11.0) * 0.55 - 0.5) + sharp * (0.8 * (noise(p * 37.0 + 5.0) * noise(q * 61.0) - 0.25) - 0.5 * smoothstep(0.7, 0.85, noise(q * 23.0 + 9.0))));
+  }
   // wet to a little over the water
   return c * mix(1.0, 0.55, wet);
 }
