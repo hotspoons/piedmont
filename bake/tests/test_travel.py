@@ -94,12 +94,13 @@ def test_no_cut_for_lanes_in_a_corner(monkeypatch, tmp_path):
 def test_a_bridge_that_doubles_back_is_two_roads(monkeypatch, tmp_path, bridge):
     """Dorothea Dix Avenue: two ramps meet on a bridge, and are one way in OSM."""
     a = way(10, 0, 10, bridge=bridge, oneway="yes")
-    back = [{"lat": LAT + (1000 - 100 * j) * M, "lon": LON + 12 * M * 1.2868} for j in range(1, 6)]
-    w = {**a, "nodes": [*a["nodes"], *range(300, 305)], "geometry": [*a["geometry"], *back]}
+    # its nose is drawn round
+    back = [{"lat": LAT + v * M, "lon": LON + u * M * 1.2868} for u, v in [(2, 1003), (6, 1004), (9, 1003), (11, 1000), *[(11, 1000 - 100 * j) for j in range(1, 6)]]]
+    w = {**a, "nodes": [*a["nodes"], *range(300, 309)], "geometry": [*a["geometry"], *back]}
     got = [c for c in roads(monkeypatch, [MAIN, w], tmp_path)["chains"] if not c["id"].startswith("r1_") and c["id"] != "r1"]
-    assert sorted(round(c["length_m"], -1) for c in got) == ([500, 1000] if bridge == "yes" else [1500])
+    assert sorted(c["length_m"] for c in got) == pytest.approx([505, 1005] if bridge == "yes" else [1510], abs=8)
     if bridge == "yes":
-        assert len({c["id"] for c in got}) == 2 and all(10 in [j["node"] for j in c["junctions"]] for c in got)
+        assert len({c["id"] for c in got}) == 2 and len(set.intersection(*[{j["node"] for j in c["junctions"]} for c in got])) == 1
 
 
 def test_two_roads_joined_at_both_ends_are_no_circle(monkeypatch, tmp_path):

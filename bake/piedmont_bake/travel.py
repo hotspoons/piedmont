@@ -22,8 +22,8 @@ import numpy as np
 TRAVEL_M, CLASS_M, LANES_M = 6.0, 30.0, 200.0
 #: a cut for class or lanes does not lie in a turn of more degrees than this, but this many metres past it
 CORNER_DEG, PAST_M = 45.0, (12.0, 60.0)
-#: a bridge that turns by more than this at one point is two roads, if both are this long
-HAIRPIN_DEG, HAIRPIN_M = 130.0, 25.0
+#: a bridge whose way so far after a point is turned by more than this from its way so far before it is two roads, if both are this long
+HAIRPIN_DEG, HAIRPIN_OVER_M, HAIRPIN_M = 130.0, 12.0, 25.0
 #: the audit lets this much of one road be wrong: what the three above leave
 LEFT_M = {"travel": 2 * TRAVEL_M, "class": 3 * CLASS_M}
 
@@ -93,26 +93,36 @@ def split(chain: list[dict], lanes: bool = True) -> list[list[dict]]:
 
 def _at_hairpins(ways: list[dict]) -> list[list[dict]]:
     """
-    A bridge that goes back at one point the way it came is two roads that meet there, as two ramps do at their merge. As
+    A bridge that goes back the way it came is two roads that meet there, as two ramps do at their merge. As
     one it lies beside itself, and the parapet of its one half stands across the other.
     """
     if any(len(w.get("nodes") or []) != len(w["geometry"]) for w in ways):
         return [ways]
     k = math.cos(math.radians(ways[0]["geometry"][0]["lat"]))
-    way = lambda q, r: math.atan2(r["lat"] - q["lat"], (r["lon"] - q["lon"]) * k)  # noqa: E731
-    for n, w in enumerate(ways):
-        g = w["geometry"]
-        for i in range(0 if n else 1, len(g) - 1):
-            if not any((v.get("tags") or {}).get("bridge", "no") != "no" for v in ways[n if i else n - 1:n + 1]):
-                continue
-            p = g[i - 1] if i else ways[n - 1]["geometry"][-2]
-            if abs((way(g[i], g[i + 1]) - way(p, g[i]) + math.pi) % (2 * math.pi) - math.pi) < math.radians(HAIRPIN_DEG):
-                continue
-            a = [*ways[:n], *([{**w, "geometry": g[:i + 1], "nodes": w["nodes"][:i + 1]}] if i else [])]
-            b = [{**w, "geometry": g[i:], "nodes": w["nodes"][i:]}, *ways[n + 1:]]
-            if min(_long(a), _long(b)) >= HAIRPIN_M:
-                return [a, *_at_hairpins(b)]
-    return [ways]
+    # every point once: (which way, which of its points), and where it is in metres
+    ps = [(n, i) for n, w in enumerate(ways) for i in range(1 if n else 0, len(w["geometry"]))]
+    xy = np.array([[ways[n]["geometry"][i]["lon"] * k, ways[n]["geometry"][i]["lat"]] for n, i in ps]) * 111_320.0
+    s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(xy, axis=0).T))])
+    at = lambda v: np.column_stack([np.interp(v, s, xy[:, j]) for j in (0, 1)])  # noqa: E731
+    way = lambda v: np.arctan2(v[:, 1], v[:, 0])  # noqa: E731
+    by = lambda a, b: np.degrees(np.abs((way(b) - way(a) + np.pi) % (2 * np.pi) - np.pi))  # noqa: E731
+    # it goes back if its way so far after a point is against its way so far before it: the nose is often drawn round, with
+    # many points; and the cut is where it is sharpest
+    o = HAIRPIN_OVER_M
+    turn = by(xy - at(s - o), at(s + o) - xy)
+    turn[by(at(s - o) - at(s - 2 * o), at(s + 2 * o) - at(s + o)) < HAIRPIN_DEG] = 0.0
+    turn[(s < HAIRPIN_M) | (s > s[-1] - HAIRPIN_M)] = 0.0
+    for q, (n, i) in enumerate(ps):
+        if (ways[n].get("tags") or {}).get("bridge", "no") == "no":
+            turn[q] = 0.0
+    q = int(np.argmax(turn))
+    if turn[q] < HAIRPIN_DEG / 2:
+        return [ways]
+    (n, i), w = ps[q], ways[ps[q][0]]
+    last = i == len(w["geometry"]) - 1
+    a = [*ways[:n], w if last else {**w, "geometry": w["geometry"][:i + 1], "nodes": w["nodes"][:i + 1]}]
+    b = [*([] if last else [{**w, "geometry": w["geometry"][i:], "nodes": w["nodes"][i:]}]), *ways[n + 1:]]
+    return [*_at_hairpins(a), *_at_hairpins(b)]
 
 
 def _long(ways: list[dict]) -> float:
