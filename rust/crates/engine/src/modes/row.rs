@@ -1,11 +1,11 @@
 //! A vehicle file as the row the modes are moved by: `vehicles/compile.ts` (`rowOf`), for `modes/registry.ts`.
-use crate::vehicles::{colour, Library};
+use crate::{rides::View as Sight, vehicles::{colour, Library}};
 use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Body { pub radius: f64, pub height: f64, pub step: f64 }
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct View { pub back: f64, pub up: f64, pub look: f64, pub eye: [f64; 2], pub first: bool }
+pub struct View { pub back: f64, pub up: f64, pub look: f64, pub eye: [f64; 2], pub first: bool, /** what the camera key goes round, in order; it opens in the first */ pub round: [Option<Sight>; 3] }
 /// `base` 0: two legs
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Leg { pub walk: f64, pub run: f64, pub accel: f64, pub turn: f64, pub jump: f64, pub stride: [f64; 2], pub base: f64 }
@@ -51,6 +51,20 @@ fn mounts(v: &Value) -> Option<Mounts> {
     let at: Vec<_> = v["at"].as_array()?.iter().map(|p| [0, 1, 2].map(|i| p[i].as_f64().unwrap_or(0.0))).collect();
     (!at.is_empty()).then(|| Mounts { at, cone: v["cone"].as_f64().unwrap_or(0.2), hung: v["hung"] == true })
 }
+/// The views of a vehicle: those its file names, or by how it moves. What flies like an aeroplane or a helicopter has a flight
+/// simulator's one view from outside, bolted to it; what hovers, flaps or is a saucer has the choice, and the rest has no such view.
+fn round(said: &Value, medium: Medium, motion: &Motion) -> [Option<Sight>; 3] {
+    let mut out = [None; 3];
+    let named = said.as_array().into_iter().flatten().filter_map(|v| match v.as_str()? { "behind" => Some(Sight::Behind), "locked" => Some(Sight::Locked), "first" => Some(Sight::First), _ => None });
+    let mut n = 0;
+    for v in named.filter(|v| *v != Sight::Locked || medium == Medium::Air) { if n < 3 && !out.contains(&Some(v)) { out[n] = Some(v); n += 1 } }
+    if n > 0 { return out }
+    match motion {
+        Motion::Air(a) if matches!(a.craft.flight, Flight::Rotor | Flight::Wing) => [Some(Sight::Locked), Some(Sight::First), None],
+        _ if medium == Medium::Air => [Some(Sight::Behind), Some(Sight::Locked), Some(Sight::First)],
+        _ => [Some(Sight::Behind), Some(Sight::First), None],
+    }
+}
 impl Library {
     pub fn row(&self, id: &str) -> Result<Row, String> {
         let d = self.resolve(id)?;
@@ -86,11 +100,12 @@ impl Library {
         };
         let size = ["length", "width", "height"].map(|k| n(s, k));
         let paint = [&d["finish"]["paint"], &d["finish"]["colour"], &d["paints"][0]].iter().find_map(|v| v.as_str().and_then(colour)).unwrap_or([0.3, 0.32, 0.36]);
+        let medium = match info["medium"].as_str() { Some("water") => Medium::Water, Some("air") => Medium::Air, _ => Medium::Ground };
         Ok(Row {
             id: id.into(), name: d["name"].as_str().unwrap_or(id).into(), figure: d["model"]["figure"].as_str().map(str::to_string), scheme: d["controls"].as_str().unwrap_or("ground").into(),
             body: Body { radius, height: (if car { 0.0 } else { radius * 2.0 }).max(or(b, "height", 1.5)), step: or(b, "step", 0.25) },
-            view: View { back: or(c, "back", 7.5), up: or(c, "up", 2.6), look: or(c, "look", 1.0), eye: [c["eye"][0].as_f64().unwrap_or(0.0), c["eye"][1].as_f64().unwrap_or(1.2)], first: c["first"] == true },
-            motion, medium: match info["medium"].as_str() { Some("water") => Medium::Water, Some("air") => Medium::Air, _ => Medium::Ground }, mass: n(&d, "mass"),
+            view: View { back: or(c, "back", 7.5), up: or(c, "up", 2.6), look: or(c, "look", 1.0), eye: [c["eye"][0].as_f64().unwrap_or(0.0), c["eye"][1].as_f64().unwrap_or(1.2)], first: c["first"] == true, round: round(&c["views"], medium, &motion) },
+            motion, medium, mass: n(&d, "mass"),
             board: d["enter"].as_str().map(|v| Board { verb: v.into(), size: [size[0] / 2.0, size[1] / 2.0, size[2]] }), person: d["person"] == true, animal: d["class"] == "animal", size, paint,
             lamps: { let at = |k: &str| { let a = d["lamps"][k].as_array()?; Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?]) }; at("head").zip(at("tail")).map(|(head, tail)| Lamps { head, tail, power: d["lamps"]["power"].as_f64().unwrap_or(1.0), red: d["lamps"]["noRed"] != true }) },
             guns: mounts(&d["guns"]), rockets: mounts(&d["rockets"]),

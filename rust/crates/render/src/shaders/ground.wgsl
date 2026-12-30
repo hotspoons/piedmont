@@ -72,6 +72,15 @@ fn shore(p: vec3f, n: vec3f, px: f32, told: f32, floor_: vec3f) -> vec3f {
     let fine = mix(0.5, noise(w * 31.0), 1.0 - smoothstep(0.01, 0.04, px));
     c = mix(c, mix(vec3f(0.088, 0.064, 0.042), vec3f(0.17, 0.13, 0.088), noise(w * 2.3 + 8.0) * 0.6 + 0.4 * fine) * (0.8 + 0.4 * fine), s.earth * near * 0.92);
   }
+  // a field between its rows: clods, what the last harvest left, and it is paler where it has dried
+  let till = tilled(cover_) * near;
+  if (till > 0.0) {
+    let sharp = 1.0 - smoothstep(0.015, 0.06, px);
+    let clod = mix(0.5, noise(w * 9.0) * 0.55 + noise(w * 23.0) * 0.45, sharp);
+    var soil = mix(vec3f(0.082, 0.057, 0.037), vec3f(0.185, 0.137, 0.092), clamp(0.55 * clod + 0.75 * (noise(w * 0.35) - 0.2), 0.0, 1.0)) * (0.7 + 0.6 * clod);
+    soil = mix(soil, litter * vec3f(1.9, 1.75, 1.3), 0.45 * smoothstep(0.52, 0.72, noise(w * 1.9 + 4.0) * 0.6 + noise(w * 7.0) * 0.4) * sharp);
+    c = mix(c, soil, till);
+  }
   // the same litter at two scales and two angles, so that it never shows its repeat
   var floor_ = litter * (0.55 + 1.5 * wide) * leaves * (0.5 + 1.55 * patch_);
   floor_ = mix(floor_, vec3f(dot(floor_, vec3f(0.3, 0.55, 0.15))) * vec3f(1.02, 0.96, 0.82), clamp(1.5 - 3.6 * patch_, 0.0, 0.6));

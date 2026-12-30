@@ -8,7 +8,8 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, /// -1 to 1 o
 @vertex fn vertex(@builtin(vertex_index) i: u32, @location(0) place: vec4f, @location(1) marks: vec4u, @location(2) turn: vec2f) -> V {
   let t = tree(place, marks, turn);
   let kind = flora.kinds[t.kind * 2u];
-  let part = 1.0 - meshed(dots(t.at, t.own));
+  // (a low plant is gone before it is a dot high)
+  let d = dots(t); let part = select(0.0, 1.0 - meshed(d), spared(t)) * select(1.0, smoothstep(1.5, 4.0, d * flora.kinds[t.kind * 2u + 1u].z * t.tall), flora.kinds[t.kind * 2u + 1u].z > 1.0);
   let y = t.tall / kind.x; let wide = y * t.wide;
   let mid = t.at + vec3f(0, t.tall * 0.5, 0);
   let to = frame.eye.xyz - mid;
@@ -39,8 +40,8 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, /// -1 to 1 o
   let xy = f.rg * 2.0 - 1.0;
   let n = normalize(way.across * xy.x + way.up * xy.y + way.to * sqrt(max(1.0 - dot(xy, xy), 0.0)));
   let leaf = m.b;
-  let c = mix(colour(kind.z, 0.0, 0.0, m.r, 0.3), colour(kind.z, m.g + (v.own.y - 0.62) * 0.7, 1.0, m.r, 0.0), smoothstep(0.3, 0.7, leaf));
+  let c = mix(colour(kind.z, 0.0, 0.0, m.r, 0.3), colour(kind.z, m.g + apart(v.kind, v.own.y), 1.0, m.r, 0.0), smoothstep(0.3, 0.7, leaf));
   // the crown is round: what is nearer than the card's middle is out in the sun
   let place = v.at + way.to * (f.b - 0.5) * 2.0 * v.own.w;
-  return vec4f(crown(Crown(c, n, f.a, 0.55 * leaf * (0.2 + 0.8 * smoothstep(0.0, 0.5, share)), v.own.x, uv.y, share), place, sunlit_once(place, v.own.w * 0.8) * mix(0.45, 1.0, smoothstep(0.1, 0.6, f.a))), clamp((s.a - 0.2) * 1.45, 0.0, 1.0));
+  return vec4f(crown(Crown(c, n, f.a, 0.55 * leaf * (0.2 + 0.8 * smoothstep(0.0, 0.5, share)), v.own.x, uv.y, share), place, sunlit_once(place + clear_of(v.kind, 0.0), v.own.w * 0.8) * mix(0.45, 1.0, smoothstep(0.1, 0.6, f.a))), clamp((s.a - 0.2) * 1.45, 0.0, 1.0));
 }
