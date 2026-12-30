@@ -1,7 +1,7 @@
 //! How everything looks that is chosen or read over the picture, in one place, after the web game's (`ui/tokens.css`,
 //! `ui/game.css`): colours, sizes, and the things a menu is made of. A screen says what it has (`Face`, `Item`) and this
 //! draws it; no screen has a colour or a size of its own. All places are in points: see `unit`.
-use crate::letters::{icon, Pen};
+use crate::letters::{icon, Hand, Pen};
 use piedmont_render::Rect;
 use std::collections::HashMap;
 pub mod three;
@@ -33,6 +33,17 @@ const TRACK: Tone = Tone(0x3c434d, 1.0);
 const LINE: Tone = Tone(0x262b31, 1.0);
 pub(crate) const EDGE: Tone = Tone(0x3d4550, 1.0);
 const WHITE: Tone = Tone(0xffffff, 1.0);
+const NONE: Tone = Tone(0, 0.0);
+/// The colours of a row and of all that stands in it: what lies under it and the stripe at its left; its name, what is said of it, a word at its end, and one that asks to be read; what is
+/// dangerous and what went wrong; a well, the line round it and the way of a slider; what is on, and the knob; of a few choices the one that it is, and the others; arrows; and a key, the line round it, and what is written on it and on a pad's button
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Paint { plate: Tone, stripe: Tone, name: Tone, hint: Tone, says: Tone, value: Tone, danger: Tone, warn: Tone, well: Tone, line: Tone, track: Tone, fill: Tone, knob: Tone, picked: Tone, on_picked: Tone, other: Tone, arrow: Tone, cap: Tone, edge: Tone, key: Tone, button: Tone }
+/// How a look has the rows of a page, which are the same rows in all of them (`Face`): its two fonts and how much larger they are than the usual one, a row and the one in hand, how round
+/// and how slanted what lies under that is; what is written over the rows and under them, a board over it all, the line round that, and what makes the rest dark. `heads`: the page's title is written over them
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Skin { plain: Hand, bold: Hand, grow: f32, rest: Paint, hand: Paint, round: f32, lean: f32, over: Tone, soft: Tone, board: Tone, edge: Tone, night: Tone, on_board: Tone, heads: bool }
+const REST: Paint = Paint { plate: NONE, stripe: NONE, name: INK, hint: FAINT, says: SOFT, value: ACCENT, danger: DANGER, warn: WARN, well: WELL, line: LINE, track: TRACK, fill: ACCENT, knob: WHITE, picked: TRACK, on_picked: INK, other: FAINT, arrow: FAINT, cap: RAISED, edge: EDGE, key: SOFT, button: ACCENT };
+const USUAL: Skin = Skin { plain: Hand(0), bold: Hand(1), grow: 1.0, rest: REST, hand: Paint { plate: Tone(LIFT.0, 0.95), stripe: ACCENT, hint: SOFT, says: INK, picked: ACCENT, on_picked: ON_ACCENT, arrow: ACCENT, ..REST }, round: R2, lean: 0.0, over: INK, soft: SOFT, board: BOARD, edge: EDGE, night: NIGHT, on_board: ACCENT, heads: true };
 /// letters: units and caps, hints, what one reads, a page's title, the menu's own
 const TINY: f32 = 12.0;
 const SMALL: f32 = 13.0;
@@ -97,9 +108,9 @@ pub(crate) struct Card { pub title: String, pub ask: String, pub help: String }
 #[derive(Debug, Default)]
 pub(crate) struct Face { pub title: String, pub place: String, pub detail: String, pub nav: Vec<Item>, pub at: usize, pub pane: Option<Pane>, /** the row of the page that is in hand, if the hand is there */ pub row: Option<usize>, pub card: Option<Card>, /** who plays with a pad reads other keys */ pub pad: bool, pub credit: String }
 
-/// What is under the mouse: a line of the list, a row, a step of its choice that way, one of its choices, or its slider from where to where.
+/// What is under the mouse: a line of the list, a row, a step of its choice that way, one of its choices, its slider from where to where, or the way back.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Hit { Nav(usize), Row(usize), By(usize, i64), Put(usize, usize), Slide(usize, [f32; 2]) }
+pub(crate) enum Hit { Nav(usize), Row(usize), By(usize, i64), Put(usize, usize), Slide(usize, [f32; 2]), /** the way back, as Escape has it */ Back }
 /// What the next picture has to know of this one.
 #[derive(Default)]
 pub(crate) struct Motion {
@@ -109,9 +120,13 @@ pub(crate) struct Motion {
     far: [f32; 2], want: [f32; 2], most: [f32; 2], /** the row in hand is to be seen */ pub follow: bool,
     /// how far each switch is over
     over: HashMap<String, f32>, zones: Vec<([f32; 4], Hit)>, /** where the page begins */ side: f32,
+    /// of the three looks: which was drawn last, where its hand is on the way to the line it is on, and the colour of its room
+    look: usize, glide: f32, room: Option<[f32; 3]>, /** the vehicle that was there last, and since when it is */ stands: (String, f64),
+    /// The lines stand beside each other and not under each other: left and right go along them, and a mouse that lies over them moves nothing.
+    pub across: bool,
 }
 impl Motion {
-    pub fn open(&mut self) { (self.since, self.turned, self.far, self.want, self.follow) = (self.now, self.now, [0.0; 2], [0.0; 2], true); self.over.clear(); self.page.clear() }
+    pub fn open(&mut self) { (self.since, self.turned, self.far, self.want, self.follow) = (self.now, self.now, [0.0; 2], [0.0; 2], true); self.over.clear(); self.page.clear(); (self.look, self.across) = (0, false) }
     pub fn hit(&self, p: [f32; 2]) -> Option<Hit> { self.zones.iter().rev().find(|(b, _)| p[0] >= b[0] && p[1] >= b[1] && p[0] < b[0] + b[2] && p[1] < b[1] + b[3]).map(|z| z.1) }
     #[cfg(test)]
     pub fn find(&self, what: impl Fn(Hit) -> bool) -> Option<[f32; 2]> { self.zones.iter().find(|z| what(z.1)).map(|([x, y, w, h], _)| [x + w / 2.0, y + h / 2.0]) }
@@ -130,18 +145,19 @@ fn near(is: f32, to: f32, dt: f32) -> f32 { let v = is + (to - is) * (1.0 - (-18
 
 type Box4 = [f32; 4];
 /// Draws in points of a picture.
-pub(crate) struct Brush<'a> { out: &'a mut Vec<Rect>, size: [f32; 2], u: f32, pen: &'a mut Pen, /** how much there is of all that is drawn */ fade: f32 }
+pub(crate) struct Brush<'a> { out: &'a mut Vec<Rect>, size: [f32; 2], u: f32, pen: &'a mut Pen, /** how much there is of all that is drawn */ fade: f32, skin: Skin }
 impl<'a> Brush<'a> {
-    pub fn new(out: &'a mut Vec<Rect>, size: [f32; 2], pen: &'a mut Pen) -> Self { Brush { out, size, u: unit(size.map(|v| v as u32)), pen, fade: 1.0 } }
+    pub fn new(out: &'a mut Vec<Rect>, size: [f32; 2], pen: &'a mut Pen) -> Self { Brush { out, size, u: unit(size.map(|v| v as u32)), pen, fade: 1.0, skin: USUAL } }
     pub fn room(&self) -> [f32; 2] { self.size.map(|v| v / self.u) }
     /// whole dots of the picture, so that no edge is a blur
-    fn shape(&mut self, [x, y, w, h]: Box4, tone: Tone, [round, line, soft, less]: Box4) {
+    fn shape(&mut self, at: Box4, tone: Tone, how: Box4) { self.leaning(at, tone, how, 0.0) }
+    fn leaning(&mut self, [x, y, w, h]: Box4, tone: Tone, [round, line, soft, less]: Box4, lean: f32) {
         let ([sx, sy], u, mut ink) = (self.size, self.u, tone.ink());
         let [x, y, r, b] = [x, y, x + w, y + h].map(|v| (v * u).round());
         ink[3] *= self.fade;
         if ink[3] <= 0.002 || r <= x || b <= y { return }
         let size = [r - x, b - y];
-        self.out.push(Rect { at: [x / sx, y / sy, size[0] / sx, size[1] / sy], ink, uv: [size[0], size[1], 0.0, 0.0], shape: [(round * u).min(size[0].min(size[1]) / 2.0), if line > 0.0 { (line * u).round().max(1.0) } else { 0.0 }, soft * u, less], ..Rect::default() })
+        self.out.push(Rect { at: [x / sx, y / sy, size[0] / sx, size[1] / sy], ink, uv: [size[0], size[1], 0.0, 0.0], shape: [(round * u).min(size[0].min(size[1]) / 2.0), if line > 0.0 { (line * u).round().max(1.0) } else { 0.0 }, soft * u, less], more: [lean * u, 0.0, 0.0, 0.0], ..Rect::default() })
     }
     pub fn fill(&mut self, at: Box4, round: f32, tone: Tone) { self.shape(at, tone, [round, 0.0, 0.0, 0.0]) }
     pub fn edge(&mut self, at: Box4, round: f32, tone: Tone) { self.shape(at, tone, [round, 1.0, 0.0, 0.0]) }
@@ -149,8 +165,9 @@ impl<'a> Brush<'a> {
     pub fn board(&mut self, at: Box4) {
         let [x, y, w, h] = at;
         self.shape([x - 16.0, y - 8.0, w + 32.0, h + 40.0], Tone(0, 0.6), [R3 + 16.0, 0.0, 28.0, 0.0]);
-        self.fill(at, R3, BOARD.of(0.97));
-        self.edge(at, R3, EDGE)
+        let s = self.skin;
+        self.fill(at, R3, s.board.of(0.97));
+        self.edge(at, R3, s.edge)
     }
     /// One of the signs that the picture's own program draws (rect.wgsl): 1 an arrow that lies in space, turned and tilted by the first two of `how`, 2 a dart that points the way the first says, 0 up.
     fn sign(&mut self, kind: u8, [x, y, w, h]: Box4, tone: Tone, how: [f32; 2]) {
@@ -164,15 +181,21 @@ impl<'a> Brush<'a> {
         for (i, j) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] { self.text(x + i, mid + j, s, em, true, Tone(0, 0.55)); }
         self.text(x, mid, s, em, true, tone);
     }
-    pub fn wide(&self, s: &str, bold: bool, em: f32) -> f32 { self.pen.wide(s, bold, em * self.u) / self.u }
+    /// which font that is in this look, and how large it is there
+    fn hand(&self, bold: bool, em: f32) -> (Hand, f32) { (if bold { self.skin.bold } else { self.skin.plain }, em * self.skin.grow) }
+    pub fn wide(&self, s: &str, bold: bool, em: f32) -> f32 { let (hand, em) = self.hand(bold, em); self.pen.wide(s, hand, em * self.u) / self.u }
     /// `mid`: half the height of its capitals; gives back where it ends
-    pub fn text(&mut self, x: f32, mid: f32, s: &str, em: f32, bold: bool, tone: Tone) -> f32 {
-        let (u, mut ink, [sx, sy]) = (self.u, tone.ink(), self.size);
+    pub fn text(&mut self, x: f32, mid: f32, s: &str, em: f32, bold: bool, tone: Tone) -> f32 { let (hand, em) = self.hand(bold, em); self.write(x, mid + 0.35 * em, s, em, hand, tone) }
+    /// `foot`: where the letters stand
+    fn write(&mut self, x: f32, foot: f32, s: &str, em: f32, hand: Hand, tone: Tone) -> f32 {
+        let (u, mut ink, size) = (self.u, tone.ink(), self.size);
         ink[3] *= self.fade;
-        let (out, foot) = (&mut *self.out, ((mid + 0.35 * em) * u).round());
-        self.pen.put(s, bold, em * u, x * u, |c, [x, y]| { let [w, h] = c.size.map(f32::from); out.push(Rect { at: [x / sx, (foot + y) / sy, w / sx, h / sy], ink, uv: [f32::from(c.from[0]), f32::from(c.from[1]), w, h], shape: [0.0; 4], ..Rect::default() }) }) / u
+        let (out, foot) = (&mut *self.out, (foot * u).round());
+        self.pen.put(s, hand, em * u, x * u, |c, at| out.push(c.laid(at, foot, size, ink))) / u
     }
-    fn icon(&mut self, x: f32, mid: f32, name: &str, side: f32, tone: Tone) { if let Some(c) = icon(name) { self.text(x, mid + side * 0.15, c.encode_utf8(&mut [0; 4]), side, false, tone); } }
+    fn icon(&mut self, x: f32, mid: f32, name: &str, side: f32, tone: Tone) { if let Some(c) = icon(name) { self.picture(x, mid, c, side, tone) } }
+    /// one of the pictures that are written as letters, from `x`, its middle at a height
+    fn picture(&mut self, x: f32, mid: f32, c: char, side: f32, tone: Tone) { self.write(x, mid + side * 0.5, c.encode_utf8(&mut [0; 4]), side, Hand(0), tone); }
     /// as much of a line as there is room for
     pub fn fit(&self, s: &str, bold: bool, em: f32, most: f32) -> String {
         if self.wide(s, bold, em) <= most { return s.into() }
@@ -195,47 +218,48 @@ impl<'a> Brush<'a> {
         out
     }
     /// a key as it stands on a keyboard, or a round button; from `x`, and gives back where it ends
-    fn cap(&mut self, x: f32, mid: f32, s: &str, pad: bool) -> f32 {
+    fn cap(&mut self, x: f32, mid: f32, s: &str, pad: bool) -> f32 { let p = self.skin.rest; self.key(x, mid, s, pad, &p) }
+    fn key(&mut self, x: f32, mid: f32, s: &str, pad: bool, p: &Paint) -> f32 {
         let (text, high) = (self.wide(s, false, TINY), 21.0);
         let wide = (text + 12.0).max(high + 1.0);
         let (at, round) = ([x, mid - high / 2.0, wide, high], if pad { high / 2.0 } else { R1 });
-        self.fill(at, round, RAISED);
-        self.edge(at, round, EDGE);
-        self.text(x + (wide - text) / 2.0, mid, s, TINY, false, if pad { ACCENT } else { SOFT });
+        self.fill(at, round, p.cap);
+        self.edge(at, round, p.edge);
+        self.text(x + (wide - text) / 2.0, mid, s, TINY, false, if pad { p.button } else { p.key });
         x + wide
     }
     fn cap_wide(&self, s: &str) -> f32 { (self.wide(s, false, TINY) + 12.0).max(22.0) }
     /// some of them, up to `right`; gives back where they begin
-    fn caps(&mut self, right: f32, mid: f32, c: &Caps, pad: bool, most: f32) -> f32 {
+    fn caps(&mut self, right: f32, mid: f32, c: &Caps, pad: bool, most: f32, p: &Paint) -> f32 {
         let mut x = right;
-        if !c.words.is_empty() { let s = self.fit(&c.words, false, SMALL, most); x -= self.wide(&s, false, SMALL); self.text(x, mid, &s, SMALL, false, FAINT); x -= 6.0 }
+        if !c.words.is_empty() { let s = self.fit(&c.words, false, SMALL, most); x -= self.wide(&s, false, SMALL); self.text(x, mid, &s, SMALL, false, p.hint); x -= 6.0 }
         for (i, s) in c.caps.iter().enumerate().rev() {
             let wide = self.cap_wide(s);
-            if right - x + wide > most && i + 1 < c.caps.len() { x -= self.wide("…", false, SMALL); self.text(x, mid, "…", SMALL, false, FAINT); x -= 5.0; break }
+            if right - x + wide > most && i + 1 < c.caps.len() { x -= self.wide("…", false, SMALL); self.text(x, mid, "…", SMALL, false, p.hint); x -= 5.0; break }
             x -= wide;
-            self.cap(x, mid, s, pad);
+            self.key(x, mid, s, pad, p);
             x -= 5.0
         }
-        if c.twice { x -= 9.0; self.text(x, mid, "!", BODY, true, WARN); x -= 5.0 }
-        if c.caps.is_empty() && c.words.is_empty() { x -= self.wide("–", false, SMALL); self.text(x, mid, "–", SMALL, false, FAINT.of(0.6)); }
+        if c.twice { x -= 9.0; self.text(x, mid, "!", BODY, true, p.warn); x -= 5.0 }
+        if c.caps.is_empty() && c.words.is_empty() { x -= self.wide("–", false, SMALL); self.text(x, mid, "–", SMALL, false, p.hint); }
         x
     }
-    fn switch(&mut self, x: f32, mid: f32, over: f32) {
-        self.fill([x, mid - 10.0, 36.0, 20.0], 10.0, TRACK);
-        self.fill([x, mid - 10.0, 36.0, 20.0], 10.0, ACCENT.of(over));
-        self.knob(x + 10.0 + 16.0 * over, mid)
+    fn switch(&mut self, x: f32, mid: f32, over: f32, p: &Paint) {
+        self.fill([x, mid - 10.0, 36.0, 20.0], 10.0, p.track);
+        self.fill([x, mid - 10.0, 36.0, 20.0], 10.0, p.fill.of(over));
+        self.knob(x + 10.0 + 16.0 * over, mid, p)
     }
-    fn knob(&mut self, x: f32, mid: f32) { self.shape([x - 10.0, mid - 9.0, 20.0, 20.0], Tone(0, 0.5), [10.0, 0.0, 5.0, 0.0]); self.fill([x - 7.0, mid - 7.0, 14.0, 14.0], 7.0, WHITE) }
-    fn slider(&mut self, x: f32, wide: f32, mid: f32, part: f32) {
-        self.fill([x, mid - 2.0, wide, 4.0], 2.0, TRACK);
-        self.fill([x, mid - 2.0, wide * part, 4.0], 2.0, ACCENT);
-        self.knob(x + wide * part, mid)
+    fn knob(&mut self, x: f32, mid: f32, p: &Paint) { self.shape([x - 10.0, mid - 9.0, 20.0, 20.0], Tone(0, 0.5), [10.0, 0.0, 5.0, 0.0]); self.fill([x - 7.0, mid - 7.0, 14.0, 14.0], 7.0, p.knob) }
+    fn slider(&mut self, x: f32, wide: f32, mid: f32, part: f32, p: &Paint) {
+        self.fill([x, mid - 2.0, wide, 4.0], 2.0, p.track);
+        self.fill([x, mid - 2.0, wide * part, 4.0], 2.0, p.fill);
+        self.knob(x + wide * part, mid, p)
     }
     /// how far down the list is
     fn bar(&mut self, x: f32, top: f32, room: f32, far: f32, most: f32) {
         if most <= 0.0 || room <= 0.0 { return }
         let long = (room * room / (room + most)).max(24.0);
-        self.fill([x, top + (room - long) * far / most, 4.0, long], 2.0, EDGE)
+        self.fill([x, top + (room - long) * far / most, 4.0, long], 2.0, self.skin.edge)
     }
 
     /// how wide what stands at a row's end is, where it has all the room it wants
@@ -267,52 +291,53 @@ impl<'a> Brush<'a> {
     /// One row of a page: what it is, and on its right what it can be. `on`: it is in hand; `see`: how much of it can be seen.
     fn row(&mut self, n: usize, i: &Item, p: &Plan, [x, y, w]: [f32; 3], on: bool, m: &mut Motion, dt: f32) {
         let (right, live) = (x + w - PAD, self.fade > 0.3);
-        if i.kind == Kind::Head { let s = self.fit(&i.name, true, SMALL, w - 2.0 * PAD); self.text(x + PAD, y + p.high - 13.0, &s, SMALL, true, FAINT); return }
+        if i.kind == Kind::Head { let s = self.fit(&i.name, true, SMALL, w - 2.0 * PAD); self.text(x + PAD, y + p.high - 13.0, &s, SMALL, true, self.skin.over); return }
+        let (k, skin) = (if on { self.skin.hand } else { self.skin.rest }, self.skin);
         if on {
-            self.fill([x, y, w, p.high], R2, LIFT.of(0.95));
-            self.fill([x, y + 8.0, 3.0, p.high - 16.0], 1.5, ACCENT)
+            self.leaning([x, y, w, p.high], k.plate, [skin.round, 0.0, 0.0, 0.0], skin.lean);
+            self.fill([x, y + 8.0, 3.0, p.high - 16.0], 1.5, k.stripe)
         }
         let mut hit = |b: Box4, h: Hit| if live { m.zones.push((b, h)) };
         if !matches!(i.kind, Kind::Info(_)) { hit([x, y, w, p.high], Hit::Row(n)) }
         let tall = if p.under { p.high - 38.0 } else { p.high };
         let mid = if p.under { y + p.high - 26.0 } else { y + p.high / 2.0 };
         if let Kind::Keys([keys, pads]) = &i.kind {
-            let last = self.caps(right, mid, pads, true, w * 0.34);
-            let first = self.caps((right - w * 0.3).min(last - 8.0), mid, keys, false, w * 0.38);
+            let last = self.caps(right, mid, pads, true, w * 0.34, &k);
+            let first = self.caps((right - w * 0.3).min(last - 8.0), mid, keys, false, w * 0.38, &k);
             let s = self.fit(&i.name, false, BODY, first - x - PAD - 10.0);
-            self.text(x + PAD, mid, &s, BODY, false, INK);
+            self.text(x + PAD, mid, &s, BODY, false, k.name);
             return
         }
         let mut line = y + (tall - p.text) / 2.0;
         let from = x + PAD + if i.pic.is_some() { PIC } else { 0.0 };
-        if let Some(c) = i.pic { self.text(x + PAD, y + tall / 2.0 + 3.6, c.encode_utf8(&mut [0; 4]), 24.0, false, if on { INK } else { SOFT }); }
-        for s in &p.name { self.text(from, line + 10.0, s, BODY, false, if i.danger { DANGER } else if matches!(i.kind, Kind::Info(_)) { SOFT } else { INK }); line += 20.0 }
-        for s in &p.hint { self.text(from, line + 9.0, s, SMALL, false, if i.wrong { WARN } else if on { SOFT } else { FAINT }); line += LEAD }
+        if let Some(c) = i.pic { self.picture(x + PAD, y + tall / 2.0, c, 24.0, k.says) }
+        for s in &p.name { self.text(from, line + 10.0, s, BODY, false, if i.danger { k.danger } else if matches!(i.kind, Kind::Info(_)) { k.says } else { k.name }); line += 20.0 }
+        for s in &p.hint { self.text(from, line + 9.0, s, SMALL, false, if i.wrong { k.warn } else { k.hint }); line += LEAD }
         let most = w - 2.0 * PAD;
         match &i.kind {
             Kind::Act | Kind::Open => {
-                                let s = self.fit(&i.value, false, SMALL, most);
+                let s = self.fit(&i.value, false, SMALL, most);
                 let wide = self.wide(&s, false, SMALL);
-                self.text(right - wide, mid, &s, SMALL, false, ACCENT);
+                self.text(right - wide, mid, &s, SMALL, false, k.value);
             }
             Kind::Switch(is) => {
                 let (to, was) = (f32::from(u8::from(*is)), m.over.get(&i.name).copied());
                 let over = was.map_or(to, |v| near(v, to, dt));
                 if was != Some(over) { m.over.insert(i.name.clone(), over); }
-                self.switch(right - 36.0, mid, over)
+                self.switch(right - 36.0, mid, over, &k)
             }
             Kind::Choice { of, at } if all(of) && self.end(i) <= most => {
                 let wide = self.end(i);
                 let mut at_x = right - wide;
-                self.fill([at_x, mid - 17.0, wide, 34.0], 10.0, WELL);
-                self.edge([at_x, mid - 17.0, wide, 34.0], 10.0, LINE);
+                self.fill([at_x, mid - 17.0, wide, 34.0], 10.0, k.well);
+                self.edge([at_x, mid - 17.0, wide, 34.0], 10.0, k.line);
                 at_x += 3.0;
-                for (k, s) in of.iter().enumerate() {
+                for (c, s) in of.iter().enumerate() {
                     let b = [at_x, mid - 14.0, self.wide(s, true, SMALL) + 24.0, 28.0];
-                    if k == *at { self.fill(b, 7.0, if on { ACCENT } else { TRACK }) }
-                    let long = self.wide(s, k == *at, SMALL);
-                    self.text(b[0] + (b[2] - long) / 2.0, mid, s, SMALL, k == *at, if k != *at { FAINT } else if on { ON_ACCENT } else { INK });
-                    if live { m.zones.push((b, Hit::Put(n, k))) }
+                    if c == *at { self.fill(b, 7.0, k.picked) }
+                    let long = self.wide(s, c == *at, SMALL);
+                    self.text(b[0] + (b[2] - long) / 2.0, mid, s, SMALL, c == *at, if c == *at { k.on_picked } else { k.other });
+                    if live { m.zones.push((b, Hit::Put(n, c))) }
                     at_x += b[2] + 2.0
                 }
             }
@@ -320,26 +345,26 @@ impl<'a> Brush<'a> {
                 let s = match &i.kind { Kind::Choice { of, at } => of.get(*at).map_or("", String::as_str), Kind::Step(s) => s, _ => "" };
                 let wide = STEPPER.min(most);
                 let left = right - wide;
-                self.fill([left, mid - 17.0, wide, 34.0], 10.0, WELL);
-                self.edge([left, mid - 17.0, wide, 34.0], 10.0, LINE);
+                self.fill([left, mid - 17.0, wide, 34.0], 10.0, k.well);
+                self.edge([left, mid - 17.0, wide, 34.0], 10.0, k.line);
                 for (b, c, by) in [([left, mid - 17.0, 34.0, 34.0], "‹", -1), ([right - 34.0, mid - 17.0, 34.0, 34.0], "›", 1)] {
                     let long = self.wide(c, false, 20.0);
-                    self.text(b[0] + (34.0 - long) / 2.0, mid - 1.0, c, 20.0, false, if on { ACCENT } else { FAINT });
+                    self.text(b[0] + (34.0 - long) / 2.0, mid - 1.0, c, 20.0, false, k.arrow);
                     if live { m.zones.push((b, Hit::By(n, by))) }
                 }
                 let s = self.fit(s, false, SMALL, wide - 72.0);
                 let long = self.wide(&s, false, SMALL);
-                self.text(left + (wide - long) / 2.0, mid, &s, SMALL, false, INK);
+                self.text(left + (wide - long) / 2.0, mid, &s, SMALL, false, k.name);
             }
             Kind::Slide { part, says } => {
                 let wide = SLIDER.min(most - 52.0);
                 let long = self.wide(says, false, SMALL);
-                self.text(right - long, mid, says, SMALL, false, if on { INK } else { SOFT });
+                self.text(right - long, mid, says, SMALL, false, k.says);
                 let from = right - 52.0 - wide;
-                self.slider(from, wide, mid, part.clamp(0.0, 1.0));
+                self.slider(from, wide, mid, part.clamp(0.0, 1.0), &k);
                 if live { m.zones.push(([from - 9.0, mid - 14.0, wide + 18.0, 28.0], Hit::Slide(n, [from, from + wide]))) }
             }
-            Kind::Info(s) => { let s = self.fit(s, false, BODY, 260.0f32.min(most)); let long = self.wide(&s, false, BODY); self.text(right - long, mid, &s, BODY, false, INK); }
+            Kind::Info(s) => { let s = self.fit(s, false, BODY, 260.0f32.min(most)); let long = self.wide(&s, false, BODY); self.text(right - long, mid, &s, BODY, false, k.name); }
             Kind::Keys(_) | Kind::Head | Kind::Field { .. } | Kind::Fold(_) => {}
         }
     }
@@ -371,28 +396,32 @@ pub(crate) fn menu(b: &mut Brush, f: &Face, m: &mut Motion) {
     if let Some(p) = f.pane.as_ref().filter(|_| !narrow || inside) {
         if m.page != p.title { m.page.clone_from(&p.title); m.turned = m.now; (m.far[1], m.want[1]) = (0.0, 0.0); m.over.clear() }
         let k = ease((m.now - m.turned) / TURNS);
-        b.fade = opened * (0.4 + 0.6 * k) * if inside { 1.0 } else { 0.72 };
+        b.fade = opened * (0.4 + 0.6 * k) * if inside { 1.0 } else { 0.8 };
         pane(b, p, f.row, m, [from + 10.0 * (1.0 - k), top, (x + wide - from).min(720.0), foot], dt)
     }
     b.fade = opened;
     // what the hands can do, and who made the map
-    let kind = f.row.and_then(|r| f.pane.as_ref()?.rows.get(r)).map(|i| &i.kind);
-    let (take, back) = if f.pad { ("A", "B") } else { ("Enter", "Esc") };
-    let does: &[(&str, &str)] = &match kind {
-        None => vec![(take, "Select"), (back, "Resume")],
-        Some(Kind::Choice { .. } | Kind::Step(_) | Kind::Slide { .. }) => vec![("←", ""), ("→", "Change"), (back, "Back")],
-        Some(Kind::Switch(_)) => vec![(take, "Toggle"), (back, "Back")],
-        Some(Kind::Keys(_)) => vec![(take, "Change"), ("→", "Add another"), ("←", "Default"), (if f.pad { "X" } else { "Backspace" }, "Clear"), (back, "Back")],
-        Some(_) => vec![(take, "Select"), (back, "Back")],
-    };
+    let does = does(f);
     let (mut at, mid) = (x + 6.0, h - 25.0);
-    for (k, what) in does {
+    for (k, what) in &does {
         if at + b.cap_wide(k) + b.wide(what, false, SMALL) > x + wide { break }
         at = b.cap(at, mid, k, f.pad) + if what.is_empty() { 4.0 } else { 8.0 };
         if !what.is_empty() { at = b.text(at, mid, what, SMALL, false, FAINT) + 20.0 }
     }
     if !f.credit.is_empty() { let s = b.fit(&f.credit, false, TINY, x + wide - at - 10.0); let long = b.wide(&s, false, TINY); if long > 120.0 { b.text(x + wide - long - 6.0, mid, &s, TINY, false, FAINT.of(0.85)); } }
     if let Some(c) = &f.card { m.zones.clear(); card(b, c, opened) }
+}
+/// what the hands can do, as keys or as a pad's buttons; the last is the way back
+fn does(f: &Face) -> Vec<(&'static str, &'static str)> {
+    let kind = f.row.and_then(|r| f.pane.as_ref()?.rows.get(r)).map(|i| &i.kind);
+    let (take, back) = if f.pad { ("A", "B") } else { ("Enter", "Esc") };
+    match kind {
+        None => vec![(take, "Select"), (back, "Resume")],
+        Some(Kind::Choice { .. } | Kind::Step(_) | Kind::Slide { .. }) => vec![("←", ""), ("→", "Change"), (back, "Back")],
+        Some(Kind::Switch(_)) => vec![(take, "Toggle"), (back, "Back")],
+        Some(Kind::Keys(_)) => vec![(take, "Change"), ("→", "Add another"), ("←", "Default"), (if f.pad { "X" } else { "Backspace" }, "Clear"), (back, "Back")],
+        Some(_) => vec![(take, "Select"), (back, "Back")],
+    }
 }
 fn ease(k: f64) -> f32 { let k = k.clamp(0.0, 1.0) as f32; 1.0 - (1.0 - k) * (1.0 - k) }
 /// the list on the left, `[left, top, wide, foot]`
@@ -441,16 +470,16 @@ fn list(b: &mut Brush, f: &Face, m: &mut Motion, [x, top, w, foot]: [f32; 4], dt
 fn seen(top: f32, high: f32, from: f32, to: f32) -> f32 { let out = (from - top).max(top + high - to).max(0.0); (1.0 - out / (high * 0.6)).clamp(0.0, 1.0) }
 fn pane(b: &mut Brush, p: &Pane, row: Option<usize>, m: &mut Motion, [x, top, w, foot]: [f32; 4], dt: f32) {
     let whole = b.fade;
-    let s = b.fit(&p.title, true, TITLE, w - 2.0 * PAD);
-    b.text(x + PAD, top + 18.0, &s, TITLE, true, INK);
-    let mut y = top + 44.0;
-    if !p.note.is_empty() { for l in b.wrap(&p.note, false, BODY, (w - 2.0 * PAD).min(520.0), 6) { b.text(x + PAD, y + 10.0, &l, BODY, false, SOFT); y += 21.0 } y += 10.0 }
+    let k = b.skin;
+    if k.heads { let s = b.fit(&p.title, true, TITLE, w - 2.0 * PAD); b.text(x + PAD, top + 18.0, &s, TITLE, true, k.over); }
+    let mut y = top + if k.heads { 44.0 } else { 0.0 };
+    if !p.note.is_empty() { for l in b.wrap(&p.note, false, BODY, (w - 2.0 * PAD).min(520.0), 6) { b.text(x + PAD, y + 10.0, &l, BODY, false, k.soft); y += 21.0 } y += 10.0 }
     if p.rows.is_empty() { return }
     let mut foot = foot - 8.0;
     if let Some(s) = &p.help {
         foot -= 52.0;
-        b.fill([x + PAD, foot + 6.0, w - 2.0 * PAD, 1.0], 0.0, LINE);
-        for (i, l) in b.wrap(s, false, SMALL, w - 2.0 * PAD, 2).iter().enumerate() { b.text(x + PAD, foot + 20.0 + LEAD * i as f32, l, SMALL, false, if s.starts_with('!') { WARN } else { SOFT }); }
+        b.fill([x + PAD, foot + 6.0, w - 2.0 * PAD, 1.0], 0.0, k.edge);
+        for (i, l) in b.wrap(s, false, SMALL, w - 2.0 * PAD, 2).iter().enumerate() { b.text(x + PAD, foot + 20.0 + LEAD * i as f32, l, SMALL, false, if s.starts_with('!') { k.rest.warn } else { k.soft }); }
     }
     let plans: Vec<Plan> = p.rows.iter().map(|i| b.plan(i, w)).collect();
     let mut at = 0.0;
@@ -473,15 +502,16 @@ fn pane(b: &mut Brush, p: &Pane, row: Option<usize>, m: &mut Motion, [x, top, w,
 fn card(b: &mut Brush, c: &Card, fade: f32) {
     let [w, h] = b.room();
     b.fade = fade;
-    b.fill([0.0, 0.0, w, h], 0.0, NIGHT.of(0.85));
+    let k = b.skin;
+    b.fill([0.0, 0.0, w, h], 0.0, k.night.of(0.85));
     let wide = 420.0f32.min(w - 32.0);
     let help = b.wrap(&c.help, false, SMALL, wide - 48.0, 5);
     let high = 116.0 + LEAD * help.len() as f32;
     let (x, y) = ((w - wide) / 2.0, (h - high) / 2.0);
     b.board([x, y, wide, high]);
     let mut mid = y + 34.0;
-    for (s, em, bold, tone, step) in [(&c.title, TITLE, true, INK, 34.0), (&c.ask, BODY, false, ACCENT, 30.0)] { let s = b.fit(s, bold, em, wide - 48.0); let long = b.wide(&s, bold, em); b.text((w - long) / 2.0, mid, &s, em, bold, tone); mid += step }
-    for s in &help { let long = b.wide(s, false, SMALL); b.text((w - long) / 2.0, mid, s, SMALL, false, SOFT); mid += LEAD }
+    for (s, em, bold, tone, step) in [(&c.title, TITLE, true, k.over, 34.0), (&c.ask, BODY, false, k.on_board, 30.0)] { let s = b.fit(s, bold, em, wide - 48.0); let long = b.wide(&s, bold, em); b.text((w - long) / 2.0, mid, &s, em, bold, tone); mid += step }
+    for s in &help { let long = b.wide(s, false, SMALL); b.text((w - long) / 2.0, mid, s, SMALL, false, k.soft); mid += LEAD }
 }
 
 /// A board beside the game, which goes on: low rows with their name, a slider or a choice, and a number. What is seen of them, which of these is in hand, how many are over them, and how many there are.
@@ -498,82 +528,84 @@ pub(crate) fn sheet(b: &mut Brush, at: Box4, s: &Sheet) {
     let ([x, y, w, h], (from, long)) = (at, thin(at[2]));
     let (left, right) = (x + BESIDE, x + w - BESIDE);
     b.board(at);
-    b.icon(left, y + 27.0, "tuning", 18.0, SOFT);
-    b.text(left + 28.0, y + 27.0, &s.title, TITLE, true, INK);
+    let k = b.skin;
+    b.icon(left, y + 27.0, "tuning", 18.0, k.soft);
+    b.text(left + 28.0, y + 27.0, &s.title, TITLE, true, k.over);
     let wide = b.wide(&s.value, false, SMALL);
-    b.text(right - wide, y + 27.0, &s.value, SMALL, false, FAINT);
+    b.text(right - wide, y + 27.0, &s.value, SMALL, false, k.soft);
     for (n, i) in s.rows.iter().enumerate() {
         let (top, on) = (y + BROW + n as f32 * THIN, s.on == Some(n));
         let mid = top + THIN / 2.0;
-        if on { b.fill([x + 6.0, top, w - 12.0, THIN], R1, LIFT); b.fill([x + 6.0, top + 6.0, 3.0, THIN - 12.0], 1.5, ACCENT) }
-        let bright = if on { INK } else { SOFT };
+        let p = if on { k.hand } else { k.rest };
+        if on { b.fill([x + 6.0, top, w - 12.0, THIN], R1, p.plate); b.fill([x + 6.0, top + 6.0, 3.0, THIN - 12.0], 1.5, p.stripe) }
+        let bright = p.says;
         let end = match &i.kind {
             Kind::Field { says, typing } => {
                 let b4 = [x + from, mid - 11.0, w - from - BESIDE, 22.0];
-                b.fill(b4, R1, WELL);
-                b.edge(b4, R1, if *typing { ACCENT } else { EDGE });
+                b.fill(b4, R1, p.well);
+                b.edge(b4, R1, if *typing { p.fill } else { p.edge });
                 let none = says.is_empty() && !typing;
                 let t = b.fit(if none { "Name or keyword" } else { says }, false, SMALL, b4[2] - 22.0);
-                let to = b.text(b4[0] + 8.0, mid, &t, SMALL, false, if none { FAINT } else { INK });
-                if *typing { b.fill([to + 1.0, mid - 7.0, 1.5, 14.0], 0.0, ACCENT) }
+                let to = b.text(b4[0] + 8.0, mid, &t, SMALL, false, if none { p.hint } else { p.name });
+                if *typing { b.fill([to + 1.0, mid - 7.0, 1.5, 14.0], 0.0, p.fill) }
                 b4[0]
             }
             Kind::Choice { of, at } => {
                 let mut at_x = x + from;
-                b.fill([at_x, mid - 11.0, w - from - BESIDE, 22.0], R1, WELL);
+                b.fill([at_x, mid - 11.0, w - from - BESIDE, 22.0], R1, p.well);
                 let each = (w - from - BESIDE) / of.len() as f32;
-                for (k, s) in of.iter().enumerate() {
-                    if k == *at { b.fill([at_x + 2.0, mid - 9.0, each - 4.0, 18.0], R1 - 1.0, if on { ACCENT } else { TRACK }) }
-                    let t = b.fit(s, k == *at, TINY, each - 8.0);
-                    let long = b.wide(&t, k == *at, TINY);
-                    b.text(at_x + (each - long) / 2.0, mid, &t, TINY, k == *at, if k != *at { FAINT } else if on { ON_ACCENT } else { INK });
+                for (c, s) in of.iter().enumerate() {
+                    if c == *at { b.fill([at_x + 2.0, mid - 9.0, each - 4.0, 18.0], R1 - 1.0, p.picked) }
+                    let t = b.fit(s, c == *at, TINY, each - 8.0);
+                    let long = b.wide(&t, c == *at, TINY);
+                    b.text(at_x + (each - long) / 2.0, mid, &t, TINY, c == *at, if c == *at { p.on_picked } else { p.other });
                     at_x += each
                 }
                 x + from
             }
             Kind::Step(s) => {
-                b.fill([x + from, mid - 11.0, w - from - BESIDE, 22.0], R1, WELL);
-                for (c, at) in [("‹", x + from + 8.0), ("›", right - 14.0)] { b.text(at, mid - 1.0, c, 17.0, false, if on { ACCENT } else { FAINT }); }
+                b.fill([x + from, mid - 11.0, w - from - BESIDE, 22.0], R1, p.well);
+                for (c, at) in [("‹", x + from + 8.0), ("›", right - 14.0)] { b.text(at, mid - 1.0, c, 17.0, false, p.arrow); }
                 let t = b.fit(s, false, SMALL, w - from - BESIDE - 48.0);
                 let long = b.wide(&t, false, SMALL);
-                b.text(x + from + (w - from - BESIDE - long) / 2.0, mid, &t, SMALL, false, INK);
+                b.text(x + from + (w - from - BESIDE - long) / 2.0, mid, &t, SMALL, false, p.name);
                 x + from
             }
             Kind::Slide { part, says } => {
                 let part = part.clamp(0.0, 1.0);
-                b.fill([x + from, mid - 1.5, long, 3.0], 1.5, TRACK);
-                b.fill([x + from, mid - 1.5, long * part, 3.0], 1.5, ACCENT);
-                b.fill([x + from + long * part - 5.0, mid - 5.0, 10.0, 10.0], 5.0, WHITE);
+                b.fill([x + from, mid - 1.5, long, 3.0], 1.5, p.track);
+                b.fill([x + from, mid - 1.5, long * part, 3.0], 1.5, p.fill);
+                b.fill([x + from + long * part - 5.0, mid - 5.0, 10.0, 10.0], 5.0, p.knob);
                 let t = b.fit(says, i.moved, SMALL, w - from - long - BESIDE - 12.0);
                 let wide = b.wide(&t, i.moved, SMALL);
-                b.text(right - wide, mid, &t, SMALL, i.moved, if i.moved { ACCENT } else { bright });
+                b.text(right - wide, mid, &t, SMALL, i.moved, if i.moved { p.value } else { bright });
                 x + from
             }
             Kind::Switch(is) => {
-                b.fill([right - 28.0, mid - 8.0, 28.0, 16.0], 8.0, if *is { ACCENT } else { TRACK });
-                b.fill([if *is { right - 14.0 } else { right - 26.0 }, mid - 6.0, 12.0, 12.0], 6.0, WHITE);
+                b.fill([right - 28.0, mid - 8.0, 28.0, 16.0], 8.0, if *is { p.fill } else { p.track });
+                b.fill([if *is { right - 14.0 } else { right - 26.0 }, mid - 6.0, 12.0, 12.0], 6.0, p.knob);
                 right - 28.0
             }
             Kind::Fold(open) => {
-                b.text(left, mid, if *open { "–" } else { "+" }, BODY, true, ACCENT);
+                b.text(left, mid, if *open { "–" } else { "+" }, BODY, true, p.value);
                 let t = b.wide(&i.value, false, SMALL);
-                b.text(right - t, mid, &i.value, SMALL, false, ACCENT);
+                b.text(right - t, mid, &i.value, SMALL, false, p.value);
                 right - t
             }
             _ => right,
         };
         let fold = matches!(i.kind, Kind::Fold(_));
-        if i.moved { b.fill([left, mid - 2.5, 5.0, 5.0], 2.5, ACCENT) }
+        if i.moved { b.fill([left, mid - 2.5, 5.0, 5.0], 2.5, p.value) }
         let name = if fold { left + 16.0 } else if matches!(i.kind, Kind::Slide { .. } | Kind::Switch(_) | Kind::Info(_)) || i.moved { left + 12.0 } else { left };
         let t = b.fit(&i.name, fold, SMALL, end - name - 10.0);
-        b.text(name, mid, &t, SMALL, fold, if fold { INK } else if matches!(i.kind, Kind::Info(_)) { FAINT } else { bright });
+        b.text(name, mid, &t, SMALL, fold, if fold { p.name } else if matches!(i.kind, Kind::Info(_)) { p.hint } else { bright });
     }
     let room = s.rows.len() as f32 * THIN;
     b.bar(x + w - 6.0, y + BROW, room, s.over as f32 * THIN, s.all.saturating_sub(s.rows.len()) as f32 * THIN);
     let foot = y + h - LEG;
-    b.fill([left, foot + 8.0, w - 2.0 * BESIDE, 1.0], 0.0, LINE);
+    b.fill([left, foot + 8.0, w - 2.0 * BESIDE, 1.0], 0.0, k.edge);
     let mut mid = foot + 24.0;
-    for (s, lines, tone) in [(&s.help[0], 2, SOFT), (&s.help[1], 1, FAINT)] { for l in b.wrap(s, false, SMALL, w - 2.0 * BESIDE, lines) { b.text(left, mid, &l, SMALL, false, tone); mid += LEAD } }
+    for (s, lines, tone) in [(&s.help[0], 2, k.soft), (&s.help[1], 1, k.soft)] { for l in b.wrap(s, false, SMALL, w - 2.0 * BESIDE, lines) { b.text(left, mid, &l, SMALL, false, tone); mid += LEAD } }
 }
 /// A line in the middle over the game, that far down the picture: what may be done, by which key, or how it ended.
 pub(crate) fn pill(b: &mut Brush, part: f32, key: &str, s: &str, tone: Tone, great: bool) {

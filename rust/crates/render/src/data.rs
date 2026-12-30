@@ -113,10 +113,10 @@ pub struct Veil { pub at: [f32; 3], pub ink: [f32; 4], pub more: [f32; 4] }
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 #[derive(Default)]
-pub struct Rect { pub at: [f32; 4], pub ink: [f32; 4], pub uv: [f32; 4], pub shape: [f32; 4], /** for one without letters: how many dots its top is further right than its foot; 0, -1 for an ellipse, or the number of one of `Scene::pictures` from 1 on; which of that one's sizes, 0 the largest; and how much less there is at its foot, or under nothing at its top */ pub more: [f32; 4], /** what of the picture, left, top, width and height in parts of it; with no width it lies under all of the screen, which is so many dots wide and high */ pub src: [f32; 4] }
-/// the sheet letters are on: `side` by `side`, a byte a dot; `stamp` is another whenever it is; `since`: whoever has the one with that stamp needs only the rows from there on
+pub struct Rect { pub at: [f32; 4], pub ink: [f32; 4], pub uv: [f32; 4], pub shape: [f32; 4], /** for one without letters: how many dots its top is further right than its foot; 0, -1 for an ellipse, or 1 for the picture of a vehicle (`Scene::sitter`); nothing; and how much less there is at its foot, or under nothing at its top */ pub more: [f32; 4], /** what of the picture, left, top, width and height in parts of it. Of a letter: how many times as large as on its sheet it is drawn, 0 for dot for dot */ pub src: [f32; 4] }
+/// the sheet letters are on: `side` by `side`, a byte a dot; `stamp` is another whenever it is; `since`: whoever has the one with that stamp needs only the rows from there on; `used`: and none past so many
 #[derive(Clone, Copy)]
-pub struct Letters<'a> { pub side: u32, pub ink: &'a [u8], pub stamp: u64, pub since: (u64, u32) }
+pub struct Letters<'a> { pub side: u32, pub ink: &'a [u8], pub stamp: u64, pub since: (u64, u32), pub used: u32 }
 pub(crate) type V = [f64; 3];
 /// where a picture is taken from, what is in its middle, what is up in it, and how many degrees it is high
 #[derive(Clone, Copy, Debug)]

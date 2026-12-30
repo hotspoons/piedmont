@@ -1,14 +1,17 @@
 //! Letters, from the outlines of two fonts: IBM Plex Sans on the picture, as dots on a sheet the card keeps, and Overpass on\n//! signs, as flat shapes that stand in the world. Both are under the SIL Open Font License (fonts/).
 use ab_glyph::{Font, FontRef, Glyph, Outline, OutlineCurve, OutlinedGlyph, PxScale, PxScaleFactor, VariableFont};
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use piedmont_render::Rect;
+use std::{cell::{Cell, RefCell}, collections::HashMap, rc::Rc};
 
 type P = [f64; 2];
 /// dots each way of the sheet, to begin with
-pub const SHEET: u32 = 1024;
+pub const SHEET: u32 = 2048;
 /// the heavier one, whose outlines the map's names are made of too
 pub(crate) const SEMI: &[u8] = include_bytes!("../fonts/IBMPlexSans-SemiBold.ttf");
 /// how many places between two dots a letter can begin at: letters stand unevenly without, large ones too
 const PARTS: f32 = 4.0;
+/// dots: a letter larger than this is cut in this size and drawn larger, with its edges made sharp again (rect.wgsl)
+const BIG: f32 = 170.0;
 /// the most the sheet grows to, and how many lines are remembered as they were set
 const MOST: u32 = 4096;
 const LINES: usize = 4000;
@@ -25,15 +28,25 @@ fn drawn(c: char) -> Option<&'static str> { (c as u32).checked_sub(FIRST).and_th
 
 /// `from` and `size` on the sheet, and where its top left corner is from where it is written
 #[derive(Clone, Copy, Debug)]
-pub struct Cut { pub from: [u16; 2], pub size: [u16; 2], pub off: [f32; 2] }
+pub struct Cut { pub from: [u16; 2], pub size: [u16; 2], pub off: [f32; 2], /** so many times larger than on the sheet; 0: dot for dot */ pub k: f32 }
+impl Cut {
+    /// where `put` said, from where the line stands, `foot` dots down a picture of that size
+    pub(crate) fn laid(self, [x, y]: [f32; 2], foot: f32, [sx, sy]: [f32; 2], ink: [f32; 4]) -> Rect {
+        let ([w, h], [l, t]) = (self.size.map(f32::from), self.from.map(f32::from));
+        if self.k == 0.0 { return Rect { at: [x / sx, (foot + y) / sy, w / sx, h / sy], ink, uv: [l, t, w, h], ..Rect::default() } }
+        // (half a dot more on each side, for an edge that is between two of them)
+        let k = self.k;
+        Rect { at: [(x - k / 2.0) / sx, (foot + y - k / 2.0) / sy, (w + 1.0) * k / sx, (h + 1.0) * k / sy], ink, uv: [l - 0.5, t - 0.5, w + 1.0, h + 1.0], src: [k, 0.0, 0.0, 0.0], ..Rect::default() }
+    }
+}
 /// a letter of a font by its number there, or a picture
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Sign { Letter(u16), Icon(char) }
 /// a line as its font sets it, pairs drawn together: what stands where, and how long all is, in parts of its size
 #[derive(Debug, Default)]
-struct Line { signs: Vec<(Sign, [f32; 2])>, long: f32 }
+struct Line { signs: Vec<(Sign, [f32; 2])>, long: f32, /** the font that has all of its letters */ hand: Option<Hand> }
 /// Writes on the sheet what is asked for the first time, row under row. When it is full the next picture has a larger one, or begins it again.
-pub struct Pen { fonts: Vec<FontRef<'static>>, faces: Vec<rustybuzz::Face<'static>>, lines: RefCell<Vec<HashMap<String, Rc<Line>>>>, cuts: HashMap<(Sign, Hand, u32, u8), Option<Cut>>, at: [u32; 3], full: bool, pub side: u32, pub sheet: Vec<u8>, /** another whenever the sheet is */ pub stamp: u64, /** the stamp this picture began with, and the first row that is new since */ pub since: (u64, u32) }
+pub struct Pen { fonts: Vec<FontRef<'static>>, faces: Vec<rustybuzz::Face<'static>>, lines: RefCell<Vec<HashMap<String, Rc<Line>>>>, cuts: HashMap<(Sign, Hand, u32, u8), Option<Cut>>, at: [u32; 3], full: bool, pub side: u32, pub sheet: Vec<u8>, /** another whenever the sheet is */ pub stamp: u64, /** the stamp this picture began with, and the first row that is new since */ pub since: (u64, u32), /** What may still be made now, in dots of letters: what is asked for before anybody is to see it is made in many small parts. None: all that is needed. */ pub budget: Cell<Option<i64>>, /** something was left out for that */ pub short: Cell<bool> }
 impl Default for Pen {
     fn default() -> Self {
         let (mut fonts, mut faces) = (vec![], vec![]);
@@ -44,7 +57,7 @@ impl Default for Pen {
             fonts.push(f);
             faces.push(r)
         }
-        Pen { lines: RefCell::new(fonts.iter().map(|_| HashMap::new()).collect()), fonts, faces, cuts: HashMap::new(), at: [0; 3], full: false, side: SHEET, sheet: vec![0; (SHEET * SHEET) as usize], stamp: 1, since: (0, 0) }
+        Pen { lines: RefCell::new(fonts.iter().map(|_| HashMap::new()).collect()), fonts, faces, cuts: HashMap::new(), at: [0; 3], full: false, side: SHEET, sheet: vec![0; (SHEET * SHEET) as usize], stamp: 1, since: (0, 0), budget: Cell::new(None), short: Cell::new(false) }
     }
 }
 /// Which of the fonts: the plain one and the heavier one, as true and false have them, and those of the three looks (`style/three.rs`).
@@ -79,8 +92,16 @@ impl Pen {
     fn known(&self, c: char, bold: Hand) -> char { if (c as u32) < FIRST && self.fonts[usize::from(bold.0)].glyph_id(c).0 == 0 { '?' } else { c } }
     #[cfg(test)]
     pub(crate) fn has(&self, c: char, bold: bool) -> bool { let bold = Hand::from(bold); self.fonts[usize::from(bold.0)].glyph_id(c).0 != 0 }
+    /// the rows of the sheet that anything was ever written on
+    pub fn used(&self) -> u32 { (self.at[1] + self.at[2] + 1).min(self.side) }
+    /// takes from the budget, where there is one; false: it is used up, and this is not made now
+    fn may(&self, much: f32) -> bool { match self.budget.get() { None => true, Some(b) if b <= 0 => { self.short.set(true); false } Some(b) => { self.budget.set(Some(b - much as i64)); true } } }
     fn set(&self, s: &str, bold: Hand) -> Rc<Line> {
         if let Some(l) = self.lines.borrow()[usize::from(bold.0)].get(s) { return l.clone() }
+        if !self.may(1500.0 + 300.0 * s.len() as f32) { return Rc::default() }
+        // (a name with a letter that a look's font has not is written in the usual one)
+        let asked = bold;
+        let bold = if bold.0 > 1 && s.chars().any(|c| (c as u32) < FIRST && self.fonts[usize::from(bold.0)].glyph_id(c).0 == 0) { Hand(1) } else { bold };
         let (face, mut line, mut run) = (&self.faces[usize::from(bold.0)], Line::default(), String::new());
         let part = 1.0 / face.units_per_em() as f32;
         let end = |line: &mut Line, run: &mut String| {
@@ -97,23 +118,30 @@ impl Pen {
         };
         for c in s.chars() { if drawn(c).is_some() { end(&mut line, &mut run); line.signs.push((Sign::Icon(c), [line.long, 0.0])); line.long += 1.0 } else { run.push(self.known(c, bold)) } }
         end(&mut line, &mut run);
+        line.hand = Some(bold);
         let (line, mut all) = (Rc::new(line), self.lines.borrow_mut());
-        let all = &mut all[usize::from(bold.0)];
+        let all = &mut all[usize::from(asked.0)];
         if all.len() >= LINES { all.clear() }
         all.insert(s.into(), line.clone());
         line
     }
     pub fn wide(&self, s: &str, bold: impl Into<Hand>, em: f32) -> f32 { self.set(s, bold.into()).long * em }
     /// a line written from `x`: `f` is told what of the sheet goes where, from `x` = 0 and from where it stands; gives back where it ends
-    pub fn put(&mut self, s: &str, bold: impl Into<Hand>, em: f32, x: f32, mut f: impl FnMut(Cut, [f32; 2])) -> f32 {
-        let bold = bold.into();
-        let line = self.set(s, bold);
+    pub fn put(&mut self, s: &str, bold: impl Into<Hand>, em: f32, x: f32, f: impl FnMut(Cut, [f32; 2])) -> f32 { self.put_as(s, bold, em, em, x, f) }
+    /// the same, with the letters as they are cut for another size: for those that grow, which would be cut anew for every picture
+    pub fn put_as(&mut self, s: &str, bold: impl Into<Hand>, em: f32, cut: f32, x: f32, mut f: impl FnMut(Cut, [f32; 2])) -> f32 {
+        let line = self.set(s, bold.into());
+        let Some(bold) = line.hand else { return x + line.long * em };
+        let cut = cut.min(BIG);
+        let k = if (em / cut - 1.0).abs() < 1e-3 { 0.0 } else { em / cut };
         for (sign, [off, up]) in &line.signs {
-            let at = ((x + off * em) * PARTS).round() / PARTS;
-            let part = ((at - at.floor()) * PARTS) as u8;
-            let key = (*sign, bold, (em * 16.0).round() as u32, part);
-            let cut = match self.cuts.get(&key) { Some(c) => *c, None => { let c = self.cut(*sign, bold, em, f32::from(part) / PARTS); self.cuts.insert(key, c); c } };
-            if let Some(c) = cut { f(c, [at.floor() + c.off[0], (up * em).round() + c.off[1]]) }
+            let to = x + off * em;
+            let at = (to * PARTS).round() / PARTS;
+            let part = if k > 0.0 { 0 } else { ((at - at.floor()) * PARTS) as u8 };
+            let key = (*sign, bold, (cut * 16.0).round() as u32, part);
+            let found = match self.cuts.get(&key) { Some(c) => *c, None => { if !self.may(500.0 + cut * cut) { continue } let c = self.cut(*sign, bold, cut, f32::from(part) / PARTS); self.cuts.insert(key, c); c } };
+            let Some(c) = found else { continue };
+            f(Cut { k, ..c }, if k > 0.0 { [to + c.off[0] * k, up * em + c.off[1] * k] } else { [at.floor() + c.off[0], (up * em).round() + c.off[1]] })
         }
         x + line.long * em
     }
@@ -141,7 +169,7 @@ impl Pen {
         o.draw(|i, j, v| if i < size[0] && j < size[1] { sheet[((y + j) * side + x + i) as usize] = (v.clamp(0.0, 1.0) * 255.0).round() as u8 });
         self.stamp += 1;
         self.since.1 = self.since.1.min(y);
-        Some(Cut { from: [x, y].map(|v| v as u16), size: size.map(|v| v as u16), off: [b.min.x, b.min.y] })
+        Some(Cut { from: [x, y].map(|v| v as u16), size: size.map(|v| v as u16), off: [b.min.x, b.min.y], k: 0.0 })
     }
 }
 

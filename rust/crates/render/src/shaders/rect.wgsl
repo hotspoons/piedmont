@@ -3,10 +3,10 @@
 // it is filled), how soft its edge is, all in dots, and how much less of its colour there is at its right than at its left.
 // Where the letter's width is less than nothing it is a sign: -1 an arrow that lies in space, turned (0 straight on, more to the right) and tilted by the
 // first two of its shape, -2 a dart that points the way the first says.
-// `more`: how far it leans, dots; 0, -1: an ellipse, 1 and on: which picture; which of its sizes; how much less there is at its foot (under
-// nothing: at its top). `src`: what of that picture; with no width it lies under the whole screen, which has so many dots
+// `more`: how far it leans, dots; 0, -1: an ellipse, 1: the picture of a vehicle; nothing; how much less there is at its foot (under
+// nothing: at its top). `src`: what of that picture; and of a letter how many times as large as on its sheet it is drawn (0: dot for dot)
 @group(1) @binding(0) var letters: texture_2d<f32>;
-@group(1) @binding(1) var pictures: texture_2d_array<f32>;
+@group(1) @binding(1) var portrait: texture_2d<f32>;
 @group(1) @binding(2) var held: sampler;
 struct V { @builtin(position) clip: vec4f, @location(0) ink: vec4f, @location(1) uv: vec2f, @location(2) @interpolate(flat) plain: u32, @location(3) @interpolate(flat) size: vec2f, @location(4) @interpolate(flat) shape: vec4f, @location(5) @interpolate(flat) more: vec4f, @location(6) @interpolate(flat) src: vec4f }
 @vertex fn vertex(@builtin(vertex_index) i: u32, @location(0) at: vec4f, @location(1) ink: vec4f, @location(2) uv: vec4f, @location(3) shape: vec4f, @location(4) more: vec4f, @location(5) src: vec4f) -> V {
@@ -55,6 +55,10 @@ fn seen(cover: f32, ink: vec3f) -> f32 {
 @fragment fn fragment(v: V) -> @location(0) vec4f {
   // (a letter is drawn dot for dot, so nothing is between two of them)
   if (v.plain > 1u) { return shown(v); }
+  if (v.plain == 0u && v.src.x > 0) {
+    let s = textureSampleLevel(letters, held, v.uv / vec2f(textureDimensions(letters)), 0.0).r;
+    return vec4f(v.ink.rgb, v.ink.a * seen(saturate((s - 0.5) * max(v.src.x, 1.0) + 0.5), v.ink.rgb));
+  }
   if (v.plain == 0u) { return vec4f(v.ink.rgb, v.ink.a * seen(textureLoad(letters, vec2i(v.uv), 0).r, v.ink.rgb)); }
   // how far outside of its edge, dots
   let q = abs(v.uv - v.size / 2) - v.size / 2 + v.shape.x;
@@ -68,7 +72,7 @@ fn seen(cover: f32, ink: vec3f) -> f32 {
   let down = v.uv.y / max(v.size.y, 1);
   cover *= (1 - v.shape.w * v.uv.x / max(v.size.x, 1)) * (1 - select(-v.more.w * (1 - down), v.more.w * down, v.more.w > 0));
   if (v.more.y < 0.5) { return vec4f(v.ink.rgb, v.ink.a * cover); }
-  let at = select(v.src.xy + v.src.zw * v.uv / v.size, v.clip.xy / v.src.xy, v.src.z == 0);
-  let c = textureSampleLevel(pictures, held, at, i32(v.more.y) - 1, v.more.z);
-  return vec4f(c.rgb * v.ink.rgb, c.a * v.ink.a * cover);
+  // (its colour is as much as it covers)
+  let c = textureSampleLevel(portrait, held, v.src.xy + v.src.zw * v.uv / v.size, 0.0);
+  return vec4f(c.rgb / max(c.a, 1e-3) * v.ink.rgb, c.a * v.ink.a * cover);
 }

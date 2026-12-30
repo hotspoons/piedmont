@@ -72,6 +72,7 @@ impl Kit {
         let samplers = [repeated, held, shade.sampler.clone()];
         Kit { layout, least, frame, lamps, samplers, made, worn: Default::default(), close: 1.0 }
     }
+    pub(crate) fn wear(&self) -> &wgpu::TextureView { &self.made[1] }
     /// what one more view reads, with the shadows and the clouds that are its own
     pub fn reads(&self, d: &wgpu::Device, shade: &wgpu::TextureView, clouds: [&wgpu::TextureView; 4]) -> Reads {
         let table = texture(d, "sky", SKY, HDR, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, 1);
