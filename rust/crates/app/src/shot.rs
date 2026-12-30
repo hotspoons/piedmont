@@ -57,7 +57,7 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
     let size = o.size.map(|v| v.min(gpu.most()));
     let canvas = gpu.canvas(size);
     let (view, mut times) = (canvas.create_view(&Default::default()), Times::default());
-    let (mut card, mut sun) = (Times::default(), o.sun());
+    let (mut card, mut sun) = (Times::default(), o.sun(&g.world));
     let mut map = atlas(o);
     if let Some(at) = o.whole { map.see(&mut g.world, at) }
     if o.look.is_none() || map.open { let t = Instant::now(); map.settle(&gpu, &mut s, &mut g.world, size); println!("the map: {:.2} s", t.elapsed().as_secs_f64()) }
