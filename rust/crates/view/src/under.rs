@@ -58,6 +58,8 @@ fn rows(ring: &[P]) -> P {
     }
     sums.into_iter().max_by(|a, b| a.1.total_cmp(&b.1)).map_or([1.0, 0.0], |s| s.0)
 }
+/// m: how far from its edge a field is planted
+pub const EDGE_OF: f64 = 2.6;
 /// Is a place of a field worked? Not along its edge, on a road, a track or a stream, by a house, or under trees.
 pub fn worked(t: &Tile, town: &Town, l: &Land, x: f64, z: f64, by: f64) -> bool {
     looked(l.ring.len());
@@ -84,7 +86,7 @@ async fn crops(t: &Tile, town: &Town, g: &Grove, water: &Drawn, out: &mut Vec<Tr
                 let (x, z) = (a * d[1] + b * d[0], -a * d[0] + b * d[1]);
                 if x < from[0] || z < from[1] || x > to[0] || z > to[1] { continue }
                 let Some(y) = t.ground(x, z) else { continue };
-                if water.deep(x, z, y).is_some() || !worked(t, town, l, x, z, 2.6) { continue }
+                if water.deep(x, z, y).is_some() || !worked(t, town, l, x, z, EDGE_OF) { continue }
                 // (some of it stands in a wet place, or came up late)
                 let tall = kind.tall() * (0.86 + 0.2 * drift(x * 0.6, z * 0.6, 61) + 0.05 * hash(i, k, 62));
                 let mut one = one(g, kind, [x, y, z], tall, kind.tall() / tall, 0.0);

@@ -302,12 +302,12 @@ async fn cover(t: &Tile, town: &Town, kept: &crate::kept::Map) -> Option<Vec<Lev
     };
     let mut tall: Vec<u8> = vec![];
     for i in 0..N / EACH { tall.extend((0..N / EACH).map(|k| of(i * (N / EACH) + k))); if i % 2 == 1 { breath().await } }
-    // where a field is, for four dots at once: 1 tilled, 2 sown so thick that it is a meadow that ripens
+    // where a field is, for four dots at once: 1 tilled for corn and 3 for soy, 4 its edge that nobody plants, 2 sown so thick that it is a meadow that ripens
     let fields = crate::under::fields(t, town);
     let mut field: Vec<u8> = vec![];
     if !fields.is_empty() { for i in 0..N / 2 { for k in 0..N / 2 {
         let p = t.spot((f64::from(k) + 0.5) / f64::from(N / 2), (f64::from(i) + 0.5) / f64::from(N / 2));
-        field.push(fields.iter().find(|(l, _)| (0..2).all(|i| p[i] >= l.lo[i] && p[i] <= l.hi[i]) && crate::under::worked(t, town, l, p[0], p[1], 0.7)).map_or(0, |(_, c)| if matches!(c, Crop::Corn | Crop::Soy) { 1 } else { 2 }));
+        field.push(fields.iter().find(|(l, _)| (0..2).all(|i| p[i] >= l.lo[i] && p[i] <= l.hi[i]) && crate::under::worked(t, town, l, p[0], p[1], 0.7)).map_or(0, |(l, c)| match c { Crop::Corn | Crop::Soy if !crate::under::worked(t, town, l, p[0], p[1], crate::under::EDGE_OF) => 4, Crop::Corn => 1, Crop::Soy => 3, _ => 2 }));
     } breath().await } }
     // How far past a road's edge each dot is, up to 12 m, by going along the roads: a crew mows there under any crown.
     let (from, [over, down]) = (t.spot(0.0, 0.0), [t.spot(1.0, 0.0), t.spot(0.0, 1.0)].map(|p| { let o = t.spot(0.0, 0.0); [(p[0] - o[0]) / f64::from(N), (p[1] - o[1]) / f64::from(N)] }));
@@ -368,7 +368,7 @@ async fn cover(t: &Tile, town: &Town, kept: &crate::kept::Map) -> Option<Vec<Lev
         // (how the street runs goes into their last bits, where a town may be paved)
         if urban { let a = kerb[(y * N + x) as usize]; if a.0 < 20.0 { (red, green) = (red & 0xf0 | a.1 >> 3, green & 0xf8 | a.1 & 7) } }
         let high = tall[((y / EACH) * (N / EACH) + x / EACH) as usize];
-        image::Rgba([red, green, match field.get((y / 2 * (N / 2) + x / 2) as usize) { Some(1) => 48, _ if floor(x, y) => 0, Some(2) => 160, _ => 64 + (u32::from(high) * 191 / 255) as u8 }, edge[(y * N + x) as usize]])
+        image::Rgba([red, green, match field.get((y / 2 * (N / 2) + x / 2) as usize) { Some(1) => 45, Some(3) => 49, Some(4) => 42, _ if floor(x, y) => 0, Some(2) => 160, _ => 64 + (u32::from(high) * 191 / 255) as u8 }, edge[(y * N + x) as usize]])
     });
     Some(levels(rgba))
 }

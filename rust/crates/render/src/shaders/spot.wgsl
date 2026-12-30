@@ -1,12 +1,14 @@
 #include "sward.wgsl"
 // What grows at a place on the ground, out of its photograph and the map of its cover: for whoever paints the ground and whoever plants it.
 @group(1) @binding(0) var photo: texture_2d<f32>;
-/// red: how closed the crowns are overhead; green: how well the place is kept, as `kept` has it; blue: 0 where a town has paved it from the kerb to the houses (`paves` of plan.rs), three sixteenths where it is tilled, a quarter a lawn, and from there to 1 how tall it stands; alpha: 0 where nobody knows, else how far past a road's edge, a quarter at the edge and 1 at 12 m
+/// red: how closed the crowns are overhead; green: how well the place is kept, as `kept` has it; blue: 0 where a town has paved it from the kerb to the houses (`paves` of plan.rs), three sixteenths where it is tilled (a little less for corn, a little more for soy, and less than both where nothing is planted), a quarter a lawn, and from there to 1 how tall it stands; alpha: 0 where nobody knows, else how far past a road's edge, a quarter at the edge and 1 at 12 m
 @group(1) @binding(1) var cover_map: texture_2d<f32>;
 /// how much of a place is paved from the kerb to the houses
 fn towned(m: vec4f) -> f32 { return (1.0 - smoothstep(0.08, 0.17, m.b)) * smoothstep(0.05, 0.2, m.a); }
 /// how much of a place is a field between its rows
 fn tilled(m: vec4f) -> f32 { return (1.0 - smoothstep(0.195, 0.24, m.b)) * smoothstep(0.1, 0.17, m.b) * smoothstep(0.05, 0.2, m.a); }
+/// what is sown there, as `crops` of the frame has it
+fn sown(m: vec4f) -> vec4f { let c = mix(frame.crops[0], frame.crops[1], smoothstep(0.179, 0.19, m.b)); return vec4f(c.rgb, c.w * smoothstep(0.167, 0.174, m.b)); }
 /// how the slabs lie there, in radians from east: the last bits of red and green have it, as so many parts of a right angle
 fn turned_of(m: vec4f) -> f32 { let r = u32(m.r * 255.0 + 0.5); let g = u32(m.g * 255.0 + 0.5); return f32((r & 15u) * 8u + (g & 7u)) / 128.0 * 1.5707963; }
 /// Reads that second number, where the tile is fine enough to have one, and puts in its place how much may be grass; and how tall it is, from 0.

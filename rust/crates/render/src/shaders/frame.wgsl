@@ -30,6 +30,8 @@ struct Frame {
   blade: vec4f, tip: vec4f, sward: vec4f,
   /// how tall a lawn is and how tall rough grass, m; how much of open ground it covers; the steepest slope it holds on to
   rule: vec4f,
+  /// corn, and soy, as a field of it looks from further off than its rows can be told apart; w: how much of the ground it hides, 0 where it is cut
+  crops: array<vec4f, 2>,
   /// the beds of streams, four rows to a sort of ground (mud, sand, gravel, rock) and three to a row: dark, light, and a stain, w: how much of it there is
   beds: array<vec4f, 96>,
   /// the sun's shadow: where the world is in each of four boxes, three rows to a box; how wide a dot of each is, m; and one over how deep it is
