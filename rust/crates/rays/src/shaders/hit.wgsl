@@ -21,7 +21,8 @@ struct Told {
   /// half the picture's width and height a metre ahead; `x + y / m` is the depth of what is so far ahead
   lens: vec4f,
   /// how many lit windows are asked for their light; none: they are met by chance. How many places in the air before a dot are asked what lights them
-  panes: u32, beams: u32, spare: vec2u,
+  /// `first`: the row of dots with which this band of the picture begins
+  panes: u32, beams: u32, first: u32, spare: u32,
   /// how many stretches of road are lower than the sea and dry; from where to where each goes, and then how far beside it there is none
   dry: vec4u, dry_at: array<vec4f, 48>,
 }

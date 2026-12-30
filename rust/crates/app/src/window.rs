@@ -1,24 +1,24 @@
 //! The game in a window: a picture for each the screen takes.
-use crate::{atlas, dress, gpu::{list, name, open, plain, traced, ways, Can}, hear, options::{keep, keep_rays, packed, press, sounds, volumes, Options}, pad::Pads, table};
+use crate::{atlas, dress, gpu::{list, name, open, plain, traced, ways, Can}, hear, options::{keep, keep_rays, packed, press, rays_off, sounds, volumes, Options}, pad::Pads, table};
 use piedmont_engine::{clock::Times, feel::Feel, held::held, settings::Setting, site::{Site, MB}, Game};
 use piedmont_os::place;
-use piedmont_rays::{prepare, Knobs, Preparing, Programs, PRESETS};
+use piedmont_rays::{prepare, work, Knobs, Mark, Preparing, Programs, Safe, Verdict, PRESETS};
 use piedmont_render::{Gpu, Scene};
 use piedmont_speaker::Speaker;
 use piedmont_view::{light::{Sun, SEASONS}, map::{aside, Mouse}, Ask, Atlas, Dress, Menu, News, Pick, Words};
-use std::{collections::VecDeque, sync::{atomic::{AtomicBool, Ordering::SeqCst}, mpsc, Arc}, time::Instant};
+use std::{collections::VecDeque, sync::{atomic::{AtomicBool, Ordering::SeqCst}, mpsc, Arc}, time::{Duration, Instant}};
 use winit::{application::ApplicationHandler, dpi::LogicalSize, event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent}, event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle}, keyboard::PhysicalKey, window::{CursorGrabMode, Fullscreen, Window, WindowId}};
 
 struct Screen { instance: wgpu::Instance, /** has the card what rays need? */ can: Can, window: Arc<Window>, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, gpu: Gpu, /** the card stopped, or its driver did */ lost: Arc<AtomicBool>, scene: Scene, dress: Dress, atlas: Atlas, card: Times, sun: Sun }
 /// Rays on their way: asked for, said so in a picture, and their programs being made while the usual renderer draws.
-enum Turn { Asked, Said, Preparing(Preparing) }
+enum Turn { Asked, Said, Preparing(Preparing), /** they are there, and a picture says that it takes a moment now */ Ready(Programs, f64) }
+/// Can a player turn rays on? `false` for a build that goes out without them: the row in the menu says so, and what was chosen before stays in the settings
+const OFFERED: bool = true;
 /// ms a picture may take on the card, and s that it may take longer, before rays are turned down
 const SLOW: f64 = 100.0;
 const BEARS: f64 = 4.0;
-/// s of drawing after which rays are taken to work on this card
-const WORKS: f64 = 20.0;
-/// a file that is there while rays are new: if the game ends with it, they are off the next time
-fn trial() -> std::path::PathBuf { place::cache().join("rays-on-trial") }
+/// a file that is there while rays are tried: if the game ends with it, they are off the next time
+fn mark() -> Mark { Mark(place::cache().join("rays-on-trial")) }
 /// tells when the card is gone
 fn watch(g: &Gpu) -> Arc<AtomicBool> {
     let lost = Arc::new(AtomicBool::new(false));
@@ -55,7 +55,7 @@ fn listen(o: &Options) -> Option<Speaker> {
     s.ears.sfx.volumes(o.volumes);
     Some(s)
 }
-struct Play<'a> { speaker: Option<Speaker>, /** nobody can see the window */ behind: bool, again: Again<'a>, menu: Menu, /** where the mouse is in the picture, 0 to 1 */ mouse: [f64; 2], maps: Vec<Map>, find: mpsc::Receiver<Vec<(Map, Option<String>)>>, /** the map to open, once a picture has said so */ next: Option<(Map, bool)>, /** the ray tracer's settings as games know them */ shown: Option<Knobs>, turn: Option<Turn>, /** since when pictures take too long, and since when rays draw */ slow: Option<Instant>, begun: Option<Instant>, /** what was done about it, for the menu */ went: Option<String>, meter: Meter, game: Game, o: Options, display: OwnedDisplayHandle, screen: Option<Screen>, pads: Pads, feel: Feel, last: Instant, news: News, times: Times, dragging: bool, held: bool, /** the key beside the space bar is down */ alt: bool, failed: Option<String> }
+struct Play<'a> { speaker: Option<Speaker>, /** nobody can see the window */ behind: bool, again: Again<'a>, menu: Menu, /** where the mouse is in the picture, 0 to 1 */ mouse: [f64; 2], maps: Vec<Map>, find: mpsc::Receiver<Vec<(Map, Option<String>)>>, /** the map to open, once a picture has said so */ next: Option<(Map, bool)>, /** the ray tracer's settings as games know them */ shown: Option<Knobs>, turn: Option<Turn>, /** since when pictures take too long */ slow: Option<Instant>, /** whether this card can bear rays */ safe: Safe, /** since when that is asked */ tried: Instant, /** ms: the slowest picture while rays were being prepared, and how many there were */ beside: (f64, u32), /** the level that worked before the one that is tried */ before: Option<Knobs>, /** it was chosen in the menu, and is kept when it has passed */ chose: bool, /** what was done about it, for the menu */ went: Option<String>, meter: Meter, game: Game, o: Options, display: OwnedDisplayHandle, screen: Option<Screen>, pads: Pads, feel: Feel, last: Instant, news: News, times: Times, dragging: bool, held: bool, /** the key beside the space bar is down */ alt: bool, failed: Option<String> }
 
 /// every map there is: those where the player says maps are, and those that came with the program
 fn maps(data: Option<String>) -> mpsc::Receiver<Vec<(Map, Option<String>)>> {
@@ -72,21 +72,22 @@ pub fn run(mut game: Game, o: Options, again: Again) -> Result<(), String> {
     game.world.said.push("Escape or Start: the menu".into());
     let l = EventLoop::new().map_err(|e| format!("no window can be opened here ({e}); --shot draws without one"))?;
     l.set_control_flow(ControlFlow::Poll);
-    let mut p = Play { speaker: None, behind: false, again, menu: Menu::new(o.kept.clone(), true), mouse: [0.0; 2], maps: vec![], find: maps(o.data.clone()), next: None, shown: None, turn: None, slow: None, begun: None, went: None, meter: Meter::default(), game, o, display: l.owned_display_handle(), screen: None, pads: Pads::new(), feel: Feel::default(), last: Instant::now(), news: News::default(), times: Times::default(), dragging: false, held: false, alt: false, failed: None };
-    if p.o.rays.borrow().on && trial().exists() {
+    let mut p = Play { speaker: None, behind: false, again, menu: Menu::new(o.kept.clone(), true), mouse: [0.0; 2], maps: vec![], find: maps(o.data.clone()), next: None, shown: None, turn: None, slow: None, safe: Safe::new(), tried: Instant::now(), beside: (0.0, 0), before: None, chose: false, went: None, meter: Meter::default(), game, o, display: l.owned_display_handle(), screen: None, pads: Pads::new(), feel: Feel::default(), last: Instant::now(), news: News::default(), times: Times::default(), dragging: false, held: false, alt: false, failed: None };
+    if !OFFERED { p.o.rays.borrow_mut().on = false }
+    if let Some(says) = mark().left() {
         p.o.rays.borrow_mut().on = false;
-        keep_rays(&p.o.rays.borrow());
-        p.went = Some("Turned off: the last time the game ended just after rays had begun".into());
-        println!("rays: off, for the last time the game ended just after they had begun");
+        rays_off();
+        println!("rays: off. {says}");
+        p.game.world.said.push(says.clone());
+        p.went = Some(says);
     }
-    let _ = std::fs::remove_file(trial());
     p.menu.picks.push(p.light());
     p.menu.playing = p.o.program.as_ref().and_then(|f| f.file_stem()).map_or(String::new(), |n| n.to_string_lossy().into());
     p.menu.full = Some(p.o.full);
     p.menu.still = p.pads.still();
     p.menu.clock = Some(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1000.0));
     l.run_app(&mut p).map_err(|e| e.to_string())?;
-    let _ = std::fs::remove_file(trial());
+    mark().clear();
     if let Some(e) = p.failed { return Err(e) }
     let [mid, slow, slower, most] = p.times.say();
     println!("{} pictures, ms from one to the next: {mid:.1} in the middle, {slow:.1} at 95 %, {slower:.1} at 99 %, {most:.1} at most", p.times.len());
@@ -139,8 +140,15 @@ impl Screen {
     fn anew(&mut self, o: &Options, g: &Game) { (self.scene, self.dress, self.atlas, self.sun, self.card) = (plain(&self.gpu, self.view, &self.can).after(&self.scene), dress(o, g), atlas(o), o.sun(), Times::default()) }
     /// The same window with rays in it: they need every piece told to them.
     fn trace(&mut self, o: &Options, g: &Game, does: Programs) { self.anew(o, g); traced(&self.gpu, &mut self.scene, &o.rays, Some(does)) }
-    /// how long it worked, without the wait for the screen
-    fn draw(&mut self, g: &mut Game, words: &Words, dt: f64, card: &mut VecDeque<f64>) -> Result<f64, String> {
+    /// Rays draw a tiny picture that nobody sees: a driver that makes its programs when they are first used does so now. It is not waited for here
+    fn first(&mut self, g: &mut Game, wide: Option<u32>, longest: f64) {
+        let size = [self.config.width, self.config.height];
+        let t = self.gpu.device.create_texture(&wgpu::TextureDescriptor { label: Some("unseen"), size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: self.view, usage: wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[], texture_binding_view_dimension: None });
+        if let Some(t) = &mut self.scene.tracer { t.small(wide, longest) }
+        piedmont_view::draw(&self.gpu, &mut self.scene, &mut self.sun, &g.world, None, Some(0.0), &t.create_view(&Default::default()), size);
+    }
+    /// How long it worked, without the wait for the screen. `small`: rays draw a picture so wide first, to be measured, and the usual renderer this one
+    fn draw(&mut self, g: &mut Game, words: &Words, dt: f64, card: &mut VecDeque<f64>, small: Option<u32>, longest: f64) -> Result<f64, String> {
         use wgpu::CurrentSurfaceTexture as C;
         let t = match self.surface.get_current_texture() {
             C::Success(t) => t,
@@ -156,7 +164,17 @@ impl Screen {
         let hidden = words.menu.is_some_and(|m| m.open);
         self.atlas.draw(&self.gpu, &mut self.scene, &mut g.world, size, dt, hidden);
         let words = Words { aside: if hidden || !self.atlas.shown { 0.0 } else { aside(size) }, ..*words };
+        if let Some(t) = &mut self.scene.tracer { t.small(small, longest) }
+        let mut aside = None;
+        if small.is_some() && self.scene.tracer.is_some() {
+            // (with nothing before it and nothing behind it at the card)
+            let alone = |g: &Gpu, ms: f64| g.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(Duration::from_secs_f64((ms / 1000.0).clamp(0.05, 10.0))) }).is_ok();
+            // (while the card still builds what they need, that is not to be measured)
+            if alone(&self.gpu, 50.0) { piedmont_view::draw(&self.gpu, &mut self.scene, &mut self.sun, &g.world, None, Some(0.0), &view, size); alone(&self.gpu, longest); }
+            aside = self.scene.tracer.take();
+        }
         piedmont_view::draw(&self.gpu, &mut self.scene, &mut self.sun, &g.world, (!self.atlas.open).then_some(&words), Some(dt), &view, size);
+        if aside.is_some() { self.scene.tracer = aside }
         for ms in self.scene.took().into_iter().flatten() { self.card.add(ms / 1000.0); card.push_back(ms); if card.len() > 120 { card.pop_front(); } }
         self.gpu.queue.present(t);
         Ok(from.elapsed().as_secs_f64())
@@ -173,15 +191,16 @@ impl Play<'_> {
     }
     /// the ray tracer as the menu has it: which quality, whether it runs, and what it takes or what is in the way
     fn light(&self) -> Pick {
+        if !OFFERED { return Pick { name: "Ray tracing".into(), of: vec!["off".into()], now: 0, says: vec!["Not in this build. Ray tracing is coming back in the next one".into()] } }
         let k = self.o.rays.borrow();
         let mut of: Vec<String> = std::iter::once("off").chain(PRESETS.iter().map(|p| p.0)).map(String::from).collect();
         let now = if !k.on { 0 } else { k.named().and_then(|n| of.iter().position(|o| o == n)).unwrap_or(of.len()) };
         if now == of.len() { of.push("custom".into()) }
         let s = self.screen.as_ref();
-        let says = if !k.on { vec![] } else if let Some(t) = &self.turn { vec![format!("Preparing, {:.0} s. The first time can take minutes; the game uses normal graphics until then", if let Turn::Preparing(p) = t { p.secs() } else { 0.0 })] } else if let Some((t, s)) = s.and_then(|s| Some((s.scene.tracer.as_ref()?, s))) {
+        let says = if !k.on { vec![] } else if let Some(t) = &self.turn { vec![format!("Preparing, {:.0} s. The first time can take minutes; the game uses normal graphics until then", if let Turn::Preparing(p) = t { p.secs() } else { 0.0 })] } else if self.safe.small().is_some() { vec!["Testing this graphics card with small frames. The game uses normal graphics until then".into()] } else if let Some((t, s)) = s.and_then(|s| Some((s.scene.tracer.as_ref()?, s))) {
             let took = t.took().map_or("Measuring frame time".into(), |[a, b, c]| format!("Tracing {a:.1} ms, denoising {b:.1} ms, {c:.1} ms per frame"));
             let (by, dots) = (s.gpu.adapter.get_info().name, (k.get("scale") * s.config.width as f32).round());
-            vec![format!("Running on {by} at {dots} of {} pixels wide", s.config.width), format!("{took}. About {} MB of graphics memory{}", t.weight() / 1_000_000, t.room().map_or(String::new(), |[has, may]| format!(", {} of {} allowed for the world", has / 1_000_000, may / 1_000_000)))].into_iter().chain(t.short()).chain(t.waits().map(|w| format!("Loading: {w}"))).collect()
+            vec![format!("Running{} on {by} at {dots} of {} pixels wide. F9 turns it off", if self.safe.passed() { "" } else { " as a trial" }, s.config.width), format!("{took}. About {} MB of graphics memory{}", t.weight() / 1_000_000, t.room().map_or(String::new(), |[has, may]| format!(", {} of {} allowed for the world", has / 1_000_000, may / 1_000_000)))].into_iter().chain(t.short()).chain(t.waits().map(|w| format!("Loading: {w}"))).collect()
         } else { vec![format!("Not running. {}", s.and_then(|s| s.scene.refused.clone()).unwrap_or_default())] };
         let says = says.into_iter().chain(self.went.clone()).collect();
         Pick { name: "Ray tracing".into(), of, now, says }
@@ -201,38 +220,109 @@ impl Play<'_> {
     }
     /// brings the renderer to what the settings say: on or off
     fn switch(&mut self) {
+        if !OFFERED { self.o.rays.borrow_mut().on = false }
         let on = self.o.rays.borrow().on;
         let Some(s) = &mut self.screen else { return };
-        if !on { if s.scene.tracer.take().is_some() { println!("rays: off, as was asked") } s.scene.refused = None; self.turn = None; self.begun = None; let _ = std::fs::remove_file(trial()); }
+        if !on { if s.scene.tracer.take().is_some() { println!("rays: off, as was asked") } s.scene.refused = None; (self.turn, self.before, self.chose) = (None, None, false); self.safe.end(); mark().clear() }
         else if s.scene.tracer.is_none() && self.turn.is_none() { self.turn = Some(Turn::Asked) }
+    }
+    /// Rays are to show whether this card can do them, or more of them, before they draw.
+    fn tries(&mut self) {
+        mark().set(self.o.rays.borrow().named().unwrap_or("your custom level"));
+        // (what came before says nothing of it)
+        if let Some(t) = self.screen.as_mut().and_then(|s| s.scene.tracer.as_mut()) { t.real(); }
+        (self.slow, self.tried) = (None, Instant::now());
+        self.safe.begin()
+    }
+    /// Rays are off from now on, and the usual renderer draws the next picture. `says`: why
+    fn stop(&mut self, says: String) {
+        println!("rays: off. {says}");
+        if let Some(s) = &mut self.screen { (s.scene.tracer, s.scene.refused) = (None, None) }
+        (self.turn, self.slow, self.before, self.chose) = (None, None, None, false);
+        self.safe.end();
+        self.o.rays.borrow_mut().on = false;
+        rays_off();
+        mark().clear();
+        self.game.world.said.push(says.clone());
+        self.went = Some(says)
+    }
+    /// Is the first traced picture, with all that the driver does for it, still on its way? The game stands still until then, but its window hears keys: F9 and the way out.
+    fn waits(&mut self) -> bool {
+        if !self.safe.first() { return false }
+        let (wide, longest) = (self.safe.small(), self.safe.longest());
+        let Some(s) = &mut self.screen else { return false };
+        if self.safe.sends() { self.tried = Instant::now(); s.first(&mut self.game, wide, longest) }
+        let _ = s.gpu.device.poll(wgpu::PollType::Poll);
+        let size = [s.config.width, s.config.height];
+        self.watch();
+        if let Some(Verdict::No(says) | Verdict::Off(says)) = { let k = *self.o.rays.borrow(); self.safe.late(self.tried.elapsed().as_secs_f64() * 1000.0, &k, size) } { self.stop(says) }
+        self.last = Instant::now();
+        if !self.safe.first() { return false }
+        std::thread::sleep(Duration::from_millis(5));
+        if let Some(s) = &self.screen { s.window.request_redraw() }
+        true
+    }
+    /// what the last pictures say of the card
+    fn watch(&mut self) {
+        let Some(s) = self.screen.as_mut().filter(|_| self.safe.on()) else { return };
+        let (k, size) = (*self.o.rays.borrow(), [s.config.width, s.config.height]);
+        let Some(t) = &mut s.scene.tracer else { let why = s.scene.refused.clone().unwrap_or_default(); let says = self.safe.gone(why, &k, size); return self.stop(says) };
+        let (took, built) = (t.real(), t.built() && s.dress.waiting() == 0);
+        for ms in took {
+            if let Some(w) = self.safe.small() { println!("rays: a picture {w} dots wide took {ms:.1} ms, {:.1} s after rays were ready{}", self.tried.elapsed().as_secs_f64(), if built { "" } else { ", and something is still being built" }) }
+            match self.safe.saw(ms, built, &k, size) {
+            None => {}
+            Some(Verdict::Draw) => println!("rays: small pictures were quick enough; they draw from now on"),
+            Some(Verdict::Works) => {
+                println!("rays: {} passed its trial", k.named().unwrap_or("what was set"));
+                mark().clear();
+                self.before = None;
+                if std::mem::take(&mut self.chose) { keep_rays(&k) }
+            }
+            Some(Verdict::Off(says)) => return self.stop(says),
+            Some(Verdict::No(says)) => {
+                let Some(was) = self.before.take() else { return self.stop(says) };
+                println!("rays: as before. {says}");
+                *self.o.rays.borrow_mut() = was;
+                self.chose = false;
+                self.safe.back();
+                mark().clear();
+                self.game.world.said.push(says.clone());
+                self.went = Some(says);
+                return
+            }
+            }
+        }
     }
     /// one step on the way to rays
     fn turn(&mut self) -> Result<(), String> {
         let (Some(t), Some(s)) = (self.turn.take(), &mut self.screen) else { return Ok(()) };
         let site = |g: &mut Game, s: &mut Screen| s.dress.sync(&s.gpu, &mut s.scene, g.world.site.as_mut(), true);
         self.turn = match t {
-            Turn::Asked => Some(Turn::Said),
+            Turn::Asked => { self.game.world.said.push("Preparing ray tracing. You can keep playing. F9 turns it off".into()); Some(Turn::Said) }
             Turn::Said => {
+                mark().set(self.o.rays.borrow().named().unwrap_or("your custom level"));
                 if s.can != Ok(true) {
-                    if let Err(e) = piedmont_rays::able(&s.gpu.adapter) { println!("rays: off: {e}"); s.scene.refused = Some(e); return Ok(()) }
+                    if let Err(e) = piedmont_rays::able(&s.gpu.adapter) { println!("rays: off: {e}"); s.scene.refused = Some(e); mark().clear(); return Ok(()) }
                     s.again(&self.o, &self.game, true)?;
                     site(&mut self.game, s);
                 }
                 // (it may have been opened without them after all, and says why)
+                if s.can != Ok(true) { mark().clear() }
                 (s.can == Ok(true)).then(|| Turn::Preparing(prepare(&s.gpu, Some(place::cache().join("programs")), self.o.rays.borrow().get("gather") >= 0.5)))
             }
             Turn::Preparing(p) => match p.done() {
                 None => Some(Turn::Preparing(p)),
-                Some(Err(e)) => { println!("rays: off, for the card refused what they need: {e}; the usual renderer draws"); s.scene.refused = Some(e); None }
-                Some(Ok(does)) => {
-                    let (from, made) = (Instant::now(), p.secs());
-                    let _ = std::fs::create_dir_all(place::cache()).and_then(|()| std::fs::write(trial(), ""));
-                    s.trace(&self.o, &self.game, does);
-                    site(&mut self.game, s);
-                    println!("rays: ready after {made:.1} s, and started in {:.1} s", from.elapsed().as_secs_f64());
-                    (self.begun, self.slow) = (s.scene.tracer.is_some().then(Instant::now), None);
-                    None
-                }
+                Some(Err(e)) => { println!("rays: off, for the card refused what they need: {e}; the usual renderer draws"); s.scene.refused = Some(e); mark().clear(); None }
+                Some(Ok(does)) => { self.game.world.said.push("Starting ray tracing. The game may stand still for a moment. F9 turns it off".into()); Some(Turn::Ready(does, p.secs())) }
+            },
+            Turn::Ready(does, made) => {
+                let from = Instant::now();
+                s.trace(&self.o, &self.game, does);
+                site(&mut self.game, s);
+                println!("rays: ready after {made:.1} s, and started in {:.1} s", from.elapsed().as_secs_f64());
+                if s.scene.tracer.is_some() { self.tries() } else { mark().clear() }
+                None
             }
         };
         if !matches!(self.turn, Some(Turn::Preparing(_))) { self.last = Instant::now() }
@@ -240,17 +330,8 @@ impl Play<'_> {
     }
     /// The card is gone: the game goes on with it opened anew, and without rays.
     fn found(&mut self) -> Result<(), String> {
+        if self.turn.is_some() || self.screen.as_ref().is_some_and(|s| s.scene.tracer.is_some()) { self.stop("Ray tracing was turned off: the graphics card stopped responding while it was on".into()) }
         let Some(s) = &mut self.screen else { return Ok(()) };
-        let traced = s.scene.tracer.is_some() || self.turn.is_some();
-        self.turn = None;
-        if traced {
-            self.o.rays.borrow_mut().on = false;
-            keep_rays(&self.o.rays.borrow());
-            println!("rays: off, for the card was lost");
-            self.went = Some("Turned off: the graphics card stopped while rays were on".into());
-        }
-        (self.begun, self.slow) = (None, None);
-        let _ = std::fs::remove_file(trial());
         s.again(&self.o, &self.game, false)?;
         s.dress.sync(&s.gpu, &mut s.scene, self.game.world.site.as_mut(), true);
         self.last = Instant::now();
@@ -259,7 +340,7 @@ impl Play<'_> {
     /// Rays that take too long for some seconds are turned down a step. What was chosen stays in the settings. `dt`: s since the last picture, for a card that does not tell
     fn bear(&mut self, dt: f64) {
         let Some(t) = self.screen.as_ref().and_then(|s| s.scene.tracer.as_ref()) else { self.slow = None; return };
-        if self.begun.is_some_and(|b| b.elapsed().as_secs_f64() > WORKS) { self.begun = None; let _ = std::fs::remove_file(trial()); }
+        if self.safe.small().is_some() { return }
         let took = t.took().map(|t| t[0] + t[1]);
         let mut k = self.o.rays.borrow_mut();
         if took.map_or(dt * 1000.0 < SLOW * 1.5, |t| t < SLOW) || k.get("gather") >= 0.5 { self.slow = None; return }
@@ -285,14 +366,24 @@ impl Play<'_> {
                 else if let Some(f) = &self.o.program { match piedmont_host::live::attach(&mut self.game, f, &self.o.dist, &self.o.engine) { Ok(_) => self.menu.playing = id, Err(e) => { eprintln!("piedmont: {e}"); self.game.world.said.push(e); self.o.program = None } } }
                 self.last = Instant::now()
             }
+            Ask::Pick(_) if !OFFERED => {}
             Ask::Pick(i) => {
                 let n = self.menu.picks[i].now;
-                { let mut k = self.o.rays.borrow_mut(); k.on = n > 0; if let Some(p) = n.checked_sub(1).and_then(|n| PRESETS.get(n)) { let _ = k.preset(p.0); } keep_rays(&k) }
+                let was = *self.o.rays.borrow();
+                let mut k = was;
+                k.on = n > 0;
+                if let Some(p) = n.checked_sub(1).and_then(|n| PRESETS.get(n)) { let _ = k.preset(p.0); }
+                *self.o.rays.borrow_mut() = k;
                 self.went = None;
-                self.switch()
+                let runs = self.screen.as_ref().is_some_and(|s| s.scene.tracer.is_some());
+                // (what is turned on or up is kept when it has shown that it works, and nothing else has to show it)
+                if !k.on { self.switch(); keep_rays(&k) }
+                else if runs && self.safe.passed() && work(&k, [1000; 2]) <= work(&was, [1000; 2]) { keep_rays(&k) }
+                else { self.chose = true; if runs { if self.safe.passed() { self.before = Some(was) } self.tries() } else { self.switch() } }
             }
             Ask::Volumes => { self.o.volumes = volumes(&self.menu.now); if let Some(s) = &mut self.speaker { s.ears.sfx.volumes(self.o.volumes) } }
             Ask::Season => {
+                self.safe.fresh();
                 self.o.season = SEASONS[self.menu.now.season].1;
                 if let Some(s) = &mut self.screen { s.sun = self.o.sun(); s.scene.keep(|_| false); s.scene.keep_far(|_| false); s.dress = dress(&self.o, &self.game) }
             }
@@ -313,6 +404,7 @@ impl Play<'_> {
                 self.speaker = None;
                 self.speaker = listen(&self.o);
                 self.news = News::default();
+                self.safe.fresh();
                 if let Some(s) = &mut self.screen { s.scene.keep(|_| false); s.scene.keep_far(|_| false); (s.dress, s.atlas) = (dress(&self.o, &self.game), atlas(&self.o)); s.dress.sync(&s.gpu, &mut s.scene, self.game.world.site.as_mut(), true) }
                 // (a level goes on with the map, as a program does)
                 self.game.world.play_level(&self.menu.playing);
@@ -336,11 +428,15 @@ impl Play<'_> {
         if self.next.as_ref().is_some_and(|n| n.1) { let m = self.next.take().unwrap().0; self.open(m) }
         let lost = self.screen.as_ref().is_some_and(|s| s.lost.load(SeqCst));
         if let Err(e) = if lost { self.found() } else { self.turn() } { self.failed = Some(e); l.exit(); return }
+        if self.waits() { return }
         let panel = self.next.as_mut().map(|n| { n.1 = true; vec![format!("opening {} ...", n.0 .0)] }).unwrap_or_else(|| self.panel());
         let now = Instant::now();
         let dt = (now - self.last).as_secs_f64();
         self.last = now;
         self.times.add(dt);
+        // (whether the game goes on meanwhile is to be seen in the log)
+        if matches!(self.turn, Some(Turn::Preparing(_))) { self.beside = (self.beside.0.max(dt * 1000.0), self.beside.1 + 1) }
+        else if self.beside.1 > 0 { println!("rays: {} pictures were drawn while they were prepared, the slowest in {:.0} ms", self.beside.1, self.beside.0); self.beside = (0.0, 0) }
         self.bear(dt);
         let w = &mut self.game.world;
         let pad = self.pads.read();
@@ -367,11 +463,12 @@ impl Play<'_> {
         if self.o.end().is_some_and(|e| w.time >= e) { l.exit() }
         let Some(s) = &mut self.screen else { return };
         self.menu.took(piedmont_view::Took { every: dt * 1000.0, card: s.scene.last(), night: w.night() > 0.1, traced: s.scene.tracer.is_some() });
-        let ears = &mut self.speaker;
-        self.menu.turn(&mut |f| { piedmont_view::owners(&mut s.sun, &mut s.scene, w, f); if let Some(s) = ears { s.ears.tuned(f) } });
+        let (ears, guard) = (&mut self.speaker, &mut self.safe.guard);
+        self.menu.turn(&mut |f| { piedmont_view::owners(&mut s.sun, &mut s.scene, w, f); f(&mut *guard); if let Some(s) = ears { s.ears.tuned(f) } });
         let work = now.elapsed().as_secs_f64();
-        match s.draw(&mut self.game, &Words { news: &self.news.lines(), panel: &panel, menu: Some(&self.menu), aside: 0.0, gear: self.speaker.as_ref().and_then(|s| s.ears.gear()) }, dt, &mut self.meter.card) { Ok(more) => self.meter.add(dt, work + more), /* (a card that is lost gives no picture; the next one begins with another) */ Err(_) if s.lost.load(SeqCst) => {} Err(e) => { self.failed = Some(e); l.exit() } }
+        match s.draw(&mut self.game, &Words { news: &self.news.lines(), panel: &panel, menu: Some(&self.menu), aside: 0.0, gear: self.speaker.as_ref().and_then(|s| s.ears.gear()) }, dt, &mut self.meter.card, self.safe.small(), self.safe.longest()) { Ok(more) => self.meter.add(dt, work + more), /* (a card that is lost gives no picture; the next one begins with another) */ Err(_) if s.lost.load(SeqCst) => {} Err(e) => { self.failed = Some(e); l.exit() } }
         s.window.request_redraw();
+        self.watch()
     }
 }
 impl ApplicationHandler for Play<'_> {
@@ -393,6 +490,8 @@ impl ApplicationHandler for Play<'_> {
             // winit's names for the keys are the browser's
             WindowEvent::KeyboardInput { event, .. } => if let PhysicalKey::Code(c) = event.physical_key {
                 let c = format!("{c:?}");
+                // (before the menu and all else that could be in the way: this is the way out)
+                if c == "F9" && event.state == ElementState::Pressed { if self.o.rays.borrow().on || self.turn.is_some() { self.stop("Ray tracing is off (F9)".into()) } return }
                 if event.state == ElementState::Released { w.input.release(&c); if let Some(s) = &mut self.screen { s.atlas.key_up(&c) } return }
                 if c == "F11" || c == "Enter" && self.alt {
                     if let (Some(s), false) = (&self.screen, event.repeat) { s.window.set_fullscreen(s.window.fullscreen().is_none().then_some(Fullscreen::Borderless(None))) }
