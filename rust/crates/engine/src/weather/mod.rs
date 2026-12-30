@@ -114,7 +114,13 @@ impl Cover {
 }
 /// seconds one choice takes to turn into the next
 const TURN: f64 = 7.0;
-/// What the weather is over the eye, and how one turns into another.
+/// m: somebody who begins to look this near to another finds the ground as that one has it; further off it is as if he had always been there
+const BESIDE: f64 = 2000.0;
+/// what one of several has over him and under him, while another looks
+#[derive(Clone)]
+struct Over { air: Air, cells: Vec<Cell>, grey: f64, look: Look, wet: f64, pool: f64, lain: f64, lies: u32, before: Option<(Air, Vec<Cell>)>, started: bool, at: [f64; 2] }
+/// What the weather is over the eye, and how one turns into another. Several may look, each from a place of his own (`tick_for`): what is said here
+/// is what the one has who looks now (`see`), the first unless somebody says otherwise. What was chosen, its clock and its lightning are everybody's.
 pub struct Weather {
     pub choice: Choice, /** with the rain of whatever cell stands there in it */ pub air: Air, pub cells: Vec<Cell>, /** 0 to 1, how grey a day it is here */ pub grey: f64,
     /// how it looks; how wet the ground is, how much water stands on it and how much lies on it, 0 to 1, and the colour of that
@@ -124,26 +130,73 @@ pub struct Weather {
     /// puddles stand all the time, and not only after rain
     pub puddles: bool,
     simulated: Option<Simulated>, place: [f64; 2], before: Option<(Air, Vec<Cell>)>, turned: f64, last: f64, started: bool,
+    /// where this was last asked for, metres east and south; who looks now; and what all have, once there are several (his own place in it is out of date while he looks)
+    at: [f64; 2], who: usize, all: Vec<Over>,
 }
 impl Weather {
     /// `place`: degrees east and north
-    pub fn new(choice: Choice, place: [f64; 2]) -> Self { let air = preset(choice); Weather { puddles: false, falling: Falling::default(), clouds: Cover::default(), choice, air, cells: vec![], grey: 0.0, look: look(&air, 0.0), wet: 0.0, pool: 0.0, lain: 0.0, lies: 0xffffff, lightning: strike::Lightning::default(), simulated: (choice == Choice::Simulated).then(|| Simulated::new(place, None)), place, before: None, turned: 1.0, last: f64::NEG_INFINITY, started: false } }
+    pub fn new(choice: Choice, place: [f64; 2]) -> Self { let air = preset(choice); Weather { puddles: false, falling: Falling::default(), clouds: Cover::default(), choice, air, cells: vec![], grey: 0.0, look: look(&air, 0.0), wet: 0.0, pool: 0.0, lain: 0.0, lies: 0xffffff, lightning: strike::Lightning::default(), simulated: (choice == Choice::Simulated).then(|| Simulated::new(place, None)), place, before: None, turned: 1.0, last: f64::NEG_INFINITY, started: false, at: [0.0; 2], who: 0, all: vec![] } }
     pub fn choose(&mut self, choice: Choice) {
         if choice == self.choice { return }
         // from what is up there now, not from what was chosen before: one may change one's mind half way
         self.before = self.started.then(|| (self.air, self.cells.clone()));
+        for o in &mut self.all { o.before = o.started.then(|| (o.air, o.cells.clone())) }
         self.turned = if self.before.is_some() { 0.0 } else { 1.0 };
         self.simulated = (choice == Choice::Simulated).then(|| Simulated::new(self.place, None));
         (self.choice, self.last) = (choice, f64::NEG_INFINITY);
     }
     pub fn turning(&self) -> bool { self.turned < 1.0 }
     /// `ms`: the world's clock; `dt`: real seconds; `clock`: a running one, seconds. True when anything moved: twice a second is plenty.
-    pub fn tick(&mut self, ms: f64, dt: f64, [x, z]: [f64; 2], clock: f64) -> bool {
+    pub fn tick(&mut self, ms: f64, dt: f64, at: [f64; 2], clock: f64) -> bool { self.tick_for(ms, dt, &[at], clock) }
+    /// The same for several, by where each looks from; there is at least one. Afterwards the first is the one who looks.
+    pub fn tick_for(&mut self, ms: f64, dt: f64, eyes: &[[f64; 2]], clock: f64) -> bool {
+        let new = self.come(eyes);
         self.turned = (self.turned + dt / TURN).min(1.0);
-        self.soak(dt);
-        self.lightning.tick(dt, &self.cells, [x, z]);
-        if clock - self.last < 0.5 && clock >= self.last { return false }
+        for n in 0..eyes.len() { self.see(n); self.soak(dt) }
+        self.see(0);
+        if self.all.is_empty() { self.lightning.tick(dt, &self.cells, eyes); } else {
+            // (a storm that two are under is one storm)
+            let mut cells = self.cells.clone();
+            for o in &self.all[1..] { let had = cells.len(); for c in &o.cells { if !cells[..had].iter().any(|h| (h.x, h.z, h.radius, h.base) == (c.x, c.z, c.radius, c.base)) { cells.push(*c) } } }
+            self.lightning.tick(dt, &cells, eyes);
+        }
+        if !new && clock - self.last < 0.5 && clock >= self.last { return false }
         self.last = clock;
+        for (n, at) in eyes.iter().enumerate() { self.see(n); self.over(ms, *at) }
+        self.see(0);
+        true
+    }
+    /// how many look
+    pub fn lookers(&self) -> usize { self.all.len().max(1) }
+    /// From here on this is what the one of that number has. Nobody of that number: nothing changes.
+    pub fn see(&mut self, who: usize) {
+        if who == self.who || who >= self.all.len() { return }
+        for n in [self.who, who] {
+            let o = &mut self.all[n];
+            macro_rules! swap { ($($f:ident)*) => { $(std::mem::swap(&mut self.$f, &mut o.$f);)* } }
+            swap!(air cells grey look wet pool lain lies before started at);
+        }
+        self.who = who
+    }
+    /// as many as there are eyes; true: somebody is new
+    fn come(&mut self, eyes: &[[f64; 2]]) -> bool {
+        self.see(0);
+        if eyes.len() < 2 { self.all.clear(); return false }
+        let mine = Over { air: self.air, cells: self.cells.clone(), grey: self.grey, look: self.look, wet: self.wet, pool: self.pool, lain: self.lain, lies: self.lies, before: self.before.clone(), started: self.started, at: self.at };
+        if self.all.is_empty() { self.all.push(mine.clone()) }
+        self.all.truncate(eyes.len());
+        let had = self.all.len();
+        for e in &eyes[had..] {
+            let far = |o: &Over| (o.at[0] - e[0]).hypot(o.at[1] - e[1]);
+            let mut o = self.all[1..had].iter().chain([&mine]).min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(&mine).clone();
+            o.started &= far(&o) < BESIDE;
+            self.all.push(o)
+        }
+        if let Some(s) = &mut self.simulated { s.places = eyes.len() }
+        self.all.len() > had
+    }
+    fn over(&mut self, ms: f64, [x, z]: [f64; 2]) {
+        self.at = [x, z];
         let (mut air, mut cells) = match &mut self.simulated { Some(s) => (s.at(x, z, ms), s.cells(x, z, ms)), None => (preset(self.choice), if self.choice == Choice::Storm { storm() } else { vec![] }) };
         air = self.clouds.on(air);
         match &self.before {
@@ -167,7 +220,6 @@ impl Weather {
         (self.air, self.cells) = (air, cells);
         // (what a game begins with has been going on for a while)
         if !std::mem::replace(&mut self.started, true) { self.soak(1e9) }
-        true
     }
 }
 
@@ -222,6 +274,60 @@ mod tests {
         assert_eq!(piedmont_tune::idle(&Falling::default(), |f| play(*f, Cover::default())), Vec::<&str>::new());
         // (how fast they go is the picture's: view/clouds.rs)
         assert_eq!(piedmont_tune::idle(&Cover::default(), |c| play(Falling::default(), *c)), ["speed"]);
+    }
+    /// all there is to be said of what the one has who looks now
+    fn told(w: &Weather) -> String { format!("{:?} {:?} {} {:?} {} {} {} {}", w.air, w.cells, w.grey, w.look, w.wet, w.pool, w.lain, w.lies) }
+    /// through every kind of weather, with the place of each at every moment; what each had, and what struck
+    fn through(of: &[fn(f64) -> [f64; 2]]) -> (Vec<Vec<String>>, Vec<strike::Strike>) {
+        let (mut w, mut had, mut struck) = (Weather::new(Choice::Simulated, [-76.7, 39.0]), vec![vec![]; of.len()], vec![]);
+        for i in 0..1600 {
+            if i % 200 == 199 { w.choose([Choice::Storm, Choice::Snow, Choice::Simulated, Choice::Rain, Choice::Clear][i / 200 % 5]) }
+            let t = i as f64 * 0.1;
+            let n = w.lightning.count;
+            w.tick_for(1.783e12 + t * 60_000.0, 0.1, &of.iter().map(|f| f(t)).collect::<Vec<_>>(), t);
+            if w.lightning.count > n { struck.extend(w.lightning.last) }
+            for (n, had) in had.iter_mut().enumerate() { w.see(n); had.push(told(&w)) }
+        }
+        (had, struck)
+    }
+    const APART: [fn(f64) -> [f64; 2]; 4] = [|t| [1500.0 + 40.0 * t, 1000.0], |t| [-60_000.0, 300.0 * t], |_| [90_000.0, 90_000.0], |t| [1600.0 + 40.0 * t, 1000.0]];
+    #[test]
+    fn everybody_has_the_weather_of_his_own_place() {
+        let (all, _) = through(&APART);
+        for (n, f) in APART.iter().enumerate() { let (alone, _) = through(&[*f]); assert!(all[n] == alone[0], "{n} has what he would not have if nobody else looked, first at {:?}", all[n].iter().zip(&alone[0]).position(|(a, b)| a != b)) }
+        // (or none of this proves a thing)
+        assert!(all[0] != all[1] && all[1] != all[2] && all[0] != all[3]);
+    }
+    #[test]
+    fn who_comes_later_finds_the_ground_as_it_is_there() {
+        let mut w = Weather::new(Choice::Rain, [-76.7, 39.0]);
+        w.tick(0.0, 0.0, [0.0; 2], 0.0);
+        w.choose(Choice::Clear);
+        for i in 1..=300 { w.tick(0.0, 0.1, [0.0; 2], f64::from(i) * 0.1); }
+        let (wet, pool) = (w.wet, w.pool);
+        assert!(wet > 0.3 && wet < 0.95 && w.lookers() == 1, "{wet}");
+        // one beside him, and one far away, where it has been dry for long; at once, whatever the clock says
+        assert!(w.tick_for(0.0, 0.0, &[[0.0; 2], [30.0, 0.0], [50_000.0, 0.0]], 30.01) && w.lookers() == 3);
+        assert_eq!((w.wet, w.pool), (wet, pool));
+        w.see(1);
+        assert_eq!((w.wet, w.pool), (wet, pool));
+        w.see(2);
+        assert_eq!((w.wet, w.pool), (0.0, 0.0));
+        w.see(7);
+        assert_eq!(w.wet, 0.0);
+        // puddles that are wished for are everybody's; and the first is there again when the others have gone
+        w.puddle(true);
+        w.see(1);
+        assert!(w.pool >= 0.6);
+        w.tick(0.0, 0.0, [0.0; 2], 30.02);
+        assert!(w.lookers() == 1 && w.wet == wet);
+    }
+    #[test]
+    fn a_storm_over_two_strikes_as_often_as_over_one() {
+        let count = |eyes: &[[f64; 2]]| { let mut w = Weather::new(Choice::Storm, [-76.7, 39.0]); for i in 0..36_000 { w.tick_for(0.0, 0.1, eyes, f64::from(i) * 0.1); } w.lightning.count };
+        let one = count(&[[1500.0, 1000.0]]);
+        assert!(one > 100, "{one}");
+        assert_eq!(count(&[[1500.0, 1000.0], [1500.0, 90_000.0]]), one);
     }
     #[test]
     fn one_turns_into_the_next() {

@@ -57,7 +57,7 @@ pub fn look(air: &Air, grey: f64) -> Look {
 pub(super) const ALWAYS: f64 = 0.6;
 impl Weather {
     /// at once, and not over the minutes a street takes to dry
-    pub fn puddle(&mut self, on: bool) { if self.puddles != on { self.puddles = on; self.pool = if on { self.pool.max(ALWAYS) } else { self.wet } } }
+    pub fn puddle(&mut self, on: bool) { if self.puddles != on { self.puddles = on; let to = |pool: f64, wet| if on { pool.max(ALWAYS) } else { wet }; self.pool = to(self.pool, self.wet); for o in &mut self.all { o.pool = to(o.pool, o.wet) } } }
     /// the ground takes up what falls, and gives it off, a little in every picture
     pub(super) fn soak(&mut self, dt: f64) {
         let (mut l, k) = (look(&self.air, self.grey), self.falling);

@@ -131,6 +131,8 @@ pub struct World {
     pub traffic: Option<Roads>, pub people: people::People, pub camera: Camera,
     /// over the camera
     pub weather: Weather,
+    /// where the others look from who look at this world besides the camera; nobody where one plays alone
+    pub others: Vec<V>,
     /// Who makes houses and rooms instead of the engine (docs/dev/makers.md). It is looked at when a map is opened: who comes later is asked on the next one.
     pub makers: piedmont_make::Table,
     /// the WebAssembly modules and the scripts
@@ -189,7 +191,7 @@ impl Default for World {
         World {
             makers: Default::default(),
             date: by_the_sun(20_741, 14.0, -76.7), rate: 1.0, time: 0.0, steps: 0, frames: 0, alpha: 1.0, paused: false, patient: false, seed: 1, board: Board::default(), wishes: Default::default(), input: Input::default(), hands: None, controls: Controls::default(), library: Default::default(), site: None, physics: Default::default(), terrain: Default::default(),
-            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, fly: None, last_of: Default::default(), aloft: Aloft::default(), flying: Default::default(), seated: false, lamps: None, lamps_of: 0, left: vec![], wake: Default::default(), rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), before_walk: "drive".into(), count: 0, worn: HashMap::new(), weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), standing: parked::Standing::default(), stuck: 0.0, arms: arms::Arms::default(), heaps: mouth::Heaps::default(), net: net::Net::default(), said: vec![],
+            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, fly: None, last_of: Default::default(), aloft: Aloft::default(), flying: Default::default(), seated: false, lamps: None, lamps_of: 0, left: vec![], wake: Default::default(), rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), before_walk: "drive".into(), count: 0, worn: HashMap::new(), weather: Weather::new(Choice::Clear, [-76.7, 39.0]), others: vec![], traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), standing: parked::Standing::default(), stuck: 0.0, arms: arms::Arms::default(), heaps: mouth::Heaps::default(), net: net::Net::default(), said: vec![],
         }
     }
 }
@@ -403,7 +405,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
     r.add("moorings", 63, Rate::Frame, moorings::tick)?;
     r.add("looks", 880, Rate::Frame, |w, dt| if !w.paused { w.looks_on(dt) })?;
     r.add("wake", 890, Rate::Frame, |w, dt| if !w.paused { wake::tick(w, dt) })?;
-    r.add("weather.tick", 900, Rate::Frame, |w, dt| { let (at, dt) = (w.camera.eye, if w.paused { 0.0 } else { dt }); w.weather.tick(w.date, dt, [at[0], at[2]], w.time); if let Some(s) = &mut w.site { s.waves.tick(weather::wind_at(&w.weather.air, 10.0), dt); s.now = w.time; s.reach_out([at[0], at[2]], w.patient) } })?;
+    r.add("weather.tick", 900, Rate::Frame, |w, dt| { let (at, dt) = (w.camera.eye, if w.paused { 0.0 } else { dt }); let eyes: Vec<_> = std::iter::once(&at).chain(&w.others).map(|e| [e[0], e[2]]).collect(); w.weather.tick_for(w.date, dt, &eyes, w.time); if let Some(s) = &mut w.site { s.waves.tick(weather::wind_at(&w.weather.air, 10.0), dt); s.now = w.time; s.reach_out([at[0], at[2]], w.patient) } })?;
     r.add("input.read", 100, Rate::Poll, |w, dt| {
         w.keys(dt);
         w.controls = if w.fly.is_some() { Controls { handbrake: true, ..Default::default() } } else if w.car.is_some() { w.hands.unwrap_or_else(|| w.input.drive()) } else { Controls::default() };

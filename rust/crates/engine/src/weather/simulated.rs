@@ -60,11 +60,11 @@ fn hash(seed: i32, a: i32, b: i32, c: i32) -> f64 {
 }
 #[derive(Clone, Copy)]
 struct Birth { at: f64, x: f64, z: f64, v: [f64; 2], life: f64, radius: f64, base: f64, top: f64, rain: f64, flashes: f64 }
-pub struct Simulated { climate: Climate, lat: f64, lon: f64, seed: i32, /** cells by the place and time they were born */ born: HashMap<(i32, i32, i32), Option<Birth>> }
+pub struct Simulated { climate: Climate, lat: f64, lon: f64, seed: i32, /** cells by the place and time they were born */ born: HashMap<(i32, i32, i32), Option<Birth>>, /** how many places are asked for in turn: as much more is kept */ pub places: usize }
 struct Front { since: f64, strong: f64, wet: f64 }
 impl Simulated {
     /// `place`: degrees east and north
-    pub fn new([lon, lat]: [f64; 2], climate: Option<Climate>) -> Self { let r = |v: f64| (v * 20.0 + 0.5).floor() as i32; Simulated { climate: climate.unwrap_or_else(|| Climate::guess(lat)), lat, lon, seed: r(lat) * 7919 + r(lon), born: HashMap::new() } }
+    pub fn new([lon, lat]: [f64; 2], climate: Option<Climate>) -> Self { let r = |v: f64| (v * 20.0 + 0.5).floor() as i32; Simulated { climate: climate.unwrap_or_else(|| Climate::guess(lat)), lat, lon, seed: r(lat) * 7919 + r(lon), born: HashMap::new(), places: 1 } }
     /// wandering, -1 to 1, a new direction every `hours`
     fn wander(&self, id: i32, h: f64, hours: f64) -> f64 { let t = h / hours; let i = t.floor(); let f = t - i; 2.0 * mix(hash(self.seed, i as i32, id, 1), hash(self.seed, i as i32 + 1, id, 1), f * f * (3.0 - 2.0 * f)) - 1.0 }
     /// the last front and the next two: hours since each crossed here, negative for one still to come
@@ -144,7 +144,7 @@ impl Simulated {
     pub fn cells(&mut self, x: f64, z: f64, ms: f64) -> Vec<Cell> {
         let minute = ms / 60_000.0;
         let last = (minute / BIRTH).floor() as i32;
-        if self.born.len() > 3000 { self.born.clear() }
+        if self.born.len() > 3000 * self.places { self.born.clear() }
         // a cell may have come some way since it was born, up to this far
         let reach = REGION + 60_000.0;
         let on = |v: f64| (v / GRID).floor() as i32;
