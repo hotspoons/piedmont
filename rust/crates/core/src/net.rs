@@ -101,7 +101,9 @@ impl Network {
                 let Some(&road) = by_id.get(&a.road) else { continue };
                 let r = &net.roads[road];
                 let (c, _) = r.line.get(a.s.clamp(0.0, r.length));
-                net.arm(&mut node, i, road, a.s, usize::from(a.sgn <= 0.0), hypot(a.at[0] - c[0], a.at[1] - c[1]).clamp(3.0, 26.0), a.stop, a.superior);
+                // (a street that was bent to meet another may be some metres shorter than when the junction was measured along it)
+                let s = if a.s > r.length + 1.0 { r.length } else { a.s };
+                net.arm(&mut node, i, road, s, usize::from(a.sgn <= 0.0), hypot(a.at[0] - c[0], a.at[1] - c[1]).clamp(3.0, 26.0), a.stop, a.superior);
             }
             if node.arms.len() > 1 { net.keep(node) }
         }
