@@ -535,6 +535,7 @@ pub(crate) fn build(w: &mut World, _: f64) {
 }
 /// Holds the player's car to a way it is on: nothing where the surface is level, and on its head all of it.
 pub(crate) fn hold(w: &mut World, dt: f64) {
+    if let Some(c) = &mut w.car { c.stands_on = None }
     let Some(s) = w.get::<Stunts>() else { return };
     let Some(c) = &w.car else { return };
     let (p, q) = c.pose(&w.physics);
@@ -544,7 +545,9 @@ pub(crate) fn hold(w: &mut World, dt: f64) {
     let f = turn(q, [1.0, 0.0, 0.0]);
     let up = ahead(lane, i, (c.state.speed.abs() * AHEAD[0]).clamp(AHEAD[1], AHEAD[2]), [f[0], -f[2], f[1]]);
     let up = [up[0], up[2], -up[1]];
+    let under = { let u = frame(&lane[i]).1; [u[0], u[2], -u[1]] };
     let World { car: Some(c), physics, .. } = w else { return };
+    if d < HOLD { c.stands_on = Some(under) }
     c.stick(physics, up, dt, strength, ALIGN, (PULL * (1.0 - up[1]).clamp(0.0, 2.0)).min(9.81 * 2.5))
 }
 

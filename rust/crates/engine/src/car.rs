@@ -56,6 +56,8 @@ pub struct Car {
     pub body: RigidBodyHandle, pub collider: ColliderHandle, pub spec: Spec, pub profile: Profile, pub state: State,
     /// what the weather leaves of the tyres' grip, on any surface: 1 is dry
     pub weather: f64,
+    /// Which way the surface of a stunt looks that it is on: level is what that is, and not what the horizon is.
+    pub stands_on: Option<V>,
     /// put somewhere and not driven yet: its brake holds even when another car runs into it on a hill
     untouched: bool,
     input: Controls, controller: DynamicRayCastVehicleController,
@@ -67,6 +69,8 @@ const CLEAR: f64 = 0.11;
 /// front left, front right, rear left, rear right
 const DRIVEN: [&[usize]; 3] = [&[2, 3], &[0, 1], &[0, 1, 2, 3]];
 
+pub static TOOK: std::sync::Mutex<[f64; 8]> = std::sync::Mutex::new([0.0; 8]);
+fn told(b: &RigidBody, was: &mut f64, i: usize) { let v = of(b.linvel()); let e = dot(v, v) / 2.0; TOOK.lock().unwrap()[i] += *was - e; *was = e }
 impl Car {
     pub fn new(p: &mut Physics, spec: Spec, profile: Profile) -> Result<Self, String> {
         let s = &spec;
@@ -82,7 +86,7 @@ impl Car {
         for (x, z) in [(wb, -tr), (wb, tr), (-wb, -tr), (-wb, tr)] {
             controller.add_wheel(to([x, s.axle_y, z]), to([0.0, -1.0, 0.0]), to([0.0, 0.0, 1.0]), profile.suspension_rest as f32, s.wheel_radius as f32, &WheelTuning::default());
         }
-        let mut car = Car { body, collider, spec, profile, state: State { grounded: 4, ..Default::default() }, weather: 1.0, untouched: true, input: Controls::default(), controller };
+        let mut car = Car { body, collider, spec, profile, state: State { grounded: 4, ..Default::default() }, weather: 1.0, stands_on: None, untouched: true, input: Controls::default(), controller };
         car.apply_profile(p, car.profile.clone());
         Ok(car)
     }
@@ -241,10 +245,13 @@ impl Car {
         let side = if input.handbrake { p.side_stiffness * (1.0 - p.drift_hold) } else { p.side_stiffness };
         for w in &mut wheels[2..] { w.side_friction_stiffness = side as f32 }
 
+        let mut en = { let v = of(phys.bodies[self.body].linvel()); dot(v, v) / 2.0 };
         let filter = QueryFilter { groups: Some(ground_query()), exclude_rigid_body: Some(self.body), ..Default::default() };
         let Physics { broad, narrow, bodies, colliders, .. } = phys;
         self.controller.update_vehicle(dt as f32, broad.as_query_pipeline_mut(narrow.query_dispatcher(), bodies, colliders, filter));
+        told(&bodies[self.body], &mut en, 0);
         self.stops(&mut bodies[self.body], dt);
+        told(&bodies[self.body], &mut en, 1);
         let (p, s, st) = (&self.profile, &self.spec, &mut self.state);
 
         let grounded = self.controller.wheels().iter().filter(|w| w.raycast_info().is_in_contact).count() as u32;
@@ -284,6 +291,7 @@ impl Car {
             for i in 0..3 { lin[i] -= rgt[i] * vs * k }
             b.set_linvel(to(lin), true);
         }
+        told(b, &mut en, 2);
         if st.airborne {
             let pitch = input.pitch.unwrap_or(input.throttle - input.brake);
             let damp = exp(-p.air_damping * dt);
@@ -293,12 +301,15 @@ impl Car {
             }
             b.set_angvel(to(ang), true);
         } else {
-            let roll = || asin(clamp(rgt[1], -1.0, 1.0));
+            let level = self.stands_on;
+            let roll = || asin(clamp(level.map_or(rgt[1], |n| dot(rgt, n)), -1.0, 1.0));
             let right = |b: &mut RigidBody, t: f64| b.apply_torque_impulse(to(fwd.map(|f| f * t)), true);
             if p.anti_roll_per_kg > 0.0 { right(b, -p.anti_roll_per_kg * mass * roll() * dt) }
             const FLOOR: f64 = 13.0;
             if grounded >= 3 && p.anti_roll_per_kg < FLOOR { let roll = roll(); if roll.abs() < 0.4 { right(b, -(FLOOR - p.anti_roll_per_kg) * mass * roll * dt) } }
-            if p.roll_resist > 0.0 {
+            // (nothing keeps it from coming down on its wheels again: it would go on on two of them for a long way)
+            let back = level.is_some() && grounded < 3 && dot(ang, fwd) * roll() < 0.0;
+            if p.roll_resist > 0.0 && !back {
                 let cut = dot(ang, fwd) * p.roll_resist;
                 for i in 0..3 { ang[i] -= fwd[i] * cut }
                 b.set_angvel(to(ang), true);
@@ -313,6 +324,7 @@ impl Car {
                 b.apply_impulse(to(up.map(|v| v * f)), true);
             }
         }
+        told(b, &mut en, 3);
         if p.fan_per_kg > 0.0 && !st.airborne {
             let spool = clamp(input.brake.max(input.throttle).max(1f64.min(hypot(lin[0], lin[2]) / 15.0)), 0.0, 1.0);
             if spool > 0.0 {
@@ -327,6 +339,7 @@ impl Car {
                 }
             }
         }
+        told(b, &mut en, 4);
         st.wheel_spin += (vf / s.wheel_radius) * dt;
     }
     /// after the world's step: what it hit
