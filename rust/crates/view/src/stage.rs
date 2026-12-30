@@ -109,7 +109,7 @@ fn pose(mut all: Vec<Thing>, at: V, [nose, up]: [V; 2], s: &Shapes) -> Option<Po
     let edge = |k: usize| feet.iter().fold([f32::MAX, f32::MIN], |e, p| [e[0].min(p[k]), e[1].max(p[k])]);
     let foot = [edge(0), edge(2)].map(|e| (e[0] + e[1]) / 2.0);
     let long = (hi[0] - lo[0]).max(hi[2] - lo[2]);
-    let mid = [foot[0].clamp(lo[0] + long * 0.35, (hi[0] - long * 0.35).max(lo[0] + long * 0.35)).clamp(lo[0], hi[0]), (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0];
+    let mid = [foot[0].clamp(lo[0] + long * 0.42, (hi[0] - long * 0.42).max(lo[0] + long * 0.42)).clamp(lo[0], hi[0]), (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0];
     let round = feet.iter().map(|p| (p[0] - mid[0]).hypot(p[2] - mid[2]) * 1.2).fold((0.6 * long.min(6.0) + 0.3 * (long - 6.0).max(0.0)).max(0.4 * (hi[1] - lo[1])), f32::max);
     for t in &mut all { for k in 0..3 { t.m[k][3] -= mid[k] } }
     // (one of all that are in the same small box is enough)
