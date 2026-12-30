@@ -35,7 +35,18 @@ export CARGO_INCREMENTAL=0
 exec 7> "$TREE.lock"; say "waits for the other packing"; flock 7
 # one of the two places for heavy runs
 exec 8>> "$LOCKS/heavy1" 9>> "$LOCKS/heavy2"
-say "waits for a place"; until flock -n 8 || flock -w 5 9; do :; done
+heavy() { say "waits for a place"; until flock -n 8 || flock -w 5 9; do :; done; say "has a place"; }
+light() { flock -u 8; flock -u 9; }
+# <the packer ...>: it holds a place while it compiles, and what comes after (one core, and the disk) goes on without
+packs() {
+  heavy; local from; from=$(($(wc -l < "$LOG") + 1))
+  nice python3 -I "$@" --jobs "$JOBS" "${M[@]}" & local p=$!
+  while kill -0 $p 2> /dev/null; do
+    if tail -n +$from "$LOG" | grep -q '^ *Finished .* profile'; then light; say "compiled, its place is free"; break; fi
+    sleep 2
+  done
+  wait $p; local r=$?; light; return $r
+}
 T0=$SECONDS
 [ -e "$TREE/.git" ] || git -C "$REPO" worktree add -f --detach "$TREE" "$C" > /dev/null || fail "no tree"
 cd "$TREE" || fail "no tree"
@@ -58,10 +69,10 @@ cd rust || fail "no rust"
 for w in $WHAT; do
   T1=$SECONDS; rm -rf dist/macos dist/windows; say "$w begins"
   case $w in
-  mac) nice python3 -I tools/macos/app.py --jobs "$JOBS" "${M[@]}" || fail "the Mac's"
+  mac) packs tools/macos/app.py || fail "the Mac's"
     (cd dist/macos && sha256sum --quiet -c SHA256SUMS) && [ -f dist/macos/Piedmont-macos-arm64.dmg ] || fail "the Mac's disk image"
     give dist/macos/Piedmont-macos-arm64.dmg "Piedmont-$S-macos-arm64.dmg" ;;
-  windows) nice python3 -I tools/windows/app.py --jobs "$JOBS" "${M[@]}" || fail "the one for Windows"
+  windows) packs tools/windows/app.py || fail "the one for Windows"
     (cd dist/windows && sha256sum --quiet -c SHA256SUMS) || fail "the sum of the one for Windows"
     give "$(ls dist/windows/Piedmont-*-setup.exe)" "Piedmont-$S-windows-setup.exe" ;;
   esac
