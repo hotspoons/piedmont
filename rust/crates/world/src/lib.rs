@@ -2,6 +2,8 @@
 //! server: nothing in it is believed before it is looked at, and a file that breaks a rule is refused with the reason.
 pub mod block;
 pub mod check;
+pub mod facts;
+pub mod ground;
 pub mod land;
 pub mod made;
 pub mod root;

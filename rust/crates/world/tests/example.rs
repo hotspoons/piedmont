@@ -24,7 +24,7 @@ fn the_example_is_what_is_written_and_reads_without_a_fault() {
     let f = check(&|n| there.get(n).cloned().ok_or_else(|| format!("no {n}"))).unwrap();
     assert!(f.wrong.is_empty(), "{:#?}", f.wrong);
     // four grounds, four lands, two leaves and one middle block; Long Road crosses two edges, and three ends leave the world
-    assert_eq!((f.files, f.joined, f.open), (11, 2, 3));
+    assert_eq!((f.files, f.joined, f.open, f.sides), (11, 2, 3, 4));
 }
 #[test]
 fn the_check_finds_what_is_missing_or_another() {

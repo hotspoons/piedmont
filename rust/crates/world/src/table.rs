@@ -83,13 +83,14 @@ impl Tables {
         if d.1 != kind { return Err(format!("{name} is of type {} and not {kind}", d.1)) }
         Ok(&self.bytes[d.2..d.2 + d.3 * if kind < 3 { 1 } else { 4 }])
     }
-    fn fours<T>(&self, name: &str, kind: u32, of: fn([u8; 4]) -> T) -> Result<Vec<T>, String> { Ok(self.get(name, kind)?.chunks_exact(4).map(|b| of([b[0], b[1], b[2], b[3]])).collect()) }
+    fn fours<T>(&self, name: &str, kind: u32, of: fn([u8; 4]) -> T) -> Result<Vec<T>, String> { Ok(self.get(name, kind)?.as_chunks::<4>().0.iter().map(|b| of(*b)).collect()) }
     pub fn u8(&self, name: &str) -> Result<&[u8], String> { self.get(name, 1) }
     pub fn u32(&self, name: &str) -> Result<Vec<u32>, String> { self.fours(name, 3, u32::from_le_bytes) }
     pub fn i32(&self, name: &str) -> Result<Vec<i32>, String> { self.fours(name, 4, i32::from_le_bytes) }
     pub fn f32(&self, name: &str) -> Result<Vec<f32>, String> { self.fours(name, 5, f32::from_le_bytes) }
 }
-fn unpack(b: &[u8], most: u32) -> Result<Vec<u8>, String> {
+/// what is in a packed one, which may be so long
+pub fn unpack(b: &[u8], most: u32) -> Result<Vec<u8>, String> {
     let len = word(b, 4).ok_or("it ends too soon")?;
     if len > most { return Err(format!("{len} bytes unpacked are too many")) }
     let mut z = flate2::read::ZlibDecoder::new(&b[8..]);

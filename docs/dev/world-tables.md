@@ -1,18 +1,18 @@
 # The world's files, to the byte
 
-Status: **format `piedmont-world-1`, draft 1.** [world-format.md](world-format.md) says why things are so. This page says how they are written. Example files that both the bake and the engine are tested against are in `rust/crates/world/example`.
+Status: **format `piedmont-world-1`, draft 2.** [world-format.md](world-format.md) says why things are so. This page says how they are written. Example files that both the bake and the engine are tested against are in `rust/crates/world/example`.
 
-All numbers are little endian. "Refused" means the reader does not use the file at all and the tile counts as broken. "Left out" means one thing is skipped and the rest is used.
+All numbers are little endian. "Refused" means that the reader does not use the file at all and says why. The tile then counts as one that has no such file, and play goes on: without `land` nothing lies on it, without `ground` the coarser tile stands in. "Left out" means one thing is skipped and the rest is used.
 
 **What may still change.** Each heading has one of three marks:
 
 | mark | meaning | sections |
 |---|---|---|
 | **[firm]** | reader and writer in Rust are there and tested against each other. Changed only for a fault | 1 to 5 |
-| **[open]** | build on it, but expect changes: no baked site has been written with it yet | 6 (edge rows), 7, 8, 9, 10 |
+| **[open]** | build on it, but expect changes: no baked site has been written with it yet | 6 (`edge.bin`), 7, 8, 9, 10 |
 | **[reserved]** | not written down; do not write it | kinds 7 `over` and 8 `names` |
 
-**While it is a draft,** `needs` in `world.json` holds the word `draft-1`. Any change by which an old file would be read wrongly makes it `draft-2`, and a reader takes only the draft it knows. A new key in the facts or a new table does not. When the first real site has been baked, played and compared, the word is dropped. The version in the head of a table file stays 1 throughout.
+**While it is a draft,** `needs` in `world.json` holds the word `draft-2`. Any change by which an old file would be read wrongly makes it `draft-3`, and a reader takes only the draft it knows. A new key in the facts or a new table does not. When the first real site has been baked, played and compared, the word is dropped. The version in the head of a table file stays 1 throughout.
 
 ## 1. Files and their kinds [firm]
 
@@ -72,7 +72,7 @@ lat = north - v / 2^20 * (180 / 2^z)
 JSON, UTF-8, at most 1 MB.
 
 ```json
-{ "format": "piedmont-world-1", "needs": ["draft-1"], "heights": "NAVD88", "made": "2027-01-01T00:00:00Z",
+{ "format": "piedmont-world-1", "needs": ["draft-2"], "heights": "NAVD88", "made": "2027-01-01T00:00:00Z",
   "road_lift_mm": 100,
   "tiles": { "4/4_4": { "low": -3000, "step": 10000, "flags": 0, "files": { "ground": ["0123456789abcdef01234567", 48211], "index": ["89abcdef0123456789abcdef", 902] } } },
   "starts": [ { "name": "Crofton", "lon": -76.683, "lat": 39.004, "yaw": 90 } ],
@@ -112,12 +112,22 @@ A height in metres is `low / 1000 + value * step / 1000000`.
 
 **Refused:** any of these rules broken; a tile that is not under `block`; more than 1,364 tiles; a kind on a level where it does not belong (section 1); 0 bytes or more than the kind may have; `tile_step` over 1,000,000; `tile_low` below -12,000,000 or over 9,000,000; a `block` that is not the tile the file was asked for.
 
-## 6. `ground`: the `.pack` of today [firm; the rule for edge rows is open]
+## 6. `ground`: the `.pack` of today [firm; `edge.bin` is open until two neighbouring blocks have been compared]
 
 A u32 length of a JSON header, the header `{"rev":1,"files":{"dem.png":[offset,length],...}}`, then the files. Offsets count from the end of the header. `dem.png`: the ground as it is stood on, red times 256 plus green. `bare.png`: without what was graded over it. `chm.png`: how high trees stand, quarters of a metre.
 
-- A picture is at most 1,024 dots on a side. The outermost dots stand **on** the tile's edge, all others in the middle of theirs.
-- The outermost row and column come from the survey alone, or from pinned road heights, so that both neighbours have the same (world-format.md, section 10).
+- A picture is at most 1,024 dots on a side, and `dem.png` is square. The header is at most 64 kB and names at most 16 files. The outermost dots stand **on** the tile's edge, all others in the middle of theirs.
+
+**`edge.bin`: the edge, which both neighbours have.** Every `ground` of a world has it. Steps of `dem.png` differ from tile to tile, so the edge is written a second time in numbers that do not depend on them. The engine puts them in the place of the outermost dots.
+
+- i32, millimetres over the sea. n is the number of dots on a side of `dem.png`. For each side in the order north, south, west, east: n heights `on` the edge, then n heights `past` it. That is 32 n bytes. North and south go from west to east, west and east from north to south.
+- **`on`** is the outermost dot, which stands on the edge: the mean of the two cells of the finished ground on either side of it, and at a corner of the four. This is what `cut_heights` does today. The finished ground is the survey with the roads graded in at their pinned heights. Cells past the block's own edge come from the data round it.
+- **`past`** is the height one row further out than the first cell beyond, in the second row of the neighbour: with cells counted from 0 at the edge inwards, cell -2. With it the slope at the edge, and so the light on it, comes out the same on both sides.
+- Rounded down to whole millimetres, after the mean. The dots at the edge of `dem.png` are the same heights as near as its step allows.
+- **Tiles of one block:** both sides have the same bytes. **Tiles of two blocks:** at most 10 mm apart at any dot; the bake measured under 1 cm. More than that is a fault that the writer reports, and the neighbour is baked again. What is left is hidden by the wall that hangs from each tile's edge.
+- A coarser tile makes its own from its own cells, by the same rule. Between two levels the edges do not agree; the wall hides that, as today.
+
+**Refused:** a header or a file that lies outside; a picture that is no PNG or too large; an `edge.bin` of another length, or whose sides do not have the same height where they meet at a corner.
 
 ## 7. `land`: what lies on a z14 tile [open]
 
@@ -142,61 +152,91 @@ Positions are in tables, and all else about a thing is a short JSON object, its 
 | `point_h` | i32 | q | section 3 |
 | `point_cut` | u8 | q | 1: the side from this point to the next one was made by the cut at the tile's edge, and is no shore, fence or wood's edge. May be missing |
 
-- Things are in rising order of (kind, id, `s[0]` for a line). A ring does not repeat its first point.
+- Things are in rising order of (kind, id, `s[0]` or 0, `u` and `v` of the first point). A ring does not repeat its first point.
 - **No number in the facts is a position in metres.** Where a fact needs a place, it gives the number of a point: `at` counts the thing's own points from 0, over all its parts.
 - Angles in facts are degrees at the thing's own place: `yaw` anticlockwise from east, `bearing` clockwise from north. True north, not that of some origin.
 - `s` is metres from the start of the OSM way (world-format.md, section 6).
-- **Which tile builds it.** Of a line, each tile builds its own piece: flag 1 always. All else is built by the tile in which the middle of the box round its points lies, whole steps, rounded down. On an edge that is the tile to the east or south.
+- **Which tile builds it.** Of a line that is cut, each tile builds its own piece: flag 1 always. All else, also the lines that are not cut (section 8), is built by the tile in which the middle of the box round its points lies, whole steps, rounded down. On an edge that is the tile to the east or south.
 - **What is guessed is guessed by the bake.** The engine draws lots for a house without a height by its metres from the map's middle today. That would be another height from every origin. The bake writes the height and `height_src` stays for information.
 
-**Facts of the tile,** `about`: `{"sources":{"osm":"2026-12-01","survey":"2020"},"green":{...},"night":{...}}`. `green` and `night` are what `greenness.json` and `nightsky.json` say today, for this place.
+**Facts of the tile,** `about`: `{"sources":{"osm":"2026-12-01","survey":"2020"},"green":{...},"night":{...}}`. `green` and `night` are what `greenness.json` and `nightsky.json` say today, for this place. `geology`: `[{"name", "strat_name", "lith", "b_age", "t_age"}, …]`, the units under this tile, from the manifest's `geology.units`. `flora`: the manifest's `flora` (`evt`, `canopy`, `ground`, `climate`) for this tile. The date of `osm` is not known to the bake yet; leave it out rather than guess.
 
-**Refused:** a rule of the tables broken: ranges that fall or end past their table, a kind of point table shorter than another, `text` that is not UTF-8, a string number that is none, `u` or `v` outside of 2^24, more than 200,000 things, 2,000,000 points or 16 MB of text.
-**Left out:** a thing of an unknown kind; facts that are no JSON object, are longer than 256 kB or more than 16 deep; a line of one point; a ring of two; an `at` past its points.
+**Refused:** a rule of the tables broken: ranges that fall or end past their table, a kind of point table shorter than another, `text` that is not UTF-8, a string number that is none, `u` or `v` outside of 2^24, more than 200,000 things, 2,000,000 points or 16 MB of text; **any thing of a known kind that breaks a rule of section 8**: facts that are no JSON object or longer than 256 kB, a fact that has to be there and is not, one of another type or outside its bounds, the wrong parts for its kind. The error names the thing and the fact: `road r1/1/2: kerb is missing`.
+**Left out:** a thing of a kind the reader does not know.
 
 ## 8. The kinds of things [open]
 
-The numbers of the kinds, their ids and their parts are meant to stay. The facts are open: the reader checks that they are JSON and that each `at` is a point, and **not yet that a key is there or has the right type**. Not settled: which kind of file a `logo` hash names (leave the key out until then).
+The numbers of the kinds, their ids and their parts are meant to stay. **The reader checks every fact named here,** and `rust/crates/world/src/facts.rs` has the same list with the bounds of each number.
 
-`+` marks what a kind has besides what vt/0 squares have today under the same key. Keys not named here may be written and are skipped.
+- **Bold: has to be there.** All others may be missing or null.
+- **† needs the whole thing,** however long it is. For these a bake may read the thing past its margin, and they must come out the same in every block it touches.
+- A key that is not named here is skipped. Which kind of file a `logo` would name is not settled: leave it out.
+- Types: *text*; *yes* is true or false; *m* and other numbers are JSON numbers; *whole* has no fraction; *point* is the number of one of the thing's own points; *tags* are names with text, numbers or yes; *s* is `[from, to]` in metres.
 
 | kind | what | id | parts | facts |
 |---|---|---|---|---|
-| 1 | road | stretch: `r<way>/<first node>/<last node>`, with `/<n>` from the second time on | one line | `name` `ref` `ident` `highway` `lanes` `oneway` `circle` `end_lanes` `fork_lanes` `surface`; + below |
-| 2 | drive | `d<way>` | one line | `service` `width_m` `surface` `s` |
-| 3 | stub | `r…` | one line | `service` `width_m` `highway` `name` `lanes` `oneway` `s` |
-| 4 | walk | `w<way>` or `w<way>/<side>/<stretch>` | one line | `kind` `width_m` `marked` `source` `road` `side` `s` |
-| 5 | trail | `t<way>` | one line | `kind` `width_m` `marked` `surface` `trailblazed` `s` |
-| 6 | rail | `t<way>` | one line | the same |
-| 7 | building | `b<way>` or `b<relation>r` | ring, holes | `tags` `rect` `area_m2` `height_m` `height_src` `roof`; + `logo`: a hash |
-| 8 | land use | `u<way>` | ring, holes; cut | `class` `name` `crop` `area_m2` of the whole |
-| 9 | car park | `p<way>` | ring, holes | `kind` `surface` `access` `name` `area_m2` |
-| 10 | stream | `s<way>` | one line | `kind` `name` `width_m` `culvert` `intermittent` `fall_m` `falls` `banks` `rough` `bed` `under` `rock`; + `widths_m`: one for each point; `s` |
-| 11 | pond, river as an area | `s<way>` | ring, holes; cut | `kind` `name` `area_m2` of the whole; + `level`: `h` of its water in metres |
-| 12 | power line | `e<way>` | one line | `kind` `voltage` `circuits` `on` `s` |
-| 13 | what holds it | `n<node>` | 1 place | `kind` `height_m` `yaw` |
-| 14 | place with a name | `n<node>` `w<way>` | 1 place | `kind` `name` |
-| 15 | street furniture | `n<node>` | 1 place | `kind` `tags` |
-| 16 | fence, wall, hedge | `f<way>` | one line | `kind` `height_m` `material` `s` |
-| 17 | signal mast | `m<junction>/<n>` | 1 place | `yaw` `travel` `arm_m` `lanes` `phase` `arm` `junction` `road` `road_name` `road_ref` `far_side` |
-| 18 | sign | `g<n>` of its junction or node | 1 place | `kind` `yaw` `travel` `junction` `arm` `label` |
-| 19 | junction | `x<least node>` | places: 0 is the middle | `nodes` `control` `superior` `circle` `phases` `cycle_s` `blades`; `approaches`: `road` `s` `sgn` `lanes` `width_m` `bearing` `through` `superior` `stop` `phase`, + `at` where it stops; `corners`: + `at` |
-| 20 | bridge | `<least way>` of those that are all bridge | the line of its middle, whole | `on` `ways`: `[[way, from s, to s], …]` `class` `tags` `length` `high` `under` `walk` `lift` `width` |
-| 21 | node where a road runs on | `n<node>` | 1 place | `on`: `[[stretch, stretch], …]`, which of them are one road |
-| 22 | bank or cutting | `c<way>/<side>/<n>` | two lines: toe and top | `side` `height_m` `slope` `class` `rock_type` `s` |
+| 1 | road | stretch: `r<way>/<first node>/<last node>`, with `/<n>` from the second time on | one line, cut | below |
+| 2 | drive | `d<way>` | one line, cut | **`s`** **`width_m`** `service` `surface` |
+| 3 | stub | `r…` | one line, cut | **`s`** `width_m` `service` `highway` `name` `lanes` `oneway` |
+| 4 | walk | `w<way>`; one the bake adds: `w<way>/<side>/<stretch>` | one line, cut | **`kind`** **`width_m`** `s` `road` `side` `marked` `source`. **Either `s`, or `road` and `side`**: a pavement the bake adds has no way of its own |
+| 5, 6 | trail, rail | `t<way>` | one line, cut | **`kind`** **`s`** `width_m` `marked` `surface` `trailblazed` |
+| 7 | building | `b<way>` or `b<relation>r` | rings, holes; whole | **`area_m2`** **`height_m`** **`tags`** `height_src` `roof` (`flat`, `pitched`, `front`) `rect`: {**`w`** **`d`** **`yaw`**} |
+| 8 | land use | `u<way>` | rings, holes; cut | **`class`** **`area_m2`**† `name`† `crop`: list of text |
+| 9 | car park | `p<way>` | rings, holes; whole | **`kind`** **`area_m2`** `surface` `access` `name` `inferred` |
+| 10 | stream | `s<way>` | one line, cut | below |
+| 11 | pond, river as an area | `s<way>` | rings, holes; cut | **`kind`** **`area_m2`**† **`level`**† m over the sea, `name`† |
+| 12 | power line | `e<way>` | one line, **cut at its supports** | **`kind`** **`on`**: for each point {**`kind`** **`height_m`** **`yaw`**}, `s` `voltage` `circuits`, both text |
+| 13 | what holds it | `n<node>` | 1 place | **`kind`** **`height_m`** `yaw` |
+| 14 | place with a name | `n<node>` `w<way>` | 1 place | **`kind`** `name` |
+| 15 | street furniture | `n<node>` | 1 place | **`kind`** `tags` |
+| 16 | fence, wall, hedge, median barrier | `f<way>` | one line, cut | **`kind`** **`height_m`** `material` `s` |
+| 17 | signal mast | `m<junction>/<n>` | 1 place | **`yaw`** **`arm_m`** **`lanes`** `travel` `phase` `arm` `junction` `road` `road_name` `road_ref` `far_side` |
+| 18 | sign | `g<n>` of its junction or node | 1 place | **`kind`** **`yaw`** `travel` `junction` `arm` `label` |
+| 19 | junction | `x<least node>` | places: 0 is the middle | below |
+| 20 | bridge | `<least way>` of those that are all bridge | the line of its middle, whole † | **`on`** **`ways`**: [{**`way`** **`s`**}, …] **`class`** **`length`**† **`high`**† `width` `tags` `lift`†: list of [m along, m up], `walk`: {`left` `right`}, `under`: [{**`on`** **`s`** `h` `class`}, …] |
+| 21 | node where a road runs on | `n<node>` | 1 place | **`on`**: `[[stretch, stretch], …]`, which of them are one road |
+| 22 | bank or cutting | `c<way>/<side>/<n>` | two lines, toe and top, as many points each; whole | **`side`** **`height_m`** **`s`** `slope` `class` `rock_type` `formation` |
+| 23 | retaining wall (`walls`) | made up | two lines, foot and top, as many points each; whole | **`yaw`**: the way its open side looks |
+| 24 | radio mast (`masts` of the manifest) | `n<node>` | 1 place | **`height_m`** `made` `phone` |
+| 25 | bare rock (`rock.polygons`) | made up | rings; whole | **`area_m2`** `rock_type` `formation` `slope_deg` `relief_m` `in_cut` |
 
-**A road's facts of its own:**
+**A road (1):**
 
 | key | what |
 |---|---|
-| `s` | `[from, to]` of this piece. Every line that is cut has it |
-| `of` | `[from, to]` of the whole stretch |
-| `way_m` | metres of the whole way |
-| `next_m` | `[before, after]`: from this piece's ends to the next junction either way; null: there is none on this way |
-| `kerb` | true: a street of a town, with kerbs and no shoulders. Judged over the whole way |
-| `elev_s` `under_s` | `[[from, to], …]` in the air, and under the ground |
-| `joints` | `[{"node", "s", "with": [stretch, …]}, …]`: where other roads meet it |
-| `ends` | `[{"s", "kind", "radius_m"}, …]` |
+| **`highway`** | text |
+| **`s`** | of this piece |
+| **`of`** | of the whole stretch |
+| **`way_m`** † | metres of the whole way |
+| **`next_m`** | `[before, after]`: from this piece's ends to the next junction either way on this way; null: there is none |
+| **`kerb`** | yes: a street of a town, with kerbs and no shoulders. Judged over **the stretch**, not the way |
+| `name` `ref` `ident` `surface` | text |
+| `oneway` | text as OSM has it: `yes`, `no`, `-1`, `reversible` |
+| `lanes` | whole, 1 to 32 |
+| `circle` | yes |
+| `end_lanes` `fork_lanes` | `[at the start, at the end]` of the way, whole or null |
+| `elev_s` `under_s` | list of *s*: in the air, and under the ground |
+| `joints` | [{**`node`** **`s`** **`with`**: list of stretches}, …]: where other roads meet it |
+| `ends` | [{**`s`** **`kind`** `radius_m`}, …] |
+| `structures` | [{**`kind`**: `gantry`, `overpass` **`s`** **`deck_h`**: [lowest, highest or null] m over the sea, `clearance_m`}, …]: what stands or passes over this piece. Its own bridges are kind 20 |
+
+`end_lanes`, `fork_lanes`, `ends`, `joints`, `elev_s`, `under_s` and `structures`, `through` and `superior` of an approach, and `s` of a cutting are worked out along a **joined** road today. They are per **way** here, and `s` counts from the start of the way.
+
+**A stream (10):** **`kind`** **`s`** **`widths_m`** (one for each point) `name` `culvert` `intermittent` `bed` `rock`; `banks`: whole, 0 to 600 decimetres, eight for each point; `rough`: text, one digit for each point; `falls`: [{**`i0`** **`i1`**: points, **`kind`**}, …]; `under`: list of two points; `fall_m`. Points count from 0 in **this piece**, so they are counted anew where the line is cut. `fall_m`, `falls` and `rough` are open: whether they come out alike in two blocks is not known yet.
+
+**A junction (19):** **`nodes`** **`control`** `superior` (text: a stretch) `circle` `cycle_s`; **`approaches`**: [{**`road`** **`s`** **`sgn`** **`bearing`** **`at`** (point: where one stops) **`stop`** `lanes` `width_m` `through` `superior` `phase`}, …]; `phases`: [{**`arms`** **`green_s`** **`amber_s`** **`all_red_s`** `superior`}, …]; `blades`: [{**`text`** `full` **`yaw`**}, …]; `corners`: [{**`at`**}, …]. **The stop bars of today** (`signals.bars`) are here: a bar lies at `at` of each approach, across `bearing`, `width_m` wide.
+
+**Where the rest of today's maps is:** gantries and overpasses in `structures` of the road; geology and flora in `about` of the tile; `siblings` and `sidewalk_zones` are the bake's own notes and are not written.
+
+**A power line is cut at its supports, not at the edge.** The engine puts a support at every point, so a cut in the air would be a pylon that is not there. A tile has every span that touches it, whole, and so its line ends up to a span beyond the edge. The tile in which the middle of a span lies draws it.
+
+**Ids for what the bake makes up** (car parks, supports, fences, median barriers, walls, rock that have no number in OSM):
+
+- `i<kind>/<U>_<V>`: the middle of the box round its points, rounded down, on the lattice of the whole world: U = x · 2^20 + u and V = y · 2^20 + v of its z14 tile.
+- **Two of one kind at one spot:** they are ordered by their points, first to last, by u, v and h as whole numbers of the world's lattice. The first has no addition, the next ones `/2`, `/3`.
+- **A made-up area, place, wall or rock is written into one tile only,** the one in which that middle lies; on an edge that is the tile to the east or south, as in section 7. So one block alone decides about it, and it cannot get two ids. Who builds beside it finds it in the neighbour.
+- **A made-up line that is cut** has an id for each piece, from the piece's own middle. The reader joins two pieces of one kind whose ends on an edge are at most 8 steps (1 cm) apart.
+- **Such an id changes when the thing moves,** even by a millimetre. Damage and what a maker has tied to it then fall away: a hole is kept and not shown, a maker's thing looks for the nearest of its kind (world-format.md, section 11).
 
 The heights of a road's line are as they are after the bake has bent the roads that meet to each other. The engine does not bend them again.
 
@@ -230,8 +270,8 @@ As in [roadgraph.md](roadgraph.md) wherever a table has the same name. What diff
 
 ## 10. What the writer checks before it publishes [open]
 
-`check.rs` does 1, 2 and 3 for `index` and `land`. It does not open `ground`, `photo`, `map` or `graph` files beyond their length and hash, and does not compare rows of heights.
+`check.rs` does this for `index`, `land` and `ground`. It does not open `photo`, `map` or `graph` beyond their length and hash, does not decode the pictures in a `ground` (so it does not hold `dem.png` against `edge.bin`, nor `past` against the neighbour), and does not check pieces with a made-up id.
 
 1. Every hash in the root and the blocks is a file that is there, as long as it says.
 2. Every file reads without being refused, and nothing in it is left out.
-3. For each pair of neighbours, new or old: every line that ends on their common edge goes on in the other from the same `u`, `v` and `h`, under the same id. What does not fit is listed, and the neighbour is asked for (world-format.md, section 10).
+3. For each pair of neighbours, new or old: every line that ends on their common edge goes on in the other from the same `u`, `v` and `h`, under the same id. For each two grounds side by side: `on` of `edge.bin` is at most 10 mm apart. What does not fit is listed, and the neighbour is asked for (world-format.md, section 10).

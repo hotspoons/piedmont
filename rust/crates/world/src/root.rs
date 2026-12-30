@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 pub const FORMAT: &str = "piedmont-world-1";
 /// While the format is a draft every world needs this word, so that none is read by a game that knows another draft.
-pub const DRAFT: &str = "draft-1";
+pub const DRAFT: &str = "draft-2";
 const MOST: usize = 1 << 20;
 const FINEST: u32 = 4;
 #[derive(Clone, Debug, PartialEq)]

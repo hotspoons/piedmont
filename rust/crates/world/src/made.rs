@@ -1,17 +1,19 @@
 //! A small made-up world in the middle of an ocean: four tiles that meet in one corner, where two blocks of the index meet
 //! as well. A road goes through all of it, another meets it, a pond and a house lie across an edge. It is what is in
 //! `example`, for the engine and the bake to be tested against, and the smallest thing that has every rule in it.
-use crate::{block::Block, land::{Land, Part, Point, Role, Thing, BUILDING, JUNCTION, POND, ROAD}, parent, root::Root, table::pack, File, Id, Tile, GROUND, INDEX, LAND, SIDE};
+use crate::{block::Block, land::{Land, Part, Point, Role, Thing, BUILDING, JUNCTION, POND, ROAD}, parent, ground::Edge, root::Root, table::pack, File, Id, Tile, GROUND, INDEX, LAND, SIDE};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
 /// the tile whose north-west corner is where all four meet; everything here is counted in steps from there
 pub const MID: Id = (14, 12800, 4651);
-/// samples to a side of its ground
+/// dots to a side of its ground
 const DOTS: usize = 32;
 /// metres to a step, east and south
 const STEP: [f64; 2] = [0.000_905_4, 0.001_163_4];
 type Place = [i64; 2];
+/// a piece of a line: its tile, its points, and how far along it begins and ends, m
+type Cut = ((i64, i64), Vec<Place>, [f64; 2]);
 
 /// cm: the ground, a slope with a hollow in it
 pub fn height(p: Place) -> i32 {
@@ -26,9 +28,9 @@ fn point(t: (i64, i64), p: Place, h: i32, cut: bool) -> Point { Point { u: (p[0]
 
 /// A line cut at the tiles' edges: each piece with its tile, its points, and how far along it begins and ends. Where it
 /// crosses an edge both pieces have the same point, exactly on it.
-pub fn cut_line(l: &[Place]) -> Vec<((i64, i64), Vec<Place>, [f64; 2])> {
+pub fn cut_line(l: &[Place]) -> Vec<Cut> {
     let side = i64::from(SIDE);
-    let mut out: Vec<((i64, i64), Vec<Place>, [f64; 2])> = vec![];
+    let mut out: Vec<Cut> = vec![];
     let mut gone = 0.0;
     for w in l.windows(2) {
         let (a, b) = (w[0], w[1]);
@@ -96,15 +98,21 @@ fn png(w: usize, dots: impl Fn(usize, usize) -> [u8; 3]) -> Vec<u8> {
     }
     out
 }
-/// the ground of a tile, and its lowest height in cm
+/// The ground of a tile, and its lowest height in cm. What the survey gives is a height for the middle of each dot. The
+/// outermost dots stand on the edge and are as high as the middle between the dots on either side of it.
 fn ground(t: (i64, i64)) -> (Vec<u8>, i32) {
-    // the outermost dots stand on the edge, the others in the middle of theirs
-    let at = |i: usize| if i == 0 { 0 } else if i == DOTS - 1 { i64::from(SIDE) } else { (2 * i as i64 + 1) * i64::from(SIDE) / (2 * DOTS as i64) };
-    let h = |c, r| height([t.0 * i64::from(SIDE) + at(c), t.1 * i64::from(SIDE) + at(r)]);
-    let low = (0..DOTS * DOTS).map(|i| h(i % DOTS, i / DOTS)).min().expect("it has some");
-    let dem = png(DOTS, |c, r| { let v = (h(c, r) - low) as u16; [(v >> 8) as u8, v as u8, 0] });
-    let head = json!({ "rev": 1, "files": { "dem.png": [0, dem.len()] } }).to_string();
-    ([&(head.len() as u32).to_le_bytes()[..], head.as_bytes(), &dem].concat(), low)
+    let n = DOTS as i64;
+    let dot = |c: i64, r: i64| { let at = |o: i64, i: i64| o * i64::from(SIDE) + (2 * i + 1) * i64::from(SIDE) / (2 * n); i64::from(height([at(t.0, c), at(t.1, r)])) };
+    // which dots of the survey one of the picture is made of; -1 and n: the second row beyond the edge
+    let of = |i: i64| match i { -1 => vec![-2], 0 => vec![-1, 0], i if i == n - 1 => vec![n - 1, n], i if i == n => vec![n + 1], i => vec![i] };
+    let mm = |c: i64, r: i64| { let (cs, rs) = (of(c), of(r)); let sum: i64 = cs.iter().flat_map(|c| rs.iter().map(|r| dot(*c, *r))).sum(); (sum * 10).div_euclid((cs.len() * rs.len()) as i64) as i32 };
+    let cm = |c: usize, r: usize| (mm(c as i64, r as i64) + 5).div_euclid(10);
+    let low = (0..DOTS * DOTS).map(|i| cm(i % DOTS, i / DOTS)).min().expect("it has some");
+    let dem = png(DOTS, |c, r| { let v = (cm(c, r) - low) as u16; [(v >> 8) as u8, v as u8, 0] });
+    let (row, col) = (|r: i64| (0..n).map(|c| mm(c, r)).collect::<Vec<_>>(), |c: i64| (0..n).map(|r| mm(c, r)).collect::<Vec<_>>());
+    let edge = Edge { on: [row(0), row(n - 1), col(0), col(n - 1)], past: [row(-1), row(n), col(-1), col(n)] }.write();
+    let head = json!({ "rev": 1, "files": { "dem.png": [0, dem.len()], "edge.bin": [dem.len(), edge.len()] } }).to_string();
+    ([&(head.len() as u32).to_le_bytes()[..], head.as_bytes(), &dem, &edge].concat(), low)
 }
 fn object(v: Value) -> Map<String, Value> { match v { Value::Object(o) => o, _ => Map::new() } }
 
@@ -127,7 +135,7 @@ pub fn world() -> Result<Vec<(String, Vec<u8>)>, String> {
             // (node 3 is the only junction: it lies at the end of the first stretch and at the beginning of the others)
             let next = if id == "r101/1/3" { json!([null, cm(end - s[1])]) } else { json!([cm(s[0] - from), null]) };
             let joints = if id == "r101/1/3" { (s[1] == cm(end)).then_some(s[1]) } else { (s[0] == cm(from)).then_some(s[0]) }.map(|s| json!({ "node": 3, "s": s, "with": roads.iter().map(|r| r.0).filter(|r| *r != id).collect::<Vec<_>>() }));
-            let facts = json!({ "name": name, "highway": highway, "lanes": 2, "oneway": false, "s": s, "of": [cm(from), cm(end)], "way_m": cm(way), "next_m": next, "kerb": false, "elev_s": [], "under_s": [], "joints": joints.into_iter().collect::<Vec<_>>(), "ends": [] });
+            let facts = json!({ "name": name, "highway": highway, "lanes": 2, "oneway": "no", "s": s, "of": [cm(from), cm(end)], "way_m": cm(way), "next_m": next, "kerb": false, "elev_s": [], "under_s": [], "joints": joints.into_iter().collect::<Vec<_>>(), "ends": [] });
             let points = ps.iter().map(|p| point(t, *p, height(*p), false)).collect();
             let l = lands.get_mut(&t).ok_or("a road leaves the world")?;
             l.things.push(Thing { kind: ROAD, builds: true, id: id.into(), facts: object(facts), parts: vec![Part { role: Role::Line, points }] })
@@ -136,7 +144,7 @@ pub fn world() -> Result<Vec<(String, Vec<u8>)>, String> {
     let t = tile_of(meet);
     let places = [meet, [k(0.49), k(-0.4488)], [k(0.51), k(-0.4517)], [k(0.5015), k(-0.46)]];
     let approach = |road: &str, s: f64, sgn: i32, at: usize, stop: bool, bearing: i32| json!({ "road": road, "s": cm(s), "sgn": sgn, "lanes": 1, "width_m": 3.6, "bearing": bearing, "through": !stop, "superior": !stop, "stop": stop, "at": at });
-    let facts = json!({ "nodes": [3], "control": "stop", "superior": true, "circle": false, "phases": [], "cycle_s": 0, "blades": ["Long Road", "Short Road"], "approaches": [approach("r101/1/3", first, 1, 1, false, 82), approach("r101/3/4", first, -1, 2, false, 259), approach("r102/3/5", 0.0, -1, 3, true, 187)], "corners": [] });
+    let facts = json!({ "nodes": [3], "control": "stop", "superior": "r101/1/3", "circle": false, "phases": [], "cycle_s": 0, "blades": [{ "text": "Long Rd", "full": "Long Road", "yaw": 8 }, { "text": "Short Rd", "full": "Short Road", "yaw": 83 }], "approaches": [approach("r101/1/3", first, 1, 1, false, 82), approach("r101/3/4", first, -1, 2, false, 259), approach("r102/3/5", 0.0, -1, 3, true, 187)], "corners": [] });
     lands.get_mut(&t).ok_or("the junction is outside")?.things.push(Thing { kind: JUNCTION, builds: true, id: "x3".into(), facts: object(facts), parts: vec![Part { role: Role::Places, points: places.iter().map(|p| point(t, *p, height(*p), false)).collect() }] });
     // The pond is cut: each tile has its part. The house is not: both have all of it, and the one where its middle is builds it.
     let pond = [[k(0.25), k(-0.1)], [k(0.5), k(-0.12)], [k(0.6), k(0.05)], [k(0.4), k(0.13)], [k(0.22), k(0.06)]];
@@ -151,7 +159,7 @@ pub fn world() -> Result<Vec<(String, Vec<u8>)>, String> {
             l.things.push(Thing { kind: POND, builds: *t == of, id: "s201".into(), facts: object(json!({ "kind": "pond", "name": "Made Pond", "area_m2": area(&pond), "level": f64::from(level) / 100.0 })), parts: vec![Part { role: Role::Ring, points: r.iter().map(|(p, cut)| point(*t, *p, level, *cut)).collect() }] })
         }
         if house.iter().any(|p| tile_of(*p) == *t) {
-            let facts = json!({ "tags": { "building": "house" }, "area_m2": area(&house), "height_m": 6.4, "height_src": "guess", "roof": "gable" });
+            let facts = json!({ "tags": { "building": "house" }, "area_m2": area(&house), "height_m": 6.4, "height_src": "default", "roof": "pitched" });
             l.things.push(Thing { kind: BUILDING, builds: *t == mid, id: "b301".into(), facts: object(facts), parts: vec![Part { role: Role::Ring, points: house.iter().map(|p| point(*t, *p, height(*p), false)).collect() }] })
         }
     }
