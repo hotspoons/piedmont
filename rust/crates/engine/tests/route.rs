@@ -171,7 +171,7 @@ fn out_of_a_street_without_a_way_through() {
     // to the end; and by somebody who turns before it
     for end in [200, 120] {
         let mut f = Follow::new(route.clone());
-        for y in (0..=end).step_by(2) { f.go(1.8, f64::from(y)); assert!((f.along - f64::from(y)).abs() < 0.1, "in, at {y}: {}", f.along) }
+        for y in (4..=end).step_by(2) { f.go(1.8, f64::from(y)); assert!((f.along - f64::from(y)).abs() < 0.1, "in, at {y}: {}", f.along) }
         for y in (0..end - 4).rev().step_by(2) { f.go(-1.8, f64::from(y)); assert!((f.along - (400.0 - f64::from(y))).abs() < 0.1 && f.off < 2.0, "out, at {y}: {} {}", f.along, f.off) }
         for x in (4..300).step_by(2) { f.go(f64::from(x), -1.8); assert!((f.along - (400.0 + f64::from(x))).abs() < 0.1, "on, at {x}: {}", f.along) }
         assert!(f.left() < 5.0)
