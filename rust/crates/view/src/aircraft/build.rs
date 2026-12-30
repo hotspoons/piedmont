@@ -11,6 +11,12 @@ pub enum Sorts { Red, Green, White, Strobe, Beacon, Landing }
 pub struct Lamp { pub at: V3, pub sort: Sorts }
 
 fn mix(a: f64, b: f64, t: f64) -> f64 { a + (b - a) * t }
+/// A light aircraft from the nose back: share of the length, how wide, its lower and its upper line in shares of the half height.
+/// A cowling, a windscreen that rises from it, a cabin with a roof, and a thin tail.
+const CABIN: [[f64; 4]; 17] = [
+    [0.0, 0.3, -0.45, 0.1], [0.012, 0.55, -0.62, 0.25], [0.05, 0.72, -0.8, 0.36], [0.11, 0.84, -0.92, 0.42], [0.185, 0.94, -1.0, 0.46], [0.25, 0.98, -1.0, 0.9], [0.275, 1.0, -1.0, 0.99], [0.288, 1.0, -1.0, 1.0],
+    [0.36, 1.0, -1.0, 1.0], [0.374, 1.0, -1.0, 1.0], [0.455, 0.98, -0.98, 0.98], [0.47, 0.97, -0.96, 0.96], [0.54, 0.88, -0.86, 0.84], [0.63, 0.7, -0.66, 0.62], [0.76, 0.48, -0.36, 0.5], [0.89, 0.32, -0.1, 0.48], [1.0, 0.2, 0.08, 0.48],
+];
 fn tan(degrees: f64) -> f64 { degrees.to_radians().tan() }
 const UP: V3 = [0.0, 1.0, 0.0];
 const SIDE: V3 = [0.0, 0.0, 1.0];
@@ -47,7 +53,13 @@ impl Build<'_> {
             let r = 1.0 - (1.0 - if light { 0.2 } else { 0.13 }) * t.powf(if light { 0.95 } else { 1.55 });
             ring(nose - long + back * (1.0 - t), w * if ramp { 1.0 - 0.8 * t.powf(2.2) } else { r }, h * r, k.axis + (h - h * r) * if light { 0.35 } else { 0.72 })
         }));
-        let sides = if light || fighter { 14 } else { 22 };
+        let cabin = k.sort == Sort::Light;
+        if cabin {
+            // (what carries ten has a longer one)
+            let end = if long > 10.0 { 0.6 } else { 0.47 };
+            rings = CABIN.map(|[s, wide, low, top]| { let s = if s <= 0.288 { s } else if s <= 0.47 { mix(0.288, end, (s - 0.288) / 0.182) } else { mix(end, 1.0, (s - 0.47) / 0.53) }; ring(nose - long * s, w * wide, h * (top - low) / 2.0, k.axis + h * (top + low) / 2.0) }).into()
+        }
+        let sides = if cabin { 20 } else if light || fighter { 14 } else { 22 };
         // the flight deck's glass, by where a patch stands; a light aircraft has a cabin of it
         let glass = [if light { 0.75 } else if fighter { 0.55 } else { 0.18 }, if light { 1.15 } else if fighter { 1.05 } else { 0.5 }].map(|f| nose - front * f);
         let hump = k.deck > 0.0 && k.deck < 1.0;
@@ -55,6 +67,8 @@ impl Build<'_> {
             let x = (rings[r].x + rings[r + 1].x) / 2.0;
             let a = (side as f64 + 0.5) / sides as f64 * 360.0;
             let up = a.min(360.0 - a);
+            // windscreen, two windows on either side with posts between them, and a small one behind
+            if cabin { return if matches!(r, 4 | 5) && up < 80.0 || matches!(r, 7 | 9) && up > 36.0 && up < 90.0 || r == 11 && up > 36.0 && up < 72.0 { Paint::Glass } else if up > 125.0 { Paint::Belly } else { Paint::Body } }
             if light { return if x < glass[0] && x > nose - front - long * 0.17 && up > 28.0 && up < 82.0 { Paint::Glass } else if up > 125.0 { Paint::Belly } else { Paint::Body } }
             if fighter { return Paint::Body }
             if !hump && x < glass[0] && x > glass[1] && up < 78.0 && up > if big { 0.0 } else { 12.0 } { return Paint::Glass }
@@ -206,9 +220,17 @@ impl Build<'_> {
         if k.sort == Sort::Fighter {
             self.s.paint = Paint::Dark;
             self.s.hull(&[ring(nose - k.length + 0.9, 0.62, 0.62, k.axis), ring(nose - k.length - 0.1, 0.46, 0.46, k.axis)], 14);
-            for z in [1.0, -1.0] { self.s.cube([nose - k.length * 0.36, k.axis - 0.1, z * w * 1.05], [0.12, 0.9, 0.7]) }
+            // an intake on either side: a lip, dark inside, and a trunk that goes over into the hull
             self.s.paint = Paint::Body;
-            for z in [1.0, -1.0] { self.s.cube([nose - k.length * 0.52, k.axis - 0.1, z * w * 1.02], [k.length * 0.31, 0.86, 0.66]) }
+            for z in [1.0, -1.0] {
+                let at = |back: f64, wide: f64, high: f64| Ring { x: nose - k.length * 0.37 - back, w: 0.32 * wide, h: 0.44 * high, y: k.axis - 0.12, z: z * w * mix(1.08, 0.8, (back / (k.length * 0.33)).min(1.0)) };
+                let l = k.length * 0.33;
+                self.s.hull_with(&[at(0.5, 0.8, 0.84), at(0.0, 0.9, 0.93), at(0.0, 0.95, 0.97), at(0.12, 1.0, 1.0), at(l * 0.5, 1.0, 1.0), at(l * 0.8, 0.85, 0.85), at(l, 0.4, 0.5)], 16, Some(&|r, _| if r == 0 { Paint::Dark } else { Paint::Body }), None);
+                let deep = at(0.45, 0.82, 0.86);
+                self.s.paint = Paint::Dark;
+                self.s.face(&(0..16).map(|i| { let (q, c) = (f64::from(i) / 16.0 * std::f64::consts::TAU).sin_cos(); [deep.x, deep.y + c * deep.h, deep.z + q * deep.w] }).collect::<Vec<_>>());
+                self.s.paint = Paint::Body
+            }
             return
         }
         if e.at == Hangs::Tail {

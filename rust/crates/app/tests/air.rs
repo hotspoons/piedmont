@@ -60,7 +60,7 @@ fn aircraft_by_day_and_by_night() {
         };
         let mut near: BTreeMap<String, Shown> = BTreeMap::new();
         let far = |s: &Shown| (s.at[0] - here[0]).hypot(s.at[2] - here[2]);
-        for c in g.world.flights.shown.values().filter(|c| !c.ground) { let e = near.entry(format!("{:?}", c.kind.sort)).or_insert_with(|| c.clone()); if far(c) < far(e) { *e = c.clone() } }
+        for c in g.world.flights.shown.values().filter(|c| !c.ground) { let e = near.entry(format!("{:?}{}", c.kind.sort, if c.kind.sort == Sort::Light && c.kind.wing.high { "-high" } else { "" })).or_insert_with(|| c.clone()); if far(c) < far(e) { *e = c.clone() } }
         assert!(near.len() > 2);
         for (sort, c) in &near {
             println!("  {sort}: {} {:.1} km off, {:.0} m up, {:.0} m/s, gear {:.1}", c.kind.id, far(c) / 1000.0, c.above, c.speed, c.gear);
