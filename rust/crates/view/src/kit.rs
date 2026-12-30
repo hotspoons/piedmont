@@ -72,11 +72,11 @@ fn rect(m: P, w: f64, h: f64) -> Vec<P> { vec![[m[0] - w / 2.0, m[1] - h / 2.0],
 /// the numbers of the shapes; `mast`: a signal's by its lanes, 1 to 6, with an arm of a metre that is drawn out, and its head
 #[derive(Default)]
 pub struct Kit {
-    pub rocks: [u32; 4], /** `litter.rs` */ pub litter: [u32; 10], pub stop: u32, pub give_way: u32, pub school: u32, pub school_end: u32, pub exit: u32, pub limits: Vec<(u8, u32)>, pub mast: u32, pub arm: u32, pub head: u32, pub lens: u32,
+    /** `markers/forms.rs` */ pub marks: crate::markers::forms::Forms, pub rocks: [u32; 4], /** `litter.rs` */ pub litter: [u32; 10], pub stop: u32, pub give_way: u32, pub school: u32, pub school_end: u32, pub exit: u32, pub limits: Vec<(u8, u32)>, pub mast: u32, pub arm: u32, pub head: u32, pub lens: u32,
     pub bench: u32, pub bin: u32, pub hydrant: u32, pub bus_stop: u32, pub shelter: u32, pub bollard: u32, pub rack: u32, pub table: u32, pub flagpole: u32, pub fountain: u32, pub post_box: u32, pub machine: u32, pub clock: u32, pub stone: u32,
     /** a street sign's post, its plate a metre each way, and its letters: capitals a metre high, with how wide each is; no shape: nothing to draw */ pub pole: u32, pub blade: u32, pub letters: HashMap<char, (u32, f64)>,
     /** two metres of each kind of `Run` */ pub runs: [u32; 10], /** a sleeper, across x */ pub tie: u32,
-    /** each kind of street lamp, for when it has been run down */ pub lamps: [u32; 4], /** and a wooden pole of a power line, a metre high */ pub utility: u32,
+    /** each kind of street lamp, for when it has been run down */ pub lamps: [u32; 4], /** and a wooden pole of a power line, a metre high */ pub utility: u32, /** a piece of torn wood, a metre high and wide, with a point */ pub splinter: u32, /** what goes round the south side of a trunk a metre thick each way from its middle, a metre high with ragged ends: burnt bark, and the narrower wood under it */ pub wounds: [u32; 2],
     /** a launcher, a gun and a missile, an arm in two pieces, and what is held (`arms.rs`) */ pub arms: [u32; 10], /** and what an animal leaves */ pub heap: u32,
 }
 /// how high a signal's arm is, and the middle of its head under it
@@ -184,6 +184,13 @@ pub fn kit(s: &mut Shapes, rocks: [u32; 4]) -> Kit {
     k.stone = one(s, |o| { o.finish = [190, 0, 0]; o.block([-0.7, -0.3, -0.45], [0.7, 0.25, 0.45], CONCRETE); o.block([-0.5, 0.25, -0.2], [0.5, 1.35, 0.2], [0.27, 0.26, 0.25]); o.finish = [90, 180, 0]; o.plate(&rect([0.0, 0.85], 0.7, 0.5), 0.205, [0.12, 0.08, 0.04]) });
     k.pole = one(s, |o| { o.finish = [120, 120, 0]; o.block([-0.0275, -0.4, -0.0275], [0.0275, POLE_HIGH + 0.02, 0.0275], ZINC); o.block([-0.011, POLE_HIGH, -0.011], [0.011, POLE_HIGH + 0.59, 0.011], ZINC) });
     k.blade = one(s, |o| { (o.finish, o.slot, o.mark) = ([130, 0, 0], 1, SHEETING); o.block([-0.5; 3], [0.5; 3], WHITE) });
+    k.splinter = one(s, |o| { (o.slot, o.finish) = (1, [235, 0, 0]); let (a, b, c, t) = ([-0.5, 0.0, 0.5], [0.5, 0.0, 0.5], [0.0, 0.0, -0.5], [0.1, 1.0, 0.0]); for f in [[a, b, t], [b, c, t], [c, a, t]] { o.face(&f, WHITE) } });
+    k.wounds = [(1.25, 10), (0.7, 7)].map(|(half, n)| one(s, |o| {
+        (o.slot, o.finish) = (1, [240, 0, 0]);
+        let end = |i: usize, up: bool| { let t = i as f64 / n as f64 * 2.0 - 1.0; let k = 0.5 * (1.0 - t * t).sqrt() * (0.72 + 0.28 * ((i * 7 + usize::from(up) * 3) % 5) as f64 / 4.0); if up { 0.5 + k } else { 0.5 - k } };
+        let at = |i: usize, y: f64| { let a = (i as f64 / n as f64 * 2.0 - 1.0) * half; [a.sin(), y, a.cos()] };
+        for i in 0..n { o.face(&[at(i, end(i, false)), at(i + 1, end(i + 1, false)), at(i + 1, end(i + 1, true)), at(i, end(i, true))], WHITE) }
+    }));
     // (a space is as wide as it is, and nothing to draw)
     k.letters = (32u8..127).map(char::from).chain('\u{c0}'..='\u{ff}').chain(['\u{2019}', '\u{2013}', '\u{bd}']).filter_map(|c| {
         let (pieces, wide) = SIGNS.with(|s| s.cut(c))?;

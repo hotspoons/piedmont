@@ -53,6 +53,12 @@ impl Page<'_> {
         for (i, j) in [(by, 0.0), (-by, 0.0), (0.0, by), (0.0, -by)] { self.at(x + i, foot + j, s, [0.0, 0.0, 0.0, 0.5], bold, em); }
         self.at(x, foot, s, [ink[0], ink[1], ink[2], 1.0], bold, em)
     }
+    /// the same, as much of it as `k`
+    fn faint(&mut self, x: f32, foot: f32, s: &str, k: f32, bold: bool, em: f32) {
+        let by = (0.55 * self.dot).round().max(1.0);
+        for (i, j) in [(by, 0.0), (-by, 0.0), (0.0, by), (0.0, -by)] { self.at(x + i, foot + j, s, [0.0, 0.0, 0.0, 0.5 * k], bold, em); }
+        self.at(x, foot, s, [WHITE[0], WHITE[1], WHITE[2], k], bold, em);
+    }
     /// a dark strip behind a line that is so wide
     fn strip(&mut self, x: f32, y: f32, wide: f32) { let d = self.dot; self.rect(x - SIDE * d, y - 2.0 * d, wide + 2.0 * SIDE * d, STEP * d, DARK) }
     /// a line on a strip of its own
@@ -78,7 +84,7 @@ impl Page<'_> {
 }
 /// What the next picture has to know of this one: the words of the job in hand, and until when its list stands open.
 #[derive(Default)]
-struct Mind { words: String, until: f64, /** the same for health, for breath and for what is in the hand; and what that was */ health: f64, breath: f64, hand: f64, has: String }
+struct Mind { words: String, until: f64, /** the same for health, for breath and for what is in the hand; and what that was */ health: f64, breath: f64, hand: f64, has: String, /** what a race and a way put on the picture */ signs: crate::markers::signs::Signs, /** the way one gets about, its picture, and until when it is named */ way: Option<(String, Option<char>)>, named: f64 }
 /// letters about a thing to do that fit beside it
 const SHORT: usize = 14;
 /// s the list stands open when it has changed
@@ -86,6 +92,20 @@ const OPEN: f64 = 7.0;
 /// s the bars stay when they are full again, and the names of what is in the hand when nothing has come of it
 const BARS: f64 = 3.5;
 const HAND: f64 = 4.0;
+/// s a way to get about is named when it is another
+const NAMED: f64 = 1.9;
+/// The way to get about, with its picture, in the middle of the picture for a moment when it changes (`ui/modename.ts`).
+fn way(p: &mut Page, w: &World, mind: &mut Mind) {
+    let id = if w.fly.is_some() { "fly" } else { w.mode() };
+    if mind.way.as_ref().is_none_or(|m| m.0 != id) { if mind.way.is_some() { mind.named = w.time + NAMED } mind.way = Some((id.into(), crate::ways::now(w))) }
+    if !before(w, mind.named, NAMED) { return }
+    let (d, k) = (p.dot, ((mind.named - w.time) / 0.35).clamp(0.0, 1.0) as f32);
+    let (name, em, side) = (if w.fly.is_some() { "Free camera" } else { w.name() }, 17.0 * d, 34.0 * d);
+    let (mid, y) = (p.size[0] / 2.0, p.size[1] * 0.27);
+    if let Some(c) = mind.way.as_ref().and_then(|m| m.1) { p.faint(mid - side / 2.0, y, c.encode_utf8(&mut [0; 4]), k, false, side) }
+    let x = mid - p.pen.wide(name, true, em) / 2.0;
+    p.faint(x, y + 20.0 * d, name, k, true, em)
+}
 /// is it still before then? (a clock may have run past what it was set for: then it is a new world)
 fn before(w: &World, until: f64, long: f64) -> bool { w.time < until && until - w.time <= long + 1.0 }
 /// which of the eight ways an arrow points: `by` is 0 straight on and grows to the right
@@ -126,6 +146,8 @@ fn job(p: &mut Page, w: &World, mind: &mut Mind, [x, foot, wide]: [f32; 3]) {
             if long && mine { rows.extend(p.wrap(h, false, inside).into_iter().map(|l| (l, SAND, false))) }
         } }
     }
+    // (the arrow that lies in space says which way and how far: that is not written here as well)
+    let far = far.filter(|_| !mind.signs.arrow);
     let end = if let Some((_, far)) = &far { far.clone() } else { String::new() };
     let score = !b.score.is_empty() && b.score != title;
     if score && (!rows.is_empty() || far.is_some()) { rows.push((b.score.clone(), SAND, false)) }
@@ -149,7 +171,7 @@ fn job(p: &mut Page, w: &World, mind: &mut Mind, [x, foot, wide]: [f32; 3]) {
     p.text(x + wide - SIDE * d - w, y, &end, DIM, false);
 }
 /// Beside the map, on its lower edge: the street, how high and which way, on what, how fast and in what gear. Gives back the top of the next line over it.
-fn read(p: &mut Page, w: &World, words: &Words, x: f32, foot: f32) -> f32 {
+fn read(p: &mut Page, w: &World, words: &Words, pic: Option<char>, x: f32, foot: f32) -> f32 {
     let d = p.dot;
     if w.fly.is_some() || w.name().is_empty() { return foot - STEP * d }
     let (r, c, at) = (w.rider.as_ref(), w.car.as_ref().filter(|_| w.rider.is_none()), w.here());
@@ -168,7 +190,9 @@ fn read(p: &mut Page, w: &World, words: &Words, x: f32, foot: f32) -> f32 {
             let g = if c.is_some_and(|c| c.state.speed < -0.3) { "R".into() } else if gear > 0 { gear.to_string() } else { "N".into() };
             p.ink(end + 5.0 * d, y, &g, if hot > 0.93 { [1.0, 0.25, 0.16] } else { WHITE }, true, EM * d);
         }
-        y -= BIG * 0.86 * d
+        y -= BIG * 0.86 * d;
+        // what one is in or on, as a picture over how fast it is
+        if let Some(c) = pic { const PIC: f32 = 18.0; p.ink(x, y + 1.0 * d, c.encode_utf8(&mut [0; 4]), WHITE, false, PIC * d); y -= (PIC + 3.0) * d }
     }
     let mut tags: Vec<String> = if foot_ { vec![] } else { vec![w.name().into()] };
     if let Some(c) = c { if c.state.slide.abs() > 1.0 { tags.push("sliding".into()) } if c.state.airborne { tags.push("in the air".into()) } }
@@ -247,12 +271,15 @@ fn page(w: &World, words: &Words, size: [u32; 2], pen: &mut Pen, mind: &mut Mind
         menu(&mut p, w, words);
         return p.out
     }
+    crate::markers::signs::draw(&mut Brush::new(&mut p.out, p.size, p.pen), w, &mut mind.signs);
     if let Some(e) = &b.end { p.amid(0.4, "", e, style::ACCENT, true) }
     // the small map, if there is one: the job in hand stands on top of it, and what one drives, how fast and where beside it
     let map = (words.aside > 0.0 && w.site.is_some() && !w.hides("minimap")).then(|| corner(size).map(|v| v as f32));
     let aside = map.map_or(0.0, |m| m[0] + m[2]);
     let (x, low) = map.map_or((left, p.size[1] - 14.0 * dot), |m| (aside + 9.0 * dot, m[1] + m[3]));
-    let mut foot = read(&mut p, w, words, x, low);
+    way(&mut p, w, mind);
+    let pic = mind.way.as_ref().and_then(|m| m.1);
+    let mut foot = read(&mut p, w, words, pic, x, low);
     job(&mut p, w, mind, map.map_or([left, foot, 190.0 * dot], |m| [m[0], m[1] - 4.0 * dot, m[2].max(150.0 * dot)]));
     if map.is_none() { foot -= step * 1.5 }
     bars(&mut p, w, mind, map.map_or([left, low + 9.0 * dot, 150.0 * dot], |m| [m[0] + 5.0 * dot, m[1] + m[3] - 4.0 * dot, m[2] - 10.0 * dot]));
