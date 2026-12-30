@@ -53,14 +53,16 @@ fn one_gets_on_and_off_every_deck() {
             let Some((p, u)) = at(*s) else { continue };
             let high = |s: f64| d.rows.iter().min_by(|x, y| (x.s - s).abs().total_cmp(&(y.s - s).abs())).unwrap().y;
             g.world.set_down([p[0], high(*s), p[1]], (u[1] * way).atan2(u[0] * way));
-            for _ in 0..60 { g.frame(DT) }
+            for _ in 0..60 { g.frame(DT); }
             tried += 1;
             let w = &g.world;
+            // (from the middle of a short one: its other end is tried by itself)
+            let on = ON.min((d.rows[d.rows.len() - 1].s - d.rows[0].s) / 2.0);
             for o in lanes {
-                let mut y = high(s - way * ON);
+                let mut y = high(s - way * on);
                 let (mut deep, mut was): (f64, Option<[f64; 2]>) = (0.0, None);
-                for i in 0..((ON + OUT) / STEP) as usize {
-                    let along = i as f64 * STEP - ON;
+                for i in 0..((on + OUT) / STEP) as usize {
+                    let along = i as f64 * STEP - on;
                     let Some((p, u)) = at(s + way * along) else { was = None; continue };
                     let q = [p[0] - u[1] * o, p[1] + u[0] * o];
                     let mut say = |what: String| { bad.push(format!("{name}: {} of {} at {:.0} {:.0}, {along:.1} m past its end, {o:.1} m aside: {what}", if d.under.is_some() { "the tunnel" } else { "the bridge" }, d.road, q[0], -q[1])); found += 1 };

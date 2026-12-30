@@ -139,6 +139,8 @@ pub fn shape(plan: &Plan, d: &Deck, mine: &dyn Fn(usize) -> bool, ground: &dyn F
     const PARAPET: f64 = 0.3;
     /// m: a road no further from the height of the deck is on one level with it
     const LEVEL: f64 = 0.6;
+    /// m: a square of the solid ground from corner to corner, and a little
+    const APRON: f64 = 1.6;
     let mut out = Out(vec![]);
     let (work, kind, path, rail) = (&d.work, d.work.kind, d.on == On::Path, d.on == On::Rail);
     let last = d.rows.len() - 1;
@@ -276,6 +278,16 @@ pub fn shape(plan: &Plan, d: &Deck, mine: &dyn Fn(usize) -> bool, ground: &dyn F
         let deep = depth(q.s);
         let on = [q.p[0] + q.d[0] * out_of * 1.5, q.p[1] + q.d[1] * out_of * 1.5];
         if plan.decks.over(on[0], on[1], 0.0).any(|(e, y)| !std::ptr::eq(&**e, d) && (y - q.y).abs() < 1.5) { continue }
+        // The solid ground has a height each metre, and between the last one under the deck and the first behind its end it goes from the one down to the
+        // other: a ditch right across the road. So the road goes on as a slab until past it, to be driven on and not to be seen.
+        let far = Row { p: [q.p[0] + q.d[0] * out_of * APRON, q.p[1] + q.d[1] * out_of * APRON], ..q };
+        let low = |o: f64| ground(far.across(o)).map(|g| g - 0.02 - q.y).filter(|g| g.abs() < LEVEL).unwrap_or(0.0);
+        let many = ((r - l) / 2.0).ceil().max(1.0) as usize;
+        for i in 0..many {
+            let [a, b] = [i, i + 1].map(|i| l + (r - l) * i as f64 / many as f64);
+            let (near, far) = ([v(&q, a, 0.0), v(&q, b, 0.0)], [v(&far, a, low(a)), v(&far, b, low(b))]);
+            out.hit(if out_of > 0.0 { [near[0], near[1], far[1], far[0]] } else { [far[0], far[1], near[1], near[0]] });
+        }
         let Some(foot) = [q.across(l), q.p, q.across(r)].iter().filter_map(|p| ground(*p)).reduce(f64::min) else { continue };
         let r0 = Row { p: [q.p[0] - q.d[0] * out_of * 0.5, q.p[1] - q.d[1] * out_of * 0.5], ..q };
         let w = [l - PARAPET, r + PARAPET];

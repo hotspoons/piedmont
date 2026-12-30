@@ -300,6 +300,43 @@ mod tests {
         // and a road that passes below opens nothing
         assert!(walls(0.0).iter().all(|w| w.len() == d.rows.len() - 1));
     }
+    /// The solid ground is squares of a metre, and what is made for the eye is not: a wheel finds no ditch where a bridge ends, and no wall where a road comes out of a hill.
+    #[test]
+    fn a_wheel_gets_off_a_bridge_and_out_of_a_tunnel() {
+        use crate::physics::{ground_query, Layer, Physics, Terrain};
+        use rapier3d::prelude::*;
+        let solid = |plan: &Plan, d: &Deck, ground: &dyn Fn(P) -> Option<f64>| {
+            let (mut p, mut t) = (Physics::default(), Terrain::default());
+            t.update(&mut p, 50.0, 0.0, 99, &|x, z| ground([x, z]), &plan.decks.mouths);
+            for f in shape(plan, d, &|_| true, ground).into_iter().filter(|f| f.solid && f.rail.is_none()) {
+                let c = f.at.map(|q| Vector::new(q[0] as f32, q[1] as f32, q[2] as f32).into()).to_vec();
+                if let Ok(c) = ColliderBuilder::trimesh_with_flags(c, vec![[0, 1, 2], [0, 2, 3]], TriMeshFlags::DELETE_DEGENERATE_TRIANGLES) { p.fixed([0.0; 3], Physics::describe(c, Layer::Structure, false)); }
+            }
+            p
+        };
+        let along = |p: &Physics, what: &str| for z in [-3.0, 0.0, 3.0] {
+            for i in 100..900 { let x = f64::from(i) / 10.0; let far = p.ray([x, 5.75, z], [0.0, -1.0, 0.0], 30.0, ground_query(), None).map(|h| h.0); assert!(far.is_some_and(|f| (0.4..1.1).contains(&f)), "{what}, at {x} {z}: {far:?}") }
+            for (from, way) in [(10.0, 1.0), (90.0, -1.0)] { let hit = p.ray([from, 5.75, z], [way, 0.0, 0.0], 80.0, ground_query(), None).map(|h| from + way * h.0); assert!(hit.is_none(), "{what}: something stands across it at {hit:?} {z}") }
+        };
+        for [a, b] in [[33.4, 66.6], [33.0, 66.0], [32.6, 67.4]] {
+            let (mut b_, mut r) = road();
+            b_["elev_s"] = serde_json::json!([[a, b]]);
+            Bridges::default().of(&b_, &mut r);
+            let mut plan = Plan::default();
+            plan.decks = Decks::new(r.decks.clone());
+            along(&solid(&plan, &r.decks[0], &|p| Some(if p[0] > a && p[0] < b { 0.0 } else { 5.0 })), "the bridge");
+            // (the hill begins where the road goes in, or half a metre from there)
+            for by in [-0.5, 0.0, 0.5] {
+                let (mut b_, mut r) = road();
+                b_["elev_s"] = Value::Null;
+                b_["under_s"] = serde_json::json!([[a, b]]);
+                Bridges::default().of(&b_, &mut r);
+                let mut plan = Plan::default();
+                plan.decks = Decks::new(r.decks.clone());
+                along(&solid(&plan, &r.decks[0], &|p| Some(if p[0] > a - by && p[0] < b + by { 14.0 } else { 5.0 })), "the tunnel");
+            }
+        }
+    }
     #[test]
     fn all_its_faces_look_out() {
         let (b, mut r) = road();

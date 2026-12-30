@@ -231,8 +231,19 @@ impl Terrain {
         let mean = (sum / good as f64) as f32;
         for v in &mut h { if v.is_nan() { *v = mean } }
         let at = [x0 + TILE / 2.0, z0 + TILE / 2.0];
-        // a square that reaches into a tunnel's mouth is no ground
-        let open = |a: usize, b: usize| [(0, 0), (0, 1), (1, 0), (1, 1)].iter().any(|(k, l)| { let q = [x0 + (a + k) as f64, f64::from(h[(a + k) * N + b + l]), z0 + (b + l) as f64]; mouths.iter().any(|m| m.has(q)) });
+        // A square that reaches into a tunnel's mouth is no ground. (Where the hill goes up steeply one square may go from the road to over the roof: none of
+        // its corners is in the hole, and it would stand across it like a wall. So it is asked within as well.)
+        let open = |a: usize, b: usize| {
+            let c = |k: usize, l: usize| f64::from(h[(a + k) * N + b + l]);
+            let (c, many) = ([c(0, 0), c(1, 0), c(0, 1), c(1, 1)], 4u8);
+            let steep = c.iter().fold(f64::MIN, |a, b| a.max(*b)) - c.iter().fold(f64::MAX, |a, b| a.min(*b)) > 1.0;
+            (0..=many).flat_map(|i| (0..=many).map(move |j| (i, j))).filter(|(i, j)| steep || i % many == 0 && j % many == 0).any(|(i, j)| {
+                let (u, v) = (f64::from(i) / f64::from(many), f64::from(j) / f64::from(many));
+                let y = (c[0] * (1.0 - u) + c[1] * u) * (1.0 - v) + (c[2] * (1.0 - u) + c[3] * u) * v;
+                let q = [x0 + a as f64 + u, y, z0 + b as f64 + v];
+                mouths.iter().any(|m| m.has(q))
+            })
+        };
         let gone: Vec<(usize, usize)> = if mouths.is_empty() { vec![] } else { (0..CELLS * CELLS).map(|i| (i / CELLS, i % CELLS)).filter(|c| open(c.0, c.1)).collect() };
         let gone: Vec<(usize, usize)> = if none.is_empty() { gone } else { let none: BTreeSet<usize> = none.into_iter().collect(); (0..CELLS * CELLS).map(|i| (i / CELLS, i % CELLS)).filter(|(a, b)| gone.contains(&(*a, *b)) || [(0, 0), (0, 1), (1, 0), (1, 1)].iter().any(|(k, l)| none.contains(&((a + k) * N + b + l)))).collect() };
         let mut field = HeightField::new(Array2::new(N, N, h), Vector::new(TILE as f32, 1.0, TILE as f32));
