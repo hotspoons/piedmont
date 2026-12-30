@@ -72,6 +72,30 @@ fn boards_stand_on_bends_and_on_nothing_else() {
     assert!(guide::bends(&a, 0.0, 500.0).len() < 3);
 }
 #[test]
+fn few_chevrons_lie_on_a_way_and_more_before_a_bend() {
+    let v = guide::few(600.0, &[300.0], 0.0, 450.0);
+    let (bend, few): (Vec<(f64, bool)>, Vec<(f64, bool)>) = v.iter().partition(|c| c.1);
+    assert!(bend.len() == 5 && bend.iter().all(|c| (238.0..=286.0).contains(&c.0)), "{v:?}");
+    // none of the others there, and none where the gate has its own
+    assert!(few.len() > 7 && few.iter().all(|c| !(238.0..308.0).contains(&c.0) && c.0 <= 500.0), "{v:?}");
+    // looked for anew from 90 m further on: the same places
+    let again = guide::few(510.0, &[210.0], 0.0, 360.0);
+    assert!(again.iter().all(|c| v.iter().any(|o| (o.0 - 90.0 - c.0).abs() < 1e-9 && o.1 == c.1)), "{again:?}");
+    assert!(guide::few(80.0, &[], 0.0, 450.0).is_empty());
+}
+#[test]
+fn a_gate_is_seen_from_afar_and_does_not_move() {
+    // larger from further off, and still never larger on the picture than from nearer
+    for m in 0..80 { let m = f64::from(m) * 10.0 + 5.0; assert!(afar(m) <= afar(m + 10.0) && afar(m) / m > afar(m + 10.0) / (m + 10.0)) }
+    assert!(afar(60.0) == 1.0 && afar(200.0) > 2.2);
+    let mut w = world(false);
+    w.races_mut().unwrap().start("a");
+    let n = models().kit.marks.of(Form::Crest);
+    let mut of = |x: f64| { w.camera.eye = [x, 3.0, -20.0]; let all = Markers::default().see(&w); let t = *all.things.iter().find(|t| t.shape == n).unwrap(); ([0, 1, 2].map(|i| t.m[i][3]), t.m[1][1], all.puffs.len()) };
+    let (near, far) = (of(0.0), of(-160.0));
+    assert!(near.0 == far.0 && near.1 == 1.0 && far.1 > 2.2 && (near.2, far.2) == (0, 1), "{near:?} {far:?}");
+}
+#[test]
 fn a_pin_has_its_own_colour() {
     let mut w = World::default();
     w.board.pins = vec![([5.0, 5.0], [1.0, 0.2, 0.1]), ([9.0, 5.0], [0.1, 0.5, 1.0])];

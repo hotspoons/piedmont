@@ -36,8 +36,9 @@ impl Marked {
         let kinds: std::collections::BTreeSet<u32> = self.things.iter().map(|t| t.shape).collect();
         (self.things.iter().map(|t| parts[t.shape as usize].1 as usize / 3).sum::<usize>() + 2 * self.puffs.len(), kinds.len() + usize::from(!self.puffs.is_empty()))
     }
-    /// how many there are of a marker, by its name in `forms::FORMS`
-    pub fn many(&self, name: &str) -> usize { forms::FORMS.iter().position(|f| f.0 == name).map_or(0, |i| { let n = models().kit.marks.at(i); self.things.iter().filter(|t| t.shape == n).count() }) }
+    /// how many there are of a marker, by its name in `forms::FORMS`, and where
+    pub fn many(&self, name: &str) -> usize { self.places(name).len() }
+    pub fn places(&self, name: &str) -> Vec<S> { forms::FORMS.iter().position(|f| f.0 == name).map_or(vec![], |i| { let n = models().kit.marks.at(i); self.things.iter().filter(|t| t.shape == n).map(|t| [0, 1, 2].map(|i| f64::from(t.m[i][3]))).collect() }) }
 }
 /// what a piece of a gate is, for what its state does to it
 #[derive(Clone, Copy, PartialEq)]
@@ -54,6 +55,9 @@ fn times(c: S, k: f64) -> S { c.map(|v| v * k) }
 fn mix(a: S, b: S, k: f64) -> S { [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * k) }
 /// 0 to 1 between two moments, soft at both
 fn ease(t: f64, from: f64, to: f64) -> f64 { let k = ((t - from) / (to - from)).clamp(0.0, 1.0); k * k * (3.0 - 2.0 * k) }
+/// How much larger the crest of the gate one goes for is than it is, from so far off: as it is up to 60 m, and from there on more, though never so much that it would
+/// look smaller for coming nearer. Its foot stays on the beam.
+fn afar(m: f64) -> f64 { (m / 60.0).max(1.0).powf(0.7).min(2.6) }
 /// a place from another, so far to the right, up and towards whoever `yaw` faces
 fn aside(at: S, yaw: f64, [x, y, z]: S) -> S { let (s, c) = yaw.sin_cos(); [at[0] + c * x + s * z, at[1] + y, at[2] - s * x + c * z] }
 /// Something flat on the ground, leaning as the ground does: `ahead`: the way its second is; `size`: from side to side and ahead; `lift`: m over the ground
@@ -187,6 +191,9 @@ impl Markers {
         if self.gates.get(&at).is_none_or(|k| (w.time - k.asked).abs() > TRUST) { match build(f, g, w) { Some(k) => { self.gates.insert(at, k); } None => return } }
         let Some(k) = self.gates.get_mut(&at) else { return };
         k.used = w.time;
+        let far = [0, 1, 2].map(|i| w.camera.eye[i] - k.top[i]).iter().map(|v| v * v).sum::<f64>().sqrt();
+        let great = l.grown * if stand == Stand::Next { afar(far) } else { 1.0 };
+        if stand == Stand::Next { light_over(out, [k.top[0], k.top[1] + 4.0 * great, k.top[2]], far) }
         let drop = l.sunk * (MAST + 4.0);
         let sunk = |mut t: Thing| { t.m[1][3] -= drop as f32; t };
         let counts = own && s.phase == Phase::Countdown;
@@ -197,7 +204,7 @@ impl Markers {
                 Part::Plain => { out.things.push(*t); continue }
                 Part::Cloth if l.down > 0.03 => { let mut t = dyed(t, [l.cloth, l.chevrons[0], l.chevrons[1], l.crest]); for r in &mut t.m { r[1] *= l.down as f32 } t }
                 Part::Roll if l.down < 0.97 => dyed(t, [mix([0.09, 0.12, 0.17], l.cloth, 0.5); 4]),
-                Part::Crest if l.grown > 0.03 && !counts && !go => { let mut t = dyed(t, [l.strip, l.strip, l.strip, l.crest]); for r in &mut t.m { for v in &mut r[..3] { *v *= l.grown as f32 } } t }
+                Part::Crest if l.grown > 0.03 && !counts && !go => { let mut t = dyed(t, [l.strip, l.strip, l.strip, l.crest]); for r in &mut t.m { for v in &mut r[..3] { *v *= great as f32 } } t }
                 Part::Cross if l.crossed => dyed(t, [l.crest; 4]),
                 Part::Board => dyed(t, [if own { mix(l.strip, AMBER, 0.3) } else { OFF }; 4]),
                 Part::Lamp(i) if counts || go => dyed(t, [if go { [0.03, 0.95, 0.4] } else if f64::from(*i) < (s.hold - s.left).floor() + 1.0 { ALARM } else { OFF }; 4]),
@@ -233,8 +240,8 @@ impl Markers {
         }) { out.things.push(dyed(t, [times(AMBER, wave); 4])) }
         // (whoever stands in it sees through it)
         let far = (w.camera.eye[0] - at[0]).hypot(w.camera.eye[2] - at[1]);
-        column(out, [at[0], y, at[1]], AMBER, r * 0.6, 26.0, (0.09 + 0.04 * wave) * ease(far, r * 0.6, r * 2.5));
-        column(out, [at[0], y, at[1]], mix(AMBER, [1.0; 3], 0.45), r * 0.26, 34.0, 0.17 * wave * ease(far, r * 0.5, r * 2.0));
+        column(out, [at[0], y, at[1]], AMBER, r * 0.55, 26.0, (0.05 + 0.03 * wave) * ease(far, r * 0.6, r * 2.5));
+        column(out, [at[0], y, at[1]], mix(AMBER, [1.0; 3], 0.45), r * 0.13, 34.0, 0.26 * wave * ease(far, r * 0.5, r * 2.0));
     }
     /// chevrons on the road before the next gate, and boards on the bends of the way there
     fn ahead(&mut self, w: &World, f: &Forms, out: &mut Marked) {
@@ -247,7 +254,8 @@ impl Markers {
             // a light that runs along them to the gate (the first is the nearest to that)
             for (i, c) in all.iter().enumerate() { let k = (t * 0.9 + i as f64 / n.max(1.0)).rem_euclid(1.0); out.things.push(dyed(c, [times(AMBER, 0.42 + 0.58 * (1.0 - ease(k, 0.0, 0.5))); 4])) }
         }
-        if matches!(s.phase, Phase::Running | Phase::Countdown | Phase::Armed) { out.things.extend(self.bends.boards(w, f)) }
+        // (the way that is known may still be the one to somewhere else)
+        if let Some(g) = s.coming().filter(|g| g.air.is_none()) { out.things.extend_from_slice(self.bends.on_the_way(w, f, g.mid())) }
     }
     /// Places a game shows, each in its own colour: a cut stone that turns over a staff, a ring at its foot and a little light over it.
     fn pins(&mut self, w: &World, f: &Forms, out: &mut Marked) {
@@ -274,6 +282,8 @@ fn column(out: &mut Marked, at: S, tint: S, wide: f64, high: f64, much: f64) {
     let (low, half) = (high * 0.2, high * 0.6);
     out.puffs.push(Puff { at: [at[0], at[1] - low + half, at[2]].map(|v| v as f32), size: wide as f32, colour: tint.map(|v| (v * 1.5) as f32), alpha: much as f32, axis: [0.0, half as f32, 0.0, 0.0], own: 1.0, seed: 0.0, more: [0.0; 2] })
 }
+/// a light over what one goes for, seen from afar and gone when one is near
+fn light_over(out: &mut Marked, at: S, far: f64) { column(out, at, AMBER, 1.3, 30.0, 0.34 * ease(far, 60.0, 150.0)) }
 /// a gate in the air: a hoop with darts of light that fly through it the way one has to
 fn ring(w: &World, f: &Forms, s: &Session, g: &Gate, stand: Stand, l: &Look, out: &mut Marked) {
     let (Some(a), m, n) = (g.air, g.mid(), g.way()) else { return };
@@ -286,6 +296,7 @@ fn ring(w: &World, f: &Forms, s: &Session, g: &Gate, stand: Stand, l: &Look, out
     if r < 0.2 { return }
     out.things.push(set(f.of(Form::Hoop), at, [r; 3], l.strip));
     if l.crossed { let k = a.radius / 3.2; out.things.push(set(f.of(Form::Cross), at, [k; 3], l.crest)) }
+    if stand == Stand::Next { light_over(out, [at[0], at[1] + r + 1.0, at[2]], [0, 1, 2].map(|i| w.camera.eye[i] - at[i]).iter().map(|v| v * v).sum::<f64>().sqrt()) }
     // three when it is next, one when it is after that
     let darts = match stand { Stand::Next => 3, Stand::After => 1, _ => 0 };
     for i in 0..darts {

@@ -197,7 +197,7 @@ fn mat(o: &mut Shape) {
 }
 /// a chevron on the road, a metre each way to be drawn out, with a dark edge that holds it on pale ground
 fn chevron(o: &mut Shape) {
-    (o.finish, o.slot, o.mark) = ([225, 0, 0], 0, 0);
+    (o.finish, o.slot, o.mark) = ([225, 0, 0], 0, LIT);
     for p in vee(0.5, 0.5, 0.5, [0.0, 0.5]) { flat(o, &p, 0.0, [0.02; 3]) }
     (o.finish, o.slot, o.mark) = ([170, 0, 170], 1, LIT);
     for p in vee(0.46, 0.46, 0.4, [0.0, 0.45]) { flat(o, &p, 0.012, CHALK) }
@@ -235,7 +235,7 @@ fn hoop(o: &mut Shape) {
 fn dart(o: &mut Shape) {
     light(o, 1);
     let (nose, tail) = ([0.0, 0.0, -0.5], [0.0, 0.0, 0.2]);
-    let c = [[0.45, 0.0, 0.5], [0.0, 0.14, 0.4], [-0.45, 0.0, 0.5], [0.0, -0.14, 0.4]];
+    let c = [[0.45, -0.12, 0.5], [0.0, 0.3, 0.3], [-0.45, -0.12, 0.5], [0.0, 0.06, 0.4]];
     for i in 0..4 { let (a, b) = (c[i], c[(i + 1) % 4]); o.face(&[nose, b, a], CHALK); o.face(&[tail, a, b], CHALK) }
 }
 /// a piece of a ring on the ground, a metre long along x and wide, to be drawn out

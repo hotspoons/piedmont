@@ -63,7 +63,8 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) 
   // (what marks a race is clean, and its lamps are seen by day: 7 its cloth, 8 all else that gives light)
   let marker = made == 7u || made == 8u; let mark = select(made, 0u, marker);
   if (is_cast(mark)) { s = cast_look(v.tint, n, cast_of(mark, v.p, v.first, max(qx.xy + qy.xy, vec2f(1e-4)), v.at.xz)); } else { s = soiled(s, v.at, cut, select(f32(mark), 1.0, sheeting), max(length(ax), length(ay))); }
-  s = rained_on(s, v.at);
+  // (no snow lies on what gives light: it has to be seen then as well)
+  let wet = rained_on(s, v.at); if (made != 8u) { s = wet; }
   let sun = sunlit(v.at, n);
   n = s.n; var c = lit(s, v.at, sun);
   // paint and glass mirror the sky and the clouds, not only their mean
