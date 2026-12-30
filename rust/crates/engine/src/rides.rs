@@ -3,7 +3,7 @@
 //! other. What stands about with nobody in it is `World::left`.
 use crate::{
     camera::{add, unit, Camera}, car::{dot, turn, Car, V}, modes::{self, air::axes, around::{Land, PhysicsAround}, boat, clamp, ease, place::{self, apart, beside_room, flat, over_side, place, water_room, From, Stood, REACH, STEP_OFF}, row::{Medium, Motion, Row}, wrap, Around, Intent, State, Water},
-    mouth::Mouth, physics::{Layer, Physics}, site::Site, vehicles::CarDef, fly::Fly, World,
+    mouth::Mouth, physics::{Layer, Physics}, site::Site, vehicles::{CarDef, Group}, fly::Fly, World,
 };
 use rapier3d::prelude::*;
 use std::f64::consts::FRAC_PI_2;
@@ -209,7 +209,7 @@ impl World {
     pub fn mode(&self) -> &str { self.rider.as_ref().map(|r| r.row.id.as_str()).or(self.car_def.as_ref().map(|d| d.id.as_str())).unwrap_or("") }
     /// what there is to choose from, in the library's order
     pub fn offered(&self) -> Vec<String> {
-        match &self.rules.offer { Some(o) => self.library.ids().filter(|i| o.iter().any(|x| x == i)).map(String::from).collect(), None => self.library.tabs() }
+        match &self.rules.offer { Some(o) => self.library.sorted(self.library.ids().filter(|i| o.iter().any(|x| x == i)).map(String::from).collect()), None => self.library.tabs() }
     }
     /// The same without those that are somebody else there with the camera in their eyes: `camera` does that.
     fn round(&self) -> Vec<String> {
@@ -242,7 +242,7 @@ impl World {
         let f = turn(q, [1.0, 0.0, 0.0]);
         From { at: p, yaw: f[2].atan2(f[0]) + FRAC_PI_2, vel: f.map(|v| v * c.state.speed), exact: false }
     }
-    fn tell(&mut self, kind: &'static str, was: &str, vehicle: Option<&str>, traffic: bool) { let t = Told { kind, mode: self.mode().into(), was: was.into(), vehicle: vehicle.map(String::from), traffic, at: self.here() }; self.told.push(t) }
+    fn tell(&mut self, kind: &'static str, was: &str, vehicle: Option<&str>, traffic: bool) { if !was.is_empty() { self.last_of.insert(self.library.group(was), was.into()); } let t = Told { kind, mode: self.mode().into(), was: was.into(), vehicle: vehicle.map(String::from), traffic, at: self.here() }; self.told.push(t) }
     /// nobody is in the car, or on whatever else it was: it is gone
     fn shed(&mut self) {
         if let Some(r) = self.rider.take() { r.drop(&mut self.physics) }
@@ -450,7 +450,7 @@ impl World {
         self.board.hold = self.input.holding().map(|(what, part)| (if what == "fresh" { "a new one" } else { "back on the road" }, part));
         if self.input.tapped("fresh") && !self.paused && self.may_pick() { let id = self.mode().to_string(); match self.fresh(&id) { Ok(()) => { let s = format!("New: {}", self.name()); self.said.push(s) } Err(e) => self.said.push(e) } return }
         if self.input.tapped("freefly") && self.may_pick() { self.fly_free(self.fly.is_none()) }
-        if !self.rules.cross && !self.paused { for i in 1..4 { if self.input.game[i] { self.cross(i) } } }
+        if !self.rules.cross && !self.paused { for i in 0..4 { if self.input.game[i] { self.cross(i) } } }
         if self.fly.is_some() {
             if self.input.tapped("drive") { let id = self.mode().to_string(); self.pick(&id) } else if self.input.tapped("walk") { let id = self.last_foot.clone(); self.pick(&id) }
             if let Some(mut f) = self.fly.take() { f.go(&self.flying, &self.input, dt, &|x, z| self.ground(x, z)); self.fly = Some(f) }
@@ -461,17 +461,18 @@ impl World {
         if self.input.tapped("enter") { if !self.lifted() { self.in_or_out() } }
         else if self.input.tapped("recover") { self.recover() }
         else if self.input.tapped("drive") { self.next(self.input.is_down("ShiftLeft") || self.input.is_down("ShiftRight")) }
+        else if self.input.tapped("kind") { self.kind(self.input.is_down("ShiftLeft") || self.input.is_down("ShiftRight")) }
         else if self.input.tapped("walk") && self.may_pick() {
             let to = if self.rider.as_ref().is_some_and(|r| r.row.person) { self.before_walk.clone() } else { self.before_walk = self.mode().into(); self.last_foot.clone() };
             self.pick(&to)
         }
         if self.input.tapped("camera") { if self.car.is_some() { self.seated = !self.seated; (self.camera.yaw, self.camera.pitch, self.camera.snap) = (0.0, 0.0, true) } else if let Some(r) = &mut self.rider { r.next_view(); let (id, v) = (r.row.id.clone(), r.view); self.views.insert(id, v); } }
-        let (drag, stick) = (self.input.drag, self.input.look());
+        let (drag, stick) = (self.input.dragged(), self.input.look());
         if let Some(r) = &mut self.rider {
             r.time += dt;
             // the view comes home once it is under way and nobody is holding it
             if drag == [0.0; 2] && !r.row.on_foot() && r.state.speed.abs() > 2.0 { let k = (-1.2 * dt).exp(); r.turn = r.turn.map(|v| v * k) }
-            r.look_by(drag[0] * 0.0032 + stick[0] * 2.6 * dt, -drag[1] * 0.0032 - stick[1] * 1.9 * dt);
+            r.look_by(drag[0] * 0.0032 + stick[0] * 2.6 * dt, drag[1] * 0.0032 + stick[1] * 1.9 * dt);
         } else {
             self.camera.yaw -= drag[0] * 0.004;
             self.camera.pitch = (self.camera.pitch - drag[1] * 0.003).clamp(-0.8, 0.8);
@@ -493,20 +494,47 @@ impl World {
         may
     }
     fn pick(&mut self, id: &str) { match self.set_mode(id, None) { Ok(()) => self.said.push(self.name().to_string()), Err(e) => self.said.push(e) } }
-    /// Round the list of what there is, until something can be done here: there may be no water.
+    /// where one is in a list; walking as one sees it oneself is where walking is
+    fn nth(&self, o: &[String], id: &str) -> Option<usize> {
+        let up = |i: &str| self.library.parent(i);
+        o.iter().position(|i| i == id).or_else(|| o.iter().position(|i| up(i).as_deref() == Some(id) || up(id).as_ref() == Some(i)))
+    }
+    /// The next in the group of what they are in, or the one before. Where there is no other in it, as in a game that has a car and
+    /// somebody on foot, it is the next group.
     pub fn next(&mut self, back: bool) {
         if !self.may_pick() { return }
-        let o = self.round();
-        let (n, i) = (o.len(), o.iter().position(|i| i == self.mode()).or_else(|| o.iter().position(|i| self.library.parent(i).as_deref() == Some(self.mode()))));
-        for k in 1..=n {
-            let to = i.map_or(k - 1, |i| if back { (i + n - k) % n } else { (i + k) % n });
-            if self.set_mode(&o[to], None).is_ok() { self.said.push(self.name().to_string()); break }
+        let here = self.library.group(self.mode());
+        let o: Vec<String> = self.round().into_iter().filter(|i| self.library.group(i) == here).collect();
+        let (n, i) = (o.len(), self.nth(&o, self.mode()));
+        let to = (1..if i.is_some() { n } else { n + 1 }).map(|k| i.map_or(k - 1, |i| if back { (i + n - k) % n } else { (i + k) % n }));
+        for k in to { if self.set_mode(&o[k], None).is_ok() { self.said.push(self.name().to_string()); self.firm(); return } }
+        self.kind(back)
+    }
+    /// Another group: what they were in last of it, or else the first that can be had here. There may be no water.
+    pub fn kind(&mut self, back: bool) {
+        if !self.may_pick() { return }
+        let (o, here) = (self.round(), self.library.group(self.mode()));
+        let mut all: Vec<Group> = o.iter().map(|i| self.library.group(i)).chain([here]).collect();
+        all.sort_unstable();
+        all.dedup();
+        let (n, i) = (all.len(), all.iter().position(|g| *g == here).unwrap_or(0));
+        for k in 1..n {
+            let g = all[if back { (i + n - k) % n } else { (i + k) % n }];
+            let of: Vec<&String> = o.iter().filter(|i| self.library.group(i) == g).collect();
+            let last = self.last_of.get(&g).and_then(|l| self.nth(&o, l)).map(|i| &o[i]).filter(|i| of.contains(i));
+            let mut why = None;
+            for id in last.into_iter().chain(of.iter().copied().filter(|i| Some(*i) != last)) {
+                match self.set_mode(id, None) { Ok(()) => { let s = format!("{}: {}", g.name(), self.name()); self.said.push(s); self.firm(); return } Err(e) => { why.get_or_insert(e); } }
+            }
+            self.said.extend(why)
         }
-        // the switch is done, and whoever keeps the key down gets a new one besides
-        if self.car.is_some() || self.rider.as_ref().is_some_and(|r| r.row.board.is_some()) {
-            let codes: Vec<String> = self.input.of("drive", false).into_iter().chain(self.input.of("drive", true)).chain(["b14".into(), "b15".into()]).collect();
-            self.input.hold("fresh", &codes, self.input.patience)
-        }
+        self.firm()
+    }
+    /// The switch is done, and whoever keeps the key down gets a new one besides.
+    fn firm(&mut self) {
+        if self.car.is_none() && !self.rider.as_ref().is_some_and(|r| r.row.board.is_some()) { return }
+        let codes: Vec<String> = ["drive", "kind"].iter().flat_map(|a| [false, true].map(|pad| self.input.of(a, pad))).flatten().chain(["b12", "b14", "b15"].map(String::from)).collect();
+        self.input.hold("fresh", &codes, self.input.patience)
     }
     /// A new vehicle of a kind on the nearest road, along its lane and clear of everything, with the player in it. What they
     /// were in stays where it is. A boat comes on the nearest water, and where there is no road it comes close by.
@@ -590,10 +618,11 @@ impl World {
             self.around(None, |w| w.sweep(a, b, &body, lift).is_none() && w.sweep(add(a, b, 1.0), b.map(|v| -v), &body, lift).is_none())
         })
     }
-    /// What a pad's cross does when no game has it: down is the map, left and right the vehicle before and the next.
+    /// What a pad's cross does when no game has it: up is another group of vehicles, down is the map, left and right the vehicle before and the next.
     pub fn cross(&mut self, i: usize) {
         if self.input.taken(["b12", "b13", "b14", "b15"][i]) { return }
-        match i { 1 => self.input.map = true, 2 | 3 => self.next(i == 2), _ => {} }
+        // (up goes on by itself while it is held, for a game's menu)
+        match i { 0 if self.input.went_down("b12") => self.kind(false), 1 => self.input.map = true, 2 | 3 => self.next(i == 2), _ => {} }
     }
     /// the presses that change what is seen and nothing else
     fn say_and_show(&mut self) {

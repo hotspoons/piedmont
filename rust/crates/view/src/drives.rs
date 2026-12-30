@@ -7,9 +7,7 @@ use crate::{building::*, kept::Kept};
 use piedmont_engine::plan::{from_ring, within, Building, Plan};
 use std::{collections::HashMap, sync::{Arc, OnceLock}};
 
-/// a garage's door: on which of `walls`, how far along it, how wide, and how high its floor has to be to clear the ground
-#[derive(Clone, Copy, Debug)]
-pub struct Garage { pub wall: usize, pub t: f64, pub w: f64, pub z: f64 }
+pub use piedmont_make::Garage;
 /// a drive that no map has: its line from the street to the door, half its width at each point, and what it is laid in (0 to 1: sealed asphalt under 0.45, else concrete)
 #[derive(Clone, Debug)]
 pub struct Drive { pub line: Vec<P>, pub half: Vec<f64>, pub tone: f64 }
