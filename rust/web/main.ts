@@ -1,7 +1,7 @@
 // The page round the game: a canvas, the keys, a pad and `fetch`. The game and its renderer are one wasm (crates/web),
 // and nothing of either is here. `#<map>` says which map; `?vehicle=`, `?at=<east>,<north>`, `?traffic=`, `?seed=`,
 // `?handling=`, `?time=` (an hour by the sun, or 2026-10-15T14:00Z) `?season=` and `?weather=` (clear, rain, sleet, snow, ice, cloudy, overcast, storm, simulated) say how to begin, `?data=` where the maps are, `?scale=` how many dots the picture has for
-// one of the page's, `?mute` is without sound, `?program=<name>` which TypeScript game of games/ is played, and `?memory=` and `?card=` how many MB the game may take of the computer's memory and of the card's.
+// one of the page's, `?mute` is without sound, `?numbers` begins with the box of numbers shown, `?program=<name>` which TypeScript game of games/ is played, and `?memory=` and `?card=` how many MB the game may take of the computer's memory and of the card's.
 import init, { ask, num as number, Page, prepare } from './piedmont_web.js'
 import { sound } from './sound.js'
 import { Pads } from './pads'
@@ -116,7 +116,9 @@ async function main() {
   /* ---- hands ---- */
   const held = () => document.pointerLockElement === canvas
   let dragging = false
-  addEventListener('keydown', (e) => { if (!/^(Control|Alt)/.test(e.code) && (e.metaKey || e.ctrlKey || e.altKey)) return; if (e.code !== 'F5' && e.code !== 'F11' && e.code !== 'F12') e.preventDefault(); page.key(e.code, true, e.repeat) })
+  // (the box of numbers is there for whoever asks: the key the program's window has for it, or `?numbers`)
+  cost.hidden = asked.get('numbers') === null
+  addEventListener('keydown', (e) => { if (e.code === 'Backquote' && !e.repeat) { cost.hidden = !cost.hidden; cost.textContent = ''; told = 0 } if (!/^(Control|Alt)/.test(e.code) && (e.metaKey || e.ctrlKey || e.altKey)) return; if (e.code !== 'F5' && e.code !== 'F11' && e.code !== 'F12') e.preventDefault(); page.key(e.code, true, e.repeat) })
   addEventListener('keyup', (e) => page.key(e.code, false, false))
   addEventListener('blur', () => { page.let_go(); dragging = false })
   canvas.addEventListener('contextmenu', (e) => e.preventDefault())
@@ -173,10 +175,9 @@ async function main() {
         for (const v of Object.values(all)) if (v.length > 7200) v.splice(0, v.length - 7200)
       }
     } catch (e) { stopped = true; say(`The game stopped working. Reload the page to continue.\n${e instanceof Error ? e.message : e}`); throw e }
-    if (on && from - told > 500) {
+    if (on && !cost.hidden && from - told > 500) {
       told = from
       const s = JSON.parse(page.state()), m = memory(), a = spread(all.apart.slice(-120)), h = spread(all.here.slice(-120)), c = spread(all.card.slice(-120))
-      cost.hidden = false
       cost.textContent = `${(1000 / Math.max(a.mid, 0.001)).toFixed(0)} frames per second at ${s.size.join(' x ')}\npage ${h.mid.toFixed(1)} ms, at most ${h.most.toFixed(1)}\n${tells ? `GPU ${c.mid.toFixed(2)} ms, at most ${c.most.toFixed(2)}` : 'GPU: not reported by this browser'}\nmemory ${s.mb.held.toFixed(0)} of ${s.mb.most[0]} MB (${m.wasm} taken), script ${m.script || '?'} MB\nGPU memory ${s.mb.card.toFixed(0)} of ${s.mb.most[1]} MB, ground to ${(s.reach / 1000).toFixed(1)} km\n${s.triangles} triangles, ${s.draws} draws${s.waiting ? `\n${s.waiting} pieces loading` : ''}`
     }
     requestAnimationFrame(picture)
