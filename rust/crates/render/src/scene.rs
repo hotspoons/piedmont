@@ -488,7 +488,7 @@ impl Scene {
 }
 fn prints(g: &Gpu, all: &[Vec<Level>]) -> wgpu::TextureView {
     let [width, height] = all[0][0].size;
-    let t = g.device.create_texture(&wgpu::TextureDescriptor { label: Some("pictures"), size: wgpu::Extent3d { width, height, depth_or_array_layers: all.len() as u32 }, mip_level_count: all[0].len() as u32, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba8UnormSrgb, usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, view_formats: &[] });
+    let t = g.device.create_texture(&wgpu::TextureDescriptor { label: Some("pictures"), size: wgpu::Extent3d { width, height, depth_or_array_layers: all.len() as u32 }, mip_level_count: all[0].len() as u32, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba8UnormSrgb, usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, view_formats: &[], texture_binding_view_dimension: None });
     for (z, p) in all.iter().enumerate() { for (i, l) in p.iter().enumerate() { g.queue.write_texture(wgpu::TexelCopyTextureInfo { texture: &t, mip_level: i as u32, origin: wgpu::Origin3d { x: 0, y: 0, z: z as u32 }, aspect: wgpu::TextureAspect::All }, &l.rgba, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * l.size[0]), rows_per_image: None }, wgpu::Extent3d { width: l.size[0], height: l.size[1], depth_or_array_layers: 1 }) } }
     t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() })
 }
