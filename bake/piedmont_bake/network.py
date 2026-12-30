@@ -70,6 +70,25 @@ def _links(chain: list[dict], uses: dict[int, int]) -> bool:
     return a != b and all(uses.get(n, 0) > own[n] for n in (a, b))
 
 
+#: m: a named street at least this long that comes off another road is a street, and no turning head
+STREET_M = 20.0
+
+
+def _street(chain: list[dict], uses: dict[int, int], length: float) -> bool:
+    """Is a short chain a street of its own? It has a name, and one end of it is on another road.
+
+    `MIN_CHAIN_M` dropped every court under 50 m, and the last block of a street that ends at a car park: what
+    was left of them was a stub in the export, with no walks, no end and no place in the network. A turning head
+    is shorter, and a driveway that somebody tagged as a street has no name.
+    """
+    own: dict[int, int] = {}
+    for w in chain:
+        for nid in set(w["nodes"]):
+            own[nid] = own.get(nid, 0) + 1
+    a, b = chain[0]["nodes"][0], chain[-1]["nodes"][-1]
+    return length >= STREET_M and a != b and bool(chain[0].get("tags", {}).get("name")) and any(uses.get(n, 0) > own[n] for n in (a, b))
+
+
 def _ident(tags: dict, refs: set[str], names: set[str]) -> str | None:
     ref = tags.get("ref")
     if ref:
@@ -268,14 +287,14 @@ def roads(site: dict, frame: Frame, cache: Path) -> dict:
         whole = osm._chains(ws)
         for c in whole if ring else (part for w2 in whole for part in split_hairpins(w2, uses)):
             ln = _chain_line(c, frame)
-            if ln.length < MIN_CHAIN_M and not (ln.length >= 6 and (ring or _links(c, uses))):
+            if ln.length < MIN_CHAIN_M and not (ln.length >= 6 and (ring or _links(c, uses))) and not _street(c, uses, float(ln.length)):
                 continue
             tags0 = c[0].get("tags", {})
             chains.append({
                 "ident": ident, "circle": ring, "ways": c, "line": ln, "length_m": round(float(ln.length), 1),
                 "name": None if ring else tags0.get("name"), "ref": tags0.get("ref"), "highway": tags0.get("highway"),
                 # a circle and a one-way link are one lane where nobody says otherwise, not a street's two
-                "lanes": _chain_lanes(c, frame) or (1 if ring or (ln.length < MIN_CHAIN_M and tags0.get("oneway") == "yes") else None),
+                "lanes": _chain_lanes(c, frame) or (1 if ring or (ln.length < MIN_CHAIN_M and tags0.get("oneway") == "yes" and _links(c, uses)) else None),
                 "oneway": tags0.get("oneway") or ("yes" if ring else None),
                 "nodes": {nid for w2 in c for nid in w2["nodes"]},
             })
