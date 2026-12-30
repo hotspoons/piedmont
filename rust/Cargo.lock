@@ -3017,6 +3017,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "piedmont-spark"
+version = "0.0.0"
+dependencies = [
+ "ab_glyph",
+ "piedmont-render",
+ "png",
+ "pollster",
+ "serde_json",
+ "wgpu",
+]
+
+[[package]]
 name = "piedmont-speaker"
 version = "0.0.0"
 dependencies = [

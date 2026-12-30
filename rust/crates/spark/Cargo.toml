@@ -1,0 +1,28 @@
+[package]
+name = "piedmont-spark"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "A first piece of a player for Spark media (docs/dev/spark.md): the manifest, its timeline, and text layers. Nothing in the game uses it yet"
+
+[features]
+# draws on a graphics card; off, so that nobody pays for it
+draw = ["dep:piedmont-render", "dep:wgpu", "dep:pollster", "dep:png"]
+
+[[bin]]
+name = "spark-still"
+required-features = ["draw"]
+
+[dependencies]
+ab_glyph = "0.2.33"
+serde_json = { version = "1", features = ["preserve_order"] }
+piedmont-render = { path = "../render", optional = true }
+pollster = { version = "1.0.3", optional = true }
+png = { version = "0.18.1", optional = true }
+
+# (the bin opens a card by itself; the game does that in its own crate)
+[target.'cfg(not(any(target_vendor = "apple", target_arch = "wasm32")))'.dependencies]
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl", "vulkan"], optional = true }
+[target.'cfg(target_vendor = "apple")'.dependencies]
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl", "metal"], optional = true }
