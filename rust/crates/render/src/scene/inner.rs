@@ -74,7 +74,7 @@ impl Scene {
         true
     }
     /// and as the piece has it
-    pub fn shut(&mut self, g: &Gpu, id: Id) { if let Some(i) = self.inners.remove(&id) { if let Some(u) = self.pieces.get(&i.key) { u.hide(g, id, &i.whole, false); } if let Some(t) = &mut self.tracer { t.shut(id, &i.whole) } } }
+    pub fn shut(&mut self, g: &Gpu, id: Id) { if let Some(i) = self.inners.remove(&id) { if let Some(u) = self.pieces.get(&i.key).or(self.veiled.get(&i.key)) { u.hide(g, id, &i.whole, false); } if let Some(t) = &mut self.tracer { t.shut(id, &i.whole) } } }
     /// those that are open
     pub fn opened(&self) -> impl Iterator<Item = Id> + '_ { self.inners.keys().copied() }
     /// `t`: how far each of its doors is open; `within`: the storey somebody is on

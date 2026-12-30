@@ -19,9 +19,9 @@ def own(maker: str) -> str:
     return f"Piedmont, by {maker}, is under this licence.\n\n" + (REPO / "LICENSE").read_text().split("   APPENDIX: How to apply")[0].rstrip() + "\n"
 
 
-def crates(target: str, features: list[str]) -> list[dict]:
+def crates(target: str, features: list[str], program: str = "piedmont") -> list[dict]:
     """what is compiled into the program, by cargo's own account"""
-    tree = said("cargo", "tree", "-p", "piedmont", *features, "--target", target, "-e", "normal", "--prefix", "none", "--format", "{p}", "--locked", cwd=RUST)
+    tree = said("cargo", "tree", "-p", program, *features, "--target", target, "-e", "normal", "--prefix", "none", "--format", "{p}", "--locked", cwd=RUST)
     named = {tuple(l.split()[:2]) for l in tree.splitlines() if l.strip()}
     all_ = json.loads(said("cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", target, cwd=RUST))["packages"]
     return sorted((p for p in all_ if (p["name"], f"v{p['version']}") in named and p["source"]), key=lambda p: (p["name"], p["version"]))
@@ -30,7 +30,7 @@ def crates(target: str, features: list[str]) -> list[dict]:
 LICENCE = re.compile(r"(licen[cs]e|copying|notice|copyright|unlicense)", re.I)
 
 
-def third(target: str, features: list[str], more: list[tuple[str, list[Path]]], maps: str, heard: str) -> str:
+def third(target: str, features: list[str], more: list[tuple[str, list[Path]]], maps: str, heard: str, program: str = "piedmont") -> str:
     """the licences of all that others made, each text once, with the names of what it is for; `maps`, `heard`: where theirs are"""
     texts: dict[str, list[str]] = collections.defaultdict(list)
     listed, bare = [], []
@@ -39,7 +39,7 @@ def third(target: str, features: list[str], more: list[tuple[str, list[Path]]], 
         for f in files:
             texts["\n".join(l.rstrip() for l in f.read_text("utf-8", "replace").strip().splitlines())].append(what)
 
-    for p in crates(target, features):
+    for p in crates(target, features, program):
         at, what = Path(p["manifest_path"]).parent, f"{p['name']} {p['version']}"
         files = sorted(f for f in at.rglob("*") if f.is_file() and LICENCE.match(f.name) and f.suffix.lower() in ("", ".txt", ".md", ".apache", ".mit", ".zlib") and "test" not in str(f.relative_to(at)).lower())
         listed.append(f"  {what}  ({p['license'] or 'see its licence below'})")

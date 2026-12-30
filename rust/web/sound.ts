@@ -3,10 +3,11 @@
 // mixer's (ears.js), and `fetch` with the browser's own decoder for the clips. All of it is optional: whatever is missing,
 // the game goes on without it, and `state()` says what.
 import type { Page } from './piedmont_web.js'
+import { file, words } from './again'
 
 type Motor = { named?: string; script?: string } | null
 const at = (f: string) => new URL(`./sounds/${f}`, document.baseURI).href
-const bytes = async (f: string) => { const r = await fetch(at(f)); if (!r.ok || r.headers.get('content-type')?.startsWith('text/html')) throw new Error(`${f}: ${r.ok ? 'not there' : r.status}`); return r }
+const bytes = (f: string) => file(at(f), f)
 /** the clips set by measuring are this much louder (`sfx::MEASURED`) */
 const MEASURED = 2.5
 
@@ -17,16 +18,16 @@ export function sound(page: Page) {
   let out = 0
   const next = () => {
     while (context && ears && out < 6 && queue.length) {
-      const [id, louder, file] = queue.shift()!.split(' ')
+      const [id, louder, clip] = queue.shift()!.split(' ')
       out++
-      bytes(`${file}.${ending}`).then((r) => r.arrayBuffer()).then((b) => context!.decodeAudioData(b)).then((b) => {
+      bytes(`${clip}.${ending}`).then((b) => context!.decodeAudioData(b)).then((b) => {
         const n = Math.min(2, b.numberOfChannels), all = new Float32Array(n * b.length)
         for (let c = 0; c < n; c++) b.copyFromChannel(all.subarray(c * b.length, (c + 1) * b.length), c)
         if (louder === '1') for (let i = 0; i < all.length; i++) all[i] *= MEASURED
         const size = all.length * 4
         ears!.port.postMessage({ clip: +id, rate: b.sampleRate, channels: n, all }, [all.buffer])
         page.clip_came(+id, size, b.duration)
-      }).catch((e: Error) => { console.warn(`no sound of ${file}: ${e.message}`); page.clip_came(+id) }).finally(() => { out--; next() })
+      }).catch((e: Error) => { console.warn(`no sound of ${clip}: ${e.message}`); page.clip_came(+id) }).finally(() => { out--; next() })
     }
   }
   /** Browsers let a page be heard only after a key or a click, so it begins there. A pad's button is none in most of them. */
@@ -36,7 +37,7 @@ export function sound(page: Page) {
     const c = context = new AudioContext({ latencyHint: 'interactive', sampleRate: 48000 })
     void c.resume().catch(() => {})
     try {
-      const [bank, module] = await Promise.all([bytes('bank.json').then((r) => r.text()), bytes('mixer.wasm').then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b)), c.audioWorklet.addModule(at('ears.js'))])
+      const [bank, module] = await Promise.all([bytes('bank.json').then(words), bytes('mixer.wasm').then((b) => WebAssembly.compile(b)), c.audioWorklet.addModule(at('ears.js'))])
       ears = new AudioWorkletNode(c, 'piedmont-ears', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], processorOptions: { module } })
       ears.onprocessorerror = () => { why = 'the mixer stopped' }
       ears.port.onmessage = ({ data }) => { peak = data }
@@ -46,7 +47,7 @@ export function sound(page: Page) {
     } catch (e) { why = e instanceof Error ? e.message : `${e}`; console.warn(`no sound: ${why}`); return }
     // (the engine is another matter: without it all the rest is heard)
     try {
-      const [wasmBinary] = await Promise.all([bytes('enginesim.wasm').then((r) => r.arrayBuffer()), c.audioWorklet.addModule(at('enginesim.js'))])
+      const [wasmBinary] = await Promise.all([bytes('enginesim.wasm'), c.audioWorklet.addModule(at('enginesim.js'))])
       const m = new AudioWorkletNode(c, 'apex-enginesim', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1] })
       m.port.onmessage = ({ data }) => {
         if (data.type === 'ready') { motor = m; m.connect(ears!); load() }
