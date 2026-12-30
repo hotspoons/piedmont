@@ -92,12 +92,14 @@ const POPS: f64 = 1500.0;
 const SHARP: f64 = 2500.0;
 /// m that a dot of the photograph covers, for each level of the map's tiles: from the first one there is of it
 fn dots(dir: &std::path::Path) -> BTreeMap<u32, f64> {
-    let wide = |p: PathBuf| { let b = std::fs::read(&p).ok()?; Some(if p.extension()? == "ktx2" { u32::from_le_bytes(b.get(20..24)?.try_into().ok()?) } else { image::load_from_memory(&b).ok()?.width() }) };
-    (6..=14).filter_map(|z| {
-        let mut all: Vec<_> = std::fs::read_dir(dir.join(format!("pyr/{z}"))).ok()?.flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e == "ktx2" || e == "jpg")).collect();
-        all.sort_by_key(|p| (p.extension().is_some_and(|e| e == "jpg"), p.clone()));
+    let wide = |p: PathBuf| { let b = std::fs::read(&p).ok()?; Some(u32::from_le_bytes(b.get(20..24)?.try_into().ok()?)) };
+    let all: BTreeMap<u32, f64> = (6..=14).filter_map(|z| {
+        let mut all: Vec<_> = std::fs::read_dir(dir.join(format!("pyr/{z}"))).ok()?.flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e == "ktx2")).collect();
+        all.sort();
         Some((z, 180.0 / f64::from(1u32 << z) * 111_320.0 * 0.78 / f64::from(all.into_iter().find_map(wide)?)))
-    }).collect()
+    }).collect();
+    assert!(all.contains_key(&14), "this map has no packed photographs to count the dots of: {all:?}");
+    all
 }
 
 /// which tile of the finest level a place is on
