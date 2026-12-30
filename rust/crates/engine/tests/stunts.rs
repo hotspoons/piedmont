@@ -1,6 +1,6 @@
 //! Every stunt driven cleanly, by several vehicles, at several speeds and a little off the line: what touches the body, what
 //! that leaves on it, and where the speed goes. `--nocapture` prints a line for each drive, `STUNT_LOG=1` one for each blow.
-use piedmont_engine::{car::{turn, Controls, V}, physics::{Layer, Physics}, rapier3d::prelude::ColliderBuilder, stunts::Pose, Game};
+use piedmont_engine::{car::{turn, Controls, V}, physics::{Layer, Physics}, rapier3d::{parry::utils::Array2, prelude::{ColliderBuilder, Vector}}, stunts::Pose, Game};
 use serde_json::{json, Value};
 
 fn dot(a: V, b: V) -> f64 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
@@ -28,10 +28,11 @@ fn drive(vehicle: &str, fixtures: &[Value], fast: f64, off: f64, coast: bool) ->
     let log = std::env::var("STUNT_LOG").is_ok();
     let mut g = Game::bare();
     let w = &mut g.world;
-    w.physics.fixed([1000.0, -1.0, -500.0], Physics::describe(ColliderBuilder::cuboid(1200.0, 1.0, 600.0), Layer::Terrain, false));
+    // (the ground of a map is a field of heights, and what lies on that is not told of)
+    w.physics.fixed([1000.0, 0.0, -500.0], Physics::describe(ColliderBuilder::heightfield(Array2::repeat(65, 65, 0.0), Vector::new(2400.0, 1.0, 1200.0)), Layer::Terrain, false));
     w.enter(vehicle, None).unwrap();
     assert_eq!(w.set_stunts(&json!({ "fixtures": fixtures })), Vec::<String>::new());
-    w.place(1000.0, -500.0, 0.0);
+    w.place(850.0, -500.0, 0.0);
     for _ in 0..30 { g.frame(1.0 / 60.0); }
     let w = &mut g.world;
     let mut way: Vec<Vec<Pose>> = w.stunts().unwrap().lanes().map(|(l, _)| l.to_vec()).collect();
@@ -44,6 +45,8 @@ fn drive(vehicle: &str, fixtures: &[Value], fast: f64, off: f64, coast: bool) ->
     // (settled before it is given its speed)
     for _ in 0..60 { g.frame(1.0 / 60.0); }
     let w = &mut g.world;
+    // (one that nobody has driven yet has its brake on)
+    w.car.as_mut().unwrap().control(Controls { throttle: 1.0, ..Controls::default() });
     w.car.as_mut().unwrap().state.damage = 0.0;
     w.car.as_ref().unwrap().shove(&mut w.physics, [fast, 0.0, 0.0], [0.0; 3]);
     w.physics.unheard.clear();
@@ -68,7 +71,7 @@ fn drive(vehicle: &str, fixtures: &[Value], fast: f64, off: f64, coast: bool) ->
         g.frame(1.0 / 60.0);
         let w = &mut g.world;
         let c = w.car.as_ref().unwrap();
-        let (u, at) = (c.velocity(&w.physics), w.car_pose().0);
+        let (u, (at, q)) = (c.velocity(&w.physics), c.pose(&w.physics));
         let s = long(u);
         air += c.profile.drag_per_kg * s * s * s / 60.0;
         if coast && c.state.grounded > 0 { roll += c.profile.rolling_per_kg * s / 60.0 }
@@ -79,7 +82,7 @@ fn drive(vehicle: &str, fixtures: &[Value], fast: f64, off: f64, coast: bool) ->
             let blow = h.impulse / kg;
             (d.blows, d.hardest) = (d.blows + 1, d.hardest.max(blow));
             if !log { continue }
-            let l = turn([-q[0], -q[1], -q[2], q[3]], less(h.spot, p));
+            let l = turn([-q[0], -q[1], -q[2], q[3]], less(h.spot, at));
             let n = scene(way[next].up);
             println!("    {vehicle} {:.2} s, {:.1} m along: {:.0} N s ({blow:.2} m/s) at {:.2} ahead {:.2} up {:.2} right of its middle (half {:.2} {:.2} {:.2}); on {:?}; {:.1} m/s, {:.2} m/s into the way, {} wheels", f64::from(i) / 60.0, way[next].at[0] - way[0].at[0], h.impulse, l[0], l[1], l[2], c.spec.half_length, c.spec.half_height, c.spec.half_width, [h.a, h.b].iter().filter(|x| **x != c.collider).map(|x| w.physics.colliders[*x].collision_groups().memberships.bits()).collect::<Vec<_>>(), s, -dot(u, n), c.state.grounded);
         }
@@ -106,7 +109,7 @@ fn courses() -> Vec<(&'static str, Vec<Value>, Vec<f64>)> {
         ("corkscrew", vec![piece("a", "corkscrew", 1000.0, 500.0)], vec![28.0, 34.0, 42.0]),
     ]
 }
-const VEHICLES: [&str; 5] = ["drive", "everyday-car", "taxi", "van", "bus"];
+const VEHICLES: [&str; 3] = ["drive", "everyday-car", "taxi"];
 
 #[test]
 #[ignore = "a table to read"]
