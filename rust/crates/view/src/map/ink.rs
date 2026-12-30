@@ -85,7 +85,7 @@ pub struct Mark { pub at: [f64; 2], pub kind: Kind, /** of a stunt, or of what o
 pub const LILAC: u32 = 0xc3a6ff;
 /// What a piece of a stunt is on the map: its picture, and what the legend calls it. None: it is only road between two of them.
 pub fn stunt(piece: &str) -> Option<(&'static str, &'static str)> {
-    Some(match piece { "loop" => ("loop", "Loop"), "corkscrew" => ("corkscrew", "Corkscrew"), "jump" => ("jump", "Jump"), "ramp" | "rampDown" => ("ramp", "Ramp"), "hump" => ("hump", "Hump"), "bank2" | "bank6" => ("bank", "Banked curve"), "drawbridge" => ("drawbridge", "Drawbridge"), "tunnel1" | "tunnel" | "tunnel2" => ("tunnel", "Tunnel"), _ => return None })
+    Some(match piece { "loop" => ("loop", "Loop"), "corkscrew" => ("corkscrew", "Corkscrew"), "jump" => ("jump", "Jump"), "ramp" | "rampDown" => ("ramp", "Ramp"), "hump" => ("hump", "Hump"), "bank2" | "bank6" => ("banked", "Banked curve"), "drawbridge" => ("drawbridge", "Drawbridge"), "tunnel1" | "tunnel" | "tunnel2" => ("tunnel", "Tunnel"), _ => return None })
 }
 /// where and which way the player goes
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -122,19 +122,34 @@ const EDGE: [u8; 4] = [20, 23, 26, 224];
 pub fn write(p: &mut Pen, l: &Lens, me: Option<Me>, marks: &[Mark], cells: &[(&[Name], &[Place])], line: Option<[[f64; 2]; 2]>, whole: bool) {
     let u = p.u;
     let (mut room, mut spots) = (Room::new(l, u), Vec::<[f64; 2]>::new());
-    for m in marks.iter().filter(|m| m.kind != Kind::Stunt) { let at = l.project(m.at[0], m.at[1]); if at.deep > 0.0 { spots.push([at.x, at.y]); room.claim(at.x, at.y - 8.0 * u, 26.0 * u, 30.0 * u, 0.0); } }
-    // Where there is no room for all of them, as many as there is, the first of them always. By how far they are from each other and not by the page's squares: the
-    // small map turns under them, and none may come and go with that.
+    let many = |m: &Mark| matches!(m.kind, Kind::Stunt | Kind::Yours);
+    for m in marks.iter().filter(|m| !many(m)) { let at = l.project(m.at[0], m.at[1]); if at.deep > 0.0 { spots.push([at.x, at.y]); room.claim(at.x, at.y - 8.0 * u, 26.0 * u, 30.0 * u, 0.0); } }
+    // Of what one left standing and of the stunts as many as there is room for, the first of them always. By how far they are from each other and not by the page's
+    // squares: the small map turns under them, and none may come and go with that.
     let side = u * if whole { 26.0 } else { 20.0 };
-    let mut shown: Vec<(&Mark, bool)> = marks.iter().filter(|m| m.kind != Kind::Stunt || { let at = l.project(m.at[0], m.at[1]); at.deep > 0.0 && at.x > -side && at.y > -side && at.x < l.w + side && at.y < l.h + side && spots.iter().all(|s| (s[0] - at.x).hypot(s[1] - at.y) >= side) && { spots.push([at.x, at.y]); room.claim(at.x, at.y, side, side, 0.0); true } }).map(|m| (m, true)).collect();
-    // (and the name of one only where it lies over nothing)
-    for (m, told) in shown.iter_mut().filter(|m| m.0.kind == Kind::Stunt && named(l, u, m.0, whole)) { let (at, wide) = (l.project(m.at[0], m.at[1]), Pen::wide(&m.label, 12.5 * u)); *told = room.claim(at.x + 33.0 * u + wide / 2.0 - 7.0 * u, at.y, (wide - 14.0 * u).max(u), 14.0 * u, 0.0) }
+    let clear = |spots: &[[f64; 2]], p: [f64; 2]| spots.iter().all(|s| (s[0] - p[0]).hypot(s[1] - p[1]) >= side);
+    let mut shown: Vec<(Mark, bool)> = marks.iter().filter(|m| !many(m)).map(|m| (m.clone(), true)).collect();
+    for kind in [Kind::Yours, Kind::Stunt] {
+        let (mut none, mut first) = (true, None);
+        for m in marks.iter().filter(|m| m.kind == kind) {
+            let at = l.project(m.at[0], m.at[1]);
+            if at.deep <= 0.0 || at.x < -side || at.y < -side || at.x > l.w + side || at.y > l.h + side { continue }
+            if clear(&spots, [at.x, at.y]) { spots.push([at.x, at.y]); room.claim(at.x, at.y, side, side, 0.0); shown.push((m.clone(), true)); none = false } else if first.is_none() { first = Some((m, [at.x, at.y])) }
+        }
+        // (from very far off all of them are in one place with what one left: that there are stunts is still to be seen, beside it)
+        if let Some((m, p)) = first.filter(|_| none && kind == Kind::Stunt) {
+            let beside = (1..4).flat_map(|r| (0..8).map(move |i| { let (s, c) = (f64::from(i) * std::f64::consts::FRAC_PI_4).sin_cos(); [p[0] + c * side * 1.05 * f64::from(r), p[1] + s * side * 1.05 * f64::from(r)] })).find(|q| clear(&spots, *q));
+            if let Some(q) = beside { spots.push(q); room.claim(q[0], q[1], side, side, 0.0); shown.push((Mark { at: l.ground(q[0], q[1]), ..m.clone() }, true)) }
+        }
+    }
+    // (and the name of one, or of what was left standing, only where it lies over nothing)
+    for (m, told) in shown.iter_mut().filter(|m| many(&m.0) && named(l, u, &m.0, whole)) { let (at, wide) = (l.project(m.at[0], m.at[1]), Pen::wide(&m.label, 12.5 * u)); *told = room.claim(at.x + 33.0 * u + wide / 2.0 - 7.0 * u, at.y, (wide - 14.0 * u).max(u), 14.0 * u, 0.0) }
     if let Some(s) = line { dashes(p, l, s) }
     if whole { names(p, l, cells, &mut room) }
     places(p, l, cells, &mut room, whole);
     let mut order = shown;
     order.sort_by_key(|m| m.0.kind as u8);
-    for (m, told) in order { mark(p, l, m, whole, me, told) }
+    for (m, told) in order { mark(p, l, &m, whole, me, told) }
     if let Some(m) = me { arrow(p, l, m, whole) }
     if !whole { north(p, l) }
 }
@@ -300,6 +315,20 @@ mod tests {
                     // names are written for some of them at most, and take no picture away
                     assert!(count(&row) >= count(&bare));
                 }
+            }
+        }
+    }
+    #[test]
+    fn stunts_are_seen_beside_what_was_left_in_the_same_place() {
+        let m = |kind, icon, x: f64| Mark { at: [x, 0.0], kind, icon, label: String::new(), held: false };
+        for whole in [true, false] {
+            for scale in [0.001, 0.03, 1.0] {
+                let l = Lens { x: 0.0, y: 0.0, yaw: 0.4, pitch: 0.5, scale, ax: 0.5, ay: 0.5, w: 800.0, h: 600.0 };
+                let n = |v: &[Mark]| { let mut p = Pen { out: vec![], u: 1.0 }; write(&mut p, &l, None, v, &[], None, whole); p.out.len() };
+                let (none, car, stunt) = (n(&[]), n(&[m(Kind::Yours, "m-car", 0.0)]), n(&[m(Kind::Stunt, "loop", 0.0)]));
+                // five of what was left are one, and one stunt of three stands by it
+                let all: Vec<Mark> = (0..5).map(|i| m(Kind::Yours, "m-car", f64::from(i))).chain((0..3).map(|i| m(Kind::Stunt, "loop", f64::from(i)))).collect();
+                assert_eq!(n(&all) - none, (car - none) + (stunt - none), "{whole} {scale}");
             }
         }
     }

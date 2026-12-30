@@ -369,7 +369,8 @@ impl Atlas {
     /// Everything that is on the map: where the game wants the player, what they left standing, what lies about.
     fn marks(&self, w: &World) -> Vec<Mark> {
         let mut v: Vec<Mark> = w.board.marks.iter().map(|m| Mark { at: [m.at[0], -m.at[2]], kind: Kind::Thing, icon: "", label: String::new(), held: false }).collect();
-        v.extend(w.left.iter().map(|l| Mark { at: [l.stood.at[0], -l.stood.at[2]], kind: Kind::Yours, icon: crate::ways::left(l), label: l.name().into(), held: false }));
+        // (what the player got off before what the game has put there)
+        for kept in [false, true] { v.extend(w.left.iter().filter(|l| l.kept == kept).map(|l| Mark { at: [l.stood.at[0], -l.stood.at[2]], kind: Kind::Yours, icon: crate::ways::left(l), label: l.name().into(), held: false })) }
         if let Some(s) = w.races().filter(|s| s.phase == Phase::Idle && !w.race_rests()) { v.extend(s.courses.iter().filter_map(|c| Some(Mark { at: c.entry?.at, kind: Kind::Thing, icon: "", label: c.name.clone(), held: false }))) }
         v.extend(w.goal().iter().map(|(at, what)| Mark { at: [at[0], -at[1]], kind: Kind::Goal, icon: "", label: what.clone(), held: true }));
         v.extend(self.goal.map(|at| Mark { at, kind: Kind::Own, icon: "", label: self.found.as_ref().filter(|f| f.0 == at).map_or(String::new(), |f| f.1.clone()), held: true }));

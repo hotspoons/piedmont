@@ -60,10 +60,11 @@ fn icons_by_day_and_by_night() {
         }
         g.world.set_mode("winged", None).unwrap();
         m.show(&mut g.world, true);
-        for k in ["ArrowDown", "ArrowDown", "ArrowDown", "Enter"] { m.key(&mut g.world, k, false); }
+        // (with no other maps to go to there is no row for them)
+        for k in ["ArrowDown", "ArrowDown", "Enter"] { m.key(&mut g.world, k, false); }
+        assert!(m.reads(&g.world).contains("Winged person"), "{}", m.reads(&g.world));
         shot(&mut g, &mut atlas, Some(&mut m), "menu-winged");
-        m.key(&mut g.world, "Home", false);
-        shot(&mut g, &mut atlas, Some(&mut m), "menu-top");
+        for n in 1..3 { m.key(&mut g.world, "ArrowRight", false); shot(&mut g, &mut atlas, Some(&mut m), &format!("menu-group-{n}")) }
         m.show(&mut g.world, false);
         let c = at(80.0, 0.0);
         for (name, scale) in [("whole-far", 0.03), ("whole-some", 0.3), ("whole-near", 1.6)] {

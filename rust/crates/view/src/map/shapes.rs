@@ -115,6 +115,10 @@ mod tests {
         assert!(wide('W') > 1.5 * wide('i') && wide('\u{4e00}') == wide('?'));
         assert!(icon("health").is_some() && icon("pin").is_some() && icon("nothing").is_none());
         for l in names() { let n = l.split(' ').next().unwrap(); let (m, h) = icon(n).unwrap(); let (x, y) = (((m[0] - h[0]) * WIDE as f32) as usize, ((m[1] - h[1]) * SIZE[1] as f32) as usize); let ink = (0..ICON * ICON).filter(|k| v[(y + k / ICON) * WIDE + x + k % ICON] > 128).count(); assert!((ICON * ICON / 24..ICON * ICON * 3 / 5).contains(&ink), "{n}: {ink}") }
+        // (one of two that are called the same would never be seen)
+        let mut called: Vec<&str> = names().filter_map(|l| l.split(' ').next()).collect();
+        called.sort_unstable();
+        assert!(called.windows(2).all(|w| w[0] != w[1]), "{called:?}");
         assert!(names().count() * ICON * ICON <= WIDE * TOP && letters().count().div_ceil(ACROSS) * LETTER <= SIZE[1] as usize - TOP);
     }
 }
