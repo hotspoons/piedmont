@@ -95,6 +95,26 @@ struct Stretch { who: u32, ends: [bool; 2], a: P, dir: P, len: f64, half: f64, o
 /// `wide`: how far an edge can be from its line here
 #[derive(Default)]
 struct Square { wide: f64, all: Vec<Stretch> }
+/// What of the roads and paths comes near a block of ground, found once for whoever asks at many places in it (`Plan::close`)
+pub struct Close(Vec<Stretch>);
+impl Close {
+    /// `Plan::edge_in` at a place in the block, for no more than the reach it was made for
+    pub fn edge_in(&self, x: f64, z: f64, reach: f64) -> Option<f64> {
+        looked(1 + self.0.len());
+        let mut best: Option<f64> = None;
+        for s in &self.0 {
+            let (ux, uz) = (x - s.a[0], z - s.a[1]);
+            let (along, right) = (ux * s.dir[0] + uz * s.dir[1], uz * s.dir[0] - ux * s.dir[1] - s.off);
+            let past = along - along.clamp(0.0, s.len);
+            let (to2, most) = (right * right + past * past, best.unwrap_or(reach) + s.half);
+            if most < 0.0 || to2 > most * most { continue }
+            let to = to2.sqrt();
+            let d = if s.isle > 0.0 { (to - s.half).max(s.isle - to) } else { to - s.half };
+            if best.is_none_or(|b| d < b) { best = Some(d) }
+        }
+        best
+    }
+}
 /// m: how wide the squares are that buildings are kept by
 const HOMES: f64 = 64.0;
 fn square(v: f64) -> i32 { (v / HOMES).floor() as i32 }
@@ -474,6 +494,23 @@ impl Plan {
     pub fn edge(&self, x: f64, z: f64) -> Option<f64> { match (self.kerb(x, z), self.paths.edge(x, z, |_| true).map(|h| h.d)) { (Some(a), Some(b)) => Some(a.min(b)), (a, b) => a.or(b) } }
     /// the same within `reach`, which is less work (`Ways::edge_in`)
     pub fn edge_in(&self, x: f64, z: f64, reach: f64) -> Option<f64> { let road = self.kerb_in(x, z, reach); self.paths.edge_in(x, z, road.unwrap_or(reach), |_| true).map(|h| h.d).or(road) }
+    /// All whose edge is within `reach` of some place between two corners, as `edge_in` would find it: 20 m at most
+    pub fn close(&self, lo: P, hi: P, reach: f64) -> Close {
+        let mut out: Vec<Stretch> = vec![];
+        let (mid, by) = ([0, 1].map(|i| (lo[i] + hi[i]) / 2.0), (hi[0] - lo[0]).long(hi[1] - lo[1]) / 2.0 + reach + 0.01);
+        for ways in [&self.roads, &self.paths] { for i in cell(lo[0] - CELL)..=cell(hi[0] + CELL) { for k in cell(lo[1] - CELL)..=cell(hi[1] + CELL) {
+            let Some(q) = ways.near.get(&(i, k)) else { continue };
+            looked(1 + q.all.len());
+            for s in &q.all {
+                let (ux, uz) = (mid[0] - s.a[0], mid[1] - s.a[1]);
+                let (along, right) = (ux * s.dir[0] + uz * s.dir[1], uz * s.dir[0] - ux * s.dir[1] - s.off);
+                if right.long(along - along.clamp(0.0, s.len)) > by + s.half { continue }
+                // (a long one is in several squares)
+                if !out.iter().any(|o| o.a == s.a && o.dir == s.dir && o.len == s.len && o.half == s.half && o.off == s.off && o.isle == s.isle) { out.push(*s) }
+            }
+        } } }
+        Close(out)
+    }
     /// is it a car park there?
     pub fn parked(&self, x: f64, z: f64) -> bool { self.paved.has(x, z) }
     /// the same of roads alone, whatever drives and alleys there are
