@@ -105,7 +105,7 @@ impl Car {
             w.suspension_stiffness = f.suspension_stiffness as f32;
             w.damping_compression = f.compression as f32;
             w.damping_relaxation = f.relaxation as f32;
-            w.max_suspension_force = f.max_suspension_force as f32;
+            w.max_suspension_force = f.most(self.spec.mass) as f32;
             w.friction_slip = (if i < 2 { f.grip_front } else { f.grip_rear } * self.weather) as f32;
             w.side_friction_stiffness = f.side_stiffness as f32;
             w.radius = self.spec.wheel_radius as f32;
@@ -204,7 +204,7 @@ impl Car {
             // what Rapier has pushed with, and what the spring alone would (a bus of 12 t lies on its floor by what one spring may push at most)
             let given = f64::from(w.wheel_suspension_force.min(w.max_suspension_force));
             let steep = (-dot(n, down) / hypot3(down[0], down[1], down[2]).max(1e-6)).max(0.1);
-            let spring = clamp(p.suspension_stiffness * (p.suspension_rest - f64::from(r.suspension_length)) / steep * s.mass, 0.0, p.max_suspension_force.max(s.mass * 9.81 * 1.5));
+            let spring = clamp(p.suspension_stiffness * (p.suspension_rest - f64::from(r.suspension_length)) / steep * s.mass, 0.0, p.most(s.mass).max(s.mass * 9.81 * 1.5));
             // (a spring does not pull at the road)
             let mut push = spring + (if sinks > 0.0 { p.compression } else { p.relaxation } * s.mass * sinks).max(-spring);
             // (as much against the speed as takes all of it, and no more than one step can take)
