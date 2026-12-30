@@ -45,10 +45,10 @@ impl Even {
     pub fn raw(&self, turn: usize) -> [&TextureView; 4] { match &self.has { Some(h) => [&h.raw[0], &h.raw[1], &h.raw[2], &h.surface[turn]], None => self.none() } }
     pub fn none(&self) -> [&TextureView; 4] { let n = &self.none; [&n.2[0], &n.2[1], &n.2[2], &n.1] }
     /// All passes for the picture whose turn it is; gives what it became. `looks`: whether neighbours are asked.
-    pub fn run(&self, d: &wgpu::Device, e: &mut wgpu::CommandEncoder, seen: &Seen, told: &wgpu::Buffer, turn: usize, looks: bool) -> &TextureView {
+    pub fn run(&self, d: &wgpu::Device, e: &mut wgpu::CommandEncoder, seen: &Seen, told: &wgpu::Buffer, turn: usize, looks: bool, ends: Option<wgpu::ComputePassTimestampWrites>) -> &TextureView {
         let h = self.has.as_ref().unwrap();
         let (now, old, none) = (turn, 1 - turn, &self.none.0);
-        let mut c = e.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("denoise"), timestamp_writes: None });
+        let mut c = e.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("denoise"), timestamp_writes: ends });
         let sampler = |binding, s| Entry { binding, resource: Res::Sampler(s) };
         let frame = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("denoise"), layout: &self.layouts[0], entries: &[Entry { binding: 0, resource: seen.frame.as_entire_binding() }, sampler(1, &seen.samplers[0]), sampler(2, &seen.samplers[1]), see(11, seen.clouds[1]), see(12, seen.clouds[2])] });
         c.set_bind_group(0, &frame, &[]);
