@@ -34,9 +34,12 @@ pub trait Tracer {
     fn room(&self) -> Option<[u64; 2]> { None }
     /// what is left out of the picture for want of room; none: nothing
     fn short(&self) -> Option<String> { None }
-    fn put_far(&mut self, g: &Gpu, key: (u32, u32, u32), ground: &[Corner], photo: &TextureView, cover: &TextureView);
+    fn put_far(&mut self, g: &Gpu, key: (u32, u32, u32), ground: &[Corner], photo: &TextureView, cover: &TextureView, trees: Option<&[Vec<crate::Tree>; 4]>);
     fn keep_far(&mut self, f: &dyn Fn((u32, u32, u32)) -> bool);
-    fn show_far(&mut self, s: &[((u32, u32, u32), [bool; 4])]);
+    /// which of them are there, which of their quarters, and which finer ones are left out of those
+    fn show_far(&mut self, g: &Gpu, s: &[((u32, u32, u32), [bool; 4], Vec<(u32, u32, u32)>)]);
+    /// these of the pieces are not there, for coarser ground is; all others are
+    fn veil(&mut self, w: &std::collections::BTreeSet<(u32, u32)>);
     /// Fills `to`, which is `HDR` and `DEPTH`, of `SAMPLES` and as large as `size`, with light and how far it came, as the scene's own passes would. Or why it cannot: the scene draws by itself from then on. `kept`: whatever it keeps from one picture to the next for who looks here; it is none at first, and every view has its own.
     fn trace(&mut self, g: &Gpu, s: &Shot, seen: &Seen, kept: &mut Option<Box<dyn std::any::Any>>, to: [&TextureView; 2], size: [u32; 2]) -> Result<(), String>;
     /// its numbers, for a panel
@@ -51,6 +54,10 @@ pub trait Tracer {
     fn real(&mut self) -> Vec<f64> { vec![] }
     /// is nothing on its way that belongs into the picture?
     fn built(&self) -> bool { true }
+    /// how often as bright the film is to have the next picture, because eyes got used to where they are
+    fn eyes(&self) -> f32 { 1.0 }
+    /// what is not in the picture although it was given: a fault, and not a want of room
+    fn missing(&self) -> Option<String> { None }
     /// what the card has not finished building yet, where that matters
     fn waits(&self) -> Option<String> { None }
     /// what there is to say of it: names and numbers
@@ -61,6 +68,7 @@ impl Scene {
         let size = pane.size;
         let Some(mut t) = self.tracer.take() else { return };
         t.houses(g, self.houses);
+        self.kit.opened = t.eyes();
         if v.target.as_ref().is_none_or(|t| t.size != size) { v.target = Some(self.post.target(&g.device, size, None)) }
         sized(g, &self.kit, &self.clouds, v, size);
         // (a picture on its own is the sixteenth of a row of them, as in `draw`)
@@ -69,6 +77,8 @@ impl Scene {
             let sight = self.kit.tell(&g.queue, &mut v.reads, &s.eye, s.sky, v.shade.now, seen, &s.weather, (s.swell, s.sea), pane, s.seconds);
             if i < 16 { self.clouds.draw(g, &v.reads.plain, &mut v.clouds, &s.eye, sight, None) }
         }
+        // (whoever draws the next one without rays has it as ever)
+        self.kit.opened = 1.0;
         let sight = clip(&s.eye, size).0;
         let rooms = self.room_lamps();
         self.veils.aim(g, s.veils, s.built);

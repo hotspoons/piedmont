@@ -52,13 +52,13 @@ fn reaches(m: &Mover, b: &Stood, ahead: f64) -> bool {
     (0..=n).any(|i| { let t = go * f64::from(i) / f64::from(n); gap([m.at[0] + m.vel[0] * t, m.at[1].clamp(b.at[1], b.at[1] + b.height), m.at[2] + m.vel[1] * t], b) < m.r + 0.2 })
 }
 /// what a blast there gives it, m/s, by how near its side is
-fn blown(at: V, s: &Stood, b: &Blast) -> Option<(V, f64)> {
+fn blown(at: V, s: &Stood, b: &Blast, kg: f64) -> Option<(V, f64)> {
     let k = 1.0 - gap(at, s) / b.reach.max(0.1);
     if k <= 0.0 { return None }
     let d = [s.at[0] - at[0], s.at[1] + s.height / 2.0 - at[1], s.at[2] - at[2]];
     let l = hypot3(d[0], d[1], d[2]);
     let u = if l < 1e-3 { [0.0, 1.0, 0.0] } else { [d[0] / l, d[1] / l + b.lift, d[2] / l] };
-    let (n, f) = (hypot3(u[0], u[1], u[2]).max(1e-9), b.push * k);
+    let (n, f) = (hypot3(u[0], u[1], u[2]).max(1e-9), b.push * crate::arms::share(kg) * k);
     Some((u.map(|v| v / n * f), f))
 }
 /// a body's turn as yaw, pitch and roll: its nose is its x, its right side its z
@@ -145,7 +145,7 @@ impl World {
     }
     /// a blast, for what stands about on no wheels of a car's: how many it reached, by their bodies
     pub(crate) fn topple(&mut self, at: V, b: &Blast) -> Vec<RigidBodyHandle> {
-        let all: Vec<(usize, V)> = self.left.iter().enumerate().filter(|(_, l)| l.down.fall.is_none() && matches!(l.what, Empty::Mode(_))).filter_map(|(i, l)| Some((i, blown(at, &l.stood, b).filter(|b| b.1 > 1.0)?.0))).collect();
+        let all: Vec<(usize, V)> = self.left.iter().enumerate().filter(|(_, l)| l.down.fall.is_none()).filter_map(|(i, l)| { let Empty::Mode(m) = &l.what else { return None }; Some((i, blown(at, &l.stood, b, m.0.mass).filter(|b| b.1 > 1.0)?.0)) }).collect();
         all.into_iter().filter_map(|(i, v)| { self.push(i, v); self.left[i].body }).collect()
     }
     /// A round landed in something that stands about: one rocks it, a burst knocks it over. False: it is none of those.
@@ -310,7 +310,7 @@ mod tests {
         assert!(reaches(&m(5.0, 0.0, 15.0), &b, AHEAD) && !reaches(&m(-5.0, 0.0, 15.0), &b, AHEAD) && !reaches(&m(5.0, 3.0, 15.0), &b, AHEAD) && !reaches(&m(15.0, 0.0, 15.0), &b, AHEAD));
         // one that stands beside it is not
         assert!(!reaches(&m(8.0, 0.0, 0.0), &b, AHEAD));
-        let (v, f) = blown([8.0, 0.0, 0.0], &b, &Blast::default()).unwrap();
-        assert!(v[0] > 5.0 && v[1] > 5.0 && f > 20.0 && blown([30.0, 0.0, 0.0], &b, &Blast::default()).is_none(), "{v:?} {f}");
+        let (v, f) = blown([8.0, 0.0, 0.0], &b, &Blast { push: 30.0, lift: 1.1, ..Blast::default() }, 1500.0).unwrap();
+        assert!(v[0] > 5.0 && v[1] > 5.0 && f > 20.0 && blown([30.0, 0.0, 0.0], &b, &Blast { push: 30.0, lift: 1.1, ..Blast::default() }, 1500.0).is_none(), "{v:?} {f}");
     }
 }

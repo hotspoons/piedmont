@@ -41,6 +41,8 @@ piedmont_tune::knobs! {
 }
 /// m: one that went no further than this in a second lies still
 const REST: f64 = 0.03;
+/// m/s below which one that has gone nowhere for a second is still, as the physics counts it
+const CALM: f32 = 0.3;
 /// made solid in one step at most
 const STEP: usize = 6;
 
@@ -330,12 +332,14 @@ impl World {
                     physics.remove(b);
                     continue
                 }
-                // (On uneven ground a box trembles for ever, a few cm/s, and the physics never says that it lies still: this does,
-                // when it has gone nowhere for a second. Whatever touches it wakes it.)
+                // (On uneven ground a box trembles for ever, a few cm/s, and the physics never says that it lies still: for one that has
+                // gone nowhere for a second it asks less. It must not be put to sleep from here: all that touch each other sleep together
+                // or not at all, and one that sleeps among those awake falls, for its weight still counts and what it lies on does not.)
                 let o = &mut physics.bodies[b];
                 let gone = (0..3).map(|i| (l.at[i] - l.rest.0[i]).powi(2)).sum::<f64>();
                 if gone > REST * REST || o.angvel().length() > 0.3 { l.rest = (l.at, 0) } else { l.rest.1 += 1 }
-                if l.rest.1 >= 60 && !o.is_sleeping() { o.sleep(); l.rest.1 = 0 }
+                let calm = if l.rest.1 >= 60 { CALM } else { RigidBodyActivation::default_normalized_linear_threshold() };
+                if !o.is_sleeping() && o.activation().normalized_linear_threshold != calm { o.activation_mut().normalized_linear_threshold = calm }
                 // (one that was thrown there comes to rest first)
                 if far > STILL && physics.bodies[b].is_sleeping() { l.dents = arms.dents.take(b); physics.remove(b); l.body = None }
             } else if far < STILL - 20.0 && self.terrain.has(l.at[0], l.at[2]) { let b = body(physics, l.at, l.turn, l.car.half()); arms.dents.give(b, l.dents.take()); l.body = Some(b) }
@@ -387,6 +391,14 @@ impl World {
         s.armed.iter().map(|(k, (c, _))| (k, boxed(c.at, c.turn, c.half()))).chain(s.loose.iter().filter(|l| turn(l.1.turn, [0.0, 1.0, 0.0])[1] > 0.7).map(|(k, l)| (k, boxed(l.at, l.turn, l.car.half())))).map(|(k, b)| (apart(at, &b), *k)).filter(|n| n.0 <= reach).min_by(|a, b| a.0.total_cmp(&b.0))
     }
     pub(crate) fn standing_half(&self, k: Key) -> Option<V> { let s = &self.standing; s.armed.get(&k).map(|a| &a.0).or_else(|| s.loose.get(&k).map(|l| &l.car)).map(Parked::half) }
+    /// Who was struck or pushed there, or lies there, is whole and in its bay again.
+    pub(crate) fn mend_cars(&mut self, near: impl Fn(P) -> bool) {
+        let World { physics, standing: s, arms, .. } = self;
+        let had = s.loose.len();
+        s.loose.retain(|_, l| { let keep = !near([l.car.at[0], l.car.at[2]]) && !near([l.at[0], l.at[2]]); if !keep { if let Some(b) = l.body { arms.dents.take(b); physics.remove(b) } } keep });
+        for (c, b) in s.armed.values() { if near([c.at[0], c.at[2]]) { arms.dents.mend(*b) } }
+        if s.loose.len() != had { s.changes += 1; s.looked = None }
+    }
     /// Somebody has it from now on: where it is, its half sizes, and its paint.
     pub(crate) fn take_car(&mut self, k: Key) -> Option<(V, f64, V, u32)> {
         let s = &mut self.standing;
