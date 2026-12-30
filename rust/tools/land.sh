@@ -36,7 +36,7 @@ inside() {
     clean; merge
     [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/look/rust)" ] || { say "there is nothing that look/rust has not"; return 0; }
     CHANGED=$(git diff --name-only origin/look/rust HEAD)
-    (cd rust && nice sh tools/test.sh ${ALL:+all}) || no "a test failed. Nothing was pushed"
+    (cd rust && nice sh tools/test.sh ${ALL:+all}) || no "the tests did not pass (its last line says why). Nothing was pushed"
     if [ -n "$ALL" ] || echo "$CHANGED" | grep -qE '\.wgsl$|^rust/crates/(web|render)/|^rust/web/|^rust/tools/(build-web\.sh|browser\.mjs)$'; then (cd rust && page) || exit 1; fi
     clean
     mine || no "somebody else has the lock now. Nothing was pushed"

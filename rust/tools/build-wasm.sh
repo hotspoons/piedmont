@@ -14,7 +14,8 @@ one() { # name, toolchain, rustflags, more
   cp "$CARGO_TARGET_DIR/wasm-$name/wasm32-unknown-unknown/release/piedmont_wasm.wasm" "$OUT/piedmont-$name.wasm"
 }
 one plain "" "-C strip=symbols"
-RUSTFLAGS="-C strip=symbols" cargo build --release -p piedmont-sample -p piedmont-hover --lib --target wasm32-unknown-unknown --target-dir "$CARGO_TARGET_DIR/wasm-plain" -j "${JOBS:-16}"
+RUSTFLAGS="-C strip=symbols" cargo build --release -p piedmont-sample --lib --target wasm32-unknown-unknown --target-dir "$CARGO_TARGET_DIR/wasm-plain" -j "${JOBS:-16}"
+RUSTFLAGS="-C strip=symbols" cargo rustc --release -p piedmont-hover --lib --crate-type cdylib --target wasm32-unknown-unknown --target-dir "$CARGO_TARGET_DIR/wasm-plain" -j "${JOBS:-16}"
 cp "$CARGO_TARGET_DIR/wasm-plain/wasm32-unknown-unknown/release/piedmont_sample.wasm" "$OUT/sample.wasm"
 cp "$CARGO_TARGET_DIR/wasm-plain/wasm32-unknown-unknown/release/piedmont_hover.wasm" "$OUT/hover.wasm"
 cargo build --release -p piedmont-guest --example governor --target wasm32-unknown-unknown --target-dir "$CARGO_TARGET_DIR/wasm-plain" -j "${JOBS:-16}"

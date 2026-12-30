@@ -7,7 +7,9 @@ license.workspace = true
 publish.workspace = true
 
 [lib]
-crate-type = ["rlib", "cdylib"]
+# (the worklet's module: `cargo rustc --crate-type cdylib`, tools/build-web.sh. Written here, cargo gives the library one name for
+# all builds, and a game that aborts and a test that unwinds take each other's)
+crate-type = ["rlib"]
 
 [features]
 # the functions a page's audio worklet calls (src/worklet.rs)

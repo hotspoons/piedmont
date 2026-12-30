@@ -133,12 +133,17 @@ fn a_long_press_takes_the_player_there_with_what_they_are_in() {
     assert!(went && far < 260.0 && steady(&g));
     let (went, far, at) = hop(&mut g, [-1798.0, -2126.0]);
     assert!(went && far < 260.0 && steady(&g) && at[1] - g.world.ground(at[0], at[2]).unwrap() > 3.0, "{at:?}");
-    // nowhere: they are where they were
+    // beyond what a game allows: they are where they were
+    g.world.rules.bounds = Some([-5000.0, -5000.0, 5000.0, 5000.0]);
     let (went, _, now) = hop(&mut g, [90_000.0, 0.0]);
     assert!(!went && (now[0] - at[0]).hypot(now[2] - at[2]) < 3.0);
+    g.world.rules.bounds = None;
     // from the free camera, and on foot
     g.world.set_mode("walk-third", None).unwrap();
     g.world.fly = Some(piedmont::engine::fly::Fly::from([at[0], at[1] + 50.0, at[2]], at));
     let (went, far, at) = hop(&mut g, [900.0, -1500.0]);
+    assert!(went && far < 40.0 && (at[1] - g.world.ground(at[0], at[2]).unwrap()).abs() < 1.5, "{at:?}");
+    // where no game says so the world has no edge: far beyond the map there is ground too
+    let (went, far, at) = hop(&mut g, [90_000.0, 0.0]);
     assert!(went && far < 40.0 && (at[1] - g.world.ground(at[0], at[2]).unwrap()).abs() < 1.5, "{at:?}");
 }

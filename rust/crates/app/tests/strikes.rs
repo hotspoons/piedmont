@@ -47,7 +47,7 @@ fn a_helicopter_hits_what_it_fires_at() {
     let mid = g.world.here();
     let mut calm = Times::default();
     let mut busy = Times::default();
-    let (mut bad, mut shots) = (vec![], 0);
+    let (mut bad, mut shots, mut parked) = (vec![], 0, 0);
     for (high, back) in [(60.0, 110.0), (150.0, 160.0), (300.0, 260.0)] {
         let at = [mid[0], mid[1] + high, mid[2] + back];
         g.world.set_mode("helicopter", Some(From { at, yaw: 0.0, vel: [0.0; 3], exact: true })).unwrap();
@@ -85,14 +85,22 @@ fn a_helicopter_hits_what_it_fires_at() {
             let landed = fire(&mut g, at, [q.at[0] + q.yaw.cos() * far, q.at[1] + 0.5, q.at[2] + q.yaw.sin() * far], &mut busy);
             if !g.world.arms.flung.iter().any(|f| f.i == i) { bad.push(format!("a car at {v:.1} m/s from {high} m up, {:.0?}: it went off at {landed:.1?}", q.at)) }
         } else { println!("no traffic near") }
-        let car = g.world.parked(mid[0], mid[2], 250.0).next().cloned();
-        if let Some(c) = car {
+        // one that is parked, from where nothing stands between: no house, and no tree or pole that is as high as the missile flies there
+        let site = g.world.site.as_ref().unwrap();
+        let free = |c: V, at: V| {
+            let (d, n) = ([0, 1, 2].map(|k| at[k] - c[k]), (high as usize + back as usize) / 2);
+            let near: Vec<Post> = site.tiles.values().filter_map(|t| t.posts.get()).flat_map(|p| p.all()).filter(|p| (p.at[0] - c[0]).hypot(p.at[1] - c[2]) < 90.0).copied().collect();
+            (2..n).map(|i| i as f64 / n as f64).map(|t| [c[0] + d[0] * t, c[1] + 0.6 + d[1] * t, c[2] + d[2] * t]).take_while(|q| q[1] - c[1] < 40.0).all(|q| !site.inside(q[0], q[2], 2.5) && !near.iter().any(|p| (p.at[0] - q[0]).hypot(p.at[1] - q[2]) < p.r + p.run[0].hypot(p.run[1]) + 2.0 && q[1] < p.y + p.high + 1.0))
+        };
+        let car = g.world.parked(mid[0], mid[2], 250.0).find_map(|c| (0..16).map(|k| (f64::from(k) * std::f64::consts::TAU / 16.0).sin_cos()).map(|(s, o)| [c.at[0] + s * back, c.at[1] + high, c.at[2] + o * back]).find(|at| free(c.at, *at)).map(|at| (c.clone(), at)));
+        if let Some((c, at)) = car {
             shots += 1;
+            parked += 1;
             let landed = fire(&mut g, at, [c.at[0], c.at[1] + 0.6, c.at[2]], &mut busy);
             for _ in 0..60 { hang(&mut g, at); g.frame(DT); }
             if !g.world.standing.loose.contains_key(&c.key()) { bad.push(format!("a parked car {:.0?} from {high} m up: it went off at {landed:.1?}", c.at)) }
-        } else { println!("no parked car near") }
+        } else { println!("no parked car near that one can see from there") }
     }
     println!("{shots} shots; ms of the game a picture, hovering: {:?}; with a missile on its way: {:?}", calm.say(), busy.say());
-    assert!(shots >= 8 && bad.is_empty(), "{shots} shots, {}", bad.join("\n"));
+    assert!(shots >= 8 && parked > 0 && bad.is_empty(), "{shots} shots, {parked} of them at parked cars, {}", bad.join("\n"));
 }

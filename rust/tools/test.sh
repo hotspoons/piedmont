@@ -32,7 +32,13 @@ if { git diff --name-only --relative "$FROM" -- crates; git ls-files -o --exclud
 fi
 # (what is handed out has no brand's logo in it)
 python3 ../bake/tests/test_pack_map.py -q
-case " $WHAT " in *" all "*) exec cargo nextest run -j "${JOBS:-16}" --build-jobs "${JOBS:-16}" "$@" ;; esac
+# (4 and 101 are nextest's and cargo's; what a run was that ended is said in its last line)
+tests() {
+  R=0; cargo nextest run --no-tests=fail "$@" || R=$?
+  case $R in 0) echo "test.sh: passed" ;; 100) echo "test.sh: FAILED, a test failed" ;; 101) echo "test.sh: FAILED, it does not compile" ;; 4) echo "test.sh: FAILED, not one test was run" ;; *) echo "test.sh: FAILED, the run ended with $R" ;; esac
+  exit $R
+}
+case " $WHAT " in *" all "*) tests -j "${JOBS:-16}" --build-jobs "${JOBS:-16}" "$@" ;; esac
 E=
 for c in $WHAT; do n=$(sed -n 's/^name = "\(.*\)"/\1/p' "crates/$c/Cargo.toml" | head -1); E="$E${E:+ | }rdeps(=$n)"; done
-exec cargo nextest run -j "${JOBS:-16}" --build-jobs "${JOBS:-16}" -E "$E" "$@"
+tests -j "${JOBS:-16}" --build-jobs "${JOBS:-16}" -E "$E" "$@"

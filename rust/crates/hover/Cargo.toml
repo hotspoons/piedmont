@@ -7,7 +7,8 @@ publish.workspace = true
 description = "The sample extension: the car's springs, tyres and engine replaced by a hovercraft's, as a WebAssembly module and as Rust compiled in"
 
 [lib]
-crate-type = ["cdylib", "rlib"]
+# (its module: `cargo rustc --crate-type cdylib`, tools/build-wasm.sh; why it is not written here: crates/mixer/Cargo.toml)
+crate-type = ["rlib"]
 
 [dependencies]
 piedmont-guest = { path = "../guest" }
