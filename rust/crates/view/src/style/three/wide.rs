@@ -33,7 +33,8 @@ pub(super) fn page(p: &mut Page, f: &Face, m: &mut Motion, hand: f32) {
     let x0 = if vehicles { 300.0 } else { 236.0 };
     let wide = long[k] + (long[(k + 1).min(long.len() - 1)] - long[k]) * pos.fract();
     for (n, s) in words.iter().enumerate() {
-        let x = x0 + from[n] - begins + if vehicles && n as f32 > pos { 0.0 } else if vehicles && (n as f32) < pos { -190.0 } else { 0.0 };
+        // (those before it leave room for its picture)
+        let x = x0 + from[n] - begins - (pos - n as f32).clamp(0.0, 1.0) * if vehicles { 190.0 } else { 130.0 };
         if x > w || x + long[n] < 0.0 { continue }
         let on = n == first;
         p.say(x, foot, s, em, TALL, if on { WHITE } else { WHITE.of(0.26) });

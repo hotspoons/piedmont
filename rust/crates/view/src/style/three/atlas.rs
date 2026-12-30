@@ -61,8 +61,11 @@ fn scale(p: &mut Page) {
 fn pin(p: &mut Page, x: f32, y: f32, sign: Option<char>, k: f32) {
     p.draw([x - 34.0 * k, y - 11.0 * k, 68.0 * k, 24.0 * k], BLACK.of(0.45), How { round: 12.0 * k, soft: 13.0 * k, ..How::default() });
     let top = y - 86.0 * k;
-    // (its point: two halves that lean to each other)
-    for i in 0..26 { let t = i as f32 / 26.0; let r = 31.0 * k * (1.0 - t).powf(0.8); p.fill([x - r, top + 18.0 * k + t * 68.0 * k, 2.0 * r, 68.0 * k / 26.0 + 0.8], RED) }
+    // (its point, whose sides go on from the round without a corner)
+    let (r, from) = (36.7 * k, top + 20.5 * k);
+    let (high, n) = (y - from, (24.0 * k) as usize);
+    for i in 0..n { let t = i as f32 / n as f32; let r = r * (1.0 - t - 1.0 / n as f32) - 1.0; if r > 0.0 { p.fill([x - r, from + t * high, 2.0 * r, high / n as f32 + 0.7], RED) } }
+    for s in [-1.0, 1.0] { let w = 5.0 * k; p.draw([x + s * (r / 2.0 - w / 2.0) - w / 2.0, from, w, high], RED, How { lean: s * r, ..How::default() }) }
     p.disc(x, top, 42.0 * k, RED);
     p.disc(x, top, 34.0 * k, PAPER);
     if let Some(c) = sign { p.sign(x, top, c, 44.0 * k, INK) }
@@ -75,11 +78,11 @@ fn road(p: &mut Page, f: &Face, m: &mut Motion, hand: f32, side: f32) {
     let (top, foot) = (196.0, 796.0);
     let n = f.nav.len();
     // (there is more room about the one in hand)
-    let much = |i: f32| { let d = (i - hand).abs(); (1.0 - d / 1.4).max(0.0) };
-    let sum: f32 = (0..n).map(|i| 1.0 + 0.75 * much(i as f32)).sum();
+    let much = |i: f32| { let d = (i - hand).abs(); (1.0 - d / 1.2).max(0.0) };
+    let sum: f32 = (0..n).map(|i| 1.0 + 1.25 * much(i as f32)).sum();
     let step = (foot - top) / sum;
     let mut y = top;
-    let places: Vec<f32> = (0..n).map(|i| { let h = step * (1.0 + 0.75 * much(i as f32)); let at = y + h / 2.0; y += h; at }).collect();
+    let places: Vec<f32> = (0..n).map(|i| { let h = step * (1.0 + 1.25 * much(i as f32)); let at = y + h / 2.0; y += h; at }).collect();
     let k = (hand.floor() as usize).min(n - 1);
     let here = places[k] + (places[(k + 1).min(n - 1)] - places[k]) * hand.fract();
     const X: f32 = 88.0;
@@ -101,7 +104,7 @@ fn road(p: &mut Page, f: &Face, m: &mut Motion, hand: f32, side: f32) {
     p.disc(X, here, 22.5, PAPER);
     p.disc(X, here, 20.5, RED);
     if let Some(c) = p.of(&f.nav[f.at]) { p.sign(X, here, c, 25.0, PAPER) }
-    if let Some(i) = f.nav.get(f.at).filter(|i| !i.value.is_empty()) { p.say(142.0, here + 45.0, &i.value, 17.0, READ, BROWN); }
+    if let Some(i) = f.nav.get(f.at).filter(|i| !i.value.is_empty()) { p.say(143.0, here + 40.0, &i.value, 17.0, READ, BROWN); }
 }
 /// the vehicles, as a map explains its signs
 fn key(p: &mut Page, f: &Face, m: &mut Motion, side: f32) {
@@ -119,7 +122,7 @@ fn key(p: &mut Page, f: &Face, m: &mut Motion, side: f32) {
             if y + step * (1.4 + rows.len().min(3) as f32) > room { c += 1; y = 0.0 }
             out.push((g, None, c as f32, y));
             y += step * 1.4;
-            for r in rows { if y + step > room + 0.5 { c += 1; y = 0.0 } out.push((g, Some(*r), c as f32, y)); y += step }
+            for r in rows { if y + step > room + 0.5 { c += 1; y = step * 1.4 } out.push((g, Some(*r), c as f32, y)); y += step }
         }
         (c < COLUMNS).then_some(out)
     };
@@ -133,8 +136,8 @@ fn key(p: &mut Page, f: &Face, m: &mut Motion, side: f32) {
         let (i, mid, on) = (&pane.rows[r], y + step / 2.0, r == row);
         p.zone(m, [x, y, w, step], Hit::Row(r));
         if on {
-            p.draw([x - 14.0, mid - step * 0.62 + 5.0, w + 24.0, step * 1.24 + 6.0], BLACK.of(0.35), How { round: 12.0, soft: 14.0, ..How::default() });
-            p.draw([x - 10.0, mid - step * 0.62, w + 16.0, step * 1.24], RED, How { round: 7.0, ..How::default() })
+            p.draw([x - 14.0, mid - step * 0.56 + 5.0, w + 24.0, step * 1.12 + 6.0], BLACK.of(0.35), How { round: 12.0, soft: 14.0, ..How::default() });
+            p.draw([x - 10.0, mid - step * 0.56, w + 16.0, step * 1.12], RED, How { round: 7.0, ..How::default() })
         }
         if let Some(c) = i.pic { p.sign(x + step * 0.42, mid, c, step * if on { 0.86 } else { 0.74 }, if on { PAPER } else { INK }) }
         let from = x + step * 1.02;

@@ -131,9 +131,12 @@ pub fn take(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &mut World, atlas: &mut At
     let mut all = vec![solid(&seen_from(g, s, sun, w, wide, size)?)];
     let close = solid(&seen_from(g, s, sun, w, near, size)?);
     // the vehicle, in a world with nothing in it
-    let mut game = Game::new(Start { vehicle: vehicle.into(), traffic: 0, ..Start::default() }, None)?;
-    game.ready(true)?;
-    for _ in 0..50 { game.frame(1.0 / 60.0); }
+    let mut game = Game::new(Start { traffic: 0, ..Start::default() }, None)?;
+    let v = &mut game.world;
+    // (what cannot be without water or a road is shown by its sign alone)
+    let there = if v.library.is_car(vehicle) { v.enter(vehicle, None).map(|()| v.place(0.0, 0.0, 0.0)) } else { v.set_mode(vehicle, None) };
+    if let Err(e) = &there { println!("no picture of {vehicle}: {e}") }
+    for _ in 0..if v.car.is_some() { 40 } else { 2 } { game.frame(1.0 / 60.0); }
     let empty = studio.get_or_insert_with(|| Scene::new(g, COLOR, &crate::stuff()));
     let v = &mut game.world;
     v.set_time("10:00");
@@ -142,11 +145,17 @@ pub fn take(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &mut World, atlas: &mut At
     // (as near as it can be with all of it in the picture)
     let small = [size[0] / 8, size[1] / 8];
     let mut far = 3.0;
-    let look = loop { let l = from(far); let b = bounds(&cover(v, l, small), small); if far > 90.0 || (b[0] > 0.03 && b[1] > 0.03 && b[2] < 0.97 && b[3] < 0.97 && b[2] > b[0]) { break l } far *= 1.12 };
+    let look = loop { let l = from(far); let b = bounds(&cover(v, l, small), small); if things(v).is_empty() || far > 90.0 || (b[0] > 0.03 && b[1] > 0.03 && b[2] < 0.97 && b[3] < 0.97 && b[2] > b[0]) { break l } far *= 1.12 };
     let rgb = seen_from(g, empty, &mut Sun::default(), v, look, size)?;
     let cut = cover(v, look, size);
     out.bounds = bounds(&cut, size).map(|v| v as f32);
-    let car: Vec<u8> = rgb.chunks_exact(3).zip(&cut).flat_map(|(p, a)| [p[0], p[1], p[2], *a]).collect();
+    // (an open sky is pale light for a room: its colours are a little deeper there)
+    let car: Vec<u8> = rgb.chunks_exact(3).zip(&cut).flat_map(|(p, a)| {
+        let c = [p[0], p[1], p[2]].map(|v| (f32::from(v) / 255.0).powf(1.3));
+        let grey = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+        let [r, g, b] = c.map(|v| ((grey + (v - grey) * 1.35).clamp(0.0, 1.0) * 255.0) as u8);
+        [r, g, b, *a]
+    }).collect();
     out.paint = paint(&car);
     all.push(car);
     // the map, which is on paper for this
@@ -161,11 +170,11 @@ pub fn take(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &mut World, atlas: &mut At
         out.metre = scale as f32 * 0.9;
         all.push(solid(&shoot(g, s, sun, w, size, 1)?));
         atlas.paper = false;
-        if !was { atlas.show(w, false) }
+        if !was { atlas.show(w, false); s.chart.hide() }
         w.paused = paused
     } else { all.push(vec![0; (size[0] * size[1] * 4) as usize]) }
     all.push(close);
-    out.have = [true, true, w.site.is_some(), true];
+    out.have = [true, out.bounds[2] > out.bounds[0], w.site.is_some(), true];
     s.pictures(g, &all.into_iter().map(|p| sizes(size, p)).collect::<Vec<_>>());
     Ok(out)
 }

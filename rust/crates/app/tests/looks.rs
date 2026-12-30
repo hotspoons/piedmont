@@ -1,6 +1,6 @@
 //! Pictures of the three looks of the menu, its first page and that of the vehicles, by the game itself on a real map:
 //!   VK_DRIVER_FILES=<lvp_icd.json> PIEDMONT_MAP=<a folder> PIEDMONT_SHOTS=<another> cargo test -p piedmont --test looks -- --ignored --nocapture
-//! PIEDMONT_AT=east,north PIEDMONT_HOUR=17:30 PIEDMONT_PICK=<the vehicle in hand> PIEDMONT_ONLY=atlas,garage PIEDMONT_SIZE=1280x720 PIEDMONT_DRIVE=<s at the throttle>
+//! PIEDMONT_AT=east,north PIEDMONT_HOUR=17:30 PIEDMONT_PICK=<the vehicle in hand, one for each look> PIEDMONT_ONLY=atlas,garage PIEDMONT_SIZE=1280x720 PIEDMONT_DRIVE=<s at the throttle>
 use piedmont::{engine::{input::Pad, weather::Choice, Game, Start}, gpu};
 use piedmont_os::{Disk, Place};
 use piedmont_render::{Scene, COLOR};
@@ -37,17 +37,18 @@ fn three_looks() {
     (m.full, m.clock) = (Some(false), Some((|| 1_792_000_000_000.0) as fn() -> f64));
     let (canvas, mut studio) = (gpu.canvas(size), None);
     let view = canvas.create_view(&Default::default());
-    let (only, pick) = (env("PIEDMONT_ONLY", ""), env("PIEDMONT_PICK", "drive"));
+    let (only, picks) = (env("PIEDMONT_ONLY", ""), env("PIEDMONT_PICK", "helicopter,jet,drive"));
     for (look, name) in STYLES.iter().enumerate().skip(1) {
         let name = name.replace(' ', "-");
         if !only.is_empty() && !only.split(',').any(|o| o == name) { continue }
         m.now.style = look;
+        let pick = picks.split(',').nth(look - 1).or(picks.split(',').next()).unwrap();
         m.show(&mut g.world, true);
         for vehicles in [false, true] {
             let key = |g: &mut Game, m: &mut Menu, code: &str| { m.key(&mut g.world, code, false); };
             // to the line of the vehicles, and to the one that was asked for on their page
             while !m.reads(&g.world).starts_with("Vehicles") { key(&mut g, &mut m, "ArrowDown") }
-            if vehicles { key(&mut g, &mut m, "Enter"); for _ in 0..200 { if m.shows() == Some(pick.as_str()) { break } key(&mut g, &mut m, "ArrowDown") } }
+            if vehicles { key(&mut g, &mut m, "Enter"); for _ in 0..200 { if m.shows() == Some(pick) { break } key(&mut g, &mut m, "ArrowDown") } }
             let id = m.shows().unwrap().to_string();
             m.prints = still::take(&gpu, &mut s, &mut sun, &mut g.world, &mut atlas, &mut studio, &id, size).unwrap();
             for _ in 0..3 {
