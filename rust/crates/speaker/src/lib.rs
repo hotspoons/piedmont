@@ -205,6 +205,11 @@ impl Tape {
             self.all.extend((0..BLOCK).map(|i| [o[0][i], o[1][i]]));
         }
     }
+    /// how loud the last `s` seconds were, both sides together: the root of the mean square
+    pub fn loud(&self, s: f64) -> f64 {
+        let v = &self.all[self.all.len().saturating_sub((s * f64::from(RATE)) as usize)..];
+        (v.iter().flatten().map(|v| f64::from(*v).powi(2)).sum::<f64>() / (v.len() * 2).max(1) as f64).sqrt()
+    }
     /// a WAV of 16 bits
     pub fn write(&self, to: &Path) -> Result<String, String> {
         let n = self.all.len() as u32 * 4;
