@@ -426,6 +426,9 @@ fn leaves_on(s: &Species, day: f64, shift: [f64; 2], holds: bool) -> (f64, [u32;
     if late > bare { ramp = blend(ramp, WINTER, (late - bare) / 20.0) }
     (1.0 - (1.0 - keep) * smooth((late - peak + 9.0) / (bare - peak + 9.0)), ramp)
 }
+/// How full of fallen leaves the floor of a wood is on a day, over what always lies there (0, in high summer) to all over (1): they come down as the crowns of `leaves_on` go
+/// bare, lie all winter, and rot and are trodden in from March into June.
+pub fn lying(day: f64) -> f64 { if day < 200.0 { 1.0 - smooth((day - 60.0) / 110.0) } else { smooth((day - 280.0) / 46.0) } }
 /// The catalogue's leaves were picked off sunlit photographs and hold the sun already: this brings a green to what a leaf sends back (`leafTone`).
 fn tone(c: [f64; 3]) -> [f64; 3] {
     let light = c.map(|v| { let v = v / 255.0; if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } });
@@ -450,6 +453,16 @@ mod seasons {
     /// days of the year at the end of each month
     const ENDS: [f64; 12] = [30., 58., 89., 119., 150., 180., 211., 242., 272., 303., 331., 364.];
     fn all() -> impl Iterator<Item = &'static Species> { (0..SPECIES.len() + small::ALL.len()).map(of) }
+    #[test]
+    fn what_falls_in_autumn_lies_all_winter() {
+        let all: Vec<f64> = (0..365).map(|d| lying(f64::from(d))).collect();
+        assert!(all[326..].iter().chain(&all[..=60]).all(|v| *v == 1.0) && all[170..=280].iter().all(|v| *v == 0.0));
+        assert!(all[60..200].windows(2).all(|w| w[1] <= w[0]) && all[200..].windows(2).all(|w| w[1] >= w[0]));
+        // no more lies there than has come down
+        for d in 200..365 { let most = all_bare(d as f64); assert!(all[d] <= most + 0.15, "day {d}: {} lies and {most} is down", all[d]) }
+    }
+    /// the share of all leaves that has come down by a day in autumn
+    fn all_bare(day: f64) -> f64 { let s: Vec<_> = (0..SPECIES.len()).map(of).filter(|s| !s.evergreen).map(|s| 1.0 - leaves_on(s, day, [0.0; 2], false).0).collect(); s.iter().sum::<f64>() / s.len() as f64 }
     #[test]
     fn a_wood_is_bare_from_late_november_to_early_april() {
         for s in all().filter(|s| !s.evergreen) {
