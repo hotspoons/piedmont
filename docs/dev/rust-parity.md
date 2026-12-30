@@ -14,7 +14,7 @@ The order of the work, who has what, and what must land in both versions: [rust-
 |---|---|
 | Makers, step 2 ([makers.md](makers.md)): vehicles, then trees, signs and poles (step 1, houses and rooms, is there for native Rust); then loading and memory of large maps | `look/rust` |
 | The map and routes; then things that break; then weapons | `look/rust-people` |
-| What stands about a place: walls by class of building, upkeep; then undergrowth, shrubs, crops, litter; then rocks, retaining walls, guard rails, masts, more road signs | `look/rust-places` |
+| What stands about a place: surveyed street trees; then rocks, retaining walls, guard rails, masts, more road signs | `look/rust-places` |
 | Ray traced renderer, off unless chosen: reflections, lamps, insides (`ray-tracing.md`) | `look/rust-rays` |
 
 ## Parts that can be given away
@@ -24,7 +24,7 @@ Each is nearly alone in its files.
 | | Size | Touches |
 |---|---|---|
 | The picture of a fist or a blow of one's own on foot | L | `engine/arms.rs`, `view/figures/` |
-| Undergrowth, tufts, shrubs at houses, crops, strays | L | new `view/under.rs`, `render/grove.rs`, `view/trees/species.rs` |
+| Low plants and litter in the ray tracer (`Piece.low`, `Piece.litter`): it draws neither | M | `rays/world.rs` |
 | Air traffic | L | new `engine/flights.rs`, new `view/flights.rs`, `render/things.rs` |
 | Real weather | M | new `engine/weather/real.rs`, `engine/weather/mod.rs`; needs a rule for asking outside services |
 | Stunts | L | new `engine/stunts.rs`, `engine/car.rs`, new `view/stunts.rs` |
@@ -42,6 +42,7 @@ Each is nearly alone in its files.
 | Look round the car and back | `session/looksettle.ts`, `move/chaselook.ts` | There | | |
 | View widens with speed, trembles | `move/speedfeel.ts` | Partly: no trembling | S | `engine/camera.rs` |
 | Free camera, and the beacon over your car | `move/fly.ts`, `world/beacon.ts` | Partly: the free camera; no beacon | S | `engine/rides.rs` |
+| Views in the air | `modes/player.ts` | Other than the web, by the owner's wish: aeroplanes and helicopters have the view locked to them and the first person, and no third; what hovers or flaps, a person with wings and a saucer have all three. `camera.views` in a vehicle's file says otherwise, so a game can. The web does not read it | | `engine/modes/row.rs`, `engine/rides.rs` |
 | First person in the car | `game/vehicle/car.ts` | There: dash, pillars, edge of the roof, a wheel that turns, on the left at the height the web has. Not: hands, mirrors | | `engine/camera.rs`, `view/figures/` |
 | Search for an address | `move/search.ts` | Partly, on the whole map (`/`): streets, places, water and houses by name, out of the map's own files; the mark goes there, and one can be there at once. A house's number is found where a map has it, and the bake leaves it out so far. Of a large map only the squares round the player are read, and of the rest the greater roads. Not with a pad | M | `view/map/find.rs`, `view/map/card.rs` |
 
@@ -50,11 +51,12 @@ Each is nearly alone in its files.
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
 | Letters of the HUD | page fonts | There: IBM Plex Sans, drawn dot for dot; no kerning | | `view/letters.rs`, `view/hud.rs`, `view/menu.rs` |
-| Escape menu | `ui/gamemenu.ts`, `ui/menuview.ts` | Partly, on five pages: map, game and beginning it again, vehicle, giving up a race; weather, puddles, hour, real clock, season, day, month and year; detail, the rate to hold, reflections of water, upkeep, five layers; sound by family and of the menus, mute; rumble; full screen (native), units, what stands round the small map; keys. Not: levels, style, hills, the page's other layers; reflections in glass and paint are not a choice | L | `view/menu.rs`, `app/window.rs`, `web/lib.rs` |
+| The look of menus, panels and prompts | `ui/tokens.css`, `ui/game.css` | There, in one place (`view/style.rs`): colours, sizes, boards, keys, switches, sliders; a point grows with the picture, so it reads from 1280 x 720 to 3840 x 2160. The world behind the menu is darker and not blurred, which would cost with every picture | | `view/style.rs`, `render/shaders/rect.wgsl` |
+| Escape menu | `ui/gamemenu.ts`, `ui/menuview.ts` | Partly, a list on the left and a page on the right as on the web: maps, games and beginning one again, vehicles, stunts, giving up a race; weather, puddles, hour, real clock, season, day, month and year; detail, the rate to hold, reflections of water, upkeep, five layers; sound by family and of the menus, mute; rumble; full screen (native), units, what stands round the small map; keys. Not: levels, style, hills, the page's other layers; reflections in glass and paint are not a choice | L | `view/menu.rs`, `app/window.rs`, `web/lib.rs` |
 | HUD: speed, gear, street, height, heading, health, goals, waypoint | `ui/gamehud.ts` | Partly: health and breath on the lower edge of the small map, spells and what is in the hand in words and not as pictures; the name of the vehicle stands where the web has its picture; feet and miles only | S | `view/hud.rs` |
 | Pictures for modes, spells, weapons | `ui/gamepics.ts`, `ui/gameicons.ts` | Missing | M | `view/hud.rs`, `render/post.rs` |
 | Name of the vehicle and the ones next to it; one line of help | `ui/modename.ts`, `ui/modehints.ts` | Partly: its name | S | `view/hud.rs`, `engine/rides.rs` |
-| A game's own menu | `ui/programmenuview.ts` | Partly: it is worked with keys, pad and mouse; the drawing is lines of text | S | `view/hud.rs` |
+| A game's own menu | `ui/programmenuview.ts` | There: worked with keys, pad and mouse, drawn as the menu is | | `view/hud.rs` |
 | Finish screen on a turntable | `ui/finishscreen.ts` | Missing | M | new `view/finish.rs` |
 | Menu bar on macOS, About | none | There: about, hide, quit; full screen; minimize, zoom, close. Nobody has seen it on a Mac yet | | `app/mac.rs` |
 | Menu sounds | `ui/uisound.ts` | Partly: another row, a choice, the menu opened and shut, the end of a game or a race, with a volume of their own. How a game ended is only told in words, so there are no other notes for a lost one | S | `sound/sfx.rs`, `view/menu.rs`, `mixer/lib.rs` |
@@ -86,7 +88,7 @@ Each is nearly alone in its files.
 | Get in and out, horses, motorcycles, aircraft; traffic cars | `modes/rides.ts` | There | | |
 | Put the driver out, their gear stays in the car | `modes/gear.ts` | Missing | M | `engine/rides.rs`, `engine/people.rs` |
 | Things left standing can be knocked over | `modes/knock.ts`, `vehicle/stoodcars.ts` | There: whatever the player got off or a level put there has its own weight once something heavy, a blast or a burst reaches it; an animal gets up again, a bicycle lies until somebody gets on, a boat drifts off, a car rolls and is parked where it stops | - | `engine/knock.rs` |
-| Boats at the shores | `modes/moorings.ts` | Missing | S | `engine/rides.rs`, `engine/water.rs` |
+| Boats at the shores | `modes/moorings.ts` | There: by the same rule and numbers, each square's boats from its own number; which boats, and how many of each, from `places.moored` of the vehicle files. `Moorings::many` is `MOORED_BOATS`, not yet a row of the tuning panel. A picture does so many questions for water, not so many ms | | `engine/moorings.rs` |
 | Wake and spray | `modes/wake.ts` | There | – | `engine/wake.rs` (where the boat was, and its drops), `view/wake.rs`, `shaders/wash.wgsl`: the waves and the foam are part of the water, not a strip over it. Not yet: other boats do not rock in it, and it does not turn back from a bank |
 | Boats ride the drawn waves | `visuals/waterReflect.ts` | There: one list of waves (`engine/waves.rs`) for what is drawn and what floats | | |
 
@@ -151,7 +153,7 @@ Each is nearly alone in its files.
 | Street lamps, lamps of car parks | `world/roadside.ts`, `lotlamps.ts` | There | | |
 | Power lines | `world/power.ts` | There | | |
 | Radio masts | `world/masts.ts` | Missing | S | `view/pylon.rs` |
-| Litter, weeds at a wall's foot | `world/litter.ts`, `strays.ts` | Missing | M | see undergrowth |
+| Litter, weeds at the foot of walls, fences, rails and poles and round car parks | `world/litter.ts`, `strays.ts` | There. The menu's upkeep changes how much litter lies, at once; not how many weeds stand | | `view/litter.rs`, `view/under.rs` |
 | Assets the editor placed, fixtures | `world/placements.ts`, `game/world/fixtures.ts` | Missing | L | needs `.glb` |
 
 ## Houses
@@ -174,7 +176,7 @@ Each is nearly alone in its files.
 | Trees that were surveyed, pits in the paving | `world/streettrees.ts`, `treepits.ts` | Missing: from the canopy only | S | `view/trees/mod.rs`, `engine/stand.rs` |
 | When it is green there | `flora/greenness.ts` | There: a map's `greenness.json` moves the grass, the ground's tint and the days its trees come into leaf and drop it, each by how the place differs from the one they were drawn for. Not: the leaves on the ground | | `engine/green.rs`, `view/light/mod.rs`, `view/trees/`. Read once; no cost after |
 | Grass blades, fallen leaves | `flora/sward.ts`, `turf.ts` | There | | |
-| Tufts, undergrowth, shrubs at houses, crops | `flora/tufts.ts`, `undergrowth.ts`, `world/beds.ts`, `crops.ts` | Missing | L | see above |
+| Tufts, undergrowth, shrubs at houses, crops | `flora/tufts.ts`, `undergrowth.ts`, `world/beds.ts`, `crops.ts` | There. Corn and soy stand plant by plant and by the day of the year (sown, high, dry, stubble); wheat and hay are long grass; a pumpkin field is a soy field. Not yet: orchards, nurseries, asters, bramble | S | `view/under.rs`, `view/trees/small.rs` |
 
 ## Sky, light, weather, picture
 
@@ -213,7 +215,7 @@ Each is nearly alone in its files.
 |---|---|---|---|---|
 | Games in TypeScript, unchanged | `session/program.ts` | Partly: the API answers, and looks, hour, weather, hiding and the free camera do what they do in the page. A look changes the 16 numbers of the light this engine has, weather, season and the clock's speed; its other knobs are left alone. The clocks of the United States have their summer time, elsewhere it is the hour by the sun. Blasts, the weapons' numbers and hits on the traffic do what they do there (`engine/hits.rs`: a swerve, a knock, a launch), and a game hears of each. Lamplighters, scuffle and sprint, played to the end by one hand in both (`rust/tools/play-games.mjs`, `played_to_the_end`), say the same and end with the same score. Not: `api.upkeep`, `audio`, `models`, `placed`, `ui.mode`, `ui.settings` and `ui.hud` | M | `engine/looks.rs`, `script/lib.rs`, `rust/script/native.ts` |
 | Choosing a game from the menu | `session/builtin.ts` | There: `rust/tools/games.json`; the page keeps it in its address | | `view/menu.rs`, `app/window.rs`, `web/main.ts` |
-| Levels: start points, goals, zones, people, pick-ups, looks | `game/world/level.ts`, `points.ts`, `session/ecsconfig.ts`, `objectives.ts` | Partly: `World::open_level` takes the web's document and says what it did and what it could not: vehicle, look, hour, weather, season, traffic, points and zones, where one begins (drive, walk, fly), and here also a `finish`. A map's `points.json` is read: it opens at its home, and vehicles stand at their points. One level comes with the engine, "Home through the rush hour" in the menu, made by rule on any map with two named streets (`level::evening`). Leaving it puts points, zones and cars back, not hour and weather, as in the web. Not: people and pick-ups (`ecs`), hunts, stages one after another, `program`, `scenario`, `bindings`, placements, upkeep; a level from a file cannot be chosen in the menu | L | `engine/level.rs`, `engine/points.rs`, `script/lib.rs` |
+| Levels: start points, goals, zones, people, pick-ups, looks | `game/world/level.ts`, `points.ts`, `session/ecsconfig.ts`, `objectives.ts` | Partly: `World::open_level` takes the web's document and says what it did and what it could not: vehicle, look, hour, weather, season, traffic, points and zones, where one begins (drive, walk, fly), and here also a `finish`. A map's `points.json` is read: it opens at its home, and vehicles stand at their points. Hunts (`hunt`: places to be found in any order or in turn, with the web's hints, on the board and as pins on the map), a time limit (`limit_s`) and stages (`next`, and `onFail` when it is lost) are the engine's own; in the web a game brings them. Two levels come with the engine and are in the menu, each made by rule on the map that is open: "Home through the rush hour" (`level::evening`, wherever there are two named streets) and "A few errands" (`level::errands`, up to six shops, followed by the way home). Both go only where the streets of the traffic lead there and back (`engine/legs.rs`); a map in pieces, such as columbia-md, says that there is nothing here. Leaving a level puts points, zones and cars back, and, unlike the web, the hour, weather and light the player had. A car that has stood for 80 s out of sight goes home, or a full junction never empties. Not: people and pick-ups (`ecs`), `program`, `scenario`, `bindings`, placements, upkeep; a level from a file cannot be chosen in the menu | L | `engine/level.rs`, `engine/hunt.rs`, `engine/points.rs`, `script/lib.rs` |
 | Detail levels, and a governor that holds the frame rate | `session/detail.ts`, `governor.ts` | Partly: four levels, and a rate to hold (30, 60, 120 or none). What costs most and is seen least gives a little at a time, comes back when there is room, and the menu says what is less just now. It turns clouds, grass, trees, things by the road, lamps and water; not the picture's size or the shadows, which have no number to turn yet, and nothing while rays draw. How much each saves on a real card is not measured (`what_it_saves` in `app/tests/tuning.rs`) | M | `view/govern.rs`, `view/menu.rs` |
 
 ## Worlds that touch

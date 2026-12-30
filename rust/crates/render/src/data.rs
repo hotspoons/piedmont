@@ -51,7 +51,7 @@ pub struct Wave { pub at: [f32; 3], pub own: [f32; 4], pub uv: [f32; 2] }
 /// A piece of the ground and what stands on it. `photo`: none keeps the one it has; `cover`: what
 /// grows there (shaders/ground.wgsl), none where nobody knows, which is right for what is never seen near by.
 #[derive(Default)]
-pub struct Piece { /** each building on it by its middle's bits, and which of `houses` are its corners */ pub stood: Vec<([u64; 2], [u32; 2])>, pub lamps: Vec<Lamp>, /** what stands about and is drawn near by */ pub props: Vec<Thing>, pub ground: Vec<Corner>, pub idx: Vec<u32>, /** the same number for the same `idx`: most of the ground is one grid */ pub grid: u64, pub houses: Vec<House>, pub house_idx: Vec<u32>, /** how many of those are of tunnels, and come first */ pub deep: u32, /** how many of those are of plain houses; the rest are the fronts of larger buildings */ pub plain: u32, pub ways: Vec<Way>, pub way_idx: Vec<u32>, pub water: Vec<Wave>, pub water_idx: Vec<u32>, pub photo: Option<Photo>, pub cover: Option<Vec<Level>>, pub trees: Vec<Tree>, /** each piece of a wire from here to there */ pub wires: Vec<[[f32; 3]; 2]>, /** which of all this is which of the things that stand there and can be broken off */ pub feet: Vec<Foot> }
+pub struct Piece { /** each building on it by its middle's bits, and which of `houses` are its corners */ pub stood: Vec<([u64; 2], [u32; 2])>, pub lamps: Vec<Lamp>, /** what stands about and is drawn near by */ pub props: Vec<Thing>, pub ground: Vec<Corner>, pub idx: Vec<u32>, /** the same number for the same `idx`: most of the ground is one grid */ pub grid: u64, pub houses: Vec<House>, pub house_idx: Vec<u32>, /** how many of those are of tunnels, and come first */ pub deep: u32, /** how many of those are of plain houses; the rest are the fronts of larger buildings */ pub plain: u32, pub ways: Vec<Way>, pub way_idx: Vec<u32>, pub water: Vec<Wave>, pub water_idx: Vec<u32>, pub photo: Option<Photo>, pub cover: Option<Vec<Level>>, pub trees: Vec<Tree>, /** what grows lower than a tree, so that those that follow each other are near each other: nothing breaks it off, and from far off it is not there */ pub low: Vec<Tree>, /** what may lie about, by squares: the fourth of its first colour is how well its place is kept, and of its second how much has to lie about before it does */ pub litter: Vec<Thing>, /** each piece of a wire from here to there */ pub wires: Vec<[[f32; 3]; 2]>, /** which of all this is which of the things that stand there and can be broken off */ pub feet: Vec<Foot> }
 /// A part of a piece that belongs to what stands at a place, as `foot` of the engine has it: when that is broken it goes.
 #[derive(Clone, Copy, Debug)]
 pub struct Foot { pub at: [i32; 2], pub part: Part }
@@ -72,7 +72,7 @@ pub const OFF: f32 = 4.0;
 /// makes the whole, half, a quarter and an eighth of the plant.
 pub struct Grown { pub corners: Vec<Sprig>, pub idx: Vec<u32>, pub leaf_to: [u32; 4], pub bark: u32, pub bark_to: [u32; 4], pub coarse: u32, pub coarse_to: [u32; 4], pub height: f32, pub radius: f32 }
 /// A species: its sheet of leaves with all smaller ones (`leaf`; `thin` begins at half the size), the row of its colours, its bark's number, the share of its leaves it has now, and its kinds by their numbers.
-pub struct Plant { pub row: usize, pub bark: usize, pub leaf: Vec<u8>, pub thin: Vec<u8>, pub share: f32, pub grown: Vec<(usize, Grown)> }
+pub struct Plant { pub row: usize, pub bark: usize, pub leaf: Vec<u8>, pub thin: Vec<u8>, pub share: f32, /** so many times nearer than a tree it is thinned and becomes a card */ pub soon: f32, /** a piece of a field: its own kind is all round it */ pub rows: bool, pub grown: Vec<(usize, Grown)> }
 /// How much room all that grows here takes: sheets of leaves and how wide they are, of bark, and kinds of tree; and every species' colours.
 pub struct Bud { pub leaves: usize, pub barks: usize, pub kinds: usize, pub leaf: u32, pub bark: u32, pub colours: Level }
 /// what every ground and street is made of: shaders/stuff.wgsl
@@ -109,10 +109,10 @@ pub struct Puff { pub at: [f32; 3], pub size: f32, pub colour: [f32; 3], pub alp
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Veil { pub at: [f32; 3], pub ink: [f32; 4], pub more: [f32; 4] }
 
-/// Left, top, width and height in parts of the picture, and a colour with its cover. `uv`: what of the sheet of letters says how much of it there is, left, top, width and height in dots; no width: all of it.
+/// Left, top, width and height in parts of the picture, and a colour with its cover. `uv`: what of the sheet of letters says how much of it there is, left, top, width and height in dots. Where that has no width the first two are its own size in dots, and `shape` is how round its corners are, how wide a line along its edge is (0: it is filled), how soft its edge is, and how much less of its colour there is at its right.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct Rect { pub at: [f32; 4], pub ink: [f32; 4], pub uv: [f32; 4] }
+pub struct Rect { pub at: [f32; 4], pub ink: [f32; 4], pub uv: [f32; 4], pub shape: [f32; 4] }
 /// the sheet letters are on: `side` by `side`, a byte a dot; `stamp` is another whenever it is
 #[derive(Clone, Copy)]
 pub struct Letters<'a> { pub side: u32, pub ink: &'a [u8], pub stamp: u64 }

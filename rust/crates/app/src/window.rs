@@ -12,6 +12,8 @@ use winit::{application::ApplicationHandler, dpi::LogicalSize, event::{DeviceEve
 struct Screen { instance: wgpu::Instance, /** has the card what rays need? */ can: Can, window: Arc<Window>, surface: wgpu::Surface<'static>, config: wgpu::SurfaceConfiguration, view: wgpu::TextureFormat, gpu: Gpu, /** the card stopped, or its driver did */ lost: Arc<AtomicBool>, scene: Scene, dress: Dress, atlas: Atlas, card: Times, sun: Sun }
 /// Rays on their way: asked for, said so in a picture, and their programs being made while the usual renderer draws.
 enum Turn { Asked, Said, Preparing(Preparing), /** they are there, and a picture says that it takes a moment now */ Ready(Programs, f64) }
+/// Can a player turn rays on? `false` for a build that goes out without them: the row in the menu says so, and what was chosen before stays in the settings
+const OFFERED: bool = true;
 /// ms a picture may take on the card, and s that it may take longer, before rays are turned down
 const SLOW: f64 = 100.0;
 const BEARS: f64 = 4.0;
@@ -71,6 +73,7 @@ pub fn run(mut game: Game, o: Options, again: Again) -> Result<(), String> {
     let l = EventLoop::new().map_err(|e| format!("no window can be opened here ({e}); --shot draws without one"))?;
     l.set_control_flow(ControlFlow::Poll);
     let mut p = Play { speaker: None, behind: false, again, menu: Menu::new(o.kept.clone(), true), mouse: [0.0; 2], maps: vec![], find: maps(o.data.clone()), next: None, shown: None, turn: None, slow: None, safe: Safe::new(), tried: Instant::now(), beside: (0.0, 0), before: None, chose: false, went: None, meter: Meter::default(), game, o, display: l.owned_display_handle(), screen: None, pads: Pads::new(), feel: Feel::default(), last: Instant::now(), news: News::default(), times: Times::default(), dragging: false, held: false, alt: false, failed: None };
+    if !OFFERED { p.o.rays.borrow_mut().on = false }
     if let Some(says) = mark().left() {
         p.o.rays.borrow_mut().on = false;
         rays_off();
@@ -188,16 +191,17 @@ impl Play<'_> {
     }
     /// the ray tracer as the menu has it: which quality, whether it runs, and what it takes or what is in the way
     fn light(&self) -> Pick {
+        if !OFFERED { return Pick { name: "Ray tracing".into(), of: vec!["off".into()], now: 0, says: vec!["Not in this build. Ray tracing is coming back in the next one".into()] } }
         let k = self.o.rays.borrow();
         let mut of: Vec<String> = std::iter::once("off").chain(PRESETS.iter().map(|p| p.0)).map(String::from).collect();
         let now = if !k.on { 0 } else { k.named().and_then(|n| of.iter().position(|o| o == n)).unwrap_or(of.len()) };
-        if now == of.len() { of.push("as set".into()) }
+        if now == of.len() { of.push("custom".into()) }
         let s = self.screen.as_ref();
-        let says = if !k.on { vec!["Ray tracing: off".into()] } else if let Some(t) = &self.turn { vec![format!("Ray tracing: preparing, {:.0} s. The first time may take minutes; the usual renderer draws until then", if let Turn::Preparing(p) = t { p.secs() } else { 0.0 })] } else if self.safe.small().is_some() { vec!["Testing this graphics card with small frames. The standard renderer draws until then".into()] } else if let Some((t, s)) = s.and_then(|s| Some((s.scene.tracer.as_ref()?, s))) {
-            let took = t.took().map_or("How long the card takes is not known yet".into(), |[a, b, c]| format!("Tracing {a:.1} ms, denoising {b:.1} ms, {c:.1} ms from picture to picture"));
+        let says = if !k.on { vec![] } else if let Some(t) = &self.turn { vec![format!("Preparing, {:.0} s. The first time can take minutes; the game uses normal graphics until then", if let Turn::Preparing(p) = t { p.secs() } else { 0.0 })] } else if self.safe.small().is_some() { vec!["Testing this graphics card with small frames. The game uses normal graphics until then".into()] } else if let Some((t, s)) = s.and_then(|s| Some((s.scene.tracer.as_ref()?, s))) {
+            let took = t.took().map_or("Measuring frame time".into(), |[a, b, c]| format!("Tracing {a:.1} ms, denoising {b:.1} ms, {c:.1} ms per frame"));
             let (by, dots) = (s.gpu.adapter.get_info().name, (k.get("scale") * s.config.width as f32).round());
-            vec![format!("Ray tracing: on{}, by {by}, {dots} of {} dots wide. F9 turns it off", if self.safe.passed() { "" } else { ", on trial" }, s.config.width), format!("{took}. About {} MB on the card for it{}", t.weight() / 1_000_000, t.room().map_or(String::new(), |[has, may]| format!(", {} for the map of {} it may have", has / 1_000_000, may / 1_000_000)))].into_iter().chain(t.short()).chain(t.waits().map(|w| format!("Structures: {w}"))).collect()
-        } else { vec![format!("Ray tracing: not running. {}", s.and_then(|s| s.scene.refused.clone()).unwrap_or_default())] };
+            vec![format!("Running{} on {by} at {dots} of {} pixels wide. F9 turns it off", if self.safe.passed() { "" } else { " as a trial" }, s.config.width), format!("{took}. About {} MB of graphics memory{}", t.weight() / 1_000_000, t.room().map_or(String::new(), |[has, may]| format!(", {} of {} allowed for the world", has / 1_000_000, may / 1_000_000)))].into_iter().chain(t.short()).chain(t.waits().map(|w| format!("Loading: {w}"))).collect()
+        } else { vec![format!("Not running. {}", s.and_then(|s| s.scene.refused.clone()).unwrap_or_default())] };
         let says = says.into_iter().chain(self.went.clone()).collect();
         Pick { name: "Ray tracing".into(), of, now, says }
     }
@@ -216,6 +220,7 @@ impl Play<'_> {
     }
     /// brings the renderer to what the settings say: on or off
     fn switch(&mut self) {
+        if !OFFERED { self.o.rays.borrow_mut().on = false }
         let on = self.o.rays.borrow().on;
         let Some(s) = &mut self.screen else { return };
         if !on { if s.scene.tracer.take().is_some() { println!("rays: off, as was asked") } s.scene.refused = None; (self.turn, self.before, self.chose) = (None, None, false); self.safe.end(); mark().clear() }
@@ -361,6 +366,7 @@ impl Play<'_> {
                 else if let Some(f) = &self.o.program { match piedmont_host::live::attach(&mut self.game, f, &self.o.dist, &self.o.engine) { Ok(_) => self.menu.playing = id, Err(e) => { eprintln!("piedmont: {e}"); self.game.world.said.push(e); self.o.program = None } } }
                 self.last = Instant::now()
             }
+            Ask::Pick(_) if !OFFERED => {}
             Ask::Pick(i) => {
                 let n = self.menu.picks[i].now;
                 let was = *self.o.rays.borrow();

@@ -100,10 +100,10 @@ fn storm() -> Vec<Cell> {
 piedmont_tune::knobs! {
     /// the clouds, against what the weather itself has
     pub struct Cover "clouds", "Clouds" in "clouds" {
-        cover: "How much sky they cover", "x", [0.0, 3.0, 0.05], 1.0, "Each layer that is there, more or less of it. The light follows.";
-        thick: "How dense they are", "x", [0.1, 5.0, 0.1], 1.0, "Thin ones let the sun through.";
-        lift: "Higher or lower", "m", [-300.0, 4000.0, 50.0], 0.0, "Moves all layers up or down.";
-        speed: "How fast they go", "x", [0.0, 30.0, 0.5], 1.0, "Against the wind up there. 0 holds them.";
+        cover: "Cloud cover", "x", [0.0, 3.0, 0.05], 1.0, "More or less of every cloud layer. The light follows.";
+        thick: "Cloud density", "x", [0.1, 5.0, 0.1], 1.0, "Thin clouds let the sun through.";
+        lift: "Cloud height", "m", [-300.0, 4000.0, 50.0], 0.0, "Moves all layers up or down.";
+        speed: "Cloud speed", "x", [0.0, 30.0, 0.5], 1.0, "Relative to the wind up there. 0 stops them.";
     }
 }
 impl Cover {

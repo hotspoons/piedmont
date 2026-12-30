@@ -12,17 +12,17 @@ pub struct Look { pub falls: Falls, pub fog: f64, pub tint: u32, pub wet: f64, p
 piedmont_tune::knobs! {
     /// what falls and what it leaves, against what the weather itself says
     pub struct Falling "rain", "Rain and snow" in "weather" {
-        much: "How much falls", "x", [0.0, 4.0, 0.05], 1.0, "Drops or flakes in the air, against what the weather has." in "rain";
-        seen: "How plainly it is seen", "x", [0.0, 4.0, 0.05], 1.0, "How much each drop or flake covers." in "rain";
-        drift: "Blown along", "x", [0.0, 5.0, 0.1], 1.0, "How far the wind carries it as it falls." in "rain";
-        side: "How far round the eye", "x", [0.3, 2.0, 0.05], 1.0, "The box it falls in goes with the eye. A larger one needs more drops." in "rain";
-        soak: "Ground gets wet", "/s", [0.01, 2.0, 0.01], 0.5, "How fast. 0.5 is two seconds.";
-        dry: "Ground dries", "/s", [0.0, 0.2, 0.001], 0.006, "How fast, on a mild day. 0 keeps it wet.";
-        drain: "Pools drain", "/s", [0.0, 0.1, 0.0005], 0.0015, "How fast, long after the rest is dry.";
-        settle: "Snow settles", "/s", [0.0, 0.5, 0.002], 0.012, "How fast.";
-        melt: "Snow melts", "/s", [0.0, 0.5, 0.005], 0.06, "How fast, on a mild day.";
-        lies: "How much comes to lie", "x", [0.0, 2.0, 0.05], 1.0, "Against what the weather has.";
-        grip: "Grip in the wet", "x", [0.2, 1.5, 0.05], 1.0, "What a tyre keeps in this weather, against what it should.";
+        much: "Rain and snow amount", "x", [0.0, 4.0, 0.05], 1.0, "Drops or flakes in the air, relative to the weather." in "rain";
+        seen: "Rain and snow visibility", "x", [0.0, 4.0, 0.05], 1.0, "How much each drop or flake covers." in "rain";
+        drift: "Wind drift", "x", [0.0, 5.0, 0.1], 1.0, "How far the wind carries it as it falls." in "rain";
+        side: "Rain and snow range", "x", [0.3, 2.0, 0.05], 1.0, "Size of the area around the camera it falls in. Larger needs more drops." in "rain";
+        soak: "Wetting speed", "/s", [0.01, 2.0, 0.01], 0.5, "How fast the ground gets wet. 0.5 is two seconds.";
+        dry: "Drying speed", "/s", [0.0, 0.2, 0.001], 0.006, "How fast the ground dries on a mild day. 0 keeps it wet.";
+        drain: "Puddle drain speed", "/s", [0.0, 0.1, 0.0005], 0.0015, "How fast puddles go away after everything else is dry.";
+        settle: "Snow buildup speed", "/s", [0.0, 0.5, 0.002], 0.012, "How fast snow settles on the ground.";
+        melt: "Snow melt speed", "/s", [0.0, 0.5, 0.005], 0.06, "How fast it melts on a mild day.";
+        lies: "Snow depth", "x", [0.0, 2.0, 0.05], 1.0, "How much snow stays on the ground, relative to the weather.";
+        grip: "Wet grip", "x", [0.2, 1.5, 0.05], 1.0, "Tire grip in this weather, relative to normal.";
     }
 }
 

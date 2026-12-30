@@ -1,7 +1,7 @@
 //! The ground, the roads and the houses of a map as the renderer's pieces, made as the engine's tiles come and go.
 use piedmont_core::Long;
 use image::{imageops::thumbnail, RgbaImage};
-use piedmont_engine::plan::{from_ring, paves, within, PAVED};
+use piedmont_engine::plan::{from_ring, paves, within, Crop, PAVED};
 use piedmont_engine::{doors::{self, Home, Want}, bridge::{shape, Deck}, bridgework::{cast, rail, Face, Rail}, lots, parked, part::{Part as Laid, Poi}, files::{breath, doing, Files, Work}, outer::Id, plan::{Building, Plan, Zone}, site::{Key, Site, Tile}, solid::foot, stand::Post, water::Wet};
 use piedmont_engine::{green::{self, Green}, night::Town as Town_};
 use crate::{bare::Bare, building::{ccw, footing, hash2, storeys, style_of, DECK}, far::Fars, rooms, shops::Row, signs::{Host, Logos}, drives::Town, house::{Build, Detail}, street::Streets, trees::{self, Grove}};
@@ -223,7 +223,7 @@ async fn piece(makers: &Table, t: &Tile, town: &Town, wet: &Wet, grove: &Grove, 
     // (how well the place is kept where each stands, for what weather does to it)
     for (i, p) in props.iter_mut().enumerate() { p.tint[0][3] = (kept.at(f64::from(p.m[0][3]), f64::from(p.m[2][3])) * 254.0).round() as u8; if i % 512 == 511 { breath().await } }
     doing("cover");
-    let cover = cover(t, &town.plan, &kept).await;
+    let cover = cover(t, town, &kept).await;
     doing("water");
     let (water, water_idx) = crate::water::lie(t, wet).await;
     doing("trees");
@@ -231,6 +231,12 @@ async fn piece(makers: &Table, t: &Tile, town: &Town, wet: &Wet, grove: &Grove, 
     if t.fine { trees::off_what_is_laid(&mut trees, &s.ways, &s.idx).await }
     trees.extend(planted);
     bare.trees(&mut trees);
+    doing("litter");
+    let litter = crate::litter::lie(t, town, &kept, &s.ways, &s.idx).await;
+    doing("undergrowth");
+    let mut low = crate::under::grow(t, town, grove, &kept, &houses, &stood, &posts).await;
+    if t.fine { trees::off_what_is_laid(&mut low, &s.ways, &s.idx).await }
+    bare.trees(&mut low);
     for (k, some) in trees.chunks(2048).enumerate() {
         breath().await;
         let trunks = trees::trunks(some, grove);
@@ -250,7 +256,7 @@ async fn piece(makers: &Table, t: &Tile, town: &Town, wet: &Wet, grove: &Grove, 
     breath().await;
     let mut grid = 0xcbf2_9ce4_8422_2325u64;
     for i in idx.chunks(65_536) { for w in i.chunks(2) { grid = (grid ^ (u64::from(w[0]) | u64::from(*w.last().unwrap()) << 32)).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(29) } breath().await }
-    Piece { lamps, props, ground, idx, grid, houses, house_idx, deep, plain, ways: s.ways, way_idx: s.idx, water, water_idx, photo, cover, trees, wires, feet, stood }
+    Piece { lamps, props, ground, idx, grid, houses, house_idx, deep, plain, ways: s.ways, way_idx: s.idx, water, water_idx, photo, cover, trees, low, litter, wires, feet, stood }
 }
 /// a photograph out of its file: as `form` where it is packed for a card, and any other in dots
 pub(crate) async fn photograph(b: Result<Vec<u8>, String>, form: Form) -> Photo {
@@ -262,11 +268,12 @@ pub(crate) async fn photograph(b: Result<Vec<u8>, String>, form: Form) -> Photo 
 }
 /// what grows on a tile, as shaders/ground.wgsl reads it
 /// `kept`: how well each place is kept, for two dots by two at once
-async fn cover(t: &Tile, plan: &Plan, kept: &crate::kept::Map) -> Option<Vec<Level>> {
+async fn cover(t: &Tile, town: &Town, kept: &crate::kept::Map) -> Option<Vec<Level>> {
     const N: u32 = 256;
     const EACH: u32 = 4;
     const REACH: f64 = 12.0;
     let c = t.crowns.as_ref().filter(|_| t.fine)?;
+    let plan: &Plan = &town.plan;
     let of = |i: u32| {
         let at = |v: u32| (f64::from(v * EACH) + f64::from(EACH) / 2.0) / f64::from(N);
         let p = t.spot(at(i % (N / EACH)), at(i / (N / EACH)));
@@ -276,6 +283,13 @@ async fn cover(t: &Tile, plan: &Plan, kept: &crate::kept::Map) -> Option<Vec<Lev
     };
     let mut tall: Vec<u8> = vec![];
     for i in 0..N / EACH { tall.extend((0..N / EACH).map(|k| of(i * (N / EACH) + k))); if i % 2 == 1 { breath().await } }
+    // where a field is, for four dots at once: 1 tilled, 2 sown so thick that it is a meadow that ripens
+    let fields = crate::under::fields(t, town);
+    let mut field: Vec<u8> = vec![];
+    if !fields.is_empty() { for i in 0..N / 2 { for k in 0..N / 2 {
+        let p = t.spot((f64::from(k) + 0.5) / f64::from(N / 2), (f64::from(i) + 0.5) / f64::from(N / 2));
+        field.push(fields.iter().find(|(l, _)| (0..2).all(|i| p[i] >= l.lo[i] && p[i] <= l.hi[i]) && crate::under::worked(t, town, l, p[0], p[1], 0.7)).map_or(0, |(_, c)| if matches!(c, Crop::Corn | Crop::Soy) { 1 } else { 2 }));
+    } breath().await } }
     // How far past a road's edge each dot is, up to 12 m, by going along the roads: a crew mows there under any crown.
     let (from, [over, down]) = (t.spot(0.0, 0.0), [t.spot(1.0, 0.0), t.spot(0.0, 1.0)].map(|p| { let o = t.spot(0.0, 0.0); [(p[0] - o[0]) / f64::from(N), (p[1] - o[1]) / f64::from(N)] }));
     // (a tile lies a little askew: some metres from one end to the other)
@@ -335,7 +349,7 @@ async fn cover(t: &Tile, plan: &Plan, kept: &crate::kept::Map) -> Option<Vec<Lev
         // (how the street runs goes into their last bits, where a town may be paved)
         if urban { let a = kerb[(y * N + x) as usize]; if a.0 < 20.0 { (red, green) = (red & 0xf0 | a.1 >> 3, green & 0xf8 | a.1 & 7) } }
         let high = tall[((y / EACH) * (N / EACH) + x / EACH) as usize];
-        image::Rgba([red, green, if floor(x, y) { 0 } else { 64 + (u32::from(high) * 191 / 255) as u8 }, edge[(y * N + x) as usize]])
+        image::Rgba([red, green, match field.get((y / 2 * (N / 2) + x / 2) as usize) { Some(1) => 48, _ if floor(x, y) => 0, Some(2) => 160, _ => 64 + (u32::from(high) * 191 / 255) as u8 }, edge[(y * N + x) as usize]])
     });
     Some(levels(rgba))
 }
@@ -571,7 +585,7 @@ mod timing {
     #[test]
     fn a_tile_is_no_more_work_than_it_was() {
         const MOST: f64 = 9_000.0;
-        const WAS: &[(&str, f64)] = &[("car parks", 2_432.0), ("corners", 2_223.0), ("cover", 2_608.0), ("drives", 15_052.0), ("ground", 9.0), ("houses", 36_258.0), ("lamps", 3_973.0), ("lanes", 6_846.0), ("parked cars", 4_025.0), ("photograph", 0.0), ("props", 169.0), ("roads", 327_876.0), ("rows of bays", 13_493.0), ("streams", 118_968.0), ("streets", 18_959.0), ("trails", 2_661.0), ("trees", 42_501.0), ("upkeep", 115_611.0), ("upkeep of the streets", 12.0), ("walks", 167_682.0), ("water", 628.0)];
+        const WAS: &[(&str, f64)] = &[("car parks", 2_432.0), ("corners", 2_223.0), ("cover", 2_608.0), ("drives", 15_052.0), ("ground", 9.0), ("houses", 36_258.0), ("lamps", 3_973.0), ("lanes", 6_846.0), ("litter", 206_170.0), ("parked cars", 4_025.0), ("photograph", 0.0), ("props", 169.0), ("roads", 327_876.0), ("rows of bays", 13_493.0), ("streams", 118_968.0), ("streets", 18_959.0), ("trails", 2_661.0), ("trees", 42_576.0), ("undergrowth", 149_491.0), ("upkeep", 115_611.0), ("upkeep of the streets", 12.0), ("walks", 167_682.0), ("water", 628.0)];
         let run = || {
             Work::new(None, move |_| async move {
                 let (t, town, wet) = town().await;
