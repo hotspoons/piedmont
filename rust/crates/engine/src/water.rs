@@ -211,7 +211,9 @@ impl Waters {
         self.items.push(i);
     }
     /// how high the pond there stands, and how wide it is
-    pub fn wide(&self, x: f64, y: f64) -> Option<(f64, f64)> { self.grid.get(&((x / CELL).floor() as i32, (y / CELL).floor() as i32))?.iter().find_map(|i| match &self.items[*i as usize] { Item::Area(p) if p.has(x, y) => Some((p.at(x, y), p.wide())), _ => None }) }
+    pub fn wide(&self, x: f64, y: f64) -> Option<(f64, f64)> { self.grid.get(&((x / CELL).floor() as i32, (y / CELL).floor() as i32))?.iter().find_map(|i| match &self.items[*i as usize] { Item::Area(p) if !p.wetland && p.has(x, y) => Some((p.at(x, y), p.wide())), _ => None }) }
+    /// is it a marsh there? It is no water to swim or to sail in, but ground that is slow to cross
+    pub fn mire(&self, x: f64, y: f64) -> bool { self.grid.get(&((x / CELL).floor() as i32, (y / CELL).floor() as i32)).is_some_and(|c| c.iter().any(|i| matches!(&self.items[*i as usize], Item::Area(p) if p.wetland && p.has(x, y)))) }
     /// the way the water runs there, east and north, where it is a stream's
     pub fn runs(&self, x: f64, y: f64) -> Option<[f64; 2]> {
         self.grid.get(&((x / CELL).floor() as i32, (y / CELL).floor() as i32))?.iter().find_map(|i| match &self.items[*i as usize] {
@@ -224,6 +226,7 @@ impl Waters {
         let mut deeper = |y: f64, depth: f64| if best.is_none_or(|b| depth > b.depth) { best = Some(Water { y, depth, under: false }) };
         for i in self.grid.get(&((x / CELL).floor() as i32, (y / CELL).floor() as i32)).into_iter().flatten() {
             match &self.items[*i as usize] {
+                Item::Area(p) if p.wetland => {}
                 Item::Area(p) => {
                     let ring = &p.ring;
                     // how far inside, by the nearest bank
@@ -318,6 +321,9 @@ fn a_lake_in_two_pieces_is_one() {
 fn a_wetland_is_told_from_a_pond() {
     let w = Wet::read(&serde_json::json!({ "areas": [{ "kind": "wetland", "ring": [[0, 0], [9, 0], [9, 9]], "z": 5 }, { "kind": "pond", "ring": [[0, 0], [9, 0], [9, 9]], "z": 5 }, { "ring": [[0, 0], [9, 0], [9, 9]], "z": 5 }] }));
     assert_eq!(w.ponds.iter().map(|p| p.wetland).collect::<Vec<_>>(), [true, false, false]);
+    let of = |i: usize| Waters::of(&Wet { ponds: vec![w.ponds[i].clone()], streams: vec![] });
+    assert!(of(0).at(6.0, 3.0).is_none() && of(0).wide(6.0, 3.0).is_none() && of(0).mire(6.0, 3.0) && !of(0).mire(20.0, 3.0));
+    assert!(of(1).at(6.0, 3.0).is_some() && !of(1).mire(6.0, 3.0));
 }
 
 /// On whole maps: soft ground is no more rocky or gravelly for want of a name, and what the bake knew of the rock stays.
