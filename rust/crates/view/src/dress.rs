@@ -1,7 +1,7 @@
 //! The ground, the roads and the houses of a map as the renderer's pieces, made as the engine's tiles come and go.
 use piedmont_core::Long;
 use image::{imageops::thumbnail, RgbaImage};
-use piedmont_engine::plan::{from_ring, paves, within, Crop, PAVED};
+use piedmont_engine::plan::{from_ring, strip, within, Crop, FRONT, PAVED};
 use piedmont_engine::{doors::{self, Home, Want}, bridge::{shape, Deck}, bridgework::{cast, rail, Face, Rail}, lots, parked, part::{Part as Laid, Poi}, files::{breath, doing, Files, Work}, outer::Id, plan::{Building, Plan, Zone}, site::{Key, Site, Tile}, solid::foot, stand::Post, water::Wet};
 use piedmont_engine::{green::{self, Green}, night::Town as Town_};
 use crate::{bare::Bare, building::{ccw, footing, hash2, storeys, style_of, DECK}, far::{Fars, Shape}, rooms, shops::Row, signs::{Host, Logos}, drives::Town, house::{Build, Detail}, street::Streets, trees::{self, Grove}};
@@ -299,10 +299,15 @@ async fn cover(t: &Tile, town: &Town, kept: &crate::kept::Map) -> Option<Vec<Lev
     const ALL: usize = (N * N) as usize;
     let mut dense: Vec<f64> = vec![];
     for i in 0..=8 { for k in 0..=8 { let p = t.spot(f64::from(k) / 8.0, f64::from(i) / 8.0); dense.push(plan.density(p[0], p[1])) } breath().await }
-    let urban = dense.iter().any(|d| *d >= PAVED[0]);
-    let (mut kerb, mut wall) = if urban { (vec![(99f32, 0u8); ALL], vec![99f32; ALL]) } else { (vec![], vec![]) };
+    // (the dots that a house can have a pavement on)
+    let span = |b: &piedmont_engine::plan::Building, i: usize| { let (a, c) = b.ring.iter().fold((f64::MAX, f64::MIN), |v, p| (v.0.min(p[i]), v.1.max(p[i]))); let reach = FRONT + askew; let (a, c) = ((a - reach - from[i]) / step[i], (c + reach - from[i]) / step[i]); (a.min(c).max(0.0) as usize)..(a.max(c).clamp(-1.0, f64::from(N) - 1.0) + 1.0) as usize };
+    let mut near: Vec<usize> = vec![];
+    for (i, b) in plan.buildings.iter().enumerate() { if i % 64 == 63 { breath().await } if (0..2).all(|k| !span(b, k).is_empty()) { near.push(i) } }
+    let mut urban = dense.iter().any(|d| *d >= PAVED[2]);
+    for i in &near { if plan.fronts(*i).is_some() { urban = true } breath().await }
+    let (mut kerb, mut wall) = if urban { (vec![(99f32, 0u8); ALL], vec![(99f32, false); ALL]) } else { (vec![], vec![]) };
     for r in plan.roads.iter() {
-        let reach = r.half + r.off.abs() + REACH + askew;
+        let reach = r.half + r.off.abs() + if urban { FRONT } else { REACH } + askew;
         for (n, w) in r.line.windows(2).enumerate() {
             if n % 8 == 7 { breath().await }
             let dot = |i: usize| { let (a, b) = ((w[0][i].min(w[1][i]) - reach - from[i]) / step[i], (w[0][i].max(w[1][i]) + reach - from[i]) / step[i]); (a.min(b).max(0.0) as usize)..(a.max(b).clamp(-1.0, f64::from(N) - 1.0) + 1.0) as usize };
@@ -321,27 +326,27 @@ async fn cover(t: &Tile, town: &Town, kept: &crate::kept::Map) -> Option<Vec<Lev
         }
         breath().await;
     }
-    if urban { for b in &plan.buildings {
-        let span = |i: usize| { let (a, c) = b.ring.iter().fold((f64::MAX, f64::MIN), |v, p| (v.0.min(p[i]), v.1.max(p[i]))); let reach = PAVED[1] + askew; let (a, c) = ((a - reach - from[i]) / step[i], (c + reach - from[i]) / step[i]); (a.min(c).max(0.0) as usize)..(a.max(c).clamp(-1.0, f64::from(N) - 1.0) + 1.0) as usize };
-        let (xs, ys) = (span(0), span(1));
-        if xs.is_empty() || ys.is_empty() { continue }
+    if urban { for (b, fronts) in near.iter().map(|i| (&plan.buildings[*i], plan.fronts(*i))) {
+        let (xs, ys) = (span(b, 0), span(b, 1));
         for y in ys { for x in xs.clone() {
             let i = y * N as usize + x;
-            if f64::from(kerb[i].0) > PAVED[1] || wall[i] <= 0.0 { continue }
+            if f64::from(kerb[i].0) > FRONT || wall[i].0 <= 0.0 { continue }
             piedmont_engine::files::looked(b.ring.len());
             let p = [0, 1].map(|i| from[i] + (x as f64 + 0.5) * over[i] + (y as f64 + 0.5) * down[i]);
-            wall[i] = wall[i].min(if within(&b.ring, p[0], p[1]) { 0.0 } else { from_ring(&b.ring, p[0], p[1]) as f32 });
+            let (d, is) = fronts.map_or_else(|| (if within(&b.ring, p[0], p[1]) { 0.0 } else { from_ring(&b.ring, p[0], p[1]) }, false), |f| f.at(&b.ring, p[0], p[1], f64::from(kerb[i].0.max(0.0))));
+            if (d as f32) < wall[i].0 { wall[i] = (d as f32, is) }
         } }
         breath().await;
     } }
     let floor = |x: u32, y: u32| {
         let i = (y * N + x) as usize;
-        if !urban || f64::from(kerb[i].0) > PAVED[1] { return false }
+        if !urban || f64::from(kerb[i].0) > FRONT { return false }
+        if wall[i].1 { return true }
         let (u, v) = ((f64::from(x) + 0.5) / 32.0, (f64::from(y) + 0.5) / 32.0);
         let (c, r) = ((u as usize).min(7), (v as usize).min(7));
         let at = |r: usize, c: usize| dense[r * 9 + c];
         let row = |r: usize| at(r, c) + (at(r, c + 1) - at(r, c)) * (u - c as f64);
-        paves(row(r) + (row(r + 1) - row(r)) * (v - r as f64), f64::from(kerb[i].0.max(0.0)), f64::from(wall[i]))
+        strip(row(r) + (row(r + 1) - row(r)) * (v - r as f64), f64::from(kerb[i].0.max(0.0)))
     };
     let rgba = RgbaImage::from_fn(N, N, |x, y| {
         let (i, k) = ((x as usize * 2 + 1) * c.w / (2 * N as usize), (y as usize * 2 + 1) * c.h / (2 * N as usize));
@@ -577,6 +582,25 @@ mod timing {
         let part = Arc::new(piedmont_engine::part::Part::of(&m, &Default::default()));
         let wet = Arc::new(Wet::read(&m["water"]));
         (t, Arc::new(Town::new(Arc::new(Plan::join(&[part], [-500.0; 2], [500.0; 2]).await))), wet)
+    }
+    /// The picture of the ground and whoever asks the plan mean the same places, and a row of shops has its pavement.
+    #[test]
+    fn the_ground_is_paved_where_the_plan_says() {
+        let (all, odd) = Work::new(None, move |_| async move {
+            let (t, town, _) = town().await;
+            let kept = crate::kept::Map::of(&t, &town).await;
+            let c = cover(&t, &town, &kept).await.unwrap();
+            let n = c[0].size[0];
+            let (mut all, mut odd) = (0, 0);
+            for i in 0..n * n {
+                let p = t.spot((f64::from(i % n) + 0.5) / f64::from(n), (f64::from(i / n) + 0.5) / f64::from(n));
+                let (a, b) = (c[0].rgba[i as usize * 4 + 2] == 0, town.plan.floored(p[0], p[1]));
+                all += usize::from(a); odd += usize::from(a != b);
+            }
+            (all, odd)
+        }).make(Ok(vec![])).finish();
+        println!("{all} dots are paved, {odd} not as the plan has it");
+        assert!(all > 200 && odd * 50 < all, "{all} {odd}");
     }
     /// How much work each kind of thing on a tile is, in what is looked at for it (`files::looked`), and how much of that at
     /// most between two breaths. Work and not time, so that a busy machine changes nothing. Where this fails, look first
