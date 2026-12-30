@@ -16,7 +16,7 @@ fn field_at(p: vec2f) -> vec4f {
   let t = tri_of(r.instance_custom_data + r.geometry_index, r.primitive_index, r.barycentrics); let at = vec3f(p.x, from_.y - r.t, p.y);
   if (t.kind != GROUND_) { return vec4f(at.y, 0, 0, 0); }
   let raw = all16(t, 3u); let n = normalize(raw.xyz); let on = on_photo(t.row, all2(t, 5u)); let uv = on.xy; let slot = t.row.a.w * 2u;
-  let beds = round(max(-vec3f(sixteen(t, 0u, 3u).w, sixteen(t, 1u, 3u).w, sixteen(t, 2u, 3u).w), vec3f(0)) * 32767.0); let bed = dot((beds - floor(beds / 8191.0) * 8191.0) / 8190.0, t.w);
+  let beds = round(max(-vec3f(sixteen(t, 0u, 3u).w, sixteen(t, 1u, 3u).w, sixteen(t, 2u, 3u).w), vec3f(0)) * 32767.0); let bed = dot((beds - floor(beds / 1023.0) * 1023.0) / 1022.0, t.w);
   // as wide as a hand, and then as the other renderer has it
   let step_ = length(one2(t, 1u, 5u) - one2(t, 0u, 5u)) / max(distance(one3(t, 1u, 0u), one3(t, 0u, 0u)), 0.01) * 0.2 * on.z;
   let ux = vec2f(step_, 0); let uy = vec2f(0, step_);

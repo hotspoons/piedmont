@@ -192,7 +192,7 @@ fn on_photo(r: Row, uv: vec2f) -> vec3f { if (r.c.x > 0.0) { return vec3f((uv + 
 fn ground_there(t: Tri, p: vec3f, bx: vec2f, by: vec2f, ax: vec3f, ay: vec3f, far: f32) -> Surface {
   let raw = all16(t, 3u); let n = normalize(raw.xyz); let w = p.xz; let on = on_photo(t.row, all2(t, 5u)); let uv = on.xy;
   let marks = vec3f(sixteen(t, 0u, 3u).w, sixteen(t, 1u, 3u).w, sixteen(t, 2u, 3u).w); let nw = dot(max(marks, vec3f(0)), t.w);
-  let beds = round(max(-marks, vec3f(0)) * 32767.0); let kind = floor(beds.x / 8191.0); let bed = dot((beds - floor(beds / 8191.0) * 8191.0) / 8190.0, t.w);
+  let beds = round(max(-marks, vec3f(0)) * 32767.0); let kind = floor(beds.x / 1023.0); let bed = dot((beds - floor(beds / 1023.0) * 1023.0) / 1022.0, t.w);
   let u1 = one2(t, 1u, 5u) - one2(t, 0u, 5u); let u2 = one2(t, 2u, 5u) - one2(t, 0u, 5u); let ux = (u1 * bx.x + u2 * bx.y) * on.z; let uy = (u1 * by.x + u2 * by.y) * on.z;
   let dx = ax.xz; let dy = ay.xz; let px = max(length(dx), length(dy)); let slot = t.row.a.w * 2u;
   let shot = bright(textureSampleGrad(photos[slot], held, uv, ux, uy).rgb); let low = bright(textureSampleGrad(photos[slot], held, uv, ux * 5.66, uy * 5.66).rgb);

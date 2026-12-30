@@ -80,6 +80,7 @@ const CAVE: f64 = 0.3;
 /// m: so far one aims at what is in the middle of the view; at the sky, as if it were so far off
 const SIGHT: f64 = 2500.0;
 const SKY: f64 = 600.0;
+const TURN_TO_IT: &str = "Turn towards it: the missiles do not fire that far back";
 /// rad/s that the launcher and the guns of a car turn, as they are drawn
 const SLEW: f64 = 9.0;
 
@@ -127,8 +128,10 @@ pub struct Arms {
     turned: [f64; 2],
     /// parked cars that were thrown, and s they have been still
     rolling: Vec<(u32, f64)>, heat: Vec<(usize, f64)>, turn: [usize; 2], wait: [f64; 2], count: u32, luck: Rng, alarm: f64,
+    /// s until it is said again that something is too far back
+    told: f64,
 }
-impl Default for Arms { fn default() -> Self { Arms { numbers: Numbers::default(), on: true, craft: true, out: ArmOut::default(), glows: vec![], dents: Default::default(), bare: None, missiles: vec![], flung: vec![], streaks: vec![], flashes: vec![], fires: vec![], unheard: vec![], by: "blast", fired: 0, landed: 0, last: None, turned: [0.0; 2], rolling: vec![], heat: vec![], turn: [0; 2], wait: [0.0; 2], count: 0, luck: Rng::new(0x3a75), alarm: 0.0 } } }
+impl Default for Arms { fn default() -> Self { Arms { numbers: Numbers::default(), on: true, craft: true, out: ArmOut::default(), glows: vec![], dents: Default::default(), bare: None, missiles: vec![], flung: vec![], streaks: vec![], flashes: vec![], fires: vec![], unheard: vec![], by: "blast", fired: 0, landed: 0, last: None, turned: [0.0; 2], rolling: vec![], heat: vec![], turn: [0; 2], wait: [0.0; 2], count: 0, luck: Rng::new(0x3a75), alarm: 0.0, told: 0.0 } } }
 
 fn vec(v: V) -> Vector { Vector::new(v[0] as f32, v[1] as f32, v[2] as f32) }
 fn of(v: Vector) -> V { [v.x, v.y, v.z].map(f64::from) }
@@ -168,16 +171,8 @@ impl World {
     }
     /// How far off its nose the weapons of a car point: as far as whoever drives looks round.
     pub fn aim(&self) -> [f64; 2] { let [yaw, pitch] = self.camera.look(); [-yaw, (-pitch).clamp(-TILT, TILT)] }
-    /// From a rail or a barrel of what flies to what is in the middle of the view, but no further off its nose than it
-    /// swings. `fast`: for what falls on its way, how fast it goes by itself; it goes off so much higher.
-    fn sight(&self, m: &Mine, from: V, cone: f64, fast: Option<f64>) -> V {
-        let (nose, c) = (m.way(0.0, 0.0), &self.camera);
-        let eye = unit(less(c.at, c.eye));
-        // (not at what is between the eye and the craft)
-        let start = add(c.eye, eye, long(less(c.eye, m.at)));
-        let far = self.met(start, eye, SIGHT, 0.0, m.own).map_or(SIGHT, |h| h.1);
-        let far = self.lands(start, eye, far).map_or(far, |l| l.1);
-        let at = add(start, eye, if far < SIGHT { far.max(20.0) } else { SKY });
+    /// The way from a rail or a barrel to a place. `fast`: for what falls on its way, how fast it goes by itself; it goes off so much higher.
+    fn led(m: &Mine, from: V, at: V, fast: Option<f64>) -> V {
         let mut to = unit(less(at, from));
         if let Some(fast) = fast { for _ in 0..4 {
             let d = less(at, from);
@@ -185,12 +180,37 @@ impl World {
             let s = (long(d) / (fast + dot(m.vel, to).max(0.0))).min(LIFE);
             to = unit([d[0], d[1] + DROP / 2.0 * s * s, d[2]]);
         } }
+        to
+    }
+    fn hovers(&self) -> bool { self.rider.as_ref().is_some_and(|r| matches!(&r.row.motion, Motion::Air(a) if a.craft.hovers)) }
+    /// how far off the nose a way is, and how far off it a weapon of this `cone` goes on that side
+    fn swing(&self, m: &Mine, to: V, cone: f64) -> [f64; 2] {
+        let nose = m.way(0.0, 0.0);
         // (what hovers fires straight down as well: its rails have nothing under them)
-        let hovers = self.rider.as_ref().is_some_and(|r| matches!(&r.row.motion, Motion::Air(a) if a.craft.hovers));
-        let cone = if hovers && to[1] < nose[1] { cone.max(1.9) } else { cone };
-        let off = dot(nose, to).clamp(-1.0, 1.0).acos();
-        if off <= cone { return to }
-        unit(add(nose.map(|v| v * (off - cone).sin()), to, cone.sin()))
+        [dot(nose, to).clamp(-1.0, 1.0).acos(), if self.hovers() && to[1] < nose[1] { cone.max(1.9) } else { cone }]
+    }
+    /// Can what the player flies fire at a place from where it is, by the rail whose turn it is, or is that too far off its nose? What a car carries points everywhere.
+    pub fn reaches(&self, missiles: bool, at: V) -> bool {
+        if self.armed_car().is_some() { return true }
+        let Some((m, guns, rockets)) = self.armed_craft() else { return false };
+        let (which, fast, i) = if missiles { (rockets, Some(self.arms.numbers.speed), self.arms.turn[0]) } else { (guns, None, 0) };
+        which.is_some_and(|r| { let [off, cone] = self.swing(&m, Self::led(&m, m.out(r.at[i % r.at.len()]), at, fast), r.cone); off <= cone })
+    }
+    /// From a rail or a barrel of what flies to what is in the middle of the view, but no further off its nose than it
+    /// swings. `fast`: as for `led`. None: what hovers has something in the middle of the view that it cannot fire at.
+    fn sight(&self, m: &Mine, from: V, cone: f64, fast: Option<f64>) -> Option<V> {
+        let (nose, c) = (m.way(0.0, 0.0), &self.camera);
+        let eye = unit(less(c.at, c.eye));
+        // (not at what is between the eye and the craft)
+        let start = add(c.eye, eye, long(less(c.eye, m.at)));
+        let far = self.met(start, eye, SIGHT, 0.0, m.own).map_or(SIGHT, |h| h.1);
+        let far = self.lands(start, eye, far).map_or(far, |l| l.1);
+        let at = add(start, eye, if far < SIGHT { far.max(20.0) } else { SKY });
+        let to = Self::led(m, from, at, fast);
+        let [off, cone] = self.swing(m, to, cone);
+        if off <= cone { return Some(to) }
+        if far < SIGHT && self.hovers() { return None }
+        Some(unit(add(nose.map(|v| v * (off - cone).sin()), to, cone.sin())))
     }
     /// The rails of its missiles, or the barrels of its guns.
     pub fn barrels(&self, missiles: bool) -> Vec<Barrel> {
@@ -219,6 +239,7 @@ impl World {
     pub(crate) fn triggers(&mut self, dt: f64) {
         self.arms.wait[0] = (self.arms.wait[0] - dt).max(0.0);
         self.arms.alarm -= dt;
+        self.arms.told -= dt;
         // (a gun that is let go is ready again after the pause of one round, and saves none up)
         if !self.input.held("gun") && !self.input.held("airFire") { self.arms.wait[1] = (self.arms.wait[1] - dt).max(0.0) }
         if let Some(m) = self.armed_car() {
@@ -241,16 +262,17 @@ impl World {
         let Some((m, guns, rockets)) = self.armed_craft() else { return };
         if let (Some(r), true) = (rockets, self.input.tapped("airRocket") && self.arms.wait[0] <= 0.0) {
             let i = self.arms.turn[0] % r.at.len();
-            self.arms.turn[0] += 1;
             let from = m.out(r.at[i]);
-            let dir = self.sight(&m, from, r.cone, Some(self.arms.numbers.speed));
-            self.launch(from, dir, dot(m.vel, dir).max(0.0), HIGH, m.own);
-            self.arms.wait[0] = AGAIN[0];
+            // (one that cannot go where one looks stays on its rail: it would go off beside somebody else)
+            if let Some(dir) = self.sight(&m, from, r.cone, Some(self.arms.numbers.speed)) {
+                self.arms.turn[0] += 1;
+                self.launch(from, dir, dot(m.vel, dir).max(0.0), HIGH, m.own);
+                self.arms.wait[0] = AGAIN[0];
+            } else if self.arms.told <= 0.0 { self.arms.told = 6.0; self.said.push(TURN_TO_IT.into()) }
         }
         if let (Some(g), true) = (guns, self.input.held("airFire")) {
             let mouths: Vec<V> = g.at.iter().map(|p| m.out(*p)).collect();
-            let dir = self.sight(&m, mouths[0], g.cone, None);
-            self.shoot(&mouths, dir, dt, &m)
+            if let Some(dir) = self.sight(&m, mouths[0], g.cone, None) { self.shoot(&mouths, dir, dt, &m) }
         }
     }
     /// A missile goes off from a place along a way, `carry` m/s faster than it does by itself. `own`: what it was fired

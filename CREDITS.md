@@ -133,6 +133,12 @@ photographs, both in the public domain, and from:
 
 The game's map credits name those a map used.
 
+## Which ground a stream runs on
+
+Where a map does not know it, the game goes by the province (`rust/crates/engine/data/provinces.txt`, docs/dev/regions.md):
+U.S. Geological Survey, Physiographic divisions of the conterminous U.S. (Fenneman and Johnson 1946), doi 10.5066/P9B1S3K8;
+the record states no licence; access constraints: None; used as a US government work.
+
 ## The night sky over a map
 
 How much city light and haze lie over a place (`bake/piedmont_bake/nightsky.py`) is measured from
