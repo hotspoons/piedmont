@@ -339,7 +339,7 @@ fn ground_that_is_lost_comes_back() {
         let t = l.s.tracer.as_ref().unwrap();
         println!("still {still}, beside {beside}: ground in each picture {seen:?}\n{}", t.say());
         assert!(t.missing().is_none() && seen[first..].iter().all(|s| *s), "still {still}, beside {beside}: {seen:?}");
-        assert!(t.say().contains("ground met at 1 of 1 places"));
+        assert!(t.say().contains("ground and trees met at 1 of 1 places"));
         assert!(!t.say().contains("put together again 0 times"), "the test took no ground away");
     }
 }

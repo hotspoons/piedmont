@@ -5,7 +5,7 @@
 //!
 //! Beside each stands a row that says what its corners mean (`Row` of hit.wgsl): a ray gives back a number and a triangle,
 //! and the row turns that into a place in the `Arena`.
-use crate::{arena::{Arena, Span}, bytes, grass::Grass, panes::{self, Pane}, sees::{Asked, Sees}, works::{Made, Works}};
+use crate::{arena::{Arena, Span}, bytes, grass::Grass, panes::{self, Pane}, sees::{Asked, Look, Sees, PLACES}, works::{Made, Works}};
 use piedmont_render::{far_idx, Block, Corner, Gpu, House, Inner, Part as Loss, Piece, Puff, Plant, Shapes, Sprig, Thing, Tree, Veil, Way, DARK, OFF};
 use std::{collections::{BTreeMap, BTreeSet, HashMap}, rc::Rc, sync::Arc, thread::JoinHandle, time::Instant};
 use wgpu::{AccelerationStructureFlags as Flags, AccelerationStructureGeometryFlags as Geometry, AccelerationStructureUpdateMode as Mode, BlasTriangleGeometrySizeDescriptor as Size};
@@ -50,7 +50,7 @@ const SEA: i32 = 48;
 const LEAP: f32 = 6.0;
 
 /// triangles in the arena and the structure over them
-struct Mesh { blas: Made, rows: Vec<Row>, spans: Vec<Rc<Span>>, /** a place on its ground, which a ray from above has to meet (sees.rs) */ ground: Option<[f32; 4]> }
+struct Mesh { blas: Made, rows: Vec<Row>, spans: Vec<Rc<Span>>, /** a place on its ground, which a ray from above has to meet (sees.rs) */ ground: Option<Look> }
 pub struct Tile { mesh: Option<Mesh>, /** what stood here before, until `mesh` is finished */ was: Option<Mesh>, pair: [wgpu::TextureView; 2], /** what there was no room for: 1 its ground with all that lies on it, 2 its houses as well */ less: u8, /** what all of it takes, and what is there */ whole: Cost, has: Cost, trees: Arc<Vec<Tree>>, props: Vec<Thing>, round: ([f32; 3], f32), /** what of its walls can have windows, in which chunk and from which word on their corners are, and which piece this is of all there were */ pub panes: Vec<Pane>, pub chunk: u32, pub first: u32, pub born: u32 }
 impl Mesh { fn triangles(&self) -> u64 { self.spans.iter().skip(1).step_by(2).map(|i| u64::from(i.len) / 3).sum() } }
 impl Tile {
@@ -91,7 +91,13 @@ fn share(want: &[Id], room: usize, has: &dyn Fn(Id) -> bool) -> (Vec<Id>, Vec<Op
     (with, of)
 }
 /// a kind of tree: its size, and the share its leaves grew by
-struct Kind { /** its number (works.rs) */ made: u64, blas: wgpu::Blas, rows: Vec<Row>, size: [f32; 2], wood: u32 }
+struct Kind { /** its number (works.rs) */ made: u64, blas: wgpu::Blas, rows: Vec<Row>, size: [f32; 2], wood: u32, /** just outside its largest triangle of bark, and from there to just inside */ bark: Option<[[f32; 3]; 2]> }
+/// The largest triangle, as `Kind::bark` has it.
+fn on_bark(at: &[Sprig], idx: &[u32]) -> Option<[[f32; 3]; 2]> {
+    let of = |t: &[u32]| { let [a, b, c] = [0, 1, 2].map(|i| at[t[i] as usize].at); let (u, v): ([f32; 3], [f32; 3]) = (std::array::from_fn(|i| b[i] - a[i]), std::array::from_fn(|i| c[i] - a[i])); let n: [f32; 3] = std::array::from_fn(|i| u[(i + 1) % 3] * v[(i + 2) % 3] - u[(i + 2) % 3] * v[(i + 1) % 3]); (n.iter().map(|n| n * n).sum::<f32>().sqrt(), n, std::array::from_fn::<f32, 3, _>(|i| (a[i] + b[i] + c[i]) / 3.0)) };
+    let (size, n, m) = idx.chunks_exact(3).map(of).max_by(|a, b| a.0.total_cmp(&b.0))?;
+    (size > 1e-3).then(|| [std::array::from_fn(|i| m[i] + n[i] / size * 0.05), n.map(|n| -n / size * 0.1)])
+}
 /// what has fallen is turned about its foot (`fallen` of flora.wgsl); `lean`: east and south, 1 for half a turn
 fn fallen(p: [f32; 3], lean: [f32; 2]) -> [f32; 3] {
     let far = lean[0].hypot(lean[1]);
@@ -168,13 +174,13 @@ struct Whole { tlas: Option<wgpu::Tlas>, room: u32, other: bool, rows: Vec<Row>,
 /// how often what stays is put together again because there was no ground in it, before that is left as it is and said
 const TRIES: usize = 6;
 /// The middle of a triangle of a piece's ground that is not a wall, as near the middle of all of them as can be.
-fn on_ground(p: &Piece) -> Option<[f32; 4]> {
+fn on_ground(p: &Piece) -> Option<Look> {
     let n = p.idx.len() / 3;
     (0..n).map(|i| (n / 2 + i) % n).find_map(|i| {
         let [a, b, c] = [0, 1, 2].map(|k| p.ground[p.idx[i * 3 + k] as usize].at);
         let up = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]);
         let slope = (0..3).map(|i| a[i].max(b[i]).max(c[i]) - a[i].min(b[i]).min(c[i])).collect::<Vec<_>>();
-        (up.abs() > 0.05 && slope[1] < slope[0].max(slope[2])).then(|| { let m = [0, 1, 2].map(|i| (a[i] + b[i] + c[i]) / 3.0); [m[0], m[1], m[2], 0.0] })
+        (up.abs() > 0.05 && slope[1] < slope[0].max(slope[2])).then(|| { let m = [0, 1, 2].map(|i| (a[i] + b[i] + c[i]) / 3.0); [[m[0], m[1] + 0.5, m[2], f32::from(MAP)], [0.0, -1.0, 0.0, 0.0]] })
     })
 }
 /// What goes with it: the photographs its rows speak of, the trees that are not in it because they move, and how much of what is gone from the map it is without
@@ -182,8 +188,9 @@ struct Next { photos: Vec<[wgpu::TextureView; 2]>, sway: Vec<((u32, u32), u32)>,
 /// the trees of a piece, and which of them move
 type Stand = (Arc<Vec<Tree>>, Vec<u32>);
 /// The trees within `reach` of the eye, each a place.
-fn wood(all: &mut Vec<wgpu::TlasInstance>, rows: &mut Vec<Row>, first: u32, stands: &[Stand], kinds: &[Option<Arc<Kind>>], eye: [f64; 3], reach: f32) {
+fn wood(all: &mut Vec<wgpu::TlasInstance>, rows: &mut Vec<Row>, first: u32, stands: &[Stand], kinds: &[Option<Arc<Kind>>], eye: [f64; 3], reach: f32, looks: &mut Vec<Look>) {
     let mut same: HashMap<[u8; 2], u32> = HashMap::new();
+    let mut asked: HashMap<u8, usize> = HashMap::new();
     for (trees, sway) in stands { for (i, t) in trees.iter().enumerate() {
         if sway.binary_search(&(i as u32)).is_ok() { continue }
         let Some(Some(k)) = kinds.get(t.set[0] as usize) else { continue };
@@ -192,7 +199,16 @@ fn wood(all: &mut Vec<wgpu::TlasInstance>, rows: &mut Vec<Row>, first: u32, stan
         // (trees of a kind that are as light share what is said of them: there are hundreds of thousands)
         let from = *same.entry([t.set[0], t.set[2] >> 3]).or_insert_with(|| { let n = rows.len() as u32; rows.extend(k.stands(t).1); n });
         let flags = if off > SHUT { wgpu::AccelerationStructureInstanceFlags::FORCE_OPAQUE } else { wgpu::AccelerationStructureInstanceFlags::empty() };
-        all.push(wgpu::TlasInstance::new(&k.blas, k.place(t), first + from, REST, 0, flags));
+        let m = k.place(t);
+        // (the first eight of each kind, which are near, and then one here and there)
+        let n = asked.entry(t.set[0]).or_default();
+        if let Some([p, d]) = k.bark.filter(|_| (*n < 8 || *n % 512 == 0) && looks.len() < PLACES) {
+            let turned = |p: [f32; 3], w: f32| [0, 4, 8].map(|r| m[r] * p[0] + m[r + 1] * p[1] + m[r + 2] * p[2] + m[r + 3] * w);
+            let ([x, y, z], [u, v, w]) = (turned(p, 1.0), turned(d, 0.0));
+            looks.push([[x, y, z, f32::from(REST)], [u, v, w, 0.0]]);
+        }
+        *n += 1;
+        all.push(wgpu::TlasInstance::new(&k.blas, m, first + from, REST, 0, flags));
     } }
 }
 // (whoever ends the renderer waits for what still uses the card)
@@ -316,7 +332,7 @@ impl World {
             if parts.is_empty() { continue }
             let (made, blas) = blas(g, &self.arena, &parts);
             if self.kinds.len() <= *k { self.kinds.resize_with(k + 1, || None) }
-            self.kinds[*k] = Some(Arc::new(Kind { made, blas, rows, size: [t.height, t.radius], wood: t.bark }));
+            self.kinds[*k] = Some(Arc::new(Kind { made, blas, rows, size: [t.height, t.radius], wood: t.bark, bark: on_bark(&corners, &t.idx[t.bark as usize..(t.bark + t.bark_to[0]) as usize]) }));
         }
         self.chosen = None;
     }
@@ -594,7 +610,7 @@ impl World {
             let Some(m) = &t.mesh else { continue };
             lacks += u64::from(!m.blas.whole(&self.arena.works));
             let Some((b, m)) = t.there(&self.arena.works) else { continue };
-            ground.extend(m.ground);
+            ground.extend(m.ground.filter(|_| ground.len() < PLACES / 2));
             let r: Vec<Row> = m.rows.iter().map(|r| seen(r, own(k))).collect();
             add(&mut all, &mut rows, first, b, HERE, &r, MAP)
         }
@@ -638,7 +654,7 @@ impl World {
         let (sees, holes) = (self.sees.clone(), std::mem::take(&mut self.holes));
         let work = move |mut tlas: Option<wgpu::Tlas>, mut room: u32, waits: bool| {
             let from = Instant::now();
-            wood(&mut all, &mut rows, first, &stands, &kinds, eye, reach);
+            wood(&mut all, &mut rows, first, &stands, &kinds, eye, reach, &mut ground);
             let places = all.len();
             let (other, mut asked) = build(&device, &queue, &mut tlas, &mut room, all, "what stays", Flags::PREFER_FAST_TRACE, Some(&sees), &ground, holes > 0);
             let mut lacks = [0; 3];
@@ -802,9 +818,9 @@ const NUMBERS: usize = 1 << 24;
 fn thing(m: &Mesh, t: &Thing) -> Row { Row { b: t.tint.map(u32::from_le_bytes), ..m.rows[0] } }
 /// one more place, whose rows follow those that are there; `first`: the number of the first of them
 fn add(to: &mut Vec<wgpu::TlasInstance>, rows: &mut Vec<Row>, first: u32, blas: &wgpu::Blas, m: [f32; 12], new: &[Row], mask: u8) { if first as usize + rows.len() + new.len() > NUMBERS { return } to.push(wgpu::TlasInstance::new(blas, m, first + rows.len() as u32, mask, 0, wgpu::AccelerationStructureInstanceFlags::empty())); rows.extend_from_slice(new) }
-fn lacks_ground(n: usize, all: usize) { println!("rays: no ray met the ground at {n} of {all} places in what was put together; it is put together again") }
+fn lacks_ground(n: usize, all: usize) { println!("rays: no ray met the ground or a tree at {n} of {all} places in what was put together; it is put together again") }
 /// Sends all that is in it to be put together, and has it looked at (sees.rs). `bare`: for a test, without the ground
-fn together(device: &wgpu::Device, queue: &wgpu::Queue, t: &mut wgpu::Tlas, sees: Option<&Sees>, ground: &[[f32; 4]], bare: bool) -> Option<Asked> {
+fn together(device: &wgpu::Device, queue: &wgpu::Queue, t: &mut wgpu::Tlas, sees: Option<&Sees>, ground: &[Look], bare: bool) -> Option<Asked> {
     let mut e = device.create_command_encoder(&Default::default());
     let kept: Vec<(usize, wgpu::TlasInstance)> = if bare { (0..t.get().len()).filter(|i| t[*i].as_ref().is_some_and(|p| p.mask == MAP)).collect::<Vec<_>>().into_iter().filter_map(|i| Some((i, t[i].take()?))).collect() } else { vec![] };
     e.build_acceleration_structures([], [&*t]);
@@ -816,7 +832,7 @@ fn together(device: &wgpu::Device, queue: &wgpu::Queue, t: &mut wgpu::Tlas, sees
 }
 /// Puts all of them together, in a larger structure if there is no room. True: it is another one. And whether there is ground in it, once the card says.
 #[allow(clippy::too_many_arguments)]
-fn build(device: &wgpu::Device, queue: &wgpu::Queue, to: &mut Option<wgpu::Tlas>, room: &mut u32, all: Vec<wgpu::TlasInstance>, label: &str, flags: Flags, sees: Option<&Sees>, ground: &[[f32; 4]], bare: bool) -> (bool, Option<Asked>) {
+fn build(device: &wgpu::Device, queue: &wgpu::Queue, to: &mut Option<wgpu::Tlas>, room: &mut u32, all: Vec<wgpu::TlasInstance>, label: &str, flags: Flags, sees: Option<&Sees>, ground: &[Look], bare: bool) -> (bool, Option<Asked>) {
     let other = all.len() as u32 > *room || to.is_none();
     if other {
         *room = (all.len() as u32 + all.len() as u32 / 4).next_multiple_of(1024).max(1024).min(device.limits().max_tlas_instance_count);

@@ -1,27 +1,29 @@
-//! What goes to the card together with every whole: a small program that has the whole bound, and looks for ground in it.
+//! What goes to the card together with every whole: a small program that has the whole bound, and looks for ground and trees in it.
 //!
 //! It has to be bound there. On Metal nobody but us says which pieces are to be in the card's memory while a whole is put together
 //! out of them. wgpu 31.0.1 says so for a submission that binds a whole, and for pieces that are built in it, and not for one that
 //! only builds a whole (`set_acceleration_structure_dependencies` of wgpu-core looks at `blas_s_built` and at `BindTlas`). What is
 //! not there is then missing from the whole until the next one: all the ground and every tree, at random, for as long as one stands still.
 //!
-//! And it looks: a ray straight down on a known triangle of each piece of ground, from half a metre above it. If one meets nothing, the
-//! whole is put together again (`world.rs`), whatever the reason was.
+//! And it looks: a short ray through a known triangle of each piece of ground, and through one of the bark of some trees of each kind. If one
+//! meets nothing, the whole is put together again (`world.rs`), whatever the reason was.
 use std::{sync::{atomic::{AtomicU8, Ordering}, Arc}, time::{Duration, Instant}};
 use wgpu::{util::DeviceExt, Buffer, BufferUsages, Device};
 
 const TEXT: &str = "enable wgpu_ray_query;
 @group(0) @binding(0) var all: acceleration_structure;
-@group(0) @binding(1) var<storage, read> over: array<vec4f>;
+@group(0) @binding(1) var<storage, read> over: array<array<vec4f, 2>>;
 @group(0) @binding(2) var<storage, read_write> met: array<u32>;
 @compute @workgroup_size(64) fn look(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= arrayLength(&over)) { return; }
-  var q: ray_query; rayQueryInitialize(&q, all, RayDesc(RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_TERMINATE_ON_FIRST_HIT, 1u, 0.0, 1.0, over[id.x].xyz + vec3f(0, 0.5, 0), vec3f(0, -1, 0)));
+  var q: ray_query; rayQueryInitialize(&q, all, RayDesc(RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_TERMINATE_ON_FIRST_HIT, u32(over[id.x][0].w), 0.0, 1.0, over[id.x][0].xyz, over[id.x][1].xyz));
   while (rayQueryProceed(&q)) {}
   met[id.x] = select(1u, 2u, rayQueryGetCommittedIntersection(&q).kind == RAY_QUERY_INTERSECTION_NONE);
 }";
 /// how many places are looked at, at most
 pub const PLACES: usize = 1024;
+/// from where, for whom (the mask), and how far
+pub type Look = [[f32; 4]; 2];
 
 #[derive(Clone)]
 pub struct Sees { layout: wgpu::BindGroupLayout, pipe: wgpu::ComputePipeline }
@@ -35,9 +37,9 @@ impl Sees {
         let pipe = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("rays: sees"), layout: Some(&whole), module: &module, entry_point: Some("look"), compilation_options: Default::default(), cache: None });
         Sees { layout, pipe }
     }
-    /// Looks into a whole that `e` has just put together. `at`: places on the ground; with none it is only bound.
-    pub fn look(&self, d: &Device, e: &mut wgpu::CommandEncoder, whole: &wgpu::Tlas, at: &[[f32; 4]]) -> Option<Asked> {
-        let over: Vec<[f32; 4]> = if at.is_empty() { vec![[0.0; 4]] } else { at.iter().take(PLACES).copied().collect() };
+    /// Looks into a whole that `e` has just put together. `at`: what has to be there; with none it is only bound.
+    pub fn look(&self, d: &Device, e: &mut wgpu::CommandEncoder, whole: &wgpu::Tlas, at: &[Look]) -> Option<Asked> {
+        let over: Vec<Look> = if at.is_empty() { vec![[[0.0; 4], [0.0, 1.0, 0.0, 0.0]]] } else { at.iter().take(PLACES).copied().collect() };
         let size = over.len() as u64 * 4;
         let over = d.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("rays: over"), contents: crate::bytes(&over), usage: BufferUsages::STORAGE });
         let met = d.create_buffer(&wgpu::BufferDescriptor { label: Some("rays: met"), size, usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC, mapped_at_creation: false });
@@ -71,7 +73,7 @@ impl Asked {
         loop {
             let _ = d.poll(wgpu::PollType::Poll);
             if let Some(n) = self.answer() { return n }
-            if from.elapsed() > Duration::from_secs(20) { println!("rays: the card did not say within 20 s whether there is ground"); return 0 }
+            if from.elapsed() > Duration::from_secs(20) { println!("rays: the card did not say within 20 s whether the ground is there"); return 0 }
             std::thread::sleep(Duration::from_millis(1));
         }
     }

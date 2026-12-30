@@ -223,12 +223,12 @@ impl Tracer for Rays {
     fn took(&self) -> Option<[f64; 3]> { self.clock.now() }
     fn waits(&self) -> Option<String> { self.world.waits() }
     fn weight(&self) -> u64 { self.world.arena.weight()[0] + self.sum.as_ref().map_or(0, |s| s.0.size()) + self.does.even.weight() + self.world.rows.as_ref().map_or(0, Buffer::size) + self.world.structures() + self.grass.triangles * world::TRIANGLE }
-    fn missing(&self) -> Option<String> { let [_, n, all] = self.world.bare; (n > 0).then(|| format!("no ray meets the ground at {n} of {all} places")) }
+    fn missing(&self) -> Option<String> { let [_, n, all] = self.world.bare; (n > 0).then(|| format!("no ray meets the ground or a tree at {n} of {all} places")) }
     fn say(&self) -> String {
         let [taken, used] = self.world.arena.weight().map(|b| b / 1_000_000);
         let lost = self.world.short().map_or("; 0 parts left over".into(), |s| format!("; {s}"));
         let [own, shared, room] = self.world.pictures;
-        format!("rays: {}, {own} of {room} photographs and {shared} pieces that share one, {used} MB of corners in {taken}, the map {} of {} MB (all of it would take {}, of that {} of corners), about {} MB on the card in all, {} samples in each dot, ground met at {} of {} places and put together again {} times for want of it{lost}", self.about(), self.world.takes() / 1_000_000, self.world.most() / 1_000_000, self.world.wants()[0] / 1_000_000, self.world.wants()[1] / 1_000_000, self.weight() / 1_000_000, self.gathered, self.world.bare[2] - self.world.bare[1], self.world.bare[2], self.world.bare[0])
+        format!("rays: {}, {own} of {room} photographs and {shared} pieces that share one, {used} MB of corners in {taken}, the map {} of {} MB (all of it would take {}, of that {} of corners), about {} MB on the card in all, {} samples in each dot, ground and trees met at {} of {} places and put together again {} times for want of them{lost}", self.about(), self.world.takes() / 1_000_000, self.world.most() / 1_000_000, self.world.wants()[0] / 1_000_000, self.world.wants()[1] / 1_000_000, self.weight() / 1_000_000, self.gathered, self.world.bare[2] - self.world.bare[1], self.world.bare[2], self.world.bare[0])
     }
 }
 /// Runs what asks the card for room, and says whether it had none.
