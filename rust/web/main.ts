@@ -11,6 +11,8 @@ const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as
 const canvas = el<HTMLCanvasElement>('view'), words = el('say'), cost = el('cost')
 const say = (s: string) => { words.textContent = s; words.hidden = !s }
 const asked = new URLSearchParams(location.search)
+/** a map's folder as the menu writes it (view/src/menu.rs, words) */
+const titled = (m: string) => { const w = m.split('-'); return w.map((p, i) => ((i === 0 && p === 'dc') || (i > 0 && i === w.length - 1 && p.length === 2) ? p.toUpperCase() : i === 0 ? p.charAt(0).toUpperCase() + p.slice(1) : p)).join(' ').replace(/ ([A-Z]{2})$/, ', $1') }
 const num = (k: string) => { const v = asked.get(k); return v === null || v === '' || !Number.isFinite(+v) ? undefined : +v }
 const map = /^[\w-]+$/.exec(location.hash.slice(1))?.[0] ?? ours[0][0]
 const base = `${asked.get('data') ?? ''}/sites/${map}/web/`
@@ -37,7 +39,7 @@ const go = (to: string) => { const u = new URL(location.href); for (const k of [
 
 async function main() {
   if (!(await navigator.gpu?.requestAdapter())) return say(navigator.gpu ? 'This game needs WebGPU. Your browser supports it but found no graphics card it can use.' : 'This game needs WebGPU, which this browser does not offer here.\nUse a current Chrome, Edge or Safari over https.')
-  say(`Loading ${map}`)
+  say(`Loading ${titled(map)} ...`)
   /** ms since the page was opened: its first files were here, the engine stood, the first picture could be seen */
   const began: Record<string, number> = {}, note = (what: string) => { began[what] = Math.round(performance.now()) }
   // (a map may have no list of its bridges, and no ground round it)
@@ -161,7 +163,7 @@ async function main() {
       const plays = page.plays()
       if (plays !== undefined) void change(plays)
       if (chosen) try { localStorage.setItem(KEPT, chosen) } catch { /* then it is not kept */ }
-      if (to) { stopped = true; say(`Opening ${to}`); go(to); return }
+      if (to) { stopped = true; say(`Loading ${titled(to)} ...`); go(to); return }
       if (on && !was) { note('seen'); say(''); play?.() }
       if (on && was) {
         all.apart.push(dt); all.here.push(performance.now() - from)
