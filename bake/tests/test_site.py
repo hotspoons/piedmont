@@ -34,6 +34,8 @@ class Site(unittest.TestCase):
         (web / "manifest.json").write_text(json.dumps({"slug": "town", "logos": "logos.json", "layers": {"pyramid": pyramid}}))
         (web / "roadgraph.bin").write_bytes(b"roads")
         (web / "logos.webp").write_bytes(b"a brand's")
+        (web / "greenness.json").write_text("{}")
+        (web / "nightsky.json").write_text("{\"a\":1}")
         return web.parent
 
     def stage(self, ground: bytes) -> dict:
@@ -46,11 +48,13 @@ class Site(unittest.TestCase):
     def test_what_goes_up(self):
         first = self.stage(b"ground")
         by, page = self.at / "out" / "by", self.at / "out" / "page"
-        self.assertEqual(sorted(first), ["manifest.json", "p/3/1_2.pack", "roadgraph.bin"])
+        self.assertEqual(sorted(first), ["greenness.json", "manifest.json", "nightsky.json", "p/3/1_2.pack", "roadgraph.bin"])
         for name, h in first.items():
             f = by / h[:2] / (h + Path(name).suffix)
             self.assertEqual(hashlib.sha256(f.read_bytes()).hexdigest()[:24], h)
-        self.assertEqual(sorted(str(f.relative_to(page)) for f in page.rglob("*") if f.is_file()), ["LICENSE.txt", "NOTICE.txt", "THIRD-PARTY.txt", "favicon.ico", "index.html", "robots.txt", "sites/CREDITS.txt", "sites/index.json", "sites/town/web/index.json"])
+        self.assertEqual(sorted(str(f.relative_to(page)) for f in page.rglob("*") if f.is_file()), ["LICENSE.txt", "NOTICE.txt", "THIRD-PARTY.txt", "favicon.ico", "index.html", "robots.txt", "sites/CREDITS.txt", "sites/index.json", "sites/town/courses.json", "sites/town/points.json", "sites/town/stunts.json", "sites/town/web/index.json", "sites/town/zones.json", "version.json"])
+        self.assertIs(json.loads((page / "sites" / "town" / "web" / "index.json").read_text())["whole"], True)
+        self.assertEqual((page / "sites" / "town" / "courses.json").read_text(), "null")
         self.assertIn("Disallow: /\n", (page / "robots.txt").read_text())
         self.assertEqual(json.loads((page / "sites" / "index.json").read_text()), {"sites": [{"slug": "town", "layers": ["pyramid"]}]})
         # baked again: what did not change is the same file, and what no map names any more is gone

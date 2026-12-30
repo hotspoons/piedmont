@@ -21,10 +21,21 @@ const base = `${asked.get('data') ?? ''}/sites/${map}/web/`
 const spread = (v: number[]) => { const s = [...v].sort((a, b) => a - b), at = (p: number) => +(s[Math.round((s.length - 1) * p)] ?? 0).toFixed(3); return { n: s.length, mid: at(0.5), p95: at(0.95), p99: at(0.99), most: at(1) } }
 
 /** a map whose files are named by what is in them has an index of them (tools/name-files.py): it is asked for afresh, and all else is kept for good */
-let names: Record<string, string> = {}
+let names: Record<string, string> = {}, whole = false
 const called = (name: string) => { const h = names[name]; return /^\w{9,}$/.test(h ?? '') ? `by/${h.slice(0, 2)}/${h}${name.slice(name.lastIndexOf('.'))}` : name }
+/** once more, and then twice more, when the line broke or the server was busy: not for what is not there, or not wanted any more */
+async function again(at: string, how?: RequestInit) {
+  for (let n = 0; ; n++) {
+    const r = await fetch(at, how).catch((e: unknown) => { if (n >= 3 || how?.signal?.aborted) throw e })
+    if (r && (n >= 3 || (r.status !== 429 && r.status < 500))) return r
+    await new Promise((y) => setTimeout(y, 400 * 3 ** n))
+    how?.signal?.throwIfAborted()
+  }
+}
 async function get(name: string, how?: RequestInit) {
-  const r = await fetch(base + called(name), how)
+  // (an index that says it is whole has every file there is)
+  if (whole && !(name in names)) throw new Error(`${name}: not there`)
+  const r = await again(base + called(name), how)
   if (!r.ok) throw new Error(`${name}: ${r.status}`)
   // a server that answers every address with its front page has no such file
   if (r.headers.get('content-type')?.startsWith('text/html')) throw new Error(`${name}: not there`)
@@ -43,7 +54,7 @@ async function main() {
   /** ms since the page was opened: its first files were here, the engine stood, the first picture could be seen */
   const began: Record<string, number> = {}, note = (what: string) => { began[what] = Math.round(performance.now()) }
   // (a map may have no list of its bridges, and no ground round it)
-  await get('index.json', { cache: 'no-cache' }).then((r) => r.json()).then((x: { format?: string; files?: Record<string, string> }) => { if (x.format === 'piedmont-files-1') names = x.files ?? {} }).catch(() => {})
+  await get('index.json', { cache: 'no-cache' }).then((r) => r.json()).then((x: { format?: string; files?: Record<string, string>; whole?: boolean }) => { if (x.format === 'piedmont-files-1') { names = x.files ?? {}; whole = x.whole === true } }).catch(() => {})
   const text = (name: string) => get(name).then((r) => r.text()), maybe = (name: string) => text(name).catch(() => undefined)
   // what people have put beside the map (engine/src/papers.rs); most maps have nothing
   const beside = (f: string) => fetch(new URL(`../${f}`, new URL(base, location.href))).then((r) => (r.ok ? r.text() : '')).then((t): [string, string][] => (t.trimStart().startsWith('{') ? [[f, t]] : [])).catch(() => [])
@@ -67,7 +78,9 @@ async function main() {
   const queue: [number, string][] = []
   /** the files on their way: a place that was left need not come, and what has not come in a minute will not */
   const open = new Map<number, AbortController>()
-  const bytes = async (name: string, signal: AbortSignal) => new Uint8Array(await (await get(name, { signal })).arrayBuffer())
+  // (a line that breaks in the middle of a file is as good as one that broke before it)
+  const once = async (name: string, signal: AbortSignal) => new Uint8Array(await (await get(name, { signal })).arrayBuffer())
+  const bytes = (name: string, signal: AbortSignal) => once(name, signal).catch((e: unknown) => { if (signal.aborted || !(e instanceof TypeError)) throw e; return once(name, signal) })
   const next = () => {
     while (out < 12 && queue.length) {
       const [id, name] = queue.shift()!

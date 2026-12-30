@@ -2,8 +2,9 @@
 
     python3 rust/tools/site.py <page> <folder> <map> [<map> ...]     # <page>: what build-web.sh made; a map: its baked directory
 
-    <folder>/page    the static files: the page, its licences, robots.txt, sites/index.json (the maps there are), and of each
-                     map sites/<map>/web/index.json, which says how its files are called
+    <folder>/page    the static files: the page, its licences, robots.txt, version.json (which commit this is: $VERSION),
+                     sites/index.json (the maps there are), and of each map sites/<map>/web/index.json, which says how its
+                     files are called, and that there are no others: the page then asks for none that is not there
     <folder>/by      the maps' files, each named by what is in it (tools/name-files.py), once for all maps
 
 The maps are trimmed to what the engine reads (tools/pack-map.py): no bake's sources and no brands' logos. Search engines are
@@ -15,6 +16,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -22,6 +24,8 @@ from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parent
 TARGET = "wasm32-unknown-unknown"
+# what people may put beside a map (web/main.ts, beside): asked for at every start, so it is there and says nothing
+BESIDE = ["courses.json", "stunts.json", "points.json", "zones.json"]
 ROBOTS = "User-agent: *\nDisallow: /\n"
 
 
@@ -54,7 +58,9 @@ def put(page: Path, by: Path, sites: list[Path], named: dict[str, str]) -> list[
             used |= {h + Path(f).suffix for f, h in index["files"].items()}
             at = page / "sites" / slug / "web"
             at.mkdir(parents=True)
-            shutil.copyfile(made / "index.json", at / "index.json")
+            (at / "index.json").write_text(json.dumps({**index, "whole": True}, separators=(",", ":")))
+            for f in BESIDE:
+                (at.parent / f).write_text("null")
             out.append({"slug": slug, "layers": ["pyramid"], **({"name": named[slug]} if slug in named else {})})
     for f in by.rglob("*"):
         if f.is_file() and f.name not in used:
@@ -70,6 +76,7 @@ def stage(built: Path, to: Path, sites: list[Path]) -> None:
     (page / "sites" / "index.json").write_text(json.dumps({"sites": maps}, separators=(",", ":")))
     (page / "sites" / "CREDITS.txt").write_text(mac.CREDITS)
     (page / "robots.txt").write_text(ROBOTS)
+    (page / "version.json").write_text(json.dumps({"version": os.environ.get("VERSION", "unnamed")}))
     # (every browser asks for it)
     (page / "favicon.ico").write_bytes(mac.picture(64))
     (page / "LICENSE.txt").write_text(mac.licences.own(mac.MAKER))

@@ -17,6 +17,7 @@
 // closure; `describe()` says whether one is present and where it came from, and that is all any
 // route or log ever sees. Nothing here writes it to disk, and no error message includes it.
 
+import { readFile } from 'node:fs/promises'
 import { createHash, createHmac } from 'node:crypto'
 
 const API = 'https://api.cloudflare.com/client/v4'
@@ -147,6 +148,8 @@ export class TokenStore {
 export function assetHash(body) {
   return createHash('sha256').update(body).digest('hex').slice(0, 32)
 }
+
+const bodyOfAsset = async (a) => (a.body !== undefined ? Buffer.from(a.body) : readFile(a.file))
 
 /** The REST calls. `fetch` and `base` are injectable so a test can stand in for Cloudflare. */
 export class Cloudflare {
@@ -412,13 +415,14 @@ export class Cloudflare {
    *      the module. Bindings: `assets` for the files, `r2_bucket` for the data, `plain_text` for
    *      the prefix the data is under.
    */
-  async deployWorker(accountId, name, { script, assets, bindings = [], assetConfig = { html_handling: 'auto-trailing-slash', not_found_handling: 'single-page-application' }, compatibilityDate = '2025-06-01', log = () => {} }) {
+  async deployWorker(accountId, name, { script, assets, bindings = [], assetConfig = { html_handling: 'auto-trailing-slash', not_found_handling: 'single-page-application' }, compatibilityDate = '2025-06-01', assetWait = 1000, log = () => {} }) {
     const manifest = {}
     const byHash = new Map()
     for (const a of assets) {
       const p = a.path.startsWith('/') ? a.path : `/${a.path}`
-      const hash = assetHash(a.body)
-      manifest[p] = { hash, size: a.body.byteLength }
+      // (a file is read when it is its turn: a map has hundreds of MB)
+      const body = await bodyOfAsset(a), hash = assetHash(body)
+      manifest[p] = { hash, size: body.byteLength }
       byHash.set(hash, a)
     }
     const session = await this.api(`/accounts/${accountId}/workers/scripts/${encodeURIComponent(name)}/assets-upload-session`, { method: 'POST', body: { manifest } })
@@ -426,16 +430,31 @@ export class Cloudflare {
     const buckets = session?.buckets ?? []
     const toSend = buckets.reduce((n, b) => n + b.length, 0)
     log(`assets: ${assets.length} files, ${toSend} to upload (${assets.length - toSend} already on Cloudflare)`)
-    for (const bucket of buckets) {
+    // three at once, as Cloudflare's own tool does it; the last one that is through brings the token for the whole
+    const left = [...buckets]
+    let sent = 0, said = 0
+    const send = async (bucket) => {
       const form = new FormData()
       for (const hash of bucket) {
         const a = byHash.get(hash)
         if (!a) throw new CloudflareError(`upload session asked for an unknown hash ${hash}`, 500)
-        form.append(hash, new Blob([Buffer.from(a.body).toString('base64')], { type: a.contentType ?? 'application/octet-stream' }), hash)
+        form.append(hash, new Blob([(await bodyOfAsset(a)).toString('base64')], { type: a.contentType ?? 'application/octet-stream' }), hash)
       }
-      const r = await this.api('/accounts/' + accountId + '/workers/assets/upload', { method: 'POST', body: form, query: { base64: 'true' }, auth: `Bearer ${session.jwt}` })
-      if (r?.jwt) jwt = r.jwt
+      for (let n = 0; ; n++) {
+        try {
+          const r = await this.api('/accounts/' + accountId + '/workers/assets/upload', { method: 'POST', body: form, query: { base64: 'true' }, auth: `Bearer ${session.jwt}` })
+          if (r?.jwt) jwt = r.jwt
+          break
+        } catch (e) {
+          // (a line that broke, or a Cloudflare that is busy; what it refuses it would refuse again)
+          if (n >= 4 || (e.status && e.status !== 429 && e.status < 500)) throw e
+          await new Promise((y) => setTimeout(y, e.retryAfter ? e.retryAfter * 1000 : assetWait * 2 ** n))
+        }
+      }
+      sent += bucket.length
+      if (sent - said >= 500) { said = sent; log(`  ${sent} of ${toSend}`) }
     }
+    await Promise.all(Array.from({ length: 3 }, async () => { while (left.length) await send(left.shift()).catch((e) => { left.length = 0; throw e }) }))
     if (!jwt) throw new CloudflareError('the asset upload finished without a completion token', 500)
 
     const metadata = {
@@ -466,6 +485,22 @@ export class Cloudflare {
       if (e.status === 404) return null
       throw e
     }
+  }
+
+  /** What the Worker's name has served, the newest first: when, and which version. Null when there is no such Worker. */
+  async deployments(accountId, name) {
+    try {
+      const r = await this.api(`/accounts/${accountId}/workers/scripts/${encodeURIComponent(name)}/deployments`)
+      return (r?.deployments ?? []).map((d) => ({ at: d.created_on, version: d.versions?.[0]?.version_id })).sort((a, b) => (a.at < b.at ? 1 : -1))
+    } catch (e) {
+      if (e.status === 404) return null
+      throw e
+    }
+  }
+
+  /** Everybody gets that version, which Cloudflare has already: its script and its files. */
+  deployVersion(accountId, name, version) {
+    return this.api(`/accounts/${accountId}/workers/scripts/${encodeURIComponent(name)}/deployments`, { method: 'POST', body: { strategy: 'percentage', versions: [{ percentage: 100, version_id: version }] } })
   }
 
   deleteWorker(accountId, name) {

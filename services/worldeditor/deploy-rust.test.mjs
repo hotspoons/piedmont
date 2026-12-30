@@ -5,18 +5,18 @@ import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { FREE, HEADERS, check, checkName, down, up } from './deploy-rust.mjs'
+import { FREE, HEADERS, back, check, checkFolder, checkName, down, live, up } from './deploy-rust.mjs'
 import worker from './deploy/worker-rust.mjs'
 
 const sum = (b, how = 'md5') => createHash(how).update(b).digest('hex')
-const quiet = { every: 0, log() {} }
+const quiet = { every: 0, log() {}, look: async () => {} }
 
 /** what rust/tools/site.py makes, with these files in one map */
 async function folder(files = { 'manifest.json': '{}', 'pyr/1/1_1.pack': 'ground' }, more = {}) {
   const at = await mkdtemp(path.join(tmpdir(), 'piedmont-online-')), names = {}
   const put = async (f, b) => { await mkdir(path.dirname(path.join(at, f)), { recursive: true }); await writeFile(path.join(at, f), b) }
   for (const [f, b] of Object.entries(files)) { const h = sum(b, 'sha256').slice(0, 24); names[f] = h; await put(`by/${h.slice(0, 2)}/${h}${path.extname(f)}`, b) }
-  const page = { 'index.html': '<p>', 'robots.txt': 'User-agent: *\nDisallow: /\n', 'LICENSE.txt': 'x', 'THIRD-PARTY.txt': 'x', 'sites/CREDITS.txt': 'x', 'sites/index.json': '{"sites":[]}', 'sites/town/web/index.json': JSON.stringify({ format: 'piedmont-files-1', map: 'town', files: names }), ...more }
+  const page = { 'index.html': '<p>', 'robots.txt': 'User-agent: *\nDisallow: /\n', 'version.json': '{"version":"v1"}', 'favicon.ico': 'x', 'LICENSE.txt': 'x', 'THIRD-PARTY.txt': 'x', 'sites/CREDITS.txt': 'x', 'sites/index.json': '{"sites":[]}', 'sites/town/web/index.json': JSON.stringify({ format: 'piedmont-files-1', map: 'town', files: names }), ...more }
   for (const [f, b] of Object.entries(page)) await put(`page/${f}`, b)
   return { at, names, put, end: () => rm(at, { recursive: true }) }
 }
@@ -37,7 +37,10 @@ function account() {
     async listObjects(_a, _b, p) { return [...c.store].filter(([k]) => k.startsWith(p)).map(([key, b]) => ({ key, size: b.size ?? b.length, etag: b.size ? '' : sum(b) })) },
     async putObject(_a, _b, k, b) { c.calls.push(`put ${k}`); c.store.set(k, b) },
     async deleteObject(_a, _b, k) { c.store.delete(k) },
-    async deployWorker(_a, n, o) { c.calls.push('worker'); c.workers.set(n, o.bindings); c.last = o },
+    async deployWorker(_a, n, o) { c.calls.push('worker'); c.workers.set(n, o.bindings); c.last = o; c.versions.unshift({ at: String(c.versions.length), version: `id${c.versions.length + 1}` }) },
+    versions: [],
+    async deployments() { return c.versions },
+    async deployVersion(_a, n, v) { c.calls.push(`version ${v}`); c.versions.unshift({ at: String(c.versions.length), version: v }) },
     async enableSubdomain(_a, _n, on) { c.calls.push(`test address ${on}`) },
     async workersSubdomain() { return 'me' },
   }
@@ -45,8 +48,60 @@ function account() {
 }
 const o = (cf, f, more = {}) => ({ cf, accountId: 'a', name: 'piedmont-game', folder: f?.at, ...quiet, ...more })
 
-test('the first time everything goes up, the page last; the second time only what is new', async () => {
+test('the maps are static files, named and kept for good; there is no bucket, and the version before comes back', async () => {
   const f = await folder(), cf = account()
+  try {
+    const r = await up(o(cf, f, { host: 'play.example.com' }))
+    assert.deepEqual([r.urls, r.sent, r.version, r.before, cf.made.size], [['https://play.example.com'], 0, 'v1', null, 0])
+    const h = f.names['pyr/1/1_1.pack'], a = cf.last.assets.find((a) => a.path === `/sites/town/web/by/${h.slice(0, 2)}/${h}.pack`)
+    assert.deepEqual([a.bytes, a.contentType, a.body], [6, 'application/octet-stream', undefined], 'it is read when it is its turn')
+    assert.ok(!cf.last.bindings.some((b) => b.type === 'r2_bucket'))
+    assert.match(HEADERS, /^\/sites\/:map\/web\/by\/\*\n  Cache-Control: public, max-age=31536000, immutable$/m)
+    assert.equal(HEADERS.match(/Cache-Control/g).length, 1, 'two rules for one header would be joined')
+    await assert.rejects(back(o(cf)), /no version before/)
+    assert.equal((await up(o(cf, f))).before, 'id1')
+    assert.equal(await back(o(cf)), 'id1')
+    assert.equal(cf.versions[0].version, 'id1')
+    await assert.rejects(back(o(cf, null, { version: 'id1' })), /online already/)
+    await assert.rejects(back(o(cf, null, { version: 'x' })), /never online/)
+    await assert.rejects(back(o(cf, null, { name: 'piedmont-other' })), /not this game's/)
+  } finally { await f.end() }
+})
+
+test('a bucket that is there stays bound and whole: whoever has the old page open still gets its files', async () => {
+  const f = await folder(), cf = account()
+  try {
+    await up(o(cf, f, { r2: 'all' }))
+    const had = [...cf.store.keys()]
+    await up(o(cf, f))
+    assert.deepEqual([...cf.store.keys()], had)
+    assert.ok(cf.last.bindings.some((b) => b.type === 'r2_bucket'))
+    assert.ok(cf.last.assets.some((a) => a.path.includes('/by/')))
+  } finally { await f.end() }
+})
+
+test('what is online is looked at: the version, the files, and that the script had no part in them', async () => {
+  const f = await folder(), { assets } = await checkFolder(f.at)
+  const { readFile } = await import('node:fs/promises')
+  const site = (more = {}, version = 'v1', change = (b) => b) => async (u) => {
+    const p = new URL(u).pathname
+    if (p === '/version.json') return new Response(JSON.stringify({ version }))
+    const a = assets.find((a) => a.path === (p === '/' ? '/index.html' : p))
+    return a ? new Response(change(a.body ?? await readFile(a.file)), { headers: { ...(a.map ? { 'cache-control': 'public, max-age=31536000, immutable' } : {}), ...more } }) : new Response('', { status: 404 })
+  }
+  const ask = (fetch) => live({ url: 'https://x.example', assets, version: 'v1', log() {}, wait: 0, tries: 3, fetch })
+  try {
+    await ask(site())
+    await assert.rejects(ask(site({}, 'v0')), /version v0, and not v1.*--back/)
+    await assert.rejects(ask(site({ 'x-answered-by': 'script' })), /answered by the script/)
+    await assert.rejects(ask(site({ 'cache-control': 'no-store' })), /not kept/)
+    await assert.rejects(ask(site({}, 'v1', () => 'other')), /another file/)
+    await assert.rejects(ask(async () => { throw new Error('no line') }), /version null/)
+  } finally { await f.end() }
+})
+
+test('with a bucket: the first time everything goes up, the page last; the second time only what is new', async () => {
+  const f = await folder(), cf = account(), o = (cf, f, more = {}) => ({ cf, accountId: 'a', name: 'piedmont-game', folder: f?.at, ...quiet, r2: 'town', ...more })
   try {
     const r = await up(o(cf, f, { host: 'play.example.com' }))
     assert.deepEqual([r.urls, r.sent], [['https://play.example.com'], 2])
@@ -55,9 +110,11 @@ test('the first time everything goes up, the page last; the second time only wha
     assert.equal(cf.last.assetConfig._headers, HEADERS)
     assert.match(HEADERS, /X-Robots-Tag: noindex/)
     cf.calls.length = 0
-    await f.put('by/ab/abababababababababababab.pack', 'new')
+    const index = (files) => f.put('page/sites/town/web/index.json', JSON.stringify({ format: 'piedmont-files-1', map: 'town', files }))
+    await f.put('by/ab/abababababababababababab.pack', 'new'); await index({ ...f.names, 'pyr/1/1_2.pack': 'ab'.repeat(12) })
     assert.equal((await up(o(cf, f, { host: 'play.example.com' }))).sent, 1)
     assert.deepEqual(cf.calls, ['put maps/by/ab/abababababababababababab.pack', 'worker', 'test address false'])
+    await index(f.names)
     // what no map names stays, until somebody says otherwise
     await rm(path.join(f.at, 'by/ab'), { recursive: true })
     await up(o(cf, f)); assert.equal(cf.store.size, 3)
@@ -88,19 +145,30 @@ test('it stops at what must not go online, at a map that is not whole, and at wh
   const f = await folder(), cf = account()
   try {
     cf.made.add('piedmont-game'); cf.store.set('maps/by/old', { size: FREE })
-    await assert.rejects(up(o(cf, f)), /for nothing/)
+    await assert.rejects(up(o(cf, f, { r2: 'town' })), /for nothing/)
+    await assert.rejects(up(o(cf, f, { r2: 'twon' })), /names twon, which is not here/)
     await rm(path.join(f.at, 'by', f.names['manifest.json'].slice(0, 2)), { recursive: true })
     await assert.rejects(up(o(account(), f)), /names manifest\.json/)
+  } finally { await f.end() }
+})
+
+test('a file that is too large, or too many of them: it says what to do, and a bucket takes them', async () => {
+  const big = { 'manifest.json': '{}', 'pyr/1/1_1.pack': Buffer.alloc(25 * 2 ** 20 + 1) }, f = await folder(big)
+  try {
+    await assert.rejects(up(o(account(), f)), /PIEDMONT_R2=town/)
+    const cf = account()
+    assert.equal((await up(o(cf, f, { r2: 'town' }))).sent, 2)
   } finally { await f.end() }
 })
 
 test('a file that came to the bucket wrong keeps the page from going up', async () => {
   const f = await folder(), cf = account(), put = cf.putObject
   cf.putObject = (a, b, k, body) => put(a, b, k, k.endsWith('.pack') ? Buffer.from('gr0und') : body)
-  try { await assert.rejects(up(o(cf, f)), /not in the bucket as they are here/); assert.ok(!cf.calls.includes('worker')) } finally { await f.end() }
+  try { await assert.rejects(up(o(cf, f, { r2: 'all' })), /not in the bucket as they are here/); assert.ok(!cf.calls.includes('worker')) } finally { await f.end() }
 })
 
 test('the Worker: a file of a map, kept for good; nothing beside the map; and what is not there', async () => {
+  assert.equal((await worker.fetch(new Request(`https://x.example/sites/town/web/by/ab/${'ab'.repeat(12)}.pack`), { PREFIX: 'maps' }, {})).status, 404, 'where there is no bucket')
   const key = `by/ab/${'ab'.repeat(12)}.pack`, kept = new Map(), later = []
   let read = 0
   globalThis.caches = { default: { match: async (r) => kept.get(r.url)?.clone(), put: async (r, a) => { kept.set(r.url, a) } } }

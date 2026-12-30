@@ -32,7 +32,7 @@ function family() {
   return mine
 }
 
-export async function open({ dist, data, address = '', size = [960, 540], scale = 1, mb = +(process.env.MB ?? 24000), seconds = +(process.env.SECONDS ?? 900), flags = [], before, quiet = false }) {
+export async function open({ dist = '.', data = '.', address = '', size = [960, 540], scale = 1, mb = +(process.env.MB ?? 24000), seconds = +(process.env.SECONDS ?? 900), flags = [], before, quiet = false }) {
   const t0 = Date.now(), linux = existsSync('/proc/self/stat'), said = []
   const log = (...a) => { said.push(a.join(' ')); if (!quiet) console.log(((Date.now() - t0) / 1000).toFixed(1).padStart(6), ...a) }
   if (process.env.CORES) execFileSync('taskset', ['-apc', process.env.CORES, String(process.pid)], { stdio: 'ignore' })
@@ -73,7 +73,8 @@ export async function open({ dist, data, address = '', size = [960, 540], scale 
   page.on('response', (r) => { if (r.status() >= 400) log('http', r.status(), new URL(r.url()).pathname) })
   page.on('console', (m) => { const t = m.text(); if (t.startsWith('Failed to load resource')) return; if (m.type() === 'error') errors.push(t); if (['error', 'warning'].includes(m.type())) log(m.type(), t.slice(0, 1200)) })
   if (before) await page.addInitScript(before)
-  const url = `http://127.0.0.1:${srv.address().port}/${address}`
+  // (an address that is whole is somebody else's to serve)
+  const url = /^https?:/.test(address) ? address : `http://127.0.0.1:${srv.address().port}/${address}`
   await page.goto(url, { waitUntil: 'domcontentloaded' })
   return {
     page, url, log, said, errors,

@@ -23,7 +23,7 @@ from pathlib import Path
 
 #: what no engine in Rust reads: the pages', editors' and other viewers' files, and a photograph that is there packed too
 KINDS = {".json", ".pack", ".ktx2", ".jpg", ".bin"}
-PARTS = ["manifest.json", "bridges.json", "roadgraph.bin", "outer", "pyr", "vt"]
+PARTS = ["manifest.json", "bridges.json", "roadgraph.bin", "greenness.json", "nightsky.json", "outer", "pyr", "vt"]
 
 
 def wanted(web: Path) -> list[Path]:
