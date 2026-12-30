@@ -11,7 +11,7 @@ const SEEN: usize = 25;
 /// how many keys one thing can have
 const MOST: usize = 4;
 /// what belongs to the program or to the system, and never to a game
-const KEPT: [&str; 9] = ["Escape", "F5", "F6", "F11", "F12", "Backquote", "MetaLeft", "MetaRight", "ContextMenu"];
+const KEPT: [&str; 10] = ["Escape", "F5", "F6", "F9", "F11", "F12", "Backquote", "MetaLeft", "MetaRight", "ContextMenu"];
 
 /// a title over some rows; what a player can do, and the name the game has for it; and what is always the same
 enum Is { Over(&'static str), Does(&'static str, &'static str), Fixed(&'static str, &'static str, &'static str), Back }
