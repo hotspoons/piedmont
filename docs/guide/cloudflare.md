@@ -149,7 +149,7 @@ FAIL=5 node rust/tools/online-check.mjs rust/dist/online/site /tmp/pictures   # 
 ```
 
 `FAIL=5` lets every fifth request fail, by turns with no answer, "busy" and half a file, and passes only if every
-file of the map that was asked for came whole in the end. The page asks up to seven times for each file, over 16 seconds.
+file of the map that the game still wants came whole in the end. The page asks up to seven times for each file, over 16 seconds.
 
 **What players need.** A browser with WebGPU: an up-to-date Chrome, Edge or Safari. Any other is told so in a plain
 sentence. The box with frames per second and memory is hidden; the key above Tab shows it, and so does `?numbers`

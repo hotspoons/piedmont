@@ -71,13 +71,16 @@ async function main() {
   /** the files on their way: a place that was left need not come, and what has not come in a minute will not */
   const open = new Map<number, AbortController>()
   const bytes = async (name: string, signal: AbortSignal) => new Uint8Array(await get(name, { signal }))
+  /** for whoever checks: the files that did not come because the game wanted them no more, and those that did not though it did */
+  const left = new Set<string>(), lost = new Set<string>()
   const next = () => {
     while (out < 12 && queue.length) {
       const [id, name] = queue.shift()!
       out++
       const stop = new AbortController(), late = setTimeout(() => stop.abort(new Error(`${name}: no answer`)), 60_000)
       open.set(id, stop)
-      bytes(name, stop.signal).then((b) => page.arrived(id, b, ''), (e: Error) => page.arrived(id, undefined, e.message)).finally(() => { clearTimeout(late); open.delete(id); out--; next() })
+      const at = base + called(name)
+      bytes(name, stop.signal).then((b) => { left.delete(at); lost.delete(at); page.arrived(id, b, '') }, (e: Error) => { if (!(e instanceof Missing)) (stop.signal.reason?.message === 'left' ? left : lost).add(at); page.arrived(id, undefined, e.message) }).finally(() => { clearTimeout(late); open.delete(id); out--; next() })
     }
   }
   const serve = () => {
@@ -186,7 +189,7 @@ async function main() {
     requestAnimationFrame(picture)
   }
   const clear = () => { for (const v of Object.values(all)) v.length = 0 }
-  const state = () => ({ ...JSON.parse(page.state()), memory: memory(), program: JSON.parse(page.program()), tells, began, sound: heard?.state() })
+  const state = () => ({ ...JSON.parse(page.state()), memory: memory(), program: JSON.parse(page.program()), tells, began, left: [...left], lost: [...lost], sound: heard?.state() })
   /** for whoever measures: `await piedmont.measure(10)` watches the next ten seconds; `measure(60, 22)` has the car keep to its lane meanwhile, at 22 m/s. `slow`: the longest pictures, and when they were */
   const measure = async (seconds = 10, drive?: number) => {
     const from = state()

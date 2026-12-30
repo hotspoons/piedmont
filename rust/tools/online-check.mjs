@@ -4,7 +4,7 @@
 //                                                                   request that counts
 //   FULL=1 …    also the box of numbers, a second visit, a phone's size, and a browser without WebGPU
 //   FAIL=5 …    every 5th request but that for the page itself fails, by turns with no answer, "busy" and half a file: in the end
-//               every file of the map that was asked for must have come whole
+//               every file of the map that was asked for must have come whole, but for those the game itself let go
 //   MAP=<map>, and what browser.mjs takes (CORES, MB, SECONDS)
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -68,8 +68,9 @@ if (whole) {
 console.log('first visit', JSON.stringify({ ...count, script: count.script.length }))
 if (fail) {
   must(count.failed > 3, `${count.failed} of ${files} requests failed on their way`)
-  const lost = [...asks].filter((p) => !came.has(p))
-  must(!lost.length, `each of the ${asks.size} files of the map that were asked for came whole ${lost.slice(0, 5).join(', ')}`)
+  // (while the finer ground is late the game asks for coarser, and lets that go when the finer comes)
+  const told = await b.page.evaluate(() => { const s = piedmont.state(); return { left: s.left, lost: s.lost } }), missing = [...asks].filter((p) => !came.has(p)), lost = missing.filter((p) => !told.left.includes(p))
+  must(!lost.length && !told.lost.length, `each of the ${asks.size} files of the map that were asked for came whole, but for ${missing.length} the game itself let go ${[...new Set([...lost, ...told.lost])].slice(0, 5).join(', ')}`)
   fail = 0
 }
 must(!count.script.length, `no request is the script's ${count.script.slice(0, 8).join(', ')}`)
