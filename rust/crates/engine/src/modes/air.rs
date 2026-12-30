@@ -8,7 +8,7 @@ use std::f64::consts::PI;
 #[derive(Clone, Copy, Default)]
 struct Aero { pitch: f64, roll: f64, yaw: f64, pull: f64 }
 #[derive(Clone, Copy, Default)]
-struct Stick { pitch: f64, roll: f64, yaw: f64, throttle: f64, lift: f64, boost: bool, brake: bool, slide: f64, aero: Option<Aero> }
+struct Stick { pitch: f64, roll: f64, yaw: f64, throttle: f64, lift: f64, boost: bool, brake: bool, /** nothing is left of what the wing carries */ dump: bool, slide: f64, aero: Option<Aero> }
 
 /// forward, right and up of an attitude
 pub fn axes(yaw: f64, pitch: f64, roll: f64) -> [V; 3] {
@@ -91,7 +91,8 @@ fn fly(sp: &Craft, s: &State, c: &Stick, dt: f64, ground: &dyn Fn(f64, f64) -> O
         if (c.yaw != 0.0 || c.aero.is_some()) && !s.grounded { push(&mut acc, right, -dot(n.vel, right) * 0.9) }
         let alpha = angle_of_attack(n.vel, fwd, up);
         let critical = alpha.abs() >= 0.415 || (v > 1.0 && dot(n.vel, fwd) <= 0.0);
-        if v >= sp.stall && !critical { push(&mut acc, up, (sp.lift * c.aero.map_or(1.0, |a| a.pull) * v * v * alpha) / sp.mass) }
+        if c.dump {}
+        else if v >= sp.stall && !critical { push(&mut acc, up, (sp.lift * c.aero.map_or(1.0, |a| a.pull) * v * v * alpha) / sp.mass) }
         else { n.stalled = true; push(&mut acc, up, (sp.lift * v * v * alpha * 0.15) / sp.mass) }
     }
     acc[1] -= G;
@@ -206,6 +207,8 @@ fn wing(m: &Air, s: &mut State, c: &Intent, dt: f64) -> Stick {
         if s.parked { s.lever = 0.0 }
         out.throttle = s.lever;
         out.brake = c.jump || s.parked || (c.fwd < 0.0 && (s.grounded || s.lever <= 0.0));
+        // braked on its wheels it stays on them: over a rise it would fly again, too slowly, and drop
+        out.dump = c.dumps && c.fwd < 0.0 && stick <= 0.0 && s.gear > 0.0;
         // (in the air the stick of what has stunts is the wing's own: `direct`)
         if m.stunts.is_some() && !s.grounded {} else if stick != 0.0 { s.path = clamp(s.path + stick * 0.6 * dt, -1.1, m.climb) } else if s.path.abs() < 0.12 { s.path *= exp(-2.0 * dt) }
         let spare = (v - sp.stall * 1.08) / (sp.stall * 0.25);
@@ -282,9 +285,9 @@ pub fn step(m: &Air, body: &Body, s: &mut State, c: &Intent, dt: f64, w: &dyn Ar
     let (was, takes) = (*s, sp.flight != Flight::Ufo && m.legs.is_none());
     if takes && n.grounded && !was.grounded {
         let along = hypot(was.vel[0], was.vel[2]);
-        let (x, z) = if along > 0.5 { (was.vel[0] / along * 3.0, was.vel[2] / along * 3.0) } else { (0.0, 0.0) };
-        // (into a hill is harder than on to a plain)
-        let rise = under(n.at[0], n.at[2]).zip(under(n.at[0] + x, n.at[2] + z)).map_or(0.0, |(a, b)| clamp((b - a) / 3.0, 0.0, 0.6));
+        // (into a hill is harder than on to a plain; a bump that is over at once is for the wheels)
+        let rise = |m: f64| { let k = if along > 0.5 { m / along } else { 0.0 }; under(n.at[0], n.at[2]).zip(under(n.at[0] + was.vel[0] * k, n.at[2] + was.vel[2] * k)).map_or(0.0, |(a, b)| clamp((b - a) / m, 0.0, 0.6)) };
+        let rise = rise(3.0).min(rise(12.0));
         s.strike = strike(m, &was, along * rise - was.vel[1], len(was.vel))
     }
     *s = State { at: s.at, strike: s.strike, ..n };

@@ -243,8 +243,8 @@ impl Door for Hands<'_> {
             }
             // what is not shown from now on, and what is again
             // what the program round the engine lets one set, and one of them set: false if there is none of that name
-            "settings" => w.say_settings(),
-            "setting" => json!(w.set_setting(&text(&v[0]), n(&v[1]))),
+            "settings" => { let mut all = w.say_settings(); if let (Some(a), serde_json::Value::Object(b)) = (all.as_object_mut(), w.say_numbers()) { a.extend(b) } all }
+            "setting" => json!(w.set_setting(&text(&v[0]), n(&v[1])) || w.number(&text(&v[0]), Some(n(&v[1]))).is_ok()),
             "hide" => { w.hide(&text(&v[0]), v[1] == true); Value::Null }
             "time" => json!(w.set_time(&text(&v))),
             "weather" => { let t = text(&v); match Choice::named(match t.as_str() { "cloud" => "cloudy", "wet" => "overcast", "real" => "simulated", t => t }) { Some(c) => { w.weather.choose(c); json!(true) } None => json!(false) } }

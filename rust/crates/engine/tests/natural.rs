@@ -193,8 +193,8 @@ fn nobody_runs_up_a_wall_once_slopes_count() {
         // down it goes, whatever it asks for
         for ask in [0.0, 1.0] { assert!(climbs(&r, 60.0, NATURAL, ask).0 < -3.0, "{} holds on to 60 degrees", r.id) }
         // and as long as nobody turns the rows, all is as it was
-        assert_eq!(climbs(&r, 60.0, Steep::default(), 1.0).1, climbs(&r, 60.0, Steep { slow: 89.0, most: 90.0, slides: 90.0 }, 1.0).1);
-        assert!(climbs(&r, 60.0, Steep::default(), 1.0).0 > 20.0);
+        assert_eq!(climbs(&r, 60.0, Steep::OFF, 1.0).1, climbs(&r, 60.0, Steep { slow: 89.0, most: 90.0, slides: 90.0 }, 1.0).1);
+        assert!(climbs(&r, 60.0, Steep::OFF, 1.0).0 > 20.0);
     }
     // four legs climb what two do not
     let l = Library::default();
@@ -207,7 +207,7 @@ fn nobody_jumps_up_a_wall_either() {
         let mut s = standing([0.0; 3]);
         // (where their feet are down: a deer leaps three metres high)
         let mut high = 0f64;
-        for i in 0..600 { step(&r, &mut s, &Intent { fwd: 1.0, boost: true, jump: i % 50 == 0, steep: NATURAL, ..Default::default() }, DT, &hill, false); if s.grounded { high = high.max(s.at[1]) } }
+        for i in 0..600 { step(&r, &mut s, &Intent { fwd: 1.0, boost: true, jump: i % 50 == 0, steep: Steep::default(), ..Default::default() }, DT, &hill, false); if s.grounded { high = high.max(s.at[1]) } }
         println!("JUMPS {}: {high:.2} m up, {:.1} m in the end", r.id, s.at[1]);
         assert!(high < 1.0 && s.at[1] < 4.0, "{} jumped {high} m up", r.id);
     }
@@ -231,7 +231,7 @@ fn stairs_and_kerbs_are_no_slopes() {
             for i in 0..600 { step(&r, &mut s, &Intent { fwd: if i < 300 { 1.0 } else { -1.0 }, boost, steep, ..Default::default() }, DT, &w, false); path.push(s.at) }
             path
         };
-        let (plain, steep) = (run(Steep::default()), run(NATURAL));
+        let (plain, steep) = (run(Steep::OFF), run(Steep::default()));
         assert!(plain[299][1] > 0.1 || r.body.step < 0.21, "{} does not get up the {name} at all", r.id);
         assert!(plain == steep, "{} goes otherwise on the {name}: {:?} {:?}", r.id, plain[299], steep[299]);
     } } }
@@ -264,7 +264,7 @@ fn a_dive_wrecks_an_aircraft_and_a_landing_does_not() {
         assert!(rough > 0.1 && rough < 1.0, "{id} {rough}");
         assert!(dive == 1.0 && side == 1.0, "{id} {dive} {side}");
         assert!(s.grounded && s.speed.abs() < 0.5 && s.effort < 0.05 && s.hot < 0.05, "{id} goes on: {s:?}");
-        // as it comes, nothing harms it
+        // with the row at nought nothing harms it
         assert_eq!(comes_down(id, 0.0, [43.0, 43.0], [-0.78, 0.0]).0, 0.0);
     }
 }

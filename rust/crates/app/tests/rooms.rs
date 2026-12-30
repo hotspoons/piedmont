@@ -22,6 +22,8 @@ fn one_can_walk_in_at_the_doors() {
     let (site, files): (Site, Place) = piedmont_os::map(&Place::find(&map, None).unwrap()).unwrap();
     let mut g = Game::new(Start { traffic: 0, at: Some([at[0], -at[1]]), vehicle: "walk-third".into(), ..Start::default() }, Some(site)).unwrap();
     g.registry.now = piedmont_os::now;
+    // (as a world's definition has them: `{"steep.most":90}`)
+    if let Ok(n) = std::env::var("NUMBERS") { assert_eq!(g.world.set_numbers(&serde_json::from_str(&n).unwrap()), Vec::<String>::new()) }
     g.world.patient = true;
     g.ready(true).unwrap();
     if std::env::var("BOXES").is_ok() { g.world.makers.put(piedmont::make::Layer::Plugin, "building", "boxes", Default::default(), std::sync::Arc::new(piedmont::make::boxes::Boxes)) }

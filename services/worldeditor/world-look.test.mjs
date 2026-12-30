@@ -26,6 +26,13 @@ test('a gun for a driver with none is one of a few, and aircraft may be told not
   for (const arms of [{ hand: 'cannon' }, { aircraft: 'no' }, { hands: 'pistol' }, ['pistol'], 'pistol']) assert.match(validate(drawn({ arms }), cfg).errors.join('\n'), /look\.arms/)
 })
 
+test('numbers of its own go by the names of the engine, and are numbers', () => {
+  assert.deepEqual(drawn({ numbers: { 'steep.most': 60 } }).look, { numbers: { 'steep.most': 60 } })
+  assert.equal(drawn({ numbers: {} }).look, undefined)
+  assert.deepEqual(validate(drawn({ numbers: { 'steep.most': 60, 'aircraft.harm': 0 } }), cfg).errors, [])
+  for (const numbers of [{ steep: 60 }, { 'steep.most': '60' }, { 'steep.most': null }, [1], 'steep.most']) assert.match(validate(drawn({ numbers }), cfg).errors.join('\n'), /look\.numbers/)
+})
+
 test('saving a world writes them to the site, takes them out again, and leaves the rest of the file alone', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'world-look-'))
   try {
@@ -33,8 +40,8 @@ test('saving a world writes them to the site, takes them out again, and leaves t
     await store.init()
     const file = path.join(store.sites, 'mode-town', 'tuning.json')
     await store.writeAtomic(file, Buffer.from(JSON.stringify({ version: 1, values: { DOORS: 1 }, look: { time: '17:40' } })))
-    await store.putWorld(drawn({ season: 'autumn', modes: { jet: false }, arms: { hand: 'pistol' } }))
-    assert.deepEqual(await store.readJson(file), { version: 1, values: { DOORS: 1 }, look: { time: '17:40', season: 'autumn', modes: { jet: false }, arms: { hand: 'pistol' } } })
+    await store.putWorld(drawn({ season: 'autumn', modes: { jet: false }, arms: { hand: 'pistol' }, numbers: { 'aircraft.harm': 0 } }))
+    assert.deepEqual(await store.readJson(file), { version: 1, values: { DOORS: 1 }, look: { time: '17:40', season: 'autumn', modes: { jet: false }, arms: { hand: 'pistol' }, numbers: { 'aircraft.harm': 0 } } })
     await store.putWorld(drawn({}))
     assert.deepEqual(await store.readJson(file), { version: 1, values: { DOORS: 1 }, look: { time: '17:40' } })
   } finally {

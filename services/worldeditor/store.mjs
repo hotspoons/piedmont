@@ -183,13 +183,16 @@ export class Store {
     if (typeof doc.values !== 'object' || doc.values === null) doc.values = {}
     const L = world.look ?? {}
     // what the definition does not carry (a hand-written opening `time`) stays as it is
-    const { style: _s, season: _n, relief: _r, modes: _m, upkeep: _u, arms: _a, ...look } = doc.look ?? {}
+    const { style: _s, season: _n, relief: _r, modes: _m, upkeep: _u, arms: _a, numbers: _k, ...look } = doc.look ?? {}
     if (L.style) look.style = L.style
     if (L.season) look.season = L.season
     if (Number.isFinite(L.relief) && L.relief !== 1) look.relief = L.relief
     if (L.modes && Object.keys(L.modes).length) look.modes = L.modes
     if (L.upkeep != null) look.upkeep = L.upkeep
     if (L.arms && Object.keys(L.arms).length) look.arms = L.arms
+    // numbers of the engine's own tuning panel, by the names it keeps them under (rust/crates/engine/src/papers.rs)
+    const numbers = Object.fromEntries(Object.entries(L.numbers ?? {}).filter(([, v]) => Number.isFinite(v)))
+    if (Object.keys(numbers).length) look.numbers = numbers
     if (Object.keys(look).length) doc.look = look
     else delete doc.look
     if (Number.isFinite(L.water_level_m)) doc.values.WATER_LEVEL_M = L.water_level_m

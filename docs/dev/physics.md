@@ -92,11 +92,12 @@ some of it may be wanted: this is a game.
 | Loop, coasting, the everyday car at 38 and 54 m/s | 4 and 14 % of the energy is lost beyond air and tires | about none |
 | Motorcycles driven as cars | fall over in loop and corkscrew | a real one leans |
 
-## Two things that are off until somebody turns them on
+## Steep slopes and crashes
 
-Both are rows of the tuning panel. As they come, everything moves as in the web version, to the bit.
+Both are rows of the tuning panel, and a world can have its own values (below). The web version has neither: there every slope is walked up
+and nothing harms an aircraft. `tests/modes.rs`, which compares with it to the bit, turns them off (`Steep::OFF`, `dumps: false`).
 
-**Steep slopes on foot** (`modes::Steep`, owner `steep`). All three are 90°, which is never. Natural are 30, 47 and 50:
+**Steep slopes on foot** (`modes::Steep`, owner `steep`): 30, 47 and 50°. At 90 all three are never.
 
 | Row | What it does | At 30, 47 and 50 |
 |---|---|---|
@@ -104,15 +105,26 @@ Both are rows of the tuning panel. As they come, everything moves as in the web 
 | `most` | nobody gets up more, running or jumping | stands still at 49° |
 | `slides` | from here on one slides down | at 55° 20 m down in 6 s, at 63° 55 m |
 
-What has four legs gets 5° more of each. A slope counts only where all the ground within 0.6 m is as steep: stairs are flat on every tread,
-and a curb, a porch or a bank a metre high is over before that. On those the path is the same to the bit as with the rows at 90
+What has four legs gets 5° more of each. A slope counts only where all the ground within 1 m is as steep: stairs are flat on every tread,
+and a curb, a porch or a bank a man's height is over before that. On those the path is the same to the bit as with the rows at 90
 (`stairs_and_kerbs_are_no_slopes`). Whoever goes slantwise has less of a slope. People of the town keep to their paths and know none of this.
 
-**Aircraft damage** (`rides::Harm`, owner `aircraft`, row `harm`). 0 is never, 1 is natural. The harm is on the scale of a car's `damage`,
+On real maps (`tests/places.rs`: walks each way with the rows at 90 and as they come; "no longer" is what only the first got to the end of):
+
+| Map | Ways walked at 90 | No longer | Of these stairs, bridges, trails | What they are |
+|---|---|---|---|---|
+| ellicott-city-md | 8,003 | 16 | 0 of 22, 29, 290 | creek and yard banks of 2.3 to 16 m, 48 to 68° |
+| annapolis-md | 6,817 | 4 | 0 of 8, 13, 223 | banks of 2 to 6.6 m, 54 to 59° |
+| dc-core | 12,501 | 8 | 0 of 56, 0, 1,355 | banks of 2.1 to 6.2 m, 50 to 62° |
+| patapsco-river-md (in pieces) | 2,809 | 4 | none tried | cuttings of 1.9 to 8.1 m, 51 to 58° |
+
+**Aircraft damage** (`rides::Harm`, owner `aircraft`, row `harm`): 1. At 0 nothing harms one. The harm is on the scale of a car's `damage`,
 0 to 1, and scripts read it in the same place.
 
 - It goes by the speed into the ground or a wall: up to 6 m/s is a hard landing and costs nothing, 14 m/s is a wreck. A helicopter and an
   omnicopter take what they sink at with the key for down held, and 15 % more.
+- Ground that rises under it adds to that, if it goes on rising for 12 m. A plane that is braked on its wheels lets go of the air, as with
+  spoilers: over a rise in the runway it used to fly again, too slowly, and drop.
 - With a wing or the nose down first, up to 35 % of the speed along the ground counts too.
 - A wreck goes up as a small blast of `arms.rs`, its engine is off, and it lies there. R or a new one mends it.
 - Saucers, and what lands on its feet, are not harmed.
@@ -123,6 +135,17 @@ and a curb, a porch or a bank a metre high is over before that. On those the pat
 | 10 m/s down, the helicopter 14 | 0.39 | 0.44 | 0.43 | 0.11 |
 | A dive at 61 m/s | wreck | wreck | wreck | wreck |
 | On one wing at 61 m/s along the ground | wreck | wreck | wreck | wreck |
+
+**A world's own values** are in its definition: **Physics** in the world editor, `look.numbers` in its `tuning.json`:
+
+```json
+{ "look": { "numbers": { "steep.slow": 90, "steep.most": 90, "steep.slides": 90, "aircraft.harm": 0 } } }
+```
+
+Any number of the engine's own rows can stand there under the name the tuning panel keeps it by; what is not known, or belongs to one vehicle
+(`handling.*`), is told and left (`papers.rs`, `World::number`). The panel takes a world's number for what the game comes with, so nothing
+of it is kept for the next world, and whoever moved the row themselves still has it their way. A game sets one with
+`engine.set('steep.most', 60)` and reads all with `engine.settings()`.
 
 ## What cars would need to drive as in life
 

@@ -23,28 +23,32 @@ pub struct Intent {
     pub quick: Option<f64>,
     /// what a slope is to whoever goes on feet
     pub steep: Steep,
+    /// a plane that brakes on its wheels lets go of the air (the TypeScript has none that does)
+    pub dumps: bool,
 }
 /// What a slope is to whoever goes on feet, in degrees: slower from `slow` on, no further up from `most` on, and down it goes from
-/// `slides` on. 90 is never, which is how the TypeScript has it. What has four legs gets `SURE` further with each.
+/// `slides` on. 90 is never (`OFF`), which is how the TypeScript has it. What has four legs gets `SURE` further with each.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Steep { pub slow: f64, pub most: f64, pub slides: f64 }
-impl Default for Steep { fn default() -> Self { Steep { slow: 90.0, most: 90.0, slides: 90.0 } } }
+impl Default for Steep { fn default() -> Self { Steep { slow: 30.0, most: 47.0, slides: 50.0 } } }
 const SURE: f64 = 5.0;
-const fn slope(key: &'static str, name: &'static str, help: &'static str) -> piedmont_tune::Row { piedmont_tune::Row { key, name, unit: "°", range: [0.0, 90.0, 1.0], base: 90.0, help, scene: "slope" } }
+const fn slope(key: &'static str, name: &'static str, base: f64, help: &'static str) -> piedmont_tune::Row { piedmont_tune::Row { key, name, unit: "°", range: [0.0, 90.0, 1.0], base, help, scene: "slope" } }
 impl piedmont_tune::Tuned for Steep {
     fn id(&self) -> &'static str { "steep" }
     fn title(&self) -> &'static str { "Steep slopes on foot" }
     fn rows(&self) -> &'static [piedmont_tune::Row] {
         const { &[
-            slope("slow", "Slower from", "From here on people and animals climb more slowly, down to nothing at the steepest climb. At 90 a slope slows nobody. About 30 is natural."),
-            slope("most", "Steepest climb", "Nobody gets up anything steeper. Animals manage 5° more. Stairs and curbs do not count. At 90 there is no limit. About 47 is natural."),
-            slope("slides", "Slides from", "Whoever stands on anything steeper slides down. Animals hold on 5° longer. At 90 nobody slides. About 50 is natural."),
+            slope("slow", "Slower from", 30.0, "From here on people and animals climb more slowly, down to nothing at the steepest climb. At 90 a slope slows nobody."),
+            slope("most", "Steepest climb", 47.0, "Nobody gets up anything steeper. Animals manage 5° more. Stairs and curbs do not count. At 90 there is no limit."),
+            slope("slides", "Slides from", 50.0, "Whoever stands on anything steeper slides down. Animals hold on 5° longer. At 90 nobody slides."),
         ] }
     }
     fn get(&self, key: &str) -> Option<f64> { Some(match key { "slow" => self.slow, "most" => self.most, "slides" => self.slides, _ => return None }) }
     fn set(&mut self, key: &str, v: f64) { match key { "slow" => self.slow = v, "most" => self.most = v, "slides" => self.slides = v, _ => {} } }
 }
 impl Steep {
+    /// slopes that nobody minds
+    pub const OFF: Steep = Steep { slow: 90.0, most: 90.0, slides: 90.0 };
     /// the part of their pace that somebody keeps up a slope of `a` rad
     fn pace(&self, a: f64, sure: f64) -> f64 {
         let (a, slow, most) = (a.to_degrees(), self.slow + sure, self.most + sure);
@@ -54,7 +58,7 @@ impl Steep {
 /// The slope somebody stands on, m up for each m east and south. It is what all of the ground within `NEAR` m of them has: a stair is flat on
 /// every tread, and a kerb, a porch or a bank is over before that.
 fn hill(s: &State, body: &Body, w: &dyn Around) -> [f64; 2] {
-    const NEAR: i32 = 6;
+    const NEAR: i32 = 10;
     let up = s.at[1] + body.height;
     [[0.1, 0.0], [0.0, 0.1]].map(|d| {
         let at = |i: i32| w.support(s.at[0] + d[0] * f64::from(i), s.at[2] + d[1] * f64::from(i), up);
@@ -211,7 +215,7 @@ fn legs(m: &Leg, body: &Body, s: &mut State, c: &Intent, dt: f64, w: &dyn Around
     let mut by = m.accel * (if s.grounded { 1.0 } else { 0.15 }) * dt;
     let mut down = 0.0;
     // (nor does anybody leap up it: a deer comes three and a half metres off the ground)
-    if c.steep != Steep::default() && !s.wet && w.support(s.at[0], s.at[2], s.at[1] + body.step).is_some_and(|y| s.at[1] - y < 4.0) {
+    if c.steep != Steep::OFF && !s.wet && w.support(s.at[0], s.at[2], s.at[1] + body.step).is_some_and(|y| s.at[1] - y < 4.0) {
         let (g, sure) = (hill(s, body, w), if m.base > 0.0 { SURE } else { 0.0 });
         let t = hypot(g[0], g[1]);
         let (way, a, hold) = (hypot(vx, vz), atan(t), c.steep.slides + sure);
