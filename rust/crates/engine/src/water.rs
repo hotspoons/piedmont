@@ -193,3 +193,47 @@ fn a_wetland_is_told_from_a_pond() {
     let w = Wet::read(&serde_json::json!({ "areas": [{ "kind": "wetland", "ring": [[0, 0], [9, 0], [9, 9]], "z": 5 }, { "kind": "pond", "ring": [[0, 0], [9, 0], [9, 9]], "z": 5 }, { "ring": [[0, 0], [9, 0], [9, 9]], "z": 5 }] }));
     assert_eq!(w.ponds.iter().map(|p| p.wetland).collect::<Vec<_>>(), [true, false, false]);
 }
+
+/// On whole maps: soft ground is no more rocky or gravelly for want of a name, and what the bake knew of the rock stays.
+#[cfg(test)]
+#[test]
+#[ignore = "reads baked maps: PIEDMONT_SITES, a folder with bowie-md, odenton-md and dc-beltway"]
+fn on_real_maps_beds_are_what_the_ground_says() {
+    use serde_json::Value;
+    let sites = std::env::var("PIEDMONT_SITES").unwrap_or("/workspace/piedmont/data/sites".into());
+    // metres of measured stream by the bed they have, all and those with a rock of their own, as baked and as the regions have it
+    let count = |name: &str| {
+        let web = std::path::Path::new(&sites).join(name).join("web");
+        let read = |f: std::path::PathBuf| -> Value { serde_json::from_slice(&std::fs::read(&f).unwrap_or_else(|e| panic!("{}: {e}", f.display()))).unwrap() };
+        let m = read(web.join("manifest.json"));
+        let n = |v: &Value| v.as_f64().unwrap();
+        let bbox = std::array::from_fn(|i| m["bbox"][i].as_f64().unwrap_or(0.0));
+        let a = &m["frame"]["anchor"];
+        let r = Regions::of([n(&a["lon"]), n(&a["lat"])], bbox, &m["geology"]["units"], &[]);
+        let mut all = vec![m["water"].clone()];
+        if let Some(d) = m["vt"]["dir"].as_str() { for f in std::fs::read_dir(web.join(d)).unwrap() { let f = f.unwrap().path(); if f.extension().is_some_and(|e| e == "json") { all.push(read(f)["water"].take()) } } }
+        let (mut was, mut now, mut kept, mut had) = ([0.0; 4], [0.0; 4], 0.0, std::collections::HashSet::new());
+        for w in all {
+            let (old, mut new) = (Wet::read(&w), Wet::read(&w));
+            new.settle(&r);
+            for (o, s) in old.streams.iter().zip(&new.streams) {
+                let (Some(b), Some(c)) = (&o.banks, &s.banks) else { continue };
+                if !had.insert((o.id.clone(), format!("{:?}", o.pts[0]))) { continue }
+                let long: f64 = o.pts.windows(2).map(|p| (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1])).sum::<f64>() / 1000.0;
+                was[usize::from(b.bed.min(3))] += long;
+                now[usize::from(c.bed.min(3))] += long;
+                if b.rock.is_some() { assert_eq!((b.bed, &b.rough), (c.bed, &c.rough), "{name} {}: its rock was known", o.id); kept += long }
+            }
+        }
+        println!("{name}: {:?}\n  km of mud, sand, gravel, rock as baked {was:.0?}, now {now:.0?}; with a rock of their own {kept:.0}", r.shown());
+        (was, now, kept)
+    };
+    for name in ["bowie-md", "odenton-md"] {
+        let (was, now, kept) = count(name);
+        assert!(kept == 0.0 && was[2] + was[3] > 20.0, "{name} was to have guessed gravel: {was:?}");
+        assert!(now[2] + now[3] < 0.1 * (was[2] + was[3]), "{name}: {was:?} {now:?}");
+        assert!((was.iter().sum::<f64>() - now.iter().sum::<f64>()).abs() < 1e-6);
+    }
+    let (was, now, kept) = count("dc-beltway");
+    assert!(kept > 100.0 && now[2] + now[3] > 0.5 * (was[2] + was[3]), "{was:?} {now:?}");
+}

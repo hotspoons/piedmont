@@ -1,10 +1,10 @@
 {
-  "id": "coastal-plain", "kind": "ground", "in": "us", "name": "Coastal plain",
-  "rock": ["sand"], "province": ["COASTAL PLAIN"],
+  "id": "coastal-plain", "kind": "ground", "in": "us", "name": "Coastal plain", "rock": ["sand"], "province": ["COASTAL PLAIN"],
   "bed": {
     "rocky": 0.25, "stones": 0.1,
-    "mud": { "dark": "#3a2a20", "light": "#5c4636", "stain": "#69645c", "stained": 0.45 },
-    "sand": { "dark": "#5a3622", "light": "#91593a", "stain": "#736d65", "stained": 0.4 },
-    "gravel": { "dark": "#573d2e", "light": "#8d6a50", "stain": "#6e6a63", "stained": 0.3 }
+    "mud": { "dark": "#3a3129", "light": "#564a40", "stain": "#5c5953", "stained": 0.5 },
+    "sand": { "dark": "#43372d", "light": "#6f5d4c", "stain": "#694431", "stained": 0.45 },
+    "gravel": { "dark": "#483d34", "light": "#74624f", "stain": "#644231", "stained": 0.4 },
+    "rock": { "dark": "#4a4038", "light": "#70614f", "stain": "#644231", "stained": 0.35 }
   }
 }
