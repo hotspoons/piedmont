@@ -53,8 +53,8 @@ const NOWHERE = V(vec4f(0, 0, -1, 1), vec3f(0), vec3f(0, 1, 0), vec4f(0));
   // seven blades to a clump, 900 clumps to a patch of 16 m
   let clump = nth / 7u; let mine = nth % 7u;
   // (from as near as it can be: what is not drawn in any case is not asked for)
-  let eye2 = frame.eye.xz; let least = distance(eye2, clamp(eye2, cell_.xy - 6.0, cell_.xy + 22.0));
-  if ((f32(clump) + 0.5) / 900.0 > min(1.0, pow(max(least, 1.0) / (field.how.w * 0.2083), -1.2)) * min(field.how.y, 1.0)) { return NOWHERE; }
+  let eye2 = frame.eye.xz; let least = distance(eye2, clamp(eye2, cell_.xy - 8.0, cell_.xy + 24.0));
+  if ((f32(clump) + 0.5) / 900.0 > min(1.0, pow(max(least, 1.0) / (field.how.w * 0.2083), -1.2)) * min(field.how.y, 1.0) * 1.7) { return NOWHERE; }
   let plant = rooted(cell_.xy, clump, 16.0); let root0 = plant.at;
   let r1 = hash(root0 * 3.1);
   let rnd = fract(r1 * 7.0 + f32(mine) * 0.381);
@@ -69,7 +69,7 @@ const NOWHERE = V(vec4f(0, 0, -1, 1), vec3f(0), vec3f(0, 1, 0), vec4f(0));
 #else
   let eye2 = frame.eye.xz; let least = distance(eye2, clamp(eye2, cell - 0.7, cell + 1.7));
   if ((f32(i) + 0.5) / 1600.0 > min(1.0, pow(6.0 / max(least, 0.01), 1.6)) * field.how.y) { return NOWHERE; }
-  let plant = rooted(cell, i, 1.0); let root2 = plant.at;
+  let plant = rooted(cell, i, 1.0); var root2 = plant.at;
 #endif
   let rnd = fract(hash(vec2f(f32(i) * 0.37, 7.7)) + ch * 7.31);
 #endif
@@ -107,7 +107,8 @@ const NOWHERE = V(vec4f(0, 0, -1, 1), vec3f(0), vec3f(0, 1, 0), vec4f(0));
   let wild = smoothstep(0.12, 0.4, g.z);
 #if TUFT
   let rank = (f32(clump) + 0.5) / 900.0;
-  let keep = min(1.0, pow(max(far, 1.0) / (reach * 0.2083), -1.2)) * min(field.how.y, 1.0);
+  // (reeds stand thick in some places and thin in others)
+  let keep = min(1.0, pow(max(far, 1.0) / (reach * 0.2083), -1.2)) * min(field.how.y, 1.0) * mix(1.0, 0.3 + 1.4 * noise(root0 * 0.33 + 5.0), smoothstep(0.5, 0.8, g.z));
   // each comes and goes at its own distance: there is no line where the blades end or the clumps do
   let own_far = far * (0.75 + 0.5 * rnd2);
   var stay = (1.0 - smoothstep(keep * 0.7, keep, rank)) * smoothstep(14.0, 34.0, own_far) * (1.0 - smoothstep(reach * 0.5, reach, own_far)) * smoothstep(0.14, 0.32, g.z) * smoothstep(0.0, 0.15, g.y - rnd2 * 0.9);
@@ -118,6 +119,8 @@ const NOWHERE = V(vec4f(0, 0, -1, 1), vec3f(0), vec3f(0, 1, 0), vec4f(0));
   let rank = (f32(i) + 0.5) / 1600.0;
   let keep = min(1.0, pow(6.0 / max(far, 0.01), 1.6)) * field.how.y;
   let drawn = keep * mix(1.0, 0.28, wild);
+  // (what is wild comes up out of a crown no wider than a hand)
+  root2 = mix(root2, plant.mid, 0.7 * wild);
   var stay = 1.0 - smoothstep(drawn * 0.7, drawn, rank);
   // a lawn is its painted ground sooner than a meadow is
   let ends = reach * mix(0.62, 1.0, wild);
@@ -160,10 +163,11 @@ const NOWHERE = V(vec4f(0, 0, -1, 1), vec3f(0), vec3f(0, 1, 0), vec4f(0));
   var w = max(0.03 * (0.7 + 0.6 * rnd) * pow(max(keep, 0.05), -0.5), field.how.z * far * 1.1) * smoothstep(0.0, 0.25, stay);
 #else
   // (on a lawn the painted ground covers for most of those left out: blades as wide as fingers would stand there like pegs)
-  var w = max(0.0081 * as_.wide * pow(max(keep, 0.004), mix(-0.36, -0.55, wild)), field.how.z * far * 0.9) * smoothstep(0.0, 0.25, stay);
+  var w = max(0.0081 * as_.wide * mix(mix(0.74, 0.8, wild), 1.0, smoothstep(4.0, 16.0, far)) * pow(max(keep, 0.004), mix(-0.36, -0.55, wild)), field.how.z * far * 0.9) * smoothstep(0.0, 0.25, stay);
 #endif
   let to = normalize(eye - root - curve);
-  w *= (1.0 - pow(t, 1.6) * mix(0.85, 0.95, wild)) * (1.0 + 0.6 * (1.0 - abs(dot(to, n))));
+  // (thin where it comes out of the ground)
+  w *= select(1.0, mix(0.42, 1.0, smoothstep(0.0, 0.34, t)), segs > 1u) * (1.0 - pow(t, 1.6) * mix(0.85, 0.95, wild)) * (1.0 + 0.6 * (1.0 - abs(dot(to, n))));
   // (what stands on the ground stands in what has settled: five centimetres leave a mown lawn its tips)
   let at = root + curve + side * x * w * 0.5 - vec3f(0, 0.05 * frame.lies.w, 0);
   // a blade is a gutter and not a ribbon: its two halves face apart
@@ -191,9 +195,9 @@ const NOWHERE = V(vec4f(0, 0, -1, 1), vec3f(0), vec3f(0, 1, 0), vec4f(0));
   // from some way off one dot is many blades: what each does by itself goes over into what they do together
   let many = smoothstep(6.0, 26.0, off); let own = mix(v.own.y, 0.45, many * 0.8); let t = mix(v.own.x, 0.5, many * 0.75);
   kept = anyhow(v.at.xz);
-  let c = mix(grass(v.at.xz, t, own, 0.01) * (0.8 + 0.4 * own) * mix(shaded(v.own.x), 1.0, many) * (1.0 - 0.4 * frame.wet.x), frame.lies.rgb, 0.6 * frame.lies.w * smoothstep(0.3, 1.0, t));
+  let c = mix(grass(v.at.xz, t, own, 0.01) * (0.8 + 0.4 * own) * mix(shaded(v.own.x, 1.0 - v.own.z), 1.0, many) * (1.0 - 0.4 * frame.wet.x), frame.lies.rgb, 0.6 * frame.lies.w * smoothstep(0.3, 1.0, t));
   // light comes down through the blades above, and a low sun through more of them
-  let path = mix(v.own.w, 0.45, many * 0.6) * mix(1.5, 0.75, v.own.z);
+  let path = mix(v.own.w, 0.45, many * 0.6) * mix(mix(0.65, 1.5, smoothstep(5.0, 24.0, off)), 0.75, v.own.z);
   let down = exp(-path * 0.9 / max(sun.y, 0.22)); let sky = exp(-path * 1.25);
   let nl = dot(n, sun); let side = 0.32 * length(sun.xz);
   let lamp = frame.sun.rgb * seen;

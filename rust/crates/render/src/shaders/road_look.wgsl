@@ -42,7 +42,7 @@ fn overgrown(c: vec3f, v: Lay, d: Dot, edge: f32, reach: f32) -> vec3f {
   let in_ = within(edge - far, max(d.px, 0.03)) * there * smoothstep(0.0, 0.08, reach);
   if (in_ <= 0.0) { return c; }
   let earth = mix(vec3f(0.115, 0.094, 0.068), vec3f(0.17, 0.15, 0.12), d.st.g) * (0.55 + 0.9 * d.st.r);
-  let turf = painted(v.at, vec2f(d.px, 0), vec2f(0, d.px), 0.07);
+  var turf = painted(v.at, vec2f(d.px, 0), vec2f(0, d.px), 0.07); turf = vec4f(turf.rgb * mix(0.55, 1.0, smoothstep(2.0, 17.0, distance(frame.eye.xyz, v.at))), turf.a);
   let green = within(edge - far * (0.3 + 1.0 * q.r) + 0.01, 0.05) * smoothstep(0.1, 0.6, turf.a);
   rough = mix(rough, 1.0, in_); 
   return mix(c, mix(earth, turf.rgb, green * 0.9), in_ * (0.72 + 0.28 * green));
@@ -258,7 +258,7 @@ fn laid_on(c: vec3f, d: Dot, tone: vec3f, ink: f32, worn_: f32, broken: f32, los
 /// The earth at the side of a walk, which stands a little over its lawn: bare and crumbled against the slab, and grown over from the lawn's side, here all the way up and there not at all. `t`: 0 at the slab to 1 deep in the ground, of which the upper third is seen
 fn shoulder(v: Lay, d: Dot, t: f32, fine: vec4f) -> vec3f {
   let earth = mix(vec3f(0.092, 0.073, 0.05), vec3f(0.14, 0.118, 0.088), d.st.g) * (0.5 + 0.8 * d.st.r) * (0.6 + 0.4 * smoothstep(0.0, 0.2, t));
-  let turf = painted(v.at, vec2f(d.px, 0), vec2f(0, d.px), 0.05);
+  var turf = painted(v.at, vec2f(d.px, 0), vec2f(0, d.px), 0.05); turf = vec4f(turf.rgb * mix(0.55, 1.0, smoothstep(2.0, 17.0, distance(frame.eye.xyz, v.at))), turf.a);
   let green = smoothstep(0.34, 0.5, t * 1.8 + 0.6 * d.m2.g + 0.5 * (fine.r - 0.5) - 0.1);
   rough = 0.97; return mix(earth, mix(frame.sward.rgb * (0.45 + 0.5 * fine.g), turf.rgb, smoothstep(0.1, 0.5, turf.a)) * 0.9, green);
 }

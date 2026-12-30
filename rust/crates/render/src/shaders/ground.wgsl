@@ -67,9 +67,7 @@ fn shore(p: vec3f, n: vec3f, px: f32, told: f32, floor_: vec3f) -> vec3f {
     // the blades; the ground shows between them, in their shade
     let turf = painted(p, dx, dy, s.tall);
     let soil = mix(c, leaves * vec3f(0.05, 0.042, 0.03), 0.35) * mix(0.55, 1.0, smoothstep(8.0, 60.0, far));
-    // (and near the eye, where blades stand on it, what is painted is what lies under them)
-    let under = mix(mix(0.5, 0.72, turf.a), 1.0, smoothstep(2.0, 17.0, far));
-    c = mix(c, mix(soil, turf.rgb * (0.75 + 0.25 * clamp(lum / 0.16, 0.5, 1.6)), 0.92 * turf.a) * under, near * open);
+    c = mix(c, sward_floor(turf, soil, s.tall, lum, far, w), near * open);
   }
   if (s.earth > 0.0) {
     let fine = mix(0.5, noise(w * 31.0), 1.0 - smoothstep(0.01, 0.04, px));

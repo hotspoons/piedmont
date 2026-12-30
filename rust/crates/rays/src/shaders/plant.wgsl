@@ -67,9 +67,10 @@ fn sow(to: u32, at: vec3f, n: vec3f, own: vec4f) {
   }
   var stay: f32; var keep: f32; var g: vec4f; var h: f32; var yaw: f32; var lean_: f32; var wild: f32; var wide: f32;
   if (j.kind == 1u) {
-    let rank = (f32(i) + 0.5) / 900.0; keep = min(1.0, pow(max(far, 1.0) / (j.reach * 0.2083), -1.2)) * share_; let own_far = far * (0.75 + 0.5 * rnd2);
+    let rank = (f32(i) + 0.5) / 900.0; let own_far = far * (0.75 + 0.5 * rnd2); g = field_at(root0);
+    keep = min(1.0, pow(max(far, 1.0) / (j.reach * 0.2083), -1.2)) * share_ * mix(1.0, 0.3 + 1.4 * noise(root0 * 0.33 + 5.0), smoothstep(0.5, 0.8, g.z));
     stay = (1.0 - smoothstep(keep * 0.7, keep, rank)) * smoothstep(14.0, 34.0, own_far) * (1.0 - smoothstep(j.reach * 0.5, j.reach, own_far)); if (stay <= 0.0) { return; }
-    g = field_at(root0); stay *= smoothstep(0.14, 0.32, g.z) * smoothstep(0.0, 0.15, g.y - rnd2 * 0.9); if (stay <= 0.0) { return; }
+    stay *= smoothstep(0.14, 0.32, g.z) * smoothstep(0.0, 0.15, g.y - rnd2 * 0.9); if (stay <= 0.0) { return; }
     wild = smoothstep(0.12, 0.4, g.z); h = g.z * 0.85 * stay * (0.6 + 0.6 * rnd) * (0.45 + 0.85 * noise(root0 * 0.16) + 0.35 * (noise(root0 * 0.9) - 0.5)); yaw = about; lean_ = 0.15 + 0.5 * rnd2;
     wide = 0.03 * (0.7 + 0.6 * rnd) * pow(max(keep, 0.05), -0.5) * smoothstep(0.0, 0.25, stay);
   } else {
@@ -78,8 +79,9 @@ fn sow(to: u32, at: vec3f, n: vec3f, own: vec4f) {
     wild = smoothstep(0.12, 0.4, g.z); let drawn = keep * mix(1.0, 0.28, wild); let ends = j.reach * mix(0.62, 1.0, wild);
     stay = (1.0 - smoothstep(drawn * 0.7, drawn, rank)) * (1.0 - smoothstep(ends * 0.45, ends, far * (0.8 + 0.2 * rnd3)));
     stay *= smoothstep(0.0, 0.18, g.y - 0.92 * mix(smoothstep(0.18, 0.82, noise(root2 * 1.7 + 5.0)) * 0.8 + 0.2 * rnd2, rnd2, smoothstep(0.3, 0.9, g.y))); if (stay <= 0.0) { return; }
+    root2 = mix(root2, from_crown.mid, 0.7 * wild);
     let as_ = stalk(from_crown, vec3f(rnd, rnd2, rnd3), g.z, wild); h = as_.high * stay; yaw = as_.yaw; lean_ = as_.lean;
-    wide = 0.0081 * as_.wide * pow(max(keep, 0.004), mix(-0.36, -0.55, wild)) * smoothstep(0.0, 0.25, stay);
+    wide = 0.0081 * as_.wide * mix(mix(0.74, 0.8, wild), 1.0, smoothstep(4.0, 16.0, far)) * pow(max(keep, 0.004), mix(-0.36, -0.55, wild)) * smoothstep(0.0, 0.25, stay);
   }
   root = vec3f(root2.x, g.x - 0.012 - 0.05 * frame.lies.w, root2.y);
   let face = vec3f(cos(yaw), 0, sin(yaw)); let side = vec3f(-face.z, 0, face.x); let tip = face * lean_; let high = inverseSqrt(1.0 + dot(tip, tip));
@@ -88,6 +90,6 @@ fn sow(to: u32, at: vec3f, n: vec3f, own: vec4f) {
     let x = select(select(-1.0, 1.0, k % 2u == 1u), 0.0, k == nv - 1u); let t = f32(k / 2u) / f32(j.joints); let it = 1.0 - t;
     let curve = 2.0 * it * t * p1 + t * t * p2; let tangent = normalize(2.0 * it * p1 + 2.0 * t * (p2 - p1) + vec3f(0, 1e-5, 0)); let n = normalize(cross(side, tangent));
     // a blade is a gutter and not a ribbon: its two halves face apart
-    sow(to + k * 6u, root + curve + side * x * wide * 0.5 * (1.0 - pow(t, 1.6) * mix(0.85, 0.95, wild)), normalize(n + side * x * 0.45), vec4f(t, mix(rnd, from_crown.crown, 0.55), 1.0 - wild, 0));
+    sow(to + k * 6u, root + curve + side * x * wide * 0.5 * select(1.0, mix(0.42, 1.0, smoothstep(0.0, 0.34, t)), j.joints > 1u) * (1.0 - pow(t, 1.6) * mix(0.85, 0.95, wild)), normalize(n + side * x * 0.45), vec4f(t, mix(rnd, from_crown.crown, 0.55), 1.0 - wild, 0));
   }
 }

@@ -18,6 +18,8 @@ piedmont_tune::knobs! {
 }
 /// how large a patch of each is, m
 const PATCH: [f64; 3] = [4.0, 16.0, 4.0];
+/// how far outside its patch a thing may come up, m (`rooted` of sward.wgsl)
+const STRAY: [f64; 3] = [0.5, 5.0, 0.0];
 /// The meshes: the share of the blades each holds and the joints in a blade; a nearer patch never has fewer than its share asks for.
 const BLADES: [(f64, u32); 10] = [(0.5, 3), (0.35, 3), (0.25, 3), (0.17, 2), (0.12, 2), (0.08, 2), (0.055, 1), (0.035, 1), (0.022, 1), (0.013, 1)];
 const TUFTS: [f64; 4] = [0.5, 0.3, 0.17, 0.1];
@@ -108,7 +110,8 @@ impl Meadow {
                 if flat > reach { continue }
                 let Some(y) = ground(x + m / 2.0, z + m / 2.0) else { continue };
                 let near = flat.hypot(((e.eye[1] - y).abs() - m / 2.0).max(0.0));
-                if near > reach || !in_view(sight, ([(x + m / 2.0) as f32, y as f32 + 0.4, (z + m / 2.0) as f32], (m * 0.85) as f32 + 1.0)) { continue }
+                if near > reach || !in_view(sight, ([(x + m / 2.0) as f32, y as f32 + 0.4, (z + m / 2.0) as f32], (m * 0.85 + STRAY[kind]) as f32 + 1.0)) { continue }
+                let near = (near - STRAY[kind]).max(0.0);
                 let (need, shares): (f64, Vec<f64>) = match kind {
                     0 => ((6.0 / near.max(0.01)).powf(1.6).min(1.0) * quality, BLADES.iter().map(|b| b.0).collect()),
                     1 => ((near.max(1.0) / (reach * 0.2083)).powf(-1.2).min(1.0) * quality, TUFTS.to_vec()),

@@ -163,7 +163,7 @@ fn meet(r: RayIntersection, o: vec3f, d: vec3f, wide: f32) -> Met {
         s.colour = mix(old * vec3f(1.7, 1.5, 1.3), vec3f(0.21, 0.125, 0.06) * (0.5 + own.z), 0.55) * (0.75 + 0.35 * abs(own.x - 0.5)); thin = s.colour * vec3f(0.5, 0.35, 0.15);
       } else {
         // (as blade.wgsl has it, without what it says of the light between the blades)
-        s.colour = mix(grass(at.xz, own.x, own.y, 0.01) * (0.8 + 0.4 * own.y) * (1.0 - 0.4 * frame.wet.x), frame.lies.rgb, 0.6 * frame.lies.w * smoothstep(0.3, 1.0, own.x)); thin = s.colour * vec3f(1.3, 1.22, 0.42) * 0.7;
+        s.colour = mix(grass(at.xz, own.x, own.y, 0.01) * (0.8 + 0.4 * own.y) * shaded(own.x, 1.0 - own.z) * (1.0 - 0.4 * frame.wet.x), frame.lies.rgb, 0.6 * frame.lies.w * smoothstep(0.3, 1.0, own.x)); thin = s.colour * vec3f(1.3, 1.22, 0.42) * 0.7;
       }
     }
     case PUFF_: { let c = vec3f(bitcast<f32>(t.row.b.x), bitcast<f32>(t.row.b.y), bitcast<f32>(t.row.b.z)); let own = unpack2x16float(t.row.b.w).y; s = Surface(min(c, vec3f(0.95)) * 0.5 * (1.0 - own), -d, 1.0, 0.0, 1.0); thin = s.colour; glow = c * own; ng = -d; }
@@ -203,7 +203,7 @@ fn ground_there(t: Tri, p: vec3f, bx: vec2f, by: vec2f, ax: vec3f, ay: vec3f, fa
   let litter = textureSampleGrad(litter_map, repeated, w * 0.42, dx * 0.42, dy * 0.42).rgb; let leaves = vec3f(1.55, 1.5, 1.45);
   if (near > 0.0 && open > 0.0) {
     let turf = painted(p, dx, dy, s.tall); let soil = mix(c, leaves * vec3f(0.05, 0.042, 0.03), 0.35) * mix(0.55, 1.0, smoothstep(8.0, 60.0, far));
-    c = mix(c, mix(soil, turf.rgb * (0.75 + 0.25 * clamp(lum / 0.16, 0.5, 1.6)), 0.92 * turf.a), near * open);
+    c = mix(c, sward_floor(turf, soil, s.tall, lum, far, w), near * open);
   }
   if (s.earth > 0.0) {
     let fine = mix(0.5, noise(w * 31.0), 1.0 - smoothstep(0.01, 0.04, px));

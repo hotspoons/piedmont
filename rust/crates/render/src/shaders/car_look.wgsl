@@ -35,10 +35,10 @@ fn car_look(k: Car) -> Surface {
   let w = textureSampleGrad(wear_map, repeated, uv * 0.45, vec2f(k.px * 0.45, 0), vec2f(0, k.px * 0.45));
   let f = textureSampleGrad(wear_map, repeated, uv * 1.9, vec2f(k.px * 1.9, 0), vec2f(0, k.px * 1.9));
   // (most are washed now and then; some never)
-  let care = 0.25 + 0.75 * k.own * k.own;
+  let big = k.part > 8u; let care = select(0.25 + 0.75 * k.own * k.own, 0.62 + 0.38 * k.own, big);
   let thrown = exp(-pow((p.x - 0.86) / 0.26, 2.0)) + exp(-pow((p.x + 1.92) / 0.24, 2.0));
   // (a lorry's wheels are larger, and nobody washes it)
-  let low_ = select(1.0 - smoothstep(0.12, 0.66, p.y + (w.r - 0.5) * 0.3 - 0.16 * thrown), 1.0 - smoothstep(0.3, 1.5, p.y + (w.r - 0.5) * 0.7), k.part > 8u);
+  let low_ = select(1.0 - smoothstep(0.12, 0.66, p.y + (w.r - 0.5) * 0.3 - 0.16 * thrown), 1.0 - smoothstep(0.35, 1.95, p.y + (w.r - 0.5) * 1.1), big);
   let runs = textureSampleGrad(wear_map, repeated, vec2f(uv.x * 2.7, uv.y * 0.22), vec2f(k.px * 2.7, 0), vec2f(0, k.px * 0.22)).g;
   let dust = clamp(care * (0.8 * low_ * (0.55 + 0.7 * f.g) + 0.2 * smoothstep(0.55, 0.95, k.n.y) * (0.4 + w.g) + 0.10 * smoothstep(0.5, 0.8, runs) * (1.0 - abs(k.n.y))), 0.0, 0.85);
   let earth = vec3f(0.155, 0.132, 0.102) * (0.75 + 0.5 * f.r);
@@ -103,8 +103,10 @@ fn car_look(k: Car) -> Surface {
       let seam = line(j, 0.003, k.px) * side_; let rivet = within(length(vec2f(j - 0.03, (fract(p.y / 0.1) - 0.5) * 0.1)) - 0.006, k.px) * fade * side_;
       let bulge = vec2f(noise(vec2f(s * 2.3, p.y * 1.4 + sheet * 7.0)), noise(vec2f(s * 1.9 + 31.0, p.y * 1.9 + sheet * 3.0))) - 0.5;
       let tilt = (vec2f(hash(vec2f(sheet, 3.0)), hash(vec2f(sheet, 9.0))) - 0.5) * 0.012 + bulge * 0.03;
-      let grime = care * side_ * (0.07 + 0.3 * smoothstep(0.42, 0.8, runs) * smoothstep(0.42, 0.66, noise(vec2f(uv.x * 0.9, uv.y * 0.35 + 5.0)))) * smoothstep(0.25, 0.8, w.g + 0.25);
-      let soot = clamp(dust + 0.35 * rivet * care, 0.0, 0.88);
+      let grime = care * side_ * (0.17 + 0.5 * smoothstep(0.4, 0.78, runs) * smoothstep(0.32, 0.62, noise(vec2f(uv.x * 0.9, uv.y * 0.35 + 5.0)))) * smoothstep(0.25, 0.8, w.g + 0.25);
+      // (what it stirs up closes in behind it: its back is the dirtiest of all, up to where one can reach and over it)
+      let back = smoothstep(0.6, 0.9, -k.n.x) * (1.0 - smoothstep(0.8, 3.3, p.y + (w.r - 0.5) * 1.6));
+      let soot = clamp(dust + care * (0.35 * rivet + 0.55 * back * (0.5 + 0.7 * f.g)), 0.0, 0.88);
       coat = 0.75 * (1.0 - min(1.0, 1.25 * soot + grime));
       var c = mix(k.tint * 0.9, vec3f(0.075, 0.072, 0.064), grime); c = mix(c, earth * 0.8, soot); c *= 1.0 - 0.65 * seam;
       let way = select(vec3f(0, tilt.y, tilt.x), vec3f(tilt.x, tilt.y, 0), flank) * side_;

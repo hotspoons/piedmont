@@ -9,6 +9,8 @@ use wgpu::{AccelerationStructureFlags as Flags, AccelerationStructureUpdateMode 
 /// how far blades, clumps and leaves stand, and how large a patch of each is, m
 const REACH: [f64; 3] = [42.0, 190.0, 32.0];
 const PATCH: [f64; 3] = [4.0, 16.0, 4.0];
+/// how far outside its patch a thing may come up, m (`rooted` of sward.wgsl)
+const STRAY: [f64; 3] = [0.5, 5.0, 0.0];
 const QUALITY: f64 = 0.5;
 /// the share of all blades a patch holds, and the joints in a blade
 const BLADES: [(f64, u32); 10] = [(0.5, 3), (0.35, 3), (0.25, 3), (0.17, 2), (0.12, 2), (0.08, 2), (0.055, 1), (0.035, 1), (0.022, 1), (0.013, 1)];
@@ -64,7 +66,7 @@ impl Grass {
                 let key = (kind, c[0] + x, c[1] + z);
                 let near = far(&key);
                 if near > reach * self.much.sqrt() || self.much <= 0.0 { continue }
-                let need = need(kind, near) * self.much;
+                let need = need(kind, (near - STRAY[kind]).max(0.0)) * self.much;
                 let which = of(kind).iter().rposition(|s| s.0 >= need).unwrap_or(0);
                 // (one that has a little too many is left as it is)
                 if self.patches.get(&key).is_none_or(|p| p.old || which < p.which || which > p.which + 1) { due.push((near, key, which)) }
