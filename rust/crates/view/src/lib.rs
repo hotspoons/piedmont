@@ -88,6 +88,7 @@ fn paint(g: &Gpu, s: &mut Scene, v: Option<&mut View>, sun: &mut Sun, w: &World,
     sun.moved = w.site.as_ref().and_then(|s| s.green).map_or(0.0, |g| g.grass(sun.season.day));
     sun.flash = clouds::lit_by(k, at, sun.look[Knob::Lightning]);
     let mut sky = sun.sky(w.date, w.site.as_ref().map_or([-76.7, 39.0], |s| s.place), d.map(|v| v / l), floor, dt);
+    if let Some(s) = &w.site { sky.light.beds = s.regions.table() }
     sky.night = night::over(w, up, grey, sky.light.sun_dir[3]);
     let mut weather = sun.over.falling(k, at, up, dt.unwrap_or(0.0));
     let holes = tunnels::holes(w);

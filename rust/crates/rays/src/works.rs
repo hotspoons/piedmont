@@ -40,7 +40,7 @@ impl Works {
         if self.has(self.sent()) { return }
         self.stops.set(self.stops.get() + 1);
         // (without a number it is for all that was sent)
-        let _ = d.poll(wgpu::PollType::Wait { submission_index: self.last.borrow_mut().take(), timeout: None });
+        if let Err(e) = d.poll(wgpu::PollType::Wait { submission_index: self.last.borrow_mut().take(), timeout: None }) { println!("rays: the card was waited for in vain: {e}"); return }
         self.done.fetch_max(self.sent(), Ordering::AcqRel);
         self.seen.set(self.sent());
     }

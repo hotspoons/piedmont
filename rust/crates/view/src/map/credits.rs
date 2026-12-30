@@ -23,6 +23,7 @@ pub fn credits(m: &Value, any: bool) -> Vec<Credit> {
     if used("glo") { say("Far elevation", "Copernicus DEM © DLR, Airbus DS, ESA", "", true) }
     if used("dem") { say("Far elevation", "USGS 3DEP", "", false) }
     if used("naip") { say("Far imagery", "USDA NAIP", "", false) }
+    say("Kinds of ground", "U.S. Geological Survey, Physiographic divisions of the conterminous U.S. (Fenneman and Johnson 1946), doi 10.5066/P9B1S3K8", "", false);
     say("Stars", "Yale Bright Star Catalogue, 5th edition", "", false);
     say("Milky Way", "NASA/Goddard SVS (Ernie Wright), Gaia DR2: ESA/Gaia/DPAC", "", false);
     say("Night sky glow", "NASA Black Marble (GIBS) and NASA POWER", "", false);
