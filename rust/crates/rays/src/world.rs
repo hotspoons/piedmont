@@ -664,6 +664,8 @@ impl World {
         let (w, [now, met, under]) = (&self.arena.works, self.waits);
         w.apart.then(|| format!("{now} pieces wait for the card; so far {met} were not finished when they were first wanted, coarse ground stood in for {under}, and {} times all had to wait", w.stops.get()))
     }
+    /// is nothing on its way to the card, or being put together?
+    pub fn quiet(&self) -> bool { self.waits[0] == 0 && self.next.is_none() }
     /// is all that there is to know of either in its rows?
     pub fn settled(&self) -> bool { !self.must && self.moving != 1 }
     fn make_rows(&mut self, g: &Gpu, need: u64) {
