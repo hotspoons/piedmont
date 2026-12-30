@@ -143,7 +143,7 @@ pub fn write(p: &mut Pen, l: &Lens, me: Option<Me>, marks: &[Mark], cells: &[(&[
         }
     }
     // (and the name of one, or of what was left standing, only where it lies over nothing)
-    for (m, told) in shown.iter_mut().filter(|m| many(&m.0) && named(l, u, &m.0, whole)) { let (at, wide) = (l.project(m.at[0], m.at[1]), Pen::wide(&m.label, 12.5 * u)); *told = room.claim(at.x + 33.0 * u + wide / 2.0 - 7.0 * u, at.y, (wide - 14.0 * u).max(u), 14.0 * u, 0.0) }
+    for (m, told) in shown.iter_mut().filter(|m| many(&m.0) && named(l, u, &m.0, whole)) { let (at, wide) = (l.project(m.at[0], m.at[1]), Pen::wide(&m.label, 12.5 * u)); *told = !spots.iter().any(|s| (s[1] - at.y).abs() < 18.0 * u && s[0] > at.x + u && s[0] < at.x + 31.0 * u + wide) && room.claim(at.x + 33.0 * u + wide / 2.0 - 7.0 * u, at.y, (wide - 14.0 * u).max(u), 14.0 * u, 0.0) }
     if let Some(s) = line { dashes(p, l, s) }
     if whole { names(p, l, cells, &mut room) }
     places(p, l, cells, &mut room, whole);
@@ -329,6 +329,9 @@ mod tests {
                 // five of what was left are one, and one stunt of three stands by it
                 let all: Vec<Mark> = (0..5).map(|i| m(Kind::Yours, "m-car", f64::from(i))).chain((0..3).map(|i| m(Kind::Stunt, "loop", f64::from(i)))).collect();
                 assert_eq!(n(&all) - none, (car - none) + (stunt - none), "{whole} {scale}");
+                // and what is left there is not written over it
+                let told: Vec<Mark> = all.iter().map(|m| if m.kind == Kind::Yours { Mark { label: "Everyday car".into(), ..m.clone() } } else { m.clone() }).collect();
+                assert_eq!(n(&told), n(&all), "{whole} {scale}");
             }
         }
     }
