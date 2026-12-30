@@ -12,7 +12,7 @@ const CREAM: Tone = Tone(0xfff4e2, 1.0);
 const DARK: Tone = Tone(0x741a0d, 1.0);
 const WARN: Tone = Tone(0xffb58a, 1.0);
 pub(super) const SKIN: Skin = Skin {
-    plain: READ, bold: READ, grow: 1.06, round: 6.0, lean: 0.0, over: RED, soft: BROWN, board: PAPER, edge: Tone(0x6b5c49, 1.0), night: Tone(0x0e0c0a, 1.0), on_board: CORAL, heads: false,
+    plain: READ, bold: READ, grow: 1.06, round: 6.0, lean: 0.0, over: CORAL, soft: BROWN, board: PAPER, edge: Tone(0x6b5c49, 1.0), night: Tone(0x0e0c0a, 1.0), on_board: CORAL, heads: false,
     rest: Paint { plate: NONE, stripe: NONE, name: INK, hint: BROWN, says: BROWN, value: CORAL, danger: WARN, warn: WARN, well: Tone(0x14110e, 1.0), line: RULE, track: Tone(0x5a4d3e, 1.0), fill: RED, knob: CREAM, picked: Tone(0xd9c9a9, 1.0), on_picked: PAPER, other: BROWN, arrow: BROWN, cap: Tone(0x2f2821, 1.0), edge: Tone(0x7a6a54, 1.0), key: INK, button: CORAL },
     hand: Paint { plate: RED, stripe: NONE, name: CREAM, hint: CREAM, says: CREAM, value: CREAM, danger: CREAM, warn: CREAM, well: DARK, line: Tone(0xdf7f68, 1.0), track: DARK, fill: CREAM, knob: CREAM, picked: CREAM, on_picked: PAPER, other: Tone(0xffe7da, 1.0), arrow: CREAM, cap: CREAM, edge: CREAM, key: PAPER, button: DARK },
 };

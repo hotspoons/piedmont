@@ -31,7 +31,7 @@ pub(super) fn page(p: &mut Page, f: &Face, m: &mut Motion, hand: f32) {
     // the turning floor; in a low picture it is as large as leaves room for what stands on it, over the kinds
     let (tight, rx) = (vehicles && low && !up, ((right - left) * 0.52).min(560.0));
     let rx = if tight { rx.min((h - 275.0) / 0.95) } else { rx };
-    let floor = if tight { h - 215.0 - rx * SLANT } else { floor };
+    let floor = if vehicles && !up { h - 218.0 - rx * SLANT } else { floor };
     p.fill([0.0, 0.0, w, h], p.paint(WALL));
     // light from above on the wall, and the floor before it
     p.draw([mid - 900.0, -h * 0.55, 1800.0, h * 1.44], p.paint(LAMP), How { ellipse: true, soft: 420.0, ..How::default() });

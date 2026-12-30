@@ -56,15 +56,18 @@ fn stands(s: Surface, see: vec3f) -> vec3f {
 // The ground under it, which is seen only where it is dark: `Floor` in portrait.rs.
 struct Floor { at: vec4f, more: vec4f, cells: array<vec4f, 280> }
 @group(0) @binding(6) var<uniform> lies: Floor;
-struct G { @builtin(position) clip: vec4f, @location(0) uv: vec2f }
+struct G { @builtin(position) clip: vec4f, @location(0) uv: vec2f, @location(1) at: vec3f }
 @vertex fn ground(@builtin(vertex_index) i: u32) -> G {
   let uv = vec2f(select(0.0, 1.0, i == 1u || i == 2u || i == 4u), select(0.0, 1.0, i == 2u || i == 4u || i == 5u));
-  return G(frame.clip * vec4f(lies.at.x + lies.at.z * uv.x, lies.more.x, lies.at.y + lies.at.w * uv.y, 1), uv);
+  let c = frame.clip * vec4f(lies.at.x + lies.at.z * uv.x, lies.more.x, lies.at.y + lies.at.w * uv.y, 1);
+  return G(c, uv, c.xyw);
 }
 fn dark_at(p: vec2i) -> f32 { let q = clamp(p, vec2i(0), vec2i(39, 27)); let n = u32(q.y * 40 + q.x); return lies.cells[n / 4u][n % 4u]; }
 @fragment fn shaded(g: G) -> @location(0) vec4f {
   let p = g.uv * vec2f(40, 28) - 0.5; let i = vec2i(floor(p)); let f = smoothstep(vec2f(0), vec2f(1), fract(p));
   let a = mix(mix(dark_at(i), dark_at(i + vec2i(1, 0)), f.x), mix(dark_at(i + vec2i(0, 1)), dark_at(i + vec2i(1, 1)), f.x), f.y);
   let edge = min(g.uv, 1.0 - g.uv) * 10.0;
-  return vec4f(0, 0, 0, a * 0.92 * saturate(edge.x) * saturate(edge.y));
+  // (it ends softly before the picture does)
+  let part = smoothstep(vec2f(1), vec2f(0.86), abs(g.at.xy / g.at.z));
+  return vec4f(0, 0, 0, a * 0.92 * saturate(edge.x) * saturate(edge.y) * part.x * part.y);
 }

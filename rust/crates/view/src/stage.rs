@@ -9,31 +9,30 @@ type V = [f64; 3];
 /// its picture is so much wider than high, and so many degrees high
 pub(crate) const WIDE: f64 = 16.0 / 9.0;
 const FOV: f64 = 17.0;
-/// it is seen from so far round its nose, goes to and fro by so much, and from so much above
+/// it is seen from so far round its nose, and goes to and fro by so much
 const ROUND: f64 = 0.62;
 const SWAY: f64 = 0.11;
-const OVER: f64 = 0.24;
-/// a round on its ground is so much less high than wide, as good as exactly: what is drawn round it before it is there
-pub(crate) const SLANT: f32 = 0.235;
+/// from so much above the middle of its floor, high or low as it is itself: so a round on its floor is so much less high than wide, whatever stands there
+pub(crate) const SLANT: f32 = 0.24;
 /// how much of its picture it has at most, each way from the middle
-const PART: f64 = 0.95;
+const PART: f64 = 0.88;
 
-/// One as it stands, its nose along x and its middle at nothing. `far`: m to who looks; `bounds`: left, top, right and lower edge of it in parts of its picture, however it sways; `paint`: the light its paint sends back; `low`: how high its ground lies, under nothing; `round`: m, a floor it has room on
+/// One as it stands, its nose along x and its middle at nothing. `far`: m to who looks; `bounds`: left, top, right and lower edge of it in parts of its picture, however it sways; `paint`: the light its paint sends back; `low`: how high its ground lies, under nothing; `round`: m, a floor it has room on; `over`: from how much above it is seen
 #[derive(Clone, Debug)]
-pub struct Pose { things: Arc<Vec<Thing>>, far: f64, pub(crate) bounds: [f32; 4], pub(crate) paint: [f32; 3], low: f64, round: f64, floor: Option<Arc<Floor>> }
+pub struct Pose { things: Arc<Vec<Thing>>, far: f64, pub(crate) bounds: [f32; 4], pub(crate) paint: [f32; 3], low: f64, round: f64, over: f64, floor: Option<Arc<Floor>> }
 impl Pose {
     /// The round floor it stands on, as its picture would have it: left, top, right and lower edge in parts of it. Whoever draws a floor under it draws this one and no other, or its wheels are over the ground.
     pub(crate) fn stands(&self) -> [f32; 4] {
-        let w = way(ROUND);
+        let w = way(ROUND, self.over);
         (0..96).map(|i| f64::from(i) * std::f64::consts::TAU / 96.0).map(|a| put(&[self.round * a.cos(), self.low, self.round * a.sin()], &w, self.far)).fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, (x, y)| [b[0].min(x as f32), b[1].min(y as f32), b[2].max(x as f32), b[3].max(y as f32)])
     }
-    pub(crate) fn sitter(&self, seconds: f64, high: u32) -> Sitter { Sitter { things: self.things.clone(), eye: from(self.far, ROUND + SWAY * (seconds * 0.45).sin()), size: [(f64::from(high) * WIDE) as u32, high], floor: self.floor.clone() } }
+    pub(crate) fn sitter(&self, seconds: f64, high: u32) -> Sitter { Sitter { things: self.things.clone(), eye: from(self.far, ROUND + SWAY * (seconds * 0.45).sin(), self.over), size: [(f64::from(high) * WIDE) as u32, high], floor: self.floor.clone() } }
     #[cfg(test)]
     pub(crate) fn triangles(&self) -> u32 { self.things.iter().filter_map(|t| shapes().parts.get(t.shape as usize)).map(|p| p.1 / 3).sum() }
 }
-fn from(far: f64, turn: f64) -> Eye { let (s, c) = turn.sin_cos(); let l = (1.0 + OVER * OVER).sqrt(); Eye { eye: [c * far / l, OVER * far / l, s * far / l], at: [0.0; 3], up: [0.0, 1.0, 0.0], fov: FOV } }
+fn from(far: f64, turn: f64, over: f64) -> Eye { let (s, c) = turn.sin_cos(); let l = (1.0 + over * over).sqrt(); Eye { eye: [c * far / l, over * far / l, s * far / l], at: [0.0; 3], up: [0.0, 1.0, 0.0], fov: FOV } }
 /// from where it is seen: towards who looks, right, and up
-fn way(turn: f64) -> [V; 3] { let e = from(1.0, turn).eye; let l = e[0].hypot(e[2]); [e, [e[2] / l, 0.0, -e[0] / l], [-e[1] * e[0] / l, l, -e[1] * e[2] / l]] }
+fn way(turn: f64, over: f64) -> [V; 3] { let e = from(1.0, turn, over).eye; let l = e[0].hypot(e[2]); [e, [e[2] / l, 0.0, -e[0] / l], [-e[1] * e[0] / l, l, -e[1] * e[2] / l]] }
 fn dot(a: &V, b: &V) -> f64 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
 /// where on the picture a place is, in parts of it
 fn put(p: &V, [e, r, up]: &[V; 3], far: f64) -> (f64, f64) { let k = 0.5 / (far - dot(p, e)) / (FOV.to_radians() / 2.0).tan(); (0.5 + dot(p, r) * k / WIDE, 0.5 - dot(p, up) * k) }
@@ -119,11 +118,18 @@ fn pose(mut all: Vec<Thing>, at: V, [nose, up]: [V; 2], s: &Shapes) -> Option<Po
     points.retain(|p| seen.insert(p.map(|v| (v / step) as i32)));
     let points: Vec<V> = points.iter().map(|p| std::array::from_fn(|k| f64::from(p[k] - mid[k]))).collect();
     let half = (FOV.to_radians() / 2.0).tan();
-    let ways = [-1.0, -0.5, 0.0, 0.5, 1.0].map(|k| way(ROUND + SWAY * k));
-    let far = ways.iter().flat_map(|w| points.iter().map(move |p| dot(p, &w[0]) + (dot(p, &w[1]).abs() / WIDE).max(dot(p, &w[2]).abs()) / half / PART)).fold(1.0, f64::max);
+    let low = f64::from(lo[1] - mid[1]);
+    // (how far off depends on from how high, and that on how far off: the third time it is as good as exact)
+    let (mut over, mut far, mut ways) = (f64::from(SLANT), 0.0, [[[0.0; 3]; 3]; 5]);
+    for _ in 0..3 {
+        ways = [-1.0, -0.5, 0.0, 0.5, 1.0].map(|k| way(ROUND + SWAY * k, over));
+        far = ways.iter().flat_map(|w| points.iter().map(move |p| dot(p, &w[0]) + (dot(p, &w[1]).abs() / WIDE).max(dot(p, &w[2]).abs()) / half / PART)).fold(1.0, f64::max);
+        over = (f64::from(SLANT) / (1.0 - f64::from(SLANT).powi(2)).sqrt() + low / far).max(0.02)
+    }
+    ways = [-1.0, -0.5, 0.0, 0.5, 1.0].map(|k| way(ROUND + SWAY * k, over));
     let mut b = [1.0f64, 1.0, 0.0, 0.0];
     for w in &ways { for p in &points { let (x, y) = put(p, w, far); b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)] } }
-    Some(Pose { far, bounds: b.map(|v| v as f32), paint: GREY, low: f64::from(lo[1] - mid[1]), round: f64::from(round), floor: None, things: Arc::new(all) })
+    Some(Pose { far, bounds: b.map(|v| v as f32), paint: GREY, low, round: f64::from(round), over, floor: None, things: Arc::new(all) })
 }
 /// How dark the ground is under it, in a light that comes from everywhere: how much of the sky it takes from each place. Dark where a wheel stands, and faint under what hangs high.
 fn floor(all: &[Thing], s: &Shapes) -> Floor {
@@ -188,6 +194,7 @@ pub(crate) const GREY: [f32; 3] = [0.105, 0.165, 0.26];
 #[cfg(test)]
 mod tests {
     use super::*;
+    use piedmont_engine::Start;
     fn points(p: &Pose) -> Vec<V> {
         let s = shapes();
         p.things.iter().flat_map(|t| { let (a, n, _) = s.parts[t.shape as usize]; s.idx[a as usize..(a + n) as usize].iter().map(move |i| { let c = s.corners[*i as usize].at; [0, 1, 2].map(|k: usize| f64::from(t.m[k][0] * c[0] + t.m[k][1] * c[1] + t.m[k][2] * c[2] + t.m[k][3])) }) }).collect()
@@ -204,12 +211,13 @@ mod tests {
             println!("{id:14} stands on x {:.2?} z {:.2?} of x {:.2?} z {:.2?}, floor {:.2} m", span(0, &feet), span(2, &feet), span(0, &whole), span(2, &whole), p.round);
             let ([l, t, r, b], half) = (p.stands().map(f64::from), |v: [f64; 2]| (v[1] - v[0]) / 2.0);
             let (rx, ry) = (half([l, r]), half([t, b]));
-            let far = |q: &V, k: f64| { let (x, y) = put(q, &way(ROUND + SWAY * k), p.far); (((x - l) / rx - 1.0).powi(2) + ((y - t) / ry - 1.0).powi(2)).sqrt() };
+            let far = |q: &V, k: f64| { let (x, y) = put(q, &way(ROUND + SWAY * k, p.over), p.far); (((x - l) / rx - 1.0).powi(2) + ((y - t) / ry - 1.0).powi(2)).sqrt() };
             for k in [-1.0, 0.0, 1.0] {
                 for i in 0..36 { let a = f64::from(i) * 0.1745; let d = far(&[p.round * a.cos(), p.low, p.round * a.sin()], k); assert!((d - 1.0).abs() < 0.03, "{id}: the round that is drawn is not the floor: {d}") }
                 for q in &feet { let d = far(q, k); assert!(d < 1.0, "{id}: what it stands on is beside its floor: {d}") }
             }
-            assert!((f64::from(ry / rx * 9.0 / 16.0) - f64::from(SLANT)).abs() < 0.03, "{id}: {}", ry / rx * 9.0 / 16.0)
+            let slant = ry / rx / WIDE;
+            assert!((slant - f64::from(SLANT)).abs() < 0.02, "{id}: its floor is {slant} as high as wide")
         }
     }
     #[test]
