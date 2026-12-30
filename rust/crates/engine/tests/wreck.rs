@@ -71,7 +71,23 @@ fn heavy() -> (String, f64) {
 }
 #[test]
 fn a_barrier_that_stops_a_car_gives_way_to_a_lorry() {
-    let mut g = road("drive", [22.0, 0.0], &across(600.0));
+    // (it stood there for a while before anybody comes)
+    let come = |fast: f64| {
+        let mut g = road("drive", [0.01, 0.0], &across(600.0));
+        for _ in 0..30 { g.frame(1.0 / 60.0); }
+        let w = &mut g.world;
+        let c = w.car.as_ref().unwrap();
+        let was = c.velocity(&w.physics);
+        c.shove(&mut w.physics, [fast - was[0], 0.0, -was[2]], [0.0; 3]);
+        g
+    };
+    // on its side, and back on its wheels
+    let mut g = come(22.0);
+    let w = go(&mut g, 4.0);
+    let b = &g.world.physics.bodies[g.world.car.as_ref().unwrap().body];
+    let up = (*b.rotation() * piedmont_engine::rapier3d::math::Vector::new(0.0, 1.0, 0.0)).y;
+    assert!(g.world.solid.wreck.all.is_empty() && w.at[0] < 18.0 && w.up < 0.0 && w.up > -0.5 && w.over.abs() < 0.5 && up > 0.9, "{:?} {} {} {up}", w.at, w.over, w.up);
+    let mut g = come(28.0);
     let w = go(&mut g, 4.0);
     assert!(g.world.solid.wreck.all.is_empty(), "a car broke it");
     // over what is low, and end over end

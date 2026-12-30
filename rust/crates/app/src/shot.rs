@@ -48,7 +48,7 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
     let size = o.size.map(|v| v.min(gpu.most()));
     let canvas = gpu.canvas(size);
     let (view, mut times) = (canvas.create_view(&Default::default()), Times::default());
-    let (mut card, mut sun) = (Times::default(), o.sun());
+    let (mut card, mut sun) = (Times::default(), o.sun(&g.world));
     let mut map = atlas(o);
     if let Some(at) = o.whole { map.see(&mut g.world, at) }
     if o.look.is_none() || map.open { let t = Instant::now(); map.settle(&gpu, &mut s, &mut g.world, size); println!("the map: {:.2} s", t.elapsed().as_secs_f64()) }
@@ -110,7 +110,7 @@ fn panes(gpu: &Gpu, s: &mut Scene, g: &mut Game, o: &Options, size: [u32; 2], ou
     let canvas = gpu.canvas(size);
     let to = canvas.create_view(&Default::default());
     // whose it is, where he looks, how long he took here, and on the card
-    let mut all: Vec<_> = (0..n as u32).map(|i| (s.first.take().unwrap_or_else(|| s.view(gpu)), o.sun(), Pane { origin: [i % across * (w / across), i / across * (h / down)], size: [w / across, h / down] }, Times::default(), Times::default())).collect();
+    let mut all: Vec<_> = (0..n as u32).map(|i| (s.first.take().unwrap_or_else(|| s.view(gpu)), o.sun(&g.world), Pane { origin: [i % across * (w / across), i / across * (h / down)], size: [w / across, h / down] }, Times::default(), Times::default())).collect();
     let mut whole = Times::default();
     for i in 0..150 {
         g.world.time += DT;

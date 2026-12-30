@@ -155,7 +155,7 @@ impl Scene {
     pub fn wants_band(&self) -> bool { self.stars.wants() }
     pub fn unroll(&mut self, g: &Gpu, b: &Band) { self.stars.unroll(g, b) }
     /// makes room for all that grows on a map
-    pub fn bud(&mut self, g: &Gpu, b: &Bud) { self.grove = Some(Grove::new(g, &self.kit, &self.shade, b)); if let Some(t) = &mut self.tracer { t.bud(g, b) } }
+    pub fn bud(&mut self, g: &Gpu, b: &Bud) { self.shade.anew(); self.grove = Some(Grove::new(g, &self.kit, &self.shade, b)); if let Some(t) = &mut self.tracer { t.bud(g, b) } }
     pub fn bark(&self, g: &Gpu, i: usize, rgba: &[u8]) { if let Some(w) = &self.grove { w.bark(g, i, rgba) } }
     pub fn plant(&mut self, g: &Gpu, p: &Plant) {
         if let Some(w) = &mut self.grove { w.plant(g, p) }
@@ -296,7 +296,7 @@ impl Scene {
             for (to, d) in b[4..].chunks_exact_mut(8).zip(s.dry) { to[..5].copy_from_slice(d) }
             g.queue.write_buffer(&self.water.3, 0, bytes(&b))
         }
-        let due = v.shade.aim(&g.queue, &s.eye, s.sky.light.lamp);
+        let due = v.shade.aim(&g.queue, &s.eye, s.sky.light.lamp, self.shade.turn);
         sized(g, &self.kit, &self.clouds, v, size);
         let marks = v.timer.as_mut().and_then(Timer::begin);
         let mark = |a: Option<u32>, b: Option<u32>| marks.as_ref().map(|query_set| wgpu::RenderPassTimestampWrites { query_set, beginning_of_pass_write_index: a, end_of_pass_write_index: b });

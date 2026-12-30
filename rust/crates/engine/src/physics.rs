@@ -106,18 +106,11 @@ impl Physics {
         self.show(c);
         (b, c)
     }
-    /// Whoever asks what is in the way sees it where its body is now, and not only after the next step.
+    /// Whoever asks what is in the way sees it where it is now, and not only after the next step: where its body is, and
+    /// its own place on that. (A post's body is in the middle of the map, and there it stood until the step after.)
     pub fn show(&mut self, c: ColliderHandle) {
         let Some(k) = self.colliders.get_mut(c) else { return };
-        if let Some(b) = k.parent().and_then(|b| self.bodies.get(b)) { let p = *b.position(); k.set_position(p) }
-        let a = k.compute_aabb();
-        self.broad.set_aabb(&self.params, c, a);
-    }
-    /// The same for one that has a place of its own on its body, as a post has: until the next step `show` has it where the
-    /// body is, which for what stands on the map is its middle.
-    pub fn show_there(&mut self, c: ColliderHandle) {
-        let Some(k) = self.colliders.get_mut(c) else { return };
-        if let (Some(b), Some(own)) = (k.parent().and_then(|b| self.bodies.get(b)), k.position_wrt_parent().copied()) { k.set_position(*b.position() * own) }
+        if let Some(b) = k.parent().and_then(|b| self.bodies.get(b)) { let p = *b.position() * k.position_wrt_parent().copied().unwrap_or(Pose::IDENTITY); k.set_position(p) }
         let a = k.compute_aabb();
         self.broad.set_aabb(&self.params, c, a);
     }
