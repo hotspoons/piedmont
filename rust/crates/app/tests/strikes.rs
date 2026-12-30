@@ -120,10 +120,10 @@ fn trees_take_so_many() {
     let same = coarse.iter().filter(|p| feet.contains(&foot(p.at))).count();
     println!("{} trees from near by, {} from far off, {same} of those at the same place", fine.len(), coarse.len());
     let e = piedmont::engine::arms::Numbers::default().blast.energy;
-    for n in 1..=4 { println!("{:.2} % are felled by {n}", fine.iter().filter(|p| p.hold <= e * 0.93 * f64::from(n)).count() as f64 / fine.len() as f64 * 100.0) }
-    println!("the thickest: {:.0} cm through, {:.1} MJ", fine.iter().map(|p| p.r).fold(0.0, f64::max) * 200.0, fine.iter().map(|p| p.hold).fold(0.0, f64::max) / 1e6);
-    for (from, to) in [(0.0, 30.0), (30.0, 60.0), (60.0, 90.0), (90.0, 120.0), (120.0, 150.0), (150.0, 181.0)] {
-        let some: Vec<u32> = fine.iter().filter(|p| (from..to).contains(&(p.r * 200.0))).map(|p| (p.hold / (e * 0.93)).ceil() as u32).collect();
+    for n in 1..=4 { println!("{:.2} % are felled by {n}", fine.iter().filter(|p| g.world.stands(p) <= e * 0.93 * f64::from(n)).count() as f64 / fine.len() as f64 * 100.0) }
+    println!("the thickest: {:.0} cm through, {:.1} MJ", fine.iter().map(|p| p.r).fold(0.0, f64::max) * 200.0, fine.iter().map(|p| g.world.stands(p)).fold(0.0, f64::max) / 1e6);
+    for (from, to) in [(0.0, 15.0), (15.0, 20.0), (20.0, 25.0), (25.0, 30.0), (30.0, 40.0), (40.0, 50.0), (50.0, 60.0), (60.0, 90.0), (90.0, 120.0), (120.0, 150.0), (150.0, 181.0)] {
+        let some: Vec<u32> = fine.iter().filter(|p| (from..to).contains(&(p.r * 200.0))).map(|p| (g.world.stands(p) / (e * 0.93)).ceil() as u32).collect();
         println!("{from:.0} to {to:.0} cm: {} trees; felled by the first {}, the second {}, the third {}, later {}", some.len(), some.iter().filter(|n| **n <= 1).count(), some.iter().filter(|n| **n == 2).count(), some.iter().filter(|n| **n == 3).count(), some.iter().filter(|n| **n > 3).count());
     }
     // (`PIEDMONT_COUNT`: only what stands there, without a blast or a picture)
@@ -134,7 +134,8 @@ fn trees_take_so_many() {
     let p = fine.iter().filter(|p| !site.inside(p.at[0], p.at[1], 6.0)).max_by(|a, b| a.hold.total_cmp(&b.hold)).copied().expect("no tree near");
     println!("one of {:.0} cm at {:.0?}", p.r * 200.0, p.at);
     // (where a missile is enough for all there are, one that is not: how it looks in between is to be seen)
-    let blast = piedmont::engine::arms::Blast { energy: e.min(p.hold * 0.75), ..g.world.arms.numbers.blast };
+    let whole = g.world.stands(&p);
+    let blast = piedmont::engine::arms::Blast { energy: e.min(whole * 0.75), ..g.world.arms.numbers.blast };
     println!("each blast brings {:.1} MJ, a missile {:.1}", blast.energy / 1e6, e / 1e6);
     let to = [p.at[0], p.y + 1.2, p.at[1]];
     // (`PIEDMONT_TURN`: from which side, if a bush is in the way; three pictures each time)
@@ -151,7 +152,7 @@ fn trees_take_so_many() {
         }
     };
     look(&mut g, "0");
-    let most = (p.hold / (blast.energy * 0.9)).ceil() as u32;
+    let most = (whole / (blast.energy * 0.9)).ceil() as u32;
     for n in 1..=most {
         // (straight into it: what is between them on this map is not the matter here)
         g.world.blast([to[0] + turn.sin() * (p.r + 0.45), to[1], to[2] + turn.cos() * (p.r + 0.45)], blast);

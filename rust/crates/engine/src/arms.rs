@@ -11,7 +11,7 @@ use rapier3d::{parry::query::ShapeCastOptions, prelude::*};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Numbers { pub speed: f64, pub blast: Blast, /** rounds a second */ pub rate: f64, pub range: f64, /** m/s that a round gives a car */ pub push: f64, /** the dent it makes, 0 to 1 */ pub dent: f64, pub spread: f64, /** which gun a driver whose car has none is lent: `armout::IDS`, from 1; 0: none */ pub hand: f64 }
 /// what a missile does; a blast that a game sets off says for itself how strong it is
-const MISSILE: Blast = Blast { reach: 13.0, push: 38.0, lift: 1.1, harm: 1.0, energy: 1e7 };
+pub(crate) const MISSILE: Blast = Blast { reach: 13.0, push: 38.0, lift: 1.1, harm: 1.0, energy: 1e7 };
 impl Default for Numbers { fn default() -> Self { Numbers { speed: 120.0, blast: MISSILE, rate: 14.0, range: 180.0, push: 7.0, dent: 0.12, spread: 0.015, hand: 0.0 } } }
 /// A blast: how far it reaches, m; m/s it gives a car in the middle of it; how much of that goes up; what it does to people
 /// and to metal, 0 to 1; and J that it brings to bear on what can break (`wreck.rs`), in the middle of it.
@@ -479,7 +479,7 @@ impl World {
         // and what stands about and can break, as near as it comes: it breaks, or remembers what it took
         let mut near: Vec<_> = self.solid.who.iter().filter(|(_, w)| w.0.hold.is_finite()).filter_map(|(c, w)| { let q = beside(&w.0, at); let (k, d) = part(q); let k = (k + w.0.r / b.reach.max(0.1)).min(1.0); (k > 0.0 && b.energy > 0.0).then_some((foot_of(&w.0), *c, w.0, b.energy * k * k, way(d, k, b.push * 0.6))) }).collect();
         near.sort_by_key(|n| n.0);
-        for (_, c, p, j, v) in near { if self.knock(c, j, v).is_some() { n += 1 } else { self.scar(&p, j, at) } }
+        for (_, c, p, j, v) in near { let j = j * p.hold * self.solid.wreck.numbers.strong / self.stands(&p); if self.knock(c, j, v).is_some() { n += 1 } else { self.scar(&p, j, at) } }
         n
     }
     /// A car of the traffic is nobody's from now on: a body like any other, that goes off at `v`.

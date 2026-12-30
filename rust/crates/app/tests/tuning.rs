@@ -81,6 +81,8 @@ fn play(scene: &str, car: &str, set: &mut dyn FnMut(&mut dyn Tuned)) -> String {
             let w = &mut g.world;
             for (x, z) in [(30.0, 0.5), (34.0, 5.0), (30.0, -9.0)] { w.people.stand([x, z], 0.0) }
             for (z, kj) in [(-3.0, 45.0), (4.0, 900.0)] { w.plant(&Post::new([33.0, z], 0.1, 0.1, 3.0).breaks(kj, 60.0)) }
+            // (and a tree, which falls or not by how many missiles its trunk is to take)
+            w.plant(&Post { tree: 9.0, ..Post::new([34.0, -7.0], 0.0, 0.2, 5.0).breaks(777.0, 900.0) });
             // (the first is pushed off by the burst, the second stands beside)
             let crates = [0.0, 6.0].map(|z| {
                 let b = w.physics.bodies.insert(rapier3d::prelude::RigidBodyBuilder::dynamic().translation(rapier3d::prelude::Vector::new(36.0, 1.5, z)));
