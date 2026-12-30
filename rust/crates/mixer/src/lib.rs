@@ -19,7 +19,7 @@ pub mod order {
     pub const EAR: u32 = 1;
     /// of what (0 all, 1 to 4 a family, 5 the engine), how loud, and s to get there
     pub const LOUD: u32 = 2;
-    /// Hz that still come through to the inside
+    /// Hz that still come through to the inside, and how much of them
     pub const MUFFLE: u32 = 3;
     /// voice, clip, goes round, where in it to begin 0 to 1, loudness, speed, family, from outside, metres it is at full loudness within, has a place, place
     pub const START: u32 = 4;
@@ -35,7 +35,7 @@ pub mod order {
     pub const DROP: u32 = 9;
     /// a tone of a menu's: Hz, s until it begins, s it lasts, how loud. It is under nobody's volume
     pub const BLIP: u32 = 10;
-    pub const fn takes(o: u32) -> usize { match o { EAR => 9, LOUD => 3, MUFFLE => 1, START => 13, SET => 9, STOP => 2, ENGINE => 4, ROAR => 13, DROP => 1, BLIP => 4, _ => 0 } }
+    pub const fn takes(o: u32) -> usize { match o { EAR => 9, LOUD => 3, MUFFLE => 2, START => 13, SET => 9, STOP => 2, ENGINE => 4, ROAR => 13, DROP => 1, BLIP => 4, _ => 0 } }
 }
 
 /// a number on its way to another
@@ -141,8 +141,8 @@ const ROAR_NEAR: f32 = 26.0;
 /// (it carries further than an engine: see `ENGINE_FALLS`)
 const ROAR_FALLS: f32 = 0.6;
 /// what is left of the hiss and of the rumble right ahead of it, and Hz that the hiss begins at there and behind it
-const AHEAD: [f32; 2] = [0.4, 0.12];
-const THIN: [f32; 2] = [420.0, 20.0];
+const AHEAD: [f32; 2] = [0.55, 0.2];
+const THIN: [f32; 2] = [300.0, 20.0];
 /// Hz that come through the canopy, and how much of the hiss and the rumble does
 const CANOPY: f32 = 420.0;
 const THROUGH: [f32; 2] = [0.42, 0.3];
@@ -163,7 +163,7 @@ impl Blip {
 
 pub struct Mixer {
     blips: Vec<Blip>,
-    rate: f32, clips: HashMap<u32, Clip>, voices: Vec<(u32, Voice)>, ear: Ear, loud: [Eased; FAMILIES + 2], outside: [Low; FAMILIES], engine: Engine, roar: Roar,
+    rate: f32, clips: HashMap<u32, Clip>, voices: Vec<(u32, Voice)>, ear: Ear, loud: [Eased; FAMILIES + 2], outside: [Low; FAMILIES], /** how much of what is outside is heard */ through: Eased, engine: Engine, roar: Roar,
     /// the loudest sample there has been, before it was held under 1, for whoever measures
     pub peak: f32,
 }
@@ -171,7 +171,7 @@ impl Mixer {
     pub fn new(rate: f32) -> Self {
         Mixer {
             blips: vec![], rate, clips: HashMap::new(), voices: vec![], ear: Ear { at: Place::at([0.0; 3]), ahead: Place::at([0.0, 0.0, -1.0]), up: Place::at([0.0, 1.0, 0.0]), now: [[0.0; 3], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]] },
-            loud: [Eased::at(1.0); FAMILIES + 2], outside: [0; FAMILIES].map(|_| Low::new(OPEN, 0.3)),
+            loud: [Eased::at(1.0); FAMILIES + 2], outside: [0; FAMILIES].map(|_| Low::new(OPEN, 0.3)), through: Eased::at(1.0),
             engine: Engine { place: None, body: Low::new(OPEN, 1.0), inner: Eased::at(0.0), outer: Eased::at(0.0), sides: None },
             roar: Roar { body: Low::new(400.0, 0.8), deep: Low::new(75.0, 2.5), loud: [Eased::at(0.0); 2], dice: 0x9e37_79b9, on: false, rel: [Place::at([0.0; 3]); 2], nose: Place::at([0.0; 3]), inside: Eased::at(0.0), past: [vec![], vec![]], marks: vec![], made: 0, heard: None, thin: [0.0; 2], air: Low::new(OPEN, 0.0), wall: Low::new(CANOPY, 0.0) }, peak: 0.0,
         }
@@ -203,7 +203,7 @@ impl Mixer {
                 for (p, i) in [(&mut self.ear.at, 0), (&mut self.ear.ahead, 3), (&mut self.ear.up, 6)] { if far { *p = Place::at(three(i)) } else { p.go(three(i), 0.02) } }
             }
             order::LOUD => if let Some(e) = self.loud.get_mut(a[0] as usize) { e.go(a[1], a[2]) },
-            order::MUFFLE => for l in &mut self.outside { l.hz.go(a[0], 0.12) },
+            order::MUFFLE => { for l in &mut self.outside { l.hz.go(a[0], 0.12) } self.through.go(a[1], 0.12) }
             order::START => {
                 let id = a[0] as u32;
                 let Some(c) = self.clips.get(&(a[1] as u32)) else { return };
@@ -249,6 +249,7 @@ impl Mixer {
         voices.retain_mut(|(_, v)| clips.get(&v.clip).is_some_and(|c| v.add(c, ear, *rate, if v.outside { &mut outer[v.family] } else { &mut inner[v.family] })));
         let mut sum = NONE;
         let all = self.loud.each_mut().map(|e| e.on(dt));
+        let through = self.through.on(dt);
         for f in 0..FAMILIES {
             let low = &mut self.outside[f];
             low.on(self.rate);
@@ -257,7 +258,8 @@ impl Mixer {
         }
         if self.roar.on { self.roar(&mut inner[2], dt) }
         for (f, (a, b)) in all[1..=FAMILIES].iter().enumerate() { for c in 0..2 { for i in 0..BLOCK {
-            sum[c][i] += (outer[f][c][i] + inner[f][c][i]) * (a + (b - a) * i as f32 / BLOCK as f32);
+            let s = i as f32 / BLOCK as f32;
+            sum[c][i] += (outer[f][c][i] * (through.0 + (through.1 - through.0) * s) + inner[f][c][i]) * (a + (b - a) * s);
         } } }
         let (a, b) = all[0];
         for x in &mut sum { for (i, v) in x.iter_mut().enumerate() { *v *= a + (b - a) * i as f32 / BLOCK as f32 } }
@@ -454,7 +456,7 @@ mod tests {
         assert_eq!(m.voices(), 0);
         m.take(&start(1.0, 1.0, 10.0, [0.0, 0.0, -1.0]));
         let open = loud(&mut m, 40)[0];
-        m.take(&[order::MUFFLE as f32, 1400.0]);
+        m.take(&[order::MUFFLE as f32, 1400.0, 1.0]);
         loud(&mut m, 400);
         let shut = loud(&mut m, 40)[0];
         assert!(shut < open * 0.1, "{open} {shut}");

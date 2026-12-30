@@ -40,6 +40,8 @@ const ROARS: f64 = 5.0;
 /// And what its burner adds, which has to be told from without by whoever hears it on small speakers too: how much louder the hiss
 /// gets with it, and the rumble under that against the web game's.
 const BURNS: [f64; 2] = [1.8, 1.9];
+/// how much of all that is outside comes into an aircraft; into a car all of it does, without its top, as in the web game
+const CANOPY: f64 = 0.4;
 const USUAL: &str = "engines/atg-video-1/06_subaru_ej25.mr";
 
 /// what is known of the thing the player is in, looked up when they get into it
@@ -362,13 +364,14 @@ impl Ears {
     /// the trees, the weather, the water and the town as they sound from here, ten times a second
     fn round(&mut self, w: &World, dt: f64, eye: At, sky: &Sky) {
         if !self.place.due(dt) { return }
-        let Some(s) = &w.site else { return self.place.tick(&mut self.sfx, None, eye) };
+        // (`placeFacts` in main.ts: a car's own body, and here a canopy as well)
+        let cabin = w.first() && self.seat.as_ref().is_some_and(|s| s.closed);
+        let through = if cabin && w.car.is_none() && matches!(self.seat.as_ref().map(|s| s.kind), Some(Kind::Rotor | Kind::Drone | Kind::Saucer | Kind::Wing)) { CANOPY } else { 1.0 };
+        let Some(s) = &w.site else { self.sfx.muffle(f64::from(u8::from(cabin)), through); return self.place.tick(&mut self.sfx, None, eye) };
         let air = &w.weather.air;
         let floor = s.ground(eye[0], eye[2]).unwrap_or(eye[1]);
         let housed = s.inside(eye[0], eye[2], 0.0) && eye[1] < floor + 3.0;
-        // (`placeFacts` in main.ts: a car's own body, and here a canopy as well)
-        let cabin = w.first() && self.seat.as_ref().is_some_and(|s| s.closed);
-        self.sfx.muffle(if cabin { 1.0 } else if housed { 0.75 } else { 0.0 });
+        self.sfx.muffle(if cabin { 1.0 } else if housed { 0.75 } else { 0.0 }, through);
         self.highway.0 -= 0.1;
         if self.highway.0 <= 0.0 {
             // (a motorway, a trunk or a primary road; their ramps count)

@@ -96,7 +96,7 @@ pub fn kind_of(m: &Motion, mass: f64) -> Kind {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Facts { pub kind: Kind, pub speed: f64, pub air: f64, pub down: f64, pub ground: Ground, pub wet: f64, pub tonnes: f64, pub effort: f64, pub brake: f64, pub scrape: f64, pub phase: f64, pub parked: bool, pub climb: f64, pub at: At, /** heard from a seat with a roof or a canopy over it */ pub cabin: bool }
 /// How much of the wind round an aircraft comes into its cabin. It has its place in the middle of it, so without this it is loudest there.
-const RUSH: f64 = 0.25;
+const RUSH: f64 = 0.5;
 /// how loud each of `RIDES` is, and how fast
 pub fn mix(f: &Facts) -> ([f64; 14], [f64; 14]) {
     use Kind::*;
