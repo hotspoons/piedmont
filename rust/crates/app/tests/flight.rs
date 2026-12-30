@@ -69,7 +69,7 @@ impl<T> Files<T> for Counted<T> {
     fn arrived(&mut self, wait: bool) -> Option<T> { let t = self.inner.arrived(wait)?; *self.tally.borrow_mut().entry((self.what)(&t)).or_default() += 1; Some(t) }
 }
 fn of_ground(g: &Ground) -> String { match g { Ground::Tile((_, fine), r) => format!("made: ground {}{}", if *fine { "fine" } else { "coarse" }, if r.is_ok() { "" } else { ", failed" }), Ground::Cell(_, whole, r) => format!("made: square {}{}", if *whole { "whole" } else { "in part" }, if r.is_ok() { "" } else { ", failed" }), Ground::Left(t, _) => format!("given up: {}", if t.is_some() { "ground" } else { "square" }), Ground::Near(..) => "made: plan".into(), Ground::Net(..) => "made: streets".into(), Ground::Lie(..) => "made: ground past the map".into(), Ground::Spots(..) => "made: spots".into() } }
-fn of_made(m: &Made) -> String { match m { Made::Piece { of, .. } => format!("made: piece {}", if of.fine { "fine" } else { "coarse" }), Made::Left(..) => "given up: piece".into(), Made::Land(_, r) => format!("made: far ground{}", if r.is_ok() { "" } else { ", failed" }), Made::Far(..) => "made: far photograph".into(), _ => "made: other".into() } }
+fn of_made(m: &Made) -> String { match m { Made::Piece { of, .. } => format!("made: piece {}", if of.fine { "fine" } else { "coarse" }), Made::Left(..) => "given up: piece".into(), Made::Land(_, _, r) => format!("made: far ground{}", if r.is_ok() { "" } else { ", failed" }), Made::Far(..) => "made: far photograph".into(), _ => "made: other".into() } }
 
 /// `at`: metres east and north where it begins; `way`: degrees, clockwise from north; `turn`: degrees a second; `down`: how far below the horizon one looks
 #[derive(Clone, Copy)]
@@ -88,6 +88,17 @@ const HAZE: f64 = 40_000.0;
 /// m: as far as things stand on the ground of a map that is all there, and how near a piece must not come before it has them
 const STANDS: f64 = 4500.0;
 const POPS: f64 = 1500.0;
+/// m: how near one sees what a photograph is made of
+const SHARP: f64 = 2500.0;
+/// m that a dot of the photograph covers, for each level of the map's tiles: from the first one there is of it
+fn dots(dir: &std::path::Path) -> BTreeMap<u32, f64> {
+    let wide = |p: PathBuf| { let b = std::fs::read(&p).ok()?; Some(if p.extension()? == "ktx2" { u32::from_le_bytes(b.get(20..24)?.try_into().ok()?) } else { image::load_from_memory(&b).ok()?.width() }) };
+    (6..=14).filter_map(|z| {
+        let mut all: Vec<_> = std::fs::read_dir(dir.join(format!("pyr/{z}"))).ok()?.flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e == "ktx2" || e == "jpg")).collect();
+        all.sort_by_key(|p| (p.extension().is_some_and(|e| e == "jpg"), p.clone()));
+        Some((z, 180.0 / f64::from(1u32 << z) * 111_320.0 * 0.78 / f64::from(all.into_iter().find_map(wide)?)))
+    }).collect()
+}
 
 /// which tile of the finest level a place is on
 fn tile(s: &Site, x: f64, z: f64) -> Key {
@@ -97,9 +108,9 @@ fn tile(s: &Site, x: f64, z: f64) -> Key {
     (((at[0] + 180.0) / side) as u32, ((90.0 - at[1]) / side) as u32)
 }
 #[derive(Default, Debug)]
-struct Seen { rays: u64, /** met no ground */ holes: u64, /** pictures with any */ holed: u64, pictures: u64, /** met the map's own ground where things should stand and none do */ near: u64, bare: u64, /** two grounds in one place */ twice: u64, /** pieces that came where they were seen to */ popped: BTreeSet<Key>, came: usize, /** s: the longest without a break that there was a hole */ long: f64, now: f64, /** ms */ longest: f64, over: u64, worst: f64, /** the first holes: how far off, and what the map has there */ where_: Vec<String> }
+struct Seen { rays: u64, /** met no ground */ holes: u64, /** pictures with any */ holed: u64, pictures: u64, /** met the map's own ground where things should stand and none do */ near: u64, bare: u64, /** two grounds in one place */ twice: u64, /** pieces that came where they were seen to */ popped: BTreeSet<Key>, came: usize, /** s: the longest without a break that there was a hole */ long: f64, now: f64, /** ms */ longest: f64, over: u64, worst: f64, /** how many m a dot covers where one is near, for each ray */ dots: Vec<f64>, /** tiles there was no room for, at most, and those let go for want of it */ refused: usize, thrown: u64, /** the first holes: how far off, and what the map has there */ where_: Vec<String> }
 impl Seen {
-    fn look(&mut self, s: &Site, scene: &Scene, eye: [f64; 2], way: f64, f: &Flight) {
+    fn look(&mut self, s: &Site, scene: &Scene, eye: [f64; 2], way: f64, f: &Flight, dots: &BTreeMap<u32, f64>) {
         let shown: BTreeMap<_, _> = scene.lands().map(|(k, q, cut)| (*k, (*q, cut.clone()))).collect();
         let (d, c) = (f.down.to_radians().sin(), f.down.to_radians().cos());
         let (mut hole, mut all) = (0, 0);
@@ -111,6 +122,7 @@ impl Seen {
             all += 1;
             hole += u64::from(!own && by == 0);
             if !own && by == 0 && self.where_.len() < 8 { self.where_.push(format!("    {far:.0} m off, tile {k:?}: the map {} it; over it the map has levels {:?}, drawn are {:?}", if s.off(x, z, 0.0_f64.next_up()).any(|o| o.0 == k) { "has" } else { "has not" }, (1..=14).filter(|up| s.outer.tiles.contains_key(&(14 - up, k.0 >> up, k.1 >> up))).map(|up| 14 - up).collect::<Vec<_>>(), (1..=14).filter(|up| shown.contains_key(&(14 - up, k.0 >> up, k.1 >> up))).map(|up| 14 - up).collect::<Vec<_>>())) }
+            if far.hypot(f.up) < SHARP { let z = if own { Some(14) } else { (1..=14).map(|up| 14 - up).find(|z| shown.contains_key(&(*z, k.0 >> (14 - z), k.1 >> (14 - z)))) }; self.dots.push(z.and_then(|z| dots.get(&z)).copied().unwrap_or(1e3)) }
             self.twice += u64::from(usize::from(own) + by > 1);
             if far < STANDS && s.off(x, z, 0.0_f64.next_up()).any(|o| o.0 == k) { self.near += 1; self.bare += u64::from(!own) }
         };
@@ -140,6 +152,7 @@ fn fly(gpu: &Gpu, f: &Flight, line: Line) -> Seen {
     let mut scene = Scene::new(gpu, COLOR, &piedmont_view::stuff());
     let mut dress = Dress::new(Box::new(Counted { inner: Fetched::new(post.clone(), busy, false), tally: tally.clone(), what: of_made }), SEASONS[2].1.day, 1);
     dress.up = f.up;
+    let sharp = dots(&dir);
     let mut net = Net { post: post.clone(), dir, line: LINES[0], open: vec![], bytes: 0.0, asked: 0, t: 0.0, sizes: HashMap::new() };
     let (mut at, mut way) = ([f.at[0], -f.at[1]], f.way.to_radians());
     // it begins where everything has come
@@ -157,11 +170,12 @@ fn fly(gpu: &Gpu, f: &Flight, line: Line) -> Seen {
         if calm > 60 { break }
     }
     let mut seen = Seen::default();
-    seen.look(&site, &scene, at, way, f);
+    seen.look(&site, &scene, at, way, f, &sharp);
     if seen.holes > 0 { println!("{:<8} {:<15} before it begins, with all that is wanted there, {} of {} rays meet no ground", line.name, f.name, seen.holes, seen.rays); println!("{}", seen.where_.join("\n")) }
     let took: BTreeMap<&str, f64> = long().into_iter().map(|(k, v)| (k, v[1])).collect();
     tally.borrow_mut().clear();
     seen = Seen::default();
+    let thrown = site.thrown;
     (net.line, net.t, net.bytes, net.asked) = (line, 0.0, 0.0, 0);
     let mut had: BTreeSet<Key> = site.off(at[0], at[1], 6000.0).map(|o| o.0).filter(|k| scene.has(*k)).collect();
     // (a page on a slower machine is given less: what this thread does in a millisecond, it does in `SLOW`)
@@ -182,10 +196,15 @@ fn fly(gpu: &Gpu, f: &Flight, line: Line) -> Seen {
         net.tick(DT);
         for (k, d) in site.off(at[0], at[1], 6000.0).filter(|o| scene.has(o.0)) { if had.insert(k) { seen.came += 1; if d < POPS { seen.popped.insert(k); } } }
         had.retain(|k| scene.has(*k));
-        if n % 6 == 0 { seen.look(&site, &scene, at, way, f) }
+        if n % 6 == 0 { seen.look(&site, &scene, at, way, f, &sharp) }
+        seen.refused = seen.refused.max(site.refused);
     }
     println!("{:<8} {:<15} holes {:6.2} % of what is seen, {:5.1} % of the pictures, at worst {:5.1} %, {:4.1} s on end; nothing stands on {:5.1} % of the near ground; {} of {} pieces popped up; {:.2} % twice; the longest {:.0} ms, {} pictures over 10; {:.0} MB; broken {}",
         line.name, f.name, seen.share(seen.holes, seen.rays), seen.share(seen.holed, seen.pictures), seen.worst * 100.0, seen.long, seen.share(seen.bare, seen.near), seen.popped.len(), seen.came, seen.share(seen.twice, seen.rays), seen.longest, seen.over, net.bytes / 1e6, site.broken.len());
+    seen.thrown = site.thrown - thrown;
+    seen.dots.sort_by(f64::total_cmp);
+    let at = |q: f64| seen.dots.get((seen.dots.len() as f64 * q) as usize).copied().unwrap_or(0.0);
+    println!("    within {SHARP} m a dot is {:.1} m in the middle, {:.1} at 90 %, {:.1} at 99 %; no room for {} tiles at most, {} let go for want of it", at(0.5), at(0.9), at(0.99), seen.refused, seen.thrown);
     if std::env::var("COUNT").is_ok() {
         let mut ms: Vec<(&str, f64)> = long().into_iter().map(|(k, v)| (k, v[1] - took.get(k).unwrap_or(&0.0))).filter(|v| v.1 > 50.0).collect();
         ms.sort_by(|a, b| b.1.total_cmp(&a.1));

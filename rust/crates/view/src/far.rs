@@ -2,32 +2,36 @@
 //! is chosen is chosen in the engine (outer.rs).
 use crate::dress::{photograph, Made};
 use piedmont_core::{geo::Anchor, ktx2};
-use piedmont_engine::{files::{breath, doing, Files, Work}, outer::{posts, Far, Id}, site::Site};
+use piedmont_engine::{files::{breath, doing, Files, Work}, outer::{posts, Far, Id, Look}, site::Site};
 use piedmont_render::{way, Corner, Form, Gpu, Photo, Scene, QUADS};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-/// how many are asked for at a time, and while how much of the near ground is still being made
-const AHEAD: usize = 6;
-const BUSY: usize = 3;
+/// how many are asked for at a time
+const AHEAD: usize = 8;
+/// after so many pictures one that failed is asked for again, the last of these over and over
+const AGAIN_AT: [u32; 4] = [30, 120, 360, 900];
+/// what a metre counts of a tile over which something coarser is drawn already; with nothing there it comes before all
+const COVERED: f64 = 0.5;
 /// m round the place somebody flies to: what lies under the fine tiles there is asked for before all others
 const UNDER: f64 = 1500.0;
 #[derive(Default)]
-pub(crate) struct Fars { /** the map was told that somebody new asks */ begun: bool, wanted: Vec<Id>, asked: BTreeSet<Id>, have: BTreeSet<Id>, /** would not load */ broken: BTreeSet<Id>, /** what is drawn is to be thought over */ stale: bool, near: BTreeSet<(u32, u32)>, /** what is wanted from where the eye is */ seen: Vec<Id>, /** somebody flies to a far place */ aloft: bool, /** the fine ones that wait for what lies beside them */ veiled: BTreeSet<(u32, u32)> }
+pub(crate) struct Fars { /** the map was told that somebody new asks */ begun: bool, /** and how soon, m */ wanted: Vec<(Id, f64)>, asked: BTreeSet<Id>, have: BTreeSet<Id>, /** what failed, or came without its photograph: how often, and at which call it is asked for again */ tries: BTreeMap<Id, (usize, u32)>, calls: u32, /** what is drawn is to be thought over */ stale: bool, near: BTreeSet<(u32, u32)>, /** what is wanted from where the eye is */ seen: Vec<(Id, f64)>, /** somebody flies to a far place */ aloft: bool, /** the fine ones that wait for what lies beside them */ veiled: BTreeSet<(u32, u32)> }
 impl Fars {
     pub fn waiting(&self) -> usize { self.asked.len() }
     pub fn done(&self) -> usize { self.have.len() }
-    /// `near`: the tiles one drives on that are on the card; `busy`: how many more are being made; `up`: how high over the ground one is, m
+    /// `near`: the tiles one drives on that are on the card; `up`: how high over the ground one is, m
     #[allow(clippy::too_many_arguments)]
-    pub fn sync(&mut self, g: &Gpu, scene: &mut Scene, site: &mut Site, files: &mut dyn Files<Made>, near: impl Iterator<Item = (u32, u32)>, busy: usize, up: f64, all: bool) {
+    pub fn sync(&mut self, g: &Gpu, scene: &mut Scene, site: &mut Site, files: &mut dyn Files<Made>, near: impl Iterator<Item = (u32, u32)>, up: f64, all: bool) {
         if !std::mem::replace(&mut self.begun, true) { site.outer.forget() }
         // (whoever flies over the map to a far place sees the far ground first, and from where they are)
-        let [x, z] = site.eye.unwrap_or(site.last());
-        let off = if site.eye.is_some() { 0.0 } else { 1e6 };
-        let (near, aloft, wanted): (BTreeSet<_>, _, _) = (near.collect(), site.eye.is_some(), site.outer.wanted([x, z, up]));
+        site.high(up);
+        self.calls += 1;
+        let by = match site.eye { Some(at) => vec![Look::still(at, up)], None => site.looks().to_vec() };
+        let (near, aloft, wanted): (BTreeSet<_>, _, _) = (near.collect(), site.eye.is_some(), site.outer.wanted(&by));
         let (moved, other) = (wanted.is_some(), near != self.near);
         if let Some(w) = wanted { self.seen = w }
         if other { self.near = near; self.stale = true }
-        if moved || aloft != self.aloft || aloft && other {
+        if moved || aloft != self.aloft || other {
             // (from high up only the coarsest are wanted, and between those and the fine tiles there would be a hole)
             let (to, mut had) = (site.last(), BTreeSet::new());
             let mut under: Vec<_> = if aloft { site.off(to[0], to[1], UNDER).collect() } else { vec![] };
@@ -35,34 +39,44 @@ impl Fars {
             // (the coarsest first: one of them is ground as far as one sees)
             let mut under: Vec<_> = under.iter().map(|o| o.0).chain(self.near.iter().copied().filter(|_| aloft)).flat_map(|k| site.outer.above(k)).collect();
             under.sort_by_key(|i| i.0);
-            self.wanted = under.into_iter().chain(self.seen.iter().copied()).filter(|i| had.insert(*i)).collect();
+            // (and whatever lies under a fine tile, however far off: beside it the coarse one is drawn)
+            let below: BTreeSet<Id> = self.near.iter().flat_map(|k| site.outer.above(*k)).collect();
+            self.wanted = under.into_iter().map(|i| (i, 0.0)).chain(self.seen.iter().copied()).chain(below.into_iter().map(|i| (i, 5e3))).filter(|i| had.insert(i.0)).collect();
             (self.aloft, self.stale) = (aloft, true)
         }
-        for id in &self.wanted {
-            if !all && (self.asked.len() >= AHEAD || busy > BUSY && site.eye.is_none()) { break }
-            if self.have.contains(id) || self.asked.contains(id) || self.broken.contains(id) { continue }
+        for (id, d) in &self.wanted {
+            if !all && self.asked.len() >= AHEAD { break }
+            let due = self.tries.get(id).map(|t| t.1 <= self.calls);
+            if self.have.contains(id) && due != Some(true) || self.asked.contains(id) || due == Some(false) { continue }
+            let bare = !self.have.contains(id) && !(1..=id.0).any(|up| self.have.contains(&(id.0 - up, id.1 >> up, id.2 >> up)));
+            let off = if aloft || bare { 0.0 } else { d * COVERED };
             self.asked.insert(*id);
             let (id, t, anchor) = (*id, site.outer.tiles[id].clone(), site.anchor);
-            files.want(Work::new(Some(t.pack.clone()), move |b| async move { doing("far ground"); Made::Land(id, land(b, id, &t, &anchor).await.map(|l| (l, t.photo))) }).off(off));
+            files.want(Work::new(Some(t.pack.clone()), move |b| async move { doing("far ground"); Made::Land(id, off, land(b, id, &t, &anchor).await.map(|l| (l, t.photo))) }).off(off));
         }
         if self.stale && (self.asked.is_empty() || !all) {
             self.stale = false;
-            // (what is not wanted any more stays until what takes its place is there)
-            if self.asked.is_empty() { let w: BTreeSet<_> = self.wanted.iter().copied().collect(); self.have.retain(|i| w.contains(i)); scene.keep_far(|i| w.contains(&i)) }
             let s = site.outer.shown(|i| self.have.contains(&i), &self.near);
             self.veiled = s.wait;
+            // (what is not wanted any more stays until what takes its place is there)
+            let w: BTreeSet<Id> = self.wanted.iter().map(|w| w.0).chain(s.far.iter().map(|d| d.0)).collect();
+            self.have.retain(|i| w.contains(i));
+            self.tries.retain(|i, _| w.contains(i));
             scene.show_far(g, s.far);
+            scene.keep_far(|i| w.contains(&i));
         }
         scene.veil(&self.veiled);
     }
     /// the shape of one is here: now its photograph is asked for
-    pub fn land(&mut self, id: Id, l: Result<(Vec<Corner>, Option<String>), String>, form: Form, files: &mut dyn Files<Made>) {
+    pub fn land(&mut self, id: Id, off: f64, l: Result<(Vec<Corner>, Option<String>), String>, form: Form, files: &mut dyn Files<Made>) {
         match l {
-            Ok((ground, photo)) => files.want(Work::new(photo, move |b| async move { doing("photograph"); Made::Far(id, ground, photograph(b, form).await) })),
-            Err(_) => { self.asked.remove(&id); self.broken.insert(id); }
+            Ok((ground, photo)) => files.want(Work::new(photo.clone(), move |b| async move { doing("photograph"); let bad = photo.is_some() && b.is_err(); Made::Far(id, ground, photograph(b, form).await, bad) }).off(off)),
+            Err(_) => { self.asked.remove(&id); self.later(id) }
         }
     }
-    pub fn put(&mut self, g: &Gpu, scene: &mut Scene, id: Id, ground: &[Corner], photo: &Photo) { self.asked.remove(&id); scene.put_far(g, id, ground, photo); self.have.insert(id); self.stale = true }
+    fn later(&mut self, id: Id) { let t = self.tries.entry(id).or_default(); *t = ((t.0 + 1).min(AGAIN_AT.len() - 1), self.calls + AGAIN_AT[t.0]) }
+    /// `bad`: its photograph did not come. It is ground all the same, and what it looks like is asked for later.
+    pub fn put(&mut self, g: &Gpu, scene: &mut Scene, id: Id, ground: &[Corner], photo: &Photo, bad: bool) { self.asked.remove(&id); if bad { self.later(id); if self.have.contains(&id) { return } } else { self.tries.remove(&id); } scene.put_far(g, id, ground, photo); self.have.insert(id); self.stale = true }
 }
 
 const _: () = assert!(QUADS as usize == piedmont_engine::outer::QUADS, "what is drawn is what is stood on");

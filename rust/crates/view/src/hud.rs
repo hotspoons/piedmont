@@ -175,7 +175,8 @@ fn read(p: &mut Page, w: &World, words: &Words, x: f32, foot: f32) -> f32 {
     if flies { if let Some(g) = w.level(at[0], at[2], at[1]) { tags.push(high(at[1] - g, 10.0) + " up") } }
     if w.paused { tags.push("paused".into()) }
     let road = w.site.as_ref().filter(|_| !flies && !w.hides("street-names")).and_then(|s| s.road_at(at[0], at[2], 20.0).map(|(r, off, ..)| (&s.roads[r], off))).filter(|(r, off)| *off < r.half + 3.0).map_or(String::new(), |(r, _)| r.name.clone());
-    let place = [(w.site.is_some() && !w.hides("height")).then(|| high(at[1], if flies { 10.0 } else { 1.0 })), (!w.hides("heading")).then(|| compass(f).into())].into_iter().flatten().collect::<Vec<String>>().join("   ");
+    // (the world is flat here and the ground falls away from it as the earth is round: forty kilometres out by more than a hundred metres)
+    let place = [(w.site.is_some() && !w.hides("height")).then(|| high(at[1] - piedmont_engine::water::fall(at[0], at[2]), if flies { 10.0 } else { 1.0 })), (!w.hides("heading")).then(|| compass(f).into())].into_iter().flatten().collect::<Vec<String>>().join("   ");
     for (s, bold) in [(tags.join("   "), false), (place, false), (road, true)] { if !s.is_empty() { p.ink(x, y, &s, WHITE, bold, EM * d); y -= STEP * d } }
     y - STEP * d
 }

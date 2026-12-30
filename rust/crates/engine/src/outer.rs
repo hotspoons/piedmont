@@ -9,6 +9,26 @@ use std::{collections::{BTreeMap, BTreeSet}, sync::Arc};
 
 /// level, column and row
 pub type Id = (u32, u32, u32);
+/// Somebody who looks at the ground: where from, metres east and south, how high over it, and how fast they go east and south, m/s.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Look { pub at: [f64; 2], pub up: f64, pub vel: [f64; 2] }
+/// s: where somebody will be by then counts as well as where they are; and how much a metre counts that they fly until then
+const SOON: [f64; 4] = [1.5, 3.0, 6.0, 12.0];
+const FLOWN: f64 = 0.35;
+impl Look {
+    pub fn still(at: [f64; 2], up: f64) -> Look { Look { at, up, vel: [0.0; 2] } }
+    pub fn speed(&self) -> f64 { self.vel[0].hypot(self.vel[1]) }
+    /// The least of `off` over all places they come by, each as much more as it is far to fly there: for who stands still, what it is here.
+    fn least(&self, off: impl Fn([f64; 2]) -> f64) -> f64 {
+        let v = self.speed();
+        if v < 1.0 { return off(self.at) }
+        SOON.iter().map(|t| off([0, 1].map(|i| self.at[i] + self.vel[i] * t)) + v * t * FLOWN).fold(off(self.at), f64::min)
+    }
+    /// how soon a square is wanted, in metres: how far off it is, and less where they are on their way to it
+    pub fn soon(&self, mid: [f64; 2], half: f64) -> f64 { self.least(|p| crate::site::square(mid, half, p[0], p[1])) }
+    /// have they moved, or turned, so little that what was said for them still holds?
+    fn same(&self, o: &Look) -> bool { (0..2).all(|i| (self.at[i] - o.at[i]).abs() < 60.0 && (self.vel[i] - o.vel[i]).abs() < 20.0) && (self.up - o.up).abs() < 60.0 }
+}
 /// `past`: it is not the map's own, and its open water is painted
 #[derive(Clone, Debug)]
 pub struct Far { pub zmin: f64, pub zscale: f64, pub pack: String, pub photo: Option<String>, pub past: bool, pub mid: [f64; 2], pub half: f64 }
@@ -21,7 +41,9 @@ pub struct Shown { pub far: Vec<Drawn>, pub wait: BTreeSet<(u32, u32)> }
 /// so many levels below a tile its squares still end where a finer tile does: 48 of them are three to each of sixteen
 pub const CUT: u32 = 4;
 #[derive(Default)]
-pub struct Outer { pub tiles: BTreeMap<Id, Far>, roots: Vec<Id>, /** those that no other lies over, however much coarser */ tops: Vec<Id>, /** all tiles, and whatever lies over one */ holds: BTreeSet<Id>, finest: u32, /** those that are drawn by their quarters at present */ split: BTreeSet<Id>, at: Option<[f64; 3]> }
+pub struct Outer { pub tiles: BTreeMap<Id, Far>, roots: Vec<Id>, /** those that no other lies over, however much coarser */ tops: Vec<Id>, /** all tiles, and whatever lies over one */ holds: BTreeSet<Id>, finest: u32, /** those that are drawn by their quarters at present */ split: BTreeSet<Id>, /** what each of those who look wanted when they were asked last */ asks: Vec<Wants> }
+/// `all`: what matters most first, with how much and how soon, m
+struct Wants { by: Look, all: Vec<(f64, f64, Id)>, split: BTreeSet<Id> }
 
 /// a tile is taken apart when it is nearer than so many of its sides
 const NEAR: f64 = 1.3;
@@ -156,29 +178,45 @@ impl Outer {
         let above = |id: Id| (1..=id.0).map(move |up| (id.0 - up, id.1 >> up, id.2 >> up));
         let tops = tiles.keys().filter(|id| !above(**id).any(|a| tiles.contains_key(&a))).copied().collect();
         let holds = tiles.keys().flat_map(|id| above(*id).chain([*id])).collect();
-        Outer { tiles, roots, tops, holds, finest, split: BTreeSet::new(), at: None }
+        Outer { tiles, roots, tops, holds, finest, split: BTreeSet::new(), asks: vec![] }
     }
     /// Somebody new asks, who has nothing yet: what was said to whoever asked before does not count.
-    pub fn forget(&mut self) { self.at = None; self.split.clear() }
-    /// All that is wanted from a place (metres east and south, and how high over the ground), what matters most first; none: it is what it was.
-    pub fn wanted(&mut self, at: [f64; 3]) -> Option<Vec<Id>> {
-        if self.at.is_some_and(|a| (0..3).all(|i| (a[i] - at[i]).abs() < 60.0)) { return None }
-        self.at = Some(at);
-        let was = std::mem::take(&mut self.split);
-        let (mut all, mut open) = (vec![], self.roots.clone());
+    pub fn forget(&mut self) { self.asks.clear(); self.split.clear() }
+    /// All that anybody wants who looks, what matters most to any of them first, and how soon each is wanted, m; none: it is what
+    /// it was. Who has not moved is not asked again.
+    pub fn wanted(&mut self, by: &[Look]) -> Option<Vec<(Id, f64)>> {
+        let mut new = self.asks.len() != by.len();
+        let mut had = std::mem::take(&mut self.asks);
+        had.truncate(by.len());
+        for (i, l) in by.iter().enumerate() {
+            if had.get(i).is_some_and(|a| a.by.same(l)) { continue }
+            new = true;
+            let w = self.wants(l, had.get(i).map(|a| &a.split));
+            if i < had.len() { had[i] = w } else { had.push(w) }
+        }
+        self.asks = had;
+        if !new { return None }
+        self.split = self.asks.iter().flat_map(|a| a.split.iter().copied()).collect();
+        let mut most: BTreeMap<Id, (f64, f64)> = BTreeMap::new();
+        for (k, d, id) in self.asks.iter().flat_map(|a| &a.all) { let m = most.entry(*id).or_insert((*k, *d)); *m = (m.0.min(*k), m.1.min(*d)) }
+        let mut all: Vec<_> = most.into_iter().collect();
+        all.sort_by(|a, b| a.1.0.total_cmp(&b.1.0));
+        Some(all.into_iter().map(|(id, m)| (id, m.1)).collect())
+    }
+    /// what one of them wants, who had these taken apart before
+    fn wants(&self, l: &Look, was: Option<&BTreeSet<Id>>) -> Wants {
+        let (mut all, mut open, mut split) = (vec![], self.roots.clone(), BTreeSet::new());
         while let Some(id) = open.pop() {
             let t = &self.tiles[&id];
-            let d = [0, 1].map(|i| ((t.mid[i] - at[i]).abs() - t.half).max(0.0));
-            let far = d[0].hypot(d[1]).hypot(at[2]);
-            all.push((far / t.half, id));
+            let far = l.least(|p| { let d = [0, 1].map(|i| ((t.mid[i] - p[i]).abs() - t.half).max(0.0)); d[0].hypot(d[1]).hypot(l.up) });
+            all.push((far / t.half, far, id));
             // (a little more to take one apart than to keep it so)
-            if far < 2.0 * t.half * NEAR * if was.contains(&id) { 1.15 } else { 1.0 } && (id.0 + 1 == self.finest || kids(id).iter().any(|k| self.tiles.contains_key(k))) {
-                self.split.insert(id);
+            if far < 2.0 * t.half * NEAR * if was.is_some_and(|w| w.contains(&id)) { 1.15 } else { 1.0 } && (id.0 + 1 == self.finest || kids(id).iter().any(|k| self.tiles.contains_key(k))) {
+                split.insert(id);
                 if id.0 + 1 < self.finest { open.extend(kids(id).iter().filter(|k| self.tiles.contains_key(k))) }
             }
         }
-        all.sort_by(|a, b| a.0.total_cmp(&b.0));
-        Some(all.into_iter().map(|a| a.1).collect())
+        Wants { by: *l, all, split }
     }
     /// all the coarser ones that a tile of the finest level lies on, the finest first
     pub fn above(&self, (x, y): (u32, u32)) -> impl Iterator<Item = Id> + '_ { (1..=self.finest).map(move |up| (self.finest - up, x >> up, y >> up)).filter(|i| self.tiles.contains_key(i)) }
@@ -270,12 +308,13 @@ mod tests {
     #[test]
     fn a_quarter_is_drawn_once() {
         let mut o = small();
-        let all = o.wanted([0.0; 3]).unwrap();
+        let here = |at: f64| [Look::still([at, 0.0], 0.0)];
+        let all = o.wanted(&here(0.0)).unwrap();
         assert_eq!(all.len(), 5);
-        assert!(o.wanted([10.0; 3]).is_none());
+        assert!(o.wanted(&here(10.0)).is_none());
         // (another scene of the same map, where nobody has moved)
         o.forget();
-        assert_eq!(o.wanted([0.0; 3]).unwrap(), all);
+        assert_eq!(o.wanted(&here(0.0)).unwrap(), all);
         let none = BTreeSet::new();
         let top = (12, 1000, 1500);
         let far = |o: &Outer, have: &dyn Fn(Id) -> bool| o.shown(have, &none).far;
@@ -297,10 +336,23 @@ mod tests {
         let four = BTreeSet::from(kids((13, 2000, 3000)).map(|k| (k.1, k.2)));
         assert_eq!(o.shown(|i| i == top, &four), Shown { far: vec![(top, [false, true, true, true], vec![])], wait: none.clone() });
         // from far off nothing is taken apart
-        assert_eq!(o.wanted([5e5, 0.0, 0.0]).unwrap(), [top]);
+        assert_eq!(o.wanted(&here(5e5)).unwrap().iter().map(|w| w.0).collect::<Vec<_>>(), [top]);
+        // (but for somebody else, who stands here: kept while any of them needs it, and as soon as the soonest does)
+        let two = [here(5e5)[0], here(0.0)[0]];
+        assert_eq!(o.wanted(&two).unwrap(), all);
+        assert!(o.wanted(&two).is_none());
+        assert_eq!(o.wanted(&here(5e5)).unwrap().len(), 1);
         assert_eq!(o.shown(|_| true, &none).far, [(top, [true; 4], vec![])]);
         // (and what is there is drawn also where nobody wants it any more and the coarse one is gone)
         assert_eq!(o.shown(|i| i == (13, 2001, 3000), &none).far, [((13, 2001, 3000), [true; 4], vec![])]);
+    }
+    #[test]
+    fn what_one_flies_to_is_wanted_sooner() {
+        let l = Look { at: [0.0; 2], up: 100.0, vel: [300.0, 0.0] };
+        let (ahead, beside, behind) = (l.soon([3000.0, 0.0], 500.0), l.soon([0.0, 3000.0], 500.0), l.soon([-3000.0, 0.0], 500.0));
+        assert!(ahead < 0.5 * beside && beside == behind && behind == 2500.0, "{ahead} {beside} {behind}");
+        assert_eq!(Look::still([0.0; 2], 100.0).soon([3000.0, 0.0], 500.0), 2500.0);
+        assert_eq!(l.soon([0.0, 0.0], 500.0), 0.0);
     }
     /// Six levels with some of them missing here and there. Whatever has come and whatever has not, wherever anything of a
     /// place is there exactly one thing is drawn; and nothing fine waits unless what is drawn there is far coarser.
@@ -321,7 +373,7 @@ mod tests {
             let side = 1 << N;
             for _ in 0..40 {
                 o.forget();
-                o.wanted([f64::from(dice(40)) * 1500.0, f64::from(dice(40)) * 1500.0, f64::from(dice(3)) * 800.0]);
+                o.wanted(&[Look { at: [f64::from(dice(40)) * 1500.0, f64::from(dice(40)) * 1500.0], up: f64::from(dice(3)) * 800.0, vel: [f64::from(dice(3)) * 200.0, 0.0] }]);
                 let (some, few) = (1 + dice(9), 1 + dice(30));
                 let have: BTreeSet<Id> = far.iter().copied().filter(|_| dice(10) < some).collect();
                 let near: BTreeSet<(u32, u32)> = (0..side * side).map(|i| (cx * side + i % side, cy * side + i / side)).filter(|_| dice(40) < few).collect();
