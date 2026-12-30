@@ -302,7 +302,7 @@ impl Car {
             const FLOOR: f64 = 13.0;
             if grounded >= 3 && p.anti_roll_per_kg < FLOOR { let roll = roll(); if roll.abs() < 0.4 { right(b, -(FLOOR - p.anti_roll_per_kg) * mass * roll * dt) } }
             // (nothing keeps it from coming down on its wheels again: it would go on on two of them for a long way)
-            let back = grounded < 3 && dot(ang, fwd) * roll() > 0.0;
+            let back = level.is_some() && grounded < 3 && dot(ang, fwd) * roll() > 0.0;
             if p.roll_resist > 0.0 && !back {
                 let cut = dot(ang, fwd) * p.roll_resist;
                 for i in 0..3 { ang[i] -= fwd[i] * cut }
