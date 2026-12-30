@@ -51,7 +51,7 @@ without a window:
                       a jump to <east>:<north>:0; with commas between them
   --hand <ms>         and with one thread for all of it, that long in each picture, as a page has it
   --empty             no map, even where it is known where maps are
-keys: W A S D or the arrows, left shift for the handbrake or to run, space to jump, G in and out, Tab the next vehicle, B on foot, C camera, F horn, N or a pad's D-pad down the map, L lights, V the free camera, M hides the display, Escape or a pad's Start the menu, F6 the tuning panel, ` memory and times,
+keys: W A S D or the arrows, left shift for the handbrake or to run, space to jump, G in and out, Tab the next vehicle of its kind, H or a pad's D-pad up another kind (land, air, water, on foot), B on foot, C camera, F horn, N or a pad's D-pad down the map, L lights, V the free camera, M hides the display, Escape or a pad's Start the menu, F6 the tuning panel, ` memory and times,
 mouse to look round. On foot J K I X fight, T casts. In the air R and F are up and down, Q and E turn, the arrows are the stick, X rolls or loops
 ";
 pub struct Options {
@@ -104,7 +104,7 @@ fn beside(what: &str) -> Option<PathBuf> {
     ["", "../Resources"].iter().map(|d| exe.parent().unwrap_or(&exe).join(d).join(what)).find(|d| d.exists())
 }
 /// how loud the settings have it
-pub fn volumes(s: &Settings) -> Volumes { Volumes { all: s.volume, engine: s.engine, effects: s.effects, families: s.families, mute: s.mute } }
+pub fn volumes(s: &Settings) -> Volumes { Volumes { all: s.volume, engine: s.engine, effects: s.effects, families: s.families, menus: s.menus, mute: s.mute } }
 /// Keeps what was chosen in the menu, beside whatever else the file says.
 pub fn keep(s: &Settings) { kept(|v| s.write(v)) }
 /// the same for the ray tracer

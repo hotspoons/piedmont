@@ -1,6 +1,7 @@
 //! What lies on a map's ground and does not change: its roads, drives, walks, houses and what the land is used for.
 //! `x` is metres east, `z` metres south. It is read once and shared by whoever stands on it and whoever draws it.
 use piedmont_core::Long;
+use crate::ends::End;
 use crate::{bridge::{Bridges, Deck, Decks}, files::{looked, breath, Work}, lots::{Lot, Paved}, part::{Part, Poi}, power::Power, stand::Stood, tunnel::Dry};
 use serde_json::Value;
 use std::{collections::{HashMap, HashSet}, fmt::Write, ops::Deref, sync::Arc};
@@ -10,13 +11,16 @@ type P = [f64; 2];
 /// `rank`: the less, the more a road counts; where two meet, the one that counts more keeps its shape. A drive or a walk
 /// has the line and the width and nothing else.
 #[derive(Clone, Default, Debug)]
-pub struct Road { pub name: String, pub line: Vec<P>, pub half: f64, pub off: f64, pub rank: f64, pub lanes: f64, pub two_way: bool, pub kerbed: bool, /** a crossing with bars painted on it */ pub marked: bool, /** what the map calls it, and for the traffic its lanes, whether it is driven both ways, and how fast, m/s */ pub id: String, pub law: [f64; 3], /** where it is up in the air: none of that is on the ground, and `Ways` does not find it there */ pub decks: Vec<Arc<Deck>>, /** where it lies lower than the sea */ pub low: Vec<Dry>, /** the turning circles at its ends: their middle, the way one comes in, and how far round it is paved */ pub ends: Vec<(P, P, f64)>, /** it is such a circle itself, and its line only says where the middle is */ pub round: bool, /** it is what is missing between the end of a street and the road that runs past it (`links`) */ pub link: bool, /** crossings the map says it goes through and its line cuts short of: where they are, and the nearest point of the line */ pub missed: Vec<(P, P)> }
+pub struct Road { pub name: String, pub line: Vec<P>, pub half: f64, pub off: f64, pub rank: f64, pub lanes: f64, pub two_way: bool, pub kerbed: bool, /** a crossing with bars painted on it */ pub marked: bool, /** what the map calls it, and for the traffic its lanes, whether it is driven both ways, and how fast, m/s */ pub id: String, pub law: [f64; 3], /** where it is up in the air: none of that is on the ground, and `Ways` does not find it there */ pub decks: Vec<Arc<Deck>>, /** where it lies lower than the sea */ pub low: Vec<Dry>, /** the turning circles at its ends: their middle, the way one comes in, and how far round it is paved */ pub ends: Vec<End>, /** m: how far the island in the middle of a circle reaches, or 0 */ pub isle: f64, /** it is such a circle itself, and its line only says where the middle is */ pub round: bool, /** it is what is missing between the end of a street and the road that runs past it (`links`) */ pub link: bool, /** crossings the map says it goes through and its line cuts short of: where they are, and the nearest point of the line */ pub missed: Vec<(P, P)> }
 impl Road {
     /// a number of its own, the same whichever piece of a map it came from
     pub fn mark(&self) -> usize { self.line.first().map_or(0, |p| ((p[0] * 10.0) as i64 as u32).wrapping_mul(73_856_093) ^ ((p[1] * 10.0) as i64 as u32).wrapping_mul(19_349_663)) as usize }
-    /// The turning circles at its ends, each as a road of its own: whoever asks for the nearest pavement finds it there. The street counts more.
-    fn circles(&self) -> impl Iterator<Item = Road> + '_ {
-        self.ends.iter().map(|(m, d, r)| Road { line: [-0.05, 0.05].map(|k| [m[0] + d[0] * k, m[1] + d[1] * k]).to_vec(), half: *r, off: 0.0, rank: self.rank + 0.02, round: true, decks: vec![], low: vec![], ends: vec![], missed: vec![], ..self.clone() })
+    /// What is round at one of its ends, as a road of its own: whoever asks for the nearest pavement finds it there. The street counts more.
+    fn circle(&self, e: &End) -> Road {
+        // (a round end has the middle of the asphalt for its own, which is not always where the line is)
+        let first = self.line.first().is_some_and(|p| (p[0] - e.at[0]).long(p[1] - e.at[1]) < 0.01);
+        let aside = if e.circle { 0.0 } else if first { -self.off } else { self.off };
+        Road { line: [-0.05, 0.05].map(|k| [e.at[0] + e.out[0] * k - e.out[1] * aside, e.at[1] + e.out[1] * k + e.out[0] * aside]).to_vec(), half: e.r, isle: e.isle, off: 0.0, rank: self.rank + 0.02, round: true, decks: vec![], low: vec![], ends: vec![], missed: vec![], ..self.clone() }
     }
     /// The bake rounds a sharp bend off, and a street that ends at the corner then ends some metres beside the road: as wide as it is, it goes on up to it.
     fn links(all: &[Arc<Road>]) -> Vec<Arc<Road>> {
@@ -57,15 +61,7 @@ pub(crate) fn road(b: &Value, line: Vec<P>) -> Road {
     let class = ["motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "service"].iter().position(|c| *c == highway.trim_end_matches("_link")).unwrap_or(9);
     let name = ["name", "ref", "ident"].iter().find_map(|k| b[*k].as_str()).unwrap_or("").into();
     let (id, law) = law(b);
-    // (`placeBulbs` of world/scene.ts: a little past the last metre; an end nobody has spoken of is none)
-    let ends = b["dead_ends"].as_array().into_iter().flatten().filter(|e| e["kind"] == "cul_de_sac" && line.len() > 1).map(|e| {
-        let (s, all) = (e["s"].as_f64().unwrap_or(0.0), line.windows(2).map(|w| (w[1][0] - w[0][0]).long(w[1][1] - w[0][1])).sum::<f64>());
-        let (at, from) = if s > all / 2.0 { (line[line.len() - 1], line[line.len() - 2]) } else { (line[0], line[1]) };
-        let (d, r) = ([at[0] - from[0], at[1] - from[1]], e["radius_m"].as_f64().filter(|r| (3.0..40.0).contains(r)).unwrap_or(9.0));
-        let l = d[0].long(d[1]).max(1e-6);
-        let d = [d[0] / l, d[1] / l];
-        ([at[0] + d[0] * r * 0.6, at[1] + d[1] * r * 0.6], d, r)
-    }).collect();
+    let ends = crate::ends::of(b, &line, class, half);
     let n = |v: &Value| v.as_f64().unwrap_or(f64::NAN);
     let missed = b["junctions"].as_array().into_iter().flatten().filter_map(|j| {
         let p = [n(&j["x"]), -n(&j["y"])];
@@ -94,7 +90,7 @@ const CELL: f64 = 32.0;
 fn cell(v: f64) -> i32 { (v / CELL).floor() as i32 }
 /// A stretch of a road, with all that is asked of it some hundred thousand times for a tile. `ends`: is it the first of its line, and the last?
 #[derive(Clone, Copy)]
-struct Stretch { who: u32, ends: [bool; 2], a: P, dir: P, len: f64, half: f64, off: f64 }
+struct Stretch { who: u32, ends: [bool; 2], a: P, dir: P, len: f64, half: f64, off: f64, isle: f64 }
 /// `wide`: how far an edge can be from its line here
 #[derive(Default)]
 struct Square { wide: f64, all: Vec<Stretch> }
@@ -123,7 +119,7 @@ impl Ways {
             if (0..2).any(|k| w[0][k].max(w[1][k]) < from[k] || w[0][k].min(w[1][k]) > to[k]) { continue }
             let (lo, hi) = (|k: usize| cell(w[0][k].min(w[1][k])), |k: usize| cell(w[0][k].max(w[1][k])));
             let len = (w[1][0] - w[0][0]).long(w[1][1] - w[0][1]).max(1e-9);
-            let one = Stretch { who: r as u32, ends: [!road.round && w[0] == road.line[0], !road.round && w[1] == road.line[road.line.len() - 1]], a: w[0], dir: [(w[1][0] - w[0][0]) / len, (w[1][1] - w[0][1]) / len], len, half: road.half, off: road.off };
+            let one = Stretch { who: r as u32, ends: [!road.round && w[0] == road.line[0], !road.round && w[1] == road.line[road.line.len() - 1]], a: w[0], dir: [(w[1][0] - w[0][0]) / len, (w[1][1] - w[0][1]) / len], len, half: road.half, off: road.off, isle: road.isle };
             for x in lo(0)..=hi(0) { for z in lo(1)..=hi(1) { let q: &mut Square = near.entry((x, z)).or_default(); q.wide = q.wide.max(road.half + road.off.abs()); q.all.push(one) } }
         } }
         Ways { all, near }
@@ -161,7 +157,8 @@ impl Ways {
                 if most < 0.0 || to2 > most * most { continue }
                 if !past && (along < -0.01 && s.ends[0] || along > s.len + 0.01 && s.ends[1]) { continue }
                 let (who, to) = (s.who as usize, to2.sqrt());
-                if best.is_none_or(|b| to - s.half < b.d) && may(who) { best = Some(Hit { who, d: to - s.half, to, at: [s.a[0] + s.dir[0] * on, s.a[1] + s.dir[1] * on], dir: s.dir }) }
+                let d = if s.isle > 0.0 { (to - s.half).max(s.isle - to) } else { to - s.half };
+                if best.is_none_or(|b| d < b.d) && may(who) { best = Some(Hit { who, d, to, at: [s.a[0] + s.dir[0] * on, s.a[1] + s.dir[1] * on], dir: s.dir }) }
             }
         }
         best
@@ -231,10 +228,7 @@ pub fn from_ring(ring: &[P], x: f64, z: f64) -> f64 {
         (p[0] + dx * t - x).long(p[1] + dz * t - z)
     }).fold(f64::MAX, f64::min)
 }
-/// `rect`: the narrowest box round it: long, deep, and how many degrees from east to north it lies; `tags`: what the map says of it
-#[derive(Clone, Debug, Default)]
-pub struct Building { pub ring: Vec<P>, pub height: f64, pub mid: P, pub area: f64, pub rect: Option<[f64; 3]>, pub tags: HashMap<String, String>, /** as it was measured from the air: 0 nobody did, 1 flat, 2 pitched, 3 pitched along its front */ pub roof: u8 }
-impl Building { pub fn tag(&self, k: &str) -> &str { self.tags.get(k).map_or("", |s| s) } }
+pub use piedmont_make::Building;
 /// How high a building is that nobody measured: as high as one of its size and use would be, by where it stands
 /// (world/househeight.ts). `x` and `y`: its first corner, east and north.
 pub(crate) fn guessed(kind: &str, area: f64, given: f64, x: f64, y: f64) -> f64 {
@@ -289,9 +283,12 @@ pub struct Stop { pub at: P, pub dir: P, pub lights: bool }
 pub enum Zone { Kept, Rural }
 /// how land is looked after of which nobody says what it is (`placeOf` of world/upkeep.ts)
 pub(crate) const UNSAID: f64 = 0.02;
-/// `zone`: none where it only says how it is looked after, which is `care`: the higher, the less
+/// what a field grows
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Crop { Corn, Soy, Wheat, Hay }
+/// `zone`: none where it only says how it is looked after, which is `care`: the higher, the less; `crop`: what is in rows on it, none where it is no field
 #[derive(Debug)]
-pub struct Land { pub(crate) zone: Option<Zone>, pub(crate) care: f64, pub(crate) ring: Vec<P>, pub(crate) lo: P, pub(crate) hi: P, pub(crate) size: f64 }
+pub struct Land { pub(crate) zone: Option<Zone>, pub(crate) care: f64, pub crop: Option<Crop>, pub ring: Vec<P>, pub lo: P, pub hi: P, pub(crate) size: f64 }
 
 #[derive(Default)]
 pub struct Plan {
@@ -307,7 +304,7 @@ pub struct Plan {
     /// who is in the buildings
     pub pois: Vec<Arc<Poi>>,
     pub stops: Vec<Stop>,
-    pub buildings: Vec<Arc<Building>>, /** which of them stand where, by squares */ homes: HashMap<(i32, i32), Vec<u32>>, pub floors: Floors, land: Vec<Arc<Land>>,
+    pub buildings: Vec<Arc<Building>>, /** which of them stand where, by squares */ homes: HashMap<(i32, i32), Vec<u32>>, /** and which reach into each square, with the box round each */ boxes: HashMap<(i32, i32), Vec<(u32, [f64; 4])>>, pub floors: Floors, land: Vec<Arc<Land>>,
 }
 /// is the same way in two files? Then one of them is enough
 fn who(r: &Road) -> (u64, u64, usize) { let k = |p: &P| (p[0].to_bits().rotate_left(17) ^ p[1].to_bits()).wrapping_mul(0x9e37_79b9_7f4a_7c15); (k(&r.line[0]), k(&r.line[r.line.len() - 1]), r.line.len()) }
@@ -333,7 +330,35 @@ impl Plan {
         // the smaller first: a lawn in a quarter says more of itself than the quarter does
         land.sort_by(|a: &Arc<Land>, b| a.size.total_cmp(&b.size));
         let [mut roads, paths, walks, trails] = ways;
-        let circles: Vec<_> = roads.iter().flat_map(|r: &Arc<Road>| r.circles().map(Arc::new)).collect();
+        let mut ends: Vec<(Arc<Road>, End)> = vec![];
+        // (a street that the map says nothing of but that it ends, and which ends on another one, only meets that)
+        for i in 0..roads.len() {
+            let on = |e: &End| !e.circle && roads.iter().enumerate().any(|(k, o)| k != i && o.id != roads[i].id && o.line.windows(2).any(|w| (0..2).all(|k| w[0][k].min(w[1][k]) - o.half < e.at[k] && w[0][k].max(w[1][k]) + o.half > e.at[k]) && from_ring(w, e.at[0], e.at[1]) < o.half));
+            if roads[i].ends.iter().any(on) { let left = roads[i].ends.iter().filter(|e| !on(e)).copied().collect(); roads[i] = Arc::new(Road { ends: left, ..(*roads[i]).clone() }) }
+            if !roads[i].ends.is_empty() { breath().await }
+        }
+        for r in &roads { for e in &r.ends {
+            if (0..2).any(|i| e.at[i] < lo[i] - 60.0 || e.at[i] > hi[i] + 60.0) { continue }
+            // (a circle on a street that goes on is the end of both its halves)
+            if e.circle && ends.iter().any(|o| o.1.circle && (o.1.at[0] - e.at[0]).long(o.1.at[1] - e.at[1]) < 2.0) { continue }
+            // (every house of the pieces, or a circle at the border would be another size from the other side)
+            ends.push((r.clone(), e.fitted(r.half, parts.iter().flat_map(|p| p.buildings.iter().map(|b| &**b)))));
+            breath().await
+        } }
+        for (r, e) in ends.iter_mut().filter(|e| e.1.isle > 0.0) {
+            let i = roads.iter().position(|o| o.id == r.id && o.ends.iter().any(|o| o.at == e.at));
+            match (e.before(r, &roads), i) { (Some(cut), Some(i)) => roads[i] = Arc::new(cut), _ => e.isle = 0.0 }
+            breath().await
+        }
+        let circles: Vec<_> = ends.iter().map(|(r, e)| Arc::new(r.circle(e))).collect();
+        let mut walks = walks;
+        if ends.iter().any(|e| e.1.circle) {
+            let known = Ways::between(walks.clone(), lo, hi);
+            breath().await;
+            let (more, cut) = crate::ends::walks(&ends, &known).await;
+            for (i, r) in cut { walks[i] = Arc::new(r) }
+            walks.extend(more.into_iter().map(Arc::new));
+        }
         let links = Road::links(&roads);
         roads.extend(circles);
         roads.extend(links);
@@ -364,11 +389,19 @@ impl Plan {
         let mut homes: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
         for (i, b) in buildings.iter().enumerate() { homes.entry((square(b.mid[0]), square(b.mid[1]))).or_default().push(i as u32) }
         breath().await;
+        let mut boxes: HashMap<(i32, i32), Vec<(u32, [f64; 4])>> = HashMap::new();
+        for (i, b) in buildings.iter().enumerate() {
+            if i % 256 == 255 { breath().await }
+            if b.ring.is_empty() { continue }
+            let c = b.ring.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |c, p| [c[0].min(p[0]), c[1].min(p[1]), c[2].max(p[0]), c[3].max(p[1])]);
+            for k in square(c[0])..=square(c[2]) { for l in square(c[1])..=square(c[3]) { boxes.entry((k, l)).or_default().push((i as u32, c)) } }
+        }
+        breath().await;
         let mut decks = Decks::new(up);
         decks.dry = roads.iter().flat_map(|r| r.low.iter().copied()).collect();
         let floors = Floors::of(buildings.iter().map(|b| &**b));
         breath().await;
-        let mut out = Plan { paved: Paved::of(&lots, lo, hi), lots, pois, stops, buildings, homes, floors, land, power, stood, decks, ..Plan::default() };
+        let mut out = Plan { paved: Paved::of(&lots, lo, hi), lots, pois, stops, buildings, homes, boxes, floors, land, power, stood, decks, ..Plan::default() };
         for (to, from) in [(&mut out.roads, roads), (&mut out.paths, paths), (&mut out.walks, walks), (&mut out.trails, trails)] { *to = Ways::between(from, lo, hi); breath().await }
         out
     }
@@ -377,6 +410,8 @@ impl Plan {
         let near = |l: &&Arc<Land>, by: f64| x >= l.lo[0] - by && x <= l.hi[0] + by && z >= l.lo[1] - by && z <= l.hi[1] + by;
         self.land.iter().filter(|l| l.zone.is_some() && near(l, 0.0)).find(|l| within(&l.ring, x, z)).or_else(|| self.land.iter().filter(|l| l.zone == Some(Zone::Kept) && near(l, 40.0)).find(|l| from_ring(&l.ring, x, z) < 40.0)).and_then(|l| l.zone)
     }
+    /// the fields there are, the smaller first
+    pub fn fields(&self) -> impl Iterator<Item = (&Land, Crop)> { self.land.iter().filter_map(|l| Some((&**l, l.crop?))) }
     /// how the land there is looked after, from -0.3, a golf course, to 0.36, a dump: what is said of the smallest that is there
     pub fn care(&self, x: f64, z: f64) -> f64 { self.land.iter().find(|l| (0..2).all(|i| [x, z][i] >= l.lo[i] && [x, z][i] <= l.hi[i]) && within(&l.ring, x, z)).map_or(UNSAID, |l| l.care) }
     /// the nearest road within `reach`: which, how far from its middle, the point on it and the way it runs there
@@ -388,11 +423,19 @@ impl Plan {
     /// is the ground of a town paved there, and no lawn?
     pub fn floored(&self, x: f64, z: f64) -> bool {
         let Some(h) = self.roads.edge_in(x, z, PAVED[1], |w| self.roads[w].kerbed).filter(|h| h.d <= PAVED[1]) else { return false };
-        let dense = self.density(x, z);
-        paves(dense, h.d.max(0.0), 99.0) || dense >= PAVED[0] && self.inside(x, z, PAVED[1] - h.d.max(0.0))
+        self.floored_by(h.d, x, z, self.density(x, z))
+    }
+    /// the same for whoever knows already how dense the town is there and asks about many places
+    pub fn floored_at(&self, x: f64, z: f64, dense: f64) -> bool { dense >= PAVED[0] && self.roads.edge_in(x, z, PAVED[1], |w| self.roads[w].kerbed).is_some_and(|h| h.d <= PAVED[1] && self.floored_by(h.d, x, z, dense)) }
+    fn floored_by(&self, kerb: f64, x: f64, z: f64, dense: f64) -> bool {
+        paves(dense, kerb.max(0.0), 99.0) || dense >= PAVED[0] && self.inside(x, z, PAVED[1] - kerb.max(0.0))
     }
     /// in a house, or within `pad` of its walls
-    pub fn inside(&self, x: f64, z: f64, pad: f64) -> bool { self.homes(x, z, 250.0).filter(|b| (b.mid[0] - x).abs() < 250.0 && (b.mid[1] - z).abs() < 250.0).any(|b| within(&b.ring, x, z) || (pad > 0.0 && from_ring(&b.ring, x, z) < pad)) }
+    pub fn inside(&self, x: f64, z: f64, pad: f64) -> bool {
+        let on = |v: f64| square(v - pad)..=square(v + pad);
+        on(x).flat_map(|i| on(z).map(move |k| (i, k))).filter_map(|k| self.boxes.get(&k)).flatten().filter(|(_, c)| x > c[0] - pad && x < c[2] + pad && z > c[1] - pad && z < c[3] + pad)
+            .any(|(i, _)| { let r = &self.buildings[*i as usize].ring; within(r, x, z) || (pad > 0.0 && from_ring(r, x, z) < pad) })
+    }
     /// metres past the edge of the nearest pavement, less than nothing on it; none: nowhere near one
     pub fn edge(&self, x: f64, z: f64) -> Option<f64> { match (self.kerb(x, z), self.paths.edge(x, z, |_| true).map(|h| h.d)) { (Some(a), Some(b)) => Some(a.min(b)), (a, b) => a.or(b) } }
     /// the same within `reach`, which is less work (`Ways::edge_in`)

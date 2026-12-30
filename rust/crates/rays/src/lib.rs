@@ -9,6 +9,7 @@ mod even;
 mod grass;
 mod knobs;
 mod text;
+mod works;
 mod world;
 pub use knobs::{Knob, Knobs, KNOBS, PRESETS};
 pub use ready::{prepare, Preparing, Programs};
@@ -20,6 +21,7 @@ use piedmont_render::{clip, DRY, Bud, Corner, Gpu, House, Inner, Piece, Plant, S
 use std::{cell::RefCell, rc::Rc};
 use wgpu::{BindGroupEntry as Entry, BindGroupLayoutEntry, BindingResource as Res, BindingType, Buffer, Features, Limits, ShaderStages, TextureView, TextureViewDimension as Dim};
 use panes::Panes;
+use works::Works;
 use world::{Row, World};
 
 /// The software driver of Mesa 25.2.8 falls down in its own program that builds a structure: a program with nothing of ours or of wgpu
@@ -101,6 +103,10 @@ const LEAST: u64 = 512 << 20;
 impl Rays {
     /// `memory`: bytes the card has, where somebody knows
     pub fn with(mut self, memory: Option<u64>) -> Rays { self.has = memory; self.allow(); self }
+    /// For a test, before anything is put: as on a card that finishes every structure so many pictures late, and does not say so to what is made of it.
+    pub fn late(mut self, pictures: usize) -> Rays { self.world.arena.works = Works::late(pictures); self }
+    /// For a test: from so many places on what stays is put together on another thread.
+    pub fn beside(mut self, places: usize) -> Rays { self.world.many = places; self }
     fn allow(&mut self) { let much = self.knobs.borrow().get("memory"); match share(self.has, much, self.held) { Ok(most) => { self.world.most = most; self.poor = None } Err(e) => self.poor = Some(e) } }
     /// `g`: opened with what `able` asked for; `shapes`: all that can stand about, as the scene has it; `does`: its programs, if somebody made them ready (`prepare`), or each is made when it is first asked for
     pub fn new(g: &Gpu, shapes: &Shapes, knobs: Rc<RefCell<Knobs>>, does: Option<Programs>) -> Rays {
@@ -109,7 +115,7 @@ impl Rays {
         let dot = d.create_texture(&wgpu::TextureDescriptor { label: Some("none"), size: Default::default(), mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba8Unorm, usage: wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[], texture_binding_view_dimension: None });
         let of = |dimension| dot.create_view(&wgpu::TextureViewDescriptor { dimension: Some(dimension), ..Default::default() });
         let none = (buffer("none", 256, wgpu::BufferUsages::STORAGE), buffer("no kinds", 4096, wgpu::BufferUsages::UNIFORM), of(Dim::D2), of(Dim::D2Array), d.create_sampler(&Default::default()));
-        Rays { knobs, world: World::new(g, shapes), grass: Grass::default(), panes: Panes::new(d), does: does.unwrap_or_else(|| Programs::new(g, None)), has: None, held: 0, poor: None, set: None, none, told: buffer("rays: told", TOLD, wgpu::BufferUsages::UNIFORM), idle: buffer("no sum", 256, wgpu::BufferUsages::STORAGE), sum: None, sown: None, chunks: None, key: 0, gathered: 0, seed: 0, before: None, clock: Clock::new(d, &g.queue), size: [[0; 2]; 2] }
+        Rays { knobs, world: World::new(g, shapes, Works::new(g.adapter.get_info().backend == wgpu::Backend::Metal || std::env::var_os("PIEDMONT_RAYS_APART").is_some())), grass: Grass::default(), panes: Panes::new(d), does: does.unwrap_or_else(|| Programs::new(g, None)), has: None, held: 0, poor: None, set: None, none, told: buffer("rays: told", TOLD, wgpu::BufferUsages::UNIFORM), idle: buffer("no sum", 256, wgpu::BufferUsages::STORAGE), sum: None, sown: None, chunks: None, key: 0, gathered: 0, seed: 0, before: None, clock: Clock::new(d, &g.queue), size: [[0; 2]; 2] }
     }
     /// what a ray asks of the scene: `more` is the storage the program reads and the one it writes
     fn scene(&self, g: &Gpu, more: [&Buffer; 2], raw: [&TextureView; 4]) -> wgpu::BindGroup {
@@ -148,6 +154,7 @@ impl Rays {
     fn plant(&mut self, g: &Gpu, s: &Shot, frame: &wgpu::BindGroup, flora: &wgpu::BindGroup) {
         let (eye, all) = (s.eye.eye, s.still);
         self.grass.much(f64::from(self.knobs.borrow().get("grass")));
+        self.grass.settle(&mut self.world);
         while let Some(b) = self.grass.wants(g, &mut self.world, eye, all, s.ground) {
             let need = [std::mem::size_of_val(&b.jobs[..]) as u64, u64::from(b.words) * 4];
             if self.sown.as_ref().is_none_or(|s| s[0].size() < need[0] || s[1].size() < need[1]) {
@@ -165,12 +172,11 @@ impl Rays {
                 let [x, y] = Grass::groups(&b);
                 c.dispatch_workgroups(x, y, 1);
             }
-            self.grass.grown(&mut self.world, &mut e, &sown[1], b);
-            g.queue.submit([e.finish()]);
+            self.grass.grown(g, &mut self.world, e, &sown[1], b);
             if !all { break }
         }
         // (what one picture on its own took is not kept for the next ones)
-        if all { self.sown = None }
+        if all { self.sown = None; self.world.arena.works.wait(&g.device); self.grass.settle(&mut self.world) }
     }
 }
 /// one number for a picture's light, eye and settings: another when any of it is
@@ -203,6 +209,7 @@ impl Tracer for Rays {
     /// What a card or its driver refuses here is not the end of the game: the usual renderer draws then.
     fn trace(&mut self, g: &Gpu, s: &Shot, seen: &Seen, to: [&TextureView; 2], size: [u32; 2]) -> Result<(), String> { if let Some(e) = &self.poor { println!("rays: off: {e}"); return Err(e.clone()) } let r = careful(g, || self.follow(g, s, seen, to, size)); if let Err(e) = &r { println!("rays: off, for the card refused a picture: {e}") } r }
     fn took(&self) -> Option<[f64; 3]> { self.clock.now() }
+    fn waits(&self) -> Option<String> { self.world.waits() }
     fn weight(&self) -> u64 { self.world.arena.weight()[0] + self.sum.as_ref().map_or(0, |s| s.0.size()) + self.does.even.weight() + self.world.rows.as_ref().map_or(0, Buffer::size) + self.world.structures() + self.grass.triangles * world::TRIANGLE }
     fn say(&self) -> String {
         let [taken, used] = self.world.arena.weight().map(|b| b / 1_000_000);
@@ -244,6 +251,7 @@ impl Rays {
         let flora = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("flora"), layout: &self.does.layouts[1], entries: &flora });
         // what stands where; what grows is planted on what stays, and stands with what moves
         let marks = self.clock.begin();
+        self.world.arena.works.tick();
         // (a picture that gathers light stands still)
         let wind = (!gathers && !s.still).then_some(s.seconds);
         self.world.sways(k.get("wind") as usize);
@@ -333,7 +341,8 @@ impl Rays {
     /// what is traced, in a line
     fn about(&self) -> String {
         let (k, [small, whole], [still, near]) = (self.knobs.borrow(), self.size, self.world.count);
-        format!("{} of {} dots wide, quality {}, {} paths of {} bounces, {still} places that stay (put together {} times, {:.0} ms the last time) and {near} that do not, {:.1} million triangles of the map and {:.1} of grass", small[0], whole[0], k.named().unwrap_or("of its own"), k.get("rays"), k.get("bounces"), self.world.times, self.world.took, self.world.triangles as f64 / 1e6, self.grass.triangles as f64 / 1e6)
+        let waits = self.world.waits().map_or(String::new(), |w| format!("; {w}"));
+        format!("{} of {} dots wide, quality {}, {} paths of {} bounces, {still} places that stay (put together {} times, the last time {:.1} ms and {:.0} ms beside the pictures) and {near} that do not, {:.1} million triangles of the map and {:.1} of grass{waits}", small[0], whole[0], k.named().unwrap_or("of its own"), k.get("rays"), k.get("bounces"), self.world.times, self.world.took, self.world.beside, self.world.triangles as f64 / 1e6, self.grass.triangles as f64 / 1e6)
     }
 }
 

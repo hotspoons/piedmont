@@ -4,7 +4,7 @@ use super::{cells::{FILLS, LINES, RAIL, STREET, AVENUE, HIGHWAY, WATER, WAY}, in
 use piedmont_engine::World;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Act { Close, North, Closer, Further, Back, See([f64; 2]), Go, Remove, Credits }
+pub enum Act { Close, North, Closer, Further, Back, See([f64; 2]), Go, Remove, Credits, Find, /** which of the lines under what is typed */ Found(usize) }
 /// left, top, width and height, dots
 pub struct Button { pub at: [f64; 4], pub act: Act }
 impl Button { pub fn has(&self, p: [f64; 2]) -> bool { let [x, y, w, h] = self.at; p[0] >= x && p[1] >= y && p[0] < x + w && p[1] < y + h } }
@@ -27,8 +27,8 @@ pub fn far_text(m: f64, metric: bool) -> String {
 fn hints(h: Hands, teleport: bool) -> Vec<(&'static str, &'static str)> {
     let mut v = match h {
         Hands::Pad => vec![("L", "Move"), ("R", "Turn, lean"), ("LT RT", "Zoom"), ("X", "Go there"), ("Hold X", "Be there"), ("Y", "Back to you"), ("B", "Close")],
-        Hands::Keys => vec![("WASD", "Move"), ("Q E", "Turn"), ("R F", "Lean"), ("+ -", "Zoom"), ("X", "Go there"), ("Hold X", "Be there"), ("0", "Back to you"), ("Esc", "Close")],
-        Hands::Mouse => vec![("Drag", "Move"), ("Right drag", "Turn, lean"), ("Wheel", "Zoom"), ("Click", "Go there"), ("Hold", "Be there"), ("Esc", "Close")],
+        Hands::Keys => vec![("WASD", "Move"), ("Q E", "Turn"), ("R F", "Lean"), ("+ -", "Zoom"), ("X", "Go there"), ("Hold X", "Be there"), ("0", "Back to you"), ("/", "Find"), ("Esc", "Close")],
+        Hands::Mouse => vec![("Drag", "Move"), ("Right drag", "Turn, lean"), ("Wheel", "Zoom"), ("Click", "Go there"), ("Hold", "Be there"), ("/", "Find"), ("Esc", "Close")],
     };
     if !teleport { v.retain(|h| h.1 != "Be there") }
     v
@@ -75,6 +75,8 @@ pub fn panels(p: &mut Pen, a: &Atlas, w: &World, marks: &[Mark]) -> Vec<Button> 
         }
         p.turned(&s, x + 32.0 * u, cy, 14.0 * u, 0.0, Side::Left, rgba(PALE, 1.0), edge);
     } }
+
+    finder(p, a, w, &mut out, narrow, &button);
 
     // north, closer, further, back
     let s = 40.0 * u;
@@ -173,6 +175,47 @@ pub fn panels(p: &mut Pen, a: &Atlas, w: &World, marks: &[Mark]) -> Vec<Button> 
     }
     out
 }
+/// the field at the top, and what is found under it
+fn finder(p: &mut Pen, a: &Atlas, w: &World, out: &mut Vec<Button>, narrow: bool, button: Press) {
+    let (u, f, wide) = (p.u, &a.find, a.view.w);
+    let (e, h) = (EDGE * u, 34.0 * u);
+    let w_ = (380.0 * u).min(wide - 2.0 * e - 50.0 * u);
+    let (x, mut y) = (if narrow { e } else { (wide - w_) / 2.0 }, if narrow { e + 34.0 * u } else { e });
+    let ink = |c: u32| rgba(c, 1.0);
+    p.panel(x, y, w_, h, rgba(BOARD, 0.95));
+    if f.open { p.rect(x + 8.0 * u, y + h - 4.0 * u, w_ - 16.0 * u, 1.5 * u, ink(SAND)) }
+    button(p, out, [x, y, w_, h], Act::Find);
+    let mid = y + h / 2.0;
+    if f.text.is_empty() && !f.open { p.text("Find a street or a place", x + 14.0 * u, mid, 14.0 * u, Side::Left, ink(DIM)) }
+    else { p.text(&f.text, x + 14.0 * u, mid, 14.0 * u, Side::Left, ink(PALE)) }
+    if !f.open { if a.hands != Hands::Pad { p.text("/", x + w_ - 14.0 * u, mid, 14.0 * u, Side::Right, ink(DIM)) } return }
+    p.rect(x + 16.0 * u + Pen::wide(&f.text, 14.0 * u), mid - 9.0 * u, 1.5 * u, 18.0 * u, ink(SAND));
+    y += h + 6.0 * u;
+    let reads = a.squares.index.is_none() || a.squares.reads();
+    let says = if f.text.is_empty() { Some("All of it is in the map's own files. Nobody is asked") } else if f.bare { Some("No house here has that number. Without it:") } else if !f.hits.is_empty() { None } else if reads { Some("Looking ...") } else { Some("Nothing on this map has that name") };
+    let row = 30.0 * u;
+    let high = f.hits.len() as f64 * row + if says.is_some() { row } else { 0.0 };
+    p.panel(x, y, w_, high, rgba(BOARD, 0.95));
+    if let Some(s) = says { p.text(s, x + 14.0 * u, y + row / 2.0, 12.0 * u, Side::Left, ink(DIM)); y += row }
+    let me = super::place(w).0.at;
+    for (i, n) in f.hits.iter().enumerate() {
+        if i == f.pick { p.panel(x, y, w_, row, rgba(0xffffff, 0.14)) }
+        button(p, out, [x, y, w_, row], Act::Found(i));
+        let far = far_text((n.at[0] - me[0]).hypot(n.at[1] - me[1]), w.wishes.metric);
+        let right = if n.about.is_empty() { far } else { format!("{}   {far}", cut(&n.about, 11.5 * u, w_ * 0.35)) };
+        let room = w_ - 40.0 * u - Pen::wide(&right, 11.5 * u);
+        p.text(&cut(&n.name, 13.5 * u, room), x + 14.0 * u, y + row / 2.0, 13.5 * u, Side::Left, ink(PALE));
+        p.text(&right, x + w_ - 14.0 * u, y + row / 2.0, 11.5 * u, Side::Right, ink(DIM));
+        y += row
+    }
+}
+/// as much of a line as there is room for
+fn cut(s: &str, size: f64, room: f64) -> String {
+    if Pen::wide(s, size) <= room { return s.into() }
+    let mut t: String = s.into();
+    while !t.is_empty() && Pen::wide(&t, size) + Pen::wide("...", size) > room { t.pop(); }
+    t.trim_end().to_string() + "..."
+}
 type Press<'a> = &'a dyn Fn(&mut Pen, &mut Vec<Button>, [f64; 4], Act);
 /// who made the data, at the bottom left: a line, those who ask to be named, or everybody
 fn credits(p: &mut Pen, a: &Atlas, out: &mut Vec<Button>, narrow: bool, button: Press) {
@@ -197,6 +240,8 @@ fn p_low(a: &Atlas, u: f64, narrow: bool) -> f64 { a.view.h - EDGE * u - if narr
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_long_name_is_cut() { assert_eq!(cut("Elm", 10.0, 500.0), "Elm"); let s = cut("A very long name of a place", 10.0, 80.0); assert!(s.ends_with("...") && s.len() < 20 && Pen::wide(&s, 10.0) <= 80.0) }
     #[test]
     fn how_far_as_people_say_it() { assert_eq!([30.0, 304.0, 3218.7, 48_280.0].map(|m| far_text(m, false)), ["100 ft", "1000 ft", "2.0 mi", "30 mi"]); assert_eq!([31.0, 1_240.0, 48_280.0].map(|m| far_text(m, true)), ["30 m", "1.2 km", "48 km"]) }
 }

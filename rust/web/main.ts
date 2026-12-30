@@ -63,15 +63,26 @@ async function main() {
   /* ---- bytes ---- */
   let out = 0
   const queue: [number, string][] = []
-  const bytes = async (name: string) => new Uint8Array(await (await get(name)).arrayBuffer())
+  /** the files on their way: a place that was left need not come, and what has not come in a minute will not */
+  const open = new Map<number, AbortController>()
+  const bytes = async (name: string, signal: AbortSignal) => new Uint8Array(await (await get(name, { signal })).arrayBuffer())
   const next = () => {
     while (out < 12 && queue.length) {
       const [id, name] = queue.shift()!
       out++
-      bytes(name).then((b) => page.arrived(id, b, ''), (e: Error) => page.arrived(id, undefined, e.message)).finally(() => { out--; next() })
+      const stop = new AbortController(), late = setTimeout(() => stop.abort(new Error(`${name}: no answer`)), 60_000)
+      open.set(id, stop)
+      bytes(name, stop.signal).then((b) => page.arrived(id, b, ''), (e: Error) => page.arrived(id, undefined, e.message)).finally(() => { clearTimeout(late); open.delete(id); out--; next() })
     }
   }
-  const serve = () => { for (const l of page.wanted().split('\n')) { const i = l.indexOf(' '); if (i > 0) queue.push([+l.slice(0, i), l.slice(i + 1)]) } next() }
+  const serve = () => {
+    for (const id of page.unwanted()) {
+      const i = queue.findIndex((q) => q[0] === id)
+      if (i < 0) open.get(id)?.abort(new Error('left')); else { queue.splice(i, 1); page.arrived(id, undefined, 'left') }
+    }
+    for (const l of page.wanted().split('\n')) { const i = l.indexOf(' '); if (i > 0) queue.push([+l.slice(0, i), l.slice(i + 1)]) }
+    next()
+  }
 
   /* ---- a TypeScript game ---- */
   // What script/native.ts is given by any host (crates/script): numbers both sides write, a question and an ask. The
@@ -144,6 +155,8 @@ async function main() {
       on = page.frame(dt / 1000)
       serve()
       heard?.tick()
+      const shake = page.shake()
+      if (shake) pads.shake(navigator.getGamepads?.() ?? [], shake)
       const chosen = page.chosen(), to = page.goes()
       const plays = page.plays()
       if (plays !== undefined) void change(plays)

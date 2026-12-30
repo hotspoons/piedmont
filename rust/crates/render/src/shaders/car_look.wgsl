@@ -3,7 +3,7 @@
 #include "dome.wgsl"
 // What a car is made of: `car_look`, from what is known of a dot to a surface, as `road_look` does it for streets. It is the
 // shader place `car.look` of docs/dev/makers.md: it knows neither weather nor lamps nor shadow, and the ray tracer calls the same.
-/// A dot of a car. `at`, `n`: in its own metres, nose +x, up +y, right +z; `see`: the way to the eye there; `part`: 1 paint, 2 glass, 3 trim, 4 a head lamp, 5 a tail lamp, 6 the plate, 7 rubber, 8 a rim; of a lorry or a bus 9 a pane of its cab, 10 one with a hall behind it, 11 its paint (`PART` of view/figures/models.rs);
+/// A dot of a car. `at`, `n`: in its own metres, nose +x, up +y, right +z; `see`: the way to the eye there; `part`: 1 paint, 2 glass, 3 trim, 4 a head lamp, 5 a tail lamp, 6 the plate, 7 rubber, 8 a rim; of a lorry or a bus 9 a pane of its cab, 10 one with a hall behind it, 11 its paint, 12 the sign that says where a bus goes (`PART` of view/figures/models.rs);
 /// `tint`: its colour, or on lamps, plates and a lorry's panes the place on them, 0 to 1 across and up, and of a pane how wide it is of 4 m; `own`: a number of this car's, 0 to 1; `on`: are its lamps lit; `px`: m a dot;
 /// `says`: 1 it brakes, 2 and 4 its left and its right indicator are bright just now, 8 it goes back
 struct Car { at: vec3f, n: vec3f, see: vec3f, part: u32, tint: vec3f, own: f32, on: f32, px: f32, says: u32 }
@@ -11,8 +11,8 @@ struct Car { at: vec3f, n: vec3f, see: vec3f, part: u32, tint: vec3f, own: f32, 
 var<private> coat: f32 = 0.0;
 var<private> shines: vec3f = vec3f(0);
 
-/// which part a corner's mark means (`mark` of dirt.wgsl): 11 to 21 are those of a car, a lorry and a bus, and all else is none
-fn car_part(mark: u32) -> f32 { return select(0.0, f32(mark) - 10.0, mark > 10u && mark < 22u); }
+/// which part a corner's mark means (`mark` of dirt.wgsl): 11 to 22 are those of a car, a lorry and a bus, and all else is none
+fn car_part(mark: u32) -> f32 { return select(0.0, f32(mark) - 10.0, mark > 10u && mark < 23u); }
 fn car_look(k: Car) -> Surface {
   coat = 0.0; shines = vec3f(0);
   let p = k.at; let night = frame.lamp.w;
@@ -96,6 +96,17 @@ fn car_look(k: Car) -> Surface {
       var c = mix(k.tint * 0.9, vec3f(0.075, 0.072, 0.064), grime); c = mix(c, earth * 0.8, soot); c *= 1.0 - 0.65 * seam;
       let way = select(vec3f(0, tilt.y, tilt.x), vec3f(tilt.x, tilt.y, 0), flank) * side_;
       return Surface(c, normalize(k.n + way), mix(0.45, 0.9, max(soot, grime)), 0.1 * (1.0 - soot), open);
+    }
+    case 12u: {
+      // rows of small lamps behind a dark pane, some of which are lit: two words nobody can read
+      coat = 1.0 - 0.6 * dust; let wide = max(k.tint.z * 4.0, 0.2);
+      let g = vec2f((1.0 - k.tint.x) * wide, k.tint.y * 0.3) / 0.017; let dot_ = floor(g); let soft = max(k.px / 0.017, 0.15);
+      let i = floor((dot_.x - 4.0) / 8.0); let q = vec2f(dot_.x - 4.0 - i * 8.0, dot_.y - 4.0); let h = hash2(vec2f(i, floor(k.own * 97.0)));
+      let bar = vec4f(step(0.25, h.x), step(0.3, h.y), step(0.3, fract(h.x * 7.0)), step(0.45, fract(h.y * 7.0)));
+      let ink = max(max(step(q.x, 0.5) * bar.x, step(4.5, q.x) * bar.y), max(step(8.5, q.y) * bar.z, max(step(abs(q.y - 5.0), 0.6), step(q.y, 0.5)) * bar.w)) * step(q.x, 5.5) * step(0.0, q.y) * step(q.y, 9.5) * step(0.0, i) * step((i + 1.0) * 8.0 + 4.0, wide / 0.017) * step(0.16, hash(vec2f(i, 3.0 + floor(k.own * 31.0))));
+      let lit_ = ink * mix(within(length(fract(g) - 0.5) - 0.36, soft), 0.4, smoothstep(0.4, 1.0, soft));
+      shines = k.on * lit_ * vec3f(1.0, 0.42, 0.04) * (1.6 + 1.6 * night) * (1.0 - dust);
+      return Surface(mix(vec3f(0.008), earth, 0.4 * dust), k.n, 0.3, 0.0, open);
     }
     case 4u, 5u: {
       // behind a clear cover, a hand deep: what is there moves against its frame as one goes by

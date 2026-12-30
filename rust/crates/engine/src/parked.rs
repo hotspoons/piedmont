@@ -23,7 +23,7 @@ const MOVED: f64 = 0.06;
 const BESIDE: f64 = 0.8;
 /// so many lie about at most; and from so far off their places are filled again, m
 const MOST: usize = 80;
-const FILLED: f64 = 600.0;
+const FILLED: f64 = 1500.0;
 /// made solid in one step at most
 const STEP: usize = 6;
 
@@ -165,7 +165,7 @@ async fn kerb(t: &Tile, plan: &Plan, made: &Ways, who: usize, clear: &[(P, f64)]
 }
 
 /// One that was moved: where it stood, and where it is now.
-pub struct Loose { pub car: Parked, pub at: V, pub turn: Quat, body: Option<RigidBodyHandle> }
+pub struct Loose { pub car: Parked, pub at: V, pub turn: Quat, body: Option<RigidBodyHandle>, /** while it has no body: how it is dented */ pub(crate) dents: Option<[f32; 16]> }
 impl Loose { pub fn body(&self) -> Option<RigidBodyHandle> { self.body } }
 /// Which of them are more than a picture.
 #[derive(Default)]
@@ -200,24 +200,33 @@ impl World {
     pub fn parked(&self, x: f64, z: f64, r: f64) -> impl Iterator<Item = &Parked> {
         self.site.iter().flat_map(move |s| s.within_reach(x, z, r)).filter_map(|t| t.cars.get()).flatten().filter(move |g| (g.mid[0] - x).long(g.mid[1] - z) < g.r + r).flat_map(|g| &g.cars).filter(move |c| (c.at[0] - x).long(c.at[2] - z) < r && !self.standing.left(&c.key()))
     }
+    /// Those within `r` of a place are more than a picture from now on: something goes off there.
+    pub(crate) fn rouse_cars(&mut self, at: P, r: f64) {
+        let r = r + 3.0;
+        let next: Vec<Parked> = self.parked(at[0], at[1], r).filter(|c| !self.standing.armed.contains_key(&c.key())).cloned().collect();
+        for c in next { let b = body(&mut self.physics, c.at, c.turn, c.half()); self.standing.armed.insert(c.key(), (c, b)); }
+        let World { physics, standing: s, arms, .. } = self;
+        for l in s.loose.values_mut().filter(|l| l.body.is_none() && (l.at[0] - at[0]).long(l.at[2] - at[1]) < r) { let b = body(physics, l.at, l.turn, l.car.half()); arms.dents.give(b, l.dents.take()); l.body = Some(b) }
+    }
     /// what of them is solid, once a step
     pub(crate) fn standing(&mut self) {
         let at = self.here();
         let mark = self.site.as_ref().map(|s| (s.changes, s.tiles.values().filter(|t| t.cars.get().is_some()).count()));
         let Some((changes, n)) = mark else { return };
         let away = |p: V| (p[0] - at[0]).long(p[2] - at[2]);
-        let World { physics, standing: s, .. } = self;
+        let World { physics, standing: s, arms, .. } = self;
         // who was run into
         let moved: Vec<Key> = s.armed.iter().filter(|(_, (c, b))| !physics.bodies[*b].is_sleeping() && { let p = pose(physics, *b, c.half()).0; (p[0] - c.at[0]).long(p[2] - c.at[2]) > MOVED }).map(|a| *a.0).collect();
-        for k in moved { if let Some((car, b)) = s.armed.remove(&k) { let (at, turn) = pose(physics, b, car.half()); s.loose.insert(k, Loose { car, at, turn, body: Some(b) }); s.changes += 1 } }
+        for k in moved { if let Some((car, b)) = s.armed.remove(&k) { let (at, turn) = pose(physics, b, car.half()); s.loose.insert(k, Loose { car, at, turn, body: Some(b), dents: None }); s.changes += 1 } }
         for l in s.loose.values_mut() {
             let far = away(l.at);
             if let Some(b) = l.body {
                 let was = (l.at[0] - l.car.at[0]).long(l.at[2] - l.car.at[2]) < BESIDE;
                 (l.at, l.turn) = pose(physics, b, l.car.half());
                 if was != ((l.at[0] - l.car.at[0]).long(l.at[2] - l.car.at[2]) < BESIDE) { s.changes += 1 }
-                if far > STILL { physics.remove(b); l.body = None }
-            } else if far < STILL - 20.0 && self.terrain.has(l.at[0], l.at[2]) { l.body = Some(body(physics, l.at, l.turn, l.car.half())) }
+                // (one that was thrown there comes to rest first)
+                if far > STILL && physics.bodies[b].is_sleeping() { l.dents = arms.dents.take(b); physics.remove(b); l.body = None }
+            } else if far < STILL - 20.0 && self.terrain.has(l.at[0], l.at[2]) { let b = body(physics, l.at, l.turn, l.car.half()); arms.dents.give(b, l.dents.take()); l.body = Some(b) }
         }
         if s.loose.len() > MOST { if let Some(k) = s.loose.iter().max_by(|a, b| away(a.1.at).total_cmp(&away(b.1.at))).map(|l| *l.0) { if let Some(b) = s.loose.remove(&k).and_then(|l| l.body) { physics.remove(b) } s.changes += 1 } }
         // nobody sees a place filled again, nor who stood there go
@@ -225,7 +234,10 @@ impl World {
         for k in filled { s.loose.remove(&k); s.changes += 1 }
 
         if s.looked.is_some_and(|(p, c, t)| (c, t) == (changes, n) && (p[0] - at[0]).long(p[1] - at[2]) < 3.0) { return }
-        s.armed.retain(|_, (c, b)| { let keep = away(c.at) < GONE; if !keep { physics.remove(*b) } keep });
+        // (one that was only shot at stands where it stood, and has holes)
+        let mut holed = vec![];
+        s.armed.retain(|k, (c, b)| { let keep = away(c.at) < GONE || !physics.bodies[*b].is_sleeping(); if !keep { if let Some(d) = arms.dents.take(*b) { holed.push((*k, Loose { car: c.clone(), at: c.at, turn: c.turn, body: None, dents: Some(d) })) } physics.remove(*b) } keep });
+        if !holed.is_empty() { s.changes += 1; s.loose.extend(holed) }
         let mut next: Vec<(f64, Parked)> = self.parked(at[0], at[2], NEAR).filter(|c| !self.standing.armed.contains_key(&c.key())).map(|c| (away(c.at), c.clone())).collect();
         next.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut whole = next.len() <= STEP;

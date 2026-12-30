@@ -1438,6 +1438,7 @@ dependencies = [
  "image-webp",
  "moxcms",
  "num-traits",
+ "png",
  "zune-core",
  "zune-jpeg",
 ]
@@ -2889,6 +2890,7 @@ name = "piedmont-engine"
 version = "0.0.0"
 dependencies = [
  "piedmont-core",
+ "piedmont-make",
  "piedmont-os",
  "piedmont-tune",
  "rapier3d",
@@ -2930,8 +2932,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "piedmont-make"
+version = "0.0.0"
+
+[[package]]
 name = "piedmont-mixer"
 version = "0.0.0"
+
+[[package]]
+name = "piedmont-model"
+version = "0.0.0"
+dependencies = [
+ "image",
+ "serde_json",
+]
 
 [[package]]
 name = "piedmont-native"
@@ -2974,6 +2988,7 @@ name = "piedmont-render"
 version = "0.0.0"
 dependencies = [
  "naga",
+ "piedmont-make",
  "piedmont-tune",
  "wgpu",
 ]
@@ -3030,6 +3045,7 @@ dependencies = [
  "libc",
  "piedmont-core",
  "piedmont-engine",
+ "piedmont-make",
  "piedmont-os",
  "piedmont-render",
  "piedmont-tune",

@@ -6,6 +6,8 @@
 mod card;
 mod cells;
 mod credits;
+mod find;
+mod flight;
 mod hop;
 mod index;
 mod ink;
@@ -17,6 +19,7 @@ pub(crate) use card::far_text;
 pub use credits::Credit;
 pub use squares::Made;
 use card::{Act, Button};
+use find::{Finder, Named};
 use ink::{Kind, Mark, Me, Pen};
 use lens::{follow, turn, Lens, FAR};
 use piedmont_engine::{files::Files, input::{Input, Pad}, modes::row::Motion, race::Phase, route::Guide, World};
@@ -63,7 +66,7 @@ pub struct Atlas {
     pub shown: bool,
     squares: Squares, view: Lens, want: Want, zoom: f64, pace: f64, started: bool,
     press: Option<Press>, drag: Option<Drag>, mouse: [f64; 2], hands: Hands, down: HashSet<String>, raw: Pad, /** a button that closed it is still down */ rests: bool, /** the triggers have been let go since it was opened */ eased: bool,
-    buttons: Vec<Button>, news: Option<(String, f64)>, going: Option<hop::Going>, /** 0 folded, 1 those that ask to be named, 2 all */ credits: u8, fold: f64, ink: Vec<piedmont_render::Ink>,
+    buttons: Vec<Button>, news: Option<(String, f64)>, going: Option<hop::Going>, /** 0 folded, 1 those that ask to be named, 2 all */ credits: u8, fold: f64, ink: Vec<piedmont_render::Ink>, find: Finder, /** what was found where the player's mark is */ found: Option<([f64; 2], String)>,
     /// the way there: its points are east, north, and metres along it
     guide: Guide, way: Vec<cells::P>, drawn: (u32, f64), from: [f64; 2],
 }
@@ -85,7 +88,7 @@ impl Atlas {
         let view = Lens { x: 0.0, y: 0.0, yaw: FRAC_PI_2, pitch: LEAN, scale: 1.0, ax: 0.5, ay: 0.8, w: 1.0, h: 1.0 };
         Atlas {
             open: false, goal: None, teleport: true, shown: true, squares: Squares::new(files), view, want: Want { x: 0.0, y: 0.0, yaw: FRAC_PI_2, pitch: OPEN_LEAN, scale: OPEN_SCALE }, zoom: 1.0, pace: 0.0, started: false,
-            press: None, drag: None, mouse: [0.0; 2], hands: Hands::Mouse, down: HashSet::new(), raw: Pad::default(), rests: false, eased: false, buttons: vec![], news: None, going: None, credits: 1, fold: 14.0, ink: vec![], guide: Guide::default(), way: vec![], drawn: (0, 0.0), from: [0.0; 2],
+            press: None, drag: None, mouse: [0.0; 2], hands: Hands::Mouse, down: HashSet::new(), raw: Pad::default(), rests: false, eased: false, buttons: vec![], news: None, going: None, credits: 1, fold: 14.0, ink: vec![], find: Finder::default(), found: None, guide: Guide::default(), way: vec![], drawn: (0, 0.0), from: [0.0; 2],
         }
     }
     /// metres by road to where the player wants to go, and across country from where the roads end
@@ -99,6 +102,7 @@ impl Atlas {
         if on == self.open || (on && w.site.is_none()) { return }
         (self.open, w.paused, self.press, self.drag, self.started, self.eased) = (on, on, None, None, false, false);
         self.down.clear();
+        self.find.open = false;
         w.input.let_go();
         if !on { return }
         // from where the small one looks, and over it from straight behind to north
@@ -111,6 +115,10 @@ impl Atlas {
     pub fn see(&mut self, w: &mut World, [x, y, scale]: [f64; 3]) { self.show(w, true); (self.want.x, self.want.y, self.want.scale) = (x, y, scale.clamp(FURTHEST, CLOSEST)) }
     /// A key by the browser's name, as it goes down, or down again by being held. True: it was the map's. Asked before the menu.
     pub fn key(&mut self, w: &mut World, code: &str, again: bool) -> bool {
+        if self.flying() {
+            if !again { match code { "Space" | "Enter" | "NumpadEnter" => self.sooner(), "Escape" => self.stay(w), _ => {} } }
+            return true
+        }
         let is = |a: &str| w.input.keys.get(a).is_some_and(|k| k.iter().any(|k| k == code));
         let (maps, nearer, further, usual) = (is("map"), is("mapIn"), is("mapOut"), is("mapReset"));
         if !self.open {
@@ -124,8 +132,10 @@ impl Atlas {
             }
             return true
         }
+        if self.find.open { self.hands = Hands::Keys; if let Some(h) = self.find.key(code, again, place(w).0.at) { self.choose(h) } return true }
         if again { return true }
         self.hands = Hands::Keys;
+        if code == "Slash" { self.finding(); return true }
         if maps || code == "Escape" { self.leave(w); return true }
         match code {
             "KeyX" | "Enter" | "NumpadEnter" | "Space" => self.pressing(By::Key(code.into()), self.middle()),
@@ -136,11 +146,25 @@ impl Atlas {
         self.down.insert(code.into());
         true
     }
+    /// somebody wants to find something: until they have it the keys are for writing
+    fn finding(&mut self) { self.find.open = true; self.press = None; self.down.clear() }
+    /// the player's mark goes there, and the map looks at it
+    fn choose(&mut self, h: Named) {
+        self.find.open = false;
+        let at = h.at.map(f64::round);
+        (self.goal, self.found) = (Some(at), Some((at, h.name)));
+        (self.want.x, self.want.y, self.want.scale) = (at[0], at[1], self.want.scale.max(0.5))
+    }
     pub fn key_up(&mut self, code: &str) { self.down.remove(code); self.let_up(&By::Key(code.into())) }
     /// Once a picture and before the menu, with the pad as it is: what is left of it for the menu and the game.
     pub fn pad(&mut self, w: &mut World, p: Pad) -> Pad {
         let was = std::mem::replace(&mut self.raw, p);
         let edge = |i: usize| pressed(&p, i) && !pressed(&was, i);
+        if self.flying() {
+            if edge(0) { self.sooner() } else if edge(1) { self.stay(w) }
+            self.rests = true;
+            return Pad { connected: p.connected, ..Pad::default() }
+        }
         // the D-pad's down opens it, unless a game or the player has that for something else; never a trigger
         let free = w.board.menu.is_none() && !w.input.taken("b13");
         let own = |a: &str| w.input.of(a, true).iter().any(|c| Input::far(&p, c) > 0.5 && Input::far(&was, c) <= 0.5);
@@ -168,6 +192,7 @@ impl Atlas {
     }
     /// The mouse, 0 to 1 across and down the picture. True: it was the map's.
     pub fn pointer(&mut self, w: &mut World, at: [f64; 2], size: [u32; 2], m: Mouse) -> bool {
+        if self.flying() { return true }
         let at = [at[0] * f64::from(size[0]), at[1] * f64::from(size[1])];
         let u = unit(size);
         if !self.open {
@@ -186,6 +211,7 @@ impl Atlas {
         match m {
             Mouse::Down(b, shift) => {
                 if b == 0 { if let Some(a) = self.buttons.iter().rev().find(|b| b.has(at)).map(|b| b.act) { self.act(w, a); return true } }
+                self.find.open = false;
                 let shift = shift || self.down.contains("ShiftLeft") || self.down.contains("ShiftRight");
                 self.drag = Some(Drag { at, gone: 0.0, turns: b != 0 || shift });
                 if b == 0 && !shift { self.pressing(By::Mouse, at) }
@@ -246,6 +272,8 @@ impl Atlas {
             Act::Go => if let Some(at) = self.goal { self.hop(w, at) },
             Act::Remove => self.goal = None,
             Act::Credits => self.unfold(),
+            Act::Find => self.finding(),
+            Act::Found(i) => if let Some(h) = self.find.hits.get(i).cloned() { self.choose(h) },
         }
     }
     /// something to be read for a while: on the map, or by whoever reads what the world says
@@ -254,9 +282,12 @@ impl Atlas {
     // ---- every picture -----------------------------------------------------------------------------
 
     fn step(&mut self, w: &mut World, size: [u32; 2], dt: f64) {
+        self.travel(w, dt);
         let (me, speed, up) = place(w);
         if !self.open && up < 40.0 && self.goal.is_some_and(|g| (g[0] - me.at[0]).hypot(g[1] - me.at[1]) < THERE) { self.goal = None }
         self.guide(w, me, dt);
+        if self.find.open { self.squares.name(me.at) }
+        for v in std::mem::take(&mut self.squares.names) { self.find.learn(v, me.at) }
         let u = unit(size);
         let [_, _, sw, sh] = corner(size);
         (self.view.w, self.view.h) = if self.open { (f64::from(size[0]), f64::from(size[1])) } else { (sw, sh) };
@@ -279,7 +310,6 @@ impl Atlas {
             p.t += dt;
             if p.t >= LONG && !p.spent && self.teleport { p.spent = true; let at = self.view.ground(p.at[0], p.at[1]); self.hop(w, at) }
         }
-        self.travel(w, dt);
         let (v, a, k) = (&mut self.view, self.want, 1.0 - (-13.0 * dt).exp());
         for (v, to) in [(&mut v.x, a.x), (&mut v.y, a.y), (&mut v.yaw, a.yaw), (&mut v.pitch, a.pitch), (&mut v.ax, 0.5), (&mut v.ay, 0.5)] { *v += (to - *v) * k }
         v.scale *= (a.scale * u / v.scale).powf(k);
@@ -338,7 +368,7 @@ impl Atlas {
         v.extend(w.left.iter().map(|l| Mark { at: [l.stood.at[0], -l.stood.at[2]], kind: Kind::Yours, label: l.name().into(), held: false }));
         if let Some(s) = w.races().filter(|s| s.phase == Phase::Idle && !w.race_rests()) { v.extend(s.courses.iter().filter_map(|c| Some(Mark { at: c.entry?.at, kind: Kind::Thing, label: c.name.clone(), held: false }))) }
         v.extend(w.goal().iter().map(|(at, what)| Mark { at: [at[0], -at[1]], kind: Kind::Goal, label: what.clone(), held: true }));
-        v.extend(self.goal.map(|at| Mark { at, kind: Kind::Own, label: String::new(), held: true }));
+        v.extend(self.goal.map(|at| Mark { at, kind: Kind::Own, label: self.found.as_ref().filter(|f| f.0 == at).map_or(String::new(), |f| f.1.clone()), held: true }));
         v
     }
     /// can any of it be drawn, or will it never be?
@@ -367,7 +397,7 @@ impl Atlas {
         let scale = l.scale / u;
         let mut sheets = self.squares.sync(g, s, &l, l.scale, wait);
         if !s.chart.ready() { return }
-        if !self.open && (hidden || w.board.hidden || w.hides("minimap") || !self.shown || self.squares.index.is_none()) { s.chart.hide(); return }
+        if !self.open && (hidden || w.aloft.on || w.board.hidden || w.hides("minimap") || !self.shown || self.squares.index.is_none()) { s.chart.hide(); return }
         if self.squares.index.is_none() { sheets.clear() }
         let mut p = Pen { out: std::mem::take(&mut self.ink), u };
         p.out.clear();
@@ -449,6 +479,26 @@ mod tests {
         a.key_up("Equal");
         for _ in 0..200 { a.step(&mut w, SIZE, 0.05) }
         assert!(a.view.x.abs() < 0.1 && a.view.y.abs() < 0.1);
+    }
+    #[test]
+    fn a_name_that_is_typed_is_found_and_marked() {
+        let (mut a, mut w) = whole();
+        a.squares.names.push(vec![Named { what: find::What::Road, name: "Nettle Lane".into(), about: "residential".into(), at: [420.4, -310.2] }]);
+        a.key(&mut w, "Slash", false);
+        // (N is the map's own key and W moves it: not while somebody writes)
+        for k in ["KeyN", "KeyE", "KeyT"] { assert!(a.key(&mut w, k, false)) }
+        a.step(&mut w, SIZE, 0.05);
+        assert!(a.open && a.find.text == "net" && a.find.hits.len() == 1);
+        a.key(&mut w, "Enter", false);
+        assert_eq!((a.goal, a.find.open), (Some([420.0, -310.0]), false));
+        for _ in 0..200 { a.step(&mut w, SIZE, 0.05) }
+        assert!((a.view.x - 420.0).abs() < 0.1 && a.marks(&w).iter().any(|m| m.kind == Kind::Own && m.label == "Nettle Lane"));
+        // Escape shuts the field, and only then the map
+        a.key(&mut w, "Slash", false);
+        a.key(&mut w, "Escape", false);
+        assert!(a.open && !a.find.open);
+        a.key(&mut w, "Escape", false);
+        assert!(!a.open);
     }
     #[test]
     fn a_short_press_marks_and_the_same_again_takes_it_away() {

@@ -51,6 +51,14 @@ Read in the source of `wgpu`, `wgpu-hal`, `wgpu-core`, `wgpu-types` and `naga` 3
 - All of it is marked experimental: the device has to be opened with `ExperimentalFeatures::enabled()`, which is `unsafe`,
   and a shader has to say `enable wgpu_ray_query;`.
 - **Building:** triangles or boxes; corners as three 32-bit floats everywhere; indices of 16 or 32 bits; opaque or not for each part of a structure.
+- **Order:** on Vulkan and D3D12 a whole waits for the pieces it is made of. On Metal nothing makes it wait
+  ([gfx-rs/wgpu#9215](https://github.com/gfx-rs/wgpu/issues/9215), still so in 31.0.1), and a piece that is not finished is missing
+  until the whole is next put together. So on Metal `works.rs` numbers the pieces and a whole takes only those the card has finished;
+  until then the piece before it stands there, and where there was none the coarse ground (`World::under`, which also stands in, on
+  every card, for a piece that has just made room). The menu and the log count what waits. A proposal for wgpu is
+  [#10292](https://github.com/gfx-rs/wgpu/pull/10292); in December 2026 no sign was found that it is merged or released, and one
+  project still saw the fault with an earlier form of it where pieces and whole are sent one after the other, as they are here. When
+  it is released and holds for that, `Works::new(false)` takes our way out.
 - **Refitting is not there.** `PreferUpdate` is taken, and `wgpu-core` builds anew every time. A body that bends costs a whole build for each picture.
 - **Compaction** is there (`ALLOW_COMPACTION`, `prepare_compaction_async`). Not used yet.
 - **Limits** asked for: 2^24 - 1 instances, 2^24 - 1 parts, 2^28 triangles. `custom_data` of an instance has 24 bits.

@@ -6,11 +6,7 @@ use std::sync::Arc;
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Corner { pub at: [f32; 3], pub n: [i16; 4], pub uv: [f32; 2] }
-/// A corner of a building; what the last four mean goes by the first number of `kind` (shaders/house.wgsl). `tint` is the
-/// root of the light it sends back: eight bits are too few for the light itself where it is dark.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct House { pub at: [f32; 3], pub n: [i16; 4], pub tint: [u8; 4], pub wall: [f32; 4], pub kind: [f32; 4], pub hill: [f32; 2] }
+pub use piedmont_make::{Block, Corner as House, Lamp};
 /// a direction as the corners have it
 pub fn way(n: [f32; 3]) -> [i16; 4] { let w = |v: f32| (v.clamp(-1.0, 1.0) * 32767.0).round() as i16; [w(n[0]), w(n[1]), w(n[2]), 0] }
 /// one size of a photograph: four bytes a dot, sRGB
@@ -51,15 +47,11 @@ pub struct Way { pub at: [f32; 3], pub n: [i16; 4], pub road: [f32; 4], pub lane
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Wave { pub at: [f32; 3], pub own: [f32; 4], pub uv: [f32; 2] }
-/// What gives light of its own at night. `range`: how far it reaches, m, less than nothing for one that hangs in a room and lights nothing that is always outside; `inner`, `outer`: the cosines between which its beam goes out, less than -1.5 for one that shines all round;
-/// `colour`: what falls on a place a metre off; `glass`: how bright it is to look at, and `wide` across, m: less than nothing where a glass is drawn already, and 0 for none.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct Lamp { pub at: [f32; 3], pub range: f32, pub dir: [f32; 3], pub inner: f32, pub colour: [f32; 3], pub outer: f32, pub glass: [f32; 3], pub wide: f32 }
+
 /// A piece of the ground and what stands on it. `photo`: none keeps the one it has; `cover`: what
 /// grows there (shaders/ground.wgsl), none where nobody knows, which is right for what is never seen near by.
 #[derive(Default)]
-pub struct Piece { /** each building on it by its middle's bits, and which of `houses` are its corners */ pub stood: Vec<([u64; 2], [u32; 2])>, pub lamps: Vec<Lamp>, /** what stands about and is drawn near by */ pub props: Vec<Thing>, pub ground: Vec<Corner>, pub idx: Vec<u32>, /** the same number for the same `idx`: most of the ground is one grid */ pub grid: u64, pub houses: Vec<House>, pub house_idx: Vec<u32>, /** how many of those are of tunnels, and come first */ pub deep: u32, /** how many of those are of plain houses; the rest are the fronts of larger buildings */ pub plain: u32, pub ways: Vec<Way>, pub way_idx: Vec<u32>, pub water: Vec<Wave>, pub water_idx: Vec<u32>, pub photo: Option<Photo>, pub cover: Option<Vec<Level>>, pub trees: Vec<Tree>, /** each piece of a wire from here to there */ pub wires: Vec<[[f32; 3]; 2]>, /** which of all this is which of the things that stand there and can be broken off */ pub feet: Vec<Foot> }
+pub struct Piece { /** each building on it by its middle's bits, and which of `houses` are its corners */ pub stood: Vec<([u64; 2], [u32; 2])>, pub lamps: Vec<Lamp>, /** what stands about and is drawn near by */ pub props: Vec<Thing>, pub ground: Vec<Corner>, pub idx: Vec<u32>, /** the same number for the same `idx`: most of the ground is one grid */ pub grid: u64, pub houses: Vec<House>, pub house_idx: Vec<u32>, /** how many of those are of tunnels, and come first */ pub deep: u32, /** how many of those are of plain houses; the rest are the fronts of larger buildings */ pub plain: u32, pub ways: Vec<Way>, pub way_idx: Vec<u32>, pub water: Vec<Wave>, pub water_idx: Vec<u32>, pub photo: Option<Photo>, pub cover: Option<Vec<Level>>, pub trees: Vec<Tree>, /** what grows lower than a tree, so that those that follow each other are near each other: nothing breaks it off, and from far off it is not there */ pub low: Vec<Tree>, /** what may lie about, by squares: the fourth of its first colour is how well its place is kept, and of its second how much has to lie about before it does */ pub litter: Vec<Thing>, /** each piece of a wire from here to there */ pub wires: Vec<[[f32; 3]; 2]>, /** which of all this is which of the things that stand there and can be broken off */ pub feet: Vec<Foot> }
 /// A part of a piece that belongs to what stands at a place, as `foot` of the engine has it: when that is broken it goes.
 #[derive(Clone, Copy, Debug)]
 pub struct Foot { pub at: [i32; 2], pub part: Part }
@@ -80,7 +72,7 @@ pub const OFF: f32 = 4.0;
 /// makes the whole, half, a quarter and an eighth of the plant.
 pub struct Grown { pub corners: Vec<Sprig>, pub idx: Vec<u32>, pub leaf_to: [u32; 4], pub bark: u32, pub bark_to: [u32; 4], pub coarse: u32, pub coarse_to: [u32; 4], pub height: f32, pub radius: f32 }
 /// A species: its sheet of leaves with all smaller ones (`leaf`; `thin` begins at half the size), the row of its colours, its bark's number, the share of its leaves it has now, and its kinds by their numbers.
-pub struct Plant { pub row: usize, pub bark: usize, pub leaf: Vec<u8>, pub thin: Vec<u8>, pub share: f32, pub grown: Vec<(usize, Grown)> }
+pub struct Plant { pub row: usize, pub bark: usize, pub leaf: Vec<u8>, pub thin: Vec<u8>, pub share: f32, /** so many times nearer than a tree it is thinned and becomes a card */ pub soon: f32, /** a piece of a field: its own kind is all round it */ pub rows: bool, pub grown: Vec<(usize, Grown)> }
 /// How much room all that grows here takes: sheets of leaves and how wide they are, of bark, and kinds of tree; and every species' colours.
 pub struct Bud { pub leaves: usize, pub barks: usize, pub kinds: usize, pub leaf: u32, pub bark: u32, pub colours: Level }
 /// what every ground and street is made of: shaders/stuff.wgsl
@@ -116,10 +108,7 @@ pub struct Puff { pub at: [f32; 3], pub size: f32, pub colour: [f32; 3], pub alp
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Veil { pub at: [f32; 3], pub ink: [f32; 4], pub more: [f32; 4] }
-/// a block to be drawn: a cube of 1 m each way from its middle, turned and stretched (columns), and its colour
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct Block { /* tint's fourth: 0 is the inside of what one sits in, which throws no shadow; such come last */ pub m: [f32; 16], pub tint: [f32; 4] }
+
 /// Left, top, width and height in parts of the picture, and a colour with its cover. `uv`: what of the sheet of letters says how much of it there is, left, top, width and height in dots; no width: all of it.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]

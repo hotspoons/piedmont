@@ -73,8 +73,8 @@ pub struct Sfx {
 }
 /// how loud each is, 0 to 1 (Settings, Audio): all, all but the engine, the four families, and the engine
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Volumes { pub all: f64, pub effects: f64, pub families: [f64; 4], pub engine: f64, pub mute: bool }
-impl Default for Volumes { fn default() -> Self { Volumes { all: 0.8, effects: 0.7, families: [1.0; 4], engine: 1.0, mute: false } } }
+pub struct Volumes { pub all: f64, pub effects: f64, pub families: [f64; 4], pub engine: f64, /** a menu's own */ pub menus: f64, pub mute: bool }
+impl Default for Volumes { fn default() -> Self { Volumes { all: 0.8, effects: 0.7, families: [1.0; 4], engine: 1.0, menus: 1.0, mute: false } } }
 
 /// (how loud everything is, is in the menu)
 const ROWS: &[Row] = &[Row { key: "carry", name: "How far sounds carry", unit: "x", range: [0.2, 4.0, 0.1], base: 1.0, help: "Against how far each should. One that goes on all the time has it from when it next begins.", scene: "heard" }];
@@ -107,6 +107,12 @@ impl Sfx {
         if on == self.quiet { return }
         self.quiet = on;
         for i in [0, 5] { let l = if on { 0.0 } else { self.volume[i] }; self.say(order::LOUD, &[i as f64, l, 0.027]) }
+    }
+    /// a tone of the menu's: Hz, s, how loud; and s until it begins. Heard though the game stands still
+    pub fn blip(&mut self, [hz, s, loud]: [f64; 3], wait: f64) {
+        let v = &self.volumes;
+        let loud = if v.mute { 0.0 } else { loud * v.all * v.menus };
+        if loud > 0.0 && self.bank.is_some() { self.say(order::BLIP, &[hz, wait, s, loud]) }
     }
     /// 0 in the open to 1 in a car with its windows shut
     pub fn muffle(&mut self, k: f64) { if (k - self.muffled).abs() < 0.01 { return } self.muffled = k; self.say(order::MUFFLE, &[20_000.0 * (1400.0f64 / 20_000.0).powf(k)]) }

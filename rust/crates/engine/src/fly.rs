@@ -36,12 +36,12 @@ impl Fly {
         let d = dt.min(0.1);
         let on = |a: &str, b: &str| if i.is_down(a) || i.is_down(b) { 1.0 } else { 0.0 };
         let haste = d * if on("ShiftLeft", "ShiftRight") > 0.0 { k.sprint } else { 1.0 };
-        let (stick, eyes) = (i.moves(), i.look());
+        let (stick, eyes, drag) = (i.moves(), i.look(), i.dragged());
         let ahead = on("KeyW", "ArrowUp") - on("KeyS", "ArrowDown") + stick[1];
         let side = on("KeyD", "ArrowRight") - on("KeyA", "ArrowLeft") + stick[0];
         let lift = on("KeyR", "KeyR") - on("KeyF", "KeyF") + stick[2];
         let zoom = on("KeyG", "KeyG") - on("KeyT", "KeyT");
-        self.look((on("KeyE", "KeyE") - on("KeyQ", "KeyQ")) * k.look * haste + eyes[0] * 2.0 * d + i.drag[0] * 0.0035, eyes[1] * 1.5 * d - i.drag[1] * 0.0035);
+        self.look((on("KeyE", "KeyE") - on("KeyQ", "KeyQ")) * k.look * haste + eyes[0] * 2.0 * d + drag[0] * 0.0035, eyes[1] * 1.5 * d + drag[1] * 0.0035);
         if zoom != 0.0 { self.eye = add(self.at, add(self.eye, self.at, -1.0), (zoom * k.zoom * haste).exp()) }
         let off = add(self.at, self.eye, -1.0);
         let far = dot(off, off).sqrt();
