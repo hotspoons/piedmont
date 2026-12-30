@@ -191,8 +191,8 @@ fn stage(scene: &'static str) -> Result<Stage, String> {
         "clouds" | "sky" => (c.eye, c.at) = ([at[0], at[1] + 6.0, at[2]], [at[0] + 10.0, at[1] + 11.0, at[2]]),
         // over the houses, as far as one sees
         "high" => (c.eye, c.at) = ([at[0], at[1] + 90.0, at[2]], [at[0] + 100.0, at[1] + 80.0, at[2] + 30.0]),
-        // at a river, with the sun on it and houses beyond
-        "shore" => (c.eye, c.at) = ([30.4, 2.1, 458.8], [30.4 - 7.55, 0.3, 458.8 + 6.56]),
+        // at a river, with houses beyond, and down enough that the sun, which is high, glitters in it: over level water only two squares did
+        "shore" => (c.eye, c.at) = ([30.4, 2.1, 458.8], [30.4 - 7.55, -2.4, 458.8 + 6.56]),
         "storm" => { let to = cell.unwrap_or_else(|| panic!("no storm in reach: {:?}", w.weather.cells.iter().map(|c| (c.x - at[0], c.z - at[2], c.rain)).collect::<Vec<_>>())); (c.eye, c.at) = ([at[0], at[1] + 60.0, at[2]], [at[0] + 100.0 * to[0], at[1] + 68.0, at[2] + 100.0 * to[1]]) }
         // to where it goes down, over the houses
         "sun" => (c.eye, c.at) = ([at[0], at[1] + 40.0, at[2]], [at[0] - 100.0, at[1] + 70.0, at[2] - 25.0]),
