@@ -24,7 +24,7 @@ const AT_ONCE: [u32; 2] = [1 << 20, 24 << 20];
 #[derive(Clone, Copy, Debug)]
 pub struct Job { at: [f32; 2], kind: u32, joints: u32, count: u32, to: u32, reach: f32, spare: u32 }
 type Key = (usize, i64, i64);
-struct Patch { which: usize, span: Rc<Span>, blas: wgpu::Blas, /** its number (works.rs), and what stood here until that is finished */ made: u64, was: Option<Box<Patch>>, row: Row, /** its middle, how high the ground is there and how it rises east and south */ at: [f32; 5], /** the ground under it is another */ old: bool }
+struct Patch { which: usize, triangles: u64, span: Rc<Span>, blas: wgpu::Blas, /** its number (works.rs), and what stood here until that is finished */ made: u64, was: Option<Box<Patch>>, row: Row, /** its middle, how high the ground is there and how it rises east and south */ at: [f32; 5], /** the ground under it is another */ old: bool }
 /// what is to be planted now
 pub struct Batch { pub jobs: Vec<Job>, news: Vec<(Key, Patch)>, pub words: u32 }
 #[derive(Default)]
@@ -84,7 +84,7 @@ impl Grass {
             let blas = g.device.create_blas(&wgpu::CreateBlasDescriptor { label: Some("grass"), flags: Flags::PREFER_FAST_BUILD, update_mode: Mode::Build }, wgpu::BlasGeometrySizeDescriptors::Triangles { descriptors: vec![size] });
             let m = PATCH[key.0];
             b.jobs.push(Job { at: [(key.1 as f64 * m) as f32, (key.2 as f64 * m) as f32], kind: key.0 as u32, joints, count: n, to: b.words, reach: REACH[key.0] as f32, spare: 0 });
-            b.news.push((key, Patch { which, row: row(GRASS, *span, **idx, 0, 0), span, blas, made: u64::MAX, was: None, at: lies(key.1 as f64 * m + m / 2.0, key.2 as f64 * m + m / 2.0, m / 2.0, ground), old: false }));
+            b.news.push((key, Patch { which, triangles: u64::from(n * triangles), row: row(GRASS, *span, **idx, 0, 0), span, blas, made: u64::MAX, was: None, at: lies(key.1 as f64 * m + m / 2.0, key.2 as f64 * m + m / 2.0, m / 2.0, ground), old: false }));
             b.words += words;
         }
         (!b.jobs.is_empty()).then_some(b)
@@ -103,8 +103,7 @@ impl Grass {
         let i = g.queue.submit([e.finish()]);
         let made = w.arena.works.began(&g.queue, i);
         for (k, mut p) in b.news {
-            let (n, _, t) = count(k.0, p.which);
-            self.triangles += u64::from(n * t);
+            self.triangles += p.triangles;
             p.made = made;
             if let Some(mut old) = self.patches.remove(&k) {
                 if w.arena.works.has(made) { self.drop(w, old) } else if w.arena.works.has(old.made) { if let Some(o) = old.was.take() { self.drop(w, *o) } p.was = Some(Box::new(old)) } else { p.was = old.was.take(); self.drop(w, old) }
@@ -122,7 +121,7 @@ impl Grass {
     }
     fn drop(&mut self, w: &mut World, mut p: Patch) {
         if let Some(o) = p.was.take() { self.drop(w, *o) }
-        self.triangles -= u64::from(p.span.len / STRIDE); w.free_now(p.span)
+        self.triangles -= p.triangles; w.free_now(p.span)
     }
     /// and where each is, and how far wind moves the top of one a metre high
     pub fn all<'a>(&'a self, w: &'a Works) -> impl Iterator<Item = (&'a wgpu::Blas, Row, [f32; 5], f32)> { self.patches.iter().filter_map(|(k, p)| Some((k, if w.has(p.made) { p } else { p.was.as_deref().filter(|o| w.has(o.made))? }))).map(|(k, p)| (&p.blas, p.row, p.at, [0.3, 0.22, 0.0][k.0])) }

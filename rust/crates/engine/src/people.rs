@@ -42,8 +42,8 @@ pub struct People { /** to a kilometre of walk, at noon; 0: nobody */ pub each: 
 }
 piedmont_tune::knobs! {
     for People "people", "People" in "town" {
-        each: "On the walks", "/km", [0.0, 80.0, 1.0], 14.0, "To a kilometre of walk at noon, sixty in all at most. Fewer at night and in the rain.";
-        dodge: "Jump clear", "", [0.0, 1.0, 0.05], 0.0, "The share of them that jump out of the way of a car they see coming." in "people";
+        each: "Pedestrians", "/km", [0.0, 80.0, 1.0], 14.0, "Per kilometer of sidewalk at noon, 60 at most. Fewer at night and in the rain.";
+        dodge: "Pedestrians dodge cars", "", [0.0, 1.0, 0.05], 0.0, "Share of people who jump out of the way of a car they see coming." in "people";
     }
 }
 impl People {

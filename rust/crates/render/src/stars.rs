@@ -6,7 +6,7 @@ use wgpu::{util::DeviceExt, ShaderStages};
 piedmont_tune::knobs! {
     /// what stands in the sky at night
     pub struct Shine "stars", "Stars" in "night" {
-        stars: "Stars and Milky Way", "x", [0.0, 5.0, 0.1], 1.0, "How bright they are, against what the air and the lamps round about leave of them.";
+        stars: "Stars and Milky Way", "x", [0.0, 5.0, 0.1], 1.0, "Brightness, after what haze and city lights leave of them.";
     }
 }
 pub struct Stars { pub shine: Shine, points: wgpu::RenderPipeline, band: wgpu::RenderPipeline, layout: wgpu::BindGroupLayout, told: wgpu::Buffer, group: wgpu::BindGroup, rows: wgpu::Buffer, /** how bright each is, the brightest first */ mags: Vec<f32>, /** the Milky Way's light and its colour */ plate: Option<[wgpu::TextureView; 2]>, weight: u64, /** how many are drawn, and whether the Milky Way is */ now: (u32, bool), wants: bool }

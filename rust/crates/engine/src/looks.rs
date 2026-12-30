@@ -104,6 +104,16 @@ impl World {
         }
         if raw < 1.0 { self.has_looks().legs = legs }
     }
+    /// what of the light, the seasons and the clock's speed somebody asked for, to be put back with `looks_back`
+    pub(crate) fn looks_now(&self) -> (Numbers, i32, f64) { (self.numbers(), self.get::<Looks>().map_or(-2, |l| l.asked), self.rate) }
+    pub(crate) fn looks_back(&mut self, (now, asked, rate): (Numbers, i32, f64)) {
+        self.rate = rate;
+        // (nobody had asked for a season: it is the day's)
+        let Some(l) = self.get_mut::<Looks>() else { return };
+        l.legs.clear();
+        l.now = now;
+        if l.asked != asked { (l.asked, l.season) = (asked, Some(asked.max(-1))) }
+    }
     /// is a look still being come to?
     pub fn looks_change(&self) -> bool { self.get::<Looks>().is_some_and(|l| !l.legs.is_empty()) }
 

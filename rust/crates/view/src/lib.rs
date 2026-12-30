@@ -35,6 +35,7 @@ mod tuner;
 pub mod light;
 pub mod map;
 mod street;
+mod style;
 mod stuff;
 mod walls;
 mod water;
