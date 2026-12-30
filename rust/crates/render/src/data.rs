@@ -70,9 +70,9 @@ pub const ROUND: f32 = 64.0;
 pub const OFF: f32 = 4.0;
 /// How one kind of tree grew, at its own size. Its leaves are the first of `idx`, then its wood, then the same wood coarser; `.._to`: how much of each
 /// makes the whole, half, a quarter and an eighth of the plant.
-pub struct Grown { pub corners: Vec<Sprig>, pub idx: Vec<u32>, pub leaf_to: [u32; 4], pub bark: u32, pub bark_to: [u32; 4], pub coarse: u32, pub coarse_to: [u32; 4], pub height: f32, pub radius: f32 }
-/// A species: its sheet of leaves with all smaller ones (`leaf`; `thin` begins at half the size), the row of its colours, its bark's number, the share of its leaves it has now, and its kinds by their numbers.
-pub struct Plant { pub row: usize, pub bark: usize, pub leaf: Vec<u8>, pub thin: Vec<u8>, pub share: f32, /** so many times nearer than a tree it is thinned and becomes a card */ pub soon: f32, /** a piece of a field: its own kind is all round it */ pub rows: bool, pub grown: Vec<(usize, Grown)> }
+pub struct Grown { pub corners: Vec<Sprig>, pub idx: Vec<u32>, pub leaf_to: [u32; 4], pub bark: u32, pub bark_to: [u32; 4], pub coarse: u32, pub coarse_to: [u32; 4], pub height: f32, pub radius: f32, /** how much of its foliage the season has left it: these leaves are what is left */ pub share: f32 }
+/// A species: its sheet of leaves with all smaller ones (`leaf`; `thin` begins at half the size), the row of its colours, its bark's number, and its kinds by their numbers.
+pub struct Plant { pub row: usize, pub bark: usize, pub leaf: Vec<u8>, pub thin: Vec<u8>, /** so many times nearer than a tree it is thinned and becomes a card */ pub soon: f32, /** a piece of a field: its own kind is all round it */ pub rows: bool, pub grown: Vec<(usize, Grown)> }
 /// How much room all that grows here takes: sheets of leaves and how wide they are, of bark, and kinds of tree; and every species' colours.
 pub struct Bud { pub leaves: usize, pub barks: usize, pub kinds: usize, pub leaf: u32, pub bark: u32, pub colours: Level }
 /// what every ground and street is made of: shaders/stuff.wgsl
@@ -109,10 +109,10 @@ pub struct Puff { pub at: [f32; 3], pub size: f32, pub colour: [f32; 3], pub alp
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Veil { pub at: [f32; 3], pub ink: [f32; 4], pub more: [f32; 4] }
 
-/// Left, top, width and height in parts of the picture, and a colour with its cover. `uv`: what of the sheet of letters says how much of it there is, left, top, width and height in dots; no width: all of it.
+/// Left, top, width and height in parts of the picture, and a colour with its cover. `uv`: what of the sheet of letters says how much of it there is, left, top, width and height in dots. Where that has no width the first two are its own size in dots, and `shape` is how round its corners are, how wide a line along its edge is (0: it is filled), how soft its edge is, and how much less of its colour there is at its right.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct Rect { pub at: [f32; 4], pub ink: [f32; 4], pub uv: [f32; 4] }
+pub struct Rect { pub at: [f32; 4], pub ink: [f32; 4], pub uv: [f32; 4], pub shape: [f32; 4] }
 /// the sheet letters are on: `side` by `side`, a byte a dot; `stamp` is another whenever it is
 #[derive(Clone, Copy)]
 pub struct Letters<'a> { pub side: u32, pub ink: &'a [u8], pub stamp: u64 }

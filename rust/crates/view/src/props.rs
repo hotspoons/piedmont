@@ -59,12 +59,13 @@ pub fn shapes(s: &mut Shapes) -> Kit {
     let lamps = crate::lamps::shapes(s);
     for p in &mut s.corners[first..] { p.finish[3] = if p.finish[2] > 0 { 0 } else { 1 } }
     let (arms, heap, litter) = (crate::arms::shapes(s), crate::heaps::shape(s), crate::litter::shapes(s));
+    let marks = crate::markers::forms::shapes(s);
     // (a pole of wood)
     let first = s.corners.len();
     let utility = crate::pylon::shape(s);
     for p in &mut s.corners[first..] { p.finish[3] = 2 }
     let first = s.corners.len();
-    let kit = Kit { lamps, arms, utility, heap, litter, ..crate::kit::kit(s, rocks) };
+    let kit = Kit { marks, lamps, arms, utility, heap, litter, ..crate::kit::kit(s, rocks) };
     // What gives light, glass and water stay clean, and so does a hedge; what is rough and no metal is concrete or wood, which does not rust.
     for p in &mut s.corners[first..] { let [rough, metal, lamp, mark] = p.finish; p.finish[3] = if mark > 0 { mark } else if lamp > 0 || !(40..240).contains(&rough) { 0 } else if metal == 0 && rough >= 180 { 2 } else { 1 } }
     kit
@@ -411,13 +412,16 @@ pub fn scars(w: &World) -> Vec<Thing> {
         let mut all = vec![put(burnt, to, 0.0, y - dark / 2.0, [r * 1.05, dark, r * 1.05], 0.0, [0.085, 0.075, 0.066])];
         // (what hardly reached it only blackened it)
         if s.took < 0.2 { return all }
-        all.push(put(torn, to, 0.0, y - open / 2.0, [r * 1.085, open, r * 1.085], 0.0, [0.46, 0.31, 0.17]));
-        // (long and thin, as wood breaks: most hang on at the edge of the hollow)
-        for i in 0..6 + (s.took * 16.0) as usize {
+        all.push(put(torn, to, 0.0, y - open / 2.0, [r * 1.085, open, r * 1.085], 0.0, [0.64, 0.47, 0.29]));
+        // (long and thin, as wood breaks: they stand out all round the edge of the hollow, the lower ones the furthest)
+        let n = 10 + (s.took * 16.0) as usize;
+        for i in 0..n {
             let c = |k: f64| chance(x + i as f64 * 3.7 + k, z - i as f64 * 1.9 - k);
-            let (wide, long) = (r * (0.035 + 0.075 * c(1.0)), (0.12 + 0.5 * c(2.0) * c(6.0)) * (0.6 + 0.6 * s.took));
-            let k = 0.7 + 0.5 * c(5.0);
-            all.push(put(splinter, to + (c(0.0) - 0.5) * 1.35, r, y - open * (0.42 - 0.6 * c(4.0) * c(7.0)), [wide, long, wide * 0.9], 0.04 + 0.45 * c(3.0) * c(3.0), [0.46 * k, 0.31 * k, 0.17 * k]))
+            let round = (i as f64 + 0.7 * c(0.0)) / n as f64 * std::f64::consts::TAU;
+            let (side, up) = round.sin_cos();
+            let (wide, long) = (r * (0.04 + 0.07 * c(1.0)), (0.14 + 0.36 * c(2.0) * c(6.0)) * (0.7 + 0.5 * s.took));
+            let k = 0.65 + 0.5 * c(5.0);
+            all.push(put(splinter, to + side * 0.7, r * 1.02, y + up * open * 0.4 - if up > 0.0 { long * 0.5 } else { 0.0 }, [wide, long, wide * 0.9], 0.15 + 0.35 * c(3.0) + 0.3 * (-up).max(0.0), [0.6 * k, 0.43 * k, 0.25 * k]))
         }
         all
     }).collect()

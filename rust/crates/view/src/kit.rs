@@ -72,7 +72,7 @@ fn rect(m: P, w: f64, h: f64) -> Vec<P> { vec![[m[0] - w / 2.0, m[1] - h / 2.0],
 /// the numbers of the shapes; `mast`: a signal's by its lanes, 1 to 6, with an arm of a metre that is drawn out, and its head
 #[derive(Default)]
 pub struct Kit {
-    pub rocks: [u32; 4], /** `litter.rs` */ pub litter: [u32; 10], pub stop: u32, pub give_way: u32, pub school: u32, pub school_end: u32, pub exit: u32, pub limits: Vec<(u8, u32)>, pub mast: u32, pub arm: u32, pub head: u32, pub lens: u32,
+    /** `markers/forms.rs` */ pub marks: crate::markers::forms::Forms, pub rocks: [u32; 4], /** `litter.rs` */ pub litter: [u32; 10], pub stop: u32, pub give_way: u32, pub school: u32, pub school_end: u32, pub exit: u32, pub limits: Vec<(u8, u32)>, pub mast: u32, pub arm: u32, pub head: u32, pub lens: u32,
     pub bench: u32, pub bin: u32, pub hydrant: u32, pub bus_stop: u32, pub shelter: u32, pub bollard: u32, pub rack: u32, pub table: u32, pub flagpole: u32, pub fountain: u32, pub post_box: u32, pub machine: u32, pub clock: u32, pub stone: u32,
     /** a street sign's post, its plate a metre each way, and its letters: capitals a metre high, with how wide each is; no shape: nothing to draw */ pub pole: u32, pub blade: u32, pub letters: HashMap<char, (u32, f64)>,
     /** two metres of each kind of `Run` */ pub runs: [u32; 10], /** a sleeper, across x */ pub tie: u32,
@@ -221,11 +221,11 @@ pub fn kit(s: &mut Shapes, rocks: [u32; 4]) -> Kit {
 }
 
 /// What a blast leaves on a trunk of radius 1, a metre high, on the side that looks south. Burnt: tongues of soot that lie on
-/// the bark, darkest in the middle. `torn`: a hollow with a lip of bark that stands up round it, and in it the fibres of the
-/// wood, each at its own depth and of its own shade. The light finds the edges, so it is no patch that was stuck on.
+/// the bark, darkest in the middle. `torn`: a hollow. The trunk behind it is whole, so nothing can go into it: instead the bark
+/// stands far out round it, broken off unevenly, its inner side is dark, and the light wood lies at the bottom, in fibres.
 fn wound(o: &mut Shape, torn: bool) {
     (o.slot, o.finish) = (1, [240, 0, 0]);
-    let (half, n, rows) = if torn { (0.78, 16, 7) } else { (1.35, 18, 5) };
+    let (half, n, rows) = if torn { (0.8, 18, 8) } else { (1.35, 18, 5) };
     let die = |i: usize, k: f64| ((i as f64 * 12.9898 + k * 78.233).sin() * 43758.5453).rem_euclid(1.0);
     // (every other tongue is a long one)
     let end = |i: usize, up: bool| {
@@ -235,21 +235,24 @@ fn wound(o: &mut Shape, torn: bool) {
     };
     let deep = |i: usize, j: usize| i.min(n - i).min(j).min(rows - j);
     let at = |i: usize, j: usize| {
-        let a = ((i as f64 + if i == 0 || i == n { 0.0 } else { (die(i, 3.0) - 0.5) * 0.5 }) / n as f64 * 2.0 - 1.0) * half;
+        let even = (i as f64 + if i == 0 || i == n { 0.0 } else { (die(i, 3.0) - 0.5) * 0.5 }) / n as f64 * 2.0 - 1.0;
+        // (its side walls are steep)
+        let a = half * if !torn { even } else { match i { 0 => -1.0, 1 => -0.94, 2 => -0.84, i if i == n => 1.0, i if i + 1 == n => 0.94, i if i + 2 == n => 0.84, _ => even * 0.95 } };
         let (lo, hi) = (end(i, false), end(i, true));
         // (the lip is as wide everywhere, and what is within it shares the rest)
         let t = match j { 0 => 0.0, 1 => 0.05, j if j + 1 == rows => 0.95, j if j == rows => 1.0, j => 0.1 + 0.8 * (j - 2) as f64 / (rows - 4) as f64 };
-        let r = if !torn { 1.0 } else { match deep(i, j) { 0 => 0.86, 1 => 1.07 + 0.11 * die(i * 7 + j, 4.0), _ => 0.99 + 0.045 * die(i, 5.0) + 0.012 * die(i + j * 31, 6.0) } };
+        let r = if !torn { 1.0 } else { match deep(i, j) { 0 => 0.86, 1 => 1.12 + 0.18 * die(i * 7 + j, 4.0), 2 => 0.985, _ => 0.985 + 0.05 * die(i, 5.0) + 0.015 * die(i + j * 31, 6.0) } };
         [a.sin() * r, lo + (hi - lo) * t, a.cos() * r]
     };
     for i in 0..n { for j in 0..rows {
         let k = deep(i, j).min(deep(i + 1, j + 1)).min(deep(i, j + 1)).min(deep(i + 1, j));
         let shade = die(i, 7.0) * 0.7 + die(i + j * 17, 8.0) * 0.3;
         let tint = if !torn { [1.0, 0.92, 0.84].map(|v| v * if k == 0 { 0.6 + 0.4 * shade } else { 0.22 + 0.2 * shade }) } else { match k {
-            // the bark outside, its broken edge, and the wood
-            0 => [0.20, 0.19, 0.19].map(|v| v * (0.7 + 0.6 * shade)),
-            1 => [0.34, 0.27, 0.22].map(|v| v * (0.7 + 0.6 * shade)),
-            _ => { let d = 0.52 + 0.48 * shade; [d, d * (0.9 + 0.1 * shade), d * (0.8 + 0.2 * shade)] }
+            // the bark outside, its dark inner side, the shade at its foot, and the wood
+            0 => [0.17, 0.18, 0.20].map(|v| v * (0.7 + 0.6 * shade)),
+            1 => [0.20, 0.15, 0.11].map(|v| v * (0.7 + 0.6 * shade)),
+            2 => [0.50, 0.42, 0.33].map(|v| v * (0.75 + 0.5 * shade)),
+            _ => { let d = 0.68 + 0.32 * shade; [d, d * (0.9 + 0.1 * shade), d * (0.8 + 0.2 * shade)] }
         } };
         o.face(&[at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)], tint)
     } }

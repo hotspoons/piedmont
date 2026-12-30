@@ -208,7 +208,7 @@ impl World {
         let first = |i: &str| self.library.row(i).is_ok_and(|r| r.person && r.view.first);
         v.iter().filter(|i| !(first(i) && v.iter().any(|o| o != *i && !first(o) && (up(o).as_ref() == Some(i) || up(i).as_ref() == Some(o))))).cloned().collect()
     }
-    fn may(&self, id: &str) -> bool { self.rules.offer.as_ref().is_none_or(|o| o.iter().any(|x| x == id)) }
+    pub(crate) fn may(&self, id: &str) -> bool { self.rules.offer.as_ref().is_none_or(|o| o.iter().any(|x| x == id)) }
     /// `f` with the world as the modes ask it; `skip` a collider it is not to see besides the player's own
     pub fn around<T>(&self, skip: Option<ColliderHandle>, f: impl FnOnce(&dyn Around) -> T) -> T {
         f(&PhysicsAround { physics: &self.physics, land: &Ground(self.site.as_ref(), self.here()[1]), skip: [self.rider.as_ref().and_then(|r| r.collider), skip] })
@@ -445,7 +445,7 @@ impl World {
             if self.input.tapped("drive") { let id = self.mode().to_string(); self.pick(&id) } else if self.input.tapped("walk") { let id = self.last_foot.clone(); self.pick(&id) }
             if let Some(mut f) = self.fly.take() { f.go(&self.flying, &self.input, dt, &|x, z| self.ground(x, z)); self.fly = Some(f) }
             if let Some(r) = &mut self.rider { r.want = Intent::default() }
-            self.board.prompt = None;
+            (self.board.prompt, self.input.door) = (None, false);
             return
         }
         if self.input.tapped("enter") { if !self.lifted() { self.in_or_out() } }
@@ -475,8 +475,8 @@ impl World {
         if let Some(r) = &mut self.rider { r.want = want }
         if !self.paused { self.beast(dt) }
         let near = self.reach();
-        self.input.door = near.is_some();
         self.board.prompt = near.map(|n| n.1).or_else(|| self.lift().map(|l| if l.2 { "Lift: up to the roof" } else { "Lift: down to the lobby" }.into()));
+        self.input.door = self.board.prompt.is_some();
     }
     fn may_pick(&mut self) -> bool {
         let may = self.rules.keys && !self.rules.locked;

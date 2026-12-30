@@ -1,5 +1,5 @@
 //! Letters, from the outlines of two fonts: IBM Plex Sans on the picture, as dots on a sheet the card keeps, and Overpass on\n//! signs, as flat shapes that stand in the world. Both are under the SIL Open Font License (fonts/).
-use ab_glyph::{Font, FontRef, Glyph, OutlineCurve, PxScale, ScaleFont, VariableFont};
+use ab_glyph::{Font, FontRef, Glyph, Outline, OutlineCurve, OutlinedGlyph, PxScale, PxScaleFactor, ScaleFont, VariableFont};
 use std::collections::HashMap;
 
 type P = [f64; 2];
@@ -7,8 +7,18 @@ type P = [f64; 2];
 pub const SHEET: u32 = 1024;
 /// the heavier one, whose outlines the map's names are made of too
 pub(crate) const SEMI: &[u8] = include_bytes!("../fonts/IBMPlexSans-SemiBold.ttf");
-/// how many places between two dots a letter can begin at: small letters stand unevenly without
-const PARTS: f32 = 4.0;
+/// how many places between two dots a letter of a size can begin at: small letters stand unevenly without, and large ones would only fill the sheet
+fn parts(em: f32) -> f32 { if em <= 20.0 { 4.0 } else if em <= 30.0 { 2.0 } else { 1.0 } }
+/// the pictures of the menu, which are written as letters no font has: outlines in a box of 512 (tools/map-icons.mjs; game-icons.net, CC BY 3.0)
+const ICONS: &str = include_str!("style/icons.txt");
+const FIRST: u32 = 0xe000;
+fn icons() -> &'static [&'static str] { static ALL: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new(); ALL.get_or_init(|| ICONS.lines().collect()) }
+/// the lines of those that stand for ways to get about, which the map has too
+pub(crate) fn ways() -> impl Iterator<Item = &'static str> { icons().iter().copied().filter(|l| l.starts_with("m-")) }
+/// its own name, if there is one that is called so
+pub(crate) fn named(name: &str) -> Option<&'static str> { icons().iter().filter_map(|l| l.split(' ').next()).find(|n| *n == name) }
+pub(crate) fn icon(name: &str) -> Option<char> { icons().iter().position(|l| l.split(' ').next() == Some(name)).and_then(|n| char::from_u32(FIRST + n as u32)) }
+fn drawn(c: char) -> Option<&'static str> { (c as u32).checked_sub(FIRST).and_then(|n| icons().get(n as usize).copied()) }
 
 /// `from` and `size` on the sheet, and where its top left corner is from where it is written
 #[derive(Clone, Copy, Debug)]
@@ -27,24 +37,33 @@ impl Pen {
     /// (a letter's height is measured from the font's own square, as everywhere else, and not from its highest and lowest letters)
     fn scale(&self, bold: bool, em: f32) -> PxScale { let f = &self.fonts[usize::from(bold)]; PxScale::from(em * f.height_unscaled() / f.units_per_em().unwrap_or(1000.0)) }
     /// what a font has not is a question mark
-    fn known(&self, c: char, bold: bool) -> char { if self.fonts[usize::from(bold)].glyph_id(c).0 == 0 { '?' } else { c } }
+    fn known(&self, c: char, bold: bool) -> char { if (c as u32) < FIRST && self.fonts[usize::from(bold)].glyph_id(c).0 == 0 { '?' } else { c } }
     #[cfg(test)]
     pub(crate) fn has(&self, c: char, bold: bool) -> bool { self.fonts[usize::from(bold)].glyph_id(c).0 != 0 }
-    pub fn wide(&self, s: &str, bold: bool, em: f32) -> f32 { let f = self.fonts[usize::from(bold)].as_scaled(self.scale(bold, em)); s.chars().map(|c| f.h_advance(f.glyph_id(self.known(c, bold)))).sum() }
+    pub fn wide(&self, s: &str, bold: bool, em: f32) -> f32 { let f = self.fonts[usize::from(bold)].as_scaled(self.scale(bold, em)); s.chars().map(|c| if drawn(c).is_some() { em } else { f.h_advance(f.glyph_id(self.known(c, bold))) }).sum() }
     /// a letter written from `x`: what of the sheet goes where across the picture, and where the next one begins
     pub fn put(&mut self, c: char, bold: bool, em: f32, x: f32) -> (Option<(Cut, f32)>, f32) {
         let c = self.known(c, bold);
         let scale = self.scale(bold, em);
-        let next = { let f = self.fonts[usize::from(bold)].as_scaled(scale); x + f.h_advance(f.glyph_id(c)) };
-        let at = (x * PARTS).round() / PARTS;
-        let part = ((at - at.floor()) * PARTS) as u8;
+        let next = if drawn(c).is_some() { x + em } else { let f = self.fonts[usize::from(bold)].as_scaled(scale); x + f.h_advance(f.glyph_id(c)) };
+        let parts = parts(em);
+        let at = (x * parts).round() / parts;
+        let part = ((at - at.floor()) * parts) as u8;
         let key = (c, bold, (em * 16.0).round() as u32, part);
-        let cut = match self.cuts.get(&key) { Some(c) => *c, None => { let c = self.cut(c, bold, scale, f32::from(part) / PARTS); self.cuts.insert(key, c); c } };
+        let cut = match self.cuts.get(&key) { Some(c) => *c, None => { let c = self.cut(c, bold, scale, em, f32::from(part) / parts); self.cuts.insert(key, c); c } };
         (cut.map(|c| (c, at.floor())), next)
     }
-    fn cut(&mut self, c: char, bold: bool, scale: PxScale, part: f32) -> Option<Cut> {
+    fn cut(&mut self, c: char, bold: bool, scale: PxScale, em: f32, part: f32) -> Option<Cut> {
         let f = &self.fonts[usize::from(bold)];
-        let o = f.outline_glyph(Glyph { id: f.glyph_id(c), scale, position: ab_glyph::point(part, 0.0) })?;
+        let g = Glyph { id: f.glyph_id(c), scale, position: ab_glyph::point(part, 0.0) };
+        let o = if let Some(l) = drawn(c) {
+            let mut curves = vec![];
+            for r in l.split_once(' ')?.1.split(';') {
+                let p: Vec<_> = r.split(' ').filter_map(|p| { let (x, y) = p.split_once(',')?; Some(ab_glyph::point(x.parse().ok()?, 512.0 - y.parse::<f32>().ok()?)) }).collect();
+                curves.extend((0..p.len()).map(|i| OutlineCurve::Line(p[i], p[(i + 1) % p.len()])))
+            }
+            OutlinedGlyph::new(g, Outline { bounds: ab_glyph::Rect { min: ab_glyph::point(0.0, 512.0), max: ab_glyph::point(512.0, 0.0) }, curves }, PxScaleFactor { horizontal: em / 512.0, vertical: em / 512.0 })
+        } else { f.outline_glyph(g)? };
         let b = o.px_bounds();
         let size = [b.width().ceil() as u32, b.height().ceil() as u32];
         // (an empty dot between two of them)
@@ -129,6 +148,19 @@ mod tests {
             assert!(v.iter().flatten().all(|p| p[1] > -0.45 && p[1] < 1.5), "{c}");
         }
         assert!(s.cut(' ').is_some_and(|c| c.0.is_empty() && c.1 > 0.1) && s.cut('\u{4e00}').is_none());
+    }
+    #[test]
+    fn the_menus_pictures_are_letters() {
+        let mut p = Pen::default();
+        for l in ICONS.lines() {
+            let c = icon(l.split(' ').next().unwrap()).unwrap();
+            let (cut, next) = p.put(c, false, 18.0, 5.0);
+            let cut = cut.unwrap().0;
+            assert!(next == 23.0 && p.wide(&c.to_string(), false, 18.0) == 18.0 && cut.size == [18, 18] && cut.off == [0.0, -18.0], "{l:.20}: {cut:?}");
+            let ink = (0..18 * 18).filter(|i| p.sheet[((u32::from(cut.from[1]) + i / 18) * SHEET + u32::from(cut.from[0]) + i % 18) as usize] > 127).count();
+            assert!((20..300).contains(&ink), "{l:.20}: {ink} dots");
+        }
+        assert!(icon("frog").is_none())
     }
     #[test]
     fn a_letter_is_written_once_and_a_full_sheet_begins_again() {

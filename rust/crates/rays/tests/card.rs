@@ -1,6 +1,6 @@
 //! On whatever card there is; where none can trace rays the test says so and passes.
 use piedmont_rays::{able, Knobs, Rays};
-use piedmont_render::{far_rim, way, Level, Form, QUADS, Block, Foot, House, Part, Corner, Eye, Gpu, Light, Photo, Piece, Shot, Sky, Stuff, Weather, Lamp, Puff, Scene, COLOR};
+use piedmont_render::{Pane, far_rim, way, Level, Form, QUADS, Block, Foot, House, Part, Corner, Eye, Gpu, Light, Photo, Piece, Shot, Sky, Stuff, Weather, Lamp, Puff, Scene, COLOR};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 fn gpu() -> Option<Gpu> { gpu_with(|_| {}) }
@@ -321,4 +321,31 @@ fn late(beside: usize) {
     assert!(holes.is_empty(), "{} holes, the first in picture {}", holes.len(), holes[0].0);
     assert!(fine[10..].iter().sum::<usize>() * 2 > fine[10..].len() * 4, "what is new is shown before long");
     assert_eq!(stops(&l), before, "nothing stood still for it");
+}
+
+/// Traced light is laid on a part of a surface as on all of one: dot for dot, and nothing beside it.
+#[test]
+fn a_pane_shows_what_a_whole_surface_does() {
+    let see = |whole: [u32; 2], origin: [u32; 2]| {
+        let mut l = Lawn::new("medium")?;
+        let block = Block { m: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0], tint: [0.8, 0.1, 0.1, 1.0] };
+        let eye = Eye { eye: [0.0, 4.0, 12.0], at: [0.0, 1.0, 0.0], up: [0.0, 1.0, 0.0], fov: 50.0 };
+        let (t, mut v) = (l.g.canvas(whole), l.s.view(&l.g));
+        let shot = Shot { eye, sky: &l.sky, clouds: None, weather: Weather::default(), still: true, blocks: &[block], things: &[], puffs: &[], veils: &[], built: (0, &[]), lamps: &[], own: (0, 0.0), rects: &[], letters: None, seconds: 0.0, sea: None, swell: &Default::default(), dry: &[], holes: None, ground: &|_, _| Some(0.0) };
+        l.s.draw_in(&l.g, &mut v, &shot, &t.create_view(&Default::default()), Pane { origin, size: SIZE }, true);
+        assert!(l.s.tracer.is_some(), "rays did not draw it: {:?}", l.s.refused);
+        let c = l.g.copy(&t, |_| ());
+        l.g.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        Some(c.rgb().unwrap())
+    };
+    let (wide, [x0, y0]) = (171usize, [37usize, 23]);
+    let Some(alone) = see(SIZE, [0, 0]) else { return };
+    let there = see([wide as u32, 109], [x0 as u32, y0 as u32]).unwrap();
+    let [w, h] = SIZE.map(|v| v as usize);
+    let part: Vec<u8> = (0..h).flat_map(|y| there[((y + y0) * wide + x0) * 3..][..w * 3].to_vec()).collect();
+    assert!(alone.chunks_exact(3).any(|c| c != &alone[..3]), "there is nothing to be seen");
+    let off = part.chunks_exact(3).zip(alone.chunks_exact(3)).filter(|(a, b)| a != b).count();
+    assert_eq!(off, 0, "dots that are others in the pane");
+    let beside = there.chunks_exact(3).enumerate().filter(|(i, c)| { let (x, y) = (i % wide, i / wide); !((x0..x0 + w).contains(&x) && (y0..y0 + h).contains(&y)) && **c != [0; 3] }).count();
+    assert_eq!(beside, 0, "dots beside the pane");
 }

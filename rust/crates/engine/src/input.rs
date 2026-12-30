@@ -21,8 +21,8 @@ pub struct Input {
     pub scheme: String,
     /// on its own feet, whatever else it can do
     pub afoot: bool,
-    /// there is somebody to hit; somebody is at arm's length; there is something to get into. The pad's Y goes by these
-    pub hands: bool, pub fight: bool, pub door: bool,
+    /// there is somebody to hit; there is something to get into, or a lift, and they are told so. The pad's Y goes by these
+    pub hands: bool, pub door: bool,
     /// an animal: what it bites with means nothing else then, and neither does what it leaves a heap with
     pub beast: bool,
     /// running goes on until the stick has rested (a click of it switches it)
@@ -109,7 +109,7 @@ fn table(t: Table) -> BTreeMap<String, Vec<String>> { t.iter().map(|(a, c)| (a.t
 impl Default for Input {
     fn default() -> Self {
         Input {
-            down: HashSet::new(), edges: HashSet::new(), now: HashSet::new(), pad: Pad::default(), was: Pad::default(), keys: table(KEYS), pads: table(PADS), drag: [0.0; 2], invert: [false; 2], scheme: "car".into(), afoot: false, hands: false, fight: false, door: false, beast: false,
+            down: HashSet::new(), edges: HashSet::new(), now: HashSet::new(), pad: Pad::default(), was: Pad::default(), keys: table(KEYS), pads: table(PADS), drag: [0.0; 2], invert: [false; 2], scheme: "car".into(), afoot: false, hands: false, door: false, beast: false,
             running: false, rested: 0.0, held: None, claimed: None, answer: None, game: [false; 6], again: None, menu: false, spent: HashSet::new(), map: false, patience: 0.5, bound: 0,
         }
     }
@@ -188,7 +188,8 @@ impl Input {
         self.rested = if going { 0.0 } else { self.rested + dt };
         if self.rested > REST || !self.afoot { self.running = false }
     }
-    /// The pad's Y: pressed it is the door, held it is the reset, and in a fight on foot it is the blow.
+    /// The pad's Y: pressed it is the door, held it is the reset. On foot, where they are told of a door, it is that at once and nothing
+    /// else, as the key is, whoever they are fighting; with no door there and somebody to hit it is the blow.
     fn door(&mut self, dt: f64) {
         self.answer = None;
         if self.claimed.as_ref().is_some_and(|c| self.held.is_none() && !self.is_down(c)) { self.claimed = None }
@@ -196,9 +197,10 @@ impl Input {
         for c in codes {
             if self.held.as_ref().is_some_and(|h| h.what == "recover") || self.claimed.is_some() || !self.went_down(&c) { continue }
             let has = |a: &str| Self::codes(&self.pads, a).any(|k| *k == c);
-            let blow = self.scheme == "foot" && has("heavy") && (self.fight || (!self.door && self.hands));
+            let blow = self.scheme == "foot" && has("heavy") && self.fists() && !self.door;
             match (has("enter"), has("recover")) {
                 (true, _) if blow => {}
+                (true, _) if self.door => { self.claimed = Some(c); self.answer = Some("enter") }
                 (true, true) => { self.claimed = Some(c.clone()); self.held = Some(Held { what: "recover", code: c, t: 0.0, need: HOLD, spent: false }) }
                 (true, false) => self.answer = Some("enter"),
                 _ => self.answer = Some("recover"),
@@ -223,13 +225,21 @@ impl Input {
     pub fn is_down(&self, code: &str) -> bool { if Self::is_pad(code) { Self::button(&self.pad, code) > 0.5 } else { self.down.contains(code) } }
     pub fn went_down(&self, code: &str) -> bool { if Self::is_pad(code) { Self::button(&self.pad, code) > 0.5 && Self::button(&self.was, code) <= 0.5 } else { self.now.contains(code) } }
     fn codes<'a>(t: &'a BTreeMap<String, Vec<String>>, action: &str) -> impl Iterator<Item = &'a String> + use<'a> { t.get(action).into_iter().flatten() }
+    /// there is somebody to hit, and something to do it with: whoever is an animal, or sits on one, has the buttons for other things
+    fn fists(&self) -> bool { self.hands && !self.beast }
+    /// Is this what a button is for that is two things? A gun is held out of a car or from a saddle with the one that is the next weapon on foot.
+    fn meant(&self, a: &str) -> bool {
+        let saddle = self.beast && self.scheme == "foot";
+        match a { "pause" | "confirm" => false, "fire" | "gun" if saddle => true, "nextWeapon" if saddle => false, _ => used(&self.scheme, a) && (self.fists() || !FIGHT.contains(&a)) }
+    }
     /// Is this control's to hear: not one of another scheme's, and not a code that the scheme has for something of its own.
     fn hears(&self, t: &BTreeMap<String, Vec<String>>, action: &str, code: &str) -> bool {
         if self.claimed.as_deref() == Some(code) || !self.free(code) { return false }
         if BEAST.contains(&action) { return self.beast }
         if self.beast && BEAST.iter().any(|a| Self::codes(t, a).any(|c| c == code)) { return false }
-        if own(&self.scheme, action) || (action == "run" && self.afoot) { return self.hands || !FIGHT.contains(&action) }
-        !special(action) && !t.iter().any(|(a, c)| c.iter().any(|c| c == code) && own(&self.scheme, a) && (self.hands || !FIGHT.contains(&a.as_str())))
+        if own(&self.scheme, action) || (action == "run" && self.afoot) { return self.fists() || !FIGHT.contains(&action) }
+        if !self.meant(action) && t.iter().any(|(a, c)| c.iter().any(|c| c == code) && self.meant(a)) { return false }
+        !special(action) && !t.iter().any(|(a, c)| c.iter().any(|c| c == code) && own(&self.scheme, a) && (self.fists() || !FIGHT.contains(&a.as_str())))
     }
     fn key(&self, action: &str) -> bool { Self::codes(&self.keys, action).any(|c| self.down.contains(c) && self.free(c)) }
     /// the pad's share, whoever else has the button
@@ -345,12 +355,12 @@ mod tests {
         hold(&mut i, 2, &[], &mut hear);
         hold(&mut i, 80, &[(3, 1.0)], &mut hear);
         hold(&mut i, 2, &[], &mut hear);
-        // on foot in a fight it is the heavy blow, and beside a horse with nobody near it is the door
-        (i.scheme, i.afoot, i.hands, i.fight, i.door) = ("foot".into(), true, true, true, true);
+        // on foot with somebody to hit it is the heavy blow, and beside a horse it is the door, once, however long it is held
+        (i.scheme, i.afoot, i.hands, i.door) = ("foot".into(), true, true, false);
         hold(&mut i, 10, &[(3, 1.0)], &mut hear);
         hold(&mut i, 2, &[], &mut hear);
-        i.fight = false;
-        hold(&mut i, 10, &[(3, 1.0)], &mut hear);
+        i.door = true;
+        hold(&mut i, 80, &[(3, 1.0)], &mut hear);
         hold(&mut i, 2, &[], &mut hear);
         assert_eq!(said, ["enter", "recover", "heavy", "enter"]);
     }

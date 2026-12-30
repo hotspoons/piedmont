@@ -272,7 +272,8 @@ fn follow(way: vec3f, paths: u32) -> First {
 fn way_of(uv: vec2f) -> vec3f { let p = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0); return normalize(frame.ahead.xyz + p.x * frame.right.xyz + p.y * frame.up.xyz); }
 /// (what is no number would never leave the sum again)
 fn sound(c: vec3f, most: f32) -> vec3f { return select(vec3f(0), clamp(c, vec3f(0), vec3f(most)), c == c); }
-@compute @workgroup_size(8, 8) fn trace(@builtin(global_invocation_id) id: vec3u) {
+@compute @workgroup_size(8, 8) fn trace(@builtin(global_invocation_id) at: vec3u) {
+  let id = at + vec3u(0u, told.first, 0u);
   if (any(id.xy >= told.size)) { return; }
   let i = id.y * told.size.x + id.x; dot_id = mixed(i); dice = mixed(dot_id ^ mixed(told.seed));
   // anywhere in the dot, and a little into its neighbours: a tent
@@ -284,7 +285,8 @@ fn sound(c: vec3f, most: f32) -> vec3f { return select(vec3f(0), clamp(c, vec3f(
 fn folded(n: vec3f) -> vec2f { let p = n.xz / (abs(n.x) + abs(n.y) + abs(n.z)); return select((1.0 - abs(p.yx)) * select(vec2f(-1), vec2f(1), p >= vec2f(0)), p, n.y >= 0.0); }
 /// where in the picture before a place was; w = 0: a direction
 fn uv_was(at: vec4f) -> vec2f { let q = told.was_clip * at; return q.xy / max(q.w, 1e-4) * vec2f(0.5, -0.5) + 0.5; }
-@compute @workgroup_size(8, 8) fn play(@builtin(global_invocation_id) id: vec3u) {
+@compute @workgroup_size(8, 8) fn play(@builtin(global_invocation_id) at: vec3u) {
+  let id = at + vec3u(0u, told.first, 0u);
   if (any(id.xy >= told.size)) { return; }
   let i = id.y * told.size.x + id.x; dot_id = mixed(i); dice = mixed(dot_id ^ mixed(told.seed));
   // the same place in every dot of a picture, and another in the next: `settle` puts them together

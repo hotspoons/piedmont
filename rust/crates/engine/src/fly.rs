@@ -5,13 +5,13 @@ use crate::{camera::{add, cross, unit}, car::{dot, V}, input::Input};
 piedmont_tune::knobs! {
     /// how the camera flies when nobody is under it
     pub struct Flying "fly", "Free camera" in "fly" {
-        speed: "Speed", "/s", [0.05, 5.0, 0.05], 0.8, "Of the distance to what it looks at, in a second.";
-        speed_floor: "Slowest as if from", "m", [1.0, 200.0, 1.0], 12.0, "Nearer than this it goes no slower.";
-        sprint: "Haste", "x", [1.0, 20.0, 0.5], 3.0, "With Shift held.";
-        lift: "Up and down", "/s", [0.05, 5.0, 0.05], 0.6, "Of the distance to what it looks at, in a second.";
-        lift_floor: "Slowest lift as if from", "m", [1.0, 400.0, 1.0], 60.0, "Nearer than this it rises no slower.";
-        zoom: "Nearer and further", "/s", [0.1, 5.0, 0.05], 0.9, "With T and G.";
-        look: "Turns", "rad/s", [0.1, 6.0, 0.1], 1.2, "With Q and E.";
+        speed: "Speed", "/s", [0.05, 5.0, 0.05], 0.8, "Per second, relative to the distance of what the camera looks at.";
+        speed_floor: "Minimum speed distance", "m", [1.0, 200.0, 1.0], 12.0, "Closer than this, the camera gets no slower.";
+        sprint: "Sprint multiplier", "x", [1.0, 20.0, 0.5], 3.0, "While Shift is held.";
+        lift: "Vertical speed", "/s", [0.05, 5.0, 0.05], 0.6, "Per second, relative to the distance of what the camera looks at.";
+        lift_floor: "Minimum vertical distance", "m", [1.0, 400.0, 1.0], 60.0, "Closer than this, it rises no slower.";
+        zoom: "Zoom speed", "/s", [0.1, 5.0, 0.05], 0.9, "With T and G.";
+        look: "Turn speed", "rad/s", [0.1, 6.0, 0.1], 1.2, "With Q and E.";
     }
 }
 /// m over the ground at least

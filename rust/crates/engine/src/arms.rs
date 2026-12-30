@@ -21,18 +21,18 @@ impl Default for Blast { fn default() -> Self { Blast { reach: 11.0, push: 30.0,
 
 const fn row(key: &'static str, name: &'static str, unit: &'static str, range: [f64; 3], base: f64, help: &'static str) -> Row { Row { key, name, unit, range, base, help, scene: "arms" } }
 const ROWS: &[Row] = &[
-    row("speed", "Missile's speed", "m/s", [20.0, 600.0, 5.0], 120.0, "What it does by itself; what fires it adds its own."),
-    row("reach", "Blast reaches", "m", [2.0, 60.0, 0.5], 13.0, "How far from its middle anything is thrown."),
-    row("throw", "Blast throws", "m/s", [0.0, 120.0, 1.0], 38.0, "The speed it gives a car in the middle of it."),
-    row("lift", "Blast lifts", "x", [0.0, 4.0, 0.05], 1.1, "How much of that goes up."),
-    row("harm", "Blast harms", "", [0.0, 1.0, 0.05], 1.0, "What it does to people and to metal."),
-    row("energy", "Blast breaks", "J", [0.0, 5e7, 1e5], 1e7, "What it brings to bear on poles, trees and fences in the middle of it."),
-    row("rate", "Rounds a second", "/s", [1.0, 60.0, 1.0], 14.0, "How fast the guns fire."),
-    row("range", "Rounds reach", "m", [10.0, 1000.0, 10.0], 180.0, "Further off they hit nothing."),
-    row("push", "A round pushes", "m/s", [0.0, 60.0, 0.5], 7.0, "The speed it gives a car."),
-    row("dent", "A round harms", "", [0.0, 1.0, 0.01], 0.12, "What it does to people and to metal."),
-    row("spread", "Rounds scatter", "", [0.0, 0.3, 0.005], 0.015, "How far apart they go."),
-    row("hand", "A driver's gun", "", [0.0, 3.0, 1.0], 0.0, "Held out of the window of a car that has no guns: 0 nothing, 1 a pistol, 2 a rifle, 3 a shotgun."),
+    row("speed", "Missile speed", "m/s", [20.0, 600.0, 5.0], 120.0, "Added to the speed of the vehicle that fires it."),
+    row("reach", "Blast radius", "m", [2.0, 60.0, 0.5], 13.0, "How far from the center objects are thrown."),
+    row("throw", "Blast force", "m/s", [0.0, 120.0, 1.0], 38.0, "Speed it gives a car at the center."),
+    row("lift", "Blast lift", "x", [0.0, 4.0, 0.05], 1.1, "How much of that force goes up."),
+    row("harm", "Blast damage", "", [0.0, 1.0, 0.05], 1.0, "Damage to people and vehicles."),
+    row("energy", "Blast breaking power", "J", [0.0, 5e7, 1e5], 1e7, "Energy against poles, trees and fences at the center."),
+    row("rate", "Fire rate", "/s", [1.0, 60.0, 1.0], 14.0, "Rounds per second."),
+    row("range", "Gun range", "m", [10.0, 1000.0, 10.0], 180.0, "Rounds hit nothing farther away than this."),
+    row("push", "Bullet push", "m/s", [0.0, 60.0, 0.5], 7.0, "Speed each round gives a car."),
+    row("dent", "Bullet damage", "", [0.0, 1.0, 0.01], 0.12, "Damage to people and vehicles."),
+    row("spread", "Bullet spread", "", [0.0, 0.3, 0.005], 0.015, "How far apart the rounds go."),
+    row("hand", "Driver's gun", "", [0.0, 3.0, 1.0], 0.0, "Fired out the window of a car without guns. 0: none, 1: pistol, 2: rifle, 3: shotgun."),
 ];
 fn slot<'a>(n: &'a mut Numbers, key: &str) -> Option<&'a mut f64> {
     let b = &mut n.blast;
@@ -45,7 +45,7 @@ impl Arms {
 }
 impl Tuned for Arms {
     fn id(&self) -> &'static str { "arms" }
-    fn title(&self) -> &'static str { "Guns and missiles" }
+    fn title(&self) -> &'static str { "Weapons" }
     fn rows(&self) -> &'static [Row] { ROWS }
     fn get(&self, key: &str) -> Option<f64> { slot(&mut { self.numbers }, key).copied() }
     fn set(&mut self, key: &str, v: f64) { if let Some(n) = slot(&mut self.numbers, key) { *n = v } }

@@ -6,6 +6,8 @@
 //!   around     the clouds all round the eye, for what mirrors the sky, an eighth of it a picture
 //!
 //! The trace never looks at what is solid: the ground is under every base, so no ray needs to be told where to stop.
+//! Every view has its pictures and what they are built up from (`Above`); what the clouds are made of, and how far the wind has
+//! taken them, all views share (`Clouding`).
 //! `sky.wgsl` lays the picture over the sky, and `haze.wgsl` over the ground once the eye is up among them.
 use crate::{data::{bytes, half, Clouds, Eye, Noise}, kit::{entry, picture, texture, How, Kit}, post::whole, Gpu, HDR};
 use wgpu::{ShaderStages, TextureFormat, TextureUsages, TextureView, TextureViewDimension::{D2, D3}};
@@ -26,10 +28,10 @@ const ORDER: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 1.0], [1.0, 0.0], [0.0, 1.0]];
 
 piedmont_tune::knobs! {
     /// how finely the clouds are looked through
-    pub struct March "march", "Clouds, how finely" in "clouds" {
-        steps: "Looks along a ray", "", [8.0, 160.0, 4.0], 56.0, "Fewer cost less and show bands." in "sky";
-        toward: "Looks toward the sun", "", [1.0, 12.0, 1.0], 5.0, "From each of those. Fewer cost less and flatten them." in "sky";
-        shafts: "Rain under storms", "x", [0.0, 4.0, 0.1], 1.0, "How thick the rain looks that hangs under a storm far off. It changes no rain." in "storm";
+    pub struct March "march", "Cloud quality" in "clouds" {
+        steps: "Cloud samples", "", [8.0, 160.0, 4.0], 56.0, "Fewer is faster but shows bands." in "sky";
+        toward: "Cloud light samples", "", [1.0, 12.0, 1.0], 5.0, "Samples toward the sun. Fewer is faster but makes clouds flatter." in "sky";
+        shafts: "Distant rain", "x", [0.0, 4.0, 0.1], 1.0, "How thick the rain under a faraway storm looks. Does not change the rain itself." in "storm";
     }
 }
 /// `Told` of shaders/cloudset.wgsl
@@ -42,10 +44,22 @@ struct Pictures { size: [u32; 2], traced: TextureView, far: TextureView, spare: 
 pub type Seen = [[f32; 4]; 2];
 pub struct Clouding {
     pub march: March,
-    told: wgpu::Buffer, one: wgpu::BindGroupLayout, two: wgpu::BindGroupLayout, tiled: wgpu::Sampler, storms: wgpu::Texture, storm_stamp: u64, noise: Option<(wgpu::BindGroup, Vec<f32>, [TextureView; 3])>,
+    told: wgpu::Buffer, one: wgpu::BindGroupLayout, two: wgpu::BindGroupLayout, soft: wgpu::BindGroupLayout, tiled: wgpu::Sampler, /** how much of the sky a line shuts, and the three they are cut from */ noise: Option<(Vec<f32>, [TextureView; 3])>, /** how often there was another */ cuts: u32,
     trace: wgpu::RenderPipeline, round: wgpu::RenderPipeline, resolve: wgpu::RenderPipeline, shade: wgpu::RenderPipeline, soften: wgpu::RenderPipeline,
-    rough: TextureView, rough_group: wgpu::BindGroup, pub shaded: TextureView, pub around: TextureView, p: Pictures,
-    t: Told, wind: [f64; 2], moved: [f64; 2], mid: [f64; 2], high: f64, rise: f64, clock: Option<f64>, lowest: f64, floor: f64, last: Option<([f32; 16], [f64; 3])>, frame: u32, band: u32, strip: Option<u32>, rough_wind: [f64; 2], rough_at: [f64; 2], shown: Option<([f64; 2], [f64; 2])>, on: bool,
+    t: Told, wind: [f64; 2], mid: [f64; 2], high: f64, rise: f64, clock: Option<f64>, lowest: f64, floor: f64,
+}
+/// The clouds over one eye. `moved`: how far they went since they were last drawn here, by a clock of its own; the storms' map lies round the eye too.
+pub struct Above {
+    storms: wgpu::Texture, storm_stamp: u64, /** what it reads to draw them, and of which `Clouding::cuts` */ group: Option<(u32, wgpu::BindGroup)>,
+    rough: TextureView, rough_group: wgpu::BindGroup, shaded: TextureView, around: TextureView, p: Pictures,
+    moved: [f64; 2], clock: Option<f64>, last: Option<([f32; 16], [f64; 3])>, frame: u32, band: u32, strip: Option<u32>, rough_wind: [f64; 2], rough_at: [f64; 2], shown: Option<([f64; 2], [f64; 2])>, on: bool,
+}
+impl Above {
+    pub fn on(&self) -> bool { self.on }
+    /// what the others read: their shade, their picture, how far off they are, and all round
+    pub fn seen(&self) -> [TextureView; 4] { [self.shaded.clone(), self.p.kept.create_view(&Default::default()), self.p.far.clone(), self.around.clone()] }
+    /// bytes on the card
+    pub fn weight(&self) -> u64 { let ([w, h], s) = (self.p.size.map(u64::from), u64::from(SHADE)); w * h * 16 + w * h / 4 * 12 + s * s * 8 + u64::from(AROUND[0] * AROUND[1]) * 8 + u64::from(STORM.0 * STORM.0) * 4 }
 }
 impl Clouding {
     pub fn new(g: &Gpu, k: &Kit) -> Self {
@@ -60,27 +74,27 @@ impl Clouding {
         let told = d.create_buffer(&wgpu::BufferDescriptor { label: Some("clouds"), size: core::mem::size_of::<Told>() as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let (l, r) = (wgpu::FilterMode::Linear, wgpu::AddressMode::Repeat);
         let make = |program, flags, own, flat: &[TextureFormat]| k.flat(d, program, How { flags, own: Some(own), ..Default::default() }, flat);
-        let seen = |n, size, format| texture(d, n, size, format, TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING, 1).create_view(&Default::default());
-        let rough = seen("rough", [SHADE; 2], PAIR);
         Clouding {
             march: March::default(),
             trace: make("trace.wgsl", &[], &one, &[HDR, PAIR]), round: make("trace.wgsl", &["AROUND"], &one, &[HDR]), resolve: make("resolve.wgsl", &[], &two, &[HDR]), shade: make("cloudshade.wgsl", &[], &one, &[PAIR]), soften: make("soften.wgsl", &[], &soft, &[PAIR]),
-            rough_group: d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("rough"), layout: &soft, entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&rough) }] }),
             tiled: d.create_sampler(&wgpu::SamplerDescriptor { address_mode_u: r, address_mode_v: r, address_mode_w: r, mag_filter: l, min_filter: l, ..Default::default() }),
-            storms: texture(d, "storms", [STORM.0; 2], TextureFormat::Rgba8Unorm, TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST, 1), storm_stamp: 0, noise: None,
-            rough, shaded: seen("cloud shade", [SHADE; 2], PAIR), around: seen("clouds around", AROUND, HDR), p: pictures(d, &two, &told, [2, 2]), told, one, two,
-            t: Told::default(), wind: [0.0; 2], moved: [0.0; 2], mid: [0.0; 2], high: 0.0, rise: 0.0, clock: None, lowest: f64::MAX, floor: 0.0, last: None, frame: 0, band: 0, strip: None, rough_wind: [0.0; 2], rough_at: [0.0; 2], shown: None, on: false,
+            noise: None, cuts: 0, told, one, two, soft,
+            t: Told::default(), wind: [0.0; 2], mid: [0.0; 2], high: 0.0, rise: 0.0, clock: None, lowest: f64::MAX, floor: 0.0,
         }
     }
-    pub fn on(&self) -> bool { self.on }
-    pub fn picture(&self) -> TextureView { self.p.kept.create_view(&Default::default()) }
-    pub fn far(&self) -> &TextureView { &self.p.far }
-    /// bytes on the card
-    pub fn weight(&self) -> u64 {
-        let ([w, h], s) = (self.p.size.map(u64::from), u64::from(SHADE));
-        // the noise: 128 a side of two bytes, 32 of four, 512 of eight
-        w * h * 16 + w * h / 4 * 12 + s * s * 8 + u64::from(AROUND[0] * AROUND[1]) * 8 + u64::from(STORM.0 * STORM.0) * 4 + if self.noise.is_some() { 128 * 128 * 128 * 2 + 32 * 32 * 32 * 4 + 512 * 512 * 8 } else { 0 }
+    /// room for the clouds of one more view
+    pub fn above(&self, d: &wgpu::Device) -> Above {
+        let seen = |n, size, format| texture(d, n, size, format, TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING, 1).create_view(&Default::default());
+        let rough = seen("rough", [SHADE; 2], PAIR);
+        Above {
+            storms: texture(d, "storms", [STORM.0; 2], TextureFormat::Rgba8Unorm, TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST, 1), storm_stamp: 0, group: None,
+            rough_group: d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("rough"), layout: &self.soft, entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&rough) }] }),
+            rough, shaded: seen("cloud shade", [SHADE; 2], PAIR), around: seen("clouds around", AROUND, HDR), p: pictures(d, &self.two, &self.told, [2, 2]),
+            moved: [0.0; 2], clock: None, last: None, frame: 0, band: 0, strip: None, rough_wind: [0.0; 2], rough_at: [0.0; 2], shown: None, on: false,
+        }
     }
+    /// bytes on the card that all views share: the noise, 128 a side of two bytes, 32 of four, 512 of eight
+    pub fn weight(&self) -> u64 { if self.noise.is_some() { 128 * 128 * 128 * 2 + 32 * 32 * 32 * 4 + 512 * 512 * 8 } else { 0 } }
     /// what clouds are cut from; until it is there none are drawn
     pub fn cut(&mut self, g: &Gpu, n: &Noise) {
         let d = &g.device;
@@ -95,31 +109,33 @@ impl Clouding {
         // (how far outside a heap one is comes as a number below nothing)
         let halves: Vec<u16> = n.field.iter().map(|v| half(v.abs()) | if *v < 0.0 { 0x8000 } else { 0 }).collect();
         g.queue.write_texture(field.as_image_copy(), bytes(&halves), wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(512 * 8), rows_per_image: None }, field.size());
-        self.keep(d, [shape, detail, field.create_view(&Default::default())], n.levels.clone());
+        (self.noise, self.cuts) = (Some((n.levels.clone(), [shape, detail, field.create_view(&Default::default())])), self.cuts + 1);
     }
-    fn keep(&mut self, d: &wgpu::Device, v: [TextureView; 3], levels: Vec<f32>) {
+    fn group(&self, d: &wgpu::Device, storms: &wgpu::Texture, v: &[TextureView; 3]) -> wgpu::BindGroup {
         let view = |binding, v| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) };
-        let group = d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("clouds"), layout: &self.one, entries: &[wgpu::BindGroupEntry { binding: 0, resource: self.told.as_entire_binding() }, view(1, &v[0]), view(2, &v[1]), view(3, &v[2]), view(4, &self.storms.create_view(&Default::default())), wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&self.tiled) }] });
-        self.noise = Some((group, levels, v));
+        d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("clouds"), layout: &self.one, entries: &[wgpu::BindGroupEntry { binding: 0, resource: self.told.as_entire_binding() }, view(1, &v[0]), view(2, &v[1]), view(3, &v[2]), view(4, &storms.create_view(&Default::default())), wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&self.tiled) }] })
     }
     /// cut from the same as another's
-    pub fn like(mut self, d: &wgpu::Device, o: &Self) -> Self { if let Some((_, l, v)) = &o.noise { self.keep(d, v.clone(), l.clone()) } self }
+    pub fn like(mut self, o: &Self) -> Self { (self.noise, self.cuts) = (o.noise.clone(), o.cuts); self }
     /// Makes room for a picture of this size; true when what the others read is another now.
-    pub fn size(&mut self, g: &Gpu, size: [u32; 2]) -> bool {
+    pub fn size(&self, g: &Gpu, a: &mut Above, size: [u32; 2]) -> bool {
         let want = size.map(|v| v.div_ceil(4).max(1) * 2);
-        if self.p.size == want { return false }
-        self.p = pictures(&g.device, &self.two, &self.told, want);
-        self.last = None;
+        if a.p.size == want { return false }
+        a.p = pictures(&g.device, &self.two, &self.told, want);
+        a.last = None;
         true
     }
     /// The weather over the eye at a moment, by a running clock. The air moves by it, wrapped where the noise repeats.
-    pub fn tick(&mut self, g: &Gpu, c: Option<&Clouds>, eye: &Eye, seconds: f64) -> Seen {
-        self.on = c.is_some() && self.noise.is_some();
-        let (Some(c), Some((_, levels, _))) = (c, &self.noise) else { return Seen::default() };
+    pub fn tick(&mut self, g: &Gpu, a: &mut Above, c: Option<&Clouds>, eye: &Eye, seconds: f64) -> Seen {
+        a.on = c.is_some() && self.noise.is_some();
+        let (Some(c), Some((levels, _))) = (c, &self.noise) else { return Seen::default() };
         let dt = self.clock.map_or(0.0, |was| (seconds - was).clamp(0.0, 1.0));
         self.clock = Some(seconds);
+        // (all views see the same air, which goes on once for them all; how far it went since a view last looked is that view's own)
+        let since = a.clock.map_or(0.0, |was| (seconds - was).clamp(0.0, 1.0));
+        a.clock = Some(seconds);
         for i in 0..2 {
-            self.moved[i] += c.speed[0][i] * dt;
+            a.moved[i] += c.speed[0][i] * since;
             self.wind[i] = (self.wind[i] + c.speed[0][i] * dt) % FIELD_M;
             self.mid[i] = (self.mid[i] + c.speed[1][i] * dt) % FIELD_M;
         }
@@ -132,8 +148,8 @@ impl Clouding {
         t.layers = c.layers;
         // how far inside a heap the map must say, for this much cover
         let i = c.layers[0][2] * 64.0;
-        let a = (i as usize).min(63);
-        let line = levels[a] + (levels[a + 1] - levels[a]) * (i - a as f32);
+        let k = (i as usize).min(63);
+        let line = levels[k] + (levels[k + 1] - levels[k]) * (i - k as f32);
         let f = |a: [f64; 2]| a.map(|v| v as f32);
         let ([wx, wz], [mx, mz]) = (f(self.wind), f(self.mid));
         t.wind = [wx, wz, c.lean[0], c.lean[1]];
@@ -144,13 +160,13 @@ impl Clouding {
         (t.lamp, t.sun, t.sky, t.bounce, t.flash) = (c.lamp, c.sun, c.sky, c.bounce, c.flash);
         t.storm_at[3] = 0.0;
         if let Some(s) = &c.storm {
-            if self.storm_stamp != s.stamp { self.storm_stamp = s.stamp; g.queue.write_texture(self.storms.as_image_copy(), &s.map, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(STORM.0 * 4), rows_per_image: None }, self.storms.size()); }
+            if a.storm_stamp != s.stamp { a.storm_stamp = s.stamp; g.queue.write_texture(a.storms.as_image_copy(), &s.map, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(STORM.0 * 4), rows_per_image: None }, a.storms.size()); }
             t.storm_at = [s.at[0] as f32, s.at[1] as f32, (1.0 / STORM.1) as f32, 1.0];
             t.storm = [s.base, s.top + 100.0, f32::from(u8::from(s.wet)), 0.0];
             t.fall = s.fall; t.fall[3] *= self.march.shafts as f32;
         }
         (self.lowest, self.floor) = (c.lowest, c.floor);
-        let Some((at, wind)) = self.shown else { return Seen::default() };
+        let Some((at, wind)) = a.shown else { return Seen::default() };
         // the shade is carried by the wind until the next is whole; the wind's offset starts over where the noise repeats
         let over = |v: f64| v - FIELD_M * (v / FIELD_M).round();
         let l = c.lamp.map(f64::from);
@@ -159,46 +175,48 @@ impl Clouding {
         let aloft = eye.eye[1] - c.floor > self.lowest - 100.0 || c.storm.as_ref().is_some_and(|s| s.wet);
         [[(at[0] + over(self.wind[0] - wind[0])) as f32, (at[1] + over(self.wind[1] - wind[1])) as f32, c.floor as f32, 1.0], [(l[0] / low) as f32, (l[2] / low) as f32, f32::from(u8::from(aloft)), 0.0]]
     }
-    /// Draws them, before all that reads them; `clip`: as `Kit::tell` gave it back.
-    pub fn draw(&mut self, g: &Gpu, k: &Kit, eye: &Eye, clip: [f32; 16], mut time: Option<wgpu::RenderPassTimestampWrites>) {
-        if !self.on { return }
-        let Some((group, ..)) = &self.noise else { return };
+    /// Draws them, before all that reads them; `plain`: of the view's `Reads`; `clip`: as `Kit::tell` gave it back.
+    pub fn draw(&mut self, g: &Gpu, plain: &wgpu::BindGroup, a: &mut Above, eye: &Eye, clip: [f32; 16], mut time: Option<wgpu::RenderPassTimestampWrites>) {
+        if !a.on { return }
+        let Some((_, noise)) = &self.noise else { return };
+        if a.group.as_ref().is_none_or(|g| g.0 != self.cuts) { a.group = Some((self.cuts, self.group(&g.device, &a.storms, noise))) }
+        let group = &a.group.as_ref().unwrap().1;
         // a jump leaves nothing worth keeping
-        let jumped = self.last.as_ref().is_none_or(|(_, e)| (0..3).map(|i| (e[i] - eye.eye[i]).powi(2)).sum::<f64>() > 400.0 * 400.0);
-        let all = self.strip.is_none() || jumped;
-        self.frame = (self.frame + 1) % 4096;
-        if all { self.band = 0 }
-        if self.band == 0 { (self.rough_wind, self.rough_at) = (self.wind, [eye.eye[0], eye.eye[2]]) }
+        let jumped = a.last.as_ref().is_none_or(|(_, e)| (0..3).map(|i| (e[i] - eye.eye[i]).powi(2)).sum::<f64>() > 400.0 * 400.0);
+        let all = a.strip.is_none() || jumped;
+        a.frame = (a.frame + 1) % 4096;
+        if all { a.band = 0 }
+        if a.band == 0 { (a.rough_wind, a.rough_at) = (self.wind, [eye.eye[0], eye.eye[2]]) }
         let t = &mut self.t;
-        let o = ORDER[self.frame as usize % 4];
-        t.offset = [o[0], o[1], self.p.size[0] as f32, self.p.size[1] as f32];
-        t.count = [self.frame as f32, self.march.steps as f32, self.march.toward as f32, f32::from(u8::from(!jumped))];
-        if let Some((m, _)) = &self.last { t.before = *m }
-        t.moved = [self.moved[0] as f32, self.moved[1] as f32, 0.0, 0.0];
-        t.shade_at = [self.rough_at[0] as f32, self.rough_at[1] as f32, self.rough_wind[0] as f32, self.rough_wind[1] as f32];
+        let o = ORDER[a.frame as usize % 4];
+        t.offset = [o[0], o[1], a.p.size[0] as f32, a.p.size[1] as f32];
+        t.count = [a.frame as f32, self.march.steps as f32, self.march.toward as f32, f32::from(u8::from(!jumped))];
+        if let Some((m, _)) = &a.last { t.before = *m }
+        t.moved = [a.moved[0] as f32, a.moved[1] as f32, 0.0, 0.0];
+        t.shade_at = [a.rough_at[0] as f32, a.rough_at[1] as f32, a.rough_wind[0] as f32, a.rough_wind[1] as f32];
         g.queue.write_buffer(&self.told, 0, bytes(&[*t]));
-        (self.last, self.moved) = (Some((clip, eye.eye)), [0.0; 2]);
+        (a.last, a.moved) = (Some((clip, eye.eye)), [0.0; 2]);
         let mut e = g.device.create_command_encoder(&Default::default());
         let mut pass = |to: &[&TextureView], keep: bool, pipe: &wgpu::RenderPipeline, own: &wgpu::BindGroup, part: Option<[u32; 4]>| {
-            let to: Vec<_> = to.iter().map(|v| { let mut a = whole(v); if keep { a.ops.load = wgpu::LoadOp::Load } else { a.ops.load = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT) } Some(a) }).collect();
+            let to: Vec<_> = to.iter().map(|v| { let mut c = whole(v); if keep { c.ops.load = wgpu::LoadOp::Load } else { c.ops.load = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT) } Some(c) }).collect();
             let mut r = e.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("clouds"), timestamp_writes: time.take(), color_attachments: &to, ..Default::default() });
-            r.set_bind_group(0, &k.plain, &[]);
+            r.set_bind_group(0, plain, &[]);
             r.set_bind_group(1, own, &[]);
             r.set_pipeline(pipe);
             if let Some([x, y, w, h]) = part { r.set_scissor_rect(x, y, w, h) }
             r.draw(0..3, 0..1);
         };
-        pass(&[&self.p.traced, &self.p.far], false, &self.trace, group, None);
-        pass(&[&self.p.spare.create_view(&Default::default())], false, &self.resolve, &self.p.resolve, None);
+        pass(&[&a.p.traced, &a.p.far], false, &self.trace, group, None);
+        pass(&[&a.p.spare.create_view(&Default::default())], false, &self.resolve, &a.p.resolve, None);
         let deep = SHADE / BANDS;
-        pass(&[&self.rough], !all, &self.shade, group, (!all).then(|| [0, self.band * deep, SHADE, deep]));
-        self.band = if all { 0 } else { (self.band + 1) % BANDS };
-        if self.band == 0 { pass(&[&self.shaded], false, &self.soften, &self.rough_group, None); self.shown = Some((self.rough_at, self.rough_wind)) }
-        let strip = self.strip.map_or(0, |s| (s + 1) % STRIPS);
-        self.strip = Some(strip);
+        pass(&[&a.rough], !all, &self.shade, group, (!all).then(|| [0, a.band * deep, SHADE, deep]));
+        a.band = if all { 0 } else { (a.band + 1) % BANDS };
+        if a.band == 0 { pass(&[&a.shaded], false, &self.soften, &a.rough_group, None); a.shown = Some((a.rough_at, a.rough_wind)) }
+        let strip = a.strip.map_or(0, |s| (s + 1) % STRIPS);
+        a.strip = Some(strip);
         let wide = AROUND[0] / STRIPS;
-        pass(&[&self.around], !all, &self.round, group, (!all).then(|| [strip * wide, 0, wide, AROUND[1]]));
-        e.copy_texture_to_texture(self.p.spare.as_image_copy(), self.p.kept.as_image_copy(), self.p.kept.size());
+        pass(&[&a.around], !all, &self.round, group, (!all).then(|| [strip * wide, 0, wide, AROUND[1]]));
+        e.copy_texture_to_texture(a.p.spare.as_image_copy(), a.p.kept.as_image_copy(), a.p.kept.size());
         g.queue.submit([e.finish()]);
     }
 }

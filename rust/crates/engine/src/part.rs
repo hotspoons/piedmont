@@ -51,7 +51,7 @@ impl Footways {
 }
 /// A shop or an office that has a name, by the point the map has it at. In the web game's frame: east and NORTH. `trade`: whoever passes is meant to come in
 #[derive(Clone, Debug)]
-pub struct Poi { pub at: P, pub name: String, pub trade: bool }
+pub struct Poi { pub at: P, pub name: String, pub trade: bool, /** as the map says it: shop=bakery */ pub kind: String }
 /// is this kind of place one with a board over its window?
 pub fn trade(kind: &str) -> bool {
     const TRADES: [&str; 18] = ["restaurant", "cafe", "fast_food", "bar", "pub", "bank", "pharmacy", "ice_cream", "cinema", "theatre", "clinic", "dentist", "doctors", "post_office", "library", "nightclub", "veterinary", "childcare"];
@@ -61,7 +61,7 @@ pub fn trade(kind: &str) -> bool {
 fn poi(b: &Value) -> Option<Poi> {
     let (kind, name) = (b["kind"].as_str()?, b["name"].as_str().filter(|n| !n.is_empty())?);
     let office = kind.starts_with("office=") || ["school", "college", "university", "courthouse", "townhall", "police", "fire_station"].iter().any(|k| kind.strip_prefix("amenity=").is_some_and(|a| a.starts_with(k)));
-    (trade(kind) || office).then(|| Poi { at: [n(&b["x"]), n(&b["y"])], name: name.into(), trade: trade(kind) })
+    (trade(kind) || office).then(|| Poi { at: [n(&b["x"]), n(&b["y"])], name: name.into(), trade: trade(kind), kind: kind.into() })
 }
 fn n(v: &Value) -> f64 { v.as_f64().unwrap_or(0.0) }
 fn points(v: &Value) -> Vec<P> { v.as_array().into_iter().flatten().map(|c| [n(&c[0]), -n(&c[1])]).collect() }
@@ -75,7 +75,7 @@ const KINDS: &[(&str, bool, &[&str])] = &[
     ("intersections", false, &["list"]),
     ("driveways", true, &["service", "width_m", "coords"]), ("stubs", true, &["service", "width_m", "coords"]), ("sidewalks", true, TRAIL),
     ("landuse", true, &["class", "crop", "ring"]), ("parking", true, &["kind", "surface", "ring", "holes"]), ("trails", true, TRAIL), ("rail", true, TRAIL), ("water", false, &["lines", "areas"]), ("power", false, &["lines", "supports"]),
-    ("pois", true, &["kind", "name", "x", "y"]), ("street", true, &["kind", "x", "y", "tags"]), ("barriers", true, &["kind", "height_m", "material", "coords"]), ("signals", true, &["masts", "signs"]),
+    ("pois", false, &["kind", "name", "x", "y"]), ("street", true, &["kind", "x", "y", "tags"]), ("barriers", true, &["kind", "height_m", "material", "coords"]), ("signals", true, &["masts", "signs"]),
 ];
 const TRAIL: &[&str] = &["kind", "width_m", "marked", "surface", "trailblazed", "coords"];
 /// what is asked of a building's tags anywhere

@@ -18,9 +18,9 @@ pub fn tree(r: f64, hard: f64) -> f64 { 38.7 * (r * 200.0).powf(2.31) * hard / S
 piedmont_tune::knobs! {
     /// what a crash does
     pub struct Crash "crash", "Crashes" in "arms" {
-        strong: "Poles and trees hold", "x", [0.1, 10.0, 0.1], 1.0, "How much it takes to break them, against what they are made of.";
-        over: "Goes over from", "m/s", [5.0, 60.0, 1.0], 13.0, "Straight at something that stands fast: faster than this a vehicle goes over it end over end.";
-        deep: "Dents are deep", "x", [0.0, 4.0, 0.05], 1.0, "How far a car is pressed in where it is hit. Never more than 35 cm.";
+        strong: "Pole and tree strength", "x", [0.1, 10.0, 0.1], 1.0, "Force needed to break them, relative to what they are made of.";
+        over: "Flip speed", "m/s", [5.0, 60.0, 1.0], 13.0, "Hitting something solid head-on faster than this flips the vehicle.";
+        deep: "Dent depth", "x", [0.0, 4.0, 0.05], 1.0, "How far bodywork is pushed in where it is hit. Never more than 35 cm.";
     }
 }
 /// loose pieces at a time, and m from the player that they are let go: as far as they are seen from the air

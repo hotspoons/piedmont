@@ -2,7 +2,7 @@
 //! the menu opens it; the arrows, a pad's cross or the mouse work it, and everything else still drives. It knows none of
 //! the numbers: the host hands it the owners for every picture (`turn`), and whoever is not there has no rows. Only what
 //! was moved is kept, by name; a name that nobody has any more is let lie.
-use crate::menu::{dot, line, Act, Line, ARROW, STEP};
+use crate::{menu::Act, style::{self, thin, unit, Kind, Sheet, BESIDE, BROW, LEG, THIN}};
 use piedmont_engine::input::Pad;
 use piedmont_tune::{Row, Tuned};
 use serde_json::{json, Value};
@@ -23,14 +23,9 @@ impl Tuning {
 struct Shelf { id: &'static str, title: &'static str, rows: &'static [Row], now: Vec<f64>, base: Vec<f64>, presets: &'static [(&'static str, &'static [f64])], says: Vec<String> }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Item { Find, Only, Load, Keep, Forget, Clear, Shelf(usize), Set(usize), Row(usize, usize), Say(usize, usize) }
-/// In units of `dot`: how wide it is, where the bars or the choices begin, how long a bar is and where the numbers are.
-const WIDE: f32 = 316.0;
-const AT: f32 = 128.0;
-const LONG: f32 = 120.0;
-const NUMBER: f32 = 256.0;
-/// lines over the list and under it
-const HEAD: usize = 2;
-const FOOT: usize = 4;
+/// in points: how wide it is where there is room, and how wide the arrows of a choice are
+const WIDE: f32 = 440.0;
+const ARROW: f32 = 30.0;
 /// a step that is held for so many goes three at a time
 const RUN: u32 = 12;
 #[derive(Default)]
@@ -194,25 +189,26 @@ impl Tuner {
     /// The mouse, 0 to 1 across and down the picture, and whether it was pressed just now: is it over this, and is something to be kept.
     pub(crate) fn point(&mut self, t: &mut Tuning, [x, y]: [f64; 2], size: [u32; 2], pressed: bool) -> (bool, bool) {
         if !self.open { return (false, false) }
-        let (b, d) = (self.place(size), dot(size));
-        let (x, y) = ((x as f32 * size[0] as f32 - b[0]) / d, (y as f32 * size[1] as f32 - b[1]) / d);
+        let (b, d, to) = (self.place(size), unit(size), [x, y]);
+        let (x, y) = (x as f32 * size[0] as f32 / d - b[0], y as f32 * size[1] as f32 / d - b[1]);
+        let (from, long) = thin(b[2]);
         if let Some((i, k)) = self.bar {
             // (its owner may have gone)
             let Some(r) = self.shelves.get(i).and_then(|s| s.rows.get(k)) else { self.bar = None; return (true, false) };
             let [least, most, _] = r.range;
-            self.put(t, i, k, least + (most - least) * f64::from(((x - AT) / LONG).clamp(0.0, 1.0)));
+            self.put(t, i, k, least + (most - least) * f64::from(((x - from) / long).clamp(0.0, 1.0)));
             return (true, false)
         }
-        if !(-12.0..=WIDE + 12.0).contains(&x) || !(-10.0..=b[3] / d + 6.0).contains(&y) { return (false, false) }
-        let (i, items) = ((y / STEP).floor() - HEAD as f32, self.items());
+        if !(0.0..=b[2]).contains(&x) || !(0.0..=b[3]).contains(&y) { return (false, false) }
+        let (i, items) = (((y - BROW) / THIN).floor(), self.items());
         if i < 0.0 || i as usize >= self.room || self.from + i as usize >= items.len() { return (true, false) }
-        let to = self.from + i as usize;
-        if to != self.at { (self.at, self.set) = (to, 0) }
+        let row = self.from + i as usize;
+        if row != self.at { (self.at, self.set) = (row, 0) }
         if !pressed { return (true, false) }
         self.run = 0;
-        let arrow = if (AT - 4.0..AT + ARROW).contains(&x) { Some(Act::Left) } else if x > WIDE - 1.5 * ARROW { Some(Act::Right) } else { None };
-        (true, match items[to] {
-            Item::Row(i, k) if !self.shelves[i].rows[k].switch() => { if (AT - 4.0..=AT + LONG + 4.0).contains(&x) { self.bar = Some((i, k)); return self.point(t, [f64::from(x * d + b[0]) / f64::from(size[0]), 0.0], size, false) } false }
+        let arrow = if (from..from + ARROW).contains(&x) { Some(Act::Left) } else if x > b[2] - BESIDE - ARROW { Some(Act::Right) } else { None };
+        (true, match items[row] {
+            Item::Row(i, k) if !self.shelves[i].rows[k].switch() => { if (from - 6.0..=from + long + 6.0).contains(&x) { self.bar = Some((i, k)); return self.point(t, to, size, false) } false }
             Item::Load | Item::Set(_) => self.act(t, arrow.unwrap_or(Act::Take)),
             _ => self.act(t, Act::Take),
         })
@@ -225,52 +221,45 @@ impl Tuner {
         self.from = (self.from as f64 + by.signum() * (room / 3).max(1) as f64).clamp(0.0, n.saturating_sub(room) as f64) as usize;
         self.at = self.at.clamp(self.from, (self.from + room - 1).min(n - 1))
     }
-    /// its top left corner and its size, in dots of the picture
+    /// its top left corner and its size, in points
     pub(crate) fn place(&mut self, size: [u32; 2]) -> [f32; 4] { let (r, room) = self.lay(size); self.room = room; r }
     fn lay(&self, size: [u32; 2]) -> ([f32; 4], usize) {
-        let d = dot(size);
-        let room = ((size[1] as f32 / (STEP * d)) as usize).saturating_sub(HEAD + FOOT + 3).clamp(3, 40).min(self.items().len());
-        ([18.0 * d, 16.0 * d, WIDE * d, (HEAD + room + FOOT) as f32 * STEP * d].map(f32::floor), room)
+        let [w, h] = size.map(|v| v as f32 / unit(size));
+        let wide = WIDE.min(w - 16.0);
+        // (what one drives and how fast stands under it, where there is the height)
+        let room = (((h - if h < 600.0 { 24.0 } else { 122.0 } - BROW - LEG) / THIN).max(3.0) as usize).min(40).min(self.items().len());
+        ([20.0f32.min((w - wide) / 2.0), 12.0, wide, BROW + room as f32 * THIN + LEG], room)
     }
-    /// what it looks like: its place, and its lines
-    pub(crate) fn sheet(&self, t: &Tuning, size: [u32; 2]) -> ([f32; 4], Vec<Line>) {
+    /// what it looks like: its place, and what is on it
+    pub(crate) fn sheet(&self, t: &Tuning, size: [u32; 2]) -> ([f32; 4], Sheet) {
         let (place, room) = self.lay(size);
         let items = self.items();
+        let over = self.from.min(items.len().saturating_sub(room));
         let moved = |s: &Shelf| s.rows.iter().filter(|r| t.moved.contains_key(&key(s.id, r))).count();
-        let choice = |name: &str, is: String| Line { cells: vec![(0.0, name.into()), (AT, "‹".into()), (AT + ARROW, is), (WIDE - ARROW * 0.6, "›".into())], ..Line::default() };
-        let mut v = vec![Line { cells: vec![(0.0, "Tuning".into()), (AT, match t.moved.len() { 0 => "all as it came".into(), n => format!("{n} moved") })], head: true, ..Line::default() }, line("")];
-        for (i, item) in items.iter().enumerate().skip(self.from.min(items.len().saturating_sub(room))).take(room) {
-            let l = match *item {
-                Item::Load => choice("Preset", t.presets.keys().nth(self.preset).cloned().unwrap_or("none yet".into())),
-                Item::Find => Line { cells: vec![(0.0, "Look for".into()), (AT, match (self.typing, self.find.is_empty()) { (true, _) => format!("{}|", self.find), (_, true) => "anything".into(), _ => self.find.clone() })], ..Line::default() },
-                Item::Only => Line { cells: vec![(0.0, "Show".into()), (AT, if self.only { "what was moved" } else { "all" }.into())], ..Line::default() },
-                Item::Keep => line("Keep all that is moved as a preset"), Item::Forget => line("Forget that preset"), Item::Clear => line("All as it came"),
-                Item::Shelf(i) => { let s = &self.shelves[i]; Line { cells: vec![(0.0, format!("{} {}", if self.out == Some(s.id) { "–" } else { "+" }, s.title)), (NUMBER, match moved(s) { 0 => String::new(), n => format!("{n} moved") })], ..Line::default() } }
-                Item::Set(i) => choice("   Set", self.shelves[i].presets[self.set.min(self.shelves[i].presets.len() - 1)].0.into()),
-                Item::Row(i, k) => {
-                    let s = &self.shelves[i];
-                    let (r, v) = (&s.rows[k], s.now[k]);
-                    let [least, most, _] = r.range;
-                    Line { cells: vec![(0.0, format!("{} {}", if t.moved.contains_key(&key(s.id, r)) { "•" } else { "  " }, r.name)), (NUMBER, number(r, v))], bar: (!r.switch()).then_some((AT, ((v - least) / (most - least)).clamp(0.0, 1.0) as f32)), ..Line::default() }
-                }
-                Item::Say(i, k) => line(format!("   {}", self.shelves[i].says[k])),
-            };
-            v.push(Line { on: i == self.at, ..l })
-        }
+        let row = |name: &str, kind: Kind| style::Item { name: name.into(), kind, ..Default::default() };
+        let many = |n: usize| if n == 0 { String::new() } else { format!("{n} changed") };
+        let rows = items.iter().skip(over).take(room).map(|item| match *item {
+            Item::Load => row("Preset", Kind::Step(t.presets.keys().nth(self.preset).cloned().unwrap_or("None saved".into()))),
+            Item::Find => row("Search", Kind::Field { says: self.find.clone(), typing: self.typing }),
+            Item::Only => row("Show", Kind::Choice { of: vec!["All".into(), "Changed".into()], at: usize::from(self.only) }),
+            Item::Keep => row("Save changes as a preset", Kind::Act), Item::Forget => row("Delete this preset", Kind::Act), Item::Clear => row("Reset all to defaults", Kind::Act),
+            Item::Shelf(i) => { let s = &self.shelves[i]; style::Item { value: many(moved(s)), ..row(s.title, Kind::Fold(self.narrow() || self.out == Some(s.id))) } }
+            Item::Set(i) => row("Built-in preset", Kind::Step(self.shelves[i].presets[self.set.min(self.shelves[i].presets.len() - 1)].0.into())),
+            Item::Row(i, k) => {
+                let s = &self.shelves[i];
+                let (r, v) = (&s.rows[k], s.now[k]);
+                let [least, most, _] = r.range;
+                style::Item { moved: t.moved.contains_key(&key(s.id, r)), ..row(r.name, if r.switch() { Kind::Switch(v > 0.5) } else { Kind::Slide { part: ((v - least) / (most - least)) as f32, says: number(r, v) } }) }
+            }
+            Item::Say(i, k) => row(&self.shelves[i].says[k], Kind::Info(String::new())),
+        }).collect();
         let help = match items[self.at.min(items.len() - 1)] {
-            Item::Find => [if self.typing { "Type a word of it. Enter: done. Escape: all again." } else { "Enter, or /: type a word. Left: all again." }.to_string(), String::new()], Item::Only => ["All numbers, or those that are not as they came.".into(), String::new()],
-            Item::Load => ["Left and right: another. Enter, A: what is moved is what it says.".to_string(), String::new()], Item::Keep => ["It gets a number for a name.".into(), String::new()], Item::Forget => ["What is moved stays as it is.".into(), String::new()], Item::Clear => ["Presets stay.".into(), String::new()],
-            Item::Shelf(_) | Item::Say(..) => ["Enter, A: open or shut it".into(), String::new()], Item::Set(_) => ["Enter, A: all of its numbers at once".into(), String::new()],
-            Item::Row(i, k) => { let (s, r) = (&self.shelves[i], &self.shelves[i].rows[k]); [r.help.into(), if r.switch() { format!("Comes {}", number(r, s.base[k])) } else { format!("{} to {}, comes with {}. Enter, A: that again", number(r, r.range[0]), number(r, r.range[1]), number(r, s.base[k])) }] }
+            Item::Find => [if self.typing { "Type part of a name. Enter: done. Escape: clear." } else { "Enter or /: type to search. Left: clear." }.to_string(), String::new()], Item::Only => ["All settings, or only those you changed.".into(), String::new()],
+            Item::Load => ["Left and right: pick one. Enter or A: load it.".to_string(), String::new()], Item::Keep => ["Saves it under the next free number.".into(), String::new()], Item::Forget => ["Your current changes stay.".into(), String::new()], Item::Clear => ["Saved presets are kept.".into(), String::new()],
+            Item::Shelf(_) | Item::Say(..) => ["Enter or A: open or close".into(), String::new()], Item::Set(_) => ["Left and right: pick one. Enter or A: apply it to this group.".into(), String::new()],
+            Item::Row(i, k) => { let (s, r) = (&self.shelves[i], &self.shelves[i].rows[k]); [r.help.into(), if r.switch() { format!("Default: {}", number(r, s.base[k])) } else { format!("{} to {}, default {}. Enter or A: reset", number(r, r.range[0]), number(r, r.range[1]), number(r, s.base[k])) }] }
         };
-        // (a long one goes on in the next line)
-        let mut lines = vec![line("")];
-        let cut = if help[0].chars().count() > 66 { help[0][..help[0].char_indices().nth(66).map_or(0, |c| c.0)].rfind(' ') } else { None };
-        match cut { Some(c) => lines.extend([line(&help[0][..c]), line(help[0][c..].trim())]), None => lines.push(line(&help[0][..])) }
-        lines.push(line(&help[1][..]));
-        lines.truncate(FOOT);
-        v.extend(lines);
-        (place, v)
+        (place, Sheet { title: "Tuning panel".into(), value: if t.moved.is_empty() { "Defaults".into() } else { many(t.moved.len()) }, rows, on: self.at.checked_sub(over).filter(|i| *i < room), over, all: items.len(), help })
     }
 }
 
@@ -282,8 +271,9 @@ mod tests {
     const SIZE: [u32; 2] = [1280, 720];
     /// one picture of a game with a menu
     fn picture(m: &mut Menu, w: &mut World, sun: &mut Sun) { m.turn(&mut |f| { sun.tuned(&w.numbers(), f); w.tuned(f) }); sun.told(w.numbers()) }
-    fn at(m: &Menu, name: &str) -> usize { m.tuner.sheet(&m.now.tuning, SIZE).1.iter().position(|l| l.cells[0].1.trim_start_matches(['•', ' ', '+', '–']) == name).unwrap_or_else(|| panic!("no line {name}")) - HEAD + m.tuner.from }
-    fn go(m: &mut Menu, w: &mut World, name: &str) { m.tuner.place(SIZE); for _ in 0..200 { let i = m.tuner.at; if m.tuner.sheet(&m.now.tuning, SIZE).1.iter().any(|l| l.on && l.cells[0].1.contains(name)) { return } m.key(w, "ArrowDown", false); assert_ne!(i, m.tuner.at) } panic!("no {name}") }
+    fn at(m: &Menu, name: &str) -> usize { m.tuner.sheet(&m.now.tuning, SIZE).1.rows.iter().position(|l| l.name == name).unwrap_or_else(|| panic!("no line {name}")) + m.tuner.from }
+    fn hand(m: &Menu) -> String { let s = m.tuner.sheet(&m.now.tuning, SIZE).1; s.on.map_or(String::new(), |i| s.rows[i].name.clone()) }
+    fn go(m: &mut Menu, w: &mut World, name: &str) { m.tuner.place(SIZE); for _ in 0..200 { let i = m.tuner.at; if hand(m).contains(name) { return } m.key(w, "ArrowDown", false); assert_ne!(i, m.tuner.at) } panic!("no {name}") }
     #[test]
     fn the_keys_turn_a_number_and_it_is_kept() {
         let (mut w, mut m, mut sun) = (World::default(), Menu::new(Settings::default(), true), Sun::default());
@@ -291,7 +281,7 @@ mod tests {
         picture(&mut m, &mut w, &mut sun);
         // (who drives goes on driving)
         assert!(!m.key(&mut w, "KeyW", false));
-        go(&mut m, &mut w, "Light and picture");
+        go(&mut m, &mut w, "Lighting and color");
         assert!(m.key(&mut w, "Enter", false));
         go(&mut m, &mut w, "Exposure");
         m.key(&mut w, "ArrowRight", false); m.key(&mut w, "ArrowRight", false);
@@ -310,7 +300,7 @@ mod tests {
         assert!((sun.film.exposure - 1.45).abs() < 1e-9);
         m.key(&mut w, "F6", false);
         picture(&mut m, &mut w, &mut sun);
-        go(&mut m, &mut w, "All as it came");
+        go(&mut m, &mut w, "Reset all");
         m.key(&mut w, "Enter", false);
         picture(&mut m, &mut w, &mut sun);
         assert!(sun.film == Default::default() && m.now.tuning.moved.is_empty());
@@ -323,7 +313,7 @@ mod tests {
         assert!(sun.film.exposure == 2.0 && sun.film.contrast == 1.4);
         m.key(&mut w, "F6", false);
         picture(&mut m, &mut w, &mut sun);
-        go(&mut m, &mut w, "Keep all");
+        go(&mut m, &mut w, "Save changes");
         m.key(&mut w, "Enter", false);
         assert_eq!(m.now.tuning.presets.keys().collect::<Vec<_>>(), ["Dusk", "Preset 1"]);
         m.key(&mut w, "ArrowUp", false); m.key(&mut w, "ArrowLeft", false); m.key(&mut w, "Enter", false);
@@ -332,7 +322,7 @@ mod tests {
         m.key(&mut w, "ArrowRight", false); m.key(&mut w, "Enter", false);
         picture(&mut m, &mut w, &mut sun);
         assert!(sun.film.saturation == 1.2 && sun.film.exposure == 2.0);
-        go(&mut m, &mut w, "Forget");
+        go(&mut m, &mut w, "Delete");
         m.key(&mut w, "Enter", false);
         assert_eq!(m.now.tuning.presets.keys().collect::<Vec<_>>(), ["Dusk"]);
     }
@@ -363,7 +353,7 @@ mod tests {
         assert_eq!(names(&m), ["Gravity"]);
         m.key(&mut w, "Enter", false);
         assert!(!m.key(&mut w, "KeyW", false));
-        assert!(m.tuner.sheet(&m.now.tuning, SIZE).1.iter().any(|l| l.on && l.cells[0].1.contains("Gravity")));
+        assert_eq!(hand(&m), "Gravity");
         m.key(&mut w, "ArrowRight", false);
         m.key(&mut w, "Slash", false); m.key(&mut w, "Escape", false);
         picture(&mut m, &mut w, &mut sun);
@@ -380,13 +370,13 @@ mod tests {
         let (mut w, mut m, mut sun) = (World::default(), Menu::new(Settings::default(), true), Sun::default());
         m.key(&mut w, "F6", false);
         picture(&mut m, &mut w, &mut sun);
-        let on = |m: &Menu, i: usize, x: f32| { let (b, d) = (m.tuner.lay(SIZE).0, dot(SIZE)); [f64::from((b[0] + x * d) / 1280.0), f64::from((b[1] + ((i - m.tuner.from + HEAD) as f32 + 0.5) * STEP * d) / 720.0)] };
-        let i = at(&m, "Light and picture");
+        let on = |m: &Menu, i: usize, x: f32| { let b = m.tuner.lay(SIZE).0; [f64::from((b[0] + x) / 1280.0), f64::from((b[1] + BROW + ((i - m.tuner.from) as f32 + 0.5) * THIN) / 720.0)] };
+        let i = at(&m, "Lighting and color");
         assert!(!m.point(&mut w, [0.9, 0.5], SIZE, true));
         assert!(m.point(&mut w, on(&m, i, 20.0), SIZE, true));
         picture(&mut m, &mut w, &mut sun);
-        let i = at(&m, "Colour");
-        m.point(&mut w, on(&m, i, AT + LONG / 2.0), SIZE, true);
+        let i = at(&m, "Saturation");
+        m.point(&mut w, on(&m, i, thin(WIDE).0 + thin(WIDE).1 / 2.0), SIZE, true);
         picture(&mut m, &mut w, &mut sun);
         assert!((sun.film.saturation - 1.25).abs() < 0.051 && !m.changed, "{}", sun.film.saturation);
         // pulled past its end, and off its line
@@ -394,7 +384,7 @@ mod tests {
         m.let_go();
         picture(&mut m, &mut w, &mut sun);
         assert!(sun.film.saturation == 2.5 && m.changed);
-        m.point(&mut w, on(&m, i, AT), SIZE, false);
+        m.point(&mut w, on(&m, i, thin(WIDE).0), SIZE, false);
         picture(&mut m, &mut w, &mut sun);
         assert_eq!(sun.film.saturation, 2.5);
         m.wheel(1.0);
@@ -405,7 +395,7 @@ mod tests {
         let (mut w, mut m, mut sun) = (World::default(), Menu::new(Settings::default(), true), Sun::default());
         let mut press = |m: &mut Menu, w: &mut World, i: usize| { let mut p = Pad { connected: true, ..Pad::default() }; (p.buttons[i], p.buttons[7], p.axes[0]) = (1.0, 0.8, 0.9); let had = m.pad(w, p, 0.016); p.buttons[i] = 0.0; m.pad(w, p, 0.016); picture(m, w, &mut sun); had };
         press(&mut m, &mut w, 9);
-        for _ in 0..30 { if m.lines(&w).iter().any(|l| l.on && l.cells[0].1 == "Tuning") { break } press(&mut m, &mut w, 13); }
+        for _ in 0..30 { { let f = m.face(&w); if f.nav[f.at].name == "Tuning panel" { break } } press(&mut m, &mut w, 13); }
         press(&mut m, &mut w, 0);
         assert!(m.tuner.open && !m.open && !w.paused);
         // (the menu keeps a pad to itself until it is let go of)

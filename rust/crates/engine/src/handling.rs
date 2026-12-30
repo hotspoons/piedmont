@@ -7,50 +7,50 @@ const fn row(key: &'static str, name: &'static str, unit: &'static str, range: [
 /// what the engine takes where a car's file has none of these
 fn usual(key: &str) -> Option<f64> { match key { "driveShare" => Some(0.33), "tractionFloor" => Some(0.25), "chassisFriction" => Some(0.4), _ => None } }
 const ROWS: &[Row] = &[
-    row("powerPerKg", "Push", "m/s²", [0.0, 60.0, 0.1], "How hard the engine pushes at a standstill, for each kilogram."),
-    row("topSpeed", "Runs out of revs at", "m/s", [5.0, 200.0, 1.0], "The push fades to nothing here. Air and grip may stop it sooner."),
-    row("brakePerKg", "Brakes", "m/s²", [0.0, 60.0, 0.5], "How hard they pull, for each kilogram."),
-    row("handbrakePerKg", "Handbrake", "m/s²", [0.0, 60.0, 0.5], "The same, on the rear wheels alone."),
-    row("reverse", "Reverse", "x", [0.0, 1.0, 0.02], "What the engine has backwards, against forwards."),
-    row("gripFront", "Grip in front", "", [0.1, 5.0, 0.02], "How well the front tyres hold. Less, and it runs wide."),
-    row("gripRear", "Grip behind", "", [0.1, 5.0, 0.02], "How well the rear tyres hold. Less, and the tail comes round."),
-    row("driveShare", "Drives in a slide", "x", [0.0, 1.0, 0.01], "The share of its grip a driven tyre keeps for pushing when all of it goes sideways."),
-    row("tractionFloor", "Drives when light", "x", [0.0, 1.0, 0.01], "A wheel that hardly touches pushes as if it had this share of its usual weight on it."),
-    row("chassisFriction", "Body scrapes", "", [0.0, 1.5, 0.05], "How hard the body holds on what it rubs along."),
-    row("sideStiffness", "Answers sideways", "", [0.0, 4.0, 0.05], "How sharply a tyre answers when it is pushed aside."),
-    row("offroadGrip", "Grip off the road", "x", [0.0, 1.5, 0.05], "What is left of it on grass and earth."),
-    row("steerMax", "Steering lock", "rad", [0.05, 1.2, 0.01], "How far the front wheels turn, standing."),
-    row("steerRate", "Steering speed", "rad/s", [0.2, 12.0, 0.1], "How quickly they get there."),
-    row("steerAtSpeed", "Lock at speed", "x", [0.0, 1.0, 0.02], "How much of it is left at top speed."),
-    row("steerFullSpeed", "All of it from", "m/s", [1.0, 40.0, 0.5], "Slower than this the car turns less than it is steered."),
-    row("counterSteer", "Helps catch a slide", "", [0.0, 1.0, 0.02], "How much of one the car steers against by itself."),
-    row("yawAssist", "Helps it turn", "", [0.0, 1.0, 0.02], "0: the tyres decide how it turns. 1: the wheel does."),
-    row("yawGripLimited", "No more than grip", "", [0.0, 1.0, 1.0], "That help is held to what the tyres could do: it runs wide and does not spin."),
-    row("driftHold", "Drift goes on", "x", [0.0, 1.0, 0.02], "What is left of sideways speed after a second on the handbrake."),
-    row("driftYaw", "Drift turns", "rad/s", [0.0, 5.0, 0.05], "How much faster it comes round on the handbrake."),
-    row("slideDecay", "A slide ends", "/s", [0.0, 8.0, 0.1], "How fast."),
-    row("suspensionRest", "Springs, length", "m", [0.05, 1.2, 0.01], "How long they are with nothing on them."),
-    row("suspensionTravel", "Springs, travel", "m", [0.0, 1.0, 0.01], "How far a wheel can go up and down."),
-    row("suspensionStiffness", "Springs, stiffness", "", [2.0, 300.0, 1.0], "How stiff they are."),
-    row("compression", "Damping, going in", "", [0.0, 20.0, 0.1], "Too little, and it bounces."),
-    row("relaxation", "Damping, coming out", "", [0.0, 20.0, 0.1], "How much it bounces afterwards."),
-    row("maxSuspensionForce", "Springs, most", "N", [5000.0, 500000.0, 1000.0], "What one corner can push with, over a kerb or after a jump."),
-    row("rollingPerKg", "Rolls to a stop", "m/s²", [0.0, 3.0, 0.05], "What holds it back at any speed."),
-    row("dragPerKg", "Air", "/m", [0.0, 0.01, 0.00005], "How hard the air holds it back; it grows with the square of the speed."),
-    row("downforcePerKg", "Downforce", "/m", [0.0, 0.02, 0.00005], "How hard the air presses it on the road."),
-    row("fanPerKg", "Fan", "m/s²", [0.0, 30.0, 0.5], "Pulls the car onto the road at any speed."),
-    row("fanRearBias", "Fan, how far back", "", [0.0, 1.0, 0.02], "0: it pulls at the middle. 1: at the rear wheels."),
-    row("airPitch", "In the air: nose", "rad/s²", [0.0, 5.0, 0.05], "How hard the driver can tip it."),
-    row("airRoll", "In the air: roll", "rad/s²", [0.0, 5.0, 0.05], "The same, about its length."),
-    row("airYaw", "In the air: turn", "rad/s²", [0.0, 3.0, 0.05], "The same, round and round."),
-    row("airDamping", "In the air: calms", "/s", [0.0, 5.0, 0.05], "How fast a tumble nobody asked for ends."),
-    row("rollResist", "Against rolling over", "", [0.0, 1.0, 0.02], "1 cannot be put on its roof."),
+    row("powerPerKg", "Acceleration", "m/s²", [0.0, 60.0, 0.1], "Engine push from a standstill, per kilogram."),
+    row("topSpeed", "Rev limit speed", "m/s", [5.0, 200.0, 1.0], "Engine push fades to nothing at this speed. Air and grip may stop the car sooner."),
+    row("brakePerKg", "Brakes", "m/s²", [0.0, 60.0, 0.5], "Braking force, per kilogram."),
+    row("handbrakePerKg", "Handbrake", "m/s²", [0.0, 60.0, 0.5], "Braking force on the rear wheels only."),
+    row("reverse", "Reverse power", "x", [0.0, 1.0, 0.02], "Relative to forward power."),
+    row("gripFront", "Front grip", "", [0.1, 5.0, 0.02], "Lower makes the car understeer."),
+    row("gripRear", "Rear grip", "", [0.1, 5.0, 0.02], "Lower makes the tail slide out."),
+    row("driveShare", "Traction while sliding", "x", [0.0, 1.0, 0.01], "Share of grip a driven tire keeps for pushing in a full slide."),
+    row("tractionFloor", "Minimum traction", "x", [0.0, 1.0, 0.01], "A wheel that barely touches the ground pushes as if it carried this share of its usual weight."),
+    row("chassisFriction", "Body friction", "", [0.0, 1.5, 0.05], "How hard the body drags on what it scrapes."),
+    row("sideStiffness", "Tire response", "", [0.0, 4.0, 0.05], "How sharply a tire reacts to sideways force."),
+    row("offroadGrip", "Off-road grip", "x", [0.0, 1.5, 0.05], "Grip left on grass and dirt."),
+    row("steerMax", "Steering angle", "rad", [0.05, 1.2, 0.01], "How far the front wheels turn at a standstill."),
+    row("steerRate", "Steering speed", "rad/s", [0.2, 12.0, 0.1], "How quickly the wheels turn."),
+    row("steerAtSpeed", "Steering at top speed", "x", [0.0, 1.0, 0.02], "Share of the steering angle left at top speed."),
+    row("steerFullSpeed", "Full steering from", "m/s", [1.0, 40.0, 0.5], "Below this speed the car turns less than it is steered."),
+    row("counterSteer", "Countersteer assist", "", [0.0, 1.0, 0.02], "How much the car corrects a slide by itself."),
+    row("yawAssist", "Turn assist", "", [0.0, 1.0, 0.02], "0: the tires decide how the car turns. 1: the steering wheel does."),
+    row("yawGripLimited", "Limit assist to grip", "", [0.0, 1.0, 1.0], "Turn assist never exceeds what the tires could do: the car understeers and does not spin."),
+    row("driftHold", "Drift hold", "x", [0.0, 1.0, 0.02], "Share of sideways speed left after a second on the handbrake."),
+    row("driftYaw", "Drift turn rate", "rad/s", [0.0, 5.0, 0.05], "How much faster the car rotates on the handbrake."),
+    row("slideDecay", "Slide recovery", "/s", [0.0, 8.0, 0.1], "How fast a slide ends."),
+    row("suspensionRest", "Suspension length", "m", [0.05, 1.2, 0.01], "Length with no weight on it."),
+    row("suspensionTravel", "Suspension travel", "m", [0.0, 1.0, 0.01], "How far a wheel can move up and down."),
+    row("suspensionStiffness", "Suspension stiffness", "", [2.0, 300.0, 1.0], "Higher is stiffer."),
+    row("compression", "Compression damping", "", [0.0, 20.0, 0.1], "Too low and the car bounces."),
+    row("relaxation", "Rebound damping", "", [0.0, 20.0, 0.1], "How much the car bounces afterward."),
+    row("maxSuspensionForce", "Maximum suspension force", "N", [5000.0, 500000.0, 1000.0], "The most one corner can push, over a curb or after a jump."),
+    row("rollingPerKg", "Rolling resistance", "m/s²", [0.0, 3.0, 0.05], "Slows the car at any speed."),
+    row("dragPerKg", "Air drag", "/m", [0.0, 0.01, 0.00005], "Grows with the square of the speed."),
+    row("downforcePerKg", "Downforce", "/m", [0.0, 0.02, 0.00005], "How hard the air presses the car onto the road."),
+    row("fanPerKg", "Fan downforce", "m/s²", [0.0, 30.0, 0.5], "Pulls the car onto the road at any speed."),
+    row("fanRearBias", "Fan balance", "", [0.0, 1.0, 0.02], "0: pulls at the center. 1: at the rear wheels."),
+    row("airPitch", "Air control: pitch", "rad/s²", [0.0, 5.0, 0.05], "How hard the driver can tip the car in the air."),
+    row("airRoll", "Air control: roll", "rad/s²", [0.0, 5.0, 0.05], "How hard the driver can roll it in the air."),
+    row("airYaw", "Air control: spin", "rad/s²", [0.0, 3.0, 0.05], "How hard the driver can spin it in the air."),
+    row("airDamping", "Air stability", "/s", [0.0, 5.0, 0.05], "How fast an unwanted tumble stops."),
+    row("rollResist", "Rollover protection", "", [0.0, 1.0, 0.02], "At 1 the car cannot end up on its roof."),
     // (the last: see `rows`)
-    row("antiRollPerKg", "Against leaning", "", [0.0, 100.0, 0.5], "How stiffly the two sides hold together."),
+    row("antiRollPerKg", "Anti-roll bar", "", [0.0, 100.0, 0.5], "How stiffly the two sides are linked."),
 ];
 impl Tuned for Handling<'_> {
     fn id(&self) -> &'static str { "handling" }
-    fn title(&self) -> &'static str { "How this car handles" }
+    fn title(&self) -> &'static str { "Car handling" }
     /// (whatever holds a car against rolling over undoes what holds it against leaning, in this engine as in the web game: then that is no number to be turned)
     fn rows(&self) -> &'static [Row] { if self.car.profile.roll_resist > 0.0 { &ROWS[..ROWS.len() - 1] } else { ROWS } }
     fn get(&self, key: &str) -> Option<f64> { self.car.profile.get(key).or(usual(key)) }
@@ -60,7 +60,7 @@ impl Tuned for Handling<'_> {
 impl Tuned for Physics {
     fn id(&self) -> &'static str { "physics" }
     fn title(&self) -> &'static str { "Physics" }
-    fn rows(&self) -> &'static [Row] { const { &[Row { base: 9.81, ..row("gravity", "Gravity", "m/s²", [0.0, 30.0, 0.01], "How hard everything falls that is loose: cars, crates, whoever is thrown.") }] } }
+    fn rows(&self) -> &'static [Row] { const { &[Row { base: 9.81, ..row("gravity", "Gravity", "m/s²", [0.0, 30.0, 0.01], "How hard loose things fall: cars, crates and people.") }] } }
     fn get(&self, key: &str) -> Option<f64> { (key == "gravity").then_some(-self.gravity[1]) }
     fn set(&mut self, key: &str, v: f64) { if key == "gravity" { self.gravity[1] = -v } }
 }

@@ -39,14 +39,15 @@ fn curve(light: vec3f) -> vec3f {
 fn written(c: vec3f) -> vec3f { return select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3f(0.0031308)); }
 fn read(c: vec3f) -> vec3f { return select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045)); }
 @vertex fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return cover(i); }
-@fragment fn fragment(@builtin(position) p: vec4f) -> @location(0) vec4f {
-  var c = textureLoad(source, vec2i(p.xy), 0).rgb;
+@fragment fn fragment(@builtin(position) dot_: vec4f) -> @location(0) vec4f {
+  let p = dot_.xy - frame.pane.xy;
+  var c = textureLoad(source, vec2i(p), 0).rgb;
 #if TONE
   // (it is spread over a few sizes, and all of them together are to be 0.12 of it)
-  c += 0.12 * textureSampleLevel(spread, held, p.xy * frame.size.zw, 0.0).rgb;
-  c = local(c, p.xy * frame.size.zw);
+  c += 0.12 * textureSampleLevel(spread, held, p * frame.pane.zw, 0.0).rgb;
+  c = local(c, p * frame.pane.zw);
 #endif
   // a soft sky is wider than the 256 steps of a screen: a step's worth of noise hides them
-  let grain = fract(52.9829189 * fract(vec2f(dot(p.xy, vec2f(0.06711056, 0.00583715)), dot(p.yx + 47.0, vec2f(0.06711056, 0.00583715)))));
+  let grain = fract(52.9829189 * fract(vec2f(dot(p, vec2f(0.06711056, 0.00583715)), dot(p.yx + 47.0, vec2f(0.06711056, 0.00583715)))));
   return vec4f(read(max(written(curve(c)) + (grain.x + grain.y - 1.0) / 255.0, vec3f(0))), 1);
 }

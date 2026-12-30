@@ -6,7 +6,7 @@
 pub mod air;
 pub use piedmont_engine::sun;
 use air::{luminance, Model, Rgb};
-use piedmont_engine::{looks::{Knob, Numbers}, weather::shut_off};
+use piedmont_engine::{looks::{day_there, season_on, Knob, Numbers}, weather::shut_off};
 use piedmont_tune::{Row, Tuned};
 use piedmont_render::{Light, Sky};
 use std::{f64::consts::PI, sync::Arc};
@@ -22,6 +22,10 @@ fn v4(a: Rgb, w: f64) -> [f32; 4] { [a[0] as f32, a[1] as f32, a[2] as f32, w as
 /// what a season does to the light: `visuals/season.ts`
 #[derive(Clone, Copy, Debug)]
 pub struct Season { /** the day of the year that stands for it */ pub day: f64, pub ground: u32, pub sky: u32, pub fog: f64, pub sun: (u32, f64), pub ambient: (u32, u32, f64), /** a blade's foot and its tip, how high rough grass stands, how dry it is and the share of it that is dead */ pub grass: (u32, u32, f64, f64, f64) }
+impl Season {
+    /// One of `SEASONS` at a time, ms UTC, and a place, degrees east and north: on the day it is there, if that is in it; whoever chose another season than the date's has the day that stands for it.
+    pub fn on(which: usize, ms: f64, at: [f64; 2]) -> Season { let (s, d) = (SEASONS[which].1, day_there(ms, at)); if season_on(d) as usize == which { Season { day: d, ..s } } else { s } }
+}
 pub const SEASONS: [(&str, Season); 4] = [
     ("winter", Season { day: 20.0, ground: 0xc9c0b2, sky: 0xd6dde6, fog: 0.000035, sun: (0xfff4e2, 2.2), ambient: (0xdfe8f2, 0x8f8878, 1.05), grass: (0x5e6540, 0x949866, 0.2, 0.3, 0.58) }),
     ("spring", Season { day: 128.0, ground: 0xf2f7e6, sky: 0xcfdcec, fog: 0.000022, sun: (0xfff2dc, 2.1), ambient: (0xe6eef6, 0x7f7658, 0.82), grass: (0x587f38, 0x98b45e, 0.22, 0.12, 0.04) }),
@@ -46,22 +50,22 @@ fn moved(s: &Season, by: f64) -> (Rgb, Rgb, f64, f64, f64, Rgb) {
 }
 piedmont_tune::knobs! {
     /// how the light is made and the picture developed. A game may say otherwise (`engine/looks.rs`), and over that is what somebody turned.
-    pub struct Film "light", "Light and picture" in "day" {
-        exposure: "Exposure", "x", [0.2, 4.0, 0.05], 1.35, "How bright the picture is developed, by day and by night.";
-        contrast: "Contrast", "x", [0.5, 2.5, 0.05], 1.4, "How far light and dark are apart. A night takes less of it.";
-        saturation: "Colour", "x", [0.0, 2.5, 0.05], 1.2, "How strong colours are; 0 is grey.";
-        sky_blue: "Blue of the sky", "", [0.0, 1.0, 0.05], 0.1, "Deepens the blue overhead and leaves the ground alone.";
-        white_balance: "White balance", "", [0.0, 1.0, 0.05], 0.7, "How far the colour of the light is taken out of the picture by day. 0 keeps it all.";
-        local_light: "Lift the shade", "", [0.0, 1.0, 0.05], 0.2, "Brightens large dark parts of the picture, by day.";
-        local_detail: "Local contrast", "", [0.0, 1.5, 0.05], 0.4, "How clearly a thing stands out from what is round it.";
-        haze: "Haze", "x", [0.0, 10.0, 0.1], 1.0, "How thick the air is, against what the season and the weather make of it. This is how far one sees.";
-        haze_high: "Haze reaches up", "m", [50.0, 5000.0, 50.0], 900.0, "How high the layer of haze is." in "high";
-        sun_glow: "Glow round the sun", "", [0.0, 1.0, 0.05], 0.25, "How far the haze lights up toward the sun." in "sun";
-        low_sun: "Gold of a low sun", "", [0.0, 1.0, 0.05], 1.0, "How far evening and morning colour the picture." in "evening";
-        night: "Night sky", "", [0.0, 1.0, 0.01], 0.12, "The light that is left on a night without a moon." in "night";
-        town: "Glow of towns", "x", [0.0, 4.0, 0.1], 1.0, "The light a town's lamps send up and the air and the clouds send back. More lights the streets between their lamps." in "night";
-        moon: "Moonlight", "", [0.0, 1.0, 0.01], 0.06, "Light of a full moon, against the sun's." in "moon";
-        sky_light: "Light from the sky", "x", [0.0, 4.0, 0.1], 1.7, "What reaches the shade, by day and by night.";
+    pub struct Film "light", "Lighting and color" in "day" {
+        exposure: "Exposure", "x", [0.2, 4.0, 0.05], 1.35, "Brightness of the image, day and night.";
+        contrast: "Contrast", "x", [0.5, 2.5, 0.05], 1.4, "Difference between light and dark. Weaker at night.";
+        saturation: "Saturation", "x", [0.0, 2.5, 0.05], 1.2, "How strong colors are. 0 is gray.";
+        sky_blue: "Sky blue", "", [0.0, 1.0, 0.05], 0.1, "Deepens the blue overhead without changing the ground.";
+        white_balance: "White balance", "", [0.0, 1.0, 0.05], 0.7, "How much of the tint of daylight is removed. 0 keeps all of it.";
+        local_light: "Shadow lift", "", [0.0, 1.0, 0.05], 0.2, "Brightens large dark areas during the day.";
+        local_detail: "Local contrast", "", [0.0, 1.5, 0.05], 0.4, "How clearly objects stand out from their surroundings.";
+        haze: "Haze", "x", [0.0, 10.0, 0.1], 1.0, "Thickness of the air, relative to season and weather. Sets how far you can see.";
+        haze_high: "Haze height", "m", [50.0, 5000.0, 50.0], 900.0, "How high the haze layer reaches." in "high";
+        sun_glow: "Sun glow", "", [0.0, 1.0, 0.05], 0.25, "How much the haze lights up around the sun." in "sun";
+        low_sun: "Golden hour", "", [0.0, 1.0, 0.05], 1.0, "How strongly sunrise and sunset color the image." in "evening";
+        night: "Night brightness", "", [0.0, 1.0, 0.01], 0.12, "Light left on a night without a moon." in "night";
+        town: "City glow", "x", [0.0, 4.0, 0.1], 1.0, "Light from street lights that air and clouds send back. More also brightens the streets between them." in "night";
+        moon: "Moonlight", "", [0.0, 1.0, 0.01], 0.06, "Light of a full moon, relative to the sun." in "moon";
+        sky_light: "Sky light", "x", [0.0, 4.0, 0.1], 1.7, "Light that reaches the shade, day and night.";
     }
 }
 impl Film {
