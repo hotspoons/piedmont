@@ -34,24 +34,26 @@ fn the_traffic_drives_on_the_streets_of_the_map() {
         assert!(!most.is_empty(), "map {k} has no streets");
         // ten minutes of traffic
         let mut t = Traffic::new(Network::read(&most).unwrap(), 7, CARS);
-        let (mut turned, mut jumps, mut still, mut then) = (0, 0, 0, HashMap::new());
+        let (mut turned, mut jumps, mut still, mut then, mut held) = (0, 0, 0, HashMap::new(), vec![0; t.d.cars.len()]);
         let gone = t.d.cars.iter().filter(|c| c.out).count();
         for step in 0..LONG * PACE {
             let was: Vec<_> = t.d.cars.iter().map(|c| (c.x, c.y, c.curve, c.out)).collect();
             t.step(1.0 / PACE as f64, &StepOpts::default(), &mut Alone);
             if step == (LONG - 240) * PACE { then = t.d.cars.iter().enumerate().filter(|c| !c.1.out).map(|(i, c)| (i, [c.x, c.y])).collect() }
-            for (c, (x, y, curve, out)) in t.d.cars.iter().zip(was) {
+            for ((c, (x, y, curve, out)), held) in t.d.cars.iter().zip(was).zip(&mut held) {
                 if c.out || out { continue }
                 let far = (c.x - x).hypot(c.y - y);
                 turned += usize::from(curve.is_none() && c.curve.is_some_and(|q| t.d.net.curves[q].turn == Turn::U));
                 jumps += usize::from(far > 5.0);
-                still += usize::from(c.v > 3.0 && far < 0.01);
+                // (for the one step in which a car begins to turn round it stands, and in a bend it may)
+                *held = if c.v > 3.0 && far < 0.01 { *held + 1 } else { 0 };
+                still += usize::from(*held == PACE / 3);
             }
         }
         let lost = t.d.cars.iter().filter(|c| c.out).count() - gone;
         let stuck = then.iter().filter(|(i, p)| { let c = &t.d.cars[**i]; !c.out && (c.x - p[0]).hypot(c.y - p[1]) < 2.0 && c.v < 0.5 }).count();
-        println!("map {k}: {} ids there twice, {} streets with a junction past their end; ten minutes of {CARS} cars: {turned} turned round at an end, {jumps} jumps, {:.0} s driven on the spot, {lost} gone, {stuck} stuck for four minutes", twice.len(), off.len(), still as f64 / PACE as f64);
-        if !twice.is_empty() || !off.is_empty() || turned == 0 || jumps > 0 || still > PACE { bad.push(k) }
+        println!("map {k}: {} ids there twice, {} streets with a junction past their end; ten minutes of {CARS} cars: {turned} turned round at an end, {jumps} jumps, {still} times a car drove on the spot, {lost} gone, {stuck} stuck for four minutes", twice.len(), off.len());
+        if !twice.is_empty() || !off.is_empty() || turned == 0 || jumps > 0 || still > 0 || stuck > 0 { bad.push(k) }
     }
     assert!(bad.is_empty(), "maps {bad:?}");
 }
