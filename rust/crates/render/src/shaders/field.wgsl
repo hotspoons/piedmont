@@ -9,7 +9,7 @@ fn above(p: vec3f) -> vec4f { return vec4f((p.x - box_.x) / box_.z, (box_.y - p.
 @vertex fn vertex(@location(0) p: vec3f, @location(1) n: vec4f, @location(2) uv: vec2f) -> V { return V(above(p), p, vec4f(n.xyz, f32(u32(round(max(-n.w, 0.0) * 32767.0)) % 8191u) / 8190.0), uv, max(n.w, 0.0)); }
 @fragment fn fragment(v: V) -> @location(0) vec4f {
   let low = bright(textureSampleBias(photo, held, v.uv, 2.5).rgb);
-  let m = cared(textureSample(cover_map, held, v.uv), v.at.xz);
+  let m = cared(textureSample(cover_map, held, v.uv), v.at.xz, sown(textureGather(2, cover_map, held, v.uv)));
   let about = textureSampleBias(cover_map, held, v.uv, 3.0).r;
   let wide = textureSample(litter_map, repeated, TURN * v.at.xz * 0.115 + 0.31).g;
   let over = over_water(v.at, v.told); let s = banked(spot_of(v.at, normalize(v.n.xyz), paved(m, low), about, wide, 0.0, 0.02), v.at, over).spot;

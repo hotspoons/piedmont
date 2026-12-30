@@ -190,7 +190,7 @@ fn ground_there(t: Tri, p: vec3f, bx: vec2f, by: vec2f, ax: vec3f, ay: vec3f, fa
   let u1 = one2(t, 1u, 5u) - one2(t, 0u, 5u); let u2 = one2(t, 2u, 5u) - one2(t, 0u, 5u); let ux = (u1 * bx.x + u2 * bx.y) * on.z; let uy = (u1 * by.x + u2 * by.y) * on.z;
   let dx = ax.xz; let dy = ay.xz; let px = max(length(dx), length(dy)); let slot = t.row.a.w * 2u;
   let shot = bright(textureSampleGrad(photos[slot], held, uv, ux, uy).rgb); let low = bright(textureSampleGrad(photos[slot], held, uv, ux * 5.66, uy * 5.66).rgb);
-  let cover_ = textureSampleGrad(photos[slot + 1u], held, uv, ux, uy); let m = paved(cared(cover_, w), low); let about = textureSampleGrad(photos[slot + 1u], held, uv, ux * 8.0, uy * 8.0).r;
+  let cover_ = textureSampleGrad(photos[slot + 1u], held, uv, ux, uy); let m = paved(cared(cover_, w, sown(textureGather(2, photos[slot + 1u], held, uv))), low); let about = textureSampleGrad(photos[slot + 1u], held, uv, ux * 8.0, uy * 8.0).r;
   let wide = textureSampleGrad(litter_map, repeated, TURN * w * 0.115 + 0.31, TURN * dx * 0.115, TURN * dy * 0.115).rgb;
   let bank = banked(spot_of(p, n, m, about, wide.g, far, px), p, select(9.0, over_water(p, nw), nw < 0.2)); let s = bank.spot;
   var c = mix(shot, low * (0.82 + 0.36 * wide.g), (1.0 - smoothstep(70.0, 240.0, far)) * s.known) * frame.tint.rgb;

@@ -306,6 +306,7 @@ async fn cover(t: &Tile, town: &Town, kept: &crate::kept::Map) -> Option<Vec<Lev
     let mut urban = dense.iter().any(|d| *d >= PAVED[2]);
     for i in &near { if plan.fronts(*i).is_some() { urban = true } breath().await }
     let (mut kerb, mut wall) = if urban { (vec![(99f32, 0u8); ALL], vec![(99f32, false); ALL]) } else { (vec![], vec![]) };
+    let turned = |d: P| (d[1].atan2(d[0]).rem_euclid(std::f64::consts::FRAC_PI_2) / std::f64::consts::FRAC_PI_2 * 128.0) as u8 & 127;
     for r in plan.roads.iter() {
         let reach = r.half + r.off.abs() + if urban { FRONT } else { REACH } + askew;
         for (n, w) in r.line.windows(2).enumerate() {
@@ -321,26 +322,29 @@ async fn cover(t: &Tile, town: &Town, kept: &crate::kept::Map) -> Option<Vec<Lev
                 let far = right.long(along - along.clamp(0.0, len)) - r.half;
                 let e = &mut edge[y * N as usize + x];
                 *e = (*e).min((64.0 + 191.0 * (far / REACH).clamp(0.0, 1.0)) as u8);
-                if urban && r.kerbed && (far as f32) < kerb[y * N as usize + x].0 { kerb[y * N as usize + x] = (far as f32, (d[1].atan2(d[0]).rem_euclid(std::f64::consts::FRAC_PI_2) / std::f64::consts::FRAC_PI_2 * 128.0) as u8 & 127) }
+                if urban && r.kerbed && (far as f32) < kerb[y * N as usize + x].0 { kerb[y * N as usize + x] = (far as f32, turned(d)) }
             } }
         }
         breath().await;
     }
+    // (first those that have something paved before them, and then the rest, which can only take a dot from them)
+    near.sort_by_key(|i| plan.fronts(*i).is_none());
     if urban { for (b, fronts) in near.iter().map(|i| (&plan.buildings[*i], plan.fronts(*i))) {
         let (xs, ys) = (span(b, 0), span(b, 1));
         for y in ys { for x in xs.clone() {
             let i = y * N as usize + x;
-            if f64::from(kerb[i].0) > FRONT || wall[i].0 <= 0.0 { continue }
+            if wall[i].0 <= 0.0 || fronts.is_none() && !wall[i].1 { continue }
             piedmont_engine::files::looked(b.ring.len());
             let p = [0, 1].map(|i| from[i] + (x as f64 + 0.5) * over[i] + (y as f64 + 0.5) * down[i]);
-            let (d, is) = fronts.map_or_else(|| (if within(&b.ring, p[0], p[1]) { 0.0 } else { from_ring(&b.ring, p[0], p[1]) }, false), |f| f.at(&b.ring, p[0], p[1], f64::from(kerb[i].0.max(0.0))));
-            if (d as f32) < wall[i].0 { wall[i] = (d as f32, is) }
+            let Some(f) = fronts else { if (from_ring(&b.ring, p[0], p[1]) as f32) < wall[i].0 || within(&b.ring, p[0], p[1]) { wall[i] = (0.0, false) } continue };
+            let f = f.at(&b.ring, p[0], p[1], f64::from(kerb[i].0.max(0.0)));
+            if (f.wall as f32) < wall[i].0 { wall[i] = (f.wall as f32, f.paved); if f.paved && kerb[i].0 >= 20.0 { kerb[i] = (19.9, turned(f.run)) } }
         } }
         breath().await;
     } }
     let floor = |x: u32, y: u32| {
         let i = (y * N + x) as usize;
-        if !urban || f64::from(kerb[i].0) > FRONT { return false }
+        if !urban { return false }
         if wall[i].1 { return true }
         let (u, v) = ((f64::from(x) + 0.5) / 32.0, (f64::from(y) + 0.5) / 32.0);
         let (c, r) = ((u as usize).min(7), (v as usize).min(7));
@@ -541,7 +545,9 @@ mod timing {
         assert!(found[0].1 * 4.0 < found[1].1);
     }
     /// A made-up town on one small tile: streets on a hillside with walks and houses, a wider road, a row of shops with its car park, a stream, a trail, fences and trees.
-    pub(crate) async fn town() -> (Tile, Arc<Town>, Arc<Wet>) {
+    pub(crate) async fn town() -> (Tile, Arc<Town>, Arc<Wet>) { town_with(|_| ()).await }
+    /// the same with something changed in what the map says
+    async fn town_with(change: impl Fn(&mut serde_json::Value)) -> (Tile, Arc<Town>, Arc<Wet>) {
         use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, terrain::Raster};
         const N: usize = 81;
         let (z, key) = (16, (37_610, 46_970));
@@ -569,7 +575,7 @@ mod timing {
         for (i, x) in [-80.0, 70.0].into_iter().enumerate() { roads.push(serde_json::json!({ "id": format!("n{i}"), "name": format!("{i} Avenue"), "highway": "residential", "lanes": 2, "coords": line([x, -200.0], [x, 90.0]) })) }
         houses.push(serde_json::json!({ "ring": rect(-20.0, 132.0, 70.0, 16.0), "area_m2": 1120, "height_m": 6, "rect": { "w": 70, "d": 16, "yaw_deg": 0 }, "tags": { "building": "retail" } }));
         let banks = [6, 10, 14, 20, 6, 10, 14, 20].repeat(21);
-        let m = serde_json::json!({
+        let mut m = serde_json::json!({
             "spine": { "id": "main", "name": "Main Road", "highway": "secondary", "lanes": 4, "coords": line([-200.0, 80.0], [200.0, 84.0]) },
             "branches": roads, "sidewalks": walks, "driveways": drives, "buildings": houses,
             "parking": [{ "kind": "surface", "surface": "asphalt", "ring": rect(-20.0, 108.0, 80.0, 28.0) }],
@@ -579,6 +585,7 @@ mod timing {
             "barriers": [{ "kind": "fence", "height_m": 1.6, "coords": line([-110.0, -75.0], [110.0, -75.0]) }],
             "water": { "lines": [{ "id": "run", "width_m": 3, "bed": "gravel", "rough": "5".repeat(21), "pts": (0..21).map(|i| { let y = 90.0 + f64::from(i) * 3.0; [80.0 + 8.0 * (f64::from(i) / 3.0).sin(), y, high(84.0, y) - 1.5] }).collect::<Vec<_>>(), "banks": banks }] },
         });
+        change(&mut m);
         let part = Arc::new(piedmont_engine::part::Part::of(&m, &Default::default()));
         let wet = Arc::new(Wet::read(&m["water"]));
         (t, Arc::new(Town::new(Arc::new(Plan::join(&[part], [-500.0; 2], [500.0; 2]).await))), wet)
@@ -587,7 +594,8 @@ mod timing {
     #[test]
     fn the_ground_is_paved_where_the_plan_says() {
         let (all, odd) = Work::new(None, move |_| async move {
-            let (t, town, _) = town().await;
+            // (every third house sells something)
+            let (t, town, _) = town_with(|m| for b in m["buildings"].as_array_mut().unwrap().iter_mut().step_by(3) { b["tags"]["building"] = "retail".into() }).await;
             let kept = crate::kept::Map::of(&t, &town).await;
             let c = cover(&t, &town, &kept).await.unwrap();
             let n = c[0].size[0];
