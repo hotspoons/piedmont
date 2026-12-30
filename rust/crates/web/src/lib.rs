@@ -93,6 +93,7 @@ impl Page {
         let mut ears = Ears::default();
         ears.sfx.volumes(volumes(&kept));
         let mut menu = Menu::new(kept, false);
+        menu.calm = o["calm"] == true;
         menu.clock = Some(js_sys::Date::now);
         Ok(Page { ears, menu, atlas: Atlas::new(Box::new(Fetched::new(post.clone(), now, false).within(250.0))), raw: Pad::default(), feel: Feel::default(), shakes: None, goes: None, plays: None, scene, opened, dress: Dress::new(Box::new(Fetched::new(post.clone(), now, false)), sun.season.day, if n(&o["making"]).is_some() { 12 } else { 1 }).with(&game.world.makers), game, gpu, surface, config, view, post, news: News::default(), on: false, auto: None, driven: 0.0, worst: Default::default(), warm: 0, sun, most, slice: n(&o["making"]), rest: 0, program: None, fault, peak })
     }
@@ -130,6 +131,7 @@ impl Page {
         self.asked();
         let was = self.game.world.here();
         let (mut from, was_at) = (now(), self.game.world.time);
+        self.menu.feels(&mut self.game.world);
         self.game.frame(dt);
         // (the first seconds have what every start has, and are not counted among the longest)
         if was_at < 5.0 && self.game.world.time >= 5.0 { self.worst.clear(); self.game.registry.forget(); }

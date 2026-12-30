@@ -282,7 +282,7 @@ pub const DEFAULT_SPEC: Spec = Spec { mass: 1400.0, half_length: 2.2, half_heigh
 
 /// a vehicle whose movement is `car`, ready to be built
 #[derive(Clone, Debug)]
-pub struct CarDef { pub id: String, pub name: String, pub spec: Spec, pub profile: Profile, pub back: f64, pub up: f64, /** where the driver's eyes are: ahead of the middle, and up */ pub eye: [f64; 2], pub size: [f64; 3], /** m/s it gets to */ pub vmax: f64, pub paint: [f32; 3], pub def: Value }
+pub struct CarDef { pub id: String, pub name: String, pub spec: Spec, pub profile: Profile, pub back: f64, pub up: f64, /** how much speed shows in the view, 1 as usual */ pub feel: f64, /** where the driver's eyes are: ahead of the middle, and up */ pub eye: [f64; 2], pub size: [f64; 3], /** m/s it gets to */ pub vmax: f64, pub paint: [f32; 3], pub def: Value }
 
 impl CarDef {
     /// Where the driver's eyes are, from the ground under the middle of the car: ahead, up, and to the right. The file says it from
@@ -302,7 +302,7 @@ impl Library {
         let paint = d["finish"]["paint"].as_str().or(d["finish"]["colour"].as_str()).or(d["paints"][0].as_str()).and_then(colour).unwrap_or([0.72, 0.09, 0.07]);
         Ok(CarDef {
             id: id.into(), name: d["name"].as_str().unwrap_or(id).into(), spec: vehicle_spec(&d, &p), vmax: p.vmax(front_share(m)), profile: p,
-            back: d["camera"]["back"].as_f64().unwrap_or(7.5), up: d["camera"]["up"].as_f64().unwrap_or(2.6),
+            back: d["camera"]["back"].as_f64().unwrap_or(7.5), up: d["camera"]["up"].as_f64().unwrap_or(2.6), feel: d["camera"]["feel"].as_f64().unwrap_or(1.0),
             eye: if id == "drive" { [0.35, 1.15] } else { [(0, 0.35), (1, 1.15)].map(|(i, or)| d["camera"]["eye"][i].as_f64().unwrap_or(or)) },
             size: ["length", "width", "height"].map(|k| num(&d["size"], k)), paint, def: d,
         })

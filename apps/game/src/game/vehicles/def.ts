@@ -220,6 +220,8 @@ export interface VehicleDef {
     eye?: [number, number]
     /** Opens in the view from inside. */
     first?: boolean
+    /** How strongly speed shows in the view, which widens and trembles from some 100 mph on: 1 as usual, 0 not at all. The player's own setting goes over it. */
+    feel?: number
     /** What the camera key goes round, in this order: behind it and level, locked to it as in a flight simulator (aircraft only), from inside. Without it, aeroplanes and helicopters have locked and first, whatever else flies has all three, and the rest has behind and first. */
     views?: ('behind' | 'locked' | 'first')[]
   }
