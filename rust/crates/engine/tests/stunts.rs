@@ -262,13 +262,12 @@ fn steps() {
 
 /// An ordinary road, driven with these springs: how far to a stop, where a slalom ends and how it leans, and a curb of 12 cm taken straight.
 #[derive(Debug, Clone, Copy)]
-struct Road { stop: f64, slalom: [f64; 3], curb: [f64; 4] }
+struct Road { stop: f64, /** pictures in which the body lay on the road while it braked */ lay: usize, slalom: [f64; 3], curb: [f64; 4], /** the same on ground as a map has it, a height for each metre */ own: [f64; 4] }
 fn road(vehicle: &str, kmh: f64, web: bool) -> Road {
-    let start = |curb: bool| {
+    let start = |curb: bool, cell: f64| {
         let mut g = Game::bare();
         let w = &mut g.world;
-        // cells of 10 cm across a curb, of 25 m where there is none
-        let (n, long) = if curb { (1200, 120.0) } else { (64, 1600.0) };
+        let (n, long) = if curb { ((120.0 / cell) as usize, 120.0) } else { (64, 1600.0) };
         let field = Array2::new(3, n + 1, (0..=n).flat_map(|i| vec![if curb && i as f64 * long / n as f64 > 60.0 { 0.12 } else { 0.0f32 }; 3]).collect());
         w.physics.fixed([long / 2.0 - 60.0, 0.0, 0.0], Physics::describe(ColliderBuilder::heightfield(field, Vector::new(long as f32, 1.0, if curb { 40.0 } else { 1600.0 })), Layer::Terrain, false));
         w.enter(vehicle, None).unwrap();
@@ -281,18 +280,23 @@ fn road(vehicle: &str, kmh: f64, web: bool) -> Road {
         g
     };
     let lean = |g: &Game| { let q = g.world.car.as_ref().unwrap().pose(&g.world.physics).1; turn(q, [0.0, 1.0, 0.0])[1].clamp(-1.0, 1.0).acos().to_degrees() };
-    let mut g = start(false);
+    let mut g = start(false, 0.0);
     let x = g.world.here()[0];
     g.world.hands = Some(Controls { brake: 1.0, ..Controls::default() });
-    for _ in 0..900 { g.frame(1.0 / 60.0); if g.world.car.as_ref().unwrap().state.speed < 0.5 { break } }
+    let mut lay = 0;
+    for _ in 0..900 { g.frame(1.0 / 60.0); lay += usize::from(touches(&g.world)); if g.world.car.as_ref().unwrap().state.speed < 0.5 { break } }
     let stop = g.world.here()[0] - x;
-    let (mut g, mut most) = (start(false), 0f64);
+    let (mut g, mut most) = (start(false, 0.0), 0f64);
     for i in 0..360 { g.world.hands = Some(Controls { throttle: 0.3, steer: if i / 45 % 2 == 0 { 0.4 } else { -0.4 }, ..Controls::default() }); g.frame(1.0 / 60.0); most = most.max(lean(&g)) }
-    let (p, mut g) = (g.world.here(), start(true));
+    let p = g.world.here();
+    let up = |cell: f64| {
+    let mut g = start(true, cell);
     let y = g.world.here()[1];
     let (mut high, mut tilt) = (0f64, 0f64);
-    for _ in 0..(40.0 / (kmh / 3.6) * 60.0) as usize { g.world.hands = Some(Controls { throttle: 0.2, ..Controls::default() }); g.frame(1.0 / 60.0); high = high.max(g.world.here()[1] - y); tilt = tilt.max(lean(&g)) }
-    Road { stop, slalom: [p[0], p[2], most], curb: [high, tilt, g.world.car.as_ref().unwrap().state.speed, g.world.car.as_ref().unwrap().state.damage] }
+    for _ in 0..(40.0 / (kmh / 3.6) * 60.0) as usize { g.world.hands = Some(Controls { throttle: 0.2, ..Controls::default() }); g.frame(1.0 / 60.0); high = high.max(g.world.here()[1] - y); tilt = tilt.max(lean(&g)); if !web && std::env::var("CURB_TRACE").is_ok_and(|t| t == format!("{vehicle} {kmh} {cell}")) { let w = &g.world; let c = w.car.as_ref().unwrap(); println!("CURB x {:.2} up {:.3} v {:.2} {:.2} lean {:.1} touches {} wheels {:?}", w.here()[0], w.here()[1] - y, c.velocity(&w.physics)[0], c.velocity(&w.physics)[1], lean(&g), touches(w), (0..4).map(|i| (c.wheel(i).0[1] * 100.0).round()).collect::<Vec<_>>()) } }
+    [high, tilt, g.world.car.as_ref().unwrap().state.speed, g.world.car.as_ref().unwrap().state.damage]
+    };
+    Road { stop, slalom: [p[0], p[2], most], lay, curb: up(0.1), own: up(1.0) }
 }
 #[test]
 #[ignore = "a table to read"]
@@ -302,7 +306,7 @@ fn roads() {
     all.sort();
     for v in &all { for kmh in [25.0, 50.0] { for web in [true, false] {
         let r = road(v, kmh, web);
-        println!("  {v:16} {kmh} km/h {}: stops in {:6.2} m; slalom ends {:7.2} on, {:6.2} aside, leans {:4.1} deg; curb: {:.3} m up, tilts {:4.1} deg, {:5.2} m/s after, damage {:.2}", if web { "before" } else { "now   " }, r.stop, r.slalom[0], r.slalom[1], r.slalom[2], r.curb[0], r.curb[1], r.curb[2], r.curb[3]);
+        println!("  {v:16} {kmh} km/h {}: stops in {:6.2} m, body on the road {:3}; slalom ends {:7.2} on, {:6.2} aside, leans {:4.1} deg; curb: {:.3} m up, tilts {:4.1} deg, {:5.2} m/s after, damage {:.2}; on a map's ground {:.3} m up, tilts {:4.1}, damage {:.2}", if web { "before" } else { "now   " }, r.stop, r.lay, r.slalom[0], r.slalom[1], r.slalom[2], r.curb[0], r.curb[1], r.curb[2], r.curb[3], r.own[0], r.own[1], r.own[3]);
     } } }
 }
 
@@ -353,7 +357,7 @@ fn a_loop_leaves_nothing_on_any_car() {
     }
 }
 /// let fall on a stunt from so high, level: the damage, and how far it came up again
-fn fall(vehicle: &str, high: f64) -> (f64, f64) {
+fn fall(vehicle: &str, high: f64, web: bool) -> (f64, f64) {
     let mut g = Game::bare();
     let w = &mut g.world;
     w.enter(vehicle, None).unwrap();
@@ -361,6 +365,7 @@ fn fall(vehicle: &str, high: f64) -> (f64, f64) {
     w.place(1000.0, -500.0, 0.0);
     for _ in 0..90 { g.frame(1.0 / 60.0); }
     let w = &mut g.world;
+    if web { let mut f = w.car.as_ref().unwrap().profile.clone(); f.bump_stop = Some(0.0); let World { car: Some(c), physics, .. } = w else { panic!() }; c.apply_profile(physics, f) }
     let at = w.here();
     w.car.as_mut().unwrap().state.damage = 0.0;
     w.car.as_mut().unwrap().place(&mut w.physics, [at[0], at[1] + high, at[2]], 0.0);
@@ -370,7 +375,8 @@ fn fall(vehicle: &str, high: f64) -> (f64, f64) {
 }
 #[test]
 fn a_hard_landing_still_counts_and_none_bounces() {
-    let (soft, hard) = (fall("everyday-car", 0.5), fall("everyday-car", 8.0));
+    for h in [0.5, 1.0, 2.0, 3.0, 5.0, 8.0, 12.0] { println!("fall of {h} m: before {:.2?}, now {:.2?}", fall("everyday-car", h, true), fall("everyday-car", h, false)) }
+    let (soft, hard) = (fall("everyday-car", 0.5, false), fall("everyday-car", 8.0, false));
     println!("from 0.5 m: damage {:.2}, up again {:.2} m; from 8 m: {:.2}, {:.2} m", soft.0, soft.1, hard.0, hard.1);
     assert!(soft.0 == 0.0 && soft.1 < 0.1, "{soft:?}");
     assert!(hard.0 > 0.2 && hard.1 < 0.8, "{hard:?}");
@@ -383,7 +389,8 @@ fn too_long(vehicle: &str, fast: f64) -> [f64; 5] {
     w.physics.fixed([1000.0, 0.0, -500.0], Physics::describe(ColliderBuilder::heightfield(Array2::repeat(65, 65, 0.0), Vector::new(2400.0, 1.0, 1200.0)), Layer::Terrain, false));
     w.enter(vehicle, None).unwrap();
     assert!(w.set_stunts(&json!({ "fixtures": course("loop") })).is_empty());
-    w.place(1000.0 - 90.0, -500.0, 0.0);
+    let a = w.stunts().unwrap().lanes().next().unwrap().0[0];
+    w.place(a.at[0] - a.way[0] * 40.0, -(a.at[1] - a.way[1] * 40.0), 0.0);
     for _ in 0..90 { g.frame(1.0 / 60.0); }
     let w = &mut g.world;
     w.hands = Some(Controls { throttle: 0.01, ..Controls::default() });

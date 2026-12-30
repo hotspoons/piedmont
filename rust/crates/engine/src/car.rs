@@ -52,6 +52,15 @@ pub struct State {
 /// grip under a wheel at a place: 1 road, 0 grass
 pub type Surface<'a> = &'a dyn Fn(f64, f64, f64) -> f64;
 
+/// what a wheel stood on a step ago: how long its spring was, how the road lay, how it lay on the whole over the last few steps, and how
+/// much of the spring's way an edge took and not the car's weight, m
+#[derive(Clone, Copy)]
+struct Reach { long: f64, road: V, smooth: V, edge: f64 }
+/// What the rubber can do at most, in times what a wheel carries: by how far it is pressed in, and by how fast. A loop asks for the first and
+/// a fall for the second: over that the floor lands on the road, and that is a blow.
+const GIVES: [f64; 2] = [40.0, 8.0];
+/// so much of its push is left when it comes out again: it is there to take a blow and not to give it back
+const BACK: f64 = 0.05;
 pub struct Car {
     pub body: RigidBodyHandle, pub collider: ColliderHandle, pub spec: Spec, pub profile: Profile, pub state: State,
     /// what the weather leaves of the tyres' grip, on any surface: 1 is dry
@@ -59,7 +68,7 @@ pub struct Car {
     /// Which way the surface of a stunt looks that it is on: level is what that is, and not what the horizon is.
     pub stands_on: Option<V>,
     /// how long each spring was a step ago, m, and which way the road under it looked; none while its wheel hangs
-    reach: [Option<(f64, V)>; 4],
+    reach: [Option<Reach>; 4],
     /// put somewhere and not driven yet: its brake holds even when another car runs into it on a hill
     untouched: bool,
     input: Controls, controller: DynamicRayCastVehicleController,
@@ -180,13 +189,25 @@ impl Car {
             let long = hypot3(down[0], down[1], down[2]) - s.wheel_radius;
             let go = of(lin + ang.cross(r.contact_point_ws - b.center_of_mass()));
             // (against the road as it lay on the way from there to here, which in a hollow is neither how it lies here nor there)
-            let (into, shorter) = match was.replace((long, n)) { Some((was, m)) => (-(dot(go, n) + dot(go, m)) / 2.0, (was - long) / dt), None => (-dot(go, n), -dot(go, n)) };
+            let old = was.unwrap_or(Reach { long: long - dot(go, n) * dt, road: n, smooth: n, edge: 0.0 });
+            let (into, shorter) = (-(dot(go, n) + dot(go, old.road)) / 2.0, (old.long - long) / dt);
+            // A curb is no hollow: a tire folds itself round an edge, and the car is not thrown up by it. Where the road turns or jumps
+            // under a wheel faster than any road is bent, the rubber waits, and then takes up what the edge took bit by bit.
+            let smooth = { let v = [0, 1, 2].map(|i| old.smooth[i] + (n[i] - old.smooth[i]) * (dt / 0.03).min(1.0)); let l = hypot3(v[0], v[1], v[2]).max(1e-6); v.map(|v| v / l) };
+            let bent = clamp(dot(n, smooth), -1.0, 1.0).acos();
+            let even = clamp((0.4 - bent) / 0.2, 0.0, 1.0) * clamp((8.0 - (shorter - into)) / 4.0, 0.0, 1.0);
+            let edge = (old.edge + (1.0 - even) * shorter.max(0.0) * dt) * exp(-dt / 0.15);
+            *was = Some(Reach { long, road: n, smooth, edge });
             let sinks = if into * shorter <= 0.0 { 0.0 } else if shorter.abs() < into.abs() { shorter } else { into };
             // (a spring does not pull at the road)
             let spring = f64::from(w.wheel_suspension_force.min(w.max_suspension_force));
             let mut push = (if sinks > 0.0 { p.compression } else { p.relaxation } * s.mass * sinks).max(-spring);
             // (as much against the speed as takes all of it, and no more than one step can take)
-            if long < least { push += (hard * hard * (least - long) + (2.0 * hard).min(1.0 / dt) * sinks).max(0.0) * s.mass / 4.0 }
+            let deep = least - long - edge;
+            if deep > 0.0 { 
+                let left = BACK + (1.0 - BACK) * clamp(1.2 + sinks, 0.0, 1.0);
+                push += ((hard * hard * deep).min(GIVES[0] * 9.81) * left + ((2.0 * hard).min(1.0 / dt) * sinks).min(GIVES[1] * 9.81)).max(0.0) * even * s.mass / 4.0
+            }
             b.apply_impulse_at_point(to(n.map(|v| v * push * dt)), r.contact_point_ws, true);
         }
     }
