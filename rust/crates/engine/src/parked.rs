@@ -22,7 +22,7 @@ const STILL: f64 = 150.0;
 /// m: moved so far it is loose; and no further than the second drivers still go round it where it was
 const MOVED: f64 = 0.06;
 const BESIDE: f64 = 0.8;
-/// so many are remembered; over that the one furthest off is forgotten first, but none that is nearer than `back`
+/// so many are remembered; over that the one furthest off is forgotten first, also while it still rolls, but none that is nearer than `back` or seen
 const MOST: usize = 400;
 /// m: from further off a parked car is not drawn
 pub const SEEN: f64 = 700.0;
@@ -335,7 +335,7 @@ impl World {
             } else if far < STILL - 20.0 && self.terrain.has(l.at[0], l.at[2]) { let b = body(physics, l.at, l.turn, l.car.half()); arms.dents.give(b, l.dents.take()); l.body = Some(b) }
         }
         let back = s.back;
-        if s.loose.len() > MOST { if let Some(k) = s.loose.iter().filter(|l| away(l.1.at) > back && away(l.1.car.at) > back).max_by(|a, b| away(a.1.at).total_cmp(&away(b.1.at))).map(|l| *l.0) { if let Some(b) = s.loose.remove(&k).and_then(|l| l.body) { physics.remove(b) } s.changes += 1 } }
+        if s.loose.len() > MOST { if let Some(k) = s.loose.iter().filter(|l| [l.1.at, l.1.car.at].iter().all(|p| away(*p) > back && !sees(*p))).max_by(|a, b| away(a.1.at).total_cmp(&away(b.1.at))).map(|l| *l.0) { if let Some(b) = s.loose.remove(&k).and_then(|l| l.body) { arms.dents.take(b); physics.remove(b) } s.changes += 1 } }
         // nobody sees a place filled again, nor who stood there go
         let filled: Vec<Key> = s.loose.iter().filter(|(_, l)| l.body.is_none_or(|b| physics.bodies[b].is_sleeping()) && [l.car.at, l.at].iter().all(|p| away(*p) > back && !sees(*p))).map(|l| *l.0).collect();
         for k in filled { if let Some(b) = s.loose.remove(&k).and_then(|l| l.body) { arms.dents.take(b); physics.remove(b) } s.changes += 1 }

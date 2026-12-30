@@ -14,11 +14,14 @@ const LEAST: f64 = 800.0;
 const LIES: f64 = 0.4;
 /// Where they are, in halves of the car from its middle (ahead, up, right): three across the front, three across the back,
 /// three along the left and along the right from the front on, two on the roof, the bonnet and the boot. dent.wgsl has the same.
+/// None is on the floor, which nobody sees.
 const PLACES: [V; 16] = [
     [1.0, -0.1, -0.6], [1.0, -0.1, 0.0], [1.0, -0.1, 0.6], [-1.0, -0.1, -0.6], [-1.0, -0.1, 0.0], [-1.0, -0.1, 0.6],
     [0.6, -0.1, -1.0], [0.0, -0.1, -1.0], [-0.6, -0.1, -1.0], [0.6, -0.1, 1.0], [0.0, -0.1, 1.0], [-0.6, -0.1, 1.0],
     [0.1, 1.0, 0.0], [-0.4, 1.0, 0.0], [0.72, 0.35, 0.0], [-0.82, 0.4, 0.0],
 ];
+/// from this one on they face up
+const UP: usize = 12;
 /// how deep each car is pressed in at each of the places, m, by its body
 /// `much`: `Crash::deep`
 pub struct Dents { all: HashMap<RigidBodyHandle, [f32; 16]>, steps: u32, much: f64 }
@@ -45,8 +48,11 @@ impl Dents {
         let deep = deep * self.much;
         let Some((u, h)) = within(p, body, at).filter(|_| deep > 1e-3) else { return };
         let off = PLACES.map(|c| (0..3).map(|i| ((u[i] - c[i]) * h[i]).powi(2)).sum::<f64>().sqrt());
-        let near = off.iter().copied().fold(f64::MAX, f64::min);
-        for (d, off) in self.all.entry(body).or_insert([0.0; 16]).iter_mut().zip(off) {
+        // (From below nothing takes the blow for the floor: a side gives as far as it is near the floor's edge, and what faces up not at all.)
+        let floor = u[1] < 0.0 && -u[1] >= u[0].abs().max(u[2].abs());
+        let edge = if floor { ((u[0].abs().max(u[2].abs()) - 0.6) / 0.4).clamp(0.0, 1.0) } else { 1.0 };
+        let near = off.iter().copied().fold(f64::MAX, f64::min) * edge;
+        for (d, off) in self.all.entry(body).or_insert([0.0; 16]).iter_mut().zip(off).take(if floor { UP } else { 16 }) {
             let k = ((near + 0.35) / (off + 0.35)).powi(2);
             if k > 0.12 { *d = (f64::from(*d) + deep * k).min(MOST) as f32 }
         }
