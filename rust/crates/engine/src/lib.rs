@@ -48,6 +48,7 @@ pub mod papers;
 pub mod registry;
 pub mod rides;
 pub mod roads;
+pub mod index;
 pub mod round;
 pub mod net;
 pub mod green;

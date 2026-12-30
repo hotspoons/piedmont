@@ -2,7 +2,7 @@
 //! is chosen is chosen in the engine (outer.rs).
 use crate::dress::{photograph, Made};
 use piedmont_core::{geo::Anchor, ktx2};
-use piedmont_engine::{files::{breath, doing, Files, Work}, outer::{posts, Far, Id}, site::Site};
+use piedmont_engine::{files::{breath, doing, Files, Work}, index::Row, outer::{posts, Id}, site::Site};
 use piedmont_render::{way, Corner, Form, Gpu, Photo, Scene, QUADS};
 use std::collections::BTreeSet;
 
@@ -24,7 +24,7 @@ impl Fars {
         // (whoever flies over the map to a far place sees the far ground first, and from where they are)
         let [x, z] = site.eye.unwrap_or(site.last());
         let off = if site.eye.is_some() { 0.0 } else { 1e6 };
-        let (near, aloft, wanted): (BTreeSet<_>, _, _) = (near.collect(), site.eye.is_some(), site.outer.wanted([x, z, up]));
+        let (near, aloft, wanted): (BTreeSet<_>, _, _) = (near.collect(), site.eye.is_some(), site.far_wanted([x, z, up]));
         let (moved, other) = (wanted.is_some(), near != self.near);
         if let Some(w) = wanted { self.seen = w }
         if other { self.near = near; self.stale = true }
@@ -34,7 +34,7 @@ impl Fars {
             let mut under: Vec<_> = if aloft { site.off(to[0], to[1], UNDER).collect() } else { vec![] };
             under.sort_by(|a, b| a.1.total_cmp(&b.1));
             // (the coarsest first: one of them is ground as far as one sees)
-            let mut under: Vec<_> = under.iter().map(|o| o.0).chain(self.near.iter().copied().filter(|_| aloft)).flat_map(|k| site.outer.above(k)).collect();
+            let mut under: Vec<_> = under.iter().map(|o| o.0).chain(self.near.iter().copied().filter(|_| aloft)).flat_map(|k| site.far_above(k)).collect();
             under.sort_by_key(|i| i.0);
             self.wanted = under.into_iter().chain(self.seen.iter().copied()).filter(|i| had.insert(*i)).collect();
             (self.aloft, self.stale) = (aloft, true)
@@ -44,15 +44,15 @@ impl Fars {
         for id in &self.wanted {
             if !all && (self.asked.len() >= AHEAD || busy > BUSY && site.eye.is_none()) { break }
             if self.have.contains(id) || self.asked.contains(id) || self.broken.contains(id) { continue }
-            self.asked.insert(*id);
-            let (id, t, anchor) = (*id, site.outer.tiles[id].clone(), site.anchor);
-            files.want(Work::new(Some(t.pack.clone()), move |b| async move { doing("far ground"); Made::Land(id, land(b, id, &t, &anchor).await.map(|l| (l, t.photo))) }).off(off));
+            let (id, Some((t, pack, photo)), anchor) = (*id, site.far_tile(*id), site.anchor) else { continue };
+            self.asked.insert(id);
+            files.want(Work::new(Some(pack), move |b| async move { doing("far ground"); Made::Land(id, land(b, id, &t, &anchor).await.map(|l| (l, photo))) }).off(off));
         }
         if self.stale && (self.asked.is_empty() || !all) {
             self.stale = false;
             // (what is not wanted any more stays until what takes its place is there)
             if self.asked.is_empty() { let w: BTreeSet<_> = self.wanted.iter().copied().collect(); self.have.retain(|i| w.contains(i)); scene.keep_far(|i| w.contains(&i)) }
-            scene.show_far(site.outer.shown(|i| self.have.contains(&i), &self.near, !self.high));
+            scene.show_far(site.far_shown(|i| self.have.contains(&i), &self.near, !self.high));
         }
     }
     /// the shape of one is here: now its photograph is asked for
@@ -68,7 +68,7 @@ impl Fars {
 const _: () = assert!(QUADS as usize == piedmont_engine::outer::QUADS, "what is drawn is what is stood on");
 /// Its corners: the posts of all four quarters row by row, and then for each quarter the foot of the wall that hangs
 /// from its edge, as `piedmont_render` counts them (`far_idx`).
-async fn land(b: Result<Vec<u8>, String>, (z, x, y): Id, t: &Far, anchor: &Anchor) -> Result<Vec<Corner>, String> {
+async fn land(b: Result<Vec<u8>, String>, (z, x, y): Id, t: &Row, anchor: &Anchor) -> Result<Vec<Corner>, String> {
     let b = b?;
     const N: usize = QUADS as usize;
     let at = posts(&b, (z, x, y), t.zmin, t.zscale, anchor).await?;

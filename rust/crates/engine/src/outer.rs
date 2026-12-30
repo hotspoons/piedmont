@@ -2,30 +2,19 @@
 //! coarser levels of the map's own tiles, joined with those that were baked round the map. Here is which of them are wanted
 //! from a place, and which quarters of which are drawn, so that there is never a hole and never two on one place; and, for
 //! whoever goes on past the map's own ground, how high it lies (`Lie`): the world has no edge there.
-use crate::files::breath;
+use crate::{files::breath, index::{Index, Is, Row}};
 use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, pack, terrain::{heights_slowly, Raster}};
-use serde_json::Value;
-use std::{collections::{BTreeMap, BTreeSet}, sync::Arc};
+use std::{collections::BTreeSet, sync::Arc};
 
 /// level, column and row
 pub type Id = (u32, u32, u32);
-/// `past`: it is not the map's own, and its open water is painted
-#[derive(Clone, Debug)]
-pub struct Far { pub zmin: f64, pub zscale: f64, pub pack: String, pub photo: Option<String>, pub past: bool, pub mid: [f64; 2], pub half: f64 }
-/// `finest`: the level that is not here, for it is what one drives on (site.rs)
+/// What is drawn of the levels over the finest, which is what one drives on (site.rs). What there is, the index says.
 #[derive(Default)]
-pub struct Outer { pub tiles: BTreeMap<Id, Far>, roots: Vec<Id>, finest: u32, /** those that are drawn by their quarters at present */ split: BTreeSet<Id>, at: Option<[f64; 3]> }
+pub struct Outer { /** those that are drawn by their quarters at present */ split: BTreeSet<Id>, at: Option<[f64; 3]> }
 
 /// a tile is taken apart when it is nearer than so many of its sides
 const NEAR: f64 = 1.3;
 fn kids((z, x, y): Id) -> [Id; 4] { [(z + 1, x * 2, y * 2), (z + 1, x * 2 + 1, y * 2), (z + 1, x * 2, y * 2 + 1), (z + 1, x * 2 + 1, y * 2 + 1)] }
-/// where a tile's files are, by the index it is in; its photograph packed for a card where there is one
-pub fn files(index: &Value, e: &Value) -> (String, Option<String>) {
-    let n = |k: &str| e[k].as_u64().unwrap_or(0);
-    let stem = format!("{}/{}/{}_{}", index["dir"].as_str().unwrap_or("pyr"), n("z"), n("x"), n("y"));
-    let kind = index["texture_ktx2"].as_str().or(index["texture"].as_str()).unwrap_or("jpg");
-    (format!("{stem}.pack"), (e["naip"] != Value::Bool(false)).then(|| format!("{stem}.{kind}")))
-}
 /// squares along a side of a tile of it, as it is drawn and as it is stood on
 pub const QUADS: usize = 48;
 /// Where the posts of a tile are, metres east, up and south, row by row from its north-west corner, and one more all round, for the slopes at the edge.
@@ -52,7 +41,7 @@ pub async fn posts(b: &[u8], (z, x, y): Id, zmin: f64, zscale: f64, anchor: &Anc
 /// How one of them lies, for whoever stands on it: the triangles that are drawn.
 pub struct Lie { at: Vec<[f32; 3]> }
 impl Lie {
-    pub async fn read(b: Result<Vec<u8>, String>, id: Id, t: &Far, anchor: &Anchor) -> Result<Lie, String> { Ok(Lie { at: posts(&b?, id, t.zmin, t.zscale, anchor).await?.into_iter().map(|p| p.map(|v| v as f32)).collect() }) }
+    pub async fn read(b: Result<Vec<u8>, String>, id: Id, t: &Row, anchor: &Anchor) -> Result<Lie, String> { Ok(Lie { at: posts(&b?, id, t.zmin, t.zscale, anchor).await?.into_iter().map(|p| p.map(|v| v as f32)).collect() }) }
     /// how high it is at a place, if that is on this tile
     pub fn height(&self, x: f64, z: f64) -> Option<f64> {
         let p = |i: usize, k: usize| self.at[(k + 1) * (QUADS + 3) + i + 1].map(f64::from);
@@ -119,71 +108,59 @@ pub(crate) async fn meet(dem: &mut Raster, f: &TileFrame, seam: &[((i32, i32), A
         breath().await;
     }
 }
+/// Near a place, the tiles that are the finest there are of some of their ground, the finest first: one goes on over these past
+/// the map's own ground, and wherever it is not known yet what lies under them.
+pub fn open(ix: &dyn Index, x: f64, z: f64, r: f64) -> impl Iterator<Item = Id> + '_ {
+    (0..ix.finest()).rev().flat_map(move |l| ix.near(l, x, z, r)).filter(|i| ix.at(*i).there().is_some() && kids(*i).iter().any(|k| ix.at(*k).there().is_none()))
+}
+/// all the coarser ones that a tile of the finest level lies on, the finest first
+pub fn above(ix: &dyn Index, (x, y): (u32, u32)) -> impl Iterator<Item = Id> + '_ { let finest = ix.finest(); (1..=finest).map(move |up| (finest - up, x >> up, y >> up)).filter(|i| ix.at(*i).there().is_some()) }
+/// Which of the eight round a tile of the finest level are none themselves, east and south, and what lies there instead; none: that is not known yet.
+pub fn seam(ix: &dyn Index, k: (u32, u32)) -> Option<Vec<((i32, i32), Id)>> {
+    let mut v = vec![];
+    for (x, y) in (-1..=1).flat_map(|y| (-1..=1).map(move |x| (x, y))) {
+        let o = (k.0.wrapping_add_signed(x), k.1.wrapping_add_signed(y));
+        match ix.at((ix.finest(), o.0, o.1)) { Is::There(_) => {} Is::Unread => return None, Is::Nothing => v.extend(above(ix, o).next().map(|i| ((x, y), i))) }
+    }
+    Some(v)
+}
 impl Outer {
-    /// The tiles that are the finest there are of some of their ground, which is not the map's own (`own`: has it that one?): one goes on over these.
-    pub fn rim(&self, own: impl Fn((u32, u32)) -> bool) -> Vec<Id> {
-        let mut v: Vec<Id> = self.tiles.keys().filter(|id| kids(**id).iter().any(|k| if k.0 == self.finest { !own((k.1, k.2)) } else { !self.tiles.contains_key(k) })).copied().collect();
-        v.sort_by_key(|id| std::cmp::Reverse(id.0));
-        v
-    }
-    /// the finest of them that a tile of the finest level lies on
-    pub fn over(&self, (x, y): (u32, u32)) -> Option<Id> { (1..=self.finest).map(|up| (self.finest - up, x >> up, y >> up)).find(|i| self.tiles.contains_key(i)) }
-    /// the level of the tiles one drives on
-    pub fn finest(&self) -> u32 { self.finest }
-    /// `own`: the map's own index and `past`: the one of what lies round it. Where both have a tile, the second has it whole.
-    pub fn read(own: &Value, past: Option<&Value>, anchor: &Anchor) -> Outer {
-        let finest = own["zmax"].as_u64().unwrap_or(14) as u32;
-        let mut tiles = BTreeMap::new();
-        for (index, past) in [Some((own, false)), past.map(|p| (p, true))].into_iter().flatten() {
-            for e in index["list"].as_array().into_iter().flatten().filter(|e| e["dem"].is_object()) {
-                let n = |v: &Value| v.as_f64().unwrap_or(0.0);
-                let id @ (z, x, y) = (n(&e["z"]) as u32, n(&e["x"]) as u32, n(&e["y"]) as u32);
-                if z >= finest { continue }
-                let b = tile_bounds(z, x, y);
-                let (c, k) = (anchor.to_local((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0, 0.0), anchor.to_local(b[2], b[3], 0.0));
-                let (pack, photo) = files(index, e);
-                tiles.insert(id, Far { zmin: n(&e["dem"]["zmin"]), zscale: n(&e["dem"]["zscale"]), pack, photo, past, mid: [c[0], -c[1]], half: (k[0] - c[0]).abs().max((k[1] - c[1]).abs()) });
-            }
-        }
-        let roots = tiles.keys().filter(|(z, x, y)| *z == 0 || !tiles.contains_key(&(z - 1, x / 2, y / 2))).copied().collect();
-        Outer { tiles, roots, finest, split: BTreeSet::new(), at: None }
-    }
+    /// more is known of what there is: it is thought over again
+    pub fn anew(&mut self) { self.at = None }
     /// All that is wanted from a place (metres east and south, and how high over the ground), what matters most first; none: it is what it was.
-    pub fn wanted(&mut self, at: [f64; 3]) -> Option<Vec<Id>> {
+    pub fn wanted(&mut self, ix: &dyn Index, at: [f64; 3]) -> Option<Vec<Id>> {
         if self.at.is_some_and(|a| (0..3).all(|i| (a[i] - at[i]).abs() < 60.0)) { return None }
         self.at = Some(at);
         let was = std::mem::take(&mut self.split);
-        let (mut all, mut open) = (vec![], self.roots.clone());
+        let (mut all, mut open) = (vec![], ix.roots().to_vec());
         while let Some(id) = open.pop() {
-            let t = &self.tiles[&id];
+            let Some(t) = ix.at(id).there() else { continue };
             let d = [0, 1].map(|i| ((t.mid[i] - at[i]).abs() - t.half).max(0.0));
             let far = d[0].hypot(d[1]).hypot(at[2]);
             all.push((far / t.half, id));
             // (a little more to take one apart than to keep it so)
-            if far < 2.0 * t.half * NEAR * if was.contains(&id) { 1.15 } else { 1.0 } && (id.0 + 1 == self.finest || kids(id).iter().any(|k| self.tiles.contains_key(k))) {
+            if far < 2.0 * t.half * NEAR * if was.contains(&id) { 1.15 } else { 1.0 } && (id.0 + 1 == ix.finest() || kids(id).iter().any(|k| ix.at(*k).there().is_some())) {
                 self.split.insert(id);
-                if id.0 + 1 < self.finest { open.extend(kids(id).iter().filter(|k| self.tiles.contains_key(k))) }
+                if id.0 + 1 < ix.finest() { open.extend(kids(id).iter().filter(|k| ix.at(**k).there().is_some())) }
             }
         }
         all.sort_by(|a, b| a.0.total_cmp(&b.0));
         Some(all.into_iter().map(|a| a.1).collect())
     }
-    /// all the coarser ones that a tile of the finest level lies on, the finest first
-    pub fn above(&self, (x, y): (u32, u32)) -> impl Iterator<Item = Id> + '_ { (1..=self.finest).map(move |up| (self.finest - up, x >> up, y >> up)).filter(|i| self.tiles.contains_key(i)) }
     /// Which quarters of which tiles are drawn, north-west, north-east, south-west, south-east. `have`: is it on the card?
     /// `near`: the finest ones that are. A quarter is left to the four below it as soon as they are all there.
     /// `bare`: rather nothing is drawn beside the finest than coarse ground over it; from high up that would be a hole kilometres wide.
-    pub fn shown(&self, have: impl Fn(Id) -> bool, near: &BTreeSet<(u32, u32)>, bare: bool) -> Vec<(Id, [bool; 4])> {
+    pub fn shown(&self, ix: &dyn Index, have: impl Fn(Id) -> bool, near: &BTreeSet<(u32, u32)>, bare: bool) -> Vec<(Id, [bool; 4])> {
         let mut over = BTreeSet::new();
-        for (x, y) in near { for up in 0..=self.finest { if !over.insert((self.finest - up, x >> up, y >> up)) { break } } }
-        self.roots.iter().flat_map(|r| self.cover(*r, &have, &over, bare).1).collect()
+        for (x, y) in near { for up in 0..=ix.finest() { if !over.insert((ix.finest() - up, x >> up, y >> up)) { break } } }
+        ix.roots().iter().flat_map(|r| self.cover(ix, *r, &have, &over, bare).1).collect()
     }
     /// is all of a tile's ground drawn, and by which?
-    fn cover(&self, id: Id, have: &impl Fn(Id) -> bool, over: &BTreeSet<Id>, bare: bool) -> (bool, Vec<(Id, [bool; 4])>) {
-        if id.0 == self.finest { return (over.contains(&id), vec![]) }
+    fn cover(&self, ix: &dyn Index, id: Id, have: &impl Fn(Id) -> bool, over: &BTreeSet<Id>, bare: bool) -> (bool, Vec<(Id, [bool; 4])>) {
+        if id.0 == ix.finest() { return (over.contains(&id), vec![]) }
         let (mut out, mut mine, mut whole, here) = (vec![], [false; 4], true, have(id));
         for (i, k) in kids(id).into_iter().enumerate() {
-            let (all, by) = if over.contains(&k) || k.0 == self.finest || self.tiles.contains_key(&k) && self.split.contains(&id) { self.cover(k, have, over, bare) } else { (false, vec![]) };
+            let (all, by) = if over.contains(&k) || k.0 == ix.finest() || ix.at(k).there().is_some() && self.split.contains(&id) { self.cover(ix, k, have, over, bare) } else { (false, vec![]) };
             // (what one drives on is never drawn over: rather nothing, until all that lies beside it is there. A level may be missing
             // altogether: there too it counts whether all four of the finest are there)
             if all || !here || over.contains(&k) && (bare || have(k)) { out.extend(by); whole &= all } else { mine[i] = true }
@@ -196,6 +173,7 @@ impl Outer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::index::Whole;
     #[test]
     fn it_is_as_high_as_its_triangles() {
         // twenty metres a square, a little askew, on a slope that is bent in every square
@@ -236,48 +214,52 @@ mod tests {
     }
     #[test]
     fn one_goes_on_over_the_finest_there_is() {
-        let o = small();
         // its four quarters are there, and nothing under them
-        assert_eq!(o.rim(|_| false).len(), 4);
+        assert_eq!(open(&small(&[]), 0.0, 0.0, 1e9).count(), 4);
         // and under one of them all that the map has itself
-        assert_eq!(o.rim(|k| k.0 / 2 == 2000 && k.1 / 2 == 3000).len(), 3);
+        let own = small(&kids((13, 2000, 3000)));
+        assert_eq!(open(&own, 0.0, 0.0, 1e9).count(), 3);
+        // to the east and the south of its last one lies ground of the level over it, and to the west of the first nothing at all
+        assert_eq!(seam(&own, (4001, 6001)).unwrap(), [((1, -1), (13, 2001, 3000)), ((1, 0), (13, 2001, 3000)), ((-1, 1), (13, 2000, 3001)), ((0, 1), (13, 2000, 3001)), ((1, 1), (13, 2001, 3001))]);
+        assert_eq!(seam(&own, (4000, 6000)).unwrap(), []);
     }
     /// two levels round a map whose finest is the third
-    fn small() -> Outer {
+    fn small(own: &[Id]) -> Whole {
         let e = |z: u32, x: u32, y: u32| serde_json::json!({"z": z, "x": x, "y": y, "dem": {"zmin": 0, "zscale": 1}});
         let mut list = vec![e(12, 1000, 1500)];
         for k in kids((12, 1000, 1500)) { list.push(e(k.0, k.1, k.2)) }
+        list.extend(own.iter().map(|k| e(k.0, k.1, k.2)));
         let b = tile_bounds(12, 1000, 1500);
-        Outer::read(&serde_json::json!({"zmax": 14, "dir": "pyr", "texture": "jpg", "list": list}), None, &Anchor::new(b[0], b[1], 0.0))
+        Whole::read(&serde_json::json!({"zmax": 14, "dir": "pyr", "texture": "jpg", "list": list}), None, &serde_json::Value::Null, &Anchor::new(b[0], b[1], 0.0))
     }
     #[test]
     fn a_quarter_is_drawn_once() {
-        let mut o = small();
-        let all = o.wanted([0.0; 3]).unwrap();
+        let (mut o, ix) = (Outer::default(), small(&[]));
+        let all = o.wanted(&ix, [0.0; 3]).unwrap();
         assert_eq!(all.len(), 5);
-        assert!(o.wanted([10.0; 3]).is_none());
+        assert!(o.wanted(&ix, [10.0; 3]).is_none());
         let none = BTreeSet::new();
         let top = (12, 1000, 1500);
-        assert_eq!(o.shown(|_| false, &none, true), []);
+        assert_eq!(o.shown(&ix, |_| false, &none, true), []);
         // the coarse one alone, then with one of its four, then not at all
-        assert_eq!(o.shown(|i| i == top, &none, true), [(top, [true; 4])]);
-        assert_eq!(o.shown(|i| i == top || i == (13, 2001, 3000), &none, true), [((13, 2001, 3000), [true; 4]), (top, [true, false, true, true])]);
-        assert_eq!(o.shown(|_| true, &none, true).len(), 4);
+        assert_eq!(o.shown(&ix, |i| i == top, &none, true), [(top, [true; 4])]);
+        assert_eq!(o.shown(&ix, |i| i == top || i == (13, 2001, 3000), &none, true), [((13, 2001, 3000), [true; 4]), (top, [true, false, true, true])]);
+        assert_eq!(o.shown(&ix, |_| true, &none, true).len(), 4);
         // a tile one drives on takes its quarter from the one over it, and nothing coarser is drawn there
         let near = BTreeSet::from([(4000, 6001)]);
-        let s = o.shown(|_| true, &near, true);
+        let s = o.shown(&ix, |_| true, &near, true);
         assert!(s.contains(&((13, 2000, 3000), [true, true, false, true])) && s.len() == 4);
-        assert_eq!(o.shown(|i| i == top, &near, true), [(top, [false, true, true, true])]);
+        assert_eq!(o.shown(&ix, |i| i == top, &near, true), [(top, [false, true, true, true])]);
         // (and where the one between is not there: nothing, or the coarse one over it)
         let deep = BTreeSet::from([(4000, 6001), (4002, 6000)]);
-        assert_eq!(o.shown(|i| i == top, &deep, true), [(top, [false, false, true, true])]);
-        assert_eq!(o.shown(|i| i == top, &deep, false), [(top, [true; 4])]);
-        assert_eq!(o.above((4000, 6001)).collect::<Vec<_>>(), [(13, 2000, 3000), top]);
+        assert_eq!(o.shown(&ix, |i| i == top, &deep, true), [(top, [false, false, true, true])]);
+        assert_eq!(o.shown(&ix, |i| i == top, &deep, false), [(top, [true; 4])]);
+        assert_eq!(above(&ix, (4000, 6001)).collect::<Vec<_>>(), [(13, 2000, 3000), top]);
         // (all of the finest there, and the one between not)
         let four = BTreeSet::from(kids((13, 2000, 3000)).map(|k| (k.1, k.2)));
-        assert_eq!(o.shown(|i| i == top, &four, false), [(top, [false, true, true, true])]);
+        assert_eq!(o.shown(&ix, |i| i == top, &four, false), [(top, [false, true, true, true])]);
         // from far off nothing is taken apart
-        assert_eq!(o.wanted([5e5, 0.0, 0.0]).unwrap(), [top]);
-        assert_eq!(o.shown(|_| true, &none, true), [(top, [true; 4])]);
+        assert_eq!(o.wanted(&ix, [5e5, 0.0, 0.0]).unwrap(), [top]);
+        assert_eq!(o.shown(&ix, |_| true, &none, true), [(top, [true; 4])]);
     }
 }

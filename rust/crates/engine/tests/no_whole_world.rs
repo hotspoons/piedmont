@@ -9,9 +9,9 @@ static ALL: Counted = Counted;
 /// What grows today, and by how many bytes for each more tile of the finest level, bridge or stretch of road. More fails;
 /// and so does much less, so that whoever makes one smaller writes it down here, and nobody can take it back unseen.
 const GROWS: &[(&str, f64)] = &[
-    ("manifest.json: held once it is read, a tile", 360.0),
-    ("manifest.json: held while it is read, a tile", 2609.0),
-    ("outer/index.json: held once it is read, a tile", 296.0),
+    ("manifest.json: held once it is read, a tile", 267.5),
+    ("manifest.json: held while it is read, a tile", 2533.0),
+    ("outer/index.json: held once it is read, a tile", 153.0),
     ("bridges.json: held once it is read, a bridge", 1684.0),
     ("roadgraph.bin: held once it is read, a stretch", 67.5),
     ("roadgraph.bin: held to find a way of a few streets, a stretch", 26.0),
@@ -19,7 +19,7 @@ const GROWS: &[(&str, f64)] = &[
 /// Files that are asked for by a name of their own, and not by a tile's: each is one for a whole map. Another one needs a
 /// reason, and room in the root of the world's index.
 const NAMED: &[(&str, &str)] = &[
-    ("manifest.json", "the index of a map as it was baked until now: GROWS; it is read once more, for its names, when somebody looks for a place"),
+    ("manifest.json", "the index of a map as it was baked until now: GROWS"),
     ("bridges.json", "GROWS"),
     ("outer/index.json", "GROWS"),
     ("roadgraph.bin", "GROWS; it is also read for races, without anybody asking for a way"),
@@ -193,6 +193,8 @@ fn no_other_file_is_one_for_a_whole_map() {
     assert!(new.is_empty(), "files for a whole map that are not in NAMED: {new:#?}");
     let gone: Vec<_> = NAMED.iter().filter(|n| !all.iter().any(|a| a.1 == n.0)).collect();
     assert!(gone.is_empty(), "nobody asks for these any more, take them out of NAMED: {gone:?}");
+    // the big map and the search for a place read the manifest at most once between them, and only where the ground's copy is gone
+    assert_eq!(all.iter().filter(|a| a.0.contains("/view/") && a.1 == "manifest.json").count(), 1);
     // the page and the desktop begin with the same files
     for f in ["manifest.json", "bridges.json", "outer/index.json", "courses.json", "stunts.json"] { assert!(all.iter().any(|a| a.0 == "web/main.ts" && a.1 == f), "the page does not ask for {f}") }
 }

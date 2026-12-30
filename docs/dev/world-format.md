@@ -1,6 +1,6 @@
 # The world's files: one world, read in pieces
 
-Status: **design, not built.** Format name `piedmont-world-1`. Today's maps are `manifest.json` maps; section 9 says how both are read.
+Status: **being built.** The interface of section 9 is there, with today's maps behind it; reader and writer of the blocks are not. Format name `piedmont-world-1`. Today's maps are `manifest.json` maps; section 9 says how both are read.
 
 **The rule everything here follows:** no file, and nothing in memory, may grow with the size of the world. What a player loads depends on what is near them. A test holds the engine to it (`rust/crates/engine/tests/no_whole_world.rs`).
 
@@ -34,7 +34,7 @@ A block describes one tile's five levels below it.
 - **A block says for each tile:** which files it has (kind, hash, bytes), its lowest height and height step, and flags. That is about 80 bytes a tile, so at most about 110 kB for a full block. To drive, a player needs the root, 1 to 4 middle blocks and 1 to 4 leaves: **at most nine files and 1 MB**, usually far less.
 - **Far ground wants more leaves:** z10 is drawn out to about 50 km, which touches up to about 20 of them, some 2 MB in all. They are asked for after the nine and nobody waits for them. The number does not grow with the world.
 - **Form:** `world.json` is JSON. Blocks are named tables like `roadgraph.bin` ([roadgraph.md](roadgraph.md)); a reader skips tables it does not know.
-- **Three answers, never two.** Asked for a tile, the index says *there is one*, *there is none* or *not known yet*. The third, while a block is on its way, must never be taken for the second: today a missing tile means the edge of the world, and the player would fall through ground that is only unread.
+- **Three answers, never two.** Asked for a tile, the index says *there is one*, *there is none* or *not known yet*. The third, while a block is on its way, must never be taken for the second: otherwise the player would fall through ground that is only unread. Under a tile that is known not to be there, the answer is *there is none* at once.
 - **Until the answer is there, the next coarser tile stands in,** drawn and stood on. The coarse levels come first, so there always is one.
 - **Fast flight needs no rule of its own.** The leaves for far ground are asked for 50 km ahead. At 300 m/s that is nearly three minutes before a z14 tile in them is wanted. When a slow line falls behind, what is drawn gets coarser, and nothing stops.
 
@@ -113,7 +113,7 @@ A block describes one tile's five levels below it.
 
 ## 9. Today's maps during the change
 
-- **A folder with `world.json` is read as this document says. One with only `manifest.json` is read as today.** Both answer through one interface in the engine: *what is at this tile*, with the three answers of section 3. The old reader never says "not known yet".
+- **A folder with `world.json` is read as this document says. One with only `manifest.json` is read as today.** Both answer through one interface in the engine, `Index` in `rust/crates/engine/src/index.rs`: *what is at this tile*, with the three answers of section 3. The old reader (`Whole`) is behind it already and never says "not known yet".
 - An old map keeps its one origin and its own grid. Nothing old is joined with anything new.
 - **Old maps are baked again, not converted:** they have no OSM node numbers.
 - The old reader gets no new features. It is removed when the last old map is baked again.

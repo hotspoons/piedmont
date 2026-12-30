@@ -13,8 +13,8 @@ type Facts = BTreeMap<&'static str, String>;
 fn facts(s: &mut Site, streets: &mut String, [x, z]: [f64; 2]) -> (Facts, Vec<String>) {
     s.settle(x, z);
     if let Some(t) = s.fresh.take() { *streets = t }
-    let ids: Vec<_> = [2.0, 400.0].into_iter().flat_map(|up| s.outer.wanted([x, z, up]).unwrap_or_default()).collect();
-    let far: Vec<String> = ids.iter().flat_map(|id| { let t = &s.outer.tiles[id]; [Some(t.pack.clone()), t.photo.clone()] }).flatten().collect();
+    let ids: Vec<_> = [2.0, 400.0].into_iter().flat_map(|up| s.far_wanted([x, z, up]).unwrap_or_default()).collect();
+    let far: Vec<String> = ids.iter().filter_map(|id| s.far_tile(*id)).flat_map(|(_, pack, photo)| [Some(pack), photo]).flatten().collect();
     let near = s.tiles.values().filter_map(|t| t.photo.clone());
     let files: Vec<String> = near.chain(far.iter().cloned()).collect();
     let p = &s.plan;
