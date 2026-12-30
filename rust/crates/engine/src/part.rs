@@ -304,6 +304,34 @@ mod tests {
         let of = |d: &str| std::fs::read_dir(format!("{map}/web/{d}")).into_iter().flatten().map(|f| f.unwrap().path()).filter(|f| f.extension().is_some_and(|e| e == "json")).collect::<Vec<_>>();
         of("vt/0").into_iter().chain([format!("{map}/web/manifest.json").into()]).map(|f| std::fs::read_to_string(f).unwrap()).collect()
     }
+    /// Why what is written of an end of a street is no end: 0 the map means something else, 1 a larger road stops there, 2 the street comes back to itself.
+    /// None: it is one. A turning circle that somebody has mapped always is.
+    fn no_end(b: &Value, e: &Value) -> Option<usize> {
+        if e["kind"] != "cul_de_sac" { return Some(0) }
+        if e["source"] == "osm" { return None }
+        let highway = b["highway"].as_str().or(b["segments"][0]["tags"]["highway"].as_str()).unwrap_or("");
+        if ["motorway", "trunk", "primary", "secondary"].contains(&highway.trim_end_matches("_link")) { return Some(1) }
+        let l = line(b)?;
+        let long: f64 = l.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum();
+        let at = if n(&e["s"]) > long / 2.0 { l[l.len() - 1] } else { l[0] };
+        crate::ends::comes_home(&l, at, road(b, l.clone()).half).then_some(2)
+    }
+    #[test]
+    fn a_street_ends_where_it_does_and_not_where_it_comes_home() {
+        let end = |s: f64, source: &str| serde_json::json!([{ "s": s, "kind": "cul_de_sac", "source": source, "radius_m": 9 }]);
+        let street = |highway: &str, coords: Value, ends: Value| serde_json::json!({ "id": "r", "highway": highway, "lanes": 2, "coords": coords, "dead_ends": ends });
+        // out, round a block and back on to itself; and one that only bends, as far
+        let home = serde_json::json!([[0, 0, 0], [100, 0, 0], [100, 80, 0], [30, 80, 0], [30, 1, 0]]);
+        let bends = serde_json::json!([[0, 0, 0], [100, 0, 0], [100, 80, 0], [30, 80, 0], [30, 40, 0]]);
+        for (b, ends, why) in [
+            (street("residential", home.clone(), end(329.0, "topology")), 0, Some(2)), (street("residential", bends.clone(), end(290.0, "topology")), 1, None),
+            (street("residential", home, end(329.0, "osm")), 1, None), (street("primary", bends.clone(), end(290.0, "topology")), 0, Some(1)),
+            (street("primary", bends.clone(), end(290.0, "osm")), 1, None), (street("residential", bends, serde_json::json!([{ "s": 290, "kind": "border" }])), 0, Some(0)),
+        ] {
+            let p = Part::of(&serde_json::json!({ "branches": [b.clone()] }), &Bridges::default());
+            assert_eq!((p.roads[0].ends.len(), no_end(&b, &b["dead_ends"][0])), (ends, why), "{b}");
+        }
+    }
     /// Every place of real maps, read as a square and as a map in one piece: each road and every other thing is the same, whatever is written of it.
     #[test]
     #[ignore = "reads baked maps: PIEDMONT_MAP, or two of them"]
@@ -312,7 +340,7 @@ mod tests {
         let maps = std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/bowie-md,/workspace/piedmont/data/sites/crofton-md".into());
         let (mut bad, mut unread) = (std::collections::BTreeMap::<&str, usize>::new(), std::collections::BTreeMap::<String, usize>::new());
         for map in maps.split(',') {
-            let (mut files, mut ends, mut written) = (0, 0, 0);
+            let (mut files, mut ends, mut written, mut out) = (0, 0, 0, [0; 3]);
             for t in squares(map) {
                 let mut m: Value = serde_json::from_str(&t).unwrap();
                 // (the road a whole map was baked along is no part of a square)
@@ -320,20 +348,31 @@ mod tests {
                 let t = m.to_string();
                 let (a, b) = (read(&t, true).unwrap(), Part::of(&m, &Bridges::default()));
                 files += 1;
-                ends += a.roads.iter().filter(|r| !r.stub).map(|r| r.ends.len()).sum::<usize>();
+                // each street has the ends that are written of it, but for those that are none (`ends::of`)
+                let streets = m["branches"].as_array().into_iter().flatten().filter(|b| b["coords"].as_array().is_some_and(|c| c.len() > 1));
+                let read_: Vec<_> = a.roads.iter().filter(|r| !r.stub).collect();
+                assert_eq!(read_.len(), streets.clone().count());
+                for (r, b) in read_.iter().zip(streets) {
+                    let all = b["dead_ends"].as_array().map_or(&[][..], |e| e);
+                    let none: Vec<usize> = all.iter().filter_map(|e| no_end(b, e)).collect();
+                    for k in &none { out[*k] += 1 }
+                    (written, ends) = (written + all.len(), ends + r.ends.len());
+                    assert_eq!(r.ends.len(), all.len() - none.len(), "{}: {all:?}", r.id);
+                }
                 let houses = |p: &Part| p.buildings.iter().map(|b| format!("{:?} {:?}", Building { tags: Default::default(), ..(**b).clone() }, b.tags.iter().collect::<std::collections::BTreeMap<_, _>>())).collect::<String>();
                 // (in whatever order the kinds come; the junctions of a map in one piece are read by `network_of`)
                 let stands = |p: &Part| { let mut s: Vec<_> = p.stood.stands.iter().map(|s| format!("{s:?}")).collect(); s.sort(); s.concat() };
-                let say = |p: &Part| [("roads", format!("{:?}", p.roads)), ("paths", format!("{:?}", p.paths)), ("walks", format!("{:?}", p.walks)), ("trails", format!("{:?}", p.trails)), ("buildings", houses(p)), ("pois", format!("{:?}", p.pois)), ("land", format!("{:?}", p.land)), ("lots", format!("{:?}", p.lots)), ("water", format!("{:?}", p.water)), ("power", format!("{:?}", p.power)), ("stands", stands(p)), ("barriers", format!("{:?}{:?}", p.stood.barriers, p.stood.names))];
+                // (drives and the stubs of lanes are one list, and a square has them in the order of its file)
+                let paths = |p: &Part| { let mut s: Vec<_> = p.paths.iter().map(|r| format!("{r:?}")).collect(); s.sort(); s.concat() };
+                let say = |p: &Part| [("roads", format!("{:?}", p.roads)), ("paths", paths(p)), ("walks", format!("{:?}", p.walks)), ("trails", format!("{:?}", p.trails)), ("buildings", houses(p)), ("pois", format!("{:?}", p.pois)), ("land", format!("{:?}", p.land)), ("lots", format!("{:?}", p.lots)), ("water", format!("{:?}", p.water)), ("power", format!("{:?}", p.power)), ("stands", stands(p)), ("barriers", format!("{:?}{:?}", p.stood.barriers, p.stood.names))];
                 for ((k, x), (_, y)) in say(&a).iter().zip(&say(&b)) { if x != y { *bad.entry(k).or_default() += 1 } }
                 for (k, v) in m.as_object().unwrap() {
                     let Some(read) = KINDS.iter().find(|r| r.0 == k) else { if !left(k) { *unread.entry(k.clone()).or_default() += 1 } continue };
                     for o in v.as_array().map_or_else(|| vec![v], |a| a.iter().collect()) { for f in o.as_object().into_iter().flat_map(|o| o.keys()) { let f = format!("{k}.{f}"); if !read.2.contains(&&f[k.len() + 1..]) && !left(&f) { *unread.entry(f).or_default() += 1 } } }
-                    if k == "branches" { written += v.as_array().into_iter().flatten().filter(|b| b["coords"].as_array().is_some_and(|c| c.len() > 1)).map(|b| b["dead_ends"].as_array().map_or(0, |e| e.len())).sum::<usize>() }
                 }
             }
-            println!("{}: {files} files, {written} ends of streets written, {ends} read", map.rsplit('/').next().unwrap());
-            assert!(ends > 0 && ends == written);
+            println!("{}: {files} files, {written} ends of streets written, {ends} read; {} are no turning place, {} on a larger road, {} on a loop that comes home", map.rsplit('/').next().unwrap(), out[0], out[1], out[2]);
+            assert!(ends > 0 && ends + out.iter().sum::<usize>() == written);
         }
         println!("not the same: {bad:?}\nread by nobody and not in LEFT: {unread:?}");
         assert!(bad.is_empty() && unread.is_empty());
