@@ -1,6 +1,7 @@
-//! `--check <what>[:<s>] <folder>`: a finished package shows by itself that something works that no test without a window
+//! `--check <what>[:<number>] <folder>`: a finished package shows by itself that something works that no test without a window
 //! can show. tools/check-package.sh starts it, with a HOME of its own. It plays in its window, writes one line to
-//! `<folder>/<what>.txt` and what it saw to `<folder>/<what>.png`, and ends with 0 if all is well.
+//! `<folder>/<what>.txt` and what it saw to `<folder>/<what>.png`, and ends with 0 if all is well. The number: s that a
+//! leap may take, or m that a missile's blast reaches; 0 shows that the check can fail.
 use super::{mark, Play};
 use crate::{gpu::shot, options::Options};
 use piedmont_engine::{car::{turn, V}, modes::place::From, parked::{Key, Parked}};
@@ -23,24 +24,26 @@ const ABOUT: f64 = 0.3;
 const NEAR: f64 = 1.0;
 const SHOTS: usize = 5;
 const TRIES: usize = 40;
+/// s after a blast until it is looked where the car is
+const FLIES: f64 = 2.0;
 /// s before anything begins, and s and pictures that the game has to go on after it
 const FIRST: f64 = 3.0;
 const AFTER: f64 = 3.0;
 const DRAWN: u32 = 10;
 
 /// one parked car, from one of its sides
-struct Shot { car: Parked, side: f64, aim: V, from: V, /** s of the game's own time, which a slow card stretches */ since: f64, was: u32, sent: bool, hit: Option<(f64, f64)> }
+struct Shot { car: Parked, side: f64, aim: V, from: V, /** s of the game's own time, which a slow card stretches */ since: f64, was: u32, sent: bool, hit: Option<(f64, f64)>, /** m/s, the most that was seen */ fast: f64 }
 enum Stage {
     Start,
     Leap { to: [f64; 2], way: f64, from: Instant, there: Option<f64>, whole: Option<(f64, Instant)> },
     /// looks about for parked cars; `best`: how many there were, and where
     Look { home: V, n: usize, since: f64, best: (usize, V) },
-    Shoot { mid: V, tried: Vec<(Key, bool)>, blasts: Vec<V>, /** m that a missile goes off before what it is aimed at: the first one tells */ early: f64, /** m from the car to the blast, and m it moved */ done: Vec<[f64; 2]>, now: Option<Box<Shot>> },
+    Shoot { mid: V, tried: Vec<(Key, bool)>, blasts: Vec<V>, /** m that a missile goes off before what it is aimed at: the first one tells */ early: f64, /** m from the car to the blast, m it was thrown, and m/s at most */ done: Vec<[f64; 3]>, now: Option<Box<Shot>> },
     /// `on`: since when rays run, and since when whole pictures are drawn with them
     Rays { on: Option<Instant>, draws: Option<Instant> },
     After { since: Instant, pictures: u32, says: String },
 }
-pub struct Check { what: String, limit: f64, longest: f64, out: PathBuf, from: Instant, pictures: u32, stage: Stage }
+pub struct Check { what: String, limit: f64, reach: Option<f64>, longest: f64, out: PathBuf, from: Instant, pictures: u32, stage: Stage }
 /// none: it goes on
 type Is = Option<Result<String, String>>;
 
@@ -55,16 +58,16 @@ fn gap(c: &Parked, p: V) -> f64 {
     let [l, u, s] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(|a| dot(d, turn(c.turn, a)));
     long([(l.abs() - h[0]).max(0.0), ((u - h[1]).abs() - h[1]).max(0.0), (s.abs() - h[2]).max(0.0)])
 }
-fn span(v: impl Iterator<Item = f64>) -> String { let (a, b) = v.fold((f64::MAX, 0.0f64), |(a, b), v| (a.min(v), b.max(v))); format!("{a:.1} to {b:.1} m") }
+fn span(v: impl Iterator<Item = f64>) -> String { let (a, b) = v.fold((f64::MAX, 0.0f64), |(a, b), v| (a.min(v), b.max(v))); format!("{a:.1} to {b:.1}") }
 
 impl Check {
     pub fn new(o: &Options) -> Result<Option<Check>, String> {
         let Some((what, out)) = o.check.clone() else { return Ok(None) };
         // (it changes settings, and nobody's own are to be touched)
         if !place::settings().starts_with(&out) || !place::cache().starts_with(&out) { return Err("--check keeps its settings and its cache in the folder it is given; tools/check-package.sh starts it so".into()) }
-        let (what, limit) = match what.split_once(':') { Some((w, s)) => (w.to_string(), s.parse().map_err(|_| format!("--check: {s} is not a number of seconds"))?), None => (what, LEAP) };
+        let (what, n) = match what.split_once(':') { Some((w, s)) => (w.to_string(), Some(s.parse::<f64>().map_err(|_| format!("--check: {s} is not a number"))?)), None => (what, None) };
         if !["leap", "missile", "slow", "f9"].contains(&what.as_str()) { return Err(format!("--check knows leap, missile, slow and f9, not {what}")) }
-        Ok(Some(Check { what, limit, longest: o.seconds.unwrap_or(LONGEST), out, from: Instant::now(), pictures: 0, stage: Stage::Start }))
+        Ok(Some(Check { what, limit: n.unwrap_or(LEAP), reach: n, longest: o.seconds.unwrap_or(LONGEST), out, from: Instant::now(), pictures: 0, stage: Stage::Start }))
     }
 }
 impl Play<'_> {
@@ -90,6 +93,7 @@ impl Play<'_> {
                 if c.what == "leap" { return match self.leaps(home) { Ok(s) => { c.stage = s; None } Err(e) => Some(Err(e)) } }
                 let up = [home[0], home[1] + 60.0, home[2]];
                 if let Err(e) = self.game.world.set_mode("helicopter", Some(From { at: up, yaw: 0.0, vel: [0.0; 3], exact: true })) { return Some(Err(format!("there is no helicopter: {e}"))) }
+                if let Some(r) = c.reach { self.game.world.arms.numbers.blast.reach = r }
                 c.stage = Stage::Look { home: up, n: 0, since: self.game.world.time, best: (0, up) };
                 None
             }
@@ -126,7 +130,7 @@ impl Play<'_> {
             }
             Stage::Shoot { mid, tried, blasts, early, done, now } => {
                 let Some(s) = now else {
-                    let all = |done: &[[f64; 2]]| format!("the blast {} from the car's side, and the car moved {}", span(done.iter().map(|d| d[0])), span(done.iter().map(|d| d[1])));
+                    let all = |done: &[[f64; 3]]| format!("the blast {} m from the car's side; {FLIES:.0} s later the car was {} m away, its top speed {} m/s", span(done.iter().map(|d| d[0])), span(done.iter().map(|d| d[1])), span(done.iter().map(|d| d[2])));
                     if done.len() == SHOTS { return Some(Ok(format!("{SHOTS} of {SHOTS} parked cars were struck by missiles from a helicopter, {}", all(done)))) }
                     let w = &self.game.world;
                     let free = |c: &&Parked| blasts.iter().all(|b| flat(*b, c.at) > 25.0);
@@ -142,7 +146,7 @@ impl Play<'_> {
                     let mut aim = plus(car.at, out, car.half()[2] + BESIDE - *early);
                     aim[1] = w.ground(aim[0], aim[2]).unwrap_or(aim[1]);
                     let from = plus([aim[0], aim[1] + 45.0, aim[2]], out, 50.0);
-                    *now = Some(Box::new(Shot { car, side, aim, from, since: w.time, was: 0, sent: false, hit: None }));
+                    *now = Some(Box::new(Shot { car, side, aim, from, since: w.time, was: 0, sent: false, hit: None, fast: 0.0 }));
                     return None
                 };
                 let from = s.from;
@@ -164,7 +168,8 @@ impl Play<'_> {
                     if long(less(at, s.aim)) > NEAR { println!("check: something was in the way of {:.1?}, it went off at {at:.1?}", s.aim); *now = None } else { s.hit = Some((gap(&s.car, at), w.time)) }
                     return None
                 };
-                if w.time - since < 2.0 { return None }
+                if let Some(b) = w.standing.loose.get(&s.car.key()).and_then(|l| l.body()) { let v = w.physics.bodies[b].linvel(); s.fast = s.fast.max(long([0, 1, 2].map(|i| f64::from(v[i])))) }
+                if w.time - since < FLIES { return None }
                 // the picture is of the car that was struck last, where it is by now
                 let (f, o) = (turn(s.car.turn, [1.0, 0.0, 0.0]), turn(s.car.turn, [0.0, 0.0, s.side]));
                 let now_at = w.standing.loose.get(&s.car.key()).map(|l| l.at);
@@ -173,8 +178,8 @@ impl Play<'_> {
                 (k.taken, k.at, k.eye) = (true, plus(at, [0.0, 1.0, 0.0], 0.7), plus(plus(plus(at, [0.0, 1.0, 0.0], 4.0), f, 5.0), o, 7.0));
                 *early = (*early + m - BESIDE).clamp(-NEAR, NEAR);
                 let Some(moved) = moved else { return Some(Err(format!("a missile went off {m:.1} m from the side of a parked car and the car was not struck ({} were before it)", done.len()))) };
-                println!("check: a blast {m:.2} m from a parked car moved it {moved:.2} m");
-                if (m - BESIDE).abs() < ABOUT { done.push([m, moved]) }
+                println!("check: a blast {m:.2} m from a parked car threw it {moved:.1} m in {FLIES:.0} s, at {:.1} m/s at most", s.fast);
+                if (m - BESIDE).abs() < ABOUT { done.push([m, moved, s.fast]) }
                 if done.len() < SHOTS { w.camera.taken = false }
                 *now = None;
                 None

@@ -2,7 +2,8 @@
 # Looks a finished package over by playing it, in a small window and without a sound:
 #   sh check-package.sh <Piedmont.app, its .dmg, or the program itself> <folder> [leap] [missile] [slow] [f9]
 #   leap     10 km over the map: put down on ground, with everything there, within $LEAP s (30)
-#   missile  a helicopter's missiles go off 1 m beside five parked cars: each is struck
+#   missile  a helicopter's missiles go off 1 m beside five parked cars: each is struck. How far and how fast they are
+#            thrown is said and not judged. REACH=0 takes the blast from the missiles: then it has to fail
 #   slow     ray tracing on a card made slow on purpose: its trial turns it off by itself, and the game goes on
 #   f9       ray tracing draws, and what the F9 key does turns it off. (That the system hands the key to the
 #            program is not shown: to press one from outside needs a permission.)
@@ -11,7 +12,7 @@
 # settings, log or cache is read or written. It needs a build with --check. On a Mac the folder should not be on the
 # Desktop, in Documents or in Downloads: macOS asks before a program may write there, and nowhere else.
 set -u
-[ $# -ge 2 ] || { sed -n '2,13s/^# \{0,1\}//p' "$0"; exit 2; }
+[ $# -ge 2 ] || { sed -n '2,14s/^# \{0,1\}//p' "$0"; exit 2; }
 app=$1 out=$2
 shift 2
 [ $# -gt 0 ] || set -- leap missile slow f9
@@ -43,7 +44,7 @@ for c in "$@"; do
 	rm -f "$out/cache/rays-on-trial" "$out/cache/piedmont.log"
 	echo '{ "rays": { "on": false } }' >"$set_/settings.json"
 	what=$c rays=off slow=
-	case $c in leap) what=leap:${LEAP:-30} ;; slow) rays=low slow=400 ;; f9) rays=low ;; esac
+	case $c in leap) what=leap:${LEAP:-30} ;; missile) what=missile${REACH:+:$REACH} ;; slow) rays=low slow=400 ;; f9) rays=low ;; esac
 	[ "$rays" = off ] || echo '{ "rays": { "on": true } }' >"$set_/settings.json"
 	(
 		unset XDG_CONFIG_HOME XDG_CACHE_HOME PIEDMONT_DATA PIEDMONT_RAYS_SLOW
