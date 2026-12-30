@@ -15,17 +15,17 @@ struct Land { weight: u64, round: ([f32; 3], f32), ground: wgpu::Buffer, own: wg
 struct Lands { all: BTreeMap<(u32, u32, u32), Land>, shown: Vec<((u32, u32, u32), [bool; 4])>, idx: Option<(wgpu::Buffer, u32)> }
 piedmont_tune::knobs! {
     /// from how far off things are drawn
-    pub struct Far "far", "Distance" in "day" {
-        props: "Things by the road", "m", [50.0, 1500.0, 10.0], 420.0, "From further off none of them is drawn: signs, poles, benches, parked cars. Small ones go sooner." in "street";
-        trees: "Trees become pictures", "dots/m", [2.0, 40.0, 1.0], 8.0, "A tree smaller than this is a flat picture of itself. Less is more real trees, and more work.";
-        close: "Fine detail of streets", "x", [0.5, 1.0, 0.05], 1.0, "Cracks, patches, stones and what grows over an edge go this much nearer to the eye. Less is less work." in "street";
-        lamps: "Lamps give light", "m", [70.0, 250.0, 5.0], 235.0, "From further off only the lamp itself is seen, and not what it lights." in "night";
+    pub struct Far "far", "Draw distance" in "day" {
+        props: "Roadside object distance", "m", [50.0, 1500.0, 10.0], 420.0, "How far away signs, poles, benches and parked cars are drawn. Small ones disappear sooner." in "street";
+        trees: "Flat tree size", "px/m", [2.0, 40.0, 1.0], 8.0, "Trees that look smaller than this turn flat. Lower keeps more full trees and costs more.";
+        close: "Street detail distance", "x", [0.5, 1.0, 0.05], 1.0, "How far away cracks, patches, stones and weeds are drawn. Lower is faster." in "street";
+        lamps: "Street light distance", "m", [70.0, 250.0, 5.0], 235.0, "Farther lamps still glow but light nothing around them." in "night";
     }
 }
 piedmont_tune::knobs! {
     /// how well places are kept
     pub struct Worn "worn", "Upkeep" in "street" {
-        shows: "Neglect shows", "x", [0.6, 2.5, 0.1], 1.1, "How much faster what is worse kept than most gets dirty. What is kept as most places are, or better, stays as it is.";
+        shows: "Dirt and wear", "x", [0.6, 2.5, 0.1], 1.1, "How much faster badly kept places get dirty. Well-kept places are not affected.";
     }
 }
 pub struct Scene {

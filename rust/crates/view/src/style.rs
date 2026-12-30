@@ -366,11 +366,11 @@ pub(crate) fn menu(b: &mut Brush, f: &Face, m: &mut Motion) {
     let kind = f.row.and_then(|r| f.pane.as_ref()?.rows.get(r)).map(|i| &i.kind);
     let (take, back) = if f.pad { ("A", "B") } else { ("Enter", "Esc") };
     let does: &[(&str, &str)] = &match kind {
-        None => vec![(take, "Choose"), (back, "Back to the world")],
+        None => vec![(take, "Select"), (back, "Resume")],
         Some(Kind::Choice { .. } | Kind::Step(_) | Kind::Slide { .. }) => vec![("←", ""), ("→", "Change"), (back, "Back")],
-        Some(Kind::Switch(_)) => vec![(take, "Switch"), (back, "Back")],
-        Some(Kind::Keys(_)) => vec![(take, "Another"), ("→", "One more"), ("←", "As it came"), (if f.pad { "X" } else { "Backspace" }, "None"), (back, "Back")],
-        Some(_) => vec![(take, "Choose"), (back, "Back")],
+        Some(Kind::Switch(_)) => vec![(take, "Toggle"), (back, "Back")],
+        Some(Kind::Keys(_)) => vec![(take, "Change"), ("→", "Add another"), ("←", "Default"), (if f.pad { "X" } else { "Backspace" }, "Clear"), (back, "Back")],
+        Some(_) => vec![(take, "Select"), (back, "Back")],
     };
     let (mut at, mid) = (x + 6.0, h - 25.0);
     for (k, what) in does {
@@ -500,7 +500,7 @@ pub(crate) fn sheet(b: &mut Brush, at: Box4, s: &Sheet) {
                 b.fill(b4, R1, WELL);
                 b.edge(b4, R1, if *typing { ACCENT } else { EDGE });
                 let none = says.is_empty() && !typing;
-                let t = b.fit(if none { "Any word" } else { says }, false, SMALL, b4[2] - 22.0);
+                let t = b.fit(if none { "Name or keyword" } else { says }, false, SMALL, b4[2] - 22.0);
                 let to = b.text(b4[0] + 8.0, mid, &t, SMALL, false, if none { FAINT } else { INK });
                 if *typing { b.fill([to + 1.0, mid - 7.0, 1.5, 14.0], 0.0, ACCENT) }
                 b4[0]
@@ -601,7 +601,7 @@ pub(crate) fn choices(b: &mut Brush, title: &str, rows: &[(String, String, bool)
     }
     b.bar(x + wide - 6.0, y + BROW, seen as f32 * HIGH, from as f32 * HIGH, rows.len().saturating_sub(seen) as f32 * HIGH);
     let (mut to, mid) = (x + 16.0, y + BROW + seen as f32 * HIGH + 26.0);
-    for (k, what) in [("A", "Choose"), ("B", if deep { "Back" } else { "Close" })] { to = b.cap(to, mid, k, true) + 8.0; to = b.text(to, mid, what, SMALL, false, FAINT) + 18.0 }
+    for (k, what) in [("A", "Select"), ("B", if deep { "Back" } else { "Close" })] { to = b.cap(to, mid, k, true) + 8.0; to = b.text(to, mid, what, SMALL, false, FAINT) + 18.0 }
 }
 
 #[cfg(test)]

@@ -13,8 +13,14 @@ const SHARE: f64 = 0.35;
 /// rocks that roll into woods have it (Dorren and Berger); `hard`: against a fir
 pub fn tree(r: f64, hard: f64) -> f64 { 38.7 * (r * 200.0).powf(2.31) * hard / SHARE }
 
-/// m/s straight at what stands fast: from there on one goes over it
-const OVER: f64 = 13.0;
+piedmont_tune::knobs! {
+    /// what a crash does
+    pub struct Crash "crash", "Crashes" in "arms" {
+        strong: "Pole and tree strength", "x", [0.1, 10.0, 0.1], 1.0, "Force needed to break them, relative to what they are made of.";
+        over: "Flip speed", "m/s", [5.0, 60.0, 1.0], 13.0, "Hitting something solid head-on faster than this flips the vehicle.";
+        deep: "Dent depth", "x", [0.0, 4.0, 0.05], 1.0, "How far bodywork is pushed in where it is hit. Never more than 35 cm.";
+    }
+}
 /// loose pieces at a time, and m from the player that they are let go
 const MANY: usize = 60;
 const FAR: f64 = 200.0;
@@ -36,7 +42,7 @@ pub struct Broke { pub made: Made, pub at: V, pub hold: f64, pub lands: bool }
 /// so many wait to be heard at most
 const TOLD: usize = 32;
 #[derive(Default)]
-pub struct Wreck { pub all: Vec<Fallen>, /** what broke since somebody listened last */ pub unheard: Vec<Broke>, count: u32, /** s until one can go over again */ calm: f64, /** how whoever goes over turns, until it touches something */ over: Option<V> }
+pub struct Wreck { pub numbers: Crash, pub all: Vec<Fallen>, /** what broke since somebody listened last */ pub unheard: Vec<Broke>, count: u32, /** s until one can go over again */ calm: f64, /** how whoever goes over turns, until it touches something */ over: Option<V> }
 
 fn vec(v: V) -> Vector { Vector::new(v[0] as f32, v[1] as f32, v[2] as f32) }
 fn of(v: Vector) -> V { [v.x, v.y, v.z].map(f64::from) }
@@ -59,7 +65,7 @@ pub(crate) fn marks(p: &Post) -> u128 { if p.hold.is_finite() { THIN | BREAKS } 
 impl World {
     /// Breaks what stands there, if `energy` is enough: it goes off at `push`, m/s. Says what it was.
     pub fn knock(&mut self, who: ColliderHandle, energy: f64, push: V) -> Option<Post> {
-        let (post, body) = *self.solid.who.get(&who).filter(|w| energy >= w.0.hold)?;
+        let (post, body) = *self.solid.who.get(&who).filter(|w| energy >= w.0.hold * self.solid.wreck.numbers.strong)?;
         self.solid.who.remove(&who);
         self.solid.gone.insert(foot(post.at));
         self.physics.remove(body);
@@ -121,7 +127,7 @@ impl World {
             let into = -dot(v, n);
             if into <= 0.3 { break }
             // (its own weight is in the way too)
-            let left = (into * into - 2.0 * post.hold / mass).max(0.0).sqrt() * mass / (mass + post.mass * 0.25);
+            let left = (into * into - 2.0 * post.hold * self.solid.wreck.numbers.strong / mass).max(0.0).sqrt() * mass / (mass + post.mass * 0.25);
             if self.knock(c, 0.5 * mass * into * into, plus([0.0; 3], n, -into)).is_none() { stopped = Some((c, n, into, post.y + post.high)); break }
             v = plus(v, n, into - left);
             let mid = of(at.translation);
@@ -133,7 +139,7 @@ impl World {
             return
         }
         // against what cannot break, or did not
-        if stopped.is_none() && dot(v, v) > OVER * OVER {
+        if stopped.is_none() && dot(v, v) > self.solid.wreck.numbers.over.powi(2) {
             stopped = meets(&self.physics, &*shape, &at, v, dt, false, Some(body)).filter(|h| h.1[1].abs() < 0.5)
                 // (the front of a loop is as steep as a wall, and is driven up)
                 .filter(|h| !self.stunts().is_some_and(|s| self.physics.colliders.get(h.0).and_then(|c| c.parent()).is_some_and(|b| s.has(b)))).map(|(c, n)| {
@@ -143,7 +149,7 @@ impl World {
             });
         }
         let mut turn = [0.0; 3];
-        if let Some((c, n, into, top)) = stopped.filter(|s| s.2 > OVER && self.solid.wreck.calm <= 0.0) {
+        if let Some((c, n, into, top)) = stopped.filter(|s| s.2 > self.solid.wreck.numbers.over && self.solid.wreck.calm <= 0.0) {
             self.solid.wreck.calm = 1.0;
             // Its front stops and its back goes on: up, and over its nose. Over what is low it goes on, off what is high it comes back.
             let on = if top < f64::from(at.translation.y) + 0.6 { 0.4 } else { -0.15 };

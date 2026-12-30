@@ -122,7 +122,7 @@ pub struct World {
     pub rules: Rules,
     /// what the player got into and out of, for whoever wants to know; a program empties it
     pub told: Vec<Told>,
-    views: HashMap<String, View>, last_foot: String, before_walk: String, count: u32, /** how damaged each car was when it was last got out of by the list */ worn: HashMap<String, f64>,
+    views: HashMap<String, View>, last_foot: String, /** what the player was in last, of each group */ last_of: std::collections::BTreeMap<vehicles::Group, String>, before_walk: String, count: u32, /** how damaged each car was when it was last got out of by the list */ worn: HashMap<String, f64>,
     pub traffic: Option<Roads>, pub people: people::People, pub camera: Camera,
     /// over the camera
     pub weather: Weather,
@@ -181,7 +181,7 @@ impl Default for World {
     fn default() -> Self {
         World {
             date: by_the_sun(20_741, 14.0, -76.7), rate: 1.0, time: 0.0, steps: 0, frames: 0, alpha: 1.0, paused: false, patient: false, seed: 1, board: Board::default(), wishes: Default::default(), input: Input::default(), hands: None, controls: Controls::default(), library: Default::default(), site: None, physics: Default::default(), terrain: Default::default(),
-            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, fly: None, aloft: Aloft::default(), flying: Default::default(), seated: false, lamps: None, lamps_of: 0, left: vec![], wake: Default::default(), rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), before_walk: "drive".into(), count: 0, worn: HashMap::new(), weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), standing: parked::Standing::default(), stuck: 0.0, arms: arms::Arms::default(), heaps: mouth::Heaps::default(), net: net::Net::default(), said: vec![],
+            car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, fly: None, last_of: Default::default(), aloft: Aloft::default(), flying: Default::default(), seated: false, lamps: None, lamps_of: 0, left: vec![], wake: Default::default(), rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), before_walk: "drive".into(), count: 0, worn: HashMap::new(), weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), standing: parked::Standing::default(), stuck: 0.0, arms: arms::Arms::default(), heaps: mouth::Heaps::default(), net: net::Net::default(), said: vec![],
         }
     }
 }
@@ -193,7 +193,7 @@ impl World {
 
     /// everybody in here with numbers to be turned
     pub fn tuned(&mut self, f: &mut dyn FnMut(&mut dyn piedmont_tune::Tuned)) {
-        f(&mut self.weather.falling); f(&mut self.weather.clouds); f(&mut self.camera.chase); f(&mut self.flying); f(&mut self.people); f(&mut self.arms); f(&mut self.physics);
+        f(&mut self.weather.falling); f(&mut self.weather.clouds); f(&mut self.camera.chase); f(&mut self.flying); f(&mut self.people); f(&mut self.arms); f(&mut self.solid.wreck.numbers); f(&mut self.physics);
         if let Some(t) = &mut self.traffic { f(&mut t.driving) }
         if let (Some(car), Some(def)) = (&mut self.car, &self.car_def) { f(&mut handling::Handling { car, physics: &mut self.physics, own: &def.profile }) }
     }
@@ -430,9 +430,9 @@ fn systems(r: &mut Registry) -> Result<(), String> {
         let afoot = w.rider.as_ref().filter(|r| r.state.grounded && r.row.medium != modes::row::Medium::Water).map(|r| Obstacle { x: at[0], z: at[2], vx: r.state.vel[0], vz: r.state.vel[2], length: (r.row.body.radius * 2.4).max(1.0) });
         let player = w.car.as_ref().map(|c| { let v = c.velocity(&w.physics); Obstacle { x: at[0], z: at[2], vx: v[0], vz: v[2], length: c.spec.half_length * 2.0 } }).or(afoot);
         let walkers = w.in_road();
-        let World { traffic: Some(t), site: Some(site), physics, host, .. } = w else { return };
+        let World { traffic: Some(t), site: Some(site), physics, host, arms, .. } = w else { return };
         t.step(dt, player, &walkers, host.as_mut());
-        t.solid(physics, site, at[0], at[2]);
+        t.solid(physics, site, at[0], at[2], &mut arms.dents);
     })?;
     r.add("physics.step", 300, Rate::Step, |w, _| {
         // where there is no ground yet the car waits for it, and does not fall through
@@ -465,7 +465,8 @@ fn systems(r: &mut Registry) -> Result<(), String> {
         let Some(def) = &w.car_def else { return };
         let (pos, q) = w.car_pose();
         let seen = Seen { pos, forward: turn(q, [1.0, 0.0, 0.0]), right: turn(q, [0.0, 0.0, 1.0]), back: def.back, up: def.up };
-        let (mut c, look) = (w.camera.clone(), w.input.look());
+        // (round a car, more is further up, and from there one looks down)
+        let (mut c, look) = (w.camera.clone(), { let [x, y] = w.input.look(); [x, -y] });
         if w.seated { c.seat(&seen, def.head(), look, dt); w.camera = c; return }
         c.follow(&seen, look, dt, &|x, z| w.level(x, z, pos[1]));
         // under a tunnel's roof, and behind the car all the same

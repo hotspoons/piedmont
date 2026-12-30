@@ -249,12 +249,12 @@ impl World {
         let near = |n: u8| self.tiles.values().filter(|t| t.less >= n).map(|t| self.off(t.round)).reduce(f64::min);
         let count = |n: u8| self.tiles.values().filter(|t| t.less >= n).count();
         let mut v = vec![];
-        if let Some(m) = near(1) { v.push(format!("the ground and roads of {} of {} pieces are coarse, from {:.1} km on", count(1), self.tiles.len(), m / 1000.0)) }
-        if let Some(m) = near(2) { v.push(format!("the houses of {} are left out, from {:.1} km on", count(2), m / 1000.0)) }
-        if self.over { v.push("the farthest trees are left out".into()) }
-        if self.tight { v.push("some grass is left out".into()) }
-        if self.lost > 0 { v.push(format!("{} parts found no room and are not there", self.lost)) }
-        (!v.is_empty()).then(|| format!("Not enough memory for all of the map: {}", v.join("; ")))
+        if let Some(m) = near(1) { v.push(format!("ground and roads are coarse in {} of {} areas, from {:.1} km away", count(1), self.tiles.len(), m / 1000.0)) }
+        if let Some(m) = near(2) { v.push(format!("buildings are missing in {} areas, from {:.1} km away", count(2), m / 1000.0)) }
+        if self.over { v.push("the farthest trees are missing".into()) }
+        if self.tight { v.push("some grass is missing".into()) }
+        if self.lost > 0 { v.push(format!("{} parts did not fit", self.lost)) }
+        (!v.is_empty()).then(|| format!("Not enough graphics memory for the whole world: {}", v.join("; ")))
     }
     pub fn bud(&mut self, kinds: usize) { self.kinds = (0..kinds).map(|_| None).collect(); self.chosen = None }
     pub fn plant(&mut self, g: &Gpu, p: &Plant) {

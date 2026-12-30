@@ -28,7 +28,7 @@ fn every_page() {
     m.now.map = Some(name.clone());
     m.know([&name, "odenton-md", "crofton-bowie-md", "annapolis-md", "ellicott-city-md", "patapsco-river-md"].map(|n| (n.to_string(), None)).into());
     (m.full, m.clock) = (Some(false), Some((|| 1_792_000_000_000.0) as fn() -> f64));
-    m.picks.push(Pick { name: "Ray tracing".into(), of: ["off", "low", "medium", "high", "ultra", "still"].map(String::from).into(), now: 2, says: vec!["Ray tracing: on, by a card with a long name, 1280 of 1920 dots wide".into(), "Tracing 6.1 ms, denoising 2.0 ms, 16.6 ms from picture to picture".into()] });
+    m.picks.push(Pick { name: "Ray tracing".into(), of: ["off", "low", "medium", "high", "ultra", "still"].map(String::from).into(), now: 2, says: vec!["Running on a graphics card with a long name at 1280 of 1920 pixels wide".into(), "Tracing 6.1 ms, denoising 2.0 ms, 16.6 ms per frame".into()] });
     let only = env("PIEDMONT_PAGES", "");
     for size in env("PIEDMONT_SIZES", "1280x720").split(',') {
         let (w, h) = size.split_once('x').unwrap();
@@ -50,7 +50,7 @@ fn every_page() {
         key(&mut g, &mut m, "Escape", 1);
         look(&mut g, &mut m, "00-paused");
         // how far down the list from the one before, and how far down on the page; between vehicles and sky are the stunts, which have no page
-        for (page, next, down) in [("01-maps", 1, 1), ("02-games", 1, 1), ("03-vehicles", 1, 2), ("04-sky", 2, 2), ("05-picture", 1, 4), ("06-sound", 1, 2), ("07-keys", 1, 4), ("08-screen", 1, 1)] {
+        for (page, next, down) in [("01-maps", 1, 1), ("02-games", 1, 1), ("03-vehicles", 1, 2), ("04-sky", 2, 2), ("05-picture", 1, 4), ("06-sound", 1, 2), ("07-keys", 1, 8), ("08-screen", 1, 1)] {
             key(&mut g, &mut m, "ArrowDown", next);
             if page == "05-picture" { look(&mut g, &mut m, "05-picture-seen-from-the-list") }
             key(&mut g, &mut m, "Enter", 1);

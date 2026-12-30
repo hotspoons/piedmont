@@ -10,9 +10,9 @@ const DOT: [f64; 2] = [0.2, 0.9];
 piedmont_tune::knobs! {
     /// how far blades, clumps and leaves stand, and how many there are
     pub struct Sward "grass", "Grass" in "meadow" {
-        blades: "Blades", "m", [6.0, 44.0, 1.0], 42.0, "How far off single blades stand.";
-        clumps: "Clumps", "m", [20.0, 205.0, 5.0], 190.0, "How far off clumps of grass stand.";
-        leaves: "Fallen leaves", "m", [4.0, 44.0, 1.0], 32.0, "How far off they lie." in "autumn";
+        blades: "Grass blade distance", "m", [6.0, 44.0, 1.0], 42.0, "How far away single blades are drawn.";
+        clumps: "Grass clump distance", "m", [20.0, 205.0, 5.0], 190.0, "How far away clumps of grass are drawn.";
+        leaves: "Fallen leaf distance", "m", [4.0, 44.0, 1.0], 32.0, "How far away fallen leaves are drawn." in "autumn";
         /* the meshes hold no more than half */ quality: "How many", "", [0.05, 0.5, 0.025], 0.5, "The share of all blades that is planted; those that are left are wider.";
     }
 }

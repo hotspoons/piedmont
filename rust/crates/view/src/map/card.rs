@@ -13,7 +13,7 @@ const DIM: u32 = crate::style::SOFT.0;
 /// points: from the edge of the screen
 const EDGE: f64 = 20.0;
 /// the places worth a line in the legend
-const KEY: [(&str, &str); 12] = [("fuel", "Fuel"), ("repair", "Repairs"), ("food", "Food"), ("cafe", "Coffee"), ("shop", "Shop"), ("hotel", "Hotel"), ("park", "Park"), ("school", "School"), ("health", "Health"), ("police", "Police"), ("library", "Library"), ("theatre", "Theatre")];
+const KEY: [(&str, &str); 12] = [("fuel", "Fuel"), ("repair", "Repairs"), ("food", "Food"), ("cafe", "Coffee"), ("shop", "Shop"), ("hotel", "Hotel"), ("park", "Park"), ("school", "School"), ("health", "Health"), ("police", "Police"), ("library", "Library"), ("theatre", "Theater")];
 const ROADS: [(&str, u8, f64); 5] = [("Highway", HIGHWAY, 6.0), ("Main road", AVENUE, 4.0), ("Street", STREET, 3.0), ("Railway", RAIL, 2.0), ("Your way", WAY, 5.0)];
 
 /// how far, for a person: "350 ft", "1.2 mi", or "110 m", "1.9 km"
@@ -25,11 +25,11 @@ pub fn far_text(m: f64, metric: bool) -> String {
 /// what a hand can do, and the short press and the long one
 fn hints(h: Hands, teleport: bool) -> Vec<(&'static str, &'static str)> {
     let mut v = match h {
-        Hands::Pad => vec![("L", "Move"), ("R", "Turn, lean"), ("LT RT", "Zoom"), ("X", "Go there"), ("Hold X", "Be there"), ("Y", "Back to you"), ("B", "Close")],
-        Hands::Keys => vec![("WASD", "Move"), ("Q E", "Turn"), ("R F", "Lean"), ("+ -", "Zoom"), ("X", "Go there"), ("Hold X", "Be there"), ("0", "Back to you"), ("/", "Find"), ("Esc", "Close")],
-        Hands::Mouse => vec![("Drag", "Move"), ("Right drag", "Turn, lean"), ("Wheel", "Zoom"), ("Click", "Go there"), ("Hold", "Be there"), ("/", "Find"), ("Esc", "Close")],
+        Hands::Pad => vec![("L", "Move"), ("R", "Rotate, tilt"), ("LT RT", "Zoom"), ("X", "Set destination"), ("Hold X", "Teleport"), ("Y", "Center on you"), ("B", "Close")],
+        Hands::Keys => vec![("WASD", "Move"), ("Q E", "Rotate"), ("R F", "Tilt"), ("+ -", "Zoom"), ("X", "Set destination"), ("Hold X", "Teleport"), ("0", "Center on you"), ("/", "Search"), ("Esc", "Close")],
+        Hands::Mouse => vec![("Drag", "Move"), ("Right drag", "Rotate, tilt"), ("Wheel", "Zoom"), ("Click", "Set destination"), ("Hold", "Teleport"), ("/", "Search"), ("Esc", "Close")],
     };
-    if !teleport { v.retain(|h| h.1 != "Be there") }
+    if !teleport { v.retain(|h| h.1 != "Teleport") }
     v
 }
 /// over the small one: whose drawing it is
@@ -142,8 +142,8 @@ pub fn panels(p: &mut Pen, a: &Atlas, w: &World, marks: &[Mark]) -> Vec<Button> 
     let mut y = y - 54.0 * u;
     if let Some(g) = a.goal {
         let far = far_text((g[0] - you.at[0]).hypot(g[1] - you.at[1]), w.wishes.metric);
-        let s = match &a.guide.follow { Some(f) => format!("{} by road", far_text(f.left(), w.wishes.metric)), None if a.guide.none => format!("{far} away, and no road goes there"), None => format!("{far} away") };
-        let (t, go, no) = (Pen::wide(&s, 14.0 * u), if a.teleport { Pen::wide("Move there", 13.0 * u) + 24.0 * u } else { 0.0 }, Pen::wide("Remove", 13.0 * u) + 24.0 * u);
+        let s = match &a.guide.follow { Some(f) => format!("{} by road", far_text(f.left(), w.wishes.metric)), None if a.guide.none => format!("{far} away, no road goes there"), None => format!("{far} away") };
+        let (t, go, no) = (Pen::wide(&s, 14.0 * u), if a.teleport { Pen::wide("Teleport", 13.0 * u) + 24.0 * u } else { 0.0 }, Pen::wide("Remove", 13.0 * u) + 24.0 * u);
         let w_ = 38.0 * u + t + 14.0 * u + go + no + 6.0 * u;
         let x = (wide - w_) / 2.0;
         p.board(x, y, w_, 42.0 * u);
@@ -153,14 +153,14 @@ pub fn panels(p: &mut Pen, a: &Atlas, w: &World, marks: &[Mark]) -> Vec<Button> 
         if a.teleport {
             p.panel(at, y + 6.0 * u, go, 30.0 * u, rgba(SAND, 1.0));
             button(p, &mut out, [at, y + 6.0 * u, go, 30.0 * u], Act::Go);
-            p.text("Move there", at + go / 2.0, y + 21.0 * u, 13.0 * u, Side::Middle, rgba(DARK, 1.0));
+            p.text("Teleport", at + go / 2.0, y + 21.0 * u, 13.0 * u, Side::Middle, rgba(DARK, 1.0));
             at += go;
         }
         button(p, &mut out, [at, y + 6.0 * u, no, 30.0 * u], Act::Remove);
         p.text("Remove", at + no / 2.0, y + 21.0 * u, 13.0 * u, Side::Middle, rgba(PALE, 1.0));
         y -= 50.0 * u;
     }
-    let said = if a.traveling() { Some("Going there ...") } else { a.news.as_ref().map(|n| n.0.as_str()).or(a.squares.why.as_ref().map(|_| "The map cannot be read")) };
+    let said = if a.traveling() { Some("Traveling ...") } else { a.news.as_ref().map(|n| n.0.as_str()).or(a.squares.why.as_ref().map(|_| "The map could not be loaded")) };
     if let Some(s) = said { let w_ = Pen::wide(s, 14.0 * u) + 28.0 * u; p.board((wide - w_) / 2.0, y, w_, 40.0 * u); p.text(s, wide / 2.0, y + 20.0 * u, 14.0 * u, Side::Middle, rgba(SAND, 1.0)) }
 
     credits(p, a, &mut out, narrow, &button);
@@ -185,13 +185,13 @@ fn finder(p: &mut Pen, a: &Atlas, w: &World, out: &mut Vec<Button>, narrow: bool
     if f.open { p.rect(x + 8.0 * u, y + h - 4.0 * u, w_ - 16.0 * u, 1.5 * u, ink(SAND)) }
     button(p, out, [x, y, w_, h], Act::Find);
     let mid = y + h / 2.0;
-    if f.text.is_empty() && !f.open { p.text("Find a street or a place", x + 14.0 * u, mid, 14.0 * u, Side::Left, ink(DIM)) }
+    if f.text.is_empty() && !f.open { p.text("Search for a street or place", x + 14.0 * u, mid, 14.0 * u, Side::Left, ink(DIM)) }
     else { p.text(&f.text, x + 14.0 * u, mid, 14.0 * u, Side::Left, ink(PALE)) }
     if !f.open { if a.hands != Hands::Pad { p.text("/", x + w_ - 14.0 * u, mid, 14.0 * u, Side::Right, ink(DIM)) } return }
     p.rect(x + 16.0 * u + Pen::wide(&f.text, 14.0 * u), mid - 9.0 * u, 1.5 * u, 18.0 * u, ink(SAND));
     y += h + 6.0 * u;
     let reads = a.squares.index.is_none() || a.squares.reads();
-    let says = if f.text.is_empty() { Some("All of it is in the map's own files. Nobody is asked") } else if f.bare { Some("No house here has that number. Without it:") } else if !f.hits.is_empty() { None } else if reads { Some("Looking ...") } else { Some("Nothing on this map has that name") };
+    let says = if f.text.is_empty() { Some("Searches this map only. Nothing is sent online") } else if f.bare { Some("No building has that number. Without it:") } else if !f.hits.is_empty() { None } else if reads { Some("Searching ...") } else { Some("No results on this map") };
     let row = 30.0 * u;
     let high = f.hits.len() as f64 * row + if says.is_some() { row } else { 0.0 };
     p.board(x, y, w_, high);
@@ -225,7 +225,7 @@ fn credits(p: &mut Pen, a: &Atlas, out: &mut Vec<Button>, narrow: bool, button: 
         1 => all.iter().filter(|c| c.asked).map(|c| (if c.licence.is_empty() { c.line.clone() } else { format!("{} ({})", c.line, c.licence) }, DIM)).collect(),
         _ => all.iter().flat_map(|c| [(c.what.to_string(), PALE), (format!("  {}{}", c.line, if c.licence.is_empty() { String::new() } else { format!(" ({})", c.licence) }), DIM)]).collect(),
     };
-    rows.push((match a.credits { 0 => "© OpenStreetMap contributors · Credits", 1 => "All sources", _ => "Fold" }.into(), SAND));
+    rows.push((match a.credits { 0 => "© OpenStreetMap contributors · Credits", 1 => "All sources", _ => "Close" }.into(), SAND));
     let step = 17.0 * u;
     let (w, h) = (rows.iter().map(|r| Pen::wide(&r.0, 11.0 * u)).fold(0.0, f64::max) + 20.0 * u, rows.len() as f64 * step + 10.0 * u);
     // (on a narrow screen it is over the hints)

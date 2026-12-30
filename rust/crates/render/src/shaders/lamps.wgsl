@@ -19,11 +19,14 @@ fn lamp_cell(at: vec3f) -> i32 {
 }
 /// the number of the `i`th lamp of a square, from 1; 0: there are no more
 fn lamp_of(cell: i32, i: i32) -> u32 { return (lamps.cells[cell * 2 + (i >> 3u)][(i >> 1u) & 3] >> (u32(i & 1) * 16u)) & 0xffffu; }
-/// the way to a lamp, and how much of its light comes this far
+/// The way to a lamp, and how much of its light comes this far. The glass of a headlamp sends little of its light down to its
+/// own feet, so that the road is lit evenly: a beam (a narrow lamp) is no brighter near by than some way off, eight metres
+/// for one that reaches 70. Else there is a white patch with a hard edge on the road before the bumper.
 fn lamp_way(l: Lamp, at: vec3f) -> vec4f {
   let to = l.at.xyz - at; let d2 = dot(to, to); let far = sqrt(max(d2, 1e-6)); let way = to / far;
   let q = d2 / (l.at.w * l.at.w); let w = max(1.0 - q * q, 0.0);
-  return vec4f(way, w * w / max(d2, 0.25) * smoothstep(l.colour.w, l.dir.w, -dot(way, l.dir.xyz)));
+  let near = select(0.25, clamp(l.at.w * l.at.w / 77.0, 0.25, 64.0), l.colour.w > 0.7);
+  return vec4f(way, w * w / max(d2, near) * smoothstep(l.colour.w, l.dir.w, -dot(way, l.dir.xyz)));
 }
 /// what the lamps of rooms send round the corner: off the floor, the walls and the ceiling, from everywhere at once
 fn lamps_round(at: vec3f) -> vec3f {
