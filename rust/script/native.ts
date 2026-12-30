@@ -72,7 +72,7 @@ interface House { ring: number[][]; area_m2?: number; height_m?: number; roof?: 
 interface Manifest { bbox: [number, number, number, number]; spine?: Baked; branches?: Baked[]; buildings?: House[] }
 
 /** `siteplaces.ts`, on the Rust map. */
-function placesOf(): PlacesHost {
+export function placesOf(): PlacesHost {
   let made: Manifest | null = null, roads: PlaceRoad[] | null = null, roofs: PlaceRoof[] | null = null
   // (on a map that comes in squares there is nothing until those round the player have: an empty answer is not kept, nor what was made of it)
   const map = () => {
@@ -85,7 +85,7 @@ function placesOf(): PlacesHost {
     for (let i = 1; i < c.length; i++) along.push(along[i - 1] + Math.hypot(c[i][0] - c[i - 1][0], c[i][1] - c[i - 1][1]))
     const lanes = b.lanes ?? 2, length = along[along.length - 1]
     return {
-      name: b.name ?? b.ref ?? b.ident ?? '', length, half: lanes * 1.8, lanes, urban,
+      key: `${b.ident}|${c.length}|${c[0]}`, name: b.name ?? b.ref ?? b.ident ?? '', length, half: lanes * 1.8, lanes, urban,
       at: (s) => {
         let lo = 0, hi = c.length - 2
         while (lo < hi) { const m = (lo + hi + 1) >> 1; if (along[m] <= s) lo = m; else hi = m - 1 }
@@ -95,8 +95,9 @@ function placesOf(): PlacesHost {
       },
     }
   }
-  return {
+  const host: PlacesHost = {
     bounds: () => map().bbox,
+    again: () => { made = null; return host.roads() },
     roads: () => {
       const m = map()
       if (roads) return roads
@@ -109,6 +110,7 @@ function placesOf(): PlacesHost {
     })) },
     ground, edge: (x, y) => __num(Q.edge, x, y), shut: inside,
   }
+  return host
 }
 
 /* ---- the session ---- */

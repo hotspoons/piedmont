@@ -1,6 +1,6 @@
 //! What a map has for the map: which squares there are of which size, the ground's tiles for its sea, a map of one piece
 //! cut up, and who made its data. Out of its manifest, once, away from the game.
-use super::{cells::{self, cut, read_kind, Box4, Item}, credits::{credits, Credit}, sea::Sea};
+use super::{cells::{self, cut, read_kind, Box4, Item}, credits::{credits, Credit}, find::{self, Named}, sea::Sea};
 use piedmont_core::geo::Anchor;
 use piedmont_engine::{files::breath, part::Json};
 use serde_json::{Map, Value};
@@ -10,7 +10,7 @@ use std::{collections::{HashMap, HashSet}, sync::Arc};
 #[derive(Clone, Debug)]
 pub struct Level { pub dir: String, pub side: f64, pub there: HashSet<(i32, i32)>, pub coarse: bool }
 /// `levels`: the finest first; `whole`: what came with the manifest, by squares of `side`
-pub struct Index { pub bbox: Box4, pub anchor: Anchor, pub levels: Vec<Level>, pub side: f64, pub whole: HashMap<(i32, i32), Vec<Arc<Item>>>, pub sea: Sea, pub credits: Vec<Credit> }
+pub struct Index { pub bbox: Box4, pub anchor: Anchor, pub levels: Vec<Level>, pub side: f64, pub whole: HashMap<(i32, i32), Vec<Arc<Item>>>, pub sea: Sea, pub credits: Vec<Credit>, /** what has a name in the manifest itself, for whoever looks for a place, who takes it */ pub names: Vec<Named> }
 
 pub async fn read(bytes: &[u8]) -> Result<Index, String> {
     let mut j = Json { b: bytes, i: 0 };
@@ -62,7 +62,8 @@ pub async fn read(bytes: &[u8]) -> Result<Index, String> {
     let any = !items.is_empty() || !levels.is_empty();
     let sea = Sea::read(&dir, &tiles, &anchor);
     breath().await;
-    Ok(Index { bbox: std::array::from_fn(|i| n(&m["bbox"][i])), anchor, side, sea, credits: credits(&m, any), whole: cut(items, side).await, levels })
+    let names = find::read(bytes).await.unwrap_or_default();
+    Ok(Index { names, bbox: std::array::from_fn(|i| n(&m["bbox"][i])), anchor, side, sea, credits: credits(&m, any), whole: cut(items, side).await, levels })
 }
 
 #[cfg(test)]
@@ -76,5 +77,7 @@ mod tests {
         let i = Work::new(None, move |_| async move { read(&t).await }).make(Ok(vec![])).finish().unwrap();
         assert_eq!((i.bbox, i.levels.iter().map(|l| l.side).collect::<Vec<_>>(), i.whole.len()), ([-10.0, -20.0, 30.0, 40.0], vec![1000.0, 8000.0, 64000.0], 1));
         assert!(i.levels[0].there.contains(&(-1, 2)) && i.sea.tiles.len() == 1 && i.credits[0].line.contains("OpenStreetMap"));
+        // (so that whoever looks for a place does not read the manifest again)
+        assert_eq!(i.names.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), ["MD 3"]);
     }
 }

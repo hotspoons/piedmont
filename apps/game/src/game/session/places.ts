@@ -65,17 +65,26 @@ export interface PlacesApi {
   several(kind: PlaceKind, n: number, wish?: PlaceWish): Place[]
   /** so many metres further along the same road, in its lane, turning back at either end; null for a place on no road */
   along(from: Place, metres: number): Place | null
+  /**
+   * Looks at the map again. A large map comes in pieces, and the roads are those round the player when they were first
+   * asked for: after a long way, call this and the ones that are there by now are added. How many are new. A place
+   * found before stays good, and nothing changes for a game that never calls it.
+   */
+  again(): number
   /** what is there: the height of the ground, metres from the nearest road's edge (below nothing on one), and whether a building or water is in the way */
   at(x: number, y: number): { z: number; edge: number; shut: boolean } | null
 }
 
-export interface PlaceRoad { name: string; length: number; half: number; lanes: number; urban: boolean; at: (s: number) => { x: number; y: number; z: number; dx: number; dy: number } }
+/** `key`: the same for the same road whenever it is asked for */
+export interface PlaceRoad { key?: string; name: string; length: number; half: number; lanes: number; urban: boolean; at: (s: number) => { x: number; y: number; z: number; dx: number; dy: number } }
 export interface PlaceRoof { x: number; y: number; z: number; up: number; yaw_deg: number }
 
 export interface PlacesHost {
   /** [west, south, east, north] of what can be played in */
   bounds: () => [number, number, number, number]
   roads: () => PlaceRoad[]
+  /** the roads there are by now, on a map that comes in pieces; `roofs` are those of here as well from then on. Absent: `roads` are all */
+  again?: () => PlaceRoad[]
   /** flat roofs big enough to stand on */
   roofs: () => PlaceRoof[]
   ground: (x: number, y: number) => number | null
@@ -144,6 +153,13 @@ export class Places {
         const at = ((((back0 ? lap - from.along! : from.along!) + metres) % lap) + lap) % lap
         return this.onRoad(from.road!, at > r.length ? lap - at : at, at > r.length)
       },
+      again: () => {
+        const was = this.list?.length ?? 0, old = this.roads(), have = new Set(old.map((r) => r.key))
+        const more = (this.h.again?.() ?? []).filter((r) => r.key !== undefined && !have.has(r.key))
+        // (added at the end: a place says which road it is on by its number)
+        if (more.length) { this.list = [...old, ...more]; this.stops = null }
+        return old.length + more.length - was
+      },
       at: (x, y) => {
         const z = fin(x) && fin(y) ? this.h.ground(x, y) : null
         return z === null ? null : { z, edge: this.h.edge(x, y), shut: this.h.shut(x, y, 0.5) }
@@ -152,7 +168,12 @@ export class Places {
   }
 
   private list: PlaceRoad[] | null = null
-  private roads(): PlaceRoad[] { return (this.list ??= this.h.roads()) }
+  private roads(): PlaceRoad[] {
+    if (this.list?.length) return this.list
+    // (none yet is not none: the first of them may still be on their way)
+    this.stops = null
+    return (this.list = this.h.roads())
+  }
   private onRoad(i: number, s: number, back = false): Place {
     const r = this.roads()[i], p = r.at(s), way = back ? -1 : 1, off = r.lanes > 1 ? r.half * 0.5 * way : 0
     return { kind: 'road', x: p.x + p.dy * off, y: p.y - p.dx * off, z: p.z, yaw_deg: deg(p.dx * way, p.dy * way), name: r.name, road: i, along: s }
@@ -188,7 +209,8 @@ export class Places {
   private any<T>(list: T[]): T | null { return list.length ? list[Math.floor(this.rand() * list.length)] : null }
 
   private byRoad(kind: 'road' | 'roadside', w: PlaceWish, fits: (x: number, y: number) => boolean): Place | null {
-    this.stops ??= this.roads().flatMap((r, i) => {
+    const roads = this.roads()
+    this.stops ??= roads.flatMap((r, i) => {
       const n = Math.max(1, Math.floor(r.length / 30))
       return r.length < 25 ? [] : Array.from({ length: n }, (_, k) => { const s = ((k + 0.5) / n) * r.length, p = r.at(s); return { r, i, s, x: p.x, y: p.y } })
     })

@@ -78,7 +78,7 @@ nothing gracefully when the answer is empty.
 | magic | `api.magic.teach(spell)`, `.cast(id, at)`, `.breath()`, `.tune({...})`, `.on('cast', fn)`: [Magic, weapons and pick-ups](magic.md) | |
 | weapons in the hand | `api.weapons.give(id, rounds)`, `.hold(id)`, `.fire(at)`, `.held()`, `.sidearm(id)` | Assets → Weapons |
 | pick-ups | `api.pickups.add(spec)`, `.move(id, to)`, `.place(id)`, `.on('taken', fn)` | Place → Pick-ups |
-| places by rule | `api.places.find('roof', { near, min, max })`, `.several()`, `.along()`, `.at(x, y)`, `.seed()` | the map |
+| places by rule | `api.places.find('roof', { near, min, max })`, `.several()`, `.along()`, `.at(x, y)`, `.seed()`, `.again()` for the roads that have come since on a large map | the map |
 | ways of getting about | `api.modes.set(id, at)`, `.offer([...])`, `.keys(false)`, `.place(id, at)`, `.on('enter', fn)` | |
 | weapons on an actor | `api.arm(entity, weapon)`, `api.fire(entity, dir)`, `api.hurt(entity, amount)` | Assets → Weapons |
 | conditions | `api.time('18:30')` or by the sun, `api.time('sunset-45m')`, `api.weather(...)`, `api.upkeep('worn')` (how well the place is kept; a number from 0 to 1 or a table too), `api.preset(id)`, `api.hide(...)`, `api.transport(mode)` | |
