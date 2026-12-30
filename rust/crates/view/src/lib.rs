@@ -63,7 +63,7 @@ pub fn eye(c: &Camera) -> Eye { let (at, up, fov) = c.seen(); Eye { eye: c.eye, 
 pub struct Words<'a> { pub news: &'a [String], pub panel: &'a [String], pub menu: Option<&'a Menu>, /** dots at the left of the last lines that are somebody else's: the small map's */ pub aside: f32, /** the gear a car is in, and how near its engine is to the most it may turn */ pub gear: Option<(usize, f64)> }
 pub use govern::{levers, Took};
 pub use tuner::Tuning;
-pub use menu::{ours, Ask, Menu, Settings, Pick};
+pub use menu::{MOTION, ours, Ask, Menu, Settings, Pick};
 pub use map::Atlas;
 /// One picture of the world, with words on it; none: nothing at all is written. `dt`: seconds since the last; none: this one stands alone.
 #[allow(clippy::too_many_arguments)]

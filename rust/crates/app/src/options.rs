@@ -3,7 +3,7 @@ use piedmont_engine::{site::{Budget, MB}, weather::Choice, Start, World};
 use piedmont_os::{place, Place};
 use piedmont_rays::Knobs;
 use piedmont_sound::{sfx::Volumes, Sky};
-use piedmont_view::{menu::MOTION, light::{Season, Sun, SEASONS}, Settings};
+use piedmont_view::{MOTION, light::{Season, Sun, SEASONS}, Settings};
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 pub const HELP: &str = "\
@@ -50,6 +50,7 @@ without a window:
   --set <name=value>  one of the tuning panel's numbers, as worn.shows=1.6; as often as you like
   --whole <east,north,points>  the whole map, open there, and so many points of the screen to a metre (0.3)
   --headless          the same, and draw nothing
+  --motion full       how much the view widens and trembles at speed: off, low, full (without a window: off)
   --sound <file.wav>  what was heard meanwhile
   --pace <legs>       when things are there against their ground, by the clock: each leg is <m/s>:<bearing>, for --seconds, or
                       a jump to <east>:<north>:0; with commas between them

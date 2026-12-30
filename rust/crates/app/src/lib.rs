@@ -61,7 +61,7 @@ fn begin(o: &mut Options, extend: Extend) -> Result<(Game, Option<Rc<RefCell<Pro
     let mut g = Game::new(start, site)?;
     g.registry.now = piedmont_os::now;
     // (a window's menu goes on from here; a picture has it only if it was asked for)
-    if let Some(m) = o.motion { g.world.camera.felt.much = piedmont_view::menu::MOTION[m].1 }
+    if let Some(m) = o.motion { g.world.camera.felt.much = piedmont_view::MOTION[m].1 }
     g.ready(true)?;
     extend(&mut g)?;
     if !o.modules.is_empty() {
