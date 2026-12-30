@@ -59,8 +59,12 @@ impl Reach {
     /// its width suggests, and slower at its banks; in open water there is none.
     pub fn current(&self, x: f64, z: f64) -> [f64; 2] {
         if self.runs.is_empty() { return [0.0; 2] }
-        let [c, r] = [(x - self.corner[0]) / STEP, (z - self.corner[1]) / STEP].map(|v| (v.round().max(0.0) as usize).min(SIDE - 1));
-        self.runs[r * SIDE + c].map(f64::from)
+        let p = [(x - self.corner[0]) / STEP, (z - self.corner[1]) / STEP];
+        if p.iter().any(|v| *v < 0.0 || *v > (SIDE - 1) as f64) { return [0.0; 2] }
+        let i = p.map(|v| (v as usize).min(SIDE - 2));
+        let f = [p[0] - i[0] as f64, p[1] - i[1] as f64];
+        let d = |c: usize, r: usize, k: usize| f64::from(self.runs[(i[1] + r) * SIDE + i[0] + c][k]);
+        [0, 1].map(|k| (d(0, 0, k) * (1.0 - f[0]) + d(1, 0, k) * f[0]) * (1.0 - f[1]) + (d(0, 1, k) * (1.0 - f[0]) + d(1, 1, k) * f[0]) * f[1])
     }
 }
 /// how far the shore is from each place, m
