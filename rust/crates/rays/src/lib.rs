@@ -100,6 +100,8 @@ fn see(binding: u32, v: &TextureView) -> Entry<'_> { Entry { binding, resource: 
 
 /// Bytes the map's pieces may take: a share of what the card has, without what the usual renderer `held` and what rays take besides
 ///
+/// m from one picture to the next: further than anything flies
+const LEAP: f64 = 60.0;
 /// Never less than a world can be shown with; an error where not even that is left beside the game.
 fn share(has: Option<u64>, share: f32, held: u64) -> Result<u64, String> {
     let (all, mb) = (has.unwrap_or(UNSAID), |b: u64| b / 1_000_000);
@@ -329,7 +331,11 @@ impl Rays {
         if gathers {
             self.does.even.gone();
             if self.sum.as_ref().is_none_or(|b| b.1 != small) { self.sum = Some((d.create_buffer(&wgpu::BufferDescriptor { label: Some("rays: gathered"), size: u64::from(small[0]) * u64::from(small[1]) * 16, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false }), small, even::canvas(d, "far", small, SURFACE))); self.gathered = 0 }
-        } else { self.sum = None; if self.does.even.fit(d, small, size) { self.before = None } self.row = if self.before.is_some() { (self.row + 1).min(99) } else { 0 } }
+        } else { self.sum = None; let other = self.does.even.fit(d, small, size);
+            // (whoever is somewhere else at once, a new game or the next of several places, has seen nothing of it yet)
+            let leapt = self.before.as_ref().is_some_and(|b| (0..3).map(|i| (b.1[i] - s.eye.eye[i]).powi(2)).sum::<f64>() > LEAP * LEAP);
+            if other || leapt { self.before = None }
+            self.row = if self.before.is_some() { (self.row + 1).min(99) } else { 0 } }
         let mark = |a: Option<u32>, b: Option<u32>| marks.as_ref().map(|query_set| wgpu::ComputePassTimestampWrites { query_set, beginning_of_pass_write_index: a, end_of_pass_write_index: b });
         let turn = self.seed as usize % 2;
         let mut raw = self.does.even.raw(turn);
