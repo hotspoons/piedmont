@@ -111,6 +111,7 @@ impl Part {
         p.take("branches", &m["spine"], up);
         let mut roads = m["branches"].as_array().cloned().unwrap_or_default();
         meet(&mut roads, &m["intersections"]["list"], &up.main);
+        crate::tunnel::on_under_streets(&mut roads);
         for b in &mut roads { feet.say(b); p.take("branches", b, up) }
         for b in m["stubs"].as_array().into_iter().flatten() { let mut b = b.clone(); feet.say(&mut b); p.take("stubs", &b, up) }
         for (k, ..) in KINDS[1..].iter().filter(|k| k.0 != "sidewalks" && k.0 != "stubs") { match &m[*k] { Value::Array(a) => for b in a { p.take(k, b, up) }, Value::Null => {} o if *k != "intersections" => p.take(k, o, up), _ => {} } }
@@ -138,6 +139,8 @@ impl Part {
             } else { let mut b = j.pick(keys)?; p.take(kind, &b, up); if *kind == "intersections" { crossings = b["list"].take() } done = j.i; breath().await }
         }
         meet(&mut roads, &crossings, &up.main);
+        breath().await;
+        crate::tunnel::on_under_streets(&mut roads);
         breath().await;
         let feet = Footways::of(p.walks.iter());
         breath().await;
