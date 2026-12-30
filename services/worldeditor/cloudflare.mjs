@@ -175,7 +175,7 @@ export class Cloudflare {
    * a failure is an exception naming each error, never a `success: false` handed back to a caller
    * that forgets to check it.
    */
-  async api(path, { method = 'GET', body, headers = {}, query, raw = false, auth = this.auth() } = {}) {
+  async api(path, { method = 'GET', body, headers = {}, query, raw = false, whole = false, auth = this.auth() } = {}) {
     const url = new URL(`${this.base}${path}`)
     if (query) for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, String(v))
     const h = { authorization: auth, ...headers }
@@ -198,7 +198,7 @@ export class Cloudflare {
       const msg = errors.map((e) => `${e.code ? `${e.code}: ` : ''}${e.message}`).join('; ') || `HTTP ${r.status}`
       throw new CloudflareError(`${method} ${path}: ${msg}`, r.status, errors, retryAfterOf(r))
     }
-    return doc?.result ?? doc
+    return whole ? doc : (doc?.result ?? doc)
   }
 
   /**
@@ -388,10 +388,11 @@ export class Cloudflare {
     const out = []
     let cursor = ''
     for (let page = 0; page < 100; page++) {
-      const r = await this.api(`/accounts/${accountId}/r2/buckets/${encodeURIComponent(bucket)}/objects`, { query: { prefix, per_page: 1000, cursor } })
-      const items = Array.isArray(r) ? r : (r?.objects ?? [])
-      for (const o of items) out.push({ key: o.key, size: o.size ?? 0 })
-      cursor = r?.result_info?.cursor ?? r?.cursor ?? ''
+      // (the cursor is beside the result, not in it)
+      const r = await this.api(`/accounts/${accountId}/r2/buckets/${encodeURIComponent(bucket)}/objects`, { query: { prefix, per_page: 1000, cursor }, whole: true })
+      const items = Array.isArray(r?.result) ? r.result : (r?.result?.objects ?? [])
+      for (const o of items) out.push({ key: o.key, size: Number(o.size ?? 0), etag: String(o.etag ?? '').replaceAll('"', '') })
+      cursor = r?.result_info?.cursor ?? r?.result?.cursor ?? ''
       if (!cursor || !items.length) break
     }
     return out
@@ -411,7 +412,7 @@ export class Cloudflare {
    *      the module. Bindings: `assets` for the files, `r2_bucket` for the data, `plain_text` for
    *      the prefix the data is under.
    */
-  async deployWorker(accountId, name, { script, assets, bindings = [], compatibilityDate = '2025-06-01', log = () => {} }) {
+  async deployWorker(accountId, name, { script, assets, bindings = [], assetConfig = { html_handling: 'auto-trailing-slash', not_found_handling: 'single-page-application' }, compatibilityDate = '2025-06-01', log = () => {} }) {
     const manifest = {}
     const byHash = new Map()
     for (const a of assets) {
@@ -442,7 +443,7 @@ export class Cloudflare {
       compatibility_date: compatibilityDate,
       compatibility_flags: [],
       bindings: [{ type: 'assets', name: 'ASSETS' }, ...bindings],
-      assets: { jwt, config: { html_handling: 'auto-trailing-slash', not_found_handling: 'single-page-application' } },
+      assets: { jwt, config: assetConfig },
     }
     const form = new FormData()
     form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }), 'metadata.json')
@@ -452,13 +453,44 @@ export class Cloudflare {
     return r
   }
 
-  /** Serve it at `<name>.<account>.workers.dev`. */
-  enableSubdomain(accountId, name) {
-    return this.api(`/accounts/${accountId}/workers/scripts/${encodeURIComponent(name)}/subdomain`, { method: 'POST', body: { enabled: true, previews_enabled: false } })
+  /** Serve it at `<name>.<account>.workers.dev`, or no longer. */
+  enableSubdomain(accountId, name, enabled = true) {
+    return this.api(`/accounts/${accountId}/workers/scripts/${encodeURIComponent(name)}/subdomain`, { method: 'POST', body: { enabled, previews_enabled: false } })
   }
 
-  /** Hang it on a hostname in one of the account's zones; Cloudflare writes the DNS record. */
+  /** What a Worker is bound to, or null when there is no such Worker. */
+  async workerBindings(accountId, name) {
+    try {
+      return (await this.api(`/accounts/${accountId}/workers/scripts/${encodeURIComponent(name)}/settings`))?.bindings ?? []
+    } catch (e) {
+      if (e.status === 404) return null
+      throw e
+    }
+  }
+
+  deleteWorker(accountId, name) {
+    return this.api(`/accounts/${accountId}/workers/scripts/${encodeURIComponent(name)}`, { method: 'DELETE' })
+  }
+
+  /** It must be empty: Cloudflare refuses otherwise. */
+  deleteBucket(accountId, name) {
+    return this.api(`/accounts/${accountId}/r2/buckets/${encodeURIComponent(name)}`, { method: 'DELETE' })
+  }
+
+  /** The hostnames that are Workers'. */
+  async domains(accountId) {
+    return ((await this.api(`/accounts/${accountId}/workers/domains`)) ?? []).map((d) => ({ id: d.id, hostname: d.hostname, service: d.service }))
+  }
+
+  detachDomain(accountId, id) {
+    return this.api(`/accounts/${accountId}/workers/domains/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  }
+
+  /**
+   * Hang it on a hostname in one of the account's zones; Cloudflare writes the DNS record. A hostname another Worker has, or
+   * one with a record of its own, is refused and never taken over.
+   */
   attachDomain(accountId, { zoneId, hostname, service }) {
-    return this.api(`/accounts/${accountId}/workers/domains`, { method: 'PUT', body: { zone_id: zoneId, hostname, service, environment: 'production' } })
+    return this.api(`/accounts/${accountId}/workers/domains`, { method: 'PUT', body: { zone_id: zoneId, hostname, service, environment: 'production', override_existing_origin: false, override_existing_dns_record: false } })
   }
 }
