@@ -383,6 +383,7 @@ fn seen(scene: &'static str) {
     }
     assert_eq!(bad, Vec::<String>::new(), "they change nothing to be seen in \"{scene}\", where {noise:.2} of a thousand squares are another by themselves");
 }
+#[test] fn speed() { played("speed") }
 #[test] fn driving() { played("drive") }
 #[test] fn flying() { played("fly") }
 #[test] fn weather() { played("weather") }

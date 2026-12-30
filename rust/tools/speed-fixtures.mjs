@@ -10,7 +10,9 @@ import { build } from 'esbuild'
 const here = fileURLToPath(new URL('.', import.meta.url)), outfile = join(mkdtempSync(join(tmpdir(), 'piedmont-speed-')), 'speed.mjs')
 await build({
   stdin: { contents: `export { SpeedFeel } from '${join(here, '../../apps/game/src/game/move/speedfeel')}'\nexport { PerspectiveCamera, Vector3 } from 'three'`, resolveDir: join(here, '../../apps/game'), loader: 'ts' },
-  bundle: true, format: 'esm', platform: 'node', outfile, logLevel: 'error',
+  bundle: true, format: 'esm', platform: 'node', outfile,
+  // (Vite's own way to list files; which vehicles there are is no matter here)
+  define: { 'import.meta.glob': 'noFiles' }, banner: { js: 'const noFiles = () => ({})' }, logLevel: 'error',
 })
 const { SpeedFeel, PerspectiveCamera, Vector3 } = await import(pathToFileURL(outfile).href)
 const f = new SpeedFeel(), out = []

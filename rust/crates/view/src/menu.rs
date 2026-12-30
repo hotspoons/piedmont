@@ -3,7 +3,7 @@
 //! which are the host's, it asks (`asks`). What was chosen is `now`, for the host to keep between runs.
 use crate::{style::{self, cap, Face, Hit, Item, Kind, Motion, Pane}, govern::{Governor, Took, HIGH, LEVELS, RATES}, light::{Season, SEASONS}, tuner::{Tuner, Tuning}};
 use keys::Page;
-use piedmont_engine::{vehicles::Group, by_the_sun, input::{self, Binds, Pad}, looks::{civil, day_of, day_there, season_on, Wishes}, weather::Choice, World};
+use piedmont_engine::{vehicles::Group, by_the_sun, input::{self, Binds, Pad}, looks::{civil, day_of, day_there, season_on, Wishes}, settings::Setting, weather::Choice, World};
 use serde_json::{json, Value};
 use std::{cell::RefCell, collections::BTreeSet};
 mod keys;
@@ -928,8 +928,34 @@ mod tests {
         assert!(matches!(m.row(), Row::AVehicle(n) if groups[n] == Group::Air && groups[n - 1] == Group::Land));
     }
     #[test]
+    fn how_much_of_the_speed_is_seen_is_the_players_and_a_game_may_ask() {
+        let (mut w, mut m) = (world(), Menu::new(Settings::default(), true));
+        let is = |w: &World| (w.camera.felt.much, w.settings().iter().find(|s| s.key == "view.motion").unwrap().now);
+        // nobody has it before there is a window; who never chose has all of it, or none if the system asks for less motion
+        assert_eq!(w.camera.felt.much, 0.0);
+        m.feels(&mut w);
+        assert_eq!(is(&w), (1.0, 2.0));
+        m.calm = true; m.feels(&mut w);
+        assert_eq!(is(&w), (0.0, 0.0));
+        // a game asks, and that is not kept
+        assert!(w.set_setting("view.motion", 1.0));
+        m.feels(&mut w); m.feels(&mut w);
+        assert_eq!((is(&w), m.now.motion), ((0.5, 1.0), None));
+        // the player chooses, over what the game asked for and the system
+        m.now.motion = Some(2); m.lent = None;
+        m.feels(&mut w);
+        assert_eq!(is(&w), (1.0, 2.0));
+        // another world has not been asked anything
+        assert!(w.set_setting("view.motion", 0.0));
+        m.feels(&mut w);
+        assert_eq!(is(&w), (0.0, 0.0));
+        let mut w = world();
+        m.feels(&mut w);
+        assert_eq!(is(&w), (1.0, 2.0));
+    }
+    #[test]
     fn settings_come_back() {
-        let s = Settings { stunts: true, invert_mouse: true, invert_pad: true, day: Some(11_016), clock: true, puddles: true, mute: true, families: [0.1, 0.2, 0.3, 0.4], metric: true, hidden: ["speed".to_string(), "trees".into()].into(), upkeep: 3, reflects: 0, detail: 1, rate: 30, menus: 0.3, rumble: 0.4, binds: Binds { keys: [("horn".to_string(), vec!["KeyP".to_string()])].into(), pads: [("gun".to_string(), vec![])].into() }, full: Some(true), tuning: Tuning { moved: [("rain.much".to_string(), 2.0)].into(), presets: [("Wet".to_string(), [("rain.much".to_string(), 3.0)].into())].into() }, hold: 0.8, map: Some("x-md".into()), vehicle: "boat".into(), weather: Choice::Snow, hour: Some(21.0), season: 0, volume: 0.3, engine: 0.5, effects: 0.0 };
+        let s = Settings { stunts: true, motion: Some(1), invert_mouse: true, invert_pad: true, day: Some(11_016), clock: true, puddles: true, mute: true, families: [0.1, 0.2, 0.3, 0.4], metric: true, hidden: ["speed".to_string(), "trees".into()].into(), upkeep: 3, reflects: 0, detail: 1, rate: 30, menus: 0.3, rumble: 0.4, binds: Binds { keys: [("horn".to_string(), vec!["KeyP".to_string()])].into(), pads: [("gun".to_string(), vec![])].into() }, full: Some(true), tuning: Tuning { moved: [("rain.much".to_string(), 2.0)].into(), presets: [("Wet".to_string(), [("rain.much".to_string(), 3.0)].into())].into() }, hold: 0.8, map: Some("x-md".into()), vehicle: "boat".into(), weather: Choice::Snow, hour: Some(21.0), season: 0, volume: 0.3, engine: 0.5, effects: 0.0 };
         let mut v = json!({ "data": "/maps" });
         s.write(&mut v);
         assert!(v["data"] == "/maps" && Settings::read(&v) == s);
