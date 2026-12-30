@@ -1,6 +1,6 @@
 //! Into real houses on a real map: somebody walks up to a door, it opens, they go in, and there is a floor under them and a
 //! wall round them; and pictures of it for whoever wants to look.
-use piedmont::{engine::{site::Site, Game, Start}, gpu};
+use piedmont::{engine::{site::Site, Game, Start, World}, gpu};
 use piedmont_os::{Disk, Place};
 use piedmont_render::{Scene, COLOR};
 use piedmont_view::Dress;
@@ -99,7 +99,7 @@ fn a_porch_carries_whoever_walks_up_to_it() {
     let map = std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/crofton-md".into());
     let walk = |solid: bool| -> (usize, usize) {
         let (site, files): (Site, Place) = piedmont_os::map(&Place::find(&map, None).unwrap()).unwrap();
-        let mut g = Game::new(Start { traffic: 0, at: Some([-14.0, 368.0]), vehicle: "walk-third".into(), ..Start::default() }, Some(site)).unwrap();
+        let mut g = Game::new(Start { traffic: 0, at: Some([0.0, 0.0]), vehicle: "walk-third".into(), ..Start::default() }, Some(site)).unwrap();
         g.world.patient = true;
         g.ready(true).unwrap();
         let knobs = std::rc::Rc::new(std::cell::RefCell::new(piedmont_rays::Knobs::default()));
@@ -148,4 +148,74 @@ fn a_porch_carries_whoever_walks_up_to_it() {
     let (without, with) = (walk(false), walk(true));
     println!("on the porch: {} of {} without its steps, {} of {} with them", without.0, without.1, with.0, with.1);
     assert!(with.1 >= 5 && with.0 * 10 >= with.1 * 9 && without.0 * 4 < without.1);
+}
+
+/// What porches and steps cost, and that nobody catches on them: none stands on a road, and a car that is thrown at one drives away again as it does without them. `AT`: east,north; `THROW`: how many cars
+#[test]
+#[ignore = "needs a baked map and a card, or VK_DRIVER_FILES with one of software"]
+fn steps_are_few_and_nobody_catches_on_them() {
+    let map = std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/crofton-md".into());
+    let at: Vec<f64> = std::env::var("AT").map_or(vec![0.0, 0.0], |a| a.split(',').map(|v| v.parse().unwrap()).collect());
+    let most: usize = std::env::var("THROW").ok().and_then(|m| m.parse().ok()).unwrap_or(12);
+    let stone = |p: &piedmont::engine::stand::Post| p.made == piedmont::engine::stand::Made::Stone && p.run != [0.0; 2] && p.hold.is_infinite();
+    let run = |solid: bool| -> [usize; 3] {
+        let (site, files): (Site, Place) = piedmont_os::map(&Place::find(&map, None).unwrap()).unwrap();
+        let mut g = Game::new(Start { traffic: 0, at: Some([at[0], -at[1]]), ..Start::default() }, Some(site)).unwrap();
+        g.world.patient = true;
+        g.ready(true).unwrap();
+        let knobs = std::rc::Rc::new(std::cell::RefCell::new(piedmont_rays::Knobs::default()));
+        let (gpu, can) = gpu::open(gpu::instance(gpu::backends(None).unwrap()), None, false).unwrap();
+        let mut s = gpu::scene(&gpu, COLOR, &can, &knobs);
+        let mut dress = Dress::new(Box::new(Disk::new(&files, "scene")), 200.0, 1).with(&g.world.makers);
+        dress.sync(&gpu, &mut s, g.world.site.as_mut(), true);
+        let site = g.world.site.as_ref().unwrap();
+        let mut steps = vec![];
+        let (mut all, mut fullest) = ([0; 2], [0; 2]);
+        for t in site.tiles.values() {
+            let Some(p) = t.posts.get() else { continue };
+            let mine: Vec<_> = p.all().filter(|p| stone(p)).copied().collect();
+            all = [all[0] + mine.len(), all[1] + p.len()];
+            if mine.len() > fullest[0] { fullest = [mine.len(), p.len()] }
+            steps.extend(mine)
+        }
+        // how far each corner of one is from the edge of a road: less than nothing on it
+        let far = |p: &piedmont::engine::stand::Post| {
+            let l = p.run[0].hypot(p.run[1]);
+            let n = [-p.run[1] / l * p.r, p.run[0] / l * p.r];
+            [[1.0, 1.0], [1.0, -1.0], [-1.0, 1.0], [-1.0, -1.0], [0.0, 0.0]].iter().filter_map(|k| site.roads.edge_in(p.at[0] + p.run[0] * k[0] + n[0] * k[1], p.at[1] + p.run[1] * k[0] + n[1] * k[1], 30.0, |_| true)).map(|h| h.d).fold(f64::MAX, f64::min)
+        };
+        let mut near: Vec<_> = steps.iter().map(|p| (far(p), *p)).collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let on = near.iter().filter(|n| n.0 < 0.0).count();
+        if solid {
+            println!("{} steps among {} things that stand, on {} tiles; the fullest has {} of {}; a Post is {} bytes", all[0], all[1], site.tiles.len(), fullest[0], fullest[1], std::mem::size_of::<piedmont::engine::stand::Post>());
+            println!("on a road: {on}; within 1 m of one: {}; within 3 m: {}; the nearest {:?}", near.iter().filter(|n| n.0 < 1.0).count(), near.iter().filter(|n| n.0 < 3.0).count(), near.iter().take(4).map(|n| (n.0 * 100.0).round() / 100.0).collect::<Vec<_>>())
+        } else { g.world.solid.gone.extend(steps.iter().map(|p| piedmont::engine::solid::foot(p.at))) }
+        let (mut tried, mut away, mut live) = (0, 0, 0);
+        for (_, p) in near.into_iter().filter(|n| (n.1.r - 0.85).abs() < 1e-6).take(most) {
+            let l = p.run[0].hypot(p.run[1]);
+            let site = g.world.site.as_ref().unwrap();
+            // out of the house's front: the side that is in no house
+            let Some(out) = [1.0, -1.0].map(|o| [-p.run[1] / l * o, p.run[0] / l * o]).into_iter().find(|n| !site.inside(p.at[0] + n[0] * 2.0, p.at[1] + n[1] * 2.0, 0.0) && !site.inside(p.at[0] + n[0] * 9.0, p.at[1] + n[1] * 9.0, 2.5)) else { continue };
+            g.world.place(p.at[0] + out[0] * 9.0, p.at[1] + out[1] * 9.0, (-out[0]).atan2(out[1]));
+            for _ in 0..40 { g.frame(DT); }
+            live = live.max(g.world.solid.posts());
+            tried += 1;
+            let World { car: Some(c), physics, .. } = &mut g.world else { panic!("no car") };
+            c.shove(physics, [-out[0] * 11.0, 3.0, -out[1] * 11.0], [0.0, 1.5, 0.0]);
+            for _ in 0..240 { g.frame(DT); }
+            let (lay, _) = g.world.car_pose();
+            for _ in 0..240 { g.world.input.press("KeyS"); g.frame(DT); }
+            g.world.input.release("KeyS");
+            let (now, _) = g.world.car_pose();
+            assert!(now.iter().all(|v| v.is_finite()));
+            let went = (now[0] - lay[0]).hypot(now[2] - lay[2]);
+            if went > 3.0 { away += 1 } else { println!("solid {solid}: it went {went:.2} m") }
+        }
+        println!("solid {solid}: {away} of {tried} cars drove away; at most {live} things solid at once");
+        [tried, away, on]
+    };
+    let (without, with) = (run(false), run(true));
+    assert!(with[2] == 0, "{} steps on a road", with[2]);
+    assert!(with[0] >= 5.min(most) && with[1] + 1 >= without[1], "{without:?} {with:?}");
 }
