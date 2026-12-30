@@ -56,7 +56,7 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) 
   // A cloth's and a wing's other side. (On the thin round edge of a fin a corner may look away from the eye and what is between the corners is
   // seen all the same: it is the other side only if the piece itself says so, or the edge is a row of teeth, one lit and one not.)
   var cut = normalize(cross(ax, ay) + vec3f(0, 1e-12, 0)); if (dot(cut, see) < 0.0) { cut = -cut; }
-  if (dot(n, see) < -0.2 && dot(n, cut) < 0.0) { n = -n; }
+  if (dot(n, see) < -0.2 && dot(n, cut) < -0.35) { n = -n; }
   if (dot(cut, n) < 0.0) { cut = -cut; }
   facet = cut;
   kept = select(v.car.y, anyhow(v.at.xz), v.car.y > 0.999);
