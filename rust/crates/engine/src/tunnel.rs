@@ -179,6 +179,9 @@ pub(crate) fn shape(plan: &Plan, d: &Deck, mine: &dyn Fn(usize) -> bool, ground:
         let (lo, hi) = (l - wing(l, -1.0), r + wing(r, 1.0));
         let back = |t: f64| Row { p: [q.p[0] + q.d[0] * way * t, q.p[1] + q.d[1] * way * t], ..q };
         let top = ([l, (l + r) / 2.0, r].iter().filter_map(|o| ground(back(6.0).across(*o))).fold(q.y, f64::max) - q.y + 0.5).clamp(ROOM + 0.9, HEAD);
+        // (it does not stand up out of a street that passes over the tunnel there)
+        let street = |p: P| plan.roads.beside_in(p[0], p[1], 0.5, |w| plan.roads[w].id != d.road).filter(|h| h.d < 0.3).and_then(|_| ground(p)).map(|g| g - q.y - 0.03).filter(|h| *h > ROOM_LEAST);
+        let top = (0..=(hi - lo) as usize).flat_map(|i| [0.0, 0.7].map(|t| back(t).across(lo + i as f64))).filter_map(street).fold(top, f64::min).max(ROOM + 0.05);
         let (b, out_) = (back(0.7), back(-9.0));
         for (o, h) in [([lo, l], [-1.0, top]), ([r, hi], [-1.0, top]), ([l, r], [ROOM, top])] {
             if o[1] - o[0] > 0.05 { face([v(&q, o[0], h[0]), v(&q, o[1], h[0]), v(&q, o[1], h[1]), v(&q, o[0], h[1])], v(&out_, d.off, 3.0), FACE, false, true) }

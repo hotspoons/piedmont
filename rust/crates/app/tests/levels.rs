@@ -30,7 +30,8 @@ fn every_map_has_an_evening() {
             let mut ranks = std::collections::BTreeMap::new();
             for x in r.iter() { *ranks.entry(format!("{:.1}{}", x.rank, if x.name.is_empty() { "-" } else { "" })).or_insert(0) += 1 }
             // A map that has streets one can live in ought to have an evening. One that was baked with a few main roads only may have none, and is named.
-            let streets = r.iter().filter(|x| (5.0..=7.5).contains(&x.rank) && !x.link && !x.round && !x.name.is_empty() && !x.name.starts_with('«')).map(|x| &x.name).collect::<std::collections::BTreeSet<_>>().len();
+            // (a stub is what comes off a main road, cut after 59 m: no way to it is known)
+            let streets = r.iter().filter(|x| (5.0..=7.5).contains(&x.rank) && !x.stub && !x.link && !x.round && !x.name.is_empty() && !x.name.starts_with('«')).map(|x| &x.name).collect::<std::collections::BTreeSet<_>>().len();
             println!("{name}: NONE, {streets} streets with a name; pieces {}, {} roads, bbox {:?}, at {here:?}, {ranks:?}", s.pieces(), r.len(), s.bbox);
             if streets > 1 { none.push(name) }
             continue };
