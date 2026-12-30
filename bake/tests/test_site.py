@@ -62,6 +62,40 @@ class Site(unittest.TestCase):
         self.assertEqual(first["roadgraph.bin"], second["roadgraph.bin"])
         self.assertEqual({f.stem for f in by.rglob("*") if f.is_file()}, set(second.values()))
 
+    def test_a_map_that_is_trimmed_already(self):
+        town = self.town(b"ground")
+        web, baked = town / "web", self.at / "baked" / "town" / "web"
+        baked.mkdir(parents=True)
+        (web / "logos.webp").unlink()
+        manifest = {k: v for k, v in json.loads((web / "manifest.json").read_text()).items() if k != "logos"} | {"bbox": [0, 0, 1, 1]}
+        for d in (web, baked):
+            (d / "manifest.json").write_text(json.dumps(manifest))
+        for f in ("greenness.json", "nightsky.json"):
+            (web / f).rename(baked / f)
+        was = {f.relative_to(web): f.read_bytes() for f in web.rglob("*") if f.is_file()}
+
+        def out(name: str) -> dict:
+            to = self.at / name
+            to.mkdir()
+            self.tool.put(to / "page", to / "by", [town], {})
+            files = json.loads((to / "page" / "sites" / "town" / "web" / "index.json").read_text())["files"]
+            return {n: (to / "by" / h[:2] / (h + Path(n).suffix)).read_bytes() for n, h in files.items()}
+
+        # as it is, and nothing is said to be there that is not
+        with mock.patch.dict("os.environ"):
+            __import__("os").environ.pop("MEASURED", None)
+            self.assertEqual(out("alone"), {str(k): v for k, v in was.items()})
+        with mock.patch.dict("os.environ", MEASURED=str(self.at / "baked")):
+            got = out("with")
+            self.assertEqual(got.pop("nightsky.json"), b'{"a":1}')
+            self.assertEqual(got.pop("greenness.json"), b"{}")
+            self.assertEqual(got, {str(k): v for k, v in was.items()})
+            # and the map that was given is not touched; nor is another place's year taken for this one's
+            self.assertFalse((web / "greenness.json").exists())
+            (baked / "manifest.json").write_text(json.dumps(manifest | {"bbox": [5, 5, 6, 6]}))
+            with self.assertRaises(SystemExit):
+                out("elsewhere")
+
 
 if __name__ == "__main__":
     unittest.main()

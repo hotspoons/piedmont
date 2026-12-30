@@ -151,6 +151,9 @@ FAIL=5 node rust/tools/online-check.mjs rust/dist/online/site /tmp/pictures   # 
 `FAIL=5` lets every fifth request fail, by turns with no answer, "busy" and half a file, and passes only if every
 file of the map that the game still wants came whole in the end. The page asks up to seven times for each file, over 16 seconds.
 
+A map that is trimmed already goes up as it is. If it lacks `greenness.json` or `nightsky.json`, the year of green and the
+night sky measured over that place, the tool says so; `MEASURED=data/sites` takes them from the baked map of the same place.
+
 **What players need.** A browser with WebGPU: an up-to-date Chrome, Edge or Safari. Any other is told so in a plain
 sentence. The box with frames per second and memory is hidden; the key above Tab shows it, and so does `?numbers`
 at the end of the address.
