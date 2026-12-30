@@ -22,10 +22,12 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) 
   /// how rough, how much of a metal, and is it the glass of a cockpit
   @location(4) more: vec3f, @location(5) @interpolate(flat) show: f32 }
 fn turned(v: vec2f, a: f32) -> vec2f { let c = cos(a); let s = sin(a); return vec2f(c * v.x - s * v.y, s * v.x + c * v.y); }
-/// `how`: its paint and what it does (`Paint`, `Does` of view/src/aircraft/parts.rs). at.w: how much of it is there; nose.w: gear; back.w: flaps; body.w: how far what spins has turned
+/// `how`: its paint and what it does (`Paint`, `Does` of view/src/aircraft/parts.rs). at.w: how much of it is there; nose.w: gear; back.w: flaps; body.w: how far what spins has turned; tail.w: ailerons, engine.w: elevator, down is more
 @vertex fn vertex(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) pivot: vec3f, @location(3) how: vec2f, @location(4) win: vec2f, @location(5) at: vec4f, @location(6) nose: vec4f, @location(7) back: vec4f, @location(8) body: vec4f, @location(9) tail: vec4f, @location(10) engine: vec4f) -> V {
   var q = p - pivot; var f = n; let does = how.y;
-  if (does > 4.5) { q = vec3f(turned(q.xy, body.w), q.z); f = vec3f(turned(f.xy, body.w), f.z); }
+  if (does > 8.5) { let a = turned(q.xz, tail.w * 0.5); let b = turned(f.xz, tail.w * 0.5); q = vec3f(a.x, q.y, a.y); f = vec3f(b.x, f.y, b.y); }
+  else if (does > 5.5) { let a = select(select(tail.w, -tail.w, does > 6.5), engine.w, does > 7.5); q = vec3f(turned(q.xy, a), q.z); f = vec3f(turned(f.xy, a), f.z); }
+  else if (does > 4.5) { q = vec3f(turned(q.xy, body.w), q.z); f = vec3f(turned(f.xy, body.w), f.z); }
   else if (does > 3.5) { let a = turned(q.xz, body.w); let b = turned(f.xz, body.w); q = vec3f(a.x, q.y, a.y); f = vec3f(b.x, f.y, b.y); }
   else if (does > 2.5) { q = vec3f(q.x, turned(q.yz, body.w)); f = vec3f(f.x, turned(f.yz, body.w)); }
   // back and down; the plate lies in the wing while it is up
@@ -108,7 +110,9 @@ struct V { @builtin(position) clip: vec4f, @location(0) on: vec2f, @location(1) 
   let r = 1.0 - dot(v.on, v.on);
   if (r <= 0.0) { discard; }
   // far off it is a point; near, a small bright one with its colour round it
-  let bright = mix(0.9 * pow(r, 5.0), pow(r, 40.0) + 0.1 * r * r * r, v.near);
+  // (the glow of a strong one is no brighter, or it would be a disc)
+  let most = max(v.light.r, max(v.light.g, v.light.b));
+  let bright = mix(0.9 * pow(r, 5.0), pow(r, 40.0) + 0.1 * r * r * r * min(1.0, 3.0 / max(most, 1e-3)), v.near);
   return vec4f(shown(v.light.rgb * bright * through(v.clip, v.light.w, false)), 0);
 }
 #endif

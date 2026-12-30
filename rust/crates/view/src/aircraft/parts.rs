@@ -7,9 +7,9 @@ pub type V3 = [f64; 3];
 /// what a face is painted with
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Paint { Body, Tail, Belly, Engine, Metal, Glass, Dark, Wing = 8 }
-/// what a piece does: stays, folds away with the gear, turns down with the flaps, spins about x (a propeller), y or z (rotors)
+/// what a piece does: stays, folds away with the gear, turns down with the flaps, spins about x (a propeller), y or z (rotors), or steers
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Does { Stay, Gear, Flap, SpinX, SpinY, SpinZ }
+pub enum Does { Stay, Gear, Flap, SpinX, SpinY, SpinZ, AileronRight, AileronLeft, Elevator, Rudder }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Axis { X, Y, Z }
 /// one ring of a hull: where, half its width and half its height, and its middle
@@ -94,6 +94,16 @@ impl Shape {
         let mut tip = rings[last].clone();
         if dot(cross(sub(tip[3], tip[0]), sub(tip[7], tip[0])), sub(sections[last].at, sections[last - 1].at)) < 0.0 { tip.reverse() }
         for k in 1..tip.len() - 1 { self.face(&[tip[0], tip[k], tip[k + 1]]) }
+    }
+    /// A plate that turns about its front edge, seen from both sides: from `a` to `b` along that edge, and behind them its back edge
+    pub fn plate(&mut self, [a, b]: [V3; 2], [a2, b2]: [V3; 2], up: V3, does: Does) {
+        let was = (self.does, self.about);
+        self.does = does;
+        for k in [1.0, -1.0] {
+            let n = [(a, a), (b, b), (b2, b), (a2, a)].map(|(p, about)| { self.about = about; self.point(p, up.map(|v| v * k), self.paint, NONE) });
+            for t in [[n[0], n[1], n[2]], [n[0], n[2], n[3]]] { let t = self.right(t); self.out.idx.extend(t) }
+        }
+        (self.does, self.about) = was
     }
     pub fn cube(&mut self, [x, y, z]: V3, [sx, sy, sz]: V3) {
         let p = |i: f64, j: f64, k: f64| [x + i * sx / 2.0, y + j * sy / 2.0, z + k * sz / 2.0];

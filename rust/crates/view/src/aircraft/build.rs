@@ -129,18 +129,13 @@ impl Build<'_> {
             let tip = parts[parts.len() - 1];
             self.lamp([ex - 0.1, ey, side * (half - 0.05)], if side > 0.0 { Sorts::Green } else { Sorts::Red });
             self.lamp([tip.at[0] - tip.chord, ey, side * half], Sorts::Strobe);
-            // flaps: plates in the wing's back edge, which turn down about their own front edge
-            if !light {
-                (self.s.paint, self.s.does) = (Paint::Wing, Does::Flap);
-                for [a, b] in [[0.13, 0.34], [0.37, 0.68]] {
-                    let (p, q) = (self.wing_at(a), self.wing_at(b));
-                    let edge = |w: At, f: f64, d: f64| [w.x - w.chord * f, w.y + w.chord * d, w.z * side];
-                    for flip in [false, true] {
-                        let n: Vec<u32> = [(p, 0.74, -0.008), (q, 0.74, -0.008), (q, 0.985, 0.0), (p, 0.985, 0.0)].map(|(w, f, d)| { self.s.about = edge(w, 0.74, -0.008); self.s.point(edge(w, f, d), [0.0, if flip { -1.0 } else { 1.0 }, 0.0], Paint::Wing, [0.0, 99.0]) }).into();
-                        self.s.out.idx.extend(if (side > 0.0) == flip { [0, 1, 2, 0, 2, 3] } else { [0, 2, 1, 0, 3, 2] }.map(|i: usize| n[i]))
-                    }
-                }
-                (self.s.does, self.s.about) = (Does::Stay, [0.0; 3]);
+            // plates in the wing's back edge, which turn about their own front edge: flaps, and an aileron further out
+            for (from, to, does) in [(0.13, 0.34, Does::Flap), (0.37, 0.66, Does::Flap), (0.69, 0.93, if side > 0.0 { Does::AileronRight } else { Does::AileronLeft })] {
+                if k.sort == Sort::Glider && does == Does::Flap { continue }
+                self.s.paint = if light { Paint::Body } else { Paint::Wing };
+                let edge = |t: f64, f: f64, d: f64| { let w = self.wing_at(t); [w.x - w.chord * f, w.y + w.chord * d, w.z * side] };
+                let (front, back) = ([edge(from, 0.74, -0.008), edge(to, 0.74, -0.008)], [edge(from, 0.985, 0.0), edge(to, 0.985, 0.0)]);
+                self.s.plate(front, back, UP, does)
             }
             if k.wing.strut { let w = self.wing_at(0.52); self.s.paint = Paint::Body; self.s.rod([w.x - w.chord * 0.35, w.y - 0.05, w.z * side], [w.x - w.chord * 0.35 - 0.1, k.axis - self.h * 0.7, side * self.w * 0.8], 0.05) }
         }
@@ -166,7 +161,9 @@ impl Build<'_> {
         let top = x0 - tall * sweep;
         let mut fin = |z: f64, lean: f64| {
             self.s.paint = Paint::Tail;
-            self.s.wing(&[section([x0 + root * 0.28, base - h * 0.35, z], root * 1.24, 0.09, SIDE), section([x0, base + tall * 0.1, z], root, 0.1, SIDE), section([top, base + tall, z + lean], tip, 0.1, SIDE)])
+            self.s.wing(&[section([x0 + root * 0.28, base - h * 0.35, z], root * 1.24, 0.09, SIDE), section([x0, base + tall * 0.1, z], root, 0.1, SIDE), section([top, base + tall, z + lean], tip, 0.1, SIDE)]);
+            let edge = |t: f64, f: f64| [mix(x0, top, t) - mix(root, tip, t) * f, base + tall * mix(0.1, 1.0, t), z + lean * t];
+            self.s.plate([edge(0.06, 0.68), edge(0.94, 0.68)], [edge(0.06, 0.985), edge(0.94, 0.985)], SIDE, Does::Rudder)
         };
         if k.tail == Tail::Twin { for side in [1.0, -1.0] { fin(k.body * 0.55 * side, tall * 0.35 * side) } } else { fin(0.0, 0.0) }
         let span = k.span * if light { 0.32 } else if fighter { 0.55 } else if high { 0.33 } else { 0.36 };
@@ -176,7 +173,10 @@ impl Build<'_> {
         let x = if high { top + chord * 0.12 } else if cross { x0 - tall * 0.42 * sweep - root * 0.05 } else { end + chord * if jet { 1.45 } else { 1.15 } };
         let lean = tan(if jet { 33.0 } else if light { 6.0 } else { 12.0 });
         self.s.paint = if light { Paint::Body } else { Paint::Wing };
-        for side in [1.0, -1.0] { self.s.wing(&[section([x, y, 0.0], chord, 0.1, UP), section([x - span / 2.0 * lean, y + if high || light { 0.0 } else { span * 0.05 }, side * span / 2.0], chord * if light { 0.75 } else { 0.42 }, 0.09, UP)]) }
+        for side in [1.0, -1.0] { self.s.wing(&[section([x, y, 0.0], chord, 0.1, UP), section([x - span / 2.0 * lean, y + if high || light { 0.0 } else { span * 0.05 }, side * span / 2.0], chord * if light { 0.75 } else { 0.42 }, 0.09, UP)]);
+            let edge = |t: f64, f: f64| [x - span / 2.0 * lean * t - chord * mix(1.0, if light { 0.75 } else { 0.42 }, t) * f, y + if high || light { 0.0 } else { span * 0.05 * t }, side * span / 2.0 * t];
+            self.s.plate([edge(0.12, 0.66), edge(0.95, 0.66)], [edge(0.12, 0.985), edge(0.95, 0.985)], UP, Does::Elevator)
+        }
         self.lamp([end - 0.05, k.axis + h * 0.6, 0.0], Sorts::White);
         self.lamp([nose - k.length * 0.45, k.axis + h * 1.02, 0.0], Sorts::Beacon);
         self.lamp([nose - k.length * 0.47, k.axis - h * 1.02, 0.0], Sorts::Beacon)

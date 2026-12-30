@@ -63,7 +63,7 @@ impl Fleet {
                 drawn = true;
                 let turned = (w.time * if k.rotor.is_some() { 38.0 } else { 60.0 } + number(&s.id) as f64 % 7.0) % std::f64::consts::TAU;
                 let v = |a: [f64; 3], w: f64| [a[0] as f32, a[1] as f32, a[2] as f32, w as f32];
-                near.entry(k.id.as_str()).or_default().push([v(s.at, s.show * (shape * 2.0).min(1.0)), v(s.nose, s.gear), v(s.back, s.flaps), v(paint[0], turned), v(paint[1], 0.0), v(paint[2], 0.0)])
+                near.entry(k.id.as_str()).or_default().push([v(s.at, s.show * (shape * 2.0).min(1.0)), v(s.nose, s.gear), v(s.back, s.flaps), v(paint[0], turned), v(paint[1], s.ailerons), v(paint[2], s.elevator)])
             }
             // (one whose shape is not made yet is strokes until it is)
             let thin = if drawn { 1.0 - (shape * 2.0 - 1.0).max(0.0) } else { 1.0 };
@@ -181,6 +181,8 @@ mod tests {
             assert!(low > -0.4 && high < k.height * 1.12 + 0.6, "{}: {low:.2} to {high:.2} of {}", k.id, k.height);
             if k.rotor.is_none() { assert!((right - left - k.span).abs() < k.span * 0.04 + 0.4, "{}: {:.1} of {}", k.id, right - left, k.span) }
             assert!(s.out.idx.len() % 3 == 0 && s.out.idx.iter().all(|i| (*i as usize) < s.out.corners.len()) && (900..60_000).contains(&s.out.idx.len()), "{}: {}", k.id, s.out.idx.len());
+            // what steers it is there, and is no part of what stands still
+            if k.rotor.is_none() { for d in 6..=9 { assert!(s.out.corners.iter().any(|c| c.how[1] == d as f32), "{}: {d}", k.id) } }
             // both sides are lit, red on the left, which is less than nothing across
             assert!(lamps.iter().any(|l| l.sort == Sorts::Red && l.at[2] < 0.0) && lamps.iter().any(|l| l.sort == Sorts::Green && l.at[2] > 0.0), "{}", k.id);
         }

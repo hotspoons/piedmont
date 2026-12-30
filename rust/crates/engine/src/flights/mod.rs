@@ -27,9 +27,9 @@ impl Choice {
 }
 
 /// One as it is to be drawn: the ground between its main wheels, how fast, its nose and what is up for it. `above`: over the nearest field;
-/// `gear` and `flaps`: 0 in to 1 out; `show`: it comes and goes softly; `harm`: 0, or how badly it was hit, to 1; `age`: s since it was worked out, below zero never
+/// `gear` and `flaps`: 0 in to 1 out; `show`: it comes and goes softly; `ailerons`: radians the right one is down and the left one up, `elevator`: down; `harm`: 0, or how badly it was hit, to 1; `age`: s since it was worked out, below zero never
 #[derive(Clone, Debug)]
-pub struct Shown { pub id: String, pub kind: Arc<Kind>, pub at: V, pub vel: V, pub nose: V, pub back: V, pub speed: f64, pub climb: f64, pub above: f64, pub ground: bool, pub bank: f64, pub pitch: f64, pub gear: f64, pub flaps: f64, pub show: f64, pub harm: f64, age: f64 }
+pub struct Shown { pub id: String, pub kind: Arc<Kind>, pub at: V, pub vel: V, pub nose: V, pub back: V, pub speed: f64, pub climb: f64, pub above: f64, pub ground: bool, pub bank: f64, pub pitch: f64, pub gear: f64, pub flaps: f64, pub show: f64, pub ailerons: f64, pub elevator: f64, pub harm: f64, age: f64 }
 /// one that was shot down: it follows no track any more
 #[derive(Clone, Debug)]
 pub struct Falls { pub craft: Shown, pub spin: f64, pub age: f64 }
@@ -95,7 +95,7 @@ impl Flights {
         let (mut turn, all) = (0, dt <= 0.0 || step != gone);
         for (id, c) in &self.sim.crafts {
             if ms < c.from || self.down.contains_key(id) { continue }
-            let s = self.shown.entry(id.clone()).or_insert_with(|| Shown { id: id.clone(), kind: c.kind.clone(), at: [0.0; 3], vel: [0.0; 3], nose: [1.0, 0.0, 0.0], back: [0.0, 1.0, 0.0], speed: 0.0, climb: 0.0, above: 0.0, ground: false, bank: 0.0, pitch: 0.0, gear: 0.0, flaps: 0.0, show: if all { 1.0 } else { 0.0 }, harm: 0.0, age: -1.0 });
+            let s = self.shown.entry(id.clone()).or_insert_with(|| Shown { id: id.clone(), kind: c.kind.clone(), at: [0.0; 3], vel: [0.0; 3], nose: [1.0, 0.0, 0.0], back: [0.0, 1.0, 0.0], speed: 0.0, climb: 0.0, above: 0.0, ground: false, bank: 0.0, pitch: 0.0, gear: 0.0, flaps: 0.0, show: if all { 1.0 } else { 0.0 }, ailerons: 0.0, elevator: 0.0, harm: 0.0, age: -1.0 });
             s.show = (s.show + dt / 3.0).min(1.0);
             if s.age >= 0.0 { s.age += step }
             let near = (s.at[0] - eye[0]).abs() < NEAR && (s.at[2] - eye[2]).abs() < NEAR;
@@ -232,7 +232,12 @@ fn work(s: &mut Shown, p: &Flown, w: &World, fields: &Airports, dt: f64) {
     let gear = f64::from(u8::from(k.rotor.is_some() || k.fixed || p.ground || low && p.speed < k.vref * 1.9));
     let flaps = if k.rotor.is_some() || k.sort == Sort::Fighter { 0.0 } else if p.ground { if p.speed > 20.0 { 0.6 } else { 0.0 } } else if p.climb < 1.0 { if s.above < 900.0 && p.speed < k.vref * 1.9 { 1.0 } else if s.above < 1600.0 { 0.4 } else { 0.0 } } else if s.above < 500.0 { 0.35 } else { 0.0 };
     let to = |a: f64, b: f64, t: f64| if first { b } else { ease(a, b, dt, t) };
+    let (bank0, pitch0) = (s.bank, s.pitch);
     (s.bank, s.pitch, s.gear, s.flaps) = (to(s.bank, bank, 1.4), to(s.pitch, pitch, 1.1), to(s.gear, gear, 2.5), to(s.flaps, flaps, 4.0));
+    // what steers it moves as it begins to roll and to lift its nose, and holds the nose up while it is slow
+    let rate = |a: f64, b: f64| if dt > 1e-6 { (b - a) / dt } else { 0.0 };
+    let (roll, lift) = (rate(bank0, s.bank), rate(pitch0, s.pitch));
+    (s.ailerons, s.elevator) = (to(s.ailerons, (-1.4 * roll).clamp(-0.35, 0.35), 0.25), to(s.elevator, (-2.5 * lift - if p.ground { 0.0 } else { 0.1 * slow }).clamp(-0.4, 0.3), 0.3));
     let ((sp, cp), (sb, cb), right) = (s.pitch.sin_cos(), s.bank.sin_cos(), cross(way, up));
     s.nose = add(way.map(|v| v * cp), up, sp);
     s.back = add(add(up.map(|v| v * cp), way, -sp).map(|v| v * cb), right, sb);
