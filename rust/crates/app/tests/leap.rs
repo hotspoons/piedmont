@@ -91,6 +91,11 @@ impl Stand {
             let off = (at[0] - to[0]).hypot(-at[2] - to[1]);
             println!("to {name}: the ground after {:.1} s, there after {:.1} s, {off:.0} m from it; {:.1} MB came; the longest picture {:.0} ms; {:?}", solid.unwrap_or(f64::NAN), f64::from(n) * DT, (self.net.as_ref().map_or(0.0, |n| n.bytes) - bytes) / 1e6, self.longest * 1e3, std::mem::take(&mut self.g.world.said));
             assert!(off < 300.0);
+            // (and the small map of where they stand now)
+            let mut m = 0;
+            while (self.a.bare() || m == 0) && m < 60 * 60 { self.turn(); m += 1 }
+            println!("  the small map {:.1} s after that", f64::from(m) * DT);
+            assert!(f64::from(m) * DT < number("MAP_IN", 5.0), "the small map is dark for {:.1} s", f64::from(m) * DT);
         }
     }
 }

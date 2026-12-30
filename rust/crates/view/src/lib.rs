@@ -9,6 +9,7 @@ mod dress;
 mod drives;
 mod far;
 mod figures;
+mod flame;
 mod heaps;
 mod house;
 mod makers;
@@ -87,6 +88,7 @@ fn paint(g: &Gpu, s: &mut Scene, v: Option<&mut View>, sun: &mut Sun, w: &World,
     sun.moved = w.site.as_ref().and_then(|s| s.green).map_or(0.0, |g| g.grass(sun.season.day));
     sun.flash = clouds::lit_by(k, at, sun.look[Knob::Lightning]);
     let mut sky = sun.sky(w.date, w.site.as_ref().map_or([-76.7, 39.0], |s| s.place), d.map(|v| v / l), floor, dt);
+    if let Some(s) = &w.site { sky.light.beds = s.regions.table() }
     sky.night = night::over(w, up, grey, sky.light.sun_dir[3]);
     let mut weather = sun.over.falling(k, at, up, dt.unwrap_or(0.0));
     let holes = tunnels::holes(w);
@@ -104,7 +106,7 @@ fn paint(g: &Gpu, s: &mut Scene, v: Option<&mut View>, sun: &mut Sun, w: &World,
     // (a blast lights what is round it before any car does)
     all.extend(arms::things(w));
     all.extend(heaps::things(w));
-    lamps.splice(own..own, arms::lamps(w));
+    lamps.splice(own..own, arms::lamps(w).into_iter().chain(flame::lamps(w, &sun.burner)));
     // (each who looks has markers of their own: these are of the one there is)
     thread_local! { static MARKS: std::cell::RefCell<markers::Markers> = std::cell::RefCell::default() }
     let marked = MARKS.with_borrow_mut(|m| m.see(w));
@@ -112,7 +114,7 @@ fn paint(g: &Gpu, s: &mut Scene, v: Option<&mut View>, sun: &mut Sun, w: &World,
     lamps.splice(own..own, marked.lamps);
     let swell = w.site.as_ref().map(|s| { let (breeze, band, row) = s.waves.told(w.time); Swell { piers: water::piers(w), wash: wake::washes(w), breeze, band, row, fetch: OPEN as f32, shore: s.sea.then(|| Shore { corner: s.lee.corner.map(|v| v as f32), step: reach::STEP as f32, side: reach::SIDE as u32, dots: s.lee.dots.clone(), stamp: s.lee.stamp }) } }).unwrap_or_default();
     veil::with_built(w, |built| hud::with(w, words, pane.size, |rects, letters| {
-        let shot = Shot { eye: c, sky: &sky, clouds: Some(&clouds), weather, still: dt.is_none(), blocks: &blocks(w), things: &all, puffs: &arms::puffs(w).into_iter().chain(wake::spray(w)).chain(marked.puffs).collect::<Vec<_>>(), veils: &[], built, lamps: &lamps, own: (own, w.lit() as f32), rects, letters, seconds: w.time, sea: w.site.as_ref().filter(|s| s.sea).map(|_| [SEA as f32, SEEN]), swell: &swell, dry: &tunnels::dry(w), holes: holes.as_deref(), ground: &|x, z| w.ground(x, z) };
+        let shot = Shot { eye: c, sky: &sky, clouds: Some(&clouds), weather, still: dt.is_none(), blocks: &blocks(w), things: &all, puffs: &arms::puffs(w).into_iter().chain(flame::puffs(w, &sun.burner)).chain(wake::spray(w)).chain(marked.puffs).collect::<Vec<_>>(), veils: &[], built, lamps: &lamps, own: (own, w.lit() as f32), rects, letters, seconds: w.time, sea: w.site.as_ref().filter(|s| s.sea).map(|_| [SEA as f32, SEEN]), swell: &swell, dry: &tunnels::dry(w), holes: holes.as_deref(), ground: &|x, z| w.ground(x, z) };
         match v { Some(v) => s.draw_in(g, v, &shot, to, pane, fresh), None => s.draw(g, &shot, to, pane.size) }
     }))
 }

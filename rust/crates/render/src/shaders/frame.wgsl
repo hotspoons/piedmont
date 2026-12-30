@@ -24,12 +24,14 @@ struct Frame {
   /// how much of an evening's grade; contrast; colour; more of it for blue
   grade: vec4f,
   tone: vec4f,
-  /// what the season does to the ground
+  /// what the season does to the ground; w: how full of fallen leaves the floor of a wood is, from high summer's 0 to winter's 1 (`lying` of view/src/trees/mod.rs)
   tint: vec4f,
   /// the grass: a blade's foot, w: how dry; its tip, w: the share gone dead; from far off, w: how paint is lit against standing blades
   blade: vec4f, tip: vec4f, sward: vec4f,
   /// how tall a lawn is and how tall rough grass, m; how much of open ground it covers; the steepest slope it holds on to
   rule: vec4f,
+  /// the beds of streams, four rows to a sort of ground (mud, sand, gravel, rock) and three to a row: dark, light, and a stain, w: how much of it there is
+  beds: array<vec4f, 96>,
   /// the sun's shadow: where the world is in each of four boxes, three rows to a box; how wide a dot of each is, m; and one over how deep it is
   shade: array<vec4f, 12>, shade_dot: vec4f, shade_span: vec4f,
   /// the clouds' shade: the middle of its square, the height it is measured from, and 1 when there is any; metres east and south its sun goes for each up, and 1 when the eye is up among them

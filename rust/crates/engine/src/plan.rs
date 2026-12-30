@@ -40,7 +40,8 @@ impl Road {
     }
     /// as the traffic's network reads it
     pub fn say(&self, out: &mut String) {
-        if self.stub { return }
+        // (a round end and a link go by the name of their street: a junction on it would be looked for on them, and not on the street)
+        if self.stub || self.round || self.link { return }
         let _ = write!(out, "R {} {} {} {} 3.6", self.id, self.law[0], self.law[1], self.law[2]);
         for p in &self.line { let _ = write!(out, " {} {}", p[0], 0.0 - p[1]); }
         out.push('\n');
@@ -95,6 +96,26 @@ struct Stretch { who: u32, ends: [bool; 2], a: P, dir: P, len: f64, half: f64, o
 /// `wide`: how far an edge can be from its line here
 #[derive(Default)]
 struct Square { wide: f64, all: Vec<Stretch> }
+/// What of the roads and paths comes near a block of ground, found once for whoever asks at many places in it (`Plan::close`)
+pub struct Close(Vec<Stretch>);
+impl Close {
+    /// `Plan::edge_in` at a place in the block, for no more than the reach it was made for
+    pub fn edge_in(&self, x: f64, z: f64, reach: f64) -> Option<f64> {
+        looked(1 + self.0.len());
+        let mut best: Option<f64> = None;
+        for s in &self.0 {
+            let (ux, uz) = (x - s.a[0], z - s.a[1]);
+            let (along, right) = (ux * s.dir[0] + uz * s.dir[1], uz * s.dir[0] - ux * s.dir[1] - s.off);
+            let past = along - along.clamp(0.0, s.len);
+            let (to2, most) = (right * right + past * past, best.unwrap_or(reach) + s.half);
+            if most < 0.0 || to2 > most * most { continue }
+            let to = to2.sqrt();
+            let d = if s.isle > 0.0 { (to - s.half).max(s.isle - to) } else { to - s.half };
+            if best.is_none_or(|b| d < b) { best = Some(d) }
+        }
+        best
+    }
+}
 /// m: how wide the squares are that buildings are kept by
 const HOMES: f64 = 64.0;
 fn square(v: f64) -> i32 { (v / HOMES).floor() as i32 }
@@ -252,10 +273,10 @@ const ROUND: f64 = 180.0;
 const STOREY: f64 = 3.5;
 /// How much is built where: the middle of every building and the floor area of all its storeys, m2, by squares.
 #[derive(Default, Clone)]
-pub struct Floors(HashMap<(i32, i32), Vec<[f64; 3]>>);
+pub struct Floors(HashMap<(i32, i32), Vec<[f64; 3]>, std::hash::BuildHasherDefault<Mix>>);
 impl Floors {
     pub fn of<'a>(all: impl Iterator<Item = &'a Building>) -> Floors {
-        let mut to: HashMap<_, Vec<[f64; 3]>> = HashMap::new();
+        let mut to: HashMap<_, Vec<[f64; 3]>, std::hash::BuildHasherDefault<Mix>> = HashMap::default();
         for b in all { to.entry((square(b.mid[0]), square(b.mid[1]))).or_default().push([b.mid[0], b.mid[1], b.area * (b.height / STOREY).max(1.0)]) }
         Floors(to)
     }
@@ -268,6 +289,24 @@ impl Floors {
     }
 }
 
+/// The same between two corners for whoever asks for every plant: it is smooth, so it is worked out every 32 m and read between those.
+pub struct Dense { from: P, wide: usize, all: Vec<f32> }
+const EVERY: f64 = 32.0;
+impl Dense {
+    pub async fn of(plan: &Plan, lo: P, hi: P) -> Dense {
+        let n = [0, 1].map(|i| ((hi[i] - lo[i]) / EVERY).ceil() as usize + 1);
+        let mut all = Vec::with_capacity(n[0] * n[1]);
+        for k in 0..n[1] { for i in 0..n[0] { all.push(plan.density(lo[0] + i as f64 * EVERY, lo[1] + k as f64 * EVERY) as f32) } breath().await }
+        Dense { from: lo, wide: n[0], all }
+    }
+    pub fn at(&self, x: f64, z: f64) -> f64 {
+        let high = self.all.len() / self.wide;
+        let (u, v) = (((x - self.from[0]) / EVERY).clamp(0.0, (self.wide - 1) as f64), ((z - self.from[1]) / EVERY).clamp(0.0, (high - 1) as f64));
+        let (i, k) = ((u as usize).min(self.wide.saturating_sub(2)), (v as usize).min(high.saturating_sub(2)));
+        let (a, b, get) = (u - i as f64, v - k as f64, |i: usize, k: usize| f64::from(self.all[k.min(high - 1) * self.wide + i.min(self.wide - 1)]));
+        (get(i, k) * (1.0 - a) + get(i + 1, k) * a) * (1.0 - b) + (get(i, k + 1) * (1.0 - a) + get(i + 1, k + 1) * a) * b
+    }
+}
 /// Where a town is paved from its kerbs to its houses, by `Plan::density`: at least that dense, and no more than so many metres from kerb to wall;
 /// and how dense it is where the strip beside a kerb is paved with no house near.
 pub const PAVED: [f64; 3] = [0.9, 12.0, 1.2];
@@ -357,7 +396,7 @@ pub struct Plan {
     /// who is in the buildings
     pub pois: Vec<Arc<Poi>>,
     pub stops: Vec<Stop>,
-    pub buildings: Vec<Arc<Building>>, /** which of them stand where, by squares */ homes: HashMap<(i32, i32), Vec<u32>>, /** and which reach into each square, with the box round each */ boxes: HashMap<(i32, i32), Vec<(u32, [f64; 4])>>, pub floors: Floors, land: Vec<Arc<Land>>,
+    pub buildings: Vec<Arc<Building>>, /** which of them stand where, by squares */ homes: HashMap<(i32, i32), Vec<u32>, std::hash::BuildHasherDefault<Mix>>, /** and which reach into each square, with the box round each */ boxes: HashMap<(i32, i32), Vec<(u32, [f64; 4])>, std::hash::BuildHasherDefault<Mix>>, pub floors: Floors, land: Vec<Arc<Land>>,
     /** in which of them somebody trades */ trades: HashSet<u32>, /** what is before each, once somebody has asked; none: nothing that is paved */ fronts: Vec<OnceLock<Option<Fronts>>>,
 }
 /// is the same way in two files? Then one of them is enough
@@ -455,10 +494,10 @@ impl Plan {
         let mut stops: Vec<Stop> = vec![];
         for p in parts { stops.extend(p.stops.iter().filter(|s| (0..2).all(|i| s.at[i] >= lo[i] - 60.0 && s.at[i] <= hi[i] + 60.0) && (parts.len() == 1 || seen.insert([once(&s.at), once(&s.dir)])))) }
         breath().await;
-        let mut homes: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
+        let mut homes: HashMap<(i32, i32), Vec<u32>, std::hash::BuildHasherDefault<Mix>> = HashMap::default();
         for (i, b) in buildings.iter().enumerate() { homes.entry((square(b.mid[0]), square(b.mid[1]))).or_default().push(i as u32) }
         breath().await;
-        let mut boxes: HashMap<(i32, i32), Vec<(u32, [f64; 4])>> = HashMap::new();
+        let mut boxes: HashMap<(i32, i32), Vec<(u32, [f64; 4])>, std::hash::BuildHasherDefault<Mix>> = HashMap::default();
         for (i, b) in buildings.iter().enumerate() {
             if i % 256 == 255 { breath().await }
             if b.ring.is_empty() { continue }
@@ -559,6 +598,23 @@ impl Plan {
     pub fn edge(&self, x: f64, z: f64) -> Option<f64> { match (self.kerb(x, z), self.paths.edge(x, z, |_| true).map(|h| h.d)) { (Some(a), Some(b)) => Some(a.min(b)), (a, b) => a.or(b) } }
     /// the same within `reach`, which is less work (`Ways::edge_in`)
     pub fn edge_in(&self, x: f64, z: f64, reach: f64) -> Option<f64> { let road = self.kerb_in(x, z, reach); self.paths.edge_in(x, z, road.unwrap_or(reach), |_| true).map(|h| h.d).or(road) }
+    /// All whose edge is within `reach` of some place between two corners, as `edge_in` would find it: 20 m at most
+    pub fn close(&self, lo: P, hi: P, reach: f64) -> Close {
+        let mut out: Vec<Stretch> = vec![];
+        let (mid, by) = ([0, 1].map(|i| (lo[i] + hi[i]) / 2.0), (hi[0] - lo[0]).long(hi[1] - lo[1]) / 2.0 + reach + 0.01);
+        for ways in [&self.roads, &self.paths] { for i in cell(lo[0] - CELL)..=cell(hi[0] + CELL) { for k in cell(lo[1] - CELL)..=cell(hi[1] + CELL) {
+            let Some(q) = ways.near.get(&(i, k)) else { continue };
+            looked(1 + q.all.len());
+            for s in &q.all {
+                let (ux, uz) = (mid[0] - s.a[0], mid[1] - s.a[1]);
+                let (along, right) = (ux * s.dir[0] + uz * s.dir[1], uz * s.dir[0] - ux * s.dir[1] - s.off);
+                if right.long(along - along.clamp(0.0, s.len)) > by + s.half { continue }
+                // (a long one is in several squares)
+                if !out.iter().any(|o| o.a == s.a && o.dir == s.dir && o.len == s.len && o.half == s.half && o.off == s.off && o.isle == s.isle) { out.push(*s) }
+            }
+        } } }
+        Close(out)
+    }
     /// is it a car park there?
     pub fn parked(&self, x: f64, z: f64) -> bool { self.paved.has(x, z) }
     /// the same of roads alone, whatever drives and alleys there are

@@ -347,6 +347,22 @@ mod tests {
         assert_eq!(of(json!({ "driveways": [{ "service": "driveway", "width_m": 3, "coords": [[100.0, 0.0, 0.0], [120.0, 0.0, 0.0]] }] })), 1);
     }
     #[test]
+    fn the_traffic_is_told_of_a_street_once() {
+        let p = Plan::read(&json!({ "branches": [
+            { "id": "r1", "highway": "residential", "lanes": 2, "coords": [[0.0, 0.0, 0.0], [200.0, 0.0, 0.0]], "dead_ends": [{ "s": 200.0, "kind": "cul_de_sac", "radius_m": 9, "source": "assumed" }] },
+            { "id": "r2", "highway": "residential", "lanes": 2, "coords": [[100.0, 0.0, 0.0], [100.0, 200.0, 0.0]] }] }));
+        assert_eq!(p.roads.iter().filter(|r| r.round).count(), 1);
+        let mut said = String::from("W 3.6\n");
+        for r in p.roads.iter() { r.say(&mut said) }
+        Road { link: true, ..(*p.roads[0]).clone() }.say(&mut said);
+        assert_eq!(said.lines().filter(|l| l.starts_with("R r1 ")).count(), 1, "{said}");
+        said += "J 100 0 none -\nA r1 100 1 0 1 94 0\nA r1 100 -1 0 1 106 0\nA r2 0 -1 1 0 100 6\n";
+        // the junction is half way along the street, and not at the mark for its round end
+        let net = piedmont_core::net::Network::read(&said).unwrap();
+        assert_eq!(net.arms.len(), 3);
+        for a in &net.arms { let l = net.roads[a.road].length; assert!(l > 199.0 && a.line < l && a.out > 0.0, "{a:?} of {l} m") }
+    }
+    #[test]
     fn the_walk_goes_on_along_a_stub() {
         let p = place(true);
         let more: Vec<&Road> = p.walks.iter().map(|w| &**w).filter(|w| (w.line[0][0] - w.line[w.line.len() - 1][0]).abs() < 3.0).collect();

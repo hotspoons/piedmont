@@ -5,7 +5,7 @@ use piedmont_tune::{Row, Tuned};
 pub struct Handling<'a> { pub car: &'a mut Car, pub physics: &'a mut Physics, /** what its file says */ pub own: &'a Profile }
 const fn row(key: &'static str, name: &'static str, unit: &'static str, range: [f64; 3], help: &'static str) -> Row { Row { key, name, unit, range, base: 0.0, help, scene: "drive" } }
 /// what the engine takes where a car's file has none of these
-fn usual(key: &str) -> Option<f64> { match key { "driveShare" => Some(0.33), "tractionFloor" => Some(0.25), "chassisFriction" => Some(0.4), _ => None } }
+fn usual(key: &str) -> Option<f64> { match key { "driveShare" => Some(0.33), "tractionFloor" => Some(0.25), "chassisFriction" => Some(0.4), "bumpStop" => Some(crate::car::STOP), "springLoad" => Some(1.0), _ => None } }
 const ROWS: &[Row] = &[
     row("powerPerKg", "Acceleration", "m/s²", [0.0, 60.0, 0.1], "Engine push from a standstill, per kilogram."),
     row("topSpeed", "Rev limit speed", "m/s", [5.0, 200.0, 1.0], "Engine push fades to nothing at this speed. Air and grip may stop the car sooner."),
@@ -35,6 +35,8 @@ const ROWS: &[Row] = &[
     row("compression", "Compression damping", "", [0.0, 20.0, 0.1], "Too low and the car bounces."),
     row("relaxation", "Rebound damping", "", [0.0, 20.0, 0.1], "How much the car bounces afterward."),
     row("maxSuspensionForce", "Maximum suspension force", "N", [5000.0, 500000.0, 1000.0], "The most one corner can push, over a curb or after a jump."),
+    row("springLoad", "Suspension load limit", "x", [0.0, 10.0, 0.1], "Each corner can always push this many times the weight of the vehicle, even above the maximum force. At 0 only the maximum force counts, and a bus may drag its floor."),
+    row("bumpStop", "Bump stops", "/s", [0.0, 100.0, 1.0], "How firmly the wheels hold the car up when the springs are fully pressed. Works on loops, ramps and other stunts only. At 0 the floor scrapes there."),
     row("rollingPerKg", "Rolling resistance", "m/s²", [0.0, 3.0, 0.05], "Slows the car at any speed."),
     row("dragPerKg", "Air drag", "/m", [0.0, 0.01, 0.00005], "Grows with the square of the speed."),
     row("downforcePerKg", "Downforce", "/m", [0.0, 0.02, 0.00005], "How hard the air presses the car onto the road."),

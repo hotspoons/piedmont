@@ -39,6 +39,7 @@ impl Dress {
         scene.keep(|k| tiles.contains_key(&k));
         let [x, z] = site.last();
         for k in scene.from(site.outer.finest(), [x, z, self.up]) { self.have.remove(&k); }
+        for k in scene.stale() { self.have.remove(&k); }
         // (what is on the trees goes by it)
         if !std::mem::replace(&mut self.green, true) { let lat = site.place[1]; self.growing += 1; self.files.want(Work::new(Some("greenness.json".into()), move |b| async move { Made::Green(b.ok().and_then(|b| Green::read(&b, lat))) }).first()) }
         if self.grove.is_none() {
@@ -227,15 +228,34 @@ async fn piece(makers: &Table, t: &Tile, town: &Town, wet: &Wet, grove: &Grove, 
     doing("water");
     let (water, water_idx) = crate::water::lie(t, wet).await;
     doing("trees");
-    let (mut trees, planted) = trees::stand(t, town, grove).await;
-    if t.fine { trees::off_what_is_laid(&mut trees, &s.ways, &s.idx, true).await }
+    let c = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)].map(|(u, v)| t.spot(u, v));
+    let drawn = piedmont_engine::water::Drawn::of(wet, [0, 1].map(|i| c.iter().map(|p| p[i]).fold(f64::MAX, f64::min) - 8.0), [0, 1].map(|i| c.iter().map(|p| p[i]).fold(f64::MIN, f64::max) + 8.0)).await;
+    let (mut trees, planted) = trees::stand(t, town, grove, &drawn).await;
+    doing("litter");
+    let bits = crate::litter::strew(t, town, &drawn).await;
+    doing("undergrowth");
+    let mut low = crate::under::grow(t, town, grove, &kept, &drawn, cover.as_ref().map(|c| &c[0].rgba[..]), &houses, &stood, &posts).await;
+    // what lies about is lifted onto the streets, and no trunk comes up through them
+    breath().await;
+    doing("onto the streets");
+    let mut high: Vec<f64> = bits.iter().map(|b| b.1).collect();
+    if t.fine {
+        let (a, b) = (trees.len(), trees.len() + low.len());
+        let all: Vec<[f32; 2]> = trees.iter().chain(&low).map(|t| [t.at[0], t.at[2]]).chain(bits.iter().map(|b| [b.0.x as f32, b.0.z as f32])).collect();
+        let mut gone = vec![false; b];
+        trees::over_streets(&all, &s.ways, &s.idx, |n, c| {
+            if n >= b { let (bit, ground) = &bits[n - b]; if let Some(y) = crate::litter::on(bit, *ground, c) { high[n - b] = high[n - b].max(y) } }
+            // (a tree may stand in the pavement before a house, as it does in any town)
+            else if !gone[n] && !(n < a && c[0].kind[..2] == [crate::street::WALK, crate::street::PAVEMENT]) { gone[n] = trees::through(if n < a { trees[n].at } else { low[n - a].at }, c) }
+        }).await;
+        let mut gone = gone.into_iter();
+        trees.retain(|_| !gone.next().unwrap());
+        low.retain(|_| !gone.next().unwrap());
+        breath().await;
+    }
+    let litter = crate::litter::put_down(bits, high, &kept).await;
     trees.extend(planted);
     bare.trees(&mut trees);
-    doing("litter");
-    let litter = crate::litter::lie(t, town, &kept, &s.ways, &s.idx).await;
-    doing("undergrowth");
-    let mut low = crate::under::grow(t, town, grove, &kept, &houses, &stood, &posts).await;
-    if t.fine { trees::off_what_is_laid(&mut low, &s.ways, &s.idx, false).await }
     bare.trees(&mut low);
     for (k, some) in trees.chunks(2048).enumerate() {
         breath().await;
@@ -494,7 +514,7 @@ pub(crate) use timing::town;
 #[cfg(test)]
 pub(crate) async fn houses(makers: &Table, t: &Tile, town: &Town) -> (Vec<piedmont_render::House>, Vec<([u64; 2], [u32; 2])>) { let (b, .., stood) = stands(makers, t, town, None, &mut vec![]).await; (b.v, stood) }
 #[cfg(test)]
-mod timing {
+pub(crate) mod timing {
     use super::*;
     use std::time::Instant;
     /// Where the ground is laid bare because its photograph is pale (`paved` in shaders/spot.wgsl), and trees were measured in the
@@ -621,6 +641,23 @@ mod timing {
         println!("{all} places are paved, {bare} of them bare; {over} on the asphalt");
         assert!(all > 100 && bare * 50 < all && over == 0, "{all} {bare} {over}");
     }
+    /// Whoever asks a block for the roads near gets the same answer as whoever asks the plan.
+    #[test]
+    fn a_block_knows_the_roads_near_it() {
+        Work::new(None, move |_| async move {
+            let (_, town, _) = town().await;
+            let mut some = 0;
+            for i in -8..8 { for k in -8..8 {
+                let lo = [f64::from(i) * 24.0, f64::from(k) * 24.0];
+                let close = town.plan.close(lo, lo.map(|v| v + 24.0), 9.0);
+                for n in 0..64 {
+                    let (x, z) = (lo[0] + f64::from(n % 8) * 3.4, lo[1] + f64::from(n / 8) * 3.4);
+                    for reach in [4.0, 9.0] { let (a, b) = (close.edge_in(x, z, reach), town.plan.edge_in(x, z, reach)); assert!(a == b, "{x} {z}: {a:?} and {b:?}"); some += usize::from(a.is_some()) }
+                }
+            } }
+            assert!(some > 5000, "{some}");
+        }).make(Ok(vec![])).finish()
+    }
     /// How much work each kind of thing on a tile is, in what is looked at for it (`files::looked`), and how much of that at
     /// most between two breaths. Work and not time, so that a busy machine changes nothing. Where this fails, look first
     /// whether what is new asks for every point what it could ask once for a tile, looks further than it means (`Ways::edge_in`),
@@ -628,7 +665,7 @@ mod timing {
     #[test]
     fn a_tile_is_no_more_work_than_it_was() {
         const MOST: f64 = 9_000.0;
-        const WAS: &[(&str, f64)] = &[("car parks", 2_432.0), ("corners", 2_223.0), ("cover", 2_608.0), ("drives", 15_052.0), ("fronts", 0.0), ("ground", 9.0), ("houses", 36_258.0), ("lamps", 3_973.0), ("lanes", 6_846.0), ("litter", 206_170.0), ("parked cars", 4_025.0), ("photograph", 0.0), ("props", 169.0), ("roads", 327_876.0), ("rows of bays", 13_493.0), ("streams", 118_968.0), ("streets", 18_959.0), ("trails", 2_661.0), ("trees", 42_576.0), ("undergrowth", 149_491.0), ("upkeep", 115_611.0), ("upkeep of the streets", 12.0), ("walks", 167_682.0), ("water", 628.0)];
+        const WAS: &[(&str, f64)] = &[("car parks", 2_432.0), ("corners", 2_223.0), ("cover", 2_608.0), ("drives", 15_052.0), ("fronts", 0.0), ("ground", 9.0), ("houses", 36_258.0), ("lamps", 3_973.0), ("lanes", 6_846.0), ("litter", 111_581.0), ("onto the streets", 41_095.0), ("parked cars", 4_025.0), ("photograph", 0.0), ("props", 169.0), ("roads", 327_876.0), ("rows of bays", 13_493.0), ("streams", 118_968.0), ("streets", 18_959.0), ("trails", 2_661.0), ("trees", 59_566.0), ("undergrowth", 64_557.0), ("upkeep", 115_611.0), ("upkeep of the streets", 12.0), ("walks", 167_682.0), ("water", 628.0)];
         let run = || {
             Work::new(None, move |_| async move {
                 let (t, town, wet) = town().await;
@@ -690,9 +727,10 @@ mod timing {
                 for v in &p.way_idx { mix(0, *v) }
                 for c in &p.ground { for v in c.at { mix(1, v.to_bits()) } for v in c.n { mix(1, v as u32) } }
                 for v in &p.idx { mix(1, *v) }
-                for c in &p.props { for r in c.m { for v in r { mix(2, v.to_bits()) } } }
+                for c in p.props.iter().chain(&p.litter) { for r in c.m { for v in r { mix(2, v.to_bits()) } } for v in c.tint { mix(2, u32::from_le_bytes(v)) } }
                 for c in &p.houses { for v in c.at.iter().chain(&c.wall).chain(&c.kind).chain(&c.hill) { mix(3, v.to_bits()) } mix(3, u32::from_le_bytes(c.tint)); for v in c.n { mix(3, v as u32) } }
                 for v in &p.house_idx { mix(3, *v) }
+                for w in p.trees.iter().chain(&p.low) { for v in w.at { mix(3, v.to_bits()) } mix(3, w.tall.to_bits()); mix(3, u32::from_le_bytes(w.set)); for v in w.lean { mix(3, v as u32) } }
                 mix(3, p.trees.len() as u32); mix(3, p.houses.len() as u32); mix(3, p.feet.len() as u32); mix(3, p.lamps.len() as u32);
             }
             let size = |l: &[Level]| l.iter().map(|l| l.rgba.len()).sum::<usize>();
@@ -775,6 +813,44 @@ mod timing {
         println!("PAVING {}: {} tiles, {trees} trees; on roads and car parks {}, drives {}, walks {}, trails {}, in houses {}", map.rsplit('/').next().unwrap(), done.len(), on[0], on[1], on[2], on[3], on[4]);
         println!("PAVING some: {some:?}");
         assert!(std::env::var("COUNT").is_ok() || on.iter().sum::<usize>() == 0, "trees on paving: {on:?}");
+    }
+    /// Trunks in open water, as it is drawn: deeper than a hand and a bit, or further out than a step. Marsh and swamp are none.
+    #[test]
+    #[ignore = "reads a baked map; says how many trees stand where none can"]
+    fn no_tree_stands_in_water() {
+        let map = std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/crofton-md".into());
+        let mut s = piedmont_os::site(std::path::Path::new(&map)).unwrap();
+        let grove = Arc::new(Grove::of(s.place));
+        // round the largest of its ponds as well as round its middle
+        let mut ponds: Vec<_> = s.wet.ponds.iter().filter(|p| !p.wetland && p.area < 4e5 && p.ring.iter().all(|q| q[0].abs() < 4000.0 && q[1].abs() < 4000.0)).cloned().collect();
+        ponds.sort_by(|a, b| b.area.total_cmp(&a.area));
+        let spots: Vec<[f64; 2]> = [[0.0, 0.0], [600.0, 0.0], [-600.0, 0.0], [0.0, 600.0], [0.0, -600.0]].into_iter().chain(ponds.iter().take(8).map(|p| [p.ring[0][0], -p.ring[0][1]])).collect();
+        let (mut done, mut trees, mut low, mut bad, mut some, mut leaning) = (BTreeSet::new(), 0, 0, [0; 2], vec![], 0);
+        for at in spots {
+            s.settle(at[0], at[1]);
+            let town = (!s.pieces()).then(|| Arc::new(Town::new(s.plan.clone())));
+            for t in s.nearest().into_iter().filter(|t| t.fine).cloned().collect::<Vec<_>>() {
+                if !done.insert(t.key) { continue }
+                let (town, laid, grove, wet, of) = (town.clone(), s.laid(t.key), grove.clone(), s.wet.clone(), t.clone());
+                let made = Work::new(None, move |_| async move {
+                    let (town, wet) = match (town, laid) { (Some(t), _) => (t, wet), (_, Some((parts, lo, hi))) => { let w = Wet::join(parts.iter().map(|p| &p.water), lo, hi); (Arc::new(Town::new(Arc::new(Plan::join(&parts, lo, hi).await))), Arc::new(w)) } _ => return None };
+                    let p = piece(&crate::built_in(), &of, &town, &wet, &grove, None, None, None, Bare(&[])).await;
+                    let c = [of.spot(0.0, 0.0), of.spot(1.0, 1.0)];
+                    let drawn = piedmont_engine::water::Drawn::of(&wet, [0, 1].map(|i| c[0][i].min(c[1][i]) - 30.0), [0, 1].map(|i| c[0][i].max(c[1][i]) + 30.0)).await;
+                    Some((p, drawn))
+                }).make(Ok(vec![])).finish();
+                let Some((p, drawn)) = made else { continue };
+                (trees, low) = (trees + p.trees.len(), low + p.low.len());
+                leaning += p.trees.iter().filter(|t| t.lean != [0; 2]).count();
+                for (k, w) in p.trees.iter().map(|t| (0, t)).chain(p.low.iter().map(|t| (1, t))) {
+                    let (x, z) = (f64::from(w.at[0]), f64::from(w.at[2]));
+                    if trees::drowned(&|x, z| drawn.deep(x, z, t.ground(x, z)?), x, z) { bad[k] += 1; if some.len() < 6 { some.push((k, [x.round(), z.round()])) } }
+                }
+            }
+        }
+        println!("WATER {}: {} tiles, {trees} trees, {leaning} of them lean over it, {} stand in it; of {low} low plants {}", map.rsplit('/').next().unwrap(), done.len(), bad[0], bad[1]);
+        println!("WATER some: {some:?}");
+        assert!(std::env::var("COUNT").is_ok() || bad == [0; 2], "in the water: {bad:?}");
     }
     /// How far short of its road a drive ends, over all of a map's drives near five places: those the map has, and those the engine lays.
     #[test]

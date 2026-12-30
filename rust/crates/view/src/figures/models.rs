@@ -12,7 +12,7 @@ use std::{collections::BTreeMap, sync::{Arc, OnceLock}};
 type Pose = (Quat, V);
 /// three rows
 pub type M = [[f64; 4]; 3];
-struct Node { up: Option<usize>, rest: Pose, size: V, mesh: Option<u32>, /** it goes when nobody is on it */ rider: bool, roll: f64, turn: Option<(usize, f64, f64)>, go: Vec<Pose>, run: Vec<Pose>, swim: Vec<Pose>, air: Option<Pose>, steer: Option<[Quat; 2]>, /** by `engine::fight::Pose` */ blow: Vec<Pose>, /** with the mouth at so many heights, from the ground to `Figure::reach` */ bite: Vec<Pose>, /** that comes on top of how it goes */ adds: bool, /** its share of a turn to a side, and of a mouthful, rad */ aside: f64, chew: f64, /** 1 and 2: the left arm and its forearm; 3 and 4: the right */ arm: u8 }
+struct Node { up: Option<usize>, rest: Pose, size: V, mesh: Option<u32>, /** it goes when nobody is on it */ rider: bool, /** it goes up behind an aircraft: `State::gear` */ folds: bool, roll: f64, turn: Option<(usize, f64, f64)>, go: Vec<Pose>, run: Vec<Pose>, swim: Vec<Pose>, air: Option<Pose>, steer: Option<[Quat; 2]>, /** by `engine::fight::Pose` */ blow: Vec<Pose>, /** with the mouth at so many heights, from the ground to `Figure::reach` */ bite: Vec<Pose>, /** that comes on top of how it goes */ adds: bool, /** its share of a turn to a side, and of a mouthful, rad */ aside: f64, chew: f64, /** 1 and 2: the left arm and its forearm; 3 and 4: the right */ arm: u8 }
 #[derive(Clone, Copy, PartialEq)]
 enum By { Phase, Metres, Seconds }
 pub struct Figure { by: By, /** m: how high the last of `Node::bite` is */ reach: f64, round: f64, slow: f64, fast: f64, pub tints: [[u8; 4]; 4], nodes: Vec<Node> }
@@ -199,7 +199,7 @@ fn read() -> (Models, Arc<Shapes>) {
         let nodes = f["nodes"].as_array().into_iter().flatten().map(|o| {
             let list = |k: &str| o[k].as_array().into_iter().flatten().map(both).collect::<Vec<_>>();
             Node {
-                up: (n(&o["up"]) >= 0.0).then(|| n(&o["up"]) as usize), rest: (v4(&o["q"]), v3(&o["p"])), size: if o["s"].is_array() { v3(&o["s"]) } else { [1.0; 3] }, mesh: o["mesh"].as_f64().map(|m| m as u32), rider: o["rider"] == true, roll: n(&o["roll"]),
+                up: (n(&o["up"]) >= 0.0).then(|| n(&o["up"]) as usize), rest: (v4(&o["q"]), v3(&o["p"])), size: if o["s"].is_array() { v3(&o["s"]) } else { [1.0; 3] }, mesh: o["mesh"].as_f64().map(|m| m as u32), rider: o["rider"] == true, folds: o["folds"] == true, roll: n(&o["roll"]),
                 turn: o["turn"].is_array().then(|| (n(&o["turn"][0]) as usize, n(&o["turn"][1]), n(&o["turn"][2]))), go: list("go"), run: list("run"), swim: list("swim"), air: o["air"].is_array().then(|| both(&o["air"])), steer: o["steer"].is_array().then(|| [v4(&o["steer"][0]), v4(&o["steer"][1])]), blow: list("blow"), bite: list("bite"), adds: o["adds"] == true, aside: n(&o["aside"]), chew: n(&o["chew"]), arm: n(&o["arm"]) as u8,
             }
         }).collect();
@@ -352,9 +352,9 @@ pub fn figure(out: &mut Vec<Thing>, f: &Figure, s: &State, base: &M, time: f64, 
         if s.grip.k > 0.0 && n.arm > 0 && (n.arm < 3) == s.grip.left { p.0 = blend(p.0, if hand.is_some() { [0.0, 0.0, 0.0, 1.0] } else { pointed(n.up.map_or(base, |u| &all[u].0), s.grip.way) }, s.grip.k) }
         if n.roll != 0.0 { p.0 = times(p.0, about(2, (n.roll * s.phase).rem_euclid(std::f64::consts::TAU))) }
         if let Some((k, idle, busy)) = n.turn { p.0 = times(p.0, about(k, (if s.grounded && s.effort < 0.05 { if aboard { idle } else { 0.0 } } else { busy } * time).rem_euclid(std::f64::consts::TAU))) }
-        let own = matrix(p, n.size);
+        let own = matrix(p, if n.folds { [n.size[0], n.size[1] * s.gear.max(0.01), n.size[2]] } else { n.size });
         let (up, shown) = n.up.map_or((base, true), |u| (&all[u].0, all[u].1));
-        let (m, shown) = (on(up, &own), shown && (aboard || !n.rider));
+        let (m, shown) = (on(up, &own), shown && (aboard || !n.rider) && (!n.folds || s.gear > 0.0));
         if let (Some(k), true) = (n.mesh, shown) { out.push(thing(k, &m, tints.unwrap_or(f.tints))) }
         if let (Some(h), true) = (hand, shown) { out.push(thing(models().kit.arms[crate::arms::HELD + h as usize], &m, [[128, 128, 128, 255]; 4])) }
         all.push((m, shown));
@@ -476,4 +476,16 @@ fn everything_reads_and_stands_on_its_feet() {
     // somebody who walks keeps a foot on the ground, all the way round
     (s.speed, s.effort) = (1.5, 0.35);
     for k in 0..40 { s.phase = f64::from(k) / 40.0; let (lo, hi) = stands(&m.figures["person"], &s); assert!(lo > -0.06 && lo < 0.09 && hi > 1.7 && hi < 1.85, "{k} {lo} {hi}") }
+}
+#[test]
+fn the_wheels_of_a_jet_go_up_behind_it() {
+    let f = &models().figures["jet"];
+    let seen = |gear: f64| {
+        let mut out = vec![];
+        figure(&mut out, f, &State { gear, speed: 100.0, grounded: gear == 1.0, ..State::new([0.0; 3], 0.0) }, &matrix(([0.0, 0.0, 0.0, 1.0], [0.0; 3]), [1.0; 3]), 0.0, true, None);
+        let lo = out.iter().flat_map(|t| { let (first, n, _) = shapes().parts[t.shape as usize]; (first..first + n).map(|i| { let p = shapes().corners[shapes().idx[i as usize] as usize].at; t.m[1][0] * p[0] + t.m[1][1] * p[1] + t.m[1][2] * p[2] + t.m[1][3] }) }).fold(9f32, f32::min);
+        (out.len(), lo)
+    };
+    let (down, half, up) = (seen(1.0), seen(0.5), seen(0.0));
+    assert!(down.1.abs() < 0.1 && half.1 > 0.5 && up.1 > 1.0 && up.0 < down.0 && half.0 == down.0, "{down:?} {half:?} {up:?}");
 }
