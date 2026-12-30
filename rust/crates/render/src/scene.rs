@@ -183,6 +183,7 @@ impl Scene {
         let back: Vec<_> = self.veiled.keys().filter(|k| !w.contains(k)).copied().collect();
         for k in back { if let Some(u) = self.veiled.remove(&k) { self.pieces.insert(k, u); } }
         for k in w { if let Some(u) = self.pieces.remove(k) { self.veiled.insert(*k, u); } }
+        if let Some(t) = &mut self.tracer { t.veil(w) }
     }
     pub fn keep(&mut self, f: impl Fn((u32, u32)) -> bool) { self.pieces.retain(|k, _| f(*k)); self.veiled.retain(|k, _| f(*k)); if let Some(t) = &mut self.tracer { t.keep(&f) } }
     /// Puts a piece in its place, in the stead of the one that was there. One without a photograph is grass.
@@ -257,7 +258,7 @@ impl Scene {
         let view = |binding, v| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) };
         let (photo, cover) = (photo(d, &g.queue, Some(p)), levels(d, &g.queue, "cover", &[], wgpu::TextureFormat::Rgba8Unorm, [0; 4]));
         let own = d.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.own, entries: &[view(0, &photo), view(1, &cover)] });
-        if let Some(t) = &mut self.tracer { t.put_far(g, key, ground, &photo, &cover) }
+        if let Some(t) = &mut self.tracer { t.put_far(g, key, ground, &photo, &cover, trees) }
         self.lands.all.insert(key, Land { weight: weight(&p.levels) + bytes(ground).len() as u64 + trees.map_or(0, |t| t.iter().map(|t| std::mem::size_of_val(&t[..]) as u64).sum()), trees: trees.map(|t| Arc::new([0, 1, 2, 3].map(|i| (t[i].clone(), (!t[i].is_empty()).then(|| (buffer(bytes(&t[i]), wgpu::BufferUsages::VERTEX), t[i].len() as u32)))))), round: ([0, 1, 2].map(|i| (lo[i] + hi[i]) / 2.0), (0..3).map(|i| (hi[i] - lo[i]).powi(2)).sum::<f32>().sqrt() / 2.0), ground: buffer(bytes(ground), wgpu::BufferUsages::VERTEX), own, posts: Arc::new(ground[..POSTS].iter().map(|c| c.at).collect()), deep: ground.get(POSTS).map_or(5.0, |c| ground[0].at[1] - c.at[1]) });
         self.lands.hollow.remove(&key);
         self.hollow(g);
@@ -290,8 +291,7 @@ impl Scene {
     pub fn coarse(&self) -> Vec<(u32, u32)> { self.tracer.as_ref().map_or(vec![], |t| t.coarse()) }
     pub fn keep_far(&mut self, f: impl Fn((u32, u32, u32)) -> bool) { self.lands.all.retain(|k, _| f(*k)); if let Some(t) = &mut self.tracer { t.keep_far(&f) } }
     /// Which tiles of the far ground are drawn, which of their quarters, and which finer ones, at most four levels, are left out of those.
-    /// (Rays know quarters only: they meet the coarse ground there as well.)
-    pub fn show_far(&mut self, g: &Gpu, s: Vec<((u32, u32, u32), [bool; 4], Vec<(u32, u32, u32)>)>) { if let Some(t) = &mut self.tracer { t.show_far(&s.iter().map(|s| (s.0, s.1)).collect::<Vec<_>>()) } self.lands.shown = s; self.hollow(g) }
+    pub fn show_far(&mut self, g: &Gpu, s: Vec<((u32, u32, u32), [bool; 4], Vec<(u32, u32, u32)>)>) { if let Some(t) = &mut self.tracer { t.show_far(g, &s) } self.lands.shown = s; self.hollow(g) }
     /// the tiles of the far ground that are drawn, which of their quarters, north-west, north-east, south-west, south-east, and what is left out of those
     pub fn lands(&self) -> impl Iterator<Item = &((u32, u32, u32), [bool; 4], Vec<(u32, u32, u32)>)> + '_ { self.lands.shown.iter().filter(|s| self.lands.all.contains_key(&s.0)) }
     /// what the card itself took for pictures drawn a moment ago, in milliseconds; none: it does not tell

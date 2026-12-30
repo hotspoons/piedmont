@@ -6,7 +6,7 @@
 //! Beside each stands a row that says what its corners mean (`Row` of hit.wgsl): a ray gives back a number and a triangle,
 //! and the row turns that into a place in the `Arena`.
 use crate::{arena::{Arena, Span}, bytes, grass::Grass, panes::{self, Pane}, sees::{Asked, Look, Sees, PLACES}, works::{Made, Works}};
-use piedmont_render::{far_idx, LOW, Block, Corner, Gpu, House, Inner, Part as Loss, Piece, Puff, Plant, Shapes, Sprig, Thing, Tree, Veil, Way, DARK};
+use piedmont_render::{far_cut, far_idx, LOW, QUADS, Block, Corner, Gpu, House, Inner, Part as Loss, Piece, Puff, Plant, Shapes, Sprig, Thing, Tree, Veil, Way, DARK};
 use std::{collections::{BTreeMap, BTreeSet, HashMap}, rc::Rc, sync::Arc, thread::JoinHandle, time::Instant};
 use wgpu::{AccelerationStructureFlags as Flags, AccelerationStructureGeometryFlags as Geometry, AccelerationStructureUpdateMode as Mode, BlasTriangleGeometrySizeDescriptor as Size};
 
@@ -59,7 +59,13 @@ impl Tile {
 }
 /// A building that is hollow: its piece, which corners there are nothing meanwhile, its walls and rooms, its doors as they hang, and what stands in it
 struct Hollow { key: (u32, u32), of: [u32; 2], walls: Option<Mesh>, leaves: Option<Mesh>, things: Vec<Block> }
-struct Land { quarters: [Option<(Made, Row)>; 4], span: Option<Rc<Span>>, pair: [wgpu::TextureView; 2], round: ([f32; 3], f32) }
+struct Land { quarters: [Option<(Made, Row)>; 4], span: Option<Rc<Span>>, pair: [wgpu::TextureView; 2], round: ([f32; 3], f32), /** where its corners are without those at the foot of its walls, and how deep these go */ posts: Vec<[f32; 3]>, deep: f32, /** what stands on each quarter */ trees: [Arc<Vec<Tree>>; 4] }
+/// Which finer tiles are left out of a quarter of the coarse ground, and what is left of it.
+type Cut = (Vec<Id>, Mesh);
+/// is `a` a part of `b`, or it?
+fn within(a: Id, b: Id) -> bool { a.0 >= b.0 && (a.1 >> (a.0 - b.0), a.2 >> (a.0 - b.0)) == (b.1, b.2) }
+/// the quarter of what lies `up` levels over it that a tile is in
+fn quarter((_, x, y): Id, up: u32) -> usize { (x >> (up - 1) & 1) as usize + 2 * (y >> (up - 1) & 1) as usize }
 /// bytes of corners, and triangles
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Cost { words: u64, triangles: u64 }
@@ -125,7 +131,7 @@ const STRIDES: [u64; 14] = [28, 56, 64, 36, 24, 32, 32, 28, 12, 24, 12, 12, 12, 
 struct Part { corners: Rc<Span>, stride: u64, idx: Rc<Span>, from: u32, count: u32, solid: bool }
 
 pub struct World {
-    pub arena: Arena, tiles: BTreeMap<(u32, u32), Tile>, lands: BTreeMap<(u32, u32, u32), Land>, shown: Vec<((u32, u32, u32), [bool; 4])>, far: Option<Rc<Span>>, grids: BTreeMap<(u64, usize), Rc<Span>>,
+    pub arena: Arena, tiles: BTreeMap<(u32, u32), Tile>, lands: BTreeMap<(u32, u32, u32), Land>, /** which of them are there, which of their quarters, and what is left out of those */ shown: Vec<(Id, [bool; 4], Vec<Id>)>, /** the quarters that have something left out: as it is to be, and until that is finished as it was before */ cuts: BTreeMap<(Id, usize), [Option<Cut>; 2]>, /** pieces that are not there because coarser ground is */ veiled: BTreeSet<(u32, u32)>, far: Option<Rc<Span>>, grids: BTreeMap<(u64, usize), Rc<Span>>,
     kinds: Vec<Option<Arc<Kind>>>, shapes: Vec<Option<Mesh>>, reach: Vec<f32>, cube: Option<Mesh>, /** the same for smoke, asked at every ray */ ball: Option<Mesh>, /** another whenever a piece's walls are */ pub walls: u64, /** while buildings are hidden */ none: Option<Rc<Span>>,
     /// the photographs and what grows on them, by the number in a row
     pub photos: Vec<[wgpu::TextureView; 2]>, /** how many there may be */ pairs: usize, /** how many have their own, how many look at another's, and how many there may be */ pub pictures: [usize; 3], /** the level of the map's own pieces */ finest: u32, /** where one looks from: east, south, and how high over the ground */ at: [f64; 3], /** bytes the map's pieces may take, and may since the card once had no more */ pub most: u64, ceiling: u64, /** grass found no room */ pub tight: bool, /** more stands about than a card can number */ over: bool, /** another whenever they are */ pub stamp: u64,
@@ -216,7 +222,7 @@ impl Drop for World { fn drop(&mut self) { for h in self.next.take().map(|n| n.0
 
 impl World {
     pub fn new(g: &Gpu, s: &Shapes, works: Works) -> World {
-        let mut w = World { arena: Arena::new(&g.device, works), tiles: BTreeMap::new(), lands: BTreeMap::new(), shown: vec![], far: None, grids: BTreeMap::new(), kinds: vec![], shapes: vec![], reach: s.parts.iter().map(|p| p.2).collect(), cube: None, ball: None, walls: 1, none: None, photos: vec![], pairs: crate::photos(&g.device) as usize / 2, pictures: [0; 3], finest: 0, at: [0.0; 3], most: u64::MAX, ceiling: u64::MAX, tight: false, over: false, stamp: 0, still: None, room: 0, near: None, near_room: 0, rows: None, first: 0, chosen: None, next: None, loose: vec![], many: BESIDE, beside: 0.0, aim: None, waits: [0; 3], waiting: false, left: BTreeSet::new(), built: None, took: 0.0, times: 0, moving: 1, count: [0; 2], placed: vec![], sway: vec![], swaying: 0, was: g.device.create_buffer(&wgpu::BufferDescriptor { label: Some("rays: was"), size: 48, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }), rests: false, movers: 0, sea: None, turned: vec![], must: true, torn: BTreeMap::new(), hollow: BTreeMap::new(), hung: 0, roads: (None, 0, None), given: vec![], triangles: 0, lost: 0, sees: Sees::new(&g.device), asked: None, bare: [0; 3], tried: 0, holes: 0 };
+        let mut w = World { arena: Arena::new(&g.device, works), tiles: BTreeMap::new(), lands: BTreeMap::new(), shown: vec![], cuts: BTreeMap::new(), veiled: BTreeSet::new(), far: None, grids: BTreeMap::new(), kinds: vec![], shapes: vec![], reach: s.parts.iter().map(|p| p.2).collect(), cube: None, ball: None, walls: 1, none: None, photos: vec![], pairs: crate::photos(&g.device) as usize / 2, pictures: [0; 3], finest: 0, at: [0.0; 3], most: u64::MAX, ceiling: u64::MAX, tight: false, over: false, stamp: 0, still: None, room: 0, near: None, near_room: 0, rows: None, first: 0, chosen: None, next: None, loose: vec![], many: BESIDE, beside: 0.0, aim: None, waits: [0; 3], waiting: false, left: BTreeSet::new(), built: None, took: 0.0, times: 0, moving: 1, count: [0; 2], placed: vec![], sway: vec![], swaying: 0, was: g.device.create_buffer(&wgpu::BufferDescriptor { label: Some("rays: was"), size: 48, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }), rests: false, movers: 0, sea: None, turned: vec![], must: true, torn: BTreeMap::new(), hollow: BTreeMap::new(), hung: 0, roads: (None, 0, None), given: vec![], triangles: 0, lost: 0, sees: Sees::new(&g.device), asked: None, bare: [0; 3], tried: 0, holes: 0 };
         if let (Some(c), Some(i)) = (w.put(g, &s.corners, 6), w.put(g, &s.idx, 1)) {
             for (from, count, _) in &s.parts {
                 let mesh = (*count > 0).then(|| Mesh { blas: Made::new(blas(g, &w.arena, &[Part { corners: c.clone(), stride: 24, idx: i.clone(), from: *from, count: *count, solid: true }])), rows: vec![row(kind::THING, *c, *i, *from, 0)], spans: vec![], ground: None });
@@ -403,7 +409,7 @@ impl World {
         Ok((!parts.is_empty()).then(|| { let mut m = Mesh { blas: Made::new(blas(g, &self.arena, &parts)), rows, spans, ground: if less < 1 { on_ground(p) } else { None } }; if self.none.is_some() { m.blas = Made::new(whole(g, &self.arena, &m, self.none.as_ref())) } m }))
     }
     /// the pieces that have something as near to a place as that
-    pub fn windows(&self, at: [f32; 3], within: f32) -> impl Iterator<Item = ((u32, u32), &Tile)> { let shown = self.none.is_none(); self.tiles.iter().filter(move |t| shown && far(t.1.round.0, at.map(f64::from)) < t.1.round.1 + within).map(|(k, t)| (*k, t)) }
+    pub fn windows(&self, at: [f32; 3], within: f32) -> impl Iterator<Item = ((u32, u32), &Tile)> { let shown = self.none.is_none(); self.tiles.iter().filter(move |t| shown && !self.veiled.contains(t.0) && far(t.1.round.0, at.map(f64::from)) < t.1.round.1 + within).map(|(k, t)| (*k, t)) }
     /// what a window answered, if its piece is still the one that was asked
     pub fn lit(&mut self, key: (u32, u32), born: u32, i: u32, glow: [f32; 4]) { if let Some(p) = self.tiles.get_mut(&key).filter(|t| t.born == born).and_then(|t| t.panes.get_mut(i as usize)) { p.says(glow) } }
     fn drop_tile(&mut self, key: (u32, u32)) {
@@ -503,7 +509,7 @@ impl World {
         self.walls += 1;
     }
     pub fn keep(&mut self, f: &dyn Fn((u32, u32)) -> bool) { for k in self.tiles.keys().copied().filter(|k| !f(*k)).collect::<Vec<_>>() { self.drop_tile(k) } }
-    pub fn land(&mut self, g: &Gpu, key: (u32, u32, u32), ground: &[Corner], pair: [wgpu::TextureView; 2]) {
+    pub fn land(&mut self, g: &Gpu, key: (u32, u32, u32), ground: &[Corner], pair: [wgpu::TextureView; 2], trees: Option<&[Vec<Tree>; 4]>) {
         self.drop_land(key);
         self.left.remove(&key);
         self.chosen = None;
@@ -520,12 +526,54 @@ impl World {
         let (mut quarters, mut full) = crate::full(&g.device, || make(self));
         for _ in 0..4 { if !full { break } self.less(g); (quarters, full) = crate::full(&g.device, || make(self)) }
         if full { self.lost += 1; return }
-        self.lands.insert(key, Land { quarters, span, pair, round });
+        const POSTS: usize = ((QUADS + 1) * (QUADS + 1)) as usize;
+        let deep = ground.get(POSTS).map_or(5.0, |c| ground[0].at[1] - c.at[1]);
+        self.lands.insert(key, Land { quarters, span, pair, round, posts: ground.iter().take(POSTS).map(|c| c.at).collect(), deep, trees: std::array::from_fn(|q| trees.map_or_else(Arc::default, |t| Arc::new(t[q].clone()))) });
+        self.cut(g);
     }
+    /// What has something left out of it gets triangles of its own, each quarter by itself: another quarter does not wait for it.
+    fn cut(&mut self, g: &Gpu) {
+        let want: BTreeMap<(Id, usize), Vec<Id>> = self.shown.iter().filter(|s| self.lands.contains_key(&s.0)).flat_map(|(k, q, cut)| (0..4).filter(|i| q[*i]).map(|i| ((*k, i), cut.iter().copied().filter(|c| quarter(*c, c.0 - k.0) == i).collect()))).filter(|w: &(_, Vec<Id>)| !w.1.is_empty()).collect();
+        for k in self.cuts.keys().copied().filter(|k| !want.contains_key(k)).collect::<Vec<_>>() { for c in self.cuts.remove(&k).into_iter().flatten().flatten() { self.drop_mesh(Some(c.1)) } }
+        for (k, cut) in want {
+            if self.cuts.get(&k).is_some_and(|c| c[0].as_ref().is_some_and(|c| c.0 == cut)) { continue }
+            // (without room for it the whole quarter is there)
+            let new = self.without(g, k, &cut).map(|m| (cut, m));
+            let [now, before] = self.cuts.remove(&k).unwrap_or_default();
+            let (keep, go) = if now.as_ref().is_some_and(|c| c.1.blas.ready(&self.arena.works).is_some()) { (now, before) } else { (before, now) };
+            self.drop_mesh(go.map(|c| c.1));
+            self.cuts.insert(k, [new, keep]);
+        }
+    }
+    fn without(&mut self, g: &Gpu, ((z, x, y), q): (Id, usize), cut: &[Id]) -> Option<Mesh> {
+        let l = self.lands.get(&(z, x, y))?;
+        let squares: Vec<[u32; 3]> = cut.iter().map(|c| { let up = c.0 - z; let n = QUADS >> up; [(c.1 - (x << up)) * n, (c.2 - (y << up)) * n, n] }).collect();
+        let (idx, edge) = far_cut(std::array::from_fn(|i| i == q), &squares);
+        let row_of = QUADS + 1;
+        let corner = |i: u32, down: f32| { let p = l.posts[i as usize]; Corner { at: [p[0], p[1] - down, p[2]], n: [0, i16::MAX, 0, i16::MAX / 2], uv: [(i % row_of) as f32 / QUADS as f32, (i / row_of) as f32 / QUADS as f32] } };
+        let walls: Vec<Corner> = edge.iter().flat_map(|[a, b]| [corner(*a, 0.0), corner(*b, 0.0), corner(*a, l.deep), corner(*b, l.deep)]).collect();
+        let mut spans = vec![l.span.clone()?];
+        let put = |w: &mut World, b: &[u8], step| w.arena.put(g, b, step).map(Rc::new);
+        let idx: Vec<u32> = idx.into_iter().map(u32::from).collect();
+        let hung: Vec<u32> = (0..edge.len() as u32).flat_map(|i| [0, 2, 1, 1, 2, 3].map(|k| i * 4 + k)).collect();
+        let mut all = vec![put(self, bytes(&idx), 1)];
+        if !walls.is_empty() { all.extend([put(self, bytes(&walls), 7), put(self, bytes(&hung), 1)]) }
+        let whole = all.iter().all(Option::is_some);
+        spans.extend(all.into_iter().flatten());
+        if !whole { self.free(spans); return None }
+        let parts: Vec<Part> = spans.chunks_exact(2).map(|s| Part { corners: s[0].clone(), stride: 28, idx: s[1].clone(), from: 0, count: s[1].len, solid: true }).collect();
+        let (made, full) = crate::full(&g.device, || blas(g, &self.arena, &parts));
+        drop(parts);
+        if full { self.free(spans); return None }
+        Some(Mesh { blas: Made::new(made), rows: spans.chunks_exact(2).map(|s| row(kind::FAR, *s[0], *s[1], 0, 0)).collect(), spans, ground: None })
+    }
+    /// what of the coarse ground a ray meets where something is to be left out of a quarter: none, all of it, for that is not finished
+    fn left_of(&self, k: &(Id, usize)) -> Option<&Cut> { self.cuts.get(k)?.iter().flatten().find(|c| c.1.blas.ready(&self.arena.works).is_some()) }
     fn drop_land(&mut self, key: (u32, u32, u32)) {
         let Some(l) = self.lands.remove(&key) else { return };
         self.chosen = None;
         self.free(l.span.into_iter().collect());
+        for q in 0..4 { for c in self.cuts.remove(&(key, q)).into_iter().flatten().flatten() { self.drop_mesh(Some(c.1)) } }
     }
     pub fn keep_far(&mut self, f: &dyn Fn((u32, u32, u32)) -> bool) {
         let gone: Vec<Id> = self.lands.keys().copied().filter(|k| !f(*k)).collect();
@@ -534,7 +582,8 @@ impl World {
         let gone: BTreeSet<Id> = gone.into_iter().collect();
         if gone != self.left { (self.left, self.chosen) = (gone, None) }
     }
-    pub fn show_far(&mut self, s: &[((u32, u32, u32), [bool; 4])]) { if self.shown != s { self.shown = s.to_vec(); self.chosen = None } }
+    pub fn show_far(&mut self, g: &Gpu, s: &[(Id, [bool; 4], Vec<Id>)]) { if self.shown != s { self.shown = s.to_vec(); self.chosen = None; self.cut(g) } }
+    pub fn veil(&mut self, w: &BTreeSet<(u32, u32)>) { if self.veiled != *w { self.veiled = w.clone(); self.chosen = None; self.walls += 1 } }
 
     /// What stays where it is, chosen again if it has to be. True: it was. `reach`: how far trees are looked for, m; `now`: even if it was only just done.
     pub fn stay(&mut self, g: &Gpu, eye: [f64; 3], reach: f32, now: bool) -> bool {
@@ -578,7 +627,7 @@ impl World {
         // Who has a photograph to itself: what is seen of the ground, the largest in the picture first.
         let near = self.at_ground(eye);
         let own = |k: &(u32, u32)| (self.finest, k.0, k.1);
-        let mut want: Vec<(f32, Id)> = self.tiles.iter().filter(|t| t.1.less == 0).map(|(k, t)| (near(t.round), own(k))).chain(self.shown.iter().map(|s| s.0).chain(under.iter().map(|u| u.0)).collect::<BTreeSet<Id>>().into_iter().filter_map(|k| Some((near(self.lands.get(&k)?.round), k)))).collect();
+        let mut want: Vec<(f32, Id)> = self.tiles.iter().filter(|t| t.1.less == 0 && !self.veiled.contains(t.0)).map(|(k, t)| (near(t.round), own(k))).chain(self.shown.iter().map(|s| s.0).chain(under.iter().map(|u| u.0)).collect::<BTreeSet<Id>>().into_iter().filter_map(|k| Some((near(self.lands.get(&k)?.round), k)))).collect();
         want.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         let want: Vec<Id> = want.into_iter().map(|w| w.1).collect();
         // (the last one stays empty, for who has none at all)
@@ -595,7 +644,7 @@ impl World {
             Row { a: [r.a[0], r.a[1], r.a[2], slot], c: if up == 0 { [0.0; 4] } else { [1.0 / (1u32 << up) as f32, part(id.1), part(id.2), 0.0] }, ..*r }
         };
         // (the nearest first: whatever does not fit is the farthest)
-        let mut tiles: Vec<_> = self.tiles.iter().collect();
+        let mut tiles: Vec<_> = self.tiles.iter().filter(|t| !self.veiled.contains(t.0)).collect();
         tiles.sort_by(|a, b| far(a.1.round.0, eye).total_cmp(&far(b.1.round.0, eye)));
         let mut ground = vec![];
         for (k, t) in &tiles {
@@ -606,7 +655,13 @@ impl World {
             let r: Vec<Row> = m.rows.iter().map(|r| seen(r, own(k))).collect();
             add(&mut all, &mut rows, first, b, HERE, &r, MAP)
         }
-        for (k, l, q) in self.shown.iter().filter_map(|(k, q)| Some((k, self.lands.get(k)?, q))) { for (blas, r) in l.quarters.iter().zip(q).filter(|q| *q.1).filter_map(|q| q.0.as_ref()) { match blas.ready(&self.arena.works) { Some(b) => add(&mut all, &mut rows, first, b, HERE, &[seen(r, *k)], MAP), None => lacks += 1 } } }
+        for (k, l, q) in self.shown.iter().filter_map(|(k, q, _)| Some((k, self.lands.get(k)?, q))) { for i in (0..4).filter(|i| q[*i]) {
+            if let Some(c) = self.cuts.get(&(*k, i)) {
+                lacks += u64::from(c[0].as_ref().is_some_and(|c| c.1.blas.ready(&self.arena.works).is_none()));
+                if let Some((b, m)) = self.left_of(&(*k, i)).and_then(|c| Some((c.1.blas.ready(&self.arena.works)?, &c.1))) { let r: Vec<Row> = m.rows.iter().map(|r| seen(r, *k)).collect(); add(&mut all, &mut rows, first, b, HERE, &r, MAP); continue }
+            }
+            if let Some((blas, r)) = &l.quarters[i] { match blas.ready(&self.arena.works) { Some(b) => add(&mut all, &mut rows, first, b, HERE, &[seen(r, *k)], MAP), None => lacks += 1 } }
+        } }
         for (k, q, up) in &under {
             // (much coarser ground also lies under pieces that have their own: it is a little lower, so that they are seen)
             let mut at = HERE; at[7] = -1.5 * (*up - 1) as f32;
@@ -617,7 +672,7 @@ impl World {
             if let Some(cube) = &self.cube { for b in &h.things { add(&mut all, &mut rows, first, cube.blas.newest(), stood(b), &[Row { b: [1, 0, 0, 0], c: b.tint, ..cube.rows[0] }], REST) } }
         } }
         // the nearest trees stand with what moves
-        let mut near: Vec<(f32, ((u32, u32), u32))> = if self.swaying == 0 { vec![] } else { self.tiles.iter().filter(|t| far(t.1.round.0, eye) - t.1.round.1 < SWAY).flat_map(|(k, t)| t.trees.iter().enumerate().map(move |(i, t)| (far(t.at, eye), (*k, i as u32)))).filter(|t| t.0 < SWAY).collect() };
+        let mut near: Vec<(f32, ((u32, u32), u32))> = if self.swaying == 0 { vec![] } else { self.tiles.iter().filter(|t| !self.veiled.contains(t.0) && far(t.1.round.0, eye) - t.1.round.1 < SWAY).flat_map(|(k, t)| t.trees.iter().enumerate().map(move |(i, t)| (far(t.at, eye), (*k, i as u32)))).filter(|t| t.0 < SWAY).collect() };
         near.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
         near.truncate(self.swaying);
         let mut sway: Vec<((u32, u32), u32)> = near.into_iter().map(|n| n.1).collect();
@@ -628,7 +683,10 @@ impl World {
             if far([t.m[0][3], t.m[1][3], t.m[2][3]], eye) >= (size * 300.0).min(PROPS) { continue }
             if let Some(Some(m)) = self.shapes.get(t.shape as usize) { add(&mut all, &mut rows, first, m.blas.newest(), flat(&t.m), &[thing(m, t)], REST) }
         }
-        let stands: Vec<Stand> = tiles.iter().filter(|t| far(t.1.round.0, eye) - t.1.round.1 < reach).map(|(k, t)| (t.trees.clone(), sway.iter().filter(|s| s.0 == **k).map(|s| s.1).collect())).collect();
+        // (a piece that is here without its ground has its own trees)
+        let bare = |(z, x, y): Id, q: usize| { let k = (x * 2 + q as u32 % 2, y * 2 + q as u32 / 2); z + 1 != self.finest || self.veiled.contains(&k) || self.tiles.get(&k).is_none_or(|t| t.trees.is_empty()) };
+        let yonder = self.shown.iter().filter_map(|(k, q, _)| Some((k, q, self.lands.get(k)?))).filter(|(_, _, l)| far(l.round.0, eye) - l.round.1 < reach).flat_map(|(k, q, l)| (0..4).filter(|i| q[*i] && !l.trees[*i].is_empty() && bare(*k, *i)).map(|i| (l.trees[i].clone(), vec![])));
+        let stands: Vec<Stand> = tiles.iter().filter(|t| far(t.1.round.0, eye) - t.1.round.1 < reach).map(|(k, t)| (t.trees.clone(), sway.iter().filter(|s| s.0 == **k).map(|s| s.1).collect())).chain(yonder).collect();
         let lows: Vec<Stand> = tiles.iter().filter(|t| !t.1.low.is_empty() && far(t.1.round.0, eye) - t.1.round.1 < LOW).map(|t| (t.1.low.clone(), vec![])).collect();
         let many = all.len() + stands.iter().map(|s| s.0.len()).sum::<usize>() >= self.many;
         let works = &self.arena.works;
@@ -637,7 +695,9 @@ impl World {
         (self.waits[0], self.waits[2]) = (lacks, self.waits[2] + under.len() as u64);
         // What this one is without: its room is given to others once no ray meets the one before any more.
         let old: Vec<Mesh> = self.tiles.values_mut().filter(|t| t.was.is_some() && t.mesh.as_ref().is_none_or(|m| m.blas.whole(works))).filter_map(|t| t.was.take()).collect();
+        let cuts: Vec<Mesh> = self.cuts.values_mut().filter(|c| c[0].as_ref().is_none_or(|c| c.1.blas.ready(works).is_some())).filter_map(|c| c[1].take()).map(|c| c.1).collect();
         for m in old { self.triangles -= m.triangles(); self.free(m.spans) }
+        for m in cuts { self.free(m.spans) }
         if lacks == 0 { for k in std::mem::take(&mut self.left) { if self.shown.iter().any(|s| s.0 == k) { self.left.insert(k); } else if let Some(l) = self.lands.remove(&k) { self.free(l.span.into_iter().collect()) } } }
         // (whatever was not finished is in the next one)
         (self.chosen, self.built) = ((lacks == 0).then_some((eye, reach)), Some(from));
@@ -697,13 +757,16 @@ impl World {
     fn under(&self) -> (Vec<(Id, usize, u32)>, bool) {
         let works = &self.arena.works;
         let ready = |k: &Id, q: usize| self.lands.get(k).and_then(|l| l.quarters[q].as_ref()).is_some_and(|b| b.0.ready(works).is_some());
-        let shown: BTreeSet<(Id, usize)> = self.shown.iter().flat_map(|(k, q)| (0..4).filter(|i| q[*i]).map(|i| (*k, i))).collect();
-        let tiles = self.tiles.iter().filter(|(_, t)| t.whole.words > 0 && !t.there(works).is_some_and(|(_, m)| m.rows.iter().any(|r| r.a[0] & 0xff == kind::GROUND))).map(|(k, _)| (self.finest, k.0, k.1));
+        let shown: BTreeSet<(Id, usize)> = self.shown.iter().flat_map(|(k, q, _)| (0..4).filter(|i| q[*i]).map(|i| (*k, i))).collect();
+        let tiles = self.tiles.iter().filter(|(k, t)| !self.veiled.contains(k) && t.whole.words > 0 && !t.there(works).is_some_and(|(_, m)| m.rows.iter().any(|r| r.a[0] & 0xff == kind::GROUND))).map(|(k, _)| (self.finest, k.0, k.1));
         let lands = shown.iter().filter(|(k, q)| self.lands.contains_key(k) && !ready(k, *q)).map(|((z, x, y), q)| (z + 1, x * 2 + (q % 2) as u32, y * 2 + (q / 2) as u32));
+        // (what is still left out although it is not to be any more, and what is left out for a piece that is gone)
+        let drawn: BTreeMap<(Id, usize), &Vec<Id>> = self.cuts.keys().filter_map(|k| Some((*k, &self.left_of(k)?.0))).collect();
+        let open = drawn.iter().flat_map(|(k, cut)| { let to = self.cuts[k][0].as_ref().map(|c| &c.0); cut.iter().copied().filter(move |c| to.is_some_and(|t| !t.contains(c)) || c.0 == self.finest && !self.tiles.contains_key(&(c.1, c.2))) });
         let (mut out, mut hole) = (BTreeSet::new(), false);
-        for (z, x, y) in tiles.chain(lands) {
-            let over = (1..=z.min(31)).map(|up| (((z - up, x >> up, y >> up), (x >> (up - 1) & 1) as usize + 2 * (y >> (up - 1) & 1) as usize), up)).find(|((k, q), _)| ready(k, *q));
-            match over { Some((o, up)) => if !shown.contains(&o) { out.insert((o.0, o.1, up)); }, None => hole = true }
+        for (z, x, y) in tiles.chain(lands).chain(open) {
+            let over = (1..=z.min(31)).map(|up| (((z - up, x >> up, y >> up), quarter((z, x, y), up)), up)).find(|((k, q), _)| ready(k, *q));
+            match over { Some((o, up)) => if !shown.contains(&o) || drawn.get(&o).is_some_and(|cut| cut.iter().any(|c| within((z, x, y), *c))) { out.insert((o.0, o.1, up)); }, None => hole = true }
         }
         // (the same quarter is given once, as high as whoever wants it nearest has it)
         let mut last = None;

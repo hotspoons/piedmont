@@ -187,6 +187,54 @@ fn under() -> Vec<Corner> {
 const LAND: (u32, u32, u32) = (FINEST - 4, 1, 1);
 /// Shows the coarse ground where pieces have none of their own: a sixteenth of its side is a piece, so a quarter of it is hidden only while all in it are whole.
 fn lay(l: &mut Lawn) { let coarse = l.s.coarse(); l.s.show_far(&l.g, vec![(LAND, std::array::from_fn(|q| coarse.iter().any(|(x, y)| (x - EACH >= EACH / 2) == (q % 2 == 1) && (y - EACH >= EACH / 2) == (q > 1))), vec![])]) }
+/// Coarse ground lies over the fine here, so that one sees which of the two is there: finer tiles are left out of it one by one, a wall hangs from the edge, a piece that
+/// goes before anybody says so leaves no hole, and one that waits for its neighbours is not there. Once as it is, and once with a card that is late.
+#[test]
+fn coarse_ground_is_left_out_where_there_is_finer() {
+    for late in [0, 3] {
+        let Some(mut l) = Lawn::new("still") else { return };
+        { let mut k = l.knobs.borrow_mut(); k.set("rays", 8.0).unwrap(); k.set("bounces", 1.0).unwrap(); k.set("grass", 0.0).unwrap(); }
+        if late > 0 { l.s.tracer = Some(Box::new(Rays::new(&l.g, &Default::default(), l.knobs.clone(), None).with(Some(64 << 30)).late(late))) }
+        l.s.keep(|_| false);
+        l.s.from(FINEST, [0.0, 0.0, 60.0]);
+        let (red, green) = ([200, 40, 40], [40, 160, 40]);
+        let high = |up: f32| -> Vec<Corner> { under().into_iter().map(|c| Corner { at: [c.at[0], c.at[1] + up, c.at[2]], ..c }).collect() };
+        l.s.put_far(&l.g, LAND, &high(3.0), &plain(green, green), None);
+        for y in 7..10 { for x in 7..10 { l.s.put(&l.g, (EACH + x, EACH + y), &Piece { houses: vec![], house_idx: vec![], plain: 0, ..field(x, y, Some(plain(red, red))) }) } }
+        let id = |x: u32, y: u32| (FINEST, EACH + x, EACH + y);
+        let above = Eye { eye: [25.0, 120.0, 25.0], at: [25.0, 0.0, 25.0], up: [0.0, 0.0, -1.0], fov: 60.0 };
+        // from above: the piece in the middle, and those to its west and east
+        let places = [[46, 30], [23, 30], [69, 30]];
+        let what = |c: [f32; 3]| if c[0] > c[1] * 1.3 { 'f' } else if c[1] > c[0] * 1.3 && c[1] > c[2] * 1.3 { 'c' } else { '-' };
+        let mut look = |l: &mut Lawn, name: &str, eye: Eye, want: &str| {
+            l.eye = Some(eye);
+            let seen = l.see(-300.0, None, places);
+            let is: String = seen.iter().map(|c| what(*c)).collect();
+            println!("late {late}, {name}: {is} {seen:?}");
+            assert_eq!(is, want, "late {late}, {name}");
+        };
+        l.s.show_far(&l.g, vec![(LAND, [true; 4], vec![])]);
+        look(&mut l, "nothing left out", above, "ccc");
+        l.s.show_far(&l.g, vec![(LAND, [true; 4], vec![id(8, 8)])]);
+        look(&mut l, "one", above, "fcc");
+        // from inside of it, a metre under the coarse ground: its wall, and not the sky below it
+        look(&mut l, "the wall", Eye { eye: [25.0, 1.5, 25.0], at: [25.0, 1.5, 0.0], up: [0.0, 1.0, 0.0], fov: 4.0 }, "ccc");
+        l.s.show_far(&l.g, vec![(LAND, [true; 4], vec![id(8, 8), id(9, 8), id(7, 8)])]);
+        look(&mut l, "three, in two quarters", above, "fff");
+        l.s.show_far(&l.g, vec![(LAND, [true; 4], vec![id(9, 8), id(7, 8)])]);
+        look(&mut l, "two", above, "cff");
+        l.s.keep(|k| k != (EACH + 9, EACH + 8));
+        look(&mut l, "a piece is gone and nobody said so", above, "cfc");
+        // and with the coarse ground under it
+        l.s.put_far(&l.g, LAND, &high(0.0), &plain(green, green), None);
+        l.s.show_far(&l.g, vec![(LAND, [true; 4], vec![])]);
+        look(&mut l, "under it", above, "ffc");
+        l.s.veil(&[(EACH + 8, EACH + 8)].into());
+        look(&mut l, "one that waits", above, "cfc");
+        l.s.veil(&Default::default());
+        look(&mut l, "it waits no more", above, "ffc");
+    }
+}
 /// More pieces than the program can tell photographs apart: the near ones have their own, and the far ones look at their part of the coarse ground's.
 #[test]
 fn more_pieces_than_pictures() {

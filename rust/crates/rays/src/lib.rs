@@ -23,7 +23,7 @@ use clock::Clock;
 use even::SURFACE;
 use eyes::Eyes;
 use grass::Grass;
-use piedmont_render::{clip, DRY, Bud, Corner, Gpu, House, Inner, Piece, Plant, Seen, Shapes, Shot, Tracer};
+use piedmont_render::{clip, DRY, Bud, Corner, Gpu, House, Inner, Piece, Plant, Seen, Shapes, Shot, Tracer, Tree};
 use std::{cell::RefCell, collections::VecDeque, rc::Rc, time::Instant};
 use wgpu::{BindGroupEntry as Entry, BindGroupLayoutEntry, BindingResource as Res, BindingType, Buffer, Features, Limits, ShaderStages, TextureView, TextureViewDimension as Dim};
 use pace::{wait, Pace};
@@ -217,9 +217,10 @@ impl Tracer for Rays {
     fn coarse(&self) -> Vec<(u32, u32)> { self.world.coarse() }
     fn short(&self) -> Option<String> { self.world.short() }
     fn tuned(&mut self, f: &mut dyn FnMut(&mut dyn piedmont_tune::Tuned)) { f(&mut *self.knobs.borrow_mut()) }
-    fn put_far(&mut self, g: &Gpu, key: (u32, u32, u32), ground: &[Corner], photo: &TextureView, cover: &TextureView) { self.world.land(g, key, ground, [photo.clone(), cover.clone()]) }
+    fn put_far(&mut self, g: &Gpu, key: (u32, u32, u32), ground: &[Corner], photo: &TextureView, cover: &TextureView, trees: Option<&[Vec<Tree>; 4]>) { self.world.land(g, key, ground, [photo.clone(), cover.clone()], trees) }
     fn keep_far(&mut self, f: &dyn Fn((u32, u32, u32)) -> bool) { self.world.keep_far(f) }
-    fn show_far(&mut self, s: &[((u32, u32, u32), [bool; 4])]) { self.world.show_far(s) }
+    fn show_far(&mut self, g: &Gpu, s: &[((u32, u32, u32), [bool; 4], Vec<(u32, u32, u32)>)]) { self.world.show_far(g, s) }
+    fn veil(&mut self, w: &std::collections::BTreeSet<(u32, u32)>) { self.world.veil(w) }
     /// What a card or its driver refuses here is not the end of the game: the usual renderer draws then.
     fn trace(&mut self, g: &Gpu, s: &Shot, seen: &Seen, _kept: &mut Option<Box<dyn std::any::Any>>, to: [&TextureView; 2], size: [u32; 2]) -> Result<(), String> { if let Some(e) = &self.poor { println!("rays: off: {e}"); return Err(e.clone()) } let r = careful(g, || self.follow(g, s, seen, to, size)).and_then(|r| r); if let Err(e) = &r { println!("rays: off, for {}{e}", if e.starts_with(pace::LATE) { "" } else { "the card refused a picture: " }) } r }
     fn small(&mut self, wide: Option<u32>, longest: f64) { self.small = (wide, longest) }

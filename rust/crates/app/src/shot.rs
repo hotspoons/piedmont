@@ -120,7 +120,7 @@ fn film(gpu: &Gpu, s: &mut Scene, g: &mut Game, o: &Options, dress: &mut piedmon
     let mut took = [(); 3].map(|()| Times::default());
     for i in -first..=n {
         let from = Instant::now();
-        if all.is_empty() { press(o, &mut g.world, (i + first) as f64 * dt); g.frame(dt) } else {
+        if all.is_empty() { press(o, &mut g.world, (i + first) as f64 * dt); g.frame(dt); } else {
             let at = (i.max(0) as f64 / n.max(1) as f64) * (all.len() - 1) as f64;
             let k = (at as usize).min(all.len().saturating_sub(2));
             let (a, b) = (all[k], all[(k + 1).min(all.len() - 1)]);
