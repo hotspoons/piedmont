@@ -37,10 +37,13 @@ const IDLES: f64 = 90.0;
 /// Times as loud as the web game has a jet. The same noise by the same numbers is there 10 dB under a car's engine, and with the
 /// burner lit no louder than without: measured in both, and nobody heard it. This puts it over the car.
 const ROARS: f64 = 5.0;
+/// And what its burner adds, which has to be told from without by whoever hears it on small speakers too: how much louder the hiss
+/// gets with it, and the rumble under that against the web game's.
+const BURNS: [f64; 2] = [1.8, 1.9];
 const USUAL: &str = "engines/atg-video-1/06_subaru_ej25.mr";
 
 /// what is known of the thing the player is in, looked up when they get into it
-struct Seat { id: String, own: Own, tonnes: f64, kind: Kind, /** and not a machine one sits on */ car: bool, bike: bool, source: Option<Source>, gears: Drivetrain, revs: [f64; 2], roar: Option<[f64; 2]>, strokes: Option<bool>, legs: Option<f64>, person: bool }
+struct Seat { id: String, own: Own, tonnes: f64, kind: Kind, /** and not a machine one sits on */ car: bool, bike: bool, /** there is a roof or a canopy over whoever is in it */ closed: bool, source: Option<Source>, gears: Drivetrain, revs: [f64; 2], roar: Option<[f64; 2]>, strokes: Option<bool>, legs: Option<f64>, person: bool }
 #[derive(Default)]
 pub struct Ears {
     pub sfx: Sfx, pub motor: Motor, pub changes: gears::Changes,
@@ -176,7 +179,8 @@ impl Ears {
         let roar = def["sounds"]["roar"].as_object().map(|r| ["body", "burner"].map(|k| r.get(k).and_then(|v| v.as_f64()).unwrap_or(300.0)));
         let legs = match &motion { Motion::Legs(l) => Some(l.base), Motion::Air(a) => a.legs.map(|l| l.base), _ => None };
         let bike = id.contains("motorcycle") || id.contains("bike") || id.contains("atv");
-        let seat = Seat { id: id.into(), own: own(&def), tonnes: mass / 1000.0, kind: ride::kind_of(&motion, mass), car, bike, source: if car { script.or(Some(Source::Named(USUAL.into()))) } else { script.or(named) }, gears: Drivetrain::new(gears), revs, roar, strokes: if let Motion::Boat(b) = &motion { (b.strokes > 0.0).then_some(b.oars) } else { None }, legs, person: row.as_ref().is_some_and(|r| r.person) };
+        let kind = ride::kind_of(&motion, mass);
+        let seat = Seat { id: id.into(), own: own(&def), tonnes: mass / 1000.0, kind, car, bike, closed: kind == Kind::Car && !bike || mass > 150.0 && matches!(kind, Kind::Rotor | Kind::Drone | Kind::Saucer | Kind::Wing), source: if car { script.or(Some(Source::Named(USUAL.into()))) } else { script.or(named) }, gears: Drivetrain::new(gears), revs, roar, strokes: if let Motion::Boat(b) = &motion { (b.strokes > 0.0).then_some(b.oars) } else { None }, legs, person: row.as_ref().is_some_and(|r| r.person) };
         // a door is heard where a person gets into a car or out of one
         if let Some(was) = was {
             let (into, one) = if was.person { (true, &seat) } else { (false, &was) };
@@ -260,6 +264,7 @@ impl Ears {
                 scrape: if kind == Kind::Boat { (s.slide.abs() / 5.0).min(1.0) } else { 0.0 }, ..Default::default()
             }
         };
+        f.cabin = w.first() && seat.closed;
         self.last = Some(f.at);
         if let Some(s) = site { f.ground = ground(s, f.at) }
         f.wet = w.weather.wet;
@@ -303,12 +308,18 @@ impl Ears {
         let jet = w.rider.as_ref().zip(seat.roar);
         if let Some((r, [body, burner])) = jet {
             let (p, lit) = (r.state.lever.clamp(0.0, 1.0), r.state.lit);
-            s.out.extend([order::ROAR as f32, 1.0, (body * (0.45 + p * 0.55) * if lit { 0.8 } else { 1.0 }) as f32, burner as f32, ((0.1 + p * 0.2) * ROARS) as f32, (if lit { 0.75 } else { p * 0.12 } * ROARS) as f32, if lit { 0.08 } else { 0.3 }]);
+            // where its nozzles are from the ears, as it is drawn: what is steady to the eye has to be steady here, or it wavers
+            let (t, eye) = (r.seen(w.alpha), w.camera.eye);
+            let [nose, _, over] = piedmont_engine::modes::air::axes(t.yaw, t.pitch, t.roll);
+            let ends = r.row.flames.as_ref().filter(|f| !f.at.is_empty()).map_or([0.0; 2], |f| [0, 1].map(|i| f.at.iter().map(|a| a[i]).sum::<f64>() / f.at.len() as f64));
+            let rel = [0, 1, 2].map(|i| (t.at[i] + nose[i] * ends[0] + over[i] * ends[1] - eye[i]) as f32);
+            let nose = nose.map(|v| v as f32);
+            s.out.extend([order::ROAR as f32, 1.0, (body * (0.45 + p * 0.55)) as f32, burner as f32, ((0.1 + p * 0.2) * ROARS * if lit { BURNS[0] } else { 1.0 }) as f32, (if lit { 0.75 * BURNS[1] } else { p * 0.12 } * ROARS) as f32, if lit { 0.08 } else { 0.3 }, f32::from(u8::from(f.cabin)), rel[0], rel[1], rel[2], nose[0], nose[1], nose[2]]);
             // faster than its own noise
             let over = f.air > 340.0;
             if over && !self.boom { s.play("sonic.boom", Play { gain: 0.9, ..Default::default() }); }
             self.boom = over;
-        } else if self.roars { s.out.extend([order::ROAR as f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]) }
+        } else if self.roars { s.out.extend([order::ROAR as f32].into_iter().chain([0.0; order::takes(order::ROAR)])) }
         self.roars = jet.is_some();
         // a paddle goes in twice a cycle, once a side; two oars go in together
         if let Some(oars) = seat.strokes {
@@ -355,7 +366,9 @@ impl Ears {
         let air = &w.weather.air;
         let floor = s.ground(eye[0], eye[2]).unwrap_or(eye[1]);
         let housed = s.inside(eye[0], eye[2], 0.0) && eye[1] < floor + 3.0;
-        self.sfx.muffle(if housed { 0.75 } else { 0.0 });
+        // (`placeFacts` in main.ts: a car's own body, and here a canopy as well)
+        let cabin = w.first() && self.seat.as_ref().is_some_and(|s| s.closed);
+        self.sfx.muffle(if cabin { 1.0 } else if housed { 0.75 } else { 0.0 });
         self.highway.0 -= 0.1;
         if self.highway.0 <= 0.0 {
             // (a motorway, a trunk or a primary road; their ramps count)
@@ -371,6 +384,7 @@ impl Ears {
         f.leaf = fade(sky.day, 85.0, 130.0) * (1.0 - fade(sky.day, 285.0, 325.0));
         f.up = (eye[1] - floor).max(0.0);
         f.highway = self.highway.1;
+        f.inside = f64::from(u8::from(cabin));
         f.people = w.people.all.iter().filter(|p| (p.at[0] - eye[0]).abs() < 40.0 && (p.at[1] - eye[2]).abs() < 40.0).count() as f64;
         self.place.tick(&mut self.sfx, Some(&Map(s)), eye);
         // thunder, of the strokes that are seen, and as late as each is far
