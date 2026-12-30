@@ -26,7 +26,7 @@ pub use data::{Foot, Wash, Washes, Part, far_cut, far_idx, far_rim, way, Block, 
 pub use round::{Sees, Wet};
 /// how many piers the water goes round
 pub const PIERS: usize = 16;
-pub use scene::{clip, inner::{Inner, Leaf}, traced::{Seen, Tracer}, view::{Pane, View}, Scene, Shot, DRY};
+pub use scene::{clip, inner::{Inner, Leaf}, traced::{Seen, Tracer}, view::{Pane, View}, Scene, Shot, DRY, LOW};
 pub use timer::Timer;
 pub use wgpu;
 

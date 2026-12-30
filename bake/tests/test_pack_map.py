@@ -49,6 +49,20 @@ class PackMap(unittest.TestCase):
         files = lambda d: {str(f.relative_to(d)): f.read_bytes() for f in d.rglob("*") if f.is_file()}  # noqa: E731
         self.assertEqual(files(twice), files(once))
 
+    def test_its_list_of_stunts_goes_along_unless_it_is_stale(self):
+        # (the engine's test has the same two numbers: crates/engine/src/stunts/list.rs)
+        self.assertEqual([self.pack.mark(b""), self.pack.mark(b"a")], ["cbf29ce484222325", "af63dc4c8601ec8c"])
+        site = self.site()
+        old = site / "web" / self.pack.STUNTS
+        doc = {"format": "piedmont-stunts-by-rule-1", "rule": 1, "map": self.pack.mark((site / "web" / "manifest.json").read_bytes()), "fixtures": [{"id": "rule1_2"}]}
+        old.write_text(json.dumps(doc))
+        out = self.pack.trim(site, self.at / "app")
+        new = json.loads((out / self.pack.STUNTS).read_text())
+        self.assertEqual(new, {**doc, "map": self.pack.mark((out / "manifest.json").read_bytes())})
+        self.assertNotEqual(new["map"], doc["map"])
+        old.write_text(json.dumps({**doc, "map": "0" * 16}))
+        self.assertFalse((self.pack.trim(site, self.at / "stale") / self.pack.STUNTS).exists())
+
     def test_a_package_with_one_is_refused(self):
         for f in ("logos.json", "logos.webp", "Logos.KTX2"):
             with self.subTest(f):

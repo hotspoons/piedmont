@@ -35,6 +35,10 @@ pub trait Around {
     fn sweep(&self, at: V, d: V, body: &Body, lift: f64) -> Option<Hit>;
     /// 0 on the pavement, 1 on grass
     fn soft(&self, x: f64, z: f64) -> f64;
+    /// ground that whoever walks sinks into
+    fn mire(&self, _x: f64, _z: f64) -> bool { false }
+    /// the way the water carries what floats, m/s east and south
+    fn drift(&self, _x: f64, _z: f64) -> [f64; 2] { [0.0; 2] }
     fn water(&self, _x: f64, _z: f64) -> Option<Water> { None }
     /// m the waves stand over that; none where nobody draws waves
     fn wave(&self, _x: f64, _z: f64) -> Option<f64> { None }
@@ -93,6 +97,8 @@ pub fn travel(s: &mut State, d: V, body: &Body, lift: f64, w: &dyn Around, flat:
 }
 /// how deep the water is over a floor
 pub fn water_over(y: Option<f64>, w: Option<Water>) -> f64 { w.map_or(0.0, |w| y.map_or(w.depth, |y| clamp((w.y - y) * 20.0, 0.0, w.depth))) }
+/// how much of its pace anything on legs keeps in a marsh
+const MIRE: f64 = 0.55;
 const HAUL: f64 = 1.15;
 const SUNK: f64 = 0.72;
 /// the floor under the feet or the height a body floats at, and how wet it is there
@@ -147,7 +153,7 @@ fn haul_out(s: &mut State, body: &Body, w: &dyn Around, way: f64) -> bool {
 fn legs(m: &Leg, body: &Body, s: &mut State, c: &Intent, dt: f64, w: &dyn Around, first: bool) {
     s.look[0] = wrap(s.look[0] + (c.turn * 2.2 + if first { 0.0 } else { c.side * 0.55 }) * dt);
     let ask = 1f64.min(hypot(c.fwd, c.side));
-    let pace = (if c.boost { m.run } else { m.walk }) * (if s.wet { 0.5 } else { 1.0 }) * c.quick.unwrap_or(1.0);
+    let pace = (if c.boost { m.run } else { m.walk }) * (if s.wet { 0.5 } else if s.grounded && w.mire(s.at[0], s.at[2]) { MIRE } else { 1.0 }) * c.quick.unwrap_or(1.0);
     let way = s.look[0] + atan2(c.side, c.fwd);
     let first = first && m.base == 0.0;
     if first { s.yaw = s.look[0] } else if ask > 0.05 {

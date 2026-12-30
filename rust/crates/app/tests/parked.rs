@@ -80,3 +80,56 @@ fn struck_cars_stay_struck_on_a_real_map() {
     }
     println!("{} stunts, {looked} cars parked round about them, none in the way", list.len());
 }
+/// Every parked car of the fullest place is struck, and for a minute after nobody's middle goes under the ground.
+#[test]
+#[ignore = "needs data/sites/crofton-bowie-md and a card, or VK_DRIVER_FILES with one of software"]
+fn nobody_goes_through_the_ground_of_a_real_map() {
+    let map = std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/crofton-bowie-md".into());
+    let (site, files) = piedmont_os::map(&Place::find(&map, None).unwrap()).unwrap();
+    let (gpu, _) = gpu::open(gpu::instance(gpu::backends(None).unwrap()), None, false).unwrap();
+    let mut s = Scene::new(&gpu, COLOR, &piedmont_view::stuff());
+    let mut dress = Dress::new(Box::new(Disk::new(&files, "scene")), SEASONS[0].1.day, 1);
+    let mut g = Game::new(Start { traffic: 0, ..Start::default() }, Some(site)).unwrap();
+    g.world.patient = true;
+    g.ready(true).unwrap();
+    let home = g.world.here();
+    g.world.set_mode("helicopter", Some(From { at: [home[0], home[1] + 60.0, home[2]], yaw: 0.0, vel: [0.0; 3], exact: true })).unwrap();
+    let mut go = |g: &mut Game, at: V, n: usize| for _ in 0..n { hang(g, at); g.frame(DT); dress.sync(&gpu, &mut s, g.world.site.as_mut(), true) };
+    let mut best: (usize, V) = (0, home);
+    for i in 0..9 {
+        let at = [home[0] + f64::from(i % 3 - 1) * 500.0, home[1] + 60.0, home[2] + f64::from(i / 3 - 1) * 500.0];
+        go(&mut g, at, 150);
+        let some: Vec<V> = g.world.parked(at[0], at[2], 350.0).map(|c| c.at).collect();
+        for c in &some { let n = some.iter().filter(|o| (o[0] - c[0]).hypot(o[2] - c[2]) < 40.0).count(); if n > best.0 { best = (n, *c) } }
+    }
+    let mid = best.1;
+    let over = [mid[0], mid[1] + 60.0, mid[2] + 60.0];
+    go(&mut g, over, 200);
+    let all: Vec<V> = g.world.parked(mid[0], mid[2], 40.0).map(|c| c.at).collect();
+    assert!(all.len() >= 5, "nowhere have five parked together");
+    let own = g.world.barrels(true)[0].own;
+    let (mut seen, mut gone) = (std::collections::HashSet::new(), vec![]);
+    for i in 0..all.len() * 15 + 3600 {
+        // (four a second)
+        if i % 15 == 0 { if let Some(c) = all.get(i / 15) {
+            let d = [0, 1, 2].map(|k| c[k] + [0.8, 0.6, 0.8][k] - over[k]);
+            let l = d.iter().map(|v| v * v).sum::<f64>().sqrt();
+            g.world.launch(over, d.map(|v| v / l), 0.0, 600.0, own)
+        } }
+        go(&mut g, over, 1);
+        let w = &g.world;
+        let s = w.site.as_ref().unwrap();
+        for (k, l) in &w.standing.loose {
+            let Some(b) = l.body().and_then(|b| w.physics.bodies.get(b)) else { continue };
+            let p = [b.translation().x, b.translation().y, b.translation().z].map(f64::from);
+            if s.level(p[0], p[2], p[1] + 2.0).is_some_and(|y| p[1] < y - 0.1) && seen.insert(*k) { gone.push(format!("{:.1} s at {p:.1?}: ground {:.1?}, nothing {}, solid {}, asleep {}, {:.1} m/s", i as f64 * DT, s.ground(p[0], p[2]), s.nothing(p[0], p[2]), w.terrain.has(p[0], p[2]), b.is_sleeping(), b.linvel().length())) }
+        }
+    }
+    let w = &g.world;
+    let awake = w.standing.loose.values().filter(|l| l.body().and_then(|b| w.physics.bodies.get(b)).is_some_and(|b| !b.is_sleeping())).count();
+    let steep = all.iter().filter_map(|c| { let y = |x: f64, z: f64| w.ground(c[0] + x, c[2] + z); Some((y(3.0, 0.0)? - y(-3.0, 0.0)?).hypot(y(0.0, 3.0)? - y(0.0, -3.0)?) / 6.0 * 100.0) }).fold(0.0, f64::max);
+    println!("{map}: {} struck of {}, on ground up to {steep:.0} % steep, {} went under, {awake} still awake a minute later", w.standing.loose.len(), all.len(), gone.len());
+    for g in gone.iter().take(8) { println!("   {g}") }
+    assert!(gone.is_empty(), "{} went under the ground", gone.len());
+    assert_eq!(awake, 0, "they never come to rest");
+}

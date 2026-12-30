@@ -74,6 +74,7 @@ files!(
     "wash.wgsl",
     "water.wgsl",
     "wood_floor.wgsl",
+    "fallen.wgsl",
     "wave.wgsl", "waterlook.wgsl", "swell.wgsl", "wire.wgsl",
 );
 

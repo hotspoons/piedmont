@@ -11,20 +11,28 @@ use rapier3d::{parry::query::ShapeCastOptions, prelude::*};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Numbers { pub speed: f64, pub blast: Blast, /** rounds a second */ pub rate: f64, pub range: f64, /** m/s that a round gives a car */ pub push: f64, /** the dent it makes, 0 to 1 */ pub dent: f64, pub spread: f64, /** which gun a driver whose car has none is lent: `armout::IDS`, from 1; 0: none */ pub hand: f64 }
 /// what a missile does; a blast that a game sets off says for itself how strong it is
-const MISSILE: Blast = Blast { reach: 13.0, push: 38.0, lift: 1.1, harm: 1.0, energy: 1e7 };
+const MISSILE: Blast = Blast { reach: 13.0, push: 6.0, lift: 2.7, harm: 1.0, energy: 1e7 };
 impl Default for Numbers { fn default() -> Self { Numbers { speed: 120.0, blast: MISSILE, rate: 14.0, range: 180.0, push: 7.0, dent: 0.12, spread: 0.015, hand: 0.0 } } }
 /// A blast: how far it reaches, m; m/s it gives a car in the middle of it; how much of that goes up; what it does to people
 /// and to metal, 0 to 1; and J that it brings to bear on what can break (`wreck.rs`), in the middle of it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Blast { pub reach: f64, pub push: f64, pub lift: f64, pub harm: f64, pub energy: f64 }
-impl Default for Blast { fn default() -> Self { Blast { reach: 11.0, push: 30.0, lift: 1.1, harm: 0.9, energy: 3e6 } } }
+impl Default for Blast { fn default() -> Self { Blast { reach: 11.0, push: 6.0, lift: 2.7, harm: 0.9, energy: 3e6 } } }
+/// kg of the car that `Blast::push` is said of, and of what flies nearly as fast as the blast itself, which nothing outruns
+const CAR: f64 = 1500.0;
+const LIGHT: f64 = 400.0;
+/// The same push makes the heavier slower: how fast something is thrown against that car.
+pub(crate) fn share(kg: f64) -> f64 { (CAR + LIGHT) / (kg.max(0.0) + LIGHT) }
+/// rad/s that something turns over with, the way it is thrown, for each m/s it goes up: about once over until it is down again
+const OVER: f64 = 0.35;
+fn over(v: V) -> V { let k = v[1].max(0.0) * OVER / v[0].long(v[2]).max(1e-6); [v[2] * k, 0.0, -v[0] * k] }
 
 const fn row(key: &'static str, name: &'static str, unit: &'static str, range: [f64; 3], base: f64, help: &'static str) -> Row { Row { key, name, unit, range, base, help, scene: "arms" } }
 const ROWS: &[Row] = &[
     row("speed", "Missile speed", "m/s", [20.0, 600.0, 5.0], 120.0, "Added to the speed of the vehicle that fires it."),
     row("reach", "Blast radius", "m", [2.0, 60.0, 0.5], 13.0, "How far from the center objects are thrown."),
-    row("throw", "Blast force", "m/s", [0.0, 120.0, 1.0], 38.0, "Speed it gives a car at the center."),
-    row("lift", "Blast lift", "x", [0.0, 4.0, 0.05], 1.1, "How much of that force goes up."),
+    row("throw", "Blast force", "m/s", [0.0, 60.0, 0.5], 6.0, "Speed it gives a car of 1500 kg at the center. Heavier ones get less, lighter ones more."),
+    row("lift", "Blast lift", "x", [0.0, 4.0, 0.05], 2.7, "How much of that force goes up."),
     row("harm", "Blast damage", "", [0.0, 1.0, 0.05], 1.0, "Damage to people and vehicles."),
     row("energy", "Blast breaking power", "J", [0.0, 5e7, 1e5], 1e7, "Energy against poles, trees and fences at the center."),
     row("rate", "Fire rate", "/s", [1.0, 60.0, 1.0], 14.0, "Rounds per second."),
@@ -38,6 +46,8 @@ fn slot<'a>(n: &'a mut Numbers, key: &str) -> Option<&'a mut f64> {
     let b = &mut n.blast;
     Some(match key { "speed" => &mut n.speed, "reach" => &mut b.reach, "throw" => &mut b.push, "lift" => &mut b.lift, "harm" => &mut b.harm, "energy" => &mut b.energy, "rate" => &mut n.rate, "range" => &mut n.range, "push" => &mut n.push, "dent" => &mut n.dent, "spread" => &mut n.spread, "hand" => &mut n.hand, _ => return None })
 }
+/// kg of a car of the traffic, half as long, high and wide as that
+fn weight(half: V) -> f64 { half[0] * half[1] * half[2] * 1010.0 }
 impl Arms {
     pub(crate) fn chance(&mut self) -> f64 { self.luck.next() }
     /// is that parked car on the move?
@@ -80,6 +90,7 @@ const CAVE: f64 = 0.3;
 /// m: so far one aims at what is in the middle of the view; at the sky, as if it were so far off
 const SIGHT: f64 = 2500.0;
 const SKY: f64 = 600.0;
+const TURN_TO_IT: &str = "Turn towards it: the missiles do not fire that far back";
 /// rad/s that the launcher and the guns of a car turn, as they are drawn
 const SLEW: f64 = 9.0;
 
@@ -127,8 +138,10 @@ pub struct Arms {
     turned: [f64; 2],
     /// parked cars that were thrown, and s they have been still
     rolling: Vec<(u32, f64)>, heat: Vec<(usize, f64)>, turn: [usize; 2], wait: [f64; 2], count: u32, luck: Rng, alarm: f64,
+    /// s until it is said again that something is too far back
+    told: f64,
 }
-impl Default for Arms { fn default() -> Self { Arms { numbers: Numbers::default(), on: true, craft: true, out: ArmOut::default(), glows: vec![], dents: Default::default(), bare: None, missiles: vec![], flung: vec![], streaks: vec![], flashes: vec![], fires: vec![], unheard: vec![], by: "blast", fired: 0, landed: 0, last: None, turned: [0.0; 2], rolling: vec![], heat: vec![], turn: [0; 2], wait: [0.0; 2], count: 0, luck: Rng::new(0x3a75), alarm: 0.0 } } }
+impl Default for Arms { fn default() -> Self { Arms { numbers: Numbers::default(), on: true, craft: true, out: ArmOut::default(), glows: vec![], dents: Default::default(), bare: None, missiles: vec![], flung: vec![], streaks: vec![], flashes: vec![], fires: vec![], unheard: vec![], by: "blast", fired: 0, landed: 0, last: None, turned: [0.0; 2], rolling: vec![], heat: vec![], turn: [0; 2], wait: [0.0; 2], count: 0, luck: Rng::new(0x3a75), alarm: 0.0, told: 0.0 } } }
 
 fn vec(v: V) -> Vector { Vector::new(v[0] as f32, v[1] as f32, v[2] as f32) }
 fn of(v: Vector) -> V { [v.x, v.y, v.z].map(f64::from) }
@@ -168,16 +181,8 @@ impl World {
     }
     /// How far off its nose the weapons of a car point: as far as whoever drives looks round.
     pub fn aim(&self) -> [f64; 2] { let [yaw, pitch] = self.camera.look(); [-yaw, (-pitch).clamp(-TILT, TILT)] }
-    /// From a rail or a barrel of what flies to what is in the middle of the view, but no further off its nose than it
-    /// swings. `fast`: for what falls on its way, how fast it goes by itself; it goes off so much higher.
-    fn sight(&self, m: &Mine, from: V, cone: f64, fast: Option<f64>) -> V {
-        let (nose, c) = (m.way(0.0, 0.0), &self.camera);
-        let eye = unit(less(c.at, c.eye));
-        // (not at what is between the eye and the craft)
-        let start = add(c.eye, eye, long(less(c.eye, m.at)));
-        let far = self.met(start, eye, SIGHT, 0.0, m.own).map_or(SIGHT, |h| h.1);
-        let far = self.lands(start, eye, far).map_or(far, |l| l.1);
-        let at = add(start, eye, if far < SIGHT { far.max(20.0) } else { SKY });
+    /// The way from a rail or a barrel to a place. `fast`: for what falls on its way, how fast it goes by itself; it goes off so much higher.
+    fn led(m: &Mine, from: V, at: V, fast: Option<f64>) -> V {
         let mut to = unit(less(at, from));
         if let Some(fast) = fast { for _ in 0..4 {
             let d = less(at, from);
@@ -185,12 +190,37 @@ impl World {
             let s = (long(d) / (fast + dot(m.vel, to).max(0.0))).min(LIFE);
             to = unit([d[0], d[1] + DROP / 2.0 * s * s, d[2]]);
         } }
+        to
+    }
+    fn hovers(&self) -> bool { self.rider.as_ref().is_some_and(|r| matches!(&r.row.motion, Motion::Air(a) if a.craft.hovers)) }
+    /// how far off the nose a way is, and how far off it a weapon of this `cone` goes on that side
+    fn swing(&self, m: &Mine, to: V, cone: f64) -> [f64; 2] {
+        let nose = m.way(0.0, 0.0);
         // (what hovers fires straight down as well: its rails have nothing under them)
-        let hovers = self.rider.as_ref().is_some_and(|r| matches!(&r.row.motion, Motion::Air(a) if a.craft.hovers));
-        let cone = if hovers && to[1] < nose[1] { cone.max(1.9) } else { cone };
-        let off = dot(nose, to).clamp(-1.0, 1.0).acos();
-        if off <= cone { return to }
-        unit(add(nose.map(|v| v * (off - cone).sin()), to, cone.sin()))
+        [dot(nose, to).clamp(-1.0, 1.0).acos(), if self.hovers() && to[1] < nose[1] { cone.max(1.9) } else { cone }]
+    }
+    /// Can what the player flies fire at a place from where it is, by the rail whose turn it is, or is that too far off its nose? What a car carries points everywhere.
+    pub fn reaches(&self, missiles: bool, at: V) -> bool {
+        if self.armed_car().is_some() { return true }
+        let Some((m, guns, rockets)) = self.armed_craft() else { return false };
+        let (which, fast, i) = if missiles { (rockets, Some(self.arms.numbers.speed), self.arms.turn[0]) } else { (guns, None, 0) };
+        which.is_some_and(|r| { let [off, cone] = self.swing(&m, Self::led(&m, m.out(r.at[i % r.at.len()]), at, fast), r.cone); off <= cone })
+    }
+    /// From a rail or a barrel of what flies to what is in the middle of the view, but no further off its nose than it
+    /// swings. `fast`: as for `led`. None: what hovers has something in the middle of the view that it cannot fire at.
+    fn sight(&self, m: &Mine, from: V, cone: f64, fast: Option<f64>) -> Option<V> {
+        let (nose, c) = (m.way(0.0, 0.0), &self.camera);
+        let eye = unit(less(c.at, c.eye));
+        // (not at what is between the eye and the craft)
+        let start = add(c.eye, eye, long(less(c.eye, m.at)));
+        let far = self.met(start, eye, SIGHT, 0.0, m.own).map_or(SIGHT, |h| h.1);
+        let far = self.lands(start, eye, far).map_or(far, |l| l.1);
+        let at = add(start, eye, if far < SIGHT { far.max(20.0) } else { SKY });
+        let to = Self::led(m, from, at, fast);
+        let [off, cone] = self.swing(m, to, cone);
+        if off <= cone { return Some(to) }
+        if far < SIGHT && self.hovers() { return None }
+        Some(unit(add(nose.map(|v| v * (off - cone).sin()), to, cone.sin())))
     }
     /// The rails of its missiles, or the barrels of its guns.
     pub fn barrels(&self, missiles: bool) -> Vec<Barrel> {
@@ -219,6 +249,7 @@ impl World {
     pub(crate) fn triggers(&mut self, dt: f64) {
         self.arms.wait[0] = (self.arms.wait[0] - dt).max(0.0);
         self.arms.alarm -= dt;
+        self.arms.told -= dt;
         // (a gun that is let go is ready again after the pause of one round, and saves none up)
         if !self.input.held("gun") && !self.input.held("airFire") { self.arms.wait[1] = (self.arms.wait[1] - dt).max(0.0) }
         if let Some(m) = self.armed_car() {
@@ -241,16 +272,17 @@ impl World {
         let Some((m, guns, rockets)) = self.armed_craft() else { return };
         if let (Some(r), true) = (rockets, self.input.tapped("airRocket") && self.arms.wait[0] <= 0.0) {
             let i = self.arms.turn[0] % r.at.len();
-            self.arms.turn[0] += 1;
             let from = m.out(r.at[i]);
-            let dir = self.sight(&m, from, r.cone, Some(self.arms.numbers.speed));
-            self.launch(from, dir, dot(m.vel, dir).max(0.0), HIGH, m.own);
-            self.arms.wait[0] = AGAIN[0];
+            // (one that cannot go where one looks stays on its rail: it would go off beside somebody else)
+            if let Some(dir) = self.sight(&m, from, r.cone, Some(self.arms.numbers.speed)) {
+                self.arms.turn[0] += 1;
+                self.launch(from, dir, dot(m.vel, dir).max(0.0), HIGH, m.own);
+                self.arms.wait[0] = AGAIN[0];
+            } else if self.arms.told <= 0.0 { self.arms.told = 6.0; self.said.push(TURN_TO_IT.into()) }
         }
         if let (Some(g), true) = (guns, self.input.held("airFire")) {
             let mouths: Vec<V> = g.at.iter().map(|p| m.out(*p)).collect();
-            let dir = self.sight(&m, mouths[0], g.cone, None);
-            self.shoot(&mouths, dir, dt, &m)
+            if let Some(dir) = self.sight(&m, mouths[0], g.cone, None) { self.shoot(&mouths, dir, dt, &m) }
         }
     }
     /// A missile goes off from a place along a way, `carry` m/s faster than it does by itself. `own`: what it was fired
@@ -436,7 +468,7 @@ impl World {
         let part = |p: V| { let d = less(p, at); let l = long(d); (1.0 - l / b.reach.max(0.1), if l > 0.05 { d.map(|v| v / l) } else { [0.0, 1.0, 0.0] }) };
         // a share of it goes up, whichever way it is
         let way = |d: V, k: f64, push: f64| [d[0] * k * push, (d[1].max(0.0) * 0.5 + b.lift * 0.55) * k * push, d[2] * k * push];
-        let mut n = self.people.blown(at, b.reach, b.push, 100.0 * b.harm, self.site.as_ref());
+        let mut n = self.people.blown(at, b.reach, b.push * share(75.0), 100.0 * b.harm, self.site.as_ref());
         // the traffic
         let mut thrown = vec![];
         if let (Some(t), Some(s)) = (&self.traffic, &self.site) {
@@ -447,14 +479,15 @@ impl World {
                 let (k, d) = part([seat.at[0], seat.at[1] + 0.7, seat.at[2]]);
                 // (from the side of it, and not from its middle)
                 let k = (k + 1.6 / b.reach).min(1.0);
-                if k > 0.08 { thrown.push((i, way(d, k, b.push), k)) }
+                let kg = t.models.get(seat.model).copied().map_or(CAR, weight);
+                if k > 0.08 { thrown.push((i, way(d, k, b.push * share(kg)), k)) }
             }
         }
         // (what is thrown by itself is not thrown again with all the rest)
         let mut done = vec![];
         for (i, v, k) in thrown { self.tell_thrown(i, v, b.push * k); if let Some(h) = self.fling(i, v, b.harm * k) { done.push(h) } }
         // parked ones are let go
-        let parked: Vec<_> = self.left.iter().filter_map(|l| if let Empty::Car(c) = &l.what { let (k, d) = part(c.0.pose(&self.physics).0); (k > 0.05).then_some((l.n, way(d, k, b.push), k)) } else { None }).collect();
+        let parked: Vec<_> = self.left.iter().filter_map(|l| if let Empty::Car(c) = &l.what { let (k, d) = part(c.0.pose(&self.physics).0); (k > 0.05).then_some((l.n, way(d, k, b.push * share(self.physics.bodies[c.0.body].mass().into())), k)) } else { None }).collect();
         for (i, v, k) in parked { if let Some(h) = self.roll(i, v, b.harm * k) { self.arms.dents.press(&self.physics, h, at, b.harm * k * CAVE); done.push(h) } }
         // whatever else was got off, too
         done.extend(self.topple(at, &b));
@@ -466,9 +499,8 @@ impl World {
             if !body.is_dynamic() || done.contains(&h) { continue }
             let (k, d) = part(of(body.translation()));
             if k <= 0.0 { continue }
-            let light = (900.0 / f64::from(body.mass()).max(900.0)).sqrt();
-            let v = way(d, k, b.push * light);
-            let spin = [d[2] * k * 5.0 * light, 0.0, -d[0] * k * 5.0 * light];
+            let v = way(d, k, b.push * share(body.mass().into()));
+            let spin = over(v);
             body.set_linvel(body.linvel() + vec(v), true);
             body.set_angvel(body.angvel() + vec(spin), true);
             if mine == Some(h) { own = k }
@@ -477,7 +509,7 @@ impl World {
         if b.push > 0.0 || b.harm > 0.0 { self.unpark(at, b.reach * 0.95) }
         if own > 0.0 { if let Some(c) = &mut self.car { c.state.damage = (c.state.damage + b.harm * own * 0.5).min(1.0); self.arms.dents.press(&self.physics, c.body, at, b.harm * own * CAVE) } }
         // and what stands about and can break, as near as it comes: it breaks, or remembers what it took
-        let mut near: Vec<_> = self.solid.who.iter().filter(|(_, w)| w.0.hold.is_finite()).filter_map(|(c, w)| { let q = beside(&w.0, at); let (k, d) = part(q); let k = (k + w.0.r / b.reach.max(0.1)).min(1.0); (k > 0.0 && b.energy > 0.0).then_some((foot_of(&w.0), *c, w.0, b.energy * k * k, way(d, k, b.push * 0.6))) }).collect();
+        let mut near: Vec<_> = self.solid.who.iter().filter(|(_, w)| w.0.hold.is_finite()).filter_map(|(c, w)| { let q = beside(&w.0, at); let (k, d) = part(q); let k = (k + w.0.r / b.reach.max(0.1)).min(1.0); (k > 0.0 && b.energy > 0.0).then_some((foot_of(&w.0), *c, w.0, b.energy * k * k, way(d, k, b.push * 0.6 * share(w.0.mass)))) }).collect();
         near.sort_by_key(|n| n.0);
         for (_, c, p, j, v) in near { if self.knock(c, j, v).is_some() { n += 1 } else { self.scar(&p, j, at) } }
         n
@@ -497,11 +529,14 @@ impl World {
             if let Some(k) = far { let f = a.flung.remove(k); p.remove(f.body); t.back(f.i) }
         }
         let l = &mut a.luck;
-        let spin = [v[2] * 0.16 + (l.next() - 0.5) * 2.0, (l.next() - 0.5) * 3.0, -v[0] * 0.16 + (l.next() - 0.5) * 2.0];
+        let kg = weight(half);
+        // (a car's worth of chance, and less for what is heavier)
+        let (o, odd) = (over(v), share(kg).min(1.0));
+        let spin = [o[0] + (l.next() - 0.5) * odd, (l.next() - 0.5) * 2.0 * odd, o[2] + (l.next() - 0.5) * odd];
         let b = p.bodies.insert(RigidBodyBuilder::dynamic().ccd_enabled(true)
             .pose(Pose::from_parts(vec([seat.at[0], seat.at[1] + half[1] + 0.05, seat.at[2]]), Rotation::from_rotation_y(-yaw as f32) * Rotation::from_rotation_z(seat.pitch as f32)))
             .linvel(vec([v[0] + yaw.cos() * fast, v[1], v[2] + yaw.sin() * fast])).angvel(vec(spin)).angular_damping(0.4));
-        let c = p.colliders.insert_with_parent(Physics::describe(ColliderBuilder::cuboid(half[0] as f32, half[1] as f32, half[2] as f32).mass((half[0] * half[1] * half[2] * 1010.0) as f32).friction(0.55).restitution(0.2), Layer::Vehicle, true), b, &mut p.bodies);
+        let c = p.colliders.insert_with_parent(Physics::describe(ColliderBuilder::cuboid(half[0] as f32, half[1] as f32, half[2] as f32).mass(kg as f32).friction(0.55).restitution(0.2), Layer::Vehicle, true), b, &mut p.bodies);
         p.show(c);
         a.dents.hand(was, b);
         // (pressed in on the side that whatever threw it came from)
@@ -535,7 +570,7 @@ impl World {
     pub(crate) fn loosen(&mut self, n: u32, v: V, spin: f64) -> Option<RigidBodyHandle> {
         let Empty::Car(c) = &mut self.left.iter_mut().find(|l| l.n == n)?.what else { return None };
         if !self.arms.rolls(n) { c.0.park(&mut self.physics, false); self.arms.rolling.push((n, 0.0)) }
-        c.0.shove(&mut self.physics, v, if spin < 0.0 { [v[2] * 0.16, 0.4, -v[0] * 0.16] } else { [0.0, spin, 0.0] });
+        c.0.shove(&mut self.physics, v, if spin < 0.0 { let o = over(v); [o[0], 0.4, o[2]] } else { [0.0, spin, 0.0] });
         Some(c.0.body)
     }
     /// What was thrown comes to rest, and is forgotten once nobody is near or looks that way.

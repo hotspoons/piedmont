@@ -16,6 +16,7 @@ physics, traffic, the bake and the services. Set-up, the dev servers and the tes
 | [rust-parity.md](rust-parity.md) | the web game and the Rust engine, feature by feature: what is there and what is missing |
 | [wishlist.md](wishlist.md) | ideas for after that |
 | [rendering.md](rendering.md) | the renderer and reversed depth, the look pipeline (season, weather, style), materials, Detail and the tuning panel, shader traps |
+| [regions.md](regions.md) | how nature looks where: files of rules by region, climate and ground, what a stream bed is, the provinces |
 | [flora.md](flora.md) | canopy height, LANDFIRE and FIA species, ground cover; near trees, impostors, grass |
 | [roads.md](roads.md) | the road network from OSM, junction control and signals, lanes, furniture, sign conventions |
 | [roadgraph.md](roadgraph.md) | the file with every road of a map as one graph, for finding a way: its format, for the web game and the Rust engine |

@@ -27,7 +27,7 @@ const BEHIND_AGAIN: f64 = 45.0;
 pub struct Graph {
     node: Vec<P>, piece: Vec<u32>, main: Vec<u8>,
     from: Vec<u32>, to: Vec<u32>, length: Vec<f32>, oneway: Vec<u8>, class: Vec<u8>, kmh: Vec<u8>, flags: Vec<u8>, name: Vec<u32>, number: Vec<u32>, at: Vec<u32>, points: Vec<P>,
-    text: Vec<u8>, text_at: Vec<u32>, link: Vec<bool>, banned: std::collections::HashSet<(u32, u32)>,
+    text: Vec<u8>, text_at: Vec<u32>, kind: Vec<u32>, link: Vec<bool>, banned: std::collections::HashSet<(u32, u32)>,
     /// the ways out of each node, one after the other, and where each node's begin
     out: Vec<u32>, out_at: Vec<u32>, near: HashMap<(i32, i32), Vec<u32>>, fastest: f64,
 }
@@ -87,12 +87,12 @@ impl Graph {
         breath().await;
         let mut g = Graph {
             piece: t.whole("node_piece")?, main: t.small("node_main")?, from: t.whole("edge_from")?, to: t.whole("edge_to")?, length: t.get("edge_len", &[5], f32::from_le_bytes)?, oneway: t.small("edge_oneway")?, class: t.small("edge_class")?, kmh: t.small("edge_kmh")?, flags: t.small("edge_flags")?,
-            name: t.whole("edge_name")?, number: t.whole("edge_ref")?, at: t.whole("edge_pts")?, text: t.small("text")?, text_at: t.whole("text_at")?, link: vec![], banned: t.whole("turn_from")?.into_iter().zip(t.whole("turn_to")?).collect(), node, points, out: vec![], out_at: vec![], near: HashMap::new(), fastest: 1.0,
+            name: t.whole("edge_name")?, number: t.whole("edge_ref")?, at: t.whole("edge_pts")?, text: t.small("text")?, text_at: t.whole("text_at")?, kind: t.whole("class_name")?, link: vec![], banned: t.whole("turn_from")?.into_iter().zip(t.whole("turn_to")?).collect(), node, points, out: vec![], out_at: vec![], near: HashMap::new(), fastest: 1.0,
         };
         let (n, e) = (g.node.len(), g.from.len());
         let even = [g.to.len(), g.length.len(), g.oneway.len(), g.class.len(), g.kmh.len(), g.flags.len(), g.name.len(), g.number.len()].iter().all(|l| *l == e) && g.at.len() == e + 1 && g.piece.len() == n && g.main.len() == n;
         if !even || g.from.iter().chain(&g.to).any(|k| *k as usize >= n) || g.at.windows(2).any(|w| w[0] > w[1]) || g.at[e] as usize > g.points.len() { return Err("the roads' file does not hold together".into()) }
-        g.link = t.whole("class_name")?.iter().map(|c| g.say(*c).ends_with("_link")).collect();
+        g.link = g.kind.iter().map(|c| g.say(*c).ends_with("_link")).collect();
         g.fastest = f64::from(g.kmh.iter().copied().max().unwrap_or(0).max(30)) / 3.6;
         breath().await;
         let goes = |e: usize| [(g.from[e], 2 * e as u32, g.oneway[e] != 2), (g.to[e], 2 * e as u32 + 1, g.oneway[e] != 1)];
@@ -117,6 +117,16 @@ impl Graph {
     fn say(&self, i: u32) -> &str { let i = i as usize; self.text_at.get(i..i + 2).and_then(|w| self.text.get(w[0] as usize..w[1] as usize)).and_then(|t| std::str::from_utf8(t).ok()).unwrap_or("") }
     /// what a street is called, or its number
     pub fn street(&self, edge: u32) -> &str { let n = self.say(self.name[edge as usize]); if n.is_empty() { self.say(self.number[edge as usize]) } else { n } }
+    /// Every stretch of road that has a name or a number: what it is called, of which class it is, and a place half way along it.
+    pub fn named(&self) -> impl Iterator<Item = (&str, &str, [f64; 2])> {
+        (0..self.from.len() as u32).filter_map(|e| {
+            let name = self.street(e);
+            if name.is_empty() { return None }
+            let l = self.line(e);
+            let p = l[l.len() / 2];
+            Some((name, self.kind.get(self.class[e as usize] as usize).map_or("", |k| self.say(*k)), [p[0], p[1]]))
+        })
+    }
     /// an edge from its first node to its last
     fn line(&self, e: u32) -> Vec<P> {
         let e = e as usize;
@@ -284,23 +294,30 @@ impl Graph {
     }
 }
 
+/// m: by so much a part of the way that runs across counts as further off, and twice that where it runs against them
+const AGAINST: f64 = 5.0;
 /// where on a way somebody is, looking a little back and a good way on from where they were
 #[derive(Clone, Debug)]
-pub struct Follow { pub route: Route, /** metres along it, and off it */ pub along: f64, pub off: f64, i: usize }
+pub struct Follow { pub route: Route, /** metres along it, and off it */ pub along: f64, pub off: f64, i: usize, /** where they were a metre ago, and the way they have gone since */ from: Option<[f64; 2]>, goes: [f64; 2] }
 impl Follow {
-    pub fn new(route: Route) -> Self { Follow { route, along: 0.0, off: 0.0, i: 1 } }
+    pub fn new(route: Route) -> Self { Follow { route, along: 0.0, off: 0.0, i: 1, from: None, goes: [0.0; 2] } }
     pub fn go(&mut self, x: f64, y: f64) {
+        let [fx, fy] = *self.from.get_or_insert([x, y]);
+        let gone = (x - fx).hypot(y - fy);
+        if gone > 1.0 { (self.from, self.goes) = (Some([x, y]), [(x - fx) / gone, (y - fy) / gone]) }
         let (l, s) = (&self.route.line, &self.route.s);
-        let (mut best, mut at, was) = (f64::INFINITY, (self.i, self.along), self.along);
+        let (mut best, mut at, was) = ((f64::INFINITY, 0.0), (self.i, self.along), self.along);
         for i in self.i.saturating_sub(6).max(1)..l.len() {
             if s[i - 1] > was + 400.0 { break }
             let (a, d) = (l[i - 1], [l[i][0] - l[i - 1][0], l[i][1] - l[i - 1][1]]);
             let long = d[0] * d[0] + d[1] * d[1];
             let t = if long > 0.0 { (((x - a[0]) * d[0] + (y - a[1]) * d[1]) / long).clamp(0.0, 1.0) } else { 0.0 };
             let off = (a[0] + d[0] * t - x).hypot(a[1] + d[1] * t - y);
-            if off < best { best = off; at = (i, s[i - 1] + long.sqrt() * t) }
+            // (into a street without an end to it and out again the way lies on itself: they are on the part that runs as they go)
+            let more = off + AGAINST * (1.0 - (d[0] * self.goes[0] + d[1] * self.goes[1]) / long.sqrt().max(1e-9));
+            if more < best.0 { best = (more, off); at = (i, s[i - 1] + long.sqrt() * t) }
         }
-        ((self.i, self.along), self.off) = (at, best);
+        ((self.i, self.along), self.off) = (at, best.1);
     }
     /// metres by road and then across country
     pub fn left(&self) -> f64 { self.route.s.last().unwrap_or(&0.0) - self.along + if self.route.short > 40.0 { self.route.short } else { 0.0 } }
