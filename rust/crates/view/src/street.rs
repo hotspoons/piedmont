@@ -804,10 +804,10 @@ impl<'a> Streets<'a> {
             let out = [u[1] * round, -u[0] * round];
             // (round a corner it goes on as far as the pavement of the next side is deep)
             let more = |next: usize, end: f64, way: f64| { let (_, v, _) = side(next); let o = [v[1] * round, -v[0] * round]; if (o[0] * u[0] + o[1] * u[1]) * way > 0.3 { f.out(next % n, end).unwrap_or(0.0) } else { 0.0 } };
-            // (and past the end of a wall up to a car park that begins there, or a sliver of lawn is left between the two)
+            // (and past the end of a wall up to a car park or a street that begins there, or a sliver of lawn is left between the two)
             let more = |next: usize, end: f64, way: f64| more(next, end, way).max({
                 let (s, deep) = (if way > 0.0 { l } else { 0.0 }, f.out(i, if way > 0.0 { 1.0 } else { 0.0 }).unwrap_or(0.0) / 2.0);
-                (1..=10).map(|k| f64::from(k) * 0.5).find(|t| { let s = s + t * way; self.plan.parked(a[0] + u[0] * s + out[0] * deep, a[1] + u[1] * s + out[1] * deep) }).map_or(0.0, |t| t + 0.5)
+                (1..=10).map(|k| f64::from(k) * 0.5).find(|t| { let s = s + t * way; let q = [a[0] + u[0] * s + out[0] * deep, a[1] + u[1] * s + out[1] * deep]; self.plan.parked(q[0], q[1]) || self.plan.roads.edge_in(q[0], q[1], 0.2, |_| true).is_some_and(|h| h.d < 0.2) }).map_or(0.0, |t| t + 0.5)
             });
             // (as far as the plan has it paved, but not into the house itself or the one next to it)
             let past = |s: f64| if self.plan.inside(a[0] + u[0] * s + out[0] * 0.5, a[1] + u[1] * s + out[1] * 0.5, 0.0) { 0.0 } else { piedmont_engine::plan::PAST };
