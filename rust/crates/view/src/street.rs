@@ -2,6 +2,7 @@
 //! a kerb along those that have one, turned round the corners, walks, drives, and the lawn banked up behind a kerb.
 use piedmont_core::Long;
 use piedmont_engine::{bridge::{stations, Deck, On}, ends::{apart, tip, TURN}, files::{breath, doing, looked}, plan::{Hit, Plan, Road, Stop, Ways}, site::{Tile, SEA}, water::fall};
+use piedmont_engine::plan::Fronts;
 use piedmont_render::{way, Corner, Thing, Way};
 use crate::{drives::Town, kept::Map};
 
@@ -105,6 +106,13 @@ impl<'a> Streets<'a> {
         doing("walks");
         // (these ask where the drives are, which are taken apart after that)
         for r in plan.walks.iter() { if self.over(r) { if r.name == "crossing" { if r.marked { self.bars(r) } else if self.lit(r) { self.rails(r) } } else { self.walk(r).await } breath().await } }
+        doing("fronts");
+        for (i, b) in plan.buildings.iter().enumerate() {
+            if i % 64 == 63 { breath().await }
+            if (0..2).any(|k| b.mid[k] < self.lo[k] - 150.0 || b.mid[k] > self.hi[k] + 150.0) { continue }
+            if let Some(f) = plan.fronts(i) { self.front(&b.ring, f).await }
+        }
+        doing("walks");
         looked(plan.stops.len());
         for s in &plan.stops { if (0..2).all(|i| s.at[i] > self.lo[i] - 40.0 && s.at[i] < self.hi[i] + 40.0) { self.halt(s) } }
         breath().await;
@@ -779,6 +787,65 @@ impl<'a> Streets<'a> {
                 ];
                 if let Some((p, a)) = was { if self.mine([(a.near[0] + f.back[0]) / 2.0, (a.near[1] + f.back[1]) / 2.0]) { for (i, j) in [(0, 1), (1, 2), (2, 3), (4, 5)] { self.quad([p[i], p[j], row[i], row[j]]) } } }
                 was = Some((row, f));
+            }
+        }
+    }
+    /// What is paved before a house, from its walls to the kerb or the walk it comes to. It lies a little lower than a walk, a drive or a car park, which go over it.
+    async fn front(&mut self, ring: &[P], f: &Fronts) {
+        let (n, round) = (ring.len(), piedmont_engine::plan::area(ring).signum());
+        let side = |i: usize| { let (a, b) = (ring[i % n], ring[(i + 1) % n]); let l = (b[0] - a[0]).long(b[1] - a[1]).max(1e-6); (a, [(b[0] - a[0]) / l, (b[1] - a[1]) / l], l) };
+        for i in 0..n {
+            let (a, u, l) = side(i);
+            if l < 0.05 || f.out(i, 0.5).is_none() { continue }
+            breath().await;
+            let out = [u[1] * round, -u[0] * round];
+            // (round a corner it goes on as far as the pavement of the next side is deep)
+            let more = |next: usize, end: f64, way: f64| { let (_, v, _) = side(next); let o = [v[1] * round, -v[0] * round]; if (o[0] * u[0] + o[1] * u[1]) * way > 0.3 { f.out(next % n, end).unwrap_or(0.0) } else { 0.0 } };
+            let (from, to) = (-more(i + n - 1, 1.0, -1.0), l + more(i + 1, 0.0, 1.0));
+            let many = ((to - from) / 1.5).ceil().max(1.0) as usize;
+            // how deep it is at each row: up to the kerb, straight out of the wall
+            let mut rows: Vec<(P, f64)> = Vec::with_capacity(many + 1);
+            for k in 0..=many {
+                if k % 8 == 7 { breath().await }
+                let s = from + (to - from) * k as f64 / many as f64;
+                let p = [a[0] + u[0] * s, a[1] + u[1] * s];
+                let most = f.out(i, (s / l).clamp(0.0, 1.0)).unwrap_or(0.0) * 1.1 + 0.3;
+                let free = |t: f64| self.plan.roads.edge_in(p[0] + out[0] * t, p[1] + out[1] * t, 0.2, |_| true).is_none_or(|h| h.d >= 0.18);
+                let mut deep = 0.0;
+                while deep < most && free((deep + 1.0).min(most)) { deep = (deep + 1.0).min(most) }
+                if deep < most { let (mut lo, mut hi) = (deep, (deep + 1.0).min(most)); for _ in 0..5 { let m = (lo + hi) / 2.0; if free(m) { lo = m } else { hi = m } } deep = lo }
+                rows.push((p, deep));
+            }
+            let wide = rows.iter().map(|r| r.1).fold(0.0, f64::max);
+            if wide < 0.2 { continue }
+            let ends = [rows[0].0, rows[many].0].map(|p| [p, [p[0] + out[0] * wide, p[1] + out[1] * wide]]);
+            let of = |k: usize, f: fn(f64, f64) -> f64| ends.iter().flatten().map(|p| p[k]).reduce(f).unwrap();
+            self.sink([of(0, f64::min), of(1, f64::min)], [of(0, f64::max), of(1, f64::max)], |q| {
+                let v = [q[0] - a[0], q[1] - a[1]];
+                let (s, o) = (v[0] * u[0] + v[1] * u[1], v[0] * out[0] + v[1] * out[1]);
+                if s < from || s > to || o < 0.0 { return 0.0 }
+                (rows[((s - from) / (to - from) * many as f64) as usize].1 - o).min(s - from).min(to - s).max(0.0)
+            });
+            breath().await;
+            let across = (wide / 1.5).ceil().max(1.0) as usize;
+            // (where two sides of a house look at each other's pavement, one of them lies over the other)
+            let lift = 0.016 + 0.004 * (i % 3) as f64;
+            let right = -u[1] * out[0] + u[0] * out[1] > 0.0;
+            let mut was: Option<Vec<u32>> = None;
+            for (k, (p, deep)) in rows.into_iter().enumerate() {
+                if k % 4 == 3 { breath().await }
+                let s = from + (to - from) * k as f64 / many as f64;
+                if deep < 0.05 || !self.mine(p) && was.is_none() { was = None; continue }
+                let row: Option<Vec<u32>> = (0..=across).map(|c| {
+                    let o = deep * if right { c } else { across - c } as f64 / across as f64;
+                    let q = [p[0] + out[0] * o, p[1] + out[1] * o];
+                    // (it comes up to the kerb, but where a car park or a drive is)
+                    let up = if self.plan.parked(q[0], q[1]) { 0.0 } else { let r = self.raised(q); if r > 0.0 { r * self.drive(q).clamp(0.0, 1.0) } else { 0.0 } };
+                    let y = self.high(q)? + lift + up;
+                    Some(self.corner(q, y, [0.0, 1.0, 0.0], [o, s, 9.0, 9.0], [1e4, 0.37, 1.0, 1.0], [WALK, 0, 0, 0]))
+                }).collect();
+                if let (Some(a), Some(b)) = (&was, &row) { for c in 0..across { self.quad([a[c], a[c + 1], b[c], b[c + 1]]) } }
+                was = row.filter(|_| self.mine(p));
             }
         }
     }

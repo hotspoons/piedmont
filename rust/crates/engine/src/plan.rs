@@ -293,7 +293,13 @@ pub struct Fronts { sides: Vec<Fore>, town: bool }
 /// how a place lies before a house: m to its wall, whether it is paved, and the way that wall runs
 #[derive(Clone, Copy, Debug)]
 pub struct Before { pub wall: f64, pub paved: bool, pub run: P }
+/// what is between numbers that stand in the middle of as many equal parts of a side
+fn between(all: &[f64], part: f64) -> f64 { let at = part * all.len() as f64 - 0.5; let k = (at.max(0.0) as usize).min(all.len() - 1); let next = all[(k + 1).min(all.len() - 1)]; all[k] + (next - all[k]) * (at - k as f64).clamp(0.0, 1.0) }
 impl Fronts {
+    /// is it a town's, where the ground itself is paved as well, round the corners and up to the next house
+    pub fn town(&self) -> bool { self.town }
+    /// How far out of a side its pavement goes, at a part of its length; none: it has none.
+    pub fn out(&self, side: usize, part: f64) -> Option<f64> { match &self.sides[side] { Fore::Paved(out) => Some(between(out, part)), _ => None } }
     /// `ring`: the house's; `kerb`: m from there to the nearest
     pub fn at(&self, ring: &[P], x: f64, z: f64, kerb: f64) -> Before {
         // (2 it is paved, 1 a lawn, 0 beside the house)
@@ -308,7 +314,7 @@ impl Fronts {
             if d > wall + 0.01 { continue }
             // (a corner is as near to one side as to the other)
             let what = match side {
-                Fore::Paved(out) => { let at = on / l * out.len() as f64 - 0.5; let k = (at.max(0.0) as usize).min(out.len() - 1); let next = out[(k + 1).min(out.len() - 1)]; if (along - on).abs() <= PAST && d <= out[k] + (next - out[k]) * (at - k as f64).clamp(0.0, 1.0) + UNDER { 2 } else { 0 } }
+                Fore::Paved(out) => { if (along - on).abs() <= PAST && d <= between(out, on / l) + UNDER { 2 } else { 0 } }
                 Fore::Lawn => 1,
                 Fore::Aside => 0,
             };

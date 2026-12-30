@@ -5,14 +5,12 @@
 @group(1) @binding(1) var cover_map: texture_2d<f32>;
 /// how much of a place is paved from the kerb to the houses
 fn towned(m: vec4f) -> f32 { return (1.0 - smoothstep(0.08, 0.17, m.b)) * smoothstep(0.05, 0.2, m.a); }
-/// Is any of the four dots round a place a field? `b`: their third number. Halfway from a pavement to a lawn there is the same number, and no field.
-fn sown(b: vec4f) -> f32 { let is = step(vec4f(0.15), b) * step(b, vec4f(0.22)); return max(max(is.x, is.y), max(is.z, is.w)); }
-/// how much of a place is a field between its rows; `field`: `sown` there
-fn tilled(m: vec4f, field: f32) -> f32 { return field * (1.0 - smoothstep(0.195, 0.24, m.b)) * smoothstep(0.1, 0.17, m.b) * smoothstep(0.05, 0.2, m.a); }
+/// how much of a place is a field between its rows
+fn tilled(m: vec4f) -> f32 { return (1.0 - smoothstep(0.195, 0.24, m.b)) * smoothstep(0.1, 0.17, m.b) * smoothstep(0.05, 0.2, m.a); }
 /// how the slabs lie there, in radians from east: the last bits of red and green have it, as so many parts of a right angle
 fn turned_of(m: vec4f) -> f32 { let r = u32(m.r * 255.0 + 0.5); let g = u32(m.g * 255.0 + 0.5); return f32((r & 15u) * 8u + (g & 7u)) / 128.0 * 1.5707963; }
 /// Reads that second number, where the tile is fine enough to have one, and puts in its place how much may be grass; and how tall it is, from 0.
-fn cared(m: vec4f, at: vec2f, field: f32) -> vec4f { kept = mix(anyhow(at), m.g, smoothstep(0.05, 0.2, m.a)); return vec4f(m.r, (1.0 - towned(m)) * (1.0 - 0.98 * tilled(m, field)), clamp((m.b - 0.25) / 0.75, 0.0, 1.0), m.a); }
+fn cared(m: vec4f, at: vec2f) -> vec4f { kept = mix(anyhow(at), m.g, smoothstep(0.05, 0.2, m.a)); return vec4f(m.r, (1.0 - towned(m)) * (1.0 - 0.98 * tilled(m)), clamp((m.b - 0.25) / 0.75, 0.0, 1.0), m.a); }
 /// how high the sea stands there: the ground falls away with the earth, and so does it
 fn tide_at(p: vec2f) -> f32 { return frame.tide.x - dot(p, p) / 12742000.0; }
 /// How high the ground lies over the still water beside it, m, 1 and more where there is none: over the sea, or over a pond, which its corners were told (view/src/water.rs `shores`). `told`: that number

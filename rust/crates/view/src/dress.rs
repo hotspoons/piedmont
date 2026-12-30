@@ -304,7 +304,7 @@ async fn cover(t: &Tile, town: &Town, kept: &crate::kept::Map) -> Option<Vec<Lev
     let mut near: Vec<usize> = vec![];
     for (i, b) in plan.buildings.iter().enumerate() { if i % 64 == 63 { breath().await } if (0..2).all(|k| !span(b, k).is_empty()) { near.push(i) } }
     let mut urban = dense.iter().any(|d| *d >= PAVED[2]);
-    for i in &near { if plan.fronts(*i).is_some() { urban = true } breath().await }
+    for i in &near { if plan.fronts(*i).is_some_and(|f| f.town()) { urban = true } breath().await }
     let (mut kerb, mut wall) = if urban { (vec![(99f32, 0u8); ALL], vec![(99f32, false); ALL]) } else { (vec![], vec![]) };
     let turned = |d: [f64; 2]| (d[1].atan2(d[0]).rem_euclid(std::f64::consts::FRAC_PI_2) / std::f64::consts::FRAC_PI_2 * 128.0) as u8 & 127;
     for r in plan.roads.iter() {
@@ -328,8 +328,10 @@ async fn cover(t: &Tile, town: &Town, kept: &crate::kept::Map) -> Option<Vec<Lev
         breath().await;
     }
     // (first those that have something paved before them, and then the rest, which can only take a dot from them)
-    near.sort_by_key(|i| plan.fronts(*i).is_none());
-    if urban { for (b, fronts) in near.iter().map(|i| (&plan.buildings[*i], plan.fronts(*i))) {
+    // (these dots are some metres wide: outside a town a pavement is laid and not painted, `Streets::front`)
+    let fronts = |i: usize| plan.fronts(i).filter(|f| f.town());
+    near.sort_by_key(|i| fronts(*i).is_none());
+    if urban { for (b, fronts) in near.iter().map(|i| (&plan.buildings[*i], fronts(*i))) {
         let (xs, ys) = (span(b, 0), span(b, 1));
         for y in ys { for x in xs.clone() {
             let i = y * N as usize + x;
@@ -590,25 +592,33 @@ mod timing {
         let wet = Arc::new(Wet::read(&m["water"]));
         (t, Arc::new(Town::new(Arc::new(Plan::join(&[part], [-500.0; 2], [500.0; 2]).await))), wet)
     }
-    /// The picture of the ground and whoever asks the plan mean the same places, and a row of shops has its pavement.
+    /// Before a shop there is pavement wherever the plan says so, laid from its wall to the kerb, and none on the asphalt.
     #[test]
-    fn the_ground_is_paved_where_the_plan_says() {
-        let (all, odd) = Work::new(None, move |_| async move {
+    fn a_pavement_is_laid_where_the_plan_says() {
+        let (all, bare, over) = Work::new(None, move |_| async move {
             // (every third house sells something)
             let (t, town, _) = town_with(|m| for b in m["buildings"].as_array_mut().unwrap().iter_mut().step_by(3) { b["tags"]["building"] = "retail".into() }).await;
             let kept = crate::kept::Map::of(&t, &town).await;
-            let c = cover(&t, &town, &kept).await.unwrap();
-            let n = c[0].size[0];
-            let (mut all, mut odd) = (0, 0);
-            for i in 0..n * n {
-                let p = t.spot((f64::from(i % n) + 0.5) / f64::from(n), (f64::from(i / n) + 0.5) / f64::from(n));
-                let (a, b) = (c[0].rgba[i as usize * 4 + 2] == 0, town.plan.floored(p[0], p[1]));
-                all += usize::from(a); odd += usize::from(a != b);
-            }
-            (all, odd)
+            let s = Streets::new(&t, &town, &kept).all().await;
+            let on = |x: f64, z: f64, walk: bool| s.idx.chunks_exact(3).any(|i| {
+                let c = [0, 1, 2].map(|k| s.ways[i[k] as usize]);
+                if (c[0].kind[0] == crate::street::WALK) != walk { return false }
+                let p = c.map(|c| [f64::from(c.at[0]), f64::from(c.at[2])]);
+                let side = [0, 1, 2].map(|k| { let (a, b) = (p[k], p[(k + 1) % 3]); (b[0] - a[0]) * (z - a[1]) - (b[1] - a[1]) * (x - a[0]) });
+                side.iter().all(|v| *v >= -1e-6) || side.iter().all(|v| *v <= 1e-6)
+            });
+            let (mut all, mut bare, mut over) = (0, 0, 0);
+            for i in 0..90 { for k in 0..110 {
+                let p = t.spot((f64::from(i) + 0.5) / 90.0, (f64::from(k) + 0.5) / 110.0);
+                if town.plan.inside(p[0], p[1], 0.0) { continue }
+                let road = town.plan.roads.edge_in(p[0], p[1], 1.0, |_| true).map_or(1.0, |h| h.d);
+                if town.plan.floored(p[0], p[1]) && road > 0.3 { all += 1; bare += usize::from(!on(p[0], p[1], true) && !on(p[0], p[1], false)) }
+                if road < -0.3 { over += usize::from(on(p[0], p[1], true)) }
+            } }
+            (all, bare, over)
         }).make(Ok(vec![])).finish();
-        println!("{all} dots are paved, {odd} not as the plan has it");
-        assert!(all > 200 && odd * 50 < all, "{all} {odd}");
+        println!("{all} places are paved, {bare} of them bare; {over} on the asphalt");
+        assert!(all > 100 && bare * 50 < all && over == 0, "{all} {bare} {over}");
     }
     /// How much work each kind of thing on a tile is, in what is looked at for it (`files::looked`), and how much of that at
     /// most between two breaths. Work and not time, so that a busy machine changes nothing. Where this fails, look first
@@ -617,7 +627,7 @@ mod timing {
     #[test]
     fn a_tile_is_no_more_work_than_it_was() {
         const MOST: f64 = 9_000.0;
-        const WAS: &[(&str, f64)] = &[("car parks", 2_432.0), ("corners", 2_223.0), ("cover", 2_608.0), ("drives", 15_052.0), ("ground", 9.0), ("houses", 36_258.0), ("lamps", 3_973.0), ("lanes", 6_846.0), ("litter", 206_170.0), ("parked cars", 4_025.0), ("photograph", 0.0), ("props", 169.0), ("roads", 327_876.0), ("rows of bays", 13_493.0), ("streams", 118_968.0), ("streets", 18_959.0), ("trails", 2_661.0), ("trees", 42_576.0), ("undergrowth", 149_491.0), ("upkeep", 115_611.0), ("upkeep of the streets", 12.0), ("walks", 167_682.0), ("water", 628.0)];
+        const WAS: &[(&str, f64)] = &[("car parks", 2_432.0), ("corners", 2_223.0), ("cover", 2_608.0), ("drives", 15_052.0), ("fronts", 0.0), ("ground", 9.0), ("houses", 36_258.0), ("lamps", 3_973.0), ("lanes", 6_846.0), ("litter", 206_170.0), ("parked cars", 4_025.0), ("photograph", 0.0), ("props", 169.0), ("roads", 327_876.0), ("rows of bays", 13_493.0), ("streams", 118_968.0), ("streets", 18_959.0), ("trails", 2_661.0), ("trees", 42_576.0), ("undergrowth", 149_491.0), ("upkeep", 115_611.0), ("upkeep of the streets", 12.0), ("walks", 167_682.0), ("water", 628.0)];
         let run = || {
             Work::new(None, move |_| async move {
                 let (t, town, wet) = town().await;

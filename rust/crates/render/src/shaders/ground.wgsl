@@ -42,7 +42,7 @@ fn shore(p: vec3f, n: vec3f, px: f32, told: f32, floor_: vec3f) -> vec3f {
   let dx = dpdx(w); let dy = dpdy(w); let px = max(length(dx), length(dy));
   let shot = bright(textureSample(photo, held, v.uv).rgb);
   let low = bright(textureSampleBias(photo, held, v.uv, 2.5).rgb);
-  let cover_ = textureSample(cover_map, held, v.uv); let field = sown(textureGather(2, cover_map, held, v.uv)); let m = paved(cared(cover_, w, field), low);
+  let cover_ = textureSample(cover_map, held, v.uv); let m = paved(cared(cover_, w), low);
   let about = textureSampleBias(cover_map, held, v.uv, 3.0).r;
   let wide = textureSample(litter_map, repeated, TURN * w * 0.115 + 0.31).rgb;
   let far = distance(frame.eye.xyz, p);
@@ -73,7 +73,7 @@ fn shore(p: vec3f, n: vec3f, px: f32, told: f32, floor_: vec3f) -> vec3f {
     c = mix(c, mix(vec3f(0.088, 0.064, 0.042), vec3f(0.17, 0.13, 0.088), noise(w * 2.3 + 8.0) * 0.6 + 0.4 * fine) * (0.8 + 0.4 * fine), s.earth * near * 0.92);
   }
   // a field between its rows: clods, what the last harvest left, and it is paler where it has dried
-  let till = tilled(cover_, field) * near;
+  let till = tilled(cover_) * near;
   if (till > 0.0) {
     let sharp = 1.0 - smoothstep(0.015, 0.06, px);
     let clod = mix(0.5, noise(w * 9.0) * 0.55 + noise(w * 23.0) * 0.45, sharp);
