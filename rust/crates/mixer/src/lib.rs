@@ -131,9 +131,10 @@ struct Roar { body: Low, deep: Low, loud: [Eased; 2], dice: u32, on: bool, /** w
 #[derive(Clone, Copy, Default)]
 struct Mark { rel: [f32; 3], behind: f32 }
 /// what was heard a block ago: samples since it was made, and how loud the two noises were on each side; none: nothing had come yet
-type Heard = Option<(f32, [f32; 4])>;
-/// blocks that are kept: 4 s at 48 000 a second, which is 1400 m
-const KEPT: usize = 1536;
+type Heard = Option<(f64, [f32; 4])>;
+/// blocks of it that are kept: 12 s, the way from 4 km off. (One that comes at 230 m/s and is heard at 600 m was 1800 m off
+/// then; with 4 s it came out of nothing at 450 m.)
+const KEPT: usize = 4500;
 /// m/s
 const SOUND: f32 = 343.0;
 /// m from the nozzles that a jet is at its full loudness within: the camera that follows it is there
@@ -319,16 +320,16 @@ impl Mixer {
         // What comes in now is the last that had the time to. Of one that is faster than its sound nothing has, until it is past.
         let (all, long) = (r.made.min(KEPT - 2), BLOCK as f32);
         let mut now: Heard = None;
-        let mut after: Option<f32> = None;
+        let mut after: Option<f64> = None;
         let mut mark = Mark::default();
         for i in 0..all {
             let m = r.marks[(r.made - 1 - i) % KEPT];
             // how much too early it would be here, in samples
-            let late = dot(m.rel, m.rel).sqrt() / SOUND * self.rate - i as f32 * long;
+            let late = f64::from(dot(m.rel, m.rel)).sqrt() / f64::from(SOUND) * f64::from(self.rate) - (i * BLOCK) as f64;
             if late <= 0.0 {
                 // (between this block and the one after it)
                 let t = after.map_or(0.0, |l| l / (l - late));
-                let lag = after.map_or(0.0, |_| (i as f32 - 1.0 + t) * long);
+                let lag = after.map_or(0.0, |_| (i as f64 - 1.0 + t) * BLOCK as f64);
                 mark = m;
                 now = Some((lag, [0.0; 4]));
                 break
@@ -336,8 +337,10 @@ impl Mixer {
             after = Some(late);
         }
         if let Some((lag, sides)) = &mut now {
-            let d = dot(mark.rel, mark.rel).sqrt();
-            let end = (((KEPT - 2) as f32 * long - *lag) / (0.5 * self.rate)).clamp(0.0, 1.0);
+            // (as loud as from where it is seen: from where it was when this was made, one that comes would be half as loud again
+            // as far off, and one that goes twice as loud, and nothing would be heard of it until it is there)
+            let d = dot(rel, rel).sqrt();
+            let end = ((((KEPT - 2) * BLOCK) as f64 - *lag) as f32 / (0.5 * self.rate)).clamp(0.0, 1.0);
             let far = away(d, ROAR_NEAR, ROAR_FALLS) * end * (1.0 - cabin.1);
             let from = [0, 1, 2].map(|i| self.ear.now[0][i] + mark.rel[i]);
             let [l, _, g, _] = pan(self.ear.side(from), false).map(|v| v * std::f32::consts::SQRT_2);
@@ -349,17 +352,17 @@ impl Mixer {
         let cut = 1.0 - (-2.0 * PI * THIN[0] * (THIN[1] / THIN[0]).powf(mark.behind) / self.rate).exp();
         let (was, silent) = (r.heard, |h: Heard| h.map(|h| (h.0, [0.0; 4])));
         // The same way as a block ago, a little longer or shorter; or another one altogether, and the two fade into each other.
-        let near = was.zip(now).is_some_and(|(w, n)| (n.0 - w.0).abs() < long * 0.9);
+        let near = was.zip(now).is_some_and(|(w, n)| (n.0 - w.0).abs() < BLOCK as f64 * 0.9);
         let ways = if near { [was.zip(now), None] } else { [was.zip(silent(was)), silent(now).zip(now)] };
         let mut heard = NONE;
-        let size = (KEPT * BLOCK) as f32;
+        let size = (KEPT * BLOCK) as f64;
         for (x, y) in ways.into_iter().flatten() {
             for i in 0..BLOCK {
                 let s = i as f32 / long;
                 // (a way that ends or begins here is as long as it is)
-                let at = ((r.made - 1) % KEPT * BLOCK + i) as f32 - (x.0 + (y.0 - x.0) * (s + 1.0 / long)).max(0.0);
+                let at = ((r.made - 1) % KEPT * BLOCK + i) as f64 - (x.0 + (y.0 - x.0) * f64::from(s + 1.0 / long)).max(0.0);
                 let at = if at < 0.0 { at + size } else { at };
-                let (j, t) = (at as usize, at.fract());
+                let (j, t) = (at as usize, at.fract() as f32);
                 let read = |v: &[f32]| { let (p, q) = (v[j % v.len()], v[(j + 1) % v.len()]); p + (q - p) * t };
                 let (hiss, rumble) = (read(&r.past[0]), read(&r.past[1]));
                 let g = |k: usize| x.1[k] + (y.1[k] - x.1[k]) * s;

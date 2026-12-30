@@ -36,12 +36,12 @@ fn a_seat_is_quieter_than_without_and_the_burner_is_heard_in_both() {
 
 #[test]
 fn one_that_passes_is_heard_after_it_has_gone_by() {
-    // it comes from 1200 m off, 150 m up (`place` puts it 220 m over what is asked), and goes by 100 m to the side of whoever stands there
-    let (mut g, mut t) = jet([-1200.0, -70.0, 0.0], 170.0);
+    // it comes from 2400 m off (what it makes there needs 7 s to get here, and until then there is nothing of it), 150 m up (`place` puts it 220 m over what is asked), and goes by 100 m to the side of whoever stands there
+    let (mut g, mut t) = jet([-2400.0, -70.0, 0.0], 170.0);
     g.world.input.press("KeyW");
     let ear = [0.0, 1.7, 100.0];
     let (mut nearest, mut each) = ((f64::INFINITY, 0.0), vec![]);
-    for i in 1..=720 {
+    for i in 1..=1200 {
         g.frame(DT);
         // (only the ears are down there: the camera is given back, for whoever flies steers by it)
         let was = (g.world.camera.eye, g.world.camera.at, g.world.camera.up);
@@ -58,9 +58,9 @@ fn one_that_passes_is_heard_after_it_has_gone_by() {
     for e in each.iter().step_by(5) { println!("{:5.2} s  {:6.1} dB  {:5.0} m", e.0, e.1, e.2) }
     let most = each.iter().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
     println!("nearest at {:.2} s, {:.0} m; loudest at {:.2} s, {:.1} dB", nearest.1, nearest.0, most.0, most.1);
-    assert!(nearest.1 > 2.0 && nearest.1 < 8.0 && most.0 > nearest.1 + 0.25 && most.0 < nearest.1 + 2.0);
+    assert!(nearest.1 > 2.0 && nearest.1 < 16.0 && most.0 > nearest.1 + 0.25 && most.0 < nearest.1 + 2.0);
     // as far off, it is louder going than coming
     let at = |d: f64, gone: bool| each.iter().filter(|e| (e.0 > nearest.1) == gone).min_by(|a, b| (a.2 - d).abs().total_cmp(&(b.2 - d).abs())).unwrap().1;
     println!("600 m off: {:.1} dB coming, {:.1} dB going", at(600.0, false), at(600.0, true));
-    assert!(at(600.0, true) > at(600.0, false) + 6.0);
+    assert!((7.0..13.0).contains(&(at(600.0, true) - at(600.0, false))));
 }
