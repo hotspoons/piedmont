@@ -12,7 +12,7 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) 
   @location(3) bed: f32, @location(4) @interpolate(flat, first) kind: f32 }
 @vertex fn vertex(@location(0) p: vec3f, @location(1) n: vec4f, @location(2) uv: vec2f) -> V {
   let bed = u32(round(max(-n.w, 0.0) * 32767.0));
-  return V(frame.clip * vec4f(p, 1), p, vec4f(n.xyz, max(n.w, 0.0)), uv, f32(bed % 8191u) / 8190.0, f32(bed / 8191u));
+  return V(frame.clip * vec4f(p, 1), p, vec4f(n.xyz, max(n.w, 0.0)), uv, f32(bed % 1023u) / 1022.0, f32(bed / 1023u));
 }
 
 /// Open water past the map is painted one blue, bluer than any ground (bake/piedmont_bake/outer.py SEA): how much of a dot is that.
@@ -24,7 +24,9 @@ fn shore_soil(p: vec3f, n: vec3f, px: f32, above: f32) -> vec3f {
   let w = p.xz; let dry = smoothstep(-0.03, 0.08, above);
   let clay = smoothstep(0.45, 0.75, noise(w * 0.13 + 61.0) * 0.6 + noise(w * 0.7 + 17.0) * 0.4);
   let sand = smoothstep(0.56, 0.7, noise(w * 0.17 + 23.0) * 0.6 + noise(w * 0.9 + 35.0) * 0.4);
-  let mud = stream_bed(p, n, px, 0.6, 0.0) * mix(vec3f(1.12, 0.98, 0.84), vec3f(1.4, 1.03, 0.74), clay * dry);
+  // (where the region has its own rust in it, it needs no more)
+  let more = 1.0 - min(1.0, 2.0 * frame.beds[2].a);
+  let mud = stream_bed(p, n, px, 0.6, 0.0) * mix(vec3f(1.0), mix(vec3f(1.12, 0.98, 0.84), vec3f(1.4, 1.03, 0.74), clay * dry), more);
   return mix(mud, stream_bed(p, n, px, 0.6, 1.0) * vec3f(0.74, 0.7, 0.6), 0.6 * sand * dry);
 }
 /// The mud of a shore, with what the water left on it. `told`: how high it lies over its pond, as its corners have it; `floor_`: the litter that lies there
@@ -94,9 +96,13 @@ fn shore(p: vec3f, n: vec3f, px: f32, told: f32, floor_: vec3f) -> vec3f {
     soil = mix(soil, litter * vec3f(1.9, 1.75, 1.3), 0.45 * smoothstep(0.52, 0.72, noise(w * 1.9 + 4.0) * 0.6 + noise(w * 7.0) * 0.4) * sharp);
     c = mix(c, soil, till);
   }
-  var floor_ = vec3f(0.05, 0.04, 0.03); if (s.litter * s.known > 0.004 || bank.mud > 0.0) { floor_ = wood_floor(w, dx, dy, wide, patch_, px); }
+  var floor_ = vec3f(0.05, 0.04, 0.03); if (s.litter * s.known > 0.004 || bank.mud > 0.0 || v.bed > 0.004) { floor_ = wood_floor(w, dx, dy, wide, patch_, px); }
   c = mix(c, floor_, min(1.0, s.litter) * s.known);
-  if (v.bed > 0.004) { c = mix(c, stream_bed(p, n, px, v.bed, v.kind), smoothstep(0.15, 0.6, v.bed + 0.25 * (noise(w * 1.7) - 0.5))); }
+  if (v.bed > 0.004) {
+    // (what falls from the trees lies on the bank too, here and there, down to where the water takes it)
+    let lies = smoothstep(0.47, 0.56, noise(w * 0.45 + 88.0) * 0.35 + noise(w * 1.9 + 12.0) * 0.35 + noise(w * 7.0 + 5.0) * 0.3) * (1.0 - smoothstep(0.75, 0.97, v.bed)) * mix(0.4, 0.9, min(1.0, s.litter)) * s.known;
+    c = mix(c, mix(stream_bed(p, n, px, v.bed, v.kind), floor_, lies), smoothstep(0.15, 0.6, v.bed + 0.25 * (noise(w * 1.7) - 0.5)));
+  }
   // the shore of the sea and of ponds: mud and stones under it, and dark as far up as it laps
   if (bank.mud > 0.0) {
     // (from some way off one sees the reeds and not what they stand in)
