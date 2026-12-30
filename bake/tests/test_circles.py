@@ -26,6 +26,13 @@ class Circles(unittest.TestCase):
         # a chain's own second way at the node does not make it a junction
         assert not network._links([way(4, [20, 40]), way(5, [40, 21])], {20: 2, 40: 2, 21: 1})
 
+    def test_a_short_street_with_a_name_is_a_street(self):
+        court, uses = [way(1, [10, 11], name="Made Up Court")], {10: 2, 11: 1}
+        assert network._street(court, uses, 35.0)
+        assert not network._street(court, uses, 12.0)  # a turning head
+        assert not network._street([way(1, [10, 11])], uses, 35.0)  # a driveway somebody called a street
+        assert not network._street(court, {10: 1, 11: 1}, 35.0)  # it comes off nothing
+
     def test_a_ring_comes_out_round_closed_and_as_big_as_it_was_drawn(self):
         a = np.linspace(0, 2 * math.pi, 9)
         raw, sm = network.smooth_ring(LineString(np.column_stack([100 + 10 * np.cos(a), 50 + 10 * np.sin(a)])))
