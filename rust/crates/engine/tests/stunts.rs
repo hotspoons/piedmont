@@ -193,3 +193,26 @@ fn hills() {
         println!("  {v} {what} {fast:.0} m/s: {} touched {:3}, damage {:.2}; {:.1} m high at {:.1}, up again {:.2}, out at {:.1}, lost up {:.1} and in all {:.1} J/kg of {:.0}", if d.through { "over," } else { "NOT OVER," }, d.touched, d.damage, d.high, d.top, d.bounce, d.end, d.lost_up, d.lost, fast * fast / 2.0);
     } } }
 }
+
+/// How far a car goes from so fast with the brake down, on the ground or on a stunt.
+fn stop_on(stunt: bool, fast: f64) -> f64 {
+    let mut g = Game::bare();
+    let w = &mut g.world;
+    w.physics.fixed([1000.0, 0.0, -500.0], Physics::describe(ColliderBuilder::heightfield(Array2::repeat(65, 65, 0.0), Vector::new(2400.0, 1.0, 1200.0)), Layer::Terrain, false));
+    w.enter("everyday-car", None).unwrap();
+    if stunt { assert!(w.set_stunts(&json!({ "fixtures": (0..5).map(|i| piece(&format!("s{i}"), "straight", 1000.0 + 40.0 * f64::from(i), 500.0)).collect::<Vec<_>>() })).is_empty()) }
+    w.place(990.0, -500.0, 0.0);
+    for _ in 0..90 { g.frame(1.0 / 60.0); }
+    let w = &mut g.world;
+    w.car.as_ref().unwrap().shove(&mut w.physics, [fast, 0.0, 0.0], [0.0; 3]);
+    let from = w.here()[0];
+    w.hands = Some(Controls { brake: 1.0, ..Controls::default() });
+    for _ in 0..600 { g.frame(1.0 / 60.0); if g.world.car.as_ref().unwrap().state.speed < 0.6 { break } }
+    g.world.here()[0] - from
+}
+#[test]
+fn a_car_brakes_on_a_stunt_as_it_does_on_the_road() {
+    let (road, stunt) = (stop_on(false, 25.0), stop_on(true, 25.0));
+    println!("from 25 m/s: {road:.1} m on the road and {stunt:.1} m on a stunt");
+    assert!(road > 15.0 && road < 60.0 && (stunt / road - 1.0).abs() < 0.05, "{road} m on the road, {stunt} m on a stunt");
+}

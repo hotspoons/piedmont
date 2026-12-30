@@ -94,6 +94,9 @@ impl Physics {
     }
     pub fn remove(&mut self, body: RigidBodyHandle) { self.bodies.remove(body, &mut self.islands, &mut self.colliders, &mut self.impulse_joints, &mut self.multibody_joints, &mut self.soft, true); }
     pub fn fixed(&mut self, at: [f64; 3], collider: ColliderBuilder) -> RigidBodyHandle {
+        // A mesh is not closed, and what Rapier takes for its weight may be a few grams. The wheels ask for that weight before they
+        // brake, and on a stunt or a bridge neither the brake nor the rolling of the tyres did anything. Without one it is as firm as the ground.
+        let collider = if collider.shape.as_trimesh().is_some() { collider.density(0.0) } else { collider };
         let b = self.bodies.insert(RigidBodyBuilder::fixed().translation(Vector::new(at[0] as f32, at[1] as f32, at[2] as f32)));
         let c = self.colliders.insert_with_parent(collider, b, &mut self.bodies);
         self.show(c);
