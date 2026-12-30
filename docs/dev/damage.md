@@ -75,7 +75,7 @@ The edges fit, because `sunk` is 0 there and the cuts lie on the old lines. This
 ## 4. Turned off, and repaired
 
 - **Settings:** "Craters", "Buildings break", "Trees stay down", each on or off. Off means: nothing new is kept and nothing of it is shown; weapons still push, throw and burn. On again, the list is there as before.
-- **Repair:** `World::mend(place, radius)`, or everything. It empties the lists, and whatever they touched is asked for again by the usual way, nearest first. A row in the pause menu, "Repair the world", calls it for everything. A new game, "start again" and a level's start call it. **There is no such reset today:** felled trees stay felled until the map is opened anew.
+- **Repair:** `World::mend(place, radius)`, or everything. It empties the lists, and whatever they touched is asked for again by the usual way, nearest first. A row in the pause menu, "Repair the world", calls it for everything. A new game, "start again" and a level's start call it (`open_level`, `play_level`); one that cannot begin, and going back to no game, leave everything as it lies.
 - R, which puts a car on its wheels, repairs the car and not the world.
 
 ## 5. What games can replace
