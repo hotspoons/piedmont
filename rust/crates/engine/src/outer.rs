@@ -148,6 +148,8 @@ impl Outer {
         let roots = tiles.keys().filter(|(z, x, y)| *z == 0 || !tiles.contains_key(&(z - 1, x / 2, y / 2))).copied().collect();
         Outer { tiles, roots, finest, split: BTreeSet::new(), at: None }
     }
+    /// Somebody new asks, who has nothing yet: what was said to whoever asked before does not count.
+    pub fn forget(&mut self) { self.at = None; self.split.clear() }
     /// All that is wanted from a place (metres east and south, and how high over the ground), what matters most first; none: it is what it was.
     pub fn wanted(&mut self, at: [f64; 3]) -> Option<Vec<Id>> {
         if self.at.is_some_and(|a| (0..3).all(|i| (a[i] - at[i]).abs() < 60.0)) { return None }
@@ -256,6 +258,9 @@ mod tests {
         let all = o.wanted([0.0; 3]).unwrap();
         assert_eq!(all.len(), 5);
         assert!(o.wanted([10.0; 3]).is_none());
+        // (another scene of the same map, where nobody has moved)
+        o.forget();
+        assert_eq!(o.wanted([0.0; 3]).unwrap(), all);
         let none = BTreeSet::new();
         let top = (12, 1000, 1500);
         assert_eq!(o.shown(|_| false, &none, true), []);
