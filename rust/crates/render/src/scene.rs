@@ -21,7 +21,9 @@ fn lies(kept: f32, menu: f32, shows: f32) -> f32 {
 pub(crate) const LOW: f32 = 260.0;
 /// a tile of the far ground
 #[derive(Clone)]
-struct Land { weight: u64, round: ([f32; 3], f32), ground: wgpu::Buffer, own: wgpu::BindGroup, /** where its posts are, for the walls round what is left out of it */ posts: Arc<Vec<[f32; 3]>>, /** m: how deep a wall hangs */ deep: f32 }
+struct Land { weight: u64, round: ([f32; 3], f32), ground: wgpu::Buffer, own: wgpu::BindGroup, /** where its posts are, for the walls round what is left out of it */ posts: Arc<Vec<[f32; 3]>>, /** m: how deep a wall hangs */ deep: f32, /** the trees that stand on each quarter until finer ground brings its own; none: nobody looked for any */ trees: Option<Arc<[Wood; 4]>> }
+/// here too: only near by is each looked at
+type Wood = (Vec<Tree>, Option<(wgpu::Buffer, u32)>);
 /// A tile of which something is left out: what, its own triangles, and the walls round that
 #[derive(Clone)]
 struct Hollow { quarters: [bool; 4], cut: Vec<(u32, u32, u32)>, idx: wgpu::Buffer, n: u32, walls: wgpu::Buffer, m: u32 }
@@ -241,7 +243,7 @@ impl Scene {
         out
     }
     /// a tile of the far ground, its corners in the order of `far_idx`; it is drawn when `show_far` says so
-    pub fn put_far(&mut self, g: &Gpu, key: (u32, u32, u32), ground: &[Corner], p: &Photo) {
+    pub fn put_far(&mut self, g: &Gpu, key: (u32, u32, u32), ground: &[Corner], p: &Photo, trees: Option<&[Vec<Tree>; 4]>) {
         let d = &g.device;
         let buffer = |b: &[u8], usage| { let to = d.create_buffer(&wgpu::BufferDescriptor { label: Some("far"), size: b.len() as u64, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); g.queue.write_buffer(&to, 0, b); to };
         self.lands.idx.get_or_insert_with(|| { let i = far_idx(); (buffer(bytes(&i), wgpu::BufferUsages::INDEX), i.len() as u32 / 4) });
@@ -251,10 +253,14 @@ impl Scene {
         let (photo, cover) = (photo(d, &g.queue, Some(p)), levels(d, &g.queue, "cover", &[], wgpu::TextureFormat::Rgba8Unorm, [0; 4]));
         let own = d.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.own, entries: &[view(0, &photo), view(1, &cover)] });
         if let Some(t) = &mut self.tracer { t.put_far(g, key, ground, &photo, &cover) }
-        self.lands.all.insert(key, Land { weight: weight(&p.levels) + bytes(ground).len() as u64, round: ([0, 1, 2].map(|i| (lo[i] + hi[i]) / 2.0), (0..3).map(|i| (hi[i] - lo[i]).powi(2)).sum::<f32>().sqrt() / 2.0), ground: buffer(bytes(ground), wgpu::BufferUsages::VERTEX), own, posts: Arc::new(ground[..POSTS].iter().map(|c| c.at).collect()), deep: ground.get(POSTS).map_or(5.0, |c| ground[0].at[1] - c.at[1]) });
+        self.lands.all.insert(key, Land { weight: weight(&p.levels) + bytes(ground).len() as u64 + trees.map_or(0, |t| t.iter().map(|t| std::mem::size_of_val(&t[..]) as u64).sum()), trees: trees.map(|t| Arc::new([0, 1, 2, 3].map(|i| (t[i].clone(), (!t[i].is_empty()).then(|| (buffer(bytes(&t[i]), wgpu::BufferUsages::VERTEX), t[i].len() as u32)))))), round: ([0, 1, 2].map(|i| (lo[i] + hi[i]) / 2.0), (0..3).map(|i| (hi[i] - lo[i]).powi(2)).sum::<f32>().sqrt() / 2.0), ground: buffer(bytes(ground), wgpu::BufferUsages::VERTEX), own, posts: Arc::new(ground[..POSTS].iter().map(|c| c.at).collect()), deep: ground.get(POSTS).map_or(5.0, |c| ground[0].at[1] - c.at[1]) });
         self.lands.hollow.remove(&key);
         self.hollow(g);
     }
+    /// the trees that stand on the far ground that is drawn, and the ball round all of that tile
+    fn wood(lands: &Lands) -> impl Iterator<Item = (([f32; 3], f32), &Wood)> { lands.shown.iter().filter_map(|(k, q, _)| { let l = lands.all.get(k)?; Some((l.round, q, l.trees.as_ref()?)) }).flat_map(|(r, q, t)| t.iter().zip(q).filter(|t| *t.1).map(move |t| (r, t.0))) }
+    /// does a tile of the far ground have its trees with it?
+    pub fn wooded(&self, key: (u32, u32, u32)) -> bool { self.lands.all.get(&key).is_some_and(|l| l.trees.is_some()) }
     /// what has something left out of it gets triangles of its own
     fn hollow(&mut self, g: &Gpu) {
         let Lands { all, shown, hollow, .. } = &mut self.lands;
@@ -332,7 +338,7 @@ impl Scene {
         self.rects.fill(g, s.rects);
         let rooms = self.room_lamps();
         let at_blocks = self.blocks.fill(g, s.blocks);
-        if let Some(w) = &mut self.grove { (w.swap, w.low) = (self.far.trees as f32, self.far.low as f32); let thick = LOW * (4.0 * w.low).min(1.0); let within = w.within(&s.eye, size[1]); w.aim(g, &s.eye, size[1], &open, &self.shade, s.sky.light.lamp, s.seconds, self.pieces.values().filter_map(|t| t.trees.as_ref().map(|w| (t.round, &w.0))).filter(|t| near(&s.eye, t.0) < within).map(|t| &t.1[..]).chain([&self.fallen[..]]).chain(self.pieces.values().filter(|t| near(&s.eye, t.round) < within.min(thick)).filter_map(|t| t.low.as_ref()).flat_map(|w| w.0.chunks(HEAP).zip(w.1.iter())).filter(|(_, b)| near(&s.eye, **b) < within.min(thick)).map(|t| t.0))) }
+        if let Some(w) = &mut self.grove { (w.swap, w.low) = (self.far.trees as f32, self.far.low as f32); let thick = LOW * (4.0 * w.low).min(1.0); let within = w.within(&s.eye, size[1]); w.aim(g, &s.eye, size[1], &open, &self.shade, s.sky.light.lamp, s.seconds, self.pieces.values().filter_map(|t| t.trees.as_ref().map(|w| (t.round, &w.0))).filter(|t| near(&s.eye, t.0) < within).map(|t| &t.1[..]).chain(Self::wood(&self.lands).filter(|t| near(&s.eye, t.0) < within).map(|t| &t.1.0[..])).chain([&self.fallen[..]]).chain(self.pieces.values().filter(|t| near(&s.eye, t.round) < within.min(thick)).filter_map(|t| t.low.as_ref()).flat_map(|w| w.0.chunks(HEAP).zip(w.1.iter())).filter(|(_, b)| near(&s.eye, **b) < within.min(thick)).map(|t| t.0))) }
         let fields = self.meadow.aim(g, &s.eye, size[1], &open, self.stamp ^ (u64::from(s.sea.is_some()) << 63), s.ground);
         let props: Vec<&[Thing]> = self.pieces.values().filter(|t| !t.props.is_empty() && near(&s.eye, t.round) < self.far.props as f32).map(|t| &t.props[..]).collect();
         let (menu, shows) = (s.weather.kept, self.kit.worn.shows as f32);
@@ -446,7 +452,7 @@ impl Scene {
                     self.draws += 2;
                 }
             }
-            if let Some(w) = self.grove.as_ref().filter(|_| self.trees) { let [t, n] = w.draw(&mut r, seen.iter().filter(|t| in_view(&open, t.round)).flat_map(|t| t.trees.iter().map(|t| &t.1).chain(t.low.iter().filter(|_| near(&s.eye, t.round) < LOW * (4.0 * self.far.low as f32).min(1.0)).map(|t| &t.2)))); self.triangles += t; self.draws += n }
+            if let Some(w) = self.grove.as_ref().filter(|_| self.trees) { let [t, n] = w.draw(&mut r, seen.iter().filter(|t| in_view(&open, t.round)).flat_map(|t| t.trees.iter().map(|t| &t.1).chain(t.low.iter().filter(|_| near(&s.eye, t.round) < LOW * (4.0 * self.far.low as f32).min(1.0)).map(|t| &t.2))).chain(Self::wood(&self.lands).filter(|t| in_view(&open, t.0)).filter_map(|t| t.1.1.as_ref()))); self.triangles += t; self.draws += n }
             if self.grass { let [t, n] = self.meadow.draw(&mut r); self.triangles += t; self.draws += n }
             self.things.under(&mut r);
             // last, so that only what is left open is painted

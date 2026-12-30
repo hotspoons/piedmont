@@ -313,6 +313,30 @@ pub async fn stand(t: &Tile, town: &crate::drives::Town, g: &Grove) -> (Vec<Tree
     if t.fine { for l in &plan.lots { for s in l.laid().iter().flat_map(|h| &h.isles) { if let (Some(tall), Some(y)) = (s.tree, t.ground(s.at[0], s.at[1])) { planted.push(one(g, [s.at[0], y + 0.12, s.at[1]], tall, false, 0.0, true)) } } breath().await } }
     (out, planted)
 }
+/// m: on ground whose own trees are not there yet one stands for a square so wide, and how much wider than its kind it is for that
+const APART: f64 = 20.0;
+const STOUT: f64 = 1.25;
+/// The woods of a tile of the far ground by quarters, north-west, north-east, south-west, south-east: `high` says how high the crowns are
+/// at a place on it, 0 to 1 from its north-west corner, and `at` where that is. They stand there until the finest tiles bring their own.
+pub(crate) async fn woods(g: &Grove, wide: f64, high: impl Fn(f64, f64) -> f32, at: impl Fn(f64, f64) -> [f64; 3]) -> [Vec<Tree>; 4] {
+    let mut out: [Vec<Tree>; 4] = Default::default();
+    let n = (wide / APART) as i64;
+    for k in 0..n {
+        for i in 0..n {
+            let of = |v: i64, salt| (v as f64 + 0.15 + 0.7 * hash(i, k, salt)) / n as f64;
+            let (u, v) = (of(i, 1), of(k, 2));
+            let h = high(u, v);
+            if h < LOW { continue }
+            let step = 0.6 / n as f64;
+            let round = [[step, 0.0], [-step, 0.0], [0.0, step], [0.0, -step]].iter().filter(|d| high((u + d[0]).clamp(0.0, 1.0), (v + d[1]).clamp(0.0, 1.0)) > 6.0).count() as f64;
+            let mut t = one(g, at(u, v), f64::from(h) * (0.9 + hash(i, k, 3) * 0.2), round > 2.0, round * 2.5, false);
+            t.turn[1] = (f64::from(t.turn[1]) * STOUT).min(65535.0) as u16;
+            out[usize::from(v >= 0.5) * 2 + usize::from(u >= 0.5)].push(t);
+        }
+        if k % 4 == 3 { breath().await }
+    }
+    out
+}
 /// `stand`: it grew up among others; `round`: of ten places round it, over how many there are crowns
 fn one(g: &Grove, [x, y, z]: [f64; 3], tall: f64, stand: bool, round: f64, fine: bool) -> Tree {
     let kind = g.choose(x, z, tall, stand);

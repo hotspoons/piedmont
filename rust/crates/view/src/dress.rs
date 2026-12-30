@@ -4,7 +4,7 @@ use image::{imageops::thumbnail, RgbaImage};
 use piedmont_engine::plan::{from_ring, paves, within, Crop, PAVED};
 use piedmont_engine::{doors::{self, Home, Want}, bridge::{shape, Deck}, bridgework::{cast, rail, Face, Rail}, lots, parked, part::{Part as Laid, Poi}, files::{breath, doing, Files, Work}, outer::Id, plan::{Building, Plan, Zone}, site::{Key, Site, Tile}, solid::foot, stand::Post, water::Wet};
 use piedmont_engine::{green::{self, Green}, night::Town as Town_};
-use crate::{bare::Bare, building::{ccw, footing, hash2, storeys, style_of, DECK}, far::Fars, rooms, shops::Row, signs::{Host, Logos}, drives::Town, house::{Build, Detail}, street::Streets, trees::{self, Grove}};
+use crate::{bare::Bare, building::{ccw, footing, hash2, storeys, style_of, DECK}, far::{Fars, Shape}, rooms, shops::Row, signs::{Host, Logos}, drives::Town, house::{Build, Detail}, street::Streets, trees::{self, Grove}};
 use crate::makers::{kind, near};
 use piedmont_core::terrain::rim;
 use piedmont_make::{Ask, Layer, Table};
@@ -16,7 +16,7 @@ const AHEAD: usize = 12;
 /// m: what grows here is made before a piece that is further off
 const SOON: f64 = 300.0;
 /// a piece that was made, and of which tile; or something that grows here
-pub enum Made { Piece { of: Arc<Tile>, piece: Box<Piece> }, /** by the time its turn came it was far behind */ Left(Key, bool), Plant(Box<Plant>), /** a tile of the far ground: its shape and its photograph's name, and then all of it */ Land(Id, f64, Result<(Vec<Corner>, Option<String>), String>), Far(Id, Vec<Corner>, Photo, bool), Bark(usize, Vec<u8>), /** the map's logos, and the sheet they are on */ Logos(Option<Box<Logos>>), Brands(Photo), Noise(Box<Noise>), /** what towns leave of the stars, and the Milky Way */ Night(Option<Town_>), /** when it is green here */ Green(Option<Green>), Band(Box<Band>), /** a building's rooms, none where there is no way in, and what lay round it */ Home(doors::Id, Key, Arc<Town>, Option<(Arc<Home>, Box<Inner>)>) }
+pub enum Made { Piece { of: Arc<Tile>, piece: Box<Piece> }, /** by the time its turn came it was far behind */ Left(Key, bool), Plant(Box<Plant>), /** a tile of the far ground: its shape and its photograph's name, and then all of it */ Land(Id, f64, Result<(Shape, Option<String>), String>), Far(Id, Shape, Photo, bool), Bark(usize, Vec<u8>), /** the map's logos, and the sheet they are on */ Logos(Option<Box<Logos>>), Brands(Photo), Noise(Box<Noise>), /** what towns leave of the stars, and the Milky Way */ Night(Option<Town_>), /** when it is green here */ Green(Option<Green>), Band(Box<Band>), /** a building's rooms, none where there is no way in, and what lay round it */ Home(doors::Id, Key, Arc<Town>, Option<(Arc<Home>, Box<Inner>)>) }
 /// `files` answers under the map's `web` directory, as the engine's do
 pub struct Dress {
     /// who makes what
@@ -154,7 +154,7 @@ impl Dress {
             }).off(n as f64));
         }
     }
-    fn far(&mut self, g: &Gpu, scene: &mut Scene, site: &mut Site, all: bool) { let (up, coarse) = (self.up, scene.coarse()); self.far.sync(g, scene, site, &mut *self.files, self.have.keys().copied().filter(|k| !coarse.contains(k)), up, all) }
+    fn far(&mut self, g: &Gpu, scene: &mut Scene, site: &mut Site, all: bool) { let (up, coarse) = (self.up, scene.coarse()); self.far.sync(g, scene, site, &mut *self.files, self.have.keys().copied().filter(|k| !coarse.contains(k)), self.grove.as_ref(), up, all) }
     /// is what grows here ready, and every piece one stands on or sees before one within `r` as it is to be seen? (The clouds may come later.)
     pub fn ready(&self, site: &Site, x: f64, z: f64, way: [f64; 2], r: f64) -> bool { self.growing <= usize::from(self.cut && !self.sky) && site.ahead(x, z, way, r).all(|k| self.have.contains_key(&k) && self.have.get(&k) == site.tiles.get(&k).map(|t| &t.fine)) }
     /// is this one on the card, and is it whole?

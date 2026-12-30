@@ -3,7 +3,7 @@
 //! to the ground, and what they meet is counted: ground, no ground at all, ground without what stands on it. Time is
 //! counted and not waited for, and what is made is timed by what this thread itself was busy, so a busy machine changes little.
 #![cfg(unix)]
-use piedmont::{engine::{files::{long, Files, Work}, hand::{Fetched, Post}, site::{Beside, Ground, Key, Site}}, gpu};
+use piedmont::{engine::{files::{long, Files, Work}, hand::{Fetched, Post}, site::{Beside, Budget, Ground, Key, Site, MB}}, gpu};
 use piedmont_render::{Gpu, Scene, COLOR};
 use piedmont_view::{light::SEASONS, Dress, Made};
 use std::{cell::RefCell, collections::{BTreeMap, BTreeSet, HashMap}, path::PathBuf, rc::Rc};
@@ -80,6 +80,8 @@ const FLIGHTS: [Flight; 4] = [
     Flight { name: "high, straight", at: [-3000.0, -12_500.0], way: 5.0, turn: 0.0, speed: 340.0, up: 1500.0, down: 22.0 },
     Flight { name: "high, turning", at: [-1000.0, 0.0], way: 0.0, turn: 6.0, speed: 340.0, up: 1500.0, down: 22.0 },
 ];
+/// what a page may take, here and on the card, for all it has (`share` of the page)
+fn share(s: &mut Site, scene: &Scene) { s.allow(Budget { here: 256 * MB, card: ((number("CARD", 768.0) as u64) * MB).saturating_sub(scene.weights()[1]) }) }
 /// the picture: so many rays over and down, and half of what it shows, as tangents
 const RAYS: [i32; 2] = [25, 15];
 const WIDE: [f64; 2] = [0.92, 0.52];
@@ -110,7 +112,7 @@ fn tile(s: &Site, x: f64, z: f64) -> Key {
     (((at[0] + 180.0) / side) as u32, ((90.0 - at[1]) / side) as u32)
 }
 #[derive(Default, Debug)]
-struct Seen { rays: u64, /** met no ground */ holes: u64, /** pictures with any */ holed: u64, pictures: u64, /** met the map's own ground where things should stand and none do */ near: u64, bare: u64, /** two grounds in one place */ twice: u64, /** pieces that came where they were seen to */ popped: BTreeSet<Key>, came: usize, /** s: the longest without a break that there was a hole */ long: f64, now: f64, /** ms */ longest: f64, over: u64, worst: f64, /** how many m a dot covers where one is near, for each ray */ dots: Vec<f64>, /** tiles there was no room for, at most, and those let go for want of it */ refused: usize, thrown: u64, /** the first holes: how far off, and what the map has there */ where_: Vec<String> }
+struct Seen { rays: u64, /** met no ground */ holes: u64, /** pictures with any */ holed: u64, pictures: u64, /** met the map's own ground where things should stand and none do */ near: u64, bare: u64, /** and not even the woods of the far ground do */ empty: u64, /** two grounds in one place */ twice: u64, /** pieces that came where they were seen to */ popped: BTreeSet<Key>, came: usize, /** s: the longest without a break that there was a hole */ long: f64, now: f64, /** ms */ longest: f64, over: u64, worst: f64, /** how many m a dot covers where one is near, for each ray */ dots: Vec<f64>, /** tiles there was no room for, at most, and those let go for want of it */ refused: usize, thrown: u64, /** the first holes: how far off, and what the map has there */ where_: Vec<String> }
 impl Seen {
     fn look(&mut self, s: &Site, scene: &Scene, eye: [f64; 2], way: f64, f: &Flight, dots: &BTreeMap<u32, f64>) {
         let shown: BTreeMap<_, _> = scene.lands().map(|(k, q, cut)| (*k, (*q, cut.clone()))).collect();
@@ -126,7 +128,7 @@ impl Seen {
             if !own && by == 0 && self.where_.len() < 8 { self.where_.push(format!("    {far:.0} m off, tile {k:?}: the map {} it; over it the map has levels {:?}, drawn are {:?}", if s.off(x, z, 0.0_f64.next_up()).any(|o| o.0 == k) { "has" } else { "has not" }, (1..=14).filter(|up| s.outer.tiles.contains_key(&(14 - up, k.0 >> up, k.1 >> up))).map(|up| 14 - up).collect::<Vec<_>>(), (1..=14).filter(|up| shown.contains_key(&(14 - up, k.0 >> up, k.1 >> up))).map(|up| 14 - up).collect::<Vec<_>>())) }
             if far.hypot(f.up) < SHARP { let z = if own { Some(14) } else { (1..=14).map(|up| 14 - up).find(|z| shown.contains_key(&(*z, k.0 >> (14 - z), k.1 >> (14 - z)))) }; self.dots.push(z.and_then(|z| dots.get(&z)).copied().unwrap_or(1e3)) }
             self.twice += u64::from(usize::from(own) + by > 1);
-            if far < STANDS && s.off(x, z, 0.0_f64.next_up()).any(|o| o.0 == k) { self.near += 1; self.bare += u64::from(!own) }
+            if far < STANDS && s.off(x, z, 0.0_f64.next_up()).any(|o| o.0 == k) { self.near += 1; self.bare += u64::from(!own); let up = (13, k.0 >> 1, k.1 >> 1); self.empty += u64::from(!own && !(shown.contains_key(&up) && scene.wooded(up))) }
         };
         for r in 0..RAYS[1] { for i in 0..RAYS[0] {
             let (u, v) = (f64::from(i * 2 - RAYS[0] + 1) / f64::from(RAYS[0] - 1) * WIDE[0], f64::from(RAYS[1] - 1 - r * 2) / f64::from(RAYS[1] - 1) * WIDE[1]);
@@ -163,6 +165,7 @@ fn fly(gpu: &Gpu, f: &Flight, line: Line) -> Seen {
         assert!(n < 60 * 600, "it never came: {} of the ground, {} pieces, {:?} far off", site.waiting(), dress.waiting(), dress.horizon());
         post.borrow_mut().until = busy() + 0.2;
         site.now += DT;
+        share(&mut site, &scene);
         site.stream(at[0], at[1]);
         dress.sync(gpu, &mut scene, Some(&mut site), false);
         gpu.queue.submit([]);
@@ -174,6 +177,7 @@ fn fly(gpu: &Gpu, f: &Flight, line: Line) -> Seen {
     let mut seen = Seen::default();
     seen.look(&site, &scene, at, way, f, &sharp);
     if seen.holes > 0 { println!("{:<8} {:<15} before it begins, with all that is wanted there, {} of {} rays meet no ground", line.name, f.name, seen.holes, seen.rays); println!("{}", seen.where_.join("\n")) }
+    println!("{:<8} {:<15} before it begins: {} MB of pieces on the card and {} of all else, ground to {:.1} km, no room for {} tiles", line.name, f.name, scene.weights()[0] / MB, scene.weights()[1] / MB, site.reach / 1000.0, site.refused);
     let took: BTreeMap<&str, f64> = long().into_iter().map(|(k, v)| (k, v[1])).collect();
     tally.borrow_mut().clear();
     seen = Seen::default();
@@ -188,6 +192,7 @@ fn fly(gpu: &Gpu, f: &Flight, line: Line) -> Seen {
         let from = busy();
         post.borrow_mut().until = from + [0.003, 0.005][usize::from(dress.waiting() >= 12)] / slow;
         site.now += DT;
+        share(&mut site, &scene);
         site.stream(at[0], at[1]);
         dress.sync(gpu, &mut scene, Some(&mut site), false);
         let ms = (busy() - from) * 1e3 * slow;
@@ -201,8 +206,8 @@ fn fly(gpu: &Gpu, f: &Flight, line: Line) -> Seen {
         if n % 6 == 0 { seen.look(&site, &scene, at, way, f, &sharp) }
         seen.refused = seen.refused.max(site.refused);
     }
-    println!("{:<8} {:<15} holes {:6.2} % of what is seen, {:5.1} % of the pictures, at worst {:5.1} %, {:4.1} s on end; nothing stands on {:5.1} % of the near ground; {} of {} pieces popped up; {:.2} % twice; the longest {:.0} ms, {} pictures over 10; {:.0} MB; broken {}",
-        line.name, f.name, seen.share(seen.holes, seen.rays), seen.share(seen.holed, seen.pictures), seen.worst * 100.0, seen.long, seen.share(seen.bare, seen.near), seen.popped.len(), seen.came, seen.share(seen.twice, seen.rays), seen.longest, seen.over, net.bytes / 1e6, site.broken.len());
+    println!("{:<8} {:<15} holes {:6.2} % of what is seen, {:5.1} % of the pictures, at worst {:5.1} %, {:4.1} s on end; nothing of its own stands on {:5.1} % of the near ground, no trees either on {:5.1} %; {} of {} pieces popped up; {:.2} % twice; the longest {:.0} ms, {} pictures over 10; {:.0} MB; broken {}",
+        line.name, f.name, seen.share(seen.holes, seen.rays), seen.share(seen.holed, seen.pictures), seen.worst * 100.0, seen.long, seen.share(seen.bare, seen.near), seen.share(seen.empty, seen.near), seen.popped.len(), seen.came, seen.share(seen.twice, seen.rays), seen.longest, seen.over, net.bytes / 1e6, site.broken.len());
     seen.thrown = site.thrown - thrown;
     seen.dots.sort_by(f64::total_cmp);
     let at = |q: f64| seen.dots.get((seen.dots.len() as f64 * q) as usize).copied().unwrap_or(0.0);

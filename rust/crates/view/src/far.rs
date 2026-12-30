@@ -1,17 +1,21 @@
 //! The ground past the tiles one drives on, out to the haze: which of it is asked for, and how a tile of it is made. What
 //! is chosen is chosen in the engine (outer.rs).
-use crate::dress::{photograph, Made};
-use piedmont_core::{geo::Anchor, ktx2};
-use piedmont_engine::{files::{breath, doing, Files, Work}, outer::{posts, Far, Id, Look}, site::Site};
-use piedmont_render::{way, Corner, Form, Gpu, Photo, Scene, QUADS};
-use std::collections::{BTreeMap, BTreeSet};
+use crate::{dress::{photograph, Made}, trees::{woods, Grove}};
+use piedmont_core::{geo::Anchor, ktx2, pack, terrain::bytes_slowly};
+use piedmont_engine::{files::{breath, doing, Files, Work}, site::Crowns, outer::{posts, Far, Id, Look}, site::Site};
+use piedmont_render::{way, Corner, Form, Gpu, Photo, Scene, Tree, QUADS};
+use std::{collections::{BTreeMap, BTreeSet}, sync::Arc};
+
+/// the shape of a tile, and the trees that stand on each of its quarters; none: nobody looked for any
+pub type Shape = (Vec<Corner>, Option<[Vec<Tree>; 4]>);
 
 /// how many are asked for at a time
 const AHEAD: usize = 8;
 /// after so many pictures one that failed is asked for again, the last of these over and over
 const AGAIN_AT: [u32; 4] = [30, 120, 360, 900];
-/// what a metre counts of a tile over which something coarser is drawn already; with nothing there it comes before all
-const COVERED: f64 = 0.5;
+/// What a metre counts of a tile over which something coarser is drawn already; with nothing there it comes before all. It is four
+/// finest tiles in one, with their woods, for a fifth of the bytes: where the network is slow it is what there is to be seen.
+const COVERED: f64 = 0.3;
 /// m round the place somebody flies to: what lies under the fine tiles there is asked for before all others
 const UNDER: f64 = 1500.0;
 #[derive(Default)]
@@ -21,7 +25,7 @@ impl Fars {
     pub fn done(&self) -> usize { self.have.len() }
     /// `near`: the tiles one drives on that are on the card; `up`: how high over the ground one is, m
     #[allow(clippy::too_many_arguments)]
-    pub fn sync(&mut self, g: &Gpu, scene: &mut Scene, site: &mut Site, files: &mut dyn Files<Made>, near: impl Iterator<Item = (u32, u32)>, up: f64, all: bool) {
+    pub fn sync(&mut self, g: &Gpu, scene: &mut Scene, site: &mut Site, files: &mut dyn Files<Made>, near: impl Iterator<Item = (u32, u32)>, grove: Option<&Arc<Grove>>, up: f64, all: bool) {
         if !std::mem::replace(&mut self.begun, true) { site.outer.forget() }
         // (whoever flies over the map to a far place sees the far ground first, and from where they are)
         site.high(up);
@@ -51,8 +55,10 @@ impl Fars {
             let bare = !self.have.contains(id) && !(1..=id.0).any(|up| self.have.contains(&(id.0 - up, id.1 >> up, id.2 >> up)));
             let off = if aloft || bare { 0.0 } else { d * COVERED };
             self.asked.insert(*id);
+            // (a quarter of one of these is a finest tile: until that has its own trees, these stand there)
+            let grove = grove.filter(|_| id.0 + 1 == site.outer.finest()).cloned();
             let (id, t, anchor) = (*id, site.outer.tiles[id].clone(), site.anchor);
-            files.want(Work::new(Some(t.pack.clone()), move |b| async move { doing("far ground"); Made::Land(id, off, land(b, id, &t, &anchor).await.map(|l| (l, t.photo))) }).off(off));
+            files.want(Work::new(Some(t.pack.clone()), move |b| async move { doing("far ground"); Made::Land(id, off, land(b, id, &t, &anchor, grove).await.map(|l| (l, t.photo))) }).off(off));
         }
         if self.stale && (self.asked.is_empty() || !all) {
             self.stale = false;
@@ -68,7 +74,7 @@ impl Fars {
         scene.veil(&self.veiled);
     }
     /// the shape of one is here: now its photograph is asked for
-    pub fn land(&mut self, id: Id, off: f64, l: Result<(Vec<Corner>, Option<String>), String>, form: Form, files: &mut dyn Files<Made>) {
+    pub fn land(&mut self, id: Id, off: f64, l: Result<(Shape, Option<String>), String>, form: Form, files: &mut dyn Files<Made>) {
         match l {
             Ok((ground, photo)) => files.want(Work::new(photo.clone(), move |b| async move { doing("photograph"); let bad = photo.is_some() && b.is_err(); Made::Far(id, ground, photograph(b, form).await, bad) }).off(off)),
             Err(_) => { self.asked.remove(&id); self.later(id) }
@@ -76,18 +82,33 @@ impl Fars {
     }
     fn later(&mut self, id: Id) { let t = self.tries.entry(id).or_default(); *t = ((t.0 + 1).min(AGAIN_AT.len() - 1), self.calls + AGAIN_AT[t.0]) }
     /// `bad`: its photograph did not come. It is ground all the same, and what it looks like is asked for later.
-    pub fn put(&mut self, g: &Gpu, scene: &mut Scene, id: Id, ground: &[Corner], photo: &Photo, bad: bool) { self.asked.remove(&id); if bad { self.later(id); if self.have.contains(&id) { return } } else { self.tries.remove(&id); } scene.put_far(g, id, ground, photo); self.have.insert(id); self.stale = true }
+    pub fn put(&mut self, g: &Gpu, scene: &mut Scene, id: Id, (ground, trees): &Shape, photo: &Photo, bad: bool) { self.asked.remove(&id); if bad { self.later(id); if self.have.contains(&id) { return } } else { self.tries.remove(&id); } scene.put_far(g, id, ground, photo, trees.as_ref()); self.have.insert(id); self.stale = true }
 }
 
 const _: () = assert!(QUADS as usize == piedmont_engine::outer::QUADS, "what is drawn is what is stood on");
 /// Its corners: the posts of all four quarters row by row, and then for each quarter the foot of the wall that hangs
 /// from its edge, as `piedmont_render` counts them (`far_idx`).
-async fn land(b: Result<Vec<u8>, String>, (z, x, y): Id, t: &Far, anchor: &Anchor) -> Result<Vec<Corner>, String> {
+async fn land(b: Result<Vec<u8>, String>, (z, x, y): Id, t: &Far, anchor: &Anchor, grove: Option<Arc<Grove>>) -> Result<Shape, String> {
     let b = b?;
     const N: usize = QUADS as usize;
     let at = posts(&b, (z, x, y), t.zmin, t.zscale, anchor).await?;
+    let crowns = match pack::file(&b, "chm.png").filter(|_| grove.is_some()) { Some(c) => bytes_slowly(c, breath).await.ok().map(|(w, h, data)| Crowns { w, h, data }), None => None };
     drop(b);
     breath().await;
+    let trees = match (&grove, &crowns) {
+        (Some(g), Some(c)) => {
+            let post = |i: usize, k: usize| at[(k + 1) * (N + 3) + i + 1];
+            let on = |u: f64, v: f64| {
+                let (a, b) = (u * N as f64, v * N as f64);
+                let (i, k) = ((a as usize).min(N - 1), (b as usize).min(N - 1));
+                let (a, b) = (a - i as f64, b - k as f64);
+                [0, 1, 2].map(|n| (post(i, k)[n] * (1.0 - a) + post(i + 1, k)[n] * a) * (1.0 - b) + (post(i, k + 1)[n] * (1.0 - a) + post(i + 1, k + 1)[n] * a) * b)
+            };
+            Some(woods(g, 2.0 * t.half, |u, v| c.at(u, v), on).await)
+        }
+        (Some(_), None) => Some(Default::default()),
+        _ => None,
+    };
     let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     let mut out: Vec<Corner> = Vec::with_capacity((N + 1) * (N + 1) + 8 * N);
     for r in 0..=N { for c in 0..=N {
@@ -104,7 +125,7 @@ async fn land(b: Result<Vec<u8>, String>, (z, x, y): Id, t: &Far, anchor: &Ancho
     // deep enough for what a neighbour of another level may differ by
     let deep = ((at[N + 3 + N + 1][0] - at[N + 3 + 1][0]).abs() * 0.02).min(400.0) as f32 + 5.0;
     for q in 0..4 { for i in piedmont_render::far_rim(q) { let mut c = out[i as usize]; c.at[1] -= deep; out.push(c) } }
-    Ok(out)
+    Ok((out, trees))
 }
 
 /// a photograph out of its file, as this card takes it, the north on top as the ground asks for it; one that cannot be read has no sizes
