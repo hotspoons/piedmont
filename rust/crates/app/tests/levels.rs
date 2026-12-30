@@ -76,9 +76,10 @@ fn the_way_home_is_driven() {
         let find = |m: &mut Menu, g: &mut Game, title: &str| {
             press(m, g, "Escape", 9);
             assert!(m.open && g.world.paused);
-            for _ in 0..30 { if reads(m, g).contains("Game") { break } press(m, g, "ArrowDown", 13) }
-            for _ in 0..30 { if reads(m, g).contains(title) { break } press(m, g, "ArrowRight", 15) }
-            assert!(reads(m, g).contains(title), "{}", reads(m, g));
+            for _ in 0..30 { if reads(m, g).starts_with("Games ") { break } press(m, g, "ArrowDown", 13) }
+            press(m, g, "Enter", 0);
+            for _ in 0..30 { if reads(m, g).starts_with(title) { break } press(m, g, "ArrowDown", 13) }
+            assert!(reads(m, g).starts_with(title), "{}", reads(m, g));
             press(m, g, "Enter", 0);
             asked(m, g);
         };

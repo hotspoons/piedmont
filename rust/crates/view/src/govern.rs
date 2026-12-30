@@ -30,9 +30,9 @@ const LEVERS: [Lever; 15] = [
     lever("grass.blades", "grass", [20.0, 30.0, 42.0, 44.0], 1.0, SCENE, 0.04, 2.0),
     lever("far.trees", "trees", [20.0, 13.0, 8.0, 5.0], 1.0, SCENE, 0.03, 2.0),
     lever("far.low", "undergrowth and crops", [0.25, 0.5, 1.0, 1.0], 0.05, SCENE, 0.1, 1.5),
-    lever("far.props", "things by the road", [220.0, 320.0, 420.0, 700.0], 10.0, SCENE, 0.04, 1.5),
-    lever("far.close", "cracks in the streets", [0.6, 0.8, 1.0, 1.0], 0.05, SCENE, 0.03, 1.5),
-    Lever { night: true, ..lever("far.lamps", "lamps far off", [120.0, 180.0, 235.0, 250.0], 5.0, SCENE, 0.15, 1.5) },
+    lever("far.props", "roadside objects", [220.0, 320.0, 420.0, 700.0], 10.0, SCENE, 0.04, 1.5),
+    lever("far.close", "street detail", [0.6, 0.8, 1.0, 1.0], 0.05, SCENE, 0.03, 1.5),
+    Lever { night: true, ..lever("far.lamps", "distant lights", [120.0, 180.0, 235.0, 250.0], 5.0, SCENE, 0.15, 1.5) },
     lever(EVERY, "reflections", [4.0, 2.0, 1.0, 1.0], 1.0, WATER, 0.2, 0.3),
     lever("water.fine", "ripples", [15.0, 25.0, 40.0, 40.0], 1.0, WATER, 0.1, 0.5),
     lever("water.taps", "reflections", [3.0, 4.0, 5.0, 5.0], 1.0, WATER, 0.1, 1.0),
@@ -145,17 +145,17 @@ impl Governor {
     pub fn every(&self, level: usize) -> u32 { LEVERS.iter().position(|l| l.key == EVERY).map_or(1, |i| LEVERS[i].less(level, self.gave(i)) as u32) }
     /// what the menu says of it
     pub fn says(&self, rate: u32) -> String {
-        if rate == 0 { return "Nothing is taken from the picture, however long it takes".into() }
-        let took = match self.busy { Some(b) => format!("{:.1} ms a picture, the card {b:.1}", self.now), None => format!("{:.1} ms a picture", self.now) };
+        if rate == 0 { return "Detail is never lowered".into() }
+        let took = match self.busy { Some(b) => format!("{:.1} ms per frame, GPU {b:.1} ms", self.now), None => format!("{:.1} ms per frame", self.now) };
         let mut words: Vec<&str> = vec![];
         for i in &self.taken { if !words.contains(&LEVERS[*i].word) { words.push(LEVERS[*i].word) } }
-        let less = if words.is_empty() { String::new() } else { format!("; for now less of {}", words.join(", ")) };
+        let less = if words.is_empty() { String::new() } else { format!(". Reduced right now: {}", words.join(", ")) };
         match self.how {
-            How::Rays => "Nothing is taken from a picture that rays draw: choose them lower".into(),
-            _ if self.now == 0.0 => "Looking how long a picture takes".into(),
+            How::Rays => "Has no effect with ray tracing: choose a lower ray tracing quality instead".into(),
+            _ if self.now == 0.0 => "Measuring frame time".into(),
             How::Fine | How::Taking => took + &less,
-            How::Spent => format!("{took}{less}. There is no more to take: choose less, or a smaller window"),
-            How::Elsewhere => format!("{took}{less}. It is not the drawing that is slow, so nothing is taken for it"),
+            How::Spent => format!("{took}{less}. Nothing left to lower: choose a lower detail or a smaller window"),
+            How::Elsewhere => format!("{took}{less}. Graphics are not the slow part, so detail stays"),
         }
     }
 }
@@ -187,7 +187,7 @@ mod tests {
         // too much sky: only the clouds give, one step at a time, and then it is in time
         assert_eq!(run(&mut g, 40.0, HIGH, true, [9.0, 2.0, 5.0, 0.0, 2.0], ALL), 1);
         assert!(g.numbers(HIGH).keys().all(|k| k.starts_with("march")) && !g.taken.is_empty() && g.now < 17.0, "{:?} {}", g.numbers(HIGH), g.now);
-        assert!(g.says(60).ends_with("less of clouds"), "{}", g.says(60));
+        assert!(g.says(60).ends_with("Reduced right now: clouds"), "{}", g.says(60));
         // and it does not go to and fro
         let n = g.taken.len();
         run(&mut g, 60.0, HIGH, true, [9.0, 2.0, 5.0, 0.0, 2.0], ALL);
