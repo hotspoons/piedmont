@@ -155,6 +155,8 @@ struct Patch { body: RigidBodyHandle, at: [f64; 2], cut: usize, whole: bool }
 /// whatever `height` answers, so the drawn ground and the solid one are the same.
 #[derive(Default)]
 pub struct Terrain { tiles: BTreeMap<(i32, i32), Patch>, /** the one that is being made */ half: Option<Half>, /** those there is no ground for, as things stand */ none: BTreeSet<(i32, i32)>, mark: u64 }
+/// a square that a tunnel's hole takes a part of is looked at in so many pieces a side
+const FINE: usize = 4;
 /// heights along a side
 const N: usize = CELLS + 1;
 /// a height field as far as it is made
@@ -255,11 +257,30 @@ impl Terrain {
             })
         };
         let gone: Vec<(usize, usize)> = if mouths.is_empty() { vec![] } else { (0..CELLS * CELLS).map(|i| (i / CELLS, i % CELLS)).filter(|c| open(c.0, c.1)).collect() };
-        let gone: Vec<(usize, usize)> = if none.is_empty() { gone } else { let none: BTreeSet<usize> = none.into_iter().collect(); (0..CELLS * CELLS).map(|i| (i / CELLS, i % CELLS)).filter(|(a, b)| gone.contains(&(*a, *b)) || [(0, 0), (0, 1), (1, 0), (1, 1)].iter().any(|(k, l)| none.contains(&((a + k) * N + b + l)))).collect() };
+        let none: BTreeSet<usize> = none.into_iter().collect();
+        let gone: Vec<(usize, usize)> = if none.is_empty() { gone } else { (0..CELLS * CELLS).map(|i| (i / CELLS, i % CELLS)).filter(|(a, b)| gone.contains(&(*a, *b)) || [(0, 0), (0, 1), (1, 0), (1, 1)].iter().any(|(k, l)| none.contains(&((a + k) * N + b + l)))).collect() };
+        // What of such a square lies outside the hole is still ground, as it is drawn: a street that passes over the way in may end on it.
+        let (mut at_, mut left): (Vec<Vector>, Vec<[u32; 3]>) = (vec![], vec![]);
+        if !mouths.is_empty() { for (a, b) in &gone {
+            let c = |k: usize, l: usize| f64::from(h[(a + k) * N + b + l]);
+            if none.contains(&(a * N + b)) || none.contains(&((a + 1) * N + b)) || none.contains(&(a * N + b + 1)) || none.contains(&((a + 1) * N + b + 1)) { continue }
+            let q = |i: usize, j: usize| { let (u, v) = (i as f64 / FINE as f64, j as f64 / FINE as f64); [x0 + *a as f64 + u, (c(0, 0) * (1.0 - u) + c(1, 0) * u) * (1.0 - v) + (c(0, 1) * (1.0 - u) + c(1, 1) * u) * v, z0 + *b as f64 + v] };
+            for i in 0..FINE { for j in 0..FINE {
+                let four = [q(i, j), q(i, j + 1), q(i + 1, j + 1), q(i + 1, j)];
+                if four.iter().any(|p| mouths.iter().any(|m| m.has(*p))) { continue }
+                let k = at_.len() as u32;
+                at_.extend(four.map(|p| Vector::new((p[0] - at[0]) as f32, p[1] as f32, (p[2] - at[1]) as f32)));
+                left.extend([[k, k + 1, k + 2], [k, k + 2, k + 3]]);
+            } }
+        } }
         let mut field = HeightField::new(Array2::new(N, N, h), Vector::new(TILE as f32, 1.0, TILE as f32));
         for (a, b) in gone { field.set_cell_status(b, a, HeightFieldCellStatus::CELL_REMOVED) }
         let c = ColliderBuilder::new(SharedShape::new(field)).friction(1.0);
         let body = p.fixed([at[0], 0.0, at[1]], Physics::describe(c, Layer::Terrain, false));
+        if let (false, Ok(c)) = (left.is_empty(), ColliderBuilder::trimesh(at_, left)) {
+            let c = p.colliders.insert_with_parent(Physics::describe(c.friction(1.0).density(0.0), Layer::Terrain, false), body, &mut p.bodies);
+            p.show(c);
+        }
         self.tiles.insert((i, j), Patch { body, at, cut: mouths.len(), whole: !some });
         true
     }
