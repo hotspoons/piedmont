@@ -9,7 +9,7 @@ use piedmont_engine::{feel::{Feel, Shake}, input::Pad, held::{held, most, Counte
 use piedmont_render::{Gpu, Scene, COLOR};
 use piedmont_script::{hang, Program};
 use piedmont_sound::{bank::Bank, sfx::Volumes, Ears, Sky, Source};
-use piedmont_view::{light::{Sun, SEASONS}, map::{aside, Mouse}, Ask, Atlas, Dress, Menu, News, Settings, Words};
+use piedmont_view::{light::{Season, Sun, SEASONS}, map::{aside, Mouse}, Ask, Atlas, Dress, Menu, News, Settings, Words};
 use std::{cell::RefCell, rc::Rc, sync::{Arc, Mutex}};
 use wasm_bindgen::prelude::*;
 
@@ -80,7 +80,7 @@ impl Page {
         let mut site = Site::read(manifest, Beside { bridges: bridges.as_deref(), outer: outer.as_deref() }, Box::new(Fetched::new(post.clone(), now, true)))?;
         site.papers = o["papers"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect();
         s.date = n(&o["date"]).or(Some(piedmont_engine::by_the_sun(n(&o["day"]).unwrap_or(20_741.0) as i64, kept.hour.unwrap_or(14.0), site.place[0])));
-        let sun = Sun::of(SEASONS[kept.season].1);
+        let sun = Sun::of(Season::on(kept.season, s.date.unwrap_or_default(), site.place));
         let mb = |k: &str, or: u64| n(&o[k]).map_or(or, |v| v.max(0.0) as u64) * MB;
         let most = Budget { here: mb("memory", 384), card: mb("card", 768) };
         let mut game = Game::new(s, Some(site))?;
@@ -181,7 +181,7 @@ impl Page {
             Ask::Game(id) => { self.leave(); self.plays = Some(id) }
             Ask::Volumes => self.ears.sfx.volumes(volumes(&self.menu.now)),
             Ask::Season => {
-                self.sun = Sun::of(SEASONS[self.menu.now.season].1);
+                self.sun = Sun::of(Season::on(self.menu.now.season, self.game.world.date, self.game.world.whereabouts()));
                 self.scene.keep(|_| false); self.scene.keep_far(|_| false);
                 self.dress = Dress::new(Box::new(Fetched::new(self.post.clone(), now, false)), self.sun.season.day, 1).with(&self.game.world.makers);
             }
@@ -274,8 +274,8 @@ impl Page {
     pub fn playing(&mut self, id: String) { self.menu.playing = id }
     /// whether that is a level of the engine, and no game that is to be fetched
     pub fn has_level(&self, id: &str) -> bool { piedmont_engine::level::OURS.iter().any(|o| o.0 == id) }
-    /// Plays a level of the engine; false: there is none of that name, so it is a game's.
-    pub fn level(&mut self, id: String) -> bool { let is = self.game.world.play_level(&id); if is { self.menu.playing = id } is }
+    /// Plays a level of the engine, or says why it cannot be; false: there is none of that name, so it is a game's.
+    pub fn level(&mut self, id: String) -> bool { use piedmont_engine::level::Begun; let is = self.game.world.play_level(&id); if matches!(is, Begun::Yes | Begun::Soon) { self.menu.playing = id } is != Begun::Unknown }
     pub fn look(&mut self, x: f64, y: f64) { let d = &mut self.game.world.input.drag; d[0] += x; d[1] += y }
     pub fn let_go(&mut self) { self.menu.let_go(); self.game.world.input.let_go() }
     /// Begins a TypeScript game, once there is a world to play in (`frame` said true). `call` and `now`: `Played::open`.

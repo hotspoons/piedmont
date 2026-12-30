@@ -5,7 +5,7 @@ use piedmont_os::place;
 use piedmont_rays::{prepare, work, Knobs, Mark, Preparing, Programs, Safe, Verdict, PRESETS};
 use piedmont_render::{Gpu, Scene};
 use piedmont_speaker::Speaker;
-use piedmont_view::{light::{Sun, SEASONS}, map::{aside, Mouse}, Ask, Atlas, Dress, Menu, News, Pick, Words};
+use piedmont_view::{light::Sun, map::{aside, Mouse}, Ask, Atlas, Dress, Menu, News, Pick, Words};
 use std::{collections::VecDeque, sync::{atomic::{AtomicBool, Ordering::SeqCst}, mpsc, Arc}, time::{Duration, Instant}};
 use winit::{application::ApplicationHandler, dpi::LogicalSize, event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent}, event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle}, keyboard::PhysicalKey, window::{CursorGrabMode, Fullscreen, Window, WindowId}};
 
@@ -126,7 +126,7 @@ impl Screen {
         if view != config.format { config.view_formats.push(view) }
         surface.configure(&gpu.device, &config);
         let (scene, dress, lost) = (plain(&gpu, view, &can), dress(&p.o, &p.game), watch(&gpu));
-        Ok(Screen { instance, can, window, surface, config, view, gpu, lost, scene, dress, atlas: atlas(&p.o), card: Times::default(), sun: p.o.sun(), studio: (None, false, 0.0) })
+        Ok(Screen { instance, can, window, surface, config, view, gpu, lost, scene, dress, atlas: atlas(&p.o), card: Times::default(), sun: p.o.sun(&p.game.world), studio: (None, false, 0.0) })
     }
     /// The card opened again, `traced` with what rays need of it, which nobody asked it for before. The usual renderer draws on it.
     fn again(&mut self, o: &Options, g: &Game, traced: bool) -> Result<(), String> {
@@ -137,7 +137,7 @@ impl Screen {
         Ok(())
     }
     /// a scene that has nothing yet
-    fn anew(&mut self, o: &Options, g: &Game) { (self.scene, self.dress, self.atlas, self.sun, self.card, self.studio) = (plain(&self.gpu, self.view, &self.can).after(&self.scene), dress(o, g), atlas(o), o.sun(), Times::default(), (None, false, 0.0)) }
+    fn anew(&mut self, o: &Options, g: &Game) { (self.scene, self.dress, self.atlas, self.sun, self.card, self.studio) = (plain(&self.gpu, self.view, &self.can).after(&self.scene), dress(o, g), atlas(o), o.sun(&g.world), Times::default(), (None, false, 0.0)) }
     /// The same window with rays in it: they need every piece told to them.
     fn trace(&mut self, o: &Options, g: &Game, does: Programs) { self.anew(o, g); traced(&self.gpu, &mut self.scene, &o.rays, Some(does)) }
     /// Rays draw a tiny picture that nobody sees: a driver that makes its programs when they are first used does so now. It is not waited for here
@@ -382,7 +382,8 @@ impl Play<'_> {
                 self.o.program = (!id.is_empty()).then(|| self.o.dist.join("games").join(format!("{id}.ts")));
                 piedmont_host::live::leave(&mut self.game.world);
                 self.menu.playing = String::new();
-                if self.game.world.play_level(&id) { self.o.program = None; self.menu.playing = id }
+                let is = self.game.world.play_level(&id);
+                if is != piedmont_engine::level::Begun::Unknown { self.o.program = None; if is != piedmont_engine::level::Begun::No { self.menu.playing = id } }
                 else if let Some(f) = &self.o.program { match piedmont_host::live::attach(&mut self.game, f, &self.o.dist, &self.o.engine) { Ok(_) => self.menu.playing = id, Err(e) => { eprintln!("piedmont: {e}"); self.game.world.said.push(e); self.o.program = None } } }
                 self.last = Instant::now()
             }
@@ -404,8 +405,8 @@ impl Play<'_> {
             Ask::Volumes => { self.o.volumes = volumes(&self.menu.now); if let Some(s) = &mut self.speaker { s.ears.sfx.volumes(self.o.volumes) } }
             Ask::Season => {
                 self.safe.fresh();
-                self.o.season = SEASONS[self.menu.now.season].1;
-                if let Some(s) = &mut self.screen { s.sun = self.o.sun(); s.scene.keep(|_| false); s.scene.keep_far(|_| false); s.dress = dress(&self.o, &self.game) }
+                self.o.season = self.menu.now.season;
+                if let Some(s) = &mut self.screen { s.sun = self.o.sun(&self.game.world); s.scene.keep(|_| false); s.scene.keep_far(|_| false); s.dress = dress(&self.o, &self.game) }
             }
             Ask::Map(n) => {
                 let k = &self.menu.now;

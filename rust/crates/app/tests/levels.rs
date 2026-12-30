@@ -1,5 +1,5 @@
 //! A level by rule on every map there is, and the cars its zone puts on the roads.
-use piedmont::engine::{car::Controls, files::Work, input::Pad, level, route::{look, Ask as Way, Follow, Graph}, weather::Choice, Game, Start};
+use piedmont::engine::{car::Controls, files::{Files, Work}, site::{Beside, Ground, Site}, input::Pad, level::{self, Begun}, route::{look, Ask as Way, Follow, Graph}, weather::Choice, Game, Start};
 use piedmont_os::Place;
 use piedmont_view::{Ask, Menu, Settings};
 const DT: f64 = 1.0 / 60.0;
@@ -19,7 +19,7 @@ fn every_map_has_an_evening() {
         g.ready(true).unwrap();
         g.frame(DT);
         let (here, large) = (g.world.here(), g.world.site.as_ref().unwrap().pieces());
-        let Some(l) = level::evening(&g.world.site.as_ref().unwrap().plan, g.world.traffic.as_ref().map(|t| &t.t.d.net), [here[0], -here[2]], 1500.0) else {
+        let Some(l) = level::evening(g.world.site.as_ref().unwrap().around(), g.world.traffic.as_ref().map(|t| &t.t.d.net), [here[0], -here[2]], 1500.0) else {
             let s = g.world.site.as_ref().unwrap();
             let r = &s.plan.roads;
             let mut ranks = std::collections::BTreeMap::new();
@@ -45,7 +45,7 @@ fn every_map_has_an_evening() {
         let place = |v: &serde_json::Value| [v[0].as_f64().unwrap(), v[1].as_f64().unwrap()];
         println!("  home: {}", ways(l["points"]["points"].as_array().unwrap().iter().map(|p| place(&p["at"])).collect()));
         let t = std::time::Instant::now();
-        let e = level::errands(&g.world.site.as_ref().unwrap().plan, g.world.traffic.as_ref().map(|t| &t.t.d.net), [here[0], -here[2]], 6, 1800.0);
+        let e = level::errands(g.world.site.as_ref().unwrap().around(), g.world.traffic.as_ref().map(|t| &t.t.d.net), [here[0], -here[2]], 6, 1800.0);
         if let Some(l) = &e { println!("  errands made in {:.0} ms: {}", t.elapsed().as_secs_f64() * 1000.0, ways(std::iter::once(place(&l["points"]["points"][0]["at"])).chain(l["hunt"]["targets"].as_array().unwrap().iter().map(|t| place(&t["at"]))).collect())) }
         match e { Some(l) => println!("  errands: {}", l["hunt"]["targets"].as_array().unwrap().iter().map(|t| format!("{} ({})", t["what"].as_str().unwrap(), t["on"].as_str().unwrap())).collect::<Vec<_>>().join("; ")), None => println!("  no errands") }
     }
@@ -62,9 +62,10 @@ fn the_way_home_is_driven() {
     let mut g = Game::new(Start::default(), Some(site)).unwrap();
     g.world.patient = true;
     g.ready(true).unwrap();
+    g.frame(DT);
     let mut m = Menu::new(Settings::default(), true);
     // (as the window and the page answer it)
-    let asked = |m: &mut Menu, g: &mut Game| for a in std::mem::take(&mut m.asks) { if let Ask::Game(id) = a { m.playing = String::new(); g.world.close_level(); if g.world.play_level(&id) { m.playing = id } } };
+    let asked = |m: &mut Menu, g: &mut Game| for a in std::mem::take(&mut m.asks) { if let Ask::Game(id) = a { m.playing = String::new(); g.world.close_level(); if matches!(g.world.play_level(&id), Begun::Yes | Begun::Soon) { m.playing = id } } };
     let reads = |m: &Menu, g: &Game| m.reads(&g.world);
     for pad in [false, true] {
         let had = (g.world.date, g.world.weather.choice);
@@ -105,7 +106,7 @@ fn the_errands_are_run_and_then_it_is_time_to_go_home() {
     g.ready(true).unwrap();
     g.frame(DT);
     let had = (g.world.date, g.world.weather.choice);
-    assert!(g.world.play_level("errands"));
+    assert_eq!(g.world.play_level("errands"), Begun::Yes);
     g.frame(DT);
     let n = g.world.board.todo.len();
     assert!(n >= 3 && g.world.board.pins.len() == n && g.world.board.hints.len() == n, "{:?}", g.world.said);
@@ -182,7 +183,7 @@ fn nobody_stands_for_ever() {
     let busy: Vec<f64> = std::env::var("PIEDMONT_BUSY").unwrap_or_default().split(',').filter_map(|v| v.parse().ok()).collect();
     if busy != [0.0] {
         let h = g.world.here();
-        let mut l = level::evening(&g.world.site.as_ref().unwrap().plan, g.world.traffic.as_ref().map(|t| &t.t.d.net), [h[0], -h[2]], 1500.0).unwrap();
+        let mut l = level::evening(g.world.site.as_ref().unwrap().around(), g.world.traffic.as_ref().map(|t| &t.t.d.net), [h[0], -h[2]], 1500.0).unwrap();
         if let [a, b] = busy[..] { let t = &mut l["zones"]["zones"][0]["traffic"]; (t["density"], t["densityMax"]) = (a.into(), b.into()) }
         g.world.open_level(&l);
     }
@@ -197,6 +198,102 @@ fn nobody_stands_for_ever() {
             let all = t.t.d.cars.iter().filter(|c| !c.out).count();
             let over = |m: f64| stood.values().filter(|s| **s > m).count();
             println!("{:.0} min: {all} cars, {} standing, {} for over a minute, {} for over three", f64::from(i) * DT / 60.0, over(0.0), over(60.0), over(180.0));
+        }
+    }
+}
+/// On a map in squares the shops of all the squares that are loaded count, not only those next door; and a level says that it cannot begin before anybody chooses it.
+#[test]
+#[ignore = "needs maps in PIEDMONT_SITES"]
+fn a_level_begins_or_says_beforehand_that_it_cannot() {
+    let dir = std::env::var("PIEDMONT_SITES").unwrap_or("/workspace/piedmont/data/sites".into());
+    let only = std::env::var("PIEDMONT_ONLY").unwrap_or("crofton-bowie-md,crofton-md,dc-beltway,columbia-md".into());
+    for m in only.split(',') {
+        let (site, _) = piedmont_os::map(&Place::find(&format!("{dir}/{m}"), None).unwrap()).unwrap();
+        let mut g = Game::new(Start::default(), Some(site)).unwrap();
+        g.world.patient = true;
+        g.ready(true).unwrap();
+        for _ in 0..5 { g.frame(DT); }
+        for (id, title, _) in level::OURS {
+            let t = std::time::Instant::now();
+            let why = g.world.level_lacks(id);
+            let ms = t.elapsed().as_secs_f64() * 1000.0;
+            g.world.said.clear();
+            assert_eq!(g.world.play_level(id), if why.is_none() { Begun::Yes } else { Begun::No });
+            let b = &g.world.board;
+            println!("{m} {id}: {why:?}, asked in {ms:.0} ms, said {:?}", g.world.said);
+            assert_eq!(why.is_none(), b.title == *title, "{m} {id}");
+            assert_eq!(why.map(String::from).into_iter().collect::<Vec<_>>(), g.world.said, "{m} {id}");
+            for _ in 0..5 { g.frame(DT); }
+            println!("  {:?} to {:?}", g.world.board.hints, g.world.board.waypoint);
+            g.world.close_level();
+            g.frame(DT);
+        }
+    }
+}
+/// Both levels as somebody begins them who has just come in, while the squares are still being read. PIEDMONT_MAPS: whole paths
+#[test]
+#[ignore = "needs maps: PIEDMONT_MAPS"]
+fn begun_where_one_starts() {
+    for m in std::env::var("PIEDMONT_MAPS").unwrap_or("/workspace/piedmont/data/sites/crofton-bowie-md".into()).split(',') { for id in ["evening", "errands"] { for wait in [true, false] {
+        let (site, _) = piedmont_os::map(&Place::find(m, None).unwrap()).unwrap();
+        let mut g = Game::new(Start::default(), Some(site)).unwrap();
+        g.world.patient = wait;
+        let from = std::time::Instant::now();
+        while !g.ready(wait).unwrap() { std::thread::sleep(std::time::Duration::from_millis(5)) }
+        let ready = from.elapsed().as_secs_f64();
+        let mut first = None;
+        for i in 0..1200 {
+            g.frame(DT);
+            let why = g.world.level_lacks(id);
+            if i == 0 { first = Some(why) }
+            if why.is_none() { println!("{m} {id}, waits {wait}: ready after {ready:.2} s, can begin after {:.2} s (picture {i}); at first {first:?}", from.elapsed().as_secs_f64()); break }
+            if i == 1199 { println!("{m} {id}, waits {wait}: NEVER, {why:?}; at {:?}", g.world.here()) }
+            if !wait { std::thread::sleep(std::time::Duration::from_millis(10)) }
+        }
+    } } }
+}
+
+/// A real map as a slow page has it: every file comes `late` seconds after it was asked for, a dozen at a time; `bad`: never
+struct Slow { dir: std::path::PathBuf, now: std::rc::Rc<std::cell::Cell<f64>>, late: f64, bad: String, wants: Vec<Work<Ground>>, open: Vec<(f64, Work<Ground>)> }
+impl Files<Ground> for Slow {
+    fn want(&mut self, w: Work<Ground>) { self.wants.push(w) }
+    fn arrived(&mut self, _: bool) -> Option<Ground> {
+        while let Some(i) = self.wants.iter().position(|w| w.name.is_none()) { let w = self.wants.remove(i); self.open.push((0.0, w)) }
+        while self.open.len() < 12 && !self.wants.is_empty() { let i = (0..self.wants.len()).min_by(|a, b| self.wants[*a].off.total_cmp(&self.wants[*b].off)).unwrap(); let w = self.wants.remove(i); self.open.push((self.now.get() + self.late, w)) }
+        let i = self.open.iter().position(|o| o.0 <= self.now.get())?;
+        let w = self.open.remove(i).1;
+        let b = match &w.name { None => Ok(vec![]), Some(n) if !self.bad.is_empty() && n.ends_with(&self.bad) => Err("no answer".into()), Some(n) => std::fs::read(self.dir.join(n)).map_err(|e| e.to_string()) };
+        Some(w.make(b).finish())
+    }
+}
+/// Chosen the moment one stands there, on a slow network, and with a square that never loads. PIEDMONT_MAPS: whole paths; PIEDMONT_LATE: s for each file
+#[test]
+#[ignore = "needs maps: PIEDMONT_MAPS"]
+fn a_level_begins_on_a_slow_network() {
+    let late: f64 = std::env::var("PIEDMONT_LATE").ok().and_then(|v| v.parse().ok()).unwrap_or(4.0);
+    for m in std::env::var("PIEDMONT_MAPS").unwrap_or("/workspace/piedmont/data/sites/crofton-bowie-md".into()).split(',') {
+        let mut bad = String::new();
+        for fails in [false, true] {
+            let dir = std::path::Path::new(m).join("web");
+            let read = |f: &str| std::fs::read_to_string(dir.join(f)).ok();
+            let now = std::rc::Rc::new(std::cell::Cell::new(0.0));
+            let files = Slow { dir: dir.clone(), now: now.clone(), late, bad: bad.clone(), wants: vec![], open: vec![] };
+            let mut site = Site::read(read("manifest.json").unwrap(), Beside { bridges: read("bridges.json").as_deref(), outer: read("outer/index.json").as_deref() }, Box::new(files)).unwrap();
+            if let Ok(p) = std::fs::read_to_string(std::path::Path::new(m).join("points.json")) { site.papers.push(("points.json".into(), p)) }
+            let mut g = Game::new(Start::default(), Some(site)).unwrap();
+            while !g.ready(false).unwrap() { now.set(now.get() + DT); assert!(now.get() < 600.0, "never ready") }
+            let ready = now.get();
+            g.frame(DT);
+            // (in the second round the square a kilometre east of here never comes)
+            let h = g.world.here();
+            let size = g.world.site.as_ref().unwrap().square();
+            bad = format!("/{}_{}.json", (h[0] / size).floor() as i32 + 1, (-h[2] / size).floor() as i32);
+            let (weather, is) = (g.world.weather.choice, g.world.play_level("evening"));
+            assert!(is == Begun::Yes || is == Begun::Soon && g.world.board.goal == "Getting ready..." && g.world.weather.choice == weather);
+            while g.world.level_waits() { now.set(now.get() + DT); g.frame(DT); assert!(now.get() < ready + 400.0, "it waits for ever") }
+            let began = g.world.weather.choice == Choice::Rain && g.world.board.waypoint.is_some();
+            println!("{m}, {late} s a file, one fails: {fails}: could drive after {ready:.1} s, {is:?}, {} {:.1} s later; {:?} {:?}", if began { "begun" } else { "refused" }, now.get() - ready, g.world.board.goal, g.world.said);
+            assert!(began || fails && g.world.level_gone() && g.world.said.last().is_some_and(|s| s.contains("did not load")));
         }
     }
 }
