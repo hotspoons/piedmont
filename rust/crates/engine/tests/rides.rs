@@ -308,3 +308,27 @@ fn the_light_switch_goes_with_its_vehicle() {
     g.world.fresh("drive").unwrap();
     assert_eq!(g.world.lit(), by_night);
 }
+#[test]
+fn an_aeroplane_has_one_view_from_outside_unless_its_file_says_otherwise() {
+    use piedmont_engine::{modes::row::Medium, rides::View::{self, Behind, First, Locked}};
+    let mut g = slab();
+    let up = From { at: [0.0, 300.0, 100.0], yaw: 0.0, vel: [0.0; 3], exact: true };
+    let seen = |g: &mut Game, id: &str| -> Vec<View> {
+        g.world.set_mode(id, Some(up)).unwrap_or_else(|e| panic!("{id}: {e}"));
+        let view = |g: &Game| g.world.rider.as_ref().unwrap().view;
+        let mut all = vec![view(g)];
+        loop { play(g, &["KeyC"], 0.05); let v = view(g); if v == all[0] { return all } all.push(v); assert!(all.len() < 4, "{id}: {all:?}") }
+    };
+    // every aircraft of the library, so that a new one is looked at by whoever adds it
+    let air: Vec<String> = g.world.library.ids().filter(|i| g.world.library.row(i).is_ok_and(|r| r.medium == Medium::Air)).map(String::from).collect();
+    let choice = ["bird", "omnicopter", "ornithopter", "ufo", "winged"];
+    assert_eq!(air.iter().filter(|i| !choice.contains(&i.as_str())).collect::<Vec<_>>(), ["helicopter", "jet", "plane"]);
+    for id in &air { assert_eq!(seen(&mut g, id), if choice.contains(&id.as_str()) { vec![Behind, Locked, First] } else { vec![Locked, First] }, "{id}") }
+    assert_eq!(seen(&mut g, "motorcycle"), [Behind, First]);
+    // a game's own craft, built on one of ours
+    g.world.library.add(r#"[{"id": "mine", "name": "Mine", "extends": "jet", "camera": {"views": ["behind", "first", "locked"]}}, {"id": "fixed", "name": "Fixed", "extends": "ufo", "camera": {"views": ["locked"]}}, {"id": "bike", "name": "Bike", "extends": "motorcycle", "camera": {"views": ["locked", "first"]}}]"#).unwrap();
+    assert_eq!(seen(&mut g, "mine"), [Behind, First, Locked]);
+    assert_eq!(seen(&mut g, "fixed"), [Locked]);
+    // (nothing is locked to what stays on the ground)
+    assert_eq!(seen(&mut g, "bike"), [First]);
+}

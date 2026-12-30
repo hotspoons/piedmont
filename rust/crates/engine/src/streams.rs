@@ -104,6 +104,20 @@ impl Beds {
         out.sort_by(|a, b| a.d.total_cmp(&b.d));
         out
     }
+    /// is a place in a channel, or nearer than `by` to one? `by` is `REACH` at most; the same as `near` says, for whoever asks it of every plant
+    pub fn wet(&self, x: f64, z: f64, by: f64) -> bool {
+        let Some(c) = self.cells.get(&(cell(x), cell(z))) else { return false };
+        crate::files::looked(1 + c.runs.len());
+        c.runs.iter().any(|&(who, i)| {
+            let l = &self.lines[who as usize];
+            let (a, b) = (l.pts[i as usize], l.pts[i as usize + 1]);
+            let (ax, az, dx, dz) = (a[0], -a[1], b[0] - a[0], a[1] - b[1]);
+            let l2 = Some(dx * dx + dz * dz).filter(|v| *v > 0.0).unwrap_or(1.0);
+            let t = (((x - ax) * dx + (z - az) * dz) / l2).clamp(0.0, 1.0);
+            let (ex, ez, reach) = (x - ax - dx * t, z - az - dz * t, (a[3] + (b[3] - a[3]) * t) / 2.0 + by);
+            reach > 0.0 && ex * ex + ez * ez < reach * reach
+        })
+    }
     pub fn near(&self, x: f64, z: f64) -> Option<Near> { self.around(x, z).into_iter().next() }
     /// the ground beside or in one stream; `h` is what it goes back to at the end of the channel
     fn by(&self, n: &Near, h: f64) -> f64 {

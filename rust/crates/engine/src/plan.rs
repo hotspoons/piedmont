@@ -283,9 +283,12 @@ pub struct Stop { pub at: P, pub dir: P, pub lights: bool }
 pub enum Zone { Kept, Rural }
 /// how land is looked after of which nobody says what it is (`placeOf` of world/upkeep.ts)
 pub(crate) const UNSAID: f64 = 0.02;
-/// `zone`: none where it only says how it is looked after, which is `care`: the higher, the less
+/// what a field grows
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Crop { Corn, Soy, Wheat, Hay }
+/// `zone`: none where it only says how it is looked after, which is `care`: the higher, the less; `crop`: what is in rows on it, none where it is no field
 #[derive(Debug)]
-pub struct Land { pub(crate) zone: Option<Zone>, pub(crate) care: f64, pub(crate) ring: Vec<P>, pub(crate) lo: P, pub(crate) hi: P, pub(crate) size: f64 }
+pub struct Land { pub(crate) zone: Option<Zone>, pub(crate) care: f64, pub crop: Option<Crop>, pub ring: Vec<P>, pub lo: P, pub hi: P, pub(crate) size: f64 }
 
 #[derive(Default)]
 pub struct Plan {
@@ -301,7 +304,7 @@ pub struct Plan {
     /// who is in the buildings
     pub pois: Vec<Arc<Poi>>,
     pub stops: Vec<Stop>,
-    pub buildings: Vec<Arc<Building>>, /** which of them stand where, by squares */ homes: HashMap<(i32, i32), Vec<u32>>, pub floors: Floors, land: Vec<Arc<Land>>,
+    pub buildings: Vec<Arc<Building>>, /** which of them stand where, by squares */ homes: HashMap<(i32, i32), Vec<u32>>, /** and which reach into each square, with the box round each */ boxes: HashMap<(i32, i32), Vec<(u32, [f64; 4])>>, pub floors: Floors, land: Vec<Arc<Land>>,
 }
 /// is the same way in two files? Then one of them is enough
 fn who(r: &Road) -> (u64, u64, usize) { let k = |p: &P| (p[0].to_bits().rotate_left(17) ^ p[1].to_bits()).wrapping_mul(0x9e37_79b9_7f4a_7c15); (k(&r.line[0]), k(&r.line[r.line.len() - 1]), r.line.len()) }
@@ -386,11 +389,19 @@ impl Plan {
         let mut homes: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
         for (i, b) in buildings.iter().enumerate() { homes.entry((square(b.mid[0]), square(b.mid[1]))).or_default().push(i as u32) }
         breath().await;
+        let mut boxes: HashMap<(i32, i32), Vec<(u32, [f64; 4])>> = HashMap::new();
+        for (i, b) in buildings.iter().enumerate() {
+            if i % 256 == 255 { breath().await }
+            if b.ring.is_empty() { continue }
+            let c = b.ring.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |c, p| [c[0].min(p[0]), c[1].min(p[1]), c[2].max(p[0]), c[3].max(p[1])]);
+            for k in square(c[0])..=square(c[2]) { for l in square(c[1])..=square(c[3]) { boxes.entry((k, l)).or_default().push((i as u32, c)) } }
+        }
+        breath().await;
         let mut decks = Decks::new(up);
         decks.dry = roads.iter().flat_map(|r| r.low.iter().copied()).collect();
         let floors = Floors::of(buildings.iter().map(|b| &**b));
         breath().await;
-        let mut out = Plan { paved: Paved::of(&lots, lo, hi), lots, pois, stops, buildings, homes, floors, land, power, stood, decks, ..Plan::default() };
+        let mut out = Plan { paved: Paved::of(&lots, lo, hi), lots, pois, stops, buildings, homes, boxes, floors, land, power, stood, decks, ..Plan::default() };
         for (to, from) in [(&mut out.roads, roads), (&mut out.paths, paths), (&mut out.walks, walks), (&mut out.trails, trails)] { *to = Ways::between(from, lo, hi); breath().await }
         out
     }
@@ -399,6 +410,8 @@ impl Plan {
         let near = |l: &&Arc<Land>, by: f64| x >= l.lo[0] - by && x <= l.hi[0] + by && z >= l.lo[1] - by && z <= l.hi[1] + by;
         self.land.iter().filter(|l| l.zone.is_some() && near(l, 0.0)).find(|l| within(&l.ring, x, z)).or_else(|| self.land.iter().filter(|l| l.zone == Some(Zone::Kept) && near(l, 40.0)).find(|l| from_ring(&l.ring, x, z) < 40.0)).and_then(|l| l.zone)
     }
+    /// the fields there are, the smaller first
+    pub fn fields(&self) -> impl Iterator<Item = (&Land, Crop)> { self.land.iter().filter_map(|l| Some((&**l, l.crop?))) }
     /// how the land there is looked after, from -0.3, a golf course, to 0.36, a dump: what is said of the smallest that is there
     pub fn care(&self, x: f64, z: f64) -> f64 { self.land.iter().find(|l| (0..2).all(|i| [x, z][i] >= l.lo[i] && [x, z][i] <= l.hi[i]) && within(&l.ring, x, z)).map_or(UNSAID, |l| l.care) }
     /// the nearest road within `reach`: which, how far from its middle, the point on it and the way it runs there
@@ -410,11 +423,19 @@ impl Plan {
     /// is the ground of a town paved there, and no lawn?
     pub fn floored(&self, x: f64, z: f64) -> bool {
         let Some(h) = self.roads.edge_in(x, z, PAVED[1], |w| self.roads[w].kerbed).filter(|h| h.d <= PAVED[1]) else { return false };
-        let dense = self.density(x, z);
-        paves(dense, h.d.max(0.0), 99.0) || dense >= PAVED[0] && self.inside(x, z, PAVED[1] - h.d.max(0.0))
+        self.floored_by(h.d, x, z, self.density(x, z))
+    }
+    /// the same for whoever knows already how dense the town is there and asks about many places
+    pub fn floored_at(&self, x: f64, z: f64, dense: f64) -> bool { dense >= PAVED[0] && self.roads.edge_in(x, z, PAVED[1], |w| self.roads[w].kerbed).is_some_and(|h| h.d <= PAVED[1] && self.floored_by(h.d, x, z, dense)) }
+    fn floored_by(&self, kerb: f64, x: f64, z: f64, dense: f64) -> bool {
+        paves(dense, kerb.max(0.0), 99.0) || dense >= PAVED[0] && self.inside(x, z, PAVED[1] - kerb.max(0.0))
     }
     /// in a house, or within `pad` of its walls
-    pub fn inside(&self, x: f64, z: f64, pad: f64) -> bool { self.homes(x, z, 250.0).filter(|b| (b.mid[0] - x).abs() < 250.0 && (b.mid[1] - z).abs() < 250.0).any(|b| within(&b.ring, x, z) || (pad > 0.0 && from_ring(&b.ring, x, z) < pad)) }
+    pub fn inside(&self, x: f64, z: f64, pad: f64) -> bool {
+        let on = |v: f64| square(v - pad)..=square(v + pad);
+        on(x).flat_map(|i| on(z).map(move |k| (i, k))).filter_map(|k| self.boxes.get(&k)).flatten().filter(|(_, c)| x > c[0] - pad && x < c[2] + pad && z > c[1] - pad && z < c[3] + pad)
+            .any(|(i, _)| { let r = &self.buildings[*i as usize].ring; within(r, x, z) || (pad > 0.0 && from_ring(r, x, z) < pad) })
+    }
     /// metres past the edge of the nearest pavement, less than nothing on it; none: nowhere near one
     pub fn edge(&self, x: f64, z: f64) -> Option<f64> { match (self.kerb(x, z), self.paths.edge(x, z, |_| true).map(|h| h.d)) { (Some(a), Some(b)) => Some(a.min(b)), (a, b) => a.or(b) } }
     /// the same within `reach`, which is less work (`Ways::edge_in`)
