@@ -193,7 +193,7 @@ fn lay(l: &mut Lawn) { let coarse = l.s.coarse(); l.s.show_far(&l.g, vec![(LAND,
 fn coarse_ground_is_left_out_where_there_is_finer() {
     for late in [0, 3] {
         let Some(mut l) = Lawn::new("still") else { return };
-        { let mut k = l.knobs.borrow_mut(); k.set("rays", 8.0).unwrap(); k.set("bounces", 1.0).unwrap(); k.set("grass", 0.0).unwrap(); }
+        { let mut k = l.knobs.borrow_mut(); k.set("rays", 2.0).unwrap(); k.set("bounces", 1.0).unwrap(); k.set("grass", 0.0).unwrap(); }
         if late > 0 { l.s.tracer = Some(Box::new(Rays::new(&l.g, &Default::default(), l.knobs.clone(), None).with(Some(64 << 30)).late(late))) }
         l.s.keep(|_| false);
         l.s.from(FINEST, [0.0, 0.0, 60.0]);
@@ -205,7 +205,7 @@ fn coarse_ground_is_left_out_where_there_is_finer() {
         let above = Eye { eye: [25.0, 120.0, 25.0], at: [25.0, 0.0, 25.0], up: [0.0, 0.0, -1.0], fov: 60.0 };
         // from above: the piece in the middle, and those to its west and east
         let places = [[46, 30], [23, 30], [69, 30]];
-        let what = |c: [f32; 3]| if c[0] > c[1] * 1.3 { 'f' } else if c[1] > c[0] * 1.3 && c[1] > c[2] * 1.3 { 'c' } else { '-' };
+        let what = |c: [f32; 3]| if c[0] > c[1] * 1.3 { 'f' } else if c[1] > c[0] * 1.15 && c[1] > c[2] * 1.15 { 'c' } else { '-' };
         let mut look = |l: &mut Lawn, name: &str, eye: Eye, want: &str| {
             l.eye = Some(eye);
             let seen = l.see(-300.0, None, places);

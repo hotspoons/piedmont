@@ -231,12 +231,12 @@ fn follow(way: vec3f, paths: u32) -> First {
       if (thrown && dot(m.glow, vec3f(1)) > 0.0) {
         if (m.asked == 1u && lamps.mid.w >= 0.5) { m.glow = vec3f(0); } else if (m.asked == 2u && told.panes > 0u) { m.glow *= smoothstep(PANE_EYE - 25.0, PANE_EYE - 5.0, distance(m.at, frame.eye.xyz)); }
       }
-      if (!f.met) { f.met = true; f.m = m; f.r = r; } }
+      if (!f.met) { f.met = true; f.m = m; f.r = r; } m.at.y += m.hangs; }
     // what is met is lit, and where a path ends the next one begins with what the eye saw
     loop {
       if (!on) {
         path++; if (path >= paths) { return f; }
-        m = f.m; d = way; left = vec3f(1); wide = f.r.t * told.spread; spread = told.spread; b = 0u; passed = 0u; turned = false; by_mirror = false; thrown = false;
+        m = f.m; m.at.y += m.hangs; d = way; left = vec3f(1); wide = f.r.t * told.spread; spread = told.spread; b = 0u; passed = 0u; turned = false; by_mirror = false; thrown = false;
       }
       let v = -d;
       if (m.open < 1.0 && roll() >= m.open && passed < 6u) { passed++; o = off(m.at, -m.ng);
