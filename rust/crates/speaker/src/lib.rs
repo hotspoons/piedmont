@@ -182,18 +182,22 @@ fn turn(dir: &Path, shaft: &Shared, cost: &Cost) {
     }
 }
 
+/// what a `Tape`'s mixer is given, for another mixer that is to be compared with it (the page's)
+pub enum Given<'a> { /** its number, samples a second, channels, and one after the other */ Clip(u32, f32, usize, &'a [f32]), Orders(&'a [f32]), /** make the next block, with this of the engine */ Block(&'a [f32; BLOCK]) }
 /// The same without a device: everything is waited for, and what would have been heard is kept.
-pub struct Tape { pub ears: Ears, dir: PathBuf, mixer: Mixer, sim: Result<Simulator, String>, has: Option<Source>, owed: f64, all: Vec<[f32; 2]>, pub engine: Option<Result<String, String>> }
+pub struct Tape { /** hears all that the mixer is given */ pub also: Option<Box<dyn FnMut(Given)>>, pub ears: Ears, dir: PathBuf, mixer: Mixer, sim: Result<Simulator, String>, has: Option<Source>, owed: f64, all: Vec<[f32; 2]>, pub engine: Option<Result<String, String>> }
 impl Tape {
-    pub fn new(dir: &Path) -> Result<Tape, String> { Ok(Tape { ears: ears(dir)?, dir: dir.into(), mixer: Mixer::new(RATE as f32), sim: simulator(dir), has: None, owed: 0.0, all: vec![], engine: None }) }
+    pub fn new(dir: &Path) -> Result<Tape, String> { Ok(Tape { also: None, ears: ears(dir)?, dir: dir.into(), mixer: Mixer::new(RATE as f32), sim: simulator(dir), has: None, owed: 0.0, all: vec![], engine: None }) }
     pub fn tick(&mut self, w: &mut World, dt: f64, sky: &Sky) {
         self.ears.tick(w, dt, sky, false);
         for (id, c) in std::mem::take(&mut self.ears.sfx.asks) {
             let s = read(&self.dir, &c).map_err(|e| eprintln!("piedmont: {e}")).ok();
             self.ears.sfx.came(id, s.as_ref().map(|s| (s.all.len() * 4, (s.all.len() / s.channels.max(1)) as f64 / f64::from(s.rate))));
-            if let Some(s) = s { self.mixer.clip(id, s.rate, s.channels, &s.all) }
+            if let Some(s) = s { self.mixer.clip(id, s.rate, s.channels, &s.all); if let Some(f) = &mut self.also { f(Given::Clip(id, s.rate, s.channels, &s.all)) } }
         }
-        self.mixer.take(&std::mem::take(&mut self.ears.sfx.out));
+        let orders = std::mem::take(&mut self.ears.sfx.out);
+        self.mixer.take(&orders);
+        if let Some(f) = &mut self.also { f(Given::Orders(&orders)) }
         let m = &self.ears.motor;
         if m.source != self.has { self.has = m.source.clone(); self.engine = m.source.as_ref().map(|e| self.sim.as_mut().map_err(|e| e.clone()).and_then(|s| s.load(e))) }
         self.owed += dt * f64::from(RATE);
@@ -202,6 +206,7 @@ impl Tape {
             let (mut e, mut o) = ([0.0; BLOCK], [[0.0; BLOCK]; 2]);
             if let (Ok(s), Some(Ok(_))) = (&mut self.sim, &self.engine) { if let Err(e) = s.block(m.rpm, m.pedal, f64::from(RATE), &mut e) { eprintln!("piedmont: {e}") } }
             self.mixer.block(Some(&e), &mut o);
+            if let Some(f) = &mut self.also { f(Given::Block(&e)) }
             self.all.extend((0..BLOCK).map(|i| [o[0][i], o[1][i]]));
         }
     }

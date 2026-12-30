@@ -107,29 +107,3 @@ fn what_breaks_sounds_as_what_it_is() {
         assert!(tape.ears.sfx.played > was && g.world.solid.wreck.unheard.is_empty());
     }
 }
-/// Whatever one can be in, under power for some seconds: how loud it is, and how loud with the sprint key held.
-#[test]
-fn everything_is_heard_under_power() {
-    use piedmont_engine::{modes::place::From, physics::{Layer, Physics}, rapier3d::prelude::ColliderBuilder, Game};
-    let sky = piedmont_sound::Sky { sun: 40.0, hour: 12.0, day: 180.0 };
-    let dir = root().join("apps/game/public/sounds");
-    let ids: Vec<String> = piedmont_engine::vehicles::Library::default().ids().map(String::from).collect();
-    for id in &ids {
-        let mut g = Game::bare();
-        g.world.physics.fixed([0.0; 3], Physics::describe(ColliderBuilder::cuboid(4000.0, 0.1, 4000.0), Layer::Terrain, false));
-        let flies = matches!(g.world.library.row(id).map(|r| r.motion.clone()), Ok(piedmont_engine::modes::row::Motion::Air(_)));
-        let at = [0.0, if flies { 300.0 } else { 0.3 }, 0.0];
-        if let Err(e) = g.world.set_mode(id, Some(From { at, yaw: 0.0, vel: [0.0; 3], exact: true })) { println!("{id:24} {e}"); continue }
-        let mut tape = piedmont_speaker::Tape::new(&dir).unwrap();
-        let mut run = |g: &mut Game, s: f64| for _ in 0..(s * 60.0) as usize { g.frame(1.0 / 60.0); tape.tick(&mut g.world, 1.0 / 60.0, &sky) };
-        g.world.input.press("KeyW");
-        run(&mut g, 4.0);
-        g.world.input.press("ShiftLeft");
-        run(&mut g, 0.0);
-        let _ = &mut run;
-        let a = tape.loud(1.0);
-        for _ in 0..180 { g.frame(1.0 / 60.0); tape.tick(&mut g.world, 1.0 / 60.0, &sky) }
-        let what = g.world.rider.as_ref().map(|r| format!("{:.0} m/s lever {:.2} lit {}", r.state.speed, r.state.lever, r.state.lit)).unwrap_or_default();
-        println!("{id:24} {a:.4} then {:.4} {what} engine {:?} {:?}", tape.loud(1.0), tape.engine, tape.ears.sfx.heard().iter().take(4).collect::<Vec<_>>());
-    }
-}
