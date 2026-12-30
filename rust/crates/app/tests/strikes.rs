@@ -15,7 +15,8 @@ fn hang(g: &mut Game, at: V) {
 }
 /// the key, with that in the middle of the picture; where it went off
 fn fire(g: &mut Game, at: V, to: V, t: &mut Times) -> Option<V> {
-    let was = g.world.arms.landed;
+    let (was, fired) = (g.world.arms.landed, g.world.arms.fired);
+    assert!(g.world.reaches(true, to), "nobody could fire at {to:.0?} from {at:.0?}");
     let c = &mut g.world.camera;
     (c.taken, c.eye, c.at) = (true, [at[0], at[1] + 4.0, at[2] + 13.0], to);
     hang(g, at);
@@ -30,6 +31,7 @@ fn fire(g: &mut Game, at: V, to: V, t: &mut Times) -> Option<V> {
         hang(g, at);
         if g.world.arms.landed > was { break }
     }
+    assert_eq!(g.world.arms.fired, fired + 1);
     (g.world.arms.landed > was).then_some(g.world.arms.last).flatten()
 }
 /// `PIEDMONT_SHOTS`: a folder for the pictures
@@ -77,12 +79,18 @@ fn a_helicopter_hits_what_it_fires_at() {
         }
         // somebody in the traffic, wherever it is by the time the missile is there: it is led by where it will be
         let seat = |g: &Game, i: usize| g.world.traffic.as_ref().unwrap().seat(i, g.world.site.as_ref().unwrap());
-        let slow = (0..g.world.traffic.as_ref().unwrap().len()).filter(|i| { let q = seat(&g, *i); q.seen && !g.world.traffic.as_ref().unwrap().t.d.cars[*i].out && (q.at[0] - mid[0]).hypot(q.at[2] - mid[2]) < 250.0 }).min_by(|a, b| { let v = |i: usize| g.world.traffic.as_ref().unwrap().t.d.cars[i].v; v(*a).total_cmp(&v(*b)) });
+        let ahead = |g: &Game, i: usize| {
+            let (q, v) = (seat(g, i), g.world.traffic.as_ref().unwrap().t.d.cars[i].v);
+            let far = (0..3).map(|k| (q.at[k] - at[k]).powi(2)).sum::<f64>().sqrt() / 120.0 * v;
+            [q.at[0] + q.yaw.cos() * far, q.at[1] + 0.5, q.at[2] + q.yaw.sin() * far]
+        };
+        // (the slowest that it can fire at from there: not one far behind it)
+        let slow = (0..g.world.traffic.as_ref().unwrap().len()).filter(|i| { let q = seat(&g, *i); q.seen && !g.world.traffic.as_ref().unwrap().t.d.cars[*i].out && g.world.reaches(true, ahead(&g, *i)) && (q.at[0] - mid[0]).hypot(q.at[2] - mid[2]) < 250.0 }).min_by(|a, b| { let v = |i: usize| g.world.traffic.as_ref().unwrap().t.d.cars[i].v; v(*a).total_cmp(&v(*b)) });
         if let Some(i) = slow {
             shots += 1;
             let (q, v) = (seat(&g, i), g.world.traffic.as_ref().unwrap().t.d.cars[i].v);
-            let far = (0..3).map(|k| (q.at[k] - at[k]).powi(2)).sum::<f64>().sqrt() / 120.0 * v;
-            let landed = fire(&mut g, at, [q.at[0] + q.yaw.cos() * far, q.at[1] + 0.5, q.at[2] + q.yaw.sin() * far], &mut busy);
+            let to = ahead(&g, i);
+            let landed = fire(&mut g, at, to, &mut busy);
             if !g.world.arms.flung.iter().any(|f| f.i == i) { bad.push(format!("a car at {v:.1} m/s from {high} m up, {:.0?}: it went off at {landed:.1?}", q.at)) }
         } else { println!("no traffic near") }
         let car = g.world.parked(mid[0], mid[2], 250.0).next().cloned();
