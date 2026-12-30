@@ -5,7 +5,7 @@
 #![cfg(unix)]
 use piedmont::{engine::{files::{long, Files, Work}, hand::{Fetched, Post}, modes::place::From, outer::Lie, water::fall, Game, Start, site::{Beside, Budget, Ground, Key, Site, MB}}, gpu};
 use piedmont_render::{Gpu, Scene, COLOR};
-use piedmont_view::{light::SEASONS, Atlas, Dress, Made};
+use piedmont_view::{light::{Sun, SEASONS}, Atlas, Dress, Made};
 use std::{cell::RefCell, collections::{BTreeMap, BTreeSet, HashMap}, path::PathBuf, rc::Rc};
 
 const DT: f64 = 1.0 / 60.0;
@@ -256,12 +256,15 @@ fn nor_with_a_slow_network() { all(LINES[1]) }
 #[ignore = "needs data/sites/crofton-bowie-md and a card, or VK_DRIVER_FILES with one of software"]
 fn nor_with_one_that_fails() { all(LINES[2]) }
 /// The small map in the corner, in a jet across the map and out over its edge: how much of what the map has there is not in the picture.
-/// `UP`: m, `SPEED`: m/s
+/// `UP`: m, `SPEED`: m/s; `PIEDMONT_SHOTS`: a folder for pictures of it, at the seconds that `AT` names (12 60 90 97)
 #[test]
 #[ignore = "needs data/sites/crofton-bowie-md and a card, or VK_DRIVER_FILES with one of software"]
 fn the_small_map_keeps_up_with_a_jet() {
     let gpu = gpu::open(gpu::instance(gpu::backends(None).unwrap()), None, false).unwrap().0;
     let (up, speed, slow) = (number("UP", 500.0), number("SPEED", 300.0), number("SLOW", 1.0));
+    let shots = std::env::var("PIEDMONT_SHOTS").ok().map(PathBuf::from);
+    let when: Vec<f64> = std::env::var("AT").unwrap_or("12 60 90 97".into()).split(' ').map(|t| t.parse().expect("seconds")).collect();
+    if let Some(d) = &shots { std::fs::create_dir_all(d).unwrap() }
     let mut bad = vec![];
     for line in LINES {
         let dir = PathBuf::from(map()).join("web");
@@ -300,6 +303,14 @@ fn the_small_map_keeps_up_with_a_jet() {
             dress.sync(&gpu, &mut scene, g.world.site.as_mut(), false);
             if part > 0.0 { let mut p = post.borrow_mut(); p.until = p.until.max(busy() + part) }
             atlas.draw(&gpu, &mut scene, &mut g.world, [1920, 1080], DT, false);
+            if let Some(d) = shots.as_ref().filter(|_| when.iter().any(|w| (t - w).abs() < DT / 2.0)) {
+                const SIZE: [u32; 2] = [1920, 1080];
+                let canvas = gpu.canvas(SIZE);
+                piedmont_view::draw(&gpu, &mut scene, &mut Sun::of(SEASONS[2].1), &g.world, None, Some(DT), &canvas.create_view(&Default::default()), SIZE);
+                let copy = gpu.copy(&canvas, |_| ());
+                gpu::finish(&gpu).unwrap();
+                std::fs::write(d.join(format!("{}-{t:.0}.ppm", line.name)), [format!("P6 {} {} 255\n", SIZE[0], SIZE[1]).as_bytes(), &copy.rgb().unwrap()].concat()).unwrap();
+            }
             gpu.queue.submit([]);
             let _ = gpu.device.poll(wgpu::PollType::Poll);
             net.tick(DT);
