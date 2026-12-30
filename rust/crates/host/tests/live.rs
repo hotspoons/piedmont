@@ -241,10 +241,11 @@ struct Shelf { now: std::rc::Rc<std::cell::Cell<f64>>, late: f64, bad: &'static 
 impl piedmont_engine::files::Files<piedmont_engine::site::Ground> for Shelf {
     fn want(&mut self, w: piedmont_engine::files::Work<piedmont_engine::site::Ground>) { let late = if w.name.is_none() { 0.0 } else { self.late }; self.out.push((self.now.get() + late, w)) }
     fn arrived(&mut self, _: bool) -> Option<piedmont_engine::site::Ground> {
+        use serde_json::json;
         let w = self.out.remove(self.out.iter().position(|o| o.0 <= self.now.get())?).1;
         let road = |id: &str, x: f64, l: f64| serde_json::json!({ "id": id, "name": id, "highway": "residential", "lanes": 2, "coords": [[x, 100, 30], [x + l, 100, 30]], "length_m": l });
         let b = match w.name.as_deref() {
-            None => Ok(vec![]),
+            None => Ok(json!(null)),
             Some(n) if !n.starts_with("vt/") || !self.bad.is_empty() && n.contains(self.bad) => Err("no answer".into()),
             Some(n) if n.ends_with("/0_0.json") => Ok(serde_json::json!({ "branches": [road("First", 100.0, 300.0), road("Join", 400.0, 590.0)], "pois": [{ "kind": "shop=bakery", "name": "Crumb", "x": 250, "y": 130 }] })),
             Some(_) => Ok(serde_json::json!({ "branches": [road("Second", 1000.0, 300.0)] })),
@@ -277,7 +278,7 @@ fn a_games_questions_wait_for_the_map_in_both_engines() {
                 live::attach(&mut g, &file, dist, engine).unwrap();
                 g
             };
-            let turn = |g: &mut Game| { now.set(now.get() + 1.0 / 30.0); g.frame(1.0 / 30.0) };
+            let turn = |g: &mut Game| { now.set(now.get() + 1.0 / 30.0); g.frame(1.0 / 30.0); };
             let answers = |g: &Game| { let mut v: Vec<String> = g.world.said.iter().filter(|s| s.contains(" yes ") || s.contains(" no ") || s.contains(" unknown ")).cloned().collect(); v.sort(); v };
             let mut g = start();
             while now.get() < 200.0 && !g.world.said.iter().any(|s| s == "all answered") { turn(&mut g) }
