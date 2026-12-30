@@ -263,7 +263,7 @@ fn a_dive_wrecks_an_aircraft_and_a_landing_does_not() {
         assert!(soft == 0.0 && hard == 0.0, "{id} {soft} {hard}");
         assert!(rough > 0.1 && rough < 1.0, "{id} {rough}");
         assert!(dive == 1.0 && side == 1.0, "{id} {dive} {side}");
-        assert!(s.grounded && s.speed.abs() < 0.5 && s.effort < 0.05, "{id} goes on: {s:?}");
+        assert!(s.grounded && s.speed.abs() < 0.5 && s.effort < 0.05 && s.hot < 0.05, "{id} goes on: {s:?}");
         // as it comes, nothing harms it
         assert_eq!(comes_down(id, 0.0, [43.0, 43.0], [-0.78, 0.0]).0, 0.0);
     }

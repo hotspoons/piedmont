@@ -102,40 +102,53 @@ impl Sheet {
     }
     fn rgba(self, mut grain: impl FnMut() -> f32) -> Vec<u8> { self.px.iter().flat_map(|p| { let g = grain(); [p[0] + g, p[1] + g, p[2] + g * 0.7, 255.0].map(|v| v.clamp(0.0, 255.0) as u8) }).collect() }
 }
-/// The floor of a wood, `mixed_litter`: leaves and needles by the thousand, twigs, and grain. sRGB; 2.4 m of it at the shader's scale.
+/// The floor of a wood: what has rotted, needles, leaves of every size lying over one another, each with its rib and its bent half, twigs, and grain. sRGB; 2.4 m of it at the shader's scale.
 pub fn litter(size: usize) -> Vec<u8> {
-    let (mut s, mut r, k) = (Sheet::new(size, [56.0, 44.0, 32.0]), Dice(20_260_921), size as f64 / 1024.0);
+    let (mut s, mut r, k) = (Sheet::new(size, [50.0, 40.0, 30.0]), Dice(20_260_921), size as f64 / 1024.0);
     let n = size as f64;
-    for _ in 0..1300 {
-        let (rad, c) = ((6.0 + r.roll() * 46.0) * k, [38.0 + r.roll() * 34.0, 30.0 + r.roll() * 26.0, 21.0 + r.roll() * 18.0].map(|v| v as f32));
+    for _ in 0..1100 {
+        let (rad, c) = ((6.0 + r.roll() * 46.0) * k, [34.0 + r.roll() * 34.0, 27.0 + r.roll() * 26.0, 19.0 + r.roll() * 18.0].map(|v| v as f32));
         s.put(r.roll() * n, r.roll() * n, rad, c, |x, y| 0.5 * (rad - x.long(y)));
     }
-    const TONES: [[f64; 3]; 5] = [[116.0, 80.0, 42.0], [104.0, 70.0, 36.0], [96.0, 62.0, 34.0], [134.0, 106.0, 56.0], [84.0, 74.0, 42.0]];
-    for i in 0..12_000 {
-        let (x, y, a) = (r.roll() * n, r.roll() * n, r.roll() * std::f64::consts::PI);
-        let w = (4.0 + r.roll() * 8.0) * k * 1.3;
-        let h = w * (0.3 + r.roll() * 0.4);
-        let (t, shade, cover) = (TONES[(r.roll() * 5.0) as usize], 0.72 + r.roll() * 0.5, 0.55 + r.roll() * 0.45);
+    let line = |s: &mut Sheet, r: &mut Dice, long: [f64; 2], wide: [f64; 2], c: [f64; 3], cover: f64| {
+        let (x, y, a, l, w, t) = (r.roll() * n, r.roll() * n, r.roll() * std::f64::consts::PI, (long[0] + r.roll().powi(2) * long[1]) * k, (wide[0] + r.roll() * wide[1]) * k, 0.75 + 0.5 * r.roll());
+        // (nothing that grew is straight)
+        let bend = (r.roll() - 0.5) * 0.5 / l;
         let (sn, cs) = a.sin_cos();
-        // five in seven have lobes, as oak and maple have
-        let lobes = [0, 5, 0, 7, 5, 3, 5][i % 7];
-        s.put(x, y, w * 1.25, t.map(|v| (v * shade).min(255.0) as f32), |x, y| {
-            let (u, v) = ((x * cs + y * sn) / w, (y * cs - x * sn) / h);
-            let r = u.long(v);
-            if r >= 1.0 { return 0.0 }
-            // (the cosine of so many times the angle, with no angle: a page takes long over those)
-            let (c, s) = (u / r.max(1e-9), v / r.max(1e-9));
-            let many = (0..lobes).fold((1.0, 0.0), |(a, b), _| (a * c - b * s, a * s + b * c)).0;
-            cover * (if lobes > 0 { 1.0 - 0.176 * (1.0 + many) } else { 1.0 } - r) * h
-        });
-    }
-    for _ in 0..340 {
-        let (x, y, a, l, w) = (r.roll() * n, r.roll() * n, r.roll() * std::f64::consts::PI, (6.0 + r.roll() * 26.0) * k, (0.5 + r.roll() * 1.1) * k);
-        let c = [52.0 + r.roll() * 26.0, 40.0 + r.roll() * 20.0, 28.0 + r.roll() * 14.0].map(|v| v as f32);
+        s.put(x, y, l, c.map(|v| (v * t) as f32), |x, y| { let (u, v) = (x * cs + y * sn, y * cs - x * sn); if u.abs() > l { 0.0 } else { cover * (w * (1.0 - 0.5 * (u / l).max(0.0)) + 0.5 - (v - bend * u * u).abs()) } });
+    };
+    for _ in 0..2600 { line(&mut s, &mut r, [7.0, 14.0], [0.2, 0.5], [104.0, 76.0, 46.0], 0.6) }
+    // what lies on top is newer: the first are the colour of the ground, the last still have some of their own
+    const OLD: [[f64; 3]; 3] = [[70.0, 53.0, 38.0], [60.0, 49.0, 38.0], [82.0, 66.0, 48.0]];
+    const TONES: [[f64; 3]; 7] = [[112.0, 78.0, 46.0], [100.0, 66.0, 38.0], [126.0, 94.0, 60.0], [130.0, 104.0, 72.0], [92.0, 74.0, 50.0], [108.0, 60.0, 36.0], [110.0, 96.0, 77.0]];
+    const MANY: usize = 7200;
+    for i in 0..MANY {
+        let (x, y, a, new) = (r.roll() * n, r.roll() * n, r.roll() * std::f64::consts::TAU, i as f64 / MANY as f64);
+        // (many scraps, and now and then one as long as a hand)
+        let w = (4.5 + 14.0 * r.roll().powi(3) + 7.5 * r.roll()) * k;
+        let h = w * (0.34 + r.roll() * 0.3);
+        let (old, t) = (OLD[(r.roll() * 3.0) as usize], TONES[(r.roll() * 7.0) as usize]);
+        let (mixed, shade, cover) = ((new * 1.3 - 0.3 + (r.roll() - 0.5) * 0.5).clamp(0.0, 1.0), 0.74 + r.roll() * 0.42, 0.8 + r.roll() * 0.2);
+        let c = [0, 1, 2].map(|i| (old[i] + (t[i] - old[i]) * mixed) * shade);
         let (sn, cs) = a.sin_cos();
-        s.put(x, y, l, c, |x, y| if (x * cs + y * sn).abs() > l { 0.0 } else { 0.8 * (w + 0.5 - (y * cs - x * sn).abs()) });
+        // two in five have lobes, as oak and maple have; the rest are pointed at both ends
+        let (lobes, bend, curl) = ([0.0, 4.5, 0.0, 3.5, 0.0][i % 5], (r.roll() - 0.5) * 0.35, (r.roll() - 0.5) * 0.5);
+        let of = |x: f64, y: f64| {
+            let u = (x * cs + y * sn) / w;
+            if u.abs() >= 1.0 { return (0.0, 0.0) }
+            let v = (y * cs - x * sn) / h - bend * (1.0 - u * u) * 2.0;
+            let edge = (1.0 - u * u) * (1.0 - 0.25 * u) * if lobes > 0.0 { 0.72 + 0.42 * (u * lobes * std::f64::consts::TAU * 0.5).cos() } else { 1.0 };
+            ((edge - v.abs()) * h, v)
+        };
+        // its shadow, then one half in the light and one out of it, and its rib
+        s.put(x + 1.6 * k, y + 2.0 * k, w * 1.1, [24.0, 19.0, 14.0], |x, y| 0.5 * of(x, y).0.min(1.0));
+        for (side, light) in [(-1.0, 1.0 + curl * 0.5), (1.0, 1.0 - curl * 0.5)] {
+            s.put(x, y, w * 1.1, c.map(|v| (v * light).min(255.0) as f32), |x, y| { let (d, v) = of(x, y); if v * side < 0.0 { 0.0 } else { cover * d } });
+        }
+        if w > 9.0 * k { s.put(x, y, w, c.map(|v| (v * 0.72) as f32), |x, y| { let (d, v) = of(x, y); if d <= 0.0 { 0.0 } else { 0.6 * (0.9 * k - v.abs() * h) } }) }
     }
-    s.rgba(|| ((r.roll() - 0.5) * 32.0) as f32)
+    for _ in 0..230 { line(&mut s, &mut r, [8.0, 60.0], [0.5, 1.6], [62.0, 50.0, 38.0], 0.9) }
+    s.rgba(|| ((r.roll() - 0.5) * 14.0) as f32)
 }
 /// metres of `sward`
 pub const SWARD_M: f64 = 2.4;

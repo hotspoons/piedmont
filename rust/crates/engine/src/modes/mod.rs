@@ -100,7 +100,7 @@ pub struct State {
     pub speed: f64, pub slide: f64,
     /// yaw and pitch of the player's look: walkers go by it
     pub look: [f64; 2],
-    pub steer: f64, pub effort: f64, pub lever: f64, pub parked: bool, pub path: f64, /** rad/s a wing flown by its own stick rolls at, and how far into a roll that is kept up it is */ pub spin: f64, pub rolling: f64, /** the way it is going, for a level view, and s its nose has pointed back */ pub heading: f64, pub back: f64, pub lit: bool, pub wet: bool,
+    pub steer: f64, pub effort: f64, pub lever: f64, pub parked: bool, pub path: f64, /** rad/s a wing flown by its own stick rolls at, and how far into a roll that is kept up it is */ pub spin: f64, pub rolling: f64, /** the way it is going, for a level view, and s its nose has pointed back */ pub heading: f64, pub back: f64, pub lit: bool, /** how hot what flies burns: 0.12 idle, 0.34 with the lever up, 1.7 on the burner */ pub hot: f64, /** how far down the wheels of what flies are: 1 on the ground, 0 once they are up behind it */ pub gear: f64, pub wet: bool,
     /// how hard it met something in this step, m/s
     pub bump: f64,
     /// an aircraft: how much of what it can take that was, 0 to 1 and more; and what it has taken by now, 1: it is a wreck
@@ -111,7 +111,7 @@ pub struct State {
 }
 impl State {
     pub fn new(at: V, yaw: f64) -> Self {
-        State { at, vel: [0.0; 3], yaw, pitch: 0.0, roll: 0.0, phase: 0.0, stalled: false, grounded: false, speed: 0.0, slide: 0.0, look: [yaw, 0.0], steer: 0.0, effort: 0.0, lever: 0.75, parked: false, path: 0.0, spin: 0.0, rolling: 0.0, heading: yaw, back: 0.0, lit: false, wet: false, bump: 0.0, strike: 0.0, damage: 0.0, climb: 0.0, mouth: Mouthing::default(), grip: Grip::default() }
+        State { at, vel: [0.0; 3], yaw, pitch: 0.0, roll: 0.0, phase: 0.0, stalled: false, grounded: false, speed: 0.0, slide: 0.0, look: [yaw, 0.0], steer: 0.0, effort: 0.0, lever: 0.75, parked: false, path: 0.0, spin: 0.0, rolling: 0.0, heading: yaw, back: 0.0, lit: false, hot: 0.0, gear: 1.0, wet: false, bump: 0.0, strike: 0.0, damage: 0.0, climb: 0.0, mouth: Mouthing::default(), grip: Grip::default() }
     }
 }
 

@@ -125,7 +125,7 @@ fn arrive(w: &mut World, g: &mut Going, dt: f64) -> Result<(), String> {
     if !here { g.still = 0.0; return Ok(()) }
     if w.ground(x, z).is_none() {
         let Some(s) = &mut w.site else { return Ok(()) };
-        let why = s.broken.values().next().cloned().unwrap_or("nothing is there".into());
+        let why = s.lacks().next().cloned().unwrap_or("nothing is there".into());
         match s.firm(x, z).filter(|p| (p[0] - x).long(p[1] - z) < BESIDE || g.t > ANY) {
             Some(p) => {
                 let far = super::card::far_text((p[0] - x).long(p[1] - z), w.wishes.metric);

@@ -18,9 +18,14 @@ impl Land for Ground<'_> {
     fn wave(&self, x: f64, z: f64) -> Option<f64> { self.0?.wave(x, z) }
 }
 /// The same for somebody who moves about on it: where there is no ground at all it is so far down that they fall, and do not stand on nothing.
-struct Bottomless<'a>(Ground<'a>);
+/// Past the map's own ground nobody who flies gets below what is drawn there: what is underfoot may still be on its way.
+struct Bottomless<'a>(Ground<'a>, bool);
 impl Land for Bottomless<'_> {
-    fn height(&self, x: f64, z: f64) -> Option<f64> { self.0.height(x, z).or_else(|| self.0.0.filter(|s| s.nothing(x, z)).map(|_| -1e6)) }
+    fn height(&self, x: f64, z: f64) -> Option<f64> {
+        let h = self.0.height(x, z);
+        let seen = self.0.0.filter(|s| self.1 && !s.own(x, z)).and_then(|s| s.floor(x, z));
+        match (h, seen) { (Some(h), Some(s)) => Some(h.max(s)), (h, s) => h.or(s).or_else(|| self.0.0.filter(|s| s.nothing(x, z)).map(|_| -1e6)) }
+    }
     fn edge(&self, x: f64, z: f64) -> f64 { self.0.edge(x, z) }
     fn water(&self, x: f64, z: f64) -> Option<Water> { self.0.water(x, z) }
     fn wave(&self, x: f64, z: f64) -> Option<f64> { self.0.wave(x, z) }
@@ -651,7 +656,7 @@ impl World {
         r.was = r.state;
         // where there is no ground yet they wait for it
         if r.row.medium != Medium::Air && site.as_ref().is_some_and(|s| { let [x, _, z] = r.state.at; s.ground(x, z).is_none() && !s.nothing(x, z) }) { return }
-        let around = PhysicsAround { physics, land: &Bottomless(Ground(site.as_ref(), r.state.at[1])), skip: [r.collider, None] };
+        let around = PhysicsAround { physics, land: &Bottomless(Ground(site.as_ref(), r.state.at[1]), r.row.medium == Medium::Air), skip: [r.collider, None] };
         if !r.moved { modes::step(&r.row, &mut r.state, &Intent { steep: *steep, ..r.want }, dt, &around, r.view == View::First) }
         r.carry(physics);
         // what it takes when it meets the ground or a wall is on the scale of a car's damage; one that has taken it all goes up as if a missile had it
