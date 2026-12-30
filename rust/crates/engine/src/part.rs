@@ -75,7 +75,7 @@ const KINDS: &[(&str, bool, &[&str])] = &[
     ("intersections", false, &["list"]),
     ("driveways", true, &["service", "width_m", "coords"]), ("stubs", true, &["service", "width_m", "coords"]), ("sidewalks", true, TRAIL),
     ("landuse", true, &["class", "crop", "ring"]), ("parking", true, &["kind", "surface", "ring", "holes"]), ("trails", true, TRAIL), ("rail", true, TRAIL), ("water", false, &["lines", "areas"]), ("power", false, &["lines", "supports"]),
-    ("pois", true, &["kind", "name", "x", "y"]), ("street", true, &["kind", "x", "y", "tags"]), ("barriers", true, &["kind", "height_m", "material", "coords"]), ("signals", true, &["masts", "signs"]),
+    ("pois", false, &["kind", "name", "x", "y"]), ("street", true, &["kind", "x", "y", "tags"]), ("barriers", true, &["kind", "height_m", "material", "coords"]), ("signals", true, &["masts", "signs"]),
 ];
 const TRAIL: &[&str] = &["kind", "width_m", "marked", "surface", "trailblazed", "coords"];
 /// what is asked of a building's tags anywhere

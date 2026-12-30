@@ -180,17 +180,6 @@ fn stand(out: &mut Vec<Thing>, row: &Row, s: &State, time: f64, aboard: bool) {
 /// What has no shape, as blocks: what a game marks, a vehicle that is drawn as none of ours, and a truck of which nothing says what it looks like.
 pub fn blocks(w: &World) -> Vec<Block> {
     let mut out: Vec<Block> = w.board.marks.iter().map(|m| block(yaw_pose(m.at, m.yaw, 0.0), [0.0; 3], m.half, m.tint)).collect();
-    for at in crate::veil::posts(w) { out.push(block(yaw_pose(at, 0.0, 0.0), [0.0, crate::veil::GATE / 2.0, 0.0], [0.14, crate::veil::GATE / 2.0, 0.14], [0.85; 3])) }
-    // a post in a ring with a ball on it (`markers.ts`)
-    for (p, tint) in &w.board.pins {
-        let y = w.ground(p[0], p[1]).unwrap_or(0.0);
-        let at = [p[0], y, p[1]];
-        let glow = tint.map(|c| c * 1.6);
-        out.push(block(yaw_pose(at, 0.0, 0.0), [0.0, 1.5, 0.0], [0.1, 1.5, 0.1], *tint));
-        for turned in [0.0, std::f64::consts::FRAC_PI_4] { out.push(block(yaw_pose(at, turned + w.time, 0.0), [0.0, 3.2, 0.0], [0.42, 0.42, 0.42], glow)) }
-        const N: i32 = 20;
-        for i in 0..N { let a = f64::from(i) * std::f64::consts::TAU / f64::from(N); out.push(block(yaw_pose(at, a, 0.0), [2.5, 0.15, 0.0], [0.3, 0.03, 0.41], glow)) }
-    }
     // the mark of a blow: a star that opens and is gone in a sixth of a second (`flashes` in crowdmesh.ts)
     for (at, t, turned) in &w.people.sparks {
         let (k, c) = (t / SPARK, &w.camera);

@@ -6,14 +6,18 @@
 //! It is crossed the right way from the right of a → b to the left of it.
 use crate::World;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 
 pub type P = [f64; 2];
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role { Start, Finish, StartFinish, Checkpoint, Split }
 impl Role { fn named(s: &str) -> Option<Role> { Some(match s { "start" => Role::Start, "finish" => Role::Finish, "startfinish" => Role::StartFinish, "checkpoint" => Role::Checkpoint, "split" => Role::Split, _ => return None }) } }
-/// `order`: where it comes among the checkpoints and splits; `optional`: it may be missed for nothing
+/// A gate that hangs in the air is a ring: how high its middle is over the ground there, m, how large it is, and how far the way through it goes up, rad
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Air { pub height: f64, pub radius: f64, pub pitch: f64 }
+/// `order`: where it comes among the checkpoints and splits; `optional`: it may be missed for nothing; `air`: none is a line on the ground
 #[derive(Clone, Debug, PartialEq)]
-pub struct Gate { pub id: String, pub name: String, pub role: Role, pub a: P, pub b: P, pub order: f64, pub optional: bool }
+pub struct Gate { pub id: String, pub name: String, pub role: Role, pub a: P, pub b: P, pub order: f64, pub optional: bool, pub air: Option<Air> }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Crossing { Forward, Backward }
 
@@ -38,6 +42,19 @@ impl Gate {
         let k = along(w);
         if k == 0.0 { None } else if k > 0.0 { Some(Crossing::Forward) } else { Some(Crossing::Backward) }
     }
+    /// The same for whoever may be in the air: the third number is how high. All of the movement counts, so that nothing is too fast for a ring.
+    /// `floor`: the ground at a place, without which a ring is nowhere yet and nobody has gone through it.
+    pub fn crossed_up(&self, from: [f64; 3], to: [f64; 3], floor: &dyn Fn(P) -> Option<f64>) -> Option<Crossing> {
+        let Some(a) = self.air else { return self.crossed([from[0], from[1]], [to[0], to[1]]) };
+        let (m, w, (up, on)) = (self.mid(), self.way(), a.pitch.sin_cos());
+        let (mid, n) = ([m[0], m[1], floor(m)? + a.height], [w[0] * on, w[1] * on, up]);
+        let past = |p: [f64; 3]| (0..3).map(|i| (p[i] - mid[i]) * n[i]).sum::<f64>();
+        let (s, t) = (past(from), past(to));
+        if !(s * t < 0.0 || s == 0.0 && t != 0.0) { return None }
+        let k = s / (s - t);
+        let off = (0..3).map(|i| (from[i] + (to[i] - from[i]) * k - mid[i]).powi(2)).sum::<f64>().sqrt();
+        (off <= a.radius).then_some(if t > s { Crossing::Forward } else { Crossing::Backward })
+    }
 }
 
 /// where one drives in to begin: a circle, for one may come from anywhere
@@ -45,7 +62,7 @@ impl Gate {
 pub struct Entry { pub at: P, pub r: f64 }
 /// A circuit is laps over one line with splits between; a stage goes from a start to a finish, and what is missed on the way costs seconds.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Course { pub id: String, pub name: String, pub circuit: bool, pub entry: Option<Entry>, pub laps: f64, pub penalty: f64, pub gates: Vec<Gate>, pub intro: Option<String>, pub outro: Option<String> }
+pub struct Course { pub id: String, pub name: String, pub circuit: bool, pub entry: Option<Entry>, pub laps: f64, pub penalty: f64, pub gates: Vec<Gate>, /** m by road, where the file says so */ pub length: Option<f64>, pub intro: Option<String>, pub outro: Option<String> }
 /// s for one that was missed, and m to a ring's edge, where nobody has said
 const PENALTY: f64 = 10.0;
 const RING: f64 = 12.0;
@@ -57,12 +74,12 @@ impl Course {
         let text = |v: &Value| v.as_str().map(String::from);
         let id = text(&v["id"]).filter(|s| !s.is_empty())?;
         let circuit = match v["kind"].as_str()? { "circuit" => true, "stage" => false, _ => return None };
-        let gates = v["gates"].as_array()?.iter().filter_map(|g| { let id = text(&g["id"]).unwrap_or_default(); Some(Gate { name: text(&g["name"]).unwrap_or_else(|| id.clone()), id, role: Role::named(g["role"].as_str()?)?, a: place(&g["a"])?, b: place(&g["b"])?, order: g["order"].as_f64().unwrap_or(0.0), optional: g["optional"] == true }) }).collect();
+        let gates = v["gates"].as_array()?.iter().filter_map(|g| { let id = text(&g["id"]).unwrap_or_default(); let (a, b) = (place(&g["a"])?, place(&g["b"])?); let air = g["height"].as_f64().map(|height| Air { height, radius: g["radius"].as_f64().filter(|r| *r > 0.0).unwrap_or((b[0] - a[0]).hypot(b[1] - a[1]) / 2.0), pitch: g["pitch"].as_f64().unwrap_or(0.0).to_radians() }); Some(Gate { name: text(&g["name"]).unwrap_or_else(|| id.clone()), id, role: Role::named(g["role"].as_str()?)?, a, b, order: g["order"].as_f64().unwrap_or(0.0), optional: g["optional"] == true, air }) }).collect();
         let e = &v["entry"];
         Some(Course {
             name: text(&v["name"]).unwrap_or_else(|| id.clone()), id, circuit, gates,
             entry: e["x"].as_f64().zip(e["y"].as_f64()).map(|(x, y)| Entry { at: [x, y], r: e["r"].as_f64().filter(|r| *r > 0.0).unwrap_or(RING) }),
-            laps: v["laps"].as_f64().unwrap_or(1.0), penalty: v["penalty_s"].as_f64().unwrap_or(PENALTY), intro: text(&v["intro"]), outro: text(&v["outro"]),
+            laps: v["laps"].as_f64().unwrap_or(1.0), penalty: v["penalty_s"].as_f64().unwrap_or(PENALTY), length: v["length_m"].as_f64().filter(|l| *l > 0.0), intro: text(&v["intro"]), outro: text(&v["outro"]),
         })
     }
     /// the ones to be hit, in their order
@@ -70,6 +87,17 @@ impl Course {
     fn one(&self, r: Role) -> Option<&Gate> { self.gates.iter().find(|g| g.role == r) }
     pub fn start(&self) -> Option<&Gate> { self.one(if self.circuit { Role::StartFinish } else { Role::Start }) }
     pub fn finish(&self) -> Option<&Gate> { self.one(if self.circuit { Role::StartFinish } else { Role::Finish }) }
+    /// m: what its file says, or else straight from gate to gate, which is less than it is by road
+    pub fn long(&self) -> f64 {
+        self.length.unwrap_or_else(|| {
+            let mut v: Vec<P> = self.start().into_iter().map(Gate::mid).collect();
+            v.extend(self.ordered().iter().map(Gate::mid));
+            v.extend(self.finish().map(Gate::mid));
+            v.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum()
+        })
+    }
+    /// What its best time is kept by. A race by rule may have the same id and be another one, when it was looked for from another place: where its gates are goes in too.
+    pub fn key(&self) -> String { self.gates.iter().fold(self.id.clone(), |s, g| { let m = g.mid(); format!("{s} {:.0} {:.0}", m[0], m[1]) }) }
     /// what is wrong with it, all of it: what keeps it from being driven, and what is only odd
     pub fn check(&self) -> (Vec<String>, Vec<String>) {
         let (mut bad, mut odd) = (vec![], vec![]);
@@ -119,35 +147,58 @@ pub fn clock(s: f64) -> String {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event { Started, Gate(Gate), Missed(Gate), Lap { lap: u32, took: f64 }, WrongWay(Gate), Finished { time: f64, penalties: f64 } }
-/// one attempt at a course
+/// How a gate stands for whoever is in the race, and s since that was so.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Stand { /** the one to go for */ Next, /** the one behind that */ After, Later, Passed(f64), Missed(f64) }
+/// s a gate that comes round again in the next lap still counts as passed
+const AGAIN: f64 = 3.0;
+/// one attempt at a course; `fates`: which gate was passed (true) or missed, and when; `splits`: s from the start, by gate and lap
 #[derive(Clone, Debug)]
-pub struct Run { circuit: bool, laps: f64, penalty: f64, ordered: Vec<Gate>, start: Option<Gate>, finish: Option<Gate>, pub started: Option<f64>, pub finished: Option<f64>, pub next: usize, pub missed: u32, pub lap: u32, from: f64, pub times: Vec<f64> }
+pub struct Run { fates: Vec<(String, bool, f64)>, pub splits: Vec<(usize, f64)>, circuit: bool, laps: f64, penalty: f64, ordered: Vec<Gate>, start: Option<Gate>, finish: Option<Gate>, pub started: Option<f64>, pub finished: Option<f64>, pub next: usize, pub missed: u32, pub lap: u32, from: f64, pub times: Vec<f64> }
 impl Run {
-    pub fn new(c: &Course) -> Run { Run { circuit: c.circuit, laps: c.laps, penalty: c.penalty, ordered: c.ordered(), start: c.start().cloned(), finish: c.finish().cloned(), started: None, finished: None, next: 0, missed: 0, lap: 0, from: 0.0, times: vec![] } }
+    pub fn new(c: &Course) -> Run { Run { fates: vec![], splits: vec![], circuit: c.circuit, laps: c.laps, penalty: c.penalty, ordered: c.ordered(), start: c.start().cloned(), finish: c.finish().cloned(), started: None, finished: None, next: 0, missed: 0, lap: 0, from: 0.0, times: vec![] } }
     pub fn penalties(&self) -> f64 { f64::from(self.missed) * self.penalty }
     pub fn time(&self, now: f64) -> f64 { self.started.map_or(0.0, |s| self.finished.unwrap_or(now) - s) }
     pub fn to(&self) -> Option<&Gate> { self.ordered.get(self.next).or(self.finish.as_ref()) }
-    fn miss(&mut self, till: usize, out: &mut Vec<Event>) { for g in &self.ordered[self.next..till] { if !g.optional { self.missed += 1; out.push(Event::Missed(g.clone())) } } }
+    fn miss(&mut self, t: f64, till: usize, out: &mut Vec<Event>) { for g in &self.ordered[self.next..till] { self.fates.push((g.id.clone(), g.optional, t)); if !g.optional { self.missed += 1; out.push(Event::Missed(g.clone())) } } }
+    fn split(&mut self, i: usize, t: f64) { self.splits.push((self.lap as usize * (self.ordered.len() + 1) + i, t - self.started.unwrap_or(t))) }
+    /// how one of its gates stands at second `t`
+    pub fn stand(&self, g: &Gate, t: f64) -> Stand {
+        let fate = self.fates.iter().rev().find(|f| f.0 == g.id).map(|f| (t - f.2, if f.1 { Stand::Passed(t - f.2) } else { Stand::Missed(t - f.2) }));
+        if self.finished.is_some() { return fate.map_or(Stand::Later, |f| f.1) }
+        if self.started.is_none() { return if self.start.as_ref().is_some_and(|s| s.id == g.id) { Stand::Next } else if self.ordered.first().or(self.finish.as_ref()).is_some_and(|n| n.id == g.id) { Stand::After } else { Stand::Later } }
+        // the line, and on a circuit with laps to go the first of the next lap
+        let on = |i: usize| self.ordered.get(i).or(self.finish.as_ref().filter(|_| i == self.ordered.len())).or(self.ordered.first().filter(|_| self.circuit && f64::from(self.lap) + 1.0 < self.laps));
+        if on(self.next).is_some_and(|n| n.id == g.id) { return Stand::Next }
+        if let Some((ago, f)) = fate { if !self.circuit || ago < AGAIN { return f } }
+        if on(self.next + 1).is_some_and(|n| n.id == g.id) { Stand::After } else { Stand::Later }
+    }
     /// One movement that ends at second `t`; all that came of it, oldest first.
-    pub fn go(&mut self, t: f64, from: P, to: P) -> Vec<Event> {
+    pub fn go(&mut self, t: f64, from: P, to: P) -> Vec<Event> { self.go_by(t, &|g| g.crossed(from, to)) }
+    /// the same, by whoever knows how a gate was crossed
+    pub fn go_by(&mut self, t: f64, crossed: &dyn Fn(&Gate) -> Option<Crossing>) -> Vec<Event> {
         let mut out = vec![];
         if self.finished.is_some() { return out }
         if self.started.is_none() {
-            if self.start.as_ref().and_then(|g| g.crossed(from, to)) == Some(Crossing::Forward) { (self.started, self.from) = (Some(t), t); out.push(Event::Started) }
+            if let Some(g) = self.start.as_ref().filter(|g| crossed(g) == Some(Crossing::Forward)) { self.fates.push((g.id.clone(), true, t)); (self.started, self.from) = (Some(t), t); out.push(Event::Started) }
             return out
         }
         // a later one that is taken says that those before it were missed; and one movement may take several
         for i in self.next..self.ordered.len() {
-            if self.ordered[i].crossed(from, to) != Some(Crossing::Forward) { continue }
-            self.miss(i, &mut out);
+            if crossed(&self.ordered[i]) != Some(Crossing::Forward) { continue }
+            self.miss(t, i, &mut out);
             self.next = i + 1;
+            self.fates.push((self.ordered[i].id.clone(), true, t));
+            self.split(i, t);
             out.push(Event::Gate(self.ordered[i].clone()));
         }
-        let Some(end) = &self.finish else { return out };
-        match end.crossed(from, to) {
-            Some(Crossing::Backward) if !self.circuit => out.push(Event::WrongWay(end.clone())),
+        let Some(end) = self.finish.clone() else { return out };
+        match crossed(&end) {
+            Some(Crossing::Backward) if !self.circuit => out.push(Event::WrongWay(end)),
             // (a lap without its splits is somebody going to and fro over the line)
             Some(Crossing::Forward) if self.circuit => if self.next >= self.ordered.iter().filter(|g| !g.optional).count() {
+                self.fates.push((end.id, true, t));
+                self.split(self.ordered.len(), t);
                 self.lap += 1;
                 let took = t - self.from;
                 self.times.push(took);
@@ -155,7 +206,7 @@ impl Run {
                 out.push(Event::Lap { lap: self.lap, took });
                 if f64::from(self.lap) >= self.laps { out.push(self.done(t)) }
             },
-            Some(Crossing::Forward) => { self.miss(self.ordered.len(), &mut out); self.next = self.ordered.len(); let e = self.done(t); out.push(e) }
+            Some(Crossing::Forward) => { self.miss(t, self.ordered.len(), &mut out); self.next = self.ordered.len(); self.fates.push((end.id, true, t)); self.split(self.ordered.len(), t); let e = self.done(t); out.push(e) }
             _ => {}
         }
         out
@@ -169,9 +220,19 @@ impl Phase { pub fn name(self) -> &'static str { match self { Phase::Idle => "id
 #[derive(Clone, Debug, PartialEq)]
 pub struct Outcome { pub time: f64, pub penalties: f64, pub laps: Vec<f64> }
 impl Outcome { pub fn total(&self) -> f64 { self.time + self.penalties } }
+/// Something of a race that is to be heard: a second of the countdown, the start, a gate, one that was missed, a lap, the wrong way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cue { Count, Go, Gate, Missed, Lap, Wrong }
+/// The time at the last gate, s from the start, and against the best run there was: less than nothing is faster. `at`: when that was, by the session's clock.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Split { pub name: String, pub time: f64, pub diff: Option<f64>, pub at: f64 }
+#[derive(Clone, Debug, PartialEq)]
+struct Best { time: f64, splits: Vec<(usize, f64)> }
+/// no more of them wait for somebody who listens
+const HEARD: usize = 8;
 /// Which race one is in, and what the clock and the screen say.
 #[derive(Clone, Debug, Default)]
-pub struct Session { pub courses: Vec<Course>, /** s one is held at the line for */ pub hold: f64, pub phase: Phase, course: Option<usize>, run: Option<Run>, pub left: f64, pub t: f64, last: Option<P>, banner: Option<(String, f64)>, pub outcome: Option<Outcome>, /** the ring one stands in: it takes nobody twice who has not left it */ inside: Option<usize>, /** Made by rule (`route/rule.rs`) and not by somebody: they lie about for whoever comes by, point nowhere from afar, and a race that is over, or left before its line, is forgotten */ pub rule: bool, ended: f64 }
+pub struct Session { pub courses: Vec<Course>, /** s one is held at the line for */ pub hold: f64, pub phase: Phase, course: Option<usize>, run: Option<Run>, pub left: f64, pub t: f64, last: Option<P>, banner: Option<(String, f64)>, pub outcome: Option<Outcome>, /** the ring one stands in: it takes nobody twice who has not left it */ inside: Option<usize>, /** Made by rule (`route/rule.rs`) and not by somebody: they lie about for whoever comes by, point nowhere from afar, and a race that is over, or left before its line, is forgotten */ pub rule: bool, ended: f64, /** how high one was last time */ high: Option<f64>, best: HashMap<String, Best>, pub split: Option<Split>, /** the last run was the best there was, and there was one before it */ pub record: bool, /** for whoever makes sounds of it, who empties it */ pub unheard: Vec<Cue> }
 /// s a line stands
 const STANDS: f64 = 3.0;
 impl Session {
@@ -185,6 +246,13 @@ impl Session {
     pub fn lap(&self) -> u32 { self.run.as_ref().map_or(0, |r| r.lap) }
     pub fn laps(&self) -> f64 { self.run.as_ref().map_or(1.0, |r| if r.circuit { r.laps } else { 1.0 }) }
     pub fn next(&self) -> Option<&Gate> { self.run.as_ref()?.to() }
+    /// the gate to be driven at: before the start that is the start, which a run does not count among those to come
+    pub fn coming(&self) -> Option<&Gate> { match self.phase { Phase::Armed => self.course().and_then(Course::start), Phase::Countdown | Phase::Running => self.next(), _ => None } }
+    /// how a gate of the race one is in stands; of any other they all come later
+    pub fn stand(&self, g: &Gate) -> Stand { self.run.as_ref().filter(|_| self.phase != Phase::Idle).map_or(Stand::Later, |r| r.stand(g, self.t)) }
+    /// the best time there was in a course since the program began, s, with what was missed
+    pub fn best(&self, c: &Course) -> Option<f64> { self.best.get(&c.key()).map(|b| b.time) }
+    fn hear(&mut self, c: Cue) { if self.unheard.len() < HEARD { self.unheard.push(c) } }
     /// how it stands, in a line
     pub fn message(&self) -> String {
         match self.phase {
@@ -217,10 +285,11 @@ impl Session {
         let c = &self.courses[i];
         let s = c.intro.clone().unwrap_or_else(|| if c.circuit { format!("{} — {} laps", c.name, c.laps) } else { format!("{} — {} checkpoints", c.name, c.ordered().len()) });
         (self.course, self.run, self.phase, self.outcome) = (Some(i), Some(Run::new(c)), Phase::Armed, None);
+        (self.split, self.record) = (None, false);
         self.say(s)
     }
     pub fn abandon(&mut self) { if matches!(self.phase, Phase::Idle | Phase::Finished) { return } self.phase = Phase::Abandoned; self.run = None; self.say("race abandoned".into()) }
-    pub fn reset(&mut self) { (self.phase, self.course, self.run, self.left, self.outcome) = (Phase::Idle, None, None, 0.0, None) }
+    pub fn reset(&mut self) { self.split = None; (self.phase, self.course, self.run, self.left, self.outcome) = (Phase::Idle, None, None, 0.0, None) }
     /// what a race by rule does besides: nobody has to give up one they only drove through the ring of
     fn forget(&mut self, at: P) {
         const LEFT: f64 = 200.0;
@@ -231,7 +300,10 @@ impl Session {
     }
     fn say(&mut self, s: String) { self.banner = Some((s, self.t + STANDS)) }
     /// `at`: where the player is now. The movement is from where they were last time, so no line is driven through unseen.
-    pub fn tick(&mut self, at: P, dt: f64) -> Vec<Event> {
+    pub fn tick(&mut self, at: P, dt: f64) -> Vec<Event> { self.tick_by(at, dt, &|g, from| g.crossed(from, at)) }
+    /// the same for whoever may be in the air: the third number is how high they are
+    pub fn tick_up(&mut self, at: [f64; 3], dt: f64, floor: &dyn Fn(P) -> Option<f64>) -> Vec<Event> { let was = self.high.replace(at[2]).unwrap_or(at[2]); self.tick_by([at[0], at[1]], dt, &|g, from| g.crossed_up([from[0], from[1], was], at, floor)) }
+    fn tick_by(&mut self, at: P, dt: f64, crossed: &dyn Fn(&Gate, P) -> Option<Crossing>) -> Vec<Event> {
         self.t += dt;
         let from = self.last.replace(at).unwrap_or(at);
         if self.rule { self.forget(at) }
@@ -243,22 +315,32 @@ impl Session {
         match self.phase {
             Phase::Armed => {
                 let Some(r) = &mut self.run else { return events };
-                let crossed = r.go(self.t, from, at);
-                if crossed.is_empty() { return events }
+                let begun = r.go_by(self.t, &|g| crossed(g, from));
+                if begun.is_empty() { return events }
                 if self.hold > 0.0 {
                     // the clock is not run from here, but from GO, after one was held at the line
                     (self.run, self.left, self.phase) = (fresh, self.hold, Phase::Countdown);
+                    self.hear(Cue::Count);
                     self.say("get ready".into())
-                } else { self.phase = Phase::Running; events = crossed; self.say("GO".into()) }
+                } else { self.phase = Phase::Running; events = begun; self.hear(Cue::Go); self.say("GO".into()) }
             }
             Phase::Countdown => {
+                let was = self.left.ceil();
                 self.left = (self.left - dt).max(0.0);
-                if self.left <= 0.0 { self.phase = Phase::Running; self.run = fresh.map(|r| Run { started: Some(self.t), from: self.t, ..r }); self.say("GO".into()) }
+                if self.left > 0.0 && self.left.ceil() < was { self.hear(Cue::Count) }
+                if self.left <= 0.0 { self.hear(Cue::Go); self.phase = Phase::Running; self.run = fresh.map(|r| Run { started: Some(self.t), from: self.t, fates: r.start.iter().map(|g| (g.id.clone(), true, self.t)).collect(), ..r }); self.say("GO".into()) }
             }
             Phase::Running => {
                 let Some(r) = &mut self.run else { return events };
-                events = r.go(self.t, from, at);
-                let laps = r.times.clone();
+                events = r.go_by(self.t, &|g| crossed(g, from));
+                let (laps, splits) = (r.times.clone(), r.splits.clone());
+                let key = self.course().map(Course::key).unwrap_or_default();
+                // (the time at a gate, against the same place of the best run)
+                if let (Some(name), Some(&(i, time))) = (events.iter().rev().find_map(|e| match e { Event::Gate(g) => Some(g.name.clone()), Event::Lap { lap, .. } => Some(format!("Lap {lap}")), Event::Finished { .. } => Some("Finish".into()), _ => None }), splits.last()) {
+                    let diff = self.best.get(&key).and_then(|b| b.splits.iter().find(|s| s.0 == i)).map(|s| time - s.1);
+                    self.split = Some(Split { name, time, diff, at: self.t })
+                }
+                for e in &events { if let Some(c) = match e { Event::Gate(_) => Some(Cue::Gate), Event::Missed(_) => Some(Cue::Missed), Event::Lap { .. } => Some(Cue::Lap), Event::WrongWay(_) => Some(Cue::Wrong), _ => None } { self.hear(c) } }
                 for e in &events { match e {
                     Event::Missed(g) => { let p = self.course().map_or(PENALTY, |c| c.penalty); self.say(format!("missed {} — +{p}s", g.name)) }
                     Event::Lap { lap, took } => self.say(format!("lap {lap} — {}", clock(*took))),
@@ -266,6 +348,8 @@ impl Session {
                     Event::Finished { time, penalties } => {
                         self.phase = Phase::Finished;
                         let o = Outcome { time: *time, penalties: *penalties, laps: laps.clone() };
+                        let was = self.best.get(&key).map(|b| b.time);
+                        if was.is_none_or(|b| o.total() < b) { self.record = was.is_some(); self.best.insert(key.clone(), Best { time: o.total(), splits: splits.clone() }); }
                         self.say(self.course().and_then(|c| c.outro.clone()).unwrap_or_else(|| format!("finished — {}", clock(o.total()))));
                         self.outcome = Some(o)
                     }
@@ -298,7 +382,9 @@ impl World {
     pub fn set_races(&mut self, doc: &Value) -> Vec<String> {
         let all = read(doc);
         let bad = all.iter().flat_map(|c| c.check().0.into_iter().map(|e| format!("race {}: {e}", c.id))).collect();
-        if all.is_empty() { self.take::<Session>(); } else { self.put(Session::new(all, HOLD)) }
+        // (what was driven best is kept when others come: some of them may be the same)
+        let best = self.take::<Session>().map(|s| s.best).unwrap_or_default();
+        if !all.is_empty() { self.put(Session { best, ..Session::new(all, HOLD) }) }
         bad
     }
     pub fn races(&self) -> Option<&Session> { self.get() }
@@ -332,11 +418,12 @@ impl World {
 pub(crate) fn tick(w: &mut World, dt: f64) {
     if w.paused || w.fly.is_some() || w.race_rests() { return }
     let at = w.here();
-    let Some(s) = w.races_mut() else { return };
+    let Some(mut s) = w.take::<Session>() else { return };
     let was = s.banner().map(String::from);
-    s.tick([at[0], -at[2]], dt);
+    s.tick_up([at[0], -at[2], at[1]], dt, &|p| w.ground(p[0], -p[1]));
     let now = s.banner().map(String::from);
     if let Some(b) = now.filter(|b| Some(b) != was.as_ref()) { w.said.push(b) }
+    w.put(s)
 }
 
 #[cfg(test)]
@@ -345,7 +432,7 @@ mod tests {
     use super::*;
     fn gate(id: &str, role: &str, order: i32, x: f64) -> Value { json!({ "id": id, "name": id, "role": role, "order": order, "a": [x, 10], "b": [x, -10] }) }
     fn course(v: Value) -> Course { Course::read(&v).unwrap() }
-    fn back(id: &str, x: f64) -> Gate { Gate { id: id.into(), name: id.into(), role: Role::Checkpoint, a: [x, -10.0], b: [x, 10.0], order: 0.0, optional: false } }
+    fn back(id: &str, x: f64) -> Gate { Gate { id: id.into(), name: id.into(), role: Role::Checkpoint, a: [x, -10.0], b: [x, 10.0], order: 0.0, optional: false, air: None } }
     const F: Option<Crossing> = Some(Crossing::Forward);
     const B: Option<Crossing> = Some(Crossing::Backward);
     #[test]
@@ -492,6 +579,69 @@ mod tests {
             for _ in 0..5 { at(&mut s, 100.0); }
             assert_eq!(s.phase, Phase::Finished);
         }
+    }
+    #[test]
+    fn a_ring_in_the_air_is_flown_through() {
+        let old = gate("g", "checkpoint", 1, 100.0);
+        assert_eq!(stage().gates[1].air, None);
+        let mut v = json!({ "id": "a", "kind": "stage", "gates": [old] });
+        for (k, n) in [("height", 50.0), ("radius", 8.0), ("pitch", 30.0)] { v["gates"][0][k] = json!(n) }
+        let g = course(v.clone()).gates[0].clone();
+        assert!((g.air.unwrap().pitch - 0.5236).abs() < 1e-3);
+        let (floor, none) = (|_: P| Some(20.0), |_: P| None);
+        let up = |a: [f64; 3], b: [f64; 3]| g.crossed_up(a, b, &floor);
+        assert_eq!([up([90.0, 0.0, 70.0], [110.0, 0.0, 70.0]), up([110.0, 0.0, 70.0], [90.0, 0.0, 70.0]), up([-900.0, 0.0, 70.0], [1100.0, 0.0, 70.0])], [F, B, F]);
+        // over it, under it, beside it, up to it, and where nobody knows the ground
+        assert_eq!([up([90.0, 0.0, 80.0], [110.0, 0.0, 80.0]), up([90.0, 0.0, 21.0], [110.0, 0.0, 21.0]), up([90.0, 9.0, 70.0], [110.0, 9.0, 70.0]), up([90.0, 0.0, 70.0], [99.0, 0.0, 70.0]), g.crossed_up([90.0, 0.0, 70.0], [110.0, 0.0, 70.0], &none)], [None; 5]);
+        // straight up is through it, for it leans back; without a width of its own it is as wide as its ends are apart
+        assert_eq!(up([101.0, 0.0, 60.0], [101.0, 0.0, 90.0]), F);
+        v["gates"][0].as_object_mut().unwrap().remove("radius");
+        assert_eq!(course(v).gates[0].air.unwrap().radius, 10.0);
+    }
+    #[test]
+    fn how_each_gate_stands() {
+        let mut s = Session::new(vec![ringed("s1", 12.0)], 3.0);
+        let of = |s: &Session| s.courses[0].gates.iter().map(|g| match s.stand(g) { Stand::Next => 'n', Stand::After => 'a', Stand::Later => '.', Stand::Passed(_) => 'p', Stand::Missed(_) => 'm' }).collect::<String>();
+        assert_eq!(of(&s), "....");
+        at(&mut s, 0.0);
+        assert_eq!((of(&s).as_str(), s.coming().unwrap().id.as_str()), ("na..", s.courses[0].start().unwrap().id.as_str()));
+        along(&mut s, 20.0, 120.0);
+        assert!(s.phase == Phase::Countdown && of(&s) == "na.." && s.unheard == [Cue::Count]);
+        for _ in 0..3 { at(&mut s, 120.0); }
+        assert_eq!((of(&s).as_str(), s.unheard.len(), s.unheard.last()), ("pna.", 4, Some(&Cue::Go)));
+        for p in [[220.0, 0.0], [250.0, 90.0], [420.0, 90.0], [440.0, 0.0]] { s.tick(p, 1.0); }
+        assert_eq!(of(&s), "ppna");
+        assert!(s.split.as_ref().is_some_and(|p| p.name == "cp1" && p.time == 1.0 && p.diff.is_none()));
+        at(&mut s, 520.0);
+        assert_eq!(of(&s), "ppmp");
+        assert!(matches!(s.stand(&s.courses[0].gates[2]), Stand::Missed(t) if t == 0.0) && s.unheard.contains(&Cue::Missed));
+        // the same again, faster: against the best there was
+        assert_eq!((s.best(&s.courses[0]), s.record), (Some(15.0), false));
+        s.reset();
+        assert_eq!(of(&s), "....");
+        at(&mut s, -50.0); at(&mut s, 0.0);
+        along(&mut s, 20.0, 120.0);
+        for _ in 0..3 { at(&mut s, 120.0); }
+        s.tick([220.0, 0.0], 0.5);
+        assert_eq!(s.split.as_ref().unwrap().diff, Some(-0.5));
+        for x in [320.0, 520.0] { at(&mut s, x); }
+        assert!(s.record && s.best(&s.courses[0]) == Some(2.5));
+        // a course that moved is another one, whatever its id
+        let mut other = s.courses[0].clone();
+        other.gates[1].a[0] += 40.0;
+        assert_eq!(s.best(&other), None);
+    }
+    #[test]
+    fn a_lap_begins_again_with_the_first_gate() {
+        let mut r = Run::new(&circuit());
+        let g = circuit().gates;
+        go(&mut r, 1.0, -20.0, 20.0);
+        assert_eq!([r.stand(&g[0], 1.0), r.stand(&g[1], 1.0)], [Stand::Passed(0.0), Stand::Next]);
+        assert_eq!(r.stand(&g[0], 9.0), Stand::After);
+        go(&mut r, 10.0, 20.0, 220.0);
+        assert_eq!([r.stand(&g[0], 10.5), r.stand(&g[1], 10.5), r.stand(&g[1], 20.0)], [Stand::Next, Stand::Passed(0.5), Stand::After]);
+        go(&mut r, 21.0, -20.0, 20.0); go(&mut r, 22.0, 20.0, 220.0);
+        assert_eq!([r.stand(&g[0], 22.0), r.stand(&g[1], 40.0)], [Stand::Next, Stand::Later]);
     }
     #[test]
     fn where_the_arrow_points() {
