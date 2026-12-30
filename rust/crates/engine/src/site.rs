@@ -4,7 +4,7 @@ use piedmont_core::Long;
 use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, pack, terrain::{bytes_slowly, grid_slowly, heights_slowly, rim, stride_for, wall, Grid, Raster}};
 use crate::{doors::Doors, bridge::Bridges, files::{breath, Files, Work}, outer::{self, Id, Lie, Look, Outer}, parked::Group, part::Part, reach::Reach, plan::{network_of, Floors, Plan}, solid::Posts, streams::Beds, stunts::{list, Fixture}, water::{fall, Waters, Wet}};
 use serde_json::Value;
-use std::{collections::{BTreeMap, BTreeSet, VecDeque}, ops::Deref, sync::{atomic::{AtomicI32, Ordering::Relaxed}, mpsc::{Receiver, TryRecvError}, Arc, Mutex, OnceLock}};
+use std::{collections::{BTreeMap, BTreeSet, VecDeque}, ops::Deref, sync::{mpsc::{Receiver, TryRecvError}, Arc, Mutex, OnceLock}};
 use wide::{f32x4, f64x2};
 
 /// a tile of the finest level, by its column and row
