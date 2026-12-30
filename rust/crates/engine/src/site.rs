@@ -2,7 +2,7 @@
 //! `x` is metres east of the map's anchor, `z` metres south, `y` up.
 use piedmont_core::Long;
 use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, pack, terrain::{bytes_slowly, grid_slowly, heights_slowly, rim, stride_for, wall, Grid, Raster}};
-use crate::{doors::Doors, bridge::Bridges, files::{breath, Files, Work}, outer::{self, Id, Lie, Look, Outer}, parked::Group, part::Part, reach::Reach, plan::{network_of, Floors, Plan}, solid::Posts, streams::Beds, water::{fall, Waters, Wet}};
+use crate::{doors::Doors, bridge::Bridges, files::{breath, Files, Work}, outer::{self, Id, Lie, Look, Outer}, parked::Group, part::Part, reach::Reach, plan::{network_of, Building, Floors, Plan, Road}, solid::Posts, streams::Beds, water::{fall, Waters, Wet}};
 use serde_json::Value;
 use std::{collections::{BTreeMap, BTreeSet, VecDeque}, ops::Deref, sync::{Arc, Mutex, OnceLock}};
 use wide::{f32x4, f64x2};
@@ -201,6 +201,9 @@ impl Cells {
 /// while much is on its way, all is gone through again this often, in times it is asked
 const LULL: u32 = 12;
 
+/// Roads and buildings round a place, in an order that is the map's and not that in which they came (`Site::lying_round`)
+pub struct Round { /** squares that are not here yet */ pub missing: usize, /** one of them could not be read, and counts as empty */ pub failed: bool, pub roads: Vec<Arc<Road>>, pub buildings: Vec<Arc<Building>> }
+
 /// what a map may have beside its manifest, as text: its bridges.json, and the index of the ground round it, `OUTER`
 #[derive(Clone, Copy, Default)]
 pub struct Beside<'a> { pub bridges: Option<&'a str>, pub outer: Option<&'a str> }
@@ -259,6 +262,8 @@ pub struct Site {
     pub seen: Vec<([f64; 2], f64, Lie)>,
     /// `tiles` again, the fine ones first and with where they are: what is asked for the ground, some hundred times a picture
     flat: Vec<([f64; 2], f64, Arc<Tile>)>,
+    /// where somebody wants to know what lies there, however far from the player: metres east and south, and how far round it (`want`)
+    wanted: Vec<([f64; 2], f64)>,
     /// has anything come since all was last gone through, and how often it was asked since
     dirty: bool, asked: u32,
     budget: Budget, scale: Scale, cells: Option<Cells>,
@@ -330,7 +335,7 @@ impl Site {
         let cells = (!there.is_empty()).then(|| Cells { size: vt["size_m"].as_f64().unwrap_or(1000.0), dir: vt["dir"].as_str().unwrap_or("vt/0").into(), base: base.clone(), up: up.clone(), there, have: BTreeMap::new(), out: BTreeSet::new(), near: None, making: false, laid: false, net: None, netting: false });
         let wet = Arc::new(Wet::read(&m["water"]));
         let plan = Arc::new(Plan::of(vec![base]));
-        Ok(Site { waves: Default::default(), lee: Reach::default(), now: 0.0, water: Waters::of(&wet), beds: Beds::of(&wet, &plan), doors: Doors::default(), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan, network: network_of(&m), text, papers: vec![], night: None, green: None, bare: Arc::default(), ramps: Arc::default(), spots: vec![], tiles: BTreeMap::new(), drawn: BTreeMap::new(), broken: BTreeMap::new(), tries: BTreeMap::new(), calls: 0, eye: None, outer, anchor, past, files, out: BTreeSet::new(), todo: VecDeque::new(), here: Here::default(), quiet: None, last: [0.0; 2], looks: vec![Look::default()], then: 0.0, refused: 0, thrown: 0, waits: false, seen: vec![], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, built: None, wide: None, reach: FAR, entries })
+        Ok(Site { waves: Default::default(), lee: Reach::default(), now: 0.0, water: Waters::of(&wet), beds: Beds::of(&wet, &plan), doors: Doors::default(), wet, sea: false, sea_at: None, name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan, network: network_of(&m), text, papers: vec![], night: None, green: None, bare: Arc::default(), ramps: Arc::default(), spots: vec![], tiles: BTreeMap::new(), drawn: BTreeMap::new(), broken: BTreeMap::new(), tries: BTreeMap::new(), calls: 0, eye: None, outer, anchor, past, files, out: BTreeSet::new(), todo: VecDeque::new(), here: Here::default(), quiet: None, last: [0.0; 2], looks: vec![Look::default()], then: 0.0, refused: 0, thrown: 0, waits: false, seen: vec![], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, built: None, wide: None, reach: FAR, wanted: vec![], entries })
     }
     /// Is a piece that failed asked for once more? Not at once: a network that is gone for a moment is not back in a millisecond.
     fn again(&mut self, p: Piece) -> bool {
@@ -400,6 +405,35 @@ impl Site {
         if self.land(x, z) || !self.nothing(x, z) { return None }
         let on = |mid: [f64; 2], half: f64| square(mid, half + askew(half), x, z) == 0.0;
         Some(Err(self.entries.iter().any(|(k, e)| self.broken.contains_key(k) && on(e.mid, e.half)) || self.past.rim.iter().any(|i| { let t = &self.outer.tiles[i]; matches!(self.past.here.get(i), Some(None)) && on(t.mid, t.half) })))
+    }
+    /// The squares about these places are read and kept for as long as they are wanted. Nothing changes on a map that is all here.
+    pub fn want(&mut self, list: Vec<([f64; 2], f64)>) { if self.wanted != list { self.dirty |= self.cells.is_some(); self.wanted = list } }
+    /// What there is of roads and buildings within `r` of a place, east and south. The same squares give the same, whenever each of them came.
+    pub fn lying_round(&self, [x, z]: [f64; 2], r: f64) -> Round {
+        let (lo, hi) = ([x - r, z - r], [x + r, z + r]);
+        let (mut roads, mut buildings, mut missing, mut failed): (Vec<Arc<Road>>, Vec<Arc<Building>>, _, _) = (vec![], vec![], 0, false);
+        let mut take = |r: &[Arc<Road>], b: &[Arc<Building>]| {
+            // (a street of the map itself: not the end of one that comes off another, and nothing the engine put between two)
+            roads.extend(r.iter().filter(|r| !r.stub && !r.link && !r.round && r.line.windows(2).any(|w| (0..2).all(|i| w[0][i].min(w[1][i]) <= hi[i] && w[0][i].max(w[1][i]) >= lo[i]))).cloned());
+            buildings.extend(b.iter().filter(|b| (0..2).all(|i| b.mid[i] >= lo[i] && b.mid[i] <= hi[i])).cloned());
+        };
+        match &self.cells {
+            None => take(&self.plan.roads, &self.plan.buildings),
+            Some(c) => {
+                take(&c.base.roads, &c.base.buildings);
+                for k in c.over(lo, hi) {
+                    match c.have.get(&k) { Some(p) => take(&p.roads, &p.buildings), None => missing += 1 }
+                    failed |= self.broken.contains_key(&(k.0 as u32, k.1 as u32));
+                }
+            }
+        }
+        // (one that goes through two squares is in both)
+        let line = |a: &[[f64; 2]], b: &[[f64; 2]]| a.iter().flatten().zip(b.iter().flatten()).map(|(a, b)| a.total_cmp(b)).find(|o| o.is_ne()).unwrap_or(a.len().cmp(&b.len()));
+        roads.sort_by(|a, b| a.id.cmp(&b.id).then_with(|| line(&a.line, &b.line)));
+        roads.dedup_by(|a, b| a.id == b.id && a.line == b.line);
+        buildings.sort_by(|a, b| line(&a.ring, &b.ring));
+        buildings.dedup_by(|a, b| a.ring == b.ring);
+        Round { missing, failed, roads, buildings }
     }
     /// what lies on a tile and round it, for whoever builds it; none: it is still being read
     pub fn laid(&self, k: Key) -> Option<(Vec<Arc<Part>>, [f64; 2], [f64; 2])> {
@@ -615,6 +649,8 @@ impl Site {
             let (lo, hi) = Self::round(&self.entries[k]);
             for cell in c.over(lo, hi) { let w = want.entry(cell).or_insert_with(|| { list.push((cell, *d)); false }); *w |= whole }
         }
+        // (and what is asked for by name, after the ground under the player)
+        for ([x, z], r) in &self.wanted { for cell in c.over([x - r, z - r], [x + r, z + r]) { want.entry(cell).or_insert_with(|| { list.push((cell, NEAR)); false }); } }
         c.have.retain(|k, _| want.contains_key(k));
         for (k, d) in list {
             let whole = want[&k] || self.broken.contains_key(&(k.0 as u32, k.1 as u32));
