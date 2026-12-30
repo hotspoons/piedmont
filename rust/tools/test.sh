@@ -3,6 +3,7 @@
 #   sh rust/tools/test.sh                 the crates that differ from origin/look/rust, or here from the last commit
 #   sh rust/tools/test.sh engine view     these, and what uses them
 #   sh rust/tools/test.sh all             every one
+# Where a shader was changed it needs a browser (playwright in node_modules) and fails without one; NO_BROWSER=1 lets that pass.
 # What follows -- goes to nextest (--run-ignored only -E 'test(name)'). It builds all the tests even where few are run: asked for
 # one crate with -p, cargo builds what lies under it once more with fewer features, which takes far longer.
 # A test that takes more than $MEM kB (24 GB) is refused memory, so that a mistake does not take the machine down; the time each may
@@ -27,8 +28,10 @@ if { git diff --name-only --relative "$FROM" -- crates; git ls-files -o --exclud
   SHADERS="$S" cargo nextest run -j "${JOBS:-16}" --build-jobs "${JOBS:-16}" -E 'package(piedmont-render) & test(every_variant_is_good)'
   OK=0; node tools/shaders.mjs "$S" || OK=$?
   rm -rf "$S"
-  # (3: there is no browser here)
-  [ "$OK" = 0 ] || [ "$OK" = 3 ] || exit "$OK"
+  # (3: there is no browser here, or no node_modules in this worktree: what was not looked at is not good)
+  if [ "$OK" = 3 ] && [ -n "$NO_BROWSER" ]; then echo "NO_BROWSER: the shaders go on without a browser's word"
+  elif [ "$OK" = 3 ]; then echo "test.sh: a shader was changed and no browser could be asked. Is there a node_modules here? NO_BROWSER=1 goes on without"; exit 3
+  else [ "$OK" = 0 ] || exit "$OK"; fi
 fi
 # (what is handed out has no brand's logo in it)
 python3 ../bake/tests/test_pack_map.py -q
