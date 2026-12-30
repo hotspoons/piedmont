@@ -50,6 +50,8 @@ pub struct Solid {
     rails: BTreeMap<[u64; 2], Vec<RigidBodyHandle>>,
     /// what each of the posts and railings is that can be hit now, and all that were broken: they do not come back
     pub who: HashMap<ColliderHandle, (Post, RigidBodyHandle)>, pub gone: HashSet<[i32; 2]>, pub wreck: Wreck,
+    /// those in the order in which they fell; of a railing also which stretch of a deck it is of; and how often something was raised again: whoever draws looks then
+    fell: VecDeque<[i32; 2]>, torn: BTreeMap<[i32; 2], ([u64; 2], Post)>, pub raised: u64,
     /// houses and decks no body can be made of
     bad: BTreeSet<[u64; 2]>,
     /// where all was there, for which ground, and on how many tiles it was known what stands
@@ -59,7 +61,28 @@ pub struct Solid {
     /// the squares that something was fired into, far from the player; and the ground under what was thrown there
     afar: VecDeque<(Key, Cell)>, floors: BTreeMap<Cell, RigidBodyHandle>,
 }
+/// so many that were broken are known, wherever they stood
+pub const DOWN: usize = 20_000;
+/// m: over that the one that fell longest ago stands again, of those that are further than this from the player
+const UNSEEN: f64 = 300.0;
+/// where something stood that is known by its `foot`
+fn place(k: [i32; 2]) -> [f64; 2] { k.map(|v| f64::from(v) / 10.0) }
 impl Solid {
+    /// it stands there no more
+    pub(crate) fn down(&mut self, post: &Post, body: RigidBodyHandle) {
+        let k = foot(post.at);
+        if self.gone.insert(k) { self.fell.push_back(k) }
+        if let Some((i, _)) = self.rails.iter().find(|r| r.1.contains(&body)) { self.torn.insert(k, (*i, *post)); }
+    }
+    /// which are too many
+    fn over(&self, at: [f64; 2]) -> HashSet<[i32; 2]> {
+        let n = self.gone.len().saturating_sub(DOWN);
+        if n == 0 { return HashSet::new() }
+        let mut out: HashSet<_> = self.fell.iter().filter(|k| { let p = place(**k); (p[0] - at[0]).long(p[1] - at[1]) > UNSEEN }).take(n).copied().collect();
+        // (that many round about one: then the oldest all the same)
+        for k in &self.fell { if out.len() >= n { break } out.insert(*k); }
+        out
+    }
     /// posts that are solid now
     pub fn posts(&self) -> usize { self.posts.values().map(|p| p.1.len()).sum() }
     /// looks again at what is to be solid
@@ -69,6 +92,38 @@ impl Solid {
 }
 
 impl World {
+    /// Repairs what was broken or dented within `r` m of a place, metres east and south, or everywhere: trees, poles and railings
+    /// stand again, and the parked cars in their bays. How many stand again that had fallen. (The player's own car is not of it: R does that.)
+    pub fn mend(&mut self, within: Option<([f64; 2], f64)>) -> usize {
+        let near = |p: [f64; 2]| within.is_none_or(|(c, r)| (p[0] - c[0]).long(p[1] - c[1]) <= r);
+        let feet: HashSet<_> = self.solid.gone.iter().filter(|k| near(place(**k))).copied().collect();
+        self.solid.wreck.scars.retain(|_, s| !near(s.post.at));
+        self.raise(&feet);
+        self.mend_cars(near);
+        feet.len()
+    }
+    /// no more are kept than `DOWN`
+    pub(crate) fn tidy(&mut self) {
+        if self.solid.gone.len() <= DOWN { return }
+        let at = self.here();
+        let over = self.solid.over([at[0], at[2]]);
+        self.raise(&over)
+    }
+    /// these stand again, and what is left of them goes
+    fn raise(&mut self, feet: &HashSet<[i32; 2]>) {
+        if feet.is_empty() { return }
+        let World { solid: s, physics, .. } = self;
+        s.gone.retain(|k| !feet.contains(k));
+        s.fell.retain(|k| !feet.contains(k));
+        s.wreck.all.retain(|f| { let keep = !feet.contains(&foot(f.post.at)); if !keep { f.leave(physics) } keep });
+        // (their squares are made solid anew; a foot is known to 5 cm, and may lie just over the line)
+        let cells: HashSet<Cell> = feet.iter().flat_map(|k| { let p = place(*k); [-0.06, 0.06].into_iter().flat_map(move |x| [-0.06, 0.06].map(|z| (cell(p[0] + x), cell(p[1] + z)))) }).collect();
+        s.posts.retain(|(_, c), (_, all, _)| { let keep = !cells.contains(c); if !keep { away_with(physics, &mut s.who, std::mem::take(all)) } keep });
+        // (a deck stays as it is, somebody may be on it: only its railing is put back)
+        for k in feet { if let Some((i, p)) = s.torn.remove(k) { if let Some(all) = s.rails.get_mut(&i) { all.push(stand(physics, &mut s.who, &p)) } } }
+        s.raised += 1;
+        s.done = None;
+    }
     /// something solid that is on no map, for as long as the game goes on
     pub fn plant(&mut self, p: &Post) { stand(&mut self.physics, &mut self.solid.who, p); }
     /// What stands within `r` of a place can be hit from now on, however far from the player that is: whatever goes off or
@@ -220,4 +275,24 @@ pub fn solid(w: &mut World, budget: usize) {
     let (made, whole) = terrain.step(physics, at[0], at[2], rows, &|x, z| site.ground(x, z).or_else(|| site.nothing(x, z).then_some(f64::NAN)), &site.decks.mouths, now);
     s.did = did + made / ROWS;
     s.done = (all && whole).then_some(([at[0], at[2]], now, told));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// No more are known than there is room for: the oldest far off stands again first, and one near by only where all are.
+    #[test]
+    fn what_is_down_has_a_limit() {
+        let mut s = Solid::default();
+        let post = |i: usize, far: bool| Post::new([(i % 150) as f64, (i / 150) as f64 + if far { 1000.0 } else { 0.0 }], 0.0, 0.1, 5.0);
+        for i in 0..50 { s.down(&post(i, false), RigidBodyHandle::invalid()) }
+        for i in 0..DOWN - 50 { s.down(&post(i, true), RigidBodyHandle::invalid()) }
+        assert!(s.gone.len() == DOWN && s.over([0.0; 2]).is_empty());
+        for i in 0..10 { s.down(&post(DOWN + i, true), RigidBodyHandle::invalid()) }
+        assert_eq!(s.over([0.0; 2]), (0..10).map(|i| foot(post(i, true).at)).collect());
+        // (whoever is among the far ones keeps those, and loses the first of the others)
+        assert_eq!(s.over([75.0, 1070.0]), (0..10).map(|i| foot(post(i, false).at)).collect());
+        // (all of them near: the oldest)
+        assert_eq!(s.over([75.0, 500.0]).len(), 10);
+    }
 }

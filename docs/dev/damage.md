@@ -1,6 +1,6 @@
 # Damage: craters and broken buildings
 
-Status: **a design, approved on 30 December 2026, to be built in the order of section 8.** Of what stands here only trees that remember what hit them are built (`wreck.rs`, `Scar`). Numbers marked *est.* are worked out, not measured; step 1 measures them.
+Status: **a design, approved on 30 December 2026, to be built in the order of section 8.** Built so far: trees that remember what hit them (`wreck.rs`, `Scar`), and of step 0 the limit for what is down (20,000, `Solid::down`) and `World::mend`, which has no button yet. Numbers marked *est.* are worked out, not measured; step 1 measures them.
 
 What it is for: a missile leaves a hole in the ground or the asphalt that wheels and feet feel, and a building shows where it was hit: scorched and with its windows out first, then with a hole, then with parts coming down. By rule, on every road and every building of every map.
 
