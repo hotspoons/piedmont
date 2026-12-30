@@ -114,6 +114,14 @@ pub fn step(m: &Boat, body: &Body, s: &mut State, c: &Intent, dt: f64, w: &dyn A
     }
     s.bump = travel(s, [s.vel[0] * dt, 0.0, s.vel[2] * dt], body, body.step, &Hull::new(w, s.yaw, end), true);
 
+    // The river takes it along, whatever it does itself: its speed is the one through the water. (One that touches the ground stays)
+    let run = w.drift(s.at[0], s.at[2]);
+    if s.grounded && !stuck && run != [0.0; 2] {
+        let (still, bump) = (s.vel, s.bump);
+        travel(s, [run[0] * dt, 0.0, run[1] * dt], body, body.step, &Hull::new(w, s.yaw, end), true);
+        (s.vel, s.bump) = (still, bump);
+    }
+
     // the bottom: a move that leaves less water under it than there was is not made
     let lack = aground(w, m, s.at[0], s.at[2], s.yaw);
     if wet && lack > lack0 + 1e-6 {

@@ -17,6 +17,7 @@ mod shapes;
 mod squares;
 pub(crate) use card::far_text;
 pub use credits::Credit;
+pub use cells::short;
 pub use squares::Made;
 use card::{Act, Button};
 use find::{Finder, Named};
@@ -93,6 +94,10 @@ impl Atlas {
     }
     /// metres by road to where the player wants to go, and across country from where the roads end
     pub fn left(&self) -> Option<f64> { self.guide.follow.as_ref().map(|f| f.left()) }
+    /// every name on the squares that are drawn; what is found for what is typed; and whether more names are still to come
+    pub fn labels(&self) -> Vec<std::sync::Arc<str>> { self.squares.labels() }
+    pub fn hits(&self) -> impl Iterator<Item = (&str, [f64; 2])> { self.find.hits.iter().map(|h| (h.name.as_str(), h.at)) }
+    pub fn reads(&self) -> bool { self.squares.index.is_none() || self.squares.reads() }
     /// who made the map's data; empty until that is known
     pub fn credits(&self) -> &[Credit] { self.squares.index.as_ref().map_or(&[], |i| &i.credits) }
 
@@ -287,7 +292,9 @@ impl Atlas {
         if !self.open && up < 40.0 && self.goal.is_some_and(|g| (g[0] - me.at[0]).hypot(g[1] - me.at[1]) < THERE) { self.goal = None }
         self.guide(w, me, dt);
         if self.find.open { self.squares.name(me.at) }
-        for v in std::mem::take(&mut self.squares.names) { self.find.learn(v, me.at) }
+        // (not more in one picture than nobody notices)
+        let mut n = 0;
+        while n < LEARN && !self.squares.names.is_empty() { let v = self.squares.names.remove(0); n += v.len(); self.find.learn(v, me.at) }
         let u = unit(size);
         let [_, _, sw, sh] = corner(size);
         (self.view.w, self.view.h) = if self.open { (f64::from(size[0]), f64::from(size[1])) } else { (sw, sh) };
@@ -436,6 +443,8 @@ impl Atlas {
         self.ink = p.out;
     }
 }
+/// names that are learnt between two pictures
+const LEARN: usize = 1000;
 /// a way with fewer points where it is straight, each with how far along it is
 fn thin(r: &piedmont_engine::route::Route) -> Vec<cells::P> {
     let mut v: Vec<cells::P> = r.line.iter().zip(&r.s).map(|(p, s)| [p[0], p[1], *s]).collect();
