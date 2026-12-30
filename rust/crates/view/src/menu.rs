@@ -408,6 +408,12 @@ impl Menu {
     }
     /// the season goes with the date
     fn grows(&mut self, day: i64) { let s = season_on((day - day_of(civil(day).0, 1, 1)) as f64) as usize; if s != self.now.season { self.now.season = s; self.due = Some((self.part, self.row)) } }
+    /// what the row in hand says: its name, and what it is at
+    pub fn reads(&self, w: &World) -> String {
+        let f = self.face(w);
+        let i = match (f.pane, f.row) { (Some(p), Some(r)) => p.rows.into_iter().nth(r), _ => f.nav.into_iter().nth(f.at) }.unwrap_or_default();
+        format!("{} {}", i.name, match i.kind { Kind::Step(s) => s, _ => i.value })
+    }
     /// what a row is, what it can be, and what there is to say of it
     fn item(&self, w: &World, r: Row) -> Item {
         let slide = |v: f64| Kind::Slide { part: v as f32, says: format!("{:.0} %", v * 100.0) };
