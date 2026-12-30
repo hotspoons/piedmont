@@ -1,6 +1,7 @@
 //! The renderer, the same in a window and in a page: a device, something to draw on and plain scene data come in. It
 //! knows no window, file, thread or clock, and nothing of the game.
 mod bolt;
+mod cabin;
 mod chart;
 mod clouds;
 mod data;
@@ -19,6 +20,7 @@ mod round;
 mod things;
 mod timer;
 pub mod wgsl;
+pub use cabin::{clip_within, Inside, Within, PANES};
 pub use chart::{Chart, Ink, Look, Mesh, Patch, Sheet, Stroke, RUNS};
 pub use clouds::STORM;
 pub use data::{Band, Night, Star};

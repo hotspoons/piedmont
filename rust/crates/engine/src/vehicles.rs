@@ -1,6 +1,7 @@
 //! The game's vehicle files as they are: `vehicles/check.mjs` (`resolveVehicle`), `compile.ts` (`docOf`) and the parts
 //! of `vehicle/vehicles.ts` and the shared engine's `physics/profiles.ts` between a file and a car that drives.
 //! `tests/vehicles.rs` holds every file in the library to the numbers the TypeScript makes of it, bit for bit.
+use crate::seat::Room;
 use piedmont_core::jsmath::{pow, round};
 use serde_json::{Map, Value};
 use std::{cell::RefCell, collections::BTreeMap};
@@ -276,12 +277,18 @@ pub const DEFAULT_SPEC: Spec = Spec { mass: 1400.0, half_length: 2.2, half_heigh
 
 /// a vehicle whose movement is `car`, ready to be built
 #[derive(Clone, Debug)]
-pub struct CarDef { pub id: String, pub name: String, pub spec: Spec, pub profile: Profile, pub back: f64, pub up: f64, /** where the driver's eyes are: ahead of the middle, and up */ pub eye: [f64; 2], pub size: [f64; 3], /** m/s it gets to */ pub vmax: f64, pub paint: [f32; 3], pub def: Value }
+pub struct CarDef { pub id: String, pub name: String, pub spec: Spec, pub profile: Profile, pub back: f64, pub up: f64, /** where the driver's eyes are: ahead of the middle, and up */ pub eye: [f64; 2], pub size: [f64; 3], /** m/s it gets to */ pub vmax: f64, pub paint: [f32; 3], /** what is round whoever drives; none: they sit in the open */ pub room: Option<Room>, pub def: Value }
 
 impl CarDef {
     /// Where the driver's eyes are, from the ground under the middle of the car: ahead, up, and to the right. The file says it from
     /// the middle of the body as the web game has it, which rides that much over the ground; the seat is on the left.
     pub fn head(&self) -> [f64; 3] { [self.eye[0], (self.eye[1] + 0.35).min(self.size[2] - 0.08).max(0.6), -0.2 * self.size[1]] }
+    /// The same by the room that is round them (`seat.rs`), if their file does not say it (`cockpit.eye`).
+    pub fn seat(&self) -> [f64; 3] {
+        let said = &self.def["cockpit"]["eye"];
+        if let (Some(x), Some(y), Some(z)) = (said[0].as_f64(), said[1].as_f64(), said[2].as_f64()) { return [x, y, z] }
+        self.room.map_or_else(|| self.head(), |r| r.eye())
+    }
 }
 impl Library {
     /// `level`: the handling the level asks for, over the one the file is based on
@@ -298,7 +305,7 @@ impl Library {
             id: id.into(), name: d["name"].as_str().unwrap_or(id).into(), spec: vehicle_spec(&d, &p), vmax: p.vmax(front_share(m)), profile: p,
             back: d["camera"]["back"].as_f64().unwrap_or(7.5), up: d["camera"]["up"].as_f64().unwrap_or(2.6),
             eye: if id == "drive" { [0.35, 1.15] } else { [(0, 0.35), (1, 1.15)].map(|(i, or)| d["camera"]["eye"][i].as_f64().unwrap_or(or)) },
-            size: ["length", "width", "height"].map(|k| num(&d["size"], k)), paint, def: d,
+            size: ["length", "width", "height"].map(|k| num(&d["size"], k)), paint, room: Room::of(&d, ["length", "width", "height"].map(|k| num(&d["size"], k))), def: d,
         })
     }
     /// The three cars most people drive, which no file describes (`parked::SIZES`): a coupe, a sedan, and something higher.

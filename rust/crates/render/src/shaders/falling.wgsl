@@ -35,7 +35,7 @@ fn round_() -> f32 { return 1.0 - smoothstep(1.5, 4.0, fall.way.w / max(fall.gon
   let wander = vec3f(sin(time * 1.6 + own.w * 31.4), 0, cos(time * 1.3 + own.w * 17.7)) * fall.box_.z * 0.6;
   let q = (own.xyz * size + fall.gone.xyz + wander - origin) / size;
   let world = origin + (q - floor(q)) * size;
-  if (roofed(world)) { return V(vec4f(0, 0, 2, 1), world, vec2f(0), 0.0); }
+  if (roofed(world) || distance(world, eye) < fall.tint.w) { return V(vec4f(0, 0, 2, 1), world, vec2f(0), 0.0); }
   // a streak hangs along its own way, so rain leans with the wind
   let way = normalize(fall.way.xyz + 1e-4); let far = distance(world, eye);
   let side = normalize(cross(way, (eye - world) / max(far, 1e-3)) + vec3f(1e-5, 0, 0));

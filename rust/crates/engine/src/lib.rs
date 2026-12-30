@@ -27,6 +27,7 @@ pub mod input;
 pub mod hits;
 pub mod knock;
 pub mod looks;
+pub mod seat;
 pub mod settings;
 pub mod lots;
 pub mod modes;
@@ -72,6 +73,7 @@ use input::Input;
 use physics::{Physics, Terrain};
 use piedmont_core::{hooks::{Alone, Host, Phase, CAMERA_PLACE, PHYSICS_STEP, VEHICLE_STEP}, net::Network};
 use registry::{Lens, Rate, Registry};
+use seat::Cockpit;
 use rides::{Left, Rider, Rules, Told, View};
 use roads::{Obstacle, Roads, Seat};
 use site::Site;
@@ -81,6 +83,9 @@ use std::{any::{Any, TypeId}, collections::HashMap};
 /// `on`: nothing is written over the picture now but `hint`, at its foot; `name`: where they are, in large letters for as many seconds as are `left`
 #[derive(Clone, Debug, Default)]
 pub struct Aloft { pub on: bool, pub name: String, pub left: f64, pub hint: String }
+
+/// rad: how far down a driver looks
+const DOWN: f64 = 0.08;
 
 /// Everything the game is at one moment. Other crates keep what is theirs in `extra`.
 pub struct World {
@@ -223,6 +228,12 @@ impl World {
     pub fn seen_from(&self) -> V { self.fly.as_ref().map_or_else(|| self.here(), |f| f.eye) }
     /// the player sees with the eyes of whoever they are, and not that one
     pub fn first(&self) -> bool { self.fly.is_none() && self.rider.as_ref().map_or(self.seated && self.car.is_some(), |r| r.view == View::First) }
+    /// What is seen of the vehicle one is in, from within: what the player chose, or less, if its file says so (`cockpit.show`); nothing where there is nothing to be seen.
+    pub fn cockpit(&self) -> Cockpit {
+        let said = |d: &serde_json::Value| d["cockpit"]["show"].as_str().and_then(Cockpit::named).unwrap_or_default().max(self.wishes.cockpit);
+        if self.rider.is_some() { return Cockpit::Off }
+        self.car_def.as_ref().filter(|d| d.room.is_some()).map_or(Cockpit::Off, |d| said(&d.def))
+    }
     /// where to go and what is there, metres east and south: what a game says, or else what the races do
     pub fn goal(&self) -> Option<([f64; 2], String)> { self.board.waypoint.clone().or_else(|| self.race_goal()) }
     /// 0 by day, 1 in the dark
@@ -474,7 +485,16 @@ fn systems(r: &mut Registry) -> Result<(), String> {
         let seen = Seen { pos, forward: turn(q, [1.0, 0.0, 0.0]), right: turn(q, [0.0, 0.0, 1.0]), back: def.back, up: def.up };
         // (round a car, more is further up, and from there one looks down)
         let (mut c, look) = (w.camera.clone(), { let [x, y] = w.input.look(); [x, -y] });
-        if w.seated { c.seat(&seen, def.head(), look, dt); w.camera = c; return }
+        if w.seated {
+            if w.cockpit() == Cockpit::Off { c.seat(&seen, def.head(), look, dt); w.camera = c; return }
+            // The head only turns: where it is, it is in the car, whichever way that leans, or what is round it would go through it. And one looks at the road, not at the sky.
+            c.seat(&seen, def.seat(), look, dt);
+            let e = turn(q, def.seat());
+            let moved = [0, 1, 2].map(|i| pos[i] + e[i] - c.eye[i]);
+            (c.eye, c.at) = (camera::add(c.eye, moved, 1.0), camera::add(camera::add(c.at, moved, 1.0), c.up, -30.0 * DOWN.tan()));
+            w.camera = c;
+            return
+        }
         c.follow(&seen, look, dt, &|x, z| w.level(x, z, pos[1]));
         // under a tunnel's roof, and behind the car all the same
         if let Some(y) = w.site.as_ref().and_then(|s| s.under(c.eye[0], c.eye[2], pos[1])) { c.eye[1] = c.eye[1].min(y + tunnel::ROOM_LEAST - 0.5) }

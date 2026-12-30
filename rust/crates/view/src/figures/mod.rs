@@ -1,5 +1,5 @@
 //! What moves: cars, people, animals, boats and whatever flies.
-mod loft;
+pub(crate) mod loft;
 mod lorry;
 pub mod models;
 use models::{about, car, figure, matrix, says, struck, times, Body, Figure, Look};
@@ -214,7 +214,7 @@ pub fn blocks(w: &World) -> Vec<Block> {
     if let (Some(_), Some(d), false) = (&w.car, &w.car_def, w.first()) { long(w.car_pose(), d, d.paint) }
     for l in &w.left { if let Empty::Car(c) = &l.what { let (p, q) = c.0.pose(&w.physics); let d = turn(q, [0.0, -c.0.contact_drop(), 0.0]); long(([p[0] + d[0], p[1] + d[1], p[2] + d[2]], q), &c.1, c.1.paint) } }
     if let Some(t) = w.traffic.as_ref().filter(|_| !w.hides("traffic")) { for s in w.seats() { if let Some(d) = t.cars.get(s.model) { long(yaw_pose(s.at, s.yaw, s.pitch), d, t.paint(s.who, s.model)) } } }
-    if let (Some(c), Some(d), true, None) = (&w.car, &w.car_def, w.first(), &w.rider) { cabin(&mut out, w.car_pose(), d, c.state.steer) }
+    if let (Some(c), Some(d), true, None) = (&w.car, &w.car_def, w.first() && w.cockpit() == piedmont_engine::seat::Cockpit::Off, &w.rider) { cabin(&mut out, w.car_pose(), d, c.state.steer) }
     out
 }
 /// What a driver sees of their own car (`car.ts`): the dash, the scuttle under the windscreen, the pillars, the edge of the roof and the wheel, round

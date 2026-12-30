@@ -65,6 +65,7 @@ impl Scene {
         let sight = clip(&s.eye, size).0;
         let rooms = self.room_lamps();
         self.veils.aim(g, s.veils, s.built);
+        self.cabins.aim(g, &s.eye, size, s.sky.light.lamp, s.cabin);
         self.puffs.aim(g, s.eye.eye, &sight, s.puffs);
         self.lights.aim(g, &self.kit.lamps, s.eye.eye, s.sky.light.lamp[3], self.pieces.values().map(|t| &t.lamps[..]).chain([&rooms[..]]), s.lamps, s.own, self.far.lamps as f32);
         let to = self.target.as_ref().unwrap();
@@ -83,6 +84,7 @@ impl Scene {
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &to.deep, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Discard }), stencil_ops: None }), ..Default::default()
             });
             r.set_bind_group(0, &self.kit.common, &[]);
+            self.cabins.draw(&mut r);
             // (a wire far off is thinner than a dot, and most rays go past it)
             r.set_pipeline(&self.wire);
             for (b, n) in self.pieces.values().filter(|t| super::in_view(&sight, t.round)).filter_map(|t| t.wires.as_ref()) { r.set_vertex_buffer(0, b.slice(..)); r.draw(0..6, 0..*n) }
@@ -90,6 +92,7 @@ impl Scene {
             self.veils.draw(&mut r);
             self.puffs.draw(&mut r);
             Self::falls(&self.falling, g, &s.weather, &mut r);
+            self.cabins.panes(&mut r);
         }
         self.post.measure(&mut e, &self.kit, to, None);
         self.post.bloom(&mut e, &self.kit, to);
