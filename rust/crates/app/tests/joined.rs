@@ -52,7 +52,7 @@ fn borders(g: &mut Game) -> (Vec<P>, Vec<String>) {
 struct Cross { at: P, /** the way over */ way: P, maps: [i32; 2], roads: [Arc<Road>; 2], gap: f64, step: f64, bend: f64 }
 /// an end of a road: where it is and the way out of it
 fn ends(r: &Road) -> [(P, P); 2] {
-    let of = |p: P, l: &mut dyn Iterator<Item = &P>| { let q = l.find(|q| far(p, **q) > 4.0).copied().unwrap_or(r.line[r.line.len() / 2]); let d = far(p, q).max(1e-6); (p, [(p[0] - q[0]) / d, (p[1] - q[1]) / d]) };
+    let of = |p: P, mut l: &mut dyn Iterator<Item = &P>| { let q = Iterator::find(&mut l, |q| far(p, **q) > 4.0).copied().unwrap_or(r.line[r.line.len() / 2]); let d = far(p, q).max(1e-6); (p, [(p[0] - q[0]) / d, (p[1] - q[1]) / d]) };
     let (a, b) = (r.line[0], r.line[r.line.len() - 1]);
     [of(a, &mut r.line.iter()), of(b, &mut r.line.iter().rev())]
 }
@@ -137,7 +137,7 @@ fn drive(g: &mut Game, c: &Cross, back: bool, fast: f64, each: &mut dyn FnMut(&m
     let deck = g.world.site.as_ref().unwrap().level(at[0], at[1], 1e4);
     g.world.place(at[0], at[1], d[1].atan2(d[0]));
     if let Some(y) = deck { g.world.set_down([at[0], y, at[1]], d[1].atan2(d[0])) }
-    for _ in 0..30 { g.frame(DT) }
+    for _ in 0..30 { g.frame(DT); }
     g.world.said.clear();
     let (own, next) = (c.maps[usize::from(back)], c.maps[usize::from(!back)]);
     let (mut out, mut was) = (Driven { slow: f64::INFINITY, ..Driven::default() }, g.world.here());

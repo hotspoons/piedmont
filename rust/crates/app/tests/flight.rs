@@ -320,6 +320,40 @@ fn the_small_map_keeps_up_with_a_jet() {
     }
     assert!(bad.is_empty(), "{bad:#?}");
 }
+/// Somebody stands on the map while one request of `FAIL` fails (5): what came without its photograph lies there as grass, and gets it all the same.
+#[test]
+#[ignore = "needs data/sites/crofton-bowie-md and a card, or VK_DRIVER_FILES with one of software"]
+fn a_near_photograph_that_failed_comes_later() {
+    let gpu = gpu::open(gpu::instance(gpu::backends(None).unwrap()), None, false).unwrap().0;
+    let dir = PathBuf::from(map()).join("web");
+    let read = |f: &str| std::fs::read_to_string(dir.join(f)).ok();
+    let post = Rc::new(RefCell::new(Post::default()));
+    let mut site = Site::read_among(read("manifest.json").expect("a map"), Beside { bridges: read("bridges.json").as_deref(), outer: read("outer/index.json").as_deref() }, read("joint/around.json").as_deref(), Box::new(Fetched::new(post.clone(), busy, true))).unwrap();
+    let mut scene = Scene::new(&gpu, COLOR, &piedmont_view::stuff());
+    let mut dress = Dress::new(Box::new(Fetched::new(post.clone(), busy, false)), SEASONS[2].1.day, 1);
+    let line = Line { fails: Some(number("FAIL", 5.0) as u64), gone: [0.0; 2], ..LINES[2] };
+    let mut net = Net { post: post.clone(), dir: dir.clone(), line, open: vec![], bytes: 0.0, asked: 0, t: 0.0, sizes: HashMap::new() };
+    let at = [-1000.0, 0.0];
+    let (mut grass, mut calm): (BTreeMap<Key, u64>, _) = (BTreeMap::new(), 0);
+    for n in 0.. {
+        assert!(n < 60 * 600, "{} pieces are grass still, {} are waited for", dress.plain().count(), dress.waiting());
+        post.borrow_mut().until = busy() + 0.05;
+        site.now += DT;
+        share(&mut site, &scene);
+        site.stream(at[0], at[1]);
+        dress.sync(&gpu, &mut scene, Some(&mut site), false);
+        gpu.queue.submit([]);
+        let _ = gpu.device.poll(wgpu::PollType::Poll);
+        net.tick(DT);
+        for k in dress.plain() { let w = scene.weight(k); grass.entry(k).and_modify(|v| *v = w.min(*v)).or_insert(w); }
+        calm = if site.waiting() == 0 && dress.waiting() == 0 && dress.plain().next().is_none() { calm + 1 } else { 0 };
+        if calm > 120 { break }
+    }
+    println!("{} of {} pieces came without their photograph; all had it after {:.0} s", grass.len(), site.tiles.len(), net.t - 2.0);
+    assert!(!grass.is_empty(), "no photograph of a piece failed");
+    // (a photograph is most of what a coarse piece weighs, and hundreds of kilobytes of any)
+    for (k, w) in &grass { if site.tiles.contains_key(k) { assert!(scene.weight(*k) > w + 100_000, "{k:?} has {} bytes, and had {w} as grass", scene.weight(*k)) } }
+}
 /// what was made since the test began, the longest first
 fn long_ms() -> String { let mut v: Vec<(&str, f64)> = long().into_iter().map(|(k, v)| (k, v[1])).collect(); v.sort_by(|a, b| b.1.total_cmp(&a.1)); v.iter().take(8).map(|(k, v)| format!("{} {v:.0}", k.rsplit("::").next().unwrap_or(k))).collect::<Vec<_>>().join(", ") }
 /// A jet goes out over the edge of the map as low as it can, its nose down, on every network: it is never below the ground that is

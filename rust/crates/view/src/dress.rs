@@ -4,7 +4,7 @@ use image::{imageops::thumbnail, RgbaImage};
 use piedmont_engine::plan::{from_ring, paves, within, Crop, PAVED};
 use piedmont_engine::{doors::{self, Home, Want}, bridge::{shape, Deck}, bridgework::{cast, rail, Face, Rail}, lots, parked, part::{Part as Laid, Poi}, files::{breath, doing, Files, Work}, outer::Id, plan::{Building, Plan, Zone}, site::{Key, Site, Tile}, solid::foot, stand::Post, water::Wet};
 use piedmont_engine::{green::{self, Green}, night::Town as Town_};
-use crate::{bare::Bare, building::{ccw, footing, hash2, storeys, style_of, DECK}, far::{Fars, Shape}, rooms, shops::Row, signs::{Host, Logos}, drives::Town, house::{Build, Detail}, street::Streets, trees::{self, Grove}};
+use crate::{bare::Bare, building::{ccw, footing, hash2, storeys, style_of, DECK}, far::{Fars, Shape, AGAIN_AT}, rooms, shops::Row, signs::{Host, Logos}, drives::Town, house::{Build, Detail}, street::Streets, trees::{self, Grove}};
 use crate::makers::{kind, near};
 use piedmont_core::terrain::rim;
 use piedmont_make::{Ask, Layer, Table};
@@ -16,15 +16,15 @@ const AHEAD: usize = 12;
 /// m: what grows here is made before a piece that is further off
 const SOON: f64 = 300.0;
 /// a piece that was made, and of which tile; or something that grows here
-pub enum Made { Piece { of: Arc<Tile>, piece: Box<Piece> }, /** by the time its turn came it was far behind */ Left(Key, bool), Plant(Box<Plant>), /** a tile of the far ground: its shape and its photograph's name, and then all of it */ Land(Id, f64, Result<(Shape, Option<String>), String>), Far(Id, Shape, Photo, bool), Bark(usize, Vec<u8>), /** the map's logos, and the sheet they are on */ Logos(Option<Box<Logos>>), Brands(Photo), Noise(Box<Noise>), /** what towns leave of the stars, and the Milky Way */ Night(Option<Town_>), /** when it is green here */ Green(Option<Green>), Band(Box<Band>), /** a building's rooms, none where there is no way in, and what lay round it */ Home(doors::Id, Key, Arc<Town>, Option<(Arc<Home>, Box<Inner>)>) }
+pub enum Made { Piece { of: Arc<Tile>, piece: Box<Piece>, /** its photograph did not come */ bad: bool }, /** its photograph was asked for once more, and did not come again */ Plain(Key, bool), /** by the time its turn came it was far behind */ Left(Key, bool), Plant(Box<Plant>), /** a tile of the far ground: its shape and its photograph's name, and then all of it */ Land(Id, f64, Result<(Shape, Option<String>), String>), Far(Id, Shape, Photo, bool), Bark(usize, Vec<u8>), /** the map's logos, and the sheet they are on */ Logos(Option<Box<Logos>>), Brands(Photo), Noise(Box<Noise>), /** what towns leave of the stars, and the Milky Way */ Night(Option<Town_>), /** when it is green here */ Green(Option<Green>), Band(Box<Band>), /** a building's rooms, none where there is no way in, and what lay round it */ Home(doors::Id, Key, Arc<Town>, Option<(Arc<Home>, Box<Inner>)>) }
 /// `files` answers under the map's `web` directory, as the engine's do
 pub struct Dress {
     /// who makes what
     makers: Arc<Table>,
-    files: Box<dyn Files<Made>>, asked: BTreeSet<(Key, bool)>, have: BTreeMap<Key, bool>, town: Option<Arc<Town>>, day: f64, /** when it is green here was asked for */ green: bool, /** what grows here, and how much of it is being made */ grove: Option<Arc<Grove>>, /** none: nobody has said yet whether there are any */ logos: Option<Option<Arc<Logos>>>, growing: usize, /** the noise clouds are cut from was asked for */ cut: bool, /** and is there */ sky: bool, /** so were the towns' light, and the Milky Way */ night: [bool; 2], pub at_once: usize, /** m: how high over the ground whoever looks is */ pub up: f64, /** made before all others, near or not */ pub need: Vec<Key>, far: Fars, /** buildings whose rooms are being made, and the town of the last on a large map */ homes: BTreeSet<doors::Id>, round: Option<(Key, Arc<Town>)> }
+    files: Box<dyn Files<Made>>, asked: BTreeSet<(Key, bool)>, have: BTreeMap<Key, bool>, /** those that lie there as grass, for their photograph did not come: how often, and at which call it is asked for again */ plain: BTreeMap<Key, (usize, u32)>, calls: u32, town: Option<Arc<Town>>, day: f64, /** when it is green here was asked for */ green: bool, /** what grows here, and how much of it is being made */ grove: Option<Arc<Grove>>, /** none: nobody has said yet whether there are any */ logos: Option<Option<Arc<Logos>>>, growing: usize, /** the noise clouds are cut from was asked for */ cut: bool, /** and is there */ sky: bool, /** so were the towns' light, and the Milky Way */ night: [bool; 2], pub at_once: usize, /** m: how high over the ground whoever looks is */ pub up: f64, /** made before all others, near or not */ pub need: Vec<Key>, far: Fars, /** buildings whose rooms are being made, and the town of the last on a large map */ homes: BTreeSet<doors::Id>, round: Option<(Key, Arc<Town>)> }
 impl Dress {
     /// `day`: of the year, for what is on the trees; `at_once`: how many pieces go to the card in one picture
-    pub fn new(files: Box<dyn Files<Made>>, day: f64, at_once: usize) -> Self { Dress { makers: Arc::new(crate::built_in()), files, asked: BTreeSet::new(), have: BTreeMap::new(), town: None, day, green: false, grove: None, logos: None, growing: 0, cut: false, sky: false, night: [false; 2], at_once, up: 0.0, need: vec![], far: Fars::default(), homes: BTreeSet::new(), round: None } }
+    pub fn new(files: Box<dyn Files<Made>>, day: f64, at_once: usize) -> Self { Dress { makers: Arc::new(crate::built_in()), files, asked: BTreeSet::new(), have: BTreeMap::new(), plain: BTreeMap::new(), calls: 0, town: None, day, green: false, grove: None, logos: None, growing: 0, cut: false, sky: false, night: [false; 2], at_once, up: 0.0, need: vec![], far: Fars::default(), homes: BTreeSet::new(), round: None } }
     /// with what others make in it (`World::makers`), and not the engine's own things alone
     pub fn with(self, theirs: &Table) -> Self { Dress { makers: Arc::new(crate::makers::below(theirs)), ..self } }
     /// Brings what is on the card in line with the tiles there are; `all`: waits until it is, where one can wait.
@@ -36,6 +36,8 @@ impl Dress {
         let Site { tiles, drawn, .. } = site;
         drawn.retain(|k, _| tiles.contains_key(k));
         self.have.retain(|k, fine| tiles.get(k).is_some_and(|t| t.fine != *fine || drawn.get(k).is_some_and(|d| Arc::ptr_eq(d, t))));
+        self.plain.retain(|k, _| tiles.contains_key(k));
+        self.calls += 1;
         scene.keep(|k| tiles.contains_key(&k));
         let [x, z] = site.last();
         for k in scene.from(site.finest(), [x, z, self.up]) { self.have.remove(&k); }
@@ -60,26 +62,31 @@ impl Dress {
             if !all && self.asked.len() >= AHEAD { break }
             // (a piece has the logos on its signs from the start)
             let Some(logos) = self.logos.clone() else { break };
-            if self.have.get(&t.key) == Some(&t.fine) || self.asked.contains(&(t.key, t.fine)) { continue }
+            // (one that is made waits for nothing but its photograph, and is made again only when that is there)
+            let (made, plain) = (self.have.get(&t.key) == Some(&t.fine), self.plain.get(&t.key).copied());
+            if made && plain.is_none_or(|p| p.1 > self.calls) || self.asked.contains(&(t.key, t.fine)) { continue }
             let (town, laid, wet) = (self.town.clone(), site.laid(t.key), site.wet.clone());
             if town.is_none() && laid.is_none() { continue }
             self.asked.insert((t.key, t.fine));
             let ((off, left), gone) = (site.far(t.key), site.far(t.key).1);
             let off = if self.need.contains(&t.key) { 0.0 } else { off };
-            let (t, new, grove, form, bare, makers) = (t.clone(), !scene.has(t.key), self.grove.clone().unwrap(), g.form(), site.bare.clone(), self.makers.clone());
+            let (t, new, grove, form, bare, makers) = (t.clone(), plain.is_some() || !scene.has(t.key), self.grove.clone().unwrap(), g.form(), site.bare.clone(), self.makers.clone());
             self.files.want(Work::new(t.photo.clone().filter(|_| new), move |b| async move {
                 if left() { return Made::Left(t.key, t.fine) }
+                let bad = new && t.photo.is_some() && b.is_err();
+                if bad && made { return Made::Plain(t.key, t.fine) }
                 let (town, wet, more) = match (town, laid) { (Some(t), _) => (t, wet, None), (None, Some((parts, lo, hi))) => { doing("plan"); let (p, w) = (Plan::join(&parts, lo, hi).await, Wet::join(parts.iter().map(|p| &p.water), lo, hi)); (Arc::new(Town::new(Arc::new(p))), Arc::new(w), Some((parts, [lo, hi]))) } _ => unreachable!("there is one or the other") };
                 let piece = Box::new(piece(&makers, &t, &town, &wet, &grove, logos.as_deref(), new.then_some((b, form)), more, Bare(&bare)).await);
-                Made::Piece { of: t, piece }
+                Made::Piece { of: t, piece, bad }
             }).off(off).unless(gone));
         }
         self.far(g, scene, site, all);
         self.rooms(g, scene, site);
         let mut put = 0;
         while let Some(m) = self.files.arrived(all && !(self.asked.is_empty() && self.growing == 0 && self.far.waiting() == 0 && self.homes.is_empty())) {
-            let (of, piece) = match m {
-                Made::Piece { of, piece } => (of, piece),
+            let (of, mut piece, bad) = match m {
+                Made::Piece { of, piece, bad } => (of, piece, bad),
+                Made::Plain(key, fine) => { self.asked.remove(&(key, fine)); if self.plain.contains_key(&key) { self.later(key) } continue }
                 Made::Left(key, fine) => { self.asked.remove(&(key, fine)); continue }
                 Made::Plant(p) => { self.growing -= 1; scene.plant(g, &p); if all { continue } break }
                 Made::Land(id, off, l) => { self.far.land(id, off, l, g.form(), &mut *self.files); continue }
@@ -121,13 +128,20 @@ impl Dress {
             self.asked.remove(&(key, fine));
             // (a tile that was let go or changed while it was being made is not wanted any more)
             // Nor is one without its photograph, if the piece that had it is gone: it is asked for again.
-            if site.tiles.get(&key).is_some_and(|t| Arc::ptr_eq(t, &of)) && (piece.photo.is_some() || scene.has(key)) { scene.put(g, key, &piece); self.have.insert(key, fine); site.drawn.insert(key, of); site.weighs(key, fine, scene.weight(key)) }
+            if site.tiles.get(&key).is_some_and(|t| Arc::ptr_eq(t, &of)) && (piece.photo.is_some() || scene.has(key)) {
+                // (what lies there keeps the photograph it has)
+                if bad && scene.has(key) { piece.photo = None; if self.plain.contains_key(&key) { self.later(key) } } else if bad { self.later(key) } else if piece.photo.is_some() { self.plain.remove(&key); }
+                scene.put(g, key, &piece); self.have.insert(key, fine); site.drawn.insert(key, of); site.weighs(key, fine, scene.weight(key))
+            }
             // one a picture is enough to keep up, and does not show
             put += 1;
             if !all && put >= self.at_once { break }
         }
         self.far(g, scene, site, all);
     }
+    fn later(&mut self, key: Key) { let t = self.plain.entry(key).or_default(); *t = ((t.0 + 1).min(AGAIN_AT.len() - 1), self.calls + AGAIN_AT[t.0]) }
+    /// the pieces that lie there without their photograph, because it did not come
+    pub fn plain(&self) -> impl Iterator<Item = Key> { self.plain.keys().copied() }
     /// The buildings somebody is near: their rooms are asked for, their doors stand as the engine says, and those that were left are as they were.
     fn rooms(&mut self, g: &Gpu, scene: &mut Scene, site: &mut Site) {
         let gone: Vec<_> = scene.opened().filter(|id| !site.doors.open.contains_key(id)).collect();

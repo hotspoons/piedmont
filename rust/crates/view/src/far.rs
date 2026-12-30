@@ -12,7 +12,7 @@ pub type Shape = (Vec<Corner>, Option<[Vec<Tree>; 4]>);
 /// how many are asked for at a time
 const AHEAD: usize = 8;
 /// after so many pictures one that failed is asked for again, the last of these over and over
-const AGAIN_AT: [u32; 4] = [30, 120, 360, 900];
+pub(crate) const AGAIN_AT: [u32; 4] = [30, 120, 360, 900];
 /// What a metre counts of a tile over which something coarser is drawn already; with nothing there it comes before all. It is four
 /// finest tiles in one, with their woods, for a fifth of the bytes: where the network is slow it is what there is to be seen.
 const COVERED: f64 = 0.3;
