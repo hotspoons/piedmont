@@ -14,11 +14,14 @@ const LEAST: f64 = 800.0;
 const LIES: f64 = 0.4;
 /// Where they are, in halves of the car from its middle (ahead, up, right): three across the front, three across the back,
 /// three along the left and along the right from the front on, two on the roof, the bonnet and the boot. dent.wgsl has the same.
+/// None is on the floor, which nobody sees.
 const PLACES: [V; 16] = [
     [1.0, -0.1, -0.6], [1.0, -0.1, 0.0], [1.0, -0.1, 0.6], [-1.0, -0.1, -0.6], [-1.0, -0.1, 0.0], [-1.0, -0.1, 0.6],
     [0.6, -0.1, -1.0], [0.0, -0.1, -1.0], [-0.6, -0.1, -1.0], [0.6, -0.1, 1.0], [0.0, -0.1, 1.0], [-0.6, -0.1, 1.0],
     [0.1, 1.0, 0.0], [-0.4, 1.0, 0.0], [0.72, 0.35, 0.0], [-0.82, 0.4, 0.0],
 ];
+/// from this one on they face up
+const UP: usize = 12;
 /// how deep each car is pressed in at each of the places, m, by its body
 /// `much`: `Crash::deep`
 pub struct Dents { all: HashMap<RigidBodyHandle, [f32; 16]>, steps: u32, much: f64 }
@@ -45,8 +48,11 @@ impl Dents {
         let deep = deep * self.much;
         let Some((u, h)) = within(p, body, at).filter(|_| deep > 1e-3) else { return };
         let off = PLACES.map(|c| (0..3).map(|i| ((u[i] - c[i]) * h[i]).powi(2)).sum::<f64>().sqrt());
-        let near = off.iter().copied().fold(f64::MAX, f64::min);
-        for (d, off) in self.all.entry(body).or_insert([0.0; 16]).iter_mut().zip(off) {
+        // (From below nothing takes the blow for the floor: a side gives as far as it is near the floor's edge, and what faces up not at all.)
+        let floor = u[1] < 0.0 && -u[1] >= u[0].abs().max(u[2].abs());
+        let edge = if floor { ((u[0].abs().max(u[2].abs()) - 0.6) / 0.4).clamp(0.0, 1.0) } else { 1.0 };
+        let near = off.iter().copied().fold(f64::MAX, f64::min) * edge;
+        for (d, off) in self.all.entry(body).or_insert([0.0; 16]).iter_mut().zip(off).take(if floor { UP } else { 16 }) {
             let k = ((near + 0.35) / (off + 0.35)).powi(2);
             if k > 0.12 { *d = (f64::from(*d) + deep * k).min(MOST) as f32 }
         }
@@ -114,6 +120,35 @@ mod tests {
         assert_eq!(packed(d.of(b).unwrap())[1] & 15, 15);
         d.mend(b);
         assert!(d.of(b).is_none());
+    }
+    /// There is no place on the floor: what comes from below is not seen on the roof, the bonnet and the boot, whichever way up the car lies.
+    #[test]
+    fn a_blow_under_the_floor_leaves_roof_and_bonnet_alone() {
+        for over in [false, true] {
+            let s = if over { -1.0 } else { 1.0 };
+            for (x, z) in [(0.0, 0.0), (1.0, 0.3), (-1.5, -0.4), (2.0, 0.0), (0.3, 0.8), (2.1, 0.85)] {
+                let mut p = Physics::default();
+                let b = car(&mut p, [0.0, 5.0, 0.0], 0.0);
+                if over { p.bodies[b].set_rotation(Rotation::from_rotation_x(std::f32::consts::PI), true) }
+                for deep in [0.0, 3.0] {
+                    let mut d = Dents::default();
+                    for _ in 0..5 { d.press(&p, b, [x * (1.0 + deep), 5.0 - s * 0.7 * (1.0 + deep), z * (1.0 + deep)], 0.3) }
+                    assert!(d.of(b).is_none_or(|d| d[12..].iter().all(|v| *v == 0.0)), "from below at {x} {z}, over: {over}: {:?}", d.of(b));
+                }
+                // (and from above it is the roof as before)
+                let mut d = Dents::default();
+                d.press(&p, b, [0.0, 5.0 + s * 0.7, 0.0], 0.1);
+                assert!(d.of(b).unwrap()[12] > 0.09);
+            }
+        }
+        // in the middle of the floor nothing is seen at all, and at its edge the side that is near gives
+        let mut p = Physics::default();
+        let b = car(&mut p, [0.0, 5.0, 0.0], 0.0);
+        let mut d = Dents::default();
+        d.press(&p, b, [0.0, 4.3, 0.0], 0.3);
+        assert!(d.of(b).is_none_or(|d| d.iter().all(|v| *v == 0.0)), "{:?}", d.of(b));
+        d.press(&p, b, [0.0, 4.3, 0.88], 0.3);
+        assert!(d.of(b).unwrap()[10] > 0.15, "{:?}", d.of(b));
     }
     #[test]
     fn a_wall_dents_the_front_that_met_it_and_a_car_that_lies_is_not_dented() {

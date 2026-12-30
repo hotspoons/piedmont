@@ -31,6 +31,8 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) 
   // (what is painted on it stays where it was on the panel)
   var q = p; var faces = n.xyz;
   if (gives(finish.w, own)) { q = p + dent_at(p, own); faces = dent_faces(p, n.xyz, own); }
+  // (a cloth sways, more where more of it hangs: how much of it is held is the fourth of its colour)
+  if (finish.w > 6.5 / 255.0 && finish.w < 7.5 / 255.0) { let t = frame.eye.w; q.z += (1.0 - tint.w) * (0.13 * sin(t * 1.3 + a.w * 0.7 + c.w * 0.4 + p.x * 0.5) + 0.05 * sin(t * 2.9 + p.x * 1.7 + p.y * 1.2)); }
   let at = put(a, b, c, vec4f(q, 1));
   // the way it faces, for one that is stretched as well
   let long = vec3f(dot(vec3f(a.x, b.x, c.x), vec3f(a.x, b.x, c.x)), dot(vec3f(a.y, b.y, c.y), vec3f(a.y, b.y, c.y)), dot(vec3f(a.z, b.z, c.z), vec3f(a.z, b.z, c.z)));
@@ -57,9 +59,12 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) 
   if (dot(n, see) < -0.2) { n = -n; }
   var cut = normalize(cross(ax, ay) + vec3f(0, 1e-12, 0)); if (dot(cut, n) < 0.0) { cut = -cut; }
   kept = select(v.car.y, anyhow(v.at.xz), v.car.y > 0.999);
-  var s = Surface(v.tint, n, v.finish.x, v.finish.y, mix(0.45, 1.0, smoothstep(-0.6, 0.5, n.y))); let mark = u32(round(v.finish.w * 255.0)); let sheeting = mark == 6u;
+  var s = Surface(v.tint, n, v.finish.x, v.finish.y, mix(0.45, 1.0, smoothstep(-0.6, 0.5, n.y))); let made = u32(round(v.finish.w * 255.0)); let sheeting = made == 6u;
+  // (what marks a race is clean, and its lamps are seen by day: 7 its cloth, 8 all else that gives light)
+  let marker = made == 7u || made == 8u; let mark = select(made, 0u, marker);
   if (is_cast(mark)) { s = cast_look(v.tint, n, cast_of(mark, v.p, v.first, max(qx.xy + qy.xy, vec2f(1e-4)), v.at.xz)); } else { s = soiled(s, v.at, cut, select(f32(mark), 1.0, sheeting), max(length(ax), length(ay))); }
-  s = rained_on(s, v.at);
+  // (no snow lies on what gives light: it has to be seen then as well)
+  let wet = rained_on(s, v.at); if (made != 8u) { s = wet; }
   let sun = sunlit(v.at, n);
   n = s.n; var c = lit(s, v.at, sun);
   // paint and glass mirror the sky and the clouds, not only their mean
@@ -69,7 +74,7 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) 
     c += (mirrored(r) - from_sky(r)) * gloss(f0, s.rough, nv) * s.open * shine;
   }
   if (sheeting) { c += s.colour * shines_back(v.at, n, 1.0) * SENT_BACK; }
-  c += v.tint * v.finish.z * (0.35 + 5.0 * frame.lamp.w);
+  c += v.tint * v.finish.z * select(0.35 + 5.0 * frame.lamp.w, 1.3 - 0.75 * frame.lamp.w, marker);
   return vec4f(hazed(max(c, vec3f(0)), v.at), 1);
 }
 #endif

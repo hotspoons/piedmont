@@ -360,5 +360,19 @@ impl Guide {
         new
     }
 }
+/// What whoever looks at a map has of their way, for those who draw the road itself: where it goes to, its line, metres along it at each point, where on it a turn
+/// has to be told, and how far along they are. `stamp`: another whenever the line is; no line: no road goes there, or it is not known yet.
+#[derive(Clone, Debug, Default)]
+pub struct Ahead { pub to: Option<[f64; 2]>, pub line: Vec<P>, pub s: Vec<f64>, pub turns: Vec<f64>, pub along: f64, pub stamp: u32 }
+impl Ahead {
+    pub fn of(g: &Guide, to: Option<[f64; 2]>) -> Ahead { let r = g.follow.as_ref().map(|f| &f.route); Ahead { to, line: r.map_or(vec![], |r| r.line.clone()), s: r.map_or(vec![], |r| r.s.clone()), turns: r.map_or(vec![], |r| r.turns.iter().map(|t| t.at).collect()), along: g.follow.as_ref().map_or(0.0, |f| f.along), stamp: g.stamp } }
+    /// a place that far along
+    pub fn at(&self, d: f64) -> Option<P> {
+        let i = self.s.partition_point(|v| *v <= d).clamp(1, self.s.len().max(2) - 1);
+        let (a, b) = (self.line.get(i - 1)?, self.line.get(i)?);
+        let t = ((d - self.s[i - 1]) / (self.s[i] - self.s[i - 1]).max(1e-9)).clamp(0.0, 1.0);
+        Some([0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * t))
+    }
+}
 /// a search to be made away from the game
 pub async fn look(g: Option<Arc<Graph>>, a: Ask) -> Option<Route> { g?.find(a).await }

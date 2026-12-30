@@ -9,7 +9,7 @@ use piedmont_engine::{files::breath, plan::Crop};
 pub enum Low { Spicebush, Laurel, Boxwood, Azalea, Fern, Goldenrod, Dock, Corn, Soy, /** long grass, where no mower gets to it */ Tuft }
 pub const ALL: [Low; 10] = [Low::Spicebush, Low::Laurel, Low::Boxwood, Low::Azalea, Low::Fern, Low::Goldenrod, Low::Dock, Low::Corn, Low::Soy, Low::Tuft];
 impl Low {
-    pub fn kind(self) -> Kind { Kind { species: SPECIES.len() + self as usize, wood: false } }
+    pub fn kind(self) -> Kind { Kind { species: SPECIES.len() + self as usize, wood: false, holds: false } }
     /// m: how high it grows
     pub fn tall(self) -> f64 { LOWS[self as usize].form.height }
 }
