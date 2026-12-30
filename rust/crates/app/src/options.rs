@@ -45,6 +45,8 @@ without a window:
   --shot <file.png>   play to the end of --keys or --seconds, and draw the last picture
   --look <east,north,up,heading,pitch,fov>  the camera stands there, in metres (+2 up is 2 m over the ground) and degrees, and nothing is written on the picture.
                       As often as you like: the second picture is <file>-2.png
+  --film <s>,<n>      play in place of single pictures: the camera goes from the first --look to the last in <s> seconds, <n> pictures to each,
+                      or with none is behind who drives by --keys or --auto; and every half second one is written, <file>-f01.png and on
   --panes             all of them (4 at most) side by side in one picture, a view each, and what each costs in time and memory.
                       The map is there as round the first of them, so none should be far from it
   --set <name=value>  one of the tuning panel's numbers, as worn.shows=1.6; as often as you like
@@ -68,7 +70,7 @@ pub struct Options {
     /// an hour by the sun, or an instant
     pub time: Result<f64, f64>, pub season: usize, pub look: Option<[f64; 6]>, /** its height is over the ground */ pub over: bool, /** all of them, where a picture of each is wanted */ pub looks: Vec<([f64; 6], bool)>, /** what the tuning panel would turn, for a picture */ pub set: Vec<(String, f64)>, /** the ray tracer's settings, which it reads for every picture */ pub rays: Rc<RefCell<Knobs>>,
     /// metres east and north: a mark on the map; and what of the whole map a picture shows
-    pub to: Option<[f64; 2]>, pub whole: Option<[f64; 3]>, /** those of `looks` side by side */ pub panes: bool,
+    pub to: Option<[f64; 2]>, pub whole: Option<[f64; 3]>, /** those of `looks` side by side */ pub panes: bool, /** along `looks` in so many seconds, and how many pictures to each */ pub film: Option<[f64; 2]>,
 }
 const LETTERS: [&str; 26] = ["KeyA", "KeyB", "KeyC", "KeyD", "KeyE", "KeyF", "KeyG", "KeyH", "KeyI", "KeyJ", "KeyK", "KeyL", "KeyM", "KeyN", "KeyO", "KeyP", "KeyQ", "KeyR", "KeyS", "KeyT", "KeyU", "KeyV", "KeyW", "KeyX", "KeyY", "KeyZ"];
 fn keys(plan: &str) -> Result<Vec<(Vec<&'static str>, f64)>, String> {
@@ -131,7 +133,7 @@ pub fn bundled() -> bool { cfg!(windows) && option_env!("PIEDMONT_PACKED").is_so
 impl Options {
     /// none: only help was asked for
     pub fn read(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> {
-        let mut o = Options { check: None, kept: Settings::default(), volumes: Volumes::default(), silent: false, sound: None, start: Start::default(), map: None, data: None, files: None, budget: Budget { here: 512 * MB, card: 1536 * MB }, vehicles: vec![], modules: vec![], program: None, dist: dist(), engine: if cfg!(feature = "v8") { "v8" } else { "quickjs" }.into(), size: [1280, 720], full: cfg!(windows) && bundled(), backend: None, keys: vec![], auto: None, seconds: None, shot: None, headless: false, empty: false, pace: vec![], hand: None, time: Ok(14.0), season: 2, look: None, over: false, looks: vec![], set: vec![], rays: Default::default(), to: None, whole: None, panes: false };
+        let mut o = Options { check: None, kept: Settings::default(), volumes: Volumes::default(), silent: false, sound: None, start: Start::default(), map: None, data: None, files: None, budget: Budget { here: 512 * MB, card: 1536 * MB }, vehicles: vec![], modules: vec![], program: None, dist: dist(), engine: if cfg!(feature = "v8") { "v8" } else { "quickjs" }.into(), size: [1280, 720], full: cfg!(windows) && bundled(), backend: None, keys: vec![], auto: None, seconds: None, shot: None, headless: false, empty: false, pace: vec![], hand: None, time: Ok(14.0), season: 2, look: None, over: false, looks: vec![], set: vec![], rays: Default::default(), to: None, whole: None, panes: false, film: None };
         let kept: serde_json::Value = std::fs::read_to_string(place::settings()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         // (a run without a window is the same every time, whatever somebody chose in the menu)
         let args: Vec<String> = args.collect();
@@ -156,6 +158,7 @@ impl Options {
                 "--to" => { let s = v()?; let (x, y) = s.split_once(',').ok_or("--to wants east,north")?; o.to = Some([num(x.into())?, num(y.into())?]) }
                 "--whole" => o.whole = Some(v()?.split(',').map(|v| num(v.into())).collect::<Result<Vec<_>, _>>()?.try_into().map_err(|_| "--whole wants three numbers")?),
                 "--panes" => o.panes = true,
+                "--film" => { let s = v()?; let (t, n) = s.split_once(',').ok_or("--film wants seconds,pictures")?; o.film = Some([num(t.into())?.clamp(0.5, 600.0), num(n.into())?.clamp(2.0, 120.0)]) }
                 "--seed" => seed = Some(num(v()?)? as u32),
                 "--time" => { let s = v()?; o.time = match s.parse() { Ok(h) => Ok(h), Err(_) => Err(instant(&s).ok_or_else(|| format!("--time: {s} is neither an hour nor a date as 2026-10-15T14:00Z"))?) } }
                 "--look" => { let s = v()?; o.over = s.split(',').nth(2).is_some_and(|h| h.starts_with('+')); let n = s.split(',').map(|v| num(v.into())).collect::<Result<Vec<_>, _>>()?; o.look = Some(n.try_into().map_err(|_| "--look wants six numbers")?); o.looks.extend(o.look.map(|l| (l, o.over))) }

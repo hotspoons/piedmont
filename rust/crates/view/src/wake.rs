@@ -1,10 +1,8 @@
 //! What a boat leaves on the water and throws up (`engine::wake`), as the renderer wants it: a strip of triangles along its way, each corner of
 //! which says where in the wake it is, and soft dots of spray. The waves and the foam are made of that on the card (shaders/wash.wgsl).
-use piedmont_engine::{wake::{Mark, LIFE}, World};
+use piedmont_engine::{wake::{opens, Mark, LIFE}, World};
 use piedmont_render::{Puff, Wash, Washes};
 
-/// How wide the arms of a wake open, for each metre back: as Kelvin found for whatever goes slowly, and narrower the faster it skims
-fn opens(m: &Mark) -> f64 { let fast = m.speed / (9.81 * m.long).sqrt(); 0.354 * (1.3 / fast.max(1.3)) }
 fn corner(m: &Mark, now: f64, side: f64) -> Wash {
     let (age, open) = ((now - m.t).max(0.0), opens(m));
     let back = m.speed * age;

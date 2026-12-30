@@ -18,7 +18,7 @@ drawn over the traced one, behind what stands before it. The last column is the 
 | rooms of a building one can walk into, their doors, furniture and lamps | traced, always and not only while a door is open | the day in their windows is a bright pane, as in the usual renderer: no sunbeam falls through it | `lights`, `bounces` |
 | roads somebody built in the air | traced | | |
 | gates of races, the wake of a boat | over | not mirrored, no shade | |
-| trees and shrubs | traced, near ones lean in the wind | leaves do not flutter by themselves; woods far off are whole trees and not cards, with closed twigs from 300 m on | `wind`, `woods` |
+| trees, and shrubs, ferns and crops up to 260 m off | traced, near ones lean in the wind; of a crown there are the leaves that hang on that day | leaves do not flutter by themselves; woods far off are whole trees and not cards, with closed twigs from 300 m on | `wind`, `woods` |
 | grass, clumps, fallen leaves | traced, lean in the wind patch by patch | blades do not bend | `grass`, `sway` |
 | cars, people, animals, boats, aircraft, signs, masts, weapons | traced | | |
 | power lines | over, so that thin ones do not break up; their shade and their picture in mirrors are traced, 3 cm thick | | |
@@ -34,7 +34,7 @@ drawn over the traced one, behind what stands before it. The last column is the 
 | wet ground, puddles, snow that lies | traced | | `reflections` |
 | clouds, stars, sun and moon | over; in mirrors the clouds round about | | |
 | haze and fog | as in the usual renderer on what the eye sees; between what is mirrored and the mirror too; lamps have cones of light in it and what shades the sun leaves it dark | in the sky's part of the picture lamps' cones are only smoothed over time | `beams` |
-| exposure, local tone, bloom, film, map, letters | the same code | | |
+| exposure, local tone, bloom, film, map, letters | the same code; where it is much darker than open ground, eyes get used to it (below) | | `eyes` |
 
 ## What wgpu 31.0.1 offers
 
@@ -82,7 +82,7 @@ and a triangle; `rows[custom_data + part]` says what the corners of that part me
 | | structure | cut out | made again |
 |---|---|---|---|
 | ground, streets, buildings, water of a piece | one for a piece, a part for each | no | when the piece comes |
-| ground far off | one for each quarter of a tile, because pieces near by take the place of a quarter | no | when it comes |
+| ground far off | one for each quarter of a tile, because pieces near by take the place of a quarter; where finer ground covers only some of its squares, another for that quarter without those (`World::cut`) | no | when it comes, and when what covers it is another |
 | trees | one for a kind, leaves and wood as parts | leaves | when the kind has grown |
 | cars, people, animals, signs, masts | one for a shape | no | never: they move as a whole |
 | grass, clumps, fallen leaves | one for a patch of 4 m or 16 m, planted on the card | no | when the eye comes near, and with each step of its density |
@@ -96,6 +96,7 @@ and a triangle; `rows[custom_data + part]` says what the corners of that part me
 - **Grass** (`grass.rs`, `plant.wgsl`). The other renderer works out every blade in every picture; here it is done once for a patch, by the same rule for where, how many, how tall and how wide. A ray from above says how high the ground is and what grows there, so streets and roofs stay bare. It stands still: wind is *planned*. In one picture at most four megabytes are planted, the nearest first.
 - **Streaming** is the scene's own. It hands each piece on as it comes and says which to keep; what a piece had in the arena is free again and joined with its neighbours.
 - **Moving parts** (wheels, limbs) are shapes of their own in the engine already, so nothing needs a refit. The nearest trees (`wind` of them) stand with what moves and lean with the gusts, each as a whole; the rest stand still.
+- **What is lost on the way** (`sees.rs`). Metal was seen to put a whole together without some of its pieces. So with every whole short rays go down at known places of the ground and at the bark of trees, 1 024 at most. If any meets nothing the whole is put together again, up to six times. The log says how many were met. `--shot` waits for all of it, and writes no picture and ends with an error if something is still missing.
 - **Coplanar things.** The usual renderer draws one of two streets on the same place as if nearer to the eye. A ray cannot do that, so it is laid 2 cm higher, and 35 cm on the coarse ground far off.
 
 **What there is room for.** A map may be larger than the card, so what is given its room is chosen by how far off it is:
@@ -154,8 +155,17 @@ haze are the same code and the same numbers in both renderers.
 **Shade is darker here, and that is meant.** The usual renderer raises the sky's light to some 2.6 times what its sky
 sends, for all the light that goes round corners and that it does not follow. Here that light is followed, so the sky
 gives what it gives. Walls in shade and the inside of a crown come out darker, and what is near a sunlit wall lighter.
-A crown was looked into by itself: leaves do let light through, eight bounces are no brighter than one, and of the leaves one sees from the
-side hardly any has a free way to the sun, whether a ray starts at the leaf or a metre from it.
+A crown was looked into by itself: leaves do let light through, and of the leaves one sees from the side hardly any has a free way to the sun,
+whether a ray starts at the leaf or a metre from it.
+
+**In a wood** a few per cent of the open sky's light reach the ground (6.5 % under a closed crown of crofton-bowie-md in summer, by 264 paths to a dot; in real
+closed woods it is some 1 to 5 %). What was measured there and changes that light by less than one part in twenty, and so is not done: paths that go on after the
+last bounce (+1.5 % over one bounce), and rays that look at leaves one by one and not by how wide they are (-5 %).
+
+**Eyes** (`eyes.rs`). The film is exposed for open ground under this sky. That is right for the usual renderer, whose woods are nearly as light as a field, and shows
+a wood of a few per cent as black. So the picture is looked at after it is traced (64 by 64 places, each a mean of 16 dots, by stops), and where it is darker than
+open ground by more than a street's shadows make it, eyes open: for 0.7 of the difference and twelve times at most, most of it within 1.1 s, and they close within 0.4 s. A
+wood stays darker than a field, and in the open nothing changes. Only the traced picture is exposed by it. The log says how far they are open.
 
 **Lamps.** Every lamp, headlight, tail light and signal lies in the usual renderer's grid round the eye, at most sixteen to a
 square of 8 m. At each surface one of a square's lamps is drawn by how much it would bring unhindered (weighted reservoir),
@@ -186,8 +196,8 @@ like any others, and are traced as soon as the scene hands them on.
 A dot gets a few paths for each picture (`play` in `path.wgsl`), all through the same place in the dot, and another place
 in the next picture. What makes that a picture is `denoise.wgsl` (`even.rs`), all of it compute:
 
-1. **`gather`: over time.** Every dot knows where its surface was in the picture before, by the eye's movement and by the thing's own (`was`). What was found there is taken along if distance and facing agree, up to 32 pictures (12 for blades and leaves), and brought to within what the neighbours have now. If all of them together are lighter or darker than they were by more than chance would have it, a shadow came or went, and what is old counts for little. The next picture gets this and not what `smooth_` makes of it: smoothed again with every picture, light creeps into every shade. What is mirrored is looked for where the thing behind the mirror was.
-2. **`smooth_`: among neighbours.** Five wider and wider looks about (à trous), by plane, facing and how uneven a dot has been (SVGF, Schied and others 2017). What a surface throws about and what it mirrors go apart, and its own colour is not in it, so paint stays sharp. Leaves and blades have no neighbours to speak of: they keep their colour and get only the nearest look.
+1. **`gather`: over time.** Every dot knows where its surface was in the picture before, by the eye's movement and by the thing's own (`was`). What was found there is taken along if distance and facing agree, up to 32 pictures (12 for blades), and brought to within what the neighbours have now, by as much as chance may have them off: where one ray in twenty finds any light, most pictures say black all round a dot, and are wrong. So how uneven the dot itself was over time counts too. If all of them together are lighter or darker than they were by more than chance would have it, a shadow came or went, and what is old counts for little. The next picture gets this and not what `smooth_` makes of it: smoothed again with every picture, light creeps into every shade. What is mirrored is looked for where the thing behind the mirror was.
+2. **`smooth_`: among neighbours.** Five wider and wider looks about (à trous), by plane, facing and how uneven a dot has been (SVGF, Schied and others 2017). What a surface throws about and what it mirrors go apart, and its own colour is not in it, so paint stays sharp. Blades have no neighbours to speak of: they keep their colour and get only the nearest look. A crown's leaves face anywhere, but the light in it is much the same from one to the next, so there only how far off they are is compared. Fallen leaves are smoothed with the ground.
 3. **`settle`: a larger picture.** Dots of pictures that each looked at another part of the dot are put together at the full size (Karis 2014), with brightness and colour held to the neighbours' each by itself, and with nothing kept of what stood before a place that has only just come into view, so `scale` 0.65 is not a blurred picture but one that takes a few pictures longer to be sharp.
 
 The edge of a shadow is softened by this for the first pictures. If that is too much on a real card, whether the sun is seen is to be kept by itself.
@@ -239,6 +249,13 @@ is sent only when one is done; if the time is up in between, the rest is never s
 
 **Slower than one would like**: if the card takes more than 100 ms a picture for four seconds, rays go down one step (ultra, high, medium,
 low, then fewer dots), and the menu and the log say so.
+
+**To see it as in play**: `--film 8,20 --look <from> --look <to> --shot x.png` goes from place to place in 8 s at 20 pictures a second (without `--look` it drives, by `--auto` or `--keys`), writes
+every half second's picture, and says at the end how long a picture took and, by the card's clock, its tracing and denoising. `--shot` alone draws the clouds seventeen times and gathers many pictures, so its time says nothing of play.
+
+**To measure light**: `PIEDMONT_RAYS_SHOW=` `light` shows in place of the picture what light falls on what one sees, as white walls would send it back; `around` the same without
+the sun and lamps, which is what other renderers call ambient light and its occlusion; `floor` that of level ground alone, whose mean the log then says (with `--rays still`);
+with `,open` nothing stands in the way of the light. `light,open` against `light` is the share of all there could be.
 
 **To try all this**: `PIEDMONT_RAYS_SLOW=<ms>[@<s>][x<n>]` makes each whole traced picture really take so much longer, from so
 many seconds after the first one on, and only so many of them: `600` is too slow at once, `400@15` later, `1500@15x1` one

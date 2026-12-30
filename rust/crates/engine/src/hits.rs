@@ -5,7 +5,7 @@ use crate::{car::{hypot3, V}, World};
 
 /// m/s: from here on a hit knocks a car loose; and a loose one that climbs faster than this was launched
 const KNOCK: f64 = 24.0;
-pub(crate) const LAUNCH: f64 = 9.0;
+pub(crate) const LAUNCH: f64 = 7.0;
 /// m/s that dents a car all through, where nobody says how much it does
 const DENT: f64 = 30.0;
 /// a swerve: m/s to the side for each m/s of the hit, the most of that, how far out of its lane it goes, m, and the spring back
