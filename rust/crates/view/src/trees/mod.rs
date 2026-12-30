@@ -383,8 +383,6 @@ fn leaves_on(s: &Species, day: f64, shift: [f64; 2], holds: bool) -> (f64, [u32;
     if late > bare { ramp = blend(ramp, WINTER, (late - bare) / 20.0) }
     (1.0 - (1.0 - keep) * smooth((late - peak + 9.0) / (bare - peak + 9.0)), ramp)
 }
-/// How many of the leaves that came down lie where the wind and a rake have not been, 0 to 1: the most of them late in November, and none by May.
-pub fn fallen(day: f64, shift: [f64; 2]) -> f64 { if day < 200.0 { 0.6 * (1.0 - smooth((day - shift[1] - 40.0) / 75.0)) } else { smooth((day + shift[0] - 280.0) / 45.0) * (1.0 - 0.4 * smooth((day - 335.0) / 30.0)) } }
 /// The catalogue's leaves were picked off sunlit photographs and hold the sun already: this brings a green to what a leaf sends back (`leafTone`).
 fn tone(c: [f64; 3]) -> [f64; 3] {
     let light = c.map(|v| { let v = v / 255.0; if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } });
@@ -440,10 +438,5 @@ mod seasons {
                 if g.leaf_to[0] > 0 { let r = g.idx[..g.leaf_to[0] as usize].iter().map(|i| g.corners[*i as usize].off[3]).max().unwrap(); assert!(f32::from(r) / 32767.0 > 0.98, "{r}") }
             }
         }
-    }
-    #[test]
-    fn leaves_lie_when_they_have_come_down() {
-        let f = |d| fallen(d, [0.0; 2]);
-        assert!(f(220.0) == 0.0 && f(270.0) == 0.0 && f(330.0) > 0.99 && f(20.0) > 0.55 && f(20.0) < 0.65 && f(125.0) == 0.0 && (f(364.0) - f(0.0)).abs() < 0.01, "{} {}", f(364.0), f(0.0));
     }
 }

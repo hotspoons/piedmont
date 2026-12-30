@@ -24,7 +24,7 @@ struct Frame {
   /// how much of an evening's grade; contrast; colour; more of it for blue
   grade: vec4f,
   tone: vec4f,
-  /// what the season does to the ground; w: how many fallen leaves lie, 1 for the most
+  /// what the season does to the ground
   tint: vec4f,
   /// the grass: a blade's foot, w: how dry; its tip, w: the share gone dead; from far off, w: how paint is lit against standing blades
   blade: vec4f, tip: vec4f, sward: vec4f,

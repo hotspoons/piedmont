@@ -49,7 +49,7 @@ fn spot_of(p: vec3f, n: vec3f, m: vec4f, about: f32, wide: f32, far: f32, px: f3
   s.grass = m.g * mix(1.0, mix(0.24, mix(0.72, 0.24, deep), lawn), under) * holds * frame.rule.z;
   s.tall = mix(frame.rule.x, frame.rule.y, high);
   s.tall = mix(s.tall, min(s.tall, mix(0.17, frame.rule.x, lawn)), min(1.0, under * 1.4));
-  s.litter = min(1.0, under * mix(1.15, 0.3 + 0.85 * deep + 0.3 * frame.tint.w, lawn)) * smoothstep(2.0, 7.0, edge);
+  s.litter = min(1.0, under * mix(1.15, 0.3 + 0.85 * deep, lawn)) * smoothstep(2.0, 7.0, edge);
   // each lot its own way: thin here, a fortnight past the mower there
   let gone = smoothstep(150.0, 260.0, far); let thin = amount(LAWN);
   s.earth = mix(worn(p.xz), 0.22 * thin * thin, 0.85 * smoothstep(0.12, 0.6, px)) * lawn * (1.0 - 0.7 * under) * (1.0 - gone);
