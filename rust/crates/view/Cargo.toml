@@ -7,6 +7,7 @@ publish.workspace = true
 description = "What the engine's world looks like, as the renderer's plain data. No window, files, threads or clock"
 
 [dependencies]
+piedmont-make = { path = "../make" }
 piedmont-tune = { path = "../tune" }
 piedmont-core = { path = "../core" }
 piedmont-engine = { path = "../engine" }

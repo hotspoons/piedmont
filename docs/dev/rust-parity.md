@@ -12,9 +12,9 @@ The order of the work, who has what, and what must land in both versions: [rust-
 
 | | By |
 |---|---|
-| Rooms by night and on other maps; then makers, step 1 ([makers.md](makers.md)): houses and rooms through the table; then loading and memory of large maps | `look/rust` |
+| Makers, step 2 ([makers.md](makers.md)): vehicles, then trees, signs and poles (step 1, houses and rooms, is there for native Rust); then loading and memory of large maps | `look/rust` |
 | The map and routes; then things that break; then weapons | `look/rust-people` |
-| What stands about a place: walls by class of building, upkeep; then undergrowth, shrubs, crops, litter; then rocks, retaining walls, guard rails, masts, more road signs | `look/rust-places` |
+| What stands about a place: surveyed street trees; then rocks, retaining walls, guard rails, masts, more road signs | `look/rust-places` |
 | Ray traced renderer, off unless chosen: reflections, lamps, insides (`ray-tracing.md`) | `look/rust-rays` |
 
 ## Parts that can be given away
@@ -24,7 +24,7 @@ Each is nearly alone in its files.
 | | Size | Touches |
 |---|---|---|
 | The picture of a fist or a blow of one's own on foot | L | `engine/arms.rs`, `view/figures/` |
-| Undergrowth, tufts, shrubs at houses, crops, strays | L | new `view/under.rs`, `render/grove.rs`, `view/trees/species.rs` |
+| Low plants and litter in the ray tracer (`Piece.low`, `Piece.litter`): it draws neither | M | `rays/world.rs` |
 | Air traffic | L | new `engine/flights.rs`, new `view/flights.rs`, `render/things.rs` |
 | Real weather | M | new `engine/weather/real.rs`, `engine/weather/mod.rs`; needs a rule for asking outside services |
 | Stunts | L | new `engine/stunts.rs`, `engine/car.rs`, new `view/stunts.rs` |
@@ -35,12 +35,14 @@ Each is nearly alone in its files.
 | Feature | Web | State | Size | Touches |
 |---|---|---|---|---|
 | Keys and pad for car, foot, wheels, boats, aircraft | `game/move/gameinput.ts`, `session/gamesettings.ts` | There. The left trigger opens no map: the D-pad's down does. The page reads pads a browser has no mapping for (Chrome on a Mac) by the web game's own rules, `web/pads.ts`; tried with made-up pads, not yet with a real one | | |
-| D-pad left and right go through vehicles, unless a game has them | `main.ts`, `session/programmenu.ts` | There |  |  |
+| D-pad left and right go through vehicles, unless a game has them | `main.ts`, `session/programmenu.ts` | There, and other than the web: they stay among those on land, in the air, on the water or by one's own strength, and D-pad up or H goes to the next of these four |  | `engine/rides.rs`, `engine/vehicles.rs` |
+| Camera up and down turned over | | Rust only: one direction everywhere, mouse and pad each with a switch | | `engine/input.rs`, `view/menu.rs` |
 | Rebinding, "put every key back" | `ui/gamemenu.ts` | Same: every key and button, more than one of each, two that ask for the same are shown; the mouse's buttons stay as they are | | `view/menu/keys.rs`, `engine/input.rs` |
 | Rumble | `@apex/engine` Haptics | Partly: blows, landings, guns, blasts, bites, and grass under the wheels, with a strength in the menu; on Windows by XInput, on Linux, and in the page where the browser shakes a pad. Not on a Mac: the library for pads has no motors there, and the menu says so. Not tried on a real pad | S | `engine/feel.rs`, `app/pad.rs`, `web/pads.ts` |
 | Look round the car and back | `session/looksettle.ts`, `move/chaselook.ts` | There | | |
 | View widens with speed, trembles | `move/speedfeel.ts` | Partly: no trembling | S | `engine/camera.rs` |
 | Free camera, and the beacon over your car | `move/fly.ts`, `world/beacon.ts` | Partly: the free camera; no beacon | S | `engine/rides.rs` |
+| Views in the air | `modes/player.ts` | Other than the web, by the owner's wish: aeroplanes and helicopters have the view locked to them and the first person, and no third; what hovers or flaps, a person with wings and a saucer have all three. `camera.views` in a vehicle's file says otherwise, so a game can. The web does not read it | | `engine/modes/row.rs`, `engine/rides.rs` |
 | First person in the car | `game/vehicle/car.ts` | There: dash, pillars, edge of the roof, a wheel that turns, on the left at the height the web has. Not: hands, mirrors | | `engine/camera.rs`, `view/figures/` |
 | Search for an address | `move/search.ts` | Partly, on the whole map (`/`): streets, places, water and houses by name, out of the map's own files; the mark goes there, and one can be there at once. A house's number is found where a map has it, and the bake leaves it out so far. Of a large map only the squares round the player are read, and of the rest the greater roads. Not with a pad | M | `view/map/find.rs`, `view/map/card.rs` |
 
@@ -131,7 +133,7 @@ Each is nearly alone in its files.
 | Asphalt, wear, kerbs, gutters, walks, ramps, paint, stop bars | `visuals/pavement.ts`, `flags.ts`, `world/kerbs.ts`, `strip.ts` | There, and more of it: kerbs with a round nose, chips and tyre marks, silt in the gutter, oil, patches, ragged edges where there is no kerb. A larger road with pavements along it is a street with kerbs. In a built-up centre the ground is paved from the kerb to the houses, crossings at lights are painted, and there is a line to stop at. A car park is graded, so its lines go round with the ground, and its cracks set out, thin and end. Where two streets meet, their asphalt has a sealed joint; the bars of a crossing wear where wheels go. A drive goes up to the kerb and over the walk slab against slab, and earth and grass come up at the sides of both. No drains in the gutter | S | `view/street.rs`, `render/shaders/road_look.wgsl` |
 | Concrete: parapets, barriers, walls that hold a bank | `world/bridges/bridgemesh.ts` | There, and more than the web game has: seams of the form, holes of its ties, joints with dirt beside them, streaks below the edge, lime, rust, and on a barrier beside a lane tyre marks and scrapes. The ray tracer calls the same function | S | `render/shaders/cast_look.wgsl`. No texture and no pass of its own |
 | What cars are made of | `world/parkedcars.ts` | There, and more than the web game has: a clear coat, dust where the wheels throw it, glass one sees the seats through, lamps with a depth, number plates, brake dust on rims; a shoulder line, arches with a lip, bumpers with a joint, lamps that stand out of the skin and door handles from near by. Lamps are lit on what somebody drives, and dark on what is parked. The ray tracer calls the same function. Buses and trucks are made by rule from the blocks of their files (`view/figures/lorry.rs`): arches over the wheels, a cab that leans back, a grille, wipers, doors with handles, steps, a tank and beams under the floor, doors and lashings at the back, steel wheels, twins where they are wide, and a sign on a bus; panes in rubber with seats or a dashboard behind them, and sides of sheets with seams, rivets and streaks. Not: nobody sits in the bus | S | `render/shaders/car_look.wgsl`, `view/figures/models.rs`. No texture and no pass of its own |
-| Ends of streets: bulbs of a cul-de-sac | `world/scene.ts`, `kerbs.ts` | There, and the asphalt goes on between a street and a road that was baked short of its crossing. Left: kerbs are uneven where two roads meet at a sharp angle | S | `view/street.rs`, `engine/plan.rs` |
+| Ends of streets: bulbs of a cul-de-sac | `world/scene.ts`, `kerbs.ts` | There: a circle with a kerb all round where the map marks one, as large as the houses leave room for, with an island if it is a loop; the walk goes round it, drives meet it. Where the map only ends, a plain round end as wide as the street and not the bake's 9 m bulb: on 12 such places in the photographs about one had a bulb. The asphalt goes on between a street and a road that was baked short of its crossing. Left: kerbs are uneven where two roads meet at a sharp angle; grass comes through where a wide and a narrow road join on a slope; the bake says loop or circle only on maps baked since 29 December | S | `engine/ends.rs`, `view/street.rs`, `engine/plan.rs`; tests `a_street_that_ends_is_round`, `every_end_is_round` |
 | Car parks with bays and islands | `world/parking.ts`, `parkinglayout.ts` | There. Islands and wheel stops are not solid. A service road of another tone shows a patch where it runs in | S | `engine/lots.rs`, `view/lots.rs` |
 | Trails, tracks, railways | `world/trail.ts` | There | | |
 | Bridges, tunnels, streams | `world/bridges/`, `tunnels.ts`, `streambed.ts`, `streammesh.ts` | There | | |
@@ -150,7 +152,7 @@ Each is nearly alone in its files.
 | Street lamps, lamps of car parks | `world/roadside.ts`, `lotlamps.ts` | There | | |
 | Power lines | `world/power.ts` | There | | |
 | Radio masts | `world/masts.ts` | Missing | S | `view/pylon.rs` |
-| Litter, weeds at a wall's foot | `world/litter.ts`, `strays.ts` | Missing | M | see undergrowth |
+| Litter, weeds at the foot of walls, fences, rails and poles and round car parks | `world/litter.ts`, `strays.ts` | There. The menu's upkeep changes how much litter lies, at once; not how many weeds stand | | `view/litter.rs`, `view/under.rs` |
 | Assets the editor placed, fixtures | `world/placements.ts`, `game/world/fixtures.ts` | Missing | L | needs `.glb` |
 
 ## Houses
@@ -173,7 +175,7 @@ Each is nearly alone in its files.
 | Trees that were surveyed, pits in the paving | `world/streettrees.ts`, `treepits.ts` | Missing: from the canopy only | S | `view/trees/mod.rs`, `engine/stand.rs` |
 | When it is green there | `flora/greenness.ts` | There: a map's `greenness.json` moves the grass, the ground's tint and the days its trees come into leaf and drop it, each by how the place differs from the one they were drawn for. Not: the leaves on the ground | | `engine/green.rs`, `view/light/mod.rs`, `view/trees/`. Read once; no cost after |
 | Grass blades, fallen leaves | `flora/sward.ts`, `turf.ts` | There | | |
-| Tufts, undergrowth, shrubs at houses, crops | `flora/tufts.ts`, `undergrowth.ts`, `world/beds.ts`, `crops.ts` | Missing | L | see above |
+| Tufts, undergrowth, shrubs at houses, crops | `flora/tufts.ts`, `undergrowth.ts`, `world/beds.ts`, `crops.ts` | There. Corn and soy stand plant by plant and by the day of the year (sown, high, dry, stubble); wheat and hay are long grass; a pumpkin field is a soy field. Not yet: orchards, nurseries, asters, bramble | S | `view/under.rs`, `view/trees/small.rs` |
 
 ## Sky, light, weather, picture
 

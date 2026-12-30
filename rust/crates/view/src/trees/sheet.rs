@@ -265,6 +265,61 @@ async fn pinnate(p: &mut Painter, s: &Twig, rnd: &mut Rng) {
     p.line(&pts, 0.005, 0.002, 0.6, 0.6, true, 0.2);
 }
 
+/// A stalk of corn from the ground to its tassel, its leaves to the left and the right in turn; or the stubs that a harvest leaves.
+async fn corn(p: &mut Painter, s: &Twig, rnd: &mut Rng) {
+    let h = s.leaf;
+    if s.count == 0.0 {
+        for i in 0..5 {
+            let (x, lean, own) = ((i as f64 - 2.0) * s.card * 0.17 + (rnd.next() - 0.5) * 0.03, (rnd.next() - 0.5) * 0.7, rnd.next());
+            let to = h * (0.45 + 0.5 * rnd.next());
+            p.line(&[[x, 0.0], [x + lean * to, to]], 0.024, 0.02, 0.5 + 0.3 * rnd.next(), own, true, 0.1);
+            // a torn leaf that hangs from it
+            let (a, l, k) = (lean + if rnd.next() < 0.5 { -1.9 } else { 1.9 }, h * 0.7, rnd.next() - 0.5);
+            let pts = shoot(x + lean * to * 0.6, to * 0.6, a, l, k, rnd, 4);
+            p.line(&pts, 0.03, 0.004, 0.45 + 0.35 * rnd.next(), own, true, 0.3);
+        }
+        return
+    }
+    let bow = (rnd.next() - 0.5) * 0.12;
+    let stalk = shoot(0.0, 0.0, -bow / 2.0, h * 0.9, bow, rnd, 10);
+    p.line(&stalk, 0.034, 0.014, 0.5, 0.25, true, 0.1);
+    let n = (s.count * (0.5 + 0.5 * (h / 2.4).min(1.0))) as usize;
+    for i in 0..n {
+        breath().await;
+        let f = 0.08 + 0.84 * (i as f64 + 0.4 * rnd.next()) / n as f64;
+        let at = stalk[((f * 10.0) as usize).min(9)];
+        let sd = if i % 2 == 1 { 1.0 } else { -1.0 };
+        // up and out, over in an arch, and down
+        let len = h * (0.2 + 0.17 * (PI * (f * 0.9 + 0.1)).sin()) * (0.85 + 0.3 * rnd.next());
+        let (a, curl) = (sd * (0.42 + 0.25 * rnd.next()), sd * (1.5 + 0.9 * rnd.next()));
+        let pts = shoot(at[0], at[1], a, len, curl, rnd, 9);
+        // the lowest are dead first
+        let (own, shade) = (if f < 0.24 { 0.8 + 0.2 * rnd.next() } else { 0.1 + 0.45 * rnd.next() }, 0.55 + 0.35 * rnd.next());
+        let w = (0.036 * h).min(0.085);
+        p.line(&pts, w, w * 0.1, shade, own, true, 0.6);
+        p.line(&pts, 0.008, 0.003, (shade * 1.25).min(1.0), own, true, 0.3);
+    }
+    if h < 1.7 { return }
+    // two ears, and the tassel
+    for i in 0..2 { let at = stalk[4 + i]; let a = if i == 0 { 0.3 } else { -0.3 }; p.line(&[at, [at[0] + a * 0.22, at[1] + 0.21]], 0.055, 0.03, 0.7, 0.55, true, 0.1); p.line(&[[at[0] + a * 0.22, at[1] + 0.21], [at[0] + a * 0.32, at[1] + 0.27]], 0.02, 0.008, 0.4, 1.0, true, 0.1) }
+    for i in 0..9 { let a = (i as f64 - 4.0) * 0.13 + (rnd.next() - 0.5) * 0.1; let pts = shoot(stalk[10][0], stalk[10][1] - 0.04, a, h * (0.1 + 0.03 * rnd.next()), a * 0.8, rnd, 4); p.line(&pts, 0.012, 0.006, 0.75, 1.0, true, 0.2) }
+}
+
+/// Long blades from one root, the outer ones over in an arch, some of them dead, and a few that went to seed.
+async fn grass(p: &mut Painter, s: &Twig, rnd: &mut Rng) {
+    let n = s.count as usize;
+    for i in 0..n {
+        if i % 8 == 7 { breath().await }
+        let sd = if i % 2 == 1 { 1.0 } else { -1.0 };
+        let out = rnd.next();
+        let (a, len, curl) = (sd * out * 0.62, s.leaf * (0.45 + 0.55 * rnd.next()), sd * (0.25 + 1.3 * out * rnd.next()));
+        let pts = shoot((rnd.next() - 0.5) * 0.05, 0.0, a, len, curl, rnd, 8);
+        let own = if rnd.next() < 0.22 { 0.8 + 0.2 * rnd.next() } else { 0.55 * rnd.next() };
+        p.line(&pts, 0.0062, 0.0012, 0.42 + 0.5 * i as f64 / n as f64, own, true, 0.6);
+        if rnd.next() < 0.12 { let e = pts[8]; let d = pts[8][0] - pts[7][0]; p.line(&[e, [e[0] + d, e[1] + 0.05]], 0.011, 0.004, 0.8, 1.0, true, 0.4) }
+    }
+}
+
 fn coverage(a: &[u8], scale: f64) -> f64 { a.chunks_exact(4).filter(|p| p[3] as f64 * scale >= 128.0).count() as f64 / (a.len() / 4) as f64 }
 /// Smaller and smaller, each half of the last. An average lets thin leaves fade away and a crown go bald with distance,
 /// so at each size the cover is raised until as much of it shows as at the first (Castano, "Computing alpha mipmaps").
@@ -314,6 +369,8 @@ pub async fn leaves(t: &Twig) -> Sheet {
             TwigKind::Scales => for k in 0..3 { let (x, a, r) = ((rnd.next() - 0.5) * 0.04, (k as f64 - 1.0) * 0.42 + (rnd.next() - 0.5) * 0.2, rnd.next()); spray(&mut p, &mut rnd, x, 0.0, a, t.card * 0.86, 0.005, 0, r); breath().await },
             TwigKind::Fan => fan(&mut p, t, &mut rnd),
             TwigKind::Pinnate => pinnate(&mut p, t, &mut rnd).await,
+            TwigKind::Corn => corn(&mut p, t, &mut rnd).await,
+            TwigKind::Grass => grass(&mut p, t, &mut rnd).await,
         }
         breath().await;
     }

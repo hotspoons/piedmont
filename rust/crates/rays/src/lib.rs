@@ -105,6 +105,8 @@ impl Rays {
     pub fn with(mut self, memory: Option<u64>) -> Rays { self.has = memory; self.allow(); self }
     /// For a test, before anything is put: as on a card that finishes every structure so many pictures late, and does not say so to what is made of it.
     pub fn late(mut self, pictures: usize) -> Rays { self.world.arena.works = Works::late(pictures); self }
+    /// For a test: from so many places on what stays is put together on another thread.
+    pub fn beside(mut self, places: usize) -> Rays { self.world.many = places; self }
     fn allow(&mut self) { let much = self.knobs.borrow().get("memory"); match share(self.has, much, self.held) { Ok(most) => { self.world.most = most; self.poor = None } Err(e) => self.poor = Some(e) } }
     /// `g`: opened with what `able` asked for; `shapes`: all that can stand about, as the scene has it; `does`: its programs, if somebody made them ready (`prepare`), or each is made when it is first asked for
     pub fn new(g: &Gpu, shapes: &Shapes, knobs: Rc<RefCell<Knobs>>, does: Option<Programs>) -> Rays {
@@ -340,7 +342,7 @@ impl Rays {
     fn about(&self) -> String {
         let (k, [small, whole], [still, near]) = (self.knobs.borrow(), self.size, self.world.count);
         let waits = self.world.waits().map_or(String::new(), |w| format!("; {w}"));
-        format!("{} of {} dots wide, quality {}, {} paths of {} bounces, {still} places that stay (put together {} times, {:.0} ms the last time) and {near} that do not, {:.1} million triangles of the map and {:.1} of grass{waits}", small[0], whole[0], k.named().unwrap_or("of its own"), k.get("rays"), k.get("bounces"), self.world.times, self.world.took, self.world.triangles as f64 / 1e6, self.grass.triangles as f64 / 1e6)
+        format!("{} of {} dots wide, quality {}, {} paths of {} bounces, {still} places that stay (put together {} times, the last time {:.1} ms and {:.0} ms beside the pictures) and {near} that do not, {:.1} million triangles of the map and {:.1} of grass{waits}", small[0], whole[0], k.named().unwrap_or("of its own"), k.get("rays"), k.get("bounces"), self.world.times, self.world.took, self.world.beside, self.world.triangles as f64 / 1e6, self.grass.triangles as f64 / 1e6)
     }
 }
 

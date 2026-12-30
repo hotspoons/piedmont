@@ -14,6 +14,8 @@ pub struct Input {
     pub keys: BTreeMap<String, Vec<String>>, pub pads: BTreeMap<String, Vec<String>>,
     /// the mouse's drag since the last picture, pixels
     pub drag: [f64; 2],
+    /// up and down of the camera are the other way round: by the mouse, and by the pad's right stick. Not the stick that flies
+    pub invert: [bool; 2],
     /// how the player gets about: `car`, `foot`, `ground`, `boat`, `rotor`, `wing` or `flap`. Its own controls come before
     /// anything else on the same key: R is up in a helicopter and the way back to the road in a car
     pub scheme: String,
@@ -69,7 +71,7 @@ const REST: f64 = 0.2;
 type Table = &'static [(&'static str, &'static [&'static str])];
 const KEYS: Table = &[
     ("throttle", &["KeyW", "ArrowUp"]), ("brake", &["KeyS", "ArrowDown"]), ("steerLeft", &["KeyA", "ArrowLeft"]), ("steerRight", &["KeyD", "ArrowRight"]), ("handbrake", &["ShiftLeft"]),
-    ("drive", &["Tab"]), ("freefly", &["KeyV"]), ("lights", &["KeyL"]), ("map", &["KeyN"]), ("interface", &["KeyM"]), ("walk", &["KeyB"]), ("enter", &["KeyG"]), ("recover", &["KeyR"]), ("camera", &["KeyC"]), ("horn", &["KeyF"]), ("fire", &["ControlLeft"]), ("gun", &["Space"]), ("sprint", &["ShiftLeft"]), ("run", &[]), ("jump", &["Space"]),
+    ("drive", &["Tab"]), ("kind", &["KeyH"]), ("freefly", &["KeyV"]), ("lights", &["KeyL"]), ("map", &["KeyN"]), ("interface", &["KeyM"]), ("walk", &["KeyB"]), ("enter", &["KeyG"]), ("recover", &["KeyR"]), ("camera", &["KeyC"]), ("horn", &["KeyF"]), ("fire", &["ControlLeft"]), ("gun", &["Space"]), ("sprint", &["ShiftLeft"]), ("run", &[]), ("jump", &["Space"]),
     ("turnLeft", &["KeyQ"]), ("turnRight", &["KeyE"]), ("rise", &["KeyR"]), ("sink", &["KeyF"]), ("noseUp", &["ArrowDown"]), ("noseDown", &["ArrowUp"]), ("rollLeft", &["ArrowLeft"]), ("rollRight", &["ArrowRight"]),
     ("yawLeft", &["KeyQ"]), ("yawRight", &["KeyE"]), ("airFire", &["ControlLeft"]), ("airRocket", &["KeyX"]), ("strike", &["KeyJ", "Mouse0"]), ("heavy", &["KeyK", "Mouse1"]), ("guard", &["KeyI", "Mouse2"]), ("dodge", &["KeyX"]), ("bite", &["KeyJ", "Mouse0"]), ("poop", &["KeyX"]),
     ("cast", &["KeyT"]), ("nextSpell", &["KeyZ"]), ("nextWeapon", &["KeyY"]), ("objPrev", &["KeyQ"]), ("objNext", &["KeyE"]), ("objList", &["KeyO"]),
@@ -107,7 +109,7 @@ fn table(t: Table) -> BTreeMap<String, Vec<String>> { t.iter().map(|(a, c)| (a.t
 impl Default for Input {
     fn default() -> Self {
         Input {
-            down: HashSet::new(), edges: HashSet::new(), now: HashSet::new(), pad: Pad::default(), was: Pad::default(), keys: table(KEYS), pads: table(PADS), drag: [0.0; 2], scheme: "car".into(), afoot: false, hands: false, fight: false, door: false, beast: false,
+            down: HashSet::new(), edges: HashSet::new(), now: HashSet::new(), pad: Pad::default(), was: Pad::default(), keys: table(KEYS), pads: table(PADS), drag: [0.0; 2], invert: [false; 2], scheme: "car".into(), afoot: false, hands: false, fight: false, door: false, beast: false,
             running: false, rested: 0.0, held: None, claimed: None, answer: None, game: [false; 6], again: None, menu: false, spent: HashSet::new(), map: false, patience: 0.5, bound: 0,
         }
     }
@@ -290,8 +292,10 @@ impl Input {
         if self.afoot && self.running { o.boost = true }
         o
     }
-    /// the right stick: to the right, and up
-    pub fn look(&self) -> [f64; 2] { if self.pad.connected { [shape(self.pad.axes[2]), -shape(self.pad.axes[3])] } else { [0.0; 2] } }
+    /// what the right stick asks the camera to turn: to the right, and up
+    pub fn look(&self) -> [f64; 2] { if self.pad.connected { let y = shape(self.pad.axes[3]); [shape(self.pad.axes[2]), if self.invert[1] { y } else { -y }] } else { [0.0; 2] } }
+    /// and what the mouse does, pixels: to the right, and up
+    pub fn dragged(&self) -> [f64; 2] { [self.drag[0], if self.invert[0] { self.drag[1] } else { -self.drag[1] }] }
 }
 
 #[cfg(test)]

@@ -5,7 +5,23 @@
 # Everything it fetches is kept in dir (default ~/.cache/piedmont-tools), and is looked at by its sum before it is used. Where
 # a container forgets its home, give it a place that lasts, and call this once after each start: then it takes a second.
 # Cargo hears of it in $CARGO_HOME/config.toml, not in the repository: without this script everything builds as well, slower.
+#   sh rust/tools/machine.sh tidy       only takes away old build output of this worktree, which cargo never does: a kind of build
+# that nobody made for $DAYS days (2), or that has grown over $ROOM GB (25). It is made again when it is wanted, mostly out of the
+# store. What is being built in at the moment is left alone. A call without a word does this as well.
 set -e
+tidy() {
+  T=$(cd "$(dirname "$0")/.." && pwd)/target
+  [ ! -L "$T" ] && [ -d "$T" ] || return 0
+  # (cargo holds this file of a profile while it builds there)
+  find "$T" -maxdepth 4 -name .cargo-lock | while read -r l; do
+    p=$(dirname "$l"); gb=$(($(du -sk "$p" | cut -f1) / 1048576)); why=
+    [ -n "$(find "$p" -type f -mmin "-$((${DAYS:-2} * 1440))" -print -quit)" ] || why="not built for ${DAYS:-2} days"
+    [ "$gb" -le "${ROOM:-25}" ] || why="$gb GB"
+    [ -n "$why" ] || continue
+    if flock -n "$l" rm -rf "$p"; then echo "took away $p: $why"; else echo "in use, stays: $p"; fi
+  done
+}
+if [ "$1" = tidy ]; then tidy; exit 0; fi
 D=${1:-$HOME/.cache/piedmont-tools}
 mkdir -p "$D/bin" "$D/store"
 D=$(cd "$D" && pwd)
@@ -50,4 +66,5 @@ rustc-wrapper = "$D/sccache/sccache"
 rustflags = ["-C", "link-arg=-B$D/mold/libexec/mold"]
 E
 fi
+tidy
 echo "ready: $("$D/mold/bin/mold" --version | cut -d' ' -f1,2), $("$D/sccache/sccache" --version), $("$D/nextest/cargo-nextest" nextest --version | head -1), $("$D/wasm-bindgen/wasm-bindgen" --version)"
