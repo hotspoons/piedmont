@@ -18,6 +18,7 @@ What goes into `water.json` (`fields`), beside `pts` whose fourth number is the 
   banks   a flat list, 2 x len(BANK_AT) whole DECIMETRES a station   rough   one digit a station
   under   [[first, last], ...] station numbers                       bed     rocky | gravel | sandy | muddy
   rock    the rock kit's type under it (cuts.ROCK_TYPES), where the geology is known
+  rocky   how much of the roughness was let count: 1 on rock, a quarter on sand and where the rock is not known
 
 All of it is relative to the water or to the station number, so no change of frame touches it, and a viewer that
 does not know it draws what it drew before.
@@ -247,6 +248,7 @@ def fields(c: dict, sand: float, rock: str | None) -> dict:
         "banks": np.clip(np.round(c["banks"].reshape(len(c["P"]), -1) * 10), 0, 600).astype(int).ravel().tolist(),
         "rough": "".join(map(str, c["rough"])),
         "bed": bed_of(c["rough"], c["slope"], sand),
+        "rocky": round(float(sand), 2),
     }
     if c["under"]:
         out["under"] = c["under"]
