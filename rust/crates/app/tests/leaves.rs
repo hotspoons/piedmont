@@ -96,7 +96,8 @@ fn another_season_is_another_for_everybody_who_looks() {
         gpu::finish(&gpu).unwrap();
         copy.rgb().unwrap()
     };
-    let [winter, summer, again] = [0, 2, 0].map(&mut seen);
+    // (the sky of a new scene takes a few pictures to come to rest, whatever the season: the first is not compared)
+    let [_, winter, summer, again] = [0, 0, 2, 0].map(&mut seen);
     let wide = size[0] as usize * 2;
     for n in 0..2 {
         let apart = |a: &[u8], b: &[u8]| a.chunks_exact(3).zip(b.chunks_exact(3)).enumerate().filter(|(i, (a, b))| (i % wide) / size[0] as usize == n && (0..3).any(|k| a[k].abs_diff(b[k]) > 16)).count() as f64 / f64::from(size[0] * size[1]);
