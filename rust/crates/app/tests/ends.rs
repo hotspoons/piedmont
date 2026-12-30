@@ -79,7 +79,13 @@ fn one_gets_on_and_off_every_deck() {
                         Some((far, _, _)) if far - 0.75 < LEAST => { (y, deep) = (y + 0.75 - far, 0.0) }
                         // (a gap that a wheel does not go down)
                         _ if deep < 0.3 => deep += STEP,
-                        hole => { say(match hole { Some((far, ..)) => format!("it goes down {:.1} m", far - 0.75), None => "there is no floor".into() }); break }
+                        hole => {
+                            // (what the map itself has there, each half metre from the end on)
+                            let site = w.site.as_ref().unwrap();
+                            let ground: Vec<String> = (0..14).filter_map(|i| at(s + way * f64::from(i) * 0.5)).map(|(p, u)| site.ground(p[0] - u[1] * o, p[1] + u[0] * o).map_or("-".into(), |g| format!("{:.1}", g - high(*s)))).collect();
+                            say(format!("{}; the ground from its end on: {}", match hole { Some((far, ..)) => format!("it goes down {:.1} m", far - 0.75), None => "there is no floor".into() }, ground.join(" ")));
+                            break
+                        }
                     }
                 }
             }
