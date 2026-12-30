@@ -27,18 +27,18 @@ struct Land { weight: u64, round: ([f32; 3], f32), ground: wgpu::Buffer, own: wg
 struct Lands { all: BTreeMap<(u32, u32, u32), Land>, shown: Vec<((u32, u32, u32), [bool; 4])>, idx: Option<(wgpu::Buffer, u32)> }
 piedmont_tune::knobs! {
     /// from how far off things are drawn
-    pub struct Far "far", "Distance" in "day" {
-        props: "Things by the road", "m", [50.0, 1500.0, 10.0], 420.0, "From further off none of them is drawn: signs, poles, benches, parked cars. Small ones go sooner." in "street";
-        trees: "Trees become pictures", "dots/m", [2.0, 40.0, 1.0], 8.0, "A tree smaller than this is a flat picture of itself. Less is more real trees, and more work.";
-        low: "Undergrowth and crops", "x", [0.0, 1.0, 0.05], 1.0, "Shrubs, ferns and weeds: thin out, and are only nearer by; they and what grows on fields are flat pictures sooner. Under a quarter fields get bare as well, and 0 is none.";
-        close: "Fine detail of streets", "x", [0.5, 1.0, 0.05], 1.0, "Cracks, patches, stones and what grows over an edge go this much nearer to the eye. Less is less work." in "street";
-        lamps: "Lamps give light", "m", [70.0, 250.0, 5.0], 235.0, "From further off only the lamp itself is seen, and not what it lights." in "night";
+    pub struct Far "far", "Draw distance" in "day" {
+        props: "Roadside object distance", "m", [50.0, 1500.0, 10.0], 420.0, "How far away signs, poles, benches and parked cars are drawn. Small ones disappear sooner." in "street";
+        trees: "Flat tree size", "px/m", [2.0, 40.0, 1.0], 8.0, "Trees that look smaller than this turn flat. Lower keeps more full trees and costs more.";
+        low: "Undergrowth and crops", "x", [0.0, 1.0, 0.05], 1.0, "Shrubs, ferns, weeds and crops: lower is thinner, nearer and faster. Below 0.25 fields become bare too. 0: none.";
+        close: "Street detail distance", "x", [0.5, 1.0, 0.05], 1.0, "How far away cracks, patches, stones and weeds are drawn. Lower is faster." in "street";
+        lamps: "Street light distance", "m", [70.0, 250.0, 5.0], 235.0, "Farther lamps still glow but light nothing around them." in "night";
     }
 }
 piedmont_tune::knobs! {
     /// how well places are kept
     pub struct Worn "worn", "Upkeep" in "street" {
-        shows: "Neglect shows", "x", [0.6, 2.5, 0.1], 1.1, "How much faster what is worse kept than most gets dirty. What is kept as most places are, or better, stays as it is.";
+        shows: "Dirt and wear", "x", [0.6, 2.5, 0.1], 1.1, "How much faster badly kept places get dirty. Well-kept places are not affected.";
     }
 }
 pub struct Scene {
@@ -82,7 +82,7 @@ impl Scene {
         let (many, letters) = (d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("names"), entries: &[entry(0, wgpu::ShaderStages::FRAGMENT, picture()), entry(1, wgpu::ShaderStages::FRAGMENT, picture())] }), levels(d, &g.queue, "names", &stuff.letters, wgpu::TextureFormat::R8Unorm, [0; 4]));
         let logos = levels(d, &g.queue, "logos", &[], wgpu::TextureFormat::Rgba8UnormSrgb, [0; 4]);
         let none = named(d, &many, &letters, &logos);
-        let (corner, house, row, rect) = (attrs![0 => Float32x3, 1 => Snorm16x4, 2 => Float32x2], attrs![0 => Float32x3, 1 => Snorm16x4, 2 => Unorm8x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x2], attrs![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4], attrs![0 => Float32x4, 1 => Float32x4, 2 => Float32x4]);
+        let (corner, house, row, rect) = (attrs![0 => Float32x3, 1 => Snorm16x4, 2 => Float32x2], attrs![0 => Float32x3, 1 => Snorm16x4, 2 => Unorm8x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x2], attrs![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4], attrs![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4]);
         let sheet = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("letters"), entries: &[entry(0, wgpu::ShaderStages::FRAGMENT, picture())] });
         let way = attrs![0 => Float32x3, 1 => Snorm16x4, 2 => Float32x4, 3 => Float32x4, 4 => Uint8x4];
         let of = |array_stride, step_mode, attributes| [Some(Buffer { array_stride, step_mode, attributes })];
@@ -113,7 +113,7 @@ impl Scene {
             stuff: kit.pipeline(d, "block.wgsl", How { flags: &["ROOM"], buffers: &of(80, Instance, &row), ..Default::default() }),
             wire: kit.pipeline(d, "wire.wgsl", How { buffers: &of(24, Instance, &attrs![0 => Float32x3, 1 => Float32x3]), behind: true, blend: true, ..Default::default() }),
             sky: kit.pipeline(d, "sky.wgsl", How { behind: true, ..Default::default() }),
-            flat: kit.pipeline(d, "rect.wgsl", How { own: Some(&sheet), buffers: &of(48, Instance, &rect), flat: Some(format), blend: true, ..Default::default() }),
+            flat: kit.pipeline(d, "rect.wgsl", How { own: Some(&sheet), buffers: &of(64, Instance, &rect), flat: Some(format), blend: true, ..Default::default() }),
             lights: Lights::new(g, &kit), puffs: Puffs::new(g, &kit), stars: Stars::new(g, &kit, &stuff.stars), bolt: Bolt::new(g, &kit), veils: Veils::new(g, &kit), things: Things::new(g, &kit, &shade, &stuff.shapes), post: Post::new(d, &kit, format), kit, shade, own, names: (many, letters, none, 0, logos), pieces: BTreeMap::new(), inners: BTreeMap::new(), lands: Lands::default(), blocks: Room::default(), rects: Room::default(), letters: (sheet, None, 0), grove: None, meadow, clouds, falling, water, bands: None, stamp: 0, houses: true, trees: true, grass: true, tracer: None, refused: None, target: None, chart: Chart::new(g, format), gone: HashSet::new(), loose: HashMap::new(), fallen: vec![], timer: Timer::new(d, &g.queue), fixed: crate::shade::WEIGHT + [&stuff.stone, &stuff.wear, &stuff.litter, &stuff.sward, &stuff.letters].iter().map(|l| weight(l)).sum::<u64>(), triangles: 0, draws: 0,
         }
     }
@@ -585,5 +585,5 @@ mod tests {
         assert!(sees(&[[[-1.0, -2.0, -4.0], [3.0, -2.0, 4.0], [3.0, 4.0, 4.0], [-1.0, 4.0, -4.0]]], [500.0, 0.0, 100.0]));
     }
     #[test]
-    fn a_corner_is_as_long_as_its_pipeline_says() { assert_eq!((core::mem::size_of::<Corner>(), core::mem::size_of::<House>(), core::mem::size_of::<Block>(), core::mem::size_of::<Rect>(), core::mem::size_of::<Way>(), core::mem::size_of::<Wave>(), core::mem::size_of::<Point>(), core::mem::size_of::<Tree>(), core::mem::size_of::<Puff>()), (28, 64, 80, 48, 56, 36, 24, 28, 64)) }
+    fn a_corner_is_as_long_as_its_pipeline_says() { assert_eq!((core::mem::size_of::<Corner>(), core::mem::size_of::<House>(), core::mem::size_of::<Block>(), core::mem::size_of::<Rect>(), core::mem::size_of::<Way>(), core::mem::size_of::<Wave>(), core::mem::size_of::<Point>(), core::mem::size_of::<Tree>(), core::mem::size_of::<Puff>()), (28, 64, 80, 64, 56, 36, 24, 28, 64)) }
 }

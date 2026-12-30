@@ -28,10 +28,10 @@ impl Gears {
 }
 piedmont_tune::knobs! {
     /// how the gears of the player's car are changed, as far as one hears it
-    pub struct Changes "engine", "Engine's sound" in "heard" {
-        up: "Changes up", "x", [0.4, 1.15, 0.01], 1.0, "At what engine speed, against the car's own.";
-        down: "Changes down", "x", [0.3, 1.0, 0.01], 1.0, "At what engine speed, against the car's own.";
-        time: "A change takes", "x", [0.2, 6.0, 0.1], 1.0, "Against the car's own fifth of a second.";
+    pub struct Changes "engine", "Engine sound" in "heard" {
+        up: "Upshift point", "x", [0.4, 1.15, 0.01], 1.0, "Engine speed for shifting up, relative to the car's own.";
+        down: "Downshift point", "x", [0.3, 1.0, 0.01], 1.0, "Engine speed for shifting down, relative to the car's own.";
+        time: "Shift time", "x", [0.2, 6.0, 0.1], 1.0, "Relative to the usual fifth of a second.";
     }
 }
 /// the engine speed a road speed asks for, with the gap of a gear being changed

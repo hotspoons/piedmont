@@ -15,7 +15,7 @@ const DEEP: usize = 8;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Group { Land, Air, Water, /** on one's own feet, or by one's own strength on wheels */ Own }
 impl Group {
-    pub fn name(self) -> &'static str { match self { Group::Land => "On land", Group::Air => "In the air", Group::Water => "On the water", Group::Own => "By one's own strength" } }
+    pub fn name(self) -> &'static str { match self { Group::Land => "Land", Group::Air => "Air", Group::Water => "Water", Group::Own => "On foot and pedal" } }
 }
 /// m/s: whatever has wheels, no engine to be heard and does not get faster than this is worked by whoever is on it
 const LEGS: f64 = 16.0;
