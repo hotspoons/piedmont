@@ -10,3 +10,12 @@ slow-timeout = { period = "30s", terminate-after = 8 }
 filter = "binary(tuning) and not test(/_|^(driving|flying|weather|people)$/)"
 slow-timeout = { period = "120s", terminate-after = 5 }
 threads-required = "num-test-threads"
+# the tests on baked maps (rust/tools/test-maps.sh): some drive for half an hour of the game, and those that draw want many processors
+[profile.maps]
+fail-fast = false
+status-level = "fail"
+final-status-level = "slow"
+slow-timeout = { period = "120s", terminate-after = 10 }
+[profile.maps.junit]
+path = "junit.xml"
+store-success-output = true

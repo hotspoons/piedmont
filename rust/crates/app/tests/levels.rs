@@ -177,6 +177,15 @@ fn home(g: &mut Game, map: &str) {
         if least.1 > if ahead < 15.0 { 240.0 } else { 60.0 } {
             println!("  stands at {:.0} {:.0}, {:.0} m left, {ahead:.0} m behind somebody, steers {by:.2}", p[0], -p[2], way.left());
             for c in g.world.traffic.as_ref().unwrap().t.d.cars.iter().filter(|c| !c.out && (c.x - p[0]).hypot(c.y + p[2]) < 25.0) { println!("    a car at {:.1} {:.1}, yaw {:.2}, {:.1} m/s", c.x, c.y, c.yaw, c.v) }
+            // what it touches: a wall or a post on the road is a fault of the map or the engine, and nobody gets past it
+            let (y, w) = (&g.world.physics, &g.world);
+            for c in y.bodies[w.car.as_ref().unwrap().body].colliders() { for pair in y.narrow.contact_pairs_with(*c).filter(|p| p.has_any_active_contact()) {
+                let o = if pair.collider1 == *c { pair.collider2 } else { pair.collider1 };
+                let o = &y.colliders[o];
+                let b = o.compute_aabb();
+                println!("    touches layers {:b}, a {:?} from {:?} to {:?}", o.collision_groups().memberships.bits(), o.shape().shape_type(), b.mins, b.maxs)
+            } }
+            println!("    I am at {p:?}, facing {f:?}, the ground at {:?}, 4 m ahead {:?}, up {:?}", w.ground(p[0], p[2]), w.ground(p[0] + f[0] * 4.0, p[2] + f[1] * 4.0), piedmont::engine::car::turn(w.car_pose().1, [0.0, 1.0, 0.0]));
             let spot = |s: f64| { let k = way.route.s.partition_point(|x| *x < s).clamp(1, line.len() - 1); let (a, b) = (line[k - 1], line[k]); let l = (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-6); let (u, t) = ([(b[0] - a[0]) / l, (b[1] - a[1]) / l], ((s - way.route.s[k - 1]) / l).clamp(0.0, 1.0)); ([a[0] + (b[0] - a[0]) * t + u[1] * 1.8, a[1] + (b[1] - a[1]) * t - u[0] * 1.8], u) };
             let free = |q: [f64; 2]| g.world.traffic.as_ref().unwrap().t.d.cars.iter().all(|c| c.out || (c.x - q[0]).hypot(c.y - q[1]) > 9.0);
             let (q, u) = (1..40).map(|n| spot(way.along + 10.0 * f64::from(n))).find(|q| free(q.0)).unwrap_or_else(|| spot(way.along + 10.0));
