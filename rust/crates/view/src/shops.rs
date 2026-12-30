@@ -2,8 +2,9 @@
 //! the ground falls away under the low end the walk stays level and ends in a low wall. Many of them have a shingled roof
 //! along the front with gables in it, siding over a white band with shallow arches, brick piers, and a covered walk with
 //! the glass set back behind it. In the web game's frame: x east, y NORTH, z up. All that varies comes from where it stands.
-use crate::{building::*, drives::{floor, Garage, Town}, house::{Build, Detail}};
+use crate::{building::*, house::{Build, Detail}, makers::turned};
 use piedmont_core::Long;
+use piedmont_make::Near;
 use piedmont_engine::plan::{area as signed, Building};
 
 /// A footprint by its front: `u` runs along it, left to right as read from the street, `n` out of it; how long it is and how deep.
@@ -74,14 +75,14 @@ pub struct Village { pub f: Front, pub walk: f64, pub soffit: f64, pub eave: f64
 pub enum Row { Village(Box<Village>), Plain(Stand), Town(Stand) }
 
 /// Is a building a row of shops, and which kind? None: it is not one, or its hill is too much for one.
-pub fn row(b: &Building, i: usize, town: &Town, ground: Ground) -> Option<Row> {
+pub fn row(b: &Building, near: &Near, ground: Ground) -> Option<Row> {
     let (rect, height) = (b.rect?, b.height.max(2.4));
     if !(380.0..6000.0).contains(&b.area) || height >= 9.5 || b.ring.len() < 3 { return None }
     let ring = ccw(&b.ring.iter().map(|p| [p[0], -p[1]]).collect::<Vec<_>>());
     let seed = hash2(ring[0][0], ring[0][1]);
     if style_of(b, seed) != RETAIL { return None }
-    let f = Front::of(&ring, rect[2], town.lane([b.mid[0], -b.mid[1]], 200.0));
-    if f.l < 26.0 || !(9.0..=40.0).contains(&f.d) || f.l / f.d < 1.6 || signed(&ring).abs() <= 0.72 * f.l * f.d || town.attached(i) { return None }
+    let f = Front::of(&ring, rect[2], near.lane.map(turned));
+    if f.l < 26.0 || !(9.0..=40.0).contains(&f.d) || f.l / f.d < 1.6 || signed(&ring).abs() <= 0.72 * f.l * f.d || near.attached { return None }
     let shingled = match (b.tag("roof:shape"), b.roof) {
         ("", _) if ["supermarket", "warehouse", "industrial"].iter().any(|w| b.tag("building").contains(w)) || ["supermarket", "doityourself", "furniture", "wholesale"].iter().any(|w| b.tag("shop").contains(w)) => false,
         ("", 0) => frac(seed * 17.31) < 0.62,
@@ -89,7 +90,7 @@ pub fn row(b: &Building, i: usize, town: &Town, ground: Ground) -> Option<Row> {
         (r, _) => r != "flat",
     };
     // (the web game has shingles there as well)
-    let dense = b.tag("roof:shape").is_empty() && town.plan.density(b.mid[0], b.mid[1]) >= TOWN;
+    let dense = b.tag("roof:shape").is_empty() && near.density >= TOWN;
     if let Some(v) = (shingled && !dense).then(|| village(&ring, f, height, ground, seed)).flatten() { return Some(Row::Village(Box::new(v))) }
     let ([hi, lo], s) = (f.ground(ground, &[0.6])?, footing(&ring, ground, height, false)?);
     if hi - lo > FALL { return None }
@@ -98,23 +99,20 @@ pub fn row(b: &Building, i: usize, town: &Town, ground: Ground) -> Option<Row> {
     Some(if dense { Row::Town(stand) } else { Row::Plain(stand) })
 }
 impl Build {
-    /// The plan's `i`th building as it stands in its town: a row of shops, or by itself. The same corners in the same order whoever asks.
-    pub fn stands(&mut self, b: &Building, i: usize, town: &Town, ground: Ground, detail: Detail) -> Option<Row> {
-        let row = row(b, i, town, ground);
+    /// A building as it stands in its town: a row of shops, or by itself. The same corners in the same order whoever asks.
+    pub fn stands(&mut self, b: &Building, near: &Near, ground: Ground, detail: Detail) -> Option<Row> {
+        let row = row(b, near, ground);
         let first = self.v.len();
         match &row {
-            Some(Row::Village(v)) => v.build(self, detail == Detail::Whole),
+            Some(Row::Village(v)) => v.build(self, detail != Detail::Far),
             Some(Row::Plain(s)) => self.raise(b, ground, None, None, detail, Some(s.clone())),
             Some(Row::Town(s)) => {
                 self.raise(b, ground, None, None, detail, Some(s.clone()));
-                if detail == Detail::Whole { self.cornice(b, s) }
+                if detail != Detail::Far { self.cornice(b, s) }
             }
-            None => {
-                let (street, garage) = if detail == Detail::Whole { let h = town.house(i); (h.street, h.garage.map(|g| Garage { z: floor(&b.ring.iter().map(|p| [p[0], -p[1]]).collect::<Vec<_>>(), &g, ground), ..g })) } else { (None, None) };
-                self.building(b, ground, street, garage, detail)
-            }
+            None => self.building(b, ground, near.street.map(turned), near.garage, detail),
         }
-        self.kept(first, b, town);
+        self.kept(first, near.kept);
         row
     }
     /// A cornice round the top of a street's row, and a thinner moulding under it where the wall is high enough to have room for that over the names.
@@ -124,8 +122,8 @@ impl Build {
         if s.height > 5.2 { self.band(&ring, 0.42, [top - 0.75, top - 0.05], stone); self.band(&ring, 0.14, [top - 1.05, top - 0.92], stone) } else { self.band(&ring, 0.3, [top - 0.3, top + 0.12], stone) }
     }
     /// says of all corners from `first` on how well the building they are of is kept: in the tint's fourth number, where 255 is that nobody said
-    pub fn kept(&mut self, first: usize, b: &Building, town: &Town) {
-        let k = (town.kept.at(&town.plan, b.mid[0], b.mid[1]) * 254.0).round() as u8;
+    pub fn kept(&mut self, first: usize, kept: f64) {
+        let k = (kept * 254.0).round() as u8;
         for v in &mut self.v[first..] { v.tint[3] = k }
     }
 }
