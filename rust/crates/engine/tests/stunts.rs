@@ -22,6 +22,8 @@ struct Drive {
     /// J for each kg that neither the air nor the tires' rolling took: until the highest place, and in all
     lost_up: f64, lost: f64,
     high: f64, top: f64, end: f64, slowest: f64,
+    /// how high it rose again after its hardest landing, m
+    bounce: f64,
 }
 /// Fixtures on a great slab, one after the other from west to east; `coast`: nobody touches the pedals after the start.
 fn drive(vehicle: &str, fixtures: &[Value], fast: f64, off: f64, coast: bool) -> Drive {
@@ -51,6 +53,7 @@ fn drive(vehicle: &str, fixtures: &[Value], fast: f64, off: f64, coast: bool) ->
     w.car.as_ref().unwrap().shove(&mut w.physics, [fast, 0.0, 0.0], [0.0; 3]);
     w.physics.unheard.clear();
     let (mut d, mut next, mut air, mut roll) = (Drive { slowest: f64::MAX, high: f64::MIN, ..Drive::default() }, 0, 0.0, 0.0);
+    let (mut low, mut fell) = (f64::MAX, false);
     let (p, _) = w.car_pose();
     let from = fast * fast / 2.0 + 9.81 * p[1];
     let kg = w.car.as_ref().unwrap().spec.mass;
@@ -87,7 +90,11 @@ fn drive(vehicle: &str, fixtures: &[Value], fast: f64, off: f64, coast: bool) ->
             println!("    {vehicle} {:.2} s, {:.1} m along: {:.0} N s ({blow:.2} m/s) at {:.2} ahead {:.2} up {:.2} right of its middle (half {:.2} {:.2} {:.2}); on {:?}; {:.1} m/s, {:.2} m/s into the way, {} wheels", f64::from(i) / 60.0, way[next].at[0] - way[0].at[0], h.impulse, l[0], l[1], l[2], c.spec.half_length, c.spec.half_height, c.spec.half_width, [h.a, h.b].iter().filter(|x| **x != c.collider).map(|x| w.physics.colliders[*x].collision_groups().memberships.bits()).collect::<Vec<_>>(), s, -dot(u, n), c.state.grounded);
         }
         (d.lost, d.end) = (left, s);
-        if next + 2 >= way.len() && at[0] > way[way.len() - 1].at[0] + 25.0 { d.through = turn(w.car_pose().1, [0.0, 1.0, 0.0])[1] > 0.9 && c.state.grounded > 2; break }
+        // past the end of it: down, and up again?
+        let past = at[0] - way[way.len() - 1].at[0];
+        if past > 0.0 { fell |= c.state.grounded > 0; if fell { low = low.min(at[1]); d.bounce = d.bounce.max(at[1] - low) } }
+        if std::env::var("STUNT_TRACE").is_ok() && i % 3 == 0 { println!("      {:.2} s {past:7.1} past, {:.2} up, {s:.1} m/s, {} wheels, upright {:.2}, off {:.1}, energy {left:.0}", f64::from(i) / 60.0, at[1], c.state.grounded, turn(q, [0.0, 1.0, 0.0])[1], long(less([at[0], -at[2], at[1]], way[next].at))) }
+        if next + 2 >= way.len() && past > 60.0 { d.through = turn(w.car_pose().1, [0.0, 1.0, 0.0])[1] > 0.9 && c.state.grounded > 2; break }
         if s < 0.5 && i > 30 { break }
     }
     let w = &g.world;
@@ -124,7 +131,7 @@ fn table() {
         println!("{v}: {:.0} kg, {:.1} x {:.1} x {:.1}, wheelbase {:.1}; springs {} over {} m, power {:.1} to {:.0} m/s, drag {}, rolling {}, fan {}, downforce {}, body friction {:?}", s.mass, s.half_length * 2.0, s.half_width * 2.0, s.half_height * 2.0, s.wheelbase, p.suspension_stiffness, p.suspension_travel, p.power_per_kg, p.top_speed, p.drag_per_kg, p.rolling_per_kg, p.fan_per_kg, p.downforce_per_kg, p.chassis_friction);
         for (name, f, speeds) in courses().into_iter().filter(|c| only.is_empty() || only == c.0) { for &fast in &speeds { for (off, coast) in [(0.0, true), (0.0, false), (1.5, false)] {
             let d = drive(v, &f, fast, off, coast);
-            println!("  {name:9} {fast:2.0} m/s {} {off:.1} off: {} damage {:.2}, dents {:2} deep in {:2}, {:3} blows to {:.2} m/s; {:.1} m high at {:.1}, out at {:.1}, lost up {:.0} and in all {:.0} J/kg of {:.0}", if coast { "coasts" } else { "driven" }, if d.through { "through," } else { "NOT THROUGH," }, d.damage, d.dent, d.places, d.blows, d.hardest, d.high, d.top, d.end, d.lost_up, d.lost, fast * fast / 2.0);
+            println!("  {name:9} {fast:2.0} m/s {} {off:.1} off: {} damage {:.2}, dents {:2} deep in {:2}, {:3} blows to {:.2} m/s; {:.1} m high at {:.1}, up again {:.2}, out at {:.1}, lost up {:.0} and in all {:.0} J/kg of {:.0}", if coast { "coasts" } else { "driven" }, if d.through { "through," } else { "NOT THROUGH," }, d.damage, d.dent, d.places, d.blows, d.hardest, d.high, d.top, d.bounce, d.end, d.lost_up, d.lost, fast * fast / 2.0);
         } } }
     }
 }

@@ -60,6 +60,10 @@ pub struct Car {
     untouched: bool,
     input: Controls, controller: DynamicRayCastVehicleController,
 }
+/// How hard the rubber at the end of the springs is, 1/s: the square of it is m/s² for each m. It gives nothing back.
+pub const STOP: f64 = 60.0;
+/// m between the floor and the road under a wheel where the rubber begins: a hollow comes nearer to the floor between the wheels.
+const CLEAR: f64 = 0.11;
 /// front left, front right, rear left, rear right
 const DRIVEN: [&[usize]; 3] = [&[2, 3], &[0, 1], &[0, 1, 2, 3]];
 
@@ -147,6 +151,28 @@ impl Car {
         (c, w.raycast_info().is_in_contact)
     }
 
+    /// The springs give no more at the end of their way than just before it. In the foot of a loop and of a ramp a car weighs many
+    /// times its own weight, and the floor would lie on the road, which is a brake and a blow at every step. Rubber takes over there,
+    /// as it does in a car: it pushes at the wheel, out of the road, and only ever away from it.
+    fn stops(&self, b: &mut RigidBody, dt: f64) {
+        let hard = self.profile.bump_stop.unwrap_or(STOP);
+        if hard <= 0.0 { return }
+        let (s, p) = (&self.spec, &self.profile);
+        // how far a wheel's hub is under where it hangs when the floor is as near to the road as it may be, or the spring at its end
+        let least = (s.half_height + s.axle_y + CLEAR - s.wheel_radius).min(p.suspension_rest - sag(p)).max(p.suspension_rest - p.suspension_travel);
+        for w in self.controller.wheels() {
+            let r = w.raycast_info();
+            if !r.is_in_contact { continue }
+            let (at, n) = (of(r.contact_point_ws.into()), of(r.contact_normal_ws.into()));
+            let hub = of(r.hard_point_ws.into());
+            let deep = least - (hypot3(at[0] - hub[0], at[1] - hub[1], at[2] - hub[2]) - s.wheel_radius);
+            if deep <= 0.0 { continue }
+            let into = -dot(of(b.velocity_at_point(r.contact_point_ws)), n);
+            // (as much against the speed as takes all of it, and no more than one step can take)
+            let push = (hard * hard * deep + (2.0 * hard).min(1.0 / dt) * into).max(0.0) * s.mass / 4.0 * dt;
+            b.apply_impulse_at_point(to(n.map(|v| v * push)), r.contact_point_ws, true);
+        }
+    }
     /// one step of the car, before the world's own
     pub fn tick(&mut self, phys: &mut Physics, dt: f64, surface: Option<Surface>) {
         let (p, s, st, input) = (&self.profile, &self.spec, &mut self.state, self.input);
@@ -218,6 +244,8 @@ impl Car {
         let filter = QueryFilter { groups: Some(ground_query()), exclude_rigid_body: Some(self.body), ..Default::default() };
         let Physics { broad, narrow, bodies, colliders, .. } = phys;
         self.controller.update_vehicle(dt as f32, broad.as_query_pipeline_mut(narrow.query_dispatcher(), bodies, colliders, filter));
+        self.stops(&mut bodies[self.body], dt);
+        let (p, s, st) = (&self.profile, &self.spec, &mut self.state);
 
         let grounded = self.controller.wheels().iter().filter(|w| w.raycast_info().is_in_contact).count() as u32;
         let was = st.airborne;
@@ -227,7 +255,9 @@ impl Car {
         if st.airborne && !was && vf.abs() > 6.0 { st.event = Event::Launch }
         if !st.airborne && was {
             st.event = Event::Land;
-            if -lin[1] > p.landing_tolerance { st.event = Event::Crash; st.damage = 1f64.min(st.damage + 0.35) }
+            // (how fast into what it lands on: down a slope or the far side of a loop is no fall)
+            let into = self.controller.wheels().iter().filter(|w| w.raycast_info().is_in_contact).map(|w| -dot(lin, of(w.raycast_info().contact_normal_ws.into()))).fold(0.0, f64::max);
+            if into > p.landing_tolerance { st.event = Event::Crash; st.damage = 1f64.min(st.damage + 0.35) }
         }
 
         let b = &mut bodies[self.body];

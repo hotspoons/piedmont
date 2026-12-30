@@ -230,13 +230,13 @@ impl Drive { fn of(s: &str) -> Self { match s { "awd" => Drive::Awd, "fwd" => Dr
 macro_rules! profile { ($($field:ident $key:literal),* $(,)?) => {
     /// A handling profile's numbers; `physics/profiles.ts` says what each one does.
     #[derive(Clone, Debug, PartialEq)]
-    pub struct Profile { pub drive: Drive, pub chassis_friction: Option<f64>, pub drive_share: Option<f64>, pub traction_floor: Option<f64>, $(pub $field: f64),* }
+    pub struct Profile { pub drive: Drive, pub chassis_friction: Option<f64>, pub drive_share: Option<f64>, pub traction_floor: Option<f64>, /** how hard the rubber at the end of the springs is: `Car::stops` */ pub bump_stop: Option<f64>, $(pub $field: f64),* }
     impl Profile {
-        pub const KEYS: &'static [&'static str] = &["chassisFriction", "driveShare", "tractionFloor", $($key),*];
-        fn from(v: &Value) -> Self { Profile { drive: Drive::of(v["drive"].as_str().unwrap_or("")), chassis_friction: v["chassisFriction"].as_f64(), drive_share: v["driveShare"].as_f64(), traction_floor: v["tractionFloor"].as_f64(), $($field: v[$key].as_f64().unwrap_or(0.0)),* } }
-        pub fn get(&self, key: &str) -> Option<f64> { match key { "chassisFriction" => self.chassis_friction, "driveShare" => self.drive_share, "tractionFloor" => self.traction_floor, $($key => Some(self.$field),)* _ => None } }
+        pub const KEYS: &'static [&'static str] = &["chassisFriction", "driveShare", "tractionFloor", "bumpStop", $($key),*];
+        fn from(v: &Value) -> Self { Profile { drive: Drive::of(v["drive"].as_str().unwrap_or("")), chassis_friction: v["chassisFriction"].as_f64(), drive_share: v["driveShare"].as_f64(), traction_floor: v["tractionFloor"].as_f64(), bump_stop: v["bumpStop"].as_f64(), $($field: v[$key].as_f64().unwrap_or(0.0)),* } }
+        pub fn get(&self, key: &str) -> Option<f64> { match key { "chassisFriction" => self.chassis_friction, "driveShare" => self.drive_share, "tractionFloor" => self.traction_floor, "bumpStop" => self.bump_stop, $($key => Some(self.$field),)* _ => None } }
         /// false: there is no number of that name
-        pub fn set(&mut self, key: &str, v: f64) -> bool { match key { "chassisFriction" => self.chassis_friction = Some(v), "driveShare" => self.drive_share = Some(v), "tractionFloor" => self.traction_floor = Some(v), $($key => self.$field = v,)* _ => return false } true }
+        pub fn set(&mut self, key: &str, v: f64) -> bool { match key { "chassisFriction" => self.chassis_friction = Some(v), "driveShare" => self.drive_share = Some(v), "tractionFloor" => self.traction_floor = Some(v), "bumpStop" => self.bump_stop = Some(v), $($key => self.$field = v,)* _ => return false } true }
     }
 } }
 profile!(

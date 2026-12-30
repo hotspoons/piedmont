@@ -445,7 +445,12 @@ impl Car {
             let k = (sin.atan2(dot(u, up)) * gain - along * gain * 0.35) * mass * dt;
             b.apply_torque_impulse(to(n.map(|v| v * k)), true)
         }
-        b.apply_impulse(to(up.map(|v| -v * pull * strength * mass * dt)), true)
+        // (square to where it goes: what presses it on neither drives nor brakes it)
+        let v = b.linvel();
+        let v = [v.x, v.y, v.z].map(f64::from);
+        let on = up.map(|u| -u * pull * strength * mass * dt);
+        let along = if long(v) > 1.0 { dot(on, v) / dot(v, v) } else { 0.0 };
+        b.apply_impulse(to([0, 1, 2].map(|i| on[i] - v[i] * along)), true)
     }
 }
 impl World {
