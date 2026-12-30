@@ -77,10 +77,16 @@ impl Pen {
 const EM: f64 = 1.08;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind { Yours, Thing, Other, Goal, Own }
+pub enum Kind { Stunt, Yours, Thing, Other, Goal, Own }
 /// a thing worth finding; `held`: at the edge of the picture while it is outside of it
 #[derive(Clone, Debug, PartialEq)]
-pub struct Mark { pub at: [f64; 2], pub kind: Kind, pub label: String, pub held: bool }
+pub struct Mark { pub at: [f64; 2], pub kind: Kind, /** of a stunt */ pub icon: &'static str, pub label: String, pub held: bool }
+/// the ground a stunt's picture stands on
+pub const LILAC: u32 = 0xc3a6ff;
+/// What a piece of a stunt is on the map: its picture, and what the legend calls it. None: it is only road between two of them.
+pub fn stunt(piece: &str) -> Option<(&'static str, &'static str)> {
+    Some(match piece { "loop" => ("loop", "Loop"), "corkscrew" => ("corkscrew", "Corkscrew"), "jump" => ("jump", "Jump"), "ramp" | "rampDown" => ("ramp", "Ramp"), "hump" => ("hump", "Hump"), "bank2" | "bank6" => ("bank", "Banked curve"), "drawbridge" => ("drawbridge", "Drawbridge"), "tunnel1" | "tunnel" | "tunnel2" => ("tunnel", "Tunnel"), _ => return None })
+}
 /// where and which way the player goes
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Me { pub at: [f64; 2], pub yaw: f64 }
@@ -116,11 +122,14 @@ const EDGE: [u8; 4] = [20, 23, 26, 224];
 pub fn write(p: &mut Pen, l: &Lens, me: Option<Me>, marks: &[Mark], cells: &[(&[Name], &[Place])], line: Option<[[f64; 2]; 2]>, whole: bool) {
     let u = p.u;
     let mut room = Room::new(l, u);
-    for m in marks { let at = l.project(m.at[0], m.at[1]); if at.deep > 0.0 { room.claim(at.x, at.y - 8.0 * u, 26.0 * u, 30.0 * u, 0.0); } }
+    for m in marks.iter().filter(|m| m.kind != Kind::Stunt) { let at = l.project(m.at[0], m.at[1]); if at.deep > 0.0 { room.claim(at.x, at.y - 8.0 * u, 26.0 * u, 30.0 * u, 0.0); } }
+    // (where there is no room for all of them, as many as there is)
+    let side = u * if whole { 26.0 } else { 20.0 };
+    let shown: Vec<&Mark> = marks.iter().filter(|m| m.kind != Kind::Stunt || { let at = l.project(m.at[0], m.at[1]); at.deep > 0.0 && at.x > -side && at.y > -side && at.x < l.w + side && at.y < l.h + side && room.claim(at.x, at.y, side, side, 0.0) }).collect();
     if let Some(s) = line { dashes(p, l, s) }
     if whole { names(p, l, cells, &mut room) }
     places(p, l, cells, &mut room, whole);
-    let mut order: Vec<&Mark> = marks.iter().collect();
+    let mut order = shown;
     order.sort_by_key(|m| m.kind as u8);
     for m in order { mark(p, l, m, whole, me) }
     if let Some(m) = me { arrow(p, l, m, whole) }
@@ -194,7 +203,7 @@ fn places(p: &mut Pen, l: &Lens, cells: &[(&[Name], &[Place])], room: &mut Room,
 }
 fn mark(p: &mut Pen, l: &Lens, m: &Mark, whole: bool, me: Option<Me>) {
     let (u, at) = (p.u, l.project(m.at[0], m.at[1]));
-    let r = u * if m.kind == Kind::Other { 5.0 } else { 7.0 } * if whole { 1.25 } else { 1.0 };
+    let r = u * match m.kind { Kind::Other => 5.0, Kind::Stunt => 9.0, _ => 7.0 } * if whole { 1.25 } else { 1.0 };
     let edge = u * if whole { 26.0 } else { 13.0 };
     let (mut x, mut y, mut out) = (at.x, at.y, false);
     if at.deep <= 0.0 || x < edge || y < edge || x > l.w - edge || y > l.h - edge {
@@ -208,7 +217,7 @@ fn mark(p: &mut Pen, l: &Lens, m: &Mark, whole: bool, me: Option<Me>) {
             [x, y] = to_edge(l.w, l.h, edge, c, if at.deep > 0.0 { [at.x - c[0], at.y - c[1]] } else { [dx * s - dy * k, -(dx * k + dy * s)] });
         }
     }
-    let colour = match m.kind { Kind::Goal | Kind::Other => SAND, Kind::Own => ROSE, Kind::Thing => 0x7fd6a2, Kind::Yours => 0xffffff };
+    let colour = match m.kind { Kind::Goal | Kind::Other => SAND, Kind::Own => ROSE, Kind::Thing => 0x7fd6a2, Kind::Yours => 0xffffff, Kind::Stunt => LILAC };
     let ink = rgba(DARK, 1.0);
     match m.kind {
         // a pin that stands on the place itself
@@ -220,9 +229,9 @@ fn mark(p: &mut Pen, l: &Lens, m: &Mark, whole: bool, me: Option<Me>) {
             p.poly(&diamond(d), rgba(colour, 1.0));
             if m.kind == Kind::Other { p.poly(&diamond(d - 2.4 * u), ink) } else { p.disc(x, y, r * 0.3, ink) }
         }
-        _ => { p.disc(x, y, r + 1.2 * u, ink); p.disc(x, y, r, rgba(colour, 1.0)) }
+        _ => { p.disc(x, y, r + 1.2 * u, ink); p.disc(x, y, r, rgba(colour, 1.0)); if m.kind == Kind::Stunt { p.icon(m.icon, x, y, r * 1.45, ink, None) } }
     }
-    if whole && !out && !m.label.is_empty() { p.turned(&m.label, x + r + 8.0 * u, if m.kind == Kind::Own { y - 13.0 * u } else { y }, 12.5 * u, 0.0, Side::Left, rgba(colour, 1.0), Some((1.8 * u, rgba(DARK, 0.9)))) }
+    if whole && !out && !m.label.is_empty() && (m.kind != Kind::Stunt || l.scale / u > 0.5) { p.turned(&m.label, x + r + 8.0 * u, if m.kind == Kind::Own { y - 13.0 * u } else { y }, 12.5 * u, 0.0, Side::Left, rgba(colour, 1.0), Some((1.8 * u, rgba(DARK, 0.9)))) }
 }
 fn arrow(p: &mut Pen, l: &Lens, me: Me, whole: bool) {
     let q = l.project(me.at[0], me.at[1]);
@@ -250,6 +259,25 @@ fn north(p: &mut Pen, l: &Lens) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn every_kind_of_stunt_has_its_picture() {
+        let mut seen = std::collections::BTreeSet::new();
+        for (p, ..) in piedmont_engine::stunts::PIECES { match stunt(p) { Some((i, _)) => { assert!(shapes::icon(i).is_some(), "{p}"); seen.insert(i); } None => assert!(["start", "straight", "curve", "curve2", "cross", "split", "join"].contains(&p), "{p}") } }
+        assert_eq!(seen.len(), 8);
+    }
+    #[test]
+    fn stunts_are_marked_where_there_is_room() {
+        let l = Lens { x: 0.0, y: 0.0, yaw: std::f64::consts::FRAC_PI_2, pitch: 0.0, scale: 1.0, ax: 0.5, ay: 0.5, w: 800.0, h: 600.0 };
+        let m = |x: f64| Mark { at: [x, 0.0], kind: Kind::Stunt, icon: "loop", label: String::new(), held: false };
+        let n = |v: &[Mark], whole: bool| { let mut p = Pen { out: vec![], u: 1.0 }; write(&mut p, &l, None, v, &[], None, whole); p.out.len() };
+        for whole in [true, false] {
+            let (none, one) = (n(&[], whole), n(&[m(0.0)], whole));
+            assert!(one > none + 20);
+            assert_eq!(n(&[m(0.0), m(4.0)], whole), one);
+            assert_eq!(n(&[m(0.0), m(200.0)], whole) - none, 2 * (one - none));
+            assert_eq!(n(&[m(5000.0)], whole), none);
+        }
+    }
     #[test]
     fn names_leave_each_other_room() {
         let l = Lens { x: 0.0, y: 0.0, yaw: std::f64::consts::FRAC_PI_2, pitch: 0.0, scale: 1.0, ax: 0.5, ay: 0.5, w: 800.0, h: 600.0 };

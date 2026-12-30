@@ -10,9 +10,9 @@ use std::sync::OnceLock;
 const ICON: usize = 64;
 const LETTER: usize = 48;
 const WIDE: usize = 1024;
-const TOP: usize = 128;
+const TOP: usize = 192;
 const ACROSS: usize = WIDE / LETTER;
-pub const SIZE: [u32; 2] = [WIDE as u32, 640];
+pub const SIZE: [u32; 2] = [WIDE as u32, 704];
 /// dots of an icon's square, and of a letter's, from the edge of a shape to nothing at all
 const SOFT: f32 = 8.0;
 /// the part of an icon's square that its box of 512 is, and the same for a letter's box

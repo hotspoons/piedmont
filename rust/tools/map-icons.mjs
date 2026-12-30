@@ -1,9 +1,9 @@
-// node rust/tools/map-icons.mjs : the icons of the web game's map and of its menu (apps/game/src/ui/gameicons.ts; game-icons.net, CC BY 3.0) as
+// node rust/tools/map-icons.mjs : the icons of the web game's map, of its menu and of its ways to get about (apps/game/src/ui/gameicons.ts; game-icons.net, CC BY 3.0) as
 // outlines without curves, for crates/view/src/map/icons.txt and crates/view/src/style/icons.txt: a name, and then its rings, "x,y x,y;x,y ...", in a box of 512.
 import { readFileSync, writeFileSync } from 'node:fs'
 
 const at = (p) => new URL(p, import.meta.url), text = readFileSync(at('../../apps/game/src/ui/gameicons.ts'), 'utf8')
-const icons = (kind) => [...text.matchAll(/^ {2}'([pg]-[a-z]+)': '([^']+)'/gm)].map((m) => [m[1], m[2]]).filter((i) => i[0].startsWith(kind))
+const icons = (kind) => [...text.matchAll(/^ {2}'([pgm]-[a-z]+)': '([^']+)'/gm)].map((m) => [m[1], m[2]]).filter((i) => i[0].startsWith(kind))
 /** how far a chord may be from its curve, of 512 */
 const FINE = 1.2
 
@@ -52,8 +52,32 @@ function rings(d) {
   if (ring.length > 2) out.push(ring)
   return out
 }
+
+// The stunts on the map are drawn here, one for each kind. A stroke is made to an outline, and no two of a picture touch: where one goes under another there is a gap.
+const dots = (n, f) => Array.from({ length: n + 1 }, (_, i) => f(i / n))
+/** a line so wide, with a head at its end if it is an arrow */
+function stroke(p, wide, head = 0) {
+  const way = (i) => { const [a, b] = [p[Math.max(0, i - 1)], p[Math.min(p.length - 1, i + 1)]], l = Math.hypot(b[0] - a[0], b[1] - a[1]); return [(b[0] - a[0]) / l, (b[1] - a[1]) / l] }
+  const side = (s) => p.map(([x, y], i) => { const [u, v] = way(i); return [x - (v * wide * s) / 2, y + (u * wide * s) / 2] })
+  const [x, y] = p[p.length - 1], [u, v] = way(p.length - 1)
+  return [...side(1), ...(head ? [[x - v * head, y + u * head], [x + u * head * 1.3, y + v * head * 1.3], [x + v * head, y - u * head]] : []), ...side(-1).reverse()]
+}
+const round = (x, y, r, from, to) => dots(40, (t) => { const a = ((from + (to - from) * t) * Math.PI) / 180; return [x + r * Math.sin(a), y + r * Math.cos(a)] })
+const STUNTS = {
+  // round once, over the way out
+  loop: [stroke([[20, 420], [140, 420], ...round(256, 245, 175, 0, 296)], 62), [[432, 389], [492, 389], [492, 451], [330, 451], [392, 425]]],
+  corkscrew: [0, 1, 2].map((i) => stroke(dots(24, (t) => [50 + i * 135 + 142 * t, 256 + 165 * Math.cos(Math.PI * t)]), 58)),
+  jump: [[[20, 440], [20, 424], [110, 396], [196, 316], [196, 440]], [[316, 440], [316, 316], [402, 396], [492, 424], [492, 440]], stroke(dots(24, (t) => [150 + 190 * t, 236 - 130 * Math.sin(Math.PI * (0.12 + t * 0.7))]), 44, 56)],
+  ramp: [[[20, 440], [492, 236], [492, 440]], stroke([[84, 320], [330, 214]], 48, 62)],
+  hump: [[[20, 440], ...dots(40, (t) => [40 + 432 * t, 432 - 150 * Math.sin(Math.PI * t) ** 2]), [492, 440]], stroke(dots(40, (t) => [70 + 330 * t, 330 - 150 * Math.sin(Math.PI * (0.06 + t * 0.78)) ** 2]), 44, 54)],
+  bank: [stroke([...round(452, 452, 270, 270, 180), [478, 182]].map(([x, y]) => [x, y]), 130), stroke(round(452, 452, 385, 270, 180), 44)],
+  drawbridge: [stroke([[60, 372], [214, 176]], 60), stroke([[452, 372], [298, 176]], 60), stroke(dots(40, (t) => [24 + 464 * t, 446 + 16 * Math.sin(t * Math.PI * 6)]), 34)],
+  tunnel: [stroke([[78, 452], [78, 256], ...round(256, 256, 178, 270, 90), [434, 452]], 72), [[176, 452], [240, 270], [272, 270], [336, 452]]],
+}
 for (const [kind, to] of [['p-', 'map'], ['g-', 'style']]) {
-  const lines = icons(kind).map(([name, d]) => `${name.slice(2)} ${rings(d).map((r) => r.map((p) => p.map((v) => Math.round(v * 2) / 2).join(',')).filter((p, i, a) => p !== a[i - 1]).join(' ')).join(';')}`)
+  // (a way to get about keeps its whole name)
+  const made = kind === 'p-' ? [...icons(kind).map(([name, d]) => [name.slice(2), rings(d)]), ...Object.entries(STUNTS)] : [...icons(kind).map(([name, d]) => [name.slice(2), rings(d)]), ...icons('m-').map(([name, d]) => [name, rings(d)])]
+  const lines = made.map(([name, all]) => `${name} ${all.map((r) => r.map((p) => p.map((v) => Math.round(v * 2) / 2).join(',')).filter((p, i, a) => p !== a[i - 1]).join(' ')).join(';')}`)
   if (lines.some((l) => /NaN/.test(l))) throw new Error('an outline has a place that is no number')
   writeFileSync(at(`../crates/view/src/${to}/icons.txt`), `${lines.join('\n')}\n`)
   console.log(`${to}: ${lines.length} icons, ${(lines.join('\n').length / 1024).toFixed(0)} KB`)

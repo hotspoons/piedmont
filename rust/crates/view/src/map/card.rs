@@ -1,6 +1,6 @@
 //! What stands over the map: what there is to find, how it is moved, what its colours and pictures are, where one is
 //! going, and who made its data. All of it is drawn with the map's own triangles, and what can be pressed is given back.
-use super::{cells::{FILLS, LINES, RAIL, STREET, AVENUE, HIGHWAY, WATER, WAY}, ink::{rgba, Mark, Kind, Pen, Side, DARK, PALE, ROSE, SAND}, lens::Lens, Atlas, Hands, LONG};
+use super::{cells::{FILLS, LINES, RAIL, STREET, AVENUE, HIGHWAY, WATER, WAY}, ink::{rgba, stunt, Mark, Kind, Pen, Side, DARK, LILAC, PALE, ROSE, SAND}, lens::Lens, Atlas, Hands, LONG};
 use piedmont_engine::World;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -61,7 +61,7 @@ pub fn panels(p: &mut Pen, a: &Atlas, w: &World, marks: &[Mark]) -> Vec<Button> 
     let edge = Some((2.0 * u, rgba(0x1b1f22, 0.9)));
     if let Some(s) = &w.site { p.turned(&crate::menu::called(&s.name), e, e + 14.0 * u, 24.0 * u, 0.0, Side::Left, rgba(PALE, 1.0), edge) }
     let you = super::place(w).0;
-    let rows = std::iter::once(("You", you.at, None)).chain(marks.iter().filter(|m| !m.label.is_empty()).take(9).map(|m| (m.label.as_str(), m.at, Some(m.kind))));
+    let rows = std::iter::once(("You", you.at, None)).chain(marks.iter().filter(|m| !m.label.is_empty() && m.kind != Kind::Stunt).take(9).map(|m| (m.label.as_str(), m.at, Some(m.kind))));
     if !narrow { for (i, (s, at, kind)) in rows.enumerate() {
         let (x, y) = (e - 8.0 * u, e + 38.0 * u + i as f64 * 31.0 * u);
         let s: String = s.chars().take(34).collect();
@@ -106,16 +106,19 @@ pub fn panels(p: &mut Pen, a: &Atlas, w: &World, marks: &[Mark]) -> Vec<Button> 
         p.poly(&[to(-8.0, -1.0), to(8.0, -1.0), to(8.0, 1.0), to(-8.0, 1.0)], rgba(PALE, 1.0));
     }
 
-    // what is what
+    // what is what; of the stunts those there are
     if !narrow {
-        let (step, col, n) = (19.0 * u, 104.0 * u, ROADS.len() + 1 + KEY.len());
+        let mut kinds: Vec<(&str, &str)> = w.stunts().into_iter().flat_map(|s| &s.list).filter_map(|f| stunt(&f.piece)).collect();
+        kinds.sort_unstable();
+        kinds.dedup();
+        let (step, col, n) = (19.0 * u, 104.0 * u, ROADS.len() + 1 + KEY.len() + kinds.len());
         let (w_, h) = (2.0 * col + 24.0 * u, n.div_ceil(2) as f64 * step + 14.0 * u);
         let (x, y) = (wide - e - w_, high - e - h);
         p.board(x, y, w_, h);
         for i in 0..n {
             let (cx, cy) = (x + 14.0 * u + (i % 2) as f64 * col, y + 7.0 * u + ((i / 2) as f64 + 0.5) * step);
             let bar = |p: &mut Pen, h: f64, c: u32| p.rect(cx, cy - h * u / 2.0, 14.0 * u, h * u, rgba(c, 1.0));
-            let word = if let Some((s, k, h)) = ROADS.get(i) { bar(p, *h, LINES[*k as usize].0); s } else if i == ROADS.len() { bar(p, 9.0, FILLS[WATER as usize]); "Water" } else { let (pic, s) = KEY[i - ROADS.len() - 1]; p.icon(pic, cx + 7.0 * u, cy, 14.0 * u, rgba(0xc9d2cc, 1.0), None); s };
+            let word = if let Some((s, k, h)) = ROADS.get(i) { bar(p, *h, LINES[*k as usize].0); s } else if i == ROADS.len() { bar(p, 9.0, FILLS[WATER as usize]); "Water" } else if let Some((pic, s)) = i.checked_sub(ROADS.len() + 1 + KEY.len()).map(|i| kinds[i]) { p.disc(cx + 7.0 * u, cy, 8.0 * u, rgba(LILAC, 1.0)); p.icon(pic, cx + 7.0 * u, cy, 11.5 * u, rgba(DARK, 1.0), None); s } else { let (pic, s) = KEY[i - ROADS.len() - 1]; p.icon(pic, cx + 7.0 * u, cy, 14.0 * u, rgba(0xc9d2cc, 1.0), None); s };
             p.text(word, cx + 21.0 * u, cy, 11.5 * u, Side::Left, rgba(DIM, 1.0));
         }
     }

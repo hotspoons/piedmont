@@ -368,11 +368,15 @@ impl Atlas {
     }
     /// Everything that is on the map: where the game wants the player, what they left standing, what lies about.
     fn marks(&self, w: &World) -> Vec<Mark> {
-        let mut v: Vec<Mark> = w.board.marks.iter().map(|m| Mark { at: [m.at[0], -m.at[2]], kind: Kind::Thing, label: String::new(), held: false }).collect();
-        v.extend(w.left.iter().map(|l| Mark { at: [l.stood.at[0], -l.stood.at[2]], kind: Kind::Yours, label: l.name().into(), held: false }));
-        if let Some(s) = w.races().filter(|s| s.phase == Phase::Idle && !w.race_rests()) { v.extend(s.courses.iter().filter_map(|c| Some(Mark { at: c.entry?.at, kind: Kind::Thing, label: c.name.clone(), held: false }))) }
-        v.extend(w.goal().iter().map(|(at, what)| Mark { at: [at[0], -at[1]], kind: Kind::Goal, label: what.clone(), held: true }));
-        v.extend(self.goal.map(|at| Mark { at, kind: Kind::Own, label: self.found.as_ref().filter(|f| f.0 == at).map_or(String::new(), |f| f.1.clone()), held: true }));
+        let mut v: Vec<Mark> = w.board.marks.iter().map(|m| Mark { at: [m.at[0], -m.at[2]], kind: Kind::Thing, icon: "", label: String::new(), held: false }).collect();
+        v.extend(w.left.iter().map(|l| Mark { at: [l.stood.at[0], -l.stood.at[2]], kind: Kind::Yours, icon: "", label: l.name().into(), held: false }));
+        if let Some(s) = w.races().filter(|s| s.phase == Phase::Idle && !w.race_rests()) { v.extend(s.courses.iter().filter_map(|c| Some(Mark { at: c.entry?.at, kind: Kind::Thing, icon: "", label: c.name.clone(), held: false }))) }
+        v.extend(w.goal().iter().map(|(at, what)| Mark { at: [at[0], -at[1]], kind: Kind::Goal, icon: "", label: what.clone(), held: true }));
+        v.extend(self.goal.map(|at| Mark { at, kind: Kind::Own, icon: "", label: self.found.as_ref().filter(|f| f.0 == at).map_or(String::new(), |f| f.1.clone()), held: true }));
+        // (those the picture may reach: a large map has very many)
+        let l = &self.view;
+        let far = (l.w + l.h) * 3.0 / l.scale;
+        v.extend(w.stunts().into_iter().flat_map(|s| &s.list).filter(|f| (f.at[0] - l.x).hypot(f.at[1] - l.y) < far).filter_map(|f| Some(Mark { at: f.at, kind: Kind::Stunt, icon: ink::stunt(&f.piece)?.0, label: f.name.clone(), held: false })));
         v
     }
     /// can any of it be drawn, or will it never be?
@@ -503,6 +507,17 @@ mod tests {
         assert!(a.open && !a.find.open);
         a.key(&mut w, "Escape", false);
         assert!(!a.open);
+    }
+    #[test]
+    fn stunts_are_on_the_small_map_and_the_whole_one() {
+        let (mut a, mut w) = (Atlas::new(Box::new(Nobody)), world());
+        a.step(&mut w, SIZE, 0.0);
+        let f = |id: &str, piece: &str, x: f64| serde_json::json!({ "id": id, "name": id, "piece": piece, "at": [x, 40], "yaw_deg": 0 });
+        assert!(w.set_stunts(&serde_json::json!({ "fixtures": [f("a", "loop", 10.0), f("b", "straight", 90.0), f("c", "jump", 200.0)] })).is_empty());
+        let of = |a: &Atlas, w: &World| a.marks(w).into_iter().filter(|m| m.kind == Kind::Stunt).map(|m| (m.at, m.icon)).collect::<Vec<_>>();
+        assert_eq!(of(&a, &w), [([10.0, 40.0], "loop"), ([200.0, 40.0], "jump")]);
+        a.show(&mut w, true);
+        assert_eq!(of(&a, &w).len(), 2);
     }
     #[test]
     fn a_short_press_marks_and_the_same_again_takes_it_away() {

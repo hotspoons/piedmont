@@ -40,6 +40,7 @@ mod style;
 mod stuff;
 mod walls;
 mod water;
+mod ways;
 pub mod trees;
 pub use dress::{Dress, Made};
 pub use makers::built_in;
