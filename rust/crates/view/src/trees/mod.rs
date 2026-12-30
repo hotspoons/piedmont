@@ -419,6 +419,14 @@ mod seasons {
         assert!(all().filter(|s| s.evergreen).all(|s| ENDS.iter().all(|d| leaves_on(s, *d, [0.0; 2], false).0 == 1.0)));
     }
     #[test]
+    fn in_summer_a_tree_has_every_leaf_whatever_the_day() {
+        // (it was drawn on one day of July, always; now on the day it is)
+        for s in (0..SPECIES.len()).map(of) { for holds in [false, true] { for day in 160..245 {
+            assert_eq!(leaves_on(s, f64::from(day), [0.0; 2], holds), leaves_on(s, 200.0, [0.0; 2], false), "{} on day {day}", s.id);
+            assert_eq!(leaves_on(s, f64::from(day), [0.0; 2], holds).0, 1.0);
+        } } }
+    }
+    #[test]
     fn what_holds_its_leaves_in_winter_has_brown_ones() {
         for s in all().filter(|s| !s.evergreen) { for d in [331.0, 345.0, 20.0, 58.0, 89.0] { for c in leaves_on(s, d, [0.0; 2], true).1 { let [r, g, b] = rgb(c); assert!(r > g && g > b, "{} on day {d}: {c:06x}", s.id) } } }
     }

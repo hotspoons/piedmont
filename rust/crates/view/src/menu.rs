@@ -835,6 +835,29 @@ mod tests {
         assert!(!m.now.clock && date(&w) == (2027, 2, 28));
     }
     #[test]
+    fn a_season_that_is_chosen_is_asked_for_and_so_is_a_date_further_on() {
+        let (mut w, mut m) = (world(), Menu::new(Settings { season: 0, ..Settings::default() }, true));
+        w.date = by_the_sun(day_of(2027, 1, 20), 12.0, -76.7);
+        m.pad(&mut w, Pad::default(), 0.016);
+        assert!(m.asks.is_empty());
+        press(&mut m, &mut w, 9);
+        to(&mut m, &mut w, Row::Season);
+        for want in [1, 2, 3, 0] {
+            press(&mut m, &mut w, 15);
+            m.pad(&mut w, Pad::default(), 0.016);
+            assert_eq!((std::mem::take(&mut m.asks), m.now.season), (vec![Ask::Season], want));
+        }
+        press(&mut m, &mut w, 9);
+        assert!(!m.open);
+        // a day later all that grows is as it was; a week later it is made anew, once
+        w.date += 86_400_000.0; m.pad(&mut w, Pad::default(), 0.016);
+        assert!(m.asks.is_empty());
+        w.date += 6.0 * 86_400_000.0; m.pad(&mut w, Pad::default(), 0.016);
+        assert_eq!(std::mem::take(&mut m.asks), [Ask::Season]);
+        m.pad(&mut w, Pad::default(), 0.016);
+        assert!(m.asks.is_empty());
+    }
+    #[test]
     fn the_menus_reflections_are_under_the_panel() {
         let mut m = Menu::new(Settings { reflects: 0, ..Settings::default() }, true);
         let mut water = piedmont_render::Sees::default().wet;
