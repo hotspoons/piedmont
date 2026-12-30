@@ -294,23 +294,30 @@ impl Graph {
     }
 }
 
+/// m: by so much a part of the way that runs across counts as further off, and twice that where it runs against them
+const AGAINST: f64 = 5.0;
 /// where on a way somebody is, looking a little back and a good way on from where they were
 #[derive(Clone, Debug)]
-pub struct Follow { pub route: Route, /** metres along it, and off it */ pub along: f64, pub off: f64, i: usize }
+pub struct Follow { pub route: Route, /** metres along it, and off it */ pub along: f64, pub off: f64, i: usize, /** where they were a metre ago, and the way they have gone since */ from: Option<[f64; 2]>, goes: [f64; 2] }
 impl Follow {
-    pub fn new(route: Route) -> Self { Follow { route, along: 0.0, off: 0.0, i: 1 } }
+    pub fn new(route: Route) -> Self { Follow { route, along: 0.0, off: 0.0, i: 1, from: None, goes: [0.0; 2] } }
     pub fn go(&mut self, x: f64, y: f64) {
+        let [fx, fy] = *self.from.get_or_insert([x, y]);
+        let gone = (x - fx).hypot(y - fy);
+        if gone > 1.0 { (self.from, self.goes) = (Some([x, y]), [(x - fx) / gone, (y - fy) / gone]) }
         let (l, s) = (&self.route.line, &self.route.s);
-        let (mut best, mut at, was) = (f64::INFINITY, (self.i, self.along), self.along);
+        let (mut best, mut at, was) = ((f64::INFINITY, 0.0), (self.i, self.along), self.along);
         for i in self.i.saturating_sub(6).max(1)..l.len() {
             if s[i - 1] > was + 400.0 { break }
             let (a, d) = (l[i - 1], [l[i][0] - l[i - 1][0], l[i][1] - l[i - 1][1]]);
             let long = d[0] * d[0] + d[1] * d[1];
             let t = if long > 0.0 { (((x - a[0]) * d[0] + (y - a[1]) * d[1]) / long).clamp(0.0, 1.0) } else { 0.0 };
             let off = (a[0] + d[0] * t - x).hypot(a[1] + d[1] * t - y);
-            if off < best { best = off; at = (i, s[i - 1] + long.sqrt() * t) }
+            // (into a street without an end to it and out again the way lies on itself: they are on the part that runs as they go)
+            let more = off + AGAINST * (1.0 - (d[0] * self.goes[0] + d[1] * self.goes[1]) / long.sqrt().max(1e-9));
+            if more < best.0 { best = (more, off); at = (i, s[i - 1] + long.sqrt() * t) }
         }
-        ((self.i, self.along), self.off) = (at, best);
+        ((self.i, self.along), self.off) = (at, best.1);
     }
     /// metres by road and then across country
     pub fn left(&self) -> f64 { self.route.s.last().unwrap_or(&0.0) - self.along + if self.route.short > 40.0 { self.route.short } else { 0.0 } }

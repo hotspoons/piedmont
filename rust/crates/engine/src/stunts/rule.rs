@@ -7,6 +7,9 @@ use piedmont_core::Long;
 use serde_json::{json, Value};
 
 type P = [f64; 2];
+/// Which rule this is: one more whenever anything here, or `judge` beside it, takes other places than it did. A list that was
+/// made by another is not used.
+pub const VERSION: u32 = 1;
 /// `house`: m to the nearest one, `lot`: the same in a car park; `wide`: m from the middle of a road to its edge at least,
 /// where one lies on it, and `beside`: where one stands in the field next to it;
 /// `most`: on a square, of what lies on a road or in a car park and of loops, and `apart`: m from one to the next on the same
