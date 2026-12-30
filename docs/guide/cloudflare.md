@@ -124,6 +124,38 @@ once per data centre. Two optional dashboard switches, for a custom hostname:
 | Requests | 100,000 a day on the free Workers plan, counting every tile |
 | Bucket name | 3 to 63 characters: lower-case letters, digits and dashes |
 
+## The Rust game
+
+The Rust version's page goes online from the command line, from a commit:
+
+```bash
+export CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... PIEDMONT_HOST=play.example.com
+LOOK=1 sh rust/tools/online.sh <commit> data/sites/<map>   # everything but the sending; needs no token
+sh rust/tools/online.sh <commit> data/sites/<map>          # the same, and then it goes up
+sh rust/tools/online.sh --check                            # what is online, and the versions before it
+sh rust/tools/online.sh --back [version]                   # the version before, or that one, again
+```
+
+It builds that commit in a tree of its own, trims the maps to what the engine reads, tries the page in a
+browser, sends only the files Cloudflare does not have, and then reads some of what is live and compares
+it. If a step fails before the last one, nothing online has changed. If the last look fails, the new version
+is online and the message says how to go back.
+
+**Visits are free.** Cloudflare counts what a Worker's *script* answers: 100,000 requests a day on the free
+plan, for all Workers of the account together. What is answered from a Worker's *static files* is free and
+not counted. So the page and its maps are all static files, and the script is left with addresses that do not exist.
+
+**A map that is too big for that.** A version of a Worker may have 20,000 files on the free plan, of 25 MiB
+each. `PIEDMONT_R2=<map>` (several by comma, or `all`) puts a map's files into an R2 bucket instead. The
+script then answers for them, so each file counts the first time a player gets it; a first start asks for
+some 300. For a big map with many players it is better to give the bucket a
+[domain name of its own](https://developers.cloudflare.com/r2/buckets/public-buckets/#custom-domains) behind
+Cloudflare's cache, with no Worker in between. The tool does not set that up yet.
+
+**Going back** takes seconds, because Cloudflare keeps the last 100 versions with their files. It refuses to go back
+to a version whose bucket was deleted, so keep a bucket as long as you may want such a version.
+`PIEDMONT_PRUNE=1` deletes the bucket's files that the new version does not name, and versions before it lose them.
+
 ## Over the API
 
 ```
