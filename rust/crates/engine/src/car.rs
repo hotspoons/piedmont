@@ -72,8 +72,8 @@ struct Reach { long: f64, road: V, on: f64, crushed: bool, least: f64, rise: f64
 pub const STOP: f64 = 60.0;
 /// m between the floor and the road under a wheel where the rubber begins: a hollow comes nearer to the floor between the wheels.
 const CLEAR: f64 = 0.11;
-/// m/s into the road, a fall of six metres: who comes down harder has the floor on the road, and that is a blow
-const CRUSHED: f64 = 11.0;
+/// m/s into the road, a fall of seven metres: who comes down harder has the floor on the road, and that is a blow
+const CRUSHED: f64 = 12.0;
 /// s in which the rubber comes and goes when a wheel rolls from one kind of surface to the other
 const FADE: f64 = 0.1;
 /// m/s²: a spring that is pressed further than to the rubber when it comes on to such a surface is held there, and let up as gently as this
