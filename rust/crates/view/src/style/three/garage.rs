@@ -14,7 +14,7 @@ pub(super) fn skin(room: [f32; 3]) -> Skin {
     let (ink, soft) = (lit(room, 0.02), lit(room, 0.05));
     Skin {
         plain: EVEN, bold: FIRM, grow: 0.98, round: 5.0, lean: 8.0, over: WHITE, soft: PALE, board: lit(room, 0.03), edge: lit(room, 0.3), night: lit(room, 0.006), on_board: WHITE, heads: false,
-        rest: Paint { plate: NONE, stripe: NONE, name: WHITE, hint: PALE, says: PALE, value: WHITE, danger: Tone(0xffd0ca, 1.0), warn: Tone(0xffdfab, 1.0), well: lit(room, 0.012), line: lit(room, 0.16), track: lit(room, 0.2), fill: WHITE, knob: WHITE, picked: lit(room, 0.15), on_picked: WHITE, other: PALE, arrow: WHITE, cap: lit(room, 0.012), edge: lit(room, 0.3), key: WHITE, button: WHITE },
+        rest: Paint { plate: NONE, stripe: NONE, name: WHITE, hint: PALE, says: PALE, value: WHITE, danger: Tone(0xffd0ca, 1.0), warn: Tone(0xffdfab, 1.0), well: lit(room, 0.012), line: lit(room, 0.16), track: lit(room, 0.085), fill: WHITE, knob: WHITE, picked: lit(room, 0.15), on_picked: WHITE, other: PALE, arrow: WHITE, cap: lit(room, 0.012), edge: lit(room, 0.3), key: WHITE, button: WHITE },
         hand: Paint { plate: WHITE, stripe: NONE, name: ink, hint: soft, says: ink, value: soft, danger: Tone(0xa61c12, 1.0), warn: Tone(0x8a3d00, 1.0), well: Tone(0xe4e7ec, 1.0), line: Tone(0xbfc5ce, 1.0), track: Tone(0xb7bec8, 1.0), fill: soft, knob: ink, picked: ink, on_picked: WHITE, other: soft, arrow: ink, cap: ink, edge: ink, key: WHITE, button: WHITE },
     }
 }

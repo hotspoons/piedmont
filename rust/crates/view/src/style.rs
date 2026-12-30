@@ -42,6 +42,14 @@ pub(crate) struct Paint { plate: Tone, stripe: Tone, name: Tone, hint: Tone, say
 /// and how slanted what lies under that is; what is written over the rows and under them, a board over it all, the line round that, and what makes the rest dark. `heads`: the page's title is written over them
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Skin { plain: Hand, bold: Hand, grow: f32, rest: Paint, hand: Paint, round: f32, lean: f32, over: Tone, soft: Tone, board: Tone, edge: Tone, night: Tone, on_board: Tone, heads: bool }
+impl Paint {
+    /// the knob of a switch that is on: it is seen on what fills the switch, which may be as light or as dark as the knob is
+    fn lit(&self) -> Tone {
+        let much = |t: Tone| [(16, 0.2126), (8, 0.7152), (0, 0.0722)].iter().map(|(by, part)| ((t.0 >> by & 255) as f32 / 255.0).powf(2.2) * part).sum::<f32>() + 0.05;
+        let (a, b) = (much(self.fill), much(self.knob));
+        if a.max(b) / a.min(b) < 2.0 { self.well } else { self.knob }
+    }
+}
 const REST: Paint = Paint { plate: NONE, stripe: NONE, name: INK, hint: FAINT, says: SOFT, value: ACCENT, danger: DANGER, warn: WARN, well: WELL, line: LINE, track: TRACK, fill: ACCENT, knob: WHITE, picked: TRACK, on_picked: INK, other: FAINT, arrow: FAINT, cap: RAISED, edge: EDGE, key: SOFT, button: ACCENT };
 const USUAL: Skin = Skin { plain: Hand(0), bold: Hand(1), grow: 1.0, rest: REST, hand: Paint { plate: Tone(LIFT.0, 0.95), stripe: ACCENT, hint: SOFT, says: INK, picked: ACCENT, on_picked: ON_ACCENT, arrow: ACCENT, ..REST }, round: R2, lean: 0.0, over: INK, soft: SOFT, board: BOARD, edge: EDGE, night: NIGHT, on_board: ACCENT, heads: true };
 /// letters: units and caps, hints, what one reads, a page's title, the menu's own
@@ -256,13 +264,13 @@ impl<'a> Brush<'a> {
     fn switch(&mut self, x: f32, mid: f32, over: f32, p: &Paint) {
         self.fill([x, mid - 10.0, 36.0, 20.0], 10.0, p.track);
         self.fill([x, mid - 10.0, 36.0, 20.0], 10.0, p.fill.of(over));
-        self.knob(x + 10.0 + 16.0 * over, mid, p)
+        self.knob(x + 10.0 + 16.0 * over, mid, if over > 0.5 { p.lit() } else { p.knob })
     }
-    fn knob(&mut self, x: f32, mid: f32, p: &Paint) { self.shape([x - 10.0, mid - 9.0, 20.0, 20.0], Tone(0, 0.5), [10.0, 0.0, 5.0, 0.0]); self.fill([x - 7.0, mid - 7.0, 14.0, 14.0], 7.0, p.knob) }
+    fn knob(&mut self, x: f32, mid: f32, tone: Tone) { self.shape([x - 10.0, mid - 9.0, 20.0, 20.0], Tone(0, 0.5), [10.0, 0.0, 5.0, 0.0]); self.fill([x - 7.0, mid - 7.0, 14.0, 14.0], 7.0, tone) }
     fn slider(&mut self, x: f32, wide: f32, mid: f32, part: f32, p: &Paint) {
         self.fill([x, mid - 2.0, wide, 4.0], 2.0, p.track);
         self.fill([x, mid - 2.0, wide * part, 4.0], 2.0, p.fill);
-        self.knob(x + wide * part, mid, p)
+        self.knob(x + wide * part, mid, p.knob)
     }
     /// how far down the list is
     fn bar(&mut self, x: f32, top: f32, room: f32, far: f32, most: f32) {
@@ -592,7 +600,7 @@ pub(crate) fn sheet(b: &mut Brush, at: Box4, s: &Sheet) {
             }
             Kind::Switch(is) => {
                 b.fill([right - 28.0, mid - 8.0, 28.0, 16.0], 8.0, if *is { p.fill } else { p.track });
-                b.fill([if *is { right - 14.0 } else { right - 26.0 }, mid - 6.0, 12.0, 12.0], 6.0, p.knob);
+                b.fill([if *is { right - 14.0 } else { right - 26.0 }, mid - 6.0, 12.0, 12.0], 6.0, if *is { p.lit() } else { p.knob });
                 right - 28.0
             }
             Kind::Fold(open) => {
