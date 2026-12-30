@@ -95,6 +95,40 @@ fn and_it_still_meets_what_stands_in_its_way() {
     let at = g.world.arms.last.expect("it went through");
     assert!(g.world.arms.landed == 1 && (at[2] + 18.9).abs() < 0.1, "{at:?}");
 }
+/// All round a helicopter and near and far below it: what it fires at what one looks at goes off there, or it is not fired, and one is told.
+#[test]
+fn a_missile_goes_where_one_looks_or_stays_on_its_rail() {
+    let mut g = game("helicopter", 60.0);
+    let at = [0.0, 60.0, 0.0];
+    let hang = |g: &mut Game| { let r = g.world.rider.as_mut().unwrap(); r.moved = true; (r.state.at, r.state.yaw, r.state.roll, r.state.pitch, r.state.vel, r.state.speed, r.state.grounded) = (at, 0.0, 0.0, 0.0, [0.0; 3], 0.0, false) };
+    for _ in 0..10 { hang(&mut g); g.frame(F); }
+    let mut n = [0; 2];
+    // (the first: a car in the traffic of a real map, behind it to the right, which one from a test was to hit; it went off 73 m from there)
+    let round = (0..16).flat_map(|k| [30.0, 95.0, 220.0].map(|far| { let a = f64::from(k) * std::f64::consts::TAU / 16.0; [a.sin() * far, 0.1, -a.cos() * far] }));
+    for to in std::iter::once([43.0, 0.1, 83.0]).chain(round) {
+        let (fired, landed) = (g.world.arms.fired, g.world.arms.landed);
+        g.world.said.clear();
+        let c = &mut g.world.camera;
+        (c.taken, c.eye, c.at) = (true, [at[0], at[1] + 4.0, at[2] + 13.0], to);
+        let can = g.world.reaches(true, to);
+        g.world.input.press("KeyX");
+        for i in 0..600 {
+            hang(&mut g); g.frame(F);
+            if i % 60 == 0 { g.world.input.release("KeyX") }
+            // (pressed again and again it is said once, and once more after some seconds)
+            if !can && i < 240 && i % 60 == 59 { g.world.input.press("KeyX") }
+            if g.world.arms.landed > landed || !can && i > 380 { break }
+        }
+        assert_eq!((g.world.arms.fired - fired, g.world.said.len()), if can { (1, 0) } else { (0, 1) }, "at {to:?}");
+        if can { let l = g.world.arms.last.unwrap(); let off = (l[0] - to[0]).hypot(l[2] - to[2]); assert!(g.world.arms.landed > landed && off < 3.0, "at {to:?}: it went off {off:.1} m from there, {l:?}") }
+        n[usize::from(can)] += 1;
+        if to == [43.0, 0.1, 83.0] { assert!(!can) }
+        // ahead, and to both sides
+        if to[2] <= 0.0 { assert!(can, "{to:?}") }
+    }
+    println!("{} it can fire at, {} it cannot", n[1], n[0]);
+    assert!(n[0] > 5 && n[1] > 25, "{n:?}");
+}
 #[test]
 fn a_round_leaves_its_barrel() {
     let all = armed(false);
