@@ -575,8 +575,8 @@ impl Menu {
         let [w, h] = size.map(f64::from);
         Some(p.sitter(self.look.borrow().now, (h * 0.62).min(w * 0.9 * 9.0 / 16.0).max(16.0) as u32))
     }
-    /// nothing is seen behind it
-    pub(crate) fn covers(&self) -> bool { self.open && self.now.style == 2 && self.look.borrow().rests() }
+    /// nothing is seen behind it (of Atlas either: where its map is not there yet it is paper)
+    pub(crate) fn covers(&self) -> bool { self.open && matches!(self.now.style, 1 | 2) && self.look.borrow().rests() }
     fn at(&self, size: [u32; 2]) -> Option<[f64; 3]> {
         if self.now.style != 1 || !self.open { return None }
         let [x, y] = three::whereabouts(size.map(|v| v as f32), self.dense, self.keys.open || self.part != Part::Main, self.part == Part::Vehicles && !self.keys.open);

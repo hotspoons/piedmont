@@ -93,7 +93,7 @@ impl Page<'_, '_> {
     /// The vehicle by itself, as large as fits: it stands in the middle of `at` on its lower edge, on its own shadow. Until it is there its sign has its place.
     fn vehicle(&mut self, at: At, sign: Option<char>, tone: Tone) {
         let shown = self.shown;
-        if let Some(c) = sign.filter(|_| self.here < 1.0) { let side = at[3].min(at[2]) * 0.6; self.sign(at[0] + at[2] / 2.0, at[1] + at[3] - side * 0.6, c, side, tone.of(if shown.pose.is_some() { 1.0 - self.here } else { 1.0 })) }
+        if let Some(c) = sign.filter(|_| self.here < 1.0) { let side = at[3].min(at[2]) * 0.6; self.sign(at[0] + at[2] / 2.0, at[1] + at[3] - side * 0.42, c, side, tone.of(if shown.pose.is_some() { 1.0 - self.here } else { 1.0 })) }
         let Some(p) = &shown.pose else { return };
         let ([l, t, r, b], here, wide) = (p.bounds, self.here, WIDE as f32);
         let high = (at[2] / ((r - l) * wide)).min(at[3] / (b - t));
