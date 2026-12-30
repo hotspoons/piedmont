@@ -9,7 +9,12 @@ use std::{collections::BTreeMap, f64::consts::FRAC_PI_2};
 
 /// what the papers and the level say of places and of how busy it is
 #[derive(Default)]
-struct Places { points: Points, /** the vehicles that stand at points: which point, and its number; none: there is no room for it */ out: Vec<(String, Option<u32>)>, own: Vec<Zone>, /** how busy it is everywhere */ floor: f64, zones: Option<Zones>, /** the streets and the zones the cars were put on the roads for */ laid: Option<(u32, u32)>, finish: Option<Point>, hunt: Option<Hunt>, /** s until it is lost */ left: Option<f64>, /** the levels that come after it: won, and lost */ then: [Option<String>; 2], /** the one that is on its way, and in how many s */ next: Option<(String, f64)>, /** s since the list of the hunt was written */ old: f64, /** levels somebody brought, by their ids */ known: BTreeMap<String, Value>, /** s the last word is still to be read */ word: f64, /** how it was before the level that is played */ before: Option<Before>, /** the cars are to be as many as there were again */ back: bool, /** s each car has stood */ stood: Vec<f64> }
+struct Places { points: Points, /** the vehicles that stand at points: which point, and its number; none: there is no room for it */ out: Vec<(String, Option<u32>)>, own: Vec<Zone>, /** how busy it is everywhere */ floor: f64, zones: Option<Zones>, /** the streets and the zones the cars were put on the roads for */ laid: Option<(u32, u32)>, finish: Option<Point>, hunt: Option<Hunt>, /** s until it is lost */ left: Option<f64>, /** the levels that come after it: won, and lost */ then: [Option<String>; 2], /** the one that is on its way, and in how many s */ next: Option<(String, f64)>, /** s since the list of the hunt was written */ old: f64, /** levels somebody brought, by their ids */ known: BTreeMap<String, Value>, /** s the last word is still to be read */ word: f64, /** how it was before the level that is played */ before: Option<Before>, /** the cars are to be as many as there were again */ back: bool, /** s each car has stood */ stood: Vec<f64>, /** the level that begins once the map is known here */ wait: Option<Wait>, /** the level that was asked for is not played after all */ gone: bool }
+/// `came`: the squares that are missing and how often the ground has changed, `still`: s since either was another, `all`: s in all, `look`: s until it is looked at again
+struct Wait { id: String, came: (usize, u64), still: f64, all: f64, look: f64 }
+/// what became of a level that was asked for
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Begun { /** it is played */ Yes, /** the map round here is still being read: it begins by itself, or says why not */ Soon, /** it cannot be here, which has been said, and all is as it was */ No, /** there is none of that name, it may be a program's; the level there was has been left */ Unknown }
 /// what is put back when a level is left: what the map itself says, and the player's own hour, weather and light. `date`: ms, none once
 /// the player has turned the clock; `last`: what the clock was a picture ago; `rains`: the weather the level began with
 struct Before { points: Points, own: Vec<Zone>, floor: f64, date: Option<f64>, last: f64, weather: Choice, rains: Choice, looks: (crate::looks::Numbers, i32, f64) }
@@ -29,6 +34,11 @@ const TURN: f64 = 5.0;
 const WORD: f64 = 8.0;
 /// the levels that come with the engine, each made by rule on whatever map is open: id, title, and what people read of it
 pub const OURS: &[(&str, &str, &str)] = &[("evening", "Home through the rush hour", "Rain, an hour before dark, and everybody is on the road. Drive home."), ("errands", "A few errands", "Shops all over the place, in any order. Afterwards it is time to go home, and so it is for everybody else.")];
+/// s without anything new from the map, and s in all, after which a level is waited for no longer
+const STALLED: f64 = 45.0;
+const LONGEST: f64 = 180.0;
+const GETTING: &str = "Getting ready...";
+const LOST: &str = "This game cannot begin because part of the map here did not load";
 /// Junctions that are full on every side never empty by themselves, and then a jam stands for good. So a car that has stood for so many
 /// s, longer than any light is red, goes home if the player is so many m away.
 const STUCK: f64 = 80.0;
@@ -88,17 +98,46 @@ impl World {
         self.camera.snap = true;
         Ok(())
     }
-    /// Plays one of `OURS` and leaves the level that was played. False: there is none of that name, it may be a program's.
-    pub fn play_level(&mut self, id: &str) -> bool {
-        self.close_level();
-        let (ours, known, h) = (OURS.iter().any(|o| o.0 == id), self.places().known.get(id).cloned(), self.here());
-        if !ours && known.is_none() { return false }
-        let at = [h[0], -h[2]];
-        match known.or_else(|| self.site.as_ref().and_then(|s| { let net = self.traffic.as_ref().map(|t| &t.t.d.net); if id == "errands" { errands(&s.plan, net, at, 6, 1800.0) } else { evening(&s.plan, net, at, 1500.0) } })) {
-            Some(l) => for (part, why) in self.open_level(&l).skipped { self.said.push(format!("{part}: {why}")) },
-            None => self.said.push(if id == "errands" { "There are no shops here that one can drive to" } else { "There are no two streets here that one can drive between" }.into()),
+    /// one of `OURS` as it would be from here; none: there is nothing here to make it of
+    fn made(&self, id: &str) -> Option<Value> {
+        let (s, net, h) = (self.site.as_ref()?, self.traffic.as_ref().map(|t| &t.t.d.net), self.here());
+        let (plan, at) = (s.around(), [h[0], -h[2]]);
+        match id { "errands" => errands(plan, net, at, 6, 1800.0), "evening" => evening(plan, net, at, 1500.0), _ => None }
+    }
+    /// Are the streets round here all known, to the traffic too? None: they are still on their way; true: but for some that could not be read.
+    fn surveyed(&self) -> Option<bool> {
+        let Some(s) = &self.site else { return Some(false) };
+        let (at, taken) = (self.seen_from(), s.fresh.is_none() || self.traffic.is_none());
+        Some(s.streets(at[0], at[2])).filter(|k| k.made && taken).map(|k| k.failed)
+    }
+    /// Why a level cannot begin here, in a sentence for whoever is about to choose it; none: it can, or nobody knows yet. It is made to find out, which takes some ms.
+    pub fn level_lacks(&self, id: &str) -> Option<&'static str> {
+        let known = self.get::<Places>().is_some_and(|p| p.known.contains_key(id));
+        (!known && OURS.iter().any(|o| o.0 == id) && self.surveyed() == Some(false) && self.made(id).is_none()).then(|| lacks(id))
+    }
+    /// Has a level that was asked for come to nothing since this was last asked? Then none is played.
+    pub fn level_gone(&mut self) -> bool { self.get_mut::<Places>().is_some_and(|p| std::mem::take(&mut p.gone)) }
+    /// is one waited for?
+    pub fn level_waits(&self) -> bool { self.get::<Places>().is_some_and(|p| p.wait.is_some()) }
+    fn stop_waiting(&mut self) { if self.places().wait.take().is_some() { self.board.title.clear(); self.board.goal.clear() } }
+    fn begin(&mut self, l: &Value) -> Begun { for (part, why) in self.open_level(l).skipped { self.said.push(format!("{part}: {why}")) } Begun::Yes }
+    /// Plays one of `OURS`, or one that was learned, and leaves the level that was played; nothing is left for one that cannot begin.
+    pub fn play_level(&mut self, id: &str) -> Begun {
+        self.stop_waiting();
+        self.places().gone = false;
+        if let Some(l) = self.places().known.get(id).cloned() { return self.begin(&l) }
+        let Some(name) = OURS.iter().find(|o| o.0 == id).map(|o| o.1) else { self.close_level(); return Begun::Unknown };
+        if let Some(l) = self.made(id) { return self.begin(&l) }
+        match self.surveyed() {
+            Some(false) => { self.said.push(lacks(id).into()); let p = self.places(); p.gone = p.before.is_none(); return Begun::No }
+            // (what could not be read is asked for once more: somebody wants it)
+            Some(true) => if let Some(s) = &mut self.site { s.forgive() },
+            None => {}
         }
-        true
+        self.close_level();
+        self.places().wait = Some(Wait { id: id.into(), came: (0, 0), still: 0.0, all: 0.0, look: 0.0 });
+        (self.board.title, self.board.goal) = (name.into(), GETTING.into());
+        Begun::Soon
     }
     /// Takes levels by their ids, to be played by `play_level` or to come after another; how many.
     pub fn learn_levels(&mut self, docs: &[Value]) -> usize { let k = &mut self.places().known; for d in docs { if let Some(id) = d["id"].as_str().filter(|s| !s.is_empty()) { k.insert(id.into(), d.clone()); } } k.len() }
@@ -115,6 +154,7 @@ impl World {
     /// The map's own points, zones and cars again, and the player's hour, weather and light, but for what they have chosen since. (In the
     /// web game the hour and the weather of a level stay.)
     pub fn close_level(&mut self) {
+        self.stop_waiting();
         let Some(b) = self.places().before.take() else { return };
         if let Some(d) = b.date.filter(|_| (self.date - b.last).abs() < LEAP) { self.date = d }
         if self.weather.choice == b.rains { self.weather.choose(b.weather) }
@@ -251,7 +291,23 @@ pub(crate) fn tick(w: &mut World, dt: f64) {
     let next = p.next.as_mut().filter(|_| !w.paused).is_some_and(|n| { n.1 -= dt; n.1 <= 0.0 }).then(|| p.next.take()).flatten();
     w.put(p);
     if let Some((won, word)) = over { w.end_level(won, &word) }
-    if let Some((id, _)) = next { if !w.play_level(&id) { w.said.push(format!("there is no level \"{id}\" to go on to")) } }
+    if let Some((id, _)) = next { match w.play_level(&id) { Begun::Unknown => { w.said.push(format!("there is no level \"{id}\" to go on to")); w.places().gone = true } Begun::No => { w.close_level(); w.places().gone = true } _ => {} } }
+    if !w.paused { wait(w, dt) }
+}
+/// Goes on waiting for the map round a level that is to begin: begins it, or says why it cannot.
+fn wait(w: &mut World, dt: f64) {
+    let Some(mut t) = w.places().wait.take() else { return };
+    let at = w.seen_from();
+    let came = w.site.as_ref().map_or((0, 0), |s| (s.streets(at[0], at[2]).missing, s.changes));
+    t.still = if came == t.came { t.still + dt } else { 0.0 };
+    (t.came, t.all, t.look) = (came, t.all + dt, t.look - dt);
+    let over = t.still > STALLED || t.all > LONGEST;
+    let knows = if t.look > 0.0 && !over { None } else { t.look = 0.25; w.surveyed() };
+    if knows.is_none() && !over { w.places().wait = Some(t); return }
+    let l = w.made(&t.id);
+    // (what `stop_waiting` takes away)
+    w.board.title.clear(); w.board.goal.clear();
+    match l { Some(l) => { w.begin(&l); } None => { w.said.push(if knows == Some(false) { lacks(&t.id) } else { LOST }.into()); w.places().gone = true } }
 }
 
 /// A small level for any map with shops: `many` of them, spread as far as `reach` m from here, to be driven to in any order, and then
@@ -362,6 +418,8 @@ pub fn evening(plan: &Plan, net: Option<&Network>, about: [f64; 2], far: f64) ->
     })
     })
 }
+/// what a level of `OURS` did not find
+fn lacks(id: &str) -> &'static str { if id == "errands" { "There are no shops here that one can drive to" } else { "There are no two streets here that one can drive between" } }
 /// a road with a name of its own (the maps write one without as «unnamed»)
 fn named(name: &str) -> bool { !name.is_empty() && !name.starts_with('«') }
 
@@ -412,10 +470,11 @@ mod tests {
         // (another one straight after it does not take the first one's points for the map's)
         g.world.open_level(&doc(json!({ "name": "Two", "start": "a" })));
         assert!(g.world.points().unwrap().get("own").is_none() && g.world.board.title == "Two");
-        assert!(!g.world.play_level("sprint"));
+        assert_eq!(g.world.play_level("sprint"), Begun::Unknown);
         assert!(g.world.points().unwrap().get("own").is_some() && g.world.zones().is_none() && g.world.board.title.is_empty() && g.world.board.folded);
-        // no streets: it says so, and it was a level all the same
-        assert!(g.world.play_level("evening"));
+        // no streets: it says so, and the level that is played goes on
+        g.world.open_level(&doc(json!({ "name": "Two", "start": "a" })));
+        assert!(g.world.play_level("evening") == Begun::No && g.world.board.title == "Two" && g.world.said == [lacks("evening")] && !g.world.level_gone());
     }
     #[test]
     fn the_player_has_their_own_hour_and_weather_again() {
@@ -444,7 +503,7 @@ mod tests {
         g.world.weather.choose(Choice::Clear);
         let hunt = json!({ "targets": [{ "id": "p", "what": "a park", "at": [100, 0] }, { "id": "q", "what": "a cafe", "at": [0, 100], "on": "Main Street" }], "radius": 10 });
         g.world.learn_levels(&[doc(json!({ "id": "one", "start": "a", "hunt": hunt, "limit_s": 60, "next": "two", "onFail": "three" })), json!({ "id": "two", "name": "Two", "defaults": { "weather": "rain" } }), json!({ "id": "three", "name": "Three" })]);
-        assert!(g.world.play_level("one"));
+        assert_eq!(g.world.play_level("one"), Begun::Yes);
         tick(&mut g.world, 0.1);
         let b = &g.world.board;
         assert_eq!((b.todo.len(), b.pins.len(), b.score.as_str(), b.hints[1].as_str()), (2, 2, "0 of 2, 0:59 left", "a cafe, north-west, really close, on Main Street"));
@@ -480,6 +539,85 @@ mod tests {
         assert_eq!(t.len(), 3);
         assert!(t.iter().all(|t| t["at"][1].as_f64().unwrap().abs() < 0.2 && t["on"] == "Main Street" && t["what"].as_str().unwrap().ends_with(", a bakery shop")), "{t:?}");
         assert!(errands(&m(four()[..2].to_vec()), None, [0.0, 0.0], 6, 1800.0).is_none());
+    }
+    /// Every file comes `late` seconds after it was asked for; `bad`: which never do well, `never`: which never come at all
+    struct Shop { now: std::rc::Rc<std::cell::Cell<f64>>, late: f64, bad: &'static str, never: &'static str, streets: bool, out: Vec<(f64, crate::files::Work<crate::site::Ground>)> }
+    impl crate::files::Files<crate::site::Ground> for Shop {
+        fn want(&mut self, w: crate::files::Work<crate::site::Ground>) { let late = match &w.name { None => 0.0, Some(n) if !self.never.is_empty() && n.contains(self.never) => f64::INFINITY, _ => self.late }; self.out.push((self.now.get() + late, w)) }
+        fn arrived(&mut self, _: bool) -> Option<crate::site::Ground> {
+            let w = self.out.remove(self.out.iter().position(|o| o.0 <= self.now.get())?).1;
+            // (two squares side by side, a street in each and one that joins them; the ground itself never comes)
+            let road = |id: &str, x: f64, l: f64| json!({ "id": id, "name": id, "highway": "residential", "lanes": 2, "coords": [[x, 100, 30], [x + l, 100, 30]], "length_m": l });
+            let b = match w.name.as_deref() {
+                None => Ok(vec![]),
+                Some(n) if !n.starts_with("vt/") || !self.bad.is_empty() && n.contains(self.bad) => Err("no answer".into()),
+                Some(n) => Ok(json!({ "branches": if !self.streets { vec![] } else if n.ends_with("/0_0.json") { vec![road("First", 100.0, 300.0), road("Join", 400.0, 590.0)] } else { vec![road("Second", 1000.0, 300.0)] } }).to_string().into_bytes()),
+            };
+            Some(w.make(b).finish())
+        }
+    }
+    /// a map in two squares whose files are slow, with a car on it, and its clock
+    fn slow(late: f64, bad: &'static str, never: &'static str, streets: bool) -> (Game, std::rc::Rc<std::cell::Cell<f64>>) {
+        let b = piedmont_core::geo::tile_bounds(14, 9401, 4641);
+        let list: Vec<_> = (0..9).map(|i| json!({ "z": 14, "x": 9400 + i % 3, "y": 4640 + i / 3, "dem": { "zmin": 20, "zscale": 1 }, "naip": false })).collect();
+        let m = json!({ "slug": "x", "bbox": [-2000, -2000, 2000, 2000], "frame": { "anchor": { "lon": (b[0] + b[2]) / 2.0, "lat": (b[1] + b[3]) / 2.0, "h": 0 } }, "layers": { "pyramid": { "dir": "pyr", "zmax": 14, "zmin": 14, "list": list } }, "vt": { "dir": "vt/0", "size_m": 1000, "cells": [{ "x": 0, "y": 0 }, { "x": 1, "y": 0 }] } });
+        let now = std::rc::Rc::new(std::cell::Cell::new(0.0));
+        let mut g = world();
+        g.world.site = Some(crate::site::Site::read(m.to_string(), Default::default(), Box::new(Shop { now: now.clone(), late, bad, never, streets, out: vec![] })).unwrap());
+        g.world.weather.choose(Choice::Clear);
+        (g, now)
+    }
+    fn turn(g: &mut Game, now: &std::cell::Cell<f64>, s: f64) { for _ in 0..(s * 20.0) as usize { now.set(now.get() + 0.05); g.frame(0.05); } }
+    fn waits(g: &Game) -> bool { g.world.level_waits() && g.world.board.goal == GETTING && g.world.board.title == OURS[0].1 && g.world.weather.choice == Choice::Clear }
+    fn told(g: &Game, what: &str) -> bool { g.world.said.iter().any(|s| s == what) }
+    #[test]
+    fn a_level_waits_for_the_map_and_begins_by_itself() {
+        let (mut g, now) = slow(6.0, "", "", true);
+        turn(&mut g, &now, 1.0);
+        // nobody knows yet, so nobody says that it cannot be
+        assert!(g.world.level_lacks("evening").is_none() && g.world.play_level("evening") == Begun::Soon && waits(&g));
+        turn(&mut g, &now, 4.0);
+        assert!(waits(&g));
+        turn(&mut g, &now, 4.0);
+        assert!(!g.world.level_waits() && g.world.board.title == OURS[0].1 && g.world.board.waypoint.is_some() && g.world.weather.choice == Choice::Rain && !g.world.level_gone(), "{:?} {:?}", g.world.said, g.world.board.goal);
+    }
+    #[test]
+    fn whoever_goes_back_to_driving_waits_no_longer() {
+        let (mut g, now) = slow(6.0, "", "", true);
+        for left in ["", "sprint"] { g.world.play_level("evening"); assert!(waits(&g)); if left.is_empty() { g.world.close_level() } else { g.world.play_level(left); } assert!(!g.world.level_waits() && g.world.board.title.is_empty() && g.world.board.goal.is_empty()) }
+        turn(&mut g, &now, 15.0);
+        assert!(g.world.weather.choice == Choice::Clear && g.world.board.title.is_empty());
+    }
+    #[test]
+    fn a_level_is_refused_once_all_is_known_and_nothing_is_changed() {
+        let (mut g, now) = slow(3.0, "", "", false);
+        let date = g.world.date;
+        g.world.play_level("evening");
+        turn(&mut g, &now, 8.0);
+        assert!(told(&g, lacks("evening")) && !told(&g, LOST) && g.world.level_gone() && !g.world.level_gone());
+        assert!(g.world.board.title.is_empty() && g.world.board.goal.is_empty() && g.world.weather.choice == Choice::Clear && (g.world.date - date).abs() < 60_000.0);
+        // and now it is known beforehand
+        assert!(g.world.level_lacks("evening") == Some(lacks("evening")) && g.world.play_level("evening") == Begun::No);
+    }
+    #[test]
+    fn a_square_that_does_not_load_is_not_waited_for_for_ever() {
+        // it fails, or it does not even do that
+        for (bad, never, most) in [("/0_0", "", 60.0), ("", "/0_0", 60.0)] {
+            let (mut g, now) = slow(1.0, bad, never, true);
+            g.world.play_level("evening");
+            while g.world.level_waits() && now.get() < 400.0 { turn(&mut g, &now, 0.5) }
+            println!("bad \"{bad}\", never \"{never}\": given up after {:.1} s, {:?}", now.get(), g.world.said);
+            assert!(now.get() < most && told(&g, LOST) && !told(&g, lacks("evening")) && g.world.level_gone() && g.world.board.title.is_empty() && g.world.weather.choice == Choice::Clear);
+            // it may be tried again
+            assert!(g.world.level_lacks("evening").is_none() && g.world.play_level("evening") == Begun::Soon);
+        }
+    }
+    #[test]
+    fn a_level_begins_on_what_did_load_where_that_is_enough() {
+        let (mut g, now) = slow(1.0, "/1_0", "", true);
+        g.world.play_level("evening");
+        while g.world.level_waits() && now.get() < 400.0 { turn(&mut g, &now, 0.5) }
+        assert!(now.get() < 60.0 && g.world.weather.choice == Choice::Rain && g.world.board.waypoint.is_some() && !told(&g, LOST) && !g.world.level_gone());
     }
     #[test]
     fn an_evening_is_made_of_the_streets_there_are() {
