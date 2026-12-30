@@ -274,8 +274,8 @@ impl Page {
     pub fn playing(&mut self, id: String) { self.menu.playing = id }
     /// whether that is a level of the engine, and no game that is to be fetched
     pub fn has_level(&self, id: &str) -> bool { piedmont_engine::level::OURS.iter().any(|o| o.0 == id) }
-    /// Plays a level of the engine; false: there is none of that name, so it is a game's.
-    pub fn level(&mut self, id: String) -> bool { let is = self.game.world.play_level(&id); if is { self.menu.playing = id } is }
+    /// Plays a level of the engine, or says why it cannot be; false: there is none of that name, so it is a game's.
+    pub fn level(&mut self, id: String) -> bool { use piedmont_engine::level::Begun; let is = self.game.world.play_level(&id); if matches!(is, Begun::Yes | Begun::Soon) { self.menu.playing = id } is != Begun::Unknown }
     pub fn look(&mut self, x: f64, y: f64) { let d = &mut self.game.world.input.drag; d[0] += x; d[1] += y }
     pub fn let_go(&mut self) { self.menu.let_go(); self.game.world.input.let_go() }
     /// Begins a TypeScript game, once there is a world to play in (`frame` said true). `call` and `now`: `Played::open`.

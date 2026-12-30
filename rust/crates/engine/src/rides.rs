@@ -450,7 +450,7 @@ impl World {
             if self.input.tapped("drive") { let id = self.mode().to_string(); self.pick(&id) } else if self.input.tapped("walk") { let id = self.last_foot.clone(); self.pick(&id) }
             if let Some(mut f) = self.fly.take() { f.go(&self.flying, &self.input, dt, &|x, z| self.ground(x, z)); self.fly = Some(f) }
             if let Some(r) = &mut self.rider { r.want = Intent::default() }
-            self.board.prompt = None;
+            (self.board.prompt, self.input.door) = (None, false);
             return
         }
         if self.input.tapped("enter") { if !self.lifted() { self.in_or_out() } }
@@ -480,8 +480,8 @@ impl World {
         if let Some(r) = &mut self.rider { r.want = want }
         if !self.paused { self.beast(dt) }
         let near = self.reach();
-        self.input.door = near.is_some();
         self.board.prompt = near.map(|n| n.1).or_else(|| self.lift().map(|l| if l.2 { "Lift: up to the roof" } else { "Lift: down to the lobby" }.into()));
+        self.input.door = self.board.prompt.is_some();
     }
     fn may_pick(&mut self) -> bool {
         let may = self.rules.keys && !self.rules.locked;
