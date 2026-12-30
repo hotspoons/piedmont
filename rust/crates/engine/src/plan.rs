@@ -40,7 +40,8 @@ impl Road {
     }
     /// as the traffic's network reads it
     pub fn say(&self, out: &mut String) {
-        if self.stub { return }
+        // (a round end and a link go by the name of their street: a junction on it would be looked for on them, and not on the street)
+        if self.stub || self.round || self.link { return }
         let _ = write!(out, "R {} {} {} {} 3.6", self.id, self.law[0], self.law[1], self.law[2]);
         for p in &self.line { let _ = write!(out, " {} {}", p[0], 0.0 - p[1]); }
         out.push('\n');
