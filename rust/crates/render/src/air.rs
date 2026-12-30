@@ -49,7 +49,7 @@ impl Air {
             [
                 k.pipeline(&g.device, "air.wgsl", How { flags: &["CRAFT"], buffers: &[Some(Buffer { array_stride: size_of::<Rivet>() as u64, step_mode: Vertex, attributes: &corner }), rows(96, &row)], blend: true, ..Default::default() }),
                 k.pipeline(&g.device, "air.wgsl", How { flags: &["STROKE"], buffers: &[rows(64, &line)], behind: true, blend: true, ..Default::default() }),
-                k.pipeline(&g.device, "air.wgsl", How { flags: &["LAMP"], buffers: &[rows(32, &line[..2])], behind: true, adds: true, ..Default::default() }),
+                k.pipeline(&g.device, "air.wgsl", How { flags: &[], buffers: &[rows(32, &line[..2])], behind: true, adds: true, ..Default::default() }),
             ]
         });
         if !all.is_empty() { self.rows[0].fill(g, &all); }

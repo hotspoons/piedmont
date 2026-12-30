@@ -62,7 +62,7 @@ fn turned(v: vec2f, a: f32) -> vec2f { let c = cos(a); let s = sin(a); return ve
   if (a < 0.004) { discard; }
   return vec4f(hazed(c, v.at), a);
 }
-#endif
+#else
 #if STROKE
 struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) across: f32, @location(2) paint: vec4f, @location(3) @interpolate(flat) ice: f32 }
 /// `a`, `b`: from where to where, and how wide it is there, m; `soft`: is it ice in the air, and how thick at either end
@@ -91,8 +91,7 @@ struct V { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) 
   if (a < 0.002) { discard; }
   return vec4f(hazed(c, v.at), a);
 }
-#endif
-#if LAMP
+#else
 struct V { @builtin(position) clip: vec4f, @location(0) on: vec2f, @location(1) @interpolate(flat) light: vec4f }
 /// at.w: how many dots it is wide
 @vertex fn vertex(@builtin(vertex_index) i: u32, @location(0) at: vec4f, @location(1) light: vec4f) -> V {
@@ -110,4 +109,5 @@ struct V { @builtin(position) clip: vec4f, @location(0) on: vec2f, @location(1) 
   if (r <= 0.0) { discard; }
   return vec4f(shown(v.light.rgb * r * r * through(v.clip, v.light.w, false)), 0);
 }
+#endif
 #endif

@@ -82,7 +82,7 @@ fn aircraft_by_day_and_by_night() {
             let words = Words { aside: aside(SIZE), ..Words::default() };
             for _ in 0..3 { piedmont_view::draw(&gpu, &mut s, &mut sun, &g.world, (!whole).then_some(&words), None, &view, SIZE); gpu::finish(&gpu).unwrap() }
             gpu::shot(&gpu, &canvas, Path::new(&format!("{to}/air-{when}-map-{}.png", if whole { "whole" } else { "small" }))).unwrap();
-            if whole { atlas.show(&mut g.world, false) }
+            if whole { atlas.show(&mut g.world, false); atlas.settle(&gpu, &mut s, &mut g.world, SIZE) }
         }
     }
     // and off again, nothing of it stays

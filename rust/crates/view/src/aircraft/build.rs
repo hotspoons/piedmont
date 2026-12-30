@@ -67,7 +67,7 @@ impl Build<'_> {
         let windows = |p: V3| if p[0] > nose - long + back * 0.55 { [(from - p[0]) / pitch, (p[1] - line) / high] } else { [0.0, 99.0] };
         let seats = !matches!(k.sort, Sort::Military | Sort::Fighter) && !light;
         self.s.hull_with(&rings, sides, Some(&paints), if seats { Some(&windows) } else { None });
-        let mut row = |s: &mut Shape, first: f64, last: f64, y: f64, z: f64, size: V3| {
+        let row = |s: &mut Shape, first: f64, last: f64, y: f64, z: f64, size: V3| {
             s.paint = Paint::Glass;
             for side in [-1.0, 1.0] { let mut x = first; while x > last { s.cube([x, y, side * z], size); x -= 1.06 } }
         };
