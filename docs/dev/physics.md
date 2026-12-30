@@ -123,8 +123,9 @@ On real maps (`tests/places.rs`: walks each way with the rows at 90 and as they 
 
 - It goes by the speed into the ground or a wall: up to 6 m/s is a hard landing and costs nothing, 14 m/s is a wreck. A helicopter and an
   omnicopter take what they sink at with the key for down held, and 15 % more.
-- Ground that rises under it adds to that, if it goes on rising for 12 m. A plane that is braked on its wheels lets go of the air, as with
-  spoilers: over a rise in the runway it used to fly again, too slowly, and drop.
+- Ground that rises under it adds to that, if it goes on rising for 12 m. A plane that is braked on its wheels has
+  no lift (`Intent.dumps`). NOT SOLVED: bumps of a real runway still throw a plane or a jet up at speed, and the fall harms it, up to a wreck
+  (`nobody_is_harmed_by_an_ordinary_landing` in `tests/places.rs` fails). This has to be mended before damage is on in a release.
 - With a wing or the nose down first, up to 35 % of the speed along the ground counts too.
 - A wreck goes up as a small blast of `arms.rs`, its engine is off, and it lies there. R or a new one mends it.
 - Saucers, and what lands on its feet, are not harmed.
