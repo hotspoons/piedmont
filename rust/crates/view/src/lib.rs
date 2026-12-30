@@ -78,6 +78,7 @@ pub fn draw(g: &Gpu, s: &mut Scene, sun: &mut Sun, w: &World, words: Option<&Wor
     sun.weather = light::Weather { grey, tint: k.look.tint, fog: k.look.fog };
     sun.town = w.site.as_ref().and_then(|s| s.night).map_or(0.0, |t| t.glow) * piedmont_engine::night::air_above(up);
     sun.moved = w.site.as_ref().and_then(|s| s.green).map_or(0.0, |g| g.grass(sun.season.day));
+    sun.fallen = w.site.as_ref().map_or(0.0, |s| trees::fallen(sun.season.day, piedmont_engine::green::shift(s.green.as_ref(), s.place[1])));
     sun.flash = clouds::lit_by(k, at, sun.look[Knob::Lightning]);
     let mut sky = sun.sky(w.date, w.site.as_ref().map_or([-76.7, 39.0], |s| s.place), d.map(|v| v / l), floor, dt);
     sky.night = night::over(w, up, grey, sky.light.sun_dir[3]);

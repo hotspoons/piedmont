@@ -6,7 +6,7 @@
 pub mod air;
 pub use piedmont_engine::sun;
 use air::{luminance, Model, Rgb};
-use piedmont_engine::{looks::{Knob, Numbers}, weather::shut_off};
+use piedmont_engine::{looks::{day_there, season_on, Knob, Numbers}, weather::shut_off};
 use piedmont_tune::{Row, Tuned};
 use piedmont_render::{Light, Sky};
 use std::{f64::consts::PI, sync::Arc};
@@ -22,6 +22,10 @@ fn v4(a: Rgb, w: f64) -> [f32; 4] { [a[0] as f32, a[1] as f32, a[2] as f32, w as
 /// what a season does to the light: `visuals/season.ts`
 #[derive(Clone, Copy, Debug)]
 pub struct Season { /** the day of the year that stands for it */ pub day: f64, pub ground: u32, pub sky: u32, pub fog: f64, pub sun: (u32, f64), pub ambient: (u32, u32, f64), /** a blade's foot and its tip, how high rough grass stands, how dry it is and the share of it that is dead */ pub grass: (u32, u32, f64, f64, f64) }
+impl Season {
+    /// One of `SEASONS` at a time, ms UTC, and a place, degrees east and north: on the day it is there, if that is in it; whoever chose another season than the date's has the day that stands for it.
+    pub fn on(which: usize, ms: f64, at: [f64; 2]) -> Season { let (s, d) = (SEASONS[which].1, day_there(ms, at)); if season_on(d) as usize == which { Season { day: d, ..s } } else { s } }
+}
 pub const SEASONS: [(&str, Season); 4] = [
     ("winter", Season { day: 20.0, ground: 0xc9c0b2, sky: 0xd6dde6, fog: 0.000035, sun: (0xfff4e2, 2.2), ambient: (0xdfe8f2, 0x8f8878, 1.05), grass: (0x5e6540, 0x949866, 0.2, 0.3, 0.58) }),
     ("spring", Season { day: 128.0, ground: 0xf2f7e6, sky: 0xcfdcec, fog: 0.000022, sun: (0xfff2dc, 2.1), ambient: (0xe6eef6, 0x7f7658, 0.82), grass: (0x587f38, 0x98b45e, 0.22, 0.12, 0.04) }),
@@ -124,8 +128,8 @@ fn daylight(m: &Model, up: f64, grey: f64, tint: Rgb) -> Daylight {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Lit { pub lamp: [f32; 4], pub sun: [f32; 4], pub sky: [f32; 4], pub ground: [f32; 4] }
 /// The light, kept from picture to picture: the air is worked out again when the sun has moved enough to see.
-pub struct Sun { pub season: Season, /** what a game may change (`engine/looks.rs`) */ pub look: Numbers, pub weather: Weather, pub film: Film, /** somebody has had `film` since the last picture */ turned: bool, /** how the grass here differs from what the season says, -1 greener to 1 dead (`engine/src/green.rs`) */ pub moved: f64, /** how many times the sky's own light the towns round about add to it, as high as the eye is */ pub town: f64, /** what a stroke of lightning adds at this moment */ pub flash: f64, /** what the last sky gave the clouds, and their storms */ pub lit: Lit, pub over: crate::clouds::Sky, model: Option<(f64, f64, Model)>, shut: f64, table: (f64, Arc<Vec<f32>>), stamp: u64, iris: f64 }
-impl Default for Sun { fn default() -> Self { Sun { season: SEASONS[2].1, look: Numbers::default(), weather: Weather::default(), film: Film::default(), turned: false, moved: 0.0, town: 0.0, flash: 0.0, lit: Lit::default(), over: Default::default(), model: None, shut: f64::NAN, table: (f64::NAN, Arc::new(vec![])), stamp: 0, iris: 1.0 } } }
+pub struct Sun { pub season: Season, /** what a game may change (`engine/looks.rs`) */ pub look: Numbers, pub weather: Weather, pub film: Film, /** somebody has had `film` since the last picture */ turned: bool, /** how the grass here differs from what the season says, -1 greener to 1 dead (`engine/src/green.rs`) */ pub moved: f64, /** how many of the fallen leaves lie, 0 to 1 */ pub fallen: f64, /** how many times the sky's own light the towns round about add to it, as high as the eye is */ pub town: f64, /** what a stroke of lightning adds at this moment */ pub flash: f64, /** what the last sky gave the clouds, and their storms */ pub lit: Lit, pub over: crate::clouds::Sky, model: Option<(f64, f64, Model)>, shut: f64, table: (f64, Arc<Vec<f32>>), stamp: u64, iris: f64 }
+impl Default for Sun { fn default() -> Self { Sun { season: SEASONS[2].1, look: Numbers::default(), weather: Weather::default(), film: Film::default(), turned: false, moved: 0.0, fallen: 0.0, town: 0.0, flash: 0.0, lit: Lit::default(), over: Default::default(), model: None, shut: f64::NAN, table: (f64::NAN, Arc::new(vec![])), stamp: 0, iris: 1.0 } } }
 impl Sun {
     pub fn of(season: Season) -> Self { Sun { season, ..Default::default() } }
     /// its numbers, for whoever turns them before a picture; they are the game's again after it
@@ -191,7 +195,7 @@ impl Sun {
             glow: v4(by(l.sun, day / PI), 0.0), sun_dir: v4(dir, day), disc: v4(disc, 1.0), moon: v4(moon, phase),
             haze: [(s.fog * w.fog * 2.2 * k.haze) as f32, k.haze_high as f32, floor as f32, 0.0],
             film: v4(balance, k.exposure * self.iris), grade: [(k.low_sun * low * open) as f32, (1.0 + (k.contrast - 1.0) * (1.0 - 0.7 * night)) as f32, k.saturation as f32, k.sky_blue as f32],
-            tone: [(k.local_light * day) as f32, k.local_detail as f32, 0.0, 0.0], tint: v4(tint, 0.0),
+            tone: [(k.local_light * day) as f32, k.local_detail as f32, 0.0, 0.0], tint: v4(tint, self.fallen),
             blade: v4(grade(foot), dry), tip: v4(grade(tip), dead), sward: v4(mean, 1.35 + 0.24 / lamp[1].max(0.16)), rule: [0.0756, (tall * 1.05 * 1.3 * 1.5) as f32, 1.0, 0.7],
         };
         Sky { light, table: self.table.1.clone(), stamp: self.stamp, night: None }

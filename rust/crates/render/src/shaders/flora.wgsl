@@ -6,7 +6,7 @@ struct Flora {
   view: vec4f,
   /// toward the sun
   sun: vec4f,
-  /// two to a kind: how high it is, how far its crown reaches, its row of leaves and its bark; the share of its leaves it has, 1 once it is there, how many times nearer than a tree it is let go, and 1 for a piece of a field
+  /// two to a kind: how high it is, how far its crown reaches, its row of leaves and its bark; the share of its foliage the season has left it (its mesh has no other leaves), 1 once it is there, how many times nearer than a tree it is let go, and 1 for a piece of a field
   kinds: array<vec4f, 128>,
 }
 @group(1) @binding(0) var<uniform> flora: Flora;
@@ -69,9 +69,9 @@ fn turned(p: vec3f, yaw: f32) -> vec3f { let c = cos(yaw); let s = sin(yaw); ret
 
 /// where a corner of a plant stands; `k`: how much of the plant is drawn, `more`: how much larger what is left of it is
 fn sprig(t: Tree, p: vec3f, off: vec4f, own: vec4f, k: f32, leaf: bool, more: f32) -> vec3f {
-  let kind = flora.kinds[t.kind * 2u]; let share = flora.kinds[t.kind * 2u + 1u].x;
-  var s = grown(select(off.w, off.w / max(share, 1e-3), leaf), k) * more;
-  if (!leaf) { s = min(s, 1.0); } else if (share < 0.999) { s *= min(1.25, inverseSqrt(max(share, 1e-3))); }
+  let kind = flora.kinds[t.kind * 2u];
+  var s = grown(off.w, k) * more;
+  if (!leaf) { s = min(s, 1.0); }
   let q = p + off.xyz * 4.0 * (s - 1.0);
   let y = t.tall / kind.x;
   return t.at + fallen(turned(q * vec3f(y * t.wide, y, y * t.wide), t.yaw) + blown(p, t.at, t.own, kind.x, own.y, own.z), t.lean);
