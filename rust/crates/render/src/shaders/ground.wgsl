@@ -21,19 +21,24 @@ fn painted_sea(c: vec3f) -> f32 { return smoothstep(1.9, 3.2, c.b / max(c.r, 0.0
 /// The mud of a shore, with what the water left on it. `told`: how high it lies over its pond, as its corners have it; `floor_`: the litter that lies there
 fn shore(p: vec3f, n: vec3f, px: f32, told: f32, floor_: vec3f) -> vec3f {
   let w = p.xz;
-  var mud = stream_bed(p, n, px, 0.6, 0.0); let near_ = 1.0 - smoothstep(0.02, 0.12, px);
+  let near_ = 1.0 - smoothstep(0.02, 0.12, px);
+  // mud and clay, brown with a little rust in it, and sand where the water has washed it out (one place for all of a shore's colours: a region with other ground has others)
+  let clay = noise(w * 0.13 + 61.0) * 0.6 + noise(w * 0.7 + 17.0) * 0.4;
+  var mud = stream_bed(p, n, px, 0.6, 0.0) * mix(vec3f(1.12, 0.98, 0.84), vec3f(1.5, 1.02, 0.72), smoothstep(0.45, 0.75, clay));
+  let sand = smoothstep(0.56, 0.7, noise(w * 0.17 + 23.0) * 0.6 + noise(w * 0.9 + 35.0) * 0.4);
+  mud = mix(mud, stream_bed(p, n, px, 0.6, 1.0) * vec3f(0.78, 0.7, 0.58), 0.8 * sand);
   // what the water left on it: lines of twigs and leaves along its edge, pebbles, and hollows that stay dark
   let drift = smoothstep(0.5, 0.72, noise(w * 1.3 + 6.0) * 0.45 + noise(vec2f(over_water(p, told) * 22.0, noise(w * 0.4) * 5.0)) * 0.55);
   // (only as far up and down as it laps)
-  let stood = over_water(p, told); mud = mix(mud, floor_ * 0.8, 0.6 * drift * smoothstep(-0.3, -0.05, stood) * (1.0 - smoothstep(0.5, 0.8, stood)));
+  let stood = over_water(p, told); mud = mix(mud, floor_ * 0.8, 0.9 * drift * smoothstep(-0.3, -0.05, stood) * (1.0 - smoothstep(0.5, 0.8, stood)));
   let hollow = noise(w * 4.3) * 0.5 + noise(w * 11.0) * 0.3 + noise(w * 27.0) * 0.2; mud *= mix(1.0, 0.62 + 0.76 * smoothstep(0.25, 0.7, hollow), near_);
   // (in some places many, of every size, and in others none)
   let many = smoothstep(0.42, 0.75, noise(w * 0.21 + 77.0) * 0.6 + noise(w * 0.8 + 13.0) * 0.4);
   for (var i = 0; i < 3; i++) {
     let q = (w + 0.03 * vec2f(noise(w * 17.0), noise(w * 17.0 + 9.0))) * vec3f(5.0, 11.0, 21.0)[i]; let cell = floor(q); let stone = hash(cell + f32(i) * 19.0); let h = hash2(cell + 3.0);
     var d = fract(q) - 0.3 - 0.4 * h; d.x *= 0.7 + 0.8 * fract(stone * 91.0); let r = 0.1 + 0.2 * fract(stone * 23.0);
-    let on = step(1.0 - 0.55 * many, stone) * (1.0 - smoothstep(r * 0.8, r, length(d))) * near_;
-    mud = mix(mud, mix(vec3f(0.085, 0.078, 0.066), vec3f(0.17, 0.15, 0.12), fract(stone * 57.0)) * (0.7 + 0.5 * clamp(0.5 - d.y / r, 0.0, 1.0)), on * 0.9);
+    let on = step(1.0 - 0.2 * many, stone) * (1.0 - smoothstep(r * 0.8, r, length(d))) * near_;
+    mud = mix(mud, mix(vec3f(0.09, 0.072, 0.052), vec3f(0.18, 0.145, 0.1), fract(stone * 57.0)) * (0.7 + 0.5 * clamp(0.5 - d.y / r, 0.0, 1.0)), on * 0.9);
   }
   return mud;
 }
