@@ -4,7 +4,7 @@
 //! leap may take, or m that a missile's blast reaches; 0 shows that the check can fail.
 use super::{mark, Play};
 use crate::{gpu::shot, options::Options};
-use piedmont_engine::{car::{turn, V}, modes::place::From, parked::{Key, Parked}};
+use piedmont_engine::{camera::Camera, car::{turn, V}, modes::place::From, parked::{Key, Parked}};
 use piedmont_os::place;
 use piedmont_view::Words;
 use std::{path::{Path, PathBuf}, time::Instant};
@@ -26,6 +26,7 @@ const SHOTS: usize = 5;
 const TRIES: usize = 40;
 /// s after a blast until it is looked where the car is
 const FLIES: f64 = 2.0;
+const SEEN: f64 = 0.3;
 /// s before anything begins, and s and pictures that the game has to go on after it
 const FIRST: f64 = 3.0;
 const AFTER: f64 = 3.0;
@@ -43,7 +44,7 @@ enum Stage {
     Rays { on: Option<Instant>, draws: Option<Instant> },
     After { since: Instant, pictures: u32, says: String },
 }
-pub struct Check { what: String, limit: f64, reach: Option<f64>, longest: f64, out: PathBuf, from: Instant, pictures: u32, stage: Stage }
+pub struct Check { what: String, limit: f64, reach: Option<f64>, /** there is a picture already */ taken: bool, longest: f64, out: PathBuf, from: Instant, pictures: u32, stage: Stage }
 /// none: it goes on
 type Is = Option<Result<String, String>>;
 
@@ -52,6 +53,13 @@ fn dot(a: V, b: V) -> f64 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
 fn long(a: V) -> f64 { dot(a, a).sqrt() }
 fn plus(a: V, b: V, k: f64) -> V { [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k] }
 fn flat(a: V, b: V) -> f64 { (a[0] - b[0]).hypot(a[2] - b[2]) }
+/// an eye beside a struck car's place that looks at where it is
+fn seen(c: &Camera, s: &Shot, to: V) -> Camera {
+    let side = turn(s.car.turn, [0.0, 0.0, s.side]);
+    let mut c = c.clone();
+    (c.taken, c.at, c.eye) = (true, plus(to, [0.0, 1.0, 0.0], 0.7), plus(plus(s.car.at, side, 11.0), [0.0, 1.0, 0.0], 3.0));
+    c
+}
 /// m from a point to the box of a car that stands at its place
 fn gap(c: &Parked, p: V) -> f64 {
     let (d, h) = (less(p, c.at), c.half());
@@ -67,7 +75,7 @@ impl Check {
         if !place::settings().starts_with(&out) || !place::cache().starts_with(&out) { return Err("--check keeps its settings and its cache in the folder it is given; tools/check-package.sh starts it so".into()) }
         let (what, n) = match what.split_once(':') { Some((w, s)) => (w.to_string(), Some(s.parse::<f64>().map_err(|_| format!("--check: {s} is not a number"))?)), None => (what, None) };
         if !["leap", "missile", "slow", "f9"].contains(&what.as_str()) { return Err(format!("--check knows leap, missile, slow and f9, not {what}")) }
-        Ok(Some(Check { what, limit: n.unwrap_or(LEAP), reach: n, longest: o.seconds.unwrap_or(LONGEST), out, from: Instant::now(), pictures: 0, stage: Stage::Start }))
+        Ok(Some(Check { what, limit: n.unwrap_or(LEAP), reach: n, taken: false, longest: o.seconds.unwrap_or(LONGEST), out, from: Instant::now(), pictures: 0, stage: Stage::Start }))
     }
 }
 impl Play<'_> {
@@ -78,7 +86,7 @@ impl Play<'_> {
         let is = match self.look(&mut c) { None if c.from.elapsed().as_secs_f64() > c.longest => Some(Err(format!("it was not over after {} s", c.longest))), is => is };
         let Some(is) = is else { self.check = Some(c); return false };
         // (a picture of what went wrong is worth as much)
-        let is = match self.photo(&c.out.join(format!("{}.png", c.what))) { Ok(()) => is, Err(e) => Err(format!("{}; and there is no picture: {e}", is.unwrap_or_else(|e| e))) };
+        let is = if is.is_ok() && c.taken { is } else { match self.photo(&c.out.join(format!("{}.png", c.what))) { Ok(()) => is, Err(e) => Err(format!("{}; and there is no picture: {e}", is.unwrap_or_else(|e| e))) } };
         let line = match &is { Ok(s) => format!("ok   {}: {s}", c.what), Err(s) => format!("FAIL {}: {s}", c.what) };
         println!("check: {line}");
         self.failed = std::fs::write(c.out.join(format!("{}.txt", c.what)), format!("{line}\n")).map_err(|e| e.to_string()).and(is.map(|_| ())).err();
@@ -169,18 +177,24 @@ impl Play<'_> {
                     return None
                 };
                 if let Some(b) = w.standing.loose.get(&s.car.key()).and_then(|l| l.body()) { let v = w.physics.bodies[b].linvel(); s.fast = s.fast.max(long([0, 1, 2].map(|i| f64::from(v[i])))) }
+                // the picture is of the last one while it flies, from where the missile came
+                if !c.taken && done.len() + 1 == SHOTS && w.time - since >= SEEN {
+                    let (was, to) = (w.camera.clone(), w.standing.loose.get(&s.car.key()).map_or(s.car.at, |l| l.at));
+                    w.camera = seen(&was, s, to);
+                    c.taken = true;
+                    let done = self.photo(&c.out.join("missile.png"));
+                    self.game.world.camera = was;
+                    return done.err().map(Err)
+                }
                 if w.time - since < FLIES { return None }
-                // the picture is of the car that was struck last, where it is by now
-                let (f, o) = (turn(s.car.turn, [1.0, 0.0, 0.0]), turn(s.car.turn, [0.0, 0.0, s.side]));
-                let now_at = w.standing.loose.get(&s.car.key()).map(|l| l.at);
-                let (moved, at) = (now_at.map(|a| long(less(a, s.car.at))), now_at.unwrap_or(s.car.at));
-                let k = &mut w.camera;
-                (k.taken, k.at, k.eye) = (true, plus(at, [0.0, 1.0, 0.0], 0.7), plus(plus(plus(at, [0.0, 1.0, 0.0], 4.0), f, 5.0), o, 7.0));
+                let to = w.standing.loose.get(&s.car.key()).map(|l| l.at);
+                let moved = to.map(|a| long(less(a, s.car.at)));
+                // (what is wrong is to be seen where it stands)
+                if moved.is_none() { w.camera = seen(&w.camera, s, s.car.at) }
                 *early = (*early + m - BESIDE).clamp(-NEAR, NEAR);
                 let Some(moved) = moved else { return Some(Err(format!("a missile went off {m:.1} m from the side of a parked car and the car was not struck ({} were before it)", done.len()))) };
                 println!("check: a blast {m:.2} m from a parked car threw it {moved:.1} m in {FLIES:.0} s, at {:.1} m/s at most", s.fast);
                 if (m - BESIDE).abs() < ABOUT { done.push([m, moved, s.fast]) }
-                if done.len() < SHOTS { w.camera.taken = false }
                 *now = None;
                 None
             }
