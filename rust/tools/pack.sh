@@ -3,12 +3,13 @@
 #   bash rust/tools/pack.sh <commit> [mac] [windows]      both when neither is named, the Mac's first
 # It goes on by itself in the background, whatever becomes of whoever started it, and says where its words go.
 #   WAIT=1    stay until it is done, and end with its exit code
-#   MAPS="a b"   the maps that go in (crofton-bowie-md), out of $SITES; each trimmed by pack-map.py
+#   MAPS="a b"   the maps that go in (crofton-bowie-md), out of $SITES (/workspace/maps/live, or else data/sites); each trimmed by pack-map.py
 # What it makes is in $OUT: Piedmont-<commit>-macos-arm64.dmg, Piedmont-<commit>-windows-setup.exe, and beside each a .txt
 # with its size and sum. A package is put there only when all of it went well. The Mac's is not signed by a developer Apple knows.
 # It builds in a tree of its own ($TREE) that keeps its target folder, so the next commit takes only what changed.
 # The tools: macos/tools.sh and windows/tools.sh, and what they say to export in $TOOLS/env.sh.
-REPO=${REPO:-/workspace/piedmont}; TREE=${TREE:-/workspace/wt/builds-release}; SITES=${SITES:-$REPO/data/sites}
+REPO=${REPO:-/workspace/piedmont}; TREE=${TREE:-/workspace/wt/builds-release}; 
+[ -n "$SITES" ] || { SITES=/workspace/maps/live; [ -d "$SITES" ] || SITES=$REPO/data/sites; }
 OUT=${OUT:-/workspace/scratch/builds}; TOOLS=${TOOLS:-/workspace/tools}; LOCKS=${LOCKS:-/workspace/locks}; JOBS=${JOBS:-16}
 MAPS=${MAPS:-crofton-bowie-md}
 [ -n "$1" ] || { sed -n '2,12p' "$0"; exit 2; }
