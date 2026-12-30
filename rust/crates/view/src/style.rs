@@ -289,7 +289,7 @@ impl<'a> Brush<'a> {
         }
         let mut line = y + (tall - p.text) / 2.0;
         let from = x + PAD + if i.pic.is_some() { PIC } else { 0.0 };
-        if let Some(c) = i.pic { self.text(x + PAD, y + tall / 2.0 + 3.6, c.encode_utf8(&mut [0; 4]), 24.0, false, if on { INK } else { SOFT }) }
+        if let Some(c) = i.pic { self.text(x + PAD, y + tall / 2.0 + 3.6, c.encode_utf8(&mut [0; 4]), 24.0, false, if on { INK } else { SOFT }); }
         for s in &p.name { self.text(from, line + 10.0, s, BODY, false, if i.danger { DANGER } else if matches!(i.kind, Kind::Info(_)) { SOFT } else { INK }); line += 20.0 }
         for s in &p.hint { self.text(from, line + 9.0, s, SMALL, false, if i.wrong { WARN } else if on { SOFT } else { FAINT }); line += LEAD }
         let most = w - 2.0 * PAD;
