@@ -36,7 +36,9 @@ piedmont [map] [options]
   --keys <plan>       somebody at the keys, for so many seconds each: W:4,WA:1.5,S:2,-:1 (small letters: g for G)
   --auto <m/s>        nobody at the keys: it keeps to its lane, that fast
   --seconds <n>       stop after that many
-  --rays <quality>    light followed by the card's ray tracing: low, medium, high, ultra or still; off for not (off).
+  --rays <quality>    light followed by the card's ray tracing: low, medium, high, ultra or still; off for not (off),
+                      whatever the settings say. F9 turns it off in the game. It is tried with small pictures first, and
+                      turned off by itself where it is too slow.
                       A card that cannot draws as usual, and says so
   --ray <key=value>   one of its settings: rays, bounces, scale, reflections, reach, lights, denoise, gather
 without a window:
@@ -53,7 +55,7 @@ without a window:
                       a jump to <east>:<north>:0; with commas between them
   --hand <ms>         and with one thread for all of it, that long in each picture, as a page has it
   --empty             no map, even where it is known where maps are
-keys: W A S D or the arrows, left shift for the handbrake or to run, space to jump, G in and out, Tab the next vehicle of its kind, H or a pad's D-pad up another kind (land, air, water, on foot), B on foot, C camera, F horn, N or a pad's D-pad down the map, L lights, V the free camera, M hides the display, Escape or a pad's Start the menu, F6 the tuning panel, ` memory and times,
+keys: W A S D or the arrows, left shift for the handbrake or to run, space to jump, G in and out, Tab the next vehicle of its kind, H or a pad's D-pad up another kind (land, air, water, on foot), B on foot, C camera, F horn, N or a pad's D-pad down the map, L lights, V the free camera, M hides the display, Escape or a pad's Start the menu, F6 the tuning panel, F9 ray tracing off, ` memory and times,
 mouse to look round. On foot J K I X fight, T casts. In the air R and F are up and down, Q and E turn, the arrows are the stick, X rolls or loops
 ";
 pub struct Options {
@@ -111,6 +113,8 @@ pub fn volumes(s: &Settings) -> Volumes { Volumes { all: s.volume, engine: s.eng
 pub fn keep(s: &Settings) { kept(|v| s.write(v)) }
 /// the same for the ray tracer
 pub fn keep_rays(k: &Knobs) { kept(|v| { if !v.is_object() { *v = serde_json::json!({}) } v["rays"] = k.write() }) }
+/// They are off from the next start on, and all else about them stays
+pub fn rays_off() { kept(|v| if v["rays"].is_object() { v["rays"]["on"] = false.into() }) }
 fn kept(write: impl FnOnce(&mut serde_json::Value)) {
     let f = place::settings();
     let mut v = std::fs::read_to_string(&f).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();

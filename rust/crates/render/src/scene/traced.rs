@@ -45,6 +45,12 @@ pub trait Tracer {
     fn weight(&self) -> u64;
     /// ms, if the card tells: tracing, what comes after it, and from one picture to the next
     fn took(&self) -> Option<[f64; 3]> { None }
+    /// The next pictures of many are traced `wide` dots across, to be measured; none: as wide as was set. One that takes longer than `longest` ms is given up, and `trace` says so
+    fn small(&mut self, _wide: Option<u32>, _longest: f64) {}
+    /// ms of each picture the card has done since this was last asked, from when it was begun
+    fn real(&mut self) -> Vec<f64> { vec![] }
+    /// is nothing on its way that belongs into the picture?
+    fn built(&self) -> bool { true }
     /// what the card has not finished building yet, where that matters
     fn waits(&self) -> Option<String> { None }
     /// what there is to say of it: names and numbers
