@@ -819,11 +819,15 @@ impl<'a> Streets<'a> {
                 if k % 8 == 7 { breath().await }
                 let s = from + (to - from) * k as f64 / many as f64;
                 let p = [a[0] + u[0] * s, a[1] + u[1] * s];
-                let most = f.out(i, (s / l).clamp(0.0, 1.0)).unwrap_or(0.0) * 1.1 + 0.3;
+                let near = f.out(i, (s / l).clamp(0.0, 1.0)).unwrap_or(0.0);
+                // (that is to the nearest of the kerb: straight out of the wall it is further where the street runs askew, and a sliver of lawn was left before it)
+                let askew = self.plan.roads.edge_in(p[0], p[1], near + 1.0, |w| self.plan.roads[w].kerbed).is_some_and(|h| h.d <= near + 1.0);
+                let least = near * 1.1 + 0.3;
+                let most = if askew { (near * 1.7 + 0.3).min(piedmont_engine::plan::FRONT) } else { least };
                 let free = |t: f64| self.plan.roads.edge_in(p[0] + out[0] * t, p[1] + out[1] * t, 0.2, |_| true).is_none_or(|h| h.d >= 0.18);
                 let mut deep = 0.0;
                 while deep < most && free((deep + 1.0).min(most)) { deep = (deep + 1.0).min(most) }
-                if deep < most { let (mut lo, mut hi) = (deep, (deep + 1.0).min(most)); for _ in 0..5 { let m = (lo + hi) / 2.0; if free(m) { lo = m } else { hi = m } } deep = lo }
+                if deep < most { let (mut lo, mut hi) = (deep, (deep + 1.0).min(most)); for _ in 0..5 { let m = (lo + hi) / 2.0; if free(m) { lo = m } else { hi = m } } deep = lo } else { deep = least }
                 rows.push((p, deep));
             }
             let wide = rows.iter().map(|r| r.1).fold(0.0, f64::max);
