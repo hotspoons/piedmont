@@ -15,8 +15,6 @@ const ASKED: usize = 8;
 const TAKEN: usize = 2;
 /// how many squares are read for their names, of the finest size and of each other, the nearest first; and how many at once. (A square of a large map is most of a megabyte.)
 const NAMED: [usize; 2] = [40, 12];
-/// m: who looks for a name this near to where one was looked for before has what is round him read already
-const AGAIN: f64 = 1500.0;
 const NAMING: usize = 3;
 /// what a key begins with, where it is not the number of a size
 const WHOLE: u64 = 254;
@@ -39,8 +37,8 @@ pub struct Squares {
     pub way: Option<(Ask, Option<Route>)>,
     /// races made by rule, for whoever takes them; and where the last were asked for
     pub races: Option<serde_json::Value>, raced: Option<[f64; 2]>, racing: bool,
-    /// what has a name, as it comes, once somebody has wanted to find something; the files that are still to be read for that, the last first, and how many are on their way; the places it was wanted from, and every file that was asked for
-    pub names: Vec<Vec<Named>>, unread: Vec<String>, naming: usize, about: Vec<[f64; 2]>, named: HashSet<String>,
+    /// what has a name, as it comes, once somebody has wanted to find something; the files that are still to be read for that, the last first, and how many are on their way
+    pub names: Vec<Vec<Named>>, unread: Option<Vec<String>>, naming: usize,
 }
 fn meets(a: Box4, b: Box4) -> bool { a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1] }
 fn of(side: f64, x: i32, y: i32) -> Box4 { let (x, y) = (f64::from(x) * side, f64::from(y) * side); [x, y, x + side, y + side] }
@@ -61,7 +59,7 @@ fn choose(levels: &[Level], b: Box4, sees: &dyn Fn(Box4) -> bool, most: usize) -
 }
 
 impl Squares {
-    pub fn new(files: Box<dyn Files<Made>>) -> Self { Squares { files, stage: Stage::New, index: None, why: None, held: HashMap::new(), asked: HashSet::new(), shown: vec![], wet: vec![], turn: 0, graph: None, reading: false, seek: None, seeking: false, way: None, races: None, raced: None, racing: false, names: vec![], unread: vec![], naming: 0, about: vec![], named: HashSet::new() } }
+    pub fn new(files: Box<dyn Files<Made>>) -> Self { Squares { files, stage: Stage::New, index: None, why: None, held: HashMap::new(), asked: HashSet::new(), shown: vec![], wet: vec![], turn: 0, graph: None, reading: false, seek: None, seeking: false, way: None, races: None, raced: None, racing: false, names: vec![], unread: None, naming: 0 } }
     /// is anything still to come for the last picture
     pub fn waiting(&self) -> bool { self.stage == Stage::Asked && self.why.is_none() || !self.asked.is_empty() || self.seeking }
     /// is anything being made, for a picture or not
@@ -82,29 +80,24 @@ impl Squares {
             Made::Races(Some(g.races(Rule { about, ..Rule::default() }).await))
         }))
     }
-    /// Reads what has a name, from here outwards; asked again from about the same place it does nothing, and from another it reads what is new there, and that first.
+    /// Reads what has a name, from here outwards; asked again it does nothing.
     pub fn name(&mut self, about: [f64; 2]) {
-        if let Some(ix) = self.index.clone() { self.about(&ix.levels, about) }
-    }
-    fn about(&mut self, levels: &[Level], about: [f64; 2]) {
-        if self.about.iter().any(|p| (p[0] - about[0]).hypot(p[1] - about[1]) < AGAIN) { return }
-        self.about.push(about);
+        let (Some(ix), None) = (&self.index, &self.unread) else { return };
         let mut v = vec!["manifest.json".to_string()];
-        for (i, l) in levels.iter().enumerate() {
+        for (i, l) in ix.levels.iter().enumerate() {
             let far = |k: &(i32, i32)| ((f64::from(k.0) + 0.5) * l.side - about[0]).hypot((f64::from(k.1) + 0.5) * l.side - about[1]);
             let mut all: Vec<_> = l.there.iter().collect();
             all.sort_by(|a, b| far(a).total_cmp(&far(b)).then(a.cmp(b)));
             v.extend(all.into_iter().take(NAMED[i.min(1)]).map(|(x, y)| format!("{}/{x}_{y}.json", l.dir)))
         }
-        v.retain(|f| self.named.insert(f.clone()));
         v.reverse();
-        self.unread.extend(v)
+        self.unread = Some(v)
     }
     /// are there names still to come?
-    pub fn reads(&self) -> bool { self.naming > 0 || !self.unread.is_empty() }
+    pub fn reads(&self) -> bool { self.naming > 0 || self.unread.as_ref().is_some_and(|u| !u.is_empty()) }
     fn spell(&mut self) {
         while self.naming < NAMING {
-            let Some(file) = self.unread.pop() else { return };
+            let Some(file) = self.unread.as_mut().and_then(Vec::pop) else { return };
             self.naming += 1;
             self.files.want(Work::new(Some(file), |b| async move { doing("names"); Made::Names(match b { Ok(b) => find::read(&b).await.unwrap_or_default(), Err(_) => vec![] }) }))
         }
@@ -230,29 +223,6 @@ fn sheet_there(s: &Sheet) -> bool { !(s.fills.i.is_empty() && s.blocks.i.is_empt
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn names_are_read_round_everybody_who_looks_for_one() {
-        let there = (-60..60).flat_map(|x| (-3..3).map(move |y| (x, y))).collect();
-        let mut s = Squares::new(Box::new(piedmont_engine::files::Nobody));
-        s.name([0.0; 2]);
-        assert!(!s.reads());
-        let l = [Level { dir: "a".into(), side: 1000.0, there, coarse: false }];
-        s.about(&l, [500.0, 500.0]);
-        // (from the nearest outwards, the manifest before all)
-        let first = s.unread.clone();
-        assert!(first.len() == 41 && first[40] == "manifest.json" && first[39] == "a/0_0.json", "{first:?}");
-        s.about(&l, [900.0, 500.0]);
-        assert_eq!(s.unread, first);
-        // another one, far away: his own squares first, and what the first is waiting for after them
-        s.about(&l, [40_500.0, 500.0]);
-        assert!(s.unread.len() == 81 && s.unread[80] == "a/40_0.json" && s.unread[..41] == first[..]);
-        // each of them again: nothing. Between places that are near each other no file is read twice
-        s.about(&l, [500.0, 500.0]);
-        s.about(&l, [40_500.0, 500.0]);
-        assert_eq!(s.unread.len(), 81);
-        s.about(&l, [3500.0, 500.0]);
-        assert!(s.unread.len() > 81 && s.unread.len() < 121 && s.unread.iter().collect::<HashSet<_>>().len() == s.unread.len());
-    }
     #[test]
     fn the_finest_squares_that_are_few_enough() {
         let level = |side: f64, n: i32| Level { dir: String::new(), side, there: (-n..n).flat_map(|x| (-n..n).map(move |y| (x, y))).collect(), coarse: side > 1000.0 };

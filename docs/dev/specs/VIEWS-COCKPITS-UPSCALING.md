@@ -225,7 +225,7 @@ One process, one world, one simulation.
    - `Roads::gather`, `step`, `solid`: take all players; share the traffic count
    - parked cars and people: spawn and remove by nearest player
    - done: weather (`Weather::tick_for`, `see`; `World::others` says where the others look
-     from) and the map's search (`Squares::name`)
+     from)
 5. **Pads.** `app/src/pad.rs` reads only the first pad it finds. Return all, with stable
    ids. Give each player an `Input`.
 6. **Join and leave.** Start on a free pad joins. Keyboard and mouse can be a player. An
