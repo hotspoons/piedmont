@@ -32,6 +32,7 @@ One line for each feature. Updated 31 December 2026. How the later work is meant
 | Evenly loud sound: a street, a car and a jet are nearer to each other, with a Loudness setting (full, normal, night) | Testing |
 | Air traffic: airliners, small planes, helicopters and fighters between the real airfields, simulated, with lights, contrails and marks on the map. Off until switched on under Time and weather | Testing |
 | Aircraft overhead are heard, as late as they are far | Testing |
+| Water: ripples without stripes, reflections without hard edges, smooth far shores | Testing |
 
 ## Next, in this order
 
@@ -63,7 +64,7 @@ One line for each feature. Updated 31 December 2026. How the later work is meant
 |---|---|
 | Better models of the aircraft you fly, inside and out | Planned |
 | A page in the editor to design a menu theme, with a live preview | Planned |
-| Rocks on slopes, better water edges | Started |
+| Rocks on slopes | Started |
 | Split screen | Started |
 | Realistic handling and reference cars | Planned |
 | Craters and damage to buildings | Planned |
