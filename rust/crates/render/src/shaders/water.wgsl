@@ -31,9 +31,16 @@ fn far_bank(at: vec3f, d: vec3f) -> f32 {
   var t = 3000.0;
   for (var i = 0; i < 2; i++) {
     let size = textureDimensions(around_); let q = vec2u(clamp(to_round(o + d * t), vec2f(0), vec2f(0.9999)) * vec2f(size)); let f = around_far[q.y * size.x + q.x];
-    if (f > 0.0) { t = max(sqrt(max(b * b - dot(o, o) + f * f, 0.0)) - b, 1.0); }
+    // (from high up one looks down through that ray and on to the ground under the water, or to low land: that is no bank. It has to rise over the water by more than such a cell is high)
+    let rises = seen_from.now.y + normalize(o + d * t).y * f - at.y;
+    if (f > 0.0 && rises > 0.2 + 0.006 * f) { t = max(sqrt(max(b * b - dot(o, o) + f * f, 0.0)) - b, 1.0); } else if (i == 0) { break; }
   }
   return t;
+}
+/// has nobody ever looked that way? (0: never; less: the sky was there)
+fn unseen(d: vec3f) -> bool {
+  let size = textureDimensions(around_); let q = vec2i(clamp(to_round(d), vec2f(0), vec2f(0.9999)) * vec2f(size)); let w = i32(size.x);
+  return around_far[u32(q.y * w + q.x)] == 0.0 || around_far[u32(q.y * w + (q.x + 5) % w)] == 0.0 || around_far[u32(q.y * w + (q.x + w - 5) % w)] == 0.0;
 }
 /// the current at a place on the sea, m/s east and south
 fn current_there(p: vec2f) -> vec2f {
@@ -116,7 +123,8 @@ fn meets(at: vec3f, d: vec3f, start: f32) -> f32 {
     let q = a + b * t;
     if (q.w < 0.25) { break; }
     let uv = q.xy / q.w * vec2f(0.5, -0.5) + 0.5;
-    if (any(uv <= vec2f(0)) || any(uv >= vec2f(1))) { break; }
+    // (beside the picture it goes on against what stands at its edge: the bank does not end there)
+    if (uv.y <= 0.0 || uv.y >= 1.0) { break; }
     if (q.w > stands(uv)) {
       // it went behind something in this step: where?
       var lo = was; var hi = t;
@@ -136,29 +144,35 @@ fn met(at: vec3f, d: vec3f, start: f32, s: f32) -> vec3f {
   let low = max(mid - 1.4 * wide, min(mid, 0.012));
   var there = -1.0; let picture = clamp(sea.how[0].x - 1.0, 0.0, 1.0); let looks = i32(sea.how[0].y);
   if (picture > 0.0) { there = meets(at, normalize(level + vec3f(0, low, 0)), start) * inverseSqrt(1.0 + low * low); }
-  // (nothing stands there: then it is the sky, and the picture has that too)
-  if (there < 0.0) { there = 4000.0; }
+  var bank = -1.0;
+  // (that one may slip through between the trunks of a wood, under its crowns: then they are as far off as whatever was seen to stand that way)
+  if (there < 0.0) { bank = far_bank(at, normalize(level + vec3f(0, 0.02, 0))); there = bank; }
   // (each of the five is as blurred as they are far apart, or they would be five pictures)
   let blur = log2(max(0.7 * wide * frame.size.y * 0.5 / length(frame.up.xyz) * 0.14, 1e-3));
-  var sum = vec3f(0); var all = 0.0; var bank = -1.0; let kept_ = clamp(sea.how[0].x, 0.0, 1.0);
+  var sum = vec3f(0); var all = 0.0; let kept_ = clamp(sea.how[0].x, 0.0, 1.0);
   for (var k = 0; k < looks; k++) {
     let o = 2.8 * f32(k) / f32(looks - 1) - 1.4; let much = exp(-o * o * 0.9); let up = mid + o * wide;
     // (a wave cannot throw back what comes from under the water: that part of it sees another wave's back)
     let ray = level + vec3f(0, max(up, 0.012), 0);
     var c = vec3f(0); var in_ = 0.0;
-    let q = frame.clip * vec4f(at + ray * there, 1);
+    var q = frame.clip * vec4f(at + ray * there, 1);
+    // (nothing stands there: then it is the sky, endlessly far off, and the picture has that too)
+    if (there >= 3000.0 || (q.w > 0.1 && stands(q.xy / q.w * vec2f(0.5, -0.5) + 0.5) > 1e8)) { q = frame.clip * vec4f(ray, 0); }
+    var beside = vec4f(0);
     if (q.w > 0.1) {
       let uv = q.xy / q.w * vec2f(0.5, -0.5) + 0.5;
       let edge = min(min(uv.x, 1.0 - uv.x) * 8.0, min(uv.y * 14.0, (1.0 - uv.y) * 14.0));
       in_ = clamp(edge, 0.0, 1.0) * picture;
+      // what lies beside the picture and was never seen is taken to be as its edge is
+      if (in_ < 1.0 && uv.y > 0.0 && uv.y < 1.0 && unseen(select(at + ray * there - seen_from.now.xyz, ray, there >= 3000.0))) { beside = vec4f(textureSampleLevel(dim_, held, vec2f(clamp(uv.x, 0.02, 0.98), uv.y), max(blur, 1.0)).rgb, picture * clamp(min(uv.y, 1.0 - uv.y) * 14.0, 0.0, 1.0)); }
       // (the sun itself is counted elsewhere)
       if (in_ > 0.0) { c = textureSampleLevel(dim_, held, uv, max(blur, 0.0)).rgb; if (blur < 0.0) { c = mix(min(textureSampleLevel(under, held, uv, 0.0).rgb, vec3f(4)), c, max(blur + 1.0, 0.0)); } }
     }
     if (in_ < 1.0) {
       // it is not in the picture: then it was in an earlier one, or it is taken for sky
       if (bank < 0.0) { bank = far_bank(at, normalize(level + vec3f(0, 0.02, 0))); }
-      let g = textureSampleLevel(around_, tiled, to_round(at + ray * bank - seen_from.now.xyz), max(log2(0.7 * wide / 0.0082), 0.0)) * kept_;
-      c = mix(mirrored(normalize(ray)) * (1.0 - g.a) + g.rgb, c, in_);
+      let g = textureSampleLevel(around_, tiled, to_round(select(at + ray * bank - seen_from.now.xyz, ray, bank >= 3000.0)), max(log2(0.7 * wide / 0.0082), 0.0)) * kept_;
+      c = mix(mix(mirrored(normalize(ray)) * (1.0 - g.a) + g.rgb, beside.rgb, beside.a), c, in_);
     }
     sum += c * much; all += much;
   }
@@ -181,6 +195,10 @@ fn band_there(b: u32, p: vec2f, dx: vec2f, dy: vec2f, much: f32) -> vec3f {
 #else
   // (where the sea stands over it there is one water and not two)
   if (v.own.w > 0.5 && v.own.w < 1.5 && v.at.y < sea_at(p) + 0.02 && distance(p, frame.eye.xz) < sea.at.y * 0.99) { discard; }
+#endif
+#if SEA
+  // Past the map the ground has a post every so many metres, and the line where it goes under is all teeth: there its photograph says where the land ends (ground.wgsl)
+  if (far > 150.0 && textureLoad(under, vec2i(v.clip.xy), 0).a < 0.75) { discard; }
 #endif
   let up = vec3f(0, 1, 0);
   let sun = sunlit(v.at, up);
