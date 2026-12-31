@@ -28,6 +28,7 @@ static ALL: piedmont_engine::held::Counted = piedmont_engine::held::Counted;
 
 /// what a game adds to the engine; asked again when another map is opened
 type Extend<'a> = &'a dyn Fn(&mut Game) -> Result<(), String>;
+type Live = Option<Rc<RefCell<Program>>>;
 
 /// Reads the command line, makes the game, hands it to `extend`, and plays it.
 pub fn main(extend: impl Fn(&mut Game) -> Result<(), String>) -> ExitCode {
@@ -39,9 +40,9 @@ pub fn main(extend: impl Fn(&mut Game) -> Result<(), String>) -> ExitCode {
 }
 fn play(mut o: Options, extend: Extend) -> Result<(), String> {
     place::tidy(place::KEEP);
+    if o.pace.is_empty() && o.shot.is_none() && !o.headless { return window::run(o, extend) }
     let (g, program) = begin(&mut o, extend)?;
-    if !o.pace.is_empty() { return pace::run(g, &o) }
-    if o.shot.is_some() || o.headless { shot::run(g, &o, program) } else { window::run(g, o, &|o| begin(o, extend).map(|g| g.0)) }
+    if o.pace.is_empty() { shot::run(g, &o, program) } else { pace::run(g, &o) }
 }
 /// The map that is asked for, or the one of that name that came with the program where the other cannot be had.
 fn map(m: &str, data: Option<&str>) -> Result<(Site, Place), String> {
@@ -53,7 +54,9 @@ fn map(m: &str, data: Option<&str>) -> Result<(Site, Place), String> {
     })
 }
 /// a game on the map `o` names, with all that is added to it
-fn begin(o: &mut Options, extend: Extend) -> Result<(Game, Option<Rc<RefCell<Program>>>), String> {
+fn begin(o: &mut Options, extend: Extend) -> Result<(Game, Live), String> { let mut g = opened(o)?; let p = filled(&mut g, o, extend)?; Ok((g, p)) }
+/// the same without anybody in it: its ground is still to come (`Game::coming`)
+fn opened(o: &mut Options) -> Result<Game, String> {
     let (mut site, files) = match &o.map { Some(m) => { let (s, f) = map(m, o.data.as_deref())?; (Some(s), Some(f)) } None => (None, None) };
     if let Some(s) = &mut site { s.allow(o.budget) }
     o.files = files;
@@ -62,8 +65,12 @@ fn begin(o: &mut Options, extend: Extend) -> Result<(Game, Option<Rc<RefCell<Pro
     g.registry.now = piedmont_os::now;
     // (a window's menu goes on from here; a picture has it only if it was asked for)
     if let Some(m) = o.motion { g.world.camera.felt.much = piedmont_view::MOTION[m].1 }
+    Ok(g)
+}
+/// and the rest of it, which waits for the ground
+fn filled(g: &mut Game, o: &Options, extend: Extend) -> Result<Live, String> {
     g.ready(true)?;
-    extend(&mut g)?;
+    extend(g)?;
     if !o.modules.is_empty() {
         let mut m = Modules::default();
         for (f, order) in &o.modules {
@@ -72,9 +79,9 @@ fn begin(o: &mut Options, extend: Extend) -> Result<(Game, Option<Rc<RefCell<Pro
         }
         g.world.host = Box::new(All::new(m));
     }
-    let program = o.program.as_ref().map(|f| piedmont_host::live::attach(&mut g, f, &o.dist, &o.engine)).transpose()?;
+    let program = o.program.as_ref().map(|f| piedmont_host::live::attach(g, f, &o.dist, &o.engine)).transpose()?;
     if let (Some(s), Some(f)) = (&g.world.site, &o.files) { println!("{}: {} pieces of ground, {} roads, {} houses, from {f}", s.name, s.count(), s.roads.len(), s.buildings.len()) }
-    Ok((g, program))
+    Ok(program)
 }
 /// what a module may do in one call, about an instruction each: some milliseconds
 const FUEL: u64 = 10_000_000;

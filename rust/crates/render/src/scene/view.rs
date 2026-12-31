@@ -14,7 +14,7 @@ impl Pane {
     pub fn whole(size: [u32; 2]) -> Pane { Pane { origin: [0; 2], size } }
 }
 /// One eye's own. `reads`: what the programs are given of it; `falling`: how rain finds the ground round here; `round`: what still water mirrors, once there was some; `kept`: whatever a `Tracer` keeps from one of its pictures to the next.
-pub struct View { pub(super) shade: Boxes, pub(super) reads: Reads, pub(super) clouds: Above, pub(super) fields: Fields, pub(super) falling: wgpu::BindGroup, pub(super) round: Option<Round>, pub(super) target: Option<Target>, pub(super) timer: Option<Timer>, pub(super) kept: Option<Box<dyn Any>> }
+pub struct View { pub(super) shade: Boxes, pub(super) reads: Reads, pub(super) clouds: Above, pub(super) fields: Fields, pub(super) falling: wgpu::BindGroup, pub(super) round: Option<Round>, pub(super) target: Option<Target>, pub(super) timer: Option<Timer>, pub(super) kept: Option<Box<dyn Any + Send>> }
 impl View {
     /// bytes on the card by what they are for
     pub fn holds(&self) -> [(&'static str, u64); 6] {

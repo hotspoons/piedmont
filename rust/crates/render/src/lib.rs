@@ -15,6 +15,7 @@ mod puffs;
 mod veils;
 mod scene;
 mod shade;
+mod slate;
 mod stars;
 mod swell;
 mod round;
@@ -31,6 +32,7 @@ pub use round::{Sees, Wet};
 /// how many piers the water goes round
 pub const PIERS: usize = 16;
 pub use scene::{clip, inner::{Inner, Leaf}, traced::{Seen, Tracer}, view::{Pane, View}, Scene, Shot, DRY, LOW};
+pub use slate::Slate;
 pub use timer::Timer;
 pub use wgpu;
 

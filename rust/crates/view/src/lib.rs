@@ -32,6 +32,8 @@ mod govern;
 pub mod hud;
 mod letters;
 pub use letters::bring;
+pub use loading::Loading;
+mod loading;
 mod menu;
 mod night;
 mod tuner;

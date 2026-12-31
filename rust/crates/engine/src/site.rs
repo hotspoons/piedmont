@@ -788,6 +788,15 @@ impl Site {
     }
     /// waits for everything that was asked for, where one can wait
     pub fn settle(&mut self, x: f64, z: f64) { self.waits = true; self.come_to(x, z); self.waits = false }
+    /// One look at the same, for whoever must not wait: asked again until it says that nothing is to come any more.
+    pub fn settling(&mut self, x: f64, z: f64) -> usize {
+        self.waits = true;
+        self.stream(x, z);
+        self.feed();
+        if self.waiting() == 0 { (self.asked, self.dirty) = (LULL, true); self.stream(x, z); }
+        self.waits = false;
+        self.waiting() + usize::from(self.cells.as_ref().is_some_and(|c| c.making || c.netting))
+    }
     fn come_to(&mut self, x: f64, z: f64) {
         self.asked = LULL;
         self.stream(x, z);

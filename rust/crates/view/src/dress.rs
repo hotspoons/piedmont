@@ -166,6 +166,10 @@ impl Dress {
     pub fn horizon(&self) -> [usize; 2] { [self.far.done(), self.far.waiting()] }
     /// pieces that are being made, and what grows
     pub fn waiting(&self) -> usize { self.asked.len() + self.growing }
+    /// nothing is on its way, after a `sync`: there is nothing more that it would ask for
+    pub fn rests(&self) -> bool { self.waiting() + self.far.waiting() + self.homes.len() == 0 }
+    /// how much is still to come, for whoever shows it
+    pub fn left(&self, site: &Site) -> usize { self.waiting() + self.far.waiting() + self.homes.len() + site.tiles.iter().filter(|(k, t)| self.have.get(k) != Some(&t.fine)).count() }
 }
 /// `photo`: the photograph's bytes, or why there are none; none at all where the card has it already
 /// `more`: of a large map, the pieces round about, and between which corners `town` has them

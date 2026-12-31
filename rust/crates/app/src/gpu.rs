@@ -52,6 +52,20 @@ pub fn plain(g: &Gpu, format: wgpu::TextureFormat, can: &Can) -> Scene {
     s.refused = can.as_ref().err().cloned();
     s
 }
+/// A scene that nothing was done with yet, which may go from the thread that made it to the one that draws.
+struct Fresh(Scene);
+// SAFETY: all that a scene holds may go to another thread but its tracer, which shares its numbers with whoever made it, and `making` sends none that has one
+unsafe impl Send for Fresh {}
+/// The usual renderer's programs take a card seconds to make the first time: they are made beside the thread that hears the window.
+pub struct Making(std::thread::JoinHandle<Fresh>);
+pub fn making(g: &Gpu, format: wgpu::TextureFormat, can: &Can) -> Making {
+    let (g, can) = (Gpu { instance: g.instance.clone(), adapter: g.adapter.clone(), device: g.device.clone(), queue: g.queue.clone() }, can.clone());
+    Making(std::thread::spawn(move || { let s = plain(&g, format, &can); assert!(s.tracer.is_none()); Fresh(s) }))
+}
+impl Making {
+    pub fn done(&self) -> bool { self.0.is_finished() }
+    pub fn take(self) -> Result<Scene, String> { self.0.join().map(|s| s.0).map_err(|_| "The graphics card could not prepare the game's pictures.".into()) }
+}
 /// Bytes the card has for itself, or a machine whose card has none of its own. None: nobody tells
 #[cfg(target_vendor = "apple")]
 fn has(_: &wgpu::Adapter) -> Option<u64> { let o = std::process::Command::new("/usr/sbin/sysctl").args(["-n", "hw.memsize"]).output().ok()?; String::from_utf8_lossy(&o.stdout).trim().parse().ok() }

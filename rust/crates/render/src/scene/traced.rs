@@ -41,7 +41,7 @@ pub trait Tracer {
     /// these of the pieces are not there, for coarser ground is; all others are
     fn veil(&mut self, w: &std::collections::BTreeSet<(u32, u32)>);
     /// Fills `to`, which is `HDR` and `DEPTH`, of `SAMPLES` and as large as `size`, with light and how far it came, as the scene's own passes would. Or why it cannot: the scene draws by itself from then on. `kept`: whatever it keeps from one picture to the next for who looks here; it is none at first, and every view has its own.
-    fn trace(&mut self, g: &Gpu, s: &Shot, seen: &Seen, kept: &mut Option<Box<dyn std::any::Any>>, to: [&TextureView; 2], size: [u32; 2]) -> Result<(), String>;
+    fn trace(&mut self, g: &Gpu, s: &Shot, seen: &Seen, kept: &mut Option<Box<dyn std::any::Any + Send>>, to: [&TextureView; 2], size: [u32; 2]) -> Result<(), String>;
     /// its numbers, for a panel
     fn tuned(&mut self, _f: &mut dyn FnMut(&mut dyn piedmont_tune::Tuned)) {}
     /// bytes on the card

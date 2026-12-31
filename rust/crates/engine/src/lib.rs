@@ -350,6 +350,8 @@ impl Game {
         g.begin = Some((s, at, yaw));
         Ok(g)
     }
+    /// How much of the ground is still to come before `ready` need not wait for any: for whoever shows a picture meanwhile, and asks again.
+    pub fn coming(&mut self) -> usize { let at = self.begin.as_ref().map(|b| b.1); match (at, self.world.site.as_mut()) { (Some(at), Some(s)) => s.settling(at[0], at[1]), _ => 0 } }
     /// Puts the player into the world once there is ground under them, and says whether they are. `wait`: stays until
     /// all of the ground is there; without it this is asked again for every picture.
     pub fn ready(&mut self, wait: bool) -> Result<bool, String> {
