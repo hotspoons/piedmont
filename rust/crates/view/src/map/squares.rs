@@ -398,12 +398,12 @@ mod tests {
         post.borrow_mut().arrived(id("/0_0.json"), Err("no network".into()));
         post.borrow_mut().arrived(id("/2_0.json"), Ok(b"{\"branches\": []}".to_vec()));
         let mut got = vec![];
-        while let Some(m) = s.files.arrived(false) { got.push(match m { Made::Left(k) => ("left", k), Made::Failed(k) => ("failed", k), Made::Cell(k, Some(_)) => ("made", k), _ => ("?", 0) }) }
+        while let Some(m) = s.files.arrived(false) { got.push(match m { Made::Left(k) => ("left", k), Made::Lost(k) => ("failed", k), Made::Cell(k, Some(_)) => ("made", k), _ => ("?", 0) }) }
         got.sort_unstable();
         assert_eq!(got, [("failed", key(0, 0, 0)), ("left", key(0, 1, 0)), ("made", key(0, 2, 0))]);
         // one that went wrong rests for a while
         s.asked.clear();
-        s.failed.insert(key(0, 0, 0), (1, 60));
+        s.lost.insert(key(0, 0, 0), (1, 60));
         s.fetch(&l, key(0, 0, 0), (0, 0), 1e6);
         assert!(s.asked.is_empty());
         s.turn = 60;
