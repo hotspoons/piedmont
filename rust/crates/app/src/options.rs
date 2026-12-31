@@ -54,6 +54,7 @@ without a window:
   --headless          the same, and draw nothing
   --motion full       how much the view widens and trembles at speed: off, low, full (without a window: off)
   --sound <file.wav>  what was heard meanwhile
+  --loudness <none|full|normal|night>  how much there is between the quiet and the loud of it
   --pace <legs>       when things are there against their ground, by the clock: each leg is <m/s>:<bearing>, for --seconds, or
                       a jump to <east>:<north>:0; with commas between them
   --hand <ms>         and with one thread for all of it, that long in each picture, as a page has it
@@ -111,7 +112,7 @@ fn beside(what: &str) -> Option<PathBuf> {
     ["", "../Resources"].iter().map(|d| exe.parent().unwrap_or(&exe).join(d).join(what)).find(|d| d.exists())
 }
 /// how loud the settings have it
-pub fn volumes(s: &Settings) -> Volumes { Volumes { all: s.volume, engine: s.engine, effects: s.effects, families: s.families, menus: s.menus, mute: s.mute } }
+pub fn volumes(s: &Settings) -> Volumes { Volumes { range: s.range + 1, all: s.volume, engine: s.engine, effects: s.effects, families: s.families, menus: s.menus, mute: s.mute } }
 /// Keeps what was chosen in the menu, beside whatever else the file says.
 pub fn keep(s: &Settings) { kept(|v| s.write(v)) }
 /// the same for the ray tracer
@@ -185,6 +186,7 @@ impl Options {
                 "--keys" => o.keys = keys(&v()?)?,
                 "--auto" => o.auto = Some(num(v()?)?),
                 "--seconds" => o.seconds = Some(num(v()?)?),
+                "--loudness" => { let k = v()?; o.volumes.range = ["none", "full", "normal", "night"].iter().position(|n| *n == k).ok_or_else(|| format!("--loudness {k}: one of none, full, normal, night"))? }
                 "--volume" => o.volumes.all = num(v()?)?.clamp(0.0, 1.0),
                 "--mute" => o.silent = true,
                 "--motion" => { let s = v()?; o.motion = Some(MOTION.iter().position(|m| m.0 == s).ok_or_else(|| format!("--motion is off, low or full, not {s}"))?) }

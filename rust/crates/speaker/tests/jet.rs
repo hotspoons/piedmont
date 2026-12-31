@@ -1,7 +1,7 @@
 //! A jet as it is heard from where the camera follows it, from its seat, and from the ground as it passes: through the engine, the
 //! ears and the native mixer (which is the page's: tests/vehicles.rs). `PIEDMONT_SOUNDS`: a folder for the recordings.
 use piedmont_engine::{modes::place::From, Game};
-use piedmont_sound::Sky;
+use piedmont_sound::{sfx::Volumes, Sky};
 use piedmont_speaker::Tape;
 use std::path::{Path, PathBuf};
 
@@ -11,7 +11,10 @@ const DT: f64 = 1.0 / 60.0;
 fn jet(at: [f64; 3], v: f64) -> (Game, Tape) {
     let mut g = Game::bare();
     g.world.set_mode("jet", Some(From { at, yaw: std::f64::consts::FRAC_PI_2, vel: [v, 0.0, 0.0], exact: false })).unwrap();
-    (g, Tape::new(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../apps/game/public/sounds")).unwrap())
+    let mut t = Tape::new(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../apps/game/public/sounds")).unwrap();
+    // (measured as it is mixed, before the curve that makes all of it evenly loud)
+    t.ears.sfx.volumes(Volumes { range: 0, ..Volumes::default() });
+    (g, t)
 }
 fn keep(t: &Tape, name: &str) { if let Ok(d) = std::env::var("PIEDMONT_SOUNDS") { println!("{name}: {}", t.write(&Path::new(&d).join(format!("{name}.wav"))).unwrap()) } }
 fn db(v: f64) -> f64 { 20.0 * v.max(1e-9).log10() }

@@ -2,6 +2,7 @@
 //! what plays, in orders that are plain numbers, so the same ones go to a thread or are posted to a page's audio
 //! worklet. What Web Audio's nodes do in the web game is done here by the same formulas: a gain that eases to where it
 //! is told, an equal-power pan, loudness by distance, a lowpass for what is heard through a car's body.
+pub mod level;
 #[cfg(feature = "worklet")]
 mod worklet;
 use std::{collections::HashMap, f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI}};
@@ -35,7 +36,9 @@ pub mod order {
     pub const DROP: u32 = 9;
     /// a tone of a menu's: Hz, s until it begins, s it lasts, how loud. It is under nobody's volume
     pub const BLIP: u32 = 10;
-    pub const fn takes(o: u32) -> usize { match o { EAR => 9, LOUD => 3, MUFFLE => 2, START => 13, SET => 9, STOP => 2, ENGINE => 4, ROAR => 14, DROP => 1, BLIP => 4, _ => 0 } }
+    /// How loud all of it is, but for the menu's tones, behind the curve; s to get there; and which curve: 0 none, 1 to 3 `level::RANGES`
+    pub const LEVEL: u32 = 11;
+    pub const fn takes(o: u32) -> usize { match o { EAR => 9, LOUD => 3, MUFFLE => 2, START => 13, SET => 9, STOP => 2, ENGINE => 4, ROAR => 14, DROP => 1, BLIP => 4, LEVEL => 3, _ => 0 } }
 }
 
 /// a number on its way to another
@@ -162,14 +165,14 @@ impl Blip {
 
 pub struct Mixer {
     blips: Vec<Blip>,
-    rate: f32, clips: HashMap<u32, Clip>, voices: Vec<(u32, Voice)>, ear: Ear, loud: [Eased; FAMILIES + 2], outside: [Low; FAMILIES], /** how much of what is outside is heard */ through: Eased, engine: Engine, roar: Roar,
+    rate: f32, clips: HashMap<u32, Clip>, voices: Vec<(u32, Voice)>, ear: Ear, loud: [Eased; FAMILIES + 2], outside: [Low; FAMILIES], /** how much of what is outside is heard */ through: Eased, engine: Engine, roar: Roar, level: level::Level, /** the player's volume */ master: Eased,
     /// the loudest sample there has been, before it was held under 1, for whoever measures
     pub peak: f32,
 }
 impl Mixer {
     pub fn new(rate: f32) -> Self {
         Mixer {
-            blips: vec![], rate, clips: HashMap::new(), voices: vec![], ear: Ear { at: Place::at([0.0; 3]), ahead: Place::at([0.0, 0.0, -1.0]), up: Place::at([0.0, 1.0, 0.0]), now: [[0.0; 3], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]] },
+            level: level::Level::new(rate), master: Eased::at(1.0), blips: vec![], rate, clips: HashMap::new(), voices: vec![], ear: Ear { at: Place::at([0.0; 3]), ahead: Place::at([0.0, 0.0, -1.0]), up: Place::at([0.0, 1.0, 0.0]), now: [[0.0; 3], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]] },
             loud: [Eased::at(1.0); FAMILIES + 2], outside: [0; FAMILIES].map(|_| Low::new(OPEN, 0.3)), through: Eased::at(1.0),
             engine: Engine { place: None, body: Low::new(OPEN, 1.0), inner: Eased::at(0.0), outer: Eased::at(0.0), sides: None },
             roar: Roar { body: Low::new(400.0, 0.8), deep: Low::new(75.0, 2.5), loud: [Eased::at(0.0); 2], dice: 0x9e37_79b9, on: false, rel: [Place::at([0.0; 3]); 2], nose: Place::at([0.0; 3]), inside: Eased::at(0.0), falls: 1.0, past: [vec![], vec![]], marks: vec![], made: 0, heard: None, thin: [0.0; 2], air: Low::new(OPEN, 0.0), wall: Low::new(CANOPY, 0.0) }, peak: 0.0,
@@ -235,6 +238,10 @@ impl Mixer {
                 r.loud[0].go(a[3], 0.15); r.loud[1].go(a[4], a[5]);
             }
             order::BLIP => if self.blips.len() < BLIPS { self.blips.push(Blip { hz: a[0].clamp(20.0, 8000.0), t: -a[1].max(0.0), s: a[2].clamp(0.01, 2.0), loud: a[3].clamp(0.0, 1.0) }) },
+            order::LEVEL => {
+                self.master.go(a[0], a[1]);
+                self.level.curve = (a[2] as usize).checked_sub(1).map(|n| level::RANGES[n.min(2)])
+            }
             order::DROP => { let c = a[0] as u32; self.clips.remove(&c); self.voices.retain(|v| v.1.clip != c) }
             _ => {}
         }
@@ -263,12 +270,17 @@ impl Mixer {
         let (a, b) = all[0];
         for x in &mut sum { for (i, v) in x.iter_mut().enumerate() { *v *= a + (b - a) * i as f32 / BLOCK as f32 } }
         if let Some(e) = engine { self.engine(e, &mut sum, all[FAMILIES + 1], dt) }
+        // (the volume is behind the curve, which would else undo it)
+        self.level.even(&mut sum);
+        let (a, b) = self.master.on(dt);
+        for x in &mut sum { for (i, v) in x.iter_mut().enumerate() { *v *= a + (b - a) * i as f32 / BLOCK as f32 } }
         for b in &mut self.blips {
             for i in 0..BLOCK { let v = b.at(b.t + i as f32 / self.rate); sum[0][i] += v; sum[1][i] += v }
             b.t += dt
         }
         self.blips.retain(|b| b.t < b.s);
-        for c in 0..2 { for i in 0..BLOCK { let v = sum[c][i]; self.peak = self.peak.max(v.abs()); out[c][i] = held(v) } }
+        for v in sum.iter().flatten() { self.peak = self.peak.max(v.abs()) }
+        if self.level.curve.is_some() { self.level.hold(&sum, out) } else { for c in 0..2 { for i in 0..BLOCK { out[c][i] = held(sum[c][i]) } } }
     }
     fn engine(&mut self, x: &[f32; BLOCK], out: &mut Pair, (a, b): (f32, f32), dt: f32) {
         let e = &mut self.engine;

@@ -29,6 +29,7 @@ One line for each feature. Updated 31 December 2026. How the later work is meant
 | Feature | State |
 |---|---|
 | Menu themes: a world or a game chooses one of four looks, with colors and fonts of its own | Testing |
+| Evenly loud sound: a street, a car and a jet are nearer to each other, with a Loudness setting (full, normal, night) | Testing |
 
 ## Next, in this order
 
@@ -60,7 +61,6 @@ One line for each feature. Updated 31 December 2026. How the later work is meant
 |---|---|
 | Better aircraft models, inside and out | Started |
 | A page in the editor to design a menu theme, with a live preview | Planned |
-| Evenly loud sound | Planned |
 | Rocks on slopes, better water edges | Started |
 | Split screen | Started |
 | Realistic handling and reference cars | Planned |

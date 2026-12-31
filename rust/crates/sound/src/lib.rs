@@ -36,7 +36,7 @@ pub enum Source { Named(String), Script(String) }
 const IDLES: f64 = 90.0;
 /// Times as loud as the web game has a jet. The same noise by the same numbers is there 10 dB under a car's engine, and with the
 /// burner lit no louder than without: measured in both, and nobody heard it. This puts it over the car.
-const ROARS: f64 = 5.0;
+const ROARS: f64 = 7.0;
 /// And what its burner adds, which has to be told from without by whoever hears it on small speakers too: how much louder the hiss
 /// gets with it, and the rumble under that against the web game's.
 const BURNS: [f64; 2] = [1.8, 1.9];

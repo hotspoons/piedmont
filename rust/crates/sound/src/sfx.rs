@@ -73,8 +73,8 @@ pub struct Sfx {
 }
 /// how loud each is, 0 to 1 (Settings, Audio): all, all but the engine, the four families, and the engine
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Volumes { pub all: f64, pub effects: f64, pub families: [f64; 4], pub engine: f64, /** a menu's own */ pub menus: f64, pub mute: bool }
-impl Default for Volumes { fn default() -> Self { Volumes { all: 0.8, effects: 0.7, families: [1.0; 4], engine: 1.0, menus: 1.0, mute: false } } }
+pub struct Volumes { /** how much there is between the quiet and the loud: 0 as it is mixed, 1 to 3 `piedmont_mixer::level::RANGES` */ pub range: usize, pub all: f64, pub effects: f64, pub families: [f64; 4], pub engine: f64, /** a menu's own */ pub menus: f64, pub mute: bool }
+impl Default for Volumes { fn default() -> Self { Volumes { range: 2, all: 0.8, effects: 0.7, families: [1.0; 4], engine: 1.0, menus: 1.0, mute: false } } }
 
 /// (how loud everything is, is in the menu)
 const ROWS: &[Row] = &[Row { key: "carry", name: "Sound distance", unit: "x", range: [0.2, 4.0, 0.1], base: 1.0, help: "How far sounds carry, relative to normal. A continuous sound changes the next time it starts.", scene: "heard" }];
@@ -97,7 +97,8 @@ impl Sfx {
     fn say(&mut self, o: u32, v: &[f64]) { debug_assert_eq!(order::takes(o), v.len()); self.out.push(o as f32); self.out.extend(v.iter().map(|v| *v as f32)) }
     pub fn volumes(&mut self, v: Volumes) {
         self.volumes = v;
-        let on = f64::from(u8::from(!v.mute)) * v.all;
+        let on = f64::from(u8::from(!v.mute));
+        self.say(order::LEVEL, &[v.all, 0.03, v.range.min(3) as f64]);
         // (as the web game's `sfxGain` and `engineGain` have it)
         self.volume = [on * v.effects * MASTER, v.families[0], v.families[1], v.families[2], v.families[3], on * v.engine * 0.9];
         for i in 0..6 { let l = if self.quiet && (i == 0 || i == 5) { 0.0 } else { self.volume[i] }; self.say(order::LOUD, &[i as f64, l, 0.03]) }
