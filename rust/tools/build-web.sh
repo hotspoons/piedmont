@@ -34,7 +34,7 @@ rm -rf "$OUT/sounds"
 cp -r ../apps/game/public/sounds "$OUT/sounds"
 # (the page where sounds are compared, and what it compares them with)
 rm -rf "$OUT/sounds/old" "$OUT"/sounds/listen.*
-sed -i -e "/pipelines\/sounds\/own\//d" -e "s/recordings Rich Siomporas made, and he is glad to share them/recordings by the maker of this program/" "$OUT/sounds/CREDITS.md"
+sed -i -e "/pipelines\/sounds\/own\//d" -e "s/recordings [A-Z][a-z]* [A-Z][a-z]* made, and he is glad to share them/recordings by the maker of this program/" "$OUT/sounds/CREDITS.md"
 cp "$T/wasm32-unknown-unknown/$P/piedmont_mixer.wasm" "$OUT/sounds/mixer.wasm"
 cp web/ears.js "$OUT/sounds/ears.js"
 E=../node_modules/@apex/enginesim/wasm

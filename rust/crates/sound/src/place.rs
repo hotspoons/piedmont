@@ -172,7 +172,9 @@ impl Place {
         (f.trees, f.built, f.tall) = (q.trees, q.built, q.tall);
         f.pond = q.water[0].d.min(q.water[2].d).min(q.water[3].d);
         f.sea = q.water[4].d;
-        let m = mix(f);
+        let mut m = mix(f);
+        // (what falls on the ground and the leaves is heard through a car's doors: with all of it a downpour was louder than a jet)
+        for l in &mut m.level[3..=4] { *l *= 1.0 - 0.6 * f.inside }
         for (i, h) in all.into_iter().enumerate() { s.set(h, m.level[i], None, 1.0, Some(m.strength[i])) }
         for (i, h) in waters.into_iter().enumerate() { let w = q.water[i]; s.set(h, if w.d.is_finite() { WATERS[i].2 } else { 0.0 }, w.d.is_finite().then_some(w.at), 1.0, None) }
         let hums = q.roof.d < 60.0;

@@ -76,7 +76,6 @@ pub(crate) fn lacks(n: u8) -> Option<&'static str> { held(n.into()).is_none().th
 /// how many are there
 pub(crate) fn there() -> usize { (0..HANDS.len()).filter(|n| held(*n).is_some()).count() }
 /// A font that was fetched. Until then, and if it is no font, its lines are written in the usual one.
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub fn bring(name: &str, bytes: Vec<u8>) -> bool {
     let Some(n) = HANDS.iter().position(|h| *h == name) else { return false };
     if FontRef::try_from_slice(&bytes).is_err() || rustybuzz::Face::from_slice(&bytes, 0).is_none() { return false }
