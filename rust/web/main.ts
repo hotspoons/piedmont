@@ -52,7 +52,7 @@ async function main() {
   const beside = (f: string) => file(new URL(`../${f}`, new URL(base, location.href)), f).then(read).then((t): [string, string][] => (t.trimStart().startsWith('{') ? [[f, t]] : [])).catch(() => [])
   // the airfields round it, which the air traffic uses: the map's own file, and a game without it only has none
   const airfields = text('airports.json').then((t): [string, string][] => [['airports.json', t]]).catch(() => [])
-  const [manifest, bridges, outer, wasm, ...papers] = await Promise.all([text('manifest.json'), maybe('bridges.json'), maybe('outer/index.json'), tries(() => init(), null, [400, 800, 1600, 3200]).then((w) => { prepare(); return w }), ...['courses.json', 'stunts.json', 'points.json', 'zones.json', 'menu.json'].map(beside), airfields])
+  const [manifest, bridges, outer, wasm, ...papers] = await Promise.all([text('manifest.json'), maybe('bridges.json'), maybe('outer/index.json'), tries(() => init(), null, [400, 800, 1600, 3200]).then((w) => { prepare(); return w }), ...['courses.json', 'stunts.json', 'points.json', 'zones.json', 'menu.json', 'tuning.json'].map(beside), airfields])
   note('files')
   const dots = () => {
     const by = num('scale') ?? devicePixelRatio

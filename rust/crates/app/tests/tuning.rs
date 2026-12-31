@@ -6,7 +6,7 @@
 //! SwiftShader an hour. Without them they say so and pass, so whoever adds a row with a scene to be seen runs its test with one:
 //!   VK_DRIVER_FILES=<lvp_icd.json> sh rust/tools/test.sh app -- -E 'binary(tuning)' --no-capture
 //! $PIEDMONT_SHOTS, a folder, gets the pictures.
-use piedmont::{engine::{by_the_sun, car::Controls, fly::Fly, physics::{Layer, Physics, CARRIES}, stand::Post, weather::Choice, Game, Start}, gpu};
+use piedmont::{engine::{by_the_sun, car::Controls, fly::Fly, modes::place::From, physics::{Layer, Physics, CARRIES}, stand::Post, weather::Choice, Game, Start}, gpu};
 use piedmont_os::{Disk, Place};
 use piedmont_render::{Gpu, Scene, COLOR};
 use piedmont_sound::{bank::Bank, Ears, Sky};
@@ -16,7 +16,7 @@ use std::{path::Path, time::Instant};
 
 const DT: f64 = 1.0 / 60.0;
 const SIZE: [u32; 2] = [320, 180];
-const PLAYED: [&str; 8] = ["speed", "drive", "fly", "weather", "people", "fists", "arms", "heard"];
+const PLAYED: [&str; 8] = ["speed", "drive", "fly", "weather", "people", "fists", "arms", "heard", "slope", "crash"];
 const SEEN: [&str; 18] = ["stunts", "burner", "shore", "traffic", "sky", "storm", "day", "street", "high", "sun", "evening", "night", "moon", "rain", "clouds", "meadow", "autumn", "town"];
 
 /// sets one number wherever its owner is
@@ -151,6 +151,28 @@ fn play(scene: &str, car: &str, set: &mut dyn FnMut(&mut dyn Tuned)) -> String {
                 for (id, c) in std::mem::take(&mut e.sfx.asks) { e.sfx.came(id, Some((1000, c.s))) }
                 s += &format!("{:?}{:.0}", std::mem::take(&mut e.sfx.out), e.motor.rpm)
             }
+        }
+        // up a slope of 40 degrees, and then nobody asks for anything
+        "slope" => {
+            let slab = Physics::describe(rapier3d::prelude::ColliderBuilder::cuboid(400.0, 0.1, 400.0).rotation(rapier3d::prelude::Vector::new(0.7, 0.0, 0.0)), Layer::Terrain, false);
+            g.world.physics.fixed([0.0; 3], slab);
+            g.world.set_mode("walk-third", Some(From { at: [0.0, 0.5, 0.0], yaw: 0.0, vel: [0.0; 3], exact: true })).unwrap();
+            g.world.tuned(set);
+            g.world.input.press("KeyW");
+            for i in 0..240 {
+                if i == 120 { g.world.input.let_go() }
+                g.frame(DT);
+                if i % 10 == 0 { s += &format!("{:.3?}", g.world.here()) }
+            }
+        }
+        // an aeroplane flown into the ground
+        "crash" => {
+            plane(&mut g);
+            g.world.set_mode("plane", Some(From { at: [0.0, 60.0, 0.0], yaw: 0.0, vel: [0.0, -30.0, -50.0], exact: true })).unwrap();
+            let r = g.world.rider.as_mut().unwrap();
+            (r.state.at, r.state.vel, r.state.pitch, r.state.grounded) = ([0.0, 60.0, 0.0], [0.0, -30.0, -50.0], -0.5, false);
+            g.world.tuned(set);
+            for i in 0..300 { g.frame(DT); if i % 10 == 0 { let r = g.world.rider.as_ref().unwrap(); s += &format!("{:.3?}{:.2}", r.state.at, r.state.damage) } }
         }
         // a car goes at a row of them
         "people" => {

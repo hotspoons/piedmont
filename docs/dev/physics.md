@@ -79,8 +79,8 @@ some of it may be wanted: this is a game.
 
 | What | Now | In life |
 |---|---|---|
-| On foot, up a slope of 200 % (63°) | 6.4 m/s, as on the flat. Horse and deer too | nobody runs up more than some 100 % |
-| A plane flown into the ground at 61 m/s | nothing happens, it rolls on | a wreck |
+| On foot, up a slope of 200 % (63°), unless the rows below are turned | 6.4 m/s, as on the flat. Horse and deer too | nobody runs up more than some 100 % |
+| A plane flown into the ground at 61 m/s, unless the row below is turned | nothing happens, it rolls on | a wreck |
 | Falling 20 m on foot | the picture shakes | badly hurt |
 | Cars rolling on from 100 km/h, 10 s without gas | 68 km/h | about 90 |
 | Braking from 100 km/h | 20 to 24 m for most cars (1.7 to 2 g) | 35 to 40 m |
@@ -91,6 +91,90 @@ some of it may be wanted: this is a game.
 | A sharp crest on an ordinary hill, 126 km/h | scrapes, 134 to 204 J/kg lost | a hard jolt |
 | Loop, coasting, the everyday car at 38 and 54 m/s | 4 and 14 % of the energy is lost beyond air and tires | about none |
 | Motorcycles driven as cars | fall over in loop and corkscrew | a real one leans |
+
+## Steep slopes and crashes
+
+Both are rows of the tuning panel, and a world can have its own values (below). The web version has neither: there every slope is walked up
+and nothing harms an aircraft. `tests/modes.rs`, which compares with it to the bit, turns them off (`Steep::OFF`, `dumps: false`).
+
+**Steep slopes on foot** (`modes::Steep`, owner `steep`): 30, 47 and 50°. At 90 all three are never.
+
+| Row | What it does | At 30, 47 and 50 |
+|---|---|---|
+| `slow` | from here on one climbs more slowly | 6.4 m/s up to 30°, 4.5 at 35°, 2.6 at 40°, 0.8 at 45° |
+| `most` | nobody gets up more, running or jumping | stands still at 49° |
+| `slides` | from here on one slides down | at 55° 20 m down in 6 s, at 63° 55 m |
+
+What has four legs gets 5° more of each. A slope counts only where all the ground within 1 m is as steep: stairs are flat on every tread,
+and a curb, a porch or a bank a man's height is over before that. On those the path is the same to the bit as with the rows at 90
+(`stairs_and_kerbs_are_no_slopes`). Whoever goes slantwise has less of a slope. People of the town keep to their paths and know none of this.
+
+On real maps (`tests/places.rs`: walks each way with the rows at 90 and as they come; "no longer" is what only the first got to the end of):
+
+| Map | Ways walked at 90 | No longer | Of these stairs, bridges, trails | What they are |
+|---|---|---|---|---|
+| ellicott-city-md | 8,003 | 16 | 0 of 22, 29, 290 | creek and yard banks of 2.3 to 16 m, 48 to 68° |
+| annapolis-md | 6,817 | 4 | 0 of 8, 13, 223 | banks of 2 to 6.6 m, 54 to 59° |
+| dc-core | 12,501 | 8 | 0 of 56, 0, 1,355 | banks of 2.1 to 6.2 m, 50 to 62° |
+| patapsco-river-md (in pieces) | 2,809 | 4 | none tried | cuttings of 1.9 to 8.1 m, 51 to 58° |
+
+**Aircraft damage** (`rides::Harm`, owner `aircraft`, row `harm`): 1. At 0 nothing harms one. The harm is on the scale of a car's `damage`,
+0 to 1, and scripts read it in the same place.
+
+- It goes by the speed into the ground or a wall: up to 6 m/s is a hard landing and costs nothing, 14 m/s is a wreck. A helicopter and an
+  omnicopter take what they sink at with the key for down held, and 15 % more.
+- Ground that rises under it adds to that, if it goes on rising for 12 m. A plane that is braked on its wheels has
+  no lift (`Intent.dumps`). NOT SOLVED: bumps of a real runway still throw a plane or a jet up at speed, and the fall harms it, up to a wreck
+  (`nobody_is_harmed_by_an_ordinary_landing` in `tests/places.rs` fails). This has to be mended before damage is on in a release.
+- With a wing or the nose down first, up to 35 % of the speed along the ground counts too.
+- A wreck goes up as a small blast of `arms.rs`, its engine is off, and it lies there. R or a new one mends it.
+- Saucers, and what lands on its feet, are not harmed.
+
+| Damage at 1 | Plane | Jet | Helicopter | Omnicopter |
+|---|---|---|---|---|
+| Landing at 1.5 and at 4.5 m/s down | 0 | 0 | 0 | 0 |
+| 10 m/s down, the helicopter 14 | 0.39 | 0.44 | 0.43 | 0.11 |
+| A dive at 61 m/s | wreck | wreck | wreck | wreck |
+| On one wing at 61 m/s along the ground | wreck | wreck | wreck | wreck |
+
+**A world's own values** are in its definition: **Physics** in the world editor, `look.numbers` in its `tuning.json`:
+
+```json
+{ "look": { "numbers": { "steep.slow": 90, "steep.most": 90, "steep.slides": 90, "aircraft.harm": 0 } } }
+```
+
+Any number of the engine's own rows can stand there under the name the tuning panel keeps it by; what is not known, or belongs to one vehicle
+(`handling.*`), is told and left (`papers.rs`, `World::number`). The panel takes a world's number for what the game comes with, so nothing
+of it is kept for the next world, and whoever moved the row themselves still has it their way. A game sets one with
+`engine.set('steep.most', 60)` and reads all with `engine.settings()`.
+
+## What cars would need to drive as in life
+
+A list and no more: nothing of it is in the game, and a game may well want its cars as they are. The goals are typical figures for such a
+vehicle, from general knowledge and not from data sheets. The numbers were tried in the engine and give what the table says.
+
+For all of them: `fanPerKg` 0 (now 6), `rollingPerKg` 0.15 (0.45), `dragPerKg` 0.0004 (0.0009). From 100 km/h without gas that leaves 85 km/h
+after 10 s (68).
+
+| | 100 km/h in, s | Stops from it in, m | Bend, g | `powerPerKg` | `topSpeed` | `brakePerKg` | `gripFront`, `gripRear` |
+|---|---|---|---|---|---|---|---|
+| taxi | 5.6 → 10.0 | 33 → 40 | 1.32 → 0.77 | 5.4 → 3.1 | 73 → 61 | 10.8 → 9.3 | 1.38, 1.31 |
+| kei | 4.6 → 14.0 | 20 → 41 | 1.32 → 0.77 | 6.6 → 2.5 | 64 → 45 | 17.9 → 9.1 | 1.38, 1.31 |
+| classic-roadster | 3.9 → 9.5 | 22 → 42 | 1.38 → 0.75 | 7.8 → 3.3 | 66 → 60 | 16.7 → 8.9 | 1.38, 1.31 |
+| hot-hatch | 3.7 → 6.5 | 22 → 36 | 1.32 → 0.91 | 9.5 → 4.6 | 78 → 82 | 16.4 → 10.4 | 1.64, 1.56 |
+| interceptor | 2.4 → 6.5 | 24 → 39 | 1.37 → 0.82 | 12.1 → 4.5 | 92 → 86 | 15.4 → 9.6 | 1.47, 1.39 |
+| muscle | 2.5 → 4.5 | 24 → 36 | 1.40 → 0.98 | 11.8 → 6.5 | 104 → 93 | 15.2 → 10.4 | 1.64, 1.56 |
+| sports-saloon | 2.6 → 4.2 | 23 → 35 | 1.38 → 1.00 | 11.0 → 6.9 | 101 → 91 | 15.6 → 10.7 | 1.67, 1.59 |
+| supercar | 2.2 → 3.0 | 15 → 31 | 1.40 → 1.29 | 13.0 → 9.5 | 163 → 121 | 24.3 → 12.1 | 1.98, 1.88 |
+| rally | 2.1 → 3.5 | 23 → 35 | 1.74 → 1.02 | 17.7 → 8.7 | 60 → 59 | 21.1 → 10.7 | 1.72, 1.64 |
+| pickup | 2.5 → 7.5 | 29 → 43 | 1.36 → 0.73 | 12.0 → 4.2 | 94 → 57 | 12.7 → 8.7 | 1.29, 1.23 |
+| panel-van | 3.8 → 13.0 | 36 → 46 | 1.27 → 0.63 | 7.9 → 2.5 | 66 → 53 | 9.9 → 8.1 | 1.21, 1.15 |
+| box-truck | 5.3 → 25.0 | 54 → 55 | 1.21 → 0.42 | 6.5 → 1.6 | 42 → 39 | 6.3 → 6.7 | 0.63, 0.59 |
+| city-bus | 13.2 → 45.6 | 59 → 60 | 1.26 → 0.41 | 5.4 → 1.7 | 30 → 31 | 5.7 → 6.1 | 0.56, 0.53 |
+
+`gripFront` and `gripRear` are 1.35 and 1.25 now, for the rally car 2.40 and 2.30; its fan is 0 already, its rolling 0.40 and its drag 0.0007.
+Trucks and buses brake as in life now. The hero car (`drive`: 1.9 s, 11 m, 3.25 g) is meant to be what it is. Without the fan the stunts
+would have to be driven again: nobody has tried loop and corkscrew with these numbers.
 
 ## Checking
 

@@ -21,6 +21,9 @@ import { modeIds, modeRow } from '../../game/modes/registry'
 import { SIDEARMS } from '../../game/powers/armout'
 import { worldName } from './frame'
 
+/** what the game comes with (`Steep` and `Harm` of rust/crates/engine); test/worldphysics.test.ts holds the two together */
+export const PHYSICS = { 'steep.slow': 30, 'steep.most': 47, 'steep.slides': 50, 'aircraft.harm': 1 }
+
 /**
  * Which surface role a material's category fills.
  *
@@ -315,7 +318,7 @@ export class DefinePanel {
   /** The whole form. Measuring only redraws the two parts it changes, so typing is never cut off. */
   render() {
     const host = this.o.host
-    host.replaceChildren(this.areaSlot, this.nameGroup(), this.roadsSlot, this.lookGroup(), this.aboutGroup(), this.surfaceSlot)
+    host.replaceChildren(this.areaSlot, this.nameGroup(), this.roadsSlot, this.lookGroup(), this.aboutGroup(), this.physicsGroup(), this.surfaceSlot)
     this.renderMeasured()
     this.renderSurfaces()
 
@@ -796,6 +799,44 @@ export class DefinePanel {
       }),
       toggle({ label: 'Aircraft have guns', value: look.arms?.aircraft !== false, note: 'Helicopter, plane and jet', onChange: (on) => arms({ aircraft: on }) }),
     )
+    return g
+  }
+
+  /** what the ground and a crash do to people and aircraft: only what differs from the game's own is written */
+  private physicsGroup(): HTMLElement {
+    const look = (this.draft.look ??= {})
+    const g = group('Physics', { collapsed: !look.numbers, note: 'For the native game and the Rust page.' })
+    const put = (set: Record<string, number>) => {
+      const next = { ...look.numbers, ...set }
+      for (const [k, base] of Object.entries(PHYSICS)) if (next[k] === base) delete next[k]
+      if (Object.keys(next).length) look.numbers = next
+      else delete look.numbers
+      this.changed()
+    }
+    const now = (k: keyof typeof PHYSICS) => look.numbers?.[k] ?? PHYSICS[k]
+    const row = (k: keyof typeof PHYSICS, label: string, max: number, step: number, unit: string, note: string) =>
+      slider({ label, value: now(k), min: 0, max, step, neutral: PHYSICS[k], unit, note, onInput: (v) => put({ [k]: v }) })
+    const slopes = el('div', 'define-slot')
+    const minds = () => (['steep.slow', 'steep.most', 'steep.slides'] as const).some((k) => now(k) < 90)
+    const draw = () => slopes.replaceChildren(...(minds() ? [
+      row('steep.slow', 'Slower from', 90, 1, '°', 'People and animals climb more slowly from here on'),
+      row('steep.most', 'Steepest climb', 90, 1, '°', 'Animals manage 5° more. Stairs and curbs do not count'),
+      row('steep.slides', 'Slides from', 90, 1, '°', 'Whoever stands on anything steeper slides down'),
+    ] : []))
+    bodyOf(g).append(
+      toggle({
+        label: 'Steep slopes stop people',
+        value: minds(),
+        note: 'Off: anybody can walk up anything',
+        onChange: (on) => {
+          put(on ? { 'steep.slow': 30, 'steep.most': 47, 'steep.slides': 50 } : { 'steep.slow': 90, 'steep.most': 90, 'steep.slides': 90 })
+          draw()
+        },
+      }),
+      slopes,
+      row('aircraft.harm', 'Aircraft crash damage', 2, 0.1, '×', 'At 1 a dive wrecks an aircraft. At 0 nothing harms it'),
+    )
+    draw()
     return g
   }
 

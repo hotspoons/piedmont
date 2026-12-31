@@ -23,6 +23,58 @@ pub struct Intent {
     pub turn: f64, pub lift: f64, pub nose: f64, pub boost: bool, pub jump: bool,
     /// on foot, how many times as fast as their legs would: a spell's doing
     pub quick: Option<f64>,
+    /// what a slope is to whoever goes on feet
+    pub steep: Steep,
+    /// a plane that brakes on its wheels lets go of the air (the TypeScript has none that does)
+    pub dumps: bool,
+}
+/// What a slope is to whoever goes on feet, in degrees: slower from `slow` on, no further up from `most` on, and down it goes from
+/// `slides` on. 90 is never (`OFF`), which is how the TypeScript has it. What has four legs gets `SURE` further with each.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Steep { pub slow: f64, pub most: f64, pub slides: f64 }
+impl Default for Steep { fn default() -> Self { Steep { slow: 30.0, most: 47.0, slides: 50.0 } } }
+const SURE: f64 = 5.0;
+const fn slope(key: &'static str, name: &'static str, base: f64, help: &'static str) -> piedmont_tune::Row { piedmont_tune::Row { key, name, unit: "°", range: [0.0, 90.0, 1.0], base, help, scene: "slope" } }
+impl piedmont_tune::Tuned for Steep {
+    fn id(&self) -> &'static str { "steep" }
+    fn title(&self) -> &'static str { "Steep slopes on foot" }
+    fn rows(&self) -> &'static [piedmont_tune::Row] {
+        const { &[
+            slope("slow", "Slower from", 30.0, "From here on people and animals climb more slowly, down to nothing at the steepest climb. At 90 a slope slows nobody."),
+            slope("most", "Steepest climb", 47.0, "Nobody gets up anything steeper. Animals manage 5° more. Stairs and curbs do not count. At 90 there is no limit."),
+            slope("slides", "Slides from", 50.0, "Whoever stands on anything steeper slides down. Animals hold on 5° longer. At 90 nobody slides."),
+        ] }
+    }
+    fn get(&self, key: &str) -> Option<f64> { Some(match key { "slow" => self.slow, "most" => self.most, "slides" => self.slides, _ => return None }) }
+    fn set(&mut self, key: &str, v: f64) { match key { "slow" => self.slow = v, "most" => self.most = v, "slides" => self.slides = v, _ => {} } }
+}
+impl Steep {
+    /// slopes that nobody minds
+    pub const OFF: Steep = Steep { slow: 90.0, most: 90.0, slides: 90.0 };
+    /// the part of their pace that somebody keeps up a slope of `a` rad
+    fn pace(&self, a: f64, sure: f64) -> f64 {
+        let (a, slow, most) = (a.to_degrees(), self.slow + sure, self.most + sure);
+        if a >= most { 0.0 } else if a <= slow { 1.0 } else { (most - a) / (most - slow) }
+    }
+}
+/// The slope somebody stands on, m up for each m east and south. It is what all of the ground within `NEAR` m of them has: a stair is flat on
+/// every tread, and a kerb, a porch or a bank is over before that.
+fn hill(s: &State, body: &Body, w: &dyn Around) -> [f64; 2] {
+    const NEAR: i32 = 10;
+    let up = s.at[1] + body.height;
+    [[0.1, 0.0], [0.0, 0.1]].map(|d| {
+        let at = |i: i32| w.support(s.at[0] + d[0] * f64::from(i), s.at[2] + d[1] * f64::from(i), up);
+        let (mut was, mut least) = (at(-NEAR), f64::INFINITY);
+        for i in 1 - NEAR..=NEAR {
+            let now = at(i);
+            let g = was.zip(now).map_or(0.0, |(a, b)| (b - a) / 0.1);
+            // (up on one side and down on the other is a ridge or a ditch, and no slope)
+            if least.is_finite() && g * least < 0.0 { return 0.0 }
+            if g.abs() < least.abs() { least = g }
+            was = now
+        }
+        least
+    })
 }
 /// how much of a move was made, 0 to 1, and the way out of what was hit
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -66,6 +118,8 @@ pub struct State {
     pub steer: f64, pub effort: f64, pub lever: f64, pub parked: bool, pub path: f64, /** rad/s a wing flown by its own stick rolls at, and how far into a roll that is kept up it is */ pub spin: f64, pub rolling: f64, /** the way it is going, for a level view, and s its nose has pointed back */ pub heading: f64, pub back: f64, pub lit: bool, /** how hot what flies burns: 0.12 idle, 0.34 with the lever up, 1.7 on the burner */ pub hot: f64, /** how far down the wheels of what flies are: 1 on the ground, 0 once they are up behind it */ pub gear: f64, pub wet: bool,
     /// how hard it met something in this step, m/s
     pub bump: f64,
+    /// an aircraft: how much of what it can take that was, 0 to 1 and more; and what it has taken by now, 1: it is a wreck
+    pub strike: f64, pub damage: f64,
     pub climb: f64,
     pub mouth: Mouthing,
     pub blow: Option<Blow>,
@@ -73,7 +127,7 @@ pub struct State {
 }
 impl State {
     pub fn new(at: V, yaw: f64) -> Self {
-        State { blow: None, at, vel: [0.0; 3], yaw, pitch: 0.0, roll: 0.0, phase: 0.0, stalled: false, grounded: false, speed: 0.0, slide: 0.0, look: [yaw, 0.0], steer: 0.0, effort: 0.0, lever: 0.75, parked: false, path: 0.0, spin: 0.0, rolling: 0.0, heading: yaw, back: 0.0, lit: false, hot: 0.0, gear: 1.0, wet: false, bump: 0.0, climb: 0.0, mouth: Mouthing::default(), grip: Grip::default() }
+        State { blow: None, at, vel: [0.0; 3], yaw, pitch: 0.0, roll: 0.0, phase: 0.0, stalled: false, grounded: false, speed: 0.0, slide: 0.0, look: [yaw, 0.0], steer: 0.0, effort: 0.0, lever: 0.75, parked: false, path: 0.0, spin: 0.0, rolling: 0.0, heading: yaw, back: 0.0, lit: false, hot: 0.0, gear: 1.0, wet: false, bump: 0.0, strike: 0.0, damage: 0.0, climb: 0.0, mouth: Mouthing::default(), grip: Grip::default() }
     }
 }
 
@@ -171,8 +225,25 @@ fn legs(m: &Leg, body: &Body, s: &mut State, c: &Intent, dt: f64, w: &dyn Around
     let go = if first { way } else { s.yaw };
     let facing = if first { 1.0 } else { 0f64.max(cos(way - s.yaw)) };
     let want = ask * pace * facing;
-    let (vx, vz) = (sin(go) * want, -cos(go) * want);
-    let by = m.accel * (if s.grounded { 1.0 } else { 0.15 }) * dt;
+    let (mut vx, mut vz) = (sin(go) * want, -cos(go) * want);
+    let mut by = m.accel * (if s.grounded { 1.0 } else { 0.15 }) * dt;
+    let mut down = 0.0;
+    // (nor does anybody leap up it: a deer comes three and a half metres off the ground)
+    if c.steep != Steep::OFF && !s.wet && w.support(s.at[0], s.at[2], s.at[1] + body.step).is_some_and(|y| s.at[1] - y < 4.0) {
+        let (g, sure) = (hill(s, body, w), if m.base > 0.0 { SURE } else { 0.0 });
+        let t = hypot(g[0], g[1]);
+        let (way, a, hold) = (hypot(vx, vz), atan(t), c.steep.slides + sure);
+        // (whoever goes slantwise has less of a slope)
+        let climbs = if way > 1e-6 { (vx * g[0] + vz * g[1]) / way } else { 0.0 };
+        if climbs > 0.0 { let k = c.steep.pace(atan(climbs), sure); vx *= k; vz *= k }
+        if s.grounded && t > 0.0 && a.to_degrees() > hold {
+            // (feet find no hold on it, but to stop whoever comes running up)
+            if s.vel[0] * g[0] + s.vel[2] * g[1] <= 0.0 { by = 0.0 }
+            let pull = G * (sin(a) - tan(hold.to_radians()) * cos(a)) * cos(a) * dt;
+            s.vel[0] -= g[0] / t * pull; s.vel[2] -= g[1] / t * pull;
+            down = t
+        }
+    }
     let (dx, dz) = (vx - s.vel[0], vz - s.vel[2]);
     let d = hypot(dx, dz);
     let k = if d > by { by / d } else { 1.0 };
@@ -181,6 +252,8 @@ fn legs(m: &Leg, body: &Body, s: &mut State, c: &Intent, dt: f64, w: &dyn Around
     let was = s.at;
     s.bump = travel(s, [s.vel[0] * dt, 0.0, s.vel[2] * dt], body, body.step, w, true);
     if s.wet && s.bump > 0.0 && ask > 0.05 && haul_out(s, body, w, go) { s.bump = 0.0 }
+    // (who slides stays on the slope)
+    if down > 0.0 { s.climb = -down * hypot(s.vel[0], s.vel[2]) }
     s.wet = stand(s, body, w, dt, was) > body.height * 0.45;
     // a head that meets the lintel in a jump comes down
     if !s.grounded && s.vel[1] > 0.0 && w.sweep(was, [0.0, s.vel[1] * dt, 0.0], body, body.step).is_some() { s.vel[1] = 0.0; s.at[1] = was[1] }
@@ -288,10 +361,10 @@ fn winged(m: &row::Air, l: &Leg, body: &Body, s: &mut State, c: &Intent, dt: f64
 const SUB: f64 = 1.0 / 60.0;
 /// `stepMode`: move on by `dt`. A car is not moved here: it belongs to the solver.
 pub fn step(row: &Row, s: &mut State, c: &Intent, dt: f64, w: &dyn Around, first: bool) {
-    let (mut bump, mut c, mut left) = (0f64, *c, 0.2f64.min(dt));
+    let (mut bump, mut strike, mut c, mut left) = (0f64, 0f64, *c, 0.2f64.min(dt));
     while left > 1e-6 {
         let d = SUB.min(left);
-        s.bump = 0.0;
+        (s.bump, s.strike) = (0.0, 0.0);
         match &row.motion {
             Motion::Legs(m) => { legs(m, &row.body, s, &c, d, w, first); c.jump = false }
             Motion::Wheels(m) => { wheels(m, &row.body, s, &c, d, w); if m.hop > 0.0 { c.jump = false } }
@@ -300,7 +373,8 @@ pub fn step(row: &Row, s: &mut State, c: &Intent, dt: f64, w: &dyn Around, first
             Motion::Car | Motion::Other(_) => { s.speed = 0.0; s.vel = [0.0, s.vel[1], 0.0] }
         }
         bump = bump.max(s.bump);
+        strike = strike.max(s.strike);
         left -= SUB;
     }
-    s.bump = bump;
+    (s.bump, s.strike) = (bump, strike);
 }

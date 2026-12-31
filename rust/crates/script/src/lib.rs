@@ -263,8 +263,8 @@ impl Door for Hands<'_> {
             }
             // what is not shown from now on, and what is again
             // what the program round the engine lets one set, and one of them set: false if there is none of that name
-            "settings" => w.say_settings(),
-            "setting" => json!(w.set_setting(&text(&v[0]), n(&v[1]))),
+            "settings" => { let mut all = w.say_settings(); if let (Some(a), serde_json::Value::Object(b)) = (all.as_object_mut(), w.say_numbers()) { a.extend(b) } all }
+            "setting" => json!(w.set_setting(&text(&v[0]), n(&v[1])) || w.number(&text(&v[0]), Some(n(&v[1]))).is_ok()),
             // how the menu looks while this game is played: `theme.rs` in the engine; what is wrong with it
             "menu" => json!(w.game_menu(&v)),
             "hide" => { w.hide(&text(&v[0]), v[1] == true); Value::Null }
@@ -335,7 +335,7 @@ fn show(w: &World, link: &Link) {
     (n[23], n[24]) = (one(w.rider.is_some()), 0.0);
     if let Some(r) = &w.rider {
         let (s, c, half) = (&r.state, &r.want, std::f64::consts::FRAC_PI_2);
-        n[..16].copy_from_slice(&[s.at[0], -s.at[2], s.at[1], s.yaw.to_degrees().rem_euclid(360.0), s.speed, s.slide, 0.0, 0.0, one(s.grounded), 0.0, s.yaw - half, s.pitch, s.roll, s.vel[0], s.vel[1], s.vel[2]]);
+        n[..16].copy_from_slice(&[s.at[0], -s.at[2], s.at[1], s.yaw.to_degrees().rem_euclid(360.0), s.speed, s.slide, 0.0, 0.0, one(s.grounded), s.damage, s.yaw - half, s.pitch, s.roll, s.vel[0], s.vel[1], s.vel[2]]);
         (n[24], n[25]) = (one(r.row.on_foot()), one(r.view == rides::View::First));
         n[26..39].copy_from_slice(&[s.look[0], s.look[1], s.yaw, c.fwd, c.side, c.strafe, c.turn, c.lift, c.nose, one(c.boost), one(c.jump), 0.0, f64::NAN]);
         (n[48], n[54], n[55], n[56], n[57], n[58]) = (r.row.body.radius, s.phase, s.effort, s.steer, s.path, s.lever);
@@ -409,7 +409,7 @@ pub fn hang(g: &mut Game, open: impl FnOnce(Rc<Link>, &mut dyn Door) -> Result<B
             // what the script did to them, or what it was shown
             let s = &mut r.state;
             (s.at, s.vel, s.yaw, s.pitch, s.roll, s.look, s.speed) = ([n[0], n[2], -n[1]], [n[13], n[14], n[15]], n[28], n[11], n[12], [n[26], n[27]], n[4]);
-            r.want = Intent { fwd: n[29], side: n[30], strafe: n[31], turn: n[32], lift: n[33], nose: n[34], boost: n[35] > 0.5, jump: n[36] > 0.5, quick: Some(n[38]).filter(|q| q.is_finite()) };
+            r.want = Intent { fwd: n[29], side: n[30], strafe: n[31], turn: n[32], lift: n[33], nose: n[34], boost: n[35] > 0.5, jump: n[36] > 0.5, quick: Some(n[38]).filter(|q| q.is_finite()), ..Intent::default() };
             r.moved = n[49] > 0.5;
             return
         }

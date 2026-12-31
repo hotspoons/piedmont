@@ -8,7 +8,7 @@ use std::f64::consts::PI;
 #[derive(Clone, Copy, Default)]
 struct Aero { pitch: f64, roll: f64, yaw: f64, pull: f64 }
 #[derive(Clone, Copy, Default)]
-struct Stick { pitch: f64, roll: f64, yaw: f64, throttle: f64, lift: f64, boost: bool, brake: bool, slide: f64, aero: Option<Aero> }
+struct Stick { pitch: f64, roll: f64, yaw: f64, throttle: f64, lift: f64, boost: bool, brake: bool, /** nothing is left of what the wing carries */ dump: bool, slide: f64, aero: Option<Aero> }
 
 /// forward, right and up of an attitude
 pub fn axes(yaw: f64, pitch: f64, roll: f64) -> [V; 3] {
@@ -91,7 +91,8 @@ fn fly(sp: &Craft, s: &State, c: &Stick, dt: f64, g: f64, ground: &dyn Fn(f64, f
         if (c.yaw != 0.0 || c.aero.is_some()) && !s.grounded { push(&mut acc, right, -dot(n.vel, right) * 0.9) }
         let alpha = angle_of_attack(n.vel, fwd, up);
         let critical = alpha.abs() >= 0.415 || (v > 1.0 && dot(n.vel, fwd) <= 0.0);
-        if v >= sp.stall && !critical { push(&mut acc, up, (sp.lift * c.aero.map_or(1.0, |a| a.pull) * v * v * alpha) / sp.mass) }
+        if c.dump {}
+        else if v >= sp.stall && !critical { push(&mut acc, up, (sp.lift * c.aero.map_or(1.0, |a| a.pull) * v * v * alpha) / sp.mass) }
         else { n.stalled = true; push(&mut acc, up, (sp.lift * v * v * alpha * 0.15) / sp.mass) }
     }
     acc[1] -= g;
@@ -206,6 +207,8 @@ fn wing(m: &Air, s: &mut State, c: &Intent, dt: f64, g: f64) -> Stick {
         if s.parked { s.lever = 0.0 }
         out.throttle = s.lever;
         out.brake = c.jump || s.parked || (c.fwd < 0.0 && (s.grounded || s.lever <= 0.0));
+        // braked on its wheels it stays on them: over a rise it would fly again, too slowly, and drop
+        out.dump = c.dumps && c.fwd < 0.0 && stick <= 0.0 && s.gear > 0.0;
         // (in the air the stick of what has stunts is the wing's own: `direct`)
         if m.stunts.is_some() && !s.grounded {} else if stick != 0.0 { s.path = clamp(s.path + stick * 0.6 * dt, -1.1, m.climb) } else if s.path.abs() < 0.12 { s.path *= exp(-2.0 * dt) }
         let spare = (v - sp.stall * 1.08) / (sp.stall * 0.25);
@@ -250,11 +253,26 @@ fn rotor(m: &Air, s: &State, c: &Intent, g: f64) -> Stick {
     out
 }
 
+/// m/s into the ground that an aircraft takes without harm, a hard landing; and how many more make a wreck of it
+const HARD: f64 = 6.0;
+const WRECKS: f64 = 8.0;
+/// Whoever holds the key for down comes down with so much of what a rotor sinks at, and that is a landing.
+const SINKS: f64 = 1.15;
+/// How much of what it can take a blow of `into` m/s is. With a wing or the nose down first, what it flies along at counts too: all of `off`
+/// is on its side or its back.
+fn strike(m: &Air, s: &State, into: f64, fast: f64) -> f64 {
+    let off = clamp(((s.roll.abs() - 0.35) / 0.7).max((-s.pitch - 0.17) / 0.6), 0.0, 1.0);
+    let safe = if matches!(m.craft.flight, Flight::Rotor | Flight::Omni) { HARD.max(m.rise * SINKS) } else { HARD };
+    ((into.max(0.0) + off * 0.35 * fast - safe) / WRECKS).max(0.0)
+}
+
 /// `stepAir`
 pub fn step(m: &Air, body: &Body, s: &mut State, c: &Intent, dt: f64, w: &dyn Around) {
     let (sp, g) = (&m.craft, w.gravity());
     let has_wings = matches!(sp.flight, Flight::Wing | Flight::Flap);
-    let stick = if has_wings { wing(m, s, c, dt, g) } else { rotor(m, s, c, g) };
+    // (a wreck does nothing more)
+    let dead = s.damage >= 1.0;
+    let stick = if dead { s.lever = 0.0; Stick { brake: true, ..Default::default() } } else if has_wings { wing(m, s, c, dt, g) } else { rotor(m, s, c, g) };
     let foot = s.at[1];
     // it lands on roofs, decks and water as well as on the ground
     let under = |x: f64, z: f64| {
@@ -263,17 +281,27 @@ pub fn step(m: &Air, body: &Body, s: &mut State, c: &Intent, dt: f64, w: &dyn Ar
     };
     let n = fly(sp, &State { at: [s.at[0], foot + sp.clearance, s.at[2]], ..*s }, &stick, dt, g, &under);
     let d = [n.at[0] - s.at[0], n.at[1] - sp.clearance - foot, n.at[2] - s.at[2]];
-    *s = State { at: s.at, ..n };
+    // what it meets the ground with, and what it meets on the way; nobody harms a saucer, nor what lands on feet
+    let (was, takes) = (*s, sp.flight != Flight::Ufo && m.legs.is_none());
+    if takes && n.grounded && !was.grounded {
+        let along = hypot(was.vel[0], was.vel[2]);
+        // (into a hill is harder than on to a plain; a bump that is over at once is for the wheels)
+        let rise = |m: f64| { let k = if along > 0.5 { m / along } else { 0.0 }; under(n.at[0], n.at[2]).zip(under(n.at[0] + was.vel[0] * k, n.at[2] + was.vel[2] * k)).map_or(0.0, |(a, b)| clamp((b - a) / m, 0.0, 0.6)) };
+        let rise = rise(3.0).min(rise(12.0));
+        s.strike = strike(m, &was, along * rise - was.vel[1], len(was.vel))
+    }
+    *s = State { at: s.at, strike: s.strike, ..n };
     heading(s, dt);
     s.bump = travel(s, d, body, 0.25, w, false);
+    if takes { s.strike = s.strike.max(strike(m, &State { roll: 0.0, pitch: 0.0, ..was }, s.bump, 0.0)) }
     if s.bump > 6.0 && has_wings { s.path = s.path.max(0.1); s.lever *= 0.6 }
     s.speed = hypot(s.vel[0], s.vel[2]) * if sin(s.yaw) * s.vel[0] - cos(s.yaw) * s.vel[2] < -0.5 { -1.0 } else { 1.0 };
-    let works = if s.grounded && stick.throttle == 0.0 { 0.15 } else { (if sp.flight == Flight::Flap && c.nose + c.lift > 0.0 { 0.85 } else { 0.3f64 }).max(clamp(stick.throttle.abs(), 0.0, 1.0)) };
+    let works = if dead { 0.0 } else if s.grounded && stick.throttle == 0.0 { 0.15 } else { (if sp.flight == Flight::Flap && c.nose + c.lift > 0.0 { 0.85 } else { 0.3f64 }).max(clamp(stick.throttle.abs(), 0.0, 1.0)) };
     s.effort += (works - s.effort) * ease(2.0, dt);
     s.steer = stick.yaw * 0.4;
     s.lit = stick.boost && s.lever > 0.4;
     // (as the jet of figures.ts is posed: the burner lights fast and goes out slowly)
-    s.hot += ((if s.lit { 1.7 } else { 0.12 + s.lever * 0.22 }) - s.hot) * (dt * if s.lit { 7.0 } else { 3.0 }).min(1.0);
+    s.hot += ((if dead { 0.0 } else if s.lit { 1.7 } else { 0.12 + s.lever * 0.22 }) - s.hot) * (dt * if s.lit { 7.0 } else { 3.0 }).min(1.0);
     s.gear = if s.grounded { 1.0 } else { (s.gear - dt * 0.6).max(0.0) };
     s.look[0] = s.yaw;
     s.wet = false;

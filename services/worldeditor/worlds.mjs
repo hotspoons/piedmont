@@ -160,6 +160,11 @@ export function validate(world, sharding = {}) {
         else for (const [id, on] of Object.entries(L.modes)) if (!/^[a-z][a-z0-9-]{0,31}$/.test(id) || typeof on !== 'boolean') errors.push(`look.modes: "${id}" must be a mode id set to true or false`)
       }
       // what a driver with nothing in hand has to shoot with, and whether aircraft shoot (game/powers/armout.ts)
+      if (L.numbers != null) {
+        const all = typeof L.numbers === 'object' && !Array.isArray(L.numbers) ? Object.entries(L.numbers) : [['', NaN]]
+        // (which there are and how far they go is the engine's to say: it cuts one to its range and tells of one it has not)
+        if (all.some(([k, v]) => !/^[a-z][\w-]*\.\w+$/i.test(k) || !Number.isFinite(v))) errors.push("look.numbers must be numbers under the names the engine's tuning panel has for them, as { 'steep.most': 60, 'aircraft.harm': 0 }")
+      }
       if (L.arms != null) {
         const { hand, aircraft, ...rest } = typeof L.arms === 'object' && !Array.isArray(L.arms) ? L.arms : { bad: 1 }
         if (Object.keys(rest).length) errors.push('look.arms must be { hand, aircraft } and nothing else')
@@ -245,6 +250,7 @@ export function fromDraw({ slug, name, boundary, centre, radius_m, primary, road
     if (Number.isFinite(look.relief) && Number(look.relief) !== 1) L.relief = Number(look.relief)
     // kept as they came, so that `validate` refuses a bad one; an empty choice is no choice
     if (look.modes != null && !(typeof look.modes === 'object' && !Object.keys(look.modes).length)) L.modes = look.modes
+    if (look.numbers != null && !(typeof look.numbers === 'object' && !Object.keys(look.numbers).length)) L.numbers = look.numbers
     if (look.arms != null && !(typeof look.arms === 'object' && !Object.keys(look.arms).length)) L.arms = look.arms
     if (Object.keys(L).length) world.look = L
   }
