@@ -5,7 +5,7 @@ use crate::{stage::{Job, Pose, Posed}, style::{self, cap, Face, Hit, Item, Kind,
 use keys::Page;
 use style::{dress::Dress, three::{self, Shown, NAMES}};
 use piedmont_render::Sitter;
-use piedmont_engine::{vehicles::Group, by_the_sun, input::{self, Binds, Pad}, looks::{civil, day_of, day_there, season_on, Wishes}, settings::Setting, theme::Theme, weather::Choice, World};
+use piedmont_engine::{vehicles::Group, by_the_sun, input::{self, Binds, Pad, Rests}, looks::{civil, day_of, day_there, season_on, Wishes}, settings::Setting, theme::Theme, weather::Choice, World};
 use serde_json::{json, Value};
 use std::{cell::{Cell, RefCell}, collections::{BTreeSet, HashMap}, sync::Arc};
 mod keys;
@@ -154,12 +154,12 @@ pub struct Menu {
     /// the tuning panel; open while the menu is not
     pub(crate) tuner: Tuner,
     governor: Governor,
-    games: Vec<Played>, /** those that cannot be played here, and why; and s until that is looked at again */ lacks: Vec<(String, &'static str)>, asked: f64, game: usize, /** a race is on */ race: bool, vehicles: Vec<(String, String, Group)>, /** and their pictures */ pics: Vec<Option<char>>, /** what they were found by: the vehicle files somebody added, and which of all a game allows */ found: Option<(Vec<String>, Option<Vec<String>>)>, /** the vehicles as they stand by themselves, none where one cannot, and the one that is being made ready */ had: HashMap<String, Option<Arc<Pose>>>, making: Option<String>, /** the one that is driven */ rides: String, /** there is another that the card has not drawn yet */ fresh: Cell<bool>, /** Atlas has a map to show */ mapped: Cell<bool>, /** the letters of the first page are there, for a picture of this size and so on */ ready: RefCell<Option<String>>, map: usize, vehicle: usize, part: Part, row: usize, /** the day of the year all that grows was made for */ leafed: Option<f64>, /** another season is wanted once whoever goes through the months has come to rest: all that grows is made anew for it */ due: Option<(Part, usize)>, keys: Page, /** which of the player's keys these are, for a world that has not got them yet */ bound: u32, was: Pad, held: Option<(Act, f64)>, /** how far the wheel has turned since the last line */ rolled: f32, /** a pad's button that closed it is still down */ rests: bool, why: String,
+    games: Vec<Played>, /** those that cannot be played here, and why; and s until that is looked at again */ lacks: Vec<(String, &'static str)>, asked: f64, game: usize, /** a race is on */ race: bool, vehicles: Vec<(String, String, Group)>, /** and their pictures */ pics: Vec<Option<char>>, /** what they were found by: the vehicle files somebody added, and which of all a game allows */ found: Option<(Vec<String>, Option<Vec<String>>)>, /** the vehicles as they stand by themselves, none where one cannot, and the one that is being made ready */ had: HashMap<String, Option<Arc<Pose>>>, making: Option<String>, /** the one that is driven */ rides: String, /** there is another that the card has not drawn yet */ fresh: Cell<bool>, /** Atlas has a map to show */ mapped: Cell<bool>, /** the letters of the first page are there, for a picture of this size and so on */ ready: RefCell<Option<String>>, map: usize, vehicle: usize, part: Part, row: usize, /** the day of the year all that grows was made for */ leafed: Option<f64>, /** another season is wanted once whoever goes through the months has come to rest: all that grows is made anew for it */ due: Option<(Part, usize)>, keys: Page, /** which of the player's keys these are, for a world that has not got them yet */ bound: u32, was: Pad, held: Option<(Act, f64)>, /** how far the wheel has turned since the last line */ rolled: f32, /** a pad's button that closed it is still down */ rests: Rests, why: String,
     /// how it stood when it was drawn last, where the mouse was, the slider it holds, and whether a pad was the last to choose
     look: RefCell<Motion>, /** what the world or the game says of it, that as it is drawn, and the fonts that were asked for */ theme: Option<Theme>, worn: Dress, sent: BTreeSet<&'static str>, mouse: [f32; 2], grip: Option<(usize, [f32; 2])>, padded: bool,
 }
 impl Menu {
-    pub fn new(now: Settings, quits: bool) -> Menu { Menu { open: false, now, asks: vec![], changed: false, maps: vec![], playing: String::new(), turned: Default::default(), full: None, picks: vec![], quits, tuner: Tuner::default(), governor: Governor::default(), games: games(), lacks: vec![], asked: 0.0, game: 0, race: false, vehicles: vec![], pics: vec![], map: 0, vehicle: 0, part: Part::Main, row: 0, leafed: None, due: None, clock: None, blip: None, dense: 1.0, found: None, had: HashMap::new(), making: None, rides: String::new(), fresh: Cell::new(false), mapped: Cell::new(false), ready: RefCell::default(), rolled: 0.0, still: None, calm: false, lent: None, keys: Page::default(), bound: 1, was: Pad::default(), held: None, rests: false, why: String::new(), look: RefCell::default(), theme: None, worn: Dress::default(), sent: BTreeSet::new(), mouse: [-1.0; 2], grip: None, padded: false } }
+    pub fn new(now: Settings, quits: bool) -> Menu { Menu { open: false, now, asks: vec![], changed: false, maps: vec![], playing: String::new(), turned: Default::default(), full: None, picks: vec![], quits, tuner: Tuner::default(), governor: Governor::default(), games: games(), lacks: vec![], asked: 0.0, game: 0, race: false, vehicles: vec![], pics: vec![], map: 0, vehicle: 0, part: Part::Main, row: 0, leafed: None, due: None, clock: None, blip: None, dense: 1.0, found: None, had: HashMap::new(), making: None, rides: String::new(), fresh: Cell::new(false), mapped: Cell::new(false), ready: RefCell::default(), rolled: 0.0, still: None, calm: false, lent: None, keys: Page::default(), bound: 1, was: Pad::default(), held: None, rests: Default::default(), why: String::new(), look: RefCell::default(), theme: None, worn: Dress::default(), sent: BTreeSet::new(), mouse: [-1.0; 2], grip: None, padded: false } }
     fn motion(&self) -> usize { self.lent.or(self.now.motion).unwrap_or(if self.calm { 0 } else { MOTION.len() - 1 }) }
     /// Once a picture, before the game's: how much of its speed the player is to see. A game may read and set it as `view.motion`
     /// among the settings, until the player chooses again or another world is opened.
@@ -286,7 +286,7 @@ impl Menu {
             let other = if !self.keys.waits() { self.keys.none(&w.input, &mut self.now.binds, true) } else if edge(9) { self.keys.forget(); false } else { self.keys.pad(&w.input, &mut self.now.binds, &p, &was) };
             self.binds(w, other)
         }
-        else if edge(9) { self.show(w, !self.open); self.rests = true }
+        else if edge(9) { self.show(w, !self.open); self.rests.hold(&p) }
         else if self.open || self.tuner.open {
             // (over the panel only the cross chooses: the sticks still drive)
             let open = self.open;
@@ -299,14 +299,12 @@ impl Menu {
                     self.held = Some((a, if left <= 0.0 { self.tuner.again(true); self.press(w, a); AGAIN } else { left }));
                 }
             }
-            if open { self.rests = true }
+            if open { self.rests.hold(&p) }
         }
         let p = self.tuner.rest(p);
         if self.open { return Pad { connected: p.connected, ..Pad::default() } }
         // (the button that closed it is not also a jump)
-        if self.rests && p.connected && p.buttons.iter().any(|b| *b > 0.5) { return Pad { connected: true, ..Pad::default() } }
-        self.rests = false;
-        p
+        self.rests.over(p)
     }
     fn press(&mut self, w: &mut World, a: Act) { if self.open { self.act(w, a) } else if self.tuner.open { self.changed |= self.tuner.act(&mut self.now.tuning, a) } }
     /// Once a picture, before it is drawn: `all` calls what it is given with everybody who has numbers to be turned.
@@ -740,6 +738,25 @@ mod tests {
         assert_eq!(m.pad(&mut w, p, 0.016).buttons[0], 0.0);
         m.pad(&mut w, Pad { connected: true, ..Pad::default() }, 0.016);
         assert_eq!(m.pad(&mut w, p, 0.016).buttons[0], 1.0);
+    }
+    /// Whoever has the gas down already when the menu closes drives on, and a button that never comes up takes nothing else with it.
+    #[test]
+    fn a_pad_is_there_at_once_after_a_pause() {
+        let (mut w, mut m) = (world(), Menu::new(Settings::default(), true));
+        press(&mut m, &mut w, 9);
+        let mut p = Pad { connected: true, axes: [0.7, 0.0, 0.0, 0.0], ..Pad::default() };
+        (p.buttons[7], p.buttons[16]) = (1.0, 1.0);
+        assert_eq!(m.pad(&mut w, p, 0.016).buttons[7], 0.0);
+        p.buttons[9] = 1.0;
+        m.pad(&mut w, p, 0.016);
+        assert!(!m.open);
+        for on in [1.0, 0.0] {
+            p.buttons[9] = on;
+            let q = m.pad(&mut w, p, 0.016);
+            assert_eq!((q.buttons[7], q.axes[0], q.buttons[9], q.buttons[16]), (1.0, 0.7, 0.0, 0.0));
+        }
+        p.buttons[13] = 1.0;
+        assert_eq!(m.pad(&mut w, p, 0.016).buttons[13], 1.0);
     }
     #[test]
     fn the_mouse_and_the_keys() {

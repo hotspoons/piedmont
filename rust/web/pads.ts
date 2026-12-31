@@ -39,6 +39,37 @@ export class Pads {
     try { void a?.playEffect?.('dual-rumble', { startDelay: 0, duration, strongMagnitude, weakMagnitude })?.catch(() => {}) } catch { /* then not */ }
   }
 }
+/** The pad between two pictures. It is read far more often than pictures are drawn, and a button that went down is down in the next
+ * picture however short that was; one that was let go and pressed again is up in one picture and down in the one after. */
+export class Between {
+  private now: Float64Array<ArrayBuffer> | undefined
+  private rose = new Float64Array(17)
+  private fell = new Array<boolean>(17).fill(false)
+  private gave = new Array<boolean>(17).fill(false)
+  /** how it is at this moment; none: there is none */
+  note(p: Float64Array<ArrayBuffer> | undefined) {
+    if (!p) { this.hush(); this.now = undefined; return }
+    for (let i = 0; i < 17; i++) {
+      const on = p[i] > 0.5, was = (this.now?.[i] ?? 0) > 0.5
+      if (on) { if (!was || this.rose[i]) this.rose[i] = Math.max(this.rose[i], p[i]) } else if (was) this.fell[i] = true
+    }
+    this.now = p
+  }
+  /** nobody means what was pressed until now */
+  hush() { this.rose.fill(0); this.fell.fill(false); this.gave.fill(false); this.now?.fill(0) }
+  /** once a picture: how it is for that one */
+  take(): Float64Array<ArrayBuffer> | undefined {
+    if (!this.now) return undefined
+    const out = this.now.slice()
+    for (let i = 0; i < 17; i++) {
+      if (this.gave[i] && this.fell[i]) { if (this.rose[i]) out[i] = 0 }
+      else if (this.rose[i]) { out[i] = Math.max(out[i], this.rose[i]); this.rose[i] = 0 }
+      this.fell[i] = false
+      this.gave[i] = out[i] > 0.5
+    }
+    return out
+  }
+}
 function one(p: Raw, k: Known): Float64Array<ArrayBuffer> {
   const out = new Float64Array(21), l = layoutFor(p)
   l.buttons.forEach((r, i) => { const b = p.buttons[r]; if (b && i < 17) out[i] = b.value > 0 ? b.value : +b.pressed })

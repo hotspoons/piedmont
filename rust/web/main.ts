@@ -4,7 +4,7 @@
 // one of the page's, `?mute` is without sound, `?numbers` begins with the box of numbers shown, `?program=<name>` which TypeScript game of games/ is played, and `?memory=` and `?card=` how many MB the game may take of the computer's memory and of the card's.
 import init, { ask, num as number, Page, prepare } from './piedmont_web.js'
 import { sound } from './sound.js'
-import { Pads } from './pads'
+import { Between, Pads } from './pads'
 import { file, Missing, tries, words as read } from './again'
 import ours from '../tools/maps.json'
 
@@ -149,9 +149,11 @@ async function main() {
   addEventListener('pointerup', (e) => { dragging = false; if (onMap(e, 2)) return; page.key(`Mouse${e.button}`, false, false) })
   canvas.addEventListener('pointermove', (e) => { if (!document.hasFocus()) return; if (!over(e, false) && !onMap(e, 0) && (dragging || held())) page.look(e.movementX, e.movementY) })
   canvas.addEventListener('wheel', (e) => { e.preventDefault(); onMap(e, 3, e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY) }, { passive: false })
-  const pads = new Pads()
+  const pads = new Pads(), between = new Between()
   // (a browser tells of a pad and of the pointer in a window that is not in front too)
-  const pad = () => { const p = pads.read([...(navigator.getGamepads?.() ?? [])]); page.pad(document.hasFocus() ? p : p?.fill(0)) }
+  const pad = () => { between.note(pads.read([...(navigator.getGamepads?.() ?? [])])); if (!document.hasFocus()) between.hush() }
+  // (a slow card makes pictures rare, and a button may be down for less than one)
+  setInterval(pad, 4)
 
   /* ---- pictures ---- */
   // `apart`: ms from one picture to the next; `here`: ms this page's thread worked on one; `card`: ms the card did, if it says;
@@ -170,6 +172,7 @@ async function main() {
     last = from
     try {
       pad()
+      page.pad(between.take())
       const was = on
       on = page.frame(dt / 1000)
       serve()

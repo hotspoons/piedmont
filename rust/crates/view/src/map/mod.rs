@@ -23,7 +23,7 @@ use card::{Act, Button};
 use find::{Finder, Named};
 use ink::{Kind, Mark, Me, Pen};
 use lens::{follow, turn, Lens, FAR};
-use piedmont_engine::{files::Files, input::{Input, Pad}, modes::row::Motion, race::Phase, route::{Ahead, Guide}, World};
+use piedmont_engine::{files::Files, input::{Input, Pad, Rests}, modes::row::Motion, race::Phase, route::{Ahead, Guide}, World};
 use piedmont_render::{Gpu, Look, Mesh, Scene};
 use squares::Squares;
 use std::{collections::HashSet, f64::consts::FRAC_PI_2};
@@ -70,7 +70,7 @@ pub struct Atlas {
     /// and in which colours
     pub(crate) print: crate::style::dress::Print,
     squares: Squares, view: Lens, /** of the screen it was last drawn on */ size: [u32; 2], want: Want, zoom: f64, pace: f64, started: bool,
-    press: Option<Press>, drag: Option<Drag>, mouse: [f64; 2], hands: Hands, down: HashSet<String>, raw: Pad, /** a button that closed it is still down */ rests: bool, /** the triggers have been let go since it was opened */ eased: bool,
+    press: Option<Press>, drag: Option<Drag>, mouse: [f64; 2], hands: Hands, down: HashSet<String>, raw: Pad, /** what closed it and is still down */ rests: Rests, /** the triggers have been let go since it was opened */ eased: bool,
     buttons: Vec<Button>, news: Option<(String, f64)>, going: Option<hop::Going>, /** 0 folded, 1 those that ask to be named, 2 all */ credits: u8, fold: f64, ink: Vec<piedmont_render::Ink>, find: Finder, /** what was found where the player's mark is */ found: Option<([f64; 2], String)>,
     /// the way there: its points are east, north, and metres along it
     guide: Guide, way: Vec<cells::P>, drawn: (u32, f64), from: [f64; 2],
@@ -93,7 +93,7 @@ impl Atlas {
         let view = Lens { x: 0.0, y: 0.0, yaw: FRAC_PI_2, pitch: LEAN, scale: 1.0, ax: 0.5, ay: 0.8, w: 1.0, h: 1.0 };
         Atlas {
             open: false, goal: None, teleport: true, shown: true, paper: None, print: crate::style::dress::PRINT, squares: Squares::new(files), view, size: [1; 2], want: Want { x: 0.0, y: 0.0, yaw: FRAC_PI_2, pitch: OPEN_LEAN, scale: OPEN_SCALE }, zoom: 1.0, pace: 0.0, started: false,
-            press: None, drag: None, mouse: [0.0; 2], hands: Hands::Mouse, down: HashSet::new(), raw: Pad::default(), rests: false, eased: false, buttons: vec![], news: None, going: None, credits: 1, fold: 14.0, ink: vec![], find: Finder::default(), found: None, guide: Guide::default(), way: vec![], drawn: (0, 0.0), from: [0.0; 2],
+            press: None, drag: None, mouse: [0.0; 2], hands: Hands::Mouse, down: HashSet::new(), raw: Pad::default(), rests: Default::default(), eased: false, buttons: vec![], news: None, going: None, credits: 1, fold: 14.0, ink: vec![], find: Finder::default(), found: None, guide: Guide::default(), way: vec![], drawn: (0, 0.0), from: [0.0; 2],
         }
     }
     /// metres by road to where the player wants to go, and across country from where the roads end
@@ -171,7 +171,7 @@ impl Atlas {
         let edge = |i: usize| pressed(&p, i) && !pressed(&was, i);
         if self.flying() {
             if edge(0) { self.sooner() } else if edge(1) { self.stay(w) }
-            self.rests = true;
+            self.rests.hold(&p);
             return Pad { connected: p.connected, ..Pad::default() }
         }
         // the D-pad's down opens it, unless a game or the player has that for something else; never a trigger
@@ -183,12 +183,11 @@ impl Atlas {
             if here && nearer { self.closer(STEP) }
             if here && further { self.closer(1.0 / STEP) }
             if here && usual { self.zoom = 1.0 }
-            if (edge(13) && free || maps) && here { self.hands = Hands::Pad; self.show(w, true); self.rests = true }
+            if (edge(13) && free || maps) && here { self.hands = Hands::Pad; self.show(w, true); self.rests.hold(&p) }
             // (the button that closed it is not also a jump)
-            else if self.rests && p.connected && p.buttons.iter().any(|b| *b > 0.5) { return Pad { connected: true, ..Pad::default() } }
-            else { self.rests = false; return p }
+            else { return self.rests.over(p) }
         } else {
-            self.rests = true;
+            self.rests.hold(&p);
             if (0..17).any(edge) || p.axes.iter().any(|a| p.connected && a.abs() > 0.3) { self.hands = Hands::Pad }
             if edge(1) || edge(9) || edge(13) || maps { self.leave(w) }
             else {

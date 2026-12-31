@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { Pads, type Raw } from '../../../rust/web/pads'
+import { Between, Pads, type Raw } from '../../../rust/web/pads'
 
 type Made = Raw & { buttons: { value: number; pressed: boolean }[]; axes: number[] }
 const made = (mapping: GamepadMappingType, buttons: number, axes: number[], index = 0): Made => ({ index, id: `pad ${index}`, mapping, connected: true, buttons: Array.from({ length: buttons }, () => ({ value: 0, pressed: false })), axes })
@@ -89,5 +89,42 @@ describe('pads of a browser', () => {
     pads.read([a, b])
     pads.shake([a, b], [1, 1, 100])
     expect(said.length).toBe(1)
+  })
+})
+
+describe('a pad between two pictures', () => {
+  const held = (v: number, i = 0) => { const p = new Float64Array(21); p[i] = v; return p }
+  const on = (b: Between, i = 0) => (b.take()?.[i] ?? 0) > 0.5
+  it('keeps a press that was over before the picture came', () => {
+    const b = new Between()
+    b.note(held(0)); expect(on(b)).toBe(false)
+    b.note(held(1)); b.note(held(0))
+    expect([on(b), on(b), on(b)]).toEqual([true, false, false])
+  })
+  it('has a button that is let go and pressed again up once in between', () => {
+    const b = new Between()
+    b.note(held(1)); expect([on(b), on(b)]).toEqual([true, true])
+    b.note(held(0)); b.note(held(1))
+    expect([on(b), on(b), on(b)]).toEqual([false, true, true])
+    b.note(held(0)); expect([on(b), on(b)]).toEqual([false, false])
+  })
+  it('counts every tap of a quick thumb at 30 pictures a second', () => {
+    const b = new Between()
+    let taps = 0, was = false
+    // (down for 20 ms and up for 60, twelve times; a picture every 33 ms)
+    for (let t = 0; t < 1200; t += 4) {
+      b.note(held(t < 960 && t % 80 < 20 ? 1 : 0))
+      if (t % 33 < 4) { const now = on(b); if (now && !was) taps++; was = now }
+    }
+    expect(taps).toBe(12)
+  })
+  it('hands sticks and half pulled triggers on as they are, and forgets all when nobody looks', () => {
+    const b = new Between(), p = held(0.3, 7)
+    p[17] = -0.6
+    b.note(p)
+    expect([b.take()![7], b.take()![17]]).toEqual([0.3, -0.6])
+    b.note(held(1)); b.hush()
+    expect(on(b)).toBe(false)
+    b.note(undefined); expect(b.take()).toBe(undefined)
   })
 })

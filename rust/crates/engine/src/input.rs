@@ -7,6 +7,17 @@ use std::collections::{BTreeMap, HashSet};
 /// a pad as the standard layout has it; whoever reads the device puts it in this order
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pad { pub connected: bool, pub buttons: [f64; 17], pub axes: [f64; 4] }
+/// The buttons that closed a menu or a map, until each is let go: none of them is also a jump. All else of the pad counts at once,
+/// the sticks and the triggers too, and one button that never comes up takes nothing with it but itself.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Rests([bool; 17]);
+impl Rests {
+    pub fn hold(&mut self, p: &Pad) { self.0 = std::array::from_fn(|i| p.connected && p.buttons[i] > 0.5 && !matches!(i, 6 | 7)) }
+    pub fn over(&mut self, mut p: Pad) -> Pad {
+        for (held, b) in self.0.iter_mut().zip(&mut p.buttons) { *held &= p.connected && *b > 0.5; if *held { *b = 0.0 } }
+        p
+    }
+}
 
 pub struct Input {
     down: HashSet<String>, edges: HashSet<String>, now: HashSet<String>,
