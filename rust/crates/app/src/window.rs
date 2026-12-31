@@ -1,6 +1,6 @@
 //! The game in a window: a picture for each the screen takes.
 use crate::{atlas, dress, gpu::{list, name, open, plain, traced, ways, Can}, hear, options::{keep, keep_rays, packed, press, rays_off, sounds, volumes, Options}, pad::Pads, table};
-use piedmont_engine::{clock::Times, feel::Feel, held::held, settings::Setting, site::{Site, MB}, Game};
+use piedmont_engine::{clock::Times, feel::Feel, held::held, input::Pad, settings::Setting, site::{Site, MB}, Game};
 use piedmont_os::place;
 use piedmont_rays::{prepare, work, Knobs, Mark, Preparing, Programs, Safe, Verdict, PRESETS};
 use piedmont_render::{Gpu, Scene};
@@ -428,6 +428,9 @@ impl Play<'_> {
         s.window.set_cursor_visible(!self.held);
         if !on { for b in ["Mouse0", "Mouse1", "Mouse2"] { self.game.world.input.release(b) } }
     }
+    /// Is the window the one in front, and can it be seen? Only then are the mouse and the pad ours: the system tells of both without
+    /// asking, of a pointer that passes over a window behind others too, and of a pad whoever is being played.
+    fn ours(&self) -> bool { !self.behind && self.screen.as_ref().is_some_and(|s| s.window.has_focus()) }
     /// a key goes down or up, by the browser's name for it
     fn key(&mut self, c: &str, down: bool, repeat: bool) {
         // (before the menu and all else that could be in the way: this is the way out)
@@ -459,8 +462,10 @@ impl Play<'_> {
         if matches!(self.turn, Some(Turn::Preparing(_))) { self.beside = (self.beside.0.max(dt * 1000.0), self.beside.1 + 1) }
         else if self.beside.1 > 0 { println!("rays: {} pictures were drawn while they were prepared, the slowest in {:.0} ms", self.beside.1, self.beside.0); self.beside = (0.0, 0) }
         self.bear(dt);
+        let ours = self.ours();
         let w = &mut self.game.world;
-        let pad = self.pads.read();
+        // (it is read all the same, or what was pressed meanwhile would be told later)
+        let pad = mine(self.pads.read(), ours);
         let pad = self.screen.as_mut().filter(|_| !self.menu.turns()).map_or(pad, |s| s.atlas.pad(w, pad));
         w.input.pad = self.menu.pad(w, pad, dt);
         if self.menu.open || self.screen.as_ref().is_some_and(|s| s.atlas.open) { w.input.drag = [0.0; 2] }
@@ -468,7 +473,7 @@ impl Play<'_> {
         press(&self.o, w, t);
         self.game.frame(dt);
         let w = &mut self.game.world;
-        if let Some(s) = self.feel.tick(w, dt, self.menu.now.rumble) { self.pads.shake(s) }
+        if let Some(s) = self.feel.tick(w, dt, self.menu.now.rumble) { if ours { self.pads.shake(s) } }
         if let (Some(b), Some(s)) = (self.menu.blip.take(), &mut self.speaker) { s.ears.sfx.blip(b, 0.0) }
         if let Some(s) = &mut self.speaker { s.tick(w, dt, &self.o.sky(w), self.behind) }
         hear(&mut self.news, w);
@@ -492,6 +497,8 @@ impl Play<'_> {
         self.watch()
     }
 }
+/// what a pad says to a window that is not in front: that it is there, and nothing else
+fn mine(p: Pad, ours: bool) -> Pad { if ours { p } else { Pad { connected: p.connected, ..Pad::default() } } }
 impl ApplicationHandler for Play<'_> {
     fn resumed(&mut self, l: &ActiveEventLoop) {
         if self.screen.is_some() { return }
@@ -501,15 +508,20 @@ impl ApplicationHandler for Play<'_> {
         }
     }
     fn window_event(&mut self, l: &ActiveEventLoop, _: WindowId, e: WindowEvent) {
+        let ours = self.ours();
         let w = &mut self.game.world;
         match e {
             WindowEvent::CloseRequested => l.exit(),
             WindowEvent::Resized(to) => if let Some(s) = &mut self.screen { if to.width > 0 && to.height > 0 { let most = s.gpu.most(); (s.config.width, s.config.height) = (to.width.min(most), to.height.min(most)); s.surface.configure(&s.gpu.device, &s.config) } },
-            WindowEvent::Occluded(is) => self.behind = is,
+            // (on another desktop, or wholly under other windows; it may keep the keys there)
+            WindowEvent::Occluded(is) => { self.behind = is; if is { w.input.let_go(); self.dragging = false; self.hold(false) } }
             WindowEvent::Focused(false) => { w.input.let_go(); self.dragging = false; self.hold(false) }
             WindowEvent::ModifiersChanged(m) => self.alt = m.state().alt_key(),
             // winit's names for the keys are the browser's
             WindowEvent::KeyboardInput { event, .. } => if let PhysicalKey::Code(c) = event.physical_key { self.key(&format!("{c:?}"), event.state == ElementState::Pressed, event.repeat) },
+            WindowEvent::CursorMoved { .. } | WindowEvent::MouseWheel { .. } if !ours => {}
+            // (a button that is let go is always heard, or it would stay down)
+            WindowEvent::MouseInput { state: ElementState::Pressed, .. } if !ours => {}
             WindowEvent::CursorMoved { position, .. } => if let Some(s) = &mut self.screen {
                 let size = [s.config.width, s.config.height];
                 self.mouse = [position.x / f64::from(size[0]), position.y / f64::from(size[1])];
@@ -539,6 +551,19 @@ impl ApplicationHandler for Play<'_> {
         }
     }
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, e: DeviceEvent) {
-        if let (true, DeviceEvent::MouseMotion { delta }) = (self.dragging || self.held, e) { let d = &mut self.game.world.input.drag; d[0] += delta.0; d[1] += delta.1 }
+        if let (true, DeviceEvent::MouseMotion { delta }) = ((self.dragging || self.held) && self.ours(), e) { let d = &mut self.game.world.input.drag; d[0] += delta.0; d[1] += delta.1 }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_pad_says_nothing_to_a_window_that_is_not_in_front() {
+        let mut p = Pad { connected: true, ..Pad::default() };
+        (p.buttons[7], p.axes[0]) = (1.0, -1.0);
+        let (away, here) = (mine(p, false), mine(p, true));
+        assert!(away.connected && away.buttons.iter().chain(&away.axes).all(|v| *v == 0.0));
+        assert!(here.buttons[7] == 1.0 && here.axes[0] == -1.0);
     }
 }

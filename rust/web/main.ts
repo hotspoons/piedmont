@@ -141,10 +141,11 @@ async function main() {
     else if (e.button === 0) { dragging = true; canvas.setPointerCapture(e.pointerId); if (page.afoot()) void Promise.resolve(canvas.requestPointerLock()).catch(() => {}) }
   })
   addEventListener('pointerup', (e) => { dragging = false; if (onMap(e, 2)) return; page.key(`Mouse${e.button}`, false, false) })
-  canvas.addEventListener('pointermove', (e) => { if (!over(e, false) && !onMap(e, 0) && (dragging || held())) page.look(e.movementX, e.movementY) })
+  canvas.addEventListener('pointermove', (e) => { if (!document.hasFocus()) return; if (!over(e, false) && !onMap(e, 0) && (dragging || held())) page.look(e.movementX, e.movementY) })
   canvas.addEventListener('wheel', (e) => { e.preventDefault(); onMap(e, 3, e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY) }, { passive: false })
   const pads = new Pads()
-  const pad = () => page.pad(pads.read([...(navigator.getGamepads?.() ?? [])]))
+  // (a browser tells of a pad and of the pointer in a window that is not in front too)
+  const pad = () => { const p = pads.read([...(navigator.getGamepads?.() ?? [])]); page.pad(document.hasFocus() ? p : p?.fill(0)) }
 
   /* ---- pictures ---- */
   // `apart`: ms from one picture to the next; `here`: ms this page's thread worked on one; `card`: ms the card did, if it says;
