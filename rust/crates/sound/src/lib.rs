@@ -4,6 +4,7 @@
 pub mod bank;
 pub mod gears;
 pub mod others;
+pub mod overhead;
 pub mod place;
 pub mod recipe;
 pub mod ride;
@@ -50,7 +51,7 @@ struct Seat { id: String, own: Own, tonnes: f64, kind: Kind, /** and not a machi
 pub struct Ears {
     pub sfx: Sfx, pub motor: Motor, pub changes: gears::Changes,
     /** the engine of the car one got out of, which goes on turning where it stands: its idle */ parked: Option<(Source, f64)>,
-    seat: Option<Seat>, car: ride::Car, ride: ride::Ride, place: place::Place, passing: others::Passing, feet: others::Feet, riding: Riding, last: Option<At>, landed: bool, struck: f64, wrecks: f64, horned: f64, beat: f64, boom: bool, roars: bool, later: Vec<(f64, &'static str, Play)>,
+    seat: Option<Seat>, car: ride::Car, ride: ride::Ride, place: place::Place, passing: others::Passing, overhead: overhead::Overhead, feet: others::Feet, riding: Riding, last: Option<At>, landed: bool, struck: f64, wrecks: f64, horned: f64, beat: f64, boom: bool, roars: bool, later: Vec<(f64, &'static str, Play)>,
     near: Vec<others::Passer>, highway: (f64, f64), /** how many strokes of lightning have been heard, or will be */ strokes: u64, /** a game's end has been heard, and a race's */ ended: [bool; 2],
 }
 
@@ -136,6 +137,7 @@ impl Ears {
         self.engine(w, dt, facts);
         self.walk(w, eye, sky);
         self.cars(w, dt, eye);
+        self.overhead.tick(&mut self.sfx, dt, w.flights.shown.values(), eye);
         self.round(w, dt, eye, sky);
     }
     /// A game that is over, and a race that is run (`sting` in uisound.ts). How a game ended is only told in words, so it has the notes that fall for nobody.

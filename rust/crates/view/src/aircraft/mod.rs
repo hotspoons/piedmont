@@ -93,7 +93,7 @@ impl Fleet {
                 Sorts::White => (60.0, [1.0, 0.95, 0.85], ahead <= 0.5),
                 Sorts::Strobe => (500.0, [0.9, 0.95, 1.0], strobe && !s.ground),
                 Sorts::Beacon => (140.0, [1.0, 0.08, 0.05], beacon),
-                Sorts::Landing => (LANDING * if small { 0.35 } else { 1.0 } * ahead.max(0.0).powi(40).max(0.0004), [1.0, 0.95, 0.86], s.above <= LIGHTS_ON && !(s.ground && s.speed < 3.0) && (small || k.rotor.is_some() || s.gear + s.flaps >= 0.02 || s.above <= 2000.0)),
+                Sorts::Landing => (LANDING * if small { 0.35 } else { 1.0 } * ahead.max(0.0).powi(40).max(0.0004), [1.0, 0.95, 0.86], s.above <= LIGHTS_ON && !(s.ground && s.speed < 3.0) && (/* (the one on the nose wheel's leg goes in with it) */ small || k.rotor.is_some() || l.at[2] != 0.0 || s.gear > 0.5) && (small || k.rotor.is_some() || s.gear + s.flaps >= 0.02 || s.above <= 2000.0)),
             };
             let bright = candela * eye;
             if !there || bright < DIM || t.lamps.len() >= MOST[1] { continue }

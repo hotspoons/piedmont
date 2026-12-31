@@ -30,6 +30,8 @@ One line for each feature. Updated 31 December 2026. How the later work is meant
 |---|---|
 | Menu themes: a world or a game chooses one of four looks, with colors and fonts of its own | Testing |
 | Evenly loud sound: a street, a car and a jet are nearer to each other, with a Loudness setting (full, normal, night) | Testing |
+| Air traffic: airliners, small planes, helicopters and fighters between the real airfields, simulated, with lights, contrails and marks on the map. Off until switched on under Time and weather | Testing |
+| Aircraft overhead are heard, as late as they are far | Testing |
 
 ## Next, in this order
 
@@ -59,7 +61,7 @@ One line for each feature. Updated 31 December 2026. How the later work is meant
 
 | Feature | State |
 |---|---|
-| Better aircraft models, inside and out | Started |
+| Better models of the aircraft you fly, inside and out | Planned |
 | A page in the editor to design a menu theme, with a live preview | Planned |
 | Rocks on slopes, better water edges | Started |
 | Split screen | Started |

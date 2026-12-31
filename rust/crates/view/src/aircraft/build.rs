@@ -92,6 +92,12 @@ impl Build<'_> {
             self.s.hull_with(&crown, 20, Some(&|r, side| { let a = (side as f64 + 0.5) / 20.0 * 360.0; if r == 2 && a.min(360.0 - a) < 72.0 { Paint::Glass } else { Paint::Body } }), None);
             row(&mut self.s, nose - front * 0.3 - l * 0.26, nose - front - l * 0.62, k.axis + h * 0.8, w * 0.735, [0.32, 0.36, 0.1])
         }
+        if fighter {
+            // a drop of glass on the back, with a bow between windscreen and hood, that goes over into a spine
+            let hood = [[0.44, 0.12, 0.3], [0.52, 0.4, 0.62], [0.6, 0.52, 0.9], [0.615, 0.53, 0.93], [0.7, 0.56, 1.0], [0.85, 0.54, 0.98], [1.0, 0.48, 0.84], [1.12, 0.4, 0.66], [1.35, 0.3, 0.46], [1.7, 0.16, 0.3]];
+            let hood = hood.map(|[f, wide, high]| ring(nose - front * f, w * wide, h * 0.72 * high, k.axis + h * 0.62));
+            self.s.hull_with(&hood, 18, Some(&|r, _| if r == 2 || r > 6 { Paint::Body } else { Paint::Glass }), None)
+        }
         self.s.paint = Paint::Body
     }
     fn wing_at(&self, t: f64) -> At {
