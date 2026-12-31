@@ -431,7 +431,7 @@ pub fn scars(w: &World) -> Vec<Thing> {
 pub fn fallen(g: &Gpu, s: &mut Scene, w: &World) -> Vec<Thing> {
     let all = &w.solid.wreck.all;
     // (what was repaired since the last picture)
-    if s.raised != w.solid.raised { s.raised = w.solid.raised; let back: Vec<_> = s.gone.iter().filter(|k| !w.solid.gone.contains(*k)).copied().collect(); s.raise(&back) }
+    if s.raised != w.solid.raised { s.raised = w.solid.raised; let back: Vec<_> = s.gone.iter().filter(|k| !w.solid.gone.contains(*k)).copied().collect(); s.raise(g, &back) }
     if w.solid.gone.is_empty() { s.forget(); return vec![] }
     if all.is_empty() && s.loose.is_empty() { return vec![] }
     for f in all { if !s.loose.contains_key(&f.n) { let had = s.lose(g, foot(f.post.at)); s.loose.insert(f.n, had); } }

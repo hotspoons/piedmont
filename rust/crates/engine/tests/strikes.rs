@@ -326,3 +326,47 @@ fn a_tree_takes_as_many_as_its_trunk_is_wide() {
     f.g.world.blast([at[0] + p.r + 0.3, p.y + 1.0, at[1]], b);
     assert!(f.g.world.solid.gone.contains(&foot(at)));
 }
+/// The trees of the far ground, which only whoever draws knows of, fall as well; and once the ground there has its own, none
+/// of those that the one stood for is solid until all is mended.
+#[test]
+fn a_tree_of_the_far_ground_falls() {
+    for (off, h) in [(300.0, 150.0), (900.0, 300.0), (1250.0, 300.0)] {
+        let at = [0.0, -off];
+        let mut f = Field::yonder(&[(Tree, at)]);
+        let y = f.ground([0.0, 0.0]) + h;
+        for _ in 0..20 { f.hang([0.0, y, 0.0], 0.0); f.turn() }
+        let to = [at[0], f.ground(at) + aim(Tree), at[1]];
+        let landed = f.fire(to, 0.0);
+        for _ in 0..240 { f.hang([0.0, y, 0.0], 0.0); f.turn() }
+        assert!(f.hit(Tree, at, landed), "{off} m off: {landed:?}");
+        let s = &f.g.world.solid;
+        assert!(s.swept.contains(&foot(at)) && f.g.world.site.as_ref().unwrap().yonder.had.is_empty(), "{off} m off");
+        // the tile comes: one stands where it stood, more or less, and one further on
+        let (near, on) = ([at[0] + 5.0, at[1] + 3.0], [at[0] + 14.0, at[1]]);
+        f.far = false;
+        f.posts = [near, on].map(|p| Post { tree: 12.0, ..Post::new(p, f.ground(p), 0.15, 5.0) }).to_vec();
+        let solid = |f: &Field| [near, on].map(|p| f.g.world.solid.who.values().any(|w| foot(w.0.at) == foot(p)));
+        let stand = |f: &mut Field| for _ in 0..30 { f.hang([at[0], f.ground(at) + 30.0, at[1]], 0.0); f.turn() };
+        stand(&mut f);
+        assert_eq!(solid(&f), [false, true], "{off} m off");
+        assert_eq!(f.g.world.mend(None), 1);
+        stand(&mut f);
+        assert_eq!(solid(&f), [true, true], "{off} m off, mended");
+    }
+}
+/// Whatever one is in, as many missiles go off in three seconds, and a key that is pressed a moment early counts.
+#[test]
+fn they_all_fire_as_fast() {
+    let count = |id: Option<&str>, key: &str, every: usize| {
+        let mut f = Field::new(&[]);
+        if let Some(id) = id { let y = f.ground([0.0, 0.0]) + 400.0; f.g.world.set_mode(id, Some(piedmont_engine::modes::place::From { at: [0.0, y, 0.0], yaw: 0.0, vel: [0.0, 0.0, -60.0], exact: true })).unwrap(); }
+        for _ in 0..10 { f.turn() }
+        for i in 0..180 { if i % every == 0 { f.g.world.input.press(key) } f.turn(); if i % every == 1 { f.g.world.input.release(key) } }
+        f.g.world.arms.fired
+    };
+    for (every, least) in [(6, 18), (12, 15)] {
+        let all = [count(None, "ControlLeft", every), count(Some("helicopter"), "KeyX", every), count(Some("jet"), "KeyX", every)];
+        println!("pressed every {every} pictures: {all:?}");
+        assert!(all.iter().all(|n| *n == all[0] && *n >= least), "{all:?}");
+    }
+}

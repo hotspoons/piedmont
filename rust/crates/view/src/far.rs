@@ -1,8 +1,8 @@
 //! The ground past the tiles one drives on, out to the haze: which of it is asked for, and how a tile of it is made. What
 //! is chosen is chosen in the engine (outer.rs).
-use crate::{dress::{photograph, Made}, trees::{woods, Grove}};
+use crate::{dress::{photograph, Made}, trees::{trunks, woods, Grove}};
 use piedmont_core::{geo::Anchor, ktx2, pack, terrain::bytes_slowly};
-use piedmont_engine::{files::{breath, doing, Files, Work}, site::Crowns, outer::{posts, Far, Id, Lie, Look}, site::Site};
+use piedmont_engine::{files::{breath, doing, Files, Work}, site::Crowns, outer::{posts, Far, Id, Lie, Look}, site::Site, solid::{Yonder, SPREAD}};
 use piedmont_render::{way, Corner, Form, Gpu, Photo, Scene, Tree, QUADS};
 use std::{collections::{BTreeMap, BTreeSet}, sync::Arc};
 
@@ -75,6 +75,11 @@ impl Fars {
             scene.keep_far(|i| w.contains(&i));
         }
         scene.veil(&self.veiled);
+        // what somebody fires at out there
+        for c in std::mem::take(&mut site.yonder.asked) {
+            let [lo, hi] = Yonder::square(c);
+            site.yonder.had.insert(c, grove.map_or(vec![], |g| trunks(&scene.yonder(lo, hi), g)));
+        }
     }
     /// the shape of one is here: now its photograph is asked for
     pub fn land(&mut self, id: Id, off: f64, l: Result<(Shape, Option<String>), String>, form: Form, files: &mut dyn Files<Made>) {
@@ -89,6 +94,7 @@ impl Fars {
 }
 
 const _: () = assert!(QUADS as usize == piedmont_engine::outer::QUADS, "what is drawn is what is stood on");
+const _: () = assert!(piedmont_render::SPREAD == SPREAD, "what is gone is not stood against");
 /// Its corners: the posts of all four quarters row by row, and then for each quarter the foot of the wall that hangs
 /// from its edge, as `piedmont_render` counts them (`far_idx`).
 async fn land(b: Result<Vec<u8>, String>, (z, x, y): Id, t: &Far, anchor: &Anchor, grove: Option<Arc<Grove>>) -> Result<Shape, String> {

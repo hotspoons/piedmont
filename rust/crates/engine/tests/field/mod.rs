@@ -1,6 +1,6 @@
 //! A flat map made here, with what a test puts on it, and missiles that are really fired.
 #![allow(dead_code)]
-use piedmont_engine::{car::V, files::{Files, Work}, modes::place::From, parked::{Group, Parked}, site::{Beside, Ground, Site}, solid::{foot, Posts}, stand::{Made, Post}, wreck::tree, Game, Start};
+use piedmont_engine::{car::V, files::{Files, Work}, modes::place::From, parked::{Group, Parked}, site::{Beside, Ground, Site}, solid::{foot, Posts, Yonder}, stand::{Made, Post}, wreck::tree, Game, Start};
 use std::collections::VecDeque;
 pub const F: f64 = 1.0 / 60.0;
 
@@ -26,17 +26,19 @@ impl Files<Ground> for Flat {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind { Tree, Pole, Car, Person, House }
 pub use Kind::*;
-pub struct Field { pub g: Game, pub posts: Vec<Post>, pub cars: Vec<Parked>, pub thrown: bool, /** nobody has parked yet: they come when this is over */ pub early: bool }
+pub struct Field { pub g: Game, pub posts: Vec<Post>, pub cars: Vec<Parked>, pub thrown: bool, /** nobody has parked yet: they come when this is over */ pub early: bool, /** no tile says what stands on it: it is far ground, and one has to ask */ pub far: bool }
 impl Field {
     /// Five flat tiles a side, each about a kilometre wide, the player in the middle, and one of these at each place, metres east and south.
     pub fn new(all: &[(Kind, [f64; 2])]) -> Field { Field::full(all, vec![]) }
     /// the same before anybody has parked: `early` says until when
-    pub fn early(all: &[(Kind, [f64; 2])]) -> Field { Field::begun(all, vec![]) }
+    pub fn early(all: &[(Kind, [f64; 2])]) -> Field { Field::begun(all, vec![], false) }
+    /// the same, where only whoever draws knows of the trees
+    pub fn yonder(all: &[(Kind, [f64; 2])]) -> Field { Field::begun(all, vec![], true) }
     /// and trees at these places as well
     pub fn full(all: &[(Kind, [f64; 2])], wood: Vec<[f64; 2]>) -> Field { Field::with(all, wood.into_iter().map(|at| oak(at, 0.2)).collect()) }
     /// and these, whose feet are put on the ground
-    pub fn with(all: &[(Kind, [f64; 2])], more: Vec<Post>) -> Field { let mut f = Field::begun(all, more); f.early = false; for _ in 0..5 { f.turn() } f }
-    fn begun(all: &[(Kind, [f64; 2])], more: Vec<Post>) -> Field {
+    pub fn with(all: &[(Kind, [f64; 2])], more: Vec<Post>) -> Field { let mut f = Field::begun(all, more, false); f.early = false; for _ in 0..5 { f.turn() } f }
+    fn begun(all: &[(Kind, [f64; 2])], more: Vec<Post>, far: bool) -> Field {
         let list: Vec<_> = (0..25).map(|i| serde_json::json!({ "z": 14, "x": 9400 + i % 5, "y": 4640 + i / 5, "dem": { "zmin": 20, "zscale": 1 }, "naip": false })).collect();
         let b = piedmont_core::geo::tile_bounds(14, 9402, 4642);
         let houses: Vec<_> = all.iter().filter(|a| a.0 == House).map(|(_, [x, z])| serde_json::json!({ "ring": [[x - 6.0, -z - 6.0], [x + 6.0, -z - 6.0], [x + 6.0, -z + 6.0], [x - 6.0, -z + 6.0]], "height_m": 9.0, "area_m2": 144.0 })).collect();
@@ -58,16 +60,18 @@ impl Field {
         }).collect();
         posts.extend(more.into_iter().map(|p| Post { y: y(p.at[0], p.at[1]), ..p }));
         let cars = all.iter().filter(|a| a.0 == Car).map(|(_, [x, z])| Parked { at: [*x, y(*x, *z) + 0.03, *z], turn: [0.0, 0.0, 0.0, 1.0], kind: 1, paint: 0, kerb: None }).collect();
-        let mut f = Field { g, posts, cars, thrown: false, early: true };
+        let mut f = Field { g, posts, cars, thrown: false, early: true, far };
         for _ in 0..5 { f.turn() }
         f
     }
     /// one picture; what stands on a new tile is there with it
     pub fn turn(&mut self) {
         for t in self.g.world.site.as_ref().unwrap().tiles.values() {
-            if t.posts.get().is_none() { let _ = t.posts.set(Posts::of(self.posts.iter().filter(|p| t.ground(p.at[0], p.at[1]).is_some()).copied().collect())); }
+            if !self.far && t.posts.get().is_none() { let _ = t.posts.set(Posts::of(self.posts.iter().filter(|p| t.ground(p.at[0], p.at[1]).is_some()).copied().collect())); }
             if !self.early && t.cars.get().is_none() { let _ = t.cars.set(self.cars.iter().filter(|c| t.ground(c.at[0], c.at[2]).is_some()).map(|c| Group { mid: [c.at[0], c.at[2]], r: 3.0, cars: vec![c.clone()] }).collect()); }
         }
+        let y = &mut self.g.world.site.as_mut().unwrap().yonder;
+        for c in std::mem::take(&mut y.asked) { let [lo, hi] = Yonder::square(c); y.had.insert(c, self.posts.iter().filter(|p| (0..2).all(|i| p.at[i] >= lo[i] && p.at[i] < hi[i])).copied().collect()); }
         self.g.frame(F);
         // (one that is thrown straight up comes down where it stood)
         let w = &self.g.world;

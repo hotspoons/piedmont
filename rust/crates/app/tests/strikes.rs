@@ -258,11 +258,73 @@ fn what_is_repaired_stands_also_where_nothing_was_drawn() {
     s.veil(&Default::default());
     assert_eq!(s.standing()[0], 0, "it is gone from both");
     s.veil(&[veiled].into());
-    s.raise(&[at]);
+    s.raise(&gpu, &[at]);
     // (as `Dress` does it)
     let anew = s.stale();
     assert_eq!(anew, [seen, veiled].into(), "these are made anew");
     for k in anew { s.put(&gpu, k, &piece()) }
     s.veil(&Default::default());
     assert_eq!(s.standing()[0], 2, "and it stands on both");
+}
+/// A tree far beyond the ground one drives on, that is only drawn, is hit from high up: it falls, is seen to fall, and is not drawn
+/// as it stood. `PIEDMONT_SHOTS`: a folder for the pictures.
+#[test]
+#[ignore = "needs data/sites/dc-beltway and a card, or VK_DRIVER_FILES with one of software"]
+fn a_tree_of_the_far_ground_falls() {
+    let (site, files) = piedmont_os::map(&Place::find(&std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/dc-beltway".into()), None).unwrap()).unwrap();
+    let (gpu, _) = gpu::open(gpu::instance(gpu::backends(None).unwrap()), None, false).unwrap();
+    let mut s = Scene::new(&gpu, COLOR, &piedmont_view::stuff());
+    let mut dress = Dress::new(Box::new(Disk::new(&files, "scene")), SEASONS[0].1.day, 1);
+    let mut sun = Sun::default();
+    let mut g = Game::new(Start { traffic: 0, ..Start::default() }, Some(site)).unwrap();
+    g.world.patient = true;
+    // (the page has as little on a large screen: only what is near has tiles of its own)
+    g.world.site.as_mut().unwrap().allow(piedmont::engine::site::Budget { here: 384 << 20, card: 0 });
+    g.ready(true).unwrap();
+    let mid = g.world.here();
+    let at = [mid[0], mid[1] + 300.0, mid[2]];
+    g.world.set_mode("helicopter", Some(From { at, yaw: 0.0, vel: [0.0; 3], exact: true })).unwrap();
+    for _ in 0..120 { hang(&mut g, at); g.frame(DT); dress.sync(&gpu, &mut s, g.world.site.as_mut(), true); }
+    // (one ahead that stands by itself, on ground without a tile that says so)
+    let site = g.world.site.as_ref().unwrap();
+    let off = |t: &Tree| (f64::from(t.at[0]) - mid[0]).hypot(f64::from(t.at[2]) - mid[2]);
+    let mut all: Vec<Tree> = s.yonder([mid[0] - 2400.0, mid[2] - 2400.0], [mid[0] + 2400.0, mid[2] - 100.0]).into_iter().filter(|t| off(t) < 2400.0 && t.tall > 8.0 && site.within_reach(t.at[0].into(), t.at[2].into(), 40.0).next().is_none() && !site.inside(t.at[0].into(), t.at[2].into(), 6.0)).collect();
+    println!("{} trees on the far ground", all.len());
+    all.sort_by(|a, b| off(a).total_cmp(&off(b)));
+    let t = *all.first().expect("none to fire at");
+    let (p, to) = ([f64::from(t.at[0]), f64::from(t.at[2])], [f64::from(t.at[0]), f64::from(t.at[1]) + 1.0, f64::from(t.at[2])]);
+    println!("one of {:.0} m, {:.0} m off", t.tall, off(&t));
+    let mut look = |g: &mut Game, s: &mut Scene, when: &str| {
+        let c = &mut g.world.camera;
+        (c.taken, c.eye, c.at, c.up, c.fov) = (true, [to[0] + 40.0, to[1] + 30.0, to[2] + 50.0], [to[0], to[1] + 3.0, to[2]], [0.0, 1.0, 0.0], 55.0);
+        let size = [960, 540];
+        let canvas = gpu.canvas(size);
+        for _ in 0..3 { piedmont_view::draw(&gpu, s, &mut sun, &g.world, None, None, &canvas.create_view(&Default::default()), size); gpu::finish(&gpu).unwrap() }
+        let dir = std::env::var("PIEDMONT_SHOTS").unwrap_or(std::env::temp_dir().display().to_string());
+        gpu::shot(&gpu, &canvas, std::path::Path::new(&format!("{dir}/strike-yonder-{when}.png"))).unwrap();
+    };
+    look(&mut g, &mut s, "before");
+    let own = g.world.barrels(true)[0].own;
+    let d: V = [0, 1, 2].map(|i| to[i] - at[i]);
+    let (was, mut shots) = (g.world.arms.landed, 0);
+    // (a thick one takes more than one)
+    while shots < 4 && !g.world.solid.gone.contains(&foot(p)) {
+        shots += 1;
+        // (as much higher as it falls on its way)
+        let (mut e, mut n) = (d, 0.0);
+        for _ in 0..8 { n = e.iter().map(|v| v * v).sum::<f64>().sqrt(); e[1] = d[1] + 1.25 * (n / g.world.arms.numbers.speed).powi(2) }
+        g.world.launch(at, e.map(|v| v / n), 0.0, 3000.0, own);
+        for _ in 0..840 { hang(&mut g, at); g.frame(DT); dress.sync(&gpu, &mut s, g.world.site.as_mut(), true); if g.world.arms.landed >= was + shots { break } }
+    }
+    println!("{shots} shots, the last went off at {:.1?}, the tree is at {to:.1?}", g.world.arms.last);
+    assert!(g.world.solid.gone.contains(&foot(p)) && g.world.solid.swept.contains(&foot(p)), "it still stands");
+    for _ in 0..30 { hang(&mut g, at); g.frame(DT); }
+    look(&mut g, &mut s, "falling");
+    for _ in 0..240 { hang(&mut g, at); g.frame(DT); }
+    look(&mut g, &mut s, "after");
+    let there = |s: &Scene| s.yonder([p[0] - 0.05, p[1] - 0.05], [p[0] + 0.05, p[1] + 0.05]).len();
+    assert_eq!(there(&s), 0, "it is drawn as it stood");
+    assert!(g.world.mend(None) > 0);
+    look(&mut g, &mut s, "mended");
+    assert_eq!(there(&s), 1, "it does not stand again");
 }
