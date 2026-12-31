@@ -6,7 +6,7 @@
 //! SwiftShader an hour. Without them they say so and pass, so whoever adds a row with a scene to be seen runs its test with one:
 //!   VK_DRIVER_FILES=<lvp_icd.json> sh rust/tools/test.sh app -- -E 'binary(tuning)' --no-capture
 //! $PIEDMONT_SHOTS, a folder, gets the pictures.
-use piedmont::{engine::{by_the_sun, car::Controls, fly::Fly, physics::{Layer, Physics, CARRIES}, stand::Post, weather::Choice, Game, Start}, gpu};
+use piedmont::{engine::{by_the_sun, car::Controls, files::Nobody, fly::Fly, physics::{Layer, Physics, CARRIES}, site::{Beside, Site}, stand::Post, weather::Choice, Game, Start}, gpu};
 use piedmont_os::{Disk, Place};
 use piedmont_render::{Gpu, Scene, COLOR};
 use piedmont_sound::{bank::Bank, Ears, Sky};
@@ -16,7 +16,7 @@ use std::{path::Path, time::Instant};
 
 const DT: f64 = 1.0 / 60.0;
 const SIZE: [u32; 2] = [320, 180];
-const PLAYED: [&str; 8] = ["speed", "drive", "fly", "weather", "people", "fists", "arms", "heard"];
+const PLAYED: [&str; 9] = ["speed", "drive", "fly", "weather", "people", "fists", "arms", "heard", "flights"];
 const SEEN: [&str; 18] = ["stunts", "burner", "shore", "traffic", "sky", "storm", "day", "street", "high", "sun", "evening", "night", "moon", "rain", "clouds", "meadow", "autumn", "town"];
 
 /// sets one number wherever its owner is
@@ -150,6 +150,23 @@ fn play(scene: &str, car: &str, set: &mut dyn FnMut(&mut dyn Tuned)) -> String {
                 e.tick(&mut g.world, DT, &Sky { sun: 40.0, hour: 14.0, day: 170.0 }, false);
                 for (id, c) in std::mem::take(&mut e.sfx.asks) { e.sfx.came(id, Some((1000, c.s))) }
                 s += &format!("{:?}{:.0}", std::mem::take(&mut e.sfx.out), e.motor.rpm)
+            }
+        }
+        // an evening over a large field: who flies, and what the picture gets of them, all round
+        "flights" => {
+            let map = r#"{"slug": "air", "bbox": [-1000, -1000, 1000, 1000], "frame": {"anchor": {"lon": -76.7, "lat": 39, "h": 0}}, "layers": {"pyramid": {"dir": "pyr", "zmax": 14, "zmin": 14, "list": [{"z": 14, "x": 4701, "y": 6284, "dem": {"zmin": 0, "zscale": 1}}]}}}"#;
+            g.world.site = Some(Site::read(map.into(), Beside { bridges: None, outer: None }, Box::new(Nobody)).unwrap());
+            g.world.flights.fields.read(&serde_json::json!({ "v": 1, "airports": [{ "id": "F", "size": "large", "airline": true, "lon": -76.7, "lat": 39.0, "elev": 11.0, "runways": [{ "a": [-76.7, 39.0, 10.0, 0], "b": [-76.665, 39.0, 12.0, 0], "length": 3000.0 }] }] }));
+            g.world.wishes.flights = Some(piedmont::engine::flights::Choice::Simulated);
+            g.world.tuned(set);
+            let mut fleet = piedmont_view::Fleet::default();
+            for i in 0..8 {
+                g.world.date = by_the_sun(20_625, 21.0, -76.7) + f64::from(i) * 600_000.0;
+                let way = f64::from(i) * std::f64::consts::FRAC_PI_4;
+                (g.world.camera.eye, g.world.camera.at) = ([0.0, 3000.0, 0.0], [way.cos() * 100.0, 3010.0, way.sin() * 100.0]);
+                piedmont::engine::flights::tick(&mut g.world, 0.0);
+                let t = fleet.see(&g.world, [1600, 900], true).unwrap();
+                s += &format!("{}{:?}{:?}", g.world.flights.shown.len(), t.strokes, t.lamps)
             }
         }
         // a car goes at a row of them
@@ -432,6 +449,7 @@ fn seen(scene: &'static str) {
 #[test] fn arms() { played("arms") }
 #[test] fn people() { played("people") }
 #[test] fn fists() { played("fists") }
+#[test] fn flights() { played("flights") }
 #[test] fn stunts() { seen("stunts") }
 #[test] fn burner() { seen("burner") }
 #[test] fn day() { seen("day") }

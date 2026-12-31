@@ -34,11 +34,13 @@ One line for each feature. Updated 31 December 2026. How the later work is meant
 | Aircraft overhead are heard, as late as they are far | Testing |
 | Water: ripples without stripes, reflections without hard edges, smooth far shores | Testing |
 
+`main` on GitHub has all of the Rust engine since 31 December. The TypeScript game is frozen: nothing new goes into it, and it is deleted once the editor runs on the Rust engine.
+
 ## Next, in this order
 
 | | Feature | State |
 |---|---|---|
-| 1 | `look/rust` merged into `main` | Ready: waits for a person to press the button |
+| 1 | The window opens at once with "Loading" and how far it is, instead of a system that says the program does not answer (Mac) | Planned |
 | 2 | Windows package brought up to date | Planned |
 | 3 | Ray tracing only for reflections, ambient occlusion and bounced light, together with upscaling (our own, FSR, MetalFX, DLSS) | Planned |
 | 4 | Eyes that adapt to bright and dark | Planned |

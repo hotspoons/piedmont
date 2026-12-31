@@ -7,15 +7,15 @@ The Rust engine becomes the only version: as an app on macOS and Windows, later 
 
 ## Rules
 
-1. New engine work goes into Rust. The web game gets only fixes and what was already begun there.
-2. Whatever changes how the web game behaves is written into the table "Must land in both" below, in the same commit. It is done when both columns say so.
+1. The TypeScript game is frozen (the owner, 31 December 2026): nothing goes into it any more, fixes neither. Its editor stays in use until that runs on the Rust engine; then both are deleted.
+2. Nothing has to land in both. The table "Must land in both" below is history.
 3. A row in rust-parity.md changes in the same commit as the fact.
 4. A feature is ported when the same place, hour and weather look and behave the same in both, side by side, or better in Rust; when it holds on every map by rule; and when its cost in time and memory is known.
 5. Games in TypeScript run in both without a change. What a game can touch in the web version it can touch in Rust.
 6. 60 pictures a second on the reference Mac, and no step of loading that holds up a picture. The test `a_tile_is_no_more_work_than_it_was` (`view/src/dress.rs`) counts what is looked at to make one tile, by who makes it, and fails when that grows or when one step goes on too long; new makers call `files::looked` where a map can make them slow.
 7. Everything is a prop: vehicles, houses, rooms, trees, signs, roads come from makers that a plugin or a game can replace, in Rust, WebAssembly or TypeScript ([makers.md](makers.md)). A generator is a function from data to data and reaches into nothing.
 
-## Must land in both
+## Must land in both (history: over since 31 December 2026)
 
 | What | Web | Rust |
 |---|---|---|
