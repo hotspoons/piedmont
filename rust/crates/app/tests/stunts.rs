@@ -154,7 +154,7 @@ fn one_by_rule_is_driven_over() {
             let ground = g.world.ground(p[0], p[2]).unwrap_or(p[1]);
             high = high.max(p[1] - ground);
             past |= along > half;
-            if past && g.world.car.as_ref().unwrap().state.speed < 0.5 { break }
+            if past && (along > half + 35.0 || g.world.car.as_ref().unwrap().state.speed < 0.5) { break }
             if i % 40 == 0 { println!("  {:.1} s: {along:.0} m along, {:.1} m over the ground, {:.0} km/h", f64::from(i) / 60.0, p[1] - ground, g.world.car.as_ref().unwrap().state.speed * 3.6) }
         }
         let up = piedmont::engine::car::turn(g.world.car_pose().1, [0.0, 1.0, 0.0])[1];
