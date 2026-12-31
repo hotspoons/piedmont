@@ -92,7 +92,7 @@ pub async fn rocks(beds: &Beds, plan: &Plan, points: &[[f32; 3]], each: f64) -> 
         if c > 0.2 * each { continue }
         let Some(n) = beds.near(x, z).filter(|n| n.whole >= 1.0 && n.share() > 0.25) else { continue };
         let wild = (0.35 + n.rough / 9.0 + n.slope * 12.0).min(1.8);
-        if c >= MANY[usize::from(n.bed.min(3))] * wild * each || plan.edge_in(x, z, 1.0).is_some_and(|d| d < 1.0) { continue }
+        if c >= MANY[usize::from(n.bed.min(3))] * n.stones * wild * each || plan.edge_in(x, z, 1.0).is_some_and(|d| d < 1.0) { continue }
         let (a, b) = (chance(z, x + 7.0), chance(x + 31.0, z));
         // many small and few big; the big ones where it is wild, and none wider than a third of the stream
         let size = if n.bed == 3 { 0.4 + 1.9 * a * a * wild } else { 0.2 + 0.5 * a * a }.min(0.3 + n.half * 0.6);

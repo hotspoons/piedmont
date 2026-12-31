@@ -1,7 +1,7 @@
 //! The ground, the roads and the houses of a map as the renderer's pieces, made as the engine's tiles come and go.
 use piedmont_core::Long;
 use image::{imageops::thumbnail, RgbaImage};
-use piedmont_engine::plan::{from_ring, paves, within, Crop, PAVED};
+use piedmont_engine::plan::{from_ring, strip, within, Crop, FRONT, PAVED};
 use piedmont_engine::{doors::{self, Home, Want}, bridge::{shape, Deck}, bridgework::{cast, rail, Face, Rail}, lots, parked, part::{Part as Laid, Poi}, files::{breath, doing, Files, Work}, outer::Id, plan::{Building, Plan, Zone}, site::{Key, Site, Tile}, solid::foot, stand::Post, water::Wet};
 use piedmont_engine::{green::{self, Green}, night::Town as Town_};
 use crate::{bare::Bare, building::{ccw, footing, hash2, storeys, style_of, DECK}, far::{Fars, Shape}, rooms, shops::Row, signs::{Host, Logos}, drives::Town, house::{Build, Detail}, street::Streets, trees::{self, Grove}};
@@ -245,7 +245,8 @@ async fn piece(makers: &Table, t: &Tile, town: &Town, wet: &Wet, grove: &Grove, 
         let mut gone = vec![false; b];
         trees::over_streets(&all, &s.ways, &s.idx, |n, c| {
             if n >= b { let (bit, ground) = &bits[n - b]; if let Some(y) = crate::litter::on(bit, *ground, c) { high[n - b] = high[n - b].max(y) } }
-            else if !gone[n] { gone[n] = trees::through(if n < a { trees[n].at } else { low[n - a].at }, c) }
+            // (a tree may stand in the pavement before a house, as it does in any town)
+            else if !gone[n] && !(n < a && c[0].kind[..2] == [crate::street::WALK, crate::street::PAVEMENT]) { gone[n] = trees::through(if n < a { trees[n].at } else { low[n - a].at }, c) }
         }).await;
         let mut gone = gone.into_iter();
         trees.retain(|_| !gone.next().unwrap());
@@ -318,10 +319,16 @@ async fn cover(t: &Tile, town: &Town, kept: &crate::kept::Map) -> Option<Vec<Lev
     const ALL: usize = (N * N) as usize;
     let mut dense: Vec<f64> = vec![];
     for i in 0..=8 { for k in 0..=8 { let p = t.spot(f64::from(k) / 8.0, f64::from(i) / 8.0); dense.push(plan.density(p[0], p[1])) } breath().await }
-    let urban = dense.iter().any(|d| *d >= PAVED[0]);
-    let (mut kerb, mut wall) = if urban { (vec![(99f32, 0u8); ALL], vec![99f32; ALL]) } else { (vec![], vec![]) };
+    // (the dots that a house can have a pavement on)
+    let span = |b: &piedmont_engine::plan::Building, i: usize| { let (a, c) = b.ring.iter().fold((f64::MAX, f64::MIN), |v, p| (v.0.min(p[i]), v.1.max(p[i]))); let reach = FRONT + askew; let (a, c) = ((a - reach - from[i]) / step[i], (c + reach - from[i]) / step[i]); (a.min(c).max(0.0) as usize)..(a.max(c).clamp(-1.0, f64::from(N) - 1.0) + 1.0) as usize };
+    let mut near: Vec<usize> = vec![];
+    for (i, b) in plan.buildings.iter().enumerate() { if i % 64 == 63 { breath().await } if (0..2).all(|k| !span(b, k).is_empty()) { near.push(i) } }
+    let mut urban = dense.iter().any(|d| *d >= PAVED[2]);
+    for i in &near { if plan.fronts(*i).is_some_and(|f| f.town()) { urban = true } breath().await }
+    let (mut kerb, mut wall) = if urban { (vec![(99f32, 0u8); ALL], vec![(99f32, false); ALL]) } else { (vec![], vec![]) };
+    let turned = |d: [f64; 2]| (d[1].atan2(d[0]).rem_euclid(std::f64::consts::FRAC_PI_2) / std::f64::consts::FRAC_PI_2 * 128.0) as u8 & 127;
     for r in plan.roads.iter() {
-        let reach = r.half + r.off.abs() + REACH + askew;
+        let reach = r.half + r.off.abs() + if urban { FRONT } else { REACH } + askew;
         for (n, w) in r.line.windows(2).enumerate() {
             if n % 8 == 7 { breath().await }
             let dot = |i: usize| { let (a, b) = ((w[0][i].min(w[1][i]) - reach - from[i]) / step[i], (w[0][i].max(w[1][i]) + reach - from[i]) / step[i]); (a.min(b).max(0.0) as usize)..(a.max(b).clamp(-1.0, f64::from(N) - 1.0) + 1.0) as usize };
@@ -335,32 +342,37 @@ async fn cover(t: &Tile, town: &Town, kept: &crate::kept::Map) -> Option<Vec<Lev
                 let far = right.long(along - along.clamp(0.0, len)) - r.half;
                 let e = &mut edge[y * N as usize + x];
                 *e = (*e).min((64.0 + 191.0 * (far / REACH).clamp(0.0, 1.0)) as u8);
-                if urban && r.kerbed && (far as f32) < kerb[y * N as usize + x].0 { kerb[y * N as usize + x] = (far as f32, (d[1].atan2(d[0]).rem_euclid(std::f64::consts::FRAC_PI_2) / std::f64::consts::FRAC_PI_2 * 128.0) as u8 & 127) }
+                if urban && r.kerbed && (far as f32) < kerb[y * N as usize + x].0 { kerb[y * N as usize + x] = (far as f32, turned(d)) }
             } }
         }
         breath().await;
     }
-    if urban { for b in &plan.buildings {
-        let span = |i: usize| { let (a, c) = b.ring.iter().fold((f64::MAX, f64::MIN), |v, p| (v.0.min(p[i]), v.1.max(p[i]))); let reach = PAVED[1] + askew; let (a, c) = ((a - reach - from[i]) / step[i], (c + reach - from[i]) / step[i]); (a.min(c).max(0.0) as usize)..(a.max(c).clamp(-1.0, f64::from(N) - 1.0) + 1.0) as usize };
-        let (xs, ys) = (span(0), span(1));
-        if xs.is_empty() || ys.is_empty() { continue }
+    // (first those that have something paved before them, and then the rest, which can only take a dot from them)
+    // (these dots are some metres wide: outside a town a pavement is laid and not painted, `Streets::front`)
+    let fronts = |i: usize| plan.fronts(i).filter(|f| f.town());
+    near.sort_by_key(|i| fronts(*i).is_none());
+    if urban { for (b, fronts) in near.iter().map(|i| (&plan.buildings[*i], fronts(*i))) {
+        let (xs, ys) = (span(b, 0), span(b, 1));
         for y in ys { for x in xs.clone() {
             let i = y * N as usize + x;
-            if f64::from(kerb[i].0) > PAVED[1] || wall[i] <= 0.0 { continue }
+            if wall[i].0 <= 0.0 || fronts.is_none() && !wall[i].1 { continue }
             piedmont_engine::files::looked(b.ring.len());
             let p = [0, 1].map(|i| from[i] + (x as f64 + 0.5) * over[i] + (y as f64 + 0.5) * down[i]);
-            wall[i] = wall[i].min(if within(&b.ring, p[0], p[1]) { 0.0 } else { from_ring(&b.ring, p[0], p[1]) as f32 });
+            let Some(f) = fronts else { if (from_ring(&b.ring, p[0], p[1]) as f32) < wall[i].0 || within(&b.ring, p[0], p[1]) { wall[i] = (0.0, false) } continue };
+            let f = f.at(&b.ring, p[0], p[1], f64::from(kerb[i].0.max(0.0)));
+            if (f.wall as f32) < wall[i].0 { wall[i] = (f.wall as f32, f.paved); if f.paved && kerb[i].0 >= 20.0 { kerb[i] = (19.9, turned(f.run)) } }
         } }
         breath().await;
     } }
     let floor = |x: u32, y: u32| {
         let i = (y * N + x) as usize;
-        if !urban || f64::from(kerb[i].0) > PAVED[1] { return false }
+        if !urban { return false }
+        if wall[i].1 { return true }
         let (u, v) = ((f64::from(x) + 0.5) / 32.0, (f64::from(y) + 0.5) / 32.0);
         let (c, r) = ((u as usize).min(7), (v as usize).min(7));
         let at = |r: usize, c: usize| dense[r * 9 + c];
         let row = |r: usize| at(r, c) + (at(r, c + 1) - at(r, c)) * (u - c as f64);
-        paves(row(r) + (row(r + 1) - row(r)) * (v - r as f64), f64::from(kerb[i].0.max(0.0)), f64::from(wall[i]))
+        strip(row(r) + (row(r + 1) - row(r)) * (v - r as f64), f64::from(kerb[i].0.max(0.0)))
     };
     let rgba = RgbaImage::from_fn(N, N, |x, y| {
         let (i, k) = ((x as usize * 2 + 1) * c.w / (2 * N as usize), (y as usize * 2 + 1) * c.h / (2 * N as usize));
@@ -555,7 +567,9 @@ pub(crate) mod timing {
         assert!(found[0].1 * 4.0 < found[1].1);
     }
     /// A made-up town on one small tile: streets on a hillside with walks and houses, a wider road, a row of shops with its car park, a stream, a trail, fences and trees.
-    pub(crate) async fn town() -> (Tile, Arc<Town>, Arc<Wet>) {
+    pub(crate) async fn town() -> (Tile, Arc<Town>, Arc<Wet>) { town_with(|_| ()).await }
+    /// the same with something changed in what the map says
+    async fn town_with(change: impl Fn(&mut serde_json::Value)) -> (Tile, Arc<Town>, Arc<Wet>) {
         use piedmont_core::{geo::{tile_bounds, Anchor, TileFrame}, terrain::Raster};
         const N: usize = 81;
         let (z, key) = (16, (37_610, 46_970));
@@ -583,7 +597,7 @@ pub(crate) mod timing {
         for (i, x) in [-80.0, 70.0].into_iter().enumerate() { roads.push(serde_json::json!({ "id": format!("n{i}"), "name": format!("{i} Avenue"), "highway": "residential", "lanes": 2, "coords": line([x, -200.0], [x, 90.0]) })) }
         houses.push(serde_json::json!({ "ring": rect(-20.0, 132.0, 70.0, 16.0), "area_m2": 1120, "height_m": 6, "rect": { "w": 70, "d": 16, "yaw_deg": 0 }, "tags": { "building": "retail" } }));
         let banks = [6, 10, 14, 20, 6, 10, 14, 20].repeat(21);
-        let m = serde_json::json!({
+        let mut m = serde_json::json!({
             "spine": { "id": "main", "name": "Main Road", "highway": "secondary", "lanes": 4, "coords": line([-200.0, 80.0], [200.0, 84.0]) },
             "branches": roads, "sidewalks": walks, "driveways": drives, "buildings": houses,
             "parking": [{ "kind": "surface", "surface": "asphalt", "ring": rect(-20.0, 108.0, 80.0, 28.0) }],
@@ -593,9 +607,42 @@ pub(crate) mod timing {
             "barriers": [{ "kind": "fence", "height_m": 1.6, "coords": line([-110.0, -75.0], [110.0, -75.0]) }],
             "water": { "lines": [{ "id": "run", "width_m": 3, "bed": "gravel", "rough": "5".repeat(21), "pts": (0..21).map(|i| { let y = 90.0 + f64::from(i) * 3.0; [80.0 + 8.0 * (f64::from(i) / 3.0).sin(), y, high(84.0, y) - 1.5] }).collect::<Vec<_>>(), "banks": banks }] },
         });
+        change(&mut m);
         let part = Arc::new(piedmont_engine::part::Part::of(&m, &Default::default()));
         let wet = Arc::new(Wet::read(&m["water"]));
         (t, Arc::new(Town::new(Arc::new(Plan::join(&[part], [-500.0; 2], [500.0; 2]).await))), wet)
+    }
+    /// Before a shop there is pavement wherever the plan says so, laid from its wall to the kerb, and none on the asphalt.
+    #[test]
+    fn a_pavement_is_laid_where_the_plan_says() {
+        let (all, bare, over) = Work::new(None, move |_| async move {
+            // (every third house sells something)
+            let (t, town, _) = town_with(|m| for b in m["buildings"].as_array_mut().unwrap().iter_mut().step_by(3) { b["tags"]["building"] = "retail".into() }).await;
+            let kept = crate::kept::Map::of(&t, &town).await;
+            let s = Streets::new(&t, &town, &kept).await.all().await;
+            let under = |x: f64, z: f64, which: &dyn Fn([u8; 4]) -> bool| s.idx.chunks_exact(3).any(|i| {
+                let c = [0, 1, 2].map(|k| s.ways[i[k] as usize]);
+                if !which(c[0].kind) { return false }
+                let p = c.map(|c| [f64::from(c.at[0]), f64::from(c.at[2])]);
+                let side = [0, 1, 2].map(|k| { let (a, b) = (p[k], p[(k + 1) % 3]); (b[0] - a[0]) * (z - a[1]) - (b[1] - a[1]) * (x - a[0]) });
+                side.iter().all(|v| *v >= -1e-6) || side.iter().all(|v| *v <= 1e-6)
+            });
+            let on = |x: f64, z: f64, walk: bool| under(x, z, &|k| (k[0] == crate::street::WALK) == walk);
+            let (mut all, mut bare, mut over) = (0, 0, 0);
+            for i in 0..90 { for k in 0..110 {
+                let p = t.spot((f64::from(i) + 0.5) / 90.0, (f64::from(k) + 0.5) / 110.0);
+                // (a car park has asphalt of its own)
+                if town.plan.inside(p[0], p[1], 0.0) || town.plan.parked(p[0], p[1]) { continue }
+                let road = town.plan.roads.edge_in(p[0], p[1], 1.0, |_| true).map_or(1.0, |h| h.d);
+                if town.plan.floored(p[0], p[1]) && road > 0.3 { all += 1; bare += usize::from(!on(p[0], p[1], true) && !on(p[0], p[1], false)) }
+                if road < -0.3 { over += usize::from(on(p[0], p[1], true)) }
+                // (nor on what is asphalt between two streets, inside the kerb round their corner)
+                else if under(p[0], p[1], &|k| k[..2] == [crate::street::WALK, crate::street::PAVEMENT]) { over += usize::from(under(p[0], p[1], &|k| k[0] == crate::street::ROAD)) }
+            } }
+            (all, bare, over)
+        }).make(Ok(vec![])).finish();
+        println!("{all} places are paved, {bare} of them bare; {over} on the asphalt");
+        assert!(all > 100 && bare * 50 < all && over == 0, "{all} {bare} {over}");
     }
     /// Whoever asks a block for the roads near gets the same answer as whoever asks the plan.
     #[test]
@@ -621,7 +668,7 @@ pub(crate) mod timing {
     #[test]
     fn a_tile_is_no_more_work_than_it_was() {
         const MOST: f64 = 9_000.0;
-        const WAS: &[(&str, f64)] = &[("car parks", 2_432.0), ("corners", 2_223.0), ("cover", 2_608.0), ("drives", 15_052.0), ("ground", 9.0), ("houses", 36_258.0), ("lamps", 3_973.0), ("lanes", 6_846.0), ("litter", 111_581.0), ("onto the streets", 41_095.0), ("parked cars", 4_025.0), ("photograph", 0.0), ("props", 169.0), ("roads", 327_876.0), ("rows of bays", 13_493.0), ("streams", 118_968.0), ("streets", 18_959.0), ("trails", 2_661.0), ("trees", 59_566.0), ("undergrowth", 64_557.0), ("upkeep", 115_611.0), ("upkeep of the streets", 12.0), ("walks", 167_682.0), ("water", 628.0)];
+        const WAS: &[(&str, f64)] = &[("car parks", 2_432.0), ("corners", 2_223.0), ("cover", 2_608.0), ("drives", 15_052.0), ("fronts", 0.0), ("ground", 9.0), ("houses", 36_258.0), ("lamps", 3_973.0), ("lanes", 6_846.0), ("litter", 111_581.0), ("onto the streets", 41_095.0), ("parked cars", 4_025.0), ("photograph", 0.0), ("props", 169.0), ("roads", 327_876.0), ("rows of bays", 13_493.0), ("streams", 118_968.0), ("streets", 18_959.0), ("trails", 2_661.0), ("trees", 59_566.0), ("undergrowth", 64_557.0), ("upkeep", 115_611.0), ("upkeep of the streets", 12.0), ("walks", 167_682.0), ("water", 628.0)];
         let run = || {
             Work::new(None, move |_| async move {
                 let (t, town, wet) = town().await;
@@ -774,7 +821,7 @@ pub(crate) mod timing {
                     if isles.iter().any(|i| (i[0] - f64::from(x)).abs() + (i[1] - f64::from(z)).abs() < 0.1) { continue }
                     let under = p.way_idx.chunks_exact(3).find_map(|i| {
                         let c = [0, 1, 2].map(|k| &p.ways[i[k] as usize]);
-                        let kind = [ROAD, DRIVE, WALK, LAID].iter().position(|k| *k == c[0].kind[0])?;
+                        let kind = [ROAD, DRIVE, WALK, LAID].iter().position(|k| *k == c[0].kind[0] && c[0].kind[..2] != [WALK, crate::street::PAVEMENT])?;
                         let side = |a: usize, b: usize| (c[b].at[0] - c[a].at[0]) * (z - c[a].at[2]) - (c[b].at[2] - c[a].at[2]) * (x - c[a].at[0]);
                         let d = [side(0, 1), side(1, 2), side(2, 0)];
                         // (what goes over it on a bridge is not under it)

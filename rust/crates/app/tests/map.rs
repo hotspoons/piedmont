@@ -133,9 +133,16 @@ fn a_long_press_takes_the_player_there_with_what_they_are_in() {
     assert!(went && far < 260.0 && steady(&g));
     let (went, far, at) = hop(&mut g, [-1798.0, -2126.0]);
     assert!(went && far < 260.0 && steady(&g) && at[1] - g.world.ground(at[0], at[2]).unwrap() > 3.0, "{at:?}");
-    // nowhere: they are where they were
-    let (went, _, now) = hop(&mut g, [90_000.0, 0.0]);
+    // the world has no edge: far past the map there is ground as well, and they stand on it (which lies lower, as the earth is round)
+    let t = Instant::now();
+    let (went, far, at) = hop(&mut g, [90_000.0, 0.0]);
+    println!("ninety kilometres in {:.1} s of the clock", t.elapsed().as_secs_f64());
+    assert!(went && far < 260.0 && steady(&g) && (at[1] - g.world.ground(at[0], at[2]).unwrap()).abs() < 1.5, "{at:?}");
+    // but where a game has shut it they are told no, and are where they were
+    g.world.rules.bounds = Some([80_000.0, -10_000.0, 100_000.0, 10_000.0]);
+    let (went, _, now) = hop(&mut g, [-2700.0, 200.0]);
     assert!(!went && (now[0] - at[0]).hypot(now[2] - at[2]) < 3.0);
+    g.world.rules.bounds = None;
     // from the free camera, and on foot
     g.world.set_mode("walk-third", None).unwrap();
     g.world.fly = Some(piedmont::engine::fly::Fly::from([at[0], at[1] + 50.0, at[2]], at));

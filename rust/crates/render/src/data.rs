@@ -172,6 +172,8 @@ pub struct Light {
     pub sun_dir: [f32; 4], pub disc: [f32; 4], pub moon: [f32; 4],
     pub haze: [f32; 4], pub film: [f32; 4], pub grade: [f32; 4], pub tone: [f32; 4], pub tint: [f32; 4],
     pub blade: [f32; 4], pub tip: [f32; 4], pub sward: [f32; 4], pub rule: [f32; 4],
+    /// the beds of streams as the region has them: `Regions::table` of the engine
+    pub beds: [[[f32; 4]; 3]; 32],
 }
 /// the light, and the sky as `SKY` colours: round from the sun, and up; `stamp` is another when the table is
 #[derive(Clone, Debug)]

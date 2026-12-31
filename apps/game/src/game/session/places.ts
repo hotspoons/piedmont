@@ -69,13 +69,16 @@ export interface PlacesApi {
   at(x: number, y: number): { z: number; edge: number; shut: boolean } | null
 }
 
-export interface PlaceRoad { name: string; length: number; half: number; lanes: number; urban: boolean; at: (s: number) => { x: number; y: number; z: number; dx: number; dy: number } }
+/** `key`: a name no other road of the map has, where the list of them grows as the map is read */
+export interface PlaceRoad { key?: string; name: string; length: number; half: number; lanes: number; urban: boolean; at: (s: number) => { x: number; y: number; z: number; dx: number; dy: number } }
 export interface PlaceRoof { x: number; y: number; z: number; up: number; yaw_deg: number }
 
 export interface PlacesHost {
   /** [west, south, east, north] of what can be played in */
   bounds: () => [number, number, number, number]
   roads: () => PlaceRoad[]
+  /** the map is read a piece at a time: another list from `roads` has other roads in it, each with its `key` */
+  grows?: () => boolean
   /** flat roofs big enough to stand on */
   roofs: () => PlaceRoof[]
   ground: (x: number, y: number) => number | null
@@ -95,7 +98,7 @@ export const TOWN: PlacesHost = {
   bounds: () => [-960, -960, 960, 960],
   roads: () => Array.from({ length: 34 }, (_, i) => {
     const across = i % 2 === 0, off = (Math.floor(i / 2) - 8) * BLOCK
-    return { name: `${across ? 'East' : 'North'} ${Math.floor(i / 2) + 1}`, length: 1920, half: 4, lanes: 2, urban: true, at: (s) => (across ? { x: s - 960, y: off, z: 0, dx: 1, dy: 0 } : { x: off, y: s - 960, z: 0, dx: 0, dy: 1 }) }
+    return { key: `${i}`, name: `${across ? 'East' : 'North'} ${Math.floor(i / 2) + 1}`, length: 1920, half: 4, lanes: 2, urban: true, at: (s) => (across ? { x: s - 960, y: off, z: 0, dx: 1, dy: 0 } : { x: off, y: s - 960, z: 0, dx: 0, dy: 1 }) }
   }),
   roofs: () => Array.from({ length: 256 }, (_, i) => ({ x: ((i % 16) - 7.5) * BLOCK, y: (Math.floor(i / 16) - 7.5) * BLOCK, z: 6 + (i % 5) * 6, up: 6 + (i % 5) * 6, yaw_deg: 0 })).filter((r) => !harbour(r.x, r.y)),
   water: (x, y) => (harbour(x, y) ? { z: 0, depth: 3 } : null),
@@ -107,6 +110,11 @@ export const TOWN: PlacesHost = {
 const fin = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n)
 const deg = (dx: number, dy: number) => (Math.atan2(dy, dx) * 180) / Math.PI
 
+/** the kinds that can be asked for before the map there is read (`api.ask.place`) */
+export type AskedKind = 'road' | 'roof'
+/** what is round a place, all of it */
+export interface Lying { roads: PlaceRoad[]; /** `z` is without the ground's height where nobody knows that yet */ roofs: PlaceRoof[] }
+
 interface Stop { r: PlaceRoad; i: number; s: number; x: number; y: number }
 
 export class Places {
@@ -114,8 +122,11 @@ export class Places {
   private readonly h: PlacesHost
   private s = 1
   private now = 1
-  /** a point every so often along every road, made once: what "a road near here" looks through */
+  /** a point every so often along every road, made once for each list of them: what "a road near here" looks through */
   private stops: Stop[] | null = null
+  /** every road a `Place` may be on: its place in here is `Place.road`, and stays what it is when more of the map comes */
+  private readonly known: PlaceRoad[] = []
+  private readonly byKey = new Map<string | PlaceRoad, number>()
 
   constructor(host: PlacesHost | undefined, at: () => { x: number; y: number } | null, seed: number) {
     this.h = host ?? TOWN
@@ -137,7 +148,7 @@ export class Places {
         return out
       },
       along: (from, metres) => {
-        const r = from && fin(from.road) && fin(from.along) && fin(metres) ? this.roads()[from.road] : null
+        const r = from && fin(from.road) && fin(from.along) && fin(metres) ? this.known[from.road] : null
         if (!r) return null
         // there and back is one lap: past the end is the way back, in the other lane
         const lap = r.length * 2, back0 = Math.cos(((from.yaw_deg - deg(r.at(from.along!).dx, r.at(from.along!).dy)) * Math.PI) / 180) < 0
@@ -152,9 +163,49 @@ export class Places {
   }
 
   private list: PlaceRoad[] | null = null
-  private roads(): PlaceRoad[] { return (this.list ??= this.h.roads()) }
+  private roads(): PlaceRoad[] {
+    if (this.list && !this.h.grows?.()) return this.list
+    const list = this.h.roads()
+    if (list !== this.list) { this.list = list; this.stops = null; for (const r of list) this.number(r) }
+    return list
+  }
+  private number(r: PlaceRoad): number {
+    const k = r.key ?? r, was = this.byKey.get(k)
+    if (was !== undefined) { this.known[was] = r; return was }
+    this.byKey.set(k, this.known.length)
+    return this.known.push(r) - 1
+  }
+  private stopsOf(roads: PlaceRoad[]): Stop[] {
+    return roads.flatMap((r) => {
+      const n = Math.max(1, Math.floor(r.length / 30)), i = this.number(r)
+      return r.length < 25 ? [] : Array.from({ length: n }, (_, k) => { const s = ((k + 0.5) / n) * r.length, p = r.at(s); return { r, i, s, x: p.x, y: p.y } })
+    })
+  }
+
+  /** a seed for one question, drawn when it is asked: what it finds does not hang on which of several is answered first */
+  draw(): number { return Math.floor(this.rand() * 4294967296) }
+  /** Up to `n` of a kind among what lies round a place, none further than `max`. The same seed and the same map are the same places. */
+  pick(kind: AskedKind, n: number, w: PlaceWish & { near: { x: number; y: number }; max: number }, seed: number, all: Lying): Place[] {
+    const { s, now } = this, out: Place[] = [], stops = kind === 'road' ? this.stopsOf(all.roads) : []
+    this.reseed(seed)
+    while (out.length < n) {
+      const fits = this.fitting({ ...w, clear: [...(w.clear ?? []), ...out] }, w.near, fin(w.min) ? w.min : 0, w.max)
+      const p = kind === 'road' ? this.byRoad(kind, w, fits, stops) : this.roof(w, fits, all.roofs)
+      if (!p) break
+      out.push(p)
+    }
+    this.s = s; this.now = now
+    return out
+  }
+  private fitting(w: PlaceWish, near: { x: number; y: number }, min: number, max: number): (x: number, y: number) => boolean {
+    const apart = fin(w.apart) ? w.apart : 40
+    return (x, y) => {
+      const d = Math.hypot(x - near.x, y - near.y)
+      return d >= min && d <= max && !(w.clear ?? []).some((c) => Math.hypot(c.x - x, c.y - y) < apart)
+    }
+  }
   private onRoad(i: number, s: number, back = false): Place {
-    const r = this.roads()[i], p = r.at(s), way = back ? -1 : 1, off = r.lanes > 1 ? r.half * 0.5 * way : 0
+    const r = this.known[i], p = r.at(s), way = back ? -1 : 1, off = r.lanes > 1 ? r.half * 0.5 * way : 0
     return { kind: 'road', x: p.x + p.dy * off, y: p.y - p.dx * off, z: p.z, yaw_deg: deg(p.dx * way, p.dy * way), name: r.name, road: i, along: s }
   }
 
@@ -171,15 +222,11 @@ export class Places {
     if (!fin(near.x) || !fin(near.y)) return null
     const min = fin(w.min) ? Math.max(0, w.min) : 0
     let max = fin(w.max) ? Math.max(min + 5, w.max) : Math.max(400, min * 2)
-    const apart = fin(w.apart) ? w.apart : 40
-    const fits = (x: number, y: number) => {
-      const d = Math.hypot(x - near.x, y - near.y)
-      return d >= min && d <= max && !(w.clear ?? []).some((c) => Math.hypot(c.x - x, c.y - y) < apart)
-    }
     // looking further beats having nothing: a small village has its one flat roof where it has it
     for (const wider of [1, 1.7, 1.8]) {
       max *= wider
-      const p = kind === 'road' || kind === 'roadside' ? this.byRoad(kind, w, fits) : kind === 'roof' ? this.roof(w, fits) : kind === 'water' ? this.afloat(w, near, min, max, fits) : this.ground(kind, w, near, min, max, fits)
+      const fits = this.fitting(w, near, min, max)
+      const p = kind === 'road' || kind === 'roadside' ? this.byRoad(kind, w, fits, this.near()) : kind === 'roof' ? this.roof(w, fits, this.h.roofs()) : kind === 'water' ? this.afloat(w, near, min, max, fits) : this.ground(kind, w, near, min, max, fits)
       if (p) return p
     }
     return null
@@ -187,13 +234,10 @@ export class Places {
 
   private any<T>(list: T[]): T | null { return list.length ? list[Math.floor(this.rand() * list.length)] : null }
 
-  private byRoad(kind: 'road' | 'roadside', w: PlaceWish, fits: (x: number, y: number) => boolean): Place | null {
-    this.stops ??= this.roads().flatMap((r, i) => {
-      const n = Math.max(1, Math.floor(r.length / 30))
-      return r.length < 25 ? [] : Array.from({ length: n }, (_, k) => { const s = ((k + 0.5) / n) * r.length, p = r.at(s); return { r, i, s, x: p.x, y: p.y } })
-    })
+  private near(): Stop[] { const roads = this.roads(); return (this.stops ??= this.stopsOf(roads)) }
+  private byRoad(kind: 'road' | 'roadside', w: PlaceWish, fits: (x: number, y: number) => boolean, stops: Stop[]): Place | null {
     const [x0, y0, x1, y1] = this.h.bounds()
-    let list = this.stops.filter((p) => fits(p.x, p.y) && (w.urban === undefined || p.r.urban === w.urban) && p.x > x0 + 30 && p.x < x1 - 30 && p.y > y0 + 30 && p.y < y1 - 30)
+    let list = stops.filter((p) => fits(p.x, p.y) && (w.urban === undefined || p.r.urban === w.urban) && p.x > x0 + 30 && p.x < x1 - 30 && p.y > y0 + 30 && p.y < y1 - 30)
     if (fin(w.long)) { const least = Math.min(w.long, list.reduce((m, p) => Math.max(m, p.r.length), 0)); list = list.filter((p) => p.r.length >= least) }
     for (let i = 0; i < 30; i++) {
       const at = this.any(list)
@@ -211,8 +255,8 @@ export class Places {
     return null
   }
 
-  private roof(w: PlaceWish, fits: (x: number, y: number) => boolean): Place | null {
-    const r = this.any(this.h.roofs().filter((b) => b.up >= (w.up ?? 5) && b.up <= (w.below ?? 60) && fits(b.x, b.y)))
+  private roof(w: PlaceWish, fits: (x: number, y: number) => boolean, roofs: PlaceRoof[]): Place | null {
+    const r = this.any(roofs.filter((b) => b.up >= (w.up ?? 5) && b.up <= (w.below ?? 60) && fits(b.x, b.y)))
     return r && { kind: 'roof', x: r.x, y: r.y, z: r.z, yaw_deg: r.yaw_deg, name: '' }
   }
 

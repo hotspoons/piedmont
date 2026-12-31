@@ -67,3 +67,38 @@ fn wheels() { holds(include_str!("fixtures/wheels.txt")) }
 fn air() { holds(include_str!("fixtures/air.txt")) }
 #[test]
 fn boats() { holds(include_str!("fixtures/boats.txt")) }
+struct River;
+impl Land for River {
+    fn height(&self, _: f64, _: f64) -> Option<f64> { Some(-5.0) }
+    fn edge(&self, _: f64, _: f64) -> f64 { 50.0 }
+    fn water(&self, _: f64, _: f64) -> Option<Water> { Some(Water { y: 0.0, depth: 5.0, under: false }) }
+    fn drift(&self, _: f64, _: f64) -> [f64; 2] { [0.3, 0.0] }
+}
+/// nobody rows: the river takes the boat along, and its own speed stays nought
+#[test]
+fn a_river_takes_a_boat_along() {
+    let (p, row) = (Physics::default(), Library::default().row("rowboat").unwrap());
+    let mut s = State::new([0.0; 3], 0.0);
+    s.grounded = true;
+    for _ in 0..600 { step(&row, &mut s, &Intent::default(), 1.0 / 60.0, &PhysicsAround { physics: &p, land: &River, skip: [None; 2] }, false) }
+    assert!((s.at[0] - 3.0).abs() < 0.1 && s.at[2].abs() < 0.05 && s.speed.abs() < 0.01, "{:?} {}", s.at, s.speed);
+}
+struct Marsh(bool);
+impl Land for Marsh {
+    fn height(&self, _: f64, _: f64) -> Option<f64> { Some(0.0) }
+    fn edge(&self, _: f64, _: f64) -> f64 { 50.0 }
+    fn mire(&self, _: f64, _: f64) -> bool { self.0 }
+}
+/// a marsh is crossed on foot, at little more than half the pace
+#[test]
+fn a_marsh_is_slow_to_cross() {
+    let (p, row) = (Physics::default(), Library::default().row("walk").unwrap());
+    let far = |mire: bool| {
+        let mut s = State::new([0.0; 3], 0.0);
+        s.grounded = true;
+        for _ in 0..600 { step(&row, &mut s, &Intent { fwd: 1.0, ..Intent::default() }, 1.0 / 60.0, &PhysicsAround { physics: &p, land: &Marsh(mire), skip: [None; 2] }, false) }
+        s.at[0].hypot(s.at[2])
+    };
+    let (marsh, lawn) = (far(true), far(false));
+    assert!(lawn > 5.0 && (0.5..0.6).contains(&(marsh / lawn)), "{marsh} {lawn}");
+}

@@ -58,8 +58,8 @@ struct Held { id: u32, state: State, bytes: usize, used: f64, users: u32, s: f64
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hand(usize);
 #[derive(Clone, Copy)]
-pub struct Loops { pub near: f64, /** s of silence after which it is let go */ pub linger: f64, /** s it takes to come most of the way to a new loudness */ pub ease: f64, /** it is heard in the car itself */ pub inside: bool }
-impl Default for Loops { fn default() -> Self { Loops { near: NEAR, linger: 3.0, ease: 0.05, inside: false } } }
+pub struct Loops { pub near: f64, /** s of silence after which it is let go */ pub linger: f64, /** s it takes to come most of the way to a new loudness */ pub ease: f64, /** it is heard in the car itself */ pub inside: bool, /** times as loud as its clip, at its loudest */ pub over: f64 }
+impl Default for Loops { fn default() -> Self { Loops { near: NEAR, linger: 3.0, ease: 0.05, inside: false, over: 1.0 } } }
 struct Round { slot: &'static str, own: Own, o: Loops, loud: f64, heard: f64, open: bool, rate: f64, at: Option<At>, waits: Vec<Clip>, on: Vec<(u32, u32, f64)> }
 
 pub struct Sfx {
@@ -68,7 +68,7 @@ pub struct Sfx {
     pub out: Vec<f32>,
     /// the clips that are wanted: a number for each, and its file. `came` answers
     pub asks: Vec<(u32, Clip)>,
-    ear: At, pub now: f64, next: u32, clips: HashMap<Arc<str>, Held>, voices: Vec<Voice>, late: Vec<(f64, f64, Arc<str>, Play, Family)>, rounds: Vec<Option<Round>>, luck: u32, swept: f64, quiet: bool, muffled: f64, volume: [f64; 6], volumes: Volumes, /** how far all of it carries, against how far it should */ carry: f64,
+    ear: At, pub now: f64, next: u32, clips: HashMap<Arc<str>, Held>, voices: Vec<Voice>, late: Vec<(f64, f64, Arc<str>, Play, Family)>, rounds: Vec<Option<Round>>, luck: u32, swept: f64, quiet: bool, muffled: [f64; 2], volume: [f64; 6], volumes: Volumes, /** how far all of it carries, against how far it should */ carry: f64,
     pub played: u32, pub bad: u32,
 }
 /// how loud each is, 0 to 1 (Settings, Audio): all, all but the engine, the four families, and the engine
@@ -89,7 +89,7 @@ impl Tuned for Sfx {
 impl Default for Sfx { fn default() -> Self { Self::new() } }
 impl Sfx {
     pub fn new() -> Self {
-        let mut s = Sfx { bank: None, out: vec![], asks: vec![], ear: [0.0; 3], now: 0.0, next: (VOICES + SPARE) as u32, clips: HashMap::new(), voices: vec![Voice::default(); VOICES + SPARE], late: vec![], rounds: vec![], luck: 0x2545_f491, swept: 0.0, quiet: false, muffled: 0.0, volume: [1.0; 6], volumes: Volumes::default(), carry: 1.0, played: 0, bad: 0 };
+        let mut s = Sfx { bank: None, out: vec![], asks: vec![], ear: [0.0; 3], now: 0.0, next: (VOICES + SPARE) as u32, clips: HashMap::new(), voices: vec![Voice::default(); VOICES + SPARE], late: vec![], rounds: vec![], luck: 0x2545_f491, swept: 0.0, quiet: false, muffled: [0.0, 1.0], volume: [1.0; 6], volumes: Volumes::default(), carry: 1.0, played: 0, bad: 0 };
         s.volumes(Volumes::default());
         s
     }
@@ -114,8 +114,8 @@ impl Sfx {
         let loud = if v.mute { 0.0 } else { loud * v.all * v.menus };
         if loud > 0.0 && self.bank.is_some() { self.say(order::BLIP, &[hz, wait, s, loud]) }
     }
-    /// 0 in the open to 1 in a car with its windows shut
-    pub fn muffle(&mut self, k: f64) { if (k - self.muffled).abs() < 0.01 { return } self.muffled = k; self.say(order::MUFFLE, &[20_000.0 * (1400.0f64 / 20_000.0).powf(k)]) }
+    /// 0 in the open to 1 in a car with its windows shut; `through`: how much of what is outside is heard at all
+    pub fn muffle(&mut self, k: f64, through: f64) { if (k - self.muffled[0]).abs() < 0.01 && (through - self.muffled[1]).abs() < 0.01 { return } self.muffled = [k, through]; self.say(order::MUFFLE, &[20_000.0 * (1400.0f64 / 20_000.0).powf(k), through]) }
     /// once a picture: where the ears are, the way they face, and up
     pub fn listen(&mut self, dt: f64, ear: At, ahead: At, up: At) {
         self.now += dt;
@@ -191,7 +191,8 @@ impl Sfx {
     }
     fn turn(&mut self, r: &mut Round, level: f64, at: Option<At>, rate: f64, mix: Option<f64>) {
         if r.on.is_empty() && level <= 0.0 || self.quiet { return }
-        r.loud = at.map_or(level, |a| at_ear(level, self.far(a), r.o.near * self.carry));
+        let full = level * r.o.over;
+        r.loud = at.map_or(full, |a| at_ear(full, self.far(a), r.o.near * self.carry));
         let on = r.loud > INAUDIBLE * 0.5;
         if on { r.heard = self.now }
         if r.on.is_empty() { if on { self.build(r, at) } return }
@@ -201,7 +202,7 @@ impl Sfx {
         let t = mix.unwrap_or(level).clamp(0.0, 1.0);
         for i in 0..n {
             let (v, _, was) = r.on[i];
-            let g = if on { level * share(i, n, t) } else { 0.0 };
+            let g = if on { full * share(i, n, t) } else { 0.0 };
             // the mixer is only told of what can be heard to have changed
             if !turned && place.is_none() && !((g - was).abs() > 0.004 + was * 0.01 || (g == 0.0 && was != 0.0)) { continue }
             r.on[i].2 = g;

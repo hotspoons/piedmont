@@ -152,12 +152,14 @@ impl Survey {
 pub struct Place { pub survey: Survey, pub facts: Facts, all: Option<[Hand; 14]>, waters: Option<[Hand; 5]>, roof: Option<Hand>, wait: [f64; 7], last: [f64; 2], due: f64 }
 impl Default for Place { fn default() -> Self { Place { survey: Survey::default(), facts: Facts::default(), all: None, waters: None, roof: None, wait: [1.0; 7], last: [f64::INFINITY; 2], due: 0.0 } } }
 const EVERY: f64 = 0.1;
+/// times as loud as the web game has rain on the roof: there an engine that idles drowns it
+const ROOF: f64 = 2.5;
 impl Place {
     /// is it time? The facts need not be looked up more often than they are used
     pub fn due(&mut self, dt: f64) -> bool { self.due -= dt; self.due <= 0.0 }
     pub fn tick(&mut self, s: &mut Sfx, land: Option<&dyn Land>, ear: At) {
         self.due = EVERY;
-        let all = *self.all.get_or_insert_with(|| AMBIENT.map(|a| s.round(a, None, Loops { ease: 0.9, linger: 8.0, inside: a == "rain.roof.loop", ..Default::default() })));
+        let all = *self.all.get_or_insert_with(|| AMBIENT.map(|a| s.round(a, None, Loops { ease: 0.9, linger: 8.0, inside: a == "rain.roof.loop", over: if a == "rain.roof.loop" { ROOF } else { 1.0 }, ..Default::default() })));
         let waters = *self.waters.get_or_insert_with(|| WATERS.map(|w| s.round(w.0, None, Loops { near: w.1, ease: 0.7, linger: 8.0, ..Default::default() })));
         let Some(land) = land else { for h in all.into_iter().chain(waters).chain(self.roof) { s.set(h, 0.0, None, 1.0, None) } return };
         // set down somewhere else: what was found is of another place

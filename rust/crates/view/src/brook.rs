@@ -12,8 +12,8 @@ const NEAR: f64 = 5.5;
 /// how far a lap runs down behind an edge where one side has points that the other has not, m
 const LAP: f32 = 0.25;
 
-/// what the ground is made of there, in the fourth number of the way it faces: less than nothing, by the kind of bed and how much of it there is
-fn made(n: Option<&Near>) -> i16 { n.map_or(0, |n| -(i16::from(n.bed.min(3)) * 8191 + (n.share() * 8190.0).round() as i16)) }
+/// what the ground is made of there, in the fourth number of the way it faces: less than nothing, by the row of the region's beds and how much of it there is
+fn made(n: Option<&Near>) -> i16 { n.map_or(0, |n| -(i16::from(n.look.min(31)) * 1023 + (n.share() * 1022.0).round() as i16)) }
 fn corner(t: &Tile, x: f64, z: f64, y: f64, uv: [f32; 2]) -> Corner {
     let slope = |dx: f64, dz: f64| (t.beside(x + dx, z + dz).unwrap_or(y) - t.beside(x - dx, z - dz).unwrap_or(y)) / 1.2;
     let (a, b) = (slope(0.6, 0.0), slope(0.0, 0.6));

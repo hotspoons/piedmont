@@ -10,6 +10,10 @@ pub trait Land {
     fn edge(&self, x: f64, z: f64) -> f64;
     fn water(&self, _x: f64, _z: f64) -> Option<Water> { None }
     fn wave(&self, _x: f64, _z: f64) -> Option<f64> { None }
+    /// ground that whoever walks sinks into
+    fn mire(&self, _x: f64, _z: f64) -> bool { false }
+    /// the way the water carries what floats, m/s east and south
+    fn drift(&self, _x: f64, _z: f64) -> [f64; 2] { [0.0; 2] }
 }
 /// what can be stood on: not a signpost, not a car
 const FLOOR: u32 = 1 | 1 << 1 | 1 << 11;
@@ -53,4 +57,6 @@ impl Around for PhysicsAround<'_> {
     fn soft(&self, x: f64, z: f64) -> f64 { let d = self.land.edge(x, z); if d.is_finite() { 0f64.max(1f64.min(d - 0.4)) } else { 1.0 } }
     fn water(&self, x: f64, z: f64) -> Option<Water> { self.land.water(x, z) }
     fn wave(&self, x: f64, z: f64) -> Option<f64> { self.land.wave(x, z) }
+    fn mire(&self, x: f64, z: f64) -> bool { self.land.mire(x, z) }
+    fn drift(&self, x: f64, z: f64) -> [f64; 2] { self.land.drift(x, z) }
 }

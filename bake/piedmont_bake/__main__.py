@@ -975,6 +975,23 @@ def cmd_routes(a: argparse.Namespace) -> None:
         raise SystemExit(f"no road graph for {', '.join(failed)}")
 
 
+def cmd_stunts(a: argparse.Namespace) -> None:
+    """The list of the stunts the engine puts up by rule, for maps already baked: writes web/stunts-by-rule.json and nothing else."""
+    from . import stunts
+
+    maps = sorted((DATA / "sites").glob("*")) if a.slug == "all" else [DATA / "sites" / a.slug]
+    maps = [d for d in maps if (d / "web" / "manifest.json").exists()]
+    if not maps:
+        raise SystemExit(f"no baked map {a.slug}")
+    failed = []
+    for d in maps:
+        print(d.name, flush=True)
+        if not stunts.bake(d / "web"):
+            failed.append(d.name)
+    if failed:
+        raise SystemExit(f"no list of stunts for {', '.join(failed)}")
+
+
 def cmd_publish(a: argparse.Namespace) -> None:
     from . import publish
 
@@ -1084,6 +1101,9 @@ def main() -> None:
     bg.add_argument("slug", nargs="?", default="all")
     bg.add_argument("--out", help="write to DIR/<slug>/web/ instead of the map's own web/")
     bg.set_defaults(fn=cmd_bridges)
+    sr = sub.add_parser("stunts", help="write the list of all stunts the engine puts up on a baked map by rule (web/stunts-by-rule.json), without baking again")
+    sr.add_argument("slug", help="a map, or all")
+    sr.set_defaults(fn=cmd_stunts)
     rg = sub.add_parser("routes", help="write all roads of a baked map as one graph to find a way over (web/roadgraph.bin), without baking again")
     rg.add_argument("slug", nargs="?", default="all")
     rg.add_argument("--out", help="write to DIR/<slug>/web/ instead of the map's own web/")

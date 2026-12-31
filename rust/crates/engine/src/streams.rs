@@ -23,12 +23,12 @@ pub fn depth_at(mid: f64, q: f64) -> f64 { if q >= 1.0 { 0.0 } else { mid * (1.0
 /// what was measured beside a stream: heights over the water in tenths of a metre, four on the left of the flow and four on the right, how rough it is, 0 to 9, what it runs over, and where it goes under a fill
 #[derive(Clone, Default)]
 #[derive(Debug)]
-pub struct Banks { pub up: Vec<u8>, pub rough: Vec<u8>, pub bed: u8, pub under: Vec<(usize, usize)> }
+pub struct Banks { pub up: Vec<u8>, pub rough: Vec<u8>, pub bed: u8, pub under: Vec<(usize, usize)>, /** the rock the bake found under it, and how much of its roughness that let count */ pub rock: Option<String>, pub counted: f64, /** the row of the region's colours, how many stones lie in it against the usual, and whether the region was asked (`Wet::settle`) */ pub look: u8, pub stones: f64, pub settled: bool }
 impl Banks { pub fn piped(&self, i: usize) -> bool { self.under.iter().any(|u| i >= u.0 && i <= u.1) } }
 
 /// a place by a stream: `d` m to the waterline, less than nothing in the water; `q`: 0 in the middle and 1 at the edge; `level`: how high the water stands; `out`: the way from the middle; `whole`: 1, and 0 past an open end
 #[derive(Clone, Copy, Debug)]
-pub struct Near { pub d: f64, pub q: f64, pub level: f64, pub half: f64, pub bed: u8, pub rough: f64, pub slope: f64, pub out: [f64; 2], pub whole: f64, line: u32, i: u32, t: f64, left: bool }
+pub struct Near { pub d: f64, pub q: f64, pub level: f64, pub half: f64, pub bed: u8, /** its row of `Regions::table` */ pub look: u8, /** how many stones lie here against the usual */ pub stones: f64, pub rough: f64, pub slope: f64, pub out: [f64; 2], pub whole: f64, line: u32, i: u32, t: f64, left: bool }
 impl Near {
     /// how much of the ground here is the stream's own: 1 in the water, 0 up the bank
     pub fn share(&self) -> f64 { let to = [1.2, 2.0, 3.0, 4.0][usize::from(self.bed.min(3))]; self.whole * (1.0 - (self.d - 0.5) / (to - 0.5)).clamp(0.0, 1.0) }
@@ -98,7 +98,7 @@ impl Beds {
             let n = l.pts.len();
             let (p, e) = (l.pts[k.saturating_sub(2)], l.pts[(k + 2).min(n - 1)]);
             Near {
-                d, q: q / half, half, bed: banks.bed, line: r.who, i: r.i, t, level: a[2] + (b[2] - a[2]) * t, rough: f64::from(banks.rough.get(k).copied().unwrap_or(0)),
+                d, q: q / half, half, bed: banks.bed, look: banks.look, stones: banks.stones, line: r.who, i: r.i, t, level: a[2] + (b[2] - a[2]) * t, rough: f64::from(banks.rough.get(k).copied().unwrap_or(0)),
                 slope: (p[2] - e[2]).max(0.0) / (e[0] - p[0]).long(e[1] - p[1]).max(1e-6),
                 out: if q > 1e-6 { [ex / q, ez / q] } else { [-dz / len, dx / len] },
                 // z is south, so what is left of the flow has the other sign than on paper

@@ -2,6 +2,7 @@
 #include "light.wgsl"
 #include "shadow.wgsl"
 #include "haze.wgsl"
+#include "fallen.wgsl"
 // What stands and lies on the ground near the eye, planted here on a picture of the ground from above (field.wgsl): blades of grass (flora/sward.ts of the
 // web game), with TUFT clumps of rough grass farther off (flora/tufts.ts), with FALLEN the leaves on a wood's floor (flora/litter.ts). Nothing switches:
 // each has a rank, the share that is drawn falls with distance, the last few shrink, and the rest grow to cover for what is gone.
@@ -26,21 +27,6 @@ fn field_at(p: vec2f) -> vec4f {
 fn quarter(v: vec2f, h: f32) -> vec2f { let k = floor(h * 4.0); if (k < 1.0) { return v; } if (k < 2.0) { return vec2f(1.0 - v.y, v.x); } if (k < 3.0) { return 1.0 - v; } return vec2f(v.y, 1.0 - v.x); }
 /// the i-th of a row of places in a square metre, any first part of which is an even scatter
 fn scatter(i: u32) -> vec2f { return fract(vec2f(0.5) + f32(i) * vec2f(0.7548777, 0.5698403)); }
-/// of a fallen leaf by its own number: 0 an oak's, with round lobes, 1 a maple's, with five points, 2 a plain one with teeth
-fn leaf_kind(own: f32) -> u32 { return select(select(2u, 1u, own < 0.6), 0u, own < 0.34); }
-/// How far inside a leaf's edge a place is, less than nothing outside; `p`: across from -0.5 to 0.5 and up from its foot, 0 to 1. `fine`: how much is seen of lobes and teeth
-fn leaf_edge(kind: u32, p: vec2f, fine: f32) -> f32 {
-  let x = abs(p.x); let y = clamp(p.y, 0.0, 1.0); let stalk = 0.022 - x - 0.03 * step(0.3, y);
-  if (kind == 1u) {
-    let q = vec2f(x, y - 0.4); let a = atan2(q.x, q.y); let l = length(q);
-    let points = pow(abs(cos(a * 2.5 * (1.0 - 0.06 * a))), 0.8);
-    return max(stalk, mix(0.4, 0.22 + 0.34 * points * (1.0 - 0.13 * a), fine) + 0.02 * fine * sin(a * 31.0) - l);
-  }
-  let t = (y - 0.12) / 0.88; if (t < 0.0) { return stalk; }
-  let bow = 0.48 * pow(max(sin(3.14159 * pow(t, select(0.72, 1.2, kind == 0u))), 0.0), 0.8);
-  let edge = select(1.0 - 0.05 * fine * fract(t * 13.0), 1.0 - fine * (0.24 - 0.24 * cos(t * 26.0 + x * 5.0)), kind == 0u);
-  return max(stalk, bow * edge - x);
-}
 const NOWHERE = V(vec4f(0, 0, -1, 1), vec3f(0), vec3f(0, 1, 0), vec4f(0));
 /// from its rank and the ground under it: how much of it stands, and how many of the rest it stands for
 @vertex fn vertex(@builtin(vertex_index) index: u32, @location(0) cell_: vec3f) -> V {
@@ -52,7 +38,9 @@ const NOWHERE = V(vec4f(0, 0, -1, 1), vec3f(0), vec3f(0, 1, 0), vec4f(0));
 #if TUFT && !FALLEN
   // seven blades to a clump, 900 clumps to a patch of 16 m
   let clump = nth / 7u; let mine = nth % 7u;
-  let ch = hash(cell_.xy); let root0 = cell_.xy + quarter(scatter(clump), ch) * 16.0;
+  let ch = hash(cell_.xy); let even = cell_.xy + quarter(scatter(clump), ch) * 16.0;
+  // (an even scatter is a pattern from above, where each stands by itself: they draw together)
+  let root0 = even + 1.7 * (vec2f(noise(even * 0.62), noise(even * 0.62 + 53.0)) - 0.5) + 0.5 * (vec2f(noise(even * 2.1 + 17.0), noise(even * 2.1 + 71.0)) - 0.5);
   let r1 = hash(root0 * 3.1);
   let rnd = fract(r1 * 7.0 + f32(mine) * 0.381);
   let about = 6.2831853 * fract(f32(mine) * 0.618 + r1);
@@ -78,8 +66,7 @@ const NOWHERE = V(vec4f(0, 0, -1, 1), vec3f(0), vec3f(0, 1, 0), vec4f(0));
   if (stay <= 0.0) { return NOWHERE; }
   let up = normalize(vec3f(field_at(root2 - vec2f(0.5, 0)).x - field_at(root2 + vec2f(0.5, 0)).x, 1, field_at(root2 - vec2f(0, 0.5)).x - field_at(root2 + vec2f(0, 0.5)).x));
   let yaw = rnd3 * 6.2831853; let kind = leaf_kind(rnd);
-  // (five to eleven centimetres, and most of them small; farther off fewer and larger ones stand for all)
-  let size = (0.05 + 0.06 * rnd2 * rnd2 + select(0.0, 0.015, kind == 1u)) * stay * min(pow(max(keep / max(field.how.y, 0.01), 0.05), -0.3), 1.8);
+  let size = leaf_size(rnd2, kind, keep / max(field.how.y, 0.01)) * stay;
   var along = vec3f(cos(yaw), 0, sin(yaw)); along = normalize(along - up * dot(along, up));
   // most lie nearly flat, a few stand on edge against the others; all are curled
   let roll = (rnd2 - 0.5) * abs(rnd2 - 0.5) * 3.4;
@@ -98,7 +85,8 @@ const NOWHERE = V(vec4f(0, 0, -1, 1), vec3f(0), vec3f(0, 1, 0), vec4f(0));
   let wild = smoothstep(0.12, 0.4, g.z);
 #if TUFT
   let rank = (f32(clump) + 0.5) / 900.0;
-  let keep = min(1.0, pow(max(far, 1.0) / (reach * 0.2083), -1.2)) * min(field.how.y, 1.0);
+  // (reeds stand thick in some places and thin in others)
+  let keep = min(1.0, pow(max(far, 1.0) / (reach * 0.2083), -1.2)) * min(field.how.y, 1.0) * mix(1.0, 0.3 + 1.4 * noise(root0 * 0.33 + 5.0), smoothstep(0.5, 0.8, g.z));
   // each comes and goes at its own distance: there is no line where the blades end or the clumps do
   let own_far = far * (0.75 + 0.5 * rnd2);
   var stay = (1.0 - smoothstep(keep * 0.7, keep, rank)) * smoothstep(14.0, 34.0, own_far) * (1.0 - smoothstep(reach * 0.5, reach, own_far)) * smoothstep(0.14, 0.32, g.z) * smoothstep(0.0, 0.15, g.y - rnd2 * 0.9);
@@ -172,12 +160,7 @@ const NOWHERE = V(vec4f(0, 0, -1, 1), vec3f(0), vec3f(0, 1, 0), vec4f(0));
   let fine = 1.0 - smoothstep(4.0, 11.0, off); let kind = leaf_kind(v.own.z); let p = vec2f(v.own.y, v.own.x);
   let edge = leaf_edge(kind, p, fine);
   if (edge < 0.0) { discard; }
-  // brown, straw, rust or still yellow, browner toward its edge, with ribs and the spots of what eats it
-  let own = fract(v.own.z * 23.7); let old = textureSampleLevel(litter_map, repeated, vec2f(v.own.z * 7.3, 0.37), 5.0).rgb;
-  let hue = select(select(select(vec3f(0.27, 0.19, 0.055), vec3f(0.17, 0.072, 0.038), own < 0.9), vec3f(0.25, 0.18, 0.105), own < 0.65), vec3f(0.155, 0.1, 0.056), own < 0.4);
-  let spots = noise(p * 9.0 + v.own.z * 91.0); let x = abs(p.x);
-  let rib = max(1.0 - smoothstep(0.008, 0.02, x), 0.6 * (1.0 - smoothstep(0.05, 0.16, abs(fract((p.y - x * 0.75) * 7.0) - 0.5)))) * (1.0 - smoothstep(1.5, 4.0, off));
-  let c = mix(old * vec3f(1.6, 1.45, 1.3), hue, 0.65) * (0.72 + 0.5 * spots) * mix(0.62, 1.0, smoothstep(0.0, 0.09, edge)) * (1.0 + 0.28 * rib) * (0.55 + 0.6 * v.own.w);
+  let c = leaf_look(v.own.z, p, edge, off, v.own.w);
   return vec4f(hazed(c * (frame.sun.rgb * max(dot(n, sun), 0.0) * seen + from_sky(n) * (0.5 + 0.5 * v.own.w) + lamps_over(v.at, n, 0.2)), v.at), 1);
 #else
   // from some way off one dot is many blades: what each does by itself goes over into what they do together

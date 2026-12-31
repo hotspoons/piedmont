@@ -4,7 +4,7 @@
 //! What does not break stops whoever comes, and whoever comes fast at something that stops them goes over
 //! it end over end. How much a thing takes stands in its `Post`: trees by how thick they are, a pole or a barrier by what
 //! it is made of. Whoever else breaks things, such as an explosion, asks `World::knock`.
-use crate::{car::{dot, Event, V}, modes::row::Medium, physics::{groups, only, Impact, Layer, Physics, THIN}, solid::foot, stand::{Made, Post}, World};
+use crate::{arms::MISSILE, car::{dot, Event, V}, modes::row::Medium, physics::{groups, only, Impact, Layer, Physics, THIN}, solid::foot, stand::{Made, Post}, World};
 use rapier3d::{parry::query::ShapeCastOptions, prelude::*};
 use std::collections::HashMap;
 
@@ -20,6 +20,7 @@ piedmont_tune::knobs! {
     pub struct Crash "crash", "Crashes" in "arms" {
         strong: "Pole and tree strength", "x", [0.1, 10.0, 0.1], 1.0, "Force needed to break them, relative to what they are made of.";
         over: "Flip speed", "m/s", [5.0, 60.0, 1.0], 13.0, "Hitting something solid head-on faster than this flips the vehicle.";
+        twice: "Trunk for two missiles", "cm", [10.0, 300.0, 5.0], 25.0, "A trunk this wide needs two missiles to fall, one three times as wide needs three. Thinner ones fall to one.";
         deep: "Dent depth", "x", [0.0, 4.0, 0.05], 1.0, "How far bodywork is pushed in where it is hit. Never more than 35 cm.";
     }
 }
@@ -73,7 +74,20 @@ fn clear(p: &Physics, shape: &dyn Shape, at: Pose) -> bool {
 pub const BREAKS: u128 = 2;
 pub(crate) fn marks(p: &Post) -> u128 { if p.hold.is_finite() { THIN | BREAKS } else { THIN } }
 
+/// How much of a whole missile a trunk stands that is to need two of them, and three: also those that land a few steps from
+/// it add up to that, and one that hits it dead on does not.
+const TWO: f64 = 1.25;
+const THREE: f64 = 2.1;
+
 impl World {
+    /// J of a blast that it takes to break this when nothing has hit it yet. A vehicle meets a trunk for what it is. A missile
+    /// would fell anything below a metre at once, so for blasts a trunk counts by its width (`Crash::twice`).
+    pub fn stands(&self, p: &Post) -> f64 {
+        let n = &self.solid.wreck.numbers;
+        let wide = p.r * 200.0;
+        let least = if p.tree <= 0.0 || wide < n.twice { 0.0 } else if wide < n.twice * 3.0 { TWO } else { THREE };
+        (p.hold.max(least * MISSILE.energy)) * n.strong
+    }
     /// J of a vehicle that it takes to break this now
     pub fn holds(&self, p: &Post) -> f64 { let w = &self.solid.wreck; p.hold * w.numbers.strong * (1.0 - w.scars.get(&foot(p.at)).map_or(0.0, |s| s.took)) }
     /// a blast at `at` that was not enough for this: it remembers

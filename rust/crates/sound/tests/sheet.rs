@@ -9,7 +9,7 @@ fn list(v: &Value) -> Vec<f64> { v.as_array().unwrap().iter().map(|v| v.as_f64()
 fn same(a: &[f64], b: &[f64], what: &Value) { assert_eq!(a.len(), b.len()); for (i, (a, b)) in a.iter().zip(b).enumerate() { assert!((a - b).abs() < 2e-6 * b.abs().max(1.0), "{i}: {a} and not {b} for {what}") } }
 fn ground(v: &Value) -> Ground { match v.as_str().unwrap() { "asphalt" => Ground::Asphalt, "gravel" => Ground::Gravel, "grass" => Ground::Grass, _ => Ground::Dirt } }
 fn kind(v: &Value) -> Kind { use Kind::*; match v.as_str().unwrap() { "car" => Car, "pedal" => Pedal, "board" => Board, "rotor" => Rotor, "drone" => Drone, "saucer" => Saucer, "wing" => Wing, "flap" => Flap, "boat" => Boat, "paddle" => Paddle, _ => Body } }
-fn facts(f: &Value) -> ride::Facts { ride::Facts { kind: kind(&f["kind"]), speed: n(f, "speed"), air: n(f, "air"), down: n(f, "down"), ground: ground(&f["ground"]), wet: n(f, "wet"), tonnes: n(f, "tonnes"), effort: n(f, "effort"), brake: n(f, "brake"), scrape: n(f, "scrape"), phase: n(f, "phase"), parked: f["parked"] == true, climb: n(f, "climb"), at: [0.0; 3] } }
+fn facts(f: &Value) -> ride::Facts { ride::Facts { cabin: false, kind: kind(&f["kind"]), speed: n(f, "speed"), air: n(f, "air"), down: n(f, "down"), ground: ground(&f["ground"]), wet: n(f, "wet"), tonnes: n(f, "tonnes"), effort: n(f, "effort"), brake: n(f, "brake"), scrape: n(f, "scrape"), phase: n(f, "phase"), parked: f["parked"] == true, climb: n(f, "climb"), at: [0.0; 3] } }
 
 #[test]
 fn tyres() {

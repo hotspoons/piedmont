@@ -22,7 +22,8 @@ struct Told {
   lens: vec4f,
   /// how many lit windows are asked for their light; none: they are met by chance. How many places in the air before a dot are asked what lights them
   /// `first`: the row of dots with which this band of the picture begins
-  panes: u32, beams: u32, first: u32, spare: u32,
+  /// `show`: what is shown in place of the picture (`shown` of lib.rs)
+  panes: u32, beams: u32, first: u32, show: u32,
   /// how many stretches of road are lower than the sea and dry; from where to where each goes, and then how far beside it there is none
   dry: vec4u, dry_at: array<vec4f, 48>,
 }
@@ -51,7 +52,7 @@ fn all8s(t: Tri, o: u32) -> vec4f { return unpack4x8snorm(word(t.chunk, t.i.x + 
 
 /// What a place is. `ng`: how the triangle itself faces, to whoever looks; `thin`: what of the light comes through from behind; `open`: how much of it covers what is behind it;
 /// `asked`: 1 a lamp and 2 a lit window, whose light is asked for by itself, 3 something in a room, whose glow is what goes round in there; `bends`: light goes on another way in it
-struct Met { at: vec3f, ng: vec3f, n: vec3f, colour: vec3f, f0: vec3f, rough: f32, thin: vec3f, glow: vec3f, open: f32, asked: u32, bends: bool }
+struct Met { at: vec3f, ng: vec3f, n: vec3f, colour: vec3f, f0: vec3f, rough: f32, thin: vec3f, glow: vec3f, open: f32, asked: u32, bends: bool, lies: bool, /* m from here up to the ground a wall under it hangs from */ hangs: f32 }
 /// a ray on its way to a light goes through water, and past what is all light itself
 var<private> to_light: bool = false;
 
@@ -108,7 +109,7 @@ fn meet(r: RayIntersection, o: vec3f, d: vec3f, wide: f32) -> Met {
   let by = vec2f(d22 * dot(ay, e1) - d12 * dot(ay, e2), d11 * dot(ay, e2) - d12 * dot(ay, e1)) / det;
   let far = distance(frame.eye.xyz, at);
   kept = anyhow(at.xz);
-  var s = Surface(vec3f(0.5), ng, 0.9, 0.0, 1.0); var plain = vec3f(0.04); var glow = vec3f(0); var thin = vec3f(0); var open = 1.0; var asked = 0u; var bends = false;
+  var s = Surface(vec3f(0.5), ng, 0.9, 0.0, 1.0); var plain = vec3f(0.04); var glow = vec3f(0); var thin = vec3f(0); var open = 1.0; var asked = 0u; var bends = false; var lies = false;
   switch (t.kind) {
     case GROUND_, FAR_: { s = ground_there(t, at, bx, by, ax, ay, far); }
     case WAY_: { s = way_there(t, at, bx, by, ax, ay); }
@@ -153,15 +154,17 @@ fn meet(r: RayIntersection, o: vec3f, d: vec3f, wide: f32) -> Met {
       } else {
         let q = textureSampleGrad(bark_sheet, around, uv * 64.0, i32(kind.w), ux * 64.0, uy * 64.0);
         let w = textureSampleGrad(bark_sheet, around, uv * 8.32 + 0.37, i32(kind.w), ux * 8.32, uy * 8.32).g;
-        s.colour = colour(kind.z, 0.0, 0.0, q.r * (0.75 + 0.5 * w), q.g) * (0.85 + 0.3 * marks.z);
+        // (a photograph of bark is of all it sends back. With a gloss on top, which is white, dark bark would be gray: half of what it had would be that)
+        s.colour = colour(kind.z, 0.0, 0.0, q.r * (0.75 + 0.5 * w), q.g) * (0.85 + 0.3 * marks.z); plain = vec3f(0);
       }
       s.colour = mix(s.colour * (1.0 - 0.2 * frame.wet.x), frame.lies.rgb, lain(s.n, at, 0.75));
     }
     case GRASS_: {
       let own = all8(t, 5u); s.n = normalize(all16(t, 3u).xyz); s.rough = 0.55;
       if (own.w > 0.5) {
-        let old = textureSampleLevel(litter_map, repeated, vec2f(own.z * 7.3, own.y * 3.7), 5.0).rgb;
-        s.colour = mix(old * vec3f(1.7, 1.5, 1.3), vec3f(0.21, 0.125, 0.06) * (0.5 + own.z), 0.55) * (0.75 + 0.35 * abs(own.x - 0.5)); thin = s.colour * vec3f(0.5, 0.35, 0.15);
+        // (its outline is six corners here, and only its colour knows of lobes; its number is of one byte, and the same on all of it)
+        let p = vec2f(own.y - 0.5, own.x); let number = round(own.z * 255.0) / 255.0;
+        s.colour = leaf_look(number, p, max(leaf_edge(leaf_kind(number), p, 0.0), 0.0), far, 1.0); plain = vec3f(0); thin = s.colour * vec3f(0.5, 0.35, 0.15); lies = true;
       } else {
         // (as blade.wgsl has it, without what it says of the light between the blades)
         s.colour = mix(grass(at.xz, own.x, own.y, 0.01) * (0.8 + 0.4 * own.y) * (1.0 - 0.4 * frame.wet.x), frame.lies.rgb, 0.6 * frame.lies.w * smoothstep(0.3, 1.0, own.x)); thin = s.colour * vec3f(1.3, 1.22, 0.42) * 0.7;
@@ -174,10 +177,13 @@ fn meet(r: RayIntersection, o: vec3f, d: vec3f, wide: f32) -> Met {
       // (the inside of a car, as block.wgsl has it)
       else if (t.row.c.w < 0.5) { glow = s.colour * (0.9 * from_sky(ng) + 0.02); s.colour = vec3f(0); plain = vec3f(0); } }
   }
+  // A wall under the coarse ground only hides a step in it. It is no cliff: it has the light of the ground it hangs from, as in the other renderer.
+  var hangs = 0.0;
+  if ((t.row.a.x & 0xffu) == FAR_ && s.n.y > 0.5 + abs(ng.y)) { hangs = max(max(p0.y, p0.y + e1.y), p0.y + e2.y) - at.y + 0.02; ng = vec3f(0, 1, 0); }
   // whichever side is looked at is the front of it
   if (dot(s.n, ng) < 0.0) { s.n = -s.n; }
   let away = dot(s.n, d); if (away > -0.01) { s.n = normalize(s.n - d * (away + 0.01)); }
-  return Met(at, ng, s.n, s.colour * (1.0 - s.metal), mix(plain, s.colour, s.metal), s.rough, thin, glow, open, asked, bends);
+  return Met(at, ng, s.n, s.colour * (1.0 - s.metal), mix(plain, s.colour, s.metal), s.rough, thin, glow, open, asked, bends, lies, hangs);
 }
 
 /// Where a place of the ground is on its photograph, and how much of that is its own: a piece far off may have no picture to itself and look at its part of the one of the coarse ground there.
@@ -186,7 +192,7 @@ fn on_photo(r: Row, uv: vec2f) -> vec3f { if (r.c.x > 0.0) { return vec3f((uv + 
 fn ground_there(t: Tri, p: vec3f, bx: vec2f, by: vec2f, ax: vec3f, ay: vec3f, far: f32) -> Surface {
   let raw = all16(t, 3u); let n = normalize(raw.xyz); let w = p.xz; let on = on_photo(t.row, all2(t, 5u)); let uv = on.xy;
   let marks = vec3f(sixteen(t, 0u, 3u).w, sixteen(t, 1u, 3u).w, sixteen(t, 2u, 3u).w); let nw = dot(max(marks, vec3f(0)), t.w);
-  let beds = round(max(-marks, vec3f(0)) * 32767.0); let kind = floor(beds.x / 8191.0); let bed = dot((beds - floor(beds / 8191.0) * 8191.0) / 8190.0, t.w);
+  let beds = round(max(-marks, vec3f(0)) * 32767.0); let kind = floor(beds.x / 1023.0); let bed = dot((beds - floor(beds / 1023.0) * 1023.0) / 1022.0, t.w);
   let u1 = one2(t, 1u, 5u) - one2(t, 0u, 5u); let u2 = one2(t, 2u, 5u) - one2(t, 0u, 5u); let ux = (u1 * bx.x + u2 * bx.y) * on.z; let uy = (u1 * by.x + u2 * by.y) * on.z;
   let dx = ax.xz; let dy = ay.xz; let px = max(length(dx), length(dy)); let slot = t.row.a.w * 2u;
   let shot = bright(textureSampleGrad(photos[slot], held, uv, ux, uy).rgb); let low = bright(textureSampleGrad(photos[slot], held, uv, ux * 5.66, uy * 5.66).rgb);
@@ -209,6 +215,13 @@ fn ground_there(t: Tri, p: vec3f, bx: vec2f, by: vec2f, ax: vec3f, ay: vec3f, fa
   if (s.earth > 0.0) {
     let fine = mix(0.5, noise(w * 31.0), 1.0 - smoothstep(0.01, 0.04, px));
     c = mix(c, mix(vec3f(0.088, 0.064, 0.042), vec3f(0.17, 0.13, 0.088), noise(w * 2.3 + 8.0) * 0.6 + 0.4 * fine) * (0.8 + 0.4 * fine), s.earth * near * 0.92);
+  }
+  // (a field between its rows, as in ground.wgsl)
+  let till = tilled(cover_) * near;
+  if (till > 0.0) {
+    let sharp = 1.0 - smoothstep(0.015, 0.06, px); let clod = mix(0.5, noise(w * 9.0) * 0.55 + noise(w * 23.0) * 0.45, sharp);
+    let soil = mix(vec3f(0.082, 0.057, 0.037), vec3f(0.185, 0.137, 0.092), clamp(0.55 * clod + 0.75 * (noise(w * 0.35) - 0.2), 0.0, 1.0)) * (0.7 + 0.6 * clod);
+    c = mix(c, mix(soil, litter * vec3f(1.9, 1.75, 1.3), 0.45 * smoothstep(0.52, 0.72, noise(w * 1.9 + 4.0) * 0.6 + noise(w * 7.0) * 0.4) * sharp), till);
   }
   var floor_ = vec3f(0.05, 0.04, 0.03); if (s.litter * s.known > 0.004 || bank.mud > 0.0) { floor_ = wood_floor(w, dx, dy, wide, patch_, px); }
   c = mix(c, floor_, min(1.0, s.litter) * s.known);

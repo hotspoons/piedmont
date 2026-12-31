@@ -3,6 +3,8 @@ use piedmont::engine::{car::Controls, files::{Files, Work}, site::{Beside, Groun
 use piedmont_os::Place;
 use piedmont_view::{Ask, Menu, Settings};
 const DT: f64 = 1.0 / 60.0;
+/// maps that are kept as they were baked before there were tiles, which this engine cannot read
+const OLD: [&str; 1] = ["dc-core-rd"];
 #[test]
 #[ignore = "needs maps in PIEDMONT_SITES"]
 fn every_map_has_an_evening() {
@@ -13,6 +15,9 @@ fn every_map_has_an_evening() {
     let mut none = vec![];
     for m in maps {
         let name = m.file_name().unwrap().to_string_lossy().into_owned();
+        // (every other map ought to have tiles, and one without them fails below)
+        let papers: serde_json::Value = serde_json::from_slice(&std::fs::read(m.join("web/manifest.json")).unwrap()).unwrap();
+        if OLD.contains(&name.as_str()) && papers["layers"]["pyramid"]["dir"].is_null() { println!("{name}: NOT TRIED, baked before there were tiles"); continue }
         let (site, _) = piedmont_os::map(&Place::find(m.to_str().unwrap(), None).unwrap()).unwrap();
         let mut g = Game::new(Start::default(), Some(site)).unwrap();
         g.world.patient = true;
@@ -24,7 +29,12 @@ fn every_map_has_an_evening() {
             let r = &s.plan.roads;
             let mut ranks = std::collections::BTreeMap::new();
             for x in r.iter() { *ranks.entry(format!("{:.1}{}", x.rank, if x.name.is_empty() { "-" } else { "" })).or_insert(0) += 1 }
-            println!("{name}: none; pieces {}, {} roads, bbox {:?}, at {here:?}, {ranks:?}", s.pieces(), r.len(), s.bbox); none.push(name); continue };
+            // A map that has streets one can live in ought to have an evening. One that was baked with a few main roads only may have none, and is named.
+            // (a stub is what comes off a main road, cut after 59 m: no way to it is known)
+            let streets = r.iter().filter(|x| (5.0..=7.5).contains(&x.rank) && !x.stub && !x.link && !x.round && !x.name.is_empty() && !x.name.starts_with('«')).map(|x| &x.name).collect::<std::collections::BTreeSet<_>>().len();
+            println!("{name}: NONE, {streets} streets with a name; pieces {}, {} roads, bbox {:?}, at {here:?}, {ranks:?}", s.pieces(), r.len(), s.bbox);
+            if streets > 1 { none.push(name) }
+            continue };
         let d = g.world.open_level(&l);
         assert!(d.ok && d.skipped.is_empty(), "{name}: {d:?}");
         let mut slow = 0.0f64;
@@ -49,7 +59,7 @@ fn every_map_has_an_evening() {
         if let Some(l) = &e { println!("  errands made in {:.0} ms: {}", t.elapsed().as_secs_f64() * 1000.0, ways(std::iter::once(place(&l["points"]["points"][0]["at"])).chain(l["hunt"]["targets"].as_array().unwrap().iter().map(|t| place(&t["at"]))).collect())) }
         match e { Some(l) => println!("  errands: {}", l["hunt"]["targets"].as_array().unwrap().iter().map(|t| format!("{} ({})", t["what"].as_str().unwrap(), t["on"].as_str().unwrap())).collect::<Vec<_>>().join("; ")), None => println!("  no errands") }
     }
-    assert!(none.len() < 4, "{none:?}");
+    assert!(none.is_empty(), "these have streets, and no way home between any two: {none:?}");
 }
 
 /// "Home through the rush hour", as somebody plays it: out of the menu, home, and back to the menu.
@@ -128,7 +138,9 @@ fn home(g: &mut Game, map: &str) {
     let find = |g: &Game| { let to = g.world.board.waypoint.clone().unwrap().0; let (p, f) = (g.world.here(), g.world.heading().0); let (q, a) = (graph.clone(), Way { from: [p[0], -p[2], p[1]], yaw: (-f[1]).atan2(f[0]), to: [to[0], -to[1]], again: true }); Follow::new(now(async move { look(Some(q), a).await }).unwrap_or_else(|| panic!("no way from {:?} to {:?}, {:?}", g.world.here(), g.world.board.waypoint, g.world.board.pins.iter().map(|p| p.0).collect::<Vec<_>>()))) };
     let mut way = find(g);
     println!("{:.0} m to go, {:.0} m of it off the road", way.left(), way.route.short);
-    let (mut still, mut put, mut slow, mut jam, mut crawl, mut round) = (0.0, 0, 0.0f64, 0.0, 0.0, 0.0);
+    let (mut still, mut put, mut slow, mut jam, mut crawl, mut back) = (0.0, 0, 0.0f64, 0.0, 0.0, 0.0);
+    // (metres that were left when they last got on, and s since then)
+    let mut least = (f64::INFINITY, 0.0);
     let mut to = g.world.board.waypoint.clone();
     for i in 0..60 * 60 * 40 {
         let p = g.world.here();
@@ -145,26 +157,46 @@ fn home(g: &mut Game, map: &str) {
         let (a, b) = (line[k - 1], line[k]);
         let l = (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-6);
         let (u, t) = ([(b[0] - a[0]) / l, (b[1] - a[1]) / l], ((s - way.route.s[k - 1]) / l).clamp(0.0, 1.0));
-        // on the right of the road, or on the left past those who stand
-        let side = if round > 0.0 { -1.8 } else { 1.8 };
+        // on the right of the road, and behind those who stand: whoever goes round a queue at a light meets those who come, and then nobody gets on
+        let side = 1.8;
         let aim = [a[0] + (b[0] - a[0]) * t + u[1] * side, a[1] + (b[1] - a[1]) * t - u[0] * side];
         let f = g.world.heading().0;
         let (dx, dz) = (aim[0] - p[0], -aim[1] - p[2]);
         let by = (f[0] * dz - f[1] * dx).atan2(f[0] * dx + f[1] * dz);
         // somebody in the way ahead?
         let ahead = g.world.traffic.as_ref().unwrap().t.d.cars.iter().filter(|c| !c.out).filter_map(|c| { let (x, z) = (c.x - p[0], -c.y - p[2]); let (on, side) = (x * f[0] + z * f[1], f[0] * z - f[1] * x); let same = c.yaw.cos() * f[0] - c.yaw.sin() * f[1] > 0.0; (same && on > 0.0 && on < 40.0 && side.abs() < 1.9).then_some(on) }).fold(999.0, f64::min);
-        if still > 10.0 { round = 12.0 }
-        round -= DT;
-        let want = if round > 0.0 { 5.0 } else { (15.0 * (1.0 - by.abs() * 1.3).max(0.25)).min(((ahead - 9.0) * 0.6).max(0.0)) };
+        // or somebody who comes, nose to nose: then one goes back a little, as people do
+        let meets = g.world.traffic.as_ref().unwrap().t.d.cars.iter().any(|c| { let (x, z) = (c.x - p[0], -c.y - p[2]); let (on, side) = (x * f[0] + z * f[1], f[0] * z - f[1] * x); !c.out && on > 0.0 && on < 7.0 && side.abs() < 1.9 && c.yaw.cos() * f[0] - c.yaw.sin() * f[1] <= 0.0 });
+        back -= DT;
+        if still > 5.0 && ahead > 15.0 { (back, still) = (2.5, 0.0) }
+        let want = if meets { 0.0 } else { (15.0 * (1.0 - by.abs() * 1.3).max(0.25)).min(((ahead - 9.0) * 0.6).max(0.0)) };
         let over = v - want;
-        g.world.hands = Some(Controls { throttle: (-over * 0.3).clamp(0.0, 0.8), brake: if want < 0.1 { 1.0 } else { ((over - 1.0) * 0.25).clamp(0.0, 1.0) }, steer: (by * 2.2).clamp(-1.0, 1.0), ..Default::default() });
+        let steer = (by * 2.2).clamp(-1.0, 1.0);
+        g.world.hands = Some(if back > 0.0 { Controls { brake: 0.6, steer: -steer, ..Default::default() } } else { Controls { throttle: (-over * 0.3).clamp(0.0, 0.8), brake: if want < 0.1 && v > 0.2 { 1.0 } else { ((over - 1.0) * 0.25).clamp(0.0, 1.0) }, steer, handbrake: want < 0.1 && v < 0.5, ..Default::default() } });
         let t = std::time::Instant::now();
         g.frame(DT);
         slow = slow.max(t.elapsed().as_secs_f64() * 1000.0);
-        // (a jam that has locked itself, or a wall: further on along the way, and counted)
         still = if v.abs() < 0.5 { still + DT } else { 0.0 };
-        if still > 44.99 && put < 3 { for c in g.world.traffic.as_ref().unwrap().t.d.cars.iter().filter(|c| !c.out && (c.x - p[0]).hypot(c.y + p[2]) < 25.0) { println!("    a car at {:.1} {:.1}, yaw {:.2}, {:.1} m/s", c.x, c.y, c.yaw, c.v) } println!("    I am at {p:?}, facing {f:?}, aim {aim:?}, up {:?}", piedmont::engine::car::turn(g.world.car_pose().1, [0.0, 1.0, 0.0])) }
-        if still > 45.0 { println!("  stands at {:.0} {:.0}, {:.0} m left, {ahead:.0} m behind somebody, round {round:.0}, steers {by:.2}", p[0], -p[2], way.left()); let q = [a[0] + (b[0] - a[0]) * 0.5 + u[1] * 1.8, a[1] + (b[1] - a[1]) * 0.5 - u[0] * 1.8]; g.world.place(q[0], -q[1], (-u[1]).atan2(u[0])); still = 0.0; put += 1 }
+        least = if way.left() < least.0 - 3.0 || way.left() > least.0 + 60.0 { (way.left(), 0.0) } else { (least.0, least.1 + DT) };
+        // Whoever has not got on for that long, and longer behind a queue, which has lights to wait for, does not get there: further on along the way, where there is room, and counted
+        if least.1 > if ahead < 15.0 { 240.0 } else { 60.0 } {
+            println!("  stands at {:.0} {:.0}, {:.0} m left, {ahead:.0} m behind somebody, steers {by:.2}", p[0], -p[2], way.left());
+            for c in g.world.traffic.as_ref().unwrap().t.d.cars.iter().filter(|c| !c.out && (c.x - p[0]).hypot(c.y + p[2]) < 25.0) { println!("    a car at {:.1} {:.1}, yaw {:.2}, {:.1} m/s", c.x, c.y, c.yaw, c.v) }
+            // what it touches: a wall or a post on the road is a fault of the map or the engine, and nobody gets past it
+            let (y, w) = (&g.world.physics, &g.world);
+            for c in y.bodies[w.car.as_ref().unwrap().body].colliders() { for pair in y.narrow.contact_pairs_with(*c).filter(|p| p.has_any_active_contact()) {
+                let o = if pair.collider1 == *c { pair.collider2 } else { pair.collider1 };
+                let o = &y.colliders[o];
+                let b = o.compute_aabb();
+                println!("    touches layers {:b}, a {:?} from {:?} to {:?}", o.collision_groups().memberships.bits(), o.shape().shape_type(), b.mins, b.maxs)
+            } }
+            println!("    I am at {p:?}, facing {f:?}, the ground at {:?}, 4 m ahead {:?}, up {:?}", w.ground(p[0], p[2]), w.ground(p[0] + f[0] * 4.0, p[2] + f[1] * 4.0), piedmont::engine::car::turn(w.car_pose().1, [0.0, 1.0, 0.0]));
+            let spot = |s: f64| { let k = way.route.s.partition_point(|x| *x < s).clamp(1, line.len() - 1); let (a, b) = (line[k - 1], line[k]); let l = (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-6); let (u, t) = ([(b[0] - a[0]) / l, (b[1] - a[1]) / l], ((s - way.route.s[k - 1]) / l).clamp(0.0, 1.0)); ([a[0] + (b[0] - a[0]) * t + u[1] * 1.8, a[1] + (b[1] - a[1]) * t - u[0] * 1.8], u) };
+            let free = |q: [f64; 2]| g.world.traffic.as_ref().unwrap().t.d.cars.iter().all(|c| c.out || (c.x - q[0]).hypot(c.y - q[1]) > 9.0);
+            let (q, u) = (1..40).map(|n| spot(way.along + 10.0 * f64::from(n))).find(|q| free(q.0)).unwrap_or_else(|| spot(way.along + 10.0));
+            g.world.place(q[0], -q[1], (-u[1]).atan2(u[0]));
+            (still, put, least) = (0.0, put + 1, (f64::INFINITY, 0.0))
+        }
         if i % 1800 == 0 { println!("  {:.0} s: {:.0} m left, {:.0} km/h, {} cars about", f64::from(i) * DT, way.left(), v * 3.6, g.world.traffic.as_ref().unwrap().t.d.cars.iter().filter(|c| !c.out).count()) }
         if let Some(e) = &g.world.board.end { println!("{e}, after {:.0} s, {jam:.0} s of it in the rush hour and {crawl:.0} s slower than 18 km/h, put on {put} times, the slowest picture {slow:.1} ms", f64::from(i) * DT); g.world.hands = None; return }
     }

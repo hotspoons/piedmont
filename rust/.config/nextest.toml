@@ -15,3 +15,20 @@ threads-required = "num-test-threads"
 filter = "binary(tuning) and not test(/_|^(driving|flying|weather|people)$/)"
 slow-timeout = { period = "120s", terminate-after = 5 }
 threads-required = "num-test-threads"
+# (each makes the whole ray tracer in a driver of software, which takes minutes: twelve side by side were all ended at four minutes with nothing wrong in them.
+# Only so many at once, and time to come to an end; one that never ends still is ended, after ten minutes)
+[[profile.default.overrides]]
+filter = "package(piedmont-rays) and binary(card)"
+slow-timeout = { period = "120s", terminate-after = 5 }
+test-group = "ray-tracer"
+[test-groups]
+ray-tracer = { max-threads = 4 }
+# the tests on baked maps (rust/tools/test-maps.sh): some drive for half an hour of the game, and those that draw want many processors
+[profile.maps]
+fail-fast = false
+status-level = "fail"
+final-status-level = "slow"
+slow-timeout = { period = "120s", terminate-after = 10 }
+[profile.maps.junit]
+path = "junit.xml"
+store-success-output = true

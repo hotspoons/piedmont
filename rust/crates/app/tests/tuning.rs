@@ -1,7 +1,7 @@
 //! Every row of the tuning panel does something: it is taken to the scene it names, moved to both ends of its range with
 //! the clock standing or running the same way each time, and the game or the picture has to be another. Rows come from
 //! `piedmont_view::owners`, as they do for the panel, so that a new one is tried without anybody adding it here.
-//! The scenes of `PLAYED` need nothing. Those of `SEEN` need a map ($PIEDMONT_MAP, a folder; $PIEDMONT_TOWN, one with people about; $PIEDMONT_WATER, annapolis-md)
+//! The scenes of `PLAYED` need nothing. Those of `SEEN` need a map ($PIEDMONT_SEEN, gambrills-md, for their places are chosen on it: $PIEDMONT_MAP, which other tests take, is not asked; $PIEDMONT_TOWN, one with people about; $PIEDMONT_WATER, annapolis-md)
 //! and a card, or a driver of software: $VK_DRIVER_FILES, Mesa's lavapipe, takes eight minutes over them all, a browser's
 //! SwiftShader an hour. Without them they say so and pass, so whoever adds a row with a scene to be seen runs its test with one:
 //!   VK_DRIVER_FILES=<lvp_icd.json> sh rust/tools/test.sh app -- -E 'binary(tuning)' --no-capture
@@ -91,6 +91,8 @@ fn play(scene: &str, car: &str, set: &mut dyn FnMut(&mut dyn Tuned)) -> String {
             let w = &mut g.world;
             for (x, z) in [(30.0, 0.5), (34.0, 5.0), (30.0, -9.0)] { w.people.stand([x, z], 0.0) }
             for (z, kj) in [(-3.0, 45.0), (4.0, 900.0)] { w.plant(&Post::new([33.0, z], 0.1, 0.1, 3.0).breaks(kj, 60.0)) }
+            // (and a tree, which falls or not by how many missiles its trunk is to take)
+            w.plant(&Post { tree: 9.0, ..Post::new([34.0, -7.0], 0.0, 0.2, 5.0).breaks(777.0, 900.0) });
             // (the first is pushed off by the burst, the second stands beside)
             let crates = [0.0, 6.0].map(|z| {
                 let b = w.physics.bodies.insert(rapier3d::prelude::RigidBodyBuilder::dynamic().translation(rapier3d::prelude::Vector::new(36.0, 1.5, z)));
@@ -170,7 +172,7 @@ fn busy() -> Result<Game, String> {
     Ok(g)
 }
 fn stage(scene: &'static str) -> Result<Stage, String> {
-    let map = if scene == "shore" { std::env::var("PIEDMONT_WATER").unwrap_or("/workspace/piedmont/data/sites/annapolis-md".into()) } else if matches!(scene, "town" | "street") { std::env::var("PIEDMONT_TOWN").unwrap_or("/workspace/piedmont/data/sites/dc-core".into()) } else { std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/gambrills-md".into()) };
+    let map = if scene == "shore" { std::env::var("PIEDMONT_WATER").unwrap_or("/workspace/piedmont/data/sites/annapolis-md".into()) } else if matches!(scene, "town" | "street") { std::env::var("PIEDMONT_TOWN").unwrap_or("/workspace/piedmont/data/sites/dc-core".into()) } else { std::env::var("PIEDMONT_SEEN").unwrap_or("/workspace/piedmont/data/sites/gambrills-md".into()) };
     let (site, files) = piedmont_os::map(&Place::find(&map, None)?)?;
     let i = gpu::instance(gpu::backends(None).unwrap());
     let gpu = gpu::open(i, None, false)?.0;
