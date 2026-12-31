@@ -45,6 +45,9 @@ impl Field {
         let head = format!(r#"{{"rev":1,"files":{{"dem.png":[0,{}]}}}}"#, p.len());
         let site = Site::read(m.to_string(), Beside { bridges: None, outer: None }, Box::new(Flat(VecDeque::new(), [&(head.len() as u32).to_le_bytes()[..], head.as_bytes(), &p].concat()))).unwrap();
         let mut g = Game::new(Start { traffic: 0, at: Some([if all.iter().any(|a| a.1[1].abs() < 20.0) { 40.0 } else { 0.0 }, 0.0]), ..Start::default() }, Some(site)).unwrap();
+        // (a tree is as strong as its wood: whether a missile got there is seen by its lying down. How many a trunk is to take by its
+        // width is asked by the tests that are about it)
+        g.world.solid.wreck.numbers.twice = 300.0;
         g.world.patient = true;
         assert!(g.ready(true).unwrap());
         let y = |x: f64, z: f64| g.world.ground(x, z).unwrap();

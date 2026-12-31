@@ -184,14 +184,15 @@ fn nothing_stands_in_the_middle_of_the_map() {
     look(&f, "after one went there", 2);
     assert_eq!(f.g.world.steps, steps);
 }
-/// How many missiles a trunk takes, each right into it: a small one goes with the first, just about any with the second,
-/// and only the very thickest there are take a third.
+/// How many missiles a trunk takes, each right into it and from wherever: a thin one goes with the first, most with the
+/// second, and the thick ones with the third.
 #[test]
-fn two_direct_hits_fell_just_about_any_tree() {
+fn two_direct_hits_fell_most_trees() {
     let mut say = vec![];
-    for (r, most) in [(0.1, 1), (0.3, 1), (0.45, 1), (0.6, 2), (0.75, 2), (0.9, 3)] { for (h, off) in [(0.0, 60.0), (60.0, 80.0), (250.0, 200.0)] {
+    for (r, most) in [(0.1, 1), (0.2, 2), (0.3, 2), (0.45, 3), (0.6, 3), (0.9, 3)] { for (h, off) in [(0.0, 60.0), (60.0, 80.0), (250.0, 200.0)] {
         let at = [0.0, -off];
         let mut f = Field::with(&[], vec![oak(at, r)]);
+        f.g.world.solid.wreck.numbers = Default::default();
         let hover = f.ground([0.0, 0.0]) + h;
         if h > 0.0 { for _ in 0..20 { f.hang([0.0, hover, 0.0], 0.0); f.turn() } }
         let mut n = 0;
@@ -204,7 +205,7 @@ fn two_direct_hits_fell_just_about_any_tree() {
             assert_eq!(left, usize::from(!f.g.world.solid.gone.contains(&foot(at))));
         }
         say.push(format!("{:.0} cm through, from {h} m up: {n}", r * 200.0));
-        assert!(n <= most && (r < 0.7 || n > 1), "{}", say.join("\n"));
+        assert!(n == most, "{}", say.join("\n"));
     } }
     println!("{}", say.join("\n"));
 }
@@ -285,4 +286,32 @@ fn what_is_mended_stands_again() {
     // it falls again as it did before
     f.g.world.blast([0.0, y + 1.0, -42.0], b);
     assert!(f.g.world.solid.gone.contains(&foot([0.0, -40.0])));
+}
+/// By the width of its trunk one missile fells a tree, or two, or three, also when each lands a step or two beside it. A car
+/// needs no more for a whole one than it did, and less for one that was hit.
+#[test]
+fn a_tree_takes_as_many_as_its_trunk_is_wide() {
+    let at = [0.0, -40.0];
+    for (cm, want) in [(10.0, 1), (24.0, 1), (26.0, 2), (40.0, 2), (74.0, 2), (76.0, 3), (110.0, 3)] {
+        for off in [0.3, 2.0] {
+            let mut f = Field::with(&[], vec![oak(at, cm / 200.0)]);
+            f.g.world.solid.wreck.numbers = Default::default();
+            let (p, b) = (f.posts[0], f.g.world.arms.numbers.blast);
+            assert_eq!(f.g.world.holds(&p), p.hold);
+            let mut n = 0;
+            while !f.g.world.solid.gone.contains(&foot(at)) && n < 9 {
+                f.g.world.blast([at[0] + p.r + off, p.y + 1.0, at[1]], b);
+                n += 1;
+                let left = f.g.world.holds(&p) / p.hold;
+                if n == 1 && want > 1 { println!("{cm} cm, {off} m beside it: {:.0} % left for a car", left * 100.0); assert!(left > 0.02 && left < 0.75, "{left}") }
+            }
+            assert_eq!(n, want, "{cm} cm through, each {off} m beside it");
+        }
+    }
+    // (and with the row far up it is as it was before there was one)
+    let mut f = Field::with(&[], vec![oak(at, 0.45)]);
+    f.g.world.solid.wreck.numbers.twice = 300.0;
+    let (p, b) = (f.posts[0], f.g.world.arms.numbers.blast);
+    f.g.world.blast([at[0] + p.r + 0.3, p.y + 1.0, at[1]], b);
+    assert!(f.g.world.solid.gone.contains(&foot(at)));
 }

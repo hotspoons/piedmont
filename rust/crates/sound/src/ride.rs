@@ -94,7 +94,9 @@ pub fn kind_of(m: &Motion, mass: f64) -> Kind {
 }
 /// `air`: m/s through it, all told; `scrape`: of a wall, going on; `phase`: the beats, in turns; `climb`: m/s upwards
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Facts { pub kind: Kind, pub speed: f64, pub air: f64, pub down: f64, pub ground: Ground, pub wet: f64, pub tonnes: f64, pub effort: f64, pub brake: f64, pub scrape: f64, pub phase: f64, pub parked: bool, pub climb: f64, pub at: At }
+pub struct Facts { pub kind: Kind, pub speed: f64, pub air: f64, pub down: f64, pub ground: Ground, pub wet: f64, pub tonnes: f64, pub effort: f64, pub brake: f64, pub scrape: f64, pub phase: f64, pub parked: bool, pub climb: f64, pub at: At, /** heard from a seat with a roof or a canopy over it */ pub cabin: bool }
+/// How much of the wind round an aircraft comes into its cabin. It has its place in the middle of it, so without this it is loudest there.
+const RUSH: f64 = 0.5;
 /// how loud each of `RIDES` is, and how fast
 pub fn mix(f: &Facts) -> ([f64; 14], [f64; 14]) {
     use Kind::*;
@@ -131,11 +133,11 @@ pub fn mix(f: &Facts) -> ([f64; 14], [f64; 14]) {
             let i = match f.kind { Rotor => 9, Drone => 10, _ => 11 };
             g[i] = (if f.parked { 0.35 } else { 1.0 }) * (0.6 + 0.4 * f.effort);
             r[i] = match f.kind { Rotor => if f.parked { 0.7 } else { 0.97 + 0.06 * f.effort }, Drone => 0.85 + 0.35 * f.effort, _ => 0.85 + 0.3 * (f.air / 60.0).min(1.0) };
-            g[12] = smooth(f.air, 12.0, 60.0) * 0.7;
+            g[12] = smooth(f.air, 12.0, 60.0) * 0.7 * if f.cabin { RUSH } else { 1.0 };
         }
         Wing | Flap => {
             let wing = f.kind == Wing;
-            g[12] = if wing { smooth(f.air, 15.0, 90.0) } else { smooth(f.air, 4.0, 24.0) * 0.9 };
+            g[12] = if wing { smooth(f.air, 15.0, 90.0) * if f.cabin { RUSH } else { 1.0 } } else { smooth(f.air, 4.0, 24.0) * 0.9 };
             r[12] = 0.75 + 0.4 * (f.air / if wing { 80.0 } else { 22.0 }).min(1.4);
             if wing && f.down > 0.0 { if f.ground == Ground::Asphalt { g[0] = smooth(v, 1.5, 32.0) } else { g[3] = smooth(v, 1.0, 20.0) } }
         }

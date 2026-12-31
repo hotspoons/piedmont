@@ -41,7 +41,7 @@ impl Passing {
         if self.due <= 0.0 {
             self.due = 0.25;
             let n = cars.len().min(HEARD);
-            let o = Loops { near: 7.0, linger: 6.0, ease: 0.12, inside: false };
+            let o = Loops { near: 7.0, linger: 6.0, ease: 0.12, inside: false, over: 1.0 };
             while self.held.len() < n { self.held.push(Voice { car: None, dry: s.round("road.asphalt.loop", None, o), wet: s.round("road.wet.loop", None, o), level: 0.0, was: 0.0, motor: None, gears: Drivetrain::new(Motor::Car.gears()), hum: 0.0, pull: 0.0, at: [0.0; 3] }) }
             // who is still among them keeps their voice; the others give theirs up
             for h in &mut self.held { if h.car.is_some_and(|c| !cars[..n].iter().any(|p| p.who == c)) { h.car = None } }
@@ -53,7 +53,7 @@ impl Passing {
                 let k = motor(c.kg);
                 if h.motor.as_ref().is_none_or(|m| m.0 != k) {
                     for l in h.motor.iter().flat_map(|m| m.1) { s.stop(l) }
-                    h.motor = Some((k, k.rows().map(|r| s.round(r.0, None, Loops { near: 5.0, linger: 6.0, ease: 0.1, inside: false }))));
+                    h.motor = Some((k, k.rows().map(|r| s.round(r.0, None, Loops { near: 5.0, linger: 6.0, ease: 0.1, inside: false, over: 1.0 }))));
                     h.gears = Drivetrain::new(k.gears());
                 }
                 h.gears.reset();
