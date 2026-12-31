@@ -37,7 +37,7 @@ fn grass(at: vec2f, t: f32, blade: f32, px: f32) -> vec3f {
   c = mix(c, straw * (0.6 + 0.55 * fract(blade * 5.7)) * mix(0.75, 1.0, t), gone * 0.94 * step(0.001, fade));
   // starved and scorched where it is thin, before it is gone altogether
   c = mix(c, straw * (0.5 + 0.4 * blade), 0.75 * amount(LAWN) * smoothstep(0.42, 0.78, noise(at * 0.42 + 17.0) * 0.6 + noise(at * 1.55) * 0.4));
-  return weeds(c, at, blade) * mix(0.62, 1.0, smoothstep(0.0, 0.55, t));
+  return weeds(c, at, blade) * mix(0.78, 1.0, smoothstep(0.0, 0.55, t));
 }
 const TURN = mat2x2f(0.8, -0.6, 0.6, 0.8);
 /// The painted blades at a place: their colour, and how much of the ground they hide. Two layers, turned against each

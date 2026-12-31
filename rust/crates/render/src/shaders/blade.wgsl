@@ -169,7 +169,8 @@ const NOWHERE = V(vec4f(0, 0, -1, 1), vec3f(0), vec3f(0, 1, 0), vec4f(0));
   let c = mix(grass(v.at.xz, t, own, 0.01) * (0.8 + 0.4 * own) * (1.0 - 0.4 * frame.wet.x), frame.lies.rgb, 0.6 * frame.lies.w * smoothstep(0.3, 1.0, t));
   // light comes down through the blades above, and a low sun through more of them
   let path = mix(v.own.w, 0.45, many * 0.6) * mix(1.5, 0.75, v.own.z);
-  let down = exp(-path * 0.9 / max(sun.y, 0.22)); let sky = exp(-path * 1.25);
+  // (much of what one blade stops comes out of it again and falls on the next: a lawn is not black between its blades)
+  let down = exp(-path * 0.62 / max(sun.y, 0.3)); let sky = exp(-path * 0.95);
   let nl = dot(n, sun); let side = 0.32 * length(sun.xz);
   let lamp = frame.sun.rgb * seen;
   var out = c * lamp * down * (0.62 * mix(max(nl, 0.0), side, many) + 0.5 * max(sun.y, 0.0));
