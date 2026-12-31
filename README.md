@@ -1,5 +1,7 @@
 # piedmont
 
+**[What is done, in work and planned](docs/STATUS.md)**
+
 Piedmont turns a piece of the real world into a game world you can drive in a browser. You draw an
 area on a map, and piedmont bakes it from public data (OpenStreetMap roads, elevation, lidar,
 aerial imagery and vegetation records); then you dress it, script a game on it in the built-in
