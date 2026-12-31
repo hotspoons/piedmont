@@ -67,11 +67,12 @@ fn stage(c: Crop, day: f64) -> Stage {
         _ => Stage { tall: 0.08 + 0.77 * up(140.0, 212.0), cut: false, ramp: dry(248.0, 268.0, [0x8a8436, 0xa8983e, 0xb8a048, 0x9a7c42]) },
     }
 }
-/// Corn, and soy, on a day of the year as a whole field of it looks from far off: linear, darker than a leaf for the shade between them; and how much of the ground it hides.
+/// Corn, and soy, on a day of the year as a whole field of it looks from far off: linear, darker than a leaf for the shade between them, less so once it is dry and lets the light in; and how much of the ground it hides.
 pub fn closed(day: f64) -> [[f32; 4]; 2] {
-    [(Crop::Corn, [0.35, 1.5]), (Crop::Soy, [0.15, 0.6])].map(|(c, [from, to])| {
+    [(Crop::Corn, [0.35, 1.5], [236.0, 266.0]), (Crop::Soy, [0.15, 0.6], [248.0, 268.0])].map(|(c, [from, to], dry)| {
+        let light = 0.5 + 0.3 * super::smooth((day - dry[0]) / (dry[1] - dry[0]));
         let g = stage(c, day);
-        let of = |shift: u32| (0..3).map(|i| { let v = f64::from(g.ramp[i] >> shift & 255) / 255.0; if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } }).sum::<f64>() / 3.0 * 0.5;
+        let of = |shift: u32| (0..3).map(|i| { let v = f64::from(g.ramp[i] >> shift & 255) / 255.0; if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } }).sum::<f64>() / 3.0 * light;
         [of(16) as f32, of(8) as f32, of(0) as f32, if g.cut { 0.0 } else { super::smooth((g.tall - from) / (to - from)) as f32 }]
     })
 }
