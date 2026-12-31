@@ -216,7 +216,7 @@ impl Play<'_> {
         { let mut k = self.o.rays.borrow_mut(); for (key, v) in asked { if key == "on" { on = Some(v >= 0.5) } else { let _ = k.set(&key, v as f32); } } }
         if let Some(on) = on { self.o.rays.borrow_mut().on = on; self.switch() }
         let k = *self.o.rays.borrow();
-        if self.shown != Some(k) || self.game.world.settings().is_empty() {
+        if self.shown != Some(k) || !self.game.world.settings().iter().any(|s| s.key.starts_with("rays.")) {
             self.shown = Some(k);
             let v = |v: f32| (f64::from(v) * 1000.0).round() / 1000.0;
             self.game.world.offer_settings("rays", k.all().into_iter().map(|(k, now)| Setting { key: format!("rays.{}", k.key), name: k.name.into(), help: k.help.into(), least: v(k.least), most: v(k.most), step: v(k.step), now: v(now) }).collect());
@@ -471,6 +471,7 @@ impl Play<'_> {
         if self.menu.open || self.screen.as_ref().is_some_and(|s| s.atlas.open) { w.input.drag = [0.0; 2] }
         let t = w.time;
         press(&self.o, w, t);
+        self.menu.feels(w);
         self.game.frame(dt);
         let w = &mut self.game.world;
         if let Some(s) = self.feel.tick(w, dt, self.menu.now.rumble) { if ours { self.pads.shake(s) } }

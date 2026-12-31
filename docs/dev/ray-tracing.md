@@ -214,7 +214,7 @@ For a picture that holds still there is `gather`: the sum goes on until somethin
 - The menu's row "Ray tracing" is off or one of the presets. It holds at once: if the card was opened without rays, the
   window stays and the card is opened again. The lines below say which card, how many dots, and what tracing and denoising
   cost, or why rays do not run.
-- **Games** read and set them as `engine.settings()` and `engine.set('rays.bounces', 3)` (`script/native.ts`); `rays.on` turns
+- **Games** (which find `view.motion` there too: how much of its speed the player sees, 0 to 2) read and set them as `engine.settings()` and `engine.set('rays.bounces', 3)` (`script/native.ts`); `rays.on` turns
   rays on and off. What a game sets is not kept. The engine only passes names and numbers on (`engine/src/settings.rs`).
 
 **Starting**: the programs are made beside the game (`ready.rs`), which goes on by the usual renderer; the menu says

@@ -39,8 +39,10 @@ pub struct Camera {
     pub snap: bool,
     /// somebody else (a program's `api.camera`) says where it is
     pub taken: bool,
+    /// what speed does to it (speed.rs)
+    pub felt: crate::speed::Felt,
 }
-impl Default for Camera { fn default() -> Self { Camera { chase: Chase::default(), eye: [0.0, 3.0, 0.0], at: [1.0, 3.0, 0.0], up: [0.0, 1.0, 0.0], fov: 60.0, yaw: 0.0, pitch: 0.0, stick: [0.0; 2], run: 0.0, snap: true, taken: false } } }
+impl Default for Camera { fn default() -> Self { Camera { chase: Chase::default(), eye: [0.0, 3.0, 0.0], at: [1.0, 3.0, 0.0], up: [0.0, 1.0, 0.0], fov: 60.0, yaw: 0.0, pitch: 0.0, stick: [0.0; 2], run: 0.0, snap: true, taken: false, felt: Default::default() } } }
 /// what it follows
 pub struct Seen { pub pos: V, pub forward: V, pub right: V, pub back: f64, pub up: f64 }
 
@@ -53,6 +55,8 @@ pub fn chase_look(pitch: f64, up: f64) -> (f64, f64) {
     (low, LIMIT * ((stop - p) / (stop + LIMIT).max(1e-3)))
 }
 impl Camera {
+    /// as it is looked through: where it looks, its up, and its lens. Whoever draws asks this; the game goes by the camera itself.
+    pub fn seen(&self) -> (V, V, f64) { self.felt.seen(self.eye, self.at, self.up, self.fov) }
     /// how far round (to the left) and down one looks from straight behind the car, rad: its weapons point there
     pub fn look(&self) -> [f64; 2] { [self.yaw + self.stick[0], (self.pitch + self.stick[1]).clamp(-0.8, 0.8)] }
     /// Looking round the car, and back: `session/looksettle.ts`. Once it has driven on a little the view swings home.

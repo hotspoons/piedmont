@@ -60,6 +60,8 @@ fn begin(o: &mut Options, extend: Extend) -> Result<(Game, Option<Rc<RefCell<Pro
     let start = piedmont_engine::Start { date: Some(o.date(site.as_ref().map_or(-76.7, |s| s.place[0]))), ..o.start.clone() };
     let mut g = Game::new(start, site)?;
     g.registry.now = piedmont_os::now;
+    // (a window's menu goes on from here; a picture has it only if it was asked for)
+    if let Some(m) = o.motion { g.world.camera.felt.much = piedmont_view::MOTION[m].1 }
     g.ready(true)?;
     extend(&mut g)?;
     if !o.modules.is_empty() {

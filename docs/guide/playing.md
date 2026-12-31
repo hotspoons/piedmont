@@ -223,6 +223,7 @@ and about 820 mph near the ground against 650 without it. Higher up the air is t
 throttle, which stays where you leave it. The left trigger closes it and is then the brake. Rolled on its edge with the
 stick right back it turns at 9 g; slow down for a tighter turn. In anything fast the view widens and the camera
 drops back as you accelerate: `SPEED_FOV` and `SPEED_SHAKE` in the tuning panel turn that down, and a system set to reduced motion has none of it.
+In the desktop game it is **Speed effects** on the Graphics page: off, low or full.
 
 **Landing and getting out.** Anything with wings that has come to rest on the ground is parked: it stays there with the
 triggers let go, and Y gets you out. Pull the right trigger to go again.

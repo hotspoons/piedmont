@@ -16,7 +16,7 @@ use std::{path::Path, time::Instant};
 
 const DT: f64 = 1.0 / 60.0;
 const SIZE: [u32; 2] = [320, 180];
-const PLAYED: [&str; 7] = ["drive", "fly", "weather", "people", "fists", "arms", "heard"];
+const PLAYED: [&str; 8] = ["speed", "drive", "fly", "weather", "people", "fists", "arms", "heard"];
 const SEEN: [&str; 18] = ["stunts", "burner", "shore", "traffic", "sky", "storm", "day", "street", "high", "sun", "evening", "night", "moon", "rain", "clouds", "meadow", "autumn", "town"];
 
 /// sets one number wherever its owner is
@@ -73,6 +73,15 @@ fn play(scene: &str, car: &str, set: &mut dyn FnMut(&mut dyn Tuned)) -> String {
             for _ in 0..5 { g.frame(DT); }
             s += &format!("{:?}{:?}", g.world.camera.eye, g.world.camera.at)
         },
+        // low and ever faster on the burner, as it is looked at with all that speed does to the view
+        "speed" => {
+            let w = &mut g.world;
+            w.set_mode("jet", Some(piedmont::engine::modes::place::From { at: [0.0, 60.0, 0.0], yaw: 1.5, vel: [80.0, 0.0, 0.0], exact: false })).unwrap();
+            w.camera.felt.much = 1.0;
+            w.tuned(set);
+            for k in ["KeyW", "ShiftLeft"] { w.input.press(k) }
+            for i in 0..480 { g.frame(DT); if i % 20 == 0 { s += &format!("{:?}", g.world.camera.seen()) } }
+        }
         // fair, then snow, then fair again
         "weather" => {
             let w = &mut g.world;
@@ -415,6 +424,7 @@ fn seen(scene: &'static str) {
     }
     assert_eq!(bad, Vec::<String>::new(), "they change nothing to be seen in \"{scene}\", where {noise:.2} of a thousand squares are another by themselves");
 }
+#[test] fn speed() { played("speed") }
 #[test] fn driving() { played("drive") }
 #[test] fn flying() { played("fly") }
 #[test] fn weather() { played("weather") }

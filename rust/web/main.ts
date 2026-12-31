@@ -58,7 +58,7 @@ async function main() {
   }
   ;[canvas.width, canvas.height] = dots()
   const at = asked.get('at')?.split(',').map(Number)
-  const page = await Page.open(canvas, manifest, bridges, outer, JSON.stringify({ kept, map, papers: Object.fromEntries(papers.flat()), vehicle: asked.get('vehicle'), handling: asked.get('handling'), at, traffic: num('traffic'), seed: num('seed'), season: asked.get('season'), weather: asked.get('weather'), making: num('making'), memory: num('memory'), card: num('card'), hour: num('time'), date: num('time') === undefined ? Date.parse(asked.get('time') ?? '') || undefined : undefined, day: Math.floor(Date.now() / 864e5) }))
+  const page = await Page.open(canvas, manifest, bridges, outer, JSON.stringify({ kept, map, calm: matchMedia('(prefers-reduced-motion: reduce)').matches, papers: Object.fromEntries(papers.flat()), vehicle: asked.get('vehicle'), handling: asked.get('handling'), at, traffic: num('traffic'), seed: num('seed'), season: asked.get('season'), weather: asked.get('weather'), making: num('making'), memory: num('memory'), card: num('card'), hour: num('time'), date: num('time') === undefined ? Date.parse(asked.get('time') ?? '') || undefined : undefined, day: Math.floor(Date.now() / 864e5) }))
   note('engine')
   // the maps there are, for the menu; without that list it has none to choose from
   void file(`${asked.get('data') ?? ''}/sites/index.json`, 'the list of maps').then(read).then((t) => { if (t.startsWith('{')) page.maps(t) }).catch(() => {})

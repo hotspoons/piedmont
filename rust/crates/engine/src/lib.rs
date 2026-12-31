@@ -31,7 +31,7 @@ pub mod input;
 pub mod hits;
 pub mod knock;
 pub mod looks;
-pub mod settings;
+pub mod settings; pub mod speed;
 pub mod lots;
 pub mod modes;
 pub mod mouth;
@@ -204,7 +204,7 @@ impl World {
 
     /// everybody in here with numbers to be turned
     pub fn tuned(&mut self, f: &mut dyn FnMut(&mut dyn piedmont_tune::Tuned)) {
-        f(&mut self.weather.falling); f(&mut self.weather.clouds); f(&mut self.camera.chase); f(&mut self.flying); f(&mut self.people); f(&mut self.arms); f(&mut self.solid.wreck.numbers); f(&mut self.standing); f(&mut self.physics); f(&mut self.stunting); f(&mut self.fists.rules);
+        f(&mut self.weather.falling); f(&mut self.weather.clouds); f(&mut self.camera.chase); f(&mut self.camera.felt.knobs); f(&mut self.flying); f(&mut self.people); f(&mut self.arms); f(&mut self.solid.wreck.numbers); f(&mut self.standing); f(&mut self.physics); f(&mut self.stunting); f(&mut self.fists.rules);
         if let Some(t) = &mut self.traffic { f(&mut t.driving) }
         if let (Some(car), Some(def)) = (&mut self.car, &self.car_def) { f(&mut handling::Handling { car, physics: &mut self.physics, own: &def.profile }) }
     }
@@ -493,6 +493,7 @@ fn systems(r: &mut Registry) -> Result<(), String> {
         if let Some(t) = w.physics.sight(from, d) { let l = car::hypot3(d[0], d[1], d[2]); c.eye = camera::add(from, d, (t - 0.4 / l).max(0.6 / l)) }
         w.camera = c;
     })?;
+    r.add("camera.feel", 110, Rate::Frame, speed::tick)?;
     r.lens("camera.place", Lens { sub: CAMERA_PLACE, lay: |w, _, b| {
         let ((p, q), c) = (w.car_pose(), &w.camera);
         let (p, f, v) = w.rider.as_ref().map_or((p, turn(q, [1.0, 0.0, 0.0]), w.car.as_ref().map_or(0.0, |c| c.state.speed)), |r| (r.state.at, modes::air::axes(r.state.yaw, r.state.pitch, r.state.roll)[0], r.state.speed));

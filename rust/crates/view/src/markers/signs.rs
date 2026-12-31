@@ -23,15 +23,15 @@ pub struct Signs { turn: f64, tilt: f64, at: f64, pub arrow: bool }
 
 /// where a place is on the picture, 0 to 1 each way, and is it before the eye; what is behind is as far out as it would be
 fn seen(w: &World, p: S, [wide, high]: [f32; 2]) -> ([f64; 2], bool) {
-    let c = &w.camera;
+    let (c, (at, up, fov)) = (&w.camera, w.camera.seen());
     let less = |a: S, b: S| [0, 1, 2].map(|i| a[i] - b[i]);
     let dot = |a: S, b: S| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     let cross = |a: S, b: S| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
     let unit = |a: S| { let l = dot(a, a).sqrt().max(1e-9); a.map(|v| v / l) };
-    let f = unit(less(c.at, c.eye));
-    let r = unit(cross(f, c.up));
+    let f = unit(less(at, c.eye));
+    let r = unit(cross(f, up));
     let (u, d) = (cross(r, f), less(p, c.eye));
-    let (z, half) = (dot(d, f), (c.fov.to_radians() / 2.0).tan());
+    let (z, half) = (dot(d, f), (fov.to_radians() / 2.0).tan());
     let k = 0.5 / (half * z.abs().max(0.1));
     ([0.5 + dot(d, r) * k * f64::from(high / wide), 0.5 - dot(d, u) * k], z > 0.1)
 }

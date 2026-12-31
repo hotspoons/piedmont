@@ -155,7 +155,7 @@ impl Rider {
         let locked = self.view == View::Locked && air && !self.afoot();
         let winged = matches!(self.row.scheme.as_str(), "wing" | "flap");
         let pitch = if foot { s.look[1].min(std::f64::consts::FRAC_PI_4) } else { self.turn[1] + if winged { clamp(s.path * 0.8, -0.6, 0.6) } else { 0.0 } };
-        let back = v.back * (1.0 + clamp(s.speed.abs() / 260.0, 0.0, 0.35));
+        let back = v.back * (1.0 + clamp(s.speed.abs() / 260.0, 0.0, 0.35)) * c.felt.back;
         if self.snap { (self.cam, self.back) = ([yaw, pitch], back) }
         let k = if foot { 1.0 } else { ease(5.5, dt) };
         self.cam = [wrap(self.cam[0] + wrap(yaw - self.cam[0]) * k), self.cam[1] + (pitch - self.cam[1]) * k];

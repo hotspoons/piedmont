@@ -169,6 +169,7 @@
         "look": { "type": "number", "unit": "m", "min": -5, "max": 40, "says": "The height it looks at." },
         "eye": { "type": "vector", "length": 2, "unit": "m", "says": "The eye for the view from inside: forward and up." },
         "first": { "type": "flag", "says": "Opens in the view from inside." },
+        "feel": { "type": "number", "min": 0, "max": 3, "says": "How strongly speed shows in the view, which widens and trembles from some 100 mph on: 1 as usual, 0 not at all. The player's own setting goes over it." },
         "views": { "type": "list", "max": 3, "of": { "type": "choice", "options": ["behind", "locked", "first"] }, "says": "What the camera key goes round, in this order: behind it and level, locked to it as in a flight simulator (aircraft only), from inside. Without it, aeroplanes and helicopters have locked and first, whatever else flies has all three, and the rest has behind and first." }
       }
     },

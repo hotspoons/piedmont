@@ -392,6 +392,7 @@ They are in [`apps/game/src/game/vehicles/library`](../../apps/game/src/game/veh
 | `camera.look` | number, m, -5 to 40 |  | The height it looks at. |
 | `camera.eye` | 2 numbers, m |  | The eye for the view from inside: forward and up. |
 | `camera.first` | true or false |  | Opens in the view from inside. |
+| `camera.feel` | number, 0 to 3 |  | How strongly speed shows in the view, which widens and trembles from some 100 mph on: 1 as usual, 0 not at all. The player's own setting goes over it. |
 | `camera.views` | list of `behind`, `locked`, `first` |  | What the camera key goes round, in this order: behind it and level, locked to it as in a flight simulator (aircraft only), from inside. Without it, aeroplanes and helicopters have locked and first, whatever else flies has all three, and the rest has behind and first. |
 | `controls` | `car`, `ground`, `foot`, `boat`, `rotor`, `wing`, `flap` |  | Which set of keys drives it. Without it, the usual one for how it moves. |
 | `hud` | list of `speed`, `gear`, `rpm`, `heading`, `road`, `elevation` |  | Which instruments the dashboard shows. Without it, all that it has. |
