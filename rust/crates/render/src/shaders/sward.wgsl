@@ -43,8 +43,72 @@ const TURN = mat2x2f(0.8, -0.6, 0.6, 0.8);
 /// The painted blades at a place: their colour, and how much of the ground they hide. Two layers, turned against each
 /// other, the higher blade in front; looked at aslant the tips move over the roots, as they do in a real lawn.
 fn painted(p: vec3f, dx: vec2f, dy: vec2f, tall: f32) -> vec4f {
+  turf_lean = vec3f(0);
+  if (frame.worn.y < 0.5) { return pictured(p, dx, dy, tall, vec2f(0)); }
+  let push = blown(p.xz, tall);
+  if (frame.worn.y < 1.5) { return pictured(p, dx, dy, tall, push); }
+  let there = 1.0 - smoothstep(60.0, 100.0, distance(frame.eye.xyz, p));
+  if (there <= 0.0) { return pictured(p, dx, dy, tall, push); }
+  let near = strokes(p, max(length(dx), length(dy)), min(length(dx), length(dy)), tall, push); let lean = turf_lean;
+  if (there >= 1.0) { return near; }
+  let far = pictured(p, dx, dy, tall, push);
+  turf_lean = mix(turf_lean, lean, there); return mix(far, near, there);
+}
+/// Which way the blade at a place leans, for the light that falls on it: added to the way up of the ground. `painted` says it, and with the first style it is nothing.
+var<private> turf_lean: vec3f;
+/// how far the wind has the tips over there, against how tall they are: the gusts of blade.wgsl
+fn blown(at: vec2f, tall: f32) -> vec2f {
+  if (frame.worn.w <= 0.0) { return vec2f(0); }
+  let wd = vec2f(0.848, 0.53); let time = frame.eye.w;
+  let gust = noise(at * 0.09 - wd * time * 0.55) * 1.3 + noise(at * 0.4 - wd * time * 1.5) * 0.5 - 0.55;
+  return wd * (gust * 0.5 + sin(time * 3.7 + noise(at * 3.0) * 25.0) * 0.12) * mix(0.35, 1.0, smoothstep(0.12, 0.4, tall)) * frame.worn.w;
+}
+/// The blades one by one, as the first web game drew them on the ground (its `grassrelief.ts`): each has its root at a place of the
+/// ground and lies away from the eye, as long as something so tall hides of the ground behind it, so that it is seen as a stroke that stands up.
+fn strokes(p: vec3f, px: f32, thin: f32, tall: f32, push: vec2f) -> vec4f {
+  let rough_ = smoothstep(0.12, 0.4, tall); let s = 10.75 * (0.85 + 0.4 * rough_);
+  // in tufts, some meter and a half across
+  let bed = noise(p.xz * 0.7 + 11.3); let clump = 0.3 + 1.5 * bed;
+  let rel = p.xz - frame.eye.xz; let away = length(rel); let rad = select(vec2f(0, 1), rel / max(away, 1e-3), away > 1e-3);
+  let up = max(0.4, frame.eye.y - p.y); let high = clamp(tall * 1.6, 0.1, 0.28);
+  let long = clamp(away * high / max(0.15, up - high) * s, 0.6, 12.0);
+  let taper = mix(0.85, 0.95, rough_); // (`thin`: how wide a dot is across the view; a blade is never less, or it would flicker)
+  let wide = max(0.0036, thin * 0.7) * s;
+  // (what is thinner than a dot is one of many: fewer are looked at)
+  let dots = 0.0036 / max(thin, 1e-5); let most = select(select(3.0, 4.0, dots > 0.2), 5.0, dots > 0.5);
+  let c0 = p.xz * s; let cell = floor(c0); let f = c0 - cell;
+  let spread = 0.45 / (1.0 + long * 0.6); let time = frame.eye.w * 0.2069;
+  var best = 0.0; var tip = 0.0; var seed = 0.5;
+  for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
+    let o = vec2f(f32(x), f32(y)); let cc = cell + o;
+    let n = min(12.4 * (0.45 + 1.1 * hash(cc + vec2f(127.3, 71.9))) * clump, most);
+    for (var i = 0.0; i < n; i += 1.0) {
+      let r1 = hash2(cc + vec2f(i * 17.3, i * 23.1)); let r2 = hash2(cc + vec2f(i * 31.7, i * 11.9) + 5.0);
+      let th = (r2.y - 0.5) * spread; let ct = 1.0 - 0.5 * th * th;
+      let lean = vec2f(rad.x * ct - rad.y * th, rad.x * th + rad.y * ct); let side = vec2f(lean.y, -lean.x);
+      let sway = (abs(fract(time + r1.x) * 2.0 - 1.0) * 2.0 - 1.0) * 0.06 * frame.worn.w;
+      let d = f - (o + 0.5 + (r1 - 0.5) * 2.125 + side * sway);
+      let len = long * mix(0.15, 2.2, r2.x * r2.x); let along = dot(d, lean); let t = clamp(along / len, 0.0, 1.0);
+      // (the wind bends it: more, the further up)
+      let across = dot(d, side) - dot(push, side) * high * s * t * t;
+      let w = wide * (0.6 + 0.8 * fract(r2.x * 7.31 + 0.37)); let tw = max(w * mix(1.0, 1.0 - t, taper), w * 0.08);
+      let here = (1.0 - smoothstep(tw, tw + w * 1.3, abs(across))) * smoothstep(-0.03, 0.08, along) * (1.0 - smoothstep(mix(0.85, 0.45, taper), 1.0, t));
+      if (here > best) { best = here; tip = t; seed = fract(r1.x + fract(r2.y * 3.17 + 0.61) * 0.37); }
+    }
+  } }
+  // toward the eye, and each a little to a side of its own
+  let sharp = smoothstep(0.2, 0.9, dots); let a = seed * 2.0 * PI;
+  turf_lean = vec3f(-rad.x * 0.45 + cos(a) * 0.4 * sharp + push.x, 0, -rad.y * 0.45 + sin(a) * 0.4 * sharp + push.y) * frame.worn.z;
+  let own = grass(p.xz, 0.3 + 0.7 * tip, seed, px) * mix(0.6, 1.0, tip) * (0.92 + 0.16 * seed) * mix(0.84, 1.12, bed);
+  // between them are the feet of the others, in their shade; and far off one sees no single blade
+  let under = grass(p.xz, 0.2, 0.4, px) * mix(0.5, 0.68, bed);
+  let c = mix(mix(under, own, clamp(best * 1.35, 0.0, 1.0)), grass(p.xz, 0.5, 0.5, px) * 0.75, (1.0 - smoothstep(0.05, 0.3, dots)) * 0.7);
+  return vec4f(c * frame.sward.w * vec3f(1, 1, 0.74), 1.0);
+}
+/// the same from two layers of a picture of blades; `push`: how far the wind has them over
+fn pictured(p: vec3f, dx: vec2f, dy: vec2f, tall: f32, push: vec2f) -> vec4f {
   let v = normalize(frame.eye.xyz - p);
-  let slip = v.xz / max(v.y, 0.22) * min(tall, 0.16) * 0.7;
+  let slip = v.xz / max(v.y, 0.22) * min(tall, 0.16) * 0.7 - push * min(tall, 0.16);
   let wild = smoothstep(0.12, 0.4, tall);
   let s = mix(1.0, 0.62, wild) / 2.4;
   let q = p.xz + slip * 0.6;
@@ -54,6 +118,11 @@ fn painted(p: vec3f, dx: vec2f, dy: vec2f, tall: f32) -> vec4f {
   a = textureSampleGrad(sward_map, repeated, (p.xz + slip * a.b) * s, dx * s, dy * s);
   b = textureSampleGrad(sward_map, repeated, TURN * (p.xz + slip * b.b) * s * 0.79 + 0.37, tx, ty);
   let c = select(b, a, a.b > b.b);
+  if (frame.worn.y > 0.5) {
+    // each blade has a side of its own to the light, as long as it is more than a dot; all of them lean to the eye a little, and with the wind
+    let a = c.g * 6.0 * PI; let own = 0.45 * (1.0 - smoothstep(0.008, 0.04, max(length(dx), length(dy))));
+    turf_lean = vec3f(cos(a) * own + v.x * 0.25 + push.x, 0, sin(a) * own + v.z * 0.25 + push.y) * frame.worn.z;
+  }
   let colour = grass(p.xz, c.r, c.g, max(length(dx), length(dy))) * (0.8 + 0.4 * c.g) * exp(-(1.0 - c.b) * mix(1.5, 2.0, wild)) * frame.sward.w * vec3f(1, 1, 0.74);
   return vec4f(colour, smoothstep(0.02, 0.3, c.b));
 }

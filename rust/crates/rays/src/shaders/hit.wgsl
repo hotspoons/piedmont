@@ -208,9 +208,11 @@ fn ground_there(t: Tri, p: vec3f, bx: vec2f, by: vec2f, ax: vec3f, ay: vec3f, fa
   let open = smoothstep(0.02, 0.5, s.grass);
   c = mix(c, frame.sward.rgb * (0.35 + 0.65 * clamp(lum / 0.16, 0.4, 1.8)) * (0.6 + 1.25 * patch_), select(0.85, 0.5, nw > 0.2) * mix(green, max(green * 0.6, open), near));
   let litter = textureSampleGrad(litter_map, repeated, w * 0.42, dx * 0.42, dy * 0.42).rgb; let leaves = vec3f(1.55, 1.5, 1.45);
+  var lean = vec3f(0);
   if (near > 0.0 && open > 0.0) {
     let turf = painted(p, dx, dy, s.tall); let soil = mix(c, leaves * vec3f(0.05, 0.042, 0.03), 0.35) * mix(0.55, 1.0, smoothstep(8.0, 60.0, far));
     c = mix(c, mix(soil, turf.rgb * (0.75 + 0.25 * clamp(lum / 0.16, 0.5, 1.6)), 0.92 * turf.a), near * open);
+    lean = turf_lean * near * open * turf.a;
   }
   if (s.earth > 0.0) {
     let fine = mix(0.5, noise(w * 31.0), 1.0 - smoothstep(0.01, 0.04, px));
@@ -228,7 +230,9 @@ fn ground_there(t: Tri, p: vec3f, bx: vec2f, by: vec2f, ax: vec3f, ay: vec3f, fa
   if (bed > 0.004) { c = mix(c, stream_bed(p, n, px, bed, kind), smoothstep(0.15, 0.6, bed + 0.25 * (noise(w * 1.7) - 0.5))); }
   if (bank.mud > 0.0) { c = mix(c, shore(p, n, px, nw, floor_), bank.mud); }
   c *= 1.0 - 0.42 * bank.wet;
-  var o = snowed(soaked(Surface(c, n, mix(1.0, 0.5, bank.wet * bank.mud), 0.0, 1.0), frame.wet.x, 1.0), p); let sea_ = step(0.75, nw) * painted_sea(shot);
+  // (what lies over the blades has no blades)
+  let blades = select(normalize(n + lean * (1.0 - till) * (1.0 - s.earth) * (1.0 - min(1.0, s.litter)) * (1.0 - bank.mud)), n, all(lean == vec3f(0)));
+  var o = snowed(soaked(Surface(c, blades, mix(1.0, 0.5, bank.wet * bank.mud), 0.0, 1.0), frame.wet.x, 1.0), p); let sea_ = step(0.75, nw) * painted_sea(shot);
   let town = towned(cover_) * (1.0 - smoothstep(180.0, 340.0, far));
   if (town > 0.0) {
     let f = town_floor(p, n, dx, dy, turned_of(textureLoad(photos[slot + 1u], vec2i(uv * vec2f(textureDimensions(photos[slot + 1u]))), 0)));

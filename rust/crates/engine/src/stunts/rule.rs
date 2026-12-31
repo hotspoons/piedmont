@@ -9,13 +9,13 @@ use serde_json::{json, Value};
 type P = [f64; 2];
 /// Which rule this is: one more whenever anything here, or `judge` beside it, takes other places than it did. A list that was
 /// made by another is not used.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 /// `house`: m to the nearest one, `clear`: the same of a jump on a road, `near`: and of what is low, `lot`: the same in a car park; `wide`: m from the middle of a road to its edge at least,
 /// where one lies on it, and `beside`: where one stands in the field next to it;
-/// `most`: on a square, of what lies on a road or in a car park and of loops, and `apart`: m from one to the next on the same
+/// `most`: on a square, of what lies on a road or in a car park, and of what stands beside one
 #[derive(Clone, Copy, Debug)]
-pub struct Rule { pub house: f64, pub clear: f64, pub near: f64, pub lot: f64, pub wide: f64, pub beside: f64, pub most: [usize; 2], pub apart: f64 }
-impl Default for Rule { fn default() -> Self { Rule { house: 45.0, clear: 30.0, near: 13.0, lot: 20.0, wide: 3.8, beside: 3.2, most: [5, 3], apart: 130.0 } } }
+pub struct Rule { pub house: f64, pub clear: f64, pub near: f64, pub lot: f64, pub wide: f64, pub beside: f64, pub most: [usize; 2] }
+impl Default for Rule { fn default() -> Self { Rule { house: 45.0, clear: 30.0, near: 13.0, lot: 20.0, wide: 3.8, beside: 3.2, most: [5, 3] } } }
 /// Room for one. `at`: its middle, east and south; `feet`: places under it, whose ground is looked at before it is taken;
 /// `lies`: it goes along with the ground, which has only to be even, and does not stand level
 #[derive(Clone, Debug, PartialEq)]
@@ -24,6 +24,11 @@ pub struct Spot { pub luck: f64, pub at: P, pub feet: Vec<P>, pub lies: bool, pu
 const BEFORE: f64 = 100.0;
 const AFTER: f64 = 70.0;
 pub const EDGE: f64 = 110.0;
+/// m from the middle of one to where nothing else may begin: half of it, with the way in and out of what stands beside a road
+pub fn reach(piece: &str) -> f64 { match piece { "loop" => 130.0, "corkscrew" => 165.0, _ => 65.0 } }
+fn reach_of(s: &Spot) -> f64 { reach(s.made["piece"].as_str().unwrap_or_default()) }
+/// so many of the large ones have the low ones kept off, however many of either are wanted: another number takes more or fewer of the same places
+const FIRST: usize = 6;
 /// from one place that is tried to the next, on a road and in a car park, m
 const STEP: f64 = 45.0;
 const GRID: f64 = 12.0;
@@ -160,13 +165,13 @@ pub async fn spots(plan: &Plan, lo: P, hi: P, rule: Rule) -> Vec<Spot> {
     }
     // (a car park is looked at from the square its middle is on)
     for l in plan.lots.iter().filter(|l| (0..2).all(|k| { let m = (l.lo[k] + l.hi[k]) / 2.0; m >= lo[k] && m < hi[k] })) { rule.lot(plan, l, &mut out).await }
-    out.retain(|s| (0..2).all(|k| s.at[k] > lo[k] + EDGE && s.at[k] < hi[k] - EDGE));
+    out.retain(|s| { let e = reach_of(s).max(EDGE); (0..2).all(|k| s.at[k] > lo[k] + e && s.at[k] < hi[k] - e) });
     out.sort_by(|a, b| a.luck.total_cmp(&b.luck));
     // (what is low is looked at first and has room nearly everywhere: it keeps off the few places the large ones may have, and off their ways in and out)
     let (low, large): (Vec<Spot>, Vec<Spot>) = out.into_iter().partition(|s| s.lies);
     let large = in_turn(large);
-    let kept: Vec<P> = large.iter().take(rule.most[1] * 2).map(|s| s.at).collect();
-    let mut out = in_turn(low.into_iter().filter(|s| kept.iter().all(|p| (p[0] - s.at[0]).long(p[1] - s.at[1]) > 190.0)).collect());
+    let kept: Vec<(P, f64)> = large.iter().take(FIRST).map(|s| (s.at, reach_of(s))).collect();
+    let mut out = in_turn(low.into_iter().filter(|s| kept.iter().all(|(p, r)| (p[0] - s.at[0]).long(p[1] - s.at[1]) >= r + reach_of(s))).collect());
     out.extend(large);
     out
 }

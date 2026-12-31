@@ -360,6 +360,7 @@ impl Scene {
         // (a picture on its own is the sixteenth of a row of them, and is told what the shade came to)
         for i in 0..if s.still && s.clouds.is_some() { 17 } else { 1 } {
             let seen = self.clouds.tick(g, &mut v.clouds, s.clouds, &s.eye, s.seconds);
+            self.kit.turf = { let g = &self.meadow.sward; [g.ground, g.relief, g.sway].map(|v| v as f32) };
             sight = self.kit.tell(&g.queue, &mut v.reads, &s.eye, s.sky, v.shade.now, seen, &s.weather, (s.swell, s.sea), pane, s.seconds);
             if i < 16 { let begins = first == 1 && s.clouds.is_some() && v.clouds.on(); if begins { first = 0 } self.clouds.draw(g, &v.reads.plain, &mut v.clouds, &s.eye, sight, if begins { mark(Some(0), None) } else { None }) }
         }

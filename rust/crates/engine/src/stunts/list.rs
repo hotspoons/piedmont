@@ -12,14 +12,14 @@ pub use rule::VERSION;
 pub const FILE: &str = "stunts-by-rule.json";
 const FORMAT: &str = "piedmont-stunts-by-rule-1";
 
-/// Is a place good for one? None: what has to be known of it is not here yet. `here`: where others are on the same square.
-pub(super) fn judge(site: &Site, s: &Spot, here: &[[f64; 2]], rule: &Rule) -> Option<bool> {
+/// Is a place good for one? None: what has to be known of it is not here yet. `here`: where others are on the same square, and how far they reach.
+pub(super) fn judge(site: &Site, s: &Spot, here: &[([f64; 2], f64)]) -> Option<bool> {
     // (coarse ground is some decimetres off, and what it says would depend on where somebody came from)
     if !s.feet.iter().all(|p| site.whole(p[0], p[1])) { return None }
     let even = rule::even(s, |x, z| site.ground(x, z))?;
     // (`look_over` has left out what is in a pond or by a stream: only the sea is still asked for)
     if !s.lies && !site.woods_known(s.at[0], s.at[1], WOODS) { return None }
-    Some(even && here.iter().all(|p| (p[0] - s.at[0]).hypot(p[1] + s.at[1]) >= rule.apart) && s.feet.iter().all(|p| site.water(p[0], p[1]).is_none()) && (s.lies || site.wooded(s.at[0], s.at[1], WOODS) <= 0.4))
+    Some(even && here.iter().all(|(p, r)| (p[0] - s.at[0]).hypot(p[1] + s.at[1]) >= r + rule::reach(s.made["piece"].as_str().unwrap_or_default())) && s.feet.iter().all(|p| site.water(p[0], p[1]).is_none()) && (s.lies || site.wooded(s.at[0], s.at[1], WOODS) <= 0.4))
 }
 /// m about a loop where most of the ground may not be under trees
 const WOODS: f64 = 45.0;
@@ -38,7 +38,7 @@ pub fn survey(site: &mut Site, mut go_on: impl FnMut(usize, usize) -> bool) -> O
         for s in site.spots_of(*k) {
             let kind = usize::from(!s.lies);
             if had[kind] >= rule.most[kind] { continue }
-            match judge(site, &s, &here, &rule) { None => break, Some(false) => {} Some(true) => if let Some(f) = Fixture::read(&s.made) { had[kind] += 1; here.push(f.at); out.push(s.made) } }
+            match judge(site, &s, &here) { None => break, Some(false) => {} Some(true) => if let Some(f) = Fixture::read(&s.made) { had[kind] += 1; here.push((f.at, rule::reach(&f.piece))); out.push(s.made) } }
         }
     }
     Some(out)

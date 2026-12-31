@@ -393,9 +393,16 @@ fn check(all: &[Fixture], doc: &Value) -> Vec<String> {
 pub struct Bare { pub at: [[f64; 2]; 4], pub road: bool }
 /// what the names of those by rule begin with
 const RULED: &str = "rule";
+piedmont_tune::knobs! {
+    /// how many are put up by rule, on a square kilometre there is room for so many on
+    pub struct Often "stunts", "Stunts" in "stunts" {
+        low: "Jumps and bumps", "per km²", [0.0, 12.0, 1.0], 5.0, "At most this many jumps, humps, waves and tables on each square kilometer, where the roads have room. 0: none. Needs Stunts on in the menu, or a game that asks for them.";
+        large: "Loops and corkscrews", "per km²", [0.0, 6.0, 1.0], 3.0, "At most this many of the large ones on each square kilometer, where there is open ground beside a road. 0: none.";
+    }
+}
 /// Those by rule: which squares of the map somebody has looked over, and what there is room for on each that nobody has chosen from yet.
 #[derive(Default)]
-struct Ruled { asked: BTreeMap<crate::site::Cell, bool>, found: Vec<(crate::site::Cell, Vec<rule::Spot>, usize)>, turn: u32, /** all of the map's are there (list.rs), and nobody has to look any more */ whole: bool, /** those that somebody was at when they came: they are stood up when nobody is there */ held: Vec<(String, [f64; 2])> }
+struct Ruled { /** by these numbers */ often: Often, asked: BTreeMap<crate::site::Cell, bool>, found: Vec<(crate::site::Cell, Vec<rule::Spot>, usize)>, turn: u32, /** all of the map's are there (list.rs), and nobody has to look any more */ whole: bool, /** those that somebody was at when they came: they are stood up when nobody is there */ held: Vec<(String, [f64; 2])> }
 /// m: how far off a square is looked over
 const LOOKED: f64 = 1200.0;
 /// m: none is put up nearer than this to who is there
@@ -403,29 +410,43 @@ const CLEAR_OF: f64 = 120.0;
 /// Puts them on the map as somebody comes by, while the player wants them and the map has none of its own.
 fn by_rule(w: &mut World) {
     let own = w.get::<Stunts>().is_some_and(|s| s.list.iter().any(|f| !f.id.starts_with(RULED)));
-    if !w.wishes.stunts || own || w.site.is_none() {
+    // (a game that says how many there are has them, whatever the menu says)
+    if !(w.wishes.stunts || w.turned().keys().any(|k| k.starts_with("stunts."))) || own || w.site.is_none() {
         if w.take::<Ruled>().is_none() || own { return }
         if let Some(s) = w.take::<Stunts>() { for u in s.up { w.physics.remove(u.body) } }
         w.cleared();
         return
     }
-    let mut r = w.take::<Ruled>().unwrap_or_default();
+    let often = w.stunting;
+    // another number: all of them anew
+    if w.get::<Ruled>().is_some_and(|r| r.often != often) {
+        w.take::<Ruled>();
+        if let Some(s) = w.take::<Stunts>() { for u in s.up { w.physics.remove(u.body) } }
+        w.cleared()
+    }
+    let mut r = w.take::<Ruled>().unwrap_or_else(|| Ruled { often, ..Ruled::default() });
     let at = w.seen_from();
     let near = |p: [f64; 2]| (p[0] - at[0]).hypot(-p[1] - at[2]) < CLEAR_OF;
     r.held.retain(|h| near(h.1));
     if r.whole { w.put(r); return }
     let Some(site) = &mut w.site else { return };
-    if let Some(all) = site.listing().map(<[Fixture]>::to_vec) {
+    let wide = site.square();
+    let most = [often.low, often.large].map(|n| (n * (wide / 1000.0).powi(2)).round() as usize);
+    let square = |p: [f64; 2]| ((p[0] / wide).floor() as i32, (p[1] / wide).floor() as i32);
+    // (a list has as many as the rule takes by itself: the first of each square are what fewer would be, and for more somebody has to look)
+    let usual = rule::Rule::default().most;
+    if let Some(all) = site.listing().filter(|_| most[0] <= usual[0] && most[1] <= usual[1]).map(<[Fixture]>::to_vec) {
+        let mut had = BTreeMap::new();
+        let all = all.into_iter().filter(|f| { let n = had.entry((square(f.at), f.lies)).or_insert(0); *n += 1; *n <= most[usize::from(!f.lies)] });
         if w.get::<Stunts>().is_none() { w.put(Stunts::default()) }
         let s = w.get_mut::<Stunts>().unwrap();
-        let new: Vec<_> = all.into_iter().filter(|f| s.list.iter().all(|o| o.id != f.id)).collect();
+        let new: Vec<_> = all.filter(|f| s.list.iter().all(|o| o.id != f.id)).collect();
         r.held = new.iter().filter(|f| near(f.at)).map(|f| (f.id.clone(), f.at)).collect();
         s.list.extend(new);
         (r.whole, r.found, r.asked) = (true, vec![], BTreeMap::new());
         w.put(r);
         return w.cleared()
     }
-    let wide = site.square();
     r.found.extend(std::mem::take(&mut site.spots).into_iter().map(|(k, s)| (k, s, 0)));
     r.turn = r.turn.wrapping_add(1);
     // the nearest that nobody has looked over; one whose pieces are still to come is asked for again a little later
@@ -438,23 +459,24 @@ fn by_rule(w: &mut World) {
         if let Some(k) = near.into_iter().find(|k| site.look_over(*k)) { r.asked.insert(k, true); }
     }
     // a few places are looked at for a picture, and one is taken
-    let rule = rule::Rule::default();
     let mut new = None;
     let mut looks = 6;
-    let list: Vec<[f64; 2]> = w.get::<Stunts>().map_or(vec![], |s| s.list.iter().map(|f| f.at).collect());
+    let list: Vec<([f64; 2], f64, bool)> = w.get::<Stunts>().map_or(vec![], |s| s.list.iter().map(|f| (f.at, rule::reach(&f.piece), f.lies)).collect());
     let site = w.site.as_ref().unwrap();
+    let mut tried = 0;
     for (k, spots, next) in &mut r.found {
+        tried += 1;
         // (those of other squares do not count: whichever is looked over first, the same ones stand)
-        let here: Vec<[f64; 2]> = list.iter().filter(|p| ((p[0] / wide).floor() as i32, (p[1] / wide).floor() as i32) == *k).copied().collect();
-        let had = |lies: bool| w.get::<Stunts>().map_or(0, |s| s.list.iter().filter(|f| f.lies == lies && here.contains(&f.at)).count());
-        let full = [had(true) >= rule.most[0], had(false) >= rule.most[1]];
+        let here: Vec<_> = list.iter().filter(|f| square(f.0) == *k).map(|f| (f.0, f.1)).collect();
+        let had = |lies: bool| list.iter().filter(|f| f.2 == lies && square(f.0) == *k).count();
+        let full = [had(true) >= most[0], had(false) >= most[1]];
         while let Some(s) = spots.get(*next) {
             if full[usize::from(!s.lies)] { *next += 1; continue }
             if looks == 0 { break }
             looks -= 1;
             // (what is not known yet is waited for, and none rises where somebody is)
             if near([s.at[0], -s.at[1]]) { break }
-            let Some(good) = list::judge(site, s, &here, &rule) else { break };
+            let Some(good) = list::judge(site, s, &here) else { break };
             *next += 1;
             if !good { continue }
             new = Fixture::read(&s.made);
@@ -462,6 +484,8 @@ fn by_rule(w: &mut World) {
         }
         if new.is_some() || looks == 0 { break }
     }
+    // (those that wait for something do not keep the others from their turn)
+    r.found.rotate_left(tried);
     r.found.retain(|f| f.2 < f.1.len());
     w.put(r);
     let Some(f) = new else { return };
@@ -497,6 +521,8 @@ impl Stunts {
         } } }
         best
     }
+    /// the ways of one: to it, through it and from it
+    pub fn lanes_of<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a [Pose]> { self.up.iter().filter(move |s| s.id == id).flat_map(|s| s.lanes.iter().map(|l| &l[..])) }
     /// does the one of this name stand, or is it still too far off?
     pub fn stands(&self, id: &str) -> bool { self.up.iter().any(|s| s.id == id) }
     /// is this what one is driven on?

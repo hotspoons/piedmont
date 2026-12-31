@@ -490,6 +490,7 @@ impl Play<'_> {
         let Some(s) = &mut self.screen else { return };
         self.menu.took(piedmont_view::Took { every: dt * 1000.0, card: s.scene.last(), night: w.night() > 0.1, traced: s.scene.tracer.is_some() });
         let (ears, guard) = (&mut self.speaker, &mut self.safe.guard);
+        if self.menu.turned != *w.turned() { self.menu.turned = w.turned().clone() }
         self.menu.turn(&mut |f| { piedmont_view::owners(&mut s.sun, &mut s.scene, w, f); f(&mut *guard); if let Some(s) = ears { s.ears.tuned(f) } });
         let work = now.elapsed().as_secs_f64();
         match s.draw(&mut self.game, &Words { news: &self.news.lines(), panel: &panel, menu: Some(&self.menu), aside: 0.0, gear: self.speaker.as_ref().and_then(|s| s.ears.gear()) }, dt, &mut self.meter.card, self.safe.small(), self.safe.longest()) { Ok(more) => self.meter.add(dt, work + more), /* (a card that is lost gives no picture; the next one begins with another) */ Err(_) if s.lost.load(SeqCst) => {} Err(e) => { self.failed = Some(e); l.exit() } }

@@ -155,13 +155,14 @@ fn one_by_rule_is_driven_over() {
         }
         let up = piedmont::engine::car::turn(g.world.car_pose().1, [0.0, 1.0, 0.0])[1];
         println!("  highest {high:.1} m, upright {up:.2}");
-        assert!(high > 2.0 && up > 0.8);
+        // (waves are a metre high)
+        assert!(high > if f.piece == "waves" { 0.8 } else { 2.0 } && up > 0.8);
         g.world.hands = None;
         g.world.place(start[0], -start[1], -f.yaw.to_radians());
         for _ in 0..120 { g.frame(DT); }
     } else {
         // round a loop, from the road it is entered from and back to it
-        let way: Vec<_> = g.world.stunts().unwrap().lanes().flat_map(|(l, _)| l.to_vec()).filter(|p| (p.at[0] - f.at[0]).hypot(p.at[1] - f.at[1]) < 260.0).collect();
+        let way: Vec<_> = g.world.stunts().unwrap().lanes_of(&f.id).flat_map(|l| l.to_vec()).collect();
         g.world.place(way[0].at[0], -way[0].at[1], (-way[0].way[1]).atan2(way[0].way[0]));
         let (mut high, mut head, mut next) = (f64::MIN, 1.0f64, 0);
         for i in 0..1500 {

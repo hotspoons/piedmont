@@ -376,7 +376,7 @@ impl Program {
     }
     /// outcome, error, score, goal and what it said, or null
     pub fn state(&mut self, w: &mut World) -> Value { self.call(w, 2, 0.0).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null) }
-    pub fn stop(&mut self, w: &mut World) { self.call(w, 3, 0.0); self.dead = true; let b = &w.board; w.board = Board { hidden: b.hidden, folded: b.folded, ..Board::default() }; w.rules = Default::default(); w.arms.out = ArmOut::default(); w.arms.craft = true; w.arms.glows.clear(); w.people.each = self.each; w.show_all(); w.fly_free(false); w.told.clear(); w.forget_questions(); w.input.claim(false); w.input.told = false }
+    pub fn stop(&mut self, w: &mut World) { self.call(w, 3, 0.0); self.dead = true; let b = &w.board; w.board = Board { hidden: b.hidden, folded: b.folded, ..Board::default() }; w.rules = Default::default(); w.arms.out = ArmOut::default(); w.arms.craft = true; w.arms.glows.clear(); w.people.each = self.each; w.show_all(); w.fly_free(false); w.told.clear(); w.forget_questions(); w.input.claim(false); w.input.told = false; w.fists.barred = false; w.turn_back() }
 }
 
 /// Hangs a game on the loop: after `input.read`, where its vehicle's hooks see the keys, and as `program.frame`, before
@@ -416,7 +416,9 @@ pub fn hang(g: &mut Game, open: impl FnOnce(Rc<Link>, &mut dyn Door) -> Result<B
     g.registry.add("program.frame", 50, Rate::Frame, move |w, dt| if !w.paused {
         // (one that has ended has nobody to hit any more, whatever its last numbers were)
         let on = b.borrow_mut().call(w, 1, dt).is_some();
-        w.input.told = on && b.borrow().link.now.get()[40] > 0.5
+        let word = if on { b.borrow().link.now.get()[40] } else { 0.0 };
+        // (more than 0: its own fists; less: nobody is to be hit)
+        (w.input.told, w.fists.barred) = (word > 0.5, word < -0.5)
     })?;
     Ok(p)
 }

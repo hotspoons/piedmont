@@ -143,7 +143,7 @@ pub struct World {
     /// guns and missiles, and what they did
     pub arms: arms::Arms,
     /// what animals leave behind
-    pub heaps: mouth::Heaps, /** the player's own */ pub fists: fists::Fists,
+    pub heaps: mouth::Heaps, /** the player's own */ pub fists: fists::Fists, /** how many stunts there are by rule */ pub stunting: stunts::Often,
     /// what somebody should know, oldest first; whoever has a screen or a terminal empties it
     pub said: Vec<String>,
 }
@@ -192,7 +192,7 @@ impl Default for World {
         World {
             makers: Default::default(),
             date: by_the_sun(20_741, 14.0, -76.7), rate: 1.0, time: 0.0, steps: 0, frames: 0, alpha: 1.0, paused: false, patient: false, seed: 1, board: Board::default(), wishes: Default::default(), input: Input::default(), hands: None, controls: Controls::default(), library: Default::default(), site: None, physics: Default::default(), terrain: Default::default(),
-            fists: Default::default(), car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, fly: None, last_of: Default::default(), aloft: Aloft::default(), flying: Default::default(), seated: false, lamps: None, lamps_of: 0, left: vec![], wake: Default::default(), rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), before_walk: "drive".into(), count: 0, worn: HashMap::new(), weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), standing: parked::Standing::default(), stuck: 0.0, arms: arms::Arms::default(), heaps: mouth::Heaps::default(), net: net::Net::default(), said: vec![],
+            fists: Default::default(), stunting: Default::default(), car: None, car_def: None, was: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), now: ([0.0; 3], [0.0, 0.0, 0.0, 1.0]), rider: None, fly: None, last_of: Default::default(), aloft: Aloft::default(), flying: Default::default(), seated: false, lamps: None, lamps_of: 0, left: vec![], wake: Default::default(), rules: Rules::default(), told: vec![], views: HashMap::new(), last_foot: "walk-third".into(), before_walk: "drive".into(), count: 0, worn: HashMap::new(), weather: Weather::new(Choice::Clear, [-76.7, 39.0]), traffic: None, people: people::People::new(1), camera: Camera::default(), host: Box::new(Alone), extra: HashMap::new(), solid: solid::Solid::default(), standing: parked::Standing::default(), stuck: 0.0, arms: arms::Arms::default(), heaps: mouth::Heaps::default(), net: net::Net::default(), said: vec![],
         }
     }
 }
@@ -204,7 +204,7 @@ impl World {
 
     /// everybody in here with numbers to be turned
     pub fn tuned(&mut self, f: &mut dyn FnMut(&mut dyn piedmont_tune::Tuned)) {
-        f(&mut self.weather.falling); f(&mut self.weather.clouds); f(&mut self.camera.chase); f(&mut self.flying); f(&mut self.people); f(&mut self.arms); f(&mut self.solid.wreck.numbers); f(&mut self.standing); f(&mut self.physics);
+        f(&mut self.weather.falling); f(&mut self.weather.clouds); f(&mut self.camera.chase); f(&mut self.flying); f(&mut self.people); f(&mut self.arms); f(&mut self.solid.wreck.numbers); f(&mut self.standing); f(&mut self.physics); f(&mut self.stunting); f(&mut self.fists.rules);
         if let Some(t) = &mut self.traffic { f(&mut t.driving) }
         if let (Some(car), Some(def)) = (&mut self.car, &self.car_def) { f(&mut handling::Handling { car, physics: &mut self.physics, own: &def.profile }) }
     }

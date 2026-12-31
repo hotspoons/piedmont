@@ -2,7 +2,8 @@
 // One without a letter has its own size there, and its shape: how round its corners are, how wide a line along its edge is (0: all of
 // it is filled), how soft its edge is, all in dots, and how much less of its colour there is at its right than at its left.
 // Where the letter's width is less than nothing it is a sign: -1 an arrow that lies in space, turned (0 straight on, more to the right) and tilted by the
-// first two of its shape, -2 a dart that points the way the first says.
+// first two of its shape, -2 a dart that points the way the first says, -3 a ring that is filled from its top to the right as far as
+// the first says, 0 to 1, with a line as wide as the second, dots.
 @group(1) @binding(0) var letters: texture_2d<f32>;
 struct V { @builtin(position) clip: vec4f, @location(0) ink: vec4f, @location(1) uv: vec2f, @location(2) @interpolate(flat) plain: u32, @location(3) @interpolate(flat) size: vec2f, @location(4) @interpolate(flat) shape: vec4f }
 @vertex fn vertex(@builtin(vertex_index) i: u32, @location(0) at: vec4f, @location(1) ink: vec4f, @location(2) uv: vec4f, @location(3) shape: vec4f) -> V {
@@ -34,8 +35,21 @@ fn arrow(v: V) -> vec4f {
   let light = 0.2 + 0.85 * saturate(dot(n, normalize(vec3f(-0.4, 0.85, 0.3)))) + 0.35 * pow(1.0 - saturate(-dot(n, ahead)), 3.0);
   return vec4f(v.ink.rgb * light, v.ink.a);
 }
+fn ring(v: V) -> vec4f {
+  let wide = v.shape.y; let p = v.uv - v.size / 2; let r = min(v.size.x, v.size.y) / 2 - wide;
+  let off = abs(length(p) - r); let part = saturate(v.shape.x);
+  // the filled part has round ends; past them it is as far off as the nearer end
+  let turn = fract(atan2(p.x, -p.y) / 6.2831853 + 1.0); let to = part * 6.2831853;
+  let ends = min(length(p - vec2f(0, -r)), length(p - r * vec2f(sin(to), -cos(to))));
+  let own = select(0.0, saturate(0.5 - (select(ends, off, turn <= part) - wide / 2)), part > 0.0);
+  // a darker track under it, a little wider, so that it is seen before anything
+  let under = saturate(0.5 - (off - wide * 0.85)) * 0.55;
+  let a = own + under * (1 - own);
+  return vec4f(mix(vec3f(0.01, 0.012, 0.016), v.ink.rgb, own / max(a, 1e-4)), v.ink.a * a);
+}
 fn shown(v: V) -> vec4f {
   if (v.plain == 2u) { return arrow(v); }
+  if (v.plain == 4u) { return ring(v); }
   let c = cos(v.shape.x); let s = sin(v.shape.x); let reach = min(v.size.x, v.size.y) / 2; let p = (v.uv - v.size / 2) / reach * vec2f(1, -1) * 1.2;
   let d = dart(vec2f(p.x * c - p.y * s, p.x * s + p.y * c)) * reach / 1.2; let rim = max(reach * 0.09, 1.5);
   let own = saturate(0.5 - d); let whole = saturate(0.5 - (d - rim));

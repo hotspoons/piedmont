@@ -16,8 +16,8 @@ use std::{path::Path, time::Instant};
 
 const DT: f64 = 1.0 / 60.0;
 const SIZE: [u32; 2] = [320, 180];
-const PLAYED: [&str; 6] = ["drive", "fly", "weather", "people", "arms", "heard"];
-const SEEN: [&str; 17] = ["burner", "shore", "traffic", "sky", "storm", "day", "street", "high", "sun", "evening", "night", "moon", "rain", "clouds", "meadow", "autumn", "town"];
+const PLAYED: [&str; 7] = ["drive", "fly", "weather", "people", "fists", "arms", "heard"];
+const SEEN: [&str; 18] = ["stunts", "burner", "shore", "traffic", "sky", "storm", "day", "street", "high", "sun", "evening", "night", "moon", "rain", "clouds", "meadow", "autumn", "town"];
 
 /// sets one number wherever its owner is
 fn put(id: &'static str, key: &'static str, v: f64) -> impl FnMut(&mut dyn Tuned) { move |o: &mut dyn Tuned| if o.id() == id { o.set(key, v) } }
@@ -156,6 +156,22 @@ fn play(scene: &str, car: &str, set: &mut dyn FnMut(&mut dyn Tuned)) -> String {
                 if i % 20 == 0 { s += &g.world.people.all.iter().map(|p| format!("{:?}{:?}", p.at, p.body)).collect::<String>() }
             }
         }
+        // somebody on foot hits whoever is in reach, and goes on
+        "fists" => {
+            g.world.set_mode("walk-third", None).unwrap();
+            plane(&mut g);
+            g.world.place(0.0, 0.0, 0.0);
+            g.frame(DT);
+            let (at, yaw) = { let r = g.world.rider.as_ref().unwrap(); (r.state.at, r.state.yaw) };
+            for i in 0..3 { let d = 1.1 + 0.9 * f64::from(i); g.world.people.stand([at[0] + yaw.sin() * d, at[2] - yaw.cos() * d], 0.0) }
+            g.world.tuned(set);
+            for i in 0..240 {
+                if i % 12 == 0 { g.world.input.press("KeyJ") }
+                if i % 12 == 6 { g.world.input.release("KeyJ") }
+                g.frame(DT);
+                if i % 20 == 0 { s += &g.world.people.all.iter().map(|p| format!("{:?}{:?}", p.at, p.body)).collect::<String>() }
+            }
+        }
         _ => unreachable!()
     }
     s
@@ -273,7 +289,7 @@ fn rows() -> Vec<Told> {
         let mut g = Game::bare();
         g.world.set_mode("drive", None).unwrap();
         if let Some((id, key, to)) = first { g.world.tuned(&mut put(id, key, to)) }
-        let mut add = |o: &mut dyn Tuned| for r in o.rows() { if !v.iter().any(|t| t.id == o.id() && t.r.key == r.key) { v.push(Told { id: o.id(), r: *r, own: o.base(r), car: "drive", first }) } };
+        let mut add = |o: &mut dyn Tuned| for r in o.rows() { if !v.iter().any(|t| t.id == o.id() && t.r.key == r.key) { v.push(Told { id: o.id(), r: *r, own: o.base(r), car: "drive", first: if o.id() == "grass" && matches!(r.key, "relief" | "sway") { Some(("grass", "ground", 1.0)) } else { first } }) } };
         Sun::default().tuned(&g.world.numbers(), &mut add);
         Scene::tuned_ones(&mut add);
         g.world.tuned(&mut add);
@@ -310,6 +326,27 @@ fn busy_rows() {
     let bad: Vec<String> = rows().iter().filter(|t| t.r.scene == "traffic" && go(&mut put(t.id, t.r.key, t.r.range[0])) == go(&mut put(t.id, t.r.key, t.r.range[1]))).map(|t| format!("{}.{}", t.id, t.r.key)).collect();
     assert_eq!(bad, Vec::<String>::new(), "they change nothing in \"traffic\"");
 }
+/// how many jumps and how many loops are put up about where a map begins, with none asked for and with as many as there may be
+fn stunts_rows() {
+    let of = |r: &Told, v: f64| -> Result<usize, String> {
+        let (site, _) = piedmont_os::map(&Place::find(&std::env::var("PIEDMONT_STUNTS").unwrap_or("/workspace/piedmont/data/sites/crofton-md".into()), None)?)?;
+        let mut g = Game::new(Start { traffic: 0, ..Start::default() }, Some(site))?;
+        g.world.patient = true;
+        g.world.wishes.stunts = true;
+        g.world.tuned(&mut put(r.id, r.r.key, v));
+        g.ready(true)?;
+        for _ in 0..1500 { g.frame(DT); }
+        Ok(g.world.stunts().map_or(0, |s| s.list.iter().filter(|f| f.lies == (r.r.key == "low")).count()))
+    };
+    let mut bad = vec![];
+    for t in rows().iter().filter(|t| t.r.scene == "stunts") {
+        match (of(t, 0.0), of(t, t.r.range[1])) {
+            (Ok(a), Ok(b)) => { println!("{}.{}: {a} and {b}", t.id, t.r.key); if a != 0 || b == 0 { bad.push(format!("{}.{}: {a} and {b}", t.id, t.r.key)) } }
+            (Err(e), _) | (_, Err(e)) => { println!("NOT TRIED, the rows of \"stunts\": {e}"); return }
+        }
+    }
+    assert_eq!(bad, Vec::<String>::new());
+}
 /// the nearest parked car is struck, and then one is so far off for ten seconds and looks away: how many are still gone
 fn away_from_struck(g: &mut Game, far: f64, set: &mut dyn FnMut(&mut dyn Tuned)) -> usize {
     g.world.tuned(set);
@@ -330,6 +367,7 @@ fn away_from_struck(g: &mut Game, far: f64, set: &mut dyn FnMut(&mut dyn Tuned))
 fn seen(scene: &'static str) {
     let from = Instant::now();
     if scene == "traffic" { return busy_rows() }
+    if scene == "stunts" { return stunts_rows() }
     let mut st = match stage(scene) { Ok(s) => s, Err(e) => { println!("NOT TRIED, the rows of \"{scene}\": {e}"); return } };
     println!("{scene}: made in {:.0} s", from.elapsed().as_secs_f64());
     let mine: Vec<Told> = rows().into_iter().filter(|t| t.r.scene == scene).collect();
@@ -368,8 +406,8 @@ fn seen(scene: &'static str) {
     keep(&st, "");
     println!("{scene}: {noise:.2} of a thousand squares are another by themselves; {:.0} s", from.elapsed().as_secs_f64());
     for t in mine {
-        let [a, b] = [(0, "least"), (1, "most")].map(|(i, n)| { let p = st.shot(&mut put(t.id, t.r.key, t.r.range[i])); keep(&st, &format!("-{}.{}-{n}", t.id, t.r.key)); p });
-        owners(&mut Sun::default(), &mut st.s, &mut st.g.world, &mut put(t.id, t.r.key, t.own));
+        let [a, b] = [(0, "least"), (1, "most")].map(|(i, n)| { let p = st.shot(&mut |o| { if let Some((id, key, to)) = t.first { if o.id() == id { o.set(key, to) } } if o.id() == t.id { o.set(t.r.key, t.r.range[i]) } }); keep(&st, &format!("-{}.{}-{n}", t.id, t.r.key)); p });
+        owners(&mut Sun::default(), &mut st.s, &mut st.g.world, &mut |o| { if let Some((id, key, _)) = t.first { if o.id() == id { let own = o.rows().iter().find(|r| r.key == key).map(|r| o.base(r)); if let Some(v) = own { o.set(key, v) } } } if o.id() == t.id { o.set(t.r.key, t.own) } });
         let by = off(&a, &b);
         println!("{}.{}: {by:.2}; {:.0} s", t.id, t.r.key, from.elapsed().as_secs_f64());
         if by <= 2.0 * noise + 0.5 { bad.push(format!("{}.{}: {by:.2}", t.id, t.r.key)) }
@@ -382,6 +420,8 @@ fn seen(scene: &'static str) {
 #[test] fn heard() { played("heard") }
 #[test] fn arms() { played("arms") }
 #[test] fn people() { played("people") }
+#[test] fn fists() { played("fists") }
+#[test] fn stunts() { seen("stunts") }
 #[test] fn burner() { seen("burner") }
 #[test] fn day() { seen("day") }
 #[test] fn traffic() { seen("traffic") }

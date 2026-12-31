@@ -287,13 +287,8 @@ fn page(w: &World, words: &Words, size: [u32; 2], pen: &mut Pen, mind: &mut Mind
     hand(&mut p, w, mind, low);
     if let Some((what, part)) = b.hold {
         // the one ring for everything that is held
-        const N: usize = 40;
-        let (x, y, r) = (p.size[0] / 2.0, p.size[1] * 0.6, 13.0 * dot);
-        for i in 0..N {
-            let (s, c) = (i as f32 / N as f32 * std::f32::consts::TAU).sin_cos();
-            let ink = if (i as f64) < part * N as f64 { [SAND[0], SAND[1], SAND[2], 1.0] } else { [0.02, 0.03, 0.04, 0.55] };
-            p.rect((x + s * r - 1.5 * dot).round(), (y - c * r - 1.5 * dot).round(), 3.0 * dot, 3.0 * dot, ink)
-        }
+        let (y, r) = (p.size[1] * 0.6, 15.0 * dot);
+        Brush::new(&mut p.out, p.size, p.pen).ring([p.size[0] / 2.0 - r, y - r, r * 2.0, r * 2.0], [SAND[0], SAND[1], SAND[2], 1.0], part as f32, 3.0 * dot);
         p.amid((y + r + 8.0 * dot) / p.size[1], "", what, style::INK, false)
     }
     if let Some(t) = &b.prompt { p.amid(0.7, &menu::key_of(w, "enter"), t, style::INK, false) }

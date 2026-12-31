@@ -77,11 +77,13 @@ fn shore(p: vec3f, n: vec3f, px: f32, told: f32, floor_: vec3f) -> vec3f {
   c = mix(c, frame.sward.rgb * (0.35 + 0.65 * clamp(lum / 0.16, 0.4, 1.8)) * (0.6 + 1.25 * patch_), select(0.85, 0.5, v.n.w > 0.2) * mix(green, max(green * 0.6, open), near));
   let litter = textureSample(litter_map, repeated, w * 0.42).rgb;
   let leaves = vec3f(1.55, 1.5, 1.45);
+  var lean = vec3f(0);
   if (near > 0.0 && open > 0.0) {
     // the blades; the ground shows between them, in their shade
     let turf = painted(p, dx, dy, s.tall);
     let soil = mix(c, leaves * vec3f(0.05, 0.042, 0.03), 0.35) * mix(0.55, 1.0, smoothstep(8.0, 60.0, far));
     c = mix(c, mix(soil, turf.rgb * (0.75 + 0.25 * clamp(lum / 0.16, 0.5, 1.6)), 0.92 * turf.a), near * open);
+    lean = turf_lean * near * open * turf.a;
   }
   if (s.earth > 0.0) {
     let fine = mix(0.5, noise(w * 31.0), 1.0 - smoothstep(0.01, 0.04, px));
@@ -110,7 +112,9 @@ fn shore(p: vec3f, n: vec3f, px: f32, told: f32, floor_: vec3f) -> vec3f {
   }
   c *= 1.0 - 0.42 * bank.wet;
   // (earth drinks what falls: it is darker and does not shine)
-  var o = snowed(soaked(Surface(c, n, mix(1.0, 0.5, bank.wet * bank.mud), 0.0, 1.0), frame.wet.x, 1.0), p);
+  // (what lies over the blades has no blades)
+  let blades = select(normalize(n + lean * (1.0 - till) * (1.0 - s.earth) * (1.0 - min(1.0, s.litter)) * (1.0 - bank.mud)), n, all(lean == vec3f(0)));
+  var o = snowed(soaked(Surface(c, blades, mix(1.0, 0.5, bank.wet * bank.mud), 0.0, 1.0), frame.wet.x, 1.0), p);
   let town = towned(cover_) * (1.0 - smoothstep(180.0, 340.0, far));
   if (town > 0.0) {
     let f = town_floor(p, n, dx, dy, turned_of(textureLoad(cover_map, vec2i(v.uv * vec2f(textureDimensions(cover_map))), 0)));

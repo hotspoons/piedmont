@@ -14,6 +14,9 @@ piedmont_tune::knobs! {
         clumps: "Grass clump distance", "m", [20.0, 205.0, 5.0], 190.0, "How far away clumps of grass are drawn.";
         leaves: "Fallen leaf distance", "m", [4.0, 44.0, 1.0], 32.0, "How far away fallen leaves are drawn." in "autumn";
         /* the meshes hold no more than half */ quality: "How many", "", [0.05, 0.5, 0.025], 0.5, "The share of all blades that is planted; those that are left are wider.";
+        ground: "Ground grass style", "", [0.0, 2.0, 1.0], 0.0, "The grass painted on the ground under the blades. 0: as it is now. 1: the same, with light and wind on every blade. 2: single strokes that stand up toward you, as in the first web version.";
+        relief: "Ground grass light", "x", [0.0, 2.5, 0.05], 1.0, "How strongly light tells one painted blade from the next. For styles 1 and 2.";
+        sway: "Ground grass sway", "x", [0.0, 3.0, 0.05], 1.0, "How much the painted grass moves in the wind. For styles 1 and 2.";
     }
 }
 /// how large a patch of each is, m

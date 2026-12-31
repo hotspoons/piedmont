@@ -61,7 +61,7 @@ const PIN: Record<string, string> = { home: '#ffd54f', start: '#4fc3f7', finish:
 /* ---- what the program round the engine lets one set: `rays.on`, `rays.bounces` ... ---- */
 
 export interface Setting { name: string; help: string; least: number; most: number; step: number; now: number }
-/** For a game in the native engine: `globalThis.engine?.settings()`, `globalThis.engine?.set('rays.bounces', 3)`; false: there is none of that name. A page has none. */
+/** For a game in the native engine: `globalThis.engine?.settings()`, `globalThis.engine?.set('rays.bounces', 3)`, or a number of the tuning panel, for as long as the game goes on: `engine.set('stunts.large', 0)`, `engine.set('fists.on', false)`; false: there is none of that name. A page has none. */
 const engine = { settings: () => ask<Record<string, Setting>>('settings'), set: (key: string, v: number | boolean) => ask<boolean>('setting', [key, Number(v)]) }
 ;(globalThis as { engine?: typeof engine }).engine = engine
 
@@ -445,7 +445,7 @@ class Session {
         for (const fn of this.took) fn({ id: p.id, name: p.name, gives: p.gives, item: p.item, x: p.x, y: p.y, z: p.z })
       }
     }
-    n[N.hands] = c && (this.fighting || c.powers?.gun(c.me.e)) ? 1 : 0
+    n[N.hands] = c && (this.fighting || c.powers?.gun(c.me.e)) ? 1 : this.allowed === false ? -1 : 0
     this.was = at
     if (this.struck.size) for (const e of ask<TrafficHitInfo[]>('hits', true)) for (const fn of this.struck) fn(e)
     this.hearAnswers()

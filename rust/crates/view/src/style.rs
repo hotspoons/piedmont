@@ -157,6 +157,8 @@ impl<'a> Brush<'a> {
         ink[3] *= self.fade;
         self.out.push(Rect { at: [x * u / sx, y * u / sy, w * u / sx, h * u / sy], ink, uv: [w * u, h * u, -f32::from(kind), 0.0], shape: [how[0], how[1], 0.0, 0.0] })
     }
+    /// a ring that is filled from its top to the right as far as `part`, 0 to 1; all in dots of the picture
+    pub fn ring(&mut self, [x, y, w, h]: Box4, ink: [f32; 4], part: f32, wide: f32) { let [sx, sy] = self.size; self.out.push(Rect { at: [x / sx, y / sy, w / sx, h / sy], ink, uv: [w, h, -3.0, 0.0], shape: [part.clamp(0.0, 1.0), wide, 0.0, 0.0] }) }
     /// letters with a dark edge, in the middle at `x`, on nothing
     fn bare(&mut self, x: f32, mid: f32, s: &str, em: f32, tone: Tone) {
         let x = x - self.wide(s, true, em) / 2.0;

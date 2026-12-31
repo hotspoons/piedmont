@@ -55,6 +55,8 @@ pub fn run(mut g: Game, o: &Options, program: Option<Rc<RefCell<Program>>>) -> R
     if let Some(at) = o.whole { map.see(&mut g.world, at) }
     if o.look.is_none() || map.open { let t = Instant::now(); map.settle(&gpu, &mut s, &mut g.world, size); println!("the map: {:.2} s", t.elapsed().as_secs_f64()) }
     for (k, v) in &o.set {
+        // (`hide.grass=1`: without it, by the names of `World::hides`)
+        if let Some(what) = k.strip_prefix("hide.") { g.world.hide(what, *v > 0.5); continue }
         let mut done = false;
         piedmont_view::owners(&mut sun, &mut s, &mut g.world, &mut |t| if let Some(r) = k.strip_prefix(t.id()).and_then(|k| k.strip_prefix('.')).and_then(|k| t.rows().iter().find(|r| r.key == k)) { if let Some(v) = r.fit(*v) { t.set(r.key, v); done = true } });
         if !done { return Err(format!("--set: nobody has a number called {k}")) }

@@ -32,7 +32,7 @@ pub enum Medium { Ground, Water, Air }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Board { pub verb: String, pub size: [f64; 3] }
 #[derive(Clone, Debug)]
-pub struct Row { pub id: String, pub name: String, /** the picture that stands for it, if it names one */ pub icon: Option<String>, /** the model it is drawn as, if it names one */ pub figure: Option<String>, pub scheme: String, pub body: Body, pub view: View, pub motion: Motion, pub medium: Medium, pub mass: f64, pub board: Option<Board>, /** a person, who can get into things */ pub person: bool, /** it bites and grazes */ pub animal: bool, pub size: [f64; 3], pub paint: [f32; 3], pub lamps: Option<Lamps>, /** what it can fire, and from where */ pub guns: Option<Mounts>, pub rockets: Option<Mounts>, /** its jet engines */ pub flames: Option<Flames> }
+pub struct Row { pub id: String, pub name: String, /** the picture that stands for it, if it names one */ pub icon: Option<String>, /** the model it is drawn as, if it names one */ pub figure: Option<String>, pub scheme: String, pub body: Body, pub view: View, pub motion: Motion, pub medium: Medium, pub mass: f64, pub board: Option<Board>, /** a person, who can get into things */ pub person: bool, /** what it hits with on foot, against `fists.rs`; none: it does not */ pub fists: Option<crate::fists::Rules>, /** it bites and grazes */ pub animal: bool, pub size: [f64; 3], pub paint: [f32; 3], pub lamps: Option<Lamps>, /** what it can fire, and from where */ pub guns: Option<Mounts>, pub rockets: Option<Mounts>, /** its jet engines */ pub flames: Option<Flames> }
 /// The nozzles of its jet engines, ahead, up and to the right, half as wide as each is, and how long the flame is at full burner, m.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Flames { pub at: Vec<[f64; 3]>, pub wide: f64, pub long: f64 }
@@ -50,6 +50,14 @@ impl Row {
 
 fn n(v: &Value, k: &str) -> f64 { v[k].as_f64().unwrap_or(0.0) }
 fn leg(m: &Value) -> Leg { Leg { walk: n(m, "walk"), run: n(m, "run"), accel: n(m, "accel"), turn: n(m, "turn"), jump: n(m, "jump"), stride: [0, 1].map(|i| m["stride"][i].as_f64().unwrap_or(1.0)), base: n(m, "base") } }
+/// `"fists": false`: it has none; or numbers by the names of `fists::Rules`, against what a person has
+fn fists(v: &Value, person: bool) -> Option<crate::fists::Rules> {
+    use piedmont_tune::Tuned;
+    if *v == false || v.is_null() && !person { return None }
+    let mut r = crate::fists::Rules::default();
+    for (k, v) in v.as_object().into_iter().flatten() { if let Some(v) = v.as_f64().filter(|v| v.is_finite() && *v >= 0.0) { r.set(k, v) } }
+    Some(r)
+}
 fn mounts(v: &Value) -> Option<Mounts> {
     let at: Vec<_> = v["at"].as_array()?.iter().map(|p| [0, 1, 2].map(|i| p[i].as_f64().unwrap_or(0.0))).collect();
     (!at.is_empty()).then(|| Mounts { at, cone: v["cone"].as_f64().unwrap_or(0.2), hung: v["hung"] == true })
@@ -109,7 +117,7 @@ impl Library {
             body: Body { radius, height: (if car { 0.0 } else { radius * 2.0 }).max(or(b, "height", 1.5)), step: or(b, "step", 0.25) },
             view: View { back: or(c, "back", 7.5), up: or(c, "up", 2.6), look: or(c, "look", 1.0), eye: [c["eye"][0].as_f64().unwrap_or(0.0), c["eye"][1].as_f64().unwrap_or(1.2)], first: c["first"] == true, round: round(&c["views"], medium, &motion) },
             motion, medium, mass: n(&d, "mass"),
-            board: d["enter"].as_str().map(|v| Board { verb: v.into(), size: [size[0] / 2.0, size[1] / 2.0, size[2]] }), person: d["person"] == true, animal: d["class"] == "animal", size, paint,
+            board: d["enter"].as_str().map(|v| Board { verb: v.into(), size: [size[0] / 2.0, size[1] / 2.0, size[2]] }), person: d["person"] == true, fists: fists(&d["fists"], d["person"] == true), animal: d["class"] == "animal", size, paint,
             lamps: { let at = |k: &str| { let a = d["lamps"][k].as_array()?; Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?]) }; at("head").zip(at("tail")).map(|(head, tail)| Lamps { head, tail, power: d["lamps"]["power"].as_f64().unwrap_or(1.0), red: d["lamps"]["noRed"] != true }) },
             guns: mounts(&d["guns"]), rockets: mounts(&d["rockets"]),
             flames: mounts(&d["flames"]).map(|m| Flames { at: m.at, wide: or(&d["flames"], "wide", 0.3), long: or(&d["flames"], "long", 5.0) }),

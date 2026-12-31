@@ -121,7 +121,7 @@ fn it_comes_back_when_nobody_is_near_or_looks() {
 #[test]
 fn nobody_is_parked_on_a_stunt_or_at_the_start_of_a_race() {
     // a loop that is entered from the west, and a race whose line lies across the way north
-    let spots = [("on it", [-20.0, -100.0]), ("on its run-up", [-90.0, -80.0]), ("where it lets go", [90.0, -120.0]), ("at the start", [300.0, -100.0]), ("in the ring", [300.0, -40.0])];
+    let spots = [("on it", [-20.0, -100.0]), ("on its run-up", [-90.0, -90.0]), ("where it lets go", [90.0, -110.0]), ("at the start", [300.0, -100.0]), ("in the ring", [300.0, -40.0])];
     let free = [[-90.0, -140.0], [340.0, -100.0], [0.0, -220.0]];
     let all: Vec<_> = spots.iter().map(|s| (Car, s.1)).chain(free.iter().map(|p| (Car, *p))).collect();
     let stunt = json!({ "fixtures": [{ "id": "l1", "name": "Loop", "piece": "loop", "at": [0, 100], "yaw_deg": 0 }] });

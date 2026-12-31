@@ -122,6 +122,8 @@ pub struct Menu {
     pub maps: Vec<(String, String)>,
     /// the game that is played, by the name of its file; empty: none. The host says it
     pub playing: String,
+    /// what the game has turned of the panel's numbers (`World::turned`), which goes unless the player turns the same
+    pub turned: std::collections::BTreeMap<String, f64>,
     /// is it on the whole screen? None: the host cannot say, and it is not asked for
     pub full: Option<bool>,
     /// what else the host has to choose from
@@ -142,7 +144,7 @@ pub struct Menu {
     look: RefCell<Motion>, mouse: [f32; 2], grip: Option<(usize, [f32; 2])>, padded: bool,
 }
 impl Menu {
-    pub fn new(now: Settings, quits: bool) -> Menu { Menu { open: false, now, asks: vec![], changed: false, maps: vec![], playing: String::new(), full: None, picks: vec![], quits, tuner: Tuner::default(), governor: Governor::default(), games: games(), lacks: vec![], asked: 0.0, game: 0, race: false, vehicles: vec![], pics: vec![], map: 0, vehicle: 0, part: Part::Main, row: 0, leafed: None, due: None, clock: None, blip: None, still: None, keys: Page::default(), bound: 1, was: Pad::default(), held: None, rests: false, why: String::new(), look: RefCell::default(), mouse: [-1.0; 2], grip: None, padded: false } }
+    pub fn new(now: Settings, quits: bool) -> Menu { Menu { open: false, now, asks: vec![], changed: false, maps: vec![], playing: String::new(), turned: Default::default(), full: None, picks: vec![], quits, tuner: Tuner::default(), governor: Governor::default(), games: games(), lacks: vec![], asked: 0.0, game: 0, race: false, vehicles: vec![], pics: vec![], map: 0, vehicle: 0, part: Part::Main, row: 0, leafed: None, due: None, clock: None, blip: None, still: None, keys: Page::default(), bound: 1, was: Pad::default(), held: None, rests: false, why: String::new(), look: RefCell::default(), mouse: [-1.0; 2], grip: None, padded: false } }
     fn rows(&self) -> Vec<Row> { self.of(self.part) }
     fn of(&self, part: Part) -> Vec<Row> {
         use Row::*;
@@ -270,6 +272,7 @@ impl Menu {
         let mut under = self.governor.numbers(self.now.detail);
         // (of the level's and what was chosen, the less)
         if self.now.reflects != 2 { let m = under.entry("water.mirror".into()).or_insert(2.0); *m = m.min(self.now.reflects as f64) }
+        under.extend(self.turned.iter().map(|(k, v)| (k.clone(), *v)));
         self.tuner.lay_under(under);
         self.tuner.turn(&self.now.tuning, all)
     }

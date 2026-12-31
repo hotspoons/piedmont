@@ -171,6 +171,20 @@ fn a_blow_needs_somebody_there_and_hands_to_hit_with() {
     g.world.input.told = true;
     for i in 0..60 { key("KeyJ")(&mut g, i == 30); g.frame(1.0 / 60.0); }
     assert!(g.world.input.hands && g.world.fists.unheard.is_empty());
+    // and one that wants nobody hit has none, and neither has whoever turned them off
+    for how in 0..2 {
+        let mut g = road("walk-third", false);
+        g.world.people.stand([1.3, 0.0], 1.0);
+        if how == 0 { g.world.fists.barred = true } else { assert!(g.world.set_setting("fists.on", 0.0)) }
+        for i in 0..60 { key("KeyJ")(&mut g, i == 30); g.frame(1.0 / 60.0); }
+        assert!(!g.world.input.hands && g.world.fists.unheard.is_empty() && g.world.people.all[0].body.health == 60.0);
+    }
+    // twice the harm is twice the harm
+    let mut g = road("walk-third", false);
+    g.world.people.stand([1.3, 0.0], 1.0);
+    assert!(g.world.set_setting("fists.harm", 2.0));
+    for i in 0..60 { key("KeyJ")(&mut g, i == 30); g.frame(1.0 / 60.0); }
+    assert_eq!(g.world.people.all[0].body.health, 28.0);
     let g = beside("drive", key("KeyJ"), 60, 60, |_| ());
     assert!(!g.world.input.hands && g.world.fists.unheard.is_empty());
 }

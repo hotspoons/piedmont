@@ -1,5 +1,7 @@
 //! The player's own fists among passers-by: `game/npc/hands.ts` and the blows of `fight.ts` in the web game. A TypeScript game
 //! that brings its own people has its own fists as well (`script/native.ts`), and says so in `Input::told`; then these rest.
+//! They are what a figure comes with, no more: its file has others or none (`Row::fists`), and a game takes them away
+//! (`api.fight.allow(false)`, or `fists.on` at 0) or turns their numbers (`World::set_setting`).
 use crate::{armout::Held, car::V, fight::{Pose, GIRTH}, modes::{wrap, Blow}, World};
 
 /// `RULES` in fight.ts times what the player is good for (`ME` in crowd.ts). s to the blow and s after it; what it takes of somebody's
@@ -18,6 +20,17 @@ const TURN: f64 = 16.0;
 /// m up or down to somebody
 const TALL: f64 = 1.5;
 
+piedmont_tune::knobs! {
+    /// the player's fists, against what the figure has of its own
+    pub struct Rules "fists", "Fists" in "fists" {
+        on: "On foot one can hit", "", [0.0, 1.0, 1.0], 1.0, "The hit buttons do something near people.";
+        harm: "Harm", "x", [0.0, 4.0, 0.1], 1.0, "What a hit takes of somebody's health.";
+        topple: "Off balance", "x", [0.0, 4.0, 0.1], 1.0, "How easily a hit makes somebody stagger or fall.";
+        push: "Push", "x", [0.0, 6.0, 0.1], 1.0, "How far a hit throws somebody.";
+        reach: "Reach", "x", [0.5, 3.0, 0.1], 1.0, "How far off somebody can be hit.";
+        pace: "Pace", "x", [0.4, 3.0, 0.1], 1.0, "How fast one hit follows another.";
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind { Light, Heavy }
 impl Kind { fn of(self) -> &'static Move { match self { Kind::Light => &LIGHT, Kind::Heavy => &HEAVY } } }
@@ -25,7 +38,7 @@ impl Kind { fn of(self) -> &'static Move { match self { Kind::Light => &LIGHT, K
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Heard { Swing(bool), Hit(bool) }
 #[derive(Default)]
-pub struct Fists { act: Option<Kind>, t: f64, chain: u32, thrown: bool, next: Option<Kind>, /** `Person::who` */ at: Option<u32>, /** whoever makes it heard empties it */ pub unheard: Vec<(Heard, V)> }
+pub struct Fists { pub rules: Rules, /** a game says that nobody is hit here */ pub barred: bool, act: Option<Kind>, t: f64, chain: u32, thrown: bool, next: Option<Kind>, /** `Person::who` */ at: Option<u32>, /** whoever makes it heard empties it */ pub unheard: Vec<(Heard, V)> }
 impl Fists {
     /// A press. One that comes during a blow is the next.
     fn press(&mut self, k: Kind) -> bool {
@@ -61,7 +74,8 @@ impl Fists {
 impl World {
     /// Where the player stands and which way they face, if their hands are free: on their own feet, on dry land, no gun out.
     fn free_hands(&self) -> Option<(V, f64)> {
-        let r = self.rider.as_ref().filter(|r| r.row.person && r.row.on_foot() && !r.state.wet && self.fly.is_none())?;
+        if self.fists.barred || self.fists.rules.on < 0.5 { return None }
+        let r = self.rider.as_ref().filter(|r| r.row.fists.is_some() && r.row.on_foot() && !r.state.wet && self.fly.is_none())?;
         let gun = self.grip().what.is_some_and(|h| h != Held::Club);
         (!gun && !self.input.beast).then_some((r.state.at, r.state.yaw))
     }
@@ -86,7 +100,8 @@ impl World {
         let aimed = |w: &World| w.about(at, way, AIM).into_iter().filter(|(_, d, off)| off.abs() <= WIDE || *d <= 1.2).min_by(|a, b| (a.1 + a.2.abs() * 1.1).total_cmp(&(b.1 + b.2.abs() * 1.1))).map(|(i, ..)| w.people.all[i].who);
         let asked = if self.input.tapped("heavy") { Some(Kind::Heavy) } else if self.input.tapped("strike") { Some(Kind::Light) } else { None };
         let mut begun = asked.is_some_and(|k| self.fists.press(k));
-        let (lands, again) = if begun { (false, false) } else { self.fists.step(dt) };
+        let pace = self.fists.rules.pace * self.own_fists().pace;
+        let (lands, again) = if begun { (false, false) } else { self.fists.step(dt * pace) };
         begun |= again;
         let chest = [at[0], at[1] + 1.2, at[2]];
         if begun { self.fists.at = aimed(self); let h = self.fists.heavy(); self.fists.unheard.push((Heard::Swing(h), chest)) }
@@ -109,18 +124,21 @@ impl World {
         let face = r.state.yaw;
         if lands { self.meets(kind, at, face) }
     }
+    /// what the figure's own file says of its fists
+    fn own_fists(&self) -> Rules { self.rider.as_ref().and_then(|r| r.row.fists).unwrap_or_default() }
     fn meets(&mut self, kind: Kind, at: V, yaw: f64) {
-        let m = kind.of();
-        let mut met = self.about(at, yaw, m.reach + GIRTH);
+        let (m, a, b) = (kind.of(), self.fists.rules, self.own_fists());
+        let (reach, push, harm) = (m.reach * a.reach * b.reach, m.push * a.push * b.push, m.harm * a.harm * b.harm);
+        let mut met = self.about(at, yaw, reach + GIRTH);
         met.retain(|(_, d, off)| off.abs() <= m.arc || *d < 0.5);
         met.sort_by(|a, b| a.1.total_cmp(&b.1));
         // (a heavy one sweeps)
         if kind == Kind::Light { met.truncate(1) }
-        let topple = if kind == Kind::Light && self.fists.chain + 1 == CHAIN { HEAVY.topple } else { m.topple };
+        let topple = if kind == Kind::Light && self.fists.chain + 1 == CHAIN { HEAVY.topple } else { m.topple } * a.topple * b.topple;
         for (i, d, off) in met {
             let a = yaw + off;
             let spot = [at[0] + a.sin() * (d - GIRTH).max(0.1), at[1] + 1.35, at[2] - a.cos() * (d - GIRTH).max(0.1)];
-            self.people.punched(i, [a.sin() * m.push, -a.cos() * m.push], m.harm, topple, spot);
+            self.people.punched(i, [a.sin() * push, -a.cos() * push], harm, topple, spot);
             self.fists.unheard.push((Heard::Hit(kind == Kind::Heavy), spot))
         }
     }
