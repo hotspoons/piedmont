@@ -169,12 +169,13 @@ const NOWHERE = V(vec4f(0, 0, -1, 1), vec3f(0), vec3f(0, 1, 0), vec4f(0));
   let c = mix(grass(v.at.xz, t, own, 0.01) * (0.8 + 0.4 * own) * (1.0 - 0.4 * frame.wet.x), frame.lies.rgb, 0.6 * frame.lies.w * smoothstep(0.3, 1.0, t));
   // light comes down through the blades above, and a low sun through more of them
   let path = mix(v.own.w, 0.45, many * 0.6) * mix(1.5, 0.75, v.own.z);
-  let down = exp(-path * 0.9 / max(sun.y, 0.22)); let sky = exp(-path * 1.25);
+  // (much of what one blade stops comes out of it again and falls on the next: a lawn is not black between its blades)
+  let down = exp(-path * 0.62 / max(sun.y, 0.3)); let sky = exp(-path * 0.95);
   let nl = dot(n, sun); let side = 0.32 * length(sun.xz);
   let lamp = frame.sun.rgb * seen;
   var out = c * lamp * down * (0.62 * mix(max(nl, 0.0), side, many) + 0.5 * max(sun.y, 0.0));
   // through it: a blade passes about as much light as it throws back, yellower and purer than it went in
-  let through = c * vec3f(1.08, 1.12, 0.46); let ahead = max(dot(e, -sun), 0.0);
+  let through = c * vec3f(1.3, 1.22, 0.42); let ahead = max(dot(e, -sun), 0.0);
   out += through * lamp * mix(down, 1.0, 0.4) * (1.05 * mix(max(-nl, 0.0), side, many) + (1.3 * pow(ahead, 4.0) + 2.2 * pow(ahead, 20.0)) * (0.3 + 0.7 * t));
   let hv = normalize(sun + e);
   out += lamp * down * pow(max(dot(n, hv), 0.0), 36.0) * (0.05 + 0.6 * pow(1.0 - max(dot(e, hv), 0.0), 5.0)) * 1.5 * (1.0 - smoothstep(3.0, 12.0, off));
