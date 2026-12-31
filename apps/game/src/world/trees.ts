@@ -354,8 +354,7 @@ export class NearTrees {
   /**
    * How many trees stand inside `radius` of the eye — the signal the adaptive budget reads.
    *
-   * Euclidean, not `lodDistance`: this is a density reading, and the cone-stretched footprint the
-   * seating uses would make the number move with the view direction, which would make the radius it
+   * Euclidean: this is a density reading, and a footprint stretched along the view would make the number move with the view direction, which would make the radius it
    * chooses chase the camera. Parked and moved trees are left out.
    */
   countWithin(eye: THREE.Vector3, radius: number): number {

@@ -77,7 +77,7 @@ export const PROFILES = ['stunts', 'taxi', 'street', 'rush', 'sim']
 /** Everything a level document may say. A key not here is ignored by every loader, silently. */
 export const LEVEL_KEYS = [
   'id', 'world', 'name', 'description', 'notes', 'created', 'updated',
-  'mode', 'start', 'player', 'recoverRepairs', 'program', 'preset', 'defaults',
+  'mode', 'start', 'bounds', 'player', 'recoverRepairs', 'program', 'preset', 'defaults',
   'order', 'home', 'launch', 'next', 'onFail',
   'placements', 'splats', 'simulations', 'scenario',
 ]
@@ -100,6 +100,10 @@ export function validate(level) {
   if (!SLUG.test(level?.world ?? '')) E(`world ${JSON.stringify(level?.world)} is not a usable slug`)
   if (level.mode !== undefined && !MODES.includes(level.mode)) E(`mode ${JSON.stringify(level.mode)} is not one of ${MODES.join(', ')}`)
   if (level.start !== undefined && level.start !== null && !/^[a-z0-9][a-z0-9_-]*$/.test(String(level.start))) E(`start ${JSON.stringify(level.start)} names a point in the world's points.json by id`)
+  if (level.bounds !== undefined && level.bounds !== null) {
+    const b = level.bounds
+    if (!Array.isArray(b) || b.length !== 4 || !b.every(Number.isFinite) || b[0] >= b[2] || b[1] >= b[3]) E('bounds is [west, south, east, north] in site metres, or absent: the world has no edge of its own')
+  }
   if (level.order !== undefined && (typeof level.order !== 'number' || !Number.isFinite(level.order))) E('order is a number')
   if (level.home !== undefined && typeof level.home !== 'boolean') E('home is true or false')
   if (level.launch !== undefined && typeof level.launch !== 'boolean') E('launch is true or false')

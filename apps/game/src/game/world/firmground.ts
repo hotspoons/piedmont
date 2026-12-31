@@ -4,6 +4,10 @@
 // can lie metres higher, and a height field is solid from above only: whoever is then below it falls for good. Seen
 // live on 2026-12-28, a car at -8706 m. So after a jump, however it came about, they are held until the ground is solid
 // and as fine as it gets; and whoever is well below it all the same is put back (main.ts knows where).
+//
+// THE WORLD HAS NO EDGE. What flies is never put back, however far out, high or low it goes ("I'd rather fly into nothing
+// than have an edge of the world unless explicitly set"). Who drives or walks off the last ground falls for a while first.
+// Only a level's own `bounds` (world/level.ts) hold anybody.
 import { rapier } from '@apex/engine/physics/rapier'
 import { queryGroups } from '@apex/engine/physics/layers'
 import type { PhysicsWorld } from '@apex/engine/physics/world'
@@ -21,8 +25,8 @@ const SLOW_S = 0.1
 const SAME_M = 0.5
 /** m below the lowest ground there is, and for how many s, that mean lost */
 const DEEP_M = 3, DEEP_S = 0.4
-/** m of fall below the last good height, where the map has no ground at all */
-const VOID_M = 60
+/** s of falling where the map has no ground at all */
+const VOID_S = 3
 
 export interface Stander { x: number; /** what it stands with: feet, or the bottom of the wheels */ foot: number; z: number; speed: number; flying: boolean }
 export interface GroundHere {
@@ -36,6 +40,9 @@ export interface GroundHere {
   fine: (x: number, z: number) => boolean
 }
 export type Verdict = 'go' | 'hold' | 'release' | 'lost'
+/** what a level keeps its players in: site metres, west, south, east, north */
+export type Bounds = readonly [number, number, number, number]
+const beyond = (b: Bounds, x: number, z: number): boolean => x < b[0] || x > b[2] || -z < b[1] || -z > b[3]
 
 const FLOOR = queryGroups('terrain', 'structure', 'track')
 export function floorBelow(phys: PhysicsWorld, x: number, y: number, z: number): number | null {
@@ -47,6 +54,8 @@ export class FirmGround {
   held = false
   /** where they last stood as they should */
   good: { x: number; y: number; z: number } | null = null
+  /** set by a level, and by nothing else */
+  bounds: Bounds | null = null
   private last: { x: number; z: number } | null = null
   private t = 0
   private calm = 0
@@ -81,11 +90,13 @@ export class FirmGround {
       this.held = false
       return 'release'
     }
+    const out = !!this.bounds && beyond(this.bounds, x, z)
+    if (out && this.good) return this.lose()
     const low = w.low(x, z)
-    const under = low !== null ? foot < low - DEEP_M : !!this.good && foot < this.good.y - VOID_M
+    const under = !who.flying && (low !== null ? foot < low - DEEP_M : !!this.good && foot < this.good.y - DEEP_M && w.floor(x, foot + 1, z) === null)
     this.deep = under ? this.deep + dt : 0
-    if (this.deep > DEEP_S) return this.lose()
-    if (low !== null && foot > low - 0.5) this.good = { x, y: foot, z }
+    if (this.deep > (low === null ? VOID_S : DEEP_S)) return this.lose()
+    if (!out && low !== null && foot > low - 0.5) this.good = { x, y: foot, z }
     return 'go'
   }
 

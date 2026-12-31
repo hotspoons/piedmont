@@ -14,8 +14,7 @@
 // The heads are DARK. There is no controller — nothing in the bake or the viewer knows what phase
 // a junction is in — and a signal cycling to a timer that has no relationship to the junction is
 // worse than an unlit one, because it invites you to obey it. Red/amber/green lenses are there,
-// unlit, and `FURNITURE_SIGNAL_LIT` turns one on for a look at the colours. When someone writes a
-// controller it drives that uniform.
+// unlit. When someone writes a controller it drives that uniform.
 //
 // INSTANCED, bucketed by lane count. A mast arm's length is its road's width, so it cannot be an
 // instance transform without stretching the heads with it; one merged geometry per lane count and

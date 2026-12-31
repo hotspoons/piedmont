@@ -127,8 +127,17 @@ Code: `world/firmground.ts`. A jump is a move in one frame of more than 40 + 3 Ã
 
 - The player is held still, without gravity, until there is solid ground and the fine ground has come, both for 0.3; at
   most 8, a frame counting for no more than 0.1 of that. Let go, they stand on the top of the ground.
-- 3 below every floor for 0.4, or 60 below the ground: back on the nearest road within 400, else at the last good place.
+- 3 below the lowest ground for 0.4: back on the nearest road within 400, else at the last good place. Where there is no
+  ground at all: 3 below the last good height, with no floor under them, for 3.
 - A place that is not a number is refused wherever one comes in.
+
+## The world has no edge
+
+- What flies is never put back, however far out, high or low; only a place that is not a number counts. The free camera
+  is never held.
+- A level may set `bounds`: `[west, south, east, north]` in site metres. Who has been inside and leaves is put back at the
+  last place inside: on the ground on the nearest road to it, in the air as high and as fast as before, facing the middle.
+- Test: `apps/game/test/firmground.test.ts`, out over each side 30 km, up, down and back. In the game: `probes/edge.mjs`.
 
 ## Nothing fired meets what fired it
 
