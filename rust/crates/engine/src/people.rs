@@ -74,6 +74,11 @@ impl People {
         self.mark(at);
         self.scare(q, ALARM)
     }
+    /// A fist or a foot meets somebody: `bitten`, and they are off their stride.
+    pub(crate) fn punched(&mut self, i: usize, vel: P, hurt: f64, topple: f64, at: [f64; 3]) {
+        self.bitten(i, vel, hurt, topple, at);
+        if let Some(p) = self.all.get_mut(i) { p.body.reel() }
+    }
     /// Something goes off: whoever is within `reach` is thrown at up to `push` m/s. How many there were.
     pub(crate) fn blown(&mut self, at: [f64; 3], reach: f64, push: f64, hurt: f64, site: Option<&Site>) -> usize {
         let (now, mut n) = (self.now, 0);

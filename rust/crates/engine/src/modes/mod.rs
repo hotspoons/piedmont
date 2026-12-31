@@ -53,6 +53,9 @@ pub struct Mouthing { pub k: f64, pub y: f64, pub yaw: f64, pub chew: f64 }
 /// What somebody has in a hand, how far that arm is out, 0 to 1, and which way it points.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Grip { pub what: Option<crate::armout::Held>, pub left: bool, pub k: f64, pub way: V }
+/// A blow in the middle of it: from one pose to another, and how much of the figure's own walk it has taken over, 0 to 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Blow { pub a: crate::fight::Pose, pub b: crate::fight::Pose, pub k: f64, pub on: f64 }
 /// `ModeState`
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct State {
@@ -65,11 +68,12 @@ pub struct State {
     pub bump: f64,
     pub climb: f64,
     pub mouth: Mouthing,
+    pub blow: Option<Blow>,
     pub grip: Grip,
 }
 impl State {
     pub fn new(at: V, yaw: f64) -> Self {
-        State { at, vel: [0.0; 3], yaw, pitch: 0.0, roll: 0.0, phase: 0.0, stalled: false, grounded: false, speed: 0.0, slide: 0.0, look: [yaw, 0.0], steer: 0.0, effort: 0.0, lever: 0.75, parked: false, path: 0.0, spin: 0.0, rolling: 0.0, heading: yaw, back: 0.0, lit: false, hot: 0.0, gear: 1.0, wet: false, bump: 0.0, climb: 0.0, mouth: Mouthing::default(), grip: Grip::default() }
+        State { blow: None, at, vel: [0.0; 3], yaw, pitch: 0.0, roll: 0.0, phase: 0.0, stalled: false, grounded: false, speed: 0.0, slide: 0.0, look: [yaw, 0.0], steer: 0.0, effort: 0.0, lever: 0.75, parked: false, path: 0.0, spin: 0.0, rolling: 0.0, heading: yaw, back: 0.0, lit: false, hot: 0.0, gear: 1.0, wet: false, bump: 0.0, climb: 0.0, mouth: Mouthing::default(), grip: Grip::default() }
     }
 }
 

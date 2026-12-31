@@ -88,6 +88,7 @@ impl Ears {
         let shots = std::mem::take(&mut w.arms.unheard);
         let broke = std::mem::take(&mut w.solid.wreck.unheard);
         let beasts = std::mem::take(&mut w.heaps.unheard);
+        let fists = std::mem::take(&mut w.fists.unheard);
         self.ends(w);
         self.race(w);
         if quiet { self.stop(); return }
@@ -104,6 +105,12 @@ impl Ears {
         for (what, at) in beasts {
             let (slot, gain, rate, near) = match what { Heard::Bite => ("crash.soft", 0.35, 1.4, 6.0), Heard::Metal => ("crash.light", 0.6, 1.0, 8.0), Heard::Crop => ("step.grass", 0.25, 1.5, 4.0), Heard::Heap => ("step.dirt", 0.3, 0.75, 4.0) };
             self.sfx.play(slot, Play { rate, near, ..Play::at(at, gain) });
+        }
+        // the player's own fists: npclayer.ts
+        for (what, at) in fists {
+            use piedmont_engine::fists::Heard::{Hit, Swing};
+            let (slot, gain, rate) = match what { Swing(hard) => ("melee.swing", if hard { 0.5 } else { 0.32 }, if hard { 0.8 } else { 1.1 }), Hit(hard) => ("melee.hit", if hard { 0.9 } else { 0.6 }, if hard { 0.85 } else { 1.05 }) };
+            self.sfx.play(slot, Play { rate, vary: 0.08, near: 6.0, ..Play::at(at, gain) });
         }
         for (what, at) in shots {
             let far = (0..3).map(|i| (at[i] - eye[i]).powi(2)).sum::<f64>().sqrt();

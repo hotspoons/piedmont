@@ -347,6 +347,7 @@ pub fn figure(out: &mut Vec<Thing>, f: &Figure, s: &State, base: &M, time: f64, 
         if s.wet && !n.swim.is_empty() { p = round(&n.swim, time / 1.75, n.rest) }
         else if let (Some(a), false, false) = (n.air, s.grounded, flies || s.wet) { p = a }
         if let Some(q) = &n.steer { p.0 = times(p.0, blend([0.0, 0.0, 0.0, 1.0], q[usize::from(s.steer > 0.0)], (s.steer.abs() / 0.5).min(1.4))) }
+        if let (Some(b), false) = (s.blow, n.blow.is_empty()) { p = mix(p, mix(n.blow[b.a as usize], n.blow[b.b as usize], b.k), b.on) }
         if s.mouth.k > 0.0 && !n.bite.is_empty() { p = bitten(f, n, p, s, flies) }
         let hand = s.grip.what.filter(|_| n.arm == if s.grip.left { 2 } else { 4 });
         if s.grip.k > 0.0 && n.arm > 0 && (n.arm < 3) == s.grip.left { p.0 = blend(p.0, if hand.is_some() { [0.0, 0.0, 0.0, 1.0] } else { pointed(n.up.map_or(base, |u| &all[u].0), s.grip.way) }, s.grip.k) }
@@ -476,6 +477,15 @@ fn everything_reads_and_stands_on_its_feet() {
     // somebody who walks keeps a foot on the ground, all the way round
     (s.speed, s.effort) = (1.5, 0.35);
     for k in 0..40 { s.phase = f64::from(k) / 40.0; let (lo, hi) = stands(&m.figures["person"], &s); assert!(lo > -0.06 && lo < 0.09 && hi > 1.7 && hi < 1.85, "{k} {lo} {hi}") }
+    // whoever strikes has an arm or a leg out in front, and home again when it is over
+    (s.speed, s.effort, s.phase) = (0.0, 0.0, 0.0);
+    let ahead = |s: &State| { let mut out = vec![]; figure(&mut out, person, s, &matrix(([0.0, 0.0, 0.0, 1.0], [0.0; 3]), [1.0; 3]), 0.3, true, None); out.iter().flat_map(|t| { let (first, n, _) = shapes().parts[t.shape as usize]; (first..first + n).map(|i| { let p = shapes().corners[shapes().idx[i as usize] as usize].at; t.m[0][0] * p[0] + t.m[0][1] * p[1] + t.m[0][2] * p[2] + t.m[0][3] }) }).fold(-9f32, f32::max) };
+    let rest = ahead(&s);
+    for (back, out) in [(Blow::JabBack, Blow::Jab), (Blow::CrossBack, Blow::Cross), (Blow::KickBack, Blow::Kick), (Blow::SmashBack, Blow::Smash)] {
+        let mut at = |k: f64, on: f64| { s.blow = Some(piedmont_engine::modes::Blow { a: back, b: out, k, on }); ahead(&s) };
+        let (drawn, thrown, over) = (at(0.0, 1.0), at(1.0, 1.0), at(1.0, 0.0));
+        assert!(thrown > drawn + 0.15 && thrown > rest + 0.3 && (over - rest).abs() < 1e-3, "{out:?} {rest} {drawn} {thrown} {over}");
+    }
 }
 #[test]
 fn the_wheels_of_a_jet_go_up_behind_it() {

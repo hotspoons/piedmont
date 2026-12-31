@@ -118,7 +118,7 @@ fn every_blow_is_on_the_pad() {
     for (key, b, what) in [("KeyJ", "b2", "strike"), ("KeyK", "b3", "heavy"), ("KeyI", "b4", "guard"), ("KeyX", "b1", "dodge"), ("KeyT", "b11", "cast"), ("KeyY", "b5", "nextWeapon")] {
         for c in [key, b] {
             let mut g = into("walk-third").unwrap();
-            g.world.input.hands = true;
+            (g.world.input.told, g.world.input.hands) = (true, true);
             assert_eq!(comes_of(&mut g, &[c], 3).0, [what].into(), "{c}");
         }
     }
@@ -129,7 +129,7 @@ fn a_button_is_one_thing_at_a_time() {
     for (id, hands) in [("drive", false), ("drive", true), ("motorcycle", true), ("horse", false), ("horse", true)] {
         for (b, what) in [("b5", "fire"), ("b4", "gun"), ("b3", "enter")] {
             let mut g = into(id).unwrap();
-            g.world.input.hands = hands;
+            (g.world.input.told, g.world.input.hands) = (hands, hands);
             let (heard, _, how) = comes_of(&mut g, &[b], 3);
             assert!(heard == [what].into() && (b != "b3" || g.world.input.scheme == "foot" && g.world.mode() != id && g.world.left.len() == 1), "{id}, hands {hands}, {b}: {heard:?} {how}");
         }
@@ -139,7 +139,7 @@ fn a_button_is_one_thing_at_a_time() {
 fn beside(hands: bool) -> Game {
     let mut g = into("drive").unwrap();
     comes_of(&mut g, &["b3"], 3);
-    g.world.input.hands = hands;
+    (g.world.input.told, g.world.input.hands) = (hands, hands);
     assert!(g.world.input.scheme == "foot" && g.world.board.prompt.as_ref().is_some_and(|p| p.starts_with("Get in")), "{} {:?} {:?}", g.world.mode(), g.world.board.prompt, g.world.said);
     g
 }

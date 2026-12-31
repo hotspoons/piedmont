@@ -490,7 +490,7 @@ impl World {
         self.scheme();
         let want = self.input.intent();
         if let Some(r) = &mut self.rider { r.want = want }
-        if !self.paused { self.beast(dt) }
+        if !self.paused { self.beast(dt); self.fists(dt) }
         let near = self.reach();
         self.board.prompt = near.map(|n| n.1).or_else(|| self.lift().map(|l| if l.2 { "Lift: up to the roof" } else { "Lift: down to the lobby" }.into()));
         self.input.door = self.board.prompt.is_some();

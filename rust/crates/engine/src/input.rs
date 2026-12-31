@@ -23,6 +23,8 @@ pub struct Input {
     pub afoot: bool,
     /// there is somebody to hit; there is something to get into, or a lift, and they are told so. The pad's Y goes by these
     pub hands: bool, pub door: bool,
+    /// a game says that it is its own people there is a fight with, and its own fists they are hit with (`fists.rs`)
+    pub told: bool,
     /// an animal: what it bites with means nothing else then, and neither does what it leaves a heap with
     pub beast: bool,
     /// running goes on until the stick has rested (a click of it switches it)
@@ -109,7 +111,7 @@ fn table(t: Table) -> BTreeMap<String, Vec<String>> { t.iter().map(|(a, c)| (a.t
 impl Default for Input {
     fn default() -> Self {
         Input {
-            down: HashSet::new(), edges: HashSet::new(), now: HashSet::new(), pad: Pad::default(), was: Pad::default(), keys: table(KEYS), pads: table(PADS), drag: [0.0; 2], invert: [false; 2], scheme: "car".into(), afoot: false, hands: false, door: false, beast: false,
+            down: HashSet::new(), edges: HashSet::new(), now: HashSet::new(), pad: Pad::default(), was: Pad::default(), keys: table(KEYS), pads: table(PADS), drag: [0.0; 2], invert: [false; 2], scheme: "car".into(), afoot: false, hands: false, told: false, door: false, beast: false,
             running: false, rested: 0.0, held: None, claimed: None, answer: None, game: [false; 6], again: None, menu: false, spent: HashSet::new(), map: false, patience: 0.5, bound: 0,
         }
     }

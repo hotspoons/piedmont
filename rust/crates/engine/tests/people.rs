@@ -129,3 +129,48 @@ fn a_drive_does_not_stop_for_the_ground() {
     println!("a picture's game: {:.2} ms in the middle, {:.2} p99, {:.2} at most", all[all.len() / 2], all[all.len() * 99 / 100], all[all.len() - 1]);
     for r in g.registry.table() { println!("{:>14} {:.3} {:.2}", r.name, r.seconds * 1000.0 / r.calls.max(1) as f64, r.longest * 1000.0) }
 }
+
+/// Somebody 1.3 m in front of whoever stands there, and what they press, once each `every` pictures
+fn beside(id: &str, press: impl Fn(&mut Game, bool), every: usize, pictures: usize, mut each: impl FnMut(&Game)) -> Game {
+    let mut g = road(id, false);
+    g.world.people.stand([1.3, 0.0], 1.0);
+    for i in 0..pictures { press(&mut g, i % every == every / 2); g.frame(1.0 / 60.0); each(&g) }
+    g
+}
+fn key(code: &'static str) -> impl Fn(&mut Game, bool) { move |g, on| if on { g.world.input.press(code) } else { g.world.input.release(code) } }
+#[test]
+fn whoever_is_on_foot_can_hit_a_passer_by_with_a_key_and_with_a_pad() {
+    let x = |g: &mut Game, on: bool| { g.world.input.pad.connected = true; g.world.input.pad.buttons[2] = f64::from(u8::from(on)) };
+    // one light blow: they reel, are pushed off and mind it, and run
+    for by in [&key("KeyJ") as &dyn Fn(&mut Game, bool), &x] {
+        let (mut acts, mut posed) = (vec![], false);
+        let g = beside("walk-third", by, 100, 99, |g| { let a = g.world.people.all[0].body.act; if acts.last() != Some(&a) { acts.push(a) } posed |= g.world.rider.as_ref().unwrap().state.blow.is_some() });
+        let p = &g.world.people.all[0];
+        assert!(acts == [Act::Ready, Act::Stagger, Act::Ready] && posed && p.body.health == 44.0 && p.at[0] > 1.5, "{acts:?} {:?} {}", p.at, p.body.health);
+        assert!(g.world.fists.unheard.len() == 2 && g.world.rider.as_ref().unwrap().state.blow.is_none(), "{:?}", g.world.fists.unheard);
+    }
+    // a heavy one fells them
+    let mut fell = false;
+    let g = beside("walk-third", key("KeyK"), 100, 99, |g| fell |= g.world.people.all[0].body.act == Act::Down);
+    assert!(fell && g.world.people.all[0].body.health < 24.0);
+}
+#[test]
+fn a_blow_needs_somebody_there_and_hands_to_hit_with() {
+    // nobody near: the button is not a blow
+    let mut g = road("walk-third", true);
+    for i in 0..90 { key("KeyJ")(&mut g, i == 30); g.frame(1.0 / 60.0); }
+    assert!(!g.world.input.hands && g.world.fists.unheard.is_empty() && g.world.people.all[0].body.health == 60.0);
+    // behind the back it goes into the air
+    let mut g = road("walk-third", false);
+    g.world.people.stand([-2.2, 0.0], 1.0);
+    for i in 0..60 { key("KeyJ")(&mut g, i == 30); g.frame(1.0 / 60.0); }
+    assert!(g.world.input.hands && g.world.fists.unheard.len() == 1 && g.world.people.all[0].body.health == 60.0, "{:?}", g.world.fists.unheard);
+    // a game that has its own people has its own fists; and in a car nobody has any
+    let mut g = road("walk-third", false);
+    g.world.people.stand([1.3, 0.0], 1.0);
+    g.world.input.told = true;
+    for i in 0..60 { key("KeyJ")(&mut g, i == 30); g.frame(1.0 / 60.0); }
+    assert!(g.world.input.hands && g.world.fists.unheard.is_empty());
+    let g = beside("drive", key("KeyJ"), 60, 60, |_| ());
+    assert!(!g.world.input.hands && g.world.fists.unheard.is_empty());
+}

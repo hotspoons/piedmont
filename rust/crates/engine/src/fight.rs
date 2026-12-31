@@ -16,11 +16,12 @@ const TOPPLE: f64 = 300.0;
 /// `RULES` in fight.ts, s and m/s
 const DOWN: f64 = 1.3;
 const UP: f64 = 0.6;
+const STAGGER: f64 = 0.28;
 const JUMP: (f64, f64) = (0.42, 7.0);
 
 /// what somebody is in the middle of; `Out`: they stay down
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Act { #[default] Ready, Dodge, Down, Up, Out }
+pub enum Act { #[default] Ready, Dodge, /** off their stride: a blow that did not fell them */ Stagger, Down, Up, Out }
 #[derive(Clone, Debug)]
 pub struct Body {
     pub act: Act, /** s into it */ pub t: f64, pub health: f64, balance: f64,
@@ -53,6 +54,7 @@ impl Body {
         self.vel = self.vel.map(|v| v * (-drag * dt).exp());
         match self.act {
             Act::Dodge if self.t >= JUMP.0 => self.become_(Act::Ready),
+            Act::Stagger if self.t >= STAGGER => self.become_(Act::Ready),
             Act::Down if self.t >= DOWN && self.up <= 0.0 => self.become_(Act::Up),
             Act::Up if self.t >= UP => { self.balance = STEADY; self.become_(Act::Ready); return true }
             _ => {}
@@ -85,6 +87,8 @@ impl Body {
             _ => {}
         }
     }
+    /// a hand hit them: whoever is still up is off their stride
+    pub fn reel(&mut self) { if matches!(self.act, Act::Ready | Act::Stagger | Act::Dodge) { self.become_(Act::Stagger) } }
     /// how far over they are, radians: 0 on their feet, a quarter turn flat on the back or the face (`fightPose` in poses.ts)
     pub fn over(&self) -> f64 {
         let k = match self.act { Act::Down | Act::Out => (self.t / 0.42).min(1.0).powf(1.6), Act::Up => 1.0 - smooth(self.t / UP * 1.7), _ => 0.0 };
@@ -94,6 +98,7 @@ impl Body {
     pub fn pose(&self) -> Option<(Pose, Pose, f64)> {
         Some(match self.act {
             Act::Ready => return None,
+            Act::Stagger => (Pose::Stance, Pose::Reel, (self.t / 0.05).min(1.0) * (1.0 - smooth((self.t / STAGGER - 0.25) / 0.75))),
             Act::Down | Act::Out => (Pose::Reel, Pose::Lie, smooth(self.t / 0.35)),
             Act::Up => { let k = self.t / UP; if k < 0.5 { (Pose::Lie, Pose::Kneel, smooth(k * 2.0)) } else { (Pose::Kneel, Pose::Stance, smooth(k * 2.0 - 1.0)) } }
             Act::Dodge => (Pose::Stance, Pose::Duck, smooth(((self.t / JUMP.0).min(1.0) * std::f64::consts::PI).sin() * 1.3)),
@@ -139,7 +144,7 @@ impl Body {
 }
 /// how the joints are bent (poses.ts); the order `tools/figures.mjs` writes them down in
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Pose { Stance, Reel, Lie, Kneel, Duck }
+pub enum Pose { Stance, Reel, Lie, Kneel, Duck, /** a blow drawn back, and thrown */ JabBack, Jab, CrossBack, Cross, KickBack, Kick, SmashBack, Smash }
 fn smooth(t: f64) -> f64 { let k = t.clamp(0.0, 1.0); k * k * (3.0 - 2.0 * k) }
 
 #[cfg(test)]

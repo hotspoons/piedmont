@@ -95,8 +95,10 @@ for (const name of ['person', ...Object.keys(FIGURES).filter((k) => k !== 'perso
   const [left, right] = [lean(-0.5), lean(0.5)]
   const up = one(state({ speed: slow, grounded: air, vel: { x: slow, y: 0, z: 0 }, effort: 0.3 }))[0]
   const wet = (() => { const s = state({ wet: true, speed: 0.6, effort: 0.5 }), frames = []; settle(s); const per = 2 * Math.PI / (name === 'person' ? 3.6 : 5); for (let k = 0; k < FRAMES; k++) { f.pose(s, 1e-9, (k / FRAMES) * per); frames.push(frame()) } return frames })()
-  // what a blow does to somebody (npc/poses.ts), in the order of `Pose` in engine/src/fight.rs: on their guard, reeling, flat on the ground, on a knee, ducking
-  const blows = name !== 'person' ? [] : [['ready', 0, 1], ['down', 0, RULES.down], ['down', 1, RULES.down], ['up', RULES.up / 2, RULES.up], ['dodge', RULES.dodge.time / 2, RULES.dodge.time]].map(([act, at, lasts]) => { f.person.set(fightPose({ ...fighter(), act, t: at, lasts }, RULES, true).pose); return frame() })
+  // what a blow does to somebody (npc/poses.ts), in the order of `Pose` in engine/src/fight.rs: on their guard, reeling, flat on the ground, on a knee, ducking, and the blows themselves
+  const blows = name !== 'person' ? [] : [['ready', 0, 1], ['down', 0, RULES.down], ['down', 1, RULES.down], ['up', RULES.up / 2, RULES.up], ['dodge', RULES.dodge.time / 2, RULES.dodge.time],
+    // drawn back and thrown: a jab, a cross and a kick, and the heavy one
+    ...[['light', 0], ['light', 1], ['light', 2], ['heavy', 0]].flatMap(([act, chain]) => [0.62, 1].map((w) => [act, RULES[act].wind * w, 1, chain]))].map(([act, at, lasts, chain = 0]) => { f.person.set(fightPose({ ...fighter(), act, t: at, lasts, chain }, RULES, true).pose); return frame() })
   const far = (a, b) => a.some((v, i) => Math.abs(v - b[i]) > 2e-3)
   // an animal with its mouth at so many heights over the ground, up to `reach`; which of its parts do that on top of how they go; and their shares of a turn to a side and of a mouthful
   const reach = { horse: 2.4, deer: 1.6, fox: 1, bird: 0.45 }[name], HEADS = 13
