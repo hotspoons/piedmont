@@ -8,7 +8,7 @@ pub(crate) mod view;
 use view::{sized, Pane, View};
 
 #[derive(Clone)]
-struct Up { feet: Arc<Vec<Foot>>, /** which corners each building is */ stood: Arc<Vec<([u64; 2], [u32; 2])>>, lamps: Arc<Vec<Lamp>>, props: Arc<Vec<Thing>>, /** wires, and how many pieces of them */ wires: Option<(wgpu::Buffer, u32)>, weight: u64, photo_weight: u64, round: ([f32; 3], f32), ground: wgpu::Buffer, idx: wgpu::Buffer, grid: u64, count: u32, photo: wgpu::TextureView, own: wgpu::BindGroup, houses: Option<(wgpu::Buffer, wgpu::Buffer, u32, u32)>, deep: u32, ways: Option<(wgpu::Buffer, wgpu::Buffer, u32)>, water: Option<(wgpu::Buffer, wgpu::Buffer, u32)>, /** the trees here too: only near by is each looked at */ trees: Option<(Arc<Vec<Tree>>, (wgpu::Buffer, u32))>, /** the low plants, and a ball round each `HEAP` of them */ low: Option<(Arc<Vec<Tree>>, Arc<Vec<([f32; 3], f32)>>, (wgpu::Buffer, u32))>, /** what may lie about, and a ball round each `HEAP` of it */ litter: Arc<(Vec<Thing>, Vec<([f32; 3], f32)>)> }
+struct Up { feet: Arc<Vec<Foot>>, /** the feet of what was taken off since the piece was made */ lost: HashSet<[i32; 2]>, /** which corners each building is */ stood: Arc<Vec<([u64; 2], [u32; 2])>>, lamps: Arc<Vec<Lamp>>, props: Arc<Vec<Thing>>, /** wires, and how many pieces of them */ wires: Option<(wgpu::Buffer, u32)>, weight: u64, photo_weight: u64, round: ([f32; 3], f32), ground: wgpu::Buffer, idx: wgpu::Buffer, grid: u64, count: u32, photo: wgpu::TextureView, own: wgpu::BindGroup, houses: Option<(wgpu::Buffer, wgpu::Buffer, u32, u32)>, deep: u32, ways: Option<(wgpu::Buffer, wgpu::Buffer, u32)>, water: Option<(wgpu::Buffer, wgpu::Buffer, u32)>, /** the trees here too: only near by is each looked at */ trees: Option<(Arc<Vec<Tree>>, (wgpu::Buffer, u32))>, /** the low plants, and a ball round each `HEAP` of them */ low: Option<(Arc<Vec<Tree>>, Arc<Vec<([f32; 3], f32)>>, (wgpu::Buffer, u32))>, /** what may lie about, and a ball round each `HEAP` of it */ litter: Arc<(Vec<Thing>, Vec<([f32; 3], f32)>)> }
 /// low plants that are looked at together, and how far off the last of them is drawn, m
 const HEAP: usize = 64;
 /// m: from how far off a cup in the gutter is drawn, and how near it has a shadow of its own
@@ -214,7 +214,7 @@ impl Scene {
         let round = ([0, 1, 2].map(|i| (lo[i] + hi[i]) / 2.0), (0..3).map(|i| (hi[i] - lo[i]).powi(2)).sum::<f32>().sqrt() / 2.0);
         let size = |b: &[u8]| b.len() as u64;
         self.pieces.insert(key, Up {
-            feet: Arc::new(p.feet.clone()), stood: Arc::new(p.stood.clone()), lamps: Arc::new(p.lamps.clone()), props: Arc::new(p.props.clone()),
+            feet: Arc::new(p.feet.clone()), lost: HashSet::new(), stood: Arc::new(p.stood.clone()), lamps: Arc::new(p.lamps.clone()), props: Arc::new(p.props.clone()),
             photo_weight, weight: photo_weight + p.cover.as_deref().map_or(4, weight) + size(bytes(&p.ground)) + if same.is_some() { 0 } else { size(bytes(&p.idx)) } + size(bytes(&p.ways)) + size(bytes(&p.way_idx)) + size(bytes(&p.water)) + size(bytes(&p.water_idx)) + size(bytes(&p.houses)) + size(bytes(&p.house_idx)) + size(bytes(&p.trees)) + size(bytes(&p.low)) + std::mem::size_of_val(&p.litter[..]) as u64,
             wires: (!p.wires.is_empty()).then(|| (buffer(bytes(&p.wires), v), p.wires.len() as u32)),
             deep: p.deep, round, ground: buffer(bytes(&p.ground), v), idx: same.unwrap_or_else(|| buffer(bytes(&p.idx), wgpu::BufferUsages::INDEX)), grid: p.grid, count: p.idx.len() as u32, photo, own,
@@ -247,6 +247,16 @@ impl Scene {
     }
     /// which are to be made anew, each once
     pub fn stale(&mut self) -> std::collections::BTreeSet<(u32, u32)> { std::mem::take(&mut self.stale) }
+    /// Is the tree or the thing drawn that is known by that foot, on each piece here that has it? None: no piece has.
+    pub fn stands(&self, at: [i32; 2]) -> Option<bool> {
+        self.pieces.values().flat_map(|u| u.feet.iter().filter(|f| f.at == at).filter_map(move |f| match f.part {
+            Part::Tree(i) => Some(u.trees.as_ref().is_some_and(|t| t.0[i as usize].tall > 0.0)),
+            Part::Props(a, b) => Some(u.props[a as usize..b as usize].iter().all(|t| t.m != [[0.0; 4]; 3])),
+            // (the corners of a pole are only on the card)
+            Part::Walls(..) | Part::Wires(..) => Some(!u.lost.contains(&at)),
+            Part::Lamp(_) => None,
+        })).reduce(|a, b| a && b)
+    }
     /// how many trees and other things are drawn that stand somewhere
     pub fn standing(&self) -> [usize; 2] { self.pieces.values().fold([0; 2], |n, u| [n[0] + u.trees.as_ref().map_or(0, |t| t.0.iter().filter(|t| t.tall > 0.0).count()), n[1] + u.props.iter().filter(|p| p.m != [[0.0; 4]; 3]).count()]) }
     /// another game: nothing is broken in it
@@ -574,6 +584,7 @@ fn named(d: &wgpu::Device, layout: &wgpu::BindGroupLayout, letters: &wgpu::Textu
 }
 impl Up {
     fn lose(&mut self, g: &Gpu, at: [i32; 2]) -> (Vec<Thing>, Option<Tree>) {
+        self.lost.insert(at);
         let (mut out, mut tree) = (vec![], None);
         for f in self.feet.clone().iter().filter(|f| f.at == at) {
             match f.part {

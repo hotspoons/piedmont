@@ -128,7 +128,7 @@ impl World {
         let first = self.answer(&q);
         match &first {
             Some(Answer::Yes(l)) => return self.begin(l),
-            Some(Answer::No(Reason::NoLevel)) => { self.close_level(); return Begun::Unknown }
+            Some(Answer::No(Reason::NoLevel)) => { self.close_level(); /* (a program of that name may begin now) */ if !id.is_empty() { self.mend(None); } return Begun::Unknown }
             Some(Answer::No(r)) => { self.said.push(r.text().into()); let p = self.places(); p.gone = p.before.is_none(); return Begun::No }
             _ => {}
         }
@@ -176,6 +176,8 @@ impl World {
         // (a level by rule is for whatever map it was made on, and says none)
         if let Some(world) = text(&level["world"]).filter(|w| *w != here) { return Done { skipped: vec![("world".into(), format!("this level is for \"{world}\" and \"{here}\" is loaded"))], ..Done::default() } }
         self.close_level();
+        // (a level begins in a whole world, whatever was broken before it)
+        self.mend(None);
         let (date, weather, looks) = (self.date, self.weather.choice, self.looks_now());
         let p = self.places();
         p.before = Some(Before { points: p.points.clone(), own: p.own.clone(), floor: p.floor, date: Some(date), last: date, weather, rains: weather, looks });

@@ -93,7 +93,7 @@ pub struct Pick { pub name: String, pub of: Vec<String>, pub now: usize, pub say
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ask { Map(String), /** a game by the name of its file, from its beginning; empty: none */ Game(String), /** the whole screen, or a window */ Full(bool), Season, Volumes, /** another of `Menu::picks` was chosen */ Pick(usize), Quit }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Row { On, Race, Again, Map, Game, Vehicle, Stunts, Open(Part), Weather, Puddles, Hour, Clock, Season, Day, Month, Year, Mute, Volume, Engine, Effects, Family(usize), Menus, Rumble, Pick(usize), Detail, Rate, Reflects, Upkeep, Layer(usize), Full, Metric, Hide, Shown(usize), Tuning, /** the mouse's, and the pad's: they stand on the page of keys */ Invert(bool), Keys, Quit, /** one of the maps, the games, the vehicles, each on a page of its own */ AMap(usize), AGame(usize), AVehicle(usize), /** a title over some of them */ Over(Group), /** to the page this one was opened from */ Up }
+enum Row { On, Race, Again, Map, Game, Vehicle, Stunts, Mend, Open(Part), Weather, Puddles, Hour, Clock, Season, Day, Month, Year, Mute, Volume, Engine, Effects, Family(usize), Menus, Rumble, Pick(usize), Detail, Rate, Reflects, Upkeep, Layer(usize), Full, Metric, Hide, Shown(usize), Tuning, /** the mouse's, and the pad's: they stand on the page of keys */ Invert(bool), Keys, Quit, /** one of the maps, the games, the vehicles, each on a page of its own */ AMap(usize), AGame(usize), AVehicle(usize), /** a title over some of them */ Over(Group), /** to the page this one was opened from */ Up }
 /// a page of rows, and what stands over it
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Part { #[default] Main, Maps, Games, Vehicles, Sky, Picture, Sound, Screen }
@@ -149,7 +149,7 @@ impl Menu {
     fn of(&self, part: Part) -> Vec<Row> {
         use Row::*;
         let v: Vec<Row> = match part {
-            Part::Main => vec![On, Race, Again, Map, Game, Vehicle, Stunts, Open(Part::Sky), Open(Part::Picture), Open(Part::Sound), Keys, Open(Part::Screen), Tuning, Quit],
+            Part::Main => vec![On, Race, Again, Map, Game, Vehicle, Stunts, Mend, Open(Part::Sky), Open(Part::Picture), Open(Part::Sound), Keys, Open(Part::Screen), Tuning, Quit],
             Part::Maps => (0..self.maps.len()).map(AMap).chain([Up]).collect(),
             Part::Games => (0..self.games.len()).map(AGame).chain([Up]).collect(),
             Part::Vehicles => (0..self.vehicles.len()).flat_map(|i| { let g = self.vehicles[i].2; [(i == 0 || self.vehicles[i - 1].2 != g).then_some(Over(g)), Some(AVehicle(i))] }).flatten().chain([Up]).collect(),
@@ -354,6 +354,7 @@ impl Menu {
                 Row::Open(p) => self.go(p),
                 Row::Up => self.go(Part::Main),
                 Row::Again => { if let Some(e) = w.level_lacks(&self.playing) { self.why = e.into(); return } self.show(w, false); self.asks.push(Ask::Game(self.playing.clone())) }
+                Row::Mend => { self.show(w, false); w.mend(None); }
                 Row::Race => { self.show(w, false); if let Some(r) = w.races_mut() { r.abandon() } }
                 Row::Map | Row::Game | Row::Vehicle => if let Some(p) = behind(row) { self.go(p) },
                 Row::AGame(i) => { let id = self.games[i].id.clone(); if let Some(e) = w.level_lacks(&id) { self.why = e.into(); return } self.game = i; self.show(w, false); if !(id.is_empty() && self.playing.is_empty()) { self.asks.push(Ask::Game(id)) } }
@@ -417,7 +418,7 @@ impl Menu {
             Row::Engine => { self.now.engine = part(self.now.engine); self.asks.push(Ask::Volumes) }
             Row::Effects => { self.now.effects = part(self.now.effects); self.asks.push(Ask::Volumes) }
             Row::Pick(i) => { let p = &mut self.picks[i]; p.now = on(p.now, p.of.len().max(1)); self.asks.push(Ask::Pick(i)); return }
-            Row::On | Row::Race | Row::Again | Row::Open(_) | Row::Up | Row::Tuning | Row::Keys | Row::Quit | Row::AMap(_) | Row::AGame(_) | Row::Over(_) => return,
+            Row::On | Row::Race | Row::Again | Row::Mend | Row::Open(_) | Row::Up | Row::Tuning | Row::Keys | Row::Quit | Row::AMap(_) | Row::AGame(_) | Row::Over(_) => return,
         }
         self.changed = true;
     }
@@ -443,6 +444,7 @@ impl Menu {
             Row::Game => Item { value: self.games[self.game].title.clone(), ..i("games", "Games", Kind::Open, "") },
             Row::Vehicle => Item { value: self.vehicles[self.vehicle].1.clone(), ..i("playing", "Vehicles", Kind::Open, "") },
             Row::Stunts => Item { value: if n.stunts { "On" } else { "Off" }.into(), ..i("levels", "Stunts", Kind::Act, "Loops, ramps and bumps on wide, quiet roads and in large parking lots.") },
+            Row::Mend => i("repair", "Repair the world", Kind::Act, "Trees, poles and railings stand again, and parked cars are whole and in their places."),
             Row::Open(p) => Item { gap: p == Part::Sky, value: if p == Part::Sound && n.mute { "Muted".into() } else { String::new() }, ..i(match p { Part::Sky => "sky", Part::Picture => "graphics", Part::Sound if n.mute => "muted", Part::Sound => "sound", _ => "screen" }, p.title(), Kind::Open, "") },
             Row::Keys => i("controls", "Controls", Kind::Open, ""),
             Row::Tuning => Item { gap: true, value: "F6".into(), ..i("tuning", "Tuning panel", Kind::Act, "") },
@@ -680,6 +682,18 @@ mod tests {
         m.asks.clear();
         press(&mut m, &mut w, 9); to(&mut m, &mut w, Row::Full); press(&mut m, &mut w, 15);
         assert!(m.asks == [Ask::Full(true)] && m.now.full == Some(true) && m.changed);
+    }
+    #[test]
+    fn the_world_is_repaired() {
+        let (mut w, mut m) = (world(), Menu::new(Settings::default(), true));
+        w.solid.gone.insert([3, 4]);
+        press(&mut m, &mut w, 9); to(&mut m, &mut w, Row::Mend);
+        assert_eq!(hand(&m, &w).name, "Repair the world");
+        // (sideways it is no choice)
+        press(&mut m, &mut w, 15);
+        assert!(m.open && w.solid.gone.len() == 1);
+        press(&mut m, &mut w, 0);
+        assert!(!m.open && !w.paused && w.solid.gone.is_empty() && m.asks.is_empty() && !m.changed);
     }
     #[test]
     fn a_level_that_cannot_be_here_says_so_before_it_is_chosen() {

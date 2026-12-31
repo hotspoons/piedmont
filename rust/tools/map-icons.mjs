@@ -81,7 +81,7 @@ const STUNTS = {
 }
 for (const [kind, to] of [['p-', 'map'], ['g-', 'style']]) {
   // (a way to get about, a spell and a weapon keep their whole names)
-  const made = kind === 'p-' ? [...icons(kind).map(([name, d]) => [name.slice(2), rings(d)]), ...Object.entries(STUNTS)] : [...icons(kind).map(([name, d]) => [name.slice(2), rings(d)]), ...['m-', 's-', 'w-'].flatMap(icons).map(([name, d]) => [name, rings(d)])]
+  const made = kind === 'p-' ? [...icons(kind).map(([name, d]) => [name.slice(2), rings(d)]), ...Object.entries(STUNTS)] : [...icons(kind).map(([name, d]) => [name.slice(2), rings(d)]), /* the wrench is the map's too */ ...icons('p-').filter(([name]) => name === 'p-repair').map(([name, d]) => [name.slice(2), rings(d)]), ...['m-', 's-', 'w-'].flatMap(icons).map(([name, d]) => [name, rings(d)])]
   const lines = made.map(([name, all]) => `${name} ${all.map((r) => r.map((p) => p.map((v) => Math.round(v * 2) / 2).join(',')).filter((p, i, a) => p !== a[i - 1]).join(' ')).join(';')}`)
   if (lines.some((l) => /NaN/.test(l))) throw new Error('an outline has a place that is no number')
   writeFileSync(at(`../crates/view/src/${to}/icons.txt`), `${lines.join('\n')}\n`)
