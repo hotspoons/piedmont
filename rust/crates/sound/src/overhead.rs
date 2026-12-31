@@ -10,6 +10,8 @@ const SOUND: f64 = 343.0;
 pub const OVER: [(&str, f64); 3] = [("plane.over.loop", 420.0), ("prop.over.loop", 130.0), ("heli.over.loop", 190.0)];
 /// so many times that far off it is not heard any more
 const FAR: f64 = 14.0;
+/// times as loud as the web game has them: there an airliner 900 m up is 5 dB under an ordinary street by day
+const LOUD: f64 = 2.0;
 fn over(k: &Kind) -> Option<usize> { if k.rotor.is_some() { Some(2) } else if k.jet() { Some(0) } else if k.sort == Sort::Glider { None } else { Some(1) } }
 fn apart(a: At, b: At) -> f64 { (a[0] - b[0]).long(a[1] - b[1]).long(a[2] - b[2]) }
 
@@ -58,7 +60,7 @@ impl Overhead {
             v.level += (want - v.level) * (1.0 - (-dt / 0.5).exp());
             if v.level < 1e-3 && want == 0.0 { v.level = 0.0 }
             if v.level == 0.0 && v.loop_.is_none() { continue }
-            let h = *v.loop_.get_or_insert_with(|| s.round(OVER[k].0, None, Loops { near: OVER[k].1, linger: 6.0, ease: 0.1, ..Loops::default() }));
+            let h = *v.loop_.get_or_insert_with(|| s.round(OVER[k].0, None, Loops { near: OVER[k].1, linger: 6.0, ease: 0.1, over: LOUD, ..Loops::default() }));
             s.set(h, v.level, Some(v.at), v.rate, None)
         }
     }

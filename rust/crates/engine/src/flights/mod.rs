@@ -29,7 +29,7 @@ impl Choice {
 /// One as it is to be drawn: the ground between its main wheels, how fast, its nose and what is up for it. `above`: over the nearest field;
 /// `gear` and `flaps`: 0 in to 1 out; `show`: it comes and goes softly; `ailerons`: radians the right one is down and the left one up, `elevator`: down; `harm`: 0, or how badly it was hit, to 1; `age`: s since it was worked out, below zero never
 #[derive(Clone, Debug)]
-pub struct Shown { pub id: String, pub kind: Arc<Kind>, pub at: V, pub vel: V, pub nose: V, pub back: V, pub speed: f64, pub climb: f64, pub above: f64, pub ground: bool, pub bank: f64, pub pitch: f64, pub gear: f64, pub flaps: f64, pub show: f64, pub ailerons: f64, pub elevator: f64, pub harm: f64, age: f64 }
+pub struct Shown { pub id: String, pub kind: Arc<Kind>, pub at: V, pub vel: V, pub nose: V, pub back: V, pub speed: f64, pub climb: f64, pub above: f64, pub ground: bool, pub bank: f64, pub pitch: f64, pub gear: f64, pub flaps: f64, pub show: f64, pub ailerons: f64, pub elevator: f64, pub harm: f64, pub age: f64 }
 /// one that was shot down: it follows no track any more
 #[derive(Clone, Debug)]
 pub struct Falls { pub craft: Shown, pub spin: f64, pub age: f64 }
