@@ -90,7 +90,7 @@ fn shore(p: vec3f, n: vec3f, px: f32, told: f32, floor_: vec3f) -> vec3f {
     c = mix(c, mix(vec3f(0.088, 0.064, 0.042), vec3f(0.17, 0.13, 0.088), noise(w * 2.3 + 8.0) * 0.6 + 0.4 * fine) * (0.8 + 0.4 * fine), s.earth * near * 0.92);
   }
   // a field between its rows: clods, what the last harvest left, and it is paler where it has dried
-  let till = tilled(cover_) * near;
+  let bare = c; let till = tilled(cover_) * near;
   if (till > 0.0) {
     let sharp = 1.0 - smoothstep(0.015, 0.06, px);
     let clod = mix(0.5, noise(w * 9.0) * 0.55 + noise(w * 23.0) * 0.45, sharp);
@@ -98,6 +98,9 @@ fn shore(p: vec3f, n: vec3f, px: f32, told: f32, floor_: vec3f) -> vec3f {
     soil = mix(soil, litter * vec3f(1.9, 1.75, 1.3), 0.45 * smoothstep(0.52, 0.72, noise(w * 1.9 + 4.0) * 0.6 + noise(w * 7.0) * 0.4) * sharp);
     c = mix(c, soil, till);
   }
+  // From further off the rows run together, and none of the plants are drawn in the end: then it is the crop that is seen, and no earth
+  let grown = tilled(cover_) * s.known; let crop = sown(cover_);
+  if (grown * crop.w > 0.0) { c = mix(c, mix(crop.rgb * (0.86 + 0.28 * noise(w * 0.045)) * (0.7 + 0.3 * clamp(lum / 0.12, 0.5, 1.7)), bare, 0.3), grown * crop.w * smoothstep(18.0, 80.0, far)); }
   var floor_ = vec3f(0.05, 0.04, 0.03); if (s.litter * s.known > 0.004 || bank.mud > 0.0 || v.bed > 0.004) { floor_ = wood_floor(w, dx, dy, wide, patch_, px); }
   c = mix(c, floor_, min(1.0, s.litter) * s.known);
   if (v.bed > 0.004) {

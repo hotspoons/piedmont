@@ -172,6 +172,8 @@ pub struct Light {
     pub sun_dir: [f32; 4], pub disc: [f32; 4], pub moon: [f32; 4],
     pub haze: [f32; 4], pub film: [f32; 4], pub grade: [f32; 4], pub tone: [f32; 4], pub tint: [f32; 4],
     pub blade: [f32; 4], pub tip: [f32; 4], pub sward: [f32; 4], pub rule: [f32; 4],
+    /// corn, and soy, as a field of it looks from further off than its rows can be told apart; the last of each: how much of the ground it hides, none where it is cut
+    pub crops: [[f32; 4]; 2],
     /// the beds of streams as the region has them: `Regions::table` of the engine
     pub beds: [[[f32; 4]; 3]; 32],
 }

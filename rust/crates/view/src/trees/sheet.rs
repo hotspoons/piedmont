@@ -294,15 +294,15 @@ async fn corn(p: &mut Painter, s: &Twig, rnd: &mut Rng) {
         let (a, curl) = (sd * (0.42 + 0.25 * rnd.next()), sd * (1.5 + 0.9 * rnd.next()));
         let pts = shoot(at[0], at[1], a, len, curl, rnd, 9);
         // the lowest are dead first
-        let (own, shade) = (if f < 0.24 { 0.8 + 0.2 * rnd.next() } else { 0.1 + 0.45 * rnd.next() }, 0.55 + 0.35 * rnd.next());
+        let (own, shade) = (if f < 0.24 { 0.8 + 0.2 * rnd.next() } else { 0.12 + 0.36 * rnd.next() }, 0.58 + 0.2 * rnd.next());
         let w = (0.036 * h).min(0.085);
         p.line(&pts, w, w * 0.1, shade, own, true, 0.6);
-        p.line(&pts, 0.008, 0.003, (shade * 1.25).min(1.0), own, true, 0.3);
+        p.line(&pts, 0.008, 0.003, (shade * 1.12).min(1.0), own, true, 0.3);
     }
     if h < 1.7 { return }
     // two ears, and the tassel
     for i in 0..2 { let at = stalk[4 + i]; let a = if i == 0 { 0.3 } else { -0.3 }; p.line(&[at, [at[0] + a * 0.22, at[1] + 0.21]], 0.055, 0.03, 0.7, 0.55, true, 0.1); p.line(&[[at[0] + a * 0.22, at[1] + 0.21], [at[0] + a * 0.32, at[1] + 0.27]], 0.02, 0.008, 0.4, 1.0, true, 0.1) }
-    for i in 0..9 { let a = (i as f64 - 4.0) * 0.13 + (rnd.next() - 0.5) * 0.1; let pts = shoot(stalk[10][0], stalk[10][1] - 0.04, a, h * (0.1 + 0.03 * rnd.next()), a * 0.8, rnd, 4); p.line(&pts, 0.012, 0.006, 0.75, 1.0, true, 0.2) }
+    for i in 0..7 { let a = (i as f64 - 3.0) * 0.1 + (rnd.next() - 0.5) * 0.08; let pts = shoot(stalk[10][0], stalk[10][1] - 0.04, a, h * (0.075 + 0.035 * rnd.next()), a * 0.8, rnd, 4); p.line(&pts, 0.008, 0.004, 0.62, 0.78, true, 0.2) }
 }
 
 /// Long blades from one root, the outer ones over in an arch, some of them dead, and a few that went to seed.

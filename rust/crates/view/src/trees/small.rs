@@ -46,7 +46,7 @@ const LOWS: [Species; 10] = [
         form: Form { crown: 0.22, cards: 12.0, hang: 1.0, ..TUFT }, twig: Twig { shape: 2, card: 0.3, leaf: 0.2, count: 6.0, spread: 34.0, ..TWIG },
         ramp: [0x40602a, 0x527434, 0x6b8c40, 0x93a052], autumn: Some([0x6a7436, 0x8c8238, 0x8f6636, 0x6e4c32]), spring: None, flower: None, wood: WOOD },
     Species { id: "corn", evergreen: true, bark: Bark::Smooth, forest: false, form: Form { height: 2.4, crown: 2.4, ..SHRUB }, twig: Twig { kind: TwigKind::Corn, card: 2.6, leaf: 2.4, count: 12.0, ..TWIG },
-        ramp: [0x3a5a24, 0x4d702c, 0x6d8c3c, 0xb09a5a], autumn: None, spring: None, flower: None, wood: WOOD },
+        ramp: [0x3a5a24, 0x4a6b2b, 0x608039, 0x8f8c4c], autumn: None, spring: None, flower: None, wood: WOOD },
     Species { id: "soy", evergreen: true, bark: Bark::Smooth, forest: false, form: Form { height: 0.85, crown: 2.4, ..SHRUB }, twig: Twig { shape: 0, card: 0.72, leaf: 0.1, count: 20.0, spread: 60.0, opposite: false, droop: 0.2, ..TWIG },
         ramp: [0x3c6026, 0x4c7630, 0x668e3e, 0x88a852], autumn: None, spring: None, flower: None, wood: WOOD },
     Species { id: "tuft", evergreen: true, bark: Bark::Smooth, forest: false, form: Form { crown: 0.2, cards: 9.0, hang: 0.5, ..TUFT }, twig: Twig { kind: TwigKind::Grass, card: 0.6, leaf: 0.5, count: 34.0, ..TWIG },
@@ -66,6 +66,14 @@ fn stage(c: Crop, day: f64) -> Stage {
         _ if !(140.0..284.0).contains(&day) => Stage { tall: 0.09, cut: true, ramp: STRAW },
         _ => Stage { tall: 0.08 + 0.77 * up(140.0, 212.0), cut: false, ramp: dry(248.0, 268.0, [0x8a8436, 0xa8983e, 0xb8a048, 0x9a7c42]) },
     }
+}
+/// Corn, and soy, on a day of the year as a whole field of it looks from far off: linear, darker than a leaf for the shade between them; and how much of the ground it hides.
+pub fn closed(day: f64) -> [[f32; 4]; 2] {
+    [(Crop::Corn, [0.35, 1.5]), (Crop::Soy, [0.15, 0.6])].map(|(c, [from, to])| {
+        let g = stage(c, day);
+        let of = |shift: u32| (0..3).map(|i| { let v = f64::from(g.ramp[i] >> shift & 255) / 255.0; if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } }).sum::<f64>() / 3.0 * 0.5;
+        [of(16) as f32, of(8) as f32, of(0) as f32, if g.cut { 0.0 } else { super::smooth((g.tall - from) / (to - from)) as f32 }]
+    })
 }
 fn crop(id: &str) -> Option<Crop> { match id { "corn" => Some(Crop::Corn), "soy" => Some(Crop::Soy), _ => None } }
 /// the colours of what changes with the day in a way of its own
