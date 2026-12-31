@@ -26,7 +26,7 @@ fn struck_cars_stay_struck_on_a_real_map() {
     g.ready(true).unwrap();
     let home = g.world.here();
     g.world.set_mode("helicopter", Some(From { at: [home[0], home[1] + 60.0, home[2]], yaw: 0.0, vel: [0.0; 3], exact: true })).unwrap();
-    let mut go = |g: &mut Game, at: V, n: usize| for _ in 0..n { hang(g, at); g.frame(DT); dress.sync(&gpu, &mut s, g.world.site.as_mut(), true) };
+    let mut go = |g: &mut Game, at: V, n: usize| for i in 0..n { hang(g, at); g.frame(DT); dress.sync(&gpu, &mut s, g.world.site.as_mut(), true); /* (what goes to the card is let go of when it has it, and nothing is drawn here) */ if i % 100 == 99 { gpu::finish(&gpu).unwrap() } };
     // the fullest place there is about
     let mut best: (usize, V) = (0, home);
     for i in 0..9 {
@@ -66,9 +66,12 @@ fn struck_cars_stay_struck_on_a_real_map() {
     for _ in 0..600 { let c = &mut g.world.camera; (c.taken, c.eye, c.at) = (true, far, [far[0] + 100.0, far[1], far[2]]); go(&mut g, far, 1) }
     println!("{} of {} are back once one is 420 m off and looks away", back(&g), struck.len());
     // and nobody is parked on what is driven
-    let list = g.world.stunts().map_or(vec![], |s| s.list.clone());
+    let all = g.world.stunts().map_or(vec![], |s| s.list.clone());
+    // (some of each kind, from all over the map: there are a thousand)
+    let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
+    let list: Vec<_> = all.iter().filter(|f| { let n = kinds.entry(&f.piece).or_default(); *n += 1; *n <= 5 }).collect();
     let mut looked = 0;
-    for f in &list {
+    for f in list.iter().copied() {
         go(&mut g, [f.at[0] + 130.0, home[1] + 90.0, -f.at[1]], 300);
         let q = f.under();
         let on: Vec<V> = g.world.parked(f.at[0], -f.at[1], 220.0).map(|c| c.at).collect();
