@@ -1,6 +1,6 @@
 //! What is written over the picture. The frame of it is the web game's (`ui/gamehud.ts`): everything stands round the small map, and nothing
 //! else is there until it matters.
-use crate::{letters::{Pen, SHEET}, map::corner, menu, style::{self, Brush}, Words};
+use crate::{letters::Pen, map::corner, menu, style::{self, Brush}, Words};
 use piedmont_core::Long;
 use piedmont_engine::{modes::row::Medium, World};
 use piedmont_render::{Letters, Rect};
@@ -13,7 +13,7 @@ pub fn with<T>(w: &World, words: Option<&Words>, size: [u32; 2], f: impl FnOnce(
     PEN.with_borrow_mut(|(pen, mind)| {
         pen.begin();
         let r = page(w, words, size, pen, mind);
-        f(&r, Some(Letters { side: SHEET, ink: &pen.sheet, stamp: pen.stamp }))
+        f(&r, Some(Letters { side: pen.side, ink: &pen.sheet, stamp: pen.stamp, since: pen.since, used: pen.used() }))
     })
 }
 
@@ -33,19 +33,15 @@ impl Page<'_> {
     /// whole dots of the picture, so that no edge is a blur
     fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, ink: [f32; 4]) {
         let ([sx, sy], [x, y, r, b]) = (self.size, [x, y, x + w, y + h].map(f32::round));
-        self.out.push(Rect { at: [x / sx, y / sy, (r - x) / sx, (b - y) / sy], ink, uv: [r - x, b - y, 0.0, 0.0], shape: [0.0; 4] })
+        self.out.push(Rect { at: [x / sx, y / sy, (r - x) / sx, (b - y) / sy], ink, uv: [r - x, b - y, 0.0, 0.0], shape: [0.0; 4], ..Rect::default() })
     }
     fn wide(&self, s: &str, bold: bool) -> f32 { self.pen.wide(s, bold, EM * self.dot) }
     /// `y`: the top of the line; gives back where it ends
     fn text(&mut self, x: f32, y: f32, s: &str, ink: Ink, bold: bool) -> f32 { let d = self.dot; self.at(x, y + FOOT * d, s, [ink[0], ink[1], ink[2], 1.0], bold, EM * d) }
-    fn at(&mut self, mut x: f32, foot: f32, s: &str, ink: [f32; 4], bold: bool, em: f32) -> f32 {
+    fn at(&mut self, x: f32, foot: f32, s: &str, ink: [f32; 4], bold: bool, em: f32) -> f32 {
         let (foot, [sx, sy]) = (foot.round(), self.size);
-        for c in s.chars() {
-            let (cut, next) = self.pen.put(c, bold, em, x);
-            if let Some((c, at)) = cut { let [w, h] = c.size.map(f32::from); self.out.push(Rect { at: [(at + c.off[0]) / sx, (foot + c.off[1]) / sy, w / sx, h / sy], ink, uv: [f32::from(c.from[0]), f32::from(c.from[1]), w, h], shape: [0.0; 4] }) }
-            x = next
-        }
-        x
+        let out = &mut self.out;
+        self.pen.put(s, bold, em, x, |c, at| out.push(c.laid(at, foot, [sx, sy], ink)))
     }
     /// The same on nothing at all, with a dark edge round every letter; `foot`: where they stand.
     fn ink(&mut self, x: f32, foot: f32, s: &str, ink: Ink, bold: bool, em: f32) -> f32 {
@@ -306,11 +302,12 @@ fn page(w: &World, words: &Words, size: [u32; 2], pen: &mut Pen, mind: &mut Mind
         style::choices(&mut Brush::new(&mut p.out, p.size, p.pen), &m.title, &m.rows, m.at, m.depth > 0)
     }
     menu(&mut p, w, words);
-    if let Some(m) = words.menu.filter(|m| m.turns()) { let (at, s) = m.tuner.sheet(&m.now.tuning, size); style::sheet(&mut Brush::new(&mut p.out, p.size, p.pen), at, &s) }
+    if let Some(m) = words.menu.filter(|m| m.turns()) { let (at, s) = m.tuner.sheet(&m.now.tuning, size); style::sheet(&mut Brush::new(&mut p.out, p.size, p.pen).worn(m.skin()), at, &s) }
     p.out
 }
 fn menu(p: &mut Page, w: &World, words: &Words) {
-    let Some(m) = words.menu.filter(|m| m.open) else { return };
+    let Some(m) = words.menu else { return };
+    if !m.open { return m.warm(p.pen, p.size, w) }
     m.draw(&mut Brush::new(&mut p.out, p.size, p.pen), w)
 }
 

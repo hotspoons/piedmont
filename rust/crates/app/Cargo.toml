@@ -46,5 +46,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 
 [dev-dependencies]
 piedmont-core = { path = "../core" }
+# a card that does nothing, for tests of what the processor does (tests/looks.rs)
+wgpu = { version = "31.0.1", default-features = false, features = ["noop"] }
 piedmont-tune = { path = "../tune" }
 rapier3d = { version = "=0.36.1", features = ["enhanced-determinism"] }

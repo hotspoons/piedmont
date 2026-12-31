@@ -1,11 +1,13 @@
 //! The menu, which the native game and the page have in common: it is drawn with the picture (`hud.rs`), and played with
 //! the keys, a pad or the mouse. What is of the world it does itself, at once: vehicle, weather, the hour. For the rest,
 //! which are the host's, it asks (`asks`). What was chosen is `now`, for the host to keep between runs.
-use crate::{style::{self, cap, Face, Hit, Item, Kind, Motion, Pane}, govern::{Governor, Took, HIGH, LEVELS, RATES}, light::{Season, SEASONS}, tuner::{Tuner, Tuning}};
+use crate::{stage::{Job, Pose, Posed}, style::{self, cap, Face, Hit, Item, Kind, Motion, Pane}, govern::{Governor, Took, HIGH, LEVELS, RATES}, light::{Season, SEASONS}, tuner::{Tuner, Tuning}};
 use keys::Page;
+use style::three::{self, Shown, NAMES};
+use piedmont_render::Sitter;
 use piedmont_engine::{vehicles::Group, by_the_sun, input::{self, Binds, Pad}, looks::{civil, day_of, day_there, season_on, Wishes}, settings::Setting, weather::Choice, World};
 use serde_json::{json, Value};
-use std::{cell::RefCell, collections::BTreeSet};
+use std::{cell::{Cell, RefCell}, collections::{BTreeSet, HashMap}, sync::Arc};
 mod keys;
 
 /// the maps that come with the program, by the name of their folder and as people call them; the first is where one begins
@@ -45,8 +47,8 @@ pub const MOTION: [(&str, f64); 3] = [("off", 0.0), ("low", 0.5), ("full", 1.0)]
 const FAMILIES: [&str; 4] = ["Ambience", "Weather", "Tires and traffic", "Weapons"];
 /// what is kept between runs
 #[derive(Clone, Debug, PartialEq)]
-pub struct Settings { pub map: Option<String>, pub vehicle: String, pub weather: Choice, /** by the sun; none: never chosen */ pub hour: Option<f64>, /** which of SEASONS */ pub season: usize, /** 0 to 1 each */ pub volume: f64, pub engine: f64, pub effects: f64, /** s the press that got into a vehicle is held for a new one */ pub hold: f64, /** the whole screen; none: never chosen */ pub full: Option<bool>, /** what was turned in the tuning panel */ pub tuning: Tuning, /** the keys and buttons that are not as they came */ pub binds: Binds, /** the day, counted from 1970; none: never chosen */ pub day: Option<i64>, /** date and hour are what they are there now */ pub clock: bool, pub puddles: bool, pub mute: bool, /** the world, the weather, vehicles, weapons */ pub families: [f64; 4], /** metres and km/h */ pub metric: bool, /** what is not shown, by the names of `World::hides` */ pub hidden: BTreeSet<String>, /** which of UPKEEP */ pub upkeep: usize, /** which of REFLECTS */ pub reflects: usize, /** which of LEVELS */ pub detail: usize, /** pictures a second to be held, one of RATES; 0: none */ pub rate: u32, /** 0 to 1 each: the menu's own sounds, and how hard a pad is shaken */ pub menus: f64, pub rumble: f64, /** which of MOTION; none: never chosen */ pub motion: Option<usize>, /** loops and ramps by rule */ pub stunts: bool, /** the camera goes up for down, by the mouse and by the pad */ pub invert_mouse: bool, pub invert_pad: bool }
-impl Default for Settings { fn default() -> Self { Settings { map: None, vehicle: "drive".into(), weather: Choice::Clear, hour: None, season: 2, volume: 0.8, engine: 1.0, effects: 0.7, hold: 0.5, full: None, tuning: Tuning::default(), binds: Binds::default(), day: None, clock: false, puddles: false, mute: false, families: [1.0; 4], metric: false, hidden: BTreeSet::new(), upkeep: 1, reflects: 2, detail: HIGH, rate: 60, menus: 1.0, rumble: 1.0, motion: None, stunts: false, invert_mouse: false, invert_pad: false } } }
+pub struct Settings { pub map: Option<String>, pub vehicle: String, pub weather: Choice, /** by the sun; none: never chosen */ pub hour: Option<f64>, /** which of SEASONS */ pub season: usize, /** 0 to 1 each */ pub volume: f64, pub engine: f64, pub effects: f64, /** s the press that got into a vehicle is held for a new one */ pub hold: f64, /** the whole screen; none: never chosen */ pub full: Option<bool>, /** what was turned in the tuning panel */ pub tuning: Tuning, /** the keys and buttons that are not as they came */ pub binds: Binds, /** the day, counted from 1970; none: never chosen */ pub day: Option<i64>, /** date and hour are what they are there now */ pub clock: bool, pub puddles: bool, pub mute: bool, /** the world, the weather, vehicles, weapons */ pub families: [f64; 4], /** metres and km/h */ pub metric: bool, /** what is not shown, by the names of `World::hides` */ pub hidden: BTreeSet<String>, /** which of UPKEEP */ pub upkeep: usize, /** which of REFLECTS */ pub reflects: usize, /** which of LEVELS */ pub detail: usize, /** pictures a second to be held, one of RATES; 0: none */ pub rate: u32, /** 0 to 1 each: the menu's own sounds, and how hard a pad is shaken */ pub menus: f64, pub rumble: f64, /** which of MOTION; none: never chosen */ pub motion: Option<usize>, /** loops and ramps by rule */ pub stunts: bool, /** the camera goes up for down, by the mouse and by the pad */ pub invert_mouse: bool, pub invert_pad: bool, /** which of the looks of the menu, by `STYLES` */ pub style: usize }
+impl Default for Settings { fn default() -> Self { Settings { map: None, vehicle: "drive".into(), weather: Choice::Clear, hour: None, season: 2, volume: 0.8, engine: 1.0, effects: 0.7, hold: 0.5, full: None, tuning: Tuning::default(), binds: Binds::default(), day: None, clock: false, puddles: false, mute: false, families: [1.0; 4], metric: false, hidden: BTreeSet::new(), upkeep: 1, reflects: 2, detail: HIGH, rate: 60, menus: 1.0, rumble: 1.0, motion: None, stunts: false, invert_mouse: false, invert_pad: false, style: 0 } } }
 impl Settings {
     /// whatever in it is not what it should be is as if it were not there
     pub fn read(v: &Value) -> Settings {
@@ -63,7 +65,7 @@ impl Settings {
             upkeep: UPKEEP.iter().position(|u| v["upkeep"] == u.0).unwrap_or(d.upkeep), reflects: REFLECTS.iter().position(|u| v["reflections"] == *u).unwrap_or(d.reflects),
             detail: LEVELS.iter().position(|u| v["detail"] == *u).unwrap_or(d.detail), rate: v["rate"].as_u64().and_then(|r| RATES.into_iter().find(|x| u64::from(*x) == r)).unwrap_or(d.rate),
             menus: of("menus", d.menus), rumble: of("rumble", d.rumble), motion: MOTION.iter().position(|m| v["motion"] == m.0),
-            stunts: v["stunts"] == true, invert_mouse: v["invertMouse"] == true, invert_pad: v["invertPad"] == true,
+            stunts: v["stunts"] == true, invert_mouse: v["invertMouse"] == true, invert_pad: v["invertPad"] == true, style: NAMES.iter().position(|n| v["menuStyle"] == *n).unwrap_or(d.style),
         }
     }
     /// writes them into what is kept already, and leaves the rest of that alone
@@ -71,7 +73,7 @@ impl Settings {
         if !v.is_object() { *v = json!({}) }
         for (k, x) in [("vehicle", json!(self.vehicle)), ("weather", json!(self.weather.name())), ("season", json!(SEASONS[self.season].0)), ("volume", json!(self.volume)), ("engine", json!(self.engine)), ("effects", json!(self.effects)), ("hold", json!(self.hold))] { v[k] = x }
         self.tuning.write(v);
-        for (k, x) in [("clock", json!(self.clock)), ("puddles", json!(self.puddles)), ("mute", json!(self.mute)), ("metric", json!(self.metric)), ("families", json!(self.families)), ("hidden", json!(self.hidden)), ("upkeep", json!(UPKEEP[self.upkeep].0)), ("reflections", json!(REFLECTS[self.reflects])), ("detail", json!(LEVELS[self.detail])), ("rate", json!(self.rate)), ("menus", json!(self.menus)), ("rumble", json!(self.rumble)), ("stunts", json!(self.stunts)), ("invertMouse", json!(self.invert_mouse)), ("invertPad", json!(self.invert_pad))] { v[k] = x }
+        for (k, x) in [("clock", json!(self.clock)), ("puddles", json!(self.puddles)), ("mute", json!(self.mute)), ("metric", json!(self.metric)), ("families", json!(self.families)), ("hidden", json!(self.hidden)), ("upkeep", json!(UPKEEP[self.upkeep].0)), ("reflections", json!(REFLECTS[self.reflects])), ("detail", json!(LEVELS[self.detail])), ("rate", json!(self.rate)), ("menus", json!(self.menus)), ("rumble", json!(self.rumble)), ("stunts", json!(self.stunts)), ("invertMouse", json!(self.invert_mouse)), ("invertPad", json!(self.invert_pad)), ("menuStyle", json!(NAMES[self.style]))] { v[k] = x }
         if let Some(d) = self.day { v["day"] = json!(d) }
         (v["keys"], v["pads"]) = (json!(self.binds.keys), json!(self.binds.pads));
         if let Some(m) = self.motion { v["motion"] = json!(MOTION[m].0) }
@@ -96,7 +98,7 @@ pub struct Pick { pub name: String, pub of: Vec<String>, pub now: usize, pub say
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ask { Map(String), /** a game by the name of its file, from its beginning; empty: none */ Game(String), /** the whole screen, or a window */ Full(bool), Season, Volumes, /** another of `Menu::picks` was chosen */ Pick(usize), Quit }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Row { On, Race, Again, Map, Game, Vehicle, Stunts, Mend, Open(Part), Weather, Puddles, Hour, Clock, Season, Day, Month, Year, Mute, Volume, Engine, Effects, Family(usize), Menus, Rumble, Pick(usize), Detail, Rate, Reflects, Upkeep, Motion, Layer(usize), Full, Metric, Hide, Shown(usize), Tuning, /** the mouse's, and the pad's: they stand on the page of keys */ Invert(bool), Keys, Quit, /** one of the maps, the games, the vehicles, each on a page of its own */ AMap(usize), AGame(usize), AVehicle(usize), /** a title over some of them */ Over(Group), /** to the page this one was opened from */ Up }
+enum Row { On, Race, Again, Map, Game, Vehicle, Stunts, Mend, Open(Part), Weather, Puddles, Hour, Clock, Season, Day, Month, Year, Mute, Volume, Engine, Effects, Family(usize), Menus, Rumble, Pick(usize), Detail, Rate, Reflects, Upkeep, Motion, Layer(usize), Full, Style, Metric, Hide, Shown(usize), Tuning, /** the mouse's, and the pad's: they stand on the page of keys */ Invert(bool), Keys, Quit, /** one of the maps, the games, the vehicles, each on a page of its own */ AMap(usize), AGame(usize), AVehicle(usize), /** a title over some of them */ Over(Group), /** to the page this one was opened from */ Up }
 /// a page of rows, and what stands over it
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Part { #[default] Main, Maps, Games, Vehicles, Sky, Picture, Sound, Screen }
@@ -112,6 +114,8 @@ pub(crate) enum Act { Up, Down, Left, Right, Take, Back }
 /// s until a button that is held goes on by itself, and from one time to the next
 const WAITS: f64 = 0.4;
 const AGAIN: f64 = 0.11;
+/// how much is made of its letters in one picture before it is open (`Pen::budget`)
+const LETTERS: i64 = 12_000;
 /// In units of `dot`: how wide what is written over the picture may be.
 const WIDE: f32 = 372.0;
 /// what it sounds like (`ui/uisound.ts`): Hz, s, how loud; another row, something chosen, and the menu opened or shut
@@ -135,6 +139,8 @@ pub struct Menu {
     pub quits: bool,
     /// what is to be heard of it now, for the host to play: Hz, s, how loud
     pub blip: Option<[f64; 3]>,
+    /// dots of the picture to a point of the screen, where the host knows it: nothing is written too small to be read
+    pub dense: f32,
     /// why no pad can be shaken here; none: it can
     pub still: Option<&'static str>,
     /// the player's system asks for less motion: whoever never chose has none of what speed does to the view
@@ -146,12 +152,12 @@ pub struct Menu {
     /// the tuning panel; open while the menu is not
     pub(crate) tuner: Tuner,
     governor: Governor,
-    games: Vec<Played>, /** those that cannot be played here, and why; and s until that is looked at again */ lacks: Vec<(String, &'static str)>, asked: f64, game: usize, /** a race is on */ race: bool, vehicles: Vec<(String, String, Group)>, /** and their pictures */ pics: Vec<Option<char>>, map: usize, vehicle: usize, part: Part, row: usize, /** the day of the year all that grows was made for */ leafed: Option<f64>, /** another season is wanted once whoever goes through the months has come to rest: all that grows is made anew for it */ due: Option<(Part, usize)>, keys: Page, /** which of the player's keys these are, for a world that has not got them yet */ bound: u32, was: Pad, held: Option<(Act, f64)>, /** a pad's button that closed it is still down */ rests: bool, why: String,
+    games: Vec<Played>, /** those that cannot be played here, and why; and s until that is looked at again */ lacks: Vec<(String, &'static str)>, asked: f64, game: usize, /** a race is on */ race: bool, vehicles: Vec<(String, String, Group)>, /** and their pictures */ pics: Vec<Option<char>>, /** what they were found by: the vehicle files somebody added, and which of all a game allows */ found: Option<(Vec<String>, Option<Vec<String>>)>, /** the vehicles as they stand by themselves, none where one cannot, and the one that is being made ready */ had: HashMap<String, Option<Arc<Pose>>>, making: Option<String>, /** the one that is driven */ rides: String, /** there is another that the card has not drawn yet */ fresh: Cell<bool>, /** Atlas has a map to show */ mapped: Cell<bool>, /** the letters of the first page are there, for a picture of this size and so on */ ready: RefCell<Option<String>>, map: usize, vehicle: usize, part: Part, row: usize, /** the day of the year all that grows was made for */ leafed: Option<f64>, /** another season is wanted once whoever goes through the months has come to rest: all that grows is made anew for it */ due: Option<(Part, usize)>, keys: Page, /** which of the player's keys these are, for a world that has not got them yet */ bound: u32, was: Pad, held: Option<(Act, f64)>, /** how far the wheel has turned since the last line */ rolled: f32, /** a pad's button that closed it is still down */ rests: bool, why: String,
     /// how it stood when it was drawn last, where the mouse was, the slider it holds, and whether a pad was the last to choose
     look: RefCell<Motion>, mouse: [f32; 2], grip: Option<(usize, [f32; 2])>, padded: bool,
 }
 impl Menu {
-    pub fn new(now: Settings, quits: bool) -> Menu { Menu { open: false, now, asks: vec![], changed: false, maps: vec![], playing: String::new(), turned: Default::default(), full: None, picks: vec![], quits, tuner: Tuner::default(), governor: Governor::default(), games: games(), lacks: vec![], asked: 0.0, game: 0, race: false, vehicles: vec![], pics: vec![], map: 0, vehicle: 0, part: Part::Main, row: 0, leafed: None, due: None, clock: None, blip: None, still: None, calm: false, lent: None, keys: Page::default(), bound: 1, was: Pad::default(), held: None, rests: false, why: String::new(), look: RefCell::default(), mouse: [-1.0; 2], grip: None, padded: false } }
+    pub fn new(now: Settings, quits: bool) -> Menu { Menu { open: false, now, asks: vec![], changed: false, maps: vec![], playing: String::new(), turned: Default::default(), full: None, picks: vec![], quits, tuner: Tuner::default(), governor: Governor::default(), games: games(), lacks: vec![], asked: 0.0, game: 0, race: false, vehicles: vec![], pics: vec![], map: 0, vehicle: 0, part: Part::Main, row: 0, leafed: None, due: None, clock: None, blip: None, dense: 1.0, found: None, had: HashMap::new(), making: None, rides: String::new(), fresh: Cell::new(false), mapped: Cell::new(false), ready: RefCell::default(), rolled: 0.0, still: None, calm: false, lent: None, keys: Page::default(), bound: 1, was: Pad::default(), held: None, rests: false, why: String::new(), look: RefCell::default(), mouse: [-1.0; 2], grip: None, padded: false } }
     fn motion(&self) -> usize { self.lent.or(self.now.motion).unwrap_or(if self.calm { 0 } else { MOTION.len() - 1 }) }
     /// Once a picture, before the game's: how much of its speed the player is to see. A game may read and set it as `view.motion`
     /// among the settings, until the player chooses again or another world is opened.
@@ -174,9 +180,9 @@ impl Menu {
             Part::Sky => vec![Weather, Puddles, Hour, Clock, Season, Day, Month, Year, Up],
             Part::Picture => [Detail, Rate, Reflects, Upkeep, Row::Motion].into_iter().chain((0..self.picks.len()).map(Pick)).chain((0..LAYERS.len()).map(Layer)).chain([Up]).collect(),
             Part::Sound => [Mute, Volume, Engine, Effects].into_iter().chain((0..4).map(Family)).chain([Menus, Rumble, Up]).collect(),
-            Part::Screen => [Full, Metric, Hide].into_iter().chain((0..SHOWN.len()).map(Shown)).chain([Up]).collect(),
+            Part::Screen => [Full, Style, Metric, Hide].into_iter().chain((0..SHOWN.len()).map(Shown)).chain([Up]).collect(),
         };
-        v.into_iter().filter(|r| match r { Quit => self.quits, Again => !self.playing.is_empty(), Clock => self.clock.is_some(), Race => self.race, Full => self.full.is_some(), Map => !self.maps.is_empty(), Vehicle => !self.vehicles.is_empty(), _ => true }).collect()
+        v.into_iter().filter(|r| match r { Quit => self.quits, Again => !self.playing.is_empty(), Clock => self.clock.is_some(), Race => self.race, Full => self.full.is_some(), /* (the looks have the way back at the foot of a page) */ Up => self.now.style == 0, Map => !self.maps.is_empty(), Vehicle => !self.vehicles.is_empty(), _ => true }).collect()
     }
     pub fn show(&mut self, w: &mut World, on: bool) {
         if on != self.open { self.blip = Some(SHOWS) }
@@ -188,14 +194,22 @@ impl Menu {
         self.why.clear();
         if !on { return }
         w.input.let_go();
-        self.vehicles = w.offered().into_iter().filter_map(|i| { let n = w.library.resolve(&i).ok()?["name"].as_str().map_or(i.clone(), String::from); let g = w.library.group(&i); Some((i, n, g)) }).collect();
-        self.pics = self.vehicles.iter().map(|v| w.library.row(&v.0).ok().and_then(|r| crate::ways::of(&r))).collect();
+        self.learn(w);
         self.vehicle = self.vehicles.iter().position(|v| v.0 == w.mode()).unwrap_or(0);
         self.here();
         self.game = self.games.iter().position(|g| g.id == self.playing).unwrap_or(0);
         self.race = w.races().is_some_and(|r| r.on());
         self.now.weather = w.weather.choice;
         self.binds(w, false)
+    }
+    /// What there is to ride. Reading all of it takes longer than a picture has, so it is done when it is another, and not when the menu opens.
+    fn learn(&mut self, w: &World) {
+        if self.rides != w.mode() { self.rides = w.mode().into(); self.fresh.set(true) }
+        if self.found.as_ref().is_some_and(|f| f.0 == w.library.given && f.1 == w.rules.offer) { return }
+        if self.found.as_ref().is_some_and(|f| f.0 != w.library.given) { self.had.clear() }
+        self.found = Some((w.library.given.clone(), w.rules.offer.clone()));
+        self.vehicles = w.offered().into_iter().filter_map(|i| { let n = w.library.resolve(&i).ok()?["name"].as_str().map_or(i.clone(), String::from); let g = w.library.group(&i); Some((i, n, g)) }).collect();
+        self.pics = self.vehicles.iter().map(|v| w.library.row(&v.0).ok().and_then(|r| crate::ways::of(&r))).collect()
     }
     /// to a page, or back from one, on the row that opened it
     fn go(&mut self, to: Part) { let from = std::mem::replace(&mut self.part, to); self.row = match to { Part::Maps => self.map, Part::Games => self.game, Part::Vehicles => self.rows().iter().position(|r| *r == Row::AVehicle(self.vehicle)).unwrap_or(0), _ => self.rows().iter().position(|r| *r == from.door()).unwrap_or(0) }; self.why.clear(); self.look.get_mut().follow = true }
@@ -234,6 +248,7 @@ impl Menu {
         let day = |w: &World, s: usize| Season::on(s, w.date, w.whereabouts()).day;
         let was = *self.leafed.get_or_insert(day(w, self.now.season));
         self.binds(w, false);
+        self.learn(w);
         // (a level that was waited for has come to nothing)
         if w.level_gone() { self.playing.clear() }
         self.asked = if self.open && self.part == Part::Games { self.asked - dt } else { 0.0 };
@@ -303,7 +318,15 @@ impl Menu {
     pub fn rolls(&self) -> bool { self.open || self.tuner.open }
     /// the mouse's button came up
     pub fn let_go(&mut self) { self.changed |= self.tuner.let_go() | self.grip.take().is_some() }
-    pub fn wheel(&mut self, by: f64) { if self.open { let x = self.mouse[0]; self.look.get_mut().wheel(x, if by.abs() <= 1.0 { by * 64.0 } else { (by * 0.7).clamp(-90.0, 90.0) } as f32) } else { self.tuner.wheel(by) } }
+    pub fn wheel(&mut self, by: f64) {
+        // (where the lines are no page that rolls it goes from one to the next)
+        if self.open && self.now.style > 0 && !self.keys.open && (self.part == Part::Main || self.part == Part::Vehicles) {
+            self.rolled += if by.abs() <= 1.0 { by * 60.0 } else { by.clamp(-90.0, 90.0) } as f32;
+            if self.rolled.abs() >= 50.0 { self.along(self.rolled < 0.0); self.rolled = 0.0; self.blip = Some(MOVED) }
+            return
+        }
+        if self.open { let x = self.mouse[0]; self.look.get_mut().wheel(x, if by.abs() <= 1.0 { by * 64.0 } else { (by * 0.7).clamp(-90.0, 90.0) } as f32) } else { self.tuner.wheel(by) }
+    }
     /// The mouse over it, 0 to 1 across and down the picture, and whether it was pressed just now. True: it is not the game's.
     pub fn point(&mut self, w: &mut World, at: [f64; 2], size: [u32; 2], pressed: bool) -> bool {
         if self.open { self.over(w, at, size, pressed); return true }
@@ -319,7 +342,7 @@ impl Menu {
         if !moved && !pressed { return }
         if self.keys.open && self.keys.waits() { if pressed { self.keys.forget() } return }
         let Some(hit) = self.look.get_mut().hit(p) else { return };
-        let i = match hit { Hit::Nav(i) | Hit::Row(i) | Hit::By(i, _) | Hit::Put(i, _) | Hit::Slide(i, _) => i };
+        let i = match hit { Hit::Nav(i) | Hit::Row(i) | Hit::By(i, _) | Hit::Put(i, _) | Hit::Slide(i, _) => i, Hit::Back => { if pressed { self.act(w, Act::Back) } return } };
         if matches!(hit, Hit::Nav(_)) {
             if self.part != Part::Main || self.keys.open { self.keys.show(false); self.go(Part::Main) }
         } else if self.part == Part::Main && !self.keys.open {
@@ -329,6 +352,8 @@ impl Menu {
         self.look.get_mut().follow = false;
         if self.keys.open { if self.keys.over(i) && pressed { self.act(w, Act::Take) } return }
         if i >= self.rows().len() { return }
+        // (lines beside each other move under the mouse: the first press has one come, and the next takes it)
+        if self.look.get_mut().across && (!pressed || self.row != i) { if pressed { (self.blip, self.row) = (Some(MOVED), i); self.why.clear() } return }
         if self.row != i { (self.blip, self.row) = (Some(MOVED), i); self.why.clear() }
         if !pressed { return }
         let row = self.row();
@@ -353,15 +378,23 @@ impl Menu {
         Some(match r { Row::Volume => &mut n.volume, Row::Engine => &mut n.engine, Row::Effects => &mut n.effects, Row::Family(i) => &mut n.families[i], Row::Menus => &mut n.menus, Row::Rumble if self.still.is_none() => &mut n.rumble, _ => return None })
     }
     fn row(&self) -> Row { self.rows()[self.row.min(self.rows().len() - 1)] }
-    fn act(&mut self, w: &mut World, a: Act) {
+    /// to the next line or the one before, and from the last to the first; a title is none
+    fn along(&mut self, back: bool) {
         let n = self.rows().len();
+        loop { self.row = (self.row + if back { n - 1 } else { 1 }) % n; if !matches!(self.row(), Row::Over(_)) { break } }
+        self.look.get_mut().follow = true;
+        self.why.clear()
+    }
+    fn act(&mut self, w: &mut World, a: Act) {
         self.blip = Some(if matches!(a, Act::Up | Act::Down) { MOVED } else { TAKEN });
         self.look.get_mut().follow = true;
         if let (true, Some(pad), Act::Left | Act::Right | Act::Take) = (self.keys.open, self.keys.turns(), a) { self.step(w, Row::Invert(pad), 1); return }
         if self.keys.open { let other = self.keys.act(&mut self.now.binds, a); self.binds(w, other); return }
         let row = self.row();
+        // (where they stand beside each other the hand goes to the side, and up and down go by kinds)
+        let a = if !self.look.get_mut().across { a } else { match a { Act::Left => Act::Up, Act::Right => Act::Down, Act::Up if self.part == Part::Vehicles => Act::Left, Act::Down if self.part == Part::Vehicles => Act::Right, a => a } };
         match a {
-            Act::Up | Act::Down => { loop { self.row = (self.row + if a == Act::Up { n - 1 } else { 1 }) % n; if !matches!(self.row(), Row::Over(_)) { break } } self.why.clear() }
+            Act::Up | Act::Down => self.along(a == Act::Up),
             Act::Back => if self.part == Part::Main { self.show(w, false) } else { self.go(Part::Main) },
             Act::Left | Act::Right => self.step(w, row, if a == Act::Left { -1 } else { 1 }),
             Act::Take => match row {
@@ -420,6 +453,7 @@ impl Menu {
             Row::Puddles => { self.now.puddles = !self.now.puddles; self.binds(w, true) }
             Row::Stunts => { self.now.stunts = !self.now.stunts; self.binds(w, true) }
             Row::Invert(pad) => { let on = if pad { &mut self.now.invert_pad } else { &mut self.now.invert_mouse }; *on = !*on }
+            Row::Style => self.now.style = on(self.now.style, NAMES.len()),
             Row::Metric => { self.now.metric = !self.now.metric; self.binds(w, true) }
             Row::Upkeep => { self.now.upkeep = on(self.now.upkeep, UPKEEP.len()); self.binds(w, true) }
             Row::Shown(i) | Row::Layer(i) => { let n = if matches!(row, Row::Layer(_)) { LAYERS } else { SHOWN }[i].0; if !self.now.hidden.remove(n) { self.now.hidden.insert(n.into()); } self.binds(w, true) }
@@ -461,7 +495,7 @@ impl Menu {
             Row::Again => i("restart", "Restart", Kind::Act, "Starts the game again from the beginning."),
             Row::Map => Item { value: self.maps[self.map].1.clone(), ..i("map", "Worlds", Kind::Open, "") },
             Row::Game => Item { value: self.games[self.game].title.clone(), ..i("games", "Games", Kind::Open, "") },
-            Row::Vehicle => Item { value: self.vehicles[self.vehicle].1.clone(), ..i("playing", "Vehicles", Kind::Open, "") },
+            Row::Vehicle => Item { pic: self.pics.get(self.vehicle).copied().flatten(), value: self.vehicles[self.vehicle].1.clone(), ..i("playing", "Vehicles", Kind::Open, "") },
             Row::Stunts => Item { value: if n.stunts { "On" } else { "Off" }.into(), ..i("levels", "Stunts", Kind::Act, "Loops, ramps and bumps on wide, quiet roads and in large parking lots.") },
             Row::Mend => i("repair", "Repair the world", Kind::Act, "Trees, poles and railings stand again, and parked cars are whole and in their places."),
             Row::Open(p) => Item { gap: p == Part::Sky, value: if p == Part::Sound && n.mute { "Muted".into() } else { String::new() }, ..i(match p { Part::Sky => "sky", Part::Picture => "graphics", Part::Sound if n.mute => "muted", Part::Sound => "sound", _ => "screen" }, p.title(), Kind::Open, "") },
@@ -496,6 +530,7 @@ impl Menu {
             Row::Menus => i("", "Menu sounds", slide(n.menus), "This menu, and the end of a game or race"),
             Row::Rumble => i("", "Controller rumble", if self.still.is_some() { Kind::Step("Not available".into()) } else { slide(n.rumble) }, self.still.unwrap_or("How strongly the controller shakes from hits, guns and rough ground")),
             Row::Full => i("", "Full screen", Kind::Switch(self.full == Some(true)), ""),
+            Row::Style => i("", "Menu style", among(&NAMES, n.style), "How this menu looks"),
             Row::Metric => i("", "Units", among(&["mph, feet", "km/h, meters"], usize::from(n.metric)), ""),
             Row::Hide => i("", "Show HUD", Kind::Switch(!w.board.hidden), "When off, nothing covers the world. There is a key for it too"),
         }
@@ -517,8 +552,66 @@ impl Menu {
             credit: if w.site.is_some() { "Map data: OpenStreetMap contributors, USGS, USDA, Meta and WRI".into() } else { String::new() },
         }
     }
-    pub(crate) fn draw(&self, b: &mut style::Brush, w: &World) { style::menu(b, &self.face(w), &mut self.look.borrow_mut()) }
+    pub(crate) fn draw(&self, b: &mut style::Brush, w: &World) { self.drawn(b, w, &mut self.look.borrow_mut()) }
+    fn drawn(&self, b: &mut style::Brush, w: &World, m: &mut Motion) {
+        let f = self.face(w);
+        if self.now.style == 0 { return style::menu(b, &f, m) }
+        let size = b.dots();
+        let id = self.hand().to_string();
+        let chart = self.at(size).filter(|_| w.site.is_some() && self.mapped.get()).map(|[x, y, k]| ([x as f32, y as f32], (k * crate::map::unit(size)) as f32));
+        three::page(b, &f, m, self.now.style, &Shown { pose: self.had.get(&id).cloned().flatten(), id, chart, dense: self.dense })
+    }
+    /// While it is shut: the letters it will open with are made, a few in every picture, so that they are there.
+    pub(crate) fn warm(&self, pen: &mut crate::letters::Pen, size: [f32; 2], w: &World) {
+        if self.now.style == 0 || w.paused { return }
+        let mut ready = self.ready.borrow_mut();
+        let key = format!("{size:?} {} {} {} {} {} {} {}", self.dense, self.now.style, self.rides, self.playing, self.padded, w.site.as_ref().map_or("", |s| &s.name), pen.side);
+        if ready.as_ref() == Some(&key) { return }
+        pen.budget.set(Some(LETTERS));
+        pen.short.set(false);
+        self.drawn(&mut style::Brush::new(&mut vec![], size, pen), w, &mut Motion::rested());
+        pen.budget.set(None);
+        if !pen.short.get() { *ready = Some(key) }
+    }
+    /// the colours of the panels that are not the menu's own
+    pub(crate) fn skin(&self) -> style::Skin { three::skin(self.now.style, self.look.borrow().room().unwrap_or(crate::stage::GREY)) }
+    /// the vehicle it shows, or would show first: the one in hand, or else the one that is driven
+    fn hand(&self) -> &str { match self.row() { Row::AVehicle(i) if self.open && self.part == Part::Vehicles => &self.vehicles[i].0, _ => &self.rides } }
+    /// The vehicle the menu shows large, by its id. None while it is shut, and in a look that shows none.
+    pub fn shows(&self) -> Option<&str> { (self.open && self.now.style > 0).then(|| self.hand()) }
+    /// The next vehicle that is to be made ready to be shown, one at a time: the one that is seen first, and on their page all the others from there on. `Job` has no need of this world, so that another thread can do it; `posed` takes what came of it.
+    pub fn wants(&mut self) -> Option<Job> {
+        if self.now.style == 0 || self.making.is_some() || self.found.is_none() { return None }
+        let first = self.hand().to_string();
+        let id = if !first.is_empty() && !self.had.contains_key(&first) { first } else {
+            if !self.open || self.part != Part::Vehicles { return None }
+            let (n, at) = (self.vehicles.len(), self.vehicles.iter().position(|v| v.0 == first)?);
+            (1..n).flat_map(|k| [(at + k) % n, (at + n - k) % n]).map(|i| &self.vehicles[i].0).find(|i| !self.had.contains_key(*i))?.clone()
+        };
+        self.making = Some(id.clone());
+        Some(Job::new(id, w_given(&self.found)))
+    }
+    pub fn posed(&mut self, p: Posed) { self.making = None; self.fresh.set(true); self.had.insert(p.id, p.pose.map(Arc::new)); }
+    /// How the vehicle is to be drawn for this picture. Once while it is shut, for a card that makes its programs when they are first used.
+    pub(crate) fn sitter(&self, size: [u32; 2]) -> Option<Sitter> {
+        if !three::stands(self.now.style, self.part == Part::Vehicles) && (self.open || self.now.style == 0) || !self.open && !self.fresh.get() { return None }
+        let p = self.had.get(self.hand())?.as_ref()?;
+        self.fresh.set(false);
+        let [w, h] = size.map(f64::from);
+        Some(p.sitter(self.look.borrow().now, (h * 0.62).min(w * 0.9 * 9.0 / 16.0).max(16.0) as u32))
+    }
+    /// nothing is seen behind it (of Atlas either: where its map is not there yet it is paper)
+    pub(crate) fn covers(&self) -> bool { self.open && matches!(self.now.style, 1 | 2) && self.look.borrow().rests() }
+    fn at(&self, size: [u32; 2]) -> Option<[f64; 3]> {
+        if self.now.style != 1 || !self.open { return None }
+        let [x, y] = three::whereabouts(size.map(|v| v as f32), self.dense, self.keys.open || self.part != Part::Main, self.part == Part::Vehicles && !self.keys.open);
+        Some([f64::from(x), f64::from(y), 0.62])
+    }
+    /// Before the map is drawn: Atlas has the whole of it under itself, on paper.
+    pub fn under(&self, a: &mut crate::Atlas, size: [u32; 2]) { a.paper = self.at(size); self.mapped.set(a.there()) }
 }
+/// the vehicle files somebody added
+fn w_given(found: &Option<(Vec<String>, Option<Vec<String>>)>) -> Vec<String> { found.as_ref().map_or(vec![], |f| f.0.clone()) }
 /// what is written on the key that does it, as the player has it
 pub(crate) fn key_of(w: &World, action: &str) -> String { w.input.of(action, false).first().or(w.input.of(action, true).first()).map_or(String::new(), |c| keys::name(c)) }
 /// The unit all that is written on the picture is measured in, in dots of the picture: a 480th of its height, or less where it is narrow.
@@ -789,6 +882,211 @@ mod tests {
             }
         }
     }
+    /// every page there is, with the hand on the row one comes to first and on the last
+    fn pages(m: &mut Menu, w: &mut World, mut f: impl FnMut(&mut Menu, &mut World, &str)) {
+        for door in m.of(Part::Main) { for end in [false, true] {
+            m.keys.show(false);
+            m.go(Part::Main);
+            m.row = m.rows().iter().position(|r| *r == door).unwrap();
+            if door == Row::Keys { m.keys.show(true) } else if let Some(p) = behind(door) { m.go(p) } else if end { continue }
+            if end { m.look.get_mut().across = false; m.act(w, Act::Down); m.act(w, Act::Up); m.act(w, Act::Up) }
+            m.look.get_mut().follow = true;
+            f(m, w, &format!("{door:?}{}", if end { ", its end" } else { "" }))
+        } }
+    }
+    /// the picture once all of it has come to rest
+    fn rested(m: &Menu, w: &World, size: [u32; 2], pen: &mut crate::letters::Pen) -> Vec<piedmont_render::Rect> {
+        let mut out = vec![];
+        for _ in 0..60 { out.clear(); pen.begin(); m.look.borrow_mut().now += 0.05; m.draw(&mut style::Brush::new(&mut out, size.map(|v| v as f32), pen), w) }
+        out
+    }
+    fn full() -> (Menu, World) {
+        let (mut w, mut m) = (world(), Menu::new(Settings::default(), true));
+        m.know((0..30).map(|i| (format!("map-{i}"), Some(format!("A place with a long name {i}")))).collect());
+        m.picks.push(Pick { name: "Ray tracing".into(), of: ["off", "low", "medium", "high", "ultra"].map(String::from).into(), now: 3, says: vec!["one two three four five ".repeat(4)] });
+        (m.full, m.clock) = (Some(false), Some((|| 0.0) as fn() -> f64));
+        press(&mut m, &mut w, 9);
+        (m, w)
+    }
+    const SIZES: [([u32; 2], f32); 9] = [([1920, 1080], 1.0), ([2560, 1440], 2.0), ([3440, 1440], 1.0), ([1280, 1024], 1.0), ([1024, 768], 1.0), ([640, 400], 1.0), ([780, 1688], 2.0), ([1688, 780], 2.0), ([360, 640], 1.0)];
+    /// how much light a rectangle without a letter leaves of what is behind a place, and what it adds: as rect.wgsl has it
+    fn over(r: &piedmont_render::Rect, size: [f32; 2], p: [f32; 2]) -> f32 {
+        let [w, h] = [r.uv[0], r.uv[1]];
+        let mut q = [p[0] - r.at[0] * size[0], p[1] - r.at[1] * size[1]];
+        q[0] -= r.more[0] * (0.5 - q[1] / h);
+        let [round, line, soft, right] = r.shape;
+        let e = [(q[0] - w / 2.0).abs() - w / 2.0 + round, (q[1] - h / 2.0).abs() - h / 2.0 + round];
+        let mut far = e[0].max(0.0).hypot(e[1].max(0.0)) + e[0].max(e[1]).min(0.0) - round;
+        if r.more[1] < 0.0 { let e = [(q[0] - w / 2.0) / (w / 2.0), (q[1] - h / 2.0) / (h / 2.0)]; let l = e[0].hypot(e[1]); far = (l - 1.0) * l / (e[0] / (w / 2.0)).hypot(e[1] / (h / 2.0)).max(1e-6) }
+        let mut c = if soft > 0.0 { let t = ((far + soft) / soft).clamp(0.0, 1.0); 1.0 - t * t * (3.0 - 2.0 * t) } else { (0.5 - far).clamp(0.0, 1.0) };
+        if line > 0.0 { c *= (0.5 + far + line).clamp(0.0, 1.0) }
+        let (d, k) = ((q[1] / h).clamp(0.0, 1.0), r.more[3]);
+        r.ink[3] * c * (1.0 - right * (q[0] / w).clamp(0.0, 1.0)) * (1.0 - if k > 0.0 { k * d } else { -k * (1.0 - d) })
+    }
+    /// All that is written in a look can be read whatever is behind the menu, whatever the vehicle is painted in: 4.5 to 1 or more, for a sign as for a word.
+    #[test]
+    fn whatever_is_written_can_be_read() {
+        let (mut m, mut w) = full();
+        let pose = Job::new("drive".into(), vec![]).run().pose.unwrap();
+        let light = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        let mut pen = crate::letters::Pen::default();
+        let mut worst: Vec<(f32, String)> = vec![];
+        for look in 1..NAMES.len() {
+            m.now.style = look;
+            for (size, dense) in SIZES {
+                m.dense = dense;
+                for paint in [[0.05, 0.2, 0.75], [0.9, 0.7, 0.02], [0.03, 0.45, 0.08], [0.7, 0.05, 0.03], [0.9, 0.9, 0.9]].into_iter().take(if look == 2 { 5 } else { 1 }) {
+                    let mut p = pose.clone();
+                    p.paint = paint;
+                    let id = m.hand().to_string();
+                    m.had.insert(id, Some(Arc::new(p)));
+                    pages(&mut m, &mut w, |m, w, page| {
+                        let all = rested(m, w, size, &mut pen);
+                        let dots = size.map(|v| v as f32);
+                        let mut low = (99.0f32, [0.0f32; 4], [0.0f32; 4], [0.0f32; 3]);
+                        // (a row that is half out of the page is fading, and those are few)
+                        let (written, solid) = (all.iter().filter(|r| r.uv[2] > 0.0).count(), all.iter().filter(|r| r.uv[2] > 0.0 && r.ink[3] > 0.999).count());
+                        assert!(solid * 2 >= written, "{page} at {size:?}: {solid} of {written}");
+                        for (n, r) in all.iter().enumerate().filter(|r| r.1.uv[2] > 0.0 && r.1.ink[3] > 0.999) {
+                            for part in [0.2, 0.8] {
+                                let p = [(r.at[0] + r.at[2] * part) * dots[0], (r.at[1] + r.at[3] * 0.5) * dots[1]];
+                                if p[0] < 2.0 || p[0] > dots[0] - 2.0 || p[1] < 2.0 || p[1] > dots[1] - 2.0 { continue }
+                                for behind in [0.0, 1.0] {
+                                    let mut c = [behind; 3];
+                                    for b in all[..n].iter().filter(|b| b.uv[2] == 0.0 && b.more[1] < 0.5) { let a = over(b, dots, p); if a > 0.0 { for i in 0..3 { c[i] += (b.ink[i] - c[i]) * a } } }
+                                    let ink = std::array::from_fn(|i| c[i] + (r.ink[i] - c[i]) * r.ink[3]);
+                                    let (a, b) = (light(ink), light(c));
+                                    let k = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                                    if k < low.0 { low = (k, r.at, r.ink, c) }
+                                }
+                            }
+                        }
+                        worst.push((low.0, format!("{} {page} at {size:?}, {paint:?}: {:.2?}, {:.2?} on {:.2?}", NAMES[look], low.1, low.2, low.3)))
+                    })
+                }
+            }
+        }
+        worst.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for w in &worst[..12] { println!("{:.2} {}", w.0, w.1) }
+        assert!(worst[0].0 >= 4.5, "{:.2} to 1: {}", worst[0].0, worst[0].1)
+    }
+    /// In every look and size the line in hand and the way back are in the picture and can be pressed on, no letter is cut off by an edge where nothing moves to the side, and the sheet has room for all of them.
+    #[test]
+    fn the_looks_fit_too() {
+        let (mut m, mut w) = full();
+        let mut bad = vec![];
+        for look in 1..NAMES.len() {
+            m.now.style = look;
+            for (size, dense) in SIZES {
+                m.dense = dense;
+                let mut pen = crate::letters::Pen::default();
+                pages(&mut m, &mut w, |m, w, page| {
+                    let all = rested(m, w, size, &mut pen);
+                    let motion = m.look.borrow();
+                    let k = style::unit(size);
+                    let hand = if m.keys.open { m.keys.at() } else { m.row };
+                    let main = m.part == Part::Main && !m.keys.open;
+                    for (what, at) in [("the hand", motion.find(|h| if main { h == Hit::Nav(hand) } else { h == Hit::Row(hand) })), ("the way back", motion.find(|h| h == Hit::Back))] {
+                        if !at.is_some_and(|[x, y]| x > 0.0 && y > 0.0 && x * k < size[0] as f32 && y * k < size[1] as f32) { bad.push(format!("{} {page} at {size:?}: {what} is at {at:?}", NAMES[look])) }
+                    }
+                    for r in all.iter().filter(|r| r.uv[2] > 0.0) {
+                        let [x, y, w, h] = r.at;
+                        if y < -1e-3 || y + h > 1.001 || !motion.across && (x < -1e-3 || x + w > 1.001) { bad.push(format!("{} {page} at {size:?}: a letter at {:.3?}", NAMES[look], r.at)); break }
+                    }
+                    let stamp = pen.stamp;
+                    pen.begin();
+                    if pen.stamp != stamp { bad.push(format!("{} {page} at {size:?}: more letters than the sheet has room for", NAMES[look])) }
+                    if all.len() > 2600 { bad.push(format!("{} {page} at {size:?}: {} pieces", NAMES[look], all.len())) }
+                })
+            }
+        }
+        assert!(bad.is_empty(), "{} of them\n{}", bad.len(), bad[..bad.len().min(40)].join("\n"))
+    }
+    /// The cross alone gets to every line of every page and round its ends, whichever way the lines stand.
+    #[test]
+    fn a_pad_gets_everywhere_in_every_look() {
+        for look in 0..NAMES.len() {
+            for size in [[1920, 1080], [780, 1688]] {
+                let (mut m, mut w) = full();
+                m.now.style = look;
+                let mut pen = crate::letters::Pen::default();
+                for door in m.of(Part::Main) {
+                    while m.row() != door { rested(&m, &w, size, &mut pen); let i = if m.look.borrow().across { 15 } else { 13 }; press(&mut m, &mut w, i) }
+                    let inside = door == Row::Keys || behind(door).is_some();
+                    if inside { press(&mut m, &mut w, 0) }
+                    assert_eq!(inside, m.part != Part::Main || m.keys.open, "{look} {door:?}");
+                    rested(&m, &w, size, &mut pen);
+                    let at = |m: &Menu| if m.keys.open { m.keys.at() } else { m.row };
+                    let all = if m.keys.open { 0 } else { m.rows().iter().filter(|r| !matches!(r, Row::Over(_))).count() };
+                    let mut lengths = vec![];
+                    for back in [false, true] {
+                        let i = match (m.look.borrow().across, back) { (true, false) => 15, (true, true) => 14, (false, false) => 13, _ => 12 };
+                        let (from, mut seen) = (at(&m), BTreeSet::new());
+                        loop { press(&mut m, &mut w, i); assert!(m.open && seen.insert(at(&m)), "{look} {door:?} {size:?}"); if at(&m) == from { break } }
+                        lengths.push(seen.len())
+                    }
+                    assert!(lengths[0] == lengths[1] && (all == 0 && lengths[0] > 20 || lengths[0] == all), "{look} {door:?} {size:?}: {lengths:?} of {all}");
+                    if inside { press(&mut m, &mut w, 1); assert!(m.open && m.part == Part::Main && !m.keys.open && m.row() == door) }
+                }
+                press(&mut m, &mut w, 1);
+                assert!(!m.open)
+            }
+        }
+    }
+    /// Where the lines stand beside each other a mouse that lies over them moves nothing: a press has one come, the next takes it; the wheel goes along them, and the way back can be pressed on.
+    #[test]
+    fn a_mouse_in_every_look() {
+        for look in 1..NAMES.len() {
+            for size in [[1920, 1080], [780, 1688]] {
+                let (mut m, mut w) = full();
+                m.now.style = look;
+                let to = m.row + 1;
+                let at = drawn(&m, &w, size, |h| h == Hit::Nav(to));
+                let across = m.look.borrow().across;
+                assert_eq!(across, look == 3 && size[0] > size[1]);
+                m.point(&mut w, at, size, false);
+                assert_eq!(m.row, if across { to - 1 } else { to });
+                m.wheel(100.0);
+                assert_eq!(m.row, if across { to } else { to + 1 });
+                let sky = m.of(Part::Main).iter().position(|r| *r == Row::Open(Part::Sky)).unwrap();
+                while m.row != sky { m.wheel(1.0) }
+                let at = drawn(&m, &w, size, |h| h == Hit::Nav(sky));
+                m.point(&mut w, at, size, true);
+                assert!(m.part == Part::Sky, "{look} {size:?}");
+                let at = drawn(&m, &w, size, |h| h == Hit::Row(1));
+                m.point(&mut w, at, size, true);
+                assert!(m.row() == Row::Puddles && m.now.puddles, "{look} {size:?}");
+                let at = drawn(&m, &w, size, |h| h == Hit::Back);
+                m.point(&mut w, at, size, false);
+                assert!(m.part == Part::Sky);
+                m.point(&mut w, at, size, true);
+                assert!(m.open && m.part == Part::Main && m.row == sky, "{look} {size:?}");
+                let at = drawn(&m, &w, size, |h| h == Hit::Back);
+                m.point(&mut w, at, size, true);
+                assert!(!m.open)
+            }
+        }
+    }
+    /// The letters it opens with are made while it is shut, so many in a picture and no more.
+    #[test]
+    fn it_is_ready_before_it_opens() {
+        let (mut m, mut w) = full();
+        m.show(&mut w, false);
+        for look in 1..NAMES.len() {
+            m.now.style = look;
+            let (mut pen, size, mut long, mut n) = (crate::letters::Pen::default(), [2560.0, 1440.0], 0.0f64, 0);
+            loop { let t = std::time::Instant::now(); pen.begin(); let was = m.ready.borrow().clone(); m.warm(&mut pen, size, &w); long = long.max(t.elapsed().as_secs_f64() * 1000.0); n += 1; if *m.ready.borrow() != was { break } assert!(n < 400) }
+            let stamp = pen.stamp;
+            let t = std::time::Instant::now();
+            m.show(&mut w, true);
+            let mut out = vec![];
+            pen.begin();
+            m.draw(&mut style::Brush::new(&mut out, size, &mut pen), &w);
+            println!("{}: ready after {n} pictures, {long:.2} ms at most in one; opens in {:.2} ms with {} pieces, {} rows of the sheet", NAMES[look], t.elapsed().as_secs_f64() * 1000.0, out.len(), pen.used());
+            assert_eq!(pen.stamp, stamp, "{}: a letter is new", NAMES[look]);
+            m.show(&mut w, false)
+        }
+    }
     #[test]
     fn another_key_and_another_button() {
         let (mut w, mut m) = (world(), Menu::new(Settings::default(), true));
@@ -972,7 +1270,7 @@ mod tests {
     }
     #[test]
     fn settings_come_back() {
-        let s = Settings { stunts: true, motion: Some(1), invert_mouse: true, invert_pad: true, day: Some(11_016), clock: true, puddles: true, mute: true, families: [0.1, 0.2, 0.3, 0.4], metric: true, hidden: ["speed".to_string(), "trees".into()].into(), upkeep: 3, reflects: 0, detail: 1, rate: 30, menus: 0.3, rumble: 0.4, binds: Binds { keys: [("horn".to_string(), vec!["KeyP".to_string()])].into(), pads: [("gun".to_string(), vec![])].into() }, full: Some(true), tuning: Tuning { moved: [("rain.much".to_string(), 2.0)].into(), presets: [("Wet".to_string(), [("rain.much".to_string(), 3.0)].into())].into() }, hold: 0.8, map: Some("x-md".into()), vehicle: "boat".into(), weather: Choice::Snow, hour: Some(21.0), season: 0, volume: 0.3, engine: 0.5, effects: 0.0 };
+        let s = Settings { style: 2, stunts: true, motion: Some(1), invert_mouse: true, invert_pad: true, day: Some(11_016), clock: true, puddles: true, mute: true, families: [0.1, 0.2, 0.3, 0.4], metric: true, hidden: ["speed".to_string(), "trees".into()].into(), upkeep: 3, reflects: 0, detail: 1, rate: 30, menus: 0.3, rumble: 0.4, binds: Binds { keys: [("horn".to_string(), vec!["KeyP".to_string()])].into(), pads: [("gun".to_string(), vec![])].into() }, full: Some(true), tuning: Tuning { moved: [("rain.much".to_string(), 2.0)].into(), presets: [("Wet".to_string(), [("rain.much".to_string(), 3.0)].into())].into() }, hold: 0.8, map: Some("x-md".into()), vehicle: "boat".into(), weather: Choice::Snow, hour: Some(21.0), season: 0, volume: 0.3, engine: 0.5, effects: 0.0 };
         let mut v = json!({ "data": "/maps" });
         s.write(&mut v);
         assert!(v["data"] == "/maps" && Settings::read(&v) == s);

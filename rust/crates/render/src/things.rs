@@ -5,7 +5,7 @@ use wgpu::{vertex_attr_array as attrs, VertexBufferLayout as Buffer, VertexStepM
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Row { m: [[f32; 4]; 3], tint: [[u8; 4]; 4] }
-pub struct Things { corners: wgpu::Buffer, idx: wgpu::Buffer, parts: Vec<(u32, u32, f32)>, pipe: wgpu::RenderPipeline, cast: wgpu::RenderPipeline, dark: wgpu::RenderPipeline, rows: Room, /** which shape, and which rows: those in the picture, and then all that throw a shadow into it */ seen: Vec<(u32, std::ops::Range<u32>)>, thrown: Vec<(u32, std::ops::Range<u32>)> }
+pub struct Things { pub(crate) corners: wgpu::Buffer, pub(crate) idx: wgpu::Buffer, pub(crate) parts: Vec<(u32, u32, f32)>, pipe: wgpu::RenderPipeline, cast: wgpu::RenderPipeline, dark: wgpu::RenderPipeline, rows: Room, /** which shape, and which rows: those in the picture, and then all that throw a shadow into it */ seen: Vec<(u32, std::ops::Range<u32>)>, thrown: Vec<(u32, std::ops::Range<u32>)> }
 impl Things {
     pub fn new(g: &Gpu, kit: &Kit, shade: &Shade, s: &Shapes) -> Things {
         let d = &g.device;

@@ -158,7 +158,9 @@ async function main() {
   /** MB: what this page's script holds (Chrome alone says), and the game's own memory as it stands, used or not */
   const memory = () => ({ script: Math.round(((performance as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? NaN) / 1048576), wasm: Math.round(wasm.memory.buffer.byteLength / 1048576) })
   let last = performance.now(), told = 0, on = false, tells = true, stopped = false
-  const sizes = new ResizeObserver(() => { const [w, h] = dots(); if (w !== canvas.width || h !== canvas.height) { canvas.width = w; canvas.height = h; page.resize(w, h) } })
+  const dense = () => canvas.width / Math.max(1, canvas.clientWidth)
+  page.resize(canvas.width, canvas.height, dense())
+  const sizes = new ResizeObserver(() => { const [w, h] = dots(); if (w !== canvas.width || h !== canvas.height) { canvas.width = w; canvas.height = h; page.resize(w, h, dense()) } })
   sizes.observe(canvas)
   const picture = () => {
     if (stopped) return

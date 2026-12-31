@@ -1,11 +1,12 @@
-// node rust/tools/map-icons.mjs : the icons of the web game's map, of its menu, of its ways to get about, its spells and its weapons (apps/game/src/ui/gameicons.ts; game-icons.net, CC BY 3.0) as
+// node rust/tools/map-icons.mjs : the icons of the web game's map, of its ways to get about, its spells and its weapons (apps/game/src/ui/gameicons.ts; game-icons.net, CC BY 3.0)
+// and of the menu (menu-icons.json: SVG paths in a box of 256; Phosphor, MIT) as
 // outlines without curves, for crates/view/src/map/icons.txt and crates/view/src/style/icons.txt: a name, and then its rings, "x,y x,y;x,y ...", in a box of 512.
 import { readFileSync, writeFileSync } from 'node:fs'
 
 const at = (p) => new URL(p, import.meta.url), text = readFileSync(at('../../apps/game/src/ui/gameicons.ts'), 'utf8')
 const icons = (kind) => [...text.matchAll(/^ {2}'([pgmsw]-[a-z]+)': '([^']+)'/gm)].map((m) => [m[1], m[2]]).filter((i) => i[0].startsWith(kind))
 /** how far a chord may be from its curve, of 512 */
-const FINE = 1.2
+let FINE = 1.2
 
 /** the rings of an SVG path */
 function rings(d) {
@@ -52,6 +53,8 @@ function rings(d) {
   if (ring.length > 2) out.push(ring)
   return out
 }
+const menu = Object.entries(JSON.parse(readFileSync(at('menu-icons.json'), 'utf8')))
+// (the menu's are drawn large on a dense screen: finer, and of a box half as large)
 
 // The stunts on the map are drawn here, one for each kind. A stroke is made to an outline, and no two of a picture touch: where one goes under another there is a gap.
 const dots = (n, f) => Array.from({ length: n + 1 }, (_, i) => f(i / n))
@@ -79,10 +82,11 @@ const STUNTS = {
   drawbridge: [stroke([[60, 372], [214, 176]], 60), stroke([[452, 372], [298, 176]], 60), stroke(dots(40, (t) => [24 + 464 * t, 446 + 16 * Math.sin(t * Math.PI * 6)]), 34)],
   tunnel: [stroke([[78, 452], [78, 256], ...round(256, 256, 178, 270, 90), [434, 452]], 72), [[176, 452], [240, 270], [272, 270], [336, 452]]],
 }
-for (const [kind, to] of [['p-', 'map'], ['g-', 'style']]) {
-  // (a way to get about, a spell and a weapon keep their whole names)
-  const made = kind === 'p-' ? [...icons(kind).map(([name, d]) => [name.slice(2), rings(d)]), ...Object.entries(STUNTS)] : [...icons(kind).map(([name, d]) => [name.slice(2), rings(d)]), /* the wrench is the map's too */ ...icons('p-').filter(([name]) => name === 'p-repair').map(([name, d]) => [name.slice(2), rings(d)]), ...['m-', 's-', 'w-'].flatMap(icons).map(([name, d]) => [name, rings(d)])]
-  const lines = made.map(([name, all]) => `${name} ${all.map((r) => r.map((p) => p.map((v) => Math.round(v * 2) / 2).join(',')).filter((p, i, a) => p !== a[i - 1]).join(' ')).join(';')}`)
+const game = (kind, cut) => icons(kind).map(([name, d]) => [name.slice(cut), rings(d)])
+// (a way to get about, a spell and a weapon keep their whole names; the menu's own are drawn large on a dense screen: finer, and of a box half as large)
+const made = { map: () => [...game('p-', 2), ...Object.entries(STUNTS)], style: () => [/* the wrench is the map's too */ ...game('p-repair', 2), ...['m-', 's-', 'w-'].flatMap((k) => game(k, 0)), ...menu.map(([name, d]) => { FINE = 0.06; return [name, rings(d).map((r) => r.map(([x, y]) => [x * 2, y * 2])), 10] })] }
+for (const [to, all] of Object.entries(made)) {
+  const lines = all().map(([name, all, grid = 2]) => `${name} ${all.map((r) => r.map((p) => p.map((v) => Math.round(v * grid) / grid).join(',')).filter((p, i, a) => p !== a[i - 1]).join(' ')).join(';')}`)
   if (lines.some((l) => /NaN/.test(l))) throw new Error('an outline has a place that is no number')
   writeFileSync(at(`../crates/view/src/${to}/icons.txt`), `${lines.join('\n')}\n`)
   console.log(`${to}: ${lines.length} icons, ${(lines.join('\n').length / 1024).toFixed(0)} KB`)
