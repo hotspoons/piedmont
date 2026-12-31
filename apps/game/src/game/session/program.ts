@@ -38,7 +38,7 @@ import { ProgramMenus, type GameMenuHandle, type GameMenuSpec, type GameMenuView
 import { RunPeople, type FightApi, type HealthApi, type NpcApi, type PeopleHost } from './peopleapi'
 import { Places, TOWN, type PlacesApi, type PlacesHost } from './places'
 import { questionsApi, type AskApi, type QuestionsHost } from './questions'
-export type { Answer, AskApi, AskNear } from './questions'
+export type { Answer, AskApi, AskNear, AskPlace } from './questions'
 import { RunPowers, type MagicApi, type PickupsApi, type PowersHost, type WeaponsApi } from './powersapi'
 
 /* ---- what a program can ask the world to do ---------------------------------------------- */
@@ -1021,6 +1021,11 @@ export interface GameDef {
   about?: string
   /** it names no place and needs nothing set up, so it can be played on any world */
   anywhere?: boolean
+  /**
+   * true: `setup` runs at once, for a game with something to show while the map comes, and `api.places` may have nothing yet.
+   * Otherwise a game begins when the streets and houses round the player are read.
+   */
+  early?: boolean
 }
 
 /** What `programs/<id>.ts` default-exports. A function only so the shape is checkable. */
@@ -1112,8 +1117,8 @@ export class GameRun {
     this.menus.spare = (d) => this.spareDirection(d)
     this.people = new RunPeople(host.people, host.actors, (fn) => this.guard(fn))
     this.powers = new RunPowers(host.powers, this.people, (fn) => this.guard(fn))
-    this.questions = questionsApi(host.questions, host.places ?? TOWN, () => host.playerAt(), () => !this.stopped && !this.error)
     this.places = new Places(host.places, () => host.playerAt(), host.places ? 1 + Math.floor(Math.random() * 1e6) : 1)
+    this.questions = questionsApi(host.questions, host.places ?? TOWN, this.places, () => host.playerAt(), () => !this.stopped && !this.error)
   }
 
   get api(): GameApi {

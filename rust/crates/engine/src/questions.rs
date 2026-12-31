@@ -1,7 +1,7 @@
 //! What a game or a level asks of the map: is there a street here, a shop, ground, enough for this level? Whoever asks waits for nothing
 //! and asks once. A question that needs what is still being read is kept until that is here, and answered with yes, with no and a reason
 //! that has a name, or, where nobody can know, with unknown and why. `docs/dev/questions.md`.
-use crate::{hunt, level::OURS, World};
+use crate::{hunt, level::OURS, plan::Road, site::Round, World};
 use piedmont_core::Long;
 use serde_json::{json, Value};
 
@@ -13,6 +13,9 @@ pub enum Question {
     /// a shop or another place people go to, the nearest; `kind`: only of this (`bakery`, or `shop=bakery`)
     Shop { about: [f64; 2], within: f64, kind: Option<String> },
     Ground([f64; 2]),
+    /// The streets and the buildings within so far, for whoever chooses among them by a rule of their own. Answered when every square that
+    /// may have one is read, wherever it is; yes even if there are none. `failed`: some of it could not be read
+    Around { about: [f64; 2], within: f64 },
     /// can this level begin from here? Yes has the level itself
     Level(String),
 }
@@ -56,6 +59,7 @@ impl Question {
             "street" => Question::Street { about, within },
             "shop" => Question::Shop { about, within, kind: v["kind"].as_str().filter(|k| !k.is_empty()).map(String::from) },
             "ground" => Question::Ground(two(&v["near"])?),
+            "around" => Question::Around { about, within },
             "level" => Question::Level(v["id"].as_str()?.into()),
             _ => return None,
         })
@@ -67,6 +71,8 @@ const STALLED: f64 = 45.0;
 const LONGEST: f64 = 180.0;
 /// s from one look to the next
 const LOOK: f64 = 0.25;
+/// m: nobody is told of streets in a wider circle than this
+const WIDEST: f64 = 3000.0;
 /// so many wait at once
 const MOST: usize = 64;
 
@@ -80,14 +86,14 @@ impl Waiting {
     }
     pub fn go(&mut self, w: &World, dt: f64) -> Option<Answer> {
         let at = w.seen_from();
-        let came = w.site.as_ref().map_or((0, 0), |s| (s.streets(at[0], at[2]).missing, s.changes));
+        let came = w.site.as_ref().map_or((0, 0), |s| (match &self.q { Question::Around { about, within } => s.lying_round([about[0], -about[1]], *within).missing, _ => s.streets(at[0], at[2]).missing }, s.changes));
         self.still = if came == self.came { self.still + dt } else { 0.0 };
         (self.came, self.all, self.look) = (came, self.all + dt, self.look - dt);
         let over = self.still > STALLED || self.all > LONGEST;
         if self.look > 0.0 && !over { return None }
         self.look = LOOK;
         // (to look for an answer takes some ms: not before there can be one)
-        if !over && !matches!(self.q, Question::Ground(_)) && w.surveyed().is_none() { return None }
+        if !over && !matches!(self.q, Question::Ground(_) | Question::Around { .. }) && w.surveyed().is_none() { return None }
         w.look_up(&self.q, over)
     }
 }
@@ -116,6 +122,11 @@ impl World {
                 None if { let at = self.seen_from(); (x - at[0]).long(y + at[2]) > s.reach } => Some(Unknown(TooFar)),
                 None => late(),
             },
+            Question::Around { within, .. } if *within > WIDEST => return Some(Unknown(TooFar)),
+            Question::Around { about, within } => {
+                let r = s.lying_round([about[0], -about[1]], *within);
+                return (r.missing == 0 || over).then(|| { let mut v = lie(&r, |r| drives(r)); v["failed"] = json!(r.failed || r.missing > 0); Yes(v) })
+            }
             Question::Street { about, within } => (about, *within, None, NoStreet),
             Question::Shop { about, within, kind } => (about, *within, Some(kind), NoShop),
             Question::Level(_) => return None,
@@ -131,8 +142,7 @@ impl World {
             let is = |k: &str| kind.as_ref().is_none_or(|w| k == w || k.split_once('=').is_some_and(|k| k.1 == w));
             plan.pois.iter().filter(|p| is(&p.kind) && off(p.at) <= within).filter_map(|p| Some((off(p.at), json!({ "x": p.at[0], "y": p.at[1], "name": p.name, "kind": p.kind, "what": hunt::what_is(&p.kind)?, "off": off(p.at) })))).min_by(first)
         } else {
-            // (where a level may begin: no motorway, no path, no bridge, and nothing the map does not say itself)
-            plan.roads.iter().filter(|r| (1.0..=7.5).contains(&r.rank) && !r.link && !r.round && r.decks.is_empty() && r.low.is_empty()).flat_map(|r| r.line.windows(2).filter_map(move |l| {
+            plan.roads.iter().filter(|r| drives(r)).flat_map(|r| r.line.windows(2).filter_map(move |l| {
                 let d = [l[1][0] - l[0][0], l[1][1] - l[0][1]];
                 let long = d[0].long(d[1]);
                 if long <= 0.0 { return None }
@@ -169,11 +179,24 @@ impl World {
     /// whoever asked has gone
     pub fn forget_questions(&mut self) { if let Some(a) = self.get_mut::<Asked>() { a.open.clear(); a.done.clear() } }
 }
+/// where a game or a level may put somebody: no motorway, no path, no bridge, and nothing the map does not say itself
+fn drives(r: &Road) -> bool { (1.0..=7.5).contains(&r.rank) && !r.link && !r.round && r.decks.is_empty() && r.low.is_empty() }
+/// Roads and buildings as a manifest has them (`branches`, `buildings`), metres east and north. `key`: a road's name that no other has.
+pub fn lie(r: &Round, which: impl Fn(&Road) -> bool) -> Value {
+    let cm = |v: f64| (v * 100.0).round() / 100.0;
+    let line = |l: &[[f64; 2]]| l.iter().map(|p| json!([cm(p[0]), cm(0.0 - p[1])])).collect::<Vec<_>>();
+    json!({
+        "branches": r.roads.iter().filter(|r| which(r)).map(|r| { let (a, b) = (r.line[0], r.line[r.line.len() - 1]); json!({ "key": format!("{} {:.1} {:.1} {:.1} {:.1}", r.id, a[0], a[1], b[0], b[1]), "name": if r.name.starts_with('«') { "" } else { &r.name }, "lanes": r.lanes, "coords": line(&r.line) }) }).collect::<Vec<_>>(),
+        "buildings": r.buildings.iter().map(|b| json!({ "ring": line(&b.ring), "area_m2": b.area, "height_m": b.height, "roof": if b.roof == 1 { "flat" } else { "" }, "rect": { "yaw_deg": b.rect.map_or(0.0, |r| r[2]) } })).collect::<Vec<_>>(),
+    })
+}
 /// (a level itself is the engine's business)
 fn outside(q: &Question, a: Answer) -> Answer { match (q, a) { (Question::Level(id), Answer::Yes(l)) => Answer::Yes(json!({ "id": id, "name": l["name"] })), (_, a) => a } }
 pub(crate) fn tick(w: &mut World, dt: f64) {
     let Some(mut a) = w.take::<Asked>() else { return };
     let done = &mut a.done;
     a.open.retain_mut(|(n, q)| match q.go(w, dt) { None => true, Some(r) => { done.push((*n, outside(&q.q, r))); false } });
+    // (the map reads what is asked about and lets go of it when that is answered)
+    if let Some(s) = &mut w.site { s.want(a.open.iter().filter_map(|(_, q)| match &q.q { Question::Around { about, within } => Some(([about[0], -about[1]], *within)), _ => None }).collect()) }
     w.put(a)
 }

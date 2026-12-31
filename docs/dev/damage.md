@@ -17,7 +17,7 @@ Damage is never written into tiles, meshes or the map. It is a short list of hit
 
 Together below 1 MB, however large the world is and however long one plays.
 
-- **Sorted by z14 tile**, as [world-format.md](world-format.md) says under "Layers": each hit lies in the tile of its place. When a tile is loaded its hits are put on; elsewhere they cost nothing. Damage lies over all other layers and is part of the saved game. (That file is on the branch of the world format until it lands.)
+- **Sorted by z14 tile**, as `world-format.md` says under "Layers": each hit lies in the tile of its place. When a tile is loaded its hits are put on; elsewhere they cost nothing. Damage lies over all other layers and is part of the saved game. (That file is on the branch of the world format until it lands.)
 - **Place:** in today's maps metres of the map, as `foot` has them. In the new world steps on the tile's lattice and centimetres over the sea. One pair of functions turns one into the other, and nothing else knows which it is.
 - **A building's id** is today the bits of its middle, in the new world its own id. A hit also keeps the place, so that after a new bake a hole is never moved to a neighbour's house: if the building is gone it is kept and not shown. A crater stays where it is.
 - **Tidying up:** when a list is full, the oldest hit goes that is more than 300 m from every player. If all are nearer, the smallest goes. So nothing mends itself before somebody's eyes, unless they made 2,000 holes in one place.

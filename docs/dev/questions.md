@@ -30,7 +30,11 @@ export default defineGame({
 | `street({ near, within })` | the nearest point of a street that cars use, its name, the way it runs, half its width |
 | `shop({ near, within, kind })` | the nearest shop or other place people go to: its place, name, `kind` as the map says it, `what` in words |
 | `ground({ x, y })` | the height |
+| `place(kind, wish)` | somewhere on a street that cars use (`'road'`) or on a flat roof (`'roof'`), by chance from the seed of `api.places` |
+| `several(kind, n, wish)` | up to `n` of them, `apart` (60 m) from each other |
 | `level(id)` | the name of the level: `evening` (the rush hour) or `errands` can begin from here |
+
+`place` and `several` take the wishes of `api.places.find` that fit a road or a roof: `min`, `clear`, `apart`, `up`, `below`, `urban`, `long`. They look no further than `within`; a game that would rather go further than have nothing asks again. `api.places.along` goes on from a road that was found. The same seed at the same place finds the same, in whatever order the squares of the map come, and whichever of several questions is answered first.
 
 `near` is the player unless said, `within` is 400 m unless said. Places are metres east and north, as everywhere in the API.
 
@@ -41,12 +45,12 @@ The names are for programs and do not change. `text` is a sentence for the playe
 | Answer | Reason | When |
 | --- | --- | --- |
 | no | `no-map` | the world has no map |
-| no | `no-street`, `no-shop`, `no-ground` | all that could have one is read, and there is none |
+| no | `no-street`, `no-shop`, `no-roof`, `no-ground` | all that could have one is read, and there is none |
 | no | `no-way-home` | no two streets that one can drive between, for `evening` |
 | no | `no-errands` | fewer than three shops that one can drive to, for `errands` |
 | no | `no-level` | there is no level of that name |
 | unknown | `not-loaded` | part of the map failed, or did not come in time |
-| unknown | `too-far` | the place, or part of the circle, is further from the player than the map is read |
+| unknown | `too-far` | the place, or part of the circle, is further from the player than the map is read; for `place` and `several`, a circle of more than 3000 m |
 | unknown | `too-many` | 64 questions wait already |
 | unknown | `not-known` | it is no question, or nobody behind this game can answer it |
 
@@ -60,6 +64,8 @@ The names are for programs and do not change. `text` is a sentence for the playe
 
 A waiting question looks for an answer four times a second at most, and only once the streets round the player are all read (`Site::streets`), for making a level takes some milliseconds. It gives up after 45 s in which nothing new came, or 180 s in all. What had failed before it was asked is asked for once more, because somebody wants it. Where a square failed but what is there is enough, the answer is yes.
 
+`Question::Around` is what `place` asks: the streets and buildings within a circle, from `Site::lying_round`, in an order that is the map's. The squares it needs are read for it wherever they are (`Site::want`) and kept until it is answered. `places.ts` chooses among them (`Places.pick`).
+
 Streets and shops are known about 1500 m round the player on a map in squares, and everywhere on a small one. A circle that reaches further can be answered with yes, but not with no: that is `too-far`.
 
 `play_level` asks `Question::Level`. Yes begins the level, no says the reason in the menu and changes nothing, and no answer yet shows "Getting ready..." until there is one.
@@ -68,10 +74,16 @@ Between engine and script: `ask('query', question)` gives a number, and `ask('an
 
 On the page of the TypeScript version, and in a dry run, the whole map is there from the start: `fromPlaces` answers at once. It has no list of shops and no levels by rule, so those two are `not-known` there.
 
+## Games that do not ask
+
+`api.places` answers at once. On a map in squares it answers from the squares that are here, 2000 m round the player at most. So that a game written that way works, `setup` runs only when all squares within 1224 m of the player are read (400 m and three times that: as far as `find` looks when nobody says how far). Until then the board says "Getting ready...". `early: true` in `defineGame` begins at once. A map in one piece begins at once in any case.
+
+A game that finds nowhere to put what it is about says so and ends: `api.finish({ outcome: 'abandoned', text })`. `rust/script/sprint.ts` does.
+
 ## Not done yet
 
-- `api.places` still answers at once, from what the map's manifest has. Its `find` and `several` should become questions too: `await api.ask.place('roof', ...)`.
-- A question may only be about what is read round the player. To ask further off, the map would have to read squares for the question itself.
+- `ask.place` knows roads and roofs. The other kinds of `api.places` (`roadside`, `open`, `rough`, `air`, `water`) need the ground, the water and the walls there, and are still found at once, near the player.
+- `street`, `shop` and `level` may only be about what is read round the player; `Site::want` could read squares for them too.
 - A question cannot be taken back, other than by ending the game.
 - Races and stunts are still asked for at once (`api.races.ids`), before their papers may have come.
 - Levels somebody brings (`learn_levels`) begin at once, whether or not the ground at their start is read.

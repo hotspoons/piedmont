@@ -4,9 +4,14 @@
 //!
 //! Three things go between them: `NOW` numbers both can read and write, so that a frame costs no call for each; `num`,
 //! a question with a number for an answer; and `ask`, anything rarer, as JSON. `ABI` there and here is their version.
-use piedmont_engine::{armout::{ArmOut, Held, IDS}, arms::{Blast, Glow, Noise, Numbers}, car::{turn, Controls}, looks::Ease, modes::{place::From, row::Body, Intent}, physics::{only, Layer}, questions::Question, registry::Rate, rides, Board, Person, Spell, vehicles::colour, weather::Choice, Game, Kind, Mark, World};
+use piedmont_engine::{armout::{ArmOut, Held, IDS}, arms::{Blast, Glow, Noise, Numbers}, car::{turn, Controls}, looks::Ease, modes::{place::From, row::Body, Intent}, physics::{only, Layer}, questions::{lie, Question}, registry::Rate, rides, Board, Person, Spell, vehicles::colour, weather::Choice, Game, Kind, Mark, World};
 use serde_json::{json, Value};
 use std::{cell::{Cell, RefCell}, ptr::NonNull, rc::Rc};
+
+/// m: as far as `api.places` looks for something when nobody says how far (400, and three times that where there is nothing)
+const REACH: f64 = 1224.0;
+/// m: and as far as it is told of streets and houses, on a map in squares
+const KNOWN: f64 = 2000.0;
 
 pub const ABI: u32 = 1;
 /// numbers both sides write: `N` in native.ts
@@ -106,7 +111,19 @@ impl Door for Hands<'_> {
         let n = |v: &Value| v.as_f64().unwrap_or(0.0);
         let told = |r: Result<(), String>| r.map_or_else(Value::String, |()| Value::Null);
         match what {
+            // (a map in squares has its streets and houses in those, not in its manifest: what is here of them round the player. `v`: the `n` of
+            // what the script has; null: that is still so. `missing`: squares within `REACH` that are on their way)
             "map" => match &w.site {
+                Some(s) if s.pieces() => {
+                    let h = w.here();
+                    let r = s.lying_round([h[0], h[2]], KNOWN);
+                    let n = r.roads.iter().map(|r| r.mark()).chain(r.buildings.iter().map(|b| (b.mid[0].to_bits() ^ b.mid[1].to_bits().rotate_left(17)) as usize)).fold(r.roads.len(), |h, v| (h ^ v).wrapping_mul(0x100_01b3)).to_string();
+                    let missing = s.lying_round([h[0], h[2]], REACH).missing;
+                    if v == n.as_str() { return Value::Null }
+                    let mut m = lie(&r, |_| true);
+                    (m["bbox"], m["n"], m["missing"], m["reach"]) = (json!(s.bbox), json!(n), json!(missing), json!(REACH));
+                    m
+                }
                 Some(s) => serde_json::from_str::<Value>(&s.text).ok().map_or(Value::Null, |mut m| json!({ "bbox": m["bbox"].take(), "spine": m["spine"].take(), "branches": m["branches"].take(), "buildings": m["buildings"].take() })),
                 None => json!({ "bbox": [-1000, -1000, 1000, 1000] }),
             },
@@ -348,6 +365,14 @@ impl Program {
         let r = self.script.call(what, dt, &mut Hands(w));
         hear(w, &self.link);
         match r { Ok(s) => Some(s), Err(e) => { self.dead = true; w.rules.cross = false; w.board.menu = None; w.input.claim(false); w.said.push(format!("the game's program stopped: {e}")); None } }
+    }
+    /// `f` with the door open, for what a script asks after it has waited. V8 and QuickJS go on with whoever waited inside the call that brought
+    /// the answer; a browser only does when that call is over and the door is shut.
+    pub fn late<T>(&self, w: &mut World, f: impl FnOnce(&Link) -> T) -> Option<T> {
+        if self.dead { return None }
+        let r = self.link.open(&mut Hands(w), || f(&self.link));
+        hear(w, &self.link);
+        Some(r)
     }
     /// outcome, error, score, goal and what it said, or null
     pub fn state(&mut self, w: &mut World) -> Value { self.call(w, 2, 0.0).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null) }
