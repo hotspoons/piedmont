@@ -253,7 +253,8 @@ fn lands(g: &mut Game, row: &Row, [a, b]: [P; 2], [sink, quick, bank]: [f64; 3])
         if far(seen, [s.at[0], s.at[2]]) > 25.0 { seen = [s.at[0], s.at[2]]; if let Some(r) = &mut g.world.rider { r.state.at = s.at } g.world.camera.eye = s.at; for _ in 0..2 { g.frame(DT); } }
         let (was, air) = (s.vel, !s.grounded);
         let c = match since {
-            None if wings => Intent::default(),
+            // (as the game asks it: rides.rs)
+            None if wings => Intent { dumps: true, ..Default::default() },
             None => Intent { lift: -(sink / m.rise.max(sink)), fwd: 0.0, ..Default::default() },
             // to a walking pace, and then up and down the strip at some ten metres a second
             Some(at) if wings => {

@@ -293,6 +293,14 @@ pub fn step(m: &Air, body: &Body, s: &mut State, c: &Intent, dt: f64, w: &dyn Ar
     *s = State { at: s.at, strike: s.strike, ..n };
     heading(s, dt);
     s.bump = travel(s, d, body, 0.25, w, false);
+    // A bump that is over at once is for the springs of its wheels: rolling, and with nobody pulling, it goes up as the ground does over a dozen
+    // metres and no faster. (Without that a step of a hand's height throws it up at 70 m/s, and what comes down then is a crash.)
+    if c.dumps && has_wings && takes && (was.grounded || n.grounded) && c.nose + c.lift <= 0.0 {
+        let along = hypot(s.vel[0], s.vel[2]);
+        let k = if along > 0.5 { 12.0 / along } else { 0.0 };
+        let rise = under(s.at[0], s.at[2]).zip(under(s.at[0] + s.vel[0] * k, s.at[2] + s.vel[2] * k)).map_or(0.0, |(a, b)| clamp((b - a) / 12.0, 0.0, 0.6));
+        s.vel[1] = s.vel[1].min(along * rise + 0.3)
+    }
     if takes { s.strike = s.strike.max(strike(m, &State { roll: 0.0, pitch: 0.0, ..was }, s.bump, 0.0)) }
     if s.bump > 6.0 && has_wings { s.path = s.path.max(0.1); s.lever *= 0.6 }
     s.speed = hypot(s.vel[0], s.vel[2]) * if sin(s.yaw) * s.vel[0] - cos(s.yaw) * s.vel[2] < -0.5 { -1.0 } else { 1.0 };

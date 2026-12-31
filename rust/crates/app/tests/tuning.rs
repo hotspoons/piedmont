@@ -16,7 +16,7 @@ use std::{path::Path, time::Instant};
 
 const DT: f64 = 1.0 / 60.0;
 const SIZE: [u32; 2] = [320, 180];
-const PLAYED: [&str; 8] = ["speed", "drive", "fly", "weather", "people", "fists", "arms", "heard", "slope", "crash"];
+const PLAYED: [&str; 10] = ["speed", "drive", "fly", "weather", "people", "fists", "arms", "heard", "slope", "crash"];
 const SEEN: [&str; 18] = ["stunts", "burner", "shore", "traffic", "sky", "storm", "day", "street", "high", "sun", "evening", "night", "moon", "rain", "clouds", "meadow", "autumn", "town"];
 
 /// sets one number wherever its owner is
