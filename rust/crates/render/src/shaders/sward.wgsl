@@ -45,7 +45,7 @@ const TURN = mat2x2f(0.8, -0.6, 0.6, 0.8);
 fn painted(p: vec3f, dx: vec2f, dy: vec2f, tall: f32) -> vec4f {
   turf_lean = vec3f(0);
   if (frame.worn.y < 0.5) { return pictured(p, dx, dy, tall, vec2f(0)); }
-  let push = blown(p.xz, tall);
+  let push = swept(p.xz, tall);
   if (frame.worn.y < 1.5) { return pictured(p, dx, dy, tall, push); }
   let there = 1.0 - smoothstep(60.0, 100.0, distance(frame.eye.xyz, p));
   if (there <= 0.0) { return pictured(p, dx, dy, tall, push); }
@@ -57,7 +57,7 @@ fn painted(p: vec3f, dx: vec2f, dy: vec2f, tall: f32) -> vec4f {
 /// Which way the blade at a place leans, for the light that falls on it: added to the way up of the ground. `painted` says it, and with the first style it is nothing.
 var<private> turf_lean: vec3f;
 /// how far the wind has the tips over there, against how tall they are: the gusts of blade.wgsl
-fn blown(at: vec2f, tall: f32) -> vec2f {
+fn swept(at: vec2f, tall: f32) -> vec2f {
   if (frame.worn.w <= 0.0) { return vec2f(0); }
   let wd = vec2f(0.848, 0.53); let time = frame.eye.w;
   let gust = noise(at * 0.09 - wd * time * 0.55) * 1.3 + noise(at * 0.4 - wd * time * 1.5) * 0.5 - 0.55;

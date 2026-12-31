@@ -326,15 +326,16 @@ fn busy_rows() {
     let bad: Vec<String> = rows().iter().filter(|t| t.r.scene == "traffic" && go(&mut put(t.id, t.r.key, t.r.range[0])) == go(&mut put(t.id, t.r.key, t.r.range[1]))).map(|t| format!("{}.{}", t.id, t.r.key)).collect();
     assert_eq!(bad, Vec::<String>::new(), "they change nothing in \"traffic\"");
 }
-/// how many jumps and how many loops are put up about where a map begins, with none asked for and with as many as there may be
+/// how many jumps and how many loops are put up where there is open ground beside the roads, with none asked for and with as many as there may be
 fn stunts_rows() {
     let of = |r: &Told, v: f64| -> Result<usize, String> {
-        let (site, _) = piedmont_os::map(&Place::find(&std::env::var("PIEDMONT_STUNTS").unwrap_or("/workspace/piedmont/data/sites/crofton-md".into()), None)?)?;
+        let (site, _) = piedmont_os::map(&Place::find(&std::env::var("PIEDMONT_STUNTS").unwrap_or("/workspace/piedmont/data/sites/odenton-md".into()), None)?)?;
         let mut g = Game::new(Start { traffic: 0, ..Start::default() }, Some(site))?;
         g.world.patient = true;
         g.world.wishes.stunts = true;
         g.world.tuned(&mut put(r.id, r.r.key, v));
         g.ready(true)?;
+        g.world.place(-3900.0, -4300.0, 0.0);
         for _ in 0..1500 { g.frame(DT); }
         Ok(g.world.stunts().map_or(0, |s| s.list.iter().filter(|f| f.lies == (r.r.key == "low")).count()))
     };
