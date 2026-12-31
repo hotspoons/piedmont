@@ -121,7 +121,7 @@ impl World {
         if post.tree > 0.0 {
             // over the ground it comes down on, a little up on its own crown
             let l = post.tree;
-            let tip = self.site.as_ref().and_then(|s| s.ground(post.at[0] + d[0] * l * 0.8, post.at[1] + d[1] * l * 0.8)).unwrap_or(post.y);
+            let tip = self.site.as_ref().and_then(|s| s.beyond(post.at[0] + d[0] * l * 0.8, post.at[1] + d[1] * l * 0.8, post.y + l)).unwrap_or(post.y);
             f.end = (std::f64::consts::FRAC_PI_2 - (tip - post.y).atan2(l * 0.8) - 0.07).clamp(0.6, 2.1);
             f.spin = (0.12 + v * 0.8 / l).min(1.2);
         } else {

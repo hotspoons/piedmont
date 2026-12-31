@@ -35,6 +35,8 @@ pub trait Tracer {
     /// what is left out of the picture for want of room; none: nothing
     fn short(&self) -> Option<String> { None }
     fn put_far(&mut self, g: &Gpu, key: (u32, u32, u32), ground: &[Corner], photo: &TextureView, cover: &TextureView, trees: Option<&[Vec<crate::Tree>; 4]>);
+    /// one of its trees, which of a quarter: how high it is from now on
+    fn set_far(&mut self, _key: (u32, u32, u32), _q: usize, _i: usize, _tall: f32) {}
     fn keep_far(&mut self, f: &dyn Fn((u32, u32, u32)) -> bool);
     /// which of them are there, which of their quarters, and which finer ones are left out of those
     fn show_far(&mut self, g: &Gpu, s: &[((u32, u32, u32), [bool; 4], Vec<(u32, u32, u32)>)]);

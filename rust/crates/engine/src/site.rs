@@ -257,6 +257,8 @@ pub struct Site {
     pub broken: BTreeMap<Key, String>,
     /// the ground further off than `tiles`, for whoever draws it
     pub outer: Outer, pub anchor: Anchor,
+    /// what stands on that where something is fired into it
+    pub yonder: crate::solid::Yonder,
     /// what one goes on over past the map's own ground
     past: Past,
     /// what failed: how often, and when it is asked for again, by `calls`
@@ -359,7 +361,7 @@ impl Site {
         let cells = (!there.is_empty()).then(|| Cells { size: vt["size_m"].as_f64().unwrap_or(1000.0), dir: vt["dir"].as_str().unwrap_or("vt/0").into(), base: base.clone(), up: up.clone(), there, have: BTreeMap::new(), out: BTreeSet::new(), near: None, making: false, laid: false, net: None, netting: false });
         let wet = Arc::new(base.water.clone());
         let plan = Arc::new(Plan::of(vec![base]));
-        Ok(Site { regions, waves: Default::default(), lee: Reach::default(), now: 0.0, water: Waters::of(&wet), beds: Beds::of(&wet, &plan), doors: Doors::default(), wet, sea: false, sea_at: None, tide: Tide::default(), name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan, network: network_of(&m), mark: list::mark(&text), listed: Listed::default(), surveyor: None, streets: true, text, papers: vec![], night: None, green: None, bare: Arc::default(), ramps: Arc::default(), spots: vec![], tiles: BTreeMap::new(), drawn: BTreeMap::new(), broken: BTreeMap::new(), tries: BTreeMap::new(), calls: 0, eye: None, outer, anchor, past, files, out: BTreeSet::new(), todo: VecDeque::new(), here: Here::default(), quiet: None, last: [0.0; 2], looks: vec![Look::default()], then: 0.0, refused: 0, thrown: 0, waits: false, seen: vec![], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, built: None, wide: None, reach: FAR, wanted: vec![], entries })
+        Ok(Site { yonder: Default::default(), regions, waves: Default::default(), lee: Reach::default(), now: 0.0, water: Waters::of(&wet), beds: Beds::of(&wet, &plan), doors: Doors::default(), wet, sea: false, sea_at: None, tide: Tide::default(), name: m["slug"].as_str().unwrap_or("map").into(), bbox, place: [n(&a["lon"]), n(&a["lat"])], plan, network: network_of(&m), mark: list::mark(&text), listed: Listed::default(), surveyor: None, streets: true, text, papers: vec![], night: None, green: None, bare: Arc::default(), ramps: Arc::default(), spots: vec![], tiles: BTreeMap::new(), drawn: BTreeMap::new(), broken: BTreeMap::new(), tries: BTreeMap::new(), calls: 0, eye: None, outer, anchor, past, files, out: BTreeSet::new(), todo: VecDeque::new(), here: Here::default(), quiet: None, last: [0.0; 2], looks: vec![Look::default()], then: 0.0, refused: 0, thrown: 0, waits: false, seen: vec![], changes: 0, flat: vec![], dirty: false, asked: 0, budget: Budget::default(), scale: Scale::default(), cells, fresh: None, built: None, wide: None, reach: FAR, wanted: vec![], entries })
     }
     /// Is a piece that failed asked for once more? Not at once: a network that is gone for a moment is not back in a millisecond.
     fn again(&mut self, p: Piece) -> bool {
@@ -822,6 +824,8 @@ impl Site {
     pub fn own(&self, x: f64, z: f64) -> bool { self.bare(x, z).is_some() }
     /// How high the far ground is that is drawn at a place past the map's own: what lies there may be on its way still, or be finer than what is drawn.
     pub fn floor(&self, x: f64, z: f64) -> Option<f64> { self.seen.iter().filter(|(mid, half, _)| square(*mid, half + askew(*half), x, z) == 0.0).find_map(|(_, _, l)| l.height(x, z)) }
+    /// what is underfoot for whoever is that high (`level`), or how high the far ground is where the map's own is not here: for what flies out there
+    pub fn beyond(&self, x: f64, z: f64, from: f64) -> Option<f64> { self.level(x, z, from).or_else(|| self.floor(x, z)) }
     /// the map's own, without its streams
     fn bare(&self, x: f64, z: f64) -> Option<f64> {
         // the fine tiles first: where a coarse one overlaps, the fine one is what is drawn

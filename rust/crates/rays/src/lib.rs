@@ -220,6 +220,7 @@ impl Tracer for Rays {
     fn short(&self) -> Option<String> { self.world.short() }
     fn tuned(&mut self, f: &mut dyn FnMut(&mut dyn piedmont_tune::Tuned)) { f(&mut *self.knobs.borrow_mut()) }
     fn put_far(&mut self, g: &Gpu, key: (u32, u32, u32), ground: &[Corner], photo: &TextureView, cover: &TextureView, trees: Option<&[Vec<Tree>; 4]>) { self.world.land(g, key, ground, [photo.clone(), cover.clone()], trees) }
+    fn set_far(&mut self, key: (u32, u32, u32), q: usize, i: usize, tall: f32) { self.world.set_far(key, q, i, tall) }
     fn keep_far(&mut self, f: &dyn Fn((u32, u32, u32)) -> bool) { self.world.keep_far(f) }
     fn show_far(&mut self, g: &Gpu, s: &[((u32, u32, u32), [bool; 4], Vec<(u32, u32, u32)>)]) { self.world.show_far(g, s) }
     fn veil(&mut self, w: &std::collections::BTreeSet<(u32, u32)>) { self.world.veil(w) }

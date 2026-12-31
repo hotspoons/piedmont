@@ -3,7 +3,7 @@
 //! alone. Near the player each is a sleeping body of a car's weight; one that was moved is loose from then on and lies where
 //! it was left. Its place is filled again when the player is `back` metres from it and does not look that way: no clock
 //! counts for that. Where a stunt or the start of a race wants the room nobody parks at all.
-use crate::{car::{turn, Quat, V}, files::breath, lots::{hash, Mark}, modes::place::{apart, Stood}, physics::{Layer, Physics}, plan::{Plan, Ways}, race::Session, site::Tile, stand::What, stunts::{self, Stunts}, World};
+use crate::{car::{turn, Quat, V}, files::breath, lots::{hash, Mark}, modes::place::{apart, Stood}, physics::{Layer, Physics}, plan::{Plan, Ways}, race::Session, site::Tile, stand::What, stunts::{Fixture, self, Stunts}, World};
 use piedmont_core::Long;
 use rapier3d::prelude::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -187,8 +187,8 @@ async fn kerb(t: &Tile, plan: &Plan, made: &Ways, who: usize, clear: &[(P, f64)]
 pub struct Loose { pub car: Parked, pub at: V, pub turn: Quat, body: Option<RigidBodyHandle>, /** where it has been, more or less, for so many steps */ rest: (V, u32), /** while it has no body: how it is dented */ pub(crate) dents: Option<[f32; 16]> }
 impl Loose { pub fn body(&self) -> Option<RigidBodyHandle> { self.body } }
 /// Which of them are more than a picture.
-pub struct Standing { /** m from the player: from there a place is filled again */ pub back: f64, armed: BTreeMap<Key, (Parked, RigidBodyHandle)>, pub loose: BTreeMap<Key, Loose>, /** driven off by somebody: nobody else parks there */ taken: BTreeSet<Key>, looked: Option<([f64; 2], u64, usize)>, told: Option<(u64, usize, u32, u64)>, changes: u64, /** where nobody parks, and who would */ kept: Vec<Kept>, barred: HashSet<Key>, of: Option<(u64, usize)>, turn: u32 }
-impl Default for Standing { fn default() -> Self { Standing { back: 305.0, armed: BTreeMap::new(), loose: BTreeMap::new(), taken: BTreeSet::new(), looked: None, told: None, changes: 0, kept: vec![], barred: HashSet::new(), of: None, turn: 0 } } }
+pub struct Standing { /** m from the player: from there a place is filled again */ pub back: f64, armed: BTreeMap<Key, (Parked, RigidBodyHandle)>, pub loose: BTreeMap<Key, Loose>, /** driven off by somebody: nobody else parks there */ taken: BTreeSet<Key>, looked: Option<([f64; 2], u64, usize)>, told: Option<(u64, usize, u32, u64)>, changes: u64, /** where nobody parks, and who would */ kept: Vec<Kept>, /** the stunts these were worked out from, and what came of them */ ways: (Vec<Fixture>, Vec<Kept>), barred: HashSet<Key>, of: Option<(u64, usize)>, turn: u32 }
+impl Default for Standing { fn default() -> Self { Standing { back: 305.0, armed: BTreeMap::new(), loose: BTreeMap::new(), taken: BTreeSet::new(), looked: None, told: None, changes: 0, kept: vec![], ways: (vec![], vec![]), barred: HashSet::new(), of: None, turn: 0 } } }
 /// does one of these have this place, or one so near that it is the same?
 fn has<T>(all: &BTreeMap<Key, T>, k: &Key) -> bool { !all.is_empty() && all.range([k[0] - NEXT, i32::MIN]..=[k[0] + NEXT, i32::MAX]).any(|o| same(o.0, k)) }
 /// `SAME` as keys count
@@ -273,13 +273,20 @@ impl World {
         self.standing.turn = self.standing.turn.wrapping_add(1);
         let mut new = None;
         if self.standing.turn % LOOKS == 1 {
-            let mut all = vec![];
-            if let Some(s) = self.get::<Stunts>() {
-                for f in &s.list {
+            // (a map may have a thousand, and they stay where they are)
+            let list = self.get::<Stunts>().map_or(&[][..], |s| &s.list);
+            let ways = (list != self.standing.ways.0).then(|| {
+                let mut all = vec![];
+                for f in list {
                     all.push(Kept::new(f.under(), ASIDE));
                     // (one may be driven either way)
                     for (entry, back) in [(true, RUN), (false, [RUN[1], RUN[0]])] { let p = f.port(entry, 0.0); let l = p.way[0].long(p.way[1]); if l > 1e-6 { all.push(Kept::along([p.at[0], p.at[1]], [p.way[0] / l, p.way[1] / l], if entry { [back[0], 0.0] } else { [0.0, back[1]] }, stunts::HALF)) } }
                 }
+                (list.to_vec(), all)
+            });
+            if let Some(w) = ways { self.standing.ways = w }
+            let mut all = self.standing.ways.1.clone();
+            if self.get::<Stunts>().is_some() {
                 if let Some(site) = &self.site { all.extend(site.bare.iter().map(|b| Kept::new(b.at, ASIDE))) }
             }
             for c in self.get::<Session>().iter().flat_map(|s| &s.courses) {

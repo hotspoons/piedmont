@@ -26,6 +26,11 @@ pub const LOW: f32 = 260.0;
 struct Land { weight: u64, round: ([f32; 3], f32), ground: wgpu::Buffer, own: wgpu::BindGroup, /** where its posts are, for the walls round what is left out of it */ posts: Arc<Vec<[f32; 3]>>, /** m: how deep a wall hangs */ deep: f32, /** the trees that stand on each quarter until finer ground brings its own; none: nobody looked for any */ trees: Option<Arc<[Wood; 4]>> }
 /// here too: only near by is each looked at
 type Wood = (Vec<Tree>, Option<(wgpu::Buffer, u32)>);
+/// m: a tree of the far ground stands for all that grow so near to it
+pub const SPREAD: f64 = 9.0;
+/// what a tree is known by
+fn foot(t: &Tree) -> [i32; 2] { [t.at[0], t.at[2]].map(|v| (f64::from(v) * 10.0).round() as i32) }
+fn beside(a: &[i32; 2], b: &[i32; 2]) -> bool { (0..2).map(|i| (f64::from(a[i] - b[i]) / 10.0).powi(2)).sum::<f64>() < SPREAD * SPREAD }
 /// A tile of which something is left out: what, its own triangles, and the walls round that
 #[derive(Clone)]
 struct Hollow { quarters: [bool; 4], cut: Vec<(u32, u32, u32)>, idx: wgpu::Buffer, n: u32, walls: wgpu::Buffer, m: u32 }
@@ -33,7 +38,7 @@ struct Hollow { quarters: [bool; 4], cut: Vec<(u32, u32, u32)>, idx: wgpu::Buffe
 /// the corners of a tile of the far ground that are its posts; those of its walls follow
 const POSTS: usize = ((QUADS + 1) * (QUADS + 1)) as usize;
 #[derive(Clone, Default)]
-struct Lands { all: BTreeMap<(u32, u32, u32), Land>, shown: Vec<((u32, u32, u32), [bool; 4], Vec<(u32, u32, u32)>)>, hollow: BTreeMap<(u32, u32, u32), Hollow>, idx: Option<(wgpu::Buffer, u32)> }
+struct Lands { all: BTreeMap<(u32, u32, u32), Land>, shown: Vec<((u32, u32, u32), [bool; 4], Vec<(u32, u32, u32)>)>, hollow: BTreeMap<(u32, u32, u32), Hollow>, idx: Option<(wgpu::Buffer, u32)>, /** its trees that fell, as they stood */ felled: BTreeMap<[i32; 2], Tree> }
 piedmont_tune::knobs! {
     /// from how far off things are drawn
     pub struct Far "far", "Draw distance" in "day" {
@@ -253,16 +258,40 @@ impl Scene {
             }).collect()), (buffer(bytes(&p.low), v), p.low.len() as u32))),
         });
         // (what was broken off stays off, also where a finer piece comes)
-        if !self.gone.is_empty() { let up = self.pieces.get_mut(&key).unwrap(); for at in p.feet.iter().map(|f| f.at).filter(|f| self.gone.contains(f)).collect::<HashSet<_>>() { up.lose(g, at); tell(&mut self.tracer, key, &p.feet, at) } }
+        if !self.gone.is_empty() { let up = self.pieces.get_mut(&key).unwrap(); for at in p.feet.iter().filter(|f| self.gone.contains(&f.at) || matches!(f.part, Part::Tree(_)) && self.lands.felled.keys().any(|k| beside(k, &f.at))).map(|f| f.at).collect::<HashSet<_>>() { up.lose(g, at); tell(&mut self.tracer, key, &p.feet, at) } }
         self.again(g, key);
     }
     /// the same game on another card, or drawn in another way: what is broken there stays broken
     pub fn after(self, was: &Scene) -> Self { Scene { gone: was.gone.clone(), loose: was.loose.clone(), fallen: was.fallen.clone(), ..self } }
     /// These stand again: the pieces that had them are made anew by the usual way, and the old ones stay until then.
-    pub fn raise(&mut self, all: &[[i32; 2]]) {
+    pub fn raise(&mut self, g: &Gpu, all: &[[i32; 2]]) {
         for k in all { self.gone.remove(k); }
+        let far: Vec<_> = all.iter().filter_map(|k| Some((*k, self.lands.felled.remove(k)?))).collect();
+        for (k, t) in &far { self.set_far(g, *k, t.tall); }
         let all: HashSet<_> = all.iter().collect();
-        self.stale.extend(self.pieces.iter().chain(&self.veiled).filter(|(_, u)| u.feet.iter().any(|f| all.contains(&f.at))).map(|p| *p.0));
+        self.stale.extend(self.pieces.iter().chain(&self.veiled).filter(|(_, u)| u.feet.iter().any(|f| all.contains(&f.at) || matches!(f.part, Part::Tree(_)) && far.iter().any(|k| beside(&k.0, &f.at)))).map(|p| *p.0));
+    }
+    /// The trees of the far ground that is drawn, within a square of it, metres east and south.
+    pub fn yonder(&self, lo: [f64; 2], hi: [f64; 2]) -> Vec<Tree> {
+        let in_ = |t: &Tree| { let p = [t.at[0], t.at[2]].map(f64::from); t.tall > 0.0 && (0..2).all(|i| p[i] >= lo[i] && p[i] < hi[i]) };
+        Self::wood(&self.lands).filter(|((m, r), _)| { let (m, r) = ([m[0], m[2]].map(f64::from), f64::from(*r)); (0..2).all(|i| m[i] + r >= lo[i] && m[i] - r <= hi[i]) }).flat_map(|(_, w)| w.0.iter().filter(|t| in_(t)).copied()).collect()
+    }
+    /// how high a tree of the far ground is from now on, wherever it is drawn; as it stood, if there is one
+    fn set_far(&mut self, g: &Gpu, at: [i32; 2], tall: f32) -> Option<Tree> {
+        let (mut had, p) = (None, at.map(|v| v as f32 / 10.0));
+        for (key, l) in &mut self.lands.all {
+            let ((m, r), Some(w)) = (l.round, &mut l.trees) else { continue };
+            if (m[0] - p[0]).abs() > r || (m[2] - p[1]).abs() > r { continue }
+            for q in 0..4 {
+                let Some(i) = w[q].0.iter().position(|t| foot(t) == at) else { continue };
+                let (all, rows) = &mut Arc::make_mut(w)[q];
+                had = had.or(Some(all[i]));
+                all[i].tall = tall;
+                if let Some((rows, _)) = rows { g.queue.write_buffer(rows, (i * std::mem::size_of::<Tree>()) as u64, bytes(&all[i..=i])) }
+                if let Some(t) = &mut self.tracer { t.set_far(*key, q, i, tall) }
+            }
+        }
+        had
     }
     /// which are to be made anew, each once
     pub fn stale(&mut self) -> std::collections::BTreeSet<(u32, u32)> { std::mem::take(&mut self.stale) }
@@ -285,10 +314,15 @@ impl Scene {
         self.gone.insert(at);
         let mut out = (vec![], None);
         for (key, up) in self.pieces.iter_mut().chain(&mut self.veiled).filter(|(_, u)| u.feet.iter().any(|f| f.at == at)) { tell(&mut self.tracer, *key, &up.feet, at); let (things, tree) = up.lose(g, at); if out.0.is_empty() { out.0 = things } out.1 = out.1.or(tree) }
+        // (or it stood on the far ground)
+        if let Some(t) = self.set_far(g, at, 0.0).filter(|t| t.tall > 0.0) { self.lands.felled.insert(at, t); out.1 = out.1.or(Some(t)) }
         out
     }
     /// a tile of the far ground, its corners in the order of `far_idx`; it is drawn when `show_far` says so
     pub fn put_far(&mut self, g: &Gpu, key: (u32, u32, u32), ground: &[Corner], p: &Photo, trees: Option<&[Vec<Tree>; 4]>) {
+        // (what fell there lies there)
+        let cut = trees.filter(|_| !self.lands.felled.is_empty()).map(|t| { let mut t = t.clone(); for t in t.iter_mut().flatten() { if self.lands.felled.contains_key(&foot(t)) { t.tall = 0.0 } } t });
+        let trees = cut.as_ref().or(trees);
         let d = &g.device;
         let buffer = |b: &[u8], usage| { let to = d.create_buffer(&wgpu::BufferDescriptor { label: Some("far"), size: b.len() as u64, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }); g.queue.write_buffer(&to, 0, b); to };
         self.lands.idx.get_or_insert_with(|| { let i = far_idx(); (buffer(bytes(&i), wgpu::BufferUsages::INDEX), i.len() as u32 / 4) });

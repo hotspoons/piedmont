@@ -575,6 +575,11 @@ impl World {
         self.free(l.span.into_iter().collect());
         for q in 0..4 { for c in self.cuts.remove(&(key, q)).into_iter().flatten().flatten() { self.drop_mesh(Some(c.1)) } }
     }
+    pub fn set_far(&mut self, key: (u32, u32, u32), q: usize, i: usize, tall: f32) {
+        let Some(t) = self.lands.get_mut(&key).and_then(|l| Arc::make_mut(&mut l.trees[q]).get_mut(i)) else { return };
+        t.tall = tall;
+        (self.chosen, self.must) = (None, true)
+    }
     pub fn keep_far(&mut self, f: &dyn Fn((u32, u32, u32)) -> bool) {
         let gone: Vec<Id> = self.lands.keys().copied().filter(|k| !f(*k)).collect();
         if !self.arena.works.apart { for k in gone { self.drop_land(k) } return }

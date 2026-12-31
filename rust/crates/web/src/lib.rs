@@ -25,6 +25,8 @@ static ALL: Counted = Counted;
 
 /// m: what is nearer and ahead has to be there before a game begins
 const AROUND: f64 = 300.0;
+/// s that every picture has for making scenery
+const LEAST: f64 = 0.002;
 /// How much of a picture's time for making things is the map's while some of it is missing. Ground and scenery would take
 /// all of it for minutes, and there would be no small map, no way to anywhere and no races until then.
 /// Until any of it can be drawn it has the larger part, for about a second. (Before the first picture it would keep
@@ -149,6 +151,8 @@ impl Page {
         } else { self.game.world.physics.unheard.clear() }
         self.lap("ears", &mut from);
         self.news.hear(&mut self.game.world);
+        // (however long the game took: with nothing left for it the scenery would never be done, and coarse ground would lie over the roads)
+        if self.on && self.slice.is_none() { let mut p = self.post.borrow_mut(); p.until = p.until.max(now() + LEAST) }
         self.dress.up = self.game.world.height();
         self.dress.sync(&self.gpu, &mut self.scene, self.game.world.site.as_mut(), false);
         self.lap("dress", &mut from);

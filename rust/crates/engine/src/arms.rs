@@ -69,8 +69,8 @@ const LIFE: f64 = 12.0;
 const DROP: f64 = 2.5;
 const FAR: f64 = 500.0;
 const HIGH: f64 = 3000.0;
-/// s between two missiles from the air, and between two from a car
-const AGAIN: [f64; 2] = [0.22, 0.15];
+/// s between two missiles, whatever they are fired from
+const AGAIN: f64 = 0.15;
 /// rad up and down that a car's weapons turn
 const TILT: f64 = std::f64::consts::FRAC_PI_4;
 /// a car's heat of rounds (m/s) at which it is knocked loose, and s in which it cools
@@ -138,10 +138,12 @@ pub struct Arms {
     turned: [f64; 2],
     /// parked cars that were thrown, and s they have been still
     rolling: Vec<(u32, f64)>, heat: Vec<(usize, f64)>, turn: [usize; 2], wait: [f64; 2], count: u32, luck: Rng, alarm: f64,
+    /// a missile was asked for before the next one could go
+    eager: bool,
     /// s until it is said again that something is too far back
     told: f64,
 }
-impl Default for Arms { fn default() -> Self { Arms { numbers: Numbers::default(), on: true, craft: true, out: ArmOut::default(), glows: vec![], dents: Default::default(), bare: None, missiles: vec![], flung: vec![], streaks: vec![], flashes: vec![], fires: vec![], unheard: vec![], by: "blast", fired: 0, landed: 0, last: None, turned: [0.0; 2], rolling: vec![], heat: vec![], turn: [0; 2], wait: [0.0; 2], count: 0, luck: Rng::new(0x3a75), alarm: 0.0, told: 0.0 } } }
+impl Default for Arms { fn default() -> Self { Arms { numbers: Numbers::default(), on: true, craft: true, out: ArmOut::default(), glows: vec![], dents: Default::default(), bare: None, missiles: vec![], flung: vec![], streaks: vec![], flashes: vec![], fires: vec![], unheard: vec![], by: "blast", fired: 0, landed: 0, last: None, turned: [0.0; 2], rolling: vec![], heat: vec![], turn: [0; 2], wait: [0.0; 2], count: 0, luck: Rng::new(0x3a75), alarm: 0.0, eager: false, told: 0.0 } } }
 
 fn vec(v: V) -> Vector { Vector::new(v[0] as f32, v[1] as f32, v[2] as f32) }
 fn of(v: Vector) -> V { [v.x, v.y, v.z].map(f64::from) }
@@ -257,10 +259,10 @@ impl World {
             // (drawn, they come round a moment after the look; what they fire goes where one looks)
             let t = &mut self.arms.turned;
             for (i, (now, to)) in t.iter_mut().zip([yaw, pitch]).enumerate() { let d = if i == 0 { crate::modes::wrap(to - *now) } else { to - *now }; *now += d.clamp(-SLEW * dt, SLEW * dt) }
-            if self.input.tapped("fire") && self.arms.wait[0] <= 0.0 {
+            if self.pulled("fire") {
                 let dir = m.way(yaw, pitch);
                 self.launch(add(m.out([roof[0], roof[1] + TUBE, roof[2]]), dir, 1.0), dir, dot(m.vel, dir).max(0.0), FAR, m.own);
-                self.arms.wait[0] = AGAIN[1];
+                self.arms.wait[0] = AGAIN;
             }
             if self.input.held("gun") {
                 let (s, c) = yaw.sin_cos();
@@ -269,21 +271,27 @@ impl World {
             }
             return
         }
-        let Some((m, guns, rockets)) = self.armed_craft() else { return };
-        if let (Some(r), true) = (rockets, self.input.tapped("airRocket") && self.arms.wait[0] <= 0.0) {
+        let Some((m, guns, rockets)) = self.armed_craft() else { self.arms.eager = false; return };
+        if let (Some(r), true) = (rockets, self.pulled("airRocket")) {
             let i = self.arms.turn[0] % r.at.len();
             let from = m.out(r.at[i]);
             // (one that cannot go where one looks stays on its rail: it would go off beside somebody else)
             if let Some(dir) = self.sight(&m, from, r.cone, Some(self.arms.numbers.speed)) {
                 self.arms.turn[0] += 1;
                 self.launch(from, dir, dot(m.vel, dir).max(0.0), HIGH, m.own);
-                self.arms.wait[0] = AGAIN[0];
+                self.arms.wait[0] = AGAIN;
             } else if self.arms.told <= 0.0 { self.arms.told = 6.0; self.said.push(TURN_TO_IT.into()) }
         }
         if let (Some(g), true) = (guns, self.input.held("airFire")) {
             let mouths: Vec<V> = g.at.iter().map(|p| m.out(*p)).collect();
             if let Some(dir) = self.sight(&m, mouths[0], g.cone, None) { self.shoot(&mouths, dir, dt, &m) }
         }
+    }
+    /// Does a missile go off now? One that was asked for while the last had only just gone goes as soon as it may.
+    fn pulled(&mut self, action: &str) -> bool {
+        if !self.input.tapped(action) && !self.arms.eager { return false }
+        self.arms.eager = self.arms.wait[0] > 0.0;
+        !self.arms.eager
     }
     /// A missile goes off from a place along a way, `carry` m/s faster than it does by itself. `own`: what it was fired
     /// from; it never meets that.
@@ -365,12 +373,12 @@ impl World {
         let on = |t: f64, high: f64| {
             let p = add(from, dir, t);
             if house(s, p) { return Some(What::Thing) }
-            (!self.terrain.has(p[0], p[2]) && s.level(p[0], p[2], high).is_some_and(|g| p[1] < g)).then_some(What::Ground)
+            (!self.terrain.has(p[0], p[2]) && s.beyond(p[0], p[2], high).is_some_and(|g| p[1] < g)).then_some(What::Ground)
         };
         let (mut t, mut high) = (0.0, from[1]);
         while t < far {
             let p = add(from, dir, t);
-            let up = s.ground(p[0], p[2]).map_or(0.0, |g| p[1] - g);
+            let up = s.ground(p[0], p[2]).or_else(|| s.floor(p[0], p[2])).map_or(0.0, |g| p[1] - g);
             let next = (t + (up * 0.4).clamp(1.5, 12.0)).min(far);
             if on(next, high).is_some() {
                 let (mut a, mut b) = (t, next);
@@ -424,8 +432,10 @@ impl World {
     /// what flies goes on, and what was thrown comes to rest: once a step
     pub(crate) fn fly_on(&mut self, dt: f64) {
         self.settle(dt);
-        if self.arms.missiles.is_empty() { return }
+        if self.arms.missiles.is_empty() { if let Some(s) = &mut self.site { s.yonder.clear() } return }
         let mut all = std::mem::take(&mut self.arms.missiles);
+        // (ten times a second is often enough: it is asked for well ahead)
+        for m in &all { if (m.age * 10.0).floor() != ((m.age - dt) * 10.0).floor() { self.ask_yonder(m.at, m.vel, self.arms.numbers.blast.reach) } }
         let mut hits = vec![];
         all.retain_mut(|m| {
             let far = long(m.vel) * dt;
@@ -436,7 +446,7 @@ impl World {
             let mut hit = self.met(m.at, dir, far, BALL, m.own).map(|h| add(m.at, dir, h.1));
             // what is solid is round the player; where one from the air goes there are the ground's heights and the outlines of houses
             if hit.is_none() { if let Some(s) = &self.site {
-                if let Some(g) = s.level(next[0], next[2], m.at[1]).filter(|g| next[1] < *g + 0.05) { hit = Some([next[0], g, next[2]]) }
+                if let Some(g) = s.beyond(next[0], next[2], m.at[1]).filter(|g| next[1] < *g + 0.05) { hit = Some([next[0], g, next[2]]) }
                 else if house(s, next) { hit = Some(next) }
             } }
             m.vel[1] -= DROP * dt;

@@ -1,12 +1,12 @@
 //! What is solid near the player: the ground, the houses, the decks, and trunks, posts and walls. It is added a little in
 //! every picture, the nearest first and well ahead of whoever comes, and nothing walks through the whole map: posts and
 //! houses are kept by squares, and only the squares round the player are looked at. One call does `STEP` work at most.
-use crate::{bridge, bridgework, physics::{self, Physics}, plan, site::Key, stand::Post, wreck::{marks, Wreck}, World};
+use crate::{bridge, bridgework, physics::{self, Physics}, plan, site::{self, Key}, stand::Post, wreck::{marks, Wreck}, World};
 use piedmont_core::Long;
 use rapier3d::prelude::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
-type Cell = (i32, i32);
+pub type Cell = (i32, i32);
 /// m: how wide a square of posts is
 const WIDE: f64 = 16.0;
 fn cell(v: f64) -> i32 { (v / WIDE).floor() as i32 }
@@ -23,6 +23,21 @@ impl Posts {
     pub fn near(&self, x: f64, z: f64, r: f64) -> usize { self.0.values().flatten().filter(|p| (p.at[0] - x).long(p.at[1] - z) < r).count() }
     pub fn is_empty(&self) -> bool { self.0.is_empty() }
 }
+/// The trees of the far ground, which only whoever draws knows of: the squares that something is fired into are asked for
+/// here, and what stands on each is put down. It is let go when nothing is on its way any more.
+#[derive(Default)]
+pub struct Yonder { pub asked: BTreeSet<Cell>, pub had: HashMap<Cell, Vec<Post>> }
+impl Yonder {
+    /// from where to where a square lies, metres east and south
+    pub fn square(c: Cell) -> [[f64; 2]; 2] { let p = [c.0, c.1].map(f64::from); [p.map(|v| v * WIDE), p.map(|v| (v + 1.0) * WIDE)] }
+    pub(crate) fn clear(&mut self) { if !self.asked.is_empty() || !self.had.is_empty() { self.asked.clear(); self.had.clear() } }
+}
+/// their squares, beside those of the tiles
+const YONDER: Key = (u32::MAX, u32::MAX);
+/// m: each of those stands for all that grow so near to it; where one fell, none of them stands once the tile is there
+pub const SPREAD: f64 = 9.0;
+/// s ahead of what is fired that squares are asked for
+const AHEAD: f64 = 1.0;
 /// What one call may do. What each thing costs is counted and not timed, so that it is the same on every computer.
 pub const STEP: usize = 24;
 /// a post is 1; so many corners of a house, faces of a deck or rows of the ground are 1 as well
@@ -50,6 +65,8 @@ pub struct Solid {
     rails: BTreeMap<[u64; 2], Vec<RigidBodyHandle>>,
     /// what each of the posts and railings is that can be hit now, and all that were broken: they do not come back
     pub who: HashMap<ColliderHandle, (Post, RigidBodyHandle)>, pub gone: HashSet<[i32; 2]>, pub wreck: Wreck,
+    /// those of `gone` that were trees of the far ground
+    pub swept: HashSet<[i32; 2]>,
     /// those in the order in which they fell; of a railing also which stretch of a deck it is of; and how often something was raised again: whoever draws looks then
     fell: VecDeque<[i32; 2]>, torn: BTreeMap<[i32; 2], ([u64; 2], Post)>, pub raised: u64,
     /// houses and decks no body can be made of
@@ -72,8 +89,11 @@ impl Solid {
     pub(crate) fn down(&mut self, post: &Post, body: RigidBodyHandle) {
         let k = foot(post.at);
         if self.gone.insert(k) { self.fell.push_back(k) }
+        if self.posts.iter().any(|(k, p)| k.0 == YONDER && p.1.contains(&body)) { self.swept.insert(k); }
         if let Some((i, _)) = self.rails.iter().find(|r| r.1.contains(&body)) { self.torn.insert(k, (*i, *post)); }
     }
+    /// has it been broken off, or did the one fall that stood for it from far off?
+    fn lost(&self, p: &Post) -> bool { self.gone.contains(&foot(p.at)) || p.tree > 0.0 && self.swept.iter().any(|k| { let q = place(*k); (q[0] - p.at[0]).long(q[1] - p.at[1]) < SPREAD }) }
     /// which are too many
     fn over(&self, at: [f64; 2]) -> HashSet<[i32; 2]> {
         let n = self.gone.len().saturating_sub(DOWN);
@@ -115,9 +135,11 @@ impl World {
         let World { solid: s, physics, .. } = self;
         s.gone.retain(|k| !feet.contains(k));
         s.fell.retain(|k| !feet.contains(k));
+        let back: Vec<_> = s.swept.iter().filter(|k| feet.contains(*k)).copied().collect();
+        for k in &back { s.swept.remove(k); }
         s.wreck.all.retain(|f| { let keep = !feet.contains(&foot(f.post.at)); if !keep { f.leave(physics) } keep });
         // (their squares are made solid anew; a foot is known to 5 cm, and may lie just over the line)
-        let cells: HashSet<Cell> = feet.iter().flat_map(|k| { let p = place(*k); [-0.06, 0.06].into_iter().flat_map(move |x| [-0.06, 0.06].map(|z| (cell(p[0] + x), cell(p[1] + z)))) }).collect();
+        let cells: HashSet<Cell> = feet.iter().flat_map(|k| { let p = place(*k); [-0.06, 0.06].into_iter().flat_map(move |x| [-0.06, 0.06].map(|z| (cell(p[0] + x), cell(p[1] + z)))) }).chain(back.iter().flat_map(|k| { let p = place(*k); [-SPREAD, SPREAD].into_iter().flat_map(move |x| [-SPREAD, SPREAD].map(|z| (cell(p[0] + x), cell(p[1] + z)))) })).collect();
         s.posts.retain(|(_, c), (_, all, _)| { let keep = !cells.contains(c); if !keep { away_with(physics, &mut s.who, std::mem::take(all)) } keep });
         // (a deck stays as it is, somebody may be on it: only its railing is put back)
         for k in feet { if let Some((i, p)) = s.torn.remove(k) { if let Some(all) = s.rails.get_mut(&i) { all.push(stand(physics, &mut s.who, &p)) } } }
@@ -134,20 +156,33 @@ impl World {
         let World { site: Some(site), physics, solid: s, .. } = self else { return };
         // (a piece of a wall reaches a little out of its square)
         let r = r + 2.0;
-        for t in site.within_reach(at[0], at[1], r) {
-            let Some(posts) = t.posts.get() else { continue };
-            for x in cell(at[0] - r)..=cell(at[0] + r) { for z in cell(at[1] - r)..=cell(at[1] + r) {
-                let Some(all) = posts.0.get(&(x, z)) else { continue };
-                let k = (t.key, (x, z));
-                if s.posts.get(&k).is_some_and(|h| h.2 >= all.len()) { continue }
-                if !s.posts.contains_key(&k) { s.afar.push_back(k) }
-                let (_, h, n) = s.posts.entry(k).or_insert_with(|| ([x, z].map(|v| (f64::from(v) + 0.5) * WIDE), vec![], 0));
-                while *n < all.len() { if !s.gone.contains(&foot(all[*n].at)) { h.push(stand(physics, &mut s.who, &all[*n])) } *n += 1 }
-            } }
+        let squares = || (cell(at[0] - r)..=cell(at[0] + r)).flat_map(|x| (cell(at[1] - r)..=cell(at[1] + r)).map(move |z| (x, z)));
+        let mut todo: Vec<((Key, Cell), &Vec<Post>)> = vec![];
+        for t in site.within_reach(at[0], at[1], r) { if let Some(posts) = t.posts.get() { todo.extend(squares().filter_map(|c| Some(((t.key, c), posts.0.get(&c)?)))) } }
+        if !site.yonder.had.is_empty() { todo.extend(squares().filter(|c| !told(site, *c)).filter_map(|c| Some(((YONDER, c), site.yonder.had.get(&c)?)))) }
+        for (k, all) in todo {
+            if s.posts.get(&k).is_some_and(|h| h.2 >= all.len()) { continue }
+            if !s.posts.contains_key(&k) { s.afar.push_back(k) }
+            let (_, mut h, mut n) = s.posts.remove(&k).unwrap_or_default();
+            while n < all.len() { if !s.lost(&all[n]) { h.push(stand(physics, &mut s.who, &all[n])) } n += 1 }
+            s.posts.insert(k, ([k.1.0, k.1.1].map(|v| (f64::from(v) + 0.5) * WIDE), h, n));
         }
         while s.afar.len() > AFAR {
             let Some(k) = s.afar.pop_front() else { break };
             if s.posts.get(&k).is_some_and(|p| (p.0[0] - here[0]).long(p.0[1] - here[2]) >= GONE) { if let Some(p) = s.posts.remove(&k) { away_with(physics, &mut s.who, p.1) } }
+        }
+    }
+    /// Where something fired comes near the ground soon: what stands there on ground without a tile of its own is asked for.
+    pub(crate) fn ask_yonder(&mut self, from: [f64; 3], vel: [f64; 3], r: f64) {
+        const LOOKS: usize = 10;
+        for i in 0..=LOOKS {
+            let p = [0, 1, 2].map(|k| from[k] + vel[k] * AHEAD * i as f64 / LOOKS as f64);
+            let Some(site) = &mut self.site else { return };
+            if site.beyond(p[0], p[2], p[1]).is_none_or(|g| p[1] >= g + TALL) { continue }
+            let r = r + 2.0;
+            for x in cell(p[0] - r)..=cell(p[0] + r) { for z in cell(p[2] - r)..=cell(p[2] + r) {
+                if !site.yonder.had.contains_key(&(x, z)) && !site.yonder.asked.contains(&(x, z)) && !told(site, (x, z)) { site.yonder.asked.insert((x, z)); }
+            } }
         }
     }
     /// the same all along a way, as far as it is near the ground
@@ -156,7 +191,7 @@ impl World {
         let n = (far / EACH).ceil().max(1.0);
         for i in 0..n as usize {
             let p = [0, 1, 2].map(|k| from[k] + dir[k] * far * (i as f64 + 0.5) / n);
-            if self.ground(p[0], p[2]).is_some_and(|g| p[1] < g + TALL) { self.rouse([p[0], p[2]], far / n / 2.0 + 2.0) }
+            if self.site.as_ref().and_then(|s| s.beyond(p[0], p[2], p[1])).is_some_and(|g| p[1] < g + TALL) { self.rouse([p[0], p[2]], far / n / 2.0 + 2.0) }
         }
     }
     /// What was thrown far from the player, where no ground is solid, has a piece of it under it, until it is no longer there.
@@ -177,7 +212,7 @@ impl World {
         for (i, k, y) in want {
             if s.floors.contains_key(&(i, k)) { continue }
             let (x0, z0, step) = (f64::from(i) * FLOOR, f64::from(k) * FLOOR, FLOOR / (HEIGHTS - 1) as f64);
-            let h: Vec<Option<f64>> = (0..HEIGHTS * HEIGHTS).map(|n| site.level(x0 + (n / HEIGHTS) as f64 * step, z0 + (n % HEIGHTS) as f64 * step, f64::from(y))).collect();
+            let h: Vec<Option<f64>> = (0..HEIGHTS * HEIGHTS).map(|n| site.beyond(x0 + (n / HEIGHTS) as f64 * step, z0 + (n % HEIGHTS) as f64 * step, f64::from(y))).collect();
             let some: Vec<f64> = h.iter().flatten().copied().collect();
             if some.is_empty() { continue }
             let mean = some.iter().sum::<f64>() / some.len() as f64;
@@ -195,6 +230,8 @@ fn stand(p: &mut Physics, who: &mut HashMap<ColliderHandle, (Post, RigidBodyHand
 fn away_with(p: &mut Physics, who: &mut HashMap<ColliderHandle, (Post, RigidBodyHandle)>, all: Vec<RigidBodyHandle>) {
     for h in all { if let Some(c) = p.bodies.get(h).and_then(|b| b.colliders().first().copied()) { who.remove(&c); p.remove(h) } }
 }
+/// is there a tile that says what stands on a square?
+fn told(site: &site::Site, c: Cell) -> bool { let m = [c.0, c.1].map(|v| (f64::from(v) + 0.5) * WIDE); site.within_reach(m[0], m[1], 0.01).any(|t| t.posts.get().is_some()) }
 pub fn solid(w: &mut World, budget: usize) {
     let at = w.here();
     let World { site: Some(site), terrain, physics, solid: s, .. } = w else { return };
@@ -220,9 +257,10 @@ pub fn solid(w: &mut World, budget: usize) {
     }
     todo.sort_by(|a, b| a.0.total_cmp(&b.0));
     for (_, k, mid, all) in &todo {
-        let (_, h, n) = s.posts.entry(*k).or_insert_with(|| (*mid, vec![], 0));
+        let (_, mut h, mut n) = s.posts.remove(k).unwrap_or_default();
         // (a square with a great many goes on where it stopped)
-        while *n < all.len() && did < budget { if !s.gone.contains(&foot(all[*n].at)) { h.push(stand(physics, &mut s.who, &all[*n])) } *n += 1; did += 1 }
+        while n < all.len() && did < budget { if !s.lost(&all[n]) { h.push(stand(physics, &mut s.who, &all[n])) } n += 1; did += 1 }
+        s.posts.insert(*k, (*mid, h, n));
         if did >= budget { break }
     }
 
