@@ -27,8 +27,9 @@ TOOLS = Path(__file__).resolve().parent
 TARGET = "wasm32-unknown-unknown"
 # what people may put beside a map (web/main.ts, beside): asked for at every start, so it is there and says nothing
 BESIDE = ["courses.json", "stunts.json", "points.json", "zones.json", "menu.json"]
-# what was measured of a map's place (view/src/dress.rs): the game has a common year of green and a common night where it is missing
-MEASURED = ["greenness.json", "nightsky.json"]
+# what was measured of a map's place (view/src/dress.rs): the game has a common year of green and a common night where it is missing,
+# and no air traffic without the airfields (engine/src/papers.rs)
+MEASURED = ["greenness.json", "nightsky.json", "airports.json"]
 ROBOTS = "User-agent: *\nDisallow: /\n"
 
 

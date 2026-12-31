@@ -25,7 +25,6 @@ Each is nearly alone in its files.
 |---|---|---|
 | The picture of a fist or a blow of one's own on foot | L | `engine/arms.rs`, `view/figures/` |
 | Low plants and litter in the ray tracer (`Piece.low`, `Piece.litter`): it draws neither | M | `rays/world.rs` |
-| Air traffic | L | new `engine/flights.rs`, new `view/flights.rs`, `render/things.rs` |
 | Real weather | M | new `engine/weather/real.rs`, `engine/weather/mod.rs`; needs a rule for asking outside services |
 | Stunts | L | new `engine/stunts.rs`, `engine/car.rs`, new `view/stunts.rs` |
 | Masts, guard rails by rule | S | `view/pylon.rs`, `view/props.rs` |
@@ -201,7 +200,7 @@ Each is nearly alone in its files.
 | Lightning | `visuals/lightning.ts`, `weather/lightning.ts` | There: bolts with branches, light in the clouds, in the rain and on the ground, and the thunder of that same stroke, as late as it is far. Never two flashes within 0.7 s. The ray tracer draws no bolt | | `engine/weather/strike.rs`, `render/shaders/bolt.wgsl` |
 | Weather made up from the climate | `weather/simulated.ts` | There | | |
 | Weather there really is or was, radar | `weather/real.ts`, `reports.ts`, `radar.ts` | Missing | M | see above |
-| Air traffic | `flights/`, `visuals/flights.ts` | Missing | L | see above |
+| Air traffic | `flights/`, `visuals/flights.ts` | Partly: simulated aircraft on their way to and from the airports round the map, with their shapes, lamps and contrails, and marks on both maps; off until the menu's row under Time and weather is on. Not: live flights | S | `engine/flights/`, `view/aircraft/`, `render/air.rs` |
 | Captured places (splats) | `visuals/splats.ts` | Missing | XL | |
 | Styles | `visuals/style.ts` | Missing | S | shaders |
 

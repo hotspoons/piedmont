@@ -1,5 +1,5 @@
 //! The command line.
-use piedmont_engine::{site::{Budget, MB}, weather::Choice, Start, World};
+use piedmont_engine::{flights::Choice as Choice0, site::{Budget, MB}, weather::Choice, Start, World};
 use piedmont_os::{place, Place};
 use piedmont_rays::Knobs;
 use piedmont_sound::{sfx::Volumes, Sky};
@@ -24,6 +24,7 @@ piedmont [map] [options]
   --weather <name>    clear, rain, sleet, snow, ice, cloudy, overcast, storm, or simulated: made up from the place's
                       climate, another every day (clear)
   --traffic <n>       cars on the roads (160)
+  --flights <what>    the air traffic: off or simulated (in a window it is what the menu says, and off without one)
   --seed <n>          where chance begins (1 without a window, another each time with one)
   --module <file.wasm[:order]>   a WebAssembly module; as often as you like
   --program <file.ts> a TypeScript game
@@ -71,6 +72,7 @@ pub struct Options {
     pub pace: Vec<Vec<f64>>, pub hand: Option<f64>,
     /// an hour by the sun, or an instant
     pub time: Result<f64, f64>, pub season: usize, pub look: Option<[f64; 6]>, /** its height is over the ground */ pub over: bool, /** all of them, where a picture of each is wanted */ pub looks: Vec<([f64; 6], bool)>, /** what the tuning panel would turn, for a picture */ pub set: Vec<(String, f64)>, /** the ray tracer's settings, which it reads for every picture */ pub rays: Rc<RefCell<Knobs>>,
+    /** the air traffic, if that was said */ pub flights: Option<Choice0>,
     /// metres east and north: a mark on the map; and what of the whole map a picture shows
     pub to: Option<[f64; 2]>, pub whole: Option<[f64; 3]>, /** those of `looks` side by side */ pub panes: bool, /** along `looks` in so many seconds, and how many pictures to each */ pub film: Option<[f64; 2]>,
 }
@@ -135,7 +137,7 @@ pub fn bundled() -> bool { cfg!(windows) && option_env!("PIEDMONT_PACKED").is_so
 impl Options {
     /// none: only help was asked for
     pub fn read(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> {
-        let mut o = Options { check: None, kept: Settings::default(), motion: None, volumes: Volumes::default(), silent: false, sound: None, start: Start::default(), map: None, data: None, files: None, budget: Budget { here: 512 * MB, card: 1536 * MB }, vehicles: vec![], modules: vec![], program: None, dist: dist(), engine: if cfg!(feature = "v8") { "v8" } else { "quickjs" }.into(), size: [1280, 720], full: cfg!(windows) && bundled(), backend: None, keys: vec![], auto: None, seconds: None, shot: None, headless: false, empty: false, pace: vec![], hand: None, time: Ok(14.0), season: 2, look: None, over: false, looks: vec![], set: vec![], rays: Default::default(), to: None, whole: None, panes: false, film: None };
+        let mut o = Options { check: None, kept: Settings::default(), motion: None, volumes: Volumes::default(), silent: false, sound: None, start: Start::default(), map: None, data: None, files: None, budget: Budget { here: 512 * MB, card: 1536 * MB }, vehicles: vec![], modules: vec![], program: None, dist: dist(), engine: if cfg!(feature = "v8") { "v8" } else { "quickjs" }.into(), size: [1280, 720], full: cfg!(windows) && bundled(), backend: None, keys: vec![], auto: None, seconds: None, shot: None, headless: false, empty: false, pace: vec![], hand: None, time: Ok(14.0), season: 2, look: None, over: false, looks: vec![], set: vec![], rays: Default::default(), to: None, whole: None, panes: false, film: None, flights: None };
         let kept: serde_json::Value = std::fs::read_to_string(place::settings()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         // (a run without a window is the same every time, whatever somebody chose in the menu)
         let args: Vec<String> = args.collect();
@@ -170,6 +172,7 @@ impl Options {
                 "--season" => { let s = v()?; o.season = SEASONS.iter().position(|x| x.0 == s).ok_or_else(|| format!("no season is called {s}"))? }
                 "--weather" => { let s = v()?; o.start.weather = Choice::named(&s).ok_or_else(|| format!("no weather is called {s}"))? }
                 "--traffic" => o.start.traffic = num(v()?)? as usize,
+                "--flights" => { let s = v()?; o.flights = Some(Choice0::named(&s).ok_or_else(|| format!("--flights: off or simulated, not {s}"))?) }
                 "--data" => o.data = Some(v()?),
                 "--memory" => o.budget.here = num(v()?)?.max(0.0) as u64 * MB,
                 "--card" => o.budget.card = num(v()?)?.max(0.0) as u64 * MB,
@@ -213,7 +216,7 @@ impl Options {
             o.start.vehicle = serde_json::from_str::<serde_json::Value>(&t).ok().and_then(|d| d["id"].as_str().map(String::from)).ok_or_else(|| format!("{} is not a vehicle file", f.display()))?;
             o.start.vehicles.push(t);
         }
-        o.kept = Settings { map: o.map.clone(), vehicle: o.start.vehicle.clone(), weather: o.start.weather, hour: o.time.ok(), season: o.season, volume: o.volumes.all, engine: o.volumes.engine, effects: o.volumes.effects, full: Settings::read(&kept).full, motion: o.motion.or(Settings::read(&kept).motion), ..Settings::read(&kept) };
+        o.kept = Settings { map: o.map.clone(), vehicle: o.start.vehicle.clone(), weather: o.start.weather, hour: o.time.ok(), season: o.season, volume: o.volumes.all, engine: o.volumes.engine, effects: o.volumes.effects, full: Settings::read(&kept).full, flights: o.flights.map_or(Settings::read(&kept).flights, |f| f != Choice0::Off), motion: o.motion.or(Settings::read(&kept).motion), ..Settings::read(&kept) };
         // (what the command line says of the time goes before what the menu kept)
         if std::env::args().any(|a| a == "--time") { (o.kept.clock, o.kept.day) = (false, None) }
         Ok(Some(o))

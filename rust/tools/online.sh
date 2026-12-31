@@ -6,7 +6,7 @@
 # last step nothing online has changed.
 #   LOOK=1 …       all of it but the sending; needs no token
 #   sh rust/tools/online.sh --back [version]      the version before is online again; --check says which there are
-# MEASURED=<folder of baked maps> has greenness.json and nightsky.json for a map that is trimmed already and lacks them (site.py).
+# MEASURED=<folder of baked maps> has greenness.json, nightsky.json and airports.json for a map that is trimmed already and lacks them (site.py).
 # PAGE=<folder> takes a page that is built. What the rest of the environment says: services/worldeditor/deploy-rust.mjs.
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)

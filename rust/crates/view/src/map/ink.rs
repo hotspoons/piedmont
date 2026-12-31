@@ -77,12 +77,14 @@ impl Pen {
 const EM: f64 = 1.08;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind { Stunt, Yours, Thing, Other, Goal, Own }
+pub enum Kind { Stunt, /** an aircraft: it lies over what is on the ground, and takes no room from it */ Air, Yours, Thing, Other, Goal, Own }
 /// a thing worth finding; `held`: at the edge of the picture while it is outside of it
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mark { pub at: [f64; 2], pub kind: Kind, /** of a stunt, or of what one left standing */ pub icon: &'static str, pub label: String, pub held: bool }
 /// the ground a stunt's picture stands on
 pub const LILAC: u32 = 0xc3a6ff;
+/// and an aircraft's
+pub const SKY: u32 = 0x8fd0ff;
 /// What a piece of a stunt is on the map: its picture, and what the legend calls it. None: it is only road between two of them.
 pub fn stunt(piece: &str) -> Option<(&'static str, &'static str)> {
     Some(match piece { "loop" => ("loop", "Loop"), "corkscrew" => ("corkscrew", "Corkscrew"), "jump" => ("jump", "Jump"), "ramp" | "rampDown" | "table" => ("ramp", "Ramp"), "hump" | "waves" => ("hump", "Hump"), "turn" | "bank2" | "bank6" => ("banked", "Banked curve"), "drawbridge" | "bridge" => ("drawbridge", "Drawbridge"), "tunnel1" | "tunnel" | "tunnel2" => ("tunnel", "Tunnel"), _ => return None })
@@ -124,7 +126,7 @@ pub fn write(p: &mut Pen, l: &Lens, me: Option<Me>, marks: &[Mark], cells: &[(&[
     let u = p.u;
     let (mut room, mut spots) = (Room::new(l, u), Vec::<[f64; 2]>::new());
     let many = |m: &Mark| matches!(m.kind, Kind::Stunt | Kind::Yours);
-    for m in marks.iter().filter(|m| !many(m)) { let at = l.project(m.at[0], m.at[1]); if at.deep > 0.0 { spots.push([at.x, at.y]); room.claim(at.x, at.y - 8.0 * u, 26.0 * u, 30.0 * u, 0.0); } }
+    for m in marks.iter().filter(|m| !many(m) && m.kind != Kind::Air) { let at = l.project(m.at[0], m.at[1]); if at.deep > 0.0 { spots.push([at.x, at.y]); room.claim(at.x, at.y - 8.0 * u, 26.0 * u, 30.0 * u, 0.0); } }
     // Of what one left standing and of the stunts as many as there is room for, the first of them always. By how far they are from each other and not by the page's
     // squares: the small map turns under them, and none may come and go with that.
     let side = u * if whole { 26.0 } else { 20.0 };
@@ -224,7 +226,7 @@ fn places(p: &mut Pen, l: &Lens, cells: &[(&[Name], &[Place])], room: &mut Room,
     }
 }
 /// is what it is called written beside it, if there is room
-fn named(l: &Lens, u: f64, m: &Mark, whole: bool) -> bool { whole && !m.label.is_empty() && (m.kind != Kind::Stunt || l.scale / u > 0.5) }
+fn named(l: &Lens, u: f64, m: &Mark, whole: bool) -> bool { whole && !m.label.is_empty() && (!matches!(m.kind, Kind::Stunt | Kind::Air) || l.scale / u > 0.5) }
 fn mark(p: &mut Pen, l: &Lens, m: &Mark, whole: bool, me: Option<Me>, told: bool) {
     let (u, at) = (p.u, l.project(m.at[0], m.at[1]));
     let r = u * match m.kind { Kind::Other => 5.0, _ if !m.icon.is_empty() => 9.0, _ => 7.0 } * if whole { 1.25 } else { 1.0 };
@@ -241,7 +243,7 @@ fn mark(p: &mut Pen, l: &Lens, m: &Mark, whole: bool, me: Option<Me>, told: bool
             [x, y] = to_edge(l.w, l.h, edge, c, if at.deep > 0.0 { [at.x - c[0], at.y - c[1]] } else { [dx * s - dy * k, -(dx * k + dy * s)] });
         }
     }
-    let colour = match m.kind { Kind::Goal | Kind::Other => SAND, Kind::Own => ROSE, Kind::Thing => 0x7fd6a2, Kind::Yours => 0xffffff, Kind::Stunt => LILAC };
+    let colour = match m.kind { Kind::Goal | Kind::Other => SAND, Kind::Own => ROSE, Kind::Thing => 0x7fd6a2, Kind::Yours => 0xffffff, Kind::Stunt => LILAC, Kind::Air => SKY };
     let ink = rgba(DARK, 1.0);
     match m.kind {
         // a pin that stands on the place itself

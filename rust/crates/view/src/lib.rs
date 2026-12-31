@@ -1,5 +1,6 @@
 //! What a `World` looks like, as the plain data the renderer takes. Between the two, and the same in a window and in a
 //! page: no window, files, threads or clock here either.
+mod aircraft;
 mod bare;
 mod arms;
 mod brook;
@@ -44,6 +45,7 @@ mod walls;
 mod water;
 mod ways;
 pub mod trees;
+pub use aircraft::Fleet;
 pub use dress::{Dress, Made};
 pub use makers::built_in;
 pub use stuff::stuff;
@@ -113,6 +115,8 @@ fn paint(g: &Gpu, s: &mut Scene, v: Option<&mut View>, sun: &mut Sun, w: &World,
     // (each who looks has markers of their own: these are of the one there is)
     thread_local! { static MARKS: std::cell::RefCell<markers::Markers> = std::cell::RefCell::default() }
     let marked = MARKS.with_borrow_mut(|m| m.see(w));
+    thread_local! { static FLEET: std::cell::RefCell<aircraft::Fleet> = std::cell::RefCell::default() }
+    s.fly(g, FLEET.with_borrow_mut(|f| f.see(w, pane.size, dt.is_none())).as_ref());
     all.extend(marked.things);
     lamps.splice(own..own, marked.lamps);
     let swell = w.site.as_ref().map(|s| { let (breeze, band, row) = s.waves.told(w.time); Swell { piers: water::piers(w), wash: wake::washes(w), breeze, band, row, fetch: OPEN as f32, shore: s.sea.then(|| Shore { corner: s.lee.corner.map(|v| v as f32), step: reach::STEP as f32, side: reach::SIDE as u32, dots: s.lee.dots.clone(), stamp: s.lee.stamp }) } }).unwrap_or_default();

@@ -3,6 +3,7 @@
 import hashlib
 import importlib.util
 import json
+import re
 import struct
 import tempfile
 import unittest
@@ -36,6 +37,7 @@ class Site(unittest.TestCase):
         (web / "logos.webp").write_bytes(b"a brand's")
         (web / "greenness.json").write_text("{}")
         (web / "nightsky.json").write_text("{\"a\":1}")
+        (web / "airports.json").write_text("{\"v\":1}")
         return web.parent
 
     def stage(self, ground: bytes) -> dict:
@@ -48,7 +50,7 @@ class Site(unittest.TestCase):
     def test_what_goes_up(self):
         first = self.stage(b"ground")
         by, page = self.at / "out" / "by", self.at / "out" / "page"
-        self.assertEqual(sorted(first), ["greenness.json", "manifest.json", "nightsky.json", "p/3/1_2.pack", "roadgraph.bin"])
+        self.assertEqual(sorted(first), ["airports.json", "greenness.json", "manifest.json", "nightsky.json", "p/3/1_2.pack", "roadgraph.bin"])
         for name, h in first.items():
             f = by / h[:2] / (h + Path(name).suffix)
             self.assertEqual(hashlib.sha256(f.read_bytes()).hexdigest()[:24], h)
@@ -62,6 +64,14 @@ class Site(unittest.TestCase):
         self.assertEqual(first["roadgraph.bin"], second["roadgraph.bin"])
         self.assertEqual({f.stem for f in by.rglob("*") if f.is_file()}, set(second.values()))
 
+    def test_the_page_asks_for_all_the_engine_reads(self):
+        rust = Path(__file__).resolve().parents[2] / "rust"
+        page, papers = (rust / "web" / "main.ts").read_text(), (rust / "crates" / "engine" / "src" / "papers.rs").read_text()
+        names = re.findall(r'"([a-z]+\.json)"', "".join(line for line in papers.splitlines() if line.startswith("pub const")))
+        self.assertIn("airports.json", names)
+        for n in names:
+            self.assertIn(f"'{n}'", page)
+
     def test_a_map_that_is_trimmed_already(self):
         town = self.town(b"ground")
         web, baked = town / "web", self.at / "baked" / "town" / "web"
@@ -70,7 +80,7 @@ class Site(unittest.TestCase):
         manifest = {k: v for k, v in json.loads((web / "manifest.json").read_text()).items() if k != "logos"} | {"bbox": [0, 0, 1, 1]}
         for d in (web, baked):
             (d / "manifest.json").write_text(json.dumps(manifest))
-        for f in ("greenness.json", "nightsky.json"):
+        for f in ("greenness.json", "nightsky.json", "airports.json"):
             (web / f).rename(baked / f)
         was = {f.relative_to(web): f.read_bytes() for f in web.rglob("*") if f.is_file()}
 
@@ -89,6 +99,7 @@ class Site(unittest.TestCase):
             got = out("with")
             self.assertEqual(got.pop("nightsky.json"), b'{"a":1}')
             self.assertEqual(got.pop("greenness.json"), b"{}")
+            self.assertEqual(got.pop("airports.json"), b'{"v":1}')
             self.assertEqual(got, {str(k): v for k, v in was.items()})
             # and the map that was given is not touched; nor is another place's year taken for this one's
             self.assertFalse((web / "greenness.json").exists())

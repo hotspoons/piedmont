@@ -104,6 +104,7 @@ impl Scene {
             // (a wire far off is thinner than a dot, and most rays go past it)
             r.set_pipeline(&self.wire);
             for (b, n) in self.pieces.values().filter(|t| super::in_view(&sight, t.round)).filter_map(|t| t.wires.as_ref()) { r.set_vertex_buffer(0, b.slice(..)); r.draw(0..6, 0..*n) }
+            self.air.draw(&mut r);
             self.lights.draw(&mut r);
             self.veils.draw(&mut r);
             self.puffs.draw(&mut r);
