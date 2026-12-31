@@ -18,16 +18,17 @@ One line for each feature. Updated 31 December 2026. How the later work is meant
 | Mouse and controller only while the game's window is in front | Done |
 | Gravity in the tuning panel works for everything | Done |
 | Smooth ring while a button is held | Done |
+| Pictures of weapons and spells on the screen | Done |
+| "Repair the world" in the pause menu | Done |
+| The view widens and trembles at high speed (off, low or full) | Done |
+| Calmer corn and soy fields | Done |
+| Small map keeps up in fast flight, and comes back after a lost connection | Done |
 
 ## In the last tests
 
 | Feature | State |
 |---|---|
-| Pictures of weapons and spells on the screen | Testing |
-| "Repair the world" in the pause menu | Testing |
-| The view widens and trembles at high speed (off, low or full) | Testing |
-| Calmer corn and soy fields | Testing |
-| Small map keeps up in fast flight, and comes back after a lost connection | Testing |
+| Menu themes: a world or a game chooses one of four looks, with colors and fonts of its own | Testing |
 
 ## Next, in this order
 
@@ -58,7 +59,7 @@ One line for each feature. Updated 31 December 2026. How the later work is meant
 | Feature | State |
 |---|---|
 | Better aircraft models, inside and out | Started |
-| Menu themes for each world | Started |
+| A page in the editor to design a menu theme, with a live preview | Planned |
 | Evenly loud sound | Planned |
 | Rocks on slopes, better water edges | Started |
 | Split screen | Started |

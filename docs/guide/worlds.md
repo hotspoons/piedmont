@@ -63,6 +63,28 @@ once the world is saved. A description is optional.
 height** (1 is as measured) and, optionally, a fixed **Water height**. A player can still change
 season and style, and a link can override them with `?season=` and `?style=`.
 
+**Menu** is how the game's menu looks while this world is open: *Standard*, *Atlas* (the world's own map, on dark paper),
+*Garage* (your vehicle in a room of its own paint) or *Wide shot* (the world itself, and very large words). Another world
+has another menu. A player who would rather have one menu everywhere picks it under **Screen > Menu style**. An agent or a
+hand-written definition can give `look.menu` colours and fonts of its own, over any of the four. All of it is optional:
+
+```json
+{
+  "name": "Harbour at night", "like": "atlas",
+  "colors": { "page": "#10202c", "ink": "#e8f0f4", "accent": "#0f6f9c", "mark": "#7cc7ee" },
+  "map": { "water": "#1b4a66", "highway": "#d08a30" },
+  "fonts": { "titles": "league gothic", "text": "barlow" },
+  "still": false
+}
+```
+
+`colors`: `page` (what all is written on), `ink`, `soft` (smaller print), `line`, `accent` (what is in hand), `on_accent`
+(what is written on that), `mark` (letters that stand out) and `warn`. `map`, for Atlas: `land`, `water`, `green`, `built`,
+`road`, `highway`, `route`. Fonts: `plex`, `fraunces`, `archivo`, `league gothic`, `barlow`. `still: true` leaves out all
+movement. A color that could not be read on what it is written on is made lighter or darker until it can, and the game says so. In
+*Garage* the walls are as dark as the room needs, so `page` gives them their hue only. The same words in a file `menu.json` beside a
+map's `web` folder do the same without the editor (the Rust game only: the older web game has one menu).
+
 **Upkeep** is how well the place is kept: *Idyllic* (every lawn mown, every wall clean), *Lived-in*, *Worn* or
 *Neglected*. You set the level; the map does the rest. Yards differ from lot to lot, industry and shops are rougher
 than homes, and the edge of a busy road is rougher than a side street. A player can choose another, and

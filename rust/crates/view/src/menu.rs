@@ -3,9 +3,9 @@
 //! which are the host's, it asks (`asks`). What was chosen is `now`, for the host to keep between runs.
 use crate::{stage::{Job, Pose, Posed}, style::{self, cap, Face, Hit, Item, Kind, Motion, Pane}, govern::{Governor, Took, HIGH, LEVELS, RATES}, light::{Season, SEASONS}, tuner::{Tuner, Tuning}};
 use keys::Page;
-use style::three::{self, Shown, NAMES};
+use style::{dress::Dress, three::{self, Shown, NAMES}};
 use piedmont_render::Sitter;
-use piedmont_engine::{vehicles::Group, by_the_sun, input::{self, Binds, Pad}, looks::{civil, day_of, day_there, season_on, Wishes}, settings::Setting, weather::Choice, World};
+use piedmont_engine::{vehicles::Group, by_the_sun, input::{self, Binds, Pad}, looks::{civil, day_of, day_there, season_on, Wishes}, settings::Setting, theme::Theme, weather::Choice, World};
 use serde_json::{json, Value};
 use std::{cell::{Cell, RefCell}, collections::{BTreeSet, HashMap}, sync::Arc};
 mod keys;
@@ -47,8 +47,8 @@ pub const MOTION: [(&str, f64); 3] = [("off", 0.0), ("low", 0.5), ("full", 1.0)]
 const FAMILIES: [&str; 4] = ["Ambience", "Weather", "Tires and traffic", "Weapons"];
 /// what is kept between runs
 #[derive(Clone, Debug, PartialEq)]
-pub struct Settings { pub map: Option<String>, pub vehicle: String, pub weather: Choice, /** by the sun; none: never chosen */ pub hour: Option<f64>, /** which of SEASONS */ pub season: usize, /** 0 to 1 each */ pub volume: f64, pub engine: f64, pub effects: f64, /** s the press that got into a vehicle is held for a new one */ pub hold: f64, /** the whole screen; none: never chosen */ pub full: Option<bool>, /** what was turned in the tuning panel */ pub tuning: Tuning, /** the keys and buttons that are not as they came */ pub binds: Binds, /** the day, counted from 1970; none: never chosen */ pub day: Option<i64>, /** date and hour are what they are there now */ pub clock: bool, pub puddles: bool, pub mute: bool, /** the world, the weather, vehicles, weapons */ pub families: [f64; 4], /** metres and km/h */ pub metric: bool, /** what is not shown, by the names of `World::hides` */ pub hidden: BTreeSet<String>, /** which of UPKEEP */ pub upkeep: usize, /** which of REFLECTS */ pub reflects: usize, /** which of LEVELS */ pub detail: usize, /** pictures a second to be held, one of RATES; 0: none */ pub rate: u32, /** 0 to 1 each: the menu's own sounds, and how hard a pad is shaken */ pub menus: f64, pub rumble: f64, /** which of MOTION; none: never chosen */ pub motion: Option<usize>, /** loops and ramps by rule */ pub stunts: bool, /** the camera goes up for down, by the mouse and by the pad */ pub invert_mouse: bool, pub invert_pad: bool, /** which of the looks of the menu, by `STYLES` */ pub style: usize }
-impl Default for Settings { fn default() -> Self { Settings { map: None, vehicle: "drive".into(), weather: Choice::Clear, hour: None, season: 2, volume: 0.8, engine: 1.0, effects: 0.7, hold: 0.5, full: None, tuning: Tuning::default(), binds: Binds::default(), day: None, clock: false, puddles: false, mute: false, families: [1.0; 4], metric: false, hidden: BTreeSet::new(), upkeep: 1, reflects: 2, detail: HIGH, rate: 60, menus: 1.0, rumble: 1.0, motion: None, stunts: false, invert_mouse: false, invert_pad: false, style: 0 } } }
+pub struct Settings { pub map: Option<String>, pub vehicle: String, pub weather: Choice, /** by the sun; none: never chosen */ pub hour: Option<f64>, /** which of SEASONS */ pub season: usize, /** 0 to 1 each */ pub volume: f64, pub engine: f64, pub effects: f64, /** s the press that got into a vehicle is held for a new one */ pub hold: f64, /** the whole screen; none: never chosen */ pub full: Option<bool>, /** what was turned in the tuning panel */ pub tuning: Tuning, /** the keys and buttons that are not as they came */ pub binds: Binds, /** the day, counted from 1970; none: never chosen */ pub day: Option<i64>, /** date and hour are what they are there now */ pub clock: bool, pub puddles: bool, pub mute: bool, /** the world, the weather, vehicles, weapons */ pub families: [f64; 4], /** metres and km/h */ pub metric: bool, /** what is not shown, by the names of `World::hides` */ pub hidden: BTreeSet<String>, /** which of UPKEEP */ pub upkeep: usize, /** which of REFLECTS */ pub reflects: usize, /** which of LEVELS */ pub detail: usize, /** pictures a second to be held, one of RATES; 0: none */ pub rate: u32, /** 0 to 1 each: the menu's own sounds, and how hard a pad is shaken */ pub menus: f64, pub rumble: f64, /** which of MOTION; none: never chosen */ pub motion: Option<usize>, /** loops and ramps by rule */ pub stunts: bool, /** the camera goes up for down, by the mouse and by the pad */ pub invert_mouse: bool, pub invert_pad: bool, /** which of the looks of the menu the player will have in every world; none: as the world has it */ pub style: Option<usize> }
+impl Default for Settings { fn default() -> Self { Settings { map: None, vehicle: "drive".into(), weather: Choice::Clear, hour: None, season: 2, volume: 0.8, engine: 1.0, effects: 0.7, hold: 0.5, full: None, tuning: Tuning::default(), binds: Binds::default(), day: None, clock: false, puddles: false, mute: false, families: [1.0; 4], metric: false, hidden: BTreeSet::new(), upkeep: 1, reflects: 2, detail: HIGH, rate: 60, menus: 1.0, rumble: 1.0, motion: None, stunts: false, invert_mouse: false, invert_pad: false, style: None } } }
 impl Settings {
     /// whatever in it is not what it should be is as if it were not there
     pub fn read(v: &Value) -> Settings {
@@ -65,7 +65,7 @@ impl Settings {
             upkeep: UPKEEP.iter().position(|u| v["upkeep"] == u.0).unwrap_or(d.upkeep), reflects: REFLECTS.iter().position(|u| v["reflections"] == *u).unwrap_or(d.reflects),
             detail: LEVELS.iter().position(|u| v["detail"] == *u).unwrap_or(d.detail), rate: v["rate"].as_u64().and_then(|r| RATES.into_iter().find(|x| u64::from(*x) == r)).unwrap_or(d.rate),
             menus: of("menus", d.menus), rumble: of("rumble", d.rumble), motion: MOTION.iter().position(|m| v["motion"] == m.0),
-            stunts: v["stunts"] == true, invert_mouse: v["invertMouse"] == true, invert_pad: v["invertPad"] == true, style: NAMES.iter().position(|n| v["menuStyle"] == *n).unwrap_or(d.style),
+            stunts: v["stunts"] == true, invert_mouse: v["invertMouse"] == true, invert_pad: v["invertPad"] == true, style: NAMES.iter().position(|n| v["menuStyle"] == *n),
         }
     }
     /// writes them into what is kept already, and leaves the rest of that alone
@@ -73,7 +73,7 @@ impl Settings {
         if !v.is_object() { *v = json!({}) }
         for (k, x) in [("vehicle", json!(self.vehicle)), ("weather", json!(self.weather.name())), ("season", json!(SEASONS[self.season].0)), ("volume", json!(self.volume)), ("engine", json!(self.engine)), ("effects", json!(self.effects)), ("hold", json!(self.hold))] { v[k] = x }
         self.tuning.write(v);
-        for (k, x) in [("clock", json!(self.clock)), ("puddles", json!(self.puddles)), ("mute", json!(self.mute)), ("metric", json!(self.metric)), ("families", json!(self.families)), ("hidden", json!(self.hidden)), ("upkeep", json!(UPKEEP[self.upkeep].0)), ("reflections", json!(REFLECTS[self.reflects])), ("detail", json!(LEVELS[self.detail])), ("rate", json!(self.rate)), ("menus", json!(self.menus)), ("rumble", json!(self.rumble)), ("stunts", json!(self.stunts)), ("invertMouse", json!(self.invert_mouse)), ("invertPad", json!(self.invert_pad)), ("menuStyle", json!(NAMES[self.style]))] { v[k] = x }
+        for (k, x) in [("clock", json!(self.clock)), ("puddles", json!(self.puddles)), ("mute", json!(self.mute)), ("metric", json!(self.metric)), ("families", json!(self.families)), ("hidden", json!(self.hidden)), ("upkeep", json!(UPKEEP[self.upkeep].0)), ("reflections", json!(REFLECTS[self.reflects])), ("detail", json!(LEVELS[self.detail])), ("rate", json!(self.rate)), ("menus", json!(self.menus)), ("rumble", json!(self.rumble)), ("stunts", json!(self.stunts)), ("invertMouse", json!(self.invert_mouse)), ("invertPad", json!(self.invert_pad)), ("menuStyle", json!(self.style.map_or("as the world has it", |s| NAMES[s])))] { v[k] = x }
         if let Some(d) = self.day { v["day"] = json!(d) }
         (v["keys"], v["pads"]) = (json!(self.binds.keys), json!(self.binds.pads));
         if let Some(m) = self.motion { v["motion"] = json!(MOTION[m].0) }
@@ -154,10 +154,10 @@ pub struct Menu {
     governor: Governor,
     games: Vec<Played>, /** those that cannot be played here, and why; and s until that is looked at again */ lacks: Vec<(String, &'static str)>, asked: f64, game: usize, /** a race is on */ race: bool, vehicles: Vec<(String, String, Group)>, /** and their pictures */ pics: Vec<Option<char>>, /** what they were found by: the vehicle files somebody added, and which of all a game allows */ found: Option<(Vec<String>, Option<Vec<String>>)>, /** the vehicles as they stand by themselves, none where one cannot, and the one that is being made ready */ had: HashMap<String, Option<Arc<Pose>>>, making: Option<String>, /** the one that is driven */ rides: String, /** there is another that the card has not drawn yet */ fresh: Cell<bool>, /** Atlas has a map to show */ mapped: Cell<bool>, /** the letters of the first page are there, for a picture of this size and so on */ ready: RefCell<Option<String>>, map: usize, vehicle: usize, part: Part, row: usize, /** the day of the year all that grows was made for */ leafed: Option<f64>, /** another season is wanted once whoever goes through the months has come to rest: all that grows is made anew for it */ due: Option<(Part, usize)>, keys: Page, /** which of the player's keys these are, for a world that has not got them yet */ bound: u32, was: Pad, held: Option<(Act, f64)>, /** how far the wheel has turned since the last line */ rolled: f32, /** a pad's button that closed it is still down */ rests: bool, why: String,
     /// how it stood when it was drawn last, where the mouse was, the slider it holds, and whether a pad was the last to choose
-    look: RefCell<Motion>, mouse: [f32; 2], grip: Option<(usize, [f32; 2])>, padded: bool,
+    look: RefCell<Motion>, /** what the world or the game says of it, that as it is drawn, and the fonts that were asked for */ theme: Option<Theme>, worn: Dress, sent: BTreeSet<&'static str>, mouse: [f32; 2], grip: Option<(usize, [f32; 2])>, padded: bool,
 }
 impl Menu {
-    pub fn new(now: Settings, quits: bool) -> Menu { Menu { open: false, now, asks: vec![], changed: false, maps: vec![], playing: String::new(), turned: Default::default(), full: None, picks: vec![], quits, tuner: Tuner::default(), governor: Governor::default(), games: games(), lacks: vec![], asked: 0.0, game: 0, race: false, vehicles: vec![], pics: vec![], map: 0, vehicle: 0, part: Part::Main, row: 0, leafed: None, due: None, clock: None, blip: None, dense: 1.0, found: None, had: HashMap::new(), making: None, rides: String::new(), fresh: Cell::new(false), mapped: Cell::new(false), ready: RefCell::default(), rolled: 0.0, still: None, calm: false, lent: None, keys: Page::default(), bound: 1, was: Pad::default(), held: None, rests: false, why: String::new(), look: RefCell::default(), mouse: [-1.0; 2], grip: None, padded: false } }
+    pub fn new(now: Settings, quits: bool) -> Menu { Menu { open: false, now, asks: vec![], changed: false, maps: vec![], playing: String::new(), turned: Default::default(), full: None, picks: vec![], quits, tuner: Tuner::default(), governor: Governor::default(), games: games(), lacks: vec![], asked: 0.0, game: 0, race: false, vehicles: vec![], pics: vec![], map: 0, vehicle: 0, part: Part::Main, row: 0, leafed: None, due: None, clock: None, blip: None, dense: 1.0, found: None, had: HashMap::new(), making: None, rides: String::new(), fresh: Cell::new(false), mapped: Cell::new(false), ready: RefCell::default(), rolled: 0.0, still: None, calm: false, lent: None, keys: Page::default(), bound: 1, was: Pad::default(), held: None, rests: false, why: String::new(), look: RefCell::default(), theme: None, worn: Dress::default(), sent: BTreeSet::new(), mouse: [-1.0; 2], grip: None, padded: false } }
     fn motion(&self) -> usize { self.lent.or(self.now.motion).unwrap_or(if self.calm { 0 } else { MOTION.len() - 1 }) }
     /// Once a picture, before the game's: how much of its speed the player is to see. A game may read and set it as `view.motion`
     /// among the settings, until the player chooses again or another world is opened.
@@ -167,7 +167,14 @@ impl Menu {
         for (_, v) in w.settings_asked("view").into_iter().filter(|a| a.0 == "motion") { self.lent = Some(v.round() as usize) }
         let at = self.motion();
         if now(w) != Some(at as f64) { w.offer_settings("view", vec![Setting { key: "view.motion".into(), name: "Speed effects".into(), help: "How much the view widens and trembles at high speed: 0 off, 1 low, 2 full".into(), least: 0.0, most: 2.0, step: 1.0, now: at as f64 }]) }
-        w.camera.felt.much = MOTION[at].1
+        w.camera.felt.much = MOTION[at].1;
+        // how the menu looks here
+        if w.menu_theme() != self.theme.as_ref() {
+            self.theme = w.menu_theme().cloned();
+            let (d, said) = self.theme.as_ref().map_or_else(Default::default, Dress::of);
+            self.worn = d;
+            w.said.extend(said)
+        }
     }
     fn rows(&self) -> Vec<Row> { self.of(self.part) }
     fn of(&self, part: Part) -> Vec<Row> {
@@ -182,7 +189,7 @@ impl Menu {
             Part::Sound => [Mute, Volume, Engine, Effects].into_iter().chain((0..4).map(Family)).chain([Menus, Rumble, Up]).collect(),
             Part::Screen => [Full, Style, Metric, Hide].into_iter().chain((0..SHOWN.len()).map(Shown)).chain([Up]).collect(),
         };
-        v.into_iter().filter(|r| match r { Quit => self.quits, Again => !self.playing.is_empty(), Clock => self.clock.is_some(), Race => self.race, Full => self.full.is_some(), /* (the looks have the way back at the foot of a page) */ Up => self.now.style == 0, Map => !self.maps.is_empty(), Vehicle => !self.vehicles.is_empty(), _ => true }).collect()
+        v.into_iter().filter(|r| match r { Quit => self.quits, Again => !self.playing.is_empty(), Clock => self.clock.is_some(), Race => self.race, Full => self.full.is_some(), /* (the looks have the way back at the foot of a page) */ Up => self.like() == 0, Map => !self.maps.is_empty(), Vehicle => !self.vehicles.is_empty(), _ => true }).collect()
     }
     pub fn show(&mut self, w: &mut World, on: bool) {
         if on != self.open { self.blip = Some(SHOWS) }
@@ -320,7 +327,7 @@ impl Menu {
     pub fn let_go(&mut self) { self.changed |= self.tuner.let_go() | self.grip.take().is_some() }
     pub fn wheel(&mut self, by: f64) {
         // (where the lines are no page that rolls it goes from one to the next)
-        if self.open && self.now.style > 0 && !self.keys.open && (self.part == Part::Main || self.part == Part::Vehicles) {
+        if self.open && self.like() > 0 && !self.keys.open && (self.part == Part::Main || self.part == Part::Vehicles) {
             self.rolled += if by.abs() <= 1.0 { by * 60.0 } else { by.clamp(-90.0, 90.0) } as f32;
             if self.rolled.abs() >= 50.0 { self.along(self.rolled < 0.0); self.rolled = 0.0; self.blip = Some(MOVED) }
             return
@@ -453,7 +460,7 @@ impl Menu {
             Row::Puddles => { self.now.puddles = !self.now.puddles; self.binds(w, true) }
             Row::Stunts => { self.now.stunts = !self.now.stunts; self.binds(w, true) }
             Row::Invert(pad) => { let on = if pad { &mut self.now.invert_pad } else { &mut self.now.invert_mouse }; *on = !*on }
-            Row::Style => self.now.style = on(self.now.style, NAMES.len()),
+            Row::Style => self.now.style = on(self.now.style.map_or(0, |s| s + 1), NAMES.len() + 1).checked_sub(1),
             Row::Metric => { self.now.metric = !self.now.metric; self.binds(w, true) }
             Row::Upkeep => { self.now.upkeep = on(self.now.upkeep, UPKEEP.len()); self.binds(w, true) }
             Row::Shown(i) | Row::Layer(i) => { let n = if matches!(row, Row::Layer(_)) { LAYERS } else { SHOWN }[i].0; if !self.now.hidden.remove(n) { self.now.hidden.insert(n.into()); } self.binds(w, true) }
@@ -530,7 +537,7 @@ impl Menu {
             Row::Menus => i("", "Menu sounds", slide(n.menus), "This menu, and the end of a game or race"),
             Row::Rumble => i("", "Controller rumble", if self.still.is_some() { Kind::Step("Not available".into()) } else { slide(n.rumble) }, self.still.unwrap_or("How strongly the controller shakes from hits, guns and rough ground")),
             Row::Full => i("", "Full screen", Kind::Switch(self.full == Some(true)), ""),
-            Row::Style => i("", "Menu style", among(&NAMES, n.style), "How this menu looks"),
+            Row::Style => i("", "Menu style", among(&["as the world has it", NAMES[0], NAMES[1], NAMES[2], NAMES[3]], n.style.map_or(0, |s| s + 1)), "A world can have a menu of its own. Choose one here to have the same in all of them"),
             Row::Metric => i("", "Units", among(&["mph, feet", "km/h, meters"], usize::from(n.metric)), ""),
             Row::Hide => i("", "Show HUD", Kind::Switch(!w.board.hidden), "When off, nothing covers the world. There is a key for it too"),
         }
@@ -555,17 +562,18 @@ impl Menu {
     pub(crate) fn draw(&self, b: &mut style::Brush, w: &World) { self.drawn(b, w, &mut self.look.borrow_mut()) }
     fn drawn(&self, b: &mut style::Brush, w: &World, m: &mut Motion) {
         let f = self.face(w);
-        if self.now.style == 0 { return style::menu(b, &f, m) }
+        b.dress = self.dress();
+        if b.dress.like == 0 { return style::menu(b, &f, m) }
         let size = b.dots();
         let id = self.hand().to_string();
         let chart = self.at(size).filter(|_| w.site.is_some() && self.mapped.get()).map(|[x, y, k]| ([x as f32, y as f32], (k * crate::map::unit(size)) as f32));
-        three::page(b, &f, m, self.now.style, &Shown { pose: self.had.get(&id).cloned().flatten(), id, chart, dense: self.dense })
+        three::page(b, &f, m, &Shown { pose: self.had.get(&id).cloned().flatten(), id, chart, dense: self.dense })
     }
     /// While it is shut: the letters it will open with are made, a few in every picture, so that they are there.
     pub(crate) fn warm(&self, pen: &mut crate::letters::Pen, size: [f32; 2], w: &World) {
-        if self.now.style == 0 || w.paused { return }
+        if self.like() == 0 || w.paused { return }
         let mut ready = self.ready.borrow_mut();
-        let key = format!("{size:?} {} {} {} {} {} {} {}", self.dense, self.now.style, self.rides, self.playing, self.padded, w.site.as_ref().map_or("", |s| &s.name), pen.side);
+        let key = format!("{size:?} {} {} {:?} {} {} {} {} {}", self.dense, crate::letters::there(), self.dress(), self.rides, self.playing, self.padded, w.site.as_ref().map_or("", |s| &s.name), pen.side);
         if ready.as_ref() == Some(&key) { return }
         pen.budget.set(Some(LETTERS));
         pen.short.set(false);
@@ -573,15 +581,20 @@ impl Menu {
         pen.budget.set(None);
         if !pen.short.get() { *ready = Some(key) }
     }
+    /// how it is drawn: as the player will have it everywhere, or as the world or the game says
+    pub(crate) fn dress(&self) -> Dress { self.now.style.map_or(self.worn, Dress::plain) }
+    fn like(&self) -> usize { self.now.style.unwrap_or(self.worn.like) }
+    /// The files of the fonts it is drawn with that are not there yet, each asked for once: a page fetches them (`letters::bring`).
+    pub fn fonts(&mut self) -> Vec<&'static str> { self.dress().fonts().into_iter().filter_map(crate::letters::lacks).filter(|n| self.sent.insert(n)).collect() }
     /// the colours of the panels that are not the menu's own
-    pub(crate) fn skin(&self) -> style::Skin { three::skin(self.now.style, self.look.borrow().room().unwrap_or(crate::stage::GREY)) }
+    pub(crate) fn skin(&self) -> style::Skin { self.dress().skin(self.look.borrow().room().unwrap_or(crate::stage::GREY)) }
     /// the vehicle it shows, or would show first: the one in hand, or else the one that is driven
     fn hand(&self) -> &str { match self.row() { Row::AVehicle(i) if self.open && self.part == Part::Vehicles => &self.vehicles[i].0, _ => &self.rides } }
     /// The vehicle the menu shows large, by its id. None while it is shut, and in a look that shows none.
-    pub fn shows(&self) -> Option<&str> { (self.open && self.now.style > 0).then(|| self.hand()) }
+    pub fn shows(&self) -> Option<&str> { (self.open && self.like() > 0).then(|| self.hand()) }
     /// The next vehicle that is to be made ready to be shown, one at a time: the one that is seen first, and on their page all the others from there on. `Job` has no need of this world, so that another thread can do it; `posed` takes what came of it.
     pub fn wants(&mut self) -> Option<Job> {
-        if self.now.style == 0 || self.making.is_some() || self.found.is_none() { return None }
+        if self.like() == 0 || self.making.is_some() || self.found.is_none() { return None }
         let first = self.hand().to_string();
         let id = if !first.is_empty() && !self.had.contains_key(&first) { first } else {
             if !self.open || self.part != Part::Vehicles { return None }
@@ -594,21 +607,21 @@ impl Menu {
     pub fn posed(&mut self, p: Posed) { self.making = None; self.fresh.set(true); self.had.insert(p.id, p.pose.map(Arc::new)); }
     /// How the vehicle is to be drawn for this picture. Once while it is shut, for a card that makes its programs when they are first used.
     pub(crate) fn sitter(&self, size: [u32; 2]) -> Option<Sitter> {
-        if !three::stands(self.now.style, self.part == Part::Vehicles) && (self.open || self.now.style == 0) || !self.open && !self.fresh.get() { return None }
+        if !three::stands(self.like(), self.part == Part::Vehicles) && (self.open || self.like() == 0) || !self.open && !self.fresh.get() { return None }
         let p = self.had.get(self.hand())?.as_ref()?;
         self.fresh.set(false);
         let [w, h] = size.map(f64::from);
         Some(p.sitter(self.look.borrow().now, (h * 0.62).min(w * 0.9 * 9.0 / 16.0).max(16.0) as u32))
     }
     /// nothing is seen behind it (of Atlas either: where its map is not there yet it is paper)
-    pub(crate) fn covers(&self) -> bool { self.open && matches!(self.now.style, 1 | 2) && self.look.borrow().rests() }
+    pub(crate) fn covers(&self) -> bool { self.open && matches!(self.like(), 1 | 2) && self.look.borrow().rests() }
     fn at(&self, size: [u32; 2]) -> Option<[f64; 3]> {
-        if self.now.style != 1 || !self.open { return None }
+        if self.like() != 1 || !self.open { return None }
         let [x, y] = three::whereabouts(size.map(|v| v as f32), self.dense, self.keys.open || self.part != Part::Main, self.part == Part::Vehicles && !self.keys.open);
         Some([f64::from(x), f64::from(y), 0.62])
     }
     /// Before the map is drawn: Atlas has the whole of it under itself, on paper.
-    pub fn under(&self, a: &mut crate::Atlas, size: [u32; 2]) { a.paper = self.at(size); self.mapped.set(a.there()) }
+    pub fn under(&self, a: &mut crate::Atlas, size: [u32; 2]) { a.paper = self.at(size); a.print = self.dress().print; self.mapped.set(a.there()) }
 }
 /// the vehicle files somebody added
 fn w_given(found: &Option<(Vec<String>, Option<Vec<String>>)>) -> Vec<String> { found.as_ref().map_or(vec![], |f| f.0.clone()) }
@@ -931,11 +944,20 @@ mod tests {
         let light = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
         let mut pen = crate::letters::Pen::default();
         let mut worst: Vec<(f32, String)> = vec![];
-        for look in 1..NAMES.len() {
-            m.now.style = look;
+        // (the looks as they come, and themes a world may have: dark, light, and one whose colours are hard to read as they are given)
+        let own = [
+            json!({ "like": "standard", "colors": { "page": "#10202c", "ink": "#e8f0f4", "accent": "#0f6f9c" } }), json!({ "like": "standard", "colors": { "page": "#f4efe2", "accent": "#a03010" }, "fonts": { "text": "archivo" } }),
+            json!({ "like": "atlas", "colors": { "page": "#10202c", "ink": "#e8f0f4", "accent": "#0f6f9c", "mark": "#7cc7ee" }, "fonts": { "titles": "league gothic", "text": "barlow" } }), json!({ "like": "atlas", "colors": { "page": "#f2ead8", "ink": "#2a2118", "soft": "#5a4a38", "accent": "#e0b020" } }),
+            json!({ "like": "garage", "colors": { "page": "#203a70", "accent": "#ffb000" } }), json!({ "like": "garage", "colors": { "accent": "#7a0010", "ink": "#ffe9c0" } }),
+            json!({ "like": "wide shot", "colors": { "accent": "#ff5a7a" } }), json!({ "like": "wide shot", "colors": { "page": "#e9eef2", "ink": "#101418", "accent": "#103a80" } }), json!({ "like": "wide shot", "colors": { "page": "#777777", "ink": "#808080", "accent": "#707070", "soft": "#888888" } }),
+        ];
+        for (look, theme) in (1..NAMES.len()).map(|n| (n, None)).chain(own.iter().map(|v| (piedmont_engine::theme::Theme::read(v).0.unwrap().like, Some(v)))) {
+            m.now.style = if theme.is_none() { Some(look) } else { None };
+            w.game_menu(theme.unwrap_or(&Value::Null));
+            m.feels(&mut w);
             for (size, dense) in SIZES {
                 m.dense = dense;
-                for paint in [[0.05, 0.2, 0.75], [0.9, 0.7, 0.02], [0.03, 0.45, 0.08], [0.7, 0.05, 0.03], [0.9, 0.9, 0.9]].into_iter().take(if look == 2 { 5 } else { 1 }) {
+                for paint in [[0.05, 0.2, 0.75], [0.9, 0.7, 0.02], [0.03, 0.45, 0.08], [0.7, 0.05, 0.03], [0.9, 0.9, 0.9]].into_iter().take(if look == 2 && theme.is_none() { 5 } else { 1 }) {
                     let mut p = pose.clone();
                     p.paint = paint;
                     let id = m.hand().to_string();
@@ -961,7 +983,7 @@ mod tests {
                                 }
                             }
                         }
-                        worst.push((low.0, format!("{} {page} at {size:?}, {paint:?}: {:.2?}, {:.2?} on {:.2?}", NAMES[look], low.1, low.2, low.3)))
+                        worst.push((low.0, format!("{} {theme:?} {page} at {size:?}, {paint:?}: {:.2?}, {:.2?} on {:.2?}", NAMES[look], low.1, low.2, low.3)))
                     })
                 }
             }
@@ -971,12 +993,36 @@ mod tests {
         assert!(worst[0].0 >= 4.5, "{:.2} to 1: {}", worst[0].0, worst[0].1)
     }
     /// In every look and size the line in hand and the way back are in the picture and can be pressed on, no letter is cut off by an edge where nothing moves to the side, and the sheet has room for all of them.
+    /// A world has its own menu, a game has another while it is played, and the player may have the same one everywhere.
+    #[test]
+    fn the_world_and_the_game_choose_the_menu() {
+        let (mut w, mut m) = (world(), Menu::new(Settings::default(), true));
+        m.feels(&mut w);
+        assert_eq!((m.dress(), m.fonts().len()), (Dress::plain(0), 0));
+        w.paper("menu.json", r##"{ "like": "atlas", "colors": { "page": "#203040", "ink": "#223344", "glow": "#fff" } }"##);
+        m.feels(&mut w);
+        assert_eq!(m.like(), 1);
+        assert_eq!(w.said.iter().filter(|s| s.starts_with("menu")).count(), 2, "{:?}", w.said);
+        let its = m.dress();
+        w.game_menu(&json!("garage")); m.feels(&mut w);
+        assert_eq!(m.dress(), Dress::plain(2));
+        // (a game's that cannot be read is told, and the one before stays)
+        assert_eq!(w.game_menu(&json!("neon")).len(), 1);
+        m.now.style = Some(0); m.feels(&mut w);
+        assert_eq!(m.like(), 0);
+        m.now.style = None;
+        w.game_menu(&Value::Null); m.feels(&mut w);
+        assert_eq!(m.dress(), its);
+        let mut w = world();
+        m.feels(&mut w);
+        assert_eq!(m.dress(), Dress::plain(0));
+    }
     #[test]
     fn the_looks_fit_too() {
         let (mut m, mut w) = full();
         let mut bad = vec![];
         for look in 1..NAMES.len() {
-            m.now.style = look;
+            m.now.style = Some(look);
             for (size, dense) in SIZES {
                 m.dense = dense;
                 let mut pen = crate::letters::Pen::default();
@@ -1008,7 +1054,7 @@ mod tests {
         for look in 0..NAMES.len() {
             for size in [[1920, 1080], [780, 1688]] {
                 let (mut m, mut w) = full();
-                m.now.style = look;
+                m.now.style = Some(look);
                 let mut pen = crate::letters::Pen::default();
                 for door in m.of(Part::Main) {
                     while m.row() != door { rested(&m, &w, size, &mut pen); let i = if m.look.borrow().across { 15 } else { 13 }; press(&mut m, &mut w, i) }
@@ -1039,7 +1085,7 @@ mod tests {
         for look in 1..NAMES.len() {
             for size in [[1920, 1080], [780, 1688]] {
                 let (mut m, mut w) = full();
-                m.now.style = look;
+                m.now.style = Some(look);
                 let to = m.row + 1;
                 let at = drawn(&m, &w, size, |h| h == Hit::Nav(to));
                 let across = m.look.borrow().across;
@@ -1073,7 +1119,7 @@ mod tests {
         let (mut m, mut w) = full();
         m.show(&mut w, false);
         for look in 1..NAMES.len() {
-            m.now.style = look;
+            m.now.style = Some(look);
             let (mut pen, size, mut long, mut n) = (crate::letters::Pen::default(), [2560.0, 1440.0], 0.0f64, 0);
             loop { let t = std::time::Instant::now(); pen.begin(); let was = m.ready.borrow().clone(); m.warm(&mut pen, size, &w); long = long.max(t.elapsed().as_secs_f64() * 1000.0); n += 1; if *m.ready.borrow() != was { break } assert!(n < 400) }
             let stamp = pen.stamp;
@@ -1270,7 +1316,7 @@ mod tests {
     }
     #[test]
     fn settings_come_back() {
-        let s = Settings { style: 2, stunts: true, motion: Some(1), invert_mouse: true, invert_pad: true, day: Some(11_016), clock: true, puddles: true, mute: true, families: [0.1, 0.2, 0.3, 0.4], metric: true, hidden: ["speed".to_string(), "trees".into()].into(), upkeep: 3, reflects: 0, detail: 1, rate: 30, menus: 0.3, rumble: 0.4, binds: Binds { keys: [("horn".to_string(), vec!["KeyP".to_string()])].into(), pads: [("gun".to_string(), vec![])].into() }, full: Some(true), tuning: Tuning { moved: [("rain.much".to_string(), 2.0)].into(), presets: [("Wet".to_string(), [("rain.much".to_string(), 3.0)].into())].into() }, hold: 0.8, map: Some("x-md".into()), vehicle: "boat".into(), weather: Choice::Snow, hour: Some(21.0), season: 0, volume: 0.3, engine: 0.5, effects: 0.0 };
+        let s = Settings { style: Some(2), stunts: true, motion: Some(1), invert_mouse: true, invert_pad: true, day: Some(11_016), clock: true, puddles: true, mute: true, families: [0.1, 0.2, 0.3, 0.4], metric: true, hidden: ["speed".to_string(), "trees".into()].into(), upkeep: 3, reflects: 0, detail: 1, rate: 30, menus: 0.3, rumble: 0.4, binds: Binds { keys: [("horn".to_string(), vec!["KeyP".to_string()])].into(), pads: [("gun".to_string(), vec![])].into() }, full: Some(true), tuning: Tuning { moved: [("rain.much".to_string(), 2.0)].into(), presets: [("Wet".to_string(), [("rain.much".to_string(), 3.0)].into())].into() }, hold: 0.8, map: Some("x-md".into()), vehicle: "boat".into(), weather: Choice::Snow, hour: Some(21.0), season: 0, volume: 0.3, engine: 0.5, effects: 0.0 };
         let mut v = json!({ "data": "/maps" });
         s.write(&mut v);
         assert!(v["data"] == "/maps" && Settings::read(&v) == s);

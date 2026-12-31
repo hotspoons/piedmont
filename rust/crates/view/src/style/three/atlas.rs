@@ -53,7 +53,7 @@ pub(super) fn page(p: &mut Page, f: &Face, m: &mut Motion, hand: f32) {
         p.say(x + edge, y + if low { 62.0 } else { 126.0 }, title, em, SERIF, INK);
         let top = y + if low { 84.0 } else { 156.0 };
         p.fill([x + edge, top - 8.0, sw - 2.0 * edge, 1.5], RULE);
-        p.rows(m, f, [x + edge - 16.0, top + 4.0, sw - 2.0 * edge + 32.0, y + sh - 74.0], 1.28, SKIN)
+        p.rows(m, f, [x + edge - 16.0, top + 4.0, sw - 2.0 * edge + 32.0, y + sh - 74.0], 1.28)
     } else { road(p, f, m, hand, at, low) }
     p.hints(m, [x + if sw < 700.0 { 34.0 } else { 64.0 }, h - 42.0, x + sw - 24.0], f, READ, 17.0, [INK, PAPER, BROWN]);
 }

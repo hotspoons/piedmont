@@ -66,11 +66,15 @@ fn three_looks() {
         a.m.dense = dense;
         let canvas = a.gpu.canvas(size);
         let view = canvas.create_view(&Default::default());
-        for (look, name) in STYLES.iter().enumerate().skip(1) {
-            let name = name.replace(' ', "-");
+        // a theme instead of the looks as they come: PIEDMONT_THEME='{ "like": "atlas", ... }'
+        let theme: Option<serde_json::Value> = Some(env("PIEDMONT_THEME", "")).filter(|t| !t.is_empty()).map(|t| serde_json::from_str(&t).unwrap());
+        for (look, name) in STYLES.iter().enumerate().skip(usize::from(theme.is_none())) {
+            if theme.as_ref().is_some_and(|t| piedmont::engine::theme::Theme::read(t).0.unwrap().like != look) { continue }
+            let name = theme.as_ref().and_then(|t| t["name"].as_str()).unwrap_or(name).replace(' ', "-");
             if !only.is_empty() && !only.split(',').any(|o| o == name) { continue }
-            a.m.now.style = look;
-            let pick = picks.split(',').nth(look - 1).or(picks.split(',').next()).unwrap().to_string();
+            a.m.now.style = if theme.is_none() { Some(look) } else { None };
+            if let Some(t) = &theme { println!("{:?}", a.g.world.game_menu(t)); a.m.feels(&mut a.g.world); }
+            let pick = picks.split(',').nth(look.max(1) - 1).or(picks.split(',').next()).unwrap().to_string();
             for page in pages.split(',') {
                 a.m.show(&mut a.g.world, true);
                 a.picture(&view, size, 0.1);
@@ -101,7 +105,7 @@ fn it_opens_at_once() {
     let canvas = a.gpu.canvas(size);
     let view = canvas.create_view(&Default::default());
     for (look, name) in STYLES.iter().enumerate() {
-        a.m.now.style = look;
+        a.m.now.style = Some(look);
         let t = Instant::now();
         let job = a.m.wants();
         if let Some(mut j) = job {

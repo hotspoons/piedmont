@@ -4,7 +4,9 @@
 use crate::letters::{icon, Hand, Pen};
 use piedmont_render::Rect;
 use std::collections::HashMap;
+pub(crate) mod dress;
 pub mod three;
+pub(crate) use dress::Dress;
 
 /// a colour as a page has it, and how much of it there is
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -21,6 +23,8 @@ pub(crate) const FAINT: Tone = Tone(0x8d97a4, 1.0);
 /// the one bright colour: what Enter will do, and what is on; and what is written on it
 pub(crate) const ACCENT: Tone = Tone(0xffc533, 1.0);
 pub(crate) const ON_ACCENT: Tone = Tone(0x1a1405, 1.0);
+/// (a hair off the one before, so that a theme can tell them apart)
+const ON_DANGER: Tone = Tone(0x1a1406, 1.0);
 pub(crate) const WARN: Tone = Tone(0xf2995c, 1.0);
 pub(crate) const DANGER: Tone = Tone(0xf0786f, 1.0);
 /// what lies under it all, a well, a board, what is raised on it, a row under the hand, the way of a slider; and lines round them
@@ -159,17 +163,18 @@ fn near(is: f32, to: f32, dt: f32) -> f32 { let v = is + (to - is) * (1.0 - (-18
 
 type Box4 = [f32; 4];
 /// Draws in points of a picture.
-pub(crate) struct Brush<'a> { out: &'a mut Vec<Rect>, size: [f32; 2], u: f32, pen: &'a mut Pen, /** how much there is of all that is drawn */ fade: f32, skin: Skin }
+pub(crate) struct Brush<'a> { out: &'a mut Vec<Rect>, size: [f32; 2], u: f32, pen: &'a mut Pen, /** how much there is of all that is drawn */ fade: f32, skin: Skin, /** the theme its colours and fonts are replaced by */ pub dress: Dress }
 impl<'a> Brush<'a> {
-    pub fn new(out: &'a mut Vec<Rect>, size: [f32; 2], pen: &'a mut Pen) -> Self { Brush { out, size, u: unit(size.map(|v| v as u32)), pen, fade: 1.0, skin: USUAL } }
+    pub fn new(out: &'a mut Vec<Rect>, size: [f32; 2], pen: &'a mut Pen) -> Self { Brush { out, size, u: unit(size.map(|v| v as u32)), pen, fade: 1.0, skin: USUAL, dress: Dress::default() } }
     /// in the colours of a look
-    pub fn worn(self, skin: Skin) -> Self { Brush { skin, ..self } }
+    pub fn worn(self, skin: Skin, dress: Dress) -> Self { Brush { skin, dress, ..self } }
+    fn ink(&self, tone: Tone) -> [f32; 4] { self.dress.tone(tone).ink() }
     pub fn room(&self) -> [f32; 2] { self.size.map(|v| v / self.u) }
     pub fn dots(&self) -> [u32; 2] { self.size.map(|v| v as u32) }
     /// whole dots of the picture, so that no edge is a blur
     fn shape(&mut self, at: Box4, tone: Tone, how: Box4) { self.leaning(at, tone, how, 0.0) }
     fn leaning(&mut self, [x, y, w, h]: Box4, tone: Tone, [round, line, soft, less]: Box4, lean: f32) {
-        let ([sx, sy], u, mut ink) = (self.size, self.u, tone.ink());
+        let ([sx, sy], u, mut ink) = (self.size, self.u, self.ink(tone));
         let [x, y, r, b] = [x, y, x + w, y + h].map(|v| (v * u).round());
         ink[3] *= self.fade;
         if ink[3] <= 0.002 || r <= x || b <= y { return }
@@ -188,12 +193,12 @@ impl<'a> Brush<'a> {
     }
     /// One of the signs that the picture's own program draws (rect.wgsl): 1 an arrow that lies in space, turned and tilted by the first two of `how`, 2 a dart that points the way the first says, 0 up.
     fn sign(&mut self, kind: u8, [x, y, w, h]: Box4, tone: Tone, how: [f32; 2]) {
-        let (u, [sx, sy], mut ink) = (self.u, self.size, tone.ink());
+        let (u, [sx, sy], mut ink) = (self.u, self.size, self.ink(tone));
         ink[3] *= self.fade;
         self.out.push(Rect { at: [x * u / sx, y * u / sy, w * u / sx, h * u / sy], ink, uv: [w * u, h * u, -f32::from(kind), 0.0], shape: [how[0], how[1], 0.0, 0.0], ..Rect::default() })
     }
     /// a ring that is filled from its top to the right as far as `part`, 0 to 1; all in dots of the picture
-    pub fn ring(&mut self, [x, y, w, h]: Box4, ink: [f32; 4], part: f32, wide: f32) { let [sx, sy] = self.size; self.out.push(Rect { at: [x / sx, y / sy, w / sx, h / sy], ink, uv: [w, h, -3.0, 0.0], shape: [part.clamp(0.0, 1.0), wide, 0.0, 0.0] }) }
+    pub fn ring(&mut self, [x, y, w, h]: Box4, ink: [f32; 4], part: f32, wide: f32) { let [sx, sy] = self.size; self.out.push(Rect { at: [x / sx, y / sy, w / sx, h / sy], ink, uv: [w, h, -3.0, 0.0], shape: [part.clamp(0.0, 1.0), wide, 0.0, 0.0], ..Rect::default() }) }
     /// letters with a dark edge, in the middle at `x`, on nothing
     fn bare(&mut self, x: f32, mid: f32, s: &str, em: f32, tone: Tone) {
         let x = x - self.wide(s, true, em) / 2.0;
@@ -202,12 +207,12 @@ impl<'a> Brush<'a> {
     }
     /// which font that is in this look, and how large it is there
     fn hand(&self, bold: bool, em: f32) -> (Hand, f32) { (if bold { self.skin.bold } else { self.skin.plain }, em * self.skin.grow) }
-    pub fn wide(&self, s: &str, bold: bool, em: f32) -> f32 { let (hand, em) = self.hand(bold, em); self.pen.wide(s, hand, em * self.u) / self.u }
+    pub fn wide(&self, s: &str, bold: bool, em: f32) -> f32 { let (hand, em) = self.hand(bold, em); self.pen.wide(s, self.dress.hand(hand), em * self.u) / self.u }
     /// `mid`: half the height of its capitals; gives back where it ends
     pub fn text(&mut self, x: f32, mid: f32, s: &str, em: f32, bold: bool, tone: Tone) -> f32 { let (hand, em) = self.hand(bold, em); self.write(x, mid + 0.35 * em, s, em, hand, tone) }
     /// `foot`: where the letters stand
     fn write(&mut self, x: f32, foot: f32, s: &str, em: f32, hand: Hand, tone: Tone) -> f32 {
-        let (u, mut ink, size) = (self.u, tone.ink(), self.size);
+        let (u, mut ink, size, hand) = (self.u, self.ink(tone), self.size, self.dress.hand(hand));
         ink[3] *= self.fade;
         let (out, foot) = (&mut *self.out, (foot * u).round());
         self.pen.put(s, hand, em * u, x * u, |c, at| out.push(c.laid(at, foot, size, ink))) / u
@@ -401,7 +406,7 @@ pub(crate) fn menu(b: &mut Brush, f: &Face, m: &mut Motion) {
     let dt = (m.now - m.drew).clamp(0.0, 0.1) as f32;
     m.drew = m.now;
     m.zones.clear();
-    let ([w, h], opened) = (b.room(), ease((m.now - m.since) / OPENS));
+    let ([w, h], opened) = (b.room(), if b.dress.still { 1.0 } else { ease((m.now - m.since) / OPENS) });
     b.fade = opened;
     // (no blur behind it, which would be paid for with every picture: it is darker than the web's for that)
     b.shape([0.0, 0.0, w, h], NIGHT.of(0.97), [0.0, 0.0, 0.0, 0.06]);
@@ -414,7 +419,7 @@ pub(crate) fn menu(b: &mut Brush, f: &Face, m: &mut Motion) {
     m.side = if narrow { 0.0 } else { from };
     if let Some(p) = f.pane.as_ref().filter(|_| !narrow || inside) {
         if m.page != p.title { m.page.clone_from(&p.title); m.turned = m.now; (m.far[1], m.want[1]) = (0.0, 0.0); m.over.clear() }
-        let k = ease((m.now - m.turned) / TURNS);
+        let k = if b.dress.still { 1.0 } else { ease((m.now - m.turned) / TURNS) };
         b.fade = opened * (0.4 + 0.6 * k) * if inside { 1.0 } else { 0.8 };
         pane(b, p, f.row, m, [from + 10.0 * (1.0 - k), top, (x + wide - from).min(720.0), foot], dt)
     }
@@ -470,7 +475,7 @@ fn list(b: &mut Brush, f: &Face, m: &mut Motion, [x, top, w, foot]: [f32; 4], dt
         let full = on && f.row.is_none();
         // (the one filled thing in the picture is what Enter will do)
         if full { b.fill([x, t, w, high], R2, if i.danger { DANGER } else { ACCENT }) } else if on { b.fill([x, t, w, high], R2, LIFT.of(0.9)) }
-        let ink = if full { ON_ACCENT } else if i.danger { DANGER } else if on { INK } else { SOFT };
+        let ink = if full && i.danger { ON_DANGER } else if full { ON_ACCENT } else if i.danger { DANGER } else if on { INK } else { SOFT };
         b.icon(x + PAD, mid, i.icon, 18.0, if full || on || i.danger { ink } else { FAINT });
         let from = x + PAD + 30.0;
         let mut right = x + w - PAD;

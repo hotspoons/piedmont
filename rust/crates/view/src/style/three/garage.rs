@@ -18,6 +18,7 @@ pub(super) fn skin(room: [f32; 3]) -> Skin {
         hand: Paint { plate: WHITE, stripe: NONE, name: ink, hint: soft, says: ink, value: soft, danger: Tone(0xa61c12, 1.0), warn: Tone(0x8a3d00, 1.0), well: Tone(0xe4e7ec, 1.0), line: Tone(0xbfc5ce, 1.0), track: Tone(0xb7bec8, 1.0), fill: soft, knob: ink, picked: ink, on_picked: WHITE, other: soft, arrow: ink, cap: ink, edge: ink, key: WHITE, button: WHITE },
     }
 }
+pub(super) fn wall(c: u32) -> [u32; 2] { let [r, g, b, _] = Tone(c, 1.0).ink(); [WALL, LAMP].map(|y| lit([r, g, b], y).0) }
 impl Page<'_, '_> { fn paint(&self, y: f32) -> Tone { lit(self.room, y) } }
 pub(super) fn page(p: &mut Page, f: &Face, m: &mut Motion, hand: f32) {
     let (inside, vehicles, w, h) = (f.row.is_some(), pictures(f), p.w, p.h);
@@ -68,7 +69,7 @@ pub(super) fn page(p: &mut Page, f: &Face, m: &mut Motion, hand: f32) {
         let head = top + em * 0.86;
         p.draw([x - 14.0, top - 26.0, wide + 28.0, h - top + 60.0], p.paint(DEEP).of(0.86), How { round: 12.0, ..How::default() });
         p.say(x + 12.0, head, &title.to_uppercase(), em, BROAD, WHITE);
-        p.rows(m, f, [x, head + 22.0, wide, h - 66.0], if up { 1.2 } else { 1.28 }, skin(p.room));
+        p.rows(m, f, [x, head + 22.0, wide, h - 66.0], if up { 1.2 } else { 1.28 });
         let ink = p.paint(DEEP);
         p.hints(m, [x + 16.0, h - 32.0, x + wide], f, EVEN, 16.0, [WHITE, ink, PALE])
     } else { list_(p, f, m, hand, if up { [30.0, floor + h * 0.07, w - 60.0] } else { [50.0, 0.0, list] }, low && !up) }

@@ -159,6 +159,6 @@ fn column(p: &mut Page, f: &Face, m: &mut Motion, k: f32, edge: f32, head: f32, 
         p.say(from + 14.0, 34.0 + em * 0.72, &title, em, TALL, WHITE);
         34.0 + em * 0.72 + 18.0
     };
-    p.rows(m, f, [from, top, wide - side, h - 66.0], 1.25, SKIN);
+    p.rows(m, f, [from, top, wide - side, h - 66.0], 1.25);
     p.hints(m, [from + 16.0, h - 30.0, w - 24.0], f, SLIM, 22.0, [WHITE, NIGHT, SOFT])
 }

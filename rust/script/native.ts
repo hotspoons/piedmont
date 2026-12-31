@@ -61,8 +61,8 @@ const PIN: Record<string, string> = { home: '#ffd54f', start: '#4fc3f7', finish:
 /* ---- what the program round the engine lets one set: `rays.on`, `rays.bounces` ... ---- */
 
 export interface Setting { name: string; help: string; least: number; most: number; step: number; now: number }
-/** For a game in the native engine: `globalThis.engine?.settings()`, `globalThis.engine?.set('rays.bounces', 3)`, or a number of the tuning panel, for as long as the game goes on: `engine.set('stunts.large', 0)`, `engine.set('fists.on', false)`; false: there is none of that name. A page has none. */
-const engine = { settings: () => ask<Record<string, Setting>>('settings'), set: (key: string, v: number | boolean) => ask<boolean>('setting', [key, Number(v)]) }
+/** For a game in the native engine: `globalThis.engine?.settings()`, `globalThis.engine?.set('rays.bounces', 3)`, or a number of the tuning panel, for as long as the game goes on: `engine.set('stunts.large', 0)`, `engine.set('fists.on', false)`; false: there is none of that name. `engine.menu('atlas')`: how the menu looks while it goes on. A page has none. */
+const engine = { settings: () => ask<Record<string, Setting>>('settings'), set: (key: string, v: number | boolean) => ask<boolean>('setting', [key, Number(v)]), menu: (theme: unknown) => ask<string[]>('menu', theme ?? null) }
 ;(globalThis as { engine?: typeof engine }).engine = engine
 
 /* ---- the map ---- */

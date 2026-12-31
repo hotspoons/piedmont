@@ -15,7 +15,7 @@ pub const PALE: u32 = style::INK.0;
 pub enum Side { Left, Middle, Right }
 
 /// Draws with triangles, in dots of the map's picture. `u`: how many dots one point of the interface has.
-pub struct Pen { pub out: Vec<Ink>, pub u: f64, /** on paper */ pub paper: bool }
+pub struct Pen { pub out: Vec<Ink>, pub u: f64, /** on paper, and in which colours */ pub paper: Option<style::dress::Print> }
 impl Pen {
     fn corner(&mut self, p: [f64; 2], ink: [u8; 4]) { self.out.push(Ink { at: p.map(|v| v as f32), uv: [-1.0; 2], ink, grow: 0.0 }) }
     /// a shape without dents
@@ -148,7 +148,7 @@ pub fn write(p: &mut Pen, l: &Lens, me: Option<Me>, marks: &[Mark], cells: &[(&[
     for (m, told) in shown.iter_mut().filter(|m| (many(&m.0) || m.0.kind == Kind::Thing) && named(l, u, &m.0, whole)) { let (at, wide) = (l.project(m.at[0], m.at[1]), Pen::wide(&m.label, 12.5 * u)); *told = !spots.iter().any(|s| (s[1] - at.y).abs() < 18.0 * u && s[0] > at.x + u && s[0] < at.x + 31.0 * u + wide) && room.claim(at.x + 33.0 * u + wide / 2.0 - 7.0 * u, at.y, (wide - 14.0 * u).max(u), 14.0 * u, 0.0) }
     if let Some(s) = line { dashes(p, l, s) }
     if whole { names(p, l, cells, &mut room) }
-    if p.paper { return }
+    if p.paper.is_some() { return }
     places(p, l, cells, &mut room, whole);
     let mut order = shown;
     order.sort_by_key(|m| m.0.kind as u8);
@@ -193,7 +193,7 @@ fn names(p: &mut Pen, l: &Lens, cells: &[(&[Name], &[Place])], room: &mut Room) 
         } else if n.room * k < w * 0.8 { continue }
         if !room.claim(q.x, q.y, w + 8.0 * u, size + 5.0 * u, a) { continue }
         let ink = match n.kind { Of::Water => 0x7fb3cf, Of::Area => 0x86917f, Of::Road if n.rank >= 8 => 0xfbfaf5, Of::Road => 0xdadcd8 };
-        let (ink, edge) = if p.paper { (match n.kind { Of::Water => 0x86b3ba, Of::Area => 0xa3ad7c, Of::Road => 0xcdbd9f }, [0x1c, 0x18, 0x14, 230]) } else { (ink, EDGE) };
+        let (ink, edge) = if let Some(print) = p.paper { let [r, g, b] = [16, 8, 0].map(|by| (print.ground >> by & 255) as u8); (print.names[match n.kind { Of::Water => 0, Of::Area => 1, Of::Road => 2 }], [r, g, b, 230]) } else { (ink, EDGE) };
         p.turned(&n.text, q.x, q.y, size, a, Side::Middle, rgba(ink, 1.0), Some((1.5 * u, edge)));
         said.entry(&n.text).or_default().push([q.x, q.y]);
         left -= 1;
@@ -293,7 +293,7 @@ mod tests {
     fn stunts_are_marked_where_there_is_room() {
         let l = Lens { x: 0.0, y: 0.0, yaw: std::f64::consts::FRAC_PI_2, pitch: 0.0, scale: 1.0, ax: 0.5, ay: 0.5, w: 800.0, h: 600.0 };
         let m = |x: f64| Mark { at: [x, 0.0], kind: Kind::Stunt, icon: "loop", label: String::new(), held: false };
-        let n = |v: &[Mark], whole: bool| { let mut p = Pen { out: vec![], u: 1.0, paper: false }; write(&mut p, &l, None, v, &[], None, whole); p.out.len() };
+        let n = |v: &[Mark], whole: bool| { let mut p = Pen { out: vec![], u: 1.0, paper: None }; write(&mut p, &l, None, v, &[], None, whole); p.out.len() };
         for whole in [true, false] {
             let (none, one) = (n(&[], whole), n(&[m(0.0)], whole));
             assert!(one > none + 20);
@@ -310,7 +310,7 @@ mod tests {
             for scale in [0.01, 0.05, 0.2, 0.45, 1.0, 3.0] {
                 for yaw in [0.0, 0.3, 1.1] {
                     let l = Lens { x: 0.0, y: 0.0, yaw, pitch: 0.0, scale, ax: 0.5, ay: 0.5, w: 800.0, h: 600.0 };
-                    let count = |v: &[Mark]| { let mut p = Pen { out: vec![], u: 1.0, paper: false }; write(&mut p, &l, None, v, &[], None, whole); p.out.len() };
+                    let count = |v: &[Mark]| { let mut p = Pen { out: vec![], u: 1.0, paper: None }; write(&mut p, &l, None, v, &[], None, whole); p.out.len() };
                     let bare: Vec<Mark> = row.iter().map(|m| Mark { label: String::new(), ..m.clone() }).collect();
                     let (none, one) = (count(&[]), count(&[Mark { at: [0.0, 0.0], ..bare[0].clone() }]));
                     let n = (count(&bare) - none) / (one - none);
@@ -328,7 +328,7 @@ mod tests {
         for whole in [true, false] {
             for scale in [0.001, 0.03, 1.0] {
                 let l = Lens { x: 0.0, y: 0.0, yaw: 0.4, pitch: 0.5, scale, ax: 0.5, ay: 0.5, w: 800.0, h: 600.0 };
-                let n = |v: &[Mark]| { let mut p = Pen { out: vec![], u: 1.0, paper: false }; write(&mut p, &l, None, v, &[], None, whole); p.out.len() };
+                let n = |v: &[Mark]| { let mut p = Pen { out: vec![], u: 1.0, paper: None }; write(&mut p, &l, None, v, &[], None, whole); p.out.len() };
                 let (none, car, stunt) = (n(&[]), n(&[m(Kind::Yours, "m-car", 0.0)]), n(&[m(Kind::Stunt, "loop", 0.0)]));
                 // five of what was left are one, and one stunt of three stands by it
                 let all: Vec<Mark> = (0..5).map(|i| m(Kind::Yours, "m-car", f64::from(i))).chain((0..3).map(|i| m(Kind::Stunt, "loop", f64::from(i)))).collect();
@@ -348,14 +348,14 @@ mod tests {
         assert!(far > 1e4, "{far}");
         let mut room = Room::new(&l, 1.0);
         for v in [far, 1e12, -1e12, f64::MAX, f64::NAN] { assert!(room.claim(v, v, 20.0, 20.0, 0.3)) }
-        write(&mut Pen { out: vec![], u: 1.0 }, &l, None, &row[..2000], &[], None, true);
+        write(&mut Pen { out: vec![], u: 1.0, paper: None }, &l, None, &row[..2000], &[], None, true);
     }
     #[test]
     fn a_stunt_where_a_race_begins_is_seen_beside_it() {
         let m = |kind, icon, x: f64, label: &str| Mark { at: [x, 0.0], kind, icon, label: label.into(), held: false };
         for whole in [true, false] {
             let l = Lens { x: 0.0, y: 0.0, yaw: std::f64::consts::FRAC_PI_2, pitch: 0.0, scale: 1.6, ax: 0.5, ay: 0.5, w: 800.0, h: 600.0 };
-            let n = |v: &[Mark]| { let mut p = Pen { out: vec![], u: 1.0 }; write(&mut p, &l, None, v, &[], None, whole); p.out.len() };
+            let n = |v: &[Mark]| { let mut p = Pen { out: vec![], u: 1.0, paper: None }; write(&mut p, &l, None, v, &[], None, whole); p.out.len() };
             let (race, stunt) = (m(Kind::Thing, "", 0.0, ""), |x| m(Kind::Stunt, "loop", x, ""));
             let (none, begins, one) = (n(&[]), n(&[race.clone()]), n(&[stunt(0.0)]));
             // another that is far from it does not take its place, and one that is near does
@@ -368,14 +368,14 @@ mod tests {
     #[test]
     fn what_was_left_has_its_picture() {
         let l = Lens { x: 0.0, y: 0.0, yaw: 0.0, pitch: 0.0, scale: 1.0, ax: 0.5, ay: 0.5, w: 800.0, h: 600.0 };
-        let n = |icon: &'static str| { let mut p = Pen { out: vec![], u: 1.0, paper: false }; write(&mut p, &l, None, &[Mark { at: [0.0, 0.0], kind: Kind::Yours, icon, label: String::new(), held: false }], &[], None, true); p.out.len() };
+        let n = |icon: &'static str| { let mut p = Pen { out: vec![], u: 1.0, paper: None }; write(&mut p, &l, None, &[Mark { at: [0.0, 0.0], kind: Kind::Yours, icon, label: String::new(), held: false }], &[], None, true); p.out.len() };
         for i in ["m-car", "m-winged", "m-ornithopter", "m-helicopter", "m-horse"] { assert_eq!(n(i), n("") + 6, "{i}") }
     }
     #[test]
     fn names_leave_each_other_room() {
         let l = Lens { x: 0.0, y: 0.0, yaw: std::f64::consts::FRAC_PI_2, pitch: 0.0, scale: 1.0, ax: 0.5, ay: 0.5, w: 800.0, h: 600.0 };
         let n = |text: &str, x: f64, y: f64, rank: u8| Name { text: text.into(), at: [x, y], turn: 0.0, room: 400.0, rank, kind: Of::Road };
-        let letters = |v: &[Name]| { let mut p = Pen { out: vec![], u: 1.0, paper: false }; names(&mut p, &l, &[(v, &[])], &mut Room::new(&l, 1.0)); p.out.len() };
+        let letters = |v: &[Name]| { let mut p = Pen { out: vec![], u: 1.0, paper: None }; names(&mut p, &l, &[(v, &[])], &mut Room::new(&l, 1.0)); p.out.len() };
         let one = letters(&[n("Main St", 0.0, 0.0, 9)]);
         assert!(one > 0);
         // another in the same place is not written, one beside it is, and the same name again only far off

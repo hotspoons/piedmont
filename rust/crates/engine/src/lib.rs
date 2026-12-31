@@ -50,6 +50,7 @@ pub mod questions;
 pub mod race;
 pub mod stunts;
 pub mod papers;
+pub mod theme;
 pub mod regions;
 pub mod registry;
 pub mod rides;

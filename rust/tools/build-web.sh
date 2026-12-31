@@ -41,6 +41,9 @@ E=../node_modules/@apex/enginesim/wasm
 cp "$E/enginesim.wasm" "$E/LICENSE-engine-sim.txt" "$OUT/sounds/"
 # (and those of what else others made)
 cp crates/view/fonts/LICENSE-*.txt "$OUT/"
+# (the fonts of the menu's themes: a page fetches one when a menu is drawn with it)
+mkdir -p "$OUT/fonts"
+for f in crates/view/fonts/*.ttf; do case "$f" in */IBMPlex*) ;; *) cp "$f" "$OUT/fonts/" ;; esac; done
 cp crates/core/src/LICENSE-slop-newyork "$OUT/LICENSE-slop-newyork.txt"
 cp crates/view/src/trees/LICENSE-ez-tree "$OUT/LICENSE-ez-tree.txt"
 cat web/starter.js "$E/worklet.js" > "$OUT/sounds/enginesim.js"

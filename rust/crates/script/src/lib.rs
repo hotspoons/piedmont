@@ -265,6 +265,8 @@ impl Door for Hands<'_> {
             // what the program round the engine lets one set, and one of them set: false if there is none of that name
             "settings" => w.say_settings(),
             "setting" => json!(w.set_setting(&text(&v[0]), n(&v[1]))),
+            // how the menu looks while this game is played: `theme.rs` in the engine; what is wrong with it
+            "menu" => json!(w.game_menu(&v)),
             "hide" => { w.hide(&text(&v[0]), v[1] == true); Value::Null }
             "time" => json!(w.set_time(&text(&v))),
             "weather" => { let t = text(&v); match Choice::named(match t.as_str() { "cloud" => "cloudy", "wet" => "overcast", "real" => "simulated", t => t }) { Some(c) => { w.weather.choose(c); json!(true) } None => json!(false) } }
@@ -376,7 +378,7 @@ impl Program {
     }
     /// outcome, error, score, goal and what it said, or null
     pub fn state(&mut self, w: &mut World) -> Value { self.call(w, 2, 0.0).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null) }
-    pub fn stop(&mut self, w: &mut World) { self.call(w, 3, 0.0); self.dead = true; let b = &w.board; w.board = Board { hidden: b.hidden, folded: b.folded, ..Board::default() }; w.rules = Default::default(); w.arms.out = ArmOut::default(); w.arms.craft = true; w.arms.glows.clear(); w.people.each = self.each; w.show_all(); w.fly_free(false); w.told.clear(); w.forget_questions(); w.input.claim(false); w.input.told = false; w.fists.barred = false; w.turn_back() }
+    pub fn stop(&mut self, w: &mut World) { self.call(w, 3, 0.0); self.dead = true; let b = &w.board; w.board = Board { hidden: b.hidden, folded: b.folded, ..Board::default() }; w.rules = Default::default(); w.arms.out = ArmOut::default(); w.arms.craft = true; w.arms.glows.clear(); w.people.each = self.each; w.show_all(); w.fly_free(false); w.told.clear(); w.forget_questions(); w.input.claim(false); w.input.told = false; w.fists.barred = false; w.game_menu(&Value::Null); w.turn_back() }
 }
 
 /// Hangs a game on the loop: after `input.read`, where its vehicle's hooks see the keys, and as `program.frame`, before

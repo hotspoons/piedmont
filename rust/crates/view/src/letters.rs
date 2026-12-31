@@ -47,12 +47,12 @@ enum Sign { Letter(u16), Icon(char) }
 #[derive(Debug, Default)]
 struct Line { signs: Vec<(Sign, [f32; 2])>, long: f32, /** the font that has all of its letters */ hand: Option<Hand> }
 /// Writes on the sheet what is asked for the first time, row under row. When it is full the next picture has a larger one, or begins it again.
-pub struct Pen { fonts: Vec<FontRef<'static>>, faces: Vec<rustybuzz::Face<'static>>, lines: RefCell<Vec<HashMap<String, Rc<Line>>>>, cuts: HashMap<(Sign, Hand, u32, u8), Option<Cut>>, at: [u32; 3], full: bool, pub side: u32, pub sheet: Vec<u8>, /** another whenever the sheet is */ pub stamp: u64, /** the stamp this picture began with, and the first row that is new since */ pub since: (u64, u32), /** What may still be made now, in dots of letters: what is asked for before anybody is to see it is made in many small parts. None: all that is needed. */ pub budget: Cell<Option<i64>>, /** something was left out for that */ pub short: Cell<bool> }
+pub struct Pen { /** none: it is not there (yet) */ fonts: Vec<Option<(FontRef<'static>, rustybuzz::Face<'static>)>>, lines: RefCell<Vec<HashMap<String, Rc<Line>>>>, cuts: HashMap<(Sign, Hand, u32, u8), Option<Cut>>, at: [u32; 3], full: bool, pub side: u32, pub sheet: Vec<u8>, /** another whenever the sheet is */ pub stamp: u64, /** the stamp this picture began with, and the first row that is new since */ pub since: (u64, u32), /** What may still be made now, in dots of letters: what is asked for before anybody is to see it is made in many small parts. None: all that is needed. */ pub budget: Cell<Option<i64>>, /** something was left out for that */ pub short: Cell<bool> }
+fn open(n: usize) -> Option<(FontRef<'static>, rustybuzz::Face<'static>)> { let b = held(n)?; Some((FontRef::try_from_slice(b).ok()?, rustybuzz::Face::from_slice(b, 0)?)) }
 impl Default for Pen {
     fn default() -> Self {
-        let fonts: Vec<_> = HANDS.iter().map(|b| FontRef::try_from_slice(b).expect("a font of ours")).collect();
-        let faces = HANDS.iter().map(|b| rustybuzz::Face::from_slice(b, 0).expect("a font of ours")).collect();
-        Pen { lines: RefCell::new(fonts.iter().map(|_| HashMap::new()).collect()), fonts, faces, cuts: HashMap::new(), at: [0; 3], full: false, side: SHEET, sheet: vec![0; (SHEET * SHEET) as usize], stamp: 1, since: (0, 0), budget: Cell::new(None), short: Cell::new(false) }
+        let fonts: Vec<_> = (0..HANDS.len()).map(open).collect();
+        Pen { lines: RefCell::new(fonts.iter().map(|_| HashMap::new()).collect()), fonts, cuts: HashMap::new(), at: [0; 3], full: false, side: SHEET, sheet: vec![0; (SHEET * SHEET) as usize], stamp: 1, since: (0, 0), budget: Cell::new(None), short: Cell::new(false) }
     }
 }
 /// Which of the fonts: the plain one and the heavier one, as true and false have them, and those of the three looks (`style/three.rs`).
@@ -60,15 +60,33 @@ impl Default for Pen {
 pub struct Hand(pub u8);
 impl From<bool> for Hand { fn from(b: bool) -> Hand { Hand(u8::from(b)) } }
 /// (tools/fonts.py makes those of the looks: they have the letters that are used, drawn in one way each)
-const HANDS: &[&[u8]] = &[
-    include_bytes!("../fonts/IBMPlexSans-Regular.ttf"), SEMI, include_bytes!("../fonts/Fraunces-Title.ttf"), include_bytes!("../fonts/Fraunces-Text.ttf"),
-    include_bytes!("../fonts/Archivo-Broad.ttf"), include_bytes!("../fonts/Archivo-Firm.ttf"), include_bytes!("../fonts/Archivo-Even.ttf"),
-    include_bytes!("../fonts/LeagueGothic.ttf"), include_bytes!("../fonts/BarlowCondensed-Medium.ttf"), include_bytes!("../fonts/BarlowCondensed-SemiBold.ttf"),
-];
+const HANDS: [&str; 10] = ["IBMPlexSans-Regular", "IBMPlexSans-SemiBold", "Fraunces-Title", "Fraunces-Text", "Archivo-Broad", "Archivo-Firm", "Archivo-Even", "LeagueGothic", "BarlowCondensed-Medium", "BarlowCondensed-SemiBold"];
+/// Those that are there. A page has only the first two in it and fetches the others when a menu is drawn with them (`bring`).
+static HELD: [std::sync::OnceLock<&'static [u8]>; 10] = [const { std::sync::OnceLock::new() }; 10];
+fn held(n: usize) -> Option<&'static [u8]> {
+    match n { 0 => return Some(include_bytes!("../fonts/IBMPlexSans-Regular.ttf")), 1 => return Some(SEMI), _ => {} }
+    #[cfg(not(target_arch = "wasm32"))]
+    { Some([&include_bytes!("../fonts/Fraunces-Title.ttf")[..], include_bytes!("../fonts/Fraunces-Text.ttf"), include_bytes!("../fonts/Archivo-Broad.ttf"), include_bytes!("../fonts/Archivo-Firm.ttf"), include_bytes!("../fonts/Archivo-Even.ttf"), include_bytes!("../fonts/LeagueGothic.ttf"), include_bytes!("../fonts/BarlowCondensed-Medium.ttf"), include_bytes!("../fonts/BarlowCondensed-SemiBold.ttf")][n - 2]) }
+    #[cfg(target_arch = "wasm32")]
+    { HELD[n].get().copied() }
+}
+/// the file of a font that is not there
+pub(crate) fn lacks(n: u8) -> Option<&'static str> { held(n.into()).is_none().then(|| HANDS[usize::from(n)]) }
+/// how many are there
+pub(crate) fn there() -> usize { (0..HANDS.len()).filter(|n| held(*n).is_some()).count() }
+/// A font that was fetched. Until then, and if it is no font, its lines are written in the usual one.
+pub fn bring(name: &str, bytes: Vec<u8>) -> bool {
+    let Some(n) = HANDS.iter().position(|h| *h == name) else { return false };
+    if FontRef::try_from_slice(&bytes).is_err() || rustybuzz::Face::from_slice(&bytes, 0).is_none() { return false }
+    HELD[n].set(Box::leak(bytes.into_boxed_slice())).is_ok()
+}
 impl Pen {
+    fn font(&self, h: Hand) -> &FontRef<'static> { &self.fonts[usize::from(h.0)].as_ref().or(self.fonts[1].as_ref()).expect("a font of ours").0 }
     /// before a picture is written on
     pub fn begin(&mut self) {
         self.since = (self.stamp, self.side);
+        // (one that has come since: what was written in its place is set anew)
+        for n in 0..self.fonts.len() { if self.fonts[n].is_none() { self.fonts[n] = open(n); if self.fonts[n].is_some() { self.lines.borrow_mut()[n].clear() } } }
         if !std::mem::take(&mut self.full) { return }
         self.side = (self.side * 2).min(MOST);
         self.cuts.clear();
@@ -79,11 +97,11 @@ impl Pen {
         self.since = (0, 0)
     }
     /// (a letter's height is measured from the font's own square, as everywhere else, and not from its highest and lowest letters)
-    fn scale(&self, bold: Hand, em: f32) -> PxScale { let f = &self.fonts[usize::from(bold.0)]; PxScale::from(em * f.height_unscaled() / f.units_per_em().unwrap_or(1000.0)) }
+    fn scale(&self, bold: Hand, em: f32) -> PxScale { let f = self.font(bold); PxScale::from(em * f.height_unscaled() / f.units_per_em().unwrap_or(1000.0)) }
     /// what a font has not is a question mark
-    fn known(&self, c: char, bold: Hand) -> char { if (c as u32) < FIRST && self.fonts[usize::from(bold.0)].glyph_id(c).0 == 0 { '?' } else { c } }
+    fn known(&self, c: char, bold: Hand) -> char { if (c as u32) < FIRST && self.font(bold).glyph_id(c).0 == 0 { '?' } else { c } }
     #[cfg(test)]
-    pub(crate) fn has(&self, c: char, bold: bool) -> bool { let bold = Hand::from(bold); self.fonts[usize::from(bold.0)].glyph_id(c).0 != 0 }
+    pub(crate) fn has(&self, c: char, bold: bool) -> bool { let bold = Hand::from(bold); self.font(bold).glyph_id(c).0 != 0 }
     /// the rows of the sheet that anything was ever written on
     pub fn used(&self) -> u32 { (self.at[1] + self.at[2] + 1).min(self.side) }
     /// takes from the budget, where there is one; false: it is used up, and this is not made now
@@ -93,8 +111,8 @@ impl Pen {
         if !self.may(1500.0 + 300.0 * s.len() as f32) { return Rc::default() }
         // (a name with a letter that a look's font has not is written in the usual one)
         let asked = bold;
-        let bold = if bold.0 > 1 && s.chars().any(|c| (c as u32) < FIRST && self.fonts[usize::from(bold.0)].glyph_id(c).0 == 0) { Hand(1) } else { bold };
-        let (face, mut line, mut run) = (&self.faces[usize::from(bold.0)], Line::default(), String::new());
+        let bold = if bold.0 > 1 && (self.fonts[usize::from(bold.0)].is_none() || s.chars().any(|c| (c as u32) < FIRST && self.font(bold).glyph_id(c).0 == 0)) { Hand(1) } else { bold };
+        let (face, mut line, mut run) = (&self.fonts[usize::from(bold.0)].as_ref().or(self.fonts[1].as_ref()).expect("a font of ours").1, Line::default(), String::new());
         let part = 1.0 / face.units_per_em() as f32;
         let end = |line: &mut Line, run: &mut String| {
             if run.is_empty() { return }
@@ -148,7 +166,7 @@ impl Pen {
                 }
                 OutlinedGlyph::new(Glyph { id: ab_glyph::GlyphId(0), scale: PxScale::from(em), position }, Outline { bounds: ab_glyph::Rect { min: ab_glyph::point(0.0, 512.0), max: ab_glyph::point(512.0, 0.0) }, curves }, PxScaleFactor { horizontal: em / 512.0, vertical: em / 512.0 })
             }
-            Sign::Letter(id) => self.fonts[usize::from(bold.0)].outline_glyph(Glyph { id: ab_glyph::GlyphId(id), scale: self.scale(bold, em), position })?,
+            Sign::Letter(id) => self.font(bold).outline_glyph(Glyph { id: ab_glyph::GlyphId(id), scale: self.scale(bold, em), position })?,
         };
         let (b, side) = (o.px_bounds(), self.side);
         let size = [b.width().ceil() as u32, b.height().ceil() as u32];

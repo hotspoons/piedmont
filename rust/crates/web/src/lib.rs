@@ -272,6 +272,9 @@ impl Page {
     }
     /// what was chosen in the menu since this was last asked, for the page to keep: JSON
     pub fn chosen(&mut self) -> Option<String> { std::mem::take(&mut self.menu.changed).then(|| { let mut v = serde_json::Value::Null; self.menu.now.write(&mut v); v.to_string() }) }
+    /// the fonts a menu asks for that are not in the page, by their names: each once
+    pub fn fonts(&mut self) -> Option<String> { let v = self.menu.fonts(); (!v.is_empty()).then(|| v.join(" ")) }
+    pub fn font(&mut self, name: &str, bytes: Vec<u8>) -> bool { piedmont_view::letters::bring(name, bytes) }
     /// the map somebody wants to go to
     pub fn goes(&mut self) -> Option<String> { self.goes.take() }
     /// the game the menu has chosen since this was last asked, by the name of its file; empty: none, and the one there was has been left

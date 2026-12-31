@@ -43,7 +43,8 @@ type At = [f32; 4];
 struct Page<'a, 'b> { b: &'a mut Brush<'b>, /** points across and down */ w: f32, h: f32, /** a point of this page in those the mouse is told in */ k: f32, shown: &'a Shown, /** how much of the vehicle is there by now, and the colour of its room */ here: f32, room: [f32; 3], dt: f32 }
 impl Page<'_, '_> {
     fn draw(&mut self, [x, y, w, h]: At, tone: Tone, how: How) {
-        let ([sx, sy], u, mut ink) = (self.b.size, self.b.u, tone.ink());
+        // (the picture of the vehicle has its own colours)
+        let ([sx, sy], u, mut ink) = (self.b.size, self.b.u, if how.vehicle { tone.ink() } else { self.b.ink(tone) });
         let [x, y, r, b] = [x, y, x + w, y + h].map(|v| (v * u).round());
         ink[3] *= self.b.fade;
         if ink[3] <= 0.002 || r <= x || b <= y { return }
@@ -59,12 +60,12 @@ impl Page<'_, '_> {
     fn say(&mut self, x: f32, foot: f32, s: &str, em: f32, hand: Hand, tone: Tone) -> f32 { self.b.write(x, foot, s, em, hand, tone) }
     /// the same of letters that are on their way to another size: they are cut only once
     fn grown(&mut self, x: f32, foot: f32, s: &str, em: f32, most: f32, hand: Hand, tone: Tone) -> f32 {
-        let (u, mut ink, size) = (self.b.u, tone.ink(), self.b.size);
+        let (u, mut ink, size, hand) = (self.b.u, self.b.ink(tone), self.b.size, self.b.dress.hand(hand));
         ink[3] *= self.b.fade;
         let (out, foot) = (&mut *self.b.out, foot * u);
         self.b.pen.put_as(s, hand, em * u, most * u, x * u, |c, at| out.push(c.laid(at, foot, size, ink))) / u
     }
-    fn wide(&self, s: &str, em: f32, hand: Hand) -> f32 { self.b.pen.wide(s, hand, em * self.b.u) / self.b.u }
+    fn wide(&self, s: &str, em: f32, hand: Hand) -> f32 { self.b.pen.wide(s, self.b.dress.hand(hand), em * self.b.u) / self.b.u }
     fn mid(&mut self, x: f32, foot: f32, s: &str, em: f32, hand: Hand, tone: Tone) { let w = self.wide(s, em, hand); self.say(x - w / 2.0, foot, s, em, hand, tone); }
     fn end(&mut self, x: f32, foot: f32, s: &str, em: f32, hand: Hand, tone: Tone) { let w = self.wide(s, em, hand); self.say(x - w, foot, s, em, hand, tone); }
     /// capitals with room between them
@@ -129,11 +130,12 @@ impl Page<'_, '_> {
         }
     }
     /// the rows of a page in the look's own colours, `k` times as large as in the usual one
-    fn rows(&mut self, m: &mut Motion, f: &Face, [x, top, w, foot]: At, k: f32, skin: Skin) {
+    fn rows(&mut self, m: &mut Motion, f: &Face, [x, top, w, foot]: At, k: f32) {
         let Some(p) = &f.pane else { return };
         let (u, fade, from) = (self.b.u, self.b.fade, m.zones.len());
+        let skin = self.b.dress.skin(self.room);
         let was = std::mem::replace(&mut self.b.skin, skin);
-        let turned = ease((m.now - m.turned) / TURNS);
+        let turned = if self.b.dress.still { 1.0 } else { ease((m.now - m.turned) / TURNS) };
         self.b.u = u * k;
         self.b.fade = fade * (0.4 + 0.6 * turned);
         super::pane(self.b, p, f.row, m, [x / k, top / k, w / k, foot / k], self.dt);
@@ -166,31 +168,36 @@ fn lit(c: [f32; 3], y: f32) -> Tone {
     let k = if most > 0.9 { (0.9 - y) / (most - y).max(1e-4) } else { 1.0 };
     tone(c.map(|v| y + (v - y) * k))
 }
+/// what a wall of Garage sends back of a colour, and where a lamp shines on it
+pub(super) fn wall(c: u32) -> u32 { garage::wall(c)[0] }
+pub(super) fn lamp(c: u32) -> u32 { garage::wall(c)[1] }
 /// how the tuning panel is drawn in a look
-pub(crate) fn skin(look: usize, room: [f32; 3]) -> Skin { match look { 1 => atlas::SKIN, 2 => garage::skin(room), 3 => wide::SKIN, _ => super::USUAL } }
+pub(super) fn skin(look: usize, room: [f32; 3]) -> Skin { match look { 1 => atlas::SKIN, 2 => garage::skin(room), 3 => wide::SKIN, _ => super::USUAL } }
 /// all of the menu in one of the looks
-pub(crate) fn page(b: &mut Brush, f: &Face, m: &mut Motion, look: usize, shown: &Shown) {
+pub(crate) fn page(b: &mut Brush, f: &Face, m: &mut Motion, shown: &Shown) {
+    let look = b.dress.like;
     let dt = (m.now - m.drew).clamp(0.0, 0.1) as f32;
     (m.drew, m.side, m.most[0], m.across) = (m.now, 0.0, 0.0, false);
     m.zones.clear();
     let (was, fade) = (b.u, b.fade);
     let [u, w, h] = spread(b.size, shown.dense);
-    (b.u, b.fade) = (u, ease((m.now - m.since) / OPENS));
+    (b.u, b.fade) = (u, if b.dress.still { 1.0 } else { ease((m.now - m.since) / OPENS) });
     let at = f.row.unwrap_or(f.at) as f32;
     let name = f.pane.as_ref().filter(|_| f.row.is_some()).map_or("", |p| p.title.as_str());
     let other = std::mem::replace(&mut m.look, look) != look;
     if m.page != name || other { m.page = name.into(); m.turned = m.now; (m.far[1], m.want[1], m.glide) = (0.0, 0.0, at); m.over.clear(); m.follow = true }
     // (the hand glides to where it is, but not all the way from one end to the other)
-    if (m.glide - at).abs() > 6.0 { m.glide = at }
+    if (m.glide - at).abs() > 6.0 || b.dress.still { m.glide = at }
     m.glide = near(m.glide, at, dt);
     if m.stands.0 != shown.id || shown.pose.is_none() { m.stands = (shown.id.clone(), m.now) }
     let paint = shown.pose.as_ref().map(|p| p.paint);
     let room = m.room.map_or(paint.unwrap_or(GREY), |r| paint.map_or(r, |p| std::array::from_fn(|i| r[i] + (p[i] - r[i]) * (1.0 - (-9.0 * dt).exp()))));
+    let room = b.dress.room().unwrap_or(room);
     m.room = Some(room);
     // (one that is there when the menu opens is there at once)
     let here = if shown.pose.is_none() { 0.0 } else if m.stands.1 <= m.since { 1.0 } else { ease((m.now - m.stands.1) / 0.2) };
     let (hand, mut p) = (m.glide, Page { w, h, k: u / was, b, shown, here, room, dt });
     match look { 1 => atlas::page(&mut p, f, m, hand), 2 => garage::page(&mut p, f, m, hand), _ => wide::page(&mut p, f, m, hand) }
     (p.b.u, p.b.fade) = (was, fade);
-    if let Some(c) = &f.card { m.zones.clear(); let s = std::mem::replace(&mut b.skin, skin(look, room)); super::card(b, c, 1.0); b.skin = s }
+    if let Some(c) = &f.card { m.zones.clear(); let s = std::mem::replace(&mut b.skin, b.dress.skin(room)); super::card(b, c, 1.0); b.skin = s }
 }

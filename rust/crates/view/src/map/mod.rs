@@ -67,15 +67,14 @@ pub struct Atlas {
     pub shown: bool,
     /// The whole of it on paper and without its panels, as the menu has it under itself (`Menu::under`): where on the picture the player is, in parts of it, and points to a metre. The hands have nothing of it.
     pub paper: Option<[f64; 3]>,
+    /// and in which colours
+    pub(crate) print: crate::style::dress::Print,
     squares: Squares, view: Lens, /** of the screen it was last drawn on */ size: [u32; 2], want: Want, zoom: f64, pace: f64, started: bool,
     press: Option<Press>, drag: Option<Drag>, mouse: [f64; 2], hands: Hands, down: HashSet<String>, raw: Pad, /** a button that closed it is still down */ rests: bool, /** the triggers have been let go since it was opened */ eased: bool,
     buttons: Vec<Button>, news: Option<(String, f64)>, going: Option<hop::Going>, /** 0 folded, 1 those that ask to be named, 2 all */ credits: u8, fold: f64, ink: Vec<piedmont_render::Ink>, find: Finder, /** what was found where the player's mark is */ found: Option<([f64; 2], String)>,
     /// the way there: its points are east, north, and metres along it
     guide: Guide, way: Vec<cells::P>, drawn: (u32, f64), from: [f64; 2],
 }
-/// the map as it is printed: stream, path, rail, drive, street, collector, avenue, highway, ramp, the way there; built, green, wood, lot, water
-const PAPER: [u32; 10] = [0x35565d, 0x4b4134, 0x5f5447, 0x51473a, 0x64584a, 0x786a57, 0x94773f, 0xb27a35, 0x9c7c42, 0xe2553a];
-const SHEET: [u32; 5] = [0x2b251e, 0x2a3021, 0x252d1f, 0x2e2820, 0x1f363d];
 /// how many dots one point of the interface has: by the screen's height, and a narrow one by its width
 pub fn unit(size: [u32; 2]) -> f64 { let [w, h] = size.map(f64::from); (h / 1080.0).max(0.75).min((w / 1100.0).max(0.45)) }
 /// left, top, width and height of the small map, dots
@@ -93,7 +92,7 @@ impl Atlas {
     pub fn new(files: Box<dyn Files<Made>>) -> Atlas {
         let view = Lens { x: 0.0, y: 0.0, yaw: FRAC_PI_2, pitch: LEAN, scale: 1.0, ax: 0.5, ay: 0.8, w: 1.0, h: 1.0 };
         Atlas {
-            open: false, goal: None, teleport: true, shown: true, paper: None, squares: Squares::new(files), view, size: [1; 2], want: Want { x: 0.0, y: 0.0, yaw: FRAC_PI_2, pitch: OPEN_LEAN, scale: OPEN_SCALE }, zoom: 1.0, pace: 0.0, started: false,
+            open: false, goal: None, teleport: true, shown: true, paper: None, print: crate::style::dress::PRINT, squares: Squares::new(files), view, size: [1; 2], want: Want { x: 0.0, y: 0.0, yaw: FRAC_PI_2, pitch: OPEN_LEAN, scale: OPEN_SCALE }, zoom: 1.0, pace: 0.0, started: false,
             press: None, drag: None, mouse: [0.0; 2], hands: Hands::Mouse, down: HashSet::new(), raw: Pad::default(), rests: false, eased: false, buttons: vec![], news: None, going: None, credits: 1, fold: 14.0, ink: vec![], find: Finder::default(), found: None, guide: Guide::default(), way: vec![], drawn: (0, 0.0), from: [0.0; 2],
         }
     }
@@ -441,7 +440,7 @@ impl Atlas {
         if !s.chart.ready() { return }
         if !self.whole() && (hidden || w.aloft.on || w.board.hidden || w.hides("minimap") || !self.shown || self.squares.index.is_none()) { s.chart.hide(); return }
         if self.squares.index.is_none() { sheets.clear() }
-        let mut p = Pen { out: std::mem::take(&mut self.ink), u, paper: self.paper.is_some() };
+        let mut p = Pen { out: std::mem::take(&mut self.ink), u, paper: self.paper.map(|_| self.print) };
         p.out.clear();
         let (marks, me) = (self.marks(w), place(w).0);
         self.lay(g, s, me);
@@ -454,7 +453,7 @@ impl Atlas {
         let whole = self.whole();
         let at = if whole { [0, 0, size[0], size[1]] } else { corner(size).map(|v| v as u32) };
         let with = |c: u32, a: f32| { let [r, g, b] = rgb(c); [r, g, b, a] };
-        let (lines, fills, roof, casing, ground) = if self.paper.is_some() { (PAPER, SHEET, 0x4a4136, 0x15120f, 0x27221c) } else { (cells::LINES.map(|l| l.0), cells::FILLS, 0x343a40, 0x14171a, 0x1b1f22) };
+        let (lines, fills, roof, casing, ground) = if self.paper.is_some() { let p = self.print; (p.lines, p.fills, p.roof, p.casing, p.ground) } else { (cells::LINES.map(|l| l.0), cells::FILLS, 0x343a40, 0x14171a, 0x1b1f22) };
         s.chart.look(g, &Look {
             clip: l.clip(), at, round: if whole { 0.0 } else { (7.0 * u) as f32 }, dot: u as f32, focal: l.focal() as f32, haze: [haze[0], haze[1], haze[1], haze[1] * 1.6].map(|v| v as f32),
             lines: std::array::from_fn(|i| with(lines[i], seen(scale, cells::LINES[i].2))), least: cells::LINES.map(|l| l.1), fills: fills.map(|c| with(c, 1.0)), roof: with(roof, seen(scale, 0.16)), casing: rgb(casing), ground: rgb(ground),

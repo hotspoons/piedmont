@@ -55,7 +55,7 @@ impl Job {
         self.done += 1;
         // (the end of it is four steps, so that none of them is long)
         if let Some(mut p) = self.seen.take() {
-            if p.floor.is_none() { p.floor = Some(Arc::new(floor(&p.things, shapes()))); self.seen = Some(p); return None }
+            if p.floor.is_none() { p.floor = Some(Arc::new(floor(&p.things, p.low as f32, shapes()))); self.seen = Some(p); return None }
             p.paint = paint(&p.things, shapes());
             return Some(Posed { id: self.id.clone(), pose: Some(p) })
         }
@@ -118,7 +118,10 @@ fn pose(mut all: Vec<Thing>, at: V, [nose, up]: [V; 2], s: &Shapes) -> Option<Po
     points.retain(|p| seen.insert(p.map(|v| (v / step) as i32)));
     let points: Vec<V> = points.iter().map(|p| std::array::from_fn(|k| f64::from(p[k] - mid[k]))).collect();
     let half = (FOV.to_radians() / 2.0).tan();
-    let low = f64::from(lo[1] - mid[1]);
+    // what touches with one small spot does not stand but flies: it is over its floor
+    let size = |k: usize| { let e = edge(k); e[1] - e[0] };
+    let flies = size(0).max(size(2)) < long * 0.2 && hi[1] - lo[1] < long * 0.6;
+    let low = f64::from(lo[1] - mid[1]) - if flies { f64::from((hi[1] - lo[1]).max(long * 0.2)) * 0.5 } else { 0.0 };
     // (how far off depends on from how high, and that on how far off: the third time it is as good as exact)
     let (mut over, mut far, mut ways) = (f64::from(SLANT), 0.0, [[[0.0; 3]; 3]; 5]);
     for _ in 0..3 {
@@ -132,7 +135,7 @@ fn pose(mut all: Vec<Thing>, at: V, [nose, up]: [V; 2], s: &Shapes) -> Option<Po
     Some(Pose { far, bounds: b.map(|v| v as f32), paint: GREY, low, round: f64::from(round), over, floor: None, things: Arc::new(all) })
 }
 /// How dark the ground is under it, in a light that comes from everywhere: how much of the sky it takes from each place. Dark where a wheel stands, and faint under what hangs high.
-fn floor(all: &[Thing], s: &Shapes) -> Floor {
+fn floor(all: &[Thing], y: f32, s: &Shapes) -> Floor {
     let mut at = vec![];
     for t in all { let (a, n, _) = s.parts[t.shape as usize]; for i in &s.idx[a as usize..(a + n) as usize] { let p = s.corners[*i as usize].at; at.push([0, 1, 2].map(|k: usize| t.m[k][0] * p[0] + t.m[k][1] * p[1] + t.m[k][2] * p[2] + t.m[k][3])) } }
     let (lo, hi) = at.iter().fold(([f32::MAX; 3], [f32::MIN; 3]), |(l, h), p| (std::array::from_fn(|k| l[k].min(p[k])), std::array::from_fn(|k| h[k].max(p[k]))));
@@ -143,7 +146,7 @@ fn floor(all: &[Thing], s: &Shapes) -> Floor {
     let mut low = vec![f32::MAX; nx * nz];
     for t in at.chunks_exact(3) {
         let q = [0, 1, 2].map(|i: usize| [(t[i][0] - x) / sx - 0.5, (t[i][2] - z) / sz - 0.5]);
-        for i in 0..3 { let n = q[i][1].round() as usize * nx + q[i][0].round() as usize; low[n] = low[n].min(t[i][1] - lo[1]) }
+        for i in 0..3 { let n = q[i][1].round() as usize * nx + q[i][0].round() as usize; low[n] = low[n].min(t[i][1] - y) }
         let twice = (q[1][0] - q[0][0]) * (q[2][1] - q[0][1]) - (q[2][0] - q[0][0]) * (q[1][1] - q[0][1]);
         if twice.abs() < 1e-6 { continue }
         let edge = |k: usize| (q.iter().map(|p| p[k]).fold(f32::MAX, f32::min).ceil() as usize, q.iter().map(|p| p[k]).fold(f32::MIN, f32::max).floor() as i32);
@@ -154,12 +157,12 @@ fn floor(all: &[Thing], s: &Shapes) -> Floor {
             let (u, v, w) = (part(1, 2), part(2, 0), part(0, 1));
             if u < 0.0 || v < 0.0 || w < 0.0 { continue }
             let n = j as usize * nx + i as usize;
-            low[n] = low[n].min(u * t[0][1] + v * t[1][1] + w * t[2][1] - lo[1])
+            low[n] = low[n].min(u * t[0][1] + v * t[1][1] + w * t[2][1] - y)
         } }
     }
     let over: Vec<[f32; 3]> = low.iter().enumerate().filter(|c| *c.1 < f32::MAX).map(|(n, h)| [(n % nx) as f32 * sx, (n / nx) as f32 * sz, (h + 0.03).max(0.5 * sx.max(sz)).powi(2)]).collect();
     let cells = (0..nx * nz).map(|n| { let (a, b) = ((n % nx) as f32 * sx, (n / nx) as f32 * sz); (over.iter().map(|o| o[2] / ((a - o[0]).powi(2) + (b - o[1]).powi(2) + o[2]).powi(2)).sum::<f32>() * sx * sz / std::f32::consts::PI).min(1.0) }).collect();
-    Floor { at: [x, z, w, d], y: lo[1], cells }
+    Floor { at: [x, z, w, d], y, cells }
 }
 /// the colour most of it is painted in: of all that has one, by how much there is of it; what is known to be a car's paint counts first
 fn paint(all: &[Thing], s: &Shapes) -> [f32; 3] {
@@ -208,7 +211,8 @@ mod tests {
             let feet: Vec<_> = all.iter().filter(|q| q[1] < p.low + 0.03).collect();
             let span = |k: usize, v: &[&V]| v.iter().fold([f64::MAX, f64::MIN], |e, q| [e[0].min(q[k]), e[1].max(q[k])]);
             let whole: Vec<_> = all.iter().collect();
-            println!("{id:14} stands on x {:.2?} z {:.2?} of x {:.2?} z {:.2?}, floor {:.2} m", span(0, &feet), span(2, &feet), span(0, &whole), span(2, &whole), p.round);
+            let flat = span(1, &whole)[1] - span(1, &whole)[0];
+            println!("{id:14} high {flat:.2} stands on x {:.2?} z {:.2?} of x {:.2?} z {:.2?}, floor {:.2} m", span(0, &feet), span(2, &feet), span(0, &whole), span(2, &whole), p.round);
             let ([l, t, r, b], half) = (p.stands().map(f64::from), |v: [f64; 2]| (v[1] - v[0]) / 2.0);
             let (rx, ry) = (half([l, r]), half([t, b]));
             let far = |q: &V, k: f64| { let (x, y) = put(q, &way(ROUND + SWAY * k, p.over), p.far); (((x - l) / rx - 1.0).powi(2) + ((y - t) / ry - 1.0).powi(2)).sqrt() };

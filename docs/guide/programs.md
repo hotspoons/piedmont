@@ -83,6 +83,7 @@ nothing gracefully when the answer is empty.
 | ways of getting about | `api.modes.set(id, at)`, `.offer([...])`, `.keys(false)`, `.place(id, at)`, `.on('enter', fn)` | |
 | weapons on an actor | `api.arm(entity, weapon)`, `api.fire(entity, dir)`, `api.hurt(entity, amount)` | Assets → Weapons |
 | conditions | `api.time('18:30')` or by the sun, `api.time('sunset-45m')`, `api.weather(...)`, `api.upkeep('worn')` (how well the place is kept; a number from 0 to 1 or a table too), `api.preset(id)`, `api.hide(...)`, `api.transport(mode)` | |
+| the menu | `globalThis.engine?.menu('garage')`, or an object as `look.menu` in [worlds.md](worlds.md) has it: how the menu looks while your game is played, over what the world says; `null` for the world's own. It answers with what was wrong with it | the Rust game only |
 | sound | `api.audio.play(slot, { at, gain })`, `.loop(slot)`, `.override(slot, clips)`, `.slots()` | the sound bank |
 | score and winnings | `api.score.currency('$')`, `.add(amount, label)`, `.set()`, `.get()`, `.lines()` | |
 | the end | `api.win(text)`, `api.lose(text)`, `api.finish({...})`, `api.on('finish', fn)` | |

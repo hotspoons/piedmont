@@ -41,6 +41,14 @@ const ROLE_LABEL: Partial<Record<SurfaceRole, string>> = {
 }
 import type { LonLat, MapView } from './map'
 
+/** the looks of the game's menu (MENU_LOOKS in services/worldeditor/menu.mjs) */
+const MENUS = [
+  { value: 'standard', label: 'Standard: a clean, dark list' },
+  { value: 'atlas', label: "Atlas: the world's own map, printed on dark paper" },
+  { value: 'garage', label: 'Garage: your vehicle in a room of its own paint' },
+  { value: 'wide shot', label: 'Wide shot: the world itself, and very large words' },
+]
+
 const km = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m)} m`)
 
 /** Width and height of a ring, in metres. The bake's box is this, not the circle around it. */
@@ -694,6 +702,19 @@ export class DefinePanel {
           if (v === 'table') return
           if (v === 'own') delete look.upkeep
           else look.upkeep = v
+          this.changed()
+        },
+      }),
+      select<string>({
+        label: 'Menu',
+        // colours and fonts of its own are written by hand or by an agent (docs/guide/worlds.md): they are kept until something else is picked
+        value: typeof look.menu === 'string' ? look.menu : look.menu === undefined ? 'own' : 'table',
+        note: "How the game's menu looks in this world. A player can choose to have the same menu everywhere",
+        options: [{ value: 'own', label: 'Not set' }, ...MENUS, ...(look.menu !== undefined && typeof look.menu !== 'string' ? [{ value: 'table', label: 'Its own colours and fonts' }] : [])],
+        onChange: (v) => {
+          if (v === 'table') return
+          if (v === 'own') delete look.menu
+          else look.menu = v
           this.changed()
         },
       }),

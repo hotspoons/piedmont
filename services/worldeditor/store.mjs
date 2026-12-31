@@ -198,6 +198,10 @@ export class Store {
     if (WEATHERS.includes(L.weather)) doc.values.WEATHER = WEATHERS.indexOf(L.weather)
     if (FLIGHTS.includes(L.flights)) doc.values.FLIGHTS = FLIGHTS.indexOf(L.flights)
     await this.writeAtomic(file, Buffer.from(JSON.stringify(doc, null, 1)))
+    // how its menu looks is a file of its own, which the game reads (menu.mjs). One that somebody else put there is left alone
+    const menu = path.join(dir, 'menu.json')
+    if (L.menu != null) await this.writeAtomic(menu, Buffer.from(JSON.stringify({ from: 'world', ...(typeof L.menu === 'string' ? { like: L.menu } : L.menu) }, null, 1)))
+    else if ((await this.readJson(menu))?.from === 'world') await rm(menu, { force: true })
     return true
   }
 

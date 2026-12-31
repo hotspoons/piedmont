@@ -44,6 +44,7 @@ export const AUTHORED = [
   'sites/*/dead_ends.json',
   'sites/*/zones.json',
   'sites/*/courses.json',
+  'sites/*/menu.json',
   'sites/*/stunts.json',
   'sites/*/points.json',
   'sites/*/fixtures.json',

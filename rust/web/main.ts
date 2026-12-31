@@ -50,7 +50,7 @@ async function main() {
   const text = (name: string) => get(name).then(read), maybe = (name: string) => text(name).catch(none)
   // what people have put beside the map (engine/src/papers.rs); most maps have nothing
   const beside = (f: string) => file(new URL(`../${f}`, new URL(base, location.href)), f).then(read).then((t): [string, string][] => (t.trimStart().startsWith('{') ? [[f, t]] : [])).catch(() => [])
-  const [manifest, bridges, outer, wasm, ...papers] = await Promise.all([text('manifest.json'), maybe('bridges.json'), maybe('outer/index.json'), tries(() => init(), null, [400, 800, 1600, 3200]).then((w) => { prepare(); return w }), ...['courses.json', 'stunts.json', 'points.json', 'zones.json'].map(beside)])
+  const [manifest, bridges, outer, wasm, ...papers] = await Promise.all([text('manifest.json'), maybe('bridges.json'), maybe('outer/index.json'), tries(() => init(), null, [400, 800, 1600, 3200]).then((w) => { prepare(); return w }), ...['courses.json', 'stunts.json', 'points.json', 'zones.json', 'menu.json'].map(beside)])
   note('files')
   const dots = () => {
     const by = num('scale') ?? devicePixelRatio
@@ -178,6 +178,8 @@ async function main() {
       const plays = page.plays()
       if (plays !== undefined) void change(plays)
       if (chosen) try { localStorage.setItem(KEPT, chosen) } catch { /* then it is not kept */ }
+      // (the fonts of a menu that a world has for itself)
+      for (const f of page.fonts()?.split(' ') ?? []) void fetch(new URL(`./fonts/${f}.ttf`, document.baseURI)).then(async (r) => { if (r.ok) page.font(f, new Uint8Array(await r.arrayBuffer())) }).catch(() => {})
       if (to) { stopped = true; say(`Loading ${titled(to)} ...`); go(to); return }
       if (on && !was) { note('seen'); say(''); play?.() }
       if (on && was) {
