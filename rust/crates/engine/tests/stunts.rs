@@ -34,7 +34,9 @@ fn scrapes(w: &World) -> bool { let c = w.car.as_ref().unwrap(); w.physics.narro
 /// does the car's body lie on anything?
 fn touches(w: &World) -> bool { let c = w.car.as_ref().unwrap(); w.physics.narrow.contact_pairs_with(c.collider).any(|p| p.has_any_active_contact()) }
 /// Fixtures on a great slab, one after the other from west to east; `coast`: nobody touches the pedals after the start.
-fn drive(vehicle: &str, fixtures: &[Value], fast: f64, off: f64, coast: bool) -> Drive {
+fn drive(vehicle: &str, fixtures: &[Value], fast: f64, off: f64, coast: bool) -> Drive { drive_seen(vehicle, fixtures, fast, off, coast, &mut |_, _, _| {}) }
+/// the same; `seen` is told each picture's speed, which way the car's roof looks, and which place of the way it is at
+fn drive_seen(vehicle: &str, fixtures: &[Value], fast: f64, off: f64, coast: bool, seen: &mut dyn FnMut(V, V, usize)) -> Drive {
     let log = std::env::var("STUNT_LOG").is_ok();
     let mut g = Game::bare();
     let w = &mut g.world;
@@ -85,6 +87,7 @@ fn drive(vehicle: &str, fixtures: &[Value], fast: f64, off: f64, coast: bool) ->
         let c = w.car.as_ref().unwrap();
         let (u, (at, q)) = (c.velocity(&w.physics), c.pose(&w.physics));
         let s = long(u);
+        seen(u, turn(q, [0.0, 1.0, 0.0]), next);
         d.touched += usize::from(scrapes(w));
         d.ground += usize::from(touches(w) && !scrapes(w));
         air += c.profile.drag_per_kg * s * s * s / 60.0;
@@ -640,4 +643,25 @@ fn any_surface_can_carry() {
     let (with, without) = (low(true), low(false));
     println!("falls 1.5 m: with {with:?}, without {without:?}");
     assert!(with.1 == 0 && without.1 > 0, "{with:?} {without:?}");
+}
+
+/// What somebody in the seat feels of a way: the load across the car's floor in g, a tenth of a second at a time. The most of
+/// it, how fast it grows at worst (g/s), the least it is while the way is under the car, and how the car comes through.
+fn felt(vehicle: &str, course: &[Value], fast: f64) -> ([f64; 3], Drive) {
+    let mut load = vec![];
+    let d = drive_seen(vehicle, course, fast, 0.0, false, &mut |v, up, next| load.push((v, up, next)));
+    // (from one picture to the next what drives it on is more than half noise: over a tenth of a second)
+    let g: Vec<(f64, usize)> = load.windows(7).map(|w| { let a = [0, 1, 2].map(|i| (w[6].0[i] - w[0].0[i]) * 10.0 + if i == 1 { 9.81 } else { 0.0 }); (dot(a, w[3].1) / 9.81, w[3].2) }).collect();
+    let on: Vec<f64> = g.iter().filter(|g| g.1 > 2).map(|g| g.0).collect();
+    let most = on.iter().copied().fold(0.0, f64::max);
+    let grows = g.windows(4).map(|w| (w[3].0 - w[0].0) * 20.0).fold(0.0, f64::max);
+    ([most, grows, on.iter().copied().fold(f64::MAX, f64::min)], d)
+}
+#[test]
+#[ignore = "a table to read"]
+fn feels() {
+    for v in VEHICLES { for name in ["loop", "corkscrew"] { for fast in [20.0, 22.0, 24.0, 26.0, 30.0, 36.0, 46.0] {
+        let ([most, grows, least], d) = felt(v, &course(name), fast);
+        println!("  {v:12} {name:9} {fast:2.0} m/s: {} load up to {most:4.1} g, grows by {grows:5.1} g/s, least {least:4.1}; slowest {:.1}, out at {:.1}, touched {}, {:.1} m high", if d.through { "through,    " } else { "NOT THROUGH," }, d.slowest, d.end, d.touched, d.high);
+    } } }
 }

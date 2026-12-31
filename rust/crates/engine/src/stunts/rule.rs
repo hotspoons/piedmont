@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 type P = [f64; 2];
 /// Which rule this is: one more whenever anything here, or `judge` beside it, takes other places than it did. A list that was
 /// made by another is not used.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 /// `house`: m to the nearest one, `lot`: the same in a car park; `wide`: m from the middle of a road to its edge at least,
 /// where one lies on it, and `beside`: where one stands in the field next to it;
 /// `most`: on a square, of what lies on a road or in a car park and of loops, and `apart`: m from one to the next on the same
@@ -93,7 +93,7 @@ impl Rule {
                 out.push(Spot { luck: 0.1 + luck, at, lies: true, feet: (0..=8).map(|k| go(p, d, long * f64::from(k) / 8.0, 0.0)).collect(), made: one(piece, of(if piece == "hump" { "Hump" } else { "Jump" }, "on"), at, d, json!({ "lies": true })) })
             }
         }
-        // a loop leads one cell to the left: into it from 54 m beside the road, and out of it at 14
+        // a loop leads to the left: into it from 44 m beside the road, and out of it at 24
         if !r.two_way && back { return }
         let at = go(p, d, 40.0, 34.0);
         if !self.sky(plan, at) { return }
@@ -125,7 +125,7 @@ impl Rule {
             } }
         } breath().await }
         if let Some((luck, at, d)) = best[0] {
-            let ends = json!({ "entry": end(go(at, d, -80.0, 20.0), d), "exit": end(go(at, d, 70.0, -20.0), d) });
+            let ends = json!({ "entry": end(go(at, d, -80.0, 10.0), d), "exit": end(go(at, d, 70.0, -10.0), d) });
             out.push(Spot { luck: luck * 0.3, at, lies: false, feet: (-2..=2).flat_map(|k| [-20.0, 0.0, 20.0].map(|r| go(at, d, 20.0 * f64::from(k), r))).collect(), made: one("loop", "Loop in the car park".into(), at, d, ends) })
         } else if let Some(((luck, at, d), piece, name, foot)) = best[1].map(|b| (b, "jump", "Jump in the car park", 10.0)).or(best[2].map(|b| (b, "hump", "Hump in the car park", 5.0))) {
             out.push(Spot { luck: luck * 0.5, at, lies: true, feet: (-4..=4).map(|k| go(at, d, foot * f64::from(k), 0.0)).collect(), made: one(piece, name.into(), at, d, json!({ "lies": true })) })

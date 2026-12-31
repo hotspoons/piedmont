@@ -14,7 +14,12 @@ type V = [f64; 3];
 pub const CELL: f64 = 40.0;
 const LEVEL: f64 = 8.0;
 pub const HALF: f64 = 5.0;
-const LOOP: f64 = 18.0;
+/// A loop is no circle. It bends more and more over `RISE` m, is as tight as `LOOP` over its top, and opens again as it bent: on
+/// a circle all of the load is there at once, which is a blow, and the car has less of its speed left for the top. `ASIDE`: how
+/// far to the side its way out is of its way in
+const LOOP: f64 = 14.5;
+const RISE: f64 = 40.0;
+const ASIDE: f64 = 20.0;
 const CORK: f64 = 14.0;
 /// how much of the gap a curve's two ends reach into it, where nobody has said
 const TIGHT: f64 = 0.8;
@@ -23,6 +28,23 @@ const CLEAR: f64 = 0.05;
 /// m: how far one that lies on a road is over the ground, for the road is a little over it too
 const LAID: f64 = 0.09;
 const FACET: f64 = 0.5;
+/// m: how far under the ground a way begins that comes out of it, and over how much of it: a wheel finds no lip there; and how far
+/// to each side a way is made even
+const SUNK: f64 = 0.01;
+const OUT: f64 = 10.0;
+const EVEN: f64 = 9.0;
+/// Heights a way has to be over, as a car can take them: nowhere lower, its ends where they are, and no bump so short that it
+/// is felt as one. `run`: how far along each is. (Over the straight line between the ends: the highest within so many metres,
+/// and then twice the mean of what is within a third of that, so that what was highest is still under it.)
+fn evened(need: &[f64], run: &[f64]) -> Vec<f64> {
+    let (n, all) = (need.len(), run.last().copied().unwrap_or(0.0));
+    if n < 3 || all <= 0.0 { return need.to_vec() }
+    let line = |i: usize| need[0] + (need[n - 1] - need[0]) * run[i] / all;
+    let near = |i: usize, much: f64| { let w = EVEN.min(run[i].min(all - run[i]) * 0.5) * much; run.partition_point(|r| *r < run[i] - w - 1e-9)..run.partition_point(|r| *r <= run[i] + w + 1e-9) };
+    let mut h: Vec<f64> = (0..n).map(|i| near(i, 1.0).map(|k| need[k] - line(k)).fold(f64::MIN, f64::max)).collect();
+    for _ in 0..2 { h = (0..n).map(|i| { let r = near(i, 0.3); h[r.clone()].iter().sum::<f64>() / r.len() as f64 }).collect() }
+    h.iter().enumerate().map(|(i, h)| h + line(i)).collect()
+}
 
 fn dot(a: V, b: V) -> f64 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
 fn cross(a: V, b: V) -> V { [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]] }
@@ -33,6 +55,22 @@ fn ease(lo: f64, hi: f64, v: f64) -> f64 { let t = ((v - lo) / (hi - lo)).clamp(
 
 /// the pieces there are, and how many cells each is long and wide
 pub const PIECES: [(&str, f64, f64); 19] = [("start", 1.0, 1.0), ("straight", 1.0, 1.0), ("ramp", 1.0, 1.0), ("rampDown", 1.0, 1.0), ("hump", 1.0, 1.0), ("jump", 2.0, 1.0), ("curve", 1.0, 1.0), ("curve2", 2.0, 2.0), ("bank2", 4.0, 4.0), ("bank6", 6.0, 6.0), ("cross", 1.0, 1.0), ("loop", 2.0, 2.0), ("drawbridge", 1.0, 1.0), ("corkscrew", 4.0, 1.0), ("split", 2.0, 2.0), ("join", 2.0, 2.0), ("tunnel1", 1.0, 1.0), ("tunnel", 2.0, 1.0), ("tunnel2", 2.0, 2.0)];
+/// how long a loop's round is, seen from the side, and how steep it is after so many metres of it, rad
+const ROUND: f64 = TAU * LOOP + RISE;
+fn steep(s: f64) -> f64 {
+    let bent = |s: f64| s * s / (2.0 * RISE * LOOP);
+    if s < RISE { bent(s) } else if s > ROUND - RISE { TAU - bent(ROUND - s) } else { bent(RISE) + (s - RISE) / LOOP }
+}
+/// where that is, along and up from where the round begins
+fn rounded(s: f64) -> [f64; 2] {
+    const N: usize = 256;
+    const STEP: f64 = ROUND / N as f64;
+    let add = |p: [f64; 2], a: f64, b: f64| { let k = [steep(a), steep((a + b) / 2.0), steep(b)].map(f64::sin_cos); let w = (b - a) / 6.0; [p[0] + w * (k[0].1 + 4.0 * k[1].1 + k[2].1), p[1] + w * (k[0].0 + 4.0 * k[1].0 + k[2].0)] };
+    static AT: std::sync::OnceLock<Vec<[f64; 2]>> = std::sync::OnceLock::new();
+    let at = AT.get_or_init(|| { let mut v = vec![[0.0; 2]]; for i in 0..N { v.push(add(v[i], i as f64 * STEP, (i + 1) as f64 * STEP)) } v });
+    let i = ((s / STEP) as usize).min(N);
+    add(at[i], i as f64 * STEP, s)
+}
 /// how long and how wide a piece is, m
 /// is a place in there? The corners go round against the clock.
 pub fn inside(q: &[[f64; 2]; 4], x: f64, y: f64) -> bool { (0..4).all(|i| { let (a, b) = (q[i], q[(i + 1) % 4]); (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) >= 0.0 }) }
@@ -53,15 +91,17 @@ pub fn lane(piece: &str, t: f64) -> (V, V) {
         "curve2" | "tunnel2" => arc(CELL + h),
         "bank2" => arc(3.0 * CELL + h),
         "bank6" => arc(5.0 * CELL + h),
-        // straight in, a whole circle that drifts one cell sideways so that the way out clears the way in, straight out
+        // straight in, once round while it drifts sideways, so that the way out clears the way in, straight out
         "loop" => {
-            let round = (TAU * LOOP).hypot(CELL);
-            let d = t * (2.0 * CELL + round);
-            if d < CELL { return ([d, 0.0, h], UP) }
-            if d >= CELL + round { return ([d - round, 0.0, h + CELL], UP) }
-            let u = (d - CELL) / round;
-            let (s, c) = (u * TAU).sin_cos();
-            ([CELL + LOOP * s, LOOP - LOOP * c, h + CELL * ease(0.0, 1.0, u)], [-s, c, 0.0])
+            let (round, wide) = (ROUND.hypot(ASIDE), rounded(ROUND)[0]);
+            let before = CELL - wide / 2.0;
+            let d = t * (2.0 * before + round);
+            if d < before { return ([d, 0.0, CELL - ASIDE / 2.0], UP) }
+            if d >= before + round { return ([d - round + wide, 0.0, CELL + ASIDE / 2.0], UP) }
+            let u = (d - before) / round;
+            let ([x, y], (s, c)) = (rounded(u * ROUND), steep(u * ROUND).sin_cos());
+            // (it neither begins nor ends to drift at once: that would be a bend to be steered into)
+            ([before + x, y, CELL + ASIDE * (u * u * u * (u * (u * 6.0 - 15.0) + 10.0) - 0.5)], [-s, c, 0.0])
         }
         "drawbridge" => ([t * CELL, 6.0 * ((t - 0.1) / 0.9).max(0.0).powi(2), h], UP),
         "corkscrew" => { let (s, c) = (TAU * ease(0.0, 1.0, t)).sin_cos(); ([t * 4.0 * CELL, CORK - CORK * c, h + CORK * s], [0.0, c, -s]) }
@@ -130,8 +170,9 @@ impl Fixture {
         let mut p = self.path(n, 0.0);
         let metres = measure(&p);
         let real: Vec<f64> = p.iter().enumerate().map(|(i, p)| across(p, g, eased(i, n, metres))).collect();
-        let by = (n / 16).max(1);
-        for (i, p) in p.iter_mut().enumerate() { let (a, b) = (i.saturating_sub(by), (i + by).min(n)); p.at[2] += (real[a..=b].iter().sum::<f64>() / (b - a + 1) as f64).max(real[i]) + LAID }
+        let run = runs(&p);
+        let real: Vec<f64> = real.iter().zip(&run).map(|(h, r)| h - SUNK + (LAID + SUNK) * ease(0.0, OUT, r.min(metres - r))).collect();
+        for (p, h) in p.iter_mut().zip(evened(&real, &run)) { p.at[2] += h }
         let was = p.clone();
         for i in 0..=n { let (a, b) = (was[i.saturating_sub(1)].at, was[(i + 1).min(n)].at); p[i].way = unit(less(b, a)) }
         p
@@ -147,7 +188,8 @@ impl Fixture {
     /// how long the way through it is, m
     pub fn length(&self) -> f64 { measure(&self.path(128, 0.0)) }
     /// The height it stands on: the highest ground under the way through it, for what is under the ground is a wall to a car.
-    pub fn base(&self, ground: Ground) -> f64 { self.path(24, 0.0).iter().map(|p| across(p, ground, 1.0)).fold(ground(self.at[0], self.at[1]), f64::max) }
+    /// What comes to it is a little over the ground: then so is it.
+    pub fn base(&self, ground: Ground) -> f64 { self.path(24, 0.0).iter().map(|p| across(p, ground, 1.0)).fold(ground(self.at[0], self.at[1]), f64::max) + if self.entry == End::None && self.exit == End::None { 0.0 } else { CLEAR } }
 }
 /// The highest ground from one edge of a way to the other, `much` (0 to 1) of what it is higher than under the middle: a way
 /// begins and ends as high as what it comes from.
@@ -157,6 +199,8 @@ fn across(p: &Pose, ground: Ground, much: f64) -> f64 {
 }
 /// how much of that, for the i-th of n places on a way that is so long
 fn eased(i: usize, n: usize, metres: f64) -> f64 { ease(0.0, 25.0, i.min(n - i) as f64 / n as f64 * metres) }
+/// how far along a way each of its places is
+fn runs(p: &[Pose]) -> Vec<f64> { let mut s = 0.0; (0..p.len()).map(|i| { if i > 0 { s += long(less(p[i].at, p[i - 1].at)) } s }).collect() }
 fn measure(p: &[Pose]) -> f64 { p.windows(2).map(|w| long(less(w[1].at, w[0].at))).sum() }
 fn parts(metres: f64) -> usize { if metres > 0.0 { ((metres / FACET).ceil() as usize).clamp(48, 2048) } else { 48 } }
 
@@ -179,10 +223,17 @@ pub fn join(a: &Pose, b: &Pose, tight: f64, ground: Option<Ground>) -> Vec<Pose>
     let n = parts(long(less(b.at, a.at)));
     let mut out: Vec<Pose> = (0..=n).map(|i| curve(a, b, tight, i as f64 / n as f64)).collect();
     let Some(ground) = ground else { return out };
-    let metres = measure(&out);
-    for (i, p) in out.iter_mut().enumerate().take(n).skip(1) { p.at[2] = p.at[2].max(across(p, ground, eased(i, n, metres)) + CLEAR) }
-    // (where it meets the ground is a corner, and a corner is a jump)
-    for _ in 0..2 { let was: Vec<f64> = out.iter().map(|p| p.at[2]).collect(); for i in 1..n { out[i].at[2] = (was[i - 1] + was[i] * 2.0 + was[i + 1]) / 4.0 } }
+    let run = runs(&out);
+    let metres = run[n];
+    // (an end that is in the ground comes out of it slowly; the other is a piece's, which is over it)
+    let sunk = |p: &Pose| p.at[2] < ground(p.at[0], p.at[1]);
+    let ends = [sunk(a), sunk(b)];
+    let need: Vec<f64> = out.iter().enumerate().map(|(i, p)| {
+        if i == 0 || i == n { return p.at[2] }
+        let from = ends[0].then_some(run[i]).into_iter().chain(ends[1].then_some(metres - run[i])).fold(OUT, f64::min);
+        p.at[2].max(across(p, ground, eased(i, n, metres)) - SUNK + (CLEAR + SUNK) * ease(0.0, OUT, from))
+    }).collect();
+    for (p, h) in out.iter_mut().zip(evened(&need, &run)) { p.at[2] = h }
     let was = out.clone();
     for i in 1..n { out[i].way = unit(less(was[i + 1].at, was[i - 1].at)) }
     out
@@ -194,8 +245,8 @@ pub fn connect(f: &Fixture, all: &[Fixture], road: Way, ground: Option<Ground>) 
     let mut problems = vec![];
     let mut find = |e: &End, entry: bool| match e {
         End::None => None,
-        End::Road { s, chain } => { let p = road(*s, *chain); if p.is_none() { problems.push(format!("no road at {s:.0} m to {}", if entry { "enter from" } else { "leave to" })) } p }
-        End::Place { at, yaw } => { let (s, c) = yaw.to_radians().sin_cos(); Some(Pose { at: [at[0], at[1], ground.map_or(0.0, |g| g(at[0], at[1])) + CLEAR], way: [c, s, 0.0], up: [0.0, 0.0, 1.0] }) }
+        End::Road { s, chain } => { let p = road(*s, *chain).map(|mut p| { if ground.is_some() { p.at[2] -= SUNK } p }); if p.is_none() { problems.push(format!("no road at {s:.0} m to {}", if entry { "enter from" } else { "leave to" })) } p }
+        End::Place { at, yaw } => { let (s, c) = yaw.to_radians().sin_cos(); Some(Pose { at: [at[0], at[1], ground.map_or(0.0, |g| g(at[0], at[1]) - SUNK)], way: [c, s, 0.0], up: [0.0, 0.0, 1.0] }) }
         End::Fixture { id, entry: port } => {
             let o = all.iter().find(|o| o.id == *id && size(&o.piece).is_some());
             if o.is_none() { problems.push(format!("{} {id}, which is not there", if entry { "comes from" } else { "goes to" })) }
@@ -612,13 +663,18 @@ mod tests {
         let q = f.footprint();
         assert!(q.iter().all(|p| (is(p[0], 960.0) || is(p[0], 1040.0)) && (is(p[1], 460.0) || is(p[1], 540.0))));
         let (a, b) = (f.port(true, 0.0), f.port(false, 0.0));
-        assert!(is(a.at[0], 960.0) && is(a.at[1], 480.0) && is(b.at[0], 1040.0) && is(b.at[1], 520.0) && is(a.way[0], 1.0) && is(b.way[0], 1.0));
+        assert!(is(a.at[0], 960.0) && is(a.at[1], 490.0) && is(b.at[0], 1040.0) && is(b.at[1], 510.0) && is(a.way[0], 1.0) && is(b.way[0], 1.0));
         let a = one(json!({ "yaw_deg": 90 })).port(true, 0.0);
-        assert!(is(a.way[1], 1.0) && is(a.at[0], 1020.0) && is(a.at[1], 460.0));
+        assert!(is(a.way[1], 1.0) && is(a.at[0], 1010.0) && is(a.at[1], 460.0));
         assert!(is(one(json!({ "lift_m": 15 })).port(true, 0.0).at[2], 15.0));
         let p = f.path(96, 0.0);
-        assert!(p.iter().map(|p| p.up[2]).fold(1.0, f64::min) < -0.9 && is(p[0].up[2], 1.0) && is(p[96].up[2], 1.0) && p.iter().map(|p| p.at[2]).fold(0.0, f64::max) > 30.0);
-        assert!(f.length() > 80f64.hypot(40.0) + TAU * 17.0);
+        assert!(p.iter().map(|p| p.up[2]).fold(1.0, f64::min) < -0.9 && is(p[0].up[2], 1.0) && is(p[96].up[2], 1.0) && p.iter().map(|p| p.at[2]).fold(0.0, f64::max) > 28.0);
+        assert!(f.length() > 40.0 + ROUND);
+        // it bends no harder all at once: from one half metre to the next by a little, and the way out clears the way in
+        let p = f.path(320, 0.0);
+        let bend: Vec<f64> = p.windows(2).map(|w| dot(w[0].way, w[1].way).min(1.0).acos()).collect();
+        assert!(bend.windows(2).all(|b| (b[1] - b[0]).abs() < 0.003), "{bend:?}");
+        for (i, a) in p.iter().enumerate() { for b in p.iter().skip(i + 60) { assert!((a.at[2] - b.at[2]).abs() > 3.0 || (a.at[0] - b.at[0]).abs() > 1.0 || (a.at[1] - b.at[1]).abs() > 2.0 * HALF + 1.6) } }
         assert!(f.covers(1000.0, 500.0) && f.covers(1039.0, 500.0) && !f.covers(1041.0, 500.0));
         let t = one(json!({ "at": [0, 0], "yaw_deg": 45 }));
         assert!(t.covers(0.0, 55.0) && !t.covers(41.0, 41.0));
@@ -645,7 +701,7 @@ mod tests {
         let c = connect(&f, &[], &road(500.0), None);
         assert!(c.problems.is_empty(), "{:?}", c.problems);
         let (a, d) = (c.approach.last().unwrap(), c.departure.last().unwrap());
-        assert!(is(c.approach[0].at[0], 800.0) && is(a.at[0], 960.0) && is(a.at[1], 480.0) && (a.way[0] - 1.0).abs() < 5e-3 && is(d.at[0], 1200.0) && is(d.at[1], 500.0));
+        assert!(is(c.approach[0].at[0], 800.0) && is(a.at[0], 960.0) && is(a.at[1], 490.0) && (a.way[0] - 1.0).abs() < 5e-3 && is(d.at[0], 1200.0) && is(d.at[1], 500.0));
         assert!(connect(&one(json!({ "yaw_deg": 180, "entry_s": 800, "exit_s": 1200 })), &[], &road(500.0), None).problems.join(" ").contains("doubles back"));
         assert!(connect(&one(json!({ "entry_s": 9000 })), &[], &road(500.0), None).problems.join(" ").contains("no road at 9000"));
         let open = connect(&one(json!({})), &[], &road(500.0), None);
@@ -659,7 +715,7 @@ mod tests {
         assert!(connect(&a, &all, &|_, _| None, None).departure.is_empty());
         let c = connect(&b, &all, &|_, _| None, None);
         assert!(c.problems.is_empty() && is(c.approach[0].at[0], a.port(false, 0.0).at[0]) && is(c.approach.last().unwrap().at[1], b.port(true, 0.0).at[1]));
-        let near = one(json!({ "id": "b", "at": [1080.2, 540], "entry": { "kind": "fixture", "id": "a" } }));
+        let near = one(json!({ "id": "b", "at": [1080.2, 520], "entry": { "kind": "fixture", "id": "a" } }));
         assert!(measure(&connect(&near, &[a, near.clone()], &|_, _| None, None).approach) < 0.5);
     }
     /// round a loop at a speed, with somebody at the wheel: how high it came, how far over it was turned, whether it came out, and how slow it was on the way
@@ -690,7 +746,7 @@ mod tests {
     }
     #[test]
     fn a_car_goes_round_a_loop() {
-        for v in [22.0, 26.0, 30.0, 38.0, 46.0, 52.0] { let (high, head, out, slow) = round(v); assert!(high > 30.0 && head < -0.8 && out && slow > 8.0, "{v}: {high} {head} {out} {slow}") }
+        for v in [22.0, 26.0, 30.0, 38.0, 46.0, 52.0] { let (high, head, out, slow) = round(v); assert!(high > 28.0 && head < -0.8 && out && slow > 8.0, "{v}: {high} {head} {out} {slow}") }
     }
     #[test]
     fn no_edge_of_a_way_is_under_the_ground() {
@@ -707,6 +763,37 @@ mod tests {
             // and nowhere does it go up by a step
             for l in [&c.approach, &c.through] { assert!(l.windows(2).all(|w| (w[1].at[2] - w[0].at[2]).abs() < 0.35 + long(less(w[1].at, w[0].at)) * 0.9 || f.piece == "loop" && w[0].at[2] > 5.0)) }
         }
+    }
+    /// a field as fields are: it falls a little, and is uneven by a hand or two every few metres, but for the roads at `ends`
+    fn field(x: f64, y: f64, ends: [f64; 2]) -> f64 { 0.02 * x + ease(4.0, 14.0, (x - ends[0]).min(ends[1] - x)) * (0.12 * (x * 0.9 + y * 0.3).sin() + 0.1 * (x * 0.37 - y * 0.6).sin() + 0.05 * (x * 2.1 + y).sin()) }
+    /// how high the lip is that a wheel comes to where a way begins, m, and how hard it bends up or down, 1/m, over a metre and a half
+    fn rough(l: &[Pose], ground: &dyn Fn(f64, f64) -> f64) -> (f64, f64) {
+        let run: Vec<f64> = l.iter().scan((0.0, l[0].at), |s, p| { s.0 += long(less(p.at, s.1)); s.1 = p.at; Some(s.0) }).collect();
+        let high = |d: f64| { let i = run.partition_point(|r| *r <= d).clamp(1, l.len() - 1); let k = (d - run[i - 1]) / (run[i] - run[i - 1]).max(1e-9); let mix = |a: f64, b: f64| a + (b - a) * k; let p: V = [0, 1, 2].map(|j| mix(l[i - 1].at[j], l[i].at[j])); p[2].max(ground(p[0], p[1])) };
+        let all = run[run.len() - 1];
+        let bend = (3..((all - 1.5) * 4.0) as usize).map(|i| { let d = i as f64 / 4.0; let w = 0.75; ((high(d + w) - 2.0 * high(d) + high(d - w)) / (w * w)).abs() }).fold(0.0, f64::max);
+        (l[0].at[2] - ground(l[0].at[0], l[0].at[1]), bend)
+    }
+    #[test]
+    fn a_way_has_no_bumps_of_its_own() {
+        let mut bad = vec![];
+        for (what, g) in [("a level field", &(|_, _| 0.0) as &dyn Fn(f64, f64) -> f64), ("a rough field", &|x, y| field(x, y, [860.0, 1110.0]))] {
+            let f = one(json!({ "entry": { "kind": "place", "at": [860, 470], "yaw_deg": 0 }, "exit": { "kind": "place", "at": [1110, 530], "yaw_deg": 0 } }));
+            let c = connect(&f, &[], &|_, _| None, Some(&g));
+            // (on the way in as far as the round, for there it is to bend)
+            let whole: Vec<Pose> = c.approach.iter().copied().chain(c.through.iter().skip(1).copied().take_while(|p| p.at[0] < 975.0)).collect();
+            let mut back = c.departure.clone(); back.reverse();
+            let bed = |x: f64, y: f64| if what == "a level field" { 0.0 } else { field(x, y, [960.0, 1040.0]) };
+            let lies = Fixture { piece: "tunnel".into(), ..one(json!({ "lies": true })) }.stands(160, Some(&bed), 0.0);
+            for (which, l, g) in [("the way in", &whole, g), ("the way out", &back, g), ("one that lies", &lies, &bed as &dyn Fn(f64, f64) -> f64)] {
+                let (lip, bend) = rough(l, g);
+                println!("{what}, {which}: a lip of {:.1} cm; bends by up to {bend:.3} a metre, which is {:.1} g at 25 m/s", lip * 100.0, bend * 625.0 / 9.81);
+                if lip > 0.005 || bend > 0.045 { bad.push(format!("{what}, {which}: {lip} {bend}")) }
+                // and it is over the ground from edge to edge, but where it comes out of it
+                for (i, p) in l.iter().enumerate().skip(16).take(l.len() - 32) { let a = frame(p).0; for k in [-HALF, 0.0, HALF] { let q = [0, 1, 2].map(|j| p.at[j] + a[j] * k); if q[2] < g(q[0], q[1]) - 0.02 { bad.push(format!("{what}, {which}: {i} of {} is {:.2} m under the ground", l.len(), g(q[0], q[1]) - q[2])) } } }
+            }
+        }
+        assert!(bad.is_empty(), "\n{}", bad.join("\n"));
     }
     #[test]
     fn a_way_is_solid_where_the_ground_is_near() {
