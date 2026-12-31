@@ -163,3 +163,17 @@ fn over_every_bridge_of_the_potomac_and_back() {
     println!("across           {:5.1} km, {:4.1} min, {} points, {} turns; {all:.1} ms, {most:.2} at once", r.s[r.s.len() - 1] / 1000.0, r.time / 60.0, r.line.len(), r.turns.len());
     assert!(bad.is_empty(), "{bad:?}");
 }
+
+/// A way that goes to the end of a street and back lies on itself. Whoever has turned round is on their way out, and is not sent to the end again.
+#[test]
+fn out_of_a_street_without_a_way_through() {
+    let route = Route { line: vec![[0.0, 0.0, 0.0], [0.0, 200.0, 0.0], [0.0, 0.0, 0.0], [300.0, 0.0, 0.0]], s: vec![0.0, 200.0, 400.0, 700.0], ..Route::default() };
+    // to the end; and by somebody who turns before it
+    for end in [200, 120] {
+        let mut f = Follow::new(route.clone());
+        for y in (4..=end).step_by(2) { f.go(1.8, f64::from(y)); assert!((f.along - f64::from(y)).abs() < 0.1, "in, at {y}: {}", f.along) }
+        for y in (0..end - 4).rev().step_by(2) { f.go(-1.8, f64::from(y)); assert!((f.along - (400.0 - f64::from(y))).abs() < 0.1 && f.off < 2.0, "out, at {y}: {} {}", f.along, f.off) }
+        for x in (4..300).step_by(2) { f.go(f64::from(x), -1.8); assert!((f.along - (400.0 + f64::from(x))).abs() < 0.1, "on, at {x}: {}", f.along) }
+        assert!(f.left() < 5.0)
+    }
+}

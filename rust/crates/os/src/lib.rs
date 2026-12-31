@@ -1,7 +1,7 @@
 //! What an operating system gives the engine: files read on threads, a clock, and a wait for the next picture.
 pub mod place;
 pub use place::Place;
-use piedmont_engine::{files::{Files, Work}, hand::least, site::{Beside, Site, OUTER}};
+use piedmont_engine::{files::{Files, Work}, hand::least, site::{Beside, Site, Survey, OUTER}, stunts::list};
 use std::{path::Path, sync::{mpsc, Arc, Condvar, Mutex, OnceLock}, time::{Duration, Instant}};
 
 /// what is to be made, and whether nobody wants it any more
@@ -9,10 +9,12 @@ type Shelf<T> = (Mutex<(Vec<Work<T>>, bool)>, Condvar);
 /// files of one place, each read and made into something on one of a few threads, the nearest first
 pub struct Disk<T> { shelf: Arc<Shelf<T>>, got: mpsc::Receiver<T>, out: usize }
 impl<T: Send + 'static> Disk<T> {
-    pub fn new(at: &Place, name: &str) -> Self {
+    pub fn new(at: &Place, name: &str) -> Self { Self::with(at, name, at.hands()) }
+    /// on so many threads
+    pub fn with(at: &Place, name: &str, hands: usize) -> Self {
         let shelf: Arc<Shelf<T>> = Arc::new((Mutex::new((vec![], false)), Condvar::new()));
         let (done, got) = mpsc::channel();
-        for _ in 0..at.hands() {
+        for _ in 0..hands {
             let (shelf, done, at) = (shelf.clone(), done.clone(), at.clone());
             std::thread::Builder::new().name(name.into()).spawn(move || loop {
                 let w = {
@@ -39,11 +41,42 @@ impl<T: Send + 'static> Files<T> for Disk<T> {
 pub fn site(at: &Path) -> Result<Site, String> { map(&Place::find(&at.to_string_lossy(), None)?).map(|m| m.0) }
 /// a map, and where its files are
 pub fn map(at: &Place) -> Result<(Site, Place), String> {
+    let (mut site, files) = bare(at, at.hands())?;
+    site.papers = files.papers();
+    // (an address would be asked for all of the map: there it stays with what is near, if it has no list)
+    if let Place::Folder(..) = files { let at = files.clone(); site.surveyor = Some(Box::new(move || surveyor(at))) }
+    Ok((site, files))
+}
+/// the same without what people have put beside it, read by so many threads
+fn bare(at: &Place, hands: usize) -> Result<(Site, Place), String> {
     let (text, files) = at.open()?;
     let [bridges, outer] = ["bridges.json", OUTER].map(|f| files.read(f).ok().and_then(|b| String::from_utf8(b).ok()));
-    let mut site = Site::read(text, Beside { bridges: bridges.as_deref(), outer: outer.as_deref() }, Box::new(Disk::new(&files, "ground"))).map_err(|e| format!("{at}: {e}"))?;
-    site.papers = files.papers();
+    let site = Site::read(text, Beside { bridges: bridges.as_deref(), outer: outer.as_deref() }, Box::new(Disk::with(&files, "ground", hands))).map_err(|e| format!("{at}: {e}"))?;
     Ok((site, files))
+}
+/// All stunts by rule of a map, as the text of its `list::FILE`; `None`: `go_on` has ended it.
+pub fn survey(at: &Place, hands: usize, go_on: impl FnMut(usize, usize) -> bool) -> Result<Option<String>, String> {
+    let (mut site, _) = bare(at, hands)?;
+    let all = list::survey(&mut site, go_on);
+    // (with a hole in it another list would come out of it than of the whole map)
+    if let Some(why) = site.broken.values().next() { return Err(format!("{at}: {why}")) }
+    Ok(all.map(|l| list::write(&l, &site.text)))
+}
+/// Looks for the list this computer has made of a map before, or makes it, on a thread beside the game's.
+fn surveyor(at: Place) -> Survey {
+    let (say, hear) = mpsc::channel();
+    let work = move || {
+        let mark = match at.open() { Ok((text, _)) => list::mark(&text), Err(e) => { let _ = say.send(Some(Err(e))); return } };
+        let kept = place::cache().join("stunts").join(format!("{mark}-{}.json", list::VERSION));
+        if let Some(l) = std::fs::read(&kept).ok().and_then(|b| list::read(&b, &mark).ok()) { let _ = say.send(Some(Ok(l))); return }
+        // (one thread, so that the game has the others; and nobody listens any more once the map has been left)
+        let found = survey(&at, 1, |_, _| say.send(None).is_ok());
+        if let Ok(Some(t)) = &found { place::keep(&kept, t.as_bytes()) }
+        if let Some(l) = found.transpose() { let _ = say.send(Some(l.and_then(|t| list::read(t.as_bytes(), &mark)))); }
+    };
+    // (without a thread nobody sends anything, and it stays with what is near)
+    let _ = std::thread::Builder::new().name("survey".into()).spawn(work);
+    hear
 }
 /// seconds since the program first asked
 pub fn now() -> f64 { static BEGAN: OnceLock<Instant> = OnceLock::new(); BEGAN.get_or_init(Instant::now).elapsed().as_secs_f64() }

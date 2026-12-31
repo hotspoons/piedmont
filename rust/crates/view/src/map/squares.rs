@@ -18,12 +18,17 @@ const AGAIN_AT: [u64; 4] = [60, 180, 420, 1800];
 /// how many squares are read for their names, of the finest size and of each other, the nearest first; and how many at once. (A square of a large map is most of a megabyte.)
 const NAMED: [usize; 2] = [40, 12];
 const NAMING: usize = 3;
+/// m: who looks for a name this near to where one was looked for before has what is round him read already
+const NEAR: f64 = 1500.0;
+/// how often a file with names is asked for that does not come; and what the roads' file is called among the lost
+const TRIES: usize = 3;
+const ROADS: u64 = u64::MAX;
 /// what a key begins with, where it is not the number of a size
 const WHOLE: u64 = 254;
 const SEA: u64 = 255;
 fn key(kind: u64, x: i32, y: i32) -> u64 { const M: u32 = 0x0fff_ffff; kind << 56 | u64::from(x as u32 & M) << 28 | u64::from(y as u32 & M) }
 
-pub enum Made { Index(Box<Result<Index, String>>), Shapes(Vec<u8>), Cell(u64, Option<Box<Cell>>), /** its file did not come */ Lost(u64), Graph(Option<Arc<Graph>>), Way(Ask, Option<Route>), Races(Option<serde_json::Value>), Names(Vec<Named>) }
+pub enum Made { Index(Box<Result<Index, String>>), Shapes(Vec<u8>), Cell(u64, Option<Box<Cell>>), /** its file did not come */ Lost(u64), Graph(Option<Arc<Graph>>), Way(Ask, Option<Route>), Races(Option<serde_json::Value>), /** or the file that did not come */ Names(Result<Vec<Named>, String>) }
 struct Held { cell: Cell, used: u64 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage { New, Asked, Ready }
@@ -43,8 +48,13 @@ pub struct Squares {
     pub way: Option<(Ask, Option<Route>)>,
     /// races made by rule, for whoever takes them; and where the last were asked for
     pub races: Option<serde_json::Value>, raced: Option<[f64; 2]>, racing: bool,
-    /// what has a name, as it comes, once somebody has wanted to find something; the files that are still to be read for that, the last first, and how many are on their way
-    pub names: Vec<Vec<Named>>, unread: Option<Vec<String>>, naming: usize,
+    /// What has a name, as it comes: what is written on the squares that are drawn, and once somebody has wanted to find something, every street of the map and what stands round him.
+    /// The files that are still to be read for that, the last first, and how many are on their way; the places it was wanted from, and every file that was asked for, and how often in vain
+    pub names: Vec<Vec<Named>>, unread: Vec<String>, naming: usize, about: Vec<[f64; 2]>, named: HashMap<String, usize>,
+    /// the streets' names are wanted, and not on their way yet
+    streets: bool,
+    /// a file with names never came
+    pub part: bool, /** how often the roads' file did not come */ roadless: usize,
 }
 fn meets(a: Box4, b: Box4) -> bool { a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1] }
 fn of(side: f64, x: i32, y: i32) -> Box4 { let (x, y) = (f64::from(x) * side, f64::from(y) * side); [x, y, x + side, y + side] }
@@ -65,7 +75,7 @@ fn choose(levels: &[Level], b: Box4, sees: &dyn Fn(Box4) -> bool, most: usize) -
 }
 
 impl Squares {
-    pub fn new(files: Box<dyn Files<Made>>) -> Self { Squares { files, stage: Stage::New, index: None, why: None, held: HashMap::new(), asked: HashSet::new(), shown: vec![], wet: vec![], turn: 0, bare: false, lost: HashMap::new(), graph: None, reading: false, seek: None, seeking: false, way: None, races: None, raced: None, racing: false, names: vec![], unread: None, naming: 0 } }
+    pub fn new(files: Box<dyn Files<Made>>) -> Self { Squares { files, stage: Stage::New, index: None, why: None, held: HashMap::new(), asked: HashSet::new(), shown: vec![], wet: vec![], turn: 0, bare: false, lost: HashMap::new(), graph: None, reading: false, seek: None, seeking: false, way: None, races: None, raced: None, racing: false, names: vec![], unread: vec![], naming: 0, about: vec![], named: HashMap::new(), streets: false, part: false, roadless: 0 } }
     /// is anything still to come for the last picture
     pub fn waiting(&self) -> bool { self.stage == Stage::Asked && self.why.is_none() || !self.asked.is_empty() || self.seeking }
     /// is anything being made, for a picture or not
@@ -88,34 +98,59 @@ impl Squares {
             Made::Races(Some(g.races(Rule { about, ..Rule::default() }).await))
         }))
     }
-    /// Reads what has a name, from here outwards; asked again it does nothing.
-    pub fn name(&mut self, about: [f64; 2]) {
-        let (Some(ix), None) = (&self.index, &self.unread) else { return };
+    /// Reads what has a name: every street of the map at once, out of the roads' file, and places and houses from here outwards. Asked
+    /// again from about the same place it does nothing, and from another it reads what is new there, and that first.
+    pub fn name(&mut self, about: [f64; 2]) { if let Some(ix) = self.index.clone() { self.about(&ix.levels, about) } }
+    fn about(&mut self, levels: &[Level], about: [f64; 2]) {
+        if self.about.iter().any(|p| (p[0] - about[0]).hypot(p[1] - about[1]) < NEAR) { return }
+        self.streets |= self.about.is_empty();
+        self.about.push(about);
         let mut v = vec!["manifest.json".to_string()];
-        for (i, l) in ix.levels.iter().enumerate() {
+        for (i, l) in levels.iter().enumerate() {
             let far = |k: &(i32, i32)| ((f64::from(k.0) + 0.5) * l.side - about[0]).hypot((f64::from(k.1) + 0.5) * l.side - about[1]);
             let mut all: Vec<_> = l.there.iter().collect();
             all.sort_by(|a, b| far(a).total_cmp(&far(b)).then(a.cmp(b)));
             v.extend(all.into_iter().take(NAMED[i.min(1)]).map(|(x, y)| format!("{}/{x}_{y}.json", l.dir)))
         }
+        v.retain(|f| !self.named.contains_key(f));
+        self.named.extend(v.iter().map(|f| (f.clone(), 0)));
         v.reverse();
-        self.unread = Some(v)
+        self.unread.extend(v)
     }
     /// are there names still to come?
-    pub fn reads(&self) -> bool { self.naming > 0 || self.unread.as_ref().is_some_and(|u| !u.is_empty()) }
+    pub fn reads(&self) -> bool { self.streets || self.naming > 0 || !self.names.is_empty() || !self.unread.is_empty() }
     fn spell(&mut self) {
-        while self.naming < NAMING {
-            let Some(file) = self.unread.as_mut().and_then(Vec::pop) else { return };
-            self.naming += 1;
-            self.files.want(Work::new(Some(file), |b| async move { doing("names"); Made::Names(match b { Ok(b) => find::read(&b).await.unwrap_or_default(), Err(_) => vec![] }) }))
+        if self.streets {
+            match self.graph.clone() {
+                None => self.roads(),
+                Some(g) => {
+                    self.streets = false;
+                    if let Some(g) = g { self.naming += 1; self.files.want(Work::new(None, move |_| async move { doing("names"); Made::Names(Ok(find::streets(&g).await)) }).first()) }
+                }
+            }
         }
+        while self.naming < NAMING {
+            let Some(file) = self.unread.pop() else { return };
+            self.naming += 1;
+            self.files.want(Work::new(Some(file.clone()), |b| async move { doing("names"); Made::Names(match b { Ok(b) => Ok(find::read(&b).await.unwrap_or_default()), Err(_) => Err(file) }) }))
+        }
+    }
+    /// names came, or a file did not: it is asked for again after all the others, and not for ever
+    fn spelt(&mut self, v: Result<Vec<Named>, String>) {
+        self.naming -= 1;
+        match v {
+            Ok(v) => self.names.extend(v.chunks(500).map(<[Named]>::to_vec)),
+            Err(f) => { let n = self.named.entry(f.clone()).or_default(); *n += 1; if *n < TRIES { self.unread.insert(0, f) } else { self.part = true } }
+        }
+    }
+    /// asks for the roads of the whole map, once
+    fn roads(&mut self) {
+        if std::mem::replace(&mut self.reading, true) { return }
+        self.files.want(Work::new(Some("roadgraph.bin".into()), |b| async move { doing("roads"); match b { Ok(b) => Made::Graph(Graph::read(&b).await.ok().map(Arc::new)), Err(_) => Made::Lost(ROADS) } }).first())
     }
     fn sought(&mut self) {
         let Some(a) = self.seek else { return };
-        let Some(g) = self.graph.clone() else {
-            if !std::mem::replace(&mut self.reading, true) { self.files.want(Work::new(Some("roadgraph.bin".into()), |b| async move { doing("roads"); Made::Graph(match b { Ok(b) => Graph::read(&b).await.ok().map(Arc::new), Err(_) => None }) }).first()) }
-            return
-        };
+        let Some(g) = self.graph.clone() else { return self.roads() };
         self.seek = None;
         self.files.want(Work::new(None, move |_| async move { doing("way"); Made::Way(a, look(g, a).await) }).first())
     }
@@ -129,16 +164,18 @@ impl Squares {
         for i in 0..TAKEN {
             let Some(m) = self.files.arrived(wait && i == 0 && self.waiting()) else { break };
             match m {
-                Made::Names(v) => { self.naming -= 1; self.names.push(v) }
+                Made::Names(v) => self.spelt(v),
                 Made::Races(r) => (self.races, self.racing) = (r, false),
                 Made::Graph(g) => self.graph = Some(g),
                 Made::Way(a, r) => { self.seeking = self.seek.is_some(); self.way = Some((a, r)) }
                 Made::Shapes(v) => { s.chart.shapes(g, &v, shapes::SIZE); s.chart.clear(); if self.index.is_some() { self.stage = Stage::Ready } }
                 Made::Index(i) => match *i { Ok(i) => { self.index = Some(Arc::new(i)); if s.chart.ready() { self.stage = Stage::Ready } } Err(e) => self.why = Some(e) },
+                Made::Lost(ROADS) => { self.roadless += 1; if self.roadless < TRIES { self.reading = false } else { self.graph = Some(None) } }
                 Made::Lost(k) => { self.asked.remove(&k); self.miss(k) }
                 Made::Cell(k, c) => {
                     self.asked.remove(&k);
                     self.lost.remove(&k);
+                    if let Some(c) = &c { self.names.push(find::written(c)) }
                     let held = c.map(|mut c| { let sheet = std::mem::take(&mut c.sheet); if sheet_there(&sheet) { s.chart.put(g, k, &sheet) } Held { cell: *c, used: self.turn } });
                     self.held.insert(k, held);
                 }
@@ -236,6 +273,8 @@ impl Squares {
             for (used, k) in &v[..v.len() - keep] { if *used < self.turn { self.held.remove(k); s.chart.drop(*k) } }
         }
     }
+    /// every name there is on the squares that are drawn now
+    pub fn labels(&self) -> Vec<Arc<str>> { self.held.values().flatten().filter(|h| h.used == self.turn).flat_map(|h| h.cell.names.iter().map(|n| n.text.clone()).chain(h.cell.places.iter().filter_map(|p| p.name.clone()))).collect() }
     /// what is written on the squares that were given back
     pub fn written(&self, list: &[(u64, [f32; 2])]) -> Vec<(&[Name], &[Place])> { list.iter().filter_map(|(k, _)| self.held.get(k)?.as_ref()).map(|h| (&h.cell.names[..], &h.cell.places[..])).collect() }
 }
@@ -244,6 +283,43 @@ fn sheet_there(s: &Sheet) -> bool { !(s.fills.i.is_empty() && s.blocks.i.is_empt
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn nobody() -> Squares { Squares::new(Box::new(piedmont_engine::files::Nobody)) }
+    #[test]
+    fn names_are_read_round_everybody_who_looks_for_one() {
+        let there = (-60..60).flat_map(|x| (-3..3).map(move |y| (x, y))).collect();
+        let mut s = nobody();
+        s.name([0.0; 2]);
+        assert!(!s.reads());
+        let l = [Level { dir: "a".into(), side: 1000.0, there, coarse: false }];
+        s.about(&l, [500.0, 500.0]);
+        // (from the nearest outwards, the manifest before all)
+        let first = s.unread.clone();
+        assert!(s.streets && first.len() == 41 && first[40] == "manifest.json" && first[39] == "a/0_0.json", "{first:?}");
+        s.about(&l, [900.0, 500.0]);
+        assert_eq!(s.unread, first);
+        // another place, far away: its own squares first, and what the first is waiting for after them
+        s.about(&l, [40_500.0, 500.0]);
+        assert!(s.unread.len() == 81 && s.unread[80] == "a/40_0.json" && s.unread[..41] == first[..]);
+        // each of them again: nothing. Between places that are near each other no file is read twice
+        s.about(&l, [500.0, 500.0]);
+        s.about(&l, [40_500.0, 500.0]);
+        assert_eq!(s.unread.len(), 81);
+        s.about(&l, [3500.0, 500.0]);
+        assert!(s.unread.len() > 81 && s.unread.len() < 121 && s.unread.iter().collect::<HashSet<_>>().len() == s.unread.len());
+    }
+    #[test]
+    fn names_that_did_not_come_are_asked_for_again_and_not_for_ever() {
+        let mut s = nobody();
+        s.unread = vec!["b".into()];
+        for n in 1..=TRIES {
+            s.naming = 1;
+            s.spelt(Err("a".into()));
+            // (after all the others)
+            assert_eq!(s.unread, if n < TRIES { vec!["a", "b"] } else { vec!["b"] });
+            assert_eq!(s.part, n == TRIES);
+            s.unread.retain(|f| f != "a");
+        }
+    }
     #[test]
     fn a_square_that_did_not_come_is_asked_for_again_and_not_for_ever() {
         let mut s = Squares::new(Box::new(piedmont_engine::files::Nobody));

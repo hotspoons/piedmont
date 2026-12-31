@@ -96,9 +96,13 @@ async function main() {
   // What script/native.ts is given by any host (crates/script): numbers both sides write, a question and an ask. The
   // page's own engine runs the game, so nothing stops one that never returns but the browser.
   type Live = { begin(g: unknown): void; before(dt: number): void; frame(dt: number): void; state(): string; stop(): void; abi: number }
+  // (one for all games of this page: native.js is read once and keeps the numbers it was given)
+  const now = new Float64Array(64)
+  // How many calls into the game are being made. What a game does after an `await` comes when the call is over, and then the page is asked itself.
+  let calls = 0
+  const q = (n: number, a = NaN, b = NaN, c = NaN, d = NaN, e = NaN) => (calls ? number(now, n, a, b, c, d, e) : page.late_num(now, n, a, b, c, d, e))
+  Object.assign(globalThis, { __now: now, __num: q, __ask: (what: string, json: string) => (calls ? ask(what, json) : page.late_ask(what, json)) })
   const load = async (program: string) => {
-    const now = new Float64Array(64), q = (n: number, a = NaN, b = NaN, c = NaN, d = NaN, e = NaN) => number(now, n, a, b, c, d, e)
-    Object.assign(globalThis, { __now: now, __num: q, __ask: ask })
     const from = (f: string) => import(new URL(f, document.baseURI).href) as Promise<{ default: unknown }>
     const live = (await from('./lib/native.js')).default as Live, game = (await from(`./games/${program}.js`)).default
     const begin = () => {
@@ -106,7 +110,7 @@ async function main() {
       Math.random = () => { s = (s + 0x6d2b79f5) >>> 0; let t = Math.imul(s ^ (s >>> 15), s | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
       live.begin(game)
     }
-    return () => { page.play((what: number, dt: number) => (what === 0 ? live.before(dt) : what === 1 ? live.frame(dt) : what === 2 ? live.state() : what === 3 ? live.stop() : what === 5 ? begin() : live.abi), now); page.playing(program) }
+    return () => { page.play((what: number, dt: number) => { calls++; try { return what === 0 ? live.before(dt) : what === 1 ? live.frame(dt) : what === 2 ? live.state() : what === 3 ? live.stop() : what === 5 ? begin() : live.abi } finally { calls-- } }, now); page.playing(program) }
   }
   const first = /^[\w-]+$/.exec(asked.get('program') ?? '')?.[0], play = !first ? undefined : page.has_level(first) ? () => page.level(first) : await load(first)
   /** what the menu chose: the address has it too, so that another map or a reload goes on with it */

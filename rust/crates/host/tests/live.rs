@@ -186,8 +186,14 @@ fn every_game_of_the_list_begins() {
 fn played_to_the_end() {
     use piedmont_engine::Kind;
     let dist = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../dist"));
-    let map = std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/crofton-world".into());
-    for (id, mode) in [("lamplighters", "walk-third"), ("scuffle", "walk-third"), ("sprint", "drive")] {
+    // (a map that is one piece, and two that are read a square at a time; every game that is offered)
+    let maps = std::env::var("PIEDMONT_MAP").map_or(["crofton-world", "crofton-bowie-md", "dc-beltway"].map(|m| format!("/workspace/piedmont/data/sites/{m}")).to_vec(), |m| vec![m]);
+    let list: serde_json::Value = serde_json::from_str(include_str!("../../../tools/games.json")).unwrap();
+    let games: Vec<&str> = list.as_array().unwrap().iter().filter_map(|g| g["id"].as_str()).collect();
+    assert!(games.len() > 2, "{games:?}");
+    let mut wrong = vec![];
+    for (map, id) in maps.iter().flat_map(|m| games.iter().map(move |g| (m, *g))) {
+        let mode = if id == "sprint" { "drive" } else { "walk-third" };
         let site = piedmont_os::map(&piedmont_os::Place::find(&map, None).unwrap()).unwrap().0;
         let mut g = Game::new(piedmont_engine::Start { vehicle: mode.into(), ..Default::default() }, Some(site)).unwrap();
         g.world.patient = true;
@@ -203,9 +209,10 @@ fn played_to_the_end() {
             i += 1;
         }
         let s = p.borrow_mut().state(&mut g.world);
-        println!("ENGINE {id} {:.1} s, {:?} {s}", f64::from(i) / 60.0, g.world.board.end);
-        assert!(s["error"].is_null() && s["outcome"] == "win", "{id}: {s}");
+        println!("ENGINE {map} {id} {:.1} s, {:?} {s}", f64::from(i) / 60.0, g.world.board.end);
+        if !s["error"].is_null() || s["outcome"] != "win" { wrong.push(format!("{map} {id}: {s}")) }
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 /// a program hits cars one at a time, sets a blast off and hears of all of it; and what it set of the weapons goes with it
 #[test]
@@ -233,5 +240,135 @@ fn a_game_hits_the_traffic_and_hears_of_it() {
     assert_eq!(g.world.arms.numbers.blast.reach, 19.0);
     piedmont_host::live::leave(&mut g.world);
     assert_eq!(g.world.arms.numbers, Default::default());
+    std::fs::remove_file(file).unwrap();
+}
+
+/// a map's files one or two to a picture, in one order or another
+struct Shuffled { at: piedmont_os::Place, order: usize, given: usize, out: Vec<piedmont_engine::files::Work<piedmont_engine::site::Ground>> }
+impl piedmont_engine::files::Files<piedmont_engine::site::Ground> for Shuffled {
+    fn want(&mut self, w: piedmont_engine::files::Work<piedmont_engine::site::Ground>) { self.out.push(w) }
+    fn arrived(&mut self, wait: bool) -> Option<piedmont_engine::site::Ground> {
+        self.given += 1;
+        if self.out.is_empty() || !wait && self.given % 3 == 0 { return None }
+        let w = self.out.remove(match self.order { 0 => 0, 1 => self.out.len() - 1, n => self.given * n % self.out.len() });
+        let bytes = w.name.as_ref().map_or(Ok(vec![]), |n| self.at.read(n));
+        Some(w.make(bytes).finish())
+    }
+}
+/// The same seed at the same place is the same streets, lights and roofs, whichever square of the map comes first: for a game that asks and for one
+/// that was written for a map that is all there. One that wants to begin before that may.
+#[test]
+#[ignore = "needs rust/dist and a map in squares in PIEDMONT_MAP"]
+fn the_same_seed_is_the_same_places_whatever_comes_first() {
+    let dist = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../dist"));
+    let map = std::env::var("PIEDMONT_MAP").unwrap_or("/workspace/piedmont/data/sites/crofton-bowie-md".into());
+    let file = std::env::temp_dir().join(format!("piedmont-order-{}.ts", std::process::id()));
+    std::fs::write(&file, r#"import { defineGame } from '@apex/program'
+export default defineGame({ title: 'Order', async setup(api) {
+  const tell = (what, list) => api.say(`= ${what}: ${list.map((p) => (p ? `${p.x.toFixed(1)} ${p.y.toFixed(1)} ${p.yaw_deg.toFixed(0)}` : 'none')).join(', ')}`)
+  api.places.seed(7)
+  const me = api.player(), lights = [api.places.find('road', { max: 40 })]
+  for (let i = 0; i < 5; i++) lights.push(lights[i] && api.places.along(lights[i], 45))
+  tell('lights', lights); tell('roads', api.places.several('road', 5)); tell('roofs', api.places.several('roof', 3))
+  const all = [['asked roads', api.ask.several('road', 5, { within: 500 })], ['asked roofs', api.ask.several('roof', 3, { within: 900 })], ['far road', api.ask.several('road', 2, { near: { x: me.x + 2500, y: me.y }, within: 300 })], ['too far', api.ask.several('road', 1, { within: 9000 })]]
+  await Promise.all(all.map(async ([what, q]) => { const a = await q; if (a.is === 'yes') tell(what, a.found); else api.say(`= ${what}: ${a.reason}`) }))
+  api.say('done')
+} })
+"#).unwrap();
+    let place = piedmont_os::Place::find(&map, None).unwrap();
+    let mut first: Option<Vec<String>> = None;
+    for order in [0, 1, 7, 13] {
+        let (text, at) = place.open().unwrap();
+        let site = piedmont_engine::site::Site::read(text, Default::default(), Box::new(Shuffled { at, order, given: 0, out: vec![] })).unwrap();
+        assert!(site.pieces(), "{map} is in one piece");
+        // (it begins with nothing of the map here)
+        let mut g = Game::new(piedmont_engine::Start::default(), Some(site)).unwrap();
+        live::attach(&mut g, &file, dist, "v8").unwrap();
+        let mut i = 0;
+        while i < 120 * 60 && !g.world.said.iter().any(|s| s == "done") { g.frame(1.0 / 60.0); i += 1 }
+        let mut said: Vec<String> = g.world.said.iter().filter(|s| s.starts_with("= ")).cloned().collect();
+        said.sort();
+        println!("order {order}: {:.1} s\n{}", f64::from(i) / 60.0, said.join("\n"));
+        assert_eq!(said.len(), 7, "{:?}", g.world.said);
+        assert!(said.iter().all(|s| !s.contains("none") && (s.contains("too far") || s.contains(", "))), "{said:?}");
+        assert!(said.iter().any(|s| s == "= too far: too-far"), "{said:?}");
+        match &first { None => first = Some(said), Some(f) => assert_eq!(&said, f, "order {order}") }
+    }
+    std::fs::remove_file(file).unwrap();
+}
+/// a game with nowhere to put anything says why, and ends
+#[test]
+#[ignore = "needs rust/dist, from tools/build-script.mjs"]
+fn a_game_that_can_place_nothing_says_so_and_ends() {
+    let dist = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../dist"));
+    for engine in ["v8", "quickjs"] {
+        let mut g = slab();
+        let p = live::attach(&mut g, &dist.join("games/sprint.ts"), dist, engine).unwrap();
+        for _ in 0..60 { g.frame(1.0 / 60.0); }
+        let s = p.borrow_mut().state(&mut g.world);
+        assert!(s["error"].is_null() && s["outcome"] == "abandoned" && g.world.board.end.is_some(), "{engine}: {s}");
+        assert!(g.world.said.iter().any(|s| s.contains("Sprint needs a street")), "{engine}: {:?}", g.world.said);
+    }
+}
+
+/// Every file comes `late` s after it was asked for. Two squares: a bakery and a street, and a street further on; `bad`: what never does well
+struct Shelf { now: std::rc::Rc<std::cell::Cell<f64>>, late: f64, bad: &'static str, out: Vec<(f64, piedmont_engine::files::Work<piedmont_engine::site::Ground>)> }
+impl piedmont_engine::files::Files<piedmont_engine::site::Ground> for Shelf {
+    fn want(&mut self, w: piedmont_engine::files::Work<piedmont_engine::site::Ground>) { let late = if w.name.is_none() { 0.0 } else { self.late }; self.out.push((self.now.get() + late, w)) }
+    fn arrived(&mut self, _: bool) -> Option<piedmont_engine::site::Ground> {
+        use serde_json::json;
+        let w = self.out.remove(self.out.iter().position(|o| o.0 <= self.now.get())?).1;
+        let road = |id: &str, x: f64, l: f64| serde_json::json!({ "id": id, "name": id, "highway": "residential", "lanes": 2, "coords": [[x, 100, 30], [x + l, 100, 30]], "length_m": l });
+        let b = match w.name.as_deref() {
+            None => Ok(json!(null)),
+            Some(n) if !n.starts_with("vt/") || !self.bad.is_empty() && n.contains(self.bad) => Err("no answer".into()),
+            Some(n) if n.ends_with("/0_0.json") => Ok(serde_json::json!({ "branches": [road("First", 100.0, 300.0), road("Join", 400.0, 590.0)], "pois": [{ "kind": "shop=bakery", "name": "Crumb", "x": 250, "y": 130 }] })),
+            Some(_) => Ok(serde_json::json!({ "branches": [road("Second", 1000.0, 300.0)] })),
+        };
+        Some(w.make(b.map(|v| v.to_string().into_bytes())).finish())
+    }
+}
+/// A program asks once and has its answers when the map has come, in both engines; it plays on meanwhile, and one that is left hears no more
+#[test]
+#[ignore = "needs rust/dist, from tools/build-script.mjs"]
+fn a_games_questions_wait_for_the_map_in_both_engines() {
+    use serde_json::json;
+    let dist = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../dist"));
+    let file = std::env::temp_dir().join(format!("piedmont-questions-{}.ts", std::process::id()));
+    std::fs::write(&file, "import { defineGame } from '@apex/program'\nexport default defineGame({ title: 'Questions', early: true, async setup(api) {\n  let n = 0; api.each(() => { n++ })\n  const tell = async (what, q) => { const a = await q; api.say(`${what} ${a.is} ${a.is === 'yes' ? (a.found.name ?? 'ground') : a.reason} ${n > 60 ? 'later' : 'at once'}`) }\n  await Promise.all([tell('street', api.ask.street()), tell('shop', api.ask.shop({ kind: 'bakery' })), tell('bank', api.ask.shop({ kind: 'bank' })), tell('far', api.ask.street({ near: { x: 90000, y: 0 } })), tell('rush', api.ask.level('evening')), tell('errands', api.ask.level('errands')), tell('none', api.ask.level('nonsense')), tell('sea', api.ask.ground({ x: 1e6, y: 0 }))])\n  api.say('all answered')\n} })\n").unwrap();
+    let b = piedmont_core::geo::tile_bounds(14, 9401, 4641);
+    let list: Vec<_> = (0..9).map(|i| json!({ "z": 14, "x": 9400 + i % 3, "y": 4640 + i / 3, "dem": { "zmin": 20, "zscale": 1 }, "naip": false })).collect();
+    let map = json!({ "slug": "x", "bbox": [-2000, -2000, 2000, 2000], "frame": { "anchor": { "lon": (b[0] + b[2]) / 2.0, "lat": (b[1] + b[3]) / 2.0, "h": 0 } }, "layers": { "pyramid": { "dir": "pyr", "zmax": 14, "zmin": 14, "list": list } }, "vt": { "dir": "vt/0", "size_m": 1000, "cells": [{ "x": 0, "y": 0 }, { "x": 1, "y": 0 }] } }).to_string();
+    for (bad, want) in [
+        ("", vec!["street yes First later", "shop yes Crumb later", "bank no no-shop later", "far unknown too-far later", "rush yes Home through the rush hour later", "errands no no-errands later", "none no no-level at once", "sea no no-ground at once"]),
+        // (nothing of it can be read: nobody knows, and it is not waited for for ever)
+        ("vt/", vec!["street unknown not-loaded later", "shop unknown not-loaded later", "bank unknown not-loaded later", "far unknown not-loaded later", "rush unknown not-loaded later", "errands unknown not-loaded later", "none no no-level at once", "sea no no-ground at once"]),
+    ] {
+        for engine in ["v8", "quickjs"] {
+            let now = std::rc::Rc::new(std::cell::Cell::new(0.0));
+            let start = || {
+                let mut g = slab();
+                now.set(0.0);
+                g.world.site = Some(piedmont_engine::site::Site::read(map.clone(), Default::default(), Box::new(Shelf { now: now.clone(), late: 3.0, bad, out: vec![] })).unwrap());
+                live::attach(&mut g, &file, dist, engine).unwrap();
+                g
+            };
+            let turn = |g: &mut Game| { now.set(now.get() + 1.0 / 30.0); g.frame(1.0 / 30.0); };
+            let answers = |g: &Game| { let mut v: Vec<String> = g.world.said.iter().filter(|s| matches!(s.split(' ').nth(1), Some("yes" | "no" | "unknown"))).cloned().collect(); v.sort(); v };
+            let mut g = start();
+            while now.get() < 200.0 && !g.world.said.iter().any(|s| s == "all answered") { turn(&mut g) }
+            let mut want = want.clone();
+            want.sort_unstable();
+            println!("{engine}, bad \"{bad}\": answered after {:.1} s", now.get());
+            assert_eq!(answers(&g), want, "{engine}, bad \"{bad}\": {:?}", g.world.said);
+            // one that is left before the map has come is told nothing
+            let mut g = start();
+            for _ in 0..30 { turn(&mut g) }
+            let before = answers(&g).len();
+            live::leave(&mut g.world);
+            for _ in 0..600 { turn(&mut g) }
+            assert_eq!((before, answers(&g).len()), (2, 2), "{engine}: {:?}", g.world.said);
+        }
+    }
     std::fs::remove_file(file).unwrap();
 }

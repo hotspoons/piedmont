@@ -30,6 +30,7 @@ physics, traffic, the bake and the services. Set-up, the dev servers and the tes
 | [people.md](people.md) | people on foot, hand-to-hand fighting, `api.npcs`, `people.json` |
 | [powers.md](powers.md) | spells, weapons in the hand, pick-ups, places by rule: `api.magic`, `api.weapons`, `api.pickups`, `api.places` |
 | [traffic-and-game.md](traffic-and-game.md) | the ECS, traffic (IDM, zones, sets), levels, programs, races and stunts, game mode, the finish screen, audio |
+| [questions.md](questions.md) | what a game or a level asks of a map that is still being read, without polling: yes, no with a named reason, or unknown; `api.ask` |
 | [bake.md](bake.md) | the bake's stages and data sources, sharded bakes, outside the US, the traps in public data |
 | [services.md](services.md) | the world editor, the asset service, Overpass, recon, and the Cloudflare deploy internals |
 | [performance.md](performance.md) | how to measure (the bridge, the rig, the wake lock), what was fixed, what is left |

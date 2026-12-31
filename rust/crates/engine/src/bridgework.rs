@@ -134,6 +134,36 @@ impl Out {
 fn turned(q: &Row, turn: f64) -> Row { let (s, c) = turn.sin_cos(); Row { d: [q.d[0] * c + q.d[1] * s, q.d[1] * c - q.d[0] * s], ..*q } }
 /// how far that is for a way across that runs along `dir`, less than a quarter turn either way
 fn along(q: &Row, dir: P) -> f64 { let t = (dir[0] * q.d[0] + dir[1] * q.d[1]).atan2(dir[1] * q.d[0] - dir[0] * q.d[1]); if t > std::f64::consts::FRAC_PI_2 { t - std::f64::consts::PI } else if t < -std::f64::consts::FRAC_PI_2 { t + std::f64::consts::PI } else { t } }
+/// m: a road no further from the height of a deck is on one level with it
+const LEVEL: f64 = 0.6;
+/// The slab a road goes on over from the end of its bridge to where the ground carries it. Many a map has the valley's ground up to the end of the deck
+/// and some metres beyond, and even where it has not, the solid ground is squares of a metre, the last of which goes down under the deck: a ditch right
+/// across the road. Where there is a ditch to be seen the slab is seen too, and has sides. `k`: the cut it begins at; `way`: 1 where the road goes on, -1 before it.
+fn approach(out: &mut Out, d: &Deck, k: usize, way: f64, [l, r]: P, ground: &dyn Fn(P) -> Option<f64>) {
+    /// m: as far as a ditch is looked for, and such a square from corner to corner and a little
+    const FAR: usize = 8;
+    const SQUARE: f64 = 1.6;
+    let q = d.rows[k];
+    let before = d.rows[if k == 0 { 1 } else { k - 1 }];
+    let climb = ((q.y - before.y) / (q.s - before.s).abs().max(0.5)).clamp(-0.1, 0.1);
+    let at = |t: f64| Row { p: [q.p[0] + q.d[0] * way * t, q.p[1] + q.d[1] * way * t], y: q.y + climb * t, ..q };
+    let many = ((r - l) / 2.0).ceil().max(1.0) as usize;
+    let across = |i: usize| l + (r - l) * i as f64 / many as f64;
+    let sinks = |t: f64| { let q = at(t); (0..=many).map(across).map(|o| o.clamp(d.off - d.half + 0.3, d.off + d.half - 0.3)).any(|o| ground(q.across(o)).is_some_and(|g| g < q.y - 0.2 - 0.04 * t)) };
+    let ditch = (1..=FAR * 2).map(|i| i as f64 / 2.0).filter(|t| sinks(*t)).last();
+    let end = at(ditch.unwrap_or(0.0) + SQUARE);
+    let v = |q: &Row, o: f64, y: f64| { let p = q.across(o); [p[0], y, p[1]] };
+    let low = |o: f64| ground(end.across(o)).map_or(end.y, |g| (g - 0.02).clamp(end.y - LEVEL, end.y + LEVEL));
+    let mut put = |a: [S; 2], b: [S; 2]| { let at = if way > 0.0 { [a[0], a[1], b[1], b[0]] } else { [b[0], b[1], a[1], a[0]] }; if ditch.is_some() { out.face(at, CONCRETE, true) } else { out.hit(at) } };
+    for i in 0..many { let (a, b) = (across(i), across(i + 1)); put([v(&q, a, q.y), v(&q, b, q.y)], [v(&end, a, low(a)), v(&end, b, low(b))]) }
+    if ditch.is_none() { return }
+    let foot = |q: &Row, o: f64| ground(q.across(o)).unwrap_or(q.y).min(q.y) - 1.0;
+    for (o, right) in [(l, false), (r, true)] {
+        let (a, b) = ([v(&q, o, q.y), v(&q, o, foot(&q, o))], [v(&end, o, low(o)), v(&end, o, foot(&end, o).min(low(o) - 0.1))]);
+        // (seen from outside)
+        out.face(if right == (way > 0.0) { [a[0], a[1], b[1], b[0]] } else { [b[0], b[1], a[1], a[0]] }, CONCRETE, true)
+    }
+}
 /// The shape of a deck between those of its cuts that are `mine`, with what holds it up. `ground`: the earth, where somebody knows it.
 pub fn shape(plan: &Plan, d: &Deck, mine: &dyn Fn(usize) -> bool, ground: &dyn Fn(P) -> Option<f64>) -> Vec<Face> {
     const PARAPET: f64 = 0.3;
@@ -174,6 +204,8 @@ pub fn shape(plan: &Plan, d: &Deck, mine: &dyn Fn(usize) -> bool, ground: &dyn F
     let v = |q: &Row, o: f64, y: f64| { let p = q.across(o); [p[0], q.y + y, p[1]] };
     // where another deck goes on beside this one there is no wall between them
     let open = |q: &Row, o: f64| { let p = q.across(o); plan.decks.over(p[0], p[1], 0.3).any(|(e, y)| e.road != d.road && (y - q.y).abs() < 1.2) };
+    // nor where another road comes on to it or leaves it: the ground of that one is as high as the deck, and its paving lies where the wall would stand
+    let joined = |q: &Row, o: f64| { let p = q.across(o); ground(p).is_some_and(|g| (g - q.y).abs() < LEVEL) && [&plan.roads, &plan.paths].iter().any(|w| w.beside_in(p[0], p[1], 0.5, |i| w[i].id != d.road).is_some_and(|h| h.d < -0.3)) };
     let (body, light, under) = match kind { Timber => (WOOD, WOOD, SHADE), Arch => (STONE, STONE, STONE), Cable | Suspension => (WHITE, WHITE, CONCRETE), _ => (CONCRETE, PALE, SHADE) };
     let wide = r - l + 2.0 * PARAPET;
     let (pl, pr) = (d.off - d.half, d.off + d.half);
@@ -186,7 +218,8 @@ pub fn shape(plan: &Plan, d: &Deck, mine: &dyn Fn(usize) -> bool, ground: &dyn F
         for (i, (side, edge, pave, walk)) in [(-1.0, l, pl, d.walk[0]), (1.0, r, pr, d.walk[1])].into_iter().enumerate() {
             // (turned round for the other side, so that every face looks out)
             let both = |f: [S; 4]| if side > 0.0 { f } else { [f[1], f[0], f[3], f[2]] };
-            let shut = !(open(a, edge + side * 0.1) || open(b, edge + side * 0.1));
+            let half = Row { p: [(a.p[0] + b.p[0]) / 2.0, (a.p[1] + b.p[1]) / 2.0], y: (a.y + b.y) / 2.0, ..*a };
+            let shut = !(open(a, edge + side * 0.1) || open(b, edge + side * 0.1) || d.on == On::Road && [a, &half, b].iter().any(|q| joined(q, edge + side * 0.15)));
             shuts[i] = shut;
             let up = if walk > 0.0 { 0.15 } else { 0.0 };
             if up > 0.0 { out.face(both([v(a, pave, 0.0), v(a, pave, up), v(b, pave, up), v(b, pave, 0.0)]), PALE, true) }
@@ -271,6 +304,7 @@ pub fn shape(plan: &Plan, d: &Deck, mine: &dyn Fn(usize) -> bool, ground: &dyn F
         let deep = depth(q.s);
         let on = [q.p[0] + q.d[0] * out_of * 1.5, q.p[1] + q.d[1] * out_of * 1.5];
         if plan.decks.over(on[0], on[1], 0.0).any(|(e, y)| !std::ptr::eq(&**e, d) && (y - q.y).abs() < 1.5) { continue }
+        approach(&mut out, d, k, out_of, [l, r], ground);
         let Some(foot) = [q.across(l), q.p, q.across(r)].iter().filter_map(|p| ground(*p)).reduce(f64::min) else { continue };
         let r0 = Row { p: [q.p[0] - q.d[0] * out_of * 0.5, q.p[1] - q.d[1] * out_of * 0.5], ..q };
         let w = [l - PARAPET, r + PARAPET];

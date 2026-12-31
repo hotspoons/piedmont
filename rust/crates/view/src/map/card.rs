@@ -195,7 +195,7 @@ fn finder(p: &mut Pen, a: &Atlas, w: &World, out: &mut Vec<Button>, narrow: bool
     p.rect(x + 16.0 * u + Pen::wide(&f.text, 14.0 * u), mid - 9.0 * u, 1.5 * u, 18.0 * u, ink(SAND));
     y += h + 6.0 * u;
     let reads = a.squares.index.is_none() || a.squares.reads();
-    let says = if f.text.is_empty() { Some("Searches this map only. Nothing is sent online") } else if f.bare { Some("No building has that number. Without it:") } else if !f.hits.is_empty() { None } else if reads { Some("Searching ...") } else { Some("No results on this map") };
+    let says = if f.text.is_empty() { Some("Searches this map only. Nothing is sent online") } else if f.bare { Some("No building has that number. Without it:") } else if !f.hits.is_empty() { None } else if reads { Some("Searching ...") } else if a.squares.part { Some("No results. Part of this map did not load") } else { Some("No results on this map") };
     let row = 30.0 * u;
     let high = f.hits.len() as f64 * row + if says.is_some() { row } else { 0.0 };
     p.board(x, y, w_, high);

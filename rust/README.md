@@ -67,6 +67,7 @@ cd rust
 sh tools/machine.sh <dir>                    # once a machine, or after a container started anew: a compiler cache for all worktrees, a fast linker, nextest, wasm-bindgen; what it fetches goes into <dir>
 sh tools/test.sh                             # the tests of the crates you changed and of what uses them, and whether the page compiles; a changed shader is shown to a browser (none here: NO_BROWSER=1); `all`: every one
 QUICK=1 sh tools/build-web.sh                # the page while working, in seconds; without QUICK it is optimized, and only that one says how fast it is
+sh tools/test-maps.sh                        # the tests that need baked maps, which test.sh skips
 cargo test                                   # core and car against the TypeScript's own answers, the loop, what a module may not do
 cargo test -p piedmont-host -- --ignored     # a TypeScript game in both engines; needs build-script.mjs
 cargo test -p piedmont-engine -- --ignored   # a real map against the web game's page; needs data/sites/crofton-md

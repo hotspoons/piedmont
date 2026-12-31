@@ -138,7 +138,7 @@ pub(crate) async fn along(roads: &Ways, paths: &Ways, walks: &Ways, lots: &[std:
     out
 }
 /// Does a line come by its own end again, on the asphalt that is `half` to each side of it?
-fn comes_home(line: &[P], at: P, half: f64) -> bool {
+pub(crate) fn comes_home(line: &[P], at: P, half: f64) -> bool {
     let near = |i: usize| (line[i][0] - at[0]).long(line[i][1] - at[1]);
     let all: Vec<P> = if near(0) < near(line.len() - 1) { line.to_vec() } else { line.iter().rev().copied().collect() };
     // (how far along each stretch begins: the ones that leave the end are near it, and that says nothing)

@@ -10,13 +10,13 @@ import { weaponPresetDoc } from '../../apps/game/src/game/combat/weaponpresets'
 import { ModeEvents, type ModePlace, type ModesApi } from '../../apps/game/src/game/modes/api'
 import { modeState, STILL, type Around, type Intent, type ModeState } from '../../apps/game/src/game/modes/motion'
 import type { ModeId } from '../../apps/game/src/game/modes/registry'
-import { inFight } from '../../apps/game/src/game/move/doorbutton'
 import { Crowd, type Mover, type NpcEvent } from '../../apps/game/src/game/npc/crowd'
 import { Fists } from '../../apps/game/src/game/npc/hands'
 import { heldOf } from '../../apps/game/src/game/npc/held'
 import { Pickups } from '../../apps/game/src/game/powers/pickups'
 import { Powers, type PowerEvent } from '../../apps/game/src/game/powers/powers'
-import type { PlaceRoad, PlaceRoof, PlacesHost } from '../../apps/game/src/game/session/places'
+import type { Lying, PlaceRoad, PlaceRoof, PlacesHost } from '../../apps/game/src/game/session/places'
+import { unanswered, type Answer, type Question } from '../../apps/game/src/game/session/questions'
 import type { PickupTaken } from '../../apps/game/src/game/session/powersapi'
 import { type GameDef, GameRun, type ProgramHost, type TrafficCar, type TrafficHitInfo } from '../../apps/game/src/game/session/program'
 import { hooksOf, Ridden } from '../../apps/game/src/game/vehicles/hooks'
@@ -27,7 +27,7 @@ declare const __now: Float64Array, __num: (q: number, a?: number, b?: number, c?
 
 /** goes up when a number in `N` or `Q`, or an answer of `ask`, changes its meaning; new ones go at the end */
 export const ABI = 1
-const N = { x: 0, y: 1, z: 2, heading: 3, speed: 4, slide: 5, slip: 6, wheelslip: 7, grounded: 8, damage: 9, yaw: 10, pitch: 11, roll: 12, vx: 13, vy: 14, vz: 15, throttle: 16, brake: 17, steer: 18, hand: 19, wallX: 20, wallY: 21, car: 22, rider: 23, foot: 24, first: 25, lookYaw: 26, lookPitch: 27, facing: 28, want: 29, quick: 38, taps: 39, hands: 40, fight: 41, eye: 42, way: 45, girth: 48, skip: 49, told: 50, at: 51, phase: 54, effort: 55, turned: 56, path: 57, lever: 58, off: 59, cross: 60, mouth: 61 } as const
+const N = { x: 0, y: 1, z: 2, heading: 3, speed: 4, slide: 5, slip: 6, wheelslip: 7, grounded: 8, damage: 9, yaw: 10, pitch: 11, roll: 12, vx: 13, vy: 14, vz: 15, throttle: 16, brake: 17, steer: 18, hand: 19, wallX: 20, wallY: 21, car: 22, rider: 23, foot: 24, first: 25, lookYaw: 26, lookPitch: 27, facing: 28, want: 29, quick: 38, taps: 39, hands: 40, /* 41 was `fight` */ eye: 42, way: 45, girth: 48, skip: 49, told: 50, at: 51, phase: 54, effort: 55, turned: 56, path: 57, lever: 58, off: 59, cross: 60, mouth: 61 } as const
 const Q = { ground: 0, edge: 1, inside: 2, wall: 3, push: 4, support: 5, sweep: 6, block: 7, room: 8, soft: 11, wet: 12 } as const
 /** the controls that are presses, by their bit in `N.taps` */
 const TAP = { strike: 1, heavy: 2, guard: 4, dodge: 8, cast: 16, nextSpell: 32, nextWeapon: 64, fire: 128, objPrev: 256, objNext: 512, seat: 1024, out: 2048, pull: 4096 } as const
@@ -67,43 +67,60 @@ const engine = { settings: () => ask<Record<string, Setting>>('settings'), set: 
 
 /* ---- the map ---- */
 
-interface Baked { coords?: number[][]; name?: string | null; ref?: string | null; ident?: string; lanes?: number | null }
+interface Baked { key?: string; coords?: number[][]; name?: string | null; ref?: string | null; ident?: string; lanes?: number | null }
 interface House { ring: number[][]; area_m2?: number; height_m?: number; roof?: string; rect?: { yaw_deg: number } }
-interface Manifest { bbox: [number, number, number, number]; spine?: Baked; branches?: Baked[]; buildings?: House[] }
+/** `n`: of a map in squares, of which this is what is here; `missing`: how many squares within `reach` m are not */
+interface Manifest { n?: string; missing?: number; reach?: number; bbox: [number, number, number, number]; spine?: Baked; branches?: Baked[]; buildings?: House[] }
+
+const road = (b: Baked, urban: boolean): PlaceRoad => {
+  const c = b.coords!, along = [0]
+  for (let i = 1; i < c.length; i++) along.push(along[i - 1] + Math.hypot(c[i][0] - c[i - 1][0], c[i][1] - c[i - 1][1]))
+  const lanes = b.lanes ?? 2, length = along[along.length - 1]
+  return {
+    ...(b.key ? { key: b.key } : {}), name: b.name ?? b.ref ?? b.ident ?? '', length, half: lanes * 1.8, lanes, urban,
+    at: (s) => {
+      let lo = 0, hi = c.length - 2
+      while (lo < hi) { const m = (lo + hi + 1) >> 1; if (along[m] <= s) lo = m; else hi = m - 1 }
+      const l = Math.max(1e-6, along[lo + 1] - along[lo]), dx = (c[lo + 1][0] - c[lo][0]) / l, dy = (c[lo + 1][1] - c[lo][1]) / l, t = Math.max(0, Math.min(l, s - along[lo]))
+      const x = c[lo][0] + dx * t, y = c[lo][1] + dy * t
+      return { x, y, z: ground(x, y) ?? c[lo][2] ?? 0, dx, dy }
+    },
+  }
+}
+const roadsOf = (m: Manifest): PlaceRoad[] => {
+  const ix = urbanIndex(m.buildings as Parameters<typeof urbanIndex>[0])
+  return [m.spine, ...(m.branches ?? [])].filter((b): b is Baked => (b?.coords?.length ?? 0) > 1).map((b) => road(b, ix.branch(b.coords as Parameters<typeof ix.branch>[0]))).filter((r) => r.length > 1)
+}
+/** an L's middle is in its yard */
+const holds = (ring: number[][], x: number, y: number) => ring.reduce((on, [ax, ay], i) => { const [bx, by] = ring[(i || ring.length) - 1]; return (ay > y) !== (by > y) && x < ((bx - ax) * (y - ay)) / (by - ay) + ax ? !on : on }, false)
+/** `floor`: how high the ground is; null: no roof there */
+const roofsOf = (m: Manifest, floor: (x: number, y: number) => number | null): PlaceRoof[] => (m.buildings ?? []).filter((b) => b.roof === 'flat' && (b.area_m2 ?? 0) > 90).flatMap((b) => {
+  const x = b.ring.reduce((s, p) => s + p[0], 0) / b.ring.length, y = b.ring.reduce((s, p) => s + p[1], 0) / b.ring.length, g = floor(x, y), up = Math.max(2.5, b.height_m ?? 6)
+  return g !== null && (m.n === undefined ? inside(x, y, 0.01) : holds(b.ring, x, y)) ? [{ x, y, z: g + up, up, yaw_deg: b.rect?.yaw_deg ?? 0 }] : []
+})
 
 /** `siteplaces.ts`, on the Rust map. */
 function placesOf(): PlacesHost {
   let made: Manifest | null = null, roads: PlaceRoad[] | null = null, roofs: PlaceRoof[] | null = null
-  const map = () => (made ??= ask<Manifest>('map'))
-  const road = (b: Baked, urban: boolean): PlaceRoad => {
-    const c = b.coords!, along = [0]
-    for (let i = 1; i < c.length; i++) along.push(along[i - 1] + Math.hypot(c[i][0] - c[i - 1][0], c[i][1] - c[i - 1][1]))
-    const lanes = b.lanes ?? 2, length = along[along.length - 1]
-    return {
-      name: b.name ?? b.ref ?? b.ident ?? '', length, half: lanes * 1.8, lanes, urban,
-      at: (s) => {
-        let lo = 0, hi = c.length - 2
-        while (lo < hi) { const m = (lo + hi + 1) >> 1; if (along[m] <= s) lo = m; else hi = m - 1 }
-        const l = Math.max(1e-6, along[lo + 1] - along[lo]), dx = (c[lo + 1][0] - c[lo][0]) / l, dy = (c[lo + 1][1] - c[lo][1]) / l, t = Math.max(0, Math.min(l, s - along[lo]))
-        const x = c[lo][0] + dx * t, y = c[lo][1] + dy * t
-        return { x, y, z: ground(x, y) ?? c[lo][2] ?? 0, dx, dy }
-      },
-    }
+  // (a map in squares is asked again: null, and it is what it was)
+  const map = (): Manifest => {
+    if (made && !made.n) return made
+    const m = ask<Manifest | null>('map', made?.n ?? null)
+    if (m) { made = m; roads = roofs = null }
+    return made!
   }
   return {
     bounds: () => map().bbox,
-    roads: () => {
-      if (roads) return roads
-      const m = map(), ix = urbanIndex(m.buildings as Parameters<typeof urbanIndex>[0])
-      return (roads = [m.spine, ...(m.branches ?? [])].filter((b): b is Baked => (b?.coords?.length ?? 0) > 1).map((b) => road(b, ix.branch(b.coords as Parameters<typeof ix.branch>[0]))).filter((r) => r.length > 1))
-    },
-    roofs: () => (roofs ??= (map().buildings ?? []).filter((b) => b.roof === 'flat' && (b.area_m2 ?? 0) > 90).flatMap((b) => {
-      const x = b.ring.reduce((s, p) => s + p[0], 0) / b.ring.length, y = b.ring.reduce((s, p) => s + p[1], 0) / b.ring.length, g = ground(x, y), up = Math.max(2.5, b.height_m ?? 6)
-      return g !== null && inside(x, y, 0.01) ? [{ x, y, z: g + up, up, yaw_deg: b.rect?.yaw_deg ?? 0 }] : []
-    })),
+    grows: () => map().n !== undefined,
+    roads: () => { const m = map(); return (roads ??= roadsOf(m)) },
+    roofs: () => { const m = map(); return (roofs ??= roofsOf(m, ground)) },
     ground, edge: (x, y) => __num(Q.edge, x, y), shut: inside,
   }
 }
+
+type Lies = Pick<Manifest, 'branches' | 'buildings'> & { failed: boolean }
+/** what was answered about the streets and houses round a place, which may be too far off for its ground to be known */
+const lying = (m: Lies): Lying & { failed: boolean } => { const all: Manifest = { ...m, n: '', bbox: [0, 0, 0, 0] }; return { roads: roadsOf(all), roofs: roofsOf(all, () => 0), failed: m.failed } }
 
 /* ---- the session ---- */
 
@@ -136,6 +153,8 @@ class Session {
   /** a program's word on fighting on foot; null: whenever there is somebody there */
   private allowed: boolean | null = null
   private state: ModeState | null = null
+  /** what a program asked and the engine has not answered yet, by the engine's number */
+  private readonly asked = new Map<number, (a: Answer<unknown>) => void>()
   private readonly pins = new Map<string, [x: number, y: number, colour: string]>()
 
   constructor(def: GameDef) {
@@ -186,6 +205,23 @@ class Session {
   }
   private ride(id: string, at?: ModePlace): boolean { return !!VEHICLES.get(id) && this.hear(this.mode('set', id, at)) && this.id === id }
 
+  private query(q: Question): Promise<Answer<unknown>> { return new Promise((tell) => { const k = ask<number | null>('query', q); if (k) this.asked.set(k, tell); else tell(unanswered('not-known')) }) }
+  private hearAnswers(): void { if (this.asked.size) for (const [k, a] of ask<[number, Answer<unknown>][]>('answers')) { this.asked.get(k)?.(a); this.asked.delete(k) } }
+
+  /** Has `setup` run, or begun to? */
+  begun = false
+  /** `api.places` answers at once, so a game begins when what it may ask of is here, and no sooner than now. Then every start at a place is the same */
+  async begin(early: boolean): Promise<boolean> {
+    const m = early ? null : ask<{ missing?: number; reach?: number }>('map')
+    if (m?.missing) {
+      ask('board', ['Getting ready...', ''])
+      await this.query({ what: 'around', near: { x: n[N.x], y: n[N.y] }, within: m.reach! })
+      ask('board', ['', ''])
+    }
+    this.begun = true
+    return this.run.start()
+  }
+
   private host(): ProgramHost {
     const modes: ModesApi = {
       current: () => (this.id || null) as ModeId | null, offered: () => ask<ModeId[]>('offered'), set: (id, at) => (id === null ? this.hear(this.mode('fly')) : this.ride(id, at)),
@@ -199,6 +235,7 @@ class Session {
     }
     return {
       actors: this.actors, places: this.places, modes, ground,
+      questions: { ask: async (q: Question) => { const a = await this.query(q); return q.what === 'around' && a.is === 'yes' ? { is: 'yes', found: lying(a.found as Lies) } : a } },
       hide: (what, hidden) => { ask('hide', [what, hidden]) },
       preset: (to, o) => { if (!ask<boolean>('preset', { to, over: o?.over ?? 0, ease: (o as { ease?: string } | undefined)?.ease ?? 'inOut' }) && typeof to === 'string') missing(`a look called ${to}`, 'this world') },
       setTime: (when) => { ask('time', when) }, setWeather: (w) => { ask('weather', w) },
@@ -386,6 +423,7 @@ class Session {
 
   /** time passes for everybody, and then the program has its frame */
   frame(dt: number): void {
+    if (!this.begun) { this.hearAnswers(); return }
     const c = this.crowd, r = this.run, at = { x: n[N.x], y: n[N.y], z: n[N.z] }
     this.ridden?.after(dt)
     if (c?.powers) {
@@ -408,9 +446,9 @@ class Session {
       }
     }
     n[N.hands] = c && (this.fighting || c.powers?.gun(c.me.e)) ? 1 : 0
-    n[N.fight] = c && this.allowed !== false && inFight(c.list.map((p) => ({ gap: p.gap, foe: p.foe === c.me.e || p.grudge === c.me.e, out: p.f.act === 'out' })), c.me.f.since) ? 1 : 0
     this.was = at
     if (this.struck.size) for (const e of ask<TrafficHitInfo[]>('hits', true)) for (const fn of this.struck) fn(e)
+    this.hearAnswers()
     r.tick(dt)
     // things and people as blocks: middle, half sizes, turn, colour, and what it is (`Kind`)
     const marks: number[][] = []
@@ -437,11 +475,12 @@ const live = {
     if (!def || typeof def !== 'object') throw new Error('the program has no default export: it should end with `export default defineGame({ ... })`')
     session = new Session(def)
     ask('title', def.title ?? '')
-    void session.run.start().then((ok) => { if (!ok) ask('failed', session!.run.error) })
+    const s = session
+    void s.begin(!!def.early).then((ok) => { if (!ok && session === s) ask('failed', s.run.error) })
   },
   before(dt: number): void { session?.before(dt) },
   frame(dt: number): void { session?.frame(dt) },
-  stop(): void { session?.run.stop(); session = null },
+  stop(): void { if (session?.begun) session.run.stop(); session = null },
   /** for tests and whoever asks from outside */
   state(): string { const r = session?.run; return JSON.stringify(r ? { outcome: r.outcome, error: r.error, score: r.score, goal: r.goalText, said: r.messages.map((m) => m.text) } : null) },
 }
