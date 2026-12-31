@@ -99,7 +99,7 @@ fn shore(p: vec3f, n: vec3f, px: f32, told: f32, floor_: vec3f) -> vec3f {
     c = mix(c, soil, till);
   }
   // From further off the rows run together, and none of the plants are drawn in the end: then it is the crop that is seen, and no earth
-  let grown = tilled(cover_) * s.known; let crop = sown(cover_);
+  let grown = tilled(cover_) * s.known; let crop = crop_of(cover_);
   if (grown * crop.w > 0.0) { c = mix(c, mix(crop.rgb * (0.86 + 0.28 * noise(w * 0.045)) * (0.7 + 0.3 * clamp(lum / 0.12, 0.5, 1.7)), bare, 0.3), grown * crop.w * smoothstep(18.0, 80.0, far)); }
   var floor_ = vec3f(0.05, 0.04, 0.03); if (s.litter * s.known > 0.004 || bank.mud > 0.0 || v.bed > 0.004) { floor_ = wood_floor(w, dx, dy, wide, patch_, px); }
   c = mix(c, floor_, min(1.0, s.litter) * s.known);

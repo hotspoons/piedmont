@@ -30,7 +30,7 @@ const BROAD: u64 = 253;
 const SEA: u64 = 255;
 fn key(kind: u64, x: i32, y: i32) -> u64 { const M: u32 = 0x0fff_ffff; kind << 56 | u64::from(x as u32 & M) << 28 | u64::from(y as u32 & M) }
 
-pub enum Made { Index(Box<Result<Index, String>>), Shapes(Vec<u8>), Cell(u64, Option<Box<Cell>>), /** its file did not come */ Lost(u64), /** it was out of sight before it was made */ Left(u64), Graph(Option<Arc<Graph>>), Way(Ask, Option<Route>), Races(Option<serde_json::Value>), /** or the file that did not come */ Names(Result<Vec<Named>, String>) }
+pub enum Made { /** what it is made of did not come */ Nothing(String), Index(Box<Result<Index, String>>), Shapes(Vec<u8>), Cell(u64, Option<Box<Cell>>), /** its file did not come */ Lost(u64), /** it was out of sight before it was made */ Left(u64), Graph(Option<Arc<Graph>>), Way(Ask, Option<Route>), Races(Option<serde_json::Value>), /** or the file that did not come */ Names(Result<Vec<Named>, String>) }
 struct Held { cell: Cell, used: u64 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage { New, Asked, Ready }
@@ -40,6 +40,8 @@ pub struct Squares {
     pub why: Option<String>,
     /// none: there is nothing in that one
     held: HashMap<u64, Option<Held>>, /** on their way; true: out of sight since */ asked: HashMap<u64, Arc<AtomicBool>>, shown: Vec<u64>, wet: Vec<u64>, turn: u64,
+    /// what the map is made of did not come: in how many pictures it is asked for again, and how often it was in vain
+    anew: Option<u64>, fails: usize,
     /// of what is looked at itself nothing has come yet
     bare: bool,
     /// what did not come: how often, and from which picture on it is asked for again
@@ -80,7 +82,7 @@ fn choose(levels: &[Level], b: Box4, sees: &dyn Fn(Box4) -> bool, most: usize) -
 }
 
 impl Squares {
-    pub fn new(files: Box<dyn Files<Made>>) -> Self { Squares { files, stage: Stage::New, index: None, why: None, held: HashMap::new(), asked: HashMap::new(), shown: vec![], wet: vec![], turn: 0, sought_for: (0, vec![]), drawn: vec![], bare: false, lost: HashMap::new(), graph: None, reading: false, seek: None, seeking: false, way: None, races: None, raced: None, racing: false, names: vec![], unread: vec![], naming: 0, about: vec![], named: HashMap::new(), streets: false, part: false, roadless: 0 } }
+    pub fn new(files: Box<dyn Files<Made>>) -> Self { Squares { files, stage: Stage::New, index: None, why: None, held: HashMap::new(), asked: HashMap::new(), shown: vec![], wet: vec![], turn: 0, sought_for: (0, vec![]), drawn: vec![], anew: None, fails: 0, bare: false, lost: HashMap::new(), graph: None, reading: false, seek: None, seeking: false, way: None, races: None, raced: None, racing: false, names: vec![], unread: vec![], naming: 0, about: vec![], named: HashMap::new(), streets: false, part: false, roadless: 0 } }
     /// is anything still to come for the last picture
     pub fn waiting(&self) -> bool { self.stage == Stage::Asked && self.why.is_none() || !self.asked.is_empty() || self.seeking }
     /// is anything being made, for a picture or not
@@ -159,13 +161,17 @@ impl Squares {
         self.seek = None;
         self.files.want(Work::new(None, move |_| async move { doing("way"); Made::Way(a, look(g, a).await) }).first())
     }
+    /// asks for what the map is made of
+    fn begin(&mut self) { self.files.want(Work::new(Some("manifest.json".into()), |b| async move { doing("map"); match b { Ok(b) => Made::Index(Box::new(index::read(&b).await)), Err(e) => Made::Nothing(e) } })) }
     /// asks for what every picture of the map needs, and takes in what has come
     fn take(&mut self, g: &Gpu, s: &mut Scene, wait: bool) {
         if self.stage == Stage::New {
             self.files.want(Work::new(None, |_| async { doing("map"); Made::Shapes(shapes::make().await) }));
-            self.files.want(Work::new(Some("manifest.json".into()), |b| async move { doing("map"); Made::Index(Box::new(match b { Ok(b) => index::read(&b).await, Err(e) => Err(e) })) }));
+            self.begin();
             self.stage = Stage::Asked;
         }
+        // (what a map is made of came to nothing: without it there is none, so it is asked for as long as somebody looks)
+        if let Some(left) = self.anew { self.anew = left.checked_sub(1); if left == 0 { self.begin() } }
         for i in 0..TAKEN {
             let Some(m) = self.files.arrived(wait && i == 0 && self.waiting()) else { break };
             match m {
@@ -174,7 +180,8 @@ impl Squares {
                 Made::Graph(g) => self.graph = Some(g),
                 Made::Way(a, r) => { self.seeking = self.seek.is_some(); self.way = Some((a, r)) }
                 Made::Shapes(v) => { s.chart.shapes(g, &v, shapes::SIZE); s.chart.clear(); if self.index.is_some() { self.stage = Stage::Ready } }
-                Made::Index(i) => match *i { Ok(i) => { self.index = Some(Arc::new(i)); if s.chart.ready() { self.stage = Stage::Ready } } Err(e) => self.why = Some(e) },
+                Made::Nothing(e) => { self.anew = Some(AGAIN_AT[self.fails.min(AGAIN_AT.len() - 1)]); self.fails += 1; self.why = Some(e) }
+                Made::Index(i) => match *i { Ok(i) => { self.why = None; self.index = Some(Arc::new(i)); if s.chart.ready() { self.stage = Stage::Ready } } Err(e) => self.why = Some(e) },
                 Made::Left(k) => { self.asked.remove(&k); }
                 Made::Lost(ROADS) => { self.roadless += 1; if self.roadless < TRIES { self.reading = false } else { self.graph = Some(None) } }
                 Made::Lost(k) => { self.asked.remove(&k); self.miss(k) }

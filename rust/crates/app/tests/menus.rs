@@ -49,8 +49,8 @@ fn every_page() {
         let key = |g: &mut Game, m: &mut Menu, code: &str, n: usize| for _ in 0..n { m.key(&mut g.world, code, false); };
         key(&mut g, &mut m, "Escape", 1);
         look(&mut g, &mut m, "00-paused");
-        // how far down the list from the one before, and how far down on the page; between vehicles and sky are the stunts, which have no page
-        for (page, next, down) in [("01-maps", 1, 1), ("02-games", 1, 1), ("03-vehicles", 1, 2), ("04-sky", 2, 2), ("05-picture", 1, 4), ("06-sound", 1, 2), ("07-keys", 1, 8), ("08-screen", 1, 1)] {
+        // how far down the list from the one before, and how far down on the page; between vehicles and sky are the stunts and the repair of the world, which have no page
+        for (page, next, down) in [("01-maps", 1, 1), ("02-games", 1, 1), ("03-vehicles", 1, 2), ("04-sky", 3, 2), ("05-picture", 1, 4), ("06-sound", 1, 2), ("07-keys", 1, 8), ("08-screen", 1, 1)] {
             key(&mut g, &mut m, "ArrowDown", next);
             if page == "05-picture" { look(&mut g, &mut m, "05-picture-seen-from-the-list") }
             key(&mut g, &mut m, "Enter", 1);

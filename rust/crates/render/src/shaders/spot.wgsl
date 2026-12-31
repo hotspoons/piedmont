@@ -8,7 +8,7 @@ fn towned(m: vec4f) -> f32 { return (1.0 - smoothstep(0.08, 0.17, m.b)) * smooth
 /// how much of a place is a field between its rows
 fn tilled(m: vec4f) -> f32 { return (1.0 - smoothstep(0.195, 0.24, m.b)) * smoothstep(0.1, 0.17, m.b) * smoothstep(0.05, 0.2, m.a); }
 /// what is sown there, as `crops` of the frame has it
-fn sown(m: vec4f) -> vec4f { let c = mix(frame.crops[0], frame.crops[1], smoothstep(0.179, 0.19, m.b)); return vec4f(c.rgb, c.w * smoothstep(0.167, 0.174, m.b)); }
+fn crop_of(m: vec4f) -> vec4f { let c = mix(frame.crops[0], frame.crops[1], smoothstep(0.179, 0.19, m.b)); return vec4f(c.rgb, c.w * smoothstep(0.167, 0.174, m.b)); }
 /// how the slabs lie there, in radians from east: the last bits of red and green have it, as so many parts of a right angle
 fn turned_of(m: vec4f) -> f32 { let r = u32(m.r * 255.0 + 0.5); let g = u32(m.g * 255.0 + 0.5); return f32((r & 15u) * 8u + (g & 7u)) / 128.0 * 1.5707963; }
 /// Reads that second number, where the tile is fine enough to have one, and puts in its place how much may be grass; and how tall it is, from 0.
