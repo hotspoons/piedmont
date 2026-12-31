@@ -25,6 +25,8 @@ if [ -z "$PACKING" ]; then
   [ -z "$WAIT" ] || { wait $!; exit $?; }
   exit 0
 fi
+# (build-script.mjs goes by $OUT too, and would put the games there: the package takes them from dist)
+export -n OUT
 say() { echo "$(date -u +%H:%M:%S) $S $*"; }
 fail() { say "NOT PACKED: $*"; exit 1; }
 # neither a certificate nor anything else that is for signing is wanted here: it is not looked at, and goes nowhere
