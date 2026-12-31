@@ -19,7 +19,7 @@ pub mod order {
     pub const EAR: u32 = 1;
     /// of what (0 all, 1 to 4 a family, 5 the engine), how loud, and s to get there
     pub const LOUD: u32 = 2;
-    /// Hz that still come through to the inside
+    /// Hz that still come through to the inside, and how much of them
     pub const MUFFLE: u32 = 3;
     /// voice, clip, goes round, where in it to begin 0 to 1, loudness, speed, family, from outside, metres it is at full loudness within, has a place, place
     pub const START: u32 = 4;
@@ -29,13 +29,13 @@ pub mod order {
     pub const STOP: u32 = 6;
     /// is there one, its place
     pub const ENGINE: u32 = 7;
-    /// a jet: is there one, Hz of its body and of its burner, how loud each is, s for the burner to get there
+    /// a jet: is there one, Hz of its body and of its burner, how loud each is, s for the burner to get there, is one in it, where its nozzles are from the ears, the way it faces
     pub const ROAR: u32 = 8;
     /// a clip nobody wants any more
     pub const DROP: u32 = 9;
     /// a tone of a menu's: Hz, s until it begins, s it lasts, how loud. It is under nobody's volume
     pub const BLIP: u32 = 10;
-    pub const fn takes(o: u32) -> usize { match o { EAR => 9, LOUD => 3, MUFFLE => 1, START => 13, SET => 9, STOP => 2, ENGINE => 4, ROAR => 6, DROP => 1, BLIP => 4, _ => 0 } }
+    pub const fn takes(o: u32) -> usize { match o { EAR => 9, LOUD => 3, MUFFLE => 2, START => 13, SET => 9, STOP => 2, ENGINE => 4, ROAR => 14, DROP => 1, BLIP => 4, _ => 0 } }
 }
 
 /// a number on its way to another
@@ -123,8 +123,28 @@ const CABIN: f32 = 900.0;
 const GLIDE: f32 = 0.05;
 struct Engine { place: Option<Place>, body: Low, inner: Eased, outer: Eased, sides: Option<[f32; 4]> }
 
-/// A jet (`game/audio/roar.ts`): noise through a filter that opens with the engine, and under it a rumble for the burner.
-struct Roar { body: Low, deep: Low, loud: [Eased; 2], dice: u32, on: bool }
+/// A jet (`game/audio/roar.ts`): noise through a filter that opens with the engine, and under it a rumble for the burner. What it
+/// makes is kept (`past`), and is heard as long after as the way to the ears takes: so one that passes is heard behind where it is
+/// seen, and falls in pitch as it goes by. (From one that is flown along with there is no such fall: the way stays as long as it is.)
+struct Roar { body: Low, deep: Low, loud: [Eased; 2], dice: u32, on: bool, /** where it is from the ears and the way it faces, twice eased: a picture comes sixty times a second, and its steps would be a buzz */ rel: [Place; 2], nose: Place, inside: Eased, /** how fast it grows quieter with the way */ falls: f32, past: [Vec<f32>; 2], marks: Vec<Mark>, /** blocks made */ made: usize, heard: Heard, thin: [f32; 2], air: Low, wall: Low }
+/// a block that was made: where the nozzles were from the ears, and how far one was behind them, 0 to 1
+#[derive(Clone, Copy, Default)]
+struct Mark { rel: [f32; 3], behind: f32 }
+/// what was heard a block ago: samples since it was made, and how loud the two noises were on each side; none: nothing had come yet
+type Heard = Option<(f64, [f32; 4])>;
+/// blocks of it that are kept: 20 s, the way from 7 km off. (One that comes at 230 m/s and is heard at 600 m was 1800 m off then;
+/// with 4 s it came out of nothing at 440 m.)
+const KEPT: usize = 7500;
+/// m/s
+const SOUND: f32 = 343.0;
+/// m from the nozzles that a jet is at its full loudness within: the camera that follows it is there
+const ROAR_NEAR: f32 = 26.0;
+/// what is left of the hiss and of the rumble right ahead of it, and Hz that the hiss begins at there and behind it
+const AHEAD: [f32; 2] = [0.55, 0.2];
+const THIN: [f32; 2] = [300.0, 20.0];
+/// Hz that come through the canopy, and how much of the hiss and the rumble does
+const CANOPY: f32 = 420.0;
+const THROUGH: [f32; 2] = [0.42, 0.3];
 
 /// what a menu says (`ui/uisound.ts`): a triangle that is there within 4 ms and dies away; `t`: s since it began, and less than nothing before that
 struct Blip { hz: f32, t: f32, s: f32, loud: f32 }
@@ -142,7 +162,7 @@ impl Blip {
 
 pub struct Mixer {
     blips: Vec<Blip>,
-    rate: f32, clips: HashMap<u32, Clip>, voices: Vec<(u32, Voice)>, ear: Ear, loud: [Eased; FAMILIES + 2], outside: [Low; FAMILIES], engine: Engine, roar: Roar,
+    rate: f32, clips: HashMap<u32, Clip>, voices: Vec<(u32, Voice)>, ear: Ear, loud: [Eased; FAMILIES + 2], outside: [Low; FAMILIES], /** how much of what is outside is heard */ through: Eased, engine: Engine, roar: Roar,
     /// the loudest sample there has been, before it was held under 1, for whoever measures
     pub peak: f32,
 }
@@ -150,9 +170,9 @@ impl Mixer {
     pub fn new(rate: f32) -> Self {
         Mixer {
             blips: vec![], rate, clips: HashMap::new(), voices: vec![], ear: Ear { at: Place::at([0.0; 3]), ahead: Place::at([0.0, 0.0, -1.0]), up: Place::at([0.0, 1.0, 0.0]), now: [[0.0; 3], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]] },
-            loud: [Eased::at(1.0); FAMILIES + 2], outside: [0; FAMILIES].map(|_| Low::new(OPEN, 0.3)),
+            loud: [Eased::at(1.0); FAMILIES + 2], outside: [0; FAMILIES].map(|_| Low::new(OPEN, 0.3)), through: Eased::at(1.0),
             engine: Engine { place: None, body: Low::new(OPEN, 1.0), inner: Eased::at(0.0), outer: Eased::at(0.0), sides: None },
-            roar: Roar { body: Low::new(400.0, 0.8), deep: Low::new(75.0, 2.5), loud: [Eased::at(0.0); 2], dice: 0x9e37_79b9, on: false }, peak: 0.0,
+            roar: Roar { body: Low::new(400.0, 0.8), deep: Low::new(75.0, 2.5), loud: [Eased::at(0.0); 2], dice: 0x9e37_79b9, on: false, rel: [Place::at([0.0; 3]); 2], nose: Place::at([0.0; 3]), inside: Eased::at(0.0), falls: 1.0, past: [vec![], vec![]], marks: vec![], made: 0, heard: None, thin: [0.0; 2], air: Low::new(OPEN, 0.0), wall: Low::new(CANOPY, 0.0) }, peak: 0.0,
         }
     }
     pub fn rate(&self) -> f32 { self.rate }
@@ -182,7 +202,7 @@ impl Mixer {
                 for (p, i) in [(&mut self.ear.at, 0), (&mut self.ear.ahead, 3), (&mut self.ear.up, 6)] { if far { *p = Place::at(three(i)) } else { p.go(three(i), 0.02) } }
             }
             order::LOUD => if let Some(e) = self.loud.get_mut(a[0] as usize) { e.go(a[1], a[2]) },
-            order::MUFFLE => for l in &mut self.outside { l.hz.go(a[0], 0.12) },
+            order::MUFFLE => { for l in &mut self.outside { l.hz.go(a[0], 0.12) } self.through.go(a[1], 0.12) }
             order::START => {
                 let id = a[0] as u32;
                 let Some(c) = self.clips.get(&(a[1] as u32)) else { return };
@@ -200,7 +220,17 @@ impl Mixer {
             order::ROAR => {
                 let r = &mut self.roar;
                 if a[0] < 0.5 { for l in &mut r.loud { l.go(0.0, 0.1) } return }
+                let (rel, nose, inside) = (three(7), three(10), f32::from(u8::from(a[6] > 0.5)));
+                if !r.on {
+                    // (nothing of the one before it is still on its way)
+                    r.past = [(); 2].map(|_| vec![0.0; KEPT * BLOCK]);
+                    r.marks.clear(); r.marks.resize(KEPT, Mark::default());
+                    (r.made, r.heard, r.rel, r.nose, r.inside) = (0, None, [Place::at(rel); 2], Place::at(nose), Eased::at(inside));
+                }
                 r.on = true;
+                // (a cut to another camera, and not a way that was gone)
+                if dot(rel, rel).sqrt() < 60.0 && r.inside.to != inside { r.rel = [Place::at(rel); 2] }
+                r.rel[0].go(rel, 0.04); r.nose.go(nose, 0.04); r.inside.go(inside, 0.05); r.falls = a[13].clamp(0.05, 2.0);
                 r.body.hz.go(a[1], 0.2); r.deep.hz.go(a[2], 0.2);
                 r.loud[0].go(a[3], 0.15); r.loud[1].go(a[4], a[5]);
             }
@@ -218,6 +248,7 @@ impl Mixer {
         voices.retain_mut(|(_, v)| clips.get(&v.clip).is_some_and(|c| v.add(c, ear, *rate, if v.outside { &mut outer[v.family] } else { &mut inner[v.family] })));
         let mut sum = NONE;
         let all = self.loud.each_mut().map(|e| e.on(dt));
+        let through = self.through.on(dt);
         for f in 0..FAMILIES {
             let low = &mut self.outside[f];
             low.on(self.rate);
@@ -226,7 +257,8 @@ impl Mixer {
         }
         if self.roar.on { self.roar(&mut inner[2], dt) }
         for (f, (a, b)) in all[1..=FAMILIES].iter().enumerate() { for c in 0..2 { for i in 0..BLOCK {
-            sum[c][i] += (outer[f][c][i] + inner[f][c][i]) * (a + (b - a) * i as f32 / BLOCK as f32);
+            let s = i as f32 / BLOCK as f32;
+            sum[c][i] += (outer[f][c][i] * (through.0 + (through.1 - through.0) * s) + inner[f][c][i]) * (a + (b - a) * s);
         } } }
         let (a, b) = all[0];
         for x in &mut sum { for (i, v) in x.iter_mut().enumerate() { *v *= a + (b - a) * i as f32 / BLOCK as f32 } }
@@ -270,7 +302,83 @@ impl Mixer {
         r.body.on(self.rate); r.deep.on(self.rate);
         r.body.run(&mut a, 0); r.deep.run(&mut b, 0);
         let [p, q] = r.loud.each_mut().map(|l| l.on(dt));
-        for i in 0..BLOCK { let s = i as f32 / BLOCK as f32; let v = a[i] * (p.0 + (p.1 - p.0) * s) + b[i] * (q.0 + (q.1 - q.0) * s); out[0][i] += v; out[1][i] += v }
+        for i in 0..BLOCK { let s = i as f32 / BLOCK as f32; a[i] *= p.0 + (p.1 - p.0) * s; b[i] *= q.0 + (q.1 - q.0) * s }
+        // it is made, where it is now
+        let half = r.rel[0].on(dt);
+        r.rel[1].go(half, 0.04);
+        let (rel, nose) = (r.rel[1].on(dt), r.nose.on(dt));
+        let k = r.made % KEPT;
+        r.past[0][k * BLOCK..(k + 1) * BLOCK].copy_from_slice(&a);
+        r.past[1][k * BLOCK..(k + 1) * BLOCK].copy_from_slice(&b);
+        // (from the nozzles to the ears against its nose: 1 ahead of it)
+        let ahead = unit(rel).zip(unit(nose)).map_or(-1.0, |(r, n)| -dot(r, n));
+        r.marks[k] = Mark { rel, behind: 0.5 - 0.5 * ahead };
+        r.made += 1;
+        let cabin = r.inside.on(dt);
+        // What comes in now is the last that had the time to. Of one that is faster than its sound nothing has, until it is past.
+        let (all, long) = (r.made.min(KEPT - 2), BLOCK as f32);
+        let mut now: Heard = None;
+        let mut after: Option<f64> = None;
+        let mut mark = Mark::default();
+        for i in 0..all {
+            let m = r.marks[(r.made - 1 - i) % KEPT];
+            // how much too early it would be here, in samples
+            let late = f64::from(dot(m.rel, m.rel)).sqrt() / f64::from(SOUND) * f64::from(self.rate) - (i * BLOCK) as f64;
+            if late <= 0.0 {
+                // (between this block and the one after it)
+                let t = after.map_or(0.0, |l| l / (l - late));
+                let lag = after.map_or(0.0, |_| (i as f64 - 1.0 + t) * BLOCK as f64);
+                mark = m;
+                now = Some((lag, [0.0; 4]));
+                break
+            }
+            after = Some(late);
+        }
+        if let Some((lag, sides)) = &mut now {
+            // (as loud as from where it is seen: from where it was when this was made, one that comes would be half as loud again
+            // as far off, and one that goes twice as loud, and nothing would be heard of it until it is there)
+            let d = dot(rel, rel).sqrt();
+            let end = ((((KEPT - 2) * BLOCK) as f64 - *lag) as f32 / (0.5 * self.rate)).clamp(0.0, 1.0);
+            let far = away(d, ROAR_NEAR, r.falls) * end * (1.0 - cabin.1);
+            let from = [0, 1, 2].map(|i| self.ear.now[0][i] + mark.rel[i]);
+            let [l, _, g, _] = pan(self.ear.side(from), false).map(|v| v * std::f32::consts::SQRT_2);
+            let much = [0, 1].map(|i| (AHEAD[i] + (1.0 - AHEAD[i]) * mark.behind) * far);
+            *sides = [l * much[0], g * much[0], l * much[1], g * much[1]];
+            r.air.hz.go(8000.0 / (1.0 + d / 60.0), 0.05);
+        }
+        r.air.on(self.rate);
+        let cut = 1.0 - (-2.0 * PI * THIN[0] * (THIN[1] / THIN[0]).powf(mark.behind) / self.rate).exp();
+        let (was, silent) = (r.heard, |h: Heard| h.map(|h| (h.0, [0.0; 4])));
+        // The same way as a block ago, a little longer or shorter; or another one altogether, and the two fade into each other.
+        let near = was.zip(now).is_some_and(|(w, n)| (n.0 - w.0).abs() < BLOCK as f64 * 0.9);
+        let ways = if near { [was.zip(now), None] } else { [was.zip(silent(was)), silent(now).zip(now)] };
+        let mut heard = NONE;
+        let size = (KEPT * BLOCK) as f64;
+        for (x, y) in ways.into_iter().flatten() {
+            for i in 0..BLOCK {
+                let s = i as f32 / long;
+                // (a way that ends or begins here is as long as it is)
+                let at = ((r.made - 1) % KEPT * BLOCK + i) as f64 - (x.0 + (y.0 - x.0) * f64::from(s + 1.0 / long)).max(0.0);
+                let at = if at < 0.0 { at + size } else { at };
+                let (j, t) = (at as usize, at.fract() as f32);
+                let read = |v: &[f32]| { let (p, q) = (v[j % v.len()], v[(j + 1) % v.len()]); p + (q - p) * t };
+                let (hiss, rumble) = (read(&r.past[0]), read(&r.past[1]));
+                let g = |k: usize| x.1[k] + (y.1[k] - x.1[k]) * s;
+                heard[0][i] += hiss * g(0); heard[1][i] += hiss * g(1);
+                // (the rumble goes round the filter that thins the hiss)
+                out[0][i] += rumble * g(2); out[1][i] += rumble * g(3);
+            }
+        }
+        r.heard = now;
+        for (h, thin) in heard.iter_mut().zip(&mut r.thin) { for v in h { *thin += (*v - *thin) * cut; *v -= *thin } }
+        for c in 0..2 { r.air.run(&mut heard[c], c); for i in 0..BLOCK { out[c][i] += heard[c][i] } }
+        // and what comes through the canopy, from all about and at once
+        if cabin.0 > 0.0 || cabin.1 > 0.0 {
+            r.wall.on(self.rate);
+            for i in 0..BLOCK { a[i] = a[i] * THROUGH[0] + b[i] * THROUGH[1] }
+            r.wall.run(&mut a, 0);
+            for i in 0..BLOCK { let v = a[i] * (cabin.0 + (cabin.1 - cabin.0) * i as f32 / long); out[0][i] += v; out[1][i] += v }
+        }
         r.on = p.1 + q.1 > 1e-4 || r.loud[0].to > 0.0;
     }
 }
@@ -349,7 +457,7 @@ mod tests {
         assert_eq!(m.voices(), 0);
         m.take(&start(1.0, 1.0, 10.0, [0.0, 0.0, -1.0]));
         let open = loud(&mut m, 40)[0];
-        m.take(&[order::MUFFLE as f32, 1400.0]);
+        m.take(&[order::MUFFLE as f32, 1400.0, 1.0]);
         loud(&mut m, 400);
         let shut = loud(&mut m, 40)[0];
         assert!(shut < open * 0.1, "{open} {shut}");
@@ -372,6 +480,51 @@ mod tests {
         for _ in 0..75 { m.block(None, &mut o); v.extend_from_slice(&o[0]) }
         let n = v.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
         assert!((174..=177).contains(&n), "{n}");
+    }
+    /// a jet `x` m to the east and `z` south of the ears, that faces north
+    fn roar(x: f32, z: f32, inside: bool, lit: bool) -> Vec<f32> { vec![order::ROAR as f32, 1.0, 900.0, 75.0, 1.5, if lit { 3.75 } else { 0.6 }, 0.08, f32::from(u8::from(inside)), x, 0.0, z, 0.0, 0.0, -1.0, 0.6] }
+    fn db(v: [f32; 2]) -> f32 { 10.0 * ((v[0] * v[0] + v[1] * v[1]) / 2.0).max(1e-12).log10() }
+    #[test]
+    fn a_jet_is_loudest_from_behind_and_dull_from_within() {
+        let of = |x: f32, z: f32, inside: bool| { let mut m = Mixer::new(48_000.0); m.take(&roar(x, z, inside, false)); loud(&mut m, 500); db(loud(&mut m, 500)) };
+        let (behind, beside, ahead, far, within) = (of(0.0, -26.0, false), of(26.0, 0.0, false), of(0.0, 26.0, false), of(0.0, -208.0, false), of(0.0, 11.0, true));
+        println!("behind {behind:.1}, beside {beside:.1}, ahead {ahead:.1}, eight times as far {far:.1}, within {within:.1} dB");
+        assert!(behind > beside + 1.5 && beside > ahead + 2.0 && behind > within + 5.0);
+        assert!((10.0..20.0).contains(&(behind - far)));
+    }
+    #[test]
+    fn a_jet_that_passes_is_heard_late_and_falls_in_pitch() {
+        for v in [170.0f32, 400.0] {
+            let mut m = Mixer::new(48_000.0);
+            // 80 m to the east, from 5 s south of the ears to 5 s north; sixty pictures a second
+            let (mut o, mut all, mut owed) = (NONE, vec![], 0.0);
+            for i in 0..600 {
+                m.take(&roar(80.0, v * 5.0 - v * i as f32 / 60.0, false, false));
+                owed += 800.0;
+                while owed >= BLOCK as f32 { owed -= BLOCK as f32; m.block(None, &mut o); all.extend((0..BLOCK).map(|k| (o[0][k] + o[1][k]) * 0.5)) }
+            }
+            // each tenth of a second: how loud it is, and how often it goes through nothing, which goes with its pitch
+            let of: Vec<(f32, usize)> = all.chunks_exact(4800).map(|c| ((c.iter().map(|v| v * v).sum::<f32>() / 4800.0).sqrt(), c.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count())).collect();
+            let most = (0..of.len()).max_by(|a, b| of[*a].0.total_cmp(&of[*b].0)).unwrap();
+            let pitch = |r: std::ops::Range<usize>| of[r.clone()].iter().map(|v| v.1).sum::<usize>() as f32 / r.len() as f32 * 10.0;
+            let (before, after) = (pitch(most - 6..most - 2), pitch(most + 5..most + 15));
+            println!("{v} m/s: loudest {:.1} s after it is nearest, {before:.0} and then {after:.0} times a second; before it {:.4}, at most {:.4}, 2 s later {:.4}", most as f32 / 10.0 + 0.05 - 5.0, of[most - 6].0, of[most].0, of[most + 20].0);
+            assert!((51..60).contains(&most), "{most}");
+            // (it is twice eased, a tenth of a second)
+            if v < SOUND { assert!(after < before * 0.75, "{before} {after}") } else { assert!(of[44].0 < of[most].0 * 0.02, "{} {}", of[44].0, of[most].0) }
+        }
+    }
+    #[test]
+    fn a_jet_one_flies_along_with_does_not_waver() {
+        let mut m = Mixer::new(48_000.0);
+        m.take(&roar(0.0, -26.0, false, true));
+        loud(&mut m, 700);
+        let each: Vec<f32> = (0..12).map(|_| db(loud(&mut m, 180))).collect();
+        assert!(each.iter().all(|v| (v - each[0]).abs() < 1.5), "{each:?}");
+        // out: it dies away
+        m.take(&[order::ROAR as f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        loud(&mut m, 700);
+        assert!(!m.roar.on && loud(&mut m, 10)[0] < 1e-4);
     }
     #[test]
     fn an_order_cut_short_is_no_order() { let mut m = Mixer::new(48_000.0); m.take(&[4.0, 1.0]); m.take(&[99.0, 1.0]); assert_eq!(m.voices(), 0); assert!(held(9.0) <= 1.0) }

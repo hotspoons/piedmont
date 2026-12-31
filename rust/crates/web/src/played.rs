@@ -12,9 +12,11 @@ fn take(l: &Link, now: &Float64Array) { let mut n = l.numbers(); now.copy_to(&mu
 /// `__num` of script/native.ts. It is asked while the game is being called, so it is not the page's own.
 #[wasm_bindgen]
 pub fn num(now: &Float64Array, q: f64, a: f64, b: f64, c: f64, d: f64, e: f64) -> f64 {
-    let Some(l) = link() else { return f64::NAN };
-    take(&l, now);
-    let r = l.num(&[q, a, b, c, d, e]);
+    link().map_or(f64::NAN, |l| through(&l, now, &[q, a, b, c, d, e]))
+}
+pub fn through(l: &Link, now: &Float64Array, a: &[f64; 6]) -> f64 {
+    take(l, now);
+    let r = l.num(a);
     now.copy_from(&l.numbers());
     r
 }

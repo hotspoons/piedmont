@@ -213,7 +213,8 @@
           "type": "object", "says": "A jet's noise.",
           "fields": {
             "body": { "type": "number", "unit": "Hz", "min": 20, "max": 8000, "says": "The pitch of the roar." },
-            "burner": { "type": "number", "unit": "Hz", "min": 5, "max": 2000, "says": "The pitch of the crackle on the burner." }
+            "burner": { "type": "number", "unit": "Hz", "min": 5, "max": 2000, "says": "The pitch of the crackle on the burner." },
+            "falls": { "type": "number", "min": 0.05, "max": 2, "says": "How fast it grows quieter with the way: 1 as by the way alone, less and it is heard from further off. Beside the nozzles it changes nothing." }
           }
         },
         "slots": { "type": "clips", "says": "Its own crashes, squeals and guns in place of the usual ones, by the name of the sound." },

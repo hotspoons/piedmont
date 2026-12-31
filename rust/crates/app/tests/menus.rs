@@ -12,7 +12,7 @@ use std::path::Path;
 #[ignore = "needs a map in PIEDMONT_MAP and a card, or VK_DRIVER_FILES with one of software"]
 fn every_page() {
     let env = |k: &str, or: &str| std::env::var(k).unwrap_or(or.into());
-    let (map, to) = (env("PIEDMONT_MAP", "/workspace/piedmont-data/sites/dc-core"), env("PIEDMONT_SHOTS", &std::env::temp_dir().display().to_string()));
+    let (map, to) = (env("PIEDMONT_MAP", "/workspace/piedmont/data/sites/dc-core"), env("PIEDMONT_SHOTS", &std::env::temp_dir().display().to_string()));
     let (site, files) = piedmont_os::map(&Place::find(&map, None).unwrap()).unwrap();
     let (gpu, _) = gpu::open(gpu::instance(gpu::backends(None).unwrap()), None, false).unwrap();
     let mut s = Scene::new(&gpu, COLOR, &piedmont_view::stuff());

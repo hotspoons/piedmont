@@ -102,7 +102,8 @@ impl Room {
         self.mine.clear();
         for p in steps(w) {
             for q in steps(h) {
-                let (i, j) = (((x + p * c - q * s) / side).floor() as i32 + BESIDE, ((y + p * s + q * c) / side).floor() as i32 + BESIDE);
+                // (what is almost beside the eye of a leaning map is as far out as a number goes)
+                let [i, j] = [x + p * c - q * s, y + p * s + q * c].map(|v| ((v / side).floor() as i32).saturating_add(BESIDE));
                 // (far outside of the picture there is room for all)
                 if i < 0 || j < 0 || i >= self.wide || j >= self.high { continue }
                 let k = (j * self.wide + i) as usize;
@@ -130,20 +131,21 @@ pub fn write(p: &mut Pen, l: &Lens, me: Option<Me>, marks: &[Mark], cells: &[(&[
     let clear = |spots: &[[f64; 2]], p: [f64; 2]| spots.iter().all(|s| (s[0] - p[0]).hypot(s[1] - p[1]) >= side);
     let mut shown: Vec<(Mark, bool)> = marks.iter().filter(|m| !many(m)).map(|m| (m.clone(), true)).collect();
     for kind in [Kind::Yours, Kind::Stunt] {
-        let (mut none, mut first) = (true, None);
+        let (from, mut crowded) = (spots.len(), vec![]);
         for m in marks.iter().filter(|m| m.kind == kind) {
             let at = l.project(m.at[0], m.at[1]);
             if at.deep <= 0.0 || at.x < -side || at.y < -side || at.x > l.w + side || at.y > l.h + side { continue }
-            if clear(&spots, [at.x, at.y]) { spots.push([at.x, at.y]); room.claim(at.x, at.y, side, side, 0.0); shown.push((m.clone(), true)); none = false } else if first.is_none() { first = Some((m, [at.x, at.y])) }
+            if clear(&spots, [at.x, at.y]) { spots.push([at.x, at.y]); room.claim(at.x, at.y, side, side, 0.0); shown.push((m.clone(), true)) } else if kind == Kind::Stunt { crowded.push((m, [at.x, at.y])) }
         }
-        // (from very far off all of them are in one place with what one left: that there are stunts is still to be seen, beside it)
-        if let Some((m, p)) = first.filter(|_| none && kind == Kind::Stunt) {
+        // (Where a race begins, or something was left, a stunt in the same place is seen beside that. One is enough: where another stunt is near by, that one tells of it from this far off.)
+        for (m, p) in crowded {
+            if spots[from..].iter().any(|s| (s[0] - p[0]).hypot(s[1] - p[1]) < side * 3.3) { continue }
             let beside = (1..4).flat_map(|r| (0..8).map(move |i| { let (s, c) = (f64::from(i) * std::f64::consts::FRAC_PI_4).sin_cos(); [p[0] + c * side * 1.05 * f64::from(r), p[1] + s * side * 1.05 * f64::from(r)] })).find(|q| clear(&spots, *q));
             if let Some(q) = beside { spots.push(q); room.claim(q[0], q[1], side, side, 0.0); shown.push((Mark { at: l.ground(q[0], q[1]), ..m.clone() }, true)) }
         }
     }
-    // (and the name of one, or of what was left standing, only where it lies over nothing)
-    for (m, told) in shown.iter_mut().filter(|m| many(&m.0) && named(l, u, &m.0, whole)) { let (at, wide) = (l.project(m.at[0], m.at[1]), Pen::wide(&m.label, 12.5 * u)); *told = !spots.iter().any(|s| (s[1] - at.y).abs() < 18.0 * u && s[0] > at.x + u && s[0] < at.x + 31.0 * u + wide) && room.claim(at.x + 33.0 * u + wide / 2.0 - 7.0 * u, at.y, (wide - 14.0 * u).max(u), 14.0 * u, 0.0) }
+    // (and the name of one, of what was left standing or of a race, only where it lies over nothing)
+    for (m, told) in shown.iter_mut().filter(|m| (many(&m.0) || m.0.kind == Kind::Thing) && named(l, u, &m.0, whole)) { let (at, wide) = (l.project(m.at[0], m.at[1]), Pen::wide(&m.label, 12.5 * u)); *told = !spots.iter().any(|s| (s[1] - at.y).abs() < 18.0 * u && s[0] > at.x + u && s[0] < at.x + 31.0 * u + wide) && room.claim(at.x + 33.0 * u + wide / 2.0 - 7.0 * u, at.y, (wide - 14.0 * u).max(u), 14.0 * u, 0.0) }
     if let Some(s) = line { dashes(p, l, s) }
     if whole { names(p, l, cells, &mut room) }
     places(p, l, cells, &mut room, whole);
@@ -333,6 +335,32 @@ mod tests {
                 let told: Vec<Mark> = all.iter().map(|m| if m.kind == Kind::Yours { Mark { label: "Everyday car".into(), ..m.clone() } } else { m.clone() }).collect();
                 assert_eq!(n(&told), n(&all), "{whole} {scale}");
             }
+        }
+    }
+    #[test]
+    fn a_mark_may_be_as_far_out_as_it_likes() {
+        let l = Lens { x: 0.0, y: 0.0, yaw: 0.4, pitch: 1.0, scale: 1.6, ax: 0.5, ay: 0.5, w: 800.0, h: 600.0 };
+        // (across the ground through the place under the eye, where nothing is any distance in front of it)
+        let row: Vec<Mark> = (0..200_000).map(|i| Mark { at: [-(f64::from(i) * 0.005), 0.0], kind: Kind::Thing, icon: "", label: "A race".into(), held: false }).collect();
+        let far = row.iter().map(|m| l.project(m.at[0], m.at[1])).filter(|q| q.deep > 0.0).map(|q| q.x.abs().max(q.y.abs())).fold(0.0, f64::max);
+        assert!(far > 1e4, "{far}");
+        let mut room = Room::new(&l, 1.0);
+        for v in [far, 1e12, -1e12, f64::MAX, f64::NAN] { assert!(room.claim(v, v, 20.0, 20.0, 0.3)) }
+        write(&mut Pen { out: vec![], u: 1.0 }, &l, None, &row[..2000], &[], None, true);
+    }
+    #[test]
+    fn a_stunt_where_a_race_begins_is_seen_beside_it() {
+        let m = |kind, icon, x: f64, label: &str| Mark { at: [x, 0.0], kind, icon, label: label.into(), held: false };
+        for whole in [true, false] {
+            let l = Lens { x: 0.0, y: 0.0, yaw: std::f64::consts::FRAC_PI_2, pitch: 0.0, scale: 1.6, ax: 0.5, ay: 0.5, w: 800.0, h: 600.0 };
+            let n = |v: &[Mark]| { let mut p = Pen { out: vec![], u: 1.0 }; write(&mut p, &l, None, v, &[], None, whole); p.out.len() };
+            let (race, stunt) = (m(Kind::Thing, "", 0.0, ""), |x| m(Kind::Stunt, "loop", x, ""));
+            let (none, begins, one) = (n(&[]), n(&[race.clone()]), n(&[stunt(0.0)]));
+            // another that is far from it does not take its place, and one that is near does
+            assert_eq!(n(&[race.clone(), stunt(1.0), stunt(160.0)]) - none, begins - none + 2 * (one - none), "{whole}");
+            assert_eq!(n(&[race.clone(), stunt(1.0), stunt(30.0)]) - none, begins - none + (one - none), "{whole}");
+            // the race's name is not written over a stunt
+            assert_eq!(n(&[m(Kind::Thing, "", 0.0, "A race with a long name"), stunt(40.0)]), n(&[race, stunt(40.0)]), "{whole}");
         }
     }
     #[test]

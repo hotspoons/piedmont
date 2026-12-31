@@ -27,7 +27,7 @@ impl Row { /** so many metres to the right */ pub fn across(&self, o: f64) -> P 
 pub enum On { Road, Path, Rail }
 /// `s`: from where to where along its road; `walk`: a walk's width on its left and right; `under`: where along it there is a hill over it, for one that is a tunnel
 #[derive(Clone, Debug)]
-pub struct Deck { pub road: String, pub on: On, pub s: P, pub rows: Vec<Row>, pub half: f64, pub off: f64, pub walk: P, pub work: Work, pub under: Option<P> }
+pub struct Deck { pub road: String, pub on: On, pub s: P, pub rows: Vec<Row>, pub half: f64, pub off: f64, pub walk: P, pub work: Work, pub under: Option<P>, /** how high over a tunnel's road the lowest street passes at either end of it */ pub over: P }
 impl Deck {
     pub fn has(&self, s: f64) -> bool { s > self.s[0] && s < self.s[1] }
     /// has it left the ground there? (Before a tunnel its road is its own already, and yet no grass grows on it.)
@@ -55,7 +55,7 @@ impl Bridges {
                 let line: Vec<(P, f64)> = b["line"].as_array().into_iter().flatten().map(|c| ([n(&c[0]), -n(&c[1])], n(&c[2]))).collect();
                 if line.len() < 2 { continue }
                 let on = if b["on"] == "rail" { On::Rail } else { On::Path };
-                let mut d = Deck { road: b["id"].as_str().unwrap_or("").into(), on, s: [0.0, f64::MAX], rows: rows(&line, 0.0), half: b["width"].as_f64().unwrap_or(3.0).max(1.2) / 2.0, off: 0.0, walk: [0.0; 2], work: Work::default(), under: None };
+                let mut d = Deck { road: b["id"].as_str().unwrap_or("").into(), on, s: [0.0, f64::MAX], rows: rows(&line, 0.0), half: b["width"].as_f64().unwrap_or(3.0).max(1.2) / 2.0, off: 0.0, walk: [0.0; 2], work: Work::default(), under: None, over: [f64::MAX; 2] };
                 d.work = work(&d, &[b], "", out.up);
                 out.loose.push(Arc::new(d));
             }
@@ -104,14 +104,14 @@ impl Bridges {
             let part = part(w);
             if part.len() < 2 { continue }
             let line: Vec<_> = part.iter().map(|a| (a.0, a.2 + self.up)).collect();
-            r.decks.push(Arc::new(Deck { road: r.id.clone(), on: On::Road, s: [part[0].1, part[part.len() - 1].1], rows: rows(&line, part[0].1), half: r.half, off: r.off, walk: [0.0; 2], work: Work::default(), under: Some(u) }));
+            r.decks.push(Arc::new(Deck { road: r.id.clone(), on: On::Road, s: [part[0].1, part[part.len() - 1].1], rows: rows(&line, part[0].1), half: r.half, off: r.off, walk: [0.0; 2], work: Work::default(), under: Some(u), over: u.map(|s| b["over_s"].as_array().into_iter().flatten().filter(|o| (n(&o[0]) - s).abs() < 0.5).map(|o| n(&o[1])).fold(f64::MAX, f64::min)) }));
         }
         for w in whole {
             let part = part(w);
             if part.len() < 2 { continue }
             let of = |k: usize| said.iter().filter(|q| q.s[0] < w[1] && q.s[1] > w[0]).map(|q| q.walk[k]).fold(0.0, f64::max);
             let line: Vec<_> = part.iter().map(|a| (a.0, a.2 + self.up)).collect();
-            let mut d = Deck { road: r.id.clone(), on: On::Road, s: [part[0].1, part[part.len() - 1].1], rows: rows(&line, part[0].1), half: r.half, off: r.off, walk: [of(0), of(1)], work: Work::default(), under: None };
+            let mut d = Deck { road: r.id.clone(), on: On::Road, s: [part[0].1, part[part.len() - 1].1], rows: rows(&line, part[0].1), half: r.half, off: r.off, walk: [of(0), of(1)], work: Work::default(), under: None, over: [f64::MAX; 2] };
             let recs: Vec<&Value> = said.iter().filter(|q| q.s[0] < w[1] && q.s[1] > w[0]).map(|q| &q.rec).collect();
             d.work = work(&d, &recs, b["highway"].as_str().unwrap_or(""), self.up);
             r.decks.push(Arc::new(d));
@@ -278,6 +278,65 @@ mod tests {
         assert_eq!((d.under(50.0, 2.0, 4.5), d.under(50.0, 2.0, 0.0), d.under(20.0, 0.0, 9.0), d.under(50.0, 9.0, 9.0)), (Some(5.0), None, None, None));
         assert_eq!((d.of("r1", 50.0, 0.0), d.of("r2", 50.0, 0.0)), (Some(5.0), None));
     }
+    /// The circle over an underpass is a bridge, and the streets that leave it go out through its side: no parapet stands across them.
+    #[test]
+    fn no_parapet_stands_across_a_road_that_leaves_the_bridge() {
+        let (b, mut r) = road();
+        let said = r#"{"bridges":[{"on":"road","road":"r1","s":[30.0,70.0],"high":5.0,"length":40.0}]}"#;
+        Bridges::read(Some(said), &Value::Null).of(&b, &mut r);
+        let d = r.decks[0].clone();
+        let mut plan = Plan::default();
+        plan.decks = Decks::new(r.decks.clone());
+        // (it ends in the middle of the bridge, and is wider than that: the far side stays shut)
+        plan.roads = crate::plan::Ways::new(vec![r, Road { id: "r2".into(), line: vec![[50.0, 0.0], [50.0, 40.0]], half: 6.0, ..Road::default() }]);
+        // where along it there is a parapet, on its left and on its right
+        let walls = |level: f64| {
+            let all = shape(&plan, &d, &|_| true, &|_| Some(level));
+            [0, 1].map(|side| { let mut k: Vec<u32> = all.iter().filter_map(|f| f.rail).filter(|f| f.1 == side).map(|f| f.0).collect(); k.dedup(); k.iter().map(|k| (d.rows[*k as usize].p[0] + d.rows[*k as usize + 1].p[0]) / 2.0).collect::<Vec<_>>() })
+        };
+        let [left, right] = walls(5.0);
+        assert_eq!(left.len(), d.rows.len() - 1, "the side nobody leaves by is shut: {left:?}");
+        assert!(right.iter().all(|x| (x - 50.0).abs() > 6.0) && right.iter().any(|x| *x < 44.0) && right.iter().any(|x| *x > 56.0), "{right:?}");
+        // and a road that passes below opens nothing
+        assert!(walls(0.0).iter().all(|w| w.len() == d.rows.len() - 1));
+    }
+    /// The solid ground is squares of a metre, and what is made for the eye is not: a wheel finds no ditch where a bridge ends, and no wall where a road comes out of a hill.
+    #[test]
+    fn a_wheel_gets_off_a_bridge_and_out_of_a_tunnel() {
+        use crate::physics::{ground_query, Layer, Physics, Terrain};
+        use rapier3d::prelude::*;
+        let solid = |plan: &Plan, d: &Deck, ground: &dyn Fn(P) -> Option<f64>| {
+            let (mut p, mut t) = (Physics::default(), Terrain::default());
+            t.update(&mut p, 50.0, 0.0, 99, &|x, z| ground([x, z]), &plan.decks.mouths);
+            for f in shape(plan, d, &|_| true, ground).into_iter().filter(|f| f.solid && f.rail.is_none()) {
+                let c = f.at.map(|q| Vector::new(q[0] as f32, q[1] as f32, q[2] as f32).into()).to_vec();
+                if let Ok(c) = ColliderBuilder::trimesh_with_flags(c, vec![[0, 1, 2], [0, 2, 3]], TriMeshFlags::DELETE_DEGENERATE_TRIANGLES) { p.fixed([0.0; 3], Physics::describe(c, Layer::Structure, false)); }
+            }
+            p
+        };
+        let along = |p: &Physics, what: &str| for z in [-2.93, 0.07, 3.03] {
+            for i in 100..900 { let x = f64::from(i) / 10.0 + 0.013; let far = p.ray([x, 5.75, z], [0.0, -1.0, 0.0], 30.0, ground_query(), None).map(|h| h.0); assert!(far.is_some_and(|f| (0.4..1.1).contains(&f)), "{what}, at {x} {z}: {far:?}") }
+            for (from, way) in [(10.0, 1.0), (90.0, -1.0)] { let hit = p.ray([from, 5.75, z], [way, 0.0, 0.0], 80.0, ground_query(), None).map(|h| from + way * h.0); assert!(hit.is_none(), "{what}: something stands across it at {hit:?} {z}") }
+        };
+        for [a, b] in [[33.4, 66.6], [33.0, 66.0], [32.6, 67.4]] {
+            let (mut b_, mut r) = road();
+            b_["elev_s"] = serde_json::json!([[a, b]]);
+            Bridges::default().of(&b_, &mut r);
+            let mut plan = Plan::default();
+            plan.decks = Decks::new(r.decks.clone());
+            for past in [0.0, 1.3, 4.0] { along(&solid(&plan, &r.decks[0], &|p| Some(if p[0] > a - past && p[0] < b + past { 0.0 } else { 5.0 })), "the bridge") }
+            // (the hill begins where the road goes in, or half a metre from there)
+            for by in [-0.5, 0.0, 0.5] {
+                let (mut b_, mut r) = road();
+                b_["elev_s"] = Value::Null;
+                b_["under_s"] = serde_json::json!([[a, b]]);
+                Bridges::default().of(&b_, &mut r);
+                let mut plan = Plan::default();
+                plan.decks = Decks::new(r.decks.clone());
+                along(&solid(&plan, &r.decks[0], &|p| Some(if p[0] > a - by && p[0] < b + by { 14.0 } else { 5.0 })), "the tunnel");
+            }
+        }
+    }
     #[test]
     fn all_its_faces_look_out() {
         let (b, mut r) = road();
@@ -285,12 +344,12 @@ mod tests {
         Bridges::read(Some(said), &Value::Null).of(&b, &mut r);
         let mut plan = Plan::default();
         plan.decks = Decks::new(r.decks.clone());
-        let all: Vec<Face> = shape(&plan, &r.decks[0], &|_| true, &|_| Some(0.0));
+        let all: Vec<Face> = shape(&plan, &r.decks[0], &|_| true, &|p| Some(if p[0] > 40.0 && p[0] < 60.0 { 0.0 } else { 5.0 }));
         // A closed shape has as much to one side as to the other, but for its two open ends. The deck is closed also where
-        // a parapet stands, for when that is gone; the parapet has no underside.
+        // a parapet stands, for when that is gone; the parapet has no underside, nor has the slab behind each end. (Here nobody sees that: the ground is as high as it, and there is no ditch.)
         assert!(all.iter().any(|f| f.rail.is_some()));
         let mut sum = [0.0; 3];
-        for f in all.iter().filter(|f| f.rail.is_none()) { let [a, b, c, _] = f.at; let (u, v) = ([0, 1, 2].map(|i| b[i] - a[i]), [0, 1, 2].map(|i| c[i] - b[i])); for i in 0..3 { let (j, k) = ((i + 1) % 3, (i + 2) % 3); sum[i] += u[j] * v[k] - u[k] * v[j] } }
+        for f in all.iter().filter(|f| f.rail.is_none() && f.seen) { let [a, b, c, _] = f.at; let (u, v) = ([0, 1, 2].map(|i| b[i] - a[i]), [0, 1, 2].map(|i| c[i] - b[i])); for i in 0..3 { let (j, k) = ((i + 1) % 3, (i + 2) % 3); sum[i] += u[j] * v[k] - u[k] * v[j] } }
         assert!(sum.iter().all(|v| v.abs() < 1e-6), "{sum:?}");
         let top = &all[0];
         let (u, v) = ([0, 1, 2].map(|i| top.at[1][i] - top.at[0][i]), [0, 1, 2].map(|i| top.at[2][i] - top.at[1][i]));

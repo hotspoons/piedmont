@@ -161,7 +161,7 @@ impl Web {
 /// a map's `web` directory, given that or the directory over it (which has a manifest.json too, the bake's own)
 fn inner(at: &Path) -> PathBuf { if at.join("web/manifest.json").exists() || at.join("web").join(INDEX).exists() { at.join("web") } else { at.to_path_buf() } }
 /// Put there whole or not at all; a disk that is full or shut only means that it is fetched again.
-fn keep(f: &Path, b: &[u8]) {
+pub fn keep(f: &Path, b: &[u8]) {
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let part = f.with_extension(format!("{}-{}.part", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     let put = || -> std::io::Result<()> { fs::create_dir_all(f.parent().unwrap_or(Path::new(".")))?; fs::File::create(&part)?.write_all(b)?; fs::rename(&part, f) };

@@ -4,7 +4,7 @@ use piedmont_core::Long;
 use crate::ends::End;
 use crate::{bridge::{Bridges, Deck, Decks}, files::{looked, breath, Work}, lots::{Lot, Paved}, part::{Part, Poi}, power::Power, stand::Stood, tunnel::Dry};
 use serde_json::Value;
-use std::{collections::{HashMap, HashSet}, fmt::Write, ops::Deref, sync::Arc};
+use std::{collections::{HashMap, HashSet}, fmt::Write, ops::Deref, sync::{Arc, OnceLock}};
 
 type P = [f64; 2];
 /// A road's middle line, half the width of its asphalt, and how far right of the line the asphalt has its own middle.
@@ -312,8 +312,60 @@ impl Dense {
 pub const PAVED: [f64; 3] = [0.9, 12.0, 1.2];
 /// m: that strip
 pub const STRIP: f64 = 4.5;
-/// `kerb`, `wall`: m to the nearest of each
-pub fn paves(dense: f64, kerb: f64, wall: f64) -> bool { dense >= PAVED[0] && kerb + wall.max(0.0) <= PAVED[1] || dense >= PAVED[2] && kerb <= STRIP }
+/// m from kerb to wall: before shops it is paved with more room than before other houses, and anywhere so much further where the kerb bends away from a front that is paved
+const FORE: f64 = 16.0;
+const MORE: f64 = 4.0;
+/// m: nothing further than that from its kerb is paved
+pub const FRONT: f64 = FORE + MORE;
+/// m: so far past the end of a front its pavement goes
+pub const PAST: f64 = 1.5;
+/// m: a walk so near a shop's wall has pavement up to that wall, where there is no street as well
+const BESIDE: f64 = 5.0;
+/// m: a pavement goes a little under the kerb or the walk that it comes to
+const UNDER: f64 = 0.5;
+/// What is before one side of a house: a pavement, and how far out of the wall it goes at some places along it; a lawn; or no street that it looks at
+#[derive(Clone, Debug, PartialEq)]
+enum Fore { Paved(Vec<f64>), Lawn, Aside }
+/// The sides of a house in the order of its ring. `town`: does it stand where the town is dense
+#[derive(Clone, Debug)]
+pub struct Fronts { sides: Vec<Fore>, town: bool }
+/// how a place lies before a house: m to its wall, whether it is paved, and the way that wall runs
+#[derive(Clone, Copy, Debug)]
+pub struct Before { pub wall: f64, pub paved: bool, pub run: P }
+/// what is between numbers that stand in the middle of as many equal parts of a side
+fn between(all: &[f64], part: f64) -> f64 { let at = part * all.len() as f64 - 0.5; let k = (at.max(0.0) as usize).min(all.len() - 1); let next = all[(k + 1).min(all.len() - 1)]; all[k] + (next - all[k]) * (at - k as f64).clamp(0.0, 1.0) }
+impl Fronts {
+    /// is it a town's, where the ground itself is paved as well, round the corners and up to the next house
+    pub fn town(&self) -> bool { self.town }
+    /// How far out of a side its pavement goes, at a part of its length; none: it has none.
+    pub fn out(&self, side: usize, part: f64) -> Option<f64> { match &self.sides[side] { Fore::Paved(out) => Some(between(out, part)), _ => None } }
+    /// `ring`: the house's; `kerb`: m from there to the nearest
+    pub fn at(&self, ring: &[P], x: f64, z: f64, kerb: f64) -> Before {
+        // (2 it is paved, 1 a lawn, 0 beside the house)
+        let (mut wall, mut is, mut run) = (f64::MAX, 0, [1.0, 0.0]);
+        for (i, side) in self.sides.iter().enumerate() {
+            let (p, q) = (ring[i], ring[(i + 1) % ring.len()]);
+            let l = (q[0] - p[0]).long(q[1] - p[1]).max(1e-6);
+            let u = [(q[0] - p[0]) / l, (q[1] - p[1]) / l];
+            let along = (x - p[0]) * u[0] + (z - p[1]) * u[1];
+            let on = along.clamp(0.0, l);
+            let d = (p[0] + u[0] * on - x).long(p[1] + u[1] * on - z);
+            if d > wall + 0.01 { continue }
+            // (a corner is as near to one side as to the other)
+            let what = match side {
+                Fore::Paved(out) => { if (along - on).abs() <= PAST && d <= between(out, on / l) + UNDER { 2 } else { 0 } }
+                Fore::Lawn => 1,
+                Fore::Aside => 0,
+            };
+            if d < wall - 0.01 || what > is { (is, run) = (what, u) }
+            wall = wall.min(d);
+        }
+        if within(ring, x, z) { wall = 0.0 }
+        Before { wall, paved: match is { 2 => true, 1 => false, _ => self.town && kerb + wall <= PAVED[1] }, run }
+    }
+}
+/// is the strip beside a kerb paved, whatever is behind it?
+pub fn strip(dense: f64, kerb: f64) -> bool { dense >= PAVED[2] && kerb <= STRIP }
 /// Where the traffic of one arm of a junction stops: the point on the road's line, the way it drives there, and whether it is lights that stop it
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stop { pub at: P, pub dir: P, pub lights: bool }
@@ -345,6 +397,7 @@ pub struct Plan {
     pub pois: Vec<Arc<Poi>>,
     pub stops: Vec<Stop>,
     pub buildings: Vec<Arc<Building>>, /** which of them stand where, by squares */ homes: HashMap<(i32, i32), Vec<u32>, std::hash::BuildHasherDefault<Mix>>, /** and which reach into each square, with the box round each */ boxes: HashMap<(i32, i32), Vec<(u32, [f64; 4])>, std::hash::BuildHasherDefault<Mix>>, pub floors: Floors, land: Vec<Arc<Land>>,
+    /** in which of them somebody trades */ trades: HashSet<u32>, /** what is before each, once somebody has asked; none: nothing that is paved */ fronts: Vec<OnceLock<Option<Fronts>>>,
 }
 /// is the same way in two files? Then one of them is enough
 fn who(r: &Road) -> (u64, u64, usize) { let k = |p: &P| (p[0].to_bits().rotate_left(17) ^ p[1].to_bits()).wrapping_mul(0x9e37_79b9_7f4a_7c15); (k(&r.line[0]), k(&r.line[r.line.len() - 1]), r.line.len()) }
@@ -372,6 +425,17 @@ impl Plan {
         // the smaller first: a lawn in a quarter says more of itself than the quarter does
         land.sort_by(|a: &Arc<Land>, b| a.size.total_cmp(&b.size));
         let [mut roads, paths, walks, trails] = ways;
+        // (a tunnel's road is in every piece it goes through, and the street over its end may be in one of them only)
+        if parts.len() > 1 { for r in &mut roads {
+            if r.decks.iter().all(|d| d.under.is_none()) { continue }
+            let same: Vec<&Arc<Road>> = parts.iter().flat_map(|p| &p.roads).filter(|o| o.id == r.id && who(o) == who(r)).collect();
+            let decks: Vec<Arc<Deck>> = r.decks.iter().map(|d| {
+                let over = [0, 1].map(|k| same.iter().flat_map(|o| &o.decks).filter(|o| o.under == d.under && o.s == d.s).map(|o| o.over[k]).fold(d.over[k], f64::min));
+                if over == d.over { d.clone() } else { Arc::new(Deck { over, ..(**d).clone() }) }
+            }).collect();
+            if decks.iter().zip(&r.decks).any(|(a, b)| !Arc::ptr_eq(a, b)) { *r = Arc::new(Road { decks, ..(**r).clone() }) }
+            breath().await
+        } }
         let mut ends: Vec<(Arc<Road>, End)> = vec![];
         for i in 0..roads.len() { if roads[i].stub { if let Some(r) = crate::ends::met(&roads[i], &roads) { roads[i] = Arc::new(r) } breath().await } }
         // (a street that the map says nothing of but that it ends, and which ends on another one, only meets that)
@@ -452,11 +516,13 @@ impl Plan {
             for k in square(c[0])..=square(c[2]) { for l in square(c[1])..=square(c[3]) { boxes.entry((k, l)).or_default().push((i as u32, c)) } }
         }
         breath().await;
+        let trades = pois.iter().filter(|p| p.trade).flat_map(|p| { let at = [p.at[0], -p.at[1]]; boxes.get(&(square(at[0]), square(at[1]))).into_iter().flatten().filter(move |(_, c)| at[0] >= c[0] && at[0] <= c[2] && at[1] >= c[1] && at[1] <= c[3]).map(move |b| (at, b.0)) }).filter(|(at, i)| within(&buildings[*i as usize].ring, at[0], at[1])).map(|h| h.1).collect();
+        let fronts = buildings.iter().map(|_| OnceLock::new()).collect();
         let mut decks = Decks::new(up);
         decks.dry = roads.iter().flat_map(|r| r.low.iter().copied()).collect();
         let floors = Floors::of(buildings.iter().map(|b| &**b));
         breath().await;
-        let mut out = Plan { paved: Paved::of(&lots, lo, hi), lots, pois, stops, buildings, homes, boxes, floors, land, power, stood, decks, ..Plan::default() };
+        let mut out = Plan { paved: Paved::of(&lots, lo, hi), lots, pois, stops, buildings, homes, boxes, floors, land, trades, fronts, power, stood, decks, ..Plan::default() };
         for (to, from) in [(&mut out.roads, roads), (&mut out.paths, paths), (&mut out.walks, walks), (&mut out.trails, trails)] { *to = Ways::between(from, lo, hi); breath().await }
         out
     }
@@ -475,15 +541,63 @@ impl Plan {
     pub fn homes(&self, x: f64, z: f64, r: f64) -> impl Iterator<Item = &Building> { (square(x - r)..=square(x + r)).flat_map(move |i| (square(z - r)..=square(z + r)).map(move |k| (i, k))).filter_map(|k| self.homes.get(&k)).flatten().map(|i| &*self.buildings[*i as usize]) }
     /// how dense the town is round a place: `Floors::density`
     pub fn density(&self, x: f64, z: f64) -> f64 { self.floors.density(x, z) }
-    /// is the ground of a town paved there, and no lawn?
-    pub fn floored(&self, x: f64, z: f64) -> bool {
-        let Some(h) = self.roads.edge_in(x, z, PAVED[1], |w| self.roads[w].kerbed).filter(|h| h.d <= PAVED[1]) else { return false };
-        self.floored_by(h.d, x, z, self.density(x, z))
+    /// Do people go in there to buy something? What is large and low and of which nobody says what it is looks as if they did.
+    fn sells(&self, i: usize) -> bool {
+        let b = &self.buildings[i];
+        let kind = b.tag("building");
+        let said = ["amenity", "office", "tourism"].iter().any(|k| !b.tag(k).is_empty());
+        self.trades.contains(&(i as u32)) || !b.tag("shop").is_empty() || crate::part::trade(&format!("amenity={}", b.tag("amenity"))) || ["retail", "commercial", "supermarket", "shop", "restaurant", "mall"].contains(&kind)
+            || matches!(kind, "" | "yes") && !said && b.area > 600.0 && (3.2..9.5).contains(&b.height)
     }
+    /// What is before each side of a house, where any of it may be paved. That is settled for a whole front, whatever jogs it has, and not a place at a time:
+    /// kerb and wall are never quite parallel, and what is paved up to so many metres is torn to pieces where they are about that far apart.
+    pub fn fronts(&self, i: usize) -> Option<&Fronts> {
+        self.fronts.get(i)?.get_or_init(|| {
+            let b = &self.buildings[i];
+            let (town, sells, n) = (self.density(b.mid[0], b.mid[1]) >= PAVED[0], self.sells(i), b.ring.len());
+            if !town && !sells || n < 3 { return None }
+            let most = if sells { FORE } else { PAVED[1] };
+            let round = area(&b.ring).signum();
+            // (each side: the way it looks, and every three metres how far the kerb before it is, and the walk before a shop)
+            type Outs = Vec<Option<f64>>;
+            let looks: Vec<(P, Outs, Outs)> = (0..n).map(|i| {
+                let (p, q) = (b.ring[i], b.ring[(i + 1) % n]);
+                let l = (q[0] - p[0]).long(q[1] - p[1]).max(1e-6);
+                let out = [(q[1] - p[1]) / l * round, (p[0] - q[0]) / l * round];
+                let many = (l / 3.0).ceil().max(1.0) as usize;
+                let at = |k: usize| { let t = (k as f64 + 0.5) / many as f64; [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t] };
+                let before = |at: P, h: Hit| { let to = [h.at[0] - at[0], h.at[1] - at[1]]; (to[0] * out[0] + to[1] * out[1] > 0.6 * to[0].long(to[1])).then_some(h.d.max(0.0)) };
+                let kerbs = (0..many).map(|k| { let at = at(k); before(at, self.roads.edge_in(at[0], at[1], FRONT, |w| self.roads[w].kerbed)?) }).collect();
+                let walks = if sells { (0..many).map(|k| { let at = at(k); let near = |w: &Ways, which: &dyn Fn(&Road) -> bool| before(at, w.edge_in(at[0], at[1], BESIDE, |i| which(&w[i]))?); near(&self.walks, &|r| r.name != "crossing").or_else(|| near(&self.trails, &|r| r.name == "paved")) }).collect() } else { vec![] };
+                (out, kerbs, walks)
+            }).collect();
+            let faces = |l: &Outs| l.iter().flatten().count() * 2 >= l.len().max(1);
+            // (where one looks past the end of what is before it, it is as far there as at the next place)
+            let whole = |l: &Outs, most: f64| Fore::Paved((0..l.len()).map(|i| (0..l.len()).filter_map(|k| Some((k.abs_diff(i), l[k].filter(|d| *d <= most)?))).min_by_key(|h| h.0).map_or(0.0, |h| h.1)).collect());
+            let sides = looks.iter().map(|(out, kerbs, walks)| {
+                let mut is = Fore::Aside;
+                if faces(kerbs) {
+                    let (mut all, mut near) = (0, 0);
+                    for (_, l, _) in looks.iter().filter(|(o, l, _)| o[0] * out[0] + o[1] * out[1] > 0.9 && faces(l)) { all += l.len(); near += l.iter().flatten().filter(|d| **d <= most).count() }
+                    if near * 2 >= all { return whole(kerbs, most + MORE) }
+                    is = Fore::Lawn;
+                }
+                if faces(walks) { whole(walks, BESIDE) } else { is }
+            }).collect::<Vec<_>>();
+            (town || sides.iter().any(|s| matches!(s, Fore::Paved(_)))).then_some(Fronts { sides, town })
+        }).as_ref()
+    }
+    /// is the ground of a town paved there, and no lawn?
+    pub fn floored(&self, x: f64, z: f64) -> bool { self.floored_at(x, z, self.density(x, z)) }
     /// the same for whoever knows already how dense the town is there and asks about many places
-    pub fn floored_at(&self, x: f64, z: f64, dense: f64) -> bool { dense >= PAVED[0] && self.roads.edge_in(x, z, PAVED[1], |w| self.roads[w].kerbed).is_some_and(|h| h.d <= PAVED[1] && self.floored_by(h.d, x, z, dense)) }
-    fn floored_by(&self, kerb: f64, x: f64, z: f64, dense: f64) -> bool {
-        paves(dense, kerb.max(0.0), 99.0) || dense >= PAVED[0] && self.inside(x, z, PAVED[1] - kerb.max(0.0))
+    pub fn floored_at(&self, x: f64, z: f64, dense: f64) -> bool {
+        let on = |v: f64| square(v - FRONT)..=square(v + FRONT);
+        let near = || on(x).flat_map(|i| on(z).map(move |k| (i, k))).filter_map(|k| self.boxes.get(&k)).flatten().filter(|(_, c)| x > c[0] - FRONT && x < c[2] + FRONT && z > c[1] - FRONT && z < c[3] + FRONT).map(|b| b.0 as usize);
+        let any = near().any(|i| self.fronts(i).is_some());
+        if !any && dense < PAVED[2] { return false }
+        let kerb = self.roads.edge_in(x, z, FRONT, |w| self.roads[w].kerbed).map_or(99.0, |h| h.d.max(0.0));
+        // (what stands nearest has it)
+        strip(dense, kerb) || any && near().map(|i| { let r = &self.buildings[i].ring; self.fronts(i).map_or_else(|| (if within(r, x, z) { 0.0 } else { from_ring(r, x, z) }, false), |f| { let b = f.at(r, x, z, kerb); (b.wall, b.paved) }) }).min_by(|a, b| a.0.total_cmp(&b.0)).is_some_and(|f| f.1)
     }
     /// in a house, or within `pad` of its walls
     pub fn inside(&self, x: f64, z: f64, pad: f64) -> bool {
@@ -552,6 +666,17 @@ pub fn network_of(m: &Value) -> String {
 mod tests {
     use super::*;
     #[test]
+    fn a_tunnel_hears_of_the_street_over_it_from_whichever_piece_has_it() {
+        let b = |x: f64, y: f64| serde_json::json!({ "id": format!("a{x}"), "highway": "residential", "lanes": 2, "coords": [[x, -50.0, y], [x, 50.0, y]] });
+        let t = serde_json::json!({ "id": "r1", "highway": "primary", "lanes": 2, "under_s": [[40.0, 100.0]], "coords": (0..21).map(|i| [f64::from(i) * 10.0, 0.0, 0.0]).collect::<Vec<_>>() });
+        let piece = |l: Vec<Value>| Arc::new(Part::of(&serde_json::json!({ "branches": l }), &Bridges::default()));
+        for all in [vec![piece(vec![t.clone()]), piece(vec![t.clone(), b(106.0, 6.0)])], vec![piece(vec![t.clone(), b(106.0, 6.0)]), piece(vec![t.clone()])]] {
+            let p = Plan::of(all);
+            assert_eq!(p.decks.all.iter().map(|d| d.over).collect::<Vec<_>>(), [[f64::MAX, 6.0]]);
+            assert!(!p.decks.mouths.iter().any(|m| m.has([104.0, 5.8, 0.0])) && p.decks.mouths.iter().any(|m| m.has([104.0, 4.0, 0.0])));
+        }
+    }
+    #[test]
     fn a_town_is_as_dense_as_all_that_is_built_there() {
         let b = |x: f64, z: f64, area: f64, height: f64| Building { mid: [x, z], area, height, ..Building::default() };
         let of = |all: &[Building]| Floors::of(all.iter()).density(0.0, 0.0);
@@ -570,5 +695,52 @@ mod tests {
         assert!((area(&r) - 12.0).abs() < 1e-9);
         let back: Vec<_> = r.iter().rev().copied().collect();
         assert!((area(&back) - 12.0).abs() < 1e-9);
+    }
+    /// A street from west to east, its kerb at z = 4, and one house south of it: from a wall that runs `skew` m further from the kerb over its 60 m.
+    fn fronted(far: f64, skew: f64, kind: &str, pois: serde_json::Value) -> Plan {
+        let y = -(3.96 + far);
+        Plan::read(&serde_json::json!({
+            "spine": { "id": "a", "name": "A", "highway": "residential", "lanes": 2, "coords": (-20..=20).map(|i| [f64::from(i) * 10.0, 0.0]).collect::<Vec<_>>() },
+            "buildings": [{ "ring": [[-30.0, y + skew / 2.0], [30.0, y - skew / 2.0], [30.0, y - 20.0], [-30.0, y - 20.0]], "area_m2": 1200, "height_m": 6, "rect": { "w": 60, "d": 20, "yaw_deg": 0 }, "tags": { "building": kind } }],
+            "pois": pois,
+        }))
+    }
+    /// how much of what is before the middle of the wall, from its kerb to it, is paved
+    fn paved(p: &Plan, far: f64) -> f64 {
+        let all: Vec<bool> = (-28..=28).flat_map(|x| (1..10).map(move |k| (f64::from(x), f64::from(k) / 10.0))).map(|(x, k)| p.floored(x, 3.96 + far * k)).collect();
+        all.iter().filter(|p| **p).count() as f64 / all.len() as f64
+    }
+    #[test]
+    fn a_front_is_paved_whole_or_not_at_all() {
+        // (as far from the kerb as the rule goes, and not quite along it: a place at a time that was half of it, torn)
+        let none = || serde_json::json!([]);
+        assert_eq!(paved(&fronted(FORE - 0.5, 1.6, "retail", none()), FORE - 1.5), 1.0);
+        assert_eq!(paved(&fronted(FORE + 0.5, 1.6, "retail", none()), FORE - 0.5), 0.0);
+        // no further than the front goes, and nothing behind it or beside it
+        let p = fronted(8.0, 0.0, "retail", none());
+        assert!(p.floored(30.0 + PAST - 0.1, 8.0) && !p.floored(30.0 + PAST + 0.5, 8.0) && !p.floored(34.0, 20.0) && !p.floored(0.0, 34.0));
+    }
+    #[test]
+    fn what_is_before_a_shop_is_paved_and_a_lawn_is_not() {
+        let at = |kind: &str, pois| paved(&fronted(9.0, 0.0, kind, pois), 9.0);
+        let trade = serde_json::json!([{ "kind": "shop=books", "name": "Books", "x": 5, "y": -20 }]);
+        assert_eq!([at("retail", serde_json::json!([])), at("apartments", trade), at("apartments", serde_json::json!([])), at("school", serde_json::json!([]))], [1.0, 1.0, 0.0, 0.0]);
+    }
+    #[test]
+    fn a_front_has_no_pavement_across_its_street() {
+        // (a verge behind the kerb of the other side is no further from the wall than the rule goes)
+        let p = fronted(5.0, 0.0, "retail", serde_json::json!([]));
+        assert!(p.floored(0.0, 6.0) && !p.floored(0.0, -5.0));
+    }
+    #[test]
+    fn a_shop_is_paved_up_to_the_walk_before_it() {
+        let of = |kind: &str| Plan::read(&serde_json::json!({
+            "spine": { "id": "a", "name": "A", "highway": "residential", "lanes": 2, "coords": [[-200, 100], [200, 100]] },
+            "buildings": [{ "ring": [[-30, 0], [30, 0], [30, -20], [-30, -20]], "area_m2": 1200, "height_m": 6, "tags": { "building": kind } }],
+            "sidewalks": [{ "kind": "sidewalk", "width_m": 1.6, "coords": [[-40, 4], [40, 4]] }],
+        }));
+        let (shop, school) = (of("retail"), of("school"));
+        assert!((-28..=28).all(|x| shop.floored(f64::from(x), -1.0) && shop.floored(f64::from(x), -3.0) && !shop.floored(f64::from(x), -5.5) && !school.floored(f64::from(x), -1.0)));
+        assert!(!shop.floored(0.0, 21.0) && !shop.floored(33.0, 10.0));
     }
 }
