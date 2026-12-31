@@ -31,6 +31,7 @@ mod pylon;
 mod govern;
 pub mod hud;
 mod letters;
+pub use letters::bring;
 mod menu;
 mod night;
 mod tuner;

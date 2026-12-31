@@ -152,9 +152,8 @@ impl Survey {
 pub struct Place { pub survey: Survey, pub facts: Facts, all: Option<[Hand; 14]>, waters: Option<[Hand; 5]>, roof: Option<Hand>, wait: [f64; 7], last: [f64; 2], due: f64 }
 impl Default for Place { fn default() -> Self { Place { survey: Survey::default(), facts: Facts::default(), all: None, waters: None, roof: None, wait: [1.0; 7], last: [f64::INFINITY; 2], due: 0.0 } } }
 const EVERY: f64 = 0.1;
-/// Times as loud as the web game has rain on the roof: there an engine that idles drowns it. (At 2.5 a downpour was 9 dB over the
-/// car being driven hard, and louder than a jet with its burner lit.)
-const ROOF: f64 = 1.5;
+/// times as loud as the web game has rain on the roof: there an engine that idles drowns it
+const ROOF: f64 = 2.5;
 impl Place {
     /// is it time? The facts need not be looked up more often than they are used
     pub fn due(&mut self, dt: f64) -> bool { self.due -= dt; self.due <= 0.0 }

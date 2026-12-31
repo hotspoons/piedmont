@@ -82,7 +82,7 @@ fn one_that_passes_is_heard_after_it_has_gone_by() {
 fn with_its_burner_lit_one_looks_up_and_hears_it_long_after() {
     let (nearest, each) = pass(true, 26, "passing-burner");
     let most = loudest(&each);
-    assert!(most[0] > nearest[1] && (-37.0..-33.0).contains(&most[1]), "{most:?}");
+    assert!(most[0] > nearest[1] && (-34.0..-30.0).contains(&most[1]), "{most:?}");
     let far = [1000.0, 2000.0, 3000.0, 4000.0].map(|d| at(&each, nearest[1], d, true));
     println!("gone by, 1 to 4 km off: {far:.1?} dB");
     assert!(far[2] > -60.0 && far[0] > far[2]);

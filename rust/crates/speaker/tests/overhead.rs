@@ -1,6 +1,6 @@
 //! The air traffic from the ground: late by its distance, few voices however many fly, and nothing when it is off.
 //! `PIEDMONT_SOUNDS`: a folder for the recordings.
-use piedmont_engine::{flights::{kinds::Kinds, Shown}, Game};
+use piedmont_engine::{flights::{kinds::built_in, Shown}, Game};
 use piedmont_sound::{overhead::OVER, sfx::Volumes, Sky};
 use piedmont_speaker::Tape;
 use std::path::{Path, PathBuf};
@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 const SKY: Sky = Sky { sun: 40.0, hour: 12.0, day: 180.0 };
 const DT: f64 = 1.0 / 60.0;
 fn one(id: &str, kind: &str, at: [f64; 3], vel: [f64; 3]) -> Shown {
-    let kind = Kinds::built_in().get(kind).unwrap().clone();
+    let kind = built_in().get(kind).unwrap().clone();
     Shown { id: id.into(), kind, at, vel, nose: [1.0, 0.0, 0.0], back: [0.0, 1.0, 0.0], speed: vel[0].abs(), climb: 0.0, above: at[1], ground: false, bank: 0.0, pitch: 0.0, gear: 0.0, flaps: 0.0, show: 1.0, ailerons: 0.0, elevator: 0.0, harm: 0.0, age: 0.0 }
 }
 fn quiet() -> (Game, Tape) {
