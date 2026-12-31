@@ -1,7 +1,7 @@
 //! A level: a map dressed as a document says, and where one begins on it (`game/world/level.ts`, and `openLevel` and
 //! `goToStart` of `main.ts`). Every part is done on its own and told of: one that cannot be done does not stop the others.
 //! What stands on the map for good is in its papers: `points.json` and `zones.json`. `evening` makes a level for any map.
-use crate::{fly::Fly, hunt::{self, Hunt}, modes::place::From, plan::Plan, points::{Point, Points}, weather::Choice, zones::{self, Busy, Zone, Zones}, World};
+use crate::{fly::Fly, hunt::{self, Hunt}, modes::place::From, plan::Plan, points::{Point, Points}, questions::{Answer, Question, Reason, Waiting}, weather::Choice, zones::{self, Busy, Zone, Zones}, World};
 use crate::legs::{on, Legs};
 use piedmont_core::{jsmath::Rng, net::Network, Long};
 use serde_json::{json, Value};
@@ -11,7 +11,7 @@ use std::{collections::BTreeMap, f64::consts::FRAC_PI_2};
 #[derive(Default)]
 struct Places { points: Points, /** the vehicles that stand at points: which point, and its number; none: there is no room for it */ out: Vec<(String, Option<u32>)>, own: Vec<Zone>, /** how busy it is everywhere */ floor: f64, zones: Option<Zones>, /** the streets and the zones the cars were put on the roads for */ laid: Option<(u32, u32)>, finish: Option<Point>, hunt: Option<Hunt>, /** s until it is lost */ left: Option<f64>, /** the levels that come after it: won, and lost */ then: [Option<String>; 2], /** the one that is on its way, and in how many s */ next: Option<(String, f64)>, /** s since the list of the hunt was written */ old: f64, /** levels somebody brought, by their ids */ known: BTreeMap<String, Value>, /** s the last word is still to be read */ word: f64, /** how it was before the level that is played */ before: Option<Before>, /** the cars are to be as many as there were again */ back: bool, /** s each car has stood */ stood: Vec<f64>, /** the level that begins once the map is known here */ wait: Option<Wait>, /** the level that was asked for is not played after all */ gone: bool }
 /// `came`: the squares that are missing and how often the ground has changed, `still`: s since either was another, `all`: s in all, `look`: s until it is looked at again
-struct Wait { id: String, came: (usize, u64), still: f64, all: f64, look: f64 }
+struct Wait { q: Waiting }
 /// what became of a level that was asked for
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Begun { /** it is played */ Yes, /** the map round here is still being read: it begins by itself, or says why not */ Soon, /** it cannot be here, which has been said, and all is as it was */ No, /** there is none of that name, it may be a program's; the level there was has been left */ Unknown }
@@ -34,9 +34,6 @@ const TURN: f64 = 5.0;
 const WORD: f64 = 8.0;
 /// the levels that come with the engine, each made by rule on whatever map is open: id, title, and what people read of it
 pub const OURS: &[(&str, &str, &str)] = &[("evening", "Home through the rush hour", "Rain, an hour before dark, and everybody is on the road. Drive home."), ("errands", "A few errands", "Shops all over the place, in any order. Afterwards it is time to go home, and so it is for everybody else.")];
-/// s without anything new from the map, and s in all, after which a level is waited for no longer
-const STALLED: f64 = 45.0;
-const LONGEST: f64 = 180.0;
 const GETTING: &str = "Getting ready...";
 const LOST: &str = "This game cannot begin because part of the map here did not load";
 /// Junctions that are full on every side never empty by themselves, and then a jam stands for good. So a car that has stood for so many
@@ -99,22 +96,24 @@ impl World {
         Ok(())
     }
     /// one of `OURS` as it would be from here; none: there is nothing here to make it of
-    fn made(&self, id: &str) -> Option<Value> {
+    pub(crate) fn made(&self, id: &str) -> Option<Value> {
         let (s, net, h) = (self.site.as_ref()?, self.traffic.as_ref().map(|t| &t.t.d.net), self.here());
         let (plan, at) = (s.around(), [h[0], -h[2]]);
         match id { "errands" => errands(plan, net, at, 6, 1800.0), "evening" => evening(plan, net, at, 1500.0), _ => None }
     }
     /// Are the streets round here all known, to the traffic too? None: they are still on their way; true: but for some that could not be read.
-    fn surveyed(&self) -> Option<bool> {
+    pub(crate) fn surveyed(&self) -> Option<bool> {
         let Some(s) = &self.site else { return Some(false) };
         let (at, taken) = (self.seen_from(), s.fresh.is_none() || self.traffic.is_none());
         Some(s.streets(at[0], at[2])).filter(|k| k.made && taken).map(|k| k.failed)
     }
     /// Why a level cannot begin here, in a sentence for whoever is about to choose it; none: it can, or nobody knows yet. It is made to find out, which takes some ms.
     pub fn level_lacks(&self, id: &str) -> Option<&'static str> {
-        let known = self.get::<Places>().is_some_and(|p| p.known.contains_key(id));
-        (!known && OURS.iter().any(|o| o.0 == id) && self.surveyed() == Some(false) && self.made(id).is_none()).then(|| lacks(id))
+        if self.learned(id).is_some() || OURS.iter().all(|o| o.0 != id) || self.surveyed() != Some(false) { return None }
+        match self.answer(&Question::Level(id.into())) { Some(Answer::No(r)) => Some(r.text()), _ => None }
     }
+    /// a level somebody brought
+    pub(crate) fn learned(&self, id: &str) -> Option<Value> { self.get::<Places>()?.known.get(id).cloned() }
     /// Has a level that was asked for come to nothing since this was last asked? Then none is played.
     pub fn level_gone(&mut self) -> bool { self.get_mut::<Places>().is_some_and(|p| std::mem::take(&mut p.gone)) }
     /// is one waited for?
@@ -125,17 +124,18 @@ impl World {
     pub fn play_level(&mut self, id: &str) -> Begun {
         self.stop_waiting();
         self.places().gone = false;
-        if let Some(l) = self.places().known.get(id).cloned() { return self.begin(&l) }
-        let Some(name) = OURS.iter().find(|o| o.0 == id).map(|o| o.1) else { self.close_level(); return Begun::Unknown };
-        if let Some(l) = self.made(id) { return self.begin(&l) }
-        match self.surveyed() {
-            Some(false) => { self.said.push(lacks(id).into()); let p = self.places(); p.gone = p.before.is_none(); return Begun::No }
-            // (what could not be read is asked for once more: somebody wants it)
-            Some(true) => if let Some(s) = &mut self.site { s.forgive() },
-            None => {}
+        let q = Question::Level(id.into());
+        let first = self.answer(&q);
+        match &first {
+            Some(Answer::Yes(l)) => return self.begin(l),
+            Some(Answer::No(Reason::NoLevel)) => { self.close_level(); return Begun::Unknown }
+            Some(Answer::No(r)) => { self.said.push(r.text().into()); let p = self.places(); p.gone = p.before.is_none(); return Begun::No }
+            _ => {}
         }
+        let name = OURS.iter().find(|o| o.0 == id).map_or("", |o| o.1);
         self.close_level();
-        self.places().wait = Some(Wait { id: id.into(), came: (0, 0), still: 0.0, all: 0.0, look: 0.0 });
+        let q = Waiting::new(self, q, first.as_ref());
+        self.places().wait = Some(Wait { q });
         (self.board.title, self.board.goal) = (name.into(), GETTING.into());
         Begun::Soon
     }
@@ -297,17 +297,10 @@ pub(crate) fn tick(w: &mut World, dt: f64) {
 /// Goes on waiting for the map round a level that is to begin: begins it, or says why it cannot.
 fn wait(w: &mut World, dt: f64) {
     let Some(mut t) = w.places().wait.take() else { return };
-    let at = w.seen_from();
-    let came = w.site.as_ref().map_or((0, 0), |s| (s.streets(at[0], at[2]).missing, s.changes));
-    t.still = if came == t.came { t.still + dt } else { 0.0 };
-    (t.came, t.all, t.look) = (came, t.all + dt, t.look - dt);
-    let over = t.still > STALLED || t.all > LONGEST;
-    let knows = if t.look > 0.0 && !over { None } else { t.look = 0.25; w.surveyed() };
-    if knows.is_none() && !over { w.places().wait = Some(t); return }
-    let l = w.made(&t.id);
+    let Some(a) = t.q.go(w, dt) else { w.places().wait = Some(t); return };
     // (what `stop_waiting` takes away)
     w.board.title.clear(); w.board.goal.clear();
-    match l { Some(l) => { w.begin(&l); } None => { w.said.push(if knows == Some(false) { lacks(&t.id) } else { LOST }.into()); w.places().gone = true } }
+    match a { Answer::Yes(l) => { w.begin(&l); } Answer::No(r) => { w.said.push(r.text().into()); w.places().gone = true } Answer::Unknown(_) => { w.said.push(LOST.into()); w.places().gone = true } }
 }
 
 /// A small level for any map with shops: `many` of them, spread as far as `reach` m from here, to be driven to in any order, and then
@@ -418,8 +411,6 @@ pub fn evening(plan: &Plan, net: Option<&Network>, about: [f64; 2], far: f64) ->
     })
     })
 }
-/// what a level of `OURS` did not find
-fn lacks(id: &str) -> &'static str { if id == "errands" { "There are no shops here that one can drive to" } else { "There are no two streets here that one can drive between" } }
 /// a road with a name of its own (the maps write one without as «unnamed»)
 fn named(name: &str) -> bool { !name.is_empty() && !name.starts_with('«') }
 
@@ -427,6 +418,7 @@ fn named(name: &str) -> bool { !name.is_empty() && !name.starts_with('«') }
 mod tests {
     use super::*;
     use crate::Game;
+    fn lacks(id: &str) -> &'static str { if id == "errands" { "There are no shops here that one can drive to" } else { "There are no two streets here that one can drive between" } }
     fn world() -> Game { let mut g = Game::bare(); g.world.enter("drive", None).unwrap(); g }
     fn doc(more: Value) -> Value { let mut v = json!({ "id": "l", "points": { "points": [{ "id": "a", "name": "A", "kind": "start", "at": [40, 20], "yaw_deg": 90 }, { "id": "sky", "name": "Sky", "kind": "start", "mode": "fly", "at": [0, 0], "z": 200, "yaw_deg": 0 }, { "id": "f", "name": "the End", "kind": "finish", "at": [40, 220], "yaw_deg": 90 }] } }); for (k, x) in more.as_object().unwrap() { v[k] = x.clone() } v }
     #[test]
