@@ -256,8 +256,8 @@ impl Door for Hands<'_> {
                 let part = |v: &Value| v.as_f64().map(|v| v.clamp(0.0, 1.0));
                 w.board.person = Person {
                     health: part(&v["health"]), breath: part(&v["breath"]), danger: v["danger"] == true,
-                    spells: v["spells"].as_array().into_iter().flatten().map(|s| Spell { name: text(&s[0]), cooling: part(&s[1]).unwrap_or(0.0), picked: s[2] == true, dear: s[3] == true }).collect(),
-                    weapon: v["weapon"].is_array().then(|| (text(&v["weapon"][0]), text(&v["weapon"][1]))),
+                    spells: v["spells"].as_array().into_iter().flatten().map(|s| Spell { name: text(&s[0]), cooling: part(&s[1]).unwrap_or(0.0), picked: s[2] == true, dear: s[3] == true, what: [text(&s[4]), text(&s[5])] }).collect(),
+                    weapon: v["weapon"].is_array().then(|| (text(&v["weapon"][0]), text(&v["weapon"][1]))), arm: [2, 3].map(|i| text(&v["weapon"][i])),
                 };
                 Value::Null
             }

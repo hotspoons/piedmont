@@ -1,7 +1,7 @@
 //! Pictures, by day and by night, of where the icons of the ways to get about and of the stunts are: the menu's vehicles, the
 //! moment one is in another, the small map and the whole one near and far. For whoever changes them:
 //!   VK_DRIVER_FILES=<lvp_icd.json> PIEDMONT_MAP=<a folder> PIEDMONT_SHOTS=<another> cargo test -p piedmont --test icons -- --ignored --nocapture
-use piedmont::{engine::{input::Pad, Game, Start}, gpu};
+use piedmont::{engine::{input::Pad, Game, Person, Spell, Start}, gpu};
 use piedmont_os::{Disk, Place};
 use piedmont_render::{Scene, COLOR};
 use piedmont_view::{light::{Sun, SEASONS}, map::aside, Atlas, Dress, Menu, Settings, Words};
@@ -169,6 +169,14 @@ fn icons_by_day_and_by_night() {
             // (its name is written from the first picture in which it is another)
             shot(&mut g, &mut atlas, None, &format!("small-{id}"));
         }
+        // what a game's magic and its weapons are drawn as: every spell, and each weapon in the hand
+        let spell = |(i, s): (usize, &&str)| Spell { name: s[..1].to_uppercase() + &s[1..], picked: i == 2, dear: i == 5, cooling: if i == 4 { 0.6 } else { 0.0 }, what: [s.to_string(), String::new()] };
+        for (i, arm) in ["pistol", "smg", "shotgun", "rifle", "crossbow", "rocket", "sword", "axe", "bat"].iter().enumerate() {
+            let spells = if i == 0 { ["spark", "flare", "nova", "gust", "tether", "ward", "haste", "mend", "stag"].iter().enumerate().map(spell).collect() } else { vec![] };
+            g.world.board.person = Person { health: Some(0.8), breath: Some(0.6), danger: true, spells, weapon: Some((arm[..1].to_uppercase() + &arm[1..], if i < 6 { "15 / 30".into() } else { String::new() })), arm: [arm.to_string(), String::new()] };
+            shot(&mut g, &mut atlas, None, &format!("hand-{arm}"));
+        }
+        g.world.board.person = Person::default();
         g.world.set_mode("winged", None).unwrap();
         m.show(&mut g.world, true);
         // (with no other maps to go to there is no row for them)
