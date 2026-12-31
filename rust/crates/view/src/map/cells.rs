@@ -145,7 +145,7 @@ pub enum Of { Road, Area, Water }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Place { pub at: [f64; 2], pub icon: &'static str, pub name: Option<Arc<str>>, pub rank: u8 }
 /// `mid`: what its corners are told from; `reach`: how far its drawing really goes, for a wood begins here and ends three squares on
-pub struct Cell { pub mid: [f64; 2], pub reach: Box4, pub sheet: Sheet, pub names: Vec<Name>, pub places: Vec<Place> }
+pub struct Cell { pub mid: [f64; 2], /** the square itself */ pub own: Box4, pub reach: Box4, pub sheet: Sheet, pub names: Vec<Name>, pub places: Vec<Place> }
 
 /// the parts of squares that a map of one piece is cut into: a line goes to every square it crosses, by the middles of its pieces, everything else to one
 pub async fn cut(items: Vec<Item>, side: f64) -> HashMap<(i32, i32), Vec<Arc<Item>>> {
@@ -165,6 +165,24 @@ pub async fn cut(items: Vec<Item>, side: f64) -> HashMap<(i32, i32), Vec<Arc<Ite
     out
 }
 
+/// What is seen of a map of one piece from far off: its main roads, and its larger waters and woods. None: there are so few squares of it that they are all here soon.
+pub async fn broad(whole: &HashMap<(i32, i32), Vec<Arc<Item>>>, side: f64) -> Option<(Box4, Vec<Arc<Item>>)> {
+    if whole.len() < 5 { return None }
+    let of = |i: fn(&(i32, i32)) -> i32, most: bool| f64::from(if most { whole.keys().map(i).max() } else { whole.keys().map(i).min() }.unwrap_or(0));
+    let b = [of(|k| k.0, false) * side, of(|k| k.1, false) * side, (of(|k| k.0, true) + 1.0) * side, (of(|k| k.1, true) + 1.0) * side];
+    let (mut had, mut out) = (std::collections::HashSet::new(), vec![]);
+    let mut keys: Vec<_> = whole.keys().collect();
+    keys.sort_unstable();
+    for k in keys {
+        breath().await;
+        for i in &whole[k] {
+            let large = match &**i { Item::Road { kind, .. } => matches!(*kind, COLLECTOR | RAMP | AVENUE | HIGHWAY), Item::Stream { line, .. } => line.iter().any(|p| p[2] > 6.0), Item::Land { area, .. } => *area > 40_000.0, _ => false };
+            // (a road is in every square it crosses)
+            if large && had.insert(Arc::as_ptr(i) as usize) { out.push(i.clone()) }
+        }
+    }
+    Some((b, out))
+}
 /// a line as a strip, which is widened on the card so that it is never too thin to see. `high`: how high each point is; `own`: a point's third number is its width; `edge`: it is the dark edge under a bridge
 #[allow(clippy::too_many_arguments)]
 pub fn ribbon(out: &mut Mesh<Stroke>, line: &[P], half: f64, kind: u8, o: [f64; 2], high: Option<&dyn Fn(&P) -> f64>, own: bool, caps: bool, edge: bool) {
@@ -336,7 +354,7 @@ impl Making {
 /// a square as it is drawn; `coarse`: of the far levels, whose lines are thinned already
 pub async fn build<I: std::borrow::Borrow<Item>>(items: &[I], b: Box4, coarse: bool) -> Cell {
     let o = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
-    let mut m = Making { b, o, coarse, tol: if coarse { 4.0 } else { 0.35 }, ears: earcut::Earcut::new(), flat: vec![], found: vec![], done: 0, c: Cell { mid: o, reach: b, sheet: Sheet::default(), names: vec![], places: vec![] } };
+    let mut m = Making { b, o, coarse, tol: if coarse { 4.0 } else { 0.35 }, ears: earcut::Earcut::new(), flat: vec![], found: vec![], done: 0, c: Cell { mid: o, own: b, reach: b, sheet: Sheet::default(), names: vec![], places: vec![] } };
     let all = || items.iter().map(|i| i.borrow());
     // (a breath whenever some hundred corners more have been made)
     macro_rules! rest { ($n:expr) => {{ m.done += $n; if m.done > 400 { m.done = 0; breath().await } }} }
@@ -427,6 +445,14 @@ mod tests {
         let mut k: Vec<_> = all.keys().copied().collect();
         k.sort_unstable();
         assert_eq!(k, [(0, 0), (1, 0)]);
+        // so small a map needs nothing coarser; of a larger one the long road is in that once, and the side street, the house and the lot are not
+        let far = |w: HashMap<(i32, i32), Vec<Arc<Item>>>| Work::new(None, move |_| async move { broad(&w, 1000.0).await }).make(Ok(vec![])).finish();
+        assert!(far(all.clone()).is_none());
+        let mut more = all.clone();
+        for x in 2..6 { more.insert((x, 1), all[&(1, 0)].clone()); }
+        let (b, items) = far(more).unwrap();
+        assert_eq!((b, items.iter().filter(|i| matches!(***i, Item::Road { .. })).count()), ([0.0, 0.0, 6000.0, 2000.0], 1));
+        assert!(!items.iter().any(|i| matches!(**i, Item::House { .. } | Item::Lot { .. } | Item::Place { .. })) && items.iter().any(|i| matches!(**i, Item::Land { .. })));
         assert!((deck(1000.0, 950.0, 1050.0) - 7.0).abs() < 1e-9 && deck(900.0, 950.0, 1050.0) == 0.0);
         assert!(simplify(&[[0.0; 3], [5.0, 0.1, 0.0], [10.0, 0.0, 0.0]], 0.35).len() == 2);
     }

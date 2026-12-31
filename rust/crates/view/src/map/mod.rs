@@ -393,6 +393,8 @@ impl Atlas {
     pub fn bare(&self) -> bool { self.squares.bare() }
     /// is anything of it still being made
     pub fn busy(&self) -> bool { self.squares.busy() }
+    /// the size of the squares in the last picture (0: the finest), how many of them the map has there, how many are not here, and how many of those are bare
+    pub fn lacks(&self) -> [usize; 4] { self.squares.lacks() }
     /// for whoever asks how things stand: the races there are and where each begins, metres east and north, or how far the making of them is
     pub fn races(&self, w: &World) -> serde_json::Value {
         let (map, asked) = self.squares.stands();

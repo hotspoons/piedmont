@@ -5,7 +5,7 @@
 #![cfg(unix)]
 use piedmont::{engine::{files::{long, Files, Work}, hand::{Fetched, Post}, modes::place::From, outer::Lie, water::fall, Game, Start, site::{Beside, Budget, Ground, Key, Site, MB}}, gpu};
 use piedmont_render::{Gpu, Scene, COLOR};
-use piedmont_view::{light::SEASONS, Dress, Made};
+use piedmont_view::{light::SEASONS, Atlas, Dress, Made};
 use std::{cell::RefCell, collections::{BTreeMap, BTreeSet, HashMap}, path::PathBuf, rc::Rc};
 
 const DT: f64 = 1.0 / 60.0;
@@ -241,6 +241,73 @@ fn nor_with_a_slow_network() { all(LINES[1]) }
 #[test]
 #[ignore = "needs data/sites/crofton-bowie-md and a card, or VK_DRIVER_FILES with one of software"]
 fn nor_with_one_that_fails() { all(LINES[2]) }
+/// The small map in the corner, in a jet across the map and out over its edge: how much of what the map has there is not in the picture.
+/// `UP`: m, `SPEED`: m/s
+#[test]
+#[ignore = "needs data/sites/crofton-bowie-md and a card, or VK_DRIVER_FILES with one of software"]
+fn the_small_map_keeps_up_with_a_jet() {
+    let gpu = gpu::open(gpu::instance(gpu::backends(None).unwrap()), None, false).unwrap().0;
+    let (up, speed, slow) = (number("UP", 500.0), number("SPEED", 300.0), number("SLOW", 1.0));
+    let mut bad = vec![];
+    for line in LINES {
+        let dir = PathBuf::from(map()).join("web");
+        let read = |f: &str| std::fs::read_to_string(dir.join(f)).ok();
+        let post = Rc::new(RefCell::new(Post::default()));
+        let of = |ground| Fetched::new(post.clone(), busy, ground);
+        let site = Site::read(read("manifest.json").expect("a map"), Beside { bridges: read("bridges.json").as_deref(), outer: read("outer/index.json").as_deref() }, Box::new(of(true))).unwrap();
+        let mut g = Game::new(Start::default(), Some(site)).unwrap();
+        let mut scene = Scene::new(&gpu, COLOR, &piedmont_view::stuff());
+        let mut dress = Dress::new(Box::new(Fetched::new(post.clone(), busy, false)), SEASONS[2].1.day, 1);
+        let mut atlas = Atlas::new(Box::new(Fetched::new(post.clone(), busy, false).within(250.0)));
+        let mut net = Net { post: post.clone(), dir: dir.clone(), line: LINES[0], open: vec![], bytes: 0.0, asked: 0, t: 0.0, sizes: HashMap::new() };
+        for n in 0.. { assert!(n < 60 * 600, "it never came"); post.borrow_mut().until = busy() + 0.2; let there = g.ready(false).unwrap(); net.tick(DT); if there { break } }
+        let [_, south, _, north] = g.world.site.as_ref().unwrap().bbox;
+        let stand = g.world.here();
+        // (somebody stands there for as long as it takes to choose a jet, and then flies north and out over the edge)
+        let (still, go) = (10.0, (north - south + 6000.0) / speed);
+        net.line = line;
+        let (mut all, mut bare, mut long, mut now, mut worst) = (0usize, 0usize, 0f64, 0f64, 0f64);
+        let mut told = String::new();
+        for n in 0..((still + go) / DT) as usize {
+            let t = n as f64 * DT;
+            if n == (still / DT) as usize { g.world.set_mode("jet", Some(From { at: [stand[0], stand[1] + up, -(south + 1000.0)], yaw: 0.0, vel: [0.0, 0.0, -speed], exact: true })).unwrap(); }
+            // (what a page does in a picture: web/src/lib.rs, `frame`)
+            let making = [0.003, 0.005][usize::from(dress.waiting() >= 12)] / slow;
+            let part = if atlas.busy() { [0.8, 0.3][usize::from(atlas.begun())] * making } else { 0.0 };
+            post.borrow_mut().until = busy() + making - part;
+            if t >= still {
+                let y = g.world.ground(g.world.here()[0], g.world.here()[2]).unwrap_or(0.0) + up;
+                let s = &mut g.world.rider.as_mut().unwrap().state;
+                (s.yaw, s.pitch, s.roll, s.path) = (0.0, 0.0, 0.0, 0.0);
+                (s.vel, s.at[1]) = ([0.0, 0.0, -speed], y);
+            }
+            g.frame(DT);
+            dress.up = g.world.height();
+            dress.sync(&gpu, &mut scene, g.world.site.as_mut(), false);
+            if part > 0.0 { let mut p = post.borrow_mut(); p.until = p.until.max(busy() + part) }
+            atlas.draw(&gpu, &mut scene, &mut g.world, [1920, 1080], DT, false);
+            gpu.queue.submit([]);
+            let _ = gpu.device.poll(wgpu::PollType::Poll);
+            net.tick(DT);
+            let [level, there, off, none] = atlas.lacks();
+            if n % 300 == 0 { let at = g.world.here(); told += &format!("    {t:5.1} s, {:6.0} {:6.0}: size {level}, {there} there, {off} not here, {none} bare; {} of the ground and {} pieces waited for\n", at[0], -at[2], g.world.site.as_ref().map_or(0, |s| s.waiting()), dress.waiting()) }
+            if t < still { continue }
+            all += there;
+            bare += none;
+            if there > 0 { worst = worst.max(none as f64 / there as f64) }
+            now = if none * 2 > there { now + DT } else { 0.0 };
+            long = long.max(now);
+        }
+        let share = 100.0 * bare as f64 / all.max(1) as f64;
+        println!("{:<8} the small map at {speed} m/s, {up} m up: {share:.1} % of what the map has there is bare, at worst {:.0} %, more than half of it for {long:.1} s on end\n{told}", line.name, worst * 100.0);
+        println!("    ms of making: {}", long_ms());
+        assert!(all > 0, "it was never over the map");
+        if long > 2.0 { bad.push(format!("{}: more than half of the small map is bare for {long:.1} s on end", line.name)) }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+/// what was made since the test began, the longest first
+fn long_ms() -> String { let mut v: Vec<(&str, f64)> = long().into_iter().map(|(k, v)| (k, v[1])).collect(); v.sort_by(|a, b| b.1.total_cmp(&a.1)); v.iter().take(8).map(|(k, v)| format!("{} {v:.0}", k.rsplit("::").next().unwrap_or(k))).collect::<Vec<_>>().join(", ") }
 /// A jet goes out over the edge of the map as low as it can, its nose down, on every network: it is never below the ground that is
 /// drawn under it, and its height over the sea is that of the ground there.
 #[test]
